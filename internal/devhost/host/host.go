@@ -365,6 +365,10 @@ func (h *Host) LastPixels() (pix []byte, stride, width, height int, ok bool) {
 			hh := max(int(math.Round(dh*ds)), 1)
 			buf := make([]byte, hdrStride*hh)
 			stride, width, height, ok = rr.Readback(buf)
+			if !ok && stride > 0 && height > 0 && stride*height > len(buf) {
+				buf = make([]byte, stride*height)
+				stride, width, height, ok = rr.Readback(buf)
+			}
 			if ok {
 				pix = buf
 			}

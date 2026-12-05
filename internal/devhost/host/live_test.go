@@ -3,6 +3,7 @@ package host
 import (
 	"bytes"
 	"image"
+	"math"
 	"path/filepath"
 	"sync/atomic"
 	"testing"
@@ -32,6 +33,16 @@ type testAppState struct {
 }
 
 func startMockClientSession(t *testing.T, addr string, width, height int, initRGBA uint32) (*testAppState, chan struct{}) {
+	return startMockClientSessionWithOpts(t, addr, &driver.WindowOptions{
+		Title:   "Live Client",
+		Width:   width,
+		Height:  height,
+		Surface: true,
+		Opacity: 1,
+	}, initRGBA)
+}
+
+func startMockClientSessionWithOpts(t *testing.T, addr string, opts *driver.WindowOptions, initRGBA uint32) (*testAppState, chan struct{}) {
 	t.Helper()
 	st := &testAppState{
 		b:        client.NewBackend(addr),
@@ -54,23 +65,29 @@ func startMockClientSession(t *testing.T, addr string, width, height int, initRG
 		t.Fatalf("client Init/Run: %v", err)
 	}
 
+	width := max(opts.Width, 1)
+	height := max(opts.Height, 1)
+	winOpts := *opts
+	winOpts.Surface = true
+	if winOpts.Opacity <= 0 {
+		winOpts.Opacity = 1
+	}
+
 	// Drive window creation on client's main thread.
 	createdCh := make(chan error, 1)
 	clientOnMain(st.b, func() {
 		wh := &clientWinHandler{st: st, width: width, height: height}
-		w, err := st.b.NewWindow(&driver.WindowOptions{
-			Title:   "Live Client",
-			Width:   width,
-			Height:  height,
-			Surface: true,
-			Opacity: 1,
-		}, wh)
+		w, err := st.b.NewWindow(&winOpts, wh)
 		if err != nil {
 			createdCh <- err
 			return
 		}
 		st.w = w
 		st.s = w.Surface()
+		if sw, sh, _ := st.s.Size(); sw > 0 && sh > 0 {
+			wh.width = int(math.Round(sw))
+			wh.height = int(math.Round(sh))
+		}
 		r, err := st.s.(driver.RendererProvider).OpenRenderer("auto")
 		if err != nil {
 			createdCh <- err
@@ -86,7 +103,7 @@ func startMockClientSession(t *testing.T, addr string, width, height int, initRG
 		st.sc = scene.NewScene(nil)
 		st.sc.Layers().Set(0, scene.LayerDesc{Transform: scene.IdentityTransform(), Opacity: 1, Flags: scene.LayerVisible})
 		st.chunk = st.sc.AllocChunk(0, 0, []scene.Primitive{
-			scene.InlineRectPrimitive(0, 0, 0, float32(width), float32(height), [4]float32{}, 0, st.fillRGBA),
+			scene.InlineRectPrimitive(0, 0, 0, float32(wh.width), float32(wh.height), [4]float32{}, 0, st.fillRGBA),
 		})
 		st.w.Show()
 		createdCh <- nil
@@ -201,6 +218,36 @@ func pixelAt(pix []byte, stride, x, y int) [4]byte {
 		return [4]byte{}
 	}
 	return [4]byte{pix[off], pix[off+1], pix[off+2], pix[off+3]}
+}
+
+func waitForClientRequest(t *testing.T, h *Host) {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) && !h.clientRequestedFrame.Load() {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if !h.clientRequestedFrame.Load() {
+		t.Fatal("timed out waiting for client RequestFrame")
+	}
+}
+
+func waitForPixelPred(t *testing.T, h *Host, x, y int, pred func([4]byte) bool, desc string) [4]byte {
+	t.Helper()
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		pix, stride, _, _, ok := h.LastPixels()
+		if ok {
+			got := pixelAt(pix, stride, x, y)
+			if pred(got) {
+				return got
+			}
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	pix, stride, w, ht, ok := h.LastPixels()
+	t.Fatalf("timed out waiting for %s at (%d,%d) (ok=%v size=%dx%d got=%v)",
+		desc, x, y, ok, w, ht, pixelAt(pix, stride, x, y))
+	return [4]byte{}
 }
 
 func waitForPixel(t *testing.T, h *Host, x, y int, want [4]byte) {
@@ -708,4 +755,271 @@ func TestLiveHostReloadPreservesFocusState(t *testing.T) {
 	if sc, fc := sw.showCalls.Load(), sw.focusCalls.Load(); sc != 1 || fc != 0 {
 		t.Fatalf("unexpected focus/activate calls across reload: showCalls=%d focusCalls=%d, want 1 and 0", sc, fc)
 	}
+}
+
+func TestLiveHostTier2StandbyToStyledWindow(t *testing.T) {
+	mockB := mock.New()
+	h, err := New(Config{
+		Backend: mockB,
+		Addr:    "127.0.0.1:0",
+		SHMDir:  t.TempDir(),
+		GPUPref: "software",
+		AppName: "StandbyTier2",
+	})
+	if err != nil {
+		t.Fatalf("host.New: %v", err)
+	}
+	hostDone := make(chan error, 1)
+	go func() { hostDone <- h.Run() }()
+	t.Cleanup(func() {
+		h.Quit()
+		<-hostDone
+	})
+
+	h.SetError("Compile Error", "main.go:8: syntax error")
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) && len(mockB.Windows()) == 0 {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if len(mockB.Windows()) != 1 {
+		t.Fatalf("expected 1 standby window, got %d", len(mockB.Windows()))
+	}
+	standbyWin := mockB.Windows()[0]
+
+	// Fix build and connect real app requesting custom frameless / hiddenInset chrome.
+	c1, _ := startMockClientSessionWithOpts(t, h.Addr(), &driver.WindowOptions{
+		Title:         "Custom Styled App",
+		Width:         320,
+		Height:        240,
+		Frameless:     true,
+		TitleBarStyle: "hiddenInset",
+		Surface:       true,
+		Opacity:       1,
+	}, scene.PackRGBA8(40, 140, 220, 255))
+	defer stopClientSession(c1)
+
+	wins := mockB.Windows()
+	if len(wins) != 2 {
+		t.Fatalf("expected standby window replaced by styled window (total 2), got %d", len(wins))
+	}
+	if !standbyWin.IsClosed() {
+		t.Fatal("expected standby window to be closed after replacement")
+	}
+	styledWin := wins[1]
+	if styledWin.IsClosed() || !styledWin.Opts.Frameless || styledWin.Opts.TitleBarStyle != "hiddenInset" ||
+		styledWin.Opts.Width != 320 || styledWin.Opts.Height != 240 {
+		t.Fatalf("replacement window did not apply exact user style: closed=%v opts=%+v", styledWin.IsClosed(), styledWin.Opts)
+	}
+
+	reqDeadline := time.Now().Add(time.Second)
+	for time.Now().Before(reqDeadline) && !h.clientRequestedFrame.Load() {
+		time.Sleep(5 * time.Millisecond)
+	}
+	h.onMainSync(func() {
+		styledWin.H.SurfaceEvent(driver.SurfaceEvent{Kind: driver.SurfaceFrame, Paced: true})
+	})
+	waitForPixel(t, h, 40, 40, [4]byte{40, 140, 220, 255})
+	if h.windowLost.Load() {
+		t.Fatal("replacing standby window must not set windowLost or quit host")
+	}
+}
+
+func TestLiveHostTier2ImmutableStyleChangePreservesBoundsAndFocus(t *testing.T) {
+	mockB := mock.New()
+	spyB := &focusSpyBackend{Backend: mockB}
+	h, err := New(Config{
+		Backend: spyB,
+		Addr:    "127.0.0.1:0",
+		SHMDir:  t.TempDir(),
+		GPUPref: "software",
+		AppName: "Tier2StyleChange",
+	})
+	if err != nil {
+		t.Fatalf("host.New: %v", err)
+	}
+	hostDone := make(chan error, 1)
+	go func() { hostDone <- h.Run() }()
+	t.Cleanup(func() {
+		h.Quit()
+		<-hostDone
+	})
+
+	c1, _ := startMockClientSessionWithOpts(t, h.Addr(), &driver.WindowOptions{
+		Title:         "App V1",
+		Width:         240,
+		Height:        180,
+		TitleBarStyle: "default",
+	}, scene.PackRGBA8(30, 80, 160, 255))
+
+	mw1 := mockB.Windows()[0]
+	var sw1 *focusSpyWindow
+	h.onMainSync(func() {
+		sw1 = spyB.wins[0]
+	})
+	waitForClientRequest(t, h)
+	h.onMainSync(func() {
+		mw1.H.SurfaceEvent(driver.SurfaceEvent{Kind: driver.SurfaceFrame, Paced: true})
+	})
+	waitForPixel(t, h, 20, 20, [4]byte{30, 80, 160, 255})
+
+	// User repositions/resizes window and switches focus to their editor.
+	customBounds := driver.Rect{X: 120, Y: 80, Width: 300, Height: 220}
+	h.onMainSync(func() {
+		sw1.SetBounds(customBounds)
+		sw1.Blur()
+	})
+	stopClientSession(c1)
+
+	// Client #2 changes immutable chrome option (TitleBarStyle) with different initial Width/Height.
+	c2, _ := startMockClientSessionWithOpts(t, h.Addr(), &driver.WindowOptions{
+		Title:         "App V2",
+		Width:         960,
+		Height:        640,
+		TitleBarStyle: "hiddenInset",
+	}, scene.PackRGBA8(190, 90, 40, 255))
+	defer stopClientSession(c2)
+
+	if len(mockB.Windows()) != 2 || len(spyB.wins) != 2 {
+		t.Fatalf("expected Tier 2 window recreate (2 windows total), got mock=%d spy=%d", len(mockB.Windows()), len(spyB.wins))
+	}
+	mw2 := mockB.Windows()[1]
+	sw2 := spyB.wins[1]
+	if !mw1.IsClosed() || mw2.IsClosed() || mw2.Opts.TitleBarStyle != "hiddenInset" {
+		t.Fatalf("unexpected Tier 2 window state: w1Closed=%v w2Closed=%v w2Style=%q", mw1.IsClosed(), mw2.IsClosed(), mw2.Opts.TitleBarStyle)
+	}
+	if b := sw2.Bounds(); b != customBounds {
+		t.Fatalf("Tier 2 recreated window lost bounds: got=%+v want=%+v", b, customBounds)
+	}
+	if sw2.IsFocused() || sw2.showCalls.Load() != 0 || sw2.showInactiveCalls.Load() == 0 {
+		t.Fatalf("Tier 2 recreated window stole focus: focused=%v showCalls=%d showInactive=%d",
+			sw2.IsFocused(), sw2.showCalls.Load(), sw2.showInactiveCalls.Load())
+	}
+
+	// Because oldWin was visible, recreateWindowOnMain shows mw2 inactive and WinOpShow
+	// directly kicks Client #2 with SurfaceFrame without needing RequestFrame first.
+	waitForPixel(t, h, 20, 20, [4]byte{190, 90, 40, 255})
+}
+
+func TestLiveHostStateVaultAcrossReloads(t *testing.T) {
+	mockB := mock.New()
+	h, err := New(Config{
+		Backend: mockB,
+		Addr:    "127.0.0.1:0",
+		SHMDir:  t.TempDir(),
+		GPUPref: "software",
+		AppName: "VaultLiveTest",
+	})
+	if err != nil {
+		t.Fatalf("host.New: %v", err)
+	}
+	hostDone := make(chan error, 1)
+	go func() { hostDone <- h.Run() }()
+	t.Cleanup(func() {
+		h.Quit()
+		<-hostDone
+	})
+
+	c1, _ := startMockClientSession(t, h.Addr(), 160, 120, scene.PackRGBA8(10, 20, 30, 255))
+	cb1 := c1.b.(*client.Backend)
+	bigBlob := bytes.Repeat([]byte{0xAB, 0xCD, 0xEF, 0x01}, 16*1024) // 64 KiB
+	if err := cb1.StatePut("nav.route", []byte(`{"page":"billing"}`)); err != nil {
+		t.Fatalf("StatePut nav.route: %v", err)
+	}
+	if err := cb1.StatePut("scene.billing.blob", bigBlob); err != nil {
+		t.Fatalf("StatePut bigBlob: %v", err)
+	}
+	stopClientSession(c1)
+
+	discDeadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(discDeadline) && h.ActiveClientConnected() {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if keys, total := h.StateVaultStats(); keys != 2 || total != len(`{"page":"billing"}`)+len(bigBlob) {
+		t.Fatalf("unexpected vault stats across reload: keys=%d total=%d", keys, total)
+	}
+
+	c2, _ := startMockClientSession(t, h.Addr(), 160, 120, scene.PackRGBA8(40, 50, 60, 255))
+	defer stopClientSession(c2)
+	cb2 := c2.b.(*client.Backend)
+
+	gotRoute, found, err := cb2.StateGet("nav.route")
+	if err != nil || !found || string(gotRoute) != `{"page":"billing"}` {
+		t.Fatalf("Client #2 StateGet route failed: got=%q found=%v err=%v", gotRoute, found, err)
+	}
+	gotBlob, found, err := cb2.StateGet("scene.billing.blob")
+	if err != nil || !found || !bytes.Equal(gotBlob, bigBlob) {
+		t.Fatalf("Client #2 StateGet blob failed: len=%d found=%v err=%v", len(gotBlob), found, err)
+	}
+	all, err := cb2.StateGetAll()
+	if err != nil || len(all) != 2 {
+		t.Fatalf("Client #2 StateGetAll failed: len=%d err=%v", len(all), err)
+	}
+
+	h.ClearStateVault()
+	if keys, total := h.StateVaultStats(); keys != 0 || total != 0 {
+		t.Fatalf("expected empty vault after ClearStateVault, got %d/%d", keys, total)
+	}
+}
+
+func TestLiveHostOverlayFadeRestoresAppPixelsCleanly(t *testing.T) {
+	mockB := mock.New()
+	var clockNS atomic.Int64
+	clockNS.Store(time.Unix(1700000000, 0).UnixNano())
+
+	h, err := New(Config{
+		Backend: mockB,
+		Addr:    "127.0.0.1:0",
+		SHMDir:  t.TempDir(),
+		GPUPref: "software",
+		AppName: "FadeCleanTest",
+		NowFn:   func() time.Time { return time.Unix(0, clockNS.Load()) },
+	})
+	if err != nil {
+		t.Fatalf("host.New: %v", err)
+	}
+	hostDone := make(chan error, 1)
+	go func() { hostDone <- h.Run() }()
+	t.Cleanup(func() {
+		h.Quit()
+		<-hostDone
+	})
+
+	const W, H = 320, 200
+	bgColor := scene.PackRGBA8(245, 247, 250, 255)
+	c1, _ := startMockClientSession(t, h.Addr(), W, H, bgColor)
+	defer stopClientSession(c1)
+
+	mw := mockB.Windows()[0]
+	waitForClientRequest(t, h)
+	h.onMainSync(func() {
+		mw.H.SurfaceEvent(driver.SurfaceEvent{Kind: driver.SurfaceFrame, Paced: true})
+	})
+	waitForPixel(t, h, W/2, H-18-17, [4]byte{245, 247, 250, 255})
+
+	// Trigger synced pill over bright background and pump SurfaceFrame to composite it.
+	h.SetSynced(25 * time.Millisecond)
+	h.onMainSync(func() {
+		mw.H.SurfaceEvent(driver.SurfaceEvent{Kind: driver.SurfaceFrame, Paced: true})
+	})
+	sampleX, sampleY := W/2, H-18-30
+	activePx := waitForPixelPred(t, h, sampleX, sampleY, func(px [4]byte) bool {
+		return px[0] < 120
+	}, "dark grayscale pill pixel")
+
+	// Step halfway through fade (850ms) -> still composites cleanly.
+	clockNS.Add(int64(850 * time.Millisecond))
+	h.onMainSync(func() {
+		mw.H.SurfaceEvent(driver.SurfaceEvent{Kind: driver.SurfaceFrame, Paced: true})
+	})
+	fadePx := waitForPixelPred(t, h, sampleX, sampleY, func(px [4]byte) bool {
+		return px[0] > activePx[0] && px[0] < 245
+	}, "partial fade pixel")
+	_ = fadePx
+
+	// Expire past syncedDisplayTTL -> app pixels restored cleanly with zero haloing.
+	clockNS.Add(int64(500 * time.Millisecond))
+	h.onMainSync(func() {
+		mw.H.SurfaceEvent(driver.SurfaceEvent{Kind: driver.SurfaceFrame, Paced: true})
+	})
+	waitForPixel(t, h, sampleX, sampleY, [4]byte{245, 247, 250, 255})
 }
