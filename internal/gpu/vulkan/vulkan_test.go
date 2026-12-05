@@ -1918,3 +1918,87 @@ func TestVulkanIndirectBindlessDisjointAndSamplerConflict(t *testing.T) {
 		t.Fatalf("Vulkan validation errors = %d, want 0", errs)
 	}
 }
+
+func TestVulkanResetSessionAndRenderOverlay(t *testing.T) {
+	dev := requireVulkanDevice(t, true)
+	defer dev.Close()
+
+	const w, h = 64, 64
+	r, err := NewOffscreenRenderer(dev, w, h, 1)
+	if err != nil {
+		t.Fatalf("NewOffscreenRenderer: %v", err)
+	}
+	defer r.Destroy()
+
+	appAtlas := atlas.NewPaged(atlas.Options{BPP: 1, InitialSize: 32, MaxPageSize: 64, MaxPages: 4})
+	appSlot, _ := appAtlas.Alloc(8, 8, 1)
+	appMask := make([]byte, 64)
+	for i := range appMask {
+		appMask[i] = 255
+	}
+	appAtlas.Put(appSlot, appMask, 8)
+	scApp := scene.NewScene(nil)
+	scApp.Layers().Set(0, scene.LayerDesc{Transform: scene.IdentityTransform(), Opacity: 1, Flags: scene.LayerVisible})
+	appGlyph := scene.GlyphPrimitive(0, scene.AtlasMask, uint16(appSlot.Page), 6, 6, 12, 12, float32(appSlot.X), float32(appSlot.Y), float32(appSlot.W), float32(appSlot.H), scene.PrimFlagInlineColor, 0)
+	appGlyph.InlineColor = scene.PackRGBA8(20, 220, 40, 255)
+	scApp.AllocChunk(0, 0, []scene.Primitive{
+		scene.InlineRectPrimitive(0, 0, 0, w, h, [4]float32{}, 0, scene.PackRGBA8(10, 20, 30, 255)),
+		appGlyph,
+	})
+
+	ovAtlas := atlas.NewPaged(atlas.Options{BPP: 1, InitialSize: 32, MaxPageSize: 64, MaxPages: 4})
+	ovSlot, _ := ovAtlas.Alloc(8, 8, 1)
+	ovMask := make([]byte, 64)
+	for y := range 8 {
+		for x := range 8 {
+			if x >= 4 {
+				ovMask[y*8+x] = 255
+			}
+		}
+	}
+	ovAtlas.Put(ovSlot, ovMask, 8)
+	scOv := scene.NewScene(nil)
+	scOv.Layers().Set(0, scene.LayerDesc{Transform: scene.IdentityTransform(), Opacity: 1, Flags: scene.LayerVisible})
+	ovGlyph := scene.GlyphPrimitive(0, scene.AtlasMask, uint16(ovSlot.Page), 36, 36, 16, 16, float32(ovSlot.X), float32(ovSlot.Y), float32(ovSlot.W), float32(ovSlot.H), scene.PrimFlagInlineColor, 0)
+	ovGlyph.InlineColor = scene.PackRGBA8(240, 240, 240, 255)
+	scOv.AllocChunk(0, 0, []scene.Primitive{
+		scene.InlineRectPrimitive(0, 32, 32, 24, 24, [4]float32{}, 0, scene.PackRGBA8(60, 60, 60, 255)),
+		ovGlyph,
+	})
+
+	appPlan := scApp.Compile(image.Rect(0, 0, w, h), 1, 0)
+	ovPlan := scOv.Compile(image.Rect(0, 0, w, h), 1, 1)
+
+	if _, err := r.Render(appPlan, gpu.Resources{MaskAtlas: appAtlas}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.RenderOverlay(ovPlan, gpu.Resources{MaskAtlas: ovAtlas}); err != nil {
+		t.Fatal(err)
+	}
+	pix := make([]byte, w*h*4)
+	stride, _, _, ok := r.Readback(pix)
+	if !ok {
+		t.Fatal("Readback failed")
+	}
+	pxAt := func(x, y int) [4]byte {
+		off := y*stride + x*4
+		return [4]byte{pix[off], pix[off+1], pix[off+2], pix[off+3]}
+	}
+	if got := pxAt(10, 10); got[1] < 200 {
+		t.Fatalf("expected green app glyph preserved, got %v", got)
+	}
+	if got := pxAt(38, 42); got[0] > 80 {
+		t.Fatalf("expected overlay left half background, got %v", got)
+	}
+	if got := pxAt(48, 42); got[0] < 220 {
+		t.Fatalf("expected overlay right half white glyph from isolated ovAtlas, got %v", got)
+	}
+
+	r.ResetSession()
+	if r.BufferAge() != 0 {
+		t.Fatalf("BufferAge after ResetSession = %d, want 0", r.BufferAge())
+	}
+	if errs := dev.ValidationErrors(); errs != 0 {
+		t.Fatalf("Vulkan validation errors = %d, want 0", errs)
+	}
+}

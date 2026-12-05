@@ -843,3 +843,37 @@ func (s *vkUploadStore) destroy() {
 		s.bindlessSets = [maxInFlight][3]vkDescriptorSet{}
 	}
 }
+
+// resetSession discards cached session atlas pages and images after all in-flight
+// fences complete, recycling descriptor sets while keeping whiteTex and stage buffers warm.
+func (s *vkUploadStore) resetSession() {
+	for slot := range maxInFlight {
+		s.gcSlot(slot)
+	}
+	for k := range s.atlasPages {
+		for p := range s.atlasPages[k] {
+			ap := &s.atlasPages[k][p]
+			if ap.descSet != 0 {
+				s.freeDescSets = append(s.freeDescSets, ap.descSet)
+				ap.descSet = 0
+			}
+			s.d.destroyTexture(ap)
+			s.atlasPages[k][p] = vkTex{}
+		}
+	}
+	for idKey, img := range s.images {
+		if img.descSet != 0 {
+			s.freeDescSets = append(s.freeDescSets, img.descSet)
+			img.descSet = 0
+		}
+		// descSetNearest uses samplerNearest rather than samplerLinear, so rewrite lazily or don't pool into linear freeDescSets;
+		// clearing cache fields is safe since descriptor pool lifetime is renderer-scoped.
+		s.d.destroyTexture(img)
+		delete(s.images, idKey)
+	}
+	s.bindlessCachedViews = [maxInFlight][3][64]vkImageView{}
+	s.bindlessCachedSamps = [maxInFlight][3][64]vkSampler{}
+	s.bindlessImgLocked = [64]vkSampler{}
+	s.lastImageEvictEpoch = 0
+	s.activeCmd = 0
+}

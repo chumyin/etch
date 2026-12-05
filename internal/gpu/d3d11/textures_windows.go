@@ -83,6 +83,14 @@ func (s *textureStore) destroy() {
 	s.whiteTex = 0
 }
 
+// resetSession discards cached session atlas pages and images while keeping
+// whiteTex/whiteSRV alive and ready.
+func (s *textureStore) resetSession() {
+	_ = s.releaseAllPages()
+	_ = s.releaseAllImages()
+	s.lastEvictEpoch = 0
+}
+
 func (s *textureStore) updateTex2D(tex uintptr, w, h int, x, y int, pix []byte, stride int) {
 	s.boxScratch = D3D11_BOX{
 		Left:   uint32(x),

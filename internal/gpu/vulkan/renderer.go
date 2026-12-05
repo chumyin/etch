@@ -48,11 +48,14 @@ type Renderer struct {
 	height int
 	scale  float32
 
-	slabs     vkSlabRing
-	store     *vkUploadStore
-	atlasSync gpu.AtlasSync
-	indirect  vkIndirectState
-	tileCache vkTileCache
+	mainSlabs           vkSlabRing
+	slabs               *vkSlabRing
+	store               *vkUploadStore
+	atlasSync           gpu.AtlasSync
+	indirect            vkIndirectState
+	tileCache           vkTileCache
+	overlay             *vkOverlayState
+	overlayDirtyScratch [32]image.Rectangle
 
 	// Persistent offscreen color target & host-visible readback buffer.
 	offscreenTex vkTex
@@ -221,10 +224,11 @@ func initBaseRenderer(dev *Device, offscreen bool, colorFmt uint32, w, h int, sc
 		width:            w,
 		height:           h,
 		scale:            scale,
-		slabs:            slabs,
+		mainSlabs:        slabs,
 		store:            store,
 		transientSnapIdx: -1,
 	}
+	r.slabs = &r.mainSlabs
 	r.dirtyRects = r.dirtyScratch[:0]
 	r.waitIdleFn = r.waitAllInFlightFences
 	r.store.ensureCmdFn = r.ensureUploadCmd
@@ -482,10 +486,14 @@ func (r *Renderer) Destroy() {
 	r.readbackBuf.destroy(r.dev)
 	r.tileCache.purge(r.dev, r.store)
 	r.indirect.destroy(r.dev)
-	r.slabs.destroy()
+	r.mainSlabs.destroy()
 	if r.store != nil {
 		r.store.destroy()
 		r.store = nil
+	}
+	if r.overlay != nil {
+		r.overlay.destroy()
+		r.overlay = nil
 	}
 	for i := range maxInFlight {
 		if r.inFlightFences[i] != 0 {

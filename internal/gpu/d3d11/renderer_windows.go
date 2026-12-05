@@ -74,9 +74,12 @@ type Renderer struct {
 	dstSnapW         int
 	dstSnapH         int
 
-	slabs     slabStore
-	store     *textureStore
-	atlasSync gpu.AtlasSync
+	mainSlabs           slabStore
+	slabs               *slabStore
+	store               *textureStore
+	atlasSync           gpu.AtlasSync
+	overlay             *d3dOverlayState
+	overlayDirtyScratch [32]image.Rectangle
 
 	frameSeq  atomic.Uint64
 	residency driver.ResidencyTier
@@ -118,6 +121,8 @@ type Renderer struct {
 var (
 	_ gpu.Renderer         = (*Renderer)(nil)
 	_ gpu.ReadbackRenderer = (*Renderer)(nil)
+	_ gpu.SessionResetter  = (*Renderer)(nil)
+	_ gpu.OverlayRenderer  = (*Renderer)(nil)
 )
 
 // NewRenderer creates a D3D11 Renderer bound to host's HWND, using
@@ -189,10 +194,11 @@ func NewRenderer(dev *Device, host driver.RenderHost) (*Renderer, error) {
 		height:           physH,
 		scale:            float32(scale),
 		minimized:        w <= 0 || h <= 0,
-		slabs:            slabs,
+		mainSlabs:        slabs,
 		store:            newTextureStore(dev),
 		fullFramesNeeded: swapChainBufCount,
 	}
+	r.slabs = &r.mainSlabs
 	r.dirtyRects = r.dirtyScratch[:0]
 
 	if err := r.initSwapChain(); err != nil {
@@ -267,10 +273,11 @@ func NewOffscreenRenderer(dev *Device, width, height int, scale float32) (*Rende
 		width:            width,
 		height:           height,
 		scale:            scale,
-		slabs:            slabs,
+		mainSlabs:        slabs,
 		store:            newTextureStore(dev),
 		fullFramesNeeded: 1,
 	}
+	r.slabs = &r.mainSlabs
 	r.dirtyRects = r.dirtyScratch[:0]
 
 	if err := r.createTargetViews(); err != nil {
@@ -590,9 +597,13 @@ func (r *Renderer) Destroy() {
 	r.purgeableAmt = 0
 	r.releaseAttachments()
 
-	r.slabs.destroy()
+	r.mainSlabs.destroy()
 	if r.store != nil {
 		r.store.destroy()
+	}
+	if r.overlay != nil {
+		r.overlay.destroy()
+		r.overlay = nil
 	}
 
 	if r.waitableObj != 0 {

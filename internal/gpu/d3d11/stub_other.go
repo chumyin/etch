@@ -17,6 +17,8 @@ type Renderer struct{}
 var (
 	_ gpu.Renderer         = (*Renderer)(nil)
 	_ gpu.ReadbackRenderer = (*Renderer)(nil)
+	_ gpu.SessionResetter  = (*Renderer)(nil)
+	_ gpu.OverlayRenderer  = (*Renderer)(nil)
 )
 
 // SharedDevice returns platform.ErrUnsupported on non-Windows platforms.
@@ -72,3 +74,11 @@ func (*Renderer) Readback(_ []byte) (stride, width, height int, ok bool) { retur
 
 // Destroy releases renderer resources (no-op on non-Windows platforms).
 func (*Renderer) Destroy() {}
+
+// ResetSession resets session-scoped caches (no-op on non-Windows platforms).
+func (*Renderer) ResetSession() {}
+
+// RenderOverlay composites an overlay FramePlan (unsupported on non-Windows platforms).
+func (*Renderer) RenderOverlay(_ *scene.FramePlan, _ gpu.Resources) (gpu.FrameStats, error) {
+	return gpu.FrameStats{}, driver.ErrUnsupported
+}

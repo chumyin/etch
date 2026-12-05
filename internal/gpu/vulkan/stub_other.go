@@ -24,6 +24,13 @@ type Device struct{}
 // Renderer is a placeholder Vulkan renderer type on unsupported platforms.
 type Renderer struct{}
 
+var (
+	_ gpu.Renderer         = (*Renderer)(nil)
+	_ gpu.ReadbackRenderer = (*Renderer)(nil)
+	_ gpu.SessionResetter  = (*Renderer)(nil)
+	_ gpu.OverlayRenderer  = (*Renderer)(nil)
+)
+
 // SharedDevice returns ErrUnsupported on unsupported platforms.
 func SharedDevice() (*Device, error) { return nil, ErrUnsupported }
 
@@ -53,4 +60,8 @@ func (*Renderer) Present() error                          { return ErrUnsupporte
 func (*Renderer) Resize(_ int, _ int, _ float32) error    { return ErrUnsupported }
 func (*Renderer) SetResidency(_ driver.ResidencyTier)     {}
 func (*Renderer) Destroy()                                {}
+func (*Renderer) ResetSession()                           {}
+func (*Renderer) RenderOverlay(_ *scene.FramePlan, _ gpu.Resources) (gpu.FrameStats, error) {
+	return gpu.FrameStats{}, ErrUnsupported
+}
 func (*Renderer) Readback(_ []byte) (int, int, int, bool) { return 0, 0, 0, false }
