@@ -108,8 +108,10 @@ func cascadeBasicStyles(n *xmlNode) {
 		return
 	}
 	n.resolved = make(map[string]string, len(n.props)+8)
+	n.own = make(map[string]bool, len(n.props))
 	for _, d := range n.props {
 		n.resolved[d.name] = d.val
+		n.own[d.name] = true
 	}
 	if n.parent != nil {
 		for k, pv := range n.parent.resolved {
@@ -233,13 +235,18 @@ func (c *compiler) compileRoot(root *xmlNode, vb geom.RectF) []drawOp {
 }
 
 func (c *compiler) resolveProp(n *xmlNode, override map[string]string, key string) string {
-	if n != nil && len(n.resolved) > 0 {
-		if v, ok := n.resolved[key]; ok {
+	if len(override) > 0 {
+		if n != nil && n.own[key] {
+			if v, ok := n.resolved[key]; ok {
+				return v
+			}
+		}
+		if v, ok := override[key]; ok {
 			return v
 		}
 	}
-	if len(override) > 0 {
-		if v, ok := override[key]; ok {
+	if n != nil && len(n.resolved) > 0 {
+		if v, ok := n.resolved[key]; ok {
 			return v
 		}
 	}
@@ -259,6 +266,8 @@ func (c *compiler) compileNode(n *xmlNode, vp geom.RectF, fontPx float64, overri
 		return
 	}
 
+	startLen := len(c.ops)
+
 	pushedTransform := false
 	if tfStr, ok := n.attr("transform"); ok && strings.TrimSpace(tfStr) != "" {
 		if m, err := ParseTransform(tfStr); err == nil && !paint.IsIdentityMat2D(m) {
@@ -271,9 +280,7 @@ func (c *compiler) compileNode(n *xmlNode, vp geom.RectF, fontPx float64, overri
 	if opStr := c.resolveProp(n, override, "opacity"); opStr != "" {
 		if opv, ok := parseUnitFloat(opStr); ok && opv < 1 {
 			if opv <= 0 {
-				if pushedTransform {
-					c.ops = append(c.ops, drawOp{kind: opPopTransform})
-				}
+				c.ops = c.ops[:startLen]
 				return
 			}
 			c.ops = append(c.ops, drawOp{kind: opPushOpacity, opacity: opv})
@@ -283,12 +290,14 @@ func (c *compiler) compileNode(n *xmlNode, vp geom.RectF, fontPx float64, overri
 
 	pushedClip := false
 	if cpVal := c.resolveProp(n, override, "clip-path"); cpVal != "" && !strings.EqualFold(cpVal, "none") {
-		if id, ok := parseURLRef(cpVal); ok {
+		if id, _, ok := parseURLRef(cpVal); ok {
 			if cpNode := c.xd.ids[id]; cpNode != nil && cpNode.name == "clippath" {
 				pushedClip = c.emitClipPath(cpNode, vp, fontPx)
 			}
 		}
 	}
+
+	bodyStart := len(c.ops)
 
 	// Update active font-size for nested em units.
 	curFontPx := fontPx
@@ -318,6 +327,12 @@ func (c *compiler) compileNode(n *xmlNode, vp geom.RectF, fontPx float64, overri
 		if !hidden && !c.basic {
 			c.compileText(n, vp, curFontPx, override)
 		}
+	}
+
+	// Prune dead groups/transforms that emitted no draw operations.
+	if len(c.ops) == bodyStart {
+		c.ops = c.ops[:startLen]
+		return
 	}
 
 	if pushedClip {
@@ -482,7 +497,7 @@ func (c *compiler) compileShape(n *xmlNode, vp geom.RectF, fontPx float64, overr
 			fillOpacity = v
 		}
 	}
-	fillPaint := c.compilePaint(fillVal, fillOpacity, bbox, c.resolveProp(n, override, "color"))
+	fillPaint := c.compilePaint(fillVal, fillOpacity, bbox, vp, c.resolveProp(n, override, "color"))
 
 	strokeVal := c.resolveProp(n, override, "stroke")
 	strokeOpacity := float32(1)
@@ -503,7 +518,7 @@ func (c *compiler) compileShape(n *xmlNode, vp geom.RectF, fontPx float64, overr
 			}
 		}
 		if sw > 0 {
-			strokePaint = c.compilePaint(strokeVal, strokeOpacity, bbox, c.resolveProp(n, override, "color"))
+			strokePaint = c.compilePaint(strokeVal, strokeOpacity, bbox, vp, c.resolveProp(n, override, "color"))
 			if strokePaint.hasColor || strokePaint.hasGrad {
 				strokeStyle = StrokeStyle{
 					Width:      sw,
@@ -532,7 +547,8 @@ func (c *compiler) compileShape(n *xmlNode, vp geom.RectF, fontPx float64, overr
 	var expandedStrokePath paint.Path
 	hasStroke := (strokePaint.hasColor || strokePaint.hasGrad) && strokeStyle.Width > 0
 	useExpanded := hasStroke && NeedsStrokeExpansion(strokeStyle)
-	if useExpanded && strokeStyle.Cap == CapRound && len(normalizeDashArray(strokeStyle.DashArray)) == 0 && !pathHasJoins(cmds) {
+	if useExpanded && len(normalizeDashArray(strokeStyle.DashArray)) == 0 &&
+		((strokeStyle.Cap == CapRound && !pathHasJoins(cmds)) || nonScaling) {
 		useExpanded = false
 	}
 	if useExpanded {
@@ -639,13 +655,19 @@ func buildShapeCommands(n *xmlNode, vp geom.RectF, fontPx float64) []paint.PathC
 	}
 }
 
-func (c *compiler) compilePaint(val string, alpha float32, bbox geom.RectF, inheritedColor string) compiledPaint {
+func (c *compiler) compilePaint(val string, alpha float32, bbox, vp geom.RectF, inheritedColor string) compiledPaint {
 	if alpha <= 0 {
 		return compiledPaint{}
 	}
 	val = strings.TrimSpace(val)
-	if id, ok := parseURLRef(val); ok {
-		return c.compileGradientRef(id, alpha, bbox, inheritedColor)
+	if id, fallback, ok := parseURLRef(val); ok {
+		if gp := c.compileGradientRef(id, alpha, bbox, vp, inheritedColor); gp.hasGrad {
+			return gp
+		}
+		if fallback == "" {
+			return compiledPaint{}
+		}
+		val = fallback
 	}
 	col, isCur, isNone, ok := parseCSSColor(val)
 	if !ok || isNone {
@@ -670,7 +692,7 @@ func (c *compiler) compilePaint(val string, alpha float32, bbox geom.RectF, inhe
 	}
 }
 
-func (c *compiler) compileGradientRef(id string, alpha float32, bbox geom.RectF, inheritedColor string) compiledPaint {
+func (c *compiler) compileGradientRef(id string, alpha float32, bbox, vp geom.RectF, inheritedColor string) compiledPaint {
 	node := c.xd.ids[id]
 	if node == nil || (node.name != "lineargradient" && node.name != "radialgradient") {
 		return compiledPaint{}
@@ -803,12 +825,20 @@ func (c *compiler) compileGradientRef(id string, alpha float32, bbox geom.RectF,
 	// Build Brush.Transform composing objectBoundingBox mapping (when applicable) with gradientTransform.
 	brushMat := gradTransform
 	if !userSpace {
-		if bbox.W <= 0 || bbox.H <= 0 {
+		if bbox.W <= 0 && bbox.H <= 0 {
 			return compiledPaint{}
+		}
+		bw := float32(bbox.W)
+		bh := float32(bbox.H)
+		if bw <= 0 {
+			bw = 1
+		}
+		if bh <= 0 {
+			bh = 1
 		}
 		bboxMat := paint.MulMat2D(
 			paint.Translate2D(float32(bbox.X), float32(bbox.Y)),
-			paint.Scale2D(float32(bbox.W), float32(bbox.H)),
+			paint.Scale2D(bw, bh),
 		)
 		brushMat = paint.MulMat2D(bboxMat, gradTransform)
 	}
@@ -835,16 +865,22 @@ func (c *compiler) compileGradientRef(id string, alpha float32, bbox geom.RectF,
 
 	refW, refH := 1.0, 1.0
 	if userSpace {
-		refW, refH = max(bbox.W, 1), max(bbox.H, 1)
+		refW, refH = max(vp.W, 1), max(vp.H, 1)
 	}
-	coord := func(key string, ref, def float64) float32 {
+	coord := func(key string, ref, defFrac, defUnit float64) float32 {
 		s, ok := mergedAttr(key)
 		if !ok {
-			return float32(def)
+			if userSpace {
+				return float32(defFrac * ref)
+			}
+			return float32(defUnit)
 		}
 		v, isPct, okV := parseNumberOrPct(s)
 		if !okV {
-			return float32(def)
+			if userSpace {
+				return float32(defFrac * ref)
+			}
+			return float32(defUnit)
 		}
 		if userSpace && isPct {
 			return float32(v * ref)
@@ -854,17 +890,18 @@ func (c *compiler) compileGradientRef(id string, alpha float32, bbox geom.RectF,
 
 	if node.name == "lineargradient" {
 		cp.gradKind = paint.BrushLinear
-		cp.p0 = paint.PtF{X: coord("x1", refW, 0), Y: coord("y1", refH, 0)}
-		cp.p1 = paint.PtF{X: coord("x2", refW, 1), Y: coord("y2", refH, 0)}
+		cp.p0 = paint.PtF{X: coord("x1", refW, 0, 0), Y: coord("y1", refH, 0, 0)}
+		cp.p1 = paint.PtF{X: coord("x2", refW, 1, 1), Y: coord("y2", refH, 0, 0)}
 	} else {
+		diagRef := math.Hypot(refW, refH) / math.Sqrt2
 		cp.gradKind = paint.BrushRadial
-		cp.center = paint.PtF{X: coord("cx", refW, 0.5), Y: coord("cy", refH, 0.5)}
-		cp.radius = coord("r", math.Hypot(refW, refH)/math.Sqrt2, 0.5)
+		cp.center = paint.PtF{X: coord("cx", refW, 0.5, 0.5), Y: coord("cy", refH, 0.5, 0.5)}
+		cp.radius = coord("r", diagRef, 0.5, 0.5)
 		cp.innerR = 0
 		if fr, ok := mergedAttr("fr"); ok {
 			if v, isPct, okV := parseNumberOrPct(fr); okV {
 				if userSpace && isPct {
-					v *= math.Hypot(refW, refH) / math.Sqrt2
+					v *= diagRef
 				}
 				cp.innerR = float32(max(v, 0))
 			}
@@ -991,7 +1028,7 @@ func (c *compiler) emitMarkersForShape(n *xmlNode, cmds []paint.PathCmd, strokeW
 		if ref == "" {
 			continue
 		}
-		id, ok := parseURLRef(ref)
+		id, _, ok := parseURLRef(ref)
 		if !ok {
 			continue
 		}
@@ -1138,8 +1175,8 @@ func (c *compiler) emitSingleMarker(mk *xmlNode, v markerVertex, isStart bool, s
 }
 
 func (c *compiler) compileText(n *xmlNode, vp geom.RectF, fontPx float64, override map[string]string) {
-	baseX := float32(attrLen(n, "x", vp.W, fontPx, 0))
-	baseY := float32(attrLen(n, "y", vp.H, fontPx, 0))
+	baseX := float32(attrLen(n, "x", vp.W, fontPx, 0) + attrLen(n, "dx", vp.W, fontPx, 0))
+	baseY := float32(attrLen(n, "y", vp.H, fontPx, 0) + attrLen(n, "dy", vp.H, fontPx, 0))
 
 	var emitRun func(node *xmlNode, x, y float32, anc textAnchor)
 	curX, curY := baseX, baseY
@@ -1161,7 +1198,7 @@ func (c *compiler) compileText(n *xmlNode, vp geom.RectF, fontPx float64, overri
 						fillOp = v
 					}
 				}
-				p := c.compilePaint(fillVal, fillOp, geom.RectF{X: float64(rx), Y: float64(ry), W: fontPx, H: fontPx}, c.resolveProp(node, override, "color"))
+				p := c.compilePaint(fillVal, fillOp, geom.RectF{X: float64(rx), Y: float64(ry), W: fontPx, H: fontPx}, vp, c.resolveProp(node, override, "color"))
 				if !p.hasColor && !p.hasGrad {
 					continue
 				}
@@ -1242,25 +1279,26 @@ func attrLen(n *xmlNode, key string, refPx, fontPx, def float64) float64 {
 	return res
 }
 
-func parseURLRef(val string) (string, bool) {
+func parseURLRef(val string) (string, string, bool) {
 	val = strings.TrimSpace(val)
 	if len(val) < 6 {
-		return "", false
+		return "", "", false
 	}
 	lower := strings.ToLower(val)
 	if !strings.HasPrefix(lower, "url(") {
-		return "", false
+		return "", "", false
 	}
 	closeParen := strings.IndexByte(val, ')')
 	if closeParen < 0 {
-		return "", false
+		return "", "", false
 	}
 	inner := strings.TrimSpace(val[4:closeParen])
 	inner = strings.Trim(inner, `"'`)
 	if !strings.HasPrefix(inner, "#") || len(inner) < 2 {
-		return "", false
+		return "", "", false
 	}
-	return inner[1:], true
+	fallback := strings.TrimSpace(val[closeParen+1:])
+	return inner[1:], fallback, true
 }
 
 func parseUnitFloat(s string) (float32, bool) {

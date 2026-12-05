@@ -26,6 +26,7 @@ type xmlNode struct {
 	props    []cssDecl
 	custom   map[string]string
 	resolved map[string]string
+	own      map[string]bool
 	parent   *xmlNode
 	children []*xmlNode
 	text     string

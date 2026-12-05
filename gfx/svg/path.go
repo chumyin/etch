@@ -418,9 +418,7 @@ func ParsePath(d string) ([]paint.PathCmd, error) {
 	if len(cmds) == 0 {
 		return nil, nil
 	}
-	out := make([]paint.PathCmd, len(cmds))
-	copy(out, cmds)
-	return out, nil
+	return cmds, nil
 }
 
 // MustParsePath parses d with ParsePath and panics if d is invalid.
@@ -470,10 +468,7 @@ func RectPath(x, y, w, h, rx, ry float32) []paint.PathCmd {
 		pb.CubicTo(x, y+ry-ky, x+rx-kx, y, x+rx, y)
 		pb.Close()
 	}
-	cmds := pb.Commands()
-	out := make([]paint.PathCmd, len(cmds))
-	copy(out, cmds)
-	return out
+	return pb.Commands()
 }
 
 // CirclePath builds a closed path for an SVG <circle>. Returns nil when r <= 0.
@@ -483,10 +478,7 @@ func CirclePath(cx, cy, r float32) []paint.PathCmd {
 	}
 	var pb paint.PathBuilder
 	pb.Circle(cx, cy, r)
-	cmds := pb.Commands()
-	out := make([]paint.PathCmd, len(cmds))
-	copy(out, cmds)
-	return out
+	return pb.Commands()
 }
 
 // EllipsePath builds a closed path for an SVG <ellipse>. Returns nil when rx <= 0 or ry <= 0.
@@ -496,10 +488,7 @@ func EllipsePath(cx, cy, rx, ry float32) []paint.PathCmd {
 	}
 	var pb paint.PathBuilder
 	pb.Ellipse(cx, cy, rx, ry)
-	cmds := pb.Commands()
-	out := make([]paint.PathCmd, len(cmds))
-	copy(out, cmds)
-	return out
+	return pb.Commands()
 }
 
 // LinePath builds a path for an SVG <line>.
@@ -556,9 +545,7 @@ func PolyPath(points string, closed bool) ([]paint.PathCmd, error) {
 	if len(cmds) == 0 {
 		return nil, nil
 	}
-	out := make([]paint.PathCmd, len(cmds))
-	copy(out, cmds)
-	return out, nil
+	return cmds, nil
 }
 
 type svgParser struct {

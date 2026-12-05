@@ -84,7 +84,7 @@ var (
 		"M14 4h4v16h-4Z",
 	)
 
-	Record = Def{
+	Record = CompileDef(Def{
 		Name:          "record",
 		ViewBoxW:      24,
 		ViewBoxH:      24,
@@ -100,7 +100,7 @@ var (
 				FillRule: paint.FillNonZero,
 			},
 		},
-	}
+	})
 
 	StepForward = StrokeDef("step-forward", 24, defaultStrokeWidth,
 		"M5 4l10 8-10 8V4Z",

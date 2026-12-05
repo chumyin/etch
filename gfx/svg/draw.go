@@ -165,16 +165,20 @@ func (d *Doc) DrawWith(p *paint.Painter, m paint.Mat2D, opts ...DrawOptions) {
 			d.emitStrokeOp(p, op, curCol, o)
 		case opText:
 			if o.TextShaper != nil && op.textStr != "" {
-				lay := o.TextShaper.Layout(op.textStr, op.textStyle)
+				scale := painterScale(p)
+				st := op.textStyle
+				st.Size *= scale
+				st.LetterSpacing *= scale
+				lay := o.TextShaper.Layout(op.textStr, st)
 				if lay != nil && len(lay.Lines) > 0 {
 					x := op.textPos.X
 					switch op.textAnchor {
 					case anchorMiddle:
-						x -= lay.Width * 0.5
+						x -= (lay.Width * 0.5) / scale
 					case anchorEnd:
-						x -= lay.Width
+						x -= lay.Width / scale
 					}
-					y := op.textPos.Y - lay.Lines[0].Baseline
+					y := op.textPos.Y - lay.Lines[0].Baseline/scale
 					col := resolveSolidPaint(op.paint, curCol, o)
 					if col.A > 0 {
 						p.Text(paint.PtF{X: x, Y: y}, lay, col)
@@ -225,16 +229,21 @@ func (d *Doc) emitFillOp(p *paint.Painter, op *drawOp, curCol paint.Color, o Dra
 	p.FillCompiledPathBrush(op.path, op.fillRule, brush)
 }
 
+func painterScale(p *paint.Painter) float32 {
+	xf := p.State().Transform
+	sx := float32(math.Hypot(float64(xf[0]), float64(xf[1])))
+	sy := float32(math.Hypot(float64(xf[2]), float64(xf[3])))
+	avg := 0.5 * (sx + sy)
+	if avg <= 1e-4 {
+		return 1
+	}
+	return avg
+}
+
 func (d *Doc) emitStrokeOp(p *paint.Painter, op *drawOp, curCol paint.Color, o DrawOptions) {
 	sw := op.strokeW
 	if op.nonScaling {
-		xf := p.State().Transform
-		sx := float32(math.Hypot(float64(xf[0]), float64(xf[1])))
-		sy := float32(math.Hypot(float64(xf[2]), float64(xf[3])))
-		avg := 0.5 * (sx + sy)
-		if avg > 1e-4 {
-			sw /= avg
-		}
+		sw /= painterScale(p)
 	}
 	if sw <= 0 {
 		return

@@ -68,6 +68,23 @@ func FillDef(name string, viewBox float32, d ...string) Def {
 	}
 }
 
+// CompileDef returns a copy of def with pre-hashed compiled paths for O(1)
+// GPU CurveTable lookups on every frame.
+func CompileDef(def Def) Def {
+	if len(def.Paths) == 0 {
+		return def
+	}
+	cp := make([]Path, len(def.Paths))
+	copy(cp, def.Paths)
+	for i := range cp {
+		if cp[i].compiled.Empty() && len(cp[i].Cmds) > 0 {
+			cp[i].compiled = paint.WrapPath(cp[i].Cmds)
+		}
+	}
+	def.Paths = cp
+	return def
+}
+
 // IconOpts configures rendering and accessibility metadata for Icon.
 type IconOpts struct {
 	Size        float32

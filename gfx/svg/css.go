@@ -635,6 +635,7 @@ func cascadeStyles(root *xmlNode, sh styleSheet, dark bool) {
 			return
 		}
 		n.resolved = nil
+		n.own = nil
 		n.custom = nil
 		var custom map[string]string
 		if n.parent != nil && len(n.parent.custom) > 0 {
@@ -731,15 +732,18 @@ func cascadeStyles(root *xmlNode, sh styleSheet, dark bool) {
 		n.custom = custom
 		if len(rawMap) > 0 || (n.parent != nil && len(n.parent.resolved) > 0) {
 			n.resolved = make(map[string]string, len(rawMap))
+			n.own = make(map[string]bool, len(rawMap))
 			for k, v := range rawMap {
 				if strings.EqualFold(v, "inherit") && n.parent != nil {
 					if pv, ok := n.parent.resolved[k]; ok {
 						n.resolved[k] = pv
+						n.own[k] = true
 					}
 					continue
 				}
 				if res, ok := resolveCSSVars(v, custom, 0, nil); ok {
 					n.resolved[k] = res
+					n.own[k] = true
 				}
 			}
 			if n.parent != nil {

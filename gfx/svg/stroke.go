@@ -78,9 +78,7 @@ func ExpandStroke(cmds []paint.PathCmd, st StrokeStyle) []paint.PathCmd {
 	if len(outCmds) == 0 {
 		return nil
 	}
-	out := make([]paint.PathCmd, len(outCmds))
-	copy(out, outCmds)
-	return out
+	return outCmds
 }
 
 type vec2 struct {
@@ -274,19 +272,21 @@ func applyDashing(subs []flatSubpath, dashes []float64, offset float64) []flatSu
 			rem = dashes[idx]
 		}
 		drawing := idx%2 == 0
+		firstStartedAtOrigin := drawing
 
 		segCount := len(sub.pts) - 1
 		if sub.closed {
 			segCount = len(sub.pts)
 		}
 
+		var subDashes []flatSubpath
 		var cur flatSubpath
 		advanceDash := func(pos vec2) {
 			if drawing && len(cur.pts) > 0 {
 				if len(cur.pts) == 1 {
 					cur.degenerate = true
 				}
-				out = append(out, cur)
+				subDashes = append(subDashes, cur)
 				cur = flatSubpath{}
 			}
 			idx = (idx + 1) % len(dashes)
@@ -338,11 +338,29 @@ func applyDashing(subs []flatSubpath, dashes []float64, offset float64) []flatSu
 			}
 		}
 		if drawing && len(cur.pts) > 0 {
-			if len(cur.pts) == 1 {
-				cur.degenerate = true
+			if sub.closed && firstStartedAtOrigin {
+				if len(subDashes) == 0 {
+					if len(cur.pts) > 1 && cur.pts[len(cur.pts)-1].sub(cur.pts[0]).len() < 1e-6 {
+						cur.pts = cur.pts[:len(cur.pts)-1]
+					}
+					cur.closed = true
+					subDashes = append(subDashes, cur)
+				} else if len(subDashes[0].pts) > 1 {
+					// Seamlessly merge trailing dash across vertex 0 onto subDashes[0] so
+					// closed dashed shapes get an interior join instead of split caps.
+					cur.pts = append(cur.pts, subDashes[0].pts[1:]...)
+					subDashes[0] = cur
+				} else {
+					subDashes = append(subDashes, cur)
+				}
+			} else {
+				if len(cur.pts) == 1 {
+					cur.degenerate = true
+				}
+				subDashes = append(subDashes, cur)
 			}
-			out = append(out, cur)
 		}
+		out = append(out, subDashes...)
 	}
 	return out
 }
@@ -456,44 +474,46 @@ func emitJoin(pb *paint.PathBuilder, pivot, u0, u1, n0, n1 vec2, hw, miterLimit 
 		return // collinear forward
 	}
 
-	// Select outer normals nA (incoming) and nB (outgoing) on the outside of the bend.
+	// Select outer normals nA (incoming) and nB (outgoing) on the outside of the bend,
+	// ordering wedge vertices clockwise in Y-down so FillNonZero never cancels subpixels.
 	var nA, nB vec2
+	var p1, p2 vec2
 	if cross >= 0 {
 		nA, nB = n0, n1
+		p1 = pivot.add(nA.mul(hw))
+		p2 = pivot.add(nB.mul(hw))
 	} else {
-		nA, nB = n0.mul(-1), n1.mul(-1)
+		nA, nB = n1.mul(-1), n0.mul(-1)
+		p1 = pivot.add(nA.mul(hw))
+		p2 = pivot.add(nB.mul(hw))
 	}
-	pA := pivot.add(nA.mul(hw))
-	pB := pivot.add(nB.mul(hw))
 
 	switch joinStyle {
 	case JoinBevel:
-		emitTri(pb, pivot, pA, pB)
+		emitTri(pb, pivot, p1, p2)
 	case JoinRound:
 		theta := math.Acos(min(max(nA.dot(nB), -1.0), 1.0))
 		if theta < 1e-4 {
 			return
 		}
 		pb.MoveTo(float32(pivot.x), float32(pivot.y))
-		pb.LineTo(float32(pA.x), float32(pA.y))
-		appendArcCubics(pb, pivot, nA, nB, hw, cross >= 0)
+		pb.LineTo(float32(p1.x), float32(p1.y))
+		appendArcCubics(pb, pivot, nA, nB, hw, true)
 		pb.Close()
 	case JoinMiter:
 		sinHalf := math.Sqrt(max(0, 0.5*(1.0+u0.dot(u1))))
 		if sinHalf < 1e-6 || (1.0/sinHalf) > miterLimit {
-			emitTri(pb, pivot, pA, pB)
+			emitTri(pb, pivot, p1, p2)
 			return
 		}
-		// Miter apex = pivot + (nA + nB) / |nA + nB| * (hw / cos(phi/2))
-		// Note |nA + nB| = 2*cos(phi/2) = 2*sinHalf -> apex = pivot + (nA + nB) * (hw / (2 * sinHalf^2))
 		sum := nA.add(nB)
 		denom := sum.dot(nA)
 		if math.Abs(denom) < 1e-9 {
-			emitTri(pb, pivot, pA, pB)
+			emitTri(pb, pivot, p1, p2)
 			return
 		}
 		apex := pivot.add(sum.mul(hw / denom))
-		emitQuadCCWNormalized(pb, pivot, pA, apex, pB)
+		emitQuadCCWNormalized(pb, pivot, p1, apex, p2)
 	}
 }
 
