@@ -16,6 +16,7 @@ type CanvasSink struct {
 	canvas      *Canvas
 	pathBuilder paint.PathBuilder
 	pathScratch []paint.PathCmd
+	stopScratch []scene.GradientStopGPU
 	overlay     bool
 }
 
@@ -36,6 +37,7 @@ func (s *CanvasSink) Reset(c *Canvas, overlay bool) {
 	s.pathBuilder.Reset()
 	s.pathScratch = s.pathScratch[:0]
 	if c != nil {
+		c.BeginBrushPass(overlay)
 		c.ResetPrimitives()
 	}
 }
@@ -99,7 +101,7 @@ func (s *CanvasSink) FillRect(st *paint.DrawState, r geom.RectF, radii [4]float3
 
 	s.pathBuilder.Reset()
 	s.pathBuilder.RoundedRect(float32(r.X), float32(r.Y), float32(r.W), float32(r.H), radii)
-	s.emitPath(st, s.pathBuilder.Commands(), false, paint.FillNonZero, 0, rgba)
+	s.emitPath(st, s.pathBuilder.Commands(), 0, false, paint.FillNonZero, 0, rgba, 0)
 }
 
 func (s *CanvasSink) Border(st *paint.DrawState, r geom.RectF, style paint.BorderStyle) {
@@ -154,7 +156,7 @@ func (s *CanvasSink) Border(st *paint.DrawState, r geom.RectF, style paint.Borde
 	}
 	s.pathBuilder.Reset()
 	s.pathBuilder.RoundedRect(float32(r.X)+half, float32(r.Y)+half, iw, ih, ir)
-	s.emitPath(st, s.pathBuilder.Commands(), true, paint.FillEvenOdd, style.Width, rgba)
+	s.emitPath(st, s.pathBuilder.Commands(), 0, true, paint.FillEvenOdd, style.Width, rgba, 0)
 }
 
 func (s *CanvasSink) emitClippedRect(st *paint.DrawState, x, y, w, h float32, rgba uint32) {
@@ -183,7 +185,7 @@ func (s *CanvasSink) Shadow(st *paint.DrawState, r geom.RectF, style paint.Shado
 	if !paint.IsAxisAlignedMat2D(st.Transform) {
 		s.pathBuilder.Reset()
 		s.pathBuilder.RoundedRect(float32(r.X)+style.OffsetX, float32(r.Y)+style.OffsetY, float32(r.W), float32(r.H), style.Radii)
-		s.emitPath(st, s.pathBuilder.Commands(), false, paint.FillNonZero, 0, eff.PremulRGBA8())
+		s.emitPath(st, s.pathBuilder.Commands(), 0, false, paint.FillNonZero, 0, eff.PremulRGBA8(), 0)
 		return
 	}
 	sx, sy := st.Transform[0], st.Transform[3]
@@ -220,7 +222,7 @@ func (s *CanvasSink) FillPath(st *paint.DrawState, cmds []paint.PathCmd, rule pa
 	if eff.A <= 0 {
 		return
 	}
-	s.emitPath(st, cmds, false, rule, 0, eff.PremulRGBA8())
+	s.emitPath(st, cmds, 0, false, rule, 0, eff.PremulRGBA8(), 0)
 }
 
 func (s *CanvasSink) StrokePath(st *paint.DrawState, cmds []paint.PathCmd, width float32, color paint.Color) {
@@ -231,11 +233,172 @@ func (s *CanvasSink) StrokePath(st *paint.DrawState, cmds []paint.PathCmd, width
 	if eff.A <= 0 {
 		return
 	}
-	s.emitPath(st, cmds, true, paint.FillEvenOdd, width, eff.PremulRGBA8())
+	s.emitPath(st, cmds, 0, true, paint.FillEvenOdd, width, eff.PremulRGBA8(), 0)
 }
 
-func (s *CanvasSink) emitPath(st *paint.DrawState, cmds []paint.PathCmd, isStroke bool, rule paint.FillRule, width float32, rgba uint32) {
-	if s.emitCurvePath(st, cmds, isStroke, rule, width, rgba) {
+func (s *CanvasSink) FillPathBrush(st *paint.DrawState, cmds []paint.PathCmd, hash uint64, rule paint.FillRule, brush paint.Brush) {
+	if !s.ready() || len(cmds) == 0 {
+		return
+	}
+	if brush.Kind == paint.BrushSolid {
+		eff := brush.Color.MulAlpha(st.Opacity)
+		if eff.A <= 0 {
+			return
+		}
+		s.emitPath(st, cmds, hash, false, rule, 0, eff.PremulRGBA8(), 0)
+		return
+	}
+	brushID, fallbackRGBA, ok := s.resolveBrush(st, brush)
+	if !ok {
+		return
+	}
+	s.emitPath(st, cmds, hash, false, rule, 0, fallbackRGBA, brushID)
+}
+
+func (s *CanvasSink) StrokePathBrush(st *paint.DrawState, cmds []paint.PathCmd, hash uint64, width float32, brush paint.Brush) {
+	if !s.ready() || len(cmds) == 0 || width <= 0 {
+		return
+	}
+	if brush.Kind == paint.BrushSolid {
+		eff := brush.Color.MulAlpha(st.Opacity)
+		if eff.A <= 0 {
+			return
+		}
+		s.emitPath(st, cmds, hash, true, paint.FillEvenOdd, width, eff.PremulRGBA8(), 0)
+		return
+	}
+	brushID, fallbackRGBA, ok := s.resolveBrush(st, brush)
+	if !ok {
+		return
+	}
+	s.emitPath(st, cmds, hash, true, paint.FillEvenOdd, width, fallbackRGBA, brushID)
+}
+
+func (s *CanvasSink) resolveBrush(st *paint.DrawState, brush paint.Brush) (scene.BrushID, uint32, bool) {
+	if len(brush.Stops) == 0 {
+		return 0, 0, false
+	}
+	if len(brush.Stops) == 1 {
+		eff := brush.Stops[0].Color.MulAlpha(st.Opacity)
+		if eff.A <= 0 {
+			return 0, 0, false
+		}
+		return 0, eff.PremulRGBA8(), true
+	}
+
+	var flags uint32
+	switch brush.Spread {
+	case paint.SpreadRepeat:
+		flags |= scene.BrushSpreadRepeat
+	case paint.SpreadReflect:
+		flags |= scene.BrushSpreadReflect
+	default:
+		flags |= scene.BrushSpreadClamp
+	}
+	switch brush.Interp {
+	case paint.InterpLinearRGB:
+		flags |= scene.BrushFlagInterpLinear
+	case paint.InterpOKLab:
+		flags |= scene.BrushFlagInterpOKLab
+	}
+
+	totalMat := st.Transform
+	if brush.Transform != (paint.Mat2D{}) {
+		totalMat = paint.MulMat2D(st.Transform, brush.Transform)
+	}
+
+	var bgpu scene.BrushGPU
+	bgpu.Flags = flags
+	switch brush.Kind {
+	case paint.BrushLinear:
+		bgpu.Kind = scene.BrushLinearGradient
+		dx := brush.P1.X - brush.P0.X
+		dy := brush.P1.Y - brush.P0.Y
+		d2 := dx*dx + dy*dy
+		q0x, q0y := paint.ApplyMat2D(totalMat, brush.P0.X, brush.P0.Y)
+		q1x, q1y := q0x+dx, q0y+dy
+		if d2 > 1e-10 {
+			lin := scene.Transform2D{totalMat[0], totalMat[1], totalMat[2], totalMat[3], 0, 0}
+			if inv, ok := scene.InvertTransform(lin); ok {
+				nx := (inv[0]*dx + inv[1]*dy) / d2
+				ny := (inv[2]*dx + inv[3]*dy) / d2
+				n2 := nx*nx + ny*ny
+				if n2 > 1e-12 {
+					q1x = q0x + nx/n2
+					q1y = q0y + ny/n2
+				}
+			} else {
+				q1x, q1y = paint.ApplyMat2D(totalMat, brush.P1.X, brush.P1.Y)
+			}
+		}
+		bgpu.P0 = [2]float32{q0x, q0y}
+		bgpu.P1 = [2]float32{q1x, q1y}
+	case paint.BrushRadial:
+		bgpu.Kind = scene.BrushRadialGradient
+		cx, cy := paint.ApplyMat2D(totalMat, brush.Center.X, brush.Center.Y)
+		sx, sy, avgScale := gpu.TransformScale(scene.Transform2D(totalMat))
+		if avgScale <= 0 {
+			avgScale = max(sx, sy)
+		}
+		if avgScale <= 0 {
+			avgScale = 1
+		}
+		bgpu.P0 = [2]float32{cx, cy}
+		bgpu.P1 = [2]float32{brush.InnerRadius * avgScale, brush.Radius * avgScale}
+	default:
+		eff := brush.Color.MulAlpha(st.Opacity)
+		if eff.A <= 0 {
+			return 0, 0, false
+		}
+		return 0, eff.PremulRGBA8(), true
+	}
+
+	var stackStops [16]scene.GradientStopGPU
+	var stops []scene.GradientStopGPU
+	if len(brush.Stops) <= len(stackStops) {
+		stops = stackStops[:len(brush.Stops)]
+	} else {
+		if cap(s.stopScratch) < len(brush.Stops) {
+			s.stopScratch = make([]scene.GradientStopGPU, len(brush.Stops))
+		}
+		stops = s.stopScratch[:len(brush.Stops)]
+	}
+	anyAlpha := false
+	for i, gs := range brush.Stops {
+		eff := gs.Color.MulAlpha(st.Opacity)
+		if eff.A > 0 {
+			anyAlpha = true
+		}
+		stops[i] = scene.GradientStopGPU{
+			Color:  eff.PremulArray(),
+			Offset: gs.Offset,
+		}
+	}
+	if !anyAlpha {
+		return 0, 0, false
+	}
+
+	bgpu.Color0 = stops[0].Color
+	bgpu.Color1 = stops[len(stops)-1].Color
+	bgpu.Stops = [2]float32{stops[0].Offset, stops[len(stops)-1].Offset}
+	if len(stops) > 2 || bgpu.Stops[0] > bgpu.Stops[1] {
+		bgpu.Stops = [2]float32{0, 1}
+	}
+
+	var passStops []scene.GradientStopGPU
+	if len(stops) > 2 || stops[0].Offset > stops[1].Offset {
+		passStops = stops
+	}
+	id, ok := s.canvas.AllocOrReuseBrush(bgpu, passStops)
+	fallback := brush.Stops[0].Color.MulAlpha(st.Opacity).PremulRGBA8()
+	if !ok {
+		return 0, fallback, true
+	}
+	return id, fallback, true
+}
+
+func (s *CanvasSink) emitPath(st *paint.DrawState, cmds []paint.PathCmd, hash uint64, isStroke bool, rule paint.FillRule, width float32, rgba uint32, brushID scene.BrushID) {
+	if s.emitCurvePath(st, cmds, hash, isStroke, rule, width, rgba, brushID) {
 		return
 	}
 	if paint.IsTranslationMat2D(st.Transform) {
@@ -271,7 +434,7 @@ func (s *CanvasSink) emitPath(st *paint.DrawState, cmds []paint.PathCmd, isStrok
 	}
 }
 
-func (s *CanvasSink) emitCurvePath(st *paint.DrawState, cmds []paint.PathCmd, isStroke bool, rule paint.FillRule, width float32, rgba uint32) bool {
+func (s *CanvasSink) emitCurvePath(st *paint.DrawState, cmds []paint.PathCmd, ck uint64, isStroke bool, rule paint.FillRule, width float32, rgba uint32, brushID scene.BrushID) bool {
 	curves := s.canvas.Scene().Curves()
 	if curves == nil {
 		return false
@@ -283,7 +446,9 @@ func (s *CanvasSink) emitCurvePath(st *paint.DrawState, cmds []paint.PathCmd, is
 		return false
 	}
 	autoClose := !isStroke
-	ck := hashPathCmds(cmds)
+	if ck == 0 {
+		ck = paint.HashPathCmds(cmds)
+	}
 	shapeID, bbox, ok := curves.Lookup(ck, autoClose)
 	if !ok {
 		shapeID, bbox, ok = curves.Intern(ck, autoClose, func(b *scene.CurveBuilder) {
@@ -326,6 +491,10 @@ func (s *CanvasSink) emitCurvePath(st *paint.DrawState, cmds []paint.PathCmd, is
 	} else if rule == paint.FillEvenOdd {
 		mode = scene.CurveFillEvenOdd
 	}
+	var flags scene.PrimitiveFlags
+	if brushID != 0 {
+		flags |= scene.PrimFlagGradient
+	}
 	pr := scene.CurvePrimitive(
 		s.canvas.layer,
 		shapeID,
@@ -333,33 +502,13 @@ func (s *CanvasSink) emitCurvePath(st *paint.DrawState, cmds []paint.PathCmd, is
 		[4]float32{float32(layerRect.X), float32(layerRect.Y), float32(layerRect.W), float32(layerRect.H)},
 		[4]float32{linInv[0], linInv[1], linInv[2], linInv[3]},
 		t[4], t[5], halfStroke, avgScale,
-		0, 0, rgba,
+		flags, 0, rgba,
 	)
+	if brushID != 0 {
+		pr.ExtraParamID = scene.ParamID(brushID)
+	}
 	s.canvas.AddPrimitive(pr)
 	return true
-}
-
-func hashPathCmds(cmds []paint.PathCmd) uint64 {
-	h := uint64(14695981039346656037) ^ (uint64(len(cmds)) * 0x9e3779b97f4a7c15)
-	for i := range cmds {
-		c := cmds[i]
-		h = (h ^ uint64(c.Op)) * 1099511628211
-		h = (h ^ uint64(math.Float32bits(c.X0))) * 1099511628211
-		h = (h ^ uint64(math.Float32bits(c.Y0))) * 1099511628211
-		h = (h ^ uint64(math.Float32bits(c.X1))) * 1099511628211
-		h = (h ^ uint64(math.Float32bits(c.Y1))) * 1099511628211
-		h = (h ^ uint64(math.Float32bits(c.X2))) * 1099511628211
-		h = (h ^ uint64(math.Float32bits(c.Y2))) * 1099511628211
-	}
-	h ^= h >> 30
-	h *= 0xbf58476d1ce4e5b9
-	h ^= h >> 27
-	h *= 0x94d049bb133111eb
-	h ^= h >> 31
-	if h == 0 {
-		h = 1
-	}
-	return h
 }
 
 func buildCurveFromPathCmds(b *scene.CurveBuilder, cmds []paint.PathCmd) {

@@ -34,6 +34,13 @@ type Canvas struct {
 	overBuf          []scene.Primitive
 	subChunks        []subChunkEntry
 	paths            *PathCache
+	baseBrushes      []scene.BrushID
+	overBrushes      []scene.BrushID
+	stageBrushes     []scene.BrushID
+	reuseBrushes        []scene.BrushID
+	reuseCursor         int
+	baseBrushPassActive bool
+	overBrushPassActive bool
 }
 
 // NewCanvas allocates a retained Canvas on s mapped to layer.
@@ -141,7 +148,129 @@ func (c *Canvas) SyncOverPaintOrder(sync *scene.ChunkOrderSync) {
 	}
 }
 
-// Clear frees base and overlay immediate chunks and clears transient hit regions
+// ResetPrimitives clears the staging primitive slice for immediate sink recording.
+func (c *Canvas) ResetPrimitives() {
+	if c == nil {
+		return
+	}
+	c.prims = c.prims[:0]
+}
+
+// BeginBrushPass prepares per-pass GPU brush reuse so steady-state vector redraws
+// update existing BrushTable slots in place with zero allocations or table growth.
+func (c *Canvas) BeginBrushPass(overlay bool) {
+	if c == nil {
+		return
+	}
+	if overlay {
+		c.reuseBrushes, c.overBrushes = c.overBrushes, c.reuseBrushes[:0]
+		c.overBrushPassActive = true
+	} else {
+		c.reuseBrushes, c.baseBrushes = c.baseBrushes, c.reuseBrushes[:0]
+		c.baseBrushPassActive = true
+	}
+	c.reuseCursor = 0
+	c.stageBrushes = c.stageBrushes[:0]
+}
+
+// AllocOrReuseBrush acquires a BrushTable ID for the current Sink pass, reusing
+// an existing slot from the previous commit of the same stream when available.
+func (c *Canvas) AllocOrReuseBrush(b scene.BrushGPU, stops []scene.GradientStopGPU) (scene.BrushID, bool) {
+	sc := c.Scene()
+	if sc == nil {
+		return 0, false
+	}
+	bt := sc.Brushes()
+	if bt == nil {
+		return 0, false
+	}
+	multi := len(stops) > 2
+	for c.reuseCursor < len(c.reuseBrushes) {
+		id := c.reuseBrushes[c.reuseCursor]
+		c.reuseCursor++
+		if id == 0 {
+			continue
+		}
+		var ok bool
+		if multi {
+			ok = bt.SetMultiStop(id, b, stops)
+		} else {
+			ok = bt.Set(id, b)
+		}
+		if ok {
+			c.stageBrushes = append(c.stageBrushes, id)
+			return id, true
+		}
+	}
+	var id scene.BrushID
+	var ok bool
+	if multi {
+		id, ok = bt.AllocMultiStop(b, stops)
+	} else {
+		id, ok = bt.Alloc(b)
+	}
+	if !ok {
+		return 0, false
+	}
+	c.stageBrushes = append(c.stageBrushes, id)
+	return id, true
+}
+
+func (c *Canvas) finishBrushPass(overlay bool) {
+	if c == nil {
+		return
+	}
+	var active bool
+	if overlay {
+		active = c.overBrushPassActive
+		c.overBrushPassActive = false
+	} else {
+		active = c.baseBrushPassActive
+		c.baseBrushPassActive = false
+	}
+	if !active {
+		if overlay {
+			c.freeBrushes(&c.overBrushes)
+		} else {
+			c.freeBrushes(&c.baseBrushes)
+		}
+		return
+	}
+	if sc := c.Scene(); sc != nil {
+		if bt := sc.Brushes(); bt != nil {
+			for _, id := range c.reuseBrushes[c.reuseCursor:] {
+				if id != 0 {
+					bt.Free(id)
+				}
+			}
+		}
+	}
+	c.reuseBrushes = c.reuseBrushes[:0]
+	c.reuseCursor = 0
+	if overlay {
+		c.overBrushes, c.stageBrushes = c.stageBrushes, c.overBrushes[:0]
+	} else {
+		c.baseBrushes, c.stageBrushes = c.stageBrushes, c.baseBrushes[:0]
+	}
+}
+
+func (c *Canvas) freeBrushes(ids *[]scene.BrushID) {
+	if len(*ids) == 0 {
+		return
+	}
+	if sc := c.Scene(); sc != nil {
+		if bt := sc.Brushes(); bt != nil {
+			for _, id := range *ids {
+				if id != 0 {
+					bt.Free(id)
+				}
+			}
+		}
+	}
+	*ids = (*ids)[:0]
+}
+
+// Clear frees base and overlay immediate chunks, brushes, and transient hit regions
 // while keeping the Canvas reusable (preserving retained sub-chunks and pinned images).
 func (c *Canvas) Clear() {
 	if c == nil {
@@ -149,6 +278,13 @@ func (c *Canvas) Clear() {
 	}
 	c.clearTransientHitRegions()
 	c.prims = c.prims[:0]
+	c.freeBrushes(&c.baseBrushes)
+	c.freeBrushes(&c.overBrushes)
+	c.freeBrushes(&c.stageBrushes)
+	c.freeBrushes(&c.reuseBrushes)
+	c.baseBrushPassActive = false
+	c.overBrushPassActive = false
+	c.reuseCursor = 0
 	if sc := c.Scene(); sc != nil {
 		freed := false
 		if c.chunk != 0 {
@@ -167,16 +303,9 @@ func (c *Canvas) Clear() {
 	}
 }
 
-// ResetPrimitives clears the staging primitive slice for immediate sink recording.
-func (c *Canvas) ResetPrimitives() {
-	if c == nil {
-		return
-	}
-	c.prims = c.prims[:0]
-}
-
 // CommitBase commits staged primitives into c's base chunk (or frees the base chunk if empty).
 func (c *Canvas) CommitBase() {
+	c.finishBrushPass(false)
 	sc := c.Scene()
 	if sc == nil {
 		return
@@ -196,6 +325,7 @@ func (c *Canvas) CommitBase() {
 
 // CommitOver commits staged primitives into c's overlay chunk (or frees it if empty).
 func (c *Canvas) CommitOver() {
+	c.finishBrushPass(true)
 	sc := c.Scene()
 	if sc == nil {
 		return
@@ -460,6 +590,13 @@ func (c *Canvas) Free() {
 		return
 	}
 	c.clearTransientHitRegions()
+	c.freeBrushes(&c.baseBrushes)
+	c.freeBrushes(&c.overBrushes)
+	c.freeBrushes(&c.stageBrushes)
+	c.freeBrushes(&c.reuseBrushes)
+	c.baseBrushPassActive = false
+	c.overBrushPassActive = false
+	c.reuseCursor = 0
 	if c.hasPersistHits && c.surf != nil {
 		if hitIdx := c.surf.Hit(); hitIdx != nil {
 			hitIdx.RemoveOwner(c.persistHitOwner)

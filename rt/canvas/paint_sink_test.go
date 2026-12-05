@@ -179,3 +179,145 @@ func BenchmarkCanvasSinkZeroAlloc(b *testing.B) {
 		cv.CommitBase()
 	}
 }
+
+func TestCanvasSinkPathGradientsAndBrushLeakFree(t *testing.T) {
+	var cv *canvas.Canvas
+	var sink canvas.CanvasSink
+	var painter paint.Painter
+	frameIdx := 0
+
+	var pb paint.PathBuilder
+	pb.Rect(0, 0, 80, 24)
+	unitBox := paint.NewPath(pb.Commands())
+
+	var pbCircle paint.PathBuilder
+	pbCircle.Circle(50, 50, 20)
+	circle := paint.NewPath(pbCircle.Commands())
+
+	h, err := enginetest.NewHarness(enginetest.HarnessOptions{
+		Width:  96,
+		Height: 96,
+		Callbacks: engine.Callbacks{
+			OnBuild: func(s *engine.Surface, _ content.DirtyScope) {
+				if cv == nil {
+					cv = canvas.NewCanvas(s, 0, 0)
+				}
+				sink.Reset(cv, false)
+				painter.Reset(&sink)
+				if frameIdx < 2 {
+					// Skewed anisotropic objectBoundingBox-style linear gradient:
+					// unit [0,1]^2 mapped to [8..88] x [8..32] with horizontal stops R->G->B.
+					lin := paint.LinearGradientBrush(
+						paint.PtF{X: 0, Y: 0},
+						paint.PtF{X: 1, Y: 0},
+						[]paint.GradientStop{
+							{Offset: 0, Color: paint.Hex(0xFF0000)},
+							{Offset: 0.5, Color: paint.Hex(0x00FF00)},
+							{Offset: 1, Color: paint.Hex(0x0000FF)},
+						},
+					)
+					lin.Transform = paint.Scale2D(80, 24)
+					painter.PushTranslate(8, 8)
+					painter.FillCompiledPathBrush(unitBox, paint.FillNonZero, lin)
+					painter.PopTransform()
+
+					// Radial gradient circle at (50,50).
+					rad := paint.RadialGradientBrush(
+						paint.PtF{X: 50, Y: 50}, 0, 20,
+						[]paint.GradientStop{
+							{Offset: 0, Color: paint.White},
+							{Offset: 1, Color: paint.Hex(0x1E40AF)},
+						},
+					)
+					painter.FillCompiledPathBrush(circle, paint.FillNonZero, rad)
+				}
+				cv.CommitBase()
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("NewHarness: %v", err)
+	}
+	defer h.Close()
+
+	baseDirty := len(h.Surface.Scene().Brushes().Entries())
+	h.Surface.MarkDirty(content.DirtyTree)
+	if !h.StepFrame(0) {
+		t.Fatal("frame 0 did not execute")
+	}
+	w, _, pix := h.Readback()
+	// Check left red, middle green, right blue along skewed/scaled linear rect y=20.
+	offL := (20*w + 12) * 4
+	offM := (20*w + 48) * 4
+	offR := (20*w + 84) * 4
+	if pix[offL] <= pix[offL+1] || pix[offL] <= pix[offL+2] {
+		t.Fatalf("expected red dominant on left, got RGBA=%v", pix[offL:offL+4])
+	}
+	if pix[offM+1] <= pix[offM] || pix[offM+1] <= pix[offM+2] {
+		t.Fatalf("expected green dominant in middle, got RGBA=%v", pix[offM:offM+4])
+	}
+	if pix[offR+2] <= pix[offR] || pix[offR+2] <= pix[offR+1] {
+		t.Fatalf("expected blue dominant on right, got RGBA=%v", pix[offR:offR+4])
+	}
+	// Check radial center (50, 50) is bright white.
+	offC := (50*w + 50) * 4
+	if pix[offC] < 220 || pix[offC+1] < 220 || pix[offC+2] < 220 {
+		t.Fatalf("expected bright center on radial gradient, got RGBA=%v", pix[offC:offC+4])
+	}
+
+	// Second build reuses exact BrushTable slots in place (no BrushTable growth).
+	frameIdx = 1
+	entriesAfter1 := len(h.Surface.Scene().Brushes().Entries())
+	h.Surface.MarkDirty(content.DirtyTree)
+	if !h.StepFrame(16 * 1e6) {
+		t.Fatal("frame 1 did not execute")
+	}
+	if got := len(h.Surface.Scene().Brushes().Entries()); got != entriesAfter1 {
+		t.Fatalf("expected in-place Brush reuse without table growth: got %d, want %d (base=%d)", got, entriesAfter1, baseDirty)
+	}
+
+	// Drawing empty stream + Free() releases all allocated brush slots cleanly (still reusable).
+	frameIdx = 2
+	h.Surface.MarkDirty(content.DirtyTree)
+	h.StepFrame(16 * 1e6)
+	cv.Free()
+}
+
+func BenchmarkCanvasSinkCompiledPathGradientZeroAlloc(b *testing.B) {
+	h, err := enginetest.NewHarness(enginetest.HarnessOptions{Width: 128, Height: 128})
+	if err != nil {
+		b.Fatalf("NewHarness: %v", err)
+	}
+	defer h.Close()
+
+	cv := canvas.NewCanvas(h.Surface, 0, 0)
+	defer cv.Free()
+
+	var pb paint.PathBuilder
+	pb.RoundedRect(0, 0, 64, 64, [4]float32{8, 8, 8, 8})
+	cp := paint.NewPath(pb.Commands())
+	stops := []paint.GradientStop{
+		{Offset: 0, Color: paint.Hex(0x38BDF8)},
+		{Offset: 0.5, Color: paint.Hex(0x6366F1)},
+		{Offset: 1, Color: paint.Hex(0xEC4899)},
+	}
+	lin := paint.LinearGradientBrush(paint.PtF{X: 0, Y: 0}, paint.PtF{X: 64, Y: 64}, stops)
+
+	var sink canvas.CanvasSink
+	var p paint.Painter
+
+	// Warmup first pass to intern curve and allocate reusable brush slot.
+	sink.Reset(cv, false)
+	p.Reset(&sink)
+	p.FillCompiledPathBrush(cp, paint.FillNonZero, lin)
+	cv.CommitBase()
+
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		sink.Reset(cv, false)
+		p.Reset(&sink)
+		p.FillCompiledPathBrush(cp, paint.FillNonZero, lin)
+		cv.CommitBase()
+	}
+}

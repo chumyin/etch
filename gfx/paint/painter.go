@@ -316,12 +316,72 @@ func (p *Painter) FillPath(cmds []PathCmd, rule FillRule, color Color) {
 	p.sink.FillPath(&p.cur, cmds, rule, color)
 }
 
+// FillCompiledPath fills a pre-hashed Path with zero per-frame path hashing.
+func (p *Painter) FillCompiledPath(path Path, rule FillRule, color Color) {
+	if !p.canEmit() || path.Empty() || color.A <= 0 {
+		return
+	}
+	p.sink.FillPathBrush(&p.cur, path.cmds, path.hash, rule, SolidBrush(color))
+}
+
+// FillPathBrush fills a vector path using brush.
+func (p *Painter) FillPathBrush(cmds []PathCmd, rule FillRule, brush Brush) {
+	if !p.canEmit() || len(cmds) == 0 || !brushVisible(brush) {
+		return
+	}
+	p.sink.FillPathBrush(&p.cur, cmds, 0, rule, brush)
+}
+
+// FillCompiledPathBrush fills a pre-hashed Path using brush with zero per-frame hashing.
+func (p *Painter) FillCompiledPathBrush(path Path, rule FillRule, brush Brush) {
+	if !p.canEmit() || path.Empty() || !brushVisible(brush) {
+		return
+	}
+	p.sink.FillPathBrush(&p.cur, path.cmds, path.hash, rule, brush)
+}
+
 // StrokePath strokes a vector path described by cmds with width in DIPs.
 func (p *Painter) StrokePath(cmds []PathCmd, width float32, color Color) {
 	if !p.canEmit() || len(cmds) == 0 || width <= 0 || color.A <= 0 {
 		return
 	}
 	p.sink.StrokePath(&p.cur, cmds, width, color)
+}
+
+// StrokeCompiledPath strokes a pre-hashed Path with width in DIPs and zero per-frame hashing.
+func (p *Painter) StrokeCompiledPath(path Path, width float32, color Color) {
+	if !p.canEmit() || path.Empty() || width <= 0 || color.A <= 0 {
+		return
+	}
+	p.sink.StrokePathBrush(&p.cur, path.cmds, path.hash, width, SolidBrush(color))
+}
+
+// StrokePathBrush strokes a vector path using brush.
+func (p *Painter) StrokePathBrush(cmds []PathCmd, width float32, brush Brush) {
+	if !p.canEmit() || len(cmds) == 0 || width <= 0 || !brushVisible(brush) {
+		return
+	}
+	p.sink.StrokePathBrush(&p.cur, cmds, 0, width, brush)
+}
+
+// StrokeCompiledPathBrush strokes a pre-hashed Path using brush with zero per-frame hashing.
+func (p *Painter) StrokeCompiledPathBrush(path Path, width float32, brush Brush) {
+	if !p.canEmit() || path.Empty() || width <= 0 || !brushVisible(brush) {
+		return
+	}
+	p.sink.StrokePathBrush(&p.cur, path.cmds, path.hash, width, brush)
+}
+
+func brushVisible(b Brush) bool {
+	if b.Kind == BrushSolid {
+		return b.Color.A > 0
+	}
+	for i := range b.Stops {
+		if b.Stops[i].Color.A > 0 {
+			return true
+		}
+	}
+	return false
 }
 
 // Line strokes a straight line segment from a to b with width in DIPs without heap allocation.

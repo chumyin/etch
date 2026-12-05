@@ -16,6 +16,8 @@ type Sink interface {
 	Shadow(st *DrawState, r geom.RectF, style ShadowStyle)
 	FillPath(st *DrawState, cmds []PathCmd, rule FillRule, color Color)
 	StrokePath(st *DrawState, cmds []PathCmd, width float32, color Color)
+	FillPathBrush(st *DrawState, cmds []PathCmd, hash uint64, rule FillRule, brush Brush)
+	StrokePathBrush(st *DrawState, cmds []PathCmd, hash uint64, width float32, brush Brush)
 	Image(st *DrawState, r geom.RectF, radii [4]float32, img gpu.ImageHandle, uv geom.RectF, tint Color)
 	Text(st *DrawState, pos PtF, layout *text.Layout, color Color)
 	OverlayFill(st *DrawState, r geom.RectF, radii [4]float32, color Color)

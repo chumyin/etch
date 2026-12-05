@@ -1,6 +1,11 @@
 package paint
 
-import "github.com/ekesti/etch/gfx/text"
+import (
+	"math"
+
+	"github.com/ekesti/etch/gfx/geom"
+	"github.com/ekesti/etch/gfx/text"
+)
 
 // PathOp identifies one geometric segment command inside a vector path.
 type PathOp uint8
@@ -193,3 +198,98 @@ func clampRadius(r, maxR float32) float32 {
 	}
 	return min(r, maxR)
 }
+
+// HashPathCmds computes a stable, non-zero FNV-1a + splitmix64 content hash
+// over cmds (returns 0 only when cmds is empty).
+func HashPathCmds(cmds []PathCmd) uint64 {
+	if len(cmds) == 0 {
+		return 0
+	}
+	h := uint64(14695981039346656037) ^ (uint64(len(cmds)) * 0x9e3779b97f4a7c15)
+	for i := range cmds {
+		c := cmds[i]
+		h = (h ^ uint64(c.Op)) * 1099511628211
+		h = (h ^ uint64(math.Float32bits(c.X0))) * 1099511628211
+		h = (h ^ uint64(math.Float32bits(c.Y0))) * 1099511628211
+		h = (h ^ uint64(math.Float32bits(c.X1))) * 1099511628211
+		h = (h ^ uint64(math.Float32bits(c.Y1))) * 1099511628211
+		h = (h ^ uint64(math.Float32bits(c.X2))) * 1099511628211
+		h = (h ^ uint64(math.Float32bits(c.Y2))) * 1099511628211
+	}
+	h ^= h >> 30
+	h *= 0xbf58476d1ce4e5b9
+	h ^= h >> 27
+	h *= 0x94d049bb133111eb
+	h ^= h >> 31
+	if h == 0 {
+		h = 1
+	}
+	return h
+}
+
+// PathBounds returns the axis-aligned control-point bounding box of cmds.
+func PathBounds(cmds []PathCmd) geom.RectF {
+	minX, minY := math.Inf(1), math.Inf(1)
+	maxX, maxY := math.Inf(-1), math.Inf(-1)
+	for i := range cmds {
+		c := cmds[i]
+		switch c.Op {
+		case PathMove, PathLine:
+			minX, maxX = min(minX, float64(c.X0)), max(maxX, float64(c.X0))
+			minY, maxY = min(minY, float64(c.Y0)), max(maxY, float64(c.Y0))
+		case PathQuad:
+			minX, maxX = min(minX, min(float64(c.X0), float64(c.X1))), max(maxX, max(float64(c.X0), float64(c.X1)))
+			minY, maxY = min(minY, min(float64(c.Y0), float64(c.Y1))), max(maxY, max(float64(c.Y0), float64(c.Y1)))
+		case PathCubic:
+			minX, maxX = min(minX, min(float64(c.X0), min(float64(c.X1), float64(c.X2)))), max(maxX, max(float64(c.X0), max(float64(c.X1), float64(c.X2))))
+			minY, maxY = min(minY, min(float64(c.Y0), min(float64(c.Y1), float64(c.Y2)))), max(maxY, max(float64(c.Y0), max(float64(c.Y1), float64(c.Y2))))
+		}
+	}
+	if minX > maxX || minY > maxY {
+		return geom.RectF{}
+	}
+	return geom.RectF{X: minX, Y: minY, W: maxX - minX, H: maxY - minY}
+}
+
+// Path is an immutable compiled vector path carrying a precomputed content hash
+// and control-point bounding box for zero-hashing steady-state GPU curve lookups.
+type Path struct {
+	cmds   []PathCmd
+	hash   uint64
+	bounds geom.RectF
+}
+
+// NewPath copies cmds and constructs a pre-hashed immutable Path.
+func NewPath(cmds []PathCmd) Path {
+	if len(cmds) == 0 {
+		return Path{}
+	}
+	cp := make([]PathCmd, len(cmds))
+	copy(cp, cmds)
+	return WrapPath(cp)
+}
+
+// WrapPath constructs a pre-hashed Path wrapping an immutable caller-owned slice
+// with zero heap allocations.
+func WrapPath(cmds []PathCmd) Path {
+	if len(cmds) == 0 {
+		return Path{}
+	}
+	return Path{
+		cmds:   cmds,
+		hash:   HashPathCmds(cmds),
+		bounds: PathBounds(cmds),
+	}
+}
+
+// Cmds returns the underlying path commands.
+func (p Path) Cmds() []PathCmd { return p.cmds }
+
+// Hash returns the precomputed content hash of p.
+func (p Path) Hash() uint64 { return p.hash }
+
+// Bounds returns the precomputed control-point bounding box of p.
+func (p Path) Bounds() geom.RectF { return p.bounds }
+
+// Empty reports whether p contains no commands.
+func (p Path) Empty() bool { return len(p.cmds) == 0 }

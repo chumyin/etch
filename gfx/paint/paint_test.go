@@ -249,6 +249,8 @@ func (noopSink) Border(*DrawState, geom.RectF, BorderStyle)                     
 func (noopSink) Shadow(*DrawState, geom.RectF, ShadowStyle)                             {}
 func (noopSink) FillPath(*DrawState, []PathCmd, FillRule, Color)                        {}
 func (noopSink) StrokePath(*DrawState, []PathCmd, float32, Color)                       {}
+func (noopSink) FillPathBrush(*DrawState, []PathCmd, uint64, FillRule, Brush)           {}
+func (noopSink) StrokePathBrush(*DrawState, []PathCmd, uint64, float32, Brush)          {}
 func (noopSink) Image(*DrawState, geom.RectF, [4]float32, gpu.ImageHandle, geom.RectF, Color) {}
 func (noopSink) Text(*DrawState, PtF, *text.Layout, Color)                              {}
 func (noopSink) OverlayFill(*DrawState, geom.RectF, [4]float32, Color)                  {}

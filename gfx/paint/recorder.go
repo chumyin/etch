@@ -36,6 +36,8 @@ type RecordOp struct {
 	Rect        geom.RectF
 	Radii       [4]float32
 	Color       Color
+	Brush       Brush
+	HasBrush    bool
 	Border      BorderStyle
 	Shadow      ShadowStyle
 	StrokeWidth float32
@@ -158,6 +160,59 @@ func (r *Recorder) StrokePath(st *DrawState, cmds []PathCmd, width float32, colo
 		Kind:        OpStrokePath,
 		State:       *st,
 		Color:       color.MulAlpha(st.Opacity),
+		StrokeWidth: width,
+		PathStart:   start,
+		PathLen:     len(cmds),
+	})
+}
+
+func cloneBrushScaled(b Brush, opacity float32) Brush {
+	b.Color = b.Color.MulAlpha(opacity)
+	if len(b.Stops) > 0 {
+		stops := make([]GradientStop, len(b.Stops))
+		for i, s := range b.Stops {
+			s.Color = s.Color.MulAlpha(opacity)
+			stops[i] = s
+		}
+		b.Stops = stops
+	}
+	return b
+}
+
+func (r *Recorder) FillPathBrush(st *DrawState, cmds []PathCmd, _ uint64, rule FillRule, brush Brush) {
+	start := len(r.pathData)
+	r.pathData = append(r.pathData, cmds...)
+	scaled := cloneBrushScaled(brush, st.Opacity)
+	col := scaled.Color
+	if scaled.Kind != BrushSolid && len(scaled.Stops) > 0 {
+		col = scaled.Stops[0].Color
+	}
+	r.ops = append(r.ops, RecordOp{
+		Kind:      OpFillPath,
+		State:     *st,
+		Color:     col,
+		Brush:     scaled,
+		HasBrush:  true,
+		FillRule:  rule,
+		PathStart: start,
+		PathLen:   len(cmds),
+	})
+}
+
+func (r *Recorder) StrokePathBrush(st *DrawState, cmds []PathCmd, _ uint64, width float32, brush Brush) {
+	start := len(r.pathData)
+	r.pathData = append(r.pathData, cmds...)
+	scaled := cloneBrushScaled(brush, st.Opacity)
+	col := scaled.Color
+	if scaled.Kind != BrushSolid && len(scaled.Stops) > 0 {
+		col = scaled.Stops[0].Color
+	}
+	r.ops = append(r.ops, RecordOp{
+		Kind:        OpStrokePath,
+		State:       *st,
+		Color:       col,
+		Brush:       scaled,
+		HasBrush:    true,
 		StrokeWidth: width,
 		PathStart:   start,
 		PathLen:     len(cmds),
