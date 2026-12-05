@@ -40,6 +40,7 @@ var (
 
 var builtinCommandNames = []string{
 	"buckets",
+	"capabilities",
 	"capture",
 	"commands",
 	"frames",

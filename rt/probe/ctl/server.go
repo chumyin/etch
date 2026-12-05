@@ -11,6 +11,7 @@ import (
 	"io"
 	"net"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -99,14 +100,31 @@ type streamTick struct {
 	Memory  []probe.MemSample        `json:"memory,omitempty"`
 }
 
+// FallbackHandler handles or proxies raw command lines that are neither local
+// builtins nor instance-registered commands.
+type FallbackHandler func(rawLine string) (Response, bool, error)
+
+// ServerOptions configures ListenWithOptions for standalone or aggregating ctl hosts.
+type ServerOptions struct {
+	Hooks          Hooks
+	Commands       map[string]RawCommandHandler
+	Fallback       FallbackHandler
+	Capabilities   func() Capabilities
+	DisableGlobals bool
+}
+
 // Server serves local JSON line commands & NDJSON telemetry streams over Unix socket or loopback TCP.
 type Server struct {
-	rec      *probe.Recorder
-	hooks    Hooks
-	network  string
-	addr     string
-	unixPath string
-	ln       net.Listener
+	rec            *probe.Recorder
+	hooks          Hooks
+	localCmds      map[string]RawCommandHandler
+	fallback       FallbackHandler
+	capFn          func() Capabilities
+	disableGlobals bool
+	network        string
+	addr           string
+	unixPath       string
+	ln             net.Listener
 
 	closed atomic.Bool
 	done   chan struct{}
@@ -129,6 +147,15 @@ func ListenEnv(rec *probe.Recorder, hooks Hooks) (*Server, error) {
 // "unix:///path/to.sock", "127.0.0.1:PORT", or "localhost:PORT").
 func Listen(addr string, rec *probe.Recorder, hooks Hooks) (*Server, error) {
 	if rec == nil {
+		rec = probe.Default()
+	}
+	return ListenWithOptions(addr, rec, ServerOptions{Hooks: hooks})
+}
+
+// ListenWithOptions binds a configurable local control server supporting instance-scoped
+// commands, global isolation (DisableGlobals), and upstream proxying (Fallback).
+func ListenWithOptions(addr string, rec *probe.Recorder, opts ServerOptions) (*Server, error) {
+	if rec == nil && !opts.DisableGlobals {
 		rec = probe.Default()
 	}
 	network, target, err := parseLocalAddr(addr)
@@ -154,15 +181,29 @@ func Listen(addr string, rec *probe.Recorder, hooks Hooks) (*Server, error) {
 		unixPath = target
 		_ = os.Chmod(target, 0o600)
 	}
+	var localCmds map[string]RawCommandHandler
+	if len(opts.Commands) > 0 {
+		localCmds = make(map[string]RawCommandHandler, len(opts.Commands))
+		for k, fn := range opts.Commands {
+			key := strings.ToLower(strings.TrimSpace(k))
+			if key != "" && fn != nil {
+				localCmds[key] = fn
+			}
+		}
+	}
 	s := &Server{
-		rec:      rec,
-		hooks:    hooks,
-		network:  network,
-		addr:     ln.Addr().String(),
-		unixPath: unixPath,
-		ln:       ln,
-		done:     make(chan struct{}),
-		conns:    make(map[net.Conn]struct{}, 4),
+		rec:            rec,
+		hooks:          opts.Hooks,
+		localCmds:      localCmds,
+		fallback:       opts.Fallback,
+		capFn:          opts.Capabilities,
+		disableGlobals: opts.DisableGlobals,
+		network:        network,
+		addr:           ln.Addr().String(),
+		unixPath:       unixPath,
+		ln:             ln,
+		done:           make(chan struct{}),
+		conns:          make(map[net.Conn]struct{}, 4),
 	}
 	s.wg.Add(1)
 	go s.acceptLoop()
@@ -292,150 +333,206 @@ func (s *Server) serveConn(conn net.Conn) {
 	}
 }
 
+func (s *Server) listCommands() []string {
+	var out []string
+	if s.disableGlobals {
+		out = []string{"ping", "commands", CmdCapabilities}
+	} else {
+		out = listAllCommands()
+	}
+	if s.rec != nil && s.disableGlobals {
+		for _, name := range builtinCommandNames {
+			if !slices.Contains(out, name) {
+				out = append(out, name)
+			}
+		}
+	}
+	for name := range s.localCmds {
+		if !slices.Contains(out, name) {
+			out = append(out, name)
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
 func (s *Server) dispatchLine(enc *json.Encoder, rawLine, cmd string, args []string) error {
+	rest := ""
+	if idx := strings.IndexAny(rawLine, " \t"); idx >= 0 {
+		rest = strings.TrimSpace(rawLine[idx+1:])
+	}
+
+	if fn := s.localCmds[cmd]; fn != nil {
+		v, err := fn(args, rest)
+		if err != nil {
+			return err
+		}
+		return writeOK(enc, v)
+	}
+
 	switch cmd {
 	case "ping":
 		return writeOK(enc, map[string]bool{"pong": true})
 
 	case "commands":
-		return writeOK(enc, listAllCommands())
+		return writeOK(enc, s.listCommands())
 
-	case "status":
-		return writeOK(enc, s.buildStatus())
+	case CmdCapabilities:
+		if s.capFn != nil {
+			caps := s.capFn()
+			if len(caps.Commands) == 0 {
+				caps.Commands = s.listCommands()
+			}
+			return writeOK(enc, caps)
+		}
+		return writeOK(enc, Capabilities{Commands: s.listCommands()})
+	}
 
-	case "mask":
-		if len(args) == 0 || strings.EqualFold(args[0], "get") {
+	if s.rec != nil {
+		switch cmd {
+		case "status":
+			return writeOK(enc, s.buildStatus())
+
+		case "mask":
+			if len(args) == 0 || strings.EqualFold(args[0], "get") {
+				return writeOK(enc, s.buildStatus())
+			}
+			op := strings.ToLower(args[0])
+			if len(args) < 2 {
+				return fmt.Errorf("usage: mask [get|set <spec>|add <spec>|clear <spec>]")
+			}
+			spec := strings.Join(args[1:], ",")
+			m := probe.ParseMask(spec)
+			switch op {
+			case "set":
+				s.rec.SetMask(m)
+			case "add":
+				s.rec.EnableMask(m)
+			case "clear":
+				s.rec.DisableMask(m)
+			default:
+				return fmt.Errorf("unknown mask op %q", op)
+			}
+			return writeOK(enc, s.buildStatus())
+
+		case "overlay":
+			if len(args) == 0 || strings.EqualFold(args[0], "get") {
+				return writeOK(enc, map[string]string{"overlay": overlayName(s.rec.Overlay())})
+			}
+			val := args[0]
+			if strings.EqualFold(val, "set") {
+				if len(args) < 2 {
+					return errors.New("usage: overlay set <off|damage|clips|rebuilds|layout|hits|all>")
+				}
+				val = args[1]
+			}
+			mode := probe.ParseOverlayMode(val)
+			s.rec.SetOverlay(mode)
+			return writeOK(enc, map[string]string{"overlay": overlayName(mode)})
+
+		case "summary":
+			sum := s.rec.Summary()
+			if len(args) > 0 && strings.EqualFold(args[0], "reset") {
+				s.rec.Reset()
+			}
+			return writeOK(enc, sum)
+
+		case "buckets":
+			since := int64(-1)
+			if len(args) > 0 {
+				v, err := strconv.ParseInt(args[0], 10, 64)
+				if err != nil {
+					return fmt.Errorf("invalid sinceSec %q: %w", args[0], err)
+				}
+				since = v
+			}
+			return writeOK(enc, s.rec.RecentBuckets(nil, since))
+
+		case "frames":
+			since, err := parseSinceSeq(args)
+			if err != nil {
+				return err
+			}
+			return writeOK(enc, s.rec.RecentSince(nil, since))
+
+		case "jank":
+			since, err := parseSinceSeq(args)
+			if err != nil {
+				return err
+			}
+			return writeOK(enc, s.rec.RecentJank(nil, since))
+
+		case "inputs":
+			since, err := parseSinceSeq(args)
+			if err != nil {
+				return err
+			}
+			return writeOK(enc, s.rec.RecentInputs(nil, since))
+
+		case "scopes":
+			since, err := parseSinceSeq(args)
+			if err != nil {
+				return err
+			}
+			return writeOK(enc, s.rec.RecentAttributionsSince(nil, since))
+
+		case "spans":
+			since, err := parseSinceSeq(args)
+			if err != nil {
+				return err
+			}
+			return writeOK(enc, spanBundle{
+				Stats:   s.rec.SpanStats(nil),
+				Records: s.rec.RecentSpans(nil, since),
+			})
+
+		case "memory":
+			gcStats := len(args) > 0 && strings.EqualFold(args[0], "gc")
+			var snap probe.MemSample
+			if s.hooks.SnapshotMemory != nil {
+				snap = s.hooks.SnapshotMemory(gcStats)
+			} else if gcStats {
+				probe.FillGoMemStats(&snap)
+			}
+			return writeOK(enc, memoryBundle{
+				Snapshot: snap,
+				Recent:   s.rec.RecentMemory(nil, 0),
+			})
+
+		case "trigger":
+			return s.handleTrigger(enc, args)
+
+		case "capture":
+			return s.handleCapture(enc, args)
+
+		case "reset":
+			s.rec.Reset()
+			return writeOK(enc, s.buildStatus())
+
+		case "release":
+			s.rec.Release()
 			return writeOK(enc, s.buildStatus())
 		}
-		op := strings.ToLower(args[0])
-		if len(args) < 2 {
-			return fmt.Errorf("usage: mask [get|set <spec>|add <spec>|clear <spec>]")
-		}
-		spec := strings.Join(args[1:], ",")
-		m := probe.ParseMask(spec)
-		switch op {
-		case "set":
-			s.rec.SetMask(m)
-		case "add":
-			s.rec.EnableMask(m)
-		case "clear":
-			s.rec.DisableMask(m)
-		default:
-			return fmt.Errorf("unknown mask op %q", op)
-		}
-		return writeOK(enc, s.buildStatus())
+	}
 
-	case "overlay":
-		if len(args) == 0 || strings.EqualFold(args[0], "get") {
-			return writeOK(enc, map[string]string{"overlay": overlayName(s.rec.Overlay())})
-		}
-		val := args[0]
-		if strings.EqualFold(val, "set") {
-			if len(args) < 2 {
-				return errors.New("usage: overlay set <off|damage|clips|rebuilds|layout|hits|all>")
-			}
-			val = args[1]
-		}
-		mode := probe.ParseOverlayMode(val)
-		s.rec.SetOverlay(mode)
-		return writeOK(enc, map[string]string{"overlay": overlayName(mode)})
-
-	case "summary":
-		sum := s.rec.Summary()
-		if len(args) > 0 && strings.EqualFold(args[0], "reset") {
-			s.rec.Reset()
-		}
-		return writeOK(enc, sum)
-
-	case "buckets":
-		since := int64(-1)
-		if len(args) > 0 {
-			v, err := strconv.ParseInt(args[0], 10, 64)
-			if err != nil {
-				return fmt.Errorf("invalid sinceSec %q: %w", args[0], err)
-			}
-			since = v
-		}
-		return writeOK(enc, s.rec.RecentBuckets(nil, since))
-
-	case "frames":
-		since, err := parseSinceSeq(args)
-		if err != nil {
-			return err
-		}
-		return writeOK(enc, s.rec.RecentSince(nil, since))
-
-	case "jank":
-		since, err := parseSinceSeq(args)
-		if err != nil {
-			return err
-		}
-		return writeOK(enc, s.rec.RecentJank(nil, since))
-
-	case "inputs":
-		since, err := parseSinceSeq(args)
-		if err != nil {
-			return err
-		}
-		return writeOK(enc, s.rec.RecentInputs(nil, since))
-
-	case "scopes":
-		since, err := parseSinceSeq(args)
-		if err != nil {
-			return err
-		}
-		return writeOK(enc, s.rec.RecentAttributionsSince(nil, since))
-
-	case "spans":
-		since, err := parseSinceSeq(args)
-		if err != nil {
-			return err
-		}
-		return writeOK(enc, spanBundle{
-			Stats:   s.rec.SpanStats(nil),
-			Records: s.rec.RecentSpans(nil, since),
-		})
-
-	case "memory":
-		gcStats := len(args) > 0 && strings.EqualFold(args[0], "gc")
-		var snap probe.MemSample
-		if s.hooks.SnapshotMemory != nil {
-			snap = s.hooks.SnapshotMemory(gcStats)
-		} else if gcStats {
-			probe.FillGoMemStats(&snap)
-		}
-		return writeOK(enc, memoryBundle{
-			Snapshot: snap,
-			Recent:   s.rec.RecentMemory(nil, 0),
-		})
-
-	case "trigger":
-		return s.handleTrigger(enc, args)
-
-	case "capture":
-		return s.handleCapture(enc, args)
-
-	case "reset":
-		s.rec.Reset()
-		return writeOK(enc, s.buildStatus())
-
-	case "release":
-		s.rec.Release()
-		return writeOK(enc, s.buildStatus())
-
-	default:
-		rest := ""
-		if idx := strings.IndexAny(rawLine, " \t"); idx >= 0 {
-			rest = strings.TrimSpace(rawLine[idx+1:])
-		}
+	if !s.disableGlobals {
 		if v, handled, err := dispatchRegisteredCommand(cmd, args, rest); handled {
 			if err != nil {
 				return err
 			}
 			return writeOK(enc, v)
 		}
-		return fmt.Errorf("unknown command %q", cmd)
 	}
+	if s.fallback != nil {
+		resp, handled, err := s.fallback(rawLine)
+		if err != nil {
+			return err
+		}
+		if handled {
+			return enc.Encode(resp)
+		}
+	}
+	return fmt.Errorf("unknown command %q", cmd)
 }
 
 func (s *Server) handleTrigger(enc *json.Encoder, args []string) error {

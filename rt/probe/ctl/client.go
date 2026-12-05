@@ -3,6 +3,7 @@ package ctl
 import (
 	"bufio"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"strings"
@@ -13,6 +14,8 @@ type Client struct {
 	conn net.Conn
 	rd   *bufio.Scanner
 }
+
+var _ DevClient = (*Client)(nil)
 
 // Dial connects to a local ctl Server at addr ("unix:///...", "/path.sock", or "127.0.0.1:PORT").
 func Dial(addr string) (*Client, error) {
@@ -47,6 +50,41 @@ func (c *Client) Command(line string) (Response, error) {
 		return Response{}, err
 	}
 	return c.ReadNext()
+}
+
+// DoJSON executes one command line and decodes resp.Data into dst when non-nil.
+func (c *Client) DoJSON(line string, dst any) error {
+	resp, err := c.Command(line)
+	if err != nil {
+		return err
+	}
+	if !resp.OK {
+		if resp.Error != "" {
+			return errors.New(resp.Error)
+		}
+		return errors.New("ctl: command failed")
+	}
+	if dst != nil && len(resp.Data) > 0 {
+		if err := json.Unmarshal(resp.Data, dst); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Capabilities queries supported DevTools capabilities, falling back cleanly to
+// querying `commands` when connected to a legacy standalone server.
+func (c *Client) Capabilities() (Capabilities, error) {
+	var caps Capabilities
+	err := c.DoJSON(CmdCapabilities, &caps)
+	if err == nil {
+		return caps, nil
+	}
+	var cmds []string
+	if ferr := c.DoJSON("commands", &cmds); ferr != nil {
+		return Capabilities{}, err
+	}
+	return Capabilities{Commands: cmds}, nil
 }
 
 // StartStream writes a stream command without closing; read events via ReadNext().
