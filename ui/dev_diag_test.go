@@ -3,10 +3,12 @@ package ui_test
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/ekesti/etch/gfx/geom"
+	"github.com/ekesti/etch/gfx/scene"
 	"github.com/ekesti/etch/rt/motion"
 	"github.com/ekesti/etch/rt/probe"
 	"github.com/ekesti/etch/rt/probe/ctl"
@@ -326,4 +328,127 @@ func TestNodeOverrideNonDestructiveAndCtl(t *testing.T) {
 	if outsidePx[0] != 0 || outsidePx[1] != 0 || outsidePx[2] != 0 {
 		t.Fatalf("expected black pixel at (100,50) after clear, got %v", outsidePx)
 	}
+}
+
+func TestAuditLayoutSkipsOffViewportInsideScrollContainer(t *testing.T) {
+	t.Setenv("ETCH_DEV", "1")
+	t.Setenv("ETCH_DEV_CTL", "")
+
+	scroll := ui.NewScrollState()
+	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+		ui.Box(c).Size(ui.Px(300), ui.Px(200)).Body(func() {
+			ui.Col(c).Size(ui.Px(260), ui.Px(160)).
+				ScrollState(scroll, ui.ScrollOpts{Axes: ui.ScrollVertical}).
+				Access(ui.Access{TestID: "scroller"}).
+				Body(func() {
+					for i := range 50 {
+						ui.Box(c).Size(ui.Px(200), ui.Px(24)).
+							Access(ui.Access{TestID: fmt.Sprintf("scroll-row-%d", i)})
+					}
+					// Horizontally outside viewport inside vertical-only scroll container: still off_viewport.
+					ui.Box(c).Pos(350, 10).Size(ui.Px(40), ui.Px(20)).
+						Access(ui.Access{TestID: "scroll-offscreen-x"})
+				})
+
+			// Unscrollable node outside viewport: still flagged off_viewport.
+			ui.Box(c).Pos(420, 40).Size(ui.Px(40), ui.Px(20)).
+				Access(ui.Access{TestID: "unscrollable-offscreen"})
+		})
+	}, uitest.TestViewOptions{Width: 300, Height: 200, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatalf("NewTestView: %v", err)
+	}
+	defer tv.Close()
+	tv.StepFrame(0)
+
+	audit := tv.View.DevAuditLayout()
+	offVP := make(map[string]ctl.LayoutIssue)
+	offVPCount := 0
+	for _, iss := range audit.Issues {
+		if iss.Kind != "off_viewport" {
+			continue
+		}
+		offVPCount++
+		if strings.HasPrefix(iss.TestID, "scroll-row-") {
+			t.Fatalf("unexpected off_viewport for vertical scroll child %q: %+v", iss.TestID, iss)
+		}
+		offVP[iss.TestID] = iss
+	}
+	if _, ok := offVP["scroll-offscreen-x"]; !ok {
+		t.Fatalf("expected off_viewport for horizontal overflow inside ScrollVertical container, got %+v", audit.Issues)
+	}
+	if _, ok := offVP["unscrollable-offscreen"]; !ok {
+		t.Fatalf("expected off_viewport for unscrollable offscreen node, got %+v", audit.Issues)
+	}
+	if offVPCount != 2 {
+		t.Fatalf("expected exactly 2 off_viewport issues, got %d (%+v)", offVPCount, audit.Issues)
+	}
+}
+
+func TestDevHighlightAndLayoutOverlayPremulColors(t *testing.T) {
+	t.Setenv("ETCH_DEV", "1")
+	t.Setenv("ETCH_DEV_CTL", "")
+
+	prevOverlay := probe.Default().Overlay()
+	probe.Default().SetOverlay(probe.OverlayLayout)
+	defer probe.Default().SetOverlay(prevOverlay)
+
+	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+		ui.Col(c).Size(ui.Px(300), ui.Px(200)).Bg(ui.Hex(0x111827)).Body(func() {
+			ui.Box(c).Size(ui.Px(100), ui.Px(50)).Bg(ui.Hex(0x1f2937)).Access(ui.Access{TestID: "target"})
+		})
+	}, uitest.TestViewOptions{Width: 300, Height: 200, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatalf("NewTestView: %v", err)
+	}
+	defer tv.Close()
+	tv.StepFrame(0)
+
+	var targetID ui.NodeID
+	for _, nd := range tv.View.DevTreeSnapshot() {
+		if nd.TestID == "target" {
+			targetID = nd.ID
+			break
+		}
+	}
+	if targetID == 0 {
+		t.Fatal("failed to locate target NodeID")
+	}
+
+	tv.View.DevHighlight(targetID)
+	tv.StepFrame(16 * time.Millisecond)
+
+	sc := tv.View.Surface().Scene()
+	plan := sc.LastPlan()
+	if plan == nil {
+		t.Fatal("expected non-nil FramePlan")
+	}
+
+	overlayPrims := 0
+	for _, b := range plan.Batches {
+		desc, ok := sc.Layers().Get(b.LayerID)
+		if !ok || desc.ZOrder != 1<<20 {
+			continue
+		}
+		for _, p := range plan.Primitives[b.Range.Start : b.Range.Start+b.Range.Count] {
+			overlayPrims++
+			if p.Flags&scene.PrimFlagInlineColor == 0 {
+				t.Fatalf("expected PrimFlagInlineColor on debug overlay prim, got flags=%#x", p.Flags)
+			}
+			r := uint8(p.InlineColor)
+			g := uint8(p.InlineColor >> 8)
+			bCh := uint8(p.InlineColor >> 16)
+			a := uint8(p.InlineColor >> 24)
+			if r > a || g > a || bCh > a {
+				t.Fatalf("non-premultiplied overlay InlineColor %#08x (R=%d G=%d B=%d A=%d)", p.InlineColor, r, g, bCh, a)
+			}
+		}
+	}
+	// Layout hairlines (at least 1 box * 4 edges) + highlight (1 fill + 4 edges).
+	if overlayPrims < 9 {
+		t.Fatalf("expected >= 9 debug overlay primitives (layout + highlight), got %d", overlayPrims)
+	}
+
+	tv.View.DevClearHighlight()
+	tv.StepFrame(32 * time.Millisecond)
 }

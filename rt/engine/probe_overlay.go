@@ -242,6 +242,7 @@ func (o *probeOverlay) syncBeforeFrame(s *Surface, dirty content.DirtyScope, mot
 	}
 
 	if len(o.debugBuf) > 0 {
+		// DebugRect.Color and FillColor must be premultiplied scene.PackRGBA8 (0xAABBGGRR).
 		for _, dr := range o.debugBuf {
 			edge := dr.Color
 			if edge == 0 {

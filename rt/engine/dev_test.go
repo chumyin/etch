@@ -141,6 +141,15 @@ func TestSurfaceDevTraceAndDebugRectsOverlay(t *testing.T) {
 	if !s.overlay.active() || s.overlay.primCount() == 0 {
 		t.Fatal("expected probe overlay chunk active for DebugRects")
 	}
+	for _, p := range s.Scene().Slab().ChunkPrimitives(s.overlay.chunk) {
+		if p.Flags&scene.PrimFlagInlineColor == 0 {
+			t.Fatalf("expected PrimFlagInlineColor on DebugRect primitive, got flags=%#x", p.Flags)
+		}
+		r, g, b, a := uint8(p.InlineColor), uint8(p.InlineColor>>8), uint8(p.InlineColor>>16), uint8(p.InlineColor>>24)
+		if r > a || g > a || b > a {
+			t.Fatalf("non-premultiplied DebugRect fallback InlineColor %#08x (R=%d G=%d B=%d A=%d)", p.InlineColor, r, g, b, a)
+		}
+	}
 
 	s.SetDebugRects(nil)
 	s.StepFrame(input.SurfaceEvent{Timestamp: 56 * time.Millisecond})

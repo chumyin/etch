@@ -917,7 +917,7 @@ func (v *View) syncDevDebugOverlay(includeLayout bool) {
 			}
 			rects = append(rects, engine.DebugRect{
 				Rect:      b,
-				Color:     0xa06366f1, // calm 1px indigo hairline, no fill wash on scroll
+				Color:     HexA(0x6366F1A0).PackRGBA8(), // calm 1px indigo hairline, no fill wash on scroll
 				FillColor: 0,
 				Stroke:    1,
 			})
@@ -930,8 +930,8 @@ func (v *View) syncDevDebugOverlay(includeLayout bool) {
 			if b.W > 0 && b.H > 0 {
 				rects = append(rects, engine.DebugRect{
 					Rect:      b,
-					Color:     0xecff4081,
-					FillColor: 0x1aff4081,
+					Color:     HexA(0x38BDF8E6).PackRGBA8(),
+					FillColor: HexA(0x38BDF824).PackRGBA8(),
 					Stroke:    1.5,
 				})
 			}
