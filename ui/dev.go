@@ -53,6 +53,16 @@ type devViewSnapshot struct {
 	FocusVisible bool             `json:"focus_visible,omitempty"`
 }
 
+const (
+	devViewRestoreWindow    = 1500 * time.Millisecond
+	devViewMaxRestorePasses = 16
+)
+
+var (
+	devViewNowFn = time.Now
+	devNoopFn    = func() {}
+)
+
 type viewDevState struct {
 	viewSeq           uint64
 	unsubs            []func()
@@ -60,6 +70,61 @@ type viewDevState struct {
 	layoutOverlayPrev bool
 	hasPendingRestore bool
 	pendingRestore    devViewSnapshot
+	restoreDeadline   time.Time
+	restorePasses     int
+}
+
+type devStateSlot[T any] struct {
+	state *State[T]
+	unsub func()
+}
+
+func (s *devStateSlot[T]) Dispose() {
+	if s.unsub != nil {
+		s.unsub()
+		s.unsub = nil
+	}
+}
+
+// PersistDev binds s to etch.OnReload under "ui.state."+key so its JSON-encoded
+// value survives dev reloads. Unmarshaling errors during reload (for example after
+// schema edits) are safely ignored so s keeps its initial value.
+// Outside dev mode (etch.IsDev() == false), PersistDev is a zero-cost no-op.
+func PersistDev[T any](key string, s *State[T]) func() {
+	if !etch.IsDev() || s == nil || strings.TrimSpace(key) == "" {
+		return devNoopFn
+	}
+	return etch.OnReload("ui.state."+key,
+		func() ([]byte, error) {
+			return json.Marshal(s.Peek())
+		},
+		func(b []byte) error {
+			var v T
+			if err := json.Unmarshal(b, &v); err != nil {
+				return err
+			}
+			s.Set(v)
+			return nil
+		},
+	)
+}
+
+// UseDevState creates a scope-pinned State[T] via Use(c, ...) whose JSON value is
+// preserved across dev reloads under key and automatically unregistered when the
+// scope unmounts. Outside dev mode (etch.IsDev() == false), it lowers directly to
+// Use(c, func() *State[T] { return NewState(initial) }) with zero wrapper overhead.
+func UseDevState[T any](c *Ctx, key string, initial T) *State[T] {
+	if !etch.IsDev() || strings.TrimSpace(key) == "" {
+		return Use(c, func() *State[T] { return NewState(initial) })
+	}
+	slot := Use(c, func() *devStateSlot[T] {
+		st := NewState(initial)
+		return &devStateSlot[T]{
+			state: st,
+			unsub: PersistDev(key, st),
+		}
+	})
+	return slot.state
 }
 
 type devTokenEntry struct {
@@ -223,7 +288,12 @@ func (v *View) attachDev() {
 				if err := json.Unmarshal(b, &snap); err != nil {
 					return err
 				}
+				if len(snap.Scrolls) == 0 && snap.FocusedKey == 0 {
+					return nil
+				}
 				d.pendingRestore = snap
+				d.restoreDeadline = devViewNowFn().Add(devViewRestoreWindow)
+				d.restorePasses = 0
 				d.hasPendingRestore = true
 				return nil
 			},
@@ -378,10 +448,19 @@ func (v *View) applyDevPostLayout() {
 		return
 	}
 	if d.hasPendingRestore {
-		rest := d.pendingRestore
-		d.hasPendingRestore = false
-		d.pendingRestore = devViewSnapshot{}
-		v.applyDevRestoreSnapshot(rest)
+		now := devViewNowFn()
+		if d.restoreDeadline.IsZero() {
+			d.restoreDeadline = now.Add(devViewRestoreWindow)
+		}
+		d.restorePasses++
+		finalPass := d.restorePasses >= devViewMaxRestorePasses || !now.Before(d.restoreDeadline)
+		v.applyDevRestorePass(&d.pendingRestore, finalPass)
+		if (len(d.pendingRestore.Scrolls) == 0 && d.pendingRestore.FocusedKey == 0) || finalPass {
+			d.hasPendingRestore = false
+			d.pendingRestore = devViewSnapshot{}
+			d.restoreDeadline = time.Time{}
+			d.restorePasses = 0
+		}
 	}
 
 	mode := probe.Default().Overlay()
@@ -412,26 +491,42 @@ func (v *View) syncDevOverlayIfActive(force bool) {
 	}
 }
 
-func (v *View) applyDevRestoreSnapshot(rest devViewSnapshot) {
+func (v *View) applyDevRestorePass(rest *devViewSnapshot, finalPass bool) {
 	if len(rest.Scrolls) > 0 && v.surf != nil && v.surf.Motion() != nil {
 		mot := v.surf.Motion()
 		changed := false
+		unclaimed := rest.Scrolls[:0]
 		for _, sc := range rest.Scrolls {
 			id := v.findNodeByKey(NodeKey(sc.Key))
 			if id == 0 {
+				unclaimed = append(unclaimed, sc)
 				continue
 			}
 			clIdx := v.nodes[id].coldLayout
 			if clIdx == 0 || int(clIdx) >= len(v.coldLayouts) {
+				unclaimed = append(unclaimed, sc)
 				continue
 			}
 			cl := &v.coldLayouts[clIdx]
 			if cl.scrollIdx == 0 || int(cl.scrollIdx) >= len(v.coldScrolls) {
+				unclaimed = append(unclaimed, sc)
+				continue
+			}
+			// Never overwrite if the user already scrolled this container.
+			if curX, curY := v.nodeScrollOffset(id); curX != 0 || curY != 0 {
 				continue
 			}
 			cs := &v.coldScrolls[cl.scrollIdx]
-			cx := min(max(sc.X, 0), max(cs.contentW-cs.viewportW, 0))
-			cy := min(max(sc.Y, 0), max(cs.contentH-cs.viewportH, 0))
+			maxX := max(cs.contentW-cs.viewportW, 0)
+			maxY := max(cs.contentH-cs.viewportH, 0)
+			readyX := sc.X <= 0 || cs.axes&ScrollHorizontal == 0 || maxX > 0
+			readyY := sc.Y <= 0 || cs.axes&ScrollVertical == 0 || maxY > 0
+			if !(readyX && readyY) && !finalPass {
+				unclaimed = append(unclaimed, sc)
+				continue
+			}
+			cx := min(max(sc.X, 0), maxX)
+			cy := min(max(sc.Y, 0), maxY)
 			if cs.trackX.IsValid() && cs.axes&ScrollHorizontal != 0 {
 				changed = mot.SetScrollOffset(cs.trackX, cx) || changed
 			}
@@ -446,13 +541,18 @@ func (v *View) applyDevRestoreSnapshot(rest devViewSnapshot) {
 				}
 			}
 		}
+		rest.Scrolls = unclaimed
 		if changed {
 			v.surf.MarkDirty(input.DirtyMotion)
 		}
 	}
 	if rest.FocusedKey != 0 {
-		if fid := v.findNodeByKey(NodeKey(rest.FocusedKey)); fid != 0 && v.isNodeFocusable(fid) {
+		if v.focusedNode != 0 {
+			// Preserve user focus if another node became focused first.
+			rest.FocusedKey = 0
+		} else if fid := v.findNodeByKey(NodeKey(rest.FocusedKey)); fid != 0 && v.isNodeFocusable(fid) {
 			v.setFocusedNode(fid, FocusOpts{Quiet: !rest.FocusVisible, PreventScroll: true}, rest.FocusVisible)
+			rest.FocusedKey = 0
 		}
 	}
 }

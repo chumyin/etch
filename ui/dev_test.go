@@ -8,6 +8,7 @@ import (
 	"time"
 	"unsafe"
 
+	"github.com/ekesti/etch"
 	"github.com/ekesti/etch/gfx/text"
 	"github.com/ekesti/etch/rt/probe"
 	"github.com/ekesti/etch/rt/probe/ctl"
@@ -18,6 +19,7 @@ func TestUIDevZeroOverheadWhenInactive(t *testing.T) {
 	t.Setenv("ETCH_DEV_CTL", "")
 	t.Setenv("ETCH_PROBE_ADDR", "")
 	t.Setenv("ETCH_DEV_STATE", "")
+	t.Setenv("ETCH_DEV_HOST", "")
 
 	if unsafe.Sizeof(hotNode{}) != 96 {
 		t.Fatalf("hotNode size = %d, want 96", unsafe.Sizeof(hotNode{}))
@@ -40,6 +42,21 @@ func TestUIDevZeroOverheadWhenInactive(t *testing.T) {
 
 	unreg := DevColor("unused", NewState(RGBA(0, 0, 0, 1)))
 	unreg()
+
+	var scopedState *State[int]
+	var tvScopedErr error
+	tvScoped, tvScopedErr := NewTestView(func(c *Ctx) {
+		scopedState = UseDevState(c, "inactive.count", 42)
+		PersistDev("inactive.direct", scopedState)()
+	}, TestViewOptions{Width: 100, Height: 60, Scale: 1, Backend: "software"})
+	if tvScopedErr != nil {
+		t.Fatalf("NewTestView scoped inactive: %v", tvScopedErr)
+	}
+	tvScoped.StepFrame(0)
+	tvScoped.Close()
+	if scopedState == nil || scopedState.Peek() != 42 {
+		t.Fatalf("expected UseDevState inactive initial 42, got %v", scopedState)
+	}
 
 	st := NewState(RGBA(0.2, 0.4, 0.6, 1))
 	allocs := testing.AllocsPerRun(20, func() {
@@ -160,6 +177,8 @@ func TestUIDevInspectorPickTokensAndCtl(t *testing.T) {
 }
 
 func TestUIDevScrollAndFocusHandover(t *testing.T) {
+	etch.ClearReloadState()
+	t.Cleanup(etch.ClearReloadState)
 	devViewSeq.Store(0)
 	tmp := t.TempDir()
 	stateFile := filepath.Join(tmp, "ui_reload.json")
@@ -232,8 +251,7 @@ func TestUIDevScrollAndFocusHandover(t *testing.T) {
 		t.Fatal("expected View.dev != nil under ETCH_DEV=1")
 	}
 	if !tv2.View.dev.hasPendingRestore {
-		tv2.View.dev.pendingRestore = snap1
-		tv2.View.dev.hasPendingRestore = true
+		t.Fatal("expected attachDev to load ui.view.1 pendingRestore automatically from ETCH_DEV_STATE")
 	}
 	tv2.StepFrame(0)
 	_, sy := scState2.Offset()
@@ -242,5 +260,240 @@ func TestUIDevScrollAndFocusHandover(t *testing.T) {
 	}
 	if fk, ok := tv2.View.FocusedKey(); !ok || uint64(fk) != snap1.FocusedKey {
 		t.Fatalf("restored focus = (%d, %v), want (%d, true)", fk, ok, snap1.FocusedKey)
+	}
+	if tv2.View.dev.hasPendingRestore {
+		t.Fatal("expected hasPendingRestore cleared once scroll + focus claimed")
+	}
+}
+
+func writeUIDevStateJSON(t *testing.T, dir string, state map[string]any) string {
+	t.Helper()
+	path := filepath.Join(dir, "ui_dev_state.json")
+	b, err := json.Marshal(map[string]any{"state": state})
+	if err != nil {
+		t.Fatalf("marshal ui dev state: %v", err)
+	}
+	if err := os.WriteFile(path, b, 0o600); err != nil {
+		t.Fatalf("write ui dev state: %v", err)
+	}
+	return path
+}
+
+func TestUIPersistDevAndSchemaMismatchIsolation(t *testing.T) {
+	etch.ClearReloadState()
+	t.Cleanup(etch.ClearReloadState)
+
+	type goodSchema struct {
+		Route string `json:"route"`
+		Page  int    `json:"page"`
+	}
+	type brokenSchema struct {
+		Count int `json:"count"`
+	}
+
+	tmp := t.TempDir()
+	stateFile := writeUIDevStateJSON(t, tmp, map[string]any{
+		"ui.state.good":   goodSchema{Route: "/invoices", Page: 3},
+		"ui.state.broken": map[string]any{"count": "not-an-int"},
+	})
+	t.Setenv("ETCH_DEV", "1")
+	t.Setenv("ETCH_DEV_CTL", "")
+	t.Setenv("ETCH_DEV_HOST", "")
+	t.Setenv("ETCH_DEV_STATE", stateFile)
+
+	good := NewState(goodSchema{Route: "/", Page: 1})
+	broken := NewState(brokenSchema{Count: 7})
+
+	u1 := PersistDev("good", good)
+	defer u1()
+	u2 := PersistDev("broken", broken)
+	defer u2()
+
+	if g := good.Peek(); g.Route != "/invoices" || g.Page != 3 {
+		t.Fatalf("expected good schema restored to {/invoices 3}, got %+v", g)
+	}
+	if b := broken.Peek(); b.Count != 7 {
+		t.Fatalf("expected broken schema to retain initial Count=7 safely, got %+v", b)
+	}
+}
+
+func TestUIUseDevStateLazySubSceneAndUnmountCleanup(t *testing.T) {
+	etch.ClearReloadState()
+	t.Cleanup(etch.ClearReloadState)
+
+	tmp := t.TempDir()
+	stateFile := writeUIDevStateJSON(t, tmp, map[string]any{
+		"ui.state.tabB.query": "active-customers",
+	})
+	t.Setenv("ETCH_DEV", "1")
+	t.Setenv("ETCH_DEV_CTL", "")
+	t.Setenv("ETCH_DEV_HOST", "")
+	t.Setenv("ETCH_DEV_STATE", stateFile)
+
+	showTabB := NewState(false)
+	var tabBState *State[string]
+	tv, err := NewTestView(func(c *Ctx) {
+		if showTabB.Get(c) {
+			ScopeWhen(c, true, func(c *Ctx) {
+				tabBState = UseDevState(c, "tabB.query", "default-query")
+				Text(c, tabBState.Get(c), text.Style{Size: 13})
+			})
+		}
+	}, TestViewOptions{Width: 200, Height: 80, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatalf("NewTestView: %v", err)
+	}
+	defer tv.Close()
+
+	// Frame 1: Tab B not mounted yet.
+	tv.StepFrame(0)
+	if tabBState != nil {
+		t.Fatal("expected Tab B unmounted on frame 1")
+	}
+
+	// Frame 2: Switch to Tab B -> lazy UseDevState claims saved value.
+	showTabB.Set(true)
+	tv.StepFrame(16 * time.Millisecond)
+	if tabBState == nil || tabBState.Peek() != "active-customers" {
+		t.Fatalf("expected Tab B lazy restore = %q, got %v", "active-customers", tabBState)
+	}
+
+	// Unmount Tab B -> Dispose() must unregister hook; remount must start clean at default.
+	showTabB.Set(false)
+	tv.StepFrame(32 * time.Millisecond)
+	showTabB.Set(true)
+	tv.StepFrame(48 * time.Millisecond)
+	if tabBState.Peek() != "default-query" {
+		t.Fatalf("expected fresh mount after unmount cleanup to use default, got %q", tabBState.Peek())
+	}
+}
+
+func TestUIMultiPassScrollAndFocusRestoreForLazySubScene(t *testing.T) {
+	etch.ClearReloadState()
+	t.Cleanup(etch.ClearReloadState)
+	devViewSeq.Store(0)
+
+	origNow := devViewNowFn
+	now := time.Unix(1700000100, 0)
+	devViewNowFn = func() time.Time { return now }
+	t.Cleanup(func() { devViewNowFn = origNow })
+
+	t.Setenv("ETCH_DEV", "1")
+	t.Setenv("ETCH_DEV_CTL", "")
+	t.Setenv("ETCH_DEV_HOST", "")
+	t.Setenv("ETCH_DEV_STATE", "")
+
+	scState := NewScrollState()
+	showSub := NewState(false)
+	itemsLoaded := NewState(false)
+	tick := NewState(0)
+	var scrollKey, btnKey NodeKey
+
+	buildFn := func(c *Ctx) {
+		_ = tick.Get(c)
+		Col(c).Size(Px(200), Px(100)).Body(func() {
+			sub := showSub.Get(c)
+			loaded := itemsLoaded.Get(c)
+			if sub {
+				sh := Col(c.KeyStr("sub-scroll")).ScrollState(scState, ScrollOpts{Axes: ScrollVertical}).Size(Px(200), Px(100))
+				scrollKey = sh.Key()
+				sh.Body(func() {
+					bh := Box(c.KeyStr("sub-btn")).Size(Px(180), Px(80)).Focusable()
+					btnKey = bh.Key()
+					if loaded {
+						c.KeyStr("sub-item-2")
+						Box(c).Size(Px(180), Px(160))
+					}
+				})
+			}
+		})
+	}
+
+	// Derive exact NodeKeys with sub-scene visible.
+	showSub.Set(true)
+	tvKeys, err := NewTestView(buildFn, TestViewOptions{Width: 200, Height: 100, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatalf("NewTestView keys: %v", err)
+	}
+	tvKeys.StepFrame(0)
+	tvKeys.Close()
+	if scrollKey == 0 || btnKey == 0 {
+		t.Fatalf("failed to resolve scrollKey=%d btnKey=%d", scrollKey, btnKey)
+	}
+
+	// Now simulate restarted View starting on root (sub-scene hidden).
+	showSub.Set(false)
+	itemsLoaded.Set(false)
+	tv, err := NewTestView(buildFn, TestViewOptions{Width: 200, Height: 100, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatalf("NewTestView restart: %v", err)
+	}
+	defer tv.Close()
+
+	tv.View.dev.pendingRestore = devViewSnapshot{
+		Scrolls: []devScrollEntry{
+			{Key: uint64(scrollKey), X: 0, Y: 75},
+			{Key: 999999999, X: 0, Y: 50}, // deleted container must expire eventually
+		},
+		FocusedKey:   uint64(btnKey),
+		FocusVisible: true,
+	}
+	tv.View.dev.restoreDeadline = now.Add(devViewRestoreWindow)
+	tv.View.dev.hasPendingRestore = true
+
+	// Frame 1: sub-scene unmounted -> nothing claimed yet.
+	tv.StepFrame(0)
+	if !tv.View.dev.hasPendingRestore || len(tv.View.dev.pendingRestore.Scrolls) != 2 {
+		t.Fatalf("expected both scroll entries retained before sub-scene mounts, got %+v", tv.View.dev.pendingRestore)
+	}
+
+	// Frame 2: sub-scene mounts with empty scroll list -> focus claimed immediately, scroll awaits items!
+	now = now.Add(100 * time.Millisecond)
+	showSub.Set(true)
+	tv.StepFrame(16 * time.Millisecond)
+	if fk, ok := tv.View.FocusedKey(); !ok || fk != btnKey {
+		t.Fatalf("expected sub-btn focused on mount, got (%d, %v) want %d", fk, ok, btnKey)
+	}
+	if tv.View.dev.pendingRestore.FocusedKey != 0 {
+		t.Fatal("expected FocusedKey cleared once claimed")
+	}
+	if _, sy := scState.Offset(); sy != 0 {
+		t.Fatalf("expected scroll Y=0 before async items load, got %.1f", sy)
+	}
+	if !tv.View.dev.hasPendingRestore || len(tv.View.dev.pendingRestore.Scrolls) != 2 {
+		t.Fatalf("expected scroll entries still waiting for contentH > viewportH, got %+v", tv.View.dev.pendingRestore)
+	}
+
+	// Frame 3: async items populate scroll list -> sub-scroll claims Y=75 cleanly!
+	now = now.Add(100 * time.Millisecond)
+	itemsLoaded.Set(true)
+	tv.StepFrame(32 * time.Millisecond)
+	if _, sy := scState.Offset(); sy != 75 {
+		t.Fatalf("expected restored scroll Y=75 after items loaded, got %.1f", sy)
+	}
+	if len(tv.View.dev.pendingRestore.Scrolls) != 1 || tv.View.dev.pendingRestore.Scrolls[0].Key != 999999999 {
+		t.Fatalf("expected only deleted scroll key left unclaimed, got %+v", tv.View.dev.pendingRestore.Scrolls)
+	}
+
+	// Frame 4: clock passes restore window -> next layout expires deleted key cleanly.
+	now = now.Add(2 * time.Second)
+	tick.Set(1)
+	tv.StepFrame(48 * time.Millisecond)
+	if tv.View.dev.hasPendingRestore {
+		t.Fatal("expected deleted restore entry to expire past devViewRestoreWindow")
+	}
+}
+
+func BenchmarkUIPersistDevInactive(b *testing.B) {
+	b.Setenv("ETCH_DEV", "")
+	b.Setenv("ETCH_DEV_CTL", "")
+	b.Setenv("ETCH_DEV_STATE", "")
+	b.Setenv("ETCH_DEV_HOST", "")
+	st := NewState(123)
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		unsub := PersistDev("bench.key", st)
+		unsub()
 	}
 }
