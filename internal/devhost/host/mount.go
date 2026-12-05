@@ -52,9 +52,11 @@ type mountManager struct {
 	devView      *ui.View
 	devRT        *engine.Runtime
 	devConn      *content.Conn
-	tracker      *driver.CompanionTracker
-	inFullScreen bool
-	closed       bool
+	tracker          *driver.CompanionTracker
+	inFullScreen     bool
+	userCustomWidth  bool
+	userCustomHeight bool
+	closed           bool
 }
 
 func newMountManager(h *Host) *mountManager {
@@ -370,9 +372,12 @@ func (m *mountManager) applyEffectiveOnMain(eff ctl.MountConfig) {
 			m.mu.Unlock()
 			return
 		}
+		m.mu.Lock()
+		customW, customH := m.userCustomWidth, m.userCustomHeight
+		m.mu.Unlock()
 		if m.devWin != nil && m.tracker != nil {
 			m.tracker.SetEdge(parseCompanionEdge(eff.Edge))
-			m.tracker.SetSize(companionSizeForConfig(eff))
+			m.tracker.SetSize(companionSizeForConfig(eff, customW, customH))
 			m.tracker.Sync()
 			m.devWin.ShowInactive()
 			return
@@ -524,7 +529,10 @@ func (m *mountManager) openExternalWindowOnMain(eff ctl.MountConfig, attached bo
 	m.devConn = conn
 
 	if attached {
-		m.tracker = driver.NewCompanionTracker(h.b, h.win, win, parseCompanionEdge(eff.Edge), companionSizeForConfig(eff), 2)
+		m.mu.Lock()
+		customW, customH := m.userCustomWidth, m.userCustomHeight
+		m.mu.Unlock()
+		m.tracker = driver.NewCompanionTracker(h.b, h.win, win, parseCompanionEdge(eff.Edge), companionSizeForConfig(eff, customW, customH), 2)
 		win.ShowInactive()
 		m.tracker.Sync()
 	} else {
@@ -956,8 +964,12 @@ func (w *devToolsWinHandler) Blurred() {
 	}
 }
 func (w *devToolsWinHandler) MenuItemClicked(int) {}
-func (w *devToolsWinHandler) Resized()            {}
-func (w *devToolsWinHandler) Moved()              {}
+func (w *devToolsWinHandler) Resized() {
+	if w.active() {
+		w.m.onDevWindowResizedOnMain()
+	}
+}
+func (w *devToolsWinHandler) Moved()             {}
 func (w *devToolsWinHandler) Minimized()          {}
 func (w *devToolsWinHandler) Restored()           {}
 func (w *devToolsWinHandler) Maximized()          {}
@@ -985,12 +997,88 @@ func parseCompanionEdge(edge string) driver.CompanionEdge {
 	}
 }
 
-func companionSizeForConfig(cfg ctl.MountConfig) driver.Size {
+func companionSizeForConfig(cfg ctl.MountConfig, customW, customH bool) driver.Size {
 	switch parseCompanionEdge(cfg.Edge) {
 	case driver.CompanionBottom, driver.CompanionTop:
-		return driver.Size{Height: cfg.Height}
+		w := 0
+		if customW && cfg.Width > 0 {
+			w = cfg.Width
+		}
+		return driver.Size{Width: w, Height: cfg.Height}
 	default:
-		return driver.Size{Width: cfg.Width}
+		h := 0
+		if customH && cfg.Height > 0 {
+			h = cfg.Height
+		}
+		return driver.Size{Width: cfg.Width, Height: h}
+	}
+}
+
+func (m *mountManager) onDevWindowResizedOnMain() {
+	if m == nil || m.devWin == nil {
+		return
+	}
+	var newW, newH int
+	var customW, customH bool
+	var changed bool
+
+	if m.tracker != nil {
+		sz, ok := m.tracker.AdoptCurrentSize()
+		if !ok {
+			return
+		}
+		changed = true
+		newW = sz.Width
+		newH = sz.Height
+		switch parseCompanionEdge(m.cfg.Edge) {
+		case driver.CompanionBottom, driver.CompanionTop:
+			if newW > 0 {
+				customW = true
+			}
+		default:
+			if newH > 0 {
+				customH = true
+			}
+		}
+	} else {
+		b := m.devWin.Bounds()
+		if b.Width <= 0 || b.Height <= 0 {
+			return
+		}
+		newW = b.Width
+		newH = b.Height
+		changed = true
+	}
+	if !changed {
+		return
+	}
+
+	m.mu.Lock()
+	if newW > 0 {
+		m.cfg.Width = newW
+		m.active.Width = newW
+	}
+	if newH > 0 {
+		m.cfg.Height = newH
+		m.active.Height = newH
+	}
+	if customW {
+		m.userCustomWidth = true
+	}
+	if customH {
+		m.userCustomHeight = true
+	}
+	cfg := m.cfg
+	st := m.st
+	m.mu.Unlock()
+
+	if st != nil && st.Mount.Peek() != cfg {
+		st.Mount.Set(cfg)
+	}
+	if m.h != nil && m.h.bridge != nil {
+		m.h.bridge.mountMu.Lock()
+		m.h.bridge.mount = cfg
+		m.h.bridge.mountMu.Unlock()
 	}
 }
 

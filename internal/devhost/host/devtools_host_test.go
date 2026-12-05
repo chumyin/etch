@@ -717,6 +717,88 @@ func TestAttachedPanelUsesFramelessNonMovableWingOptions(t *testing.T) {
 	}
 }
 
+func TestAttachedWingManualResizePersistsAcrossParentDrag(t *testing.T) {
+	prevDisplays := mock.Displays
+	mock.Displays = []driver.Display{{
+		ID:       1,
+		Primary:  true,
+		Bounds:   driver.Rect{X: 0, Y: 0, Width: 1600, Height: 900},
+		WorkArea: driver.Rect{X: 0, Y: 25, Width: 1600, Height: 875},
+	}}
+	t.Cleanup(func() { mock.Displays = prevDisplays })
+
+	mockB := mock.New()
+	mockB.AttachedPanelSupported = true
+	h, err := New(Config{
+		Backend:        mockB,
+		Addr:           "127.0.0.1:0",
+		CtlAddr:        "127.0.0.1:0",
+		GPUPref:        "software",
+		AppName:        "WingResizeTest",
+		AlwaysShowPill: true,
+	})
+	if err != nil {
+		t.Fatalf("host.New: %v", err)
+	}
+	hostDone := make(chan error, 1)
+	go func() { hostDone <- h.Run() }()
+	t.Cleanup(func() {
+		h.Quit()
+		<-hostDone
+	})
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) && !h.ready.Load() {
+		time.Sleep(5 * time.Millisecond)
+	}
+
+	h.onMainSync(func() {
+		if err := h.createWindowOnMain(proto.CreateWindow{Title: "Main", X: 100, Y: 80, Width: 640, Height: 480}, false); err != nil {
+			t.Fatalf("createWindowOnMain: %v", err)
+		}
+		h.win.SetBounds(driver.Rect{X: 100, Y: 80, Width: 640, Height: 480})
+	})
+
+	if _, err := h.ApplyMount(ctl.MountConfig{
+		Mode:   ctl.MountAttachedPanel,
+		Edge:   "right",
+		Open:   true,
+		Width:  360,
+		Height: 640,
+	}); err != nil {
+		t.Fatalf("ApplyMount attached_panel: %v", err)
+	}
+
+	wins := mockB.Windows()
+	if len(wins) != 2 {
+		t.Fatalf("expected 2 windows, got %d", len(wins))
+	}
+	wing := wins[1]
+
+	// User manually resizes the wing's width AND height, then drags the parent window.
+	h.onMainSync(func() {
+		cur := wing.Bounds()
+		cur.Width = 490
+		cur.Height = 360
+		wing.SetBounds(cur)
+	})
+
+	// Simulate dragging parent window via SetBounds + OnParentMovedOrResized.
+	h.onMainSync(func() {
+		h.win.SetBounds(driver.Rect{X: 220, Y: 130, Width: 640, Height: 480})
+		h.mount.OnParentMovedOrResized()
+	})
+
+	got := wing.Bounds()
+	want := driver.Rect{X: 220 + 640 + 2, Y: 130, Width: 490, Height: 360}
+	if got != want {
+		t.Fatalf("after parent drag wing reset manual size: got %+v, want %+v", got, want)
+	}
+	cfg := h.mount.config()
+	if cfg.Width != 490 || cfg.Height != 360 {
+		t.Fatalf("mountManager config did not persist manual size 490x360: %+v", cfg)
+	}
+}
+
 func TestPickerHoverIsZeroUpstreamIPC(t *testing.T) {
 	mockB := mock.New()
 	var clockMu sync.Mutex

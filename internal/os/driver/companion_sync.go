@@ -15,17 +15,19 @@ func SupportsAttachedPanel(b Backend) bool {
 // CompanionTracker keeps an external companion Window positioned flush against
 // an outer boundary of its parent Window within the parent's display work area.
 type CompanionTracker struct {
-	mu           sync.Mutex
-	b            Backend
-	parent       Window
-	companion    Window
-	edge         CompanionEdge
-	activeEdge   CompanionEdge
-	size         Size
-	gap          int
-	bounds       Rect
-	inFullScreen bool
-	hiddenByFS   bool
+	mu              sync.Mutex
+	b               Backend
+	parent          Window
+	companion       Window
+	edge            CompanionEdge
+	activeEdge      CompanionEdge
+	size            Size
+	gap             int
+	bounds          Rect
+	hasSyncedBounds bool
+	syncing         bool
+	inFullScreen    bool
+	hiddenByFS      bool
 }
 
 // NewCompanionTracker creates a tracker for parent and companion and computes the
@@ -51,6 +53,49 @@ func NewCompanionTracker(b Backend, parent, companion Window, edge CompanionEdge
 	return t
 }
 
+// AdoptCurrentSize inspects companion's current OS bounds and, when the user
+// manually resized width or height away from the tracker's last placed bounds,
+// persists those custom dimensions so subsequent parent drags preserve them.
+func (t *CompanionTracker) AdoptCurrentSize() (Size, bool) {
+	if t == nil {
+		return Size{}, false
+	}
+	t.mu.Lock()
+	if t.inFullScreen || t.syncing || t.companion == nil || !t.hasSyncedBounds {
+		sz := t.size
+		t.mu.Unlock()
+		return sz, false
+	}
+	companion := t.companion
+	t.mu.Unlock()
+
+	if isWindowClosed(companion) {
+		return Size{}, false
+	}
+	curBounds := companion.Bounds()
+	if curBounds.Width <= 0 || curBounds.Height <= 0 {
+		return Size{}, false
+	}
+
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if !t.hasSyncedBounds || t.syncing {
+		return t.size, false
+	}
+	changed := false
+	if curBounds.Width != t.bounds.Width {
+		t.size.Width = curBounds.Width
+		t.bounds.Width = curBounds.Width
+		changed = true
+	}
+	if curBounds.Height != t.bounds.Height {
+		t.size.Height = curBounds.Height
+		t.bounds.Height = curBounds.Height
+		changed = true
+	}
+	return t.size, changed
+}
+
 // Sync recomputes companion bounds via PlaceCompanion against the parent's
 // display work area and applies them via SetBounds without stealing focus.
 func (t *CompanionTracker) Sync() {
@@ -58,13 +103,15 @@ func (t *CompanionTracker) Sync() {
 		return
 	}
 	t.mu.Lock()
-	if t.inFullScreen || t.parent == nil || t.companion == nil {
+	if t.inFullScreen || t.parent == nil || t.companion == nil || t.syncing {
 		t.mu.Unlock()
 		return
 	}
 	b := t.b
 	parent := t.parent
 	companion := t.companion
+	hasSynced := t.hasSyncedBounds
+	prevBounds := t.bounds
 	edge := t.edge
 	size := t.size
 	gap := t.gap
@@ -74,17 +121,44 @@ func (t *CompanionTracker) Sync() {
 		return
 	}
 
+	curBounds := companion.Bounds()
+	if hasSynced && curBounds.Width > 0 && curBounds.Height > 0 {
+		adopted := false
+		if curBounds.Width != prevBounds.Width {
+			size.Width = curBounds.Width
+			adopted = true
+		}
+		if curBounds.Height != prevBounds.Height {
+			size.Height = curBounds.Height
+			adopted = true
+		}
+		if adopted {
+			t.mu.Lock()
+			t.size = size
+			t.mu.Unlock()
+		}
+	}
+
 	parentBounds := parent.Bounds()
 	workArea := workAreaForParent(b, parentBounds)
 	r, actualEdge := PlaceCompanion(parentBounds, edge, size, gap, workArea)
-	curBounds := companion.Bounds()
 
 	t.mu.Lock()
 	t.bounds = r
 	t.activeEdge = actualEdge
+	t.hasSyncedBounds = true
+	needSet := curBounds != r
+	if needSet {
+		t.syncing = true
+	}
 	t.mu.Unlock()
 
-	if curBounds != r {
+	if needSet {
+		defer func() {
+			t.mu.Lock()
+			t.syncing = false
+			t.mu.Unlock()
+		}()
 		companion.SetBounds(r)
 	}
 }
@@ -96,6 +170,7 @@ func (t *CompanionTracker) SetEdge(edge CompanionEdge) {
 	}
 	t.mu.Lock()
 	t.edge = edge
+	t.hasSyncedBounds = false
 	inFS := t.inFullScreen
 	t.mu.Unlock()
 	if !inFS {
@@ -110,6 +185,7 @@ func (t *CompanionTracker) SetSize(size Size) {
 	}
 	t.mu.Lock()
 	t.size = size
+	t.hasSyncedBounds = false
 	inFS := t.inFullScreen
 	t.mu.Unlock()
 	if !inFS {

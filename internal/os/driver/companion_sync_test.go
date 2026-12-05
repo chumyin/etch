@@ -454,3 +454,50 @@ func TestCompanionTrackerSkipsRedundantSetBoundsAndDefaultGap(t *testing.T) {
 		t.Fatalf("explicit zero-gap placement = (%+v, comp=%+v), want %+v", tr0.Bounds(), comp0.Bounds(), wantZero)
 	}
 }
+
+func TestCompanionTrackerPreservesManualResizeAcrossParentDrag(t *testing.T) {
+	setTestDisplays(t, []driver.Display{
+		{
+			ID:       1,
+			Primary:  true,
+			Bounds:   driver.Rect{X: 0, Y: 0, Width: 1440, Height: 900},
+			WorkArea: driver.Rect{X: 0, Y: 25, Width: 1440, Height: 875},
+		},
+	})
+
+	b, parent, comp, _, _ := newCompanionPair(t, true, driver.Rect{X: 200, Y: 100, Width: 600, Height: 420})
+	tr := driver.NewCompanionTracker(b, parent, comp, driver.CompanionRight, driver.Size{Width: 320}, 2)
+	wantInit := driver.Rect{X: 802, Y: 100, Width: 320, Height: 420}
+	if comp.Bounds() != wantInit {
+		t.Fatalf("initial bounds = %+v, want %+v", comp.Bounds(), wantInit)
+	}
+
+	// 1. User manually widens wing to 480 -> height still follows parent until manually changed.
+	comp.SetBounds(driver.Rect{X: 802, Y: 100, Width: 480, Height: 420})
+	sz, changed := tr.AdoptCurrentSize()
+	if !changed || sz.Width != 480 || sz.Height != 0 {
+		t.Fatalf("expected adopted width=480 height=0, got %+v changed=%v", sz, changed)
+	}
+
+	// Drag parent window -> wing moves along and keeps Width=480!
+	parent.SetBounds(driver.Rect{X: 260, Y: 140, Width: 600, Height: 420})
+	tr.Sync()
+	wantMovedW := driver.Rect{X: 862, Y: 140, Width: 480, Height: 420}
+	if comp.Bounds() != wantMovedW {
+		t.Fatalf("after parent drag expected Width=480 preserved, got %+v want %+v", comp.Bounds(), wantMovedW)
+	}
+
+	// 2. User manually resizes BOTH width=450 and height=310 -> subsequent parent drags preserve BOTH!
+	comp.SetBounds(driver.Rect{X: 862, Y: 140, Width: 450, Height: 310})
+	sz2, changed2 := tr.AdoptCurrentSize()
+	if !changed2 || sz2.Width != 450 || sz2.Height != 310 {
+		t.Fatalf("expected adopted 450x310, got %+v changed=%v", sz2, changed2)
+	}
+
+	parent.SetBounds(driver.Rect{X: 180, Y: 160, Width: 600, Height: 500})
+	tr.Sync()
+	wantMovedWH := driver.Rect{X: 782, Y: 160, Width: 450, Height: 310}
+	if comp.Bounds() != wantMovedWH {
+		t.Fatalf("after parent drag+resize expected 450x310 preserved, got %+v want %+v", comp.Bounds(), wantMovedWH)
+	}
+}
