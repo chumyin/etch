@@ -218,10 +218,13 @@ func (m *mountManager) OpenDiagnosticsTab() {
 	st := m.ensureStore()
 	_, _, warnCount, jankCount := isOverrideActive(st)
 	if jankCount > 0 {
-		st.ActiveTab.Set(devtools.TabPerf)
-		m.scheduleRefresh(devtools.RefreshMaskPerf)
+		st.JumpToJank(0)
+		m.scheduleRefresh(devtools.RefreshMaskPerf | devtools.RefreshMaskL1)
 	} else if warnCount > 0 {
 		st.ActiveTab.Set(devtools.TabControls)
+		if len(st.AuditLayout.Issues) > 0 && st.AuditLayout.Issues[0].NodeID != 0 {
+			st.SelectNode(st.AuditLayout.Issues[0].NodeID)
+		}
 		m.scheduleRefresh(devtools.RefreshMaskControls)
 	}
 	_ = m.Open()
@@ -785,6 +788,9 @@ func (m *mountManager) runRefreshMask(mask uint32) {
 		}
 		if mask&devtools.RefreshMaskPerf != 0 {
 			_ = st.RefreshPerfSync()
+		}
+		if mask&devtools.RefreshMaskL1 != 0 {
+			_ = st.RefreshL1Sync()
 		}
 		if mask&devtools.RefreshMaskControls != 0 {
 			_ = st.RefreshControlsSync()

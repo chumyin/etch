@@ -128,17 +128,10 @@ func renderAtlasPanel(c *ui.Ctx, st *Store) {
 			})
 			HairlineH(c)
 
-			// Per-tier occupancy hairline rows.
-			ui.Row(c.KeyStr("tiers-hdr")).W(ui.Fill).H(ui.Px(22)).
-				Bg(ColChrome).
-				Pad(ui.PadXY(8, 0)).
-				Align(ui.AlignSpaceBetween, ui.AlignCenter).
-				Body(func() {
-					ui.Text(c, "ATLAS TIERS", StyleSection()).
-						Fg(ColTextMuted).NoWrap(true).Truncate(ui.TruncateEnd).Shrink(1).MinW(ui.Px(0))
-					ui.Text(c, fmt.Sprintf("%d tiers · %d pages", len(atlas.Kinds), totalPages), StyleMonoSmall()).
-						Fg(ColTextDim).NoWrap(true).Shrink(0)
-				})
+			SectionHeader(c.KeyStr("tiers-hdr"), "ATLAS TIERS", func() {
+				ui.Text(c, fmt.Sprintf("%d tiers · %d pages", len(atlas.Kinds), totalPages), StyleMonoSmall()).
+					Fg(ColTextDim).NoWrap(true).Shrink(0)
+			})
 			HairlineH(c)
 
 			if len(atlas.Kinds) == 0 {
