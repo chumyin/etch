@@ -21,9 +21,10 @@ import (
 )
 
 const (
-	defaultWidth     = 960
-	defaultHeight    = 640
-	syncQueryTimeout = 15 * time.Millisecond
+	defaultWidth       = 960
+	defaultHeight      = 640
+	syncQueryTimeout   = 15 * time.Millisecond
+	hotPatchDiffWindow = 300 * time.Millisecond
 )
 
 // Config configures Process A's persistent Scene Host.
@@ -205,6 +206,7 @@ type Host struct {
 	clientRequestedFrame atomic.Bool
 	hasPendingReload     atomic.Bool
 	pendingSyncDur       atomic.Int64
+	pendingDiffUntilNS   atomic.Int64
 
 	dispatchMu sync.Mutex
 	dispatchQ  []func()
@@ -284,8 +286,38 @@ func (h *Host) StateVaultStats() (keys, totalBytes int) {
 	return h.vault.Stats()
 }
 
+// BeginHotPatch arms the unified reload pill and changed-region diff window
+// for an in-process Tier 0 literal or token patch (without showing a build spinner).
+func (h *Host) BeginHotPatch() {
+	h.pendingSyncDur.Store(0)
+	h.hasPendingReload.Store(true)
+	if h.overlay.DiffEnabled() {
+		h.pendingDiffUntilNS.Store(h.nowFn().Add(hotPatchDiffWindow).UnixNano())
+	}
+}
+
+// CancelHotPatch clears pending hot-patch reload/diff flags if a patch fails or
+// promotes to a full Tier 1 rebuild.
+func (h *Host) CancelHotPatch() {
+	h.pendingDiffUntilNS.Store(0)
+	h.hasPendingReload.Store(false)
+}
+
+func (h *Host) isHotPatchDiffPending(nowNS int64) bool {
+	until := h.pendingDiffUntilNS.Load()
+	if until == 0 {
+		return false
+	}
+	if nowNS > until {
+		h.pendingDiffUntilNS.CompareAndSwap(until, 0)
+		return false
+	}
+	return true
+}
+
 // SetBuilding switches the Etch overlay into the animated building tooltip state.
 func (h *Host) SetBuilding(reason string) {
+	h.pendingDiffUntilNS.Store(0)
 	h.pendingSyncDur.Store(0)
 	h.hasPendingReload.Store(true)
 	h.overlay.SetBuilding(reason)
@@ -308,6 +340,7 @@ func (h *Host) SetSynced(dur time.Duration) {
 // SetError displays a Vite-like compile/crash error card over the live window.
 // If no window exists yet (initial build failed), opens a standby Etch window.
 func (h *Host) SetError(title, details string) {
+	h.pendingDiffUntilNS.Store(0)
 	h.hasPendingReload.Store(false)
 	h.overlay.SetError(title, details)
 	h.postMain(func() {
@@ -337,6 +370,7 @@ func (h *Host) SetError(title, details string) {
 
 // ClearOverlay hides any active overlay and repaints the underlying app frame.
 func (h *Host) ClearOverlay() {
+	h.pendingDiffUntilNS.Store(0)
 	h.hasPendingReload.Store(false)
 	h.overlay.SetHidden()
 	h.requestOverlayFrame(driver.FrameImmediate)
@@ -344,6 +378,9 @@ func (h *Host) ClearOverlay() {
 
 // SetDiffEnabled toggles cross-reload changed-area highlighting on live reloads.
 func (h *Host) SetDiffEnabled(enabled bool) {
+	if !enabled {
+		h.pendingDiffUntilNS.Store(0)
+	}
 	h.overlay.SetDiffEnabled(enabled)
 	h.requestOverlayFrame(driver.FrameImmediate)
 }
@@ -657,12 +694,18 @@ func (h *Host) serveClient(conn net.Conn) {
 					return
 				}
 				wasReset := h.needReset || ready.Full
+				hotDiff := false
+				if !wasReset && h.pendingDiffUntilNS.Load() != 0 {
+					hotDiff = h.isHotPatchDiffPending(h.nowFn().UnixNano())
+				}
+				wantDiff := (wasReset || hotDiff) && h.overlay.DiffEnabled() && h.hasAppFrame.Load()
 				var prevSnap []primSig
-				if wasReset && h.overlay.DiffEnabled() && h.hasAppFrame.Load() {
+				if wantDiff {
 					prevSnap = snapshotFramePrimitives(&h.appPlan, h.appRes)
 				}
 				if wasReset {
 					h.needReset = false
+					h.pendingDiffUntilNS.Store(0)
 					h.resetAppStateForNewClient()
 				}
 
@@ -683,9 +726,13 @@ func (h *Host) serveClient(conn net.Conn) {
 					return
 				}
 
-				if wasReset && h.overlay.DiffEnabled() && len(prevSnap) > 0 {
+				if wantDiff && len(prevSnap) > 0 {
 					curSnap := snapshotFramePrimitives(&h.appPlan, h.appRes)
-					h.overlay.SetDiffRects(diffFrameSnapshots(prevSnap, curSnap, planDIPViewport(&h.appPlan)))
+					rects := diffFrameSnapshots(prevSnap, curSnap, planDIPViewport(&h.appPlan))
+					if wasReset || len(rects) > 0 {
+						h.pendingDiffUntilNS.Store(0)
+						h.overlay.SetDiffRects(rects)
+					}
 				}
 				if wasReset {
 					// Newly restarted app frames carry initial slab versions; force clean full-surface damage.

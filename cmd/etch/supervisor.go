@@ -56,15 +56,17 @@ type supervisorConfig struct {
 	LiveMode      bool
 	LiveDiff      bool
 	NoTier0       bool
-	LiveHostAddr  string
-	OnBuilding    func(reason string)
-	OnBuildError  func(title, errText string)
-	OnSynced      func(totalDur time.Duration)
-	OnChildCrash  func(stderrTail string)
-	OnToggleDiff  func() bool
-	OnClearVault  func()
-	OnHostRestart func(reason string)
-	OnTier0Patch  func(count int, dur time.Duration)
+	LiveHostAddr     string
+	OnBuilding       func(reason string)
+	OnBuildError     func(title, errText string)
+	OnSynced         func(totalDur time.Duration)
+	OnChildCrash     func(stderrTail string)
+	OnToggleDiff     func() bool
+	OnClearVault     func()
+	OnHostRestart    func(reason string)
+	OnBeginHotPatch  func()
+	OnCancelHotPatch func()
+	OnTier0Patch     func(count int, dur time.Duration)
 
 	OnSwap        func(pid int, buildDur, swapDur time.Duration)
 	OnBuildFailed func(errText string)
@@ -736,11 +738,31 @@ func (s *devSupervisor) clearReloadState() {
 	}
 }
 
+func (s *devSupervisor) startHotPatch() func(ok bool, dur time.Duration) {
+	if s.cfg.OnBeginHotPatch != nil {
+		s.cfg.OnBeginHotPatch()
+	}
+	return func(ok bool, dur time.Duration) {
+		if ok {
+			if s.cfg.OnSynced != nil {
+				s.cfg.OnSynced(dur)
+			}
+		} else if s.cfg.OnCancelHotPatch != nil {
+			s.cfg.OnCancelHotPatch()
+		}
+	}
+}
+
 func (s *devSupervisor) applyTier0Patches(patches []etch.DevParamPatch) (bool, string) {
 	payload, err := json.Marshal(patches)
 	if err != nil {
 		return false, err.Error()
 	}
+	finish := s.startHotPatch()
+	applied := false
+	var dur time.Duration
+	defer func() { finish(applied, dur) }()
+
 	start := time.Now()
 	cl, err := ctl.Dial(s.cfg.CtlAddr)
 	if err != nil {
@@ -772,11 +794,9 @@ func (s *devSupervisor) applyTier0Patches(patches []etch.DevParamPatch) (bool, s
 	if s.tier0 != nil {
 		s.tier0.CommitPatches(patches)
 	}
-	dur := time.Since(start)
+	dur = time.Since(start)
+	applied = true
 	s.reloads++
-	if s.cfg.OnSynced != nil {
-		s.cfg.OnSynced(dur)
-	}
 	if s.cfg.OnTier0Patch != nil {
 		s.cfg.OnTier0Patch(out.Applied, dur)
 	}
@@ -809,6 +829,11 @@ func (s *devSupervisor) applyTokenFiles(paths []string) {
 	if err != nil {
 		return
 	}
+	finish := s.startHotPatch()
+	applied := false
+	var dur time.Duration
+	defer func() { finish(applied, dur) }()
+
 	start := time.Now()
 	cl, err := ctl.Dial(s.cfg.CtlAddr)
 	if err != nil {
@@ -826,8 +851,10 @@ func (s *devSupervisor) applyTokenFiles(paths []string) {
 		s.ui.logError("token apply failed", fmt.Sprintf("%v %s", err, msg))
 		return
 	}
+	dur = time.Since(start)
+	applied = true
 	s.ui.logAction("tokens", fmt.Sprintf("hot-patched %d key(s) in %s %s",
-		len(merged), s.ui.st.boldCyan(formatDuration(time.Since(start))), s.ui.st.dim("(0 rebuilds)")))
+		len(merged), s.ui.st.boldCyan(formatDuration(dur)), s.ui.st.dim("(0 rebuilds)")))
 }
 
 func (s *devSupervisor) ctlSimple(cmdLine string) (ctl.Response, error) {

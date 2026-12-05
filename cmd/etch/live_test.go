@@ -345,9 +345,11 @@ func main() {
 		OnBuildError:  func(title, text string) { liveHost.SetError(title, text) },
 		OnSynced:      func(d time.Duration) { liveHost.SetSynced(d) },
 		OnChildCrash:  func(tail string) { liveHost.SetError("App Crashed", tail) },
-		OnClearVault:  liveHost.ClearStateVault,
-		OnHostRestart: func(reason string) { liveHost.ClearStateVault(); liveHost.SetBuilding("Tier 3 · " + reason) },
-		OnTier0Patch:  func(n int, _ time.Duration) { tier0Ch <- n },
+		OnClearVault:     liveHost.ClearStateVault,
+		OnHostRestart:    func(reason string) { liveHost.ClearStateVault(); liveHost.SetBuilding("Tier 3 · " + reason) },
+		OnBeginHotPatch:  liveHost.BeginHotPatch,
+		OnCancelHotPatch: liveHost.CancelHotPatch,
+		OnTier0Patch:     func(n int, _ time.Duration) { tier0Ch <- n },
 		OnSwap: func(_ int, _, _ time.Duration) {
 			mu.Lock()
 			swaps++

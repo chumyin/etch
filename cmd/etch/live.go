@@ -76,6 +76,8 @@ func runLiveDevCmd(ctx context.Context, stop context.CancelFunc, cfg supervisorC
 		liveHost.ClearStateVault()
 		liveHost.SetBuilding("Tier 3 · " + reason)
 	}
+	cfg.OnBeginHotPatch = liveHost.BeginHotPatch
+	cfg.OnCancelHotPatch = liveHost.CancelHotPatch
 
 	sup, err := newDevSupervisor(cfg)
 	if err != nil {

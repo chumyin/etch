@@ -1023,3 +1023,128 @@ func TestLiveHostOverlayFadeRestoresAppPixelsCleanly(t *testing.T) {
 	})
 	waitForPixel(t, h, sampleX, sampleY, [4]byte{245, 247, 250, 255})
 }
+
+func TestLiveHostHotPatchUnifiedDiffAndToggle(t *testing.T) {
+	mockB := mock.New()
+	var clockNS atomic.Int64
+	clockNS.Store(time.Unix(1700000000, 0).UnixNano())
+	nowFn := func() time.Time { return time.Unix(0, clockNS.Load()) }
+
+	h, err := New(Config{
+		Backend:  mockB,
+		Addr:     "127.0.0.1:0",
+		SHMDir:   t.TempDir(),
+		GPUPref:  "software",
+		AppName:  "HotDiffTest",
+		ShowDiff: true,
+		NowFn:    nowFn,
+	})
+	if err != nil {
+		t.Fatalf("host.New: %v", err)
+	}
+	hostDone := make(chan error, 1)
+	go func() { hostDone <- h.Run() }()
+	t.Cleanup(func() {
+		h.Quit()
+		<-hostDone
+	})
+
+	const W, H = 200, 160
+	c1, _ := startMockClientSession(t, h.Addr(), W, H, scene.PackRGBA8(255, 255, 255, 255))
+	defer stopClientSession(c1)
+
+	mw := mockB.Windows()[0]
+	waitForClientRequest(t, h)
+	h.onMainSync(func() {
+		mw.H.SurfaceEvent(driver.SurfaceEvent{Kind: driver.SurfaceFrame, Paced: true})
+	})
+	waitForPixel(t, h, 40, 40, [4]byte{255, 255, 255, 255})
+
+	pumpIncrementalCard := func(rgba uint32) {
+		t.Helper()
+		done := make(chan struct{})
+		clientOnMain(c1.b, func() {
+			defer close(done)
+			c1.sc.UpdateChunk(c1.chunk, []scene.Primitive{
+				scene.InlineRectPrimitive(0, 0, 0, W, H, [4]float32{}, 0, scene.PackRGBA8(255, 255, 255, 255)),
+				scene.InlineRectPrimitive(0, 20, 20, 60, 40, [4]float32{}, 0, rgba),
+			})
+			c1.s.RequestFrame(driver.FrameImmediate)
+		})
+		<-done
+		waitForClientRequest(t, h)
+		h.onMainSync(func() {
+			mw.H.SurfaceEvent(driver.SurfaceEvent{Kind: driver.SurfaceFrame, Paced: true})
+		})
+	}
+
+	// Draw initial white background + blue card without BeginHotPatch -> zero diff boxes.
+	pumpIncrementalCard(scene.PackRGBA8(30, 90, 210, 255))
+	waitForPixel(t, h, 40, 40, [4]byte{30, 90, 210, 255})
+	h.overlay.mu.Lock()
+	initialDiffCount := len(h.overlay.diffRects)
+	h.overlay.mu.Unlock()
+	if initialDiffCount != 0 {
+		t.Fatalf("expected 0 diff rects on initial incremental draw, got %d", initialDiffCount)
+	}
+
+	// Arm unified hot-patch window, mutate card to green -> same Host diff path emits card diff box!
+	h.BeginHotPatch()
+	pumpIncrementalCard(scene.PackRGBA8(40, 200, 110, 255))
+	h.SetSynced(2 * time.Millisecond)
+
+	waitDeadline := time.Now().Add(2 * time.Second)
+	var rects []image.Rectangle
+	for time.Now().Before(waitDeadline) {
+		h.overlay.mu.Lock()
+		rects = append([]image.Rectangle(nil), h.overlay.diffRects...)
+		h.overlay.mu.Unlock()
+		if len(rects) > 0 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if len(rects) != 1 || !image.Rect(20, 20, 80, 60).Overlaps(rects[0]) {
+		t.Fatalf("expected unified Tier 0 diff rect covering card (20,20)-(80,60), got %v", rects)
+	}
+
+	// Toggling diff off clears diff boxes immediately and suppresses subsequent hot-patches.
+	h.SetDiffEnabled(false)
+	h.overlay.mu.Lock()
+	afterDisable := len(h.overlay.diffRects)
+	h.overlay.mu.Unlock()
+	if afterDisable != 0 {
+		t.Fatalf("expected SetDiffEnabled(false) to clear diffRects, got %d", afterDisable)
+	}
+
+	h.BeginHotPatch()
+	pumpIncrementalCard(scene.PackRGBA8(220, 70, 50, 255))
+	h.SetSynced(2 * time.Millisecond)
+	waitForPixelPred(t, h, 40, 40, func(px [4]byte) bool { return px[0] > 180 }, "red card without diff")
+	h.overlay.mu.Lock()
+	disabledDiffCount := len(h.overlay.diffRects)
+	h.overlay.mu.Unlock()
+	if disabledDiffCount != 0 {
+		t.Fatalf("expected 0 diff rects while disabled, got %d", disabledDiffCount)
+	}
+
+	// Re-enable diff, arm BeginHotPatch, then advance clock past hotPatchDiffWindow -> natural expiry without diff!
+	h.SetDiffEnabled(true)
+	h.BeginHotPatch()
+	clockNS.Add(int64(hotPatchDiffWindow + 50*time.Millisecond))
+	pumpIncrementalCard(scene.PackRGBA8(90, 90, 200, 255))
+	waitForPixelPred(t, h, 40, 40, func(px [4]byte) bool { return px[2] > 180 }, "normal purple card after TTL")
+	h.overlay.mu.Lock()
+	expiredDiffCount := len(h.overlay.diffRects)
+	h.overlay.mu.Unlock()
+	if expiredDiffCount != 0 {
+		t.Fatalf("expected 0 diff rects after expired hot-patch window, got %d", expiredDiffCount)
+	}
+
+	// Verify CancelHotPatch clears armed window immediately without waiting for TTL.
+	h.BeginHotPatch()
+	h.CancelHotPatch()
+	if h.pendingDiffUntilNS.Load() != 0 {
+		t.Fatal("expected CancelHotPatch to clear pendingDiffUntilNS immediately")
+	}
+}
