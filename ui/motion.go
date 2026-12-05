@@ -98,6 +98,24 @@ func SpringFrom(c *Ctx, initial, target float32, spec motion.SpringSpec) Float {
 	return Float{val: slot.curVal, handle: id}
 }
 
+// AnimateFloat smoothly drives a reactive Go-side float32 across target changes using a
+// persistent spring slot in the current scope, automatically scheduling layout/paint updates
+// until settled (zero active frames and zero rebuilds at rest).
+func AnimateFloat(c *Ctx, target float32, spec motion.SpringSpec) float32 {
+	return AnimateFloatSnap(c, target, false, spec)
+}
+
+// AnimateFloatSnap behaves like AnimateFloat, snapping immediately to target when snap is true.
+func AnimateFloatSnap(c *Ctx, target float32, snap bool, spec motion.SpringSpec) float32 {
+	if c == nil || c.v == nil || c.v.surf == nil {
+		if c != nil {
+			c.hasNextKey = false
+		}
+		return target
+	}
+	return c.acquireScopeSpring(target, target, snap, spec)
+}
+
 // Tween creates or retargets a motion.Tween track animating from -> to.
 func Tween(c *Ctx, from, to float32, spec motion.TweenSpec) Float {
 	if c == nil || c.v == nil || c.v.surf == nil {

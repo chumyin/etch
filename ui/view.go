@@ -169,6 +169,7 @@ type View struct {
 	freeTransitions       []uint32
 	transitionNodes       []NodeID
 	activeTransitionNodes []NodeID
+	scopeSpringScopes     []ScopeID
 	sharedSlots           []sharedElementSlot
 	freeSharedSlots       []uint32
 	sharedMap             map[uint64]uint32
@@ -526,6 +527,7 @@ func (v *View) onSurfaceDetach(_ *engine.Surface) {
 	v.activeStateLookNodes = v.activeStateLookNodes[:0]
 	v.transitionNodes = v.transitionNodes[:0]
 	v.activeTransitionNodes = v.activeTransitionNodes[:0]
+	v.scopeSpringScopes = v.scopeSpringScopes[:0]
 	v.sharedPending = v.sharedPending[:0]
 	clear(v.sharedMap)
 	clear(v.sharedSlots)
@@ -814,6 +816,70 @@ func (c *Ctx) acquireSpring(initial, target float32, spec motion.SpringSpec) *mo
 		cur = val
 	}
 	return appendMotionSlot(ss, nk, motion.TrackSpring, trk, target, cur)
+}
+
+func (c *Ctx) acquireScopeSpring(initial, target float32, snap bool, spec motion.SpringSpec) float32 {
+	ss := &c.v.scopes[c.curScope]
+	nk := c.consumeSlotKey(&ss.motionPosOrd, 2)
+	mot := c.v.surf.Motion()
+	l1 := c.v.surf.LockL1()
+	var ms *motionSlot
+	if idx := findMotionSlot(ss, nk, motion.TrackSpring); idx >= 0 {
+		ms = &ss.motions[idx]
+		ms.used = true
+		ms.drivesScope = true
+		if val, ok := mot.Value(ms.track); ok {
+			ms.curVal = val
+		}
+		if snap {
+			mot.Snap(ms.track, target)
+			ms.target = target
+			ms.curVal = target
+		} else if !almostEqual32(ms.target, target) {
+			if spec.InitialVelocity != 0 {
+				mot.Release(ms.track)
+				ms.track = mot.AddSpring(spec, ms.curVal, target, nil)
+			} else {
+				mot.SetSpringTarget(ms.track, target, &spec, nil)
+			}
+			ms.target = target
+			if val, ok := mot.Value(ms.track); ok {
+				ms.curVal = val
+			}
+		}
+	} else {
+		var trk motion.TrackID
+		if snap {
+			trk = mot.AddSpring(spec, target, target, nil)
+		} else {
+			trk = mot.AddSpring(spec, initial, target, nil)
+		}
+		cur := target
+		if !snap {
+			cur = initial
+			if val, ok := mot.Value(trk); ok {
+				cur = val
+			}
+		}
+		ms = appendMotionSlot(ss, nk, motion.TrackSpring, trk, target, cur)
+		ms.drivesScope = true
+	}
+	active := ms.track.IsValid() && mot.IsActive(ms.track)
+	outVal := ms.curVal
+	c.v.surf.UnlockL1(l1)
+	if active && c.curScope != 0 {
+		c.v.scopeSpringScopes = appendUniqueScopeID(c.v.scopeSpringScopes, c.curScope)
+	}
+	return outVal
+}
+
+func appendUniqueScopeID(dst []ScopeID, id ScopeID) []ScopeID {
+	for _, x := range dst {
+		if x == id {
+			return dst
+		}
+	}
+	return append(dst, id)
 }
 
 func (c *Ctx) acquireTween(from, to float32, spec motion.TweenSpec) *motionSlot {

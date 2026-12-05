@@ -609,12 +609,13 @@ type useSlot struct {
 }
 
 type motionSlot struct {
-	key    NodeKey
-	kind   motion.TrackKind
-	track  motion.TrackID
-	target float32
-	curVal float32
-	used   bool
+	key         NodeKey
+	kind        motion.TrackKind
+	track       motion.TrackID
+	target      float32
+	curVal      float32
+	used        bool
+	drivesScope bool
 }
 
 type sharedTokenSlot struct {

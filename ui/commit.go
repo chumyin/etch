@@ -28,6 +28,7 @@ func (v *View) onAnimate(s *engine.Surface, _ time.Duration) bool {
 	if len(v.activeTransitionNodes) > 0 {
 		reclaimedTrans = v.reclaimSettledTransitions()
 	}
+	scopeSpringsActive := v.stepScopeSprings(s)
 	if len(v.deferredSubtrees) > 0 {
 		v.syncDeferredSubtrees()
 	}
@@ -41,7 +42,53 @@ func (v *View) onAnimate(s *engine.Surface, _ time.Duration) bool {
 		v.dispatchScrollOffsetHooks()
 	}
 	v.syncPaintOrdersIfNeeded()
-	return reclaimedTrans
+	return reclaimedTrans || scopeSpringsActive
+}
+
+func (v *View) stepScopeSprings(s *engine.Surface) bool {
+	if len(v.scopeSpringScopes) == 0 || s == nil {
+		return false
+	}
+	mot := s.Motion()
+	if mot == nil {
+		v.scopeSpringScopes = v.scopeSpringScopes[:0]
+		return false
+	}
+	l1 := s.LockL1()
+	defer s.UnlockL1(l1)
+
+	write := 0
+	anyActive := false
+	for _, scID := range v.scopeSpringScopes {
+		if scID == 0 || int(scID) >= len(v.scopes) || !v.scopes[scID].alive {
+			continue
+		}
+		ss := &v.scopes[scID]
+		scopeActive := false
+		dirty := false
+		for i := range ss.motions {
+			ms := &ss.motions[i]
+			if !ms.drivesScope || !ms.track.IsValid() {
+				continue
+			}
+			if val, ok := mot.Value(ms.track); ok && !almostEqual32(val, ms.curVal) {
+				dirty = true
+			}
+			if mot.IsActive(ms.track) {
+				scopeActive = true
+				anyActive = true
+			}
+		}
+		if dirty {
+			s.MarkScopeDirty(uint32(scID))
+		}
+		if scopeActive {
+			v.scopeSpringScopes[write] = scID
+			write++
+		}
+	}
+	v.scopeSpringScopes = v.scopeSpringScopes[:write]
+	return anyActive
 }
 
 func (v *View) onCommit(s *engine.Surface, dirty input.DirtyScope) {

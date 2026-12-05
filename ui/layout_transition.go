@@ -50,12 +50,28 @@ type sharedElementSlot struct {
 	hasDepart    bool
 }
 
+// LayoutTransitionOpts configures an automatic layout FLIP transition attached
+// via Handle.LayoutTransitionOpts.
+type LayoutTransitionOpts struct {
+	Spring motion.SpringSpec
+	Mode   SharedMode
+}
+
 // LayoutTransition opts the node into automatic lazy FLIP animations whenever
 // its layout position, size, or corner radius changes across frames.
 // At rest it holds zero GPU layers, bindings, links, or motion tracks.
 func (h Handle) LayoutTransition(spec ...motion.SpringSpec) Handle {
 	if h.id != 0 {
 		h.c.v.setNodeLayoutTransition(h.id, resolveTransitionSpringSpec(spec...))
+	}
+	return h
+}
+
+// LayoutTransitionOpts configures a lazy FLIP transition with an explicit Spring
+// and morph Mode (e.g. SharedEnvelope or SharedPosition).
+func (h Handle) LayoutTransitionOpts(opts LayoutTransitionOpts) Handle {
+	if h.id != 0 {
+		h.c.v.setNodeLayoutTransitionOpts(h.id, resolveTransitionSpringSpec(opts.Spring), opts.Mode)
 	}
 	return h
 }
@@ -141,10 +157,15 @@ func toUnitTransitionSpec(s motion.SpringSpec, initVel float32) motion.SpringSpe
 }
 
 func (v *View) setNodeLayoutTransition(id NodeID, spec motion.SpringSpec) {
+	v.setNodeLayoutTransitionOpts(id, spec, SharedAuto)
+}
+
+func (v *View) setNodeLayoutTransitionOpts(id NodeID, spec motion.SpringSpec, mode SharedMode) {
 	ct := v.allocColdTransition(id)
 	ct.flags |= transFlagLayout
 	if ct.flags&transFlagShared == 0 {
 		ct.spec = spec
+		ct.mode = mode
 	}
 }
 
@@ -620,6 +641,9 @@ func transitionRectDiffer(a, b [4]float32, ra, rb float32) bool {
 
 func (v *View) effectiveTransitionMode(id NodeID, ct *coldTransition) SharedMode {
 	if ct.flags&transFlagShared == 0 {
+		if ct.mode != SharedAuto {
+			return ct.mode
+		}
 		return SharedStretch
 	}
 	if ct.mode != SharedAuto {
