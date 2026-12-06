@@ -23,6 +23,7 @@ const (
 	OpFillPath
 	OpStrokePath
 	OpImage
+	OpExternalTexture
 	OpText
 	OpGlyphOutline
 	OpOverlayFill
@@ -44,8 +45,10 @@ type RecordOp struct {
 	FillRule    FillRule
 	PathStart   int
 	PathLen     int
-	Image       gpu.ImageHandle
-	UV          geom.RectF
+	Image         gpu.ImageHandle
+	Texture       gpu.TextureHandle
+	FilterNearest bool
+	UV            geom.RectF
 	TextPos     PtF
 	TextLayout  *text.Layout
 	GlyphID     uint32
@@ -61,7 +64,10 @@ type Recorder struct {
 	outlineCnt int
 }
 
-var _ Sink = (*Recorder)(nil)
+var (
+	_ Sink                = (*Recorder)(nil)
+	_ ExternalTextureSink = (*Recorder)(nil)
+)
 
 // NewRecorder constructs a headless vector Recorder.
 func NewRecorder(opts RecorderOptions) *Recorder {
@@ -228,6 +234,19 @@ func (r *Recorder) Image(st *DrawState, rect geom.RectF, radii [4]float32, img g
 		Image: img,
 		UV:    uv,
 		Color: tint.MulAlpha(st.Opacity),
+	})
+}
+
+func (r *Recorder) ExternalTexture(st *DrawState, rect geom.RectF, radii [4]float32, tex gpu.TextureHandle, uv geom.RectF, tint Color, filterNearest bool) {
+	r.ops = append(r.ops, RecordOp{
+		Kind:          OpExternalTexture,
+		State:         *st,
+		Rect:          rect,
+		Radii:         radii,
+		Texture:       tex,
+		FilterNearest: filterNearest,
+		UV:            uv,
+		Color:         tint.MulAlpha(st.Opacity),
 	})
 }
 

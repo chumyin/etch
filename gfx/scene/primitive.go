@@ -41,6 +41,12 @@ const (
 	AtlasColor
 )
 
+// PrimImage.AtlasKind discriminators separating ImageCache textures from ExternalTextures.
+const (
+	ImageSourceCache    AtlasKind = 0
+	ImageSourceExternal AtlasKind = 1
+)
+
 // BorderSubStyle selects the stroke pattern encoded in PrimRect.AtlasKind when
 // PrimFlagPerSideBorder is unset.
 type BorderSubStyle = AtlasKind
@@ -234,10 +240,31 @@ func ImagePrimitive(layer LayerID, imageID uint16, x, y, w, h, u, v, uw, vh, rad
 func ImagePrimitiveRounded(layer LayerID, imageID uint16, x, y, w, h, u, v, uw, vh float32, radii [4]float32, tintParam ParamID, flags PrimitiveFlags) Primitive {
 	return Primitive{
 		Kind:      PrimImage,
+		AtlasKind: ImageSourceCache,
 		Flags:     flags,
 		LayerID:   layer,
 		ParamID:   tintParam,
 		AuxID:     imageID,
+		Bounds:    [4]float32{x, y, w, h},
+		UVOrRadii: [4]float32{u, v, uw, vh},
+		Extra:     radii,
+	}
+}
+
+// ExternalImagePrimitive builds a textured quad Primitive backed by an ExternalTexture ID.
+func ExternalImagePrimitive(layer LayerID, texID uint16, x, y, w, h, u, v, uw, vh, radius float32, tintParam ParamID, flags PrimitiveFlags) Primitive {
+	return ExternalImagePrimitiveRounded(layer, texID, x, y, w, h, u, v, uw, vh, [4]float32{radius, radius, radius, radius}, tintParam, flags)
+}
+
+// ExternalImagePrimitiveRounded builds an ExternalTexture quad Primitive with per-corner radii and sampling flags.
+func ExternalImagePrimitiveRounded(layer LayerID, texID uint16, x, y, w, h, u, v, uw, vh float32, radii [4]float32, tintParam ParamID, flags PrimitiveFlags) Primitive {
+	return Primitive{
+		Kind:      PrimImage,
+		AtlasKind: ImageSourceExternal,
+		Flags:     flags,
+		LayerID:   layer,
+		ParamID:   tintParam,
+		AuxID:     texID,
 		Bounds:    [4]float32{x, y, w, h},
 		UVOrRadii: [4]float32{u, v, uw, vh},
 		Extra:     radii,

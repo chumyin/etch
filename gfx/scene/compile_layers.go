@@ -140,7 +140,7 @@ func (s *Scene) resolveLayers(scale float32, dirtyParamMask [2]uint64, layersDir
 				continue
 			}
 			desc := slots[id].desc
-			if desc.Flags&LayerIsolate != 0 || desc.Blend != BlendNormal || desc.MaskMode != MaskNone || desc.BlurRadius > 0 || desc.BlurParam != 0 || desc.HasColorFilter {
+			if desc.Flags&LayerIsolate != 0 || desc.Blend != BlendNormal || desc.MaskMode != MaskNone || desc.BlurRadius > 0 || desc.BlurParam != 0 || desc.HasColorFilter || (desc.Flags&LayerExportTexture != 0 && desc.ExportID != 0) {
 				hasPassCandidate = true
 				break
 			}
@@ -283,9 +283,11 @@ func (s *Scene) resolveLayers(scale float32, dirtyParamMask [2]uint64, layersDir
 				if !visible {
 					pMeta.opacity = 0
 				}
-			} else if id != 0 && visible && (desc.Flags&LayerIsolate != 0 || desc.Blend != BlendNormal || hasValidMask || blurR > 0 || desc.HasColorFilter) {
+			} else if id != 0 && visible && (desc.Flags&LayerIsolate != 0 || desc.Blend != BlendNormal || hasValidMask || blurR > 0 || desc.HasColorFilter || (desc.Flags&LayerExportTexture != 0 && desc.ExportID != 0)) {
 				kind := PassIsolate
-				if blurR > 0 {
+				if desc.Flags&LayerExportTexture != 0 && desc.ExportID != 0 {
+					kind = PassExport
+				} else if blurR > 0 {
 					kind = PassBlur
 				}
 				pMeta = layerPassMeta{
@@ -296,6 +298,8 @@ func (s *Scene) resolveLayers(scale float32, dirtyParamMask [2]uint64, layersDir
 					blurRadius:     blurR,
 					colorFilter:    desc.ColorFilter,
 					hasColorFilter: desc.HasColorFilter,
+					exportID:       desc.ExportID,
+					exportOnly:     desc.Flags&LayerExportOnly != 0,
 				}
 				if hasValidMask {
 					s.layerMaskTarget[id] = m

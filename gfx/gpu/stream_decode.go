@@ -105,11 +105,11 @@ func decodePasses(src []byte, off *int, dst *[]scene.PassNode) error {
 	}
 	out := growSliceCap(dst, n)
 	for i := range out {
-		if *off+46 > len(src) {
+		if *off+49 > len(src) {
 			return ErrInvalidFrameStream
 		}
 		b := src[*off:]
-		*off += 30
+		*off += 33
 		r, ok := readRect(src, off)
 		if !ok {
 			return ErrInvalidFrameStream
@@ -127,6 +127,8 @@ func decodePasses(src []byte, off *int, dst *[]scene.PassNode) error {
 			OpStart:          binary.LittleEndian.Uint32(b[18:22]),
 			OpCount:          binary.LittleEndian.Uint32(b[22:26]),
 			EarlyZTotalPrims: binary.LittleEndian.Uint32(b[26:30]),
+			ExportID:         binary.LittleEndian.Uint16(b[30:32]),
+			ExportOnly:       b[32] != 0,
 			BoundsPx:         r,
 		}
 	}

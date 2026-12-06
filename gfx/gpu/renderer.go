@@ -25,6 +25,7 @@ type Resources struct {
 	ShapeAtlas  *atlas.PagedAtlas
 	ColorAtlas  *atlas.PagedAtlas
 	Images      *ImageCache
+	Textures    *TextureRegistry
 	AtlasLocker sync.Locker
 }
 
@@ -70,6 +71,20 @@ type SessionResetter interface {
 // application's FramePlan or sharing its atlas/slab state.
 type OverlayRenderer interface {
 	RenderOverlay(plan *scene.FramePlan, res Resources) (FrameStats, error)
+}
+
+// OffscreenTargetExporter is an optional interface implemented by offscreen
+// Renderers that expose their rendered target texture for zero-copy compositing
+// or cross-surface GPU sharing.
+type OffscreenTargetExporter interface {
+	ExportOffscreenTexture() (ExternalTextureDesc, bool)
+}
+
+// ExportPassReader is an optional interface implemented by Renderers supporting
+// PassExport subtree-to-texture export (both zero-copy texture export and CPU readback).
+type ExportPassReader interface {
+	ExportPassTexture(exportID uint16) (ExternalTextureDesc, bool)
+	ReadbackExportPass(exportID uint16, dst []byte) (stride, width, height int, ok bool)
 }
 
 // Renderer executes compiled scene.FramePlan command streams on CPU or GPU.

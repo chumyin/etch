@@ -38,6 +38,10 @@ const (
 	LayerIgnoreParentSnap
 	// LayerClipBevel uses G0 straight chamfer corners for LayerClipRounded.
 	LayerClipBevel
+	// LayerExportTexture exports this layer subtree's rendered pass to a persistent GPU target identified by ExportID.
+	LayerExportTexture
+	// LayerExportOnly omits compositing the exported pass into its parent pass (detached offscreen subtree export).
+	LayerExportOnly
 )
 
 // BlendMode selects the Porter-Duff / W3C compositing blend mode for an isolated layer pass.
@@ -162,6 +166,9 @@ type LayerDesc struct {
 	CompositorMaterial uint16
 	CompositorHandle   uintptr
 	CompositorBounds   geom.RectF
+
+	// Subtree-to-texture export ID (non-zero when Flags&LayerExportTexture != 0).
+	ExportID uint16
 }
 
 type layerSlot struct {

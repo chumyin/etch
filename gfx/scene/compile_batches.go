@@ -16,7 +16,7 @@ func normalizeBatchKey(p Primitive, is3D bool) (sh ShaderClass, ak AtlasKind, ap
 	case ShaderClipMask:
 		return sh, AtlasShape, atlas.PageID(p.AuxID)
 	case ShaderImage:
-		return sh, 0, atlas.PageID(p.AuxID)
+		return sh, p.AtlasKind, atlas.PageID(p.AuxID)
 	default:
 		// ShaderSDF and ShaderBackdropBlur sample no external texture/atlas page.
 		return sh, 0, 0

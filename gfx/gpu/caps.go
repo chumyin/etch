@@ -41,6 +41,9 @@ type Caps struct {
 	BackdropBlur      bool
 	NativeCompositor  bool
 	WideGamut         bool
+	ExternalTexture   bool
+	ExternalYCbCr     bool
+	SubtreeExport     bool
 	MaxTextureSize    int
 	MaxInFlight       int
 	HardwareMSAA      int

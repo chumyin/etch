@@ -447,6 +447,17 @@ func (p *Painter) Image(r geom.RectF, radii [4]float32, img gpu.ImageHandle, uv 
 	p.sink.Image(&p.cur, r, radii, img, uv, tint)
 }
 
+// Texture draws a registered ExternalTexture handle into r with optional rounded
+// corners, UV crop, tint, and nearest-neighbor sampling hint.
+func (p *Painter) Texture(r geom.RectF, radii [4]float32, tex gpu.TextureHandle, uv geom.RectF, tint Color, filterNearest bool) {
+	if !p.canEmit() || r.W <= 0 || r.H <= 0 || !tex.Valid() || tint.A <= 0 {
+		return
+	}
+	if ts, ok := p.sink.(ExternalTextureSink); ok {
+		ts.ExternalTexture(&p.cur, r, radii, tex, uv, tint, filterNearest)
+	}
+}
+
 // Text renders a shaped text.Layout positioned at pos (top-left of layout) with color.
 func (p *Painter) Text(pos PtF, layout *text.Layout, color Color) {
 	if !p.canEmit() || layout == nil || len(layout.Lines) == 0 || color.A <= 0 {

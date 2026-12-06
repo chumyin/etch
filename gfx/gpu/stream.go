@@ -178,6 +178,36 @@ func (t *TapRenderer) Readback(dst []byte) (stride, width, height int, ok bool) 
 	return 0, 0, 0, false
 }
 
+// ExportOffscreenTexture implements OffscreenTargetExporter when the underlying Renderer supports it.
+func (t *TapRenderer) ExportOffscreenTexture() (ExternalTextureDesc, bool) {
+	if t != nil && t.inner != nil {
+		if ex, ok := t.inner.(OffscreenTargetExporter); ok {
+			return ex.ExportOffscreenTexture()
+		}
+	}
+	return ExternalTextureDesc{}, false
+}
+
+// ExportPassTexture implements ExportPassReader when the underlying Renderer supports it.
+func (t *TapRenderer) ExportPassTexture(exportID uint16) (ExternalTextureDesc, bool) {
+	if t != nil && t.inner != nil {
+		if ex, ok := t.inner.(ExportPassReader); ok {
+			return ex.ExportPassTexture(exportID)
+		}
+	}
+	return ExternalTextureDesc{}, false
+}
+
+// ReadbackExportPass implements ExportPassReader when the underlying Renderer supports it.
+func (t *TapRenderer) ReadbackExportPass(exportID uint16, dst []byte) (stride, width, height int, ok bool) {
+	if t != nil && t.inner != nil {
+		if ex, ok := t.inner.(ExportPassReader); ok {
+			return ex.ReadbackExportPass(exportID, dst)
+		}
+	}
+	return 0, 0, 0, false
+}
+
 // StreamWriter incrementally encodes scene.FramePlan and Resources (PagedAtlases
 // + ImageCache) deltas into a self-contained binary frame stream.
 type StreamWriter struct {
@@ -397,6 +427,8 @@ func encodePasses(dst []byte, passes []scene.PassNode) []byte {
 		dst = binary.LittleEndian.AppendUint32(dst, p.OpStart)
 		dst = binary.LittleEndian.AppendUint32(dst, p.OpCount)
 		dst = binary.LittleEndian.AppendUint32(dst, p.EarlyZTotalPrims)
+		dst = binary.LittleEndian.AppendUint16(dst, p.ExportID)
+		dst = append(dst, boolByte(p.ExportOnly))
 		dst = appendRect(dst, p.BoundsPx)
 	}
 	return dst

@@ -22,3 +22,9 @@ type Sink interface {
 	Text(st *DrawState, pos PtF, layout *text.Layout, color Color)
 	OverlayFill(st *DrawState, r geom.RectF, radii [4]float32, color Color)
 }
+
+// ExternalTextureSink is an optional Sink extension implemented by sinks that
+// support drawing ExternalTexture handles (GPU-native textures / offscreen targets).
+type ExternalTextureSink interface {
+	ExternalTexture(st *DrawState, r geom.RectF, radii [4]float32, tex gpu.TextureHandle, uv geom.RectF, tint Color, filterNearest bool)
+}

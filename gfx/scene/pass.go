@@ -20,6 +20,8 @@ const (
 	PassMask
 	// PassBlur renders a layer subtree into a transient target and applies a Gaussian/Dual-Kawase element blur.
 	PassBlur
+	// PassExport renders a layer subtree into a persistent export target identified by ExportID.
+	PassExport
 )
 
 // PassOpKind selects the command recorded inside a PassNode.
@@ -65,6 +67,8 @@ type PassNode struct {
 	OpStart          uint32
 	OpCount          uint32
 	EarlyZTotalPrims uint32
+	ExportID         uint16
+	ExportOnly       bool
 	BoundsPx         image.Rectangle
 	NeedsDstCopy     bool
 	HasColorFilter   bool
@@ -79,15 +83,17 @@ func (n PassNode) Ops(plan *FramePlan) []PassOp {
 }
 
 type layerPassMeta struct {
-	kind       PassKind
-	ownsPass   bool
-	blend      BlendMode
-	maskMode   MaskMode
-	maskLayer  LayerID
+	kind           PassKind
+	ownsPass       bool
+	blend          BlendMode
+	maskMode       MaskMode
+	maskLayer      LayerID
 	opacity        float32
 	blurRadius     float32
 	colorFilter    [3]float32
 	hasColorFilter bool
+	exportID       uint16
+	exportOnly     bool
 }
 
 type passVisitItem struct {
@@ -198,8 +204,8 @@ func (s *Scene) emitPassGraph(viewport image.Rectangle, scale float32, dirtyPara
 		parentPassLayer := s.layerNearestPass[p]
 		if meta.ownsPass {
 			s.layerNearestPass[id] = id
-			// Mask subtrees never composite directly into their tree parent pass.
-			if meta.kind != PassMask {
+			// Mask and ExportOnly subtrees never composite directly into their tree parent pass.
+			if meta.kind != PassMask && !(meta.kind == PassExport && meta.exportOnly) {
 				s.appendPassChild(parentPassLayer, id)
 			}
 		} else {
@@ -207,77 +213,95 @@ func (s *Scene) emitPassGraph(viewport image.Rectangle, scale float32, dirtyPara
 		}
 	}
 
-	// Iterative topological post-order DFS over pass owners starting at root 0.
-	s.passVisitStack = append(s.passVisitStack[:0], passVisitItem{layer: 0, phase: 0})
-	for len(s.passVisitStack) > 0 {
-		top := len(s.passVisitStack) - 1
-		item := s.passVisitStack[top]
-		if item.phase == 0 {
-			if s.passVisitState[item.layer] != 0 {
-				s.passVisitStack = s.passVisitStack[:top]
+	// Iterative topological post-order DFS over detached ExportOnly subtrees first, then root 0,
+	// guaranteeing PassRoot is always emitted last in FramePlan.Passes.
+	visitRoot := func(start LayerID) {
+		if s.passVisitState[start] != 0 {
+			return
+		}
+		s.passVisitStack = append(s.passVisitStack[:0], passVisitItem{layer: start, phase: 0})
+		for len(s.passVisitStack) > 0 {
+			top := len(s.passVisitStack) - 1
+			item := s.passVisitStack[top]
+			if item.phase == 0 {
+				if s.passVisitState[item.layer] != 0 {
+					s.passVisitStack = s.passVisitStack[:top]
+					continue
+				}
+				s.passVisitState[item.layer] = 1
+				s.passVisitStack[top].phase = 1
+
+				childStart := len(s.passVisitStack)
+				for c := s.passChildHead[item.layer]; c != -1; c = s.passChildNext[c] {
+					if s.passVisitState[c] == 0 {
+						s.passVisitStack = append(s.passVisitStack, passVisitItem{layer: LayerID(c), phase: 0})
+					}
+				}
+				// Reverse newly pushed children so the earliest child pops first.
+				for l, r := childStart, len(s.passVisitStack)-1; l < r; l, r = l+1, r-1 {
+					s.passVisitStack[l], s.passVisitStack[r] = s.passVisitStack[r], s.passVisitStack[l]
+				}
+				if ml := s.layerMaskTarget[item.layer]; ml != 0 && s.passVisitState[ml] == 0 {
+					s.passVisitStack = append(s.passVisitStack, passVisitItem{layer: ml, phase: 0})
+				}
 				continue
 			}
-			s.passVisitState[item.layer] = 1
-			s.passVisitStack[top].phase = 1
 
-			// Push child passes in reverse order? No, wait until mask + children finish cleanly:
-			// Push children in reverse so lower-Z children pop and finish first; then push maskLayer last so mask pops even earlier.
-			childStart := len(s.passVisitStack)
-			for c := s.passChildHead[item.layer]; c != -1; c = s.passChildNext[c] {
-				if s.passVisitState[c] == 0 {
-					s.passVisitStack = append(s.passVisitStack, passVisitItem{layer: LayerID(c), phase: 0})
-				}
+			s.passVisitStack = s.passVisitStack[:top]
+			if s.passVisitState[item.layer] == 2 {
+				continue
 			}
-			// Reverse newly pushed children so the earliest child pops first.
-			for l, r := childStart, len(s.passVisitStack)-1; l < r; l, r = l+1, r-1 {
-				s.passVisitStack[l], s.passVisitStack[r] = s.passVisitStack[r], s.passVisitStack[l]
-			}
-			if ml := s.layerMaskTarget[item.layer]; ml != 0 && s.passVisitState[ml] == 0 {
-				s.passVisitStack = append(s.passVisitStack, passVisitItem{layer: ml, phase: 0})
-			}
-			continue
-		}
+			s.passVisitState[item.layer] = 2
 
-		s.passVisitStack = s.passVisitStack[:top]
-		if s.passVisitState[item.layer] == 2 {
-			continue
+			meta := s.layerPassMeta[item.layer]
+			isDetached := item.layer == 0 || meta.kind == PassMask || (meta.kind == PassExport && meta.exportOnly)
+			parentPass := PassNone
+			if !isDetached {
+				parentPass = s.layerToPassIdx[s.layerNearestPass[s.layerParent[item.layer]]]
+			}
+			maskPass := PassNone
+			if ml := s.layerMaskTarget[item.layer]; ml != 0 {
+				maskPass = s.layerToPassIdx[ml]
+			}
+			blurPx := float32(0)
+			if (meta.kind == PassBlur || meta.kind == PassExport) && meta.blurRadius > 0 {
+				blurPx = meta.blurRadius * effScale
+			}
+			passIdx := uint16(len(s.passes))
+			s.layerToPassIdx[item.layer] = passIdx
+			s.passes = append(s.passes, PassNode{
+				Kind:           meta.kind,
+				LayerID:        item.layer,
+				ParentPass:     parentPass,
+				MaskPass:       maskPass,
+				Blend:          meta.blend,
+				MaskMode:       meta.maskMode,
+				Opacity:        meta.opacity,
+				BlurRadius:     blurPx,
+				ColorFilter:    meta.colorFilter,
+				HasColorFilter: meta.hasColorFilter,
+				ExportID:       meta.exportID,
+				ExportOnly:     meta.exportOnly,
+				NeedsDstCopy:   meta.blend != BlendNormal,
+			})
 		}
-		s.passVisitState[item.layer] = 2
-
-		meta := s.layerPassMeta[item.layer]
-		parentPass := PassNone
-		if item.layer != 0 && meta.kind != PassMask {
-			parentPass = s.layerToPassIdx[s.layerNearestPass[s.layerParent[item.layer]]]
-		}
-		maskPass := PassNone
-		if ml := s.layerMaskTarget[item.layer]; ml != 0 {
-			maskPass = s.layerToPassIdx[ml]
-		}
-		blurPx := float32(0)
-		if meta.kind == PassBlur && meta.blurRadius > 0 {
-			blurPx = meta.blurRadius * effScale
-		}
-		passIdx := uint16(len(s.passes))
-		s.layerToPassIdx[item.layer] = passIdx
-		s.passes = append(s.passes, PassNode{
-			Kind:           meta.kind,
-			LayerID:        item.layer,
-			ParentPass:     parentPass,
-			MaskPass:       maskPass,
-			Blend:          meta.blend,
-			MaskMode:       meta.maskMode,
-			Opacity:        meta.opacity,
-			BlurRadius:     blurPx,
-			ColorFilter:    meta.colorFilter,
-			HasColorFilter: meta.hasColorFilter,
-			NeedsDstCopy:   meta.blend != BlendNormal,
-		})
 	}
+	for _, id := range s.layerOrder {
+		if id == 0 {
+			continue
+		}
+		meta := s.layerPassMeta[id]
+		if meta.ownsPass && meta.kind == PassExport && meta.exportOnly {
+			visitRoot(id)
+		}
+	}
+	visitRoot(0)
 
 	// Fix ParentPass indices (parents are emitted AFTER children, so fill ParentPass once all IDs are assigned).
 	for i := range s.passes {
 		pn := &s.passes[i]
-		if pn.Kind != PassRoot && pn.Kind != PassMask {
+		isDetached := pn.Kind == PassRoot || pn.Kind == PassMask || (pn.Kind == PassExport && pn.ExportOnly)
+		if !isDetached {
 			pn.ParentPass = s.layerToPassIdx[s.layerNearestPass[s.layerParent[pn.LayerID]]]
 		} else {
 			pn.ParentPass = PassNone
@@ -370,7 +394,7 @@ func (s *Scene) emitPassGraph(viewport image.Rectangle, scale float32, dirtyPara
 				}
 			}
 		}
-		if !viewport.Empty() && !b.Empty() {
+		if !viewport.Empty() && !b.Empty() && !(pn.Kind == PassExport && pn.ExportOnly) {
 			b = b.Intersect(viewport)
 		}
 		pn.BoundsPx = b

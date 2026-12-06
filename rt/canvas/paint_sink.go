@@ -583,7 +583,18 @@ func (s *CanvasSink) transformPath(cmds []paint.PathCmd, m paint.Mat2D) []paint.
 }
 
 func (s *CanvasSink) Image(st *paint.DrawState, r geom.RectF, radii [4]float32, img gpu.ImageHandle, uv geom.RectF, tint paint.Color) {
-	if !s.ready() || img.ID == 0 || r.W <= 0 || r.H <= 0 {
+	s.emitImage(st, r, radii, img.ID, scene.ImageSourceCache, uv, tint, false)
+}
+
+func (s *CanvasSink) ExternalTexture(st *paint.DrawState, r geom.RectF, radii [4]float32, tex gpu.TextureHandle, uv geom.RectF, tint paint.Color, filterNearest bool) {
+	if !tex.Valid() {
+		return
+	}
+	s.emitImage(st, r, radii, tex.ID, scene.ImageSourceExternal, uv, tint, filterNearest)
+}
+
+func (s *CanvasSink) emitImage(st *paint.DrawState, r geom.RectF, radii [4]float32, texID uint16, srcKind scene.AtlasKind, uv geom.RectF, tint paint.Color, filterNearest bool) {
+	if !s.ready() || texID == 0 || r.W <= 0 || r.H <= 0 {
 		return
 	}
 	eff := tint.MulAlpha(st.Opacity)
@@ -599,12 +610,25 @@ func (s *CanvasSink) Image(st *paint.DrawState, r geom.RectF, radii [4]float32, 
 	if uv.W > 0 && uv.H > 0 && uv.X >= 0 && uv.Y >= 0 && uv.X+uv.W <= 1.0001 && uv.Y+uv.H <= 1.0001 {
 		flags |= scene.PrimFlagNormalizedUV
 	}
-	pr := scene.ImagePrimitiveRounded(
-		s.canvas.layer, img.ID,
-		float32(tr.X), float32(tr.Y), float32(tr.W), float32(tr.H),
-		float32(uv.X), float32(uv.Y), float32(uv.W), float32(uv.H),
-		rad, 0, flags,
-	).WithInlineColor(eff.PremulRGBA8())
+	if filterNearest {
+		flags |= scene.PrimFlagFilterNearest
+	}
+	var pr scene.Primitive
+	if srcKind == scene.ImageSourceExternal {
+		pr = scene.ExternalImagePrimitiveRounded(
+			s.canvas.layer, texID,
+			float32(tr.X), float32(tr.Y), float32(tr.W), float32(tr.H),
+			float32(uv.X), float32(uv.Y), float32(uv.W), float32(uv.H),
+			rad, 0, flags,
+		).WithInlineColor(eff.PremulRGBA8())
+	} else {
+		pr = scene.ImagePrimitiveRounded(
+			s.canvas.layer, texID,
+			float32(tr.X), float32(tr.Y), float32(tr.W), float32(tr.H),
+			float32(uv.X), float32(uv.Y), float32(uv.W), float32(uv.H),
+			rad, 0, flags,
+		).WithInlineColor(eff.PremulRGBA8())
+	}
 	s.canvas.AddPrimitive(pr)
 }
 
