@@ -226,7 +226,7 @@ func previewDataSource() id {
 // again replaces the item it shows.
 func (shell) PreviewItem(path string) error {
 	if err := loadQuickLook(); err != nil {
-		return fmt.Errorf("etch: cannot load Quick Look: %w", err)
+		return fmt.Errorf("etch: cannot load Quick Look: %w: %w", driver.ErrUnsupported, err)
 	}
 	var err error
 	withPool(func() {

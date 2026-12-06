@@ -459,7 +459,16 @@ func iconFromPNG(data []byte, size int) (uintptr, error) {
 
 type notification struct{ tray *tray }
 
+var _ driver.CapabilityBackend = (*Backend)(nil)
+
 func (b *Backend) NotificationsSupported() bool { return true }
+
+// Capabilities reports desktop features supported on Windows.
+func (b *Backend) Capabilities() driver.Capability {
+	return driver.CapClipboardWatch | driver.CapTray | driver.CapGlobalShortcut |
+		driver.CapSecrets | driver.CapLoginItem | driver.CapTrash |
+		driver.CapJumpList | driver.CapRecentDocuments
+}
 
 func (b *Backend) ShowNotification(n *driver.Notification, done func(error)) {
 	done(b.showNotification(n))

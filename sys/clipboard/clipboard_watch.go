@@ -1,6 +1,9 @@
 package clipboard
 
-import "github.com/ekesti/etch/internal/os/host"
+import (
+	"github.com/ekesti/etch/internal/os/driver"
+	"github.com/ekesti/etch/internal/os/host"
+)
 
 type clipboardChangeWatch struct {
 	listeners             host.Listeners[func()]
@@ -11,6 +14,17 @@ type clipboardChangeWatch struct {
 }
 
 var clipboardChanges clipboardChangeWatch
+
+// WatchSupported reports whether the platform backend can observe system clipboard changes.
+func WatchSupported() bool {
+	host.NeedsApp("clipboard.WatchSupported")
+	return host.OnMainValue(func() bool {
+		if cb, ok := host.Backend().(driver.CapabilityBackend); ok {
+			return cb.Capabilities()&driver.CapClipboardWatch != 0
+		}
+		return true
+	})
+}
 
 // Watch registers fn to run on the main thread after the system clipboard
 // changes; off removes the listener and stops observation when none remain.

@@ -674,10 +674,26 @@ func (a appController) ClearRecentDocuments() error {
 	return nil
 }
 
-func (appController) SetJumpList(driver.JumpList) error { return nil }
+func (appController) SetJumpList(driver.JumpList) error { return driver.ErrUnsupported }
 
-var _ driver.AttachedPanelBackend = (*Backend)(nil)
+var (
+	_ driver.AttachedPanelBackend = (*Backend)(nil)
+	_ driver.CapabilityBackend    = (*Backend)(nil)
+)
 
 // SupportsAttachedPanel reports true on macOS where non-activating AppKit NSPanel
 // companion windows can attach to parent windows without stealing active focus.
 func (b *Backend) SupportsAttachedPanel() bool { return true }
+
+// Capabilities reports desktop features supported on macOS.
+func (b *Backend) Capabilities() driver.Capability {
+	caps := driver.CapClipboardWatch | driver.CapTray | driver.CapGlobalShortcut |
+		driver.CapSecrets | driver.CapTrash | driver.CapRecentDocuments
+	if _, err := bundlePath(); err == nil && mainAppService() != 0 {
+		caps |= driver.CapLoginItem
+	}
+	if loadQuickLook() == nil && hasClass("QLPreviewPanel") {
+		caps |= driver.CapPreviewItem
+	}
+	return caps
+}

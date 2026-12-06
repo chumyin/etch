@@ -127,7 +127,7 @@ func NewTray(
 ) (*Tray, error) {
 	conn, err := dbus.ConnectSessionBus()
 	if err != nil {
-		return nil, fmt.Errorf("etch: tray requires a D-Bus session: %w", err)
+		return nil, fmt.Errorf("etch: tray requires a D-Bus session: %w: %w", driver.ErrUnsupported, err)
 	}
 
 	seq := nextTraySeq.Add(1)

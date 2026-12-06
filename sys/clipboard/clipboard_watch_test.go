@@ -321,3 +321,16 @@ func TestClipboardTextRoundTrip(t *testing.T) {
 		t.Errorf("ReadText = %q, want %q", got, "copied")
 	}
 }
+
+func TestClipboardWatchSupported(t *testing.T) {
+	if !WatchSupported() {
+		t.Fatal("WatchSupported = false on default mock backend, want true")
+	}
+	host.OnMain(func() { fb.UnsupportedCaps |= driver.CapClipboardWatch })
+	t.Cleanup(func() {
+		host.OnMain(func() { fb.UnsupportedCaps &^= driver.CapClipboardWatch })
+	})
+	if WatchSupported() {
+		t.Fatal("WatchSupported = true with CapClipboardWatch disabled, want false")
+	}
+}

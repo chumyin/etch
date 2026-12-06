@@ -97,6 +97,9 @@ type Backend struct {
 	DockMenu *driver.Menu
 	// Active is what App.IsActive answers; SetActive changes it.
 	Active bool
+	// UnsupportedCaps selectively masks driver.Capability flags reported by
+	// Capabilities() so callers and tests can simulate restricted platforms.
+	UnsupportedCaps driver.Capability
 	// AttachedPanelSupported controls SupportsAttachedPanel on this fake backend.
 	AttachedPanelSupported bool
 	// FramesOnShow makes a window draw the frame its content asked for as
@@ -176,7 +179,18 @@ func goroutineID() uint64 {
 
 func (b *Backend) Name() string { return "fake" }
 
-var _ driver.AttachedPanelBackend = (*Backend)(nil)
+var (
+	_ driver.AttachedPanelBackend = (*Backend)(nil)
+	_ driver.CapabilityBackend    = (*Backend)(nil)
+)
+
+// Capabilities reports driver.CapAll minus any bits in b.UnsupportedCaps.
+func (b *Backend) Capabilities() driver.Capability {
+	b.mu.Lock()
+	disabled := b.UnsupportedCaps
+	b.mu.Unlock()
+	return driver.CapAll &^ disabled
+}
 
 // SupportsAttachedPanel reports b.AttachedPanelSupported for deterministic cross-platform tests.
 func (b *Backend) SupportsAttachedPanel() bool { return b.AttachedPanelSupported }

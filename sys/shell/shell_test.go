@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/ekesti/etch/internal/os/driver"
+	"github.com/ekesti/etch/internal/os/host"
 	"github.com/ekesti/etch/internal/os/mock"
 )
 
@@ -124,5 +125,35 @@ func TestDefaultApp(t *testing.T) {
 	}
 	if want := []string{"https://example.com"}; !slices.Equal(mock.DefaultAppURLs, want) {
 		t.Errorf("DefaultApp passed %q, want %q", mock.DefaultAppURLs, want)
+	}
+}
+
+func TestCapabilityProbes(t *testing.T) {
+	checks := []struct {
+		name string
+		flag driver.Capability
+		fn   func() bool
+	}{
+		{"TraySupported", driver.CapTray, TraySupported},
+		{"GlobalShortcutsSupported", driver.CapGlobalShortcut, GlobalShortcutsSupported},
+		{"SecretsSupported", driver.CapSecrets, SecretsSupported},
+		{"LoginItemSupported", driver.CapLoginItem, LoginItemSupported},
+		{"PreviewItemSupported", driver.CapPreviewItem, PreviewItemSupported},
+		{"TrashSupported", driver.CapTrash, TrashSupported},
+		{"JumpListSupported", driver.CapJumpList, JumpListSupported},
+		{"RecentDocumentsSupported", driver.CapRecentDocuments, RecentDocumentsSupported},
+	}
+	t.Cleanup(func() {
+		host.OnMain(func() { fb.UnsupportedCaps = 0 })
+	})
+	for _, c := range checks {
+		if !c.fn() {
+			t.Fatalf("%s() = false with CapAll, want true", c.name)
+		}
+		host.OnMain(func() { fb.UnsupportedCaps = c.flag })
+		if c.fn() {
+			t.Fatalf("%s() = true with flag disabled, want false", c.name)
+		}
+		host.OnMain(func() { fb.UnsupportedCaps = 0 })
 	}
 }

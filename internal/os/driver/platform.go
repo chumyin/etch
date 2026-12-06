@@ -148,6 +148,31 @@ type AttachedPanelBackend interface {
 	SupportsAttachedPanel() bool
 }
 
+// Capability identifies an optional desktop integration feature probed via
+// CapabilityBackend.Capabilities and exposed by sys/shell and sys/clipboard.
+type Capability uint32
+
+const (
+	CapClipboardWatch Capability = 1 << iota
+	CapTray
+	CapGlobalShortcut
+	CapSecrets
+	CapLoginItem
+	CapPreviewItem
+	CapTrash
+	CapJumpList
+	CapRecentDocuments
+
+	CapAll = CapClipboardWatch | CapTray | CapGlobalShortcut | CapSecrets |
+		CapLoginItem | CapPreviewItem | CapTrash | CapJumpList | CapRecentDocuments
+)
+
+// CapabilityBackend is implemented by OS backends to report which optional
+// desktop integration features are supported on the current host session.
+type CapabilityBackend interface {
+	Capabilities() Capability
+}
+
 // ThumbButton is a button of a thumbnail toolbar (ThumbBarWindow): the core
 // resolves the buttons of the public SetThumbBar into these, in the order
 // the shell reports a click by (the button's index). Icon is always the
@@ -878,8 +903,8 @@ type Shell interface {
 	ShowItemInFolder(path string)
 	TrashItem(path string) error
 	// TrashItemResult moves the item at path to the trash and returns the
-	// path where it landed inside the trash directory. It is supported on
-	// macOS only; all other platforms return ("", ErrUnsupported).
+	// path where it landed inside the trash directory. Supported on macOS,
+	// Windows, and Linux; unsupported platforms return ("", ErrUnsupported).
 	TrashItemResult(path string) (string, error)
 	// PreviewItem shows the item at path in the Quick Look panel, the
 	// preview Finder opens with the space bar. It is supported on macOS

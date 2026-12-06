@@ -3,7 +3,6 @@
 package darwin
 
 import (
-	"errors"
 	"fmt"
 	"strings"
 	"unsafe"
@@ -35,7 +34,7 @@ func mainAppService() id {
 func bundlePath() (string, error) {
 	path := goString(send(send(class("NSBundle"), "mainBundle"), "bundlePath"))
 	if !strings.HasSuffix(path, ".app") {
-		return "", errors.New("etch: starting at login requires running inside a macOS .app bundle")
+		return "", fmt.Errorf("etch: starting at login requires running inside a macOS .app bundle: %w", driver.ErrUnsupported)
 	}
 	return path, nil
 }

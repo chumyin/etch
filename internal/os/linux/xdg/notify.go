@@ -122,7 +122,7 @@ func (n *Notifications) Show(notif *driver.Notification) error {
 	}
 	conn, err := n.bus.Session()
 	if err != nil {
-		return fmt.Errorf("etch: notifications need a D-Bus session: %w", err)
+		return fmt.Errorf("etch: notifications need a D-Bus session: %w: %w", driver.ErrUnsupported, err)
 	}
 	n.ensureSubscribed()
 

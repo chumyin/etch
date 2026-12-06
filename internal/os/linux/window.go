@@ -625,7 +625,7 @@ func (*window) SetVibrancyTint(*driver.Color)   {}
 func (*window) SetActiveAppearance(bool)        {}
 func (*window) SetSkipTaskbar(bool)             {}
 func (*window) SetVisibleOnAllWorkspaces(bool)  {}
-func (*window) SetIcon([]byte) error            { return nil }
+func (*window) SetIcon([]byte) error            { return driver.ErrUnsupported }
 func (*window) SetMenu(*driver.Menu)            {}
 func (*window) SetAutoHideMenu(bool)            {}
 func (*window) FlashFrame(bool)                 {}

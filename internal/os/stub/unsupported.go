@@ -46,7 +46,10 @@ func (*Backend) NewTray(string, driver.TrayHandler) (driver.Tray, error) {
 }
 func (*Backend) RegisterHotkey(int, string, string) error { return errUnsupported }
 func (*Backend) UnregisterHotkey(int)                     {}
-func (*Backend) NotificationsSupported() bool             { return false }
+var _ driver.CapabilityBackend = (*Backend)(nil)
+
+func (*Backend) Capabilities() driver.Capability { return 0 }
+func (*Backend) NotificationsSupported() bool    { return false }
 func (*Backend) RemoveNotification(string)                {}
 
 func (*Backend) ShowNotification(_ *driver.Notification, done func(error)) {

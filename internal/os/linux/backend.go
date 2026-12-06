@@ -625,7 +625,20 @@ func (b *Backend) UnregisterHotkey(id int) {
 	b.portal.UnregisterHotkey(id)
 }
 
+var _ driver.CapabilityBackend = (*Backend)(nil)
+
 func (b *Backend) NotificationsSupported() bool { return b.notify.Supported() }
+
+// Capabilities reports desktop features supported on the current Linux session.
+func (b *Backend) Capabilities() driver.Capability {
+	caps := driver.CapClipboardWatch | driver.CapTrash | driver.CapLoginItem
+	if b.bus != nil {
+		if _, err := b.bus.Session(); err == nil {
+			caps |= driver.CapTray | driver.CapGlobalShortcut | driver.CapSecrets
+		}
+	}
+	return caps
+}
 func (b *Backend) ShowNotification(n *driver.Notification, done func(error)) {
 	err := b.notify.Show(n)
 	if done != nil {
@@ -732,7 +745,7 @@ func (a appController) SetBadge(label string) {
 func (a appController) Badge() string                         { return a.b.badge }
 func (appController) Bounce(bool) int                         { return 0 }
 func (appController) CancelBounce(int)                        {}
-func (appController) SetDockIcon([]byte) error                { return nil }
+func (appController) SetDockIcon([]byte) error                { return driver.ErrUnsupported }
 func (appController) SetDockMenu(*driver.Menu)                {}
 func (appController) ShowAboutPanel(driver.AboutPanelOptions) {}
 func (appController) RegisterURLScheme(scheme, id, name string) error {
@@ -750,9 +763,9 @@ func (appController) SetOpenAtLogin(open bool, id, name, arg string) error {
 func (appController) OpenAtLogin(id, name, arg string) bool { return xdg.OpenAtLogin(id) }
 func (appController) OpenedAtLogin() bool                   { return false }
 func (appController) Package() (driver.PackageInfo, bool)   { return driver.PackageInfo{}, false }
-func (appController) AddRecentDocument(string) error        { return nil }
-func (appController) ClearRecentDocuments() error           { return nil }
-func (appController) SetJumpList(driver.JumpList) error     { return nil }
+func (appController) AddRecentDocument(string) error        { return driver.ErrUnsupported }
+func (appController) ClearRecentDocuments() error           { return driver.ErrUnsupported }
+func (appController) SetJumpList(driver.JumpList) error     { return driver.ErrUnsupported }
 
 // --- Dialogs (Portal FileChooser) ---
 
