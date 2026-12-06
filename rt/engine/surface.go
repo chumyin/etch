@@ -54,12 +54,42 @@ type SurfaceTarget struct {
 	input             platform.SurfaceInput
 	Post              func(func())
 	OnReady           func()
+	OnRequestFrame    func()
+	OnCursor          func(sysinput.Cursor)
+	OnTextInput       func(sysinput.TextInputState)
+	OnAccessDelta     func(*sysinput.AccessDelta)
+	OnAccessTree      func(*sysinput.AccessTree)
 	SyncCompositor    func([]scene.CompositorLayer) bool
 	OnShortcutCapture func(bool)
 	InitialEnv        sysinput.Env
 	InitialWidth      float64 // DIPs; used when host == nil
 	InitialHeight     float64 // DIPs; used when host == nil
 	InitialScale      float32 // DPI scale; used when host == nil
+}
+
+// OffscreenSurfaceOptions configures a standalone GPU- or software-backed
+// offscreen Surface with full cursor, text-input, accessibility, and texture export parity.
+type OffscreenSurfaceOptions struct {
+	Runtime          *Runtime
+	Callbacks        Callbacks
+	Scene            *scene.Scene
+	Renderer         gpu.Renderer
+	Factory          gpu.RendererFactory
+	Backend          string
+	Width            float64
+	Height           float64
+	Scale            float32
+	InitialEnv       sysinput.Env
+	Post             func(func())
+	OnRequestFrame   func()
+	OnReady          func()
+	OnCursor         func(sysinput.Cursor)
+	OnTextInput      func(sysinput.TextInputState)
+	OnAccessDelta    func(*sysinput.AccessDelta)
+	OnAccessTree     func(*sysinput.AccessTree)
+	Now              func() time.Duration
+	NoResidencyTimer bool
+	AsyncPipeline    bool
 }
 
 // Surface implements content.Content (and standalone SurfaceTarget driving) for
@@ -152,9 +182,94 @@ type Surface struct {
 
 	scopeMu       sync.Mutex
 	pendingScopes binding.ScopeSet
+
+	headlessInput offscreenSurfaceInput
+	curCursor     sysinput.Cursor
+	curTextInput  sysinput.TextInputState
+	curAccessTree *sysinput.AccessTree
 }
 
 var _ content.Content = (*Surface)(nil)
+
+// NewOffscreenSurface creates and attaches a headless offscreen Surface using
+// opts.Backend (or opts.Runtime.Backend) with full input, cursor, IME,
+// accessibility, and zero-copy texture export parity.
+func NewOffscreenSurface(opts OffscreenSurfaceOptions) *Surface {
+	rt := opts.Runtime
+	ownsRT := false
+	if rt == nil {
+		rt = NewRuntime(RuntimeOptions{Backend: opts.Backend})
+		ownsRT = true
+	}
+	prefBackend := opts.Backend
+	if prefBackend == "" && rt != nil {
+		prefBackend = rt.Backend
+	}
+	w := opts.Width
+	if w <= 0 {
+		w = 1
+	}
+	h := opts.Height
+	if h <= 0 {
+		h = 1
+	}
+	sc := float64(opts.Scale)
+	if sc <= 0 {
+		sc = opts.InitialEnv.Scale
+	}
+	if sc <= 0 {
+		sc = 1
+	}
+	initW := max(int(math.Round(w*sc)), 1)
+	initH := max(int(math.Round(h*sc)), 1)
+	initS := float32(sc)
+
+	r := opts.Renderer
+	if r == nil {
+		if opened, err := backend.OpenOffscreen(prefBackend, initW, initH, initS); err == nil {
+			r = opened
+		} else {
+			r = software.NewRenderer(initW, initH, initS)
+		}
+	}
+	factory := opts.Factory
+	if factory == nil {
+		factory = func(width, height int, scale float32) (gpu.Renderer, error) {
+			next, err := backend.OpenOffscreen(prefBackend, width, height, scale)
+			if err != nil {
+				return nil, err
+			}
+			_ = next.Resize(width, height, scale)
+			return next, nil
+		}
+	}
+
+	s := NewSurface(SurfaceOptions{
+		Runtime:          rt,
+		Callbacks:        opts.Callbacks,
+		Scene:            opts.Scene,
+		Renderer:         r,
+		Factory:          factory,
+		Now:              opts.Now,
+		NoResidencyTimer: opts.NoResidencyTimer,
+		AsyncPipeline:    opts.AsyncPipeline,
+	})
+	s.ownsRT = ownsRT
+	s.AttachTarget(SurfaceTarget{
+		Post:           opts.Post,
+		OnReady:        opts.OnReady,
+		OnRequestFrame: opts.OnRequestFrame,
+		OnCursor:       opts.OnCursor,
+		OnTextInput:    opts.OnTextInput,
+		OnAccessDelta:  opts.OnAccessDelta,
+		OnAccessTree:   opts.OnAccessTree,
+		InitialEnv:     opts.InitialEnv,
+		InitialWidth:   w,
+		InitialHeight:  h,
+		InitialScale:   initS,
+	})
+	return s
+}
 
 // NewSurface creates an unattached Surface bound to opts.Runtime (creating an
 // owned Runtime if nil that closes on Detach).
@@ -196,6 +311,7 @@ func NewSurface(opts SurfaceOptions) *Surface {
 		s.lastRepackEpoch = rt.AtlasPool.RepackEpoch()
 	}
 	s.pipeCond = sync.NewCond(&s.pipeMu)
+	s.headlessInput = offscreenSurfaceInput{s: s}
 	if opts.AsyncPipeline {
 		s.SetAsyncPipeline(true)
 	}
@@ -313,13 +429,17 @@ func (s *Surface) Env() sysinput.Env {
 	return s.env
 }
 
-// input returns the attached platform.SurfaceInput (from SurfaceTarget or Conn), if any.
+// input returns the attached platform.SurfaceInput (from SurfaceTarget or Conn),
+// falling back to an inline offscreen adapter when attached to a headless target.
 func (s *Surface) input() platform.SurfaceInput {
 	if s == nil {
 		return nil
 	}
-	if t := s.target.Load(); t != nil && t.input != nil {
-		return t.input
+	if t := s.target.Load(); t != nil {
+		if t.input != nil {
+			return t.input
+		}
+		return &s.headlessInput
 	}
 	if c := s.conn.Load(); c != nil {
 		return c.Surface
@@ -713,6 +833,45 @@ func (s *Surface) syncTextEnv(env content.Env, mask content.EnvMask) {
 		s.rt.Text.SetFontRendering(fr.Antialias, fr.Hinting, fr.Subpixels)
 		s.rt.Text.TextParams()
 	}
+}
+
+// ExportTexture exports a zero-copy GPU or software descriptor for the rendered offscreen surface.
+func (s *Surface) ExportTexture() (gpu.ExternalTextureDesc, bool) {
+	if s == nil || s.detached.Load() || s.driver == nil {
+		return gpu.ExternalTextureDesc{}, false
+	}
+	l1Locked := s.LockL1()
+	defer s.UnlockL1(l1Locked)
+	if exp, ok := s.driver.Renderer().(gpu.OffscreenTargetExporter); ok {
+		return exp.ExportOffscreenTexture()
+	}
+	return gpu.ExternalTextureDesc{}, false
+}
+
+// ExportPassTexture returns a zero-copy descriptor for a LayerExportTexture subtree pass.
+func (s *Surface) ExportPassTexture(exportID uint16) (gpu.ExternalTextureDesc, bool) {
+	if s == nil || s.detached.Load() || s.driver == nil {
+		return gpu.ExternalTextureDesc{}, false
+	}
+	l1Locked := s.LockL1()
+	defer s.UnlockL1(l1Locked)
+	if pr, ok := s.driver.Renderer().(gpu.ExportPassReader); ok {
+		return pr.ExportPassTexture(exportID)
+	}
+	return gpu.ExternalTextureDesc{}, false
+}
+
+// ReadbackExportPass copies a LayerExportTexture subtree pass into dst as RGBA8 pixels.
+func (s *Surface) ReadbackExportPass(exportID uint16, dst []byte) (stride, width, height int, ok bool) {
+	if s == nil || s.detached.Load() || s.driver == nil {
+		return 0, 0, 0, false
+	}
+	l1Locked := s.LockL1()
+	defer s.UnlockL1(l1Locked)
+	if pr, ok := s.driver.Renderer().(gpu.ExportPassReader); ok {
+		return pr.ReadbackExportPass(exportID, dst)
+	}
+	return 0, 0, 0, false
 }
 
 // Detach releases the SurfaceDriver, cancels any residency timer, unregisters from

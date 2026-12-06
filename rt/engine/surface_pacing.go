@@ -115,6 +115,14 @@ func (s *Surface) RequestFrame(reason probe.WakeReason) {
 	s.requestFrameOnMain(reason)
 }
 
+// NeedsFrame reports whether s has a pending frame request, dirty state, or active motion.
+func (s *Surface) NeedsFrame() bool {
+	if s == nil || s.detached.Load() {
+		return false
+	}
+	return s.frameRequested.Load() || s.hasDirty() || s.activeMotionCountL1() > 0
+}
+
 func (s *Surface) requestFrameOnMain(reason probe.WakeReason) {
 	if s.detached.Load() || s.inRenderFrame.Load() || s.frameRequested.Swap(true) {
 		return
@@ -122,7 +130,14 @@ func (s *Surface) requestFrameOnMain(reason probe.WakeReason) {
 	s.wakeReason.CompareAndSwap(uint32(probe.WakeNone), uint32(reason))
 	host := s.host()
 	if host == nil {
-		s.frameRequested.Store(false)
+		t := s.target.Load()
+		if t == nil {
+			s.frameRequested.Store(false)
+			return
+		}
+		if t.OnRequestFrame != nil {
+			t.OnRequestFrame()
+		}
 		return
 	}
 	now := s.nowFn()

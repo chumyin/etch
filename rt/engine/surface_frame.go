@@ -233,6 +233,9 @@ func (s *Surface) renderFrame(ev driver.SurfaceEvent) driver.EventOutcome {
 		}
 	}
 	s.finishAtlasPoolFrame(beganPool)
+	if err == nil && s.rt != nil && s.rt.Textures != nil {
+		s.rt.Textures.AdvanceFrame()
+	}
 
 	if wantPhases {
 		rec.Phases[probe.PhaseCompile] = time.Duration(max(stats.CompileNS, 0))

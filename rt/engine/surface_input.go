@@ -11,13 +11,108 @@ import (
 	"time"
 )
 
+type offscreenSurfaceInput struct {
+	s *Surface
+}
+
+var (
+	_ driver.SurfaceInput       = (*offscreenSurfaceInput)(nil)
+	_ driver.DeltaAccessSurface = (*offscreenSurfaceInput)(nil)
+)
+
+func (o *offscreenSurfaceInput) SetCursor(c driver.Cursor) {
+	if o == nil || o.s == nil {
+		return
+	}
+	o.s.curCursor = c
+	if t := o.s.target.Load(); t != nil && t.OnCursor != nil {
+		t.OnCursor(c)
+	}
+}
+
+func (o *offscreenSurfaceInput) SetTextInput(st driver.TextInputState) {
+	if o == nil || o.s == nil {
+		return
+	}
+	o.s.curTextInput = st
+	if t := o.s.target.Load(); t != nil && t.OnTextInput != nil {
+		t.OnTextInput(st)
+	}
+}
+
+func (o *offscreenSurfaceInput) UpdateAccessibility(tree *driver.AccessTree) {
+	if o == nil || o.s == nil {
+		return
+	}
+	o.s.curAccessTree = tree
+	if t := o.s.target.Load(); t != nil && t.OnAccessTree != nil {
+		t.OnAccessTree(tree)
+	}
+}
+
+func (o *offscreenSurfaceInput) ApplyAccessibilityDelta(delta *driver.AccessDelta) {
+	if o == nil || o.s == nil || delta == nil {
+		return
+	}
+	o.s.curAccessTree = delta.Apply(o.s.curAccessTree)
+	if t := o.s.target.Load(); t != nil {
+		if t.OnAccessDelta != nil {
+			t.OnAccessDelta(delta)
+		}
+		if t.OnAccessTree != nil {
+			t.OnAccessTree(o.s.curAccessTree)
+		}
+	}
+}
+
+func (*offscreenSurfaceInput) StartDataDrag(driver.DragRequest) {}
+func (*offscreenSurfaceInput) CancelDataDrag()                 {}
+func (*offscreenSurfaceInput) SetDropFormats([]transfer.Format) {
+}
+
+// Cursor returns the last cursor shape set on s.
+func (s *Surface) Cursor() input.Cursor {
+	if s == nil {
+		return 0
+	}
+	return s.curCursor
+}
+
+// TextInputState returns the last IME state set on s.
+func (s *Surface) TextInputState() input.TextInputState {
+	if s == nil {
+		return input.TextInputState{}
+	}
+	return s.curTextInput
+}
+
+// AccessTree returns the latest committed accessibility tree snapshot for s.
+func (s *Surface) AccessTree() *input.AccessTree {
+	if s == nil {
+		return nil
+	}
+	return s.curAccessTree
+}
+
+// SetAccessibility enables or disables assistive technology updates on s.
+func (s *Surface) SetAccessibility(enabled bool) {
+	if s == nil || s.detached.Load() {
+		return
+	}
+	s.applyAccessibility(enabled, probe.WakeDirty, true)
+}
+
 // SetCursor updates the host pointer cursor shape.
 func (s *Surface) SetCursor(c input.Cursor) {
 	if s == nil || s.detached.Load() {
 		return
 	}
+	s.curCursor = c
 	if inp := s.input(); inp != nil {
 		inp.SetCursor(c)
+		if t := s.target.Load(); t != nil && t.input != nil && t.OnCursor != nil {
+			t.OnCursor(c)
+		}
 	}
 }
 
@@ -26,8 +121,12 @@ func (s *Surface) SetTextInput(st input.TextInputState) {
 	if s == nil || s.detached.Load() {
 		return
 	}
+	s.curTextInput = st
 	if inp := s.input(); inp != nil {
 		inp.SetTextInput(st)
+		if t := s.target.Load(); t != nil && t.input != nil && t.OnTextInput != nil {
+			t.OnTextInput(st)
+		}
 	}
 }
 
@@ -300,9 +399,7 @@ func (s *Surface) handleNonFrameEvent(ev driver.SurfaceEvent, now time.Duration)
 		s.UnlockL1(l1Locked)
 		s.lastHit = res
 		if res.CursorChanged {
-			if inp := s.input(); inp != nil {
-				inp.SetCursor(res.Cursor)
-			}
+			s.SetCursor(res.Cursor)
 		}
 		if res.HoverChanged || res.PressChanged || res.FocusChanged || res.ScrollHandled {
 			dirtyMark := content.DirtyMotion
