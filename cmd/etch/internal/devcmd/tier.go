@@ -4,8 +4,8 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/ekesti/etch"
 	"github.com/ekesti/etch/cmd/etch/internal/tier0"
+	"github.com/ekesti/etch/internal/devparam"
 )
 
 type reloadTier uint8
@@ -35,7 +35,7 @@ func (t reloadTier) String() string {
 type reloadDecision struct {
 	Tier       reloadTier
 	Reason     string
-	Patches    []etch.DevParamPatch
+	Patches    []devparam.Patch
 	TokenFiles []string
 }
 

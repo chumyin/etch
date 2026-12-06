@@ -10,9 +10,9 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/ekesti/etch"
 	"github.com/ekesti/etch/cmd/etch/internal/ctlcmd"
 	"github.com/ekesti/etch/cmd/etch/internal/term"
+	"github.com/ekesti/etch/internal/devparam"
 	"github.com/ekesti/etch/rt/probe/ctl"
 )
 
@@ -191,7 +191,7 @@ func (s *devSupervisor) startHotPatch() func(ok bool, dur time.Duration) {
 	}
 }
 
-func (s *devSupervisor) applyTier0Patches(patches []etch.DevParamPatch) (bool, string) {
+func (s *devSupervisor) applyTier0Patches(patches []devparam.Patch) (bool, string) {
 	payload, err := json.Marshal(patches)
 	if err != nil {
 		return false, err.Error()

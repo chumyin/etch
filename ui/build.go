@@ -1,11 +1,11 @@
 package ui
 
 import (
-	"github.com/ekesti/etch"
 	"github.com/ekesti/etch/gfx/scene"
 	"github.com/ekesti/etch/rt/binding"
 	"github.com/ekesti/etch/rt/engine"
 	"github.com/ekesti/etch/rt/probe"
+	"github.com/ekesti/etch/rt/probe/ctl"
 	"github.com/ekesti/etch/sys/input"
 )
 
@@ -135,9 +135,9 @@ func (v *View) runScopeBuild(c *Ctx, scID ScopeID, force bool) {
 
 	v.pushParent(c, ss.node)
 	if v.dev != nil {
-		etch.DevParamEnterBuild()
+		ctl.EnterDevParamBuild()
 		ss.callBuilder(c)
-		etch.DevParamExitBuild()
+		ctl.ExitDevParamBuild()
 	} else {
 		ss.callBuilder(c)
 	}

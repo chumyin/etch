@@ -10,6 +10,7 @@ import (
 	"time"
 
 	devclient "github.com/ekesti/etch/internal/devhost/client"
+	"github.com/ekesti/etch/internal/devparam"
 	"github.com/ekesti/etch/internal/os/driver"
 	"github.com/ekesti/etch/rt/probe"
 	"github.com/ekesti/etch/rt/probe/ctl"
@@ -379,7 +380,7 @@ func ClearReloadState() {
 	}
 	devMu.Unlock()
 
-	ResetDevParams()
+	devparam.Reset()
 	if b := devclient.ActiveBackend(); b != nil {
 		_ = b.StateClear()
 	}
@@ -511,7 +512,7 @@ func startDevControl() {
 			ClearReloadState()
 			return map[string]bool{"cleared": true}, nil
 		}),
-		ctl.RegisterRawCommand("devparam", handleCtlDevParam),
+		ctl.RegisterRawCommand("devparam", devparam.HandleCtlCommand),
 		ctl.RegisterCommand("app_quit", func(_ []string) (any, error) {
 			time.AfterFunc(10*time.Millisecond, func() {
 				App.Quit()

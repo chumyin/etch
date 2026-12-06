@@ -18,7 +18,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/ekesti/etch"
+	"github.com/ekesti/etch/internal/devparam"
 )
 
 const etchImportPath = "github.com/ekesti/etch"
@@ -347,7 +347,7 @@ func (e *Engine) loadPackageGraph(ctx context.Context) ([]listedPackage, map[str
 // It returns patches when only instrumented scalar literals changed, an empty slice
 // with canTier0=true for comment/whitespace-only edits, or canTier0=false on any
 // structural edit, new/deleted file, syntax error, or incompatible literal kind.
-func (e *Engine) DiffFiles(changedGoFiles []string) (patches []etch.DevParamPatch, canTier0 bool, reason string) {
+func (e *Engine) DiffFiles(changedGoFiles []string) (patches []devparam.Patch, canTier0 bool, reason string) {
 	if len(changedGoFiles) == 0 {
 		return nil, true, ""
 	}
@@ -400,7 +400,7 @@ func (e *Engine) DiffFiles(changedGoFiles []string) (patches []etch.DevParamPatc
 				return nil, false, "incompatible literal type"
 			}
 			if normVal != slot.currentValue {
-				patches = append(patches, etch.DevParamPatch{
+				patches = append(patches, devparam.Patch{
 					ID:    slot.id,
 					Kind:  slot.kind,
 					Value: normVal,
@@ -412,7 +412,7 @@ func (e *Engine) DiffFiles(changedGoFiles []string) (patches []etch.DevParamPatc
 }
 
 // CommitPatches advances cached literal values after Process B applies patches cleanly.
-func (e *Engine) CommitPatches(patches []etch.DevParamPatch) {
+func (e *Engine) CommitPatches(patches []devparam.Patch) {
 	if len(patches) == 0 {
 		return
 	}

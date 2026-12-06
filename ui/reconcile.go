@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"reflect"
 
-	"github.com/ekesti/etch"
+	"github.com/ekesti/etch/rt/probe/ctl"
 )
 
 // Scope isolates reactive rebuilds at the current position in parent's child list.
@@ -154,9 +154,9 @@ func callUseInit[T any](v *View, init func() T) T {
 		return zero
 	}
 	if v != nil && v.dev != nil {
-		prev := etch.DevParamSuspendBuild()
+		prev := ctl.SuspendDevParamBuild()
 		val := init()
-		etch.DevParamRestoreBuild(prev)
+		ctl.RestoreDevParamBuild(prev)
 		return val
 	}
 	return init()

@@ -12,6 +12,7 @@ import (
 	"github.com/ekesti/etch"
 	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/gfx/text"
+	"github.com/ekesti/etch/internal/devparam"
 	"github.com/ekesti/etch/rt/probe"
 	"github.com/ekesti/etch/rt/probe/ctl"
 )
@@ -541,7 +542,7 @@ func TestUIDevParamLiveRebuildAndUseInitStaleGuard(t *testing.T) {
 	}
 
 	// Patching render-path slots 2 & 3 rebuilds cleanly without recreating Use slot!
-	applied, stale, reason := etch.ApplyDevParamPatches([]etch.DevParamPatch{
+	applied, stale, reason := devparam.ApplyPatches([]devparam.Patch{
 		{ID: 2, Kind: "float", Value: "260"},
 		{ID: 3, Kind: "string", Value: "Patched"},
 	})
@@ -558,7 +559,7 @@ func TestUIDevParamLiveRebuildAndUseInitStaleGuard(t *testing.T) {
 	}
 
 	// Patching slot 1 (from Use init) must report stale=true so supervisor promotes to Tier 1.
-	applied, stale, _ = etch.ApplyDevParamPatches([]etch.DevParamPatch{
+	applied, stale, _ = devparam.ApplyPatches([]devparam.Patch{
 		{ID: 1, Kind: "int", Value: "999"},
 	})
 	if !stale || applied != 0 {

@@ -320,7 +320,7 @@ func (v *View) attachDev() {
 				return nil
 			},
 		)
-		d.unsubs = append(d.unsubs, unregReload, etch.OnDevParamChange(func() {
+		d.unsubs = append(d.unsubs, unregReload, ctl.OnDevParamChange(func() {
 			d.forceFullRebuild.Store(true)
 			if v.surf != nil && !v.detached.Load() {
 				v.surf.Post(func() {
