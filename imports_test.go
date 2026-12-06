@@ -76,6 +76,11 @@ func TestSemanticTierImportDAG(t *testing.T) {
 						hasPkgPrefix(relImp, "native") || hasPkgPrefix(relImp, "rt/enginetest") {
 						t.Errorf("%s (%s): ui tier must not import %s", p, relPkg, impPath)
 					}
+				case relPkg == "ui/uitest":
+					if hasPkgPrefix(relImp, "kit") || hasPkgPrefix(relImp, "native") ||
+						hasPkgPrefix(relImp, "internal") || hasPkgPrefix(relImp, "cmd") {
+						t.Errorf("%s (%s): ui/uitest must not import %s", p, relPkg, impPath)
+					}
 				case tier == "kit":
 					if hasPkgPrefix(relImp, "internal") || hasPkgPrefix(relImp, "rt/enginetest") || hasPkgPrefix(relImp, "ui/uitest") {
 						t.Errorf("%s (%s): kit tier must not import %s", p, relPkg, impPath)
