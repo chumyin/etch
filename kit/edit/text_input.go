@@ -724,10 +724,10 @@ func TextInput(c *ui.Ctx, value *ui.State[string], opts ...TextInputOpts) ui.Han
 
 func safeReadClipboardText() (out string) {
 	defer func() { _ = recover() }()
-	return clipboard.Clipboard.ReadText()
+	return clipboard.ReadText()
 }
 
 func safeWriteClipboardText(txt string) {
 	defer func() { _ = recover() }()
-	clipboard.Clipboard.WriteText(txt)
+	clipboard.WriteText(txt)
 }

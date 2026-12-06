@@ -10,33 +10,27 @@ import (
 	"github.com/ekesti/etch/internal/os/host"
 )
 
-// ShellModule integrates with the desktop environment.
-type ShellModule struct{}
-
-// Shell opens URLs and files with the default applications.
-var Shell ShellModule
-
 // OpenExternal opens a URL with the default application.
-func (ShellModule) OpenExternal(url string) error {
-	host.NeedsApp("Shell.OpenExternal")
+func OpenExternal(url string) error {
+	host.NeedsApp("shell.OpenExternal")
 	return host.OnMainValue(func() error { return host.Backend().Shell().OpenExternal(url) })
 }
 
 // OpenPath opens a file or directory with the default application.
-func (ShellModule) OpenPath(path string) error {
-	host.NeedsApp("Shell.OpenPath")
+func OpenPath(path string) error {
+	host.NeedsApp("shell.OpenPath")
 	return host.OnMainValue(func() error { return host.Backend().Shell().OpenPath(path) })
 }
 
 // ShowItemInFolder reveals a file in the file manager.
-func (ShellModule) ShowItemInFolder(path string) {
-	host.NeedsApp("Shell.ShowItemInFolder")
+func ShowItemInFolder(path string) {
+	host.NeedsApp("shell.ShowItemInFolder")
 	host.OnMain(func() { host.Backend().Shell().ShowItemInFolder(path) })
 }
 
 // TrashItem moves a file or directory to the trash or recycle bin.
-func (ShellModule) TrashItem(path string) error {
-	host.NeedsApp("Shell.TrashItem")
+func TrashItem(path string) error {
+	host.NeedsApp("shell.TrashItem")
 	abs, err := filepath.Abs(path)
 	if err != nil {
 		return err
@@ -45,8 +39,8 @@ func (ShellModule) TrashItem(path string) error {
 }
 
 // TrashItemResult moves path to the trash and returns the path inside the trash directory.
-func (ShellModule) TrashItemResult(path string) (string, error) {
-	host.NeedsApp("Shell.TrashItemResult")
+func TrashItemResult(path string) (string, error) {
+	host.NeedsApp("shell.TrashItemResult")
 	abs, err := filepath.Abs(path)
 	if err != nil {
 		return "", err
@@ -60,8 +54,8 @@ func (ShellModule) TrashItemResult(path string) (string, error) {
 }
 
 // PreviewItem shows path in Quick Look on macOS.
-func (ShellModule) PreviewItem(path string) error {
-	host.NeedsApp("Shell.PreviewItem")
+func PreviewItem(path string) error {
+	host.NeedsApp("shell.PreviewItem")
 	abs, err := filepath.Abs(path)
 	if err != nil {
 		return err
@@ -70,10 +64,10 @@ func (ShellModule) PreviewItem(path string) error {
 }
 
 // FileIcon returns the file manager icon for path as a size×size PNG image.
-func (ShellModule) FileIcon(path string, size int) ([]byte, error) {
-	host.NeedsApp("Shell.FileIcon")
+func FileIcon(path string, size int) ([]byte, error) {
+	host.NeedsApp("shell.FileIcon")
 	if size <= 0 {
-		return nil, errors.New("etch: Shell.FileIcon: size must be positive")
+		return nil, errors.New("etch: shell.FileIcon: size must be positive")
 	}
 	var png []byte
 	err := host.OnMainValue(func() (err error) {
@@ -84,10 +78,10 @@ func (ShellModule) FileIcon(path string, size int) ([]byte, error) {
 }
 
 // TypeIcon returns the file manager icon for extension ext as a size×size PNG image.
-func (ShellModule) TypeIcon(ext string, size int) ([]byte, error) {
-	host.NeedsApp("Shell.TypeIcon")
+func TypeIcon(ext string, size int) ([]byte, error) {
+	host.NeedsApp("shell.TypeIcon")
 	if size <= 0 {
-		return nil, errors.New("etch: Shell.TypeIcon: size must be positive")
+		return nil, errors.New("etch: shell.TypeIcon: size must be positive")
 	}
 	ext = strings.TrimPrefix(ext, ".")
 	var png []byte
@@ -106,8 +100,8 @@ type InstalledApp struct {
 }
 
 // InstalledApps lists applications installed on the computer sorted by name.
-func (ShellModule) InstalledApps() ([]InstalledApp, error) {
-	host.NeedsApp("Shell.InstalledApps")
+func InstalledApps() ([]InstalledApp, error) {
+	host.NeedsApp("shell.InstalledApps")
 	if !host.IsMainThread() {
 		host.WaitReady()
 	}
@@ -126,17 +120,17 @@ func (ShellModule) InstalledApps() ([]InstalledApp, error) {
 }
 
 // LaunchApp launches app or brings it to the front.
-func (ShellModule) LaunchApp(app InstalledApp) error {
-	host.NeedsApp("Shell.LaunchApp")
+func LaunchApp(app InstalledApp) error {
+	host.NeedsApp("shell.LaunchApp")
 	if app.Path == "" {
-		return errors.New("etch: Shell.LaunchApp: the app has no path")
+		return errors.New("etch: shell.LaunchApp: the app has no path")
 	}
 	return host.OnMainValue(func() error { return host.Backend().Shell().OpenApplication(app.Path) })
 }
 
 // DefaultApp returns the default handler application for url.
-func (ShellModule) DefaultApp(url string) (InstalledApp, error) {
-	host.NeedsApp("Shell.DefaultApp")
+func DefaultApp(url string) (InstalledApp, error) {
+	host.NeedsApp("shell.DefaultApp")
 	if !host.IsMainThread() {
 		host.WaitReady()
 	}
@@ -152,7 +146,7 @@ func (ShellModule) DefaultApp(url string) (InstalledApp, error) {
 }
 
 // Beep plays the system alert sound.
-func (ShellModule) Beep() {
-	host.NeedsApp("Shell.Beep")
+func Beep() {
+	host.NeedsApp("shell.Beep")
 	host.OnMain(func() { host.Backend().Shell().Beep() })
 }

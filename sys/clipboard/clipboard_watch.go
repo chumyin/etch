@@ -14,7 +14,7 @@ var clipboardChanges clipboardChangeWatch
 
 // Watch registers fn to run on the main thread after the system clipboard
 // changes; off removes the listener and stops observation when none remain.
-func (Module) Watch(fn func()) (off func()) {
+func Watch(fn func()) (off func()) {
 	w := &clipboardChanges
 	remove := w.listeners.Add(fn, false)
 	w.update()

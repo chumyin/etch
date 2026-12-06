@@ -397,7 +397,7 @@ func (w *Window) SetActiveAppearance(v bool) {
 // hidden title bar (TitleBarStyle) for a light or a dark background,
 // whatever the app's appearance: "dark" draws light glyphs, "light"
 // dark ones, and "system" follows the app's appearance again
-// (sys/theme.Theme.SetSource). Windows only: the traffic lights of macOS and GTK's
+// (sys/theme.SetSource). Windows only: the traffic lights of macOS and GTK's
 // title buttons on Linux keep the app's appearance.
 func (w *Window) SetWindowButtonsTheme(s string) {
 	if s == "" {

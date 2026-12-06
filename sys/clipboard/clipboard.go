@@ -49,7 +49,7 @@ var ErrChanged = driver.ErrClipboardChanged
 var ErrPersistence = driver.ErrClipboardPersistence
 
 func init() {
-	host.ClipboardFlush = Clipboard.Flush
+	host.ClipboardFlush = Flush
 	host.ClipboardStop = func() { clipboardStopped = true }
 }
 
@@ -133,26 +133,10 @@ func clipboardOnMain(fn func() error) error {
 	return err
 }
 
-// Module reads and writes the system clipboard.
-type Module struct{}
-
-// Clipboard is the system clipboard.
-var Clipboard Module
-
-// Write replaces the clipboard with items offering alternative serialized
-// representations. It takes a fresh provider snapshot without invoking any
-// providers. Providers run on the main thread at most once per write; errors
-// and panics are cached. Native receivers can request them until ownership
-// ends, even after the source window closes. Keep captured resources alive
-// until OnRelease; prepare expensive data beforehand on a goroutine.
-//
-// Empty data clears the clipboard. At most one options value is allowed.
-// It is safe from any goroutine. Go values from Drag(value) are never copied
-// to the clipboard; offer an explicit encoding with transfer.Bytes or Lazy.
-func (Module) Write(data transfer.Data, options ...Options) error {
-	host.NeedsApp("Clipboard.Write")
+func Write(data transfer.Data, options ...Options) error {
+	host.NeedsApp("clipboard.Write")
 	if len(options) > 1 {
-		panic("etch: Clipboard.Write accepts at most one options value")
+		panic("etch: clipboard.Write accepts at most one options value")
 	}
 	if slices.Contains(data.Formats(), driver.DragSessionFormat) {
 		return errors.New("etch: clipboard cannot contain a process-local drag session")
@@ -203,8 +187,8 @@ func (Module) Write(data transfer.Data, options ...Options) error {
 // The returned data has no native providers and is safe to keep, read from
 // any goroutine, or offer in a later drag. Ownership changes during a native
 // read return an error, rather than mixing contents from different owners.
-func (Module) Read(formats ...transfer.Format) (transfer.Data, error) {
-	host.NeedsApp("Clipboard.Read")
+func Read(formats ...transfer.Format) (transfer.Data, error) {
+	host.NeedsApp("clipboard.Read")
 	var data transfer.Data
 	err := clipboardOnMain(func() error {
 		if clipboardProviding {
@@ -220,16 +204,16 @@ func (Module) Read(formats ...transfer.Format) (transfer.Data, error) {
 // Formats discovers portable format names without requesting provider data.
 // Use transfer.PreferredFormat to negotiate in receiver preference order.
 // The older AvailableFormats method keeps its platform-specific naming convention.
-func (Module) Formats() []transfer.Format {
-	host.NeedsApp("Clipboard.Formats")
+func Formats() []transfer.Format {
+	host.NeedsApp("clipboard.Formats")
 	return clipboardNativeValue(func() []transfer.Format { return host.Backend().Clipboard().Formats() })
 }
 
 // ReadFormat copies one representation, coalescing text/file items as
 // Data.Read does. It returns transfer.ErrFormat when it is unavailable.
-func (c Module) ReadFormat(format transfer.Format) ([]byte, error) {
-	host.NeedsApp("Clipboard.ReadFormat")
-	d, err := c.Read(format)
+func ReadFormat(format transfer.Format) ([]byte, error) {
+	host.NeedsApp("clipboard.ReadFormat")
+	d, err := Read(format)
 	if err != nil {
 		return nil, err
 	}
@@ -238,9 +222,9 @@ func (c Module) ReadFormat(format transfer.Format) ([]byte, error) {
 
 // ReadFiles returns local paths from the clipboard's file/URI list.
 // Remote URLs are ignored. No file is opened, created, moved or deleted.
-func (c Module) ReadFiles() ([]string, error) {
-	host.NeedsApp("Clipboard.ReadFiles")
-	d, err := c.Read(transfer.FileList, transfer.URIList)
+func ReadFiles() ([]string, error) {
+	host.NeedsApp("clipboard.ReadFiles")
+	d, err := Read(transfer.FileList, transfer.URIList)
 	if err != nil {
 		return nil, err
 	}
@@ -248,13 +232,13 @@ func (c Module) ReadFiles() ([]string, error) {
 }
 
 // WriteFiles copies absolute paths to the clipboard as native file URLs/lists.
-func (c Module) WriteFiles(paths ...string) error {
-	host.NeedsApp("Clipboard.WriteFiles")
+func WriteFiles(paths ...string) error {
+	host.NeedsApp("clipboard.WriteFiles")
 	d, err := transfer.FileData(paths...)
 	if err != nil {
 		return err
 	}
-	return c.Write(d)
+	return Write(d)
 }
 
 // Flush requests all representations of Etch's current clipboard and hands
@@ -264,8 +248,8 @@ func (c Module) WriteFiles(paths ...string) error {
 // Linux persistence requires a clipboard manager; without one Flush returns
 // ErrPersistence after materializing providers. Window closure needs
 // no flush.
-func (Module) Flush() error {
-	host.NeedsApp("Clipboard.Flush")
+func Flush() error {
+	host.NeedsApp("clipboard.Flush")
 	return clipboardOnMain(func() error {
 		if clipboardProviding {
 			return ErrReentrant
@@ -277,47 +261,47 @@ func (Module) Flush() error {
 // ReadText returns the plain text on the clipboard.
 // On Windows it converts CRLF line endings to LF. Read(transfer.Text)
 // preserves the original bytes of a registered text/plain representation.
-func (Module) ReadText() string {
-	host.NeedsApp("Clipboard.ReadText")
+func ReadText() string {
+	host.NeedsApp("clipboard.ReadText")
 	return clipboardNativeValue(func() string { return host.Backend().Clipboard().ReadText() })
 }
 
 // WriteText puts plain text on the clipboard.
-func (c Module) WriteText(text string) {
-	host.NeedsApp("Clipboard.WriteText")
-	_ = c.Write(transfer.TextData(text))
+func WriteText(text string) {
+	host.NeedsApp("clipboard.WriteText")
+	_ = Write(transfer.TextData(text))
 }
 
 // ReadHTML returns the HTML on the clipboard.
-func (Module) ReadHTML() string {
-	host.NeedsApp("Clipboard.ReadHTML")
+func ReadHTML() string {
+	host.NeedsApp("clipboard.ReadHTML")
 	return clipboardNativeValue(func() string { return host.Backend().Clipboard().ReadHTML() })
 }
 
 // WriteHTML puts HTML on the clipboard.
-func (c Module) WriteHTML(markup string) {
-	host.NeedsApp("Clipboard.WriteHTML")
-	_ = c.Write(transfer.New(transfer.NewItem(transfer.Bytes(transfer.HTML, []byte(markup)), transfer.Bytes(transfer.Text, []byte(markup)))))
+func WriteHTML(markup string) {
+	host.NeedsApp("clipboard.WriteHTML")
+	_ = Write(transfer.New(transfer.NewItem(transfer.Bytes(transfer.HTML, []byte(markup)), transfer.Bytes(transfer.Text, []byte(markup)))))
 }
 
 // ReadImage returns the image on the clipboard as PNG, or nil.
-func (Module) ReadImage() []byte {
-	host.NeedsApp("Clipboard.ReadImage")
+func ReadImage() []byte {
+	host.NeedsApp("clipboard.ReadImage")
 	return clipboardNativeValue(func() []byte { return host.Backend().Clipboard().ReadImage() })
 }
 
 // WriteImage puts a PNG image on the clipboard.
-func (c Module) WriteImage(data []byte) error {
-	host.NeedsApp("Clipboard.WriteImage")
+func WriteImage(data []byte) error {
+	host.NeedsApp("clipboard.WriteImage")
 	if _, err := png.Decode(bytes.NewReader(data)); err != nil {
 		return err
 	}
-	return c.Write(transfer.New(transfer.NewItem(transfer.Bytes(transfer.PNG, data))))
+	return Write(transfer.New(transfer.NewItem(transfer.Bytes(transfer.PNG, data))))
 }
 
 // Clear empties the clipboard.
-func (Module) Clear() {
-	host.NeedsApp("Clipboard.Clear")
+func Clear() {
+	host.NeedsApp("clipboard.Clear")
 	host.OnMain(func() {
 		if !clipboardProviding && !clipboardStopped {
 			withClipboardOperation(func() { host.Backend().Clipboard().Clear() })
@@ -327,7 +311,7 @@ func (Module) Clear() {
 
 // AvailableFormats lists the formats (MIME types or platform types) on the
 // clipboard.
-func (Module) AvailableFormats() []string {
-	host.NeedsApp("Clipboard.AvailableFormats")
+func AvailableFormats() []string {
+	host.NeedsApp("clipboard.AvailableFormats")
 	return clipboardNativeValue(func() []string { return host.Backend().Clipboard().AvailableFormats() })
 }

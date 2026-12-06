@@ -732,7 +732,7 @@ func devScrollVBar(c *ui.Ctx, bar pane.ScrollbarParts) {
 
 var copyClipboardFunc = func(text string) {
 	defer func() { _ = recover() }()
-	clipboard.Clipboard.WriteText(text)
+	clipboard.WriteText(text)
 }
 
 func devCopyClipboard(text string) {

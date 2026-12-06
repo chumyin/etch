@@ -13,13 +13,13 @@ import (
 )
 
 func TestThemeSourceAndUpdated(t *testing.T) {
-	t.Cleanup(func() { Theme.SetSource(System) })
+	t.Cleanup(func() { SetSource(System) })
 	var themed atomic.Int32
-	off := Theme.OnUpdated(func() { themed.Add(1) })
+	off := OnUpdated(func() { themed.Add(1) })
 	defer off()
-	Theme.SetSource(Dark)
-	if !Theme.IsDark() || Theme.Source() != Dark || themed.Load() != 1 {
-		t.Errorf("SetSource(Dark): isDark=%v source=%q updates=%d", Theme.IsDark(), Theme.Source(), themed.Load())
+	SetSource(Dark)
+	if !IsDark() || Source() != Dark || themed.Load() != 1 {
+		t.Errorf("SetSource(Dark): isDark=%v source=%q updates=%d", IsDark(), Source(), themed.Load())
 	}
 }
 
@@ -38,8 +38,8 @@ func TestBackgroundFollowsTheme(t *testing.T) {
 	if c := fw.Opts.BackgroundColor; c == nil || *c != light {
 		t.Errorf("initial background: %v", c)
 	}
-	Theme.SetSource(Dark)
-	defer Theme.SetSource(System)
+	SetSource(Dark)
+	defer SetSource(System)
 	if fw.Background != dark {
 		t.Errorf("dark background: %v", fw.Background)
 	}
@@ -51,7 +51,7 @@ func TestBackgroundFollowsTheme(t *testing.T) {
 	if err := w.SetBackgroundColor("light-dark(#fff, #000)"); err != nil || fw.Background != (driver.Color{A: 255}) {
 		t.Errorf("SetBackgroundColor: %v, %v", fw.Background, err)
 	}
-	Theme.SetSource(Light)
+	SetSource(Light)
 	if fw.Background != (driver.Color{R: 255, G: 255, B: 255, A: 255}) {
 		t.Errorf("light background: %v", fw.Background)
 	}
@@ -67,7 +67,7 @@ func TestThemePreferences(t *testing.T) {
 	// A desktop that reports no custom accent or accessibility overrides uses default TextScale 1.
 	host.OnMain(func() { fb.SetPreferences(driver.Preferences{}) })
 	defer host.OnMain(func() { fb.SetPreferences(driver.Preferences{}) })
-	if p := Theme.Preferences(); p != (Preferences{TextScale: 1}) {
+	if p := Preferences(); p != (Prefs{TextScale: 1}) {
 		t.Errorf("Preferences without a desktop = %+v, want TextScale 1", p)
 	}
 
@@ -80,31 +80,31 @@ func TestThemePreferences(t *testing.T) {
 			TextScale:          1.25,
 		})
 	})
-	want := Preferences{
+	want := Prefs{
 		Accent:             color.NRGBA{R: 255, G: 128, B: 0, A: 255},
 		ReduceMotion:       true,
 		ReduceTransparency: true,
 		HighContrast:       true,
 		TextScale:          1.25,
 	}
-	if p := Theme.Preferences(); p != want {
+	if p := Preferences(); p != want {
 		t.Errorf("Preferences = %+v, want %+v", p, want)
 	}
 
 	// Safe from any goroutine.
-	done := make(chan Preferences, 1)
-	go func() { done <- Theme.Preferences() }()
-	if p := testutil.For(t, "Theme.Preferences from another goroutine", done); p != want {
+	done := make(chan Prefs, 1)
+	go func() { done <- Preferences() }()
+	if p := testutil.For(t, "theme.Preferences from another goroutine", done); p != want {
 		t.Errorf("Preferences from another goroutine = %+v, want %+v", p, want)
 	}
 }
 
-// TestThemeWindowButtons checks that Theme.WindowButtons reports the backend's
+// TestThemeWindowButtons checks that WindowButtons reports the backend's
 // button layout (or empty under a tiling window manager) and falls back cleanly.
 func TestThemeWindowButtons(t *testing.T) {
 	defer host.OnMain(func() { fb.StartButtons, fb.EndButtons = nil, nil })
 	host.OnMain(func() { fb.StartButtons, fb.EndButtons = []string{"close"}, []string{"minimize", "maximize"} })
-	b := Theme.WindowButtons()
+	b := WindowButtons()
 	if !slices.Equal(b.Start, []string{"close"}) || !slices.Equal(b.End, []string{"minimize", "maximize"}) {
 		t.Errorf("WindowButtons = %+v, want the backend's layout", b)
 	}
@@ -112,7 +112,7 @@ func TestThemeWindowButtons(t *testing.T) {
 		t.Errorf("Empty, Has of %+v", b)
 	}
 	host.OnMain(func() { fb.StartButtons, fb.EndButtons = nil, nil })
-	if b := Theme.WindowButtons(); !b.Empty() || b.Has("close") {
+	if b := WindowButtons(); !b.Empty() || b.Has("close") {
 		t.Errorf("WindowButtons with none = %+v, want empty", b)
 	}
 	if b := defaultWindowButtons("windows"); !slices.Equal(b.End, []string{"minimize", "maximize", "close"}) || len(b.Start) != 0 {
@@ -129,15 +129,15 @@ func TestThemePreferencesAreReadOnce(t *testing.T) {
 	host.OnMain(func() { fb.SetPreferences(driver.Preferences{Accent: driver.Color{R: 1, G: 2, B: 3, A: 255}}) })
 	defer host.OnMain(func() { fb.SetPreferences(driver.Preferences{}) })
 	var changed atomic.Int32
-	off := Theme.OnUpdated(func() { changed.Add(1) })
+	off := OnUpdated(func() { changed.Add(1) })
 	defer off()
 
-	if p := Theme.Preferences(); p.Accent.R != 1 {
+	if p := Preferences(); p.Accent.R != 1 {
 		t.Fatalf("Preferences = %+v", p)
 	}
 	before := fb.PreferenceReads()
 	for range 3 {
-		if p := Theme.Preferences(); p.Accent.R != 1 {
+		if p := Preferences(); p.Accent.R != 1 {
 			t.Fatalf("Preferences = %+v", p)
 		}
 	}
@@ -146,14 +146,14 @@ func TestThemePreferencesAreReadOnce(t *testing.T) {
 	}
 
 	host.OnMain(func() { fb.SetPreferences(driver.Preferences{Accent: driver.Color{G: 9, A: 255}, TextScale: 2}) })
-	if p := Theme.Preferences(); p.Accent.G != 9 || p.TextScale != 2 {
+	if p := Preferences(); p.Accent.G != 9 || p.TextScale != 2 {
 		t.Errorf("Preferences after a change = %+v", p)
 	}
 	if n := changed.Load(); n != 1 {
 		t.Errorf("OnUpdated fired %d times, want 1", n)
 	}
 	before = fb.PreferenceReads()
-	_ = Theme.Preferences()
+	_ = Preferences()
 	if n := fb.PreferenceReads() - before; n != 0 {
 		t.Errorf("Preferences read the desktop %d times after a change, want 0", n)
 	}

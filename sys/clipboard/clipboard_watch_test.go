@@ -12,7 +12,7 @@ import (
 
 func watchClipboard(t *testing.T, fn func()) func() {
 	t.Helper()
-	off := Clipboard.Watch(fn)
+	off := Watch(fn)
 	t.Cleanup(off)
 	return off
 }
@@ -20,9 +20,9 @@ func watchClipboard(t *testing.T, fn func()) func() {
 func drainClipboardChanges() { host.OnMain(host.DrainMainLoop) }
 
 func TestClipboardChangesSharedWatchAndNoReads(t *testing.T) {
-	t.Cleanup(Clipboard.Clear)
+	t.Cleanup(Clear)
 	var reads, calls atomic.Int32
-	if err := Clipboard.Write(transfer.New(transfer.NewItem(transfer.Lazy(transfer.Text, func() ([]byte, error) {
+	if err := Write(transfer.New(transfer.NewItem(transfer.Lazy(transfer.Text, func() ([]byte, error) {
 		reads.Add(1)
 		return []byte("private"), nil
 	})))); err != nil {
@@ -70,7 +70,7 @@ func TestClipboardChangesSharedWatchAndNoReads(t *testing.T) {
 }
 
 func TestClipboardChangesCanReadAndWriteWithoutReentry(t *testing.T) {
-	t.Cleanup(Clipboard.Clear)
+	t.Cleanup(Clear)
 	var calls int
 	inCallback := false
 	watchClipboard(t, func() {
@@ -84,18 +84,18 @@ func TestClipboardChangesCanReadAndWriteWithoutReentry(t *testing.T) {
 		if calls > 1 {
 			want = "second"
 		}
-		b, err := Clipboard.ReadFormat(transfer.Text)
+		b, err := ReadFormat(transfer.Text)
 		if err != nil || string(b) != want {
 			t.Errorf("read in callback: %q, %v", b, err)
 		}
 		if calls == 1 {
-			Clipboard.WriteText("second")
+			WriteText("second")
 			host.DrainMainLoop() // a nested native modal loop must not reenter fn
 		}
 	})
 	// In one call: the callback's nested loop runs what is posted meanwhile.
 	host.OnMain(func() {
-		Clipboard.WriteText("first")
+		WriteText("first")
 		host.DrainMainLoop()
 		if calls != 2 {
 			t.Errorf("want two settled changes, got %d", calls)
@@ -104,10 +104,10 @@ func TestClipboardChangesCanReadAndWriteWithoutReentry(t *testing.T) {
 }
 
 func TestClipboardChangesWaitForNativeOperation(t *testing.T) {
-	t.Cleanup(Clipboard.Clear)
+	t.Cleanup(Clear)
 	var calls int
 	var inProvider bool
-	if err := Clipboard.Write(transfer.New(transfer.NewItem(transfer.Lazy(transfer.Text, func() ([]byte, error) {
+	if err := Write(transfer.New(transfer.NewItem(transfer.Lazy(transfer.Text, func() ([]byte, error) {
 		inProvider = true
 		host.DrainMainLoop()
 		fb.EmitClipboardChange()
@@ -127,7 +127,7 @@ func TestClipboardChangesWaitForNativeOperation(t *testing.T) {
 	})
 	host.OnMain(func() {
 		fb.EmitClipboardChange() // queue before the native operation starts
-		_, _ = Clipboard.ReadFormat(transfer.Text)
+		_, _ = ReadFormat(transfer.Text)
 	})
 	if !inProvider {
 		t.Fatal("lazy provider did not run")
@@ -147,7 +147,7 @@ func TestClipboardChangesCancelQueuedAndRestart(t *testing.T) {
 	host.OnMain(func() {
 		fb.EmitClipboardChange()
 		off()
-		next = Clipboard.Watch(func() { current.Add(1) })
+		next = Watch(func() { current.Add(1) })
 	})
 	t.Cleanup(next)
 	drainClipboardChanges()
@@ -183,7 +183,7 @@ func TestClipboardChangesUnobservable(t *testing.T) {
 	var calls atomic.Int32
 	host.OnMain(func() { fb.ClipboardWatchError = driver.ErrUnsupported })
 	starts := host.OnMainValue(func() int { return fb.ClipboardWatchStarts })
-	off := Clipboard.Watch(func() { calls.Add(1) })
+	off := Watch(func() { calls.Add(1) })
 	t.Cleanup(off)
 	host.OnMain(func() {
 		fb.EmitClipboardChange()
@@ -224,7 +224,7 @@ func TestClipboardChangesShutdown(t *testing.T) {
 		clipboardStopped = true
 		defer func() { clipboardStopped = false }()
 		starts := fb.ClipboardWatchStarts
-		Clipboard.Watch(func() {})()
+		Watch(func() {})()
 		if fb.ClipboardWatchStarts != starts {
 			t.Error("a listener added after shutdown started a native watch")
 		}
@@ -234,16 +234,16 @@ func TestClipboardChangesShutdown(t *testing.T) {
 // Watching touches nothing the clipboard holds, so a provider, which may
 // not read or write the clipboard, may add a listener.
 func TestClipboardChangesFromProvider(t *testing.T) {
-	t.Cleanup(Clipboard.Clear)
+	t.Cleanup(Clear)
 	var calls atomic.Int32
 	var off func()
-	if err := Clipboard.Write(transfer.New(transfer.NewItem(transfer.Lazy(transfer.Text, func() ([]byte, error) {
-		off = Clipboard.Watch(func() { calls.Add(1) })
+	if err := Write(transfer.New(transfer.NewItem(transfer.Lazy(transfer.Text, func() ([]byte, error) {
+		off = Watch(func() { calls.Add(1) })
 		return []byte("text"), nil
 	})))); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Clipboard.ReadFormat(transfer.Text); err != nil {
+	if _, err := ReadFormat(transfer.Text); err != nil {
 		t.Fatal(err)
 	}
 	if off == nil {
@@ -286,7 +286,7 @@ func TestClipboardChangesBeforeReady(t *testing.T) {
 	}
 	t.Cleanup(func() { host.IsReady, host.WhenReady = origIsReady, origWhenReady })
 
-	off := Clipboard.Watch(func() { calls.Add(1) })
+	off := Watch(func() { calls.Add(1) })
 	t.Cleanup(off)
 
 	// What the app does when it finishes launching.
@@ -315,9 +315,9 @@ func TestClipboardChangesBeforeReady(t *testing.T) {
 }
 
 func TestClipboardTextRoundTrip(t *testing.T) {
-	t.Cleanup(Clipboard.Clear)
-	Clipboard.WriteText("copied")
-	if got := Clipboard.ReadText(); got != "copied" {
+	t.Cleanup(Clear)
+	WriteText("copied")
+	if got := ReadText(); got != "copied" {
 		t.Errorf("ReadText = %q, want %q", got, "copied")
 	}
 }

@@ -13,19 +13,19 @@ import (
 	"github.com/ekesti/etch/internal/os/host"
 )
 
-// Source selects the appearance of the app.
-type Source string
+// Mode selects the appearance of the app.
+type Mode string
 
-// Theme sources.
+// Theme modes.
 const (
-	System Source = "system"
-	Light  Source = "light"
-	Dark   Source = "dark"
+	System Mode = "system"
+	Light  Mode = "light"
+	Dark   Mode = "dark"
 )
 
-// Preferences are the accent color and accessibility settings of the
+// Prefs holds the accent color and accessibility settings of the
 // desktop, which an app and its UI follow.
-type Preferences struct {
+type Prefs struct {
 	Accent             color.NRGBA
 	ReduceMotion       bool
 	ReduceTransparency bool
@@ -33,37 +33,35 @@ type Preferences struct {
 	TextScale          float64
 }
 
-// Module reads and overrides the light/dark appearance.
-type Module struct {
+type module struct {
 	mu        sync.Mutex
-	source    Source
+	source    Mode
 	onUpdated host.Listeners[func()]
 
 	dark  atomic.Int32 // 0 unset, 1 light, 2 dark
-	prefs atomic.Pointer[Preferences]
+	prefs atomic.Pointer[Prefs]
 }
 
-// Theme tracks and overrides the system appearance.
-var Theme = &Module{}
+var defaultTheme = &module{}
 
 func init() {
-	host.ThemeInvalidate = Theme.invalidate
-	host.ThemeApply = Theme.apply
-	host.ThemeChanged = Theme.changed
-	host.ThemeReadDark = Theme.readDark
-	host.ThemeCachePreferences = func(raw driver.Preferences) { Theme.cachePreferences(raw) }
+	host.ThemeInvalidate = defaultTheme.invalidate
+	host.ThemeApply = defaultTheme.apply
+	host.ThemeChanged = defaultTheme.changed
+	host.ThemeReadDark = defaultTheme.readDark
+	host.ThemeCachePreferences = func(raw driver.Preferences) { defaultTheme.cachePreferences(raw) }
 }
 
 // IsDark reports whether the app currently uses a dark appearance.
-func (t *Module) IsDark() bool {
-	host.NeedsApp("Theme.IsDark")
-	if v := t.dark.Load(); v != 0 {
+func IsDark() bool {
+	host.NeedsApp("theme.IsDark")
+	if v := defaultTheme.dark.Load(); v != 0 {
 		return v == 2
 	}
-	return host.OnMainValue(t.readDark)
+	return host.OnMainValue(defaultTheme.readDark)
 }
 
-func (t *Module) readDark() bool {
+func (t *module) readDark() bool {
 	if v := t.dark.Load(); v != 0 {
 		return v == 2
 	}
@@ -78,34 +76,34 @@ func (t *Module) readDark() bool {
 
 // Preferences returns the accent color and accessibility settings of the
 // desktop, all read at once.
-func (t *Module) Preferences() Preferences {
-	host.NeedsApp("Theme.Preferences")
-	if p := t.prefs.Load(); p != nil {
+func Preferences() Prefs {
+	host.NeedsApp("theme.Preferences")
+	if p := defaultTheme.prefs.Load(); p != nil {
 		return *p
 	}
-	return host.OnMainValue(t.readPreferences)
+	return host.OnMainValue(defaultTheme.readPreferences)
 }
 
-func (t *Module) readPreferences() Preferences {
+func (t *module) readPreferences() Prefs {
 	if p := t.prefs.Load(); p != nil {
 		return *p
 	}
 	return t.cachePreferences(host.Backend().Theme().Preferences())
 }
 
-func (t *Module) cachePreferences(raw driver.Preferences) Preferences {
+func (t *module) cachePreferences(raw driver.Preferences) Prefs {
 	p := toPreferences(raw)
 	t.prefs.Store(&p)
 	return p
 }
 
-func (t *Module) invalidate() {
+func (t *module) invalidate() {
 	t.dark.Store(0)
 	t.prefs.Store(nil)
 }
 
-func toPreferences(p driver.Preferences) Preferences {
-	prefs := Preferences{
+func toPreferences(p driver.Preferences) Prefs {
+	prefs := Prefs{
 		Accent:             color.NRGBA{R: p.Accent.R, G: p.Accent.G, B: p.Accent.B, A: p.Accent.A},
 		ReduceMotion:       p.ReduceMotion,
 		ReduceTransparency: p.ReduceTransparency,
@@ -119,7 +117,8 @@ func toPreferences(p driver.Preferences) Preferences {
 }
 
 // Source returns the appearance override.
-func (t *Module) Source() Source {
+func Source() Mode {
+	t := defaultTheme
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.source == "" {
@@ -129,12 +128,13 @@ func (t *Module) Source() Source {
 }
 
 // SetSource forces a light or dark appearance, or follows the system.
-func (t *Module) SetSource(s Source) {
-	if s == "" {
-		s = System
+func SetSource(m Mode) {
+	t := defaultTheme
+	if m == "" {
+		m = System
 	}
 	t.mu.Lock()
-	t.source = s
+	t.source = m
 	t.mu.Unlock()
 	host.OnMain(func() {
 		if host.Initialized == nil || !host.Initialized() {
@@ -151,7 +151,7 @@ func (t *Module) SetSource(s Source) {
 	})
 }
 
-func (t *Module) apply() {
+func (t *module) apply() {
 	t.mu.Lock()
 	s := t.source
 	t.mu.Unlock()
@@ -160,43 +160,43 @@ func (t *Module) apply() {
 	}
 }
 
-// WindowButtons are the window controls the desktop puts in title bars.
-type WindowButtons struct {
+// ButtonLayout describes the window controls the desktop puts in title bars.
+type ButtonLayout struct {
 	Start, End []string
 }
 
 // Has reports whether the desktop puts button ("minimize", "maximize", or
 // "close") in title bars.
-func (b WindowButtons) Has(button string) bool {
+func (b ButtonLayout) Has(button string) bool {
 	return slices.Contains(b.Start, button) || slices.Contains(b.End, button)
 }
 
 // Empty reports whether the desktop puts no buttons in title bars.
-func (b WindowButtons) Empty() bool { return len(b.Start) == 0 && len(b.End) == 0 }
+func (b ButtonLayout) Empty() bool { return len(b.Start) == 0 && len(b.End) == 0 }
 
 // WindowButtons returns the window controls the desktop's title bars have.
-func (t *Module) WindowButtons() WindowButtons {
-	host.NeedsApp("Theme.WindowButtons")
+func WindowButtons() ButtonLayout {
+	host.NeedsApp("theme.WindowButtons")
 	if wb, ok := host.Backend().(driver.WindowButtonsBackend); ok {
-		return host.OnMainValue(func() WindowButtons {
+		return host.OnMainValue(func() ButtonLayout {
 			start, end := wb.WindowButtons()
-			return WindowButtons{Start: start, End: end}
+			return ButtonLayout{Start: start, End: end}
 		})
 	}
 	return defaultWindowButtons(runtime.GOOS)
 }
 
-func defaultWindowButtons(goos string) WindowButtons {
+func defaultWindowButtons(goos string) ButtonLayout {
 	if goos == "darwin" {
-		return WindowButtons{Start: []string{"close", "minimize", "maximize"}}
+		return ButtonLayout{Start: []string{"close", "minimize", "maximize"}}
 	}
-	return WindowButtons{End: []string{"minimize", "maximize", "close"}}
+	return ButtonLayout{End: []string{"minimize", "maximize", "close"}}
 }
 
 // OnUpdated is called when the effective appearance or desktop preferences
 // change.
-func (t *Module) OnUpdated(fn func()) (off func()) { return t.onUpdated.Add(fn, false) }
+func OnUpdated(fn func()) (off func()) { return defaultTheme.onUpdated.Add(fn, false) }
 
-func (t *Module) changed() {
+func (t *module) changed() {
 	host.Fire(&t.onUpdated)
 }

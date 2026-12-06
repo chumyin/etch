@@ -15,31 +15,31 @@ import (
 func TestFileIcon(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
-	data, err := Shell.FileIcon(dir, 24)
+	data, err := FileIcon(dir, 24)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if img, err := png.Decode(bytes.NewReader(data)); err != nil || img.Bounds().Dx() != 24 {
 		t.Errorf("FileIcon: %v, %v", img, err)
 	}
-	if _, err := Shell.FileIcon(dir, 0); err == nil {
+	if _, err := FileIcon(dir, 0); err == nil {
 		t.Error("FileIcon of size 0 did not fail")
 	}
-	if _, err := Shell.FileIcon(filepath.Join(dir, "missing"), 16); err == nil {
+	if _, err := FileIcon(filepath.Join(dir, "missing"), 16); err == nil {
 		t.Error("FileIcon of a missing file did not fail")
 	}
 }
 
 func TestTypeIcon(t *testing.T) {
 	t.Parallel()
-	data, err := Shell.TypeIcon(".pdf", 24)
+	data, err := TypeIcon(".pdf", 24)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if img, err := png.Decode(bytes.NewReader(data)); err != nil || img.Bounds().Dx() != 24 {
 		t.Errorf("TypeIcon: %v, %v", img, err)
 	}
-	if _, err := Shell.TypeIcon("pdf", 0); err == nil {
+	if _, err := TypeIcon("pdf", 0); err == nil {
 		t.Error("TypeIcon of size 0 did not fail")
 	}
 }
@@ -47,7 +47,7 @@ func TestTypeIcon(t *testing.T) {
 func TestTrashItemRelativePath(t *testing.T) {
 	t.Chdir(t.TempDir())
 	defer func() { mock.Trashed = nil }()
-	if err := Shell.TrashItem(filepath.Join("notes", "old.txt")); err != nil {
+	if err := TrashItem(filepath.Join("notes", "old.txt")); err != nil {
 		t.Fatal(err)
 	}
 	wd, _ := os.Getwd()
@@ -59,7 +59,7 @@ func TestTrashItemRelativePath(t *testing.T) {
 func TestTrashItemResultRelativePath(t *testing.T) {
 	t.Chdir(t.TempDir())
 	defer func() { mock.Trashed = nil }()
-	trashPath, err := Shell.TrashItemResult(filepath.Join("docs", "report.pdf"))
+	trashPath, err := TrashItemResult(filepath.Join("docs", "report.pdf"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -78,7 +78,7 @@ func TestTrashItemResultRelativePath(t *testing.T) {
 func TestPreviewItemRelativePath(t *testing.T) {
 	t.Chdir(t.TempDir())
 	defer func() { mock.Previewed = nil }()
-	if err := Shell.PreviewItem(filepath.Join("notes", "old.txt")); err != nil {
+	if err := PreviewItem(filepath.Join("notes", "old.txt")); err != nil {
 		t.Fatal(err)
 	}
 	wd, _ := os.Getwd()
@@ -94,7 +94,7 @@ func TestInstalledApps(t *testing.T) {
 		{Name: "Arc", ID: "company.thebrowser.Browser", Path: "/Applications/Arc.app"},
 	}
 	defer func() { mock.Apps, mock.Opened = nil, nil }()
-	apps, err := Shell.InstalledApps()
+	apps, err := InstalledApps()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -105,17 +105,17 @@ func TestInstalledApps(t *testing.T) {
 	if want := []string{"Arc", "Calculator", "zed"}; !slices.Equal(names, want) {
 		t.Errorf("InstalledApps: %v, want %v", names, want)
 	}
-	if err := Shell.LaunchApp(apps[1]); err != nil || !slices.Equal(mock.Opened, []string{"/System/Applications/Calculator.app"}) {
+	if err := LaunchApp(apps[1]); err != nil || !slices.Equal(mock.Opened, []string{"/System/Applications/Calculator.app"}) {
 		t.Errorf("LaunchApp: %v, opened %v", err, mock.Opened)
 	}
-	if err := Shell.LaunchApp(InstalledApp{Name: "nothing"}); err == nil {
+	if err := LaunchApp(InstalledApp{Name: "nothing"}); err == nil {
 		t.Error("LaunchApp of an app without a path did not fail")
 	}
 }
 
 func TestDefaultApp(t *testing.T) {
 	defer func() { mock.DefaultAppURLs = nil }()
-	app, err := Shell.DefaultApp("https://example.com")
+	app, err := DefaultApp("https://example.com")
 	if err != nil {
 		t.Fatal(err)
 	}
