@@ -70,8 +70,10 @@ type metalBatchState struct {
 	buffersBound     bool
 	boundPSO         id
 	boundTex         id
+	boundTex2        id
 	boundClipTex     id
 	boundHasClipMask uint32
+	boundImageA8     uint32
 	boundDSS         id
 	stencilRef       uint8
 	lastStencilLayer scene.LayerID
@@ -88,8 +90,10 @@ func (st *metalBatchState) reset(encHasStencil, encHasDepth bool, dssDisabled id
 	st.buffersBound = false
 	st.boundPSO = 0
 	st.boundTex = 0
+	st.boundTex2 = 0
 	st.boundClipTex = 0
 	st.boundHasClipMask = 0
+	st.boundImageA8 = 0
 	st.boundDSS = dssDisabled
 	st.stencilRef = 0
 	st.lastStencilLayer = 0
@@ -236,6 +240,8 @@ func (r *Renderer) encodeBatches(
 		isOpaque := t.needDepth && batch.Flags&scene.BatchFlagOpaque != 0
 		var kind psoKind
 		var tex id
+		var tex2 id
+		var wantImageA8 uint32
 		useBindless := false
 		runStart := batch.Range.Start
 		runCount := batch.Range.Count
@@ -255,7 +261,23 @@ func (r *Renderer) encodeBatches(
 			case scene.ShaderClipMask:
 				tex = r.store.atlasTexture(scene.AtlasShape, uint16(batch.AtlasPage))
 			case scene.ShaderImage:
-				tex = r.store.imageTexture(uint16(batch.AtlasPage))
+				if batch.AtlasKind == scene.ImageSourceExternal {
+					ext, ok := r.store.extTexture(uint16(batch.AtlasPage))
+					if !ok {
+						tex = 0
+					} else if ext.fmt == gpu.TexFormatNV12 {
+						if ext.texUV != 0 {
+							kind = psoImageYCbCr
+							tex = ext.tex
+							tex2 = ext.texUV
+							wantImageA8 = (uint32(ext.cs) & 3) | ((uint32(ext.rng) & 1) << 2)
+						}
+					} else {
+						tex = ext.tex
+					}
+				} else {
+					tex = r.store.imageTexture(uint16(batch.AtlasPage))
+				}
 			}
 			if (batch.Shader == scene.ShaderGlyphMask || batch.Shader == scene.ShaderGlyphColor ||
 				batch.Shader == scene.ShaderGlyphSubpixel || batch.Shader == scene.ShaderImage ||
@@ -263,8 +285,8 @@ func (r *Renderer) encodeBatches(
 				continue
 			}
 
-			// P2.1: Coalesce contiguous multi-page glyph / multi-image runs (< 64) via bindless descriptor array.
-			if (batch.Shader == scene.ShaderGlyphMask || batch.Shader == scene.ShaderGlyphColor || batch.Shader == scene.ShaderImage) &&
+			// P2.1: Coalesce contiguous multi-page glyph / cached image runs (< 64) via bindless descriptor array.
+			if (batch.Shader == scene.ShaderGlyphMask || batch.Shader == scene.ShaderGlyphColor || (batch.Shader == scene.ShaderImage && batch.AtlasKind == scene.ImageSourceCache)) &&
 				batch.AtlasPage < 64 && batch.Clip != scene.ClipStencil &&
 				(batch.Clip == scene.ClipNone || (!layer.HasClipChain() && layer.ClipTier() == batch.Clip)) {
 				endIdx := i
@@ -403,6 +425,7 @@ func (r *Renderer) encodeBatches(
 				r.fu.passOriginY = float32(t.origY)
 			}
 			r.fu.flags = hasClipMask
+			r.fu.imageIsA8 = wantImageA8
 			slabs := t.slabs
 			if slabs == nil {
 				slabs = &r.slabs
@@ -411,6 +434,7 @@ func (r *Renderer) encodeBatches(
 			st.buffersBound = true
 			st.boundClipTex = r.store.whiteTex
 			st.boundHasClipMask = hasClipMask
+			st.boundImageA8 = wantImageA8
 		} else if t.needDepth && firstIdx < len(t.orders) {
 			msg3(enc, selSetVertexBytesLengthAtIndex, uintptr(unsafe.Pointer(&r.fu)), unsafe.Sizeof(r.fu), 4)
 		}
@@ -418,10 +442,12 @@ func (r *Renderer) encodeBatches(
 			msg2(enc, selSetFragmentTextureAtIndex, uintptr(clipTex), 1)
 			st.boundClipTex = clipTex
 		}
-		if hasClipMask != st.boundHasClipMask {
+		if hasClipMask != st.boundHasClipMask || wantImageA8 != st.boundImageA8 {
 			r.fu.flags = hasClipMask
+			r.fu.imageIsA8 = wantImageA8
 			msg3(enc, selSetFragmentBytesLengthAtIndex, uintptr(unsafe.Pointer(&r.fu)), unsafe.Sizeof(r.fu), 3)
 			st.boundHasClipMask = hasClipMask
+			st.boundImageA8 = wantImageA8
 		}
 
 		hasClip := !t.skipClip && !isOpaque && (batch.Clip != scene.ClipNone || layer.ClipTier() != scene.ClipNone || layer.HasClipChain())
@@ -494,9 +520,16 @@ func (r *Renderer) encodeBatches(
 		}
 		if useBindless {
 			r.binds.setFragmentTextures(enc, 2, 64)
-		} else if tex != 0 && tex != st.boundTex {
-			msg2(enc, selSetFragmentTextureAtIndex, uintptr(tex), 0)
-			st.boundTex = tex
+			st.boundTex2 = 0
+		} else {
+			if tex != 0 && tex != st.boundTex {
+				msg2(enc, selSetFragmentTextureAtIndex, uintptr(tex), 0)
+				st.boundTex = tex
+			}
+			if tex2 != 0 && tex2 != st.boundTex2 {
+				msg2(enc, selSetFragmentTextureAtIndex, uintptr(tex2), 2)
+				st.boundTex2 = tex2
+			}
 		}
 
 		for _, dr := range r.dirtyRects {

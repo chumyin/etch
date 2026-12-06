@@ -18,11 +18,13 @@ type id = objc.ID
 type sel = objc.SEL
 
 var (
-	libSystem uintptr
-	libObjc   uintptr
-	libMetal  uintptr
-	libQuartz uintptr
-	libFound  uintptr
+	libSystem    uintptr
+	libObjc      uintptr
+	libMetal     uintptr
+	libQuartz    uintptr
+	libFound     uintptr
+	libCF        uintptr
+	libIOSurface uintptr
 
 	msgSendAddr                  uintptr
 	symMTLCreateSystemDefaultDev uintptr
@@ -31,7 +33,175 @@ var (
 	symPthreadSetQoS             uintptr
 	poolPushAddr                 uintptr
 	poolPopAddr                  uintptr
+
+	symCFRetain                  uintptr
+	symCFRelease                 uintptr
+	symCFNumberCreate            uintptr
+	symCFDictionaryCreate        uintptr
+	symCFStringCreateWithCString uintptr
+
+	symIOSurfaceCreate                  uintptr
+	symIOSurfaceGetWidth                uintptr
+	symIOSurfaceGetHeight               uintptr
+	symIOSurfaceGetPixelFormat          uintptr
+	symIOSurfaceGetPlaneCount           uintptr
+	symIOSurfaceIncrementUseCount       uintptr
+	symIOSurfaceDecrementUseCount       uintptr
+	symIOSurfaceIsInUse                 uintptr
+	symIOSurfaceLock                    uintptr
+	symIOSurfaceUnlock                  uintptr
+	symIOSurfaceGetBaseAddress          uintptr
+	symIOSurfaceGetBytesPerRow          uintptr
+	symIOSurfaceGetBaseAddressOfPlane   uintptr
+	symIOSurfaceGetBytesPerRowOfPlane   uintptr
+	symIOSurfaceGetWidthOfPlane         uintptr
+	symIOSurfaceGetHeightOfPlane        uintptr
 )
+
+func cfRetain(ref uintptr) uintptr {
+	if ref != 0 && symCFRetain != 0 {
+		return c0rt.GP1(symCFRetain, ref)
+	}
+	return ref
+}
+
+func cfRelease(ref uintptr) {
+	if ref != 0 && symCFRelease != 0 {
+		c0rt.GP1(symCFRelease, ref)
+	}
+}
+
+func ioSurfaceRetainUse(surf uintptr) {
+	if surf == 0 {
+		return
+	}
+	cfRetain(surf)
+	if symIOSurfaceIncrementUseCount != 0 {
+		c0rt.GP1(symIOSurfaceIncrementUseCount, surf)
+	}
+}
+
+func ioSurfaceReleaseUse(surf uintptr) {
+	if surf == 0 {
+		return
+	}
+	if symIOSurfaceDecrementUseCount != 0 {
+		c0rt.GP1(symIOSurfaceDecrementUseCount, surf)
+	}
+	cfRelease(surf)
+}
+
+func ioSurfaceDims(surf uintptr) (w, h int, pixelFmt uint32, planes int) {
+	if surf == 0 || symIOSurfaceGetWidth == 0 {
+		return 0, 0, 0, 0
+	}
+	w = int(c0rt.GP1(symIOSurfaceGetWidth, surf))
+	h = int(c0rt.GP1(symIOSurfaceGetHeight, surf))
+	pixelFmt = uint32(c0rt.GP1(symIOSurfaceGetPixelFormat, surf))
+	if symIOSurfaceGetPlaneCount != 0 {
+		planes = int(c0rt.GP1(symIOSurfaceGetPlaneCount, surf))
+	}
+	return w, h, pixelFmt, planes
+}
+
+func ioSurfacePlaneDims(surf uintptr, plane int) (w, h int) {
+	if surf == 0 || symIOSurfaceGetWidthOfPlane == 0 {
+		return 0, 0
+	}
+	return int(c0rt.GP2(symIOSurfaceGetWidthOfPlane, surf, uintptr(plane))),
+		int(c0rt.GP2(symIOSurfaceGetHeightOfPlane, surf, uintptr(plane)))
+}
+
+// CreateBGRAIOSurface allocates a new OS-shareable 32-bit BGRA IOSurface backed
+// directly by unified/GPU memory (caller owns a CF reference).
+func CreateBGRAIOSurface(width, height int) uintptr {
+	return createIOSurface(width, height, 0x42475241) // 'BGRA'
+}
+
+// CreateRGBAIOSurface allocates a new OS-shareable 32-bit RGBA IOSurface (caller owns a CF reference).
+func CreateRGBAIOSurface(width, height int) uintptr {
+	return createIOSurface(width, height, 0x52474241) // 'RGBA'
+}
+
+func createIOSurface(width, height int, pixelFmt uint32) uintptr {
+	if width <= 0 || height <= 0 || symIOSurfaceCreate == 0 || symCFDictionaryCreate == 0 {
+		return 0
+	}
+	bpe := int32(4)
+	bpr := int32(width * 4)
+	w32 := int32(width)
+	h32 := int32(height)
+	pf32 := int32(pixelFmt)
+
+	keys := [5]uintptr{
+		cfStringASCII("IOSurfaceWidth"),
+		cfStringASCII("IOSurfaceHeight"),
+		cfStringASCII("IOSurfaceBytesPerElement"),
+		cfStringASCII("IOSurfaceBytesPerRow"),
+		cfStringASCII("IOSurfacePixelFormat"),
+	}
+	vals := [5]uintptr{
+		cfNumberI32(w32),
+		cfNumberI32(h32),
+		cfNumberI32(bpe),
+		cfNumberI32(bpr),
+		cfNumberI32(pf32),
+	}
+	defer func() {
+		for i := range keys {
+			cfRelease(keys[i])
+			cfRelease(vals[i])
+		}
+	}()
+	// kCFTypeDictionaryKeyCallBacks=0? No, use CFType callbacks from CoreFoundation if needed, or nil for raw retain?Wait: standard CFDictionaryCreate accepts pointer to kCFTypeDictionaryKeyCallBacks/ValueCallBacks! Let's look them up via dlsym!
+	dict := c0rt.GP6(symCFDictionaryCreate, 0, uintptr(unsafe.Pointer(&keys[0])), uintptr(unsafe.Pointer(&vals[0])), 5, symCFTypeDictKeyCB, symCFTypeDictValCB)
+	runtime.KeepAlive(&keys)
+	runtime.KeepAlive(&vals)
+	if dict == 0 {
+		return 0
+	}
+	defer cfRelease(dict)
+	return c0rt.GP1(symIOSurfaceCreate, dict)
+}
+
+var (
+	symCFTypeDictKeyCB uintptr
+	symCFTypeDictValCB uintptr
+)
+
+func cfStringASCII(s string) uintptr {
+	if symCFStringCreateWithCString == 0 {
+		return 0
+	}
+	buf := make([]byte, len(s)+1)
+	copy(buf, s)
+	const kCFStringEncodingASCII = 0x0600
+	r := c0rt.GP3(symCFStringCreateWithCString, 0, uintptr(unsafe.Pointer(&buf[0])), kCFStringEncodingASCII)
+	runtime.KeepAlive(buf)
+	return r
+}
+
+func cfNumberI32(v int32) uintptr {
+	if symCFNumberCreate == 0 {
+		return 0
+	}
+	const kCFNumberSInt32Type = 3
+	x := v
+	r := c0rt.GP3(symCFNumberCreate, 0, kCFNumberSInt32Type, uintptr(unsafe.Pointer(&x)))
+	runtime.KeepAlive(&x)
+	return r
+}
+
+// ReleaseIOSurface releases a caller-owned IOSurfaceRef.
+func ReleaseIOSurface(surf uintptr) { cfRelease(surf) }
+
+// IOSurfaceInUse reports whether CoreAnimation/Metal still holds an active use count on surf.
+func IOSurfaceInUse(surf uintptr) bool {
+	if surf == 0 || symIOSurfaceIsInUse == 0 {
+		return false
+	}
+	return c0rt.GP1(symIOSurfaceIsInUse, surf)&0xFF != 0
+}
 
 func fnMTLCreateSystemDefaultDevice() uintptr { return c0rt.GP0(symMTLCreateSystemDefaultDev) }
 
@@ -121,6 +291,7 @@ var (
 // Metal enums & constants.
 const (
 	mtlPixelFormatR8Unorm              uint64 = 10
+	mtlPixelFormatRG8Unorm             uint64 = 30
 	mtlPixelFormatRGBA8Unorm           uint64 = 70
 	mtlPixelFormatBGRA8Unorm           uint64 = 80
 	mtlPixelFormatRGBA16Float          uint64 = 115
@@ -255,6 +426,8 @@ var (
 	selNewSamplerStateWithDesc                sel
 	selNewBufferWithLengthOptions             sel
 	selNewTextureWithDescriptor               sel
+	selNewTextureWithDescIOSurfacePlane       sel
+	selIOSurface                              sel
 	selContents                               sel
 	selSetPurgeableState                      sel
 
@@ -360,8 +533,35 @@ func init() {
 	libSystem = mustDlopen("/usr/lib/libSystem.B.dylib")
 	libObjc = mustDlopen("/usr/lib/libobjc.A.dylib")
 	libFound = mustDlopen("/System/Library/Frameworks/Foundation.framework/Foundation")
+	libCF = mustDlopen("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation")
+	libIOSurface = mustDlopen("/System/Library/Frameworks/IOSurface.framework/IOSurface")
 	libQuartz = mustDlopen("/System/Library/Frameworks/QuartzCore.framework/QuartzCore")
 	libMetal = mustDlopen("/System/Library/Frameworks/Metal.framework/Metal")
+
+	symCFRetain = mustDlsym(libCF, "CFRetain")
+	symCFRelease = mustDlsym(libCF, "CFRelease")
+	symCFNumberCreate = mustDlsym(libCF, "CFNumberCreate")
+	symCFDictionaryCreate = mustDlsym(libCF, "CFDictionaryCreate")
+	symCFStringCreateWithCString = mustDlsym(libCF, "CFStringCreateWithCString")
+	symCFTypeDictKeyCB = mustDlsym(libCF, "kCFTypeDictionaryKeyCallBacks")
+	symCFTypeDictValCB = mustDlsym(libCF, "kCFTypeDictionaryValueCallBacks")
+
+	symIOSurfaceCreate = mustDlsym(libIOSurface, "IOSurfaceCreate")
+	symIOSurfaceGetWidth = mustDlsym(libIOSurface, "IOSurfaceGetWidth")
+	symIOSurfaceGetHeight = mustDlsym(libIOSurface, "IOSurfaceGetHeight")
+	symIOSurfaceGetPixelFormat = mustDlsym(libIOSurface, "IOSurfaceGetPixelFormat")
+	symIOSurfaceGetPlaneCount = mustDlsym(libIOSurface, "IOSurfaceGetPlaneCount")
+	symIOSurfaceIncrementUseCount = mustDlsym(libIOSurface, "IOSurfaceIncrementUseCount")
+	symIOSurfaceDecrementUseCount = mustDlsym(libIOSurface, "IOSurfaceDecrementUseCount")
+	symIOSurfaceIsInUse = mustDlsym(libIOSurface, "IOSurfaceIsInUse")
+	symIOSurfaceLock = mustDlsym(libIOSurface, "IOSurfaceLock")
+	symIOSurfaceUnlock = mustDlsym(libIOSurface, "IOSurfaceUnlock")
+	symIOSurfaceGetBaseAddress = mustDlsym(libIOSurface, "IOSurfaceGetBaseAddress")
+	symIOSurfaceGetBytesPerRow = mustDlsym(libIOSurface, "IOSurfaceGetBytesPerRow")
+	symIOSurfaceGetBaseAddressOfPlane = mustDlsym(libIOSurface, "IOSurfaceGetBaseAddressOfPlane")
+	symIOSurfaceGetBytesPerRowOfPlane = mustDlsym(libIOSurface, "IOSurfaceGetBytesPerRowOfPlane")
+	symIOSurfaceGetWidthOfPlane = mustDlsym(libIOSurface, "IOSurfaceGetWidthOfPlane")
+	symIOSurfaceGetHeightOfPlane = mustDlsym(libIOSurface, "IOSurfaceGetHeightOfPlane")
 
 	msgSendAddr = mustDlsym(libObjc, "objc_msgSend")
 	symMTLCreateSystemDefaultDev = mustDlsym(libMetal, "MTLCreateSystemDefaultDevice")
@@ -404,6 +604,8 @@ func init() {
 	selNewSamplerStateWithDesc = objc.RegisterName("newSamplerStateWithDescriptor:")
 	selNewBufferWithLengthOptions = objc.RegisterName("newBufferWithLength:options:")
 	selNewTextureWithDescriptor = objc.RegisterName("newTextureWithDescriptor:")
+	selNewTextureWithDescIOSurfacePlane = objc.RegisterName("newTextureWithDescriptor:iosurface:plane:")
+	selIOSurface = objc.RegisterName("iosurface")
 	selContents = objc.RegisterName("contents")
 	selSetPurgeableState = objc.RegisterName("setPurgeableState:")
 

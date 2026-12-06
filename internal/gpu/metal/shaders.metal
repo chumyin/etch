@@ -1838,6 +1838,110 @@ fragment half4 fs_image(
     return sample_col * in.color0 * half(kHasClip ? (edge_cov * clip_cov) : edge_cov);
 }
 
+fragment half4 fs_image_ycbcr(
+    QuadOut in [[stage_in]],
+    device const PrimitiveGPU *prims [[buffer(0)]],
+    device const LayerGPU *layers [[buffer(1)]],
+    device const ParamEntryGPU *params [[buffer(2)]],
+    constant FrameUniforms &u [[buffer(3)]],
+    device const ClipNodeGPU *clips [[buffer(4)]],
+    texture2d<half> texY [[texture(0)]],
+    texture2d<half> clipMaskTex [[texture(1)]],
+    texture2d<half> texUV [[texture(2)]],
+    sampler sampLinear [[sampler(0)]],
+    sampler sampNearest [[sampler(1)]]
+) {
+    (void)params;
+    device const PrimitiveGPU &p = prims[in.prim_id];
+    device const LayerGPU &layer = layers[p.layer_id];
+    float scale = u.scale;
+    bool is_3d = (layer.flags & LAYER_FLAG_TRANSFORM_3D) != 0u;
+
+    float hx = p.bounds.z * 0.5f * scale;
+    float hy = p.bounds.w * 0.5f * scale;
+    float2 center = p.bounds.xy * scale + float2(hx, hy);
+    float4 radii = max(p.extra * scale, 0.0f);
+    bool has_radii = radii.x > 0.0f || radii.y > 0.0f || radii.z > 0.0f || radii.w > 0.0f;
+    uint img_corner = corner_style_from_prim(p.flags);
+    float2 img_p = in.local_px - center;
+    float img_d = has_radii ? sd_box(img_p, float2(hx, hy), radii, img_corner) : 0.0f;
+    float2 dpdx = dfdx(in.local_px);
+    float2 dpdy = dfdy(in.local_px);
+    float edge_aa = (is_3d && has_radii) ? sd_box_aa(img_p, float2(hx, hy), radii, img_corner, img_d, dpdx, dpdy) : 1.0f;
+
+    float clip_cov = 1.0f;
+    if (kHasClip) {
+        float2 px = in.position.xy + float2(u.pass_origin_x, u.pass_origin_y);
+        clip_cov = eval_layer_clip(layer, clips, u.clip_count, scale, px, clipMaskTex, sampLinear, u.flags);
+        if (clip_cov <= 0.0f) {
+            discard_fragment();
+        }
+    }
+
+    float edge_cov = 1.0f;
+    if (has_radii) {
+        edge_cov = clamp(0.5f - img_d / edge_aa, 0.0f, 1.0f);
+    } else if (any(in.norm_uv < 0.0f) || any(in.norm_uv >= 1.0f)) {
+        edge_cov = 0.0f;
+    }
+    if (edge_cov <= 0.0f) {
+        discard_fragment();
+    }
+
+    float tw = float(texY.get_width());
+    float th = float(texY.get_height());
+    float4 uv_rect = in.uv_rect;
+    if (uv_rect.z <= 0.0f || uv_rect.w <= 0.0f) {
+        uv_rect = float4(0.0f, 0.0f, tw, th);
+    } else if ((p.flags & PRIM_FLAG_NORMALIZED_UV) != 0u ||
+               (uv_rect.x >= 0.0f && uv_rect.y >= 0.0f &&
+                uv_rect.x + uv_rect.z <= 1.0001f && uv_rect.y + uv_rect.w <= 1.0001f &&
+                (tw > 1.0f || th > 1.0f))) {
+        uv_rect = float4(uv_rect.x * tw, uv_rect.y * th, uv_rect.z * tw, uv_rect.w * th);
+    }
+    float2 uv = clamp_atlas_uv(uv_rect, in.norm_uv, float2(tw, th));
+    bool nearest = (p.flags & PRIM_FLAG_FILTER_NEAREST) != 0u;
+    float y_val = float(nearest ? texY.sample(sampNearest, uv).r : texY.sample(sampLinear, uv).r);
+    float2 uv_samp = float2(nearest ? texUV.sample(sampNearest, uv).rg : texUV.sample(sampLinear, uv).rg);
+
+    uint ycbcr_cfg = u.image_is_a8;
+    uint cs = ycbcr_cfg & 3u;
+    bool full_range = (ycbcr_cfg & 4u) != 0u;
+    float y, cb, cr;
+    if (full_range) {
+        y = y_val;
+        cb = uv_samp.x - 0.5f;
+        cr = uv_samp.y - 0.5f;
+    } else {
+        y = clamp((y_val - 16.0f / 255.0f) * (255.0f / 219.0f), 0.0f, 1.0f);
+        cb = (uv_samp.x - 128.0f / 255.0f) * (255.0f / 224.0f);
+        cr = (uv_samp.y - 128.0f / 255.0f) * (255.0f / 224.0f);
+    }
+    float3 rgb;
+    if (cs == 1u) { // BT.601
+        rgb = float3(
+            y + 1.402f * cr,
+            y - 0.34413629f * cb - 0.71413629f * cr,
+            y + 1.772f * cb
+        );
+    } else if (cs == 2u) { // BT.2020
+        rgb = float3(
+            y + 1.4746f * cr,
+            y - 0.16455313f * cb - 0.57135313f * cr,
+            y + 1.8814f * cb
+        );
+    } else { // BT.709
+        rgb = float3(
+            y + 1.5748f * cr,
+            y - 0.18732427f * cb - 0.46812427f * cr,
+            y + 1.8556f * cb
+        );
+    }
+    rgb = clamp(rgb, 0.0f, 1.0f);
+    half4 sample_col = half4(half3(rgb), half(1.0f));
+    return sample_col * in.color0 * half(kHasClip ? (edge_cov * clip_cov) : edge_cov);
+}
+
 fragment half4 fs_image_bindless(
     QuadOut in [[stage_in]],
     device const PrimitiveGPU *prims [[buffer(0)]],

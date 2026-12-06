@@ -69,6 +69,22 @@ func SharedDevice() (*Device, error) {
 	return dev, nil
 }
 
+// MTLDevice returns the underlying id<MTLDevice> handle for zero-copy native interop.
+func (d *Device) MTLDevice() uintptr {
+	if d == nil {
+		return 0
+	}
+	return uintptr(d.mtlDev)
+}
+
+// MTLCommandQueue returns the shared id<MTLCommandQueue> handle for native interop.
+func (d *Device) MTLCommandQueue() uintptr {
+	if d == nil {
+		return 0
+	}
+	return uintptr(d.queue)
+}
+
 // NewDevice creates an isolated Metal Device, command queue, shader library,
 // samplers, and stencil states.
 func NewDevice() (*Device, error) {
@@ -114,7 +130,7 @@ func NewDevice() (*Device, error) {
 		"vs_solid_opaque", "vs_solid_opaque_indexed", "vs_curve", "vs_curve_indexed", "vs_fullscreen",
 		"fs_sdf", "fs_sdf_rich", "fs_solid_opaque", "fs_glyph_mask", "fs_glyph_mask_bindless",
 		"fs_glyph_color", "fs_glyph_color_bindless",
-		"fs_glyph_subpixel", "fs_image", "fs_image_bindless", "fs_clip_mask", "fs_curve",
+		"fs_glyph_subpixel", "fs_image", "fs_image_ycbcr", "fs_image_bindless", "fs_clip_mask", "fs_curve",
 		"fs_clear", "fs_blur_downsample", "fs_blur_upsample", "fs_copy_roi",
 		"fs_backdrop_composite", "fs_pass_composite", "fs_pass_blend", "fs_pass_blend_fbfetch", "fs_stencil_write",
 		"cs_cull_count", "cs_cull_scan", "cs_cull_scatter",
@@ -131,7 +147,7 @@ func NewDevice() (*Device, error) {
 	clipFuncs := []string{
 		"fs_sdf", "fs_sdf_rich", "fs_glyph_mask", "fs_glyph_mask_bindless",
 		"fs_glyph_color", "fs_glyph_color_bindless",
-		"fs_glyph_subpixel", "fs_image", "fs_image_bindless", "fs_clip_mask", "fs_curve",
+		"fs_glyph_subpixel", "fs_image", "fs_image_ycbcr", "fs_image_bindless", "fs_clip_mask", "fs_curve",
 	}
 	for ci := range 2 {
 		cv := msg0(msg0(id(clsMTLFunctionConstantValues), selAlloc), selInit)

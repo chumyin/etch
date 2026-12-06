@@ -452,6 +452,10 @@ func (r *Renderer) drawImage(p *scene.Primitive, pl *preparedLayer, params []sce
 	if bounds.Empty() || bounds.Intersect(r.damageUnion).Empty() {
 		return
 	}
+	if p.AtlasKind == scene.ImageSourceExternal {
+		r.drawExternalImage(p, pl, params, res, scale, radii, hasRadius, bounds)
+		return
+	}
 	if res.Images == nil {
 		return
 	}
@@ -739,4 +743,232 @@ func bilerpU8(c00, c10, c01, c11 uint8, fx, fy float32) float32 {
 	top := v00 + (v10-v00)*fx
 	bot := v01 + (v11-v01)*fx
 	return (top + (bot-top)*fy) * inv255
+}
+
+func (r *Renderer) drawExternalImage(
+	p *scene.Primitive,
+	pl *preparedLayer,
+	params []scene.ParamEntry,
+	res gpu.Resources,
+	scale float32,
+	radii [4]float32,
+	hasRadius bool,
+	bounds image.Rectangle,
+) {
+	if res.Textures == nil {
+		return
+	}
+	entry, ok := res.Textures.Get(p.AuxID)
+	desc := entry.Desc
+	if !ok || !entry.HasCur || desc.Width <= 0 || desc.Height <= 0 || len(desc.CPUPixels) == 0 {
+		return
+	}
+
+	ix := p.Bounds[0] * scale
+	iy := p.Bounds[1] * scale
+	iw := p.Bounds[2] * scale
+	ih := p.Bounds[3] * scale
+	if iw <= 0 || ih <= 0 {
+		return
+	}
+
+	tint := gpu.ColorF{1, 1, 1, 1}
+	if p.ParamID != 0 || p.Flags&scene.PrimFlagInlineColor != 0 {
+		tint = gpu.ResolvePrimitiveColor(*p, params)
+	}
+	if tint[3] <= 0 {
+		return
+	}
+
+	u0, v0, uw, vh := p.UVOrRadii[0], p.UVOrRadii[1], p.UVOrRadii[2], p.UVOrRadii[3]
+	if uw <= 0 || vh <= 0 {
+		u0, v0, uw, vh = 0, 0, float32(desc.Width), float32(desc.Height)
+	} else if p.Flags&scene.PrimFlagNormalizedUV != 0 ||
+		(u0 >= 0 && v0 >= 0 && u0+uw <= 1.0001 && v0+vh <= 1.0001 && (desc.Width > 1 || desc.Height > 1)) {
+		u0 *= float32(desc.Width)
+		uw *= float32(desc.Width)
+		v0 *= float32(desc.Height)
+		vh *= float32(desc.Height)
+	}
+
+	sb, sbOK := makeSampleBox(desc.Width, desc.Height, u0, v0, uw, vh)
+	if !sbOK {
+		return
+	}
+
+	var uvW, uvH, yStride, uvStride int
+	var uvSB sampleBox
+	isNV12 := desc.Format == gpu.TexFormatNV12
+	if isNV12 {
+		yStride = desc.CPUStride
+		if yStride <= 0 {
+			yStride = desc.Width
+		}
+		if len(desc.CPUPixels) < (desc.Height-1)*yStride+desc.Width || len(desc.CPUChroma) == 0 {
+			return
+		}
+		uvW = (desc.Width + 1) / 2
+		uvH = (desc.Height + 1) / 2
+		uvStride = desc.CPUChromaStride
+		if uvStride <= 0 {
+			uvStride = uvW * 2
+		}
+		if len(desc.CPUChroma) < (uvH-1)*uvStride+uvW*2 {
+			return
+		}
+		uvSB = sampleBox{minX: 0, minY: 0, maxX: uvW - 1, maxY: uvH - 1}
+	} else {
+		yStride = desc.CPUStride
+		if yStride <= 0 {
+			yStride = desc.Width * 4
+		}
+		if len(desc.CPUPixels) < (desc.Height-1)*yStride+desc.Width*4 {
+			return
+		}
+	}
+
+	hx := iw * 0.5
+	hy := ih * 0.5
+	cxLocal := ix + hx
+	cyLocal := iy + hy
+	inv := pl.inv
+	invIW := 1.0 / iw
+	invIH := 1.0 / ih
+	opacity := pl.layer.Opacity
+	ox := r.target.originX
+	isNearest := p.Flags&scene.PrimFlagFilterNearest != 0
+	cornerStyle := cornerStyleFromPrimFlags(p.Flags)
+	imgEntry := gpu.ImageEntry{
+		Pix:    desc.CPUPixels,
+		Width:  desc.Width,
+		Height: desc.Height,
+		Stride: yStride,
+		Format: gpu.FormatRGBA8Premul,
+	}
+	if desc.Format == gpu.TexFormatBGRA8Premul {
+		imgEntry.Format = gpu.FormatBGRA8Premul
+	}
+	uvScaleX := float32(uvW) / float32(desc.Width)
+	uvScaleY := float32(uvH) / float32(desc.Height)
+
+	for _, dr := range r.dirtyRects {
+		area := bounds.Intersect(dr).Intersect(pl.scissorRect)
+		if area.Empty() {
+			continue
+		}
+		for py := area.Min.Y; py < area.Max.Y; py++ {
+			fpy := float32(py) + 0.5
+			row := r.target.rowAt(py)
+			lxBase := inv[2]*fpy + inv[4]
+			lyBase := inv[3]*fpy + inv[5]
+			for px := area.Min.X; px < area.Max.X; px++ {
+				fpx := float32(px) + 0.5
+				clipCov := evalPreparedLayerClip(pl, px, py, fpx, fpy) * opacity
+				if clipCov <= 0 {
+					continue
+				}
+				lx, ly, okU := pl.localPxFromRow(fpx, fpy, lxBase, lyBase)
+				if !okU {
+					continue
+				}
+				var edgeCov float32 = 1
+				if hasRadius {
+					dist, aa := pl.sdfBoxAA(lx, ly, fpx, fpy, cxLocal, cyLocal, hx, hy, radii, cornerStyle)
+					edgeCov = clamp01(0.5 - dist/aa)
+				} else if lx < ix || lx >= ix+iw || ly < iy || ly >= iy+ih {
+					edgeCov = 0
+				}
+				if edgeCov <= 0 {
+					continue
+				}
+				tx := (lx - ix) * invIW
+				ty := (ly - iy) * invIH
+				su := u0 + tx*uw
+				sv := v0 + ty*vh
+
+				var sr, sg, sbC, sa float32
+				if isNV12 {
+					sr, sg, sbC, sa = sampleNV12(
+						desc.CPUPixels, yStride,
+						desc.CPUChroma, uvStride,
+						sb, uvSB, su, sv, uvScaleX, uvScaleY,
+						isNearest, desc.ColorSpace, desc.Range,
+					)
+				} else if isNearest {
+					sr, sg, sbC, sa = sampleImageNearest(imgEntry, sb, su, sv)
+				} else {
+					sr, sg, sbC, sa = sampleImageBox(imgEntry, sb, su, sv)
+				}
+				m := edgeCov * clipCov
+				blendOverPremul(
+					row[(px-ox)*4:],
+					sr*tint[0]*m,
+					sg*tint[1]*m,
+					sbC*tint[2]*m,
+					sa*tint[3]*m,
+				)
+			}
+		}
+	}
+}
+
+func sampleNV12(
+	yPix []byte, yStride int,
+	uvPix []byte, uvStride int,
+	ySB, uvSB sampleBox,
+	su, sv, uvScaleX, uvScaleY float32,
+	nearest bool,
+	cs gpu.YCbCrColorSpace,
+	rng gpu.YCbCrRange,
+) (r, g, b, a float32) {
+	var yVal, cbVal, crVal float32
+	if nearest {
+		yx := min(max(fastFloor32(su), ySB.minX), ySB.maxX)
+		yy := min(max(fastFloor32(sv), ySB.minY), ySB.maxY)
+		yVal = float32(yPix[yy*yStride+yx]) * inv255
+
+		cx := min(max(fastFloor32(su*uvScaleX), uvSB.minX), uvSB.maxX)
+		cy := min(max(fastFloor32(sv*uvScaleY), uvSB.minY), uvSB.maxY)
+		cOff := cy*uvStride + cx*2
+		cbVal = float32(uvPix[cOff]) * inv255
+		crVal = float32(uvPix[cOff+1]) * inv255
+	} else {
+		yVal = sampleA8Box(yPix, yStride, 1, 0, ySB, su, sv)
+		x0, y0, x1, y1, fx, fy := bilinearTapCoords(uvSB, su*uvScaleX, sv*uvScaleY)
+		row0 := y0 * uvStride
+		row1 := y1 * uvStride
+		c00 := uvPix[row0+x0*2:]
+		c10 := uvPix[row0+x1*2:]
+		c01 := uvPix[row1+x0*2:]
+		c11 := uvPix[row1+x1*2:]
+		cbVal = bilerpU8(c00[0], c10[0], c01[0], c11[0], fx, fy)
+		crVal = bilerpU8(c00[1], c10[1], c01[1], c11[1], fx, fy)
+	}
+
+	var y, cb, cr float32
+	if rng == gpu.YCbCrRangeFull {
+		y = yVal
+		cb = cbVal - 0.5
+		cr = crVal - 0.5
+	} else {
+		y = clamp01((yVal - 16.0/255.0) * (255.0 / 219.0))
+		cb = (cbVal - 128.0/255.0) * (255.0 / 224.0)
+		cr = (crVal - 128.0/255.0) * (255.0 / 224.0)
+	}
+
+	switch cs {
+	case gpu.YCbCrBT601:
+		r = y + 1.402*cr
+		g = y - 0.34413629*cb - 0.71413629*cr
+		b = y + 1.772*cb
+	case gpu.YCbCrBT2020:
+		r = y + 1.4746*cr
+		g = y - 0.16455313*cb - 0.57135313*cr
+		b = y + 1.8814*cb
+	default: // BT.709
+		r = y + 1.5748*cr
+		g = y - 0.18732427*cb - 0.46812427*cr
+		b = y + 1.8556*cb
+	}
+	return clamp01(r), clamp01(g), clamp01(b), 1
 }

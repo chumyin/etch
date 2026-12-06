@@ -27,6 +27,22 @@ type gpuAtlasPage struct {
 	uploadedOnce bool
 }
 
+type gpuExtTex struct {
+	kind       gpu.ExternalHandleKind
+	tex        id
+	texUV      id
+	w, h       int
+	uvW, uvH   int
+	fmt        gpu.TextureFormat
+	cs         gpu.YCbCrColorSpace
+	rng        gpu.YCbCrRange
+	gen        uint32
+	lastUsed   uint64
+	byteSize   uint64
+	srcHandle  uintptr
+	iosurf     uintptr
+}
+
 type gpuImageTex struct {
 	tex      id
 	w        int
@@ -46,19 +62,22 @@ type stagedUploadStore struct {
 	useSharedTextures     bool
 	beforeSharedOverwrite func()
 
-	stageBuf    [maxInFlight]umaBuffer
-	retiredObjs [maxInFlight][]id // per-slot retired buffers/textures released after waitUntilCompleted
-	stageOffset uint64
-	stageSlot   int
-	activeCmd   id
-	activeBlit  id
+	stageBuf       [maxInFlight]umaBuffer
+	retiredObjs    [maxInFlight][]id      // per-slot retired buffers/textures released after waitUntilCompleted
+	retiredIOSurfs [maxInFlight][]uintptr // per-slot retired IOSurface refs released after waitUntilCompleted
+	stageOffset    uint64
+	stageSlot      int
+	activeCmd      id
+	activeBlit     id
 
 	atlasPages [3][maxTrackedAtlasPages]gpuAtlasPage
 	images     map[uint16]gpuImageTex
+	extImages  map[uint16]gpuExtTex
 	whiteTex   id
 
-	lastEvictEpoch   uint64
-	frameUploaded    uint64
+	lastEvictEpoch    uint64
+	lastExtEvictEpoch uint64
+	frameUploaded     uint64
 	frameCopies      uint32
 	needResync       bool
 	hasVolatileAtlas bool
@@ -74,6 +93,7 @@ func newStagedUploadStoreWithMode(mtlDev id, useShared bool) *stagedUploadStore 
 		mtlDev:            mtlDev,
 		useSharedTextures: useShared,
 		images:            make(map[uint16]gpuImageTex, 32),
+		extImages:         make(map[uint16]gpuExtTex, 16),
 	}
 	for i := range s.stageBuf {
 		s.stageBuf[i].writeCombined = true
@@ -87,10 +107,22 @@ func (s *stagedUploadStore) retireObj(obj id) {
 	}
 }
 
+func (s *stagedUploadStore) retireIOSurf(surf uintptr) {
+	if surf != 0 {
+		s.retiredIOSurfs[s.stageSlot] = append(s.retiredIOSurfs[s.stageSlot], surf)
+	}
+}
+
+func (s *stagedUploadStore) retireExtEntry(ext gpuExtTex) {
+	s.retireObj(ext.tex)
+	s.retireObj(ext.texUV)
+	s.retireIOSurf(ext.iosurf)
+}
+
 func (s *stagedUploadStore) drainAllRetired() {
 	hasAny := false
 	for i := range s.retiredObjs {
-		if len(s.retiredObjs[i]) > 0 {
+		if len(s.retiredObjs[i]) > 0 || len(s.retiredIOSurfs[i]) > 0 {
 			hasAny = true
 			break
 		}
@@ -108,6 +140,10 @@ func (s *stagedUploadStore) drainAllRetired() {
 			releaseObj(obj)
 		}
 		s.retiredObjs[i] = s.retiredObjs[i][:0]
+		for _, surf := range s.retiredIOSurfs[i] {
+			ioSurfaceReleaseUse(surf)
+		}
+		s.retiredIOSurfs[i] = s.retiredIOSurfs[i][:0]
 	}
 }
 
@@ -126,6 +162,10 @@ func (s *stagedUploadStore) destroy() {
 			releaseObj(obj)
 		}
 		s.retiredObjs[i] = nil
+		for _, surf := range s.retiredIOSurfs[i] {
+			ioSurfaceReleaseUse(surf)
+		}
+		s.retiredIOSurfs[i] = nil
 	}
 	for k := range s.atlasPages {
 		for p := range s.atlasPages[k] {
@@ -136,6 +176,12 @@ func (s *stagedUploadStore) destroy() {
 	for idKey, img := range s.images {
 		releaseObj(img.tex)
 		delete(s.images, idKey)
+	}
+	for idKey, ext := range s.extImages {
+		releaseObj(ext.tex)
+		releaseObj(ext.texUV)
+		ioSurfaceReleaseUse(ext.iosurf)
+		delete(s.extImages, idKey)
 	}
 	releaseObj(s.whiteTex)
 	s.whiteTex = 0
@@ -167,19 +213,30 @@ func (s *stagedUploadStore) resetSession() {
 		}
 		delete(s.images, idKey)
 	}
+	for idKey, ext := range s.extImages {
+		releaseObj(ext.tex)
+		releaseObj(ext.texUV)
+		ioSurfaceReleaseUse(ext.iosurf)
+		delete(s.extImages, idKey)
+	}
 	s.lastEvictEpoch = 0
+	s.lastExtEvictEpoch = 0
 	s.needResync = false
 	s.hasVolatileAtlas = false
 }
 
 func (s *stagedUploadStore) beginFrame(cmd id, slotIdx int) {
-	if len(s.retiredObjs[slotIdx]) > 0 {
+	if len(s.retiredObjs[slotIdx]) > 0 || len(s.retiredIOSurfs[slotIdx]) > 0 {
 		runtime.LockOSThread()
 		pool := poolPush()
 		for _, obj := range s.retiredObjs[slotIdx] {
 			releaseObj(obj)
 		}
 		s.retiredObjs[slotIdx] = s.retiredObjs[slotIdx][:0]
+		for _, surf := range s.retiredIOSurfs[slotIdx] {
+			ioSurfaceReleaseUse(surf)
+		}
+		s.retiredIOSurfs[slotIdx] = s.retiredIOSurfs[slotIdx][:0]
 		poolPop(pool)
 		runtime.UnlockOSThread()
 	}
@@ -647,6 +704,308 @@ func (s *stagedUploadStore) dropImage(imageID uint16) {
 		s.retireObj(gt.tex)
 		delete(s.images, imageID)
 	}
+}
+
+func (s *stagedUploadStore) sweepEvictedExtImages(reg *gpu.TextureRegistry) {
+	if reg == nil || len(s.extImages) == 0 {
+		return
+	}
+	epoch := reg.EvictEpoch()
+	if epoch == s.lastExtEvictEpoch {
+		return
+	}
+	s.lastExtEvictEpoch = epoch
+	for idKey, ext := range s.extImages {
+		if _, ok := reg.Get(idKey); !ok {
+			s.retireExtEntry(ext)
+			delete(s.extImages, idKey)
+		}
+	}
+}
+
+func (s *stagedUploadStore) extTexture(texID uint16) (gpuExtTex, bool) {
+	ext, ok := s.extImages[texID]
+	return ext, ok && ext.tex != 0
+}
+
+func (s *stagedUploadStore) ensureExternal(reg *gpu.TextureRegistry, texID uint16, curFrame uint64) id {
+	if reg == nil || texID == 0 {
+		return 0
+	}
+	entry, ok := reg.Get(texID)
+	if !ok || !entry.HasCur {
+		return 0
+	}
+	desc := entry.Desc
+	ext, exists := s.extImages[texID]
+	if exists && ext.gen == entry.Gen && ext.tex != 0 {
+		ext.lastUsed = curFrame
+		s.extImages[texID] = ext
+		return ext.tex
+	}
+
+	runtime.LockOSThread()
+	pool := poolPush()
+	defer runtime.UnlockOSThread()
+	defer poolPop(pool)
+
+	switch desc.Kind {
+	case gpu.ExternalHandleMTLTexture:
+		mtlTex := id(desc.Handle)
+		if mtlTex == 0 {
+			return 0
+		}
+		// Keep retained reference until retired in the GPU ring.
+		if exists {
+			s.retireExtEntry(ext)
+		}
+		msg0(mtlTex, selRetain)
+		nxt := gpuExtTex{
+			kind:      desc.Kind,
+			tex:       mtlTex,
+			w:         desc.Width,
+			h:         desc.Height,
+			fmt:       desc.Format,
+			cs:        desc.ColorSpace,
+			rng:       desc.Range,
+			gen:       entry.Gen,
+			lastUsed:  curFrame,
+			srcHandle: desc.Handle,
+		}
+		s.extImages[texID] = nxt
+		return mtlTex
+
+	case gpu.ExternalHandleIOSurface:
+		surf := desc.Handle
+		if surf == 0 {
+			return 0
+		}
+		sw, sh, ioFmt, planes := ioSurfaceDims(surf)
+		if sw <= 0 {
+			sw = desc.Width
+		}
+		if sh <= 0 {
+			sh = desc.Height
+		}
+		if sw <= 0 || sh <= 0 {
+			return 0
+		}
+		ioSurfaceRetainUse(surf)
+		const (
+			fourCCBGRA = 0x42475241
+			fourCCRGBA = 0x52474241
+			fourCC420v = 0x34323076
+			fourCC420f = 0x34323066
+		)
+		isNV12 := desc.Format == gpu.TexFormatNV12 || planes >= 2 || ioFmt == fourCC420v || ioFmt == fourCC420f
+		if isNV12 {
+			yTex := createIOSurfaceTexture2D(s.mtlDev, mtlPixelFormatR8Unorm, sw, sh, surf, 0)
+			uvW, uvH := ioSurfacePlaneDims(surf, 1)
+			if uvW <= 0 || uvH <= 0 {
+				uvW = (sw + 1) / 2
+				uvH = (sh + 1) / 2
+			}
+			uvTex := createIOSurfaceTexture2D(s.mtlDev, mtlPixelFormatRG8Unorm, uvW, uvH, surf, 1)
+			if yTex == 0 || uvTex == 0 {
+				releaseObj(yTex)
+				releaseObj(uvTex)
+				ioSurfaceReleaseUse(surf)
+				return 0
+			}
+			if exists {
+				s.retireExtEntry(ext)
+			}
+			rng := desc.Range
+			if ioFmt == fourCC420f {
+				rng = gpu.YCbCrRangeFull
+			}
+			nxt := gpuExtTex{
+				kind:      desc.Kind,
+				tex:       yTex,
+				texUV:     uvTex,
+				w:         sw,
+				h:         sh,
+				uvW:       uvW,
+				uvH:       uvH,
+				fmt:       gpu.TexFormatNV12,
+				cs:        desc.ColorSpace,
+				rng:       rng,
+				gen:       entry.Gen,
+				lastUsed:  curFrame,
+				srcHandle: surf,
+				iosurf:    surf,
+			}
+			s.extImages[texID] = nxt
+			return yTex
+		}
+		pf := mtlPixelFormatBGRA8Unorm
+		fmtOut := gpu.TexFormatBGRA8Premul
+		if ioFmt == fourCCRGBA || (ioFmt == 0 && desc.Format == gpu.TexFormatRGBA8Premul) {
+			pf = mtlPixelFormatRGBA8Unorm
+			fmtOut = gpu.TexFormatRGBA8Premul
+		} else if desc.Format == gpu.TexFormatRGBA8Premul && ioFmt != fourCCBGRA {
+			pf = mtlPixelFormatRGBA8Unorm
+			fmtOut = gpu.TexFormatRGBA8Premul
+		}
+		tex := createIOSurfaceTexture2D(s.mtlDev, pf, sw, sh, surf, 0)
+		if tex == 0 {
+			ioSurfaceReleaseUse(surf)
+			return 0
+		}
+		if exists {
+			s.retireExtEntry(ext)
+		}
+		nxt := gpuExtTex{
+			kind:      desc.Kind,
+			tex:       tex,
+			w:         sw,
+			h:         sh,
+			fmt:       fmtOut,
+			gen:       entry.Gen,
+			lastUsed:  curFrame,
+			srcHandle: surf,
+			iosurf:    surf,
+		}
+		s.extImages[texID] = nxt
+		return tex
+
+	case gpu.ExternalHandleSoftwareBuffer:
+		if desc.Width <= 0 || desc.Height <= 0 || len(desc.CPUPixels) == 0 {
+			return 0
+		}
+		if desc.Format == gpu.TexFormatNV12 {
+			yStride := desc.CPUStride
+			if yStride <= 0 {
+				yStride = desc.Width
+			}
+			uvW := (desc.Width + 1) / 2
+			uvH := (desc.Height + 1) / 2
+			uvStride := desc.CPUChromaStride
+			if uvStride <= 0 {
+				uvStride = uvW * 2
+			}
+			if len(desc.CPUPixels) < (desc.Height-1)*yStride+desc.Width || len(desc.CPUChroma) < (uvH-1)*uvStride+uvW*2 {
+				return 0
+			}
+			yTex := s.uploadBufferTex2D(mtlPixelFormatR8Unorm, desc.Width, desc.Height, desc.CPUPixels, yStride, desc.Width)
+			uvTex := s.uploadBufferTex2D(mtlPixelFormatRG8Unorm, uvW, uvH, desc.CPUChroma, uvStride, uvW*2)
+			if yTex == 0 || uvTex == 0 {
+				releaseObj(yTex)
+				releaseObj(uvTex)
+				return 0
+			}
+			if exists {
+				s.retireExtEntry(ext)
+			}
+			nxt := gpuExtTex{
+				kind:     desc.Kind,
+				tex:      yTex,
+				texUV:    uvTex,
+				w:        desc.Width,
+				h:        desc.Height,
+				uvW:      uvW,
+				uvH:      uvH,
+				fmt:      gpu.TexFormatNV12,
+				cs:       desc.ColorSpace,
+				rng:      desc.Range,
+				gen:      entry.Gen,
+				lastUsed: curFrame,
+				byteSize: uint64(desc.Width*desc.Height + uvW*uvH*2),
+			}
+			s.extImages[texID] = nxt
+			return yTex
+		}
+		pf := mtlPixelFormatRGBA8Unorm
+		if desc.Format == gpu.TexFormatBGRA8Premul {
+			pf = mtlPixelFormatBGRA8Unorm
+		}
+		stride := desc.CPUStride
+		rowBytes := desc.Width * 4
+		if stride <= 0 {
+			stride = rowBytes
+		}
+		if stride < rowBytes || len(desc.CPUPixels) < (desc.Height-1)*stride+rowBytes {
+			return 0
+		}
+		tex := s.uploadBufferTex2D(pf, desc.Width, desc.Height, desc.CPUPixels, stride, rowBytes)
+		if tex == 0 {
+			return 0
+		}
+		if exists {
+			s.retireExtEntry(ext)
+		}
+		nxt := gpuExtTex{
+			kind:     desc.Kind,
+			tex:      tex,
+			w:        desc.Width,
+			h:        desc.Height,
+			fmt:      desc.Format,
+			gen:      entry.Gen,
+			lastUsed: curFrame,
+			byteSize: uint64(rowBytes * desc.Height),
+		}
+		s.extImages[texID] = nxt
+		return tex
+	}
+	return 0
+}
+
+func (s *stagedUploadStore) uploadBufferTex2D(pf uint64, w, h int, pix []byte, stride, rowBytes int) id {
+	totalBytes := uint64(rowBytes * h)
+	if s.useSharedTextures {
+		tex := createSharedTexture2D(s.mtlDev, pf, w, h, mtlTextureUsageShaderRead)
+		if tex == 0 {
+			return 0
+		}
+		texReplaceRegion(
+			tex,
+			mtlRegion{Size: mtlSize{W: uint64(w), H: uint64(h), D: 1}},
+			0,
+			unsafe.Pointer(&pix[0]),
+			uint64(stride),
+		)
+		runtime.KeepAlive(pix)
+		s.frameUploaded += totalBytes
+		s.frameCopies++
+		return tex
+	}
+	blit := s.ensureBlit()
+	if blit == 0 {
+		return 0
+	}
+	buf, ptr, off := s.allocStage(totalBytes)
+	if ptr == nil {
+		return 0
+	}
+	tex := createPrivateTexture2D(s.mtlDev, pf, w, h, mtlTextureUsageShaderRead)
+	if tex == 0 {
+		return 0
+	}
+	copyStridedBytes(unsafe.Slice((*byte)(ptr), totalBytes), pix, h, rowBytes, stride)
+	blitCopyBufferToTexture(
+		blit,
+		buf, off, uint64(rowBytes), totalBytes,
+		mtlSize{W: uint64(w), H: uint64(h), D: 1},
+		tex, 0, 0,
+		mtlOrigin{X: 0, Y: 0, Z: 0},
+	)
+	s.frameUploaded += totalBytes
+	s.frameCopies++
+	return tex
+}
+
+func createIOSurfaceTexture2D(mtlDev id, pixelFmt uint64, w, h int, surf uintptr, plane uint64) id {
+	if mtlDev == 0 || surf == 0 || w <= 0 || h <= 0 {
+		return 0
+	}
+	desc := msg4(id(clsMTLTextureDescriptor), selTexture2DDescriptorWithPixelFormat,
+		uintptr(pixelFmt), uintptr(w), uintptr(h), 0)
+	if desc == 0 {
+		return 0
+	}
+	msg1(desc, selSetStorageMode, uintptr(mtlStorageModeShared))
+	msg1(desc, selSetUsage, uintptr(mtlTextureUsageShaderRead|mtlTextureUsageRenderTarget))
+	return msg3(mtlDev, selNewTextureWithDescIOSurfacePlane, uintptr(desc), surf, uintptr(plane))
 }
 
 func createPrivateTexture2D(mtlDev id, pixelFmt uint64, w, h int, usage uint64) id {

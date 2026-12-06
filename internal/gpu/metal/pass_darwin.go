@@ -43,6 +43,50 @@ type mtlTargetInfo struct {
 	slabs        *umaSlabRing
 }
 
+func (r *Renderer) acquireExportRT(exportID uint16, w, h int, frame uint64) *mtlPassRT {
+	if w < 1 {
+		w = 1
+	}
+	if h < 1 {
+		h = 1
+	}
+	if r.exportRTs == nil {
+		r.exportRTs = make(map[uint16]*mtlPassRT, 4)
+	}
+	rt := r.exportRTs[exportID]
+	if rt != nil && rt.tex != 0 && rt.w == w && rt.h == h {
+		if rt.volatile {
+			rt.volatile = false
+			prev := msg1(rt.tex, selSetPurgeableState, uintptr(mtlPurgeableStateNonVolatile))
+			if uint64(prev) == mtlPurgeableStateEmpty {
+				r.destroyPassRTEntry(rt)
+			}
+		}
+		if rt.tex != 0 {
+			rt.lastUsedFrame = frame
+			return rt
+		}
+	}
+	if rt != nil {
+		r.destroyPassRTEntry(rt)
+	} else {
+		rt = &mtlPassRT{}
+		r.exportRTs[exportID] = rt
+	}
+	rt.tex = createPrivateTexture2D(
+		r.dev.mtlDev,
+		r.pixelFmt,
+		w, h,
+		mtlTextureUsageRenderTarget|mtlTextureUsageShaderRead,
+	)
+	rt.w = w
+	rt.h = h
+	rt.mipLevels = 1
+	rt.inUse = true
+	rt.lastUsedFrame = frame
+	return rt
+}
+
 func (r *Renderer) acquirePassRT(w, h int, frame uint64) int {
 	return r.acquirePoolPassRTWithMips(&r.passRTs, w, h, 1, frame)
 }
@@ -220,6 +264,12 @@ func (r *Renderer) releasePoolFramePassRTs(pool *[]mtlPassRT, frame uint64) {
 func (r *Renderer) releaseAllPassRTs() {
 	r.releaseAllPoolPassRTs(&r.passRTs)
 	r.releaseAllPoolPassRTs(&r.progTmpRTs)
+	for idKey, rt := range r.exportRTs {
+		if rt != nil {
+			r.destroyPassRTEntry(rt)
+		}
+		delete(r.exportRTs, idKey)
+	}
 }
 
 func (r *Renderer) releaseAllPoolPassRTs(pool *[]mtlPassRT) {
@@ -343,8 +393,14 @@ func (r *Renderer) encodePassGraph(
 	} else {
 		r.passRTIdx = r.passRTIdx[:numPasses]
 	}
+	if cap(r.passExportIDs) < numPasses {
+		r.passExportIDs = make([]uint16, numPasses)
+	} else {
+		r.passExportIDs = r.passExportIDs[:numPasses]
+	}
 	for i := range r.passRTIdx {
 		r.passRTIdx[i] = -1
+		r.passExportIDs[i] = 0
 	}
 
 	rootDirty := r.dirtyRects
@@ -408,20 +464,42 @@ func (r *Renderer) encodePassGraph(
 			continue
 		}
 		pw, ph := pn.BoundsPx.Dx(), pn.BoundsPx.Dy()
-		rtIdx := r.acquirePassRT(pw, ph, frame)
-		r.passRTIdx[passIdx] = rtIdx
-		rt := &r.passRTs[rtIdx]
+		var rt *mtlPassRT
+		var rtIdx int = -1
+		if pn.Kind == scene.PassExport && pn.ExportID != 0 {
+			r.passExportIDs[passIdx] = pn.ExportID
+			rt = r.acquireExportRT(pn.ExportID, pw, ph, frame)
+		} else {
+			rtIdx = r.acquirePassRT(pw, ph, frame)
+			r.passRTIdx[passIdx] = rtIdx
+			rt = &r.passRTs[rtIdx]
+		}
 
 		needSt := passNeedsStencil(plan, ops)
 		needPassDepth := plan.Flags&scene.PlanHasOpaqueEarlyZ != 0 && pn.EarlyZTotalPrims > 0
 		var passDepth, passStencil id
-		if needPassDepth {
-			passDepth = r.ensurePassRTDepthStencil(rtIdx)
+		if rtIdx >= 0 {
+			if needPassDepth {
+				passDepth = r.ensurePassRTDepthStencil(rtIdx)
+				if needSt {
+					passStencil = passDepth
+				}
+			} else if needSt {
+				passStencil = r.ensurePassRTStencil(rtIdx)
+			}
+		} else if needPassDepth {
+			if rt.depthStencilTex == 0 && rt.w > 0 && rt.h > 0 {
+				rt.depthStencilTex = createMemorylessTexture2D(r.dev.mtlDev, mtlPixelFormatDepth32FloatStencil8, rt.w, rt.h)
+			}
+			passDepth = rt.depthStencilTex
 			if needSt {
 				passStencil = passDepth
 			}
 		} else if needSt {
-			passStencil = r.ensurePassRTStencil(rtIdx)
+			if rt.stencilTex == 0 && rt.w > 0 && rt.h > 0 {
+				rt.stencilTex = createMemorylessTexture2D(r.dev.mtlDev, mtlPixelFormatStencil8, rt.w, rt.h)
+			}
+			passStencil = rt.stencilTex
 		}
 
 		r.passDirtyBuf[0] = pn.BoundsPx
@@ -458,7 +536,7 @@ func (r *Renderer) encodePassGraph(
 			r.curEnc = 0
 		}
 
-		if pn.Kind == scene.PassBlur && pn.BlurRadius > 0 {
+		if pn.Kind == scene.PassBlur && pn.BlurRadius > 0 && rtIdx >= 0 {
 			blurredIdx, err := r.encodeElementBlur(cmd, rtIdx, pn.BlurRadius, frame)
 			if err != nil {
 				return err
@@ -482,11 +560,17 @@ func (r *Renderer) encodeCompositePass(
 	if op.BoundsPx.Empty() || int(op.PassIndex) >= len(r.passRTIdx) {
 		return enc, nil
 	}
-	srcIdx := r.passRTIdx[op.PassIndex]
-	if srcIdx < 0 {
+	var srcTex id
+	if expID := r.passExportIDs[op.PassIndex]; expID != 0 {
+		if ert := r.exportRTs[expID]; ert != nil {
+			srcTex = ert.tex
+		}
+	} else if srcIdx := r.passRTIdx[op.PassIndex]; srcIdx >= 0 {
+		srcTex = r.passRTs[srcIdx].tex
+	}
+	if srcTex == 0 {
 		return enc, nil
 	}
-	srcTex := r.passRTs[srcIdx].tex
 	targetRect := image.Rect(t.origX, t.origY, t.origX+t.w, t.origY+t.h)
 	localOp := op.BoundsPx.Sub(image.Pt(t.origX, t.origY)).Intersect(image.Rect(0, 0, t.w, t.h))
 	if localOp.Empty() {

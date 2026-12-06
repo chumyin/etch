@@ -65,9 +65,11 @@ type Renderer struct {
 	blurColorAtt id
 	blurColorTex id
 
-	// Persistent offscreen color target & readback buffer.
-	offscreenTex id
-	readbackBuf  umaBuffer
+	// Persistent offscreen color target, optional IOSurface, & readback buffer.
+	offscreenTex    id
+	offscreenIOSurf uintptr
+	isIOSurface     bool
+	readbackBuf     umaBuffer
 
 	// Lazy on-chip Memoryless stencil and depth+stencil attachments.
 	stencilTex      id
@@ -77,10 +79,12 @@ type Renderer struct {
 	blurMips         [blurPyramidLevels]id
 	blurMipsVolatile [blurPyramidLevels]bool
 
-	// Pooled transient render targets & scratch for PassGraph execution.
+	// Pooled transient render targets & persistent PassExport targets for PassGraph execution.
 	passRTs           []mtlPassRT
 	progTmpRTs        []mtlPassRT
+	exportRTs         map[uint16]*mtlPassRT
 	passRTIdx         []int
+	passExportIDs     []uint16
 	passDirtyBuf      [1]image.Rectangle
 	transientSharpIdx int
 
@@ -218,6 +222,58 @@ func NewOffscreenRenderer(dev *Device, width, height int, scale float32) (*Rende
 	return r, nil
 }
 
+// NewIOSurfaceOffscreenRenderer creates a headless Metal Renderer backed by a
+// zero-copy IOSurface-shared RGBA8Unorm render target for cross-process or
+// compositor interop.
+func NewIOSurfaceOffscreenRenderer(dev *Device, width, height int, scale float32) (*Renderer, error) {
+	if dev == nil {
+		var err error
+		dev, err = SharedDevice()
+		if err != nil {
+			return nil, err
+		}
+	}
+	if width <= 0 {
+		width = 1
+	}
+	if height <= 0 {
+		height = 1
+	}
+	if scale <= 0 {
+		scale = 1
+	}
+	r := &Renderer{
+		dev:               dev,
+		isOffscreen:       true,
+		isIOSurface:       true,
+		pixelFmt:          mtlPixelFormatRGBA8Unorm,
+		needFullFrame:     true,
+		width:             width,
+		height:            height,
+		scale:             scale,
+		slabs:             newUMASlabRing(dev.mtlDev),
+		store:             newRendererUploadStore(dev),
+		mainColorLoad:     ^uint64(0),
+		transientSharpIdx: -1,
+	}
+	r.store.queue = dev.queue
+	r.store.beforeSharedOverwrite = r.waitAllInFlight
+	r.dirtyRects = r.dirtyScratch[:0]
+	if err := r.Resize(width, height, scale); err != nil {
+		r.Destroy()
+		return nil, err
+	}
+	return r, nil
+}
+
+// OffscreenIOSurface returns the backing IOSurfaceRef when created via NewIOSurfaceOffscreenRenderer.
+func (r *Renderer) OffscreenIOSurface() uintptr {
+	if r == nil {
+		return 0
+	}
+	return r.offscreenIOSurf
+}
+
 func newRendererUploadStore(dev *Device) *stagedUploadStore {
 	useShared := dev != nil && dev.hasUnifiedMemory && os.Getenv("ETCH_METAL_STAGED_BLIT") != "1"
 	var mtlDev id
@@ -238,6 +294,9 @@ func (r *Renderer) Caps() gpu.Caps {
 		BackdropBlur:      true,
 		NativeCompositor:  true,
 		WideGamut:         r.wideGamut,
+		ExternalTexture:   true,
+		ExternalYCbCr:     true,
+		SubtreeExport:     true,
 		MaxTextureSize:    16384,
 		MaxInFlight:       maxInFlight,
 		HardwareMSAA:      1,
@@ -319,13 +378,32 @@ func (r *Renderer) Resize(width, height int, scale float32) error {
 
 	if r.isOffscreen {
 		releaseObj(r.offscreenTex)
-		r.offscreenTex = createPrivateTexture2D(
-			r.dev.mtlDev,
-			r.pixelFmt,
-			width,
-			height,
-			mtlTextureUsageRenderTarget|mtlTextureUsageShaderRead,
-		)
+		r.offscreenTex = 0
+		if r.offscreenIOSurf != 0 {
+			cfRelease(r.offscreenIOSurf)
+			r.offscreenIOSurf = 0
+		}
+		if r.isIOSurface {
+			surf := CreateRGBAIOSurface(width, height)
+			if surf == 0 {
+				return fmt.Errorf("metal: CreateRGBAIOSurface(%dx%d) failed", width, height)
+			}
+			tex := createIOSurfaceTexture2D(r.dev.mtlDev, r.pixelFmt, width, height, surf, 0)
+			if tex == 0 {
+				cfRelease(surf)
+				return fmt.Errorf("metal: newTextureWithDescriptor:iosurface failed")
+			}
+			r.offscreenIOSurf = surf
+			r.offscreenTex = tex
+		} else {
+			r.offscreenTex = createPrivateTexture2D(
+				r.dev.mtlDev,
+				r.pixelFmt,
+				width,
+				height,
+				mtlTextureUsageRenderTarget|mtlTextureUsageShaderRead,
+			)
+		}
 	} else if r.metalLayer != 0 {
 		setLayerDrawableSize(r.metalLayer, float64(width), float64(height))
 	}
@@ -397,6 +475,10 @@ func (r *Renderer) Destroy() {
 	r.offscreenRendered = false
 	releaseObj(r.offscreenTex)
 	r.offscreenTex = 0
+	if r.offscreenIOSurf != 0 {
+		cfRelease(r.offscreenIOSurf)
+		r.offscreenIOSurf = 0
+	}
 	releaseObj(r.stencilTex)
 	r.stencilTex = 0
 	releaseObj(r.depthStencilTex)
@@ -861,20 +943,95 @@ func (r *Renderer) Present() error {
 	return nil
 }
 
+// ExportOffscreenTexture exposes the rendered offscreen target (IOSurface when
+// IOSurface-backed, or zero-copy id<MTLTexture> otherwise) without CPU readback.
+func (r *Renderer) ExportOffscreenTexture() (gpu.ExternalTextureDesc, bool) {
+	if r == nil || !r.isOffscreen || r.offscreenTex == 0 || r.width <= 0 || r.height <= 0 {
+		return gpu.ExternalTextureDesc{}, false
+	}
+	fmtOut := gpu.TexFormatRGBA8Premul
+	if r.pixelFmt == mtlPixelFormatBGRA8Unorm {
+		fmtOut = gpu.TexFormatBGRA8Premul
+	}
+	if r.offscreenIOSurf != 0 {
+		return gpu.ExternalTextureDesc{
+			Kind:          gpu.ExternalHandleIOSurface,
+			Width:         r.width,
+			Height:        r.height,
+			Format:        fmtOut,
+			Premultiplied: true,
+			BackendHint:   gpu.BackendMetal,
+			Handle:        r.offscreenIOSurf,
+		}, true
+	}
+	return gpu.ExternalTextureDesc{
+		Kind:          gpu.ExternalHandleMTLTexture,
+		Width:         r.width,
+		Height:        r.height,
+		Format:        fmtOut,
+		Premultiplied: true,
+		BackendHint:   gpu.BackendMetal,
+		Handle:        uintptr(r.offscreenTex),
+	}, true
+}
+
+// ExportPassTexture returns a zero-copy ExternalTextureDesc wrapping the
+// persistent Metal texture of an exported PassExport target.
+func (r *Renderer) ExportPassTexture(exportID uint16) (gpu.ExternalTextureDesc, bool) {
+	if r == nil || exportID == 0 || r.exportRTs == nil {
+		return gpu.ExternalTextureDesc{}, false
+	}
+	rt := r.exportRTs[exportID]
+	if rt == nil || rt.tex == 0 || rt.w <= 0 || rt.h <= 0 {
+		return gpu.ExternalTextureDesc{}, false
+	}
+	fmtOut := gpu.TexFormatRGBA8Premul
+	if r.pixelFmt == mtlPixelFormatBGRA8Unorm {
+		fmtOut = gpu.TexFormatBGRA8Premul
+	}
+	return gpu.ExternalTextureDesc{
+		Kind:          gpu.ExternalHandleMTLTexture,
+		Width:         rt.w,
+		Height:        rt.h,
+		Format:        fmtOut,
+		Premultiplied: true,
+		BackendHint:   gpu.BackendMetal,
+		Handle:        uintptr(rt.tex),
+	}, true
+}
+
+// ReadbackExportPass copies the exported PassExport framebuffer into dst as premultiplied RGBA8.
+func (r *Renderer) ReadbackExportPass(exportID uint16, dst []byte) (stride, width, height int, ok bool) {
+	if r == nil || exportID == 0 || r.exportRTs == nil {
+		return 0, 0, 0, false
+	}
+	rt := r.exportRTs[exportID]
+	if rt == nil || rt.tex == 0 || rt.w <= 0 || rt.h <= 0 {
+		return 0, 0, 0, false
+	}
+	return r.readbackTexture(rt.tex, rt.w, rt.h, dst)
+}
+
 // Readback copies the offscreen RGBA8 framebuffer into dst, waiting for any
 // pending offscreen command buffer first if Present was not called yet.
 func (r *Renderer) Readback(dst []byte) (stride, width, height int, ok bool) {
 	if !r.isOffscreen || r.offscreenTex == 0 || r.width <= 0 || r.height <= 0 {
 		return 0, 0, 0, false
 	}
-	stride = r.width * 4
-	need := stride * r.height
+	return r.readbackTexture(r.offscreenTex, r.width, r.height, dst)
+}
+
+func (r *Renderer) readbackTexture(tex id, w, h int, dst []byte) (stride, width, height int, ok bool) {
+	stride = w * 4
+	need := stride * h
 	if len(dst) < need {
-		return stride, r.width, r.height, false
+		return stride, w, h, false
 	}
 
 	if r.curCmd != 0 {
 		_ = r.Present()
+	} else {
+		r.waitAllInFlight()
 	}
 
 	runtime.LockOSThread()
@@ -886,9 +1043,9 @@ func (r *Renderer) Readback(dst []byte) (stride, width, height int, ok bool) {
 	blit := msg0(cmd, selBlitCommandEncoder)
 	blitCopyTextureToBuffer(
 		blit,
-		r.offscreenTex, 0, 0,
+		tex, 0, 0,
 		mtlOrigin{0, 0, 0},
-		mtlSize{uint64(r.width), uint64(r.height), 1},
+		mtlSize{uint64(w), uint64(h), 1},
 		r.readbackBuf.buf, 0, uint64(stride), uint64(need),
 	)
 	msg0(blit, selEndEncoding)
@@ -897,8 +1054,23 @@ func (r *Renderer) Readback(dst []byte) (stride, width, height int, ok bool) {
 
 	src := unsafe.Slice((*byte)(r.readbackBuf.ptr), need)
 	copy(dst[:need], src)
-	return stride, r.width, r.height, true
+	if r.pixelFmt == mtlPixelFormatBGRA8Unorm {
+		for i := 0; i+3 < need; i += 4 {
+			dst[i], dst[i+2] = dst[i+2], dst[i]
+		}
+	}
+	return stride, w, h, true
 }
+
+var (
+	_ gpu.Renderer                = (*Renderer)(nil)
+	_ gpu.ReadbackRenderer        = (*Renderer)(nil)
+	_ gpu.FrameWaiter             = (*Renderer)(nil)
+	_ gpu.SessionResetter         = (*Renderer)(nil)
+	_ gpu.OverlayRenderer         = (*Renderer)(nil)
+	_ gpu.OffscreenTargetExporter = (*Renderer)(nil)
+	_ gpu.ExportPassReader        = (*Renderer)(nil)
+)
 
 func (r *Renderer) syncTextures(cmd id, plan *scene.FramePlan, res gpu.Resources, frame uint64) {
 	r.syncTexturesWith(cmd, plan, res, frame, r.store, &r.atlasSync)
@@ -914,15 +1086,25 @@ func (r *Renderer) syncTexturesWith(cmd id, plan *scene.FramePlan, res gpu.Resou
 		atlasSync.Sync(res, store)
 	}
 	store.sweepEvictedImages(res.Images)
-	if res.Images != nil && plan.Flags&scene.PlanHasImages != 0 {
-		var prevImgID uint16
+	store.sweepEvictedExtImages(res.Textures)
+	if plan.Flags&scene.PlanHasImages != 0 {
+		var prevID uint16
+		var prevKind scene.AtlasKind
 		for i := range plan.Batches {
-			if plan.Batches[i].Shader == scene.ShaderImage {
-				imgID := uint16(plan.Batches[i].AtlasPage)
-				if imgID != prevImgID {
-					store.ensureImage(res.Images, imgID, frame)
-					prevImgID = imgID
-				}
+			b := plan.Batches[i]
+			if b.Shader != scene.ShaderImage {
+				continue
+			}
+			imgID := uint16(b.AtlasPage)
+			if imgID == prevID && b.AtlasKind == prevKind {
+				continue
+			}
+			prevID = imgID
+			prevKind = b.AtlasKind
+			if b.AtlasKind == scene.ImageSourceExternal {
+				store.ensureExternal(res.Textures, imgID, frame)
+			} else {
+				store.ensureImage(res.Images, imgID, frame)
 			}
 		}
 	}

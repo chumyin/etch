@@ -8,6 +8,77 @@ import (
 	"github.com/ekesti/etch/gfx/scene"
 )
 
+func (r *Renderer) acquireExportRT(exportID uint16, bounds image.Rectangle) *transientRT {
+	w, h := bounds.Dx(), bounds.Dy()
+	need := w * h * 4
+	if r.exportRTs == nil {
+		r.exportRTs = make(map[uint16]*transientRT, 4)
+	}
+	rt := r.exportRTs[exportID]
+	if rt == nil {
+		rt = &transientRT{}
+		r.exportRTs[exportID] = rt
+	}
+	if cap(rt.backing) < need {
+		rt.backing = make([]byte, need)
+	} else {
+		rt.backing = rt.backing[:need]
+		clear(rt.backing)
+	}
+	rt.inUse = true
+	rt.target = renderTarget{
+		buf:     rt.backing,
+		width:   w,
+		height:  h,
+		stride:  w * 4,
+		originX: bounds.Min.X,
+		originY: bounds.Min.Y,
+	}
+	return rt
+}
+
+// ExportPassTexture returns a zero-copy ExternalTextureDesc backed by the
+// persistent CPU pixel buffer of an exported PassExport target.
+func (r *Renderer) ExportPassTexture(exportID uint16) (gpu.ExternalTextureDesc, bool) {
+	if r == nil || exportID == 0 || r.exportRTs == nil {
+		return gpu.ExternalTextureDesc{}, false
+	}
+	rt := r.exportRTs[exportID]
+	if rt == nil || rt.target.width <= 0 || rt.target.height <= 0 || len(rt.target.buf) < rt.target.width*rt.target.height*4 {
+		return gpu.ExternalTextureDesc{}, false
+	}
+	return gpu.ExternalTextureDesc{
+		Kind:          gpu.ExternalHandleSoftwareBuffer,
+		Width:         rt.target.width,
+		Height:        rt.target.height,
+		Format:        gpu.TexFormatRGBA8Premul,
+		Premultiplied: true,
+		BackendHint:   gpu.BackendSoftware,
+		CPUPixels:     rt.target.buf,
+		CPUStride:     rt.target.stride,
+	}, true
+}
+
+// ReadbackExportPass copies the exported PassExport RGBA8 pixels into dst.
+func (r *Renderer) ReadbackExportPass(exportID uint16, dst []byte) (stride, width, height int, ok bool) {
+	if r == nil || exportID == 0 || r.exportRTs == nil {
+		return 0, 0, 0, false
+	}
+	rt := r.exportRTs[exportID]
+	if rt == nil || rt.target.width <= 0 || rt.target.height <= 0 {
+		return 0, 0, 0, false
+	}
+	stride = rt.target.stride
+	width = rt.target.width
+	height = rt.target.height
+	need := stride * height
+	if len(dst) < need || len(rt.target.buf) < need {
+		return stride, width, height, false
+	}
+	copy(dst[:need], rt.target.buf[:need])
+	return stride, width, height, true
+}
+
 func (r *Renderer) acquireTransientRT(bounds image.Rectangle) int {
 	w, h := bounds.Dx(), bounds.Dy()
 	need := w * h * 4
@@ -56,8 +127,14 @@ func (r *Renderer) renderPassGraph(plan *scene.FramePlan, res gpu.Resources, sca
 	} else {
 		r.passRTIdx = r.passRTIdx[:numPasses]
 	}
+	if cap(r.passExportIDs) < numPasses {
+		r.passExportIDs = make([]uint16, numPasses)
+	} else {
+		r.passExportIDs = r.passExportIDs[:numPasses]
+	}
 	for i := range r.passRTIdx {
 		r.passRTIdx[i] = -1
+		r.passExportIDs[i] = 0
 	}
 
 	rootTarget := r.target
@@ -105,9 +182,16 @@ func (r *Renderer) renderPassGraph(plan *scene.FramePlan, res gpu.Resources, sca
 		if pn.BoundsPx.Empty() {
 			continue
 		}
-		rtIdx := r.acquireTransientRT(pn.BoundsPx)
-		r.passRTIdx[passIdx] = rtIdx
-		r.target = r.rtPool[rtIdx].target
+		var passRT *transientRT
+		if pn.Kind == scene.PassExport && pn.ExportID != 0 {
+			r.passExportIDs[passIdx] = pn.ExportID
+			passRT = r.acquireExportRT(pn.ExportID, pn.BoundsPx)
+		} else {
+			rtIdx := r.acquireTransientRT(pn.BoundsPx)
+			r.passRTIdx[passIdx] = rtIdx
+			passRT = &r.rtPool[rtIdx]
+		}
+		r.target = passRT.target
 		r.passDirtyScratch[0] = pn.BoundsPx
 		r.dirtyRects = r.passDirtyScratch[:1]
 		r.damageUnion = pn.BoundsPx
@@ -122,9 +206,9 @@ func (r *Renderer) renderPassGraph(plan *scene.FramePlan, res gpu.Resources, sca
 			}
 		}
 
-		if pn.Kind == scene.PassBlur && pn.BlurRadius > 0 {
+		if (pn.Kind == scene.PassBlur || pn.Kind == scene.PassExport) && pn.BlurRadius > 0 {
 			stats.BlurPasses++
-			r.blurRenderTargetKawase(&r.rtPool[rtIdx].target, pn.BlurRadius)
+			r.blurRenderTargetKawase(&passRT.target, pn.BlurRadius)
 		}
 	}
 }
@@ -149,11 +233,17 @@ func (r *Renderer) compositePassOp(op *scene.PassOp) {
 	if op.BoundsPx.Empty() || int(op.PassIndex) >= len(r.passRTIdx) {
 		return
 	}
-	srcIdx := r.passRTIdx[op.PassIndex]
-	if srcIdx < 0 {
+	var srcRT *renderTarget
+	if expID := r.passExportIDs[op.PassIndex]; expID != 0 {
+		if ert := r.exportRTs[expID]; ert != nil {
+			srcRT = &ert.target
+		}
+	} else if srcIdx := r.passRTIdx[op.PassIndex]; srcIdx >= 0 {
+		srcRT = &r.rtPool[srcIdx].target
+	}
+	if srcRT == nil {
 		return
 	}
-	srcRT := &r.rtPool[srcIdx].target
 
 	var cf [4]float32
 	if op.HasColorFilter {

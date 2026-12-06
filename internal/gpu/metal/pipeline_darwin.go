@@ -30,6 +30,7 @@ const (
 	psoGlyphSubpixel
 	psoImage
 	psoImageIndexed
+	psoImageYCbCr
 	psoImageBindless
 	psoImageBindlessIndexed
 	psoClipMask
@@ -186,7 +187,7 @@ func usesClipSpecialization(kind psoKind) bool {
 		psoGlyphMask, psoGlyphMaskIndexed, psoGlyphMaskBindless, psoGlyphMaskBindlessIndexed,
 		psoGlyphColor, psoGlyphColorIndexed, psoGlyphColorBindless, psoGlyphColorBindlessIndexed,
 		psoGlyphSubpixel,
-		psoImage, psoImageIndexed, psoImageBindless, psoImageBindlessIndexed,
+		psoImage, psoImageIndexed, psoImageYCbCr, psoImageBindless, psoImageBindlessIndexed,
 		psoClipMask, psoCurve, psoCurveIndexed:
 		return true
 	default:
@@ -337,6 +338,8 @@ func psoShaderSpec(kind psoKind) (vs, fs string, blend psoBlendMode, colorMask u
 		return "vs_quad", "fs_image", blendPremul, mtlColorWriteMaskAll
 	case psoImageIndexed:
 		return "vs_quad_indexed", "fs_image", blendPremul, mtlColorWriteMaskAll
+	case psoImageYCbCr:
+		return "vs_quad", "fs_image_ycbcr", blendPremul, mtlColorWriteMaskAll
 	case psoImageBindless:
 		return "vs_quad", "fs_image_bindless", blendPremul, mtlColorWriteMaskAll
 	case psoImageBindlessIndexed:

@@ -86,9 +86,9 @@ func (s *Scene) rebuildIndirectRoot() {
 			b.Flags&BatchFlag3D != 0 {
 			return
 		}
-		// Keep ImageFilterNearest/A8 simple: only allow uniform non-A8/image bindless on glyphs,
-		// and fallback images cleanly if ShaderImage needs per-batch sampler/A8 specialization.
-		if b.Shader == ShaderImage && b.AtlasPage >= 64 {
+		// Keep ImageFilterNearest/A8/External simple: only allow uniform cached non-A8/image bindless on glyphs,
+		// and fallback images cleanly if ShaderImage needs per-batch sampler/A8/external specialization.
+		if b.Shader == ShaderImage && (b.AtlasPage >= 64 || b.AtlasKind != ImageSourceCache) {
 			return
 		}
 		if (b.Shader == ShaderGlyphMask || b.Shader == ShaderGlyphColor) && b.AtlasPage >= 64 {

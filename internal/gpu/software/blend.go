@@ -76,7 +76,7 @@ func cornerStyleFromClipNodeFlags(flags uint16) uint8 {
 	return cornerCircular
 }
 
-func prepareLayer(layer scene.LayerGPU, xforms3D []scene.Transform3DGPU, scale float32, width, height int, clips []scene.ClipNodeGPU, res gpu.Resources) preparedLayer {
+func prepareLayer(layer scene.LayerGPU, xforms3D []scene.Transform3DGPU, scale float32, targetRect image.Rectangle, clips []scene.ClipNodeGPU, res gpu.Resources) preparedLayer {
 	var inv [6]float32
 	var ok bool
 	var is3D bool
@@ -113,7 +113,7 @@ func prepareLayer(layer scene.LayerGPU, xforms3D []scene.Transform3DGPU, scale f
 		shapeAtlas:   res.ShapeAtlas,
 	}
 	if tier == scene.ClipNone && !hasChain {
-		pl.scissorRect = image.Rect(0, 0, width, height)
+		pl.scissorRect = targetRect
 		pl.clipSafe = pl.scissorRect
 		return pl
 	}
@@ -124,7 +124,7 @@ func prepareLayer(layer scene.LayerGPU, xforms3D []scene.Transform3DGPU, scale f
 	ch := layer.ClipBounds[3] * scale
 	if cw <= 0 || ch <= 0 {
 		if tier == scene.ClipNone && hasChain {
-			pl.scissorRect = image.Rect(0, 0, width, height)
+			pl.scissorRect = targetRect
 			pl.clipPixRect = pl.scissorRect
 			pl.clipSafe = pl.scissorRect
 		}
@@ -139,7 +139,7 @@ func prepareLayer(layer scene.LayerGPU, xforms3D []scene.Transform3DGPU, scale f
 			int(math.Ceil(float64(cx1+0.5))),
 			int(math.Ceil(float64(cy1+0.5))),
 		)
-		pl.scissorRect = pl.clipPixRect.Intersect(image.Rect(0, 0, width, height))
+		pl.scissorRect = pl.clipPixRect.Intersect(targetRect)
 		pl.clipSafe = image.Rectangle{}
 		return pl
 	}
@@ -150,10 +150,10 @@ func prepareLayer(layer scene.LayerGPU, xforms3D []scene.Transform3DGPU, scale f
 		int(math.Ceil(float64(cy1))),
 	)
 	pl.scissorRect = image.Rect(
-		max(0, int(math.Ceil(float64(cx-0.5)))),
-		max(0, int(math.Ceil(float64(cy-0.5)))),
-		min(width, int(math.Floor(float64(cx1-0.5)))+1),
-		min(height, int(math.Floor(float64(cy1-0.5)))+1),
+		max(targetRect.Min.X, int(math.Ceil(float64(cx-0.5)))),
+		max(targetRect.Min.Y, int(math.Ceil(float64(cy-0.5)))),
+		min(targetRect.Max.X, int(math.Floor(float64(cx1-0.5)))+1),
+		min(targetRect.Max.Y, int(math.Floor(float64(cy1-0.5)))+1),
 	)
 	if tier == scene.ClipRoundedSDF || (tier == scene.ClipStencil && (layer.ClipRadii[0] > 0 || layer.ClipRadii[1] > 0 || layer.ClipRadii[2] > 0 || layer.ClipRadii[3] > 0)) {
 		pl.hasRoundedClip = true
@@ -166,10 +166,10 @@ func prepareLayer(layer scene.LayerGPU, xforms3D []scene.Transform3DGPU, scale f
 		maxR := max(max(pl.clipRadii[0], pl.clipRadii[1]), max(pl.clipRadii[2], pl.clipRadii[3]))
 		maxR = min(maxR, min(pl.clipHX, pl.clipHY))
 		pl.clipSafe = image.Rect(
-			max(0, int(math.Ceil(float64(cx+maxR)))),
-			max(0, int(math.Ceil(float64(cy+maxR)))),
-			min(width, int(math.Floor(float64(cx1-maxR)))),
-			min(height, int(math.Floor(float64(cy1-maxR)))),
+			max(targetRect.Min.X, int(math.Ceil(float64(cx+maxR)))),
+			max(targetRect.Min.Y, int(math.Ceil(float64(cy+maxR)))),
+			min(targetRect.Max.X, int(math.Floor(float64(cx1-maxR)))),
+			min(targetRect.Max.Y, int(math.Floor(float64(cy1-maxR)))),
 		)
 	} else {
 		pl.clipSafe = pl.scissorRect

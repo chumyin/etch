@@ -53,7 +53,9 @@ type Renderer struct {
 	blurProgTmp      []byte                           // pooled scratch for progressive mip tent filter
 	blurFullTmp      []byte                           // pooled scratch for full-res element blur upsample
 	rtPool           []transientRT
+	exportRTs        map[uint16]*transientRT
 	passRTIdx        []int
+	passExportIDs    []uint16
 	passDirtyScratch [1]image.Rectangle
 	shadowCovScratch []float32 // reusable 1D coverage cache for axis-aligned shadow bands
 
@@ -101,11 +103,31 @@ func (r *Renderer) Caps() gpu.Caps {
 		PartialDamage:    true,
 		SubpixelText:     true,
 		BackdropBlur:     true,
+		ExternalTexture:  true,
+		ExternalYCbCr:    true,
+		SubtreeExport:    true,
 		MaxTextureSize:   16384,
 		MaxInFlight:      1,
 		HardwareMSAA:     0,
 		NativeCompositor: false,
 	}
+}
+
+// ExportOffscreenTexture exposes the retained software framebuffer slice cleanly.
+func (r *Renderer) ExportOffscreenTexture() (gpu.ExternalTextureDesc, bool) {
+	if r == nil || r.width <= 0 || r.height <= 0 || len(r.buf) < r.width*r.height*4 {
+		return gpu.ExternalTextureDesc{}, false
+	}
+	return gpu.ExternalTextureDesc{
+		Kind:          gpu.ExternalHandleSoftwareBuffer,
+		Width:         r.width,
+		Height:        r.height,
+		Format:        gpu.TexFormatRGBA8Premul,
+		Premultiplied: true,
+		BackendHint:   gpu.BackendSoftware,
+		CPUPixels:     r.buf,
+		CPUStride:     r.width * 4,
+	}, true
 }
 
 // BufferAge reports the age of the retained backing framebuffer.
@@ -164,6 +186,8 @@ func (r *Renderer) releaseBlurAndPassScratch() {
 	r.shadowCovScratch = nil
 	r.rtPool = nil
 	r.passRTIdx = nil
+	r.passExportIDs = nil
+	clear(r.exportRTs)
 }
 
 // SetResidency trims transient blur/present scratch according to residency tier.
@@ -180,9 +204,11 @@ func (r *Renderer) SetResidency(tier driver.ResidencyTier) {
 }
 
 var (
-	_ gpu.Renderer         = (*Renderer)(nil)
-	_ gpu.ReadbackRenderer = (*Renderer)(nil)
-	_ gpu.SessionResetter  = (*Renderer)(nil)
+	_ gpu.Renderer                = (*Renderer)(nil)
+	_ gpu.ReadbackRenderer        = (*Renderer)(nil)
+	_ gpu.SessionResetter         = (*Renderer)(nil)
+	_ gpu.OffscreenTargetExporter = (*Renderer)(nil)
+	_ gpu.ExportPassReader        = (*Renderer)(nil)
 	_ gpu.OverlayRenderer  = (*Renderer)(nil)
 )
 
@@ -388,7 +414,7 @@ func (r *Renderer) renderBatchRange(batches []scene.DrawBatch, plan *scene.Frame
 		var pl preparedLayer
 		plOK := false
 		if layer.Visible() && layer.Opacity > 0 {
-			pl = prepareLayer(layer, plan.Transforms3D, scale, r.width, r.height, plan.Clips, res)
+			pl = prepareLayer(layer, plan.Transforms3D, scale, r.target.rect(), plan.Clips, res)
 			plOK = pl.invOK && (!pl.hasClip || !pl.clipPixRect.Empty())
 		}
 		if !crossLayer && (!plOK || (pl.hasClip && pl.clipPixRect.Intersect(r.damageUnion).Empty())) {
@@ -414,7 +440,7 @@ func (r *Renderer) renderBatchRange(batches []scene.DrawBatch, plan *scene.Frame
 				if int(curLayerID) < len(plan.Layers) {
 					l := plan.Layers[curLayerID]
 					if l.Visible() && l.Opacity > 0 {
-						pl = prepareLayer(l, plan.Transforms3D, scale, r.width, r.height, plan.Clips, res)
+						pl = prepareLayer(l, plan.Transforms3D, scale, r.target.rect(), plan.Clips, res)
 						plOK = pl.invOK && (!pl.hasClip || !pl.clipPixRect.Empty())
 						if plOK && pl.axisAligned && !pl.is3D {
 							useLocalCull = true
@@ -524,7 +550,7 @@ func firstOpaqueBackgroundCover(batches []scene.DrawBatch, plan *scene.FramePlan
 				wx1 := wx0 + p.Bounds[2]*scale
 				wy1 := wy0 + p.Bounds[3]*scale
 				if wx1 > wx0 && wy1 > wy0 {
-					pl := prepareLayer(layer, plan.Transforms3D, scale, width, height, plan.Clips, res)
+					pl := prepareLayer(layer, plan.Transforms3D, scale, image.Rect(0, 0, width, height), plan.Clips, res)
 					cov := image.Rect(
 						int(math.Ceil(float64(wx0))),
 						int(math.Ceil(float64(wy0))),
