@@ -740,12 +740,18 @@ func renderL1GPUIO(c *ui.Ctx, l1 ctl.L1StateResult, spotlight, wide bool) {
 				TestID: "devtools-l1-gpuio-card",
 			}).
 			Body(func() {
+				customStr := fmt.Sprintf("%d (%db)", g.CustomPrimCount, g.CustomBatchCount)
+				customShort := fmt.Sprintf("%d", g.CustomPrimCount)
+				if g.LayerEffectPasses > 0 {
+					customStr = fmt.Sprintf("%d (%db/%dfx)", g.CustomPrimCount, g.CustomBatchCount, g.LayerEffectPasses)
+					customShort = fmt.Sprintf("%d+%dfx", g.CustomPrimCount, g.LayerEffectPasses)
+				}
 				if wide {
 					ui.Row(c.KeyStr("kpi")).W(ui.Fill).H(ui.Hug).Gap(6).Body(func() {
 						DevMetricCell(c.KeyStr("tex"), "EXT TEX", fmt.Sprintf("%d (w:%d)", len(g.ExternalTextures), g.TotalTextureWatchers), ColIce)
 						DevMetricCell(c.KeyStr("mat"), "MATERIALS", fmt.Sprintf("%d (ret:%d)", len(g.Materials), g.RetiredMaterials), ColViolet)
 						DevMetricCell(c.KeyStr("exp"), "EXPORTS", fmt.Sprintf("%d", len(g.ExportPasses)), ColEmerald)
-						DevMetricCell(c.KeyStr("cst"), "CUSTOM DRAWS", fmt.Sprintf("%d (%db)", g.CustomPrimCount, g.CustomBatchCount), ColAmber)
+						DevMetricCell(c.KeyStr("cst"), "CUSTOM DRAWS", customStr, ColAmber)
 					})
 				} else {
 					ui.Row(c.KeyStr("kpi-1")).W(ui.Fill).H(ui.Hug).Gap(6).Body(func() {
@@ -754,7 +760,7 @@ func renderL1GPUIO(c *ui.Ctx, l1 ctl.L1StateResult, spotlight, wide bool) {
 					})
 					ui.Row(c.KeyStr("kpi-2")).W(ui.Fill).H(ui.Hug).Gap(6).Body(func() {
 						DevMetricCell(c.KeyStr("exp"), "EXPORTS", fmt.Sprintf("%d", len(g.ExportPasses)), ColEmerald)
-						DevMetricCell(c.KeyStr("cst"), "CUSTOM DRAWS", fmt.Sprintf("%d", g.CustomPrimCount), ColAmber)
+						DevMetricCell(c.KeyStr("cst"), "CUSTOM DRAWS", customShort, ColAmber)
 					})
 				}
 
@@ -798,8 +804,12 @@ func renderL1GPUIO(c *ui.Ctx, l1 ctl.L1StateResult, spotlight, wide bool) {
 							if len(mt.Backends) > 0 {
 								bks = strings.Join(mt.Backends, ",")
 							}
-							line := fmt.Sprintf("#%d g%d · %s (%s) · tex:%d · [%s]",
-								mt.ID, mt.Gen, mt.Name, mt.BlendMode, mt.ExpectsTextures, bks)
+							bdTag := ""
+							if mt.ReadsBackdrop {
+								bdTag = " · [backdrop]"
+							}
+							line := fmt.Sprintf("#%d g%d · %s (%s) · tex:%d%s · [%s]",
+								mt.ID, mt.Gen, mt.Name, mt.BlendMode, mt.ExpectsTextures, bdTag, bks)
 							ui.Row(c.KeyInt(i)).W(ui.Fill).H(ui.Px(16)).Align(ui.AlignStart, ui.AlignCenter).Body(func() {
 								ui.Text(c, line, StyleMonoSmall()).W(ui.Fill).Fg(ColViolet).NoWrap(true).Truncate(ui.TruncateEnd).Shrink(1).MinW(ui.Px(0))
 							})

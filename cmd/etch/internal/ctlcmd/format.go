@@ -670,13 +670,14 @@ func formatL1StateHuman(data json.RawMessage, st term.Styler, limit int) string 
 	)
 	g := res.GPUIO
 	if g.Caps.Backend != "" || len(g.ExternalTextures) > 0 || len(g.Materials) > 0 || len(g.ExportPasses) > 0 {
-		fmt.Fprintf(&b, "  %-12s backend=%s  ext_tex=%s  ycbcr=%s  export=%s  custom=%s\n",
+		fmt.Fprintf(&b, "  %-12s backend=%s  ext_tex=%s  ycbcr=%s  export=%s  custom=%s  layer_effects=%d\n",
 			st.Gray("gpu_io:"),
 			st.Bold(g.Caps.Backend),
 			formatBoolFlag(st, g.Caps.ExternalTexture),
 			formatBoolFlag(st, g.Caps.ExternalYCbCr),
 			formatBoolFlag(st, g.Caps.SubtreeExport),
 			formatBoolFlag(st, g.Caps.CustomShaders),
+			g.LayerEffectPasses,
 		)
 		if len(g.ExternalTextures) > 0 {
 			shown, total := sliceLeading(g.ExternalTextures, limit)
@@ -692,8 +693,12 @@ func formatL1StateHuman(data json.RawMessage, st term.Styler, limit int) string 
 		if len(g.Materials) > 0 {
 			shown, total := sliceLeading(g.Materials, limit)
 			for _, m := range shown {
-				fmt.Fprintf(&b, "    mat #%d g%d  %s  blend=%s  backends=[%s]\n",
-					m.ID, m.Gen, st.Cyan(m.Name), m.BlendMode, strings.Join(m.Backends, ","),
+				bdTag := ""
+				if m.ReadsBackdrop {
+					bdTag = "  [backdrop]"
+				}
+				fmt.Fprintf(&b, "    mat #%d g%d  %s  blend=%s%s  backends=[%s]\n",
+					m.ID, m.Gen, st.Cyan(m.Name), m.BlendMode, bdTag, strings.Join(m.Backends, ","),
 				)
 			}
 			if len(shown) < total {

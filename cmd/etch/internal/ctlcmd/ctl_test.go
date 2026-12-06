@@ -303,16 +303,17 @@ func TestCtlL1AliasEndToEnd(t *testing.T) {
 				{ID: 1, Gen: 1, Kind: "iosurface", Width: 640, Height: 480, Format: "rgba8", WatcherCount: 1},
 			},
 			Materials: []ctl.L1MaterialInfo{
-				{ID: 2, Gen: 1, Name: "fx-bloom", BlendMode: "add", Backends: []string{"metal", "software"}},
+				{ID: 2, Gen: 1, Name: "fx-bloom", BlendMode: "add", ReadsBackdrop: true, Backends: []string{"metal", "software"}},
 			},
 			ExportPasses: []ctl.L1ExportPassInfo{
 				{ExportID: 9, LayerID: 3, Width: 200, Height: 100, ExportOnly: true},
 			},
+			LayerEffectPasses: 2,
 		},
 	}
 	raw, _ := json.Marshal(l1WithGPU)
 	human := formatCtlResponse(ctl.CmdL1State, raw, term.NewStyler(io.Discard, true), ctlFormatOpts{Limit: 10})
-	for _, want := range []string{"L1 Runtime State", "gpu_io:", "backend=metal", "iosurface", "fx-bloom", "export #9"} {
+	for _, want := range []string{"L1 Runtime State", "gpu_io:", "backend=metal", "layer_effects=2", "iosurface", "fx-bloom", "[backdrop]", "export #9"} {
 		if !strings.Contains(human, want) {
 			t.Fatalf("expected %q in human l1 output, got:\n%s", want, human)
 		}

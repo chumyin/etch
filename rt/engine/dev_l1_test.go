@@ -56,16 +56,18 @@ func TestDevL1StateAndCtlCommand(t *testing.T) {
 	mat, _ := rt.Materials.Register(gpu.MaterialDesc{
 		Name:            "dev-l1-shader",
 		ExpectsTextures: 1,
+		ReadsBackdrop:   true,
 		BlendMode:       gpu.MaterialBlendPremul,
 		SoftwareFrag:    func(in gpu.CustomFragInput) [4]float32 { return in.Color },
 	})
 
 	expLayer, _ := s.Scene().Layers().Alloc(scene.LayerDesc{
-		Parent:     0,
-		Flags:      scene.LayerVisible | scene.LayerExportTexture,
-		Opacity:    1,
-		ExportID:   91,
-		ClipBounds: geom.RectF{X: 0, Y: 0, W: 80, H: 40},
+		Parent:         0,
+		Flags:          scene.LayerVisible | scene.LayerExportTexture,
+		Opacity:        1,
+		ExportID:       91,
+		ClipBounds:     geom.RectF{X: 0, Y: 0, W: 80, H: 40},
+		EffectMaterial: mat.ID,
 	})
 	s.Scene().Layers().Set(0, scene.LayerDesc{Transform: scene.IdentityTransform(), Opacity: 1, Flags: scene.LayerVisible})
 	s.Scene().AllocChunk(expLayer, 1, []scene.Primitive{
@@ -121,10 +123,10 @@ func TestDevL1StateAndCtlCommand(t *testing.T) {
 		t.Fatalf("unexpected GPUIO caps: %+v", st.GPUIO.Caps)
 	}
 	if len(st.GPUIO.ExternalTextures) != 1 || st.GPUIO.ExternalTextures[0].ID != extTex.ID ||
-		len(st.GPUIO.Materials) != 1 || st.GPUIO.Materials[0].Name != "dev-l1-shader" ||
+		len(st.GPUIO.Materials) != 1 || st.GPUIO.Materials[0].Name != "dev-l1-shader" || !st.GPUIO.Materials[0].ReadsBackdrop ||
 		len(st.GPUIO.ExportPasses) != 1 || st.GPUIO.ExportPasses[0].ExportID != 91 ||
-		st.GPUIO.CustomPrimCount != 1 {
-		t.Fatalf("unexpected GPUIO state: %+v", st.GPUIO)
+		st.GPUIO.CustomPrimCount != 1 || st.GPUIO.LayerEffectPasses != 1 || st.Scene.CustomDraws != 2 {
+		t.Fatalf("unexpected GPUIO state: %+v scene=%+v", st.GPUIO, st.Scene)
 	}
 
 	cl, err := ctl.Dial(srv.Addr())
@@ -138,7 +140,9 @@ func TestDevL1StateAndCtlCommand(t *testing.T) {
 		t.Fatalf("l1-state command failed: %v", err)
 	}
 	if viaCtl.Hit.Focused != 77 || viaCtl.Bindings.Colors != 1 || viaCtl.Scene.Primitives != 1 ||
-		len(viaCtl.GPUIO.Materials) != 1 || len(viaCtl.GPUIO.ExternalTextures) != 1 || len(viaCtl.GPUIO.ExportPasses) != 1 {
+		len(viaCtl.GPUIO.Materials) != 1 || !viaCtl.GPUIO.Materials[0].ReadsBackdrop ||
+		len(viaCtl.GPUIO.ExternalTextures) != 1 || len(viaCtl.GPUIO.ExportPasses) != 1 ||
+		viaCtl.GPUIO.LayerEffectPasses != 1 {
 		t.Fatalf("unexpected l1-state ctl response: %+v", viaCtl)
 	}
 }

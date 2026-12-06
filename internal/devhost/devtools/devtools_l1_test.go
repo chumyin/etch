@@ -168,13 +168,14 @@ func makeRichL1AndXRayClient() *l1RichMockClient {
 			},
 			TotalTextureWatchers: 1,
 			Materials: []ctl.L1MaterialInfo{
-				{ID: 3, Gen: 1, Name: "post-blur", EntryPoint: "etch_main", BlendMode: "premul", ExpectsTextures: 1, Backends: []string{"metal", "vulkan", "software"}},
+				{ID: 3, Gen: 1, Name: "post-blur", EntryPoint: "etch_main", BlendMode: "premul", ExpectsTextures: 1, ReadsBackdrop: true, Backends: []string{"metal", "vulkan", "software"}},
 			},
 			ExportPasses: []ctl.L1ExportPassInfo{
 				{ExportID: 7, LayerID: 5, Width: 320, Height: 240, ExportOnly: true},
 			},
-			CustomBatchCount: 1,
-			CustomPrimCount:  1,
+			CustomBatchCount:  1,
+			CustomPrimCount:   1,
+			LayerEffectPasses: 1,
 		},
 	}
 

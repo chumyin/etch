@@ -475,6 +475,7 @@ type L1MaterialInfo struct {
 	EntryPoint      string   `json:"entry_point"`
 	BlendMode       string   `json:"blend_mode"`
 	ExpectsTextures int      `json:"expects_textures,omitempty"`
+	ReadsBackdrop   bool     `json:"reads_backdrop,omitempty"`
 	Backends        []string `json:"backends,omitempty"`
 }
 
@@ -499,6 +500,7 @@ type L1GPUIOInfo struct {
 	ExternalTexBatches   int                     `json:"external_tex_batches,omitempty"`
 	CustomBatchCount     int                     `json:"custom_batch_count,omitempty"`
 	CustomPrimCount      int                     `json:"custom_prim_count,omitempty"`
+	LayerEffectPasses    int                     `json:"layer_effect_passes,omitempty"`
 }
 
 // L1StateResult is returned by CmdL1State.

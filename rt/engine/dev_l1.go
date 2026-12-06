@@ -143,6 +143,7 @@ func (s *Surface) DevL1State() ctl.L1StateResult {
 						EntryPoint:      m.EntryPoint,
 						BlendMode:       m.BlendMode,
 						ExpectsTextures: m.ExpectsTextures,
+						ReadsBackdrop:   m.ReadsBackdrop,
 						Backends:        m.Backends,
 					})
 				}
@@ -306,6 +307,9 @@ func gpuIOFromPlan(p *scene.FramePlan) ctl.L1GPUIOInfo {
 				ExportOnly: pn.ExportOnly,
 			})
 		}
+		if pn.EffectMaterial != 0 {
+			out.LayerEffectPasses++
+		}
 	}
 	return out
 }
@@ -339,6 +343,9 @@ func sceneInfoFromPlan(p *scene.FramePlan) ctl.L1SceneInfo {
 	for _, pn := range p.Passes {
 		if pn.Kind == scene.PassExport {
 			exportPasses++
+		}
+		if pn.EffectMaterial != 0 {
+			customDraws++
 		}
 	}
 	return ctl.L1SceneInfo{
