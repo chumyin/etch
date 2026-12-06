@@ -118,6 +118,28 @@ func (v *View) setNodeAccess(id NodeID, a Access) {
 	na.hasAccess = true
 }
 
+func (v *View) addNodeAccessDescribedBy(id NodeID, keys []NodeKey) {
+	if len(keys) == 0 {
+		return
+	}
+	na := v.allocNodeAccess(id)
+	for _, k := range keys {
+		if k == 0 {
+			continue
+		}
+		dup := false
+		for _, prev := range na.access.DescribedBy {
+			if prev == k {
+				dup = true
+				break
+			}
+		}
+		if !dup {
+			na.access.DescribedBy = append(na.access.DescribedBy, k)
+		}
+	}
+}
+
 func (v *View) setNodeAccessProvider(id NodeID, p AccessProvider) {
 	na := v.allocNodeAccess(id)
 	na.provider = p
@@ -333,6 +355,9 @@ func (v *View) appendAccessSubtree(id NodeID, parentAXID uint64, depth int, gen 
 			an.Controls = v.accessControlsBuf
 			an.DescribedBy = v.accessDescribedBuf
 			an.ErrorMessage = v.accessErrMsgBuf
+		} else if na != nil && len(na.access.DescribedBy) > 0 {
+			v.accessDescribedBuf = v.resolveAccessKeys(na.access.DescribedBy, v.accessDescribedBuf)
+			an.DescribedBy = v.accessDescribedBuf
 		}
 		if hasText && !hasExplicit {
 			an.Role = input.RoleText

@@ -245,3 +245,116 @@ func TestTooltipGroupWarmupCooldownAndDisabled(t *testing.T) {
 		t.Fatalf("expected Disabled=true to close t1 immediately, got %d", countTooltipNodes(tree))
 	}
 }
+
+func TestTooltipEscapeWhileHoveredInteractiveBridgeAccessMergeAndUnmountCleanup(t *testing.T) {
+	t.Parallel()
+	grp := focus.NewHoverDelayGroup(focus.HoverDelayOpts{
+		OpenDelay: 120 * time.Millisecond,
+		SkipDelay: 150 * time.Millisecond,
+	})
+	// HoverDelayGroup.IsWarm(0) must NOT remain permanently warm after a non-zero close.
+	gID := grp.AllocID()
+	grp.Activate(gID)
+	grp.Deactivate(gID, 500*time.Millisecond)
+	if grp.IsWarm(0) {
+		t.Fatal("HoverDelayGroup.IsWarm(0) returned true after non-zero close")
+	}
+
+	showTip := ui.NewState(true)
+	openDelay := time.Duration(0)
+
+	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+		ui.Box(c).Size(ui.Fill, ui.Fill).Body(func() {
+			hintKey := ui.Box(c.KeyStr("hint")).Pos(200, 10).Size(ui.Px(80), ui.Px(20)).
+				AccessLabel(input.RoleText, "Extra hint").Key()
+
+			if showTip.Get(c) {
+				overlay.Tooltip(c.KeyStr("tip"),
+					func(c *ui.Ctx, h ui.Handle) {
+						h.Pos(20, 20).Size(ui.Px(80), ui.Px(24)).
+							Access(ui.Access{
+								Role:        input.RoleLink,
+								Label:       "Docs",
+								DescribedBy: []ui.NodeKey{hintKey},
+							})
+					},
+					func(c *ui.Ctx, _ ui.PresenceState) {
+						ui.Box(c).Size(ui.Px(120), ui.Px(36)).Body(func() {
+							ui.Text(c, "Interactive tip", text.Style{Size: 12})
+						})
+					},
+					overlay.TooltipOpts{
+						Group:       grp,
+						OpenDelay:   &openDelay,
+						Interactive: true,
+						BridgeGrace: 100 * time.Millisecond,
+						Anchor: ui.AnchorOpts{
+							Side:   ui.AnchorBottom,
+							Align:  ui.AnchorStart,
+							Offset: 4,
+						},
+						Label: "Docs tooltip",
+					},
+				)
+			}
+		})
+	}, uitest.TestViewOptions{Width: 320, Height: 200, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatalf("NewTestView: %v", err)
+	}
+	defer tv.Close()
+	tv.Harness.SetAccessibility(true)
+	tv.StepFrame(0)
+
+	// Hover trigger (without focusing it) -> opens and merges DescribedBy without clobbering user RoleLink/hint.
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 40, Y: 30, Timestamp: 10 * time.Millisecond})
+	tv.StepFrame(16 * time.Millisecond)
+	tree, _ := tv.Harness.AccessTree()
+	if countTooltipNodes(tree) != 1 {
+		t.Fatalf("expected tooltip open on hover, got %d", countTooltipNodes(tree))
+	}
+	var linkNode input.AccessNode
+	var tipNodeID uint64
+	for _, n := range tree.Nodes {
+		if n.Label == "Docs" {
+			linkNode = n
+		}
+		if n.Role == input.RoleTooltip {
+			tipNodeID = n.ID
+		}
+	}
+	if linkNode.Role != input.RoleLink || len(linkNode.DescribedBy) != 2 {
+		t.Fatalf("expected preserved RoleLink + 2 DescribedBy refs (hint+tooltip), got role=%v desc=%v (tip=%d)",
+			linkNode.Role, linkNode.DescribedBy, tipNodeID)
+	}
+
+	// Cross from trigger into the interactive tooltip within BridgeGrace -> stays open!
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 40, Y: 46, Timestamp: 30 * time.Millisecond}) // gap between trigger (y=44) and tip (y=48)
+	stepDuration(tv, 32*time.Millisecond)
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 40, Y: 60, Timestamp: 65 * time.Millisecond}) // inside tooltip
+	stepDuration(tv, 140*time.Millisecond)                                                                    // beyond BridgeGrace (100ms)
+	if tree, _ := tv.Harness.AccessTree(); countTooltipNodes(tree) != 1 {
+		t.Fatalf("interactive tooltip closed while pointer was hovering inside it, count=%d", countTooltipNodes(tree))
+	}
+
+	// WCAG 1.4.13: Escape dismisses hovered (unfocused) tooltip!
+	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyEscape, Timestamp: 220 * time.Millisecond})
+	tv.StepFrame(16 * time.Millisecond)
+	if tree, _ := tv.Harness.AccessTree(); countTooltipNodes(tree) != 0 {
+		t.Fatalf("expected Escape to dismiss hovered unfocused tooltip, got %d", countTooltipNodes(tree))
+	}
+
+	// Re-open via hover, then unmount Tooltip -> group active ID must clear via Dispose().
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 40, Y: 30, Timestamp: 400 * time.Millisecond})
+	tv.StepFrame(16 * time.Millisecond)
+	if tree, _ := tv.Harness.AccessTree(); countTooltipNodes(tree) != 1 {
+		t.Fatalf("expected tooltip re-opened, got %d", countTooltipNodes(tree))
+	}
+	showTip.Set(false)
+	tv.StepFrame(16 * time.Millisecond)
+	// Confirm group was deactivated so another member wouldn't see stale activeID.
+	otherID := grp.AllocID()
+	if grp.ActiveID(nil) != 0 {
+		t.Fatalf("expected HoverDelayGroup ActiveID=0 after unmount Dispose(), got %d (other=%d)", grp.ActiveID(nil), otherID)
+	}
+}

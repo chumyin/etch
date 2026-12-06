@@ -99,7 +99,7 @@ func (g *HoverDelayGroup) IsWarm(now time.Duration) bool {
 	if g.hasOpenNow && g.activeID.Peek() != 0 {
 		return true
 	}
-	return g.hasClosed && (now == 0 || (now >= g.lastClose && now <= g.warmUntil))
+	return g.hasClosed && now >= g.lastClose && now <= g.warmUntil
 }
 
 // ActiveID subscribes the caller's scope (when c != nil) to the currently open

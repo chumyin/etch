@@ -27,13 +27,15 @@ func ProvideTooltipGroup(c *ui.Ctx, opts focus.HoverDelayOpts, body func()) {
 
 // TooltipOpts configures a headless Tooltip overlay.
 type TooltipOpts struct {
-	Group      *focus.HoverDelayGroup
-	OpenDelay  *time.Duration
-	CloseDelay time.Duration
-	Anchor     ui.AnchorOpts
-	Transition motion.TransitionSpec
-	Disabled   bool
-	Label      string
+	Group       *focus.HoverDelayGroup
+	OpenDelay   *time.Duration
+	CloseDelay  time.Duration
+	Interactive bool
+	BridgeGrace time.Duration
+	Anchor      ui.AnchorOpts
+	Transition  motion.TransitionSpec
+	Disabled    bool
+	Label       string
 }
 
 type tooltipSlot struct {
@@ -42,12 +44,22 @@ type tooltipSlot struct {
 	pendingOpen  *ui.State[bool]
 	pendingClose *ui.State[bool]
 	openDelay    time.Duration
+	closeDelay   time.Duration
 	lastTS       time.Duration
 	groupID      uint64
 	groupBound   *focus.HoverDelayGroup
-	describedBuf []ui.NodeKey
+	trigHover    bool
+	tipHover     bool
 	hoverWant    bool
 	focusWant    bool
+}
+
+func (s *tooltipSlot) Dispose() {
+	if s.groupBound != nil && s.groupID != 0 {
+		s.groupBound.Deactivate(s.groupID, s.lastTS)
+		s.groupID = 0
+		s.groupBound = nil
+	}
 }
 
 // Tooltip attaches virtual-clock hover and keyboard-focus tooltip behavior to
@@ -85,12 +97,18 @@ func Tooltip(
 				wantOpen:     ui.NewState(false),
 				pendingOpen:  ui.NewState(false),
 				pendingClose: ui.NewState(false),
-				describedBuf: make([]ui.NodeKey, 1),
 			}
 		})
-		if grp != nil && slot.groupBound != grp {
+		if slot.groupBound != grp {
+			if slot.groupBound != nil && slot.groupID != 0 {
+				slot.groupBound.Deactivate(slot.groupID, slot.lastTS)
+			}
 			slot.groupBound = grp
-			slot.groupID = grp.AllocID()
+			if grp != nil {
+				slot.groupID = grp.AllocID()
+			} else {
+				slot.groupID = 0
+			}
 		}
 
 		openDelay := 400 * time.Millisecond
@@ -103,6 +121,14 @@ func Tooltip(
 		if closeDelay == 0 && grp != nil {
 			closeDelay = grp.CloseDelay()
 		}
+		bridgeGrace := o.BridgeGrace
+		if o.Interactive && bridgeGrace <= 0 {
+			bridgeGrace = 100 * time.Millisecond
+		}
+		leaveDelay := closeDelay
+		if o.Interactive && leaveDelay < bridgeGrace {
+			leaveDelay = bridgeGrace
+		}
 
 		isOpen := slot.open.Get(c)
 		wantOpen := slot.wantOpen.Get(c)
@@ -112,6 +138,8 @@ func Tooltip(
 		if grp != nil {
 			activeID := grp.ActiveID(c)
 			if isOpen && activeID != 0 && activeID != slot.groupID {
+				slot.trigHover = false
+				slot.tipHover = false
 				slot.hoverWant = false
 				slot.focusWant = false
 				slot.wantOpen.Set(false)
@@ -123,6 +151,8 @@ func Tooltip(
 		}
 
 		if o.Disabled {
+			slot.trigHover = false
+			slot.tipHover = false
 			slot.hoverWant = false
 			slot.focusWant = false
 			if isOpen {
@@ -141,6 +171,8 @@ func Tooltip(
 		}
 
 		closeImmediate := func(ts time.Duration) {
+			slot.trigHover = false
+			slot.tipHover = false
 			slot.hoverWant = false
 			slot.focusWant = false
 			slot.wantOpen.Set(false)
@@ -163,6 +195,24 @@ func Tooltip(
 			slot.open.Set(true)
 		}
 
+		scheduleLeave := func(ts time.Duration) {
+			slot.hoverWant = slot.trigHover || (o.Interactive && slot.tipHover)
+			if slot.hoverWant || slot.focusWant {
+				return
+			}
+			slot.wantOpen.Set(false)
+			slot.pendingOpen.Set(false)
+			if !slot.open.Peek() {
+				return
+			}
+			if leaveDelay <= 0 {
+				closeImmediate(ts)
+			} else {
+				slot.closeDelay = leaveDelay
+				slot.pendingClose.Set(true)
+			}
+		}
+
 		onHoverChange := func(entered bool, ev *ui.InputEvent) {
 			var ts time.Duration
 			if ev != nil {
@@ -173,6 +223,7 @@ func Tooltip(
 				return
 			}
 			if entered {
+				slot.trigHover = true
 				slot.hoverWant = true
 				slot.pendingClose.Set(false)
 				slot.wantOpen.Set(true)
@@ -192,20 +243,28 @@ func Tooltip(
 				return
 			}
 
-			slot.hoverWant = false
-			if slot.focusWant {
+			slot.trigHover = false
+			scheduleLeave(ts)
+		}
+
+		onTipHover := func(entered bool, ev *ui.InputEvent) {
+			var ts time.Duration
+			if ev != nil {
+				ts = ev.Timestamp
+			}
+			slot.lastTS = ts
+			if !o.Interactive || o.Disabled {
 				return
 			}
-			slot.wantOpen.Set(false)
-			slot.pendingOpen.Set(false)
-			if !slot.open.Peek() {
+			if entered {
+				slot.tipHover = true
+				slot.hoverWant = true
+				slot.pendingClose.Set(false)
+				slot.wantOpen.Set(true)
 				return
 			}
-			if closeDelay <= 0 {
-				closeImmediate(ts)
-			} else {
-				slot.pendingClose.Set(true)
-			}
+			slot.tipHover = false
+			scheduleLeave(ts)
 		}
 
 		ui.After(c.KeyStr("open-timer"), pendingOpen && !isOpen && wantOpen && !o.Disabled, slot.openDelay, func() {
@@ -218,14 +277,18 @@ func Tooltip(
 			}
 		})
 
-		ui.After(c.KeyStr("close-timer"), pendingClose && isOpen && !wantOpen, closeDelay, func() {
+		closeTimerDelay := slot.closeDelay
+		if closeTimerDelay <= 0 {
+			closeTimerDelay = leaveDelay
+		}
+		ui.After(c.KeyStr("close-timer"), pendingClose && isOpen && !wantOpen, closeTimerDelay, func() {
 			slot.pendingClose.Set(false)
 			if !slot.wantOpen.Peek() && slot.open.Peek() {
 				slot.open.Set(false)
 				if grp != nil {
 					ts := slot.lastTS
 					if ts > 0 {
-						ts += closeDelay
+						ts += closeTimerDelay
 					}
 					grp.Deactivate(slot.groupID, ts)
 				}
@@ -236,10 +299,6 @@ func Tooltip(
 		trigH := ui.Box(c.KeyStr("trigger")).
 			Focusable().
 			Disabled(o.Disabled).
-			Access(ui.Access{
-				Role:        input.RoleButton,
-				DescribedBy: slot.describedBuf,
-			}).
 			Input(ui.Input{
 				OnPointerHover: onHoverChange,
 				OnPointerDown: func(ev *ui.InputEvent) {
@@ -274,26 +333,30 @@ func Tooltip(
 			renderTrigger(c, trigH)
 		}
 
-		if !isOpen || o.Disabled {
-			slot.describedBuf[0] = 0
-		}
-
 		ui.Presence(c, isOpen && !o.Disabled, o.Transition, func(c *ui.Ctx, st ui.PresenceState) {
 			p := ui.Portal(c.KeyStr("tooltip"), ui.PortalOpts{
-				ZOrder:    900,
-				AnchorKey: trigKey,
-				Anchor:    anchor,
+				ZOrder:          900,
+				AnchorKey:       trigKey,
+				Anchor:          anchor,
+				DismissOnEscape: isOpen && !o.Disabled && !st.Exiting,
+				OnDismiss: func() {
+					closeImmediate(slot.lastTS)
+				},
 			}).
-				PassThrough().
 				Access(ui.Access{
 					Role:  input.RoleTooltip,
 					Label: o.Label,
 				})
+			if o.Interactive {
+				p = p.Input(ui.Input{
+					OnPointerHover: onTipHover,
+				})
+			} else {
+				p = p.PassThrough()
+			}
 
 			if !st.Exiting && isOpen && !o.Disabled {
-				slot.describedBuf[0] = p.Key()
-			} else {
-				slot.describedBuf[0] = 0
+				trigH.AddDescribedBy(p.Key())
 			}
 
 			if renderContent != nil {
