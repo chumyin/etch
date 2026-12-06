@@ -80,9 +80,13 @@ void main() {
         float lod = eval_progressive_lod(bu.radius_px * pw, max_level);
         vec2 pyr_uv = gl_FragCoord.xy * bu.sharp_uv_xform.zw + bu.sharp_uv_xform.xy;
         blurred = textureLod(tex0, pyr_uv, lod);
+    } else if ((bu.flags & 16u) != 0u) {
+        vec2 sharp_uv = gl_FragCoord.xy * bu.sharp_uv_xform.zw + bu.sharp_uv_xform.xy;
+        blurred = texture(tex0, sharp_uv);
     } else {
         blurred = texture(tex0, v_uv);
     }
+    blurred = apply_color_filter(blurred, bu.color_filter);
     if (bu.has_tint != 0u && bu.tint.a > 0.0) {
         blurred = bu.tint + blurred * (1.0 - bu.tint.a);
     }

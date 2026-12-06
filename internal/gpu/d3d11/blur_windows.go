@@ -21,6 +21,9 @@ type blurMip struct {
 }
 
 func blurLevelsForRadius(radiusPx float32) int {
+	if radiusPx <= 0 {
+		return 0
+	}
 	levels := 1
 	if radiusPx > 3 {
 		levels = 2
@@ -382,18 +385,20 @@ func (r *Renderer) encodeBackdropBlurOn(
 	radiusPx := max(p.Extra[0]*rScale*scale, 0)
 	levels := blurLevelsForRadius(radiusPx)
 
-	useRootMips := tv.w == r.width && tv.h == r.height
 	var mips *[blurPyramidLevels]blurMip
-	if useRootMips {
-		if err := r.ensureBlurPyramid(levels); err != nil {
-			return false, err
+	if levels > 0 {
+		useRootMips := tv.w == r.width && tv.h == r.height
+		if useRootMips {
+			if err := r.ensureBlurPyramid(levels); err != nil {
+				return false, err
+			}
+			mips = &r.blurMips
+		} else {
+			if err := r.ensureElemBlurPyramid(levels, tv.w, tv.h); err != nil {
+				return false, err
+			}
+			mips = &r.elemBlurMips
 		}
-		mips = &r.blurMips
-	} else {
-		if err := r.ensureElemBlurPyramid(levels, tv.w, tv.h); err != nil {
-			return false, err
-		}
-		mips = &r.elemBlurMips
 	}
 
 	halo := max(int(math.Ceil(float64(radiusPx)))*2, 4<<uint(levels)) + 4
@@ -405,7 +410,7 @@ func (r *Renderer) encodeBackdropBlurOn(
 	ctx := r.dev.d3dCtx
 	srcSRV := tv.srv
 	srcValid := tvFull
-	if srcSRV == 0 {
+	if levels > 0 && srcSRV == 0 {
 		if err := r.ensureBlurSourceCopy(); err != nil {
 			return false, err
 		}
@@ -423,7 +428,7 @@ func (r *Renderer) encodeBackdropBlurOn(
 
 	isProgressive := p.Flags&scene.PrimFlagProgressiveBlur != 0
 	var sharpInvW, sharpInvH float32
-	if isProgressive {
+	if isProgressive || levels == 0 {
 		if err := r.ensureDstSnap(tv.w, tv.h); err != nil {
 			return false, err
 		}
@@ -433,8 +438,10 @@ func (r *Renderer) encodeBackdropBlurOn(
 		sharpInvH = 1.0 / float32(r.dstSnapH)
 	}
 
-	if err := r.encodeBlurDownUp(r.activeSlabs(st), mips, levels, blurROI, srcValid, srcSRV, tv.w, tv.h, nil); err != nil {
-		return false, err
+	if levels > 0 {
+		if err := r.encodeBlurDownUp(r.activeSlabs(st), mips, levels, blurROI, srcValid, srcSRV, tv.w, tv.h, nil); err != nil {
+			return false, err
+		}
 	}
 
 	tint := gpu.ResolvePrimitiveColor(p, params)
@@ -451,21 +458,28 @@ func (r *Renderer) encodeBackdropBlurOn(
 	}
 	if isProgressive {
 		blurFlags |= 2
+	} else if levels == 0 {
+		blurFlags |= 16
+	}
+	var cf [4]float32
+	if p.ExtraParamID != 0 && int(p.ExtraParamID) < len(params) {
+		cf = params[p.ExtraParamID].Scalars
 	}
 	r.bu = BlurUniforms{
-		BoundsPx: [4]float32{p.Bounds[0] * scale, p.Bounds[1] * scale, p.Bounds[2] * scale, p.Bounds[3] * scale},
-		RadiiPx:  [4]float32{p.UVOrRadii[0] * scale, p.UVOrRadii[1] * scale, p.UVOrRadii[2] * scale, p.UVOrRadii[3] * scale},
-		Tint:     tint,
-		TexelX:   sharpInvW,
-		TexelY:   sharpInvH,
-		Opacity:  layer.Opacity,
-		HasTint:  hasTint,
-		LayerID:  uint32(p.LayerID),
-		Scale:    scale,
-		Aux0:     p.Extra[1],
-		Aux1:     p.Extra[2],
-		Aux2:     p.Extra[3],
-		Flags:    blurFlags,
+		BoundsPx:    [4]float32{p.Bounds[0] * scale, p.Bounds[1] * scale, p.Bounds[2] * scale, p.Bounds[3] * scale},
+		RadiiPx:     [4]float32{p.UVOrRadii[0] * scale, p.UVOrRadii[1] * scale, p.UVOrRadii[2] * scale, p.UVOrRadii[3] * scale},
+		Tint:        tint,
+		TexelX:      sharpInvW,
+		TexelY:      sharpInvH,
+		Opacity:     layer.Opacity,
+		HasTint:     hasTint,
+		LayerID:     uint32(p.LayerID),
+		Scale:       scale,
+		Aux0:        p.Extra[1],
+		Aux1:        p.Extra[2],
+		Aux2:        p.Extra[3],
+		Flags:       blurFlags,
+		ColorFilter: cf,
 	}
 	if err := r.activeSlabs(st).blurCB.update(r.dev, unsafe.Pointer(&r.bu), uint32(unsafe.Sizeof(r.bu))); err != nil {
 		return false, err
@@ -479,7 +493,11 @@ func (r *Renderer) encodeBackdropBlurOn(
 	}
 
 	comCall3(ctx, vtblID3D11DeviceContextPSSetShader, r.dev.psBackdropComposite, 0, 0)
-	r.srvScratch = mips[0].srv
+	if levels > 0 {
+		r.srvScratch = mips[0].srv
+	} else {
+		r.srvScratch = r.dstSnapSRV
+	}
 	comCall3(ctx, vtblID3D11DeviceContextPSSetShaderResources, 5, 1, uintptr(unsafe.Pointer(&r.srvScratch)))
 	if clipSRV != 0 {
 		r.srvScratch = clipSRV

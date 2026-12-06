@@ -388,17 +388,20 @@ const (
 )
 
 type coldPaint struct {
-	radii     [4]float32
-	bgHandle  uint32
-	bgRes     uint32
-	brushIdx  uint32
-	borderIdx uint32
-	shadowIdx uint32
-	blurIdx   uint32
-	filterIdx uint32
-	stateIdx  uint32
-	flags     uint8
-	_         [3]byte
+	radii               [4]float32
+	bgHandle            uint32
+	bgRes               uint32
+	brushIdx            uint32
+	borderIdx           uint32
+	shadowIdx           uint32
+	blurIdx             uint32
+	filterIdx           uint32
+	stateIdx            uint32
+	backdropChunk       scene.ChunkID
+	isolateLayer        scene.LayerID
+	backdropFilterParam scene.ParamID
+	flags               uint8
+	_                   byte
 }
 
 func (cp *coldPaint) cornerStyle() CornerStyle {

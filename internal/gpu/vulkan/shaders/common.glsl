@@ -113,7 +113,18 @@ struct BlurUniforms {
     float aux1;
     float aux2;
     uint  flags;
+    vec4  color_filter;
 };
+
+vec4 apply_color_filter(vec4 col, vec4 cf) {
+    if (cf.w == 0.0 || col.a <= 1e-6) {
+        return col;
+    }
+    vec3 rgb = col.rgb / col.a;
+    float lum = dot(rgb, vec3(0.2126, 0.7152, 0.0722));
+    rgb = clamp(rgb * cf.x + lum * cf.y + cf.z, 0.0, 1.0);
+    return vec4(rgb * col.a, col.a);
+}
 
 const uint PRIM_KIND_GLYPH         = 1u;
 const uint PRIM_KIND_SHADOW        = 3u;

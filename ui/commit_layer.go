@@ -41,6 +41,14 @@ func (v *View) cleanupLayerSidecars(n *hotNode) {
 				cb.clipLayer = 0
 			}
 		}
+		if cp.backdropChunk != 0 {
+			v.surf.Scene().FreeChunk(cp.backdropChunk)
+			cp.backdropChunk = 0
+		}
+		if cp.isolateLayer != 0 {
+			v.surf.Scene().Layers().Free(cp.isolateLayer)
+			cp.isolateLayer = 0
+		}
 	}
 }
 
@@ -139,6 +147,112 @@ func (v *View) syncClippedOuterShadow(id NodeID, outerLayer scene.LayerID, sw, s
 		sc.Layers().Set(cs.clipLayer, clipDesc)
 	}
 	return cs.clipLayer
+}
+
+func (v *View) nodeHasPassIsolation(n *hotNode) bool {
+	if n.coldLayer != 0 {
+		cl := &v.coldLayers[n.coldLayer]
+		if cl.isolate || cl.blend != scene.BlendNormal {
+			return true
+		}
+	}
+	if n.coldPaint != 0 {
+		cp := &v.coldPaints[n.coldPaint]
+		if cp.blurIdx != 0 {
+			bl := v.coldBlurs[cp.blurIdx].blur
+			if !bl.Backdrop && bl.Radius > 0 {
+				return true
+			}
+		}
+		if v.nodeFilterBlurRadius(cp, false) > 0 {
+			return true
+		}
+		if _, hasCF := v.nodeColorFilter(cp, false); hasCF {
+			return true
+		}
+	}
+	return false
+}
+
+func (v *View) syncBackdropIsolateSplit(id NodeID, preIsolateLayer scene.LayerID, sw, sh float32, active bool) scene.LayerID {
+	n := &v.nodes[id]
+	if n.coldPaint == 0 {
+		return preIsolateLayer
+	}
+	cp := &v.coldPaints[n.coldPaint]
+	sc := v.surf.Scene()
+	if !active || sw <= 0 || sh <= 0 {
+		if cp.backdropChunk != 0 {
+			sc.FreeChunk(cp.backdropChunk)
+			cp.backdropChunk = 0
+		}
+		if cp.isolateLayer != 0 {
+			sc.Layers().Free(cp.isolateLayer)
+			cp.isolateLayer = 0
+		}
+		return preIsolateLayer
+	}
+
+	v.primBuf = v.primBuf[:0]
+	v.appendNodeBackdropPrimitives(id, preIsolateLayer, 0, 0, sw, sh)
+	if len(v.primBuf) == 0 {
+		if cp.backdropChunk != 0 {
+			sc.FreeChunk(cp.backdropChunk)
+			cp.backdropChunk = 0
+		}
+		if cp.isolateLayer != 0 {
+			sc.Layers().Free(cp.isolateLayer)
+			cp.isolateLayer = 0
+		}
+		return preIsolateLayer
+	}
+	if cp.backdropChunk == 0 {
+		cp.backdropChunk = sc.AllocChunk(preIsolateLayer, -1, v.primBuf)
+	} else {
+		sc.SetChunkLayer(cp.backdropChunk, preIsolateLayer, -1)
+		sc.UpdateChunk(cp.backdropChunk, v.primBuf)
+	}
+
+	elemFlags := scene.LayerVisible | scene.LayerSnapOnSettle
+	var blend scene.BlendMode
+	if n.coldLayer != 0 {
+		cl := &v.coldLayers[n.coldLayer]
+		blend = cl.blend
+		if cl.isolate {
+			elemFlags |= scene.LayerIsolate
+		}
+	}
+	var blurR float32
+	if cp.blurIdx != 0 {
+		bl := v.coldBlurs[cp.blurIdx].blur
+		if !bl.Backdrop {
+			blurR = bl.Radius
+		}
+	}
+	if blurR == 0 && cp.filterIdx != 0 {
+		if r := v.nodeFilterBlurRadius(cp, false); r > 0 {
+			blurR = r
+		}
+	}
+	cf, hasCF := v.nodeColorFilter(cp, false)
+
+	isoDesc := scene.LayerDesc{
+		Parent:         preIsolateLayer,
+		Flags:          elemFlags,
+		ZOrder:         0,
+		Opacity:        1,
+		Transform:      scene.Transform2D{1, 0, 0, 1, 0, 0},
+		Blend:          blend,
+		BlurRadius:     blurR,
+		ColorFilter:    cf,
+		HasColorFilter: hasCF,
+	}
+	if cp.isolateLayer == 0 {
+		cp.isolateLayer, _ = sc.Layers().Alloc(isoDesc)
+	} else {
+		sc.Layers().Set(cp.isolateLayer, isoDesc)
+	}
+	return cp.isolateLayer
 }
 
 func (v *View) nodeHasActiveBorder(n *hotNode) bool {
@@ -466,6 +580,9 @@ func (v *View) nodeNeedsLayer(n *hotNode) bool {
 					return true
 				}
 			}
+			if _, hasCF := v.nodeColorFilter(cp, false); hasCF {
+				return true
+			}
 		}
 		if cp.stateIdx != 0 && cspHasMask(&v.coldStatePaints[cp.stateIdx], stateMaskOpacity) {
 			return true
@@ -474,7 +591,7 @@ func (v *View) nodeNeedsLayer(n *hotNode) bool {
 	return false
 }
 
-func (v *View) syncNodeLayer(id NodeID, parentLayer scene.LayerID, x, y float32, splitOuterShadowClip bool) (sx, sy, sw, sh float32, clipFlags scene.LayerFlags) {
+func (v *View) syncNodeLayer(id NodeID, parentLayer scene.LayerID, x, y float32, splitOuterShadowClip, splitBackdropIsolate bool) (sx, sy, sw, sh float32, clipFlags scene.LayerFlags) {
 	sc := v.surf.Scene()
 	tbl := v.surf.Bindings()
 	n := &v.nodes[id]
@@ -535,6 +652,9 @@ func (v *View) syncNodeLayer(id NodeID, parentLayer scene.LayerID, x, y float32,
 	hasClip := !splitOuterShadowClip && (clipFlags != 0 || clipFromTrans)
 	if splitOuterShadowClip {
 		flags &^= layerClipMask
+	}
+	if splitBackdropIsolate {
+		flags &^= scene.LayerIsolate
 	}
 
 	txVal, tyVal := float32(0), float32(0)
@@ -620,10 +740,10 @@ func (v *View) syncNodeLayer(id NodeID, parentLayer scene.LayerID, x, y float32,
 		ClipBounds: geom.RectF{X: 0, Y: 0, W: float64(sw), H: float64(sh)},
 		ClipRadii:  radii,
 	}
-	if cl != nil {
+	if cl != nil && !splitBackdropIsolate {
 		desc.Blend = cl.blend
 	}
-	if n.coldPaint != 0 {
+	if n.coldPaint != 0 && !splitBackdropIsolate {
 		cp := &v.coldPaints[n.coldPaint]
 		if cp.blurIdx != 0 {
 			bl := v.coldBlurs[cp.blurIdx].blur
@@ -635,6 +755,10 @@ func (v *View) syncNodeLayer(id NodeID, parentLayer scene.LayerID, x, y float32,
 			if r := v.nodeFilterBlurRadius(cp, false); r > 0 {
 				desc.BlurRadius = r
 			}
+		}
+		if cf, hasCF := v.nodeColorFilter(cp, false); hasCF {
+			desc.ColorFilter = cf
+			desc.HasColorFilter = true
 		}
 	}
 
@@ -654,6 +778,8 @@ func (v *View) syncNodeLayer(id NodeID, parentLayer scene.LayerID, x, y float32,
 			cur.ZOrder = layerZ
 			cur.Blend = desc.Blend
 			cur.BlurRadius = desc.BlurRadius
+			cur.ColorFilter = desc.ColorFilter
+			cur.HasColorFilter = desc.HasColorFilter
 			cur.Flags = flags | motionBit
 			if cur.Transform == (scene.Transform2D{}) {
 				cur.Flags |= scene.LayerExplicitTransform

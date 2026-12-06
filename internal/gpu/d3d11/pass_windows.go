@@ -474,16 +474,21 @@ func (r *Renderer) encodeCompositePass(
 		return err
 	}
 
+	var cf [4]float32
+	if op.HasColorFilter {
+		cf = [4]float32{op.ColorFilter[0], op.ColorFilter[1], op.ColorFilter[2], 1}
+	}
 	r.bu = BlurUniforms{
-		BoundsPx: [4]float32{float32(srcRT.originX), float32(srcRT.originY), float32(srcRT.w), float32(srcRT.h)},
-		RadiiPx:  [4]float32{maskOriginX, maskOriginY, maskTexW, maskTexH},
-		TexelX:   snapInvW,
-		TexelY:   snapInvH,
-		Opacity:  op.Opacity,
-		HasTint:  uint32(op.Blend),
-		LayerID:  uint32(layerID),
-		Scale:    scale,
-		Flags:    maskMode,
+		BoundsPx:    [4]float32{float32(srcRT.originX), float32(srcRT.originY), float32(srcRT.w), float32(srcRT.h)},
+		RadiiPx:     [4]float32{maskOriginX, maskOriginY, maskTexW, maskTexH},
+		TexelX:      snapInvW,
+		TexelY:      snapInvH,
+		Opacity:     op.Opacity,
+		HasTint:     uint32(op.Blend),
+		LayerID:     uint32(layerID),
+		Scale:       scale,
+		Flags:       maskMode,
+		ColorFilter: cf,
 	}
 	if err := r.slabs.blurCB.update(r.dev, unsafe.Pointer(&r.bu), uint32(unsafe.Sizeof(r.bu))); err != nil {
 		return err

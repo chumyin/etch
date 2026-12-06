@@ -573,6 +573,10 @@ func (r *Renderer) encodeCompositePass(
 		st.boundPSO = pso
 	}
 
+	var cf [4]float32
+	if op.HasColorFilter {
+		cf = [4]float32{op.ColorFilter[0], op.ColorFilter[1], op.ColorFilter[2], 1}
+	}
 	r.bu = blurUniforms{
 		boundsPx: [4]float32{
 			float32(op.BoundsPx.Min.X - t.origX),
@@ -580,11 +584,12 @@ func (r *Renderer) encodeCompositePass(
 			float32(op.BoundsPx.Dx()),
 			float32(op.BoundsPx.Dy()),
 		},
-		radiiPx: maskRectPx,
-		opacity: op.Opacity,
-		hasTint: uint32(op.Blend),
-		layerID: uint32(op.MaskMode),
-		flags:   maskFlags,
+		radiiPx:     maskRectPx,
+		opacity:     op.Opacity,
+		hasTint:     uint32(op.Blend),
+		layerID:     uint32(op.MaskMode),
+		flags:       maskFlags,
+		colorFilter: cf,
 	}
 	msg2(enc, selSetFragmentTextureAtIndex, uintptr(srcTex), 0)
 	msg2(enc, selSetFragmentTextureAtIndex, uintptr(maskTex), 1)

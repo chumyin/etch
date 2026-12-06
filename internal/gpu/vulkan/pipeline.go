@@ -248,7 +248,7 @@ func (d *Device) initPipelineResources() error {
 	blurPCR := vkPushConstantRange{
 		StageFlags: vkShaderStageFragmentBit,
 		Offset:     0,
-		Size:       112,
+		Size:       128,
 	}
 
 	createPL := func(layouts []vkDescriptorSetLayout, pc *vkPushConstantRange, out *vkPipelineLayout) error {

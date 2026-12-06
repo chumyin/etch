@@ -30,6 +30,7 @@ type blurUniforms struct {
 	aux1         float32
 	aux2         float32
 	flags        uint32
+	colorFilter  [4]float32
 }
 
 const blurPyramidLevels = 3
@@ -211,7 +212,9 @@ func (r *Renderer) encodeBackdropBlur(
 	var maxProgLevel uint32
 	var transientMipIdxs [blurPyramidLevels]int
 	var transientMipCount int
+	var useSharpUV bool
 
+	levels := kawaseLevels(radiusPx)
 	if isProgressive {
 		copyPSO, err := r.pipeline(psoCopyROI, false)
 		if err != nil {
@@ -219,23 +222,23 @@ func (r *Renderer) encodeBackdropBlur(
 		}
 		roiW := max(localROI.Dx(), 1)
 		roiH := max(localROI.Dy(), 1)
-		levels := gpu.ProgressiveLevels(radiusPx, roiW, roiH)
-		mipCount := levels + 1
+		progLevels := gpu.ProgressiveLevels(radiusPx, roiW, roiH)
+		mipCount := progLevels + 1
 		pyrIdx := r.acquireMipPassRT(roiW, roiH, mipCount, frame)
 		tmpIdx := -1
 		var upPSO id
-		if levels > 0 {
+		if progLevels > 0 {
 			upPSO, err = r.pipeline(psoBlurUp, false)
 			if err != nil {
 				return 0, err
 			}
-			tmpIdx = r.acquirePoolPassRTWithMips(&r.progTmpRTs, max(roiW>>1, 1), max(roiH>>1, 1), levels, frame)
+			tmpIdx = r.acquirePoolPassRTWithMips(&r.progTmpRTs, max(roiW>>1, 1), max(roiH>>1, 1), progLevels, frame)
 		}
 		pyrRT := &r.passRTs[pyrIdx]
 		r.transientSharpIdx = pyrIdx
 		compositeTex = pyrRT.tex
 		compositeSampler = r.dev.samplerTrilinear
-		maxProgLevel = uint32(levels)
+		maxProgLevel = uint32(progLevels)
 
 		invW := 1.0 / float32(roiW)
 		invH := 1.0 / float32(roiH)
@@ -256,11 +259,11 @@ func (r *Renderer) encodeBackdropBlur(
 		}
 		r.runFullscreenFilter(cmd, mip0Tex, roiW, roiH, image.Rect(0, 0, roiW, roiH), copyPSO, t.tex)
 
-		if levels > 0 {
+		if progLevels > 0 {
 			tmpRT := &r.progTmpRTs[tmpIdx]
 			srcTex := mip0Tex
 			srcW, srcH := roiW, roiH
-			for lvl := 1; lvl <= levels; lvl++ {
+			for lvl := 1; lvl <= progLevels; lvl++ {
 				dstW := max(roiW>>uint(lvl), 1)
 				dstH := max(roiH>>uint(lvl), 1)
 				tmpTex := tmpRT.mipViews[lvl-1]
@@ -286,11 +289,32 @@ func (r *Renderer) encodeBackdropBlur(
 			}
 			tmpRT.inUse = false
 		}
-	} else {
-		levels := kawaseLevels(radiusPx)
-		if levels == 0 {
-			levels = 1
+	} else if levels == 0 {
+		copyPSO, err := r.pipeline(psoCopyROI, false)
+		if err != nil {
+			return 0, err
 		}
+		roiW := max(localROI.Dx(), 1)
+		roiH := max(localROI.Dy(), 1)
+		copyIdx := r.acquirePassRT(roiW, roiH, frame)
+		r.transientSharpIdx = copyIdx
+		compositeTex = r.passRTs[copyIdx].tex
+		useSharpUV = true
+
+		invW := 1.0 / float32(roiW)
+		invH := 1.0 / float32(roiH)
+		sharpXform = [4]float32{
+			-float32(localROI.Min.X) * invW,
+			-float32(localROI.Min.Y) * invH,
+			invW,
+			invH,
+		}
+		r.bu = blurUniforms{
+			texelX: float32(localROI.Min.X),
+			texelY: float32(localROI.Min.Y),
+		}
+		r.runFullscreenFilter(cmd, compositeTex, roiW, roiH, image.Rect(0, 0, roiW, roiH), copyPSO, t.tex)
+	} else {
 		upPSO, err := r.pipeline(psoBlurUp, false)
 		if err != nil {
 			return 0, err
@@ -372,6 +396,13 @@ func (r *Renderer) encodeBackdropBlur(
 	if hasClipMask != 0 {
 		blurFlags |= 4
 	}
+	if useSharpUV {
+		blurFlags |= 16
+	}
+	var cf [4]float32
+	if p.ExtraParamID != 0 && int(p.ExtraParamID) < len(params) {
+		cf = params[p.ExtraParamID].Scalars
+	}
 	r.bu = blurUniforms{
 		boundsPx:     [4]float32{p.Bounds[0] * scale, p.Bounds[1] * scale, p.Bounds[2] * scale, p.Bounds[3] * scale},
 		radiiPx:      [4]float32{p.UVOrRadii[0] * scale, p.UVOrRadii[1] * scale, p.UVOrRadii[2] * scale, p.UVOrRadii[3] * scale},
@@ -389,6 +420,7 @@ func (r *Renderer) encodeBackdropBlur(
 		aux1:         p.Extra[2],
 		aux2:         p.Extra[3],
 		flags:        blurFlags,
+		colorFilter:  cf,
 	}
 
 	enc := r.beginRenderPass(cmd, t.tex, t.w, t.h, mtlLoadActionLoad, t.stencilTex, t.depthTex)

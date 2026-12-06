@@ -123,10 +123,11 @@ struct BlurUniforms {
     float    aux1;
     float    aux2;
     uint32_t flags;
+    float4   color_filter;
 };
 
 static_assert(sizeof(FrameUniforms) == 64, "FrameUniforms must be 64 bytes");
-static_assert(sizeof(BlurUniforms) == 112, "BlurUniforms must be 112 bytes");
+static_assert(sizeof(BlurUniforms) == 128, "BlurUniforms must be 128 bytes");
 
 static_assert(sizeof(PrimitiveGPU) == 64, "PrimitiveGPU must be 64 bytes");
 static_assert(sizeof(LayerGPU) == 64, "LayerGPU must be 64 bytes");
@@ -2058,6 +2059,16 @@ inline float eval_progressive_lod(float blur_px, float max_level) {
     return clamp(lod, 0.0f, max_level);
 }
 
+inline float4 apply_color_filter(float4 col, float4 cf) {
+    if (cf.w == 0.0f || col.a <= 1e-6f) {
+        return col;
+    }
+    float3 rgb = col.rgb / col.a;
+    float lum = dot(rgb, float3(0.2126f, 0.7152f, 0.0722f));
+    rgb = clamp(rgb * cf.x + lum * cf.y + cf.z, 0.0f, 1.0f);
+    return float4(rgb * col.a, col.a);
+}
+
 fragment SubpixelOut fs_backdrop_composite(
     FullscreenOut in [[stage_in]],
     constant BlurUniforms &bu [[buffer(0)]],
@@ -2124,9 +2135,13 @@ fragment SubpixelOut fs_backdrop_composite(
         float lod = eval_progressive_lod(bu.radius_px * pw, max_level);
         float2 pyr_uv = in.position.xy * bu.sharp_uv_xform.zw + bu.sharp_uv_xform.xy;
         blurred = blurTex.sample(samp, pyr_uv, level(lod));
+    } else if ((bu.flags & 16u) != 0u) {
+        float2 sharp_uv = in.position.xy * bu.sharp_uv_xform.zw + bu.sharp_uv_xform.xy;
+        blurred = blurTex.sample(samp, sharp_uv);
     } else {
         blurred = blurTex.sample(samp, in.uv);
     }
+    blurred = half4(apply_color_filter(float4(blurred), bu.color_filter));
     if (bu.has_tint != 0u && bu.tint.a > 0.0f) {
         half4 tint = half4(bu.tint);
         blurred = tint + blurred * (1.0h - tint.a);
@@ -2269,7 +2284,7 @@ inline float4 sample_pass_src_masked(
     sampler samp
 ) {
     float2 src_uv = clamp((frag_px - bu.bounds_px.xy) / max(bu.bounds_px.zw, 1.0f), 0.0f, 1.0f);
-    float4 src = float4(srcTex.sample(samp, src_uv)) * bu.opacity;
+    float4 src = apply_color_filter(float4(srcTex.sample(samp, src_uv)), bu.color_filter) * bu.opacity;
     if (bu.layer_id != 0u) {
         half4 ms = half4(0.0h);
         if ((bu.flags & 1u) != 0u && bu.radii_px.z > 0.0f && bu.radii_px.w > 0.0f) {

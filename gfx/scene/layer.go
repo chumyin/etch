@@ -151,8 +151,10 @@ type LayerDesc struct {
 	Blend        BlendMode
 	MaskMode     MaskMode
 	MaskLayer    LayerID
-	BlurRadius   float32
-	BlurParam    ParamID // optional ParamID: if BlurRadius > 0 multiplies Scalars[0], else uses Scalars[0] directly
+	BlurRadius     float32
+	BlurParam      ParamID // optional ParamID: if BlurRadius > 0 multiplies Scalars[0], else uses Scalars[0] directly
+	ColorFilter    [3]float32
+	HasColorFilter bool
 
 	// Promotion hints used when Flags&LayerPromoted != 0.
 	CompositorKind     CompositorLayerKind

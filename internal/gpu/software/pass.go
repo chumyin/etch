@@ -129,6 +129,22 @@ func (r *Renderer) renderPassGraph(plan *scene.FramePlan, res gpu.Resources, sca
 	}
 }
 
+func applyColorFilterPremul(r, g, b, a float32, cf [4]float32) (float32, float32, float32) {
+	if cf[3] == 0 || a <= 1e-6 {
+		return r, g, b
+	}
+	invA := 1.0 / a
+	rr := r * invA
+	gg := g * invA
+	bb := b * invA
+	lum := 0.2126*rr + 0.7152*gg + 0.0722*bb
+	aF, beta, gamma := cf[0], cf[1], cf[2]
+	outR := clamp01(rr*aF+lum*beta+gamma) * a
+	outG := clamp01(gg*aF+lum*beta+gamma) * a
+	outB := clamp01(bb*aF+lum*beta+gamma) * a
+	return outR, outG, outB
+}
+
 func (r *Renderer) compositePassOp(op *scene.PassOp) {
 	if op.BoundsPx.Empty() || int(op.PassIndex) >= len(r.passRTIdx) {
 		return
@@ -138,6 +154,11 @@ func (r *Renderer) compositePassOp(op *scene.PassOp) {
 		return
 	}
 	srcRT := &r.rtPool[srcIdx].target
+
+	var cf [4]float32
+	if op.HasColorFilter {
+		cf = [4]float32{op.ColorFilter[0], op.ColorFilter[1], op.ColorFilter[2], 1}
+	}
 
 	var maskRT *renderTarget
 	var maskRect image.Rectangle
@@ -177,10 +198,17 @@ func (r *Renderer) compositePassOp(op *scene.PassOp) {
 
 			for px := area.Min.X; px < area.Max.X; px++ {
 				sOff := (px - oxSrc) * 4
-				sa := float32(srcRow[sOff+3]) * inv255 * opacity
-				sr := float32(srcRow[sOff+0]) * inv255 * opacity
-				sg := float32(srcRow[sOff+1]) * inv255 * opacity
-				sb := float32(srcRow[sOff+2]) * inv255 * opacity
+				sr0 := float32(srcRow[sOff+0]) * inv255
+				sg0 := float32(srcRow[sOff+1]) * inv255
+				sb0 := float32(srcRow[sOff+2]) * inv255
+				sa0 := float32(srcRow[sOff+3]) * inv255
+				if cf[3] != 0 {
+					sr0, sg0, sb0 = applyColorFilterPremul(sr0, sg0, sb0, sa0, cf)
+				}
+				sa := sa0 * opacity
+				sr := sr0 * opacity
+				sg := sg0 * opacity
+				sb := sb0 * opacity
 
 				if hasMask {
 					var mr, mg, mb, ma float32

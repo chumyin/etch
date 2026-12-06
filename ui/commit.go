@@ -564,6 +564,7 @@ func (v *View) commitSubtree(id NodeID, parentLayer scene.LayerID, ox, oy float3
 	var childOX, childOY float32
 
 	clippedOuterShadow := false
+	splitBackdropIsolate := false
 	var layerW, layerH float32
 	var clipFlags scene.LayerFlags
 	if needsLayer {
@@ -573,9 +574,10 @@ func (v *View) commitSubtree(id NodeID, parentLayer scene.LayerID, ox, oy float3
 			v.transitionUsesClip(n)
 		hasOuterShadow := v.nodeHasOuterShadow(n)
 		clippedOuterShadow = hasClip && hasOuterShadow
+		splitBackdropIsolate = v.nodeHasBackdropEffect(n) && v.nodeHasPassIsolation(n)
 		var sx float32
 		var sy float32
-		sx, sy, layerW, layerH, clipFlags = v.syncNodeLayer(id, layerParent, cx, cy, clippedOuterShadow)
+		sx, sy, layerW, layerH, clipFlags = v.syncNodeLayer(id, layerParent, cx, cy, clippedOuterShadow, splitBackdropIsolate)
 		if isPortal {
 			v.setPortalLayer(id, v.nodes[id].layer, v.portalEffectiveZ(id))
 		}
@@ -589,6 +591,7 @@ func (v *View) commitSubtree(id NodeID, parentLayer scene.LayerID, ox, oy float3
 		// Keep transform/opacity bindings on n.layer while hosting the outer shadow
 		// unclipped inside n.layer (z = -1) and moving node clipping onto cs.clipLayer (z = 0).
 		effLayer = v.syncClippedOuterShadow(id, n.layer, layerW, layerH, clipFlags, v.nodeRadii(n), clippedOuterShadow)
+		effLayer = v.syncBackdropIsolateSplit(id, effLayer, layerW, layerH, splitBackdropIsolate)
 		childOX, childOY = 0, 0
 	} else {
 		v.cleanupUnlayered(id)
@@ -622,9 +625,9 @@ func (v *View) commitSubtree(id NodeID, parentLayer scene.LayerID, ox, oy float3
 		if needsLayer || id == v.rootNode || (n.kind == nodeText && n.hasVisualPaint()) || (hasDraw && n.hasVisualPaint()) || (v.nodeHasStatePaint(n) && n.hasVisualPaint()) {
 			v.primBuf = v.primBuf[:0]
 			if needsLayer {
-				v.appendNodePrimitivesBox(id, effLayer, 0, 0, layerW, layerH, clippedOuterShadow)
+				v.appendNodePrimitivesBox(id, effLayer, 0, 0, layerW, layerH, clippedOuterShadow, splitBackdropIsolate)
 			} else {
-				v.appendNodePrimitives(id, effLayer, childOX, childOY, clippedOuterShadow)
+				v.appendNodePrimitives(id, effLayer, childOX, childOY, clippedOuterShadow, false)
 			}
 			v.syncSingleChunk(id, effLayer, bgZ)
 		} else if n.chunk != 0 {
@@ -682,7 +685,7 @@ func (v *View) commitSubtree(id NodeID, parentLayer scene.LayerID, ox, oy float3
 		if n.dirty&(nodeDirtyBuild|nodeDirtyLayout|nodeDirtyCommit) != 0 || !ok || memo.count != 0 ||
 			memo.layer != parentLayer || memo.ox != ox || memo.oy != oy || memo.zOrder != bgZ {
 			v.primBuf = v.primBuf[:0]
-			v.appendNodePrimitivesBox(id, effLayer, 0, 0, layerW, layerH, clippedOuterShadow)
+			v.appendNodePrimitivesBox(id, effLayer, 0, 0, layerW, layerH, clippedOuterShadow, splitBackdropIsolate)
 			v.syncSingleChunk(id, effLayer, bgZ)
 		}
 	} else if id == v.rootNode && n.hasVisualPaint() {
@@ -690,7 +693,7 @@ func (v *View) commitSubtree(id NodeID, parentLayer scene.LayerID, ox, oy float3
 		if n.dirty&(nodeDirtyBuild|nodeDirtyLayout|nodeDirtyCommit) != 0 || !ok || memo.count != 0 ||
 			memo.layer != parentLayer || memo.ox != ox || memo.oy != oy || memo.zOrder != bgZ {
 			v.primBuf = v.primBuf[:0]
-			v.appendNodePrimitives(id, effLayer, cx, cy, false)
+			v.appendNodePrimitives(id, effLayer, cx, cy, false, false)
 			v.syncSingleChunk(id, effLayer, bgZ)
 		}
 	} else if n.chunk != 0 {
@@ -855,7 +858,7 @@ func (v *View) commitChildList(parent NodeID, effLayer scene.LayerID, ox, oy flo
 				cn.chunk = 0
 				v.delChunkMemo(ch)
 			}
-			v.appendNodePrimitives(ch, effLayer, ox+cn.rect[0], oy+cn.rect[1], false)
+			v.appendNodePrimitives(ch, effLayer, ox+cn.rect[0], oy+cn.rect[1], false, false)
 			if clIdx := cn.coldLayout; clIdx != 0 {
 				cl := &v.coldLayouts[clIdx]
 				if cl.hookIdx != 0 || cl.scrollIdx != 0 {
@@ -895,7 +898,7 @@ func (v *View) commitUnlayeredContainer(ch NodeID, effLayer scene.LayerID, ox, o
 		(cn.coldLayout == 0 || v.coldLayouts[cn.coldLayout].layoutState&coldLayoutDeferred == 0) {
 		if cn.hasVisualPaint() {
 			v.primBuf = v.primBuf[:0]
-			v.appendNodePrimitives(ch, effLayer, ox+cn.rect[0], oy+cn.rect[1], false)
+			v.appendNodePrimitives(ch, effLayer, ox+cn.rect[0], oy+cn.rect[1], false, false)
 			v.syncSingleChunk(ch, effLayer, cn.zOrder)
 		} else if cn.chunk != 0 {
 			v.surf.Scene().FreeChunk(cn.chunk)
@@ -931,7 +934,7 @@ func (v *View) commitUnlayeredContainer(ch NodeID, effLayer scene.LayerID, ox, o
 		if cn.dirty&(nodeDirtyBuild|nodeDirtyLayout|nodeDirtyCommit) != 0 || !ok || memo.count != 0 ||
 			memo.layer != effLayer || memo.ox != ox || memo.oy != oy || memo.zOrder != cn.zOrder {
 			v.primBuf = v.primBuf[:0]
-			v.appendNodePrimitives(ch, effLayer, ox+cn.rect[0], oy+cn.rect[1], false)
+			v.appendNodePrimitives(ch, effLayer, ox+cn.rect[0], oy+cn.rect[1], false, false)
 			v.syncSingleChunk(ch, effLayer, cn.zOrder)
 		}
 	} else if cn.chunk != 0 {

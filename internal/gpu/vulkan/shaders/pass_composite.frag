@@ -14,7 +14,7 @@ layout(location = 0) out vec4 o_color;
 void main() {
     vec2 frag_px = gl_FragCoord.xy;
     vec2 src_uv = clamp((frag_px - bu.bounds_px.xy) / max(bu.bounds_px.zw, vec2(1.0)), 0.0, 1.0);
-    vec4 src = texture(srcTex, src_uv) * bu.opacity;
+    vec4 src = apply_color_filter(texture(srcTex, src_uv), bu.color_filter) * bu.opacity;
     if (bu.layer_id != 0u) {
         vec4 ms = vec4(0.0);
         if ((bu.flags & 1u) != 0u && bu.radii_px.z > 0.0 && bu.radii_px.w > 0.0) {

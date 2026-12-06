@@ -16,23 +16,24 @@ type FrameUniforms struct {
 	Xform3DCount uint32
 }
 
-// BlurUniforms holds per-pass B5 Dual-Kawase blur and backdrop composite uniforms (96 B, 16-byte aligned).
+// BlurUniforms holds per-pass B5 Dual-Kawase blur and backdrop composite uniforms (112 B, 16-byte aligned).
 type BlurUniforms struct {
-	BoundsPx  [4]float32
-	RadiiPx   [4]float32
-	Tint      [4]float32
-	TexelX    float32
-	TexelY    float32
-	RadiusPx  float32
-	Opacity   float32
-	HasTint   uint32
-	LayerID   uint32
-	Scale     float32
-	ClipCount uint32
-	Aux0      float32
-	Aux1      float32
-	Aux2      float32
-	Flags     uint32
+	BoundsPx    [4]float32
+	RadiiPx     [4]float32
+	Tint        [4]float32
+	TexelX      float32
+	TexelY      float32
+	RadiusPx    float32
+	Opacity     float32
+	HasTint     uint32
+	LayerID     uint32
+	Scale       float32
+	ClipCount   uint32
+	Aux0        float32
+	Aux1        float32
+	Aux2        float32
+	Flags       uint32
+	ColorFilter [4]float32
 }
 
 // GUID is a Windows COM interface or class identifier (16 B).

@@ -29,6 +29,7 @@ type blurUniforms struct {
 	aux1         float32
 	aux2         float32
 	flags        uint32
+	colorFilter  [4]float32
 }
 
 const blurPyramidLevels = 3
@@ -282,6 +283,8 @@ func (r *Renderer) encodeBackdropBlur(
 		useRootMips bool
 		mipPassIdxs [blurPyramidLevels]int
 		snapIdx     = -1
+		copyIdx     = -1
+		useSharpUV  bool
 		copyROI     image.Rectangle
 	)
 
@@ -324,48 +327,66 @@ func (r *Renderer) encodeBackdropBlur(
 		if !t.canSample && !t.canTransferSrc {
 			return false, nil
 		}
-		upPSO, err = r.pipeline(psoBlurUp, stencilModeNone)
-		if err != nil {
-			return false, err
-		}
 		kawLevels = kawaseLevels(radiusPx)
 		if kawLevels == 0 {
-			kawLevels = 1
-		}
-		useRootMips = t.w == r.width && t.h == r.height
-		if useRootMips {
-			kawLevels = r.ensureBlurPyramid(kawLevels)
-			if kawLevels <= 0 {
+			localROI = localBlur.Intersect(image.Rect(0, 0, t.w, t.h))
+			if localROI.Empty() {
+				localROI = image.Rect(0, 0, t.w, t.h)
+			}
+			roiW = max(localROI.Dx(), 1)
+			roiH = max(localROI.Dy(), 1)
+			if !t.canTransferSrc {
+				copyPSO, err = r.pipeline(psoPassComposite, stencilModeNone)
+				if err != nil {
+					return false, err
+				}
+			}
+			var ok bool
+			copyIdx, ok = r.acquirePassRT(roiW, roiH, frame)
+			if !ok {
 				return false, nil
 			}
+			useSharpUV = true
 		} else {
-			for lvl := 0; lvl < kawLevels; lvl++ {
-				mw := max(t.w>>uint(lvl+1), 1)
-				mh := max(t.h>>uint(lvl+1), 1)
-				mIdx, ok := r.acquirePassRT(mw, mh, frame)
-				if !ok {
-					for j := 0; j < lvl; j++ {
-						r.passRTs[mipPassIdxs[j]].inUse = false
+			upPSO, err = r.pipeline(psoBlurUp, stencilModeNone)
+			if err != nil {
+				return false, err
+			}
+			useRootMips = t.w == r.width && t.h == r.height
+			if useRootMips {
+				kawLevels = r.ensureBlurPyramid(kawLevels)
+				if kawLevels <= 0 {
+					return false, nil
+				}
+			} else {
+				for lvl := 0; lvl < kawLevels; lvl++ {
+					mw := max(t.w>>uint(lvl+1), 1)
+					mh := max(t.h>>uint(lvl+1), 1)
+					mIdx, ok := r.acquirePassRT(mw, mh, frame)
+					if !ok {
+						for j := 0; j < lvl; j++ {
+							r.passRTs[mipPassIdxs[j]].inUse = false
+						}
+						return false, nil
+					}
+					mipPassIdxs[lvl] = mIdx
+				}
+			}
+			if !t.canSample {
+				snapPad := max(padPx, (4*kawLevels+4)*2+8)
+				copyROI = localBlur.Inset(-snapPad).Intersect(image.Rect(0, 0, t.w, t.h))
+				var ok bool
+				if !copyROI.Empty() {
+					snapIdx, ok = r.acquirePassRT(t.w, t.h, frame)
+				}
+				if !ok || copyROI.Empty() {
+					if !useRootMips {
+						for lvl := 0; lvl < kawLevels; lvl++ {
+							r.passRTs[mipPassIdxs[lvl]].inUse = false
+						}
 					}
 					return false, nil
 				}
-				mipPassIdxs[lvl] = mIdx
-			}
-		}
-		if !t.canSample {
-			snapPad := max(padPx, (4*kawLevels+4)*2+8)
-			copyROI = localBlur.Inset(-snapPad).Intersect(image.Rect(0, 0, t.w, t.h))
-			var ok bool
-			if !copyROI.Empty() {
-				snapIdx, ok = r.acquirePassRT(t.w, t.h, frame)
-			}
-			if !ok || copyROI.Empty() {
-				if !useRootMips {
-					for lvl := 0; lvl < kawLevels; lvl++ {
-						r.passRTs[mipPassIdxs[lvl]].inUse = false
-					}
-				}
-				return false, nil
 			}
 		}
 	}
@@ -464,6 +485,45 @@ func (r *Renderer) encodeBackdropBlur(
 			tmp.tex.layout = vkImageLayoutShaderReadOnlyOptimal
 			tmp.inUse = false
 		}
+	} else if kawLevels == 0 {
+		dstRT := &r.passRTs[copyIdx]
+		r.transientSnapIdx = copyIdx
+		compositeDS = dstRT.tex.descSet
+		invW := 1.0 / float32(roiW)
+		invH := 1.0 / float32(roiH)
+		sharpXform = [4]float32{
+			-float32(localROI.Min.X) * invW,
+			-float32(localROI.Min.Y) * invH,
+			invW,
+			invH,
+		}
+		prevLayout := dstRT.tex.layout
+		if t.canTransferSrc {
+			r.cmdCopyImageRegion(cmd,
+				t.img, vkImageLayoutColorAttachmentOptimal,
+				dstRT.tex.img, prevLayout, vkImageLayoutShaderReadOnlyOptimal,
+				vkOffset3D{X: int32(localROI.Min.X), Y: int32(localROI.Min.Y)},
+				vkOffset3D{},
+				uint32(roiW), uint32(roiH),
+			)
+		} else {
+			cmdTransitionImage(r.dev, cmd, &r.barScratch, t.img, vkImageAspectColorBit,
+				vkImageLayoutColorAttachmentOptimal, vkImageLayoutShaderReadOnlyOptimal,
+				vkAccessColorAttachmentWriteBit, vkAccessShaderReadBit,
+				vkPipelineStageColorAttachmentOutputBit, vkPipelineStageFragmentShaderBit)
+			r.bu = blurUniforms{
+				boundsPx: [4]float32{-float32(localROI.Min.X), -float32(localROI.Min.Y), float32(t.w), float32(t.h)},
+				opacity:  1,
+			}
+			r.runFullscreenFilterView(cmd, dstRT.tex.img, dstRT.tex.view, 0, roiW, roiH,
+				vkRect2D{Extent: vkExtent2D{Width: uint32(roiW), Height: uint32(roiH)}},
+				copyPSO, r.dev.plPassComposite, t.ds, r.store.whiteTex.descSet, prevLayout, true)
+			cmdTransitionImage(r.dev, cmd, &r.barScratch, t.img, vkImageAspectColorBit,
+				vkImageLayoutShaderReadOnlyOptimal, vkImageLayoutColorAttachmentOptimal,
+				vkAccessShaderReadBit, vkAccessColorAttachmentReadBit|vkAccessColorAttachmentWriteBit,
+				vkPipelineStageFragmentShaderBit, vkPipelineStageColorAttachmentOutputBit)
+		}
+		dstRT.tex.layout = vkImageLayoutShaderReadOnlyOptimal
 	} else {
 		levels := kawLevels
 		var mips [blurPyramidLevels]*vkTex
@@ -612,6 +672,13 @@ func (r *Renderer) encodeBackdropBlur(
 	if hasClipMask != 0 {
 		blurFlags |= 4
 	}
+	if useSharpUV {
+		blurFlags |= 16
+	}
+	var cf [4]float32
+	if p.ExtraParamID != 0 && int(p.ExtraParamID) < len(params) {
+		cf = params[p.ExtraParamID].Scalars
+	}
 	r.bu = blurUniforms{
 		boundsPx:     [4]float32{p.Bounds[0] * scale, p.Bounds[1] * scale, p.Bounds[2] * scale, p.Bounds[3] * scale},
 		radiiPx:      [4]float32{p.UVOrRadii[0] * scale, p.UVOrRadii[1] * scale, p.UVOrRadii[2] * scale, p.UVOrRadii[3] * scale},
@@ -629,6 +696,7 @@ func (r *Renderer) encodeBackdropBlur(
 		aux1:         p.Extra[2],
 		aux2:         p.Extra[3],
 		flags:        blurFlags,
+		colorFilter:  cf,
 	}
 
 	reopenArea := image.Rect(0, 0, t.w, t.h)

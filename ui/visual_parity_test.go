@@ -243,3 +243,108 @@ func TestCornerBevelParityAllPrimitives(t *testing.T) {
 		})
 	}
 }
+
+func TestElementAndBackdropColorFiltersParity(t *testing.T) {
+	t.Parallel()
+	for _, bk := range []string{"software", "metal"} {
+		bk := bk
+		t.Run(bk, func(t *testing.T) {
+			if bk == "software" {
+				t.Parallel()
+			}
+			active := NewState(true)
+			tv, err := NewTestView(func(c *Ctx) {
+				on := active.Get(c)
+				Box(c).Fill().Bg(Hex(0x111827)).Body(func() {
+					// 1. Element Filters(FilterGrayscale(1)) on bright red card.
+					// Pure red (255,0,0) in Rec.709 has luminance 0.2126*255 ≈ 54 on all RGB channels.
+					b1 := Box(c.KeyStr("el-gray")).Pos(10, 10).Size(Px(40), Px(40)).Bg(Hex(0xff0000))
+					if on {
+						b1.Filters(FilterGrayscale(1))
+					}
+
+					// 2. Element Filters(FilterBrightness(0.5), FilterContrast(1.5)) on mid-gray card.
+					b2 := Box(c.KeyStr("el-bc")).Pos(60, 10).Size(Px(40), Px(40)).Bg(Hex(0x808080))
+					if on {
+						b2.Filters(FilterBrightness(0.5), FilterContrast(1.5))
+					}
+
+					// 3. Element Filters(FilterBlur(4), FilterSaturate(0)) on vibrant green card.
+					b3 := Box(c.KeyStr("el-blur-sat")).Pos(110, 10).Size(Px(40), Px(40)).Bg(Hex(0x00ff00))
+					if on {
+						b3.Filters(FilterBlur(4), FilterSaturate(0))
+					}
+
+					// 4. BackdropFilters(FilterGrayscale(1)) with radius=0 (MUST NOT blur!) over sharp stripe boundary.
+					Box(c.KeyStr("bd-sharp-left")).Pos(10, 70).Size(Px(24), Px(40)).Bg(Hex(0xff0000))
+					Box(c.KeyStr("bd-sharp-right")).Pos(34, 70).Size(Px(24), Px(40)).Bg(Hex(0x0000ff))
+					b4 := Box(c.KeyStr("bd-gray-noblur")).Pos(10, 70).Size(Px(48), Px(40))
+					if on {
+						b4.BackdropFilters(FilterGrayscale(1))
+					}
+
+					// 5. BackdropFilters(FilterBlur(6), FilterSaturate(1.8), FilterBrightness(1.1)) over colorful bar.
+					Box(c.KeyStr("bd-color")).Pos(75, 70).Size(Px(60), Px(40)).Bg(Hex(0xef4444))
+					b5 := Box(c.KeyStr("bd-multi")).Pos(75, 70).Size(Px(60), Px(40)).Bg(RGBA(1, 1, 1, 0.08))
+					if on {
+						b5.BackdropFilters(FilterBlur(6), FilterSaturate(1.8), FilterBrightness(1.1))
+					}
+				})
+			}, TestViewOptions{Width: 160, Height: 120, Scale: 1, Backend: bk})
+			if err != nil {
+				if bk == "software" {
+					t.Fatalf("NewTestView(software): %v", err)
+				}
+				t.Skipf("backend %s unavailable on host: %v", bk, err)
+			}
+			defer tv.Close()
+
+			tv.StepFrame(0)
+			if err := tv.AuditParity(2); err != nil {
+				t.Fatalf("%s AuditParity(on=true): %v", bk, err)
+			}
+
+			w, _, pix := tv.Readback()
+			px := func(x, y int) [4]byte {
+				off := (y*w + x) * 4
+				return [4]byte{pix[off], pix[off+1], pix[off+2], pix[off+3]}
+			}
+			// Card 1: pure red grayscale Rec.709 -> R == G == B ~= 54.
+			p1 := px(30, 30)
+			if p1[0] < 40 || p1[0] > 70 || absDiffByte(p1[0], p1[1]) > 2 || absDiffByte(p1[1], p1[2]) > 2 {
+				t.Fatalf("%s element grayscale at (30,30) = %v, want neutral ~54", bk, p1)
+			}
+			// Card 3 center: desaturated green -> R == G == B (luminance ~0.7152*255 ≈ 182), zero green spike.
+			p3 := px(130, 30)
+			if p3[1] < 140 || absDiffByte(p3[0], p3[1]) > 4 {
+				t.Fatalf("%s element blur+saturate(0) at (130,30) = %v, want desaturated ~182", bk, p3)
+			}
+			// Card 4 sharp grayscale boundary (x=33 left vs x=35 right):
+			// Left (red 0.2126*255 ≈ 54) vs Right (blue 0.0722*255 ≈ 18) must stay SHARP (no blur!) and neutral!
+			p4L := px(32, 90)
+			p4R := px(36, 90)
+			if absDiffByte(p4L[0], p4L[2]) > 3 || absDiffByte(p4R[0], p4R[2]) > 3 || p4L[0] <= p4R[0]+20 {
+				t.Fatalf("%s radius-0 backdrop grayscale at L(32,90)=%v R(36,90)=%v failed sharpness/grayscale check", bk, p4L, p4R)
+			}
+
+			// Toggle off and back on to verify clean ParamID teardown & re-alloc without errors.
+			active.Set(false)
+			tv.StepFrame(16 * time.Millisecond)
+			if err := tv.AuditParity(2); err != nil {
+				t.Fatalf("%s AuditParity(on=false): %v", bk, err)
+			}
+			active.Set(true)
+			tv.StepFrame(32 * time.Millisecond)
+			if err := tv.AuditParity(2); err != nil {
+				t.Fatalf("%s AuditParity(re-enabled): %v", bk, err)
+			}
+		})
+	}
+}
+
+func absDiffByte(a, b byte) byte {
+	if a > b {
+		return a - b
+	}
+	return b - a
+}

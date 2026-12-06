@@ -71,6 +71,12 @@ func (v *View) freeColdFilterChain(idx uint32) {
 }
 
 func (v *View) freeColdFilters(cp *coldPaint) {
+	if cp.backdropFilterParam != 0 {
+		if v.surf != nil && v.surf.Scene() != nil {
+			v.surf.Scene().Params().Free(cp.backdropFilterParam)
+		}
+		cp.backdropFilterParam = 0
+	}
 	if cp.filterIdx == 0 {
 		return
 	}
@@ -418,6 +424,15 @@ func (v *View) freeColdPaint(id NodeID, n *hotNode) {
 	v.freeColdBlur(cp)
 	v.freeColdFilters(cp)
 	v.freeColdStatePaint(id, cp)
+	if v.surf != nil && v.surf.Scene() != nil {
+		sc := v.surf.Scene()
+		if cp.backdropChunk != 0 {
+			sc.FreeChunk(cp.backdropChunk)
+		}
+		if cp.isolateLayer != 0 {
+			sc.Layers().Free(cp.isolateLayer)
+		}
+	}
 	*cp = coldPaint{}
 	v.freePaints = append(v.freePaints, idx)
 	n.coldPaint = 0

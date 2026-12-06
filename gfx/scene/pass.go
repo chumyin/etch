@@ -43,9 +43,11 @@ type PassOp struct {
 	MaskPass    uint16
 	Blend       BlendMode
 	MaskMode    MaskMode
-	Opacity     float32
-	BlurRadius  float32
-	BoundsPx    image.Rectangle
+	Opacity        float32
+	BlurRadius     float32
+	ColorFilter    [3]float32
+	BoundsPx       image.Rectangle
+	HasColorFilter bool
 }
 
 // PassNode describes one render pass in topological post-order (children and
@@ -59,11 +61,13 @@ type PassNode struct {
 	MaskMode         MaskMode
 	Opacity          float32
 	BlurRadius       float32
+	ColorFilter      [3]float32
 	OpStart          uint32
 	OpCount          uint32
 	EarlyZTotalPrims uint32
 	BoundsPx         image.Rectangle
 	NeedsDstCopy     bool
+	HasColorFilter   bool
 }
 
 // Ops returns the contiguous slice of PassOp commands belonging to n within plan.
@@ -80,8 +84,10 @@ type layerPassMeta struct {
 	blend      BlendMode
 	maskMode   MaskMode
 	maskLayer  LayerID
-	opacity    float32
-	blurRadius float32
+	opacity        float32
+	blurRadius     float32
+	colorFilter    [3]float32
+	hasColorFilter bool
 }
 
 type passVisitItem struct {
@@ -254,15 +260,17 @@ func (s *Scene) emitPassGraph(viewport image.Rectangle, scale float32, dirtyPara
 		passIdx := uint16(len(s.passes))
 		s.layerToPassIdx[item.layer] = passIdx
 		s.passes = append(s.passes, PassNode{
-			Kind:         meta.kind,
-			LayerID:      item.layer,
-			ParentPass:   parentPass,
-			MaskPass:     maskPass,
-			Blend:        meta.blend,
-			MaskMode:     meta.maskMode,
-			Opacity:      meta.opacity,
-			BlurRadius:   blurPx,
-			NeedsDstCopy: meta.blend != BlendNormal,
+			Kind:           meta.kind,
+			LayerID:        item.layer,
+			ParentPass:     parentPass,
+			MaskPass:       maskPass,
+			Blend:          meta.blend,
+			MaskMode:       meta.maskMode,
+			Opacity:        meta.opacity,
+			BlurRadius:     blurPx,
+			ColorFilter:    meta.colorFilter,
+			HasColorFilter: meta.hasColorFilter,
+			NeedsDstCopy:   meta.blend != BlendNormal,
 		})
 	}
 
@@ -464,14 +472,16 @@ func (s *Scene) emitPassGraph(viewport image.Rectangle, scale float32, dirtyPara
 			cNode := s.passes[childPassIdx]
 			if !cNode.BoundsPx.Empty() {
 				s.passOps = append(s.passOps, PassOp{
-					Kind:       OpCompositePass,
-					PassIndex:  childPassIdx,
-					MaskPass:   cNode.MaskPass,
-					Blend:      cNode.Blend,
-					MaskMode:   cNode.MaskMode,
-					Opacity:    cNode.Opacity,
-					BlurRadius: cNode.BlurRadius,
-					BoundsPx:   cNode.BoundsPx,
+					Kind:           OpCompositePass,
+					PassIndex:      childPassIdx,
+					MaskPass:       cNode.MaskPass,
+					Blend:          cNode.Blend,
+					MaskMode:       cNode.MaskMode,
+					Opacity:        cNode.Opacity,
+					BlurRadius:     cNode.BlurRadius,
+					ColorFilter:    cNode.ColorFilter,
+					HasColorFilter: cNode.HasColorFilter,
+					BoundsPx:       cNode.BoundsPx,
 				})
 			}
 			cChild = s.passChildNext[cChild]

@@ -140,7 +140,7 @@ func (s *Scene) resolveLayers(scale float32, dirtyParamMask [2]uint64, layersDir
 				continue
 			}
 			desc := slots[id].desc
-			if desc.Flags&LayerIsolate != 0 || desc.Blend != BlendNormal || desc.MaskMode != MaskNone || desc.BlurRadius > 0 || desc.BlurParam != 0 {
+			if desc.Flags&LayerIsolate != 0 || desc.Blend != BlendNormal || desc.MaskMode != MaskNone || desc.BlurRadius > 0 || desc.BlurParam != 0 || desc.HasColorFilter {
 				hasPassCandidate = true
 				break
 			}
@@ -283,17 +283,19 @@ func (s *Scene) resolveLayers(scale float32, dirtyParamMask [2]uint64, layersDir
 				if !visible {
 					pMeta.opacity = 0
 				}
-			} else if id != 0 && visible && (desc.Flags&LayerIsolate != 0 || desc.Blend != BlendNormal || hasValidMask || blurR > 0) {
+			} else if id != 0 && visible && (desc.Flags&LayerIsolate != 0 || desc.Blend != BlendNormal || hasValidMask || blurR > 0 || desc.HasColorFilter) {
 				kind := PassIsolate
 				if blurR > 0 {
 					kind = PassBlur
 				}
 				pMeta = layerPassMeta{
-					kind:       kind,
-					ownsPass:   true,
-					blend:      desc.Blend,
-					opacity:    op,
-					blurRadius: blurR,
+					kind:           kind,
+					ownsPass:       true,
+					blend:          desc.Blend,
+					opacity:        op,
+					blurRadius:     blurR,
+					colorFilter:    desc.ColorFilter,
+					hasColorFilter: desc.HasColorFilter,
 				}
 				if hasValidMask {
 					s.layerMaskTarget[id] = m

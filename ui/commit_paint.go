@@ -121,6 +121,47 @@ func (v *View) nodeFilterBlurRadius(cp *coldPaint, backdrop bool) float32 {
 	return radius
 }
 
+// nodeColorFilter composes active non-blur Rec.709 color filters in declaration order
+// into affine form rgb' = a*rgb + beta*lum(rgb) + gamma.
+func (v *View) nodeColorFilter(cp *coldPaint, backdrop bool) (cf [3]float32, active bool) {
+	if cp == nil || cp.filterIdx == 0 {
+		return [3]float32{}, false
+	}
+	a := float32(1)
+	var beta, gamma float32
+	for fIdx := cp.filterIdx; fIdx != 0; fIdx = v.coldFilters[fIdx].next {
+		f := v.coldFilters[fIdx]
+		if f.backdrop != backdrop || !f.filter.active() {
+			continue
+		}
+		switch f.filter.Kind {
+		case FilterKindBrightness:
+			b := max(f.filter.Value, 0)
+			a *= b
+			beta *= b
+			gamma *= b
+		case FilterKindContrast:
+			k := max(f.filter.Value, 0)
+			a *= k
+			beta *= k
+			gamma = gamma*k + 0.5*(1-k)
+		case FilterKindSaturate:
+			s := max(f.filter.Value, 0)
+			beta += (1 - s) * a
+			a *= s
+		case FilterKindGrayscale:
+			g := min(max(f.filter.Value, 0), 1)
+			s := 1 - g
+			beta += (1 - s) * a
+			a *= s
+		}
+	}
+	if a == 1 && beta == 0 && gamma == 0 {
+		return [3]float32{}, false
+	}
+	return [3]float32{a, beta, gamma}, true
+}
+
 func (v *View) syncNodeBrush(slot *uint32, x, y, w, h float32) scene.BrushID {
 	if *slot == 0 || v.surf == nil || v.surf.Scene() == nil {
 		return 0
@@ -385,13 +426,114 @@ func (v *View) appendOuterShadowPrimitive(cs *coldShadow, radii [4]float32, corn
 	v.primBuf = append(v.primBuf, pr)
 }
 
-func (v *View) appendNodePrimitives(id NodeID, layer scene.LayerID, x, y float32, skipOuterShadow bool) {
-	n := &v.nodes[id]
-	sx, sy, sw, sh := v.snapRectDIP(x, y, n.rect[2], n.rect[3])
-	v.appendNodePrimitivesBox(id, layer, sx, sy, sw, sh, skipOuterShadow)
+func (v *View) nodeHasBackdropEffect(n *hotNode) bool {
+	if n.coldPaint == 0 {
+		return false
+	}
+	cp := &v.coldPaints[n.coldPaint]
+	if cp.blurIdx != 0 {
+		bl := v.coldBlurs[cp.blurIdx].blur
+		if bl.Backdrop && bl.Radius > 0 {
+			return true
+		}
+	}
+	if v.nodeFilterBlurRadius(cp, true) > 0 {
+		return true
+	}
+	_, hasBdCF := v.nodeColorFilter(cp, true)
+	return hasBdCF
 }
 
-func (v *View) appendNodePrimitivesBox(id NodeID, layer scene.LayerID, x, y, w, h float32, skipOuterShadow bool) {
+func (v *View) appendNodeBackdropPrimitives(id NodeID, layer scene.LayerID, x, y, w, h float32) {
+	if w <= 0 || h <= 0 {
+		return
+	}
+	n := &v.nodes[id]
+	if n.coldPaint == 0 {
+		return
+	}
+	cp := &v.coldPaints[n.coldPaint]
+	radii := v.nodeRadii(n)
+	corner := cp.cornerStyle()
+	var bl *Blur
+	if cp.blurIdx != 0 {
+		bl = &v.coldBlurs[cp.blurIdx].blur
+	}
+
+	var backdropBlurRadius float32
+	if cp.filterIdx != 0 {
+		var prev uint32
+		for fIdx := cp.filterIdx; fIdx != 0; {
+			cf := &v.coldFilters[fIdx]
+			nxt := cf.next
+			if !cf.filter.active() {
+				if prev == 0 {
+					cp.filterIdx = nxt
+				} else {
+					v.coldFilters[prev].next = nxt
+				}
+				*cf = coldFilter{}
+				v.freeFilters = append(v.freeFilters, fIdx)
+				fIdx = nxt
+				continue
+			}
+			if cf.backdrop && cf.filter.Kind == FilterKindBlur && cf.filter.Value > 0 {
+				if backdropBlurRadius == 0 {
+					backdropBlurRadius = cf.filter.Value
+				} else {
+					backdropBlurRadius = float32(math.Hypot(float64(backdropBlurRadius), float64(cf.filter.Value)))
+				}
+			}
+			prev = fIdx
+			fIdx = nxt
+		}
+	}
+	bdCF, hasBdCF := v.nodeColorFilter(cp, true)
+	var bdCFParam scene.ParamID
+	if hasBdCF && v.surf != nil && v.surf.Scene() != nil {
+		scalars := [4]float32{bdCF[0], bdCF[1], bdCF[2], 1}
+		if cp.backdropFilterParam == 0 {
+			cp.backdropFilterParam, _ = v.surf.Scene().Params().Alloc(scene.ParamEntry{Scalars: scalars})
+		} else {
+			v.surf.Scene().Params().SetScalars(cp.backdropFilterParam, scalars)
+		}
+		bdCFParam = cp.backdropFilterParam
+	} else if cp.backdropFilterParam != 0 {
+		if v.surf != nil && v.surf.Scene() != nil {
+			v.surf.Scene().Params().Free(cp.backdropFilterParam)
+		}
+		cp.backdropFilterParam = 0
+	}
+	if bl != nil && bl.Radius > 0 && bl.Backdrop {
+		blurFlags := cornerStyleFlag(corner)
+		var pr scene.Primitive
+		if bl.Progressive {
+			pr = scene.ProgressiveBackdropBlurPrimitive(
+				layer, x, y, w, h, radii, bl.Radius, bl.DirX, bl.DirY, bl.StartFrac, blurFlags,
+			)
+		} else {
+			pr = scene.BackdropBlurPrimitive(
+				layer, x, y, w, h, radii, bl.Radius,
+			)
+			pr.Flags |= blurFlags
+		}
+		pr.ExtraParamID = bdCFParam
+		v.primBuf = append(v.primBuf, pr)
+	} else if backdropBlurRadius > 0 || hasBdCF {
+		pr := scene.BackdropBlurPrimitive(layer, x, y, w, h, radii, backdropBlurRadius)
+		pr.Flags |= cornerStyleFlag(corner)
+		pr.ExtraParamID = bdCFParam
+		v.primBuf = append(v.primBuf, pr)
+	}
+}
+
+func (v *View) appendNodePrimitives(id NodeID, layer scene.LayerID, x, y float32, skipOuterShadow, skipBackdrop bool) {
+	n := &v.nodes[id]
+	sx, sy, sw, sh := v.snapRectDIP(x, y, n.rect[2], n.rect[3])
+	v.appendNodePrimitivesBox(id, layer, sx, sy, sw, sh, skipOuterShadow, skipBackdrop)
+}
+
+func (v *View) appendNodePrimitivesBox(id NodeID, layer scene.LayerID, x, y, w, h float32, skipOuterShadow, skipBackdrop bool) {
 	n := &v.nodes[id]
 	if w <= 0 || h <= 0 {
 		return
@@ -402,15 +544,11 @@ func (v *View) appendNodePrimitivesBox(id NodeID, layer scene.LayerID, x, y, w, 
 	var cp *coldPaint
 	var shadowHeadIdx uint32
 	var cb *coldBorder
-	var bl *Blur
 	if n.coldPaint != 0 {
 		cp = &v.coldPaints[n.coldPaint]
 		shadowHeadIdx = cp.shadowIdx
 		if cp.borderIdx != 0 {
 			cb = &v.coldBorders[cp.borderIdx]
-		}
-		if cp.blurIdx != 0 {
-			bl = &v.coldBlurs[cp.blurIdx].blur
 		}
 	}
 
@@ -456,53 +594,9 @@ func (v *View) appendNodePrimitivesBox(id NodeID, layer scene.LayerID, x, y, w, 
 		}
 	}
 
-	// 2. Backdrop blur primitive (samples scene behind this node before its translucent Bg + crisp Border draw on top).
-	// Explicit Blur takes precedence; otherwise compute combined Gaussian blur radius from BackdropFilters.
-	var backdropBlurRadius float32
-	if cp != nil && cp.filterIdx != 0 {
-		var prev uint32
-		for fIdx := cp.filterIdx; fIdx != 0; {
-			cf := &v.coldFilters[fIdx]
-			nxt := cf.next
-			if !cf.filter.active() {
-				if prev == 0 {
-					cp.filterIdx = nxt
-				} else {
-					v.coldFilters[prev].next = nxt
-				}
-				*cf = coldFilter{}
-				v.freeFilters = append(v.freeFilters, fIdx)
-				fIdx = nxt
-				continue
-			}
-			if cf.backdrop && cf.filter.Kind == FilterKindBlur && cf.filter.Value > 0 {
-				if backdropBlurRadius == 0 {
-					backdropBlurRadius = cf.filter.Value
-				} else {
-					backdropBlurRadius = float32(math.Hypot(float64(backdropBlurRadius), float64(cf.filter.Value)))
-				}
-			}
-			prev = fIdx
-			fIdx = nxt
-		}
-	}
-	if bl != nil && bl.Radius > 0 && bl.Backdrop {
-		blurFlags := cornerStyleFlag(corner)
-		if bl.Progressive {
-			v.primBuf = append(v.primBuf, scene.ProgressiveBackdropBlurPrimitive(
-				layer, x, y, w, h, radii, bl.Radius, bl.DirX, bl.DirY, bl.StartFrac, blurFlags,
-			))
-		} else {
-			pr := scene.BackdropBlurPrimitive(
-				layer, x, y, w, h, radii, bl.Radius,
-			)
-			pr.Flags |= blurFlags
-			v.primBuf = append(v.primBuf, pr)
-		}
-	} else if backdropBlurRadius > 0 {
-		pr := scene.BackdropBlurPrimitive(layer, x, y, w, h, radii, backdropBlurRadius)
-		pr.Flags |= cornerStyleFlag(corner)
-		v.primBuf = append(v.primBuf, pr)
+	// 2. Backdrop blur/filter primitive (samples scene behind this node before its translucent Bg + crisp Border draw on top).
+	if !skipBackdrop {
+		v.appendNodeBackdropPrimitives(id, layer, x, y, w, h)
 	}
 
 	// 3. Background + Border.

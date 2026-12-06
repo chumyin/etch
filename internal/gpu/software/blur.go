@@ -95,8 +95,12 @@ func (r *Renderer) drawBackdropBlur(p *scene.Primitive, pl *preparedLayer, param
 
 	tint := gpu.ResolvePrimitiveColor(*p, params)
 	hasTint := (p.ParamID != 0 || p.Flags&scene.PrimFlagInlineColor != 0) && tint[3] > 0
+	var cf [4]float32
+	if p.ExtraParamID != 0 && int(p.ExtraParamID) < len(params) {
+		cf = params[p.ExtraParamID].Scalars
+	}
 
-	if cornerStyle == cornerCircular && !isProgressive && pl.axisAligned && pl.clipTier <= scene.ClipScissor && !pl.hasClipChain && pl.layer.Opacity >= 1 {
+	if cornerStyle == cornerCircular && !isProgressive && cf[3] == 0 && pl.axisAligned && pl.clipTier <= scene.ClipScissor && !pl.hasClipChain && pl.layer.Opacity >= 1 {
 		r.drawBackdropBlurAxisAligned(p, pl, blurRegion, blurBuf, blurW, blurH, blurStride, tint, hasTint, scale)
 		return
 	}
@@ -161,6 +165,9 @@ func (r *Renderer) drawBackdropBlur(p *scene.Primitive, pl *preparedLayer, param
 					}
 				} else {
 					br, bg, bb, ba = sampleBilinearClamp(blurBuf, blurW, blurH, blurStride, u, v)
+				}
+				if cf[3] != 0 {
+					br, bg, bb = applyColorFilterPremul(br, bg, bb, ba, cf)
 				}
 				compositeBlurSample(row[(px-ox)*4:], br, bg, bb, ba, tint, hasTint, cov*clipCov, px, py)
 			}

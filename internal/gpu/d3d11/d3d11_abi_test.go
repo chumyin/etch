@@ -28,7 +28,7 @@ func TestD3D11StructSizesAndOffsets(t *testing.T) {
 	}{
 		{"GUID", unsafe.Sizeof(GUID{}), 16},
 		{"FrameUniforms", unsafe.Sizeof(FrameUniforms{}), 48},
-		{"BlurUniforms", unsafe.Sizeof(BlurUniforms{}), 96},
+		{"BlurUniforms", unsafe.Sizeof(BlurUniforms{}), 112},
 		{"DXGI_RATIONAL", unsafe.Sizeof(DXGI_RATIONAL{}), 8},
 		{"DXGI_SAMPLE_DESC", unsafe.Sizeof(DXGI_SAMPLE_DESC{}), 8},
 		{"DXGI_RGBA", unsafe.Sizeof(DXGI_RGBA{}), 16},
@@ -129,6 +129,7 @@ func TestD3D11StructSizesAndOffsets(t *testing.T) {
 		{"BlurUniforms.Aux1", unsafe.Offsetof(BlurUniforms{}.Aux1), 84},
 		{"BlurUniforms.Aux2", unsafe.Offsetof(BlurUniforms{}.Aux2), 88},
 		{"BlurUniforms.Flags", unsafe.Offsetof(BlurUniforms{}.Flags), 92},
+		{"BlurUniforms.ColorFilter", unsafe.Offsetof(BlurUniforms{}.ColorFilter), 96},
 		{"scene.Primitive.Flags", unsafe.Offsetof(scene.Primitive{}.Flags), 2},
 		{"scene.Primitive.LayerID", unsafe.Offsetof(scene.Primitive{}.LayerID), 4},
 		{"scene.Primitive.ParamID", unsafe.Offsetof(scene.Primitive{}.ParamID), 6},
@@ -746,6 +747,7 @@ func TestHLSLStructABIParity(t *testing.T) {
 		{"blur_aux1", unsafe.Offsetof(BlurUniforms{}.Aux1)},
 		{"blur_aux2", unsafe.Offsetof(BlurUniforms{}.Aux2)},
 		{"blur_flags", unsafe.Offsetof(BlurUniforms{}.Flags)},
+		{"blur_color_filter", unsafe.Offsetof(BlurUniforms{}.ColorFilter)},
 	} {
 		f, ok := blurCB.fields[tc.hlslField]
 		if !ok || f.offset != tc.goOffset {

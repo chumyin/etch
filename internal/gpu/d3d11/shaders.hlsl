@@ -89,7 +89,18 @@ cbuffer BlurCB : register(b1) {
     float  blur_aux1;
     float  blur_aux2;
     uint   blur_flags;
+    float4 blur_color_filter;
 };
+
+float4 apply_color_filter(float4 col, float4 cf) {
+    if (cf.w == 0.0 || col.a <= 1e-6) {
+        return col;
+    }
+    float3 rgb = col.rgb / col.a;
+    float lum = dot(rgb, float3(0.2126, 0.7152, 0.0722));
+    rgb = clamp(rgb * cf.x + lum * cf.y + cf.z, 0.0, 1.0);
+    return float4(rgb * col.a, col.a);
+}
 
 StructuredBuffer<PrimitiveGPU>  prims   : register(t0);
 StructuredBuffer<LayerGPU>      layers  : register(t1);
@@ -1513,13 +1524,20 @@ PSOutSubpixel ps_backdrop_composite(FullscreenOut input) {
     if (cov <= 0.0) {
         discard;
     }
-    float4 blurred = tex0.SampleLevel(samp0, input.uv, 0.0);
+    float4 blurred;
     if ((blur_flags & 2u) != 0u) {
+        blurred = tex0.SampleLevel(samp0, input.uv, 0.0);
         float w = eval_progressive_weight(local_px, blur_bounds_px, blur_aux0, blur_aux1, blur_aux2);
         float2 sharp_uv = input.position.xy * float2(blur_texel_x, blur_texel_y);
         float4 sharp = tex_dst_or_sharp.SampleLevel(samp0, sharp_uv, 0.0);
         blurred = lerp(sharp, blurred, w);
+    } else if ((blur_flags & 16u) != 0u) {
+        float2 sharp_uv = input.position.xy * float2(blur_texel_x, blur_texel_y);
+        blurred = tex0.SampleLevel(samp0, sharp_uv, 0.0);
+    } else {
+        blurred = tex0.SampleLevel(samp0, input.uv, 0.0);
     }
+    blurred = apply_color_filter(blurred, blur_color_filter);
     if (blur_has_tint != 0u && blur_tint.a > 0.0) {
         blurred = blur_tint + blurred * (1.0 - blur_tint.a);
     }
@@ -1552,7 +1570,7 @@ float4 eval_pass_src(float2 px) {
             return float4(0.0, 0.0, 0.0, 0.0);
         }
     }
-    return tex0.SampleLevel(samp0, pass_uv, 0.0) * (blur_opacity * mask_cov * clip_cov);
+    return apply_color_filter(tex0.SampleLevel(samp0, pass_uv, 0.0), blur_color_filter) * (blur_opacity * mask_cov * clip_cov);
 }
 
 float4 ps_pass_composite(FullscreenOut input) : SV_Target {
