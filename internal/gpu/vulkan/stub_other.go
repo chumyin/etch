@@ -29,6 +29,7 @@ var (
 	_ gpu.ReadbackRenderer = (*Renderer)(nil)
 	_ gpu.SessionResetter  = (*Renderer)(nil)
 	_ gpu.OverlayRenderer  = (*Renderer)(nil)
+	_ gpu.FrameWaiter      = (*Renderer)(nil)
 )
 
 // SharedDevice returns ErrUnsupported on unsupported platforms.
@@ -51,8 +52,9 @@ func NewOffscreenRenderer(_ *Device, _, _ int, _ float32) (*Renderer, error) {
 func (*Device) Close()                   {}
 func (*Device) ValidationErrors() uint64 { return 0 }
 
-func (*Renderer) Caps() gpu.Caps { return gpu.Caps{Backend: gpu.BackendVulkan} }
-func (*Renderer) BufferAge() int { return 0 }
+func (*Renderer) Caps() gpu.Caps                         { return gpu.Caps{Backend: gpu.BackendVulkan} }
+func (*Renderer) Ready(func()) bool                       { return true }
+func (*Renderer) BufferAge() int                          { return 0 }
 func (*Renderer) Render(_ *scene.FramePlan, _ gpu.Resources) (gpu.FrameStats, error) {
 	return gpu.FrameStats{}, ErrUnsupported
 }

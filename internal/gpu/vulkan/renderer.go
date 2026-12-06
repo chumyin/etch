@@ -77,6 +77,8 @@ type Renderer struct {
 	cmds           [maxInFlight]vkCommandBuffer
 	inFlightFences [maxInFlight]vkFence
 	imgAvailSems   [maxInFlight]vkSemaphore
+	acquireSem     vkSemaphore
+	acquirer       swapchainAcquirer
 	slotPending    [maxInFlight]bool
 
 	frameIdx  uint64
@@ -227,6 +229,7 @@ func initBaseRenderer(dev *Device, offscreen bool, colorFmt uint32, w, h int, sc
 		transientSnapIdx: -1,
 	}
 	r.dirtyRects = r.dirtyScratch[:0]
+	r.acquirer.dev = dev
 	r.waitIdleFn = r.waitAllInFlightFences
 	r.store.ensureCmdFn = r.ensureUploadCmd
 
@@ -266,7 +269,25 @@ func initBaseRenderer(dev *Device, offscreen bool, colorFmt uint32, w, h int, sc
 			return nil, dev.vkErr("vkCreateSemaphore(avail)", res)
 		}
 	}
+	if !offscreen {
+		if res := vkCall4(dev.dp.createSemaphore, dev.dev, uintptr(unsafe.Pointer(&sCI)), 0, uintptr(unsafe.Pointer(&r.acquireSem))); res != vkSuccess {
+			r.Destroy()
+			return nil, dev.vkErr("vkCreateSemaphore(acquire)", res)
+		}
+	}
 	return r, nil
+}
+
+var _ gpu.FrameWaiter = (*Renderer)(nil)
+
+// Ready implements gpu.FrameWaiter so hosts can defer compositing without
+// blocking when a background swapchain image acquire is still waiting on the
+// Wayland compositor (e.g. occluded/unmapped surface).
+func (r *Renderer) Ready(wake func()) bool {
+	if r == nil || r.destroyed.Load() || r.isOffscreen || r.wsi.swapchain == 0 {
+		return true
+	}
+	return r.acquirer.ready(r.wsi.swapchain, wake)
 }
 
 // Caps reports capabilities of the Vulkan backend.
@@ -289,6 +310,15 @@ func (r *Renderer) Caps() gpu.Caps {
 func (r *Renderer) rebuildSwapchain(w, h uint32) error {
 	if r.wsi.surface == 0 {
 		return nil
+	}
+	if r.acquirer.invalidate() && r.acquireSem != 0 {
+		r.waitAllInFlightFences()
+		vkCall3NoPtr(r.dev.dp.destroySemaphore, r.dev.dev, uintptr(r.acquireSem), 0)
+		r.acquireSem = 0
+		sCI := vkSemaphoreCreateInfo{SType: vkStructureTypeSemaphoreCreateInfo}
+		if res := vkCall4(r.dev.dp.createSemaphore, r.dev.dev, uintptr(unsafe.Pointer(&sCI)), 0, uintptr(unsafe.Pointer(&r.acquireSem))); res != vkSuccess {
+			return r.dev.vkErr("vkCreateSemaphore(acquire)", res)
+		}
 	}
 	r.waitAllInFlightFences()
 	r.releaseBlurPyramid()
@@ -466,10 +496,15 @@ func (r *Renderer) Destroy() {
 	r.curCmd = 0
 	r.hasAcquired = false
 	r.offscreenLastFrame = 0
+	r.acquirer.stop()
 	if r.dev == nil || r.dev.closed.Load() {
 		return
 	}
 	r.waitAllInFlightFences()
+	if r.acquireSem != 0 {
+		vkCall3NoPtr(r.dev.dp.destroySemaphore, r.dev.dev, uintptr(r.acquireSem), 0)
+		r.acquireSem = 0
+	}
 	r.wsi.destroyAll(r.dev, r.store)
 	if r.store != nil && r.offscreenTex.descSet != 0 {
 		r.store.freeTexDescriptor(r.offscreenTex.descSet)

@@ -254,8 +254,10 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 				return stats, err
 			}
 		}
-		acqRes := vkCall6(r.dev.dp.acquireNextImageKHR, r.dev.dev, uintptr(r.wsi.swapchain),
-			^uintptr(0), uintptr(r.imgAvailSems[slotIdx]), 0, uintptr(unsafe.Pointer(&r.curImgIdx)))
+		imgIdx, acqRes, fromPrefetch := r.acquirer.take(r.wsi.swapchain)
+		if !fromPrefetch {
+			imgIdx, acqRes = r.acquirer.acquire(r.wsi.swapchain, r.imgAvailSems[slotIdx], ^uint64(0))
+		}
 		if acqRes == vkErrorOutOfDateKHR {
 			if err := r.rebuildSwapchain(uint32(r.width), uint32(r.height)); err != nil {
 				return stats, err
@@ -265,9 +267,12 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 		if acqRes != vkSuccess && acqRes != vkSuboptimalKHR {
 			return stats, r.dev.vkErr("vkAcquireNextImageKHR", acqRes)
 		}
+		if fromPrefetch {
+			r.imgAvailSems[slotIdx], r.acquireSem = r.acquireSem, r.imgAvailSems[slotIdx]
+		}
+		r.curImgIdx = imgIdx
 		r.suboptimal = acqRes == vkSuboptimalKHR
 		r.hasAcquired = true
-		imgIdx := r.curImgIdx
 		targetImg = r.wsi.images[imgIdx]
 		targetVW = r.wsi.views[imgIdx]
 		targetDS = r.wsi.descSets[imgIdx]
@@ -701,6 +706,8 @@ func (r *Renderer) Present() error {
 		}
 	} else if presRes < 0 {
 		return r.dev.vkErr("vkQueuePresentKHR", presRes)
+	} else if !r.isOffscreen && r.hasAcquired && r.wsi.swapchain != 0 && r.acquireSem != 0 {
+		r.acquirer.start(r.wsi.swapchain, r.acquireSem)
 	}
 
 	if r.isOffscreen {
