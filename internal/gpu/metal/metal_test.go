@@ -1956,8 +1956,8 @@ func TestMetalPartialDamageBatchCullingParityAndDrawCount(t *testing.T) {
 	plan1 := sc.Compile(image.Rect(0, 0, w, h), 1, 0)
 	if stFull, err := rPartial.Render(plan1, res); err != nil {
 		t.Fatal(err)
-	} else if stFull.Draws < 24 {
-		t.Fatalf("expected >=24 draws on initial full frame, got %d", stFull.Draws)
+	} else if stFull.Draws != 12 {
+		t.Fatalf("expected 12 coalesced draws on initial full frame, got %d", stFull.Draws)
 	}
 	if err := rPartial.Present(); err != nil {
 		t.Fatal(err)
@@ -2605,5 +2605,73 @@ func TestMetalDirectIndexedEpochInvalidatedAcrossPartialDamage(t *testing.T) {
 	rRef.Readback(pixWant)
 	if !bytes.Equal(pixGot, pixWant) {
 		t.Fatal("stale indirect index epoch after partial damage caused pixel mismatch vs reference")
+	}
+}
+
+func TestUIBatchCoalescingSDFAndGlyphs(t *testing.T) {
+	dev, err := NewDevice()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dev.Close()
+
+	const w, h = 128, 64
+	at := atlas.NewPaged(atlas.Options{BPP: 1, InitialSize: 64, MaxPageSize: 64, MaxPages: 4})
+	slot0, ok := at.Alloc(8, 8, 1)
+	if !ok {
+		t.Fatal("atlas alloc 0 failed")
+	}
+	maskPx := make([]byte, 8*8)
+	for i := range maskPx {
+		maskPx[i] = 255
+	}
+	at.Put(slot0, maskPx, 8)
+
+	sc := scene.NewScene(nil)
+	sc.Layers().Set(0, scene.LayerDesc{Transform: scene.IdentityTransform(), Opacity: 1, Flags: scene.LayerVisible})
+	pInk, _ := sc.Params().Alloc(scene.ParamEntry{Color: [4]float32{1, 1, 1, 1}})
+	pShadow, _ := sc.Params().Alloc(scene.ParamEntry{Color: [4]float32{0, 0, 0, 0.7}})
+
+	// Interleave rounded rects + shadows + mask glyphs in one chunk (<16 batches -> encodeBatches).
+	sc.AllocChunk(0, 1, []scene.Primitive{
+		scene.InlineRectPrimitive(0, 4, 4, 24, 24, [4]float32{6, 6, 6, 6}, 0, scene.PackRGBA8(40, 120, 240, 255)),
+		scene.GlyphPrimitive(0, scene.AtlasMask, uint16(slot0.Page), 36, 8, 8, 8, float32(slot0.X), float32(slot0.Y), 8, 8, 0, pInk),
+		scene.ShadowPrimitive(0, 56, 8, 20, 20, [4]float32{4, 4, 4, 4}, 3, 0, pShadow),
+		scene.InlineRectPrimitive(0, 56, 8, 20, 20, [4]float32{4, 4, 4, 4}, 1, scene.PackRGBA8(220, 60, 60, 255)),
+		scene.GlyphPrimitive(0, scene.AtlasMask, uint16(slot0.Page), 84, 8, 8, 8, float32(slot0.X), float32(slot0.Y), 8, 8, 0, pInk),
+	})
+
+	plan := sc.Compile(image.Rect(0, 0, w, h), 1, 0)
+	if len(plan.Batches) != 4 {
+		t.Fatalf("expected 4 interleaved SDF/Glyph batches, got %d", len(plan.Batches))
+	}
+
+	res := gpu.Resources{MaskAtlas: at}
+	r, err := NewOffscreenRenderer(dev, w, h, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Destroy()
+
+	stats, err := r.Render(plan, res)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stats.Draws != 1 {
+		t.Fatalf("expected unified psoUIBatch to coalesce 4 interleaved SDF+Glyph batches into 1 draw, got %d", stats.Draws)
+	}
+	if stats.Instances != 5 {
+		t.Fatalf("expected 5 instances drawn, got %d", stats.Instances)
+	}
+
+	pix := make([]byte, w*h*4)
+	r.Readback(pix)
+	offRect := (16*w + 16) * 4
+	if pix[offRect+0] > 60 || pix[offRect+2] < 200 {
+		t.Fatalf("unexpected rect pixel RGBA=(%d,%d,%d)", pix[offRect+0], pix[offRect+1], pix[offRect+2])
+	}
+	offGlyph := (12*w + 40) * 4
+	if pix[offGlyph+0] < 240 || pix[offGlyph+1] < 240 || pix[offGlyph+2] < 240 {
+		t.Fatalf("unexpected glyph pixel RGBA=(%d,%d,%d)", pix[offGlyph+0], pix[offGlyph+1], pix[offGlyph+2])
 	}
 }

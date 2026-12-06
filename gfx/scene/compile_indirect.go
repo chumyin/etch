@@ -13,6 +13,7 @@ type IndirectGroup struct {
 	Clip      ClipTier
 	Flags     uint8
 	Bindless  bool
+	UIBatch   bool
 	Start     uint32
 	Count     uint32
 }
@@ -137,74 +138,96 @@ func (s *Scene) rebuildIndirectRoot() {
 		}
 	}
 
-	// Build logical IndirectGroups by coalescing compatible batches even when non-contiguous in slab
-	// and across bindless atlas pages (< 64).
-	for i := 0; i < len(src); i++ {
-		b := src[i]
-		if b.Range.Count == 0 || int(b.LayerID) >= len(layers) {
-			continue
-		}
-		l := layers[b.LayerID]
-		if !l.Visible() || l.Opacity <= 0 {
-			continue
-		}
-		if b.Clip != ClipNone && (l.ClipBounds[2] <= 0 || l.ClipBounds[3] <= 0) {
-			if !l.HasClipChain() && l.ClipTier() != ClipA8Mask {
+	build := func(mergeUIBatch bool) bool {
+		s.indirectGroups = s.indirectGroups[:0]
+		s.primIndices = s.primIndices[:0]
+		s.primDepths = s.primDepths[:0]
+		for i := 0; i < len(src); i++ {
+			b := src[i]
+			if b.Range.Count == 0 || int(b.LayerID) >= len(layers) {
 				continue
 			}
-		}
-		_ = prims
-
-		isOpq := useEarlyZ && b.Flags&BatchFlagOpaque != 0
-		var bOrd uint32
-		if useEarlyZ && i < len(orders) {
-			bOrd = orders[i]
-		}
-		if len(s.indirectGroups) > 0 {
-			prev := &s.indirectGroups[len(s.indirectGroups)-1]
-			prevOpq := prev.Flags&BatchFlagOpaque != 0
-			sameClipOwner := (b.Clip == ClipNone && prev.Clip == ClipNone && canCrossLayer(b) && !prev.HasClipOwnerMismatch(layers)) ||
-				(b.Clip == prev.Clip && b.LayerID == prev.LayerID)
-			compatiblePage := b.AtlasPage == prev.AtlasPage ||
-				((b.Shader == ShaderGlyphMask || b.Shader == ShaderGlyphColor || b.Shader == ShaderImage) &&
-					b.AtlasPage < 64 && prev.AtlasPage < 64)
-			if b.Shader == prev.Shader &&
-				isOpq == prevOpq &&
-				b.AtlasKind == prev.AtlasKind &&
-				sameClipOwner &&
-				compatiblePage {
-				if b.AtlasPage != prev.AtlasPage {
-					prev.Bindless = true
+			l := layers[b.LayerID]
+			if !l.Visible() || l.Opacity <= 0 {
+				continue
+			}
+			if b.Clip != ClipNone && (l.ClipBounds[2] <= 0 || l.ClipBounds[3] <= 0) {
+				if !l.HasClipChain() && l.ClipTier() != ClipA8Mask {
+					continue
 				}
-				oldLen := uint32(len(s.primIndices))
-				appendBatchIndices(b, bOrd, isOpq)
-				prev.Count += uint32(len(s.primIndices)) - oldLen
-				continue
 			}
-		}
+			_ = prims
 
-		if len(s.indirectGroups) >= maxIndirectGroups {
-			s.clearIndirect()
-			return
+			isOpq := useEarlyZ && b.Flags&BatchFlagOpaque != 0
+			var bOrd uint32
+			if useEarlyZ && i < len(orders) {
+				bOrd = orders[i]
+			}
+			if len(s.indirectGroups) > 0 {
+				prev := &s.indirectGroups[len(s.indirectGroups)-1]
+				prevOpq := prev.Flags&BatchFlagOpaque != 0
+				sameClipOwner := (b.Clip == ClipNone && prev.Clip == ClipNone && canCrossLayer(b) && !prev.HasClipOwnerMismatch(layers)) ||
+					(b.Clip == prev.Clip && b.LayerID == prev.LayerID)
+				compatiblePage := b.AtlasPage == prev.AtlasPage ||
+					((b.Shader == ShaderGlyphMask || b.Shader == ShaderGlyphColor || b.Shader == ShaderImage) &&
+						b.AtlasPage < 64 && prev.AtlasPage < 64)
+
+				if b.Shader == prev.Shader &&
+					isOpq == prevOpq &&
+					b.AtlasKind == prev.AtlasKind &&
+					sameClipOwner &&
+					compatiblePage {
+					if b.AtlasPage != prev.AtlasPage {
+						prev.Bindless = true
+					}
+					oldLen := uint32(len(s.primIndices))
+					appendBatchIndices(b, bOrd, isOpq)
+					prev.Count += uint32(len(s.primIndices)) - oldLen
+					continue
+				}
+
+				if mergeUIBatch && !isOpq && !prevOpq && sameClipOwner &&
+					(b.Shader == ShaderSDF || (b.Shader == ShaderGlyphMask && b.AtlasKind == AtlasMask && b.AtlasPage < 64)) &&
+					(prev.Shader == ShaderSDF || (prev.Shader == ShaderGlyphMask && prev.AtlasKind == AtlasMask && prev.AtlasPage < 64)) {
+					if prev.Shader == ShaderSDF && b.Shader == ShaderGlyphMask {
+						prev.UIBatch = true
+						prev.Shader = ShaderGlyphMask
+						prev.AtlasKind = AtlasMask
+						prev.AtlasPage = b.AtlasPage
+					} else if prev.Shader == ShaderGlyphMask && b.Shader == ShaderSDF {
+						prev.UIBatch = true
+					} else if prev.Shader == ShaderGlyphMask && b.Shader == ShaderGlyphMask && b.AtlasPage != prev.AtlasPage {
+						prev.Bindless = true
+					}
+					oldLen := uint32(len(s.primIndices))
+					appendBatchIndices(b, bOrd, false)
+					prev.Count += uint32(len(s.primIndices)) - oldLen
+					continue
+				}
+			}
+
+			if len(s.indirectGroups) >= maxIndirectGroups {
+				return false
+			}
+			gStart := uint32(len(s.primIndices))
+			appendBatchIndices(b, bOrd, isOpq)
+			gFlags := b.Flags & BatchFlagOpaque
+			s.indirectGroups = append(s.indirectGroups, IndirectGroup{
+				LayerID:   b.LayerID,
+				AtlasPage: b.AtlasPage,
+				AtlasKind: b.AtlasKind,
+				Shader:    b.Shader,
+				Clip:      b.Clip,
+				Flags:     gFlags,
+				Bindless:  false,
+				Start:     gStart,
+				Count:     uint32(len(s.primIndices)) - gStart,
+			})
 		}
-		gStart := uint32(len(s.primIndices))
-		appendBatchIndices(b, bOrd, isOpq)
-		gFlags := b.Flags & BatchFlagOpaque
-		s.indirectGroups = append(s.indirectGroups, IndirectGroup{
-			LayerID:   b.LayerID,
-			AtlasPage: b.AtlasPage,
-			AtlasKind: b.AtlasKind,
-			Shader:    b.Shader,
-			Clip:      b.Clip,
-			Flags:     gFlags,
-			Bindless:  false,
-			Start:     gStart,
-			Count:     uint32(len(s.primIndices)) - gStart,
-		})
+		return len(s.indirectGroups) > 0 && len(s.indirectGroups) < len(src)/2
 	}
 
-	// Only switch to indirect compute culling when it meaningfully reduces draw count.
-	if len(s.indirectGroups) == 0 || len(s.indirectGroups) >= len(src)/2 {
+	if !build(false) && !build(true) {
 		s.indirectGroups = s.indirectGroups[:0]
 		s.primIndices = s.primIndices[:0]
 		s.primDepths = s.primDepths[:0]
@@ -219,7 +242,11 @@ func (s *Scene) rebuildIndirectRoot() {
 	h ^= uint64(s.earlyZTotalPrims)
 	h *= fnvPrime
 	for _, g := range s.indirectGroups {
-		h ^= uint64(g.Shader) | (uint64(g.Flags) << 8) | (uint64(g.LayerID) << 16) | (uint64(g.Start) << 32)
+		var uiBit uint64
+		if g.UIBatch {
+			uiBit = 1 << 15
+		}
+		h ^= uint64(g.Shader) | (uint64(g.Flags) << 8) | uiBit | (uint64(g.LayerID) << 16) | (uint64(g.Start) << 32)
 		h *= fnvPrime
 		h ^= uint64(g.Count)
 		h *= fnvPrime

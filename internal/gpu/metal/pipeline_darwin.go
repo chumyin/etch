@@ -23,6 +23,10 @@ const (
 	psoGlyphMaskIndexed
 	psoGlyphMaskBindless
 	psoGlyphMaskBindlessIndexed
+	psoUIBatch
+	psoUIBatchIndexed
+	psoUIBatchBindless
+	psoUIBatchBindlessIndexed
 	psoGlyphColor
 	psoGlyphColorIndexed
 	psoGlyphColorBindless
@@ -185,6 +189,7 @@ func usesClipSpecialization(kind psoKind) bool {
 	case psoRectShadow, psoRectShadowIndexed,
 		psoSDFRich, psoSDFRichIndexed,
 		psoGlyphMask, psoGlyphMaskIndexed, psoGlyphMaskBindless, psoGlyphMaskBindlessIndexed,
+		psoUIBatch, psoUIBatchIndexed, psoUIBatchBindless, psoUIBatchBindlessIndexed,
 		psoGlyphColor, psoGlyphColorIndexed, psoGlyphColorBindless, psoGlyphColorBindlessIndexed,
 		psoGlyphSubpixel,
 		psoImage, psoImageIndexed, psoImageYCbCr, psoImageBindless, psoImageBindlessIndexed,
@@ -324,6 +329,14 @@ func psoShaderSpec(kind psoKind) (vs, fs string, blend psoBlendMode, colorMask u
 		return "vs_quad", "fs_glyph_mask_bindless", blendPremul, mtlColorWriteMaskAll
 	case psoGlyphMaskBindlessIndexed:
 		return "vs_quad_indexed", "fs_glyph_mask_bindless", blendPremul, mtlColorWriteMaskAll
+	case psoUIBatch:
+		return "vs_ui_batch", "fs_ui_batch", blendPremul, mtlColorWriteMaskAll
+	case psoUIBatchIndexed:
+		return "vs_ui_batch_indexed", "fs_ui_batch", blendPremul, mtlColorWriteMaskAll
+	case psoUIBatchBindless:
+		return "vs_ui_batch", "fs_ui_batch_bindless", blendPremul, mtlColorWriteMaskAll
+	case psoUIBatchBindlessIndexed:
+		return "vs_ui_batch_indexed", "fs_ui_batch_bindless", blendPremul, mtlColorWriteMaskAll
 	case psoGlyphColor:
 		return "vs_quad", "fs_glyph_color", blendPremul, mtlColorWriteMaskAll
 	case psoGlyphColorIndexed:

@@ -256,6 +256,10 @@ func (r *Renderer) encodeBatches(
 			runBounds = t.batchBounds[i]
 		}
 
+		var cullClip image.Rectangle
+		var ok bool
+		var hasBatchArea bool
+
 		if isOpaque {
 			kind = psoSolidOpaque
 		} else if batch.Shader == scene.ShaderCustom {
@@ -333,108 +337,257 @@ func (r *Renderer) encodeBatches(
 				continue
 			}
 
-			// P2.1: Coalesce contiguous multi-page glyph / cached image runs (< 64) via bindless descriptor array.
-			if (batch.Shader == scene.ShaderGlyphMask || batch.Shader == scene.ShaderGlyphColor || (batch.Shader == scene.ShaderImage && batch.AtlasKind == scene.ImageSourceCache)) &&
-				batch.AtlasPage < 64 && batch.Clip != scene.ClipStencil &&
-				(batch.Clip == scene.ClipNone || (!layer.HasClipChain() && layer.ClipTier() == batch.Clip)) {
-				endIdx := i
-				multiPage := false
-				prevPage := batch.AtlasPage
-				prevEnd := runStart + runCount
-				for j := i + 1; j < len(batches); j++ {
-					nb := batches[j]
-					if nb.Range.Count == 0 || int(nb.LayerID) >= len(plan.Layers) {
+			cullClip, ok = batchScreenRect(runBounds, runUnbounded, layer, scale, batchClip)
+			if !ok {
+				continue
+			}
+			for _, dr := range r.dirtyRects {
+				if !cullClip.Intersect(dr).Empty() {
+					hasBatchArea = true
+					break
+				}
+			}
+			if !hasBatchArea {
+				continue
+			}
+
+		// Coalesce contiguous visible UI batches:
+		// 1) Mixed ShaderSDF + ShaderGlyphMask (< 64 pages) via unified psoUIBatch / psoUIBatchBindless.
+		// 2) Same-shader multi-page ShaderGlyphColor / cached ShaderImage via bindless arrays.
+		if !isOpaque && (batch.Shader == scene.ShaderSDF || batch.Shader == scene.ShaderGlyphMask) &&
+			batch.AtlasKind == scene.AtlasMask && batch.Flags&scene.BatchFlag3D == 0 && batch.Clip != scene.ClipStencil &&
+			(batch.Clip == scene.ClipNone || (!layer.HasClipChain() && layer.ClipTier() == batch.Clip)) &&
+			(batch.Shader != scene.ShaderGlyphMask || batch.AtlasPage < 64) {
+			hasSDF := batch.Shader == scene.ShaderSDF
+			hasGlyph := batch.Shader == scene.ShaderGlyphMask
+			var glyphPages uint64
+			var firstGlyphTex id
+			var firstGlyphPage uint16
+			multiGlyphPage := false
+			if hasGlyph {
+				glyphPages |= uint64(1) << batch.AtlasPage
+				firstGlyphTex = tex
+				firstGlyphPage = uint16(batch.AtlasPage)
+			}
+			endIdx := i
+			prevEnd := runStart + runCount
+			for j := i + 1; j < len(batches); j++ {
+				nb := batches[j]
+				if nb.Range.Count == 0 || int(nb.LayerID) >= len(plan.Layers) {
+					break
+				}
+				if nb.Range.Start != prevEnd ||
+					(nb.Shader != scene.ShaderSDF && nb.Shader != scene.ShaderGlyphMask) ||
+					nb.AtlasKind != scene.AtlasMask ||
+					nb.Clip != batch.Clip ||
+					nb.Flags&scene.BatchFlag3D != 0 ||
+					(t.needDepth && nb.Flags&scene.BatchFlagOpaque != 0) {
+					break
+				}
+				if nb.Shader == scene.ShaderGlyphMask && nb.AtlasPage >= 64 {
+					break
+				}
+				nl := plan.Layers[nb.LayerID]
+				if !nl.Visible() || nl.Opacity <= 0 {
+					break
+				}
+				if nb.Clip != scene.ClipNone {
+					if nb.LayerID != batch.LayerID {
 						break
 					}
-					if nb.Range.Start != prevEnd ||
-						nb.Shader != batch.Shader ||
-						nb.AtlasKind != batch.AtlasKind ||
-						nb.Clip != batch.Clip ||
-						nb.AtlasPage >= 64 ||
-						(t.needDepth && nb.Flags&scene.BatchFlagOpaque != 0) {
-						break
-					}
-					nl := plan.Layers[nb.LayerID]
-					if !nl.Visible() || nl.Opacity <= 0 {
-						break
-					}
-					if nb.Clip != scene.ClipNone {
-						if nb.LayerID != batch.LayerID {
-							break
-						}
-					} else if nl.HasClipChain() || nl.ClipTier() != scene.ClipNone {
-						break
-					}
-					if t.needDepth && j < len(t.orders) && t.orders[j] != t.orders[j-1]+batches[j-1].Range.Count {
-						break
-					}
-					var nextTex id
-					if nb.Shader == scene.ShaderImage {
-						nextTex = r.store.imageTexture(uint16(nb.AtlasPage))
-					} else {
-						nextTex = r.store.atlasTexture(nb.AtlasKind, uint16(nb.AtlasPage))
-					}
+				} else if nl.HasClipChain() || nl.ClipTier() != scene.ClipNone {
+					break
+				}
+				if t.needDepth && j < len(t.orders) && t.orders[j] != t.orders[j-1]+batches[j-1].Range.Count {
+					break
+				}
+				var nextTex id
+				if nb.Shader == scene.ShaderGlyphMask {
+					nextTex = r.store.atlasTexture(scene.AtlasMask, uint16(nb.AtlasPage))
 					if nextTex == 0 {
 						break
 					}
-					if nb.AtlasPage != prevPage {
-						multiPage = true
-					}
-					prevEnd += nb.Range.Count
-					endIdx = j
 				}
-				if multiPage {
-					useBindless = true
-					runCount = prevEnd - runStart
-					for s := range 64 {
-						r.binds.ftexs[s] = uintptr(r.store.whiteTex)
+				nbUnbounded := nb.Flags&scene.BatchFlagUnbounded != 0 || j >= len(t.batchBounds)
+				var nbBounds geom.RectF
+				if !nbUnbounded {
+					nbBounds = t.batchBounds[j]
+				}
+				nbCull, nbOK := batchScreenRect(nbBounds, nbUnbounded, nl, scale, batchClip)
+				if !nbOK {
+					break
+				}
+				nbVis := false
+				for _, dr := range r.dirtyRects {
+					if !nbCull.Intersect(dr).Empty() {
+						nbVis = true
+						break
 					}
-					for k := i; k <= endIdx; k++ {
-						kb := batches[k]
-						var kt id
-						if kb.Shader == scene.ShaderImage {
-							kt = r.store.imageTexture(uint16(kb.AtlasPage))
-						} else {
-							kt = r.store.atlasTexture(kb.AtlasKind, uint16(kb.AtlasPage))
-						}
-						if kt != 0 {
-							r.binds.ftexs[kb.AtlasPage] = uintptr(kt)
-						}
-						if !runUnbounded {
-							if k < len(t.batchBounds) && kb.LayerID == batch.LayerID && kb.Flags&scene.BatchFlagUnbounded == 0 && t.batchBounds[k].W > 0 && t.batchBounds[k].H > 0 {
-								runBounds = rectUnionF(runBounds, t.batchBounds[k])
+				}
+				if !nbVis {
+					break
+				}
+				cullClip = cullClip.Union(nbCull)
+				if nb.Shader == scene.ShaderSDF {
+					hasSDF = true
+				} else {
+					hasGlyph = true
+					p := uint16(nb.AtlasPage)
+					if firstGlyphTex == 0 {
+						firstGlyphTex = nextTex
+						firstGlyphPage = p
+					} else if p != firstGlyphPage {
+						multiGlyphPage = true
+					}
+					glyphPages |= uint64(1) << p
+				}
+				prevEnd += nb.Range.Count
+				endIdx = j
+			}
+			if endIdx > i {
+				runCount = prevEnd - runStart
+				if hasSDF && hasGlyph {
+					if multiGlyphPage {
+						for s := range 64 {
+							if glyphPages&(uint64(1)<<s) != 0 {
+								if pt := r.store.atlasTexture(scene.AtlasMask, uint16(s)); pt != 0 {
+									r.binds.ftexs[s] = uintptr(pt)
+								} else {
+									r.binds.ftexs[s] = uintptr(r.store.whiteTex)
+								}
 							} else {
-								runUnbounded = true
+								r.binds.ftexs[s] = uintptr(r.store.whiteTex)
 							}
 						}
+						useBindless = true
+						kind = psoUIBatchBindless
+						tex = 0
+					} else {
+						kind = psoUIBatch
+						tex = firstGlyphTex
 					}
-					switch batch.Shader {
-					case scene.ShaderGlyphMask:
-						kind = psoGlyphMaskBindless
-					case scene.ShaderGlyphColor:
-						kind = psoGlyphColorBindless
-					case scene.ShaderImage:
-						kind = psoImageBindless
+				} else if hasGlyph && multiGlyphPage {
+					for s := range 64 {
+						if glyphPages&(uint64(1)<<s) != 0 {
+							if pt := r.store.atlasTexture(scene.AtlasMask, uint16(s)); pt != 0 {
+								r.binds.ftexs[s] = uintptr(pt)
+							} else {
+								r.binds.ftexs[s] = uintptr(r.store.whiteTex)
+							}
+						} else {
+							r.binds.ftexs[s] = uintptr(r.store.whiteTex)
+						}
 					}
+					useBindless = true
+					kind = psoGlyphMaskBindless
 					tex = 0
-					i = endIdx
+				}
+				i = endIdx
+			}
+		} else if (batch.Shader == scene.ShaderGlyphColor || (batch.Shader == scene.ShaderImage && batch.AtlasKind == scene.ImageSourceCache)) &&
+			batch.AtlasPage < 64 && batch.Clip != scene.ClipStencil &&
+			(batch.Clip == scene.ClipNone || (!layer.HasClipChain() && layer.ClipTier() == batch.Clip)) {
+			endIdx := i
+			multiPage := false
+			prevPage := batch.AtlasPage
+			prevEnd := runStart + runCount
+			for j := i + 1; j < len(batches); j++ {
+				nb := batches[j]
+				if nb.Range.Count == 0 || int(nb.LayerID) >= len(plan.Layers) {
+					break
+				}
+				if nb.Range.Start != prevEnd ||
+					nb.Shader != batch.Shader ||
+					nb.AtlasKind != batch.AtlasKind ||
+					nb.Clip != batch.Clip ||
+					nb.AtlasPage >= 64 ||
+					(t.needDepth && nb.Flags&scene.BatchFlagOpaque != 0) {
+					break
+				}
+				nl := plan.Layers[nb.LayerID]
+				if !nl.Visible() || nl.Opacity <= 0 {
+					break
+				}
+				if nb.Clip != scene.ClipNone {
+					if nb.LayerID != batch.LayerID {
+						break
+					}
+				} else if nl.HasClipChain() || nl.ClipTier() != scene.ClipNone {
+					break
+				}
+				if t.needDepth && j < len(t.orders) && t.orders[j] != t.orders[j-1]+batches[j-1].Range.Count {
+					break
+				}
+				var nextTex id
+				if nb.Shader == scene.ShaderImage {
+					nextTex = r.store.imageTexture(uint16(nb.AtlasPage))
+				} else {
+					nextTex = r.store.atlasTexture(nb.AtlasKind, uint16(nb.AtlasPage))
+				}
+				if nextTex == 0 {
+					break
+				}
+				if nb.AtlasPage != prevPage {
+					multiPage = true
+				}
+				prevEnd += nb.Range.Count
+				endIdx = j
+			}
+			if multiPage {
+				useBindless = true
+				runCount = prevEnd - runStart
+				for s := range 64 {
+					r.binds.ftexs[s] = uintptr(r.store.whiteTex)
+				}
+				for k := i; k <= endIdx; k++ {
+					kb := batches[k]
+					var kt id
+					if kb.Shader == scene.ShaderImage {
+						kt = r.store.imageTexture(uint16(kb.AtlasPage))
+					} else {
+						kt = r.store.atlasTexture(kb.AtlasKind, uint16(kb.AtlasPage))
+					}
+					if kt != 0 {
+						r.binds.ftexs[kb.AtlasPage] = uintptr(kt)
+					}
+					if !runUnbounded {
+						if k < len(t.batchBounds) && kb.LayerID == batch.LayerID && kb.Flags&scene.BatchFlagUnbounded == 0 && t.batchBounds[k].W > 0 && t.batchBounds[k].H > 0 {
+							runBounds = rectUnionF(runBounds, t.batchBounds[k])
+						} else {
+							runUnbounded = true
+						}
+					}
+				}
+				switch batch.Shader {
+				case scene.ShaderGlyphColor:
+					kind = psoGlyphColorBindless
+				case scene.ShaderImage:
+					kind = psoImageBindless
+				}
+				tex = 0
+				i = endIdx
+				cullClip, ok = batchScreenRect(runBounds, runUnbounded, layer, scale, batchClip)
+				if !ok {
+					continue
 				}
 			}
 		}
+		}
 
-		cullClip, ok := batchScreenRect(runBounds, runUnbounded, layer, scale, batchClip)
-		if !ok {
-			continue
-		}
-		hasBatchArea := false
-		for _, dr := range r.dirtyRects {
-			if !cullClip.Intersect(dr).Empty() {
-				hasBatchArea = true
-				break
+		if isOpaque || isCustom {
+			cullClip, ok = batchScreenRect(runBounds, runUnbounded, layer, scale, batchClip)
+			if !ok {
+				continue
 			}
-		}
-		if !hasBatchArea {
-			continue
+			for _, dr := range r.dirtyRects {
+				if !cullClip.Intersect(dr).Empty() {
+					hasBatchArea = true
+					break
+				}
+			}
+			if !hasBatchArea {
+				continue
+			}
 		}
 
 		if isCustom && readsBackdrop && int(runStart) < len(plan.Primitives) {

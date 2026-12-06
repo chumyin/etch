@@ -634,6 +634,9 @@ func (r *Renderer) canUseIndirectGroups(plan *scene.FramePlan) bool {
 	var seenImgSamp [64]uint8
 	for gi := range plan.IndirectGroups {
 		g := plan.IndirectGroups[gi]
+		if g.UIBatch {
+			return false
+		}
 		if g.Shader == scene.ShaderCustom {
 			return false
 		}

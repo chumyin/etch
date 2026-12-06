@@ -254,6 +254,12 @@ func indexedPSOKind(g scene.IndirectGroup, needDepth bool) psoKind {
 	if needDepth && g.Flags&scene.BatchFlagOpaque != 0 {
 		return psoSolidOpaqueIndexed
 	}
+	if g.UIBatch {
+		if g.Bindless {
+			return psoUIBatchBindlessIndexed
+		}
+		return psoUIBatchIndexed
+	}
 	switch g.Shader {
 	case scene.ShaderSDFRich:
 		return psoSDFRichIndexed

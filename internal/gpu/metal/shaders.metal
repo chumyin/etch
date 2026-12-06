@@ -157,6 +157,7 @@ static_assert(__builtin_offsetof(BrushGPU, color0) == 24, "BrushGPU.color0 offse
 static_assert(__builtin_offsetof(BrushGPU, color1) == 40, "BrushGPU.color1 offset must match Go");
 static_assert(__builtin_offsetof(BrushGPU, stops) == 56, "BrushGPU.stops offset must match Go");
 
+constant uint8_t  PRIM_KIND_GLYPH           = 1u;
 constant uint8_t  PRIM_KIND_SHADOW          = 3u;
 constant uint8_t  PRIM_KIND_DECORATION      = 6u;
 
@@ -268,6 +269,20 @@ struct SDFOut {
     float2   local_px;
     half4    color0      [[flat]];
     half4    color1      [[flat]];
+    float4   center_half [[flat]];
+    float4   radii       [[flat]];
+    float2   extra_px    [[flat]];
+    uint     prim_id     [[flat]];
+    uint8_t  kind        [[flat]];
+};
+
+struct UIBatchOut {
+    float4   position    [[position]];
+    float2   local_px;
+    float2   norm_uv;
+    half4    color0      [[flat]];
+    half4    color1      [[flat]];
+    float4   uv_rect     [[flat]];
     float4   center_half [[flat]];
     float4   radii       [[flat]];
     float2   extra_px    [[flat]];
@@ -953,6 +968,75 @@ vertex SDFOut vs_sdf_fast_indexed(
     return emit_sdf_fast_ex(vid, visIndices[iid], visDepths[iid], true, prims, layers, params, xforms3d, u);
 }
 
+inline UIBatchOut emit_ui_batch_ex(
+    uint vid,
+    uint iid,
+    float z_override,
+    bool use_z_override,
+    device const PrimitiveGPU *prims,
+    device const LayerGPU *layers,
+    device const ParamEntryGPU *params,
+    device const Transform3DGPU *xforms3d,
+    constant FrameUniforms &u
+) {
+    device const PrimitiveGPU &p = prims[iid];
+    UIBatchOut out;
+    if (p.kind == PRIM_KIND_GLYPH) {
+        QuadOut q = emit_quad_ex(vid, iid, z_override, use_z_override, prims, layers, params, xforms3d, u, 1.0f);
+        out.position = q.position;
+        out.local_px = q.local_px;
+        out.norm_uv = q.norm_uv;
+        out.color0 = q.color0;
+        out.color1 = half4(0.0h);
+        out.uv_rect = q.uv_rect;
+        out.center_half = float4(0.0f);
+        out.radii = float4(0.0f);
+        out.extra_px = float2(0.0f);
+        out.prim_id = q.prim_id;
+        out.kind = PRIM_KIND_GLYPH;
+        return out;
+    }
+    SDFOut s = emit_sdf_fast_ex(vid, iid, z_override, use_z_override, prims, layers, params, xforms3d, u);
+    out.position = s.position;
+    out.local_px = s.local_px;
+    out.norm_uv = float2(0.0f);
+    out.color0 = s.color0;
+    out.color1 = s.color1;
+    out.uv_rect = float4(0.0f);
+    out.center_half = s.center_half;
+    out.radii = s.radii;
+    out.extra_px = s.extra_px;
+    out.prim_id = s.prim_id;
+    out.kind = s.kind;
+    return out;
+}
+
+vertex UIBatchOut vs_ui_batch(
+    uint vid [[vertex_id]],
+    uint iid [[instance_id]],
+    device const PrimitiveGPU *prims [[buffer(0)]],
+    device const LayerGPU *layers [[buffer(1)]],
+    device const ParamEntryGPU *params [[buffer(2)]],
+    device const Transform3DGPU *xforms3d [[buffer(3)]],
+    constant FrameUniforms &u [[buffer(4)]]
+) {
+    return emit_ui_batch_ex(vid, iid, 0.0f, false, prims, layers, params, xforms3d, u);
+}
+
+vertex UIBatchOut vs_ui_batch_indexed(
+    uint vid [[vertex_id]],
+    uint iid [[instance_id]],
+    device const PrimitiveGPU *prims [[buffer(0)]],
+    device const LayerGPU *layers [[buffer(1)]],
+    device const ParamEntryGPU *params [[buffer(2)]],
+    device const Transform3DGPU *xforms3d [[buffer(3)]],
+    constant FrameUniforms &u [[buffer(4)]],
+    device const uint32_t *visIndices [[buffer(5)]],
+    device const float *visDepths [[buffer(6)]]
+) {
+    return emit_ui_batch_ex(vid, visIndices[iid], visDepths[iid], true, prims, layers, params, xforms3d, u);
+}
+
 inline float srgb_to_linear_c(float c) {
     c = clamp(c, 0.0f, 1.0f);
     return (c <= 0.04045f) ? (c * (1.0f / 12.92f)) : pow((c + 0.055f) * (1.0f / 1.055f), 2.4f);
@@ -1419,6 +1503,110 @@ fragment half4 fs_glyph_mask_bindless(
         discard_fragment();
     }
     return in.color0 * (kHasClip ? (cov * half(clip_cov)) : cov);
+}
+
+inline half4 eval_ui_batch_sdf(UIBatchOut in, float clip_cov) {
+    if (in.kind == PRIM_KIND_SHADOW) {
+        float2 half_size = max(in.center_half.zw + in.extra_px.y, 0.0f);
+        float4 s_radii = max(in.radii + in.extra_px.y, 0.0f);
+        float d = sd_rounded_box(in.local_px - in.center_half.xy, half_size, s_radii);
+        float cov = eval_shadow_cov(d, in.extra_px.x);
+        if (cov <= 0.0f) {
+            discard_fragment();
+        }
+        return in.color0 * half(kHasClip ? (cov * clip_cov) : cov);
+    }
+
+    float dist = sd_rounded_box(in.local_px - in.center_half.xy, in.center_half.zw, in.radii);
+    float cov_out = clamp(0.5f - dist, 0.0f, 1.0f);
+    if (cov_out <= 0.0f) {
+        discard_fragment();
+    }
+
+    half4 out_col;
+    if (in.extra_px.x > 0.0f) {
+        float cov_in = clamp(0.5f - (dist + in.extra_px.x), 0.0f, 1.0f);
+        float w_border = max(cov_out - cov_in, 0.0f);
+        half4 b = in.color1 * half(w_border);
+        half f_w = max(half(cov_out) - b.a, half(0.0h));
+        out_col = b + in.color0 * f_w;
+    } else {
+        out_col = in.color0 * half(cov_out);
+    }
+    return kHasClip ? (out_col * half(clip_cov)) : out_col;
+}
+
+fragment half4 fs_ui_batch(
+    UIBatchOut in [[stage_in]],
+    device const PrimitiveGPU *prims [[buffer(0)]],
+    device const LayerGPU *layers [[buffer(1)]],
+    device const ParamEntryGPU *params [[buffer(2)]],
+    constant FrameUniforms &u [[buffer(3)]],
+    device const ClipNodeGPU *clips [[buffer(4)]],
+    texture2d<half> atlasTex [[texture(0)]],
+    texture2d<half> clipMaskTex [[texture(1)]],
+    sampler samp [[sampler(0)]]
+) {
+    (void)params;
+    if (in.kind == PRIM_KIND_GLYPH && (any(in.norm_uv < 0.0f) || any(in.norm_uv >= 1.0f))) {
+        discard_fragment();
+    }
+    float clip_cov = 1.0f;
+    if (kHasClip) {
+        device const PrimitiveGPU &p = prims[in.prim_id];
+        device const LayerGPU &layer = layers[p.layer_id];
+        float2 px = in.position.xy + float2(u.pass_origin_x, u.pass_origin_y);
+        clip_cov = eval_layer_clip(layer, clips, u.clip_count, u.scale, px, clipMaskTex, samp, u.flags);
+        if (clip_cov <= 0.0f) {
+            discard_fragment();
+        }
+    }
+    if (in.kind == PRIM_KIND_GLYPH) {
+        float2 uv = clamp_atlas_uv(in.uv_rect, in.norm_uv, float2(atlasTex.get_width(), atlasTex.get_height()));
+        half cov = atlasTex.sample(samp, uv).r;
+        if (cov <= 0.0h) {
+            discard_fragment();
+        }
+        return in.color0 * (kHasClip ? (cov * half(clip_cov)) : cov);
+    }
+    return eval_ui_batch_sdf(in, clip_cov);
+}
+
+fragment half4 fs_ui_batch_bindless(
+    UIBatchOut in [[stage_in]],
+    device const PrimitiveGPU *prims [[buffer(0)]],
+    device const LayerGPU *layers [[buffer(1)]],
+    device const ParamEntryGPU *params [[buffer(2)]],
+    constant FrameUniforms &u [[buffer(3)]],
+    device const ClipNodeGPU *clips [[buffer(4)]],
+    texture2d<half> clipMaskTex [[texture(1)]],
+    array<texture2d<half>, 64> bindlessTex [[texture(2)]],
+    sampler samp [[sampler(0)]]
+) {
+    (void)params;
+    if (in.kind == PRIM_KIND_GLYPH && (any(in.norm_uv < 0.0f) || any(in.norm_uv >= 1.0f))) {
+        discard_fragment();
+    }
+    device const PrimitiveGPU &p = prims[in.prim_id];
+    float clip_cov = 1.0f;
+    if (kHasClip) {
+        device const LayerGPU &layer = layers[p.layer_id];
+        float2 px = in.position.xy + float2(u.pass_origin_x, u.pass_origin_y);
+        clip_cov = eval_layer_clip(layer, clips, u.clip_count, u.scale, px, clipMaskTex, samp, u.flags);
+        if (clip_cov <= 0.0f) {
+            discard_fragment();
+        }
+    }
+    if (in.kind == PRIM_KIND_GLYPH) {
+        texture2d<half> atlasTex = bindlessTex[min(uint(p.aux_id), 63u)];
+        float2 uv = clamp_atlas_uv(in.uv_rect, in.norm_uv, float2(atlasTex.get_width(), atlasTex.get_height()));
+        half cov = atlasTex.sample(samp, uv).r;
+        if (cov <= 0.0h) {
+            discard_fragment();
+        }
+        return in.color0 * (kHasClip ? (cov * half(clip_cov)) : cov);
+    }
+    return eval_ui_batch_sdf(in, clip_cov);
 }
 
 fragment half4 fs_glyph_color(
