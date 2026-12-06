@@ -48,6 +48,32 @@ func (tv *TestView) Click(n Node) {
 	tv.ClickAt(cx, cy)
 }
 
+// ClickTestID finds testID and clicks its center.
+func (tv *TestView) ClickTestID(t testing.TB, testID string) {
+	t.Helper()
+	tv.Click(tv.MustFindByTestID(t, testID))
+}
+
+// RightClickAt dispatches a secondary mouse click (button=2) at (x, y) in DIPs and steps one frame.
+func (tv *TestView) RightClickAt(x, y float64) {
+	if tv == nil || tv.Harness == nil {
+		return
+	}
+	tv.Advance(time.Millisecond)
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: x, Y: y})
+	tv.Advance(time.Millisecond)
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: x, Y: y, Button: 2, Clicks: 1})
+	tv.Advance(16 * time.Millisecond)
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: x, Y: y, Button: 2, Clicks: 1})
+	tv.StepFrame(16 * time.Millisecond)
+}
+
+// RightClick dispatches a secondary mouse click at the center of n.
+func (tv *TestView) RightClick(n Node) {
+	cx, cy := n.Center()
+	tv.RightClickAt(cx, cy)
+}
+
 // DoubleClick dispatches two rapid primary clicks at the center of n.
 func (tv *TestView) DoubleClick(n Node) {
 	if tv == nil || tv.Harness == nil {
@@ -109,6 +135,7 @@ func (tv *TestView) Wheel(x, y, dx, dy float64) {
 }
 
 // PressKey sends KeyPressed followed by KeyReleased with optional modifier bitmasks, then steps one frame.
+// For printable ASCII keys without Ctrl/Alt/Super modifiers, Text is populated automatically.
 func (tv *TestView) PressKey(key input.Key, mods ...input.Modifiers) {
 	if tv == nil || tv.Harness == nil {
 		return
@@ -117,11 +144,33 @@ func (tv *TestView) PressKey(key input.Key, mods ...input.Modifiers) {
 	for _, mod := range mods {
 		m |= mod
 	}
+	txt := printableASCIIKeyText(key, m)
 	tv.Advance(time.Millisecond)
-	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: key, Mods: m})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: key, Mods: m, Text: txt})
 	tv.Advance(16 * time.Millisecond)
 	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyReleased, Key: key, Mods: m})
 	tv.StepFrame(16 * time.Millisecond)
+}
+
+func printableASCIIKeyText(key input.Key, mods input.Modifiers) string {
+	if mods&(input.ModCtrl|input.ModAlt|input.ModSuper) != 0 {
+		return ""
+	}
+	shift := mods&input.ModShift != 0
+	if key >= input.KeyA && key <= input.KeyZ {
+		base := byte('a')
+		if shift {
+			base = 'A'
+		}
+		return string(base + byte(key-input.KeyA))
+	}
+	if key >= input.Key0 && key <= input.Key9 && !shift {
+		return string(byte('0') + byte(key-input.Key0))
+	}
+	if key == input.KeySpace {
+		return " "
+	}
+	return ""
 }
 
 // TypeText delivers a committed text input string and steps one frame.
@@ -134,6 +183,14 @@ func (tv *TestView) TypeText(s string) {
 	tv.StepFrame(16 * time.Millisecond)
 }
 
+// TypeInto clicks the node matching testID to focus it and types s.
+func (tv *TestView) TypeInto(t testing.TB, testID, s string) {
+	t.Helper()
+	n := tv.MustFindByTestID(t, testID)
+	tv.Click(n)
+	tv.TypeText(s)
+}
+
 // Focus moves keyboard focus onto key and steps one frame.
 func (tv *TestView) Focus(key ui.NodeKey) {
 	if tv == nil || tv.View == nil {
@@ -141,6 +198,13 @@ func (tv *TestView) Focus(key ui.NodeKey) {
 	}
 	tv.View.Focus(key)
 	tv.StepFrame(16 * time.Millisecond)
+}
+
+// FocusTestID finds testID and focuses its UI node.
+func (tv *TestView) FocusTestID(t testing.TB, testID string) {
+	t.Helper()
+	n := tv.MustFindByTestID(t, testID)
+	tv.Focus(n.Key)
 }
 
 // Tab dispatches a Tab (or Shift+Tab when shift is true) key press and steps one frame.
@@ -234,6 +298,15 @@ func (tv *TestView) SetHighContrast(hc bool) {
 	tv.OverrideEnv(engine.EnvOverride{HighContrast: &hc})
 }
 
+// ResetEnvOverrides clears all surface environment overrides and steps one frame.
+func (tv *TestView) ResetEnvOverrides() {
+	if tv == nil || tv.Harness == nil || tv.Harness.Surface == nil {
+		return
+	}
+	tv.Harness.Surface.ClearEnvOverrides()
+	tv.StepFrame(16 * time.Millisecond)
+}
+
 // WaitTasksCtx drives frames until all ui.Task goroutines on tv finish and animations settle, or ctx expires.
 func (tv *TestView) WaitTasksCtx(ctx context.Context) error {
 	if tv == nil || tv.View == nil {
@@ -242,6 +315,8 @@ func (tv *TestView) WaitTasksCtx(ctx context.Context) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	ticker := time.NewTicker(time.Millisecond)
+	defer ticker.Stop()
 	for {
 		tv.StepFrame(16 * time.Millisecond)
 		if tv.View.ActiveTasks() == 0 {
@@ -250,10 +325,35 @@ func (tv *TestView) WaitTasksCtx(ctx context.Context) error {
 				return nil
 			}
 		}
-		if err := ctx.Err(); err != nil {
-			return fmt.Errorf("uitest WaitTasksCtx (%d active tasks): %w", tv.View.ActiveTasks(), err)
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("uitest WaitTasksCtx (%d active tasks): %w", tv.View.ActiveTasks(), ctx.Err())
+		case <-ticker.C:
 		}
-		time.Sleep(time.Millisecond)
+	}
+}
+
+// WaitFor drives frames until pred returns true or timeout elapses, failing t on timeout.
+func (tv *TestView) WaitFor(t testing.TB, timeout time.Duration, pred func() bool) {
+	t.Helper()
+	if pred == nil {
+		return
+	}
+	if timeout <= 0 {
+		timeout = 2 * time.Second
+	}
+	deadline := time.Now().Add(timeout)
+	ticker := time.NewTicker(time.Millisecond)
+	defer ticker.Stop()
+	for {
+		tv.StepFrame(16 * time.Millisecond)
+		if pred() {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("uitest.WaitFor: condition remained false after %s", timeout)
+		}
+		<-ticker.C
 	}
 }
 

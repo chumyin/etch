@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/ekesti/etch/rt/engine"
+	"github.com/ekesti/etch/rt/probe"
 	"github.com/ekesti/etch/sys/input"
 )
 
@@ -54,24 +55,31 @@ Commands:
 // ParseTraceEvents reads either a JSON array of engine.TraceEvent or a
 // {"events":[...]} envelope as produced by `etch ctl trace stop`.
 func ParseTraceEvents(data []byte) ([]engine.TraceEvent, error) {
+	ev, _, err := ParseTraceFile(data)
+	return ev, err
+}
+
+// ParseTraceFile decodes recorded TraceEvents and optional FrameRecords from a trace JSON payload.
+func ParseTraceFile(data []byte) ([]engine.TraceEvent, []probe.FrameRecord, error) {
 	data = bytes.TrimSpace(data)
 	if len(data) == 0 {
-		return nil, errors.New("empty trace input")
+		return nil, nil, errors.New("empty trace input")
 	}
 	if data[0] == '[' {
 		var out []engine.TraceEvent
 		if err := json.Unmarshal(data, &out); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
-		return out, nil
+		return out, nil, nil
 	}
 	var env struct {
 		Events []engine.TraceEvent `json:"events"`
+		Frames []probe.FrameRecord `json:"frames"`
 	}
 	if err := json.Unmarshal(data, &env); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return env.Events, nil
+	return env.Events, env.Frames, nil
 }
 
 type perfettoTrace struct {
@@ -83,15 +91,20 @@ type perfettoEvent struct {
 	Cat  string         `json:"cat"`
 	Ph   string         `json:"ph"`
 	Ts   int64          `json:"ts"`
+	Dur  int64          `json:"dur,omitempty"`
 	Pid  int            `json:"pid"`
 	Tid  int            `json:"tid"`
 	Args map[string]any `json:"args,omitempty"`
 }
 
 // ExportPerfettoJSON converts recorded TraceEvents into Chrome/Perfetto Trace Event Format.
-func ExportPerfettoJSON(events []engine.TraceEvent) ([]byte, error) {
+func ExportPerfettoJSON(events []engine.TraceEvent, frames ...[]probe.FrameRecord) ([]byte, error) {
+	var frameList []probe.FrameRecord
+	if len(frames) > 0 {
+		frameList = frames[0]
+	}
 	out := perfettoTrace{
-		TraceEvents: make([]perfettoEvent, 0, len(events)),
+		TraceEvents: make([]perfettoEvent, 0, len(events)+len(frameList)),
 	}
 	for _, te := range events {
 		args := map[string]any{
@@ -122,48 +135,102 @@ func ExportPerfettoJSON(events []engine.TraceEvent) ([]byte, error) {
 			Args: args,
 		})
 	}
+	for _, fr := range frameList {
+		durUS := fr.Total.Microseconds()
+		if durUS < 0 {
+			durUS = 0
+		}
+		out.TraceEvents = append(out.TraceEvents, perfettoEvent{
+			Name: "frame",
+			Cat:  "frame",
+			Ph:   "X",
+			Ts:   fr.Timestamp.Microseconds(),
+			Dur:  durUS,
+			Pid:  1,
+			Tid:  2,
+			Args: map[string]any{
+				"seq":   fr.Seq,
+				"draws": fr.Draws,
+			},
+		})
+	}
 	return json.MarshalIndent(out, "", "  ")
 }
 
-// GenerateUITest formats a runnable Go test targeting github.com/ekesti/etch/ui/uitest.
-func GenerateUITest(events []engine.TraceEvent, pkgName, testName string) ([]byte, error) {
+// GenerateUITest formats a runnable Go helper targeting github.com/ekesti/etch/ui/uitest.
+func GenerateUITest(events []engine.TraceEvent, pkgName, funcName string) ([]byte, error) {
 	if pkgName == "" {
 		pkgName = "app_test"
 	}
-	if testName == "" {
-		testName = "TestTraceReplay"
+	if funcName == "" {
+		funcName = "replayTrace"
 	}
+
+	var body strings.Builder
+	body.WriteString("\tt.Helper()\n")
+	if len(events) > 0 {
+		body.WriteString("\tvar prevOffsetNS int64\n")
+	}
+	usesInput := false
+	for i := 0; i < len(events); i++ {
+		te := events[i]
+		// Merge adjacent primary PointerDown + PointerUp at matching coordinates into ClickAt.
+		if te.Event.Kind == input.PointerDown && te.Event.Button == 0 && te.Event.Clicks <= 1 && i+1 < len(events) {
+			next := events[i+1]
+			if next.Event.Kind == input.PointerUp && next.Event.Button == 0 &&
+				next.Event.X == te.Event.X && next.Event.Y == te.Event.Y &&
+				next.Event.Mods == te.Event.Mods {
+				fmt.Fprintf(&body, "\tif dt := %d - prevOffsetNS; dt > 0 { tv.Advance(time.Duration(dt) * time.Nanosecond) }\n", te.OffsetNS)
+				fmt.Fprintf(&body, "\tprevOffsetNS = %d\n", next.OffsetNS)
+				fmt.Fprintf(&body, "\ttv.ClickAt(%s, %s)\n", fmtFloat(te.Event.X), fmtFloat(te.Event.Y))
+				i++
+				continue
+			}
+		}
+
+		fmt.Fprintf(&body, "\tif dt := %d - prevOffsetNS; dt > 0 { tv.Advance(time.Duration(dt) * time.Nanosecond) }\n", te.OffsetNS)
+		fmt.Fprintf(&body, "\tprevOffsetNS = %d\n", te.OffsetNS)
+		switch te.Event.Kind {
+		case input.PointerMove:
+			if te.Event.Mods == 0 {
+				fmt.Fprintf(&body, "\ttv.MoveTo(%s, %s)\n", fmtFloat(te.Event.X), fmtFloat(te.Event.Y))
+				continue
+			}
+		case input.PointerScroll:
+			if te.Event.Mods == 0 {
+				fmt.Fprintf(&body, "\ttv.Wheel(%s, %s, %s, %s)\n", fmtFloat(te.Event.X), fmtFloat(te.Event.Y), fmtFloat(te.Event.DX), fmtFloat(te.Event.DY))
+				continue
+			}
+		case input.TextInput:
+			if te.Event.Text != "" && !te.Event.Replace {
+				fmt.Fprintf(&body, "\ttv.TypeText(%s)\n", strconv.Quote(te.Event.Text))
+				continue
+			}
+		}
+		usesInput = true
+		ev := te.Event
+		fmt.Fprintf(&body, "\ttv.SendEvent(input.SurfaceEvent{Kind: input.SurfaceEventKind(%d), X: %s, Y: %s, DX: %s, DY: %s, Button: %d, Clicks: %d, Key: input.Key(%d), Mods: input.Modifiers(%d), Text: %s})\n",
+			ev.Kind, fmtFloat(ev.X), fmtFloat(ev.Y), fmtFloat(ev.DX), fmtFloat(ev.DY), ev.Button, ev.Clicks, ev.Key, ev.Mods, strconv.Quote(ev.Text))
+	}
+	body.WriteString("\ttv.StepFrame(16 * time.Millisecond)\n")
+	body.WriteString("}\n")
 
 	var b strings.Builder
 	fmt.Fprintf(&b, "package %s\n\n", pkgName)
 	b.WriteString("import (\n")
 	b.WriteString("\t\"testing\"\n")
 	b.WriteString("\t\"time\"\n\n")
-	b.WriteString("\t\"github.com/ekesti/etch/sys/input\"\n")
+	if usesInput {
+		b.WriteString("\t\"github.com/ekesti/etch/sys/input\"\n")
+	}
 	b.WriteString("\t\"github.com/ekesti/etch/ui/uitest\"\n")
 	b.WriteString(")\n\n")
-	fmt.Fprintf(&b, "func %s(t *testing.T, tv *uitest.TestView) {\n", testName)
-	b.WriteString("\tt.Helper()\n")
-	b.WriteString("\tvar prevOffsetNS int64\n")
-	for _, te := range events {
-		fmt.Fprintf(&b, "\tif dt := %d - prevOffsetNS; dt > 0 { tv.Advance(time.Duration(dt) * time.Nanosecond) }\n", te.OffsetNS)
-		fmt.Fprintf(&b, "\tprevOffsetNS = %d\n", te.OffsetNS)
-		switch te.Event.Kind {
-		case input.PointerMove:
-			fmt.Fprintf(&b, "\ttv.MoveTo(%s, %s)\n", fmtFloat(te.Event.X), fmtFloat(te.Event.Y))
-		case input.PointerScroll:
-			fmt.Fprintf(&b, "\ttv.Wheel(%s, %s, %s, %s)\n", fmtFloat(te.Event.X), fmtFloat(te.Event.Y), fmtFloat(te.Event.DX), fmtFloat(te.Event.DY))
-		case input.TextInput:
-			fmt.Fprintf(&b, "\ttv.TypeText(%s)\n", strconv.Quote(te.Event.Text))
-		case input.KeyPressed:
-			fmt.Fprintf(&b, "\ttv.PressKey(input.Key(%d), input.Modifiers(%d))\n", te.Event.Key, te.Event.Mods)
-		default:
-			fmt.Fprintf(&b, "\ttv.SendEvent(input.SurfaceEvent{Kind: input.SurfaceEventKind(%d), X: %s, Y: %s, DX: %s, DY: %s, Key: input.Key(%d), Mods: input.Modifiers(%d), Text: %s})\n",
-				te.Event.Kind, fmtFloat(te.Event.X), fmtFloat(te.Event.Y), fmtFloat(te.Event.DX), fmtFloat(te.Event.DY), te.Event.Key, te.Event.Mods, strconv.Quote(te.Event.Text))
-		}
+	paramType := "testing.TB"
+	if strings.HasPrefix(funcName, "Test") {
+		paramType = "*testing.T"
 	}
-	b.WriteString("\ttv.StepFrame(16 * time.Millisecond)\n")
-	b.WriteString("}\n")
+	fmt.Fprintf(&b, "func %s(t %s, tv *uitest.TestView) {\n", funcName, paramType)
+	b.WriteString(body.String())
 
 	formatted, err := format.Source([]byte(b.String()))
 	if err != nil {
@@ -215,12 +282,12 @@ func runExport(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "etch trace export: %v\n", err)
 		return 1
 	}
-	events, err := ParseTraceEvents(raw)
+	events, frames, err := ParseTraceFile(raw)
 	if err != nil {
 		fmt.Fprintf(stderr, "etch trace export: parse %s: %v\n", inPath, err)
 		return 1
 	}
-	encoded, err := ExportPerfettoJSON(events)
+	encoded, err := ExportPerfettoJSON(events, frames)
 	if err != nil {
 		fmt.Fprintf(stderr, "etch trace export: %v\n", err)
 		return 1
@@ -245,7 +312,7 @@ func runGenTest(args []string, stdout, stderr io.Writer) int {
 	fs.SetOutput(stderr)
 	outPath := fs.String("o", "", "output Go test file path (default stdout)")
 	pkg := fs.String("pkg", "app_test", "package name for generated test")
-	name := fs.String("name", "TestTraceReplay", "test helper function name")
+	name := fs.String("name", "replayTrace", "test helper function name")
 	inPath, err := parseFlagAndPositional(fs, args)
 	if err != nil || inPath == "" {
 		if err != nil {
@@ -285,15 +352,33 @@ func runGenTest(args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
+type isBoolFlagger interface {
+	IsBoolFlag() bool
+}
+
 func parseFlagAndPositional(fs *flag.FlagSet, args []string) (string, error) {
 	var flags, pos []string
 	for i := 0; i < len(args); i++ {
 		a := args[i]
+		if a == "--" {
+			pos = append(pos, args[i+1:]...)
+			break
+		}
 		if strings.HasPrefix(a, "-") && len(a) > 1 {
 			flags = append(flags, a)
 			if !strings.Contains(a, "=") && i+1 < len(args) {
-				i++
-				flags = append(flags, args[i])
+				fName := strings.TrimLeft(a, "-")
+				fl := fs.Lookup(fName)
+				isBool := fName == "h" || fName == "help"
+				if fl != nil {
+					if bf, ok := fl.Value.(isBoolFlagger); ok && bf.IsBoolFlag() {
+						isBool = true
+					}
+				}
+				if !isBool {
+					i++
+					flags = append(flags, args[i])
+				}
 			}
 			continue
 		}

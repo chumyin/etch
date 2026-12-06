@@ -2,9 +2,11 @@ package ctl
 
 import (
 	"encoding/json"
+	"net"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -287,5 +289,70 @@ func TestControlRegistryPingCommandsAndEnvSingleton(t *testing.T) {
 	resp, err = cl.Command("overlay set hits")
 	if err != nil || !resp.OK || rec.Overlay() != probe.OverlayHits {
 		t.Fatalf("overlay set hits failed: err=%v resp=%+v overlay=%v", err, resp, rec.Overlay())
+	}
+}
+
+func TestControlServerLargePayload8MiBAndCommandDeadline(t *testing.T) {
+	unsub := RegisterRawCommand("echo-large", func(_ []string, rawArgs string) (any, error) {
+		return map[string]int{"len": len(rawArgs)}, nil
+	})
+	defer unsub()
+
+	rec := probe.NewRecorder(false)
+	srv, err := Listen("127.0.0.1:0", rec, Hooks{})
+	if err != nil {
+		t.Fatalf("Listen: %v", err)
+	}
+	defer srv.Close()
+
+	cl, err := Dial(srv.Addr())
+	if err != nil {
+		t.Fatalf("Dial: %v", err)
+	}
+	defer cl.Close()
+
+	// Payloads > 64 KiB (200 KiB) must succeed on both Client and Server scanners.
+	big := strings.Repeat("x", 200*1024)
+	resp, err := cl.Command("echo-large " + big)
+	if err != nil || !resp.OK {
+		t.Fatalf("large payload command failed: err=%v resp=%+v", err, resp)
+	}
+	var out struct {
+		Len int `json:"len"`
+	}
+	if err := json.Unmarshal(resp.Data, &out); err != nil || out.Len != len(big) {
+		t.Fatalf("echo-large len=%d (err=%v), want %d", out.Len, err, len(big))
+	}
+
+	// Unresponsive peer must fail within CommandTimeout instead of blocking forever.
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	accepted := make(chan net.Conn, 1)
+	go func() {
+		if c, aerr := ln.Accept(); aerr == nil {
+			accepted <- c
+		}
+	}()
+	slowCl, err := Dial(ln.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer slowCl.Close()
+	defer func() {
+		select {
+		case c := <-accepted:
+			_ = c.Close()
+		default:
+		}
+	}()
+	slowCl.SetCommandTimeout(60 * time.Millisecond)
+	start := time.Now()
+	if _, err := slowCl.Command("ping"); err == nil {
+		t.Fatal("expected stalled peer Command to time out")
+	} else if time.Since(start) > 500*time.Millisecond {
+		t.Fatalf("Command timeout took too long: %s", time.Since(start))
 	}
 }

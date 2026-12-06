@@ -7,29 +7,51 @@ import (
 	"fmt"
 	"net"
 	"strings"
+	"time"
+)
+
+const (
+	defaultDialTimeout    = 1 * time.Second
+	defaultCommandTimeout = 2 * time.Second
 )
 
 // Client sends live commands or consumes NDJSON streams from a probe ctl Server.
 type Client struct {
-	conn net.Conn
-	rd   *bufio.Scanner
+	conn       net.Conn
+	rd         *bufio.Scanner
+	cmdTimeout time.Duration
 }
 
 var _ DevClient = (*Client)(nil)
 
 // Dial connects to a local ctl Server at addr ("unix:///...", "/path.sock", or "127.0.0.1:PORT").
 func Dial(addr string) (*Client, error) {
+	return DialTimeout(addr, defaultDialTimeout)
+}
+
+// DialTimeout connects to a local ctl Server at addr with the specified dial timeout.
+func DialTimeout(addr string, timeout time.Duration) (*Client, error) {
 	network, target, err := parseLocalAddr(addr)
 	if err != nil {
 		return nil, err
 	}
-	conn, err := net.Dial(network, target)
+	if timeout <= 0 {
+		timeout = defaultDialTimeout
+	}
+	conn, err := net.DialTimeout(network, target, timeout)
 	if err != nil {
 		return nil, err
 	}
 	sc := bufio.NewScanner(conn)
 	sc.Buffer(make([]byte, 4096), 8*1024*1024)
-	return &Client{conn: conn, rd: sc}, nil
+	return &Client{conn: conn, rd: sc, cmdTimeout: defaultCommandTimeout}, nil
+}
+
+// SetCommandTimeout overrides the per-command I/O deadline on c (<=0 disables deadlines).
+func (c *Client) SetCommandTimeout(d time.Duration) {
+	if c != nil {
+		c.cmdTimeout = d
+	}
 }
 
 // Close closes the underlying local connection.
@@ -45,6 +67,10 @@ func (c *Client) Command(line string) (Response, error) {
 	line = strings.TrimSpace(line)
 	if line == "" {
 		return Response{}, fmt.Errorf("ctl: empty command")
+	}
+	if c.cmdTimeout > 0 && c.conn != nil {
+		_ = c.conn.SetDeadline(time.Now().Add(c.cmdTimeout))
+		defer func() { _ = c.conn.SetDeadline(time.Time{}) }()
 	}
 	if _, err := fmt.Fprintln(c.conn, line); err != nil {
 		return Response{}, err

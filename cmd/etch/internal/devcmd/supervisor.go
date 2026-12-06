@@ -125,8 +125,10 @@ type devSupervisor struct {
 	mu    sync.Mutex
 	child *childProc
 
-	buildCancelMu sync.Mutex
-	buildCancel   context.CancelFunc
+	buildCancelMu  sync.Mutex
+	buildCancel    context.CancelFunc
+	replayCancelMu sync.Mutex
+	replayCancel   chan struct{}
 }
 
 var overlayCycleOrder = []string{"off", "damage", "clips", "rebuilds", "layout", "hits", "all"}

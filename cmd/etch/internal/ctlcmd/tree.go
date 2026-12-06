@@ -36,6 +36,7 @@ type ctlTreeNode struct {
 	TestID      string  `json:"test_id,omitempty"`
 	Label       string  `json:"label,omitempty"`
 	ActiveTasks int     `json:"active_tasks,omitempty"`
+	Callsite    string  `json:"callsite,omitempty"`
 }
 
 type treeModel struct {
@@ -74,7 +75,8 @@ func (m *treeModel) matchNode(n ctlTreeNode, filterLower string) bool {
 		strings.Contains(strings.ToLower(n.Text), filterLower) ||
 		strings.Contains(strings.ToLower(n.Label), filterLower) ||
 		strings.Contains(strings.ToLower(n.TestID), filterLower) ||
-		strings.Contains(strings.ToLower(n.Role), filterLower) {
+		strings.Contains(strings.ToLower(n.Role), filterLower) ||
+		strings.Contains(strings.ToLower(n.Callsite), filterLower) {
 		return true
 	}
 	return strings.Contains(strconv.FormatUint(n.ID, 10), filterLower)
@@ -291,6 +293,9 @@ func formatTreeNodeLine(n ctlTreeNode, st term.Styler, matched bool, width int) 
 	}
 	if len(states) > 0 {
 		parts = append(parts, strings.Join(states, ","))
+	}
+	if n.Callsite != "" {
+		parts = append(parts, st.Dim("@"+n.Callsite))
 	}
 	return strings.Join(parts, " ")
 }

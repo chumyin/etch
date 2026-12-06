@@ -4,6 +4,9 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -766,4 +769,67 @@ func TestDevToolsCLIConcurrentRace(t *testing.T) {
 		}(g)
 	}
 	wg.Wait()
+}
+
+func TestCtlCallsitesTreeDisplayAndTraceStopReplayFile(t *testing.T) {
+	t.Parallel()
+	var replayedRaw string
+	srv, err := ctl.ListenWithOptions("127.0.0.1:0", probe.NewRecorder(false), ctl.ServerOptions{
+		DisableGlobals: true,
+		Commands: map[string]ctl.RawCommandHandler{
+			ctl.CmdCallsites: func(args []string, _ string) (any, error) {
+				return map[string]bool{"enabled": len(args) > 0 && args[0] == "on"}, nil
+			},
+			"trace": func(args []string, rawArgs string) (any, error) {
+				if len(args) > 0 && args[0] == "stop" {
+					return map[string]any{
+						"recording": false,
+						"count":     1,
+						"events":    []map[string]any{{"OffsetNS": 0, "Event": map[string]any{"Kind": 1, "X": 10, "Y": 20}}},
+					}, nil
+				}
+				if len(args) > 0 && args[0] == "replay" {
+					replayedRaw = rawArgs
+					return map[string]int{"replayed": 1}, nil
+				}
+				return map[string]any{"recording": false, "count": 0}, nil
+			},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+
+	addr := srv.Addr()
+	code, out, errOut := runCLIForTest(addr, ctl.CmdCallsites, "on")
+	if code != 0 || errOut != "" || !strings.Contains(out, "Callsites:") || !strings.Contains(out, "enabled") {
+		t.Fatalf("callsites on failed: code=%d out=%q err=%q", code, out, errOut)
+	}
+
+	// Render callsite in human tree output.
+	treeLine := formatTreeNodeLine(ctlTreeNode{
+		ID:       7,
+		Kind:     "Box",
+		Visible:  true,
+		Callsite: "app/main.go:42",
+	}, term.NewStyler(io.Discard, true), false, 120)
+	if !strings.Contains(treeLine, "@app/main.go:42") {
+		t.Fatalf("formatTreeNodeLine missing callsite: %q", treeLine)
+	}
+
+	// trace stop -o <file> and trace replay <file>
+	tracePath := filepath.Join(t.TempDir(), "recorded.json")
+	code, out, errOut = runCLIForTest(addr, "trace", "stop", "-o", tracePath)
+	if code != 0 || errOut != "" || !strings.Contains(out, "wrote trace:") {
+		t.Fatalf("trace stop -o failed: code=%d out=%q err=%q", code, out, errOut)
+	}
+	raw, err := os.ReadFile(tracePath)
+	if err != nil || !strings.Contains(string(raw), `"events"`) {
+		t.Fatalf("trace file invalid: err=%v raw=%q", err, string(raw))
+	}
+	code, out, errOut = runCLIForTest(addr, "trace", "replay", tracePath)
+	if code != 0 || errOut != "" || !strings.Contains(replayedRaw, `"events"`) {
+		t.Fatalf("trace replay <file> failed: code=%d out=%q err=%q replayed=%q", code, out, errOut, replayedRaw)
+	}
 }

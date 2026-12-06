@@ -148,26 +148,60 @@ func (s *devSupervisor) reapplyDevOverrides() {
 	}(s.darkOverride, s.rtlOverride, s.motionMode, s.cfg.CtlAddr)
 }
 
+func (s *devSupervisor) stopReplayTrace() {
+	s.replayCancelMu.Lock()
+	ch := s.replayCancel
+	s.replayCancel = nil
+	s.replayCancelMu.Unlock()
+	if ch != nil {
+		close(ch)
+	}
+}
+
 func (s *devSupervisor) replayTraceAsync() {
 	if s.replayJSON == "" || s.cfg.CtlAddr == "" {
 		return
 	}
-	go func(addr, payload string) {
-		var cl *ctl.Client
-		for range 30 {
-			c, err := ctl.Dial(addr)
-			if err == nil {
-				cl = c
-				break
+	s.stopReplayTrace()
+	stopCh := make(chan struct{})
+	s.replayCancelMu.Lock()
+	s.replayCancel = stopCh
+	s.replayCancelMu.Unlock()
+
+	go func(addr, payload string, stop <-chan struct{}) {
+		deadline := time.Now().Add(5 * time.Second)
+		var lastErr string
+		for time.Now().Before(deadline) {
+			select {
+			case <-stop:
+				return
+			default:
 			}
-			time.Sleep(25 * time.Millisecond)
+			cl, err := ctl.Dial(addr)
+			if err != nil {
+				lastErr = err.Error()
+			} else {
+				resp, cerr := cl.Command("trace replay " + payload)
+				_ = cl.Close()
+				if cerr == nil && resp.OK {
+					return
+				}
+				if cerr != nil {
+					lastErr = cerr.Error()
+				} else {
+					lastErr = resp.Error
+				}
+			}
+			select {
+			case <-stop:
+				return
+			case <-time.After(50 * time.Millisecond):
+			}
 		}
-		if cl == nil {
-			return
+		if lastErr != "" && s.cfg.Stderr != nil {
+			fmt.Fprintf(s.cfg.Stderr, "etch dev: warning: --replay trace failed: %s\n", lastErr)
 		}
-		defer cl.Close()
-		_, _ = cl.Command("trace replay " + payload)
-	}(s.cfg.CtlAddr, s.replayJSON)
+	}(s.cfg.CtlAddr, s.replayJSON, stopCh)
 }
 
 func marshalCompactJSON(v any) (string, error) {
@@ -185,7 +219,7 @@ func (s *devSupervisor) requestReloadState() string {
 	}
 	defer cl.Close()
 
-	resp, err := cl.Command("reload_prepare")
+	resp, err := cl.Command("reload_prepare noquit")
 	if err != nil || !resp.OK || len(resp.Data) == 0 || string(resp.Data) == "null" {
 		return ""
 	}
@@ -488,6 +522,7 @@ func (s *devSupervisor) stopChild() {
 }
 
 func (s *devSupervisor) stopChildWithMode(reloading bool) {
+	s.stopReplayTrace()
 	s.mu.Lock()
 	cp := s.child
 	if cp != nil {

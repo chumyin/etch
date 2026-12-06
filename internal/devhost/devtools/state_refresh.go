@@ -138,6 +138,13 @@ func (s *Store) refreshAllData() (nextIdx int, updateIdx bool) {
 		s.mu.Unlock()
 	}
 	_ = s.refreshTreeData(true)
+	var csState struct {
+		Enabled bool `json:"enabled"`
+	}
+	if cli.DoJSON(ctl.CmdCallsites+" status", &csState) == nil &&
+		s.CallsitesEnabled != nil && s.CallsitesEnabled.Peek() != csState.Enabled {
+		s.CallsitesEnabled.Set(csState.Enabled)
+	}
 	_ = s.refreshL1Data()
 	_ = s.refreshAuditsData()
 	nextIdx, updateIdx, _ = s.refreshPerfData()
@@ -195,6 +202,13 @@ func (s *Store) refreshTreeData(includeOverrides bool) error {
 	if includeOverrides {
 		_ = cli.DoJSON(ctl.CmdNodeOverride+" get", &ov)
 	}
+	hasAnyCallsite := false
+	for i := range nodes {
+		if nodes[i].Callsite != "" {
+			hasAnyCallsite = true
+			break
+		}
+	}
 
 	s.mu.Lock()
 	s.Nodes = nodes
@@ -207,6 +221,9 @@ func (s *Store) refreshTreeData(includeOverrides bool) error {
 	s.LastError = ""
 	s.LastSync = time.Now()
 	s.mu.Unlock()
+	if hasAnyCallsite && s.CallsitesEnabled != nil && !s.CallsitesEnabled.Peek() {
+		s.CallsitesEnabled.Set(true)
+	}
 	return nil
 }
 

@@ -109,6 +109,8 @@ type viewDevState struct {
 	onLayoutTracks    map[NodeID]devOnLayoutTrack
 	scopeRebuilds     map[ScopeID]uint64
 	callsitesEnabled  atomic.Bool
+	hasCallsites      atomic.Bool
+	callsitesMu       sync.RWMutex
 	callsites         map[NodeID]string
 }
 
@@ -127,10 +129,20 @@ func (dv DevView) SetCallsites(on bool) {
 		dv.v.dev = d
 	}
 	d.callsitesEnabled.Store(on)
+	d.callsitesMu.Lock()
 	if !on {
 		clear(d.callsites)
+		d.hasCallsites.Store(false)
 	} else if d.callsites == nil {
 		d.callsites = make(map[NodeID]string, 64)
+	}
+	d.callsitesMu.Unlock()
+	if on {
+		d.forceFullRebuild.Store(true)
+		if dv.v.surf != nil {
+			dv.v.surf.MarkScopeDirty(1)
+			dv.v.surf.MarkDirty(input.DirtyTree)
+		}
 	}
 }
 
@@ -139,32 +151,87 @@ func (dv DevView) CallsitesEnabled() bool {
 	return dv.v != nil && dv.v.dev != nil && dv.v.dev.callsitesEnabled.Load()
 }
 
+func (v *View) nodeCallsite(id NodeID) string {
+	if v == nil || v.dev == nil || !v.dev.hasCallsites.Load() {
+		return ""
+	}
+	v.dev.callsitesMu.RLock()
+	loc := v.dev.callsites[id]
+	v.dev.callsitesMu.RUnlock()
+	return loc
+}
+
+func (v *View) hasNodeCallsite(id NodeID) bool {
+	return v.nodeCallsite(id) != ""
+}
+
+func (v *View) deleteNodeCallsite(id NodeID) {
+	if v == nil || v.dev == nil || !v.dev.hasCallsites.Load() {
+		return
+	}
+	v.dev.callsitesMu.Lock()
+	delete(v.dev.callsites, id)
+	if len(v.dev.callsites) == 0 {
+		v.dev.hasCallsites.Store(false)
+	}
+	v.dev.callsitesMu.Unlock()
+}
+
 func (v *View) captureNodeCallsite(id NodeID) {
-	var pcs [16]uintptr
-	n := runtime.Callers(3, pcs[:])
+	var pcs [24]uintptr
+	n := runtime.Callers(2, pcs[:])
 	if n == 0 {
 		return
 	}
+	formatFrame := func(fr runtime.Frame) string {
+		file := fr.File
+		if dir := filepath.Base(filepath.Dir(file)); dir != "" && dir != "." {
+			file = dir + "/" + filepath.Base(file)
+		} else {
+			file = filepath.Base(file)
+		}
+		return fmt.Sprintf("%s:%d", file, fr.Line)
+	}
 	frames := runtime.CallersFrames(pcs[:n])
+	var kitFallback string
 	for {
 		fr, more := frames.Next()
-		if !strings.Contains(fr.Function, "github.com/ekesti/etch/ui.") &&
-			!strings.HasPrefix(fr.Function, "runtime.") {
-			file := fr.File
-			if dir := filepath.Base(filepath.Dir(file)); dir != "" && dir != "." {
-				file = dir + "/" + filepath.Base(file)
-			} else {
-				file = filepath.Base(file)
+		isRuntime := strings.HasPrefix(fr.Function, "runtime.") ||
+			strings.HasPrefix(fr.Function, "testing.")
+		isTestOrBench := strings.HasSuffix(fr.File, "_test.go") ||
+			strings.Contains(fr.Function, ".Test") ||
+			strings.Contains(fr.Function, ".Benchmark")
+		isUIInternal := (strings.Contains(fr.Function, "github.com/ekesti/etch/ui.") ||
+			strings.Contains(fr.Function, "github.com/ekesti/etch/ui.(*")) && !isTestOrBench
+		if !isRuntime && !isUIInternal {
+			loc := formatFrame(fr)
+			isKit := strings.Contains(fr.Function, "github.com/ekesti/etch/kit/")
+			if !isKit {
+				v.dev.callsitesMu.Lock()
+				if v.dev.callsites == nil {
+					v.dev.callsites = make(map[NodeID]string, 64)
+				}
+				v.dev.callsites[id] = loc
+				v.dev.hasCallsites.Store(true)
+				v.dev.callsitesMu.Unlock()
+				return
 			}
-			if v.dev.callsites == nil {
-				v.dev.callsites = make(map[NodeID]string, 64)
+			if kitFallback == "" {
+				kitFallback = loc
 			}
-			v.dev.callsites[id] = fmt.Sprintf("%s:%d", file, fr.Line)
-			return
 		}
 		if !more {
 			break
 		}
+	}
+	if kitFallback != "" {
+		v.dev.callsitesMu.Lock()
+		if v.dev.callsites == nil {
+			v.dev.callsites = make(map[NodeID]string, 64)
+		}
+		v.dev.callsites[id] = kitFallback
+		v.dev.hasCallsites.Store(true)
+		v.dev.callsitesMu.Unlock()
 	}
 }
 

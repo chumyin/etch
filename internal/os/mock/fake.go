@@ -1961,6 +1961,8 @@ func (s *Surface) Announcements() (announcements, alerts []string) {
 // ClearAnnouncements discards previously captured announcements and alerts.
 func (s *Surface) ClearAnnouncements() {
 	s.mu.Lock()
+	clear(s.announcements)
+	clear(s.alerts)
 	s.announcements = s.announcements[:0]
 	s.alerts = s.alerts[:0]
 	s.mu.Unlock()

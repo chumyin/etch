@@ -22,12 +22,21 @@ go test -count=1 -run="TestSemanticTierImportDAG|TestNoExportedInternalTypeLeaks
 go test -count=1 -run="TestArenaSlabsZeroGCPointers|TestNodeStructSizes" ./ui
 
 echo "==> [4/5] Race-detector test suite"
+host_os="$(go env GOOS)"
 go test -count=1 -race . ./sys/... ./native/... ./gfx/... ./rt/... ./kit/... ./cmd/etch/... \
-  ./internal/os/driver/... ./internal/os/stub/... ./internal/os/mock/... ./internal/os/darwin/... \
+  ./internal/os/driver/... ./internal/os/stub/... ./internal/os/mock/... "./internal/os/${host_os}/..." \
   ./internal/gpu/... ./internal/devhost/... ./ui/uitest/...
 
 # Run ./ui in its own uncontended invocation to keep sub-frame latency tests deterministic under -race.
 go test -count=1 -race ./ui
+
+echo "==> [4b/5] AuditParity cross-backend & incremental parity gate"
+audit_out="$(go test -count=1 -v -run='AuditParity' ./rt/... ./ui/... ./ui/uitest/...)"
+echo "$audit_out"
+if ! echo "$audit_out" | awk '/^--- PASS: .*AuditParity/ { p++ } END { exit (p == 0 ? 1 : 0) }'; then
+  echo "ERROR: AuditParity gate matched 0 passing tests" >&2
+  exit 1
+fi
 
 echo "==> [5/5] Steady-state 0 allocs/op benchmark gate"
 check_zero_allocs() {
@@ -36,14 +45,14 @@ check_zero_allocs() {
   local out
   out="$(go test -run=^$ -bench="$pat" -benchmem "$pkg")"
   echo "$out"
-  if echo "$out" | awk '/^Benchmark/ && $(NF-1) == "allocs/op" && $(NF-2)+0 != 0 { bad=1 } END { exit bad }'; then
+  if echo "$out" | awk '/^Benchmark/ && $NF == "allocs/op" { m++; if ($(NF-1)+0 != 0) bad=1 } END { exit (m == 0 || bad != 0) ? 1 : 0 }'; then
     return 0
   fi
-  echo "ERROR: non-zero allocs/op detected in $pkg ($pat)" >&2
+  echo "ERROR: zero-alloc gate failed or matched 0 benchmarks in $pkg ($pat)" >&2
   return 1
 }
 
 check_zero_allocs ./gfx/scene '^BenchmarkIdleCompile$'
-check_zero_allocs ./ui '^(BenchmarkPresenceSteadyZeroAlloc|BenchmarkTextStateLeafPatch|BenchmarkReactiveColor120Hz)$'
+check_zero_allocs ./ui '^(BenchmarkPresenceSteadyZeroAlloc|BenchmarkTextStateLeafPatch|BenchmarkReactiveColor120Hz|BenchmarkPaintedTextRow3000ColorTick120Hz)$'
 
 echo "==> All release verification gates PASSED."

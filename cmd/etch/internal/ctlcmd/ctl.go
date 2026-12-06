@@ -27,6 +27,7 @@ type ctlCLIOpts struct {
 	maxDepth    int
 	maxChildren int
 	filter      string
+	outPath     string
 	interactive bool
 	flat        bool
 	help        bool
@@ -96,6 +97,12 @@ func parseCtlArgs(args []string) (ctlCLIOpts, []string, error) {
 				return opts, nil, err
 			}
 			opts.filter = v
+		case "o", "out":
+			v, err := nextVal()
+			if err != nil {
+				return opts, nil, err
+			}
+			opts.outPath = v
 		case "limit":
 			v, err := nextVal()
 			if err != nil {
@@ -231,7 +238,22 @@ func runWithIO(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	}
 
 	if opts.jsonOut {
+		if sub == "trace" && len(rest) >= 2 && strings.EqualFold(rest[1], "stop") && opts.outPath != "" {
+			if err := writeTraceOutFile(opts.outPath, resp.Data); err != nil {
+				fmt.Fprintf(stderr, "etch ctl: write %s: %v\n", opts.outPath, err)
+				return 1
+			}
+		}
 		fmt.Fprintln(stdout, marshalJSONLine(resp))
+		return 0
+	}
+
+	if sub == "trace" && len(rest) >= 2 && strings.EqualFold(rest[1], "stop") && opts.outPath != "" {
+		if err := writeTraceOutFile(opts.outPath, resp.Data); err != nil {
+			fmt.Fprintf(stderr, "etch ctl: write %s: %v\n", opts.outPath, err)
+			return 1
+		}
+		fmt.Fprintf(stdout, "%s %s\n", st.Green("wrote trace:"), opts.outPath)
 		return 0
 	}
 
@@ -436,9 +458,56 @@ func buildCtlCommand(sub string, rest []string, opts ctlCLIOpts) (string, error)
 		default:
 			return "", fmt.Errorf("unknown callsites op %q (usage: etch ctl callsites [on|off|status])", rest[1])
 		}
+	case "trace":
+		if len(rest) == 1 {
+			return "trace status", nil
+		}
+		op := strings.ToLower(rest[1])
+		if op == "replay" && len(rest) >= 3 {
+			arg := strings.TrimSpace(rest[2])
+			if arg != "" && !strings.HasPrefix(arg, "[") && !strings.HasPrefix(arg, "{") {
+				if len(rest) > 3 {
+					return "", errors.New("usage: etch ctl trace replay [<file.json>|<json>]")
+				}
+				raw, err := os.ReadFile(arg)
+				if err != nil {
+					return "", fmt.Errorf("trace replay read %s: %w", arg, err)
+				}
+				compacted, err := compactJSONArg(string(raw))
+				if err != nil {
+					return "", fmt.Errorf("trace replay %s: %w", arg, err)
+				}
+				return "trace replay " + compacted, nil
+			}
+			compacted, err := compactJSONArg(strings.Join(rest[2:], " "))
+			if err != nil {
+				return "", fmt.Errorf("trace replay: %w", err)
+			}
+			return "trace replay " + compacted, nil
+		}
+		return strings.Join(rest, " "), nil
 	default:
 		return strings.Join(rest, " "), nil
 	}
+}
+
+func writeTraceOutFile(path string, data json.RawMessage) error {
+	trimmed := bytes.TrimSpace(data)
+	if len(trimmed) == 0 {
+		trimmed = []byte("{}")
+	}
+	var pretty bytes.Buffer
+	if err := json.Indent(&pretty, trimmed, "", "  "); err != nil {
+		pretty.Reset()
+		pretty.Write(trimmed)
+	}
+	pretty.WriteByte('\n')
+	if dir := filepath.Dir(path); dir != "" && dir != "." {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return err
+		}
+	}
+	return os.WriteFile(path, pretty.Bytes(), 0o644)
 }
 
 func buildLimitCommand(name string, rest []string, opts ctlCLIOpts) (string, error) {
@@ -569,7 +638,8 @@ Flags:
   --limit <n>           Max recent rows for frames/jank/scopes/lists (default 20, 0=all)
   --depth <n>           Max tree depth for 'tree' (0=unlimited, auto-trims >40 nodes)
   --max-children <n>    Max siblings per node in 'tree' (0=unlimited, auto-trims >40 nodes)
-  --filter <substr>     Filter 'tree' nodes by kind, text, label, role, test_id, or id
+  --filter <substr>     Filter 'tree' nodes by kind, text, label, role, test_id, callsite, or id
+  -o, --out <file>      Write captured output JSON to file (for 'trace stop')
   -i, --interactive     Open interactive TUI tree navigator (auto on TTY when >25 nodes)
   --flat                Force static trimmed output for 'tree' even on large TTY trees
 
@@ -605,7 +675,8 @@ Commands:
   vault [list|clear]                List or clear preserved dev StateVault entries
   dev-mount [get|set <json>]        Inspect or configure DevTools workbench mount placement
   token <list|set <k> <v>|apply <json>>
-  trace <start|stop|status|replay>  Record or replay deterministic input traces
+  trace <start|stop [-o <file>]|status|replay [<file.json>|<json>]>
+                                    Record, save, or replay deterministic input traces
   windows                           List open Etch windows & geometry
   stream [intervalMs] [sinceSeq]    Stream live probe telemetry ticks
   reload [stateFile]                Ask app to snapshot state and exit cleanly

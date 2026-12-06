@@ -1,6 +1,7 @@
 package uitest
 
 import (
+	"strconv"
 	"strings"
 	"testing"
 
@@ -21,11 +22,22 @@ type Node struct {
 	States  input.AccessStates
 	Actions input.AccessActions
 	Text    string
+	Focused bool
 }
 
 // Center returns the logical DIP center coordinates of the node's bounds.
 func (n Node) Center() (x, y float64) {
 	return n.Bounds.X + n.Bounds.W*0.5, n.Bounds.Y + n.Bounds.H*0.5
+}
+
+func (n Node) IsFocused() bool  { return n.Focused }
+func (n Node) IsDisabled() bool { return n.States&input.AccessDisabled != 0 }
+func (n Node) IsSelected() bool { return n.States&input.AccessSelected != 0 }
+func (n Node) IsChecked() bool  { return n.States&input.AccessChecked != 0 }
+func (n Node) IsExpanded() bool { return n.States&input.AccessExpanded != 0 }
+
+func (tv *TestView) accessEnabled() bool {
+	return tv != nil && tv.View != nil && tv.View.Surface() != nil && tv.View.Surface().AccessibilityOn()
 }
 
 func (tv *TestView) ensureAccessSynced() *input.AccessTree {
@@ -40,6 +52,25 @@ func (tv *TestView) ensureAccessSynced() *input.AccessTree {
 	return tree
 }
 
+func (tv *TestView) devSnapshotAndAccess() ([]ui.DevNodeInfo, map[uint64]input.AccessNode, *input.AccessTree) {
+	if tv == nil || tv.View == nil {
+		return nil, nil, nil
+	}
+	snap := tv.View.Dev().TreeSnapshot()
+	var axMap map[uint64]input.AccessNode
+	var tree *input.AccessTree
+	if tv.accessEnabled() && tv.Harness != nil {
+		tree, _ = tv.Harness.AccessTree()
+		if tree != nil {
+			axMap = make(map[uint64]input.AccessNode, len(tree.Nodes))
+			for i := range tree.Nodes {
+				axMap[tree.Nodes[i].ID] = tree.Nodes[i]
+			}
+		}
+	}
+	return snap, axMap, tree
+}
+
 func (tv *TestView) nodeMapByID() map[uint64]ui.DevNodeInfo {
 	if tv == nil || tv.View == nil {
 		return nil
@@ -50,6 +81,15 @@ func (tv *TestView) nodeMapByID() map[uint64]ui.DevNodeInfo {
 		m[uint64(snap[i].ID)] = snap[i]
 	}
 	return m
+}
+
+func parseDevRole(s string) input.AccessRole {
+	if strings.HasPrefix(s, "role(") && strings.HasSuffix(s, ")") {
+		if n, err := strconv.Atoi(s[5 : len(s)-1]); err == nil && n >= 0 {
+			return input.AccessRole(n)
+		}
+	}
+	return 0
 }
 
 func nodeFromAccess(an input.AccessNode, devInfo *ui.DevNodeInfo) Node {
@@ -66,6 +106,7 @@ func nodeFromAccess(an input.AccessNode, devInfo *ui.DevNodeInfo) Node {
 	if devInfo != nil {
 		n.Key = ui.NodeKey(devInfo.Key)
 		n.Text = devInfo.Text
+		n.Focused = devInfo.Focused
 		if n.TestID == "" {
 			n.TestID = devInfo.TestID
 		}
@@ -78,44 +119,70 @@ func nodeFromAccess(an input.AccessNode, devInfo *ui.DevNodeInfo) Node {
 
 func nodeFromDev(d ui.DevNodeInfo) Node {
 	return Node{
-		ID:     uint64(d.ID),
-		Key:    ui.NodeKey(d.Key),
-		Label:  d.Label,
-		TestID: d.TestID,
-		Bounds: d.Bounds,
-		Text:   d.Text,
+		ID:      uint64(d.ID),
+		Key:     ui.NodeKey(d.Key),
+		Role:    parseDevRole(d.Role),
+		Label:   d.Label,
+		TestID:  d.TestID,
+		Bounds:  d.Bounds,
+		Text:    d.Text,
+		Focused: d.Focused,
 	}
 }
 
-// FindByTestID locates the first node matching testID (checking the accessibility
-// tree including virtualized children, then falling back to the UI dev snapshot).
+// FindByTestID locates the first node matching testID in deterministic DFS tree order
+// without silently enabling accessibility mode. When AT is already enabled, virtual
+// accessibility nodes are also searched.
 func (tv *TestView) FindByTestID(testID string) (Node, bool) {
 	if tv == nil || testID == "" {
 		return Node{}, false
 	}
-	tree := tv.ensureAccessSynced()
-	devByID := tv.nodeMapByID()
-	if tree != nil {
-		for _, an := range tree.Nodes {
-			var di *ui.DevNodeInfo
-			if info, ok := devByID[an.ID]; ok {
-				di = &info
-			}
+	all := tv.FindAllByTestID(testID)
+	if len(all) == 0 {
+		return Node{}, false
+	}
+	return all[0], true
+}
+
+// FindAllByTestID returns all nodes matching testID in deterministic tree order.
+func (tv *TestView) FindAllByTestID(testID string) []Node {
+	if tv == nil || testID == "" {
+		return nil
+	}
+	snap, axMap, tree := tv.devSnapshotAndAccess()
+	var out []Node
+	seen := make(map[uint64]struct{}, len(snap))
+	for i := range snap {
+		info := snap[i]
+		id := uint64(info.ID)
+		if an, ok := axMap[id]; ok {
 			tid := an.TestID
-			if tid == "" && di != nil {
-				tid = di.TestID
+			if tid == "" {
+				tid = info.TestID
 			}
 			if tid == testID {
-				return nodeFromAccess(an, di), true
+				di := info
+				out = append(out, nodeFromAccess(an, &di))
+			}
+			seen[id] = struct{}{}
+			continue
+		}
+		if info.TestID == testID {
+			out = append(out, nodeFromDev(info))
+		}
+		seen[id] = struct{}{}
+	}
+	if tree != nil {
+		for _, an := range tree.Nodes {
+			if _, ok := seen[an.ID]; ok {
+				continue
+			}
+			if an.TestID == testID {
+				out = append(out, nodeFromAccess(an, nil))
 			}
 		}
 	}
-	for _, info := range devByID {
-		if info.TestID == testID {
-			return nodeFromDev(info), true
-		}
-	}
-	return Node{}, false
+	return out
 }
 
 // MustFindByTestID finds the node with testID or fails t immediately.
@@ -188,31 +255,106 @@ func (tv *TestView) FindAllByRole(role input.AccessRole) []Node {
 	return out
 }
 
-// FindByText returns the first node whose label, value, or text contains substr.
+// FindByText returns the first node in deterministic tree order whose label, value,
+// or text contains substr, without silently enabling accessibility mode.
 func (tv *TestView) FindByText(substr string) (Node, bool) {
-	if tv == nil || substr == "" {
+	all := tv.FindAllByText(substr)
+	if len(all) == 0 {
 		return Node{}, false
 	}
-	tree := tv.ensureAccessSynced()
-	devByID := tv.nodeMapByID()
+	return all[0], true
+}
+
+// MustFindByText finds the first node whose label, value, or text contains substr or fails t.
+func (tv *TestView) MustFindByText(t testing.TB, substr string) Node {
+	t.Helper()
+	n, ok := tv.FindByText(substr)
+	if !ok {
+		t.Fatalf("uitest: node containing text %q not found", substr)
+	}
+	return n
+}
+
+// FindAllByText returns all nodes in deterministic tree order matching substr.
+func (tv *TestView) FindAllByText(substr string) []Node {
+	if tv == nil || substr == "" {
+		return nil
+	}
+	snap, axMap, tree := tv.devSnapshotAndAccess()
+	var out []Node
+	seen := make(map[uint64]struct{}, len(snap))
+	for i := range snap {
+		info := snap[i]
+		id := uint64(info.ID)
+		if an, ok := axMap[id]; ok {
+			if strings.Contains(an.Label, substr) || strings.Contains(an.Value, substr) ||
+				strings.Contains(info.Text, substr) || strings.Contains(info.Label, substr) {
+				di := info
+				out = append(out, nodeFromAccess(an, &di))
+			}
+			seen[id] = struct{}{}
+			continue
+		}
+		if strings.Contains(info.Text, substr) || strings.Contains(info.Label, substr) {
+			out = append(out, nodeFromDev(info))
+		}
+		seen[id] = struct{}{}
+	}
 	if tree != nil {
 		for _, an := range tree.Nodes {
-			var di *ui.DevNodeInfo
-			if info, ok := devByID[an.ID]; ok {
-				di = &info
+			if _, ok := seen[an.ID]; ok {
+				continue
 			}
-			if strings.Contains(an.Label, substr) || strings.Contains(an.Value, substr) ||
-				(di != nil && (strings.Contains(di.Text, substr) || strings.Contains(di.Label, substr))) {
-				return nodeFromAccess(an, di), true
+			if strings.Contains(an.Label, substr) || strings.Contains(an.Value, substr) {
+				out = append(out, nodeFromAccess(an, nil))
 			}
 		}
 	}
-	if tv.View != nil {
-		for _, info := range tv.View.Dev().TreeSnapshot() {
-			if strings.Contains(info.Text, substr) || strings.Contains(info.Label, substr) {
-				return nodeFromDev(info), true
+	return out
+}
+
+// FocusedNode returns the currently focused UI node, if any.
+func (tv *TestView) FocusedNode() (Node, bool) {
+	if tv == nil || tv.View == nil {
+		return Node{}, false
+	}
+	snap, axMap, _ := tv.devSnapshotAndAccess()
+	for i := range snap {
+		if snap[i].Focused {
+			if an, ok := axMap[uint64(snap[i].ID)]; ok {
+				di := snap[i]
+				return nodeFromAccess(an, &di), true
 			}
+			return nodeFromDev(snap[i]), true
 		}
 	}
 	return Node{}, false
+}
+
+// TextInputState returns the current IME / text input state reported by the surface harness.
+func (tv *TestView) TextInputState() input.TextInputState {
+	if tv == nil || tv.Harness == nil {
+		return input.TextInputState{}
+	}
+	return tv.Harness.TextInputState()
+}
+
+// Cursor returns the active pointer cursor shape reported by the surface harness.
+func (tv *TestView) Cursor() input.Cursor {
+	if tv == nil || tv.Harness == nil {
+		return 0
+	}
+	return tv.Harness.Cursor()
+}
+
+// AssertAuditParity fails t if incremental UI rendering diverges from a fresh rebuild beyond maxDelta.
+func (tv *TestView) AssertAuditParity(t testing.TB, maxDelta ...int) {
+	t.Helper()
+	md := 0
+	if len(maxDelta) > 0 && maxDelta[0] > 0 {
+		md = maxDelta[0]
+	}
+	if err := tv.AuditParity(md); err != nil {
+		t.Fatalf("uitest.AssertAuditParity: %v", err)
+	}
 }

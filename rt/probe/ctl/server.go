@@ -306,7 +306,7 @@ func (s *Server) serveConn(conn net.Conn) {
 	}()
 
 	sc := bufio.NewScanner(conn)
-	sc.Buffer(make([]byte, 4096), 64*1024)
+	sc.Buffer(make([]byte, 4096), 8*1024*1024)
 	enc := json.NewEncoder(conn)
 	enc.SetEscapeHTML(false)
 

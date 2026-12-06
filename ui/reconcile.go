@@ -487,6 +487,9 @@ func (v *View) reconcileChild(parent NodeID, key NodeKey, kind nodeKind) (NodeID
 	if wasReused {
 		id = reused
 		n := &v.nodes[id]
+		if kind != nodeScope && v.dev != nil && v.dev.callsitesEnabled.Load() && !v.hasNodeCallsite(id) {
+			v.captureNodeCallsite(id)
+		}
 		n.nextSibling = 0
 		n.scope = c.curScope
 		if explicit && v.hasDuplicateExplicitKey && v.keyToNode[key] != id {

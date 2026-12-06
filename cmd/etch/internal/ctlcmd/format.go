@@ -137,9 +137,27 @@ func formatCtlResponse(sub string, data json.RawMessage, st term.Styler, opts ct
 		if out := formatTasksHuman(trimmed, st, opts.Limit); out != "" {
 			return out
 		}
+	case ctl.CmdCallsites:
+		if out := formatCallsitesHuman(trimmed, st); out != "" {
+			return out
+		}
 	}
 
 	return formatGenericJSONHuman(trimmed, st, opts.Limit)
+}
+
+func formatCallsitesHuman(data json.RawMessage, st term.Styler) string {
+	var cs struct {
+		Enabled bool `json:"enabled"`
+	}
+	if err := json.Unmarshal(data, &cs); err != nil {
+		return ""
+	}
+	state := st.Dim("disabled")
+	if cs.Enabled {
+		state = st.BoldGreen("enabled")
+	}
+	return fmt.Sprintf("%s %s", st.BoldCyan("Callsites:"), state)
 }
 
 type ctlStatusPayload struct {
