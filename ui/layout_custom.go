@@ -21,6 +21,10 @@ type Constraints struct {
 }
 
 // CustomLayout allows custom 2-pass Measure + Arrange containers inside ui without heap churn.
+//
+// In v1.x, CustomLayout keeps its 2-method contract stable; new layout queries
+// and capabilities are added as methods on *LayoutCtx and fields on Constraints
+// rather than adding required methods to CustomLayout.
 type CustomLayout interface {
 	Measure(lc *LayoutCtx, avail Constraints) Size2D
 	Arrange(lc *LayoutCtx, final Size2D)

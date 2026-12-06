@@ -45,6 +45,10 @@ type Access struct {
 
 // AccessProvider lazily supplies virtual accessibility children for virtualized
 // containers (e.g. a 10,000-row list backed by < 40 live UI nodes) only when AT is active.
+//
+// In v1.x, AccessProvider's 3-method set stays fixed; optional capabilities
+// (such as AccessFocusedProvider) are added via separate opt-in interfaces and
+// new fields on input.AccessNode rather than expanding AccessProvider itself.
 type AccessProvider interface {
 	AccessChildCount() int
 	AccessChild(index int) input.AccessNode
@@ -53,6 +57,7 @@ type AccessProvider interface {
 
 // AccessFocusedProvider may optionally be implemented alongside AccessProvider
 // to expose a focused virtual child index (exposed as its virtual AccessNode ID).
+// Future optional virtual A11y capabilities follow this same companion-interface pattern.
 type AccessFocusedProvider interface {
 	AccessFocusedChild() (index int, ok bool)
 }
