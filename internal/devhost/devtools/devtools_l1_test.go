@@ -145,11 +145,36 @@ func makeRichL1AndXRayClient() *l1RichMockClient {
 			},
 		},
 		Scene: ctl.L1SceneInfo{
-			Layers:      5,
-			Primitives:  64,
-			Batches:     4,
-			EarlyZPrims: 32,
-			DamageRects: 2,
+			Layers:       5,
+			Primitives:   64,
+			Batches:      4,
+			EarlyZPrims:  32,
+			DamageRects:  2,
+			ExportPasses: 1,
+			CustomDraws:  1,
+		},
+		GPUIO: ctl.L1GPUIOInfo{
+			Caps: ctl.L1GPUCapsInfo{
+				Backend:         "metal",
+				UnifiedMemory:   true,
+				ExternalTexture: true,
+				ExternalYCbCr:   true,
+				SubtreeExport:   true,
+				CustomShaders:   true,
+				MaxTextureSize:  16384,
+			},
+			ExternalTextures: []ctl.L1ExternalTextureInfo{
+				{ID: 1, Gen: 2, HasCur: true, Kind: "iosurface", Width: 1280, Height: 720, Format: "nv12", ColorSpace: "bt709", Range: "limited", WatcherCount: 1},
+			},
+			TotalTextureWatchers: 1,
+			Materials: []ctl.L1MaterialInfo{
+				{ID: 3, Gen: 1, Name: "post-blur", EntryPoint: "etch_main", BlendMode: "premul", ExpectsTextures: 1, Backends: []string{"metal", "vulkan", "software"}},
+			},
+			ExportPasses: []ctl.L1ExportPassInfo{
+				{ExportID: 7, LayerID: 5, Width: 320, Height: 240, ExportOnly: true},
+			},
+			CustomBatchCount: 1,
+			CustomPrimCount:  1,
 		},
 	}
 
@@ -182,6 +207,9 @@ func TestL1RuntimeTabCardsAndCrossPaneJumps(t *testing.T) {
 	}
 	if _, ok := xrayFindByTestID(tv, "devtools-l1-tab"); !ok {
 		t.Fatal("expected devtools-l1-tab root group")
+	}
+	if _, ok := xrayFindByTestID(tv, "devtools-l1-gpuio-card"); !ok {
+		t.Fatal("expected devtools-l1-gpuio-card in L1 Runtime tab")
 	}
 
 	// Click Hovered node chip -> jumps directly to TabElements selecting node #2.

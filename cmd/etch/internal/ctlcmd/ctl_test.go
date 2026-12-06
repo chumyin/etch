@@ -292,4 +292,29 @@ func TestCtlL1AliasEndToEnd(t *testing.T) {
 	if !strings.Contains(out.String(), `"frame_seq":99`) || !strings.Contains(out.String(), `"access_on":true`) {
 		t.Fatalf("unexpected l1 output: %s", out.String())
 	}
+
+	// Verify human-formatted `etch ctl l1` includes GPU IO & custom material summary cleanly.
+	l1WithGPU := ctl.L1StateResult{
+		Surface: ctl.L1SurfaceInfo{Viewport: [2]int{800, 600}, Scale: 2, ResidencyTier: "active", FrameSeq: 12},
+		Scene:   ctl.L1SceneInfo{Layers: 2, Primitives: 5, Batches: 2, ExportPasses: 1, CustomDraws: 1},
+		GPUIO: ctl.L1GPUIOInfo{
+			Caps: ctl.L1GPUCapsInfo{Backend: "metal", ExternalTexture: true, ExternalYCbCr: true, SubtreeExport: true, CustomShaders: true},
+			ExternalTextures: []ctl.L1ExternalTextureInfo{
+				{ID: 1, Gen: 1, Kind: "iosurface", Width: 640, Height: 480, Format: "rgba8", WatcherCount: 1},
+			},
+			Materials: []ctl.L1MaterialInfo{
+				{ID: 2, Gen: 1, Name: "fx-bloom", BlendMode: "add", Backends: []string{"metal", "software"}},
+			},
+			ExportPasses: []ctl.L1ExportPassInfo{
+				{ExportID: 9, LayerID: 3, Width: 200, Height: 100, ExportOnly: true},
+			},
+		},
+	}
+	raw, _ := json.Marshal(l1WithGPU)
+	human := formatCtlResponse(ctl.CmdL1State, raw, term.NewStyler(io.Discard, true), ctlFormatOpts{Limit: 10})
+	for _, want := range []string{"L1 Runtime State", "gpu_io:", "backend=metal", "iosurface", "fx-bloom", "export #9"} {
+		if !strings.Contains(human, want) {
+			t.Fatalf("expected %q in human l1 output, got:\n%s", want, human)
+		}
+	}
 }

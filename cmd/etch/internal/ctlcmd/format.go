@@ -133,6 +133,10 @@ func formatCtlResponse(sub string, data json.RawMessage, st term.Styler, opts ct
 		if out := formatDevMountHuman(trimmed, st); out != "" {
 			return out
 		}
+	case ctl.CmdL1State:
+		if out := formatL1StateHuman(trimmed, st, opts.Limit); out != "" {
+			return out
+		}
 	case ctl.CmdTasks:
 		if out := formatTasksHuman(trimmed, st, opts.Limit); out != "" {
 			return out
@@ -631,6 +635,84 @@ func formatEnvHuman(data json.RawMessage, st term.Styler) string {
 
 func formatMotionHuman(data json.RawMessage, st term.Styler) string {
 	return formatKVTitle("Motion Clock", data, st)
+}
+
+func formatL1StateHuman(data json.RawMessage, st term.Styler, limit int) string {
+	var res ctl.L1StateResult
+	if err := json.Unmarshal(data, &res); err != nil {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString(st.BoldCyan("L1 Runtime State"))
+	fmt.Fprintf(&b, " %s\n", st.Dim(fmt.Sprintf("(frame #%d)", res.Surface.FrameSeq)))
+	fmt.Fprintf(&b, "  %-12s %dx%d@%.2gx  residency=%s  wake=%s  focused=%s  access=%s\n",
+		st.Gray("surface:"),
+		res.Surface.Viewport[0], res.Surface.Viewport[1], max(res.Surface.Scale, 1),
+		st.Cyan(res.Surface.ResidencyTier),
+		res.Surface.LastWakeReason,
+		formatBoolFlag(st, res.Surface.Focused),
+		formatBoolFlag(st, res.Surface.AccessOn),
+	)
+	fmt.Fprintf(&b, "  %-12s target=%.0fHz  p95=%.2fms  frames=%d  cold_wakes=%d  motion_active=%s\n",
+		st.Gray("pacer:"),
+		res.Pacer.TargetHz, float64(res.Pacer.P95NS)/1e6, res.Pacer.Frames, res.Pacer.ColdWakes,
+		formatBoolFlag(st, res.Pacer.MotionActive),
+	)
+	fmt.Fprintf(&b, "  %-12s active=%d  springs=%d  tweens=%d  scrolls=%d  bindings=%dtok/%dcol\n",
+		st.Gray("l1:"),
+		res.Motion.ActiveCount, res.Motion.Springs, res.Motion.Tweens, res.Motion.Scrolls,
+		res.Bindings.Tokens, res.Bindings.Colors,
+	)
+	fmt.Fprintf(&b, "  %-12s layers=%d  prims=%d  batches=%d  early_z=%d  custom_draws=%d  exports=%d\n",
+		st.Gray("scene:"),
+		res.Scene.Layers, res.Scene.Primitives, res.Scene.Batches, res.Scene.EarlyZPrims,
+		res.Scene.CustomDraws, res.Scene.ExportPasses,
+	)
+	g := res.GPUIO
+	if g.Caps.Backend != "" || len(g.ExternalTextures) > 0 || len(g.Materials) > 0 || len(g.ExportPasses) > 0 {
+		fmt.Fprintf(&b, "  %-12s backend=%s  ext_tex=%s  ycbcr=%s  export=%s  custom=%s\n",
+			st.Gray("gpu_io:"),
+			st.Bold(g.Caps.Backend),
+			formatBoolFlag(st, g.Caps.ExternalTexture),
+			formatBoolFlag(st, g.Caps.ExternalYCbCr),
+			formatBoolFlag(st, g.Caps.SubtreeExport),
+			formatBoolFlag(st, g.Caps.CustomShaders),
+		)
+		if len(g.ExternalTextures) > 0 {
+			shown, total := sliceLeading(g.ExternalTextures, limit)
+			for _, et := range shown {
+				fmt.Fprintf(&b, "    tex #%d g%d  %dx%d  %s  %s  watchers=%d\n",
+					et.ID, et.Gen, et.Width, et.Height, et.Kind, et.Format, et.WatcherCount,
+				)
+			}
+			if len(shown) < total {
+				fmt.Fprintf(&b, "    %s\n", st.Dim(fmt.Sprintf("… %d more textures", total-len(shown))))
+			}
+		}
+		if len(g.Materials) > 0 {
+			shown, total := sliceLeading(g.Materials, limit)
+			for _, m := range shown {
+				fmt.Fprintf(&b, "    mat #%d g%d  %s  blend=%s  backends=[%s]\n",
+					m.ID, m.Gen, st.Cyan(m.Name), m.BlendMode, strings.Join(m.Backends, ","),
+				)
+			}
+			if len(shown) < total {
+				fmt.Fprintf(&b, "    %s\n", st.Dim(fmt.Sprintf("… %d more materials", total-len(shown))))
+			}
+		}
+		if len(g.ExportPasses) > 0 {
+			shown, total := sliceLeading(g.ExportPasses, limit)
+			for _, ep := range shown {
+				fmt.Fprintf(&b, "    export #%d  layer=%d  %dx%d  export_only=%v\n",
+					ep.ExportID, ep.LayerID, ep.Width, ep.Height, ep.ExportOnly,
+				)
+			}
+			if len(shown) < total {
+				fmt.Fprintf(&b, "    %s\n", st.Dim(fmt.Sprintf("… %d more export passes", total-len(shown))))
+			}
+		}
+	}
+	return strings.TrimRight(b.String(), "\n")
 }
 
 func formatPickHuman(data json.RawMessage, st term.Styler) string {

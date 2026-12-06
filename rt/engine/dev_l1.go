@@ -52,6 +52,7 @@ func (s *Surface) DevL1State() ctl.L1StateResult {
 		bindStats binding.TableStats
 		hitInfo   ctl.L1HitInfo
 		sceneInfo ctl.L1SceneInfo
+		gpuIOInfo ctl.L1GPUIOInfo
 	)
 
 	l1Locked := s.LockL1()
@@ -84,10 +85,70 @@ func (s *Surface) DevL1State() ctl.L1StateResult {
 		hitInfo.PointerY = s.lastPointerY
 	}
 	if s.sc != nil {
-		sceneInfo = sceneInfoFromPlan(s.sc.LastPlan())
+		lastPlan := s.sc.LastPlan()
+		sceneInfo = sceneInfoFromPlan(lastPlan)
+		gpuIOInfo = gpuIOFromPlan(lastPlan)
+	}
+	if s.driver != nil && s.driver.Renderer() != nil {
+		caps := s.driver.Renderer().Caps()
+		gpuIOInfo.Caps = ctl.L1GPUCapsInfo{
+			Backend:         caps.Backend.String(),
+			UnifiedMemory:   caps.UnifiedMemory,
+			ExternalTexture: caps.ExternalTexture,
+			ExternalYCbCr:   caps.ExternalYCbCr,
+			SubtreeExport:   caps.SubtreeExport,
+			CustomShaders:   caps.CustomShaders,
+			MaxTextureSize:  caps.MaxTextureSize,
+		}
 	}
 	frameSeq := s.frameSeq
 	s.UnlockL1(l1Locked)
+
+	if s.rt != nil {
+		if s.rt.Textures != nil {
+			snap := s.rt.Textures.Snapshot()
+			gpuIOInfo.RetiredTextures = snap.RetiredPending
+			gpuIOInfo.TotalTextureWatchers = snap.TotalWatchers
+			if len(snap.Entries) > 0 {
+				gpuIOInfo.ExternalTextures = make([]ctl.L1ExternalTextureInfo, 0, len(snap.Entries))
+				for _, e := range snap.Entries {
+					gpuIOInfo.ExternalTextures = append(gpuIOInfo.ExternalTextures, ctl.L1ExternalTextureInfo{
+						ID:           e.ID,
+						Gen:          e.Gen,
+						HasCur:       e.HasCur,
+						Kind:         e.Kind,
+						Width:        e.Width,
+						Height:       e.Height,
+						Format:       e.Format,
+						ColorSpace:   e.ColorSpace,
+						Range:        e.Range,
+						BackendHint:  e.BackendHint,
+						WatcherCount: e.WatcherCount,
+						HasSyncFence: e.HasSyncFence,
+						KeyedMutex:   e.KeyedMutex,
+					})
+				}
+			}
+		}
+		if s.rt.Materials != nil {
+			msnap := s.rt.Materials.Snapshot()
+			gpuIOInfo.RetiredMaterials = msnap.RetiredPending
+			if len(msnap.Entries) > 0 {
+				gpuIOInfo.Materials = make([]ctl.L1MaterialInfo, 0, len(msnap.Entries))
+				for _, m := range msnap.Entries {
+					gpuIOInfo.Materials = append(gpuIOInfo.Materials, ctl.L1MaterialInfo{
+						ID:              m.ID,
+						Gen:             m.Gen,
+						Name:            m.Name,
+						EntryPoint:      m.EntryPoint,
+						BlendMode:       m.BlendMode,
+						ExpectsTextures: m.ExpectsTextures,
+						Backends:        m.Backends,
+					})
+				}
+			}
+		}
+	}
 
 	if evs := s.DevExplainInput(l1MaxRecentInput).Events; len(evs) > 0 {
 		hitInfo.RecentInput = evs
@@ -218,7 +279,35 @@ func (s *Surface) DevL1State() ctl.L1StateResult {
 		Hit:   hitInfo,
 		Probe: probeInfo,
 		Scene: sceneInfo,
+		GPUIO: gpuIOInfo,
 	}
+}
+
+func gpuIOFromPlan(p *scene.FramePlan) ctl.L1GPUIOInfo {
+	var out ctl.L1GPUIOInfo
+	if p == nil {
+		return out
+	}
+	for _, b := range p.Batches {
+		if b.Shader == scene.ShaderImage && b.AtlasKind == scene.ImageSourceExternal {
+			out.ExternalTexBatches++
+		} else if b.Shader == scene.ShaderCustom {
+			out.CustomBatchCount++
+			out.CustomPrimCount += int(b.Range.Count)
+		}
+	}
+	for _, pn := range p.Passes {
+		if pn.Kind == scene.PassExport {
+			out.ExportPasses = append(out.ExportPasses, ctl.L1ExportPassInfo{
+				ExportID:   pn.ExportID,
+				LayerID:    uint16(pn.LayerID),
+				Width:      pn.BoundsPx.Dx(),
+				Height:     pn.BoundsPx.Dy(),
+				ExportOnly: pn.ExportOnly,
+			})
+		}
+	}
+	return out
 }
 
 func sceneInfoFromPlan(p *scene.FramePlan) ctl.L1SceneInfo {
@@ -241,13 +330,26 @@ func sceneInfoFromPlan(p *scene.FramePlan) ctl.L1SceneInfo {
 			earlyZ += int(eb.Range.Count)
 		}
 	}
+	var exportPasses, customDraws int
+	for _, b := range p.Batches {
+		if b.Shader == scene.ShaderCustom {
+			customDraws += int(b.Range.Count)
+		}
+	}
+	for _, pn := range p.Passes {
+		if pn.Kind == scene.PassExport {
+			exportPasses++
+		}
+	}
 	return ctl.L1SceneInfo{
-		Layers:      len(p.Layers),
-		Primitives:  prims,
-		Batches:     len(p.Batches),
-		EarlyZPrims: earlyZ,
-		DamageRects: len(p.DamageRects),
-		FullDamage:  p.FullDamage,
+		Layers:       len(p.Layers),
+		Primitives:   prims,
+		Batches:      len(p.Batches),
+		EarlyZPrims:  earlyZ,
+		DamageRects:  len(p.DamageRects),
+		FullDamage:   p.FullDamage,
+		ExportPasses: exportPasses,
+		CustomDraws:  customDraws,
 	}
 }
 

@@ -429,12 +429,76 @@ type L1ProbeInfo struct {
 
 // L1SceneInfo summarizes the latest compiled L0 FramePlan counts.
 type L1SceneInfo struct {
-	Layers      int  `json:"layers"`
-	Primitives  int  `json:"primitives"`
-	Batches     int  `json:"batches"`
-	EarlyZPrims int  `json:"early_z_prims"`
-	DamageRects int  `json:"damage_rects"`
-	FullDamage  bool `json:"full_damage"`
+	Layers       int  `json:"layers"`
+	Primitives   int  `json:"primitives"`
+	Batches      int  `json:"batches"`
+	EarlyZPrims  int  `json:"early_z_prims"`
+	DamageRects  int  `json:"damage_rects"`
+	FullDamage   bool `json:"full_damage"`
+	ExportPasses int  `json:"export_passes,omitempty"`
+	CustomDraws  int  `json:"custom_draws,omitempty"`
+}
+
+// L1GPUCapsInfo reports GPU IO and custom shader capabilities of the active backend.
+type L1GPUCapsInfo struct {
+	Backend         string `json:"backend"`
+	UnifiedMemory   bool   `json:"unified_memory"`
+	ExternalTexture bool   `json:"external_texture"`
+	ExternalYCbCr   bool   `json:"external_ycbcr"`
+	SubtreeExport   bool   `json:"subtree_export"`
+	CustomShaders   bool   `json:"custom_shaders"`
+	MaxTextureSize  int    `json:"max_texture_size"`
+}
+
+// L1ExternalTextureInfo describes a registered ExternalTexture slot for GPU interop.
+type L1ExternalTextureInfo struct {
+	ID           uint16 `json:"id"`
+	Gen          uint32 `json:"gen"`
+	HasCur       bool   `json:"has_cur"`
+	Kind         string `json:"kind"`
+	Width        int    `json:"width"`
+	Height       int    `json:"height"`
+	Format       string `json:"format"`
+	ColorSpace   string `json:"color_space,omitempty"`
+	Range        string `json:"range,omitempty"`
+	BackendHint  string `json:"backend_hint,omitempty"`
+	WatcherCount int    `json:"watcher_count,omitempty"`
+	HasSyncFence bool   `json:"has_sync_fence,omitempty"`
+	KeyedMutex   bool   `json:"keyed_mutex,omitempty"`
+}
+
+// L1MaterialInfo describes a registered portable custom shader Material slot.
+type L1MaterialInfo struct {
+	ID              uint16   `json:"id"`
+	Gen             uint32   `json:"gen"`
+	Name            string   `json:"name"`
+	EntryPoint      string   `json:"entry_point"`
+	BlendMode       string   `json:"blend_mode"`
+	ExpectsTextures int      `json:"expects_textures,omitempty"`
+	Backends        []string `json:"backends,omitempty"`
+}
+
+// L1ExportPassInfo describes one active PassExport subtree-to-texture pass in the FramePlan.
+type L1ExportPassInfo struct {
+	ExportID   uint16 `json:"export_id"`
+	LayerID    uint16 `json:"layer_id"`
+	Width      int    `json:"width"`
+	Height     int    `json:"height"`
+	ExportOnly bool   `json:"export_only,omitempty"`
+}
+
+// L1GPUIOInfo captures bi-directional GPU interop and custom material state for DevTools.
+type L1GPUIOInfo struct {
+	Caps                 L1GPUCapsInfo           `json:"caps"`
+	ExternalTextures     []L1ExternalTextureInfo `json:"external_textures,omitempty"`
+	RetiredTextures      int                     `json:"retired_textures,omitempty"`
+	TotalTextureWatchers int                     `json:"total_texture_watchers,omitempty"`
+	Materials            []L1MaterialInfo        `json:"materials,omitempty"`
+	RetiredMaterials     int                     `json:"retired_materials,omitempty"`
+	ExportPasses         []L1ExportPassInfo      `json:"export_passes,omitempty"`
+	ExternalTexBatches   int                     `json:"external_tex_batches,omitempty"`
+	CustomBatchCount     int                     `json:"custom_batch_count,omitempty"`
+	CustomPrimCount      int                     `json:"custom_prim_count,omitempty"`
 }
 
 // L1StateResult is returned by CmdL1State.
@@ -447,6 +511,7 @@ type L1StateResult struct {
 	Hit         L1HitInfo      `json:"hit"`
 	Probe       L1ProbeInfo    `json:"probe"`
 	Scene       L1SceneInfo    `json:"scene"`
+	GPUIO       L1GPUIOInfo    `json:"gpu_io,omitempty"`
 }
 
 // AuditParityResult is returned by CmdAuditParity to report FramePlan integrity,

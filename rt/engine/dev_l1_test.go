@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/ekesti/etch/gfx/geom"
+	"github.com/ekesti/etch/gfx/gpu"
 	"github.com/ekesti/etch/gfx/scene"
 	"github.com/ekesti/etch/rt/binding"
 	"github.com/ekesti/etch/rt/hit"
@@ -45,10 +46,30 @@ func TestDevL1StateAndCtlCommand(t *testing.T) {
 		},
 	})
 
-	// Populate L0 scene, L1 bindings, motion, hit regions, and scope attributions.
+	// Populate L0 scene, L1 bindings, motion, hit regions, external textures, materials, PassExport, and scope attributions.
+	extTex, _ := rt.Textures.Register(gpu.ExternalTextureDesc{
+		Kind:   gpu.ExternalHandleSoftwareBuffer,
+		Width:  16,
+		Height: 16,
+		Format: gpu.TexFormatRGBA8Premul,
+	})
+	mat, _ := rt.Materials.Register(gpu.MaterialDesc{
+		Name:            "dev-l1-shader",
+		ExpectsTextures: 1,
+		BlendMode:       gpu.MaterialBlendPremul,
+		SoftwareFrag:    func(in gpu.CustomFragInput) [4]float32 { return in.Color },
+	})
+
+	expLayer, _ := s.Scene().Layers().Alloc(scene.LayerDesc{
+		Parent:     0,
+		Flags:      scene.LayerVisible | scene.LayerExportTexture,
+		Opacity:    1,
+		ExportID:   91,
+		ClipBounds: geom.RectF{X: 0, Y: 0, W: 80, H: 40},
+	})
 	s.Scene().Layers().Set(0, scene.LayerDesc{Transform: scene.IdentityTransform(), Opacity: 1, Flags: scene.LayerVisible})
-	s.Scene().AllocChunk(0, 1, []scene.Primitive{
-		scene.InlineRectPrimitive(0, 10, 10, 80, 40, [4]float32{}, 0, scene.PackRGBA8(10, 20, 30, 255)),
+	s.Scene().AllocChunk(expLayer, 1, []scene.Primitive{
+		scene.CustomPrimitive(expLayer, mat.ID, 10, 10, 80, 40, [4]float32{}, [4]float32{}, 0, extTex.ID, scene.PackRGBA8(10, 20, 30, 255), 0),
 	})
 
 	tok := s.Bindings().AddColorToken([4]float32{0.5, 0.5, 0.5, 1})
@@ -96,6 +117,15 @@ func TestDevL1StateAndCtlCommand(t *testing.T) {
 	if st.Scene.Primitives != 1 || st.Scene.Layers < 1 || st.Scene.Batches < 1 {
 		t.Fatalf("unexpected scene info: %+v", st.Scene)
 	}
+	if !st.GPUIO.Caps.ExternalTexture || !st.GPUIO.Caps.SubtreeExport || !st.GPUIO.Caps.CustomShaders {
+		t.Fatalf("unexpected GPUIO caps: %+v", st.GPUIO.Caps)
+	}
+	if len(st.GPUIO.ExternalTextures) != 1 || st.GPUIO.ExternalTextures[0].ID != extTex.ID ||
+		len(st.GPUIO.Materials) != 1 || st.GPUIO.Materials[0].Name != "dev-l1-shader" ||
+		len(st.GPUIO.ExportPasses) != 1 || st.GPUIO.ExportPasses[0].ExportID != 91 ||
+		st.GPUIO.CustomPrimCount != 1 {
+		t.Fatalf("unexpected GPUIO state: %+v", st.GPUIO)
+	}
 
 	cl, err := ctl.Dial(srv.Addr())
 	if err != nil {
@@ -107,7 +137,8 @@ func TestDevL1StateAndCtlCommand(t *testing.T) {
 	if err := cl.DoJSON(ctl.CmdL1State, &viaCtl); err != nil {
 		t.Fatalf("l1-state command failed: %v", err)
 	}
-	if viaCtl.Hit.Focused != 77 || viaCtl.Bindings.Colors != 1 || viaCtl.Scene.Primitives != 1 {
+	if viaCtl.Hit.Focused != 77 || viaCtl.Bindings.Colors != 1 || viaCtl.Scene.Primitives != 1 ||
+		len(viaCtl.GPUIO.Materials) != 1 || len(viaCtl.GPUIO.ExternalTextures) != 1 || len(viaCtl.GPUIO.ExportPasses) != 1 {
 		t.Fatalf("unexpected l1-state ctl response: %+v", viaCtl)
 	}
 }

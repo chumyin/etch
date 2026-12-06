@@ -89,6 +89,7 @@ func renderL1Tab(c *ui.Ctx, st *Store) {
 						{"l1-hit", "Hit Router", "Hit"},
 						{"l1-motion", "Motion", "Mot"},
 						{"l1-bindings", "Bindings", "Bind"},
+						{"l1-gpuio", "GPU IO", "GPU"},
 					}
 					ui.Row(c.KeyStr("l1-sec-row")).
 						W(ui.Fill).
@@ -154,6 +155,11 @@ func renderL1Tab(c *ui.Ctx, st *Store) {
 									navMem.cardY["l1-bindings"] = float32(b.Y)
 								}).Body(func() {
 									renderL1BindingsCard(c, st, l1, activeSpot == "l1-bindings", wide)
+								})
+								ui.Box(c.KeyStr("w-gpuio")).W(ui.Fill).H(ui.Hug).OnLayout(func(b, _ geom.RectF) {
+									navMem.cardY["l1-gpuio"] = float32(b.Y)
+								}).Body(func() {
+									renderL1GPUIO(c, l1, activeSpot == "l1-gpuio", wide)
 								})
 							})
 					}, pane.ScrollAreaOpts{
@@ -718,6 +724,114 @@ func renderFixedKVCell(c *ui.Ctx, label, value string, valCol ui.Color) {
 	ui.Row(c).W(ui.Flex(1)).MinW(ui.Px(0)).H(ui.Px(18)).Gap(4).Align(ui.AlignStart, ui.AlignCenter).Body(func() {
 		ui.Text(c.KeyStr("k"), label, StyleMonoSmall()).Fg(ColTextDim).NoWrap(true).Shrink(0)
 		ui.Text(c.KeyStr("v"), value, StyleMonoSmall()).Fg(valCol).NoWrap(true).Truncate(ui.TruncateEnd).Shrink(1).MinW(ui.Px(0))
+	})
+}
+
+func renderL1GPUIO(c *ui.Ctx, l1 ctl.L1StateResult, spotlight, wide bool) {
+	g := l1.GPUIO
+	backend := nonEmptyOr(g.Caps.Backend, "unknown")
+	DevSpotlightCard(c.KeyStr("l1-gpuio-card"), "GPU IO & CUSTOM INTEROP", icon.Layers, true, spotlight, func() {
+		DevBadge(c.KeyStr("bk"), backend, ColIce, ColIceFill, ColIce.WithAlpha(0.45))
+	}, func() {
+		ui.Col(c.KeyStr("gpuio-body")).W(ui.Fill).H(ui.Hug).Gap(5).
+			Access(ui.Access{
+				Role:   input.RoleGroup,
+				Label:  "GPU IO and Custom Material Interop",
+				TestID: "devtools-l1-gpuio-card",
+			}).
+			Body(func() {
+				if wide {
+					ui.Row(c.KeyStr("kpi")).W(ui.Fill).H(ui.Hug).Gap(6).Body(func() {
+						DevMetricCell(c.KeyStr("tex"), "EXT TEX", fmt.Sprintf("%d (w:%d)", len(g.ExternalTextures), g.TotalTextureWatchers), ColIce)
+						DevMetricCell(c.KeyStr("mat"), "MATERIALS", fmt.Sprintf("%d (ret:%d)", len(g.Materials), g.RetiredMaterials), ColViolet)
+						DevMetricCell(c.KeyStr("exp"), "EXPORTS", fmt.Sprintf("%d", len(g.ExportPasses)), ColEmerald)
+						DevMetricCell(c.KeyStr("cst"), "CUSTOM DRAWS", fmt.Sprintf("%d (%db)", g.CustomPrimCount, g.CustomBatchCount), ColAmber)
+					})
+				} else {
+					ui.Row(c.KeyStr("kpi-1")).W(ui.Fill).H(ui.Hug).Gap(6).Body(func() {
+						DevMetricCell(c.KeyStr("tex"), "EXT TEX", fmt.Sprintf("%d (w:%d)", len(g.ExternalTextures), g.TotalTextureWatchers), ColIce)
+						DevMetricCell(c.KeyStr("mat"), "MATERIALS", fmt.Sprintf("%d", len(g.Materials)), ColViolet)
+					})
+					ui.Row(c.KeyStr("kpi-2")).W(ui.Fill).H(ui.Hug).Gap(6).Body(func() {
+						DevMetricCell(c.KeyStr("exp"), "EXPORTS", fmt.Sprintf("%d", len(g.ExportPasses)), ColEmerald)
+						DevMetricCell(c.KeyStr("cst"), "CUSTOM DRAWS", fmt.Sprintf("%d", g.CustomPrimCount), ColAmber)
+					})
+				}
+
+				ui.Row(c.KeyStr("caps-lights")).W(ui.Fill).H(ui.Px(20)).Gap(4).Body(func() {
+					DevStatusLight(c.KeyStr("c-ext"), "ExtTex", g.Caps.ExternalTexture, ColIce, "devtools-l1-gpuio-exttex")
+					DevStatusLight(c.KeyStr("c-ycc"), "YCbCr", g.Caps.ExternalYCbCr, ColEmerald, "devtools-l1-gpuio-ycbcr")
+					DevStatusLight(c.KeyStr("c-exp"), "Export", g.Caps.SubtreeExport, ColViolet, "devtools-l1-gpuio-export")
+					DevStatusLight(c.KeyStr("c-cst"), "Custom", g.Caps.CustomShaders, ColAmber, "devtools-l1-gpuio-custom")
+				})
+
+				const maxRows = 4
+				if len(g.ExternalTextures) > 0 {
+					n := min(len(g.ExternalTextures), maxRows)
+					ui.Col(c.KeyStr("tex-list")).W(ui.Fill).H(ui.Hug).Gap(2).Body(func() {
+						ui.Text(c.KeyStr("hdr"), "External Textures", StyleMonoSmall()).Fg(ColTextDim).NoWrap(true)
+						for i := range n {
+							et := g.ExternalTextures[i]
+							cs := ""
+							if et.ColorSpace != "" {
+								cs = " · " + et.ColorSpace + "/" + et.Range
+							}
+							line := fmt.Sprintf("#%d g%d · %dx%d · %s · %s%s · w:%d",
+								et.ID, et.Gen, et.Width, et.Height, et.Kind, et.Format, cs, et.WatcherCount)
+							ui.Row(c.KeyInt(i)).W(ui.Fill).H(ui.Px(16)).Align(ui.AlignStart, ui.AlignCenter).Body(func() {
+								ui.Text(c, line, StyleMonoSmall()).W(ui.Fill).Fg(ColText).NoWrap(true).Truncate(ui.TruncateEnd).Shrink(1).MinW(ui.Px(0))
+							})
+						}
+						if len(g.ExternalTextures) > maxRows {
+							ui.Text(c.KeyStr("more"), fmt.Sprintf("+%d more textures", len(g.ExternalTextures)-maxRows), StyleMonoSmall()).Fg(ColTextDim).NoWrap(true)
+						}
+					})
+				}
+
+				if len(g.Materials) > 0 {
+					n := min(len(g.Materials), maxRows)
+					ui.Col(c.KeyStr("mat-list")).W(ui.Fill).H(ui.Hug).Gap(2).Body(func() {
+						ui.Text(c.KeyStr("hdr"), "Custom Materials", StyleMonoSmall()).Fg(ColTextDim).NoWrap(true)
+						for i := range n {
+							mt := g.Materials[i]
+							bks := "none"
+							if len(mt.Backends) > 0 {
+								bks = strings.Join(mt.Backends, ",")
+							}
+							line := fmt.Sprintf("#%d g%d · %s (%s) · tex:%d · [%s]",
+								mt.ID, mt.Gen, mt.Name, mt.BlendMode, mt.ExpectsTextures, bks)
+							ui.Row(c.KeyInt(i)).W(ui.Fill).H(ui.Px(16)).Align(ui.AlignStart, ui.AlignCenter).Body(func() {
+								ui.Text(c, line, StyleMonoSmall()).W(ui.Fill).Fg(ColViolet).NoWrap(true).Truncate(ui.TruncateEnd).Shrink(1).MinW(ui.Px(0))
+							})
+						}
+						if len(g.Materials) > maxRows {
+							ui.Text(c.KeyStr("more"), fmt.Sprintf("+%d more materials", len(g.Materials)-maxRows), StyleMonoSmall()).Fg(ColTextDim).NoWrap(true)
+						}
+					})
+				}
+
+				if len(g.ExportPasses) > 0 {
+					n := min(len(g.ExportPasses), maxRows)
+					ui.Col(c.KeyStr("exp-list")).W(ui.Fill).H(ui.Hug).Gap(2).Body(func() {
+						ui.Text(c.KeyStr("hdr"), "Export Passes", StyleMonoSmall()).Fg(ColTextDim).NoWrap(true)
+						for i := range n {
+							ep := g.ExportPasses[i]
+							mode := "mirror"
+							if ep.ExportOnly {
+								mode = "export_only"
+							}
+							line := fmt.Sprintf("exp#%d · L%d · %dx%d · %s",
+								ep.ExportID, ep.LayerID, ep.Width, ep.Height, mode)
+							ui.Row(c.KeyInt(i)).W(ui.Fill).H(ui.Px(16)).Align(ui.AlignStart, ui.AlignCenter).Body(func() {
+								ui.Text(c, line, StyleMonoSmall()).W(ui.Fill).Fg(ColEmerald).NoWrap(true).Truncate(ui.TruncateEnd).Shrink(1).MinW(ui.Px(0))
+							})
+						}
+						if len(g.ExportPasses) > maxRows {
+							ui.Text(c.KeyStr("more"), fmt.Sprintf("+%d more exports", len(g.ExportPasses)-maxRows), StyleMonoSmall()).Fg(ColTextDim).NoWrap(true)
+						}
+					})
+				}
+			})
 	})
 }
 
