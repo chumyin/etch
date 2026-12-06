@@ -590,6 +590,28 @@ func (v *View) attachDev() {
 					return v.Dev().Diagnostics(), nil
 				})
 			}),
+			ctl.RegisterNodeBoundsLookup(func(id uint64) (ctl.Rect, bool, error) {
+				type boundsRes struct {
+					rect ctl.Rect
+					ok   bool
+				}
+				out, err := v.runOnViewThread(func() (any, error) {
+					nid := NodeID(id)
+					if nid == 0 || int(nid) >= len(v.nodes) || !v.nodes[nid].isAlive() {
+						return boundsRes{}, nil
+					}
+					b, _ := v.nodeBoundsAndVisible(nid)
+					return boundsRes{
+						rect: ctl.Rect{X: float32(b.X), Y: float32(b.Y), W: float32(b.W), H: float32(b.H)},
+						ok:   true,
+					}, nil
+				})
+				if err != nil {
+					return ctl.Rect{}, false, err
+				}
+				res, _ := out.(boundsRes)
+				return res.rect, res.ok, nil
+			}),
 		)
 	}
 }

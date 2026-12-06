@@ -1,9 +1,11 @@
 package engine
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"image"
 	"strconv"
 	"strings"
 	"sync"
@@ -11,6 +13,9 @@ import (
 	"time"
 
 	"github.com/ekesti/etch/gfx/geom"
+	"github.com/ekesti/etch/gfx/gpu"
+	"github.com/ekesti/etch/gfx/scene"
+	backend "github.com/ekesti/etch/internal/gpu"
 	"github.com/ekesti/etch/internal/os/content"
 	"github.com/ekesti/etch/rt/hit"
 	"github.com/ekesti/etch/rt/probe"
@@ -82,6 +87,9 @@ type surfaceDevState struct {
 	// Input dispatch diagnostics ring (allocated lazily inside ensureDev).
 	inputRing      *inputDiagRing
 	diagHitScratch []hit.Region
+
+	// Cached offscreen screenshot renderer (nil until first screenshot).
+	captureCache *backend.CaptureCache
 
 	// Control plane unregistrations.
 	ctlUnsubs []func()
@@ -481,11 +489,16 @@ func (s *Surface) detachDev() {
 	d.mu.Lock()
 	unsubs := append([]func(){}, d.ctlUnsubs...)
 	d.ctlUnsubs = nil
+	cc := d.captureCache
+	d.captureCache = nil
 	d.debugRects = nil
 	d.traceBuf = nil
 	d.inputRing = nil
 	d.diagHitScratch = nil
 	d.mu.Unlock()
+	if cc != nil {
+		cc.Close()
+	}
 	for _, fn := range unsubs {
 		if fn != nil {
 			fn()
@@ -566,6 +579,9 @@ func (s *Surface) attachDevControl() {
 		return s.runOnSurface(func() (any, error) {
 			return s.DevL1State(), nil
 		})
+	}))
+	unsubs = append(unsubs, ctl.RegisterRawCommand(ctl.CmdScreenshot, func(args []string, rawArgs string) (any, error) {
+		return s.handleCtlScreenshot(args, rawArgs)
 	}))
 
 	d.mu.Lock()
@@ -855,4 +871,168 @@ func parseTraceReplayPayload(raw []byte) ([]TraceEvent, error) {
 		return nil, err
 	}
 	return wrap.Events, nil
+}
+
+type surfaceScreenshotCapture struct {
+	rgba     []byte
+	stride   int
+	fullW    int
+	fullH    int
+	scale    float32
+	backend  string
+	frameSeq uint64
+	renderMS float64
+}
+
+func (s *Surface) handleCtlScreenshot(args []string, rawArgs string) (any, error) {
+	req, err := ctl.ParseScreenshotArgs(args, rawArgs)
+	if err != nil {
+		return nil, err
+	}
+
+	var nodeBounds *ctl.Rect
+	if req.NodeID > 0 {
+		rect, ok, berr := ctl.ResolveNodeBounds(req.NodeID)
+		if berr != nil {
+			return nil, fmt.Errorf("screenshot node %d: %w", req.NodeID, berr)
+		}
+		if !ok {
+			return nil, fmt.Errorf("screenshot: node %d not found", req.NodeID)
+		}
+		nodeBounds = &rect
+	}
+
+	rawCap, err := s.runOnSurface(func() (any, error) {
+		if s.sc == nil {
+			return nil, errors.New("screenshot: surface scene unavailable")
+		}
+		vp := s.viewport
+		sc := s.scale
+		if sc <= 0 {
+			sc = 1
+		}
+		w, h := vp.Dx(), vp.Dy()
+		if w <= 0 || h <= 0 {
+			return nil, errors.New("screenshot: surface viewport is empty")
+		}
+		targetScale := sc
+		if req.Scale > 0 && req.Scale != sc {
+			targetScale = req.Scale
+			w = max(int(float64(w)*float64(targetScale)/float64(sc)+0.5), 1)
+			h = max(int(float64(h)*float64(targetScale)/float64(sc)+0.5), 1)
+		}
+		targetVP := image.Rect(0, 0, w, h)
+		frameSeq := s.frameSeq
+		wantAuto := req.Backend == "" || strings.EqualFold(req.Backend, "auto")
+
+		// Fast zero-render path when the live surface renderer already supports direct readback
+		// and size/scale matches.
+		if wantAuto && targetScale == sc && s.driver != nil && s.driver.Renderer() != nil {
+			r := s.driver.Renderer()
+			t0 := time.Now()
+			if pix, stride, ok := backend.ReadbackDirect(r, w, h); ok {
+				return surfaceScreenshotCapture{
+					rgba:     pix,
+					stride:   stride,
+					fullW:    w,
+					fullH:    h,
+					scale:    targetScale,
+					backend:  r.Caps().Backend.String(),
+					frameSeq: frameSeq,
+					renderMS: float64(time.Since(t0).Microseconds()) / 1000.0,
+				}, nil
+			}
+		}
+
+		// Non-destructive read-only plan snapshot when already compiled at matching viewport;
+		// otherwise compile at the requested scale.
+		var plan scene.FramePlan
+		snapOK := false
+		if targetScale == sc {
+			plan, snapOK = s.sc.SnapshotPlan(targetVP, targetScale)
+		}
+		if !snapOK {
+			compiled := s.sc.Compile(targetVP, targetScale, 0)
+			if compiled == nil {
+				return nil, errors.New("screenshot: failed to compile scene")
+			}
+			plan = *compiled
+		}
+		backend.MarkFullSyncPlan(&plan)
+
+		var res gpu.Resources
+		pref := strings.TrimSpace(req.Backend)
+		if s.rt != nil {
+			res = s.rt.Resources()
+			if pref == "" && s.rt.Backend != "" {
+				pref = s.rt.Backend
+			}
+		}
+		d := s.ensureDev()
+		d.mu.Lock()
+		if d.captureCache == nil {
+			d.captureCache = &backend.CaptureCache{}
+		}
+		cache := d.captureCache
+		d.mu.Unlock()
+
+		rgba, stride, usedBackend, renderDur, capErr := cache.CapturePlan(pref, &plan, res, w, h, targetScale)
+		if capErr != nil {
+			return nil, capErr
+		}
+		return surfaceScreenshotCapture{
+			rgba:     rgba,
+			stride:   stride,
+			fullW:    w,
+			fullH:    h,
+			scale:    targetScale,
+			backend:  usedBackend,
+			frameSeq: frameSeq,
+			renderMS: float64(renderDur.Microseconds()) / 1000.0,
+		}, nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	cap := rawCap.(surfaceScreenshotCapture)
+
+	// Encode PNG and write disk output OFF the main/UI thread.
+	cropPx, cropDIP, err := backend.ResolveCropRect(req, cap.fullW, cap.fullH, cap.scale, nodeBounds)
+	if err != nil {
+		return nil, err
+	}
+	pngBytes, shaHex, encodeDur, err := backend.EncodeScreenshotPNG(cap.rgba, cap.stride, cap.fullW, cap.fullH, cropPx)
+	if err != nil {
+		return nil, err
+	}
+	if req.Out != "" {
+		if err := backend.WriteScreenshotFile(req.Out, pngBytes); err != nil {
+			return nil, err
+		}
+	}
+
+	res := ctl.ScreenshotResult{
+		Path:       req.Out,
+		Width:      cropPx.Dx(),
+		Height:     cropPx.Dy(),
+		FullWidth:  cap.fullW,
+		FullHeight: cap.fullH,
+		Scale:      cap.scale,
+		Backend:    cap.backend,
+		Format:     "png",
+		Bytes:      len(pngBytes),
+		SHA256:     shaHex,
+		FrameSeq:   cap.frameSeq,
+		NodeID:     req.NodeID,
+		Crop:       cropDIP,
+		RenderMS:   cap.renderMS,
+		EncodeMS:   float64(encodeDur.Microseconds()) / 1000.0,
+	}
+	if req.Inline || req.Out == "" {
+		if len(pngBytes) > backend.MaxInlinePNGBytes {
+			return nil, fmt.Errorf("screenshot: inline PNG %d bytes exceeds %d limit; pass out=<path>", len(pngBytes), backend.MaxInlinePNGBytes)
+		}
+		res.PNGBase64 = base64.StdEncoding.EncodeToString(pngBytes)
+	}
+	return res, nil
 }

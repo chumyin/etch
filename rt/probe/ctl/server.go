@@ -378,14 +378,25 @@ func (s *Server) dispatchLine(enc *json.Encoder, rawLine, cmd string, args []str
 		return writeOK(enc, s.listCommands())
 
 	case CmdCapabilities:
+		cmds := s.listCommands()
 		if s.capFn != nil {
 			caps := s.capFn()
 			if len(caps.Commands) == 0 {
-				caps.Commands = s.listCommands()
+				caps.Commands = cmds
 			}
+			if !caps.Screenshot && slices.Contains(cmds, CmdScreenshot) {
+				caps.Screenshot = true
+			}
+			caps.Chain = true
+			caps.Rules = true
 			return writeOK(enc, caps)
 		}
-		return writeOK(enc, Capabilities{Commands: s.listCommands()})
+		return writeOK(enc, Capabilities{
+			Screenshot: slices.Contains(cmds, CmdScreenshot),
+			Chain:      true,
+			Rules:      true,
+			Commands:   cmds,
+		})
 	}
 
 	if s.rec != nil {
