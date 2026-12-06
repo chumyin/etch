@@ -4,7 +4,9 @@ package linux
 
 import (
 	"errors"
+	"fmt"
 	"image"
+	"math"
 	"time"
 
 	"github.com/ekesti/wlx"
@@ -18,8 +20,119 @@ import (
 
 const (
 	shmRingSlots        = 4
+	shmHistorySize      = 8 // power of 2; tracks damage across up to 8 frames
+	shmMaxInlineRects   = 8
+	shmFullCopyPctNum   = 6 // fall back to full copy when dirty area >= 60% of frame
+	shmFullCopyPctDen   = 10
 	immediateFrameDelay = time.Microsecond
 )
+
+// shmFrameRecord stores the clamped dirty rectangles committed on one frame.
+type shmFrameRecord struct {
+	seq       uint64
+	fullDirty bool
+	count     int
+	rects     [shmMaxInlineRects]image.Rectangle
+}
+
+type shmBufAge struct {
+	buf *wlshm.Buffer
+	seq uint64
+}
+
+// shmTracker tracks per-buffer age and recent frame damage rects inline
+// (zero heap allocations) so partial-damage presents only copy changed regions
+// into recycled SHM ring slots instead of copying the entire framebuffer.
+type shmTracker struct {
+	seq     uint64
+	width   int
+	height  int
+	opaque  bool
+	bufAges [shmRingSlots]shmBufAge
+	history [shmHistorySize]shmFrameRecord
+}
+
+func (t *shmTracker) reset() {
+	*t = shmTracker{}
+}
+
+func (t *shmTracker) bufSeq(buf *wlshm.Buffer) uint64 {
+	for i := range t.bufAges {
+		if t.bufAges[i].buf == buf {
+			return t.bufAges[i].seq
+		}
+	}
+	return 0
+}
+
+func (t *shmTracker) setBufSeq(buf *wlshm.Buffer, seq uint64) {
+	oldest := 0
+	for i := range t.bufAges {
+		if t.bufAges[i].buf == buf {
+			t.bufAges[i].seq = seq
+			return
+		}
+		if t.bufAges[i].buf == nil {
+			t.bufAges[i] = shmBufAge{buf: buf, seq: seq}
+			return
+		}
+		if t.bufAges[i].seq < t.bufAges[oldest].seq {
+			oldest = i
+		}
+	}
+	t.bufAges[oldest] = shmBufAge{buf: buf, seq: seq}
+}
+
+func (t *shmTracker) recordFrame(width, height int, opaque bool, damage []image.Rectangle) uint64 {
+	if width != t.width || height != t.height || opaque != t.opaque {
+		t.reset()
+		t.width = width
+		t.height = height
+		t.opaque = opaque
+	}
+	t.seq++
+	rec := &t.history[t.seq&(shmHistorySize-1)]
+	rec.seq = t.seq
+	if len(damage) == 0 {
+		rec.fullDirty = true
+		rec.count = 0
+		return t.seq
+	}
+	bounds := image.Rect(0, 0, width, height)
+	rec.fullDirty = false
+	n := 0
+	var union image.Rectangle
+	overflow := false
+	for _, r := range damage {
+		r = r.Intersect(bounds)
+		if r.Empty() {
+			continue
+		}
+		if overflow {
+			union = union.Union(r)
+			continue
+		}
+		if n < shmMaxInlineRects {
+			rec.rects[n] = r
+			n++
+			if n == 1 {
+				union = r
+			} else {
+				union = union.Union(r)
+			}
+		} else {
+			overflow = true
+			union = union.Union(r)
+		}
+	}
+	if overflow {
+		rec.rects[0] = union
+		rec.count = 1
+	} else {
+		rec.count = n
+	}
+	return t.seq
+}
 
 // --- driver.RenderHost & driver.DamageHost ---
 
@@ -48,10 +161,24 @@ func (w *window) Size() (width, height, scale float64) {
 }
 
 func (w *window) RefreshRate() float64 {
-	if w.b.outputs != nil {
-		return w.b.outputs.MaxRefreshHz(w.outputs)
+	if !w.refreshValid {
+		w.updateRefreshRate()
 	}
-	return 0
+	return w.refreshHz
+}
+
+func (w *window) updateRefreshRate() {
+	var rr float64
+	if w.b.outputs != nil {
+		rr = w.b.outputs.MaxRefreshHz(w.outputs)
+	}
+	w.refreshHz = rr
+	if rr > 0 {
+		w.refreshPeriod = time.Duration(float64(time.Second) / rr)
+	} else {
+		w.refreshPeriod = 0
+	}
+	w.refreshValid = true
 }
 
 func (w *window) Occluded() bool                  { return !w.visible || w.minimized || w.suspended }
@@ -73,7 +200,8 @@ func (w *window) canDeliverFrame() bool {
 
 func (w *window) scheduleImmediateFrame() {
 	w.frameImmediate = true
-	if w.b.frameTimer != nil {
+	if w.b.frameTimer != nil && !w.b.frameTimerArmed {
+		w.b.frameTimerArmed = true
 		w.b.frameTimer.ArmOnce(immediateFrameDelay)
 	}
 }
@@ -103,6 +231,16 @@ func (w *window) FrameNow() {
 	w.deliverFrame(false)
 }
 
+func (w *window) onFrameCallbackEvent(opcode uint16, _ []wlx.Arg) {
+	if opcode != 0 { // wl_callback.done
+		return
+	}
+	cb := w.frameCallback
+	w.frameCallback = core.Callback{}
+	cb.DestroyProxy()
+	w.deliverFrame(true)
+}
+
 func (w *window) armFrameCallback() {
 	if w.surface.IsZero() || !w.canDeliverFrame() {
 		return
@@ -121,16 +259,11 @@ func (w *window) armFrameCallback() {
 	if err != nil {
 		return
 	}
+	if w.frameHandler == nil {
+		w.frameHandler = w.onFrameCallbackEvent
+	}
 	w.frameCallback = cb
-	cb.SetListener(core.CallbackListener{
-		Done: func(uint32) {
-			if w.frameCallback.ID() == cb.ID() {
-				w.frameCallback = core.Callback{}
-			}
-			cb.DestroyProxy()
-			w.deliverFrame(true)
-		},
-	})
+	cb.SetHandler(w.frameHandler)
 	_ = w.surface.Commit()
 	w.b.flush()
 }
@@ -144,10 +277,13 @@ func (w *window) deliverFrame(paced bool) {
 	if w.visible {
 		w.unmapped = false
 	}
+	if !w.refreshValid {
+		w.updateRefreshRate()
+	}
 	ts := driver.MonotonicNow()
-	var period, targetPresent time.Duration
-	if rr := w.RefreshRate(); rr > 0 {
-		period = time.Duration(float64(time.Second) / rr)
+	period := w.refreshPeriod
+	var targetPresent time.Duration
+	if period > 0 {
 		targetPresent = ts + period
 	}
 	out := w.h.SurfaceEvent(driver.SurfaceEvent{
@@ -162,6 +298,15 @@ func (w *window) deliverFrame(paced bool) {
 
 // --- Software wl_shm presentation ---
 
+func (w *window) clearPendingShm() {
+	w.hasPendingShm = false
+}
+
+func (w *window) dropPendingShm() {
+	w.hasPendingShm = false
+	w.pendingShm = nil
+}
+
 func (w *window) PresentPixels(pix []byte, stride, width, height int) {
 	w.PresentDamage(pix, stride, width, height, nil)
 }
@@ -174,48 +319,181 @@ func (w *window) PresentDamage(pix []byte, stride, width, height int, damage []i
 		w.shm = wlshm.NewRing(w.b.wl.Shm, shmRingSlots)
 		w.shm.SetOnRelease(w.flushPendingShm)
 	}
-	effDamage := w.mergePendingDamage(width, height, damage)
+	var mergeBuf [shmMaxInlineRects * 2]image.Rectangle
+	effDamage := w.mergePendingDamage(width, height, damage, mergeBuf[:0])
 	w.applyViewport()
-	err := w.shm.Present(w.surface, pix, stride, width, height, w.opaque, effDamage)
+	err := w.presentShm(pix, stride, width, height, w.opaque, effDamage)
 	if errors.Is(err, wlshm.ErrBusy) {
 		w.pendingShm = w.pendingShm.store(pix, stride, width, height, w.opaque, effDamage, int32(w.width), int32(w.height), w.scale)
+		w.hasPendingShm = true
 		return
 	}
-	w.pendingShm = nil
+	w.clearPendingShm()
 	w.b.flush()
 }
 
-func (w *window) mergePendingDamage(width, height int, damage []image.Rectangle) []image.Rectangle {
-	if w.pendingShm == nil {
+func (w *window) mergePendingDamage(width, height int, damage, scratch []image.Rectangle) []image.Rectangle {
+	if !w.hasPendingShm || w.pendingShm == nil {
 		return damage
 	}
 	if w.pendingShm.fullDirty || len(damage) == 0 || w.pendingShm.width != width || w.pendingShm.height != height {
 		return nil
 	}
-	out := make([]image.Rectangle, 0, len(w.pendingShm.damage)+len(damage))
+	need := len(w.pendingShm.damage) + len(damage)
+	if need <= cap(scratch) {
+		out := append(scratch[:0], w.pendingShm.damage...)
+		return append(out, damage...)
+	}
+	out := make([]image.Rectangle, 0, need)
 	out = append(out, w.pendingShm.damage...)
 	return append(out, damage...)
 }
 
 func (w *window) flushPendingShm() {
-	if w.pendingShm == nil || w.closed || !w.configured || w.surface.IsZero() || w.shm == nil {
+	if !w.hasPendingShm || w.pendingShm == nil || w.closed || !w.configured || w.surface.IsZero() || w.shm == nil {
 		return
 	}
 	p := w.pendingShm
 	// Discard stale frames queued before a window resize or scale change so we
 	// never attach an old buffer size under a new viewport/buffer_scale.
 	if p.logW != int32(w.width) || p.logH != int32(w.height) || p.scale != w.scale {
-		w.pendingShm = nil
+		w.dropPendingShm()
 		return
 	}
 	var dmg []image.Rectangle
 	if !p.fullDirty {
 		dmg = p.damage
 	}
+	w.clearPendingShm()
 	w.applyViewport()
-	if err := w.shm.Present(w.surface, p.pix, p.width*4, p.width, p.height, p.opaque, dmg); err == nil {
-		w.pendingShm = nil
+	if err := w.presentShm(p.pix, p.width*4, p.width, p.height, p.opaque, dmg); err == nil {
 		w.b.flush()
+	} else if errors.Is(err, wlshm.ErrBusy) {
+		w.hasPendingShm = true
+	}
+}
+
+func (w *window) presentShm(pix []byte, stride, width, height int, opaque bool, damage []image.Rectangle) error {
+	if width <= 0 || height <= 0 || width > math.MaxInt32 || height > math.MaxInt32 {
+		return fmt.Errorf("wlx/shm: invalid dimensions %dx%d", width, height)
+	}
+	rowBytes64 := int64(width) * 4
+	if rowBytes64 > math.MaxInt32 || int64(stride) < rowBytes64 {
+		return fmt.Errorf("wlx/shm: stride %d smaller than row width %d", stride, rowBytes64)
+	}
+	rowBytes := int(rowBytes64)
+	if height > 1 && stride > (math.MaxInt-rowBytes)/(height-1) {
+		return fmt.Errorf("wlx/shm: stride %d overflows buffer size for height %d", stride, height)
+	}
+	if len(pix) < (height-1)*stride+rowBytes {
+		return fmt.Errorf("wlx/shm: pixel buffer len %d smaller than required", len(pix))
+	}
+
+	format := uint32(core.ShmFormatArgb8888)
+	if opaque {
+		format = core.ShmFormatXrgb8888
+	}
+	buf, err := w.shm.Acquire(int32(width), int32(height), format)
+	if err != nil {
+		return err
+	}
+	if buf == nil {
+		return wlshm.ErrBusy
+	}
+
+	curSeq := w.shmState.recordFrame(width, height, opaque, damage)
+	lastSeq := w.shmState.bufSeq(buf)
+	dst := buf.Pixels()
+	dstStride := int(buf.Stride)
+
+	fullCopy := lastSeq == 0 || curSeq-lastSeq >= shmHistorySize
+	var copyRects [shmMaxInlineRects * 2]image.Rectangle
+	nRects := 0
+	if !fullCopy {
+		var dirtyArea int64
+		for s := lastSeq + 1; s <= curSeq; s++ {
+			rec := &w.shmState.history[s&(shmHistorySize-1)]
+			if rec.seq != s || rec.fullDirty {
+				fullCopy = true
+				break
+			}
+			for i := range rec.count {
+				r := rec.rects[i]
+				dirtyArea += int64(r.Dx()) * int64(r.Dy())
+				if nRects < len(copyRects) {
+					copyRects[nRects] = r
+					nRects++
+				} else {
+					copyRects[0] = copyRects[0].Union(r)
+				}
+			}
+		}
+		if !fullCopy && dirtyArea*shmFullCopyPctDen >= int64(width)*int64(height)*shmFullCopyPctNum {
+			fullCopy = true
+		}
+	}
+
+	if fullCopy {
+		copyShmFull(dst, dstStride, pix, stride, rowBytes, height)
+	} else {
+		copyShmRects(dst, dstStride, pix, stride, rowBytes, width, copyRects[:nRects])
+	}
+
+	_ = w.surface.Attach(buf.WL, 0, 0)
+	if w.surface.Version() >= 4 {
+		if len(damage) == 0 {
+			_ = w.surface.DamageBuffer(0, 0, int32(width), int32(height))
+		} else {
+			for _, rect := range damage {
+				if rect.Empty() {
+					continue
+				}
+				_ = w.surface.DamageBuffer(int32(rect.Min.X), int32(rect.Min.Y), int32(rect.Dx()), int32(rect.Dy()))
+			}
+		}
+	} else {
+		_ = w.surface.Damage(0, 0, math.MaxInt32, math.MaxInt32)
+	}
+	w.shm.MarkCommitted(buf)
+	if err := w.surface.Commit(); err != nil {
+		w.shm.Cancel(buf)
+		w.shmState.reset()
+		return err
+	}
+	w.shmState.setBufSeq(buf, curSeq)
+	return nil
+}
+
+func copyShmFull(dst []byte, dstStride int, pix []byte, stride, rowBytes, height int) {
+	if stride == rowBytes && dstStride == rowBytes {
+		copy(dst[:rowBytes*height], pix[:rowBytes*height])
+		return
+	}
+	srcOff, dstOff := 0, 0
+	for range height {
+		copy(dst[dstOff:dstOff+rowBytes], pix[srcOff:srcOff+rowBytes])
+		srcOff += stride
+		dstOff += dstStride
+	}
+}
+
+func copyShmRects(dst []byte, dstStride int, pix []byte, stride, rowBytes, width int, rects []image.Rectangle) {
+	for _, r := range rects {
+		if r.Min.X == 0 && r.Max.X == width && stride == rowBytes && dstStride == rowBytes {
+			start := r.Min.Y * rowBytes
+			end := r.Max.Y * rowBytes
+			copy(dst[start:end], pix[start:end])
+			continue
+		}
+		xOff := r.Min.X * 4
+		wBytes := r.Dx() * 4
+		srcOff := r.Min.Y*stride + xOff
+		dstOff := r.Min.Y*dstStride + xOff
+		for y := r.Min.Y; y < r.Max.Y; y++ {
+			copy(dst[dstOff:dstOff+wBytes], pix[srcOff:srcOff+wBytes])
+			srcOff += stride
+			dstOff += dstStride
+		}
 	}
 }
 

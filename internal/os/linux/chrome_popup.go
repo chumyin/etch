@@ -448,7 +448,7 @@ func (pm *popupMenu) render() {
 		return
 	}
 	pal := paletteFor(pm.dark)
-	c := newBGRACanvasScaled(pm.width, pm.height, pm.scale)
+	c := pm.layer.acquireCanvas(pm.width, pm.height, pm.scale, true)
 	c.fillRoundRect(0, 0, pm.width, pm.height, popupCornerRadius, pal.bg)
 	c.strokeRoundRect(0, 0, pm.width, pm.height, popupCornerRadius, pal.border)
 

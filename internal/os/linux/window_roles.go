@@ -392,6 +392,8 @@ func (w *window) completeRemap(activate, roundtrip bool) {
 	} else if !w.layerSurface.IsZero() {
 		w.replayLayerState(w.wantsLayerKeyboard(activate))
 	}
+	w.viewportApplied = false
+	w.opaqueApplied = false
 	w.applyOpaqueRegion()
 	_ = w.surface.Commit()
 	if roundtrip && w.b.conn != nil {
@@ -415,7 +417,10 @@ func (w *window) Hide() {
 
 	w.visible = false
 	w.pendingShow = false
-	w.pendingShm = nil
+	w.dropPendingShm()
+	w.shmState.reset()
+	w.viewportApplied = false
+	w.opaqueApplied = false
 	w.frameImmediate = false
 	w.frameDeferred = false
 	cancelCallback(&w.frameCallback)

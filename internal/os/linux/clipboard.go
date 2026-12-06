@@ -43,14 +43,20 @@ type wlClipboard struct {
 	watchFn       func()
 	watchGen      uint64
 
-	dndOffer  *wldata.Offer
-	dndWindow *window
-	dndX      float64
-	dndY      float64
-	dndSerial uint32
-	dndIsFile bool
-	dndMIME   string
-	dndOp     transfer.Operation
+	dndOffer        *wldata.Offer
+	dndWindow       *window
+	dndX            float64
+	dndY            float64
+	dndSerial       uint32
+	dndIsFile       bool
+	dndMIME         string
+	dndOp           transfer.Operation
+	dndSentOffer    bool
+	dndHasURIList   bool
+	dndFormats      []transfer.Format
+	dndFirstMIME    string
+	dndFallbackMIME string
+	dndDragEv       driver.DataDragEvent
 
 	drag *activeDrag
 }
@@ -74,15 +80,13 @@ func (c *wlClipboard) onSelectionChanged(_ *wldata.Offer) {
 	}
 }
 
-// readMIME returns a copy of mime from the active selection, checking MIME
-// advertisement before opening a Wayland transfer pipe.
-func (c *wlClipboard) readMIME(mime string) ([]byte, bool) {
+// readMIMERaw returns the bytes for mime from the active selection without
+// cloning ownedData; callers returning []byte to user code must clone when
+// ownedData is active. Checks MIME advertisement before opening a pipe.
+func (c *wlClipboard) readMIMERaw(mime string) ([]byte, bool) {
 	if c.ownedData != nil {
 		b, ok := c.ownedData[mime]
-		if !ok {
-			return nil, false
-		}
-		return bytes.Clone(b), true
+		return b, ok
 	}
 	sel := c.selection()
 	if sel == nil || !sel.HasMIME(mime) {
@@ -95,9 +99,9 @@ func (c *wlClipboard) readMIME(mime string) ([]byte, bool) {
 	return raw, true
 }
 
-func (c *wlClipboard) readFirstMIME(mimes []string) ([]byte, bool) {
+func (c *wlClipboard) readFirstMIMERaw(mimes []string) ([]byte, bool) {
 	for _, m := range mimes {
-		if raw, ok := c.readMIME(m); ok {
+		if raw, ok := c.readMIMERaw(m); ok {
 			return raw, true
 		}
 	}
@@ -140,10 +144,10 @@ func (c *wlClipboard) ReadData(formats []transfer.Format) (transfer.Data, error)
 	for _, f := range want {
 		for _, m := range mimesForFormat(f) {
 			if raw, ok := cache[m]; ok {
-				reps = append(reps, transfer.Bytes(f, bytes.Clone(raw)))
+				reps = append(reps, transfer.Bytes(f, raw))
 				break
 			}
-			if raw, ok := c.readMIME(m); ok {
+			if raw, ok := c.readMIMERaw(m); ok {
 				if len(want) > 1 {
 					if cache == nil {
 						cache = make(map[string][]byte, len(want))
@@ -232,7 +236,7 @@ func (c *wlClipboard) Close() {
 }
 
 func (c *wlClipboard) ReadText() string {
-	b, _ := c.readFirstMIME(textMIMEs)
+	b, _ := c.readFirstMIMERaw(textMIMEs)
 	return string(b)
 }
 
@@ -241,7 +245,7 @@ func (c *wlClipboard) WriteText(text string) {
 }
 
 func (c *wlClipboard) ReadHTML() string {
-	b, _ := c.readFirstMIME(htmlMIMEs)
+	b, _ := c.readFirstMIMERaw(htmlMIMEs)
 	return string(b)
 }
 
@@ -253,7 +257,13 @@ func (c *wlClipboard) WriteHTML(markup string) {
 }
 
 func (c *wlClipboard) ReadImage() []byte {
-	b, _ := c.readFirstMIME(pngMIMEs)
+	b, ok := c.readFirstMIMERaw(pngMIMEs)
+	if !ok {
+		return nil
+	}
+	if c.ownedData != nil {
+		return bytes.Clone(b)
+	}
 	return b
 }
 
@@ -308,7 +318,7 @@ func formatForMIME(mime string) (transfer.Format, bool) {
 	case mimeURIList:
 		return transfer.URIList, true
 	default:
-		if strings.Contains(mime, "/") {
+		if strings.IndexByte(mime, '/') >= 0 {
 			return transfer.Format(mime), true
 		}
 		return "", false
@@ -319,6 +329,9 @@ func formatForMIME(mime string) (transfer.Format, bool) {
 // transfer.Formats (expanding text/uri-list into URIList + FileList) and
 // returns the first accepted MIME name.
 func parseOfferMIMEs(avail []string, allowSessionMIME bool) (formats []transfer.Format, firstMIME string) {
+	if len(avail) == 0 {
+		return nil, ""
+	}
 	for _, m := range avail {
 		if m == string(driver.DragSessionFormat) {
 			if allowSessionMIME && firstMIME == "" {
@@ -349,9 +362,11 @@ func formatsFromMIMEs(avail []string) []transfer.Format {
 }
 
 func collectTransferMIMEs(data transfer.Data) (map[string][]byte, error) {
-	mimes := map[string][]byte{}
+	fmts := data.Formats()
+	mimes := make(map[string][]byte, len(fmts)*2+2)
 	var firstErr error
-	for _, f := range data.Formats() {
+	for _, f := range fmts {
+		// transfer.Data.Read already returns a freshly owned slice.
 		raw, err := data.Read(f)
 		if err != nil {
 			if firstErr == nil {
@@ -359,10 +374,9 @@ func collectTransferMIMEs(data transfer.Data) (map[string][]byte, error) {
 			}
 			continue
 		}
-		buf := bytes.Clone(raw)
 		for _, m := range mimesForFormat(f) {
 			if _, exists := mimes[m]; !exists {
-				mimes[m] = buf
+				mimes[m] = raw
 			}
 		}
 	}
@@ -373,10 +387,13 @@ func collectTransferMIMEs(data transfer.Data) (map[string][]byte, error) {
 }
 
 func parseURIList(s string) []string {
+	if !strings.Contains(s, "://") {
+		return nil
+	}
 	var out []string
 	for line := range strings.SplitSeq(s, "\n") {
 		line = strings.TrimSpace(strings.TrimSuffix(line, "\r"))
-		if line == "" || strings.HasPrefix(line, "#") {
+		if line == "" || line[0] == '#' {
 			continue
 		}
 		u, err := url.Parse(line)

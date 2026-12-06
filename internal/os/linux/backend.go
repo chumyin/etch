@@ -55,6 +55,7 @@ type Backend struct {
 	dataDev     *wldata.Device
 	ime         *wlime.Client
 	xkb         *wlxkb.State
+	imeSync     imeSyncCache
 
 	// Tracking state.
 	h                    driver.AppHandler
@@ -95,6 +96,8 @@ type Backend struct {
 	activePopup          *popupMenu
 	activeModal          *messageBox
 	loopErr              error
+	frameTimerArmed      bool
+	xdgInitWG            sync.WaitGroup
 
 	// Theme & launcher state.
 	themeSource string
@@ -199,6 +202,7 @@ func (b *Backend) Init(h driver.AppHandler, opts driver.AppOptions) error {
 		return errWayland("compositor missing required wl_compositor or xdg_wm_base")
 	}
 
+	b.startXDGWatchers()
 	return nil
 }
 
@@ -292,7 +296,6 @@ func (b *Backend) initXDG() {
 			}
 		},
 	)
-	b.portal.WatchSettings(b.onPortalSettingChanged)
 	b.notify = xdg.NewNotifications(b.bus, func(id string) {
 		if b.h != nil {
 			b.h.NotificationClicked(id)
@@ -309,21 +312,47 @@ func (b *Backend) initXDG() {
 		}
 	})
 	b.atspi = xdg.NewATSPI(b.bus, post, func(on bool) {
-		kind := driver.AccessibilityOff
-		if on {
-			kind = driver.AccessibilityOn
-		}
-		for _, w := range b.windows {
-			if !w.closed && w.h != nil {
-				w.h.SurfaceEvent(driver.SurfaceEvent{Kind: kind})
+		notify := func() {
+			kind := driver.AccessibilityOff
+			if on {
+				kind = driver.AccessibilityOn
+			}
+			for _, w := range b.windows {
+				if !w.closed && w.h != nil {
+					w.h.SurfaceEvent(driver.SurfaceEvent{Kind: kind})
+				}
 			}
 		}
+		if b.loop != nil && !b.loop.IsMainThread() {
+			post(notify)
+			return
+		}
+		notify()
 	})
-	b.atspi.Watch()
+}
+
+// startXDGWatchers subscribes to Desktop Portal settings and AT-SPI2 status
+// off the main thread so D-Bus connection/AddMatch roundtrips do not block startup.
+func (b *Backend) startXDGWatchers() {
+	portal, atspi := b.portal, b.atspi
+	if portal == nil && atspi == nil {
+		return
+	}
+	b.xdgInitWG.Add(1)
+	go func() {
+		defer b.xdgInitWG.Done()
+		if portal != nil {
+			portal.WatchSettings(b.onPortalSettingChanged)
+		}
+		if atspi != nil {
+			atspi.Watch()
+		}
+	}()
 }
 
 func (b *Backend) onOutputUpdated(outID uint32, removed bool) {
 	for _, w := range b.windows {
+		w.refreshValid = false
 		if !w.outputs[outID] {
 			continue
 		}
@@ -362,6 +391,7 @@ func (b *Backend) onPortalSettingChanged(ns, key string, _ dbus.Variant) {
 }
 
 func (b *Backend) onFrameTimerTick() {
+	b.frameTimerArmed = false
 	var buf [8]*window
 	due := buf[:0]
 	for _, w := range b.windows {
@@ -454,6 +484,7 @@ func (b *Backend) cleanup() {
 	if b.bus != nil {
 		b.bus.Close()
 	}
+	b.xdgInitWG.Wait()
 	if b.xkb != nil {
 		b.xkb.Close()
 		b.xkb = nil
@@ -465,6 +496,7 @@ func (b *Backend) cleanup() {
 		b.loop.Close()
 		b.repeatTimer = nil
 		b.frameTimer = nil
+		b.frameTimerArmed = false
 	}
 	if b.outputs != nil {
 		b.outputs.Close()

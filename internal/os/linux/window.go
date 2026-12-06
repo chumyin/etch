@@ -4,6 +4,7 @@ package linux
 
 import (
 	"fmt"
+	"time"
 
 	"github.com/ekesti/wlx"
 	"github.com/ekesti/wlx/proto/core"
@@ -102,8 +103,24 @@ type window struct {
 	hasLastIMESurr bool
 
 	// Software presentation fallback.
-	shm        *wlshm.Ring
-	pendingShm *pendingShmFrame
+	shm           *wlshm.Ring
+	pendingShm    *pendingShmFrame
+	hasPendingShm bool
+	shmState      shmTracker
+
+	// Cached surface/output state to avoid redundant Wayland wire requests and scans.
+	viewportApplied      bool
+	appliedViewportW     int32
+	appliedViewportH     int32
+	appliedViewportScale float64
+	opaqueApplied        bool
+	appliedOpaque        bool
+	appliedOpaqueW       int
+	appliedOpaqueH       int
+	refreshHz            float64
+	refreshPeriod        time.Duration
+	refreshValid         bool
+	frameHandler         wlx.EventHandler
 
 	// Optional hidden-titlebar window buttons overlay and fallback CSD titlebar.
 	controls *windowButtonsOverlay
@@ -229,6 +246,7 @@ func (w *window) initSurface() error {
 				return
 			}
 			w.outputs[out.ID()] = true
+			w.refreshValid = false
 			if w.fractionalScale.IsZero() {
 				w.syncOutputScale()
 			}
@@ -238,6 +256,7 @@ func (w *window) initSurface() error {
 				return
 			}
 			delete(w.outputs, out.ID())
+			w.refreshValid = false
 			if w.fractionalScale.IsZero() {
 				w.syncOutputScale()
 			}
@@ -296,7 +315,8 @@ func (w *window) Close() {
 	}
 	w.pendingExports = nil
 	w.pendingShow = false
-	w.pendingShm = nil
+	w.dropPendingShm()
+	w.shmState.reset()
 
 	w.detachBackendRefs()
 	cancelCallback(&w.frameCallback)

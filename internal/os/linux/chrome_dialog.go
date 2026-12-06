@@ -42,6 +42,7 @@ const (
 type msgBoxButton struct {
 	idx         int
 	label       string
+	labelW      int
 	x, y, w, h  int
 	isDefault   bool
 	destructive bool
@@ -63,8 +64,10 @@ type messageBox struct {
 	height       int
 	scale        float64
 	msgText      string
+	msgLines     []string
 	msgH         int
 	detailText   string
+	detailLines  []string
 	detailH      int
 	buttons      []msgBoxButton // right-to-left display order
 	hoverBtn     int
@@ -128,10 +131,12 @@ func (mb *messageBox) layout(btnLabels []string) {
 	mb.buttons = make([]msgBoxButton, 0, len(btnLabels))
 	totalBtnW := 2 * msgBoxPadX
 	for i := len(btnLabels) - 1; i >= 0; i-- {
-		bw := max(measureChromeLine(btnLabels[i], false)+msgBoxBtnPadX, msgBoxBtnMinWidth)
+		lw := measureChromeLine(btnLabels[i], false)
+		bw := max(lw+msgBoxBtnPadX, msgBoxBtnMinWidth)
 		mb.buttons = append(mb.buttons, msgBoxButton{
 			idx:         i,
 			label:       btnLabels[i],
+			labelW:      lw,
 			w:           bw,
 			h:           msgBoxBtnHeight,
 			isDefault:   i == mb.opts.DefaultID,
@@ -179,10 +184,12 @@ func (mb *messageBox) layout(btnLabels []string) {
 
 func (mb *messageBox) measureBody() {
 	textMaxW := mb.width - 2*msgBoxPadX
-	_, mb.msgH = measureChromeText(mb.msgText, textMaxW, false)
+	mb.msgLines, _, mb.msgH = wrapAndMeasureChromeText(mb.msgText, textMaxW, false)
 	mb.msgH = max(mb.msgH, chromeLineHeightBody)
 	if mb.detailText != "" {
-		_, mb.detailH = measureChromeText(mb.detailText, textMaxW, true)
+		mb.detailLines, _, mb.detailH = wrapAndMeasureChromeText(mb.detailText, textMaxW, true)
+	} else {
+		mb.detailLines, mb.detailH = nil, 0
 	}
 }
 
@@ -294,26 +301,33 @@ func (mb *messageBox) render() {
 		return
 	}
 	pal := paletteFor(mb.dark)
-	c := newBGRACanvasScaled(mb.width, mb.height, mb.scale)
-	c.fillRect(0, 0, mb.width, mb.height, pal.bg)
+	bg := pal.bg
+	bg.A = 255
+	c := mb.layer.acquireCanvas(mb.width, mb.height, mb.scale, false)
+	c.fillRect(0, 0, mb.width, mb.height, bg)
 
 	footerTop := mb.height - msgBoxBtnBottomOff - msgBoxFooterPadTop
 	if mb.hasCheckbox() {
 		footerTop = min(footerTop, mb.checkRect.Min.Y-msgBoxCheckPadTop)
 	}
-	textMaxW := mb.width - 2*msgBoxPadX
 	y := msgBoxPadTop
-	if mb.msgText != "" {
-		c.drawChromeText(msgBoxPadX, y, textMaxW, mb.msgText, false, pal.text)
+	if len(mb.msgLines) > 0 {
+		c.drawChromeLines(msgBoxPadX, y, mb.msgLines, false, pal.text)
+		y += mb.msgH
+	} else if mb.msgText != "" {
+		c.drawChromeText(msgBoxPadX, y, mb.width-2*msgBoxPadX, mb.msgText, false, pal.text)
 		y += mb.msgH
 	}
-	if mb.detailText != "" {
+	if len(mb.detailLines) > 0 {
 		y += msgBoxDetailGap
-		c.drawChromeText(msgBoxPadX, y, textMaxW, mb.detailText, true, pal.muted)
+		c.drawChromeLines(msgBoxPadX, y, mb.detailLines, true, pal.muted)
+	} else if mb.detailText != "" {
+		y += msgBoxDetailGap
+		c.drawChromeText(msgBoxPadX, y, mb.width-2*msgBoxPadX, mb.detailText, true, pal.muted)
 	}
 	// Keep the footer area clean if a very long message was clamped to max height.
 	if footerTop > 0 && footerTop < mb.height {
-		c.fillRect(0, footerTop, mb.width, mb.height-footerTop, pal.bg)
+		c.fillRect(0, footerTop, mb.width, mb.height-footerTop, bg)
 	}
 	if mb.hasCheckbox() {
 		bx, by := mb.checkRect.Min.X, mb.checkRect.Min.Y+msgBoxCheckTopPad
@@ -353,7 +367,10 @@ func (mb *messageBox) render() {
 			}
 			c.strokeFocusRing(btn.x, btn.y, btn.w, btn.h, msgBoxCornerRadius, ringCol)
 		}
-		tw := measureChromeLine(btn.label, false)
+		tw := btn.labelW
+		if tw == 0 {
+			tw = measureChromeLine(btn.label, false)
+		}
 		c.drawChromeTextCentered(btn.x+(btn.w-tw)/2, float64(btn.y)+float64(btn.h)/2.0, btn.label, false, fg)
 	}
 

@@ -32,7 +32,8 @@ func (w *window) updateScale(s float64) {
 		return
 	}
 	w.scale = s
-	w.pendingShm = nil
+	w.dropPendingShm()
+	w.shmState.reset()
 	w.applyViewport()
 	w.renderChrome()
 	if w.configured {
@@ -44,7 +45,15 @@ func (w *window) applyViewport() {
 	if w.closed {
 		return
 	}
-	wlsurf.ApplyViewport(w.surface, w.viewport, int32(w.width), int32(w.height), w.scale)
+	lw, lh := int32(w.width), int32(w.height)
+	if w.viewportApplied && w.appliedViewportW == lw && w.appliedViewportH == lh && w.appliedViewportScale == w.scale {
+		return
+	}
+	wlsurf.ApplyViewport(w.surface, w.viewport, lw, lh, w.scale)
+	w.viewportApplied = true
+	w.appliedViewportW = lw
+	w.appliedViewportH = lh
+	w.appliedViewportScale = w.scale
 }
 
 func (w *window) recordNormalSize() {
@@ -314,11 +323,18 @@ func (w *window) applyOpaqueRegion() {
 	if w.closed {
 		return
 	}
-	if !w.opaque {
-		wlsurf.ClearOpaqueRegion(w.surface)
+	if w.opaqueApplied && w.appliedOpaque == w.opaque && (!w.opaque || (w.appliedOpaqueW == w.width && w.appliedOpaqueH == w.height)) {
 		return
 	}
-	wlsurf.SetOpaqueRegion(w.b.wl.Compositor, w.surface, int32(w.width), int32(w.height))
+	if !w.opaque {
+		wlsurf.ClearOpaqueRegion(w.surface)
+	} else {
+		wlsurf.SetOpaqueRegion(w.b.wl.Compositor, w.surface, int32(w.width), int32(w.height))
+	}
+	w.opaqueApplied = true
+	w.appliedOpaque = w.opaque
+	w.appliedOpaqueW = w.width
+	w.appliedOpaqueH = w.height
 }
 
 func (w *window) SetIgnoreMouseEvents(v bool) {
@@ -330,10 +346,10 @@ func (w *window) SetIgnoreMouseEvents(v bool) {
 // SetIgnoreMouseEvents(true) takes precedence while enabled.
 func (w *window) SetInputRegion(region []driver.Rect) {
 	if region == nil {
-		w.inputRegion = nil
+		w.inputRegion = w.inputRegion[:0]
 		w.hasInputRegion = false
 	} else {
-		w.inputRegion = append([]driver.Rect(nil), region...)
+		w.inputRegion = append(w.inputRegion[:0], region...)
 		w.hasInputRegion = true
 	}
 	w.applyInputRegion()
@@ -349,9 +365,14 @@ func (w *window) applyInputRegion() {
 	if !w.ignoreMouse && !w.hasInputRegion {
 		wlsurf.ClearInputRegion(w.surface)
 	} else {
+		var stackBuf [8]wlsurf.Rect
 		var rects []wlsurf.Rect
 		if !w.ignoreMouse {
-			rects = make([]wlsurf.Rect, 0, len(w.inputRegion))
+			if len(w.inputRegion) <= len(stackBuf) {
+				rects = stackBuf[:0]
+			} else {
+				rects = make([]wlsurf.Rect, 0, len(w.inputRegion))
+			}
 			for _, r := range w.inputRegion {
 				rects = append(rects, wlsurf.Rect{X: int32(r.X), Y: int32(r.Y), W: int32(r.Width), H: int32(r.Height)})
 			}

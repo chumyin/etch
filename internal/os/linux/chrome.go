@@ -78,7 +78,7 @@ type chromeSurface interface {
 }
 
 // chromeLayer owns the Wayland surface, optional wp_viewport, optional wl_subsurface
-// or xdg_surface, and wl_shm swapchain shared by every software-rendered chrome surface.
+// or xdg_surface, reusable software canvas, and wl_shm swapchain shared by every chrome surface.
 type chromeLayer struct {
 	b          *Backend
 	surface    core.Surface
@@ -88,6 +88,7 @@ type chromeLayer struct {
 	configured bool
 	shm        *wlshm.Ring
 	pending    *pendingShmFrame
+	canvas     *bgraCanvas
 }
 
 func (l *chromeLayer) initSurface(b *Backend, cs chromeSurface) bool {
@@ -149,6 +150,17 @@ func (l *chromeLayer) canRender() bool {
 	return !l.surface.IsZero() && (l.xdgSurf.IsZero() || l.configured)
 }
 
+// acquireCanvas returns a reusable bgraCanvas sized for (w, h, scale).
+// When clearBuf is true, existing pixels are zeroed for transparent-background surfaces.
+func (l *chromeLayer) acquireCanvas(w, h int, scale float64, clearBuf bool) *bgraCanvas {
+	if l.canvas == nil {
+		l.canvas = newBGRACanvasScaled(w, h, scale)
+		return l.canvas
+	}
+	l.canvas.reset(w, h, scale, clearBuf)
+	return l.canvas
+}
+
 func (l *chromeLayer) setPosition(x, y int) {
 	if l.subsurface.IsZero() || l.b == nil {
 		return
@@ -204,6 +216,7 @@ func (l *chromeLayer) unmap() {
 
 func (l *chromeLayer) destroy(cs chromeSurface) {
 	l.pending = nil
+	l.canvas = nil
 	l.configured = false
 	if l.b == nil {
 		return

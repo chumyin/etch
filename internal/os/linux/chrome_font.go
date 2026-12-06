@@ -47,6 +47,7 @@ const (
 
 	chromeGlyphCacheInit    = 256
 	chromeGlyphCacheLimit   = 4096
+	chromeRuneCacheLimit    = 4096
 	chromeMaxGlyphDim       = 512
 	chromeMaxFontCandidates = 24
 	chromeDefaultUpem       = 1000.0
@@ -57,6 +58,14 @@ const (
 type chromeFontSpec struct {
 	path     string
 	ttcIndex int
+}
+
+type resolvedGlyph struct {
+	faceIdx  int
+	face     *gtfont.Face
+	gid      gtfont.GID
+	advPerEm float64 // HorizontalAdvance(gid) / faceUpem(face)
+	valid    bool
 }
 
 type cachedGlyph struct {
@@ -76,9 +85,12 @@ type glyphCacheKey struct {
 type chromeFontStack struct {
 	mu         sync.Mutex
 	listed     bool
+	noFonts    bool
 	candidates []chromeFontSpec
 	nextIdx    int
 	faces      []*gtfont.Face
+	ascii      [128]resolvedGlyph
+	runeCache  map[rune]resolvedGlyph
 	glyphCache map[glyphCacheKey]*cachedGlyph
 }
 
@@ -105,6 +117,7 @@ func (s *chromeFontStack) ensureCandidatesLocked() {
 	}
 	s.listed = true
 	s.glyphCache = make(map[glyphCacheKey]*cachedGlyph, chromeGlyphCacheInit)
+	s.runeCache = make(map[rune]resolvedGlyph, chromeGlyphCacheInit)
 
 	seen := make(map[chromeFontSpec]struct{})
 	add := func(path string, idx int) {
@@ -120,11 +133,24 @@ func (s *chromeFontStack) ensureCandidatesLocked() {
 		s.candidates = append(s.candidates, spec)
 	}
 
-	// Ask Fontconfig for the desktop's ordered sans-serif fallback list
-	// (Latin primary + CJK/symbol fallbacks).
-	for _, pat := range []string{"sans-serif", "sans-serif:lang=zh"} {
-		out, err := exec.Command("fc-match", "-s", "-f", "%{file}\t%{index}\n", pat).Output()
-		if err != nil {
+	// Query Fontconfig for Latin primary and CJK fallback lists concurrently
+	// so cold startup only pays one fc-match roundtrip.
+	patterns := [2]string{"sans-serif", "sans-serif:lang=zh"}
+	var outputs [2][]byte
+	var wg sync.WaitGroup
+	for i, pat := range patterns {
+		wg.Add(1)
+		go func(idx int, pattern string) {
+			defer wg.Done()
+			if out, err := exec.Command("fc-match", "-s", "-f", "%{file}\t%{index}\n", pattern).Output(); err == nil {
+				outputs[idx] = out
+			}
+		}(i, pat)
+	}
+	wg.Wait()
+
+	for _, out := range outputs {
+		if len(out) == 0 {
 			continue
 		}
 		for line := range strings.SplitSeq(string(out), "\n") {
@@ -175,8 +201,38 @@ func (s *chromeFontStack) loadNextFaceLocked() bool {
 	return false
 }
 
-func (s *chromeFontStack) lookupLocked(r rune) (faceIdx int, face *gtfont.Face, gid gtfont.GID, ok bool) {
+func faceUpem(face *gtfont.Face) float64 {
+	if u := float64(face.Upem()); u > 0 {
+		return u
+	}
+	return chromeDefaultUpem
+}
+
+func (s *chromeFontStack) cacheRuneLocked(r rune, rg resolvedGlyph) resolvedGlyph {
+	if r >= 0 && r < 128 {
+		s.ascii[r] = rg
+		return rg
+	}
+	if len(s.runeCache) > chromeRuneCacheLimit {
+		clear(s.runeCache)
+	}
+	s.runeCache[r] = rg
+	return rg
+}
+
+func (s *chromeFontStack) lookupLocked(r rune) resolvedGlyph {
+	if r >= 0 && r < 128 {
+		if rg := s.ascii[r]; rg.valid {
+			return rg
+		}
+	} else if rg, hit := s.runeCache[r]; hit {
+		return rg
+	}
+	if s.noFonts {
+		return resolvedGlyph{}
+	}
 	s.ensureCandidatesLocked()
+
 	fallbackIdx := -1
 	var fallbackFace *gtfont.Face
 	var fallbackGID gtfont.GID
@@ -198,31 +254,35 @@ func (s *chromeFontStack) lookupLocked(r rune) (faceIdx int, face *gtfont.Face, 
 		return 0, false
 	}
 
+	resolve := func(i int, f *gtfont.Face, g gtfont.GID) resolvedGlyph {
+		return s.cacheRuneLocked(r, resolvedGlyph{
+			faceIdx:  i,
+			face:     f,
+			gid:      g,
+			advPerEm: float64(f.HorizontalAdvance(g)) / faceUpem(f),
+			valid:    true,
+		})
+	}
+
 	for i, f := range s.faces {
 		if g, hit := check(i, f); hit {
-			return i, f, g, true
+			return resolve(i, f, g)
 		}
 	}
 	for s.loadNextFaceLocked() {
 		i := len(s.faces) - 1
 		if g, hit := check(i, s.faces[i]); hit {
-			return i, s.faces[i], g, true
+			return resolve(i, s.faces[i], g)
 		}
 	}
 	if fallbackFace != nil {
-		return fallbackIdx, fallbackFace, fallbackGID, true
+		return resolve(fallbackIdx, fallbackFace, fallbackGID)
 	}
 	if len(s.faces) > 0 {
-		return 0, s.faces[0], 0, true
+		return resolve(0, s.faces[0], 0)
 	}
-	return -1, nil, 0, false
-}
-
-func faceUpem(face *gtfont.Face) float64 {
-	if u := float64(face.Upem()); u > 0 {
-		return u
-	}
-	return chromeDefaultUpem
+	s.noFonts = true
+	return resolvedGlyph{}
 }
 
 func (s *chromeFontStack) storeGlyphLocked(key glyphCacheKey, cg *cachedGlyph) *cachedGlyph {
@@ -233,19 +293,19 @@ func (s *chromeFontStack) storeGlyphLocked(key glyphCacheKey, cg *cachedGlyph) *
 	return cg
 }
 
-func (s *chromeFontStack) rasterizeLocked(faceIdx int, face *gtfont.Face, gid gtfont.GID, sizePx float64) *cachedGlyph {
+func (s *chromeFontStack) rasterizeLocked(rg resolvedGlyph, sizePx float64) *cachedGlyph {
 	key := glyphCacheKey{
-		faceIdx: faceIdx,
-		gid:     gid,
+		faceIdx: rg.faceIdx,
+		gid:     rg.gid,
 		sizeQPx: int(math.Round(sizePx * chromeQuarterPxScale)),
 	}
 	if cg, hit := s.glyphCache[key]; hit {
 		return cg
 	}
-	scale := sizePx / faceUpem(face)
-	cg := &cachedGlyph{adv: float64(face.HorizontalAdvance(gid)) * scale}
+	scale := sizePx / faceUpem(rg.face)
+	cg := &cachedGlyph{adv: rg.advPerEm * sizePx}
 
-	outline, isOutline := face.GlyphData(gid).(gtfont.GlyphOutline)
+	outline, isOutline := rg.face.GlyphData(rg.gid).(gtfont.GlyphOutline)
 	if !isOutline || len(outline.Segments) == 0 {
 		return s.storeGlyphLocked(key, cg)
 	}
@@ -314,39 +374,160 @@ func chromeTextMetrics(small bool) (sizeDIP float64, lineH int) {
 	return chromeFontSizeBody, chromeLineHeightBody
 }
 
+func (s *chromeFontStack) measureEmLocked(text string) (float64, bool) {
+	var em float64
+	for _, r := range text {
+		rg := s.lookupLocked(r)
+		if !rg.valid {
+			return 0, false
+		}
+		em += rg.advPerEm
+	}
+	return em, true
+}
+
 func (s *chromeFontStack) measureLine(text string, sizeDIP float64) (int, bool) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	if text == "" {
 		return 0, true
 	}
-	var width float64
-	for _, r := range text {
-		_, face, gid, ok := s.lookupLocked(r)
-		if !ok || face == nil {
-			return 0, false
-		}
-		width += float64(face.HorizontalAdvance(gid)) * (sizeDIP / faceUpem(face))
+	s.mu.Lock()
+	em, ok := s.measureEmLocked(text)
+	s.mu.Unlock()
+	if !ok {
+		return 0, false
 	}
-	return int(math.Ceil(width)), true
+	return int(math.Ceil(em * sizeDIP)), true
+}
+
+// wrapLinesLinear wraps text in O(N) time under a single lock using cached
+// per-rune em advances, returning zero-copy slices of the input text.
+func (s *chromeFontStack) wrapLinesLinear(text string, maxWidth int, sizeDIP float64) (lines []string, maxLineW int, ok bool) {
+	if text == "" {
+		return nil, 0, true
+	}
+	normalized := text
+	if strings.ContainsRune(text, '\r') {
+		normalized = strings.ReplaceAll(text, "\r\n", "\n")
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if maxWidth <= 0 {
+		lines = strings.Split(normalized, "\n")
+		for _, l := range lines {
+			em, valid := s.measureEmLocked(l)
+			if !valid {
+				return nil, 0, false
+			}
+			maxLineW = max(maxLineW, int(math.Ceil(em*sizeDIP)))
+		}
+		return lines, maxLineW, true
+	}
+
+	for para := range strings.SplitSeq(normalized, "\n") {
+		if para == "" {
+			lines = append(lines, "")
+			continue
+		}
+		lineStart := 0
+		lastSpace := -1
+		var curEm float64
+		for i, r := range para {
+			rg := s.lookupLocked(r)
+			if !rg.valid {
+				return nil, 0, false
+			}
+			nextEm := curEm + rg.advPerEm
+			if i > lineStart && int(math.Ceil(nextEm*sizeDIP)) > maxWidth {
+				if lastSpace > lineStart {
+					seg := strings.TrimRight(para[lineStart:lastSpace], " ")
+					lines = append(lines, seg)
+					if segEm, valid := s.measureEmLocked(seg); valid {
+						maxLineW = max(maxLineW, int(math.Ceil(segEm*sizeDIP)))
+					}
+					nextStart := lastSpace + 1
+					for nextStart < i && para[nextStart] == ' ' {
+						nextStart++
+					}
+					lineStart = nextStart
+					remEm, _ := s.measureEmLocked(para[lineStart:i])
+					curEm = remEm + rg.advPerEm
+					if r == ' ' && i > lineStart {
+						lastSpace = i
+					} else {
+						lastSpace = -1
+					}
+				} else {
+					lines = append(lines, para[lineStart:i])
+					maxLineW = max(maxLineW, int(math.Ceil(curEm*sizeDIP)))
+					lineStart = i
+					curEm = rg.advPerEm
+					lastSpace = -1
+				}
+			} else {
+				if r == ' ' && i > lineStart {
+					lastSpace = i
+				}
+				curEm = nextEm
+			}
+		}
+		if lineStart < len(para) {
+			lines = append(lines, para[lineStart:])
+			maxLineW = max(maxLineW, int(math.Ceil(curEm*sizeDIP)))
+		}
+	}
+	return lines, maxLineW, true
+}
+
+func (s *chromeFontStack) truncateLine(text string, maxWidth int, sizeDIP float64) (string, bool) {
+	if text == "" {
+		return "", true
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	ellRG := s.lookupLocked('…')
+	if !ellRG.valid {
+		return "", false
+	}
+	var totalEm float64
+	bestEnd := 0
+	for i, r := range text {
+		rg := s.lookupLocked(r)
+		if !rg.valid {
+			return "", false
+		}
+		if i > 0 && int(math.Ceil((totalEm+ellRG.advPerEm)*sizeDIP)) <= maxWidth {
+			bestEnd = i
+		}
+		totalEm += rg.advPerEm
+	}
+	if int(math.Ceil(totalEm*sizeDIP)) <= maxWidth {
+		return text, true
+	}
+	if bestEnd == 0 {
+		return "…", true
+	}
+	return text[:bestEnd] + "…", true
 }
 
 func (s *chromeFontStack) drawLine(c *bgraCanvas, x int, baseYDIP float64, text string, sizeDIP float64, col color.NRGBA) bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	if text == "" {
 		return true
 	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	sizePx := sizeDIP * c.scale
 	penX := float64(x) * c.scale
 	baseY := int(math.Round(baseYDIP * c.scale))
 
 	for _, r := range text {
-		fi, face, gid, ok := s.lookupLocked(r)
-		if !ok || face == nil {
+		rg := s.lookupLocked(r)
+		if !rg.valid {
 			return false
 		}
-		cg := s.rasterizeLocked(fi, face, gid, sizePx)
+		cg := s.rasterizeLocked(rg, sizePx)
 		if len(cg.mask) > 0 {
 			c.blitMask(int(math.Round(penX))+cg.ox, baseY+cg.oy, cg.w, cg.h, cg.mask, col)
 		}
@@ -405,7 +586,10 @@ func wrapLines(text string, maxWidth int, measure func(string) int) []string {
 	if text == "" {
 		return nil
 	}
-	normalized := strings.ReplaceAll(text, "\r\n", "\n")
+	normalized := text
+	if strings.ContainsRune(text, '\r') {
+		normalized = strings.ReplaceAll(text, "\r\n", "\n")
+	}
 	if maxWidth <= 0 {
 		return strings.Split(normalized, "\n")
 	}
@@ -437,25 +621,37 @@ func wrapLines(text string, maxWidth int, measure func(string) int) []string {
 	return lines
 }
 
-func measureChromeText(s string, maxWidth int, small bool) (w, h int) {
+func wrapAndMeasureChromeText(s string, maxWidth int, small bool) (lines []string, w, h int) {
 	if s == "" {
-		return 0, 0
+		return nil, 0, 0
 	}
 	sizeDIP, lineH := chromeTextMetrics(small)
-	lines := wrapLines(s, maxWidth, func(line string) int { return measureChromeLine(line, small) })
-	maxW := 0
-	for _, l := range lines {
-		maxW = max(maxW, measureChromeLine(l, small))
+	var ok bool
+	lines, w, ok = chromeFonts.wrapLinesLinear(s, maxWidth, sizeDIP)
+	if !ok {
+		lines = wrapLines(s, maxWidth, func(line string) int { return measureText(chromeFace(), line) })
+		for _, l := range lines {
+			w = max(w, measureText(chromeFace(), l))
+		}
 	}
 	if len(lines) <= 1 {
-		return maxW, int(math.Ceil(sizeDIP * chromeSingleLineHeightEm))
+		return lines, w, int(math.Ceil(sizeDIP * chromeSingleLineHeightEm))
 	}
-	return maxW, len(lines) * lineH
+	return lines, w, len(lines) * lineH
+}
+
+func measureChromeText(s string, maxWidth int, small bool) (w, h int) {
+	_, w, h = wrapAndMeasureChromeText(s, maxWidth, small)
+	return w, h
 }
 
 // truncateChromeText trims s with a trailing ellipsis so it fits within maxWidth DIP.
 func truncateChromeText(s string, maxWidth int, small bool) string {
-	if measureChromeLine(s, small) <= maxWidth {
+	sizeDIP, _ := chromeTextMetrics(small)
+	if out, ok := chromeFonts.truncateLine(s, maxWidth, sizeDIP); ok {
+		return out
+	}
+	if measureText(chromeFace(), s) <= maxWidth {
 		return s
 	}
 	runes := []rune(s)
@@ -464,7 +660,7 @@ func truncateChromeText(s string, maxWidth int, small bool) string {
 	for lo <= hi {
 		mid := (lo + hi) / 2
 		cand := string(runes[:mid]) + "…"
-		if measureChromeLine(cand, small) <= maxWidth {
+		if measureText(chromeFace(), cand) <= maxWidth {
 			best = cand
 			lo = mid + 1
 		} else {
@@ -474,18 +670,26 @@ func truncateChromeText(s string, maxWidth int, small bool) string {
 	return best
 }
 
-func (c *bgraCanvas) drawChromeText(x, y, maxWidth int, s string, small bool, col color.NRGBA) {
-	if s == "" {
+func (c *bgraCanvas) drawChromeLines(x, y int, lines []string, small bool, col color.NRGBA) {
+	if len(lines) == 0 {
 		return
 	}
 	sizeDIP, lineH := chromeTextMetrics(small)
 	cy := y
-	for _, l := range wrapLines(s, maxWidth, func(line string) int { return measureChromeLine(line, small) }) {
+	for _, l := range lines {
 		if !chromeFonts.drawLine(c, x, float64(cy)+sizeDIP*chromeBaselineTopRatio, l, sizeDIP, col) {
 			c.drawText(chromeFace(), x, cy+chromeFallbackBaselineTop, l, col)
 		}
 		cy += lineH
 	}
+}
+
+func (c *bgraCanvas) drawChromeText(x, y, maxWidth int, s string, small bool, col color.NRGBA) {
+	if s == "" {
+		return
+	}
+	lines, _, _ := wrapAndMeasureChromeText(s, maxWidth, small)
+	c.drawChromeLines(x, y, lines, small, col)
 }
 
 func (c *bgraCanvas) drawChromeTextCentered(x int, centerY float64, s string, small bool, col color.NRGBA) {

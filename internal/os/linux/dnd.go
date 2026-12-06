@@ -39,6 +39,12 @@ func (c *wlClipboard) clearDnDState() {
 	c.dndIsFile = false
 	c.dndMIME = ""
 	c.dndOp = transfer.None
+	c.dndSentOffer = false
+	c.dndHasURIList = false
+	c.dndFormats = nil
+	c.dndFirstMIME = ""
+	c.dndFallbackMIME = ""
+	c.dndDragEv = driver.DataDragEvent{}
 }
 
 func (c *wlClipboard) onDnDEnter(serial uint32, surf core.Surface, x, y float64, offer *wldata.Offer) {
@@ -48,13 +54,26 @@ func (c *wlClipboard) onDnDEnter(serial uint32, surf core.Surface, x, y float64,
 	c.dndX = x
 	c.dndY = y
 	c.dndOffer = offer
-	c.acceptDnDOffer()
+	if offer != nil {
+		// Wayland advertises all offer MIMEs before wl_data_device.enter; parse
+		// them once per drag enter instead of reallocating on every motion event.
+		mimes := offer.MIMEs()
+		c.dndHasURIList = offer.HasMIME(mimeURIList)
+		c.dndFormats, c.dndFirstMIME = parseOfferMIMEs(mimes, c.drag != nil)
+		if c.drag != nil {
+			c.dndFormats = c.drag.req.Data.Formats()
+		}
+		if len(mimes) > 0 {
+			c.dndFallbackMIME = mimes[0]
+		}
+	}
+	c.acceptDnDOffer(true)
 }
 
 func (c *wlClipboard) onDnDMotion(_ uint32, x, y float64) {
 	c.dndX = x
 	c.dndY = y
-	c.acceptDnDOffer()
+	c.acceptDnDOffer(false)
 }
 
 func (c *wlClipboard) onDnDLeave() {
@@ -159,7 +178,7 @@ func (c *wlClipboard) onDnDDrop(offer *wldata.Offer) {
 }
 
 func (c *wlClipboard) negotiateDnDTarget(w *window) (mime string, op transfer.Operation, isFile bool) {
-	if c.drag == nil && c.dndOffer.HasMIME(mimeURIList) && w.send(driver.SurfaceEvent{
+	if c.drag == nil && c.dndHasURIList && w.send(driver.SurfaceEvent{
 		Kind: driver.FileDragOver,
 		X:    c.dndX,
 		Y:    c.dndY,
@@ -167,41 +186,38 @@ func (c *wlClipboard) negotiateDnDTarget(w *window) (mime string, op transfer.Op
 		return mimeURIList, transfer.Copy, true
 	}
 
-	mimes := c.dndOffer.MIMEs()
-	formats, firstMIME := parseOfferMIMEs(mimes, c.drag != nil)
-	if c.drag != nil {
-		formats = c.drag.req.Data.Formats()
-	}
-	if len(formats) == 0 {
+	if len(c.dndFormats) == 0 {
 		return "", transfer.None, false
 	}
-	ev := &driver.DataDragEvent{
-		Formats:   formats,
-		HasFiles:  c.dndOffer.HasMIME(mimeURIList),
+	c.dndDragEv = driver.DataDragEvent{
+		Formats:   c.dndFormats,
+		HasFiles:  c.dndHasURIList,
 		Operation: transfer.Copy,
 	}
 	if c.drag != nil {
-		ev.Data = c.drag.req.Data
-		ev.Session = c.drag.req.Session
+		c.dndDragEv.Data = c.drag.req.Data
+		c.dndDragEv.Session = c.drag.req.Session
 	}
 	if w.send(driver.SurfaceEvent{
 		Kind: driver.DataDragOver,
 		X:    c.dndX,
 		Y:    c.dndY,
-		Drag: ev,
+		Drag: &c.dndDragEv,
 	}) != driver.OutcomeHandled {
 		return "", transfer.None, false
 	}
-	if firstMIME == "" && len(mimes) > 0 {
-		firstMIME = mimes[0]
+	acceptedMIME := c.dndFirstMIME
+	if acceptedMIME == "" {
+		acceptedMIME = c.dndFallbackMIME
 	}
-	if ev.Operation == transfer.None {
-		ev.Operation = transfer.Copy
+	chosenOp := c.dndDragEv.Operation
+	if chosenOp == transfer.None {
+		chosenOp = transfer.Copy
 	}
-	return firstMIME, ev.Operation, false
+	return acceptedMIME, chosenOp, false
 }
 
-func (c *wlClipboard) acceptDnDOffer() {
+func (c *wlClipboard) acceptDnDOffer(forceWire bool) {
 	if c.dndOffer == nil || c.dndWindow == nil || c.dndWindow.h == nil || c.dndWindow.closed {
 		return
 	}
@@ -211,9 +227,14 @@ func (c *wlClipboard) acceptDnDOffer() {
 	if w := c.dndTarget(); w != nil {
 		acceptedMIME, chosenOp, isFile = c.negotiateDnDTarget(w)
 	}
+	changed := forceWire || !c.dndSentOffer || acceptedMIME != c.dndMIME || chosenOp != c.dndOp
 	c.dndMIME = acceptedMIME
 	c.dndOp = chosenOp
 	c.dndIsFile = isFile
+	if !changed {
+		return
+	}
+	c.dndSentOffer = true
 	c.dndOffer.Accept(c.dndSerial, acceptedMIME)
 
 	var actions, pref uint32

@@ -67,10 +67,37 @@ func (a appController) SetLanguages(tags []string, rtl bool) {}
 // its time format. A libc without them, as musl, or a locale the system
 // has not generated, leaves them to the core.
 func (a appController) Region() driver.Region {
-	r := driver.Region{Locale: rawEnvLocale("LC_TIME"), FirstWeekday: -1}
-	if r.Locale == "" {
+	locale := rawEnvLocale("LC_TIME")
+	if locale == "" {
+		return driver.Region{FirstWeekday: -1}
+	}
+	regionCache.mu.Lock()
+	if regionCache.valid && regionCache.locale == locale {
+		r := regionCache.region
+		regionCache.mu.Unlock()
 		return r
 	}
+	regionCache.mu.Unlock()
+
+	r := computeRegion(locale)
+
+	regionCache.mu.Lock()
+	regionCache.locale = locale
+	regionCache.region = r
+	regionCache.valid = true
+	regionCache.mu.Unlock()
+	return r
+}
+
+var regionCache struct {
+	mu     sync.Mutex
+	valid  bool
+	locale string
+	region driver.Region
+}
+
+func computeRegion(locale string) driver.Region {
+	r := driver.Region{Locale: locale, FirstWeekday: -1}
 	langinfo.once.Do(loadLanginfo)
 	if langinfo.newlocale == nil {
 		return r

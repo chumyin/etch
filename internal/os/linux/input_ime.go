@@ -12,6 +12,67 @@ import (
 	"github.com/ekesti/etch/internal/os/driver"
 )
 
+// imeSyncCache tracks the last zwp_text_input_v3 state committed to the
+// compositor so repeated SetTextInput calls with unchanged text/caret/purpose
+// skip rune scanning, clamping, and redundant Wayland wire commits/flushes.
+type imeSyncCache struct {
+	valid  bool
+	win    *window
+	state  wlime.State
+	raw    driver.TextInputState
+	hasRaw bool
+}
+
+func (c *imeSyncCache) invalidate() {
+	c.valid = false
+	c.win = nil
+	c.state = wlime.State{}
+	c.raw = driver.TextInputState{}
+	c.hasRaw = false
+}
+
+func (c *imeSyncCache) matchesRaw(w *window, t driver.TextInputState) bool {
+	if !c.valid || !c.hasRaw || c.win != w || !c.state.Enabled {
+		return false
+	}
+	return t.Text == c.raw.Text &&
+		t.Start == c.raw.Start &&
+		t.End == c.raw.End &&
+		t.Purpose == c.raw.Purpose &&
+		t.Caret == c.raw.Caret
+}
+
+func (c *imeSyncCache) matchesState(w *window, st wlime.State) bool {
+	if !c.valid || c.win != w {
+		return false
+	}
+	prev := c.state
+	return prev.Enabled == st.Enabled &&
+		prev.HasSurrounding == st.HasSurrounding &&
+		prev.Surrounding == st.Surrounding &&
+		prev.CursorByte == st.CursorByte &&
+		prev.AnchorByte == st.AnchorByte &&
+		prev.ContentHint == st.ContentHint &&
+		prev.ContentPurpose == st.ContentPurpose &&
+		prev.CursorX == st.CursorX &&
+		prev.CursorY == st.CursorY &&
+		prev.CursorW == st.CursorW &&
+		prev.CursorH == st.CursorH
+}
+
+func (c *imeSyncCache) record(w *window, st wlime.State, t driver.TextInputState) {
+	c.valid = true
+	c.win = w
+	c.state = st
+	if st.Enabled && t.Client == nil {
+		c.raw = t
+		c.hasRaw = true
+	} else {
+		c.raw = driver.TextInputState{}
+		c.hasRaw = false
+	}
+}
+
 func clampByteOffset(s string, off int32) int {
 	if off < 0 || int(off) >= len(s) {
 		return len(s)
@@ -115,6 +176,7 @@ func (b *Backend) onTextInputEnter(surf core.Surface) {
 	if b.textInputFocus != w {
 		b.clearIMEComposition(b.textInputFocus, true)
 	}
+	b.imeSync.invalidate()
 	b.textInputFocus = w
 	b.imeComposing = false
 	if w != nil {
@@ -127,6 +189,7 @@ func (b *Backend) onTextInputEnter(surf core.Surface) {
 
 func (b *Backend) onTextInputLeave(_ core.Surface) {
 	b.clearIMEComposition(b.textInputFocus, true)
+	b.imeSync.invalidate()
 	b.textInputFocus = nil
 }
 
@@ -226,7 +289,15 @@ func (b *Backend) syncTextInput(w *window, reset bool) {
 	if !t.Active || t.NoInputMethod {
 		b.imeComposing = false
 		w.hasLastIMESurr = false
-		b.ime.Sync(wlime.State{Enabled: false})
+		st := wlime.State{Enabled: false}
+		if !reset && b.imeSync.matchesState(w, st) {
+			return
+		}
+		b.ime.Sync(st)
+		b.imeSync.record(w, st, t)
+		return
+	}
+	if !reset && t.Client == nil && b.imeSync.matchesRaw(w, t) {
 		return
 	}
 	hint, purpose := textInputContentType(t.Purpose)
@@ -241,5 +312,9 @@ func (b *Backend) syncTextInput(w *window, reset bool) {
 		CursorH:        int32(t.Caret.H),
 	}
 	b.populateSurrounding(&st, w, t)
+	if !reset && b.imeSync.matchesState(w, st) {
+		return
+	}
 	b.ime.Sync(st)
+	b.imeSync.record(w, st, t)
 }

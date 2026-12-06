@@ -284,7 +284,7 @@ func (ov *windowButtonsOverlay) render() {
 	case "dark":
 		dark = true
 	}
-	c := newBGRACanvasScaled(ov.width, ov.height, chromeScaleFor(ov.w.b, ov.w))
+	c := ov.layer.acquireCanvas(ov.width, ov.height, chromeScaleFor(ov.w.b, ov.w), true)
 	drawButtonStrip(c, ov.w, winBtnStripPad, float64(ov.height)/2.0, ov.buttons, ov.hoverIdx, false, paletteFor(dark))
 	ov.layer.present(c, false)
 }
@@ -346,17 +346,21 @@ func (*windowButtonsOverlay) onKey(driver.Key, bool) {}
 // with xdg_surface.set_window_geometry covering both bar and content.
 
 type csdTitleBar struct {
-	w           *window
-	layer       chromeLayer
-	leading     []string
-	trailing    []string
-	width       int
-	height      int
-	visible     bool
-	hoverKind   string
-	pressedKind string
-	resizeEdge  uint32
-	clicks      driver.ClickCounter
+	w                *window
+	layer            chromeLayer
+	leading          []string
+	trailing         []string
+	width            int
+	height           int
+	visible          bool
+	hoverKind        string
+	pressedKind      string
+	resizeEdge       uint32
+	clicks           driver.ClickCounter
+	cachedTitleSrc   string
+	cachedTitleAvail int
+	cachedTitle      string
+	cachedTitleW     int
 }
 
 func resolveCSDButtons(b *Backend) (leading, trailing []string) {
@@ -441,7 +445,7 @@ func (bar *csdTitleBar) render() {
 		return
 	}
 	pal := paletteFor(theme{bar.w.b}.IsDark())
-	c := newBGRACanvasScaled(bar.width, bar.height, chromeScaleFor(bar.w.b, bar.w))
+	c := bar.layer.acquireCanvas(bar.width, bar.height, chromeScaleFor(bar.w.b, bar.w), false)
 	bg := pal.surface
 	if !bar.w.focused {
 		bg = pal.bg
@@ -463,8 +467,13 @@ func (bar *csdTitleBar) render() {
 		leftMargin := csdEdgePad + len(bar.leading)*winBtnStep + csdTitleGap
 		rightMargin := csdEdgePad + len(bar.trailing)*winBtnStep + csdTitleGap
 		if avail := bar.width - leftMargin - rightMargin; avail > csdMinTitleWidth {
-			title = truncateChromeText(title, avail, false)
-			tw := measureChromeLine(title, false)
+			if title != bar.cachedTitleSrc || avail != bar.cachedTitleAvail {
+				bar.cachedTitleSrc = title
+				bar.cachedTitleAvail = avail
+				bar.cachedTitle = truncateChromeText(title, avail, false)
+				bar.cachedTitleW = measureChromeLine(bar.cachedTitle, false)
+			}
+			tw := bar.cachedTitleW
 			tx := max((bar.width-tw)/2, leftMargin)
 			if tx+tw > bar.width-rightMargin {
 				tx = leftMargin
@@ -473,7 +482,7 @@ func (bar *csdTitleBar) render() {
 			if dimmed {
 				tc = pal.muted
 			}
-			c.drawChromeTextCentered(tx, cy, title, false, tc)
+			c.drawChromeTextCentered(tx, cy, bar.cachedTitle, false, tc)
 		}
 	}
 
