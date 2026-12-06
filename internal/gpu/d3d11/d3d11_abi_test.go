@@ -402,6 +402,8 @@ func TestEmbeddedHLSLShaderEntryPoints(t *testing.T) {
 		"vs_quad",
 		"vs_sdf",
 		"vs_fullscreen",
+		"vs_custom",
+		"vs_custom_pass",
 		"ps_sdf",
 		"ps_sdf_rich",
 		"ps_glyph_mask",
@@ -817,6 +819,11 @@ func TestHLSLStructABIParity(t *testing.T) {
 		if !ok || f.offset != tc.goOffset {
 			t.Errorf("BlurCB.%s offset = (%v, %d), want %d", tc.hlslField, ok, f.offset, tc.goOffset)
 		}
+	}
+
+	cpCB := parseHLSLBlockLayout(t, shaderSource, `cbuffer\s+CustomPassCB\s*:\s*register\(b2\)`, true)
+	if cpCB.size != unsafe.Sizeof(CustomPassUniforms{}) {
+		t.Fatalf("HLSL CustomPassCB size = %d, Go CustomPassUniforms = %d", cpCB.size, unsafe.Sizeof(CustomPassUniforms{}))
 	}
 }
 

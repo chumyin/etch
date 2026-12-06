@@ -310,3 +310,57 @@ func TestPassGraphContiguousSlabNoCrossPassMerge(t *testing.T) {
 		t.Fatalf("contiguous chunks across passes/ops must NOT merge: got %d batches, want 4 (%+v)", len(plan.Batches), plan.Batches)
 	}
 }
+
+func TestPassGraphLayerEffectPadAndDamage(t *testing.T) {
+	t.Parallel()
+	s := NewScene(nil)
+	vp := image.Rect(0, 0, 300, 300)
+	col, _ := s.Params().Alloc(ParamEntry{Color: [4]float32{1, 1, 1, 1}})
+
+	fxLayer, _ := s.Layers().Alloc(LayerDesc{
+		Parent:              0,
+		Flags:               LayerVisible,
+		Opacity:             0.8,
+		Transform:           IdentityTransform(),
+		EffectMaterial:      9,
+		EffectPad:           6,
+		EffectTint:          PackRGBA8(255, 200, 150, 255),
+		EffectU0:            [4]float32{1, 2, 3, 4},
+		EffectTex:           [3]uint16{11, 12, 13},
+		EffectFilterNearest: true,
+	})
+	s.AllocChunk(fxLayer, 0, []Primitive{RectPrimitive(fxLayer, 50, 50, 40, 40, [4]float32{}, 0, col, 0)})
+
+	// Scale = 2 -> world [100,100]-[180,180] + EffectPad=6*2=12 -> [88,88]-[192,192].
+	plan := s.Compile(vp, 2, 0)
+	if plan.Flags&PlanHasPasses == 0 || plan.Flags&PlanHasCustom == 0 {
+		t.Fatalf("expected PlanHasPasses|PlanHasCustom, got %#x", plan.Flags)
+	}
+	if len(plan.Passes) != 2 {
+		t.Fatalf("pass count = %d, want 2", len(plan.Passes))
+	}
+	fxPass := plan.Passes[0]
+	if fxPass.Kind != PassIsolate || fxPass.EffectMaterial != 9 || fxPass.BoundsPx != image.Rect(88, 88, 192, 192) {
+		t.Fatalf("unexpected fxPass: %+v", fxPass)
+	}
+	if fxPass.EffectTex != ([3]uint16{11, 12, 13}) || !fxPass.EffectFilterNearest || fxPass.EffectU0 != ([4]float32{1, 2, 3, 4}) {
+		t.Fatalf("unexpected fxPass effect fields: %+v", fxPass)
+	}
+
+	rootOps := plan.Passes[1].Ops(plan)
+	if len(rootOps) != 1 || rootOps[0].Kind != OpCompositePass || rootOps[0].EffectMaterial != 9 {
+		t.Fatalf("unexpected rootOps: %+v", rootOps)
+	}
+
+	// Mutating EffectU0 marks the layer pass dirty and damages its bounds without LayersDirty.
+	desc, _ := s.Layers().Get(fxLayer)
+	desc.EffectU0 = [4]float32{9, 8, 7, 6}
+	s.Layers().Set(fxLayer, desc)
+	plan = s.Compile(vp, 2, 1)
+	if plan.LayersDirty {
+		t.Fatalf("expected LayersDirty=false when only EffectU0 changes")
+	}
+	if plan.DamageUnion != image.Rect(88, 88, 192, 192) {
+		t.Fatalf("DamageUnion = %v, want (88,88)-(192,192)", plan.DamageUnion)
+	}
+}

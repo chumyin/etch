@@ -242,6 +242,10 @@ func (r *Renderer) encodeBatches(
 		var customPSO id
 		var tex id
 		var tex2 id
+		var customTexs [gpu.MaxCustomTextures]id
+		var isCustom bool
+		var readsBackdrop bool
+		var backdropBlur float32
 		var wantImageA8 uint32
 		useBindless := false
 		runStart := batch.Range.Start
@@ -270,35 +274,32 @@ func (r *Renderer) encodeBatches(
 			if cpso == 0 {
 				continue
 			}
+			isCustom = true
 			customPSO = cpso
-			var tex0ID, tex1ID uint16
+			readsBackdrop = matEntry.Desc.ReadsBackdrop
+			var texIDs [gpu.MaxCustomTextures]uint16
 			if int(runStart) < len(plan.Primitives) {
 				pr := plan.Primitives[runStart]
 				if pr.Flags&scene.PrimFlagCustomBinding != 0 {
 					bid := int(pr.ExtraParamID)
 					if bid > 0 && bid < len(plan.CustomBindings) {
-						tex0ID = plan.CustomBindings[bid].Tex0
-						tex1ID = plan.CustomBindings[bid].Tex1
+						cb := plan.CustomBindings[bid]
+						texIDs = cb.Tex
+						backdropBlur = cb.BackdropBlur
 					}
 				} else {
-					tex0ID = uint16(pr.ExtraParamID)
+					texIDs[0] = uint16(pr.ExtraParamID)
 				}
 			}
-			if tex0ID != 0 {
-				if ext, ok := r.store.extTexture(tex0ID); ok {
-					tex = ext.tex
+			zero := r.store.ensureZeroTex()
+			for k := range customTexs {
+				if texIDs[k] != 0 {
+					if ext, ok := r.store.extTexture(texIDs[k]); ok && ext.tex != 0 {
+						customTexs[k] = ext.tex
+						continue
+					}
 				}
-			}
-			if tex == 0 {
-				tex = r.store.ensureZeroTex()
-			}
-			if tex1ID != 0 {
-				if ext, ok := r.store.extTexture(tex1ID); ok {
-					tex2 = ext.tex
-				}
-			}
-			if tex2 == 0 {
-				tex2 = r.store.ensureZeroTex()
+				customTexs[k] = zero
 			}
 		} else {
 			kind = psoKindForClass(batch.Shader)
@@ -434,6 +435,27 @@ func (r *Renderer) encodeBatches(
 		}
 		if !hasBatchArea {
 			continue
+		}
+
+		if isCustom && readsBackdrop && int(runStart) < len(plan.Primitives) {
+			if enc != 0 {
+				msg0(enc, selEndEncoding)
+				r.curEnc = 0
+			}
+			bTex, bOK, err := r.captureBackdropCustom(cmd, t, plan.Primitives[runStart], layer, plan.Transforms3D, scale, backdropBlur, frame)
+			if err != nil {
+				return 0, err
+			}
+			enc = r.beginRenderPass(cmd, t.tex, t.w, t.h, mtlLoadActionLoad, t.stencilTex, t.depthTex)
+			if enc == 0 {
+				return 0, fmt.Errorf("metal: failed to reopen render encoder after custom backdrop capture")
+			}
+			r.curEnc = enc
+			st.reset(t.needStencil, t.needDepth, r.dev.dssDisabled)
+			if !bOK || bTex == 0 {
+				continue
+			}
+			customTexs[0] = bTex
 		}
 
 		useStencil := !isOpaque && batch.Clip == scene.ClipStencil && t.stencilTex != 0
@@ -574,6 +596,13 @@ func (r *Renderer) encodeBatches(
 		if useBindless {
 			r.binds.setFragmentTextures(enc, 2, 64)
 			st.boundTex2 = 0
+		} else if isCustom {
+			msg2(enc, selSetFragmentTextureAtIndex, uintptr(customTexs[0]), 0)
+			msg2(enc, selSetFragmentTextureAtIndex, uintptr(customTexs[1]), 2)
+			msg2(enc, selSetFragmentTextureAtIndex, uintptr(customTexs[2]), 3)
+			msg2(enc, selSetFragmentTextureAtIndex, uintptr(customTexs[3]), 4)
+			st.boundTex = customTexs[0]
+			st.boundTex2 = customTexs[1]
 		} else {
 			if tex != 0 && tex != st.boundTex {
 				msg2(enc, selSetFragmentTextureAtIndex, uintptr(tex), 0)

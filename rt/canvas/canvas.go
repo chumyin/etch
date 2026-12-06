@@ -326,9 +326,9 @@ func (c *Canvas) AllocOrReuseParam(e scene.ParamEntry) (scene.ParamID, bool) {
 	return id, true
 }
 
-// AllocOrReuseCustomBinding acquires a CustomBindingTable ID for dual-texture custom
-// shader draws, reusing a previous slot when available.
-func (c *Canvas) AllocOrReuseCustomBinding(tex0, tex1 uint16) (uint16, bool) {
+// AllocOrReuseCustomBinding acquires a CustomBindingTable ID for multi-texture
+// or backdrop custom shader draws, reusing a previous slot when available.
+func (c *Canvas) AllocOrReuseCustomBinding(bind scene.CustomTexBinding) (uint16, bool) {
 	sc := c.Scene()
 	if sc == nil {
 		return 0, false
@@ -337,12 +337,12 @@ func (c *Canvas) AllocOrReuseCustomBinding(tex0, tex1 uint16) (uint16, bool) {
 	for c.reuseCustomCursor < len(c.reuseCustomBinds) {
 		id := c.reuseCustomBinds[c.reuseCustomCursor]
 		c.reuseCustomCursor++
-		if id != 0 && cb.Set(id, tex0, tex1) {
+		if id != 0 && cb.Set(id, bind) {
 			c.stageCustomBinds = append(c.stageCustomBinds, id)
 			return id, true
 		}
 	}
-	id, ok := cb.Alloc(tex0, tex1)
+	id, ok := cb.Alloc(bind)
 	if !ok {
 		return 0, false
 	}

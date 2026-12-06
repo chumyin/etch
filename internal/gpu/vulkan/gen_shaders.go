@@ -20,6 +20,7 @@ import (
 
 var shaderSources = []string{
 	"custom.vert",
+	"custom_pass.vert",
 	"quad.vert",
 	"quad_indexed.vert",
 	"sdf.vert",

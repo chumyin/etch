@@ -169,6 +169,19 @@ type LayerDesc struct {
 
 	// Subtree-to-texture export ID (non-zero when Flags&LayerExportTexture != 0).
 	ExportID uint16
+
+	// Same-frame subtree shader effect (MyGo layerSample / LayerEffect parity).
+	// When EffectMaterial != 0, this layer compiles into an isolated pass whose
+	// output RT is bound as tex0 alongside EffectTex[0..2] (tex1..tex3) during
+	// parent compositing.
+	EffectMaterial      uint16
+	EffectPad           float32
+	EffectTint          uint32 // premultiplied RGBA8 (0 treated as opaque white)
+	EffectU0            [4]float32
+	EffectU1            [4]float32
+	EffectU2            [4]float32
+	EffectTex           [3]uint16
+	EffectFilterNearest bool
 }
 
 type layerSlot struct {
@@ -365,6 +378,17 @@ func (t *LayerTable) Set(id LayerID, desc LayerDesc) bool {
 	t.dirty = true
 	t.version++
 	return true
+}
+
+// MarkDirty marks layer id as needing re-composite on the next Compile without
+// changing its LayerDesc (e.g. when an external EffectTex resource updated).
+func (t *LayerTable) MarkDirty(id LayerID) {
+	if int(id) >= len(t.slots) || !t.slots[id].alive {
+		return
+	}
+	t.slots[id].dirty = true
+	t.dirty = true
+	t.version++
 }
 
 // SetTransform updates only the local transform of id without reallocating.

@@ -206,7 +206,7 @@ func (r *Renderer) renderPassGraph(
 						return err
 					}
 				} else {
-					if err := r.encodeCompositePass(cmd, rtInfo, &st, op, plan, frame, stats); err != nil {
+					if err := r.encodeCompositePass(cmd, rtInfo, &st, op, plan, res, frame, damageUnion, stats); err != nil {
 						return err
 					}
 				}
@@ -322,7 +322,7 @@ func (r *Renderer) renderPassGraph(
 					return err
 				}
 			} else {
-				if err := r.encodeCompositePass(cmd, t, &st, op, plan, frame, stats); err != nil {
+				if err := r.encodeCompositePass(cmd, t, &st, op, plan, res, frame, pn.BoundsPx, stats); err != nil {
 					return err
 				}
 			}
@@ -361,13 +361,112 @@ func (r *Renderer) passRTForNode(passIdx int, plan *scene.FramePlan) *vkPassRT {
 	return nil
 }
 
+type customPassUniforms struct {
+	rectPx  [4]float32
+	vpPx    [4]float32
+	radiiPx [4]float32
+	color   [4]float32
+	u0      [4]float32
+	u1      [4]float32
+	u2      [4]float32
+	uvRect  [4]float32
+}
+
+func (r *Renderer) encodeCompositeCustomPass(
+	cmd vkCommandBuffer,
+	t vkTargetInfo,
+	st *vkBatchState,
+	op *scene.PassOp,
+	res gpu.Resources,
+	srcRT *vkPassRT,
+	compositeClip image.Rectangle,
+	stats *gpu.FrameStats,
+) error {
+	if res.Materials == nil || op.EffectMaterial == 0 || srcRT == nil {
+		return nil
+	}
+	matEntry, ok := res.Materials.Get(op.EffectMaterial)
+	if !ok || len(matEntry.Desc.SPIRV) == 0 {
+		return nil
+	}
+	cpso, err := r.dev.customPassPipeline(matEntry, r.colorFmt, st.stBase, depthModeNone)
+	if err != nil || cpso == 0 {
+		return err
+	}
+
+	samp := r.dev.samplerLinear
+	if op.EffectFilterNearest {
+		samp = r.dev.samplerNearest
+	}
+	var views [gpu.MaxCustomTextures]vkImageView
+	var samps [gpu.MaxCustomTextures]vkSampler
+	views[0] = srcRT.tex.view
+	samps[0] = samp
+	for k := range 3 {
+		samps[k+1] = samp
+		if op.EffectTex[k] != 0 {
+			if ext := r.store.extTexture(op.EffectTex[k]); ext != nil && ext.tex.view != 0 {
+				views[k+1] = ext.tex.view
+			}
+		}
+	}
+	customDS := r.store.allocCustomTexSet(r.curSlot, views, samps)
+	if customDS == 0 {
+		return nil
+	}
+
+	rgba := op.EffectTint
+	if rgba == 0 {
+		rgba = scene.PackRGBA8(255, 255, 255, 255)
+	}
+	tint := gpu.UnpackRGBA8(rgba)
+	cpu := customPassUniforms{
+		rectPx: [4]float32{
+			float32(op.BoundsPx.Min.X - t.origX),
+			float32(op.BoundsPx.Min.Y - t.origY),
+			float32(op.BoundsPx.Dx()),
+			float32(op.BoundsPx.Dy()),
+		},
+		vpPx: [4]float32{float32(t.w), float32(t.h), 0, 0},
+		color: [4]float32{
+			tint[0] * op.Opacity,
+			tint[1] * op.Opacity,
+			tint[2] * op.Opacity,
+			tint[3] * op.Opacity,
+		},
+		u0: op.EffectU0,
+		u1: op.EffectU1,
+		u2: op.EffectU2,
+	}
+
+	r.bindPipelineIfChanged(cmd, st, cpso)
+	r.curTexDS = customDS
+	vkCall8(r.dev.dp.cmdBindDescriptorSets, cmd, vkPipelineBindPointGraphics,
+		uintptr(r.dev.plCustomPass), 1, 1, uintptr(unsafe.Pointer(&r.curTexDS)), 0, 0)
+	vkCall6(r.dev.dp.cmdPushConstants, cmd, uintptr(r.dev.plCustomPass),
+		vkShaderStageVertexBit|vkShaderStageFragmentBit, 0, unsafe.Sizeof(cpu), uintptr(unsafe.Pointer(&cpu)))
+
+	st.slabsBound = false
+	st.boundPL = 0
+	st.boundTexDS = 0
+	st.boundClipDS = 0
+
+	draws := r.drawClippedDirtyRects(cmd, st, image.Pt(t.origX, t.origY), compositeClip, 4, 1, 0)
+	stats.Draws += draws
+	stats.Instances += draws
+	stats.CustomDraws += draws
+	return nil
+}
+
 func (r *Renderer) encodeCompositePass(
 	cmd vkCommandBuffer,
 	t vkTargetInfo,
 	st *vkBatchState,
 	op *scene.PassOp,
 	plan *scene.FramePlan,
+	res gpu.Resources,
 	frame uint64,
+	damageUnion image.Rectangle,
 	stats *gpu.FrameStats,
 ) error {
 	if op.BoundsPx.Empty() || int(op.PassIndex) >= len(plan.Passes) {
@@ -394,6 +493,9 @@ func (r *Renderer) encodeCompositePass(
 	}
 	if !hasOverlap {
 		return nil
+	}
+	if op.EffectMaterial != 0 {
+		return r.encodeCompositeCustomPass(cmd, t, st, op, res, srcRT, compositeClip, stats)
 	}
 
 	var maskDS vkDescriptorSet
@@ -602,8 +704,11 @@ func (r *Renderer) encodeBatches(
 		useBindless := false
 		isExtImage := false
 		isExtNV12 := false
-		isCustom := false
+		var isCustom bool
 		var customMat gpu.MaterialEntry
+		var customViews [gpu.MaxCustomTextures]vkImageView
+		var customSamps [gpu.MaxCustomTextures]vkSampler
+		var customBackdropBlur float32
 		var extCfg uint32
 		var bindlessKind psoKind
 		if !isOpaque {
@@ -618,7 +723,7 @@ func (r *Renderer) encodeBatches(
 				}
 				isCustom = true
 				customMat = matEntry
-				var tex0ID, tex1ID uint16
+				var texIDs [gpu.MaxCustomTextures]uint16
 				wantNearest := false
 				if int(start) < len(plan.Primitives) {
 					pr := plan.Primitives[start]
@@ -626,32 +731,28 @@ func (r *Renderer) encodeBatches(
 					if pr.Flags&scene.PrimFlagCustomBinding != 0 {
 						bid := int(pr.ExtraParamID)
 						if bid > 0 && bid < len(plan.CustomBindings) {
-							tex0ID = plan.CustomBindings[bid].Tex0
-							tex1ID = plan.CustomBindings[bid].Tex1
+							cb := plan.CustomBindings[bid]
+							texIDs = cb.Tex
+							customBackdropBlur = cb.BackdropBlur
 						}
 					} else {
-						tex0ID = uint16(pr.ExtraParamID)
+						texIDs[0] = uint16(pr.ExtraParamID)
 					}
 				}
-				if tex0ID != 0 {
-					if wantNearest {
-						texDS = r.store.extDescriptorNearest(tex0ID)
-					} else if ext := r.store.extTexture(tex0ID); ext != nil {
-						texDS = ext.tex.descSet
+				samp := r.dev.samplerLinear
+				if wantNearest {
+					samp = r.dev.samplerNearest
+				}
+				zeroView := r.store.zeroTex.view
+				for k := range gpu.MaxCustomTextures {
+					customSamps[k] = samp
+					if texIDs[k] != 0 {
+						if ext := r.store.extTexture(texIDs[k]); ext != nil && ext.tex.view != 0 {
+							customViews[k] = ext.tex.view
+							continue
+						}
 					}
-				}
-				if texDS == 0 {
-					texDS = r.store.zeroTex.descSet
-				}
-				if tex1ID != 0 {
-					if wantNearest {
-						texUVDS = r.store.extDescriptorNearest(tex1ID)
-					} else if ext := r.store.extTexture(tex1ID); ext != nil {
-						texUVDS = ext.tex.descSet
-					}
-				}
-				if texUVDS == 0 {
-					texUVDS = r.store.zeroTex.descSet
+					customViews[k] = zeroView
 				}
 			case scene.ShaderGlyphMask, scene.ShaderGlyphColor, scene.ShaderGlyphSubpixel:
 				texDS = r.store.atlasDescriptor(batch.AtlasKind, atlas.PageID(batch.AtlasPage))
@@ -875,9 +976,29 @@ func (r *Renderer) encodeBatches(
 		if t.skipClip {
 			flags |= 2
 		}
+		if isCustom && customMat.Desc.ReadsBackdrop && int(start) < len(plan.Primitives) {
+			rtIdx, reopened, err := r.captureBackdropCustom(cmd, t, &plan.Primitives[start], layer, plan.Transforms3D, scale, customBackdropBlur, damageUnion, frame)
+			if reopened {
+				st.resetAfterReopen()
+			}
+			if err != nil {
+				return err
+			}
+			if rtIdx < 0 {
+				continue
+			}
+			customViews[0] = r.passRTs[rtIdx].tex.view
+		}
+		if isCustom {
+			texDS = r.store.allocCustomTexSet(r.curSlot, customViews, customSamps)
+			if texDS == 0 {
+				continue
+			}
+		}
+
 		pl := r.dev.pipelineLayoutForKind(kind)
 		if isCustom {
-			pl = r.dev.plImageYCbCr
+			pl = r.dev.plCustom
 		}
 		if !st.slabsBound || st.boundPL != pl {
 			r.fu.viewportW = float32(t.w)
@@ -977,13 +1098,17 @@ func (r *Renderer) encodeBatches(
 			vkCall3NoPtr(r.dev.dp.cmdSetStencilReference, cmd, vkStencilFaceFrontAndBack, uintptr(st.curStencilRef))
 			st.stencilRefSet = true
 		}
-		if texDS != 0 && !hasMixedImageSampler && texDS != st.boundTexDS {
+		if texDS != 0 && !hasMixedImageSampler && (isCustom || texDS != st.boundTexDS) {
 			r.curTexDS = texDS
 			vkCall8(r.dev.dp.cmdBindDescriptorSets, cmd, vkPipelineBindPointGraphics,
 				uintptr(pl), 1, 1, uintptr(unsafe.Pointer(&r.curTexDS)), 0, 0)
-			st.boundTexDS = texDS
+			if isCustom {
+				st.boundTexDS = 0
+			} else {
+				st.boundTexDS = texDS
+			}
 		}
-		if (isExtNV12 || isCustom) && texUVDS != 0 && !hasMixedImageSampler && texUVDS != st.boundUVDS {
+		if isExtNV12 && texUVDS != 0 && !hasMixedImageSampler && texUVDS != st.boundUVDS {
 			r.curTexDS = texUVDS
 			vkCall8(r.dev.dp.cmdBindDescriptorSets, cmd, vkPipelineBindPointGraphics,
 				uintptr(pl), 3, 1, uintptr(unsafe.Pointer(&r.curTexDS)), 0, 0)

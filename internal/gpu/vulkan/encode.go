@@ -106,15 +106,25 @@ func (r *Renderer) syncPlanImages(plan *scene.FramePlan, res gpu.Resources, fram
 					bid := int(pr.ExtraParamID)
 					if bid > 0 && bid < len(plan.CustomBindings) {
 						cb := plan.CustomBindings[bid]
-						if cb.Tex0 != 0 {
-							r.store.prepareExternalTexture(cb.Tex0, res.Textures, frame)
-						}
-						if cb.Tex1 != 0 {
-							r.store.prepareExternalTexture(cb.Tex1, res.Textures, frame)
+						for _, tid := range cb.Tex {
+							if tid != 0 {
+								r.store.prepareExternalTexture(tid, res.Textures, frame)
+							}
 						}
 					}
 				} else if pr.ExtraParamID != 0 {
 					r.store.prepareExternalTexture(uint16(pr.ExtraParamID), res.Textures, frame)
+				}
+			}
+		}
+		for i := range plan.Passes {
+			pn := &plan.Passes[i]
+			if pn.EffectMaterial == 0 {
+				continue
+			}
+			for _, tid := range pn.EffectTex {
+				if tid != 0 {
+					r.store.prepareExternalTexture(tid, res.Textures, frame)
 				}
 			}
 		}

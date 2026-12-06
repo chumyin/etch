@@ -178,6 +178,22 @@ func (d *Device) initPipelineResources() error {
 		return d.vkErr("vkCreateDescriptorSetLayout(sampler)", res)
 	}
 
+	// Descriptor set layout for custom 4-texture binding (set 1: binding 0..3 tex0..tex3).
+	customTexBindings := [4]vkDescriptorSetLayoutBinding{
+		{Binding: 0, DescriptorType: vkDescriptorTypeCombinedImageSampler, DescriptorCount: 1, StageFlags: vkShaderStageFragmentBit},
+		{Binding: 1, DescriptorType: vkDescriptorTypeCombinedImageSampler, DescriptorCount: 1, StageFlags: vkShaderStageFragmentBit},
+		{Binding: 2, DescriptorType: vkDescriptorTypeCombinedImageSampler, DescriptorCount: 1, StageFlags: vkShaderStageFragmentBit},
+		{Binding: 3, DescriptorType: vkDescriptorTypeCombinedImageSampler, DescriptorCount: 1, StageFlags: vkShaderStageFragmentBit},
+	}
+	dslCustomCI := vkDescriptorSetLayoutCreateInfo{
+		SType:        vkStructureTypeDescriptorSetLayoutCreateInfo,
+		BindingCount: uint32(len(customTexBindings)),
+		PBindings:    &customTexBindings[0],
+	}
+	if res := vkCall4(d.dp.createDescriptorSetLayout, d.dev, uintptr(unsafe.Pointer(&dslCustomCI)), 0, uintptr(unsafe.Pointer(&d.setLayoutCustomTex))); res != vkSuccess {
+		return d.vkErr("vkCreateDescriptorSetLayout(custom_tex)", res)
+	}
+
 	if d.hasBindless {
 		bindlessFlag := vkDescriptorBindingUpdateAfterBindBit | vkDescriptorBindingPartiallyBoundBit
 		bfCI := vkDescriptorSetLayoutBindingFlagsCreateInfo{
@@ -251,6 +267,11 @@ func (d *Device) initPipelineResources() error {
 		Offset:     0,
 		Size:       128,
 	}
+	customPassPCR := vkPushConstantRange{
+		StageFlags: vkShaderStageVertexBit | vkShaderStageFragmentBit,
+		Offset:     0,
+		Size:       128,
+	}
 
 	createPL := func(layouts []vkDescriptorSetLayout, pc *vkPushConstantRange, out *vkPipelineLayout) error {
 		plCI := vkPipelineLayoutCreateInfo{
@@ -295,6 +316,12 @@ func (d *Device) initPipelineResources() error {
 		return err
 	}
 	if err := createPL([]vkDescriptorSetLayout{d.setLayoutSSBO, d.setLayoutSampler, d.setLayoutSampler, d.setLayoutSampler}, &framePCR, &d.plImageYCbCr); err != nil {
+		return err
+	}
+	if err := createPL([]vkDescriptorSetLayout{d.setLayoutSSBO, d.setLayoutCustomTex, d.setLayoutSampler}, &framePCR, &d.plCustom); err != nil {
+		return err
+	}
+	if err := createPL([]vkDescriptorSetLayout{d.setLayoutSSBO, d.setLayoutCustomTex}, &customPassPCR, &d.plCustomPass); err != nil {
 		return err
 	}
 

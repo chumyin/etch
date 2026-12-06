@@ -140,7 +140,7 @@ func (s *Scene) resolveLayers(scale float32, dirtyParamMask [2]uint64, layersDir
 				continue
 			}
 			desc := slots[id].desc
-			if desc.Flags&LayerIsolate != 0 || desc.Blend != BlendNormal || desc.MaskMode != MaskNone || desc.BlurRadius > 0 || desc.BlurParam != 0 || desc.HasColorFilter || (desc.Flags&LayerExportTexture != 0 && desc.ExportID != 0) {
+			if desc.Flags&LayerIsolate != 0 || desc.Blend != BlendNormal || desc.MaskMode != MaskNone || desc.BlurRadius > 0 || desc.BlurParam != 0 || desc.HasColorFilter || desc.EffectMaterial != 0 || (desc.Flags&LayerExportTexture != 0 && desc.ExportID != 0) {
 				hasPassCandidate = true
 				break
 			}
@@ -283,23 +283,31 @@ func (s *Scene) resolveLayers(scale float32, dirtyParamMask [2]uint64, layersDir
 				if !visible {
 					pMeta.opacity = 0
 				}
-			} else if id != 0 && visible && (desc.Flags&LayerIsolate != 0 || desc.Blend != BlendNormal || hasValidMask || blurR > 0 || desc.HasColorFilter || (desc.Flags&LayerExportTexture != 0 && desc.ExportID != 0)) {
+			} else if id != 0 && visible && (desc.Flags&LayerIsolate != 0 || desc.Blend != BlendNormal || hasValidMask || blurR > 0 || desc.HasColorFilter || desc.EffectMaterial != 0 || (desc.Flags&LayerExportTexture != 0 && desc.ExportID != 0)) {
 				kind := PassIsolate
 				if desc.Flags&LayerExportTexture != 0 && desc.ExportID != 0 {
 					kind = PassExport
-				} else if blurR > 0 {
+				} else if blurR > 0 && desc.EffectMaterial == 0 {
 					kind = PassBlur
 				}
 				pMeta = layerPassMeta{
-					kind:           kind,
-					ownsPass:       true,
-					blend:          desc.Blend,
-					opacity:        op,
-					blurRadius:     blurR,
-					colorFilter:    desc.ColorFilter,
-					hasColorFilter: desc.HasColorFilter,
-					exportID:       desc.ExportID,
-					exportOnly:     desc.Flags&LayerExportOnly != 0,
+					kind:                kind,
+					ownsPass:            true,
+					blend:               desc.Blend,
+					opacity:             op,
+					blurRadius:          blurR,
+					colorFilter:         desc.ColorFilter,
+					hasColorFilter:      desc.HasColorFilter,
+					exportID:            desc.ExportID,
+					exportOnly:          desc.Flags&LayerExportOnly != 0,
+					effectMaterial:      desc.EffectMaterial,
+					effectPad:           desc.EffectPad,
+					effectTint:          desc.EffectTint,
+					effectU0:            desc.EffectU0,
+					effectU1:            desc.EffectU1,
+					effectU2:            desc.EffectU2,
+					effectTex:           desc.EffectTex,
+					effectFilterNearest: desc.EffectFilterNearest,
 				}
 				if hasValidMask {
 					s.layerMaskTarget[id] = m

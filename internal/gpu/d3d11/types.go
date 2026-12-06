@@ -36,6 +36,18 @@ type BlurUniforms struct {
 	ColorFilter [4]float32
 }
 
+// CustomPassUniforms holds per-pass 128-byte uniforms for vs_custom_pass (b2).
+type CustomPassUniforms struct {
+	RectPx  [4]float32
+	VpPx    [4]float32
+	RadiiPx [4]float32
+	Color   [4]float32
+	U0      [4]float32
+	U1      [4]float32
+	U2      [4]float32
+	UVRect  [4]float32
+}
+
 // GUID is a Windows COM interface or class identifier (16 B).
 type GUID struct {
 	Data1 uint32

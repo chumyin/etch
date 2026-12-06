@@ -112,6 +112,17 @@ cbuffer BlurCB : register(b1) {
     float4 blur_color_filter;
 };
 
+cbuffer CustomPassCB : register(b2) {
+    float4 cp_rect_px;
+    float4 cp_vp_px;
+    float4 cp_radii_px;
+    float4 cp_color;
+    float4 cp_u0;
+    float4 cp_u1;
+    float4 cp_u2;
+    float4 cp_uv_rect;
+};
+
 float4 apply_color_filter(float4 col, float4 cf) {
     if (cf.w == 0.0 || col.a <= 1e-6) {
         return col;
@@ -873,6 +884,30 @@ CustomOut vs_custom(uint vid : SV_VertexID, uint prim_idx : PRIM_INDEX) {
     }
     output.radii_px = radii_px;
     output.pflags = prim_flags(p);
+    return output;
+}
+
+CustomOut vs_custom_pass(uint vid : SV_VertexID) {
+    float2 c = kQuadCorners[vid & 3u];
+    float2 target_px = cp_rect_px.xy + c * cp_rect_px.zw;
+    float2 vp = max(cp_vp_px.xy, float2(1.0, 1.0));
+    float ndc_x = (target_px.x / vp.x) * 2.0 - 1.0;
+    float ndc_y = 1.0 - (target_px.y / vp.y) * 2.0;
+
+    CustomOut output;
+    output.position = float4(ndc_x, ndc_y, 0.0, 1.0);
+    output.uv = float2(
+        lerp(cp_uv_rect.x, cp_uv_rect.z, c.x),
+        lerp(cp_uv_rect.y, cp_uv_rect.w, c.y)
+    );
+    output.local_px = c * cp_rect_px.zw;
+    output.size_px = cp_rect_px.zw;
+    output.color = cp_color;
+    output.u0 = cp_u0;
+    output.u1 = cp_u1;
+    output.u2 = cp_u2;
+    output.radii_px = cp_radii_px;
+    output.pflags = uint(cp_vp_px.z);
     return output;
 }
 

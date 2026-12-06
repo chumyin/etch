@@ -205,15 +205,21 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 					bid := int(pr.ExtraParamID)
 					if bid > 0 && bid < len(plan.CustomBindings) {
 						cb := plan.CustomBindings[bid]
-						if cb.Tex0 != 0 {
-							r.store.ensureExtTexture(res.Textures, cb.Tex0, frame)
-						}
-						if cb.Tex1 != 0 {
-							r.store.ensureExtTexture(res.Textures, cb.Tex1, frame)
+						for _, tid := range cb.Tex {
+							if tid != 0 {
+								r.store.ensureExtTexture(res.Textures, tid, frame)
+							}
 						}
 					}
 				} else if pr.ExtraParamID != 0 {
 					r.store.ensureExtTexture(res.Textures, uint16(pr.ExtraParamID), frame)
+				}
+			}
+		}
+		for pi := range plan.Passes {
+			for _, tid := range plan.Passes[pi].EffectTex {
+				if tid != 0 {
+					r.store.ensureExtTexture(res.Textures, tid, frame)
 				}
 			}
 		}

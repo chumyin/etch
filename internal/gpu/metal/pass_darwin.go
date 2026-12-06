@@ -5,6 +5,7 @@ package metal
 import (
 	"fmt"
 	"image"
+	"math"
 	"unsafe"
 
 	"github.com/ekesti/etch/gfx/geom"
@@ -367,7 +368,7 @@ func (r *Renderer) encodePassOps(
 			}
 			enc, err = r.encodeBatches(cmd, enc, t, st, batches, plan, res, scale, frame, stats)
 		} else {
-			enc, err = r.encodeCompositePass(cmd, enc, t, st, op, plan, frame, stats)
+			enc, err = r.encodeCompositePass(cmd, enc, t, st, op, plan, res, frame, stats)
 		}
 		if err != nil {
 			return 0, err
@@ -548,12 +549,138 @@ func (r *Renderer) encodePassGraph(
 	return nil
 }
 
+type customPassUniforms struct {
+	rectPx  [4]float32
+	vpPx    [4]float32
+	radiiPx [4]float32
+	color   [4]float32
+	u0      [4]float32
+	u1      [4]float32
+	u2      [4]float32
+	uvRect  [4]float32
+}
+
+func (r *Renderer) encodeCompositeCustomPass(
+	enc id,
+	t mtlTargetInfo,
+	st *metalBatchState,
+	op *scene.PassOp,
+	res gpu.Resources,
+	srcTex id,
+	stats *gpu.FrameStats,
+) (id, error) {
+	if res.Materials == nil || op.EffectMaterial == 0 || srcTex == 0 {
+		return enc, nil
+	}
+	matEntry, ok := res.Materials.Get(op.EffectMaterial)
+	if !ok {
+		return enc, nil
+	}
+	cpso, err := r.dev.customPassPipeline(matEntry, r.pixelFmt, st.encHasStencil, st.encHasDepth)
+	if err != nil || cpso == 0 {
+		return enc, err
+	}
+	targetRect := image.Rect(t.origX, t.origY, t.origX+t.w, t.origY+t.h)
+	var hasAnyOverlap bool
+	for _, dr := range r.dirtyRects {
+		if !op.BoundsPx.Intersect(targetRect).Intersect(dr).Empty() {
+			hasAnyOverlap = true
+			break
+		}
+	}
+	if !hasAnyOverlap {
+		return enc, nil
+	}
+
+	if (st.encHasStencil || st.encHasDepth) && st.boundDSS != r.dev.dssDisabled {
+		msg1(enc, selSetDepthStencilState, uintptr(r.dev.dssDisabled))
+		st.boundDSS = r.dev.dssDisabled
+	}
+	if cpso != st.boundPSO {
+		msg1(enc, selSetRenderPipelineState, uintptr(cpso))
+		st.boundPSO = cpso
+	}
+
+	rgba := op.EffectTint
+	if rgba == 0 {
+		rgba = scene.PackRGBA8(255, 255, 255, 255)
+	}
+	tint := gpu.UnpackRGBA8(rgba)
+	tintColor := [4]float32{
+		tint[0] * op.Opacity,
+		tint[1] * op.Opacity,
+		tint[2] * op.Opacity,
+		tint[3] * op.Opacity,
+	}
+	var pflags uint32
+	if op.EffectFilterNearest {
+		pflags = uint32(scene.PrimFlagFilterNearest)
+	}
+	var cpu = customPassUniforms{
+		rectPx: [4]float32{
+			float32(op.BoundsPx.Min.X - t.origX),
+			float32(op.BoundsPx.Min.Y - t.origY),
+			float32(op.BoundsPx.Dx()),
+			float32(op.BoundsPx.Dy()),
+		},
+		vpPx:  [4]float32{float32(t.w), float32(t.h), math.Float32frombits(pflags), 0},
+		color: tintColor,
+		u0:    op.EffectU0,
+		u1:    op.EffectU1,
+		u2:    op.EffectU2,
+	}
+
+	zero := r.store.ensureZeroTex()
+	var tex1, tex2, tex3 = zero, zero, zero
+	for k := range 3 {
+		if op.EffectTex[k] != 0 {
+			if ext, ok := r.store.extTexture(op.EffectTex[k]); ok && ext.tex != 0 {
+				switch k {
+				case 0:
+					tex1 = ext.tex
+				case 1:
+					tex2 = ext.tex
+				case 2:
+					tex3 = ext.tex
+				}
+			}
+		}
+	}
+
+	msg2(enc, selSetFragmentTextureAtIndex, uintptr(srcTex), 0)
+	msg2(enc, selSetFragmentTextureAtIndex, uintptr(tex1), 2)
+	msg2(enc, selSetFragmentTextureAtIndex, uintptr(tex2), 3)
+	msg2(enc, selSetFragmentTextureAtIndex, uintptr(tex3), 4)
+	msg2(enc, selSetFragmentSamplerStateAtIndex, uintptr(r.dev.samplerLinear), 0)
+	msg2(enc, selSetFragmentSamplerStateAtIndex, uintptr(r.dev.samplerNearest), 1)
+	msg3(enc, selSetVertexBytesLengthAtIndex, uintptr(unsafe.Pointer(&cpu)), unsafe.Sizeof(cpu), 0)
+
+	st.buffersBound = false
+	st.boundTex = srcTex
+	st.boundTex2 = tex1
+	st.boundClipTex = 0
+
+	for _, dr := range r.dirtyRects {
+		area := op.BoundsPx.Intersect(targetRect).Intersect(dr).Sub(image.Pt(t.origX, t.origY))
+		if area.Empty() {
+			continue
+		}
+		st.setScissorRect(enc, area)
+		msg3(enc, selDrawPrimitivesVertexStartCount, uintptr(mtlPrimitiveTypeTriangleStrip), 0, 4)
+		stats.Draws++
+		stats.Instances++
+		stats.CustomDraws++
+	}
+	return enc, nil
+}
+
 func (r *Renderer) encodeCompositePass(
 	cmd, enc id,
 	t mtlTargetInfo,
 	st *metalBatchState,
 	op *scene.PassOp,
 	plan *scene.FramePlan,
+	res gpu.Resources,
 	frame uint64,
 	stats *gpu.FrameStats,
 ) (id, error) {
@@ -570,6 +697,9 @@ func (r *Renderer) encodeCompositePass(
 	}
 	if srcTex == 0 {
 		return enc, nil
+	}
+	if op.EffectMaterial != 0 {
+		return r.encodeCompositeCustomPass(enc, t, st, op, res, srcTex, stats)
 	}
 	targetRect := image.Rect(t.origX, t.origY, t.origX+t.w, t.origY+t.h)
 	localOp := op.BoundsPx.Sub(image.Pt(t.origX, t.origY)).Intersect(image.Rect(0, 0, t.w, t.h))

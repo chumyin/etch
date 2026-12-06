@@ -126,8 +126,20 @@ struct BlurUniforms {
     float4   color_filter;
 };
 
+struct CustomPassUniforms {
+    float4 rect_px;
+    float4 vp_px;
+    float4 radii_px;
+    float4 color;
+    float4 u0;
+    float4 u1;
+    float4 u2;
+    float4 uv_rect;
+};
+
 static_assert(sizeof(FrameUniforms) == 64, "FrameUniforms must be 64 bytes");
 static_assert(sizeof(BlurUniforms) == 128, "BlurUniforms must be 128 bytes");
+static_assert(sizeof(CustomPassUniforms) == 128, "CustomPassUniforms must be 128 bytes");
 
 static_assert(sizeof(PrimitiveGPU) == 64, "PrimitiveGPU must be 64 bytes");
 static_assert(sizeof(LayerGPU) == 64, "LayerGPU must be 64 bytes");
@@ -846,6 +858,29 @@ vertex CustomOut vs_custom(
     }
     out.radii_px = radii_px;
     out.pflags = uint(p.flags);
+    return out;
+}
+
+vertex CustomOut vs_custom_pass(
+    uint vid [[vertex_id]],
+    constant CustomPassUniforms &u [[buffer(0)]]
+) {
+    float2 c = float2(float(vid & 1u), float((vid >> 1u) & 1u));
+    float2 target_px = u.rect_px.xy + c * u.rect_px.zw;
+    float ndc_x = (target_px.x / max(u.vp_px.x, 1.0f)) * 2.0f - 1.0f;
+    float ndc_y = 1.0f - (target_px.y / max(u.vp_px.y, 1.0f)) * 2.0f;
+
+    CustomOut out;
+    out.position = float4(ndc_x, ndc_y, 0.0f, 1.0f);
+    out.uv = c;
+    out.local_px = c * u.rect_px.zw;
+    out.size_px = u.rect_px.zw;
+    out.color = u.color;
+    out.u0 = u.u0;
+    out.u1 = u.u1;
+    out.u2 = u.u2;
+    out.radii_px = u.radii_px;
+    out.pflags = as_type<uint>(u.vp_px.z);
     return out;
 }
 
@@ -2166,8 +2201,9 @@ fragment half4 fs_copy_roi(
     texture2d<half> srcTex [[texture(0)]],
     sampler samp [[sampler(0)]]
 ) {
-    uint2 coord = uint2(in.position.xy) + uint2(uint(bu.texel_x), uint(bu.texel_y));
-    return srcTex.read(coord);
+    int2 sz = int2(srcTex.get_width(), srcTex.get_height());
+    int2 coord = clamp(int2(in.position.xy) + int2(int(bu.texel_x), int(bu.texel_y)), int2(0), max(sz - 1, int2(0)));
+    return srcTex.read(uint2(coord));
 }
 
 inline float eval_progressive_weight(float2 local_px, float4 bounds_px, float dir_x, float dir_y, float start_frac) {

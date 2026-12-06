@@ -1123,15 +1123,25 @@ func (r *Renderer) syncTexturesWith(cmd id, plan *scene.FramePlan, res gpu.Resou
 					bid := int(pr.ExtraParamID)
 					if bid > 0 && bid < len(plan.CustomBindings) {
 						cb := plan.CustomBindings[bid]
-						if cb.Tex0 != 0 {
-							store.ensureExternal(res.Textures, cb.Tex0, frame)
-						}
-						if cb.Tex1 != 0 {
-							store.ensureExternal(res.Textures, cb.Tex1, frame)
+						for _, tid := range cb.Tex {
+							if tid != 0 {
+								store.ensureExternal(res.Textures, tid, frame)
+							}
 						}
 					}
 				} else if pr.ExtraParamID != 0 {
 					store.ensureExternal(res.Textures, uint16(pr.ExtraParamID), frame)
+				}
+			}
+		}
+		for i := range plan.Passes {
+			pn := &plan.Passes[i]
+			if pn.EffectMaterial == 0 {
+				continue
+			}
+			for _, tid := range pn.EffectTex {
+				if tid != 0 {
+					store.ensureExternal(res.Textures, tid, frame)
 				}
 			}
 		}

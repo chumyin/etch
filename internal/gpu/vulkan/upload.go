@@ -62,6 +62,12 @@ type vkUploadStore struct {
 	bindlessWantSamplers [64]vkSampler
 	bindlessImgLocked    [64]vkSampler
 	bindlessImgScratch   [64]vkSampler
+
+	customTexPools   []vkDescriptorPool
+	customTexSets    [maxInFlight][]vkDescriptorSet
+	customTexCursor  [maxInFlight]int
+	customTexInfos   [4]vkDescriptorImageInfo
+	customTexWrites  [4]vkWriteDescriptorSet
 }
 
 type vkExtTex struct {
@@ -444,8 +450,77 @@ func (s *vkUploadStore) endUploads() {
 	s.activeCmd = 0
 }
 
+func (s *vkUploadStore) allocCustomTexSet(slot int, views [gpu.MaxCustomTextures]vkImageView, samplers [gpu.MaxCustomTextures]vkSampler) vkDescriptorSet {
+	slot = slot % maxInFlight
+	cur := s.customTexCursor[slot]
+	if cur >= len(s.customTexSets[slot]) {
+		const batch = 64
+		ps := vkDescriptorPoolSize{
+			Type:            vkDescriptorTypeCombinedImageSampler,
+			DescriptorCount: batch * gpu.MaxCustomTextures,
+		}
+		dpCI := vkDescriptorPoolCreateInfo{
+			SType:         vkStructureTypeDescriptorPoolCreateInfo,
+			MaxSets:       batch,
+			PoolSizeCount: 1,
+			PPoolSizes:    &ps,
+		}
+		var pool vkDescriptorPool
+		if res := vkCall4(s.d.dp.createDescriptorPool, s.d.dev, uintptr(unsafe.Pointer(&dpCI)), 0, uintptr(unsafe.Pointer(&pool))); res != vkSuccess || pool == 0 {
+			return 0
+		}
+		s.customTexPools = append(s.customTexPools, pool)
+		var layouts [batch]vkDescriptorSetLayout
+		for i := range layouts {
+			layouts[i] = s.d.setLayoutCustomTex
+		}
+		var sets [batch]vkDescriptorSet
+		allocInfo := vkDescriptorSetAllocateInfo{
+			SType:              vkStructureTypeDescriptorSetAllocateInfo,
+			DescriptorPool:     pool,
+			DescriptorSetCount: batch,
+			PSetLayouts:        &layouts[0],
+		}
+		if res := vkCall3(s.d.dp.allocateDescriptorSets, s.d.dev, uintptr(unsafe.Pointer(&allocInfo)), uintptr(unsafe.Pointer(&sets[0]))); res != vkSuccess {
+			return 0
+		}
+		s.customTexSets[slot] = append(s.customTexSets[slot], sets[:]...)
+	}
+	ds := s.customTexSets[slot][cur]
+	s.customTexCursor[slot] = cur + 1
+
+	s.ensureZeroTex()
+	zeroView := s.zeroTex.view
+	for k := range gpu.MaxCustomTextures {
+		vw := views[k]
+		if vw == 0 {
+			vw = zeroView
+		}
+		sp := samplers[k]
+		if sp == 0 {
+			sp = s.d.samplerLinear
+		}
+		s.customTexInfos[k] = vkDescriptorImageInfo{
+			Sampler:     sp,
+			ImageView:   vw,
+			ImageLayout: vkImageLayoutShaderReadOnlyOptimal,
+		}
+		s.customTexWrites[k] = vkWriteDescriptorSet{
+			SType:           vkStructureTypeWriteDescriptorSet,
+			DstSet:          ds,
+			DstBinding:      uint32(k),
+			DescriptorCount: 1,
+			DescriptorType:  vkDescriptorTypeCombinedImageSampler,
+			PImageInfo:      &s.customTexInfos[k],
+		}
+	}
+	vkCall5(s.d.dp.updateDescriptorSets, s.d.dev, gpu.MaxCustomTextures, uintptr(unsafe.Pointer(&s.customTexWrites[0])), 0, 0)
+	return ds
+}
+
 func (s *vkUploadStore) gcSlot(slot int) {
 	slot = slot % maxInFlight
+	s.customTexCursor[slot] = 0
 	if len(s.deferred[slot]) > 0 {
 		for i := range s.deferred[slot] {
 			s.d.destroyTexture(&s.deferred[slot][i])
@@ -1418,6 +1493,16 @@ func (s *vkUploadStore) destroy() {
 		vkCall3NoPtr(s.d.dp.destroyDescriptorPool, s.d.dev, uintptr(s.bindlessPool), 0)
 		s.bindlessPool = 0
 		s.bindlessSets = [maxInFlight][3]vkDescriptorSet{}
+	}
+	for _, pool := range s.customTexPools {
+		if pool != 0 {
+			vkCall3NoPtr(s.d.dp.destroyDescriptorPool, s.d.dev, uintptr(pool), 0)
+		}
+	}
+	s.customTexPools = nil
+	for i := range maxInFlight {
+		s.customTexSets[i] = nil
+		s.customTexCursor[i] = 0
 	}
 }
 

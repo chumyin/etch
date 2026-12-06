@@ -65,15 +65,16 @@ type Renderer struct {
 	elemBlurMips [blurPyramidLevels]blurMip
 
 	// Pooled transient PassGraph render targets & dst/sharp snapshot texture.
-	passPool         []d3dPassRT
-	passRTs          []*d3dPassRT
-	exportRTs        map[uint16]*d3dPassRT
-	passRefs         []int
-	passDirtyScratch [1]image.Rectangle
-	dstSnapTex       uintptr
-	dstSnapSRV       uintptr
-	dstSnapW         int
-	dstSnapH         int
+	passPool           []d3dPassRT
+	passRTs            []*d3dPassRT
+	customBackdropPool []*d3dPassRT
+	exportRTs          map[uint16]*d3dPassRT
+	passRefs           []int
+	passDirtyScratch   [1]image.Rectangle
+	dstSnapTex         uintptr
+	dstSnapSRV         uintptr
+	dstSnapW           int
+	dstSnapH           int
 
 	slabs     slabStore
 	store     *textureStore
@@ -89,6 +90,7 @@ type Renderer struct {
 	presentParams  DXGI_PRESENT_PARAMETERS
 	fu             FrameUniforms
 	bu             BlurUniforms
+	cpu            CustomPassUniforms
 	clearZero      [4]float32
 	vpScratch      D3D11_VIEWPORT
 	scissorScratch D3D11_RECT
@@ -103,6 +105,8 @@ type Renderer struct {
 	vsSRVs         [3]uintptr
 	psSRVs         [5]uintptr
 	curveSRVs      [4]uintptr
+	customSRVs     [3]uintptr
+	customNullSRVs [3]uintptr
 	samplers       [2]uintptr
 	mappedScratch  D3D11_MAPPED_SUBRESOURCE
 	blurSrcBox     D3D11_BOX

@@ -129,7 +129,7 @@ func NewDevice() (*Device, error) {
 	}
 
 	funcNames := []string{
-		"vs_quad", "vs_quad_indexed", "vs_custom", "vs_sdf", "vs_sdf_indexed", "vs_sdf_fast", "vs_sdf_fast_indexed",
+		"vs_quad", "vs_quad_indexed", "vs_custom", "vs_custom_pass", "vs_sdf", "vs_sdf_indexed", "vs_sdf_fast", "vs_sdf_fast_indexed",
 		"vs_solid_opaque", "vs_solid_opaque_indexed", "vs_curve", "vs_curve_indexed", "vs_fullscreen",
 		"fs_sdf", "fs_sdf_rich", "fs_solid_opaque", "fs_glyph_mask", "fs_glyph_mask_bindless",
 		"fs_glyph_color", "fs_glyph_color_bindless",

@@ -173,7 +173,7 @@ func (r *Renderer) renderPassGraph(plan *scene.FramePlan, res gpu.Resources, sca
 					batches := plan.Batches[op.BatchStart : op.BatchStart+op.BatchCount]
 					r.renderBatchRange(batches, plan, res, scale, frame, stats)
 				} else {
-					r.compositePassOp(op)
+					r.compositePassOp(op, res, stats)
 				}
 			}
 			continue
@@ -202,7 +202,7 @@ func (r *Renderer) renderPassGraph(plan *scene.FramePlan, res gpu.Resources, sca
 				batches := plan.Batches[op.BatchStart : op.BatchStart+op.BatchCount]
 				r.renderBatchRange(batches, plan, res, scale, frame, stats)
 			} else {
-				r.compositePassOp(op)
+				r.compositePassOp(op, res, stats)
 			}
 		}
 
@@ -229,7 +229,7 @@ func applyColorFilterPremul(r, g, b, a float32, cf [4]float32) (float32, float32
 	return outR, outG, outB
 }
 
-func (r *Renderer) compositePassOp(op *scene.PassOp) {
+func (r *Renderer) compositePassOp(op *scene.PassOp, res gpu.Resources, stats *gpu.FrameStats) {
 	if op.BoundsPx.Empty() || int(op.PassIndex) >= len(r.passRTIdx) {
 		return
 	}
@@ -242,6 +242,10 @@ func (r *Renderer) compositePassOp(op *scene.PassOp) {
 		srcRT = &r.rtPool[srcIdx].target
 	}
 	if srcRT == nil {
+		return
+	}
+	if op.EffectMaterial != 0 {
+		r.compositeCustomPassOp(op, srcRT, res, stats)
 		return
 	}
 

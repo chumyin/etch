@@ -198,7 +198,7 @@ func appendEarlyZOpaqueMerged(dst []DrawBatch, dstBounds []geom.RectF, dstOrd []
 
 func appendEarlyZTransMerged(dst []DrawBatch, dstBounds []geom.RectF, dstOrd []uint32, b DrawBatch, bBounds geom.RectF, ord uint32) ([]DrawBatch, []geom.RectF, []uint32) {
 	bBase := b.Flags &^ BatchFlagUnbounded
-	if n := len(dst); n > 0 && b.Shader != ShaderBackdropBlur {
+	if n := len(dst); n > 0 && b.Shader != ShaderBackdropBlur && b.Shader != ShaderCustom {
 		prev := &dst[n-1]
 		if prev.Range.Start+prev.Range.Count == b.Range.Start &&
 			dstOrd[n-1]+prev.Range.Count == ord &&
@@ -310,7 +310,7 @@ func (s *Scene) partitionEarlyZSegment(srcBatches []DrawBatch, srcBounds []geom.
 		order := *paintCursor
 		*paintCursor += b.Range.Count
 
-		if b.Shader == ShaderBackdropBlur {
+		if b.Shader == ShaderBackdropBlur || b.Shader == ShaderCustom {
 			flushSubSegment()
 			b.Flags &^= BatchFlagOpaque
 			s.earlyZBatches = append(s.earlyZBatches, b)

@@ -544,6 +544,200 @@ func (r *Renderer) encodeBackdropBlurOn(
 	return true, nil
 }
 
+func (r *Renderer) acquireBackdropPoolRT(reqW, reqH int, exact bool) (*d3dPassRT, error) {
+	reqW = max(reqW, 1)
+	reqH = max(reqH, 1)
+	for _, rt := range r.customBackdropPool {
+		sizeOK := (!exact && rt.w >= reqW && rt.h >= reqH) || (exact && rt.w == reqW && rt.h == reqH)
+		if !rt.inUse && rt.tex != 0 && sizeOK {
+			rt.inUse = true
+			rt.usedW = reqW
+			rt.usedH = reqH
+			return rt, nil
+		}
+	}
+	tex, rtv, srv, err := createRTTexture2D(r.dev, r.pixelFmt, reqW, reqH)
+	if err != nil {
+		return nil, err
+	}
+	for _, rt := range r.customBackdropPool {
+		if !rt.inUse {
+			rt.release()
+			*rt = d3dPassRT{
+				tex:   tex,
+				rtv:   rtv,
+				srv:   srv,
+				w:     reqW,
+				h:     reqH,
+				usedW: reqW,
+				usedH: reqH,
+				inUse: true,
+			}
+			return rt, nil
+		}
+	}
+	rt := &d3dPassRT{
+		tex:   tex,
+		rtv:   rtv,
+		srv:   srv,
+		w:     reqW,
+		h:     reqH,
+		usedW: reqW,
+		usedH: reqH,
+		inUse: true,
+	}
+	r.customBackdropPool = append(r.customBackdropPool, rt)
+	return rt, nil
+}
+
+func (r *Renderer) releaseCustomBackdropPoolMarks() {
+	for _, rt := range r.customBackdropPool {
+		if rt != nil {
+			rt.inUse = false
+		}
+	}
+}
+
+// captureBackdropCustomOn snapshots (and optionally blurs) the destination
+// region beneath a custom-material primitive into a pooled transient RT.
+func (r *Renderer) captureBackdropCustomOn(
+	p scene.Primitive,
+	layer scene.LayerGPU,
+	xforms3D []scene.Transform3DGPU,
+	scale, blurRadiusDIP float32,
+	tv *d3dTargetView,
+	st *renderStateCache,
+	stats *gpu.FrameStats,
+) (*d3dPassRT, error) {
+	boxPx, rScale, ok := gpu.CustomBackdropBoxPx(p, layer, xforms3D, scale)
+	if !ok {
+		return nil, nil
+	}
+	tvFull := image.Rect(0, 0, tv.w, tv.h)
+	rawBoxPx := boxPx.Sub(image.Pt(tv.originX, tv.originY))
+	if rawBoxPx.Empty() {
+		return nil, nil
+	}
+	captureRT, err := r.acquireBackdropPoolRT(rawBoxPx.Dx(), rawBoxPx.Dy(), true)
+	if err != nil {
+		return nil, err
+	}
+
+	ctx := r.dev.d3dCtx
+	srcValid := rawBoxPx.Intersect(tvFull)
+	radiusPx := max(blurRadiusDIP*rScale*scale, 0)
+	levels := blurLevelsForRadius(radiusPx)
+
+	if levels <= 0 {
+		comCall3(ctx, vtblID3D11DeviceContextOMSetRenderTargets, 0, 0, 0)
+		if !srcValid.Eq(rawBoxPx) {
+			comCall2(ctx, vtblID3D11DeviceContextClearRenderTargetView, captureRT.rtv, uintptr(unsafe.Pointer(&r.clearZero[0])))
+		}
+		if !srcValid.Empty() {
+			r.copySubresourceRect(captureRT.tex, tv.tex, srcValid, srcValid.Min.X-rawBoxPx.Min.X, srcValid.Min.Y-rawBoxPx.Min.Y)
+		}
+		st.boundSRV = 0
+		if err := r.bindTargetView(tv, st.needStencil && tv.dsv != 0, st); err != nil {
+			return nil, err
+		}
+		return captureRT, nil
+	}
+
+	halo := max(int(math.Ceil(float64(radiusPx)))*2, 4<<uint(levels)) + 4
+	blurROI := image.Rect(rawBoxPx.Min.X-halo, rawBoxPx.Min.Y-halo, rawBoxPx.Max.X+halo, rawBoxPx.Max.Y+halo).Intersect(tvFull)
+	if blurROI.Empty() || srcValid.Empty() {
+		comCall2(ctx, vtblID3D11DeviceContextClearRenderTargetView, captureRT.rtv, uintptr(unsafe.Pointer(&r.clearZero[0])))
+		if err := r.bindTargetView(tv, st.needStencil && tv.dsv != 0, st); err != nil {
+			return nil, err
+		}
+		return captureRT, nil
+	}
+
+	var mips *[blurPyramidLevels]blurMip
+	if tv.w == r.width && tv.h == r.height {
+		if err := r.ensureBlurPyramid(levels); err != nil {
+			return nil, err
+		}
+		mips = &r.blurMips
+	} else {
+		if err := r.ensureElemBlurPyramid(levels, tv.w, tv.h); err != nil {
+			return nil, err
+		}
+		mips = &r.elemBlurMips
+	}
+
+	srcSRV := tv.srv
+	blurSrcValid := tvFull
+	comCall3(ctx, vtblID3D11DeviceContextOMSetRenderTargets, 0, 0, 0)
+	if srcSRV == 0 {
+		if err := r.ensureBlurSourceCopy(); err != nil {
+			return nil, err
+		}
+		snapPad := max(halo, (4*levels+4)*2+8)
+		copyROI := blurROI.Inset(-snapPad).Intersect(tvFull)
+		if copyROI == tvFull {
+			comCall2(ctx, vtblID3D11DeviceContextCopyResource, r.blurSrcTex, tv.tex)
+		} else {
+			r.copySubresourceRect(r.blurSrcTex, tv.tex, copyROI, copyROI.Min.X, copyROI.Min.Y)
+		}
+		srcSRV = r.blurSrcSRV
+		blurSrcValid = copyROI
+	}
+
+	slabs := r.activeSlabs(st)
+	if err := r.encodeBlurDownUp(slabs, mips, levels, blurROI, blurSrcValid, srcSRV, tv.w, tv.h, stats); err != nil {
+		return nil, err
+	}
+	tmpRT, err := r.acquireBackdropPoolRT(tv.w, tv.h, false)
+	if err != nil {
+		return nil, err
+	}
+	if levels == 1 {
+		comCall3(ctx, vtblID3D11DeviceContextPSSetShader, r.dev.psBlurUpsample, 0, 0)
+	}
+	m0 := mips[0]
+	m0Valid := scaleBlurROI(blurROI, 1, m0.w, m0.h, 4*levels+4)
+	r.bu = BlurUniforms{
+		BoundsPx: clampedUVRect(m0Valid, m0.w, m0.h),
+		TexelX:   0.5 / float32(m0.w),
+		TexelY:   0.5 / float32(m0.h),
+	}
+	if err := r.runFullscreenFilterPass(slabs, tmpRT.rtv, tv.w, tv.h, rectToD3D11(srcValid), m0.srv); err != nil {
+		tmpRT.inUse = false
+		return nil, err
+	}
+	stats.BlurPasses++
+
+	comCall3(ctx, vtblID3D11DeviceContextOMSetRenderTargets, 0, 0, 0)
+	r.nullSRV = 0
+	comCall3(ctx, vtblID3D11DeviceContextPSSetShaderResources, 5, 1, uintptr(unsafe.Pointer(&r.nullSRV)))
+	if !srcValid.Eq(rawBoxPx) {
+		comCall2(ctx, vtblID3D11DeviceContextClearRenderTargetView, captureRT.rtv, uintptr(unsafe.Pointer(&r.clearZero[0])))
+	}
+	r.copySubresourceRect(captureRT.tex, tmpRT.tex, srcValid, srcValid.Min.X-rawBoxPx.Min.X, srcValid.Min.Y-rawBoxPx.Min.Y)
+	tmpRT.inUse = false
+
+	if r.dev.d3dCtx1 != 0 {
+		for lvl := 0; lvl < levels; lvl++ {
+			if mips[lvl].rtv != 0 {
+				comCall1(r.dev.d3dCtx1, vtblID3D11DeviceContext1DiscardView, mips[lvl].rtv)
+			}
+		}
+	}
+
+	st.boundInputLayout = 0
+	st.boundVS = r.dev.vsFullscreen
+	st.boundPS = r.dev.psBlurUpsample
+	st.boundBlend = r.dev.blendDisabled
+	st.boundDSS = r.dev.dssDisabled
+	st.boundSRV = 0
+	st.hasScissor = false
+	if err := r.bindTargetView(tv, st.needStencil && tv.dsv != 0, st); err != nil {
+		return nil, err
+	}
+	return captureRT, nil
+}
+
 func scaleBlurROI(roi image.Rectangle, shift, mipW, mipH, padMip int) image.Rectangle {
 	roundMask := (1 << uint(shift)) - 1
 	l := max((roi.Min.X>>uint(shift))-padMip, 0)

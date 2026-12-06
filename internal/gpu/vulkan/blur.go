@@ -748,7 +748,7 @@ func (r *Renderer) encodeBackdropBlur(
 }
 
 func (r *Renderer) runFullscreenFilter(cmd vkCommandBuffer, dstTex *vkTex, dstW, dstH int, roi vkRect2D, pso vkPipeline, srcDS vkDescriptorSet, needsPreBarrier bool) {
-	r.runFullscreenFilterView(cmd, dstTex.img, dstTex.view, 0, dstW, dstH, roi, pso, r.dev.plBlur, srcDS, 0, dstTex.layout, needsPreBarrier)
+	r.runFullscreenFilterViewEx(cmd, dstTex.img, dstTex.view, 0, dstW, dstH, roi, pso, r.dev.plBlur, srcDS, 0, dstTex.layout, needsPreBarrier, false)
 	dstTex.layout = vkImageLayoutShaderReadOnlyOptimal
 }
 
@@ -765,6 +765,23 @@ func (r *Renderer) runFullscreenFilterView(
 	preLayout uint32,
 	needsPreBarrier bool,
 ) {
+	r.runFullscreenFilterViewEx(cmd, img, view, baseLevel, dstW, dstH, roi, pso, layout, srcDS, auxDS, preLayout, needsPreBarrier, false)
+}
+
+func (r *Renderer) runFullscreenFilterViewEx(
+	cmd vkCommandBuffer,
+	img vkImage,
+	view vkImageView,
+	baseLevel uint32,
+	dstW, dstH int,
+	roi vkRect2D,
+	pso vkPipeline,
+	layout vkPipelineLayout,
+	srcDS, auxDS vkDescriptorSet,
+	preLayout uint32,
+	needsPreBarrier bool,
+	clearFirst bool,
+) {
 	if needsPreBarrier {
 		srcStage := uint32(vkPipelineStageTopOfPipeBit)
 		if preLayout == vkImageLayoutShaderReadOnlyOptimal {
@@ -776,11 +793,15 @@ func (r *Renderer) runFullscreenFilterView(
 			srcStage, vkPipelineStageColorAttachmentOutputBit)
 	}
 
+	loadOp := uint32(vkAttachmentLoadOpDontCare)
+	if clearFirst {
+		loadOp = vkAttachmentLoadOpClear
+	}
 	r.colorAttScratch = vkRenderingAttachmentInfo{
 		SType:       vkStructureTypeRenderingAttachmentInfo,
 		ImageView:   view,
 		ImageLayout: vkImageLayoutColorAttachmentOptimal,
-		LoadOp:      vkAttachmentLoadOpDontCare,
+		LoadOp:      loadOp,
 		StoreOp:     vkAttachmentStoreOpStore,
 	}
 	r.riScratch = vkRenderingInfo{
@@ -868,4 +889,192 @@ func (r *Renderer) releaseBlurPyramid() uint64 {
 		r.blurMips[i] = vkTex{descSet: ds}
 	}
 	return freed
+}
+
+func (r *Renderer) captureBackdropCustom(
+	cmd vkCommandBuffer,
+	t vkTargetInfo,
+	p *scene.Primitive,
+	layer *scene.LayerGPU,
+	xforms3D []scene.Transform3DGPU,
+	scale, blurRadiusDIP float32,
+	damageUnion image.Rectangle,
+	frame uint64,
+) (rtIdx int, reopened bool, err error) {
+	rawBoxPx, rScale, boxOK := gpu.CustomBackdropBoxPx(*p, *layer, xforms3D, scale)
+	targetRect := image.Rect(t.origX, t.origY, t.origX+t.w, t.origY+t.h)
+	if !boxOK || rawBoxPx.Intersect(targetRect).Empty() || (!t.canSample && !t.canTransferSrc) {
+		return -1, false, nil
+	}
+	bw, bh := rawBoxPx.Dx(), rawBoxPx.Dy()
+	if bw <= 0 || bh <= 0 {
+		return -1, false, nil
+	}
+
+	blurPx := max(blurRadiusDIP*rScale*scale, 0)
+	levels := kawaseLevels(blurPx)
+	inTarget := rawBoxPx.In(targetRect)
+
+	var copyPSO vkPipeline
+	var padIdx = -1
+	var paddedROI image.Rectangle
+	if levels > 0 {
+		if _, err = r.pipeline(psoBlurDown, stencilModeNone); err != nil {
+			return -1, false, err
+		}
+		if _, err = r.pipeline(psoBlurUp, stencilModeNone); err != nil {
+			return -1, false, err
+		}
+		pad := int(math.Ceil(float64(blurPx*2))) + 8
+		paddedROI = rawBoxPx.Inset(-pad).Intersect(targetRect)
+		if paddedROI.Empty() {
+			paddedROI = targetRect
+		}
+		if !t.canTransferSrc || !rawBoxPx.In(paddedROI) {
+			copyPSO, err = r.pipeline(psoPassComposite, stencilModeNone)
+			if err != nil {
+				return -1, false, err
+			}
+		}
+		var ok bool
+		padIdx, ok = r.acquirePassRT(paddedROI.Dx(), paddedROI.Dy(), frame)
+		if !ok {
+			return -1, false, nil
+		}
+	} else if (!inTarget || !t.canTransferSrc) && t.canSample {
+		copyPSO, err = r.pipeline(psoPassComposite, stencilModeNone)
+		if err != nil {
+			return -1, false, err
+		}
+	}
+
+	boxIdx, ok := r.acquirePassRT(bw, bh, frame)
+	if !ok {
+		if padIdx >= 0 {
+			r.passRTs[padIdx].inUse = false
+		}
+		return -1, false, nil
+	}
+
+	vkCall1NoPtr(r.dev.dp.cmdEndRendering, cmd)
+
+	copyTargetROI := func(dstIdx int, roi image.Rectangle) {
+		dstRT := &r.passRTs[dstIdx]
+		dw, dh := roi.Dx(), roi.Dy()
+		if t.canTransferSrc && roi.In(targetRect) {
+			r.cmdCopyImageRegion(cmd,
+				t.img, vkImageLayoutColorAttachmentOptimal,
+				dstRT.tex.img, dstRT.tex.layout, vkImageLayoutShaderReadOnlyOptimal,
+				vkOffset3D{X: int32(roi.Min.X - t.origX), Y: int32(roi.Min.Y - t.origY)},
+				vkOffset3D{},
+				uint32(dw), uint32(dh),
+			)
+			dstRT.tex.layout = vkImageLayoutShaderReadOnlyOptimal
+			return
+		}
+		if t.canSample {
+			cmdTransitionImage(r.dev, cmd, &r.barScratch, t.img, vkImageAspectColorBit,
+				vkImageLayoutColorAttachmentOptimal, vkImageLayoutShaderReadOnlyOptimal,
+				vkAccessColorAttachmentWriteBit, vkAccessShaderReadBit,
+				vkPipelineStageColorAttachmentOutputBit, vkPipelineStageFragmentShaderBit)
+			r.bu = blurUniforms{
+				boundsPx: [4]float32{float32(t.origX - roi.Min.X), float32(t.origY - roi.Min.Y), float32(t.w), float32(t.h)},
+				opacity:  1,
+			}
+			r.runFullscreenFilterViewEx(cmd, dstRT.tex.img, dstRT.tex.view, 0, dw, dh,
+				vkRect2D{Extent: vkExtent2D{Width: uint32(dw), Height: uint32(dh)}},
+				copyPSO, r.dev.plPassComposite, t.ds, r.store.whiteTex.descSet, dstRT.tex.layout, true, true)
+			dstRT.tex.layout = vkImageLayoutShaderReadOnlyOptimal
+			cmdTransitionImage(r.dev, cmd, &r.barScratch, t.img, vkImageAspectColorBit,
+				vkImageLayoutShaderReadOnlyOptimal, vkImageLayoutColorAttachmentOptimal,
+				vkAccessShaderReadBit, vkAccessColorAttachmentReadBit|vkAccessColorAttachmentWriteBit,
+				vkPipelineStageFragmentShaderBit, vkPipelineStageColorAttachmentOutputBit)
+			return
+		}
+		cmdTransitionImage(r.dev, cmd, &r.barScratch, dstRT.tex.img, vkImageAspectColorBit,
+			dstRT.tex.layout, vkImageLayoutColorAttachmentOptimal,
+			0, vkAccessColorAttachmentWriteBit,
+			vkPipelineStageTopOfPipeBit, vkPipelineStageColorAttachmentOutputBit)
+		r.colorAttScratch = vkRenderingAttachmentInfo{
+			SType:       vkStructureTypeRenderingAttachmentInfo,
+			ImageView:   dstRT.tex.view,
+			ImageLayout: vkImageLayoutColorAttachmentOptimal,
+			LoadOp:      vkAttachmentLoadOpClear,
+			StoreOp:     vkAttachmentStoreOpStore,
+		}
+		r.riScratch = vkRenderingInfo{
+			SType:                vkStructureTypeRenderingInfo,
+			RenderArea:           vkRect2D{Extent: vkExtent2D{Width: uint32(dw), Height: uint32(dh)}},
+			LayerCount:           1,
+			ColorAttachmentCount: 1,
+			PColorAttachments:    &r.colorAttScratch,
+		}
+		vkCall2(r.dev.dp.cmdBeginRendering, cmd, uintptr(unsafe.Pointer(&r.riScratch)))
+		vkCall1NoPtr(r.dev.dp.cmdEndRendering, cmd)
+		dstRT.tex.layout = vkImageLayoutColorAttachmentOptimal
+
+		inter := roi.Intersect(targetRect)
+		r.cmdCopyImageRegion(cmd,
+			t.img, vkImageLayoutColorAttachmentOptimal,
+			dstRT.tex.img, vkImageLayoutColorAttachmentOptimal, vkImageLayoutShaderReadOnlyOptimal,
+			vkOffset3D{X: int32(inter.Min.X - t.origX), Y: int32(inter.Min.Y - t.origY)},
+			vkOffset3D{X: int32(inter.Min.X - roi.Min.X), Y: int32(inter.Min.Y - roi.Min.Y)},
+			uint32(inter.Dx()), uint32(inter.Dy()),
+		)
+		dstRT.tex.layout = vkImageLayoutShaderReadOnlyOptimal
+	}
+
+	if levels <= 0 {
+		copyTargetROI(boxIdx, rawBoxPx)
+	} else {
+		copyTargetROI(padIdx, paddedROI)
+		blurredIdx, berr := r.encodeElementBlur(cmd, padIdx, blurPx, frame)
+		if berr != nil {
+			r.passRTs[padIdx].inUse = false
+			r.passRTs[boxIdx].inUse = false
+			reopenArea := image.Rect(0, 0, t.w, t.h)
+			if !damageUnion.Empty() {
+				if clamped := damageUnion.Sub(image.Pt(t.origX, t.origY)).Intersect(reopenArea); !clamped.Empty() {
+					reopenArea = clamped
+				}
+			}
+			r.beginDynamicRenderingRect(cmd, t.vw, t.depthVW, t.stencilVW, t.w, t.h, reopenArea, vkAttachmentLoadOpLoad, vkAttachmentLoadOpClear)
+			return -1, true, berr
+		}
+		blurredRT := &r.passRTs[blurredIdx]
+		boxRT := &r.passRTs[boxIdx]
+		if rawBoxPx.In(paddedROI) {
+			r.cmdCopyImageRegion(cmd,
+				blurredRT.tex.img, vkImageLayoutShaderReadOnlyOptimal,
+				boxRT.tex.img, boxRT.tex.layout, vkImageLayoutShaderReadOnlyOptimal,
+				vkOffset3D{X: int32(rawBoxPx.Min.X - paddedROI.Min.X), Y: int32(rawBoxPx.Min.Y - paddedROI.Min.Y)},
+				vkOffset3D{},
+				uint32(bw), uint32(bh),
+			)
+		} else {
+			r.bu = blurUniforms{
+				boundsPx: [4]float32{
+					float32(paddedROI.Min.X - rawBoxPx.Min.X),
+					float32(paddedROI.Min.Y - rawBoxPx.Min.Y),
+					float32(paddedROI.Dx()),
+					float32(paddedROI.Dy()),
+				},
+				opacity: 1,
+			}
+			r.runFullscreenFilterViewEx(cmd, boxRT.tex.img, boxRT.tex.view, 0, bw, bh,
+				vkRect2D{Extent: vkExtent2D{Width: uint32(bw), Height: uint32(bh)}},
+				copyPSO, r.dev.plPassComposite, blurredRT.tex.descSet, r.store.whiteTex.descSet, boxRT.tex.layout, true, true)
+		}
+		boxRT.tex.layout = vkImageLayoutShaderReadOnlyOptimal
+		blurredRT.inUse = false
+	}
+
+	reopenArea := image.Rect(0, 0, t.w, t.h)
+	if !damageUnion.Empty() {
+		if clamped := damageUnion.Sub(image.Pt(t.origX, t.origY)).Intersect(reopenArea); !clamped.Empty() {
+			reopenArea = clamped
+		}
+	}
+	r.beginDynamicRenderingRect(cmd, t.vw, t.depthVW, t.stencilVW, t.w, t.h, reopenArea, vkAttachmentLoadOpLoad, vkAttachmentLoadOpClear)
+	return boxIdx, true, nil
 }

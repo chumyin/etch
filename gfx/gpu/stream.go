@@ -416,6 +416,25 @@ func appendSingleSpan[T any](dst []byte, s []T, start, count uint32) []byte {
 	return append(dst, podSliceBytes(s[start:end])...)
 }
 
+func appendPassEffectBytes(dst []byte, cf [3]float32, hasCF bool, mat uint16, pad float32, tint uint32, u0, u1, u2 [4]float32, tex [3]uint16, nearest bool) []byte {
+	for _, f := range cf {
+		dst = binary.LittleEndian.AppendUint32(dst, math.Float32bits(f))
+	}
+	dst = append(dst, boolByte(hasCF), boolByte(nearest))
+	dst = binary.LittleEndian.AppendUint16(dst, mat)
+	dst = binary.LittleEndian.AppendUint32(dst, math.Float32bits(pad))
+	dst = binary.LittleEndian.AppendUint32(dst, tint)
+	for _, vec := range [3][4]float32{u0, u1, u2} {
+		for _, f := range vec {
+			dst = binary.LittleEndian.AppendUint32(dst, math.Float32bits(f))
+		}
+	}
+	for _, tid := range tex {
+		dst = binary.LittleEndian.AppendUint16(dst, tid)
+	}
+	return dst
+}
+
 func encodePasses(dst []byte, passes []scene.PassNode) []byte {
 	dst = binary.LittleEndian.AppendUint32(dst, uint32(len(passes)))
 	for i := range passes {
@@ -432,6 +451,7 @@ func encodePasses(dst []byte, passes []scene.PassNode) []byte {
 		dst = binary.LittleEndian.AppendUint16(dst, p.ExportID)
 		dst = append(dst, boolByte(p.ExportOnly))
 		dst = appendRect(dst, p.BoundsPx)
+		dst = appendPassEffectBytes(dst, p.ColorFilter, p.HasColorFilter, p.EffectMaterial, p.EffectPad, p.EffectTint, p.EffectU0, p.EffectU1, p.EffectU2, p.EffectTex, p.EffectFilterNearest)
 	}
 	return dst
 }
@@ -450,6 +470,7 @@ func encodePassOps(dst []byte, ops []scene.PassOp) []byte {
 		dst = binary.LittleEndian.AppendUint32(dst, math.Float32bits(op.Opacity))
 		dst = binary.LittleEndian.AppendUint32(dst, math.Float32bits(op.BlurRadius))
 		dst = appendRect(dst, op.BoundsPx)
+		dst = appendPassEffectBytes(dst, op.ColorFilter, op.HasColorFilter, op.EffectMaterial, op.EffectPad, op.EffectTint, op.EffectU0, op.EffectU1, op.EffectU2, op.EffectTex, op.EffectFilterNearest)
 	}
 	return dst
 }

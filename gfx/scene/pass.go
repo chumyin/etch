@@ -45,33 +45,49 @@ type PassOp struct {
 	MaskPass    uint16
 	Blend       BlendMode
 	MaskMode    MaskMode
-	Opacity        float32
-	BlurRadius     float32
-	ColorFilter    [3]float32
-	BoundsPx       image.Rectangle
-	HasColorFilter bool
+	Opacity             float32
+	BlurRadius          float32
+	ColorFilter         [3]float32
+	BoundsPx            image.Rectangle
+	HasColorFilter      bool
+	EffectMaterial      uint16
+	EffectPad           float32
+	EffectTint          uint32
+	EffectU0            [4]float32
+	EffectU1            [4]float32
+	EffectU2            [4]float32
+	EffectTex           [3]uint16
+	EffectFilterNearest bool
 }
 
 // PassNode describes one render pass in topological post-order (children and
 // referenced mask passes always precede their consumers; PassRoot is always last).
 type PassNode struct {
-	Kind             PassKind
-	LayerID          LayerID
-	ParentPass       uint16
-	MaskPass         uint16
-	Blend            BlendMode
-	MaskMode         MaskMode
-	Opacity          float32
-	BlurRadius       float32
-	ColorFilter      [3]float32
-	OpStart          uint32
-	OpCount          uint32
-	EarlyZTotalPrims uint32
-	ExportID         uint16
-	ExportOnly       bool
-	BoundsPx         image.Rectangle
-	NeedsDstCopy     bool
-	HasColorFilter   bool
+	Kind                PassKind
+	LayerID             LayerID
+	ParentPass          uint16
+	MaskPass            uint16
+	Blend               BlendMode
+	MaskMode            MaskMode
+	Opacity             float32
+	BlurRadius          float32
+	ColorFilter         [3]float32
+	OpStart             uint32
+	OpCount             uint32
+	EarlyZTotalPrims    uint32
+	ExportID            uint16
+	ExportOnly          bool
+	BoundsPx            image.Rectangle
+	NeedsDstCopy        bool
+	HasColorFilter      bool
+	EffectMaterial      uint16
+	EffectPad           float32
+	EffectTint          uint32
+	EffectU0            [4]float32
+	EffectU1            [4]float32
+	EffectU2            [4]float32
+	EffectTex           [3]uint16
+	EffectFilterNearest bool
 }
 
 // Ops returns the contiguous slice of PassOp commands belonging to n within plan.
@@ -83,17 +99,25 @@ func (n PassNode) Ops(plan *FramePlan) []PassOp {
 }
 
 type layerPassMeta struct {
-	kind           PassKind
-	ownsPass       bool
-	blend          BlendMode
-	maskMode       MaskMode
-	maskLayer      LayerID
-	opacity        float32
-	blurRadius     float32
-	colorFilter    [3]float32
-	hasColorFilter bool
-	exportID       uint16
-	exportOnly     bool
+	kind                PassKind
+	ownsPass            bool
+	blend               BlendMode
+	maskMode            MaskMode
+	maskLayer           LayerID
+	opacity             float32
+	blurRadius          float32
+	colorFilter         [3]float32
+	hasColorFilter      bool
+	exportID            uint16
+	exportOnly          bool
+	effectMaterial      uint16
+	effectPad           float32
+	effectTint          uint32
+	effectU0            [4]float32
+	effectU1            [4]float32
+	effectU2            [4]float32
+	effectTex           [3]uint16
+	effectFilterNearest bool
 }
 
 type passVisitItem struct {
@@ -270,20 +294,31 @@ func (s *Scene) emitPassGraph(viewport image.Rectangle, scale float32, dirtyPara
 			passIdx := uint16(len(s.passes))
 			s.layerToPassIdx[item.layer] = passIdx
 			s.passes = append(s.passes, PassNode{
-				Kind:           meta.kind,
-				LayerID:        item.layer,
-				ParentPass:     parentPass,
-				MaskPass:       maskPass,
-				Blend:          meta.blend,
-				MaskMode:       meta.maskMode,
-				Opacity:        meta.opacity,
-				BlurRadius:     blurPx,
-				ColorFilter:    meta.colorFilter,
-				HasColorFilter: meta.hasColorFilter,
-				ExportID:       meta.exportID,
-				ExportOnly:     meta.exportOnly,
-				NeedsDstCopy:   meta.blend != BlendNormal,
+				Kind:                meta.kind,
+				LayerID:             item.layer,
+				ParentPass:          parentPass,
+				MaskPass:            maskPass,
+				Blend:               meta.blend,
+				MaskMode:            meta.maskMode,
+				Opacity:             meta.opacity,
+				BlurRadius:          blurPx,
+				ColorFilter:         meta.colorFilter,
+				HasColorFilter:      meta.hasColorFilter,
+				ExportID:            meta.exportID,
+				ExportOnly:          meta.exportOnly,
+				NeedsDstCopy:        meta.blend != BlendNormal,
+				EffectMaterial:      meta.effectMaterial,
+				EffectPad:           meta.effectPad,
+				EffectTint:          meta.effectTint,
+				EffectU0:            meta.effectU0,
+				EffectU1:            meta.effectU1,
+				EffectU2:            meta.effectU2,
+				EffectTex:           meta.effectTex,
+				EffectFilterNearest: meta.effectFilterNearest,
 			})
+			if meta.effectMaterial != 0 {
+				s.planFlags |= PlanHasCustom
+			}
 		}
 	}
 	for _, id := range s.layerOrder {
@@ -382,16 +417,12 @@ func (s *Scene) emitPassGraph(viewport image.Rectangle, scale float32, dirtyPara
 		b := pn.BoundsPx
 		if pn.Kind == PassBlur && pn.BlurRadius > 0 && !b.Empty() {
 			halo := int(math.Ceil(3.0 * float64(pn.BlurRadius)))
-			b = b.Inset(-halo)
-			if pn.LayerID != 0 {
-				parentLayer := s.layerParent[pn.LayerID]
-				if parentLayer != 0 {
-					pGPU := s.resolvedLayers[parentLayer]
-					if pGPU.ClipTier() != ClipNone && pGPU.ClipBounds[2] > 0 && pGPU.ClipBounds[3] > 0 {
-						clipPx := rectFToPixelRect(arrToRect(pGPU.ClipBounds), effScale)
-						b = b.Intersect(clipPx)
-					}
-				}
+			b = expandPassHaloClipped(b, halo, pn.LayerID, s.layerParent, s.resolvedLayers, effScale)
+		}
+		if pn.EffectMaterial != 0 && pn.EffectPad > 0 && !b.Empty() {
+			halo := int(math.Ceil(float64(pn.EffectPad * effScale)))
+			if halo > 0 {
+				b = expandPassHaloClipped(b, halo, pn.LayerID, s.layerParent, s.resolvedLayers, effScale)
 			}
 		}
 		if !viewport.Empty() && !b.Empty() && !(pn.Kind == PassExport && pn.ExportOnly) {
@@ -437,7 +468,7 @@ func (s *Scene) emitPassGraph(viewport image.Rectangle, scale float32, dirtyPara
 	for p := 0; p < numPasses; p++ {
 		pn := &s.passes[p]
 		id := pn.LayerID
-		if s.layerPassDirty[id] || (pn.Kind == PassMask && s.passContentDirty[p]) {
+		if s.layerPassDirty[id] || ((pn.Kind == PassMask || pn.EffectMaterial != 0) && s.passContentDirty[p]) {
 			if int(id) < len(s.prevLayerPassBounds) && !s.prevLayerPassBounds[id].Empty() {
 				s.recordDamagePixelRect(id, s.prevLayerPassBounds[id])
 			}
@@ -496,16 +527,24 @@ func (s *Scene) emitPassGraph(viewport image.Rectangle, scale float32, dirtyPara
 			cNode := s.passes[childPassIdx]
 			if !cNode.BoundsPx.Empty() {
 				s.passOps = append(s.passOps, PassOp{
-					Kind:           OpCompositePass,
-					PassIndex:      childPassIdx,
-					MaskPass:       cNode.MaskPass,
-					Blend:          cNode.Blend,
-					MaskMode:       cNode.MaskMode,
-					Opacity:        cNode.Opacity,
-					BlurRadius:     cNode.BlurRadius,
-					ColorFilter:    cNode.ColorFilter,
-					HasColorFilter: cNode.HasColorFilter,
-					BoundsPx:       cNode.BoundsPx,
+					Kind:                OpCompositePass,
+					PassIndex:           childPassIdx,
+					MaskPass:            cNode.MaskPass,
+					Blend:               cNode.Blend,
+					MaskMode:            cNode.MaskMode,
+					Opacity:             cNode.Opacity,
+					BlurRadius:          cNode.BlurRadius,
+					ColorFilter:         cNode.ColorFilter,
+					HasColorFilter:      cNode.HasColorFilter,
+					BoundsPx:            cNode.BoundsPx,
+					EffectMaterial:      cNode.EffectMaterial,
+					EffectPad:           cNode.EffectPad,
+					EffectTint:          cNode.EffectTint,
+					EffectU0:            cNode.EffectU0,
+					EffectU1:            cNode.EffectU1,
+					EffectU2:            cNode.EffectU2,
+					EffectTex:           cNode.EffectTex,
+					EffectFilterNearest: cNode.EffectFilterNearest,
 				})
 			}
 			cChild = s.passChildNext[cChild]
@@ -570,6 +609,21 @@ func (s *Scene) clearPrevPassesAndDamage() {
 	}
 	s.prevLayerPassMeta = s.prevLayerPassMeta[:0]
 	s.prevLayerPassBounds = s.prevLayerPassBounds[:0]
+}
+
+func expandPassHaloClipped(b image.Rectangle, halo int, layerID LayerID, layerParent []LayerID, resolved []LayerGPU, effScale float32) image.Rectangle {
+	b = b.Inset(-halo)
+	if layerID != 0 {
+		parentLayer := layerParent[layerID]
+		if parentLayer != 0 {
+			pGPU := resolved[parentLayer]
+			if pGPU.ClipTier() != ClipNone && pGPU.ClipBounds[2] > 0 && pGPU.ClipBounds[3] > 0 {
+				clipPx := rectFToPixelRect(arrToRect(pGPU.ClipBounds), effScale)
+				b = b.Intersect(clipPx)
+			}
+		}
+	}
+	return b
 }
 
 func unionPixelRect(a, b image.Rectangle) image.Rectangle {

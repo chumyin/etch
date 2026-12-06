@@ -10,7 +10,6 @@ import (
 
 	"github.com/ekesti/etch/gfx/gpu"
 	"github.com/ekesti/etch/gfx/scene"
-	"github.com/ekesti/etch/internal/os/driver"
 )
 
 type blurUniforms struct {
@@ -50,62 +49,9 @@ func kawaseLevels(radiusPx float32) int {
 }
 
 func (r *Renderer) blurDamageBounds(p scene.Primitive, layer scene.LayerGPU, xforms3D []scene.Transform3DGPU, scale float32, batchClip image.Rectangle) (blurClip, compositeROI image.Rectangle) {
-	var blurBoundsPx image.Rectangle
-	if layer.IsTransform3D() {
-		idx := int(layer.Transform[0])
-		if idx < 0 || idx >= len(xforms3D) {
-			return image.Rectangle{}, image.Rectangle{}
-		}
-		wb, ok := scene.ProjectRect(xforms3D[idx].M, driver.RectF{
-			X: float64(p.Bounds[0]),
-			Y: float64(p.Bounds[1]),
-			W: float64(p.Bounds[2]),
-			H: float64(p.Bounds[3]),
-		})
-		if !ok {
-			return image.Rectangle{}, image.Rectangle{}
-		}
-		blurBoundsPx = image.Rect(
-			int(math.Floor(wb.X*float64(scale))),
-			int(math.Floor(wb.Y*float64(scale))),
-			int(math.Ceil((wb.X+wb.W)*float64(scale))),
-			int(math.Ceil((wb.Y+wb.H)*float64(scale))),
-		)
-	} else {
-		t := layer.Transform
-		if scene.IsAxisAligned(t) {
-			wx := t[0]*p.Bounds[0] + t[4]
-			wy := t[3]*p.Bounds[1] + t[5]
-			ww := p.Bounds[2] * t[0]
-			wh := p.Bounds[3] * t[3]
-			blurBoundsPx = image.Rect(
-				int(math.Floor(float64(wx*scale))),
-				int(math.Floor(float64(wy*scale))),
-				int(math.Ceil(float64((wx+ww)*scale))),
-				int(math.Ceil(float64((wy+wh)*scale))),
-			)
-		} else {
-			lx0, ly0 := p.Bounds[0], p.Bounds[1]
-			lx1, ly1 := p.Bounds[0]+p.Bounds[2], p.Bounds[1]+p.Bounds[3]
-			x0 := t[0]*lx0 + t[2]*ly0 + t[4]
-			y0 := t[1]*lx0 + t[3]*ly0 + t[5]
-			x1 := t[0]*lx1 + t[2]*ly0 + t[4]
-			y1 := t[1]*lx1 + t[3]*ly0 + t[5]
-			x2 := t[0]*lx1 + t[2]*ly1 + t[4]
-			y2 := t[1]*lx1 + t[3]*ly1 + t[5]
-			x3 := t[0]*lx0 + t[2]*ly1 + t[4]
-			y3 := t[1]*lx0 + t[3]*ly1 + t[5]
-			minX := min(min(x0, x1), min(x2, x3)) * scale
-			minY := min(min(y0, y1), min(y2, y3)) * scale
-			maxX := max(max(x0, x1), max(x2, x3)) * scale
-			maxY := max(max(y0, y1), max(y2, y3)) * scale
-			blurBoundsPx = image.Rect(
-				int(math.Floor(float64(minX))),
-				int(math.Floor(float64(minY))),
-				int(math.Ceil(float64(maxX))),
-				int(math.Ceil(float64(maxY))),
-			)
-		}
+	blurBoundsPx, _, ok := gpu.CustomBackdropBoxPx(p, layer, xforms3D, scale)
+	if !ok {
+		return image.Rectangle{}, image.Rectangle{}
 	}
 	blurClip = blurBoundsPx.Intersect(batchClip)
 	if blurClip.Empty() {
@@ -118,6 +64,72 @@ func (r *Renderer) blurDamageBounds(p scene.Primitive, layer scene.LayerGPU, xfo
 		}
 	}
 	return blurClip, compositeROI
+}
+
+func (r *Renderer) captureBackdropCustom(
+	cmd id,
+	t mtlTargetInfo,
+	p scene.Primitive,
+	layer scene.LayerGPU,
+	xforms3D []scene.Transform3DGPU,
+	scale, blurRadiusDIP float32,
+	frame uint64,
+) (tex id, ok bool, err error) {
+	rawBoxPx, rScale, boxOK := gpu.CustomBackdropBoxPx(p, layer, xforms3D, scale)
+	targetRect := image.Rect(t.origX, t.origY, t.origX+t.w, t.origY+t.h)
+	if !boxOK || rawBoxPx.Intersect(targetRect).Empty() {
+		return 0, false, nil
+	}
+	bw, bh := rawBoxPx.Dx(), rawBoxPx.Dy()
+	if bw <= 0 || bh <= 0 {
+		return 0, false, nil
+	}
+
+	copyPSO, err := r.pipeline(psoCopyROI, false)
+	if err != nil {
+		return 0, false, err
+	}
+
+	blurPx := max(blurRadiusDIP*rScale*scale, 0)
+	levels := kawaseLevels(blurPx)
+	if levels <= 0 {
+		boxIdx := r.acquirePassRT(bw, bh, frame)
+		boxTex := r.passRTs[boxIdx].tex
+		r.bu = blurUniforms{
+			texelX: float32(rawBoxPx.Min.X - t.origX),
+			texelY: float32(rawBoxPx.Min.Y - t.origY),
+		}
+		r.runFullscreenFilter(cmd, boxTex, bw, bh, image.Rect(0, 0, bw, bh), copyPSO, t.tex)
+		return boxTex, true, nil
+	}
+
+	pad := int(math.Ceil(float64(blurPx*2))) + 8
+	paddedROI := rawBoxPx.Inset(-pad).Intersect(targetRect)
+	if paddedROI.Empty() {
+		paddedROI = targetRect
+	}
+	pw, ph := paddedROI.Dx(), paddedROI.Dy()
+	padIdx := r.acquirePassRT(pw, ph, frame)
+	r.bu = blurUniforms{
+		texelX: float32(paddedROI.Min.X - t.origX),
+		texelY: float32(paddedROI.Min.Y - t.origY),
+	}
+	r.runFullscreenFilter(cmd, r.passRTs[padIdx].tex, pw, ph, image.Rect(0, 0, pw, ph), copyPSO, t.tex)
+
+	blurredIdx, err := r.encodeElementBlur(cmd, padIdx, blurPx, frame)
+	if err != nil {
+		r.passRTs[padIdx].inUse = false
+		return 0, false, err
+	}
+	boxIdx := r.acquirePassRT(bw, bh, frame)
+	boxTex := r.passRTs[boxIdx].tex
+	r.bu = blurUniforms{
+		texelX: float32(rawBoxPx.Min.X - paddedROI.Min.X),
+		texelY: float32(rawBoxPx.Min.Y - paddedROI.Min.Y),
+	}
+	r.runFullscreenFilter(cmd, boxTex, bw, bh, image.Rect(0, 0, bw, bh), copyPSO, r.passRTs[blurredIdx].tex)
+	r.passRTs[blurredIdx].inUse = false
+	return boxTex, true, nil
 }
 
 func clampedUVRect(valid image.Rectangle, texW, texH int) [4]float32 {

@@ -337,6 +337,12 @@ func (r *Renderer) releasePassPoolBytes() uint64 {
 	for i := range r.passRTs {
 		r.passRTs[i] = nil
 	}
+	for _, rt := range r.customBackdropPool {
+		if rt != nil {
+			freed += rt.release()
+		}
+	}
+	r.customBackdropPool = r.customBackdropPool[:0]
 	return freed
 }
 

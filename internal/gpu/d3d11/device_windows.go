@@ -44,6 +44,7 @@ type Device struct {
 	vsSDF         uintptr
 	vsFullscreen  uintptr
 	vsCustom      uintptr
+	vsCustomPass  uintptr
 	primIdxLayout uintptr
 
 	psSDF               uintptr
@@ -339,6 +340,7 @@ func (d *Device) Close() {
 		&d.vsSDF,
 		&d.vsFullscreen,
 		&d.vsCustom,
+		&d.vsCustomPass,
 		&d.primIdxLayout,
 		&d.psSDF,
 		&d.psSDFRich,
@@ -405,6 +407,7 @@ func (d *Device) compileShaders() error {
 		{&d.vsSDF, "vs_sdf"},
 		{&d.vsFullscreen, "vs_fullscreen"},
 		{&d.vsCustom, "vs_custom"},
+		{&d.vsCustomPass, "vs_custom_pass"},
 	}
 	for _, spec := range vsSpecs {
 		bc, err := d3dCompile(shaderSource, spec.entry, "vs_5_0")

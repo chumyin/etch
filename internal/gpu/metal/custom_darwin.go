@@ -12,12 +12,14 @@ import (
 )
 
 type customPSOKey struct {
+	regID      uint64
 	matID      uint16
 	matGen     uint32
 	colorFmt   uint64
 	depthFmt   uint64
 	stencilFmt uint64
 	blendMode  gpu.MaterialBlendMode
+	isPass     bool
 }
 
 type customPSOEntry struct {
@@ -71,6 +73,8 @@ fragment float4 _etch_custom_fs(
     CustomOut in [[stage_in]],
     texture2d<float> tex0 [[texture(0)]],
     texture2d<float> tex1 [[texture(2)]],
+    texture2d<float> tex2 [[texture(3)]],
+    texture2d<float> tex3 [[texture(4)]],
     sampler sampLinear [[sampler(0)]],
     sampler sampNearest [[sampler(1)]]
 ) {
@@ -96,7 +100,7 @@ fragment float4 _etch_custom_fs(
     frag.u1 = in.u1;
     frag.u2 = in.u2;
     sampler samp = ((in.pflags & (1u << 7)) != 0u) ? sampNearest : sampLinear;
-    return %s(frag, tex0, tex1, samp) * cov;
+    return %s(frag, tex0, tex1, tex2, tex3, samp) * cov;
 }
 `, entry))
 	return b.String()
@@ -144,17 +148,27 @@ func (d *Device) compileLibraryFromData(blob []byte) (id, error) {
 }
 
 func (d *Device) customPipeline(entry gpu.MaterialEntry, colorFmt uint64, hasStencil, hasDepth bool) (id, error) {
+	return d.customPipelineMode(entry, colorFmt, hasStencil, hasDepth, false)
+}
+
+func (d *Device) customPassPipeline(entry gpu.MaterialEntry, colorFmt uint64, hasStencil, hasDepth bool) (id, error) {
+	return d.customPipelineMode(entry, colorFmt, hasStencil, hasDepth, true)
+}
+
+func (d *Device) customPipelineMode(entry gpu.MaterialEntry, colorFmt uint64, hasStencil, hasDepth, isPass bool) (id, error) {
 	if d == nil || d.closed || entry.ID == 0 {
 		return 0, fmt.Errorf("metal: custom pipeline called on invalid device/material")
 	}
 	_, depthFmt, stencilFmt := dsFormats(hasStencil, hasDepth)
 	key := customPSOKey{
+		regID:      entry.RegistryID,
 		matID:      entry.ID,
 		matGen:     entry.Gen,
 		colorFmt:   colorFmt,
 		depthFmt:   depthFmt,
 		stencilFmt: stencilFmt,
 		blendMode:  entry.Desc.BlendMode,
+		isPass:     isPass,
 	}
 
 	d.customPSOMu.Lock()
@@ -166,7 +180,7 @@ func (d *Device) customPipeline(entry gpu.MaterialEntry, colorFmt uint64, hasSte
 
 	// Evict stale generations for the same material slot before compiling the new generation.
 	for k, old := range d.customPSOs {
-		if k.matID == entry.ID && k.matGen != entry.Gen {
+		if k.regID == entry.RegistryID && k.matID == entry.ID && k.matGen != entry.Gen {
 			releaseObj(old.pso)
 			releaseObj(old.fn)
 			releaseObj(old.lib)
@@ -174,9 +188,13 @@ func (d *Device) customPipeline(entry gpu.MaterialEntry, colorFmt uint64, hasSte
 		}
 	}
 
-	vs := d.funcs["vs_custom"]
+	vsName := "vs_custom"
+	if isPass {
+		vsName = "vs_custom_pass"
+	}
+	vs := d.funcs[vsName]
 	if vs == 0 {
-		return 0, fmt.Errorf("metal: missing vs_custom vertex function")
+		return 0, fmt.Errorf("metal: missing %s vertex function", vsName)
 	}
 
 	runtime.LockOSThread()

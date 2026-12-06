@@ -94,6 +94,33 @@ func readPODSpans[T any](src []byte, off *int, dst []T) error {
 	return nil
 }
 
+const passEffectWireSize = 78
+
+func readPassEffectBytes(src []byte, off *int) (cf [3]float32, hasCF bool, mat uint16, pad float32, tint uint32, u0, u1, u2 [4]float32, tex [3]uint16, nearest bool, ok bool) {
+	if *off+passEffectWireSize > len(src) {
+		return cf, false, 0, 0, 0, u0, u1, u2, tex, false, false
+	}
+	b := src[*off : *off+passEffectWireSize]
+	*off += passEffectWireSize
+	for i := range cf {
+		cf[i] = math.Float32frombits(binary.LittleEndian.Uint32(b[i*4 : i*4+4]))
+	}
+	hasCF = b[12] != 0
+	nearest = b[13] != 0
+	mat = binary.LittleEndian.Uint16(b[14:16])
+	pad = math.Float32frombits(binary.LittleEndian.Uint32(b[16:20]))
+	tint = binary.LittleEndian.Uint32(b[20:24])
+	for i := range 4 {
+		u0[i] = math.Float32frombits(binary.LittleEndian.Uint32(b[24+i*4 : 28+i*4]))
+		u1[i] = math.Float32frombits(binary.LittleEndian.Uint32(b[40+i*4 : 44+i*4]))
+		u2[i] = math.Float32frombits(binary.LittleEndian.Uint32(b[56+i*4 : 60+i*4]))
+	}
+	for i := range 3 {
+		tex[i] = binary.LittleEndian.Uint16(b[72+i*2 : 74+i*2])
+	}
+	return cf, hasCF, mat, pad, tint, u0, u1, u2, tex, nearest, true
+}
+
 func decodePasses(src []byte, off *int, dst *[]scene.PassNode) error {
 	if *off+4 > len(src) {
 		return ErrInvalidFrameStream
@@ -114,22 +141,36 @@ func decodePasses(src []byte, off *int, dst *[]scene.PassNode) error {
 		if !ok {
 			return ErrInvalidFrameStream
 		}
+		cf, hasCF, mat, pad, tint, u0, u1, u2, tex, nearest, ok := readPassEffectBytes(src, off)
+		if !ok {
+			return ErrInvalidFrameStream
+		}
 		out[i] = scene.PassNode{
-			Kind:             scene.PassKind(b[0]),
-			Blend:            scene.BlendMode(b[1]),
-			MaskMode:         scene.MaskMode(b[2]),
-			NeedsDstCopy:     b[3] != 0,
-			LayerID:          scene.LayerID(binary.LittleEndian.Uint16(b[4:6])),
-			ParentPass:       binary.LittleEndian.Uint16(b[6:8]),
-			MaskPass:         binary.LittleEndian.Uint16(b[8:10]),
-			Opacity:          math.Float32frombits(binary.LittleEndian.Uint32(b[10:14])),
-			BlurRadius:       math.Float32frombits(binary.LittleEndian.Uint32(b[14:18])),
-			OpStart:          binary.LittleEndian.Uint32(b[18:22]),
-			OpCount:          binary.LittleEndian.Uint32(b[22:26]),
-			EarlyZTotalPrims: binary.LittleEndian.Uint32(b[26:30]),
-			ExportID:         binary.LittleEndian.Uint16(b[30:32]),
-			ExportOnly:       b[32] != 0,
-			BoundsPx:         r,
+			Kind:                scene.PassKind(b[0]),
+			Blend:               scene.BlendMode(b[1]),
+			MaskMode:            scene.MaskMode(b[2]),
+			NeedsDstCopy:        b[3] != 0,
+			LayerID:             scene.LayerID(binary.LittleEndian.Uint16(b[4:6])),
+			ParentPass:          binary.LittleEndian.Uint16(b[6:8]),
+			MaskPass:            binary.LittleEndian.Uint16(b[8:10]),
+			Opacity:             math.Float32frombits(binary.LittleEndian.Uint32(b[10:14])),
+			BlurRadius:          math.Float32frombits(binary.LittleEndian.Uint32(b[14:18])),
+			OpStart:             binary.LittleEndian.Uint32(b[18:22]),
+			OpCount:             binary.LittleEndian.Uint32(b[22:26]),
+			EarlyZTotalPrims:    binary.LittleEndian.Uint32(b[26:30]),
+			ExportID:            binary.LittleEndian.Uint16(b[30:32]),
+			ExportOnly:          b[32] != 0,
+			BoundsPx:            r,
+			ColorFilter:         cf,
+			HasColorFilter:      hasCF,
+			EffectMaterial:      mat,
+			EffectPad:           pad,
+			EffectTint:          tint,
+			EffectU0:            u0,
+			EffectU1:            u1,
+			EffectU2:            u2,
+			EffectTex:           tex,
+			EffectFilterNearest: nearest,
 		}
 	}
 	return nil
@@ -155,19 +196,33 @@ func decodePassOps(src []byte, off *int, dst *[]scene.PassOp) error {
 		if !ok {
 			return ErrInvalidFrameStream
 		}
+		cf, hasCF, mat, pad, tint, u0, u1, u2, tex, nearest, ok := readPassEffectBytes(src, off)
+		if !ok {
+			return ErrInvalidFrameStream
+		}
 		out[i] = scene.PassOp{
-			Kind:        scene.PassOpKind(b[0]),
-			Blend:       scene.BlendMode(b[1]),
-			MaskMode:    scene.MaskMode(b[2]),
-			PassIndex:   binary.LittleEndian.Uint16(b[4:6]),
-			MaskPass:    binary.LittleEndian.Uint16(b[6:8]),
-			BatchStart:  binary.LittleEndian.Uint32(b[8:12]),
-			BatchCount:  binary.LittleEndian.Uint32(b[12:16]),
-			EarlyZStart: binary.LittleEndian.Uint32(b[16:20]),
-			EarlyZCount: binary.LittleEndian.Uint32(b[20:24]),
-			Opacity:     math.Float32frombits(binary.LittleEndian.Uint32(b[24:28])),
-			BlurRadius:  math.Float32frombits(binary.LittleEndian.Uint32(b[28:32])),
-			BoundsPx:    r,
+			Kind:                scene.PassOpKind(b[0]),
+			Blend:               scene.BlendMode(b[1]),
+			MaskMode:            scene.MaskMode(b[2]),
+			PassIndex:           binary.LittleEndian.Uint16(b[4:6]),
+			MaskPass:            binary.LittleEndian.Uint16(b[6:8]),
+			BatchStart:          binary.LittleEndian.Uint32(b[8:12]),
+			BatchCount:          binary.LittleEndian.Uint32(b[12:16]),
+			EarlyZStart:         binary.LittleEndian.Uint32(b[16:20]),
+			EarlyZCount:         binary.LittleEndian.Uint32(b[20:24]),
+			Opacity:             math.Float32frombits(binary.LittleEndian.Uint32(b[24:28])),
+			BlurRadius:          math.Float32frombits(binary.LittleEndian.Uint32(b[28:32])),
+			BoundsPx:            r,
+			ColorFilter:         cf,
+			HasColorFilter:      hasCF,
+			EffectMaterial:      mat,
+			EffectPad:           pad,
+			EffectTint:          tint,
+			EffectU0:            u0,
+			EffectU1:            u1,
+			EffectU2:            u2,
+			EffectTex:           tex,
+			EffectFilterNearest: nearest,
 		}
 	}
 	return nil

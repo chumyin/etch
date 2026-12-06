@@ -257,8 +257,9 @@ type slabStore struct {
 	curveIndices [slabRingSlots]dynamicStructuredBuf
 	primIdx      immutableIndexBuf
 
-	frameCB dynamicConstBuf
-	blurCB  dynamicConstBuf
+	frameCB      dynamicConstBuf
+	blurCB       dynamicConstBuf
+	customPassCB dynamicConstBuf
 
 	slotSynced        [slabRingSlots]bool
 	slotFullPrim      [slabRingSlots]bool
@@ -311,6 +312,10 @@ func newSlabStore(dev *Device) (slabStore, error) {
 		return slabStore{}, err
 	}
 	if err := s.blurCB.ensure(dev, uint32(unsafe.Sizeof(BlurUniforms{}))); err != nil {
+		s.destroy()
+		return slabStore{}, err
+	}
+	if err := s.customPassCB.ensure(dev, uint32(unsafe.Sizeof(CustomPassUniforms{}))); err != nil {
 		s.destroy()
 		return slabStore{}, err
 	}
@@ -563,4 +568,5 @@ func (s *slabStore) destroy() {
 	s.trim()
 	s.frameCB.destroy()
 	s.blurCB.destroy()
+	s.customPassCB.destroy()
 }

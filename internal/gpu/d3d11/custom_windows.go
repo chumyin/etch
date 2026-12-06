@@ -11,6 +11,7 @@ import (
 )
 
 type customPSKey struct {
+	regID  uint64
 	matID  uint16
 	matGen uint32
 }
@@ -18,6 +19,8 @@ type customPSKey struct {
 const d3d11CustomPreamble = `
 Texture2D tex0 : register(t5);
 Texture2D tex1 : register(t15);
+Texture2D tex2 : register(t16);
+Texture2D tex3 : register(t17);
 SamplerState sampLinear : register(s0);
 SamplerState sampPoint : register(s1);
 SamplerState samp : register(s2);
@@ -113,7 +116,7 @@ func (d *Device) customPixelShader(entry gpu.MaterialEntry) (ps, blend uintptr, 
 		blend = d.blendPremul
 	}
 
-	key := customPSKey{matID: entry.ID, matGen: entry.Gen}
+	key := customPSKey{regID: entry.RegistryID, matID: entry.ID, matGen: entry.Gen}
 	d.customPSMu.Lock()
 	defer d.customPSMu.Unlock()
 

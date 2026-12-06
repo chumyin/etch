@@ -93,7 +93,7 @@ func (r *Renderer) unbindPassSRVs(st *renderStateCache) {
 	comCall3(ctx, vtblID3D11DeviceContextPSSetShaderResources, 5, 1, uintptr(unsafe.Pointer(&r.nullSRV)))
 	comCall3(ctx, vtblID3D11DeviceContextPSSetShaderResources, 9, 1, uintptr(unsafe.Pointer(&r.nullSRV)))
 	comCall3(ctx, vtblID3D11DeviceContextPSSetShaderResources, 10, 1, uintptr(unsafe.Pointer(&r.nullSRV)))
-	comCall3(ctx, vtblID3D11DeviceContextPSSetShaderResources, 15, 1, uintptr(unsafe.Pointer(&r.nullSRV)))
+	comCall3(ctx, vtblID3D11DeviceContextPSSetShaderResources, 15, 3, uintptr(unsafe.Pointer(&r.customNullSRVs[0])))
 	st.boundSRV = 0
 	st.boundUVSRV = 0
 }
@@ -253,6 +253,7 @@ func (r *Renderer) renderPassGraph(
 				r.passRTs[i] = nil
 			}
 		}
+		r.releaseCustomBackdropPoolMarks()
 	}()
 
 	for pi := 0; pi < nPasses; pi++ {
@@ -392,7 +393,7 @@ func (r *Renderer) executePassOps(
 				}
 			}
 		case scene.OpCompositePass:
-			if err := r.encodeCompositePass(plan, &op, tv, scale, st, stats); err != nil {
+			if err := r.encodeCompositePass(plan, res, &op, tv, scale, st, stats); err != nil {
 				return err
 			}
 		}
@@ -400,8 +401,124 @@ func (r *Renderer) executePassOps(
 	return nil
 }
 
+func (r *Renderer) encodeCompositeCustomPass(
+	res gpu.Resources,
+	op *scene.PassOp,
+	srcRT *d3dPassRT,
+	dstTV *d3dTargetView,
+	dstLocalAvail image.Rectangle,
+	st *renderStateCache,
+	stats *gpu.FrameStats,
+) error {
+	if op.BoundsPx.Empty() || res.Materials == nil {
+		return nil
+	}
+	matEntry, ok := res.Materials.Get(op.EffectMaterial)
+	if !ok {
+		return nil
+	}
+	customPS, customBlend, err := r.dev.customPixelShader(matEntry)
+	if err != nil {
+		return err
+	}
+	if customPS == 0 {
+		return nil
+	}
+	if err := r.bindTargetView(dstTV, false, st); err != nil {
+		return err
+	}
+	slabs := r.activeSlabs(st)
+	if slabs.customPassCB.buf == 0 {
+		return nil
+	}
+
+	rgba := op.EffectTint
+	if rgba == 0 {
+		rgba = scene.PackRGBA8(255, 255, 255, 255)
+	}
+	tint := gpu.UnpackRGBA8(rgba)
+	srcW := float32(max(srcRT.w, 1))
+	srcH := float32(max(srcRT.h, 1))
+	r.cpu = CustomPassUniforms{
+		RectPx: [4]float32{
+			float32(op.BoundsPx.Min.X - dstTV.originX),
+			float32(op.BoundsPx.Min.Y - dstTV.originY),
+			float32(op.BoundsPx.Dx()),
+			float32(op.BoundsPx.Dy()),
+		},
+		VpPx: [4]float32{float32(dstTV.w), float32(dstTV.h), 0, 0},
+		Color: [4]float32{
+			tint[0] * op.Opacity,
+			tint[1] * op.Opacity,
+			tint[2] * op.Opacity,
+			tint[3] * op.Opacity,
+		},
+		U0: op.EffectU0,
+		U1: op.EffectU1,
+		U2: op.EffectU2,
+		UVRect: [4]float32{
+			float32(op.BoundsPx.Min.X-srcRT.originX) / srcW,
+			float32(op.BoundsPx.Min.Y-srcRT.originY) / srcH,
+			float32(op.BoundsPx.Max.X-srcRT.originX) / srcW,
+			float32(op.BoundsPx.Max.Y-srcRT.originY) / srcH,
+		},
+	}
+	if err := slabs.customPassCB.update(r.dev, unsafe.Pointer(&r.cpu), uint32(unsafe.Sizeof(r.cpu))); err != nil {
+		return err
+	}
+
+	ctx := r.dev.d3dCtx
+	st.setInputLayout(ctx, 0)
+	st.setVS(ctx, r.dev.vsCustomPass)
+	st.setPS(ctx, customPS)
+	st.setBlend(ctx, customBlend)
+	st.setDSSIfChanged(ctx, r.dev.dssDisabled)
+
+	r.vsCBScratch = slabs.customPassCB.buf
+	comCall3(ctx, vtblID3D11DeviceContextVSSetConstantBuffers, 2, 1, uintptr(unsafe.Pointer(&r.vsCBScratch)))
+
+	wantSamp := r.dev.samplerLinear
+	if op.EffectFilterNearest {
+		wantSamp = r.dev.samplerPoint
+	}
+	r.srvScratch = wantSamp
+	comCall3(ctx, vtblID3D11DeviceContextPSSetSamplers, 2, 1, uintptr(unsafe.Pointer(&r.srvScratch)))
+
+	zeroSRV := r.store.ensureZeroSRV()
+	r.srvScratch = srcRT.srv
+	comCall3(ctx, vtblID3D11DeviceContextPSSetShaderResources, 5, 1, uintptr(unsafe.Pointer(&r.srvScratch)))
+	for slot := 0; slot < 3; slot++ {
+		s := zeroSRV
+		if tid := op.EffectTex[slot]; tid != 0 && res.Textures != nil {
+			if ext := r.store.extTexture(tid); ext != nil && ext.srv != 0 {
+				s = ext.srv
+			}
+		}
+		r.customSRVs[slot] = s
+	}
+	comCall3(ctx, vtblID3D11DeviceContextPSSetShaderResources, 15, 3, uintptr(unsafe.Pointer(&r.customSRVs[0])))
+	st.boundSRV = srcRT.srv
+	st.boundUVSRV = r.customSRVs[0]
+
+	for _, dr := range dstTV.dirtyRects {
+		area := dstLocalAvail.Intersect(dr)
+		if area.Empty() {
+			continue
+		}
+		st.setScissor(r, area)
+		comCall2(ctx, vtblID3D11DeviceContextDraw, 4, 0)
+		stats.Draws++
+		stats.Instances++
+		stats.CustomDraws++
+	}
+
+	r.unbindPassSRVs(st)
+	return nil
+}
+
 func (r *Renderer) encodeCompositePass(
 	plan *scene.FramePlan,
+	res gpu.Resources,
 	op *scene.PassOp,
 	dstTV *d3dTargetView,
 	scale float32,
@@ -449,6 +566,9 @@ func (r *Renderer) encodeCompositePass(
 	dstLocalAvail := srcWorld.Sub(image.Pt(dstTV.originX, dstTV.originY)).Intersect(image.Rect(0, 0, dstTV.w, dstTV.h))
 	if dstLocalAvail.Empty() {
 		return nil
+	}
+	if op.EffectMaterial != 0 {
+		return r.encodeCompositeCustomPass(res, op, srcRT, dstTV, dstLocalAvail, st, stats)
 	}
 
 	clipSRV, hasClipMask := st.whiteSRV, uint32(0)

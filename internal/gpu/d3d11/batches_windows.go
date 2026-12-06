@@ -235,35 +235,53 @@ func (r *Renderer) encodeBatches(
 			}
 			customVS = r.dev.vsCustom
 			isCustom = true
-			var tex0ID, tex1ID uint16
+			var texIDs [4]uint16
+			var blurRadiusDIP float32
 			if int(batch.Range.Start) < len(plan.Primitives) {
 				pr := plan.Primitives[batch.Range.Start]
 				if pr.Flags&scene.PrimFlagCustomBinding != 0 {
 					bid := int(pr.ExtraParamID)
 					if bid > 0 && bid < len(plan.CustomBindings) {
-						tex0ID = plan.CustomBindings[bid].Tex0
-						tex1ID = plan.CustomBindings[bid].Tex1
+						cb := plan.CustomBindings[bid]
+						texIDs = cb.Tex
+						blurRadiusDIP = cb.BackdropBlur
 					}
 				} else {
-					tex0ID = uint16(pr.ExtraParamID)
+					texIDs[0] = uint16(pr.ExtraParamID)
+				}
+				if matEntry.Desc.ReadsBackdrop {
+					var bdLayer scene.LayerGPU
+					if int(pr.LayerID) < len(plan.Layers) {
+						bdLayer = plan.Layers[pr.LayerID]
+					}
+					bdRT, err := r.captureBackdropCustomOn(pr, bdLayer, plan.Transforms3D, scale, blurRadiusDIP, tv, st, stats)
+					if err != nil {
+						return err
+					}
+					if bdRT != nil {
+						srv = bdRT.srv
+					}
 				}
 			}
-			if tex0ID != 0 {
-				if ext := r.store.extTexture(tex0ID); ext != nil {
+			if srv == 0 && texIDs[0] != 0 {
+				if ext := r.store.extTexture(texIDs[0]); ext != nil {
 					srv = ext.srv
 				}
 			}
 			if srv == 0 {
 				srv = r.store.ensureZeroSRV()
 			}
-			if tex1ID != 0 {
-				if ext := r.store.extTexture(tex1ID); ext != nil {
-					uvSRV = ext.srv
+			zeroSRV := r.store.ensureZeroSRV()
+			for slot := 1; slot < gpu.MaxCustomTextures; slot++ {
+				s := zeroSRV
+				if tid := texIDs[slot]; tid != 0 {
+					if ext := r.store.extTexture(tid); ext != nil && ext.srv != 0 {
+						s = ext.srv
+					}
 				}
+				r.customSRVs[slot-1] = s
 			}
-			if uvSRV == 0 {
-				uvSRV = r.store.ensureZeroSRV()
-			}
+			uvSRV = r.customSRVs[0]
 		} else if batch.Shader == scene.ShaderImage {
 			if batch.AtlasKind == scene.ImageSourceExternal {
 				if ext := r.store.extTexture(uint16(batch.AtlasPage)); ext != nil && ext.isNV12 {
@@ -348,7 +366,10 @@ func (r *Renderer) encodeBatches(
 			r.srvScratch = wantSamp
 			comCall3(ctx, vtblID3D11DeviceContextPSSetSamplers, 2, 1, uintptr(unsafe.Pointer(&r.srvScratch)))
 		}
-		if (isExtNV12 || isCustom) && uvSRV != 0 && uvSRV != st.boundUVSRV {
+		if isCustom {
+			comCall3(ctx, vtblID3D11DeviceContextPSSetShaderResources, 15, 3, uintptr(unsafe.Pointer(&r.customSRVs[0])))
+			st.boundUVSRV = r.customSRVs[0]
+		} else if isExtNV12 && uvSRV != 0 && uvSRV != st.boundUVSRV {
 			r.srvScratch = uvSRV
 			comCall3(ctx, vtblID3D11DeviceContextPSSetShaderResources, 15, 1, uintptr(unsafe.Pointer(&r.srvScratch)))
 			st.boundUVSRV = uvSRV

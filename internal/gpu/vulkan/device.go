@@ -75,6 +75,7 @@ type Device struct {
 
 	setLayoutSSBO        vkDescriptorSetLayout
 	setLayoutSampler     vkDescriptorSetLayout
+	setLayoutCustomTex   vkDescriptorSetLayout
 	setLayoutBindless    vkDescriptorSetLayout
 	setLayoutIndirect    vkDescriptorSetLayout
 	setLayoutComputeCull vkDescriptorSetLayout
@@ -88,6 +89,8 @@ type Device struct {
 	plPassComposite      vkPipelineLayout
 	plPassBlend          vkPipelineLayout
 	plImageYCbCr         vkPipelineLayout
+	plCustom             vkPipelineLayout
+	plCustomPass         vkPipelineLayout
 
 	cpsCullCount   vkPipeline
 	cpsCullScan    vkPipeline
@@ -101,11 +104,12 @@ type Device struct {
 
 	// Lock-free fast-path PSO lookup: [colorFmtSlot][clipSpec][stencilMode][depthMode][psoKind].
 	psoFast [3][2][3][4][psoKindCount]atomic.Uintptr
-	psoMu       sync.RWMutex
-	psos        map[psoKey]vkPipeline
-	customPSOMu sync.Mutex
-	customPSOs  map[customPSOKey]vkPipeline
-	vsCustomMod vkShaderModule
+	psoMu           sync.RWMutex
+	psos            map[psoKey]vkPipeline
+	customPSOMu     sync.Mutex
+	customPSOs      map[customPSOKey]vkPipeline
+	vsCustomMod     vkShaderModule
+	vsCustomPassMod vkShaderModule
 
 	closed atomic.Bool
 	lost   atomic.Bool
@@ -659,6 +663,8 @@ func (d *Device) closeInternal(detachShared bool) {
 	destroyPL(&d.plPassComposite)
 	destroyPL(&d.plPassBlend)
 	destroyPL(&d.plImageYCbCr)
+	destroyPL(&d.plCustom)
+	destroyPL(&d.plCustomPass)
 
 	destroyDSL := func(dsl *vkDescriptorSetLayout) {
 		if *dsl != 0 {
@@ -668,6 +674,7 @@ func (d *Device) closeInternal(detachShared bool) {
 	}
 	destroyDSL(&d.setLayoutSSBO)
 	destroyDSL(&d.setLayoutSampler)
+	destroyDSL(&d.setLayoutCustomTex)
 	destroyDSL(&d.setLayoutBindless)
 	destroyDSL(&d.setLayoutIndirect)
 	destroyDSL(&d.setLayoutComputeCull)

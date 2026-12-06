@@ -31,6 +31,9 @@ type CustomMaterialParams struct {
 	U2            [4]float32
 	Tex0          gpu.TextureHandle
 	Tex1          gpu.TextureHandle
+	Tex2          gpu.TextureHandle
+	Tex3          gpu.TextureHandle
+	BackdropBlur  float32
 	FilterNearest bool
 }
 
@@ -52,7 +55,8 @@ func (p *Painter) DrawDrawable(d Drawable, bounds geom.RectF) {
 }
 
 // CustomMaterial emits a custom shader quad covering r with optional rounded
-// corners, up to 3 vec4 uniforms (U0, U1, U2), and up to 2 external textures (Tex0, Tex1).
+// corners, up to 3 vec4 uniforms (U0, U1, U2), up to 4 textures (Tex0..Tex3),
+// and optional backdrop blur radius when the material sets ReadsBackdrop.
 func (p *Painter) CustomMaterial(r geom.RectF, params CustomMaterialParams) {
 	if !p.canEmit() || r.W <= 0 || r.H <= 0 || !params.Material.Valid() {
 		return

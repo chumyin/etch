@@ -16,7 +16,8 @@ func TestMaterialRegistryLifecycleAndSnapshot(t *testing.T) {
 	m1, ok := r.Register(MaterialDesc{
 		Name:            "wave-tint",
 		BlendMode:       MaterialBlendPremul,
-		ExpectsTextures: 1,
+		ExpectsTextures: 4,
+		ReadsBackdrop:   true,
 		MSLSource:       "float4 etch_main(...) { return in.color; }",
 		SPIRV:           []byte{0x03, 0x02, 0x23, 0x07},
 		SoftwareFrag:    func(in CustomFragInput) [4]float32 { return in.Color },
@@ -33,7 +34,7 @@ func TestMaterialRegistryLifecycleAndSnapshot(t *testing.T) {
 	}
 	e0 := snap.Entries[0]
 	if e0.Name != "wave-tint" || e0.EntryPoint != "etch_main" || e0.BlendMode != "premul" ||
-		e0.ExpectsTextures != 1 || !slices.Equal(e0.Backends, []string{"metal", "vulkan", "software"}) {
+		e0.ExpectsTextures != 4 || !e0.ReadsBackdrop || !slices.Equal(e0.Backends, []string{"metal", "vulkan", "software"}) {
 		t.Fatalf("Snapshot entry mismatch: %+v", e0)
 	}
 

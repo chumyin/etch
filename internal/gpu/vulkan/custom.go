@@ -11,12 +11,14 @@ import (
 )
 
 type customPSOKey struct {
+	regID       uint64
 	matID       uint16
 	matGen      uint32
 	colorFmt    uint32
 	stencilMode uint8
 	depthMode   uint8
 	blendMode   gpu.MaterialBlendMode
+	isPass      bool
 }
 
 func (d *Device) releaseCustomPSOs() {
@@ -34,10 +36,22 @@ func (d *Device) releaseCustomPSOs() {
 		vkCall3NoPtr(d.dp.destroyShaderModule, d.dev, uintptr(d.vsCustomMod), 0)
 		d.vsCustomMod = 0
 	}
+	if d.vsCustomPassMod != 0 {
+		vkCall3NoPtr(d.dp.destroyShaderModule, d.dev, uintptr(d.vsCustomPassMod), 0)
+		d.vsCustomPassMod = 0
+	}
 	d.customPSOMu.Unlock()
 }
 
 func (d *Device) customPipeline(entry gpu.MaterialEntry, colorFmt uint32, stencilMode, depthMode uint8) (vkPipeline, error) {
+	return d.customPipelineMode(entry, colorFmt, stencilMode, depthMode, false)
+}
+
+func (d *Device) customPassPipeline(entry gpu.MaterialEntry, colorFmt uint32, stencilMode, depthMode uint8) (vkPipeline, error) {
+	return d.customPipelineMode(entry, colorFmt, stencilMode, depthMode, true)
+}
+
+func (d *Device) customPipelineMode(entry gpu.MaterialEntry, colorFmt uint32, stencilMode, depthMode uint8, isPass bool) (vkPipeline, error) {
 	if d == nil || d.closed.Load() || entry.ID == 0 {
 		return 0, fmt.Errorf("vulkan: customPipeline called on closed device or invalid material")
 	}
@@ -50,12 +64,14 @@ func (d *Device) customPipeline(entry gpu.MaterialEntry, colorFmt uint32, stenci
 	}
 
 	key := customPSOKey{
+		regID:       entry.RegistryID,
 		matID:       entry.ID,
 		matGen:      entry.Gen,
 		colorFmt:    colorFmt,
 		stencilMode: stencilMode,
 		depthMode:   depthMode,
 		blendMode:   entry.Desc.BlendMode,
+		isPass:      isPass,
 	}
 
 	d.customPSOMu.Lock()
@@ -68,18 +84,28 @@ func (d *Device) customPipeline(entry gpu.MaterialEntry, colorFmt uint32, stenci
 		return p, nil
 	}
 
-	// Evict stale generations for the same material ID when idle or destroy on Close.
-	// Do NOT destroy synchronously mid-frame unless waiting for idle; defer-clean or replace safely:
-	// Wait until device teardown or explicit sweep, keeping stale pipelines harmless until Close,
-	// OR track them in Device teardown. Here we keep prior gen valid until Close because old
-	// command buffers may still be in-flight.
-
-	if d.vsCustomMod == 0 {
-		mod, err := d.loadShaderModule("custom.vert")
-		if err != nil {
-			return 0, err
+	var vsMod vkShaderModule
+	var layout vkPipelineLayout
+	if isPass {
+		if d.vsCustomPassMod == 0 {
+			mod, err := d.loadShaderModule("custom_pass.vert")
+			if err != nil {
+				return 0, err
+			}
+			d.vsCustomPassMod = mod
 		}
-		d.vsCustomMod = mod
+		vsMod = d.vsCustomPassMod
+		layout = d.plCustomPass
+	} else {
+		if d.vsCustomMod == 0 {
+			mod, err := d.loadShaderModule("custom.vert")
+			if err != nil {
+				return 0, err
+			}
+			d.vsCustomMod = mod
+		}
+		vsMod = d.vsCustomMod
+		layout = d.plCustom
 	}
 
 	smCI := vkShaderModuleCreateInfo{
@@ -108,7 +134,7 @@ func (d *Device) customPipeline(entry gpu.MaterialEntry, colorFmt uint32, stenci
 		{
 			SType:  vkStructureTypePipelineShaderStageCreateInfo,
 			Stage:  vkShaderStageVertexBit,
-			Module: d.vsCustomMod,
+			Module: vsMod,
 			PName:  &vsEntry[0],
 		},
 		{
@@ -247,7 +273,7 @@ func (d *Device) customPipeline(entry gpu.MaterialEntry, colorFmt uint32, stenci
 		PDepthStencilState:  &ds,
 		PColorBlendState:    &cbState,
 		PDynamicState:       &dynInfo,
-		Layout:              d.plImageYCbCr,
+		Layout:              layout,
 	}
 
 	var outPSO vkPipeline

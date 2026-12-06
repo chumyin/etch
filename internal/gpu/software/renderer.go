@@ -47,9 +47,10 @@ type Renderer struct {
 
 	buf              []byte // premultiplied RGBA8 (width * height * 4)
 	presentBuf       []byte // premultiplied BGRA8 for RenderHost presentation
-	target           renderTarget
-	blurSrc          []byte                           // packed RGBA8 snapshot for backdrop blur
-	blurMips         [gpu.MaxProgressiveLevels][]byte // pooled Dual-Kawase blur pyramid buffers
+	target            renderTarget
+	blurSrc           []byte                           // packed RGBA8 snapshot for backdrop blur
+	customBackdropBuf []byte                           // packed RGBA8 snapshot for ReadsBackdrop custom shaders
+	blurMips          [gpu.MaxProgressiveLevels][]byte // pooled Dual-Kawase blur pyramid buffers
 	blurProgTmp      []byte                           // pooled scratch for progressive mip tent filter
 	blurFullTmp      []byte                           // pooled scratch for full-res element blur upsample
 	rtPool           []transientRT

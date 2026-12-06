@@ -628,8 +628,16 @@ func (s *CanvasSink) CustomMaterial(st *paint.DrawState, r geom.RectF, params pa
 		}
 	}
 	var pr scene.Primitive
-	if params.Tex1.Valid() {
-		if bid, ok := s.canvas.AllocOrReuseCustomBinding(params.Tex0.ID, params.Tex1.ID); ok {
+	needMulti := params.Tex1.Valid() || params.Tex2.Valid() || params.Tex3.Valid() || params.BackdropBlur > 0
+	if needMulti {
+		bind := scene.CustomTexBinding{
+			Tex:          [4]uint16{params.Tex0.ID, params.Tex1.ID, params.Tex2.ID, params.Tex3.ID},
+			BackdropBlur: max(params.BackdropBlur, 0),
+		}
+		if params.BackdropBlur > 0 {
+			bind.Flags |= scene.CustomBindBackdrop
+		}
+		if bid, ok := s.canvas.AllocOrReuseCustomBinding(bind); ok {
 			pr = scene.CustomPrimitiveMultiTex(
 				s.canvas.layer, params.Material.ID,
 				float32(tr.X), float32(tr.Y), float32(tr.W), float32(tr.H),

@@ -11,7 +11,12 @@ func TestCustomPrimitiveAndCompile(t *testing.T) {
 	t.Parallel()
 	sc := NewScene(nil)
 	cb := sc.CustomBindings()
-	bid, ok := cb.Alloc(11, 22)
+	b1 := CustomTexBinding{
+		Tex:          [4]uint16{11, 22, 33, 44},
+		BackdropBlur: 6,
+		Flags:        CustomBindBackdrop,
+	}
+	bid, ok := cb.Alloc(b1)
 	if !ok || bid == 0 {
 		t.Fatalf("CustomBindings.Alloc = (%d, %v)", bid, ok)
 	}
@@ -45,16 +50,21 @@ func TestCustomPrimitiveAndCompile(t *testing.T) {
 	if plan.Batches[1].Shader != ShaderCustom || plan.Batches[2].Shader != ShaderCustom {
 		t.Fatalf("unexpected batch shaders: %+v", plan.Batches)
 	}
-	if len(plan.CustomBindings) <= int(bid) || plan.CustomBindings[bid] != (CustomTexBinding{Tex0: 11, Tex1: 22}) {
-		t.Fatalf("plan.CustomBindings[%d] = %+v", bid, plan.CustomBindings)
+	if len(plan.CustomBindings) <= int(bid) || plan.CustomBindings[bid] != b1 {
+		t.Fatalf("plan.CustomBindings[%d] = %+v, want %+v", bid, plan.CustomBindings, b1)
 	}
 
 	// Second compile with mutated binding version triggers recompile cleanly.
-	if !cb.Set(bid, 33, 44) {
+	b2 := CustomTexBinding{
+		Tex:          [4]uint16{55, 66, 77, 88},
+		BackdropBlur: 10,
+		Flags:        CustomBindBackdrop,
+	}
+	if !cb.Set(bid, b2) {
 		t.Fatalf("CustomBindings.Set failed")
 	}
 	plan2 := sc.Compile(image.Rect(0, 0, 200, 200), 1, 1)
-	if plan2.CustomBindings[bid] != (CustomTexBinding{Tex0: 33, Tex1: 44}) {
-		t.Fatalf("updated CustomBindings[%d] = %+v", bid, plan2.CustomBindings)
+	if plan2.CustomBindings[bid] != b2 {
+		t.Fatalf("updated CustomBindings[%d] = %+v, want %+v", bid, plan2.CustomBindings[bid], b2)
 	}
 }

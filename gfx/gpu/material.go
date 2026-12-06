@@ -2,10 +2,18 @@ package gpu
 
 import (
 	"fmt"
+	"image"
+	"math"
 	"sort"
 	"sync"
 	"sync/atomic"
+
+	"github.com/ekesti/etch/gfx/geom"
+	"github.com/ekesti/etch/gfx/scene"
 )
+
+// MaxCustomTextures is the maximum number of external textures bound to a single custom shader draw.
+const MaxCustomTextures = 4
 
 // MaterialHandle is a lightweight generational reference to a registered
 // portable custom Material (fragment shader / SoftwareFrag) in a MaterialRegistry.
@@ -56,6 +64,8 @@ type CustomFragInput struct {
 	U2         [4]float32                  // tertiary uniform vec4 (ParamEntry.Scalars)
 	SampleTex0 func(u, v float32) [4]float32 // samples bound Tex0 in premultiplied linear-sRGB RGBA (or zero)
 	SampleTex1 func(u, v float32) [4]float32 // samples bound Tex1 in premultiplied linear-sRGB RGBA (or zero)
+	SampleTex2 func(u, v float32) [4]float32 // samples bound Tex2 in premultiplied linear-sRGB RGBA (or zero)
+	SampleTex3 func(u, v float32) [4]float32 // samples bound Tex3 in premultiplied linear-sRGB RGBA (or zero)
 }
 
 // MaterialDesc defines a cross-backend custom shader material.
@@ -67,21 +77,22 @@ type MaterialDesc struct {
 	Name            string
 	EntryPoint      string // defaults to "etch_main"
 	BlendMode       MaterialBlendMode
-	ExpectsTextures int // advisory count (0..2) for DevTools telemetry
+	ExpectsTextures int  // advisory count (0..4) for DevTools telemetry
+	ReadsBackdrop   bool // samples the rendered backdrop as tex0 (MyGo backdropSample parity)
 
 	// Metal (darwin): snippet defining
-	//   `float4 etch_main(EtchFrag in, texture2d<float> tex0, texture2d<float> tex1, sampler samp)`
+	//   `float4 etch_main(EtchFrag in, texture2d<float> tex0, texture2d<float> tex1, texture2d<float> tex2, texture2d<float> tex3, sampler samp)`
 	// OR precompiled .metallib bytecode exporting EntryPoint with CustomOut stage_in.
 	MSLSource string
 	MTLLib    []byte
 
 	// Vulkan (linux/darwin): SPIR-V fragment shader matching the 7-location
 	// EtchFrag input ABI (uv, local_px, size_px, color, u0, u1, u2) +
-	// set=1/binding=0 tex0 + set=3/binding=0 tex1.
+	// set=1/binding=0..3 tex0..tex3.
 	SPIRV []byte
 
 	// D3D11 (windows): HLSL snippet defining
-	//   `float4 etch_main(EtchFrag in)` (reading tex0, tex1, samp)
+	//   `float4 etch_main(EtchFrag in)` (reading tex0, tex1, tex2, tex3, samp)
 	// OR precompiled DXBC pixel shader bytecode.
 	HLSLSource string
 	DXBC       []byte
@@ -96,9 +107,10 @@ type MaterialDesc struct {
 
 // MaterialEntry is a thread-safe snapshot of a live MaterialRegistry slot.
 type MaterialEntry struct {
-	ID   uint16
-	Gen  uint32
-	Desc MaterialDesc
+	RegistryID uint64
+	ID         uint16
+	Gen        uint32
+	Desc       MaterialDesc
 }
 
 // MaterialInfo is a lightweight, DevTools-friendly metadata summary of a Material.
@@ -109,6 +121,7 @@ type MaterialInfo struct {
 	EntryPoint      string   `json:"entry_point"`
 	BlendMode       string   `json:"blend_mode"`
 	ExpectsTextures int      `json:"expects_textures,omitempty"`
+	ReadsBackdrop   bool     `json:"reads_backdrop,omitempty"`
 	Backends        []string `json:"backends,omitempty"`
 }
 
@@ -132,10 +145,13 @@ type retiredMatEntry struct {
 	retireFrame uint64
 }
 
+var nextMaterialRegistryID atomic.Uint64
+
 // MaterialRegistry manages portable custom shader Materials by compact uint16
 // IDs with generational handles and a 3-frame retire ring matching TextureRegistry.
 type MaterialRegistry struct {
 	mu         sync.RWMutex
+	registryID uint64
 	frame      atomic.Uint64
 	writeEpoch atomic.Uint64
 	evictEpoch atomic.Uint64
@@ -149,8 +165,9 @@ type MaterialRegistry struct {
 // NewMaterialRegistry allocates an empty MaterialRegistry.
 func NewMaterialRegistry() *MaterialRegistry {
 	return &MaterialRegistry{
-		nextID: 1,
-		slots:  make(map[uint16]*matSlot, 16),
+		registryID: nextMaterialRegistryID.Add(1),
+		nextID:     1,
+		slots:      make(map[uint16]*matSlot, 16),
 	}
 }
 
@@ -289,9 +306,10 @@ func (r *MaterialRegistry) Get(id uint16) (MaterialEntry, bool) {
 		return MaterialEntry{}, false
 	}
 	entry := MaterialEntry{
-		ID:   sl.id,
-		Gen:  sl.gen,
-		Desc: sl.desc,
+		RegistryID: r.registryID,
+		ID:         sl.id,
+		Gen:        sl.gen,
+		Desc:       sl.desc,
 	}
 	r.mu.RUnlock()
 	return entry, true
@@ -473,6 +491,7 @@ func (r *MaterialRegistry) Snapshot() MaterialRegistrySnapshot {
 			EntryPoint:      ep,
 			BlendMode:       sl.desc.BlendMode.String(),
 			ExpectsTextures: sl.desc.ExpectsTextures,
+			ReadsBackdrop:   sl.desc.ReadsBackdrop,
 			Backends:        backends,
 		})
 	}
@@ -489,4 +508,72 @@ func (r *MaterialRegistry) Snapshot() MaterialRegistrySnapshot {
 		RetiredPending: retiredPending,
 		Entries:        entries,
 	}
+}
+
+// CustomBackdropBoxPx computes the integer physical-pixel bounding box of p and
+// layer scale factor for BackdropEffect / CustomMaterial backdrop capture.
+func CustomBackdropBoxPx(p scene.Primitive, layer scene.LayerGPU, xforms3D []scene.Transform3DGPU, scale float32) (boxPx image.Rectangle, rScale float32, ok bool) {
+	if p.Bounds[2] <= 0 || p.Bounds[3] <= 0 {
+		return image.Rectangle{}, 1, false
+	}
+	if scale <= 0 {
+		scale = 1
+	}
+	rScale = 1
+	if layer.IsTransform3D() {
+		idx := int(layer.Transform[0])
+		if idx < 0 || idx >= len(xforms3D) {
+			return image.Rectangle{}, 1, false
+		}
+		wb, projOK := scene.ProjectRect(xforms3D[idx].M, geom.RectF{
+			X: float64(p.Bounds[0]),
+			Y: float64(p.Bounds[1]),
+			W: float64(p.Bounds[2]),
+			H: float64(p.Bounds[3]),
+		})
+		if !projOK || wb.W <= 0 || wb.H <= 0 {
+			return image.Rectangle{}, 1, false
+		}
+		boxPx = image.Rect(
+			int(math.Floor(wb.X*float64(scale))),
+			int(math.Floor(wb.Y*float64(scale))),
+			int(math.Ceil((wb.X+wb.W)*float64(scale))),
+			int(math.Ceil((wb.Y+wb.H)*float64(scale))),
+		)
+		return boxPx, rScale, !boxPx.Empty()
+	}
+
+	t := layer.Transform
+	_, _, rScale = TransformScale(t)
+	var minX, minY, maxX, maxY float32
+	if scene.IsAxisAligned(t) {
+		wx0 := (t[0]*p.Bounds[0] + t[4]) * scale
+		wy0 := (t[3]*p.Bounds[1] + t[5]) * scale
+		wx1 := (t[0]*(p.Bounds[0]+p.Bounds[2]) + t[4]) * scale
+		wy1 := (t[3]*(p.Bounds[1]+p.Bounds[3]) + t[5]) * scale
+		minX, maxX = min(wx0, wx1), max(wx0, wx1)
+		minY, maxY = min(wy0, wy1), max(wy0, wy1)
+	} else {
+		lx0, ly0 := p.Bounds[0], p.Bounds[1]
+		lx1, ly1 := p.Bounds[0]+p.Bounds[2], p.Bounds[1]+p.Bounds[3]
+		x0 := t[0]*lx0 + t[2]*ly0 + t[4]
+		y0 := t[1]*lx0 + t[3]*ly0 + t[5]
+		x1 := t[0]*lx1 + t[2]*ly0 + t[4]
+		y1 := t[1]*lx1 + t[3]*ly0 + t[5]
+		x2 := t[0]*lx1 + t[2]*ly1 + t[4]
+		y2 := t[1]*lx1 + t[3]*ly1 + t[5]
+		x3 := t[0]*lx0 + t[2]*ly1 + t[4]
+		y3 := t[1]*lx0 + t[3]*ly1 + t[5]
+		minX = min(min(x0, x1), min(x2, x3)) * scale
+		minY = min(min(y0, y1), min(y2, y3)) * scale
+		maxX = max(max(x0, x1), max(x2, x3)) * scale
+		maxY = max(max(y0, y1), max(y2, y3)) * scale
+	}
+	boxPx = image.Rect(
+		int(math.Floor(float64(minX))),
+		int(math.Floor(float64(minY))),
+		int(math.Ceil(float64(maxX))),
+		int(math.Ceil(float64(maxY))),
+	)
+	return boxPx, rScale, !boxPx.Empty()
 }
