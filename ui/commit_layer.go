@@ -164,14 +164,22 @@ func (v *View) syncClippedBorderChildren(id NodeID, parentLayer scene.LayerID, s
 		return parentLayer
 	}
 
+	inFactor := borderInwardFactor(cb.border.Position)
+	if inFactor <= 0 {
+		if cb.clipLayer != 0 {
+			sc.Layers().Free(cb.clipLayer)
+			cb.clipLayer = 0
+		}
+		return parentLayer
+	}
 	bt, br, bb, bl := cb.border.Width, cb.border.Width, cb.border.Width, cb.border.Width
 	if cb.border.Sides != ([4]float32{}) {
 		bt, br, bb, bl = cb.border.Sides[0], cb.border.Sides[1], cb.border.Sides[2], cb.border.Sides[3]
 	}
-	bt = max(bt, 0)
-	br = max(br, 0)
-	bb = max(bb, 0)
-	bl = max(bl, 0)
+	bt = max(bt, 0) * inFactor
+	br = max(br, 0) * inFactor
+	bb = max(bb, 0) * inFactor
+	bl = max(bl, 0) * inFactor
 	inW := max(sw-bl-br, 0)
 	inH := max(sh-bt-bb, 0)
 	inRadii := [4]float32{

@@ -61,3 +61,97 @@ func TestBackdropBlurEdgeClampingNoStaleOrBlackBleed(t *testing.T) {
 		})
 	}
 }
+
+func TestBorderOverFillSeamFreeHairlineAndPerSidePosition(t *testing.T) {
+	t.Parallel()
+	for _, bk := range []string{"software", "metal"} {
+		bk := bk
+		t.Run(bk, func(t *testing.T) {
+			if bk == "software" {
+				t.Parallel()
+			}
+			// Part 1 (scale 1): Translucent border over opaque card, opaque BorderOutside rounded card,
+			// and per-side BorderOutside with clipped child not wrongly inset.
+			tv, err := NewTestView(func(c *Ctx) {
+				Box(c).Fill().Bg(Hex(0xff0000)).Body(func() {
+					// Card A: opaque blue fill + translucent 20% white 4dp border at (10,10, 50x40).
+					// Border ring must composite over card's blue fill (zero red background bleed-through!).
+					Box(c.KeyStr("translucent-border")).Pos(10, 10).Size(Px(50), Px(40)).
+						Bg(Hex(0x0000ff)).
+						Border(Border{Width: 4, Color: RGBA(1, 1, 1, 0.2)})
+
+					// Card B: opaque green fill + opaque white 4dp BorderOutside rounded at (80,10, 40x40, r=8).
+					// Inner fill/border boundary at r=8 corner must have zero red background seam bleed!
+					Box(c.KeyStr("outside-opaque")).Pos(80, 10).Size(Px(40), Px(40)).
+						Bg(Hex(0x00ff00)).
+						Radius(8).
+						Border(Border{Width: 4, Color: Hex(0xffffff), Position: BorderOutside})
+
+					// Card C: per-side BorderOutside {4, 2, 4, 2} with ClipRect and child Fill().
+					// Child must fill full 40x30 without being inset by the outside border!
+					Box(c.KeyStr("perside-outside")).Pos(10, 70).Size(Px(40), Px(30)).
+						Bg(Hex(0x000000)).
+						Clip(ClipRect).
+						Border(Border{Sides: [4]float32{4, 2, 4, 2}, Color: Hex(0xffffff), Position: BorderOutside}).
+						Body(func() {
+							Box(c).Fill().Bg(Hex(0x22c55e))
+						})
+				})
+			}, TestViewOptions{Width: 160, Height: 130, Scale: 1, Backend: bk})
+			if err != nil {
+				if bk == "software" {
+					t.Fatalf("NewTestView(software): %v", err)
+				}
+				t.Skipf("backend %s unavailable on host: %v", bk, err)
+			}
+			tv.StepFrame(0)
+			if err := tv.AuditParity(2); err != nil {
+				tv.Close()
+				t.Fatalf("%s AuditParity(scale=1): %v", bk, err)
+			}
+
+			w, _, pix := tv.Readback()
+			px := func(x, y int) [4]byte {
+				off := (y*w + x) * 4
+				return [4]byte{pix[off], pix[off+1], pix[off+2], pix[off+3]}
+			}
+			// Card A interior border at (12, 12): 20% white over opaque blue -> high blue (~204+), low red (~51), opaque alpha=255.
+			pA := px(12, 12)
+			if pA[2] < 180 || pA[0] > 70 || pA[3] != 255 {
+				tv.Close()
+				t.Fatalf("%s Card A translucent border over fill bled background: got %v", bk, pA)
+			}
+			// Card B rounded corner boundary around (80 + 40 - 4*0.3, 10 + 4*0.3) -> check outer border vs fill band:
+			// Inside fill at (100, 30) green, border at (80, 7) white, corner transition (82, 12) must not dip red > green+white.
+			pBEdge := px(82, 12)
+			if pBEdge[1] < 100 && pBEdge[2] < 100 {
+				tv.Close()
+				t.Fatalf("%s Card B rounded BorderOutside seam dipped into red background at (82,12): got %v", bk, pBEdge)
+			}
+			// Card C child must NOT be inset by per-side BorderOutside: (11, 71) inside box must be green!
+			pC := px(11, 71)
+			if pC[1] < 180 || pC[0] > 50 {
+				tv.Close()
+				t.Fatalf("%s Card C child under BorderOutside was wrongly inset at (11,71): got %v", bk, pC)
+			}
+			tv.Close()
+
+			// Part 2 (scale 1.5): Fractional HiDPI 1dp hairline border parity between software & metal.
+			tvHi, err := NewTestView(func(c *Ctx) {
+				Box(c).Fill().Bg(Hex(0x0f172a)).Body(func() {
+					Box(c).Pos(10, 10).Size(Px(40), Px(30)).Radius(6).
+						Bg(Hex(0x1e293b)).
+						Border(Border{Width: 1, Color: RGBA(1, 1, 1, 0.35)})
+				})
+			}, TestViewOptions{Width: 80, Height: 60, Scale: 1.5, Backend: bk})
+			if err != nil {
+				t.Fatalf("%s NewTestView(scale=1.5): %v", bk, err)
+			}
+			defer tvHi.Close()
+			tvHi.StepFrame(0)
+			if err := tvHi.AuditParity(2); err != nil {
+				t.Fatalf("%s AuditParity(scale=1.5): %v", bk, err)
+			}
+		})
+	}
+}

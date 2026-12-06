@@ -451,7 +451,9 @@ void main() {
                 fill_cov = cov_in;
             }
         }
-        out_col = fill * fill_cov + border * w_border;
+        vec4 b = border * w_border;
+        float f_w = max(cov_out - b.a, 0.0);
+        out_col = b + fill * f_w;
     } else {
         out_col = fill * cov_out;
     }

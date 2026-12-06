@@ -942,7 +942,9 @@ float4 eval_sdf_rich(QuadOut input, bool is_shadow) {
                 fill_cov = cov_in;
             }
         }
-        out_col = fill * fill_cov + border * w_border;
+        float4 b = border * w_border;
+        float f_w = max(cov_out - b.a, 0.0);
+        out_col = b + fill * f_w;
     } else {
         out_col = fill * cov_out;
     }
@@ -995,7 +997,9 @@ float4 ps_sdf(QuadOut input) : SV_Target {
         float4 border = resolve_extra_color(p);
         float cov_in = clamp(0.5 - (d + border_w), 0.0, 1.0);
         float w_border = max(cov_out - cov_in, 0.0);
-        out_col = fill * cov_in + border * w_border;
+        float4 b = border * w_border;
+        float f_w = max(cov_out - b.a, 0.0);
+        out_col = b + fill * f_w;
     } else {
         out_col = fill * cov_out;
     }

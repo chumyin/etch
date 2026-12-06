@@ -159,14 +159,13 @@ func (r *Renderer) drawRect(p *scene.Primitive, pl *preparedLayer, params []scen
 							border = gpu.ColorF{}
 						}
 					}
-					var covIn, wBorder, fillCov float32
+					var covIn, wBorder float32
 					if isPerSide {
 						if inHX > 0 && inHY > 0 {
 							dIn := sdPerSideInnerBox(lx-inCX, ly-inCY, inHX, inHY, hx, hy, radii, bt, br, bb, bl, isSquircle)
 							covIn = clamp01(0.5 - dIn/aa)
 						}
 						wBorder = max(covOut-covIn, 0)
-						fillCov = covIn
 					} else {
 						if is3D {
 							covIn = clamp01(0.5 - (dist+borderW)/aa)
@@ -180,7 +179,6 @@ func (r *Renderer) drawRect(p *scene.Primitive, pl *preparedLayer, params []scen
 							covOut1 := clamp01(0.5 - (dist+bw3)/aa)
 							covIn2 := clamp01(0.5 - (dist+2.0*bw3)/aa)
 							wBorder = max(covOut-covOut1, 0) + max(covIn2-covIn, 0)
-							fillCov = clamp01(covOut - wBorder)
 						case scene.BorderDashed, scene.BorderDotted:
 							sArc := rectPerimeterArc(lx-cxLocal, ly-cyLocal, hx, hy)
 							period := max(p.Extra[1]*scale, borderW*2.0)
@@ -199,15 +197,17 @@ func (r *Renderer) drawRect(p *scene.Primitive, pl *preparedLayer, params []scen
 								dotCov := clamp01(0.5 - (float32(math.Hypot(float64(dx), float64(dy)))-rDot)/aa)
 								wBorder = min(covOut, dotCov)
 							}
-							fillCov = clamp01(covOut - wBorder)
-						default:
-							fillCov = covIn
 						}
 					}
-					sr = fill[0]*fillCov + border[0]*wBorder
-					sg = fill[1]*fillCov + border[1]*wBorder
-					sb = fill[2]*fillCov + border[2]*wBorder
-					sa = fill[3]*fillCov + border[3]*wBorder
+					bR := border[0] * wBorder
+					bG := border[1] * wBorder
+					bB := border[2] * wBorder
+					bA := border[3] * wBorder
+					fW := max(covOut-bA, 0)
+					sr = bR + fill[0]*fW
+					sg = bG + fill[1]*fW
+					sb = bB + fill[2]*fW
+					sa = bA + fill[3]*fW
 				} else {
 					sr = fill[0] * covOut
 					sg = fill[1] * covOut
@@ -378,10 +378,15 @@ func drawRectEdgesRange(
 		covOut := min(0.5-dist, 1)
 		covIn := clamp01(0.5 - (dist + borderW))
 		wBorder := max(covOut-covIn, 0)
-		sr := (fill[0]*covIn + border[0]*wBorder) * opacity
-		sg := (fill[1]*covIn + border[1]*wBorder) * opacity
-		sb := (fill[2]*covIn + border[2]*wBorder) * opacity
-		sa := (fill[3]*covIn + border[3]*wBorder) * opacity
+		bR := border[0] * wBorder
+		bG := border[1] * wBorder
+		bB := border[2] * wBorder
+		bA := border[3] * wBorder
+		fW := max(covOut-bA, 0)
+		sr := (bR + fill[0]*fW) * opacity
+		sg := (bG + fill[1]*fW) * opacity
+		sb := (bB + fill[2]*fW) * opacity
+		sa := (bA + fill[3]*fW) * opacity
 		blendOverPremul(dst, sr, sg, sb, sa)
 	}
 }

@@ -1024,7 +1024,9 @@ fragment half4 fs_sdf(
     if (in.extra_px.x > 0.0f) {
         float cov_in = clamp(0.5f - (dist + in.extra_px.x), 0.0f, 1.0f);
         float w_border = max(cov_out - cov_in, 0.0f);
-        out_col = in.color0 * half(cov_in) + in.color1 * half(w_border);
+        half4 b = in.color1 * half(w_border);
+        half f_w = max(half(cov_out) - b.a, half(0.0h));
+        out_col = b + in.color0 * f_w;
     } else {
         out_col = in.color0 * half(cov_out);
     }
@@ -1188,7 +1190,9 @@ fragment float4 fs_sdf_rich(
                 fill_cov = cov_in;
             }
         }
-        out_col = fill * fill_cov + border * w_border;
+        float4 b = border * w_border;
+        float f_w = max(cov_out - b.a, 0.0f);
+        out_col = b + fill * f_w;
     } else {
         out_col = fill * cov_out;
     }

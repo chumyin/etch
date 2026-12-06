@@ -233,6 +233,33 @@ func (v *View) syncNodeBrush(slot *uint32, x, y, w, h float32) scene.BrushID {
 	return bs.brushID
 }
 
+func borderOutwardExpansion(effBorder borderSpec) (exp [4]float32, any bool) {
+	var factor float32
+	switch effBorder.Position {
+	case BorderCenter:
+		factor = 0.5
+	case BorderOutside:
+		factor = 1.0
+	default:
+		return [4]float32{}, false
+	}
+	if effBorder.Sides != ([4]float32{}) {
+		exp = [4]float32{
+			max(effBorder.Sides[0], 0) * factor,
+			max(effBorder.Sides[1], 0) * factor,
+			max(effBorder.Sides[2], 0) * factor,
+			max(effBorder.Sides[3], 0) * factor,
+		}
+		any = exp[0] > 0 || exp[1] > 0 || exp[2] > 0 || exp[3] > 0
+		return exp, any
+	}
+	if effBorder.Width > 0 {
+		e := effBorder.Width * factor
+		return [4]float32{e, e, e, e}, true
+	}
+	return [4]float32{}, false
+}
+
 func (v *View) appendRectPrimitive(
 	layer scene.LayerID,
 	x, y, w, h float32,
@@ -244,6 +271,9 @@ func (v *View) appendRectPrimitive(
 	var flags scene.PrimitiveFlags
 	if squircle {
 		flags |= scene.PrimFlagSquircle
+	}
+	if hasBorder && effBorder.Sides == ([4]float32{}) && effBorder.Width > 0 && effBorder.Width*v.commitScale() <= 1.01 {
+		flags |= scene.PrimFlagHairline
 	}
 	useGrad := hasBg && fillBrushID != 0
 	pParam := fillParam
@@ -597,16 +627,8 @@ func (v *View) appendNodePrimitivesBox(id NodeID, layer scene.LayerID, x, y, w, 
 			v.releaseInstantStateBorderParam(cse)
 			if baseHasBorder && cb != nil {
 				if cb.brushIdx != 0 {
-					var exp float32
-					if effBorder.Sides == ([4]float32{}) && effBorder.Width > 0 {
-						switch effBorder.Position {
-						case BorderCenter:
-							exp = effBorder.Width * 0.5
-						case BorderOutside:
-							exp = effBorder.Width
-						}
-					}
-					borderBrushID = v.syncNodeBrush(&cb.brushIdx, x-exp, y-exp, w+2*exp, h+2*exp)
+					exp, _ := borderOutwardExpansion(effBorder)
+					borderBrushID = v.syncNodeBrush(&cb.brushIdx, x-exp[3], y-exp[0], w+exp[3]+exp[1], h+exp[0]+exp[2])
 				}
 				if borderBrushID == 0 {
 					if cb.border.Color.handle == 0 {
@@ -648,26 +670,34 @@ func (v *View) appendNodePrimitivesBox(id NodeID, layer scene.LayerID, x, y, w, 
 	}
 
 	if hasBg || hasBorder {
-		var exp float32
-		if hasBorder && effBorder.Sides == ([4]float32{}) && effBorder.Width > 0 {
-			switch effBorder.Position {
-			case BorderCenter:
-				exp = effBorder.Width * 0.5
-			case BorderOutside:
-				exp = effBorder.Width
-			}
-		}
-		if exp > 0 {
-			if hasBg {
-				v.appendRectPrimitive(layer, x, y, w, h, radii, squircle, true, fillBrushID, fillParam, fillLitRGBA, false, borderSpec{}, 0, 0)
-			}
+		exp, hasExp := borderOutwardExpansion(effBorder)
+		if hasBorder && hasExp {
 			var expRadii [4]float32
+			cornerExpand := [4]float32{
+				max(exp[0], exp[3]),
+				max(exp[0], exp[1]),
+				max(exp[2], exp[1]),
+				max(exp[2], exp[3]),
+			}
 			for i, r := range radii {
 				if r > 0 {
-					expRadii[i] = r + exp
+					expRadii[i] = r + cornerExpand[i]
 				}
 			}
-			v.appendRectPrimitive(layer, x-exp, y-exp, w+2*exp, h+2*exp, expRadii, squircle, false, 0, 0, 0, true, effBorder, borderBrushID, borderParam)
+			bx, by := x-exp[3], y-exp[0]
+			bwBox, bhBox := w+exp[3]+exp[1], h+exp[0]+exp[2]
+			opaqueSolidOutside := hasBg && effBorder.Position == BorderOutside &&
+				effBorder.Sides == ([4]float32{}) && effBorder.Style == 0 &&
+				fillBrushID == 0 && borderBrushID == 0 &&
+				!borderOverridden && cb != nil && cb.border.Color.handle == 0 && cb.border.Color.A >= 1
+			if opaqueSolidOutside {
+				v.appendRectPrimitive(layer, bx, by, bwBox, bhBox, expRadii, squircle, true, fillBrushID, fillParam, fillLitRGBA, true, effBorder, borderBrushID, borderParam)
+			} else {
+				if hasBg {
+					v.appendRectPrimitive(layer, x, y, w, h, radii, squircle, true, fillBrushID, fillParam, fillLitRGBA, false, borderSpec{}, 0, 0)
+				}
+				v.appendRectPrimitive(layer, bx, by, bwBox, bhBox, expRadii, squircle, false, 0, 0, 0, true, effBorder, borderBrushID, borderParam)
+			}
 		} else {
 			v.appendRectPrimitive(layer, x, y, w, h, radii, squircle, hasBg, fillBrushID, fillParam, fillLitRGBA, hasBorder, effBorder, borderBrushID, borderParam)
 		}

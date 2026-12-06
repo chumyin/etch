@@ -25,6 +25,17 @@ func (v *View) parentRTL(id NodeID) bool {
 	return v.surf != nil && v.surf.Env().RightToLeft
 }
 
+func borderInwardFactor(pos BorderPosition) float32 {
+	switch pos {
+	case BorderCenter:
+		return 0.5
+	case BorderOutside:
+		return 0
+	default:
+		return 1
+	}
+}
+
 func (v *View) nodeContentInsets(id NodeID, rtl bool) Edge {
 	n := &v.nodes[id]
 	var e Edge
@@ -39,16 +50,19 @@ func (v *View) nodeContentInsets(id NodeID, rtl bool) Edge {
 		cp := &v.coldPaints[n.coldPaint]
 		if cp.borderIdx != 0 {
 			b := &v.coldBorders[cp.borderIdx].border
-			if b.Sides != [4]float32{} {
-				e.Top += max(b.Sides[0], 0)
-				e.Right += max(b.Sides[1], 0)
-				e.Bottom += max(b.Sides[2], 0)
-				e.Left += max(b.Sides[3], 0)
-			} else if b.Width > 0 {
-				e.Top += b.Width
-				e.Right += b.Width
-				e.Bottom += b.Width
-				e.Left += b.Width
+			if inFactor := borderInwardFactor(b.Position); inFactor > 0 {
+				if b.Sides != [4]float32{} {
+					e.Top += max(b.Sides[0], 0) * inFactor
+					e.Right += max(b.Sides[1], 0) * inFactor
+					e.Bottom += max(b.Sides[2], 0) * inFactor
+					e.Left += max(b.Sides[3], 0) * inFactor
+				} else if b.Width > 0 {
+					w := b.Width * inFactor
+					e.Top += w
+					e.Right += w
+					e.Bottom += w
+					e.Left += w
+				}
 			}
 		}
 	}

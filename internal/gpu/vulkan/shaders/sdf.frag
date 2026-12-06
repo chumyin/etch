@@ -88,7 +88,9 @@ void main() {
         vec4 border = resolve_extra_color(p) * v_half_extra.w;
         float cov_in = clamp(0.5 - (dist + v_half_extra.z), 0.0, 1.0);
         float w_border = max(cov_out - cov_in, 0.0);
-        o_color = (v_color * cov_in + border * w_border) * clip_cov;
+        vec4 b = border * w_border;
+        float f_w = max(cov_out - b.a, 0.0);
+        o_color = (b + v_color * f_w) * clip_cov;
     } else {
         o_color = v_color * (cov_out * clip_cov);
     }
