@@ -552,6 +552,8 @@ func (v *View) resetNodePaintOnReuse(id NodeID) {
 		cl := &v.coldLayers[n.coldLayer]
 		cl.clip = ClipNone
 		cl.blend = scene.BlendNormal
+		cl.exportID = 0
+		cl.exportOnly = false
 		cl.isolate = false
 		cl.opacity = 1
 		cl.tx, cl.ty = Float{}, Float{}

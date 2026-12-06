@@ -512,10 +512,12 @@ type coldLayer struct {
 	linksIdx  uint32
 	tr3dIdx   uint32
 	lastSig   layerBindSig
-	clip      ClipMode
-	blend     scene.BlendMode
-	isolate   bool
-	has3D     bool
+	clip       ClipMode
+	blend      scene.BlendMode
+	exportID   uint16
+	isolate    bool
+	has3D      bool
+	exportOnly bool
 }
 
 type layerBindSig struct {

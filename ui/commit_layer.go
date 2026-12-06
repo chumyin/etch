@@ -555,7 +555,7 @@ func (v *View) nodeNeedsLayer(n *hotNode) bool {
 	}
 	if n.coldLayer != 0 {
 		cl := &v.coldLayers[n.coldLayer]
-		if cl.opacity < 1 || cl.clip != ClipNone || cl.isolate || cl.has3D ||
+		if cl.opacity < 1 || cl.clip != ClipNone || cl.isolate || cl.has3D || cl.exportID != 0 || cl.exportOnly ||
 			cl.tx.handle != 0 || cl.tx.val != 0 ||
 			cl.ty.handle != 0 || cl.ty.val != 0 ||
 			cl.sx.handle != 0 || !almostEqual32(cl.sx.val, 1) ||
@@ -637,6 +637,12 @@ func (v *View) syncNodeLayer(id NodeID, parentLayer scene.LayerID, x, y float32,
 		}
 		if cl.isolate {
 			flags |= scene.LayerIsolate
+		}
+		if cl.exportID != 0 {
+			flags |= scene.LayerExportTexture
+			if cl.exportOnly {
+				flags |= scene.LayerExportOnly
+			}
 		}
 	}
 	if (n.layoutFlags&layoutFlagScroll != 0 || v.nodeHasAnchor(n)) && flags&(scene.LayerClipRect|scene.LayerClipRounded) == 0 {
@@ -740,8 +746,13 @@ func (v *View) syncNodeLayer(id NodeID, parentLayer scene.LayerID, x, y float32,
 		ClipBounds: geom.RectF{X: 0, Y: 0, W: float64(sw), H: float64(sh)},
 		ClipRadii:  radii,
 	}
-	if cl != nil && !splitBackdropIsolate {
-		desc.Blend = cl.blend
+	if cl != nil {
+		if cl.exportID != 0 {
+			desc.ExportID = cl.exportID
+		}
+		if !splitBackdropIsolate {
+			desc.Blend = cl.blend
+		}
 	}
 	if n.coldPaint != 0 && !splitBackdropIsolate {
 		cp := &v.coldPaints[n.coldPaint]
