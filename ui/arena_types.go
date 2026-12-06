@@ -384,6 +384,7 @@ type coldPaint struct {
 	radii     [4]float32
 	bgHandle  uint32
 	bgRes     uint32
+	brushIdx  uint32
 	borderIdx uint32
 	shadowIdx uint32
 	blurIdx   uint32
@@ -423,7 +424,7 @@ type coldStatePaint struct {
 // coldStateExtra holds rare state border overrides, LookSpec spring configs,
 // and lazy L1 Look/ColorBinding handles (only allocated for Border overrides or LookTransition).
 type coldStateExtra struct {
-	borders          [4]Border
+	borders          [4]borderSpec
 	spec             binding.LookSpec
 	look             binding.LookID
 	bgParam          scene.ParamID
@@ -439,10 +440,20 @@ type coldStateExtra struct {
 }
 
 type coldBorder struct {
-	border        Border
+	border        borderSpec
+	brushIdx      uint32
 	colorRes      uint32
 	internedParam scene.ParamID
 	clipLayer     scene.LayerID
+}
+
+// nodeBrushSlot holds managed gradient Brushes and retained L0 BrushIDs outside noscan geometry slabs.
+type nodeBrushSlot struct {
+	brush    Brush
+	brushID  scene.BrushID
+	lastRect [4]float32
+	active   bool
+	dirty    bool
 }
 
 type coldShadow struct {

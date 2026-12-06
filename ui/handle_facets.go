@@ -61,6 +61,9 @@ func (h Handle) Apply(s Style) Handle {
 	if m&styleBg != 0 {
 		h = h.Bg(s.bg)
 	}
+	if m&styleBgBrush != 0 {
+		h = h.BgBrush(s.bgBrush)
+	}
 	if m&styleFg != 0 {
 		h = h.Fg(s.fg)
 	}
@@ -276,6 +279,30 @@ func (h Handle) Portal(opts PortalOpts) Handle {
 	return h
 }
 
+// BgBrush configures a gradient Brush background fill evaluated over the node's box.
+func (h Handle) BgBrush(b Brush) Handle {
+	if h.id == 0 {
+		return h
+	}
+	v := h.c.v
+	n := &v.nodes[h.id]
+	if !b.Active() {
+		if n.coldPaint != 0 && v.coldPaints[n.coldPaint].brushIdx != 0 {
+			v.brushSlots[v.coldPaints[n.coldPaint].brushIdx].active = false
+		}
+		return h
+	}
+	cp := v.allocColdPaint(n)
+	bs := v.allocBrushSlot(&cp.brushIdx)
+	if !bs.active || !brushEqual(bs.brush, b) {
+		bs.brush = b.detached()
+		bs.dirty = true
+		bs.active = true
+	}
+	return h
+}
+
+// Bg sets a solid background Color on the node.
 func (h Handle) Bg(col Color) Handle {
 	if h.id == 0 {
 		return h
@@ -380,9 +407,24 @@ func (h Handle) Border(b Border) Handle {
 		n := &v.nodes[h.id]
 		if b.active() {
 			cp := v.allocColdPaint(n)
-			v.allocColdBorder(cp).border = b
+			cb := v.allocColdBorder(cp)
+			cb.border = b.spec()
+			if b.Brush.Active() {
+				bs := v.allocBrushSlot(&cb.brushIdx)
+				if !bs.active || !brushEqual(bs.brush, b.Brush) {
+					bs.brush = b.Brush.detached()
+					bs.dirty = true
+					bs.active = true
+				}
+			} else if cb.brushIdx != 0 {
+				v.brushSlots[cb.brushIdx].active = false
+			}
 		} else if n.coldPaint != 0 && v.coldPaints[n.coldPaint].borderIdx != 0 {
-			v.coldBorders[v.coldPaints[n.coldPaint].borderIdx].border = Border{}
+			cb := &v.coldBorders[v.coldPaints[n.coldPaint].borderIdx]
+			cb.border = borderSpec{}
+			if cb.brushIdx != 0 {
+				v.brushSlots[cb.brushIdx].active = false
+			}
 		}
 	}
 	return h

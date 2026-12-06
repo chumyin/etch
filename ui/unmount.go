@@ -12,6 +12,7 @@ func (v *View) freeColdBorder(cp *coldPaint) {
 	}
 	idx := cp.borderIdx
 	cb := &v.coldBorders[idx]
+	v.freeBrushSlot(&cb.brushIdx)
 	v.freeColorBind(&cb.colorRes)
 	if cb.internedParam != 0 && v.surf != nil && v.surf.Scene() != nil {
 		v.surf.Scene().Params().ReleaseColor(cb.internedParam)
@@ -392,6 +393,7 @@ func (v *View) freeColdStatePaint(id NodeID, cp *coldPaint) {
 func (v *View) freeColdPaint(id NodeID, n *hotNode) {
 	idx := n.coldPaint
 	cp := &v.coldPaints[idx]
+	v.freeBrushSlot(&cp.brushIdx)
 	v.freeColorBind(&cp.bgRes)
 	v.freeColdBorder(cp)
 	v.freeColdShadow(cp)
@@ -465,11 +467,17 @@ func (v *View) resetNodePaintOnReuse(id NodeID) {
 	if n.coldPaint != 0 {
 		cp := &v.coldPaints[n.coldPaint]
 		cp.bgHandle = 0
+		if cp.brushIdx != 0 {
+			v.brushSlots[cp.brushIdx].active = false
+		}
 		cp.radii = [4]float32{}
 		cp.flags = 0
 		if cp.borderIdx != 0 {
 			cb := &v.coldBorders[cp.borderIdx]
-			cb.border = Border{}
+			cb.border = borderSpec{}
+			if cb.brushIdx != 0 {
+				v.brushSlots[cb.brushIdx].active = false
+			}
 		}
 		if cp.shadowIdx != 0 {
 			for sIdx := cp.shadowIdx; sIdx != 0; {
@@ -491,7 +499,7 @@ func (v *View) resetNodePaintOnReuse(id NodeID) {
 			csp.activeFlags &^= binding.LookDisabled
 			if csp.extraIdx != 0 {
 				cse := &v.coldStateExtras[csp.extraIdx]
-				cse.borders = [4]Border{}
+				cse.borders = [4]borderSpec{}
 				cse.spec = binding.LookSpec{}
 			}
 		}

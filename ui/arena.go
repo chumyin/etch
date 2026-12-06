@@ -177,6 +177,37 @@ func (v *View) allocColdStateExtra(csp *coldStatePaint) *coldStateExtra {
 	return &v.coldStateExtras[idx]
 }
 
+func (v *View) allocBrushSlot(slot *uint32) *nodeBrushSlot {
+	if *slot != 0 {
+		return &v.brushSlots[*slot]
+	}
+	var idx uint32
+	if n := len(v.freeBrushSlots); n > 0 {
+		idx = v.freeBrushSlots[n-1]
+		v.freeBrushSlots = v.freeBrushSlots[:n-1]
+	} else {
+		idx = uint32(len(v.brushSlots))
+		v.brushSlots = append(v.brushSlots, nodeBrushSlot{})
+	}
+	v.brushSlots[idx] = nodeBrushSlot{}
+	*slot = idx
+	return &v.brushSlots[idx]
+}
+
+func (v *View) freeBrushSlot(slot *uint32) {
+	idx := *slot
+	if idx == 0 {
+		return
+	}
+	bs := &v.brushSlots[idx]
+	if bs.brushID != 0 && v.surf != nil && v.surf.Scene() != nil {
+		v.surf.Scene().Brushes().Free(bs.brushID)
+	}
+	*bs = nodeBrushSlot{}
+	v.freeBrushSlots = append(v.freeBrushSlots, idx)
+	*slot = 0
+}
+
 func (v *View) allocColdBorder(cp *coldPaint) *coldBorder {
 	if cp.borderIdx != 0 {
 		return &v.coldBorders[cp.borderIdx]
@@ -535,6 +566,7 @@ func (v *View) ArenaStats() ArenaStats {
 		len(v.coldScrolls)*int(unsafe.Sizeof(coldScroll{})) +
 		len(v.coldStickies)*int(unsafe.Sizeof(coldSticky{})) +
 		len(v.coldPaints)*int(unsafe.Sizeof(coldPaint{})) +
+		len(v.brushSlots)*int(unsafe.Sizeof(nodeBrushSlot{})) +
 		len(v.coldStatePaints)*int(unsafe.Sizeof(coldStatePaint{})) +
 		len(v.coldStateExtras)*int(unsafe.Sizeof(coldStateExtra{})) +
 		len(v.coldBorders)*int(unsafe.Sizeof(coldBorder{})) +

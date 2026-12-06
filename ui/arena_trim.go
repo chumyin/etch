@@ -40,6 +40,8 @@ func (v *View) TrimMemory(tier gpu.ResidencyTier) int {
 	reclaimed += r
 	v.coldPaints, v.freePaints, freeBits, r = trimTrailingFree(v.coldPaints, v.freePaints, freeBits, 1, 16, aggressive)
 	reclaimed += r
+	v.brushSlots, v.freeBrushSlots, freeBits, r = trimTrailingFree(v.brushSlots, v.freeBrushSlots, freeBits, 1, 8, aggressive)
+	reclaimed += r
 	v.coldStatePaints, v.freeStatePaints, freeBits, r = trimTrailingFree(v.coldStatePaints, v.freeStatePaints, freeBits, 1, 8, aggressive)
 	reclaimed += r
 	v.coldStateExtras, v.freeStateExtras, freeBits, r = trimTrailingFree(v.coldStateExtras, v.freeStateExtras, freeBits, 1, 4, aggressive)

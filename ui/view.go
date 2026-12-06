@@ -161,6 +161,8 @@ type View struct {
 	hasDuplicateExplicitKey bool
 	coldPaints            []coldPaint
 	freePaints            []uint32
+	brushSlots            []nodeBrushSlot
+	freeBrushSlots        []uint32
 	coldStatePaints       []coldStatePaint
 	freeStatePaints       []uint32
 	coldStateExtras       []coldStateExtra
@@ -529,6 +531,7 @@ func newViewCore(rt *engine.Runtime, root func(*Ctx), opts ViewOptions) *View {
 		portalConfigs:      make([]PortalOpts, 1, 2),
 		textInputs:         make([]TextInputOpts, 1, 2),
 		coldPaints:         make([]coldPaint, 1, 16),
+		brushSlots:         make([]nodeBrushSlot, 1, 8),
 		coldStatePaints:    make([]coldStatePaint, 1, 8),
 		coldStateExtras:    make([]coldStateExtra, 1, 4),
 		coldBorders:        make([]coldBorder, 1, 8),

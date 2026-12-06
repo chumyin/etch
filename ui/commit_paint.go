@@ -103,6 +103,208 @@ func (v *View) materializeColorSlot(slot *uint32, col Color, allowBuild bool) (p
 	return p, lit, isLit
 }
 
+func (v *View) syncNodeBrush(slot *uint32, x, y, w, h float32) scene.BrushID {
+	if *slot == 0 || v.surf == nil || v.surf.Scene() == nil {
+		return 0
+	}
+	bs := &v.brushSlots[*slot]
+	if !bs.active || !bs.brush.Active() {
+		v.freeBrushSlot(slot)
+		return 0
+	}
+	rect := [4]float32{x, y, w, h}
+	if !bs.dirty && bs.lastRect == rect && bs.brushID != 0 {
+		return bs.brushID
+	}
+
+	b := &bs.brush
+	var flags uint32
+	switch b.Spread {
+	case SpreadRepeat:
+		flags |= scene.BrushSpreadRepeat
+	case SpreadReflect:
+		flags |= scene.BrushSpreadReflect
+	default:
+		flags |= scene.BrushSpreadClamp
+	}
+	switch b.Space {
+	case MixOklab:
+		flags |= scene.BrushFlagInterpOKLab
+	case MixLinear:
+		flags |= scene.BrushFlagInterpLinear
+	}
+
+	var bgpu scene.BrushGPU
+	bgpu.Flags = flags
+	switch b.Kind {
+	case BrushLinear:
+		bgpu.Kind = scene.BrushLinearGradient
+		bgpu.P0 = [2]float32{x + b.P0[0]*w, y + b.P0[1]*h}
+		bgpu.P1 = [2]float32{x + b.P1[0]*w, y + b.P1[1]*h}
+	case BrushRadial:
+		bgpu.Kind = scene.BrushRadialGradient
+		maxDim := max(w, h)
+		bgpu.P0 = [2]float32{x + b.P0[0]*w, y + b.P0[1]*h}
+		bgpu.P1 = [2]float32{b.P1[0] * maxDim, b.P1[1] * maxDim}
+	case BrushConic:
+		bgpu.Kind = scene.BrushConicGradient
+		bgpu.P0 = [2]float32{x + b.P0[0]*w, y + b.P0[1]*h}
+		bgpu.P1 = b.P1
+	default:
+		v.freeBrushSlot(slot)
+		return 0
+	}
+
+	nStops := b.StopCount()
+	var stackStops [16]scene.GradientStopGPU
+	var stops []scene.GradientStopGPU
+	if nStops <= len(stackStops) {
+		stops = stackStops[:nStops]
+	} else {
+		stops = make([]scene.GradientStopGPU, nStops)
+	}
+	anyAlpha := false
+	for i := range nStops {
+		gs := b.StopAt(i)
+		p := gs.Color.Premul()
+		if p[3] > 0 {
+			anyAlpha = true
+		}
+		stops[i] = scene.GradientStopGPU{Color: p, Offset: gs.Offset}
+	}
+	if !anyAlpha {
+		v.freeBrushSlot(slot)
+		return 0
+	}
+
+	useMulti := len(stops) > 2 ||
+		(len(stops) == 2 && (stops[0].Offset >= stops[1].Offset || (b.Spread != SpreadPad && (stops[0].Offset > 0 || stops[1].Offset < 1))))
+
+	if len(stops) == 1 {
+		bgpu.Color0 = stops[0].Color
+		bgpu.Color1 = stops[0].Color
+		bgpu.Stops = [2]float32{0, 1}
+	} else if useMulti {
+		bgpu.Color0 = stops[0].Color
+		bgpu.Color1 = stops[len(stops)-1].Color
+		bgpu.Stops = [2]float32{0, 1}
+	} else {
+		bgpu.Color0 = stops[0].Color
+		bgpu.Color1 = stops[1].Color
+		bgpu.Stops = [2]float32{stops[0].Offset, stops[1].Offset}
+	}
+
+	bt := v.surf.Scene().Brushes()
+	if useMulti {
+		if bs.brushID == 0 {
+			bs.brushID, _ = bt.AllocMultiStop(bgpu, stops)
+		} else {
+			bt.SetMultiStop(bs.brushID, bgpu, stops)
+		}
+	} else {
+		if bs.brushID == 0 {
+			bs.brushID, _ = bt.Alloc(bgpu)
+		} else {
+			// Ensure any prior multi-stop span is released if stop count shrank to 2.
+			bt.SetMultiStop(bs.brushID, bgpu, nil)
+			bt.Set(bs.brushID, bgpu)
+		}
+	}
+	bs.lastRect = rect
+	bs.dirty = false
+	return bs.brushID
+}
+
+func (v *View) appendRectPrimitive(
+	layer scene.LayerID,
+	x, y, w, h float32,
+	radii [4]float32,
+	squircle bool,
+	hasBg bool, fillBrushID scene.BrushID, fillParam scene.ParamID, fillLitRGBA uint32,
+	hasBorder bool, effBorder borderSpec, borderBrushID scene.BrushID, borderParam scene.ParamID,
+) {
+	var flags scene.PrimitiveFlags
+	if squircle {
+		flags |= scene.PrimFlagSquircle
+	}
+	useGrad := hasBg && fillBrushID != 0
+	pParam := fillParam
+	pLit := fillLitRGBA
+	var pAux uint16
+	if useGrad {
+		flags |= scene.PrimFlagGradient
+		pAux = uint16(fillBrushID)
+		pParam = 0
+		pLit = 0
+	}
+	useSolidFill := hasBg && !useGrad && (pParam != 0 || pLit != 0)
+	if !useGrad && !useSolidFill && !hasBorder {
+		return
+	}
+
+	bParam := borderParam
+	if hasBorder && borderBrushID != 0 {
+		flags |= scene.PrimFlagBorderGradient
+		bParam = scene.ParamID(borderBrushID)
+	} else if !hasBorder || bParam == 0 {
+		hasBorder = false
+		bParam = 0
+	}
+	if !useGrad && !useSolidFill && !hasBorder {
+		return
+	}
+
+	if hasBorder && effBorder.Sides != [4]float32{} {
+		pr := scene.PerSideBorderRectPrimitive(layer, x, y, w, h, radii, effBorder.Sides, pParam, bParam, flags)
+		if useGrad {
+			pr.AuxID = pAux
+		} else if pParam == 0 && pLit != 0 {
+			pr = pr.WithInlineColor(pLit)
+		}
+		v.primBuf = append(v.primBuf, pr)
+		return
+	}
+	if hasBorder && effBorder.Style != 0 {
+		pr := scene.StyledBorderRectPrimitive(
+			layer, x, y, w, h, radii, effBorder.Style,
+			effBorder.Width, effBorder.DashPeriod, effBorder.DashLen, effBorder.DashPhase,
+			pParam, bParam, flags,
+		)
+		if useGrad {
+			pr.AuxID = pAux
+		} else if pParam == 0 && pLit != 0 {
+			pr = pr.WithInlineColor(pLit)
+		}
+		v.primBuf = append(v.primBuf, pr)
+		return
+	}
+	var bw float32
+	if hasBorder {
+		bw = effBorder.Width
+	}
+	if useGrad || pParam != 0 || bParam != 0 || squircle {
+		pr := scene.Primitive{
+			Kind:         scene.PrimRect,
+			Flags:        flags,
+			LayerID:      layer,
+			AuxID:        pAux,
+			ParamID:      pParam,
+			ExtraParamID: bParam,
+			Bounds:       [4]float32{x, y, w, h},
+			UVOrRadii:    radii,
+			Extra:        [4]float32{bw},
+		}
+		if !useGrad && pParam == 0 && pLit != 0 {
+			pr = pr.WithInlineColor(pLit)
+		}
+		v.primBuf = append(v.primBuf, pr)
+		return
+	}
+	if pLit != 0 {
+		v.primBuf = append(v.primBuf, scene.InlineRectPrimitive(layer, x, y, w, h, radii, 0, pLit))
+	}
+}
+
 func (v *View) appendOuterShadowPrimitive(cs *coldShadow, radii [4]float32, squircle bool, layer scene.LayerID, x, y, w, h float32, wasBuilt bool) {
 	if cs == nil || !cs.shadow.active() || cs.shadow.Inset {
 		return
@@ -244,13 +446,15 @@ func (v *View) appendNodePrimitivesBox(id NodeID, layer scene.LayerID, x, y, w, 
 
 	hasBg := baseHasBg
 	hasBorder := baseHasBorder
-	var effBorder Border
+	var effBorder borderSpec
 	if baseHasBorder {
 		effBorder = cb.border
 	}
 
 	var fillParam scene.ParamID
 	var fillLitRGBA uint32
+	var fillBrushID scene.BrushID
+	bgOverridden := false
 	if animLook != 0 && cspHasMask(csp, stateMaskBg) {
 		var basePremul [4]float32
 		if baseHasBg {
@@ -258,14 +462,16 @@ func (v *View) appendNodePrimitivesBox(id NodeID, layer scene.LayerID, x, y, w, 
 		}
 		fillParam = v.syncAnimatedStateColor(&cse.bgParam, &cse.bgBind, basePremul, csp.bgRGBA, csp.masks, stateMaskBg, animLook)
 		hasBg = fillParam != 0
+		bgOverridden = hasBg
 	} else {
 		if cse != nil && cse.bgBind != 0 {
 			v.syncAnimatedStateColor(&cse.bgParam, &cse.bgBind, [4]float32{}, [4]uint32{}, [4]uint8{}, 0, 0)
 		}
-		effRGBA, effHasBg, bgOverridden := resolveInstantStateBg(n.bgRGBA, baseHasBg, csp)
-		if bgOverridden {
+		effRGBA, effHasBg, ov := resolveInstantStateBg(n.bgRGBA, baseHasBg, csp)
+		if ov {
 			hasBg = effHasBg
 			fillLitRGBA = effRGBA
+			bgOverridden = true
 		} else if baseHasBg {
 			if cp != nil && cp.bgHandle != 0 {
 				fillParam, fillLitRGBA, _ = v.materializeColorSlot(&cp.bgRes, Color{handle: cp.bgHandle}, wasBuilt)
@@ -284,8 +490,20 @@ func (v *View) appendNodePrimitivesBox(id NodeID, layer scene.LayerID, x, y, w, 
 			}
 		}
 	}
+	if cp != nil && cp.brushIdx != 0 {
+		if !bgOverridden {
+			fillBrushID = v.syncNodeBrush(&cp.brushIdx, x, y, w, h)
+			if fillBrushID != 0 {
+				hasBg = true
+			}
+		} else if !v.brushSlots[cp.brushIdx].active {
+			v.freeBrushSlot(&cp.brushIdx)
+		}
+	}
 
 	var borderParam scene.ParamID
+	var borderBrushID scene.BrushID
+	borderOverridden := false
 	if animLook != 0 && cspHasMask(csp, stateMaskBorder) {
 		v.releaseInstantStateBorderParam(cse)
 		geomB, hasGeom := v.resolveAnimatedBorderGeom(effBorder, baseHasBorder, csp, cse)
@@ -293,6 +511,7 @@ func (v *View) appendNodePrimitivesBox(id NodeID, layer scene.LayerID, x, y, w, 
 			borderParam = v.syncAnimatedStateBorder(csp, cse, effBorder, baseHasBorder)
 			effBorder = geomB
 			hasBorder = borderParam != 0 || geomB.active()
+			borderOverridden = hasBorder
 		} else {
 			v.syncAnimatedStateColor(&cse.borderParam, &cse.borderBind, [4]float32{}, [4]uint32{}, [4]uint8{}, 0, 0)
 			hasBorder = false
@@ -301,10 +520,11 @@ func (v *View) appendNodePrimitivesBox(id NodeID, layer scene.LayerID, x, y, w, 
 		if cse != nil && cse.borderBind != 0 {
 			v.syncAnimatedStateColor(&cse.borderParam, &cse.borderBind, [4]float32{}, [4]uint32{}, [4]uint8{}, 0, 0)
 		}
-		stBorder, stHasBorder, borderOverridden := resolveInstantStateBorder(effBorder, baseHasBorder, csp, cse)
-		if borderOverridden {
+		stBorder, stHasBorder, ov := resolveInstantStateBorder(effBorder, baseHasBorder, csp, cse)
+		if ov {
 			effBorder = stBorder
 			hasBorder = stHasBorder
+			borderOverridden = stHasBorder
 			if hasBorder {
 				rgba := effBorder.Color.PackRGBA8()
 				cseMut := v.allocColdStateExtra(csp)
@@ -322,98 +542,81 @@ func (v *View) appendNodePrimitivesBox(id NodeID, layer scene.LayerID, x, y, w, 
 			}
 		} else {
 			v.releaseInstantStateBorderParam(cse)
-			if baseHasBorder {
-				if cb.border.Color.handle == 0 {
-					if wasBuilt && cb.colorRes != 0 {
-						v.freeColorBind(&cb.colorRes)
-					}
-					if wasBuilt || cb.internedParam == 0 {
-						nextP, _ := v.surf.Scene().Params().InternColor(cb.border.Color.Premul())
-						if prevP := cb.internedParam; prevP != 0 {
-							v.surf.Scene().Params().ReleaseColor(prevP)
-						}
-						cb.internedParam = nextP
-					}
-					borderParam = cb.internedParam
-				} else {
-					if cb.internedParam != 0 {
-						v.surf.Scene().Params().ReleaseColor(cb.internedParam)
-						cb.internedParam = 0
-					}
-					bp, _, okLit := v.materializeColorSlot(&cb.colorRes, cb.border.Color, wasBuilt)
-					if bp == 0 && okLit {
-						bp, _ = v.surf.Scene().Params().InternColor(cb.border.Color.Premul())
-						if bp != 0 {
-							res := v.allocColorBind(&cb.colorRes)
-							res.param = bp
-							res.isInterned = true
+			if baseHasBorder && cb != nil {
+				if cb.brushIdx != 0 {
+					var exp float32
+					if effBorder.Sides == ([4]float32{}) && effBorder.Width > 0 {
+						switch effBorder.Position {
+						case BorderCenter:
+							exp = effBorder.Width * 0.5
+						case BorderOutside:
+							exp = effBorder.Width
 						}
 					}
-					borderParam = bp
+					borderBrushID = v.syncNodeBrush(&cb.brushIdx, x-exp, y-exp, w+2*exp, h+2*exp)
+				}
+				if borderBrushID == 0 {
+					if cb.border.Color.handle == 0 {
+						if wasBuilt && cb.colorRes != 0 {
+							v.freeColorBind(&cb.colorRes)
+						}
+						if wasBuilt || cb.internedParam == 0 {
+							nextP, _ := v.surf.Scene().Params().InternColor(cb.border.Color.Premul())
+							if prevP := cb.internedParam; prevP != 0 {
+								v.surf.Scene().Params().ReleaseColor(prevP)
+							}
+							cb.internedParam = nextP
+						}
+						borderParam = cb.internedParam
+					} else {
+						if cb.internedParam != 0 {
+							v.surf.Scene().Params().ReleaseColor(cb.internedParam)
+							cb.internedParam = 0
+						}
+						bp, _, okLit := v.materializeColorSlot(&cb.colorRes, cb.border.Color, wasBuilt)
+						if bp == 0 && okLit {
+							bp, _ = v.surf.Scene().Params().InternColor(cb.border.Color.Premul())
+							if bp != 0 {
+								res := v.allocColorBind(&cb.colorRes)
+								res.param = bp
+								res.isInterned = true
+							}
+						}
+						borderParam = bp
+					}
 				}
 			}
 		}
 	}
+	if !baseHasBorder && cb != nil && cb.brushIdx != 0 {
+		v.freeBrushSlot(&cb.brushIdx)
+	} else if borderOverridden && cb != nil && cb.brushIdx != 0 && !v.brushSlots[cb.brushIdx].active {
+		v.freeBrushSlot(&cb.brushIdx)
+	}
 
 	if hasBg || hasBorder {
-		if hasBorder && effBorder.Sides != [4]float32{} {
-			var flags scene.PrimitiveFlags
-			if squircle {
-				flags |= scene.PrimFlagSquircle
+		var exp float32
+		if hasBorder && effBorder.Sides == ([4]float32{}) && effBorder.Width > 0 {
+			switch effBorder.Position {
+			case BorderCenter:
+				exp = effBorder.Width * 0.5
+			case BorderOutside:
+				exp = effBorder.Width
 			}
-			pr := scene.PerSideBorderRectPrimitive(
-				layer, x, y, w, h, radii, effBorder.Sides, fillParam, borderParam, flags,
-			)
-			if fillParam == 0 {
-				pr = pr.WithInlineColor(fillLitRGBA)
+		}
+		if exp > 0 {
+			if hasBg {
+				v.appendRectPrimitive(layer, x, y, w, h, radii, squircle, true, fillBrushID, fillParam, fillLitRGBA, false, borderSpec{}, 0, 0)
 			}
-			v.primBuf = append(v.primBuf, pr)
-		} else if hasBorder && effBorder.Style != 0 {
-			var flags scene.PrimitiveFlags
-			if squircle {
-				flags |= scene.PrimFlagSquircle
-			}
-			pr := scene.StyledBorderRectPrimitive(
-				layer, x, y, w, h, radii, effBorder.Style,
-				effBorder.Width, effBorder.DashPeriod, effBorder.DashLen, effBorder.DashPhase,
-				fillParam, borderParam, flags,
-			)
-			if fillParam == 0 {
-				pr = pr.WithInlineColor(fillLitRGBA)
-			}
-			v.primBuf = append(v.primBuf, pr)
-		} else if squircle {
-			var bw float32
-			if hasBorder {
-				bw = effBorder.Width
-			}
-			if fillParam != 0 || borderParam != 0 || fillLitRGBA != 0 {
-				pr := scene.SquircleRectPrimitive(
-					layer, x, y, w, h, radii, bw, fillParam, borderParam,
-				)
-				if fillParam == 0 {
-					pr = pr.WithInlineColor(fillLitRGBA)
+			var expRadii [4]float32
+			for i, r := range radii {
+				if r > 0 {
+					expRadii[i] = r + exp
 				}
-				v.primBuf = append(v.primBuf, pr)
 			}
-		} else if fillParam != 0 || borderParam != 0 {
-			var bw float32
-			if hasBorder {
-				bw = effBorder.Width
-			}
-			if fillParam == 0 && fillLitRGBA != 0 {
-				v.primBuf = append(v.primBuf, scene.InlineRectPrimitiveBorder(
-					layer, x, y, w, h, radii, bw, fillLitRGBA, borderParam,
-				))
-			} else {
-				v.primBuf = append(v.primBuf, scene.RectPrimitive(
-					layer, x, y, w, h, radii, bw, fillParam, borderParam,
-				))
-			}
-		} else if fillLitRGBA != 0 {
-			v.primBuf = append(v.primBuf, scene.InlineRectPrimitive(
-				layer, x, y, w, h, radii, 0, fillLitRGBA,
-			))
+			v.appendRectPrimitive(layer, x-exp, y-exp, w+2*exp, h+2*exp, expRadii, squircle, false, 0, 0, 0, true, effBorder, borderBrushID, borderParam)
+		} else {
+			v.appendRectPrimitive(layer, x, y, w, h, radii, squircle, hasBg, fillBrushID, fillParam, fillLitRGBA, hasBorder, effBorder, borderBrushID, borderParam)
 		}
 	}
 

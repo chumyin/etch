@@ -1,6 +1,8 @@
 package ui
 
 import (
+	"math"
+
 	"github.com/ekesti/etch/sys/input"
 )
 
@@ -154,20 +156,230 @@ const (
 	CornerBevel
 )
 
-// Border configures a rounded, per-side, or styled stroke on a container node.
+// BorderPosition controls how stroke thickness aligns to the box boundary.
+type BorderPosition uint8
+
+const (
+	// BorderInside strokes inward from the box edge (default, matches CSS border-box).
+	BorderInside BorderPosition = iota
+	// BorderCenter centers the stroke half-inside and half-outside the box edge.
+	BorderCenter
+	// BorderOutside strokes outward from the box edge without shrinking content.
+	BorderOutside
+)
+
+// Border configures a rounded, per-side, gradient, or styled stroke on a container node.
 type Border struct {
 	Width      float32
 	Sides      [4]float32 // Top, Right, Bottom, Left overrides when non-zero
 	Color      Color
+	Brush      Brush
 	Style      BorderStyle
+	Position   BorderPosition
 	DashPeriod float32
 	DashLen    float32
 	DashPhase  float32
 }
 
+// borderSpec stores only pointer-free border scalar fields inside noscan cold slabs.
+type borderSpec struct {
+	Width      float32
+	Sides      [4]float32
+	Color      Color
+	Style      BorderStyle
+	Position   BorderPosition
+	DashPeriod float32
+	DashLen    float32
+	DashPhase  float32
+}
+
+func (b Border) spec() borderSpec {
+	return borderSpec{
+		Width:      b.Width,
+		Sides:      b.Sides,
+		Color:      b.Color,
+		Style:      b.Style,
+		Position:   b.Position,
+		DashPeriod: b.DashPeriod,
+		DashLen:    b.DashLen,
+		DashPhase:  b.DashPhase,
+	}
+}
+
+func (b borderSpec) toBorder() Border {
+	return Border{
+		Width:      b.Width,
+		Sides:      b.Sides,
+		Color:      b.Color,
+		Style:      b.Style,
+		Position:   b.Position,
+		DashPeriod: b.DashPeriod,
+		DashLen:    b.DashLen,
+		DashPhase:  b.DashPhase,
+	}
+}
+
+func (b borderSpec) active() bool {
+	return b.Width > 0 || b.Sides[0] > 0 || b.Sides[1] > 0 || b.Sides[2] > 0 || b.Sides[3] > 0
+}
+
 // active reports whether b paints any visible stroke.
 func (b Border) active() bool {
 	return b.Width > 0 || b.Sides[0] > 0 || b.Sides[1] > 0 || b.Sides[2] > 0 || b.Sides[3] > 0
+}
+
+// BrushKind selects the shading mode for a declarative L2 Brush.
+type BrushKind uint8
+
+const (
+	BrushNone BrushKind = iota
+	BrushLinear
+	BrushRadial
+	BrushConic
+)
+
+// GradientSpread controls how gradient brushes sample outside [0, 1].
+type GradientSpread uint8
+
+const (
+	SpreadPad GradientSpread = iota
+	SpreadRepeat
+	SpreadReflect
+)
+
+// GradientStop defines a normalized stop offset in [0, 1] and color for Brush gradients.
+type GradientStop struct {
+	Offset float32
+	Color  Color
+}
+
+// ColorStop constructs a GradientStop at normalized offset [0, 1] with col.
+func ColorStop(offset float32, col Color) GradientStop {
+	return GradientStop{Offset: offset, Color: col}
+}
+
+// Brush describes a normalized box-relative linear, radial, or conic gradient
+// fill or border stroke. Up to 2 stops remain completely pointer-free inline.
+type Brush struct {
+	Kind       BrushKind
+	Spread     GradientSpread
+	Space      MixSpace
+	stopCount  uint8
+	P0         [2]float32 // Linear start (0..1) or Radial/Conic center (0..1)
+	P1         [2]float32 // Linear end (0..1), Radial (innerFrac, outerFrac), or Conic (startRad, sweepRad)
+	stops      [2]GradientStop
+	extraStops []GradientStop
+}
+
+func (b Brush) withStops(stops []GradientStop) Brush {
+	n := min(len(stops), 255)
+	b.stopCount = uint8(n)
+	b.extraStops = nil
+	if n > 0 {
+		b.stops[0] = stops[0]
+	}
+	if n > 1 {
+		b.stops[1] = stops[1]
+	}
+	if n > 2 {
+		b.extraStops = make([]GradientStop, n-2)
+		copy(b.extraStops, stops[2:n])
+	}
+	return b
+}
+
+// LinearGradient constructs a linear gradient Brush along CSS angleDeg
+// (0 deg bottom->top, 90 deg left->right, 180 deg top->bottom, 135 deg top-left->bottom-right).
+func LinearGradient(angleDeg float32, stops ...GradientStop) Brush {
+	rad := float64(angleDeg) * (math.Pi / 180.0)
+	ux := float32(math.Sin(rad))
+	uy := float32(-math.Cos(rad))
+	span := (absF32(ux) + absF32(uy)) * 0.5
+	dx := ux * span
+	dy := uy * span
+	return Brush{
+		Kind: BrushLinear,
+		P0:   [2]float32{0.5 - dx, 0.5 - dy},
+		P1:   [2]float32{0.5 + dx, 0.5 + dy},
+	}.withStops(stops)
+}
+
+// LinearGradientPoints constructs a linear gradient Brush between normalized box points (x0,y0)->(x1,y1).
+func LinearGradientPoints(x0, y0, x1, y1 float32, stops ...GradientStop) Brush {
+	return Brush{
+		Kind: BrushLinear,
+		P0:   [2]float32{x0, y0},
+		P1:   [2]float32{x1, y1},
+	}.withStops(stops)
+}
+
+// RadialGradient constructs a radial gradient Brush centered at normalized (cx, cy) with
+// innerFrac and outerFrac radii relative to max(width, height).
+func RadialGradient(cx, cy, innerFrac, outerFrac float32, stops ...GradientStop) Brush {
+	return Brush{
+		Kind: BrushRadial,
+		P0:   [2]float32{cx, cy},
+		P1:   [2]float32{innerFrac, outerFrac},
+	}.withStops(stops)
+}
+
+// ConicGradient constructs a conic sweep gradient centered at normalized (cx, cy) from startRad over sweepRad.
+func ConicGradient(cx, cy, startRad, sweepRad float32, stops ...GradientStop) Brush {
+	return Brush{
+		Kind: BrushConic,
+		P0:   [2]float32{cx, cy},
+		P1:   [2]float32{startRad, sweepRad},
+	}.withStops(stops)
+}
+
+// WithSpread returns a copy of b using spread outside [0, 1].
+func (b Brush) WithSpread(s GradientSpread) Brush { b.Spread = s; return b }
+
+// WithSpace returns a copy of b interpolating stops in color space sp (default MixOklab/MixSRGB).
+func (b Brush) WithSpace(sp MixSpace) Brush { b.Space = sp; return b }
+
+// Active reports whether b defines a renderable gradient brush.
+func (b Brush) Active() bool { return b.Kind != BrushNone && b.stopCount > 0 }
+
+// StopCount returns the number of color stops configured on b.
+func (b Brush) StopCount() int { return int(b.stopCount) }
+
+// StopAt returns the i-th color stop of b.
+func (b Brush) StopAt(i int) GradientStop {
+	if i < 0 || i >= int(b.stopCount) {
+		return GradientStop{}
+	}
+	if i < 2 {
+		return b.stops[i]
+	}
+	return b.extraStops[i-2]
+}
+
+func (b Brush) detached() Brush {
+	if len(b.extraStops) > 0 {
+		b.extraStops = b.extraStops[:len(b.extraStops):len(b.extraStops)]
+	}
+	return b
+}
+
+func brushEqual(a, b Brush) bool {
+	if a.Kind != b.Kind || a.Spread != b.Spread || a.Space != b.Space ||
+		a.stopCount != b.stopCount || a.P0 != b.P0 || a.P1 != b.P1 {
+		return false
+	}
+	for i := range int(a.stopCount) {
+		if a.StopAt(i) != b.StopAt(i) {
+			return false
+		}
+	}
+	return true
+}
+
+func absF32(v float32) float32 {
+	if v < 0 {
+		return -v
+	}
+	return v
 }
 
 // Shadow configures an analytic outer or inner box shadow.
@@ -351,6 +563,7 @@ const (
 	styleOrigin
 	styleCursor
 	styleZOrder
+	styleBgBrush
 )
 
 // Style is a reusable value bundle of node visual and layout properties applied
@@ -372,6 +585,7 @@ type Style struct {
 	vis          Visibility
 	dir          Dir
 	bg, fg       Color
+	bgBrush      Brush
 	opacity      Float
 	radii        [4]float32
 	cornerStyle  CornerStyle
@@ -430,6 +644,7 @@ func (s Style) Align(main, cross Align) Style {
 	return s
 }
 func (s Style) Bg(c Color) Style      { s.mask |= styleBg; s.bg = c; return s }
+func (s Style) BgBrush(b Brush) Style { s.mask |= styleBgBrush; s.bgBrush = b.detached(); return s }
 func (s Style) Fg(c Color) Style      { s.mask |= styleFg; s.fg = c; return s }
 func (s Style) Opacity(a Float) Style { s.mask |= styleOpacity; s.opacity = a; return s }
 func (s Style) Radius(r float32) Style {
@@ -521,6 +736,9 @@ func (s Style) Merge(over Style) Style {
 	}
 	if m&styleBg != 0 {
 		s.bg = over.bg
+	}
+	if m&styleBgBrush != 0 {
+		s.bgBrush = over.bgBrush.detached()
 	}
 	if m&styleFg != 0 {
 		s.fg = over.fg

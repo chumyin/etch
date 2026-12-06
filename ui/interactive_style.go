@@ -211,7 +211,7 @@ func (v *View) setNodeStateStyle(id NodeID, ch binding.LookChannel, s Style) {
 	if s.mask&styleBorder != 0 {
 		cse := v.allocColdStateExtra(csp)
 		csp.masks[ch] |= stateMaskBorder
-		cse.borders[ch] = s.border
+		cse.borders[ch] = s.border.spec()
 	}
 
 	switch ch {
@@ -554,7 +554,7 @@ func resolveInstantStateFg(csp *coldStatePaint) (rgba uint32, overridden bool) {
 	return 0, false
 }
 
-func resolveInstantStateBorder(base Border, hasBase bool, csp *coldStatePaint, cse *coldStateExtra) (Border, bool, bool) {
+func resolveInstantStateBorder(base borderSpec, hasBase bool, csp *coldStatePaint, cse *coldStateExtra) (borderSpec, bool, bool) {
 	if csp == nil || cse == nil {
 		return base, hasBase, false
 	}
@@ -632,7 +632,7 @@ func (v *View) syncAnimatedStateColor(param *scene.ParamID, bind *binding.ColorB
 	return *param
 }
 
-func (v *View) resolveAnimatedBorderGeom(base Border, hasBase bool, csp *coldStatePaint, cse *coldStateExtra) (geomB Border, hasGeom bool) {
+func (v *View) resolveAnimatedBorderGeom(base borderSpec, hasBase bool, csp *coldStatePaint, cse *coldStateExtra) (geomB borderSpec, hasGeom bool) {
 	if hasBase {
 		return base, true
 	}
@@ -645,7 +645,7 @@ func (v *View) resolveAnimatedBorderGeom(base Border, hasBase bool, csp *coldSta
 	tbl := v.surf.Bindings()
 	if tbl != nil && cse.look != 0 {
 		var bestW float32
-		var best Border
+		var best borderSpec
 		var found bool
 		for _, ch := range statePrecedenceDesc {
 			if csp.masks[ch]&stateMaskBorder != 0 && cse.borders[ch].active() {
@@ -661,10 +661,10 @@ func (v *View) resolveAnimatedBorderGeom(base Border, hasBase bool, csp *coldSta
 			return best, true
 		}
 	}
-	return Border{}, false
+	return borderSpec{}, false
 }
 
-func (v *View) syncAnimatedStateBorder(csp *coldStatePaint, cse *coldStateExtra, base Border, hasBase bool) scene.ParamID {
+func (v *View) syncAnimatedStateBorder(csp *coldStatePaint, cse *coldStateExtra, base borderSpec, hasBase bool) scene.ParamID {
 	var stateRGBA [4]uint32
 	for _, ch := range statePrecedenceAsc {
 		if csp.masks[ch]&stateMaskBorder != 0 {
