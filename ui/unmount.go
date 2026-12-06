@@ -163,12 +163,13 @@ func (v *View) freeSubtreeRec(id NodeID) {
 			v.removeDeferredSubtree(id)
 		}
 		cl := &v.coldLayouts[n.coldLayout]
-		if cl.transIdx|cl.extraIdx|cl.gridIdx|cl.anchorIdx|cl.scrollIdx|cl.stickyIdx|cl.hookIdx != 0 {
+		if cl.transIdx|cl.measIdx|cl.extraIdx|cl.gridIdx|cl.anchorIdx|cl.scrollIdx|cl.stickyIdx|cl.hookIdx != 0 {
 			if cl.scrollIdx != 0 && v.coldScrolls[cl.scrollIdx].hitSynced {
 				v.removeNodeHitRegion(id)
 				v.coldScrolls[cl.scrollIdx].hitSynced = false
 			}
 			v.freeColdTransition(id, cl)
+			v.freeColdMeasureCache(cl)
 			v.freeColdLayoutExtra(cl)
 			v.freeColdGrid(cl)
 			v.freeColdAnchor(cl)
@@ -510,10 +511,13 @@ func (v *View) resetNodePaintOnReuse(id NodeID) {
 		cl.posX = 0
 		cl.posY = 0
 		cl.baseline = 0
-		cl.intrGen = 0
 		cl.cacheGen = 0
-		cl.cacheLen = 0
-		cl.cacheNext = 0
+		if cl.measIdx != 0 {
+			mc := &v.coldMeasureCaches[cl.measIdx]
+			mc.intrGen = 0
+			mc.cacheLen = 0
+			mc.cacheNext = 0
+		}
 		if cl.extraIdx != 0 {
 			v.coldLayoutExtras[cl.extraIdx] = coldLayoutExtra{}
 		}

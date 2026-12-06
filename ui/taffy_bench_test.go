@@ -180,10 +180,13 @@ func forgetEtchLayout(v *View) {
 		cl.memoFlags = 0
 		cl.memoAvailW, cl.memoAvailH = 0, 0
 		cl.baseline = 0
-		cl.intrGen = 0
 		cl.cacheGen = 0
-		cl.cacheLen = 0
-		cl.cacheNext = 0
+		if cl.measIdx != 0 {
+			mc := &v.coldMeasureCaches[cl.measIdx]
+			mc.intrGen = 0
+			mc.cacheLen = 0
+			mc.cacheNext = 0
+		}
 	}
 }
 

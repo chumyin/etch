@@ -44,6 +44,8 @@ type View struct {
 	liveTexts             int
 	coldLayouts           []coldLayout
 	freeLayouts           []uint32
+	coldMeasureCaches     []coldMeasureCache
+	freeMeasureCaches     []uint32
 	coldLayoutExtras      []coldLayoutExtra
 	freeLayoutExtras      []uint32
 	coldGrids             []coldGrid
@@ -463,6 +465,7 @@ func newViewCore(rt *engine.Runtime, root func(*Ctx), opts ViewOptions) *View {
 		nodes:              make([]hotNode, 1, 64),
 		scopes:             make([]scopeSlot, 2, 16),
 		coldLayouts:        make([]coldLayout, 1, 16),
+		coldMeasureCaches:  make([]coldMeasureCache, 1, 8),
 		coldLayoutExtras:   make([]coldLayoutExtra, 1, 8),
 		coldGrids:          make([]coldGrid, 1, 4),
 		coldAnchors:        make([]coldAnchor, 1, 4),

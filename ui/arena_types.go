@@ -216,10 +216,8 @@ type coldLayout struct {
 	memoAvailW  float32
 	memoAvailH  float32
 	baseline    float32
-	intrMinW    float32
-	intrMaxW    float32
-	intrGen     uint32
 	cacheGen    uint32
+	measIdx     uint32
 	extraIdx    uint32
 	gridIdx     uint32
 	scrollIdx   uint32
@@ -227,11 +225,19 @@ type coldLayout struct {
 	anchorIdx   uint32
 	hookIdx     uint32
 	transIdx    uint32
-	cache       [2]measureCacheSlot
 	memoFlags   uint8
-	cacheLen    uint8
-	cacheNext   uint8
 	layoutState uint8
+	_           [2]byte
+}
+
+type coldMeasureCache struct {
+	cache     [2]measureCacheSlot
+	intrMinW  float32
+	intrMaxW  float32
+	intrGen   uint32
+	cacheLen  uint8
+	cacheNext uint8
+	_         [2]byte
 }
 
 const (

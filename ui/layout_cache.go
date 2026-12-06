@@ -208,14 +208,15 @@ func (v *View) storeMeasureCache(id NodeID, availW, availH, outW, outH, baseline
 }
 
 func (v *View) storeMeasureCacheSlot(cl *coldLayout, availW, availH, outW, outH, baseline float32, flags uint8) {
+	mc := v.allocColdMeasureCache(cl)
 	if cl.cacheGen != v.layoutGen {
 		cl.cacheGen = v.layoutGen
-		cl.cacheLen = 0
-		cl.cacheNext = 0
+		mc.cacheLen = 0
+		mc.cacheNext = 0
 	}
 	modeMask := flags & (memoForceW | memoForceH | memoRTL)
-	for si := range int(cl.cacheLen) {
-		sl := &cl.cache[si]
+	for si := range int(mc.cacheLen) {
+		sl := &mc.cache[si]
 		if sl.availW == availW && sl.availH == availH && (sl.flags&(memoForceW|memoForceH|memoRTL)) == modeMask {
 			*sl = measureCacheSlot{
 				availW:   availW,
@@ -229,14 +230,14 @@ func (v *View) storeMeasureCacheSlot(cl *coldLayout, availW, availH, outW, outH,
 		}
 	}
 	var slot int
-	if cl.cacheLen < uint8(len(cl.cache)) {
-		slot = int(cl.cacheLen)
-		cl.cacheLen++
+	if mc.cacheLen < uint8(len(mc.cache)) {
+		slot = int(mc.cacheLen)
+		mc.cacheLen++
 	} else {
-		slot = int(cl.cacheNext)
-		cl.cacheNext = (cl.cacheNext + 1) % uint8(len(cl.cache))
+		slot = int(mc.cacheNext)
+		mc.cacheNext = (mc.cacheNext + 1) % uint8(len(mc.cache))
 	}
-	cl.cache[slot] = measureCacheSlot{
+	mc.cache[slot] = measureCacheSlot{
 		availW:   availW,
 		availH:   availH,
 		outW:     outW,

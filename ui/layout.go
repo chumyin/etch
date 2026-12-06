@@ -321,7 +321,11 @@ func (v *View) layoutNodeAt(id NodeID, x, y, availW, availH float32, forceW, for
 				cl.memoFlags = mf
 				cl.baseline = 0
 				cl.layoutState = (cl.layoutState &^ coldLayoutMaterialized) | coldLayoutDeferred
-				v.storeMeasureCacheSlot(cl, availW, availH, n.rect[2], n.rect[3], 0, mf)
+				if cl.measIdx != 0 {
+					v.storeMeasureCacheSlot(cl, availW, availH, n.rect[2], n.rect[3], 0, mf)
+				} else {
+					cl.cacheGen = v.layoutGen
+				}
 				return
 			}
 		}
@@ -573,7 +577,11 @@ func (v *View) layoutNodeAt(id NodeID, x, y, availW, availH float32, forceW, for
 		if n.flags&nodeFlagRelayoutBound != 0 && wFixed && hFixed && scrollAxes == 0 && n.kind != nodeText {
 			cl.layoutState = (cl.layoutState &^ coldLayoutDeferred) | coldLayoutMaterialized
 		}
-		v.storeMeasureCacheSlot(cl, availW, availH, n.rect[2], n.rect[3], baseline, mf)
+		if cl.measIdx != 0 {
+			v.storeMeasureCacheSlot(cl, availW, availH, n.rect[2], n.rect[3], baseline, mf)
+		} else {
+			cl.cacheGen = v.layoutGen
+		}
 	}
 }
 

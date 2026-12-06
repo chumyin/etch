@@ -33,6 +33,12 @@ func TestArenaSlabsZeroGCPointers(t *testing.T) {
 	if sz := unsafe.Sizeof(chunkCommitMemo{}); sz > 32 {
 		t.Fatalf("unsafe.Sizeof(chunkCommitMemo{}) = %d, want <= 32", sz)
 	}
+	if sz := unsafe.Sizeof(coldLayout{}); sz > 88 {
+		t.Fatalf("unsafe.Sizeof(coldLayout{}) = %d, want <= 88", sz)
+	}
+	if sz := unsafe.Sizeof(coldMeasureCache{}); sz > 64 {
+		t.Fatalf("unsafe.Sizeof(coldMeasureCache{}) = %d, want <= 64", sz)
+	}
 
 	checks := []struct {
 		name string
@@ -40,6 +46,7 @@ func TestArenaSlabsZeroGCPointers(t *testing.T) {
 	}{
 		{"hotNode", reflect.TypeOf(hotNode{})},
 		{"coldLayout", reflect.TypeOf(coldLayout{})},
+		{"coldMeasureCache", reflect.TypeOf(coldMeasureCache{})},
 		{"measureCacheSlot", reflect.TypeOf(measureCacheSlot{})},
 		{"coldLayoutExtra", reflect.TypeOf(coldLayoutExtra{})},
 		{"coldGrid", reflect.TypeOf(coldGrid{})},

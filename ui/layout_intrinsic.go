@@ -50,22 +50,28 @@ func (v *View) measureNodeIndep(id NodeID, availW, availH float32, forceW, force
 	}
 	if n.coldLayout != 0 {
 		cl := &v.coldLayouts[n.coldLayout]
-		if cl.cacheGen == v.layoutGen && cl.cacheLen > 0 {
+		if cl.cacheGen == v.layoutGen {
 			modeMask := cacheFlags & (memoForceW | memoForceH | memoRTL)
-			for si := range int(cl.cacheLen) {
-				sl := &cl.cache[si]
-				if (sl.flags&(memoForceW|memoForceH|memoRTL)) != modeMask || sl.flags&memoValid == 0 {
-					continue
+			if cl.measIdx != 0 {
+				mc := &v.coldMeasureCaches[cl.measIdx]
+				for si := range int(mc.cacheLen) {
+					sl := &mc.cache[si]
+					if (sl.flags&(memoForceW|memoForceH|memoRTL)) != modeMask || sl.flags&memoValid == 0 {
+						continue
+					}
+					wOK := sl.availW == availW || (!forceW && (sl.flags&memoIndepW != 0 || (sl.flags&memoFitW != 0 && availW >= sl.outW-1e-4 && availW <= sl.availW+1e-4)))
+					if !wOK {
+						continue
+					}
+					hOK := sl.availH == availH || (!forceH && sl.flags&memoIndepH != 0)
+					if !hOK {
+						continue
+					}
+					return sl.outW, sl.outH, sl.baseline, sl.flags&memoIndepW != 0, sl.flags&memoIndepH != 0
 				}
-				wOK := sl.availW == availW || (!forceW && (sl.flags&memoIndepW != 0 || (sl.flags&memoFitW != 0 && availW >= sl.outW-1e-4 && availW <= sl.availW+1e-4)))
-				if !wOK {
-					continue
-				}
-				hOK := sl.availH == availH || (!forceH && sl.flags&memoIndepH != 0)
-				if !hOK {
-					continue
-				}
-				return sl.outW, sl.outH, sl.baseline, sl.flags&memoIndepW != 0, sl.flags&memoIndepH != 0
+			} else if cl.memoFlags&memoValid != 0 && (cl.memoFlags&(memoForceW|memoForceH|memoRTL)) == modeMask &&
+				cl.memoAvailW == availW && cl.memoAvailH == availH {
+				return n.rect[2], n.rect[3], cl.baseline, false, false
 			}
 		}
 	}
@@ -398,9 +404,13 @@ func (v *View) intrinsicWidths(id NodeID, availH float32, parentRTL bool) (minW,
 
 	if n.kind == nodeText && n.coldText != 0 {
 		ct := &v.coldTexts[n.coldText]
-		if n.coldLayout != 0 && !ct.dirty && v.coldLayouts[n.coldLayout].intrGen == v.layoutGen && v.layoutGen != 0 {
-			cl := &v.coldLayouts[n.coldLayout]
-			return cl.intrMinW, cl.intrMaxW
+		if n.coldLayout != 0 && !ct.dirty && v.layoutGen != 0 {
+			if mIdx := v.coldLayouts[n.coldLayout].measIdx; mIdx != 0 {
+				mc := &v.coldMeasureCaches[mIdx]
+				if mc.intrGen == v.layoutGen {
+					return mc.intrMinW, mc.intrMaxW
+				}
+			}
 		}
 		if v.rt != nil && v.rt.Text != nil {
 			p := v.textParamsForRTL(ct, 0, rtl)
@@ -412,7 +422,8 @@ func (v *View) intrinsicWidths(id NodeID, availH float32, parentRTL bool) (minW,
 				minW, maxW = fw, fw
 			}
 			cl := v.allocColdLayout(n)
-			cl.intrMinW, cl.intrMaxW, cl.intrGen = minW, maxW, v.layoutGen
+			mc := v.allocColdMeasureCache(cl)
+			mc.intrMinW, mc.intrMaxW, mc.intrGen = minW, maxW, v.layoutGen
 			return minW, maxW
 		}
 	}

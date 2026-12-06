@@ -360,6 +360,33 @@ func (v *View) allocColdLayout(n *hotNode) *coldLayout {
 	return &v.coldLayouts[idx]
 }
 
+func (v *View) allocColdMeasureCache(cl *coldLayout) *coldMeasureCache {
+	if cl.measIdx != 0 {
+		return &v.coldMeasureCaches[cl.measIdx]
+	}
+	var idx uint32
+	if c := len(v.freeMeasureCaches); c > 0 {
+		idx = v.freeMeasureCaches[c-1]
+		v.freeMeasureCaches = v.freeMeasureCaches[:c-1]
+	} else {
+		idx = uint32(len(v.coldMeasureCaches))
+		v.coldMeasureCaches = append(v.coldMeasureCaches, coldMeasureCache{})
+	}
+	v.coldMeasureCaches[idx] = coldMeasureCache{}
+	cl.measIdx = idx
+	return &v.coldMeasureCaches[idx]
+}
+
+func (v *View) freeColdMeasureCache(cl *coldLayout) {
+	if cl.measIdx == 0 {
+		return
+	}
+	idx := cl.measIdx
+	v.coldMeasureCaches[idx] = coldMeasureCache{}
+	v.freeMeasureCaches = append(v.freeMeasureCaches, idx)
+	cl.measIdx = 0
+}
+
 func (v *View) allocColdLayoutExtra(cl *coldLayout) *coldLayoutExtra {
 	if cl.extraIdx != 0 {
 		return &v.coldLayoutExtras[cl.extraIdx]
@@ -481,6 +508,7 @@ func (v *View) allocColorBind(slot *uint32) *colorBindingRes {
 func (v *View) ArenaStats() ArenaStats {
 	hotB := len(v.nodes) * int(unsafe.Sizeof(hotNode{}))
 	coldB := len(v.coldLayouts)*int(unsafe.Sizeof(coldLayout{})) +
+		len(v.coldMeasureCaches)*int(unsafe.Sizeof(coldMeasureCache{})) +
 		len(v.coldLayoutExtras)*int(unsafe.Sizeof(coldLayoutExtra{})) +
 		len(v.coldGrids)*int(unsafe.Sizeof(coldGrid{})) +
 		len(v.gridTracks)*int(unsafe.Sizeof(Track{})) +
