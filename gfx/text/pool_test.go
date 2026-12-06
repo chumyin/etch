@@ -459,3 +459,67 @@ func TestAtlasPoolInitialMaskPageSize(t *testing.T) {
 		t.Fatalf("clamped Mask Page(0) = %+v, want 256x256", p)
 	}
 }
+
+func TestAtlasPoolFaceKeyInterning(t *testing.T) {
+	t.Parallel()
+	pool1 := NewAtlasPool(AtlasPoolOptions{})
+	pool2 := NewAtlasPool(AtlasPoolOptions{})
+	sysA := NewWithPool(pool1)
+	sysB := NewWithPool(pool1)
+	sysC := NewWithPool(pool2)
+
+	// Shared pool across two Systems must assign the same nonzero faceID for both Latin and CJK runs.
+	for _, sample := range []string{"Messages", "中文测试"} {
+		la := sysA.Layout(Params{Text: sample, Style: Style{Size: 14}})
+		lb := sysB.Layout(Params{Text: sample, Style: Style{Size: 14}})
+		var fa, fb *Font
+		for _, g := range la.Lines[0].Glyphs {
+			if g.Font != nil {
+				fa = g.Font
+				break
+			}
+		}
+		for _, g := range lb.Lines[0].Glyphs {
+			if g.Font != nil {
+				fb = g.Font
+				break
+			}
+		}
+		if fa == nil || fb == nil {
+			t.Fatalf("%q: expected non-nil fonts", sample)
+		}
+		if !fa.face.valid {
+			continue
+		}
+		idA, flagsA, fallA := pool1.faceKey(fa)
+		idB, flagsB, fallB := pool1.faceKey(fb)
+		if idA == 0 || idA != idB || flagsA != flagsB || fallA != nil || fallB != nil {
+			t.Fatalf("%q: shared pool faceKey mismatch: A=(%d,%d,%p) B=(%d,%d,%p)", sample, idA, flagsA, fallA, idB, flagsB, fallB)
+		}
+
+		// Flipping shaded on a copied Font must change faceFlags without colliding in the glyph cache.
+		unsmoothed := *fa
+		unsmoothed.shaded = !fa.shaded
+		idU, flagsU, fallU := pool1.faceKey(&unsmoothed)
+		if idU != idA || flagsU == flagsA || fallU != nil {
+			t.Fatalf("%q: copied Font flag change mismatch: got=(%d,%d,%p) orig=(%d,%d)", sample, idU, flagsU, fallU, idA, flagsA)
+		}
+
+		// Reusing fa in a distinct AtlasPool must not keep a stale pool1 ID when pool2 already interned another face first.
+		lc := sysC.Layout(Params{Text: "W", Style: Style{Size: 22}})
+		if fc := lc.Lines[0].Glyphs[0].Font; fc != nil {
+			pool2.faceKey(fc)
+		}
+		id2, flags2, fall2 := pool2.faceKey(fa)
+		if id2 == 0 || flags2 != flagsA || fall2 != nil {
+			t.Fatalf("%q: second pool faceKey failed: got=(%d,%d,%p)", sample, id2, flags2, fall2)
+		}
+	}
+
+	// Unvalidated synthetic Font falls back to faceID==0 and pointer identity.
+	synth := &Font{Size: 12, shaded: true}
+	idS, flagsS, fallS := pool1.faceKey(synth)
+	if idS != 0 || flagsS != faceFlagShaded || fallS != synth {
+		t.Fatalf("synthetic Font faceKey = (%d,%d,%p), want (0,%d,%p)", idS, flagsS, fallS, faceFlagShaded, synth)
+	}
+}

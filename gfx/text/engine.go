@@ -210,8 +210,9 @@ type Font struct {
 	// and their thickness. DirectWrite and Pango fill these in fontOf;
 	// Core Text computes them lazily per font under decoCached.
 	underlineTop, underlineThick, strikeTop, strikeThick float32
-	face                                                 glyphFaceKey
-	lastUsed                                             uint64
+	face      glyphFaceKey
+	faceCache uint64 // high 32 bits: AtlasPool.id, low 32 bits: interned faceID (atomic)
+	lastUsed  uint64
 }
 
 // Color reports whether f draws multi-channel color glyphs (e.g. color emoji).
@@ -230,15 +231,24 @@ type glyphFaceKey struct {
 	valid      bool
 }
 
-func fontCacheKey(f *Font) (glyphFaceKey, *Font) {
-	if f != nil && f.face.valid {
-		k := f.face
-		k.shaded = f.shaded
-		k.thickens = f.thickens
-		k.color = f.color
-		return k, nil
+const (
+	faceFlagShaded uint8 = 1 << iota
+	faceFlagThickens
+	faceFlagColor
+)
+
+func faceFlagsOf(f *Font) uint8 {
+	var flags uint8
+	if f.shaded {
+		flags |= faceFlagShaded
 	}
-	return glyphFaceKey{}, f
+	if f.thickens {
+		flags |= faceFlagThickens
+	}
+	if f.color {
+		flags |= faceFlagColor
+	}
+	return flags
 }
 
 // fontTrimmer is implemented by engines that support incremental LRU eviction

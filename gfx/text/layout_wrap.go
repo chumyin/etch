@@ -162,11 +162,17 @@ func (s *System) touchLayoutFonts(fonts []*Font) {
 	for _, f := range fonts {
 		atomic.StoreUint64(&f.lastUsed, useSeq)
 		if f.face.valid {
-			if priv != 0 {
+			changed := false
+			if priv != 0 && f.face.privateSys != priv {
 				f.face.privateSys = priv
+				changed = true
 			}
-			if s.rendering != nil {
+			if s.rendering != nil && f.face.rendering != rend {
 				f.face.rendering = rend
+				changed = true
+			}
+			if changed {
+				atomic.StoreUint64(&f.faceCache, 0)
 			}
 		}
 	}

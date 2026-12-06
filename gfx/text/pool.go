@@ -47,10 +47,15 @@ func resolvePoolOptions(opts AtlasPoolOptions) AtlasPoolOptions {
 // atlases and their lookup tables so multiple windows and flyouts on one
 // GPU device share cached rasterized bitmaps without duplicating atlases.
 type AtlasPool struct {
+	id   uint32
 	mu   sync.RWMutex
 	opts AtlasPoolOptions
 
 	Mask, Shape, Color *atlas.PagedAtlas
+
+	faceMu     sync.RWMutex
+	faceIDs    map[glyphFaceKey]uint32
+	nextFaceID uint32
 
 	frame         atomic.Uint64
 	glyphs        map[glyphKey]*atlasEntry
@@ -75,11 +80,19 @@ type AtlasPool struct {
 
 var _ scene.AtlasPinner = (*AtlasPool)(nil)
 
+var nextAtlasPoolID atomic.Uint32
+
 // NewAtlasPool creates a new multi-page atlas pool with opts.
 func NewAtlasPool(opts AtlasPoolOptions) *AtlasPool {
 	opts = resolvePoolOptions(opts)
+	id := nextAtlasPoolID.Add(1)
+	if id == 0 {
+		id = nextAtlasPoolID.Add(1)
+	}
 	p := &AtlasPool{
+		id:        id,
 		opts:      opts,
+		faceIDs:   map[glyphFaceKey]uint32{},
 		glyphs:    map[glyphKey]*atlasEntry{},
 		places:    map[placeKey]placement{},
 		runs:      map[runFaceKey]map[string]*atlasEntry{},
@@ -90,6 +103,52 @@ func NewAtlasPool(opts AtlasPoolOptions) *AtlasPool {
 	p.frame.Store(1)
 	p.initAtlases()
 	return p
+}
+
+// faceKey returns a compact zero-string cache identifier (faceID, faceFlags, fallbackFont)
+// for f in p, interning f.face on first use and caching (p.id, faceID) atomically on f.
+func (p *AtlasPool) faceKey(f *Font) (uint32, uint8, *Font) {
+	if f == nil {
+		return 0, 0, nil
+	}
+	flags := faceFlagsOf(f)
+	if p == nil || p.id == 0 || !f.face.valid {
+		return 0, flags, f
+	}
+	if packed := atomic.LoadUint64(&f.faceCache); uint32(packed>>32) == p.id {
+		if id := uint32(packed); id != 0 {
+			return id, flags, nil
+		}
+	}
+	id := p.internFace(f.face)
+	atomic.StoreUint64(&f.faceCache, uint64(p.id)<<32|uint64(id))
+	return id, flags, nil
+}
+
+func (p *AtlasPool) internFace(k glyphFaceKey) uint32 {
+	k.shaded = false
+	k.thickens = false
+	k.color = false
+	p.faceMu.RLock()
+	id := p.faceIDs[k]
+	p.faceMu.RUnlock()
+	if id != 0 {
+		return id
+	}
+	p.faceMu.Lock()
+	if id = p.faceIDs[k]; id == 0 {
+		p.nextFaceID++
+		if p.nextFaceID == 0 {
+			p.nextFaceID++
+		}
+		id = p.nextFaceID
+		if p.faceIDs == nil {
+			p.faceIDs = map[glyphFaceKey]uint32{}
+		}
+		p.faceIDs[k] = id
+	}
+	p.faceMu.Unlock()
+	return id
 }
 
 // Options returns the resolved configuration of p.

@@ -122,14 +122,30 @@ func (s *System) font(style Style) *Font {
 	}
 	if f != nil {
 		atomic.StoreUint64(&f.lastUsed, s.fontUseSeq.Add(1))
-		f.face = glyphFaceKey{
-			style:      key,
-			uiFamily:   s.uiFamily,
-			rendering:  rend,
-			privateSys: priv,
-			sizeBits:   math.Float32bits(f.Size),
-			color:      f.color,
-			valid:      true,
+		if !f.face.valid {
+			f.face = glyphFaceKey{
+				style:      key,
+				uiFamily:   s.uiFamily,
+				rendering:  rend,
+				privateSys: priv,
+				sizeBits:   math.Float32bits(f.Size),
+				color:      f.color,
+				valid:      true,
+			}
+			atomic.StoreUint64(&f.faceCache, 0)
+		} else {
+			changed := false
+			if priv != 0 && f.face.privateSys != priv {
+				f.face.privateSys = priv
+				changed = true
+			}
+			if s.rendering != nil && f.face.rendering != rend {
+				f.face.rendering = rend
+				changed = true
+			}
+			if changed {
+				atomic.StoreUint64(&f.faceCache, 0)
+			}
 		}
 	}
 	if len(s.fonts) >= 1024 {

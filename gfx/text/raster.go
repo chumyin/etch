@@ -65,19 +65,16 @@ var linear = func() (t [256]float32) {
 }()
 
 type glyphKey struct {
-	face     glyphFaceKey
-	font     *Font
-	id       uint32
-	scale    uint32 // pixels per DIP, in 1/256
-	subX     uint8  // the position within a pixel, of placement.n
-	shade    Shade
-	subpixel bool
-	// stroke is the width of a stroke of the glyph's outline in 1/16
-	// pixels (StrokeGlyph), 0 for the glyph itself; shadow is 1 + the
-	// standard deviation of the blur of its shadow in 1/16 pixels
-	// (ShadowGlyph), 0 for none.
-	stroke uint16
-	shadow uint16
+	faceID    uint32
+	id        uint32
+	scale     uint32 // pixels per DIP, in 1/256
+	stroke    uint16
+	shadow    uint16
+	subX      uint8 // the position within a pixel, of placement.n
+	shade     Shade
+	subpixel  bool
+	faceFlags uint8 // bit 0: shaded, bit 1: thickens, bit 2: color
+	font      *Font // non-nil only when faceID == 0 (!f.face.valid)
 }
 
 // placement is how the system's text stack places glyphs of a font at a
@@ -89,10 +86,11 @@ type placement struct {
 }
 
 type placeKey struct {
-	face     glyphFaceKey
-	font     *Font
-	scale    uint32
-	subpixel bool
+	faceID    uint32
+	scale     uint32
+	faceFlags uint8
+	subpixel  bool
+	font      *Font
 }
 
 // GlyphImage is a rasterized glyph or shape mask stored in a paged atlas.
@@ -320,8 +318,8 @@ func (s *System) GlyphRetained(f *Font, id uint32, scale float32, shade Shade, o
 	p := s.pool
 	sh := f.shadeFor(shade)
 	subpixel := opaque && p.subpixel.Load()
-	face, fallbackFont := fontCacheKey(f)
-	key := glyphKey{face: face, font: fallbackFont, id: id, scale: uint32(scale*256 + 0.5), shade: sh, subpixel: subpixel}
+	faceID, faceFlags, fallbackFont := p.faceKey(f)
+	key := glyphKey{faceID: faceID, id: id, scale: uint32(scale*256 + 0.5), shade: sh, subpixel: subpixel, faceFlags: faceFlags, font: fallbackFont}
 
 	// Fast shared read path: zero write-lock contention on glyph cache hits.
 	p.mu.RLock()
@@ -381,8 +379,8 @@ func (s *System) glyphRetainedLocked(eng engine, f *Font, id uint32, scale float
 	frame := p.frame.Load()
 	sh := f.shadeFor(shade)
 	subpixel := opaque && p.subpixel.Load()
-	face, fallbackFont := fontCacheKey(f)
-	key := glyphKey{face: face, font: fallbackFont, id: id, scale: uint32(scale*256 + 0.5), shade: sh, subpixel: subpixel}
+	faceID, faceFlags, fallbackFont := p.faceKey(f)
+	key := glyphKey{faceID: faceID, id: id, scale: uint32(scale*256 + 0.5), shade: sh, subpixel: subpixel, faceFlags: faceFlags, font: fallbackFont}
 	if e, ok := p.glyphs[key]; ok {
 		touchEntry(p, e, frame)
 		return e.GlyphImage
@@ -408,8 +406,8 @@ func (s *System) glyph(f *Font, id uint32, scale, x float32, shade Shade, opaque
 		sh := f.shadeFor(shade)
 		subpixel := opaque && p.subpixel.Load()
 		if q, _, carry, known := s.placeCached(f, scale, subpixel, x); known {
-			face, fallbackFont := fontCacheKey(f)
-			key := glyphKey{face: face, font: fallbackFont, id: id, scale: uint32(scale*256 + 0.5), subX: uint8(q), shade: sh, subpixel: subpixel}
+			faceID, faceFlags, fallbackFont := p.faceKey(f)
+			key := glyphKey{faceID: faceID, id: id, scale: uint32(scale*256 + 0.5), subX: uint8(q), shade: sh, subpixel: subpixel, faceFlags: faceFlags, font: fallbackFont}
 			if e, ok := p.glyphs[key]; ok {
 				touchEntry(p, e, frame)
 				g := e.GlyphImage
@@ -453,8 +451,8 @@ func (s *System) glyphLocked(eng engine, f *Font, id uint32, scale, x float32, s
 	shade = f.shadeFor(shade)
 	subpixel := opaque && p.subpixel.Load()
 	q, n, carry := s.placeWith(eng, f, scale, subpixel, x)
-	face, fallbackFont := fontCacheKey(f)
-	key := glyphKey{face: face, font: fallbackFont, id: id, scale: uint32(scale*256 + 0.5), subX: uint8(q), shade: shade, subpixel: subpixel, stroke: stroke, shadow: shadow}
+	faceID, faceFlags, fallbackFont := p.faceKey(f)
+	key := glyphKey{faceID: faceID, id: id, scale: uint32(scale*256 + 0.5), subX: uint8(q), shade: shade, subpixel: subpixel, stroke: stroke, shadow: shadow, faceFlags: faceFlags, font: fallbackFont}
 	var g GlyphImage
 	if e, ok := p.glyphs[key]; ok {
 		touchEntry(p, e, frame)
@@ -504,8 +502,8 @@ func resolveSubpixelPos(pl placement, x float32) (q, n int, carry float32) {
 
 func (s *System) placeCached(f *Font, scale float32, subpixel bool, x float32) (q, n int, carry float32, ok bool) {
 	p := s.pool
-	face, fallbackFont := fontCacheKey(f)
-	pk := placeKey{face, fallbackFont, uint32(scale*256 + 0.5), subpixel}
+	faceID, faceFlags, fallbackFont := p.faceKey(f)
+	pk := placeKey{faceID: faceID, scale: uint32(scale*256 + 0.5), faceFlags: faceFlags, subpixel: subpixel, font: fallbackFont}
 	pl, ok := p.places[pk]
 	if !ok {
 		return 0, 1, 0, false
@@ -523,8 +521,8 @@ func (s *System) place(f *Font, scale float32, subpixel bool, x float32) (q, n i
 
 func (s *System) placeWith(eng engine, f *Font, scale float32, subpixel bool, x float32) (q, n int, carry float32) {
 	p := s.pool
-	face, fallbackFont := fontCacheKey(f)
-	pk := placeKey{face, fallbackFont, uint32(scale*256 + 0.5), subpixel}
+	faceID, faceFlags, fallbackFont := p.faceKey(f)
+	pk := placeKey{faceID: faceID, scale: uint32(scale*256 + 0.5), faceFlags: faceFlags, subpixel: subpixel, font: fallbackFont}
 	pl, ok := p.places[pk]
 	if !ok {
 		pl.n, pl.round = eng.positions(f, scale, subpixel)

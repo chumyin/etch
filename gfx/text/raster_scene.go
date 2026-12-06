@@ -109,7 +109,8 @@ func (s *System) appendLinePrimitivesSpanned(dst []scene.Primitive, line *Line, 
 
 	var (
 		lastFont     *Font
-		face         glyphFaceKey
+		faceID       uint32
+		faceFlags    uint8
 		fallbackFont *Font
 		sh           Shade
 		subpixel     bool
@@ -129,9 +130,9 @@ func (s *System) appendLinePrimitivesSpanned(dst []scene.Primitive, line *Line, 
 			atomic.StoreUint64(&f.lastUsed, s.fontUseSeq.Add(1))
 			sh = f.shadeFor(shade)
 			subpixel = subpixelAllowed
-			face, fallbackFont = fontCacheKey(f)
+			faceID, faceFlags, fallbackFont = p.faceKey(f)
 		}
-		key := glyphKey{face: face, font: fallbackFont, id: gl.ID, scale: scaledQ, shade: sh, subpixel: subpixel}
+		key := glyphKey{faceID: faceID, id: gl.ID, scale: scaledQ, shade: sh, subpixel: subpixel, faceFlags: faceFlags, font: fallbackFont}
 		var img GlyphImage
 		if entry, ok := p.glyphs[key]; ok {
 			touchEntry(p, entry, frame)

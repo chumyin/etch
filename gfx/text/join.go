@@ -103,15 +103,16 @@ func (s *System) GlyphRun(f *Font, ids []uint32, xs []float32, scale float32, sh
 		key.WriteByte('+')
 		key.WriteString(strconv.Itoa(q))
 	}
-	face, fallbackFont := fontCacheKey(f)
-	fk := runFaceKey{face: face, font: fallbackFont}
+	faceID, faceFlags, fallbackFont := s.pool.faceKey(f)
+	fk := runFaceKey{faceID: faceID, faceFlags: faceFlags, font: fallbackFont}
 	g, _ := s.compositeGlyphRunLocked(fk, key.String(), f, ids, gs, xs, origin, scale, shade, opaque, false)
 	return g
 }
 
 type runFaceKey struct {
-	face glyphFaceKey
-	font *Font
+	faceID    uint32
+	faceFlags uint8
+	font      *Font
 }
 
 // GlyphRunRetained returns a translation-invariant joined glyph run for retained
@@ -147,8 +148,8 @@ func (s *System) GlyphRunRetained(f *Font, ids []uint32, xs []float32, scale flo
 		keyBuf = append(keyBuf, '@')
 		keyBuf = strconv.AppendInt(keyBuf, int64(int(r)), 10)
 	}
-	face, fallbackFont := fontCacheKey(f)
-	fk := runFaceKey{face: face, font: fallbackFont}
+	faceID, faceFlags, fallbackFont := p.faceKey(f)
+	fk := runFaceKey{faceID: faceID, faceFlags: faceFlags, font: fallbackFont}
 
 	p.mu.RLock()
 	if e, ok := p.runs[fk][string(keyBuf)]; ok {
