@@ -333,6 +333,18 @@ func AnimateFloatSnap(c *Ctx, target float32, snap bool, spec SpringSpec) float3
 	return c.acquireScopeSpring(target, target, snap, spec)
 }
 
+// AnimateFloatFrom creates a scope-bound spring seeded at initial when first mounted
+// and animates smoothly to target.
+func AnimateFloatFrom(c *Ctx, initial, target float32, spec SpringSpec) float32 {
+	if c == nil || c.v == nil || c.v.surf == nil {
+		if c != nil {
+			c.hasNextKey = false
+		}
+		return target
+	}
+	return c.acquireScopeSpring(initial, target, false, spec)
+}
+
 // Tween creates or retargets a motion.Tween track animating from -> to.
 func Tween(c *Ctx, from, to float32, spec TweenSpec) Float {
 	if c == nil || c.v == nil || c.v.surf == nil {

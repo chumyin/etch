@@ -69,6 +69,7 @@ type MenuOpts struct {
 // ContextMenuOpts configures a headless ContextMenu attached to a target region.
 type ContextMenuOpts struct {
 	Open            *ui.State[bool]
+	Focusable       *bool // nil defaults to true
 	ZOrder          int32
 	Transition      motion.TransitionSpec
 	CloseOnSelect   *bool
@@ -752,6 +753,7 @@ func renderMenuPanel(c *ui.Ctx, st ui.PresenceState, cfg menuPanelCfg) {
 					Role:         role,
 					Label:        it.Label,
 					KeyShortcuts: it.Shortcut,
+					TestID:       it.ID,
 					States:       states,
 					HasPopup:     hasPopup,
 					PosInSet:     posInSet,

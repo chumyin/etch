@@ -28,6 +28,7 @@ type TextInputRenderState struct {
 	ReadOnly       bool
 	Invalid        bool
 	Buffer         *TextBuffer
+	OnTextLayout   func(bounds geom.RectF)
 }
 
 // TextInputOpts configures a pure headless single-line edit.TextInput.
@@ -56,6 +57,7 @@ type TextInputOpts struct {
 	OnCancel         func()
 	OnFocus          func(visible bool)
 	OnBlur           func()
+	OnKeyDown        func(*ui.InputEvent)
 	ReadClipboard    func() string
 	WriteClipboard   func(string)
 	Render           func(c *ui.Ctx, st TextInputRenderState)
@@ -659,6 +661,14 @@ func TextInput(c *ui.Ctx, value *ui.State[string], opts ...TextInputOpts) ui.Han
 				if o.Disabled {
 					return
 				}
+				if o.OnKeyDown != nil {
+					o.OnKeyDown(ev)
+					if ev.Handled() {
+						ctrl.ensureSingleLineCaretVisible()
+						syncIME()
+						return
+					}
+				}
 				switch ev.Key {
 				case input.KeyEnter:
 					if o.OnSubmit != nil {
@@ -740,6 +750,11 @@ func TextInput(c *ui.Ctx, value *ui.State[string], opts ...TextInputOpts) ui.Han
 						ReadOnly:       o.ReadOnly,
 						Invalid:        o.Invalid,
 						Buffer:         buf,
+						OnTextLayout: func(bounds geom.RectF) {
+							ctrl.textBounds = bounds
+							ctrl.hasTextBounds = true
+							ctrl.updateOrigin()
+						},
 					})
 					return
 				}

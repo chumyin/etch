@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/gfx/text"
 	"github.com/ekesti/etch/kit/edit"
 	"github.com/ekesti/etch/sys/input"
@@ -313,5 +314,61 @@ func TestTextInputPasswordAndAccessActions(t *testing.T) {
 	tv.SendEvent(input.SurfaceEvent{Kind: input.AccessAction, ID: pwNode.ID, Action: input.AccessInsertText, Text: "pw"})
 	if val.Peek() != "pw2" {
 		t.Fatalf("AccessSelectText+AccessInsertText -> %q, want pw2", val.Peek())
+	}
+}
+
+func TestTextInputOnKeyDownInterceptAndCustomTextLayout(t *testing.T) {
+	t.Parallel()
+	val := ui.NewState("hello")
+	buf := edit.NewTextBuffer("hello")
+	var intercepted []input.Key
+	var fieldKey ui.NodeKey
+
+	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+		fieldKey = edit.TextInput(c.KeyStr("q"), val, edit.TextInputOpts{
+			Buffer: buf,
+			Style:  text.Style{Size: 14},
+			OnKeyDown: func(ev *ui.InputEvent) {
+				intercepted = append(intercepted, ev.Key)
+				if ev.Key == input.KeyUp || ev.Key == input.KeyTab {
+					ev.StopPropagation()
+				}
+			},
+			Render: func(c *ui.Ctx, st edit.TextInputRenderState) {
+				ui.RichText(c, ui.TextSpan{Text: st.DisplayText}).
+					TextStyle(ui.TextStyle{Size: 14}).
+					OnLayout(func(bounds, _ geom.RectF) {
+						if st.OnTextLayout != nil {
+							st.OnTextLayout(bounds)
+						}
+					})
+			},
+		}).Size(ui.Px(200), ui.Px(32)).PadXY(8, 6).Key()
+	}, uitest.TestViewOptions{Width: 240, Height: 60, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatalf("NewTestView: %v", err)
+	}
+	defer tv.Close()
+	tv.StepFrame(0)
+
+	tv.View.Focus(fieldKey)
+	st := tv.Harness.TextInputState()
+	// KeyUp handled in OnKeyDown must not be swallowed into Home by TextInput.
+	buf.SetSelectionRunes(3, 3)
+	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyUp})
+	if st.Client.Selection().Caret() != 3 {
+		t.Fatalf("expected KeyUp intercepted by OnKeyDown to leave caret at 3, got %d", st.Client.Selection().Caret())
+	}
+	// KeyTab handled in OnKeyDown must not move focus away from field.
+	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyTab})
+	if !tv.View.IsFocused(fieldKey) {
+		t.Fatal("expected KeyTab intercepted by OnKeyDown to keep focus on TextInput")
+	}
+	// Click inside custom OnTextLayout bounds positions caret accurately near end of "hello".
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 90, Y: 16})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 90, Y: 16, Button: 0, Clicks: 1})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 90, Y: 16, Button: 0})
+	if got := st.Client.Selection().Caret(); got != 5 {
+		t.Fatalf("expected click at end of custom RichText to set caret=5, got %d (intercepted=%v)", got, intercepted)
 	}
 }

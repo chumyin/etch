@@ -175,3 +175,26 @@ func TestSpringStatePanZeroGoRebuildAndPreservedHandlers(t *testing.T) {
 		t.Fatalf("SpringState settle caused %d unexpected Go rebuild(s)", builds-baseBuilds)
 	}
 }
+
+func TestAnimateFloatFromAndSnapJump(t *testing.T) {
+	t.Parallel()
+	var vals []float32
+	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+		v := ui.AnimateFloatFrom(c.KeyStr("slide"), 100, 0, ui.SpringSpec{Stiffness: 300, Damping: 35, Mass: 1})
+		vals = append(vals, v)
+	}, uitest.TestViewOptions{Width: 100, Height: 60, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatalf("NewTestView: %v", err)
+	}
+	defer tv.Close()
+	tv.StepFrame(0)
+	if len(vals) == 0 || vals[0] != 100 {
+		t.Fatalf("initial AnimateFloatFrom value = %v, want 100", vals)
+	}
+	tv.StepFrame(16 * time.Millisecond)
+	tv.StepFrame(16 * time.Millisecond)
+	last := vals[len(vals)-1]
+	if !(last < 100 && last > 0) {
+		t.Fatalf("expected spring value strictly between 0 and 100 after stepping, got %v", last)
+	}
+}

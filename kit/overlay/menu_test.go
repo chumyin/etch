@@ -561,3 +561,55 @@ func TestEditMenuItems(t *testing.T) {
 		t.Fatalf("ran = %v, want [paste selectAll]", ran)
 	}
 }
+
+func TestContextMenuNonFocusableAndItemID(t *testing.T) {
+	t.Parallel()
+	nonFocusable := false
+	var targetKey, otherKey ui.NodeKey
+
+	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+		ui.Col(c).Size(ui.Fill, ui.Fill).Body(func() {
+			otherKey = ui.Box(c.KeyStr("other")).Size(ui.Px(120), ui.Px(30)).Focusable().Key()
+			overlay.ContextMenu(c.KeyStr("bg"),
+				[]overlay.MenuItem{{ID: "action-one", Kind: overlay.MenuAction, Label: "One"}},
+				func(c *ui.Ctx, h ui.Handle) {
+					targetKey = h.Key()
+					h.Size(ui.Px(200), ui.Px(120))
+				},
+				func(c *ui.Ctx, h ui.Handle, item overlay.MenuItem, _ overlay.MenuRenderItemState) {
+					h.Size(ui.Fill, ui.Px(26)).Body(func() {
+						ui.Text(c, item.Label, text.Style{Size: 13})
+					})
+				},
+				overlay.ContextMenuOpts{
+					Focusable: &nonFocusable,
+					RenderContainer: func(c *ui.Ctx, h ui.Handle, _ ui.PresenceState) {
+						h.Size(ui.Px(100), ui.Hug)
+					},
+				},
+			)
+		})
+	}, uitest.TestViewOptions{Width: 240, Height: 180, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatalf("NewTestView: %v", err)
+	}
+	defer tv.Close()
+	tv.StepFrame(0)
+
+	tv.View.Focus(otherKey)
+	// Clicking non-focusable ContextMenu target does not steal focus.
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 40, Y: 60})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 40, Y: 60, Button: 0, Clicks: 1})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 40, Y: 60, Button: 0})
+	if tv.View.IsFocused(targetKey) {
+		t.Fatal("non-focusable ContextMenu target must not become focused")
+	}
+
+	// Right-click opens menu with TestID propagated from MenuItem.ID.
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 40, Y: 60, Button: 2, Clicks: 1})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 40, Y: 60, Button: 2})
+	tv.Settle(30)
+	if _, ok := tv.FindByTestID("action-one"); !ok {
+		t.Fatal("expected menu item with TestID action-one")
+	}
+}

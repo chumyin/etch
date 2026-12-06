@@ -79,8 +79,11 @@ func ContextMenu(
 		}
 
 		targetKey := c.KeyStrID("target")
-		targetH := ui.Box(c.KeyStr("target")).
-			Focusable().
+		targetH := ui.Box(c.KeyStr("target"))
+		if boolDefault(o.Focusable, true) {
+			targetH = targetH.Focusable()
+		}
+		targetH = targetH.
 			OnLayout(func(bounds, _ geom.RectF) {
 				slot.targetBounds = bounds
 			}).
