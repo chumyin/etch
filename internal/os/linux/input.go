@@ -930,7 +930,7 @@ func (b *Backend) onTextInputLeave(_ core.Surface) {
 
 func (b *Backend) onTextInputDone(ev wlime.Event) {
 	w := b.textInputFocus
-	if w == nil || w.h == nil || w.closed {
+	if w == nil || w.h == nil || w.closed || b.modalBlocksWindow(w) {
 		return
 	}
 	b.imeInDone = true
