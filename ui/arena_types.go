@@ -587,6 +587,7 @@ type scopeSlot struct {
 	parent          ScopeID
 	key             NodeKey
 	fn              func(*Ctx)
+	forRun          func(*Ctx, any)
 	forBox          any
 	inheritedCtx    []contextEntry
 	unsubs          []scopeSubSlot
@@ -602,6 +603,20 @@ type scopeSlot struct {
 	presenceIndex   map[NodeKey]int
 	presenceCursor  int
 	presencePosOrd  uint32
+}
+
+func (ss *scopeSlot) hasBuilder() bool {
+	return ss.fn != nil || ss.forRun != nil
+}
+
+func (ss *scopeSlot) callBuilder(c *Ctx) {
+	if ss.forRun != nil {
+		ss.forRun(c, ss.forBox)
+		return
+	}
+	if ss.fn != nil {
+		ss.fn(c)
+	}
 }
 
 type useSlot struct {

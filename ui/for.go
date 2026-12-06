@@ -17,11 +17,34 @@ func For[T any, K comparable](c *Ctx, items []T, keyFn func(T) K, render func(*C
 	parentScope := c.curScope
 	ctxStack := c.ctxStack
 	force := c.forceRebuild
+	var forRun func(*Ctx, any)
+	getForRun := func() func(*Ctx, any) {
+		if forRun == nil {
+			forRun = func(c *Ctx, box any) {
+				render(c, box.(*forItemBox[T]).item)
+			}
+		}
+		return forRun
+	}
+	var boxSlab []forItemBox[T]
+	allocBox := func(rem int, item T) *forItemBox[T] {
+		if len(boxSlab) == 0 {
+			n := min(rem, 64)
+			if n < 1 {
+				n = 1
+			}
+			boxSlab = make([]forItemBox[T], n)
+		}
+		b := &boxSlab[0]
+		boxSlab = boxSlab[1:]
+		b.item = item
+		return b
+	}
 
 	for i := range items {
 		item := items[i]
 		nk := deriveComparableKey(parentScope, keyFn(item))
-		id := v.reconcileChild(parentNode, nk, nodeScope)
+		id, _ := v.reconcileChild(parentNode, nk, nodeScope)
 		n := &v.nodes[id]
 
 		scID := n.ownedScope
@@ -29,8 +52,9 @@ func For[T any, K comparable](c *Ctx, items []T, keyFn func(T) K, render func(*C
 			ss := &v.scopes[scID]
 			box, ok := ss.forBox.(*forItemBox[T])
 			if !ok {
-				box = &forItemBox[T]{item: item}
+				box = allocBox(len(items)-i, item)
 				ss.forBox = box
+				ss.forRun = nil
 				ss.fn = nil
 			} else {
 				box.item = item
@@ -38,12 +62,8 @@ func For[T any, K comparable](c *Ctx, items []T, keyFn func(T) K, render func(*C
 			if !ss.dirty && !force && contextsEqual(ss.inheritedCtx, ctxStack) {
 				continue
 			}
-			if ss.fn == nil {
-				b := box
-				ss.fn = func(c *Ctx) {
-					render(c, b.item)
-				}
-			}
+			ss.forRun = getForRun()
+			ss.fn = nil
 			if !contextsEqual(ss.inheritedCtx, ctxStack) {
 				ss.inheritedCtx = append(ss.inheritedCtx[:0], ctxStack...)
 				ss.dirty = true
@@ -66,11 +86,10 @@ func For[T any, K comparable](c *Ctx, items []T, keyFn func(T) K, render func(*C
 		if len(ctxStack) > 0 {
 			ss.inheritedCtx = append(ss.inheritedCtx[:0], ctxStack...)
 		}
-		box := &forItemBox[T]{item: item}
+		box := allocBox(len(items)-i, item)
 		ss.forBox = box
-		ss.fn = func(c *Ctx) {
-			render(c, box.item)
-		}
+		ss.forRun = getForRun()
+		ss.fn = nil
 		v.runScopeBuild(c, scID, false)
 	}
 }

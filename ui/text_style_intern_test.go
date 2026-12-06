@@ -258,3 +258,110 @@ func TestTextPreLayoutGridWrappedCacheParity(t *testing.T) {
 		t.Fatalf("LayoutsMade = %d, want %d (Grid wrapped text shaped more than once)", got, count)
 	}
 }
+
+func TestBuildForSharedBuilderReactiveAndReorder(t *testing.T) {
+	t.Parallel()
+	type rowItem struct {
+		id    int
+		label string
+	}
+	list := NewState([]rowItem{{1, "alpha"}, {2, "beta"}, {3, "gamma"}})
+	item2Count := NewState(10)
+	rootBuilds := 0
+	itemBuilds := map[int]int{}
+
+	tv, err := NewTestView(func(c *Ctx) {
+		rootBuilds++
+		items := list.Get(c)
+		Col(c).Size(Px(240), Px(200)).Body(func() {
+			For(c, items, func(it rowItem) int { return it.id }, func(c *Ctx, it rowItem) {
+				itemBuilds[it.id]++
+				txt := it.label
+				if it.id == 2 {
+					txt = fmt.Sprintf("%s:%d", it.label, item2Count.Get(c))
+				}
+				Text(c.KeyStr("lbl"), txt, text.Style{Size: 13})
+			})
+		})
+	}, TestViewOptions{Width: 240, Height: 200, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatalf("NewTestView: %v", err)
+	}
+	defer tv.Close()
+
+	tv.StepFrame(0)
+	if rootBuilds != 1 || itemBuilds[1] != 1 || itemBuilds[2] != 1 || itemBuilds[3] != 1 {
+		t.Fatalf("initial builds unexpected: root=%d items=%+v", rootBuilds, itemBuilds)
+	}
+
+	// Reactive update inside item 2 only must invoke ss.callBuilder via shared forRun without rebuilding siblings or root.
+	item2Count.Set(42)
+	tv.StepFrame(16 * time.Millisecond)
+	if rootBuilds != 1 || itemBuilds[1] != 1 || itemBuilds[2] != 2 || itemBuilds[3] != 1 {
+		t.Fatalf("after item2 State update builds unexpected: root=%d items=%+v", rootBuilds, itemBuilds)
+	}
+	colID := tv.View.nodes[tv.View.rootNode].firstChild
+	item2ID := tv.View.nodes[tv.View.nodes[colID].firstChild].nextSibling
+	item2Scope := tv.View.nodes[item2ID].ownedScope
+	if nid := tv.View.keyToNode[deriveStrKey(item2Scope, "lbl")]; nid == 0 || tv.View.coldTexts[tv.View.nodes[nid].coldText].str != "beta:42" {
+		t.Fatalf("item2 label text did not update via forRun: nid=%d", nid)
+	}
+
+	// Reorder and drop item 3 cleanly reuses item 1 & 2 with zero extra builds.
+	list.Set([]rowItem{{2, "beta"}, {1, "alpha"}, {4, "delta"}})
+	tv.StepFrame(32 * time.Millisecond)
+	if rootBuilds != 2 || itemBuilds[1] != 1 || itemBuilds[2] != 2 || itemBuilds[4] != 1 {
+		t.Fatalf("after reorder builds unexpected: root=%d items=%+v", rootBuilds, itemBuilds)
+	}
+	if err := tv.AuditParity(0); err != nil {
+		t.Fatalf("AuditParity: %v", err)
+	}
+}
+
+func TestTextStyleCacheCollisionsAndHits(t *testing.T) {
+	t.Parallel()
+	v := &View{textStyles: make([]textStyleEntry, 1)}
+	var entries []textStyleEntry
+	var ids []uint32
+	for i := range 24 {
+		e := textStyleEntry{
+			style: text.Style{
+				Family: fmt.Sprintf("Family-%d", i%3),
+				Size:   float32(10 + i),
+				Weight: 400 + (i%4)*100,
+				Italic: i%2 == 1,
+			},
+			opts: TextOpts{
+				MaxLines: i % 5,
+				NoWrap:   i%3 == 0,
+				Ellipsis: [...]string{"", "...", "…"}[i%3],
+				Align:    text.Align(i % 3),
+			},
+		}
+		id := v.internTextStyle(e.style, e.opts)
+		if id == 0 {
+			t.Fatalf("entry %d got idx 0", i)
+		}
+		entries = append(entries, e)
+		ids = append(ids, id)
+	}
+	for i, e := range entries {
+		if got := v.internTextStyle(e.style, e.opts); got != ids[i] {
+			t.Fatalf("style %d re-intern = %d, want %d", i, got, ids[i])
+		}
+	}
+}
+
+func TestDeriveOrdinalKeyParity(t *testing.T) {
+	t.Parallel()
+	for _, sc := range []ScopeID{1, 2, 17, 1024} {
+		base := fnvMixByte(fnvMixU32(fnvOffset64, uint32(sc)), 0)
+		for ord := uint32(1); ord <= 128; ord++ {
+			got := deriveOrdinalKey(base, ord)
+			want := deriveNodeKey(sc, nil, ord)
+			if got != want {
+				t.Fatalf("scope=%d ord=%d: deriveOrdinalKey=%d != deriveNodeKey=%d", sc, ord, got, want)
+			}
+		}
+	}
+}

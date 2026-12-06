@@ -65,7 +65,7 @@ func (v *View) onBuild(s *engine.Surface, dirty input.DirtyScope) {
 				continue
 			}
 			ss := &v.scopes[scID]
-			if ss.alive && ss.dirty && ss.fn != nil && ss.node != 0 {
+			if ss.alive && ss.dirty && ss.hasBuilder() && ss.node != 0 {
 				v.scopeRunBuf = append(v.scopeRunBuf, scID)
 			}
 		}
@@ -86,7 +86,7 @@ func (v *View) onBuild(s *engine.Surface, dirty input.DirtyScope) {
 
 		for _, scID := range v.scopeRunBuf {
 			ss := &v.scopes[scID]
-			if !ss.alive || !ss.dirty || ss.fn == nil || ss.node == 0 {
+			if !ss.alive || !ss.dirty || !ss.hasBuilder() || ss.node == 0 {
 				continue
 			}
 			baseDepth := len(v.ctx.ctxStack)
@@ -111,138 +111,156 @@ func (v *View) runScopeBuild(c *Ctx, scID ScopeID, force bool) {
 	prevUses := len(ss.uses)
 	prevMots := len(ss.motions)
 	prevPres := len(ss.presences)
-	for i := range ss.unsubs {
-		ss.unsubs[i].used = false
-	}
-	for i := range ss.uses {
-		ss.uses[i].used = false
-	}
-	for i := range ss.motions {
-		ss.motions[i].used = false
-	}
-	for i := range ss.presences {
-		ss.presences[i].used = false
+	if prevUnsubs|prevUses|prevMots|prevPres != 0 {
+		for i := range ss.unsubs {
+			ss.unsubs[i].used = false
+		}
+		for i := range ss.uses {
+			ss.uses[i].used = false
+		}
+		for i := range ss.motions {
+			ss.motions[i].used = false
+		}
+		for i := range ss.presences {
+			ss.presences[i].used = false
+		}
 	}
 
 	prevScope := c.curScope
+	prevOrdBase := c.curScopeOrdBase
 	prevForce := c.forceRebuild
 	c.curScope = scID
+	c.curScopeOrdBase = fnvMixByte(fnvMixU32(fnvOffset64, uint32(scID)), 0)
 	c.forceRebuild = force
 
 	v.pushParent(c, ss.node)
 	if v.dev != nil {
 		etch.DevParamEnterBuild()
-		ss.fn(c)
+		ss.callBuilder(c)
 		etch.DevParamExitBuild()
 	} else {
-		ss.fn(c)
+		ss.callBuilder(c)
 	}
 	c.hasNextKey = false
 	v.popParent(c)
 
-	// Trim conditional State[T].Get subscriptions that were not read in this build.
-	outUnsubs := ss.unsubs[:0]
-	for i := range ss.unsubs {
-		if ss.unsubs[i].used {
-			outUnsubs = append(outUnsubs, ss.unsubs[i])
-		} else if ss.unsubs[i].unsub != nil {
-			ss.unsubs[i].unsub(v, scID)
-		}
-	}
-	if len(outUnsubs) < prevUnsubs {
-		clear(ss.unsubs[len(outUnsubs):prevUnsubs])
-	}
-	ss.unsubs = outUnsubs
-
-	// Deterministically dispose unused Use[T] slots in this scope.
-	outUses := ss.uses[:0]
-	for i := range ss.uses {
-		if ss.uses[i].used {
-			outUses = append(outUses, ss.uses[i])
-		} else if ss.uses[i].dispose != nil {
-			ss.uses[i].dispose()
-		}
-	}
-	if len(outUses) < prevUses {
-		clear(ss.uses[len(outUses):prevUses])
-		if ss.useIndex != nil {
-			clear(ss.useIndex)
-			if len(outUses) > 8 {
-				for i := range outUses {
-					ss.useIndex[outUses[i].key] = i
+	if prevUnsubs|prevUses|prevMots|prevPres != 0 || len(ss.unsubs)|len(ss.uses)|len(ss.motions)|len(ss.presences) != 0 {
+		if len(ss.unsubs) > 0 || prevUnsubs > 0 {
+			// Trim conditional State[T].Get subscriptions that were not read in this build.
+			outUnsubs := ss.unsubs[:0]
+			for i := range ss.unsubs {
+				if ss.unsubs[i].used {
+					outUnsubs = append(outUnsubs, ss.unsubs[i])
+				} else if ss.unsubs[i].unsub != nil {
+					ss.unsubs[i].unsub(v, scID)
 				}
-			} else {
-				ss.useIndex = nil
 			}
+			if len(outUnsubs) < prevUnsubs {
+				clear(ss.unsubs[len(outUnsubs):prevUnsubs])
+			}
+			ss.unsubs = outUnsubs
 		}
-	}
-	ss.uses = outUses
 
-	// Release unused motion tracks pinned to this scope.
-	mot := v.surf.Motion()
-	outMots := ss.motions[:0]
-	var releasedL1 bool
-	var releasedAny bool
-	for i := range ss.motions {
-		if ss.motions[i].used {
-			outMots = append(outMots, ss.motions[i])
-		} else if mot != nil && ss.motions[i].track.IsValid() {
-			if !releasedAny {
-				releasedL1 = v.surf.LockL1()
-				releasedAny = true
-			}
-			mot.Release(ss.motions[i].track)
-		}
-	}
-	if releasedAny {
-		v.surf.UnlockL1(releasedL1)
-	}
-	if len(outMots) < prevMots {
-		clear(ss.motions[len(outMots):prevMots])
-		if ss.motionIndex != nil {
-			clear(ss.motionIndex)
-			if len(outMots) > 8 {
-				for i := range outMots {
-					ss.motionIndex[outMots[i].key] = i
+		if len(ss.uses) > 0 || prevUses > 0 {
+			// Deterministically dispose unused Use[T] slots in this scope.
+			outUses := ss.uses[:0]
+			for i := range ss.uses {
+				if ss.uses[i].used {
+					outUses = append(outUses, ss.uses[i])
+				} else if ss.uses[i].dispose != nil {
+					ss.uses[i].dispose()
 				}
-			} else {
-				ss.motionIndex = nil
 			}
+			if len(outUses) < prevUses {
+				clear(ss.uses[len(outUses):prevUses])
+				if ss.useIndex != nil {
+					clear(ss.useIndex)
+					if len(outUses) > 8 {
+						for i := range outUses {
+							ss.useIndex[outUses[i].key] = i
+						}
+					} else {
+						ss.useIndex = nil
+					}
+				}
+			}
+			ss.uses = outUses
 		}
-	}
-	ss.motions = outMots
 
-	// Release unused Presence slots pinned to this scope.
-	outPres := ss.presences[:0]
-	for i := range ss.presences {
-		if ss.presences[i].used {
-			outPres = append(outPres, ss.presences[i])
-		} else {
-			if ss.presences[i].childScope != 0 {
-				v.setScopeExitingPresence(ss.presences[i].childScope, false)
-			}
-			if mot != nil && ss.presences[i].track.IsValid() {
-				mot.Release(ss.presences[i].track)
-			}
-		}
-	}
-	if len(outPres) < prevPres {
-		clear(ss.presences[len(outPres):prevPres])
-		if ss.presenceIndex != nil {
-			clear(ss.presenceIndex)
-			if len(outPres) > 8 {
-				for i := range outPres {
-					ss.presenceIndex[outPres[i].key] = i
+		if len(ss.motions) > 0 || prevMots > 0 {
+			// Release unused motion tracks pinned to this scope.
+			outMots := ss.motions[:0]
+			var releasedL1 bool
+			var releasedAny bool
+			for i := range ss.motions {
+				if ss.motions[i].used {
+					outMots = append(outMots, ss.motions[i])
+				} else if ss.motions[i].track.IsValid() {
+					if mot := v.surf.Motion(); mot != nil {
+						if !releasedAny {
+							releasedL1 = v.surf.LockL1()
+							releasedAny = true
+						}
+						mot.Release(ss.motions[i].track)
+					}
 				}
-			} else {
-				ss.presenceIndex = nil
 			}
+			if releasedAny {
+				v.surf.UnlockL1(releasedL1)
+			}
+			if len(outMots) < prevMots {
+				clear(ss.motions[len(outMots):prevMots])
+				if ss.motionIndex != nil {
+					clear(ss.motionIndex)
+					if len(outMots) > 8 {
+						for i := range outMots {
+							ss.motionIndex[outMots[i].key] = i
+						}
+					} else {
+						ss.motionIndex = nil
+					}
+				}
+			}
+			ss.motions = outMots
+		}
+
+		if len(ss.presences) > 0 || prevPres > 0 {
+			// Release unused Presence slots pinned to this scope.
+			outPres := ss.presences[:0]
+			for i := range ss.presences {
+				if ss.presences[i].used {
+					outPres = append(outPres, ss.presences[i])
+				} else {
+					if ss.presences[i].childScope != 0 {
+						v.setScopeExitingPresence(ss.presences[i].childScope, false)
+					}
+					if ss.presences[i].track.IsValid() {
+						if mot := v.surf.Motion(); mot != nil {
+							mot.Release(ss.presences[i].track)
+						}
+					}
+				}
+			}
+			if len(outPres) < prevPres {
+				clear(ss.presences[len(outPres):prevPres])
+				if ss.presenceIndex != nil {
+					clear(ss.presenceIndex)
+					if len(outPres) > 8 {
+						for i := range outPres {
+							ss.presenceIndex[outPres[i].key] = i
+						}
+					} else {
+						ss.presenceIndex = nil
+					}
+				}
+			}
+			ss.presences = outPres
 		}
 	}
-	ss.presences = outPres
 
 	v.markNodeDirty(ss.node, nodeDirtyBuild|nodeDirtyLayout|nodeDirtyCommit)
 	c.curScope = prevScope
+	c.curScopeOrdBase = prevOrdBase
 	c.forceRebuild = prevForce
 	if scID == 1 {
 		v.fullLayoutNeeded = true

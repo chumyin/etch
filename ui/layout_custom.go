@@ -313,7 +313,7 @@ func (v *View) rebuildDirtyScopesInPlace() bool {
 				continue
 			}
 			ss := &v.scopes[scID]
-			if ss.alive && ss.dirty && ss.fn != nil && ss.node != 0 {
+			if ss.alive && ss.dirty && ss.hasBuilder() && ss.node != 0 {
 				v.scopeRunBuf = append(v.scopeRunBuf, scID)
 			}
 		}
@@ -333,7 +333,7 @@ func (v *View) rebuildDirtyScopesInPlace() bool {
 		}
 		for _, scID := range v.scopeRunBuf {
 			ss := &v.scopes[scID]
-			if !ss.alive || !ss.dirty || ss.fn == nil || ss.node == 0 {
+			if !ss.alive || !ss.dirty || !ss.hasBuilder() || ss.node == 0 {
 				continue
 			}
 			baseDepth := len(v.ctx.ctxStack)

@@ -19,13 +19,20 @@ type Handle struct {
 var _ = [1]struct{}{}[unsafe.Sizeof(Handle{})-16]
 
 func newHandle(c *Ctx, kind nodeKind) Handle {
+	h, _ := newHandleFlag(c, kind)
+	return h
+}
+
+func newHandleFlag(c *Ctx, kind nodeKind) (Handle, bool) {
 	if c == nil || c.v == nil || c.curParent == 0 {
-		return Handle{}
+		return Handle{}, false
 	}
 	nk := c.consumeNextKey()
-	id := c.v.reconcileChild(c.curParent, nk, kind)
-	c.v.resetNodePaintOnReuse(id)
-	return Handle{c: c, id: id}
+	id, reused := c.v.reconcileChild(c.curParent, nk, kind)
+	if reused {
+		c.v.resetNodePaintOnReuse(id)
+	}
+	return Handle{c: c, id: id}, reused
 }
 
 // Box creates a generic container / rectangle node.
@@ -65,7 +72,7 @@ func Spacer(c *Ctx) Handle {
 
 // Text creates a retained text leaf bound via engine.TextBlock.
 func Text(c *Ctx, s string, style text.Style) Handle {
-	h := newHandle(c, nodeText)
+	h, reused := newHandleFlag(c, nodeText)
 	if h.id == 0 {
 		return h
 	}
@@ -73,6 +80,12 @@ func Text(c *Ctx, s string, style text.Style) Handle {
 	n := &v.nodes[h.id]
 	ct := v.allocColdText(n)
 	ct.node = h.id
+	if !reused {
+		ct.str = s
+		v.setColdTextStyle(ct, style)
+		ct.dirty = true
+		return h
+	}
 	if ct.st != nil {
 		ct.st.detachLeaf(v, packSlotGen(n.coldText, ct.gen))
 		ct.st = nil

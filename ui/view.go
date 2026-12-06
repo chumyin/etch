@@ -1,6 +1,12 @@
 package ui
 
 import (
+	"math"
+	"sync"
+	"sync/atomic"
+	"time"
+	"unsafe"
+
 	"github.com/ekesti/etch"
 	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/gfx/scene"
@@ -10,10 +16,6 @@ import (
 	"github.com/ekesti/etch/rt/motion"
 	"github.com/ekesti/etch/sys/input"
 	"github.com/ekesti/etch/sys/transfer"
-	"sync"
-	"sync/atomic"
-	"time"
-	"unsafe"
 )
 
 // ViewOptions configures an L2 retained ui.View.
@@ -146,7 +148,8 @@ type View struct {
 	dropFormatsDirty      bool
 	dropFormatsScratch    []transfer.Format
 	lastDropFormats       []transfer.Format
-	keyToNode             map[NodeKey]NodeID
+	keyToNode               map[NodeKey]NodeID
+	hasDuplicateExplicitKey bool
 	coldPaints            []coldPaint
 	freePaints            []uint32
 	coldStatePaints       []coldStatePaint
@@ -179,6 +182,7 @@ type View struct {
 	freeTexts             []uint32
 	textStyles            []textStyleEntry
 	textStyleIndex        map[textStyleEntry]uint32
+	textStyleCache        [16]textStyleCacheSlot
 	windowedTexts         []uint32
 	deferredTexts         []uint32
 	deferredSubtrees      []deferredSubtreeEntry
@@ -270,12 +274,30 @@ type chunkCommitMemo struct {
 	valid  bool
 }
 
+type textStyleCacheSlot struct {
+	entry textStyleEntry
+	idx   uint32
+}
+
 func (v *View) internTextStyle(s text.Style, o TextOpts) uint32 {
 	e := textStyleEntry{style: s, opts: o}
 	if e == (textStyleEntry{}) {
 		return 0
 	}
+	h := math.Float32bits(s.Size) ^ uint32(s.Weight)*0x9e3779b1 ^ uint32(len(s.Family))*0x85ebca77 ^
+		uint32(o.MaxLines)*0xc2b2ae3d ^ uint32(len(o.Ellipsis))*0x27d4eb2f ^ uint32(o.Align)<<8
+	if s.Italic {
+		h ^= 0x10001
+	}
+	if o.NoWrap {
+		h ^= 0x20002
+	}
+	slot := &v.textStyleCache[(h^(h>>4))&15]
+	if slot.idx != 0 && slot.entry == e {
+		return slot.idx
+	}
 	if idx, ok := v.textStyleIndex[e]; ok {
+		*slot = textStyleCacheSlot{entry: e, idx: idx}
 		return idx
 	}
 	idx := uint32(len(v.textStyles))
@@ -284,6 +306,7 @@ func (v *View) internTextStyle(s text.Style, o TextOpts) uint32 {
 		v.textStyleIndex = make(map[textStyleEntry]uint32, 16)
 	}
 	v.textStyleIndex[e] = idx
+	*slot = textStyleCacheSlot{entry: e, idx: idx}
 	return idx
 }
 
@@ -295,6 +318,14 @@ func (v *View) textStyleEntry(ct *coldText) textStyleEntry {
 }
 
 func (v *View) setColdTextStyle(ct *coldText, s text.Style) bool {
+	if ct.styleIdx == 0 {
+		nextIdx := v.internTextStyle(s, TextOpts{})
+		if nextIdx == 0 {
+			return false
+		}
+		ct.styleIdx = nextIdx
+		return true
+	}
 	cur := v.textStyleEntry(ct)
 	if cur.style == s {
 		return false
@@ -347,15 +378,16 @@ func (v *View) setChunkMemo(id NodeID, m chunkCommitMemo) {
 }
 
 func (v *View) delChunkMemo(id NodeID) {
-	if int(id) < len(v.chunkMemos) {
+	if int(id) < len(v.chunkMemos) && v.chunkMemos[id].valid {
 		v.chunkMemos[id] = chunkCommitMemo{}
 	}
 }
 
 // Ctx is passed synchronously during UI scope execution. Main thread only.
 type Ctx struct {
-	v             *View
-	curScope      ScopeID
+	v               *View
+	curScope        ScopeID
+	curScopeOrdBase uint64
 	curParent     NodeID
 	nextKey       NodeKey
 	hasNextKey    bool

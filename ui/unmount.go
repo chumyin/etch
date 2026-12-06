@@ -159,19 +159,23 @@ func (v *View) freeSubtreeRec(id NodeID) {
 		v.freeColdLayer(n)
 	}
 	if n.coldLayout != 0 {
-		v.removeDeferredSubtree(id)
-		cl := &v.coldLayouts[n.coldLayout]
-		if cl.scrollIdx != 0 && v.coldScrolls[cl.scrollIdx].hitSynced {
-			v.removeNodeHitRegion(id)
-			v.coldScrolls[cl.scrollIdx].hitSynced = false
+		if len(v.deferredSubtrees) > 0 {
+			v.removeDeferredSubtree(id)
 		}
-		v.freeColdTransition(id, cl)
-		v.freeColdLayoutExtra(cl)
-		v.freeColdGrid(cl)
-		v.freeColdAnchor(cl)
-		v.freeColdScroll(cl)
-		v.freeColdSticky(cl)
-		v.freeNodeHook(cl)
+		cl := &v.coldLayouts[n.coldLayout]
+		if cl.transIdx|cl.extraIdx|cl.gridIdx|cl.anchorIdx|cl.scrollIdx|cl.stickyIdx|cl.hookIdx != 0 {
+			if cl.scrollIdx != 0 && v.coldScrolls[cl.scrollIdx].hitSynced {
+				v.removeNodeHitRegion(id)
+				v.coldScrolls[cl.scrollIdx].hitSynced = false
+			}
+			v.freeColdTransition(id, cl)
+			v.freeColdLayoutExtra(cl)
+			v.freeColdGrid(cl)
+			v.freeColdAnchor(cl)
+			v.freeColdScroll(cl)
+			v.freeColdSticky(cl)
+			v.freeNodeHook(cl)
+		}
 		*cl = coldLayout{}
 		v.freeLayouts = append(v.freeLayouts, n.coldLayout)
 		n.coldLayout = 0

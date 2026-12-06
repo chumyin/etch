@@ -39,7 +39,7 @@ func scopeWithNodeKey(c *Ctx, nk NodeKey, dirty bool, fn func(*Ctx)) {
 	c.hasNextKey = false
 	v := c.v
 	parentNode := c.curParent
-	id := v.reconcileChild(parentNode, nk, nodeScope)
+	id, _ := v.reconcileChild(parentNode, nk, nodeScope)
 	n := &v.nodes[id]
 
 	scID := n.ownedScope
@@ -62,6 +62,8 @@ func scopeWithNodeKey(c *Ctx, nk NodeKey, dirty bool, fn func(*Ctx)) {
 		ss = &v.scopes[scID]
 	}
 	ss.fn = fn
+	ss.forRun = nil
+	ss.forBox = nil
 
 	// Check if ancestor Context[T] slice changed since last build of this scope.
 	ctxChanged := !contextsEqual(ss.inheritedCtx, c.ctxStack)
@@ -254,6 +256,15 @@ func deriveU64Key(scope ScopeID, k uint64) NodeKey {
 	return NodeKey(h)
 }
 
+func deriveOrdinalKey(scopeBase uint64, ordinal uint32) NodeKey {
+	h := fnvMixU32(scopeBase, ordinal)
+	sum := h | (uint64(ordinal) & 0x1)
+	if sum == 0 {
+		sum = 1
+	}
+	return NodeKey(sum)
+}
+
 func deriveNodeKey(scope ScopeID, salt any, ordinal uint32) NodeKey {
 	h := fnvMixU32(fnvOffset64, uint32(scope))
 	if salt == nil {
@@ -431,16 +442,20 @@ func (v *View) popParent(c *Ctx) {
 	}
 }
 
-func (v *View) reconcileChild(parent NodeID, key NodeKey, kind nodeKind) NodeID {
+func (v *View) reconcileChild(parent NodeID, key NodeKey, kind nodeKind) (NodeID, bool) {
 	if parent == 0 || len(v.ctx.buildFrames) == 0 {
-		return 0
+		return 0, false
 	}
 	c := &v.ctx
 	fr := &c.buildFrames[len(c.buildFrames)-1]
 	explicit := key != 0
 	if !explicit {
 		fr.ordinal++
-		key = deriveNodeKey(c.curScope, nil, fr.ordinal)
+		base := c.curScopeOrdBase
+		if base == 0 {
+			base = fnvMixByte(fnvMixU32(fnvOffset64, uint32(c.curScope)), 0)
+		}
+		key = deriveOrdinalKey(base, fr.ordinal)
 	}
 
 	for fr.oldCursor < fr.oldEnd && c.oldSibScratch[fr.oldCursor] == 0 {
@@ -468,12 +483,13 @@ func (v *View) reconcileChild(parent NodeID, key NodeKey, kind nodeKind) NodeID 
 	}
 
 	var id NodeID
-	if reused != 0 {
+	wasReused := reused != 0
+	if wasReused {
 		id = reused
 		n := &v.nodes[id]
 		n.nextSibling = 0
 		n.scope = c.curScope
-		if explicit && v.keyToNode[key] != id {
+		if explicit && v.hasDuplicateExplicitKey && v.keyToNode[key] != id {
 			if v.keyToNode == nil {
 				v.keyToNode = make(map[NodeKey]NodeID, 8)
 			}
@@ -494,6 +510,9 @@ func (v *View) reconcileChild(parent NodeID, key NodeKey, kind nodeKind) NodeID 
 			if v.keyToNode == nil {
 				v.keyToNode = make(map[NodeKey]NodeID, 8)
 			}
+			if prev := v.keyToNode[key]; prev != 0 && prev != id {
+				v.hasDuplicateExplicitKey = true
+			}
 			v.keyToNode[key] = id
 		}
 		fr.listChanged = true
@@ -506,7 +525,7 @@ func (v *View) reconcileChild(parent NodeID, key NodeKey, kind nodeKind) NodeID 
 		v.nodes[fr.newLast].nextSibling = id
 	}
 	fr.newLast = id
-	return id
+	return id, wasReused
 }
 
 func (v *View) findAndRemoveOldChild(c *Ctx, fr *buildFrame, key NodeKey, kind nodeKind) NodeID {
