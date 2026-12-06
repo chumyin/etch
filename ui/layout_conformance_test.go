@@ -118,3 +118,42 @@ func TestL22LayoutConformanceAndCrossBackendDPIParity(t *testing.T) {
 		})
 	}
 }
+
+func TestNodeScopePropagatesFloatLayoutTransparently(t *testing.T) {
+	t.Parallel()
+	var rightBoxBounds, doubleScopeBounds, flowSiblingBounds geom.RectF
+	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+		ui.Row(c.KeyStr("root")).Size(ui.Px(400), ui.Px(200)).Gap(20).Body(func() {
+			ui.Box(c.KeyStr("left")).Size(ui.Px(50), ui.Px(20))
+			ui.ScopeWhen(c.KeyStr("outer"), true, func(c *ui.Ctx) {
+				ui.Box(c.KeyStr("right-box")).Float().InsetRight(0).InsetBottom(10).
+					Size(ui.Px(80), ui.Px(30)).
+					OnLayout(func(b, _ geom.RectF) { rightBoxBounds = b })
+			})
+			ui.ScopeWhen(c.KeyStr("nested-outer"), true, func(c *ui.Ctx) {
+				ui.ScopeWhen(c.KeyStr("nested-inner"), true, func(c *ui.Ctx) {
+					ui.Box(c.KeyStr("double-box")).Float().InsetRight(12).InsetTop(10).
+						Size(ui.Px(60), ui.Px(24)).
+						OnLayout(func(b, _ geom.RectF) { doubleScopeBounds = b })
+				})
+			})
+			ui.Box(c.KeyStr("after")).Size(ui.Px(40), ui.Px(20)).
+				OnLayout(func(b, _ geom.RectF) { flowSiblingBounds = b })
+		})
+	}, uitest.TestViewOptions{Width: 400, Height: 200, Scale: 1, Backend: "noop"})
+	if err != nil {
+		t.Fatalf("NewTestView: %v", err)
+	}
+	defer tv.Close()
+	tv.StepFrame(0)
+
+	if rightBoxBounds != (geom.RectF{X: 320, Y: 160, W: 80, H: 30}) {
+		t.Fatalf("single ScopeWhen float bounds = %+v, want {320 160 80 30}", rightBoxBounds)
+	}
+	if doubleScopeBounds != (geom.RectF{X: 328, Y: 10, W: 60, H: 24}) {
+		t.Fatalf("nested ScopeWhen float bounds = %+v, want {328 10 60 24}", doubleScopeBounds)
+	}
+	if flowSiblingBounds != (geom.RectF{X: 70, Y: 0, W: 40, H: 20}) {
+		t.Fatalf("flow sibling bounds = %+v, want {70 0 40 20} (float scopes must not consume gap or flow)", flowSiblingBounds)
+	}
+}

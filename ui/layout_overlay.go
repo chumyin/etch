@@ -17,6 +17,14 @@ func (v *View) layoutFloats(parent NodeID, parentW, parentH float32, rtl bool) {
 	for ch := v.nodes[parent].firstChild; ch != 0; ch = v.nodes[ch].nextSibling {
 		cn := &v.nodes[ch]
 		if !cn.isFloat() {
+			if cn.kind == nodeScope && !cn.isCollapsed() && v.isEffectiveFloat(ch) {
+				prevRect := cn.rect
+				v.layoutNodeAt(ch, 0, 0, parentW, parentH, true, true, false, rtl)
+				cn = &v.nodes[ch]
+				if cn.rect != prevRect {
+					v.markNodeDirty(ch, nodeDirtyCommit)
+				}
+			}
 			continue
 		}
 		if cn.isCollapsed() {

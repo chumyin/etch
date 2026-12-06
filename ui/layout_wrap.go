@@ -28,7 +28,7 @@ func (v *View) layoutWrap(parent NodeID, rtl bool, insets Edge, innerW, innerH f
 			v.layoutNodeAt(ch, 0, 0, 0, 0, true, true, true, rtl)
 			continue
 		}
-		if cn.isFloat() {
+		if v.isEffectiveFloat(ch) {
 			hasFloat = true
 			continue
 		}

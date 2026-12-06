@@ -113,7 +113,7 @@ func (v *View) layoutCustom(id NodeID, custom CustomLayout, rtl bool, insets Edg
 			v.layoutNodeAt(ch, 0, 0, 0, 0, true, true, true, rtl)
 			continue
 		}
-		if cn.isFloat() {
+		if v.isEffectiveFloat(ch) {
 			hasFloat = true
 			continue
 		}

@@ -496,7 +496,7 @@ func (v *View) layoutNodeAt(id NodeID, x, y, availW, availH float32, forceW, for
 					v.layoutNodeAt(ch, insets.Left, insets.Top, 0, 0, true, true, true, rtl)
 					continue
 				}
-				if cn.isFloat() {
+				if v.isEffectiveFloat(ch) {
 					hasFloat = true
 					continue
 				}
@@ -632,6 +632,34 @@ func (v *View) nodeBaseline(id NodeID) float32 {
 		}
 	}
 	return 0
+}
+
+func (v *View) isEffectiveFloat(id NodeID) bool {
+	if id == 0 || int(id) >= len(v.nodes) {
+		return false
+	}
+	n := &v.nodes[id]
+	if n.isFloat() {
+		return true
+	}
+	if n.kind != nodeScope || n.firstChild == 0 {
+		return false
+	}
+	return v.isScopeAllFloat(id)
+}
+
+func (v *View) isScopeAllFloat(id NodeID) bool {
+	hasFloatChild := false
+	for ch := v.nodes[id].firstChild; ch != 0; ch = v.nodes[ch].nextSibling {
+		if v.nodes[ch].isCollapsed() {
+			continue
+		}
+		if !v.isEffectiveFloat(ch) {
+			return false
+		}
+		hasFloatChild = true
+	}
+	return hasFloatChild
 }
 
 func (v *View) effectiveAxis(id NodeID, axis int) Size {

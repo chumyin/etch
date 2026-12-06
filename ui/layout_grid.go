@@ -380,7 +380,7 @@ func (v *View) buildGridPlacement(parent NodeID, g *coldGrid) (itemBase, numCols
 	n := &v.nodes[parent]
 	for ch := n.firstChild; ch != 0; ch = v.nodes[ch].nextSibling {
 		cn := &v.nodes[ch]
-		if cn.isCollapsed() || cn.isFloat() {
+		if cn.isCollapsed() || v.isEffectiveFloat(ch) {
 			continue
 		}
 		cs, rs, cw, rh := v.gridCellPlacement(ch)
@@ -592,7 +592,7 @@ func (v *View) solveGrid(parent NodeID, rtl bool, insets Edge, innerW, innerH fl
 		cn := &v.nodes[ch]
 		if !measureOnly && cn.isCollapsed() {
 			v.layoutNodeAt(ch, 0, 0, 0, 0, true, true, true, rtl)
-		} else if cn.isFloat() {
+		} else if v.isEffectiveFloat(ch) {
 			hasFloat = true
 		}
 	}

@@ -199,7 +199,7 @@ func (v *View) measureNodeIndep(id NodeID, availW, availH float32, forceW, force
 		allChildrenIndepW := true
 		allChildrenIndepH := true
 		for ch := n.firstChild; ch != 0; ch = v.nodes[ch].nextSibling {
-			if v.nodes[ch].isCollapsed() || v.nodes[ch].isFloat() {
+			if v.nodes[ch].isCollapsed() || v.isEffectiveFloat(ch) {
 				continue
 			}
 			cw, chSz, cb, ciW, ciH := v.measureNodeIndep(ch, innerAvailW, innerAvailH, false, false, rtl)
@@ -303,7 +303,7 @@ func (v *View) measureNodeIndep(id NodeID, availW, availH float32, forceW, force
 		allChildrenIndepW := true
 		allChildrenIndepH := true
 		for ch := n.firstChild; ch != 0; ch = v.nodes[ch].nextSibling {
-			if v.nodes[ch].isCollapsed() || v.nodes[ch].isFloat() {
+			if v.nodes[ch].isCollapsed() || v.isEffectiveFloat(ch) {
 				continue
 			}
 			cw, chSz, cb, ciW, ciH := v.measureNodeIndep(ch, innerAvailW, innerAvailH, false, false, rtl)

@@ -52,7 +52,7 @@ func (v *View) layoutLinear(parent NodeID, horizontal, rtl bool, insets Edge, in
 				v.layoutNodeAt(ch, 0, 0, 0, 0, true, true, true, false)
 				continue
 			}
-			if cn.isFloat() {
+			if v.isEffectiveFloat(ch) {
 				hasFloat = true
 				continue
 			}
@@ -155,7 +155,7 @@ func (v *View) layoutLinear(parent NodeID, horizontal, rtl bool, insets Edge, in
 			v.layoutNodeAt(ch, 0, 0, 0, 0, true, true, true, rtl)
 			continue
 		}
-		if cn.isFloat() {
+		if v.isEffectiveFloat(ch) {
 			hasFloat = true
 			continue
 		}
@@ -490,7 +490,7 @@ func (v *View) layoutLinearHugMain(parent NodeID, horizontal, rtl bool, insets E
 			v.layoutNodeAt(ch, 0, 0, 0, 0, true, true, true, rtl)
 			continue
 		}
-		if cn.isFloat() {
+		if v.isEffectiveFloat(ch) {
 			hasFloat = true
 			continue
 		}
@@ -505,7 +505,7 @@ func (v *View) layoutLinearHugMain(parent NodeID, horizontal, rtl bool, insets E
 				needFixup = true
 				for prev := n.firstChild; prev != ch; prev = v.nodes[prev].nextSibling {
 					pn := &v.nodes[prev]
-					if pn.isCollapsed() || pn.isFloat() {
+					if pn.isCollapsed() || v.isEffectiveFloat(prev) {
 						continue
 					}
 					pr := pn.rect
