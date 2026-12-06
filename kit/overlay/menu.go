@@ -56,8 +56,11 @@ type MenuOpts struct {
 	SubmenuSide     ui.AnchorSide
 	TypeaheadReset  time.Duration
 	Label           string
+	Description     string
+	TestID          string
 	OnSelect        func(MenuItem)
 	OnOpenChange    func(bool)
+	OnDismiss       func(focus.DismissReason)
 	RenderContainer func(c *ui.Ctx, h ui.Handle, st ui.PresenceState)
 }
 
@@ -70,9 +73,12 @@ type ContextMenuOpts struct {
 	SubmenuSide     ui.AnchorSide
 	TypeaheadReset  time.Duration
 	Label           string
+	Description     string
+	TestID          string
 	CtrlClick       bool
 	OnSelect        func(MenuItem)
 	OnOpenChange    func(bool)
+	OnDismiss       func(focus.DismissReason)
 	RenderContainer func(c *ui.Ctx, h ui.Handle, st ui.PresenceState)
 }
 
@@ -93,6 +99,8 @@ type MenuBarOpts struct {
 	SubmenuSide     ui.AnchorSide
 	TypeaheadReset  time.Duration
 	Label           string
+	Description     string
+	TestID          string
 	OnSelect        func(section MenuBarSection, item MenuItem)
 	OnOpenChange    func(activeIndex int)
 	RenderContainer func(c *ui.Ctx, h ui.Handle, st ui.PresenceState)
@@ -237,7 +245,9 @@ func Menu(
 			if o.OnOpenChange != nil {
 				o.OnOpenChange(next)
 			}
-			_ = reason
+			if !next && o.OnDismiss != nil {
+				o.OnDismiss(reason)
+			}
 		}
 
 		trigKey := c.KeyStrID("trigger")
@@ -250,9 +260,11 @@ func Menu(
 			Focusable().
 			Cursor(input.CursorPointer).
 			Access(ui.Access{
-				Role:     input.RoleButton,
-				Label:    o.Label,
-				States:   trigStates,
+				Role:        input.RoleButton,
+				Label:       o.Label,
+				Description: o.Description,
+				TestID:      o.TestID,
+				States:      trigStates,
 				HasPopup: input.PopupMenu,
 				Controls: slot.controlsBuf,
 				Actions:  input.ActionPress,

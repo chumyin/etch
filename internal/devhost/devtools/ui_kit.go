@@ -73,25 +73,11 @@ func DevButton(c *ui.Ctx, label string, variant ButtonVariant, opts DevButtonOpt
 		clickHandler = onClick
 	}
 
-	btnOnClick := clickHandler
-	var a11yAction func(input.AccessActionKind)
-	if opts.StopProp {
-		btnOnClick = nil
-		if clickHandler != nil {
-			a11yAction = func(kind input.AccessActionKind) {
-				if kind == input.AccessPress {
-					clickHandler()
-				}
-			}
-		}
-	}
-
-	b := control.Button(c, btnOnClick, control.ButtonOpts{
+	b := control.Button(c, clickHandler, control.ButtonOpts{
 		Label:         opts.AriaLabel,
 		TestID:        opts.TestID,
 		Disabled:      opts.Disabled,
 		PreserveFocus: opts.PreserveFocus,
-		OnAction:      a11yAction,
 	}).
 		H(ui.Px(hPx)).
 		Radius(CtrlRadius).
@@ -144,20 +130,15 @@ func DevButton(c *ui.Ctx, label string, variant ButtonVariant, opts DevButtonOpt
 			OnPointerDown: func(ev *ui.InputEvent) {
 				ev.StopPropagation()
 			},
+		}).AddOnClick(func(ev *ui.InputEvent) {
+			if ev != nil {
+				ev.StopPropagation()
+			}
+		}).AddOnKeyDown(func(ev *ui.InputEvent) {
+			if ev != nil && (ev.Key == input.KeyEnter || ev.Key == input.KeySpace) {
+				ev.StopPropagation()
+			}
 		})
-		if clickHandler != nil {
-			b = b.OnClick(func(ev *ui.InputEvent) {
-				if ev != nil {
-					ev.StopPropagation()
-				}
-				clickHandler()
-			}).OnKeyDown(func(ev *ui.InputEvent) {
-				if ev != nil && (ev.Key == input.KeyEnter || ev.Key == input.KeySpace) {
-					ev.StopPropagation()
-					clickHandler()
-				}
-			})
-		}
 	}
 
 	lblStyle := StyleLabel()
@@ -273,47 +254,12 @@ func DevSegmented[T comparable](
 				fg = ColTextStrong
 			}
 			lbl := labelFn(item)
-			itemTID := ""
-			if testIDFn != nil {
-				itemTID = testIDFn(item)
-			}
-			var states input.AccessStates
-			if st.Disabled {
-				states |= input.AccessDisabled
-			} else {
-				states |= input.AccessFocusable | input.AccessSelectable
-			}
-			if st.Selected {
-				states |= input.AccessSelected | input.AccessChecked
-			}
-
 			ih := h.
 				H(ui.Px(itemH)).
 				Pad(ui.PadTRBL(0, padX, 0, padX)).
 				Gap(4).
-				Radius(CtrlRadius-1).
-				Align(ui.AlignCenter, ui.AlignCenter).
-				Access(ui.Access{
-					Role:     input.RoleRadio,
-					Label:    lbl,
-					TestID:   itemTID,
-					States:   states,
-					Actions:  input.ActionPress,
-					PosInSet: st.Index + 1,
-					SetSize:  st.Count,
-					OnAction: func(kind input.AccessActionKind, _ input.SurfaceEvent) bool {
-						if st.Disabled || kind != input.AccessPress {
-							return false
-						}
-						if active != nil {
-							active.Set(item)
-						}
-						if onChange != nil {
-							onChange(item)
-						}
-						return true
-					},
-				})
+				Radius(CtrlRadius - 1).
+				Align(ui.AlignCenter, ui.AlignCenter)
 			if !st.Selected && !st.Disabled {
 				ih = ih.HoverBg(ColHover).PressBg(ColActive).FocusBorder(ui.Border{Width: 1, Color: ColIce.WithAlpha(0.75)}).LookTransition()
 			} else if !st.Disabled {
@@ -334,11 +280,12 @@ func DevSegmented[T comparable](
 			})
 		})
 	}, nav.SegmentedOpts[T]{
-		ItemLabel: labelFn,
-		Spring:    ui.SpringSnappy,
-		Label:     ariaLabel,
-		TestID:    groupTestID,
-		OnChange:  onChange,
+		ItemLabel:  labelFn,
+		ItemTestID: testIDFn,
+		Spring:     ui.SpringSnappy,
+		Label:      ariaLabel,
+		TestID:     groupTestID,
+		OnChange:   onChange,
 	})
 }
 

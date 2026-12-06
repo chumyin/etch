@@ -37,9 +37,11 @@ type TabsOpts[T any] struct {
 	Disabled     bool
 	ItemDisabled func(T) bool
 	ItemLabel    func(T) string
+	ItemTestID   func(T) string
 	KeepMounted  bool
 	Transition   motion.TransitionSpec
 	Label        string
+	Description  string
 	TestID       string
 	DevStateKey  string
 	OnChange     func(T)
@@ -254,10 +256,11 @@ func (a TabsAPI[T]) TabList(
 	listHandle = listHandle.
 		Disabled(a.opts.Disabled).
 		Access(ui.Access{
-			Role:   input.RoleTabList,
-			Label:  a.opts.Label,
-			TestID: a.opts.TestID,
-			States: listStates,
+			Role:        input.RoleTabList,
+			Label:       a.opts.Label,
+			Description: a.opts.Description,
+			TestID:      a.opts.TestID,
+			States:      listStates,
 		})
 
 	if body == nil {
@@ -311,6 +314,10 @@ func (a TabsAPI[T]) TabList(
 				sel := idx == a.activeIdx
 				foc := idx == a.focusedIdx
 				lbl := itemLabelAt(idx)
+				var itemTestID string
+				if a.opts.ItemTestID != nil {
+					itemTestID = a.opts.ItemTestID(item)
+				}
 
 				var states input.AccessStates
 				if dis {
@@ -342,6 +349,7 @@ func (a TabsAPI[T]) TabList(
 					Access(ui.Access{
 						Role:     input.RoleTab,
 						Label:    lbl,
+						TestID:   itemTestID,
 						States:   states,
 						Actions:  input.ActionPress,
 						PosInSet: idx + 1,
@@ -409,7 +417,7 @@ func (a TabsAPI[T]) TabList(
 // ui.Presence drives smooth enter/exit transitions and deterministic unmount.
 // When KeepMounted is true, inactive panels remain mounted and collapsed so
 // inner state is preserved without taking layout space or AT visibility.
-func (a TabsAPI[T]) Panel(c *ui.Ctx, item T, body func(c *ui.Ctx, st ui.PresenceState)) {
+func (a TabsAPI[T]) Panel(c *ui.Ctx, item T, body func(c *ui.Ctx, h ui.Handle, st ui.PresenceState)) {
 	idx := indexOfTab(a.items, item)
 	if idx < 0 {
 		return
@@ -437,7 +445,7 @@ func (a TabsAPI[T]) Panel(c *ui.Ctx, item T, body func(c *ui.Ctx, st ui.Presence
 					if isSelected {
 						prog = ui.F(1)
 					}
-					body(c, ui.PresenceState{
+					body(c, p, ui.PresenceState{
 						Phase:    ui.PresencePresent,
 						Shown:    isSelected,
 						Progress: prog,
@@ -466,7 +474,7 @@ func (a TabsAPI[T]) Panel(c *ui.Ctx, item T, body func(c *ui.Ctx, st ui.Presence
 		}
 		p.Body(func() {
 			if body != nil {
-				body(c, st)
+				body(c, p, st)
 			}
 		})
 	})

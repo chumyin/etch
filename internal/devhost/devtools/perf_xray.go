@@ -326,16 +326,7 @@ func renderPerfSubTabBar(c *ui.Ctx, st *Store, subView *ui.State[perfSubView], v
 							Pad(pad).
 							Gap(5).
 							Border(border).
-							Align(ui.AlignCenter, ui.AlignCenter).
-							Access(ui.Access{
-								Role:     input.RoleTab,
-								Label:    perfSubViewLabel(item),
-								TestID:   "perf-subtab-" + string(item),
-								States:   tabItemAccessStates(ts),
-								Actions:  input.ActionPress,
-								PosInSet: ts.Index + 1,
-								SetSize:  ts.Count,
-							})
+							Align(ui.AlignCenter, ui.AlignCenter)
 						if !ts.Selected {
 							ih = ih.HoverBg(ColHover)
 						}
@@ -355,9 +346,10 @@ func renderPerfSubTabBar(c *ui.Ctx, st *Store, subView *ui.State[perfSubView], v
 					})
 				}).H(ui.Fill).Gap(2).Align(ui.AlignStart, ui.AlignCenter)
 			}, nav.TabsOpts[perfSubView]{
-				ItemLabel: perfSubViewLabel,
-				Label:     "Perf & X-Ray Sub-Tabs",
-				TestID:    "perf-subview-tabs",
+				ItemLabel:  perfSubViewLabel,
+				ItemTestID: func(item perfSubView) string { return "perf-subtab-" + string(item) },
+				Label:      "Perf & X-Ray Sub-Tabs",
+				TestID:     "perf-subview-tabs",
 			})
 
 			DevIconButton(c.KeyStr("refresh"), icon.Refresh, BtnQuiet, DevButtonOpts{
@@ -368,17 +360,4 @@ func renderPerfSubTabBar(c *ui.Ctx, st *Store, subView *ui.State[perfSubView], v
 				_ = st.RefreshPerf()
 			}).Shrink(0)
 		})
-}
-
-func tabItemAccessStates(ts nav.TabState) input.AccessStates {
-	var s input.AccessStates
-	if ts.Disabled {
-		s |= input.AccessDisabled
-	} else {
-		s |= input.AccessFocusable
-	}
-	if ts.Selected {
-		s |= input.AccessSelected | input.AccessChecked
-	}
-	return s
 }

@@ -481,6 +481,23 @@ func (v *View) setNodeOnClick(id NodeID, fn func(*InputEvent)) {
 	}
 }
 
+func (v *View) addNodeOnClick(id NodeID, fn func(*InputEvent)) {
+	if fn == nil {
+		return
+	}
+	in := v.allocNodeInteract(id)
+	in.opaque = true
+	if in.onClick == nil {
+		in.onClick = fn
+		return
+	}
+	prev := in.onClick
+	in.onClick = func(ev *InputEvent) {
+		prev(ev)
+		fn(ev)
+	}
+}
+
 func (v *View) setNodeSpanClick(id NodeID, has bool) {
 	in := v.allocNodeInteract(id)
 	in.hasSpanClick = has
@@ -498,6 +515,22 @@ func (v *View) setNodeOnHover(id NodeID, fn func(bool)) {
 func (v *View) setNodeOnKeyDown(id NodeID, fn func(*InputEvent)) {
 	in := v.allocNodeInteract(id)
 	in.onKeyDown = fn
+}
+
+func (v *View) addNodeOnKeyDown(id NodeID, fn func(*InputEvent)) {
+	if fn == nil {
+		return
+	}
+	in := v.allocNodeInteract(id)
+	if in.onKeyDown == nil {
+		in.onKeyDown = fn
+		return
+	}
+	prev := in.onKeyDown
+	in.onKeyDown = func(ev *InputEvent) {
+		prev(ev)
+		fn(ev)
+	}
 }
 
 func (v *View) setNodeHitSlop(id NodeID, e Edge) {

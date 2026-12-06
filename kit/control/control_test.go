@@ -395,11 +395,12 @@ func TestRadioGroupRovingSkipDisabledReadOnlyAndSegmented(t *testing.T) {
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		rootBuilds++
 		wantSegKey = c.KeyStrID("rangeSeg")
-		h := control.Segmented(c.KeyStr("rangeSeg"), active, items, func(c *ui.Ctx, ih ui.Handle, item string, st control.RadioItemState) {
+		h := control.RadioGroup(c.KeyStr("rangeSeg"), active, items, func(c *ui.Ctx, ih ui.Handle, item string, st control.RadioItemState) {
 			itemKeys[st.Index] = ih.Key()
 			states[st.Index] = st
 			ih.Size(ui.Px(60), ui.Px(28))
 		}, control.RadioGroupOpts[string]{
+			Segment:      true,
 			Label:        "Range",
 			ItemLabel:    func(s string) string { return s },
 			ItemDisabled: func(s string) bool { return s == "Week" },
@@ -611,13 +612,13 @@ func TestFlexGroupControlsLayoutSpacingAndPreservedStyles(t *testing.T) {
 				})
 			}, control.RadioGroupOpts[int]{Orientation: focus.Vertical}).Gap(6)
 
-			control.Segmented(c.KeyStr("seg"), activeSeg, []int{0, 1, 2}, func(_ *ui.Ctx, h ui.Handle, idx int, _ control.RadioItemState) {
+			control.RadioGroup(c.KeyStr("seg"), activeSeg, []int{0, 1, 2}, func(_ *ui.Ctx, h ui.Handle, idx int, _ control.RadioItemState) {
 				i := idx
 				h.Size(ui.Px(40), ui.Px(24)).OnLayout(func(b, _ geom.RectF) {
 					segBounds[i] = b
 					segOk[i] = true
 				})
-			}).Gap(8)
+			}, control.RadioGroupOpts[int]{Segment: true}).Gap(8)
 
 			control.CheckboxGroup(c.KeyStr("chk"), chkSel, []string{"A", "B", "C"}, func(_ *ui.Ctx, h ui.Handle, item string, _ bool) {
 				var idx int

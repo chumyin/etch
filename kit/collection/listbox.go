@@ -28,11 +28,15 @@ type ListboxOpts[T comparable] struct {
 	Selection      *focus.SelectionModel[T]
 	Loop           *bool
 	Disabled       bool
+	Invalid        bool
 	ItemDisabled   func(T) bool
 	ItemLabel      func(T) string
+	ItemTestID     func(T) string
 	Label          string
 	Description    string
 	TestID         string
+	DescribedBy    []ui.NodeKey
+	ErrorMessage   []ui.NodeKey
 	TypeaheadReset time.Duration
 	OnChange       func([]T)
 	OnActivate     func(T)
@@ -261,6 +265,10 @@ func Listbox[T comparable](
 					}
 				}
 
+				var itemTestID string
+				if o.ItemTestID != nil {
+					itemTestID = o.ItemTestID(item)
+				}
 				h := ui.Row(c.KeyInt(idx)).
 					Focusable().
 					TabIndex(ctrl.roving.TabIndex(c, idx)).
@@ -268,6 +276,7 @@ func Listbox[T comparable](
 					Access(ui.Access{
 						Role:     input.RoleListItem,
 						Label:    lbl,
+						TestID:   itemTestID,
 						PosInSet: idx + 1,
 						SetSize:  count,
 						States:   itemStates,
@@ -404,20 +413,25 @@ func Listbox[T comparable](
 
 // SelectOpts configures a headless dropdown Select trigger + listbox popup.
 type SelectOpts[T any] struct {
-	Placeholder    string
-	Anchor         ui.AnchorOpts
-	ZOrder         int32
-	Transition     motion.TransitionSpec
-	Disabled       bool
-	ReadOnly       bool
-	Invalid        bool
-	ItemDisabled   func(T) bool
-	ItemLabel      func(T) string
-	Label          string
-	Description    string
-	TestID         string
-	TypeaheadReset time.Duration
-	OnChange       func(T)
+	Placeholder     string
+	Anchor          ui.AnchorOpts
+	ZOrder          int32
+	Transition      motion.TransitionSpec
+	Disabled        bool
+	ReadOnly        bool
+	Invalid         bool
+	ItemDisabled    func(T) bool
+	ItemLabel       func(T) string
+	ItemTestID      func(T) string
+	Label           string
+	Description     string
+	TestID          string
+	DescribedBy     []ui.NodeKey
+	ErrorMessage    []ui.NodeKey
+	TypeaheadReset  time.Duration
+	OnChange        func(T)
+	OnDismiss       func(focus.DismissReason)
+	RenderContainer func(c *ui.Ctx, h ui.Handle, st ui.PresenceState)
 }
 
 type selectController[T comparable] struct {
@@ -545,13 +559,17 @@ func Select[T comparable](
 			ctrl.open.Set(true)
 		}
 
-		closePopup := func(restoreFocus bool) {
+		closePopup := func(restoreFocus bool, reason ...focus.DismissReason) {
 			ctrl.pendingFocus = -1
-			if ctrl.open.Peek() {
+			wasOpen := ctrl.open.Peek()
+			if wasOpen {
 				ctrl.open.Set(false)
 			}
 			if restoreFocus && trigKey != 0 {
 				c.Focus(trigKey)
+			}
+			if wasOpen && len(reason) > 0 && o.OnDismiss != nil {
+				o.OnDismiss(reason[0])
 			}
 		}
 
@@ -589,20 +607,26 @@ func Select[T comparable](
 			trigActions = input.ActionPress | input.ActionExpand | input.ActionCollapse
 		}
 
+		var trigErrMsg []ui.NodeKey
+		if o.Invalid {
+			trigErrMsg = o.ErrorMessage
+		}
 		trigH = ui.Row(c.KeyStr("trigger")).
 			Focusable().
 			Disabled(o.Disabled).
 			Access(ui.Access{
-				Role:        input.RolePopUpButton,
-				Label:       o.Label,
-				Value:       curLabel,
-				Placeholder: o.Placeholder,
-				Description: o.Description,
-				TestID:      o.TestID,
-				States:      trigStates,
-				Actions:     trigActions,
-				HasPopup:    input.PopupListBox,
-				Controls:    ctrl.controlsBuf,
+				Role:         input.RolePopUpButton,
+				Label:        o.Label,
+				Value:        curLabel,
+				Placeholder:  o.Placeholder,
+				Description:  o.Description,
+				TestID:       o.TestID,
+				States:       trigStates,
+				Actions:      trigActions,
+				HasPopup:     input.PopupListBox,
+				Controls:     ctrl.controlsBuf,
+				DescribedBy:  o.DescribedBy,
+				ErrorMessage: trigErrMsg,
 				OnAction: func(kind input.AccessActionKind, _ input.SurfaceEvent) bool {
 					if o.Disabled || o.ReadOnly {
 						return false
@@ -678,7 +702,7 @@ func Select[T comparable](
 				case input.KeyEscape:
 					if ctrl.open.Peek() {
 						ctrl.suppressNextClick = false
-						closePopup(true)
+						closePopup(true, focus.DismissEscape)
 						ev.StopPropagation()
 					}
 				default:
@@ -717,6 +741,9 @@ func Select[T comparable](
 					ctrl.pendingFocus = -1
 					if ctrl.open.Peek() {
 						ctrl.open.Set(false)
+						if o.OnDismiss != nil {
+							o.OnDismiss(focus.DismissOutside)
+						}
 					}
 				},
 			}).
@@ -728,7 +755,7 @@ func Select[T comparable](
 				}).
 				OnKeyDown(func(ev *ui.InputEvent) {
 					if ev.Key == input.KeyEscape {
-						closePopup(true)
+						closePopup(true, focus.DismissEscape)
 						ev.StopPropagation()
 					}
 				})
@@ -746,6 +773,9 @@ func Select[T comparable](
 
 			p.Body(func() {
 				col := ui.Col(c.KeyStr("options"))
+				if o.RenderContainer != nil {
+					o.RenderContainer(c, col, st)
+				}
 				col.Body(func() {
 					for i, itemVal := range items {
 						idx := i
@@ -754,6 +784,10 @@ func Select[T comparable](
 						selected := hasVal && item == curVal
 						focused := focusedIdx == idx
 						lbl := itemLabelAt(idx)
+						var itemTestID string
+						if o.ItemTestID != nil {
+							itemTestID = o.ItemTestID(item)
+						}
 
 						var states input.AccessStates
 						if dis {
@@ -777,6 +811,7 @@ func Select[T comparable](
 							Access(ui.Access{
 								Role:     input.RoleListItem,
 								Label:    lbl,
+								TestID:   itemTestID,
 								PosInSet: idx + 1,
 								SetSize:  count,
 								States:   states,
@@ -811,7 +846,7 @@ func Select[T comparable](
 									commitIndex(idx)
 									ev.StopPropagation()
 								case input.KeyEscape:
-									closePopup(true)
+									closePopup(true, focus.DismissEscape)
 									ev.StopPropagation()
 								default:
 									if match, ok := ctrl.ta.MatchKey(ev, count, idx, itemLabelAt, isItemDisabled); ok {

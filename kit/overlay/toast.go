@@ -228,6 +228,7 @@ type ToasterOpts struct {
 	Position     ToastPosition
 	Margin       ui.Edge
 	Gap          float32
+	TestID       string
 }
 
 type toastRenderEntry struct {
@@ -252,7 +253,7 @@ const toasterTickInterval = 16 * time.Millisecond
 func Toaster(
 	c *ui.Ctx,
 	store *ToastStore,
-	renderToast func(c *ui.Ctx, item ToastItem, st ui.PresenceState, dismiss func()),
+	renderToast func(c *ui.Ctx, h ui.Handle, item ToastItem, st ui.PresenceState, dismiss func()),
 	opts ...ToasterOpts,
 ) {
 	if store == nil {
@@ -396,6 +397,7 @@ func Toaster(
 								Role:        role,
 								Label:       it.Spec.Title,
 								Description: it.Spec.Description,
+								TestID:      o.TestID,
 							}).
 							Input(ui.Input{
 								OnPointerHover: func(entered bool, _ *ui.InputEvent) {
@@ -426,7 +428,7 @@ func Toaster(
 
 						if renderToast != nil {
 							box.Body(func() {
-								renderToast(c, it, st, dismiss)
+								renderToast(c, box, it, st, dismiss)
 							})
 						}
 					})

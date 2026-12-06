@@ -159,6 +159,8 @@ type TreeOpts[T comparable] struct {
 	IsExpandable   func(T) bool
 	ItemLabel      func(T) string
 	ItemDisabled   func(T) bool
+	ItemTestID     func(T) string
+	Disabled       bool
 	SelectionMode  focus.SelectionMode
 	Loop           *bool
 	TypeaheadReset time.Duration
@@ -215,7 +217,7 @@ func flattenVisibleTree[T comparable](
 			hasKids := len(kids) > 0
 			expandable := hasKids || (o.IsExpandable != nil && o.IsExpandable(item))
 			expanded := expandable && st.IsExpanded(item)
-			dis := o.ItemDisabled != nil && o.ItemDisabled(item)
+			dis := o.Disabled || (o.ItemDisabled != nil && o.ItemDisabled(item))
 			myIdx := len(dst)
 			dst = append(dst, flatTreeNode[T]{
 				item:       item,
@@ -331,8 +333,12 @@ func TreeView[T comparable](
 		if selMode == focus.SelectionMultiple {
 			treeStates |= input.AccessMultiselectable
 		}
+		if o.Disabled {
+			treeStates |= input.AccessDisabled
+		}
 
 		root = ui.Col(c.KeyStr("root")).
+			Disabled(o.Disabled).
 			Access(ui.Access{
 				Role:        input.RoleTree,
 				Label:       o.Label,
@@ -352,6 +358,10 @@ func TreeView[T comparable](
 				selected := selMode != focus.SelectionNone && sel.IsSelected(nd.item)
 				focused := focusedKey != 0 && focusedKey == itemKey
 				lbl := labelAt(idx)
+				var itemTestID string
+				if o.ItemTestID != nil {
+					itemTestID = o.ItemTestID(nd.item)
+				}
 
 				var states input.AccessStates
 				if nd.disabled {
@@ -402,6 +412,7 @@ func TreeView[T comparable](
 					Access(ui.Access{
 						Role:     input.RoleTreeItem,
 						Label:    lbl,
+						TestID:   itemTestID,
 						Level:    nd.level,
 						PosInSet: nd.posInSet,
 						SetSize:  nd.setSize,

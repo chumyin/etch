@@ -22,49 +22,44 @@ type DisclosureOpts struct {
 
 // Disclosure binds an expandable/collapsible section to open inside an isolated
 // ui.Scope, attaching RoleDisclosure, AccessExpanded, Controls, and ui.Presence
-// enter/exit choreography (or collapsed retention when KeepMounted is true).
+// enter/exit choreography (or collapsed retention when KeepMounted is true),
+// and returning the container root ui.Handle.
 func Disclosure(
 	c *ui.Ctx,
 	open *ui.State[bool],
 	renderTrigger func(c *ui.Ctx, h ui.Handle, open bool),
-	renderContent func(c *ui.Ctx, st ui.PresenceState),
+	renderContent func(c *ui.Ctx, h ui.Handle, st ui.PresenceState),
 	opts ...DisclosureOpts,
-) {
+) ui.Handle {
 	var o DisclosureOpts
 	if len(opts) > 0 {
 		o = opts[0]
 	}
+	var root ui.Handle
 	ui.ScopeWhen(c, true, func(c *ui.Ctx) {
-		isOpen := false
-		if open != nil {
-			isOpen = open.Get(c)
+		localOpen := ui.Use(c, func() *ui.State[bool] { return ui.NewState(false) })
+		openState := open
+		if openState == nil {
+			openState = localOpen
 		}
+		isOpen := openState.Get(c)
 		controls := ui.Use(c, func() []ui.NodeKey { return make([]ui.NodeKey, 1) })
 
 		setOpen := func(next bool) {
 			if o.Disabled {
 				return
 			}
-			cur := isOpen
-			if open != nil {
-				cur = open.Peek()
-			}
+			cur := openState.Peek()
 			if cur == next {
 				return
 			}
-			if open != nil {
-				open.Set(next)
-			}
+			openState.Set(next)
 			if o.OnOpenChange != nil {
 				o.OnOpenChange(next)
 			}
 		}
 		toggle := func() {
-			cur := isOpen
-			if open != nil {
-				cur = open.Peek()
-			}
-			setOpen(!cur)
+			setOpen(!openState.Peek())
 		}
 
 		var states input.AccessStates
@@ -82,57 +77,60 @@ func Disclosure(
 			actions = input.ActionPress | input.ActionExpand | input.ActionCollapse
 		}
 
-		trigger := ui.Row(c.KeyStr("trigger")).
-			Focusable().
-			Disabled(o.Disabled).
-			Access(ui.Access{
-				Role:        input.RoleDisclosure,
-				Label:       o.Label,
-				Description: o.Description,
-				TestID:      o.TestID,
-				States:      states,
-				Actions:     actions,
-				Controls:    controls,
-				OnAction: func(kind input.AccessActionKind, _ input.SurfaceEvent) bool {
-					if o.Disabled {
+		root = ui.Col(c.KeyStr("root"))
+		root.Body(func() {
+			trigger := ui.Row(c.KeyStr("trigger")).
+				Focusable().
+				Disabled(o.Disabled).
+				Access(ui.Access{
+					Role:        input.RoleDisclosure,
+					Label:       o.Label,
+					Description: o.Description,
+					TestID:      o.TestID,
+					States:      states,
+					Actions:     actions,
+					Controls:    controls,
+					OnAction: func(kind input.AccessActionKind, _ input.SurfaceEvent) bool {
+						if o.Disabled {
+							return false
+						}
+						switch kind {
+						case input.AccessPress:
+							toggle()
+							return true
+						case input.AccessExpand:
+							setOpen(true)
+							return true
+						case input.AccessCollapse:
+							setOpen(false)
+							return true
+						}
 						return false
-					}
-					switch kind {
-					case input.AccessPress:
-						toggle()
-						return true
-					case input.AccessExpand:
-						setOpen(true)
-						return true
-					case input.AccessCollapse:
-						setOpen(false)
-						return true
-					}
-					return false
-				},
-			}).
-			OnClick(func(*ui.InputEvent) {
-				toggle()
-			}).
-			OnKeyDown(func(ev *ui.InputEvent) {
-				if !o.Disabled && (ev.Key == input.KeySpace || ev.Key == input.KeyEnter) {
+					},
+				}).
+				OnClick(func(*ui.InputEvent) {
 					toggle()
-					ev.StopPropagation()
-				}
-			})
-		if !o.Disabled {
-			trigger = trigger.Cursor(input.CursorPointer)
-		}
+				}).
+				OnKeyDown(func(ev *ui.InputEvent) {
+					if !o.Disabled && (ev.Key == input.KeySpace || ev.Key == input.KeyEnter) {
+						toggle()
+						ev.StopPropagation()
+					}
+				})
+			if !o.Disabled {
+				trigger = trigger.Cursor(input.CursorPointer)
+			}
 
-		if renderTrigger != nil {
-			renderTrigger(c, trigger, isOpen)
-		}
+			if renderTrigger != nil {
+				renderTrigger(c, trigger, isOpen)
+			}
 
-		if renderContent == nil {
-			return
-		}
-		renderCollapsiblePanel(c, isOpen, o.Transition, o.KeepMounted, o.Label, controls, renderContent)
+			if renderContent != nil {
+				renderCollapsiblePanel(c, isOpen, o.Transition, o.KeepMounted, o.Label, controls, renderContent)
+			}
+		})
 	})
+	return root
 }
 
 // AccordionOpts configures a headless multi-section Accordion control.
@@ -147,6 +145,7 @@ type AccordionOpts[T any] struct {
 	TestID       string
 	ItemDisabled func(T) bool
 	ItemLabel    func(T) string
+	ItemTestID   func(T) string
 	Transition   motion.TransitionSpec
 	KeepMounted  bool
 	OnOpenChange func([]T)
@@ -161,7 +160,7 @@ type AccordionItemParts struct {
 	Disabled      bool
 	Index         int
 	Count         int
-	RenderContent func(c *ui.Ctx, body func(c *ui.Ctx, st ui.PresenceState))
+	RenderContent func(c *ui.Ctx, body func(c *ui.Ctx, h ui.Handle, st ui.PresenceState))
 }
 
 type accordionState struct {
@@ -307,9 +306,12 @@ func Accordion[T comparable](
 					curFocused := st.focusedIdx.Get(c)
 					itemDis := o.Disabled || (o.ItemDisabled != nil && o.ItemDisabled(v))
 					itemOpen := slices.Contains(curOpen, v)
-					var itemLabel string
+					var itemLabel, itemTestID string
 					if o.ItemLabel != nil {
 						itemLabel = o.ItemLabel(v)
+					}
+					if o.ItemTestID != nil {
+						itemTestID = o.ItemTestID(v)
 					}
 					ctrl := st.controlsList[idx]
 
@@ -343,6 +345,7 @@ func Accordion[T comparable](
 							Access(ui.Access{
 								Role:     input.RoleDisclosure,
 								Label:    itemLabel,
+								TestID:   itemTestID,
 								States:   hStates,
 								Actions:  hActions,
 								PosInSet: idx + 1,
@@ -393,7 +396,7 @@ func Accordion[T comparable](
 						}
 						st.roving.Register(idx, header.Key(), itemDis)
 
-						renderContent := func(rc *ui.Ctx, body func(c *ui.Ctx, st ui.PresenceState)) {
+						renderContent := func(rc *ui.Ctx, body func(c *ui.Ctx, h ui.Handle, st ui.PresenceState)) {
 							if body == nil {
 								return
 							}
@@ -422,7 +425,7 @@ func renderCollapsiblePanel(
 	keepMounted bool,
 	label string,
 	controls []ui.NodeKey,
-	body func(c *ui.Ctx, st ui.PresenceState),
+	body func(c *ui.Ctx, h ui.Handle, st ui.PresenceState),
 ) {
 	if !keepMounted {
 		ui.Presence(c, isOpen, spec, func(c *ui.Ctx, st ui.PresenceState) {
@@ -434,7 +437,7 @@ func renderCollapsiblePanel(
 				controls[0] = panel.Key()
 			}
 			panel.Body(func() {
-				body(c, st)
+				body(c, panel, st)
 			})
 		})
 		return
@@ -492,7 +495,7 @@ func renderCollapsiblePanel(
 			controls[0] = panel.Key()
 		}
 		panel.Body(func() {
-			body(c, ui.PresenceState{
+			body(c, panel, ui.PresenceState{
 				Phase:    phase,
 				Shown:    isOpen,
 				Entering: phase == ui.PresenceEntering,

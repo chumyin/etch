@@ -15,7 +15,7 @@ type RadioItemState struct {
 	Count    int
 }
 
-// RadioGroupOpts configures a headless RadioGroup or Segmented control.
+// RadioGroupOpts configures a headless RadioGroup control.
 type RadioGroupOpts[T any] struct {
 	Orientation  focus.Orientation
 	Loop         *bool
@@ -31,6 +31,7 @@ type RadioGroupOpts[T any] struct {
 	ErrorMessage []ui.NodeKey
 	ItemLabel    func(T) string
 	ItemDisabled func(T) bool
+	ItemTestID   func(T) string
 	Container    func(c *ui.Ctx) ui.Handle
 	OnChange     func(T)
 }
@@ -192,9 +193,12 @@ func RadioGroup[T comparable](
 					if o.ReadOnly {
 						itemStates |= input.AccessReadOnly
 					}
-					var itemLabel string
+					var itemLabel, itemTestID string
 					if o.ItemLabel != nil {
 						itemLabel = o.ItemLabel(v)
+					}
+					if o.ItemTestID != nil {
+						itemTestID = o.ItemTestID(v)
 					}
 
 					ih := ui.Row(c.KeyStr("item")).
@@ -212,6 +216,7 @@ func RadioGroup[T comparable](
 						Access(ui.Access{
 							Role:     input.RoleRadio,
 							Label:    itemLabel,
+							TestID:   itemTestID,
 							States:   itemStates,
 							Actions:  input.ActionPress,
 							PosInSet: idx + 1,
@@ -265,21 +270,4 @@ func RadioGroup[T comparable](
 				})
 			}
 		})
-}
-
-// Segmented builds a segmented radio control with Segment: true enabled by default
-// so each item carries AccessSegment alongside RoleRadio semantics.
-func Segmented[T comparable](
-	c *ui.Ctx,
-	active *ui.State[T],
-	items []T,
-	render func(c *ui.Ctx, h ui.Handle, item T, st RadioItemState),
-	opts ...RadioGroupOpts[T],
-) ui.Handle {
-	var o RadioGroupOpts[T]
-	if len(opts) > 0 {
-		o = opts[0]
-	}
-	o.Segment = true
-	return RadioGroup(c, active, items, render, o)
 }

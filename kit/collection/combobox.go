@@ -5,10 +5,21 @@ import (
 
 	"github.com/ekesti/etch/gfx/text"
 	"github.com/ekesti/etch/kit/edit"
+	"github.com/ekesti/etch/kit/focus"
 	"github.com/ekesti/etch/rt/motion"
 	"github.com/ekesti/etch/sys/input"
 	"github.com/ekesti/etch/ui"
 )
+
+// ComboboxItemState describes the live per-item state passed to Combobox's
+// renderOption callback.
+type ComboboxItemState struct {
+	Highlighted bool
+	Selected    bool
+	Disabled    bool
+	Index       int
+	Count       int
+}
 
 // ComboboxOpts configures a headless filterable Combobox composing
 // edit.TextInput and an anchored option popup with RoleComboBox semantics.
@@ -29,12 +40,17 @@ type ComboboxOpts[T any] struct {
 	ClearOnEscape    bool
 	ItemLabel        func(T) string
 	ItemDisabled     func(T) bool
+	ItemTestID       func(T) string
 	Filter           func(query string, item T) bool
 	Label            string
 	Description      string
 	TestID           string
+	DescribedBy      []ui.NodeKey
+	ErrorMessage     []ui.NodeKey
 	OnChange         func(T, bool)
 	OnInputChange    func(string)
+	OnDismiss        func(focus.DismissReason)
+	RenderContainer  func(c *ui.Ctx, h ui.Handle, st ui.PresenceState)
 }
 
 type comboboxController[T comparable] struct {
@@ -64,7 +80,7 @@ func Combobox[T comparable](
 	value *ui.State[T],
 	query *ui.State[string],
 	items []T,
-	renderOption func(c *ui.Ctx, h ui.Handle, item T, highlighted bool, selected bool, disabled bool),
+	renderOption func(c *ui.Ctx, h ui.Handle, item T, st ComboboxItemState),
 	opts ...ComboboxOpts[T],
 ) ui.Handle {
 	var o ComboboxOpts[T]
@@ -224,6 +240,10 @@ func Combobox[T comparable](
 			if !o.Disabled && !o.ReadOnly {
 				actions = input.ActionSetValue | input.ActionExpand | input.ActionCollapse
 			}
+			var errMsg []ui.NodeKey
+			if o.Invalid {
+				errMsg = o.ErrorMessage
+			}
 			return ui.Access{
 				Role:         input.RoleComboBox,
 				Label:        o.Label,
@@ -236,6 +256,8 @@ func Combobox[T comparable](
 				AutoComplete: autoComplete,
 				HasPopup:     input.PopupListBox,
 				Controls:     ctrl.controlsBuf,
+				DescribedBy:  o.DescribedBy,
+				ErrorMessage: errMsg,
 				SelStart:     st.RuneSelection[0],
 				SelEnd:       st.RuneSelection[1],
 				OnAction: func(kind input.AccessActionKind, ev input.SurfaceEvent) bool {
@@ -283,15 +305,21 @@ func Combobox[T comparable](
 		var inputKey ui.NodeKey
 		root.Body(func() {
 			inputKey = c.KeyStrID("input")
+			inpErrMsg := []ui.NodeKey(nil)
+			if o.Invalid {
+				inpErrMsg = o.ErrorMessage
+			}
 			inputH := edit.TextInput(c.KeyStr("input"), qState, edit.TextInputOpts{
-				Placeholder: o.Placeholder,
-				Style:       o.Style,
-				Disabled:    o.Disabled,
-				ReadOnly:    o.ReadOnly,
-				Invalid:     o.Invalid,
-				Label:       o.Label,
-				Description: o.Description,
-				TestID:      o.TestID,
+				Placeholder:  o.Placeholder,
+				Style:        o.Style,
+				Disabled:     o.Disabled,
+				ReadOnly:     o.ReadOnly,
+				Invalid:      o.Invalid,
+				Label:        o.Label,
+				Description:  o.Description,
+				TestID:       o.TestID,
+				DescribedBy:  o.DescribedBy,
+				ErrorMessage: inpErrMsg,
 				OnChange: func(s string) {
 					if !ctrl.committing && !o.Disabled && !o.ReadOnly {
 						ctrl.open.Set(true)
@@ -400,6 +428,9 @@ func Combobox[T comparable](
 					case input.KeyEscape:
 						if ctrl.open.Peek() {
 							ctrl.open.Set(false)
+							if o.OnDismiss != nil {
+								o.OnDismiss(focus.DismissEscape)
+							}
 							ev.StopPropagation()
 						} else if o.ClearOnEscape && qState.Peek() != "" && !o.ReadOnly {
 							qState.Set("")
@@ -419,6 +450,9 @@ func Combobox[T comparable](
 					OnDismiss: func() {
 						if ctrl.open.Peek() {
 							ctrl.open.Set(false)
+							if o.OnDismiss != nil {
+								o.OnDismiss(focus.DismissOutside)
+							}
 						}
 					},
 				}).
@@ -436,7 +470,11 @@ func Combobox[T comparable](
 				}
 
 				p.Body(func() {
-					ui.Col(c.KeyStr("options")).Body(func() {
+					optCol := ui.Col(c.KeyStr("options"))
+					if o.RenderContainer != nil {
+						o.RenderContainer(c, optCol, st)
+					}
+					optCol.Body(func() {
 						if renderOption == nil {
 							return
 						}
@@ -447,6 +485,10 @@ func Combobox[T comparable](
 							selected := hasVal && item == curVal
 							highlighted := !dis && fIdx == curHilite
 							lbl := resolveItemLabel(item, o.ItemLabel)
+							var itemTestID string
+							if o.ItemTestID != nil {
+								itemTestID = o.ItemTestID(item)
+							}
 
 							var states input.AccessStates
 							if dis {
@@ -467,6 +509,7 @@ func Combobox[T comparable](
 								Access(ui.Access{
 									Role:     input.RoleListItem,
 									Label:    lbl,
+									TestID:   itemTestID,
 									PosInSet: fIdx + 1,
 									SetSize:  len(filtered),
 									States:   states,
@@ -493,7 +536,13 @@ func Combobox[T comparable](
 							if !dis {
 								optH = optH.Cursor(input.CursorPointer)
 							}
-							renderOption(c, optH, item, highlighted, selected, dis)
+							renderOption(c, optH, item, ComboboxItemState{
+								Highlighted: highlighted,
+								Selected:    selected,
+								Disabled:    dis,
+								Index:       fIdx,
+								Count:       len(filtered),
+							})
 						}
 					})
 				})

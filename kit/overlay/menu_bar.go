@@ -134,12 +134,18 @@ func ContextMenu(
 						c.Focus(targetKey)
 					}
 					setOpen(false)
+					if o.OnDismiss != nil {
+						o.OnDismiss(reason)
+					}
 				},
 				onCloseAll: func(reason focus.DismissReason) {
 					if reason == focus.DismissEscape {
 						c.Focus(targetKey)
 					}
 					setOpen(false)
+					if o.OnDismiss != nil {
+						o.OnDismiss(reason)
+					}
 				},
 				renderItem:      renderItem,
 				renderContainer: o.RenderContainer,
@@ -179,9 +185,11 @@ func MenuBar(
 
 	barH := ui.Row(c).
 		Access(ui.Access{
-			Role:   input.RoleMenuBar,
-			Label:  o.Label,
-			States: input.AccessHorizontal,
+			Role:        input.RoleMenuBar,
+			Label:       o.Label,
+			Description: o.Description,
+			TestID:      o.TestID,
+			States:      input.AccessHorizontal,
 		})
 
 	slot := ui.Use(c, func() *menuBarSlot {

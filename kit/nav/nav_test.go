@@ -44,7 +44,7 @@ func TestTabsHorizontalAutomaticSkipDisabledARIAAndZeroParentRebuild(t *testing.
 				}).Gap(4)
 
 				for _, item := range items {
-					api.Panel(c, item, func(c *ui.Ctx, st ui.PresenceState) {
+					api.Panel(c, item, func(c *ui.Ctx, _ ui.Handle, st ui.PresenceState) {
 						ui.Box(c).Size(ui.Px(360), ui.Px(80)).Body(func() {
 							ui.Text(c, "Panel:"+item, text.Style{Size: 14})
 						})
@@ -180,7 +180,7 @@ func TestTabsVerticalManualActivationAndClick(t *testing.T) {
 				})
 			})
 			for _, item := range items {
-				api.Panel(c, item, func(c *ui.Ctx, _ ui.PresenceState) {
+				api.Panel(c, item, func(c *ui.Ctx, _ ui.Handle, _ ui.PresenceState) {
 					ui.Box(c).Size(ui.Px(100), ui.Px(40))
 				})
 			}
@@ -266,7 +266,7 @@ func TestTabsKeepMountedAndPresenceTransition(t *testing.T) {
 				})
 				for i, item := range items {
 					idx := i
-					api.Panel(c, item, func(c *ui.Ctx, _ ui.PresenceState) {
+					api.Panel(c, item, func(c *ui.Ctx, _ ui.Handle, _ ui.PresenceState) {
 						cnt := ui.Use(c, func() *ui.State[int] { return ui.NewState(0) })
 						panelCounters[idx] = cnt
 						ui.Box(c).Size(ui.Px(160), ui.Px(60)).OnClick(func(*ui.InputEvent) {
@@ -335,7 +335,7 @@ func TestTabsKeepMountedAndPresenceTransition(t *testing.T) {
 				})
 				for i, item := range items {
 					idx := i
-					api.Panel(c, item, func(c *ui.Ctx, st ui.PresenceState) {
+					api.Panel(c, item, func(c *ui.Ctx, _ ui.Handle, st ui.PresenceState) {
 						phases[idx] = st.Phase
 						if st.Exiting {
 							exitingCount++

@@ -39,27 +39,24 @@ func Checkbox(
 	state *ui.State[CheckState],
 	render func(c *ui.Ctx, h ui.Handle, st CheckState),
 	opts ...CheckboxOpts,
-) {
-	if render == nil {
-		return
-	}
+) ui.Handle {
 	var o CheckboxOpts
 	if len(opts) > 0 {
 		o = opts[0]
 	}
+	var root ui.Handle
 	ui.ScopeWhen(c, true, func(c *ui.Ctx) {
-		cur := CheckUnchecked
-		if state != nil {
-			cur = state.Get(c)
+		localState := ui.Use(c, func() *ui.State[CheckState] { return ui.NewState(CheckUnchecked) })
+		st := state
+		if st == nil {
+			st = localState
 		}
+		cur := st.Get(c)
 		toggle := func() {
 			if o.Disabled || o.ReadOnly {
 				return
 			}
-			prev := cur
-			if state != nil {
-				prev = state.Peek()
-			}
+			prev := st.Peek()
 			var next CheckState
 			if o.AllowMixedCycle {
 				switch prev {
@@ -77,9 +74,7 @@ func Checkbox(
 					next = CheckChecked
 				}
 			}
-			if state != nil {
-				state.Set(next)
-			}
+			st.Set(next)
 			if o.OnChange != nil {
 				o.OnChange(next)
 			}
@@ -143,8 +138,12 @@ func Checkbox(
 		if !o.Disabled {
 			h = h.Cursor(input.CursorPointer)
 		}
-		render(c, h, cur)
+		if render != nil {
+			render(c, h, cur)
+		}
+		root = h
 	})
+	return root
 }
 
 // ToggleOpts configures a headless two-state boolean Toggle.
@@ -163,16 +162,13 @@ type ToggleOpts struct {
 }
 
 // Toggle binds a two-state boolean control (RoleCheckBox by default) inside an
-// isolated ui.Scope so toggling causes zero parent rebuilds.
+// isolated ui.Scope so toggling causes zero parent rebuilds, returning the root handle.
 func Toggle(
 	c *ui.Ctx,
 	checked *ui.State[bool],
 	render func(c *ui.Ctx, h ui.Handle, on bool),
 	opts ...ToggleOpts,
-) {
-	if render == nil {
-		return
-	}
+) ui.Handle {
 	var o ToggleOpts
 	if len(opts) > 0 {
 		o = opts[0]
@@ -181,20 +177,20 @@ func Toggle(
 	if role == 0 {
 		role = input.RoleCheckBox
 	}
+	var root ui.Handle
 	ui.ScopeWhen(c, true, func(c *ui.Ctx) {
-		on := false
-		if checked != nil {
-			on = checked.Get(c)
+		localChecked := ui.Use(c, func() *ui.State[bool] { return ui.NewState(false) })
+		st := checked
+		if st == nil {
+			st = localChecked
 		}
+		on := st.Get(c)
 		flip := func() {
 			if o.Disabled || o.ReadOnly {
 				return
 			}
-			next := !on
-			if checked != nil {
-				next = !checked.Peek()
-				checked.Set(next)
-			}
+			next := !st.Peek()
+			st.Set(next)
 			if o.OnChange != nil {
 				o.OnChange(next)
 			}
@@ -255,8 +251,12 @@ func Toggle(
 		if !o.Disabled {
 			h = h.Cursor(input.CursorPointer)
 		}
-		render(c, h, on)
+		if render != nil {
+			render(c, h, on)
+		}
+		root = h
 	})
+	return root
 }
 
 // SwitchOpts configures a headless two-state Switch control.
@@ -274,18 +274,18 @@ type SwitchOpts struct {
 }
 
 // Switch binds a RoleSwitch control to checked inside an isolated ui.Scope,
-// activating on Enter, Space, pointer click, and AccessPress.
+// activating on Enter, Space, pointer click, and AccessPress, and returning the root handle.
 func Switch(
 	c *ui.Ctx,
 	checked *ui.State[bool],
 	render func(c *ui.Ctx, h ui.Handle, on bool),
 	opts ...SwitchOpts,
-) {
+) ui.Handle {
 	var o SwitchOpts
 	if len(opts) > 0 {
 		o = opts[0]
 	}
-	Toggle(c, checked, render, ToggleOpts{
+	return Toggle(c, checked, render, ToggleOpts{
 		Role:         input.RoleSwitch,
 		Label:        o.Label,
 		Description:  o.Description,
@@ -313,6 +313,7 @@ type CheckboxGroupOpts[T any] struct {
 	ErrorMessage []ui.NodeKey
 	ItemLabel    func(T) string
 	ItemDisabled func(T) bool
+	ItemTestID   func(T) string
 	Container    func(c *ui.Ctx) ui.Handle
 	OnChange     func([]T)
 }
@@ -437,9 +438,12 @@ func CheckboxGroup[T comparable](
 					if o.Invalid {
 						itemStates |= input.AccessInvalid
 					}
-					var itemLabel string
+					var itemLabel, itemTestID string
 					if o.ItemLabel != nil {
 						itemLabel = o.ItemLabel(v)
+					}
+					if o.ItemTestID != nil {
+						itemTestID = o.ItemTestID(v)
 					}
 
 					ih := ui.Row(c.KeyStr("item")).
@@ -448,6 +452,7 @@ func CheckboxGroup[T comparable](
 						Access(ui.Access{
 							Role:     input.RoleCheckBox,
 							Label:    itemLabel,
+							TestID:   itemTestID,
 							States:   itemStates,
 							Actions:  input.ActionPress,
 							PosInSet: idx + 1,

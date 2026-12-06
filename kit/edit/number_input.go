@@ -24,7 +24,6 @@ type NumberInputOpts struct {
 	ReadOnly         bool
 	Invalid          bool
 	ClampOnBlur      *bool // nil defaults to true
-	NoClampOnBlur    bool
 	AllowWheel       bool
 	AllowScrub       bool
 	ScrubSensitivity float64 // DIPs per Step when scrubbing; defaults to 4 when <= 0
@@ -126,7 +125,7 @@ func NumberInput(
 	if largeStep <= 0 {
 		largeStep = 10 * step
 	}
-	clampOnBlur := !o.NoClampOnBlur && (o.ClampOnBlur == nil || *o.ClampOnBlur)
+	clampOnBlur := o.ClampOnBlur == nil || *o.ClampOnBlur
 
 	fixedPrec := o.Precision > 0 || (o.HasPrecision && o.Precision == 0)
 	prec := max(o.Precision, 0)
@@ -274,6 +273,10 @@ func NumberInput(
 			if o.ValueText != nil {
 				valStr = o.ValueText(val)
 			}
+			var errMsg []ui.NodeKey
+			if o.Invalid {
+				errMsg = o.ErrorMessage
+			}
 			return ui.Access{
 				Role:         input.RoleStepper,
 				Label:        o.Label,
@@ -287,7 +290,7 @@ func NumberInput(
 				Now:          val,
 				Step:         step,
 				DescribedBy:  o.DescribedBy,
-				ErrorMessage: o.ErrorMessage,
+				ErrorMessage: errMsg,
 				OnAction: func(kind input.AccessActionKind, ev input.SurfaceEvent) bool {
 					if o.Disabled || o.ReadOnly {
 						return false
@@ -420,21 +423,27 @@ func NumberInput(
 					decBtn = decBtn.Cursor(input.CursorPointer)
 				}
 
+				inpErrMsg := []ui.NodeKey(nil)
+				if o.Invalid {
+					inpErrMsg = o.ErrorMessage
+				}
 				inp = TextInput(c.KeyStr("input"), ctrl.text, TextInputOpts{
-					Buffer:      ctrl.buf,
-					Purpose:     input.TextPurposeNumber,
-					Placeholder: o.Placeholder,
-					Style:       o.Style,
-					TextColor:   o.TextColor,
-					Disabled:    o.Disabled,
-					ReadOnly:    o.ReadOnly,
-					Invalid:     o.Invalid,
-					Label:       o.Label,
-					Description: o.Description,
+					Buffer:       ctrl.buf,
+					Purpose:      input.TextPurposeNumber,
+					Placeholder:  o.Placeholder,
+					Style:        o.Style,
+					TextColor:    o.TextColor,
+					Disabled:     o.Disabled,
+					ReadOnly:     o.ReadOnly,
+					Invalid:      o.Invalid,
+					Label:        o.Label,
+					Description:  o.Description,
+					DescribedBy:  o.DescribedBy,
+					ErrorMessage: inpErrMsg,
 					OnBlur: func() {
 						commitText(clampOnBlur)
 					},
-				}).OnKeyDown(func(ev *ui.InputEvent) {
+				}).AddOnKeyDown(func(ev *ui.InputEvent) {
 					if o.Disabled {
 						return
 					}

@@ -206,6 +206,18 @@ func (h Handle) OnClick(fn func(*InputEvent)) Handle {
 	return h
 }
 
+// AddOnClick appends a click handler after any existing OnClick handler on this node
+// without clobbering widget-level behavior.
+func (h Handle) AddOnClick(fn func(*InputEvent)) Handle {
+	if h.id != 0 && fn != nil {
+		h.c.v.addNodeOnClick(h.id, fn)
+		if h.c.hasEnvDisabled() && h.c.effectiveEnvDisabled(true) {
+			h.c.v.setNodeDisabled(h.id, true)
+		}
+	}
+	return h
+}
+
 // OnHover registers a pointer enter/leave callback (distinct from OnLayoutHover scroll shifts).
 func (h Handle) OnHover(fn func(entered bool)) Handle {
 	if h.id != 0 {
@@ -218,6 +230,15 @@ func (h Handle) OnHover(fn func(entered bool)) Handle {
 func (h Handle) OnKeyDown(fn func(*InputEvent)) Handle {
 	if h.id != 0 {
 		h.c.v.setNodeOnKeyDown(h.id, fn)
+	}
+	return h
+}
+
+// AddOnKeyDown appends a key-press handler after any existing OnKeyDown handler on this node
+// without clobbering widget-level keyboard navigation.
+func (h Handle) AddOnKeyDown(fn func(*InputEvent)) Handle {
+	if h.id != 0 && fn != nil {
+		h.c.v.addNodeOnKeyDown(h.id, fn)
 	}
 	return h
 }
@@ -854,6 +875,24 @@ func (h Handle) AccessLabel(role input.AccessRole, label string) Handle {
 func (h Handle) AddDescribedBy(keys ...NodeKey) Handle {
 	if h.id != 0 && len(keys) > 0 {
 		h.c.v.addNodeAccessDescribedBy(h.id, keys)
+	}
+	return h
+}
+
+// AddErrorMessage appends accessibility ErrorMessage targets onto this node without
+// overwriting existing Access metadata or inferred widget roles.
+func (h Handle) AddErrorMessage(keys ...NodeKey) Handle {
+	if h.id != 0 && len(keys) > 0 {
+		h.c.v.addNodeAccessErrorMessage(h.id, keys)
+	}
+	return h
+}
+
+// SetInvalid toggles input.AccessInvalid on this node without overwriting existing
+// Access role, label, or state flags.
+func (h Handle) SetInvalid(invalid bool) Handle {
+	if h.id != 0 {
+		h.c.v.setNodeInvalid(h.id, invalid)
 	}
 	return h
 }

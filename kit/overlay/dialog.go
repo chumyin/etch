@@ -20,6 +20,7 @@ type DialogParts struct {
 type DialogOpts struct {
 	Label            string
 	Description      string
+	TestID           string
 	Alert            bool
 	Modal            *bool
 	DismissOnOutside *bool
@@ -186,6 +187,7 @@ func renderDialog(
 						Role:        role,
 						Label:       o.Label,
 						Description: o.Description,
+						TestID:      o.TestID,
 					}).
 					OnKeyDown(func(ev *ui.InputEvent) {
 						if dismissEscape && ev.Key == input.KeyEscape {

@@ -23,8 +23,8 @@ func TestComboboxFilterArrowEnterEscapeAndAccess(t *testing.T) {
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		ui.Box(c).Size(ui.Fill, ui.Fill).Body(func() {
 			collection.Combobox(c.KeyStr("city"), val, query, items,
-				func(c *ui.Ctx, h ui.Handle, item string, highlighted bool, selected bool, disabled bool) {
-					if highlighted {
+				func(c *ui.Ctx, h ui.Handle, item string, st collection.ComboboxItemState) {
+					if st.Highlighted {
 						highlightedSeen = append(highlightedSeen, item)
 					}
 					h.Size(ui.Px(180), ui.Px(26)).Body(func() {

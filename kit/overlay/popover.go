@@ -17,6 +17,8 @@ type PopoverOpts struct {
 	FocusTrap        bool
 	HasPopup         input.AccessPopup
 	Label            string
+	Description      string
+	TestID           string
 	Transition       motion.TransitionSpec
 	OnDismiss        func(focus.DismissReason)
 }
@@ -105,12 +107,17 @@ func Popover(
 			slot.justDismissedOutside = false
 		}
 
+		trigKey := c.KeyStrID("trigger")
+
 		dismissWith := func(reason focus.DismissReason) {
 			if open != nil {
 				if !open.Peek() {
 					return
 				}
 				open.Set(false)
+			}
+			if reason == focus.DismissEscape && trigKey != 0 {
+				c.Focus(trigKey)
 			}
 			if o.OnDismiss != nil {
 				o.OnDismiss(reason)
@@ -127,8 +134,6 @@ func Popover(
 				open.Set(true)
 			}
 		}
-
-		trigKey := c.KeyStrID("trigger")
 		trigStates := input.AccessFocusable
 		if isOpen {
 			trigStates |= input.AccessExpanded
@@ -138,12 +143,14 @@ func Popover(
 			Focusable().
 			Cursor(input.CursorPointer).
 			Access(ui.Access{
-				Role:     input.RoleButton,
-				Label:    o.Label,
-				States:   trigStates,
-				HasPopup: hasPopup,
-				Controls: slot.controlsBuf,
-				Actions:  input.ActionPress,
+				Role:        input.RoleButton,
+				Label:       o.Label,
+				Description: o.Description,
+				TestID:      o.TestID,
+				States:      trigStates,
+				HasPopup:    hasPopup,
+				Controls:    slot.controlsBuf,
+				Actions:     input.ActionPress,
 				OnAction: func(kind input.AccessActionKind, _ input.SurfaceEvent) bool {
 					if kind == input.AccessPress {
 						slot.suppressNextClick = false
@@ -211,8 +218,9 @@ func Popover(
 				},
 			}).
 				Access(ui.Access{
-					Role:  contentRole,
-					Label: o.Label,
+					Role:        contentRole,
+					Label:       o.Label,
+					Description: o.Description,
 				}).
 				OnKeyDown(func(ev *ui.InputEvent) {
 					if dismissEscape && ev.Key == input.KeyEscape {

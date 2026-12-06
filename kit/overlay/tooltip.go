@@ -37,6 +37,8 @@ type TooltipOpts struct {
 	Transition  motion.TransitionSpec
 	Disabled    bool
 	Label       string
+	Description string
+	TestID      string
 }
 
 type tooltipSlot struct {
@@ -349,8 +351,10 @@ func Tooltip(
 				},
 			}).
 				Access(ui.Access{
-					Role:  input.RoleTooltip,
-					Label: o.Label,
+					Role:        input.RoleTooltip,
+					Label:       o.Label,
+					Description: o.Description,
+					TestID:      o.TestID,
 				})
 			slot.tipKey = p.Key()
 			if o.Interactive {

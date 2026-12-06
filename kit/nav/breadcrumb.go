@@ -17,7 +17,10 @@ type BreadcrumbItemState struct {
 // BreadcrumbOpts configures a headless Breadcrumb navigation trail.
 type BreadcrumbOpts[T any] struct {
 	Label           string
+	Description     string
 	TestID          string
+	ItemLabel       func(T) string
+	ItemTestID      func(T) string
 	ItemDisabled    func(T) bool
 	OnNavigate      func(item T, index int)
 	RenderSeparator func(c *ui.Ctx, index int)
@@ -45,9 +48,10 @@ func Breadcrumb[T any](
 	}
 
 	root = root.Access(ui.Access{
-		Role:   input.RoleNavigation,
-		Label:  label,
-		TestID: o.TestID,
+		Role:        input.RoleNavigation,
+		Label:       label,
+		Description: o.Description,
+		TestID:      o.TestID,
 	})
 
 	return root.Body(func() {
@@ -57,6 +61,11 @@ func Breadcrumb[T any](
 			item := itemVal
 			isCurrent := idx == count-1
 			disabled := o.ItemDisabled != nil && o.ItemDisabled(item)
+			itemLabel := resolveTabLabel(item, o.ItemLabel)
+			var itemTestID string
+			if o.ItemTestID != nil {
+				itemTestID = o.ItemTestID(item)
+			}
 
 			h := ui.Row(c.KeyInt(idx))
 			if isCurrent {
@@ -67,6 +76,8 @@ func Breadcrumb[T any](
 				}
 				h = h.Access(ui.Access{
 					Role:     input.RoleLink,
+					Label:    itemLabel,
+					TestID:   itemTestID,
 					States:   states,
 					Current:  input.CurrentPage,
 					PosInSet: idx + 1,
@@ -89,6 +100,8 @@ func Breadcrumb[T any](
 					Disabled(disabled).
 					Access(ui.Access{
 						Role:     input.RoleLink,
+						Label:    itemLabel,
+						TestID:   itemTestID,
 						States:   states,
 						Actions:  input.ActionPress,
 						PosInSet: idx + 1,

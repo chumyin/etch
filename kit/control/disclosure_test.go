@@ -28,7 +28,7 @@ func TestDisclosurePresenceControlsAndActions(t *testing.T) {
 					triggerKey = h.Key()
 					h.Size(ui.Fill, ui.Px(30))
 				},
-				func(c *ui.Ctx, st ui.PresenceState) {
+				func(c *ui.Ctx, _ ui.Handle, st ui.PresenceState) {
 					contentBuilds++
 					ui.Box(c).Size(ui.Fill, ui.Px(40)).Opacity(st.Progress)
 				},
@@ -116,7 +116,7 @@ func TestDisclosureKeepMountedPreservesState(t *testing.T) {
 				func(c *ui.Ctx, h ui.Handle, isOpen bool) {
 					h.Size(ui.Fill, ui.Px(28))
 				},
-				func(c *ui.Ctx, st ui.PresenceState) {
+				func(c *ui.Ctx, _ ui.Handle, st ui.PresenceState) {
 					innerState = ui.Use(c, func() *ui.State[int] { return ui.NewState(0) })
 					ui.Box(c).Size(ui.Fill, ui.Px(30))
 				},
@@ -159,7 +159,7 @@ func TestAccordionSingleCollapsibleMultipleAndRovingHeaders(t *testing.T) {
 		control.Accordion(c.KeyStr("acc"), openSingle, sections, func(c *ui.Ctx, sec string, parts control.AccordionItemParts) {
 			headerKeys[parts.Index] = parts.Header.Key()
 			parts.Header.Size(ui.Px(200), ui.Px(30))
-			parts.RenderContent(c, func(c *ui.Ctx, st ui.PresenceState) {
+			parts.RenderContent(c, func(c *ui.Ctx, _ ui.Handle, st ui.PresenceState) {
 				ui.Box(c).Size(ui.Px(200), ui.Px(40))
 			})
 		}, control.AccordionOpts[string]{
@@ -232,7 +232,7 @@ func TestAccordionMultipleOpenAndClose(t *testing.T) {
 		control.Accordion(c, openMulti, sections, func(c *ui.Ctx, sec string, parts control.AccordionItemParts) {
 			headerKeys[parts.Index] = parts.Header.Key()
 			parts.Header.Size(ui.Px(200), ui.Px(28))
-			parts.RenderContent(c, func(c *ui.Ctx, st ui.PresenceState) {
+			parts.RenderContent(c, func(c *ui.Ctx, _ ui.Handle, st ui.PresenceState) {
 				ui.Box(c).Size(ui.Px(200), ui.Px(30))
 			})
 		}, control.AccordionOpts[string]{

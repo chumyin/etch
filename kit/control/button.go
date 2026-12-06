@@ -120,34 +120,31 @@ type ToggleButtonOpts struct {
 }
 
 // ToggleButton binds a pressable toggle button to pressed inside an isolated
-// ui.Scope so toggling never rebuilds parent scopes.
+// ui.Scope so toggling never rebuilds parent scopes, and returns the root handle.
 func ToggleButton(
 	c *ui.Ctx,
 	pressed *ui.State[bool],
 	render func(c *ui.Ctx, h ui.Handle, pressed bool),
 	opts ...ToggleButtonOpts,
-) {
-	if render == nil {
-		return
-	}
+) ui.Handle {
 	var o ToggleButtonOpts
 	if len(opts) > 0 {
 		o = opts[0]
 	}
+	var root ui.Handle
 	ui.ScopeWhen(c, true, func(c *ui.Ctx) {
-		on := false
-		if pressed != nil {
-			on = pressed.Get(c)
+		localPressed := ui.Use(c, func() *ui.State[bool] { return ui.NewState(false) })
+		st := pressed
+		if st == nil {
+			st = localPressed
 		}
+		on := st.Get(c)
 		flip := func() {
 			if o.Disabled {
 				return
 			}
-			next := !on
-			if pressed != nil {
-				next = !pressed.Peek()
-				pressed.Set(next)
-			}
+			next := !st.Peek()
+			st.Set(next)
 			if o.OnChange != nil {
 				o.OnChange(next)
 			}
@@ -202,8 +199,12 @@ func ToggleButton(
 		if !o.Disabled {
 			h = h.Cursor(input.CursorPointer)
 		}
-		render(c, h, on)
+		if render != nil {
+			render(c, h, on)
+		}
+		root = h
 	})
+	return root
 }
 
 // LinkOpts configures a headless navigation Link.

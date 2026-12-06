@@ -95,7 +95,6 @@ type TableRowParts[T any] struct {
 
 // TableOpts configures a headless Table or interactive Grid.
 type TableOpts[T any] struct {
-	State          *TableState
 	Scroll         *ui.ScrollState
 	RowHeight      float32
 	ViewportHeight float32
@@ -108,6 +107,8 @@ type TableOpts[T any] struct {
 	OnRowClick     func(idx int, row T)
 	OnActivate     func(idx int, row T)
 	AccessRow      func(idx int, row T) string
+	RowTestID      func(idx int, row T) string
+	RenderRow      func(c *ui.Ctx, p TableRowParts[T], renderCells func())
 }
 
 type tableController[T any] struct {
@@ -187,9 +188,6 @@ func Table[T any](
 		})
 
 		st := state
-		if st == nil {
-			st = o.State
-		}
 		if st == nil {
 			if ctrl.fallbackState == nil {
 				ctrl.fallbackState = NewTableState(cols, focus.SelectionSingle)
@@ -463,11 +461,16 @@ func Table[T any](
 				if o.AccessRow != nil {
 					rowLabel = o.AccessRow(rowIdx, row)
 				}
+				rowTestID := ""
+				if o.RowTestID != nil {
+					rowTestID = o.RowTestID(rowIdx, row)
+				}
 
 				rowH = rowH.
 					Access(ui.Access{
 						Role:     input.RoleRow,
 						Label:    rowLabel,
+						TestID:   rowTestID,
 						RowIndex: rowIdx + 2,
 						States:   rowStates,
 						Actions:  input.ActionPress,
@@ -498,7 +501,7 @@ func Table[T any](
 						}
 					}())
 
-				rowH.Body(func() {
+				renderCells := func() {
 					for ci, colVal := range cols {
 						colIdx := ci
 						col := colVal
@@ -579,7 +582,18 @@ func Table[T any](
 							renderCell(c, cellH, row, rowIdx, col, colIdx)
 						}
 					}
-				})
+				}
+				if o.RenderRow != nil {
+					o.RenderRow(c, TableRowParts[T]{
+						Handle:    rowH,
+						Row:       row,
+						RowIndex:  rowIdx,
+						Selected:  selected,
+						ColWidths: widths,
+					}, renderCells)
+					return
+				}
+				rowH.Body(renderCells)
 			}
 
 			if virtualized {

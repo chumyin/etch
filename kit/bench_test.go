@@ -94,12 +94,14 @@ func BenchmarkControlSegmentedSwitch(b *testing.B) {
 	items := []int{0, 1, 2, 3}
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		ui.Scope(c, func(c *ui.Ctx) {
-			control.Segmented(c.KeyStr("seg"), sel, items, func(c *ui.Ctx, item ui.Handle, _ int, st control.RadioItemState) {
-				bg := ui.Hex(0xF3F4F6)
-				if st.Selected {
-					bg = ui.Hex(0xFFFFFF)
-				}
-				item.Size(ui.Px(60), ui.Px(28)).Bg(bg)
+			nav.Segmented(c.KeyStr("seg"), sel, items, func(c *ui.Ctx, parts nav.SegmentedParts[int]) {
+				parts.RenderItems(func(c *ui.Ctx, item ui.Handle, _ int, st nav.SegmentedItemState) {
+					bg := ui.Hex(0xF3F4F6)
+					if st.Selected {
+						bg = ui.Hex(0xFFFFFF)
+					}
+					item.Size(ui.Px(60), ui.Px(28)).Bg(bg)
+				})
 			})
 		})
 	}, uitest.TestViewOptions{Width: 260, Height: 40, Scale: 1, Backend: "software"})
@@ -136,7 +138,7 @@ func BenchmarkNavTabsSwitch(b *testing.B) {
 					})
 				}).Size(ui.Fill, ui.Px(32))
 				for _, tab := range tabs {
-					api.Panel(c, tab, func(c *ui.Ctx, _ ui.PresenceState) {
+					api.Panel(c, tab, func(c *ui.Ctx, _ ui.Handle, _ ui.PresenceState) {
 						ui.Text(c, tab, text.Style{Size: 13})
 					})
 				}

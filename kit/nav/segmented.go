@@ -17,10 +17,12 @@ type SegmentedOpts[T any] struct {
 	Disabled     bool
 	ItemDisabled func(T) bool
 	ItemLabel    func(T) string
+	ItemTestID   func(T) string
 	Spring       motion.SpringSpec
 	Label        string
 	Description  string
 	TestID       string
+	DescribedBy  []ui.NodeKey
 	OnChange     func(T)
 }
 
@@ -255,6 +257,7 @@ func Segmented[T comparable](
 				Label:       o.Label,
 				Description: o.Description,
 				TestID:      o.TestID,
+				DescribedBy: o.DescribedBy,
 				States:      groupStates,
 			}).
 			OnLayout(func(bounds, _ geom.RectF) {
@@ -303,6 +306,10 @@ func Segmented[T comparable](
 					sel := idx == activeIdx
 					foc := idx == focusedIdx
 					lbl := resolveTabLabel(item, o.ItemLabel)
+					var testID string
+					if o.ItemTestID != nil {
+						testID = o.ItemTestID(item)
+					}
 
 					var states input.AccessStates
 					if dis {
@@ -335,6 +342,7 @@ func Segmented[T comparable](
 						Access(ui.Access{
 							Role:     input.RoleRadio,
 							Label:    lbl,
+							TestID:   testID,
 							States:   states,
 							Actions:  input.ActionPress,
 							PosInSet: idx + 1,
