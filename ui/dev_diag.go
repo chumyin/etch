@@ -408,6 +408,19 @@ func (v *View) DevAuditIdle() ctl.AuditIdleResult {
 		}
 	}
 
+	if v.ActiveTasks() > 0 {
+		tasksSnap := v.DevTasksSnapshot(0)
+		res.ActiveTasks = tasksSnap.ActiveCount
+		for _, ti := range tasksSnap.Active {
+			if ti.LeakSuspect {
+				res.Blockers = append(res.Blockers, ctl.IdleBlocker{
+					Kind:   "task",
+					ID:     fmt.Sprintf("task:%d/S%d", ti.ID, ti.ScopeID),
+					Detail: fmt.Sprintf("canceling %.0fms reason=%s key=%s", ti.DrainMS, ti.CancelReason, ti.Key),
+				})
+			}
+		}
+	}
 	res.Idle = res.ActiveMotions == 0 && pendingSettles == 0 && res.PendingScopes == 0
 	return res
 }

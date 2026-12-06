@@ -35,6 +35,7 @@ type ctlTreeNode struct {
 	Role        string  `json:"role,omitempty"`
 	TestID      string  `json:"test_id,omitempty"`
 	Label       string  `json:"label,omitempty"`
+	ActiveTasks int     `json:"active_tasks,omitempty"`
 }
 
 type treeModel struct {
@@ -284,6 +285,9 @@ func formatTreeNodeLine(n ctlTreeNode, st term.Styler, matched bool, width int) 
 	}
 	if !n.Visible {
 		states = append(states, st.Dim("hidden"))
+	}
+	if n.ActiveTasks > 0 {
+		states = append(states, st.BoldCyan(fmt.Sprintf("tasks:%d", n.ActiveTasks)))
 	}
 	if len(states) > 0 {
 		parts = append(parts, strings.Join(states, ","))

@@ -97,6 +97,41 @@ func newDevToolsTestHarness(t *testing.T) *devtoolsTestHarness {
 					SlabSyncRecoveries: 1,
 				}, nil
 			},
+			ctl.CmdTasks: func(args []string, _ string) (any, error) {
+				if len(args) > 0 && args[0] == "clear" {
+					return ctl.TasksResult{ActiveCount: 1, TotalStarted: 2}, nil
+				}
+				return ctl.TasksResult{
+					ActiveCount:    1,
+					TotalStarted:   2,
+					TotalCanceled:  1,
+					TotalRestarts:  1,
+					Active: []ctl.TaskInfo{
+						{
+							ID:      2,
+							ScopeID: 7,
+							NodeID:  11,
+							TestID:  "search-results",
+							Key:     "query=go",
+							KeyType: "string",
+							Status:  "running",
+							AgeMS:   42.5,
+						},
+					},
+					History: []ctl.TaskInfo{
+						{
+							ID:           1,
+							ScopeID:      7,
+							NodeID:       11,
+							Key:          "query=g",
+							Status:       "canceled",
+							CancelReason: "key_changed",
+							DurationMS:   12.0,
+							DrainMS:      0.4,
+						},
+					},
+				}, nil
+			},
 			ctl.CmdExplainInput: func(args []string, _ string) (any, error) {
 				events := []ctl.InputEventRecord{
 					{
@@ -580,6 +615,7 @@ func TestDevToolsCLIJSONAndFormattedOutput(t *testing.T) {
 		{"capabilities", ctl.CmdCapabilities, "Capabilities"},
 		{"audit-layout", ctl.CmdAuditLayout, "Layout Audit"},
 		{"audit-idle", ctl.CmdAuditIdle, "Idle Audit"},
+		{"tasks", ctl.CmdTasks, "Tasks X-Ray"},
 		{"explain-input", ctl.CmdExplainInput, "Input Attribution"},
 		{"explain-pixel 120 240", ctl.CmdExplainPixel, "Explain Pixel"},
 		{"frame-capture now", ctl.CmdFrameCapture, "Frame Capture"},
@@ -633,6 +669,8 @@ func TestDevToolsCLIValidationAndHelp(t *testing.T) {
 		{"capabilities", "extra"},
 		{"audit-layout", "extra"},
 		{"audit-idle", "extra"},
+		{"tasks", "bogus"},
+		{"tasks", "-1"},
 		{"explain-input", "-1"},
 		{"explain-input", "abc"},
 		{"explain-pixel", "10"},
@@ -667,6 +705,12 @@ func TestDevToolsFormattersEdgeCases(t *testing.T) {
 	}
 	if out := formatAuditIdleHuman(json.RawMessage(`{"idle":true,"active_motions":0,"pending_scopes":0}`), plain); !strings.Contains(out, "IDLE") {
 		t.Fatalf("unexpected idle audit-idle output: %s", out)
+	}
+	if out := formatTasksHuman(json.RawMessage(`{"active_count":1,"canceling_count":1,"leak_suspects":1,"total_started":3,"total_completed":1,"total_canceled":1,"total_restarts":1,"active":[{"id":3,"scope_id":4,"node_id":9,"test_id":"feed","key":"page=2","status":"canceling","cancel_reason":"unmount","age_ms":900,"drain_ms":650,"leak_suspect":true}]}`), plain, 20); !strings.Contains(out, "LEAK SUSPECTS") || !strings.Contains(out, "page=2") {
+		t.Fatalf("unexpected tasks human output: %s", out)
+	}
+	if out := formatTasksHuman(json.RawMessage(`{"active_count":0,"total_started":0,"total_completed":0,"total_canceled":0,"total_restarts":0}`), plain, 20); !strings.Contains(out, "no active ui.Task goroutines") {
+		t.Fatalf("unexpected empty tasks output: %s", out)
 	}
 	if out := formatAuditParityHuman(json.RawMessage(`{"ok":true,"backend":"metal","viewport":[800,600],"scale":2,"pixel_checked":true,"max_delta":0,"mismatch_pixels":0,"total_pixels":480000,"unrendered_overwrites":1,"drawable_deferrals":2,"render_errors":0,"slab_sync_recoveries":1}`), plain); !strings.Contains(out, "OK") || !strings.Contains(out, "max_delta=0") {
 		t.Fatalf("unexpected audit-parity human output: %s", out)

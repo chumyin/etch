@@ -133,6 +133,10 @@ func formatCtlResponse(sub string, data json.RawMessage, st term.Styler, opts ct
 		if out := formatDevMountHuman(trimmed, st); out != "" {
 			return out
 		}
+	case ctl.CmdTasks:
+		if out := formatTasksHuman(trimmed, st, opts.Limit); out != "" {
+			return out
+		}
 	}
 
 	return formatGenericJSONHuman(trimmed, st, opts.Limit)

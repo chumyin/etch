@@ -15,6 +15,7 @@ const (
 	CmdVault        = "vault"
 	CmdDevMount     = "dev-mount"
 	CmdL1State      = "l1-state"
+	CmdTasks        = "tasks"
 )
 
 // MountMode selects how the DevTools workbench is mounted.
@@ -91,7 +92,43 @@ type AuditIdleResult struct {
 	Idle          bool          `json:"idle"`
 	ActiveMotions int           `json:"active_motions"`
 	PendingScopes int           `json:"pending_scopes"`
+	ActiveTasks   int           `json:"active_tasks,omitempty"`
 	Blockers      []IdleBlocker `json:"blockers,omitempty"`
+}
+
+// TaskInfo describes one active or historical scope-bound ui.Task goroutine execution.
+type TaskInfo struct {
+	ID           uint64  `json:"id"`
+	ScopeID      uint32  `json:"scope_id"`
+	NodeID       uint64  `json:"node_id,omitempty"`
+	TestID       string  `json:"test_id,omitempty"`
+	Label        string  `json:"label,omitempty"`
+	SlotKey      uint64  `json:"slot_key,omitempty"`
+	Key          string  `json:"key"`
+	KeyType      string  `json:"key_type,omitempty"`
+	Status       string  `json:"status"`
+	CancelReason string  `json:"cancel_reason,omitempty"`
+	StartedAtNS  int64   `json:"started_at_ns"`
+	CanceledAtNS int64   `json:"canceled_at_ns,omitempty"`
+	EndedAtNS    int64   `json:"ended_at_ns,omitempty"`
+	AgeMS        float64 `json:"age_ms,omitempty"`
+	DurationMS   float64 `json:"duration_ms,omitempty"`
+	DrainMS      float64 `json:"drain_ms,omitempty"`
+	Restarts     uint32  `json:"restarts,omitempty"`
+	LeakSuspect  bool    `json:"leak_suspect,omitempty"`
+}
+
+// TasksResult is returned by CmdTasks with active goroutines, recent lifecycle history, and leak counters.
+type TasksResult struct {
+	ActiveCount    int        `json:"active_count"`
+	CancelingCount int        `json:"canceling_count,omitempty"`
+	LeakSuspects   int        `json:"leak_suspects,omitempty"`
+	TotalStarted   uint64     `json:"total_started"`
+	TotalCompleted uint64     `json:"total_completed"`
+	TotalCanceled  uint64     `json:"total_canceled"`
+	TotalRestarts  uint64     `json:"total_restarts"`
+	Active         []TaskInfo `json:"active,omitempty"`
+	History        []TaskInfo `json:"history,omitempty"`
 }
 
 // InputEventRecord captures pointer/key dispatch attribution for explain-input.

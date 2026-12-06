@@ -102,8 +102,12 @@ func formatAuditIdleHuman(data json.RawMessage, st term.Styler) string {
 		stateBadge = st.BoldGreen("IDLE")
 	}
 	fmt.Fprintf(&b, "%s  %s\n", st.BoldCyan("Idle Audit"), stateBadge)
-	fmt.Fprintf(&b, "  %-12s active_motions=%d  pending_scopes=%d  blockers=%d",
-		st.Gray("counters:"), res.ActiveMotions, res.PendingScopes, len(res.Blockers),
+	tasksSeg := ""
+	if res.ActiveTasks > 0 {
+		tasksSeg = fmt.Sprintf("  active_tasks=%d", res.ActiveTasks)
+	}
+	fmt.Fprintf(&b, "  %-12s active_motions=%d  pending_scopes=%d%s  blockers=%d",
+		st.Gray("counters:"), res.ActiveMotions, res.PendingScopes, tasksSeg, len(res.Blockers),
 	)
 	if len(res.Blockers) > 0 {
 		fmt.Fprintf(&b, "\n  %s\n", st.Gray("blockers:"))
@@ -642,6 +646,104 @@ func formatVaultSliceHuman(title string, items []any, meta map[string]any, st te
 	}
 	if len(shown) < total {
 		fmt.Fprintf(&b, "  %s", st.Dim(fmt.Sprintf("… showing %d of %d (use --limit 0 for all)", len(shown), total)))
+	}
+	return strings.TrimRight(b.String(), "\n")
+}
+
+func formatTasksHuman(data json.RawMessage, st term.Styler, limit int) string {
+	if !hasJSONKey(data, "active_count", "total_started") {
+		return ""
+	}
+	var res ctl.TasksResult
+	if err := json.Unmarshal(data, &res); err != nil {
+		return ""
+	}
+	var b strings.Builder
+	badge := st.BoldGreen("CLEAN")
+	if res.LeakSuspects > 0 {
+		badge = st.BoldRed(fmt.Sprintf("%d LEAK SUSPECTS", res.LeakSuspects))
+	} else if res.CancelingCount > 0 {
+		badge = st.BoldYellow(fmt.Sprintf("%d CANCELING", res.CancelingCount))
+	} else if res.ActiveCount > 0 {
+		badge = st.BoldCyan(fmt.Sprintf("%d RUNNING", res.ActiveCount))
+	}
+	fmt.Fprintf(&b, "%s  %s\n", st.BoldCyan("Tasks X-Ray"), badge)
+	fmt.Fprintf(&b, "  %-12s active=%d  canceling=%d  started=%d  done=%d  canceled=%d  restarts=%d\n",
+		st.Gray("counters:"),
+		res.ActiveCount, res.CancelingCount, res.TotalStarted, res.TotalCompleted, res.TotalCanceled, res.TotalRestarts,
+	)
+
+	formatOwner := func(ti ctl.TaskInfo) string {
+		owner := fmt.Sprintf("S%d", ti.ScopeID)
+		if ti.NodeID != 0 {
+			owner = fmt.Sprintf("#%d/S%d", ti.NodeID, ti.ScopeID)
+		}
+		if lbl := formatTargetLabel(ti.TestID, ti.Label); lbl != "" {
+			owner += " " + lbl
+		}
+		return term.TruncateEnd(owner, 26)
+	}
+
+	if len(res.Active) > 0 {
+		shown, total := sliceLeading(res.Active, limit)
+		fmt.Fprintf(&b, "  %s\n", st.Gray("ACTIVE:"))
+		fmt.Fprintf(&b, "    %s\n", st.Gray("ID     STATUS       AGE/DRAIN    RESTARTS  OWNER                       KEY"))
+		for _, ti := range shown {
+			statusRaw := fmt.Sprintf("%-11s", strings.ToUpper(ti.Status))
+			statusStr := st.BoldGreen(statusRaw)
+			if ti.LeakSuspect {
+				statusStr = st.BoldRed(fmt.Sprintf("%-11s", "LEAK?"))
+			} else if ti.Status == "canceling" {
+				statusStr = st.BoldYellow(statusRaw)
+			}
+			timing := fmt.Sprintf("%.1fms", ti.AgeMS)
+			if ti.DrainMS > 0 {
+				timing = fmt.Sprintf("%.0f/%.0fms", ti.AgeMS, ti.DrainMS)
+			}
+			keyStr := term.TruncateEnd(ti.Key, 36)
+			if ti.CancelReason != "" {
+				keyStr += " " + st.Dim("("+ti.CancelReason+")")
+			}
+			fmt.Fprintf(&b, "    %-5s  %s  %-11s  %-8d  %-26s  %s\n",
+				fmt.Sprintf("T%d", ti.ID),
+				statusStr,
+				timing,
+				ti.Restarts,
+				formatOwner(ti),
+				keyStr,
+			)
+		}
+		if len(shown) < total {
+			fmt.Fprintf(&b, "    %s\n", st.Dim(fmt.Sprintf("… showing %d of %d active (use --limit 0 for all)", len(shown), total)))
+		}
+	} else {
+		fmt.Fprintf(&b, "  %s\n", st.Dim("no active ui.Task goroutines"))
+	}
+
+	if len(res.History) > 0 {
+		shown, total := sliceLeading(res.History, limit)
+		fmt.Fprintf(&b, "  %s\n", st.Gray("RECENT HISTORY:"))
+		for _, ti := range shown {
+			tag := st.Green("[done]")
+			if ti.Status == "canceled" {
+				reason := ti.CancelReason
+				if reason == "" {
+					reason = "-"
+				}
+				tag = st.Yellow("[canceled:" + reason + "]")
+			}
+			fmt.Fprintf(&b, "    • T%d %s  dur=%.1fms", ti.ID, tag, ti.DurationMS)
+			if ti.DrainMS > 0 {
+				fmt.Fprintf(&b, " drain=%.1fms", ti.DrainMS)
+			}
+			if ti.Restarts > 0 {
+				fmt.Fprintf(&b, " restarts=%d", ti.Restarts)
+			}
+			fmt.Fprintf(&b, "  owner=%s  key=%s\n", formatOwner(ti), term.TruncateEnd(ti.Key, 32))
+		}
+		if len(shown) < total {
+			fmt.Fprintf(&b, "    %s\n", st.Dim(fmt.Sprintf("… showing %d of %d history entries", len(shown), total)))
+		}
 	}
 	return strings.TrimRight(b.String(), "\n")
 }

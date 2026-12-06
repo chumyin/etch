@@ -1,11 +1,17 @@
 package ui
 
-import "context"
+import (
+	"context"
+	"fmt"
+)
 
 type taskSlot[K comparable] struct {
-	key     K
-	cancel  context.CancelFunc
-	started bool
+	v        *View
+	key      K
+	cancel   context.CancelFunc
+	taskID   uint64
+	restarts uint32
+	started  bool
 }
 
 func newTaskSlot[K comparable]() *taskSlot[K] {
@@ -14,9 +20,14 @@ func newTaskSlot[K comparable]() *taskSlot[K] {
 
 func (t *taskSlot[K]) Dispose() {
 	if t.cancel != nil {
-		t.cancel()
+		reason := "unmount"
+		if t.v != nil && t.v.detached.Load() {
+			reason = "detach"
+		}
+		t.v.cancelTaskWithReason(t.taskID, t.cancel, reason)
 		t.cancel = nil
 	}
+	t.taskID = 0
 	t.started = false
 }
 
@@ -41,10 +52,32 @@ func Task[K comparable](c *Ctx, key K, fn func(ctx context.Context)) {
 	if slot.started && slot.key == key {
 		return
 	}
-	if slot.cancel != nil {
-		slot.cancel()
+	if slot.started {
+		slot.restarts++
 	}
+	if slot.cancel != nil {
+		slot.v.cancelTaskWithReason(slot.taskID, slot.cancel, "key_changed")
+	}
+	var meta taskLaunchMeta
+	if c.v.dev != nil {
+		var nodeID NodeID
+		var slotKey uint64
+		if int(c.curScope) < len(c.v.scopes) {
+			nodeID = c.v.scopes[c.curScope].node
+			slotKey = uint64(c.v.scopes[c.curScope].key)
+		}
+		meta = taskLaunchMeta{
+			scopeID:  c.curScope,
+			nodeID:   nodeID,
+			slotKey:  slotKey,
+			key:      fmt.Sprint(key),
+			keyType:  fmt.Sprintf("%T", key),
+			restarts: slot.restarts,
+			tracked:  true,
+		}
+	}
+	slot.v = c.v
 	slot.key = key
 	slot.started = true
-	slot.cancel = c.v.launchTask(fn)
+	slot.cancel, slot.taskID = c.v.launchTaskMeta(fn, meta)
 }

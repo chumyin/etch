@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -8,22 +9,30 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/ekesti/etch/rt/engine"
 	"github.com/ekesti/etch/rt/probe"
+	"github.com/ekesti/etch/rt/probe/ctl"
 )
+
+const devTaskLeakThreshold = 500 * time.Millisecond
 
 // DevTreeSnapshot returns a depth-first inspector snapshot of all live UI nodes in v.
 func (v *View) DevTreeSnapshot() []DevNodeInfo {
 	if v == nil || v.detached.Load() || v.rootNode == 0 {
 		return nil
 	}
+	var taskCounts map[NodeID]int
+	if v.ActiveTasks() > 0 {
+		taskCounts = v.snapshotActiveTaskNodeCounts()
+	}
 	out := make([]DevNodeInfo, 0, min(v.liveNodes, 128))
-	v.appendDevTreeDFS(v.rootNode, &out)
+	v.appendDevTreeDFS(v.rootNode, taskCounts, &out)
 	return out
 }
 
-func (v *View) appendDevTreeDFS(id NodeID, out *[]DevNodeInfo) {
+func (v *View) appendDevTreeDFS(id NodeID, taskCounts map[NodeID]int, out *[]DevNodeInfo) {
 	if id == 0 || int(id) >= len(v.nodes) {
 		return
 	}
@@ -31,9 +40,9 @@ func (v *View) appendDevTreeDFS(id NodeID, out *[]DevNodeInfo) {
 	if !n.isAlive() {
 		return
 	}
-	*out = append(*out, v.buildDevNodeInfo(id))
+	*out = append(*out, v.buildDevNodeInfoWithTasks(id, taskCounts))
 	for ch := n.firstChild; ch != 0; ch = v.nodes[ch].nextSibling {
-		v.appendDevTreeDFS(ch, out)
+		v.appendDevTreeDFS(ch, taskCounts, out)
 	}
 }
 
@@ -48,6 +57,14 @@ func (v *View) devRecordScopeRebuild(scID ScopeID) {
 }
 
 func (v *View) buildDevNodeInfo(id NodeID) DevNodeInfo {
+	var taskCounts map[NodeID]int
+	if v.ActiveTasks() > 0 {
+		taskCounts = v.snapshotActiveTaskNodeCounts()
+	}
+	return v.buildDevNodeInfoWithTasks(id, taskCounts)
+}
+
+func (v *View) buildDevNodeInfoWithTasks(id NodeID, taskCounts map[NodeID]int) DevNodeInfo {
 	n := &v.nodes[id]
 	b, vis := v.nodeBoundsAndVisible(id)
 	info := DevNodeInfo{
@@ -178,7 +195,151 @@ func (v *View) buildDevNodeInfo(id NodeID) DevNodeInfo {
 		info.TestID = acc.TestID
 		info.Label = acc.Label
 	}
+	if len(taskCounts) > 0 {
+		info.ActiveTasks = taskCounts[id]
+	}
 	return info
+}
+
+func (v *View) snapshotActiveTaskNodeCounts() map[NodeID]int {
+	if v == nil {
+		return nil
+	}
+	v.taskMu.Lock()
+	defer v.taskMu.Unlock()
+	if len(v.taskActiveRecs) == 0 {
+		return nil
+	}
+	counts := make(map[NodeID]int, len(v.taskActiveRecs))
+	for _, rec := range v.taskActiveRecs {
+		nid := rec.nodeID
+		if nid == 0 && rec.scopeID != 0 && int(rec.scopeID) < len(v.scopes) && v.scopes[rec.scopeID].alive {
+			nid = v.scopes[rec.scopeID].node
+		}
+		if nid != 0 {
+			counts[nid]++
+		}
+	}
+	return counts
+}
+
+// DevClearTaskHistory clears completed/canceled ui.Task history records in v.
+func (v *View) DevClearTaskHistory() {
+	if v == nil {
+		return
+	}
+	v.taskMu.Lock()
+	v.taskHistory = v.taskHistory[:0]
+	v.taskMu.Unlock()
+}
+
+// DevTasksSnapshot returns live and recent historical ui.Task executions and leak heuristics.
+func (v *View) DevTasksSnapshot(historyLimit int) ctl.TasksResult {
+	if v == nil {
+		return ctl.TasksResult{}
+	}
+	now := time.Now().UnixNano()
+	leakNS := int64(devTaskLeakThreshold)
+
+	v.taskMu.Lock()
+	res := ctl.TasksResult{
+		ActiveCount:    v.activeTaskCount,
+		TotalStarted:   v.taskStartedTot,
+		TotalCompleted: v.taskDoneTot,
+		TotalCanceled:  v.taskCancelTot,
+		TotalRestarts:  v.taskRestartTot,
+	}
+	if len(v.taskActiveRecs) > 0 {
+		res.Active = make([]ctl.TaskInfo, 0, len(v.taskActiveRecs))
+		for _, rec := range v.taskActiveRecs {
+			ti := buildDevTaskInfo(rec, now, leakNS)
+			if ti.Status == "canceling" {
+				res.CancelingCount++
+			}
+			if ti.LeakSuspect {
+				res.LeakSuspects++
+			}
+			res.Active = append(res.Active, ti)
+		}
+	}
+	if len(v.taskHistory) > 0 {
+		res.History = make([]ctl.TaskInfo, 0, len(v.taskHistory))
+		for i := len(v.taskHistory) - 1; i >= 0; i-- {
+			rec := v.taskHistory[i]
+			res.History = append(res.History, buildDevTaskInfo(&rec, now, leakNS))
+			if historyLimit > 0 && len(res.History) >= historyLimit {
+				break
+			}
+		}
+	}
+	v.taskMu.Unlock()
+
+	if len(res.Active) > 1 {
+		slices.SortFunc(res.Active, func(a, b ctl.TaskInfo) int {
+			if c := cmp.Compare(a.StartedAtNS, b.StartedAtNS); c != 0 {
+				return c
+			}
+			return cmp.Compare(a.ID, b.ID)
+		})
+	}
+	v.enrichTaskInfos(res.Active)
+	v.enrichTaskInfos(res.History)
+	return res
+}
+
+func buildDevTaskInfo(rec *devTaskRecord, nowNS, leakNS int64) ctl.TaskInfo {
+	endRef := nowNS
+	if rec.endedAtNS != 0 {
+		endRef = rec.endedAtNS
+	}
+	ti := ctl.TaskInfo{
+		ID:           rec.id,
+		ScopeID:      uint32(rec.scopeID),
+		NodeID:       uint64(rec.nodeID),
+		SlotKey:      rec.slotKey,
+		Key:          rec.key,
+		KeyType:      rec.keyType,
+		Status:       rec.status,
+		CancelReason: rec.cancelReason,
+		StartedAtNS:  rec.startedAtNS,
+		CanceledAtNS: rec.canceledAtNS,
+		EndedAtNS:    rec.endedAtNS,
+		Restarts:     rec.restarts,
+	}
+	if rec.startedAtNS > 0 && endRef >= rec.startedAtNS {
+		ms := float64(endRef-rec.startedAtNS) / float64(time.Millisecond)
+		if rec.endedAtNS == 0 {
+			ti.AgeMS = ms
+		} else {
+			ti.DurationMS = ms
+		}
+	}
+	if rec.canceledAtNS > 0 && endRef >= rec.canceledAtNS {
+		drainNS := endRef - rec.canceledAtNS
+		ti.DrainMS = float64(drainNS) / float64(time.Millisecond)
+		if rec.endedAtNS == 0 && drainNS >= leakNS {
+			ti.LeakSuspect = true
+		}
+	}
+	return ti
+}
+
+func (v *View) enrichTaskInfos(items []ctl.TaskInfo) {
+	for i := range items {
+		nid := NodeID(items[i].NodeID)
+		if nid == 0 && items[i].ScopeID != 0 && int(items[i].ScopeID) < len(v.scopes) && v.scopes[items[i].ScopeID].alive {
+			nid = v.scopes[items[i].ScopeID].node
+			items[i].NodeID = uint64(nid)
+		}
+		if nid == 0 || int(nid) >= len(v.nodes) || !v.nodes[nid].isAlive() {
+			continue
+		}
+		if in := v.nodeInteractIf(nid); in != nil && in.accessIdx != 0 && int(in.accessIdx) < len(v.accessNodes) {
+			acc := &v.accessNodes[in.accessIdx].access
+			items[i].TestID = acc.TestID
+			items[i].Label = acc.Label
+		}
+	}
 }
 
 func devAlignName(a Align) string {
@@ -256,7 +417,11 @@ func (v *View) DevPick(x, y float32) []DevNodeInfo {
 		return nil
 	}
 	var all []DevNodeInfo
-	v.appendDevTreeDFS(v.rootNode, &all)
+	var taskCounts map[NodeID]int
+	if v.ActiveTasks() > 0 {
+		taskCounts = v.snapshotActiveTaskNodeCounts()
+	}
+	v.appendDevTreeDFS(v.rootNode, taskCounts, &all)
 	var hits []DevNodeInfo
 	for i := len(all) - 1; i >= 0; i-- {
 		nd := all[i]

@@ -258,6 +258,40 @@ type View struct {
 	activeTaskCount int
 	activeTasks     atomic.Int64
 	taskIdleCh      chan struct{}
+	taskNextID      uint64
+	taskActiveRecs  map[uint64]*devTaskRecord
+	taskHistory     []devTaskRecord
+	taskStartedTot  uint64
+	taskDoneTot     uint64
+	taskCancelTot   uint64
+	taskRestartTot  uint64
+}
+
+const maxDevTaskHistory = 64
+
+type devTaskRecord struct {
+	id           uint64
+	scopeID      ScopeID
+	nodeID       NodeID
+	slotKey      uint64
+	key          string
+	keyType      string
+	startedAtNS  int64
+	canceledAtNS int64
+	endedAtNS    int64
+	cancelReason string
+	status       string
+	restarts     uint32
+}
+
+type taskLaunchMeta struct {
+	scopeID  ScopeID
+	nodeID   NodeID
+	slotKey  uint64
+	key      string
+	keyType  string
+	restarts uint32
+	tracked  bool
 }
 
 type layoutChildItem struct {
@@ -616,13 +650,18 @@ func (v *View) WaitTasks(ctx context.Context) error {
 }
 
 func (v *View) launchTask(fn func(context.Context)) context.CancelFunc {
+	cancel, _ := v.launchTaskMeta(fn, taskLaunchMeta{})
+	return cancel
+}
+
+func (v *View) launchTaskMeta(fn func(context.Context), meta taskLaunchMeta) (context.CancelFunc, uint64) {
 	if v == nil || fn == nil {
-		return nil
+		return nil, 0
 	}
 	v.taskMu.Lock()
 	if v.detached.Load() || v.opts.DisableTasks {
 		v.taskMu.Unlock()
-		return nil
+		return nil, 0
 	}
 	if v.taskCtx == nil {
 		base := v.opts.Context
@@ -634,12 +673,60 @@ func (v *View) launchTask(fn func(context.Context)) context.CancelFunc {
 	ctx, cancel := context.WithCancel(v.taskCtx)
 	v.activeTaskCount++
 	v.activeTasks.Store(int64(v.activeTaskCount))
+
+	var taskID uint64
+	if meta.tracked {
+		v.taskNextID++
+		taskID = v.taskNextID
+		v.taskStartedTot++
+		if meta.restarts > 0 {
+			v.taskRestartTot++
+		}
+		if v.taskActiveRecs == nil {
+			v.taskActiveRecs = make(map[uint64]*devTaskRecord, 8)
+		}
+		v.taskActiveRecs[taskID] = &devTaskRecord{
+			id:          taskID,
+			scopeID:     meta.scopeID,
+			nodeID:      meta.nodeID,
+			slotKey:     meta.slotKey,
+			key:         meta.key,
+			keyType:     meta.keyType,
+			startedAtNS: time.Now().UnixNano(),
+			status:      "running",
+			restarts:    meta.restarts,
+		}
+	}
 	v.taskMu.Unlock()
 
 	go func() {
 		defer func() {
 			cancel()
 			v.taskMu.Lock()
+			if taskID != 0 {
+				if rec := v.taskActiveRecs[taskID]; rec != nil {
+					delete(v.taskActiveRecs, taskID)
+					now := time.Now().UnixNano()
+					rec.endedAtNS = now
+					if rec.canceledAtNS == 0 && ctx.Err() != nil {
+						rec.canceledAtNS = now
+						rec.cancelReason = "parent_ctx"
+						rec.status = "canceled"
+						v.taskCancelTot++
+					} else if rec.canceledAtNS != 0 {
+						rec.status = "canceled"
+						v.taskCancelTot++
+					} else {
+						rec.status = "done"
+						v.taskDoneTot++
+					}
+					v.taskHistory = append(v.taskHistory, *rec)
+					if len(v.taskHistory) > maxDevTaskHistory {
+						copy(v.taskHistory, v.taskHistory[len(v.taskHistory)-maxDevTaskHistory:])
+						v.taskHistory = v.taskHistory[:maxDevTaskHistory]
+					}
+				}
+			}
 			v.activeTaskCount--
 			v.activeTasks.Store(int64(v.activeTaskCount))
 			if v.activeTaskCount == 0 && v.taskIdleCh != nil {
@@ -650,7 +737,22 @@ func (v *View) launchTask(fn func(context.Context)) context.CancelFunc {
 		}()
 		fn(ctx)
 	}()
-	return cancel
+	return cancel, taskID
+}
+
+func (v *View) cancelTaskWithReason(taskID uint64, cancel context.CancelFunc, reason string) {
+	if v != nil && taskID != 0 {
+		v.taskMu.Lock()
+		if rec := v.taskActiveRecs[taskID]; rec != nil && rec.canceledAtNS == 0 {
+			rec.canceledAtNS = time.Now().UnixNano()
+			rec.cancelReason = reason
+			rec.status = "canceling"
+		}
+		v.taskMu.Unlock()
+	}
+	if cancel != nil {
+		cancel()
+	}
 }
 
 func (v *View) onSurfaceDetach(_ *engine.Surface) {
@@ -658,6 +760,16 @@ func (v *View) onSurfaceDetach(_ *engine.Surface) {
 		return
 	}
 	v.taskMu.Lock()
+	if len(v.taskActiveRecs) > 0 {
+		now := time.Now().UnixNano()
+		for _, rec := range v.taskActiveRecs {
+			if rec.canceledAtNS == 0 {
+				rec.canceledAtNS = now
+				rec.cancelReason = "detach"
+				rec.status = "canceling"
+			}
+		}
+	}
 	taskCancel := v.taskCancel
 	v.taskCancel = nil
 	v.taskMu.Unlock()

@@ -54,6 +54,7 @@ type DevNodeInfo struct {
 	ContentH      float32    `json:"content_h,omitempty"`
 	ChildCount    int        `json:"child_count,omitempty"`
 	RebuildCount  uint64     `json:"rebuild_count,omitempty"`
+	ActiveTasks   int        `json:"active_tasks,omitempty"`
 }
 
 type devScrollEntry struct {
@@ -391,6 +392,25 @@ func (v *View) attachDev() {
 			ctl.RegisterCommand(ctl.CmdAuditIdle, func(_ []string) (any, error) {
 				return v.runOnViewThread(func() (any, error) {
 					return v.DevAuditIdle(), nil
+				})
+			}),
+			ctl.RegisterCommand(ctl.CmdTasks, func(args []string) (any, error) {
+				limit := 0
+				if len(args) > 0 {
+					if strings.EqualFold(args[0], "clear") {
+						return v.runOnViewThread(func() (any, error) {
+							v.DevClearTaskHistory()
+							return v.DevTasksSnapshot(0), nil
+						})
+					}
+					n, err := strconv.Atoi(args[0])
+					if err != nil || n < 0 {
+						return nil, fmt.Errorf("invalid tasks arg %q (usage: tasks [limit|clear])", args[0])
+					}
+					limit = n
+				}
+				return v.runOnViewThread(func() (any, error) {
+					return v.DevTasksSnapshot(limit), nil
 				})
 			}),
 			ctl.RegisterRawCommand(ctl.CmdNodeOverride, func(args []string, rawArgs string) (any, error) {

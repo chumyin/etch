@@ -206,7 +206,7 @@ func runWithIO(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		Filter:      opts.filter,
 		Width:       width,
 	}
-	if (sub == ctl.CmdExplainInput || sub == ctl.CmdJankBundle) && len(rest) == 2 && !opts.limitSet {
+	if (sub == ctl.CmdExplainInput || sub == ctl.CmdJankBundle || sub == ctl.CmdTasks) && len(rest) == 2 && !opts.limitSet {
 		if n, perr := strconv.Atoi(rest[1]); perr == nil && n >= 0 {
 			formatOpts.Limit = n
 		}
@@ -336,6 +336,24 @@ func buildCtlCommand(sub string, rest []string, opts ctlCLIOpts) (string, error)
 		return ctl.CmdFrameCapture, nil
 	case ctl.CmdJankBundle:
 		return buildLimitCommand(ctl.CmdJankBundle, rest, opts)
+	case ctl.CmdTasks:
+		if len(rest) == 2 && strings.EqualFold(rest[1], "clear") {
+			return ctl.CmdTasks + " clear", nil
+		}
+		if len(rest) > 2 {
+			return "", errors.New("usage: etch ctl tasks [limit|clear]")
+		}
+		if len(rest) == 2 {
+			n, err := strconv.Atoi(rest[1])
+			if err != nil || n < 0 {
+				return "", fmt.Errorf("invalid limit %q (usage: etch ctl tasks [limit|clear])", rest[1])
+			}
+			return fmt.Sprintf("%s %d", ctl.CmdTasks, n), nil
+		}
+		if opts.limitSet {
+			return fmt.Sprintf("%s %d", ctl.CmdTasks, opts.limit), nil
+		}
+		return ctl.CmdTasks, nil
 	case ctl.CmdNodeOverride:
 		if len(rest) == 1 {
 			return ctl.CmdNodeOverride, nil
@@ -562,6 +580,7 @@ Commands:
   audit-layout                      Audit live view tree for layout, clipping, and visibility issues
   audit-idle                        Check whether motions and dirty scopes have settled
   audit-parity                      Validate live FramePlan integrity and cross-backend pixel parity
+  tasks [limit|clear]               Inspect active/recent scope-bound ui.Task goroutines & leaks
   explain-input [limit]             Show recent pointer/key dispatch & hit-stack attribution
   explain-pixel <x> <y>             Inspect L0 primitives, color, and L2 hits at pixel (x, y)
   frame-capture [now|last|list|clear]
