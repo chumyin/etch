@@ -19,10 +19,11 @@ type TestViewOptions struct {
 	RefreshHz     float64
 	Backend       string
 	Runtime       *engine.Runtime
-	Probe         *probe.Recorder
-	ReducedMotion *bool
-	Context       context.Context
-	DisableTasks  bool
+	Probe            *probe.Recorder
+	ReducedMotion    *bool
+	RespectTextScale *bool
+	Context          context.Context
+	DisableTasks     bool
 }
 
 // TestView pairs a ui.View with a deterministic virtual-clock enginetest.Harness.
@@ -38,9 +39,10 @@ type TestView struct {
 func NewTestView(root func(*ui.Ctx), opts TestViewOptions) (*TestView, error) {
 	var h *enginetest.Harness
 	v, err := ui.BindSurface(root, ui.ViewOptions{
-		ReducedMotion: opts.ReducedMotion,
-		Context:       opts.Context,
-		DisableTasks:  opts.DisableTasks,
+		ReducedMotion:    opts.ReducedMotion,
+		RespectTextScale: opts.RespectTextScale,
+		Context:          opts.Context,
+		DisableTasks:     opts.DisableTasks,
 	}, func(cb engine.Callbacks) (*engine.Runtime, *engine.Surface, error) {
 		var herr error
 		h, herr = enginetest.NewHarness(enginetest.HarnessOptions{
@@ -126,13 +128,14 @@ func (tv *TestView) AuditParity(maxDelta int) error {
 	dipW := max(int(float64(w)/sc+0.5), 1)
 	dipH := max(int(float64(hPx)/sc+0.5), 1)
 	fresh, err := NewTestView(tv.rootFn, TestViewOptions{
-		Width:         dipW,
-		Height:        dipH,
-		Scale:         sc,
-		RefreshHz:     tv.opts.RefreshHz,
-		Backend:       tv.backend,
-		ReducedMotion: tv.opts.ReducedMotion,
-		DisableTasks:  true,
+		Width:            dipW,
+		Height:           dipH,
+		Scale:            sc,
+		RefreshHz:        tv.opts.RefreshHz,
+		Backend:          tv.backend,
+		ReducedMotion:    tv.opts.ReducedMotion,
+		RespectTextScale: tv.opts.RespectTextScale,
+		DisableTasks:     true,
 	})
 	if err != nil {
 		return err

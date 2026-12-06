@@ -346,12 +346,32 @@ func (theme) FontRendering() driver.FontRendering { return driver.FontRendering{
 // Preferences reads the accent color and the display settings of
 // accessibility.
 func (t theme) Preferences() driver.Preferences {
-	var p driver.Preferences
+	p := driver.Preferences{TextScale: 1.0}
 	withPool(func() {
 		ws := workspace()
 		p.ReduceMotion = sendBool(ws, "accessibilityDisplayShouldReduceMotion")
 		p.ReduceTransparency = sendBool(ws, "accessibilityDisplayShouldReduceTransparency")
 		p.HighContrast = sendBool(ws, "accessibilityDisplayShouldIncreaseContrast")
+		nsFont := class("NSFont")
+		if respondsTo(nsFont, "preferredFontForTextStyle:options:") {
+			if sym, err := purego.Dlsym(purego.RTLD_DEFAULT, "NSFontTextStyleBody"); err == nil && sym != 0 {
+				if bodyStyle := **(**uintptr)(unsafe.Pointer(&sym)); bodyStyle != 0 {
+					if f := send(nsFont, "preferredFontForTextStyle:options:", bodyStyle, 0); f != 0 {
+						pt := msgFloat(f, sel("pointSize"))
+						sys := msgFloat(nsFont, sel("systemFontSize"))
+						if pt > 0 && sys > 0 {
+							ts := pt / sys
+							if ts < 0.75 {
+								ts = 0.75
+							} else if ts > 2.5 {
+								ts = 2.5
+							}
+							p.TextScale = ts
+						}
+					}
+				}
+			}
+		}
 		// The accent, as the app's appearance draws it.
 		var c id
 		appearance := class("NSAppearance")

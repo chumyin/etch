@@ -24,6 +24,7 @@ type EnvOverride struct {
 	ReduceMotion *bool    `json:"reduce_motion,omitempty"`
 	RightToLeft  *bool    `json:"right_to_left,omitempty"`
 	HighContrast *bool    `json:"high_contrast,omitempty"`
+	TextScale    *float64 `json:"text_scale,omitempty"`
 	Scale        *float64 `json:"scale,omitempty"`
 	Locale       *string  `json:"locale,omitempty"`
 }
@@ -109,6 +110,7 @@ func (d *surfaceDevState) hasAnyOverrideLocked() bool {
 		d.override.ReduceMotion != nil ||
 		d.override.RightToLeft != nil ||
 		d.override.HighContrast != nil ||
+		d.override.TextScale != nil ||
 		d.override.Scale != nil ||
 		d.override.Locale != nil
 }
@@ -132,6 +134,15 @@ func (d *surfaceDevState) applyEnvOverride(base content.Env) content.Env {
 	if d.override.HighContrast != nil {
 		out.Preferences.HighContrast = *d.override.HighContrast
 	}
+	if d.override.TextScale != nil && *d.override.TextScale > 0 {
+		ts := *d.override.TextScale
+		if ts < 0.5 {
+			ts = 0.5
+		} else if ts > 3.0 {
+			ts = 3.0
+		}
+		out.Preferences.TextScale = ts
+	}
 	if d.override.Scale != nil && *d.override.Scale > 0 {
 		out.Scale = *d.override.Scale
 	}
@@ -148,7 +159,7 @@ func (d *surfaceDevState) overrideMask() content.EnvMask {
 	if d.override.Dark != nil {
 		m |= content.EnvDark
 	}
-	if d.override.ReduceMotion != nil || d.override.HighContrast != nil {
+	if d.override.ReduceMotion != nil || d.override.HighContrast != nil || d.override.TextScale != nil {
 		m |= content.EnvPreferences
 	}
 	if d.override.RightToLeft != nil {
@@ -328,6 +339,10 @@ func (s *Surface) SetEnvOverride(ov EnvOverride) {
 	if ov.HighContrast != nil {
 		v := *ov.HighContrast
 		d.override.HighContrast = &v
+	}
+	if ov.TextScale != nil && *ov.TextScale > 0 {
+		v := *ov.TextScale
+		d.override.TextScale = &v
 	}
 	if ov.Scale != nil && *ov.Scale > 0 {
 		v := *ov.Scale
@@ -569,16 +584,22 @@ type envStatusView struct {
 	ReduceMotion bool    `json:"reduce_motion"`
 	RightToLeft  bool    `json:"right_to_left"`
 	HighContrast bool    `json:"high_contrast"`
+	TextScale    float64 `json:"text_scale,omitempty"`
 	Scale        float64 `json:"scale"`
 	Locale       string  `json:"locale"`
 }
 
 func (s *Surface) currentEnvView() envStatusView {
+	ts := s.env.Preferences.TextScale
+	if ts <= 0 {
+		ts = 1.0
+	}
 	return envStatusView{
 		Dark:         s.env.Dark,
 		ReduceMotion: s.env.Preferences.ReduceMotion,
 		RightToLeft:  s.env.RightToLeft,
 		HighContrast: s.env.Preferences.HighContrast,
+		TextScale:    ts,
 		Scale:        s.env.Scale,
 		Locale:       s.env.Locale,
 	}
@@ -657,7 +678,7 @@ func parseEnvOverrideArgs(args []string) (EnvOverride, error) {
 		case "contrast", "high-contrast":
 			b := true
 			ov.HighContrast = &b
-		case "scale", "locale":
+		case "scale", "locale", "text-scale", "text_scale", "textscale":
 			if i+1 >= len(args) {
 				return EnvOverride{}, fmt.Errorf("missing value for %s", tok)
 			}
@@ -704,6 +725,12 @@ func applyEnvKV(ov *EnvOverride, k, v string) error {
 			return fmt.Errorf("invalid scale %q", v)
 		}
 		ov.Scale = &f
+	case "text_scale", "text-scale", "textscale":
+		f, err := strconv.ParseFloat(v, 64)
+		if err != nil || f <= 0 {
+			return fmt.Errorf("invalid text_scale %q", v)
+		}
+		ov.TextScale = &f
 	case "locale":
 		ov.Locale = &v
 	default:

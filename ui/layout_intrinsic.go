@@ -468,9 +468,31 @@ func (v *View) textParamsForRTL(ct *coldText, maxW float32, rtl bool) text.Param
 		((!rtl && se.opts.Align == text.Start) || se.opts.Align == text.Left) {
 		maxW = 0
 	}
+	style := se.style
+	if ts := v.textScale(); ts != 1 {
+		base := style.Size
+		if base <= 0 {
+			base = 14
+		}
+		style.Size = base * ts
+		if spansStr != "" {
+			if spans := text.DecodeSpans(spansStr); len(spans) > 0 {
+				changed := false
+				for i := range spans {
+					if spans[i].Size > 0 {
+						spans[i].Size *= ts
+						changed = true
+					}
+				}
+				if changed {
+					spansStr = text.EncodeSpans(spans)
+				}
+			}
+		}
+	}
 	return text.Params{
 		Text:           str,
-		Style:          se.style,
+		Style:          style,
 		Width:          maxW,
 		MaxLines:       maxLines,
 		Ellipsis:       se.opts.Ellipsis,

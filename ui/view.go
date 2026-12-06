@@ -22,6 +22,9 @@ import (
 // ViewOptions configures an L2 retained ui.View.
 type ViewOptions struct {
 	ReducedMotion *bool
+	// RespectTextScale controls whether system accessibility TextScale multiplies
+	// typography sizes during layout and rendering. Defaults to true when nil.
+	RespectTextScale *bool
 	// Context optionally supplies the parent context for all ui.Task goroutines
 	// launched within this View. Defaults to context.Background() when nil.
 	Context context.Context
@@ -241,6 +244,7 @@ type View struct {
 	lastLayoutW         float32
 	lastLayoutH         float32
 	lastCommitScale     float32
+	lastTextScale       float32
 	scopeLocalDirty     bool
 	fullLayoutNeeded    bool
 	dirtyCommitOverflow bool
@@ -497,6 +501,7 @@ func BindSurface(root func(*Ctx), opts ViewOptions, makeSurf func(engine.Callbac
 	}
 	v.rt = rt
 	v.surf = surf
+	v.lastTextScale = v.textScale()
 	v.hitOwner = v.surf.AllocHitOwner()
 	if r := v.surf.Router(); r != nil {
 		r.SetPolicy(hit.RouterPolicy{NoAutoFocusClear: true})
@@ -559,6 +564,7 @@ func newViewCore(rt *engine.Runtime, root func(*Ctx), opts ViewOptions) *View {
 		sharedScalars:      make([]sharedScalarSlot, 1, 8),
 		primBuf:            make([]scene.Primitive, 0, 64),
 		layoutChildScratch: make([]layoutChildItem, 0, 64),
+		lastTextScale:      1,
 	}
 	v.pendingTokQueued = make([]bool, 1, 8)
 	v.pendingScQueued = make([]bool, 1, 8)
@@ -595,10 +601,41 @@ func (v *View) onEnvChanged(s *engine.Surface, env input.Env, mask input.EnvMask
 	if mask&input.EnvRightToLeft != 0 {
 		v.fullLayoutNeeded = true
 	}
+	if ts := v.textScale(); ts != v.lastTextScale {
+		v.lastTextScale = ts
+		v.fullLayoutNeeded = true
+		for i := 1; i < len(v.coldTexts); i++ {
+			if ct := &v.coldTexts[i]; ct.gen != 0 && ct.node != 0 {
+				ct.invalidate()
+			}
+		}
+		if s != nil {
+			s.MarkDirty(input.DirtyLayout | input.DirtyPaint)
+		}
+	}
 	if v.builtOnce && mask&(input.EnvDark|input.EnvPreferences|input.EnvUIFont|input.EnvFontRendering|
 		input.EnvLocale|input.EnvRegion|input.EnvRightToLeft|input.EnvActive|input.EnvVibrancy|input.EnvWideGamut) != 0 {
 		v.surf.MarkScopeDirty(1)
 	}
+}
+
+func (v *View) textScale() float32 {
+	if v == nil || v.surf == nil {
+		return 1
+	}
+	if v.opts.RespectTextScale != nil && !*v.opts.RespectTextScale {
+		return 1
+	}
+	ts := v.surf.Env().Preferences.TextScale
+	if ts <= 0 {
+		return 1
+	}
+	if ts < 0.5 {
+		ts = 0.5
+	} else if ts > 3.0 {
+		ts = 3.0
+	}
+	return float32(ts)
 }
 
 // Surface returns the underlying rt/engine.Surface owned by v.
@@ -850,6 +887,20 @@ func (c *Ctx) Env() input.Env {
 		return input.Env{}
 	}
 	return c.v.surf.Env()
+}
+
+// TextScale returns the effective accessibility text scale multiplier (default 1.0),
+// respecting ViewOptions.RespectTextScale.
+func (c *Ctx) TextScale() float32 {
+	if c == nil || c.v == nil {
+		return 1
+	}
+	return c.v.textScale()
+}
+
+// HighContrast reports whether the host environment prefers high-contrast UI.
+func (c *Ctx) HighContrast() bool {
+	return c.Env().Preferences.HighContrast
 }
 
 // Viewport returns the logical DIP viewport rect.
