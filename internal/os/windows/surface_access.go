@@ -7,6 +7,7 @@ package windows
 import (
 	"math"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -891,7 +892,7 @@ func (e *uiaElement) notifyChanges(prev driver.AccessNode) {
 			changed(uiaToggleStateProperty, variant{VT: vtI4, Val: uint64(before)}, variant{VT: vtI4, Val: uint64(after)})
 		}
 	case e.supports(ifaceSelectionItem):
-		if before, after := prev.States&driver.AccessChecked != 0, n.States&driver.AccessChecked != 0; before != after {
+		if before, after := nodeSelected(prev), nodeSelected(n); before != after {
 			changed(uiaIsSelectedProperty, boolVariant(before), boolVariant(after))
 			// A row of a list choosing several joins the choice or leaves
 			// it, unless it is now the only one.
@@ -1300,7 +1301,7 @@ func initUIA() {
 		}),
 	)
 
-	selected := func(e *uiaElement) bool { return e.n.States&driver.AccessChecked != 0 }
+	selected := func(e *uiaElement) bool { return nodeSelected(e.n) }
 	selectItem := func(this uintptr, add bool) uintptr {
 		uiaMu.Lock()
 		e, hr := live(this)
@@ -1527,6 +1528,8 @@ func (e *uiaElement) prepareRangeValueLocked(v float64) (uintptr, driver.Surface
 	switch {
 	case e.dead:
 		return uiaElementNotAvailable, driver.SurfaceEvent{}, nil
+	case e.n.Actions&driver.ActionSetValue != 0:
+		return e.prepareActLocked(driver.AccessSetValue, strconv.FormatFloat(v, 'f', -1, 64))
 	case e.n.Actions&driver.ActionIncrement == 0:
 		return uiaInvalidOperation, driver.SurfaceEvent{}, nil
 	case v > e.n.Now:
@@ -1792,11 +1795,15 @@ func elementArray(es []*uiaElement) uintptr {
 	return sa
 }
 
+func nodeSelected(n driver.AccessNode) bool {
+	return n.States&(driver.AccessSelected|driver.AccessChecked) != 0
+}
+
 // chosen returns the elements chosen in the element's Selection.
 func (e *uiaElement) chosen() []*uiaElement {
 	var chosen []*uiaElement
 	for _, d := range e.tree.order {
-		if d.n.States&driver.AccessChecked != 0 && d.supports(ifaceSelectionItem) && d.container() == e {
+		if nodeSelected(d.n) && d.supports(ifaceSelectionItem) && d.container() == e {
 			chosen = append(chosen, d)
 		}
 	}

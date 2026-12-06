@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"strconv"
+	"unicode/utf16"
 	"unicode/utf8"
 
 	"github.com/godbus/dbus/v5"
@@ -30,6 +31,18 @@ type atspiActionDesc struct {
 type atspiRect struct {
 	X, Y, W, H int32
 }
+
+// atspiRelation matches AT-SPI2 Accessible.GetRelationSet item (u a(so)).
+type atspiRelation struct {
+	Type    uint32
+	Targets []atspiRef
+}
+
+const (
+	atspiRelationControllerFor uint32 = 1
+	atspiRelationDescribedBy   uint32 = 15
+	atspiRelationErrorMessage  uint32 = 22
+)
 
 func sameNameMethods(names ...string) map[string]string {
 	m := make(map[string]string, len(names))
@@ -89,14 +102,14 @@ func (a *ATSPI) exportRoot(conn *dbus.Conn) error {
 	}{
 		{atspiAccessIface, sameNameMethods(
 			"GetRole", "GetRoleName", "GetLocalizedRoleName",
-			"GetState", "GetAttributes", "GetIndexInParent",
+			"GetState", "GetAttributes", "GetRelationSet", "GetIndexInParent",
 			"GetChildAtIndex", "GetChildren", "GetInterfaces",
 		)},
 		{dbusPropsIface, map[string]string{
 			"PropGet": "Get", "PropGetAll": "GetAll", "PropSet": "Set",
 		}},
 		{atspiCompIface, sameNameMethods(
-			"GetExtents", "GetPosition", "GetSize", "GrabFocus", "ScrollTo",
+			"GetExtents", "GetPosition", "GetSize", "GetAccessibleAtPoint", "GrabFocus", "ScrollTo",
 		)},
 		{atspiActionIface, map[string]string{
 			"DoAction":             "DoAction",
@@ -107,6 +120,11 @@ func (a *ATSPI) exportRoot(conn *dbus.Conn) error {
 		}},
 		{atspiTextIface, sameNameMethods(
 			"GetText", "GetCharacterCount", "GetCaretOffset", "SetCaretOffset",
+			"GetNSelections", "GetSelection", "SetSelection",
+			"GetCharacterExtents", "GetRangeExtents",
+		)},
+		{atspiEditTextIface, sameNameMethods(
+			"SetTextContents", "InsertText", "DeleteText",
 		)},
 	}
 	for _, exp := range subtreeExports {
@@ -228,6 +246,34 @@ func (s *atspiSubtree) GetAttributes(msg dbus.Message) (map[string]string, *dbus
 	return atspiNodeAttributes(n), nil
 }
 
+func (s *atspiSubtree) GetRelationSet(msg dbus.Message) ([]atspiRelation, *dbus.Error) {
+	s.a.mu.RLock()
+	defer s.a.mu.RUnlock()
+	w, n, wid, ok := s.lookupLocked(msg)
+	if !ok || n == nil {
+		return []atspiRelation{}, nil
+	}
+	var out []atspiRelation
+	addRel := func(relType uint32, ids []uint64) {
+		if len(ids) == 0 {
+			return
+		}
+		var refs []atspiRef
+		for _, id := range ids {
+			if w.node(id) != nil {
+				refs = append(refs, atspiRef{BusName: s.a.busName, Path: s.a.nodePath(wid, id)})
+			}
+		}
+		if len(refs) > 0 {
+			out = append(out, atspiRelation{Type: relType, Targets: refs})
+		}
+	}
+	addRel(atspiRelationControllerFor, n.Controls)
+	addRel(atspiRelationDescribedBy, n.DescribedBy)
+	addRel(atspiRelationErrorMessage, n.ErrorMessage)
+	return out, nil
+}
+
 func (s *atspiSubtree) GetIndexInParent(msg dbus.Message) (int32, *dbus.Error) {
 	s.a.mu.RLock()
 	defer s.a.mu.RUnlock()
@@ -284,6 +330,9 @@ func (s *atspiSubtree) GetInterfaces(msg dbus.Message) ([]string, *dbus.Error) {
 	ifaces = append(ifaces, atspiActionIface)
 	if n.Role == driver.RoleTextField || n.Role == driver.RoleText {
 		ifaces = append(ifaces, atspiTextIface)
+		if n.Role == driver.RoleTextField && n.States&driver.AccessReadOnly == 0 && n.States&driver.AccessDisabled == 0 {
+			ifaces = append(ifaces, atspiEditTextIface)
+		}
 	}
 	if n.Role.Ranged() {
 		ifaces = append(ifaces, atspiValueIface)
@@ -369,7 +418,7 @@ func (s *atspiSubtree) PropGetAll(msg dbus.Message, iface string) (map[string]db
 		props["AccessibleId"] = dbus.MakeVariant(n.TestID)
 	}
 	if iface == "" || iface == atspiActionIface {
-		props["NActions"] = dbus.MakeVariant(int32(1))
+		props["NActions"] = dbus.MakeVariant(int32(len(atspiNodeActions(n))))
 	}
 	if iface == "" || iface == atspiTextIface {
 		props["CharacterCount"] = dbus.MakeVariant(int32(utf8.RuneCountInString(n.Value)))
@@ -404,6 +453,43 @@ func (s *atspiSubtree) GetSize(msg dbus.Message) (int32, int32, *dbus.Error) {
 	return ext.W, ext.H, nil
 }
 
+func (s *atspiSubtree) GetAccessibleAtPoint(msg dbus.Message, x, y int32, coordType uint32) (atspiRef, *dbus.Error) {
+	s.a.mu.RLock()
+	defer s.a.mu.RUnlock()
+	w, n, wid, ok := s.lookupLocked(msg)
+	if !ok {
+		return s.a.nullRef(), nil
+	}
+	var rootKids []uint64
+	if n == nil {
+		rootKids = w.childIDs(nil)
+	} else {
+		rootKids = w.childIDs(n)
+	}
+	fx, fy := float64(x), float64(y)
+	var hit func(ids []uint64) uint64
+	hit = func(ids []uint64) uint64 {
+		for i := len(ids) - 1; i >= 0; i-- {
+			cn := w.node(ids[i])
+			if cn == nil || cn.States&driver.AccessOffscreen != 0 {
+				continue
+			}
+			if fx >= cn.Bounds.X && fx <= cn.Bounds.X+cn.Bounds.W &&
+				fy >= cn.Bounds.Y && fy <= cn.Bounds.Y+cn.Bounds.H {
+				if sub := hit(w.childIDs(cn)); sub != 0 {
+					return sub
+				}
+				return cn.ID
+			}
+		}
+		return 0
+	}
+	if match := hit(rootKids); match != 0 {
+		return atspiRef{BusName: s.a.busName, Path: s.a.nodePath(wid, match)}, nil
+	}
+	return s.a.nullRef(), nil
+}
+
 func (s *atspiSubtree) dispatchNodeAction(msg dbus.Message, act driver.AccessActionKind) bool {
 	s.a.mu.RLock()
 	w, n, _, ok := s.lookupLocked(msg)
@@ -426,18 +512,70 @@ func (s *atspiSubtree) ScrollTo(msg dbus.Message, scrollType uint32) (bool, *dbu
 	return s.dispatchNodeAction(msg, driver.AccessScrollIntoView), nil
 }
 
-func (s *atspiSubtree) DoAction(msg dbus.Message, index int32) (bool, *dbus.Error) {
-	if index != 0 {
-		return false, nil
-	}
-	return s.dispatchNodeAction(msg, driver.AccessPress), nil
+type atspiActionEntry struct {
+	name string
+	kind driver.AccessActionKind
 }
 
-func (*atspiSubtree) GetActionName(msg dbus.Message, index int32) (string, *dbus.Error) {
-	if index == 0 {
-		return "click", nil
+func atspiNodeActions(n *driver.AccessNode) []atspiActionEntry {
+	if n == nil {
+		return nil
 	}
-	return "", nil
+	var out [4]atspiActionEntry
+	nOut := 0
+	add := func(name string, kind driver.AccessActionKind) {
+		if nOut < len(out) {
+			out[nOut] = atspiActionEntry{name: name, kind: kind}
+			nOut++
+		}
+	}
+	if n.Actions&driver.ActionPress != 0 {
+		add("click", driver.AccessPress)
+	}
+	if n.Actions&driver.ActionExpand != 0 {
+		add("expand", driver.AccessExpand)
+	}
+	if n.Actions&driver.ActionCollapse != 0 {
+		add("collapse", driver.AccessCollapse)
+	}
+	if n.Actions&driver.ActionShowMenu != 0 {
+		add("show-menu", driver.AccessShowMenu)
+	}
+	if nOut == 0 && n.Actions == 0 {
+		add("click", driver.AccessPress)
+	}
+	return slices.Clone(out[:nOut])
+}
+
+func (s *atspiSubtree) DoAction(msg dbus.Message, index int32) (bool, *dbus.Error) {
+	s.a.mu.RLock()
+	w, n, _, ok := s.lookupLocked(msg)
+	if !ok || n == nil {
+		s.a.mu.RUnlock()
+		return false, nil
+	}
+	acts := atspiNodeActions(n)
+	if index < 0 || int(index) >= len(acts) {
+		s.a.mu.RUnlock()
+		return false, nil
+	}
+	fn, id, kind := w.onAction, n.ID, acts[index].kind
+	s.a.mu.RUnlock()
+	return s.a.dispatchAction(fn, id, kind, ""), nil
+}
+
+func (s *atspiSubtree) GetActionName(msg dbus.Message, index int32) (string, *dbus.Error) {
+	s.a.mu.RLock()
+	defer s.a.mu.RUnlock()
+	_, n, _, ok := s.lookupLocked(msg)
+	if !ok || n == nil || index < 0 {
+		return "", nil
+	}
+	acts := atspiNodeActions(n)
+	if int(index) >= len(acts) {
+		return "", nil
+	}
+	return acts[index].name, nil
 }
 
 func (*atspiSubtree) GetActionDescription(msg dbus.Message, index int32) (string, *dbus.Error) {
@@ -455,8 +593,22 @@ func (s *atspiSubtree) GetKeyBinding(msg dbus.Message, index int32) (string, *db
 }
 
 func (s *atspiSubtree) GetActions(msg dbus.Message) ([]atspiActionDesc, *dbus.Error) {
-	kb, _ := s.GetKeyBinding(msg, 0)
-	return []atspiActionDesc{{Name: "click", KeyBinding: kb}}, nil
+	s.a.mu.RLock()
+	defer s.a.mu.RUnlock()
+	_, n, _, ok := s.lookupLocked(msg)
+	if !ok || n == nil {
+		return []atspiActionDesc{}, nil
+	}
+	acts := atspiNodeActions(n)
+	out := make([]atspiActionDesc, len(acts))
+	for i, a := range acts {
+		kb := ""
+		if i == 0 {
+			kb = n.KeyShortcuts
+		}
+		out[i] = atspiActionDesc{Name: a.name, KeyBinding: kb}
+	}
+	return out, nil
 }
 
 func (s *atspiSubtree) GetText(msg dbus.Message, start, end int32) (string, *dbus.Error) {
@@ -499,6 +651,152 @@ func (s *atspiSubtree) GetCaretOffset(msg dbus.Message) (int32, *dbus.Error) {
 	return int32(n.SelEnd), nil
 }
 
-func (*atspiSubtree) SetCaretOffset(msg dbus.Message, off int32) (bool, *dbus.Error) {
-	return false, nil
+func (s *atspiSubtree) SetCaretOffset(msg dbus.Message, off int32) (bool, *dbus.Error) {
+	s.a.mu.RLock()
+	w, n, _, ok := s.lookupLocked(msg)
+	var (
+		fn func(driver.SurfaceEvent)
+		id uint64
+	)
+	if ok && n != nil {
+		fn, id = w.onAction, n.ID
+	}
+	s.a.mu.RUnlock()
+	pos := max(int(off), 0)
+	return s.a.dispatchSelectText(fn, id, pos, pos), nil
+}
+
+func (s *atspiSubtree) GetNSelections(msg dbus.Message) (int32, *dbus.Error) {
+	s.a.mu.RLock()
+	defer s.a.mu.RUnlock()
+	_, n, _, ok := s.lookupLocked(msg)
+	if ok && n != nil && n.SelStart != n.SelEnd {
+		return 1, nil
+	}
+	return 0, nil
+}
+
+func (s *atspiSubtree) GetSelection(msg dbus.Message, selNum int32) (int32, int32, *dbus.Error) {
+	s.a.mu.RLock()
+	defer s.a.mu.RUnlock()
+	_, n, _, ok := s.lookupLocked(msg)
+	if !ok || n == nil || selNum != 0 || n.SelStart == n.SelEnd {
+		return 0, 0, nil
+	}
+	a, e := min(n.SelStart, n.SelEnd), max(n.SelStart, n.SelEnd)
+	return int32(a), int32(e), nil
+}
+
+func (s *atspiSubtree) SetSelection(msg dbus.Message, selNum, startOff, endOff int32) (bool, *dbus.Error) {
+	if selNum != 0 {
+		return false, nil
+	}
+	s.a.mu.RLock()
+	w, n, _, ok := s.lookupLocked(msg)
+	var (
+		fn func(driver.SurfaceEvent)
+		id uint64
+	)
+	if ok && n != nil {
+		fn, id = w.onAction, n.ID
+	}
+	s.a.mu.RUnlock()
+	return s.a.dispatchSelectText(fn, id, max(int(startOff), 0), max(int(endOff), 0)), nil
+}
+
+func runeSpanToUTF16(s string, startRune, endRune int) (u, count int) {
+	if startRune < 0 {
+		startRune = 0
+	}
+	if endRune < startRune {
+		endRune = startRune
+	}
+	idx, u16 := 0, 0
+	startSet := false
+	for _, r := range s {
+		if !startSet && idx >= startRune {
+			u = u16
+			startSet = true
+		}
+		if idx >= endRune {
+			return u, u16 - u
+		}
+		u16 += utf16.RuneLen(r)
+		idx++
+	}
+	if !startSet {
+		u = u16
+	}
+	return u, max(u16-u, 0)
+}
+
+func atspiRangeRectLocked(n *driver.AccessNode, startOff, endOff int) atspiRect {
+	if n == nil {
+		return atspiRect{}
+	}
+	u, count := runeSpanToUTF16(n.Value, startOff, endOff)
+	b := driver.RangeBounds(n, u, count)
+	return atspiRect{
+		X: int32(b.X),
+		Y: int32(b.Y),
+		W: max(int32(b.W), 1),
+		H: max(int32(b.H), 1),
+	}
+}
+
+func (s *atspiSubtree) GetCharacterExtents(msg dbus.Message, offset int32, coordType uint32) (atspiRect, *dbus.Error) {
+	return s.GetRangeExtents(msg, offset, offset+1, coordType)
+}
+
+func (s *atspiSubtree) GetRangeExtents(msg dbus.Message, startOff, endOff int32, coordType uint32) (atspiRect, *dbus.Error) {
+	s.a.mu.RLock()
+	defer s.a.mu.RUnlock()
+	_, n, _, ok := s.lookupLocked(msg)
+	if !ok || n == nil {
+		return atspiRect{}, nil
+	}
+	return atspiRangeRectLocked(n, int(startOff), int(endOff)), nil
+}
+
+func (s *atspiSubtree) SetTextContents(msg dbus.Message, contents string) (bool, *dbus.Error) {
+	s.a.mu.RLock()
+	w, n, _, ok := s.lookupLocked(msg)
+	if !ok || n == nil || n.States&driver.AccessReadOnly != 0 || n.States&driver.AccessDisabled != 0 {
+		s.a.mu.RUnlock()
+		return false, nil
+	}
+	fn, id := w.onAction, n.ID
+	s.a.mu.RUnlock()
+	return s.a.dispatchAction(fn, id, driver.AccessSetValue, contents), nil
+}
+
+func (s *atspiSubtree) InsertText(msg dbus.Message, pos int32, text string, length int32) (bool, *dbus.Error) {
+	s.a.mu.RLock()
+	w, n, _, ok := s.lookupLocked(msg)
+	if !ok || n == nil || n.States&driver.AccessReadOnly != 0 || n.States&driver.AccessDisabled != 0 {
+		s.a.mu.RUnlock()
+		return false, nil
+	}
+	fn, id := w.onAction, n.ID
+	s.a.mu.RUnlock()
+	p := max(int(pos), 0)
+	_ = s.a.dispatchSelectText(fn, id, p, p)
+	return s.a.dispatchAction(fn, id, driver.AccessInsertText, text), nil
+}
+
+func (s *atspiSubtree) DeleteText(msg dbus.Message, startOff, endOff int32) (bool, *dbus.Error) {
+	s.a.mu.RLock()
+	w, n, _, ok := s.lookupLocked(msg)
+	if !ok || n == nil || n.States&driver.AccessReadOnly != 0 || n.States&driver.AccessDisabled != 0 {
+		s.a.mu.RUnlock()
+		return false, nil
+	}
+	fn, id := w.onAction, n.ID
+	s.a.mu.RUnlock()
+	a, e := max(int(startOff), 0), max(int(endOff), 0)
+	if e <= a {
+		return false, nil
+	}
+	_ = s.a.dispatchSelectText(fn, id, a, e)
+	return s.a.dispatchAction(fn, id, driver.AccessInsertText, ""), nil
 }

@@ -275,4 +275,15 @@ func TestTextBufferMultilineShapedLayoutAndLineBoxes(t *testing.T) {
 	if len(rects) == 0 {
 		t.Fatal("expected non-empty SelectionRects when all text is selected")
 	}
+
+	// DirectedRuneSelection preserves forward vs reversed anchor/caret order.
+	bd := edit.NewTextBuffer("hello😀world")
+	bd.SetSelectionRunes(2, 7)
+	if a, k := bd.DirectedRuneSelection(); a != 2 || k != 7 {
+		t.Fatalf("forward DirectedRuneSelection = (%d,%d), want (2,7)", a, k)
+	}
+	bd.SetSelectionRunes(7, 2)
+	if a, k := bd.DirectedRuneSelection(); a != 7 || k != 2 {
+		t.Fatalf("reversed DirectedRuneSelection = (%d,%d), want (7,2)", a, k)
+	}
 }

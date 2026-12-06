@@ -284,6 +284,10 @@ func chooses(n driver.AccessNode) bool {
 	return (n.Role == driver.RoleListItem || n.Role == driver.RoleRow || n.Role == driver.RoleTreeItem || cell(n.Role)) && n.States&driver.AccessSelectable != 0
 }
 
+func nodeSelected(n driver.AccessNode) bool {
+	return n.States&(driver.AccessSelected|driver.AccessChecked) != 0
+}
+
 // sortStates are the orders a column's header says its table's rows are
 // sorted in.
 const sortStates = driver.AccessSortAscending | driver.AccessSortDescending | driver.AccessSortOther
@@ -340,7 +344,7 @@ func (s *surface) placeCells(row *accessElement, index int, headers []uint64) (c
 			c.at = at
 		}
 		col += c.at[3]
-		chosen = chosen || chooses(c.node) && c.node.States&driver.AccessChecked != 0
+		chosen = chosen || chooses(c.node) && nodeSelected(c.node)
 	}
 	return chosen
 }
@@ -575,8 +579,8 @@ func (el *accessElement) apply(n driver.AccessNode, fresh bool) (valueChanged bo
 		// of all it is (aria-rowindex).
 		send(obj, "setAccessibilityIndex:", uintptr(n.RowIndex-1))
 	}
-	if chooses(n) && (fresh || !chooses(o) || n.States&driver.AccessChecked != o.States&driver.AccessChecked) {
-		send(obj, "setAccessibilitySelected:", boolArg(n.States&driver.AccessChecked != 0))
+	if chooses(n) && (fresh || !chooses(o) || nodeSelected(n) != nodeSelected(o)) {
+		send(obj, "setAccessibilitySelected:", boolArg(nodeSelected(n)))
 	}
 	if fresh || n.TestID != o.TestID {
 		var ident id
@@ -1048,9 +1052,9 @@ func (s *surface) updateAccessibility(tree *driver.AccessTree) {
 				byCells := c.node.Role == driver.RoleRow && s.placeCells(c, index+1, el.headers) && !chooses(c.node)
 				if byCells != c.cellRow {
 					c.cellRow = byCells
-					send(c.obj, "setAccessibilitySelected:", boolArg(byCells || chooses(c.node) && c.node.States&driver.AccessChecked != 0))
+					send(c.obj, "setAccessibilitySelected:", boolArg(byCells || chooses(c.node) && nodeSelected(c.node)))
 				}
-				if chooses(c.node) && c.node.States&driver.AccessChecked != 0 || byCells {
+				if chooses(c.node) && nodeSelected(c.node) || byCells {
 					chosen = append(chosen, c.obj)
 					chosenIDs = append(chosenIDs, cid)
 				}
@@ -1089,7 +1093,7 @@ func (s *surface) updateAccessibility(tree *driver.AccessTree) {
 			cells, cellIDs := sc.cells[:0], sc.cellIDs[:0]
 			for _, rid := range children[i] {
 				for _, cid := range s.elements[rid].children {
-					if c := s.elements[cid]; cell(c.node.Role) && chooses(c.node) && c.node.States&driver.AccessChecked != 0 {
+					if c := s.elements[cid]; cell(c.node.Role) && chooses(c.node) && nodeSelected(c.node) {
 						cells, cellIDs = append(cells, c.obj), append(cellIDs, cid)
 					}
 				}
@@ -1481,7 +1485,7 @@ func registerAccessClass() {
 					}
 				case "AXSelected":
 					if cell(el.node.Role) && chooses(el.node) {
-						return nsBool(el.node.States&driver.AccessChecked != 0)
+						return nsBool(nodeSelected(el.node))
 					}
 					if el.cellRow {
 						return nsBool(true)
@@ -1678,8 +1682,16 @@ func registerAccessClass() {
 			if el == nil || !secret(el.node) || el.s.updating {
 				sendSuper(self, "EtchAccessibilityElement", cmd, uintptr(value))
 			}
-			if el != nil && textual(el.node.Role) {
-				el.act(driver.AccessSetValue, stringOf(value))
+			if el != nil && (textual(el.node.Role) || (el.node.Role.Ranged() && el.node.Actions&driver.ActionSetValue != 0)) {
+				var valStr string
+				if value != 0 {
+					if sendBool(value, "isKindOfClass:", uintptr(class("NSNumber"))) {
+						valStr = goString(send(value, "stringValue"))
+					} else {
+						valStr = stringOf(value)
+					}
+				}
+				el.act(driver.AccessSetValue, valStr)
 			}
 		}),
 		// Typing into a text field over its selection, as Voice Control,

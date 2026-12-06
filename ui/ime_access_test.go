@@ -368,3 +368,65 @@ func TestAccessibilityLazyZeroCostAndVirtualProvider10K(t *testing.T) {
 		t.Fatalf("expected zero AccessProvider queries after AT disabled, got %d vs %d", prov.countQueries, prevQueries)
 	}
 }
+
+func TestAccessTextRunsLineBoxesAndScrollIntoViewAction(t *testing.T) {
+	t.Parallel()
+	sc := NewScrollState()
+	wantRuns := []input.AccessTextRun{{Family: "Mono", Start: 0, End: 4, Weight: 700}}
+	wantBoxes := []input.AccessLineBox{{Line: 0, Bounds: geom.RectF{X: 12, Y: 14, W: 80, H: 18}}}
+
+	tv, err := NewTestView(func(c *Ctx) {
+		Col(c).Size(Px(200), Px(160)).Body(func() {
+			Box(c.KeyStr("outside")).Size(Px(100), Px(30)).Focusable().Access(Access{
+				Role:  input.RoleButton,
+				Label: "Outside",
+			})
+			Col(c.KeyStr("scroller")).Size(Px(200), Px(80)).ScrollState(sc, ScrollOpts{Axes: ScrollVertical}).Body(func() {
+				Box(c.KeyStr("inside")).Size(Px(120), Px(32)).Focusable().OnClick(func(*InputEvent) {}).Access(Access{
+					Role:  input.RoleButton,
+					Label: "Inside",
+				})
+				Box(c.KeyStr("editor")).Size(Px(160), Px(100)).Focusable().Access(Access{
+					Role:      input.RoleTextField,
+					Label:     "Editor",
+					TextRuns:  wantRuns,
+					LineBoxes: wantBoxes,
+				})
+			})
+		})
+	}, TestViewOptions{Width: 240, Height: 200, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatalf("NewTestView: %v", err)
+	}
+	defer tv.Close()
+	tv.Harness.SetAccessibility(true)
+	tv.StepFrame(0)
+
+	tree, _ := tv.Harness.AccessTree()
+	if tree == nil {
+		t.Fatal("expected AccessTree")
+	}
+	byLabel := make(map[string]input.AccessNode, len(tree.Nodes))
+	for _, n := range tree.Nodes {
+		byLabel[n.Label] = n
+	}
+	if out, ok := byLabel["Outside"]; !ok || out.Actions&input.ActionScrollIntoView != 0 {
+		t.Fatalf("Outside node Actions=%v, must not advertise ActionScrollIntoView", out.Actions)
+	}
+	if in, ok := byLabel["Inside"]; !ok || in.Actions&input.ActionScrollIntoView == 0 {
+		t.Fatalf("Inside node Actions=%v, expected ActionScrollIntoView inside scroll container", in.Actions)
+	}
+	ed, ok := byLabel["Editor"]
+	if !ok {
+		t.Fatal("missing Editor access node")
+	}
+	if ed.Actions&input.ActionScrollIntoView == 0 {
+		t.Fatalf("Editor expected ActionScrollIntoView, got %v", ed.Actions)
+	}
+	if len(ed.TextRuns) != 1 || ed.TextRuns[0].Family != "Mono" || ed.TextRuns[0].Weight != 700 {
+		t.Fatalf("TextRuns = %+v, want %+v", ed.TextRuns, wantRuns)
+	}
+	if len(ed.LineBoxes) != 1 || ed.LineBoxes[0].Bounds != wantBoxes[0].Bounds {
+		t.Fatalf("LineBoxes = %+v, want %+v", ed.LineBoxes, wantBoxes)
+	}
+}

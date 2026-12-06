@@ -114,6 +114,7 @@ var (
 		driver.RoleColumnHeader: atspiRoleColumnHeader, driver.RoleRowHeader: atspiRoleRowHeader,
 		driver.RoleTree: atspiRoleTree, driver.RoleTreeItem: atspiRoleTreeItem,
 		driver.RoleToolbar: atspiRoleToolBar, driver.RoleComboBox: atspiRoleComboBox,
+		driver.RoleRadioGroup: atspiRolePanel,
 		driver.RoleMenu: atspiRoleMenu, driver.RoleMenuBar: atspiRoleMenuBar, driver.RoleMenuItem: atspiRoleMenuItem,
 		driver.RoleMenuItemCheckBox: atspiRoleCheckMenuItem, driver.RoleMenuItemRadio: atspiRoleRadioMenuItem,
 		driver.RoleHeading: atspiRoleHeading, driver.RoleForm: atspiRoleForm, driver.RoleArticle: atspiRoleArticle,
@@ -183,8 +184,8 @@ var (
 		driver.RoleNavigation: "navigation", driver.RoleRegion: "region", driver.RoleSearch: "search",
 		driver.RoleMain: "main", driver.RoleBanner: "banner", driver.RoleContentInfo: "contentinfo",
 		driver.RoleComplementary: "complementary", driver.RoleForm: "form", driver.RoleGrid: "grid",
-		driver.RoleTreeGrid: "treegrid", driver.RoleTabPanel: "tabpanel", driver.RoleLog: "log",
-		driver.RoleTimer: "timer", driver.RoleAlert: "alert", driver.RoleStatus: "status",
+		driver.RoleTreeGrid: "treegrid", driver.RoleTabPanel: "tabpanel", driver.RoleRadioGroup: "radiogroup",
+		driver.RoleLog: "log", driver.RoleTimer: "timer", driver.RoleAlert: "alert", driver.RoleStatus: "status",
 	}
 )
 

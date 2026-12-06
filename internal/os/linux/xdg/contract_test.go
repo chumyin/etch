@@ -218,6 +218,141 @@ func TestATSPILifecycleDeltaSelectionAndActions(t *testing.T) {
 	}
 }
 
+func TestATSPIActionsTextEditableRelationsAndHitTest(t *testing.T) {
+	a := NewATSPI(NewBus(nil), nil, nil)
+	var actions []driver.SurfaceEvent
+	a.RegisterWindow(11, "Inspector", func(ev driver.SurfaceEvent) {
+		actions = append(actions, ev)
+	})
+
+	a.UpdateTree(11, "Inspector", &driver.AccessTree{
+		Nodes: []driver.AccessNode{
+			{
+				ID:       1,
+				Parent:   -1,
+				Role:     driver.RoleRadioGroup,
+				Label:    "Alignment",
+				Controls: []uint64{2},
+				Bounds:   geom.RectF{X: 0, Y: 0, W: 300, H: 120},
+			},
+			{
+				ID:           2,
+				ParentID:     1,
+				Role:         driver.RoleButton,
+				Label:        "Options",
+				DescribedBy:  []uint64{3},
+				ErrorMessage: []uint64{4},
+				Actions:      driver.ActionPress | driver.ActionExpand | driver.ActionCollapse | driver.ActionShowMenu,
+				Bounds:       geom.RectF{X: 12, Y: 14, W: 80, H: 28},
+			},
+			{
+				ID:       3,
+				ParentID: 1,
+				Role:     driver.RoleText,
+				Label:    "Helper",
+				Bounds:   geom.RectF{X: 12, Y: 50, W: 140, H: 20},
+			},
+			{
+				ID:       4,
+				ParentID: 1,
+				Role:     driver.RoleText,
+				Label:    "Required",
+				Bounds:   geom.RectF{X: 12, Y: 74, W: 140, H: 20},
+			},
+			{
+				ID:       5,
+				Parent:   -1,
+				Role:     driver.RoleTextField,
+				Label:    "Notes",
+				Value:    "a😀\nbc",
+				SelStart: 1,
+				SelEnd:   3,
+				States:   driver.AccessFocusable | driver.AccessMultiline,
+				Bounds:   geom.RectF{X: 10, Y: 130, W: 220, H: 80},
+				LineBoxes: []driver.AccessLineBox{
+					{Line: 0, Bounds: geom.RectF{X: 14, Y: 134, W: 40, H: 18}},
+					{Line: 1, Bounds: geom.RectF{X: 14, Y: 154, W: 30, H: 18}},
+				},
+			},
+		},
+	})
+
+	sub := &atspiSubtree{a: a}
+	msg1 := atspiMsgForPath(a.nodePath(11, 1))
+	msg2 := atspiMsgForPath(a.nodePath(11, 2))
+	msg5 := atspiMsgForPath(a.nodePath(11, 5))
+
+	// RoleRadioGroup mapping + xml-roles attribute.
+	if role, _ := sub.GetRole(msg1); role != atspiRolePanel {
+		t.Fatalf("RoleRadioGroup GetRole = %d, want panel (%d)", role, atspiRolePanel)
+	}
+	if attrs1, _ := sub.GetAttributes(msg1); attrs1["xml-roles"] != "radiogroup" {
+		t.Fatalf("RoleRadioGroup xml-roles = %q, want radiogroup", attrs1["xml-roles"])
+	}
+
+	// GetRelationSet (ControllerFor, DescribedBy, ErrorMessage).
+	rels1, _ := sub.GetRelationSet(msg1)
+	if len(rels1) != 1 || rels1[0].Type != atspiRelationControllerFor || len(rels1[0].Targets) != 1 || rels1[0].Targets[0].Path != a.nodePath(11, 2) {
+		t.Fatalf("msg1 GetRelationSet = %+v", rels1)
+	}
+	rels2, _ := sub.GetRelationSet(msg2)
+	if len(rels2) != 2 || rels2[0].Type != atspiRelationDescribedBy || rels2[1].Type != atspiRelationErrorMessage {
+		t.Fatalf("msg2 GetRelationSet = %+v", rels2)
+	}
+
+	// GetAccessibleAtPoint picks innermost descendant inside RoleRadioGroup.
+	hit, _ := sub.GetAccessibleAtPoint(msg1, 20, 20, 0)
+	if hit.Path != a.nodePath(11, 2) {
+		t.Fatalf("GetAccessibleAtPoint(20,20) = %s, want %s", hit.Path, a.nodePath(11, 2))
+	}
+
+	// Multi-action list & DoAction dispatch.
+	acts, _ := sub.GetActions(msg2)
+	if len(acts) != 4 || acts[1].Name != "expand" || acts[2].Name != "collapse" || acts[3].Name != "menu" {
+		t.Fatalf("GetActions = %+v", acts)
+	}
+	if ok, _ := sub.DoAction(msg2, 1); !ok {
+		t.Fatal("DoAction(expand) returned false")
+	}
+	if ok, _ := sub.DoAction(msg2, 3); !ok {
+		t.Fatal("DoAction(menu) returned false")
+	}
+
+	// Text selection, caret, LineBoxes range extents across UTF-8/UTF-16 surrogate pair, and EditableText.
+	if nSel, _ := sub.GetNSelections(msg5); nSel != 1 {
+		t.Fatalf("GetNSelections = %d, want 1", nSel)
+	}
+	if s0, s1, _ := sub.GetSelection(msg5, 0); s0 != 1 || s1 != 3 {
+		t.Fatalf("GetSelection = (%d,%d), want (1,3)", s0, s1)
+	}
+	ext0, _ := sub.GetRangeExtents(msg5, 0, 2, 0) // line 0 ("a😀")
+	ext1, _ := sub.GetRangeExtents(msg5, 3, 5, 0) // line 1 ("bc")
+	if ext0.Y != 134 || ext1.Y != 154 {
+		t.Fatalf("GetRangeExtents mismatch: ext0=%+v ext1=%+v", ext0, ext1)
+	}
+	if ok, _ := sub.SetCaretOffset(msg5, 2); !ok {
+		t.Fatal("SetCaretOffset returned false")
+	}
+	if ok, _ := sub.SetSelection(msg5, 0, 1, 4); !ok {
+		t.Fatal("SetSelection returned false")
+	}
+	if ok, _ := sub.SetTextContents(msg5, "updated"); !ok {
+		t.Fatal("SetTextContents returned false")
+	}
+	if ok, _ := sub.InsertText(msg5, 1, "XY", 2); !ok {
+		t.Fatal("InsertText returned false")
+	}
+	if ok, _ := sub.DeleteText(msg5, 1, 3); !ok {
+		t.Fatal("DeleteText returned false")
+	}
+	if len(actions) < 9 {
+		t.Fatalf("expected >= 9 dispatched events, got %d (%+v)", len(actions), actions)
+	}
+	if actions[0].Action != driver.AccessExpand || actions[1].Action != driver.AccessShowMenu {
+		t.Fatalf("unexpected button actions: %+v", actions[:2])
+	}
+}
+
 // TestTrayMenuVisibilityChecksAndAppearanceSwitch verifies DBusMenu hidden-item
 // filtering, check/radio toggles, submenu updates, and template icon re-encoding
 // across dark/light panel appearance switches.

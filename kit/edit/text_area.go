@@ -191,6 +191,7 @@ func TextArea(c *ui.Ctx, value *ui.State[string], opts ...TextAreaOpts) ui.Handl
 		c.SyncTextInput()
 	}
 
+	ctrl.accessOn = c.Env().AccessibilityOn
 	accessCfg := textAccessConfig{
 		buf:          buf,
 		purpose:      input.TextPurposeMultiline,
@@ -205,6 +206,9 @@ func TextArea(c *ui.Ctx, value *ui.State[string], opts ...TextAreaOpts) ui.Handl
 		describedBy:  o.DescribedBy,
 		errorMessage: o.ErrorMessage,
 		syncIME:      syncIME,
+	}
+	if ctrl.accessOn && ctrl.hasRootBounds {
+		accessCfg.lineBoxes = buf.LineBoxes(ctrl.rootBounds.X, ctrl.rootBounds.Y)
 	}
 
 	if o.Scroll != nil {
@@ -252,6 +256,8 @@ func TextArea(c *ui.Ctx, value *ui.State[string], opts ...TextAreaOpts) ui.Handl
 			}
 		}).
 		OnLayout(func(bounds, _ geom.RectF) {
+			prevHad := ctrl.hasRootBounds
+			prevBounds := ctrl.rootBounds
 			ctrl.rootBounds = bounds
 			ctrl.hasRootBounds = true
 			ctrl.updateOrigin()
@@ -260,6 +266,11 @@ func TextArea(c *ui.Ctx, value *ui.State[string], opts ...TextAreaOpts) ui.Handl
 				ctrl.lastWrapW = wrapW
 				sx, sy := scrollOffset()
 				buf.SetLayout(shapeForWidth(buf.DisplayText(), wrapW), sx, sy, buf.lineHeight)
+			}
+			if o.Render == nil && (!prevHad || prevBounds != bounds) {
+				cfg := accessCfg
+				cfg.lineBoxes = buf.LineBoxes(bounds.X, bounds.Y)
+				h.Access(buildTextAccess(cfg))
 			}
 		}).
 		Input(ui.Input{
@@ -369,7 +380,11 @@ func TextArea(c *ui.Ctx, value *ui.State[string], opts ...TextAreaOpts) ui.Handl
 					sx, sy := scrollOffset()
 					buf.SetLayout(shaper(buf.DisplayText()), sx, sy, buf.lineHeight)
 				}
-				h.Access(buildTextAccess(accessCfg))
+				cfg := accessCfg
+				if ctrl.hasRootBounds {
+					cfg.lineBoxes = buf.LineBoxes(ctrl.rootBounds.X, ctrl.rootBounds.Y)
+				}
+				h.Access(buildTextAccess(cfg))
 
 				disp := buf.DisplayText()
 				empty := buf.RuneCount() == 0

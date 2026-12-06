@@ -27,6 +27,7 @@ const (
 	atspiCompIface     = "org.a11y.atspi.Component"
 	atspiActionIface   = "org.a11y.atspi.Action"
 	atspiTextIface     = "org.a11y.atspi.Text"
+	atspiEditTextIface = "org.a11y.atspi.EditableText"
 	atspiValueIface    = "org.a11y.atspi.Value"
 	atspiEventObjIface = "org.a11y.atspi.Event.Object"
 
@@ -62,15 +63,15 @@ func (w *atspiWindow) childIDs(n *driver.AccessNode) []uint64 {
 	return w.childrenOf[0]
 }
 
-func (w *atspiWindow) focusedText() (val string, selEnd int, ok bool) {
+func (w *atspiWindow) focusedText() (val string, selStart, selEnd int, ok bool) {
 	if w.tree == nil || w.tree.Focus == 0 {
-		return "", 0, false
+		return "", 0, 0, false
 	}
 	n := w.node(w.tree.Focus)
 	if n == nil || (n.Role != driver.RoleTextField && n.Role != driver.RoleText) {
-		return "", 0, false
+		return "", 0, 0, false
 	}
-	return n.Value, n.SelEnd, true
+	return n.Value, n.SelStart, n.SelEnd, true
 }
 
 func (w *atspiWindow) rebuildIndex() {
@@ -405,7 +406,15 @@ func (a *ATSPI) replaceTree(winID uint64, title string, nextFn func(prev *driver
 	if w.tree != nil {
 		prevFocus = w.tree.Focus
 	}
-	prevText, prevSelEnd, hadPrevText := w.focusedText()
+	prevText, prevSelStart, prevSelEnd, hadPrevText := w.focusedText()
+	var prevStates map[uint64]driver.AccessStates
+	if a.conn != nil && w.tree != nil {
+		prevStates = make(map[uint64]driver.AccessStates, len(w.tree.Nodes))
+		for i := range w.tree.Nodes {
+			pn := &w.tree.Nodes[i]
+			prevStates[pn.ID] = pn.States
+		}
+	}
 
 	tree := nextFn(w.tree)
 	w.title = title
@@ -413,12 +422,44 @@ func (a *ATSPI) replaceTree(winID uint64, title string, nextFn func(prev *driver
 	w.rebuildIndex()
 
 	var (
-		newText    string
-		newSelEnd  int
-		hasNewText bool
+		newText     string
+		newSelStart int
+		newSelEnd   int
+		hasNewText  bool
 	)
 	if tree != nil && tree.Focus != 0 && tree.Focus == prevFocus && hadPrevText {
-		newText, newSelEnd, hasNewText = w.focusedText()
+		newText, newSelStart, newSelEnd, hasNewText = w.focusedText()
+	}
+	type stateChangeEv struct {
+		id    uint64
+		name  string
+		value int32
+	}
+	var stateEvents []stateChangeEv
+	if a.conn != nil && len(prevStates) > 0 && tree != nil {
+		for i := range tree.Nodes {
+			nn := &tree.Nodes[i]
+			ps, had := prevStates[nn.ID]
+			if !had || ps == nn.States {
+				continue
+			}
+			for _, sc := range []struct {
+				flag driver.AccessStates
+				name string
+			}{
+				{driver.AccessChecked, "checked"},
+				{driver.AccessExpanded, "expanded"},
+				{driver.AccessSelected, "selected"},
+			} {
+				if (ps & sc.flag) != (nn.States & sc.flag) {
+					v := int32(0)
+					if nn.States&sc.flag != 0 {
+						v = 1
+					}
+					stateEvents = append(stateEvents, stateChangeEv{id: nn.ID, name: sc.name, value: v})
+				}
+			}
+		}
 	}
 	conn := a.conn
 	a.mu.Unlock()
@@ -447,6 +488,12 @@ func (a *ATSPI) replaceTree(winID uint64, title string, nextFn func(prev *driver
 		if prevSelEnd != newSelEnd {
 			a.emitObjectEvent(conn, p, "TextCaretMoved", "", int32(newSelEnd), 0, dbus.MakeVariant(int32(0)))
 		}
+		if prevSelStart != newSelStart || prevSelEnd != newSelEnd {
+			a.emitObjectEvent(conn, p, "TextSelectionChanged", "", 0, 0, dbus.MakeVariant(int32(0)))
+		}
+	}
+	for _, se := range stateEvents {
+		a.emitObjectEvent(conn, a.nodePath(winID, se.id), "StateChanged", se.name, se.value, 0, dbus.MakeVariant(int32(0)))
 	}
 	// ATSPI_LIVE_POLITE = 1, ATSPI_LIVE_ASSERTIVE = 2; message goes in any_data.
 	for _, msg := range tree.Announcements {
@@ -513,6 +560,19 @@ func (a *ATSPI) dispatchAction(fn func(driver.SurfaceEvent), nodeID uint64, act 
 		return false
 	}
 	ev := driver.SurfaceEvent{Kind: driver.AccessAction, ID: nodeID, Action: act, Text: text}
+	if a.dispatch != nil {
+		a.dispatch(func() { fn(ev) })
+	} else {
+		fn(ev)
+	}
+	return true
+}
+
+func (a *ATSPI) dispatchSelectText(fn func(driver.SurfaceEvent), nodeID uint64, from, to int) bool {
+	if fn == nil || nodeID == 0 {
+		return false
+	}
+	ev := driver.SurfaceEvent{Kind: driver.AccessAction, ID: nodeID, Action: driver.AccessSelectText, From: from, To: to}
 	if a.dispatch != nil {
 		a.dispatch(func() { fn(ev) })
 	} else {

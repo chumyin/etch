@@ -292,6 +292,12 @@ func (b *TextBuffer) RuneSelection() [2]int {
 	return [2]int{b.UTF16ToRune(a), b.UTF16ToRune(e)}
 }
 
+// DirectedRuneSelection returns the directed [anchor, caret] selection bounds
+// in 0-based rune offsets. When reversed, caret < anchor.
+func (b *TextBuffer) DirectedRuneSelection() (anchor, caret int) {
+	return b.UTF16ToRune(b.clamp(b.anchor)), b.UTF16ToRune(b.clamp(b.caret))
+}
+
 // SelectedText returns the currently selected real substring.
 func (b *TextBuffer) SelectedText() string {
 	a, e := b.selBounds()

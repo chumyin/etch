@@ -25,6 +25,8 @@ type Access struct {
 	Step            float64
 	SelStart        int
 	SelEnd          int
+	TextRuns        []input.AccessTextRun
+	LineBoxes       []input.AccessLineBox
 	Level           int
 	PosInSet        int
 	SetSize         int
@@ -213,9 +215,9 @@ func (v *View) onAccess(s *engine.Surface) {
 		mw, mh := v.nodeWorldOrigin(topModal.id)
 		ox := mw - v.nodes[topModal.id].rect[0]
 		oy := mh - v.nodes[topModal.id].rect[1]
-		v.appendAccessSubtree(topModal.id, 0, 0, gen, ox, oy)
+		v.appendAccessSubtree(topModal.id, 0, 0, gen, ox, oy, false)
 	} else if v.rootNode != 0 && int(v.rootNode) < len(v.nodes) && v.nodes[v.rootNode].isAlive() {
-		v.appendAccessSubtree(v.rootNode, 0, 0, gen, 0, 0)
+		v.appendAccessSubtree(v.rootNode, 0, 0, gen, 0, 0, false)
 	}
 	syncer.SetChildOrder(0, v.accessOrderBuf[0])
 
@@ -247,7 +249,7 @@ func (v *View) onAccess(s *engine.Surface) {
 	syncer.Flush(s)
 }
 
-func (v *View) appendAccessSubtree(id NodeID, parentAXID uint64, depth int, gen uint32, ox, oy float32) {
+func (v *View) appendAccessSubtree(id NodeID, parentAXID uint64, depth int, gen uint32, ox, oy float32, inScroll bool) {
 	n := &v.nodes[id]
 	if !n.isAlive() || n.isCollapsed() || n.isHidden() {
 		return
@@ -282,10 +284,12 @@ func (v *View) appendAccessSubtree(id NodeID, parentAXID uint64, depth int, gen 
 		wx, wy = v.nodeWorldOrigin(id)
 	}
 	sx, sy := float32(0), float32(0)
-	if n.layoutFlags&layoutFlagScroll != 0 {
+	isScroll := n.layoutFlags&layoutFlagScroll != 0
+	if isScroll {
 		sx, sy = v.nodeScrollOffset(id)
 	}
 	childOX, childOY := wx-sx, wy-sy
+	childInScroll := inScroll || isScroll
 
 	if emit {
 		var an input.AccessNode
@@ -308,6 +312,8 @@ func (v *View) appendAccessSubtree(id NodeID, parentAXID uint64, depth int, gen 
 				Step:            a.Step,
 				SelStart:        a.SelStart,
 				SelEnd:          a.SelEnd,
+				TextRuns:        a.TextRuns,
+				LineBoxes:       a.LineBoxes,
 				Level:           a.Level,
 				PosInSet:        a.PosInSet,
 				SetSize:         a.SetSize,
@@ -353,6 +359,9 @@ func (v *View) appendAccessSubtree(id NodeID, parentAXID uint64, depth int, gen 
 				}
 			}
 		}
+		if inScroll && (an.Actions != 0 || an.States&input.AccessFocusable != 0) {
+			an.Actions |= input.ActionScrollIntoView
+		}
 		an.ID = uint64(id)
 		an.ParentID = parentAXID
 		an.Bounds = geom.RectF{
@@ -379,6 +388,9 @@ func (v *View) appendAccessSubtree(id NodeID, parentAXID uint64, depth int, gen 
 				cn.ParentID = uint64(id)
 				cn.Bounds.X += float64(childOX)
 				cn.Bounds.Y += float64(childOY)
+				if childInScroll && (cn.Actions != 0 || cn.States&input.AccessFocusable != 0) {
+					cn.Actions |= input.ActionScrollIntoView
+				}
 				v.accessSync.Upsert(cn)
 				v.accessLiveGen[cn.ID] = gen
 				v.accessOrderBuf[nextDepth] = append(v.accessOrderBuf[nextDepth], cn.ID)
@@ -386,14 +398,14 @@ func (v *View) appendAccessSubtree(id NodeID, parentAXID uint64, depth int, gen 
 		}
 
 		for ch := n.firstChild; ch != 0; ch = v.nodes[ch].nextSibling {
-			v.appendAccessSubtree(ch, uint64(id), nextDepth, gen, childOX, childOY)
+			v.appendAccessSubtree(ch, uint64(id), nextDepth, gen, childOX, childOY, childInScroll)
 		}
 		v.accessSync.SetChildOrder(uint64(id), v.accessOrderBuf[nextDepth])
 		return
 	}
 
 	for ch := n.firstChild; ch != 0; ch = v.nodes[ch].nextSibling {
-		v.appendAccessSubtree(ch, parentAXID, depth, gen, childOX, childOY)
+		v.appendAccessSubtree(ch, parentAXID, depth, gen, childOX, childOY, childInScroll)
 	}
 }
 

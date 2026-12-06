@@ -122,6 +122,28 @@ func TestUIATreeAnnouncer(t *testing.T) {
 	}
 }
 
+func TestUIAAccessSelectedAndRangeSetValue(t *testing.T) {
+	tree := newTestTree(t, false)
+	tree.update(&driver.AccessTree{
+		Nodes: []driver.AccessNode{
+			{ID: 1, Parent: -1, Role: driver.RoleTable},
+			{ID: 2, Parent: 0, Role: driver.RoleRow},
+			{ID: 3, Parent: 1, Role: driver.RoleCell, Label: "CellA", States: driver.AccessSelectable | driver.AccessSelected},
+			{ID: 4, Parent: 0, Role: driver.RoleSlider, Now: 25, Min: 0, Max: 100, Actions: driver.ActionSetValue},
+		},
+	})
+	tbl := tree.nodes[1]
+	chosen := tbl.chosen()
+	if len(chosen) != 1 || chosen[0].n.ID != 3 {
+		t.Fatalf("table.chosen() = %v, want node 3 (AccessSelected)", chosen)
+	}
+	slider := tree.nodes[4]
+	hr, ev, _ := slider.prepareRangeValueLocked(72.5)
+	if hr != sOK || ev.Action != driver.AccessSetValue || ev.Text != "72.5" {
+		t.Fatalf("prepareRangeValueLocked(72.5) = (hr=%x, act=%v, text=%q), want (sOK, AccessSetValue, 72.5)", hr, ev.Action, ev.Text)
+	}
+}
+
 // Landmarks are groups whose LandmarkType says which, and whose AriaRole
 // names them: the navigation, search and form landmarks have types of
 // their own, a region the custom one.

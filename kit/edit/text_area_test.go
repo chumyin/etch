@@ -155,4 +155,22 @@ func TestTextAreaPointerTripleClickLineSelectAndScroll(t *testing.T) {
 	if sy <= 0 {
 		t.Fatalf("expected vertical scroll offset > 0 after moving to bottom, got %.2f", sy)
 	}
+
+	// Accessibility LineBoxes are populated on TextArea when AT is active.
+	tv.Harness.SetAccessibility(true)
+	tv.StepFrame(16 * time.Millisecond)
+	tree, _ := tv.Harness.AccessTree()
+	if tree == nil {
+		t.Fatal("expected AccessTree")
+	}
+	var taNode *input.AccessNode
+	for i := range tree.Nodes {
+		if tree.Nodes[i].Role == input.RoleTextField {
+			taNode = &tree.Nodes[i]
+			break
+		}
+	}
+	if taNode == nil || len(taNode.LineBoxes) < 2 {
+		t.Fatalf("expected TextArea LineBoxes >= 2, got %+v", taNode)
+	}
 }

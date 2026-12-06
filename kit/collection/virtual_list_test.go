@@ -336,3 +336,62 @@ func TestVirtualGrid2DRecyclingAndAccess(t *testing.T) {
 		t.Fatalf("expected cell (10,10) to render after scrolling to (880,440)")
 	}
 }
+
+func TestVirtualListAccessOffscreenState(t *testing.T) {
+	t.Parallel()
+	var scroll ui.ScrollState
+	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+		ui.Box(c.KeyStr("root")).Size(ui.Fill, ui.Fill).Body(func() {
+			collection.VirtualList(c.KeyStr("vlist"), collection.VirtualListOpts{
+				Scroll:         &scroll,
+				ItemCount:      50,
+				RowHeight:      40,
+				ViewportHeight: 120,
+				Label:          "Items",
+				RenderRow: func(c *ui.Ctx, h ui.Handle, index int) {
+					h.Body(func() {
+						ui.Text(c, fmt.Sprintf("Item %d", index), text.Style{Size: 12})
+					})
+				},
+				AccessChild: func(index int) input.AccessNode {
+					return input.AccessNode{
+						Role:  input.RoleListItem,
+						Label: fmt.Sprintf("Item %d", index),
+					}
+				},
+			})
+		})
+	}, uitest.TestViewOptions{Width: 240, Height: 120, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatalf("NewTestView: %v", err)
+	}
+	defer tv.Close()
+	tv.Harness.SetAccessibility(true)
+	tv.StepFrame(0)
+
+	findItem := func(lbl string) input.AccessNode {
+		tree, _ := tv.Harness.AccessTree()
+		for _, n := range tree.Nodes {
+			if n.Label == lbl {
+				return n
+			}
+		}
+		t.Fatalf("missing virtual access node %q", lbl)
+		return input.AccessNode{}
+	}
+	if n := findItem("Item 0"); n.States&input.AccessOffscreen != 0 {
+		t.Fatalf("Item 0 unexpectedly offscreen: %v", n.States)
+	}
+	if n := findItem("Item 10"); n.States&input.AccessOffscreen == 0 {
+		t.Fatalf("Item 10 expected AccessOffscreen, got %v", n.States)
+	}
+
+	scroll.ScrollTo(0, 400)
+	tv.StepFrame(16 * time.Millisecond)
+	if n := findItem("Item 0"); n.States&input.AccessOffscreen == 0 {
+		t.Fatalf("Item 0 after scroll expected AccessOffscreen, got %v", n.States)
+	}
+	if n := findItem("Item 10"); n.States&input.AccessOffscreen != 0 {
+		t.Fatalf("Item 10 after scroll unexpectedly offscreen: %v", n.States)
+	}
+}

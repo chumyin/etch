@@ -225,6 +225,20 @@ func (a *virtualListAccessProvider) AccessChild(index int) input.AccessNode {
 			an.States |= input.AccessSelected | input.AccessChecked
 		}
 	}
+	if a.pool.scroll != nil && a.pool.itemH > 0 {
+		_, sy := a.pool.scroll.Offset()
+		vpH := a.pool.vpH
+		if vpH <= 0 {
+			_, vpH = a.pool.scroll.ViewportSize()
+		}
+		if vpH > 0 {
+			rowTop := an.Bounds.Y
+			rowBot := rowTop + an.Bounds.H
+			if rowBot <= float64(sy) || rowTop >= float64(sy+vpH) {
+				an.States |= input.AccessOffscreen
+			}
+		}
+	}
 	return an
 }
 

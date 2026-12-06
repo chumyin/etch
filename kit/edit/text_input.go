@@ -77,6 +77,7 @@ type textFieldCtrl struct {
 	hasRootBounds  bool
 	textBounds     geom.RectF
 	hasTextBounds  bool
+	accessOn       bool
 	dragActive     bool
 	dragMode       dragSelectMode
 	dragAnchorOrig input.TextRange
@@ -392,6 +393,7 @@ type textAccessConfig struct {
 	testID       string
 	describedBy  []ui.NodeKey
 	errorMessage []ui.NodeKey
+	lineBoxes    []input.AccessLineBox
 	syncIME      func()
 }
 
@@ -437,6 +439,7 @@ func buildTextAccess(cfg textAccessConfig) ui.Access {
 		Actions:      actions,
 		SelStart:     rs[0],
 		SelEnd:       rs[1],
+		LineBoxes:    cfg.lineBoxes,
 		DescribedBy:  cfg.describedBy,
 		ErrorMessage: cfg.errorMessage,
 		OnAction: func(kind input.AccessActionKind, ev input.SurfaceEvent) bool {
@@ -561,6 +564,7 @@ func TextInput(c *ui.Ctx, value *ui.State[string], opts ...TextInputOpts) ui.Han
 		c.SyncTextInput()
 	}
 
+	ctrl.accessOn = c.Env().AccessibilityOn
 	accessCfg := textAccessConfig{
 		buf:          buf,
 		purpose:      purpose,
@@ -575,6 +579,9 @@ func TextInput(c *ui.Ctx, value *ui.State[string], opts ...TextInputOpts) ui.Han
 		describedBy:  o.DescribedBy,
 		errorMessage: o.ErrorMessage,
 		syncIME:      syncIME,
+	}
+	if ctrl.accessOn && ctrl.hasRootBounds {
+		accessCfg.lineBoxes = buf.LineBoxes(ctrl.rootBounds.X, ctrl.rootBounds.Y)
 	}
 
 	if !o.Disabled {
@@ -609,10 +616,17 @@ func TextInput(c *ui.Ctx, value *ui.State[string], opts ...TextInputOpts) ui.Han
 			}
 		}).
 		OnLayout(func(bounds, _ geom.RectF) {
+			prevHad := ctrl.hasRootBounds
+			prevBounds := ctrl.rootBounds
 			ctrl.rootBounds = bounds
 			ctrl.hasRootBounds = true
 			ctrl.updateOrigin()
 			ctrl.ensureSingleLineCaretVisible()
+			if o.Render == nil && ctrl.accessOn && (!prevHad || prevBounds != bounds) {
+				cfg := accessCfg
+				cfg.lineBoxes = buf.LineBoxes(bounds.X, bounds.Y)
+				h.Access(buildTextAccess(cfg))
+			}
 		}).
 		Input(ui.Input{
 			Opaque: true,
@@ -679,7 +693,12 @@ func TextInput(c *ui.Ctx, value *ui.State[string], opts ...TextInputOpts) ui.Han
 					buf.SetLayout(shaper(buf.DisplayText()), buf.scrollX, 0, buf.lineHeight)
 				}
 				ctrl.ensureSingleLineCaretVisible()
-				h.Access(buildTextAccess(accessCfg))
+				ctrl.accessOn = c.Env().AccessibilityOn
+				cfg := accessCfg
+				if ctrl.accessOn && ctrl.hasRootBounds {
+					cfg.lineBoxes = buf.LineBoxes(ctrl.rootBounds.X, ctrl.rootBounds.Y)
+				}
+				h.Access(buildTextAccess(cfg))
 
 				disp := buf.DisplayText()
 				empty := buf.RuneCount() == 0
