@@ -20,7 +20,7 @@ import (
 )
 
 var (
-	stage3ComplexSidebarLabels = func() []string {
+	workloadComplexSidebarLabels = func() []string {
 		out := make([]string, 2000)
 		for i := range out {
 			out[i] = fmt.Sprintf("src/pkg_%02d/mod_%04d.go", i/100, i)
@@ -28,7 +28,7 @@ var (
 		return out
 	}()
 
-	stage3ComplexGridCellLabels = func() [1500][3]string {
+	workloadComplexGridCellLabels = func() [1500][3]string {
 		var out [1500][3]string
 		for i := range out {
 			out[i][0] = fmt.Sprintf("svc-%04d", i)
@@ -38,7 +38,7 @@ var (
 		return out
 	}()
 
-	stage3ComplexTaskLabels = func() []string {
+	workloadComplexTaskLabels = func() []string {
 		out := make([]string, 240)
 		for i := range out {
 			out[i] = fmt.Sprintf("Task #%03d — Render & Layout Pipeline", i)
@@ -46,7 +46,7 @@ var (
 		return out
 	}()
 
-	stage3ComplexMorphTitles = func() []string {
+	workloadComplexMorphTitles = func() []string {
 		out := make([]string, 48)
 		for i := range out {
 			out[i] = fmt.Sprintf("Workspace %02d", i+1)
@@ -59,23 +59,23 @@ var (
 // 1. STUDIO WORKSPACE (2,000-row sticky sidebar + pulsing toolbar + RelayoutBoundary typing + inspector)
 // ---------------------------------------------------------------------------
 
-type stage3StudioScenario struct {
+type workloadStudioScenario struct {
 	tv         *uitest.TestView
 	rootBuilds int
 	docText    *ui.State[string]
-	ime        *stage3IMEClient
+	ime        *workloadIMEClient
 	editorKey  ui.NodeKey
 	badges     [12]*ui.State[ui.Color]
 	sidebarSc  *ui.ScrollState
 	hovers     int
 }
 
-func newStage3StudioScenario(tb testing.TB, backend string, rec *probe.Recorder) *stage3StudioScenario {
+func newWorkloadStudioScenario(tb testing.TB, backend string, rec *probe.Recorder) *workloadStudioScenario {
 	tb.Helper()
-	initial := "package main\n// Stage 3 Realistic IDE Workspace"
-	s := &stage3StudioScenario{
+	initial := "package main\n// Workload Realistic IDE Workspace"
+	s := &workloadStudioScenario{
 		docText:   ui.NewState(initial),
-		ime:       newStage3IMEClient(initial),
+		ime:       newWorkloadIMEClient(initial),
 		sidebarSc: ui.NewScrollState(),
 	}
 	idleBadge := ui.Hex(0x1E293B)
@@ -88,7 +88,7 @@ func newStage3StudioScenario(tb testing.TB, backend string, rec *probe.Recorder)
 	fg, muted := ui.Hex(0xF8FAFC), ui.Hex(0x94A3B8)
 	hoverFn := func(bool) { s.hovers++ }
 
-	tv, err := stage3NewView(backend, rec, func(c *ui.Ctx) {
+	tv, err := workloadNewView(backend, rec, func(c *ui.Ctx) {
 		s.rootBuilds++
 		ui.Col(c).Size(ui.Fill, ui.Fill).Bg(bgRoot).Body(func() {
 			ui.Row(c.KeyStr("toolbar")).Size(ui.Fill, ui.Px(48)).Bg(bgPanel).
@@ -100,7 +100,7 @@ func newStage3StudioScenario(tb testing.TB, backend string, rec *probe.Recorder)
 					ui.Spacer(c)
 					for b := range 6 {
 						ui.Box(c.KeyInt(9000+b)).Size(ui.Px(74), ui.Px(28)).Bg(bgRowEven).Radius(6).
-							Pad(ui.Edge{Left: 10, Top: 5}).Cursor(input.CursorPointer).OnClick(stage3NoopClick).
+							Pad(ui.Edge{Left: 10, Top: 5}).Cursor(input.CursorPointer).OnClick(workloadNoopClick).
 							Body(func() { ui.Text(c, fmt.Sprintf("Action %d", b+1), text.Style{Size: 12}).Fg(fg) })
 					}
 				})
@@ -125,9 +125,9 @@ func newStage3StudioScenario(tb testing.TB, backend string, rec *probe.Recorder)
 									}
 									ui.Box(c.KeyInt(idx)).Size(ui.Fill, ui.Px(24)).Bg(bg).Radius(4).
 										Pad(ui.Edge{Left: 10, Top: 4}).Cursor(input.CursorPointer).
-										OnHover(hoverFn).OnClick(stage3NoopClick).
+										OnHover(hoverFn).OnClick(workloadNoopClick).
 										Body(func() {
-											ui.Text(c, stage3ComplexSidebarLabels[idx], text.Style{Size: 11}).Fg(ui.Hex(0xCBD5E1))
+											ui.Text(c, workloadComplexSidebarLabels[idx], text.Style{Size: 11}).Fg(ui.Hex(0xCBD5E1))
 										})
 								}
 							})
@@ -172,7 +172,7 @@ func newStage3StudioScenario(tb testing.TB, backend string, rec *probe.Recorder)
 										st.Set(idleBadge)
 									}
 								}).
-								OnClick(stage3NoopClick).
+								OnClick(workloadNoopClick).
 								Body(func() {
 									ui.Text(c, fmt.Sprintf("Metric Probe #%02d", i+1), text.Style{Size: 12}).Fg(fg)
 								})
@@ -182,7 +182,7 @@ func newStage3StudioScenario(tb testing.TB, backend string, rec *probe.Recorder)
 		})
 	})
 	if err != nil {
-		tb.Fatalf("stage3 studio NewTestView(%s): %v", backend, err)
+		tb.Fatalf("workload studio NewTestView(%s): %v", backend, err)
 	}
 	s.tv = tv
 	tv.StepFrame(0)
@@ -201,7 +201,7 @@ func newStage3StudioScenario(tb testing.TB, backend string, rec *probe.Recorder)
 	return s
 }
 
-func (s *stage3StudioScenario) step(i int) {
+func (s *workloadStudioScenario) step(i int) {
 	ts := time.Duration(i+2) * 8 * time.Millisecond
 	switch i % 4 {
 	case 0:
@@ -232,23 +232,23 @@ func (s *stage3StudioScenario) step(i int) {
 // 2. MORPH GALLERY (Hero card -> Transition/Presence/Portal BackdropBlur morph)
 // ---------------------------------------------------------------------------
 
-type stage3MorphScenario struct {
+type workloadMorphScenario struct {
 	tv       *uitest.TestView
 	builds   int
 	selected *ui.State[int]
 }
 
-func newStage3MorphScenario(tb testing.TB, backend string, rec *probe.Recorder) *stage3MorphScenario {
+func newWorkloadMorphScenario(tb testing.TB, backend string, rec *probe.Recorder) *workloadMorphScenario {
 	tb.Helper()
 	const cols, rows = 8, 6
-	s := &stage3MorphScenario{
+	s := &workloadMorphScenario{
 		selected: ui.NewState(-1),
 	}
 	heroSpec := motion.TransitionSpec{Duration: 260 * time.Millisecond, Bezier: motion.EaseInOut}
 	presSpec := motion.TransitionSpec{Duration: 240 * time.Millisecond, Bezier: motion.EaseOutCubic}
 	cardBg, borderCol, fg := ui.Hex(0x1E293B), ui.Hex(0x334155), ui.Hex(0xF8FAFC)
 
-	tv, err := stage3NewView(backend, rec, func(c *ui.Ctx) {
+	tv, err := workloadNewView(backend, rec, func(c *ui.Ctx) {
 		s.builds++
 		sel := s.selected.Get(c)
 		heroT := float32(0)
@@ -264,7 +264,7 @@ func newStage3MorphScenario(tb testing.TB, backend string, rec *probe.Recorder) 
 				Scale(gridScale).Opacity(gridOp).
 				Pad(ui.Edge{Left: 24, Top: 24, Right: 24, Bottom: 24}).Gap(12).
 				Body(func() {
-					ui.Text(c, "Stage 3 — Hero Morph Gallery (48 Cards + BackdropBlur Portal)", text.Style{Size: 16}).Fg(fg)
+					ui.Text(c, "Workload — Hero Morph Gallery (48 Cards + BackdropBlur Portal)", text.Style{Size: 16}).Fg(fg)
 					for r := range rows {
 						ui.Row(c.KeyInt(100+r)).Size(ui.Fill, ui.Px(108)).Gap(12).Body(func() {
 							for col := range cols {
@@ -273,9 +273,9 @@ func newStage3MorphScenario(tb testing.TB, backend string, rec *probe.Recorder) 
 									Bg(cardBg).Radius(12).Border(ui.Border{Width: 1, Color: borderCol}).
 									Pad(ui.Edge{Left: 12, Top: 12}).
 									Cursor(input.CursorPointer).
-									OnClick(stage3NoopClick).
+									OnClick(workloadNoopClick).
 									Body(func() {
-										ui.Text(c, stage3ComplexMorphTitles[idx], text.Style{Size: 13}).Fg(fg)
+										ui.Text(c, workloadComplexMorphTitles[idx], text.Style{Size: 13}).Fg(fg)
 									})
 							}
 						})
@@ -301,9 +301,9 @@ func newStage3MorphScenario(tb testing.TB, backend string, rec *probe.Recorder) 
 						Shadow(ui.Shadow{Color: ui.RGBA(0, 0, 0, 0.45), Blur: 28, OffsetY: 14}).
 						Border(ui.Border{Width: 1, Color: ui.Hex(0x38BDF8)}).
 						Pad(ui.Edge{Left: 28, Top: 28, Right: 28, Bottom: 28}).Gap(14).
-						Cursor(input.CursorPointer).OnClick(stage3NoopClick).
+						Cursor(input.CursorPointer).OnClick(workloadNoopClick).
 						Body(func() {
-							ui.Text(c, stage3ComplexMorphTitles[idx], text.Style{Size: 22}).Fg(fg)
+							ui.Text(c, workloadComplexMorphTitles[idx], text.Style{Size: 22}).Fg(fg)
 							ui.Text(c, "Hero morph detail: Portal + BackdropBlur + Shadow + Master Transition", text.Style{Size: 13}).Fg(ui.Hex(0x94A3B8))
 						})
 				})
@@ -311,7 +311,7 @@ func newStage3MorphScenario(tb testing.TB, backend string, rec *probe.Recorder) 
 		})
 	})
 	if err != nil {
-		tb.Fatalf("stage3 morph NewTestView(%s): %v", backend, err)
+		tb.Fatalf("workload morph NewTestView(%s): %v", backend, err)
 	}
 	s.tv = tv
 	tv.StepFrame(0)
@@ -321,7 +321,7 @@ func newStage3MorphScenario(tb testing.TB, backend string, rec *probe.Recorder) 
 	return s
 }
 
-func (s *stage3MorphScenario) step(i int) {
+func (s *workloadMorphScenario) step(i int) {
 	if i%24 == 0 {
 		s.selected.Set((i / 24) % 48)
 	} else if i%24 == 12 {
@@ -334,7 +334,7 @@ func (s *stage3MorphScenario) step(i int) {
 // 3. ANIMATED LIST (200 keyed rows + key-pinned Springs + periodic reorder/filter churn)
 // ---------------------------------------------------------------------------
 
-type stage3AnimListScenario struct {
+type workloadAnimListScenario struct {
 	tv        *uitest.TestView
 	builds    int
 	orderGen  *ui.State[int]
@@ -342,17 +342,17 @@ type stage3AnimListScenario struct {
 	scrollSt  *ui.ScrollState
 }
 
-func newStage3AnimListScenario(tb testing.TB, backend string, rec *probe.Recorder) *stage3AnimListScenario {
+func newWorkloadAnimListScenario(tb testing.TB, backend string, rec *probe.Recorder) *workloadAnimListScenario {
 	tb.Helper()
 	const total = 200
-	s := &stage3AnimListScenario{
+	s := &workloadAnimListScenario{
 		orderGen:  ui.NewState(0),
 		filterCut: ui.NewState(false),
 		scrollSt:  ui.NewScrollState(),
 	}
 	cardA, cardB, fg := ui.Hex(0x162032), ui.Hex(0x1E293B), ui.Hex(0xE2E8F0)
 
-	tv, err := stage3NewView(backend, rec, func(c *ui.Ctx) {
+	tv, err := workloadNewView(backend, rec, func(c *ui.Ctx) {
 		s.builds++
 		gen := s.orderGen.Get(c)
 		cut := s.filterCut.Get(c)
@@ -361,7 +361,7 @@ func newStage3AnimListScenario(tb testing.TB, backend string, rec *probe.Recorde
 			ui.Row(c.KeyStr("head")).Size(ui.Fill, ui.Px(48)).Bg(ui.Hex(0x111827)).
 				Pad(ui.Edge{Left: 20, Top: 12}).
 				Body(func() {
-					ui.Text(c, "Stage 3 — Animated Reorder/Filter Task List (200 Spring Rows)", text.Style{Size: 15}).Fg(fg)
+					ui.Text(c, "Workload — Animated Reorder/Filter Task List (200 Spring Rows)", text.Style{Size: 15}).Fg(fg)
 				})
 
 			ui.Box(c.KeyStr("listBox")).Size(ui.Fill, ui.Fill).Clip(ui.ClipRect).
@@ -387,16 +387,16 @@ func newStage3AnimListScenario(tb testing.TB, backend string, rec *probe.Recorde
 						ui.Row(c.KeyInt(id)).Size(ui.Px(1100), ui.Px(30)).
 							Pos(0, 0).TranslateY(ySpring).
 							Bg(bg).Radius(6).Border(ui.Border{Width: 1, Color: ui.Hex(0x334155)}).
-							Pad(ui.Edge{Left: 12, Top: 6}).Cursor(input.CursorPointer).OnClick(stage3NoopClick).
+							Pad(ui.Edge{Left: 12, Top: 6}).Cursor(input.CursorPointer).OnClick(workloadNoopClick).
 							Body(func() {
-								ui.Text(c, stage3ComplexTaskLabels[id], text.Style{Size: 12}).Fg(fg)
+								ui.Text(c, workloadComplexTaskLabels[id], text.Style{Size: 12}).Fg(fg)
 							})
 					}
 				})
 		})
 	})
 	if err != nil {
-		tb.Fatalf("stage3 animList NewTestView(%s): %v", backend, err)
+		tb.Fatalf("workload animList NewTestView(%s): %v", backend, err)
 	}
 	s.tv = tv
 	tv.StepFrame(0)
@@ -406,7 +406,7 @@ func newStage3AnimListScenario(tb testing.TB, backend string, rec *probe.Recorde
 	return s
 }
 
-func (s *stage3AnimListScenario) step(i int) {
+func (s *workloadAnimListScenario) step(i int) {
 	if i%32 == 0 {
 		s.orderGen.Set(s.orderGen.Peek() + 1)
 	} else if i%32 == 16 {
@@ -419,7 +419,7 @@ func (s *stage3AnimListScenario) step(i int) {
 // 4. LIVE DATA GRID (1,500x4 sticky table + 120 Hz scroll + 8 streaming live cells)
 // ---------------------------------------------------------------------------
 
-type stage3DataGridScenario struct {
+type workloadDataGridScenario struct {
 	tv         *uitest.TestView
 	rootBuilds int
 	scrollSt   *ui.ScrollState
@@ -427,9 +427,9 @@ type stage3DataGridScenario struct {
 	liveColor  [8]*ui.State[ui.Color]
 }
 
-func newStage3DataGridScenario(tb testing.TB, backend string, rec *probe.Recorder) *stage3DataGridScenario {
+func newWorkloadDataGridScenario(tb testing.TB, backend string, rec *probe.Recorder) *workloadDataGridScenario {
 	tb.Helper()
-	s := &stage3DataGridScenario{
+	s := &workloadDataGridScenario{
 		scrollSt: ui.NewScrollState(),
 	}
 	for i := range s.liveMetric {
@@ -440,7 +440,7 @@ func newStage3DataGridScenario(tb testing.TB, backend string, rec *probe.Recorde
 	fg, accent := ui.Hex(0xE2E8F0), ui.Hex(0x38BDF8)
 	hoverFn := func(bool) {}
 
-	tv, err := stage3NewView(backend, rec, func(c *ui.Ctx) {
+	tv, err := workloadNewView(backend, rec, func(c *ui.Ctx) {
 		s.rootBuilds++
 		ui.Col(c).Size(ui.Fill, ui.Fill).Bg(bgRoot).
 			ScrollState(s.scrollSt, ui.ScrollOpts{Axes: ui.ScrollVertical}).
@@ -464,7 +464,7 @@ func newStage3DataGridScenario(tb testing.TB, backend string, rec *probe.Recorde
 					}
 					row := ui.Row(c.KeyInt(r)).Size(ui.Fill, ui.Px(28)).Radius(4).
 						Pad(ui.Edge{Left: 12, Right: 12, Top: 5}).Gap(16).
-						Cursor(input.CursorPointer).OnHover(hoverFn).OnClick(stage3NoopClick)
+						Cursor(input.CursorPointer).OnHover(hoverFn).OnClick(workloadNoopClick)
 					if r < len(s.liveColor) {
 						row.RelayoutBoundary().Bg(ui.StateColor(c, s.liveColor[r]))
 					} else {
@@ -472,17 +472,17 @@ func newStage3DataGridScenario(tb testing.TB, backend string, rec *probe.Recorde
 					}
 					row.Body(func() {
 						ui.Box(c.KeyInt(10000+r)).Size(ui.Px(220), ui.Px(18)).
-							Body(func() { ui.Text(c, stage3ComplexGridCellLabels[r][0], text.Style{Size: 12}).Fg(fg) })
+							Body(func() { ui.Text(c, workloadComplexGridCellLabels[r][0], text.Style{Size: 12}).Fg(fg) })
 						ui.Box(c.KeyInt(20000+r)).Size(ui.Px(220), ui.Px(18)).
 							Body(func() {
 								if r < len(s.liveMetric) {
 									ui.TextState(c, s.liveMetric[r], text.Style{Size: 12}).Fg(accent)
 								} else {
-									ui.Text(c, stage3ComplexGridCellLabels[r][1], text.Style{Size: 12}).Fg(ui.Hex(0x94A3B8))
+									ui.Text(c, workloadComplexGridCellLabels[r][1], text.Style{Size: 12}).Fg(ui.Hex(0x94A3B8))
 								}
 							})
 						ui.Box(c.KeyInt(30000+r)).Size(ui.Px(220), ui.Px(18)).
-							Body(func() { ui.Text(c, stage3ComplexGridCellLabels[r][2], text.Style{Size: 12}).Fg(ui.Hex(0x4ADE80)) })
+							Body(func() { ui.Text(c, workloadComplexGridCellLabels[r][2], text.Style{Size: 12}).Fg(ui.Hex(0x4ADE80)) })
 						ui.Box(c.KeyInt(40000+r)).Size(ui.Px(120), ui.Px(18)).
 							Body(func() { ui.Text(c, "Inspect", text.Style{Size: 12}).Fg(accent) })
 					})
@@ -490,7 +490,7 @@ func newStage3DataGridScenario(tb testing.TB, backend string, rec *probe.Recorde
 			})
 	})
 	if err != nil {
-		tb.Fatalf("stage3 datagrid NewTestView(%s): %v", backend, err)
+		tb.Fatalf("workload datagrid NewTestView(%s): %v", backend, err)
 	}
 	s.tv = tv
 	tv.StepFrame(0)
@@ -503,7 +503,7 @@ func newStage3DataGridScenario(tb testing.TB, backend string, rec *probe.Recorde
 	return s
 }
 
-func (s *stage3DataGridScenario) step(i int) {
+func (s *workloadDataGridScenario) step(i int) {
 	ts := time.Duration(i+2) * 8 * time.Millisecond
 	s.liveMetric[i%8].Set(fmt.Sprintf("%.2f ms", 0.30+float64(i%50)*0.02))
 	if i&1 == 0 {
@@ -527,22 +527,22 @@ func (s *stage3DataGridScenario) step(i int) {
 // 5. INCIPIT CANVAS (Chrome + 64-unit Anchor Canvas + DrawOver + Frosted Command Palette)
 // ---------------------------------------------------------------------------
 
-const stage3ComplexIncipitUnits = 64
+const workloadComplexIncipitUnits = 64
 
-type stage3IncipitCanvasScenario struct {
+type workloadIncipitCanvasScenario struct {
 	tv            *uitest.TestView
 	builds        int
 	subChunkSyncs int
 	unmounts      int
 	anchorLayer   scene.LayerID
-	themeParams   [stage3ComplexIncipitUnits]scene.ParamID
+	themeParams   [workloadComplexIncipitUnits]scene.ParamID
 	paletteOpen   *ui.State[bool]
 	paletteQuery  *ui.State[string]
 }
 
-func newStage3IncipitCanvasScenario(tb testing.TB, backend string, rec *probe.Recorder) *stage3IncipitCanvasScenario {
+func newWorkloadIncipitCanvasScenario(tb testing.TB, backend string, rec *probe.Recorder) *workloadIncipitCanvasScenario {
 	tb.Helper()
-	s := &stage3IncipitCanvasScenario{
+	s := &workloadIncipitCanvasScenario{
 		paletteOpen:  ui.NewState(false),
 		paletteQuery: ui.NewState("jump to section"),
 	}
@@ -550,7 +550,7 @@ func newStage3IncipitCanvasScenario(tb testing.TB, backend string, rec *probe.Re
 	palSpec := motion.TransitionSpec{Duration: 180 * time.Millisecond, Bezier: motion.EaseStandard}
 	fg := ui.Hex(0xF8FAFC)
 
-	tv, err := stage3NewView(backend, rec, func(c *ui.Ctx) {
+	tv, err := workloadNewView(backend, rec, func(c *ui.Ctx) {
 		s.builds++
 		open := s.paletteOpen.Get(c)
 		ui.ZStack(c).Size(ui.Fill, ui.Fill).Bg(ui.Hex(0x0B1220)).Body(func() {
@@ -558,11 +558,11 @@ func newStage3IncipitCanvasScenario(tb testing.TB, backend string, rec *probe.Re
 				ui.Row(c.KeyStr("tb")).Size(ui.Fill, ui.Px(48)).Bg(ui.Hex(0x111827)).
 					Pad(ui.Edge{Left: 16, Right: 16, Top: 9, Bottom: 9}).Gap(8).
 					Body(func() {
-						ui.Text(c, "Stage 3 — 64-Block Anchor Canvas + Frosted Command Palette", text.Style{Size: 15}).Fg(fg)
+						ui.Text(c, "Workload — 64-Block Anchor Canvas + Frosted Command Palette", text.Style{Size: 15}).Fg(fg)
 						ui.Spacer(c)
 						for b := range 8 {
 							ui.Box(c.KeyInt(b)).Size(ui.Px(68), ui.Px(28)).Bg(ui.Hex(0x1E293B)).Radius(6).
-								Pad(ui.Edge{Left: 10, Top: 6}).Cursor(input.CursorPointer).OnClick(stage3NoopClick).
+								Pad(ui.Edge{Left: 10, Top: 6}).Cursor(input.CursorPointer).OnClick(workloadNoopClick).
 								Body(func() { ui.Text(c, fmt.Sprintf("Tool %d", b+1), text.Style{Size: 12}).Fg(fg) })
 						}
 					})
@@ -572,8 +572,8 @@ func newStage3IncipitCanvasScenario(tb testing.TB, backend string, rec *probe.Re
 						Body(func() {
 							for i := range 16 {
 								ui.Box(c.KeyInt(100+i)).Size(ui.Fill, ui.Px(26)).Bg(ui.Hex(0x1E293B)).Radius(5).
-									Pad(ui.Edge{Left: 8, Top: 5}).Cursor(input.CursorPointer).OnClick(stage3NoopClick).
-									Body(func() { ui.Text(c, stage3OutlineLabels[i], text.Style{Size: 11}).Fg(ui.Hex(0xCBD5E1)) })
+									Pad(ui.Edge{Left: 8, Top: 5}).Cursor(input.CursorPointer).OnClick(workloadNoopClick).
+									Body(func() { ui.Text(c, workloadOutlineLabels[i], text.Style{Size: 11}).Fg(ui.Hex(0xCBD5E1)) })
 							}
 						})
 					ui.Box(c.KeyStr("docViewport")).Size(ui.Fill, ui.Fill).
@@ -582,7 +582,7 @@ func newStage3IncipitCanvasScenario(tb testing.TB, backend string, rec *probe.Re
 							if canvas == nil && a.Visible {
 								canvas = rtcanvas.NewCanvas(a.Surface, a.Layer, 0)
 								sc := a.Surface.Scene()
-								for u := range stage3ComplexIncipitUnits {
+								for u := range workloadComplexIncipitUnits {
 									pID, _ := sc.Params().Alloc(scene.ParamEntry{Color: [4]float32{0.92, 0.94, 0.98, 1}})
 									s.themeParams[u] = pID
 									y := float32(u * 72)
@@ -600,7 +600,7 @@ func newStage3IncipitCanvasScenario(tb testing.TB, backend string, rec *probe.Re
 								a.OnUnmount = func() {
 									s.unmounts++
 									sc := a.Surface.Scene()
-									for u := range stage3ComplexIncipitUnits {
+									for u := range workloadComplexIncipitUnits {
 										if s.themeParams[u] != 0 {
 											sc.Params().Free(s.themeParams[u])
 											s.themeParams[u] = 0
@@ -642,23 +642,23 @@ func newStage3IncipitCanvasScenario(tb testing.TB, backend string, rec *probe.Re
 		})
 	})
 	if err != nil {
-		tb.Fatalf("stage3 incipit NewTestView(%s): %v", backend, err)
+		tb.Fatalf("workload incipit NewTestView(%s): %v", backend, err)
 	}
 	s.tv = tv
 	tv.StepFrame(0)
-	if s.subChunkSyncs != stage3ComplexIncipitUnits || s.anchorLayer == 0 {
+	if s.subChunkSyncs != workloadComplexIncipitUnits || s.anchorLayer == 0 {
 		tb.Fatalf("incipit initial setup failed: syncs=%d layer=%d", s.subChunkSyncs, s.anchorLayer)
 	}
 	return s
 }
 
-func (s *stage3IncipitCanvasScenario) step(i int) {
+func (s *workloadIncipitCanvasScenario) step(i int) {
 	sc := s.tv.Harness.Surface.Scene()
 	t := float32(i&63) / 63.0
 	sc.Layers().SetTransform(s.anchorLayer, scene.TranslateTransform(0, -float32(i%480)*1.5))
 	col := [4]float32{0.92 - 0.80*t, 0.94 - 0.78*t, 0.98 - 0.74*t, 1}
 	params := sc.Params()
-	for u := range stage3ComplexIncipitUnits {
+	for u := range workloadComplexIncipitUnits {
 		params.Set(s.themeParams[u], scene.ParamEntry{Color: col})
 	}
 	s.tv.Harness.Surface.MarkDirty(input.DirtyParam)
@@ -674,7 +674,7 @@ func (s *stage3IncipitCanvasScenario) step(i int) {
 // Fairness & Multi-Backend Correctness Verification
 // ---------------------------------------------------------------------------
 
-func TestStage3ComplexScenariosFairnessAndParity(t *testing.T) {
+func TestComplexWorkloadScenariosFairnessAndParity(t *testing.T) {
 	t.Parallel()
 	backends := enginetest.AvailableBackends()
 	if len(backends) == 0 {
@@ -690,10 +690,10 @@ func TestStage3ComplexScenariosFairnessAndParity(t *testing.T) {
 				if bk == "software" {
 					t.Parallel()
 				}
-				s := newStage3StudioScenario(t, bk, probe.NewRecorder(true))
+				s := newWorkloadStudioScenario(t, bk, probe.NewRecorder(true))
 				defer s.tv.Close()
 				w, h, before := s.tv.Readback()
-				stage3AssertNonBlank(t, "studio-before", w, h, before)
+				workloadAssertNonBlank(t, "studio-before", w, h, before)
 				for i := range 8 {
 					s.step(i)
 				}
@@ -701,22 +701,22 @@ func TestStage3ComplexScenariosFairnessAndParity(t *testing.T) {
 					t.Fatalf("studio caused unexpected root rebuilds: %d", s.rootBuilds)
 				}
 				_, _, after := s.tv.Readback()
-				stage3AssertPixelsDiffer(t, "studio-delta", before, after, w, h)
+				workloadAssertPixelsDiffer(t, "studio-delta", before, after, w, h)
 			})
 
 			t.Run("morph-gallery", func(t *testing.T) {
 				if bk == "software" {
 					t.Parallel()
 				}
-				s := newStage3MorphScenario(t, bk, probe.NewRecorder(true))
+				s := newWorkloadMorphScenario(t, bk, probe.NewRecorder(true))
 				defer s.tv.Close()
 				w, h, f0 := s.tv.Readback()
-				stage3AssertNonBlank(t, "morph-f0", w, h, f0)
+				workloadAssertNonBlank(t, "morph-f0", w, h, f0)
 				for i := range 16 {
 					s.step(i)
 				}
 				_, _, f1 := s.tv.Readback()
-				stage3AssertPixelsDiffer(t, "morph-delta", f0, f1, w, h)
+				workloadAssertPixelsDiffer(t, "morph-delta", f0, f1, w, h)
 				s.selected.Set(-1)
 				s.tv.Settle(90)
 				if got := s.tv.Harness.Surface.Hit().Len(); got != 48 {
@@ -728,25 +728,25 @@ func TestStage3ComplexScenariosFairnessAndParity(t *testing.T) {
 				if bk == "software" {
 					t.Parallel()
 				}
-				s := newStage3AnimListScenario(t, bk, probe.NewRecorder(true))
+				s := newWorkloadAnimListScenario(t, bk, probe.NewRecorder(true))
 				defer s.tv.Close()
 				w, h, f0 := s.tv.Readback()
-				stage3AssertNonBlank(t, "animList-f0", w, h, f0)
+				workloadAssertNonBlank(t, "animList-f0", w, h, f0)
 				for i := range 36 {
 					s.step(i)
 				}
 				_, _, f1 := s.tv.Readback()
-				stage3AssertPixelsDiffer(t, "animList-delta", f0, f1, w, h)
+				workloadAssertPixelsDiffer(t, "animList-delta", f0, f1, w, h)
 			})
 
 			t.Run("live-data-grid", func(t *testing.T) {
 				if bk == "software" {
 					t.Parallel()
 				}
-				s := newStage3DataGridScenario(t, bk, probe.NewRecorder(true))
+				s := newWorkloadDataGridScenario(t, bk, probe.NewRecorder(true))
 				defer s.tv.Close()
 				w, h, f0 := s.tv.Readback()
-				stage3AssertNonBlank(t, "datagrid-f0", w, h, f0)
+				workloadAssertNonBlank(t, "datagrid-f0", w, h, f0)
 				for i := range 8 {
 					s.step(i)
 				}
@@ -757,24 +757,24 @@ func TestStage3ComplexScenariosFairnessAndParity(t *testing.T) {
 					t.Fatalf("datagrid expected positive scroll Y offset, got %v", sy)
 				}
 				_, _, f1 := s.tv.Readback()
-				stage3AssertPixelsDiffer(t, "datagrid-delta", f0, f1, w, h)
+				workloadAssertPixelsDiffer(t, "datagrid-delta", f0, f1, w, h)
 			})
 
 			t.Run("incipit-canvas", func(t *testing.T) {
 				if bk == "software" {
 					t.Parallel()
 				}
-				s := newStage3IncipitCanvasScenario(t, bk, probe.NewRecorder(true))
+				s := newWorkloadIncipitCanvasScenario(t, bk, probe.NewRecorder(true))
 				w, h, f0 := s.tv.Readback()
-				stage3AssertNonBlank(t, "incipit-f0", w, h, f0)
+				workloadAssertNonBlank(t, "incipit-f0", w, h, f0)
 				for i := range 10 {
 					s.step(i)
 				}
-				if s.subChunkSyncs != stage3ComplexIncipitUnits {
+				if s.subChunkSyncs != workloadComplexIncipitUnits {
 					t.Fatalf("incipit canvas repainted subchunks unexpectedly: %d", s.subChunkSyncs)
 				}
 				_, _, f1 := s.tv.Readback()
-				stage3AssertPixelsDiffer(t, "incipit-delta", f0, f1, w, h)
+				workloadAssertPixelsDiffer(t, "incipit-delta", f0, f1, w, h)
 				s.tv.Close()
 				if s.unmounts != 1 {
 					t.Fatalf("incipit expected Anchor OnUnmount=1, got %d", s.unmounts)
@@ -785,87 +785,3 @@ func TestStage3ComplexScenariosFairnessAndParity(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
-// Stage 3 Complex Realistic App Benchmarks
-// ---------------------------------------------------------------------------
-
-func BenchmarkStage3StudioWorkspace(b *testing.B) {
-	for _, bk := range enginetest.AvailableBackends() {
-		b.Run(bk, func(b *testing.B) {
-			s := newStage3StudioScenario(b, bk, probe.NewRecorder(true))
-			defer s.tv.Close()
-			b.ReportAllocs()
-			b.ResetTimer()
-			for i := 0; i < b.N; i++ {
-				s.step(i)
-			}
-			b.StopTimer()
-			if s.rootBuilds != 1 {
-				b.Fatalf("unexpected rootBuilds=%d", s.rootBuilds)
-			}
-		})
-	}
-}
-
-func BenchmarkStage3MorphGallery(b *testing.B) {
-	for _, bk := range enginetest.AvailableBackends() {
-		b.Run(bk, func(b *testing.B) {
-			s := newStage3MorphScenario(b, bk, probe.NewRecorder(true))
-			defer s.tv.Close()
-			b.ReportAllocs()
-			b.ResetTimer()
-			for i := 0; i < b.N; i++ {
-				s.step(i)
-			}
-		})
-	}
-}
-
-func BenchmarkStage3AnimatedList(b *testing.B) {
-	for _, bk := range enginetest.AvailableBackends() {
-		b.Run(bk, func(b *testing.B) {
-			s := newStage3AnimListScenario(b, bk, probe.NewRecorder(true))
-			defer s.tv.Close()
-			b.ReportAllocs()
-			b.ResetTimer()
-			for i := 0; i < b.N; i++ {
-				s.step(i)
-			}
-		})
-	}
-}
-
-func BenchmarkStage3LiveDataGrid(b *testing.B) {
-	for _, bk := range enginetest.AvailableBackends() {
-		b.Run(bk, func(b *testing.B) {
-			s := newStage3DataGridScenario(b, bk, probe.NewRecorder(true))
-			defer s.tv.Close()
-			b.ReportAllocs()
-			b.ResetTimer()
-			for i := 0; i < b.N; i++ {
-				s.step(i)
-			}
-			b.StopTimer()
-			if s.rootBuilds != 1 {
-				b.Fatalf("unexpected rootBuilds=%d", s.rootBuilds)
-			}
-		})
-	}
-}
-
-func BenchmarkStage3IncipitCanvas(b *testing.B) {
-	for _, bk := range enginetest.AvailableBackends() {
-		b.Run(bk, func(b *testing.B) {
-			s := newStage3IncipitCanvasScenario(b, bk, probe.NewRecorder(true))
-			defer s.tv.Close()
-			b.ReportAllocs()
-			b.ResetTimer()
-			for i := 0; i < b.N; i++ {
-				s.step(i)
-			}
-			b.StopTimer()
-			if s.subChunkSyncs != stage3ComplexIncipitUnits {
-				b.Fatalf("unexpected subChunkSyncs=%d", s.subChunkSyncs)
-			}
-		})
-	}
-}

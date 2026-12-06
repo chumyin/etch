@@ -12,12 +12,12 @@ import (
 
 func TestTextDocumentLazy1MEdit(t *testing.T) {
 	t.Parallel()
-	seed := stage35LongDocSeed(1024 * 1024)
+	seed := editorLongDocSeed(1024 * 1024)
 	src := ui.NewTextSource(seed)
 	scrollSt := ui.NewScrollState()
 	rootBuilds := 0
 
-	tv, err := stage3NewView("software", probe.NewRecorder(true), func(c *ui.Ctx) {
+	tv, err := workloadNewView("software", probe.NewRecorder(true), func(c *ui.Ctx) {
 		rootBuilds++
 		ui.Col(c).Size(ui.Fill, ui.Fill).Bg(ui.Hex(0x0A0F1C)).Body(func() {
 			ui.Col(c.KeyStr("docScroll")).Size(ui.Fill, ui.Fill).Clip(ui.ClipRect).
@@ -38,7 +38,7 @@ func TestTextDocumentLazy1MEdit(t *testing.T) {
 		t.Fatalf("expected 1 build on cold open, got %d", rootBuilds)
 	}
 	w, h, before := tv.Readback()
-	stage3AssertNonBlank(t, "textdoc-cold", w, h, before)
+	workloadAssertNonBlank(t, "textdoc-cold", w, h, before)
 
 	if _, contentH := scrollSt.ContentSize(); contentH < 100000 {
 		t.Fatalf("expected large virtual document height from Fenwick index, got %v", contentH)
@@ -64,7 +64,7 @@ func TestScrollChoreographyExprDAGAndCleanup(t *testing.T) {
 	showHeader := ui.NewState(true)
 	rootBuilds := 0
 
-	tv, err := stage3NewView("software", probe.NewRecorder(true), func(c *ui.Ctx) {
+	tv, err := workloadNewView("software", probe.NewRecorder(true), func(c *ui.Ctx) {
 		rootBuilds++
 		ui.ZStack(c).Size(ui.Fill, ui.Fill).Bg(ui.Hex(0x0A0F1C)).Body(func() {
 			// Reference ProgressY even before the Scroll container is declared below.
@@ -134,7 +134,7 @@ func TestTextModeSwitchingDetachesSources(t *testing.T) {
 	st := ui.NewState("from state")
 	mode := ui.NewState(0)
 
-	tv, err := stage3NewView("software", probe.NewRecorder(true), func(c *ui.Ctx) {
+	tv, err := workloadNewView("software", probe.NewRecorder(true), func(c *ui.Ctx) {
 		m := mode.Get(c)
 		switch m {
 		case 0:

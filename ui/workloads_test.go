@@ -22,15 +22,15 @@ import (
 )
 
 const (
-	stage3Width  = 1280
-	stage3Height = 800
-	stage3Scale  = 2.0
+	workloadWidth  = 1280
+	workloadHeight = 800
+	workloadScale  = 2.0
 )
 
 var (
-	stage3NoopClick = func(*ui.InputEvent) {}
+	workloadNoopClick = func(*ui.InputEvent) {}
 
-	stage3ListLabels = func() []string {
+	workloadListLabels = func() []string {
 		out := make([]string, 3000)
 		for i := range out {
 			out[i] = fmt.Sprintf("Item %04d — Retained Reality Check", i)
@@ -38,7 +38,7 @@ var (
 		return out
 	}()
 
-	stage3CardLabels = func() []string {
+	workloadCardLabels = func() []string {
 		out := make([]string, 120)
 		for i := range out {
 			out[i] = fmt.Sprintf("Card %03d", i)
@@ -46,7 +46,7 @@ var (
 		return out
 	}()
 
-	stage3OutlineLabels = func() []string {
+	workloadOutlineLabels = func() []string {
 		out := make([]string, 16)
 		for i := range out {
 			out[i] = fmt.Sprintf("§ %d. Section Heading", i+1)
@@ -55,17 +55,17 @@ var (
 	}()
 )
 
-func stage3NewView(backend string, rec *probe.Recorder, root func(*ui.Ctx)) (*uitest.TestView, error) {
+func workloadNewView(backend string, rec *probe.Recorder, root func(*ui.Ctx)) (*uitest.TestView, error) {
 	return uitest.NewTestView(root, uitest.TestViewOptions{
-		Width:   stage3Width,
-		Height:  stage3Height,
-		Scale:   stage3Scale,
+		Width:   workloadWidth,
+		Height:  workloadHeight,
+		Scale:   workloadScale,
 		Backend: backend,
 		Probe:   rec,
 	})
 }
 
-func stage3AssertNonBlank(t testing.TB, label string, w, h int, rgba []byte) {
+func workloadAssertNonBlank(t testing.TB, label string, w, h int, rgba []byte) {
 	t.Helper()
 	if w <= 0 || h <= 0 || len(rgba) < w*h*4 {
 		t.Fatalf("%s: invalid readback dimensions %dx%d len=%d", label, w, h, len(rgba))
@@ -82,15 +82,15 @@ func stage3AssertNonBlank(t testing.TB, label string, w, h int, rgba []byte) {
 	t.Fatalf("%s: readback frame appears blank (opaque/translucent pixels=%d)", label, nonZero)
 }
 
-func stage3AssertPixelsDiffer(t testing.TB, label string, a, b []byte, w, h int) {
+func workloadAssertPixelsDiffer(t testing.TB, label string, a, b []byte, w, h int) {
 	t.Helper()
 	if err := engine.ComparePixels(label, a, b, w, h, 2); err == nil {
 		t.Fatalf("%s: expected visible pixel difference between frames, but pixels matched", label)
 	}
 }
 
-// stage3IMEClient implements geom.TextInputClient for ASCII + CJK IME typing scenarios.
-type stage3IMEClient struct {
+// workloadIMEClient implements geom.TextInputClient for ASCII + CJK IME typing scenarios.
+type workloadIMEClient struct {
 	units    []uint16
 	selStart int
 	selEnd   int
@@ -98,31 +98,31 @@ type stage3IMEClient struct {
 	hasMark  bool
 }
 
-func newStage3IMEClient(initial string) *stage3IMEClient {
+func newWorkloadIMEClient(initial string) *workloadIMEClient {
 	u := utf16.Encode([]rune(initial))
-	return &stage3IMEClient{
+	return &workloadIMEClient{
 		units:    u,
 		selStart: len(u),
 		selEnd:   len(u),
 	}
 }
 
-func (c *stage3IMEClient) String() string { return string(utf16.Decode(c.units)) }
+func (c *workloadIMEClient) String() string { return string(utf16.Decode(c.units)) }
 
-func (c *stage3IMEClient) clamp(i int) int { return max(0, min(i, len(c.units))) }
+func (c *workloadIMEClient) clamp(i int) int { return max(0, min(i, len(c.units))) }
 
-func (c *stage3IMEClient) TextForRange(r input.TextRange) (string, input.TextRange) {
+func (c *workloadIMEClient) TextForRange(r input.TextRange) (string, input.TextRange) {
 	r.Start, r.End = c.clamp(min(r.Start, r.End)), c.clamp(max(r.Start, r.End))
 	return string(utf16.Decode(c.units[r.Start:r.End])), r
 }
 
-func (c *stage3IMEClient) Selection() input.TextSelection {
+func (c *workloadIMEClient) Selection() input.TextSelection {
 	return input.TextSelection{Range: input.TextRange{Start: c.selStart, End: c.selEnd}}
 }
 
-func (c *stage3IMEClient) MarkedRange() (input.TextRange, bool) { return c.marked, c.hasMark }
+func (c *workloadIMEClient) MarkedRange() (input.TextRange, bool) { return c.marked, c.hasMark }
 
-func (c *stage3IMEClient) ReplaceText(r *input.TextRange, s string) {
+func (c *workloadIMEClient) ReplaceText(r *input.TextRange, s string) {
 	rep := input.TextRange{Start: c.selStart, End: c.selEnd}
 	if r != nil {
 		rep = *r
@@ -142,7 +142,7 @@ func (c *stage3IMEClient) ReplaceText(r *input.TextRange, s string) {
 	c.marked = input.TextRange{}
 }
 
-func (c *stage3IMEClient) SetMarkedText(r *input.TextRange, s string, sel input.TextRange) {
+func (c *workloadIMEClient) SetMarkedText(r *input.TextRange, s string, sel input.TextRange) {
 	rep := input.TextRange{Start: c.selStart, End: c.selEnd}
 	if r != nil {
 		rep = *r
@@ -167,31 +167,31 @@ func (c *stage3IMEClient) SetMarkedText(r *input.TextRange, s string, sel input.
 	c.selEnd = c.clamp(rep.Start + sel.End)
 }
 
-func (c *stage3IMEClient) UnmarkText() {
+func (c *workloadIMEClient) UnmarkText() {
 	c.hasMark = false
 	c.marked = input.TextRange{}
 }
 
-func (c *stage3IMEClient) BoundsForRange(r input.TextRange) (geom.RectF, input.TextRange, bool) {
+func (c *workloadIMEClient) BoundsForRange(r input.TextRange) (geom.RectF, input.TextRange, bool) {
 	idx := c.clamp(r.Start)
 	return geom.RectF{X: float64(idx%80) * 8, Y: 12, W: 2, H: 18}, input.TextRange{Start: idx, End: idx}, true
 }
 
-func (c *stage3IMEClient) IndexForPoint(x, _ float64) (int, bool) {
+func (c *workloadIMEClient) IndexForPoint(x, _ float64) (int, bool) {
 	return c.clamp(int(x / 8)), true
 }
 
-type stage3Virtual10kProvider struct {
+type workloadVirtual10kProvider struct {
 	queries atomic.Int64
 	actions atomic.Int64
 }
 
-func (p *stage3Virtual10kProvider) AccessChildCount() int {
+func (p *workloadVirtual10kProvider) AccessChildCount() int {
 	p.queries.Add(1)
 	return 10000
 }
 
-func (p *stage3Virtual10kProvider) AccessChild(index int) input.AccessNode {
+func (p *workloadVirtual10kProvider) AccessChild(index int) input.AccessNode {
 	p.queries.Add(1)
 	return input.AccessNode{
 		Role:    input.RoleListItem,
@@ -201,7 +201,7 @@ func (p *stage3Virtual10kProvider) AccessChild(index int) input.AccessNode {
 	}
 }
 
-func (p *stage3Virtual10kProvider) AccessAction(_ int, _ input.AccessActionKind, _ input.SurfaceEvent) bool {
+func (p *workloadVirtual10kProvider) AccessAction(_ int, _ input.AccessActionKind, _ input.SurfaceEvent) bool {
 	p.actions.Add(1)
 	return true
 }
@@ -210,7 +210,7 @@ func (p *stage3Virtual10kProvider) AccessAction(_ int, _ input.AccessActionKind,
 // 1. HOVER (120 painted + text + interactive cards across desktop window)
 // ---------------------------------------------------------------------------
 
-type stage3HoverScenario struct {
+type workloadHoverScenario struct {
 	tv        *uitest.TestView
 	builds    int
 	layouts   int
@@ -218,7 +218,7 @@ type stage3HoverScenario struct {
 	cardState []*ui.State[ui.Color]
 }
 
-func newStage3HoverScenario(tb testing.TB, backend string, rec *probe.Recorder) *stage3HoverScenario {
+func newWorkloadHoverScenario(tb testing.TB, backend string, rec *probe.Recorder) *workloadHoverScenario {
 	tb.Helper()
 	const (
 		cols     = 12
@@ -226,22 +226,22 @@ func newStage3HoverScenario(tb testing.TB, backend string, rec *probe.Recorder) 
 		toolbarH = 56
 		pad      = 24
 		gap      = 12
-		cardW    = float32((stage3Width - 2*pad - (cols-1)*gap) / cols)
-		cardH    = float32((stage3Height - toolbarH - 2*pad - (rows-1)*gap) / rows)
+		cardW    = float32((workloadWidth - 2*pad - (cols-1)*gap) / cols)
+		cardH    = float32((workloadHeight - toolbarH - 2*pad - (rows-1)*gap) / rows)
 	)
 	baseCol := ui.Hex(0x1E293B)
 	hoverCol := ui.Hex(0x2563EB)
 	borderCol := ui.Hex(0x334155)
 	textCol := ui.Hex(0xE2E8F0)
 
-	s := &stage3HoverScenario{
+	s := &workloadHoverScenario{
 		cardState: make([]*ui.State[ui.Color], cols*rows),
 	}
 	for i := range s.cardState {
 		s.cardState[i] = ui.NewState(baseCol)
 	}
 
-	tv, err := stage3NewView(backend, rec, func(c *ui.Ctx) {
+	tv, err := workloadNewView(backend, rec, func(c *ui.Ctx) {
 		s.builds++
 		ui.Col(c).Size(ui.Fill, ui.Fill).Bg(ui.Hex(0x0F172A)).
 			OnLayout(func(_, _ geom.RectF) { s.layouts++ }).
@@ -252,7 +252,7 @@ func newStage3HoverScenario(tb testing.TB, backend string, rec *probe.Recorder) 
 					Pad(ui.Edge{Left: 24, Right: 24, Top: 12, Bottom: 12}).
 					Gap(12).
 					Body(func() {
-						ui.Text(c, "Etch Stage 3 — Dense Card Grid", text.Style{Size: 16}).Fg(ui.Hex(0xF8FAFC))
+						ui.Text(c, "Etch Workload — Dense Card Grid", text.Style{Size: 16}).Fg(ui.Hex(0xF8FAFC))
 						ui.Spacer(c)
 						for b := range 4 {
 							ui.Box(c.KeyInt(1000+b)).Size(ui.Px(88), ui.Px(30)).
@@ -260,7 +260,7 @@ func newStage3HoverScenario(tb testing.TB, backend string, rec *probe.Recorder) 
 								Radius(6).
 								Pad(ui.Edge{Left: 10, Top: 6}).
 								Cursor(input.CursorPointer).
-								OnClick(stage3NoopClick).
+								OnClick(workloadNoopClick).
 								Body(func() {
 									ui.Text(c, fmt.Sprintf("Filter %d", b+1), text.Style{Size: 12}).Fg(textCol)
 								})
@@ -292,9 +292,9 @@ func newStage3HoverScenario(tb testing.TB, backend string, rec *probe.Recorder) 
 												st.Set(baseCol)
 											}
 										}).
-										OnClick(stage3NoopClick).
+										OnClick(workloadNoopClick).
 										Body(func() {
-											ui.Text(c, stage3CardLabels[idx], text.Style{Size: 12}).Fg(textCol)
+											ui.Text(c, workloadCardLabels[idx], text.Style{Size: 12}).Fg(textCol)
 										})
 								}
 							})
@@ -303,7 +303,7 @@ func newStage3HoverScenario(tb testing.TB, backend string, rec *probe.Recorder) 
 			})
 	})
 	if err != nil {
-		tb.Fatalf("stage3 hover NewTestView(%s): %v", backend, err)
+		tb.Fatalf("workload hover NewTestView(%s): %v", backend, err)
 	}
 	s.tv = tv
 	tv.StepFrame(0)
@@ -320,15 +320,15 @@ func newStage3HoverScenario(tb testing.TB, backend string, rec *probe.Recorder) 
 	return s
 }
 
-func stage3HoverPoint(cell int) (float64, float64) {
+func workloadHoverPoint(cell int) (float64, float64) {
 	const (
 		cols     = 12
 		rows     = 10
 		toolbarH = 56
 		pad      = 24
 		gap      = 12
-		cardW    = (stage3Width - 2*pad - (cols-1)*gap) / cols
-		cardH    = (stage3Height - toolbarH - 2*pad - (rows-1)*gap) / rows
+		cardW    = (workloadWidth - 2*pad - (cols-1)*gap) / cols
+		cardH    = (workloadHeight - toolbarH - 2*pad - (rows-1)*gap) / rows
 	)
 	cell = cell % (cols * rows)
 	r := cell / cols
@@ -340,13 +340,13 @@ func stage3HoverPoint(cell int) (float64, float64) {
 // 2. FIELD (80 simultaneously animating painted+text cards + Presence drawer)
 // ---------------------------------------------------------------------------
 
-type stage3FieldScenario struct {
+type workloadFieldScenario struct {
 	tv         *uitest.TestView
 	builds     int
 	drawerOpen *ui.State[bool]
 }
 
-func newStage3FieldScenario(tb testing.TB, backend string, rec *probe.Recorder) *stage3FieldScenario {
+func newWorkloadFieldScenario(tb testing.TB, backend string, rec *probe.Recorder) *workloadFieldScenario {
 	tb.Helper()
 	loopSpec := motion.TweenSpec{
 		Duration: 600 * time.Millisecond,
@@ -358,14 +358,14 @@ func newStage3FieldScenario(tb testing.TB, backend string, rec *probe.Recorder) 
 		Duration: 180 * time.Millisecond,
 		Bezier:   motion.EaseStandard,
 	}
-	s := &stage3FieldScenario{
+	s := &workloadFieldScenario{
 		drawerOpen: ui.NewState(false),
 	}
 	textCol := ui.Hex(0xF1F5F9)
 	cardBg := ui.Hex(0x1E293B)
 	cardBorder := ui.Hex(0x38BDF8)
 
-	tv, err := stage3NewView(backend, rec, func(c *ui.Ctx) {
+	tv, err := workloadNewView(backend, rec, func(c *ui.Ctx) {
 		s.builds++
 		open := s.drawerOpen.Get(c)
 		ui.ZStack(c).Size(ui.Fill, ui.Fill).Bg(ui.Hex(0x0B1220)).Body(func() {
@@ -383,9 +383,9 @@ func newStage3FieldScenario(tb testing.TB, backend string, rec *probe.Recorder) 
 						Border(ui.Border{Width: 1, Color: cardBorder}).
 						Pad(ui.Edge{Left: 8, Top: 8, Right: 8, Bottom: 8}).
 						Cursor(input.CursorPointer).
-						OnClick(stage3NoopClick).
+						OnClick(workloadNoopClick).
 						Body(func() {
-							ui.Text(c, stage3CardLabels[i], text.Style{Size: 12}).Fg(textCol)
+							ui.Text(c, workloadCardLabels[i], text.Style{Size: 12}).Fg(textCol)
 						})
 				}
 			})
@@ -393,7 +393,7 @@ func newStage3FieldScenario(tb testing.TB, backend string, rec *probe.Recorder) 
 			ui.Presence(c, open, presSpec, func(c *ui.Ctx, st ui.PresenceState) {
 				ui.Col(c.KeyStr("drawer")).
 					Size(ui.Px(320), ui.Fill).
-					Pos(float32(stage3Width-320), 0).
+					Pos(float32(workloadWidth-320), 0).
 					TranslateX(ui.Lerp(c, 320, 0, st.Progress)).
 					Opacity(st.Progress).
 					Bg(ui.Hex(0x162032)).
@@ -408,7 +408,7 @@ func newStage3FieldScenario(tb testing.TB, backend string, rec *probe.Recorder) 
 		})
 	})
 	if err != nil {
-		tb.Fatalf("stage3 field NewTestView(%s): %v", backend, err)
+		tb.Fatalf("workload field NewTestView(%s): %v", backend, err)
 	}
 	s.tv = tv
 	tv.StepFrame(0)
@@ -429,27 +429,27 @@ func newStage3FieldScenario(tb testing.TB, backend string, rec *probe.Recorder) 
 // 3. TYPING (Sidebar + RelayoutBoundary TextState + active IME Client)
 // ---------------------------------------------------------------------------
 
-type stage3TypingScenario struct {
+type workloadTypingScenario struct {
 	tv         *uitest.TestView
 	rootBuilds int
 	docText    *ui.State[string]
-	ime        *stage3IMEClient
+	ime        *workloadIMEClient
 	editorKey  ui.NodeKey
 }
 
-func newStage3TypingScenario(tb testing.TB, backend string, rec *probe.Recorder) *stage3TypingScenario {
+func newWorkloadTypingScenario(tb testing.TB, backend string, rec *probe.Recorder) *workloadTypingScenario {
 	tb.Helper()
 	initial := "Etch Document Editor — Line 1"
-	s := &stage3TypingScenario{
+	s := &workloadTypingScenario{
 		docText: ui.NewState(initial),
-		ime:     newStage3IMEClient(initial),
+		ime:     newWorkloadIMEClient(initial),
 	}
 	sidebarBg := ui.Hex(0x111827)
 	navBg := ui.Hex(0x1F2937)
 	editorBg := ui.Hex(0x0F172A)
 	fg := ui.Hex(0xF8FAFC)
 
-	tv, err := stage3NewView(backend, rec, func(c *ui.Ctx) {
+	tv, err := workloadNewView(backend, rec, func(c *ui.Ctx) {
 		s.rootBuilds++
 		ui.Row(c).Size(ui.Fill, ui.Fill).Bg(editorBg).Body(func() {
 			// Sidebar with 20 interactive painted+text items
@@ -465,7 +465,7 @@ func newStage3TypingScenario(tb testing.TB, backend string, rec *probe.Recorder)
 							Radius(6).
 							Pad(ui.Edge{Left: 10, Top: 6}).
 							Cursor(input.CursorPointer).
-							OnClick(stage3NoopClick).
+							OnClick(workloadNoopClick).
 							Body(func() {
 								ui.Text(c, fmt.Sprintf("chapter_%02d.md", i+1), text.Style{Size: 12}).Fg(ui.Hex(0xCBD5E1))
 							})
@@ -492,7 +492,7 @@ func newStage3TypingScenario(tb testing.TB, backend string, rec *probe.Recorder)
 		})
 	})
 	if err != nil {
-		tb.Fatalf("stage3 typing NewTestView(%s): %v", backend, err)
+		tb.Fatalf("workload typing NewTestView(%s): %v", backend, err)
 	}
 	s.tv = tv
 	tv.StepFrame(0)
@@ -511,7 +511,7 @@ func newStage3TypingScenario(tb testing.TB, backend string, rec *probe.Recorder)
 	return s
 }
 
-func (s *stage3TypingScenario) applyStep(i int) {
+func (s *workloadTypingScenario) applyStep(i int) {
 	switch i % 4 {
 	case 0:
 		s.ime.SetMarkedText(nil, "ni", input.TextRange{Start: 2, End: 2})
@@ -535,30 +535,30 @@ func (s *stage3TypingScenario) applyStep(i int) {
 // 4. LIST-3000 (3,000 painted, text-bearing, interactive rows + virtual AT + modal)
 // ---------------------------------------------------------------------------
 
-type stage3List3000Scenario struct {
+type workloadList3000Scenario struct {
 	tv         *uitest.TestView
 	rootBuilds int
 	row0Text   *ui.State[string]
 	showModal  *ui.State[bool]
 	scrollSt   *ui.ScrollState
-	virtualAX  *stage3Virtual10kProvider
+	virtualAX  *workloadVirtual10kProvider
 	hovers     int
 }
 
-func newStage3List3000Scenario(tb testing.TB, backend string, rec *probe.Recorder) *stage3List3000Scenario {
+func newWorkloadList3000Scenario(tb testing.TB, backend string, rec *probe.Recorder) *workloadList3000Scenario {
 	tb.Helper()
-	s := &stage3List3000Scenario{
+	s := &workloadList3000Scenario{
 		row0Text:  ui.NewState("Live Row 0000 — tick 0"),
 		showModal: ui.NewState(false),
 		scrollSt:  ui.NewScrollState(),
-		virtualAX: &stage3Virtual10kProvider{},
+		virtualAX: &workloadVirtual10kProvider{},
 	}
 	evenBg := ui.Hex(0x162032)
 	oddBg := ui.Hex(0x1E293B)
 	fg := ui.Hex(0xE2E8F0)
 	hoverFn := func(bool) { s.hovers++ }
 
-	tv, err := stage3NewView(backend, rec, func(c *ui.Ctx) {
+	tv, err := workloadNewView(backend, rec, func(c *ui.Ctx) {
 		s.rootBuilds++
 		ui.ZStack(c).Size(ui.Fill, ui.Fill).Bg(ui.Hex(0x0F172A)).Body(func() {
 			ui.Col(c).Size(ui.Fill, ui.Fill).Body(func() {
@@ -566,7 +566,7 @@ func newStage3List3000Scenario(tb testing.TB, backend string, rec *probe.Recorde
 					Bg(ui.Hex(0x111827)).
 					Pad(ui.Edge{Left: 24, Top: 12}).
 					Body(func() {
-						ui.Text(c, "Stage 3 — 3,000 Painted+Text Interactive Rows", text.Style{Size: 15}).Fg(fg)
+						ui.Text(c, "Workload — 3,000 Painted+Text Interactive Rows", text.Style{Size: 15}).Fg(fg)
 					})
 
 				ui.Col(c.KeyStr("list")).
@@ -586,7 +586,7 @@ func newStage3List3000Scenario(tb testing.TB, backend string, rec *probe.Recorde
 							Pad(ui.Edge{Left: 12, Top: 6}).
 							Cursor(input.CursorPointer).
 							OnHover(hoverFn).
-							OnClick(stage3NoopClick).
+							OnClick(workloadNoopClick).
 							Body(func() {
 								ui.TextState(c, s.row0Text, text.Style{Size: 12}).Fg(ui.Hex(0x38BDF8))
 							})
@@ -603,9 +603,9 @@ func newStage3List3000Scenario(tb testing.TB, backend string, rec *probe.Recorde
 								Pad(ui.Edge{Left: 12, Top: 6}).
 								Cursor(input.CursorPointer).
 								OnHover(hoverFn).
-								OnClick(stage3NoopClick).
+								OnClick(workloadNoopClick).
 								Body(func() {
-									ui.Text(c, stage3ListLabels[i], text.Style{Size: 12}).Fg(fg)
+									ui.Text(c, workloadListLabels[i], text.Style{Size: 12}).Fg(fg)
 								})
 						}
 					})
@@ -622,7 +622,7 @@ func newStage3List3000Scenario(tb testing.TB, backend string, rec *probe.Recorde
 						Pad(ui.Edge{Left: 24, Top: 24, Right: 24, Bottom: 24}).
 						Gap(12).
 						Cursor(input.CursorPointer).
-						OnClick(stage3NoopClick).
+						OnClick(workloadNoopClick).
 						Body(func() {
 							ui.Text(c, "Portal Modal Over 3,000 Rows", text.Style{Size: 16}).Fg(fg)
 							ui.Text(c, "Verifies O(K) hit-order delta & Portal barrier", text.Style{Size: 12}).Fg(ui.Hex(0x94A3B8))
@@ -632,7 +632,7 @@ func newStage3List3000Scenario(tb testing.TB, backend string, rec *probe.Recorde
 		})
 	})
 	if err != nil {
-		tb.Fatalf("stage3 list3000 NewTestView(%s): %v", backend, err)
+		tb.Fatalf("workload list3000 NewTestView(%s): %v", backend, err)
 	}
 	s.tv = tv
 	tv.StepFrame(0)
@@ -653,14 +653,14 @@ func newStage3List3000Scenario(tb testing.TB, backend string, rec *probe.Recorde
 // 5. GLASS (Dual-Kawase BackdropBlur sidebar & animated floating Portal)
 // ---------------------------------------------------------------------------
 
-type stage3GlassScenario struct {
+type workloadGlassScenario struct {
 	tv     *uitest.TestView
 	builds int
 }
 
-func newStage3GlassScenario(tb testing.TB, backend string, rec *probe.Recorder) *stage3GlassScenario {
+func newWorkloadGlassScenario(tb testing.TB, backend string, rec *probe.Recorder) *workloadGlassScenario {
 	tb.Helper()
-	s := &stage3GlassScenario{}
+	s := &workloadGlassScenario{}
 	loopSpec := motion.TweenSpec{
 		Duration: 900 * time.Millisecond,
 		Repeat:   -1,
@@ -675,7 +675,7 @@ func newStage3GlassScenario(tb testing.TB, backend string, rec *probe.Recorder) 
 	}
 	fg := ui.Hex(0xF8FAFC)
 
-	tv, err := stage3NewView(backend, rec, func(c *ui.Ctx) {
+	tv, err := workloadNewView(backend, rec, func(c *ui.Ctx) {
 		s.builds++
 		ui.ZStack(c).Size(ui.Fill, ui.Fill).Bg(ui.Hex(0x0B1120)).Body(func() {
 			// Colorful backdrop cards
@@ -691,7 +691,7 @@ func newStage3GlassScenario(tb testing.TB, backend string, rec *probe.Recorder) 
 						Radius(18).
 						Pad(ui.Edge{Left: 14, Top: 14}).
 						Body(func() {
-							ui.Text(c, stage3CardLabels[i], text.Style{Size: 13}).Fg(fg)
+							ui.Text(c, workloadCardLabels[i], text.Style{Size: 13}).Fg(fg)
 						})
 				}
 			})
@@ -729,7 +729,7 @@ func newStage3GlassScenario(tb testing.TB, backend string, rec *probe.Recorder) 
 		})
 	})
 	if err != nil {
-		tb.Fatalf("stage3 glass NewTestView(%s): %v", backend, err)
+		tb.Fatalf("workload glass NewTestView(%s): %v", backend, err)
 	}
 	s.tv = tv
 	tv.StepFrame(0)
@@ -750,25 +750,25 @@ func newStage3GlassScenario(tb testing.TB, backend string, rec *probe.Recorder) 
 // 6. PAGE (Incipit-grade hybrid UI chrome + Anchor Engine Canvas + DrawOver)
 // ---------------------------------------------------------------------------
 
-const stage3PageUnits = 32
+const workloadPageUnits = 32
 
-type stage3PageScenario struct {
+type workloadPageScenario struct {
 	tv            *uitest.TestView
 	builds        int
 	subChunkSyncs int
 	unmounts      int
 	anchorLayer   scene.LayerID
-	themeParams   [stage3PageUnits]scene.ParamID
+	themeParams   [workloadPageUnits]scene.ParamID
 	caretX        float64
 }
 
-func newStage3PageScenario(tb testing.TB, backend string, rec *probe.Recorder) *stage3PageScenario {
+func newWorkloadPageScenario(tb testing.TB, backend string, rec *probe.Recorder) *workloadPageScenario {
 	tb.Helper()
-	s := &stage3PageScenario{caretX: 48}
+	s := &workloadPageScenario{caretX: 48}
 	var canvas *rtcanvas.Canvas
 	fg := ui.Hex(0xF8FAFC)
 
-	tv, err := stage3NewView(backend, rec, func(c *ui.Ctx) {
+	tv, err := workloadNewView(backend, rec, func(c *ui.Ctx) {
 		s.builds++
 		ui.Col(c).Size(ui.Fill, ui.Fill).Bg(ui.Hex(0x0B1220)).Body(func() {
 			// Toolbar (8 interactive painted+text buttons)
@@ -786,7 +786,7 @@ func newStage3PageScenario(tb testing.TB, backend string, rec *probe.Recorder) *
 							Radius(6).
 							Pad(ui.Edge{Left: 10, Top: 6}).
 							Cursor(input.CursorPointer).
-							OnClick(stage3NoopClick).
+							OnClick(workloadNoopClick).
 							Body(func() {
 								ui.Text(c, fmt.Sprintf("Tool %d", b+1), text.Style{Size: 12}).Fg(fg)
 							})
@@ -807,9 +807,9 @@ func newStage3PageScenario(tb testing.TB, backend string, rec *probe.Recorder) *
 								Radius(5).
 								Pad(ui.Edge{Left: 8, Top: 5}).
 								Cursor(input.CursorPointer).
-								OnClick(stage3NoopClick).
+								OnClick(workloadNoopClick).
 								Body(func() {
-									ui.Text(c, stage3OutlineLabels[i], text.Style{Size: 11}).Fg(ui.Hex(0xCBD5E1))
+									ui.Text(c, workloadOutlineLabels[i], text.Style{Size: 11}).Fg(ui.Hex(0xCBD5E1))
 								})
 						}
 					})
@@ -821,7 +821,7 @@ func newStage3PageScenario(tb testing.TB, backend string, rec *probe.Recorder) *
 						if canvas == nil && a.Visible {
 							canvas = rtcanvas.NewCanvas(a.Surface, a.Layer, 0)
 							sc := a.Surface.Scene()
-							for u := range stage3PageUnits {
+							for u := range workloadPageUnits {
 								pID, _ := sc.Params().Alloc(scene.ParamEntry{
 									Color: [4]float32{0.92, 0.94, 0.98, 1},
 								})
@@ -843,7 +843,7 @@ func newStage3PageScenario(tb testing.TB, backend string, rec *probe.Recorder) *
 							a.OnUnmount = func() {
 								s.unmounts++
 								sc := a.Surface.Scene()
-								for u := range stage3PageUnits {
+								for u := range workloadPageUnits {
 									if s.themeParams[u] != 0 {
 										sc.Params().Free(s.themeParams[u])
 										s.themeParams[u] = 0
@@ -867,12 +867,12 @@ func newStage3PageScenario(tb testing.TB, backend string, rec *probe.Recorder) *
 		})
 	})
 	if err != nil {
-		tb.Fatalf("stage3 page NewTestView(%s): %v", backend, err)
+		tb.Fatalf("workload page NewTestView(%s): %v", backend, err)
 	}
 	s.tv = tv
 	tv.StepFrame(0)
 
-	if s.builds != 1 || s.subChunkSyncs != stage3PageUnits || s.anchorLayer == 0 {
+	if s.builds != 1 || s.subChunkSyncs != workloadPageUnits || s.anchorLayer == 0 {
 		tb.Fatalf("page initial setup unexpected: builds=%d syncs=%d layer=%d", s.builds, s.subChunkSyncs, s.anchorLayer)
 	}
 	if chunks := tv.Harness.Surface.Scene().Slab().LiveChunks(); chunks < 56 {
@@ -884,7 +884,7 @@ func newStage3PageScenario(tb testing.TB, backend string, rec *probe.Recorder) *
 	return s
 }
 
-func (s *stage3PageScenario) tickScrollAndTheme(step int) {
+func (s *workloadPageScenario) tickScrollAndTheme(step int) {
 	sc := s.tv.Harness.Surface.Scene()
 	t := float32(step&63) / 63.0
 	scrollY := -float32(step%480) * 1.5
@@ -898,7 +898,7 @@ func (s *stage3PageScenario) tickScrollAndTheme(step int) {
 		1,
 	}
 	params := sc.Params()
-	for u := range stage3PageUnits {
+	for u := range workloadPageUnits {
 		params.Set(s.themeParams[u], scene.ParamEntry{Color: col})
 	}
 	s.tv.Harness.Surface.MarkDirty(input.DirtyParam)
@@ -908,7 +908,7 @@ func (s *stage3PageScenario) tickScrollAndTheme(step int) {
 // Fairness, Parity, Presence & Virtual AX Verification (All Backends)
 // ---------------------------------------------------------------------------
 
-func TestStage3ScenariosFairnessAndParity(t *testing.T) {
+func TestWorkloadScenariosFairnessAndParity(t *testing.T) {
 	t.Parallel()
 	backends := enginetest.AvailableBackends()
 	if len(backends) == 0 {
@@ -926,13 +926,13 @@ func TestStage3ScenariosFairnessAndParity(t *testing.T) {
 					t.Parallel()
 				}
 				rec := probe.NewRecorder(true)
-				s := newStage3HoverScenario(t, bk, rec)
+				s := newWorkloadHoverScenario(t, bk, rec)
 				defer s.tv.Close()
 
 				w, h, before := s.tv.Readback()
-				stage3AssertNonBlank(t, "hover-before", w, h, before)
+				workloadAssertNonBlank(t, "hover-before", w, h, before)
 
-				px, py := stage3HoverPoint(0)
+				px, py := workloadHoverPoint(0)
 				s.tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: px, Y: py})
 				s.tv.StepFrame(8 * time.Millisecond)
 
@@ -943,7 +943,7 @@ func TestStage3ScenariosFairnessAndParity(t *testing.T) {
 					t.Fatalf("hover must cause 0 rebuilds/relayouts: builds=%d layouts=%d", s.builds, s.layouts)
 				}
 				_, _, after := s.tv.Readback()
-				stage3AssertPixelsDiffer(t, "hover-before-vs-after", before, after, w, h)
+				workloadAssertPixelsDiffer(t, "hover-before-vs-after", before, after, w, h)
 			})
 
 			t.Run("field", func(t *testing.T) {
@@ -951,11 +951,11 @@ func TestStage3ScenariosFairnessAndParity(t *testing.T) {
 					t.Parallel()
 				}
 				rec := probe.NewRecorder(true)
-				s := newStage3FieldScenario(t, bk, rec)
+				s := newWorkloadFieldScenario(t, bk, rec)
 				defer s.tv.Close()
 
 				w, h, f0 := s.tv.Readback()
-				stage3AssertNonBlank(t, "field-f0", w, h, f0)
+				workloadAssertNonBlank(t, "field-f0", w, h, f0)
 				for range 6 {
 					s.tv.StepFrame(16 * time.Millisecond)
 				}
@@ -963,7 +963,7 @@ func TestStage3ScenariosFairnessAndParity(t *testing.T) {
 					t.Fatalf("steady field animation caused rebuild: builds=%d", s.builds)
 				}
 				_, _, f6 := s.tv.Readback()
-				stage3AssertPixelsDiffer(t, "field-motion", f0, f6, w, h)
+				workloadAssertPixelsDiffer(t, "field-motion", f0, f6, w, h)
 
 				// Presence drawer open -> partial exit -> mid-exit reverse -> close cleanly.
 				s.drawerOpen.Set(true)
@@ -984,11 +984,11 @@ func TestStage3ScenariosFairnessAndParity(t *testing.T) {
 					t.Parallel()
 				}
 				rec := probe.NewRecorder(true)
-				s := newStage3TypingScenario(t, bk, rec)
+				s := newWorkloadTypingScenario(t, bk, rec)
 				defer s.tv.Close()
 
 				w, h, before := s.tv.Readback()
-				stage3AssertNonBlank(t, "typing-before", w, h, before)
+				workloadAssertNonBlank(t, "typing-before", w, h, before)
 
 				for i := range 6 {
 					s.applyStep(i)
@@ -998,7 +998,7 @@ func TestStage3ScenariosFairnessAndParity(t *testing.T) {
 					t.Fatalf("typing must not trigger root rebuild: got %d", s.rootBuilds)
 				}
 				_, _, after := s.tv.Readback()
-				stage3AssertPixelsDiffer(t, "typing-after", before, after, w, h)
+				workloadAssertPixelsDiffer(t, "typing-after", before, after, w, h)
 				if err := s.tv.AuditParity(1); err != nil {
 					t.Fatalf("typing AuditParity: %v", err)
 				}
@@ -1009,11 +1009,11 @@ func TestStage3ScenariosFairnessAndParity(t *testing.T) {
 					t.Parallel()
 				}
 				rec := probe.NewRecorder(true)
-				s := newStage3List3000Scenario(t, bk, rec)
+				s := newWorkloadList3000Scenario(t, bk, rec)
 				defer s.tv.Close()
 
 				w, h, before := s.tv.Readback()
-				stage3AssertNonBlank(t, "list3000-before", w, h, before)
+				workloadAssertNonBlank(t, "list3000-before", w, h, before)
 
 				// 1. Single-row live edit
 				s.row0Text.Set("Live Row 0000 — updated via TextState")
@@ -1022,7 +1022,7 @@ func TestStage3ScenariosFairnessAndParity(t *testing.T) {
 					t.Fatalf("list3000 edit caused root rebuild: %d", s.rootBuilds)
 				}
 				_, _, afterEdit := s.tv.Readback()
-				stage3AssertPixelsDiffer(t, "list3000-edit", before, afterEdit, w, h)
+				workloadAssertPixelsDiffer(t, "list3000-edit", before, afterEdit, w, h)
 
 				// 2. 120 Hz scroll + pointer hover
 				for range 4 {
@@ -1079,11 +1079,11 @@ func TestStage3ScenariosFairnessAndParity(t *testing.T) {
 					t.Parallel()
 				}
 				rec := probe.NewRecorder(true)
-				s := newStage3GlassScenario(t, bk, rec)
+				s := newWorkloadGlassScenario(t, bk, rec)
 				defer s.tv.Close()
 
 				w, h, f0 := s.tv.Readback()
-				stage3AssertNonBlank(t, "glass-f0", w, h, f0)
+				workloadAssertNonBlank(t, "glass-f0", w, h, f0)
 				for range 6 {
 					s.tv.StepFrame(16 * time.Millisecond)
 				}
@@ -1091,7 +1091,7 @@ func TestStage3ScenariosFairnessAndParity(t *testing.T) {
 					t.Fatalf("glass animation caused rebuild: builds=%d", s.builds)
 				}
 				_, _, f6 := s.tv.Readback()
-				stage3AssertPixelsDiffer(t, "glass-motion", f0, f6, w, h)
+				workloadAssertPixelsDiffer(t, "glass-motion", f0, f6, w, h)
 			})
 
 			t.Run("page", func(t *testing.T) {
@@ -1099,18 +1099,18 @@ func TestStage3ScenariosFairnessAndParity(t *testing.T) {
 					t.Parallel()
 				}
 				rec := probe.NewRecorder(true)
-				s := newStage3PageScenario(t, bk, rec)
+				s := newWorkloadPageScenario(t, bk, rec)
 
 				w, h, f0 := s.tv.Readback()
-				stage3AssertNonBlank(t, "page-f0", w, h, f0)
+				workloadAssertNonBlank(t, "page-f0", w, h, f0)
 				s.tickScrollAndTheme(45)
 				s.tv.StepFrame(8 * time.Millisecond)
 
-				if s.builds != 1 || s.subChunkSyncs != stage3PageUnits {
+				if s.builds != 1 || s.subChunkSyncs != workloadPageUnits {
 					t.Fatalf("page scroll/theme caused rebuild/repaint: builds=%d syncs=%d", s.builds, s.subChunkSyncs)
 				}
 				_, _, f1 := s.tv.Readback()
-				stage3AssertPixelsDiffer(t, "page-theme-scroll", f0, f1, w, h)
+				workloadAssertPixelsDiffer(t, "page-theme-scroll", f0, f1, w, h)
 
 				s.tv.Close()
 				if s.unmounts != 1 {
@@ -1149,224 +1149,3 @@ func TestStage3ScenariosFairnessAndParity(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
-// Stage 3 Reality Benchmarks (Multi-Backend, Full Desktop Scale)
-// ---------------------------------------------------------------------------
-
-func BenchmarkStage3Hover(b *testing.B) {
-	for _, bk := range enginetest.AvailableBackends() {
-		b.Run(bk, func(b *testing.B) {
-			rec := probe.NewRecorder(true)
-			s := newStage3HoverScenario(b, bk, rec)
-			defer s.tv.Close()
-
-			ts := 16 * time.Millisecond
-			b.ReportAllocs()
-			b.ResetTimer()
-			for i := 0; i < b.N; i++ {
-				px, py := stage3HoverPoint(i)
-				ts += 8 * time.Millisecond
-				s.tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: px, Y: py, Timestamp: ts})
-				s.tv.StepFrame(8 * time.Millisecond)
-			}
-			b.StopTimer()
-			if s.builds != 1 || s.layouts != 1 {
-				b.Fatalf("unexpected rebuilds=%d layouts=%d", s.builds, s.layouts)
-			}
-			if b.N > 0 && s.hovers == 0 {
-				b.Fatal("fairness failure: 0 hover callbacks fired")
-			}
-		})
-	}
-}
-
-func BenchmarkStage3Field(b *testing.B) {
-	for _, bk := range enginetest.AvailableBackends() {
-		b.Run(bk, func(b *testing.B) {
-			rec := probe.NewRecorder(true)
-			s := newStage3FieldScenario(b, bk, rec)
-			defer s.tv.Close()
-
-			b.ReportAllocs()
-			b.ResetTimer()
-			for i := 0; i < b.N; i++ {
-				s.tv.StepFrame(8 * time.Millisecond)
-			}
-			b.StopTimer()
-			if s.builds != 1 {
-				b.Fatalf("unexpected builds=%d during steady field animation", s.builds)
-			}
-			if s.tv.Harness.Surface.Motion().ActiveCount() < 80 {
-				b.Fatalf("fairness failure: expected >=80 active tracks")
-			}
-		})
-	}
-}
-
-func BenchmarkStage3Typing(b *testing.B) {
-	for _, bk := range enginetest.AvailableBackends() {
-		b.Run(bk, func(b *testing.B) {
-			rec := probe.NewRecorder(true)
-			s := newStage3TypingScenario(b, bk, rec)
-			defer s.tv.Close()
-
-			b.ReportAllocs()
-			b.ResetTimer()
-			for i := 0; i < b.N; i++ {
-				s.applyStep(i)
-				s.tv.StepFrame(8 * time.Millisecond)
-			}
-			b.StopTimer()
-			if s.rootBuilds != 1 {
-				b.Fatalf("unexpected rootBuilds=%d during typing", s.rootBuilds)
-			}
-		})
-	}
-}
-
-func BenchmarkStage3List3000Edit(b *testing.B) {
-	for _, bk := range enginetest.AvailableBackends() {
-		b.Run(bk, func(b *testing.B) {
-			rec := probe.NewRecorder(true)
-			s := newStage3List3000Scenario(b, bk, rec)
-			defer s.tv.Close()
-
-			labels := [2]string{"Live Row 0000 — tick A", "Live Row 0000 — tick B"}
-			b.ReportAllocs()
-			b.ResetTimer()
-			for i := 0; i < b.N; i++ {
-				s.row0Text.Set(labels[i&1])
-				s.tv.StepFrame(8 * time.Millisecond)
-			}
-			b.StopTimer()
-			if s.rootBuilds != 1 {
-				b.Fatalf("unexpected rootBuilds=%d during list3000 edit", s.rootBuilds)
-			}
-		})
-	}
-}
-
-func BenchmarkStage3List3000Scroll(b *testing.B) {
-	for _, bk := range enginetest.AvailableBackends() {
-		b.Run(bk, func(b *testing.B) {
-			rec := probe.NewRecorder(true)
-			s := newStage3List3000Scenario(b, bk, rec)
-			defer s.tv.Close()
-
-			ts := 16 * time.Millisecond
-			b.ReportAllocs()
-			b.ResetTimer()
-			for i := 0; i < b.N; i++ {
-				ts += 8 * time.Millisecond
-				dy := 24.0
-				if i&64 != 0 {
-					dy = -24.0
-				}
-				s.tv.SendEvent(input.SurfaceEvent{
-					Kind:        input.PointerScroll,
-					X:           480,
-					Y:           360,
-					DY:          dy,
-					Precise:     true,
-					ScrollPhase: input.ScrollPhaseChanged,
-					Timestamp:   ts,
-				})
-				s.tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 480, Y: float64(120 + (i%16)*28), Timestamp: ts})
-				s.tv.StepFrame(8 * time.Millisecond)
-			}
-			b.StopTimer()
-			if s.rootBuilds != 1 {
-				b.Fatalf("unexpected rootBuilds=%d during list3000 scroll", s.rootBuilds)
-			}
-		})
-	}
-}
-
-func BenchmarkStage3List3000ModalOverlay(b *testing.B) {
-	for _, bk := range enginetest.AvailableBackends() {
-		b.Run(bk, func(b *testing.B) {
-			rec := probe.NewRecorder(true)
-			s := newStage3List3000Scenario(b, bk, rec)
-			defer s.tv.Close()
-
-			b.ReportAllocs()
-			b.ResetTimer()
-			for i := 0; i < b.N; i++ {
-				s.showModal.Set(i&1 == 0)
-				s.tv.StepFrame(8 * time.Millisecond)
-			}
-			b.StopTimer()
-			if s.rootBuilds != 1 {
-				b.Fatalf("unexpected rootBuilds=%d during modal overlay toggle", s.rootBuilds)
-			}
-		})
-	}
-}
-
-func BenchmarkStage3Glass(b *testing.B) {
-	for _, bk := range enginetest.AvailableBackends() {
-		b.Run(bk, func(b *testing.B) {
-			rec := probe.NewRecorder(true)
-			s := newStage3GlassScenario(b, bk, rec)
-			defer s.tv.Close()
-
-			b.ReportAllocs()
-			b.ResetTimer()
-			for i := 0; i < b.N; i++ {
-				s.tv.StepFrame(8 * time.Millisecond)
-			}
-			b.StopTimer()
-			if s.builds != 1 {
-				b.Fatalf("unexpected builds=%d during glass animation", s.builds)
-			}
-		})
-	}
-}
-
-func BenchmarkStage3Page(b *testing.B) {
-	for _, bk := range enginetest.AvailableBackends() {
-		b.Run(bk, func(b *testing.B) {
-			rec := probe.NewRecorder(true)
-			s := newStage3PageScenario(b, bk, rec)
-			defer s.tv.Close()
-
-			b.ReportAllocs()
-			b.ResetTimer()
-			for i := 0; i < b.N; i++ {
-				s.tickScrollAndTheme(i)
-				s.tv.StepFrame(8 * time.Millisecond)
-			}
-			b.StopTimer()
-			if s.builds != 1 || s.subChunkSyncs != stage3PageUnits {
-				b.Fatalf("unexpected page rebuild/repaint: builds=%d syncs=%d", s.builds, s.subChunkSyncs)
-			}
-		})
-	}
-}
-
-func BenchmarkStage3VectorExport(b *testing.B) {
-	sys := text.New()
-	layout := sys.Layout(text.Params{
-		Text:  "Etch Single-Pass Vector PDF/SVG Document Export",
-		Style: text.Style{Size: 18},
-	})
-	if layout == nil {
-		b.Fatal("expected non-empty layout")
-	}
-	rec := paint.NewRecorder(paint.RecorderOptions{OutlineGlyphs: true})
-	p := paint.NewPainter(rec)
-	var pb paint.PathBuilder
-	pb.RoundedRect(24, 24, 480, 180, [4]float32{8, 8, 8, 8})
-	pb.Circle(560, 114, 42)
-	cmds := pb.Commands()
-
-	b.ReportAllocs()
-	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
-		rec.Reset()
-		p.Reset(rec)
-		p.RoundedRect(geom.RectF{X: 0, Y: 0, W: 800, H: 600}, [4]float32{6, 6, 6, 6}, paint.Hex(0xFFFFFF))
-		p.FillPath(cmds, paint.FillNonZero, paint.Hex(0x38BDF8))
-		p.StrokePath(cmds, 1.5, paint.Hex(0x0F172A))
-		p.Text(paint.PtF{X: 32, Y: 240}, layout, paint.Hex(0x0F172A))
-	}
-}

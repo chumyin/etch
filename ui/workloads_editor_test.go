@@ -21,7 +21,7 @@ import (
 	"unicode/utf8"
 )
 
-func stage35LongDocSeed(targetBytes int) string {
+func editorLongDocSeed(targetBytes int) string {
 	const unit = "In complex retained-UI engines, shaping a multi-kilobyte wrapped paragraph requires stable cache keys and incremental line reuse across CJK 排版与混合输入法编辑，确保在高频键盘敲击与光标移动期间仍能保持流畅的 120 Hz 帧率。Let us also mix inline formulas α² + β² = γ² and structured code identifiers renderSubtreeWithRelayoutBoundary() to stress hyphenation, fallback fonts, and bidi boundaries.\n\n"
 	var sb strings.Builder
 	sb.Grow(targetBytes + len(unit))
@@ -31,7 +31,7 @@ func stage35LongDocSeed(targetBytes int) string {
 	return sb.String()[:targetBytes]
 }
 
-func stage35CJKParagraph(idx int) string {
+func editorCJKParagraph(idx int) string {
 	// Generate diverse U+4E00..U+9FFF CJK codepoints so each paragraph exercises fresh glyph packing.
 	var sb strings.Builder
 	fmt.Fprintf(&sb, "第 %03d 节 · 多字号字形缓存与连续滚动压力测试：", idx+1)
@@ -47,7 +47,7 @@ func stage35CJKParagraph(idx int) string {
 	return sb.String()
 }
 
-func stage35RichParagraphAndSpans(idx int) (string, string) {
+func editorRichParagraphAndSpans(idx int) (string, string) {
 	prefix := fmt.Sprintf("§%02d Retained Scene Graph & Typography: ", idx+1)
 	boldPart := "incremental invalidation"
 	mid := " avoids rebuilding unaffected layout subtrees while "
@@ -67,7 +67,7 @@ func stage35RichParagraphAndSpans(idx int) (string, string) {
 	return full, spans
 }
 
-func stage35AppendFormulaPaths(pb *paint.PathBuilder, variant int) ([]paint.PathCmd, []paint.PathCmd) {
+func editorAppendFormulaPaths(pb *paint.PathBuilder, variant int) ([]paint.PathCmd, []paint.PathCmd) {
 	// Solid fills: integral symbol + fraction bar
 	pb.Reset()
 	dy := float32(variant%5) * 1.5
@@ -115,26 +115,26 @@ func stage35AppendFormulaPaths(pb *paint.PathBuilder, variant int) ([]paint.Path
 // 1. LONG DOC EDIT (64 KiB wrapped CJK+ASCII paragraph + middle splice IME)
 // ---------------------------------------------------------------------------
 
-type stage35LongDocScenario struct {
+type editorLongDocScenario struct {
 	tv         *uitest.TestView
 	rootBuilds int
 	docState   *ui.State[string]
-	ime        *stage3IMEClient
+	ime        *workloadIMEClient
 	scrollSt   *ui.ScrollState
 	editorKey  ui.NodeKey
 	seed       string
 	baseUnits  int
 }
 
-func newStage35LongDocScenario(tb testing.TB, backend string, rec *probe.Recorder, docKB int) *stage35LongDocScenario {
+func newEditorLongDocScenario(tb testing.TB, backend string, rec *probe.Recorder, docKB int) *editorLongDocScenario {
 	tb.Helper()
-	seed := stage35LongDocSeed(max(docKB, 8) * 1024)
-	ime := newStage3IMEClient(seed)
+	seed := editorLongDocSeed(max(docKB, 8) * 1024)
+	ime := newWorkloadIMEClient(seed)
 	// Place IME caret near the middle of the document to stress mid-document reflow.
 	midUnits := len(ime.units) / 2
 	ime.selStart = midUnits
 	ime.selEnd = midUnits
-	s := &stage35LongDocScenario{
+	s := &editorLongDocScenario{
 		docState:  ui.NewState(seed),
 		ime:       ime,
 		scrollSt:  ui.NewScrollState(),
@@ -145,13 +145,13 @@ func newStage35LongDocScenario(tb testing.TB, backend string, rec *probe.Recorde
 	bgRoot, bgPaper, bgRail := ui.Hex(0x0A0F1C), ui.Hex(0x111827), ui.Hex(0x0F172A)
 	fg, muted := ui.Hex(0xF1F5F9), ui.Hex(0x94A3B8)
 
-	tv, err := stage3NewView(backend, rec, func(c *ui.Ctx) {
+	tv, err := workloadNewView(backend, rec, func(c *ui.Ctx) {
 		s.rootBuilds++
 		ui.Col(c).Size(ui.Fill, ui.Fill).Bg(bgRoot).Body(func() {
 			ui.Row(c.KeyStr("top")).Size(ui.Fill, ui.Px(46)).Bg(bgRail).
 				Pad(ui.Edge{Left: 20, Right: 20, Top: 12}).Gap(12).
 				Body(func() {
-					ui.Text(c, fmt.Sprintf("Stage 3.5 — Long Wrapped Document Edit (%d KiB)", docKB), text.Style{Size: 14}).Fg(fg)
+					ui.Text(c, fmt.Sprintf("Editor — Long Wrapped Document Edit (%d KiB)", docKB), text.Style{Size: 14}).Fg(fg)
 					ui.Spacer(c)
 					ui.Text(c, "Mid-Doc IME Composition + Wrapped CJK/ASCII", text.Style{Size: 12}).Fg(muted)
 				})
@@ -162,7 +162,7 @@ func newStage35LongDocScenario(tb testing.TB, backend string, rec *probe.Recorde
 						for i := range 14 {
 							ui.Box(c.KeyInt(i)).Size(ui.Fill, ui.Px(26)).Bg(bgPaper).Radius(5).
 								Pad(ui.Edge{Left: 10, Top: 5}).
-								Body(func() { ui.Text(c, stage3OutlineLabels[i], text.Style{Size: 11}).Fg(muted) })
+								Body(func() { ui.Text(c, workloadOutlineLabels[i], text.Style{Size: 11}).Fg(muted) })
 						}
 					})
 				ui.Col(c.KeyStr("docScroll")).Size(ui.Fill, ui.Fill).Clip(ui.ClipRect).
@@ -186,7 +186,7 @@ func newStage35LongDocScenario(tb testing.TB, backend string, rec *probe.Recorde
 		})
 	})
 	if err != nil {
-		tb.Fatalf("stage35 longDoc NewTestView(%s): %v", backend, err)
+		tb.Fatalf("editor longDoc NewTestView(%s): %v", backend, err)
 	}
 	s.tv = tv
 	tv.StepFrame(0)
@@ -198,7 +198,7 @@ func newStage35LongDocScenario(tb testing.TB, backend string, rec *probe.Recorde
 	return s
 }
 
-func (s *stage35LongDocScenario) step(i int) {
+func (s *editorLongDocScenario) step(i int) {
 	switch i % 4 {
 	case 0:
 		s.ime.SetMarkedText(nil, "han", input.TextRange{Start: 3, End: 3})
@@ -224,21 +224,21 @@ func (s *stage35LongDocScenario) step(i int) {
 // 2. THEME MORPH (360ms live color transition over 24 rich wrapped paragraphs)
 // ---------------------------------------------------------------------------
 
-type stage35ThemeMorphScenario struct {
+type editorThemeMorphScenario struct {
 	tv         *uitest.TestView
 	rootBuilds int
 	themeMode  *ui.State[float32]
 }
 
-func newStage35ThemeMorphScenario(tb testing.TB, backend string, rec *probe.Recorder) *stage35ThemeMorphScenario {
+func newEditorThemeMorphScenario(tb testing.TB, backend string, rec *probe.Recorder) *editorThemeMorphScenario {
 	tb.Helper()
-	s := &stage35ThemeMorphScenario{
+	s := &editorThemeMorphScenario{
 		themeMode: ui.NewState(float32(0)),
 	}
 	paras := make([]string, 24)
 	spans := make([]string, 24)
 	for i := range paras {
-		paras[i], spans[i] = stage35RichParagraphAndSpans(i)
+		paras[i], spans[i] = editorRichParagraphAndSpans(i)
 	}
 	morphSpec := motion.TransitionSpec{Duration: 360 * time.Millisecond, Bezier: motion.EaseInOut}
 	lightBg, darkBg := ui.Hex(0xF8FAFC), ui.Hex(0x0B1120)
@@ -248,7 +248,7 @@ func newStage35ThemeMorphScenario(tb testing.TB, backend string, rec *probe.Reco
 	lightMuted, darkMuted := ui.Hex(0x475569), ui.Hex(0x94A3B8)
 	lightAccent, darkAccent := ui.Hex(0x2563EB), ui.Hex(0x38BDF8)
 
-	tv, err := stage3NewView(backend, rec, func(c *ui.Ctx) {
+	tv, err := workloadNewView(backend, rec, func(c *ui.Ctx) {
 		s.rootBuilds++
 		target := s.themeMode.Get(c)
 		t := ui.Transition(c, target, morphSpec)
@@ -264,7 +264,7 @@ func newStage35ThemeMorphScenario(tb testing.TB, backend string, rec *probe.Reco
 				Border(ui.Border{Sides: [4]float32{0, 0, 1, 0}, Color: bd}).
 				Pad(ui.Edge{Left: 24, Right: 24, Top: 12}).Gap(12).
 				Body(func() {
-					ui.Text(c, "Stage 3.5 — 360ms Theme Color Morph (Rich Text)", text.Style{Size: 15, Weight: 600}).Fg(ink)
+					ui.Text(c, "Editor — 360ms Theme Color Morph (Rich Text)", text.Style{Size: 15, Weight: 600}).Fg(ink)
 					ui.Spacer(c)
 					ui.Box(c.KeyStr("pill")).Size(ui.Px(110), ui.Px(24)).Bg(acc).Radius(12).
 						Pad(ui.Edge{Left: 12, Top: 4}).
@@ -290,7 +290,7 @@ func newStage35ThemeMorphScenario(tb testing.TB, backend string, rec *probe.Reco
 								ui.Row(c.KeyInt(100+i)).Size(ui.Fill, ui.Px(20)).Gap(8).Align(ui.AlignStart, ui.AlignCenter).
 									Body(func() {
 										ui.Box(c.KeyInt(200+i)).Size(ui.Px(14), ui.Px(3)).Radius(2).Bg(acc)
-										ui.Text(c, stage3OutlineLabels[i], text.Style{Size: 11}).Fg(muted)
+										ui.Text(c, workloadOutlineLabels[i], text.Style{Size: 11}).Fg(muted)
 									})
 							}
 						})
@@ -298,7 +298,7 @@ func newStage35ThemeMorphScenario(tb testing.TB, backend string, rec *probe.Reco
 		})
 	})
 	if err != nil {
-		tb.Fatalf("stage35 themeMorph NewTestView(%s): %v", backend, err)
+		tb.Fatalf("editor themeMorph NewTestView(%s): %v", backend, err)
 	}
 	s.tv = tv
 	tv.StepFrame(0)
@@ -307,7 +307,7 @@ func newStage35ThemeMorphScenario(tb testing.TB, backend string, rec *probe.Reco
 	return s
 }
 
-func (s *stage35ThemeMorphScenario) step(i int) {
+func (s *editorThemeMorphScenario) step(i int) {
 	if i > 0 && i%45 == 0 {
 		if s.themeMode.Peek() == 0 {
 			s.themeMode.Set(1)
@@ -322,26 +322,26 @@ func (s *stage35ThemeMorphScenario) step(i int) {
 // 3. DESK PAGE ZOOM (12 Desk thumbnails + continuous scaled squircle Page)
 // ---------------------------------------------------------------------------
 
-type stage35DeskPageScenario struct {
+type editorDeskPageScenario struct {
 	tv       *uitest.TestView
 	builds   int
 	zoomedIn *ui.State[bool]
 }
 
-func newStage35DeskPageScenario(tb testing.TB, backend string, rec *probe.Recorder) *stage35DeskPageScenario {
+func newEditorDeskPageScenario(tb testing.TB, backend string, rec *probe.Recorder) *editorDeskPageScenario {
 	tb.Helper()
-	s := &stage35DeskPageScenario{
+	s := &editorDeskPageScenario{
 		zoomedIn: ui.NewState(true),
 	}
 	paras := make([]string, 10)
 	spans := make([]string, 10)
 	for i := range paras {
-		paras[i], spans[i] = stage35RichParagraphAndSpans(i)
+		paras[i], spans[i] = editorRichParagraphAndSpans(i)
 	}
 	zoomSpec := motion.TransitionSpec{Duration: 320 * time.Millisecond, Bezier: motion.EaseInOut}
 	bgDesk, bgThumb, bgPaper, fg, muted := ui.Hex(0x0B1120), ui.Hex(0x162033), ui.Hex(0x131C2E), ui.Hex(0xF8FAFC), ui.Hex(0x94A3B8)
 
-	tv, err := stage3NewView(backend, rec, func(c *ui.Ctx) {
+	tv, err := workloadNewView(backend, rec, func(c *ui.Ctx) {
 		s.builds++
 		in := s.zoomedIn.Get(c)
 		target := float32(0)
@@ -394,7 +394,7 @@ func newStage35DeskPageScenario(tb testing.TB, backend string, rec *probe.Record
 		})
 	})
 	if err != nil {
-		tb.Fatalf("stage35 deskPage NewTestView(%s): %v", backend, err)
+		tb.Fatalf("editor deskPage NewTestView(%s): %v", backend, err)
 	}
 	s.tv = tv
 	tv.StepFrame(0)
@@ -403,7 +403,7 @@ func newStage35DeskPageScenario(tb testing.TB, backend string, rec *probe.Record
 	return s
 }
 
-func (s *stage35DeskPageScenario) step(i int) {
+func (s *editorDeskPageScenario) step(i int) {
 	if i > 0 && i%22 == 0 {
 		s.zoomedIn.Set(!s.zoomedIn.Peek())
 	}
@@ -414,25 +414,25 @@ func (s *stage35DeskPageScenario) step(i int) {
 // 4. PROGRESSIVE GLASS SCROLL (120 wrapped paras scrolling under progressive blur pill)
 // ---------------------------------------------------------------------------
 
-type stage35ProgressiveGlassScenario struct {
+type editorProgressiveGlassScenario struct {
 	tv         *uitest.TestView
 	rootBuilds int
 	scrollSt   *ui.ScrollState
 }
 
-func newStage35ProgressiveGlassScenario(tb testing.TB, backend string, rec *probe.Recorder) *stage35ProgressiveGlassScenario {
+func newEditorProgressiveGlassScenario(tb testing.TB, backend string, rec *probe.Recorder) *editorProgressiveGlassScenario {
 	tb.Helper()
-	s := &stage35ProgressiveGlassScenario{
+	s := &editorProgressiveGlassScenario{
 		scrollSt: ui.NewScrollState(),
 	}
 	paras := make([]string, 120)
 	spans := make([]string, 120)
 	for i := range paras {
-		paras[i], spans[i] = stage35RichParagraphAndSpans(i)
+		paras[i], spans[i] = editorRichParagraphAndSpans(i)
 	}
 	bgRoot, bgCard, fg, muted := ui.Hex(0x0A0F1C), ui.Hex(0x162033), ui.Hex(0xF1F5F9), ui.Hex(0x94A3B8)
 
-	tv, err := stage3NewView(backend, rec, func(c *ui.Ctx) {
+	tv, err := workloadNewView(backend, rec, func(c *ui.Ctx) {
 		s.rootBuilds++
 		ui.ZStack(c).Size(ui.Fill, ui.Fill).Bg(bgRoot).Body(func() {
 			ui.Col(c.KeyStr("docScroll")).Size(ui.Fill, ui.Fill).Clip(ui.ClipRect).
@@ -441,7 +441,7 @@ func newStage35ProgressiveGlassScenario(tb testing.TB, backend string, rec *prob
 				Body(func() {
 					for i := range paras {
 						if i%6 == 0 {
-							ui.Text(c, stage3OutlineLabels[(i/6)%len(stage3OutlineLabels)], text.Style{Size: 18, Weight: 700}).Fg(ui.Hex(0x38BDF8))
+							ui.Text(c, workloadOutlineLabels[(i/6)%len(workloadOutlineLabels)], text.Style{Size: 18, Weight: 700}).Fg(ui.Hex(0x38BDF8))
 						}
 						ui.Box(c.KeyInt(i)).Size(ui.Fill, ui.Hug).Bg(bgCard).Radius(10).
 							Border(ui.Border{Width: 1, Color: ui.Hex(0x243249)}).
@@ -478,14 +478,14 @@ func newStage35ProgressiveGlassScenario(tb testing.TB, backend string, rec *prob
 		})
 	})
 	if err != nil {
-		tb.Fatalf("stage35 progGlass NewTestView(%s): %v", backend, err)
+		tb.Fatalf("editor progGlass NewTestView(%s): %v", backend, err)
 	}
 	s.tv = tv
 	tv.StepFrame(0)
 	return s
 }
 
-func (s *stage35ProgressiveGlassScenario) step(i int) {
+func (s *editorProgressiveGlassScenario) step(i int) {
 	ts := time.Duration(i+1) * 8 * time.Millisecond
 	dy := 22.0
 	if i&64 != 0 {
@@ -502,15 +502,15 @@ func (s *stage35ProgressiveGlassScenario) step(i int) {
 // 5. MATH FORMULA CANVAS (48 dense Bezier FillPath/StrokePath cards panning)
 // ---------------------------------------------------------------------------
 
-type stage35MathFormulaScenario struct {
+type editorMathFormulaScenario struct {
 	tv         *uitest.TestView
 	rootBuilds int
 	scrollSt   *ui.ScrollState
 }
 
-func newStage35MathFormulaScenario(tb testing.TB, backend string, rec *probe.Recorder) *stage35MathFormulaScenario {
+func newEditorMathFormulaScenario(tb testing.TB, backend string, rec *probe.Recorder) *editorMathFormulaScenario {
 	tb.Helper()
-	s := &stage35MathFormulaScenario{
+	s := &editorMathFormulaScenario{
 		scrollSt: ui.NewScrollState(),
 	}
 	var pb paint.PathBuilder
@@ -520,19 +520,19 @@ func newStage35MathFormulaScenario(tb testing.TB, backend string, rec *probe.Rec
 	}
 	variants := make([]formulaGeom, 5)
 	for v := range variants {
-		variants[v].fills, variants[v].strokes = stage35AppendFormulaPaths(&pb, v)
+		variants[v].fills, variants[v].strokes = editorAppendFormulaPaths(&pb, v)
 	}
 	bgRoot, bgCard, fg := ui.Hex(0x0A0F1C), ui.Hex(0x162033), ui.Hex(0xF1F5F9)
 	pathColor := paint.Hex(0x38BDF8)
 	strokeColor := paint.Hex(0xE2E8F0)
 
-	tv, err := stage3NewView(backend, rec, func(c *ui.Ctx) {
+	tv, err := workloadNewView(backend, rec, func(c *ui.Ctx) {
 		s.rootBuilds++
 		ui.Col(c).Size(ui.Fill, ui.Fill).Bg(bgRoot).Body(func() {
 			ui.Row(c.KeyStr("bar")).Size(ui.Fill, ui.Px(46)).Bg(ui.Hex(0x0F172A)).
 				Pad(ui.Edge{Left: 24, Top: 13}).
 				Body(func() {
-					ui.Text(c, "Stage 3.5 — 48 Dense Cubic/Quad Bezier Math Formula Cards", text.Style{Size: 15, Weight: 600}).Fg(fg)
+					ui.Text(c, "Editor — 48 Dense Cubic/Quad Bezier Math Formula Cards", text.Style{Size: 15, Weight: 600}).Fg(fg)
 				})
 			ui.Col(c.KeyStr("formulaScroll")).Size(ui.Fill, ui.Fill).Clip(ui.ClipRect).
 				ScrollState(s.scrollSt, ui.ScrollOpts{Axes: ui.ScrollVertical}).
@@ -560,14 +560,14 @@ func newStage35MathFormulaScenario(tb testing.TB, backend string, rec *probe.Rec
 		})
 	})
 	if err != nil {
-		tb.Fatalf("stage35 mathFormula NewTestView(%s): %v", backend, err)
+		tb.Fatalf("editor mathFormula NewTestView(%s): %v", backend, err)
 	}
 	s.tv = tv
 	tv.StepFrame(0)
 	return s
 }
 
-func (s *stage35MathFormulaScenario) step(i int) {
+func (s *editorMathFormulaScenario) step(i int) {
 	ts := time.Duration(i+1) * 8 * time.Millisecond
 	dy := 24.0
 	if i&64 != 0 {
@@ -584,32 +584,32 @@ func (s *stage35MathFormulaScenario) step(i int) {
 // 6. CJK ATLAS SCROLL (High-diversity U+4E00..U+9FFF multi-size/weight scroll)
 // ---------------------------------------------------------------------------
 
-type stage35CJKAtlasScenario struct {
+type editorCJKAtlasScenario struct {
 	tv         *uitest.TestView
 	rootBuilds int
 	scrollSt   *ui.ScrollState
 }
 
-func newStage35CJKAtlasScenario(tb testing.TB, backend string, rec *probe.Recorder) *stage35CJKAtlasScenario {
+func newEditorCJKAtlasScenario(tb testing.TB, backend string, rec *probe.Recorder) *editorCJKAtlasScenario {
 	tb.Helper()
-	s := &stage35CJKAtlasScenario{
+	s := &editorCJKAtlasScenario{
 		scrollSt: ui.NewScrollState(),
 	}
 	texts := make([]string, 120)
 	for i := range texts {
-		texts[i] = stage35CJKParagraph(i)
+		texts[i] = editorCJKParagraph(i)
 	}
 	sizes := [4]float32{13, 15, 18, 21}
 	weights := [4]int{400, 500, 600, 700}
 	bgRoot, bgCard, fg := ui.Hex(0x0A0F1C), ui.Hex(0x162033), ui.Hex(0xF8FAFC)
 
-	tv, err := stage3NewView(backend, rec, func(c *ui.Ctx) {
+	tv, err := workloadNewView(backend, rec, func(c *ui.Ctx) {
 		s.rootBuilds++
 		ui.Col(c).Size(ui.Fill, ui.Fill).Bg(bgRoot).Body(func() {
 			ui.Row(c.KeyStr("bar")).Size(ui.Fill, ui.Px(46)).Bg(ui.Hex(0x0F172A)).
 				Pad(ui.Edge{Left: 24, Top: 13}).
 				Body(func() {
-					ui.Text(c, "Stage 3.5 — High-Diversity CJK Glyph Atlas Scroll (120 Blocks)", text.Style{Size: 15}).Fg(fg)
+					ui.Text(c, "Editor — High-Diversity CJK Glyph Atlas Scroll (120 Blocks)", text.Style{Size: 15}).Fg(fg)
 				})
 			ui.Col(c.KeyStr("cjkScroll")).Size(ui.Fill, ui.Fill).Clip(ui.ClipRect).
 				ScrollState(s.scrollSt, ui.ScrollOpts{Axes: ui.ScrollVertical}).
@@ -626,14 +626,14 @@ func newStage35CJKAtlasScenario(tb testing.TB, backend string, rec *probe.Record
 		})
 	})
 	if err != nil {
-		tb.Fatalf("stage35 cjkAtlas NewTestView(%s): %v", backend, err)
+		tb.Fatalf("editor cjkAtlas NewTestView(%s): %v", backend, err)
 	}
 	s.tv = tv
 	tv.StepFrame(0)
 	return s
 }
 
-func (s *stage35CJKAtlasScenario) step(i int) {
+func (s *editorCJKAtlasScenario) step(i int) {
 	ts := time.Duration(i+1) * 8 * time.Millisecond
 	dy := 28.0
 	if i&64 != 0 {
@@ -650,14 +650,14 @@ func (s *stage35CJKAtlasScenario) step(i int) {
 // 7. CANVAS GLASS PAN (2,400 interactive cards + pan layer + BackdropBlur HUD)
 // ---------------------------------------------------------------------------
 
-type stage35CanvasPanScenario struct {
+type editorCanvasPanScenario struct {
 	tv         *uitest.TestView
 	rootBuilds int
 	panX       *ui.State[float32]
 	panY       *ui.State[float32]
 }
 
-func newStage35CanvasPanScenario(tb testing.TB, backend string, rec *probe.Recorder) *stage35CanvasPanScenario {
+func newEditorCanvasPanScenario(tb testing.TB, backend string, rec *probe.Recorder) *editorCanvasPanScenario {
 	tb.Helper()
 	const (
 		cols  = 60
@@ -666,7 +666,7 @@ func newStage35CanvasPanScenario(tb testing.TB, backend string, rec *probe.Recor
 		cardH = 96
 		gap   = 14
 	)
-	s := &stage35CanvasPanScenario{
+	s := &editorCanvasPanScenario{
 		panX: ui.NewState(float32(-120)),
 		panY: ui.NewState(float32(-90)),
 	}
@@ -681,7 +681,7 @@ func newStage35CanvasPanScenario(tb testing.TB, backend string, rec *probe.Recor
 		titles[i] = fmt.Sprintf("Node #%04d · Stage", i+1)
 	}
 
-	tv, err := stage3NewView(backend, rec, func(c *ui.Ctx) {
+	tv, err := workloadNewView(backend, rec, func(c *ui.Ctx) {
 		s.rootBuilds++
 		px := ui.StateFloat(c, s.panX)
 		py := ui.StateFloat(c, s.panY)
@@ -696,7 +696,7 @@ func newStage35CanvasPanScenario(tb testing.TB, backend string, rec *probe.Recor
 								ui.Col(c.KeyInt(idx)).Size(ui.Px(cardW), ui.Px(cardH)).
 									Bg(bgCard).Radius(10).Border(ui.Border{Width: 1, Color: bdCard}).
 									Pad(ui.Edge{Left: 12, Right: 12, Top: 10, Bottom: 10}).Gap(4).
-									Cursor(input.CursorPointer).OnClick(stage3NoopClick).
+									Cursor(input.CursorPointer).OnClick(workloadNoopClick).
 									Body(func() {
 										ui.Text(c, titles[idx], text.Style{Size: 12, Weight: 600}).Fg(fg)
 										ui.Text(c, "Spatial grid + GPU pan node", text.Style{Size: 10}).Fg(muted)
@@ -713,21 +713,21 @@ func newStage35CanvasPanScenario(tb testing.TB, backend string, rec *probe.Recor
 				Border(ui.Border{Width: 1, Color: ui.RGBA(1, 1, 1, 0.18)}).
 				Pad(ui.Edge{Left: 18, Right: 18, Top: 14}).Gap(12).
 				Body(func() {
-					ui.Text(c, "Stage 3.5 — 2,400 Card Infinite Canvas + Glass HUD", text.Style{Size: 13, Weight: 600}).Fg(fg)
+					ui.Text(c, "Editor — 2,400 Card Infinite Canvas + Glass HUD", text.Style{Size: 13, Weight: 600}).Fg(fg)
 					ui.Spacer(c)
 					ui.Text(c, "O(dirty) Gate", text.Style{Size: 11}).Fg(ui.Hex(0x38BDF8))
 				})
 		})
 	})
 	if err != nil {
-		tb.Fatalf("stage35 canvasPan NewTestView(%s): %v", backend, err)
+		tb.Fatalf("editor canvasPan NewTestView(%s): %v", backend, err)
 	}
 	s.tv = tv
 	tv.StepFrame(0)
 	return s
 }
 
-func (s *stage35CanvasPanScenario) step(i int) {
+func (s *editorCanvasPanScenario) step(i int) {
 	phase := float32(i % 120)
 	if phase >= 60 {
 		phase = 120 - phase
@@ -749,21 +749,21 @@ func (s *stage35CanvasPanScenario) step(i int) {
 // 8. SCROLL CHOREOGRAPHY (200 cards + scroll-linked collapsing glass header)
 // ---------------------------------------------------------------------------
 
-type stage35ScrollChoreoScenario struct {
+type editorScrollChoreoScenario struct {
 	tv         *uitest.TestView
 	rootBuilds int
 	scrollSt   *ui.ScrollState
 }
 
-func newStage35ScrollChoreoScenario(tb testing.TB, backend string, rec *probe.Recorder) *stage35ScrollChoreoScenario {
+func newEditorScrollChoreoScenario(tb testing.TB, backend string, rec *probe.Recorder) *editorScrollChoreoScenario {
 	tb.Helper()
-	s := &stage35ScrollChoreoScenario{
+	s := &editorScrollChoreoScenario{
 		scrollSt: ui.NewScrollState(),
 	}
 	paras := make([]string, 200)
 	spans := make([]string, 200)
 	for i := range paras {
-		paras[i], spans[i] = stage35RichParagraphAndSpans(i)
+		paras[i], spans[i] = editorRichParagraphAndSpans(i)
 	}
 	bgRoot := ui.Hex(0x0A0F1C)
 	bgCardA := ui.Hex(0x162033)
@@ -773,7 +773,7 @@ func newStage35ScrollChoreoScenario(tb testing.TB, backend string, rec *probe.Re
 	accentA := ui.Hex(0x38BDF8)
 	accentB := ui.Hex(0xA855F7)
 
-	tv, err := stage3NewView(backend, rec, func(c *ui.Ctx) {
+	tv, err := workloadNewView(backend, rec, func(c *ui.Ctx) {
 		s.rootBuilds++
 		ui.ZStack(c).Size(ui.Fill, ui.Fill).Bg(bgRoot).Body(func() {
 			ui.Col(c.KeyStr("choreoScroll")).Size(ui.Fill, ui.Fill).Clip(ui.ClipRect).
@@ -806,7 +806,7 @@ func newStage35ScrollChoreoScenario(tb testing.TB, backend string, rec *probe.Re
 				Pad(ui.Edge{Left: 20, Right: 20, Top: 10, Bottom: 8}).Gap(6).
 				Body(func() {
 					ui.Row(c.KeyStr("hdrTop")).Size(ui.Fill, ui.Hug).Gap(10).Align(ui.AlignStart, ui.AlignCenter).Body(func() {
-						ui.Text(c, "Stage 3.5 — Scroll Choreography Header", text.Style{Size: 14, Weight: 600}).Fg(fg)
+						ui.Text(c, "Editor — Scroll Choreography Header", text.Style{Size: 14, Weight: 600}).Fg(fg)
 						ui.Spacer(c)
 						ui.Box(c.KeyStr("stickyBadge")).Size(ui.Px(84), ui.Px(20)).
 							Translate(frac.Remap(c, 0, 1, 0, -24), ui.F(0)).
@@ -826,14 +826,14 @@ func newStage35ScrollChoreoScenario(tb testing.TB, backend string, rec *probe.Re
 		})
 	})
 	if err != nil {
-		tb.Fatalf("stage35 scrollChoreo NewTestView(%s): %v", backend, err)
+		tb.Fatalf("editor scrollChoreo NewTestView(%s): %v", backend, err)
 	}
 	s.tv = tv
 	tv.StepFrame(0)
 	return s
 }
 
-func (s *stage35ScrollChoreoScenario) step(i int) {
+func (s *editorScrollChoreoScenario) step(i int) {
 	ts := time.Duration(i+1) * 8 * time.Millisecond
 	dy := 32.0
 	if i&64 != 0 {
@@ -846,7 +846,7 @@ func (s *stage35ScrollChoreoScenario) step(i int) {
 	s.tv.StepFrame(8 * time.Millisecond)
 }
 
-type stage35LongDocSourceScenario struct {
+type editorLongDocSourceScenario struct {
 	tv         *uitest.TestView
 	rootBuilds int
 	src        *ui.TextSource
@@ -855,15 +855,15 @@ type stage35LongDocSourceScenario struct {
 	pendingDel int
 }
 
-func newStage35LongDocSourceScenario(tb testing.TB, backend string, rec *probe.Recorder, docKB int) *stage35LongDocSourceScenario {
+func newEditorLongDocSourceScenario(tb testing.TB, backend string, rec *probe.Recorder, docKB int) *editorLongDocSourceScenario {
 	tb.Helper()
-	seed := stage35LongDocSeed(max(docKB, 8) * 1024)
+	seed := editorLongDocSeed(max(docKB, 8) * 1024)
 	mid := len(seed) / 2
 	editOff := mid
 	if rel := strings.Index(seed[mid:], "In complex"); rel >= 0 {
 		editOff = mid + rel
 	}
-	s := &stage35LongDocSourceScenario{
+	s := &editorLongDocSourceScenario{
 		src:      ui.NewTextSource(seed),
 		scrollSt: ui.NewScrollState(),
 		editOff:  editOff,
@@ -871,13 +871,13 @@ func newStage35LongDocSourceScenario(tb testing.TB, backend string, rec *probe.R
 	bgRoot, bgPaper, bgRail := ui.Hex(0x0A0F1C), ui.Hex(0x111827), ui.Hex(0x0F172A)
 	fg, muted := ui.Hex(0xF1F5F9), ui.Hex(0x94A3B8)
 
-	tv, err := stage3NewView(backend, rec, func(c *ui.Ctx) {
+	tv, err := workloadNewView(backend, rec, func(c *ui.Ctx) {
 		s.rootBuilds++
 		ui.Col(c).Size(ui.Fill, ui.Fill).Bg(bgRoot).Body(func() {
 			ui.Row(c.KeyStr("top")).Size(ui.Fill, ui.Px(46)).Bg(bgRail).
 				Pad(ui.Edge{Left: 20, Right: 20, Top: 12}).Gap(12).
 				Body(func() {
-					ui.Text(c, fmt.Sprintf("Stage 3.5 — Piece-Table TextDocument (%d KiB)", docKB), text.Style{Size: 14}).Fg(fg)
+					ui.Text(c, fmt.Sprintf("Editor — Piece-Table TextDocument (%d KiB)", docKB), text.Style{Size: 14}).Fg(fg)
 					ui.Spacer(c)
 					ui.Text(c, "O(log P) Mid-Doc Edit + Fenwick Height", text.Style{Size: 12}).Fg(muted)
 				})
@@ -895,7 +895,7 @@ func newStage35LongDocSourceScenario(tb testing.TB, backend string, rec *probe.R
 		})
 	})
 	if err != nil {
-		tb.Fatalf("stage35 longDocSource NewTestView(%s): %v", backend, err)
+		tb.Fatalf("editor longDocSource NewTestView(%s): %v", backend, err)
 	}
 	s.tv = tv
 	tv.StepFrame(0)
@@ -906,7 +906,7 @@ func newStage35LongDocSourceScenario(tb testing.TB, backend string, rec *probe.R
 	return s
 }
 
-func (s *stage35LongDocSourceScenario) step(i int) {
+func (s *editorLongDocSourceScenario) step(i int) {
 	var ins string
 	switch i % 4 {
 	case 0:
@@ -935,15 +935,15 @@ func (s *stage35LongDocSourceScenario) step(i int) {
 
 // 10. VECTOR ZOOM CURVES (P3.1: 120 distinct multi-curve Bezier items @ live zoom+rot)
 
-type stage35VectorZoomItem struct {
+type editorVectorZoomItem struct {
 	fills   []paint.PathCmd
 	strokes []paint.PathCmd
 	colFill paint.Color
 	colStrk paint.Color
 }
 
-func stage35BuildVectorZoomItems(n int) []stage35VectorZoomItem {
-	items := make([]stage35VectorZoomItem, n)
+func editorBuildVectorZoomItems(n int) []editorVectorZoomItem {
+	items := make([]editorVectorZoomItem, n)
 	var pb paint.PathBuilder
 	for i := range items {
 		ang := float32(i) * 0.37
@@ -994,7 +994,7 @@ func stage35BuildVectorZoomItems(n int) []stage35VectorZoomItem {
 		}
 		strokes := append([]paint.PathCmd(nil), pb.Commands()...)
 
-		items[i] = stage35VectorZoomItem{
+		items[i] = editorVectorZoomItem{
 			fills:   fills,
 			strokes: strokes,
 			colFill: paint.RGBA(0.22+0.55*float32(i%5)/4.0, 0.45+0.4*float32((i/3)%4)/3.0, 0.85, 0.88),
@@ -1004,27 +1004,27 @@ func stage35BuildVectorZoomItems(n int) []stage35VectorZoomItem {
 	return items
 }
 
-type stage35VectorZoomScenario struct {
+type editorVectorZoomScenario struct {
 	tv         *uitest.TestView
 	rootBuilds int
 	zoomStep   *ui.State[int]
 }
 
-func newStage35VectorZoomScenario(tb testing.TB, backend string, rec *probe.Recorder) *stage35VectorZoomScenario {
+func newEditorVectorZoomScenario(tb testing.TB, backend string, rec *probe.Recorder) *editorVectorZoomScenario {
 	tb.Helper()
-	items := stage35BuildVectorZoomItems(120)
-	s := &stage35VectorZoomScenario{
+	items := editorBuildVectorZoomItems(120)
+	s := &editorVectorZoomScenario{
 		zoomStep: ui.NewState(0),
 	}
 	bgRoot, fg, muted := ui.Hex(0x0A0F1C), ui.Hex(0xF8FAFC), ui.Hex(0x94A3B8)
 
-	tv, err := stage3NewView(backend, rec, func(c *ui.Ctx) {
+	tv, err := workloadNewView(backend, rec, func(c *ui.Ctx) {
 		s.rootBuilds++
 		ui.Col(c).Size(ui.Fill, ui.Fill).Bg(bgRoot).Body(func() {
 			ui.Row(c.KeyStr("bar")).Size(ui.Fill, ui.Px(44)).Bg(ui.Hex(0x0F172A)).
 				Pad(ui.Edge{Left: 24, Right: 24, Top: 12}).Gap(12).
 				Body(func() {
-					ui.Text(c, "Stage 3.5 — P3.1 Vector Zoom Curves (120 Items × 24 Cubics/Quads)", text.Style{Size: 14, Weight: 600}).Fg(fg)
+					ui.Text(c, "Editor — P3.1 Vector Zoom Curves (120 Items × 24 Cubics/Quads)", text.Style{Size: 14, Weight: 600}).Fg(fg)
 					ui.Spacer(c)
 					ui.Text(c, "Live 0.55x–2.8x Scale + Rotate", text.Style{Size: 12}).Fg(muted)
 				})
@@ -1064,29 +1064,29 @@ func newStage35VectorZoomScenario(tb testing.TB, backend string, rec *probe.Reco
 		})
 	})
 	if err != nil {
-		tb.Fatalf("stage35 vectorZoom NewTestView(%s): %v", backend, err)
+		tb.Fatalf("editor vectorZoom NewTestView(%s): %v", backend, err)
 	}
 	s.tv = tv
 	tv.StepFrame(0)
 	return s
 }
 
-func (s *stage35VectorZoomScenario) step(i int) {
+func (s *editorVectorZoomScenario) step(i int) {
 	s.zoomStep.Set(i + 1)
 	s.tv.StepFrame(8 * time.Millisecond)
 }
 
 // 11. ZOOM ROTATE GLYPH CANVAS (P3.2: 24 floating typography cards @ live Scale + Rotate)
 
-type stage35ZoomGlyphScenario struct {
+type editorZoomGlyphScenario struct {
 	tv         *uitest.TestView
 	rootBuilds int
 	zoomedIn   *ui.State[bool]
 }
 
-func newStage35ZoomGlyphScenario(tb testing.TB, backend string, rec *probe.Recorder) *stage35ZoomGlyphScenario {
+func newEditorZoomGlyphScenario(tb testing.TB, backend string, rec *probe.Recorder) *editorZoomGlyphScenario {
 	tb.Helper()
-	s := &stage35ZoomGlyphScenario{
+	s := &editorZoomGlyphScenario{
 		zoomedIn: ui.NewState(false),
 	}
 	cards := make([]string, 24)
@@ -1096,7 +1096,7 @@ func newStage35ZoomGlyphScenario(tb testing.TB, backend string, rec *probe.Recor
 	zoomSpec := motion.TransitionSpec{Duration: 360 * time.Millisecond, Bezier: motion.EaseInOut}
 	bgRoot, bgCard, bd, fg, muted := ui.Hex(0x0A0F1C), ui.Hex(0x162033), ui.Hex(0x2B3B55), ui.Hex(0xF8FAFC), ui.Hex(0x94A3B8)
 
-	tv, err := stage3NewView(backend, rec, func(c *ui.Ctx) {
+	tv, err := workloadNewView(backend, rec, func(c *ui.Ctx) {
 		s.rootBuilds++
 		ui.ZStack(c).Size(ui.Fill, ui.Fill).Bg(bgRoot).Clip(ui.ClipRect).Body(func() {
 			ui.Scope(c, func(c *ui.Ctx) {
@@ -1126,7 +1126,7 @@ func newStage35ZoomGlyphScenario(tb testing.TB, backend string, rec *probe.Recor
 		})
 	})
 	if err != nil {
-		tb.Fatalf("stage35 zoomGlyph NewTestView(%s): %v", backend, err)
+		tb.Fatalf("editor zoomGlyph NewTestView(%s): %v", backend, err)
 	}
 	s.tv = tv
 	tv.StepFrame(0)
@@ -1135,7 +1135,7 @@ func newStage35ZoomGlyphScenario(tb testing.TB, backend string, rec *probe.Recor
 	return s
 }
 
-func (s *stage35ZoomGlyphScenario) step(i int) {
+func (s *editorZoomGlyphScenario) step(i int) {
 	if i > 0 && i%30 == 0 {
 		s.zoomedIn.Set(!s.zoomedIn.Peek())
 	}
@@ -1144,16 +1144,16 @@ func (s *stage35ZoomGlyphScenario) step(i int) {
 
 // 12. PARALLEL GRID REFLOW (P6.2: 240 independent multi-line cards reflowing & re-wrapping)
 
-type stage35GridReflowScenario struct {
+type editorGridReflowScenario struct {
 	tv         *uitest.TestView
 	rootBuilds int
 	wide       *ui.State[bool]
 	scrollSt   *ui.ScrollState
 }
 
-func newStage35GridReflowScenario(tb testing.TB, backend string, rec *probe.Recorder) *stage35GridReflowScenario {
+func newEditorGridReflowScenario(tb testing.TB, backend string, rec *probe.Recorder) *editorGridReflowScenario {
 	tb.Helper()
-	s := &stage35GridReflowScenario{
+	s := &editorGridReflowScenario{
 		wide:     ui.NewState(true),
 		scrollSt: ui.NewScrollState(),
 	}
@@ -1163,13 +1163,13 @@ func newStage35GridReflowScenario(tb testing.TB, backend string, rec *probe.Reco
 	}
 	bgRoot, bgCard, bd, fg, muted, acc := ui.Hex(0x0A0F1C), ui.Hex(0x162033), ui.Hex(0x243249), ui.Hex(0xF8FAFC), ui.Hex(0x94A3B8), ui.Hex(0x38BDF8)
 
-	tv, err := stage3NewView(backend, rec, func(c *ui.Ctx) {
+	tv, err := workloadNewView(backend, rec, func(c *ui.Ctx) {
 		s.rootBuilds++
 		ui.Col(c).Size(ui.Fill, ui.Fill).Bg(bgRoot).Body(func() {
 			ui.Row(c.KeyStr("bar")).Size(ui.Fill, ui.Px(44)).Bg(ui.Hex(0x0F172A)).
 				Pad(ui.Edge{Left: 24, Right: 24, Top: 12}).Gap(12).
 				Body(func() {
-					ui.Text(c, "Stage 3.5 — P6.2 Parallel Grid Reflow (240 Cards)", text.Style{Size: 14, Weight: 600}).Fg(fg)
+					ui.Text(c, "Editor — P6.2 Parallel Grid Reflow (240 Cards)", text.Style{Size: 14, Weight: 600}).Fg(fg)
 					ui.Spacer(c)
 					ui.Text(c, "Width 1220 <-> 960 Subtree Layout + Text Wrap", text.Style{Size: 12}).Fg(muted)
 				})
@@ -1204,21 +1204,21 @@ func newStage35GridReflowScenario(tb testing.TB, backend string, rec *probe.Reco
 		})
 	})
 	if err != nil {
-		tb.Fatalf("stage35 gridReflow NewTestView(%s): %v", backend, err)
+		tb.Fatalf("editor gridReflow NewTestView(%s): %v", backend, err)
 	}
 	s.tv = tv
 	tv.StepFrame(0)
 	return s
 }
 
-func (s *stage35GridReflowScenario) step(i int) {
+func (s *editorGridReflowScenario) step(i int) {
 	s.wide.Set(i%2 != 0)
 	s.tv.StepFrame(8 * time.Millisecond)
 }
 
 // 13. STALL MOTION ISOLATION (P6.1: 120Hz scroll burst across 15ms L2 rebuild stall)
 
-type stage35StallIsolationScenario struct {
+type editorStallIsolationScenario struct {
 	tv         *uitest.TestView
 	rootBuilds int
 	scrollSt   *ui.ScrollState
@@ -1228,20 +1228,20 @@ type stage35StallIsolationScenario struct {
 	dropped    int
 }
 
-func newStage35StallIsolationScenario(tb testing.TB, backend string, rec *probe.Recorder) *stage35StallIsolationScenario {
+func newEditorStallIsolationScenario(tb testing.TB, backend string, rec *probe.Recorder) *editorStallIsolationScenario {
 	tb.Helper()
-	s := &stage35StallIsolationScenario{
+	s := &editorStallIsolationScenario{
 		scrollSt:  ui.NewScrollState(),
 		stallTick: ui.NewState(0),
 	}
 	paras := make([]string, 120)
 	spans := make([]string, 120)
 	for i := range paras {
-		paras[i], spans[i] = stage35RichParagraphAndSpans(i)
+		paras[i], spans[i] = editorRichParagraphAndSpans(i)
 	}
 	bgRoot, bgCard, fg, acc := ui.Hex(0x0A0F1C), ui.Hex(0x162033), ui.Hex(0xF1F5F9), ui.Hex(0x38BDF8)
 
-	tv, err := stage3NewView(backend, rec, func(c *ui.Ctx) {
+	tv, err := workloadNewView(backend, rec, func(c *ui.Ctx) {
 		s.rootBuilds++
 		ui.ZStack(c).Size(ui.Fill, ui.Fill).Bg(bgRoot).Body(func() {
 			ui.Col(c.KeyStr("docScroll")).Size(ui.Fill, ui.Fill).Clip(ui.ClipRect).
@@ -1269,7 +1269,7 @@ func newStage35StallIsolationScenario(tb testing.TB, backend string, rec *probe.
 					Border(ui.Border{Width: 1, Color: ui.RGBA(1, 1, 1, 0.18)}).
 					Pad(ui.Edge{Left: 18, Right: 18, Top: 13}).Gap(12).
 					Body(func() {
-						ui.Text(c, "Stage 3.5 — P6.1 Motion Isolation", text.Style{Size: 13, Weight: 600}).Fg(fg)
+						ui.Text(c, "Editor — P6.1 Motion Isolation", text.Style{Size: 13, Weight: 600}).Fg(fg)
 						ui.Spacer(c)
 						ui.Box(c.KeyStr("tickBar")).Size(ui.Px(float32(36+(tick%6)*8)), ui.Px(14)).Bg(acc).Radius(7)
 					})
@@ -1277,7 +1277,7 @@ func newStage35StallIsolationScenario(tb testing.TB, backend string, rec *probe.
 		})
 	})
 	if err != nil {
-		tb.Fatalf("stage35 stallIsolation NewTestView(%s): %v", backend, err)
+		tb.Fatalf("editor stallIsolation NewTestView(%s): %v", backend, err)
 	}
 	s.tv = tv
 	tv.Harness.Surface.SetAsyncPipeline(true)
@@ -1286,7 +1286,7 @@ func newStage35StallIsolationScenario(tb testing.TB, backend string, rec *probe.
 	return s
 }
 
-func (s *stage35StallIsolationScenario) step(i int) {
+func (s *editorStallIsolationScenario) step(i int) {
 	for f := range 12 {
 		t0 := time.Now()
 		if f == 6 {
@@ -1316,7 +1316,7 @@ func (s *stage35StallIsolationScenario) step(i int) {
 // Fairness & Multi-Backend Verification
 // ---------------------------------------------------------------------------
 
-func TestStage35IncipitFairnessAndParity(t *testing.T) {
+func TestEditorWorkloadFairnessAndParity(t *testing.T) {
 	t.Parallel()
 	backends := enginetest.AvailableBackends()
 	if len(backends) == 0 {
@@ -1332,10 +1332,10 @@ func TestStage35IncipitFairnessAndParity(t *testing.T) {
 				if bk == "software" {
 					t.Parallel()
 				}
-				s := newStage35LongDocScenario(t, bk, probe.NewRecorder(true), 64)
+				s := newEditorLongDocScenario(t, bk, probe.NewRecorder(true), 64)
 				defer s.tv.Close()
 				w, h, before := s.tv.Readback()
-				stage3AssertNonBlank(t, "longDoc-before", w, h, before)
+				workloadAssertNonBlank(t, "longDoc-before", w, h, before)
 				for i := range 8 {
 					s.step(i)
 				}
@@ -1343,17 +1343,17 @@ func TestStage35IncipitFairnessAndParity(t *testing.T) {
 					t.Fatalf("longDoc caused unexpected root rebuilds: %d", s.rootBuilds)
 				}
 				_, _, after := s.tv.Readback()
-				stage3AssertPixelsDiffer(t, "longDoc-delta", before, after, w, h)
+				workloadAssertPixelsDiffer(t, "longDoc-delta", before, after, w, h)
 			})
 
 			t.Run("theme-morph", func(t *testing.T) {
 				if bk == "software" {
 					t.Parallel()
 				}
-				s := newStage35ThemeMorphScenario(t, bk, probe.NewRecorder(true))
+				s := newEditorThemeMorphScenario(t, bk, probe.NewRecorder(true))
 				defer s.tv.Close()
 				w, h, f0 := s.tv.Readback()
-				stage3AssertNonBlank(t, "themeMorph-f0", w, h, f0)
+				workloadAssertNonBlank(t, "themeMorph-f0", w, h, f0)
 				builds0 := s.rootBuilds
 				for i := 1; i <= 20; i++ {
 					s.step(i)
@@ -1362,32 +1362,32 @@ func TestStage35IncipitFairnessAndParity(t *testing.T) {
 					t.Fatalf("themeMorph rebuilt root during active transition: %d -> %d", builds0, s.rootBuilds)
 				}
 				_, _, f1 := s.tv.Readback()
-				stage3AssertPixelsDiffer(t, "themeMorph-delta", f0, f1, w, h)
+				workloadAssertPixelsDiffer(t, "themeMorph-delta", f0, f1, w, h)
 			})
 
 			t.Run("desk-page-zoom", func(t *testing.T) {
 				if bk == "software" {
 					t.Parallel()
 				}
-				s := newStage35DeskPageScenario(t, bk, probe.NewRecorder(true))
+				s := newEditorDeskPageScenario(t, bk, probe.NewRecorder(true))
 				defer s.tv.Close()
 				w, h, f0 := s.tv.Readback()
-				stage3AssertNonBlank(t, "deskPage-f0", w, h, f0)
+				workloadAssertNonBlank(t, "deskPage-f0", w, h, f0)
 				for i := 1; i <= 16; i++ {
 					s.step(i)
 				}
 				_, _, f1 := s.tv.Readback()
-				stage3AssertPixelsDiffer(t, "deskPage-delta", f0, f1, w, h)
+				workloadAssertPixelsDiffer(t, "deskPage-delta", f0, f1, w, h)
 			})
 
 			t.Run("progressive-glass-scroll", func(t *testing.T) {
 				if bk == "software" {
 					t.Parallel()
 				}
-				s := newStage35ProgressiveGlassScenario(t, bk, probe.NewRecorder(true))
+				s := newEditorProgressiveGlassScenario(t, bk, probe.NewRecorder(true))
 				defer s.tv.Close()
 				w, h, f0 := s.tv.Readback()
-				stage3AssertNonBlank(t, "progGlass-f0", w, h, f0)
+				workloadAssertNonBlank(t, "progGlass-f0", w, h, f0)
 				for i := range 8 {
 					s.step(i)
 				}
@@ -1398,17 +1398,17 @@ func TestStage35IncipitFairnessAndParity(t *testing.T) {
 					t.Fatalf("progGlass expected positive scrollY, got %v", sy)
 				}
 				_, _, f1 := s.tv.Readback()
-				stage3AssertPixelsDiffer(t, "progGlass-delta", f0, f1, w, h)
+				workloadAssertPixelsDiffer(t, "progGlass-delta", f0, f1, w, h)
 			})
 
 			t.Run("math-formula-canvas", func(t *testing.T) {
 				if bk == "software" {
 					t.Parallel()
 				}
-				s := newStage35MathFormulaScenario(t, bk, probe.NewRecorder(true))
+				s := newEditorMathFormulaScenario(t, bk, probe.NewRecorder(true))
 				defer s.tv.Close()
 				w, h, f0 := s.tv.Readback()
-				stage3AssertNonBlank(t, "mathFormula-f0", w, h, f0)
+				workloadAssertNonBlank(t, "mathFormula-f0", w, h, f0)
 				for i := range 8 {
 					s.step(i)
 				}
@@ -1416,17 +1416,17 @@ func TestStage35IncipitFairnessAndParity(t *testing.T) {
 					t.Fatalf("mathFormula caused unexpected root rebuilds: %d", s.rootBuilds)
 				}
 				_, _, f1 := s.tv.Readback()
-				stage3AssertPixelsDiffer(t, "mathFormula-delta", f0, f1, w, h)
+				workloadAssertPixelsDiffer(t, "mathFormula-delta", f0, f1, w, h)
 			})
 
 			t.Run("cjk-atlas-scroll", func(t *testing.T) {
 				if bk == "software" {
 					t.Parallel()
 				}
-				s := newStage35CJKAtlasScenario(t, bk, probe.NewRecorder(true))
+				s := newEditorCJKAtlasScenario(t, bk, probe.NewRecorder(true))
 				defer s.tv.Close()
 				w, h, f0 := s.tv.Readback()
-				stage3AssertNonBlank(t, "cjkAtlas-f0", w, h, f0)
+				workloadAssertNonBlank(t, "cjkAtlas-f0", w, h, f0)
 				for i := range 8 {
 					s.step(i)
 				}
@@ -1434,13 +1434,13 @@ func TestStage35IncipitFairnessAndParity(t *testing.T) {
 					t.Fatalf("cjkAtlas caused unexpected root rebuilds: %d", s.rootBuilds)
 				}
 				_, _, f1 := s.tv.Readback()
-				stage3AssertPixelsDiffer(t, "cjkAtlas-delta", f0, f1, w, h)
+				workloadAssertPixelsDiffer(t, "cjkAtlas-delta", f0, f1, w, h)
 			})
 		})
 	}
 }
 
-func TestStage35Wave1ScenariosSmoke(t *testing.T) {
+func TestEditorLargeDocAndCanvasSmoke(t *testing.T) {
 	t.Parallel()
 	backends := enginetest.AvailableBackends()
 	if len(backends) == 0 {
@@ -1456,10 +1456,10 @@ func TestStage35Wave1ScenariosSmoke(t *testing.T) {
 				if bk == "software" {
 					t.Parallel()
 				}
-				s := newStage35LongDocScenario(t, bk, probe.NewRecorder(true), 1024)
+				s := newEditorLongDocScenario(t, bk, probe.NewRecorder(true), 1024)
 				defer s.tv.Close()
 				w, h, before := s.tv.Readback()
-				stage3AssertNonBlank(t, "longDoc1M-before", w, h, before)
+				workloadAssertNonBlank(t, "longDoc1M-before", w, h, before)
 				for i := range 4 {
 					s.step(i)
 				}
@@ -1467,17 +1467,17 @@ func TestStage35Wave1ScenariosSmoke(t *testing.T) {
 					t.Fatalf("longDoc1M caused unexpected root rebuilds: %d", s.rootBuilds)
 				}
 				_, _, after := s.tv.Readback()
-				stage3AssertPixelsDiffer(t, "longDoc1M-delta", before, after, w, h)
+				workloadAssertPixelsDiffer(t, "longDoc1M-delta", before, after, w, h)
 			})
 
 			t.Run("long-doc-1m-source", func(t *testing.T) {
 				if bk == "software" {
 					t.Parallel()
 				}
-				s := newStage35LongDocSourceScenario(t, bk, probe.NewRecorder(true), 1024)
+				s := newEditorLongDocSourceScenario(t, bk, probe.NewRecorder(true), 1024)
 				defer s.tv.Close()
 				w, h, before := s.tv.Readback()
-				stage3AssertNonBlank(t, "longDoc1MSource-before", w, h, before)
+				workloadAssertNonBlank(t, "longDoc1MSource-before", w, h, before)
 				for i := range 4 {
 					s.step(i)
 				}
@@ -1485,17 +1485,17 @@ func TestStage35Wave1ScenariosSmoke(t *testing.T) {
 					t.Fatalf("longDoc1MSource caused unexpected root rebuilds: %d", s.rootBuilds)
 				}
 				_, _, after := s.tv.Readback()
-				stage3AssertPixelsDiffer(t, "longDoc1MSource-delta", before, after, w, h)
+				workloadAssertPixelsDiffer(t, "longDoc1MSource-delta", before, after, w, h)
 			})
 
 			t.Run("canvas-glass-pan", func(t *testing.T) {
 				if bk == "software" {
 					t.Parallel()
 				}
-				s := newStage35CanvasPanScenario(t, bk, probe.NewRecorder(true))
+				s := newEditorCanvasPanScenario(t, bk, probe.NewRecorder(true))
 				defer s.tv.Close()
 				w, h, f0 := s.tv.Readback()
-				stage3AssertNonBlank(t, "canvasPan-f0", w, h, f0)
+				workloadAssertNonBlank(t, "canvasPan-f0", w, h, f0)
 				for i := 1; i <= 8; i++ {
 					s.step(i)
 				}
@@ -1503,17 +1503,17 @@ func TestStage35Wave1ScenariosSmoke(t *testing.T) {
 					t.Fatalf("canvasPan caused unexpected root rebuilds: %d", s.rootBuilds)
 				}
 				_, _, f1 := s.tv.Readback()
-				stage3AssertPixelsDiffer(t, "canvasPan-delta", f0, f1, w, h)
+				workloadAssertPixelsDiffer(t, "canvasPan-delta", f0, f1, w, h)
 			})
 
 			t.Run("scroll-choreography", func(t *testing.T) {
 				if bk == "software" {
 					t.Parallel()
 				}
-				s := newStage35ScrollChoreoScenario(t, bk, probe.NewRecorder(true))
+				s := newEditorScrollChoreoScenario(t, bk, probe.NewRecorder(true))
 				defer s.tv.Close()
 				w, h, f0 := s.tv.Readback()
-				stage3AssertNonBlank(t, "scrollChoreo-f0", w, h, f0)
+				workloadAssertNonBlank(t, "scrollChoreo-f0", w, h, f0)
 				for i := range 8 {
 					s.step(i)
 				}
@@ -1521,13 +1521,13 @@ func TestStage35Wave1ScenariosSmoke(t *testing.T) {
 					t.Fatalf("scrollChoreo caused unexpected root rebuilds: %d", s.rootBuilds)
 				}
 				_, _, f1 := s.tv.Readback()
-				stage3AssertPixelsDiffer(t, "scrollChoreo-delta", f0, f1, w, h)
+				workloadAssertPixelsDiffer(t, "scrollChoreo-delta", f0, f1, w, h)
 			})
 		})
 	}
 }
 
-func TestStage35Wave3ScenariosSmoke(t *testing.T) {
+func TestEditorZoomAndReflowSmoke(t *testing.T) {
 	t.Parallel()
 	backends := enginetest.AvailableBackends()
 	if len(backends) == 0 {
@@ -1543,10 +1543,10 @@ func TestStage35Wave3ScenariosSmoke(t *testing.T) {
 				if bk == "software" {
 					t.Parallel()
 				}
-				s := newStage35VectorZoomScenario(t, bk, probe.NewRecorder(true))
+				s := newEditorVectorZoomScenario(t, bk, probe.NewRecorder(true))
 				defer s.tv.Close()
 				w, h, f0 := s.tv.Readback()
-				stage3AssertNonBlank(t, "vectorZoom-f0", w, h, f0)
+				workloadAssertNonBlank(t, "vectorZoom-f0", w, h, f0)
 				for i := range 4 {
 					s.step(i)
 				}
@@ -1554,17 +1554,17 @@ func TestStage35Wave3ScenariosSmoke(t *testing.T) {
 					t.Fatalf("vectorZoom caused unexpected root rebuilds: %d", s.rootBuilds)
 				}
 				_, _, f1 := s.tv.Readback()
-				stage3AssertPixelsDiffer(t, "vectorZoom-delta", f0, f1, w, h)
+				workloadAssertPixelsDiffer(t, "vectorZoom-delta", f0, f1, w, h)
 			})
 
 			t.Run("zoom-rotate-glyph-canvas", func(t *testing.T) {
 				if bk == "software" {
 					t.Parallel()
 				}
-				s := newStage35ZoomGlyphScenario(t, bk, probe.NewRecorder(true))
+				s := newEditorZoomGlyphScenario(t, bk, probe.NewRecorder(true))
 				defer s.tv.Close()
 				w, h, f0 := s.tv.Readback()
-				stage3AssertNonBlank(t, "zoomGlyph-f0", w, h, f0)
+				workloadAssertNonBlank(t, "zoomGlyph-f0", w, h, f0)
 				for i := range 8 {
 					s.step(i)
 				}
@@ -1572,17 +1572,17 @@ func TestStage35Wave3ScenariosSmoke(t *testing.T) {
 					t.Fatalf("zoomGlyph caused unexpected root rebuilds: %d", s.rootBuilds)
 				}
 				_, _, f1 := s.tv.Readback()
-				stage3AssertPixelsDiffer(t, "zoomGlyph-delta", f0, f1, w, h)
+				workloadAssertPixelsDiffer(t, "zoomGlyph-delta", f0, f1, w, h)
 			})
 
 			t.Run("parallel-grid-reflow", func(t *testing.T) {
 				if bk == "software" {
 					t.Parallel()
 				}
-				s := newStage35GridReflowScenario(t, bk, probe.NewRecorder(true))
+				s := newEditorGridReflowScenario(t, bk, probe.NewRecorder(true))
 				defer s.tv.Close()
 				w, h, f0 := s.tv.Readback()
-				stage3AssertNonBlank(t, "gridReflow-f0", w, h, f0)
+				workloadAssertNonBlank(t, "gridReflow-f0", w, h, f0)
 				for i := range 3 {
 					s.step(i)
 				}
@@ -1590,17 +1590,17 @@ func TestStage35Wave3ScenariosSmoke(t *testing.T) {
 					t.Fatalf("gridReflow caused unexpected root rebuilds: %d", s.rootBuilds)
 				}
 				_, _, f1 := s.tv.Readback()
-				stage3AssertPixelsDiffer(t, "gridReflow-delta", f0, f1, w, h)
+				workloadAssertPixelsDiffer(t, "gridReflow-delta", f0, f1, w, h)
 			})
 
 			t.Run("stall-motion-isolation", func(t *testing.T) {
 				if bk == "software" {
 					t.Parallel()
 				}
-				s := newStage35StallIsolationScenario(t, bk, probe.NewRecorder(true))
+				s := newEditorStallIsolationScenario(t, bk, probe.NewRecorder(true))
 				defer s.tv.Close()
 				w, h, f0 := s.tv.Readback()
-				stage3AssertNonBlank(t, "stallIso-f0", w, h, f0)
+				workloadAssertNonBlank(t, "stallIso-f0", w, h, f0)
 				s.step(0)
 				if s.rootBuilds != 1 {
 					t.Fatalf("stallIso caused unexpected root rebuilds: %d", s.rootBuilds)
@@ -1609,13 +1609,13 @@ func TestStage35Wave3ScenariosSmoke(t *testing.T) {
 					t.Fatalf("stallIso expected positive scrollY, got %v", sy)
 				}
 				_, _, f1 := s.tv.Readback()
-				stage3AssertPixelsDiffer(t, "stallIso-delta", f0, f1, w, h)
+				workloadAssertPixelsDiffer(t, "stallIso-delta", f0, f1, w, h)
 			})
 		})
 	}
 }
 
-func stage35CustomEditorSeed(targetBytes int) string {
+func editorCustomEditorSeed(targetBytes int) string {
 	var sb strings.Builder
 	sb.Grow(targetBytes + 256)
 	for p := 0; sb.Len() < targetBytes; p++ {
@@ -1636,7 +1636,7 @@ func stage35CustomEditorSeed(targetBytes int) string {
 	return sb.String()
 }
 
-func stage35CustomEditorColorSpans(p int, paraText string, dst []text.ColorSpan) []text.ColorSpan {
+func editorCustomEditorColorSpans(p int, paraText string, dst []text.ColorSpan) []text.ColorSpan {
 	dst = dst[:0]
 	if p%12 == 9 {
 		rLen := utf8.RuneCountInString(paraText)
@@ -1665,7 +1665,7 @@ type customEditorChunk struct {
 	dirty bool
 }
 
-type stage35CustomEditorScenario struct {
+type editorCustomEditorScenario struct {
 	tv             *uitest.TestView
 	rootBuilds     int
 	unmountCount   int
@@ -1689,16 +1689,16 @@ type stage35CustomEditorScenario struct {
 	pendingDel     int
 }
 
-func newStage35CustomEditorScenario(tb testing.TB, backend string, rec *probe.Recorder) *stage35CustomEditorScenario {
+func newEditorCustomEditorScenario(tb testing.TB, backend string, rec *probe.Recorder) *editorCustomEditorScenario {
 	tb.Helper()
-	seed := stage35CustomEditorSeed(1024 * 1024)
+	seed := editorCustomEditorSeed(1024 * 1024)
 	src := text.NewSource(seed)
 	midPara := (src.ParagraphCount() / 2)
 	for midPara%12 != 3 && midPara > 0 {
 		midPara--
 	}
 
-	s := &stage35CustomEditorScenario{
+	s := &editorCustomEditorScenario{
 		scrollSt:  ui.NewScrollState(),
 		src:       src,
 		chunks:    make(map[int]customEditorChunk, 48),
@@ -1758,7 +1758,7 @@ func newStage35CustomEditorScenario(tb testing.TB, backend string, rec *probe.Re
 		}
 	}
 
-	tv, err := stage3NewView(backend, rec, func(c *ui.Ctx) {
+	tv, err := workloadNewView(backend, rec, func(c *ui.Ctx) {
 		s.rootBuilds++
 		if s.doc == nil {
 			baseParams := text.Params{
@@ -1774,7 +1774,7 @@ func newStage35CustomEditorScenario(tb testing.TB, backend string, rec *probe.Re
 			ui.Row(c.KeyStr("top")).Size(ui.Fill, ui.Px(46)).Bg(bgRail).
 				Pad(ui.Edge{Left: 20, Right: 20, Top: 12}).Gap(12).
 				Body(func() {
-					ui.Text(c, "Stage 3.5 — Custom Editor (1 MiB Rich Prose + NodeAnchor/DocLayout)", text.Style{Size: 14}).Fg(fg)
+					ui.Text(c, "Editor — Custom Editor (1 MiB Rich Prose + NodeAnchor/DocLayout)", text.Style{Size: 14}).Fg(fg)
 					ui.Spacer(c)
 					ui.Text(c, "L0 DocLayout + L1 Retained SubChunks (0 UI Leakage)", text.Style{Size: 12}).Fg(muted)
 				})
@@ -1825,7 +1825,7 @@ func newStage35CustomEditorScenario(tb testing.TB, backend string, rec *probe.Re
 		})
 	})
 	if err != nil {
-		tb.Fatalf("stage35 customEditor NewTestView(%s): %v", backend, err)
+		tb.Fatalf("editor customEditor NewTestView(%s): %v", backend, err)
 	}
 	s.tv = tv
 	tv.StepFrame(0)
@@ -1836,7 +1836,7 @@ func newStage35CustomEditorScenario(tb testing.TB, backend string, rec *probe.Re
 	return s
 }
 
-func (s *stage35CustomEditorScenario) syncVisibleChunks(forceAll bool) {
+func (s *editorCustomEditorScenario) syncVisibleChunks(forceAll bool) {
 	if s.canvas == nil || s.doc == nil {
 		return
 	}
@@ -1883,7 +1883,7 @@ func (s *stage35CustomEditorScenario) syncVisibleChunks(forceAll bool) {
 			defRGBA = codeFgRGBA
 			prims = append(prims, scene.InlineRectPrimitive(layer, 4, paraY+3, colW-8, max(paraH-6, 18), [4]float32{6, 6, 6, 6}, 0, codeBgRGBA))
 		}
-		s.colorBuf = stage35CustomEditorColorSpans(p, paraText, s.colorBuf)
+		s.colorBuf = editorCustomEditorColorSpans(p, paraText, s.colorBuf)
 		prims = s.doc.AppendParagraphPrimitives(prims, p, 0, paraY, layer, 0, defRGBA, s.colorBuf, scale, text.Shade(0), false)
 		s.primsBuf = prims[:0]
 
@@ -1935,7 +1935,7 @@ func (s *stage35CustomEditorScenario) syncVisibleChunks(forceAll bool) {
 	}
 }
 
-func (s *stage35CustomEditorScenario) step(i int) {
+func (s *editorCustomEditorScenario) step(i int) {
 	var ins string
 	switch i % 4 {
 	case 0:
@@ -1975,7 +1975,7 @@ func (s *stage35CustomEditorScenario) step(i int) {
 	s.tv.StepFrame(8 * time.Millisecond)
 }
 
-func TestStage35CustomEditorSmoke(t *testing.T) {
+func TestCustomEditorWorkloadSmoke(t *testing.T) {
 	t.Parallel()
 	for _, bk := range enginetest.AvailableBackends() {
 		bk := bk
@@ -1983,9 +1983,9 @@ func TestStage35CustomEditorSmoke(t *testing.T) {
 			if bk == "software" {
 				t.Parallel()
 			}
-			s := newStage35CustomEditorScenario(t, bk, probe.NewRecorder(true))
+			s := newEditorCustomEditorScenario(t, bk, probe.NewRecorder(true))
 			w, h, before := s.tv.Readback()
-			stage3AssertNonBlank(t, "customEditor-before", w, h, before)
+			workloadAssertNonBlank(t, "customEditor-before", w, h, before)
 			if shaped, total := s.doc.ShapedCount(), s.src.ParagraphCount(); shaped == 0 || shaped >= 120 || total < 4000 {
 				t.Fatalf("unexpected lazy shaping ratio: shaped=%d total=%d", shaped, total)
 			}
@@ -1996,7 +1996,7 @@ func TestStage35CustomEditorSmoke(t *testing.T) {
 				t.Fatalf("customEditor caused unexpected root rebuilds: %d", s.rootBuilds)
 			}
 			_, _, after := s.tv.Readback()
-			stage3AssertPixelsDiffer(t, "customEditor-delta", before, after, w, h)
+			workloadAssertPixelsDiffer(t, "customEditor-delta", before, after, w, h)
 			s.tv.Close()
 			if s.unmountCount != 1 {
 				t.Fatalf("expected OnUnmount once on Close, got %d", s.unmountCount)
@@ -2006,313 +2006,3 @@ func TestStage35CustomEditorSmoke(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
-// Stage 3.5 Incipit Benchmarks
-// ---------------------------------------------------------------------------
-
-func BenchmarkStage35LongDocEdit(b *testing.B) {
-	for _, bk := range enginetest.AvailableBackends() {
-		b.Run(bk, func(b *testing.B) {
-			s := newStage35LongDocScenario(b, bk, probe.NewRecorder(true), 64)
-			defer s.tv.Close()
-			b.ReportAllocs()
-			b.ResetTimer()
-			for i := 0; i < b.N; i++ {
-				s.step(i)
-			}
-			b.StopTimer()
-			if s.rootBuilds != 1 {
-				b.Fatalf("unexpected rootBuilds=%d", s.rootBuilds)
-			}
-		})
-	}
-}
-
-func BenchmarkStage35ThemeMorph(b *testing.B) {
-	for _, bk := range enginetest.AvailableBackends() {
-		b.Run(bk, func(b *testing.B) {
-			s := newStage35ThemeMorphScenario(b, bk, probe.NewRecorder(true))
-			defer s.tv.Close()
-			b.ReportAllocs()
-			b.ResetTimer()
-			for i := 0; i < b.N; i++ {
-				s.step(i)
-			}
-		})
-	}
-}
-
-func BenchmarkStage35DeskPageZoom(b *testing.B) {
-	for _, bk := range enginetest.AvailableBackends() {
-		b.Run(bk, func(b *testing.B) {
-			s := newStage35DeskPageScenario(b, bk, probe.NewRecorder(true))
-			defer s.tv.Close()
-			b.ReportAllocs()
-			b.ResetTimer()
-			for i := 0; i < b.N; i++ {
-				s.step(i)
-			}
-		})
-	}
-}
-
-func BenchmarkStage35ProgressiveGlassScroll(b *testing.B) {
-	for _, bk := range enginetest.AvailableBackends() {
-		b.Run(bk, func(b *testing.B) {
-			s := newStage35ProgressiveGlassScenario(b, bk, probe.NewRecorder(true))
-			defer s.tv.Close()
-			b.ReportAllocs()
-			b.ResetTimer()
-			for i := 0; i < b.N; i++ {
-				s.step(i)
-			}
-			b.StopTimer()
-			if s.rootBuilds != 1 {
-				b.Fatalf("unexpected rootBuilds=%d", s.rootBuilds)
-			}
-		})
-	}
-}
-
-func BenchmarkStage35MathFormulaCanvas(b *testing.B) {
-	for _, bk := range enginetest.AvailableBackends() {
-		b.Run(bk, func(b *testing.B) {
-			s := newStage35MathFormulaScenario(b, bk, probe.NewRecorder(true))
-			defer s.tv.Close()
-			b.ReportAllocs()
-			b.ResetTimer()
-			for i := 0; i < b.N; i++ {
-				s.step(i)
-			}
-			b.StopTimer()
-			if s.rootBuilds != 1 {
-				b.Fatalf("unexpected rootBuilds=%d", s.rootBuilds)
-			}
-		})
-	}
-}
-
-func BenchmarkStage35CJKAtlasScroll(b *testing.B) {
-	for _, bk := range enginetest.AvailableBackends() {
-		b.Run(bk, func(b *testing.B) {
-			s := newStage35CJKAtlasScenario(b, bk, probe.NewRecorder(true))
-			defer s.tv.Close()
-			b.ReportAllocs()
-			b.ResetTimer()
-			for i := 0; i < b.N; i++ {
-				s.step(i)
-			}
-			b.StopTimer()
-			if s.rootBuilds != 1 {
-				b.Fatalf("unexpected rootBuilds=%d", s.rootBuilds)
-			}
-		})
-	}
-}
-
-func BenchmarkStage35LongDoc1MEdit(b *testing.B) {
-	for _, bk := range enginetest.AvailableBackends() {
-		b.Run(bk, func(b *testing.B) {
-			s := newStage35LongDocScenario(b, bk, probe.NewRecorder(true), 1024)
-			defer s.tv.Close()
-			b.ReportAllocs()
-			b.ResetTimer()
-			for i := 0; i < b.N; i++ {
-				s.step(i)
-			}
-			b.StopTimer()
-			if s.rootBuilds != 1 {
-				b.Fatalf("unexpected rootBuilds=%d", s.rootBuilds)
-			}
-		})
-	}
-}
-
-func BenchmarkStage35LongDoc1MSourceEdit(b *testing.B) {
-	for _, bk := range enginetest.AvailableBackends() {
-		b.Run(bk, func(b *testing.B) {
-			s := newStage35LongDocSourceScenario(b, bk, probe.NewRecorder(true), 1024)
-			defer s.tv.Close()
-			b.ReportAllocs()
-			b.ResetTimer()
-			for i := 0; i < b.N; i++ {
-				s.step(i)
-			}
-			b.StopTimer()
-			if s.rootBuilds != 1 {
-				b.Fatalf("unexpected rootBuilds=%d", s.rootBuilds)
-			}
-		})
-	}
-}
-
-func BenchmarkStage35CustomEditor1MEdit(b *testing.B) {
-	for _, bk := range enginetest.AvailableBackends() {
-		b.Run(bk, func(b *testing.B) {
-			s := newStage35CustomEditorScenario(b, bk, probe.NewRecorder(true))
-			defer s.tv.Close()
-			b.ReportAllocs()
-			b.ResetTimer()
-			for i := 0; i < b.N; i++ {
-				s.step(i)
-			}
-			b.StopTimer()
-			if s.rootBuilds != 1 {
-				b.Fatalf("unexpected rootBuilds=%d", s.rootBuilds)
-			}
-		})
-	}
-}
-
-func BenchmarkStage35LongDoc1MColdOpen(b *testing.B) {
-	seed := stage35LongDocSeed(1024 * 1024)
-	bgRoot, bgPaper, bgRail := ui.Hex(0x0A0F1C), ui.Hex(0x111827), ui.Hex(0x0F172A)
-	fg, muted := ui.Hex(0xF1F5F9), ui.Hex(0x94A3B8)
-	for _, bk := range enginetest.AvailableBackends() {
-		b.Run(bk, func(b *testing.B) {
-			b.ReportAllocs()
-			for i := 0; i < b.N; i++ {
-				docState := ui.NewState(seed)
-				scrollSt := ui.NewScrollState()
-				tv, err := stage3NewView(bk, probe.NewRecorder(true), func(c *ui.Ctx) {
-					ui.Col(c).Size(ui.Fill, ui.Fill).Bg(bgRoot).Body(func() {
-						ui.Row(c.KeyStr("top")).Size(ui.Fill, ui.Px(46)).Bg(bgRail).
-							Pad(ui.Edge{Left: 20, Right: 20, Top: 12}).Gap(12).
-							Body(func() {
-								ui.Text(c, "Stage 3.5 — 1 MiB Cold Open", text.Style{Size: 14}).Fg(fg)
-								ui.Spacer(c)
-								ui.Text(c, "Viewport First Frame", text.Style{Size: 12}).Fg(muted)
-							})
-						ui.Col(c.KeyStr("docScroll")).Size(ui.Fill, ui.Fill).Clip(ui.ClipRect).
-							ScrollState(scrollSt, ui.ScrollOpts{Axes: ui.ScrollVertical}).
-							Pad(ui.Edge{Left: 32, Right: 32, Top: 20, Bottom: 20}).
-							Body(func() {
-								ui.Box(c.KeyStr("longEditor")).Size(ui.Px(760), ui.Hug).
-									Bg(bgPaper).Radius(12).Border(ui.Border{Width: 1, Color: ui.Hex(0x243249)}).
-									Pad(ui.Edge{Left: 28, Top: 24, Right: 28, Bottom: 24}).
-									Body(func() {
-										ui.TextState(c, docState, text.Style{Size: 15, LineHeight: 1.46}).Fg(fg)
-									})
-							})
-					})
-				})
-				if err != nil {
-					b.Fatalf("coldOpen NewTestView(%s): %v", bk, err)
-				}
-				tv.StepFrame(0)
-				tv.Close()
-			}
-		})
-	}
-}
-
-func BenchmarkStage35CanvasGlassPan(b *testing.B) {
-	for _, bk := range enginetest.AvailableBackends() {
-		b.Run(bk, func(b *testing.B) {
-			s := newStage35CanvasPanScenario(b, bk, probe.NewRecorder(true))
-			defer s.tv.Close()
-			b.ReportAllocs()
-			b.ResetTimer()
-			for i := 0; i < b.N; i++ {
-				s.step(i)
-			}
-			b.StopTimer()
-			if s.rootBuilds != 1 {
-				b.Fatalf("unexpected rootBuilds=%d", s.rootBuilds)
-			}
-		})
-	}
-}
-
-func BenchmarkStage35ScrollChoreography(b *testing.B) {
-	for _, bk := range enginetest.AvailableBackends() {
-		b.Run(bk, func(b *testing.B) {
-			s := newStage35ScrollChoreoScenario(b, bk, probe.NewRecorder(true))
-			defer s.tv.Close()
-			b.ReportAllocs()
-			b.ResetTimer()
-			for i := 0; i < b.N; i++ {
-				s.step(i)
-			}
-			b.StopTimer()
-			if s.rootBuilds != 1 {
-				b.Fatalf("unexpected rootBuilds=%d", s.rootBuilds)
-			}
-		})
-	}
-}
-
-func BenchmarkStage35VectorZoomCurves(b *testing.B) {
-	for _, bk := range enginetest.AvailableBackends() {
-		b.Run(bk, func(b *testing.B) {
-			s := newStage35VectorZoomScenario(b, bk, probe.NewRecorder(true))
-			defer s.tv.Close()
-			b.ReportAllocs()
-			b.ResetTimer()
-			for i := 0; i < b.N; i++ {
-				s.step(i)
-			}
-			b.StopTimer()
-			if s.rootBuilds != 1 {
-				b.Fatalf("unexpected rootBuilds=%d", s.rootBuilds)
-			}
-		})
-	}
-}
-
-func BenchmarkStage35ZoomRotateGlyphCanvas(b *testing.B) {
-	for _, bk := range enginetest.AvailableBackends() {
-		b.Run(bk, func(b *testing.B) {
-			s := newStage35ZoomGlyphScenario(b, bk, probe.NewRecorder(true))
-			defer s.tv.Close()
-			b.ReportAllocs()
-			b.ResetTimer()
-			for i := 0; i < b.N; i++ {
-				s.step(i)
-			}
-			b.StopTimer()
-			if s.rootBuilds != 1 {
-				b.Fatalf("unexpected rootBuilds=%d", s.rootBuilds)
-			}
-		})
-	}
-}
-
-func BenchmarkStage35ParallelGridReflow(b *testing.B) {
-	for _, bk := range enginetest.AvailableBackends() {
-		b.Run(bk, func(b *testing.B) {
-			s := newStage35GridReflowScenario(b, bk, probe.NewRecorder(true))
-			defer s.tv.Close()
-			b.ReportAllocs()
-			b.ResetTimer()
-			for i := 0; i < b.N; i++ {
-				s.step(i)
-			}
-			b.StopTimer()
-			if s.rootBuilds != 1 {
-				b.Fatalf("unexpected rootBuilds=%d", s.rootBuilds)
-			}
-		})
-	}
-}
-
-func BenchmarkStage35StallMotionIsolation(b *testing.B) {
-	for _, bk := range enginetest.AvailableBackends() {
-		b.Run(bk, func(b *testing.B) {
-			s := newStage35StallIsolationScenario(b, bk, probe.NewRecorder(true))
-			defer s.tv.Close()
-			b.ReportAllocs()
-			b.ResetTimer()
-			for i := 0; i < b.N; i++ {
-				s.step(i)
-			}
-			b.StopTimer()
-			if s.rootBuilds != 1 {
-				b.Fatalf("unexpected rootBuilds=%d", s.rootBuilds)
-			}
-			if b.N > 0 {
-				b.ReportMetric(float64(s.maxFrameNs)/1e6, "max-frame-ms")
-				b.ReportMetric(float64(s.dropped)/float64(b.N), "dropped-vsyncs/op")
-			}
-		})
-	}
-}

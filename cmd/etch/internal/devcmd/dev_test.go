@@ -423,16 +423,16 @@ func TestParseDevConfigFlagOrdering(t *testing.T) {
 	}{
 		{
 			name:       "flags_after_pkg",
-			args:       []string{"--live", "./cmd/etch-stage35", "--args", "-window", "--replay", "/tmp/trace.json"},
-			wantPkg:    "./cmd/etch-stage35",
+			args:       []string{"--live", "./examples/showcase", "--args", "-window", "--replay", "/tmp/trace.json"},
+			wantPkg:    "./examples/showcase",
 			wantLive:   true,
 			wantReplay: "/tmp/trace.json",
 			wantArgs:   []string{"-window"},
 		},
 		{
 			name:     "flags_before_pkg",
-			args:     []string{"--live", "--live-diff", "--no-tier0", "--args", "-window -scenario idle", "./cmd/etch-stage35"},
-			wantPkg:  "./cmd/etch-stage35",
+			args:     []string{"--live", "--live-diff", "--no-tier0", "--args", "-window -scenario idle", "./examples/showcase"},
+			wantPkg:  "./examples/showcase",
 			wantLive: true,
 			wantDiff: true,
 			wantNoT0: true,
@@ -440,8 +440,8 @@ func TestParseDevConfigFlagOrdering(t *testing.T) {
 		},
 		{
 			name:     "double_dash_passthrough",
-			args:     []string{"--live", "./cmd/etch-stage35", "--", "-window", "-scenario", "idle"},
-			wantPkg:  "./cmd/etch-stage35",
+			args:     []string{"--live", "./examples/showcase", "--", "-window", "-scenario", "idle"},
+			wantPkg:  "./examples/showcase",
 			wantLive: true,
 			wantArgs: []string{"-window", "-scenario", "idle"},
 		},
