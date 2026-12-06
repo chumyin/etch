@@ -2,6 +2,7 @@ package engine
 
 import (
 	"github.com/ekesti/etch/gfx/scene"
+	"github.com/ekesti/etch/gfx/text"
 	"github.com/ekesti/etch/internal/os/content"
 	"github.com/ekesti/etch/internal/os/driver"
 	"github.com/ekesti/etch/rt/pacing"
@@ -186,6 +187,42 @@ func (s *Surface) LastPointerPos() (x, y float32, ok bool) {
 		return 0, 0, false
 	}
 	return s.lastPointerX, s.lastPointerY, true
+}
+
+// CanShowDefinition reports whether the attached platform surface supports
+// native dictionary/definition Look Up popovers.
+func (s *Surface) CanShowDefinition() bool {
+	if s == nil {
+		return false
+	}
+	c := s.conn.Load()
+	if c == nil || c.Surface == nil {
+		return false
+	}
+	_, ok := c.Surface.(driver.DefinitionSurface)
+	return ok
+}
+
+// ShowDefinition displays the platform's definition Look Up popover for word at
+// surface DIP coordinates (x, y) styled with style.
+func (s *Surface) ShowDefinition(word string, x, y float64, style text.Style) bool {
+	if s == nil || word == "" {
+		return false
+	}
+	c := s.conn.Load()
+	if c == nil || c.Surface == nil {
+		return false
+	}
+	ds, ok := c.Surface.(driver.DefinitionSurface)
+	if !ok {
+		return false
+	}
+	return ds.ShowDefinition(word, x, y, driver.DefinitionFont{
+		Family: style.Family,
+		Size:   float64(style.FontSize()),
+		Weight: style.Weight,
+		Italic: style.Italic,
+	})
 }
 
 // DispatchEvent feeds one SurfaceEvent directly into a Surface without a content.Conn.
