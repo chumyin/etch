@@ -22,7 +22,7 @@ type HarnessOptions struct {
 	Height        int
 	Scale         float64
 	RefreshHz     float64
-	Backend       string // "software" (default), "metal", "vulkan"
+	Backend       string // "software" (default), "noop", "metal", "vulkan"
 	Runtime       *engine.Runtime
 	Callbacks     engine.Callbacks
 	Probe         *probe.Recorder
@@ -170,9 +170,12 @@ func NewHarness(opts HarnessOptions) (*Harness, error) {
 
 	r := opts.Renderer
 	if r == nil {
-		if pref == "software" {
+		switch pref {
+		case "software":
 			r = software.NewHostRenderer(fs)
-		} else {
+		case "noop":
+			r = noopRenderer{}
+		default:
 			r, err = backend.OpenOffscreen(pref, physW, physH, scaleF)
 			if err != nil {
 				if ownsRT {
@@ -185,12 +188,16 @@ func NewHarness(opts HarnessOptions) (*Harness, error) {
 	factory := opts.Factory
 	if factory == nil {
 		factory = func(w, h int, sc float32) (gpu.Renderer, error) {
-			if pref == "software" {
+			switch pref {
+			case "software":
 				nr := software.NewHostRenderer(fs)
 				_ = nr.Resize(w, h, sc)
 				return nr, nil
+			case "noop":
+				return noopRenderer{}, nil
+			default:
+				return backend.OpenOffscreen(pref, w, h, sc)
 			}
-			return backend.OpenOffscreen(pref, w, h, sc)
 		}
 	}
 
@@ -347,8 +354,43 @@ func (h *Harness) CallConnFit() bool {
 
 // Readback returns the current frame pixels in premultiplied RGBA8.
 func (h *Harness) Readback() (w, hPx int, rgba []byte) {
+	if h != nil && h.backendStr == "noop" && h.Surface != nil {
+		h.Surface.FlushPipeline()
+		px, err := engine.RenderSceneOffscreen("software", h.Surface.Scene(), h.Runtime.Resources(), h.width, h.height, h.scale)
+		if err != nil {
+			return 0, 0, nil
+		}
+		return h.width, h.height, px
+	}
 	return h.Surface.Capture()
 }
+
+type noopRenderer struct{}
+
+func (noopRenderer) Caps() gpu.Caps {
+	return gpu.Caps{
+		Backend:         gpu.BackendSoftware,
+		UnifiedMemory:   true,
+		PartialDamage:   true,
+		SubpixelText:    true,
+		BackdropBlur:    true,
+		ExternalTexture: true,
+		ExternalYCbCr:   true,
+		SubtreeExport:   true,
+		CustomShaders:   true,
+		MaxTextureSize:  16384,
+		MaxInFlight:     1,
+	}
+}
+
+func (noopRenderer) BufferAge() int { return 0 }
+func (noopRenderer) Render(*scene.FramePlan, gpu.Resources) (gpu.FrameStats, error) {
+	return gpu.FrameStats{}, nil
+}
+func (noopRenderer) Present() error                  { return nil }
+func (noopRenderer) Resize(int, int, float32) error  { return nil }
+func (noopRenderer) SetResidency(gpu.ResidencyTier)  {}
+func (noopRenderer) Destroy()                        {}
 
 // Cursor returns the latest cursor shape pushed to the fake surface.
 func (h *Harness) Cursor() input.Cursor {
