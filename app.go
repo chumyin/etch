@@ -92,9 +92,6 @@ func (a *Application) Run() error {
 	if host.ThemeApply != nil {
 		host.ThemeApply()
 	}
-	if host.RunPendingGTKCSS != nil {
-		host.RunPendingGTKCSS()
-	}
 	if host.LocaleStart != nil {
 		host.LocaleStart()
 	}

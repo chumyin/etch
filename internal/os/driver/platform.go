@@ -200,14 +200,6 @@ type WindowStateBackend interface {
 	RestoreWindowState(opts *WindowOptions, pixels Rect) bool
 }
 
-// StyleBackend styles the widgets the toolkit draws for the app with the
-// app's own style sheet (Linux: GTK's CSS, Theme.SetGTKCSS). SetStyleSheet
-// replaces the sheet set before, or removes it for "", and keeps that one
-// when css does not parse, returning why.
-type StyleBackend interface {
-	SetStyleSheet(css string) error
-}
-
 // WindowButtonsBackend reports the window buttons the desktop puts at the
 // start and at the end of title bars (Linux): "minimize", "maximize" and
 // "close", in their order, none where the desktop wants none. Main thread

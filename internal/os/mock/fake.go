@@ -135,12 +135,6 @@ type Backend struct {
 	// OnNotification, when set, handles delivery on the main thread, allowing
 	// tests to model an authorization answer that arrives asynchronously.
 	OnNotification func(*driver.Notification, func(error))
-	// StyleSheet is the sheet SetStyleSheet loaded last, as GTK styles the
-	// widgets it draws with it. StyleSheetError, when set, is what loading
-	// one fails with, as a sheet that does not parse, which keeps the one
-	// before. Main thread only.
-	StyleSheet      string
-	StyleSheetError error
 	// StartButtons and EndButtons are the desktop's window buttons that
 	// WindowButtons reports, as Linux's button layout gives them.
 	StartButtons, EndButtons []string
@@ -1169,16 +1163,6 @@ func (screen) CursorPoint() driver.Point { return driver.Point{X: 10, Y: 20} }
 // WindowButtons returns StartButtons and EndButtons, as Linux's desktop
 // layout gives them (platform.WindowButtonsBackend).
 func (b *Backend) WindowButtons() (start, end []string) { return b.StartButtons, b.EndButtons }
-
-// SetStyleSheet loads css in place of the sheet before, as Linux's GTK
-// does (platform.StyleBackend).
-func (b *Backend) SetStyleSheet(css string) error {
-	if b.StyleSheetError != nil {
-		return b.StyleSheetError
-	}
-	b.StyleSheet = css
-	return nil
-}
 
 type theme struct{ b *Backend }
 

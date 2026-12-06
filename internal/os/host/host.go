@@ -80,8 +80,6 @@ var (
 	UpdateBackgrounds    func()
 	ContentThemeChanged  func()
 	ContentLocaleChanged func()
-	SetPendingGTKCSS     func(func())
-	RunPendingGTKCSS     func()
 	ActivationPolicy     func() string
 	SetActivationPolicy  func(policy string)
 	NativeOrNilWindow    func(win any) driver.Window

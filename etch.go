@@ -118,13 +118,6 @@ func init() {
 	host.UpdateBackgrounds = updateBackgrounds
 	host.ContentThemeChanged = contentThemeChanged
 	host.ContentLocaleChanged = contentLocaleChanged
-	host.SetPendingGTKCSS = func(fn func()) { pendingGTKCSS = fn }
-	host.RunPendingGTKCSS = func() {
-		if load := pendingGTKCSS; load != nil {
-			pendingGTKCSS = nil
-			load()
-		}
-	}
 	host.ActivationPolicy = activationPolicyString
 	host.SetActivationPolicy = setActivationPolicyString
 	host.SetTestBackend = func(b driver.Backend) {
@@ -136,11 +129,10 @@ func init() {
 }
 
 var (
-	backendOnce    sync.Once
-	theBackend     driver.Backend
-	pendingGTKCSS  func()
-	policyMu       sync.Mutex
-	appPolicy      = "regular"
+	backendOnce sync.Once
+	theBackend  driver.Backend
+	policyMu    sync.Mutex
+	appPolicy   = "regular"
 )
 
 func activationPolicyString() string {
