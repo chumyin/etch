@@ -405,6 +405,26 @@ func (s *Surface) ReportContentSize(w, h float64) {
 	}
 }
 
+// StartDrag initiates a native frameless window drag for the active primary press.
+func (s *Surface) StartDrag() {
+	if s == nil || s.detached.Load() {
+		return
+	}
+	if c := s.conn.Load(); c != nil && c.StartDrag != nil {
+		c.StartDrag()
+	}
+}
+
+// TitleBarDoubleClicked triggers the platform's native title-bar double-click action.
+func (s *Surface) TitleBarDoubleClicked() {
+	if s == nil || s.detached.Load() {
+		return
+	}
+	if c := s.conn.Load(); c != nil && c.TitleBarDoubleClicked != nil {
+		c.TitleBarDoubleClicked()
+	}
+}
+
 // AccessibilityOn reports whether assistive technology is currently active for s.
 func (s *Surface) AccessibilityOn() bool {
 	return s != nil && s.accessOn

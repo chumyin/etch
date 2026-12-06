@@ -306,6 +306,17 @@ func (h Handle) Key() NodeKey {
 	return h.c.v.nodes[h.id].key
 }
 
+// DragWindow marks this node as a frameless window title-bar drag region.
+// Unhandled primary pointer presses initiate Surface.StartDrag (or
+// Surface.TitleBarDoubleClicked on double-click), while interactive child
+// controls continue to handle clicks normally.
+func (h Handle) DragWindow() Handle {
+	if h.id != 0 {
+		h.c.v.allocNodeInteract(h.id).dragWindow = true
+	}
+	return h
+}
+
 // TabIndex sets the Tab traversal priority of this focusable node (< 0 skips Tab).
 func (h Handle) TabIndex(idx int) Handle {
 	if h.id != 0 {

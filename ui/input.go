@@ -166,6 +166,7 @@ type nodeInteract struct {
 	hasPressStyle    bool
 	hasSpanClick     bool
 	isGroup          bool
+	dragWindow       bool
 	groupFlags       binding.LookFlags
 	groupLook        binding.LookID
 }
@@ -439,7 +440,7 @@ func (in *nodeInteract) syncDerivedFlags(v *View) {
 }
 
 func (in *nodeInteract) wantsPointerHandler() bool {
-	if in.onHover != nil || in.onClick != nil || in.hasSpanClick || (in.focusable && !in.focus.Disabled) || in.hasDragSource || in.hasPortal || in.hasHoverStyle || in.hasPressStyle || in.isGroup {
+	if in.onHover != nil || in.onClick != nil || in.hasSpanClick || (in.focusable && !in.focus.Disabled) || in.hasDragSource || in.hasPortal || in.hasHoverStyle || in.hasPressStyle || in.isGroup || in.dragWindow {
 		return true
 	}
 	inp := &in.input

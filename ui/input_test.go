@@ -624,6 +624,44 @@ func TestInputPointerLookUpAndSurfaceCommand(t *testing.T) {
 	}
 }
 
+func TestHandleDragWindowStartsDragOrZoom(t *testing.T) {
+	t.Parallel()
+	btnClicks := 0
+	tv, err := NewTestView(func(c *Ctx) {
+		Row(c).Size(Px(300), Px(40)).DragWindow().Body(func() {
+			Box(c).Size(Px(60), Px(30)).OnClick(func(*InputEvent) {
+				btnClicks++
+			})
+		})
+	}, TestViewOptions{Width: 300, Height: 80, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatalf("NewTestView: %v", err)
+	}
+	defer tv.Close()
+	tv.StepFrame(0)
+
+	drags, dblClicks := 0, 0
+	tv.Harness.SetWindowDragHooks(func() { drags++ }, func() { dblClicks++ })
+
+	// Pressing child button must NOT start a window drag.
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 20, Y: 15, Pointer: input.PointerMouse})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 20, Y: 15, Button: 0, Buttons: 1, Clicks: 1, Pointer: input.PointerMouse})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 20, Y: 15, Button: 0, Buttons: 0, Clicks: 1, Pointer: input.PointerMouse})
+	if btnClicks != 1 || drags != 0 {
+		t.Fatalf("child button press: btnClicks=%d drags=%d, want (1, 0)", btnClicks, drags)
+	}
+
+	// Pressing blank title-bar drag region starts drag on single click and zoom on double-click.
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 180, Y: 15, Pointer: input.PointerMouse})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 180, Y: 15, Button: 0, Buttons: 1, Clicks: 1, Pointer: input.PointerMouse})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 180, Y: 15, Button: 0, Buttons: 0, Clicks: 1, Pointer: input.PointerMouse})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 180, Y: 15, Button: 0, Buttons: 1, Clicks: 2, Pointer: input.PointerMouse})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 180, Y: 15, Button: 0, Buttons: 0, Clicks: 2, Pointer: input.PointerMouse})
+	if drags != 1 || dblClicks != 1 {
+		t.Fatalf("drag region: drags=%d dblClicks=%d, want (1, 1)", drags, dblClicks)
+	}
+}
+
 func equalStringSlices(a, b []string) bool {
 	if len(a) != len(b) {
 		return false

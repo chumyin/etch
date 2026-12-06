@@ -149,6 +149,33 @@ func (v *View) dispatchInputPath(target NodeID, ev input.SurfaceEvent, invoke fu
 	return h, p
 }
 
+func (v *View) tryWindowDragOnPointerDown(target NodeID, clicks int) bool {
+	if v == nil || v.surf == nil || target == 0 {
+		return false
+	}
+	for cur := target; cur != 0 && int(cur) < len(v.nodes); cur = v.nodes[cur].parent {
+		if !v.nodes[cur].isAlive() {
+			break
+		}
+		if in := v.nodeInteractIf(cur); in != nil {
+			if in.dragWindow {
+				if clicks >= 2 {
+					v.surf.TitleBarDoubleClicked()
+				} else {
+					v.surf.StartDrag()
+				}
+				return true
+			}
+			if in.onClick != nil || in.hasSpanClick || in.input.OnClick != nil ||
+				in.input.OnPointerDown != nil || in.input.OnPointerUp != nil ||
+				in.hasDragSource || (in.focusable && !in.focus.Disabled) {
+				return false
+			}
+		}
+	}
+	return false
+}
+
 func (v *View) isNodeVisibleInTree(id NodeID) bool {
 	for cur := id; cur != 0 && int(cur) < len(v.nodes); cur = v.nodes[cur].parent {
 		n := &v.nodes[cur]
@@ -349,6 +376,9 @@ func (v *View) onEvent(s *engine.Surface, ev input.SurfaceEvent) input.EventOutc
 		focusChanged := false
 		if ev.Button == 0 && !prevented {
 			focusChanged = v.handlePointerDownFocus(target)
+			if !handled && v.tryWindowDragOnPointerDown(target, ev.Clicks) {
+				return input.OutcomeHandled
+			}
 			v.armPendingDrag(target, ev)
 		}
 		if handled || focusChanged {

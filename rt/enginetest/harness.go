@@ -493,6 +493,14 @@ func (h *Harness) AssertAuditParity(t interface {
 	}
 }
 
+// SetWindowDragHooks installs callbacks for Surface.StartDrag and TitleBarDoubleClicked in tests.
+func (h *Harness) SetWindowDragHooks(onStartDrag, onDoubleClick func()) {
+	if h != nil && h.conn != nil {
+		h.conn.StartDrag = onStartDrag
+		h.conn.TitleBarDoubleClicked = onDoubleClick
+	}
+}
+
 // Close detaches the Surface and releases Runtime resources if owned by h.
 func (h *Harness) Close() {
 	if h == nil {
