@@ -375,8 +375,9 @@ type nodeHook struct {
 }
 
 const (
-	paintFlagSquircle uint8 = 1 << iota
-	paintFlagCorners
+	paintFlagCorners     uint8 = 1 << 0
+	paintFlagCornerShift       = 1
+	paintFlagCornerMask  uint8 = 0x3 << paintFlagCornerShift
 )
 
 type coldPaint struct {
@@ -389,6 +390,14 @@ type coldPaint struct {
 	stateIdx  uint32
 	flags     uint8
 	_         [3]byte
+}
+
+func (cp *coldPaint) cornerStyle() CornerStyle {
+	return CornerStyle((cp.flags & paintFlagCornerMask) >> paintFlagCornerShift)
+}
+
+func (cp *coldPaint) setCornerStyle(cs CornerStyle) {
+	cp.flags = (cp.flags &^ paintFlagCornerMask) | ((uint8(cs) & 0x3) << paintFlagCornerShift)
 }
 
 const (

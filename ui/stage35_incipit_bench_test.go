@@ -361,7 +361,7 @@ func newStage35DeskPageScenario(tb testing.TB, backend string, rec *probe.Record
 					ui.Text(c, "Incipit Desk (12 Live Document Thumbnails)", text.Style{Size: 16, Weight: 600}).Fg(fg)
 					ui.Wrap(c).Size(ui.Fill, ui.Fill).Gap(16).Body(func() {
 						for i := range 12 {
-							ui.Col(c.KeyInt(i)).Size(ui.Px(280), ui.Px(190)).Bg(bgThumb).Radius(14).Clip(ui.ClipSquircle).
+							ui.Col(c.KeyInt(i)).Size(ui.Px(280), ui.Px(190)).Bg(bgThumb).Radius(14).CornerStyle(ui.CornerContinuous).Clip(ui.ClipRounded).
 								Border(ui.Border{Width: 1, Color: ui.Hex(0x243249)}).
 								Pad(ui.Edge{Left: 16, Top: 14, Right: 16, Bottom: 12}).Gap(8).
 								Body(func() {
@@ -375,7 +375,7 @@ func newStage35DeskPageScenario(tb testing.TB, backend string, rec *probe.Record
 
 			ui.Col(c.KeyStr("activePage")).Size(ui.Px(900), ui.Px(700)).Pos(190, 50).
 				TransformOrigin(0.5, 0.5).Translate(dx, dy).Scale(sc).
-				Bg(bgPaper).Radius(18).Clip(ui.ClipSquircle).
+				Bg(bgPaper).Radius(18).CornerStyle(ui.CornerContinuous).Clip(ui.ClipRounded).
 				Shadow(ui.Shadow{Color: ui.RGBA(0, 0, 0, 0.48), Blur: 30, OffsetY: 14}).
 				Border(ui.Border{Width: 1, Color: ui.Hex(0x38BDF8)}).
 				Pad(ui.Edge{Left: 36, Right: 36, Top: 30, Bottom: 30}).Gap(14).
@@ -455,7 +455,7 @@ func newStage35ProgressiveGlassScenario(tb testing.TB, backend string, rec *prob
 
 			// Top progressive frosted backdrop pill header
 			ui.Row(c.KeyStr("topPill")).Size(ui.Px(680), ui.Px(54)).Pos(300, 14).
-				Bg(ui.RGBA(0.06, 0.09, 0.16, 0.62)).Radius(24).Squircle(true).
+				Bg(ui.RGBA(0.06, 0.09, 0.16, 0.62)).Radius(24).CornerStyle(ui.CornerContinuous).
 				Blur(ui.Blur{Radius: 14, Backdrop: true, Progressive: true, DirY: 1, StartFrac: 0.1}).
 				Shadow(ui.Shadow{Color: ui.RGBA(0, 0, 0, 0.35), Blur: 18, OffsetY: 6}).
 				Border(ui.Border{Width: 1, Color: ui.RGBA(1, 1, 1, 0.18)}).
@@ -468,7 +468,7 @@ func newStage35ProgressiveGlassScenario(tb testing.TB, backend string, rec *prob
 
 			// Bottom progressive scroll-edge fade dock
 			ui.Row(c.KeyStr("botDock")).Size(ui.Px(460), ui.Px(52)).Pos(410, 732).
-				Bg(ui.RGBA(0.07, 0.11, 0.2, 0.65)).Radius(22).Squircle(true).
+				Bg(ui.RGBA(0.07, 0.11, 0.2, 0.65)).Radius(22).CornerStyle(ui.CornerContinuous).
 				Blur(ui.Blur{Radius: 12, Backdrop: true, Progressive: true, DirY: -1, StartFrac: 0.15}).
 				Border(ui.Border{Width: 1, Color: ui.RGBA(1, 1, 1, 0.18)}).
 				Pad(ui.Edge{Left: 20, Right: 20, Top: 16}).Gap(10).
@@ -707,7 +707,7 @@ func newStage35CanvasPanScenario(tb testing.TB, backend string, rec *probe.Recor
 				})
 
 			ui.Row(c.KeyStr("canvasHud")).Size(ui.Px(540), ui.Px(48)).Pos(370, 16).
-				Bg(ui.RGBA(0.06, 0.09, 0.16, 0.62)).Radius(22).Squircle(true).
+				Bg(ui.RGBA(0.06, 0.09, 0.16, 0.62)).Radius(22).CornerStyle(ui.CornerContinuous).
 				Blur(ui.Blur{Radius: 14, Backdrop: true, Progressive: true, DirY: 1, StartFrac: 0.1}).
 				Shadow(ui.Shadow{Color: ui.RGBA(0, 0, 0, 0.35), Blur: 16, OffsetY: 6}).
 				Border(ui.Border{Width: 1, Color: ui.RGBA(1, 1, 1, 0.18)}).
@@ -800,7 +800,7 @@ func newStage35ScrollChoreoScenario(tb testing.TB, backend string, rec *probe.Re
 				TransformOrigin(0.5, 0).
 				ScaleXY(ui.F(1), frac.Remap(c, 0, 1, 1.0, 50.0/72.0)).
 				Opacity(frac.Remap(c, 0, 1, 1.0, 0.82)).
-				Bg(ui.RGBA(0.06, 0.09, 0.16, 0.65)).Radius(18).Squircle(true).
+				Bg(ui.RGBA(0.06, 0.09, 0.16, 0.65)).Radius(18).CornerStyle(ui.CornerContinuous).
 				Blur(ui.Blur{Radius: 14, Backdrop: true}).
 				Border(ui.Border{Width: 1, Color: ui.RGBA(1, 1, 1, 0.18)}).
 				Pad(ui.Edge{Left: 20, Right: 20, Top: 10, Bottom: 8}).Gap(6).

@@ -333,7 +333,7 @@ func makePresenceScopeFn(v *View, parentScope ScopeID, nk NodeKey) func(*Ctx) {
 // (with hit-testing and focus suppressed automatically) until spec finishes,
 // then deterministically unmounts and frees GPU/layer/anchor/binding resources.
 // Flipping shown back to true mid-exit reverses smoothly in place without flicker.
-func Presence(c *Ctx, shown bool, spec motion.TransitionSpec, body func(c *Ctx, st PresenceState)) {
+func Presence(c *Ctx, shown bool, spec TransitionSpec, body func(c *Ctx, st PresenceState)) {
 	if body == nil {
 		return
 	}

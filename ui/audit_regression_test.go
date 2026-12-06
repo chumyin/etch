@@ -354,7 +354,7 @@ func TestAuditColorCompositionFluentOrderAndBindings(t *testing.T) {
 		ui.Box(c).Fill().Bg(ui.Hex(0x000000)).Body(func() {
 			// .Bg before .Squircle + .Border
 			ui.Box(c.KeyStr("sq")).Pos(4, 4).Size(ui.Fixed(30), ui.Fixed(30)).
-				Bg(ui.Hex(0x00ff00)).Radius(6).Squircle(true).
+				Bg(ui.Hex(0x00ff00)).Radius(6).CornerStyle(ui.CornerContinuous).
 				Border(ui.Border{Width: 2, Color: ui.Hex(0xffffff)})
 
 			// Alpha(StateColor, Const(0.5))
@@ -504,7 +504,7 @@ func TestClippedOuterShadowTracksTransformAndOpacity(t *testing.T) {
 				Opacity(ui.StateFloat(c, op)).
 				Bg(ui.Hex(0x2244aa))
 			if clipped.Get(c) {
-				box.Clip(ui.ClipSquircle).
+				box.CornerStyle(ui.CornerContinuous).Clip(ui.ClipRounded).
 					Shadow(ui.Shadow{Blur: 10, OffsetY: 6, Color: ui.HexA(0xffffffdd)})
 			}
 		})

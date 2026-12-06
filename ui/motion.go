@@ -77,12 +77,12 @@ func StateFloat(c *Ctx, st *State[float32]) Float {
 }
 
 // Spring creates or retargets a motion.Spring track seeded at initial target.
-func Spring(c *Ctx, target float32, spec motion.SpringSpec) Float {
+func Spring(c *Ctx, target float32, spec SpringSpec) Float {
 	return SpringFrom(c, target, target, spec)
 }
 
 // SpringFrom creates a motion.Spring track starting at initial and animating to target.
-func SpringFrom(c *Ctx, initial, target float32, spec motion.SpringSpec) Float {
+func SpringFrom(c *Ctx, initial, target float32, spec SpringSpec) Float {
 	if c == nil || c.v == nil || c.v.surf == nil {
 		if c != nil {
 			c.hasNextKey = false
@@ -101,12 +101,12 @@ func SpringFrom(c *Ctx, initial, target float32, spec motion.SpringSpec) Float {
 // AnimateFloat smoothly drives a reactive Go-side float32 across target changes using a
 // persistent spring slot in the current scope, automatically scheduling layout/paint updates
 // until settled (zero active frames and zero rebuilds at rest).
-func AnimateFloat(c *Ctx, target float32, spec motion.SpringSpec) float32 {
+func AnimateFloat(c *Ctx, target float32, spec SpringSpec) float32 {
 	return AnimateFloatSnap(c, target, false, spec)
 }
 
 // AnimateFloatSnap behaves like AnimateFloat, snapping immediately to target when snap is true.
-func AnimateFloatSnap(c *Ctx, target float32, snap bool, spec motion.SpringSpec) float32 {
+func AnimateFloatSnap(c *Ctx, target float32, snap bool, spec SpringSpec) float32 {
 	if c == nil || c.v == nil || c.v.surf == nil {
 		if c != nil {
 			c.hasNextKey = false
@@ -117,7 +117,7 @@ func AnimateFloatSnap(c *Ctx, target float32, snap bool, spec motion.SpringSpec)
 }
 
 // Tween creates or retargets a motion.Tween track animating from -> to.
-func Tween(c *Ctx, from, to float32, spec motion.TweenSpec) Float {
+func Tween(c *Ctx, from, to float32, spec TweenSpec) Float {
 	if c == nil || c.v == nil || c.v.surf == nil {
 		if c != nil {
 			c.hasNextKey = false
@@ -134,12 +134,12 @@ func Tween(c *Ctx, from, to float32, spec motion.TweenSpec) Float {
 }
 
 // Transition creates or smoothly retargets a master-clock motion.Transition track seeded at initial target.
-func Transition(c *Ctx, target float32, spec motion.TransitionSpec) Float {
+func Transition(c *Ctx, target float32, spec TransitionSpec) Float {
 	return TransitionFrom(c, target, target, spec)
 }
 
 // TransitionFrom creates or smoothly retargets a master-clock motion.Transition track starting at initial and animating toward target.
-func TransitionFrom(c *Ctx, initial, target float32, spec motion.TransitionSpec) Float {
+func TransitionFrom(c *Ctx, initial, target float32, spec TransitionSpec) Float {
 	if c == nil || c.v == nil || c.v.surf == nil {
 		if c != nil {
 			c.hasNextKey = false

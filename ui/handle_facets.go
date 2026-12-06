@@ -1,7 +1,6 @@
 package ui
 
 import (
-	"github.com/ekesti/etch/gfx/scene"
 	"github.com/ekesti/etch/sys/input"
 )
 
@@ -71,8 +70,8 @@ func (h Handle) Apply(s Style) Handle {
 	if m&styleRadii != 0 {
 		h = h.Corners(s.radii[0], s.radii[1], s.radii[2], s.radii[3])
 	}
-	if m&styleSquircle != 0 {
-		h = h.Squircle(s.squircle)
+	if m&styleCornerStyle != 0 {
+		h = h.CornerStyle(s.cornerStyle)
 	}
 	if m&styleBorder != 0 {
 		h = h.Border(s.border)
@@ -91,6 +90,12 @@ func (h Handle) Apply(s Style) Handle {
 	}
 	if m&styleOrigin != 0 {
 		h = h.TransformOrigin(s.originX, s.originY)
+	}
+	if m&styleCursor != 0 {
+		h = h.Cursor(s.cursor)
+	}
+	if m&styleZOrder != 0 {
+		h = h.ZOrder(s.zOrder)
 	}
 	return h
 }
@@ -350,14 +355,16 @@ func (h Handle) Corners(tl, tr, br, bl float32) Handle {
 	return h
 }
 
-func (h Handle) Squircle(on bool) Handle {
+// CornerStyle selects how rounded corners are shaped (G1 circular, G2 continuous
+// squircle, or G0 bevel) across fill, border, shadow, backdrop blur, and ClipRounded.
+func (h Handle) CornerStyle(cs CornerStyle) Handle {
 	if h.id != 0 {
 		v := h.c.v
 		n := &v.nodes[h.id]
-		if on {
-			v.allocColdPaint(n).flags |= paintFlagSquircle
+		if cs != CornerCircular {
+			v.allocColdPaint(n).setCornerStyle(cs)
 		} else if n.coldPaint != 0 {
-			v.coldPaints[n.coldPaint].flags &^= paintFlagSquircle
+			v.coldPaints[n.coldPaint].setCornerStyle(CornerCircular)
 		}
 	}
 	return h
@@ -413,7 +420,7 @@ func (h Handle) Clip(mode ClipMode) Handle {
 	return h
 }
 
-func (h Handle) Isolate(blend scene.BlendMode) Handle {
+func (h Handle) Isolate(blend BlendMode) Handle {
 	if h.id != 0 {
 		v := h.c.v
 		cl := v.allocColdLayer(&v.nodes[h.id])

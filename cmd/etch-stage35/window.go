@@ -414,7 +414,7 @@ func runLiveWindow(cfg stage35Config) {
 									Pad(ui.Edge{Left: 24, Right: 24, Top: 24, Bottom: 24}).Gap(14).
 									Body(func() {
 										for i := range cfg.Pages {
-											ui.Col(c.KeyInt(i)).Size(ui.Px(220), ui.Px(160)).Bg(bgCard).Radius(12).Clip(ui.ClipSquircle).
+											ui.Col(c.KeyInt(i)).Size(ui.Px(220), ui.Px(160)).Bg(bgCard).Radius(12).CornerStyle(ui.CornerContinuous).Clip(ui.ClipRounded).
 												Border(ui.Border{Width: 1, Color: bdHairline}).Pad(ui.Edge{Left: 14, Right: 14, Top: 12, Bottom: 12}).Gap(6).
 												Body(func() {
 													ui.Text(c, fmt.Sprintf("Notebook %02d", i+1), text.Style{Size: 13, Weight: 600}).Fg(fg)
@@ -425,7 +425,7 @@ func runLiveWindow(cfg stage35Config) {
 									})
 								ui.Col(c.KeyStr("activePage")).Size(ui.Px(760), ui.Px(620)).Pos(130, 50).
 									TransformOrigin(0.5, 0.5).Translate(dx, dy).Scale(sc).
-									Bg(bgElevated).Radius(18).Clip(ui.ClipSquircle).
+									Bg(bgElevated).Radius(18).CornerStyle(ui.CornerContinuous).Clip(ui.ClipRounded).
 									Shadow(ui.Shadow{Color: ui.RGBA(0, 0, 0, 0.45), Blur: 28, OffsetY: 14}).
 									Border(ui.Border{Width: 1, Color: accentBlue}).
 									Pad(ui.Edge{Left: 32, Right: 32, Top: 26}).Gap(12).
@@ -454,7 +454,7 @@ func runLiveWindow(cfg stage35Config) {
 										}
 									})
 								ui.Row(c.KeyStr("topPill")).Size(ui.Px(620), ui.Px(52)).Pos(200, 14).
-									Bg(ui.RGBA(0.06, 0.09, 0.16, 0.62)).Radius(24).Squircle(true).
+									Bg(ui.RGBA(0.06, 0.09, 0.16, 0.62)).Radius(24).CornerStyle(ui.CornerContinuous).
 									Blur(ui.Blur{Radius: 14, Backdrop: true, Progressive: true, DirY: 1, StartFrac: 0.1}).
 									Border(ui.Border{Width: 1, Color: ui.RGBA(1, 1, 1, 0.18)}).
 									Pad(ui.Edge{Left: 20, Right: 20, Top: 15}).
@@ -462,7 +462,7 @@ func runLiveWindow(cfg stage35Config) {
 										ui.Text(c, "Scroll below to stress progressive BackdropBlur pill + bottom dock", text.Style{Size: 13}).Fg(fg)
 									})
 								ui.Row(c.KeyStr("botDock")).Size(ui.Px(420), ui.Px(48)).Pos(300, 670).
-									Bg(ui.RGBA(0.07, 0.11, 0.2, 0.65)).Radius(22).Squircle(true).
+									Bg(ui.RGBA(0.07, 0.11, 0.2, 0.65)).Radius(22).CornerStyle(ui.CornerContinuous).
 									Blur(ui.Blur{Radius: 12, Backdrop: true, Progressive: true, DirY: -1, StartFrac: 0.15}).
 									Border(ui.Border{Width: 1, Color: ui.RGBA(1, 1, 1, 0.18)}).
 									Pad(ui.Edge{Left: 20, Right: 20, Top: 14}).
@@ -547,7 +547,7 @@ func runLiveWindow(cfg stage35Config) {
 										}
 									})
 								ui.Row(c.KeyStr("canvasHud")).Size(ui.Px(540), ui.Px(48)).Pos(220, 14).
-									Bg(ui.RGBA(0.06, 0.09, 0.16, 0.62)).Radius(22).Squircle(true).
+									Bg(ui.RGBA(0.06, 0.09, 0.16, 0.62)).Radius(22).CornerStyle(ui.CornerContinuous).
 									Blur(ui.Blur{Radius: 14, Backdrop: true, Progressive: true, DirY: 1, StartFrac: 0.1}).
 									Border(ui.Border{Width: 1, Color: ui.RGBA(1, 1, 1, 0.18)}).
 									Pad(ui.Edge{Left: 18, Right: 18, Top: 14}).
@@ -577,7 +577,7 @@ func runLiveWindow(cfg stage35Config) {
 								badgeCol := ui.Mix(c, accentBlue, ui.Hex(0xA855F7), ui.F(frac))
 								ui.Col(c.KeyStr("choreoHeader")).Size(ui.Px(740), ui.Px(70-22*frac)).Pos(140, 14).
 									Opacity(ui.F(1 - 0.18*frac)).
-									Bg(ui.RGBA(0.06, 0.09, 0.16, 0.65)).Radius(18).Squircle(true).
+									Bg(ui.RGBA(0.06, 0.09, 0.16, 0.65)).Radius(18).CornerStyle(ui.CornerContinuous).
 									Blur(ui.Blur{Radius: 14, Backdrop: true}).
 									Border(ui.Border{Width: 1, Color: ui.RGBA(1, 1, 1, 0.18)}).
 									Pad(ui.Edge{Left: 18, Right: 18, Top: 10, Bottom: 8}).Gap(6).

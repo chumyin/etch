@@ -150,7 +150,7 @@ func Mix(c *Ctx, a, b Color, t Float) Color {
 }
 
 // MixIn blends a -> b in space by t, constant-folding when inputs are literals.
-func MixIn(c *Ctx, space binding.MixSpace, a, b Color, t Float) Color {
+func MixIn(c *Ctx, space MixSpace, a, b Color, t Float) Color {
 	if a.handle == 0 && b.handle == 0 && t.handle == 0 {
 		m := binding.MixPremul(space, a.Premul(), b.Premul(), clamp01(t.val))
 		return Color{R: m[0], G: m[1], B: m[2], A: m[3]}

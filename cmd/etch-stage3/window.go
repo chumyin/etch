@@ -450,7 +450,7 @@ func runLiveWindow(cfg stage3Config) {
 										for i := range hoverCards {
 											st := hoverCards[i]
 											ui.Box(c.KeyInt(i)).Size(ui.Px(116), ui.Px(70)).
-												Bg(ui.StateColor(c, st)).Radius(10).Squircle(true).
+												Bg(ui.StateColor(c, st)).Radius(10).CornerStyle(ui.CornerContinuous).
 												Border(ui.Border{Width: 1, Color: bdHairline}).
 												Pad(ui.Edge{Left: 12, Top: 10}).Cursor(input.CursorPointer).
 												OnHover(func(entered bool) {
@@ -526,12 +526,12 @@ func runLiveWindow(cfg stage3Config) {
 								for i := range 20 {
 									ui.Box(c.KeyInt(i)).Size(ui.Px(170), ui.Px(124)).
 										Pos(float32((i%5)*196+20), float32((i/5)*144+16)).
-										Bg(palette[i%4]).Radius(16).Squircle(true).
+										Bg(palette[i%4]).Radius(16).CornerStyle(ui.CornerContinuous).
 										Pad(ui.Edge{Left: 14, Top: 14}).
 										Body(func() { ui.Text(c, pool.cards[i], text.Style{Size: 13}).Fg(fg) })
 								}
 								ui.Col(c.KeyStr("glassPane")).Size(ui.Px(460), ui.Px(260)).Pos(240, 180).
-									Bg(ui.RGBA(0.08, 0.12, 0.22, 0.54)).Radius(18).Squircle(true).
+									Bg(ui.RGBA(0.08, 0.12, 0.22, 0.54)).Radius(18).CornerStyle(ui.CornerContinuous).
 									Blur(ui.Blur{Radius: 18, Backdrop: true}).
 									Shadow(ui.Shadow{Color: ui.RGBA(0, 0, 0, 0.42), Blur: 28, OffsetY: 12}).
 									Border(ui.Border{Width: 1, Color: ui.RGBA(1, 1, 1, 0.24)}).
@@ -667,7 +667,7 @@ func runLiveWindow(cfg stage3Config) {
 											for idx := range cfg.Cards {
 												cIdx := idx
 												ui.Box(c.KeyInt(idx)).Size(ui.Px(min(cardW, 152)), ui.Px(104)).
-													Bg(bgCard).Radius(12).Squircle(true).Border(ui.Border{Width: 1, Color: bdHairline}).
+													Bg(bgCard).Radius(12).CornerStyle(ui.CornerContinuous).Border(ui.Border{Width: 1, Color: bdHairline}).
 													Pad(ui.Edge{Left: 12, Top: 12}).Cursor(input.CursorPointer).
 													OnClick(func(*ui.InputEvent) { morphSel.Set(cIdx) }).
 													Body(func() { ui.Text(c, pool.morph[idx], text.Style{Size: 13}).Fg(fg) })
@@ -685,7 +685,7 @@ func runLiveWindow(cfg stage3Config) {
 										ui.Col(c.KeyStr("sheet")).Size(ui.Px(580), ui.Px(440)).Pos(350, 160).
 											Translate(ui.Lerp(c, srcX-350, 0, st.Progress), ui.Lerp(c, srcY-160, 0, st.Progress)).
 											Scale(ui.Lerp(c, 0.35, 1.0, st.Progress)).Opacity(st.Progress).
-											Bg(bgCard).Radius(18).Squircle(true).
+											Bg(bgCard).Radius(18).CornerStyle(ui.CornerContinuous).
 											Shadow(ui.Shadow{Color: ui.RGBA(0, 0, 0, 0.45), Blur: 28, OffsetY: 14}).
 											Border(ui.Border{Width: 1, Color: accentBlue}).
 											Pad(ui.Edge{Left: 26, Top: 26}).Gap(10).
@@ -830,7 +830,7 @@ func runLiveWindow(cfg stage3Config) {
 								ui.Presence(c, open, motion.TransitionSpec{Duration: 180 * time.Millisecond}, func(c *ui.Ctx, st ui.PresenceState) {
 									ui.Portal(c, ui.PortalOpts{ZOrder: 100}).Size(ui.Px(500), ui.Px(240)).
 										Pos(360, 110).TranslateY(ui.Lerp(c, -16, 0, st.Progress)).Opacity(st.Progress).
-										Bg(ui.RGBA(0.08, 0.12, 0.22, 0.68)).Radius(14).Squircle(true).
+										Bg(ui.RGBA(0.08, 0.12, 0.22, 0.68)).Radius(14).CornerStyle(ui.CornerContinuous).
 										Blur(ui.Blur{Radius: 16, Backdrop: true}).
 										Shadow(ui.Shadow{Color: ui.RGBA(0, 0, 0, 0.45), Blur: 24, OffsetY: 10}).
 										Border(ui.Border{Width: 1, Color: ui.RGBA(1, 1, 1, 0.22)}).

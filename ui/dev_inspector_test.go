@@ -47,7 +47,7 @@ func TestDevInspectorEnrichedTelemetryAndPick(t *testing.T) {
 				Opacity(StateFloat(c, cardOpacity)).
 				Clip(ClipRounded).
 				Access(Access{TestID: "header-row"}).Body(func() {
-				Box(c).Size(Px(40), Px(20)).Radius(5).Bg(HexA(0xff0000ff)).Clip(ClipSquircle).
+				Box(c).Size(Px(40), Px(20)).Radius(5).Bg(HexA(0xff0000ff)).CornerStyle(CornerContinuous).Clip(ClipRounded).
 					Access(Access{TestID: "badge-box"})
 				Text(c, "Title", text.Style{Size: 14}).Access(Access{TestID: "title-text"})
 			})

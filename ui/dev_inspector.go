@@ -135,8 +135,9 @@ func (v *View) buildDevNodeInfoWithTasks(id NodeID, taskCounts map[NodeID]int) D
 			info.Clip = "rect"
 		case ClipRounded:
 			info.Clip = "rounded"
-		case ClipSquircle:
-			info.Clip = "squircle"
+			if n.coldPaint != 0 && int(n.coldPaint) < len(v.coldPaints) && v.coldPaints[n.coldPaint].cornerStyle() == CornerContinuous {
+				info.Clip = "squircle"
+			}
 		}
 		op := clay.opacity
 		if clay.op.handle != 0 && n.layer != 0 && v.surf != nil && v.surf.Scene() != nil {

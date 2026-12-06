@@ -1,8 +1,8 @@
 package ui
 
 import (
-	"github.com/ekesti/etch/gfx/scene"
 	"github.com/ekesti/etch/gfx/text"
+	"github.com/ekesti/etch/sys/input"
 )
 
 // SizeKind selects how an axis dimension is resolved during layout.
@@ -138,8 +138,21 @@ type ClipMode uint8
 const (
 	ClipNone ClipMode = iota
 	ClipRect
+	// ClipRounded clips descendants to the node's rounded Radii/Corners contour,
+	// honoring the node's CornerStyle (such as CornerContinuous).
 	ClipRounded
-	ClipSquircle
+)
+
+// CornerStyle selects the geometric continuity of rounded corners.
+type CornerStyle uint8
+
+const (
+	// CornerCircular uses G1 circular-arc rounded corners (default).
+	CornerCircular CornerStyle = iota
+	// CornerContinuous uses G2 continuous-curvature squircle corners.
+	CornerContinuous
+	// CornerBevel selects G0 straight chamfered corners (rendered cleanly once backend bevel support lands).
+	CornerBevel
 )
 
 // Border configures a rounded, per-side, or styled stroke on a container node.
@@ -147,7 +160,7 @@ type Border struct {
 	Width      float32
 	Sides      [4]float32 // Top, Right, Bottom, Left overrides when non-zero
 	Color      Color
-	Style      scene.BorderSubStyle
+	Style      BorderStyle
 	DashPeriod float32
 	DashLen    float32
 	DashPhase  float32
@@ -303,7 +316,7 @@ const (
 )
 
 const (
-	styleW uint32 = 1 << iota
+	styleW uint64 = 1 << iota
 	styleH
 	stylePad
 	styleGap
@@ -312,7 +325,7 @@ const (
 	styleFg
 	styleOpacity
 	styleRadii
-	styleSquircle
+	styleCornerStyle
 	styleBorder
 	styleShadow
 	styleBlur
@@ -330,12 +343,14 @@ const (
 	styleVisibility
 	styleDir
 	styleOrigin
+	styleCursor
+	styleZOrder
 )
 
 // Style is a reusable value bundle of node visual and layout properties applied
 // via Handle.Apply with zero heap allocations. Build fluently from ui.Style{}.
 type Style struct {
-	mask         uint32
+	mask         uint64
 	w, h         Size
 	minW, minH   Size
 	maxW, maxH   Size
@@ -353,14 +368,16 @@ type Style struct {
 	bg, fg       Color
 	opacity      Float
 	radii        [4]float32
-	squircle     bool
+	cornerStyle  CornerStyle
 	border       Border
 	shadow       Shadow
 	blur         Blur
 	clip         ClipMode
-	blend        scene.BlendMode
+	blend        BlendMode
 	originX      float32
 	originY      float32
+	cursor       input.Cursor
+	zOrder       int32
 }
 
 func (s Style) W(w Size) Style       { s.mask |= styleW; s.w = w; return s }
@@ -416,7 +433,26 @@ func (s Style) Corners(tl, tr, br, bl float32) Style {
 	s.radii = [4]float32{tl, tr, br, bl}
 	return s
 }
-func (s Style) Squircle(on bool) Style { s.mask |= styleSquircle; s.squircle = on; return s }
+// CornerStyle sets the rounded corner geometry style (CornerCircular, CornerContinuous, CornerBevel).
+func (s Style) CornerStyle(cs CornerStyle) Style {
+	s.mask |= styleCornerStyle
+	s.cornerStyle = cs
+	return s
+}
+
+// Cursor sets the pointer cursor shown while hovering this node.
+func (s Style) Cursor(cur input.Cursor) Style {
+	s.mask |= styleCursor
+	s.cursor = cur
+	return s
+}
+
+// ZOrder sets the node's sibling paint/layer stacking order.
+func (s Style) ZOrder(z int32) Style {
+	s.mask |= styleZOrder
+	s.zOrder = z
+	return s
+}
 func (s Style) Border(b Border) Style  { s.mask |= styleBorder; s.border = b; return s }
 func (s Style) Shadow(sh Shadow) Style { s.mask |= styleShadow; s.shadow = sh; return s }
 func (s Style) Blur(b Blur) Style      { s.mask |= styleBlur; s.blur = b; return s }
@@ -465,8 +501,14 @@ func (s Style) Merge(over Style) Style {
 	if m&styleRadii != 0 {
 		s.radii = over.radii
 	}
-	if m&styleSquircle != 0 {
-		s.squircle = over.squircle
+	if m&styleCornerStyle != 0 {
+		s.cornerStyle = over.cornerStyle
+	}
+	if m&styleCursor != 0 {
+		s.cursor = over.cursor
+	}
+	if m&styleZOrder != 0 {
+		s.zOrder = over.zOrder
 	}
 	if m&styleBorder != 0 {
 		s.border = over.border

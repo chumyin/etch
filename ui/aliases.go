@@ -16,6 +16,8 @@ type (
 	BlendMode      = scene.BlendMode
 	BorderStyle    = scene.BorderSubStyle
 	MixSpace       = binding.MixSpace
+	LookSpec       = binding.LookSpec
+	LookChannel    = binding.LookChannel
 )
 
 var (
@@ -30,6 +32,7 @@ var (
 
 	TransitionDefault = motion.DefaultTransitionSpec
 	TransitionInstant = motion.TransitionSpec{Instant: true}
+	DefaultLookSpec   = binding.DefaultLookSpec
 )
 
 const (

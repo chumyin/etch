@@ -449,7 +449,7 @@ func TestAuditParityCrossBackend(t *testing.T) {
 					Bg(ui.Hex(0x181a20)).Body(func() {
 					ui.Row(c).Size(ui.Fill, ui.Fixed(44)).Gap(8).Body(func() {
 						ui.Box(c).Size(ui.Fixed(60), ui.Fixed(40)).
-							Radius(8).Squircle(true).
+							Radius(8).CornerStyle(ui.CornerContinuous).
 							Bg(ui.Mix(c, ui.StateColor(c, accent), ui.Hex(0xffffff), ui.Const(0.25))).
 							Border(ui.Border{Sides: [4]float32{2, 1, 2, 1}, Color: ui.Hex(0xffffff)}).
 							Shadow(ui.Shadow{Blur: 4, OffsetY: 2, Color: ui.HexA(0x00000066)})
@@ -527,7 +527,7 @@ func TestProgressiveBackdropBlurOverScrollDrawsBlurAndBorder(t *testing.T) {
 							})
 						})
 					ui.Row(c.KeyStr("pill")).Size(ui.Px(160), ui.Px(60)).Pos(20, 20).
-						Bg(ui.RGBA(0.06, 0.09, 0.16, 0.35)).Radius(16).Squircle(true).
+						Bg(ui.RGBA(0.06, 0.09, 0.16, 0.35)).Radius(16).CornerStyle(ui.CornerContinuous).
 						Blur(ui.Blur{Radius: 12, Backdrop: true, Progressive: true, DirY: 1, StartFrac: 0.0}).
 						Border(ui.Border{Width: 2, Color: ui.Hex(0xfbbf24)})
 				})
@@ -687,7 +687,7 @@ func TestIsolatedBackdropSiblingDrawsForegroundParity(t *testing.T) {
 						})
 					ui.Col(c.KeyStr("fg")).Pos(40, 20).Size(ui.Px(120), ui.Px(100)).
 						TransformOrigin(0.5, 0.5).Translate(ui.F(-10), ui.F(-5)).Scale(ui.StateFloat(c, scSt)).
-						Bg(ui.Hex(0x38BDF8)).Radius(12).Clip(ui.ClipSquircle).
+						Bg(ui.Hex(0x38BDF8)).Radius(12).CornerStyle(ui.CornerContinuous).Clip(ui.ClipRounded).
 						Pad(ui.Edge{Left: 12, Top: 10}).
 						Body(func() {
 							ui.Text(c, "Foreground", text.Style{Size: 13, Weight: 700}).Fg(ui.Hex(0x0F172A))

@@ -103,7 +103,7 @@ func (v *View) materializeColorSlot(slot *uint32, col Color, allowBuild bool) (p
 	return p, lit, isLit
 }
 
-func (v *View) appendOuterShadowPrimitive(cs *coldShadow, radii [4]float32, layer scene.LayerID, x, y, w, h float32, wasBuilt bool) {
+func (v *View) appendOuterShadowPrimitive(cs *coldShadow, radii [4]float32, squircle bool, layer scene.LayerID, x, y, w, h float32, wasBuilt bool) {
 	if cs == nil || !(cs.shadow.Blur > 0) || cs.shadow.Inset {
 		return
 	}
@@ -120,6 +120,9 @@ func (v *View) appendOuterShadowPrimitive(cs *coldShadow, radii [4]float32, laye
 		x+cs.shadow.OffsetX, y+cs.shadow.OffsetY, w, h,
 		radii, cs.shadow.Blur, cs.shadow.Spread, sp,
 	)
+	if squircle {
+		pr.Flags |= scene.PrimFlagSquircle
+	}
 	if sp == 0 {
 		pr = pr.WithInlineColor(spRGBA)
 	}
@@ -159,7 +162,7 @@ func (v *View) appendNodePrimitivesBox(id NodeID, layer scene.LayerID, x, y, w, 
 
 	wasBuilt := n.dirty&nodeDirtyBuild != 0
 	radii := v.nodeRadii(n)
-	squircle := cp != nil && cp.flags&paintFlagSquircle != 0
+	squircle := cp != nil && cp.cornerStyle() == CornerContinuous
 
 	// Clean up shadow resources only when shadow is genuinely absent (NOT when shadow is Inset).
 	if cs != nil && !(cs.shadow.Blur > 0) && cs.colorRes != 0 {
@@ -168,7 +171,7 @@ func (v *View) appendNodePrimitivesBox(id NodeID, layer scene.LayerID, x, y, w, 
 
 	// 1. Outer shadow (drawn before backdrop blur and fill, unless already placed outside clip layer).
 	if !skipOuterShadow && cs != nil && cs.shadow.Blur > 0 && !cs.shadow.Inset {
-		v.appendOuterShadowPrimitive(cs, radii, layer, x, y, w, h, wasBuilt)
+		v.appendOuterShadowPrimitive(cs, radii, squircle, layer, x, y, w, h, wasBuilt)
 	}
 
 	// 2. Backdrop blur primitive (samples scene behind this node before its translucent Bg + crisp Border draw on top).
@@ -399,10 +402,14 @@ func (v *View) appendNodePrimitivesBox(id NodeID, layer scene.LayerID, x, y, w, 
 			isLit = true
 		}
 		if sp != 0 || spRGBA != 0 {
+			var flags scene.PrimitiveFlags
+			if squircle {
+				flags |= scene.PrimFlagSquircle
+			}
 			pr := scene.InsetShadowPrimitive(
 				layer, x, y, w, h, radii,
 				cs.shadow.Blur, cs.shadow.Spread, cs.shadow.OffsetX, cs.shadow.OffsetY,
-				sp, 0,
+				sp, flags,
 			)
 			if sp == 0 {
 				pr = pr.WithInlineColor(spRGBA)

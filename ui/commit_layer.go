@@ -84,7 +84,8 @@ func (v *View) syncClippedOuterShadow(id NodeID, outerLayer scene.LayerID, sw, s
 		return outerLayer
 	}
 	v.primBuf = v.primBuf[:0]
-	v.appendOuterShadowPrimitive(cs, radii, outerLayer, 0, 0, sw, sh, n.dirty&nodeDirtyBuild != 0)
+	squircle := v.coldPaints[n.coldPaint].cornerStyle() == CornerContinuous
+	v.appendOuterShadowPrimitive(cs, radii, squircle, outerLayer, 0, 0, sw, sh, n.dirty&nodeDirtyBuild != 0)
 	if len(v.primBuf) == 0 {
 		if cs.shadowChunk != 0 {
 			sc.FreeChunk(cs.shadowChunk)
@@ -463,7 +464,7 @@ func (v *View) syncNodeLayer(id NodeID, parentLayer scene.LayerID, x, y float32,
 		flags |= scene.LayerIgnoreParentSnap
 	}
 	radii := v.nodeRadii(n)
-	if n.coldPaint != 0 && v.coldPaints[n.coldPaint].flags&paintFlagSquircle != 0 {
+	if n.coldPaint != 0 && v.coldPaints[n.coldPaint].cornerStyle() == CornerContinuous {
 		flags |= scene.LayerClipSquircle
 	}
 	var cl *coldLayer
@@ -474,8 +475,6 @@ func (v *View) syncNodeLayer(id NodeID, parentLayer scene.LayerID, x, y float32,
 			flags |= scene.LayerClipRect
 		case ClipRounded:
 			flags |= scene.LayerClipRounded
-		case ClipSquircle:
-			flags |= scene.LayerClipRounded | scene.LayerClipSquircle
 		}
 		if cl.isolate {
 			flags |= scene.LayerIsolate

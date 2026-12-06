@@ -112,8 +112,8 @@ func (h Handle) FocusBorder(b Border) Handle { return h.Focus(Style{}.Border(b))
 // DisabledStyle) into smooth spring-driven GPU transitions using spec (or
 // binding.DefaultLookSpec when HoverIn.Stiffness == 0).
 // LookTransition sets the animation LookSpec used by declarative interactive
-// states on this node. When called with no arguments, binding.DefaultLookSpec is used.
-func (h Handle) LookTransition(spec ...binding.LookSpec) Handle {
+// states on this node. When called with no arguments, DefaultLookSpec is used.
+func (h Handle) LookTransition(spec ...LookSpec) Handle {
 	if h.id != 0 {
 		s := binding.DefaultLookSpec
 		if len(spec) > 0 {
