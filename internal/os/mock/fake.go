@@ -1419,6 +1419,8 @@ type Surface struct {
 	textInput        driver.TextInputState
 	access           *driver.AccessTree
 	accessN          int
+	announcements    []string
+	alerts           []string
 	rate             float64
 	frameRate        float64
 	dataDrag         *driver.DragRequest
@@ -1686,6 +1688,18 @@ func (s *Surface) UpdateAccessibility(tree *driver.AccessTree) {
 	s.mu.Lock()
 	s.access = tree
 	s.accessN++
+	if tree != nil {
+		for _, a := range tree.Announcements {
+			if a != "" {
+				s.announcements = append(s.announcements, a)
+			}
+		}
+		for _, a := range tree.Alerts {
+			if a != "" {
+				s.alerts = append(s.alerts, a)
+			}
+		}
+	}
 	s.mu.Unlock()
 }
 
@@ -1693,6 +1707,18 @@ func (s *Surface) ApplyAccessibilityDelta(delta *driver.AccessDelta) {
 	s.mu.Lock()
 	s.access = delta.Apply(s.access)
 	s.accessN++
+	if delta != nil {
+		for _, a := range delta.Announcements {
+			if a != "" {
+				s.announcements = append(s.announcements, a)
+			}
+		}
+		for _, a := range delta.Alerts {
+			if a != "" {
+				s.alerts = append(s.alerts, a)
+			}
+		}
+	}
 	s.mu.Unlock()
 }
 
@@ -1916,6 +1942,28 @@ func (s *Surface) Accessibility() (*driver.AccessTree, int) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.access, s.accessN
+}
+
+// Announcements returns copies of non-empty accessibility announcements and alerts
+// captured across UpdateAccessibility and ApplyAccessibilityDelta calls.
+func (s *Surface) Announcements() (announcements, alerts []string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.announcements) > 0 {
+		announcements = append([]string(nil), s.announcements...)
+	}
+	if len(s.alerts) > 0 {
+		alerts = append([]string(nil), s.alerts...)
+	}
+	return announcements, alerts
+}
+
+// ClearAnnouncements discards previously captured announcements and alerts.
+func (s *Surface) ClearAnnouncements() {
+	s.mu.Lock()
+	s.announcements = s.announcements[:0]
+	s.alerts = s.alerts[:0]
+	s.mu.Unlock()
 }
 
 // secrets keeps secrets in memory. Like the real stores it may be called

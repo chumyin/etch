@@ -372,6 +372,38 @@ func (h *Harness) AccessTree() (*input.AccessTree, int) {
 	return h.fake.Accessibility()
 }
 
+// Announcements returns all non-empty accessibility announcements recorded by the harness.
+func (h *Harness) Announcements() []string {
+	if h == nil || h.fake == nil {
+		return nil
+	}
+	if h.Surface != nil {
+		h.Surface.FlushPipeline()
+	}
+	ann, _ := h.fake.Announcements()
+	return ann
+}
+
+// Alerts returns all non-empty accessibility alerts recorded by the harness.
+func (h *Harness) Alerts() []string {
+	if h == nil || h.fake == nil {
+		return nil
+	}
+	if h.Surface != nil {
+		h.Surface.FlushPipeline()
+	}
+	_, alerts := h.fake.Announcements()
+	return alerts
+}
+
+// ClearAnnouncements clears recorded announcements and alerts on the mock surface.
+func (h *Harness) ClearAnnouncements() {
+	if h == nil || h.fake == nil {
+		return
+	}
+	h.fake.ClearAnnouncements()
+}
+
 // DataDrag returns the active OS DragRequest started by the surface, if any.
 func (h *Harness) DataDrag() *input.DragRequest {
 	if h == nil || h.fake == nil {
