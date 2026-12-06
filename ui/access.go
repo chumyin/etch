@@ -388,6 +388,11 @@ func (v *View) appendAccessSubtree(id NodeID, parentAXID uint64, depth int, gen 
 	if in != nil && in.hasPortal {
 		wx, wy = v.nodeWorldOrigin(id)
 	}
+	if n.coldLayer != 0 {
+		tx, ty := v.nodeLayerTranslation(n)
+		wx += tx
+		wy += ty
+	}
 	sx, sy := float32(0), float32(0)
 	isScroll := n.layoutFlags&layoutFlagScroll != 0
 	if isScroll {
@@ -527,6 +532,42 @@ func (v *View) appendAccessSubtree(id NodeID, parentAXID uint64, depth int, gen 
 	for ch := n.firstChild; ch != 0; ch = v.nodes[ch].nextSibling {
 		v.appendAccessSubtree(ch, parentAXID, depth, gen, childOX, childOY, childInScroll)
 	}
+}
+
+func (v *View) nodeLayerTranslation(n *hotNode) (tx, ty float32) {
+	if n == nil || n.coldLayer == 0 {
+		return 0, 0
+	}
+	cl := &v.coldLayers[n.coldLayer]
+	if cl.tx.handle == 0 {
+		tx = cl.tx.val
+	}
+	if cl.ty.handle == 0 {
+		ty = cl.ty.val
+	}
+	if cl.layerBind != 0 && v.surf != nil {
+		if tbl := v.surf.Bindings(); tbl != nil {
+			dx, dy := tbl.LayerDynamicTranslation(cl.layerBind, v.surf.Motion())
+			if cl.tx.handle != 0 {
+				tx = dx
+			} else {
+				tx += dx
+			}
+			if cl.ty.handle != 0 {
+				ty = dy
+			} else {
+				ty += dy
+			}
+			return tx, ty
+		}
+	}
+	if cl.tx.handle != 0 {
+		tx = cl.tx.val
+	}
+	if cl.ty.handle != 0 {
+		ty = cl.ty.val
+	}
+	return tx, ty
 }
 
 func (v *View) handleAccessAction(ev input.SurfaceEvent) bool {

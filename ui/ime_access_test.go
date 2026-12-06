@@ -493,3 +493,56 @@ func TestAddDescribedBySurvivesAccessAndExitingPresenceExcludedFromAX(t *testing
 		}
 	}
 }
+
+func TestAccessibilityBoundsReflectTranslations(t *testing.T) {
+	t.Parallel()
+	var tv *TestView
+	offX := NewState[float32](12)
+	offY := NewState[float32](-20)
+	dynY := NewState[float32](15)
+
+	tv, err := NewTestView(func(c *Ctx) {
+		Box(c.KeyStr("outer")).Pos(10, 30).Size(Px(200), Px(160)).
+			Translate(F(offX.Get(c)), F(offY.Get(c))).
+			Body(func() {
+				Box(c.KeyStr("child")).Pos(5, 8).Size(Px(80), Px(24)).
+					TranslateY(StateFloat(c, dynY)).
+					Access(Access{
+						Role:  input.RoleButton,
+						Label: "TranslatedBtn",
+					})
+			})
+	}, TestViewOptions{Width: 300, Height: 240, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatalf("NewTestView: %v", err)
+	}
+	defer tv.Close()
+	tv.Harness.SetAccessibility(true)
+	tv.StepFrame(0)
+
+	findBtn := func() input.AccessNode {
+		tree, _ := tv.Harness.AccessTree()
+		for _, n := range tree.Nodes {
+			if n.Label == "TranslatedBtn" {
+				return n
+			}
+		}
+		t.Fatal("TranslatedBtn not found in AccessTree")
+		return input.AccessNode{}
+	}
+
+	got := findBtn()
+	// X = outer(10 + 12) + child(5) = 27; Y = outer(30 - 20) + child(8 + 15) = 33
+	if got.Bounds.X != 27 || got.Bounds.Y != 33 {
+		t.Fatalf("initial translated bounds = %+v, want X=27 Y=33", got.Bounds)
+	}
+
+	offY.Set(-5)
+	dynY.Set(25)
+	tv.StepFrame(16 * time.Millisecond)
+	got = findBtn()
+	// X = 27; Y = outer(30 - 5) + child(8 + 25) = 58
+	if got.Bounds.X != 27 || got.Bounds.Y != 58 {
+		t.Fatalf("updated translated bounds = %+v, want X=27 Y=58", got.Bounds)
+	}
+}

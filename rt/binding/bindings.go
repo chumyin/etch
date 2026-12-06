@@ -438,6 +438,42 @@ func (t *Table) SetLayerOrigin(id LayerBindingID, ox, oy float32) {
 	t.markLayerDirty(id)
 }
 
+// LayerDynamicTranslation returns the live dynamic translation delta (tracks, look hover lift,
+// and Tier-2 DX/DY links) added on top of LayerBinding id's static BaseX/BaseY.
+func (t *Table) LayerDynamicTranslation(id LayerBindingID, mot *motion.Manager) (dx, dy float32) {
+	if t == nil || id == 0 || int(id) >= len(t.layers) || !t.layers[id].alive {
+		return 0, 0
+	}
+	lb := &t.layers[id]
+	if mot != nil && lb.hasMotionTracks {
+		if v, ok := mot.Value(lb.spec.ScrollX); ok {
+			dx -= v
+		}
+		if v, ok := mot.Value(lb.spec.ScrollY); ok {
+			dy -= v
+		}
+		if v, ok := mot.Value(lb.spec.TranslateX); ok {
+			dx += v
+		}
+		if v, ok := mot.Value(lb.spec.TranslateY); ok {
+			dy += v
+		}
+	}
+	if _, lookPtr := t.lookSlotFor(lb.spec.Look); lookPtr != nil && lb.spec.HoverLiftY != 0 {
+		dy += lb.spec.HoverLiftY * lookPtr.weights[ChannelHover]
+	}
+	if int(id) < len(t.linkHasLayer) {
+		lmask := t.linkHasLayer[id]
+		if lmask&linkLayerBitDX != 0 {
+			dx += t.linkDX[id]
+		}
+		if lmask&linkLayerBitDY != 0 {
+			dy += t.linkDY[id]
+		}
+	}
+	return dx, dy
+}
+
 // FreeLayerBinding releases id, clears reverse dependencies, and queues clearing
 // LayerInMotion on the target layer if it was mid-motion.
 func (t *Table) FreeLayerBinding(id LayerBindingID) {
