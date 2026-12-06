@@ -489,7 +489,7 @@ const (
 	maxLiveLayoutBytes  = 64 << 20
 	maxLayoutBytes      = 8 << 20
 	maxLargeLayoutBytes = maxLiveLayoutBytes / 2
-	maxLayouts          = 4096
+	maxLayouts          = 8192
 )
 
 // roomBesideLive tells whether n more bytes fit within the live budget by

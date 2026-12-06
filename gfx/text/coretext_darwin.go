@@ -491,6 +491,8 @@ type coreText struct {
 	glyphPos          cgPoint
 	// numbers holds what fonts shape numbers into (shapeNumber).
 	numbers map[numberKey]*numberFont
+	// simpleRuns holds cached ASCII+CJK simple-run shaping per font.
+	simpleRuns map[numberKey]*simpleRunFont
 	// wrapFonts holds what wrapping keeps for fonts (wrapKept).
 	wrapFonts map[uintptr]*wrapFont
 	frame     uint64
@@ -551,6 +553,7 @@ func newCoreText() (*coreText, error) {
 		typesetters: map[typesetterKey]*keptTypesetter{},
 		textSeed:    maphash.MakeSeed(),
 		numbers:     map[numberKey]*numberFont{},
+		simpleRuns:  map[numberKey]*simpleRunFont{},
 		wrapFonts:   map[uintptr]*wrapFont{},
 		tabStyles:   map[tabStyleKey]uintptr{},
 		registered:  map[string][]registeredFace{},

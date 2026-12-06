@@ -535,6 +535,8 @@ func (e *coreText) trimFonts(keep int) []*Font {
 		delete(e.oblique, f)
 		delete(e.wrapFonts, f.native)
 	}
+	clear(e.numbers)
+	clear(e.simpleRuns)
 	for f, ob := range e.oblique {
 		if _, ok := gone[ob]; ok {
 			delete(e.oblique, f)

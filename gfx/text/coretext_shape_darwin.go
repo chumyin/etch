@@ -84,6 +84,9 @@ func (e *coreText) shape(text []rune, style Style, spans []Span, width float32, 
 	if lines := e.shapeNumber(text, style, spans, width, rtl); lines != nil {
 		return lines
 	}
+	if lines := e.shapeSimpleRun(text, style, spans, width, rtl); lines != nil {
+		return lines
+	}
 	return e.shapeText(text, style, spans, width, rtl, wholeWords)
 }
 
