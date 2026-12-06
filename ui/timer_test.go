@@ -20,30 +20,33 @@ func TestEveryTicksAndCancelsCleanly(t *testing.T) {
 	}
 	defer tv.Close()
 	tv.StepFrame(0)
-	if tv.Harness.Surface.Motion().ActiveCount() == 0 {
-		t.Fatal("expected active motion track while Every is running")
+	if tv.Harness.Surface.ActiveTimerCount() == 0 {
+		t.Fatal("expected active surface timer while Every is running")
+	}
+	if tv.Harness.FramePending() {
+		t.Fatal("expected FramePending() == false while Every sleeps between ticks")
 	}
 
-	// First StepFrame after mount starts the tween (elapsed=0), then 50ms settles it.
+	// 25ms hasn't reached the 50ms interval yet.
 	tv.StepFrame(16 * time.Millisecond)
 	tv.StepFrame(25 * time.Millisecond)
 	if ticks != 0 {
-		t.Fatalf("ticks at 25ms = %d, want 0", ticks)
+		t.Fatalf("ticks at 41ms = %d, want 0", ticks)
 	}
 	tv.StepFrame(25 * time.Millisecond)
 	if ticks != 1 {
-		t.Fatalf("ticks at 50ms = %d, want 1", ticks)
+		t.Fatalf("ticks at 66ms = %d, want 1", ticks)
 	}
 	tv.StepFrame(16 * time.Millisecond)
 	tv.StepFrame(50 * time.Millisecond)
 	if ticks != 2 {
-		t.Fatalf("ticks at 100ms = %d, want 2", ticks)
+		t.Fatalf("ticks at 132ms = %d, want 2", ticks)
 	}
 
 	active.Set(false)
 	tv.StepFrame(16 * time.Millisecond)
-	if got := tv.Harness.Surface.Motion().ActiveCount(); got != 0 {
-		t.Fatalf("ActiveCount after stopping Every = %d, want 0", got)
+	if got := tv.Harness.Surface.ActiveTimerCount(); got != 0 {
+		t.Fatalf("ActiveTimerCount after stopping Every = %d, want 0", got)
 	}
 	tv.StepFrame(200 * time.Millisecond)
 	if ticks != 2 {
@@ -74,8 +77,8 @@ func TestAfterFiresOnceCancelsEarlyAndRearms(t *testing.T) {
 	}
 	active.Set(false)
 	tv.StepFrame(16 * time.Millisecond)
-	if got := tv.Harness.Surface.Motion().ActiveCount(); got != 0 {
-		t.Fatalf("ActiveCount after cancel = %d, want 0", got)
+	if got := tv.Harness.Surface.ActiveTimerCount(); got != 0 {
+		t.Fatalf("ActiveTimerCount after cancel = %d, want 0", got)
 	}
 	tv.StepFrame(100 * time.Millisecond)
 	if fired != 0 {

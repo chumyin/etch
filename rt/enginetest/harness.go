@@ -235,16 +235,21 @@ func NewHarness(opts HarnessOptions) (*Harness, error) {
 	}, nil
 }
 
-// Advance moves the virtual clock by dt and evaluates scheduled residency transitions.
+// Advance moves the virtual clock by dt and evaluates scheduled timers and residency transitions.
 func (h *Harness) Advance(dt time.Duration) time.Duration {
 	now := h.fake.Advance(dt)
+	h.Surface.EvalTimers()
 	h.Surface.EvalResidency()
 	return now
 }
 
-// StepFrame advances virtual time by dt and dispatches any pending SurfaceFrame.
+// StepFrame advances virtual time by dt, evaluates due timers, and dispatches any pending SurfaceFrame.
 func (h *Harness) StepFrame(dt time.Duration) bool {
-	fired := h.fake.StepFrame(dt)
+	if dt > 0 {
+		h.fake.Advance(dt)
+	}
+	h.Surface.EvalTimers()
+	fired := h.fake.StepFrame(0)
 	h.Surface.EvalResidency()
 	return fired
 }

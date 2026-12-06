@@ -55,9 +55,7 @@ func TestRequestDrawRepaintsTargetWithoutRebuilding(t *testing.T) {
 
 func TestRequestFrameAndRequestDrawAreThreadSafe(t *testing.T) {
 	var overKey ui.NodeKey
-	var view *ui.View
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
-		view = c.View()
 		ui.Box(c.KeyStr("root")).Fill().Body(func() {
 			over := ui.Box(c.KeyStr("over")).Float().Fill().PassThrough().DrawOver(func(p *paint.Painter, bounds geom.RectF) {
 				p.FillRect(geom.RectF{W: 2, H: 16}, paint.RGBA(0, 0, 0, 1))
@@ -70,6 +68,8 @@ func TestRequestFrameAndRequestDrawAreThreadSafe(t *testing.T) {
 	}
 	defer tv.Close()
 	tv.StepFrame(0)
+	view := tv.View
+	key := overKey
 
 	stop := make(chan struct{})
 	var wg sync.WaitGroup
@@ -82,7 +82,7 @@ func TestRequestFrameAndRequestDrawAreThreadSafe(t *testing.T) {
 				return
 			default:
 				view.RequestFrame()
-				view.RequestDraw(overKey)
+				view.RequestDraw(key)
 			}
 		}
 	}()

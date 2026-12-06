@@ -171,13 +171,20 @@ type Surface struct {
 	postDrawableFn  func()
 	wakeDrawableFn  func()
 	evalResidencyFn func()
+	evalTimersFn    func()
 
-	timerMu      sync.Mutex
-	resTimer     *time.Timer
-	resDeadline  time.Duration
-	timerGen     uint64
-	timerActive  bool
-	timerStopped atomic.Bool
+	timerMu          sync.Mutex
+	resTimer         *time.Timer
+	resDeadline      time.Duration
+	timerGen         uint64
+	timerActive      bool
+	schedTimers      []schedTimer
+	nextTimerID      uint64
+	schedTimer       *time.Timer
+	schedDeadline    time.Duration
+	schedTimerGen    uint64
+	schedTimerActive bool
+	timerStopped     atomic.Bool
 
 	captureBuf []byte
 
@@ -307,6 +314,7 @@ func NewSurface(opts SurfaceOptions) *Surface {
 		scale:          1,
 		coldResumeNext: true,
 		timerGen:       1,
+		schedTimerGen:  1,
 	}
 	if rt != nil && rt.AtlasPool != nil {
 		s.lastRepackEpoch = rt.AtlasPool.RepackEpoch()
@@ -320,6 +328,7 @@ func NewSurface(opts SurfaceOptions) *Surface {
 	s.postDrawableFn = s.callFrameNow
 	s.wakeDrawableFn = s.wakeDrawableReady
 	s.evalResidencyFn = func() { s.EvalResidency() }
+	s.evalTimersFn = func() { s.EvalTimers() }
 	return s
 }
 
@@ -895,6 +904,13 @@ func (s *Surface) Detach() {
 	}
 	s.timerGen++
 	s.timerActive = false
+	if s.schedTimer != nil {
+		s.schedTimer.Stop()
+		s.schedTimer = nil
+	}
+	s.schedTimerGen++
+	s.schedTimerActive = false
+	s.schedTimers = nil
 	s.timerMu.Unlock()
 
 	s.frameRequested.Store(false)
