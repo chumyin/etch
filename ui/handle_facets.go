@@ -89,6 +89,20 @@ func (h Handle) Apply(s Style) Handle {
 	if m&styleBlur != 0 {
 		h = h.Blur(s.blur)
 	}
+	if m&styleFilters != 0 {
+		if len(s.extraFilters) > 0 {
+			h.c.v.setNodeFilters(h.id, s.filter, true, s.extraFilters, false)
+		} else {
+			h.c.v.setNodeFilters(h.id, s.filter, s.filter.active(), nil, false)
+		}
+	}
+	if m&styleBackdropFilters != 0 {
+		if len(s.extraBackdropFilters) > 0 {
+			h.c.v.setNodeFilters(h.id, s.backdropFilter, true, s.extraBackdropFilters, true)
+		} else {
+			h.c.v.setNodeFilters(h.id, s.backdropFilter, s.backdropFilter.active(), nil, true)
+		}
+	}
 	if m&styleClip != 0 {
 		h = h.Clip(s.clip)
 	}
@@ -507,6 +521,104 @@ func (h Handle) Blur(b Blur) Handle {
 		}
 	}
 	return h
+}
+
+// Filters configures stacked visual filters (e.g. FilterBlur, FilterSaturate) on the node.
+func (h Handle) Filters(filters ...Filter) Handle {
+	if h.id != 0 {
+		h.c.v.setNodeFilters(h.id, Filter{}, false, filters, false)
+	}
+	return h
+}
+
+// BackdropFilters configures stacked backdrop filters behind the node (such as frosted glass blur + saturate).
+func (h Handle) BackdropFilters(filters ...Filter) Handle {
+	if h.id != 0 {
+		h.c.v.setNodeFilters(h.id, Filter{}, false, filters, true)
+	}
+	return h
+}
+
+func (v *View) setNodeFilters(id NodeID, head Filter, hasHead bool, tail []Filter, backdrop bool) {
+	n := &v.nodes[id]
+	var cp *coldPaint
+	var curIdx, prevIdx, tailIdx uint32
+	if n.coldPaint != 0 {
+		cp = &v.coldPaints[n.coldPaint]
+		curIdx = cp.filterIdx
+	}
+
+	nextMatchingSlot := func() uint32 {
+		for curIdx != 0 {
+			cf := &v.coldFilters[curIdx]
+			prevIdx = curIdx
+			tailIdx = curIdx
+			curIdx = cf.next
+			if cf.backdrop == backdrop {
+				return prevIdx
+			}
+		}
+		return 0
+	}
+
+	anyActive := false
+	assign := func(f Filter) {
+		if !f.active() {
+			return
+		}
+		anyActive = true
+		if cp == nil {
+			cp = v.allocColdPaint(n)
+		}
+		slot := nextMatchingSlot()
+		if slot == 0 {
+			slot = v.allocColdFilterSlot()
+			if cp.filterIdx == 0 {
+				cp.filterIdx = slot
+			} else {
+				v.coldFilters[tailIdx].next = slot
+			}
+			tailIdx = slot
+			prevIdx = slot
+			v.coldFilters[slot].backdrop = backdrop
+		}
+		v.coldFilters[slot].filter = f
+	}
+
+	if hasHead {
+		assign(head)
+	}
+	for _, f := range tail {
+		assign(f)
+	}
+
+	if cp == nil || cp.filterIdx == 0 {
+		return
+	}
+
+	// Unlink and free any extra trailing slots matching backdrop.
+	p := prevIdx
+	c := curIdx
+	if !anyActive {
+		p = 0
+		c = cp.filterIdx
+	}
+	for c != 0 {
+		cf := &v.coldFilters[c]
+		nxt := cf.next
+		if cf.backdrop == backdrop {
+			if p == 0 {
+				cp.filterIdx = nxt
+			} else {
+				v.coldFilters[p].next = nxt
+			}
+			*cf = coldFilter{}
+			v.freeFilters = append(v.freeFilters, c)
+		} else {
+			p = c
+		}
+		c = nxt
+	}
 }
 
 func (h Handle) Clip(mode ClipMode) Handle {

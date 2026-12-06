@@ -451,6 +451,14 @@ func (v *View) nodeNeedsLayer(n *hotNode) bool {
 				return true
 			}
 		}
+		if cp.filterIdx != 0 {
+			for fIdx := cp.filterIdx; fIdx != 0; fIdx = v.coldFilters[fIdx].next {
+				cf := v.coldFilters[fIdx]
+				if cf.filter.Kind == FilterKindBlur && cf.filter.Value > 0 {
+					return true
+				}
+			}
+		}
 		if cp.stateIdx != 0 && cspHasMask(&v.coldStatePaints[cp.stateIdx], stateMaskOpacity) {
 			return true
 		}
@@ -602,10 +610,18 @@ func (v *View) syncNodeLayer(id NodeID, parentLayer scene.LayerID, x, y float32,
 	if cl != nil {
 		desc.Blend = cl.blend
 	}
-	if n.coldPaint != 0 && v.coldPaints[n.coldPaint].blurIdx != 0 {
-		bl := v.coldBlurs[v.coldPaints[n.coldPaint].blurIdx].blur
-		if !bl.Backdrop {
-			desc.BlurRadius = bl.Radius
+	if n.coldPaint != 0 {
+		cp := &v.coldPaints[n.coldPaint]
+		if cp.blurIdx != 0 {
+			bl := v.coldBlurs[cp.blurIdx].blur
+			if !bl.Backdrop {
+				desc.BlurRadius = bl.Radius
+			}
+		}
+		if desc.BlurRadius == 0 && cp.filterIdx != 0 {
+			if r := v.nodeFilterBlurRadius(cp, false); r > 0 {
+				desc.BlurRadius = r
+			}
 		}
 	}
 

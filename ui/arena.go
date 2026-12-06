@@ -264,6 +264,19 @@ func (v *View) allocColdBlur(cp *coldPaint) *coldBlur {
 	return &v.coldBlurs[idx]
 }
 
+func (v *View) allocColdFilterSlot() uint32 {
+	var idx uint32
+	if c := len(v.freeFilters); c > 0 {
+		idx = v.freeFilters[c-1]
+		v.freeFilters = v.freeFilters[:c-1]
+	} else {
+		idx = uint32(len(v.coldFilters))
+		v.coldFilters = append(v.coldFilters, coldFilter{})
+	}
+	v.coldFilters[idx] = coldFilter{}
+	return idx
+}
+
 func (v *View) allocColdTransform3D(cl *coldLayer) *coldTransform3D {
 	if cl.tr3dIdx != 0 {
 		return &v.coldTransforms3D[cl.tr3dIdx]
@@ -572,6 +585,7 @@ func (v *View) ArenaStats() ArenaStats {
 		len(v.coldBorders)*int(unsafe.Sizeof(coldBorder{})) +
 		len(v.coldShadows)*int(unsafe.Sizeof(coldShadow{})) +
 		len(v.coldBlurs)*int(unsafe.Sizeof(coldBlur{})) +
+		len(v.coldFilters)*int(unsafe.Sizeof(coldFilter{})) +
 		len(v.coldLayers)*int(unsafe.Sizeof(coldLayer{})) +
 		len(v.coldLayerLinks)*int(unsafe.Sizeof(coldLayerLinks{})) +
 		len(v.coldTransforms3D)*int(unsafe.Sizeof(coldTransform3D{})) +

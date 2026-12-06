@@ -60,6 +60,24 @@ func (v *View) freeColdBlur(cp *coldPaint) {
 	cp.blurIdx = 0
 }
 
+func (v *View) freeColdFilterChain(idx uint32) {
+	for idx != 0 {
+		cf := &v.coldFilters[idx]
+		next := cf.next
+		*cf = coldFilter{}
+		v.freeFilters = append(v.freeFilters, idx)
+		idx = next
+	}
+}
+
+func (v *View) freeColdFilters(cp *coldPaint) {
+	if cp.filterIdx == 0 {
+		return
+	}
+	v.freeColdFilterChain(cp.filterIdx)
+	cp.filterIdx = 0
+}
+
 func (v *View) freeColdLayoutExtra(cl *coldLayout) {
 	if cl.extraIdx == 0 {
 		return
@@ -398,6 +416,7 @@ func (v *View) freeColdPaint(id NodeID, n *hotNode) {
 	v.freeColdBorder(cp)
 	v.freeColdShadow(cp)
 	v.freeColdBlur(cp)
+	v.freeColdFilters(cp)
 	v.freeColdStatePaint(id, cp)
 	*cp = coldPaint{}
 	v.freePaints = append(v.freePaints, idx)
@@ -488,6 +507,11 @@ func (v *View) resetNodePaintOnReuse(id NodeID) {
 		}
 		if cp.blurIdx != 0 {
 			v.coldBlurs[cp.blurIdx] = coldBlur{}
+		}
+		for fIdx := cp.filterIdx; fIdx != 0; {
+			cf := &v.coldFilters[fIdx]
+			cf.filter = Filter{}
+			fIdx = cf.next
 		}
 		if cp.stateIdx != 0 {
 			csp := &v.coldStatePaints[cp.stateIdx]

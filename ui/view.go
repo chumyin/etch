@@ -173,6 +173,8 @@ type View struct {
 	freeShadows           []uint32
 	coldBlurs             []coldBlur
 	freeBlurs             []uint32
+	coldFilters           []coldFilter
+	freeFilters           []uint32
 	coldLayers            []coldLayer
 	freeLayers            []uint32
 	coldLayerLinks        []coldLayerLinks
@@ -537,6 +539,7 @@ func newViewCore(rt *engine.Runtime, root func(*Ctx), opts ViewOptions) *View {
 		coldBorders:        make([]coldBorder, 1, 8),
 		coldShadows:        make([]coldShadow, 1, 8),
 		coldBlurs:          make([]coldBlur, 1, 4),
+		coldFilters:        make([]coldFilter, 1, 8),
 		coldLayers:         make([]coldLayer, 1, 16),
 		coldLayerLinks:     make([]coldLayerLinks, 1, 8),
 		coldTransforms3D:   make([]coldTransform3D, 1, 4),

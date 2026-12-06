@@ -388,6 +388,7 @@ type coldPaint struct {
 	borderIdx uint32
 	shadowIdx uint32
 	blurIdx   uint32
+	filterIdx uint32
 	stateIdx  uint32
 	flags     uint8
 	_         [3]byte
@@ -466,6 +467,13 @@ type coldShadow struct {
 
 type coldBlur struct {
 	blur Blur
+}
+
+type coldFilter struct {
+	filter   Filter
+	next     uint32
+	backdrop bool
+	_        [3]byte
 }
 
 type coldTransform3D struct {

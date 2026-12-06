@@ -62,6 +62,7 @@ func TestArenaSlabsZeroGCPointers(t *testing.T) {
 		{"coldBorder", reflect.TypeOf(coldBorder{})},
 		{"coldShadow", reflect.TypeOf(coldShadow{})},
 		{"coldBlur", reflect.TypeOf(coldBlur{})},
+		{"coldFilter", reflect.TypeOf(coldFilter{})},
 		{"colorBindingRes", reflect.TypeOf(colorBindingRes{})},
 		{"coldLayer", reflect.TypeOf(coldLayer{})},
 		{"coldTransform3D", reflect.TypeOf(coldTransform3D{})},

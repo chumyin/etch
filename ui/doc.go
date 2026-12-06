@@ -7,9 +7,12 @@
 //     TextDocument, RichText, SVG, Custom, Portal, AnchorBox, Responsive, and Handle.
 //   - Reactivity & scoping: State[T], Use, Scope, ScopeWhen, For, Provide/Read,
 //     After, Every, and scope-bound Task[K].
-//   - Styling & motion: Style, Style.Merge, Handle.Apply, Handle.CornerStyle,
-//     Handle.Shadows, Spring/Tween/Transition, Presence, and interactive state
-//     variants (Hover, Press, Focus, DisabledStyle, Group, LookTransition).
+//   - Styling & motion: Style, Style.Merge, Handle.Apply, Handle.BgBrush,
+//     Handle.CornerStyle, Handle.Shadows, Handle.Filters, Handle.BackdropFilters,
+//     Spring/Tween/Transition, Presence, and interactive state variants (Hover,
+//     Press, Focus, DisabledStyle, Group, LookTransition).
+//   - Dev & inspection: View.Dev() exposes Tier 2 inspector/audit hooks without
+//     polluting View's Tier 1 application method set.
 //   - Sizing & insets: Px (Fixed alias) and Pct (Percent alias) for lengths,
 //     Fill/Flex/Hug/Auto for flex sizing, and Pad*/Inset* helpers for Edge values.
 //

@@ -103,6 +103,24 @@ func (v *View) materializeColorSlot(slot *uint32, col Color, allowBuild bool) (p
 	return p, lit, isLit
 }
 
+func (v *View) nodeFilterBlurRadius(cp *coldPaint, backdrop bool) float32 {
+	if cp == nil || cp.filterIdx == 0 {
+		return 0
+	}
+	var radius float32
+	for fIdx := cp.filterIdx; fIdx != 0; fIdx = v.coldFilters[fIdx].next {
+		cf := v.coldFilters[fIdx]
+		if cf.backdrop == backdrop && cf.filter.Kind == FilterKindBlur && cf.filter.Value > 0 {
+			if radius == 0 {
+				radius = cf.filter.Value
+			} else {
+				radius = float32(math.Hypot(float64(radius), float64(cf.filter.Value)))
+			}
+		}
+	}
+	return radius
+}
+
 func (v *View) syncNodeBrush(slot *uint32, x, y, w, h float32) scene.BrushID {
 	if *slot == 0 || v.surf == nil || v.surf.Scene() == nil {
 		return 0
@@ -400,6 +418,35 @@ func (v *View) appendNodePrimitivesBox(id NodeID, layer scene.LayerID, x, y, w, 
 	}
 
 	// 2. Backdrop blur primitive (samples scene behind this node before its translucent Bg + crisp Border draw on top).
+	// Explicit Blur takes precedence; otherwise compute combined Gaussian blur radius from BackdropFilters.
+	var backdropBlurRadius float32
+	if cp != nil && cp.filterIdx != 0 {
+		var prev uint32
+		for fIdx := cp.filterIdx; fIdx != 0; {
+			cf := &v.coldFilters[fIdx]
+			nxt := cf.next
+			if !cf.filter.active() {
+				if prev == 0 {
+					cp.filterIdx = nxt
+				} else {
+					v.coldFilters[prev].next = nxt
+				}
+				*cf = coldFilter{}
+				v.freeFilters = append(v.freeFilters, fIdx)
+				fIdx = nxt
+				continue
+			}
+			if cf.backdrop && cf.filter.Kind == FilterKindBlur && cf.filter.Value > 0 {
+				if backdropBlurRadius == 0 {
+					backdropBlurRadius = cf.filter.Value
+				} else {
+					backdropBlurRadius = float32(math.Hypot(float64(backdropBlurRadius), float64(cf.filter.Value)))
+				}
+			}
+			prev = fIdx
+			fIdx = nxt
+		}
+	}
 	if bl != nil && bl.Radius > 0 && bl.Backdrop {
 		var blurFlags scene.PrimitiveFlags
 		if squircle {
@@ -416,6 +463,12 @@ func (v *View) appendNodePrimitivesBox(id NodeID, layer scene.LayerID, x, y, w, 
 			pr.Flags |= blurFlags
 			v.primBuf = append(v.primBuf, pr)
 		}
+	} else if backdropBlurRadius > 0 {
+		pr := scene.BackdropBlurPrimitive(layer, x, y, w, h, radii, backdropBlurRadius)
+		if squircle {
+			pr.Flags |= scene.PrimFlagSquircle
+		}
+		v.primBuf = append(v.primBuf, pr)
 	}
 
 	// 3. Background + Border.

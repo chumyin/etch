@@ -409,6 +409,57 @@ type Blur struct {
 	StartFrac   float32
 }
 
+// FilterKind selects one declarative visual/backdrop filter effect.
+type FilterKind uint8
+
+const (
+	FilterKindNone FilterKind = iota
+	FilterKindBlur
+	FilterKindSaturate
+	FilterKindBrightness
+	FilterKindContrast
+	FilterKindGrayscale
+)
+
+// Filter configures an element or backdrop filter operation. Keeping Kind explicit
+// avoids Go's zero-value trap so Factor=0 (e.g. FilterSaturate(0)) stays distinct from unset.
+type Filter struct {
+	Kind  FilterKind
+	Value float32
+}
+
+func (f Filter) active() bool { return f.Kind != FilterKindNone }
+
+// FilterBlur constructs a Gaussian blur filter with radiusDP in DIPs.
+func FilterBlur(radiusDP float32) Filter {
+	return Filter{Kind: FilterKindBlur, Value: max(radiusDP, 0)}
+}
+
+// FilterSaturate constructs a saturation multiplier filter (1 = unchanged, 0 = desaturated).
+func FilterSaturate(factor float32) Filter {
+	return Filter{Kind: FilterKindSaturate, Value: max(factor, 0)}
+}
+
+// FilterBrightness constructs a linear brightness multiplier filter (1 = unchanged, 0 = black).
+func FilterBrightness(factor float32) Filter {
+	return Filter{Kind: FilterKindBrightness, Value: max(factor, 0)}
+}
+
+// FilterContrast constructs a contrast multiplier filter (1 = unchanged).
+func FilterContrast(factor float32) Filter {
+	return Filter{Kind: FilterKindContrast, Value: max(factor, 0)}
+}
+
+// FilterGrayscale constructs a grayscale blend filter in [0, 1].
+func FilterGrayscale(amount float32) Filter {
+	if amount < 0 {
+		amount = 0
+	} else if amount > 1 {
+		amount = 1
+	}
+	return Filter{Kind: FilterKindGrayscale, Value: amount}
+}
+
 // FocusOpts configures programmatic focus requests.
 type FocusOpts struct {
 	Quiet         bool
@@ -564,41 +615,47 @@ const (
 	styleCursor
 	styleZOrder
 	styleBgBrush
+	styleFilters
+	styleBackdropFilters
 )
 
 // Style is a reusable value bundle of node visual and layout properties applied
 // via Handle.Apply with zero heap allocations. Build fluently from ui.Style{}.
 type Style struct {
-	mask         uint64
-	w, h         Size
-	minW, minH   Size
-	maxW, maxH   Size
-	aspect       float32
-	shrink       float32
-	pad          Edge
-	gapX, gapY   float32
-	mainAlign    Align
-	crossAlign   Align
-	justify      Align
-	alignSelf    Align
-	alignContent Align
-	vis          Visibility
-	dir          Dir
-	bg, fg       Color
-	bgBrush      Brush
-	opacity      Float
-	radii        [4]float32
-	cornerStyle  CornerStyle
-	border       Border
-	shadow       Shadow
-	extraShadows []Shadow
-	blur         Blur
-	clip         ClipMode
-	blend        BlendMode
-	originX      float32
-	originY      float32
-	cursor       input.Cursor
-	zOrder       int32
+	mask                 uint64
+	w, h                 Size
+	minW, minH           Size
+	maxW, maxH           Size
+	aspect               float32
+	shrink               float32
+	pad                  Edge
+	gapX, gapY           float32
+	mainAlign            Align
+	crossAlign           Align
+	justify              Align
+	alignSelf            Align
+	alignContent         Align
+	vis                  Visibility
+	dir                  Dir
+	bg, fg               Color
+	bgBrush              Brush
+	opacity              Float
+	radii                [4]float32
+	cornerStyle          CornerStyle
+	border               Border
+	shadow               Shadow
+	extraShadows         []Shadow
+	blur                 Blur
+	filter               Filter
+	extraFilters         []Filter
+	backdropFilter       Filter
+	extraBackdropFilters []Filter
+	clip                 ClipMode
+	blend                BlendMode
+	originX              float32
+	originY              float32
+	cursor               input.Cursor
+	zOrder               int32
 }
 
 func (s Style) W(w Size) Style       { s.mask |= styleW; s.w = w; return s }
@@ -700,7 +757,43 @@ func (s Style) Shadows(shadows ...Shadow) Style {
 	}
 	return s
 }
-func (s Style) Blur(b Blur) Style      { s.mask |= styleBlur; s.blur = b; return s }
+func (s Style) Blur(b Blur) Style { s.mask |= styleBlur; s.blur = b; return s }
+
+// Filters configures stacked visual filters on the node (zero-alloc for <= 1 filter).
+func (s Style) Filters(filters ...Filter) Style {
+	s.mask |= styleFilters
+	s.filter = Filter{}
+	s.extraFilters = nil
+	for _, f := range filters {
+		if !f.active() {
+			continue
+		}
+		if !s.filter.active() {
+			s.filter = f
+		} else {
+			s.extraFilters = append(s.extraFilters, f)
+		}
+	}
+	return s
+}
+
+// BackdropFilters configures stacked backdrop filters behind the node (zero-alloc for <= 1 filter).
+func (s Style) BackdropFilters(filters ...Filter) Style {
+	s.mask |= styleBackdropFilters
+	s.backdropFilter = Filter{}
+	s.extraBackdropFilters = nil
+	for _, f := range filters {
+		if !f.active() {
+			continue
+		}
+		if !s.backdropFilter.active() {
+			s.backdropFilter = f
+		} else {
+			s.extraBackdropFilters = append(s.extraBackdropFilters, f)
+		}
+	}
+	return s
+}
 func (s Style) Clip(c ClipMode) Style  { s.mask |= styleClip; s.clip = c; return s }
 func (s Style) Isolate(b BlendMode) Style {
 	s.mask |= styleIsolate
@@ -771,6 +864,22 @@ func (s Style) Merge(over Style) Style {
 	}
 	if m&styleBlur != 0 {
 		s.blur = over.blur
+	}
+	if m&styleFilters != 0 {
+		s.filter = over.filter
+		if len(over.extraFilters) > 0 {
+			s.extraFilters = over.extraFilters[:len(over.extraFilters):len(over.extraFilters)]
+		} else {
+			s.extraFilters = nil
+		}
+	}
+	if m&styleBackdropFilters != 0 {
+		s.backdropFilter = over.backdropFilter
+		if len(over.extraBackdropFilters) > 0 {
+			s.extraBackdropFilters = over.extraBackdropFilters[:len(over.extraBackdropFilters):len(over.extraBackdropFilters)]
+		} else {
+			s.extraBackdropFilters = nil
+		}
 	}
 	if m&styleClip != 0 {
 		s.clip = over.clip
