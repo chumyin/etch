@@ -50,6 +50,16 @@ type ctlBridge struct {
 	onMount  func(ctl.MountConfig) (ctl.MountConfig, error)
 	getMount func() ctl.MountConfig
 
+	pumpMu      sync.Mutex
+	pumpActive  bool
+	pumpMask    probe.Mask
+	pumpAddr    string
+	pumpStop    chan struct{}
+	pumpDone    chan struct{}
+	pumpCli     *ctl.Client
+	rulesWanted atomic.Bool
+	rulesMask   atomic.Uint32
+
 	closed atomic.Bool
 }
 
@@ -81,6 +91,7 @@ func newCtlBridge(h *Host, ctlAddr, upstreamAddr string) (*ctlBridge, error) {
 	srv, err := ctl.ListenWithOptions(ctlAddr, nil, ctl.ServerOptions{
 		DisableGlobals: true,
 		Capabilities:   b.capabilities,
+		OnRulesChanged: b.onRulesChanged,
 		Commands: map[string]ctl.RawCommandHandler{
 			ctl.CmdExplainPixel: b.handleExplainPixel,
 			ctl.CmdFrameCapture: b.handleFrameCapture,
@@ -112,6 +123,7 @@ func (b *ctlBridge) SetUpstream(addr string) {
 		return
 	}
 	addr = strings.TrimSpace(addr)
+	changed := false
 	b.upMu.Lock()
 	if b.upAddr != addr {
 		if b.upCli != nil {
@@ -119,18 +131,23 @@ func (b *ctlBridge) SetUpstream(addr string) {
 			b.upCli = nil
 		}
 		b.upAddr = addr
+		changed = true
 		if b.h != nil {
 			b.h.lastSeenJankTotal.Store(0)
 			b.h.lastSeenJankSeq.Store(0)
 		}
 	}
 	b.upMu.Unlock()
+	if changed && b.rulesWanted.Load() {
+		b.syncRulePump(true, probe.Mask(b.rulesMask.Load()))
+	}
 }
 
 func (b *ctlBridge) Close() error {
 	if b == nil || b.closed.Swap(true) {
 		return nil
 	}
+	b.stopRulePump()
 	var err error
 	if b.srv != nil {
 		err = b.srv.Close()
@@ -159,13 +176,206 @@ func (b *ctlBridge) capabilities() ctl.Capabilities {
 }
 
 func (b *ctlBridge) hasUpstream() bool {
+	return b.upstreamAddr() != ""
+}
+
+func (b *ctlBridge) upstreamAddr() string {
 	if b == nil || b.closed.Load() {
-		return false
+		return ""
 	}
 	b.upMu.Lock()
-	has := b.upAddr != ""
+	addr := b.upAddr
 	b.upMu.Unlock()
-	return has
+	return addr
+}
+
+func (b *ctlBridge) onRulesChanged(active bool, needMask probe.Mask) {
+	b.rulesWanted.Store(active)
+	b.rulesMask.Store(uint32(needMask))
+	b.syncRulePump(active, needMask)
+}
+
+func (b *ctlBridge) syncRulePump(active bool, needMask probe.Mask) {
+	if b == nil {
+		return
+	}
+	addr := ""
+	if active && !b.closed.Load() {
+		addr = b.upstreamAddr()
+	}
+
+	b.pumpMu.Lock()
+	alreadySame := b.pumpActive && addr != "" && b.pumpAddr == addr && (needMask&^b.pumpMask) == 0
+	if !active || addr == "" || !alreadySame {
+		stopCh := b.pumpStop
+		doneCh := b.pumpDone
+		cli := b.pumpCli
+		b.pumpActive = false
+		b.pumpAddr = ""
+		b.pumpMask = 0
+		b.pumpStop = nil
+		b.pumpDone = nil
+		b.pumpCli = nil
+		if stopCh != nil || doneCh != nil {
+			b.pumpMu.Unlock()
+			if stopCh != nil {
+				close(stopCh)
+			}
+			if cli != nil {
+				_ = cli.Close()
+			}
+			if doneCh != nil {
+				<-doneCh
+			}
+			b.pumpMu.Lock()
+		}
+	} else {
+		b.pumpMu.Unlock()
+		return
+	}
+
+	if active && addr != "" && !b.closed.Load() {
+		stopCh := make(chan struct{})
+		doneCh := make(chan struct{})
+		b.pumpActive = true
+		b.pumpAddr = addr
+		b.pumpMask = needMask
+		b.pumpStop = stopCh
+		b.pumpDone = doneCh
+		go b.runRuleStreamPump(addr, needMask, stopCh, doneCh)
+	}
+	b.pumpMu.Unlock()
+}
+
+func (b *ctlBridge) stopRulePump() {
+	b.syncRulePump(false, 0)
+}
+
+func (b *ctlBridge) runRuleStreamPump(addr string, needMask probe.Mask, stopCh, doneCh chan struct{}) {
+	defer close(doneCh)
+	for {
+		select {
+		case <-stopCh:
+			return
+		default:
+		}
+		if b.closed.Load() || b.srv == nil {
+			return
+		}
+
+		cli, err := ctl.Dial(addr)
+		if err != nil {
+			timer := time.NewTimer(100 * time.Millisecond)
+			select {
+			case <-stopCh:
+				timer.Stop()
+				return
+			case <-timer.C:
+				continue
+			}
+		}
+
+		b.pumpMu.Lock()
+		stillValid := b.pumpStop == stopCh && !b.closed.Load()
+		if stillValid {
+			b.pumpCli = cli
+		}
+		b.pumpMu.Unlock()
+		if !stillValid {
+			_ = cli.Close()
+			return
+		}
+
+		if needMask != probe.MaskOff {
+			_, _ = cli.Command("mask add " + formatPumpMask(needMask))
+		}
+		if err := cli.StartStream(50, 0); err != nil {
+			_ = cli.Close()
+			timer := time.NewTimer(100 * time.Millisecond)
+			select {
+			case <-stopCh:
+				timer.Stop()
+				return
+			case <-timer.C:
+				continue
+			}
+		}
+
+		var tick struct {
+			Frames []probe.FrameRecord      `json:"frames"`
+			Inputs []probe.InputRecord      `json:"inputs"`
+			Scopes []probe.ScopeAttribution `json:"scopes"`
+		}
+		for {
+			select {
+			case <-stopCh:
+				_ = cli.Close()
+				return
+			default:
+			}
+			resp, err := cli.ReadNext()
+			if err != nil {
+				break
+			}
+			if !resp.OK || len(resp.Data) == 0 {
+				continue
+			}
+			tick.Frames = tick.Frames[:0]
+			tick.Inputs = tick.Inputs[:0]
+			tick.Scopes = tick.Scopes[:0]
+			if err := json.Unmarshal(resp.Data, &tick); err != nil {
+				continue
+			}
+			for _, f := range tick.Frames {
+				b.srv.NotifyFrame(f)
+			}
+			for _, in := range tick.Inputs {
+				b.srv.NotifyInput(in)
+			}
+			for _, sc := range tick.Scopes {
+				b.srv.NotifyScope(sc)
+			}
+		}
+		_ = cli.Close()
+	}
+}
+
+func formatPumpMask(m probe.Mask) string {
+	if m == probe.MaskOff {
+		return "off"
+	}
+	if m == probe.MaskAll {
+		return "all"
+	}
+	var parts []string
+	if m&probe.MaskFrame != 0 {
+		parts = append(parts, "frame")
+	}
+	if m&probe.MaskPhases != 0 {
+		parts = append(parts, "phases")
+	}
+	if m&probe.MaskJank != 0 {
+		parts = append(parts, "jank")
+	}
+	if m&probe.MaskAttribution != 0 {
+		parts = append(parts, "attribution")
+	}
+	if m&probe.MaskGPU != 0 {
+		parts = append(parts, "gpu")
+	}
+	if m&probe.MaskMemory != 0 {
+		parts = append(parts, "memory")
+	}
+	if m&probe.MaskInput != 0 {
+		parts = append(parts, "input")
+	}
+	if m&probe.MaskSpans != 0 {
+		parts = append(parts, "spans")
+	}
+	if len(parts) == 0 {
+		return "frame"
+	}
+	return strings.Join(parts, ",")
 }
 
 func (b *ctlBridge) upstreamCommand(rawLine string) (ctl.Response, error) {

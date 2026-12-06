@@ -10,6 +10,7 @@ import (
 	"github.com/ekesti/etch/internal/devhost/devtools"
 	"github.com/ekesti/etch/internal/devhost/proto"
 	"github.com/ekesti/etch/internal/os/driver"
+	"github.com/ekesti/etch/rt/probe"
 )
 
 // LastPixels reads back the current composited RGBA8 framebuffer when supported by the renderer.
@@ -116,7 +117,20 @@ func (h *Host) handleFrameReady(sess *clientSession, payload []byte) {
 		}
 		h.appPlanFresh = true
 		h.hasAppFrame.Store(true)
-		h.hostFrameSeq.Add(1)
+		seq := h.hostFrameSeq.Add(1)
+		if h.bridge != nil && h.bridge.srv != nil {
+			h.bridge.srv.NotifyHostFrame()
+			if h.bridge.srv.HasActiveRules() && !h.bridge.hasUpstream() {
+				h.bridge.srv.NotifyFrame(probe.FrameRecord{
+					Seq:         seq,
+					Frame:       seq,
+					Draws:       uint32(len(h.appPlan.Batches)),
+					Instances:   uint32(len(h.appPlan.Primitives)),
+					DamageRects: uint32(len(h.appPlan.DamageRects)),
+					FullDamage:  h.appPlan.FullDamage,
+				})
+			}
+		}
 		if h.hasPendingReload.Swap(false) || h.overlay.Mode() == OverlayError {
 			h.overlay.SetSynced(time.Duration(h.pendingSyncDur.Swap(0)))
 		}

@@ -3,9 +3,11 @@ package host
 import (
 	"bytes"
 	"encoding/base64"
+	"encoding/json"
 	"image"
 	"image/color"
 	"image/png"
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -13,6 +15,7 @@ import (
 	"github.com/ekesti/etch/gfx/scene"
 	"github.com/ekesti/etch/internal/devhost/proto"
 	"github.com/ekesti/etch/internal/os/mock"
+	"github.com/ekesti/etch/rt/probe"
 	"github.com/ekesti/etch/rt/probe/ctl"
 )
 
@@ -142,5 +145,121 @@ func TestHostScreenshotLiveAndNodeCrop(t *testing.T) {
 	want := color.NRGBA{R: 10, G: 180, B: 90, A: 255}
 	if px != want {
 		t.Fatalf("pixel (10,10) = %+v, want %+v", px, want)
+	}
+}
+
+func TestHostLiveBridgeConditionalScreenshotRuleOnUpstreamJank(t *testing.T) {
+	probe.SetGlobalMask(probe.MaskOff)
+	upRec := probe.NewRecorder(false)
+	upSrv, err := ctl.ListenWithOptions("127.0.0.1:0", upRec, ctl.ServerOptions{})
+	if err != nil {
+		t.Fatalf("upstream ListenWithOptions: %v", err)
+	}
+	defer upSrv.Close()
+
+	mockB := mock.New()
+	h, err := New(Config{
+		Backend:         mockB,
+		Addr:            "127.0.0.1:0",
+		CtlAddr:         "127.0.0.1:0",
+		UpstreamCtlAddr: upSrv.Addr(),
+		GPUPref:         "software",
+	})
+	if err != nil {
+		t.Fatalf("host.New: %v", err)
+	}
+	hostErrCh := make(chan error, 1)
+	go func() { hostErrCh <- h.Run() }()
+	defer func() {
+		h.Quit()
+		<-hostErrCh
+	}()
+
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) && !h.ready.Load() {
+		time.Sleep(time.Millisecond)
+	}
+	h.onMainSync(func() {
+		_ = h.createWindowOnMain(proto.CreateWindow{Width: 120, Height: 80, Title: "RuleShotTest"}, false)
+		_ = h.renderer.Resize(120, 80, 1)
+		h.appPlan = scene.FramePlan{
+			Viewport: image.Rect(0, 0, 120, 80),
+			Scale:    1,
+			Layers: []scene.LayerGPU{
+				{Transform: scene.IdentityTransform(), Opacity: 1, Flags: scene.LayerGPUFlagVisible},
+			},
+			Primitives: []scene.Primitive{
+				scene.InlineRectPrimitive(0, 0, 0, 120, 80, [4]float32{}, 0, scene.PackRGBA8(220, 40, 60, 255)),
+			},
+			Batches: []scene.DrawBatch{
+				{Range: scene.SlabRange{Start: 0, Count: 1}, LayerID: 0, Shader: scene.ShaderSDF},
+			},
+		}
+		markFullSyncPlan(&h.appPlan)
+		h.hasAppFrame.Store(true)
+		h.hostFrameSeq.Store(1)
+		_, _ = h.renderer.Render(&h.appPlan, h.appRes)
+	})
+
+	cl, err := ctl.Dial(h.CtlAddr())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cl.Close()
+	cl.SetCommandTimeout(5 * time.Second)
+
+	outTmpl := filepath.Join(t.TempDir(), "jank-{rule}-f{frame}.png")
+	spec := ctl.RuleSpec{
+		ID:       "live-jank",
+		When:     "frame.jank",
+		MaxFires: 1,
+		Actions: []ctl.ChainStep{
+			{Cmd: "screenshot out=" + outTmpl},
+		},
+	}
+	raw, _ := json.Marshal(spec)
+	var st ctl.RuleStatus
+	if err := cl.DoJSON("rule add "+string(raw), &st); err != nil {
+		t.Fatalf("rule add: %v", err)
+	}
+
+	// Give upstream stream pump a moment to subscribe and enable mask, then emit a jank frame on Process B.
+	waitCh := make(chan ctl.RuleFireRecord, 1)
+	waitErr := make(chan error, 1)
+	go func() {
+		wcl, derr := ctl.Dial(h.CtlAddr())
+		if derr != nil {
+			waitErr <- derr
+			return
+		}
+		defer wcl.Close()
+		wcl.SetCommandTimeout(5 * time.Second)
+		var fr ctl.RuleFireRecord
+		if werr := wcl.DoJSON("rule wait live-jank 4000", &fr); werr != nil {
+			waitErr <- werr
+			return
+		}
+		waitCh <- fr
+	}()
+
+	time.Sleep(100 * time.Millisecond)
+	upRec.Record(probe.FrameRecord{Frame: 12, Total: 28 * time.Millisecond})
+
+	select {
+	case err := <-waitErr:
+		t.Fatalf("rule wait: %v", err)
+	case fr := <-waitCh:
+		if fr.RuleID != "live-jank" || fr.Frame != 12 || !fr.Chain.OK || len(fr.Chain.Steps) != 1 {
+			t.Fatalf("unexpected fire record: %+v", fr)
+		}
+		var shot ctl.ScreenshotResult
+		if err := json.Unmarshal(fr.Chain.Steps[0].Data, &shot); err != nil {
+			t.Fatalf("decode shot result: %v", err)
+		}
+		if _, statErr := os.Stat(shot.Path); statErr != nil {
+			t.Fatalf("expected conditional screenshot file %q on disk: %v", shot.Path, statErr)
+		}
+	case <-time.After(4 * time.Second):
+		t.Fatal("timed out waiting for live conditional screenshot rule")
 	}
 }

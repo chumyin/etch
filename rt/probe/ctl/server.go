@@ -111,6 +111,7 @@ type ServerOptions struct {
 	Fallback       FallbackHandler
 	Capabilities   func() Capabilities
 	DisableGlobals bool
+	OnRulesChanged func(active bool, needMask probe.Mask)
 }
 
 // Server serves local JSON line commands & NDJSON telemetry streams over Unix socket or loopback TCP.
@@ -120,6 +121,7 @@ type Server struct {
 	localCmds      map[string]RawCommandHandler
 	fallback       FallbackHandler
 	capFn          func() Capabilities
+	onRulesChanged func(active bool, needMask probe.Mask)
 	disableGlobals bool
 	network        string
 	addr           string
@@ -137,6 +139,10 @@ type Server struct {
 	hasFrameWaiters atomic.Bool
 	frameWaitMu     sync.Mutex
 	frameWaiters    []chan struct{}
+
+	rulesMu        sync.Mutex
+	rules          *ruleEngine
+	hasActiveRules atomic.Bool
 }
 
 // ListenEnv starts a control Server if ETCH_PROBE_ADDR is non-empty; otherwise returns (nil, nil).
@@ -202,6 +208,7 @@ func ListenWithOptions(addr string, rec *probe.Recorder, opts ServerOptions) (*S
 		localCmds:      localCmds,
 		fallback:       opts.Fallback,
 		capFn:          opts.Capabilities,
+		onRulesChanged: opts.OnRulesChanged,
 		disableGlobals: opts.DisableGlobals,
 		network:        network,
 		addr:           ln.Addr().String(),
@@ -229,6 +236,7 @@ func (s *Server) Close() error {
 		return nil
 	}
 	close(s.done)
+	s.closeRules()
 	err := s.ln.Close()
 	s.mu.Lock()
 	for c := range s.conns {
@@ -382,7 +390,7 @@ func (s *Server) registerFrameWaiter(ch chan struct{}) func() {
 func (s *Server) listCommands() []string {
 	var out []string
 	if s.disableGlobals {
-		out = []string{"ping", "commands", CmdCapabilities, CmdChain}
+		out = []string{"ping", "commands", CmdCapabilities, CmdChain, CmdRule}
 	} else {
 		out = listAllCommands()
 	}
@@ -474,6 +482,13 @@ func (s *Server) execLine(rawLine string, depth int) Response {
 
 	case CmdChain:
 		v, err := s.handleChain(args, rest, depth)
+		if err != nil {
+			return responseErr(err)
+		}
+		return responseOK(v)
+
+	case CmdRule:
+		v, err := s.handleRule(args, rest)
 		if err != nil {
 			return responseErr(err)
 		}
