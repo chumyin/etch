@@ -176,9 +176,20 @@ func (v *View) freeSubtree(id NodeID) {
 	if id == 0 || int(id) >= len(v.nodes) || !v.nodes[id].isAlive() {
 		return
 	}
-	l1 := v.surf.LockL1()
+	batch := v.beginUnmountHitBatch()
+	if v.surf != nil {
+		l1 := v.surf.LockL1()
+		v.freeSubtreeRec(id)
+		if batch {
+			v.flushUnmountHitBatch()
+		}
+		v.surf.UnlockL1(l1)
+		return
+	}
 	v.freeSubtreeRec(id)
-	v.surf.UnlockL1(l1)
+	if batch {
+		v.flushUnmountHitBatch()
+	}
 }
 
 func (v *View) freeSubtreeRec(id NodeID) {

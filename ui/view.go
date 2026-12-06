@@ -236,6 +236,9 @@ type View struct {
 	dirtyBoundaries     []NodeID
 	dirtyCommitNodes    []NodeID
 	layoutChildScratch  []layoutChildItem
+	unmountHitBatch     bool
+	unmountHitIDs       []NodeID
+	unmountHitBits      []uint64
 	layoutScratchHint   int
 	layoutLineScratch   []wrapLineItem
 	layoutScrollStack   []layoutScrollCtx
@@ -941,6 +944,9 @@ func (v *View) onSurfaceDetach(_ *engine.Surface) {
 	v.lastPaintAllocSeq = 0
 	v.lastLayerAllocSeq = 0
 	v.paintOrderSync.Reset()
+	v.unmountHitBatch = false
+	v.unmountHitIDs = v.unmountHitIDs[:0]
+	clear(v.unmountHitBits)
 	v.detachDev()
 }
 

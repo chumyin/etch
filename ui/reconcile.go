@@ -436,27 +436,48 @@ func (v *View) popParent(c *Ctx) {
 		v.layoutScratchHint = hint
 	}
 	removed := false
+	hasOldPrune := false
 	for i := fr.oldStart; i < fr.oldEnd; i++ {
-		if id := c.oldSibScratch[i]; id != 0 {
-			removed = true
-			v.freeSubtree(id)
+		if c.oldSibScratch[i] != 0 {
+			hasOldPrune = true
+			break
 		}
 	}
-	if fr.hasPendingChildPrune {
-		for ch := v.nodes[fr.parent].firstChild; ch != 0; ch = v.nodes[ch].nextSibling {
-			if v.nodes[ch].dirty&nodeDirtyPendingChildren == 0 {
-				continue
+	if hasOldPrune || fr.hasPendingChildPrune {
+		batch := v.beginUnmountHitBatch()
+		var l1 bool
+		hasSurf := v.surf != nil
+		if hasSurf {
+			l1 = v.surf.LockL1()
+		}
+		for i := fr.oldStart; i < fr.oldEnd; i++ {
+			if id := c.oldSibScratch[i]; id != 0 {
+				removed = true
+				v.freeSubtreeRec(id)
 			}
-			v.nodes[ch].dirty &^= nodeDirtyPendingChildren
-			for g := v.nodes[ch].firstChild; g != 0; {
-				nxt := v.nodes[g].nextSibling
-				v.nodes[g].nextSibling = 0
-				v.freeSubtree(g)
-				g = nxt
+		}
+		if fr.hasPendingChildPrune {
+			for ch := v.nodes[fr.parent].firstChild; ch != 0; ch = v.nodes[ch].nextSibling {
+				if v.nodes[ch].dirty&nodeDirtyPendingChildren == 0 {
+					continue
+				}
+				v.nodes[ch].dirty &^= nodeDirtyPendingChildren
+				for g := v.nodes[ch].firstChild; g != 0; {
+					nxt := v.nodes[g].nextSibling
+					v.nodes[g].nextSibling = 0
+					v.freeSubtreeRec(g)
+					g = nxt
+				}
+				v.nodes[ch].firstChild = 0
+				v.markNodeDirty(ch, nodeDirtyLayout|nodeDirtyCommit)
+				removed = true
 			}
-			v.nodes[ch].firstChild = 0
-			v.markNodeDirty(ch, nodeDirtyLayout|nodeDirtyCommit)
-			removed = true
+		}
+		if batch {
+			v.flushUnmountHitBatch()
+		}
+		if hasSurf {
+			v.surf.UnlockL1(l1)
 		}
 	}
 	if fr.reordered {

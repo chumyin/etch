@@ -386,6 +386,15 @@ func (x *Index) RemoveOwner(owner uint32) int {
 	return x.compactWhere(func(r *hitRegionCore) bool { return r.Owner == owner })
 }
 
+// RemoveWhere deletes all regions where drop(nodeID) is true in a single O(N)
+// compaction pass with zero heap allocations.
+func (x *Index) RemoveWhere(drop func(nodeID uint64) bool) int {
+	if x == nil || drop == nil || len(x.regions) == 0 {
+		return 0
+	}
+	return x.compactWhere(func(r *hitRegionCore) bool { return drop(r.NodeID) })
+}
+
 // RemoveOwnedNode deletes regions matching both owner and nodeID in O(1) when
 // NodeIDs are unique, with 0 allocations.
 func (x *Index) RemoveOwnedNode(owner uint32, nodeID uint64) bool {

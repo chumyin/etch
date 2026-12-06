@@ -67,7 +67,11 @@ func (v *View) removeNodeHitRegion(id NodeID) {
 	if v.capturedNode == id {
 		v.capturedNode = 0
 	}
-	if idx := v.surf.Hit(); idx != nil {
+	if v.unmountHitBatch {
+		if v.surf.Hit() != nil {
+			v.unmountHitIDs = append(v.unmountHitIDs, id)
+		}
+	} else if idx := v.surf.Hit(); idx != nil {
 		idx.Remove(uint64(id))
 	}
 	if r := v.surf.Router(); r != nil {
@@ -82,6 +86,60 @@ func (v *View) removeNodeHitRegion(id NodeID) {
 			v.nodeHooks[cl.hookIdx].hasHitRegion = false
 		}
 	}
+}
+
+func (v *View) beginUnmountHitBatch() bool {
+	if v.unmountHitBatch {
+		return false
+	}
+	v.unmountHitBatch = true
+	v.unmountHitIDs = v.unmountHitIDs[:0]
+	return true
+}
+
+func (v *View) flushUnmountHitBatch() {
+	if !v.unmountHitBatch {
+		return
+	}
+	v.unmountHitBatch = false
+	n := len(v.unmountHitIDs)
+	if n == 0 || v.surf == nil {
+		v.unmountHitIDs = v.unmountHitIDs[:0]
+		return
+	}
+	idx := v.surf.Hit()
+	if idx != nil {
+		if n <= 8 {
+			for _, id := range v.unmountHitIDs {
+				idx.Remove(uint64(id))
+			}
+		} else {
+			var maxID NodeID
+			for _, id := range v.unmountHitIDs {
+				if id > maxID {
+					maxID = id
+				}
+			}
+			words := int(maxID>>6) + 1
+			if cap(v.unmountHitBits) < words {
+				v.unmountHitBits = make([]uint64, words)
+			} else {
+				v.unmountHitBits = v.unmountHitBits[:words]
+			}
+			for _, id := range v.unmountHitIDs {
+				v.unmountHitBits[id>>6] |= uint64(1) << (id & 63)
+			}
+			bits := v.unmountHitBits
+			idx.RemoveWhere(func(nodeID uint64) bool {
+				w := int(nodeID >> 6)
+				return w < len(bits) && bits[w]&(uint64(1)<<(nodeID&63)) != 0
+			})
+			for _, id := range v.unmountHitIDs {
+				v.unmountHitBits[id>>6] = 0
+			}
+		}
+	}
+	v.unmountHitIDs = v.unmountHitIDs[:0]
 }
 
 func (v *View) syncNodeHitRegion(id NodeID, layer scene.LayerID, lx, ly, w, h float32, regZ int32) {

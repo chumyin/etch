@@ -1649,3 +1649,23 @@ func TestRouterScrollHandlerFlagAndMomentumNodeLock(t *testing.T) {
 		t.Fatalf("expected lock released after momentum end, hitting node 20, got %+v", resNext)
 	}
 }
+
+func TestIndexRemoveWhereZeroAllocs(t *testing.T) {
+	idx := NewIndex()
+	for i := 1; i <= 500; i++ {
+		idx.Add(Region{NodeID: uint64(i), Bounds: geom.RectF{X: 0, Y: float64(i), W: 10, H: 1}})
+	}
+	removed := idx.RemoveWhere(func(id uint64) bool { return id > 10 && id <= 490 })
+	if removed != 480 {
+		t.Fatalf("removed = %d, want 480", removed)
+	}
+	if idx.Len() != 20 {
+		t.Fatalf("remaining Len = %d, want 20", idx.Len())
+	}
+	allocs := testing.AllocsPerRun(20, func() {
+		idx.RemoveWhere(func(uint64) bool { return false })
+	})
+	if allocs != 0 {
+		t.Fatalf("expected 0 allocs on RemoveWhere no-op scan, got %v", allocs)
+	}
+}
