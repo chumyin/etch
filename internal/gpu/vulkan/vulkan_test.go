@@ -2002,3 +2002,133 @@ func TestVulkanResetSessionAndRenderOverlay(t *testing.T) {
 		t.Fatalf("Vulkan validation errors = %d, want 0", errs)
 	}
 }
+
+func TestVulkanIndirectDirtyEpochAcrossPartialDamage(t *testing.T) {
+	if err := loadVulkanLoader(); err != nil {
+		t.Skipf("Vulkan unavailable: %v", err)
+	}
+	dev, err := NewDeviceWithOptions(DeviceOptions{Validation: true})
+	if err != nil {
+		t.Fatalf("NewDeviceWithOptions: %v", err)
+	}
+	defer dev.Close()
+
+	const w, h = 256, 256
+	vp := image.Rect(0, 0, w, h)
+	sc := scene.NewScene(nil)
+	sc.Layers().Set(0, scene.LayerDesc{Transform: scene.IdentityTransform(), Opacity: 1, Flags: scene.LayerVisible})
+	at := atlas.NewPaged(atlas.Options{BPP: 1, InitialSize: 32, MaxPageSize: 32, MaxPages: 4})
+	slot0, _ := at.Alloc(16, 16, 1)
+	px := make([]byte, 16*16)
+	for i := range px {
+		px[i] = 200
+	}
+	at.Put(slot0, px, 16)
+
+	pInk, _ := sc.Params().Alloc(scene.ParamEntry{Color: [4]float32{0.95, 0.95, 1, 1}})
+	pBg, _ := sc.Params().Alloc(scene.ParamEntry{Color: [4]float32{0.08, 0.12, 0.22, 1}})
+	sc.AllocChunk(0, 0, []scene.Primitive{
+		scene.RectPrimitive(0, 0, 0, w, h, [4]float32{}, 0, pBg, 0),
+	})
+	var chunks [80]scene.ChunkID
+	for i := range 80 {
+		y := float32((i % 20) * 12)
+		x := float32((i / 20) * 60)
+		// Emit 26 prims per chunk (>2048 total) so Frame 1 & Frame 3 take the GPU compute-cull indirect path.
+		chPrims := make([]scene.Primitive, 0, 26)
+		for k := range 13 {
+			pxOff := float32(k%3) * 2
+			chPrims = append(chPrims,
+				scene.InlineRectPrimitive(0, x+2+pxOff, y+2, 18, 8, [4]float32{}, 0, scene.PackRGBA8(60, 140, 220, 255)),
+				scene.GlyphPrimitive(0, scene.AtlasMask, uint16(slot0.Page), x+24+pxOff, y+2, 8, 8, float32(slot0.X), float32(slot0.Y), 8, 8, 0, pInk),
+			)
+		}
+		chunks[i] = sc.AllocChunk(0, int32(i+1), chPrims)
+	}
+
+	res := gpu.Resources{MaskAtlas: at}
+	r, err := NewOffscreenRenderer(dev, w, h, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Destroy()
+
+	// Frame 1: full damage triggers useIndirect (epoch = 1).
+	plan1 := sc.Compile(vp, 1, 0)
+	if _, err := r.Render(plan1, res); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Present(); err != nil {
+		t.Fatal(err)
+	}
+	if r.indirect.epoch != 1 {
+		t.Fatalf("Frame 1 indirect.epoch = %d, want 1", r.indirect.epoch)
+	}
+
+	// Frame 2: swap chunk[5] under tiny partial damage (<1/3 area) so encodeBatches runs,
+	// skipping encodeComputeCull, while r.indirect.epoch must advance (1 -> 2).
+	sc.FreeChunk(chunks[5])
+	ch5 := make([]scene.Primitive, 0, 26)
+	for k := range 13 {
+		pxOff := float32(k%3) * 2
+		ch5 = append(ch5,
+			scene.InlineRectPrimitive(0, 2+pxOff, 62, 18, 8, [4]float32{}, 0, scene.PackRGBA8(240, 80, 40, 255)),
+			scene.GlyphPrimitive(0, scene.AtlasMask, uint16(slot0.Page), 24+pxOff, 62, 8, 8, float32(slot0.X), float32(slot0.Y), 8, 8, 0, pInk),
+		)
+	}
+	chunks[5] = sc.AllocChunk(0, 1005, ch5)
+	plan2 := sc.Compile(vp, 1, 1)
+	if !plan2.IndirectDirty {
+		t.Fatalf("expected Frame 2 IndirectDirty=true after FreeChunk+AllocChunk")
+	}
+	plan2Part := *plan2
+	plan2Part.FullDamage = false
+	plan2Part.DamageRects = []image.Rectangle{image.Rect(0, 60, 40, 74)}
+	plan2Part.DamageUnion = image.Rect(0, 60, 40, 74)
+	if _, err := r.Render(&plan2Part, res); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Present(); err != nil {
+		t.Fatal(err)
+	}
+	if r.indirect.epoch != 2 {
+		t.Fatalf("Frame 2 partial-damage render must advance indirect.epoch to 2, got %d", r.indirect.epoch)
+	}
+
+	// Frame 3: full damage with IndirectDirty=false must see epoch=2, re-upload indices, and match reference.
+	plan3 := *plan2
+	plan3.FullDamage = true
+	plan3.IndirectDirty = false
+	plan3.BufferAge = 0
+	if _, err := r.Render(&plan3, res); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Present(); err != nil {
+		t.Fatal(err)
+	}
+
+	rRef, err := NewOffscreenRenderer(dev, w, h, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rRef.Destroy()
+	planRef := plan3
+	planRef.Flags &^= scene.PlanHasIndirect
+	if _, err := rRef.Render(&planRef, res); err != nil {
+		t.Fatal(err)
+	}
+	if err := rRef.Present(); err != nil {
+		t.Fatal(err)
+	}
+
+	pixGot := make([]byte, w*h*4)
+	pixWant := make([]byte, w*h*4)
+	r.Readback(pixGot)
+	rRef.Readback(pixWant)
+	if !bytes.Equal(pixGot, pixWant) {
+		t.Fatal("stale indirect index epoch after partial damage caused Vulkan/MoltenVK pixel mismatch vs reference")
+	}
+	if errs := dev.ValidationErrors(); errs != 0 {
+		t.Fatalf("Vulkan validation errors = %d, want 0", errs)
+	}
+}

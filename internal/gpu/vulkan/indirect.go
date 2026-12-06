@@ -66,6 +66,7 @@ type vkIndirectState struct {
 	slots        [maxInFlight]vkIndirectSlot
 	descPool     vkDescriptorPool
 	epoch        uint64
+	directEpoch  uint64
 	totalBlocks  uint32
 	groupScratch []cullGroupGPU
 	metaScratch  []cullBlockMetaGPU
@@ -144,6 +145,7 @@ func (s *vkIndirectState) destroy(d *Device) {
 		s.descPool = 0
 	}
 	s.epoch = 0
+	s.directEpoch = 0
 }
 
 func (sl *vkIndirectSlot) updateDescriptors(d *Device, primsBuf, layersBuf *vkBufferMem) {
@@ -206,7 +208,7 @@ func (r *Renderer) encodeComputeCull(cmd vkCommandBuffer, slotIdx int, plan *sce
 	nPrims := len(plan.PrimIndices)
 	nGroups := len(plan.IndirectGroups)
 
-	if plan.IndirectDirty || ind.epoch == 0 {
+	if ind.epoch == 0 {
 		ind.epoch++
 	}
 

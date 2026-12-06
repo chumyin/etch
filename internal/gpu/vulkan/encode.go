@@ -195,6 +195,16 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 	// Always sync dirty slabs/layers/clips/params/brushes and flush pending atlas/image uploads,
 	// even when len(DamageRects) == 0 && !FullDamage, so incremental updates are never dropped.
 	r.slabs.syncSlot(slotIdx, plan)
+	if plan.IndirectDirty {
+		// Advance active index-buffer epochs even on partial-damage frames that skip indirect culling/drawing
+		// so subsequent full-damage frames with IndirectDirty=false never reuse stale index buffers.
+		if r.indirect.epoch > 0 {
+			r.indirect.epoch++
+		}
+		if r.indirect.directEpoch > 0 {
+			r.indirect.directEpoch++
+		}
+	}
 
 	canSkipRender := !fullDamage && len(r.dirtyRects) == 0 &&
 		((r.isOffscreen && r.offscreenTex.layout != vkImageLayoutUndefined && r.offscreenLastFrame != 0) ||
@@ -467,9 +477,14 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 			if !fullDamage && !needStencil && rootT.needDepth && fullArea > 0 && dirtyArea*4 < fullArea {
 				depthVW = 0
 				depthImg = 0
+				stencilVW = 0
+				stencilImg = 0
 				rootT.depthVW = 0
 				rootT.depthImg = 0
 				rootT.needDepth = false
+				rootT.stencilVW = 0
+				rootT.stencilImg = 0
+				rootT.needStencil = false
 			}
 			useIndirect := !useTileCache && plan.Flags&scene.PlanHasIndirect != 0 &&
 				len(plan.IndirectGroups) > 0 && len(plan.PrimIndices) >= 2048 &&
