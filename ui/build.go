@@ -291,13 +291,18 @@ func (v *View) onLayout(s *engine.Surface, dirty input.DirtyScope) {
 	if v == nil || v.detached.Load() {
 		return
 	}
+	v.onLayoutGen++
 	v.flushTextLeaves()
 	v.layoutAll()
-	if len(v.onLayoutNodes) > 0 && v.dispatchOnLayoutHooks() {
-		if v.rebuildDirtyScopesInPlace() {
-			v.flushTextLeaves()
-			v.layoutAll()
+	for range 3 {
+		if len(v.onLayoutNodes) == 0 || !v.dispatchOnLayoutHooks() {
+			break
 		}
+		if !v.rebuildDirtyScopesInPlace() {
+			break
+		}
+		v.flushTextLeaves()
+		v.layoutAll()
 	}
 	if len(v.transitionNodes) > 0 || len(v.sharedPending) > 0 {
 		v.syncLayoutTransitions()

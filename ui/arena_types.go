@@ -318,6 +318,9 @@ type coldScroll struct {
 	trackY                  motion.TrackID
 	contentLayer            scene.LayerID
 	layerBind               binding.LayerBindingID
+	offsetXExpr             binding.ExprID
+	progressXRawExpr        binding.ExprID
+	progressXExpr           binding.ExprID
 	offsetYExpr             binding.ExprID
 	progressYRawExpr        binding.ExprID
 	progressYExpr           binding.ExprID
@@ -373,6 +376,7 @@ type nodeHook struct {
 	lastVisible      geom.RectF
 	lastScrollX      float32
 	lastScrollY      float32
+	lastOnLayoutGen  uint64
 	firedOnce        bool
 	scrollOffsetInit bool
 }

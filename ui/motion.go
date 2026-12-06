@@ -33,6 +33,8 @@ const (
 	floatExprState
 	floatExprTrack
 	floatExprLerp
+	floatExprScrollX
+	floatExprScrollProgressX
 	floatExprScrollY
 	floatExprScrollProgressY
 	floatExprLook
@@ -235,7 +237,7 @@ func Lerp(c *Ctx, a, b float32, t Float) Float {
 			val:   cur,
 		})
 		return Float{val: cur, handle: id}
-	case floatExprScrollY, floatExprScrollProgressY, floatExprLook, floatExprOp:
+	case floatExprScrollX, floatExprScrollProgressX, floatExprScrollY, floatExprScrollProgressY, floatExprLook, floatExprOp:
 		id := c.allocFloatExpr(floatExpr{
 			kind: floatExprOp,
 			op:   binding.ExprLerp,

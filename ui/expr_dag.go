@@ -18,7 +18,7 @@ func (v *View) floatUsesExpr(f Float) bool {
 		return false
 	}
 	switch fe.kind {
-	case floatExprScrollY, floatExprScrollProgressY, floatExprLook, floatExprOp:
+	case floatExprScrollX, floatExprScrollProgressX, floatExprScrollY, floatExprScrollProgressY, floatExprLook, floatExprOp:
 		return true
 	}
 	return false
@@ -51,6 +51,20 @@ func (v *View) hashFloatExprDepth(handle uint32, depth int) uint64 {
 		h = fnvMixU64(h, uint64(fe.tTrk.Slot)|(uint64(fe.tTrk.Gen)<<32)|(uint64(fe.tTrk.Kind)<<48))
 		h = fnvMixU32(h, math.Float32bits(fe.a))
 		h = fnvMixU32(h, math.Float32bits(fe.b))
+	case floatExprScrollX:
+		h = fnvMixU64(h, uint64(uintptr(unsafe.Pointer(fe.scroll))))
+		if fe.scroll != nil {
+			fe.scroll.mu.Lock()
+			h = fnvMixU32(h, uint32(fe.scroll.offsetXExpr))
+			fe.scroll.mu.Unlock()
+		}
+	case floatExprScrollProgressX:
+		h = fnvMixU64(h, uint64(uintptr(unsafe.Pointer(fe.scroll))))
+		if fe.scroll != nil {
+			fe.scroll.mu.Lock()
+			h = fnvMixU32(h, uint32(fe.scroll.progressXExpr))
+			fe.scroll.mu.Unlock()
+		}
 	case floatExprScrollY:
 		h = fnvMixU64(h, uint64(uintptr(unsafe.Pointer(fe.scroll))))
 		if fe.scroll != nil {
@@ -159,6 +173,26 @@ func (v *View) compileFloatHandle(tbl *binding.Table, handle uint32, fallback fl
 			Const0: fe.a,
 			Const1: fe.b,
 		})
+	case floatExprScrollX:
+		if fe.scroll != nil {
+			fe.scroll.mu.Lock()
+			exprID := fe.scroll.offsetXExpr
+			fe.scroll.mu.Unlock()
+			if exprID != 0 {
+				return exprID // Borrowed from coldScroll; owned & freed by Scroll node.
+			}
+		}
+		return recordExpr(binding.ExprSpec{Op: binding.ExprConst, Const0: fe.val})
+	case floatExprScrollProgressX:
+		if fe.scroll != nil {
+			fe.scroll.mu.Lock()
+			exprID := fe.scroll.progressXExpr
+			fe.scroll.mu.Unlock()
+			if exprID != 0 {
+				return exprID // Borrowed from coldScroll; owned & freed by Scroll node.
+			}
+		}
+		return recordExpr(binding.ExprSpec{Op: binding.ExprConst, Const0: fe.val})
 	case floatExprScrollY:
 		if fe.scroll != nil {
 			fe.scroll.mu.Lock()

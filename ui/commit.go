@@ -124,6 +124,13 @@ func (v *View) onCommit(s *engine.Surface, dirty input.DirtyScope) {
 		v.invalidateAnchorNodes()
 	}
 
+	// If only GPU motion updated cleanly and anchored overlays exist, re-resolve
+	// anchor positions before checking the early-out clean gate so moving anchors commit locally.
+	if dirty&(input.DirtyTree|input.DirtyLayout) == 0 && !scaleChanged &&
+		dirty&input.DirtyMotion != 0 && len(v.coldAnchors) > 1 {
+		v.resolveAnchors(v.nodes[v.rootNode].rect[2], v.nodes[v.rootNode].rect[3])
+	}
+
 	// If only GPU param/motion/paint updated cleanly without structural/layout changes, skip arena walk.
 	if dirty&(input.DirtyTree|input.DirtyLayout) == 0 && !scaleChanged &&
 		v.nodes[v.rootNode].dirty&(nodeDirtyBuild|nodeDirtyCommit|nodeDirtySubtreeCommit) == 0 {

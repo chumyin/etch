@@ -273,7 +273,8 @@ func (v *View) dispatchOnLayoutHooks() bool {
 			continue
 		}
 		bounds, vis := v.nodeBoundsAndVisible(id)
-		if !hk.firedOnce || bounds != hk.lastBounds || vis != hk.lastVisible {
+		if hk.lastOnLayoutGen != v.onLayoutGen && (!hk.firedOnce || bounds != hk.lastBounds || vis != hk.lastVisible) {
+			hk.lastOnLayoutGen = v.onLayoutGen
 			hk.lastBounds = bounds
 			hk.lastVisible = vis
 			hk.firedOnce = true

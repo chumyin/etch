@@ -237,6 +237,7 @@ type View struct {
 	onLayoutScratch     []NodeID
 	scrollOffsetScratch []NodeID
 	layoutGen           uint32
+	onLayoutGen         uint64
 	lastLayoutW         float32
 	lastLayoutH         float32
 	lastCommitScale     float32

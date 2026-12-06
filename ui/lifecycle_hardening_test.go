@@ -237,3 +237,170 @@ func TestScrollCleanupZeroesExprIDs(t *testing.T) {
 		}
 	}
 }
+
+func TestDirectChildStickySpansScrollContent(t *testing.T) {
+	t.Parallel()
+	st := NewScrollState()
+
+	tv, err := NewTestView(func(c *Ctx) {
+		Col(c).Size(Px(100), Px(100)).Bg(Hex(0x000000)).
+			ScrollState(st, ScrollOpts{Axes: ScrollVertical}).
+			Body(func() {
+				// Direct child of Scroll container (parent == scrollID): contentH is 300.
+				Box(c.KeyStr("hdr")).Size(Px(100), Px(20)).Bg(Hex(0x0000ff)).Sticky(StickyTop(0))
+				Box(c).Size(Px(100), Px(280)).Bg(Hex(0x00ff00))
+			})
+	}, TestViewOptions{Width: 100, Height: 100, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatalf("NewTestView: %v", err)
+	}
+	defer tv.Close()
+
+	tv.StepFrame(0)
+	// Scroll to 150 (> viewport height 100): direct child sticky header must remain pinned at Y=0..20.
+	st.ScrollTo(0, 150)
+	tv.StepFrame(16 * time.Millisecond)
+
+	w, _, pix := tv.Readback()
+	topIdx := (10*w + 20) * 4
+	if pix[topIdx+2] < 240 || pix[topIdx+1] > 15 {
+		t.Fatalf("expected direct-child sticky header pinned blue at (20,10) after scroll=150, got rgba=(%d,%d,%d,%d)",
+			pix[topIdx], pix[topIdx+1], pix[topIdx+2], pix[topIdx+3])
+	}
+	bodyIdx := (40*w + 20) * 4
+	if pix[bodyIdx+1] < 240 {
+		t.Fatalf("expected green body below sticky header at (20,40), got rgba=(%d,%d,%d,%d)",
+			pix[bodyIdx], pix[bodyIdx+1], pix[bodyIdx+2], pix[bodyIdx+3])
+	}
+}
+
+func TestAnchorToTracksGPUScrollOnDirtyMotion(t *testing.T) {
+	t.Parallel()
+	st := NewScrollState()
+
+	tv, err := NewTestView(func(c *Ctx) {
+		targetKey := c.KeyStrID("anchor-target")
+		ZStack(c).Size(Px(160), Px(160)).Bg(Hex(0x000000)).Body(func() {
+			Col(c.KeyStr("sc")).Size(Px(100), Px(160)).
+				ScrollState(st, ScrollOpts{Axes: ScrollVertical}).
+				Body(func() {
+					Box(c).Size(Px(100), Px(60)).Bg(Hex(0x111111))
+					Box(c.KeyStr("anchor-target")).Size(Px(40), Px(20)).Bg(Hex(0x0000ff))
+					Box(c).Size(Px(100), Px(200)).Bg(Hex(0x111111))
+				})
+			Box(c.KeyStr("popover")).Size(Px(20), Px(20)).Bg(Hex(0xff0000)).
+				AnchorTo(targetKey, AnchorOpts{Side: AnchorRight, Align: AnchorStart, Offset: 4})
+		})
+	}, TestViewOptions{Width: 160, Height: 160, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatalf("NewTestView: %v", err)
+	}
+	defer tv.Close()
+
+	tv.StepFrame(0)
+	px := func(x, y int) [4]byte {
+		w, _, rgba := tv.Readback()
+		off := (y*w + x) * 4
+		return [4]byte{rgba[off], rgba[off+1], rgba[off+2], rgba[off+3]}
+	}
+	// Target starts at Y=60..80, X=0..40; popover starts at X=44..64, Y=60..80.
+	if got := px(54, 70); got[0] < 240 {
+		t.Fatalf("expected red popover initially at (54,70), got %v", got)
+	}
+
+	genBefore := tv.View.layoutGen
+	st.ScrollTo(0, 40)
+	tv.StepFrame(16 * time.Millisecond)
+
+	if tv.View.layoutGen != genBefore {
+		t.Fatalf("expected 0 Go relayouts on ScrollTo DirtyMotion frame, layoutGen %d -> %d", genBefore, tv.View.layoutGen)
+	}
+	// After scrolling Y by 40, target moves to Y=20..40 and popover must follow to Y=20..40.
+	if got := px(54, 30); got[0] < 240 {
+		t.Fatalf("expected red popover to track scrolled target to (54,30), got %v", got)
+	}
+	if got := px(54, 70); got[0] > 20 {
+		t.Fatalf("expected old popover position (54,70) cleared after scroll, got %v", got)
+	}
+}
+
+func TestNestedResponsiveSettlesInOneFrame(t *testing.T) {
+	t.Parallel()
+	var innerW, innerH float32
+	var innerBuilds int
+
+	tv, err := NewTestView(func(c *Ctx) {
+		Box(c).Size(Px(200), Px(100)).Body(func() {
+			Responsive(c.KeyStr("outer"), func(c *Ctx, ow, oh float32) {
+				if ow <= 0 || oh <= 0 {
+					return
+				}
+				Box(c).Size(Px(ow-40), Px(oh-20)).Body(func() {
+					Responsive(c.KeyStr("inner"), func(c *Ctx, iw, ih float32) {
+						innerBuilds++
+						innerW, innerH = iw, ih
+						Box(c).Fill().Bg(Hex(0x22c55e))
+					})
+				})
+			})
+		})
+	}, TestViewOptions{Width: 200, Height: 100, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatalf("NewTestView: %v", err)
+	}
+	defer tv.Close()
+
+	// Single frame 0 must settle both outer and nested inner Responsive cleanly.
+	tv.StepFrame(0)
+	assertNear(t, "nested inner Responsive width", innerW, 160)
+	assertNear(t, "nested inner Responsive height", innerH, 80)
+	if innerBuilds == 0 {
+		t.Fatal("expected inner Responsive to build in frame 0")
+	}
+}
+
+func TestScrollStateOffsetXAndProgressX(t *testing.T) {
+	t.Parallel()
+	st := NewScrollState()
+
+	tv, err := NewTestView(func(c *Ctx) {
+		ZStack(c).Size(Px(100), Px(60)).Bg(Hex(0x000000)).Body(func() {
+			Row(c.KeyStr("hscroll")).Size(Px(100), Px(60)).
+				ScrollState(st, ScrollOpts{Axes: ScrollHorizontal}).
+				Body(func() {
+					Box(c).Size(Px(300), Px(60)).Bg(Hex(0x1e293b))
+				})
+			// Knob moves X from 0 -> 80 via ProgressX (maxX = 200), while second indicator uses OffsetX*0.25.
+			Box(c.KeyStr("progKnob")).Pos(0, 10).Size(Px(10), Px(10)).
+				TranslateX(st.ProgressX(c).Mul(c, 80)).Bg(Hex(0xff0000))
+			Box(c.KeyStr("offKnob")).Pos(0, 35).Size(Px(10), Px(10)).
+				TranslateX(st.OffsetX(c).Mul(c, 0.25)).Bg(Hex(0x00ff00))
+		})
+	}, TestViewOptions{Width: 100, Height: 60, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatalf("NewTestView: %v", err)
+	}
+	defer tv.Close()
+
+	tv.StepFrame(0)
+	genBefore := tv.View.layoutGen
+
+	// Scroll halfway horizontally (100 of 200 maxX): ProgressX=0.5 -> x=40, OffsetX*0.25 -> x=25.
+	st.ScrollTo(100, 0)
+	tv.StepFrame(16 * time.Millisecond)
+	if tv.View.layoutGen != genBefore {
+		t.Fatalf("expected 0 Go relayouts driving ProgressX/OffsetX, layoutGen %d -> %d", genBefore, tv.View.layoutGen)
+	}
+
+	w, _, pix := tv.Readback()
+	progIdx := (15*w + 45) * 4
+	if pix[progIdx] < 240 {
+		t.Fatalf("expected red ProgressX knob centered near x=45, y=15, got rgba=(%d,%d,%d,%d)",
+			pix[progIdx], pix[progIdx+1], pix[progIdx+2], pix[progIdx+3])
+	}
+	offIdx := (40*w + 30) * 4
+	if pix[offIdx+1] < 240 {
+		t.Fatalf("expected green OffsetX knob centered near x=30, y=40, got rgba=(%d,%d,%d,%d)",
+			pix[offIdx], pix[offIdx+1], pix[offIdx+2], pix[offIdx+3])
+	}
+}

@@ -179,6 +179,14 @@ func (v *View) syncStickyLinks(id NodeID, sx, sy float32) {
 		parent = scrollID
 	}
 	parentW, parentH := v.nodes[parent].rect[2], v.nodes[parent].rect[3]
+	if parent == scrollID {
+		if cs.contentW > parentW {
+			parentW = cs.contentW
+		}
+		if cs.contentH > parentH {
+			parentH = cs.contentH
+		}
+	}
 	var pInsets Edge
 	if v.nodes[parent].coldLayout != 0 || v.nodes[parent].coldPaint != 0 {
 		pInsets = v.nodeContentInsets(parent, v.effectiveDir(parent) == DirRTL)
@@ -282,4 +290,32 @@ func (v *View) syncStickyLinks(id NodeID, sx, sy float32) {
 		st.linkX = 0
 	}
 	_ = scene.LayerVisible
+}
+
+func (v *View) markDescendantStickiesDirty(scrollID NodeID) {
+	if scrollID == 0 || int(scrollID) >= len(v.nodes) || len(v.coldStickies) <= 1 {
+		return
+	}
+	for ch := v.nodes[scrollID].firstChild; ch != 0; ch = v.nodes[ch].nextSibling {
+		v.markDescendantStickiesDirtyWalk(ch)
+	}
+}
+
+func (v *View) markDescendantStickiesDirtyWalk(id NodeID) {
+	n := &v.nodes[id]
+	if !n.isAlive() {
+		return
+	}
+	if n.coldLayout != 0 {
+		cl := &v.coldLayouts[n.coldLayout]
+		if cl.stickyIdx != 0 && v.coldStickies[cl.stickyIdx].flags&stickyActive != 0 {
+			v.markNodeDirty(id, nodeDirtyCommit)
+		}
+	}
+	if n.layoutFlags&layoutFlagScroll != 0 {
+		return
+	}
+	for ch := n.firstChild; ch != 0; ch = v.nodes[ch].nextSibling {
+		v.markDescendantStickiesDirtyWalk(ch)
+	}
 }

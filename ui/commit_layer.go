@@ -756,7 +756,7 @@ func (v *View) floatUsesLink(f Float) bool {
 		return false
 	}
 	switch fe.kind {
-	case floatExprState, floatExprLerp, floatExprScrollY, floatExprScrollProgressY, floatExprLook, floatExprOp:
+	case floatExprState, floatExprLerp, floatExprScrollX, floatExprScrollProgressX, floatExprScrollY, floatExprScrollProgressY, floatExprLook, floatExprOp:
 		return true
 	}
 	return false
@@ -831,7 +831,7 @@ func (v *View) attachFloatLink(cl *coldLayer, lb binding.LayerBindingID, kind bi
 			ll.links[ll.linkCount] = lk
 			ll.linkCount++
 		}
-	case floatExprScrollY, floatExprScrollProgressY, floatExprLook, floatExprOp:
+	case floatExprScrollX, floatExprScrollProgressX, floatExprScrollY, floatExprScrollProgressY, floatExprLook, floatExprOp:
 		ll := v.allocColdLayerLinks(cl)
 		addExpr := func(id binding.ExprID) {
 			if id != 0 && int(ll.exprCount) < len(ll.exprs) {
