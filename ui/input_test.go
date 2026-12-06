@@ -531,6 +531,99 @@ func TestClickReliabilityMovementChildrenAndDropTarget(t *testing.T) {
 	}
 }
 
+func TestInputPointerLookUpAndSurfaceCommand(t *testing.T) {
+	var (
+		lookupLocalX float32
+		lookupLocalY float32
+		lookupHits   int
+		cmds         []string
+		parentCmds   []string
+	)
+	tv, err := NewTestView(func(c *Ctx) {
+		Col(c.KeyStr("root")).
+			Size(Px(300), Px(200)).
+			PadAll(20).
+			Input(Input{
+				OnCommand: func(ev *InputEvent) {
+					parentCmds = append(parentCmds, "parent:"+ev.Text)
+					ev.StopPropagation()
+				},
+				OnCommandEnabled: func(ev *InputEvent) {
+					if ev.Text == "selectAll" {
+						ev.StopPropagation()
+					}
+				},
+			}).
+			Body(func() {
+				Box(c.KeyStr("editor")).
+					Size(Px(160), Px(80)).
+					Focusable().
+					Input(Input{
+						OnPointerLookUp: func(ev *InputEvent) {
+							lookupHits++
+							lookupLocalX = ev.LocalX
+							lookupLocalY = ev.LocalY
+							ev.StopPropagation()
+						},
+						OnCommand: func(ev *InputEvent) {
+							cmds = append(cmds, ev.Text)
+							if ev.Text == "copy" {
+								ev.StopPropagation()
+							}
+						},
+						OnCommandEnabled: func(ev *InputEvent) {
+							if ev.Text == "copy" {
+								ev.StopPropagation()
+							}
+						},
+					})
+			})
+	}, TestViewOptions{Width: 300, Height: 200, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatalf("NewTestView: %v", err)
+	}
+	defer tv.Close()
+	tv.StepFrame(0)
+
+	// PointerLookUp hits editor at window (50, 45) -> local (30, 25).
+	out := tv.SendEvent(input.SurfaceEvent{Kind: input.PointerLookUp, X: 50, Y: 45})
+	if out != input.OutcomeHandled || lookupHits != 1 {
+		t.Fatalf("PointerLookUp inside editor: out=%v hits=%d, want Handled/1", out, lookupHits)
+	}
+	if lookupLocalX != 30 || lookupLocalY != 25 {
+		t.Fatalf("PointerLookUp local coords = (%v,%v), want (30,25)", lookupLocalX, lookupLocalY)
+	}
+	if outMiss := tv.SendEvent(input.SurfaceEvent{Kind: input.PointerLookUp, X: 260, Y: 180}); outMiss != input.OutcomeIgnored {
+		t.Fatalf("PointerLookUp miss = %v, want OutcomeIgnored", outMiss)
+	}
+
+	// Click to focus editor and test SurfaceCommand + SurfaceCommandEnabled bubbling.
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 50, Y: 45, Button: 0, Buttons: 1, Pointer: input.PointerMouse})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 50, Y: 45, Button: 0, Buttons: 0, Pointer: input.PointerMouse})
+	tv.StepFrame(16 * time.Millisecond)
+	if got := tv.SendEvent(input.SurfaceEvent{Kind: input.SurfaceCommandEnabled, Text: "copy"}); got != input.OutcomeHandled {
+		t.Fatalf("SurfaceCommandEnabled(copy) = %v, want OutcomeHandled", got)
+	}
+	if got := tv.SendEvent(input.SurfaceEvent{Kind: input.SurfaceCommandEnabled, Text: "selectAll"}); got != input.OutcomeHandled {
+		t.Fatalf("SurfaceCommandEnabled(selectAll) bubbled = %v, want OutcomeHandled", got)
+	}
+	if got := tv.SendEvent(input.SurfaceEvent{Kind: input.SurfaceCommandEnabled, Text: "undo"}); got != input.OutcomeIgnored {
+		t.Fatalf("SurfaceCommandEnabled(undo) = %v, want OutcomeIgnored", got)
+	}
+	if got := tv.SendEvent(input.SurfaceEvent{Kind: input.SurfaceCommand, Text: "copy"}); got != input.OutcomeHandled {
+		t.Fatalf("SurfaceCommand(copy) = %v, want OutcomeHandled", got)
+	}
+	if len(cmds) != 1 || cmds[0] != "copy" || len(parentCmds) != 0 {
+		t.Fatalf("after handled copy: cmds=%v parentCmds=%v", cmds, parentCmds)
+	}
+	if got := tv.SendEvent(input.SurfaceEvent{Kind: input.SurfaceCommand, Text: "paste"}); got != input.OutcomeHandled {
+		t.Fatalf("SurfaceCommand(paste) bubbled = %v, want OutcomeHandled", got)
+	}
+	if len(cmds) != 2 || cmds[1] != "paste" || len(parentCmds) != 1 || parentCmds[0] != "parent:paste" {
+		t.Fatalf("after bubbled paste: cmds=%v parentCmds=%v", cmds, parentCmds)
+	}
+}
+
 func equalStringSlices(a, b []string) bool {
 	if len(a) != len(b) {
 		return false

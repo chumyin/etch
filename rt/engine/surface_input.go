@@ -236,7 +236,7 @@ func (s *Surface) DispatchEvent(ev input.SurfaceEvent) input.EventOutcome {
 func isPointerOrBlurEvent(k driver.SurfaceEventKind) bool {
 	switch k {
 	case driver.PointerMove, driver.PointerDown, driver.PointerUp,
-		driver.PointerScroll, driver.PointerLeave, driver.PointerCancel, driver.SurfaceBlur:
+		driver.PointerScroll, driver.PointerLookUp, driver.PointerLeave, driver.PointerCancel, driver.SurfaceBlur:
 		return true
 	default:
 		return false

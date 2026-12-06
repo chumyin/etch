@@ -113,13 +113,16 @@ type Input struct {
 	OnPointerMove   func(*InputEvent)
 	OnPointerUp     func(*InputEvent)
 	OnPointerCancel func(*InputEvent)
-	OnClick         func(*InputEvent)
-	OnPointerHover  func(entered bool, ev *InputEvent)
-	OnLayoutHover   func(entered bool, ev *InputEvent)
-	OnScroll        func(*InputEvent)
-	OnKeyDown       func(*InputEvent)
-	OnKeyUp         func(*InputEvent)
-	OnTextInput     func(*InputEvent)
+	OnClick          func(*InputEvent)
+	OnPointerHover   func(entered bool, ev *InputEvent)
+	OnLayoutHover    func(entered bool, ev *InputEvent)
+	OnScroll         func(*InputEvent)
+	OnPointerLookUp  func(*InputEvent)
+	OnKeyDown        func(*InputEvent)
+	OnKeyUp          func(*InputEvent)
+	OnTextInput      func(*InputEvent)
+	OnCommand        func(*InputEvent)
+	OnCommandEnabled func(*InputEvent)
 	HitSlop         Edge
 	Opaque          bool
 	PassThrough     bool
@@ -442,7 +445,8 @@ func (in *nodeInteract) wantsPointerHandler() bool {
 	inp := &in.input
 	return inp.OnCapture != nil || inp.OnPointerDown != nil || inp.OnPointerMove != nil ||
 		inp.OnPointerUp != nil || inp.OnPointerCancel != nil || inp.OnClick != nil ||
-		inp.OnPointerHover != nil || inp.OnLayoutHover != nil || inp.OnScroll != nil
+		inp.OnPointerHover != nil || inp.OnLayoutHover != nil || inp.OnScroll != nil ||
+		inp.OnPointerLookUp != nil
 }
 
 func (in *nodeInteract) wantsHitRegion() bool {
@@ -450,7 +454,8 @@ func (in *nodeInteract) wantsHitRegion() bool {
 		in.passThrough || in.preserveFocus || in.focusable || in.hasDropTarget ||
 		in.input.CustomHit != nil ||
 		in.input.OnLayoutHover != nil || in.input.OnKeyDown != nil || in.onKeyDown != nil ||
-		in.input.OnKeyUp != nil || in.input.OnTextInput != nil
+		in.input.OnKeyUp != nil || in.input.OnTextInput != nil ||
+		in.input.OnCommand != nil || in.input.OnCommandEnabled != nil
 }
 
 func (v *View) setNodeInput(id NodeID, inp Input) {

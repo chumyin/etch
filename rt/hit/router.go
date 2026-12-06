@@ -305,6 +305,15 @@ func (r *Router) HandleEvent(ev input.SurfaceEvent, idx *Index, plan *scene.Fram
 	case input.PointerScroll:
 		r.handlePointerScroll(ev, idx, plan, viewport, mot, &res)
 
+	case input.PointerLookUp:
+		if idx != nil {
+			if hits := r.queryModalHits(idx, plan, viewport, ev.X, ev.Y); len(hits) > 0 {
+				res.Hit = hits[0]
+				res.HasHit = true
+				res.NeedsL2 = hitsAnyHandler(hits)
+			}
+		}
+
 	case input.SurfaceBlur:
 		r.clearPress(tbl, mot, &res)
 		r.setHoverChain(nil, tbl, mot, &res)

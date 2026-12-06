@@ -72,12 +72,18 @@ func (in *nodeInteract) hasBubbleHandlerFor(kind input.SurfaceEventKind) bool {
 		return in.input.OnPointerCancel != nil
 	case input.PointerScroll:
 		return in.input.OnScroll != nil
+	case input.PointerLookUp:
+		return in.input.OnPointerLookUp != nil
 	case input.KeyPressed:
 		return in.onKeyDown != nil || in.input.OnKeyDown != nil
 	case input.KeyReleased:
 		return in.input.OnKeyUp != nil
 	case input.TextInput:
 		return in.input.OnTextInput != nil
+	case input.SurfaceCommand:
+		return in.input.OnCommand != nil
+	case input.SurfaceCommandEnabled:
+		return in.input.OnCommandEnabled != nil
 	default:
 		return true
 	}
@@ -93,7 +99,7 @@ func (v *View) dispatchInputPath(target NodeID, ev input.SurfaceEvent, invoke fu
 	ie, slot := v.borrowInputEvent()
 	v.fillInputEventBase(ie, ev, target)
 	needLocal := ev.Kind == input.PointerMove || ev.Kind == input.PointerDown ||
-		ev.Kind == input.PointerUp || ev.Kind == input.PointerScroll || ev.Kind == input.PointerCancel
+		ev.Kind == input.PointerUp || ev.Kind == input.PointerScroll || ev.Kind == input.PointerLookUp || ev.Kind == input.PointerCancel
 
 	// Capture phase: root -> target.
 	ie.Phase = PhaseCapture
@@ -485,6 +491,23 @@ func (v *View) onEvent(s *engine.Surface, ev input.SurfaceEvent) input.EventOutc
 			return input.OutcomeHandled
 		}
 
+	case input.PointerLookUp:
+		if !lh.HasHit {
+			return input.OutcomeIgnored
+		}
+		target := v.hitTargetNode(lh.Hit)
+		if target == 0 {
+			return input.OutcomeIgnored
+		}
+		handled, _ := v.dispatchInputPath(target, ev, func(in *nodeInteract, ie *InputEvent) {
+			if in.input.OnPointerLookUp != nil {
+				in.input.OnPointerLookUp(ie)
+			}
+		})
+		if handled {
+			return input.OutcomeHandled
+		}
+
 	case input.KeyPressed:
 		v.suppressNextTextInput = false
 		target := v.defaultKeyTarget(s)
@@ -569,6 +592,32 @@ func (v *View) onEvent(s *engine.Surface, ev input.SurfaceEvent) input.EventOutc
 		v.suppressNextTextInput = false
 		if v.handleTextCompositionIME(ev) {
 			return input.OutcomeTextInput
+		}
+
+	case input.SurfaceCommand:
+		target := v.defaultKeyTarget(s)
+		if target != 0 {
+			handled, _ := v.dispatchInputPath(target, ev, func(in *nodeInteract, ie *InputEvent) {
+				if in.input.OnCommand != nil {
+					in.input.OnCommand(ie)
+				}
+			})
+			if handled {
+				return input.OutcomeHandled
+			}
+		}
+
+	case input.SurfaceCommandEnabled:
+		target := v.defaultKeyTarget(s)
+		if target != 0 {
+			handled, _ := v.dispatchInputPath(target, ev, func(in *nodeInteract, ie *InputEvent) {
+				if in.input.OnCommandEnabled != nil {
+					in.input.OnCommandEnabled(ie)
+				}
+			})
+			if handled {
+				return input.OutcomeHandled
+			}
 		}
 
 	case input.AccessAction:
