@@ -741,6 +741,25 @@ func (h Handle) TextAlign(a TextAlign) Handle {
 	return h
 }
 
+// FontFeatures sets OpenType features (comma-separated, e.g. "tnum") on a text node.
+func (h Handle) FontFeatures(features string) Handle {
+	if h.id != 0 {
+		v := h.c.v
+		nd := &v.nodes[h.id]
+		if nd.kind == nodeText {
+			ct := v.allocColdText(nd)
+			style := v.textStyleEntry(ct).style
+			if style.Features != features {
+				style.Features = features
+				v.setColdTextStyle(ct, style)
+				ct.invalidate()
+				v.markNodeDirty(h.id, nodeDirtyLayout|nodeDirtyCommit)
+			}
+		}
+	}
+	return h
+}
+
 func (h Handle) Pos(x, y float32) Handle {
 	if h.id != 0 {
 		v := h.c.v

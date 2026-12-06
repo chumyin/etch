@@ -369,3 +369,39 @@ func TestDeriveOrdinalKeyParity(t *testing.T) {
 		}
 	}
 }
+
+func TestHandleFontFeatures(t *testing.T) {
+	t.Parallel()
+	useTnum := NewState(false)
+	var lblKey NodeKey
+	tv, err := NewTestView(func(c *Ctx) {
+		st := text.Style{Family: "system-ui", Size: 14}
+		lbl := Text(c.KeyStr("lbl"), "12345", st)
+		if useTnum.Get(c) {
+			lbl.FontFeatures("tnum")
+		}
+		lblKey = lbl.Key()
+	}, TestViewOptions{Width: 200, Height: 60, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatalf("NewTestView: %v", err)
+	}
+	defer tv.Close()
+	tv.StepFrame(0)
+
+	checkFeatures := func(want string) {
+		t.Helper()
+		id := tv.View.findNodeByKey(lblKey)
+		if id == 0 {
+			t.Fatalf("node %v not found", lblKey)
+		}
+		ct := tv.View.allocColdText(&tv.View.nodes[id])
+		if got := tv.View.textStyleEntry(ct).style.Features; got != want {
+			t.Fatalf("text style Features = %q, want %q", got, want)
+		}
+	}
+	checkFeatures("")
+
+	useTnum.Set(true)
+	tv.StepFrame(8 * time.Millisecond)
+	checkFeatures("tnum")
+}
