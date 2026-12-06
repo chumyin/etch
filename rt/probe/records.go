@@ -123,20 +123,29 @@ func SpanTagName(tag SpanTag) string {
 
 // RecordInput appends rec into the bounded input/hit ring when MaskInput is enabled.
 func (r *Recorder) RecordInput(rec InputRecord) {
-	if r == nil || !r.Has(MaskInput) {
+	wantRing := r.Has(MaskInput)
+	hasObs := r.hasInputObservers()
+	if !wantRing && !hasObs {
 		return
 	}
 	r.mu.Lock()
-	if r.Has(MaskInput) {
-		st := r.ensureStoreLocked()
+	wantRing = r.Has(MaskInput)
+	hasObs = r.hasInputObservers()
+	if wantRing || hasObs {
 		rec.Seq = r.seq.Add(1)
-		st.inputRing[st.inputHead] = rec
-		st.inputHead = (st.inputHead + 1) & (inputRingCap - 1)
-		if st.inputCount < inputRingCap {
-			st.inputCount++
+		if wantRing {
+			st := r.ensureStoreLocked()
+			st.inputRing[st.inputHead] = rec
+			st.inputHead = (st.inputHead + 1) & (inputRingCap - 1)
+			if st.inputCount < inputRingCap {
+				st.inputCount++
+			}
 		}
 	}
 	r.mu.Unlock()
+	if hasObs {
+		r.notifyInput(rec)
+	}
 }
 
 // RecentInputs appends buffered InputRecords with Seq > sinceSeq in chronological order.

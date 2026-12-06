@@ -369,6 +369,13 @@ type Recorder struct {
 	overlayNextID uint64
 	overlayHooks  []overlayListener
 
+	// Live atomic-gated event observers (nil snapshot & 0 mask when idle).
+	obsMask   atomic.Uint32
+	obs       atomic.Pointer[observerSnapshot]
+	obsMu     sync.Mutex
+	obsNextID uint64
+	obsList   []registeredObserver
+
 	// T2 Dashcam trigger state (0 allocs once armed; nil incident when clear).
 	trigState    atomic.Uint32
 	trigSpec     TriggerSpec
@@ -401,12 +408,12 @@ func NewRecorderMask(m Mask) *Recorder {
 	return r
 }
 
-// Mask returns the active telemetry Mask (combining local and global masks).
+// Mask returns the active telemetry Mask (combining local, global, and observer masks).
 func (r *Recorder) Mask() Mask {
 	if r == nil {
 		return MaskOff
 	}
-	return Mask(r.mask.Load() | globalMask.Load())
+	return Mask(r.mask.Load() | globalMask.Load() | r.obsMask.Load())
 }
 
 // Has reports whether any bit in bits is active on r.
@@ -631,17 +638,19 @@ func (r *Recorder) ensureStoreLocked() *probeStore {
 func (r *Recorder) Record(rec FrameRecord) {
 	m := r.Mask()
 	capturing := r != nil && r.captureActive.Load()
-	if m&(MaskFrame|MaskPhases|MaskJank|MaskAttribution|MaskGPU|MaskMemory) == 0 && !capturing {
+	hasObs := r.hasFrameObservers()
+	if m&(MaskFrame|MaskPhases|MaskJank|MaskAttribution|MaskGPU|MaskMemory) == 0 && !capturing && !hasObs {
 		return
 	}
 	r.mu.Lock()
 	m = r.Mask()
 	capturing = r.captureActive.Load()
-	if m&(MaskFrame|MaskPhases|MaskJank|MaskAttribution|MaskGPU|MaskMemory) == 0 && !capturing {
+	hasObs = r.hasFrameObservers()
+	wantRing := m&(MaskFrame|MaskPhases|MaskJank|MaskAttribution|MaskGPU|MaskMemory) != 0 || capturing
+	if !wantRing && !hasObs {
 		r.mu.Unlock()
 		return
 	}
-	st := r.ensureStoreLocked()
 	rec.Seq = r.seq.Add(1)
 	n := r.frames.Add(1)
 	if rec.Frame == 0 {
@@ -650,68 +659,85 @@ func (r *Recorder) Record(rec FrameRecord) {
 	if rec.RootRebuild {
 		r.rootRebuilds.Add(1)
 	}
-	if m&MaskAttribution != 0 && rec.DirtyMask != 0 {
-		for b := range 8 {
-			if rec.DirtyMask&(1<<b) != 0 {
-				r.dirtyHist[b].Add(1)
+	if wantRing {
+		st := r.ensureStoreLocked()
+		if m&MaskAttribution != 0 && rec.DirtyMask != 0 {
+			for b := range 8 {
+				if rec.DirtyMask&(1<<b) != 0 {
+					r.dirtyHist[b].Add(1)
+				}
 			}
 		}
-	}
-	isJank := false
-	if m&MaskJank != 0 && rec.Flags&FrameFlagColdResume == 0 {
-		budget := time.Duration(r.jankBudgetNS.Load())
-		if budget <= 0 {
-			budget = rec.FrameBudget
-		}
-		if budget <= 0 {
-			budget = defaultJankBudget
-		}
-		if rec.Total > budget || rec.Skipped {
-			isJank = true
-			rec.Flags |= FrameFlagJank
-			r.jankTotal.Add(1)
-			st.jankRing[st.jankHead] = rec
-			st.jankHead = (st.jankHead + 1) & (jankRingCap - 1)
-			if st.jankCount < jankRingCap {
-				st.jankCount++
+		isJank := false
+		if m&MaskJank != 0 && rec.Flags&FrameFlagColdResume == 0 {
+			budget := time.Duration(r.jankBudgetNS.Load())
+			if budget <= 0 {
+				budget = rec.FrameBudget
+			}
+			if budget <= 0 {
+				budget = defaultJankBudget
+			}
+			if rec.Total > budget || rec.Skipped {
+				isJank = true
+				rec.Flags |= FrameFlagJank
+				r.jankTotal.Add(1)
+				st.jankRing[st.jankHead] = rec
+				st.jankHead = (st.jankHead + 1) & (jankRingCap - 1)
+				if st.jankCount < jankRingCap {
+					st.jankCount++
+				}
 			}
 		}
-	}
-	foldBucketLocked(st, &rec, isJank)
-	st.ring[st.head] = rec
-	st.head = (st.head + 1) & (ringCap - 1)
-	if st.count < ringCap {
-		st.count++
-	}
-	if capturing {
-		r.recordCaptureLocked(rec)
-	}
-	if r.trigState.Load() != uint32(TriggerDisarmed) {
-		r.stepTriggerLocked(st, &rec, isJank)
+		foldBucketLocked(st, &rec, isJank)
+		st.ring[st.head] = rec
+		st.head = (st.head + 1) & (ringCap - 1)
+		if st.count < ringCap {
+			st.count++
+		}
+		if capturing {
+			r.recordCaptureLocked(rec)
+		}
+		if r.trigState.Load() != uint32(TriggerDisarmed) {
+			r.stepTriggerLocked(st, &rec, isJank)
+		}
 	}
 	r.mu.Unlock()
+	if hasObs {
+		r.notifyFrame(rec)
+	}
 }
 
 // RecordScope pushes a scope rebuild attribution event if MaskAttribution is enabled.
 func (r *Recorder) RecordScope(frame uint64, scopeID uint32, reason AttributionReason) {
-	if !r.Has(MaskAttribution) {
+	wantRing := r.Has(MaskAttribution)
+	hasObs := r.hasScopeObservers()
+	if !wantRing && !hasObs {
 		return
 	}
+	var attr ScopeAttribution
 	r.mu.Lock()
-	if r.Has(MaskAttribution) {
-		st := r.ensureStoreLocked()
-		st.attrRing[st.attrHead] = ScopeAttribution{
+	wantRing = r.Has(MaskAttribution)
+	hasObs = r.hasScopeObservers()
+	if wantRing || hasObs {
+		attr = ScopeAttribution{
 			Seq:     r.seq.Add(1),
 			Frame:   frame,
 			ScopeID: scopeID,
 			Reason:  reason,
 		}
-		st.attrHead = (st.attrHead + 1) & (ringCap - 1)
-		if st.attrCount < ringCap {
-			st.attrCount++
+		if wantRing {
+			st := r.ensureStoreLocked()
+			st.attrRing[st.attrHead] = attr
+			st.attrHead = (st.attrHead + 1) & (ringCap - 1)
+			if st.attrCount < ringCap {
+				st.attrCount++
+			}
 		}
 	}
 	r.mu.Unlock()
+	if hasObs {
+		r.notifyScope(attr)
+	}
 }
 
 // Reset clears all buffered samples, histograms, and counters while retaining ring storage
