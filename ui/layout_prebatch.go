@@ -8,7 +8,7 @@ import (
 const (
 	uiPreLayoutMinChildren = 12
 	uiPreLayoutMaxDepth    = 12
-	uiPreLayoutMaxCollect  = 256
+	uiPreLayoutMaxCollect  = 512
 )
 
 func (v *View) canPreLayoutText() bool {
@@ -130,9 +130,10 @@ func (v *View) collectNodeTexts(id NodeID, availW float32, parentRTL bool, depth
 	maxW := float32(math.MaxFloat32)
 	var minW float32
 	if n.coldLayout != 0 && v.coldLayouts[n.coldLayout].extraIdx != 0 {
-		minW, maxW, _, _, _ = v.sizeLimits(id, availW, math.MaxFloat32)
+		limitAvailW := max(availW, 0)
+		minW, maxW, _, _, _ = v.sizeLimits(id, limitAvailW, math.MaxFloat32)
 	}
-	szW := n.sizeAt(0)
+	szW := v.effectiveAxis(id, 0)
 	if n.kind == nodeText {
 		if n.coldText == 0 {
 			return
@@ -144,9 +145,13 @@ func (v *View) collectNodeTexts(id NodeID, availW float32, parentRTL bool, depth
 		noWrap := v.textStyleEntry(ct).opts.NoWrap
 		var w float32
 		if !noWrap {
+			if availW < 0 && szW.Kind != SizeFixed {
+				// Width depends on an unsolved flex/shrink/hug sibling; let real Layout measure once.
+				return
+			}
 			textAvailW := max(availW, 0)
-			if szW.Kind == SizeFixed || szW.Kind == SizePercent {
-				textAvailW = min(max(resolveAxis(szW, availW, false), minW), maxW)
+			if szW.Kind == SizeFixed || (szW.Kind == SizePercent && availW >= 0) {
+				textAvailW = min(max(resolveAxis(szW, max(availW, 0), false), minW), maxW)
 			} else if maxW < textAvailW {
 				textAvailW = maxW
 			}
@@ -173,19 +178,136 @@ func (v *View) collectNodeTexts(id NodeID, availW float32, parentRTL bool, depth
 		return
 	}
 
-	innerW := max(min(availW, maxW)-insets.Left-insets.Right, 0)
-	if szW.Kind == SizeFixed || szW.Kind == SizePercent {
-		nodeW := min(max(resolveAxis(szW, availW, false), minW), maxW)
+	innerW := float32(-1)
+	switch szW.Kind {
+	case SizeFixed:
+		nodeW := min(max(resolveAxis(szW, 0, false), minW), maxW)
 		innerW = max(nodeW-insets.Left-insets.Right, 0)
+	case SizePercent:
+		if availW >= 0 {
+			nodeW := min(max(resolveAxis(szW, availW, false), minW), maxW)
+			innerW = max(nodeW-insets.Left-insets.Right, 0)
+		}
+	default:
+		if availW >= 0 {
+			innerW = max(min(availW, maxW)-insets.Left-insets.Right, 0)
+		}
+	}
+	if n.kind == nodeRow {
+		v.collectRowChildTexts(n, innerW, rtl, depth)
+		return
 	}
 	for ch := n.firstChild; ch != 0; ch = v.nodes[ch].nextSibling {
 		cn := &v.nodes[ch]
 		if cn.isFloat() {
 			continue
 		}
-		cw := innerW
-		if n.kind == nodeRow && cn.sizeAt(0).Kind == SizeHug {
+		v.collectNodeTexts(ch, innerW, rtl, depth+1)
+	}
+}
+
+func (v *View) collectRowChildTexts(n *hotNode, innerW float32, rtl bool, depth int) {
+	if innerW <= 0 {
+		for ch := n.firstChild; ch != 0; ch = v.nodes[ch].nextSibling {
+			cn := &v.nodes[ch]
+			if cn.isCollapsed() || cn.isFloat() {
+				continue
+			}
+			cw := innerW
+			if v.effectiveAxis(ch, 0).Kind == SizeHug {
+				cw = 0
+			}
+			v.collectNodeTexts(ch, cw, rtl, depth+1)
+		}
+		return
+	}
+	var fixedW, totalFlex float32
+	flowCnt := 0
+	hasHug := false
+	hasShrink := false
+	hasMaxClamp := false
+	for ch := n.firstChild; ch != 0; ch = v.nodes[ch].nextSibling {
+		cn := &v.nodes[ch]
+		if cn.isCollapsed() || cn.isFloat() {
+			continue
+		}
+		flowCnt++
+		var cMinW float32
+		cMaxW := float32(math.MaxFloat32)
+		if cn.coldLayout != 0 && v.coldLayouts[cn.coldLayout].extraIdx != 0 {
+			cMinW, cMaxW, _, _, _ = v.sizeLimits(ch, innerW, math.MaxFloat32)
+		}
+		var shrinkW float32
+		if s, ok := cn.shrinkInline(); ok {
+			shrinkW = s
+		} else if cn.coldLayout != 0 {
+			shrinkW = v.nodeShrinkWeight(ch)
+		}
+		if shrinkW > 0 {
+			hasShrink = true
+		}
+		cSz := v.effectiveAxis(ch, 0)
+		switch cSz.Kind {
+		case SizeFill:
+			totalFlex += cSz.Val
+			fixedW += cMinW
+			if cMaxW < float32(math.MaxFloat32)*0.5 {
+				hasMaxClamp = true
+			}
+		case SizeFixed, SizePercent:
+			fixedW += min(max(resolveAxis(cSz, innerW, false), cMinW), cMaxW)
+		default:
+			// Empty leaf nodes contribute 0 intrinsic width; populated Hug/Auto siblings make flex shares uncertain.
+			if !(cn.firstChild == 0 && cn.coldLayout == 0 && cn.coldPaint == 0 && cn.layoutFlags == 0 &&
+				cn.kind != nodeText && cn.kind != nodeScope) {
+				hasHug = true
+			}
+		}
+	}
+	var rowGap float32
+	if n.coldLayout != 0 {
+		rowGap = v.coldLayouts[n.coldLayout].gap[0]
+	}
+	totalGaps := float32(0)
+	if flowCnt > 1 && rowGap > 0 {
+		totalGaps = rowGap * float32(flowCnt-1)
+	}
+	remW := innerW - fixedW - totalGaps
+	for ch := n.firstChild; ch != 0; ch = v.nodes[ch].nextSibling {
+		cn := &v.nodes[ch]
+		if cn.isCollapsed() || cn.isFloat() {
+			continue
+		}
+		var cMinW float32
+		cMaxW := float32(math.MaxFloat32)
+		if cn.coldLayout != 0 && v.coldLayouts[cn.coldLayout].extraIdx != 0 {
+			cMinW, cMaxW, _, _, _ = v.sizeLimits(ch, innerW, math.MaxFloat32)
+		}
+		cSz := v.effectiveAxis(ch, 0)
+		var cw float32
+		switch cSz.Kind {
+		case SizeFill:
+			if !hasHug && !hasMaxClamp && totalFlex > 0 && remW > 1e-4 {
+				cw = min(max(cMinW+remW*(cSz.Val/totalFlex), cMinW), cMaxW)
+			} else if !hasHug && remW >= 0 && remW <= 1e-4 && !hasShrink {
+				cw = cMinW
+			} else {
+				cw = -1
+			}
+		case SizeFixed, SizePercent:
+			fixed := min(max(resolveAxis(cSz, innerW, false), cMinW), cMaxW)
+			if hasShrink && remW < -1e-4 {
+				cw = -1
+			} else {
+				cw = fixed
+			}
+		case SizeHug:
 			cw = 0
+		default:
+			cw = innerW
+			if hasHug || (hasShrink && remW < -1e-4) {
+				cw = -1
+			}
 		}
 		v.collectNodeTexts(ch, cw, rtl, depth+1)
 	}

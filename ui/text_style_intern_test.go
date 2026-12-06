@@ -179,3 +179,43 @@ func TestTextPreLayoutScrollAndMultiScriptCacheParity(t *testing.T) {
 		t.Fatalf("LayoutsMade = %d, want %d (no duplicate layout/commit shaping)", got, len(samples))
 	}
 }
+
+func TestTextPreLayoutFlexRowWrappedCacheParity(t *testing.T) {
+	t.Parallel()
+	const count = 20
+	bodies := make([]string, count)
+	for i := range count {
+		if i%2 == 0 {
+			bodies[i] = fmt.Sprintf("Message %d: We reviewed the latency regression report and verified multi-line wrapping inside the flex column without extra shaping.", i)
+		} else {
+			bodies[i] = fmt.Sprintf("消息 %d：我们排查了消息列表冷切换时的多行自动换行缓存命中情况，确保固定头像与间距后的弹性列宽度一致。", i)
+		}
+	}
+
+	tv, err := NewTestView(func(c *Ctx) {
+		st := text.Style{Family: "system-ui", Size: 13}
+		Col(c.KeyStr("root")).W(Px(600)).H(Hug).PadAll(12).Gap(8).Body(func() {
+			for i := range count {
+				Row(c.KeyStr(fmt.Sprintf("msg-%d", i))).
+					Size(Fill, Hug).
+					PadXY(12, 10).
+					Gap(12).
+					Body(func() {
+						Box(c).Size(Px(36), Px(36))
+						Col(c).Size(Flex(1), Hug).MinW(Px(0)).Body(func() {
+							Text(c, bodies[i], st)
+						})
+					})
+			}
+		})
+	}, TestViewOptions{Width: 620, Height: 800, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatalf("NewTestView: %v", err)
+	}
+	defer tv.Close()
+
+	tv.StepFrame(0)
+	if got := tv.View.rt.Text.LayoutsMade(); got != count {
+		t.Fatalf("LayoutsMade = %d, want %d (flex sibling wrapped text shaped twice)", got, count)
+	}
+}
