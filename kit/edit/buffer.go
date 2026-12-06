@@ -51,8 +51,10 @@ type TextBuffer struct {
 	caret    int
 	affinity text.Affinity
 
-	marked    input.TextRange
-	hasMarked bool
+	marked         input.TextRange
+	hasMarked      bool
+	preMarkSnap    undoSnapshot
+	hasPreMarkSnap bool
 
 	preferredX    float32
 	hasPreferredX bool
@@ -352,6 +354,8 @@ func (b *TextBuffer) restoreSnapshot(s undoSnapshot) {
 	b.affinity = s.affinity
 	b.hasMarked = false
 	b.marked = input.TextRange{}
+	b.hasPreMarkSnap = false
+	b.preMarkSnap = undoSnapshot{}
 	b.hasPreferredX = false
 	b.preferredCol = -1
 	b.lastEditKind = editNone
@@ -537,6 +541,8 @@ func (b *TextBuffer) SyncFromState(placeholder string) {
 			b.affinity = text.Downstream
 			b.hasMarked = false
 			b.marked = input.TextRange{}
+			b.hasPreMarkSnap = false
+			b.preMarkSnap = undoSnapshot{}
 			b.hasPreferredX = false
 			b.preferredCol = -1
 			b.lastEditKind = editNone
@@ -561,6 +567,8 @@ func (b *TextBuffer) SetText(v string) {
 	b.affinity = text.Downstream
 	b.hasMarked = false
 	b.marked = input.TextRange{}
+	b.hasPreMarkSnap = false
+	b.preMarkSnap = undoSnapshot{}
 	b.hasPreferredX = false
 	b.preferredCol = -1
 	b.undoStack = b.undoStack[:0]
@@ -580,6 +588,8 @@ func (b *TextBuffer) Clear() {
 	b.affinity = text.Downstream
 	b.hasMarked = false
 	b.marked = input.TextRange{}
+	b.hasPreMarkSnap = false
+	b.preMarkSnap = undoSnapshot{}
 	b.hasPreferredX = false
 	b.preferredCol = -1
 	b.undoStack = b.undoStack[:0]

@@ -121,7 +121,7 @@ func (b *TextBuffer) Backspace() {
 		return
 	}
 	if b.caret > 0 {
-		prev := utf16PrevRune(b.units, b.caret)
+		prev := b.RuneToUTF16(b.ensureBoundaries().PrevGrapheme(b.UTF16ToRune(b.caret)))
 		b.recordUndoBeforeEdit(editBackspace)
 		b.units = slices.Delete(b.units, prev, b.caret)
 		b.rebuildRunes()
@@ -152,7 +152,7 @@ func (b *TextBuffer) DeleteForward() {
 		return
 	}
 	if b.caret < len(b.units) {
-		nxt := utf16NextRune(b.units, b.caret)
+		nxt := b.RuneToUTF16(b.ensureBoundaries().NextGrapheme(b.UTF16ToRune(b.caret)))
 		b.recordUndoBeforeEdit(editDelete)
 		b.units = slices.Delete(b.units, b.caret, nxt)
 		b.rebuildRunes()
@@ -240,7 +240,26 @@ func (b *TextBuffer) moveCaretTo(target int, extend bool, aff text.Affinity) {
 }
 
 // MoveLeft moves the caret left by one grapheme (or collapses selection when !extend).
+// MoveLeft moves the caret left visually (or collapses selection when !extend).
 func (b *TextBuffer) MoveLeft(extend bool) {
+	if lay := b.usableLayout(); lay != nil && len(lay.Lines) > 0 {
+		if !extend && b.HasSelection() {
+			a, e := b.selBounds()
+			ra, re := b.UTF16ToRune(a), b.UTF16ToRune(e)
+			xa, ya, _ := lay.CaretAt(text.CaretPosition{Index: ra, Affinity: text.Downstream})
+			xe, ye, _ := lay.CaretAt(text.CaretPosition{Index: re, Affinity: text.Upstream})
+			target16, aff := a, text.Downstream
+			if ye < ya-0.5 || (ya-ye <= 0.5 && ye-ya <= 0.5 && xe < xa) {
+				target16, aff = e, text.Upstream
+			}
+			b.moveCaretTo(target16, false, aff)
+			return
+		}
+		rCaret := b.UTF16ToRune(b.caret)
+		nxt := lay.MoveCaret(text.CaretPosition{Index: rCaret, Affinity: b.affinity}, -1)
+		b.moveCaretTo(b.RuneToUTF16(nxt.Index), extend, nxt.Affinity)
+		return
+	}
 	if !extend && b.HasSelection() {
 		a, _ := b.selBounds()
 		b.moveCaretTo(a, false, text.Downstream)
@@ -251,8 +270,26 @@ func (b *TextBuffer) MoveLeft(extend bool) {
 	b.moveCaretTo(b.RuneToUTF16(prevR), extend, text.Downstream)
 }
 
-// MoveRight moves the caret right by one grapheme (or collapses selection when !extend).
+// MoveRight moves the caret right visually (or collapses selection when !extend).
 func (b *TextBuffer) MoveRight(extend bool) {
+	if lay := b.usableLayout(); lay != nil && len(lay.Lines) > 0 {
+		if !extend && b.HasSelection() {
+			a, e := b.selBounds()
+			ra, re := b.UTF16ToRune(a), b.UTF16ToRune(e)
+			xa, ya, _ := lay.CaretAt(text.CaretPosition{Index: ra, Affinity: text.Downstream})
+			xe, ye, _ := lay.CaretAt(text.CaretPosition{Index: re, Affinity: text.Upstream})
+			target16, aff := e, text.Upstream
+			if ya > ye+0.5 || (ya-ye <= 0.5 && ye-ya <= 0.5 && xa > xe) {
+				target16, aff = a, text.Downstream
+			}
+			b.moveCaretTo(target16, false, aff)
+			return
+		}
+		rCaret := b.UTF16ToRune(b.caret)
+		nxt := lay.MoveCaret(text.CaretPosition{Index: rCaret, Affinity: b.affinity}, +1)
+		b.moveCaretTo(b.RuneToUTF16(nxt.Index), extend, nxt.Affinity)
+		return
+	}
 	if !extend && b.HasSelection() {
 		_, e := b.selBounds()
 		b.moveCaretTo(e, false, text.Downstream)
@@ -387,7 +424,7 @@ func (b *TextBuffer) MoveLines(delta int, extend bool) {
 		}
 		b.affinity = aff
 		if changed {
-			b.CommitHistory()
+			b.breakCoalescing()
 			b.bumpRev()
 		}
 		return
@@ -480,6 +517,11 @@ func (b *TextBuffer) ReplaceText(r *input.TextRange, txt string) {
 	if b.ReadOnly {
 		return
 	}
+	fromMarkedCommit := b.hasMarked && r == nil
+	if b.hasMarked && !fromMarkedCommit {
+		b.hasPreMarkSnap = false
+		b.preMarkSnap = undoSnapshot{}
+	}
 	rep := b.Selection().Range
 	if r != nil {
 		rep = *r
@@ -504,6 +546,9 @@ func (b *TextBuffer) ReplaceText(r *input.TextRange, txt string) {
 		if b.hasMarked {
 			b.hasMarked = false
 			b.marked = input.TextRange{}
+			if fromMarkedCommit {
+				b.commitPreMarkUndo()
+			}
 			b.bumpRev()
 		}
 		return
@@ -513,7 +558,9 @@ func (b *TextBuffer) ReplaceText(r *input.TextRange, txt string) {
 	if a == e && utf8.RuneCountInString(txt) == 1 && !b.hasMarked {
 		kind = editInsert
 	}
-	b.recordUndoBeforeEdit(kind)
+	if !fromMarkedCommit {
+		b.recordUndoBeforeEdit(kind)
+	}
 
 	ins := utf16.Encode([]rune(txt))
 	next := make([]uint16, 0, len(b.units)-(e-a)+len(ins))
@@ -529,9 +576,30 @@ func (b *TextBuffer) ReplaceText(r *input.TextRange, txt string) {
 	b.affinity = text.Downstream
 	b.hasMarked = false
 	b.marked = input.TextRange{}
+	if fromMarkedCommit {
+		b.commitPreMarkUndo()
+	}
 	b.hasPreferredX = false
 	b.preferredCol = -1
 	b.publish(true)
+}
+
+func (b *TextBuffer) commitPreMarkUndo() {
+	if !b.hasPreMarkSnap {
+		return
+	}
+	snap := b.preMarkSnap
+	b.preMarkSnap = undoSnapshot{}
+	b.hasPreMarkSnap = false
+	if slices.Equal(snap.units, b.units) {
+		return
+	}
+	if b.txDepth > 0 {
+		b.txMutated = true
+		return
+	}
+	b.pushUndo(snap)
+	b.lastEditKind = editNone
 }
 
 // SetMarkedText implements input.TextInputClient.
@@ -548,8 +616,9 @@ func (b *TextBuffer) SetMarkedText(r *input.TextRange, txt string, sel input.Tex
 	a := snapUTF16Down(b.units, b.clamp(min(rep.Start, rep.End)))
 	e := snapUTF16Up(b.units, b.clamp(max(rep.Start, rep.End)))
 
-	if !b.hasMarked && a < e {
-		b.recordUndoBeforeEdit(editOther)
+	if !b.hasMarked {
+		b.preMarkSnap = b.snapshot()
+		b.hasPreMarkSnap = true
 	}
 
 	ins := utf16.Encode([]rune(txt))
@@ -566,6 +635,7 @@ func (b *TextBuffer) SetMarkedText(r *input.TextRange, txt string, sel input.Tex
 	} else {
 		b.hasMarked = false
 		b.marked = input.TextRange{}
+		b.commitPreMarkUndo()
 	}
 	s16 := snapUTF16Down(b.units, b.clamp(a+sel.Start))
 	e16 := snapUTF16Down(b.units, b.clamp(a+sel.End))
@@ -582,6 +652,7 @@ func (b *TextBuffer) UnmarkText() {
 	if b.hasMarked {
 		b.hasMarked = false
 		b.marked = input.TextRange{}
+		b.commitPreMarkUndo()
 		b.bumpRev()
 	}
 }
@@ -633,16 +704,31 @@ func (b *TextBuffer) CaretRect() geom.RectF {
 }
 
 // SelectionRects returns the selection highlight rectangles in text-content coordinates.
+// MarkedRects returns the visual rectangles covering the active IME marked
+// composition range in scrolled content-local DIPs, or nil if no marked range is active.
+func (b *TextBuffer) MarkedRects() []geom.RectF {
+	if !b.hasMarked || b.marked.End <= b.marked.Start {
+		return nil
+	}
+	a := snapUTF16Down(b.units, b.clamp(b.marked.Start))
+	e := snapUTF16Up(b.units, b.clamp(b.marked.End))
+	return b.rangeRects(b.UTF16ToRune(a), b.UTF16ToRune(e))
+}
+
 func (b *TextBuffer) SelectionRects() []geom.RectF {
 	if !b.HasSelection() {
 		return nil
 	}
 	rs := b.RuneSelection()
-	if rs[0] == rs[1] {
+	return b.rangeRects(rs[0], rs[1])
+}
+
+func (b *TextBuffer) rangeRects(rStart, rEnd int) []geom.RectF {
+	if rEnd <= rStart {
 		return nil
 	}
 	if lay := b.usableLayout(); lay != nil && len(lay.Lines) > 0 {
-		rects := lay.SelectionVisual(rs[0], rs[1], false)
+		rects := lay.SelectionVisual(rStart, rEnd, false)
 		out := make([]geom.RectF, len(rects))
 		for i, r := range rects {
 			out[i] = geom.RectF{
@@ -658,9 +744,9 @@ func (b *TextBuffer) SelectionRects() []geom.RectF {
 	adv := b.effectiveCharAdvance()
 	if !b.Multiline {
 		return []geom.RectF{{
-			X: float64(rs[0])*float64(adv) - float64(b.scrollX),
+			X: float64(rStart)*float64(adv) - float64(b.scrollX),
 			Y: -float64(b.scrollY),
-			W: float64(rs[1]-rs[0]) * float64(adv),
+			W: float64(rEnd-rStart) * float64(adv),
 			H: float64(lh),
 		}}
 	}
@@ -671,13 +757,13 @@ func (b *TextBuffer) SelectionRects() []geom.RectF {
 		if li+1 < len(starts) {
 			le = starts[li+1] - 1
 		}
-		if le < rs[0] || ls >= rs[1] {
+		if le < rStart || ls >= rEnd {
 			continue
 		}
-		a := max(ls, rs[0])
-		z := min(le, rs[1])
+		a := max(ls, rStart)
+		z := min(le, rEnd)
 		w := float64(z-a) * float64(adv)
-		if z == le && li+1 < len(starts) && rs[1] > le {
+		if z == le && li+1 < len(starts) && rEnd > le {
 			w += float64(adv) * 0.5
 		}
 		if w <= 0 {

@@ -22,6 +22,7 @@ type TextInputRenderState struct {
 	CaretRect      geom.RectF
 	SelectionRects []geom.RectF
 	MarkedRange    input.TextRange
+	MarkedRects    []geom.RectF
 	HasMarked      bool
 	Disabled       bool
 	ReadOnly       bool
@@ -33,6 +34,7 @@ type TextInputRenderState struct {
 type TextInputOpts struct {
 	Buffer           *TextBuffer
 	Purpose          input.TextInputPurpose
+	Dir              ui.Dir
 	Placeholder      string
 	Style            text.Style
 	TextColor        *ui.Color
@@ -482,6 +484,10 @@ func TextInput(c *ui.Ctx, value *ui.State[string], opts ...TextInputOpts) ui.Han
 	if len(opts) > 0 {
 		o = opts[0]
 	}
+	isRTL := o.Dir == ui.DirRTL || (o.Dir == ui.DirAuto && c != nil && c.Env().RightToLeft)
+	if o.Dir != ui.DirAuto {
+		h = h.Dir(o.Dir)
+	}
 
 	purpose := o.Purpose
 	maskChar := o.MaskChar
@@ -532,6 +538,7 @@ func TextInput(c *ui.Ctx, value *ui.State[string], opts ...TextInputOpts) ui.Han
 				Style:      style,
 				NoWrap:     true,
 				KeepSpaces: true,
+				RTL:        isRTL,
 			})
 		}
 	}
@@ -692,6 +699,7 @@ func TextInput(c *ui.Ctx, value *ui.State[string], opts ...TextInputOpts) ui.Han
 						CaretRect:      buf.CaretRect(),
 						SelectionRects: buf.SelectionRects(),
 						MarkedRange:    marked,
+						MarkedRects:    buf.MarkedRects(),
 						HasMarked:      hasMarked,
 						Disabled:       o.Disabled,
 						ReadOnly:       o.ReadOnly,

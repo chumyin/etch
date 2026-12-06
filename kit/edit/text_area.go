@@ -21,6 +21,7 @@ type TextAreaRenderState struct {
 	CaretRect      geom.RectF
 	SelectionRects []geom.RectF
 	MarkedRange    input.TextRange
+	MarkedRects    []geom.RectF
 	HasMarked      bool
 	Disabled       bool
 	ReadOnly       bool
@@ -33,6 +34,7 @@ type TextAreaRenderState struct {
 // TextAreaOpts configures a pure headless, multiline, IME-aware edit.TextArea.
 type TextAreaOpts struct {
 	Buffer           *TextBuffer
+	Dir              ui.Dir
 	Placeholder      string
 	Style            text.Style
 	TextColor        *ui.Color
@@ -104,6 +106,10 @@ func TextArea(c *ui.Ctx, value *ui.State[string], opts ...TextAreaOpts) ui.Handl
 	if len(opts) > 0 {
 		o = opts[0]
 	}
+	isRTL := o.Dir == ui.DirRTL || (o.Dir == ui.DirAuto && c != nil && c.Env().RightToLeft)
+	if o.Dir != ui.DirAuto {
+		h = h.Dir(o.Dir)
+	}
 
 	ctrl := ui.Use(c.KeyU64(uint64(h.Key())), func() *textFieldCtrl {
 		initStr := ""
@@ -149,6 +155,7 @@ func TextArea(c *ui.Ctx, value *ui.State[string], opts ...TextAreaOpts) ui.Handl
 			Width:      w,
 			NoWrap:     o.NoWrap,
 			KeepSpaces: true,
+			RTL:        isRTL,
 		})
 	}
 	var shaper func(string) *text.Layout
@@ -383,6 +390,7 @@ func TextArea(c *ui.Ctx, value *ui.State[string], opts ...TextAreaOpts) ui.Handl
 						CaretRect:      buf.CaretRect(),
 						SelectionRects: buf.SelectionRects(),
 						MarkedRange:    marked,
+						MarkedRects:    buf.MarkedRects(),
 						HasMarked:      hasMarked,
 						Disabled:       o.Disabled,
 						ReadOnly:       o.ReadOnly,
