@@ -372,7 +372,10 @@ func (r *Renderer) SetResidency(tier driver.ResidencyTier) {
 			r.store.drainAllRetired()
 		}
 	}
-	pBytes, _ := applyResidency(tier, r.frameSeq.Load(), r.curSlot, &r.slabs, r.store, &r.atlasSync)
+	pBytes, needResync := applyResidency(tier, r.frameSeq.Load(), r.curSlot, &r.slabs, r.store, &r.atlasSync)
+	if needResync {
+		r.needFullFrame = true
+	}
 	r.purgeableAmt = pBytes + blurPurgeBytes
 }
 

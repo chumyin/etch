@@ -10,17 +10,18 @@ import (
 )
 
 func (v *View) onResidency(_ *engine.Surface, tier gpu.ResidencyTier) {
-	if v == nil || v.detached.Load() || tier < gpu.ResidencyHidden {
+	if v == nil || v.detached.Load() || tier < gpu.ResidencyTier1B {
 		return
 	}
 	v.TrimMemory(tier)
 }
 
 // TrimMemory shrinks trailing unallocated capacity in arena slabs, sparse tables,
-// and oversized scratch buffers under ResidencyHidden or ResidencyLowMemory pressure
-// without relocating any live NodeID, ScopeID, or cold slab index.
+// and oversized scratch buffers under ResidencyTier1B, ResidencyHidden, or
+// ResidencyLowMemory pressure without relocating any live NodeID, ScopeID, or
+// cold slab index.
 func (v *View) TrimMemory(tier gpu.ResidencyTier) int {
-	if v == nil || v.detached.Load() || tier < gpu.ResidencyHidden {
+	if v == nil || v.detached.Load() || tier < gpu.ResidencyTier1B {
 		return 0
 	}
 	aggressive := tier >= gpu.ResidencyLowMemory
@@ -37,6 +38,15 @@ func (v *View) TrimMemory(tier gpu.ResidencyTier) int {
 	v.coldMeasureCaches, v.freeMeasureCaches, freeBits, r = trimTrailingFree(v.coldMeasureCaches, v.freeMeasureCaches, freeBits, 1, 8, aggressive)
 	reclaimed += r
 	v.coldLayoutExtras, v.freeLayoutExtras, freeBits, r = trimTrailingFree(v.coldLayoutExtras, v.freeLayoutExtras, freeBits, 1, 8, aggressive)
+	reclaimed += r
+	v.coldGrids, v.freeGrids, freeBits, r = trimTrailingFree(v.coldGrids, v.freeGrids, freeBits, 1, 4, aggressive)
+	reclaimed += r
+	reclaimed += v.compactGridTracks(aggressive)
+	v.coldAnchors, v.freeAnchors, freeBits, r = trimTrailingFree(v.coldAnchors, v.freeAnchors, freeBits, 1, 4, aggressive)
+	reclaimed += r
+	v.coldScrolls, v.freeScrolls, freeBits, r = trimTrailingFree(v.coldScrolls, v.freeScrolls, freeBits, 1, 4, aggressive)
+	reclaimed += r
+	v.coldStickies, v.freeStickies, freeBits, r = trimTrailingFree(v.coldStickies, v.freeStickies, freeBits, 1, 4, aggressive)
 	reclaimed += r
 	v.coldPaints, v.freePaints, freeBits, r = trimTrailingFree(v.coldPaints, v.freePaints, freeBits, 1, 16, aggressive)
 	reclaimed += r
@@ -66,7 +76,23 @@ func (v *View) TrimMemory(tier gpu.ResidencyTier) int {
 	reclaimed += r
 	v.nodeHooks, v.freeHooks, freeBits, r = trimTrailingFree(v.nodeHooks, v.freeHooks, freeBits, 1, 4, aggressive)
 	reclaimed += r
+	v.drawNodes, v.freeDraws, freeBits, r = trimTrailingFree(v.drawNodes, v.freeDraws, freeBits, 1, 2, aggressive)
+	reclaimed += r
+	v.rtAnchors, v.freeRtAnchors, freeBits, r = trimTrailingFree(v.rtAnchors, v.freeRtAnchors, freeBits, 1, 2, aggressive)
+	reclaimed += r
 	v.interacts, v.freeInteracts, freeBits, r = trimTrailingFree(v.interacts, v.freeInteracts, freeBits, 1, 8, aggressive)
+	reclaimed += r
+	v.accessNodes, v.freeAccesses, freeBits, r = trimTrailingFree(v.accessNodes, v.freeAccesses, freeBits, 1, 4, aggressive)
+	reclaimed += r
+	v.dragSources, v.freeDragSources, freeBits, r = trimTrailingFree(v.dragSources, v.freeDragSources, freeBits, 1, 2, aggressive)
+	reclaimed += r
+	v.dropTargets, v.freeDropTargets, freeBits, r = trimTrailingFree(v.dropTargets, v.freeDropTargets, freeBits, 1, 2, aggressive)
+	reclaimed += r
+	v.portalConfigs, v.freePortalConfigs, freeBits, r = trimTrailingFree(v.portalConfigs, v.freePortalConfigs, freeBits, 1, 2, aggressive)
+	reclaimed += r
+	v.textInputs, v.freeTextInputs, freeBits, r = trimTrailingFree(v.textInputs, v.freeTextInputs, freeBits, 1, 2, aggressive)
+	reclaimed += r
+	v.sharedSlots, v.freeSharedSlots, freeBits, r = trimTrailingFree(v.sharedSlots, v.freeSharedSlots, freeBits, 1, 8, aggressive)
 	reclaimed += r
 	v.colorBinds, v.freeColorBinds, freeBits, r = trimTrailingFree(v.colorBinds, v.freeColorBinds, freeBits, 1, 16, aggressive)
 	reclaimed += r
@@ -108,8 +134,75 @@ func (v *View) TrimMemory(tier gpu.ResidencyTier) int {
 	if len(v.ctx.keyCachePool) > 0 {
 		v.ctx.keyCachePool = nil
 	}
+	if aggressive {
+		if len(v.keyToNode) > 0 {
+			fresh := make(map[NodeKey]NodeID, len(v.keyToNode))
+			for k, nid := range v.keyToNode {
+				fresh[k] = nid
+			}
+			v.keyToNode = fresh
+		}
+		if len(v.accessLiveGen) > 0 {
+			v.accessLiveGen = make(map[uint64]uint32)
+		}
+	}
 	v.layoutScratchHint = 0
 	return reclaimed
+}
+
+func (v *View) compactGridTracks(aggressive bool) int {
+	if len(v.gridTracks) == 0 && cap(v.gridTracks) == 0 {
+		return 0
+	}
+	liveTracks := 0
+	for i := 1; i < len(v.coldGrids); i++ {
+		cg := v.coldGrids[i]
+		liveTracks += int(cg.colLen) + int(cg.rowLen)
+	}
+	oldCap := cap(v.gridTracks)
+	trackSize := int(unsafe.Sizeof(Track{}))
+	if liveTracks == 0 {
+		if !aggressive && oldCap <= 64 {
+			if len(v.gridTracks) > 0 {
+				clear(v.gridTracks)
+				v.gridTracks = v.gridTracks[:0]
+			}
+			return 0
+		}
+		v.gridTracks = nil
+		return oldCap * trackSize
+	}
+	if !slabOverThreshold(oldCap, liveTracks, 32, aggressive) && len(v.gridTracks) <= liveTracks*2+32 {
+		return 0
+	}
+	targetCap := max(liveTracks, 32)
+	if !aggressive {
+		targetCap = max(liveTracks+liveTracks/4, 32)
+	}
+	packed := make([]Track, 0, targetCap)
+	for i := 1; i < len(v.coldGrids); i++ {
+		cg := &v.coldGrids[i]
+		if cg.colLen > 0 {
+			off := uint32(len(packed))
+			packed = append(packed, v.gridTracks[cg.colOff:cg.colOff+uint32(cg.colLen)]...)
+			cg.colOff = off
+			cg.colCap = cg.colLen
+		} else {
+			cg.colOff = 0
+			cg.colCap = 0
+		}
+		if cg.rowLen > 0 {
+			off := uint32(len(packed))
+			packed = append(packed, v.gridTracks[cg.rowOff:cg.rowOff+uint32(cg.rowLen)]...)
+			cg.rowOff = off
+			cg.rowCap = cg.rowLen
+		} else {
+			cg.rowOff = 0
+			cg.rowCap = 0
+		}
+	}
+	v.gridTracks = packed
+	return max(oldCap-cap(packed), 0) * trackSize
 }
 
 func slabOverThreshold(curCap, need, minCap int, aggressive bool) bool {

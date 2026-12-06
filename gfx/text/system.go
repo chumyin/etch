@@ -677,8 +677,8 @@ func (s *System) ReleaseShaping() {
 	s.pool.mu.Unlock()
 }
 
-// TrimMemory releases shaping state and shrinks unpinned cold glyph, shape,
-// and color atlas pages under memory pressure.
+// TrimMemory releases shaping state, cached layouts/marks, transient placement
+// entries, and shrinks unpinned cold glyph, shape, and color atlas pages under memory pressure.
 func (s *System) TrimMemory() {
 	s.releaseWorkerShaping()
 	s.mu.Lock()
@@ -686,7 +686,14 @@ func (s *System) TrimMemory() {
 	if k, ok := s.eng.(shapingKeeper); ok {
 		k.releaseShaping()
 	}
+	s.clearLayouts()
+	if len(s.marks) > 0 {
+		s.marks = map[markKey]float32{}
+	}
 	s.pool.mu.Lock()
+	if len(s.pool.places) > 0 {
+		s.pool.places = map[placeKey]placement{}
+	}
 	s.pool.shrinkAtlasesLocked()
 	s.pool.mu.Unlock()
 }

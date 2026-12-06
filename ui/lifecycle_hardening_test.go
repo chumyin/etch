@@ -1,10 +1,13 @@
 package ui
 
 import (
+	"context"
 	"fmt"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/ekesti/etch/gfx/gpu"
 	"github.com/ekesti/etch/gfx/text"
 	"github.com/ekesti/etch/rt/motion"
 	"github.com/ekesti/etch/sys/input"
@@ -402,5 +405,154 @@ func TestScrollStateOffsetXAndProgressX(t *testing.T) {
 	if pix[offIdx+1] < 240 {
 		t.Fatalf("expected green OffsetX knob centered near x=30, y=40, got rgba=(%d,%d,%d,%d)",
 			pix[offIdx], pix[offIdx+1], pix[offIdx+2], pix[offIdx+3])
+	}
+}
+
+func TestLongSessionChurnZeroLeaks(t *testing.T) {
+	t.Parallel()
+	showInner := NewState(true)
+	scrollSt := NewScrollState()
+	grad := LinearGradient(90, ColorStop(0, Hex(0x38bdf8)), ColorStop(1, Hex(0x6366f1)))
+
+	tv, err := NewTestView(func(c *Ctx) {
+		on := showInner.Get(c)
+		// Persistent outer Grid ensures v.liveGrids stays > 0 so gridTracks compaction is exercised.
+		Grid(c.KeyStr("outer-grid")).GridCols(TrackFr(1), TrackFr(1)).GridRows(TrackFr(1)).Size(Px(240), Px(160)).Body(func() {
+			Box(c).Bg(Hex(0x0f172a))
+			if on {
+				Box(c.KeyStr("churn-host")).Body(func() {
+					Task(c, "churn-task", func(ctx context.Context) {
+						<-ctx.Done()
+					})
+					Presence(c, true, TransitionSpec{Duration: 0}, func(c *Ctx, _ PresenceState) {
+						Col(c).Size(Px(120), Px(100)).
+							BgBrush(grad).
+							BackdropFilters(FilterBlur(8)).
+							Shadow(Shadow{Blur: 4, Color: RGBA(0, 0, 0, 0.5)}).
+							ScrollState(scrollSt, ScrollOpts{Axes: ScrollVertical}).
+							Body(func() {
+								Box(c).Size(Px(120), Px(20)).Sticky(StickyTop(0))
+								Grid(c.KeyStr("inner-grid")).
+									GridCols(TrackFixed(40), TrackFr(1)).GridRows(TrackFixed(20), TrackFixed(20)).
+									Body(func() {
+										Box(c).Size(Px(40), Px(20))
+										Box(c).Size(Px(40), Px(20))
+									})
+							})
+					})
+					Portal(c, PortalOpts{Modal: false}).Size(Px(60), Px(30)).Bg(Hex(0x1e293b))
+				})
+			}
+		})
+	}, TestViewOptions{Width: 240, Height: 160, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatalf("NewTestView: %v", err)
+	}
+	defer tv.Close()
+
+	tv.StepFrame(0)
+	cycles := 1000
+	for i := range cycles {
+		showInner.Set(i%2 == 1)
+		tv.StepFrame(16 * time.Millisecond)
+	}
+	showInner.Set(false)
+	tv.StepFrame(16 * time.Millisecond)
+
+	tv.View.TrimMemory(gpu.ResidencyTier1B)
+	tv.View.TrimMemory(gpu.ResidencyLowMemory)
+
+	v := tv.View
+	if len(v.gridTracks) > 8 || cap(v.gridTracks) > 64 {
+		t.Fatalf("gridTracks leaked after %d churn cycles: len=%d cap=%d", cycles, len(v.gridTracks), cap(v.gridTracks))
+	}
+	if len(v.coldGrids) > 4 {
+		t.Fatalf("coldGrids not trimmed: len=%d", len(v.coldGrids))
+	}
+	if n := v.ActiveTasks(); n != 0 {
+		t.Fatalf("expected 0 active tasks after unmount, got %d", n)
+	}
+	liveFilters := len(v.coldFilters) - 1 - len(v.freeFilters)
+	if liveFilters != 0 {
+		t.Fatalf("expected 0 live coldFilters, got %d", liveFilters)
+	}
+	liveBrushes := len(v.brushSlots) - 1 - len(v.freeBrushSlots)
+	if liveBrushes != 0 {
+		t.Fatalf("expected 0 live brushSlots, got %d", liveBrushes)
+	}
+	liveShadows := len(v.coldShadows) - 1 - len(v.freeShadows)
+	if liveShadows != 0 {
+		t.Fatalf("expected 0 live coldShadows, got %d", liveShadows)
+	}
+	if err := tv.AuditParity(0); err != nil {
+		t.Fatalf("AuditParity after churn & TrimMemory: %v", err)
+	}
+}
+
+func TestIdleZeroWakeupsAtRest(t *testing.T) {
+	t.Parallel()
+	everyActive := NewState(true)
+	presenceShown := NewState(true)
+	scrollSt := NewScrollState()
+	var afterDone atomic.Bool
+
+	tv, err := NewTestView(func(c *Ctx) {
+		ev := everyActive.Get(c)
+		sh := presenceShown.Get(c)
+		Box(c).Size(Px(160), Px(160)).Bg(Hex(0x000000)).Body(func() {
+			x := Spring(c, 40, motion.SpringSpec{Stiffness: 180, Damping: 20})
+			Col(c).Size(Px(160), Px(100)).Pos(x.Value(), 0).
+				ScrollState(scrollSt, ScrollOpts{Axes: ScrollVertical}).
+				Body(func() {
+					Box(c).Size(Px(160), Px(300)).Bg(Hex(0x1e293b))
+				})
+			After(c, true, 0, func() {
+				afterDone.Store(true)
+			})
+			Every(c, ev, 16*time.Millisecond, func() {
+				everyActive.Set(false)
+			})
+			Presence(c, sh, TransitionSpec{Duration: 32 * time.Millisecond}, func(c *Ctx, _ PresenceState) {
+				Box(c).Size(Px(40), Px(40)).Bg(Hex(0x22c55e))
+			})
+			Task(c, "quick-task", func(ctx context.Context) {
+				// Completes immediately without calling State updates in loop.
+			})
+		})
+	}, TestViewOptions{Width: 160, Height: 160, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatalf("NewTestView: %v", err)
+	}
+	defer tv.Close()
+
+	tv.StepFrame(0)
+	scrollSt.ApplyScroll(0, 80, input.ScrollPhaseEnded, true, 0.016)
+	tv.StepFrame(16 * time.Millisecond)
+	presenceShown.Set(false)
+	tv.Settle(120)
+	// Give After(0) / Every / Presence exit a couple extra ticks if needed, then verify settle.
+	for range 5 {
+		tv.StepFrame(16 * time.Millisecond)
+	}
+
+	tv.Harness.Surface.SetResidency(gpu.ResidencyTier1B)
+	tv.StepFrame(16 * time.Millisecond)
+
+	mot := tv.Harness.Surface.Motion()
+	if mot.ActiveCount() != 0 || mot.PendingSettleCount() != 0 {
+		t.Fatalf("expected 0 active/pending motion tracks at rest, got active=%d pending=%d", mot.ActiveCount(), mot.PendingSettleCount())
+	}
+	if n := tv.View.ActiveTasks(); n != 0 {
+		t.Fatalf("expected 0 active tasks at rest, got %d", n)
+	}
+	if !afterDone.Load() {
+		t.Fatal("expected After(0) callback to have fired and settled")
+	}
+
+	// Strictly 0 frames rendered across 10 subsequent idle ticks!
+	for i := range 10 {
+		if rendered := tv.StepFrame(16 * time.Millisecond); rendered {
+			t.Fatalf("unexpected frame wakeup at idle tick %d", i)
+		}
 	}
 }
