@@ -258,8 +258,8 @@ func (v *View) appendAccessSubtree(id NodeID, parentAXID uint64, depth int, gen 
 	if n.coldText != 0 && int(n.coldText) < len(v.coldTexts) {
 		ct := &v.coldTexts[n.coldText]
 		textLabel = ct.str
-		if ct.st != nil {
-			textLabel = ct.st.Peek()
+		if ex := v.coldTextExtraOf(ct); ex != nil && ex.st != nil {
+			textLabel = ex.st.Peek()
 		}
 		hasText = textLabel != ""
 	}

@@ -164,8 +164,8 @@ func (v *View) buildDevNodeInfo(id NodeID) DevNodeInfo {
 	}
 	if n.coldText != 0 && int(n.coldText) < len(v.coldTexts) {
 		ct := &v.coldTexts[n.coldText]
-		if ct.st != nil {
-			info.Text = ct.st.Peek()
+		if ex := v.coldTextExtraOf(ct); ex != nil && ex.st != nil {
+			info.Text = ex.st.Peek()
 		} else {
 			info.Text = ct.str
 		}

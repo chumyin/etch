@@ -28,16 +28,18 @@ func RichText(c *Ctx, spans ...TextSpan) Handle {
 	ct := v.allocColdText(n)
 	ct.node = h.id
 
-	if ct.st != nil {
-		ct.st.detachLeaf(v, packSlotGen(n.coldText, ct.gen))
-		ct.st = nil
-		ct.invalidate()
-	}
-	if ct.src != nil {
-		ct.src.detachLeaf(v, packSlotGen(n.coldText, ct.gen))
-		ct.src = nil
-		ct.lastSrcVer = 0
-		ct.invalidate()
+	if ex := v.coldTextExtraOf(ct); ex != nil {
+		if ex.st != nil {
+			ex.st.detachLeaf(v, packSlotGen(n.coldText, ct.gen))
+			ex.st = nil
+			ct.invalidate()
+		}
+		if ex.src != nil {
+			ex.src.detachLeaf(v, packSlotGen(n.coldText, ct.gen))
+			ex.src = nil
+			ex.lastSrcVer = 0
+			ct.invalidate()
+		}
 	}
 
 	plain, colorSpans := buildRichTextSpans(spans)
@@ -48,11 +50,18 @@ func RichText(c *Ctx, spans ...TextSpan) Handle {
 		ct.invalidate()
 		dirtyFlags |= nodeDirtyLayout | nodeDirtyCommit
 	}
-	if !slices.Equal(ct.spans, colorSpans) {
+	var curSpans []canvas.TextColorSpan
+	if ex := v.coldTextExtraOf(ct); ex != nil {
+		curSpans = ex.spans
+	}
+	if !slices.Equal(curSpans, colorSpans) {
 		if len(colorSpans) == 0 {
-			ct.spans = ct.spans[:0]
+			if ex := v.coldTextExtraOf(ct); ex != nil {
+				ex.spans = ex.spans[:0]
+			}
 		} else {
-			ct.spans = append(ct.spans[:0], colorSpans...)
+			ex := v.allocColdTextExtra(ct)
+			ex.spans = append(ex.spans[:0], colorSpans...)
 		}
 		ct.dirty = true
 		dirtyFlags |= nodeDirtyCommit

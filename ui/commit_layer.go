@@ -223,14 +223,16 @@ func (v *View) hideSubtreeResources(id NodeID) {
 	}
 	if n.coldText != 0 {
 		ct := &v.coldTexts[n.coldText]
-		if ct.inWindowList {
-			v.removeWindowedText(n.coldText)
+		if ex := v.coldTextExtraOf(ct); ex != nil {
+			if ex.inWindowList {
+				v.removeWindowedText(n.coldText)
+			}
+			if ex.deferredIdx != 0 {
+				v.removeDeferredText(n.coldText)
+			}
+			ex.winActive = false
+			ex.deferredSync = false
 		}
-		if ct.deferredIdx != 0 {
-			v.removeDeferredText(n.coldText)
-		}
-		ct.winActive = false
-		ct.deferredSync = false
 		if ct.block != nil {
 			ct.block.Free()
 			ct.block = nil

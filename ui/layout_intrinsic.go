@@ -439,7 +439,7 @@ func (v *View) textParamsFor(id NodeID, ct *coldText, maxW float32) text.Params 
 
 func (v *View) textParamsForRTL(ct *coldText, maxW float32, rtl bool) text.Params {
 	str := ct.str
-	if ct.src != nil {
+	if ex := v.coldTextExtraOf(ct); ex != nil && ex.src != nil {
 		str = ""
 	}
 	se := v.textStyleEntry(ct)
@@ -475,17 +475,20 @@ func (v *View) syncColdTextBlockSource(ct *coldText) {
 	if ct.block == nil {
 		return
 	}
-	if ct.src != nil && ct.src.Source != nil {
-		if dl := ct.block.DocLayout(); dl == nil || dl.Source() != ct.src.Source {
-			ct.block.SetSource(ct.src.Source)
-			ct.lastSrcVer = ct.src.Version()
-		} else if ver := ct.src.Version(); ver != ct.lastSrcVer {
+	ex := v.coldTextExtraOf(ct)
+	if ex != nil && ex.src != nil && ex.src.Source != nil {
+		if dl := ct.block.DocLayout(); dl == nil || dl.Source() != ex.src.Source {
+			ct.block.SetSource(ex.src.Source)
+			ex.lastSrcVer = ex.src.Version()
+		} else if ver := ex.src.Version(); ver != ex.lastSrcVer {
 			ct.block.NotifySourceEdit()
-			ct.lastSrcVer = ver
+			ex.lastSrcVer = ver
 		}
 	} else if dl := ct.block.DocLayout(); dl != nil && dl.Source() != nil {
 		ct.block.SetSource(nil)
-		ct.lastSrcVer = 0
+		if ex != nil {
+			ex.lastSrcVer = 0
+		}
 	}
 }
 
@@ -500,8 +503,10 @@ func (v *View) measureTextNodeBase(id NodeID, maxW float32, rtl bool) (w, h, bas
 		return 0, 0, 0
 	}
 	ct := &v.coldTexts[n.coldText]
+	ex := v.coldTextExtraOf(ct)
+	hasSrc := ex != nil && ex.src != nil
 	noWrap := v.textStyleEntry(ct).opts.NoWrap
-	if ct.src == nil && ct.hasMeas && ct.lastMeasRTL == rtl &&
+	if !hasSrc && ct.hasMeas && ct.lastMeasRTL == rtl &&
 		(noWrap || ct.lastMeasAvailW == maxW || (ct.lastMeasAvailW > 0 && ct.lastMeasSingleLine && maxW >= ct.lastMeasW)) {
 		ct.lastMaxW = maxW
 		return ct.lastMeasW, ct.lastMeasH, ct.lastMeasBase
@@ -509,7 +514,7 @@ func (v *View) measureTextNodeBase(id NodeID, maxW float32, rtl bool) (w, h, bas
 	params := v.textParamsForRTL(ct, maxW, rtl)
 	singleLine := false
 	if ct.block == nil {
-		if ct.src == nil || ct.src.Source == nil {
+		if !hasSrc || ex.src.Source == nil {
 			if v.rt == nil || v.rt.Text == nil {
 				return 0, 0, 0
 			}
@@ -540,12 +545,12 @@ func (v *View) measureTextNodeBase(id NodeID, maxW float32, rtl bool) (w, h, bas
 		}
 		ct.block = canvas.NewTextBlock(v.surf, canvas.TextBlockSpec{
 			Params:     params,
-			Source:     ct.src.Source,
+			Source:     ex.src.Source,
 			InlineRGBA: ct.color.PackRGBA8(),
 			JoinedRuns: true,
 		})
 		ct.lastMaxW = maxW
-		ct.lastSrcVer = ct.src.Version()
+		ex.lastSrcVer = ex.src.Version()
 		ct.dirty = true
 	} else {
 		v.syncColdTextBlockSource(ct)
@@ -559,7 +564,7 @@ func (v *View) measureTextNodeBase(id NodeID, maxW float32, rtl bool) (w, h, bas
 		return 0, 0, 0
 	}
 	baseline = ct.block.FirstBaseline()
-	if ct.src == nil {
+	if !hasSrc {
 		if dl := ct.block.DocLayout(); dl == nil {
 			if l := ct.block.Layout(); l != nil {
 				singleLine = len(l.Lines) <= 1

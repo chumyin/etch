@@ -309,6 +309,40 @@ func (v *View) allocColdText(n *hotNode) *coldText {
 	return &v.coldTexts[idx]
 }
 
+func (v *View) coldTextExtraOf(ct *coldText) *coldTextExtra {
+	if ct == nil || ct.extraIdx == 0 {
+		return nil
+	}
+	return &v.coldTextExtras[ct.extraIdx]
+}
+
+func (v *View) allocColdTextExtra(ct *coldText) *coldTextExtra {
+	if ct.extraIdx != 0 {
+		return &v.coldTextExtras[ct.extraIdx]
+	}
+	var idx uint32
+	if c := len(v.freeTextExtras); c > 0 {
+		idx = v.freeTextExtras[c-1]
+		v.freeTextExtras = v.freeTextExtras[:c-1]
+	} else {
+		idx = uint32(len(v.coldTextExtras))
+		v.coldTextExtras = append(v.coldTextExtras, coldTextExtra{})
+	}
+	v.coldTextExtras[idx] = coldTextExtra{}
+	ct.extraIdx = idx
+	return &v.coldTextExtras[idx]
+}
+
+func (v *View) freeColdTextExtra(ct *coldText) {
+	if ct == nil || ct.extraIdx == 0 {
+		return
+	}
+	idx := ct.extraIdx
+	v.coldTextExtras[idx] = coldTextExtra{}
+	v.freeTextExtras = append(v.freeTextExtras, idx)
+	ct.extraIdx = 0
+}
+
 func (v *View) allocColdLayout(n *hotNode) *coldLayout {
 	if n.coldLayout != 0 {
 		return &v.coldLayouts[n.coldLayout]
@@ -464,6 +498,7 @@ func (v *View) ArenaStats() ArenaStats {
 		len(v.coldTransforms3D)*int(unsafe.Sizeof(coldTransform3D{})) +
 		len(v.coldTransitions)*int(unsafe.Sizeof(coldTransition{})) +
 		len(v.coldTexts)*int(unsafe.Sizeof(coldText{})) +
+		len(v.coldTextExtras)*int(unsafe.Sizeof(coldTextExtra{})) +
 		len(v.colorBinds)*int(unsafe.Sizeof(colorBindingRes{})) +
 		len(v.chunkMemoIdx)*int(unsafe.Sizeof(uint32(0))) +
 		len(v.chunkMemos)*int(unsafe.Sizeof(chunkCommitMemo{})) +

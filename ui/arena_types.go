@@ -528,43 +528,47 @@ type textStyleEntry struct {
 
 type coldText struct {
 	str                string
-	spans              []canvas.TextColorSpan
-	st                 *State[string]
-	src                *TextSource
 	block              *canvas.TextBlock
-	lastSrcVer         uint64
 	color              Color
 	styleIdx           uint32
 	colorRes           uint32
 	node               NodeID
-	scrollAnc          NodeID
 	gen                uint32
+	extraIdx           uint32
 	lastMaxW           float32
 	lastMeasAvailW     float32
 	lastMeasW          float32
 	lastMeasH          float32
 	lastMeasBase       float32
-	deferredOX         float32
-	deferredOY         float32
-	scrollRelX         float32
-	scrollRelY         float32
-	scrollW            float32
-	scrollH            float32
-	winY0              float32
-	winY1              float32
-	lastFgParam        scene.ParamID
 	lastInlineRGBA     uint32
-	deferredIdx        uint32
-	deferredLayer      scene.LayerID
+	lastFgParam        scene.ParamID
 	dirty              bool
 	hasMeas            bool
 	lastMeasRTL        bool
 	lastMeasSingleLine bool
-	winActive          bool
-	scrollInvalid      bool
-	inWindowList       bool
-	deferredSync       bool
-	deferredOutline    bool
+}
+
+type coldTextExtra struct {
+	spans           []canvas.TextColorSpan
+	st              *State[string]
+	src             *TextSource
+	lastSrcVer      uint64
+	deferredLayer   scene.LayerID
+	scrollAnc       NodeID
+	deferredIdx     uint32
+	deferredOX      float32
+	deferredOY      float32
+	scrollRelX      float32
+	scrollRelY      float32
+	scrollW         float32
+	scrollH         float32
+	winY0           float32
+	winY1           float32
+	winActive       bool
+	scrollInvalid   bool
+	inWindowList    bool
+	deferredSync    bool
+	deferredOutline bool
 }
 
 func (ct *coldText) invalidate() {

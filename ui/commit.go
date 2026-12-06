@@ -395,25 +395,26 @@ func (v *View) flushTextLeaves() {
 			continue
 		}
 		ct := &v.coldTexts[idx]
-		if ct.gen != gen || ct.node == 0 || int(ct.node) >= len(v.nodes) {
+		ex := v.coldTextExtraOf(ct)
+		if ct.gen != gen || ct.node == 0 || int(ct.node) >= len(v.nodes) || ex == nil {
 			continue
 		}
 		n := &v.nodes[ct.node]
-		if !n.isAlive() || n.coldText != idx || (ct.block == nil && !ct.deferredSync) {
+		if !n.isAlive() || n.coldText != idx || (ct.block == nil && !ex.deferredSync) {
 			continue
 		}
-		if ct.src != nil && ct.src.Source != nil {
+		if ex.src != nil && ex.src.Source != nil {
 			if ct.block == nil {
 				continue
 			}
-			ver := ct.src.Version()
-			if ver == ct.lastSrcVer {
+			ver := ex.src.Version()
+			if ver == ex.lastSrcVer {
 				continue
 			}
 			oldW, oldH := ct.block.Size()
-			ct.lastSrcVer = ver
-			if dl := ct.block.DocLayout(); dl == nil || dl.Source() != ct.src.Source {
-				ct.block.SetSource(ct.src.Source)
+			ex.lastSrcVer = ver
+			if dl := ct.block.DocLayout(); dl == nil || dl.Source() != ex.src.Source {
+				ct.block.SetSource(ex.src.Source)
 			} else {
 				ct.block.NotifySourceEdit()
 			}
@@ -428,14 +429,14 @@ func (v *View) flushTextLeaves() {
 			}
 			continue
 		}
-		if ct.st == nil {
+		if ex.st == nil {
 			continue
 		}
-		next := ct.st.Peek()
+		next := ex.st.Peek()
 		if next == ct.str {
 			continue
 		}
-		if ct.block == nil || ct.deferredSync {
+		if ct.block == nil || ex.deferredSync {
 			ct.str = next
 			ct.invalidate()
 			if ct.block != nil {

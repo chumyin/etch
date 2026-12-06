@@ -86,16 +86,18 @@ func Text(c *Ctx, s string, style text.Style) Handle {
 		ct.dirty = true
 		return h
 	}
-	if ct.st != nil {
-		ct.st.detachLeaf(v, packSlotGen(n.coldText, ct.gen))
-		ct.st = nil
-		ct.invalidate()
-	}
-	if ct.src != nil {
-		ct.src.detachLeaf(v, packSlotGen(n.coldText, ct.gen))
-		ct.src = nil
-		ct.lastSrcVer = 0
-		ct.invalidate()
+	if ex := v.coldTextExtraOf(ct); ex != nil {
+		if ex.st != nil {
+			ex.st.detachLeaf(v, packSlotGen(n.coldText, ct.gen))
+			ex.st = nil
+			ct.invalidate()
+		}
+		if ex.src != nil {
+			ex.src.detachLeaf(v, packSlotGen(n.coldText, ct.gen))
+			ex.src = nil
+			ex.lastSrcVer = 0
+			ct.invalidate()
+		}
 	}
 	if ct.str != s {
 		ct.str = s
@@ -122,11 +124,23 @@ func TextState(c *Ctx, st *State[string], style text.Style) Handle {
 	ct := v.allocColdText(n)
 	ct.node = h.id
 	txt := st.Peek()
-	if ct.st != st {
-		if ct.st != nil {
-			ct.st.detachLeaf(v, packSlotGen(n.coldText, ct.gen))
+	var ex *coldTextExtra
+	if st != nil {
+		ex = v.allocColdTextExtra(ct)
+	} else {
+		ex = v.coldTextExtraOf(ct)
+	}
+	var curSt *State[string]
+	if ex != nil {
+		curSt = ex.st
+	}
+	if curSt != st {
+		if curSt != nil {
+			curSt.detachLeaf(v, packSlotGen(n.coldText, ct.gen))
 		}
-		ct.st = st
+		if ex != nil {
+			ex.st = st
+		}
 		if st != nil {
 			st.attachLeaf(v, packSlotGen(n.coldText, ct.gen), notifyTextLeaf)
 		}
@@ -138,10 +152,10 @@ func TextState(c *Ctx, st *State[string], style text.Style) Handle {
 		ct.invalidate()
 		v.markNodeDirty(h.id, nodeDirtyLayout|nodeDirtyCommit)
 	}
-	if ct.src != nil {
-		ct.src.detachLeaf(v, packSlotGen(n.coldText, ct.gen))
-		ct.src = nil
-		ct.lastSrcVer = 0
+	if ex != nil && ex.src != nil {
+		ex.src.detachLeaf(v, packSlotGen(n.coldText, ct.gen))
+		ex.src = nil
+		ex.lastSrcVer = 0
 		ct.invalidate()
 		v.markNodeDirty(h.id, nodeDirtyLayout|nodeDirtyCommit)
 	}
@@ -164,25 +178,37 @@ func TextDocument(c *Ctx, src *TextSource, style text.Style) Handle {
 	n := &v.nodes[h.id]
 	ct := v.allocColdText(n)
 	ct.node = h.id
-	if ct.st != nil {
-		ct.st.detachLeaf(v, packSlotGen(n.coldText, ct.gen))
-		ct.st = nil
+	var ex *coldTextExtra
+	if src != nil {
+		ex = v.allocColdTextExtra(ct)
+	} else {
+		ex = v.coldTextExtraOf(ct)
+	}
+	if ex != nil && ex.st != nil {
+		ex.st.detachLeaf(v, packSlotGen(n.coldText, ct.gen))
+		ex.st = nil
 		ct.str = ""
 		ct.invalidate()
 	}
-	if ct.src != src {
-		if ct.src != nil {
-			ct.src.detachLeaf(v, packSlotGen(n.coldText, ct.gen))
+	var curSrc *TextSource
+	if ex != nil {
+		curSrc = ex.src
+	}
+	if curSrc != src {
+		if curSrc != nil {
+			curSrc.detachLeaf(v, packSlotGen(n.coldText, ct.gen))
 		}
-		ct.src = src
+		if ex != nil {
+			ex.src = src
+			ex.lastSrcVer = 0
+		}
 		if src != nil {
 			src.attachLeaf(v, packSlotGen(n.coldText, ct.gen))
 		}
 		ct.str = ""
-		ct.lastSrcVer = 0
 		ct.invalidate()
 		v.markNodeDirty(h.id, nodeDirtyLayout|nodeDirtyCommit)
-	} else if src != nil && src.Source != nil && ct.lastSrcVer != src.Version() {
+	} else if src != nil && src.Source != nil && ex != nil && ex.lastSrcVer != src.Version() {
 		ct.invalidate()
 		v.markNodeDirty(h.id, nodeDirtyLayout|nodeDirtyCommit)
 	}

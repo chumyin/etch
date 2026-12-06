@@ -79,14 +79,15 @@ func TestRichTextSpansAndTruncateEnd(t *testing.T) {
 	if want := "αβ mid tail-with-many-words-overflowing"; ct.str != want {
 		t.Fatalf("ct.str = %q, want %q", ct.str, want)
 	}
-	if len(ct.spans) != 2 {
-		t.Fatalf("len(ct.spans) = %d, want 2", len(ct.spans))
+	ex := v.coldTextExtraOf(ct)
+	if ex == nil || len(ex.spans) != 2 {
+		t.Fatalf("len(ex.spans) = %v, want 2", ex)
 	}
-	if ct.spans[0].Start != 0 || ct.spans[0].End != 3 {
-		t.Fatalf("span[0] rune range = [%d,%d), want [0,3)", ct.spans[0].Start, ct.spans[0].End)
+	if ex.spans[0].Start != 0 || ex.spans[0].End != 3 {
+		t.Fatalf("span[0] rune range = [%d,%d), want [0,3)", ex.spans[0].Start, ex.spans[0].End)
 	}
-	if ct.spans[1].Start != 7 || ct.spans[1].End != 39 {
-		t.Fatalf("span[1] rune range = [%d,%d), want [7,39)", ct.spans[1].Start, ct.spans[1].End)
+	if ex.spans[1].Start != 7 || ex.spans[1].End != 39 {
+		t.Fatalf("span[1] rune range = [%d,%d), want [7,39)", ex.spans[1].Start, ex.spans[1].End)
 	}
 
 	lWide := ct.block.Layout()
@@ -125,7 +126,7 @@ func TestRichTextSpansAndTruncateEnd(t *testing.T) {
 	}
 
 	// Calling SetColorSpans with identical spans must not mark chunkDirty.
-	ct.block.SetColorSpans(ct.spans)
+	ct.block.SetColorSpans(ex.spans)
 	if ct.block.Sync() {
 		t.Fatal("expected SetColorSpans with equal spans to skip re-sync")
 	}

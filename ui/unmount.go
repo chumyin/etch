@@ -416,17 +416,20 @@ func (v *View) freeColdLayer(n *hotNode) {
 func (v *View) freeColdText(n *hotNode) {
 	idx := n.coldText
 	ct := &v.coldTexts[idx]
-	if ct.inWindowList {
-		v.removeWindowedText(idx)
-	}
-	if ct.deferredIdx != 0 {
-		v.removeDeferredText(idx)
-	}
-	if ct.st != nil {
-		ct.st.detachLeaf(v, packSlotGen(idx, ct.gen))
-	}
-	if ct.src != nil {
-		ct.src.detachLeaf(v, packSlotGen(idx, ct.gen))
+	if ex := v.coldTextExtraOf(ct); ex != nil {
+		if ex.inWindowList {
+			v.removeWindowedText(idx)
+		}
+		if ex.deferredIdx != 0 {
+			v.removeDeferredText(idx)
+		}
+		if ex.st != nil {
+			ex.st.detachLeaf(v, packSlotGen(idx, ct.gen))
+		}
+		if ex.src != nil {
+			ex.src.detachLeaf(v, packSlotGen(idx, ct.gen))
+		}
+		v.freeColdTextExtra(ct)
 	}
 	if ct.block != nil {
 		ct.block.Free()

@@ -11,8 +11,8 @@ import (
 
 func TestTextStyleInterningDeduplicationAndInvalidation(t *testing.T) {
 	t.Parallel()
-	if sz := unsafe.Sizeof(coldText{}); sz > 192 {
-		t.Fatalf("expected slimmed coldText <= 192 B after interning, got %d", sz)
+	if sz := unsafe.Sizeof(coldText{}); sz > 96 {
+		t.Fatalf("expected slimmed coldText <= 96 B after splitting coldTextExtra, got %d", sz)
 	}
 
 	useAlt := NewState(false)
@@ -39,6 +39,10 @@ func TestTextStyleInterningDeduplicationAndInvalidation(t *testing.T) {
 	}
 	defer tv.Close()
 	tv.StepFrame(0)
+
+	if got := len(tv.View.coldTextExtras); got != 1 {
+		t.Fatalf("expected 0 coldTextExtras allocated for static text leaves (len=%d, want 1 sentinel)", got)
+	}
 
 	// Sentinel 0 + intermediate/final style+opts pairs = 6 entries across 1,000 text nodes.
 	if got := len(tv.View.textStyles); got != 6 {

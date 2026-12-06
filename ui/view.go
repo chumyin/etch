@@ -180,6 +180,8 @@ type View struct {
 	frameSeq              uint64
 	coldTexts             []coldText
 	freeTexts             []uint32
+	coldTextExtras        []coldTextExtra
+	freeTextExtras        []uint32
 	textStyles            []textStyleEntry
 	textStyleIndex        map[textStyleEntry]uint32
 	textStyleCache        [16]textStyleCacheSlot
@@ -487,6 +489,7 @@ func newViewCore(rt *engine.Runtime, root func(*Ctx), opts ViewOptions) *View {
 		coldTransitions:    make([]coldTransition, 1, 8),
 		sharedSlots:        make([]sharedElementSlot, 1, 8),
 		coldTexts:          make([]coldText, 1, 16),
+		coldTextExtras:     make([]coldTextExtra, 1, 8),
 		textStyles:         make([]textStyleEntry, 1, 16),
 		textStyleIndex:     make(map[textStyleEntry]uint32, 16),
 		colorBinds:         make([]colorBindingRes, 1, 16),
