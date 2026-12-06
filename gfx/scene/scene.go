@@ -76,6 +76,9 @@ type Scene struct {
 	earlyZTransOrders    []uint32
 	earlyZTotalPrims     uint32
 	prevParamOpaque      []bool
+	opaqueLayers         []bool
+	hasOpaqueCandidates  bool
+	hasOpaqueParamPrims  bool
 	indirectGroups       []IndirectGroup
 	primIndices          []uint32
 	primDepths           []float32

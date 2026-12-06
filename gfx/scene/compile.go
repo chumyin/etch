@@ -273,13 +273,18 @@ func (s *Scene) Compile(viewport image.Rectangle, scale float32, bufferAge int) 
 			s.passes = s.passes[:0]
 			s.passOps = s.passOps[:0]
 		}
-		earlyZDirty := scaleChanged || s.paramOpacityChanged() || s.layerOpaqueDirty(nLayers)
+		earlyZDirty := false
 		if needSort || s.slab.batchMetaDirty || s.slab.boundsDirty || clipTiersChanged || s.prevHasPasses || passGraphDirty {
 			s.emitBatches()
+			s.scanOpaqueCandidates(nLayers)
 			s.rebuildEarlyZRoot(scale)
 			s.rebuildIndirectRoot()
 			s.finalizeTileCache(nLayers)
 		} else {
+			if s.hasOpaqueCandidates || s.planFlags&PlanHasOpaqueEarlyZ != 0 {
+				paramOpDirty := s.hasOpaqueParamPrims && s.paramOpacityChanged()
+				earlyZDirty = scaleChanged || paramOpDirty || s.layerOpaqueDirty(nLayers)
+			}
 			if earlyZDirty {
 				s.rebuildEarlyZRoot(scale)
 				s.rebuildIndirectRoot()

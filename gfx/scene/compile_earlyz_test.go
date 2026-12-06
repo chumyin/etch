@@ -257,3 +257,49 @@ func TestEarlyZPassGraphNonUsefulSegmentPreservesPainterOrder(t *testing.T) {
 		}
 	}
 }
+
+func TestEarlyZSkipsRebuildWithoutOpaqueCandidates(t *testing.T) {
+	t.Parallel()
+	vp := image.Rect(0, 0, 400, 400)
+	sc := NewScene(nil)
+	sc.Layers().Set(0, LayerDesc{Transform: IdentityTransform(), Opacity: 1, Flags: LayerVisible})
+	lMove, _ := sc.Layers().Alloc(LayerDesc{
+		Parent: 0, Transform: IdentityTransform(), Opacity: 1, Flags: LayerVisible,
+	})
+
+	// 1 opaque background rect + rounded cards (radius > 0 -> not opaque early-Z candidates).
+	sc.AllocChunk(0, 0, []Primitive{
+		InlineRectPrimitive(0, 0, 0, 400, 400, [4]float32{}, 0, PackRGBA8(11, 17, 32, 255)),
+	})
+	sc.AllocChunk(lMove, 1, []Primitive{
+		InlineRectPrimitive(lMove, 10, 10, 140, 80, [4]float32{10, 10, 10, 10}, 0, PackRGBA8(22, 32, 51, 255)),
+		InlineRectPrimitive(lMove, 160, 10, 140, 80, [4]float32{10, 10, 10, 10}, 0, PackRGBA8(22, 32, 51, 255)),
+	})
+
+	p0 := sc.Compile(vp, 1, 0)
+	if p0.Flags&PlanHasOpaqueEarlyZ != 0 {
+		t.Fatalf("expected no early-Z for single background + rounded cards")
+	}
+
+	// Mutating layer transform should not rebuild EarlyZ or Indirect groups when no opaque candidates exist.
+	sc.Layers().SetTransform(lMove, Transform2D{1.25, 0, 0, 1.25, 24, 12})
+	p1 := sc.Compile(vp, 1, 1)
+	if p1.IndirectDirty {
+		t.Fatalf("expected IndirectDirty=false when no opaque early-Z candidates exist")
+	}
+	if p1.Flags&PlanHasOpaqueEarlyZ != 0 {
+		t.Fatalf("expected PlanHasOpaqueEarlyZ to remain unset")
+	}
+	if len(p1.Batches) != len(p0.Batches) {
+		t.Fatalf("expected identical batches after transform-only move, got %d vs %d", len(p1.Batches), len(p0.Batches))
+	}
+
+	// Now add unrounded opaque rect overlapping background (>= 4% viewport) -> Early-Z must activate.
+	sc.AllocChunk(lMove, 2, []Primitive{
+		InlineRectPrimitive(lMove, 0, 0, 200, 200, [4]float32{}, 0, PackRGBA8(40, 60, 90, 255)),
+	})
+	p2 := sc.Compile(vp, 1, 2)
+	if p2.Flags&PlanHasOpaqueEarlyZ == 0 {
+		t.Fatalf("expected PlanHasOpaqueEarlyZ set after adding opaque occluder")
+	}
+}

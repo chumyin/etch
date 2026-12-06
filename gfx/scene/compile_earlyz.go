@@ -110,6 +110,52 @@ func isPrimOpaqueEligible(p Primitive, layer LayerGPU, scale float32, params *Pa
 		isPixelAligned(x0) && isPixelAligned(y0) && isPixelAligned(x1) && isPixelAligned(y1)
 }
 
+func isPrimStaticOpaqueCandidate(p Primitive) bool {
+	if p.Kind != PrimRect || p.Flags&^PrimFlagInlineColor != 0 || p.ExtraParamID != 0 {
+		return false
+	}
+	if p.UVOrRadii != ([4]float32{}) || p.Extra != ([4]float32{}) {
+		return false
+	}
+	if p.Bounds[2] <= 0 || p.Bounds[3] <= 0 {
+		return false
+	}
+	if p.Flags&PrimFlagInlineColor != 0 && p.InlineColor>>24 != 0xff {
+		return false
+	}
+	return true
+}
+
+func (s *Scene) scanOpaqueCandidates(nLayers int) {
+	s.opaqueLayers = growClearSlice(s.opaqueLayers, nLayers)
+	s.hasOpaqueCandidates = false
+	s.hasOpaqueParamPrims = false
+	prims := s.slab.prims
+	candCount := 0
+	for bi := range s.batches {
+		b := s.batches[bi]
+		if b.Shader != ShaderSDF || b.Flags&BatchFlag3D != 0 || (b.Clip != ClipNone && b.Clip != ClipScissor) {
+			continue
+		}
+		start := int(b.Range.Start)
+		end := min(start+int(b.Range.Count), len(prims))
+		for pi := start; pi < end; pi++ {
+			p := prims[pi]
+			if !isPrimStaticOpaqueCandidate(p) {
+				continue
+			}
+			candCount++
+			if int(p.LayerID) < len(s.opaqueLayers) {
+				s.opaqueLayers[p.LayerID] = true
+			}
+			if p.Flags&PrimFlagInlineColor == 0 {
+				s.hasOpaqueParamPrims = true
+			}
+		}
+	}
+	s.hasOpaqueCandidates = candCount >= 2
+}
+
 func (s *Scene) paramOpacityChanged() bool {
 	entries := s.params.Entries()
 	n := len(entries)
@@ -141,7 +187,8 @@ func (s *Scene) layerOpaqueDirty(nLayers int) bool {
 		if cur == prev {
 			continue
 		}
-		if (cur.Opacity >= 1.0-1e-4) != (prev.Opacity >= 1.0-1e-4) ||
+		hasOpaque := i < len(s.opaqueLayers) && s.opaqueLayers[i]
+		if (hasOpaque && (cur.Opacity >= 1.0-1e-4) != (prev.Opacity >= 1.0-1e-4)) ||
 			cur.Flags != prev.Flags ||
 			cur.Transform != prev.Transform ||
 			cur.ClipBounds != prev.ClipBounds {
