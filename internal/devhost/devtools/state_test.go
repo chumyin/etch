@@ -142,7 +142,7 @@ func TestStoreCrossNavigationAndEtchMark(t *testing.T) {
 	}
 	defer tv.Close()
 	tv.StepFrame(0)
-	if len(tv.View.DevTreeSnapshot()) < 4 {
-		t.Fatalf("expected RenderEtchMark child bars, got %d nodes", len(tv.View.DevTreeSnapshot()))
+	if len(tv.View.Dev().TreeSnapshot()) < 4 {
+		t.Fatalf("expected RenderEtchMark child bars, got %d nodes", len(tv.View.Dev().TreeSnapshot()))
 	}
 }

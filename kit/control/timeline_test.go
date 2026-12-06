@@ -171,7 +171,7 @@ func TestTimelineChartScrollZoomDragPanClickSelectAndMinimap(t *testing.T) {
 	if rootBuilds != 1 {
 		t.Fatalf("initial rootBuilds = %d, want 1", rootBuilds)
 	}
-	if nodes := tv.View.DevTreeSnapshot(); len(nodes) > 6 {
+	if nodes := tv.View.Dev().TreeSnapshot(); len(nodes) > 6 {
 		t.Fatalf("expected single-canvas tree without per-bar nodes, got len(DevTreeSnapshot)=%d", len(nodes))
 	}
 

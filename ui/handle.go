@@ -5,7 +5,6 @@ import (
 	"unsafe"
 
 	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/gfx/text"
 )
 
 // Handle is a 16 B stack value identifying a reconciled node during synchronous
@@ -71,7 +70,7 @@ func Spacer(c *Ctx) Handle {
 }
 
 // Text creates a retained text leaf bound via engine.TextBlock.
-func Text(c *Ctx, s string, style text.Style) Handle {
+func Text(c *Ctx, s string, style TextStyle) Handle {
 	h, reused := newHandleFlag(c, nodeText)
 	if h.id == 0 {
 		return h
@@ -114,7 +113,7 @@ func Text(c *Ctx, s string, style text.Style) Handle {
 
 // TextState creates a retained text leaf directly bound to st so string updates
 // re-shape only this node's TextBlock without rebuilding parent scopes.
-func TextState(c *Ctx, st *State[string], style text.Style) Handle {
+func TextState(c *Ctx, st *State[string], style TextStyle) Handle {
 	h := newHandle(c, nodeText)
 	if h.id == 0 {
 		return h
@@ -169,7 +168,7 @@ func TextState(c *Ctx, st *State[string], style text.Style) Handle {
 // TextDocument creates a retained text leaf bound directly to a piecewise TextSource
 // so large-document in-place edits re-shape only modified paragraphs with zero
 // string copies and zero parent scope rebuilds.
-func TextDocument(c *Ctx, src *TextSource, style text.Style) Handle {
+func TextDocument(c *Ctx, src *TextSource, style TextStyle) Handle {
 	h := newHandle(c, nodeText)
 	if h.id == 0 {
 		return h
@@ -616,7 +615,7 @@ func (h Handle) NoWrap(on bool) Handle {
 	return h
 }
 
-func (h Handle) TextAlign(a text.Align) Handle {
+func (h Handle) TextAlign(a TextAlign) Handle {
 	if h.id != 0 {
 		v := h.c.v
 		nd := &v.nodes[h.id]

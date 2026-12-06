@@ -362,11 +362,11 @@ func TestAllFiveTabsResponsiveZeroAuditAndIdleAcross300to960(t *testing.T) {
 				st.ActiveTab.Set(tab)
 				tv.Settle(90)
 
-				layoutRes := tv.View.DevAuditLayout()
+				layoutRes := tv.View.Dev().AuditLayout()
 				if len(layoutRes.Issues) > 0 {
 					t.Fatalf("[%s/%s] DevAuditLayout issues: %+v", sz.name, tab, layoutRes.Issues)
 				}
-				idleRes := tv.View.DevAuditIdle()
+				idleRes := tv.View.Dev().AuditIdle()
 				if !idleRes.Idle || idleRes.ActiveMotions != 0 || idleRes.PendingScopes != 0 {
 					t.Fatalf("[%s/%s] DevAuditIdle not idle: %+v", sz.name, tab, idleRes)
 				}
@@ -450,10 +450,10 @@ func TestPerfTimelineRangeSelectionAndExportJSON(t *testing.T) {
 	if st.TimelineSelection.Peek().Active {
 		t.Fatalf("expected TimelineSelection.Active=false after perf-sel-clear, got %+v", st.TimelineSelection.Peek())
 	}
-	if issues := tv.View.DevAuditLayout().Issues; len(issues) > 0 {
+	if issues := tv.View.Dev().AuditLayout().Issues; len(issues) > 0 {
 		t.Fatalf("DevAuditLayout issues: %+v", issues)
 	}
-	if idle := tv.View.DevAuditIdle(); !idle.Idle {
+	if idle := tv.View.Dev().AuditIdle(); !idle.Idle {
 		t.Fatalf("DevAuditIdle not idle: %+v", idle)
 	}
 }
@@ -493,10 +493,10 @@ func TestCrossPaneJumpFocusSpotlightAndBackNavigation(t *testing.T) {
 	xrayClickTestID(t, tv, "devtools-l1-nav-l1-pacer")
 	xrayClickTestID(t, tv, "devtools-l1-nav-l1-motion")
 	tv.Settle(90)
-	if issues := tv.View.DevAuditLayout().Issues; len(issues) > 0 {
+	if issues := tv.View.Dev().AuditLayout().Issues; len(issues) > 0 {
 		t.Fatalf("DevAuditLayout issues on L1 nav: %+v", issues)
 	}
-	if idle := tv.View.DevAuditIdle(); !idle.Idle {
+	if idle := tv.View.Dev().AuditIdle(); !idle.Idle {
 		t.Fatalf("DevAuditIdle not idle on L1 nav: %+v", idle)
 	}
 
@@ -543,7 +543,7 @@ func TestScrubberExitBannerAndEnlargedSlider(t *testing.T) {
 		t.Fatalf("expected enlarged slider thumb height >= 16px, got %.1f", slider.Bounds.H)
 	}
 	var sliderRoot ui.DevNodeInfo
-	for _, n := range tv.View.DevTreeSnapshot() {
+	for _, n := range tv.View.Dev().TreeSnapshot() {
 		if n.ID == slider.Parent {
 			sliderRoot = n
 			break
@@ -580,10 +580,10 @@ func TestScrubberExitBannerAndEnlargedSlider(t *testing.T) {
 		t.Fatal("expected devtools-scrub-banner to disappear after exit")
 	}
 
-	if issues := tv.View.DevAuditLayout().Issues; len(issues) > 0 {
+	if issues := tv.View.Dev().AuditLayout().Issues; len(issues) > 0 {
 		t.Fatalf("DevAuditLayout issues: %+v", issues)
 	}
-	if idle := tv.View.DevAuditIdle(); !idle.Idle {
+	if idle := tv.View.Dev().AuditIdle(); !idle.Idle {
 		t.Fatalf("DevAuditIdle not idle: %+v", idle)
 	}
 }
@@ -747,10 +747,10 @@ func TestDevToolsZeroReflowOnFloatingBannersAndLiveUpdates(t *testing.T) {
 		xrayClickTestID(t, tv, switchID)
 		tv.Settle(90)
 	}
-	if issues := tv.View.DevAuditLayout().Issues; len(issues) > 0 {
+	if issues := tv.View.Dev().AuditLayout().Issues; len(issues) > 0 {
 		t.Fatalf("DevAuditLayout issues after DevSwitch toggles: %+v", issues)
 	}
-	if idle := tv.View.DevAuditIdle(); !idle.Idle {
+	if idle := tv.View.Dev().AuditIdle(); !idle.Idle {
 		t.Fatalf("DevAuditIdle not idle after DevSwitch toggles: %+v", idle)
 	}
 }

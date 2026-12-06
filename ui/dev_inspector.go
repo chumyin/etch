@@ -18,8 +18,9 @@ import (
 
 const devTaskLeakThreshold = 500 * time.Millisecond
 
-// DevTreeSnapshot returns a depth-first inspector snapshot of all live UI nodes in v.
-func (v *View) DevTreeSnapshot() []DevNodeInfo {
+// TreeSnapshot returns a depth-first inspector snapshot of all live UI nodes.
+func (dv DevView) TreeSnapshot() []DevNodeInfo {
+	v := dv.v
 	if v == nil || v.detached.Load() || v.rootNode == 0 {
 		return nil
 	}
@@ -224,8 +225,9 @@ func (v *View) snapshotActiveTaskNodeCounts() map[NodeID]int {
 	return counts
 }
 
-// DevClearTaskHistory clears completed/canceled ui.Task history records in v.
-func (v *View) DevClearTaskHistory() {
+// ClearTaskHistory clears completed/canceled ui.Task history records.
+func (dv DevView) ClearTaskHistory() {
+	v := dv.v
 	if v == nil {
 		return
 	}
@@ -234,8 +236,9 @@ func (v *View) DevClearTaskHistory() {
 	v.taskMu.Unlock()
 }
 
-// DevTasksSnapshot returns live and recent historical ui.Task executions and leak heuristics.
-func (v *View) DevTasksSnapshot(historyLimit int) ctl.TasksResult {
+// TasksSnapshot returns live and recent historical ui.Task executions and leak heuristics.
+func (dv DevView) TasksSnapshot(historyLimit int) ctl.TasksResult {
+	v := dv.v
 	if v == nil {
 		return ctl.TasksResult{}
 	}
@@ -411,9 +414,10 @@ func devNodeKindName(k nodeKind) string {
 	}
 }
 
-// DevPick returns visible nodes intersecting DIP coordinate (x, y), ordered from
+// Pick returns visible nodes intersecting DIP coordinate (x, y), ordered from
 // deepest (topmost) node to root, and highlights the topmost match on the surface.
-func (v *View) DevPick(x, y float32) []DevNodeInfo {
+func (dv DevView) Pick(x, y float32) []DevNodeInfo {
+	v := dv.v
 	if v == nil || v.detached.Load() || v.rootNode == 0 {
 		return nil
 	}
@@ -438,15 +442,16 @@ func (v *View) DevPick(x, y float32) []DevNodeInfo {
 		}
 	}
 	if len(hits) > 0 {
-		v.DevHighlight(hits[0].ID)
+		dv.Highlight(hits[0].ID)
 	} else {
-		v.DevClearHighlight()
+		dv.ClearHighlight()
 	}
 	return hits
 }
 
-// DevHighlight highlights id's resolved DIP bounds on the backing surface debug overlay.
-func (v *View) DevHighlight(id NodeID) {
+// Highlight highlights id's resolved DIP bounds on the backing surface debug overlay.
+func (dv DevView) Highlight(id NodeID) {
+	v := dv.v
 	if v == nil || v.detached.Load() || v.surf == nil {
 		return
 	}
@@ -454,7 +459,7 @@ func (v *View) DevHighlight(id NodeID) {
 		v.dev = &viewDevState{}
 	}
 	if id == 0 || int(id) >= len(v.nodes) || !v.nodes[id].isAlive() {
-		v.DevClearHighlight()
+		dv.ClearHighlight()
 		return
 	}
 	v.dev.highlightID = id
@@ -462,8 +467,9 @@ func (v *View) DevHighlight(id NodeID) {
 	v.syncDevDebugOverlay(mode == probe.OverlayLayout || mode == probe.OverlayAll)
 }
 
-// DevClearHighlight clears any dev highlight rectangle set via DevHighlight or DevPick.
-func (v *View) DevClearHighlight() {
+// ClearHighlight clears any dev highlight rectangle set via Highlight or Pick.
+func (dv DevView) ClearHighlight() {
+	v := dv.v
 	if v == nil || v.detached.Load() || v.surf == nil || v.dev == nil {
 		return
 	}

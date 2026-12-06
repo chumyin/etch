@@ -59,7 +59,7 @@ func TestRichTextSpansAndTruncateEnd(t *testing.T) {
 				Weight(500).
 				LineHeight(1.2).
 				LetterSpacing(0.2).
-				Color(Hex(0xE2E8F0)).
+				Fg(Hex(0xE2E8F0)).
 				W(Px(w)).
 				NoWrap(true).
 				Truncate(TruncateEnd)

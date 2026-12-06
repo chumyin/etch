@@ -70,7 +70,7 @@ func TestTaskDevXRayTelemetryLifecycleAndCtlCommand(t *testing.T) {
 
 	// 1. L2 node attribution shows ActiveTasks == 1 on the owning Scope node (#2/+worker box)
 	//    and DevTasksSnapshot shows the live task.
-	treeNodes := tv.View.DevTreeSnapshot()
+	treeNodes := tv.View.Dev().TreeSnapshot()
 	var ownerNode *ui.DevNodeInfo
 	for i := range treeNodes {
 		if treeNodes[i].ActiveTasks > 0 {
@@ -82,7 +82,7 @@ func TestTaskDevXRayTelemetryLifecycleAndCtlCommand(t *testing.T) {
 		t.Fatalf("expected an L2 node with ActiveTasks=1, got nodes=%+v", treeNodes)
 	}
 
-	snap := tv.View.DevTasksSnapshot(0)
+	snap := tv.View.Dev().TasksSnapshot(0)
 	if snap.ActiveCount != 1 || len(snap.Active) != 1 || snap.Active[0].Key != "alpha" || snap.Active[0].Status != "running" {
 		t.Fatalf("unexpected initial tasks snapshot: %+v", snap)
 	}
@@ -109,7 +109,7 @@ func TestTaskDevXRayTelemetryLifecycleAndCtlCommand(t *testing.T) {
 
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
-		snap = tv.View.DevTasksSnapshot(0)
+		snap = tv.View.Dev().TasksSnapshot(0)
 		if snap.TotalCanceled >= 1 && len(snap.History) >= 1 {
 			break
 		}
@@ -130,7 +130,7 @@ func TestTaskDevXRayTelemetryLifecycleAndCtlCommand(t *testing.T) {
 	tv.StepFrame(16 * time.Millisecond)
 	waitUntilDone(t, tv.View, 2*time.Second)
 
-	snap = tv.View.DevTasksSnapshot(0)
+	snap = tv.View.Dev().TasksSnapshot(0)
 	if snap.ActiveCount != 0 || snap.TotalCanceled != 2 || len(snap.History) != 2 {
 		t.Fatalf("expected 0 active and 2 canceled history entries, got %+v", snap)
 	}

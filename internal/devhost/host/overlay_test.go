@@ -47,7 +47,7 @@ func TestOverlayErrorCardButtonsCopyAndDismiss(t *testing.T) {
 	}
 
 	findTestID := func(id string) (geom.RectF, string, bool) {
-		for _, n := range ov.view.DevTreeSnapshot() {
+		for _, n := range ov.view.Dev().TreeSnapshot() {
 			if n.TestID == id {
 				return n.Bounds, n.Label, true
 			}
@@ -162,7 +162,7 @@ func TestOverlayPersistentPillExpandShrinkAndVerticalMorph(t *testing.T) {
 		if ov.view == nil {
 			t.Fatal("overlay view not initialized")
 		}
-		for _, n := range ov.view.DevTreeSnapshot() {
+		for _, n := range ov.view.Dev().TreeSnapshot() {
 			if n.TestID == "dev-reload-pill" {
 				return n.Bounds
 			}
@@ -194,7 +194,7 @@ func TestOverlayPersistentPillExpandShrinkAndVerticalMorph(t *testing.T) {
 	if !active || animateMore {
 		t.Fatalf("expected active settled idle pill on frame 1, active=%v animateMore=%v", active, animateMore)
 	}
-	initialNodeCount := len(ov.view.DevTreeSnapshot())
+	initialNodeCount := len(ov.view.Dev().TreeSnapshot())
 	idleB := pillBounds()
 	if !(idleB.W > idleB.H && idleB.H == 36 && idleB.Y > 540) {
 		t.Fatalf("unexpected initial idle pill bounds: %+v", idleB)
@@ -225,7 +225,7 @@ func TestOverlayPersistentPillExpandShrinkAndVerticalMorph(t *testing.T) {
 	if shrunkB != idleB {
 		t.Fatalf("expected shrunk idle pill bounds %+v to match initial idle %+v", shrunkB, idleB)
 	}
-	if gotNodes := len(ov.view.DevTreeSnapshot()); gotNodes != initialNodeCount {
+	if gotNodes := len(ov.view.Dev().TreeSnapshot()); gotNodes != initialNodeCount {
 		t.Fatalf("expected zero stale child nodes after refresh cycle: got %d nodes, want %d", gotNodes, initialNodeCount)
 	}
 	_, _, _, idleMore := ov.BuildPlan(&plan, vp, 1, now.Add(50*time.Millisecond))
@@ -395,7 +395,7 @@ func TestLiveHostPersistentPillDragInterceptAndClientPassThrough(t *testing.T) {
 	var pillCenterX, pillCenterY float64
 	h.onMainSync(func() {
 		h.renderCompositeOnMain()
-		for _, n := range h.overlay.view.DevTreeSnapshot() {
+		for _, n := range h.overlay.view.Dev().TreeSnapshot() {
 			if n.TestID == "dev-reload-pill" {
 				pillCenterX = float64(n.Bounds.X + n.Bounds.W*0.5)
 				pillCenterY = float64(n.Bounds.Y + n.Bounds.H*0.5)

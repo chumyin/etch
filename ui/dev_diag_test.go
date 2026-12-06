@@ -198,7 +198,7 @@ func TestNodeOverrideNonDestructiveAndCtl(t *testing.T) {
 
 	// Locate card NodeID via DevTreeSnapshot.
 	var cardID uint64
-	for _, nd := range tv.View.DevTreeSnapshot() {
+	for _, nd := range tv.View.Dev().TreeSnapshot() {
 		if nd.TestID == "card" {
 			cardID = uint64(nd.ID)
 			break
@@ -260,7 +260,7 @@ func TestNodeOverrideNonDestructiveAndCtl(t *testing.T) {
 	tv.StepFrame(16 * time.Millisecond)
 
 	// Verify overridden bounds (120x60) and inner child offset by Pad(8,8).
-	snap := tv.View.DevTreeSnapshot()
+	snap := tv.View.Dev().TreeSnapshot()
 	for _, nd := range snap {
 		if uint64(nd.ID) == cardID && (nd.Bounds.W != 120 || nd.Bounds.H != 60) {
 			t.Fatalf("expected overridden card bounds 120x60, got %+v", nd.Bounds)
@@ -278,7 +278,7 @@ func TestNodeOverrideNonDestructiveAndCtl(t *testing.T) {
 	// Trigger a scope rebuild while override is active -> override must persist!
 	count.Set(1)
 	tv.StepFrame(32 * time.Millisecond)
-	for _, nd := range tv.View.DevTreeSnapshot() {
+	for _, nd := range tv.View.Dev().TreeSnapshot() {
 		if uint64(nd.ID) == cardID && (nd.Bounds.W != 120 || nd.Bounds.H != 60) {
 			t.Fatalf("override did not survive scope rebuild: %+v", nd.Bounds)
 		}
@@ -315,7 +315,7 @@ func TestNodeOverrideNonDestructiveAndCtl(t *testing.T) {
 		t.Fatalf("expected empty active overrides after clear, got %+v", clearRes)
 	}
 	tv.StepFrame(64 * time.Millisecond)
-	for _, nd := range tv.View.DevTreeSnapshot() {
+	for _, nd := range tv.View.Dev().TreeSnapshot() {
 		if uint64(nd.ID) == cardID && (nd.Bounds.W != 80 || nd.Bounds.H != 40) {
 			t.Fatalf("expected restored card bounds 80x40 after clear, got %+v", nd.Bounds)
 		}
@@ -361,7 +361,7 @@ func TestAuditLayoutSkipsOffViewportInsideScrollContainer(t *testing.T) {
 	defer tv.Close()
 	tv.StepFrame(0)
 
-	audit := tv.View.DevAuditLayout()
+	audit := tv.View.Dev().AuditLayout()
 	offVP := make(map[string]ctl.LayoutIssue)
 	offVPCount := 0
 	for _, iss := range audit.Issues {
@@ -405,7 +405,7 @@ func TestDevHighlightAndLayoutOverlayPremulColors(t *testing.T) {
 	tv.StepFrame(0)
 
 	var targetID ui.NodeID
-	for _, nd := range tv.View.DevTreeSnapshot() {
+	for _, nd := range tv.View.Dev().TreeSnapshot() {
 		if nd.TestID == "target" {
 			targetID = nd.ID
 			break
@@ -415,7 +415,7 @@ func TestDevHighlightAndLayoutOverlayPremulColors(t *testing.T) {
 		t.Fatal("failed to locate target NodeID")
 	}
 
-	tv.View.DevHighlight(targetID)
+	tv.View.Dev().Highlight(targetID)
 	tv.StepFrame(16 * time.Millisecond)
 
 	sc := tv.View.Surface().Scene()
@@ -449,7 +449,7 @@ func TestDevHighlightAndLayoutOverlayPremulColors(t *testing.T) {
 		t.Fatalf("expected >= 9 debug overlay primitives (layout + highlight), got %d", overlayPrims)
 	}
 
-	tv.View.DevClearHighlight()
+	tv.View.Dev().ClearHighlight()
 	tv.StepFrame(32 * time.Millisecond)
 }
 
@@ -484,7 +484,7 @@ func TestAuditLayoutSkipsDeferredOffscreenRelayoutBoundary(t *testing.T) {
 	defer tv.Close()
 	tv.StepFrame(0)
 
-	audit := tv.View.DevAuditLayout()
+	audit := tv.View.Dev().AuditLayout()
 	for _, iss := range audit.Issues {
 		if iss.Kind == "zero_size" {
 			t.Fatalf("unexpected zero_size warning inside deferred offscreen RelayoutBoundary subtree: %+v", iss)

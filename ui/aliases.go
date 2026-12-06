@@ -10,6 +10,7 @@ import (
 // Zero-cost type and preset aliases so everyday apps need only import ui.
 type (
 	TextStyle      = text.Style
+	TextAlign      = text.Align
 	SpringSpec     = motion.SpringSpec
 	TweenSpec      = motion.TweenSpec
 	TransitionSpec = motion.TransitionSpec
@@ -49,4 +50,10 @@ const (
 	BorderDashed = scene.BorderDashed
 	BorderDotted = scene.BorderDotted
 	BorderDouble = scene.BorderDouble
+
+	TextAlignStart  = text.Start
+	TextAlignCenter = text.Center
+	TextAlignEnd    = text.End
+	TextAlignLeft   = text.Left
+	TextAlignRight  = text.Right
 )

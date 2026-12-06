@@ -18,6 +18,17 @@ import (
 	"github.com/ekesti/etch/sys/input"
 )
 
+// DevView exposes Tier 2 dev-mode inspection, audit, and live-override hooks
+// for a ui.View without polluting View's Tier 1 application method set.
+type DevView struct {
+	v *View
+}
+
+// Dev returns a zero-allocation dev-tooling and inspector handle for v.
+func (v *View) Dev() DevView {
+	return DevView{v: v}
+}
+
 // DevNodeInfo describes a retained UI node in dev-mode inspector snapshots and picks.
 type DevNodeInfo struct {
 	ID            NodeID     `json:"id"`
@@ -346,7 +357,7 @@ func (v *View) attachDev() {
 			}),
 			ctl.RegisterCommand("tree", func(_ []string) (any, error) {
 				return v.runOnViewThread(func() (any, error) {
-					return v.DevTreeSnapshot(), nil
+					return v.Dev().TreeSnapshot(), nil
 				})
 			}),
 			ctl.RegisterCommand("pick", func(args []string) (any, error) {
@@ -362,13 +373,13 @@ func (v *View) attachDev() {
 					return nil, fmt.Errorf("invalid y %q: %w", args[1], err)
 				}
 				return v.runOnViewThread(func() (any, error) {
-					return v.DevPick(float32(x), float32(y)), nil
+					return v.Dev().Pick(float32(x), float32(y)), nil
 				})
 			}),
 			ctl.RegisterCommand("highlight", func(args []string) (any, error) {
 				if len(args) == 0 || strings.EqualFold(args[0], "off") || strings.EqualFold(args[0], "clear") {
 					return v.runOnViewThread(func() (any, error) {
-						v.DevClearHighlight()
+						v.Dev().ClearHighlight()
 						return map[string]any{"highlighted": 0}, nil
 					})
 				}
@@ -377,7 +388,7 @@ func (v *View) attachDev() {
 					return nil, fmt.Errorf("invalid node id %q: %w", args[0], err)
 				}
 				return v.runOnViewThread(func() (any, error) {
-					v.DevHighlight(NodeID(id))
+					v.Dev().Highlight(NodeID(id))
 					return map[string]any{"highlighted": id}, nil
 				})
 			}),
@@ -386,12 +397,12 @@ func (v *View) attachDev() {
 			}),
 			ctl.RegisterCommand(ctl.CmdAuditLayout, func(_ []string) (any, error) {
 				return v.runOnViewThread(func() (any, error) {
-					return v.DevAuditLayout(), nil
+					return v.Dev().AuditLayout(), nil
 				})
 			}),
 			ctl.RegisterCommand(ctl.CmdAuditIdle, func(_ []string) (any, error) {
 				return v.runOnViewThread(func() (any, error) {
-					return v.DevAuditIdle(), nil
+					return v.Dev().AuditIdle(), nil
 				})
 			}),
 			ctl.RegisterCommand(ctl.CmdTasks, func(args []string) (any, error) {
@@ -399,8 +410,8 @@ func (v *View) attachDev() {
 				if len(args) > 0 {
 					if strings.EqualFold(args[0], "clear") {
 						return v.runOnViewThread(func() (any, error) {
-							v.DevClearTaskHistory()
-							return v.DevTasksSnapshot(0), nil
+							v.Dev().ClearTaskHistory()
+							return v.Dev().TasksSnapshot(0), nil
 						})
 					}
 					n, err := strconv.Atoi(args[0])
@@ -410,7 +421,7 @@ func (v *View) attachDev() {
 					limit = n
 				}
 				return v.runOnViewThread(func() (any, error) {
-					return v.DevTasksSnapshot(limit), nil
+					return v.Dev().TasksSnapshot(limit), nil
 				})
 			}),
 			ctl.RegisterRawCommand(ctl.CmdNodeOverride, func(args []string, rawArgs string) (any, error) {

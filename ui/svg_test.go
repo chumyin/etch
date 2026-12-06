@@ -52,7 +52,7 @@ func TestUISVGRenderSizingAccessibilityAndDarkMode(t *testing.T) {
 	tv.Settle(40)
 
 	var foundIntrinsic, foundScaled *ui.DevNodeInfo
-	for _, n := range tv.View.DevTreeSnapshot() {
+	for _, n := range tv.View.Dev().TreeSnapshot() {
 		n := n
 		if n.TestID == "svg-intrinsic" {
 			foundIntrinsic = &n

@@ -1,7 +1,6 @@
 package ui
 
 import (
-	"github.com/ekesti/etch/gfx/text"
 	"github.com/ekesti/etch/sys/input"
 )
 
@@ -124,7 +123,7 @@ type TextOpts struct {
 	Truncate     TruncateMode
 	NoWrap       bool
 	NoBreakWords bool
-	Align        text.Align
+	Align        TextAlign
 	Justify      bool
 	Balance      bool
 	Pretty       bool

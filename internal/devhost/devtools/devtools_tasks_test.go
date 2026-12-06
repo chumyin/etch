@@ -200,7 +200,7 @@ func TestDevToolsRenderTasksXRayAndL2PropsIntegration(t *testing.T) {
 	// Frame 0 renders L2 Elements tab with T:1 tree badge and Props SCOPE TASKS card.
 	tv.Settle(90)
 	hasTestID := func(tid string) bool {
-		for _, nd := range tv.View.DevTreeSnapshot() {
+		for _, nd := range tv.View.Dev().TreeSnapshot() {
 			if nd.TestID == tid {
 				return true
 			}

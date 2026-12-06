@@ -104,7 +104,7 @@ func newTestHostWithWindow(t *testing.T, cfg Config, win proto.CreateWindow) (*H
 
 func overlayFindNode(t *testing.T, h *Host, testID string) (ui.DevNodeInfo, bool) {
 	t.Helper()
-	for _, n := range h.overlay.view.DevTreeSnapshot() {
+	for _, n := range h.overlay.view.Dev().TreeSnapshot() {
 		if n.TestID == testID {
 			return n, true
 		}

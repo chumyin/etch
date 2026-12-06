@@ -78,9 +78,10 @@ func (v *View) devNodeAccessMeta(id NodeID) (testID, label string) {
 	return "", ""
 }
 
-// DevAuditLayout inspects live View nodes and returns layout, clipping, viewport,
+// AuditLayout inspects live View nodes and returns layout, clipping, viewport,
 // and OnLayout oscillation diagnostics.
-func (v *View) DevAuditLayout() ctl.AuditLayoutResult {
+func (dv DevView) AuditLayout() ctl.AuditLayoutResult {
+	v := dv.v
 	res := ctl.AuditLayoutResult{
 		Issues: []ctl.LayoutIssue{},
 	}
@@ -280,8 +281,9 @@ func (v *View) trackDevOnLayoutOscillation() {
 	}
 }
 
-// DevAuditIdle inspects surface motion tracks and pending reactive scopes to report settle readiness.
-func (v *View) DevAuditIdle() ctl.AuditIdleResult {
+// AuditIdle inspects surface motion tracks and pending reactive scopes to report settle readiness.
+func (dv DevView) AuditIdle() ctl.AuditIdleResult {
+	v := dv.v
 	if v == nil || v.detached.Load() || v.surf == nil {
 		return ctl.AuditIdleResult{Idle: true}
 	}
@@ -409,7 +411,7 @@ func (v *View) DevAuditIdle() ctl.AuditIdleResult {
 	}
 
 	if v.ActiveTasks() > 0 {
-		tasksSnap := v.DevTasksSnapshot(0)
+		tasksSnap := dv.TasksSnapshot(0)
 		res.ActiveTasks = tasksSnap.ActiveCount
 		for _, ti := range tasksSnap.Active {
 			if ti.LeakSuspect {
@@ -440,16 +442,18 @@ func motionTrackKindName(k motion.TrackKind) string {
 	}
 }
 
-// DevNodeOverrides returns all currently active dev node overrides and their Go modifier snippet.
-func (v *View) DevNodeOverrides() ctl.NodeOverrideResult {
+// NodeOverrides returns all currently active dev node overrides and their Go modifier snippet.
+func (dv DevView) NodeOverrides() ctl.NodeOverrideResult {
+	v := dv.v
 	if v == nil || v.detached.Load() || v.dev == nil || !v.dev.hasOverrides {
 		return ctl.NodeOverrideResult{Active: []ctl.NodeOverridePatch{}}
 	}
 	return v.buildNodeOverrideResultLocked()
 }
 
-// DevSetNodeOverride applies or merges a non-destructive live property patch onto patch.NodeID.
-func (v *View) DevSetNodeOverride(patch ctl.NodeOverridePatch) (ctl.NodeOverrideResult, error) {
+// SetNodeOverride applies or merges a non-destructive live property patch onto patch.NodeID.
+func (dv DevView) SetNodeOverride(patch ctl.NodeOverridePatch) (ctl.NodeOverrideResult, error) {
+	v := dv.v
 	if v == nil || v.detached.Load() {
 		return ctl.NodeOverrideResult{}, errors.New("ui: view detached")
 	}
@@ -489,8 +493,9 @@ func (v *View) DevSetNodeOverride(patch ctl.NodeOverridePatch) (ctl.NodeOverride
 	return v.buildNodeOverrideResultLocked(), nil
 }
 
-// DevClearNodeOverride restores original properties for nodeID (or all nodes when nodeID == 0).
-func (v *View) DevClearNodeOverride(nodeID uint64) (ctl.NodeOverrideResult, error) {
+// ClearNodeOverride restores original properties for nodeID (or all nodes when nodeID == 0).
+func (dv DevView) ClearNodeOverride(nodeID uint64) (ctl.NodeOverrideResult, error) {
+	v := dv.v
 	if v == nil || v.detached.Load() {
 		return ctl.NodeOverrideResult{}, errors.New("ui: view detached")
 	}
@@ -919,7 +924,7 @@ func (v *View) handleCtlNodeOverride(args []string, rawArgs string) (any, error)
 	switch sub {
 	case "get", "list":
 		return v.runOnViewThread(func() (any, error) {
-			return v.DevNodeOverrides(), nil
+			return v.Dev().NodeOverrides(), nil
 		})
 	case "set":
 		payload := rawArgs
@@ -936,7 +941,7 @@ func (v *View) handleCtlNodeOverride(args []string, rawArgs string) (any, error)
 			return nil, fmt.Errorf("invalid node-override JSON: %w", err)
 		}
 		return v.runOnViewThread(func() (any, error) {
-			return v.DevSetNodeOverride(patch)
+			return v.Dev().SetNodeOverride(patch)
 		})
 	case "clear":
 		var id uint64
@@ -948,7 +953,7 @@ func (v *View) handleCtlNodeOverride(args []string, rawArgs string) (any, error)
 			id = vID
 		}
 		return v.runOnViewThread(func() (any, error) {
-			return v.DevClearNodeOverride(id)
+			return v.Dev().ClearNodeOverride(id)
 		})
 	default:
 		return nil, fmt.Errorf("unknown node-override subcommand %q (usage: node-override [get|set <json>|clear [node_id]])", sub)

@@ -53,7 +53,7 @@ func TestEdgeDockSnapMorphSizeAnimationAndClick(t *testing.T) {
 	defer tv.Close()
 
 	pillBounds := func() geom.RectF {
-		for _, n := range tv.View.DevTreeSnapshot() {
+		for _, n := range tv.View.Dev().TreeSnapshot() {
 			if n.TestID == "dock-pill" {
 				return n.Bounds
 			}

@@ -58,7 +58,7 @@ type LayoutTransitionOpts struct {
 // LayoutTransition opts the node into automatic lazy FLIP animations whenever
 // its layout position, size, or corner radius changes across frames.
 // At rest it holds zero GPU layers, bindings, links, or motion tracks.
-func (h Handle) LayoutTransition(spec ...motion.SpringSpec) Handle {
+func (h Handle) LayoutTransition(spec ...SpringSpec) Handle {
 	if h.id != 0 {
 		h.c.v.setNodeLayoutTransition(h.id, resolveTransitionSpringSpec(spec...))
 	}

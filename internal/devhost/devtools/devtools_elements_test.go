@@ -374,7 +374,7 @@ func (m *mockWorkbenchClient) hasCmdPrefix(prefix string) bool {
 
 func mustFindElementsNodeByTestID(t *testing.T, tv *uitest.TestView, testID string) ui.DevNodeInfo {
 	t.Helper()
-	for _, n := range tv.View.DevTreeSnapshot() {
+	for _, n := range tv.View.Dev().TreeSnapshot() {
 		if n.TestID == testID {
 			return n
 		}
@@ -480,7 +480,7 @@ func TestWorkbenchShellTabsLensHoverSelectBoxScrubLiveEditAndControls(t *testing
 	// 2. Styles sub-tab interactive scrub override on top padding token.
 	padTopNode := mustFindElementsNodeByTestID(t, tv, "devtools-pad-top")
 	var padTopScrubBounds geom.RectF
-	for _, n := range tv.View.DevTreeSnapshot() {
+	for _, n := range tv.View.Dev().TreeSnapshot() {
 		if n.Parent == padTopNode.ID && n.Kind == "Box" && n.Bounds.W > 0 {
 			padTopScrubBounds = n.Bounds
 			break
@@ -521,7 +521,7 @@ func TestWorkbenchShellTabsLensHoverSelectBoxScrubLiveEditAndControls(t *testing
 		t.Fatal("expected expanded ColorPicker")
 	}
 	var svBounds geom.RectF
-	for _, n := range tv.View.DevTreeSnapshot() {
+	for _, n := range tv.View.Dev().TreeSnapshot() {
 		if n.Parent == pickerNode.ID && n.Bounds.H > 40 {
 			svBounds = n.Bounds
 			break
@@ -565,7 +565,7 @@ func TestWorkbenchShellTabsLensHoverSelectBoxScrubLiveEditAndControls(t *testing
 	// 4. Filter L2 tree via TextInput.
 	st.TreeFilter.Set("hero-title")
 	tv.Settle(40)
-	for _, n := range tv.View.DevTreeSnapshot() {
+	for _, n := range tv.View.Dev().TreeSnapshot() {
 		if n.Kind == "Row" && strings.Contains(n.Label, "app-root") {
 			t.Fatal("expected app-root to be filtered out when TreeFilter=\"hero-title\"")
 		}
@@ -618,7 +618,7 @@ func TestWorkbenchShellTabsLensHoverSelectBoxScrubLiveEditAndControls(t *testing
 
 	// Click recent input attribution event row -> highlights & selects TargetNodeID=2.
 	var inputRowBounds geom.RectF
-	for _, n := range tv.View.DevTreeSnapshot() {
+	for _, n := range tv.View.Dev().TreeSnapshot() {
 		if n.Kind == "Row" && n.Bounds.H == 22 && n.Bounds.W > 300 {
 			inputRowBounds = n.Bounds
 		}
@@ -714,11 +714,11 @@ func TestWorkbenchSelfAuditLayoutAndIdleZeroIssues(t *testing.T) {
 	assertCleanAudit := func(label string) {
 		t.Helper()
 		tv.Settle(180)
-		layoutRes := tv.View.DevAuditLayout()
+		layoutRes := tv.View.Dev().AuditLayout()
 		if len(layoutRes.Issues) != 0 {
 			t.Fatalf("[%s] DevAuditLayout found %d issues: %+v", label, len(layoutRes.Issues), layoutRes.Issues)
 		}
-		idleRes := tv.View.DevAuditIdle()
+		idleRes := tv.View.Dev().AuditIdle()
 		if !idleRes.Idle || idleRes.ActiveMotions != 0 || idleRes.PendingScopes != 0 || len(idleRes.Blockers) != 0 {
 			t.Fatalf("[%s] DevAuditIdle not idle: %+v", label, idleRes)
 		}
@@ -771,11 +771,11 @@ func TestWorkbenchResponsiveZeroAuditIssues(t *testing.T) {
 			assertClean := func(label string) {
 				t.Helper()
 				tv.Settle(180)
-				layoutRes := tv.View.DevAuditLayout()
+				layoutRes := tv.View.Dev().AuditLayout()
 				if len(layoutRes.Issues) != 0 {
 					t.Fatalf("[%s/%s] DevAuditLayout found %d issues: %+v", sz.name, label, len(layoutRes.Issues), layoutRes.Issues)
 				}
-				idleRes := tv.View.DevAuditIdle()
+				idleRes := tv.View.Dev().AuditIdle()
 				if !idleRes.Idle || idleRes.ActiveMotions != 0 || idleRes.PendingScopes != 0 || len(idleRes.Blockers) != 0 {
 					t.Fatalf("[%s/%s] DevAuditIdle not idle: %+v", sz.name, label, idleRes)
 				}
@@ -859,7 +859,7 @@ func TestElementsTreeVirtualized2000Nodes(t *testing.T) {
 
 	treeItemRole := fmt.Sprintf("role(%d)", input.RoleTreeItem)
 	treeRows := 0
-	for _, n := range tv.View.DevTreeSnapshot() {
+	for _, n := range tv.View.Dev().TreeSnapshot() {
 		if n.Role == treeItemRole {
 			treeRows++
 		}
@@ -872,7 +872,7 @@ func TestElementsTreeVirtualized2000Nodes(t *testing.T) {
 	st.SelectNode(1600)
 	tv.Settle(60)
 	treeRowsAfter := 0
-	for _, n := range tv.View.DevTreeSnapshot() {
+	for _, n := range tv.View.Dev().TreeSnapshot() {
 		if n.Role == treeItemRole {
 			treeRowsAfter++
 		}
@@ -909,7 +909,7 @@ func TestElementsTreeUpdatesOnAsyncRevBumpInsideResponsive(t *testing.T) {
 	treeItemRole := fmt.Sprintf("role(%d)", input.RoleTreeItem)
 	countTreeRows := func() int {
 		n := 0
-		for _, nd := range tv.View.DevTreeSnapshot() {
+		for _, nd := range tv.View.Dev().TreeSnapshot() {
 			if nd.Role == treeItemRole {
 				n++
 			}
@@ -951,10 +951,10 @@ func TestElementsTreeUpdatesOnAsyncRevBumpInsideResponsive(t *testing.T) {
 	}
 	// Verify header Responsive scope also rebuilt on st.Bump() to show Controls issue badge / audit jump.
 	_ = mustFindElementsNodeByTestID(t, tv, "devtools-audit-jump")
-	if layoutRes := tv.View.DevAuditLayout(); len(layoutRes.Issues) != 0 {
+	if layoutRes := tv.View.Dev().AuditLayout(); len(layoutRes.Issues) != 0 {
 		t.Fatalf("expected 0 layout audit issues, got %+v", layoutRes.Issues)
 	}
-	if idleRes := tv.View.DevAuditIdle(); !idleRes.Idle || idleRes.ActiveMotions != 0 || idleRes.PendingScopes != 0 {
+	if idleRes := tv.View.Dev().AuditIdle(); !idleRes.Idle || idleRes.ActiveMotions != 0 || idleRes.PendingScopes != 0 {
 		t.Fatalf("expected idle state after settle, got %+v", idleRes)
 	}
 }

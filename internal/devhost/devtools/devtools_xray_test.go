@@ -243,7 +243,7 @@ func makeSampleXRayClient() *xrayFakeClient {
 }
 
 func xrayFindByTestID(tv *uitest.TestView, testID string) (ui.DevNodeInfo, bool) {
-	for _, n := range tv.View.DevTreeSnapshot() {
+	for _, n := range tv.View.Dev().TreeSnapshot() {
 		if n.TestID == testID {
 			return n, true
 		}
@@ -591,11 +591,11 @@ func TestPerfXRayResponsiveZeroAuditIssues(t *testing.T) {
 	assertClean := func(t *testing.T, tv *uitest.TestView, label string) {
 		t.Helper()
 		tv.Settle(120)
-		layoutRes := tv.View.DevAuditLayout()
+		layoutRes := tv.View.Dev().AuditLayout()
 		if len(layoutRes.Issues) != 0 {
 			t.Fatalf("[%s] DevAuditLayout reported %d issues: %+v", label, len(layoutRes.Issues), layoutRes.Issues)
 		}
-		idleRes := tv.View.DevAuditIdle()
+		idleRes := tv.View.Dev().AuditIdle()
 		if !idleRes.Idle || idleRes.ActiveMotions != 0 || idleRes.PendingScopes != 0 || len(idleRes.Blockers) != 0 {
 			t.Fatalf("[%s] DevAuditIdle not idle: %+v", label, idleRes)
 		}
@@ -639,7 +639,7 @@ func TestPerfXRayResponsiveZeroAuditIssues(t *testing.T) {
 	}
 
 	subtreeIDs := func(tv *uitest.TestView, rootTestID string) map[uint64]bool {
-		nodes := tv.View.DevTreeSnapshot()
+		nodes := tv.View.Dev().TreeSnapshot()
 		var rootID uint64
 		for _, n := range nodes {
 			if n.TestID == rootTestID {
@@ -688,13 +688,13 @@ func TestPerfXRayResponsiveZeroAuditIssues(t *testing.T) {
 				if len(perfIDs) == 0 {
 					t.Fatalf("[RenderView/%s/%s] missing perf-xray-tab subtree", vp.name, sub.name)
 				}
-				layoutRes := tv.View.DevAuditLayout()
+				layoutRes := tv.View.Dev().AuditLayout()
 				for _, iss := range layoutRes.Issues {
 					if perfIDs[iss.NodeID] {
 						t.Fatalf("[RenderView/%s/%s] DevAuditLayout issue in perf-xray-tab: %+v", vp.name, sub.name, iss)
 					}
 				}
-				idleRes := tv.View.DevAuditIdle()
+				idleRes := tv.View.Dev().AuditIdle()
 				if !idleRes.Idle || idleRes.ActiveMotions != 0 || idleRes.PendingScopes != 0 || len(idleRes.Blockers) != 0 {
 					t.Fatalf("[RenderView/%s/%s] DevAuditIdle not idle: %+v", vp.name, sub.name, idleRes)
 				}

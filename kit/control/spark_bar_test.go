@@ -73,7 +73,7 @@ func TestStackedBarChart120BarsHoverSelectAndThreshold(t *testing.T) {
 
 	// Verify single-canvas rendering (zero per-bar ui.Box tree nodes):
 	// View has only root + scope + single canvas (<= 4 nodes total for 120 bars!).
-	if nodes := tv.View.DevTreeSnapshot(); len(nodes) > 6 {
+	if nodes := tv.View.Dev().TreeSnapshot(); len(nodes) > 6 {
 		t.Fatalf("expected single-canvas tree without per-bar nodes, got len(DevTreeSnapshot)=%d", len(nodes))
 	}
 
@@ -166,7 +166,7 @@ func TestStackedBarChart120BarsHoverSelectAndThreshold(t *testing.T) {
 		samplesState.Set(next)
 		tv.StepFrame(8 * time.Millisecond)
 	}
-	if nodes := tv.View.DevTreeSnapshot(); len(nodes) > 6 {
+	if nodes := tv.View.Dev().TreeSnapshot(); len(nodes) > 6 {
 		t.Fatalf("node leak after 120Hz updates: len(DevTreeSnapshot)=%d", len(nodes))
 	}
 

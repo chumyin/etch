@@ -118,7 +118,7 @@ func TestUIDevInspectorPickTokensAndCtl(t *testing.T) {
 	}
 
 	// Verify tree snapshot + TestID + Label.
-	snap := tv.View.DevTreeSnapshot()
+	snap := tv.View.Dev().TreeSnapshot()
 	foundHero := false
 	for _, n := range snap {
 		if n.TestID == "hero-card" {
@@ -133,11 +133,11 @@ func TestUIDevInspectorPickTokensAndCtl(t *testing.T) {
 	}
 
 	// Pick inside hero card.
-	hits := tv.View.DevPick(50, 20)
+	hits := tv.View.Dev().Pick(50, 20)
 	if len(hits) == 0 || (hits[0].Kind != "Text" && hits[0].TestID != "hero-card") {
 		t.Fatalf("DevPick(50, 20) returned unexpected hits: %+v", hits)
 	}
-	tv.View.DevClearHighlight()
+	tv.View.Dev().ClearHighlight()
 
 	// Exercise ctl tree, pick, highlight, token apply with 0 rebuilds for color token!
 	cl, err := ctl.Dial(srv.Addr())

@@ -73,7 +73,7 @@ func TestDevInspectorEnrichedTelemetryAndPick(t *testing.T) {
 	scState.ScrollTo(35, 80)
 	tv.StepFrame(16 * time.Millisecond)
 
-	snap := tv.View.DevTreeSnapshot()
+	snap := tv.View.Dev().TreeSnapshot()
 	if len(snap) == 0 {
 		t.Fatal("expected non-empty DevTreeSnapshot")
 	}
@@ -163,21 +163,21 @@ func TestDevInspectorEnrichedTelemetryAndPick(t *testing.T) {
 	// Verify DevPick returns enriched fields on picked nodes (pick inside badge-box).
 	pickX := float32(badgeBox.Bounds.X + badgeBox.Bounds.W*0.5)
 	pickY := float32(badgeBox.Bounds.Y + badgeBox.Bounds.H*0.5)
-	hits := tv.View.DevPick(pickX, pickY)
+	hits := tv.View.Dev().Pick(pickX, pickY)
 	if len(hits) == 0 || hits[0].TestID != "badge-box" {
 		t.Fatalf("DevPick(%.1f, %.1f) = %+v, want badge-box first", pickX, pickY, hits)
 	}
 	if hits[0].Clip != "squircle" || hits[0].BgHex != "#ff0000ff" || hits[0].Radius != ([4]float32{5, 5, 5, 5}) {
 		t.Fatalf("picked badge-box missing enriched fields: %+v", hits[0])
 	}
-	tv.View.DevClearHighlight()
+	tv.View.Dev().ClearHighlight()
 
 	// Verify reactive zero-rebuild StateColor/StateFloat updates are reflected in snapshot.
 	accent.Set(Hex(0x10b981))
 	cardOpacity.Set(0.4)
 	tv.StepFrame(16 * time.Millisecond)
 
-	snap2 := tv.View.DevTreeSnapshot()
+	snap2 := tv.View.Dev().TreeSnapshot()
 	headerRow2, _ := findDevNodeByTestID(snap2, "header-row")
 	if headerRow2.BgHex != "#10b981ff" {
 		t.Fatalf("after StateColor Set, headerRow.BgHex = %q, want #10b981ff", headerRow2.BgHex)
@@ -240,7 +240,7 @@ func TestDevInspectorScopeRebuildCounts(t *testing.T) {
 	defer tv.Close()
 
 	tv.StepFrame(0)
-	snap1 := tv.View.DevTreeSnapshot()
+	snap1 := tv.View.Dev().TreeSnapshot()
 
 	outer1, ok := findDevNodeByTestID(snap1, "outer-col")
 	if !ok || outer1.RebuildCount != 1 {
@@ -267,7 +267,7 @@ func TestDevInspectorScopeRebuildCounts(t *testing.T) {
 	count.Set(3)
 	tv.StepFrame(16 * time.Millisecond)
 
-	snap2 := tv.View.DevTreeSnapshot()
+	snap2 := tv.View.Dev().TreeSnapshot()
 	outer2, _ := findDevNodeByTestID(snap2, "outer-col")
 	if outer2.RebuildCount != 1 {
 		t.Fatalf("outer-col RebuildCount = %d after inner-scope updates, want 1", outer2.RebuildCount)
@@ -314,7 +314,7 @@ func TestDevTreeSnapshotScrollLayerIDMatchesLiveLayerTransform(t *testing.T) {
 
 	tv.StepFrame(0)
 
-	snap := tv.View.DevTreeSnapshot()
+	snap := tv.View.Dev().TreeSnapshot()
 	scroller, ok := findDevNodeByTestID(snap, "scroller")
 	if !ok {
 		t.Fatal("missing scroller in DevTreeSnapshot")

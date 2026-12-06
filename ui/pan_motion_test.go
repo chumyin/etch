@@ -194,7 +194,7 @@ func TestReconcileContainerDroppingBodyPrunesStaleChildren(t *testing.T) {
 	defer tv.Close()
 
 	hasChild := func() bool {
-		for _, n := range tv.View.DevTreeSnapshot() {
+		for _, n := range tv.View.Dev().TreeSnapshot() {
 			if n.TestID == "stale-child" {
 				return true
 			}

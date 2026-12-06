@@ -5,7 +5,6 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/ekesti/etch/gfx/text"
 	"github.com/ekesti/etch/rt/canvas"
 )
 
@@ -130,8 +129,8 @@ func buildRichTextSpans(spans []TextSpan) (string, []canvas.TextColorSpan) {
 	return b.String(), outSpans
 }
 
-// TextStyle sets the full text.Style on a Text/RichText node.
-func (h Handle) TextStyle(s text.Style) Handle {
+// TextStyle sets the full TextStyle on a Text/RichText node.
+func (h Handle) TextStyle(s TextStyle) Handle {
 	if h.id != 0 {
 		v := h.c.v
 		nd := &v.nodes[h.id]
@@ -239,9 +238,4 @@ func (h Handle) LetterSpacing(ls float32) Handle {
 		}
 	}
 	return h
-}
-
-// Color sets the base foreground color on a Text/RichText node (alias for Fg).
-func (h Handle) Color(col Color) Handle {
-	return h.Fg(col)
 }

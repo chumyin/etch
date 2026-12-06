@@ -86,7 +86,7 @@ func TestCanvasInspectorBoxPadFlexGapClipAuditAndHUD(t *testing.T) {
 	}
 	var hudBounds geom.RectF
 	var foundCanvas, foundHUD bool
-	for _, n := range tv.View.DevTreeSnapshot() {
+	for _, n := range tv.View.Dev().TreeSnapshot() {
 		if n.TestID == "dev-picker-canvas" {
 			foundCanvas = true
 		}
@@ -108,7 +108,7 @@ func TestCanvasInspectorBoxPadFlexGapClipAuditAndHUD(t *testing.T) {
 	tv.View.Surface().MarkScopeDirty(1)
 	tv.View.Surface().MarkDirty(input.DirtyAll)
 	tv.StepFrame(16 * time.Millisecond)
-	for _, n := range tv.View.DevTreeSnapshot() {
+	for _, n := range tv.View.Dev().TreeSnapshot() {
 		if n.TestID == "dev-inspector-hud" {
 			hudBounds = n.Bounds
 		}
