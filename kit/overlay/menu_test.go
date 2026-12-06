@@ -538,3 +538,26 @@ func TestMenuBarStationaryRepeatedToggleWithFrameBetweenDownAndUp(t *testing.T) 
 		t.Fatalf("expected Section 1 open when clicked while Section 0 was open, got %d", openSec)
 	}
 }
+
+func TestEditMenuItems(t *testing.T) {
+	t.Parallel()
+	var ran []string
+	items := overlay.EditMenuItems(
+		func(cmd string) bool { return cmd != "cut" },
+		func(cmd string) { ran = append(ran, cmd) },
+	)
+	if len(items) != 4 {
+		t.Fatalf("EditMenuItems len = %d, want 4", len(items))
+	}
+	if !items[0].Disabled || items[1].Disabled || items[2].Disabled || items[3].Disabled {
+		t.Fatalf("unexpected disabled states: %+v", items)
+	}
+	if items[0].ID != "cut" || items[1].ID != "copy" || items[2].ID != "paste" || items[3].ID != "selectAll" {
+		t.Fatalf("unexpected item IDs: %+v", items)
+	}
+	items[2].OnSelect()
+	items[3].OnSelect()
+	if len(ran) != 2 || ran[0] != "paste" || ran[1] != "selectAll" {
+		t.Fatalf("ran = %v, want [paste selectAll]", ran)
+	}
+}

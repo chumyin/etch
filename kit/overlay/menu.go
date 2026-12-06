@@ -1,6 +1,7 @@
 package overlay
 
 import (
+	"runtime"
 	"time"
 
 	"github.com/ekesti/etch/gfx/geom"
@@ -896,4 +897,39 @@ func pointInSafeTriangle(ax, ay, px, py float32, rect geom.RectF) bool {
 	hasNeg := d1 < 0 || d2 < 0 || d3 < 0
 	hasPos := d1 > 0 || d2 > 0 || d3 > 0
 	return !(hasNeg && hasPos)
+}
+
+// EditMenuItems returns the standard clipboard and selection edit actions
+// ("Cut", "Copy", "Paste", "Select All") with platform-appropriate shortcuts,
+// querying enabled(cmd) for disabled state and invoking run(cmd) on selection.
+func EditMenuItems(enabled func(cmd string) bool, run func(cmd string)) []MenuItem {
+	prefix := "Ctrl+"
+	if runtime.GOOS == "darwin" {
+		prefix = "⌘"
+	}
+	defs := [4]struct {
+		id, label, key string
+	}{
+		{"cut", "Cut", "X"},
+		{"copy", "Copy", "C"},
+		{"paste", "Paste", "V"},
+		{"selectAll", "Select All", "A"},
+	}
+	items := make([]MenuItem, 0, len(defs))
+	for _, d := range defs {
+		cmd := d.id
+		items = append(items, MenuItem{
+			ID:       cmd,
+			Kind:     MenuAction,
+			Label:    d.label,
+			Shortcut: prefix + d.key,
+			Disabled: enabled != nil && !enabled(cmd),
+			OnSelect: func() {
+				if run != nil {
+					run(cmd)
+				}
+			},
+		})
+	}
+	return items
 }
