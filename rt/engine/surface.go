@@ -32,6 +32,7 @@ type Callbacks struct {
 	OnCommit     func(s *Surface, dirty sysinput.DirtyScope)
 	OnAccess     func(s *Surface)
 	OnFit        func(s *Surface) bool
+	OnResidency  func(s *Surface, tier gpu.ResidencyTier)
 	OnDetach     func(s *Surface)
 }
 
@@ -130,8 +131,9 @@ type Surface struct {
 	dirtyBits          atomic.Uint32
 	wakeReason         atomic.Uint32
 	lastWake           atomic.Uint32
-	resTier            atomic.Uint32
-	detached           atomic.Bool
+	resTier             atomic.Uint32
+	pendingResidencyTrim atomic.Uint32
+	detached            atomic.Bool
 	nextHitOwner       atomic.Uint32
 
 	postFrameFn     func()

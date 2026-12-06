@@ -389,7 +389,7 @@ func (v *View) setChunkMemo(id NodeID, m chunkCommitMemo) {
 		v.freeChunkMemos = v.freeChunkMemos[:n-1]
 	} else {
 		slot = uint32(len(v.chunkMemos))
-		v.chunkMemos = append(v.chunkMemos, chunkCommitMemo{})
+		v.chunkMemos = appendSlab(v.chunkMemos, chunkCommitMemo{})
 	}
 	v.chunkMemoIdx[id] = slot
 	v.chunkMemos[slot] = m
@@ -522,6 +522,7 @@ func (v *View) surfaceCallbacks() engine.Callbacks {
 		OnCommit:     v.onCommit,
 		OnFit:        v.onFit,
 		OnAccess:     v.onAccess,
+		OnResidency:  v.onResidency,
 		OnDetach:     v.onSurfaceDetach,
 	}
 }

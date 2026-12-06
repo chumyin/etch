@@ -5,6 +5,20 @@ import (
 	"unsafe"
 )
 
+func growSlab[T any](s []T, minCap int) []T {
+	newCap := max(cap(s)*2, max(minCap, 16))
+	grown := make([]T, len(s), newCap)
+	copy(grown, s)
+	return grown
+}
+
+func appendSlab[T any](s []T, elem T) []T {
+	if len(s) == cap(s) {
+		s = growSlab(s, len(s)+1)
+	}
+	return append(s, elem)
+}
+
 func (v *View) markScopeDirtyFlag(scID ScopeID) {
 	if int(scID) >= len(v.scopes) || !v.scopes[scID].alive {
 		return
@@ -85,7 +99,7 @@ func (v *View) allocNode(scope ScopeID, key NodeKey, kind nodeKind) NodeID {
 		v.freeNodes = v.freeNodes[:n-1]
 	} else {
 		id = NodeID(len(v.nodes))
-		v.nodes = append(v.nodes, hotNode{})
+		v.nodes = appendSlab(v.nodes, hotNode{})
 	}
 	v.nodes[id] = hotNode{
 		key:   key,
@@ -105,7 +119,7 @@ func (v *View) allocScope() ScopeID {
 		v.freeScopes = v.freeScopes[:n-1]
 	} else {
 		id = ScopeID(len(v.scopes))
-		v.scopes = append(v.scopes, scopeSlot{})
+		v.scopes = appendSlab(v.scopes, scopeSlot{})
 	}
 	v.scopes[id] = scopeSlot{alive: true, dirty: true}
 	v.liveScopes++
@@ -122,7 +136,7 @@ func (v *View) allocColdPaint(n *hotNode) *coldPaint {
 		v.freePaints = v.freePaints[:c-1]
 	} else {
 		idx = uint32(len(v.coldPaints))
-		v.coldPaints = append(v.coldPaints, coldPaint{})
+		v.coldPaints = appendSlab(v.coldPaints, coldPaint{})
 	}
 	v.coldPaints[idx] = coldPaint{}
 	n.coldPaint = idx
@@ -139,7 +153,7 @@ func (v *View) allocColdStatePaint(cp *coldPaint) *coldStatePaint {
 		v.freeStatePaints = v.freeStatePaints[:c-1]
 	} else {
 		idx = uint32(len(v.coldStatePaints))
-		v.coldStatePaints = append(v.coldStatePaints, coldStatePaint{})
+		v.coldStatePaints = appendSlab(v.coldStatePaints, coldStatePaint{})
 	}
 	v.coldStatePaints[idx] = coldStatePaint{}
 	cp.stateIdx = idx
@@ -258,7 +272,7 @@ func (v *View) allocColdLayer(n *hotNode) *coldLayer {
 		v.freeLayers = v.freeLayers[:c-1]
 	} else {
 		idx = uint32(len(v.coldLayers))
-		v.coldLayers = append(v.coldLayers, coldLayer{})
+		v.coldLayers = appendSlab(v.coldLayers, coldLayer{})
 	}
 	v.coldLayers[idx] = coldLayer{sx: Const(1), sy: Const(1), op: Const(1), opacity: 1}
 	n.coldLayer = idx
@@ -294,9 +308,9 @@ func (v *View) allocColdText(n *hotNode) *coldText {
 		v.freeTexts = v.freeTexts[:c-1]
 	} else {
 		idx = uint32(len(v.coldTexts))
-		v.coldTexts = append(v.coldTexts, coldText{})
+		v.coldTexts = appendSlab(v.coldTexts, coldText{})
 		v.pendingMu.Lock()
-		v.pendingTxtQueued = append(v.pendingTxtQueued, false)
+		v.pendingTxtQueued = appendSlab(v.pendingTxtQueued, false)
 		v.pendingMu.Unlock()
 	}
 	gen := v.coldTexts[idx].gen + 1
@@ -326,7 +340,7 @@ func (v *View) allocColdTextExtra(ct *coldText) *coldTextExtra {
 		v.freeTextExtras = v.freeTextExtras[:c-1]
 	} else {
 		idx = uint32(len(v.coldTextExtras))
-		v.coldTextExtras = append(v.coldTextExtras, coldTextExtra{})
+		v.coldTextExtras = appendSlab(v.coldTextExtras, coldTextExtra{})
 	}
 	v.coldTextExtras[idx] = coldTextExtra{}
 	ct.extraIdx = idx
@@ -353,7 +367,7 @@ func (v *View) allocColdLayout(n *hotNode) *coldLayout {
 		v.freeLayouts = v.freeLayouts[:c-1]
 	} else {
 		idx = uint32(len(v.coldLayouts))
-		v.coldLayouts = append(v.coldLayouts, coldLayout{})
+		v.coldLayouts = appendSlab(v.coldLayouts, coldLayout{})
 	}
 	v.coldLayouts[idx] = coldLayout{}
 	n.coldLayout = idx
@@ -370,7 +384,7 @@ func (v *View) allocColdMeasureCache(cl *coldLayout) *coldMeasureCache {
 		v.freeMeasureCaches = v.freeMeasureCaches[:c-1]
 	} else {
 		idx = uint32(len(v.coldMeasureCaches))
-		v.coldMeasureCaches = append(v.coldMeasureCaches, coldMeasureCache{})
+		v.coldMeasureCaches = appendSlab(v.coldMeasureCaches, coldMeasureCache{})
 	}
 	v.coldMeasureCaches[idx] = coldMeasureCache{}
 	cl.measIdx = idx
@@ -397,7 +411,7 @@ func (v *View) allocColdLayoutExtra(cl *coldLayout) *coldLayoutExtra {
 		v.freeLayoutExtras = v.freeLayoutExtras[:c-1]
 	} else {
 		idx = uint32(len(v.coldLayoutExtras))
-		v.coldLayoutExtras = append(v.coldLayoutExtras, coldLayoutExtra{})
+		v.coldLayoutExtras = appendSlab(v.coldLayoutExtras, coldLayoutExtra{})
 	}
 	v.coldLayoutExtras[idx] = coldLayoutExtra{}
 	cl.extraIdx = idx
@@ -480,7 +494,7 @@ func (v *View) allocNodeHook(id NodeID, cl *coldLayout) *nodeHook {
 		v.freeHooks = v.freeHooks[:c-1]
 	} else {
 		idx = uint32(len(v.nodeHooks))
-		v.nodeHooks = append(v.nodeHooks, nodeHook{})
+		v.nodeHooks = appendSlab(v.nodeHooks, nodeHook{})
 	}
 	v.nodeHooks[idx] = nodeHook{node: id}
 	cl.hookIdx = idx
@@ -497,7 +511,7 @@ func (v *View) allocColorBind(slot *uint32) *colorBindingRes {
 		v.freeColorBinds = v.freeColorBinds[:n-1]
 	} else {
 		idx = uint32(len(v.colorBinds))
-		v.colorBinds = append(v.colorBinds, colorBindingRes{})
+		v.colorBinds = appendSlab(v.colorBinds, colorBindingRes{})
 	}
 	v.colorBinds[idx] = colorBindingRes{}
 	*slot = idx

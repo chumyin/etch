@@ -29,7 +29,7 @@ func For[T any, K comparable](c *Ctx, items []T, keyFn func(T) K, render func(*C
 	var boxSlab []forItemBox[T]
 	allocBox := func(rem int, item T) *forItemBox[T] {
 		if len(boxSlab) == 0 {
-			n := min(rem, 64)
+			n := min(rem, 256)
 			if n < 1 {
 				n = 1
 			}
@@ -39,6 +39,15 @@ func For[T any, K comparable](c *Ctx, items []T, keyFn func(T) K, render func(*C
 		boxSlab = boxSlab[1:]
 		b.item = item
 		return b
+	}
+
+	if nItems := len(items); nItems >= 32 && parentNode != 0 && v.nodes[parentNode].firstChild == 0 {
+		if need := nItems - len(v.freeScopes); need > cap(v.scopes)-len(v.scopes) {
+			v.scopes = growSlab(v.scopes, len(v.scopes)+need)
+		}
+		if need := nItems - len(v.freeNodes); need > cap(v.nodes)-len(v.nodes) {
+			v.nodes = growSlab(v.nodes, len(v.nodes)+need)
+		}
 	}
 
 	for i := range items {

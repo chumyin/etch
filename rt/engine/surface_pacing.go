@@ -257,6 +257,39 @@ func (s *Surface) applyResidency(tier driver.ResidencyTier, syncRuntime bool) {
 	if syncRuntime && s.rt != nil {
 		s.rt.SyncResidency()
 	}
+	if tier >= gpu.ResidencyHidden {
+		if cb := s.cb.OnResidency; cb != nil && !s.detached.Load() {
+			if !s.inRenderFrame.Load() && s.uiMu.TryLock() {
+				cb(s, tier)
+				s.uiMu.Unlock()
+			} else {
+				s.storePendingResidencyTrim(tier)
+			}
+		}
+	}
+}
+
+func (s *Surface) storePendingResidencyTrim(tier gpu.ResidencyTier) {
+	want := uint32(tier)
+	for {
+		cur := s.pendingResidencyTrim.Load()
+		if cur >= want {
+			return
+		}
+		if s.pendingResidencyTrim.CompareAndSwap(cur, want) {
+			return
+		}
+	}
+}
+
+func (s *Surface) flushPendingResidencyTrimLocked() {
+	p := s.pendingResidencyTrim.Swap(0)
+	if p == 0 || s.detached.Load() {
+		return
+	}
+	if cb := s.cb.OnResidency; cb != nil {
+		cb(s, gpu.ResidencyTier(p))
+	}
 }
 
 func (s *Surface) onResidencyTimer(gen uint64) {

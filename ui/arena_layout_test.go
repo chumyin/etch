@@ -4,6 +4,8 @@ import (
 	"reflect"
 	"testing"
 	"unsafe"
+
+	"github.com/ekesti/etch/gfx/gpu"
 )
 
 func typeHasGCPointer(t reflect.Type) (string, bool) {
@@ -126,4 +128,47 @@ func TestSparseChunkMemoReuseAndDensity(t *testing.T) {
 	}
 	// Idempotent delete is a no-op.
 	v.delChunkMemo(500)
+}
+
+func TestTrimMemoryReclaimsTrailingCaps(t *testing.T) {
+	t.Parallel()
+	v := newViewCore(nil, nil, ViewOptions{})
+
+	for i := 1; i <= 1024; i++ {
+		id := v.allocNode(1, NodeKey(i), nodeBox)
+		v.allocColdLayout(&v.nodes[id])
+		ct := v.allocColdText(&v.nodes[id])
+		ct.node = id
+		if i%4 == 0 {
+			v.setChunkMemo(id, chunkCommitMemo{count: 1})
+		}
+	}
+	highNodesCap := cap(v.nodes)
+	highLayoutsCap := cap(v.coldLayouts)
+	highTextsCap := cap(v.coldTexts)
+	highMemoIdxCap := cap(v.chunkMemoIdx)
+
+	// Keep only the first 4 nodes; free the trailing 1020 nodes.
+	for i := 5; i <= 1024; i++ {
+		v.freeSubtree(NodeID(i))
+	}
+	reclaimed := v.TrimMemory(gpu.ResidencyHidden)
+	if reclaimed <= 0 {
+		t.Fatalf("expected positive reclaimed bytes, got %d", reclaimed)
+	}
+	if cap(v.nodes) >= highNodesCap/2 {
+		t.Fatalf("expected cap(v.nodes) to shrink below %d, got %d", highNodesCap/2, cap(v.nodes))
+	}
+	if cap(v.coldLayouts) >= highLayoutsCap/2 {
+		t.Fatalf("expected cap(v.coldLayouts) to shrink below %d, got %d", highLayoutsCap/2, cap(v.coldLayouts))
+	}
+	if cap(v.coldTexts) >= highTextsCap/2 {
+		t.Fatalf("expected cap(v.coldTexts) to shrink below %d, got %d", highTextsCap/2, cap(v.coldTexts))
+	}
+	if cap(v.chunkMemoIdx) >= highMemoIdxCap/2 {
+		t.Fatalf("expected cap(v.chunkMemoIdx) to shrink below %d, got %d", highMemoIdxCap/2, cap(v.chunkMemoIdx))
+	}
+	if _, ok := v.getChunkMemo(4); !ok {
+		t.Fatal("expected surviving node 4 chunkMemo to remain valid after TrimMemory")
+	}
 }

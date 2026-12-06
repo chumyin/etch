@@ -188,6 +188,7 @@ func (s *Surface) renderFrame(ev driver.SurfaceEvent) driver.EventOutcome {
 			s.inRenderFrame.Store(false)
 			return driver.OutcomeHandled
 		}
+		s.flushPendingResidencyTrimLocked()
 		if uiLocked {
 			s.uiMu.Unlock()
 			uiLocked = false

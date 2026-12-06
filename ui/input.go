@@ -299,7 +299,7 @@ func (v *View) allocNodeInteract(id NodeID) *nodeInteract {
 		v.freeInteracts = v.freeInteracts[:c-1]
 	} else {
 		idx = uint32(len(v.interacts))
-		v.interacts = append(v.interacts, nodeInteract{})
+		v.interacts = appendSlab(v.interacts, nodeInteract{})
 	}
 	v.interacts[idx] = nodeInteract{node: id}
 	hk.interactIdx = idx
