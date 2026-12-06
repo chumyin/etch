@@ -324,6 +324,11 @@ func (r *StreamReader) DecodeFrame(src []byte, dstPlan *scene.FramePlan, dstRes 
 			return full, err
 		}
 	}
+	if frameFlags&streamFlagCustomBindingsFull != 0 {
+		if err := readPODSlice(src, &off, &dstPlan.CustomBindings); err != nil {
+			return full, err
+		}
+	}
 	if secMask&secLayerRankFull != 0 {
 		if err := readPODSlice(src, &off, &dstPlan.LayerPaintRank); err != nil {
 			return full, err

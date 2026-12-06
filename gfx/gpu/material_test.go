@@ -1,0 +1,114 @@
+package gpu
+
+import (
+	"slices"
+	"testing"
+)
+
+func TestMaterialRegistryLifecycleAndSnapshot(t *testing.T) {
+	t.Parallel()
+	r := NewMaterialRegistry()
+	if r.Len() != 0 {
+		t.Fatalf("initial Len = %d, want 0", r.Len())
+	}
+
+	var rel1, rel2 int
+	m1, ok := r.Register(MaterialDesc{
+		Name:            "wave-tint",
+		BlendMode:       MaterialBlendPremul,
+		ExpectsTextures: 1,
+		MSLSource:       "float4 etch_main(...) { return in.color; }",
+		SPIRV:           []byte{0x03, 0x02, 0x23, 0x07},
+		SoftwareFrag:    func(in CustomFragInput) [4]float32 { return in.Color },
+		OnRelease:       func() { rel1++ },
+	})
+	if !ok || !m1.Valid() || m1.Gen != 1 {
+		t.Fatalf("Register(m1) = (%+v, %v)", m1, ok)
+	}
+
+	// Empty snapshot before update.
+	snap := r.Snapshot()
+	if snap.WriteEpoch != 1 || len(snap.Entries) != 1 {
+		t.Fatalf("Snapshot after register = %+v", snap)
+	}
+	e0 := snap.Entries[0]
+	if e0.Name != "wave-tint" || e0.EntryPoint != "etch_main" || e0.BlendMode != "premul" ||
+		e0.ExpectsTextures != 1 || !slices.Equal(e0.Backends, []string{"metal", "vulkan", "software"}) {
+		t.Fatalf("Snapshot entry mismatch: %+v", e0)
+	}
+
+	// Update bumps generation and queues prior OnRelease in 3-frame retire ring.
+	m1v2, ok := r.Update(m1, MaterialDesc{
+		Name:       "wave-tint-v2",
+		EntryPoint: "custom_ps",
+		BlendMode:  MaterialBlendAdd,
+		HLSLSource: "float4 custom_ps(EtchFrag in) { return in.color; }",
+		OnRelease:  func() { rel2++ },
+	})
+	if !ok || m1v2.ID != m1.ID || m1v2.Gen != 2 {
+		t.Fatalf("Update = (%+v, %v)", m1v2, ok)
+	}
+	if rel1 != 0 {
+		t.Fatalf("rel1 released too early: %d", rel1)
+	}
+	snap = r.Snapshot()
+	if snap.RetiredPending != 1 || snap.Entries[0].EntryPoint != "custom_ps" || snap.Entries[0].BlendMode != "add" {
+		t.Fatalf("Snapshot after update = %+v", snap)
+	}
+
+	for i := 0; i < inFlightRetireFrames-1; i++ {
+		r.AdvanceFrame()
+		if rel1 != 0 {
+			t.Fatalf("rel1 fired early at advance %d", i+1)
+		}
+	}
+	r.AdvanceFrame()
+	if rel1 != 1 {
+		t.Fatalf("rel1 = %d, want 1 after %d frames", rel1, inFlightRetireFrames)
+	}
+
+	if !r.DeleteHandle(m1v2) || r.Len() != 0 {
+		t.Fatalf("DeleteHandle failed or Len != 0")
+	}
+	r.Close()
+	if rel2 != 1 {
+		t.Fatalf("rel2 = %d, want 1 after Close", rel2)
+	}
+	// Register after Close invokes OnRelease immediately.
+	var relClosed int
+	if _, ok := r.Register(MaterialDesc{OnRelease: func() { relClosed++ }}); ok || relClosed != 1 {
+		t.Fatalf("Register after Close = ok:%v relClosed:%d", ok, relClosed)
+	}
+}
+
+func TestTextureRegistrySnapshot(t *testing.T) {
+	t.Parallel()
+	r := NewTextureRegistry()
+	h, ok := r.Register(ExternalTextureDesc{
+		Kind:       ExternalHandleSoftwareBuffer,
+		Width:      320,
+		Height:     180,
+		Format:     TexFormatNV12,
+		ColorSpace: YCbCrBT709,
+		Range:      YCbCrRangeLimited,
+	})
+	if !ok || !h.Valid() {
+		t.Fatalf("Register failed")
+	}
+	unwatch := r.Watch(h.ID, func() {})
+	snap := r.Snapshot()
+	if snap.TotalWatchers != 1 || len(snap.Entries) != 1 {
+		t.Fatalf("Snapshot = %+v", snap)
+	}
+	ti := snap.Entries[0]
+	if ti.ID != h.ID || ti.Gen != 1 || !ti.HasCur || ti.Kind != "software_buffer" ||
+		ti.Format != "nv12" || ti.ColorSpace != "bt709" || ti.Range != "limited" ||
+		ti.BackendHint != "software" || ti.WatcherCount != 1 {
+		t.Fatalf("TextureInfo mismatch: %+v", ti)
+	}
+	unwatch()
+	snap2 := r.Snapshot()
+	if snap2.TotalWatchers != 0 {
+		t.Fatalf("TotalWatchers after unwatch = %d, want 0", snap2.TotalWatchers)
+	}
+}

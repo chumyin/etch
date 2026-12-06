@@ -39,6 +39,16 @@ type Canvas struct {
 	stageBrushes        []scene.BrushID
 	reuseBrushes        []scene.BrushID
 	reuseCursor         int
+	baseParams          []scene.ParamID
+	overParams          []scene.ParamID
+	stageParams         []scene.ParamID
+	reuseParams         []scene.ParamID
+	reuseParamCursor    int
+	baseCustomBinds     []uint16
+	overCustomBinds     []uint16
+	stageCustomBinds    []uint16
+	reuseCustomBinds    []uint16
+	reuseCustomCursor   int
 	baseBrushPassActive bool
 	overBrushPassActive bool
 }
@@ -164,13 +174,21 @@ func (c *Canvas) BeginBrushPass(overlay bool) {
 	}
 	if overlay {
 		c.reuseBrushes, c.overBrushes = c.overBrushes, c.reuseBrushes[:0]
+		c.reuseParams, c.overParams = c.overParams, c.reuseParams[:0]
+		c.reuseCustomBinds, c.overCustomBinds = c.overCustomBinds, c.reuseCustomBinds[:0]
 		c.overBrushPassActive = true
 	} else {
 		c.reuseBrushes, c.baseBrushes = c.baseBrushes, c.reuseBrushes[:0]
+		c.reuseParams, c.baseParams = c.baseParams, c.reuseParams[:0]
+		c.reuseCustomBinds, c.baseCustomBinds = c.baseCustomBinds, c.reuseCustomBinds[:0]
 		c.baseBrushPassActive = true
 	}
 	c.reuseCursor = 0
 	c.stageBrushes = c.stageBrushes[:0]
+	c.reuseParamCursor = 0
+	c.stageParams = c.stageParams[:0]
+	c.reuseCustomCursor = 0
+	c.stageCustomBinds = c.stageCustomBinds[:0]
 }
 
 // AllocOrReuseBrush acquires a BrushTable ID for the current Sink pass, reusing
@@ -231,8 +249,12 @@ func (c *Canvas) finishBrushPass(overlay bool) {
 	if !active {
 		if overlay {
 			c.freeBrushes(&c.overBrushes)
+			c.freeParams(&c.overParams)
+			c.freeCustomBinds(&c.overCustomBinds)
 		} else {
 			c.freeBrushes(&c.baseBrushes)
+			c.freeParams(&c.baseParams)
+			c.freeCustomBinds(&c.baseCustomBinds)
 		}
 		return
 	}
@@ -244,14 +266,119 @@ func (c *Canvas) finishBrushPass(overlay bool) {
 				}
 			}
 		}
+		if pt := sc.Params(); pt != nil {
+			for _, id := range c.reuseParams[c.reuseParamCursor:] {
+				if id != 0 {
+					pt.Free(id)
+				}
+			}
+		}
+		if len(c.reuseCustomBinds[c.reuseCustomCursor:]) > 0 {
+			cb := sc.CustomBindings()
+			for _, id := range c.reuseCustomBinds[c.reuseCustomCursor:] {
+				if id != 0 {
+					cb.Free(id)
+				}
+			}
+		}
 	}
 	c.reuseBrushes = c.reuseBrushes[:0]
 	c.reuseCursor = 0
+	c.reuseParams = c.reuseParams[:0]
+	c.reuseParamCursor = 0
+	c.reuseCustomBinds = c.reuseCustomBinds[:0]
+	c.reuseCustomCursor = 0
 	if overlay {
 		c.overBrushes, c.stageBrushes = c.stageBrushes, c.overBrushes[:0]
+		c.overParams, c.stageParams = c.stageParams, c.overParams[:0]
+		c.overCustomBinds, c.stageCustomBinds = c.stageCustomBinds, c.overCustomBinds[:0]
 	} else {
 		c.baseBrushes, c.stageBrushes = c.stageBrushes, c.baseBrushes[:0]
+		c.baseParams, c.stageParams = c.stageParams, c.baseParams[:0]
+		c.baseCustomBinds, c.stageCustomBinds = c.stageCustomBinds, c.baseCustomBinds[:0]
 	}
+}
+
+// AllocOrReuseParam acquires a ParamTable ID for the current Sink pass, reusing
+// an existing slot from the prior commit of the same stream when available.
+func (c *Canvas) AllocOrReuseParam(e scene.ParamEntry) (scene.ParamID, bool) {
+	sc := c.Scene()
+	if sc == nil {
+		return 0, false
+	}
+	pt := sc.Params()
+	if pt == nil {
+		return 0, false
+	}
+	for c.reuseParamCursor < len(c.reuseParams) {
+		id := c.reuseParams[c.reuseParamCursor]
+		c.reuseParamCursor++
+		if id != 0 && pt.Set(id, e) {
+			c.stageParams = append(c.stageParams, id)
+			return id, true
+		}
+	}
+	id, ok := pt.Alloc(e)
+	if !ok {
+		return 0, false
+	}
+	c.stageParams = append(c.stageParams, id)
+	return id, true
+}
+
+// AllocOrReuseCustomBinding acquires a CustomBindingTable ID for dual-texture custom
+// shader draws, reusing a previous slot when available.
+func (c *Canvas) AllocOrReuseCustomBinding(tex0, tex1 uint16) (uint16, bool) {
+	sc := c.Scene()
+	if sc == nil {
+		return 0, false
+	}
+	cb := sc.CustomBindings()
+	for c.reuseCustomCursor < len(c.reuseCustomBinds) {
+		id := c.reuseCustomBinds[c.reuseCustomCursor]
+		c.reuseCustomCursor++
+		if id != 0 && cb.Set(id, tex0, tex1) {
+			c.stageCustomBinds = append(c.stageCustomBinds, id)
+			return id, true
+		}
+	}
+	id, ok := cb.Alloc(tex0, tex1)
+	if !ok {
+		return 0, false
+	}
+	c.stageCustomBinds = append(c.stageCustomBinds, id)
+	return id, true
+}
+
+func (c *Canvas) freeParams(ids *[]scene.ParamID) {
+	if len(*ids) == 0 {
+		return
+	}
+	if sc := c.Scene(); sc != nil {
+		if pt := sc.Params(); pt != nil {
+			for _, id := range *ids {
+				if id != 0 {
+					pt.Free(id)
+				}
+			}
+		}
+	}
+	*ids = (*ids)[:0]
+}
+
+func (c *Canvas) freeCustomBinds(ids *[]uint16) {
+	if len(*ids) == 0 {
+		return
+	}
+	if sc := c.Scene(); sc != nil {
+		cb := sc.CustomBindings()
+		for _, id := range *ids {
+			if id != 0 {
+				cb.Free(id)
+			}
+		}
+	}
+	*ids = (*ids)[:0]
 }
 
 func (c *Canvas) freeBrushes(ids *[]scene.BrushID) {
@@ -282,9 +409,19 @@ func (c *Canvas) Clear() {
 	c.freeBrushes(&c.overBrushes)
 	c.freeBrushes(&c.stageBrushes)
 	c.freeBrushes(&c.reuseBrushes)
+	c.freeParams(&c.baseParams)
+	c.freeParams(&c.overParams)
+	c.freeParams(&c.stageParams)
+	c.freeParams(&c.reuseParams)
+	c.freeCustomBinds(&c.baseCustomBinds)
+	c.freeCustomBinds(&c.overCustomBinds)
+	c.freeCustomBinds(&c.stageCustomBinds)
+	c.freeCustomBinds(&c.reuseCustomBinds)
 	c.baseBrushPassActive = false
 	c.overBrushPassActive = false
 	c.reuseCursor = 0
+	c.reuseParamCursor = 0
+	c.reuseCustomCursor = 0
 	if sc := c.Scene(); sc != nil {
 		freed := false
 		if c.chunk != 0 {
@@ -594,9 +731,19 @@ func (c *Canvas) Free() {
 	c.freeBrushes(&c.overBrushes)
 	c.freeBrushes(&c.stageBrushes)
 	c.freeBrushes(&c.reuseBrushes)
+	c.freeParams(&c.baseParams)
+	c.freeParams(&c.overParams)
+	c.freeParams(&c.stageParams)
+	c.freeParams(&c.reuseParams)
+	c.freeCustomBinds(&c.baseCustomBinds)
+	c.freeCustomBinds(&c.overCustomBinds)
+	c.freeCustomBinds(&c.stageCustomBinds)
+	c.freeCustomBinds(&c.reuseCustomBinds)
 	c.baseBrushPassActive = false
 	c.overBrushPassActive = false
 	c.reuseCursor = 0
+	c.reuseParamCursor = 0
+	c.reuseCustomCursor = 0
 	if c.hasPersistHits && c.surf != nil {
 		if hitIdx := c.surf.Hit(); hitIdx != nil {
 			hitIdx.RemoveOwner(c.persistHitOwner)

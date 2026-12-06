@@ -26,6 +26,7 @@ type Resources struct {
 	ColorAtlas  *atlas.PagedAtlas
 	Images      *ImageCache
 	Textures    *TextureRegistry
+	Materials   *MaterialRegistry
 	AtlasLocker sync.Locker
 }
 

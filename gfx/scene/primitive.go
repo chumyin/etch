@@ -19,6 +19,7 @@ const (
 	PrimClipMask
 	PrimDecoration
 	PrimCurve
+	PrimCustom
 )
 
 // DecorationPattern selects the analytic SDF stroke pattern for PrimDecoration.
@@ -90,6 +91,9 @@ const (
 	PrimFlagProgressiveBlur
 	// PrimFlagBevel evaluates G0 straight chamfer corners on PrimRect/Shadow/Image/BackdropBlur.
 	PrimFlagBevel
+	// PrimFlagCustomBinding interprets PrimCustom.ExtraParamID as a 1-based index
+	// into FramePlan.CustomBindings (for 2-texture bindings) rather than raw Tex0 ID.
+	PrimFlagCustomBinding
 )
 
 // ShaderClass groups primitives by GPU pipeline state permutation.
@@ -105,6 +109,7 @@ const (
 	ShaderClipMask
 	ShaderSDFRich
 	ShaderCurve
+	ShaderCustom
 )
 
 // ClipTier classifies the cheapest exact GPU clip execution path for a layer.
@@ -423,6 +428,61 @@ func CurvePrimitive(
 	}
 }
 
+// CustomPrimitive builds a PrimCustom targeting materialID with inline uniform
+// u0 (Extra), optional ParamID (u1/u2), inline RGBA tint, and optional 0 or 1
+// external TextureHandle ID (tex0ID stored directly in ExtraParamID).
+func CustomPrimitive(
+	layer LayerID,
+	materialID uint16,
+	x, y, w, h float32,
+	radii [4]float32,
+	u0 [4]float32,
+	paramID ParamID,
+	tex0ID uint16,
+	inlineRGBA uint32,
+	flags PrimitiveFlags,
+) Primitive {
+	return Primitive{
+		Kind:         PrimCustom,
+		Flags:        (flags &^ PrimFlagCustomBinding) | PrimFlagInlineColor,
+		LayerID:      layer,
+		ParamID:      paramID,
+		AuxID:        materialID,
+		ExtraParamID: ParamID(tex0ID),
+		InlineColor:  inlineRGBA,
+		Bounds:       [4]float32{x, y, w, h},
+		UVOrRadii:    radii,
+		Extra:        u0,
+	}
+}
+
+// CustomPrimitiveMultiTex builds a PrimCustom targeting materialID with a 1-based
+// bindingID referencing FramePlan.CustomBindings for dual-texture bindings (Tex0/Tex1).
+func CustomPrimitiveMultiTex(
+	layer LayerID,
+	materialID uint16,
+	x, y, w, h float32,
+	radii [4]float32,
+	u0 [4]float32,
+	paramID ParamID,
+	bindingID uint16,
+	inlineRGBA uint32,
+	flags PrimitiveFlags,
+) Primitive {
+	return Primitive{
+		Kind:         PrimCustom,
+		Flags:        flags | PrimFlagInlineColor | PrimFlagCustomBinding,
+		LayerID:      layer,
+		ParamID:      paramID,
+		AuxID:        materialID,
+		ExtraParamID: ParamID(bindingID),
+		InlineColor:  inlineRGBA,
+		Bounds:       [4]float32{x, y, w, h},
+		UVOrRadii:    radii,
+		Extra:        u0,
+	}
+}
+
 // ShaderClass returns the coarse GPU pipeline permutation required for p.
 func (p Primitive) ShaderClass() ShaderClass {
 	switch p.Kind {
@@ -444,6 +504,8 @@ func (p Primitive) ShaderClass() ShaderClass {
 		return ShaderSDFRich
 	case PrimCurve:
 		return ShaderCurve
+	case PrimCustom:
+		return ShaderCustom
 	case PrimShadow:
 		if p.Flags&(PrimFlagInsetShadow|PrimFlagSquircle|PrimFlagBevel) != 0 {
 			return ShaderSDFRich

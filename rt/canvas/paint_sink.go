@@ -20,7 +20,11 @@ type CanvasSink struct {
 	overlay     bool
 }
 
-var _ paint.Sink = (*CanvasSink)(nil)
+var (
+	_ paint.Sink                = (*CanvasSink)(nil)
+	_ paint.ExternalTextureSink = (*CanvasSink)(nil)
+	_ paint.CustomMaterialSink  = (*CanvasSink)(nil)
+)
 
 // NewCanvasSink constructs a reusable CanvasSink targeting c.
 func NewCanvasSink(c *Canvas) *CanvasSink {
@@ -591,6 +595,61 @@ func (s *CanvasSink) ExternalTexture(st *paint.DrawState, r geom.RectF, radii [4
 		return
 	}
 	s.emitImage(st, r, radii, tex.ID, scene.ImageSourceExternal, uv, tint, filterNearest)
+}
+
+func (s *CanvasSink) CustomMaterial(st *paint.DrawState, r geom.RectF, params paint.CustomMaterialParams) {
+	if !s.ready() || !params.Material.Valid() || r.W <= 0 || r.H <= 0 {
+		return
+	}
+	tint := params.Tint
+	if tint == (paint.Color{}) {
+		tint = paint.White
+	}
+	eff := tint.MulAlpha(st.Opacity)
+	if eff.A <= 0 {
+		return
+	}
+	tr := paint.TransformRectF(st.Transform, r)
+	if st.Clip.HasClip && rectsDisjoint(tr, st.Clip.Rect) {
+		return
+	}
+	rad := scaleRadii(params.Radii, st.Transform)
+	var flags scene.PrimitiveFlags
+	if params.FilterNearest {
+		flags |= scene.PrimFlagFilterNearest
+	}
+	var pid scene.ParamID
+	if params.U1 != ([4]float32{}) || params.U2 != ([4]float32{}) {
+		if id, ok := s.canvas.AllocOrReuseParam(scene.ParamEntry{
+			Color:   params.U1,
+			Scalars: params.U2,
+		}); ok {
+			pid = id
+		}
+	}
+	var pr scene.Primitive
+	if params.Tex1.Valid() {
+		if bid, ok := s.canvas.AllocOrReuseCustomBinding(params.Tex0.ID, params.Tex1.ID); ok {
+			pr = scene.CustomPrimitiveMultiTex(
+				s.canvas.layer, params.Material.ID,
+				float32(tr.X), float32(tr.Y), float32(tr.W), float32(tr.H),
+				rad, params.U0, pid, bid, eff.PremulRGBA8(), flags,
+			)
+		} else {
+			pr = scene.CustomPrimitive(
+				s.canvas.layer, params.Material.ID,
+				float32(tr.X), float32(tr.Y), float32(tr.W), float32(tr.H),
+				rad, params.U0, pid, params.Tex0.ID, eff.PremulRGBA8(), flags,
+			)
+		}
+	} else {
+		pr = scene.CustomPrimitive(
+			s.canvas.layer, params.Material.ID,
+			float32(tr.X), float32(tr.Y), float32(tr.W), float32(tr.H),
+			rad, params.U0, pid, params.Tex0.ID, eff.PremulRGBA8(), flags,
+		)
+	}
+	s.canvas.AddPrimitive(pr)
 }
 
 func (s *CanvasSink) emitImage(st *paint.DrawState, r geom.RectF, radii [4]float32, texID uint16, srcKind scene.AtlasKind, uv geom.RectF, tint paint.Color, filterNearest bool) {

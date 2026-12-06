@@ -18,6 +18,7 @@ type Scene struct {
 	params       *ParamTable
 	brushes      *BrushTable
 	curves       *CurveTable
+	customBinds  *CustomBindingTable
 	slab         *Slab
 	damage       *DamageTracker
 	appDamage    *DamageTracker
@@ -141,14 +142,15 @@ type Scene struct {
 	transforms3D     []Transform3DGPU
 	prevTransforms3D []Transform3DGPU
 
-	prevScale        float32
-	prevViewport     image.Rectangle
-	prevSlabGen      uint64
-	prevLayerVer     uint64
-	prevParamVer     uint64
-	prevBrushVer     uint64
-	prevCurveVer     uint64
-	prevSlabVer      uint64
+	prevScale         float32
+	prevViewport      image.Rectangle
+	prevSlabGen       uint64
+	prevLayerVer      uint64
+	prevParamVer      uint64
+	prevBrushVer      uint64
+	prevCurveVer      uint64
+	prevCustomBindVer uint64
+	prevSlabVer       uint64
 	layersResolveSeq uint64
 	layerOrderSeq    uint64
 	hasCompiled      bool
@@ -324,6 +326,17 @@ func (s *Scene) Brushes() *BrushTable { return s.brushes }
 
 // Curves returns the Scene's retained CurveTable for GPU-native vector outlines.
 func (s *Scene) Curves() *CurveTable { return s.curves }
+
+// CustomBindings returns the lazily initialized CustomBindingTable for multi-texture custom draws.
+func (s *Scene) CustomBindings() *CustomBindingTable {
+	if s == nil {
+		return nil
+	}
+	if s.customBinds == nil {
+		s.customBinds = NewCustomBindingTable()
+	}
+	return s.customBinds
+}
 
 // Slab returns the Scene's retained primitive Slab.
 func (s *Scene) Slab() *Slab { return s.slab }

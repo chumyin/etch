@@ -1,6 +1,8 @@
 package gpu
 
 import (
+	"fmt"
+	"sort"
 	"sync"
 	"sync/atomic"
 )
@@ -30,6 +32,19 @@ const (
 	TexFormatNV12
 )
 
+func (f TextureFormat) String() string {
+	switch f {
+	case TexFormatRGBA8Premul:
+		return "rgba8"
+	case TexFormatBGRA8Premul:
+		return "bgra8"
+	case TexFormatNV12:
+		return "nv12"
+	default:
+		return fmt.Sprintf("format(%d)", f)
+	}
+}
+
 // YCbCrColorSpace selects the color matrix for planar/bi-planar YCbCr textures.
 type YCbCrColorSpace uint8
 
@@ -39,6 +54,19 @@ const (
 	YCbCrBT2020
 )
 
+func (c YCbCrColorSpace) String() string {
+	switch c {
+	case YCbCrBT709:
+		return "bt709"
+	case YCbCrBT601:
+		return "bt601"
+	case YCbCrBT2020:
+		return "bt2020"
+	default:
+		return fmt.Sprintf("ycbcr(%d)", c)
+	}
+}
+
 // YCbCrRange selects limited (video) or full-range sample scaling.
 type YCbCrRange uint8
 
@@ -46,6 +74,17 @@ const (
 	YCbCrRangeLimited YCbCrRange = iota
 	YCbCrRangeFull
 )
+
+func (r YCbCrRange) String() string {
+	switch r {
+	case YCbCrRangeLimited:
+		return "limited"
+	case YCbCrRangeFull:
+		return "full"
+	default:
+		return fmt.Sprintf("range(%d)", r)
+	}
+}
 
 // ExternalHandleKind identifies the backing native/OS or CPU handle kind.
 type ExternalHandleKind uint8
@@ -60,6 +99,29 @@ const (
 	ExternalHandleD3D11Texture
 	ExternalHandleSoftwareBuffer
 )
+
+func (k ExternalHandleKind) String() string {
+	switch k {
+	case ExternalHandleNone:
+		return "none"
+	case ExternalHandleIOSurface:
+		return "iosurface"
+	case ExternalHandleMTLTexture:
+		return "mtl_texture"
+	case ExternalHandleDMABuf:
+		return "dma_buf"
+	case ExternalHandleVkImage:
+		return "vk_image"
+	case ExternalHandleDXGIShared:
+		return "dxgi_shared"
+	case ExternalHandleD3D11Texture:
+		return "d3d11_texture"
+	case ExternalHandleSoftwareBuffer:
+		return "software_buffer"
+	default:
+		return fmt.Sprintf("handle(%d)", k)
+	}
+}
 
 // ExternalTextureDesc describes an externally produced or exported texture
 // (native GPU handle, DMA-BUF/DXGI/IOSurface handle, or CPU buffer fallback).
@@ -498,4 +560,80 @@ func (r *TextureRegistry) snapshotWatchersLocked(sl *regSlot) []func() {
 		}
 	}
 	return out
+}
+
+// TextureInfo is a lightweight, DevTools-friendly metadata summary of one registered external texture.
+type TextureInfo struct {
+	ID           uint16 `json:"id"`
+	Gen          uint32 `json:"gen"`
+	HasCur       bool   `json:"has_cur"`
+	Kind         string `json:"kind"`
+	Width        int    `json:"width"`
+	Height       int    `json:"height"`
+	Format       string `json:"format"`
+	ColorSpace   string `json:"color_space,omitempty"`
+	Range        string `json:"range,omitempty"`
+	BackendHint  string `json:"backend_hint,omitempty"`
+	WatcherCount int    `json:"watcher_count,omitempty"`
+	HasSyncFence bool   `json:"has_sync_fence,omitempty"`
+	KeyedMutex   bool   `json:"keyed_mutex,omitempty"`
+}
+
+// TextureRegistrySnapshot captures DevTools metadata for all live external textures
+// without copying pixel buffers.
+type TextureRegistrySnapshot struct {
+	Frame          uint64        `json:"frame"`
+	WriteEpoch     uint64        `json:"write_epoch"`
+	EvictEpoch     uint64        `json:"evict_epoch"`
+	RetiredPending int           `json:"retired_pending"`
+	TotalWatchers  int           `json:"total_watchers"`
+	Entries        []TextureInfo `json:"entries,omitempty"`
+}
+
+// Snapshot returns a deterministic metadata snapshot of all registered textures.
+func (r *TextureRegistry) Snapshot() TextureRegistrySnapshot {
+	if r == nil {
+		return TextureRegistrySnapshot{}
+	}
+	r.mu.RLock()
+	entries := make([]TextureInfo, 0, len(r.slots))
+	totalWatchers := 0
+	for _, sl := range r.slots {
+		wc := len(sl.watchers)
+		totalWatchers += wc
+		info := TextureInfo{
+			ID:           sl.id,
+			Gen:          sl.gen,
+			HasCur:       sl.hasCur,
+			Kind:         sl.desc.Kind.String(),
+			Width:        sl.desc.Width,
+			Height:       sl.desc.Height,
+			Format:       sl.desc.Format.String(),
+			WatcherCount: wc,
+			HasSyncFence: sl.desc.SyncFence != 0,
+			KeyedMutex:   sl.desc.HasKeyedMutex,
+		}
+		if sl.desc.Format == TexFormatNV12 {
+			info.ColorSpace = sl.desc.ColorSpace.String()
+			info.Range = sl.desc.Range.String()
+		}
+		if sl.desc.BackendHint != 0 || sl.desc.Kind == ExternalHandleSoftwareBuffer {
+			info.BackendHint = sl.desc.BackendHint.String()
+		}
+		entries = append(entries, info)
+	}
+	retiredPending := len(r.retired)
+	r.mu.RUnlock()
+
+	sort.Slice(entries, func(i, j int) bool {
+		return entries[i].ID < entries[j].ID
+	})
+	return TextureRegistrySnapshot{
+		Frame:          r.frame.Load(),
+		WriteEpoch:     r.writeEpoch.Load(),
+		EvictEpoch:     r.evictEpoch.Load(),
+		RetiredPending: retiredPending,
+		TotalWatchers:  totalWatchers,
+		Entries:        entries,
+	}
 }

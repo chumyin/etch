@@ -17,6 +17,8 @@ func normalizeBatchKey(p Primitive, is3D bool) (sh ShaderClass, ak AtlasKind, ap
 		return sh, AtlasShape, atlas.PageID(p.AuxID)
 	case ShaderImage:
 		return sh, p.AtlasKind, atlas.PageID(p.AuxID)
+	case ShaderCustom:
+		return sh, p.AtlasKind, atlas.PageID(p.AuxID)
 	default:
 		// ShaderSDF and ShaderBackdropBlur sample no external texture/atlas page.
 		return sh, 0, 0
@@ -41,10 +43,12 @@ func (s *Scene) appendBatchBounded(minBatchIdx int, layer LayerID, clip ClipTier
 		s.planFlags |= PlanHasSubpixel
 	case ShaderCurve:
 		s.planFlags |= PlanHasCurves
+	case ShaderCustom:
+		s.planFlags |= PlanHasCustom
 	}
 
 	baseFlags := flags &^ BatchFlagUnbounded
-	if n := len(s.batches); n > minBatchIdx && sh != ShaderBackdropBlur {
+	if n := len(s.batches); n > minBatchIdx && sh != ShaderBackdropBlur && sh != ShaderCustom {
 		prev := &s.batches[n-1]
 		canMergeLayers := prev.LayerID == layer ||
 			(clip == ClipNone && baseFlags == 0 && !s.isLayerTileEligible(prev.LayerID) && !s.isLayerTileEligible(layer))
@@ -114,7 +118,9 @@ func (s *Scene) emitChunkBatches(sl *chunkSlot, minBatchIdx int) {
 	end := sl.start + sl.count
 	for i := runStart + 1; i < end; i++ {
 		sh, ak, ap := normalizeBatchKey(prims[i], is3D)
-		if sh == ShaderBackdropBlur || runShader == ShaderBackdropBlur || sh != runShader || ak != runKind || ap != runPage {
+		if sh == ShaderBackdropBlur || runShader == ShaderBackdropBlur ||
+			sh == ShaderCustom || runShader == ShaderCustom ||
+			sh != runShader || ak != runKind || ap != runPage {
 			s.appendBatchBounded(minBatchIdx, sl.layer, clip, bflags, sl.localBounds, runStart, i-runStart, runShader, runKind, runPage)
 			runStart = i
 			runShader = sh

@@ -44,6 +44,7 @@ const (
 	PlanHasIndirect
 	PlanHasTileCache
 	PlanHasCurves
+	PlanHasCustom
 )
 
 // CompileStats summarizes scene complexity, batching, and incremental churn
@@ -105,6 +106,7 @@ type FramePlan struct {
 	IndirectDirty     bool
 	Transforms3D      []Transform3DGPU
 	Transforms3DDirty bool
+	CustomBindings    []CustomTexBinding
 	Passes            []PassNode
 	PassOps           []PassOp
 	CachedLayers      []CachedLayer
@@ -123,6 +125,7 @@ func (s *Scene) Compile(viewport image.Rectangle, scale float32, bufferAge int) 
 	paramVer := s.params.Version()
 	brushVer := s.brushes.Version()
 	curveVer := s.curves.Version()
+	customBindVer := s.customBinds.Version()
 	slabVer := s.slab.Stats().Version
 	if s.hasCompiled &&
 		viewport == s.prevViewport &&
@@ -131,6 +134,7 @@ func (s *Scene) Compile(viewport image.Rectangle, scale float32, bufferAge int) 
 		paramVer == s.prevParamVer &&
 		brushVer == s.prevBrushVer &&
 		curveVer == s.prevCurveVer &&
+		customBindVer == s.prevCustomBindVer &&
 		slabVer == s.prevSlabVer &&
 		len(s.pendingRemovals) == 0 &&
 		!s.damage.HasPending() {
@@ -403,6 +407,7 @@ func (s *Scene) Compile(viewport image.Rectangle, scale float32, bufferAge int) 
 		IndirectDirty:     indirectDirty,
 		Transforms3D:      transforms3DOut,
 		Transforms3DDirty: transforms3DDirty,
+		CustomBindings:    s.customBinds.Entries(),
 		Passes:            passesOut,
 		PassOps:           passOpsOut,
 		CachedLayers:      s.tileCacheOutLayers(),
@@ -427,6 +432,7 @@ func (s *Scene) Compile(viewport image.Rectangle, scale float32, bufferAge int) 
 	s.prevParamVer = s.params.Version()
 	s.prevBrushVer = s.brushes.Version()
 	s.prevCurveVer = s.curves.Version()
+	s.prevCustomBindVer = s.customBinds.Version()
 	s.prevSlabVer = slabStats.Version
 	s.hasCompiled = true
 	return &s.plan

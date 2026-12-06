@@ -25,6 +25,7 @@ const (
 	streamFlagSlabRealloc
 	streamFlagIndirectDirty
 	streamFlagTransforms3DDirty
+	streamFlagCustomBindingsFull
 )
 
 // Section presence mask in encoded frame header.
@@ -234,6 +235,7 @@ type StreamWriter struct {
 	prevPassOps     []byte
 	prevCached      []byte
 	prevCompLayers  []byte
+	prevCustomBinds []byte
 	prevCurveShapes []byte
 	prevCurveSegs   []byte
 	prevCurveBands  []byte
@@ -604,6 +606,9 @@ func (w *StreamWriter) EncodeFrame(dst []byte, plan *scene.FramePlan, res Resour
 	w.prevLayerLen = len(plan.Layers)
 
 	var wrote bool
+	if dst, wrote = appendPODSliceIfChanged(dst, plan.CustomBindings, &w.prevCustomBinds, forceFull); wrote {
+		frameFlags |= streamFlagCustomBindingsFull
+	}
 	if dst, wrote = appendPODSliceIfChanged(dst, plan.LayerPaintRank, &w.prevLayerRank, forceFull); wrote {
 		secMask |= secLayerRankFull
 	}
@@ -798,6 +803,7 @@ func (w *StreamWriter) EncodeFrame(dst []byte, plan *scene.FramePlan, res Resour
 	}
 
 	_ = hdrStart
+	binary.LittleEndian.PutUint32(dst[hdrStart+12:hdrStart+16], frameFlags)
 	binary.LittleEndian.PutUint32(dst[secMaskOff:secMaskOff+4], secMask)
 	w.hasPrev = true
 	return dst, nil

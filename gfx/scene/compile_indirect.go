@@ -82,8 +82,8 @@ func (s *Scene) rebuildIndirectRoot() {
 		}
 		// Require homogeneous rasterizer/blend/clip states without encoder barriers.
 		if b.Shader == ShaderBackdropBlur || b.Shader == ShaderClipMask ||
-			b.Shader == ShaderGlyphSubpixel || b.Clip == ClipStencil ||
-			b.Flags&BatchFlag3D != 0 {
+			b.Shader == ShaderGlyphSubpixel || b.Shader == ShaderCustom ||
+			b.Clip == ClipStencil || b.Flags&BatchFlag3D != 0 {
 			return
 		}
 		// Keep ImageFilterNearest/A8/External simple: only allow uniform cached non-A8/image bindless on glyphs,

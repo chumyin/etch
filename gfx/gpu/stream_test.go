@@ -362,6 +362,7 @@ func TestStreamCoversAllFramePlanFields(t *testing.T) {
 		"IndirectDirty":     true,
 		"Transforms3D":      true,
 		"Transforms3DDirty": true,
+		"CustomBindings":    true,
 		"Passes":            true,
 		"PassOps":           true,
 		"CachedLayers":      true,

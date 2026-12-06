@@ -44,6 +44,7 @@ type Caps struct {
 	ExternalTexture   bool
 	ExternalYCbCr     bool
 	SubtreeExport     bool
+	CustomShaders     bool
 	MaxTextureSize    int
 	MaxInFlight       int
 	HardwareMSAA      int
@@ -56,6 +57,7 @@ type FrameStats struct {
 	UploadedBytes  uint64
 	DamageRects    uint32
 	BlurPasses     uint32
+	CustomDraws    uint32
 	StagedCopies   uint32
 	PurgeableBytes uint64
 	CompileNS      int64
