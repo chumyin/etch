@@ -609,3 +609,37 @@ func (s *Store) ClearTaskHistory() error {
 	})
 	return rpcErr
 }
+
+// ToggleCallsites toggles opt-in ui.View node callsite attribution on the connected target.
+func (s *Store) ToggleCallsites(enable bool) error {
+	var rpcErr error
+	var next bool
+	op := "off"
+	if enable {
+		op = "on"
+	}
+	s.Dispatch(func() {
+		cli := s.getClient()
+		if cli == nil {
+			return
+		}
+		var res struct {
+			Enabled bool `json:"enabled"`
+		}
+		if err := cli.DoJSON(ctl.CmdCallsites+" "+op, &res); err != nil {
+			s.setErrData(err)
+			rpcErr = err
+			return
+		}
+		next = res.Enabled
+		if s.CallsitesEnabled != nil {
+			s.CallsitesEnabled.Set(next)
+		}
+	}, func() {
+		if rpcErr == nil {
+			_ = s.RefreshTree()
+		}
+		s.bump()
+	})
+	return rpcErr
+}

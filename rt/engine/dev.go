@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strconv"
@@ -555,8 +556,8 @@ func (s *Surface) attachDevControl() {
 	unsubs = append(unsubs, ctl.RegisterCommand("motion", func(args []string) (any, error) {
 		return s.handleCtlMotion(args)
 	}))
-	unsubs = append(unsubs, ctl.RegisterCommand("trace", func(args []string) (any, error) {
-		return s.handleCtlTrace(args)
+	unsubs = append(unsubs, ctl.RegisterRawCommand("trace", func(args []string, rawArgs string) (any, error) {
+		return s.handleCtlTrace(args, rawArgs)
 	}))
 	unsubs = append(unsubs, ctl.RegisterCommand(ctl.CmdExplainInput, func(args []string) (any, error) {
 		return s.handleCtlExplainInput(args)
@@ -787,7 +788,7 @@ func (s *Surface) handleCtlMotion(args []string) (any, error) {
 	}
 }
 
-func (s *Surface) handleCtlTrace(args []string) (any, error) {
+func (s *Surface) handleCtlTrace(args []string, rawArgs string) (any, error) {
 	sub := "status"
 	if len(args) > 0 {
 		sub = strings.ToLower(args[0])
@@ -804,7 +805,29 @@ func (s *Surface) handleCtlTrace(args []string) (any, error) {
 		events := s.StopTrace()
 		return map[string]any{"recording": false, "count": len(events), "events": events}, nil
 	case "replay":
+		var payloadEvents []TraceEvent
+		hasPayload := false
+		if len(args) > 1 {
+			rest := ""
+			if idx := strings.Index(strings.ToLower(rawArgs), "replay"); idx >= 0 {
+				rest = strings.TrimSpace(rawArgs[idx+len("replay"):])
+			} else {
+				rest = strings.TrimSpace(strings.Join(args[1:], " "))
+			}
+			if rest != "" {
+				var err error
+				payloadEvents, err = parseTraceReplayPayload([]byte(rest))
+				if err != nil {
+					return nil, fmt.Errorf("trace replay: %w", err)
+				}
+				hasPayload = true
+			}
+		}
 		return s.runOnSurface(func() (any, error) {
+			if hasPayload {
+				s.ReplayTrace(payloadEvents)
+				return map[string]any{"replayed": len(payloadEvents)}, nil
+			}
 			d := s.dev
 			if d == nil {
 				return map[string]any{"replayed": 0}, nil
@@ -818,4 +841,18 @@ func (s *Surface) handleCtlTrace(args []string) (any, error) {
 	default:
 		return nil, fmt.Errorf("unknown trace subcommand %q", sub)
 	}
+}
+
+func parseTraceReplayPayload(raw []byte) ([]TraceEvent, error) {
+	var arr []TraceEvent
+	if err := json.Unmarshal(raw, &arr); err == nil {
+		return arr, nil
+	}
+	var wrap struct {
+		Events []TraceEvent `json:"events"`
+	}
+	if err := json.Unmarshal(raw, &wrap); err != nil {
+		return nil, err
+	}
+	return wrap.Events, nil
 }

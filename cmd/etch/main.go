@@ -8,6 +8,7 @@ import (
 	"github.com/ekesti/etch/cmd/etch/internal/buildcmd"
 	"github.com/ekesti/etch/cmd/etch/internal/ctlcmd"
 	"github.com/ekesti/etch/cmd/etch/internal/devcmd"
+	"github.com/ekesti/etch/cmd/etch/internal/tracecmd"
 )
 
 func main() {
@@ -26,6 +27,8 @@ func runCLI(args []string) int {
 		return ctlcmd.Run(args[1:])
 	case "build":
 		return buildcmd.Run(args[1:])
+	case "trace":
+		return tracecmd.Run(args[1:])
 	case "version", "-v", "--version":
 		fmt.Printf("etch v%s\n", etch.Version)
 		return 0
@@ -48,6 +51,7 @@ Usage:
 Commands:
   dev       Run app in Standard Dev Mode with Build-Before-Swap & state handover
   ctl       Control and inspect a running Etch dev/probe session
+  trace     Export recorded input traces to Perfetto JSON or uitest Go code
   build     Build a release binary or macOS .app bundle
   version   Print Etch version
   help      Show this help

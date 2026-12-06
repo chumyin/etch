@@ -172,6 +172,7 @@ type Store struct {
 	ToastMessage       *ui.State[string]
 	PickerActive       *ui.State[bool]
 	ShowAuditOverlay   *ui.State[bool]
+	CallsitesEnabled   *ui.State[bool]
 	PinnedFlexRev      *ui.State[uint64]
 	Mount              *ui.State[ctl.MountConfig]
 	ScrubMaxPrim       *ui.State[int]
@@ -241,6 +242,7 @@ func NewStore(client ctl.DevClient) *Store {
 		ToastMessage:       ui.NewState(""),
 		PickerActive:       ui.NewState(false),
 		ShowAuditOverlay:   ui.NewState(false),
+		CallsitesEnabled:   ui.NewState(false),
 		PinnedFlexRev:      ui.NewState[uint64](0),
 		Mount: ui.NewState(ctl.MountConfig{
 			Mode:   ctl.MountInWindow,

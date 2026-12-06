@@ -198,6 +198,24 @@ func renderPropsSubTab(c *ui.Ctx, st *Store, node ui.DevNodeInfo) {
 					if lbl := nonEmptyOr(node.Label, node.Text); lbl != "" {
 						renderPropKV(c.KeyStr("p-lbl"), "label", fmt.Sprintf("%q", lbl), ColStr)
 					}
+					if node.Callsite != "" {
+						renderPropKV(c.KeyStr("p-callsite"), "callsite", node.Callsite, ColAmber)
+					}
+					callsitesOn := st != nil && st.CallsitesEnabled != nil && st.CallsitesEnabled.Get(c)
+					ui.Row(c.KeyStr("p-cs-row")).W(ui.Fill).Align(ui.AlignSpaceBetween, ui.AlignCenter).Body(func() {
+						ui.Text(c, "callsites", StyleMonoSmall()).Fg(ColTextMuted)
+						btnLbl := "Enable Callsites"
+						if callsitesOn {
+							btnLbl = "Disable Callsites"
+						}
+						DevButton(c.KeyStr("p-cs-toggle"), btnLbl, BtnQuiet, DevButtonOpts{
+							Compact:   true,
+							TestID:    "devtools-callsites-toggle",
+							AriaLabel: btnLbl,
+						}, func() {
+							_ = st.ToggleCallsites(!callsitesOn)
+						})
+					})
 				})
 
 			ui.Col(c.KeyStr("props-scope")).

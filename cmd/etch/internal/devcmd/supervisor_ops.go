@@ -84,7 +84,7 @@ func (s *devSupervisor) rebuildAndSwap(ctx context.Context, reason string, coldR
 		stateFile = s.requestReloadState()
 	}
 
-	s.stopChild()
+	s.stopChildWithMode(true)
 	if err := os.Rename(s.nextBin, s.activeBin); err != nil {
 		s.ui.logError("binary swap failed", err.Error())
 		if s.cfg.OnBuildError != nil {
@@ -103,6 +103,7 @@ func (s *devSupervisor) rebuildAndSwap(ctx context.Context, reason string, coldR
 	}
 	s.reloads++
 	s.reapplyDevOverrides()
+	s.replayTraceAsync()
 	swapDur := time.Since(swapStart)
 	if s.cfg.OnSynced != nil {
 		s.cfg.OnSynced(buildDur + swapDur)
@@ -145,6 +146,36 @@ func (s *devSupervisor) reapplyDevOverrides() {
 			_, _ = cl.Command("motion pause")
 		}
 	}(s.darkOverride, s.rtlOverride, s.motionMode, s.cfg.CtlAddr)
+}
+
+func (s *devSupervisor) replayTraceAsync() {
+	if s.replayJSON == "" || s.cfg.CtlAddr == "" {
+		return
+	}
+	go func(addr, payload string) {
+		var cl *ctl.Client
+		for range 30 {
+			c, err := ctl.Dial(addr)
+			if err == nil {
+				cl = c
+				break
+			}
+			time.Sleep(25 * time.Millisecond)
+		}
+		if cl == nil {
+			return
+		}
+		defer cl.Close()
+		_, _ = cl.Command("trace replay " + payload)
+	}(s.cfg.CtlAddr, s.replayJSON)
+}
+
+func marshalCompactJSON(v any) (string, error) {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return "", err
+	}
+	return string(b), nil
 }
 
 func (s *devSupervisor) requestReloadState() string {
@@ -453,6 +484,10 @@ func (s *devSupervisor) startChild(statePath string) (int, error) {
 }
 
 func (s *devSupervisor) stopChild() {
+	s.stopChildWithMode(false)
+}
+
+func (s *devSupervisor) stopChildWithMode(reloading bool) {
 	s.mu.Lock()
 	cp := s.child
 	if cp != nil {
@@ -463,6 +498,13 @@ func (s *devSupervisor) stopChild() {
 	if cp == nil {
 		return
 	}
+	if s.cfg.CtlAddr != "" {
+		cmd := "app_quit"
+		if reloading {
+			cmd = "app_quit reloading"
+		}
+		_, _ = s.ctlSimple(cmd)
+	}
 	waitExit := func(d time.Duration) bool {
 		select {
 		case <-cp.doneCh:
@@ -471,7 +513,7 @@ func (s *devSupervisor) stopChild() {
 			return false
 		}
 	}
-	if waitExit(50 * time.Millisecond) {
+	if waitExit(1500 * time.Millisecond) {
 		return
 	}
 	terminateProcess(cp.cmd, waitExit, 1500*time.Millisecond)

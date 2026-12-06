@@ -200,6 +200,9 @@ func (v *View) buildDevNodeInfoWithTasks(id NodeID, taskCounts map[NodeID]int) D
 	if len(taskCounts) > 0 {
 		info.ActiveTasks = taskCounts[id]
 	}
+	if v.dev != nil && v.dev.callsites != nil {
+		info.Callsite = v.dev.callsites[id]
+	}
 	return info
 }
 

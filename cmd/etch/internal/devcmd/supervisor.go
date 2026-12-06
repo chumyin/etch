@@ -19,6 +19,7 @@ import (
 
 	"github.com/ekesti/etch/cmd/etch/internal/term"
 	"github.com/ekesti/etch/cmd/etch/internal/tier0"
+	"github.com/ekesti/etch/cmd/etch/internal/tracecmd"
 )
 
 type stringSliceFlag []string
@@ -47,6 +48,7 @@ type supervisorConfig struct {
 	Tags          string
 	AppArgs       []string
 	ReloadState   bool
+	ReplayTrace   string
 	Interactive   bool
 	NoColor       bool
 
@@ -108,9 +110,10 @@ type devSupervisor struct {
 	activeBin string
 	nextBin   string
 	stateSeq  int
-	overlayIx int
-	tier0     *tier0.Engine
-	keyCh     chan string
+	overlayIx  int
+	tier0      *tier0.Engine
+	replayJSON string
+	keyCh      chan string
 
 	darkOverride bool
 	rtlOverride  bool
@@ -137,6 +140,7 @@ var devValueFlags = map[string]bool{
 	"interval":     true,
 	"tags":         true,
 	"args":         true,
+	"replay":       true,
 }
 
 func reorderDevArgs(args []string) (flagArgs, posArgs, dashArgs []string) {
@@ -181,6 +185,7 @@ func parseDevConfig(args []string, wd string) (supervisorConfig, error) {
 	liveMode := fs.Bool("live", false, "use Always-Live Scene Host window (Process A + B)")
 	liveDiff := fs.Bool("live-diff", false, "flash changed UI regions across --live reloads")
 	noTier0 := fs.Bool("no-tier0", false, "disable Tier 0 instant literal hot-patching under --live")
+	replayTrace := fs.String("replay", "", "path to recorded trace JSON to replay on launch and reloads")
 
 	flagArgs, posArgs, dashArgs := reorderDevArgs(args)
 	if err := fs.Parse(flagArgs); err != nil {
@@ -215,6 +220,7 @@ func parseDevConfig(args []string, wd string) (supervisorConfig, error) {
 		Tags:        strings.TrimSpace(*tags),
 		AppArgs:     appArgs,
 		ReloadState: !*noReloadState,
+		ReplayTrace: strings.TrimSpace(*replayTrace),
 		Interactive: term.IsTerminal(os.Stdin),
 		NoColor:     *noColor,
 		Stdout:      os.Stdout,
@@ -292,13 +298,33 @@ func newDevSupervisor(cfg supervisorConfig) (*devSupervisor, error) {
 	if runtime.GOOS == "windows" {
 		ext = ".exe"
 	}
+	var replayJSON string
+	if cfg.ReplayTrace != "" {
+		raw, rerr := os.ReadFile(cfg.ReplayTrace)
+		if rerr != nil {
+			_ = os.RemoveAll(tmpDir)
+			return nil, fmt.Errorf("read replay trace %s: %w", cfg.ReplayTrace, rerr)
+		}
+		events, perr := tracecmd.ParseTraceEvents(raw)
+		if perr != nil {
+			_ = os.RemoveAll(tmpDir)
+			return nil, fmt.Errorf("parse replay trace %s: %w", cfg.ReplayTrace, perr)
+		}
+		compacted, merr := marshalCompactJSON(events)
+		if merr != nil {
+			_ = os.RemoveAll(tmpDir)
+			return nil, merr
+		}
+		replayJSON = compacted
+	}
 	s := &devSupervisor{
-		cfg:       cfg,
-		ui:        newDevTerminalUI(cfg.Stdout, cfg.Stderr, cfg.NoColor),
-		tmpDir:    tmpDir,
-		activeBin: filepath.Join(tmpDir, "app"+ext),
-		nextBin:   filepath.Join(tmpDir, "app.next"+ext),
-		keyCh:     make(chan string, 8),
+		cfg:        cfg,
+		ui:         newDevTerminalUI(cfg.Stdout, cfg.Stderr, cfg.NoColor),
+		tmpDir:     tmpDir,
+		activeBin:  filepath.Join(tmpDir, "app"+ext),
+		nextBin:    filepath.Join(tmpDir, "app.next"+ext),
+		replayJSON: replayJSON,
+		keyCh:      make(chan string, 8),
 	}
 	for i, name := range overlayCycleOrder {
 		if strings.EqualFold(name, cfg.Overlay) {
@@ -398,6 +424,7 @@ func (s *devSupervisor) Run(ctx context.Context) error {
 			s.ui.stopSpinner()
 			return err
 		}
+		s.replayTraceAsync()
 		swapDur := time.Since(swapStart)
 		s.ui.stopSpinner()
 		s.ui.printBanner(s.statusSnapshot(false))

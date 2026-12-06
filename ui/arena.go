@@ -109,6 +109,9 @@ func (v *View) allocNode(scope ScopeID, key NodeKey, kind nodeKind) NodeID {
 		dirty: nodeDirtyBuild | nodeDirtyLayout | nodeDirtyCommit,
 	}
 	v.liveNodes++
+	if v.dev != nil && v.dev.callsitesEnabled.Load() {
+		v.captureNodeCallsite(id)
+	}
 	return id
 }
 

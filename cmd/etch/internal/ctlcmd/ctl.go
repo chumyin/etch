@@ -422,6 +422,20 @@ func buildCtlCommand(sub string, rest []string, opts ctlCLIOpts) (string, error)
 		default:
 			return "", fmt.Errorf("unknown dev-mount op %q (usage: etch ctl dev-mount [get|set <json>])", rest[1])
 		}
+	case ctl.CmdCallsites:
+		if len(rest) == 1 {
+			return ctl.CmdCallsites + " status", nil
+		}
+		if len(rest) > 2 {
+			return "", errors.New("usage: etch ctl callsites [on|off|status]")
+		}
+		op := strings.ToLower(rest[1])
+		switch op {
+		case "on", "off", "status":
+			return ctl.CmdCallsites + " " + op, nil
+		default:
+			return "", fmt.Errorf("unknown callsites op %q (usage: etch ctl callsites [on|off|status])", rest[1])
+		}
 	default:
 		return strings.Join(rest, " "), nil
 	}
@@ -581,6 +595,7 @@ Commands:
   audit-idle                        Check whether motions and dirty scopes have settled
   audit-parity                      Validate live FramePlan integrity and cross-backend pixel parity
   tasks [limit|clear]               Inspect active/recent scope-bound ui.Task goroutines & leaks
+  callsites [on|off|status]         Toggle opt-in node creation source file:line attribution
   explain-input [limit]             Show recent pointer/key dispatch & hit-stack attribution
   explain-pixel <x> <y>             Inspect L0 primitives, color, and L2 hits at pixel (x, y)
   frame-capture [now|last|list|clear]

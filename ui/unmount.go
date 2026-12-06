@@ -223,6 +223,9 @@ func (v *View) freeSubtreeRec(id NodeID) {
 		n.layer = 0
 	}
 
+	if v.dev != nil && v.dev.callsites != nil {
+		delete(v.dev.callsites, id)
+	}
 	v.clearHitSubtreeBit(id)
 	*n = hotNode{}
 	v.freeNodes = append(v.freeNodes, id)

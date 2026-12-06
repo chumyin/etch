@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -112,9 +113,9 @@ func TestWatcherGoAndTokenChanges(t *testing.T) {
 	}
 }
 
-func TestSupervisorBuildBeforeSwapAndCtl(t *testing.T) {
+func writeTestModule(t *testing.T, dir string) {
+	t.Helper()
 	root := repoRootDir(t)
-	dir := t.TempDir()
 
 	goSum, err := os.ReadFile(filepath.Join(root, "go.sum"))
 	if err != nil {
@@ -139,6 +140,11 @@ func TestSupervisorBuildBeforeSwapAndCtl(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte(reqLines.String()), 0o644); err != nil {
 		t.Fatal(err)
 	}
+}
+
+func TestSupervisorBuildBeforeSwapAndCtl(t *testing.T) {
+	dir := t.TempDir()
+	writeTestModule(t, dir)
 
 	tokFile := filepath.Join(dir, "tokens.json")
 	if err := os.WriteFile(tokFile, []byte(`{"accent":"#112233"}`), 0o644); err != nil {
@@ -406,20 +412,22 @@ func main() {
 func TestParseDevConfigFlagOrdering(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
-		name     string
-		args     []string
-		wantPkg  string
-		wantLive bool
-		wantDiff bool
-		wantNoT0 bool
-		wantArgs []string
+		name       string
+		args       []string
+		wantPkg    string
+		wantLive   bool
+		wantDiff   bool
+		wantNoT0   bool
+		wantReplay string
+		wantArgs   []string
 	}{
 		{
-			name:     "flags_after_pkg",
-			args:     []string{"--live", "./cmd/etch-stage35", "--args", "-window"},
-			wantPkg:  "./cmd/etch-stage35",
-			wantLive: true,
-			wantArgs: []string{"-window"},
+			name:       "flags_after_pkg",
+			args:       []string{"--live", "./cmd/etch-stage35", "--args", "-window", "--replay", "/tmp/trace.json"},
+			wantPkg:    "./cmd/etch-stage35",
+			wantLive:   true,
+			wantReplay: "/tmp/trace.json",
+			wantArgs:   []string{"-window"},
 		},
 		{
 			name:     "flags_before_pkg",
@@ -445,9 +453,9 @@ func TestParseDevConfigFlagOrdering(t *testing.T) {
 			if err != nil {
 				t.Fatalf("parseDevConfig(%v): %v", tc.args, err)
 			}
-			if cfg.Pkg != tc.wantPkg || cfg.LiveMode != tc.wantLive || cfg.LiveDiff != tc.wantDiff || cfg.NoTier0 != tc.wantNoT0 || strings.Join(cfg.AppArgs, ",") != strings.Join(tc.wantArgs, ",") {
-				t.Fatalf("got pkg=%q live=%v diff=%v noTier0=%v args=%v, want pkg=%q live=%v diff=%v noTier0=%v args=%v",
-					cfg.Pkg, cfg.LiveMode, cfg.LiveDiff, cfg.NoTier0, cfg.AppArgs, tc.wantPkg, tc.wantLive, tc.wantDiff, tc.wantNoT0, tc.wantArgs)
+			if cfg.Pkg != tc.wantPkg || cfg.LiveMode != tc.wantLive || cfg.LiveDiff != tc.wantDiff || cfg.NoTier0 != tc.wantNoT0 || cfg.ReplayTrace != tc.wantReplay || strings.Join(cfg.AppArgs, ",") != strings.Join(tc.wantArgs, ",") {
+				t.Fatalf("got pkg=%q live=%v diff=%v noTier0=%v replay=%q args=%v, want pkg=%q live=%v diff=%v noTier0=%v replay=%q args=%v",
+					cfg.Pkg, cfg.LiveMode, cfg.LiveDiff, cfg.NoTier0, cfg.ReplayTrace, cfg.AppArgs, tc.wantPkg, tc.wantLive, tc.wantDiff, tc.wantNoT0, tc.wantReplay, tc.wantArgs)
 			}
 		})
 	}
@@ -480,5 +488,110 @@ func TestDevTUIStatusFormatting(t *testing.T) {
 	})
 	if !strings.Contains(errBanner, "compile error (old build live)") {
 		t.Fatalf("expected compile error badge in banner:\n%s", errBanner)
+	}
+}
+
+func TestDevSupervisorGracefulReloadSendsQuitWithoutReloadState(t *testing.T) {
+	dir := t.TempDir()
+	quitLogPath := filepath.Join(dir, "quit.log")
+	writeTestModule(t, dir)
+
+	src := fmt.Sprintf(`package main
+
+import (
+	"fmt"
+	"os"
+	"os/signal"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+
+	"github.com/ekesti/etch/rt/probe"
+	"github.com/ekesti/etch/rt/probe/ctl"
+)
+
+func main() {
+	srv, err := ctl.StartEnv(probe.Default())
+	if err != nil {
+		os.Exit(2)
+	}
+	defer func() { _ = ctl.CloseActive() }()
+	_ = srv
+
+	done := make(chan struct{})
+	var once sync.Once
+	quit := func() { once.Do(func() { close(done) }) }
+
+	ctl.RegisterCommand("app_quit", func(args []string) (any, error) {
+		_ = os.WriteFile(%q, []byte(strings.Join(args, " ")), 0o644)
+		time.AfterFunc(20*time.Millisecond, quit)
+		return map[string]bool{"quitting": true}, nil
+	})
+
+	sig := make(chan os.Signal, 2)
+	signal.Notify(sig, os.Interrupt, syscall.SIGTERM)
+	select {
+	case <-done:
+	case s := <-sig:
+		_ = os.WriteFile(%q, []byte(fmt.Sprintf("signal:%%v", s)), 0o644)
+	}
+}
+`, quitLogPath, quitLogPath)
+
+	mainGo := filepath.Join(dir, "main.go")
+	if err := os.WriteFile(mainGo, []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ctlAddr := defaultControlAddr(dir)
+	if runtime.GOOS != "windows" {
+		t.Cleanup(func() { _ = os.Remove(ctlAddr) })
+	}
+
+	var outBuf, errBuf safeBuffer
+	swapCh := make(chan int, 4)
+	sup, err := newDevSupervisor(supervisorConfig{
+		WorkDir:     dir,
+		Pkg:         ".",
+		WatchDirs:   []string{dir},
+		CtlAddr:     ctlAddr,
+		ReloadState: false,
+		Stdout:      &outBuf,
+		Stderr:      &errBuf,
+		OnSwap:      func(pid int, _, _ time.Duration) { swapCh <- pid },
+	})
+	if err != nil {
+		t.Fatalf("newDevSupervisor: %v", err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	runDone := make(chan error, 1)
+	go func() { runDone <- sup.Run(ctx) }()
+
+	select {
+	case <-swapCh:
+	case rerr := <-runDone:
+		t.Fatalf("supervisor exited early: %v\nstdout:\n%s\nstderr:\n%s", rerr, outBuf.String(), errBuf.String())
+	case <-time.After(30 * time.Second):
+		t.Fatalf("timed out waiting for initial child\nstdout:\n%s\nstderr:\n%s", outBuf.String(), errBuf.String())
+	}
+
+	// Wait for ctl listener, then trigger rebuildAndSwap with ReloadState=false.
+	for range 40 {
+		if c, derr := ctl.Dial(ctlAddr); derr == nil {
+			c.Close()
+			break
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	sup.rebuildAndSwap(ctx, "test reload", false)
+
+	got, err := os.ReadFile(quitLogPath)
+	if err != nil {
+		t.Fatalf("expected graceful app_quit log, got err: %v", err)
+	}
+	if string(got) != "reloading" {
+		t.Fatalf("app_quit args = %q, want %q", string(got), "reloading")
 	}
 }

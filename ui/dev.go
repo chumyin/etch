@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -66,6 +68,7 @@ type DevNodeInfo struct {
 	ChildCount    int        `json:"child_count,omitempty"`
 	RebuildCount  uint64     `json:"rebuild_count,omitempty"`
 	ActiveTasks   int        `json:"active_tasks,omitempty"`
+	Callsite      string     `json:"callsite,omitempty"`
 }
 
 type devScrollEntry struct {
@@ -105,6 +108,64 @@ type viewDevState struct {
 	postLayoutSeq     uint64
 	onLayoutTracks    map[NodeID]devOnLayoutTrack
 	scopeRebuilds     map[ScopeID]uint64
+	callsitesEnabled  atomic.Bool
+	callsites         map[NodeID]string
+}
+
+// SetCallsites toggles opt-in node creation callsite attribution on v.Dev().
+// When disabled, node allocation pays zero callstack/map overhead.
+func (dv DevView) SetCallsites(on bool) {
+	if dv.v == nil {
+		return
+	}
+	d := dv.v.dev
+	if d == nil {
+		if !on {
+			return
+		}
+		d = &viewDevState{viewSeq: devViewSeq.Add(1)}
+		dv.v.dev = d
+	}
+	d.callsitesEnabled.Store(on)
+	if !on {
+		clear(d.callsites)
+	} else if d.callsites == nil {
+		d.callsites = make(map[NodeID]string, 64)
+	}
+}
+
+// CallsitesEnabled reports whether opt-in callsite attribution is active on v.Dev().
+func (dv DevView) CallsitesEnabled() bool {
+	return dv.v != nil && dv.v.dev != nil && dv.v.dev.callsitesEnabled.Load()
+}
+
+func (v *View) captureNodeCallsite(id NodeID) {
+	var pcs [16]uintptr
+	n := runtime.Callers(3, pcs[:])
+	if n == 0 {
+		return
+	}
+	frames := runtime.CallersFrames(pcs[:n])
+	for {
+		fr, more := frames.Next()
+		if !strings.Contains(fr.Function, "github.com/ekesti/etch/ui.") &&
+			!strings.HasPrefix(fr.Function, "runtime.") {
+			file := fr.File
+			if dir := filepath.Base(filepath.Dir(file)); dir != "" && dir != "." {
+				file = dir + "/" + filepath.Base(file)
+			} else {
+				file = filepath.Base(file)
+			}
+			if v.dev.callsites == nil {
+				v.dev.callsites = make(map[NodeID]string, 64)
+			}
+			v.dev.callsites[id] = fmt.Sprintf("%s:%d", file, fr.Line)
+			return
+		}
+		if !more {
+			break
+		}
+	}
 }
 
 type devStateSlot[T any] struct {
@@ -427,6 +488,24 @@ func (v *View) attachDev() {
 			ctl.RegisterRawCommand(ctl.CmdNodeOverride, func(args []string, rawArgs string) (any, error) {
 				return v.handleCtlNodeOverride(args, rawArgs)
 			}),
+			ctl.RegisterCommand(ctl.CmdCallsites, func(args []string) (any, error) {
+				op := "status"
+				if len(args) > 0 {
+					op = strings.ToLower(args[0])
+				}
+				return v.runOnViewThread(func() (any, error) {
+					switch op {
+					case "on", "enable", "true", "1":
+						v.Dev().SetCallsites(true)
+					case "off", "disable", "false", "0":
+						v.Dev().SetCallsites(false)
+					case "status", "get":
+					default:
+						return nil, fmt.Errorf("unknown callsites op %q (usage: callsites [on|off|status])", op)
+					}
+					return map[string]bool{"enabled": v.Dev().CallsitesEnabled()}, nil
+				})
+			}),
 		)
 	}
 }
@@ -440,6 +519,8 @@ func (v *View) detachDev() {
 	v.dev.overrides = nil
 	v.dev.onLayoutTracks = nil
 	v.dev.scopeRebuilds = nil
+	v.dev.callsitesEnabled.Store(false)
+	v.dev.callsites = nil
 	v.dev.hasOverrides = false
 	v.dev = nil
 	for _, fn := range unsubs {

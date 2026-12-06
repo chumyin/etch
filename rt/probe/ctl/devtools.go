@@ -16,6 +16,7 @@ const (
 	CmdDevMount     = "dev-mount"
 	CmdL1State      = "l1-state"
 	CmdTasks        = "tasks"
+	CmdCallsites    = "callsites"
 )
 
 // MountMode selects how the DevTools workbench is mounted.
