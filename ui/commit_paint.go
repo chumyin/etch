@@ -104,7 +104,7 @@ func (v *View) materializeColorSlot(slot *uint32, col Color, allowBuild bool) (p
 }
 
 func (v *View) appendOuterShadowPrimitive(cs *coldShadow, radii [4]float32, squircle bool, layer scene.LayerID, x, y, w, h float32, wasBuilt bool) {
-	if cs == nil || !(cs.shadow.Blur > 0) || cs.shadow.Inset {
+	if cs == nil || !cs.shadow.active() || cs.shadow.Inset {
 		return
 	}
 	sp, spRGBA, isLit := v.materializeColorSlot(&cs.colorRes, cs.shadow.Color, wasBuilt)
@@ -144,14 +144,12 @@ func (v *View) appendNodePrimitivesBox(id NodeID, layer scene.LayerID, x, y, w, 
 		return
 	}
 	var cp *coldPaint
-	var cs *coldShadow
+	var shadowHeadIdx uint32
 	var cb *coldBorder
 	var bl *Blur
 	if n.coldPaint != 0 {
 		cp = &v.coldPaints[n.coldPaint]
-		if cp.shadowIdx != 0 {
-			cs = &v.coldShadows[cp.shadowIdx]
-		}
+		shadowHeadIdx = cp.shadowIdx
 		if cp.borderIdx != 0 {
 			cb = &v.coldBorders[cp.borderIdx]
 		}
@@ -164,14 +162,39 @@ func (v *View) appendNodePrimitivesBox(id NodeID, layer scene.LayerID, x, y, w, 
 	radii := v.nodeRadii(n)
 	squircle := cp != nil && cp.cornerStyle() == CornerContinuous
 
-	// Clean up shadow resources only when shadow is genuinely absent (NOT when shadow is Inset).
-	if cs != nil && !(cs.shadow.Blur > 0) && cs.colorRes != 0 {
-		v.freeColorBind(&cs.colorRes)
+	// Clean up shadow resources for inactive slots, and free trailing tail slots
+	// if the node rebuilt with all shadows inactive.
+	if shadowHeadIdx != 0 {
+		anyShadowActive := false
+		for sIdx := shadowHeadIdx; sIdx != 0; {
+			cs := &v.coldShadows[sIdx]
+			if !cs.shadow.active() {
+				if cs.colorRes != 0 {
+					v.freeColorBind(&cs.colorRes)
+				}
+			} else {
+				anyShadowActive = true
+			}
+			sIdx = cs.next
+		}
+		if !anyShadowActive {
+			if next := v.coldShadows[shadowHeadIdx].next; next != 0 {
+				v.freeColdShadowChain(next)
+				v.coldShadows[shadowHeadIdx].next = 0
+			}
+			shadowHeadIdx = 0
+		}
 	}
 
-	// 1. Outer shadow (drawn before backdrop blur and fill, unless already placed outside clip layer).
-	if !skipOuterShadow && cs != nil && cs.shadow.Blur > 0 && !cs.shadow.Inset {
-		v.appendOuterShadowPrimitive(cs, radii, squircle, layer, x, y, w, h, wasBuilt)
+	// 1. Outer shadows (drawn in order before backdrop blur and fill, unless already placed outside clip layer).
+	if !skipOuterShadow && shadowHeadIdx != 0 {
+		for sIdx := shadowHeadIdx; sIdx != 0; {
+			cs := &v.coldShadows[sIdx]
+			if cs.shadow.active() && !cs.shadow.Inset {
+				v.appendOuterShadowPrimitive(cs, radii, squircle, layer, x, y, w, h, wasBuilt)
+			}
+			sIdx = cs.next
+		}
 	}
 
 	// 2. Backdrop blur primitive (samples scene behind this node before its translucent Bg + crisp Border draw on top).
@@ -394,28 +417,32 @@ func (v *View) appendNodePrimitivesBox(id NodeID, layer scene.LayerID, x, y, w, 
 		}
 	}
 
-	// 4. Inset shadow (drawn after fill).
-	if cs != nil && cs.shadow.Blur > 0 && cs.shadow.Inset {
-		sp, spRGBA, isLit := v.materializeColorSlot(&cs.colorRes, cs.shadow.Color, wasBuilt)
-		if !isLit && sp == 0 {
-			spRGBA = cs.shadow.Color.PackRGBA8()
-			isLit = true
-		}
-		if sp != 0 || spRGBA != 0 {
-			var flags scene.PrimitiveFlags
-			if squircle {
-				flags |= scene.PrimFlagSquircle
+	// 4. Inset shadows (drawn in order after fill/border).
+	for sIdx := shadowHeadIdx; sIdx != 0; {
+		cs := &v.coldShadows[sIdx]
+		if cs.shadow.active() && cs.shadow.Inset {
+			sp, spRGBA, isLit := v.materializeColorSlot(&cs.colorRes, cs.shadow.Color, wasBuilt)
+			if !isLit && sp == 0 {
+				spRGBA = cs.shadow.Color.PackRGBA8()
+				isLit = true
 			}
-			pr := scene.InsetShadowPrimitive(
-				layer, x, y, w, h, radii,
-				cs.shadow.Blur, cs.shadow.Spread, cs.shadow.OffsetX, cs.shadow.OffsetY,
-				sp, flags,
-			)
-			if sp == 0 {
-				pr = pr.WithInlineColor(spRGBA)
+			if sp != 0 || spRGBA != 0 {
+				var flags scene.PrimitiveFlags
+				if squircle {
+					flags |= scene.PrimFlagSquircle
+				}
+				pr := scene.InsetShadowPrimitive(
+					layer, x, y, w, h, radii,
+					cs.shadow.Blur, cs.shadow.Spread, cs.shadow.OffsetX, cs.shadow.OffsetY,
+					sp, flags,
+				)
+				if sp == 0 {
+					pr = pr.WithInlineColor(spRGBA)
+				}
+				v.primBuf = append(v.primBuf, pr)
 			}
-			v.primBuf = append(v.primBuf, pr)
 		}
+		sIdx = cs.next
 	}
 }
 

@@ -24,21 +24,28 @@ func (v *View) freeColdBorder(cp *coldPaint) {
 	cp.borderIdx = 0
 }
 
+func (v *View) freeColdShadowChain(idx uint32) {
+	for idx != 0 {
+		cs := &v.coldShadows[idx]
+		next := cs.next
+		v.freeColorBind(&cs.colorRes)
+		if cs.shadowChunk != 0 && v.surf != nil && v.surf.Scene() != nil {
+			v.surf.Scene().FreeChunk(cs.shadowChunk)
+		}
+		if cs.clipLayer != 0 && v.surf != nil && v.surf.Scene() != nil {
+			v.surf.Scene().Layers().Free(cs.clipLayer)
+		}
+		*cs = coldShadow{}
+		v.freeShadows = append(v.freeShadows, idx)
+		idx = next
+	}
+}
+
 func (v *View) freeColdShadow(cp *coldPaint) {
 	if cp.shadowIdx == 0 {
 		return
 	}
-	idx := cp.shadowIdx
-	cs := &v.coldShadows[idx]
-	v.freeColorBind(&cs.colorRes)
-	if cs.shadowChunk != 0 && v.surf != nil && v.surf.Scene() != nil {
-		v.surf.Scene().FreeChunk(cs.shadowChunk)
-	}
-	if cs.clipLayer != 0 && v.surf != nil && v.surf.Scene() != nil {
-		v.surf.Scene().Layers().Free(cs.clipLayer)
-	}
-	*cs = coldShadow{}
-	v.freeShadows = append(v.freeShadows, idx)
+	v.freeColdShadowChain(cp.shadowIdx)
 	cp.shadowIdx = 0
 }
 
@@ -465,8 +472,11 @@ func (v *View) resetNodePaintOnReuse(id NodeID) {
 			cb.border = Border{}
 		}
 		if cp.shadowIdx != 0 {
-			cs := &v.coldShadows[cp.shadowIdx]
-			cs.shadow = Shadow{}
+			for sIdx := cp.shadowIdx; sIdx != 0; {
+				cs := &v.coldShadows[sIdx]
+				cs.shadow = Shadow{}
+				sIdx = cs.next
+			}
 		}
 		if cp.blurIdx != 0 {
 			v.coldBlurs[cp.blurIdx] = coldBlur{}

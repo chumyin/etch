@@ -77,7 +77,11 @@ func (h Handle) Apply(s Style) Handle {
 		h = h.Border(s.border)
 	}
 	if m&styleShadow != 0 {
-		h = h.Shadow(s.shadow)
+		if len(s.extraShadows) > 0 {
+			h.c.v.setNodeShadows(h.id, s.shadow, true, s.extraShadows)
+		} else {
+			h = h.Shadow(s.shadow)
+		}
 	}
 	if m&styleBlur != 0 {
 		h = h.Blur(s.blur)
@@ -384,18 +388,69 @@ func (h Handle) Border(b Border) Handle {
 	return h
 }
 
+// Shadow sets a single outer or inset box shadow on the node.
 func (h Handle) Shadow(s Shadow) Handle {
 	if h.id != 0 {
-		v := h.c.v
-		n := &v.nodes[h.id]
-		if s.Blur > 0 {
-			cp := v.allocColdPaint(n)
-			v.allocColdShadow(cp).shadow = s
-		} else if n.coldPaint != 0 && v.coldPaints[n.coldPaint].shadowIdx != 0 {
-			v.coldShadows[v.coldPaints[n.coldPaint].shadowIdx].shadow = Shadow{}
-		}
+		h.c.v.setNodeShadows(h.id, s, true, nil)
 	}
 	return h
+}
+
+// Shadows sets one or more stacked outer and/or inset box shadows painted in order.
+func (h Handle) Shadows(shadows ...Shadow) Handle {
+	if h.id != 0 {
+		h.c.v.setNodeShadows(h.id, Shadow{}, false, shadows)
+	}
+	return h
+}
+
+func (v *View) setNodeShadows(id NodeID, head Shadow, hasHead bool, tail []Shadow) {
+	n := &v.nodes[id]
+	var cp *coldPaint
+	var curIdx, prevIdx uint32
+	anyActive := false
+
+	assign := func(sh Shadow) {
+		if !sh.active() {
+			return
+		}
+		if !anyActive {
+			anyActive = true
+			cp = v.allocColdPaint(n)
+			if cp.shadowIdx == 0 {
+				v.allocColdShadow(cp)
+			}
+			curIdx = cp.shadowIdx
+		}
+		if curIdx == 0 {
+			curIdx = v.allocColdShadowSlot()
+			v.coldShadows[prevIdx].next = curIdx
+		}
+		v.coldShadows[curIdx].shadow = sh
+		prevIdx = curIdx
+		curIdx = v.coldShadows[curIdx].next
+	}
+
+	if hasHead {
+		assign(head)
+	}
+	for _, sh := range tail {
+		assign(sh)
+	}
+
+	if !anyActive {
+		if n.coldPaint != 0 && v.coldPaints[n.coldPaint].shadowIdx != 0 {
+			hIdx := v.coldPaints[n.coldPaint].shadowIdx
+			v.coldShadows[hIdx].shadow = Shadow{}
+			v.freeColdShadowChain(v.coldShadows[hIdx].next)
+			v.coldShadows[hIdx].next = 0
+		}
+		return
+	}
+	if curIdx != 0 {
+		v.freeColdShadowChain(curIdx)
+		v.coldShadows[prevIdx].next = 0
+	}
 }
 
 func (h Handle) Blur(b Blur) Handle {

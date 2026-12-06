@@ -194,10 +194,7 @@ func (v *View) allocColdBorder(cp *coldPaint) *coldBorder {
 	return &v.coldBorders[idx]
 }
 
-func (v *View) allocColdShadow(cp *coldPaint) *coldShadow {
-	if cp.shadowIdx != 0 {
-		return &v.coldShadows[cp.shadowIdx]
-	}
+func (v *View) allocColdShadowSlot() uint32 {
 	var idx uint32
 	if c := len(v.freeShadows); c > 0 {
 		idx = v.freeShadows[c-1]
@@ -207,6 +204,14 @@ func (v *View) allocColdShadow(cp *coldPaint) *coldShadow {
 		v.coldShadows = append(v.coldShadows, coldShadow{})
 	}
 	v.coldShadows[idx] = coldShadow{}
+	return idx
+}
+
+func (v *View) allocColdShadow(cp *coldPaint) *coldShadow {
+	if cp.shadowIdx != 0 {
+		return &v.coldShadows[cp.shadowIdx]
+	}
+	idx := v.allocColdShadowSlot()
 	cp.shadowIdx = idx
 	return &v.coldShadows[idx]
 }

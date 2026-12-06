@@ -448,6 +448,7 @@ type coldBorder struct {
 type coldShadow struct {
 	shadow      Shadow
 	colorRes    uint32
+	next        uint32
 	shadowChunk scene.ChunkID
 	clipLayer   scene.LayerID
 }

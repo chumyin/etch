@@ -172,6 +172,8 @@ func (b Border) active() bool {
 }
 
 // Shadow configures an analytic outer or inner box shadow.
+// A shadow is active when its Color is visible (or dynamic) and Blur > 0,
+// Spread != 0, OffsetX != 0, or OffsetY != 0 (supporting zero-blur ring shadows).
 type Shadow struct {
 	Color   Color
 	Blur    float32
@@ -179,6 +181,11 @@ type Shadow struct {
 	OffsetX float32
 	OffsetY float32
 	Inset   bool
+}
+
+func (s Shadow) active() bool {
+	return (s.Blur > 0 || s.Spread != 0 || s.OffsetX != 0 || s.OffsetY != 0) &&
+		(s.Color.PackRGBA8() != 0 || s.Color.handle != 0)
 }
 
 // Blur configures backdrop blur for a box.
@@ -371,6 +378,7 @@ type Style struct {
 	cornerStyle  CornerStyle
 	border       Border
 	shadow       Shadow
+	extraShadows []Shadow
 	blur         Blur
 	clip         ClipMode
 	blend        BlendMode
@@ -453,8 +461,31 @@ func (s Style) ZOrder(z int32) Style {
 	s.zOrder = z
 	return s
 }
-func (s Style) Border(b Border) Style  { s.mask |= styleBorder; s.border = b; return s }
-func (s Style) Shadow(sh Shadow) Style { s.mask |= styleShadow; s.shadow = sh; return s }
+func (s Style) Border(b Border) Style { s.mask |= styleBorder; s.border = b; return s }
+func (s Style) Shadow(sh Shadow) Style {
+	s.mask |= styleShadow
+	s.shadow = sh
+	s.extraShadows = nil
+	return s
+}
+
+// Shadows configures multiple stacked outer and/or inset box shadows.
+func (s Style) Shadows(shadows ...Shadow) Style {
+	s.mask |= styleShadow
+	s.shadow = Shadow{}
+	s.extraShadows = nil
+	for _, sh := range shadows {
+		if !sh.active() {
+			continue
+		}
+		if !s.shadow.active() {
+			s.shadow = sh
+		} else {
+			s.extraShadows = append(s.extraShadows, sh)
+		}
+	}
+	return s
+}
 func (s Style) Blur(b Blur) Style      { s.mask |= styleBlur; s.blur = b; return s }
 func (s Style) Clip(c ClipMode) Style  { s.mask |= styleClip; s.clip = c; return s }
 func (s Style) Isolate(b BlendMode) Style {
@@ -515,6 +546,11 @@ func (s Style) Merge(over Style) Style {
 	}
 	if m&styleShadow != 0 {
 		s.shadow = over.shadow
+		if len(over.extraShadows) > 0 {
+			s.extraShadows = over.extraShadows[:len(over.extraShadows):len(over.extraShadows)]
+		} else {
+			s.extraShadows = nil
+		}
 	}
 	if m&styleBlur != 0 {
 		s.blur = over.blur

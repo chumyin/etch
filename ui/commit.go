@@ -564,9 +564,7 @@ func (v *View) commitSubtree(id NodeID, parentLayer scene.LayerID, ox, oy float3
 			n.layoutFlags&layoutFlagScroll != 0 ||
 			v.nodeHasAnchor(n) ||
 			v.transitionUsesClip(n)
-		hasOuterShadow := n.coldPaint != 0 && v.coldPaints[n.coldPaint].shadowIdx != 0 &&
-			v.coldShadows[v.coldPaints[n.coldPaint].shadowIdx].shadow.Blur > 0 &&
-			!v.coldShadows[v.coldPaints[n.coldPaint].shadowIdx].shadow.Inset
+		hasOuterShadow := v.nodeHasOuterShadow(n)
 		clippedOuterShadow = hasClip && hasOuterShadow
 		var sx float32
 		var sy float32

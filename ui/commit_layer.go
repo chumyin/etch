@@ -65,12 +65,26 @@ func (v *View) hideLayerInPlace(id NodeID) {
 	v.cleanupLayerSidecars(n)
 }
 
+func (v *View) nodeHasOuterShadow(n *hotNode) bool {
+	if n.coldPaint == 0 {
+		return false
+	}
+	for sIdx := v.coldPaints[n.coldPaint].shadowIdx; sIdx != 0; sIdx = v.coldShadows[sIdx].next {
+		sh := v.coldShadows[sIdx].shadow
+		if sh.active() && !sh.Inset {
+			return true
+		}
+	}
+	return false
+}
+
 func (v *View) syncClippedOuterShadow(id NodeID, outerLayer scene.LayerID, sw, sh float32, clipFlags scene.LayerFlags, radii [4]float32, active bool) scene.LayerID {
 	n := &v.nodes[id]
 	if n.coldPaint == 0 || v.coldPaints[n.coldPaint].shadowIdx == 0 {
 		return outerLayer
 	}
-	cs := &v.coldShadows[v.coldPaints[n.coldPaint].shadowIdx]
+	headIdx := v.coldPaints[n.coldPaint].shadowIdx
+	cs := &v.coldShadows[headIdx]
 	sc := v.surf.Scene()
 	if !active || sw <= 0 || sh <= 0 {
 		if cs.shadowChunk != 0 {
@@ -85,7 +99,14 @@ func (v *View) syncClippedOuterShadow(id NodeID, outerLayer scene.LayerID, sw, s
 	}
 	v.primBuf = v.primBuf[:0]
 	squircle := v.coldPaints[n.coldPaint].cornerStyle() == CornerContinuous
-	v.appendOuterShadowPrimitive(cs, radii, squircle, outerLayer, 0, 0, sw, sh, n.dirty&nodeDirtyBuild != 0)
+	wasBuilt := n.dirty&nodeDirtyBuild != 0
+	for sIdx := headIdx; sIdx != 0; {
+		item := &v.coldShadows[sIdx]
+		if item.shadow.active() && !item.shadow.Inset {
+			v.appendOuterShadowPrimitive(item, radii, squircle, outerLayer, 0, 0, sw, sh, wasBuilt)
+		}
+		sIdx = item.next
+	}
 	if len(v.primBuf) == 0 {
 		if cs.shadowChunk != 0 {
 			sc.FreeChunk(cs.shadowChunk)
