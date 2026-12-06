@@ -316,22 +316,22 @@ func (r *Renderer) encodeComputeCull(cmd vkCommandBuffer, slotIdx int, plan *sce
 			copy(unsafe.Slice((*cullBlockMetaGPU)(sl.blockMeta.ptr), int(totalBlocks)), ind.metaScratch)
 		}
 
-		if sl.visFlags.ensure(r.dev, uint64(nPrims)*4, vkBufferUsageStorageBufferBit, vkMemoryPropertyDeviceLocalBit) {
+		if sl.visFlags.ensureDeviceLocal(r.dev, uint64(nPrims)*4, vkBufferUsageStorageBufferBit) {
 			reallocated = true
 		}
-		if sl.blockCounts.ensure(r.dev, uint64(totalBlocks)*4, vkBufferUsageStorageBufferBit, vkMemoryPropertyDeviceLocalBit) {
+		if sl.blockCounts.ensureDeviceLocal(r.dev, uint64(totalBlocks)*4, vkBufferUsageStorageBufferBit) {
 			reallocated = true
 		}
-		if sl.blockOffsets.ensure(r.dev, uint64(totalBlocks)*4, vkBufferUsageStorageBufferBit, vkMemoryPropertyDeviceLocalBit) {
+		if sl.blockOffsets.ensureDeviceLocal(r.dev, uint64(totalBlocks)*4, vkBufferUsageStorageBufferBit) {
 			reallocated = true
 		}
-		if sl.outIndices.ensure(r.dev, uint64(nPrims)*4, vkBufferUsageStorageBufferBit, vkMemoryPropertyDeviceLocalBit) {
+		if sl.outIndices.ensureDeviceLocal(r.dev, uint64(nPrims)*4, vkBufferUsageStorageBufferBit) {
 			reallocated = true
 		}
-		if sl.outDepths.ensure(r.dev, uint64(nPrims)*4, vkBufferUsageStorageBufferBit, vkMemoryPropertyDeviceLocalBit) {
+		if sl.outDepths.ensureDeviceLocal(r.dev, uint64(nPrims)*4, vkBufferUsageStorageBufferBit) {
 			reallocated = true
 		}
-		if sl.drawArgs.ensure(r.dev, uint64(nGroups)*uint64(unsafe.Sizeof(vkDrawIndirectCommand{})), vkBufferUsageStorageBufferBit|vkBufferUsageIndirectBufferBit, vkMemoryPropertyDeviceLocalBit) {
+		if sl.drawArgs.ensureDeviceLocal(r.dev, uint64(nGroups)*uint64(unsafe.Sizeof(vkDrawIndirectCommand{})), vkBufferUsageStorageBufferBit|vkBufferUsageIndirectBufferBit) {
 			reallocated = true
 		}
 
@@ -678,7 +678,11 @@ func (r *Renderer) encodeIndirectGroups(
 				drawDepthMode = depthModeTranslucentTest
 			}
 		}
-		pso, err := r.pipelineDepth(kind, st.stBase, drawDepthMode)
+		clipSpec := clipSpecNone
+		if g.Clip != scene.ClipNone || layer.HasClipChain() {
+			clipSpec = clipSpecActive
+		}
+		pso, err := r.pipelineSpec(kind, clipSpec, st.stBase, drawDepthMode)
 		if err != nil {
 			return err
 		}

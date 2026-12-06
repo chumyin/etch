@@ -8,6 +8,8 @@ layout(std430, set = 0, binding = 2) readonly buffer ParamBuf { ParamEntryGPU pa
 layout(std430, set = 0, binding = 4) readonly buffer BrushBuf        { BrushGPU brushes[]; };
 layout(std430, set = 0, binding = 5) readonly buffer GradientStopBuf { GradientStopGPU grad_stops[]; };
 
+layout(constant_id = 1) const uint SPEC_HAS_CLIP = 1u;
+
 layout(push_constant) uniform PC {
     FrameUniforms u;
 };
@@ -323,7 +325,10 @@ void main() {
     vec2 dpdy = dFdy(v_local_px);
     float aa = is_3d ? sd_box_aa(box_p, vec2(box_hx, box_hy), radii, is_squircle, dist, dpdx, dpdy) : 1.0;
 
-    float clip_cov = eval_layer_clip(layer, scale, frag_px, u.clip_count, u.flags) * layer.opacity;
+    float clip_cov = layer.opacity;
+    if (SPEC_HAS_CLIP != 0u) {
+        clip_cov *= eval_layer_clip(layer, scale, frag_px, u.clip_count, u.flags);
+    }
     if (clip_cov <= 0.0) {
         discard;
     }

@@ -91,7 +91,7 @@ type Renderer struct {
 	fu           frameUniforms
 	bu           blurUniforms
 	psoLocalFmt  uint32
-	psoLocal     [3][4][psoKindCount]vkPipeline
+	psoLocal     [2][3][4][psoKindCount]vkPipeline
 	waitIdleFn   func()
 
 	// Pre-allocated C-ABI call structs so purego //go:uintptrescapes keeps
@@ -325,6 +325,7 @@ func (r *Renderer) rebuildSwapchain(w, h uint32) error {
 	r.releaseAllPassRTs()
 	r.tileCache.purge(r.dev, r.store)
 	r.dev.destroyTexture(&r.stencilTex)
+	r.dev.destroyTexture(&r.depthStencilTex)
 	opaque := (r.host == nil || !r.host.ShowsMaterial()) && !r.composed
 	if err := r.wsi.initOrRebuild(r.dev, r.store, w, h, opaque); err != nil {
 		return err

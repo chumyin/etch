@@ -2264,3 +2264,78 @@ func TestVulkanDirectIndexedGroupCollapseParity(t *testing.T) {
 		t.Fatalf("Vulkan validation errors = %d, want 0", errs)
 	}
 }
+
+func TestVulkanSpecClipAndEarlyZParity(t *testing.T) {
+	if err := loadVulkanLoader(); err != nil {
+		t.Skipf("Vulkan unavailable: %v", err)
+	}
+	const w, h = 128, 128
+	devVal, err := NewDeviceWithOptions(DeviceOptions{Validation: true})
+	if err != nil {
+		t.Fatalf("NewDeviceWithOptions(val): %v", err)
+	}
+	defer devVal.Close()
+	rVal, err := NewOffscreenRenderer(devVal, w, h, 1)
+	if err != nil {
+		t.Fatalf("NewOffscreenRenderer(val): %v", err)
+	}
+	defer rVal.Destroy()
+
+	// Verify SPEC_HAS_CLIP=1 (scissored layers) + SPEC_HAS_CLIP=0 + Early-Z parity against software.
+	scEZ := scene.NewScene(nil)
+	scEZ.Layers().Set(0, scene.LayerDesc{Transform: scene.IdentityTransform(), Opacity: 1, Flags: scene.LayerVisible})
+	for li := range 3 {
+		lay, _ := scEZ.Layers().Alloc(scene.LayerDesc{Parent: 0, Transform: scene.IdentityTransform(), Opacity: 1, Flags: scene.LayerVisible})
+		scEZ.AllocChunk(lay, int32(li), []scene.Primitive{
+			scene.InlineRectPrimitive(lay, float32(li*8), float32(li*8), 96, 96, [4]float32{}, 0, scene.PackRGBA8(uint8(40+li*60), uint8(80+li*40), uint8(160-li*30), 255)),
+		})
+	}
+	clippedLay, _ := scEZ.Layers().Alloc(scene.LayerDesc{
+		Parent:     0,
+		Transform:  scene.IdentityTransform(),
+		ClipBounds: driver.RectF{X: 16, Y: 16, W: 40, H: 40},
+		Opacity:    1,
+		Flags:      scene.LayerVisible,
+	})
+	scEZ.AllocChunk(clippedLay, 10, []scene.Primitive{
+		scene.InlineRectPrimitive(clippedLay, 20, 20, 48, 48, [4]float32{6, 6, 6, 6}, 0, scene.PackRGBA8(220, 50, 90, 180)),
+	})
+	planEZ := scEZ.Compile(image.Rect(0, 0, w, h), 1, 0)
+	if planEZ.Flags&scene.PlanHasOpaqueEarlyZ == 0 {
+		t.Fatalf("expected PlanHasOpaqueEarlyZ set, flags=%v", planEZ.Flags)
+	}
+	if _, err := rVal.Render(planEZ, gpu.Resources{}); err != nil {
+		t.Fatalf("Render(EarlyZ): %v", err)
+	}
+	if err := rVal.Present(); err != nil {
+		t.Fatalf("Present(EarlyZ): %v", err)
+	}
+	ezPix := make([]byte, w*h*4)
+	if _, _, _, ok := rVal.Readback(ezPix); !ok {
+		t.Fatal("Readback(EarlyZ) failed")
+	}
+	if errs := devVal.ValidationErrors(); errs != 0 {
+		t.Fatalf("EarlyZ validation errors = %d, want 0", errs)
+	}
+	sw := software.NewRenderer(w, h, 1)
+	if _, err := sw.Render(planEZ, gpu.Resources{}); err != nil {
+		t.Fatalf("software Render(EarlyZ): %v", err)
+	}
+	swPix := make([]byte, w*h*4)
+	if _, _, _, ok := sw.Readback(swPix); !ok {
+		t.Fatal("software Readback(EarlyZ) failed")
+	}
+	maxD := 0
+	for i := range ezPix {
+		d := int(ezPix[i]) - int(swPix[i])
+		if d < 0 {
+			d = -d
+		}
+		if d > maxD {
+			maxD = d
+		}
+	}
+	if maxD > 1 {
+		t.Fatalf("SPEC_HAS_CLIP/EarlyZ vs software maxDelta = %d, want <= 1", maxD)
+	}
+}

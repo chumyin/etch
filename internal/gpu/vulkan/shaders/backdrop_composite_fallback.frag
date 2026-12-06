@@ -6,6 +6,8 @@ layout(std430, set = 0, binding = 1) readonly buffer LayerBuf   { LayerGPU layer
 layout(std430, set = 0, binding = 6) readonly buffer Xform3DBuf { Transform3DGPU xforms3d[]; };
 layout(set = 1, binding = 0) uniform sampler2D tex0;
 
+layout(constant_id = 1) const uint SPEC_HAS_CLIP = 1u;
+
 layout(push_constant) uniform PC {
     BlurUniforms bu;
 };
@@ -33,7 +35,7 @@ void main() {
         } else {
             local_px = vec2(hx / hw, hy / hw) * s;
         }
-    } else {
+    } else if (layer.t1 != 0.0 || layer.t2 != 0.0 || layer.t0 != 1.0 || layer.t3 != 1.0 || layer.t4 != 0.0 || layer.t5 != 0.0) {
         float det = layer.t0 * layer.t3 - layer.t1 * layer.t2;
         if (abs(det) > 1e-12) {
             vec2 world_dip = px / s;
@@ -51,12 +53,18 @@ void main() {
     bool blur_squircle = (bu.flags & 1u) != 0u;
     vec2 blur_p = local_px - center;
     float d_blur = sd_box(blur_p, half_size, bu.radii_px, blur_squircle);
-    vec2 dpdx = dFdx(local_px);
-    vec2 dpdy = dFdy(local_px);
-    float blur_aa = is_3d ? sd_box_aa(blur_p, half_size, bu.radii_px, blur_squircle, d_blur, dpdx, dpdy) : 1.0;
+    float blur_aa = 1.0;
+    if (is_3d) {
+        vec2 dpdx = dFdx(local_px);
+        vec2 dpdy = dFdy(local_px);
+        blur_aa = sd_box_aa(blur_p, half_size, bu.radii_px, blur_squircle, d_blur, dpdx, dpdy);
+    }
 
-    uint has_clip_mask = (bu.flags >> 2u) & 1u;
-    float clip_cov = eval_layer_clip(layer, bu.scale, px, bu.clip_count, has_clip_mask);
+    float clip_cov = 1.0;
+    if (SPEC_HAS_CLIP != 0u) {
+        uint has_clip_mask = (bu.flags >> 2u) & 1u;
+        clip_cov = eval_layer_clip(layer, bu.scale, px, bu.clip_count, has_clip_mask);
+    }
     if (!ok_3d || clip_cov <= 0.0) {
         discard;
     }

@@ -89,12 +89,13 @@ type Device struct {
 	cpsCullScatter vkPipeline
 
 	pipelineCache vkPipelineCache
+	dummySSBO     vkBufferMem
 	shaders       map[string]vkShaderModule
 
 	imgPool vkImageMemPool
 
-	// Lock-free fast-path PSO lookup: [colorFmtSlot][stencilMode][depthMode][psoKind].
-	psoFast [3][3][4][psoKindCount]atomic.Uintptr
+	// Lock-free fast-path PSO lookup: [colorFmtSlot][clipSpec][stencilMode][depthMode][psoKind].
+	psoFast [3][2][3][4][psoKindCount]atomic.Uintptr
 	psoMu   sync.RWMutex
 	psos    map[psoKey]vkPipeline
 
@@ -215,14 +216,17 @@ func (d *Device) initInstance(opts DeviceOptions) error {
 		}
 	}
 
-	var layerCount uint32
-	_ = vkCall2(fnEnumerateInstanceLayerProps, uintptr(unsafe.Pointer(&layerCount)), 0)
-	availLayers := make(map[string]bool, layerCount)
-	if layerCount > 0 {
-		layers := make([]vkLayerProperties, layerCount)
-		if vkCall2(fnEnumerateInstanceLayerProps, uintptr(unsafe.Pointer(&layerCount)), uintptr(unsafe.Pointer(&layers[0]))) == vkSuccess {
-			for i := range layers {
-				availLayers[goString(layers[i].LayerName[:])] = true
+	var availLayers map[string]bool
+	if opts.Validation {
+		var layerCount uint32
+		_ = vkCall2(fnEnumerateInstanceLayerProps, uintptr(unsafe.Pointer(&layerCount)), 0)
+		availLayers = make(map[string]bool, layerCount)
+		if layerCount > 0 {
+			layers := make([]vkLayerProperties, layerCount)
+			if vkCall2(fnEnumerateInstanceLayerProps, uintptr(unsafe.Pointer(&layerCount)), uintptr(unsafe.Pointer(&layers[0]))) == vkSuccess {
+				for i := range layers {
+					availLayers[goString(layers[i].LayerName[:])] = true
+				}
 			}
 		}
 	}
@@ -603,10 +607,12 @@ func (d *Device) closeInternal(detachShared bool) {
 	}
 	clear(d.psos)
 	for f := range d.psoFast {
-		for s := range d.psoFast[f] {
-			for dm := range d.psoFast[f][s] {
-				for k := range d.psoFast[f][s][dm] {
-					d.psoFast[f][s][dm][k].Store(0)
+		for c := range d.psoFast[f] {
+			for s := range d.psoFast[f][c] {
+				for dm := range d.psoFast[f][c][s] {
+					for k := range d.psoFast[f][c][s][dm] {
+						d.psoFast[f][c][s][dm][k].Store(0)
+					}
 				}
 			}
 		}
@@ -665,6 +671,7 @@ func (d *Device) closeInternal(detachShared bool) {
 		d.samplerNearest = 0
 	}
 
+	d.dummySSBO.destroy(d)
 	d.imgPool.close(d)
 
 	if d.dev != 0 && d.dp.destroyDevice != 0 {

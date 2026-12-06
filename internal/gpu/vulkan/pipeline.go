@@ -56,13 +56,31 @@ const (
 	depthModeOpaqueWrite     = 1 // depth test LESS, write ON
 	depthModeTranslucentTest = 2 // depth test LESS, write OFF
 	depthModeAttDisabled     = 3 // depth attachment present, test/write OFF
+
+	clipSpecNone   uint8 = 0 // SPEC_HAS_CLIP = 0 (unclipped fast path)
+	clipSpecActive uint8 = 1 // SPEC_HAS_CLIP = 1 (layer clip / clip chain)
 )
 
 type psoKey struct {
 	kind        psoKind
 	colorFmt    uint32
+	clipSpec    uint8
 	stencilMode uint8
 	depthMode   uint8
+}
+
+func psoHasClipSpec(kind psoKind) bool {
+	switch kind {
+	case psoSDF, psoSDFRich, psoSDFIndexed, psoSDFRichIndexed,
+		psoGlyphMask, psoGlyphMaskBindless, psoGlyphMaskIndexed, psoGlyphMaskBindlessIndexed,
+		psoGlyphColor, psoGlyphColorBindless, psoGlyphColorIndexed, psoGlyphColorBindlessIndexed,
+		psoGlyphSubpixel,
+		psoImage, psoImageA8, psoImageBindless, psoImageIndexed, psoImageBindlessIndexed,
+		psoBackdropComposite:
+		return true
+	default:
+		return false
+	}
 }
 
 func (d *Device) loadShaderModule(name string) (vkShaderModule, error) {
@@ -281,17 +299,20 @@ func (d *Device) initPipelineResources() error {
 		_ = vkCall4(d.dp.createPipelineCache, d.dev, uintptr(unsafe.Pointer(&pcCI)), 0, uintptr(unsafe.Pointer(&d.pipelineCache)))
 	}
 
-	shaderNames := []string{
-		"quad.vert", "sdf.vert", "solid_opaque.vert", "fullscreen.vert",
-		"sdf.frag", "sdf_rich.frag", "solid_opaque.frag", "glyph_mask.frag", "glyph_color.frag",
-		"glyph_subpixel.frag", "glyph_subpixel_fallback.frag",
-		"image.frag", "clip_mask.frag", "curve.frag",
-		"blur_downsample.frag", "blur_upsample.frag",
-		"backdrop_composite.frag", "backdrop_composite_fallback.frag",
-		"pass_composite.frag", "pass_blend.frag", "stencil_write.frag",
+	// Shared zeroed dummy SSBO bound to empty slab slots so renderer creation
+	// avoids eagerly allocating 33 separate device-memory buffers.
+	if !d.dummySSBO.ensure(d, 256, vkBufferUsageStorageBufferBit, vkMemoryPropertyDeviceLocalBit) {
+		return fmt.Errorf("vulkan: failed to allocate dummy SSBO")
 	}
-	if d.hasBindless {
-		shaderNames = append(shaderNames, "glyph_mask_bindless.frag", "glyph_color_bindless.frag", "image_bindless.frag")
+	if d.dummySSBO.ptr != nil {
+		clear(unsafe.Slice((*byte)(d.dummySSBO.ptr), d.dummySSBO.capBytes))
+	}
+
+	// Only load shaders used by the core startup warmup set; rare shaders and
+	// stencil/secondary-format variants compile lazily on first use into d.pipelineCache.
+	shaderNames := []string{
+		"quad.vert", "sdf.vert",
+		"sdf.frag", "sdf_rich.frag", "glyph_mask.frag", "image.frag",
 	}
 	for _, name := range shaderNames {
 		mod, err := d.loadShaderModule(name)
@@ -301,18 +322,12 @@ func (d *Device) initPipelineResources() error {
 		d.shaders[name] = mod
 	}
 
-	// Warm common B8G8R8A8Unorm and R8G8B8A8Unorm pipelines up front.
-	for _, fm := range []uint32{vkFormatB8G8R8A8Unorm, vkFormatR8G8B8A8Unorm} {
-		for _, st := range []uint8{stencilModeNone, stencilModeDisabled} {
-			for _, cls := range []scene.ShaderClass{
-				scene.ShaderSDF, scene.ShaderSDFRich, scene.ShaderGlyphMask, scene.ShaderGlyphColor,
-				scene.ShaderGlyphSubpixel, scene.ShaderImage,
-				scene.ShaderClipMask, scene.ShaderCurve,
-			} {
-				if _, err := d.pipeline(psoKindForClass(cls), fm, st); err != nil {
-					return err
-				}
-			}
+	// Warm core unclipped pipelines for the primary WSI format (BGRA8).
+	for _, cls := range []scene.ShaderClass{
+		scene.ShaderSDF, scene.ShaderSDFRich, scene.ShaderGlyphMask, scene.ShaderImage,
+	} {
+		if _, err := d.pipelineSpec(psoKindForClass(cls), vkFormatB8G8R8A8Unorm, clipSpecNone, stencilModeNone, depthModeNone); err != nil {
+			return err
 		}
 	}
 
@@ -349,9 +364,9 @@ func psoKindForClass(c scene.ShaderClass) psoKind {
 	}
 }
 
-func fastPSOIndices(kind psoKind, colorFmt uint32, stencilMode, depthMode uint8) (cfIdx, stIdx, dmIdx, kIdx int, ok bool) {
-	if int(kind) >= psoKindCount || int(stencilMode) >= 3 || int(depthMode) >= 4 {
-		return 0, 0, 0, 0, false
+func fastPSOIndices(kind psoKind, colorFmt uint32, clipSpec, stencilMode, depthMode uint8) (cfIdx, clIdx, stIdx, dmIdx, kIdx int, ok bool) {
+	if int(kind) >= psoKindCount || int(clipSpec) >= 2 || int(stencilMode) >= 3 || int(depthMode) >= 4 {
+		return 0, 0, 0, 0, 0, false
 	}
 	switch colorFmt {
 	case vkFormatB8G8R8A8Unorm:
@@ -361,9 +376,9 @@ func fastPSOIndices(kind psoKind, colorFmt uint32, stencilMode, depthMode uint8)
 	case vkFormatR16G16B16A16Sfloat:
 		cfIdx = 2
 	default:
-		return 0, 0, 0, 0, false
+		return 0, 0, 0, 0, 0, false
 	}
-	return cfIdx, int(stencilMode), int(depthMode), int(kind), true
+	return cfIdx, int(clipSpec), int(stencilMode), int(depthMode), int(kind), true
 }
 
 func (d *Device) pipelineLayoutForKind(kind psoKind) vkPipelineLayout {
@@ -522,24 +537,27 @@ func (d *Device) pipelineForClass(c scene.ShaderClass, colorFmt uint32, stencilM
 }
 
 func (d *Device) pipeline(kind psoKind, colorFmt uint32, stencilMode uint8) (vkPipeline, error) {
-	return d.pipelineDepth(kind, colorFmt, stencilMode, depthModeNone)
+	return d.pipelineSpec(kind, colorFmt, clipSpecActive, stencilMode, depthModeNone)
 }
 
-func (d *Device) pipelineDepth(kind psoKind, colorFmt uint32, stencilMode, depthMode uint8) (vkPipeline, error) {
-	cfIdx, stIdx, dmIdx, kIdx, fastOK := fastPSOIndices(kind, colorFmt, stencilMode, depthMode)
+func (d *Device) pipelineSpec(kind psoKind, colorFmt uint32, clipSpec, stencilMode, depthMode uint8) (vkPipeline, error) {
+	if !psoHasClipSpec(kind) {
+		clipSpec = clipSpecNone
+	}
+	cfIdx, clIdx, stIdx, dmIdx, kIdx, fastOK := fastPSOIndices(kind, colorFmt, clipSpec, stencilMode, depthMode)
 	if fastOK {
-		if pso := vkPipeline(d.psoFast[cfIdx][stIdx][dmIdx][kIdx].Load()); pso != 0 {
+		if pso := vkPipeline(d.psoFast[cfIdx][clIdx][stIdx][dmIdx][kIdx].Load()); pso != 0 {
 			return pso, nil
 		}
 	}
 
-	key := psoKey{kind: kind, colorFmt: colorFmt, stencilMode: stencilMode, depthMode: depthMode}
+	key := psoKey{kind: kind, colorFmt: colorFmt, clipSpec: clipSpec, stencilMode: stencilMode, depthMode: depthMode}
 	d.psoMu.RLock()
 	pso, ok := d.psos[key]
 	d.psoMu.RUnlock()
 	if ok {
 		if fastOK {
-			d.psoFast[cfIdx][stIdx][dmIdx][kIdx].Store(uintptr(pso))
+			d.psoFast[cfIdx][clIdx][stIdx][dmIdx][kIdx].Store(uintptr(pso))
 		}
 		return pso, nil
 	}
@@ -548,7 +566,7 @@ func (d *Device) pipelineDepth(kind psoKind, colorFmt uint32, stencilMode, depth
 	defer d.psoMu.Unlock()
 	if pso, ok = d.psos[key]; ok {
 		if fastOK {
-			d.psoFast[cfIdx][stIdx][dmIdx][kIdx].Store(uintptr(pso))
+			d.psoFast[cfIdx][clIdx][stIdx][dmIdx][kIdx].Store(uintptr(pso))
 		}
 		return pso, nil
 	}
@@ -600,17 +618,26 @@ func (d *Device) pipelineDepth(kind psoKind, colorFmt uint32, stencilMode, depth
 			PName:  &entryName[0],
 		},
 	}
-	var specData uint32
-	var specEntry vkSpecializationMapEntry
+	var specData [2]uint32
+	var specEntries [2]vkSpecializationMapEntry
 	var specInfo vkSpecializationInfo
+	specCount := uint32(0)
 	if kind == psoImageA8 {
-		specData = 1
-		specEntry = vkSpecializationMapEntry{ConstantID: 0, Offset: 0, Size: 4}
+		specData[specCount] = 1
+		specEntries[specCount] = vkSpecializationMapEntry{ConstantID: 0, Offset: specCount * 4, Size: 4}
+		specCount++
+	}
+	if psoHasClipSpec(kind) && clipSpec == clipSpecNone {
+		specData[specCount] = 0
+		specEntries[specCount] = vkSpecializationMapEntry{ConstantID: 1, Offset: specCount * 4, Size: 4}
+		specCount++
+	}
+	if specCount > 0 {
 		specInfo = vkSpecializationInfo{
-			MapEntryCount: 1,
-			PMapEntries:   &specEntry,
-			DataSize:      4,
-			PData:         uintptr(unsafe.Pointer(&specData)),
+			MapEntryCount: specCount,
+			PMapEntries:   &specEntries[0],
+			DataSize:      uintptr(specCount * 4),
+			PData:         uintptr(unsafe.Pointer(&specData[0])),
 		}
 		stages[1].PSpecializationInfo = uintptr(unsafe.Pointer(&specInfo))
 	}
@@ -758,12 +785,12 @@ func (d *Device) pipelineDepth(kind psoKind, colorFmt uint32, stencilMode, depth
 	}
 	runtime.KeepAlive(entryName)
 	runtime.KeepAlive(specInfo)
-	runtime.KeepAlive(specEntry)
+	runtime.KeepAlive(specEntries)
 	runtime.KeepAlive(specData)
 
 	d.psos[key] = outPSO
 	if fastOK {
-		d.psoFast[cfIdx][stIdx][dmIdx][kIdx].Store(uintptr(outPSO))
+		d.psoFast[cfIdx][clIdx][stIdx][dmIdx][kIdx].Store(uintptr(outPSO))
 	}
 	return outPSO, nil
 }
