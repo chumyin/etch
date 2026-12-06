@@ -23,9 +23,12 @@ type CloseEvent struct {
 
 // QuitEvent is passed to Application.OnBeforeQuit and OnWillQuit listeners.
 // Preventing it cancels the quit, unless SessionEnding is set.
+// Reloading is true when quit is triggered by a dev hot-reload swap so
+// confirmation dialogs can allow reload while still flushing cleanup hooks.
 type QuitEvent struct {
 	Preventable
 	SessionEnding bool
+	Reloading     bool
 }
 
 // FileDropEvent is passed to Window.OnFileDrop listeners.

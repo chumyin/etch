@@ -3,10 +3,23 @@
 package linux
 
 func (b *Backend) modalBlocksWindow(w *window) bool {
-	if b.activeModal == nil || w == nil {
+	if w == nil {
 		return false
 	}
-	return b.activeModal.parent == nil || b.activeModal.parent == w
+	if b.activeModal != nil && (b.activeModal.parent == nil || b.activeModal.parent == w) {
+		return true
+	}
+	for _, ch := range b.windows {
+		if ch == nil || ch == w || ch.closed || !ch.visible || ch.opts == nil || !ch.opts.Modal {
+			continue
+		}
+		for p := ch.parentWindow(); p != nil; p = p.parentWindow() {
+			if p == w {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func (b *Backend) modalBlocksChrome(cs chromeSurface) bool {

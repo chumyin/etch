@@ -146,12 +146,20 @@ func (a *Application) IsReady() bool {
 // listeners, as well as the OnClose listeners of every window, can cancel
 // it.
 func (a *Application) Quit() {
+	a.quitWith(false)
+}
+
+func (a *Application) quitForReload() {
+	a.quitWith(true)
+}
+
+func (a *Application) quitWith(reloading bool) {
 	postMain(func() {
 		if a.stopping {
 			backend().Quit()
 			return
 		}
-		if a.prepareQuit() {
+		if a.prepareQuitWith(reloading) {
 			a.stopLoop()
 		}
 	})
@@ -210,10 +218,14 @@ func (a *Application) Exit(code int) {
 // prepareQuit runs the quit sequence on the main thread and reports whether
 // the application may quit.
 func (a *Application) prepareQuit() bool {
+	return a.prepareQuitWith(false)
+}
+
+func (a *Application) prepareQuitWith(reloading bool) bool {
 	if a.quitting {
 		return false
 	}
-	before := &QuitEvent{}
+	before := &QuitEvent{Reloading: reloading}
 	fire1(&a.onBeforeQuit, before)
 	if before.prevented {
 		fire(&a.onQuitCanceled)
@@ -237,7 +249,7 @@ func (a *Application) prepareQuit() bool {
 		fire(&a.onQuitCanceled)
 		return false
 	}
-	will := &QuitEvent{}
+	will := &QuitEvent{Reloading: reloading}
 	fire1(&a.onWillQuit, will)
 	if will.prevented {
 		a.quitting = false

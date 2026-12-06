@@ -503,7 +503,7 @@ func startDevControl() {
 			if !noQuit {
 				// Let the control server encode and flush the response line before quitting.
 				time.AfterFunc(15*time.Millisecond, func() {
-					App.Quit()
+					App.quitForReload()
 				})
 			}
 			return snap, nil
@@ -513,9 +513,10 @@ func startDevControl() {
 			return map[string]bool{"cleared": true}, nil
 		}),
 		ctl.RegisterRawCommand("devparam", devparam.HandleCtlCommand),
-		ctl.RegisterCommand("app_quit", func(_ []string) (any, error) {
+		ctl.RegisterCommand("app_quit", func(args []string) (any, error) {
+			reloading := len(args) > 0 && strings.EqualFold(args[0], "reloading")
 			time.AfterFunc(10*time.Millisecond, func() {
-				App.Quit()
+				App.quitWith(reloading)
 			})
 			return map[string]bool{"quitting": true}, nil
 		}),

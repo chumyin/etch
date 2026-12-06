@@ -284,3 +284,21 @@ func TestRelaunchCanceledClearsPending(t *testing.T) {
 		t.Error("a canceled relaunch is still pending, or its arguments")
 	}
 }
+
+func TestQuitEventReloadingFlag(t *testing.T) {
+	got := make(chan bool, 4)
+	off := App.OnBeforeQuit(func(e *QuitEvent) {
+		got <- e.Reloading
+		e.PreventDefault()
+	})
+	defer off()
+
+	App.Quit()
+	if reloading := <-got; reloading {
+		t.Fatalf("App.Quit Reloading = true, want false")
+	}
+	App.quitForReload()
+	if reloading := <-got; !reloading {
+		t.Fatalf("App.quitForReload Reloading = false, want true")
+	}
+}
