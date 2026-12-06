@@ -20,6 +20,7 @@ type Sink interface {
 	StrokePathBrush(st *DrawState, cmds []PathCmd, hash uint64, width float32, brush Brush)
 	Image(st *DrawState, r geom.RectF, radii [4]float32, img gpu.ImageHandle, uv geom.RectF, tint Color)
 	Text(st *DrawState, pos PtF, layout *text.Layout, color Color)
+	TextColored(st *DrawState, pos PtF, layout *text.Layout, color Color, spans []TextColorSpan)
 	OverlayFill(st *DrawState, r geom.RectF, radii [4]float32, color Color)
 }
 

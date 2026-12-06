@@ -458,12 +458,32 @@ func (p *Painter) Texture(r geom.RectF, radii [4]float32, tex gpu.TextureHandle,
 	}
 }
 
+// TextColorSpan overrides the default glyph color for runes in [Start, End).
+// Spans must be non-overlapping and sorted by Start ascending.
+type TextColorSpan struct {
+	Start int
+	End   int
+	Color Color
+}
+
 // Text renders a shaped text.Layout positioned at pos (top-left of layout) with color.
 func (p *Painter) Text(pos PtF, layout *text.Layout, color Color) {
 	if !p.canEmit() || layout == nil || len(layout.Lines) == 0 || color.A <= 0 {
 		return
 	}
 	p.sink.Text(&p.cur, pos, layout, color)
+}
+
+// TextColored renders a shaped text.Layout with per-rune color overrides sorted by Start.
+func (p *Painter) TextColored(pos PtF, layout *text.Layout, color Color, spans []TextColorSpan) {
+	if !p.canEmit() || layout == nil || len(layout.Lines) == 0 {
+		return
+	}
+	if len(spans) == 0 {
+		p.Text(pos, layout, color)
+		return
+	}
+	p.sink.TextColored(&p.cur, pos, layout, color, spans)
 }
 
 // OverlayFill draws an overlay highlight/selection fill into r.

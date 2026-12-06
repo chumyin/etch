@@ -233,6 +233,38 @@ func TestRecorderGlyphOutlineGeometry(t *testing.T) {
 	}
 }
 
+func TestRecorderTextColoredOutlines(t *testing.T) {
+	t.Parallel()
+	sys := text.New()
+	layout := sys.Layout(text.Params{
+		Text:  "Ab",
+		Style: text.Style{Size: 20},
+	})
+	if layout == nil || len(layout.Lines) == 0 || len(layout.Lines[0].Glyphs) < 2 {
+		t.Fatal("expected at least 2 shaped glyphs")
+	}
+
+	rec := NewRecorder(RecorderOptions{OutlineGlyphs: true})
+	p := NewPainter(rec)
+	spans := []TextColorSpan{{Start: 1, End: 2, Color: Hex(0xEF4444)}}
+	p.TextColored(PtF{X: 2, Y: 4}, layout, Hex(0x111827), spans)
+
+	var seenDefault, seenAccent int
+	for _, op := range rec.Ops() {
+		if op.Kind != OpGlyphOutline {
+			continue
+		}
+		if op.Color == Hex(0x111827) {
+			seenDefault++
+		} else if op.Color == Hex(0xEF4444) {
+			seenAccent++
+		}
+	}
+	if seenDefault == 0 || seenAccent == 0 {
+		t.Fatalf("expected both default and span outline colors, got default=%d accent=%d", seenDefault, seenAccent)
+	}
+}
+
 func TestMat2DRotationAndMul(t *testing.T) {
 	t.Parallel()
 	rot := Rotate2D(float32(math.Pi / 2))
@@ -258,6 +290,7 @@ func (noopSink) FillPathBrush(*DrawState, []PathCmd, uint64, FillRule, Brush)   
 func (noopSink) StrokePathBrush(*DrawState, []PathCmd, uint64, float32, Brush)                {}
 func (noopSink) Image(*DrawState, geom.RectF, [4]float32, gpu.ImageHandle, geom.RectF, Color) {}
 func (noopSink) Text(*DrawState, PtF, *text.Layout, Color)                                    {}
+func (noopSink) TextColored(*DrawState, PtF, *text.Layout, Color, []TextColorSpan)            {}
 func (noopSink) OverlayFill(*DrawState, geom.RectF, [4]float32, Color)                        {}
 
 func BenchmarkPainterZeroAlloc(b *testing.B) {

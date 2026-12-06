@@ -49,10 +49,11 @@ type RecordOp struct {
 	Texture       gpu.TextureHandle
 	FilterNearest bool
 	UV            geom.RectF
-	TextPos     PtF
-	TextLayout  *text.Layout
-	GlyphID     uint32
-	GlyphFont   *text.Font
+	TextPos        PtF
+	TextLayout     *text.Layout
+	TextColorSpans []TextColorSpan
+	GlyphID        uint32
+	GlyphFont      *text.Font
 }
 
 // Recorder is a headless vector Sink capturing drawing calls (and optional glyph
@@ -251,13 +252,30 @@ func (r *Recorder) ExternalTexture(st *DrawState, rect geom.RectF, radii [4]floa
 }
 
 func (r *Recorder) Text(st *DrawState, pos PtF, layout *text.Layout, color Color) {
+	r.recordText(st, pos, layout, color, nil)
+}
+
+func (r *Recorder) TextColored(st *DrawState, pos PtF, layout *text.Layout, color Color, spans []TextColorSpan) {
+	r.recordText(st, pos, layout, color, spans)
+}
+
+func (r *Recorder) recordText(st *DrawState, pos PtF, layout *text.Layout, color Color, spans []TextColorSpan) {
 	effColor := color.MulAlpha(st.Opacity)
+	var copied []TextColorSpan
+	if len(spans) > 0 {
+		copied = make([]TextColorSpan, len(spans))
+		for i, sp := range spans {
+			sp.Color = sp.Color.MulAlpha(st.Opacity)
+			copied[i] = sp
+		}
+	}
 	r.ops = append(r.ops, RecordOp{
-		Kind:       OpText,
-		State:      *st,
-		TextPos:    pos,
-		TextLayout: layout,
-		Color:      effColor,
+		Kind:           OpText,
+		State:          *st,
+		TextPos:        pos,
+		TextLayout:     layout,
+		TextColorSpans: copied,
+		Color:          effColor,
 	})
 	if !r.opts.OutlineGlyphs || layout == nil {
 		return
@@ -274,6 +292,19 @@ func (r *Recorder) Text(st *DrawState, pos PtF, layout *text.Layout, color Color
 			if len(segs) == 0 {
 				continue
 			}
+			glyphColor := effColor
+			if len(copied) > 0 {
+				cluster := line.GlyphCluster(*g)
+				for _, sp := range copied {
+					if cluster >= sp.Start && cluster < sp.End {
+						glyphColor = sp.Color
+						break
+					}
+					if sp.Start > cluster {
+						break
+					}
+				}
+			}
 			gy := pos.Y + line.GlyphY(*g)
 			start := len(r.pathData)
 			r.pathData = AppendGlyphSegs(r.pathData, segs, pos.X+g.X, gy)
@@ -284,7 +315,7 @@ func (r *Recorder) Text(st *DrawState, pos PtF, layout *text.Layout, color Color
 			r.ops = append(r.ops, RecordOp{
 				Kind:      OpGlyphOutline,
 				State:     *st,
-				Color:     effColor,
+				Color:     glyphColor,
 				FillRule:  FillNonZero,
 				PathStart: start,
 				PathLen:   added,

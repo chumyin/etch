@@ -339,6 +339,60 @@ func TestCanvasSinkTwoStopSpreadRepeatWithSubOffsets(t *testing.T) {
 	}
 }
 
+func TestCanvasSinkTextColored(t *testing.T) {
+	t.Parallel()
+	var cv *canvas.Canvas
+	var sink canvas.CanvasSink
+	var painter paint.Painter
+
+	h, err := enginetest.NewHarness(enginetest.HarnessOptions{
+		Width:   120,
+		Height:  48,
+		Backend: "software",
+		Callbacks: engine.Callbacks{
+			OnBuild: func(s *engine.Surface, _ content.DirtyScope) {
+				cv = canvas.NewCanvas(s, 0, 0)
+				lay := s.Runtime().Text.Layout(text.Params{
+					Text:  "MMWW",
+					Style: text.Style{Size: 24, Weight: 700},
+				})
+				sink.Reset(cv, false)
+				painter.Reset(&sink)
+				painter.FillRect(geom.RectF{X: 0, Y: 0, W: 120, H: 48}, paint.Black)
+				painter.TextColored(paint.PtF{X: 8, Y: 8}, lay, paint.Hex(0x22C55E), []paint.TextColorSpan{
+					{Start: 2, End: 4, Color: paint.Hex(0xEF4444)},
+				})
+				cv.CommitBase()
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("NewHarness: %v", err)
+	}
+	defer h.Close()
+
+	h.Surface.MarkDirty(content.DirtyTree)
+	if !h.StepFrame(0) {
+		t.Fatal("frame did not execute")
+	}
+	w, hp, pix := h.Readback()
+	var greenCount, redCount int
+	for y := 0; y < hp; y++ {
+		for x := 0; x < w; x++ {
+			i := (y*w + x) * 4
+			if pix[i+1] > 100 && pix[i] < 60 {
+				greenCount++
+			}
+			if pix[i] > 100 && pix[i+1] < 60 {
+				redCount++
+			}
+		}
+	}
+	if greenCount == 0 || redCount == 0 {
+		t.Fatalf("expected both green default and red span glyphs, got green=%d red=%d", greenCount, redCount)
+	}
+}
+
 func BenchmarkCanvasSinkCompiledPathGradientZeroAlloc(b *testing.B) {
 	h, err := enginetest.NewHarness(enginetest.HarnessOptions{Width: 128, Height: 128})
 	if err != nil {

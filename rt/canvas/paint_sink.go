@@ -17,6 +17,7 @@ type CanvasSink struct {
 	pathBuilder paint.PathBuilder
 	pathScratch []paint.PathCmd
 	stopScratch []scene.GradientStopGPU
+	spanScratch []text.ColorSpan
 	overlay     bool
 }
 
@@ -700,6 +701,14 @@ func (s *CanvasSink) emitImage(st *paint.DrawState, r geom.RectF, radii [4]float
 }
 
 func (s *CanvasSink) Text(st *paint.DrawState, pos paint.PtF, layout *text.Layout, color paint.Color) {
+	s.emitText(st, pos, layout, color, nil)
+}
+
+func (s *CanvasSink) TextColored(st *paint.DrawState, pos paint.PtF, layout *text.Layout, color paint.Color, spans []paint.TextColorSpan) {
+	s.emitText(st, pos, layout, color, spans)
+}
+
+func (s *CanvasSink) emitText(st *paint.DrawState, pos paint.PtF, layout *text.Layout, color paint.Color, spans []paint.TextColorSpan) {
 	if !s.ready() || layout == nil || len(layout.Lines) == 0 {
 		return
 	}
@@ -708,7 +717,7 @@ func (s *CanvasSink) Text(st *paint.DrawState, pos paint.PtF, layout *text.Layou
 		return
 	}
 	eff := color.MulAlpha(st.Opacity)
-	if eff.A <= 0 {
+	if eff.A <= 0 && len(spans) == 0 {
 		return
 	}
 	ox, oy := paint.ApplyMat2D(st.Transform, pos.X, pos.Y)
@@ -730,6 +739,22 @@ func (s *CanvasSink) Text(st *paint.DrawState, pos paint.PtF, layout *text.Layou
 	rgba := eff.PremulRGBA8()
 	sys := rt.Text
 	opaque := eff.A >= 1
+	var resolved []text.ColorSpan
+	if len(spans) > 0 {
+		s.spanScratch = s.spanScratch[:0]
+		for _, sp := range spans {
+			sc := sp.Color.MulAlpha(st.Opacity)
+			if sc.A < 1 {
+				opaque = false
+			}
+			s.spanScratch = append(s.spanScratch, text.ColorSpan{
+				Start:      sp.Start,
+				End:        sp.End,
+				InlineRGBA: sc.PremulRGBA8(),
+			})
+		}
+		resolved = s.spanScratch
+	}
 	start := len(s.canvas.prims)
 	for li := range layout.Lines {
 		line := &layout.Lines[li]
@@ -743,8 +768,8 @@ func (s *CanvasSink) Text(st *paint.DrawState, pos paint.PtF, layout *text.Layou
 				continue
 			}
 		}
-		s.canvas.prims = sys.AppendLinePrimitives(
-			s.canvas.prims, layout, li, s.canvas.layer, 0, rgba, scale, text.Shade(0), opaque,
+		s.canvas.prims = sys.AppendLinePrimitivesSpanned(
+			s.canvas.prims, layout, li, s.canvas.layer, 0, rgba, resolved, scale, text.Shade(0), opaque,
 		)
 	}
 	if ox != 0 || oy != 0 {

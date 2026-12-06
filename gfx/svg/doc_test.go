@@ -105,7 +105,9 @@ func (noopDrawSink) StrokePathBrush(*paint.DrawState, []paint.PathCmd, uint64, f
 }
 func (noopDrawSink) Image(*paint.DrawState, geom.RectF, [4]float32, gpu.ImageHandle, geom.RectF, paint.Color) {
 }
-func (noopDrawSink) Text(*paint.DrawState, paint.PtF, *text.Layout, paint.Color)       {}
+func (noopDrawSink) Text(*paint.DrawState, paint.PtF, *text.Layout, paint.Color) {}
+func (noopDrawSink) TextColored(*paint.DrawState, paint.PtF, *text.Layout, paint.Color, []paint.TextColorSpan) {
+}
 func (noopDrawSink) OverlayFill(*paint.DrawState, geom.RectF, [4]float32, paint.Color) {}
 
 // BenchmarkDocDrawGradientZeroAlloc checks zero-allocation emission of a dynamic
