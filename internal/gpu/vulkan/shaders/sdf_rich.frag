@@ -262,7 +262,7 @@ float sd_per_side_inner_box(
     vec2 outer_half,
     vec4 outer_radii,
     float bt, float br, float bb, float bl,
-    bool squircle
+    uint corner_style
 ) {
     float bx = (p.x >= 0.0) ? br : bl;
     float by = (p.y < 0.0) ? bt : bb;
@@ -278,8 +278,18 @@ float sd_per_side_inner_box(
         return length(max(e, 0.0)) + min(max(e.x, e.y), 0.0);
     }
     vec2 q = e + vec2(rx, ry);
+    if (corner_style == CORNERS_BEVEL) {
+        if (e.x <= 0.0 && e.y <= 0.0 && (q.x * ry + q.y * rx) <= rx * ry) {
+            return max(max(e.x, e.y), (q.x * ry + q.y * rx - rx * ry) / max(length(vec2(ry, rx)), 1e-6));
+        }
+        if (q.x <= 0.0 || q.y <= 0.0) {
+            return length(max(e, 0.0));
+        }
+        float t = clamp((q.x * rx - q.y * ry + ry * ry) / max(rx * rx + ry * ry, 1e-12), 0.0, 1.0);
+        return length(q - vec2(t * rx, (1.0 - t) * ry));
+    }
     if (q.x > 0.0 && q.y > 0.0) {
-        if (!squircle) {
+        if (corner_style != CORNERS_SQUIRCLE) {
             if (abs(rx - ry) <= 1e-4) {
                 return length(q) - rx;
             }
@@ -314,16 +324,16 @@ void main() {
     vec2 frag_px = gl_FragCoord.xy + vec2(u.pass_origin_x, u.pass_origin_y);
 
     uint pflags = prim_flags(p);
-    bool is_squircle = (pflags & PRIM_FLAG_SQUIRCLE) != 0u;
+    uint corner_style = corner_style_from_prim(pflags);
     float box_hx = p.bounds.z * 0.5 * scale;
     float box_hy = p.bounds.w * 0.5 * scale;
     vec2 center = vec2(p.bounds.x * scale + box_hx, p.bounds.y * scale + box_hy);
     vec4 radii = p.uv_or_radii * scale;
     vec2 box_p = v_local_px - center;
-    float dist = sd_box(box_p, vec2(box_hx, box_hy), radii, is_squircle);
+    float dist = sd_box(box_p, vec2(box_hx, box_hy), radii, corner_style);
     vec2 dpdx = dFdx(v_local_px);
     vec2 dpdy = dFdy(v_local_px);
-    float aa = is_3d ? sd_box_aa(box_p, vec2(box_hx, box_hy), radii, is_squircle, dist, dpdx, dpdy) : 1.0;
+    float aa = is_3d ? sd_box_aa(box_p, vec2(box_hx, box_hy), radii, corner_style, dist, dpdx, dpdy) : 1.0;
 
     float clip_cov = layer.opacity;
     if (SPEC_HAS_CLIP != 0u) {
@@ -346,14 +356,14 @@ void main() {
             vec4 in_radii = max(radii - spread_px, 0.0);
             vec2 offset_px = vec2(p.extra.z, p.extra.w) * scale;
             float d_in = (in_half.x > 0.0 && in_half.y > 0.0)
-                ? sd_box(v_local_px - (center + offset_px), in_half, in_radii, is_squircle)
+                ? sd_box(v_local_px - (center + offset_px), in_half, in_radii, corner_style)
                 : max(box_hx, box_hy);
             cov = cov_out * eval_shadow_cov(-d_in, blur_px);
         } else {
             float hx = max(box_hx + spread_px, 0.0);
             float hy = max(box_hy + spread_px, 0.0);
             vec4 s_radii = max(radii + spread_px, 0.0);
-            float d = sd_box(v_local_px - center, vec2(hx, hy), s_radii, is_squircle);
+            float d = sd_box(v_local_px - center, vec2(hx, hy), s_radii, corner_style);
             cov = eval_shadow_cov(d, blur_px);
         }
         if (cov <= 0.0) {
@@ -416,7 +426,7 @@ void main() {
             vec2 in_half = max(vec2(box_hx - (bl + br) * 0.5, box_hy - (bt + bb) * 0.5), 0.0);
             if (in_half.x > 0.0 && in_half.y > 0.0) {
                 vec2 in_center = center + vec2((bl - br) * 0.5, (bt - bb) * 0.5);
-                float d_in = sd_per_side_inner_box(v_local_px - in_center, in_half, vec2(box_hx, box_hy), radii, bt, br, bb, bl, is_squircle);
+                float d_in = sd_per_side_inner_box(v_local_px - in_center, in_half, vec2(box_hx, box_hy), radii, bt, br, bb, bl, corner_style);
                 cov_in = clamp(0.5 - d_in / aa, 0.0, 1.0);
             }
             w_border = max(cov_out - cov_in, 0.0);

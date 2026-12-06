@@ -162,6 +162,7 @@ constant uint16_t PRIM_FLAG_SQUIRCLE        = 1u << 8;
 constant uint16_t PRIM_FLAG_INSET_SHADOW    = 1u << 9;
 constant uint16_t PRIM_FLAG_PER_SIDE_BORDER = 1u << 10;
 constant uint16_t PRIM_FLAG_BORDER_GRADIENT = 1u << 11;
+constant uint16_t PRIM_FLAG_BEVEL           = 1u << 13;
 
 constant uint8_t  BORDER_DASHED             = 1u;
 constant uint8_t  BORDER_DOTTED             = 2u;
@@ -174,7 +175,37 @@ constant uint16_t LAYER_FLAG_HAS_CLIP_CHAIN = 1u << 5;
 constant uint16_t LAYER_FLAG_TRANSFORM_3D   = 1u << 7;
 constant uint16_t LAYER_FLAG_SQUIRCLE_CLIP  = 1u << 8;
 constant uint16_t LAYER_FLAG_BACKFACE_CULL  = 1u << 9;
+constant uint16_t LAYER_FLAG_BEVEL_CLIP     = 1u << 10;
 constant uint16_t CLIP_NODE_FLAG_SQUIRCLE   = 1u << 0;
+constant uint16_t CLIP_NODE_FLAG_BEVEL      = 1u << 1;
+
+constant uint CORNERS_CIRCULAR              = 0u;
+constant uint CORNERS_SQUIRCLE              = 1u;
+constant uint CORNERS_BEVEL                 = 2u;
+
+inline uint corner_style_from_prim(uint16_t pflags) {
+    if ((pflags & PRIM_FLAG_BEVEL) != 0u) return CORNERS_BEVEL;
+    if ((pflags & PRIM_FLAG_SQUIRCLE) != 0u) return CORNERS_SQUIRCLE;
+    return CORNERS_CIRCULAR;
+}
+
+inline uint corner_style_from_layer(uint16_t lflags) {
+    if ((lflags & LAYER_FLAG_BEVEL_CLIP) != 0u) return CORNERS_BEVEL;
+    if ((lflags & LAYER_FLAG_SQUIRCLE_CLIP) != 0u) return CORNERS_SQUIRCLE;
+    return CORNERS_CIRCULAR;
+}
+
+inline uint corner_style_from_clip_node(uint16_t cflags) {
+    if ((cflags & CLIP_NODE_FLAG_BEVEL) != 0u) return CORNERS_BEVEL;
+    if ((cflags & CLIP_NODE_FLAG_SQUIRCLE) != 0u) return CORNERS_SQUIRCLE;
+    return CORNERS_CIRCULAR;
+}
+
+inline uint corner_style_from_blur(uint bflags) {
+    if ((bflags & 8u) != 0u) return CORNERS_BEVEL;
+    if ((bflags & 1u) != 0u) return CORNERS_SQUIRCLE;
+    return CORNERS_CIRCULAR;
+}
 
 constant uint16_t CLIP_NONE                 = 0u;
 constant uint16_t CLIP_SCISSOR              = 1u;
@@ -279,9 +310,30 @@ inline float sd_rounded_box(float2 p, float2 b, float4 r) {
     return ((q.x > 0.0f && q.y > 0.0f) ? length(q) : max(q.x, q.y)) - rad;
 }
 
-inline float sd_box(float2 p, float2 b, float4 r, bool squircle) {
-    if (!squircle) {
+inline float sd_bevel_box(float2 p, float2 b, float4 r) {
+    float rad = (p.x >= 0.0f) ? ((p.y < 0.0f) ? r.y : r.z) : ((p.y < 0.0f) ? r.x : r.w);
+    rad = clamp(rad, 0.0f, min(b.x, b.y));
+    float2 a = abs(p) - b;
+    if (rad <= 1e-4f) {
+        return length(max(a, 0.0f)) + min(max(a.x, a.y), 0.0f);
+    }
+    float2 q = a + rad;
+    if (a.x <= 0.0f && a.y <= 0.0f && q.x + q.y <= rad) {
+        return max(max(a.x, a.y), (q.x + q.y - rad) * 0.70710678f);
+    }
+    if (q.x <= 0.0f || q.y <= 0.0f) {
+        return length(max(a, 0.0f));
+    }
+    float t = clamp((q.x - q.y + rad) / (2.0f * rad), 0.0f, 1.0f);
+    return length(q - float2(t * rad, (1.0f - t) * rad));
+}
+
+inline float sd_box(float2 p, float2 b, float4 r, uint corner_style) {
+    if (corner_style == CORNERS_CIRCULAR) {
         return sd_rounded_box(p, b, r);
+    }
+    if (corner_style == CORNERS_BEVEL) {
+        return sd_bevel_box(p, b, r);
     }
     float rad = (p.x >= 0.0f) ? ((p.y < 0.0f) ? r.y : r.z) : ((p.y < 0.0f) ? r.x : r.w);
     rad = clamp(rad, 0.0f, min(b.x, b.y));
@@ -302,10 +354,10 @@ inline float sd_box(float2 p, float2 b, float4 r, bool squircle) {
     return max(q.x, q.y) - rad;
 }
 
-inline float sd_box_aa(float2 p, float2 half_size, float4 radii, bool is_squircle, float dist, float2 dpdx, float2 dpdy) {
+inline float sd_box_aa(float2 p, float2 half_size, float4 radii, uint corner_style, float dist, float2 dpdx, float2 dpdy) {
     const float h = 0.0625f;
-    float ddx = (sd_box(p + dpdx * h, half_size, radii, is_squircle) - dist) * 16.0f;
-    float ddy = (sd_box(p + dpdy * h, half_size, radii, is_squircle) - dist) * 16.0f;
+    float ddx = (sd_box(p + dpdx * h, half_size, radii, corner_style) - dist) * 16.0f;
+    float ddy = (sd_box(p + dpdy * h, half_size, radii, corner_style) - dist) * 16.0f;
     return max(length(float2(ddx, ddy)), 1e-4f);
 }
 
@@ -317,7 +369,7 @@ inline float sd_per_side_inner_box(
     float2 outer_half,
     float4 outer_radii,
     float bt, float br, float bb, float bl,
-    bool squircle
+    uint corner_style
 ) {
     float bx = (p.x >= 0.0f) ? br : bl;
     float by = (p.y < 0.0f) ? bt : bb;
@@ -333,8 +385,18 @@ inline float sd_per_side_inner_box(
         return length(max(e, 0.0f)) + min(max(e.x, e.y), 0.0f);
     }
     float2 q = e + float2(rx, ry);
+    if (corner_style == CORNERS_BEVEL) {
+        if (e.x <= 0.0f && e.y <= 0.0f && (q.x * ry + q.y * rx) <= rx * ry) {
+            return max(max(e.x, e.y), (q.x * ry + q.y * rx - rx * ry) / max(length(float2(ry, rx)), 1e-6f));
+        }
+        if (q.x <= 0.0f || q.y <= 0.0f) {
+            return length(max(e, 0.0f));
+        }
+        float t = clamp((q.x * rx - q.y * ry + ry * ry) / max(rx * rx + ry * ry, 1e-12f), 0.0f, 1.0f);
+        return length(q - float2(t * rx, (1.0f - t) * ry));
+    }
     if (q.x > 0.0f && q.y > 0.0f) {
-        if (!squircle) {
+        if (corner_style != CORNERS_SQUIRCLE) {
             if (fabs(rx - ry) <= 1e-4f) {
                 return length(q) - rx;
             }
@@ -483,7 +545,7 @@ inline float eval_layer_clip(
                 float2 half_size = float2(cw * 0.5f, ch * 0.5f);
                 float2 center = float2(cx + half_size.x, cy + half_size.y);
                 float4 radii = float4(node.radii[0], node.radii[1], node.radii[2], node.radii[3]) * scale;
-                float d = sd_box(local_px - center, half_size, radii, (node.flags & CLIP_NODE_FLAG_SQUIRCLE) != 0u) * aa_scale;
+                float d = sd_box(local_px - center, half_size, radii, corner_style_from_clip_node(node.flags)) * aa_scale;
                 cov *= clamp(0.5f - d, 0.0f, 1.0f);
             } else if (node.tier == CLIP_SCISSOR || node.tier == CLIP_STENCIL) {
                 if (node.inv_xform[1] == 0.0f && node.inv_xform[2] == 0.0f) {
@@ -541,7 +603,7 @@ inline float eval_layer_clip(
         float2 half_size = float2(cw * 0.5f, ch * 0.5f);
         float2 center = float2(cx + half_size.x, cy + half_size.y);
         float4 radii = float4(layer.clip_radii[0], layer.clip_radii[1], layer.clip_radii[2], layer.clip_radii[3]) * scale;
-        float d = sd_box(world_px - center, half_size, radii, (layer.flags & LAYER_FLAG_SQUIRCLE_CLIP) != 0u);
+        float d = sd_box(world_px - center, half_size, radii, corner_style_from_layer(layer.flags));
         return clamp(0.5f - d, 0.0f, 1.0f);
     }
     return 1.0f;
@@ -1054,13 +1116,13 @@ fragment float4 fs_sdf_rich(
     float hx = p.bounds.z * 0.5f * scale;
     float hy = p.bounds.w * 0.5f * scale;
     float2 center = p.bounds.xy * scale + float2(hx, hy);
-    bool is_squircle = (p.flags & PRIM_FLAG_SQUIRCLE) != 0u;
+    uint corner_style = corner_style_from_prim(p.flags);
     float4 radii = p.uv_or_radii * scale;
     float2 box_p = in.local_px - center;
-    float dist = sd_box(box_p, float2(hx, hy), radii, is_squircle);
+    float dist = sd_box(box_p, float2(hx, hy), radii, corner_style);
     float2 dpdx = dfdx(in.local_px);
     float2 dpdy = dfdy(in.local_px);
-    float aa = is_3d ? sd_box_aa(box_p, float2(hx, hy), radii, is_squircle, dist, dpdx, dpdy) : 1.0f;
+    float aa = is_3d ? sd_box_aa(box_p, float2(hx, hy), radii, corner_style, dist, dpdx, dpdy) : 1.0f;
 
     float clip_cov = layer.opacity;
     if (kHasClip) {
@@ -1083,13 +1145,13 @@ fragment float4 fs_sdf_rich(
             float4 in_radii = max(radii - spread_px, 0.0f);
             float2 offset_px = float2(p.extra.z, p.extra.w) * scale;
             float d_in = (in_half.x > 0.0f && in_half.y > 0.0f)
-                ? sd_box(in.local_px - (center + offset_px), in_half, in_radii, is_squircle)
+                ? sd_box(in.local_px - (center + offset_px), in_half, in_radii, corner_style)
                 : max(hx, hy);
             cov = cov_out * eval_shadow_cov(-d_in, blur_px);
         } else {
             float2 half_size = max(float2(hx, hy) + spread_px, 0.0f);
             float4 s_radii = max(radii + spread_px, 0.0f);
-            float d = sd_box(in.local_px - center, half_size, s_radii, is_squircle);
+            float d = sd_box(in.local_px - center, half_size, s_radii, corner_style);
             cov = eval_shadow_cov(d, blur_px);
         }
         if (cov <= 0.0f) {
@@ -1155,7 +1217,7 @@ fragment float4 fs_sdf_rich(
             float2 in_half = max(float2(hx - (bl + br) * 0.5f, hy - (bt + bb) * 0.5f), 0.0f);
             if (in_half.x > 0.0f && in_half.y > 0.0f) {
                 float2 in_center = center + float2((bl - br) * 0.5f, (bt - bb) * 0.5f);
-                float d_in = sd_per_side_inner_box(in.local_px - in_center, in_half, float2(hx, hy), radii, bt, br, bb, bl, is_squircle);
+                float d_in = sd_per_side_inner_box(in.local_px - in_center, in_half, float2(hx, hy), radii, bt, br, bb, bl, corner_style);
                 cov_in = clamp(0.5f - d_in / aa, 0.0f, 1.0f);
             }
             w_border = max(cov_out - cov_in, 0.0f);
@@ -1730,12 +1792,12 @@ fragment half4 fs_image(
     float2 center = p.bounds.xy * scale + float2(hx, hy);
     float4 radii = max(p.extra * scale, 0.0f);
     bool has_radii = radii.x > 0.0f || radii.y > 0.0f || radii.z > 0.0f || radii.w > 0.0f;
-    bool img_squircle = (p.flags & PRIM_FLAG_SQUIRCLE) != 0u;
+    uint img_corner = corner_style_from_prim(p.flags);
     float2 img_p = in.local_px - center;
-    float img_d = has_radii ? sd_box(img_p, float2(hx, hy), radii, img_squircle) : 0.0f;
+    float img_d = has_radii ? sd_box(img_p, float2(hx, hy), radii, img_corner) : 0.0f;
     float2 dpdx = dfdx(in.local_px);
     float2 dpdy = dfdy(in.local_px);
-    float edge_aa = (is_3d && has_radii) ? sd_box_aa(img_p, float2(hx, hy), radii, img_squircle, img_d, dpdx, dpdy) : 1.0f;
+    float edge_aa = (is_3d && has_radii) ? sd_box_aa(img_p, float2(hx, hy), radii, img_corner, img_d, dpdx, dpdy) : 1.0f;
 
     float clip_cov = 1.0f;
     if (kHasClip) {
@@ -1798,12 +1860,12 @@ fragment half4 fs_image_bindless(
     float2 center = p.bounds.xy * scale + float2(hx, hy);
     float4 radii = max(p.extra * scale, 0.0f);
     bool has_radii = radii.x > 0.0f || radii.y > 0.0f || radii.z > 0.0f || radii.w > 0.0f;
-    bool img_squircle = (p.flags & PRIM_FLAG_SQUIRCLE) != 0u;
+    uint img_corner = corner_style_from_prim(p.flags);
     float2 img_p = in.local_px - center;
-    float img_d = has_radii ? sd_box(img_p, float2(hx, hy), radii, img_squircle) : 0.0f;
+    float img_d = has_radii ? sd_box(img_p, float2(hx, hy), radii, img_corner) : 0.0f;
     float2 dpdx = dfdx(in.local_px);
     float2 dpdy = dfdy(in.local_px);
-    float edge_aa = (is_3d && has_radii) ? sd_box_aa(img_p, float2(hx, hy), radii, img_squircle, img_d, dpdx, dpdy) : 1.0f;
+    float edge_aa = (is_3d && has_radii) ? sd_box_aa(img_p, float2(hx, hy), radii, img_corner, img_d, dpdx, dpdy) : 1.0f;
 
     float clip_cov = 1.0f;
     if (kHasClip) {
@@ -2039,12 +2101,12 @@ fragment SubpixelOut fs_backdrop_composite(
     }
     float2 half_size = bu.bounds_px.zw * 0.5f;
     float2 center = bu.bounds_px.xy + half_size;
-    bool blur_squircle = (bu.flags & 1u) != 0u;
+    uint blur_corner = corner_style_from_blur(bu.flags);
     float2 blur_p = local_px - center;
-    float d_blur = sd_box(blur_p, half_size, bu.radii_px, blur_squircle);
+    float d_blur = sd_box(blur_p, half_size, bu.radii_px, blur_corner);
     float2 dpdx = dfdx(local_px);
     float2 dpdy = dfdy(local_px);
-    float blur_aa = is_3d ? sd_box_aa(blur_p, half_size, bu.radii_px, blur_squircle, d_blur, dpdx, dpdy) : 1.0f;
+    float blur_aa = is_3d ? sd_box_aa(blur_p, half_size, bu.radii_px, blur_corner, d_blur, dpdx, dpdy) : 1.0f;
 
     uint has_clip_mask = (bu.flags >> 2u) & 1u;
     float clip_cov = eval_layer_clip(layer, clips, bu.clip_count, bu.scale, px, clipMaskTex, samp, has_clip_mask);

@@ -36,6 +36,8 @@ const (
 	// before applying this layer's own LayerSnapOnSettle, preventing parent snap residuals
 	// from jittering counter-translated layers such as sticky headers.
 	LayerIgnoreParentSnap
+	// LayerClipBevel uses G0 straight chamfer corners for LayerClipRounded.
+	LayerClipBevel
 )
 
 // BlendMode selects the Porter-Duff / W3C compositing blend mode for an isolated layer pass.
@@ -85,6 +87,7 @@ const (
 	LayerGPUFlagTransform3D  uint16 = 1 << 7
 	LayerGPUFlagSquircleClip uint16 = 1 << 8
 	LayerGPUFlagBackfaceCull uint16 = 1 << 9
+	LayerGPUFlagBevelClip    uint16 = 1 << 10
 )
 
 // LayerGPU is a resolved, 64-byte pointer-free per-layer GPU uniform block.
@@ -461,7 +464,7 @@ func (t *LayerTable) SetClip(id LayerID, flags LayerFlags, bounds geom.RectF, ra
 		return false
 	}
 	slot := &t.slots[id]
-	const clipMask = LayerClipRect | LayerClipRounded | LayerClipA8Mask | LayerClipSquircle
+	const clipMask = LayerClipRect | LayerClipRounded | LayerClipA8Mask | LayerClipSquircle | LayerClipBevel
 	nextFlags := (slot.desc.Flags &^ clipMask) | (flags & clipMask)
 	if nextFlags == slot.desc.Flags && slot.desc.ClipBounds == bounds && slot.desc.ClipRadii == radii && slot.desc.ClipMaskSlot == maskSlot {
 		return true

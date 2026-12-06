@@ -45,12 +45,12 @@ void main() {
     vec2 center = vec2(p.bounds.x * scale + hx, p.bounds.y * scale + hy);
     vec4 radii = max(p.extra * scale, vec4(0.0));
     bool has_radii = radii.x > 0.0 || radii.y > 0.0 || radii.z > 0.0 || radii.w > 0.0;
-    bool img_squircle = (prim_flags(p) & PRIM_FLAG_SQUIRCLE) != 0u;
+    uint img_corner = corner_style_from_prim(prim_flags(p));
     vec2 img_p = v_local_px - center;
-    float img_d = has_radii ? sd_box(img_p, vec2(hx, hy), radii, img_squircle) : 0.0;
+    float img_d = has_radii ? sd_box(img_p, vec2(hx, hy), radii, img_corner) : 0.0;
     vec2 dpdx = dFdx(v_local_px);
     vec2 dpdy = dFdy(v_local_px);
-    float edge_aa = (is_3d && has_radii) ? sd_box_aa(img_p, vec2(hx, hy), radii, img_squircle, img_d, dpdx, dpdy) : 1.0;
+    float edge_aa = (is_3d && has_radii) ? sd_box_aa(img_p, vec2(hx, hy), radii, img_corner, img_d, dpdx, dpdy) : 1.0;
 
     float clip_cov = layer.opacity;
     if (SPEC_HAS_CLIP != 0u) {

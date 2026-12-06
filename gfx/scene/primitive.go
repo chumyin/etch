@@ -82,6 +82,8 @@ const (
 	PrimFlagBorderGradient
 	// PrimFlagProgressiveBlur evaluates PrimBackdropBlur with directional radius ramp Extra=[maxRadius, dirX, dirY, startFrac].
 	PrimFlagProgressiveBlur
+	// PrimFlagBevel evaluates G0 straight chamfer corners on PrimRect/Shadow/Image/BackdropBlur.
+	PrimFlagBevel
 )
 
 // ShaderClass groups primitives by GPU pipeline state permutation.
@@ -416,12 +418,12 @@ func (p Primitive) ShaderClass() ShaderClass {
 	case PrimCurve:
 		return ShaderCurve
 	case PrimShadow:
-		if p.Flags&(PrimFlagInsetShadow|PrimFlagSquircle) != 0 {
+		if p.Flags&(PrimFlagInsetShadow|PrimFlagSquircle|PrimFlagBevel) != 0 {
 			return ShaderSDFRich
 		}
 		return ShaderSDF
 	default:
-		if p.Flags&(PrimFlagGradient|PrimFlagSquircle|PrimFlagPerSideBorder|PrimFlagBorderGradient) != 0 || p.AtlasKind != 0 {
+		if p.Flags&(PrimFlagGradient|PrimFlagSquircle|PrimFlagPerSideBorder|PrimFlagBorderGradient|PrimFlagBevel) != 0 || p.AtlasKind != 0 {
 			return ShaderSDFRich
 		}
 		return ShaderSDF

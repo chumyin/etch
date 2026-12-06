@@ -3,6 +3,8 @@ package ui
 import (
 	"testing"
 	"time"
+
+	"github.com/ekesti/etch/gfx/scene"
 )
 
 func TestBackdropBlurEdgeClampingNoStaleOrBlackBleed(t *testing.T) {
@@ -151,6 +153,92 @@ func TestBorderOverFillSeamFreeHairlineAndPerSidePosition(t *testing.T) {
 			tvHi.StepFrame(0)
 			if err := tvHi.AuditParity(2); err != nil {
 				t.Fatalf("%s AuditParity(scale=1.5): %v", bk, err)
+			}
+		})
+	}
+}
+
+func TestCornerBevelParityAllPrimitives(t *testing.T) {
+	t.Parallel()
+	// Verify scene ShaderClass routing for PrimFlagBevel on rect & shadow.
+	bevelRect := scene.Primitive{Kind: scene.PrimRect, Flags: scene.PrimFlagBevel}
+	if bevelRect.ShaderClass() != scene.ShaderSDFRich {
+		t.Fatalf("bevel rect ShaderClass = %v, want ShaderSDFRich", bevelRect.ShaderClass())
+	}
+	bevelShadow := scene.Primitive{Kind: scene.PrimShadow, Flags: scene.PrimFlagBevel}
+	if bevelShadow.ShaderClass() != scene.ShaderSDFRich {
+		t.Fatalf("bevel shadow ShaderClass = %v, want ShaderSDFRich", bevelShadow.ShaderClass())
+	}
+
+	for _, bk := range []string{"software", "metal"} {
+		bk := bk
+		t.Run(bk, func(t *testing.T) {
+			if bk == "software" {
+				t.Parallel()
+			}
+			tv, err := NewTestView(func(c *Ctx) {
+				Box(c).Fill().Bg(Hex(0x0f172a)).Body(func() {
+					// 1. Uniform border + fill + outer shadow + CornerBevel + Radius(16).
+					Box(c.KeyStr("bevel-card")).Pos(12, 12).Size(Px(64), Px(48)).
+						Radius(16).CornerStyle(CornerBevel).
+						Bg(Hex(0x2563eb)).
+						Border(Border{Width: 3, Color: Hex(0xf8fafc)}).
+						Shadows(Shadow{Blur: 8, Spread: 2, OffsetY: 3, Color: RGBA(0, 0, 0, 0.55)})
+
+					// 2. Per-side border + inset shadow + CornerBevel.
+					Box(c.KeyStr("bevel-perside")).Pos(92, 12).Size(Px(64), Px(48)).
+						Radius(14).CornerStyle(CornerBevel).
+						Bg(Hex(0x16a34a)).
+						Border(Border{Sides: [4]float32{6, 2, 2, 8}, Color: Hex(0xfef08a)}).
+						Shadows(Shadow{Blur: 6, OffsetX: 2, OffsetY: 2, Inset: true, Color: RGBA(0, 0, 0, 0.5)})
+
+					// 3. Clipped child with CornerBevel + overflowing child rectangle.
+					Box(c.KeyStr("bevel-clip")).Pos(12, 76).Size(Px(64), Px(48)).
+						Radius(18).CornerStyle(CornerBevel).Clip(ClipRounded).
+						Body(func() {
+							Box(c).Fill().Bg(Hex(0xe11d48))
+						})
+
+					// 4. Backdrop blur with CornerBevel over bright accent stripe.
+					Box(c.KeyStr("bevel-stripe")).Pos(92, 76).Size(Px(64), Px(16)).Bg(Hex(0x38bdf8))
+					Box(c.KeyStr("bevel-blur")).Pos(92, 76).Size(Px(64), Px(48)).
+						Radius(16).CornerStyle(CornerBevel).
+						Bg(RGBA(1, 1, 1, 0.12)).
+						BackdropFilters(FilterBlur(6))
+				})
+			}, TestViewOptions{Width: 170, Height: 140, Scale: 1, Backend: bk})
+			if err != nil {
+				if bk == "software" {
+					t.Fatalf("NewTestView(software): %v", err)
+				}
+				t.Skipf("backend %s unavailable on host: %v", bk, err)
+			}
+			defer tv.Close()
+
+			tv.StepFrame(0)
+			if err := tv.AuditParity(2); err != nil {
+				t.Fatalf("%s AuditParity: %v", bk, err)
+			}
+
+			w, _, pix := tv.Readback()
+			px := func(x, y int) [4]byte {
+				off := (y*w + x) * 4
+				return [4]byte{pix[off], pix[off+1], pix[off+2], pix[off+3]}
+			}
+			// Corner at (13, 13) is outside the 45-deg chamfer cut (r=16 at (12,12)): must NOT be blue card fill!
+			pChamferOut := px(14, 14)
+			if pChamferOut[2] > 120 && pChamferOut[0] < 30 {
+				t.Fatalf("%s chamfer outside cut at (14,14) rendered blue card instead of background: %v", bk, pChamferOut)
+			}
+			// Bevel clip cut at (14, 78) on Card 3: overflowing rose child must be clipped out!
+			pClipOut := px(14, 78)
+			if pClipOut[0] > 80 {
+				t.Fatalf("%s bevel clip leaked child at (14,78): %v", bk, pClipOut)
+			}
+			// Center of Card 3 (44, 100) must be bright rose from clipped child!
+			pClipIn := px(44, 100)
+			if pClipIn[0] < 180 {
+				t.Fatalf("%s bevel clip center at (44,100) missing child fill: %v", bk, pClipIn)
 			}
 		})
 	}

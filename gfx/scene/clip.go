@@ -8,6 +8,7 @@ const ClipNodeNone uint16 = 0xFFFF
 // ClipNodeFlag bits stored in ClipNodeGPU.Flags.
 const (
 	ClipNodeFlagSquircle uint16 = 1 << 0
+	ClipNodeFlagBevel    uint16 = 1 << 1
 )
 
 // ClipNodeGPU is a 64-byte pointer-free clip node stored in FramePlan.Clips.

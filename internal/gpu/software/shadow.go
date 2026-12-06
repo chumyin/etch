@@ -20,7 +20,7 @@ func init() {
 
 func (r *Renderer) drawShadow(p *scene.Primitive, pl *preparedLayer, params []scene.ParamEntry, scale float32) {
 	isInset := p.Flags&scene.PrimFlagInsetShadow != 0
-	isSquircle := p.Flags&scene.PrimFlagSquircle != 0
+	cornerStyle := cornerStyleFromPrimFlags(p.Flags)
 	blurPx := max(p.Extra[0]*scale, 0)
 	spreadPx := p.Extra[1] * scale
 	var expandPx float32 = 1
@@ -42,7 +42,7 @@ func (r *Renderer) drawShadow(p *scene.Primitive, pl *preparedLayer, params []sc
 	boxHY := p.Bounds[3] * 0.5 * scale
 	boxRadii := scaleArr4(p.UVOrRadii, scale)
 
-	if !isInset && !isSquircle && pl.axisAligned && pl.clipTier <= scene.ClipScissor && !pl.hasClipChain {
+	if !isInset && cornerStyle == cornerCircular && pl.axisAligned && pl.clipTier <= scene.ClipScissor && !pl.hasClipChain {
 		hx := max(boxHX+spreadPx, 0)
 		hy := max(boxHY+spreadPx, 0)
 		if hx > 0 && hy > 0 {
@@ -106,18 +106,18 @@ func (r *Renderer) drawShadow(p *scene.Primitive, pl *preparedLayer, params []sc
 				}
 				var cov float32
 				if isInset {
-					dOut, aaOut := pl.sdfBoxAA(lx, ly, fpx, fpy, cxLocal, cyLocal, boxHX, boxHY, boxRadii, isSquircle)
+					dOut, aaOut := pl.sdfBoxAA(lx, ly, fpx, fpy, cxLocal, cyLocal, boxHX, boxHY, boxRadii, cornerStyle)
 					covOut := clamp01(0.5 - dOut/aaOut)
 					if covOut <= 0 {
 						continue
 					}
 					dIn := max(boxHX, boxHY)
 					if inHX > 0 && inHY > 0 {
-						dIn = sdBox(lx-(cxLocal+offX), ly-(cyLocal+offY), inHX, inHY, sRadii, isSquircle)
+						dIn = sdBox(lx-(cxLocal+offX), ly-(cyLocal+offY), inHX, inHY, sRadii, cornerStyle)
 					}
 					cov = covOut * evalShadowCov(-dIn, blurPx)
 				} else {
-					d := sdBox(lx-cxLocal, ly-cyLocal, inHX, inHY, sRadii, isSquircle)
+					d := sdBox(lx-cxLocal, ly-cyLocal, inHX, inHY, sRadii, cornerStyle)
 					cov = evalShadowCov(d, blurPx)
 				}
 				if cov <= 0 {

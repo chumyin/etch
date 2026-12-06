@@ -98,12 +98,12 @@ func (v *View) syncClippedOuterShadow(id NodeID, outerLayer scene.LayerID, sw, s
 		return outerLayer
 	}
 	v.primBuf = v.primBuf[:0]
-	squircle := v.coldPaints[n.coldPaint].cornerStyle() == CornerContinuous
+	corner := v.coldPaints[n.coldPaint].cornerStyle()
 	wasBuilt := n.dirty&nodeDirtyBuild != 0
 	for sIdx := headIdx; sIdx != 0; {
 		item := &v.coldShadows[sIdx]
 		if item.shadow.active() && !item.shadow.Inset {
-			v.appendOuterShadowPrimitive(item, radii, squircle, outerLayer, 0, 0, sw, sh, wasBuilt)
+			v.appendOuterShadowPrimitive(item, radii, corner, outerLayer, 0, 0, sw, sh, wasBuilt)
 		}
 		sIdx = item.next
 	}
@@ -501,8 +501,13 @@ func (v *View) syncNodeLayer(id NodeID, parentLayer scene.LayerID, x, y float32,
 		flags |= scene.LayerIgnoreParentSnap
 	}
 	radii := v.nodeRadii(n)
-	if n.coldPaint != 0 && v.coldPaints[n.coldPaint].cornerStyle() == CornerContinuous {
-		flags |= scene.LayerClipSquircle
+	if n.coldPaint != 0 {
+		switch v.coldPaints[n.coldPaint].cornerStyle() {
+		case CornerContinuous:
+			flags |= scene.LayerClipSquircle
+		case CornerBevel:
+			flags |= scene.LayerClipBevel
+		}
 	}
 	var cl *coldLayer
 	if n.coldLayer != 0 {
@@ -524,7 +529,7 @@ func (v *View) syncNodeLayer(id NodeID, parentLayer scene.LayerID, x, y float32,
 			flags |= scene.LayerClipRect
 		}
 	}
-	const layerClipMask = scene.LayerClipRect | scene.LayerClipRounded | scene.LayerClipSquircle
+	const layerClipMask = scene.LayerClipRect | scene.LayerClipRounded | scene.LayerClipSquircle | scene.LayerClipBevel
 	flags, clipFromTrans := appendLayerBindingFlagsForTransition(flags, false, ct, radii)
 	clipFlags = flags & layerClipMask
 	hasClip := !splitOuterShadowClip && (clipFlags != 0 || clipFromTrans)

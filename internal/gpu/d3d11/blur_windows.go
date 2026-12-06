@@ -446,6 +446,9 @@ func (r *Renderer) encodeBackdropBlurOn(
 	if p.Flags&scene.PrimFlagSquircle != 0 {
 		blurFlags |= 1
 	}
+	if p.Flags&scene.PrimFlagBevel != 0 {
+		blurFlags |= 8
+	}
 	if isProgressive {
 		blurFlags |= 2
 	}

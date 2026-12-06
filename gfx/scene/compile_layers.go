@@ -333,7 +333,11 @@ func (s *Scene) resolveLayers(scale float32, dirtyParamMask [2]uint64, layersDir
 		if hasChain {
 			flags |= LayerGPUFlagHasClipChain
 		}
-		if clipNode.Flags&ClipNodeFlagSquircle != 0 ||
+		if clipNode.Flags&ClipNodeFlagBevel != 0 ||
+			(!hasClipNode && id != 0 && pGPU.Flags&LayerGPUFlagBevelClip != 0) ||
+			(desc.Flags&LayerClipBevel != 0 && desc.Flags&(LayerClipRect|LayerClipRounded|LayerClipA8Mask) == 0) {
+			flags |= LayerGPUFlagBevelClip
+		} else if clipNode.Flags&ClipNodeFlagSquircle != 0 ||
 			(!hasClipNode && id != 0 && pGPU.Flags&LayerGPUFlagSquircleClip != 0) ||
 			(desc.Flags&LayerClipSquircle != 0 && desc.Flags&(LayerClipRect|LayerClipRounded|LayerClipA8Mask) == 0) {
 			flags |= LayerGPUFlagSquircleClip
@@ -406,7 +410,7 @@ func (s *Scene) resolveLayerClip3D(id LayerID, desc LayerDesc, worldM [16]float3
 		}
 	}
 	hasA8 := desc.Flags&LayerClipA8Mask != 0
-	hasRounded := desc.Flags&(LayerClipRounded|LayerClipSquircle) != 0
+	hasRounded := desc.Flags&(LayerClipRounded|LayerClipSquircle|LayerClipBevel) != 0
 	hasRect := desc.Flags&LayerClipRect != 0
 	if !hasA8 && !hasRounded && !hasRect {
 		if id == 0 {
@@ -430,10 +434,12 @@ func (s *Scene) resolveLayerClip3D(id LayerID, desc LayerDesc, worldM [16]float3
 func (s *Scene) resolveLayerClip(id LayerID, desc LayerDesc, wt Transform2D, pGPU LayerGPU) (tier ClipTier, bounds, radii [4]float32, aux uint16, hasChain bool, head uint16, hasNode bool, node ClipNodeGPU) {
 	tier, bounds, radii, aux = classifyLayerClip(id, desc, wt, pGPU)
 	hasA8 := desc.Flags&LayerClipA8Mask != 0
-	hasRounded := desc.Flags&(LayerClipRounded|LayerClipSquircle) != 0
+	hasRounded := desc.Flags&(LayerClipRounded|LayerClipSquircle|LayerClipBevel) != 0
 	hasRect := desc.Flags&LayerClipRect != 0
 	var nodeFlags uint16
-	if desc.Flags&LayerClipSquircle != 0 {
+	if desc.Flags&LayerClipBevel != 0 {
+		nodeFlags |= ClipNodeFlagBevel
+	} else if desc.Flags&LayerClipSquircle != 0 {
 		nodeFlags |= ClipNodeFlagSquircle
 	}
 	parentHead := ClipNodeNone
@@ -486,7 +492,7 @@ func (s *Scene) resolveLayerClip(id LayerID, desc LayerDesc, wt Transform2D, pGP
 
 func classifyLayerClip(id LayerID, desc LayerDesc, wt Transform2D, pGPU LayerGPU) (ClipTier, [4]float32, [4]float32, uint16) {
 	hasA8 := desc.Flags&LayerClipA8Mask != 0
-	hasRounded := desc.Flags&(LayerClipRounded|LayerClipSquircle) != 0
+	hasRounded := desc.Flags&(LayerClipRounded|LayerClipSquircle|LayerClipBevel) != 0
 	hasRect := desc.Flags&LayerClipRect != 0
 
 	var pTier ClipTier

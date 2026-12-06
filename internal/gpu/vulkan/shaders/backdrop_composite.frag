@@ -51,14 +51,14 @@ void main() {
     }
     vec2 half_size = bu.bounds_px.zw * 0.5;
     vec2 center = bu.bounds_px.xy + half_size;
-    bool blur_squircle = (bu.flags & 1u) != 0u;
+    uint blur_corner = corner_style_from_blur(bu.flags);
     vec2 blur_p = local_px - center;
-    float d_blur = sd_box(blur_p, half_size, bu.radii_px, blur_squircle);
+    float d_blur = sd_box(blur_p, half_size, bu.radii_px, blur_corner);
     float blur_aa = 1.0;
     if (is_3d) {
         vec2 dpdx = dFdx(local_px);
         vec2 dpdy = dFdy(local_px);
-        blur_aa = sd_box_aa(blur_p, half_size, bu.radii_px, blur_squircle, d_blur, dpdx, dpdy);
+        blur_aa = sd_box_aa(blur_p, half_size, bu.radii_px, blur_corner, d_blur, dpdx, dpdy);
     }
 
     float clip_cov = 1.0;

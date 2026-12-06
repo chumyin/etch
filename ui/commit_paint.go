@@ -260,18 +260,26 @@ func borderOutwardExpansion(effBorder borderSpec) (exp [4]float32, any bool) {
 	return [4]float32{}, false
 }
 
+func cornerStyleFlag(cs CornerStyle) scene.PrimitiveFlags {
+	switch cs {
+	case CornerContinuous:
+		return scene.PrimFlagSquircle
+	case CornerBevel:
+		return scene.PrimFlagBevel
+	default:
+		return 0
+	}
+}
+
 func (v *View) appendRectPrimitive(
 	layer scene.LayerID,
 	x, y, w, h float32,
 	radii [4]float32,
-	squircle bool,
+	cs CornerStyle,
 	hasBg bool, fillBrushID scene.BrushID, fillParam scene.ParamID, fillLitRGBA uint32,
 	hasBorder bool, effBorder borderSpec, borderBrushID scene.BrushID, borderParam scene.ParamID,
 ) {
-	var flags scene.PrimitiveFlags
-	if squircle {
-		flags |= scene.PrimFlagSquircle
-	}
+	flags := cornerStyleFlag(cs)
 	if hasBorder && effBorder.Sides == ([4]float32{}) && effBorder.Width > 0 && effBorder.Width*v.commitScale() <= 1.01 {
 		flags |= scene.PrimFlagHairline
 	}
@@ -330,7 +338,7 @@ func (v *View) appendRectPrimitive(
 	if hasBorder {
 		bw = effBorder.Width
 	}
-	if useGrad || pParam != 0 || bParam != 0 || squircle {
+	if useGrad || pParam != 0 || bParam != 0 || cs != CornerCircular {
 		pr := scene.Primitive{
 			Kind:         scene.PrimRect,
 			Flags:        flags,
@@ -353,7 +361,7 @@ func (v *View) appendRectPrimitive(
 	}
 }
 
-func (v *View) appendOuterShadowPrimitive(cs *coldShadow, radii [4]float32, squircle bool, layer scene.LayerID, x, y, w, h float32, wasBuilt bool) {
+func (v *View) appendOuterShadowPrimitive(cs *coldShadow, radii [4]float32, corner CornerStyle, layer scene.LayerID, x, y, w, h float32, wasBuilt bool) {
 	if cs == nil || !cs.shadow.active() || cs.shadow.Inset {
 		return
 	}
@@ -370,9 +378,7 @@ func (v *View) appendOuterShadowPrimitive(cs *coldShadow, radii [4]float32, squi
 		x+cs.shadow.OffsetX, y+cs.shadow.OffsetY, w, h,
 		radii, cs.shadow.Blur, cs.shadow.Spread, sp,
 	)
-	if squircle {
-		pr.Flags |= scene.PrimFlagSquircle
-	}
+	pr.Flags |= cornerStyleFlag(corner)
 	if sp == 0 {
 		pr = pr.WithInlineColor(spRGBA)
 	}
@@ -410,7 +416,10 @@ func (v *View) appendNodePrimitivesBox(id NodeID, layer scene.LayerID, x, y, w, 
 
 	wasBuilt := n.dirty&nodeDirtyBuild != 0
 	radii := v.nodeRadii(n)
-	squircle := cp != nil && cp.cornerStyle() == CornerContinuous
+	corner := CornerCircular
+	if cp != nil {
+		corner = cp.cornerStyle()
+	}
 
 	// Clean up shadow resources for inactive slots, and free trailing tail slots
 	// if the node rebuilt with all shadows inactive.
@@ -441,7 +450,7 @@ func (v *View) appendNodePrimitivesBox(id NodeID, layer scene.LayerID, x, y, w, 
 		for sIdx := shadowHeadIdx; sIdx != 0; {
 			cs := &v.coldShadows[sIdx]
 			if cs.shadow.active() && !cs.shadow.Inset {
-				v.appendOuterShadowPrimitive(cs, radii, squircle, layer, x, y, w, h, wasBuilt)
+				v.appendOuterShadowPrimitive(cs, radii, corner, layer, x, y, w, h, wasBuilt)
 			}
 			sIdx = cs.next
 		}
@@ -478,10 +487,7 @@ func (v *View) appendNodePrimitivesBox(id NodeID, layer scene.LayerID, x, y, w, 
 		}
 	}
 	if bl != nil && bl.Radius > 0 && bl.Backdrop {
-		var blurFlags scene.PrimitiveFlags
-		if squircle {
-			blurFlags |= scene.PrimFlagSquircle
-		}
+		blurFlags := cornerStyleFlag(corner)
 		if bl.Progressive {
 			v.primBuf = append(v.primBuf, scene.ProgressiveBackdropBlurPrimitive(
 				layer, x, y, w, h, radii, bl.Radius, bl.DirX, bl.DirY, bl.StartFrac, blurFlags,
@@ -495,9 +501,7 @@ func (v *View) appendNodePrimitivesBox(id NodeID, layer scene.LayerID, x, y, w, 
 		}
 	} else if backdropBlurRadius > 0 {
 		pr := scene.BackdropBlurPrimitive(layer, x, y, w, h, radii, backdropBlurRadius)
-		if squircle {
-			pr.Flags |= scene.PrimFlagSquircle
-		}
+		pr.Flags |= cornerStyleFlag(corner)
 		v.primBuf = append(v.primBuf, pr)
 	}
 
@@ -691,15 +695,15 @@ func (v *View) appendNodePrimitivesBox(id NodeID, layer scene.LayerID, x, y, w, 
 				fillBrushID == 0 && borderBrushID == 0 &&
 				!borderOverridden && cb != nil && cb.border.Color.handle == 0 && cb.border.Color.A >= 1
 			if opaqueSolidOutside {
-				v.appendRectPrimitive(layer, bx, by, bwBox, bhBox, expRadii, squircle, true, fillBrushID, fillParam, fillLitRGBA, true, effBorder, borderBrushID, borderParam)
+				v.appendRectPrimitive(layer, bx, by, bwBox, bhBox, expRadii, corner, true, fillBrushID, fillParam, fillLitRGBA, true, effBorder, borderBrushID, borderParam)
 			} else {
 				if hasBg {
-					v.appendRectPrimitive(layer, x, y, w, h, radii, squircle, true, fillBrushID, fillParam, fillLitRGBA, false, borderSpec{}, 0, 0)
+					v.appendRectPrimitive(layer, x, y, w, h, radii, corner, true, fillBrushID, fillParam, fillLitRGBA, false, borderSpec{}, 0, 0)
 				}
-				v.appendRectPrimitive(layer, bx, by, bwBox, bhBox, expRadii, squircle, false, 0, 0, 0, true, effBorder, borderBrushID, borderParam)
+				v.appendRectPrimitive(layer, bx, by, bwBox, bhBox, expRadii, corner, false, 0, 0, 0, true, effBorder, borderBrushID, borderParam)
 			}
 		} else {
-			v.appendRectPrimitive(layer, x, y, w, h, radii, squircle, hasBg, fillBrushID, fillParam, fillLitRGBA, hasBorder, effBorder, borderBrushID, borderParam)
+			v.appendRectPrimitive(layer, x, y, w, h, radii, corner, hasBg, fillBrushID, fillParam, fillLitRGBA, hasBorder, effBorder, borderBrushID, borderParam)
 		}
 	}
 
@@ -713,10 +717,7 @@ func (v *View) appendNodePrimitivesBox(id NodeID, layer scene.LayerID, x, y, w, 
 				isLit = true
 			}
 			if sp != 0 || spRGBA != 0 {
-				var flags scene.PrimitiveFlags
-				if squircle {
-					flags |= scene.PrimFlagSquircle
-				}
+				flags := cornerStyleFlag(corner)
 				pr := scene.InsetShadowPrimitive(
 					layer, x, y, w, h, radii,
 					cs.shadow.Blur, cs.shadow.Spread, cs.shadow.OffsetX, cs.shadow.OffsetY,

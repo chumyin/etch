@@ -23,21 +23,57 @@ type preparedLayer struct {
 	axisAligned    bool
 	clipTier       scene.ClipTier
 	hasClip        bool
-	hasRoundedClip bool
-	clipSquircle   bool
-	hasClipChain   bool
-	scale          float32
-	invScale       float32
-	clips          []scene.ClipNodeGPU
-	shapeAtlas     *atlas.PagedAtlas
-	clipPixRect    image.Rectangle // broad bounds for primitivePixelBounds
-	scissorRect    image.Rectangle // pixel-center range inside ClipBounds
-	clipCX         float32
-	clipCY         float32
-	clipHX         float32
-	clipHY         float32
-	clipRadii      [4]float32
-	clipSafe       image.Rectangle // interior safe bounds where ClipRoundedSDF == 1
+	hasRoundedClip  bool
+	clipCornerStyle uint8
+	hasClipChain    bool
+	scale           float32
+	invScale        float32
+	clips           []scene.ClipNodeGPU
+	shapeAtlas      *atlas.PagedAtlas
+	clipPixRect     image.Rectangle // broad bounds for primitivePixelBounds
+	scissorRect     image.Rectangle // pixel-center range inside ClipBounds
+	clipCX          float32
+	clipCY          float32
+	clipHX          float32
+	clipHY          float32
+	clipRadii       [4]float32
+	clipSafe        image.Rectangle // interior safe bounds where ClipRoundedSDF == 1
+}
+
+const (
+	cornerCircular uint8 = iota
+	cornerSquircle
+	cornerBevel
+)
+
+func cornerStyleFromPrimFlags(flags scene.PrimitiveFlags) uint8 {
+	if flags&scene.PrimFlagBevel != 0 {
+		return cornerBevel
+	}
+	if flags&scene.PrimFlagSquircle != 0 {
+		return cornerSquircle
+	}
+	return cornerCircular
+}
+
+func cornerStyleFromLayerFlags(flags uint16) uint8 {
+	if flags&scene.LayerGPUFlagBevelClip != 0 {
+		return cornerBevel
+	}
+	if flags&scene.LayerGPUFlagSquircleClip != 0 {
+		return cornerSquircle
+	}
+	return cornerCircular
+}
+
+func cornerStyleFromClipNodeFlags(flags uint16) uint8 {
+	if flags&scene.ClipNodeFlagBevel != 0 {
+		return cornerBevel
+	}
+	if flags&scene.ClipNodeFlagSquircle != 0 {
+		return cornerSquircle
+	}
+	return cornerCircular
 }
 
 func prepareLayer(layer scene.LayerGPU, xforms3D []scene.Transform3DGPU, scale float32, width, height int, clips []scene.ClipNodeGPU, res gpu.Resources) preparedLayer {
@@ -121,7 +157,7 @@ func prepareLayer(layer scene.LayerGPU, xforms3D []scene.Transform3DGPU, scale f
 	)
 	if tier == scene.ClipRoundedSDF || (tier == scene.ClipStencil && (layer.ClipRadii[0] > 0 || layer.ClipRadii[1] > 0 || layer.ClipRadii[2] > 0 || layer.ClipRadii[3] > 0)) {
 		pl.hasRoundedClip = true
-		pl.clipSquircle = layer.Flags&scene.LayerGPUFlagSquircleClip != 0
+		pl.clipCornerStyle = cornerStyleFromLayerFlags(layer.Flags)
 		pl.clipHX = cw * 0.5
 		pl.clipHY = ch * 0.5
 		pl.clipCX = cx + pl.clipHX
@@ -161,7 +197,7 @@ func evalPreparedLayerClip(pl *preparedLayer, px, py int, fpx, fpy float32) floa
 	if px >= pl.clipSafe.Min.X && px < pl.clipSafe.Max.X && py >= pl.clipSafe.Min.Y && py < pl.clipSafe.Max.Y {
 		return 1
 	}
-	d := sdBox(fpx-pl.clipCX, fpy-pl.clipCY, pl.clipHX, pl.clipHY, pl.clipRadii, pl.clipSquircle)
+	d := sdBox(fpx-pl.clipCX, fpy-pl.clipCY, pl.clipHX, pl.clipHY, pl.clipRadii, pl.clipCornerStyle)
 	return clamp01(0.5 - d)
 }
 
@@ -193,7 +229,7 @@ func evalClipChain(pl *preparedLayer, fpx, fpy float32) float32 {
 			}
 			hx := bw * 0.5
 			hy := bh * 0.5
-			d := sdBox(lx-(bx+hx), ly-(by+hy), hx, hy, node.Radii, node.Flags&scene.ClipNodeFlagSquircle != 0)
+			d := sdBox(lx-(bx+hx), ly-(by+hy), hx, hy, node.Radii, cornerStyleFromClipNodeFlags(node.Flags))
 			nodeCov = clamp01(0.5 - d*scale)
 		case scene.ClipA8Mask:
 			nodeCov = evalClipNodeA8Mask(pl.shapeAtlas, node.Aux, bx, by, bw, bh, lx, ly, scale)
@@ -267,8 +303,8 @@ func (pl *preparedLayer) sdfAAFromStep(d0, ddx, ddy float32) float32 {
 	return aa
 }
 
-func (pl *preparedLayer) sdfBoxAA(lx, ly, fpx, fpy, cx, cy, hx, hy float32, radii [4]float32, isSquircle bool) (dist, aa float32) {
-	dist = sdBox(lx-cx, ly-cy, hx, hy, radii, isSquircle)
+func (pl *preparedLayer) sdfBoxAA(lx, ly, fpx, fpy, cx, cy, hx, hy float32, radii [4]float32, cs uint8) (dist, aa float32) {
+	dist = sdBox(lx-cx, ly-cy, hx, hy, radii, cs)
 	if !pl.is3D {
 		return dist, 1.0
 	}
@@ -276,10 +312,10 @@ func (pl *preparedLayer) sdfBoxAA(lx, ly, fpx, fpy, cx, cy, hx, hy float32, radi
 	const invStep = 16.0
 	var dx, dy float32
 	if lx1, ly1, ok1 := pl.unprojectPx(fpx+step, fpy); ok1 {
-		dx = (sdBox(lx1-cx, ly1-cy, hx, hy, radii, isSquircle) - dist) * invStep
+		dx = (sdBox(lx1-cx, ly1-cy, hx, hy, radii, cs) - dist) * invStep
 	}
 	if lx2, ly2, ok2 := pl.unprojectPx(fpx, fpy+step); ok2 {
-		dy = (sdBox(lx2-cx, ly2-cy, hx, hy, radii, isSquircle) - dist) * invStep
+		dy = (sdBox(lx2-cx, ly2-cy, hx, hy, radii, cs) - dist) * invStep
 	}
 	return dist, pl.sdfAAFromStep(dist, dx, dy)
 }
@@ -516,9 +552,38 @@ func selectClampedCornerRadius(px, py, hx, hy float32, r [4]float32) float32 {
 	return rad
 }
 
-func sdBox(px, py, hx, hy float32, r [4]float32, squircle bool) float32 {
-	if !squircle {
+func sdBevelBox(px, py, hx, hy float32, r [4]float32) float32 {
+	rad := selectClampedCornerRadius(px, py, hx, hy, r)
+	ax := abs32(px) - hx
+	ay := abs32(py) - hy
+	if rad <= 1e-4 {
+		mx := max(ax, 0)
+		my := max(ay, 0)
+		return float32(math.Sqrt(float64(mx*mx+my*my))) + min(max(ax, ay), 0)
+	}
+	qx := ax + rad
+	qy := ay + rad
+	if ax <= 0 && ay <= 0 && qx+qy <= rad {
+		const invSqrt2 = float32(0.70710678)
+		return max(max(ax, ay), (qx+qy-rad)*invSqrt2)
+	}
+	if qx <= 0 || qy <= 0 {
+		mx := max(ax, 0)
+		my := max(ay, 0)
+		return float32(math.Sqrt(float64(mx*mx+my*my)))
+	}
+	t := clamp01((qx - qy + rad) / (2.0 * rad))
+	dx := qx - t*rad
+	dy := qy - (1.0-t)*rad
+	return float32(math.Sqrt(float64(dx*dx + dy*dy)))
+}
+
+func sdBox(px, py, hx, hy float32, r [4]float32, cs uint8) float32 {
+	switch cs {
+	case cornerCircular:
 		return sdRoundedBox(px, py, hx, hy, r)
+	case cornerBevel:
+		return sdBevelBox(px, py, hx, hy, r)
 	}
 	rad := selectClampedCornerRadius(px, py, hx, hy, r)
 	qx := abs32(px) - hx + rad
@@ -560,7 +625,7 @@ func sdPerSideInnerBox(
 	px, py, inHX, inHY, outerHX, outerHY float32,
 	outerR [4]float32,
 	bt, br, bb, bl float32,
-	squircle bool,
+	cs uint8,
 ) float32 {
 	bx := bl
 	if px >= 0 {
@@ -583,8 +648,25 @@ func sdPerSideInnerBox(
 	}
 	qx := ex + rx
 	qy := ey + ry
+	if cs == cornerBevel {
+		rx64, ry64 := float64(rx), float64(ry)
+		if ex <= 0 && ey <= 0 && (qx*ry+qy*rx) <= rx*ry {
+			dDiag := float32((float64(qx)*ry64 + float64(qy)*rx64 - rx64*ry64) / math.Hypot(rx64, ry64))
+			return max(max(ex, ey), dDiag)
+		}
+		if qx <= 0 || qy <= 0 {
+			mx := max(ex, 0)
+			my := max(ey, 0)
+			return float32(math.Sqrt(float64(mx*mx + my*my)))
+		}
+		denom2 := rx64*rx64 + ry64*ry64
+		t := clamp01(float32((float64(qx)*rx64 - float64(qy)*ry64 + ry64*ry64) / denom2))
+		dx := qx - t*rx
+		dy := qy - (1.0-t)*ry
+		return float32(math.Sqrt(float64(dx*dx + dy*dy)))
+	}
 	if qx > 0 && qy > 0 {
-		if !squircle {
+		if cs != cornerSquircle {
 			if abs32(rx-ry) <= 1e-4 {
 				return float32(math.Sqrt(float64(qx*qx+qy*qy))) - rx
 			}

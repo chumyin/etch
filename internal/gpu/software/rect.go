@@ -39,11 +39,11 @@ func resolveRectColorsAndBorder(p *scene.Primitive, params []scene.ParamEntry, s
 
 func (r *Renderer) drawRect(p *scene.Primitive, pl *preparedLayer, params []scene.ParamEntry, brushes []scene.BrushGPU, stops []scene.GradientStopGPU, scale float32) {
 	isGradient := p.Flags&scene.PrimFlagGradient != 0
-	isSquircle := p.Flags&scene.PrimFlagSquircle != 0
+	cornerStyle := cornerStyleFromPrimFlags(p.Flags)
 	isPerSide := p.Flags&scene.PrimFlagPerSideBorder != 0
 	isBorderGrad := p.Flags&scene.PrimFlagBorderGradient != 0
 	subStyle := scene.BorderSubStyle(p.AtlasKind)
-	if !isGradient && !isSquircle && !isPerSide && !isBorderGrad && subStyle == scene.BorderSolid &&
+	if !isGradient && cornerStyle == cornerCircular && !isPerSide && !isBorderGrad && subStyle == scene.BorderSolid &&
 		pl.axisAligned && pl.clipTier <= scene.ClipScissor && !pl.hasClipChain {
 		r.drawRectAxisAligned(p, pl, params, scale)
 		return
@@ -130,7 +130,7 @@ func (r *Renderer) drawRect(p *scene.Primitive, pl *preparedLayer, params []scen
 				if !okU {
 					continue
 				}
-				dist, aa := pl.sdfBoxAA(lx, ly, fpx, fpy, cxLocal, cyLocal, hx, hy, radii, isSquircle)
+				dist, aa := pl.sdfBoxAA(lx, ly, fpx, fpy, cxLocal, cyLocal, hx, hy, radii, cornerStyle)
 				covOut := clamp01(0.5 - dist/aa)
 				if covOut <= 0 {
 					continue
@@ -162,7 +162,7 @@ func (r *Renderer) drawRect(p *scene.Primitive, pl *preparedLayer, params []scen
 					var covIn, wBorder float32
 					if isPerSide {
 						if inHX > 0 && inHY > 0 {
-							dIn := sdPerSideInnerBox(lx-inCX, ly-inCY, inHX, inHY, hx, hy, radii, bt, br, bb, bl, isSquircle)
+							dIn := sdPerSideInnerBox(lx-inCX, ly-inCY, inHX, inHY, hx, hy, radii, bt, br, bb, bl, cornerStyle)
 							covIn = clamp01(0.5 - dIn/aa)
 						}
 						wBorder = max(covOut-covIn, 0)

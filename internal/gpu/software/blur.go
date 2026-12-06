@@ -48,7 +48,7 @@ func (r *Renderer) drawBackdropBlur(p *scene.Primitive, pl *preparedLayer, param
 	if !pl.is3D {
 		_, _, rScale = gpu.TransformScale(pl.layer.Transform)
 	}
-	isSquircle := p.Flags&scene.PrimFlagSquircle != 0
+	cornerStyle := cornerStyleFromPrimFlags(p.Flags)
 	isProgressive := p.Flags&scene.PrimFlagProgressiveBlur != 0
 
 	radiusPx := max(p.Extra[0]*rScale*scale, 0)
@@ -96,7 +96,7 @@ func (r *Renderer) drawBackdropBlur(p *scene.Primitive, pl *preparedLayer, param
 	tint := gpu.ResolvePrimitiveColor(*p, params)
 	hasTint := (p.ParamID != 0 || p.Flags&scene.PrimFlagInlineColor != 0) && tint[3] > 0
 
-	if !isSquircle && !isProgressive && pl.axisAligned && pl.clipTier <= scene.ClipScissor && !pl.hasClipChain && pl.layer.Opacity >= 1 {
+	if cornerStyle == cornerCircular && !isProgressive && pl.axisAligned && pl.clipTier <= scene.ClipScissor && !pl.hasClipChain && pl.layer.Opacity >= 1 {
 		r.drawBackdropBlurAxisAligned(p, pl, blurRegion, blurBuf, blurW, blurH, blurStride, tint, hasTint, scale)
 		return
 	}
@@ -134,7 +134,7 @@ func (r *Renderer) drawBackdropBlur(p *scene.Primitive, pl *preparedLayer, param
 				if !okU {
 					continue
 				}
-				dist, aa := pl.sdfBoxAA(lx, ly, fpx, fpy, cxLocal, cyLocal, hx, hy, radii, isSquircle)
+				dist, aa := pl.sdfBoxAA(lx, ly, fpx, fpy, cxLocal, cyLocal, hx, hy, radii, cornerStyle)
 				cov := clamp01(0.5 - dist/aa)
 				if cov <= 0 {
 					continue
