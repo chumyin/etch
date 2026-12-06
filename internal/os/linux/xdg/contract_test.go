@@ -6,6 +6,7 @@ import (
 	"image/color"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/godbus/dbus/v5"
@@ -280,7 +281,16 @@ func TestATSPIActionsTextEditableRelationsAndHitTest(t *testing.T) {
 	sub := &atspiSubtree{a: a}
 	msg1 := atspiMsgForPath(a.nodePath(11, 1))
 	msg2 := atspiMsgForPath(a.nodePath(11, 2))
+	msg3 := atspiMsgForPath(a.nodePath(11, 3))
 	msg5 := atspiMsgForPath(a.nodePath(11, 5))
+
+	// Static RoleText must not advertise Action interface or synthesize click action.
+	if ifaces3, _ := sub.GetInterfaces(msg3); slices.Contains(ifaces3, atspiActionIface) {
+		t.Fatalf("static RoleText unexpectedly advertised Action iface: %v", ifaces3)
+	}
+	if acts3, _ := sub.GetActions(msg3); len(acts3) != 0 {
+		t.Fatalf("static RoleText GetActions = %+v, want empty", acts3)
+	}
 
 	// RoleRadioGroup mapping + xml-roles attribute.
 	if role, _ := sub.GetRole(msg1); role != atspiRolePanel {
@@ -325,10 +335,10 @@ func TestATSPIActionsTextEditableRelationsAndHitTest(t *testing.T) {
 	if s0, s1, _ := sub.GetSelection(msg5, 0); s0 != 1 || s1 != 3 {
 		t.Fatalf("GetSelection = (%d,%d), want (1,3)", s0, s1)
 	}
-	ext0, _ := sub.GetRangeExtents(msg5, 0, 2, 0) // line 0 ("a😀")
-	ext1, _ := sub.GetRangeExtents(msg5, 3, 5, 0) // line 1 ("bc")
-	if ext0.Y != 134 || ext1.Y != 154 {
-		t.Fatalf("GetRangeExtents mismatch: ext0=%+v ext1=%+v", ext0, ext1)
+	_, ext0Y, _, _, _ := sub.GetRangeExtents(msg5, 0, 2, 0) // line 0 ("a😀")
+	_, ext1Y, _, _, _ := sub.GetRangeExtents(msg5, 3, 5, 0) // line 1 ("bc")
+	if ext0Y != 134 || ext1Y != 154 {
+		t.Fatalf("GetRangeExtents mismatch: ext0Y=%d ext1Y=%d", ext0Y, ext1Y)
 	}
 	if ok, _ := sub.SetCaretOffset(msg5, 2); !ok {
 		t.Fatal("SetCaretOffset returned false")
@@ -339,7 +349,7 @@ func TestATSPIActionsTextEditableRelationsAndHitTest(t *testing.T) {
 	if ok, _ := sub.SetTextContents(msg5, "updated"); !ok {
 		t.Fatal("SetTextContents returned false")
 	}
-	if ok, _ := sub.InsertText(msg5, 1, "XY", 2); !ok {
+	if ok, _ := sub.InsertText(msg5, 1, "XYZ", 2); !ok {
 		t.Fatal("InsertText returned false")
 	}
 	if ok, _ := sub.DeleteText(msg5, 1, 3); !ok {
@@ -350,6 +360,10 @@ func TestATSPIActionsTextEditableRelationsAndHitTest(t *testing.T) {
 	}
 	if actions[0].Action != driver.AccessExpand || actions[1].Action != driver.AccessShowMenu {
 		t.Fatalf("unexpected button actions: %+v", actions[:2])
+	}
+	// InsertText with length=2 must slice "XYZ" to "XY".
+	if actions[6].Action != driver.AccessInsertText || actions[6].Text != "XY" {
+		t.Fatalf("InsertText length slicing got %+v, want XY", actions[6])
 	}
 }
 

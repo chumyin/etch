@@ -595,8 +595,12 @@ func (v *View) onEnvChanged(s *engine.Surface, env input.Env, mask input.EnvMask
 	if v.opts.ReducedMotion != nil && s != nil && s.Motion() != nil {
 		s.Motion().SetReducedMotion(*v.opts.ReducedMotion)
 	}
-	if mask&input.EnvAccessibility != 0 && !env.AccessibilityOn && v.accessSync != nil && s != nil {
-		v.accessSync.Flush(s)
+	if mask&input.EnvAccessibility != 0 && v.builtOnce {
+		if !env.AccessibilityOn && v.accessSync != nil && s != nil {
+			v.accessSync.Flush(s)
+		} else if env.AccessibilityOn {
+			v.surf.MarkScopeDirty(1)
+		}
 	}
 	if mask&input.EnvRightToLeft != 0 {
 		v.fullLayoutNeeded = true
@@ -611,6 +615,9 @@ func (v *View) onEnvChanged(s *engine.Surface, env input.Env, mask input.EnvMask
 		}
 		if s != nil {
 			s.MarkDirty(input.DirtyLayout | input.DirtyPaint)
+			if v.builtOnce {
+				s.MarkScopeDirty(1)
+			}
 		}
 	}
 	if v.builtOnce && mask&(input.EnvDark|input.EnvPreferences|input.EnvUIFont|input.EnvFontRendering|

@@ -357,4 +357,106 @@ func TestTooltipEscapeWhileHoveredInteractiveBridgeAccessMergeAndUnmountCleanup(
 	if grp.ActiveID(nil) != 0 {
 		t.Fatalf("expected HoverDelayGroup ActiveID=0 after unmount Dispose(), got %d (other=%d)", grp.ActiveID(nil), otherID)
 	}
+	// Deactivate at ts=0 must also not keep IsWarm(0) stuck true.
+	grp.Activate(otherID)
+	grp.Deactivate(otherID, 0)
+	if grp.IsWarm(0) {
+		t.Fatal("HoverDelayGroup.IsWarm(0) returned true after Deactivate(id, 0)")
+	}
+}
+
+func TestTooltipParentRebuildDescribedByAndDialogZOrderEscape(t *testing.T) {
+	t.Parallel()
+	dlgOpen := ui.NewState(true)
+	rev := ui.NewState(0)
+	openDelay := time.Duration(0)
+	tipBuilt := 0
+
+	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+		_ = rev.Get(c)
+		overlay.Dialog(c.KeyStr("dlg"), dlgOpen, func(c *ui.Ctx, d overlay.DialogParts) {
+			d.Backdrop.Size(ui.Fill, ui.Fill)
+			d.Panel.Pos(10, 10).Size(ui.Px(260), ui.Px(150)).Body(func() {
+				overlay.Tooltip(c.KeyStr("dlg-tip"),
+					func(c *ui.Ctx, h ui.Handle) {
+						h.Pos(20, 20).Size(ui.Px(90), ui.Px(26)).
+							Access(ui.Access{
+								Role:  input.RoleButton,
+								Label: "InfoBtn",
+							})
+					},
+					func(c *ui.Ctx, _ ui.PresenceState) {
+						tipBuilt++
+						ui.Box(c).Size(ui.Px(110), ui.Px(28)).Body(func() {
+							ui.Text(c, "Dialog hint", text.Style{Size: 12})
+						})
+					},
+					overlay.TooltipOpts{
+						OpenDelay: &openDelay,
+						Anchor: ui.AnchorOpts{
+							Side:   ui.AnchorBottom,
+							Align:  ui.AnchorStart,
+							Offset: 4,
+						},
+						Label: "Dialog tooltip",
+					},
+				)
+			})
+		}, overlay.DialogOpts{
+			Label:  "Settings",
+			ZOrder: 100,
+		})
+	}, uitest.TestViewOptions{Width: 320, Height: 200, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatalf("NewTestView: %v", err)
+	}
+	defer tv.Close()
+	tv.Harness.SetAccessibility(true)
+	tv.StepFrame(0)
+
+	// Hover trigger inside Dialog -> Tooltip opens.
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 40, Y: 35, Timestamp: 10 * time.Millisecond})
+	tv.StepFrame(16 * time.Millisecond)
+
+	findBtnAndTip := func(tree *input.AccessTree) (*input.AccessNode, *input.AccessNode) {
+		var btn, tip *input.AccessNode
+		for i := range tree.Nodes {
+			switch {
+			case tree.Nodes[i].Label == "InfoBtn":
+				btn = &tree.Nodes[i]
+			case tree.Nodes[i].Role == input.RoleTooltip:
+				tip = &tree.Nodes[i]
+			}
+		}
+		return btn, tip
+	}
+
+	tree, _ := tv.Harness.AccessTree()
+	btn, tip := findBtnAndTip(tree)
+	if btn == nil || tip == nil || len(btn.DescribedBy) != 1 || btn.DescribedBy[0] != tip.ID {
+		t.Fatalf("expected InfoBtn DescribedBy=[%v], got btn=%+v tip=%+v", tip, btn, tip)
+	}
+	if !dlgOpen.Peek() {
+		t.Fatal("expected Dialog open")
+	}
+
+	// Trigger parent rebuild while Tooltip stays open -> DescribedBy must still point to tip.
+	rev.Set(1)
+	tv.StepFrame(16 * time.Millisecond)
+	tree, _ = tv.Harness.AccessTree()
+	btn, tip = findBtnAndTip(tree)
+	if btn == nil || tip == nil || len(btn.DescribedBy) != 1 || btn.DescribedBy[0] != tip.ID {
+		t.Fatalf("DescribedBy dropped across parent rebuild: btn=%+v tip=%+v", btn, tip)
+	}
+
+	// Tooltip should stack above the Dialog ZOrder; Escape dismisses Tooltip without closing Dialog.
+	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyEscape, Timestamp: 50 * time.Millisecond})
+	tv.StepFrame(16 * time.Millisecond)
+	if !dlgOpen.Peek() {
+		t.Fatal("expected Escape to dismiss tooltip before closing Dialog")
+	}
+	if tree, _ := tv.Harness.AccessTree(); countTooltipNodes(tree) != 0 {
+		t.Fatalf("expected tooltip closed on Escape, got count=%d", countTooltipNodes(tree))
+	}
+	_ = tipBuilt
 }

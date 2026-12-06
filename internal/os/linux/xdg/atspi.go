@@ -580,3 +580,20 @@ func (a *ATSPI) dispatchSelectText(fn func(driver.SurfaceEvent), nodeID uint64, 
 	}
 	return true
 }
+
+func (a *ATSPI) dispatchEvents(fn func(driver.SurfaceEvent), evs ...driver.SurfaceEvent) bool {
+	if fn == nil || len(evs) == 0 {
+		return false
+	}
+	run := func() {
+		for _, ev := range evs {
+			fn(ev)
+		}
+	}
+	if a.dispatch != nil {
+		a.dispatch(run)
+	} else {
+		run()
+	}
+	return true
+}

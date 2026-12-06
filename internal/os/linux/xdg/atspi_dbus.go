@@ -327,7 +327,9 @@ func (s *atspiSubtree) GetInterfaces(msg dbus.Message) ([]string, *dbus.Error) {
 	if n == nil {
 		return ifaces, nil
 	}
-	ifaces = append(ifaces, atspiActionIface)
+	if len(atspiNodeActions(n)) > 0 {
+		ifaces = append(ifaces, atspiActionIface)
+	}
 	if n.Role == driver.RoleTextField || n.Role == driver.RoleText {
 		ifaces = append(ifaces, atspiTextIface)
 		if n.Role == driver.RoleTextField && n.States&driver.AccessReadOnly == 0 && n.States&driver.AccessDisabled == 0 {
@@ -541,8 +543,12 @@ func atspiNodeActions(n *driver.AccessNode) []atspiActionEntry {
 	if n.Actions&driver.ActionShowMenu != 0 {
 		add("show-menu", driver.AccessShowMenu)
 	}
-	if nOut == 0 && n.Actions == 0 {
-		add("click", driver.AccessPress)
+	if nOut == 0 && n.Actions == 0 && n.States&driver.AccessDisabled == 0 {
+		switch n.Role {
+		case driver.RoleButton, driver.RoleCheckBox, driver.RoleRadio, driver.RoleSwitch,
+			driver.RoleLink, driver.RoleMenuItem, driver.RoleMenuItemCheckBox, driver.RoleMenuItemRadio, driver.RoleTab:
+			add("click", driver.AccessPress)
+		}
 	}
 	return slices.Clone(out[:nOut])
 }
@@ -744,18 +750,19 @@ func atspiRangeRectLocked(n *driver.AccessNode, startOff, endOff int) atspiRect 
 	}
 }
 
-func (s *atspiSubtree) GetCharacterExtents(msg dbus.Message, offset int32, coordType uint32) (atspiRect, *dbus.Error) {
+func (s *atspiSubtree) GetCharacterExtents(msg dbus.Message, offset int32, coordType uint32) (x, y, w, h int32, err *dbus.Error) {
 	return s.GetRangeExtents(msg, offset, offset+1, coordType)
 }
 
-func (s *atspiSubtree) GetRangeExtents(msg dbus.Message, startOff, endOff int32, coordType uint32) (atspiRect, *dbus.Error) {
+func (s *atspiSubtree) GetRangeExtents(msg dbus.Message, startOff, endOff int32, coordType uint32) (x, y, w, h int32, err *dbus.Error) {
 	s.a.mu.RLock()
 	defer s.a.mu.RUnlock()
 	_, n, _, ok := s.lookupLocked(msg)
 	if !ok || n == nil {
-		return atspiRect{}, nil
+		return 0, 0, 0, 0, nil
 	}
-	return atspiRangeRectLocked(n, int(startOff), int(endOff)), nil
+	r := atspiRangeRectLocked(n, int(startOff), int(endOff))
+	return r.X, r.Y, r.W, r.H, nil
 }
 
 func (s *atspiSubtree) SetTextContents(msg dbus.Message, contents string) (bool, *dbus.Error) {
@@ -779,9 +786,16 @@ func (s *atspiSubtree) InsertText(msg dbus.Message, pos int32, text string, leng
 	}
 	fn, id := w.onAction, n.ID
 	s.a.mu.RUnlock()
+	if length >= 0 {
+		if rs := []rune(text); int(length) < len(rs) {
+			text = string(rs[:length])
+		}
+	}
 	p := max(int(pos), 0)
-	_ = s.a.dispatchSelectText(fn, id, p, p)
-	return s.a.dispatchAction(fn, id, driver.AccessInsertText, text), nil
+	return s.a.dispatchEvents(fn,
+		driver.SurfaceEvent{Kind: driver.AccessAction, ID: id, Action: driver.AccessSelectText, From: p, To: p},
+		driver.SurfaceEvent{Kind: driver.AccessAction, ID: id, Action: driver.AccessInsertText, Text: text},
+	), nil
 }
 
 func (s *atspiSubtree) DeleteText(msg dbus.Message, startOff, endOff int32) (bool, *dbus.Error) {
@@ -797,6 +811,8 @@ func (s *atspiSubtree) DeleteText(msg dbus.Message, startOff, endOff int32) (boo
 	if e <= a {
 		return false, nil
 	}
-	_ = s.a.dispatchSelectText(fn, id, a, e)
-	return s.a.dispatchAction(fn, id, driver.AccessInsertText, ""), nil
+	return s.a.dispatchEvents(fn,
+		driver.SurfaceEvent{Kind: driver.AccessAction, ID: id, Action: driver.AccessSelectText, From: a, To: e},
+		driver.SurfaceEvent{Kind: driver.AccessAction, ID: id, Action: driver.AccessInsertText, Text: ""},
+	), nil
 }

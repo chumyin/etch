@@ -132,10 +132,21 @@ func TextArea(c *ui.Ctx, value *ui.State[string], opts ...TextAreaOpts) ui.Handl
 	buf.OnChange = o.OnChange
 	buf.BindState(value)
 
-	if o.Style.Size > 0 {
-		buf.lineHeight = max(o.Style.Size*1.25, 14)
-		buf.charAdvance = max(o.Style.Size*0.55, 6)
+	scaledStyle := o.Style
+	textScale := float32(1)
+	if c != nil {
+		textScale = c.TextScale()
 	}
+	if textScale != 1 {
+		base := scaledStyle.Size
+		if base <= 0 {
+			base = 14
+		}
+		scaledStyle.Size = base * textScale
+	}
+	effSize := scaledStyle.FontSize()
+	buf.lineHeight = max(effSize*1.25, 14)
+	buf.charAdvance = max(effSize*0.55, 6)
 
 	var ts *text.System
 	if c != nil && c.Runtime() != nil {
@@ -151,7 +162,7 @@ func TextArea(c *ui.Ctx, value *ui.State[string], opts ...TextAreaOpts) ui.Handl
 		}
 		return ts.Layout(text.Params{
 			Text:       disp,
-			Style:      o.Style,
+			Style:      scaledStyle,
 			Width:      w,
 			NoWrap:     o.NoWrap,
 			KeepSpaces: true,
@@ -262,12 +273,13 @@ func TextArea(c *ui.Ctx, value *ui.State[string], opts ...TextAreaOpts) ui.Handl
 			ctrl.hasRootBounds = true
 			ctrl.updateOrigin()
 			wrapW := ctrl.wrapWidth(o.NoWrap)
-			if ts != nil && !o.NoWrap && wrapW > 0 && wrapW != ctrl.lastWrapW {
+			if ts != nil && !o.NoWrap && wrapW > 0 && (wrapW != ctrl.lastWrapW || textScale != ctrl.lastTextScale) {
 				ctrl.lastWrapW = wrapW
+				ctrl.lastTextScale = textScale
 				sx, sy := scrollOffset()
 				buf.SetLayout(shapeForWidth(buf.DisplayText(), wrapW), sx, sy, buf.lineHeight)
 			}
-			if o.Render == nil && (!prevHad || prevBounds != bounds) {
+			if o.Render == nil && ctrl.accessOn && (!prevHad || prevBounds != bounds) {
 				cfg := accessCfg
 				cfg.lineBoxes = buf.LineBoxes(bounds.X, bounds.Y)
 				h.Access(buildTextAccess(cfg))
@@ -370,7 +382,8 @@ func TextArea(c *ui.Ctx, value *ui.State[string], opts ...TextAreaOpts) ui.Handl
 		Access(buildTextAccess(accessCfg)).
 		Body(func() {
 			fieldKey := h.Key()
-			ui.Scope(c, func(c *ui.Ctx) {
+			envDirty := ctrl.lastBuildScale != textScale || ctrl.lastBuildAccess != ctrl.accessOn
+			ui.ScopeWhen(c, envDirty, func(c *ui.Ctx) {
 				if value != nil {
 					_ = value.Get(c)
 				}
@@ -380,8 +393,11 @@ func TextArea(c *ui.Ctx, value *ui.State[string], opts ...TextAreaOpts) ui.Handl
 					sx, sy := scrollOffset()
 					buf.SetLayout(shaper(buf.DisplayText()), sx, sy, buf.lineHeight)
 				}
+				ctrl.accessOn = c.Env().AccessibilityOn
+				ctrl.lastBuildScale = textScale
+				ctrl.lastBuildAccess = ctrl.accessOn
 				cfg := accessCfg
-				if ctrl.hasRootBounds {
+				if ctrl.accessOn && ctrl.hasRootBounds {
 					cfg.lineBoxes = buf.LineBoxes(ctrl.rootBounds.X, ctrl.rootBounds.Y)
 				}
 				h.Access(buildTextAccess(cfg))

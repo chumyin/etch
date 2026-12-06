@@ -485,6 +485,15 @@ func (v *View) onEvent(s *engine.Surface, ev input.SurfaceEvent) input.EventOutc
 	case input.KeyPressed:
 		v.suppressNextTextInput = false
 		target := v.defaultKeyTarget(s)
+		if ev.Key == input.KeyEscape {
+			if v.activeDrag.state.Active {
+				v.cancelActiveDrag(true)
+				return input.OutcomeHandled
+			}
+			if v.dismissTopPortalAboveTargetOnEscape(target) {
+				return input.OutcomeHandled
+			}
+		}
 		if target != 0 {
 			handled, _ := v.dispatchInputPath(target, ev, func(in *nodeInteract, ie *InputEvent) {
 				if in.onKeyDown != nil {

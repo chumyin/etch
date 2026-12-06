@@ -282,11 +282,18 @@ func (v *View) maybeDismissTopPortalOutside(ev input.SurfaceEvent, lh hit.Router
 }
 
 func (v *View) dismissTopPortalOnEscape() bool {
+	return v.dismissTopPortalAboveTargetOnEscape(0)
+}
+
+func (v *View) dismissTopPortalAboveTargetOnEscape(target NodeID) bool {
 	for i := len(v.portalStack) - 1; i >= 0; i-- {
 		p := v.portalStack[i]
 		in := v.nodeInteractIf(p.id)
 		if in == nil || !in.hasPortal || !v.isNodeVisibleInTree(p.id) || v.isNodeInExitingPresence(p.id) {
 			continue
+		}
+		if target != 0 && (v.isDescendantOrEqual(target, p.id) || (p.opts.AnchorKey != 0 && v.nodes[target].key == p.opts.AnchorKey)) {
+			return false
 		}
 		if p.opts.DismissOnEscape {
 			if p.opts.OnDismiss != nil {

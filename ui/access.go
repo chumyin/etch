@@ -65,11 +65,12 @@ type AccessFocusedProvider interface {
 }
 
 type nodeAccess struct {
-	node        NodeID
-	access      Access
-	hasAccess   bool
-	provider    AccessProvider
-	hasProvider bool
+	node             NodeID
+	access           Access
+	hasAccess        bool
+	provider         AccessProvider
+	hasProvider      bool
+	extraDescribedBy []NodeKey
 }
 
 func (v *View) allocNodeAccess(id NodeID) *nodeAccess {
@@ -128,14 +129,14 @@ func (v *View) addNodeAccessDescribedBy(id NodeID, keys []NodeKey) {
 			continue
 		}
 		dup := false
-		for _, prev := range na.access.DescribedBy {
+		for _, prev := range na.extraDescribedBy {
 			if prev == k {
 				dup = true
 				break
 			}
 		}
 		if !dup {
-			na.access.DescribedBy = append(na.access.DescribedBy, k)
+			na.extraDescribedBy = append(na.extraDescribedBy, k)
 		}
 	}
 }
@@ -202,18 +203,38 @@ func (v *View) ensureAccessSync() *engine.AccessSync {
 }
 
 func (v *View) resolveAccessKeys(keys []NodeKey, dst []uint64) []uint64 {
-	if len(keys) == 0 || len(v.keyToNode) == 0 {
+	return v.resolveMergedAccessKeys(keys, nil, dst)
+}
+
+func (v *View) resolveMergedAccessKeys(keys, extra []NodeKey, dst []uint64) []uint64 {
+	if (len(keys) == 0 && len(extra) == 0) || len(v.keyToNode) == 0 {
 		return nil
 	}
 	out := dst[:0]
-	for _, k := range keys {
-		if k == 0 {
-			continue
-		}
-		if nid := v.keyToNode[k]; nid != 0 && int(nid) < len(v.nodes) && v.nodes[nid].isAlive() && v.isNodeVisibleInTree(nid) {
-			out = append(out, uint64(nid))
+	appendResolved := func(src []NodeKey) {
+		for _, k := range src {
+			if k == 0 {
+				continue
+			}
+			nid := v.keyToNode[k]
+			if nid == 0 || int(nid) >= len(v.nodes) || !v.nodes[nid].isAlive() || !v.isNodeVisibleInTree(nid) {
+				continue
+			}
+			uid := uint64(nid)
+			dup := false
+			for _, prev := range out {
+				if prev == uid {
+					dup = true
+					break
+				}
+			}
+			if !dup {
+				out = append(out, uid)
+			}
 		}
 	}
+	appendResolved(keys)
+	appendResolved(extra)
 	return out
 }
 
@@ -273,7 +294,7 @@ func (v *View) onAccess(s *engine.Surface) {
 
 func (v *View) appendAccessSubtree(id NodeID, parentAXID uint64, depth int, gen uint32, ox, oy float32, inScroll bool) {
 	n := &v.nodes[id]
-	if !n.isAlive() || n.isCollapsed() || n.isHidden() {
+	if !n.isAlive() || n.isCollapsed() || n.isHidden() || v.isNodeInExitingPresence(id) {
 		return
 	}
 	in := v.nodeInteractIf(id)
@@ -350,13 +371,13 @@ func (v *View) appendAccessSubtree(id NodeID, parentAXID uint64, depth int, gen 
 				HasPopup:        a.HasPopup,
 			}
 			v.accessControlsBuf = v.resolveAccessKeys(a.Controls, v.accessControlsBuf)
-			v.accessDescribedBuf = v.resolveAccessKeys(a.DescribedBy, v.accessDescribedBuf)
+			v.accessDescribedBuf = v.resolveMergedAccessKeys(a.DescribedBy, na.extraDescribedBy, v.accessDescribedBuf)
 			v.accessErrMsgBuf = v.resolveAccessKeys(a.ErrorMessage, v.accessErrMsgBuf)
 			an.Controls = v.accessControlsBuf
 			an.DescribedBy = v.accessDescribedBuf
 			an.ErrorMessage = v.accessErrMsgBuf
-		} else if na != nil && len(na.access.DescribedBy) > 0 {
-			v.accessDescribedBuf = v.resolveAccessKeys(na.access.DescribedBy, v.accessDescribedBuf)
+		} else if na != nil && len(na.extraDescribedBy) > 0 {
+			v.accessDescribedBuf = v.resolveAccessKeys(na.extraDescribedBy, v.accessDescribedBuf)
 			an.DescribedBy = v.accessDescribedBuf
 		}
 		if hasText && !hasExplicit {

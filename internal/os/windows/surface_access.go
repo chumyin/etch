@@ -1425,7 +1425,7 @@ func initUIA() {
 				return hr
 			}
 			n := e.n
-			setBool(p, n.Actions&driver.ActionIncrement == 0 || n.States&driver.AccessReadOnly != 0)
+			setBool(p, n.Actions&(driver.ActionSetValue|driver.ActionIncrement) == 0 || n.States&driver.AccessReadOnly != 0)
 			return sOK
 		}),
 		rangeOf(func(n driver.AccessNode) float64 { return n.Max }),
@@ -1528,6 +1528,8 @@ func (e *uiaElement) prepareRangeValueLocked(v float64) (uintptr, driver.Surface
 	switch {
 	case e.dead:
 		return uiaElementNotAvailable, driver.SurfaceEvent{}, nil
+	case e.n.States&(driver.AccessReadOnly|driver.AccessDisabled) != 0 || math.IsNaN(v) || math.IsInf(v, 0):
+		return uiaInvalidOperation, driver.SurfaceEvent{}, nil
 	case e.n.Actions&driver.ActionSetValue != 0:
 		return e.prepareActLocked(driver.AccessSetValue, strconv.FormatFloat(v, 'f', -1, 64))
 	case e.n.Actions&driver.ActionIncrement == 0:

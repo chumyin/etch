@@ -3,6 +3,7 @@
 package windows
 
 import (
+	"math"
 	"slices"
 	"sync"
 	"testing"
@@ -141,6 +142,17 @@ func TestUIAAccessSelectedAndRangeSetValue(t *testing.T) {
 	hr, ev, _ := slider.prepareRangeValueLocked(72.5)
 	if hr != sOK || ev.Action != driver.AccessSetValue || ev.Text != "72.5" {
 		t.Fatalf("prepareRangeValueLocked(72.5) = (hr=%x, act=%v, text=%q), want (sOK, AccessSetValue, 72.5)", hr, ev.Action, ev.Text)
+	}
+	if hrNaN, _, _ := slider.prepareRangeValueLocked(math.NaN()); hrNaN != uiaInvalidOperation {
+		t.Fatalf("prepareRangeValueLocked(NaN) = %x, want uiaInvalidOperation", hrNaN)
+	}
+	tree.update(&driver.AccessTree{
+		Nodes: []driver.AccessNode{
+			{ID: 4, Parent: -1, Role: driver.RoleSlider, Now: 25, Min: 0, Max: 100, States: driver.AccessReadOnly, Actions: driver.ActionSetValue},
+		},
+	})
+	if hrRO, _, _ := tree.nodes[4].prepareRangeValueLocked(50); hrRO != uiaInvalidOperation {
+		t.Fatalf("read-only prepareRangeValueLocked = %x, want uiaInvalidOperation", hrRO)
 	}
 }
 

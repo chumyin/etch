@@ -430,3 +430,66 @@ func TestAccessTextRunsLineBoxesAndScrollIntoViewAction(t *testing.T) {
 		t.Fatalf("LineBoxes = %+v, want %+v", ed.LineBoxes, wantBoxes)
 	}
 }
+
+func TestAddDescribedBySurvivesAccessAndExitingPresenceExcludedFromAX(t *testing.T) {
+	t.Parallel()
+	showTip := NewState(true)
+	rev := NewState(0)
+	var tipKey NodeKey
+
+	tv, err := NewTestView(func(c *Ctx) {
+		_ = rev.Get(c)
+		Col(c).Body(func() {
+			btn := Box(c.KeyStr("btn")).Size(Px(100), Px(30)).Focusable()
+			if tipKey != 0 {
+				// Attach DescribedBy BEFORE Access() to verify Access() preserves extraDescribedBy.
+				btn.AddDescribedBy(tipKey)
+			}
+			btn.Access(Access{
+				Role:  input.RoleButton,
+				Label: "ActionBtn",
+			})
+			Presence(c, showTip.Get(c), TransitionSpec{Duration: 80 * time.Millisecond}, func(c *Ctx, _ PresenceState) {
+				tip := Box(c.KeyStr("exiting-tip")).Size(Px(80), Px(20)).Access(Access{
+					Role:  input.RoleTooltip,
+					Label: "HintTip",
+				})
+				tipKey = tip.Key()
+			})
+		})
+	}, TestViewOptions{Width: 240, Height: 140, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatalf("NewTestView: %v", err)
+	}
+	defer tv.Close()
+	tv.Harness.SetAccessibility(true)
+	tv.StepFrame(0)
+	// Second build attaches AddDescribedBy(tipKey) BEFORE Access(Access{...}).
+	rev.Set(1)
+	tv.StepFrame(16 * time.Millisecond)
+
+	tree, _ := tv.Harness.AccessTree()
+	var btnNode *input.AccessNode
+	hasTip := false
+	for i := range tree.Nodes {
+		if tree.Nodes[i].Label == "ActionBtn" {
+			btnNode = &tree.Nodes[i]
+		}
+		if tree.Nodes[i].Role == input.RoleTooltip {
+			hasTip = true
+		}
+	}
+	if btnNode == nil || len(btnNode.DescribedBy) != 1 || !hasTip {
+		t.Fatalf("expected ActionBtn DescribedBy=[tip] + RoleTooltip, got btn=%+v hasTip=%v", btnNode, hasTip)
+	}
+
+	// Start exiting Presence -> RoleTooltip disappears from AX tree immediately while fading out.
+	showTip.Set(false)
+	tv.StepFrame(16 * time.Millisecond)
+	tree, _ = tv.Harness.AccessTree()
+	for _, n := range tree.Nodes {
+		if n.Role == input.RoleTooltip {
+			t.Fatalf("exiting Presence tooltip still present in AX tree: %+v", n)
+		}
+	}
+}

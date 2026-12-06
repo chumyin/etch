@@ -32,6 +32,7 @@ type TooltipOpts struct {
 	CloseDelay  time.Duration
 	Interactive bool
 	BridgeGrace time.Duration
+	ZOrder      int32
 	Anchor      ui.AnchorOpts
 	Transition  motion.TransitionSpec
 	Disabled    bool
@@ -48,6 +49,7 @@ type tooltipSlot struct {
 	lastTS       time.Duration
 	groupID      uint64
 	groupBound   *focus.HoverDelayGroup
+	tipKey       ui.NodeKey
 	trigHover    bool
 	tipHover     bool
 	hoverWant    bool
@@ -332,10 +334,13 @@ func Tooltip(
 		if renderTrigger != nil {
 			renderTrigger(c, trigH)
 		}
+		if isOpen && !o.Disabled && slot.tipKey != 0 {
+			trigH.AddDescribedBy(slot.tipKey)
+		}
 
 		ui.Presence(c, isOpen && !o.Disabled, o.Transition, func(c *ui.Ctx, st ui.PresenceState) {
 			p := ui.Portal(c.KeyStr("tooltip"), ui.PortalOpts{
-				ZOrder:          900,
+				ZOrder:          o.ZOrder,
 				AnchorKey:       trigKey,
 				Anchor:          anchor,
 				DismissOnEscape: isOpen && !o.Disabled && !st.Exiting,
@@ -347,6 +352,7 @@ func Tooltip(
 					Role:  input.RoleTooltip,
 					Label: o.Label,
 				})
+			slot.tipKey = p.Key()
 			if o.Interactive {
 				p = p.Input(ui.Input{
 					OnPointerHover: onTipHover,
@@ -356,7 +362,7 @@ func Tooltip(
 			}
 
 			if !st.Exiting && isOpen && !o.Disabled {
-				trigH.AddDescribedBy(p.Key())
+				trigH.AddDescribedBy(slot.tipKey)
 			}
 
 			if renderContent != nil {

@@ -1577,11 +1577,11 @@ func registerAccessClass() {
 			switch stringOf(attr) {
 			case "AXValue":
 				// Nor is the value of anything read-only (aria-readonly),
-				// as Core-AAM maps it.
-				if el.node.States&driver.AccessReadOnly != 0 {
+				// disabled, or without ActionSetValue settable.
+				if el.node.States&(driver.AccessReadOnly|driver.AccessDisabled) != 0 {
 					return false
 				}
-				return !textual(el.node.Role) || el.node.Actions&driver.ActionSetValue != 0
+				return (textual(el.node.Role) || el.node.Role.Ranged()) && el.node.Actions&driver.ActionSetValue != 0
 			case "AXSelectedText":
 				return textual(el.node.Role) && el.node.Actions&driver.ActionSetValue != 0
 			case "AXFocused":
@@ -1682,7 +1682,8 @@ func registerAccessClass() {
 			if el == nil || !secret(el.node) || el.s.updating {
 				sendSuper(self, "EtchAccessibilityElement", cmd, uintptr(value))
 			}
-			if el != nil && (textual(el.node.Role) || (el.node.Role.Ranged() && el.node.Actions&driver.ActionSetValue != 0)) {
+			if el != nil && el.node.States&(driver.AccessReadOnly|driver.AccessDisabled) == 0 &&
+				(textual(el.node.Role) || el.node.Role.Ranged()) && el.node.Actions&driver.ActionSetValue != 0 {
 				var valStr string
 				if value != 0 {
 					if sendBool(value, "isKindOfClass:", uintptr(class("NSNumber"))) {

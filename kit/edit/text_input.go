@@ -81,8 +81,11 @@ type textFieldCtrl struct {
 	dragActive     bool
 	dragMode       dragSelectMode
 	dragAnchorOrig input.TextRange
-	lastWrapW      float32
-	onLayoutChange func()
+	lastWrapW       float32
+	lastTextScale   float32
+	lastBuildScale  float32
+	lastBuildAccess bool
+	onLayoutChange  func()
 }
 
 func newTextFieldCtrl(initial string) *textFieldCtrl {
@@ -526,19 +529,29 @@ func TextInput(c *ui.Ctx, value *ui.State[string], opts ...TextInputOpts) ui.Han
 	buf.OnChange = o.OnChange
 	buf.BindState(value)
 
-	if o.Style.Size > 0 {
-		buf.lineHeight = max(o.Style.Size*1.25, 14)
-		buf.charAdvance = max(o.Style.Size*0.55, 6)
+	scaledStyle := o.Style
+	textScale := float32(1)
+	if c != nil {
+		textScale = c.TextScale()
 	}
+	if textScale != 1 {
+		base := scaledStyle.Size
+		if base <= 0 {
+			base = 14
+		}
+		scaledStyle.Size = base * textScale
+	}
+	effSize := scaledStyle.FontSize()
+	buf.lineHeight = max(effSize*1.25, 14)
+	buf.charAdvance = max(effSize*0.55, 6)
 
 	var shaper func(string) *text.Layout
 	if c != nil && c.Runtime() != nil && c.Runtime().Text != nil {
 		ts := c.Runtime().Text
-		style := o.Style
 		shaper = func(disp string) *text.Layout {
 			return ts.Layout(text.Params{
 				Text:       disp,
-				Style:      style,
+				Style:      scaledStyle,
 				NoWrap:     true,
 				KeepSpaces: true,
 				RTL:        isRTL,
@@ -683,7 +696,8 @@ func TextInput(c *ui.Ctx, value *ui.State[string], opts ...TextInputOpts) ui.Han
 		Access(buildTextAccess(accessCfg)).
 		Body(func() {
 			fieldKey := h.Key()
-			ui.Scope(c, func(c *ui.Ctx) {
+			envDirty := ctrl.lastBuildScale != textScale || ctrl.lastBuildAccess != ctrl.accessOn
+			ui.ScopeWhen(c, envDirty, func(c *ui.Ctx) {
 				if value != nil {
 					_ = value.Get(c)
 				}
@@ -694,6 +708,8 @@ func TextInput(c *ui.Ctx, value *ui.State[string], opts ...TextInputOpts) ui.Han
 				}
 				ctrl.ensureSingleLineCaretVisible()
 				ctrl.accessOn = c.Env().AccessibilityOn
+				ctrl.lastBuildScale = textScale
+				ctrl.lastBuildAccess = ctrl.accessOn
 				cfg := accessCfg
 				if ctrl.accessOn && ctrl.hasRootBounds {
 					cfg.lineBoxes = buf.LineBoxes(ctrl.rootBounds.X, ctrl.rootBounds.Y)

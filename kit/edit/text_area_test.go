@@ -6,6 +6,7 @@ import (
 
 	"github.com/ekesti/etch/gfx/text"
 	"github.com/ekesti/etch/kit/edit"
+	"github.com/ekesti/etch/rt/engine"
 	"github.com/ekesti/etch/sys/input"
 	"github.com/ekesti/etch/ui"
 	"github.com/ekesti/etch/ui/uitest"
@@ -172,5 +173,66 @@ func TestTextAreaPointerTripleClickLineSelectAndScroll(t *testing.T) {
 	}
 	if taNode == nil || len(taNode.LineBoxes) < 2 {
 		t.Fatalf("expected TextArea LineBoxes >= 2, got %+v", taNode)
+	}
+}
+
+func TestTextAreaTextScaleAndAccessToggleSync(t *testing.T) {
+	t.Parallel()
+	val := ui.NewState("alpha beta\ngamma delta")
+	var lastRender edit.TextAreaRenderState
+
+	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+		edit.TextArea(c.KeyStr("ta-scale"), val, edit.TextAreaOpts{
+			Style: text.Style{Size: 14},
+			Label: "ScaledNotes",
+			Render: func(c *ui.Ctx, st edit.TextAreaRenderState) {
+				lastRender = st
+				ui.Text(c, st.DisplayText, text.Style{Size: 14})
+			},
+		}).Size(ui.Px(220), ui.Px(120)).PadAll(6)
+	}, uitest.TestViewOptions{Width: 260, Height: 160, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatalf("NewTestView: %v", err)
+	}
+	defer tv.Close()
+	tv.StepFrame(0)
+	baseCaretH := lastRender.CaretRect.H
+	if baseCaretH <= 0 {
+		t.Fatalf("expected positive base CaretRect.H, got %v", baseCaretH)
+	}
+
+	// Typing while AT is OFF leaves AccessTree nil and keeps CaretRect unscaled.
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 20, Y: 20, Button: 0})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 20, Y: 20, Button: 0})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.TextInput, Text: "x"})
+	tv.StepFrame(16 * time.Millisecond)
+	if tree, _ := tv.Harness.AccessTree(); tree != nil {
+		t.Fatalf("expected nil AccessTree while AT is off, got %+v", tree)
+	}
+
+	// Changing TextScale to 1.5x updates CaretRect height and triggers LineBoxes when AT turns ON.
+	ts15 := 1.5
+	tv.View.Surface().SetEnvOverride(engine.EnvOverride{TextScale: &ts15})
+	tv.Harness.SetAccessibility(true)
+	tv.StepFrame(16 * time.Millisecond)
+	if lastRender.CaretRect.H <= baseCaretH*1.3 {
+		t.Fatalf("expected CaretRect.H to scale with TextScale=1.5: base=%.2f scaled=%.2f", baseCaretH, lastRender.CaretRect.H)
+	}
+	tree, _ := tv.Harness.AccessTree()
+	if tree == nil {
+		t.Fatal("expected non-nil AccessTree after SetAccessibility(true)")
+	}
+	var taNode *input.AccessNode
+	for i := range tree.Nodes {
+		if tree.Nodes[i].Role == input.RoleTextField && tree.Nodes[i].Label == "ScaledNotes" {
+			taNode = &tree.Nodes[i]
+			break
+		}
+	}
+	if taNode == nil || len(taNode.LineBoxes) < 2 {
+		t.Fatalf("expected scaled TextArea LineBoxes >= 2, got %+v", taNode)
+	}
+	if taNode.LineBoxes[0].Bounds.H <= baseCaretH*1.3 {
+		t.Fatalf("expected AX LineBox[0].Bounds.H scaled >= %.2f, got %.2f", baseCaretH*1.3, taNode.LineBoxes[0].Bounds.H)
 	}
 }
