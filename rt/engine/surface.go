@@ -159,6 +159,7 @@ type Surface struct {
 	drawableWaitPosted atomic.Bool
 	inRenderFrame      atomic.Bool
 	dirtyBits          atomic.Uint32
+	nextFrameDirty     atomic.Uint32
 	wakeReason         atomic.Uint32
 	lastWake           atomic.Uint32
 	resTier             atomic.Uint32

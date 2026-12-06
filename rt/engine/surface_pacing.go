@@ -25,8 +25,30 @@ func (s *Surface) Post(fn func()) bool {
 }
 
 // MarkDirty marks scoped dirty bits on s thread-safely and schedules one frame if needed.
+// MarkDirty marks scope bits dirty and schedules a frame on the main thread when
+// idle. While a frame is actively rendering, use RequestNextFrame for work that
+// must survive the current frame's post-commit dirty drain.
 func (s *Surface) MarkDirty(scope input.DirtyScope) {
 	s.markDirtyWithWake(scope, probe.WakeDirty, false)
+}
+
+// RequestNextFrame queues dirty scope bits for the next frame without being
+// cleared by the active frame's post-commit dirty drain.
+func (s *Surface) RequestNextFrame(scope input.DirtyScope) {
+	if s == nil || scope == content.DirtyNone || s.detached.Load() {
+		return
+	}
+	if !s.inRenderFrame.Load() {
+		s.MarkDirty(scope)
+		return
+	}
+	for {
+		old := s.nextFrameDirty.Load()
+		next := old | uint32(scope)
+		if next == old || s.nextFrameDirty.CompareAndSwap(old, next) {
+			break
+		}
+	}
 }
 
 func (s *Surface) markDirtyOnMain(scope content.DirtyScope, reason probe.WakeReason) {
@@ -120,7 +142,7 @@ func (s *Surface) NeedsFrame() bool {
 	if s == nil || s.detached.Load() {
 		return false
 	}
-	return s.frameRequested.Load() || s.hasDirty() || s.activeMotionCountL1() > 0
+	return s.frameRequested.Load() || s.hasDirty() || s.nextFrameDirty.Load() != 0 || s.activeMotionCountL1() > 0
 }
 
 func (s *Surface) requestFrameOnMain(reason probe.WakeReason) {

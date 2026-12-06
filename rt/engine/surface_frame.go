@@ -305,6 +305,9 @@ func (s *Surface) renderFrame(ev driver.SurfaceEvent) driver.EventOutcome {
 		s.scheduleResidencyTimer(nextCheck)
 	}
 
+	if next := s.nextFrameDirty.Swap(0); next != 0 {
+		s.restoreDirty(content.DirtyScope(next))
+	}
 	s.inRenderFrame.Store(false)
 	if motionActive || overlayFading {
 		s.requestFrameOnMain(probe.WakeMotion)

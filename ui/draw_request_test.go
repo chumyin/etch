@@ -92,3 +92,44 @@ func TestRequestFrameAndRequestDrawAreThreadSafe(t *testing.T) {
 	close(stop)
 	wg.Wait()
 }
+
+func TestRequestDrawInsideDrawCallbackAnimatesWithoutMotionTracks(t *testing.T) {
+	builds := 0
+	draws := 0
+	var contentKey ui.NodeKey
+	var view *ui.View
+
+	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+		builds++
+		view = c.View()
+		ui.Box(c.KeyStr("root")).Fill().Body(func() {
+			b := ui.Box(c.KeyStr("content")).Fill().Draw(func(p *paint.Painter, bounds geom.RectF) {
+				draws++
+				p.FillRect(bounds, paint.RGBA(1, 1, 1, 1))
+				if draws < 5 {
+					view.RequestDraw(contentKey)
+				}
+			})
+			contentKey = b.Key()
+		})
+	}, uitest.TestViewOptions{Width: 100, Height: 80, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tv.Close()
+
+	tv.StepFrame(0)
+	b0 := builds
+	for range 4 {
+		tv.StepFrame(16 * time.Millisecond)
+	}
+	if builds != b0 {
+		t.Fatalf("builds = %d -> %d, want 0 rebuilds during RequestDraw animation", b0, builds)
+	}
+	if draws != 5 {
+		t.Fatalf("draws = %d, want 5", draws)
+	}
+	if tv.FramePending() {
+		t.Fatal("expected FramePending() == false after final non-requesting Draw")
+	}
+}

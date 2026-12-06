@@ -244,7 +244,7 @@ func (v *View) drainAsyncDrawRequests() {
 	v.asyncDrawReqKeys = nil
 	v.frameReqMu.Unlock()
 	for _, k := range keys {
-		v.markKeyDrawDirty(k)
+		v.markKeyDrawDirty(k, false)
 	}
 }
 
@@ -266,7 +266,7 @@ func (v *View) flushFrameRequests() {
 
 	if len(drawKeys) > 0 && v.surf != nil && !v.detached.Load() {
 		for _, k := range drawKeys {
-			v.markKeyDrawDirty(k)
+			v.markKeyDrawDirty(k, true)
 		}
 	}
 	if !wantTree || v.surf == nil || v.detached.Load() {
@@ -275,7 +275,7 @@ func (v *View) flushFrameRequests() {
 	for _, sc := range scopes {
 		v.surf.MarkScopeDirty(uint32(sc))
 	}
-	v.surf.MarkDirty(input.DirtyTree)
+	v.surf.RequestNextFrame(input.DirtyTree)
 }
 
 func (v *View) tryScopeLocalCommit() bool {

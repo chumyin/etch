@@ -300,7 +300,7 @@ func (c *Ctx) RequestDraw(key NodeKey) {
 	c.v.RequestDraw(key)
 }
 
-func (v *View) markKeyDrawDirty(key NodeKey) {
+func (v *View) markKeyDrawDirty(key NodeKey, nextFrame bool) {
 	if v == nil || key == 0 || v.keyToNode == nil {
 		return
 	}
@@ -319,6 +319,10 @@ func (v *View) markKeyDrawDirty(key NodeKey) {
 	v.drawNodes[v.nodeHooks[hkIdx].drawIdx].dirty = true
 	v.markNodeDirty(id, nodeDirtyCommit)
 	if v.surf != nil {
-		v.surf.MarkDirty(input.DirtyPaint)
+		if nextFrame {
+			v.surf.RequestNextFrame(input.DirtyPaint)
+		} else {
+			v.surf.MarkDirty(input.DirtyPaint)
+		}
 	}
 }
