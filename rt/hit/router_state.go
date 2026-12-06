@@ -120,7 +120,7 @@ func (r *Router) handlePointerDown(ev input.SurfaceEvent, idx *Index, plan *scen
 		} else {
 			r.capturedNode = 0
 		}
-		if reg.Flags&FlagFocusable != 0 {
+		if reg.Flags&FlagFocusable != 0 && reg.Flags&FlagPreserveFocus == 0 {
 			if r.SetFocus(reg.NodeID, reg.Look, tbl, mot) {
 				res.FocusChanged = true
 			}

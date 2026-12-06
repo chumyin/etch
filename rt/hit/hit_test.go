@@ -951,6 +951,7 @@ func TestRouterPolicyDelegationFlagPreserveFocusAndDragSlop(t *testing.T) {
 	idx := NewIndex()
 	idx.Add(Region{NodeID: 1, Bounds: geom.RectF{X: 10, Y: 10, W: 80, H: 40}, Flags: FlagFocusable | FlagPressable | FlagOpaque})
 	idx.Add(Region{NodeID: 2, Bounds: geom.RectF{X: 100, Y: 10, W: 80, H: 40}, Flags: FlagPressable | FlagPreserveFocus | FlagOpaque | FlagHoverable})
+	idx.Add(Region{NodeID: 4, Bounds: geom.RectF{X: 100, Y: 60, W: 80, H: 40}, Flags: FlagFocusable | FlagPressable | FlagPreserveFocus | FlagOpaque | FlagHoverable})
 	idx.Add(Region{NodeID: 3, Bounds: geom.RectF{X: 200, Y: 10, W: 80, H: 40}, Flags: FlagDraggable | FlagOpaque})
 
 	r := NewRouter()
@@ -967,6 +968,13 @@ func TestRouterPolicyDelegationFlagPreserveFocusAndDragSlop(t *testing.T) {
 		t.Fatalf("expected FlagPreserveFocus to preserve focus on node 1, focused=%d res=%+v", r.Focused(), res)
 	}
 	r.HandleEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 110, Y: 20, Button: 0}, idx, plan, vp, nil, nil)
+
+	// Clicking a keyboard-focusable + FlagPreserveFocus toolbar button (node 4) must not steal focus on PointerDown.
+	res = r.HandleEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 110, Y: 70, Button: 0}, idx, plan, vp, nil, nil)
+	if res.FocusChanged || r.Focused() != 1 {
+		t.Fatalf("expected FlagFocusable|FlagPreserveFocus not to steal focus from node 1, focused=%d res=%+v", r.Focused(), res)
+	}
+	r.HandleEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 110, Y: 70, Button: 0}, idx, plan, vp, nil, nil)
 
 	// Under NoAutoFocusClear + NoAutoModalDismiss + NoPressCapture + tight DragSlop(2.0):
 	r.SetPolicy(RouterPolicy{

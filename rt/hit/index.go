@@ -31,7 +31,7 @@ const (
 	FlagPassThrough
 	// FlagScrollable marks a Region as a PointerScroll target/container.
 	FlagScrollable
-	// FlagPreserveFocus prevents PointerDown on a non-focusable Region from auto-clearing Focus.
+	// FlagPreserveFocus prevents PointerDown from changing focus (neither clearing existing focus nor stealing focus onto a keyboard-focusable node).
 	FlagPreserveFocus
 	// FlagDropTarget marks a Region as a drag-and-drop target without making it draggable.
 	FlagDropTarget
