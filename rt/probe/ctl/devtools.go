@@ -18,6 +18,9 @@ const (
 	CmdTasks        = "tasks"
 	CmdCallsites    = "callsites"
 	CmdWarnings     = "warnings"
+	CmdScreenshot   = "screenshot"
+	CmdChain        = "chain"
+	CmdRule         = "rule"
 )
 
 // MountMode selects how the DevTools workbench is mounted.
@@ -46,6 +49,9 @@ type Capabilities struct {
 	ExplainPixel  bool     `json:"explain_pixel"`
 	StateVault    bool     `json:"state_vault"`
 	L1State       bool     `json:"l1_state,omitempty"`
+	Screenshot    bool     `json:"screenshot,omitempty"`
+	Chain         bool     `json:"chain,omitempty"`
+	Rules         bool     `json:"rules,omitempty"`
 	Commands      []string `json:"commands,omitempty"`
 }
 

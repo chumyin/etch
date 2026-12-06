@@ -33,6 +33,7 @@ var (
 	regNextID   uint64
 	regCommands map[string][]registeredCmd
 	regHooks    []registeredHook
+	regBounds   []registeredBoundsLookup
 
 	activeMu     sync.Mutex
 	activeServer atomic.Pointer[Server]
@@ -42,6 +43,7 @@ var builtinCommandNames = []string{
 	"buckets",
 	"capabilities",
 	"capture",
+	CmdChain,
 	"commands",
 	"frames",
 	"jank",
@@ -52,6 +54,7 @@ var builtinCommandNames = []string{
 	"quit",
 	"release",
 	"reset",
+	CmdRule,
 	"scopes",
 	"spans",
 	"status",
@@ -163,6 +166,64 @@ func registerCommandEntry(name string, entry registeredCmd) func() {
 			regMu.Unlock()
 		})
 	}
+}
+
+// NodeBoundsLookup resolves a retained UI node's viewport DIP bounds by NodeID.
+type NodeBoundsLookup func(id uint64) (Rect, bool, error)
+
+type registeredBoundsLookup struct {
+	id uint64
+	fn NodeBoundsLookup
+}
+
+// RegisterNodeBoundsLookup registers an O(1) node bounds resolver for screenshot --node
+// on standalone ctl servers, returning an idempotent unregister function.
+func RegisterNodeBoundsLookup(fn NodeBoundsLookup) func() {
+	if fn == nil {
+		return func() {}
+	}
+	regMu.Lock()
+	regNextID++
+	id := regNextID
+	regBounds = append(regBounds, registeredBoundsLookup{id: id, fn: fn})
+	regMu.Unlock()
+
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			regMu.Lock()
+			for i := range regBounds {
+				if regBounds[i].id == id {
+					regBounds = slices.Delete(regBounds, i, i+1)
+					break
+				}
+			}
+			regMu.Unlock()
+		})
+	}
+}
+
+// ResolveNodeBounds resolves node bounds using registered standalone UI lookups.
+func ResolveNodeBounds(id uint64) (Rect, bool, error) {
+	regMu.RLock()
+	fns := make([]NodeBoundsLookup, len(regBounds))
+	for i := range regBounds {
+		fns[i] = regBounds[len(regBounds)-1-i].fn
+	}
+	regMu.RUnlock()
+	for _, fn := range fns {
+		if fn == nil {
+			continue
+		}
+		rect, ok, err := fn(id)
+		if err != nil {
+			return Rect{}, false, err
+		}
+		if ok {
+			return rect, true, nil
+		}
+	}
+	return Rect{}, false, nil
 }
 
 // RegisterHooks registers dynamic RuntimeInfo / SnapshotMemory hooks used by the
