@@ -534,6 +534,11 @@ func TestIdleZeroWakeupsAtRest(t *testing.T) {
 	for range 5 {
 		tv.StepFrame(16 * time.Millisecond)
 	}
+	waitCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	if err := tv.View.WaitTasks(waitCtx); err != nil {
+		t.Fatalf("WaitTasks: %v", err)
+	}
 
 	tv.Harness.Surface.SetResidency(gpu.ResidencyTier1B)
 	tv.StepFrame(16 * time.Millisecond)
