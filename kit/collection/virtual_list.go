@@ -1,6 +1,7 @@
 package collection
 
 import (
+	"fmt"
 	"math"
 
 	"github.com/ekesti/etch/gfx/geom"
@@ -13,21 +14,24 @@ import (
 // Only slots whose logical row index or Version changes during scrolling rebuild;
 // stationary slots and sub-pixel scroll offsets execute with zero Go allocations.
 type VirtualListOpts struct {
-	Scroll         *ui.ScrollState
-	ItemCount      int
-	RowHeight      float32
-	ViewportHeight float32
-	Overscan       int
-	Version        uint64
-	Container      func(*ui.Ctx) ui.Handle
-	Render         func(c *ui.Ctx, slot *ui.Handle, rowIndex int, topY float32)
-	RenderRow      func(c *ui.Ctx, h ui.Handle, rowIndex int)
-	Selection      *focus.SelectionModel[int]
-	OnActivate     func(rowIndex int)
-	Label          string
-	Description    string
-	TestID         string
-	AccessChild    func(index int) input.AccessNode
+	Scroll              *ui.ScrollState
+	ItemCount           int
+	RowHeight           float32
+	ViewportHeight      float32
+	Overscan            int
+	Version             uint64
+	Container           func(*ui.Ctx) ui.Handle
+	Render              func(c *ui.Ctx, slot *ui.Handle, rowIndex int, topY float32)
+	RenderRow           func(c *ui.Ctx, h ui.Handle, rowIndex int)
+	RenderDropIndicator func(c *ui.Ctx, h ui.Handle, insertBefore int)
+	Selection           *focus.SelectionModel[int]
+	OnActivate          func(rowIndex int)
+	OnReorder           func(fromIndex, toIndex int)
+	RowLabel            func(rowIndex int) string
+	Label               string
+	Description         string
+	TestID              string
+	AccessChild         func(index int) input.AccessNode
 }
 
 type virtualListPool struct {
@@ -53,14 +57,23 @@ type virtualListPool struct {
 	selection    *focus.SelectionModel[int]
 	onActivate   func(int)
 	containerKey ui.NodeKey
+	dragPressed  bool
+	dragActive    bool
+	dragFrom      int
+	dragStartWY   float32
+	dragDropIdx   *ui.State[int]
+	suppressClick bool
+	vpOriginY     float32
 }
 
 func newVirtualListPool(poolSize int, scroll *ui.ScrollState) *virtualListPool {
 	p := &virtualListPool{
-		scroll:    scroll,
-		vpRev:     ui.NewState(0),
-		activeIdx: -1,
-		anchorIdx: -1,
+		scroll:      scroll,
+		vpRev:       ui.NewState(0),
+		activeIdx:   -1,
+		anchorIdx:   -1,
+		dragFrom:    -1,
+		dragDropIdx: ui.NewState(-1),
 	}
 	p.axProvider = &virtualListAccessProvider{pool: p}
 	p.ensureSize(poolSize)
@@ -365,6 +378,9 @@ func VirtualList(c *ui.Ctx, opts VirtualListOpts) ui.Handle {
 
 		root = root.
 			Clip(ui.ClipRect).
+			OnLayout(func(bounds, _ geom.RectF) {
+				pool.vpOriginY = float32(bounds.Y)
+			}).
 			ScrollState(scroll, ui.ScrollOpts{
 				Axes: ui.ScrollVertical,
 				OnOffset: func(_, sy float32) {
@@ -384,7 +400,7 @@ func VirtualList(c *ui.Ctx, opts VirtualListOpts) ui.Handle {
 			root = root.AccessVirtual(pool.axProvider)
 		}
 
-		if opts.Selection != nil {
+		if opts.Selection != nil || opts.OnReorder != nil {
 			root = root.
 				Focusable().
 				OnKeyDown(func(ev *ui.InputEvent) {
@@ -393,15 +409,48 @@ func VirtualList(c *ui.Ctx, opts VirtualListOpts) ui.Handle {
 					}
 					cur := pool.activeIdx
 					if cur < 0 || cur >= pool.count {
-						if first, ok := opts.Selection.First(); ok && first >= 0 && first < pool.count {
-							cur = first
+						if opts.Selection != nil {
+							if first, ok := opts.Selection.First(); ok && first >= 0 && first < pool.count {
+								cur = first
+							} else {
+								cur = 0
+							}
 						} else {
 							cur = 0
 						}
 					}
 					pageStep := max(int(pool.vpH/pool.itemH), 1)
 					shift := ev.Mods&input.ModShift != 0
+					alt := ev.Mods&input.ModAlt != 0
 					cmd := ev.Mods&(input.ModCtrl|input.ModSuper) != 0
+
+					if alt && opts.OnReorder != nil && (ev.Key == input.KeyUp || ev.Key == input.KeyDown) {
+						target := cur - 1
+						if ev.Key == input.KeyDown {
+							target = cur + 1
+						}
+						if target >= 0 && target < pool.count {
+							opts.OnReorder(cur, target)
+							pool.activeIdx = target
+							if opts.Selection != nil {
+								opts.Selection.Select(target)
+							}
+							pool.scrollRowIntoView(target)
+							lbl := fmt.Sprintf("Item %d", cur+1)
+							if opts.RowLabel != nil {
+								if l := opts.RowLabel(target); l != "" {
+									lbl = l
+								}
+							}
+							c.Announce(fmt.Sprintf("Moved %s to position %d of %d", lbl, target+1, pool.count))
+						}
+						ev.StopPropagation()
+						return
+					}
+
+					if opts.Selection == nil {
+						return
+					}
 
 					moveTo := func(nxt int) {
 						nxt = max(0, min(nxt, pool.count-1))
@@ -519,7 +568,7 @@ func VirtualList(c *ui.Ctx, opts VirtualListOpts) ui.Handle {
 							topY := float32(idx) * opts.RowHeight
 							if opts.Render != nil {
 								rowH := ui.Box(c.KeyStr("row")).Size(ui.Fill, ui.Fill)
-								if opts.Selection != nil || opts.OnActivate != nil {
+								if opts.Selection != nil || opts.OnActivate != nil || opts.OnReorder != nil {
 									rowH = wireVirtualListRowInteraction(c, rowH, idx, pool, opts)
 								}
 								opts.Render(c, &rowH, idx, topY)
@@ -527,13 +576,23 @@ func VirtualList(c *ui.Ctx, opts VirtualListOpts) ui.Handle {
 							}
 							if opts.RenderRow != nil {
 								rowH := ui.Row(c.KeyStr("row")).Size(ui.Fill, ui.Fill)
-								if opts.Selection != nil || opts.OnActivate != nil {
+								if opts.Selection != nil || opts.OnActivate != nil || opts.OnReorder != nil {
 									rowH = wireVirtualListRowInteraction(c, rowH, idx, pool, opts)
 								}
 								opts.RenderRow(c, rowH, idx)
 							}
 						})
 					})
+				}
+				if dropIdx := pool.dragDropIdx.Get(c); opts.OnReorder != nil && dropIdx >= 0 && dropIdx < pool.count {
+					ind := ui.Box(c.KeyStr("drop-indicator")).
+						Float().
+						Pos(0, float32(dropIdx)*opts.RowHeight).
+						Size(ui.Fill, ui.Px(2)).
+						PassThrough()
+					if opts.RenderDropIndicator != nil {
+						opts.RenderDropIndicator(c, ind, dropIdx)
+					}
 				}
 			})
 		})
@@ -549,7 +608,108 @@ func wireVirtualListRowInteraction(
 	pool *virtualListPool,
 	opts VirtualListOpts,
 ) ui.Handle {
+	if opts.OnReorder != nil {
+		h = h.Input(ui.Input{
+			Opaque: true,
+			OnPointerDown: func(ev *ui.InputEvent) {
+				if ev.Button != 0 {
+					return
+				}
+				pool.dragPressed = true
+				pool.dragActive = false
+				pool.dragFrom = idx
+				pool.dragStartWY = ev.WindowY
+				ev.SetCapture()
+			},
+			OnPointerMove: func(ev *ui.InputEvent) {
+				if !pool.dragPressed || pool.dragFrom < 0 {
+					return
+				}
+				if !pool.dragActive {
+					dy := ev.WindowY - pool.dragStartWY
+					if dy < 0 {
+						dy = -dy
+					}
+					if dy < 4 {
+						return
+					}
+					pool.dragActive = true
+				}
+				localY := ev.WindowY - pool.vpOriginY
+				if pool.scroll != nil && pool.itemH > 0 {
+					sx, sy := pool.scroll.Offset()
+					totalH := float32(pool.count) * pool.itemH
+					maxSY := max(totalH-pool.vpH, 0)
+					if localY < pool.itemH && sy > 0 {
+						nextSY := max(sy-pool.itemH*0.5, 0)
+						pool.scroll.ScrollTo(sx, nextSY)
+						pool.sync(nextSY, false)
+					} else if localY > pool.vpH-pool.itemH && sy < maxSY {
+						nextSY := min(sy+pool.itemH*0.5, maxSY)
+						pool.scroll.ScrollTo(sx, nextSY)
+						pool.sync(nextSY, false)
+					}
+				}
+				_, sy := pool.scroll.Offset()
+				contentY := localY + sy
+				target := int(contentY / pool.itemH)
+				if target < 0 {
+					target = 0
+				} else if target >= pool.count {
+					target = pool.count - 1
+				}
+				if pool.dragDropIdx.Peek() != target {
+					pool.dragDropIdx.Set(target)
+				}
+			},
+			OnPointerUp: func(ev *ui.InputEvent) {
+				if !pool.dragPressed {
+					return
+				}
+				wasDrag := pool.dragActive
+				from := pool.dragFrom
+				to := pool.dragDropIdx.Peek()
+				pool.dragPressed = false
+				pool.dragActive = false
+				pool.dragFrom = -1
+				pool.dragDropIdx.Set(-1)
+				ev.ReleaseCapture()
+				if wasDrag {
+					pool.suppressClick = true
+				}
+				if wasDrag && from >= 0 && to >= 0 && from != to && from < pool.count && to < pool.count {
+					opts.OnReorder(from, to)
+					pool.activeIdx = to
+					if opts.Selection != nil {
+						opts.Selection.Select(to)
+					}
+					lbl := fmt.Sprintf("Item %d", from+1)
+					if opts.RowLabel != nil {
+						if l := opts.RowLabel(to); l != "" {
+							lbl = l
+						}
+					}
+					c.Announce(fmt.Sprintf("Moved %s to position %d of %d", lbl, to+1, pool.count))
+				}
+			},
+			OnPointerCancel: func(ev *ui.InputEvent) {
+				if pool.dragPressed {
+					pool.dragPressed = false
+					pool.dragActive = false
+					pool.dragFrom = -1
+					pool.dragDropIdx.Set(-1)
+					if ev != nil {
+						ev.ReleaseCapture()
+					}
+				}
+			},
+		})
+	}
 	return h.OnClick(func(ev *ui.InputEvent) {
+		if pool.suppressClick {
+			pool.suppressClick = false
+			return
+		}
 		pool.activeIdx = idx
 		if opts.Selection != nil {
 			switch {

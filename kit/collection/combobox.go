@@ -35,6 +35,7 @@ type ComboboxOpts[T any] struct {
 	Disabled         bool
 	ReadOnly         bool
 	Invalid          bool
+	Inline           bool
 	OpenOnFocus      bool
 	AllowCustomValue bool
 	ClearOnEscape    bool
@@ -125,7 +126,7 @@ func Combobox[T comparable](
 
 		curVal := valState.Get(c)
 		curQuery := qState.Get(c)
-		isOpen := ctrl.open.Get(c)
+		isOpen := o.Inline || ctrl.open.Get(c)
 		curHilite := ctrl.hilite.Get(c)
 		hasVal := indexOfItem(items, curVal) >= 0
 
@@ -300,7 +301,11 @@ func Combobox[T comparable](
 			}
 		}
 
-		root = ui.Row(c.KeyStr("root")).Disabled(o.Disabled)
+		if o.Inline {
+			root = ui.Col(c.KeyStr("root")).Disabled(o.Disabled)
+		} else {
+			root = ui.Row(c.KeyStr("root")).Disabled(o.Disabled)
+		}
 
 		var inputKey ui.NodeKey
 		root.Body(func() {
@@ -360,6 +365,9 @@ func Combobox[T comparable](
 				},
 				Render: func(c *ui.Ctx, st edit.TextInputRenderState) {
 					openNow := ctrl.open.Get(c)
+					if o.Inline {
+						openNow = true
+					}
 					st.Handle.Access(buildComboAccess(st, openNow))
 					shown := st.DisplayText
 					if st.Empty {
@@ -371,9 +379,13 @@ func Combobox[T comparable](
 					} else if o.TextColor != nil {
 						th = th.Fg(*o.TextColor)
 					}
+					if o.Inline {
+						st.Handle.W(ui.Fill)
+					} else {
+						st.Handle.Size(ui.Fill, ui.Fill)
+					}
 				},
 			}).
-				Size(ui.Fill, ui.Fill).
 				OnKeyDown(func(ev *ui.InputEvent) {
 					if o.Disabled {
 						return
@@ -383,27 +395,38 @@ func Combobox[T comparable](
 						if o.ReadOnly {
 							return
 						}
-						if !ctrl.open.Peek() {
+						if !(o.Inline || ctrl.open.Peek()) {
 							ctrl.open.Set(true)
 							ctrl.hilite.Set(firstEnabledFiltered())
 						} else {
-							ctrl.hilite.Set(stepFiltered(ctrl.hilite.Peek(), 1))
+							cur := ctrl.hilite.Peek()
+							if o.Inline && cur < 0 {
+								cur = firstEnabledFiltered()
+							}
+							ctrl.hilite.Set(stepFiltered(cur, 1))
 						}
 						ev.StopPropagation()
 					case input.KeyUp:
 						if o.ReadOnly {
 							return
 						}
-						if !ctrl.open.Peek() {
+						if !(o.Inline || ctrl.open.Peek()) {
 							ctrl.open.Set(true)
 							ctrl.hilite.Set(lastEnabledFiltered())
 						} else {
-							ctrl.hilite.Set(stepFiltered(ctrl.hilite.Peek(), -1))
+							cur := ctrl.hilite.Peek()
+							if o.Inline && cur < 0 {
+								cur = lastEnabledFiltered()
+							}
+							ctrl.hilite.Set(stepFiltered(cur, -1))
 						}
 						ev.StopPropagation()
 					case input.KeyEnter:
-						if ctrl.open.Peek() {
+						if o.Inline || ctrl.open.Peek() {
 							hi := ctrl.hilite.Peek()
+							if o.Inline && hi < 0 {
+								hi = firstEnabledFiltered()
+							}
 							if hi >= 0 && hi < len(filtered) && !isItemDisabled(filtered[hi]) {
 								commitFiltered(hi)
 								ev.StopPropagation()
@@ -426,7 +449,7 @@ func Combobox[T comparable](
 							ev.StopPropagation()
 						}
 					case input.KeyEscape:
-						if ctrl.open.Peek() {
+						if !o.Inline && ctrl.open.Peek() {
 							ctrl.open.Set(false)
 							if o.OnDismiss != nil {
 								o.OnDismiss(focus.DismissEscape)
@@ -439,6 +462,103 @@ func Combobox[T comparable](
 					}
 				})
 			_ = inputH
+
+			renderOptionsList := func(optCol ui.Handle, st ui.PresenceState) {
+				if o.RenderContainer != nil {
+					o.RenderContainer(c, optCol, st)
+				}
+				optCol.Body(func() {
+					if renderOption == nil {
+						return
+					}
+					effHilite := curHilite
+					if o.Inline && (effHilite < 0 || effHilite >= len(filtered)) {
+						effHilite = firstEnabledFiltered()
+					}
+					for fi, origIdx := range filtered {
+						fIdx := fi
+						item := items[origIdx]
+						dis := isItemDisabled(origIdx)
+						selected := hasVal && item == curVal
+						highlighted := !dis && fIdx == effHilite
+						lbl := resolveItemLabel(item, o.ItemLabel)
+						var itemTestID string
+						if o.ItemTestID != nil {
+							itemTestID = o.ItemTestID(item)
+						}
+
+						var states input.AccessStates
+						if dis {
+							states |= input.AccessDisabled
+						}
+						states |= input.AccessSelectable
+						if selected {
+							states |= input.AccessSelected | input.AccessChecked
+						}
+						var actions input.AccessActions
+						if !dis {
+							actions = input.ActionPress
+						}
+
+						optH := ui.Row(c.KeyInt(origIdx)).
+							PreserveFocus().
+							Disabled(dis).
+							Access(ui.Access{
+								Role:     input.RoleListItem,
+								Label:    lbl,
+								TestID:   itemTestID,
+								PosInSet: fIdx + 1,
+								SetSize:  len(filtered),
+								States:   states,
+								Actions:  actions,
+								OnAction: func(kind input.AccessActionKind, _ input.SurfaceEvent) bool {
+									if dis || kind != input.AccessPress {
+										return false
+									}
+									commitFiltered(fIdx)
+									return true
+								},
+							}).
+							OnClick(func(*ui.InputEvent) {
+								if !dis {
+									commitFiltered(fIdx)
+								}
+							}).
+							OnHover(func(entered bool) {
+								if entered && !dis {
+									ctrl.hilite.Set(fIdx)
+								}
+							})
+
+						if !dis {
+							optH = optH.Cursor(input.CursorPointer)
+						}
+						renderOption(c, optH, item, ComboboxItemState{
+							Highlighted: highlighted,
+							Selected:    selected,
+							Disabled:    dis,
+							Index:       fIdx,
+							Count:       len(filtered),
+						})
+					}
+				})
+			}
+
+			if o.Inline {
+				optCol := ui.Col(c.KeyStr("options")).
+					Access(ui.Access{
+						Role:   input.RoleList,
+						Label:  o.Label,
+						States: input.AccessVertical,
+					})
+				ctrl.controlsBuf[0] = optCol.Key()
+				renderOptionsList(optCol, ui.PresenceState{
+					Phase:    ui.PresencePresent,
+					Shown:    true,
+					Progress: ui.F(1),
+				})
+				return
+			}
 
 			ui.Presence(c, isOpen, o.Transition, func(c *ui.Ctx, st ui.PresenceState) {
 				p := ui.Portal(c.KeyStr("popup"), ui.PortalOpts{
@@ -470,81 +590,7 @@ func Combobox[T comparable](
 				}
 
 				p.Body(func() {
-					optCol := ui.Col(c.KeyStr("options"))
-					if o.RenderContainer != nil {
-						o.RenderContainer(c, optCol, st)
-					}
-					optCol.Body(func() {
-						if renderOption == nil {
-							return
-						}
-						for fi, origIdx := range filtered {
-							fIdx := fi
-							item := items[origIdx]
-							dis := isItemDisabled(origIdx)
-							selected := hasVal && item == curVal
-							highlighted := !dis && fIdx == curHilite
-							lbl := resolveItemLabel(item, o.ItemLabel)
-							var itemTestID string
-							if o.ItemTestID != nil {
-								itemTestID = o.ItemTestID(item)
-							}
-
-							var states input.AccessStates
-							if dis {
-								states |= input.AccessDisabled
-							}
-							states |= input.AccessSelectable
-							if selected {
-								states |= input.AccessSelected | input.AccessChecked
-							}
-							var actions input.AccessActions
-							if !dis {
-								actions = input.ActionPress
-							}
-
-							optH := ui.Row(c.KeyInt(origIdx)).
-								PreserveFocus().
-								Disabled(dis).
-								Access(ui.Access{
-									Role:     input.RoleListItem,
-									Label:    lbl,
-									TestID:   itemTestID,
-									PosInSet: fIdx + 1,
-									SetSize:  len(filtered),
-									States:   states,
-									Actions:  actions,
-									OnAction: func(kind input.AccessActionKind, _ input.SurfaceEvent) bool {
-										if dis || kind != input.AccessPress {
-											return false
-										}
-										commitFiltered(fIdx)
-										return true
-									},
-								}).
-								OnClick(func(*ui.InputEvent) {
-									if !dis {
-										commitFiltered(fIdx)
-									}
-								}).
-								OnHover(func(entered bool) {
-									if entered && !dis {
-										ctrl.hilite.Set(fIdx)
-									}
-								})
-
-							if !dis {
-								optH = optH.Cursor(input.CursorPointer)
-							}
-							renderOption(c, optH, item, ComboboxItemState{
-								Highlighted: highlighted,
-								Selected:    selected,
-								Disabled:    dis,
-								Index:       fIdx,
-								Count:       len(filtered),
-							})
-						}
-					})
+					renderOptionsList(ui.Col(c.KeyStr("options")), st)
 				})
 			})
 		})

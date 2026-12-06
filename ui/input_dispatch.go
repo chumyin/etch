@@ -587,14 +587,14 @@ func (v *View) onEvent(s *engine.Surface, ev input.SurfaceEvent) input.EventOutc
 func (v *View) defaultKeyTarget(s *engine.Surface) NodeID {
 	topModal := v.topModalPortal()
 	if v.focusedNode != 0 && int(v.focusedNode) < len(v.nodes) && v.nodes[v.focusedNode].isAlive() && v.isNodeVisibleInTree(v.focusedNode) {
-		if topModal == nil || v.isDescendantOrEqual(v.focusedNode, topModal.id) {
+		if topModal == nil || v.isDescendantOrEqual(v.focusedNode, topModal.id) || v.isInModalExemptPortal(v.focusedNode) {
 			return v.focusedNode
 		}
 	}
 	if s != nil && s.Router() != nil && s.Router().Focused() != 0 {
 		fid := NodeID(s.Router().Focused())
 		if int(fid) < len(v.nodes) && v.nodes[fid].isAlive() && v.isNodeVisibleInTree(fid) {
-			if topModal == nil || v.isDescendantOrEqual(fid, topModal.id) {
+			if topModal == nil || v.isDescendantOrEqual(fid, topModal.id) || v.isInModalExemptPortal(fid) {
 				return fid
 			}
 		}

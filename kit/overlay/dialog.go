@@ -7,13 +7,14 @@ import (
 	"github.com/ekesti/etch/ui"
 )
 
-// DialogParts exposes the backdrop, content panel, presence state, and Close
-// callback for Dialog, AlertDialog, and Sheet builders.
+// DialogParts exposes the backdrop, content panel, presence state, and Close /
+// SetInitialFocus callbacks for Dialog, AlertDialog, and Sheet builders.
 type DialogParts struct {
-	Backdrop ui.Handle
-	Panel    ui.Handle
-	Presence ui.PresenceState
-	Close    func()
+	Backdrop        ui.Handle
+	Panel           ui.Handle
+	Presence        ui.PresenceState
+	Close           func()
+	SetInitialFocus func(ui.NodeKey)
 }
 
 // DialogOpts configures a headless Dialog, AlertDialog, or Sheet overlay.
@@ -26,6 +27,7 @@ type DialogOpts struct {
 	DismissOnOutside *bool
 	DismissOnEscape  *bool
 	FocusTrap        *bool
+	InitialFocus     ui.NodeKey
 	ZOrder           int32
 	Transition       motion.TransitionSpec
 	OnDismiss        func(focus.DismissReason)
@@ -209,18 +211,28 @@ func renderDialog(
 					}
 				}
 
-				if (modal || focusTrap) && isOpen && !st.Exiting && !slot.wasOpen {
-					slot.wasOpen = true
-					c.Focus(panelKey)
-				}
-
+				initialFocus := o.InitialFocus
 				if render != nil {
 					render(c, DialogParts{
 						Backdrop: backdrop,
 						Panel:    panel,
 						Presence: st,
 						Close:    func() { dismissWith(focus.DismissProgrammatic) },
+						SetInitialFocus: func(k ui.NodeKey) {
+							if k != 0 {
+								initialFocus = k
+							}
+						},
 					})
+				}
+
+				if (modal || focusTrap || initialFocus != 0) && isOpen && !st.Exiting && !slot.wasOpen {
+					slot.wasOpen = true
+					if initialFocus != 0 {
+						c.Focus(initialFocus)
+					} else {
+						c.Focus(panelKey)
+					}
 				}
 			})
 		})

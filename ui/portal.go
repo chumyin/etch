@@ -14,6 +14,7 @@ import (
 type PortalOpts struct {
 	ZOrder           int32
 	Modal            bool
+	ModalExempt      bool // Remain interactive and AT-visible even while a modal portal is active underneath.
 	DismissOnOutside bool
 	DismissOnEscape  bool
 	FocusTrap        bool
@@ -170,6 +171,22 @@ func (v *View) topModalPortal() *portalEntry {
 	return nil
 }
 
+func (v *View) isInModalExemptPortal(id NodeID) bool {
+	if id == 0 {
+		return false
+	}
+	for i := range v.portalStack {
+		p := &v.portalStack[i]
+		if !p.opts.ModalExempt || !v.isNodeVisibleInTree(p.id) || v.isNodeInExitingPresence(p.id) {
+			continue
+		}
+		if v.isDescendantOrEqual(id, p.id) {
+			return true
+		}
+	}
+	return false
+}
+
 func (v *View) syncPortalModals() {
 	if len(v.portalStack) == 0 || v.surf == nil {
 		return
@@ -260,7 +277,7 @@ func (v *View) maybeDismissTopPortalOutside(ev input.SurfaceEvent, lh hit.Router
 		}
 		inside := target != 0 && v.isDescendantOrEqual(target, p.id)
 		if inside {
-			if p.opts.Modal {
+			if p.opts.Modal || p.opts.ModalExempt {
 				return false
 			}
 			continue

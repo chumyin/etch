@@ -312,6 +312,13 @@ func (v *View) onAccess(s *engine.Surface) {
 		ox := mw - v.nodes[topModal.id].rect[0]
 		oy := mh - v.nodes[topModal.id].rect[1]
 		v.appendAccessSubtree(topModal.id, 0, 0, gen, ox, oy, false)
+		for i := range v.portalStack {
+			pe := v.portalStack[i]
+			if pe.id != topModal.id && pe.opts.ModalExempt && v.isNodeVisibleInTree(pe.id) && !v.isNodeInExitingPresence(pe.id) {
+				px, py := v.nodeWorldOrigin(pe.id)
+				v.appendAccessSubtree(pe.id, 0, 0, gen, px-v.nodes[pe.id].rect[0], py-v.nodes[pe.id].rect[1], false)
+			}
+		}
 	} else if v.rootNode != 0 && int(v.rootNode) < len(v.nodes) && v.nodes[v.rootNode].isAlive() {
 		v.appendAccessSubtree(v.rootNode, 0, 0, gen, 0, 0, false)
 	}

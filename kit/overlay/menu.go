@@ -3,6 +3,7 @@ package overlay
 import (
 	"time"
 
+	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/kit/focus"
 	"github.com/ekesti/etch/rt/motion"
 	"github.com/ekesti/etch/sys/input"
@@ -66,6 +67,7 @@ type MenuOpts struct {
 
 // ContextMenuOpts configures a headless ContextMenu attached to a target region.
 type ContextMenuOpts struct {
+	Open            *ui.State[bool]
 	ZOrder          int32
 	Transition      motion.TransitionSpec
 	CloseOnSelect   *bool
@@ -75,7 +77,7 @@ type ContextMenuOpts struct {
 	Label           string
 	Description     string
 	TestID          string
-	CtrlClick       bool
+	CtrlClick       *bool // nil defaults to true on macOS (darwin) and false elsewhere
 	OnSelect        func(MenuItem)
 	OnOpenChange    func(bool)
 	OnDismiss       func(focus.DismissReason)
@@ -116,10 +118,17 @@ type menuTriggerSlot struct {
 type menuPanelSlot struct {
 	hilite          *ui.State[int]
 	openSub         *ui.State[int]
+	pendingSubClose *ui.State[bool]
 	roving          *focus.RovingController
 	ta              focus.Typeahead
 	itemKeys        []ui.NodeKey
 	subInitialFocus int
+	hoverSubPanel   bool
+	subRect         geom.RectF
+	hasSubRect      bool
+	lastPtrX        float32
+	lastPtrY        float32
+	hasLastPtr      bool
 }
 
 type menuPanelCfg struct {
@@ -142,6 +151,8 @@ type menuPanelCfg struct {
 	onBarPrev       func()
 	onBarNext       func()
 	onOutsidePortal func()
+	onLayoutBounds  func(geom.RectF)
+	onPanelHover    func(bool)
 	renderItem      func(c *ui.Ctx, h ui.Handle, item MenuItem, st MenuRenderItemState)
 	renderContainer func(c *ui.Ctx, h ui.Handle, st ui.PresenceState)
 	onMountedKey    func(ui.NodeKey)
@@ -381,8 +392,9 @@ func renderMenuPanel(c *ui.Ctx, st ui.PresenceState, cfg menuPanelCfg) {
 	items := flattenMenuItems(cfg.items)
 	slot := ui.Use(c, func() *menuPanelSlot {
 		return &menuPanelSlot{
-			hilite:  ui.NewState(-1),
-			openSub: ui.NewState(-1),
+			hilite:          ui.NewState(-1),
+			openSub:         ui.NewState(-1),
+			pendingSubClose: ui.NewState(false),
 			roving: focus.NewRovingController(focus.RovingOpts{
 				Orientation: focus.Vertical,
 				Loop:        cfg.loop,
@@ -613,7 +625,26 @@ func renderMenuPanel(c *ui.Ctx, st ui.PresenceState, cfg menuPanelCfg) {
 			States: input.AccessVertical,
 		}).
 		OnKeyDown(handleKeyDown).
-		Input(ui.Input{OnTextInput: handleTextInput})
+		OnLayout(func(b, _ geom.RectF) {
+			if cfg.onLayoutBounds != nil {
+				cfg.onLayoutBounds(b)
+			}
+		}).
+		Input(ui.Input{
+			OnTextInput: handleTextInput,
+			OnPointerHover: func(entered bool, _ *ui.InputEvent) {
+				if cfg.onPanelHover != nil {
+					cfg.onPanelHover(entered)
+				}
+			},
+			OnPointerMove: func(ev *ui.InputEvent) {
+				if ev != nil {
+					slot.lastPtrX = ev.WindowX
+					slot.lastPtrY = ev.WindowY
+					slot.hasLastPtr = true
+				}
+			},
+		})
 
 	if cfg.onMountedKey != nil {
 		cfg.onMountedKey(portal.Key())
@@ -625,6 +656,13 @@ func renderMenuPanel(c *ui.Ctx, st ui.PresenceState, cfg menuPanelCfg) {
 	portal.Body(func() {
 		hi := slot.hilite.Get(c)
 		openSub := slot.openSub.Get(c)
+		pendClose := slot.pendingSubClose.Get(c)
+		ui.After(c.KeyStr("sub-intent"), pendClose && openSub >= 0, 220*time.Millisecond, func() {
+			if slot.pendingSubClose.Peek() && !slot.hoverSubPanel {
+				slot.openSub.Set(-1)
+				slot.pendingSubClose.Set(false)
+			}
+		})
 		posInSet := 0
 
 		for i := range items {
@@ -746,15 +784,20 @@ func renderMenuPanel(c *ui.Ctx, st ui.PresenceState, cfg menuPanelCfg) {
 				itemH = itemH.
 					Cursor(input.CursorPointer).
 					Input(ui.Input{
-						OnPointerHover: func(entered bool, _ *ui.InputEvent) {
+						OnPointerHover: func(entered bool, ev *ui.InputEvent) {
 							if entered {
 								slot.hilite.Set(idx)
 								slot.roving.SetActive(idx)
 								c.Focus(itemKey, ui.FocusOpts{Quiet: true, PreventScroll: true})
 								if it.Kind == MenuSubmenu {
+									slot.pendingSubClose.Set(false)
 									slot.openSub.Set(idx)
 								} else if slot.openSub.Peek() != -1 {
-									slot.openSub.Set(-1)
+									if slot.hoverSubPanel || (ev != nil && slot.hasLastPtr && slot.hasSubRect && pointInSafeTriangle(slot.lastPtrX, slot.lastPtrY, ev.WindowX, ev.WindowY, slot.subRect)) {
+										slot.pendingSubClose.Set(true)
+									} else {
+										slot.pendingSubClose.Set(true)
+									}
 								}
 							}
 						},
@@ -803,12 +846,26 @@ func renderMenuPanel(c *ui.Ctx, st ui.PresenceState, cfg menuPanelCfg) {
 						initialFocusDir: &slot.subInitialFocus,
 						onSelect:        cfg.onSelect,
 						onCloseSelf: func(focus.DismissReason) {
+							slot.hoverSubPanel = false
+							slot.pendingSubClose.Set(false)
 							slot.openSub.Set(-1)
 						},
 						onCloseAll: func(reason focus.DismissReason) {
+							slot.hoverSubPanel = false
+							slot.pendingSubClose.Set(false)
 							slot.openSub.Set(-1)
 							if cfg.onCloseAll != nil {
 								cfg.onCloseAll(reason)
+							}
+						},
+						onLayoutBounds: func(b geom.RectF) {
+							slot.subRect = b
+							slot.hasSubRect = b.W > 0 && b.H > 0
+						},
+						onPanelHover: func(entered bool) {
+							slot.hoverSubPanel = entered
+							if entered {
+								slot.pendingSubClose.Set(false)
 							}
 						},
 						renderItem:      cfg.renderItem,
@@ -818,4 +875,25 @@ func renderMenuPanel(c *ui.Ctx, st ui.PresenceState, cfg menuPanelCfg) {
 			}
 		}
 	})
+}
+
+func pointInSafeTriangle(ax, ay, px, py float32, rect geom.RectF) bool {
+	if rect.W <= 0 || rect.H <= 0 {
+		return false
+	}
+	edgeX := float32(rect.X)
+	if float32(rect.X)+float32(rect.W) <= ax {
+		edgeX = float32(rect.X) + float32(rect.W)
+	}
+	bx, by := edgeX, float32(rect.Y)
+	cx, cy := edgeX, float32(rect.Y)+float32(rect.H)
+	sign := func(x1, y1, x2, y2, x3, y3 float32) float32 {
+		return (x1-x3)*(y2-y3) - (x2-x3)*(y1-y3)
+	}
+	d1 := sign(px, py, ax, ay, bx, by)
+	d2 := sign(px, py, bx, by, cx, cy)
+	d3 := sign(px, py, cx, cy, ax, ay)
+	hasNeg := d1 < 0 || d2 < 0 || d3 < 0
+	hasPos := d1 > 0 || d2 > 0 || d3 > 0
+	return !(hasNeg && hasPos)
 }

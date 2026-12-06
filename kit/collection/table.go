@@ -104,6 +104,8 @@ type TableOpts[T any] struct {
 	Description    string
 	TestID         string
 	OnSort         func(colID string, dir SortDir)
+	OnResize       func(colID string, width float32)
+	OnResizeEnd    func(colID string, width float32)
 	OnRowClick     func(idx int, row T)
 	OnActivate     func(idx int, row T)
 	AccessRow      func(idx int, row T) string
@@ -112,14 +114,17 @@ type TableOpts[T any] struct {
 }
 
 type tableController[T any] struct {
-	fallbackState *TableState
-	resizeActive  bool
-	resizeCol     int
-	resizeStartX  float32
-	resizeStartW  float32
-	anchorRow     int
-	hasAnchor     bool
-	cellKeys      []ui.NodeKey
+	fallbackState   *TableState
+	resizeActive    bool
+	resizeCol       int
+	resizeStartX    float32
+	resizeStartW    float32
+	anchorRow       int
+	hasAnchor       bool
+	cellKeys        []ui.NodeKey
+	mountedCells    map[uint64]ui.NodeKey
+	pendingFocusRow int
+	pendingFocusCol int
 }
 
 func defaultColWidth(w float32) float32 {
@@ -157,8 +162,14 @@ func nextSortDir(curCol string, curDir SortDir, colID string) SortDir {
 	}
 }
 
-func gridCellSalt(cellIdx int) uint64 {
-	return 0x4752494400000000 | uint64(uint32(cellIdx)+1)
+const (
+	gridCellSalt     uint64 = 0x4752494400000000
+	headerCellSalt   uint64 = 0x4844524300000000
+	resizeHandleSalt uint64 = 0x52535A4800000000
+)
+
+func gridCellKey(cellIdx int) uint64 {
+	return gridCellSalt | uint64(uint32(cellIdx)+1)
 }
 
 // Table renders a headless, WAI-ARIA compliant Table (or Grid when GridMode is
@@ -183,7 +194,10 @@ func Table[T any](
 	ui.ScopeWhen(c, true, func(c *ui.Ctx) {
 		ctrl := ui.Use(c, func() *tableController[T] {
 			return &tableController[T]{
-				anchorRow: -1,
+				anchorRow:       -1,
+				mountedCells:    make(map[uint64]ui.NodeKey, 64),
+				pendingFocusRow: -1,
+				pendingFocusCol: -1,
 			}
 		})
 
@@ -309,7 +323,7 @@ func Table[T any](
 								hdrStates |= input.AccessSortDescending
 							}
 
-							hdrH := ui.Row(c.KeyStr("hdr")).
+							hdrH := ui.Row(c.KeyU64(headerCellSalt|uint64(uint32(colIdx)+1))).
 								Size(ui.Fill, ui.Hug).
 								Access(ui.Access{
 									Role:     input.RoleColumnHeader,
@@ -342,11 +356,45 @@ func Table[T any](
 									})
 							}
 
-							resizeH := ui.Box(c.KeyStr("resize"))
+							resizeH := ui.Box(c.KeyU64(resizeHandleSalt | uint64(uint32(colIdx)+1)))
 							if col.Resizable {
+								applyColWidth := func(nw float32, ended bool) {
+									next := slices.Clone(widths)
+									next[colIdx] = nw
+									if st.ColWidths != nil {
+										st.ColWidths.Set(next)
+									}
+									st.BumpVersion()
+									if o.OnResize != nil {
+										o.OnResize(col.ID, nw)
+									}
+									if ended && o.OnResizeEnd != nil {
+										o.OnResizeEnd(col.ID, nw)
+									}
+								}
 								resizeH = resizeH.
 									Size(ui.Px(6), ui.Fill).
+									Focusable().
 									Cursor(input.CursorResizeEW).
+									Access(ui.Access{
+										Role:   input.RoleSplitter,
+										Label:  "Resize " + col.Label,
+										States: input.AccessFocusable | input.AccessVertical,
+									}).
+									OnKeyDown(func(ev *ui.InputEvent) {
+										step := float32(10)
+										if ev.Mods&input.ModShift != 0 {
+											step = 25
+										}
+										switch ev.Key {
+										case input.KeyLeft:
+											applyColWidth(clampColWidth(w-step, col), true)
+											ev.StopPropagation()
+										case input.KeyRight:
+											applyColWidth(clampColWidth(w+step, col), true)
+											ev.StopPropagation()
+										}
+									}).
 									Input(ui.Input{
 										Opaque: true,
 										OnPointerDown: func(ev *ui.InputEvent) {
@@ -365,18 +413,14 @@ func Table[T any](
 												return
 											}
 											dx := ev.WindowX - ctrl.resizeStartX
-											nw := clampColWidth(ctrl.resizeStartW+dx, col)
-											next := slices.Clone(widths)
-											next[colIdx] = nw
-											if st.ColWidths != nil {
-												st.ColWidths.Set(next)
-											}
-											st.BumpVersion()
+											applyColWidth(clampColWidth(ctrl.resizeStartW+dx, col), false)
 										},
 										OnPointerUp: func(ev *ui.InputEvent) {
 											if ctrl.resizeActive && ctrl.resizeCol == colIdx {
+												dx := ev.WindowX - ctrl.resizeStartX
 												ctrl.resizeActive = false
 												ev.ReleaseCapture()
+												applyColWidth(clampColWidth(ctrl.resizeStartW+dx, col), true)
 											}
 										},
 										OnPointerCancel: func(ev *ui.InputEvent) {
@@ -506,12 +550,24 @@ func Table[T any](
 						colIdx := ci
 						col := colVal
 						var cellH ui.Handle
-						if o.GridMode && !virtualized {
+						if o.GridMode {
 							cellID := rowIdx*len(cols) + colIdx
-							cellH = ui.Row(c.KeyU64(gridCellSalt(cellID))).
-								Size(ui.Px(widths[colIdx]), ui.Hug).
-								Focusable()
-							ctrl.cellKeys[cellID] = cellH.Key()
+							if !virtualized {
+								cellH = ui.Row(c.KeyU64(gridCellKey(cellID))).
+									Size(ui.Px(widths[colIdx]), ui.Hug).
+									Focusable()
+								ctrl.cellKeys[cellID] = cellH.Key()
+							} else {
+								cellH = ui.Row(c.KeyInt(colIdx)).
+									Size(ui.Px(widths[colIdx]), ui.Fill).
+									Focusable()
+								ctrl.mountedCells[(uint64(uint32(rowIdx))<<32)|uint64(uint32(colIdx))] = cellH.Key()
+								if ctrl.pendingFocusRow == rowIdx && ctrl.pendingFocusCol == colIdx {
+									ctrl.pendingFocusRow = -1
+									ctrl.pendingFocusCol = -1
+									c.Focus(cellH.Key())
+								}
+							}
 
 							var cellStates input.AccessStates = input.AccessFocusable
 							if selected {
@@ -558,11 +614,35 @@ func Table[T any](
 										}
 									}
 									if moved {
-										tid := nextR*len(cols) + nextC
-										if tid >= 0 && tid < len(ctrl.cellKeys) && ctrl.cellKeys[tid] != 0 {
-											c.Focus(ctrl.cellKeys[tid])
-											ev.StopPropagation()
+										if !virtualized {
+											tid := nextR*len(cols) + nextC
+											if tid >= 0 && tid < len(ctrl.cellKeys) && ctrl.cellKeys[tid] != 0 {
+												c.Focus(ctrl.cellKeys[tid])
+												ev.StopPropagation()
+											}
+											return
 										}
+										if nextR != rowIdx && o.Scroll != nil && o.RowHeight > 0 {
+											_, sy := o.Scroll.Offset()
+											vpH := o.ViewportHeight
+											if vpH <= 0 {
+												_, vpH = o.Scroll.ViewportSize()
+											}
+											rowTop := float32(nextR) * o.RowHeight
+											rowBot := rowTop + o.RowHeight
+											if rowTop < sy {
+												o.Scroll.ScrollTo(0, rowTop)
+											} else if vpH > 0 && rowBot > sy+vpH {
+												o.Scroll.ScrollTo(0, rowBot-vpH)
+											}
+										}
+										if fk, ok := ctrl.mountedCells[(uint64(uint32(nextR))<<32)|uint64(uint32(nextC))]; ok && fk != 0 {
+											c.Focus(fk)
+										} else {
+											ctrl.pendingFocusRow = nextR
+											ctrl.pendingFocusCol = nextC
+										}
+										ev.StopPropagation()
 									}
 								})
 						} else {

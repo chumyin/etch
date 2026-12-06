@@ -222,6 +222,7 @@ func (s *ToastStore) Items(c *ui.Ctx) []ToastItem {
 type ToasterOpts struct {
 	MaxVisible   int
 	ZOrder       int32
+	ModalExempt  *bool // nil defaults to true so toasts stay visible/interactive/AT-exposed over modal dialogs
 	Transition   motion.TransitionSpec
 	PauseOnHover *bool
 	PauseOnFocus *bool
@@ -334,8 +335,14 @@ func Toaster(
 			return
 		}
 
+		modalExempt := boolDefault(o.ModalExempt, true)
+		zOrder := o.ZOrder
+		if modalExempt && zOrder == 0 {
+			zOrder = 10000
+		}
 		p := ui.Portal(c.KeyStr("toaster"), ui.PortalOpts{
-			ZOrder: o.ZOrder,
+			ZOrder:      zOrder,
+			ModalExempt: modalExempt,
 		}).PassThrough()
 
 		switch o.Position {

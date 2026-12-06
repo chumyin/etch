@@ -1,6 +1,7 @@
 package overlay
 
 import (
+	"runtime"
 	"sync/atomic"
 
 	"github.com/ekesti/etch/gfx/geom"
@@ -33,6 +34,11 @@ func ContextMenu(
 	subSide := submenuSideOrDefault(o.SubmenuSide)
 
 	ui.ScopeWhen(c, true, func(c *ui.Ctx) {
+		ctrlClick := runtime.GOOS == "darwin"
+		if o.CtrlClick != nil {
+			ctrlClick = *o.CtrlClick
+		}
+
 		slot := ui.Use(c, func() *contextMenuSlot {
 			return &contextMenuSlot{
 				open: ui.NewState(false),
@@ -40,16 +46,20 @@ func ContextMenu(
 				posY: ui.NewState(float32(0)),
 			}
 		})
+		openState := slot.open
+		if o.Open != nil {
+			openState = o.Open
+		}
 
-		isOpen := slot.open.Get(c)
+		isOpen := openState.Get(c)
 		px := slot.posX.Get(c)
 		py := slot.posY.Get(c)
 
 		setOpen := func(next bool) {
-			if slot.open.Peek() == next {
+			if openState.Peek() == next {
 				return
 			}
-			slot.open.Set(next)
+			openState.Set(next)
 			if o.OnOpenChange != nil {
 				o.OnOpenChange(next)
 			}
@@ -63,7 +73,7 @@ func ContextMenu(
 			} else {
 				slot.pendingFocus = 0
 			}
-			if !slot.open.Peek() {
+			if !openState.Peek() {
 				setOpen(true)
 			}
 		}
@@ -75,9 +85,11 @@ func ContextMenu(
 				slot.targetBounds = bounds
 			}).
 			Access(ui.Access{
-				Role:    input.RoleGroup,
-				Label:   o.Label,
-				Actions: input.ActionShowMenu,
+				Role:        input.RoleGroup,
+				Label:       o.Label,
+				Description: o.Description,
+				TestID:      o.TestID,
+				Actions:     input.ActionShowMenu,
 				OnAction: func(kind input.AccessActionKind, _ input.SurfaceEvent) bool {
 					if kind == input.AccessShowMenu {
 						openAt(float32(slot.targetBounds.X), float32(slot.targetBounds.Y+slot.targetBounds.H), true)
@@ -88,7 +100,7 @@ func ContextMenu(
 			}).
 			Input(ui.Input{
 				OnPointerDown: func(ev *ui.InputEvent) {
-					secondary := ev.Button == 2 || (o.CtrlClick && ev.Button == 0 && ev.Mods&input.ModCtrl != 0)
+					secondary := ev.Button == 2 || (ctrlClick && ev.Button == 0 && ev.Mods&input.ModCtrl != 0)
 					if secondary {
 						openAt(ev.WindowX, ev.WindowY, false)
 						ev.PreventDefault()
@@ -112,7 +124,8 @@ func ContextMenu(
 			Align:       ui.AnchorStart,
 			Offset:      py - float32(slot.targetBounds.Y+slot.targetBounds.H),
 			CrossOffset: px - float32(slot.targetBounds.X),
-			NoFlip:      true,
+			Margin:      8,
+			NoFlip:      false,
 		}
 
 		ui.Presence(c, isOpen, o.Transition, func(c *ui.Ctx, st ui.PresenceState) {
