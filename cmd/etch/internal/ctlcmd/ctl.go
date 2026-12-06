@@ -28,6 +28,8 @@ type ctlCLIOpts struct {
 	maxChildren int
 	filter      string
 	outPath     string
+	timeout     time.Duration
+	timeoutSet  bool
 	interactive bool
 	flat        bool
 	help        bool
@@ -103,6 +105,17 @@ func parseCtlArgs(args []string) (ctlCLIOpts, []string, error) {
 				return opts, nil, err
 			}
 			opts.outPath = v
+		case "timeout":
+			v, err := nextVal()
+			if err != nil {
+				return opts, nil, err
+			}
+			ms, derr := parseDurationMS(v)
+			if derr != nil || ms <= 0 {
+				return opts, nil, fmt.Errorf("invalid --timeout %q", v)
+			}
+			opts.timeout = time.Duration(ms) * time.Millisecond
+			opts.timeoutSet = true
 		case "limit":
 			v, err := nextVal()
 			if err != nil {
@@ -172,16 +185,44 @@ func runWithIO(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	case "cap":
 		sub = ctl.CmdFrameCapture
 		rest[0] = sub
+	case "shot":
+		sub = ctl.CmdScreenshot
+		rest[0] = sub
+	case "when":
+		sub = ctl.CmdRule
+		rewritten := []string{ctl.CmdRule, "add"}
+		if len(rest) > 1 && !strings.HasPrefix(rest[1], "-") && !strings.HasPrefix(strings.TrimSpace(rest[1]), "{") {
+			rewritten = append(rewritten, "--on", rest[1])
+			rewritten = append(rewritten, rest[2:]...)
+		} else {
+			rewritten = append(rewritten, rest[1:]...)
+		}
+		rest = rewritten
 	}
 	if sub == "raw" && len(rest) < 2 {
 		fmt.Fprintln(stderr, "usage: etch ctl raw <command...>")
 		return 2
 	}
 
-	var cmdLine string
+	var (
+		cmdLine    string
+		cmdTimeout time.Duration
+		waitDur    time.Duration
+		hasRuleWt  bool
+	)
 	if sub != "stream" {
 		var uerr error
-		cmdLine, uerr = buildCtlCommand(sub, rest, opts)
+		switch sub {
+		case ctl.CmdScreenshot:
+			cmdLine, uerr = buildScreenshotCommand(rest, opts)
+			cmdTimeout = 15 * time.Second
+		case ctl.CmdChain:
+			cmdLine, cmdTimeout, uerr = buildChainCommand(rest, opts)
+		case ctl.CmdRule:
+			cmdLine, cmdTimeout, waitDur, hasRuleWt, uerr = buildRuleCommand(rest, opts)
+		default:
+			cmdLine, uerr = buildCtlCommand(sub, rest, opts)
+		}
 		if uerr != nil {
 			fmt.Fprintf(stderr, "etch ctl: %v\n", uerr)
 			return 2
@@ -200,6 +241,12 @@ func runWithIO(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return 1
 	}
 	defer cl.Close()
+
+	if opts.timeoutSet {
+		cl.SetCommandTimeout(opts.timeout)
+	} else if cmdTimeout > 0 {
+		cl.SetCommandTimeout(cmdTimeout)
+	}
 
 	st := term.NewStyler(stdout, opts.noColor)
 	width := 0
@@ -237,6 +284,41 @@ func runWithIO(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return 1
 	}
 
+	if hasRuleWt {
+		var added ctl.RuleStatus
+		if uerr := json.Unmarshal(resp.Data, &added); uerr != nil || added.ID == "" {
+			fmt.Fprintf(stderr, "etch ctl: rule add response missing id: %v\n", uerr)
+			return 1
+		}
+		waitLine := fmt.Sprintf("%s wait %s %d", ctl.CmdRule, added.ID, max(int(waitDur.Milliseconds()), 1000))
+		resp, err = cl.Command(waitLine)
+		if err != nil {
+			fmt.Fprintf(stderr, "etch ctl: %v\n", err)
+			return 1
+		}
+		if !resp.OK {
+			if opts.jsonOut {
+				fmt.Fprintln(stderr, marshalJSONLine(resp))
+			} else {
+				fmt.Fprintf(stderr, "%s %s\n", st.BoldRed("etch ctl:"), resp.Error)
+			}
+			return 1
+		}
+	}
+
+	exitCode := 0
+	if sub == ctl.CmdChain {
+		var cr ctl.ChainResult
+		if json.Unmarshal(resp.Data, &cr) == nil && !cr.OK {
+			exitCode = 1
+		}
+	} else if sub == ctl.CmdRule && hasJSONKey(resp.Data, "fire_id", "chain") {
+		var fr ctl.RuleFireRecord
+		if json.Unmarshal(resp.Data, &fr) == nil && !fr.Chain.OK {
+			exitCode = 1
+		}
+	}
+
 	if opts.jsonOut {
 		if sub == "trace" && len(rest) >= 2 && strings.EqualFold(rest[1], "stop") && opts.outPath != "" {
 			if err := writeTraceOutFile(opts.outPath, resp.Data); err != nil {
@@ -245,7 +327,7 @@ func runWithIO(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			}
 		}
 		fmt.Fprintln(stdout, marshalJSONLine(resp))
-		return 0
+		return exitCode
 	}
 
 	if sub == "trace" && len(rest) >= 2 && strings.EqualFold(rest[1], "stop") && opts.outPath != "" {
@@ -298,7 +380,7 @@ func runWithIO(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	}
 
 	fmt.Fprintln(stdout, formatCtlResponse(sub, resp.Data, st, formatOpts))
-	return 0
+	return exitCode
 }
 
 func buildCtlCommand(sub string, rest []string, opts ctlCLIOpts) (string, error) {
@@ -647,7 +729,8 @@ Flags:
   --depth <n>           Max tree depth for 'tree' (0=unlimited, auto-trims >40 nodes)
   --max-children <n>    Max siblings per node in 'tree' (0=unlimited, auto-trims >40 nodes)
   --filter <substr>     Filter 'tree' nodes by kind, text, label, role, test_id, callsite, or id
-  -o, --out <file>      Write captured output JSON to file (for 'trace stop')
+  -o, --out <file>      Write output file (used by 'screenshot' and 'trace stop')
+  --timeout <dur|ms>    Override command timeout (e.g. 5s, 2000ms)
   -i, --interactive     Open interactive TUI tree navigator (auto on TTY when >25 nodes)
   --flat                Force static trimmed output for 'tree' even on large TTY trees
 
@@ -679,6 +762,15 @@ Commands:
   explain-pixel <x> <y>             Inspect L0 primitives, color, and L2 hits at pixel (x, y)
   frame-capture [now|last|list|clear]
                                     Capture or inspect L0 FramePlan layers, batches, and damage
+  screenshot [-o <png>] [--node <id>] [--pad <dip>] [--crop <x,y,w,h>] [--backend <auto|metal|vulkan|software>] [--inline]
+                                    Render & save PNG screenshot of live app without Screen Recording perms (alias: shot)
+  chain [--file <spec.json>] [--continue-on-error] [--var k=v] <step>...
+                                    Run sequential/conditional commands (steps: wait:50ms, wait-frames:2, wait-idle,
+                                    wait-until:cmd?pred, if:prev.ok => cmd, unless:pred => cmd)
+  rule <add|list|get|enable|disable|rm|clear|history|test|wait> ...
+                                    Manage zero-overhead trigger rules for conditional capture & screenshots
+  when <expr> [--post-frames <n>] [--cooldown <dur>] [--once] --do <step> [--wait [dur]]
+                                    Shorthand for 'rule add' (e.g. when frame.jank --once --do "screenshot -o jank-{frame}.png")
   node-override [get|set <json>|clear [id]]
                                     Inspect, apply, or clear non-destructive live node overrides
   vault [list|clear]                List or clear preserved dev StateVault entries

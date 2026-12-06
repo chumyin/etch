@@ -19,13 +19,16 @@ func formatCapabilitiesHuman(data json.RawMessage, st term.Styler) string {
 	b.WriteString(st.BoldCyan("Capabilities"))
 	fmt.Fprintf(&b, " %s\n", st.Dim(fmt.Sprintf("(%d commands)", len(caps.Commands))))
 
-	fmt.Fprintf(&b, "  %-12s live_host=%s  attached_panel=%s  frame_capture=%s  explain_pixel=%s  state_vault=%s",
+	fmt.Fprintf(&b, "  %-12s live_host=%s  attached_panel=%s  frame_capture=%s  explain_pixel=%s  state_vault=%s  screenshot=%s  chain=%s  rules=%s",
 		st.Gray("features:"),
 		formatBoolFlag(st, caps.LiveHost),
 		formatBoolFlag(st, caps.AttachedPanel),
 		formatBoolFlag(st, caps.FrameCapture),
 		formatBoolFlag(st, caps.ExplainPixel),
 		formatBoolFlag(st, caps.StateVault),
+		formatBoolFlag(st, caps.Screenshot),
+		formatBoolFlag(st, caps.Chain),
+		formatBoolFlag(st, caps.Rules),
 	)
 	if len(caps.Commands) > 0 {
 		cmds := make([]string, len(caps.Commands))
