@@ -59,7 +59,19 @@ type TextBlockSpec struct {
 const (
 	docAutoThresholdBytes = 16 * 1024
 	defaultDocClipHeight  = float32(1200)
+	docChunkBandLines     = 16
 )
+
+type docChunkEntry struct {
+	paraIdx   int
+	band      int
+	chunk     scene.ChunkID
+	gen       uint64
+	paraY     float32
+	firstLine int
+	lastLine  int
+	empty     bool
+}
 
 func shouldUseDocLayout(spec TextBlockSpec) bool {
 	if spec.Source != nil {
@@ -81,11 +93,15 @@ type TextBlock struct {
 	sc         *scene.Scene
 	sys        *text.System
 	spec       TextBlockSpec
-	layout     *text.Layout
-	doc        *text.DocLayout
-	selChunk   scene.ChunkID
-	chunk      scene.ChunkID
-	caretChunk scene.ChunkID
+	layout            *text.Layout
+	doc               *text.DocLayout
+	selChunk          scene.ChunkID
+	chunk             scene.ChunkID
+	docChunks         []docChunkEntry
+	docChunksNext     []docChunkEntry
+	caretChunk        scene.ChunkID
+	docSynced         bool
+	docChunksForceAll bool
 
 	caretPrims      [1]scene.Primitive
 	primScratch     []scene.Primitive
@@ -174,8 +190,37 @@ func (b *TextBlock) DocLayout() *text.DocLayout {
 	return b.ensureDocLayout()
 }
 
-// ChunkID returns the retained scene ChunkID owned by b.
-func (b *TextBlock) ChunkID() scene.ChunkID { return b.chunk }
+// ChunkID returns the primary retained glyph scene ChunkID owned by b.
+func (b *TextBlock) ChunkID() scene.ChunkID {
+	if b == nil {
+		return 0
+	}
+	if b.chunk.Valid() {
+		return b.chunk
+	}
+	for i := range b.docChunks {
+		if b.docChunks[i].chunk.Valid() {
+			return b.docChunks[i].chunk
+		}
+	}
+	return 0
+}
+
+// ChunkIDs appends all retained glyph ChunkIDs owned by b in paint order to dst.
+func (b *TextBlock) ChunkIDs(dst []scene.ChunkID) []scene.ChunkID {
+	if b == nil {
+		return dst
+	}
+	if b.chunk.Valid() {
+		dst = append(dst, b.chunk)
+	}
+	for i := range b.docChunks {
+		if b.docChunks[i].chunk.Valid() {
+			dst = append(dst, b.docChunks[i].chunk)
+		}
+	}
+	return dst
+}
 
 // Params returns the current text.Params configured on b without triggering full layout.
 func (b *TextBlock) Params() text.Params {
@@ -290,12 +335,13 @@ func (b *TextBlock) SetSource(src *text.Source) {
 		b.layoutDirty = true
 	}
 	b.chunkDirty = true
+	b.docChunksForceAll = true
 	b.overlayDirty = true
 	b.markPaintDirty()
 }
 
 // NotifySourceEdit syncs dirty paragraph edits from the attached Source into DocLayout
-// and marks only the retained chunks dirty for the next Sync.
+// and marks only affected retained chunks dirty for the next Sync.
 func (b *TextBlock) NotifySourceEdit() {
 	if b == nil {
 		return
@@ -324,6 +370,48 @@ func (b *TextBlock) markPaintDirty() {
 	}
 }
 
+func (b *TextBlock) freeDocChunks() {
+	if b == nil {
+		return
+	}
+	if b.sc != nil {
+		for i := range b.docChunks {
+			if b.docChunks[i].chunk.Valid() {
+				b.sc.FreeChunk(b.docChunks[i].chunk)
+			}
+		}
+	}
+	b.docChunks = b.docChunks[:0]
+	b.docSynced = false
+	b.docChunksForceAll = false
+}
+
+func (b *TextBlock) freeGlyphChunks() {
+	if b == nil {
+		return
+	}
+	if b.sc != nil && b.chunk.Valid() {
+		b.sc.FreeChunk(b.chunk)
+	}
+	b.chunk = 0
+	b.freeDocChunks()
+}
+
+func (b *TextBlock) hasGlyphChunks() bool {
+	if b == nil {
+		return false
+	}
+	if b.chunk.Valid() {
+		return true
+	}
+	for i := range b.docChunks {
+		if b.docChunks[i].chunk.Valid() {
+			return true
+		}
+	}
+	return false
+}
+
 func (b *TextBlock) updateChunkLayers(layer scene.LayerID, z int32) {
 	if b.sc == nil {
 		return
@@ -333,6 +421,11 @@ func (b *TextBlock) updateChunkLayers(layer scene.LayerID, z int32) {
 	}
 	if b.chunk.Valid() {
 		b.sc.SetChunkLayer(b.chunk, layer, z)
+	}
+	for i := range b.docChunks {
+		if b.docChunks[i].chunk.Valid() {
+			b.sc.SetChunkLayer(b.docChunks[i].chunk, layer, z)
+		}
 	}
 	if b.caretChunk.Valid() {
 		b.sc.SetChunkLayer(b.caretChunk, layer, z)
@@ -350,6 +443,11 @@ func (b *TextBlock) SyncPaintOrder(sync *scene.ChunkOrderSync) {
 	}
 	if b.chunk.Valid() {
 		sync.Visit(b.sc, b.chunk)
+	}
+	for i := range b.docChunks {
+		if b.docChunks[i].chunk.Valid() {
+			sync.Visit(b.sc, b.docChunks[i].chunk)
+		}
 	}
 	if b.caretChunk.Valid() {
 		sync.Visit(b.sc, b.caretChunk)
@@ -372,6 +470,7 @@ func (b *TextBlock) SetText(s string) bool {
 	} else {
 		b.doc = nil
 		b.layoutDirty = true
+		b.docChunksForceAll = true
 	}
 	b.chunkDirty = true
 	b.overlayDirty = true
@@ -404,6 +503,7 @@ func (b *TextBlock) SetParams(p text.Params) {
 		b.layoutDirty = true
 	}
 	b.chunkDirty = true
+	b.docChunksForceAll = true
 	b.overlayDirty = true
 	b.markPaintDirty()
 }
@@ -445,6 +545,7 @@ func (b *TextBlock) SetColor(fgParam scene.ParamID, inlineRGBA uint32) bool {
 		b.overlayDirty = true
 	}
 	b.chunkDirty = true
+	b.docChunksForceAll = true
 	b.markPaintDirty()
 	return true
 }
@@ -456,6 +557,7 @@ func (b *TextBlock) SetOutlineCurves(on bool) bool {
 	}
 	b.spec.OutlineCurves = on
 	b.chunkDirty = true
+	b.docChunksForceAll = true
 	b.markPaintDirty()
 	return true
 }
@@ -489,6 +591,7 @@ func (b *TextBlock) SetOpaque(opaque bool) bool {
 	}
 	b.spec.Opaque = opaque
 	b.chunkDirty = true
+	b.docChunksForceAll = true
 	b.markPaintDirty()
 	return true
 }
@@ -531,6 +634,7 @@ func (b *TextBlock) SetOrigin(x, y float32) {
 	b.spec.OriginX = x
 	b.spec.OriginY = y
 	b.chunkDirty = true
+	b.docChunksForceAll = true
 	b.overlayDirty = true
 	b.markPaintDirty()
 }
@@ -553,6 +657,7 @@ func (b *TextBlock) SetLayer(layer scene.LayerID) {
 	b.spec.Layer = layer
 	b.updateChunkLayers(layer, b.spec.ZOrder)
 	b.chunkDirty = true
+	b.docChunksForceAll = true
 	b.overlayDirty = true
 	b.markPaintDirty()
 }
@@ -578,6 +683,7 @@ func (b *TextBlock) SetFgSpans(spans []TextColorSpan) {
 		})
 	}
 	b.chunkDirty = true
+	b.docChunksForceAll = true
 	b.markPaintDirty()
 }
 
@@ -625,6 +731,7 @@ func (b *TextBlock) SetDecorations(decs []TextDecorationSpan) {
 		})
 	}
 	b.chunkDirty = true
+	b.docChunksForceAll = true
 	b.markPaintDirty()
 }
 
@@ -679,10 +786,7 @@ func (b *TextBlock) Free() {
 		b.sc.FreeChunk(b.selChunk)
 		b.selChunk = 0
 	}
-	if b.chunk != 0 {
-		b.sc.FreeChunk(b.chunk)
-		b.chunk = 0
-	}
+	b.freeGlyphChunks()
 	if b.caretChunk != 0 {
 		b.sc.FreeChunk(b.caretChunk)
 		b.caretChunk = 0
@@ -707,5 +811,5 @@ func (b *TextBlock) HasActiveOverlay() bool {
 
 // HasChunks reports whether b currently owns any committed Scene chunk.
 func (b *TextBlock) HasChunks() bool {
-	return b != nil && (b.chunk != 0 || b.selChunk != 0 || b.caretChunk != 0)
+	return b != nil && (b.selChunk != 0 || b.caretChunk != 0 || b.hasGlyphChunks())
 }

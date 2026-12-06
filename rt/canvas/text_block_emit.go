@@ -21,6 +21,7 @@ func (b *TextBlock) Sync() bool {
 	if b.lastTextGen != textGen {
 		b.layoutDirty = true
 		b.chunkDirty = true
+		b.docChunksForceAll = true
 		b.overlayDirty = true
 		b.lastTextGen = textGen
 	}
@@ -36,11 +37,15 @@ func (b *TextBlock) Sync() bool {
 	}
 	if b.lastScale != scale || b.lastRepackEpoch != repackEpoch {
 		b.chunkDirty = true
+		b.docChunksForceAll = true
 		b.overlayDirty = true
 	}
 
 	if b.useDocLayout() {
 		return b.syncDoc(scale, repackEpoch)
+	}
+	if len(b.docChunks) > 0 || b.docSynced {
+		b.freeDocChunks()
 	}
 
 	if b.layoutDirty || b.layout == nil {
@@ -100,7 +105,7 @@ func (b *TextBlock) syncDoc(scale float32, repackEpoch uint64) bool {
 	hasBg := hasContent && len(b.bgSpans) > 0
 	hasOverlaySel := hasSel || hasBg
 	hasCaret := hasContent && b.caretShow && b.spec.CaretParam != 0
-	needGlyphs := b.chunkDirty || !b.chunk.Valid()
+	needGlyphs := b.chunkDirty || !b.docSynced
 	needOverlay := b.overlayDirty || (hasOverlaySel && !b.selChunk.Valid()) || (hasCaret && !b.caretChunk.Valid())
 	if !needGlyphs && !needOverlay {
 		return false
@@ -164,9 +169,8 @@ func (b *TextBlock) commitSelectionPrims(selPrims []scene.Primitive, selBuf []te
 	if !b.selChunk.Valid() && len(selPrims) > 0 {
 		b.selChunk = b.sc.AllocChunk(b.spec.Layer, b.spec.ZOrder, selPrims)
 		// Re-allocate glyph/caret chunks strictly after newly allocated selChunk.
-		if b.chunk.Valid() {
-			b.sc.FreeChunk(b.chunk)
-			b.chunk = 0
+		if b.hasGlyphChunks() || len(b.docChunks) > 0 {
+			b.freeGlyphChunks()
 			needGlyphs = true
 		}
 		if b.caretChunk.Valid() {
@@ -355,22 +359,29 @@ func (b *TextBlock) syncGlyphChunk(l *text.Layout, firstLine, lastLine int, scal
 	return b.commitGlyphPrims(prims)
 }
 
-func (b *TextBlock) syncDocGlyphChunk(doc *text.DocLayout, y0, y1, scale float32) (needOverlay bool) {
+func (b *TextBlock) emitDocBandPrims(doc *text.DocLayout, src *text.Source, paraIdx int, paraY float32, lines []text.Line, firstLine, lastLine int, scale float32) []scene.Primitive {
 	prims := b.primScratch[:0]
+	var runeOff int
+	needRuneOff := len(b.fgSpans) > 0 || len(b.decs) > 0
+	if needRuneOff && src != nil {
+		runeOff, _ = src.ParagraphRuneRange(paraIdx)
+	}
 	decIdx := 0
-	src := doc.Source()
-	doc.ForEachVisibleLine(y0, y1, func(lineIdx int, paraIdx int, paraY float32, line *text.Line) bool {
-		var runeOff int
-		if len(b.fgSpans) > 0 || len(b.decs) > 0 {
-			runeOff, _ = src.ParagraphRuneRange(paraIdx)
-		}
-		if b.spec.JoinedRuns && b.spec.Opaque && len(line.Glyphs) > 1 {
+	if len(b.decs) > 0 && firstLine < lastLine {
+		firstStart := runeOff + lines[firstLine].Start
+		decIdx = sort.Search(len(b.decs), func(i int) bool { return b.decs[i].End > firstStart })
+	}
+	for li := firstLine; li < lastLine; li++ {
+		line := &lines[li]
+		if b.spec.OutlineCurves && b.sc != nil {
+			prims = b.appendOutlineLine(prims, line, runeOff, paraY, scale)
+		} else if b.spec.JoinedRuns && b.spec.Opaque && len(line.Glyphs) > 1 {
 			prims = b.appendJoinedLine(prims, line, runeOff, paraY, scale)
 		} else {
-			prims = doc.AppendLinePrimitives(prims, paraIdx, lineIdx, paraY, b.spec.Layer, b.spec.FgParam, b.spec.InlineRGBA, b.fgSpans, scale, b.spec.Shade, b.spec.Opaque)
+			prims = doc.AppendLinePrimitives(prims, paraIdx, li, paraY, b.spec.Layer, b.spec.FgParam, b.spec.InlineRGBA, b.fgSpans, scale, b.spec.Shade, b.spec.Opaque)
 		}
 		if len(b.decs) == 0 {
-			return true
+			continue
 		}
 		lineStart, lineEnd := runeOff+line.Start, runeOff+line.End
 		for decIdx < len(b.decs) && b.decs[decIdx].End <= lineStart {
@@ -399,17 +410,140 @@ func (b *TextBlock) syncDocGlyphChunk(doc *text.DocLayout, y0, y1, scale float32
 					runStart = k
 					inSpan = true
 				} else if !overlap && inSpan {
-					prims = doc.AppendDecorations(prims, paraIdx, lineIdx, paraY, runStart, k, b.spec.Layer, param, inlineRGBA, scale, dec.Kind, dec.Style)
+					prims = doc.AppendDecorations(prims, paraIdx, li, paraY, runStart, k, b.spec.Layer, param, inlineRGBA, scale, dec.Kind, dec.Style)
 					inSpan = false
 				}
 			}
 			if inSpan {
-				prims = doc.AppendDecorations(prims, paraIdx, lineIdx, paraY, runStart, len(line.Glyphs), b.spec.Layer, param, inlineRGBA, scale, dec.Kind, dec.Style)
+				prims = doc.AppendDecorations(prims, paraIdx, li, paraY, runStart, len(line.Glyphs), b.spec.Layer, param, inlineRGBA, scale, dec.Kind, dec.Style)
 			}
+		}
+	}
+	ox, oy := b.spec.OriginX, b.spec.OriginY
+	if ox != 0 || oy != 0 {
+		for i := range prims {
+			prims[i].Bounds[0] += ox
+			prims[i].Bounds[1] += oy
+			if prims[i].Kind == scene.PrimCurve {
+				prims[i].Extra[0] += ox
+				prims[i].Extra[1] += oy
+			}
+		}
+	}
+	return prims
+}
+
+func (b *TextBlock) syncDocGlyphChunk(doc *text.DocLayout, y0, y1, scale float32) (needOverlay bool) {
+	if b.chunk.Valid() {
+		b.sc.FreeChunk(b.chunk)
+		b.chunk = 0
+	}
+	forceAll := b.docChunksForceAll
+	b.docChunksForceAll = false
+	old := b.docChunks
+	next := b.docChunksNext[:0]
+	oldIdx := 0
+	allocatedNew := false
+	src := doc.Source()
+
+	doc.ForEachVisibleParagraph(y0, y1, func(paraIdx int, paraY, _ float32) bool {
+		lines := doc.ParagraphLines(paraIdx)
+		if len(lines) == 0 {
+			return true
+		}
+		visFirst := sort.Search(len(lines), func(i int) bool {
+			return paraY+lines[i].Y+lines[i].Height > y0
+		})
+		visLast := sort.Search(len(lines), func(i int) bool {
+			return paraY+lines[i].Y >= y1
+		})
+		if visFirst >= visLast {
+			return true
+		}
+		paraGen := doc.ParagraphGen(paraIdx)
+
+		emitBand := func(band, bandStart, bandEnd int) {
+			for oldIdx < len(old) && (old[oldIdx].paraIdx < paraIdx || (old[oldIdx].paraIdx == paraIdx && old[oldIdx].band < band)) {
+				if old[oldIdx].chunk.Valid() {
+					b.sc.FreeChunk(old[oldIdx].chunk)
+				}
+				oldIdx++
+			}
+			var cur docChunkEntry
+			if oldIdx < len(old) && old[oldIdx].paraIdx == paraIdx && old[oldIdx].band == band {
+				cur = old[oldIdx]
+				oldIdx++
+				if !forceAll && cur.gen == paraGen && cur.paraY == paraY && cur.firstLine == bandStart && cur.lastLine == bandEnd && (cur.chunk.Valid() || cur.empty) {
+					next = append(next, cur)
+					return
+				}
+			}
+
+			prims := b.emitDocBandPrims(doc, src, paraIdx, paraY, lines, bandStart, bandEnd, scale)
+			if len(prims) == 0 {
+				if cur.chunk.Valid() {
+					b.sc.FreeChunk(cur.chunk)
+					cur.chunk = 0
+				}
+				b.primScratch = prims[:0]
+				next = append(next, docChunkEntry{
+					paraIdx:   paraIdx,
+					band:      band,
+					gen:       paraGen,
+					paraY:     paraY,
+					firstLine: bandStart,
+					lastLine:  bandEnd,
+					empty:     true,
+				})
+				return
+			}
+			if !cur.chunk.Valid() || !b.sc.UpdateChunk(cur.chunk, prims) {
+				cur.chunk = b.sc.AllocChunk(b.spec.Layer, b.spec.ZOrder, prims)
+				allocatedNew = true
+			}
+			b.primScratch = prims[:0]
+			next = append(next, docChunkEntry{
+				paraIdx:   paraIdx,
+				band:      band,
+				chunk:     cur.chunk,
+				gen:       paraGen,
+				paraY:     paraY,
+				firstLine: bandStart,
+				lastLine:  bandEnd,
+			})
+		}
+
+		if len(lines) <= docChunkBandLines {
+			emitBand(0, visFirst, visLast)
+			return true
+		}
+		for band := visFirst / docChunkBandLines; band*docChunkBandLines < visLast; band++ {
+			bandStart := max(visFirst, band*docChunkBandLines)
+			bandEnd := min(visLast, (band+1)*docChunkBandLines)
+			emitBand(band, bandStart, bandEnd)
 		}
 		return true
 	})
-	return b.commitGlyphPrims(prims)
+
+	for ; oldIdx < len(old); oldIdx++ {
+		if old[oldIdx].chunk.Valid() {
+			b.sc.FreeChunk(old[oldIdx].chunk)
+		}
+	}
+	b.docChunks, b.docChunksNext = next, old[:0]
+	b.docSynced = true
+	if allocatedNew && b.caretChunk.Valid() {
+		b.sc.FreeChunk(b.caretChunk)
+		b.caretChunk = 0
+		needOverlay = true
+	}
+	if b.surf != nil {
+		if rt := b.surf.Runtime(); rt != nil && rt.AtlasPool != nil && rt.AtlasPool.Full() {
+			b.chunkDirty = true
+			b.docChunksForceAll = true
+		}
+	}
+	return needOverlay
 }
 
 func (b *TextBlock) commitCaretSlice(caretSlice []scene.Primitive) bool {
