@@ -134,6 +134,17 @@ func RichText(c *Ctx, spans ...TextSpan) Handle {
 	if dirtyFlags != 0 {
 		v.markNodeDirty(h.id, dirtyFlags)
 	}
+	if c != nil && (c.hasEnvTextStyle || c.envTextStyleState != nil) {
+		if v.setColdTextStyle(ct, c.effectiveEnvTextStyle(true)) {
+			ct.invalidate()
+			v.markNodeDirty(h.id, nodeDirtyLayout|nodeDirtyCommit)
+		}
+	}
+	if c != nil && (c.hasEnvFg || c.envFgState != nil) {
+		if fg, ok := c.effectiveEnvFg(true); ok {
+			h = h.Fg(fg)
+		}
+	}
 	return h
 }
 

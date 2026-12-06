@@ -458,6 +458,14 @@ func buildCtlCommand(sub string, rest []string, opts ctlCLIOpts) (string, error)
 		default:
 			return "", fmt.Errorf("unknown callsites op %q (usage: etch ctl callsites [on|off|status])", rest[1])
 		}
+	case ctl.CmdWarnings:
+		if len(rest) == 1 {
+			return ctl.CmdWarnings, nil
+		}
+		if len(rest) == 2 && strings.EqualFold(rest[1], "clear") {
+			return ctl.CmdWarnings + " clear", nil
+		}
+		return "", errors.New("usage: etch ctl warnings [clear]")
 	case "trace":
 		if len(rest) == 1 {
 			return "trace status", nil
@@ -666,6 +674,7 @@ Commands:
   audit-parity                      Validate live FramePlan integrity and cross-backend pixel parity
   tasks [limit|clear]               Inspect active/recent scope-bound ui.Task goroutines & leaks
   callsites [on|off|status]         Toggle opt-in node creation source file:line attribution
+  warnings [clear]                  Inspect deduplicated dev-mode warnings & hints
   explain-input [limit]             Show recent pointer/key dispatch & hit-stack attribution
   explain-pixel <x> <y>             Inspect L0 primitives, color, and L2 hits at pixel (x, y)
   frame-capture [now|last|list|clear]

@@ -1,6 +1,8 @@
 package ui
 
 import (
+	"fmt"
+
 	"github.com/ekesti/etch/gfx/scene"
 	"github.com/ekesti/etch/rt/binding"
 	"github.com/ekesti/etch/rt/engine"
@@ -91,9 +93,15 @@ func (v *View) onBuild(s *engine.Surface, dirty input.DirtyScope) {
 			}
 			baseDepth := len(v.ctx.ctxStack)
 			v.ctx.ctxStack = append(v.ctx.ctxStack, ss.inheritedCtx...)
+			if len(ss.inheritedCtx) > 0 {
+				v.ctx.syncEnvCache()
+			}
 			v.runScopeBuild(&v.ctx, scID, false)
 			clear(v.ctx.ctxStack[baseDepth:])
 			v.ctx.ctxStack = v.ctx.ctxStack[:baseDepth]
+			if len(ss.inheritedCtx) > 0 {
+				v.ctx.syncEnvCache()
+			}
 		}
 	}
 }
@@ -101,6 +109,8 @@ func (v *View) onBuild(s *engine.Surface, dirty input.DirtyScope) {
 func (v *View) runScopeBuild(c *Ctx, scID ScopeID, force bool) {
 	ss := &v.scopes[scID]
 	ss.dirty = false
+	ss.ctxReads = ss.ctxReads[:0]
+	ss.ctxSubtreeReads = ss.ctxSubtreeReads[:0]
 	ss.useCursor = 0
 	ss.usePosOrd = 0
 	ss.motionCursor = 0
@@ -294,7 +304,7 @@ func (v *View) onLayout(s *engine.Surface, dirty input.DirtyScope) {
 	v.onLayoutGen++
 	v.flushTextLeaves()
 	v.layoutAll()
-	for range 3 {
+	for pass := 0; pass < 3; pass++ {
 		if len(v.onLayoutNodes) == 0 || !v.dispatchOnLayoutHooks() {
 			break
 		}
@@ -303,6 +313,13 @@ func (v *View) onLayout(s *engine.Surface, dirty input.DirtyScope) {
 		}
 		v.flushTextLeaves()
 		v.layoutAll()
+		if pass == 2 && v.dev != nil && v.dispatchOnLayoutHooks() {
+			v.emitDevWarning("layout_cycle", "warning",
+				fmt.Sprintf("frame_cycle:%d", v.rootNode),
+				"OnLayout state mutation exceeded 3 relayout passes in one frame",
+				"avoid calling State.Set inside OnLayout without guarding unchanged bounds",
+				v.rootNode, 0, "")
+		}
 	}
 	if len(v.transitionNodes) > 0 || len(v.sharedPending) > 0 {
 		v.syncLayoutTransitions()

@@ -119,12 +119,13 @@ func (v *View) auditLayoutDFS(id NodeID, vp geom.RectF, clipStack []devClipAnces
 	if vis && n.kind != nodeScope {
 		if n.kind != nodeSpacer && (b.W <= 0 || b.H <= 0) {
 			res.Issues = append(res.Issues, ctl.LayoutIssue{
-				Kind:   "zero_size",
-				NodeID: uint64(id),
-				TestID: testID,
-				Label:  label,
-				Detail: fmt.Sprintf("%s node laid out at %.1fx%.1f", devNodeKindName(n.kind), b.W, b.H),
-				Bounds: toCtlRect(b),
+				Kind:     "zero_size",
+				NodeID:   uint64(id),
+				TestID:   testID,
+				Label:    label,
+				Detail:   fmt.Sprintf("%s node laid out at %.1fx%.1f", devNodeKindName(n.kind), b.W, b.H),
+				Bounds:   toCtlRect(b),
+				Callsite: v.nodeCallsite(id),
 			})
 		}
 
@@ -142,6 +143,7 @@ func (v *View) auditLayoutDFS(id NodeID, vp geom.RectF, clipStack []devClipAnces
 					Detail:       fmt.Sprintf("%s child (%.1f,%.1f %.1fx%.1f) overflows clipped ancestor %d (%.1f,%.1f %.1fx%.1f)", devNodeKindName(n.kind), b.X, b.Y, b.W, b.H, anc.id, anc.bounds.X, anc.bounds.Y, anc.bounds.W, anc.bounds.H),
 					Bounds:       toCtlRect(b),
 					ParentBounds: toCtlRect(anc.bounds),
+					Callsite:     v.nodeCallsite(id),
 				})
 			}
 		}
@@ -170,12 +172,13 @@ func (v *View) auditLayoutDFS(id NodeID, vp geom.RectF, clipStack []devClipAnces
 			}
 			if outside {
 				res.Issues = append(res.Issues, ctl.LayoutIssue{
-					Kind:   "off_viewport",
-					NodeID: uint64(id),
-					TestID: testID,
-					Label:  label,
-					Detail: fmt.Sprintf("%s node bounds (%.1f,%.1f %.1fx%.1f) lie outside viewport (%.1fx%.1f)", devNodeKindName(n.kind), b.X, b.Y, b.W, b.H, vp.W, vp.H),
-					Bounds: toCtlRect(b),
+					Kind:     "off_viewport",
+					NodeID:   uint64(id),
+					TestID:   testID,
+					Label:    label,
+					Detail:   fmt.Sprintf("%s node bounds (%.1f,%.1f %.1fx%.1f) lie outside viewport (%.1fx%.1f)", devNodeKindName(n.kind), b.X, b.Y, b.W, b.H, vp.W, vp.H),
+					Bounds:   toCtlRect(b),
+					Callsite: v.nodeCallsite(id),
 				})
 			}
 		}
@@ -184,10 +187,10 @@ func (v *View) auditLayoutDFS(id NodeID, vp geom.RectF, clipStack []devClipAnces
 	if v.dev != nil && v.dev.onLayoutTracks != nil {
 		if tr, ok := v.dev.onLayoutTracks[id]; ok && tr.streak >= 3 {
 			res.Issues = append(res.Issues, ctl.LayoutIssue{
-				Kind:   "layout_oscillation",
-				NodeID: uint64(id),
-				TestID: testID,
-				Label:  label,
+				Kind:     "layout_oscillation",
+				NodeID:   uint64(id),
+				TestID:   testID,
+				Label:    label,
 				Detail: fmt.Sprintf("OnLayout fired across %d consecutive layout frames", tr.streak),
 				Bounds: toCtlRect(b),
 			})
@@ -273,6 +276,13 @@ func (v *View) trackDevOnLayoutOscillation() {
 		}
 		tr.seenGen = seq
 		d.onLayoutTracks[id] = tr
+		if tr.streak >= 3 {
+			v.emitDevWarning("layout_cycle", "warning",
+				fmt.Sprintf("osc:%d", id),
+				fmt.Sprintf("OnLayout bounds/visibility changed on node #%d for %d consecutive frames", id, tr.streak),
+				"avoid mutating layout-affecting State in OnLayout without guarding unchanged bounds",
+				id, 0, v.nodeCallsite(id))
+		}
 	}
 	for id, tr := range d.onLayoutTracks {
 		if tr.seenGen != seq {

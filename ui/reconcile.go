@@ -65,11 +65,16 @@ func scopeWithNodeKey(c *Ctx, nk NodeKey, dirty bool, fn func(*Ctx)) {
 	ss.forRun = nil
 	ss.forBox = nil
 
-	// Check if ancestor Context[T] slice changed since last build of this scope.
-	ctxChanged := !contextsEqual(ss.inheritedCtx, c.ctxStack)
-	if ctxChanged {
+	// Check if any Context[T] read by this scope (or its descendants) changed.
+	if !isNew {
+		if contextsChangedForScope(ss, c.ctxStack) {
+			ss.dirty = true
+		}
+		if len(ss.inheritedCtx) > 0 || len(c.ctxStack) > 0 {
+			ss.inheritedCtx = append(ss.inheritedCtx[:0], c.ctxStack...)
+		}
+	} else if len(c.ctxStack) > 0 {
 		ss.inheritedCtx = append(ss.inheritedCtx[:0], c.ctxStack...)
-		ss.dirty = true
 	}
 
 	if !isNew && !ss.dirty && !dirty && !c.forceRebuild {
@@ -119,6 +124,14 @@ func Use[T any](c *Ctx, init func() T) T {
 		u.used = true
 		if typed, ok := u.val.(T); ok {
 			return typed
+		}
+		if c.v.dev != nil {
+			var zero T
+			c.v.emitDevWarning("hook_type_mismatch", "warning",
+				fmt.Sprintf("sc=%d:k=%d", c.curScope, nk),
+				fmt.Sprintf("Use slot replaced %T with %T in scope %d", u.val, zero, c.curScope),
+				"conditional Use/State/Task shifted positional slot — guard with c.KeyStr(...)",
+				c.v.scopes[c.curScope].node, c.curScope, captureCallerLoc(2))
 		}
 		if u.dispose != nil {
 			u.dispose()
@@ -172,27 +185,58 @@ func extractDisposer(v any) func() {
 	return nil
 }
 
-func contextsEqual(a, b []contextEntry) bool {
-	if len(a) != len(b) {
+func lookupContextInSlice(entries []contextEntry, keyID uint32) (contextEntry, bool) {
+	for i := len(entries) - 1; i >= 0; i-- {
+		if entries[i].keyID == keyID {
+			return entries[i], true
+		}
+	}
+	return contextEntry{}, false
+}
+
+func contextEntryEqual(a, b contextEntry) bool {
+	if a.state != nil || b.state != nil {
+		return a.state == b.state
+	}
+	if a.val == nil && b.val == nil {
+		return true
+	}
+	if a.val == nil || b.val == nil {
 		return false
 	}
-	for i := range a {
-		if a[i].keyID != b[i].keyID {
-			return false
-		}
-		av, bv := a[i].val, b[i].val
-		if av == nil && bv == nil {
-			continue
-		}
-		if av == nil || bv == nil {
-			return false
-		}
-		ta, tb := reflect.TypeOf(av), reflect.TypeOf(bv)
-		if ta != tb || !ta.Comparable() || av != bv {
-			return false
+	if a.eq != nil {
+		return a.eq(a.val, b.val)
+	}
+	return false
+}
+
+func contextKeyChanged(prev, cur []contextEntry, keyID uint32) bool {
+	pe, pok := lookupContextInSlice(prev, keyID)
+	ce, cok := lookupContextInSlice(cur, keyID)
+	if pok != cok {
+		return true
+	}
+	if !pok {
+		return false
+	}
+	return !contextEntryEqual(pe, ce)
+}
+
+func contextsChangedForScope(ss *scopeSlot, cur []contextEntry) bool {
+	if len(ss.ctxReads) == 0 && len(ss.ctxSubtreeReads) == 0 {
+		return false
+	}
+	for _, keyID := range ss.ctxReads {
+		if contextKeyChanged(ss.inheritedCtx, cur, keyID) {
+			return true
 		}
 	}
-	return true
+	for _, keyID := range ss.ctxSubtreeReads {
+		if contextKeyChanged(ss.inheritedCtx, cur, keyID) {
+			return true
+		}
+	}
+	return false
 }
 
 const (
@@ -360,6 +404,7 @@ type buildFrame struct {
 	reordered            bool
 	hasPendingChildPrune bool
 	oldKeyCache          map[NodeKey]int
+	seenKeys             map[NodeKey]NodeID
 }
 
 func (v *View) pushParent(c *Ctx, parent NodeID) {
@@ -427,6 +472,12 @@ func (v *View) popParent(c *Ctx) {
 		clear(fr.oldKeyCache)
 		if len(c.keyCachePool) < 8 {
 			c.keyCachePool = append(c.keyCachePool, fr.oldKeyCache)
+		}
+	}
+	if fr.seenKeys != nil {
+		clear(fr.seenKeys)
+		if v.dev != nil && len(v.dev.seenKeyPool) < 8 {
+			v.dev.seenKeyPool = append(v.dev.seenKeyPool, fr.seenKeys)
 		}
 	}
 	if fr.oldEnd > fr.oldStart {
@@ -528,6 +579,25 @@ func (v *View) reconcileChild(parent NodeID, key NodeKey, kind nodeKind) (NodeID
 		v.nodes[fr.newLast].nextSibling = id
 	}
 	fr.newLast = id
+	if v.dev != nil && explicit {
+		if fr.seenKeys == nil {
+			if np := len(v.dev.seenKeyPool); np > 0 {
+				fr.seenKeys = v.dev.seenKeyPool[np-1]
+				v.dev.seenKeyPool = v.dev.seenKeyPool[:np-1]
+			} else {
+				fr.seenKeys = make(map[NodeKey]NodeID, 8)
+			}
+		}
+		if prevID, dup := fr.seenKeys[key]; dup {
+			v.emitDevWarning("duplicate_key", "warning",
+				fmt.Sprintf("p=%d:k=%d", parent, key),
+				fmt.Sprintf("duplicate sibling key %d under parent #%d (collides with #%d)", key, parent, prevID),
+				"use distinct keys in For / c.Key*",
+				id, c.curScope, captureCallerLoc(3))
+		} else {
+			fr.seenKeys[key] = id
+		}
+	}
 	return id, wasReused
 }
 

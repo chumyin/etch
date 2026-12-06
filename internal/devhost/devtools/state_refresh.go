@@ -149,6 +149,12 @@ func (s *Store) refreshAllData() (nextIdx int, updateIdx bool) {
 	_ = s.refreshAuditsData()
 	nextIdx, updateIdx, _ = s.refreshPerfData()
 	_ = s.refreshTasksData()
+	var warnRes ctl.DevWarningsResult
+	if cli.DoJSON(ctl.CmdWarnings, &warnRes) == nil {
+		s.mu.Lock()
+		s.Warnings = warnRes
+		s.mu.Unlock()
+	}
 	_ = s.refreshControlsData()
 	_ = s.refreshVaultData()
 	s.mu.Lock()

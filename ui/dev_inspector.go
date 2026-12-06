@@ -310,6 +310,7 @@ func buildDevTaskInfo(rec *devTaskRecord, nowNS, leakNS int64) ctl.TaskInfo {
 		CanceledAtNS: rec.canceledAtNS,
 		EndedAtNS:    rec.endedAtNS,
 		Restarts:     rec.restarts,
+		Callsite:     rec.callsite,
 	}
 	if rec.startedAtNS > 0 && endRef >= rec.startedAtNS {
 		ms := float64(endRef-rec.startedAtNS) / float64(time.Millisecond)

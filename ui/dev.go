@@ -108,10 +108,16 @@ type viewDevState struct {
 	postLayoutSeq     uint64
 	onLayoutTracks    map[NodeID]devOnLayoutTrack
 	scopeRebuilds     map[ScopeID]uint64
-	callsitesEnabled  atomic.Bool
-	hasCallsites      atomic.Bool
-	callsitesMu       sync.RWMutex
-	callsites         map[NodeID]string
+	callsitesEnabled atomic.Bool
+	hasCallsites     atomic.Bool
+	callsitesMu      sync.RWMutex
+	callsites        map[NodeID]string
+	diagMu           sync.Mutex
+	diags            []ctl.DevDiagnostic
+	diagIndex        map[string]int
+	diagTotal        uint64
+	logWarnings      bool
+	seenKeyPool      []map[NodeKey]NodeID
 }
 
 // SetCallsites toggles opt-in node creation callsite attribution on v.Dev().
@@ -434,7 +440,7 @@ func (v *View) attachDev() {
 		return
 	}
 	seq := devViewSeq.Add(1)
-	d := &viewDevState{viewSeq: seq}
+	d := &viewDevState{viewSeq: seq, logWarnings: isDev}
 	v.dev = d
 
 	if isDev {
@@ -571,6 +577,17 @@ func (v *View) attachDev() {
 						return nil, fmt.Errorf("unknown callsites op %q (usage: callsites [on|off|status])", op)
 					}
 					return map[string]bool{"enabled": v.Dev().CallsitesEnabled()}, nil
+				})
+			}),
+			ctl.RegisterCommand(ctl.CmdWarnings, func(args []string) (any, error) {
+				if len(args) > 0 && strings.EqualFold(args[0], "clear") {
+					return v.runOnViewThread(func() (any, error) {
+						v.Dev().ClearDiagnostics()
+						return v.Dev().Diagnostics(), nil
+					})
+				}
+				return v.runOnViewThread(func() (any, error) {
+					return v.Dev().Diagnostics(), nil
 				})
 			}),
 		)

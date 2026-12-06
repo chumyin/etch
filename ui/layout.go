@@ -1,6 +1,9 @@
 package ui
 
-import "math"
+import (
+	"fmt"
+	"math"
+)
 
 func (v *View) layoutNode(id NodeID, x, y, availW, availH float32, forceW, forceH bool) {
 	v.layoutNodeAt(id, x, y, availW, availH, forceW, forceH, true, v.parentRTL(id))
@@ -104,6 +107,18 @@ func (v *View) sizeLimits(id NodeID, availW, availH float32) (minW, maxW, minH, 
 		maxH = max(ex.maxH.Val, 0)
 	case SizePercent:
 		maxH = max(availH*ex.maxH.Val, 0)
+	}
+	if v.dev != nil {
+		badMinMax := (ex.maxW.Kind != SizeAuto && maxW < minW) || (ex.maxH.Kind != SizeAuto && maxH < minH)
+		badFloat := math.IsNaN(float64(minW)) || math.IsNaN(float64(maxW)) || math.IsNaN(float64(minH)) || math.IsNaN(float64(maxH)) ||
+			math.IsInf(float64(minW), 0) || math.IsInf(float64(minH), 0)
+		if badMinMax || badFloat {
+			v.emitDevWarning("constraint_conflict", "warning",
+				fmt.Sprintf("lim=%d", id),
+				fmt.Sprintf("conflicting or non-finite size limits on node #%d (min=%.1fx%.1f max=%.1fx%.1f)", id, minW, minH, maxW, maxH),
+				"ensure MinW <= MaxW, MinH <= MaxH, and finite constraint values",
+				id, 0, v.nodeCallsite(id))
+		}
 	}
 	if maxW < minW {
 		maxW = minW

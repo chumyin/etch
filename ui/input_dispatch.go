@@ -392,6 +392,9 @@ func (v *View) onEvent(s *engine.Surface, ev input.SurfaceEvent) input.EventOutc
 		var clickHandled bool
 		if clickTarget != 0 {
 			clickHandled, _ = v.dispatchInputPath(clickTarget, ev, func(in *nodeInteract, ie *InputEvent) {
+				if in.focus.Disabled {
+					return
+				}
 				if in.hasSpanClick {
 					v.dispatchRichTextSpanClick(in.node, ie)
 				}

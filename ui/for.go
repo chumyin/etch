@@ -68,15 +68,18 @@ func For[T any, K comparable](c *Ctx, items []T, keyFn func(T) K, render func(*C
 			} else {
 				box.item = item
 			}
-			if !ss.dirty && !force && contextsEqual(ss.inheritedCtx, ctxStack) {
+			if !ss.dirty && !force && !contextsChangedForScope(ss, ctxStack) {
+				if len(ss.inheritedCtx) > 0 || len(ctxStack) > 0 {
+					ss.inheritedCtx = append(ss.inheritedCtx[:0], ctxStack...)
+				}
 				continue
 			}
 			ss.forRun = getForRun()
 			ss.fn = nil
-			if !contextsEqual(ss.inheritedCtx, ctxStack) {
-				ss.inheritedCtx = append(ss.inheritedCtx[:0], ctxStack...)
+			if contextsChangedForScope(ss, ctxStack) {
 				ss.dirty = true
 			}
+			ss.inheritedCtx = append(ss.inheritedCtx[:0], ctxStack...)
 			v.runScopeBuild(c, scID, false)
 			continue
 		}

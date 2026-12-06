@@ -1,5 +1,7 @@
 package ui
 
+import "fmt"
+
 func (v *View) layoutFloats(parent NodeID, parentW, parentH float32, rtl bool) {
 	mainAl := v.nodes[parent].mainAlign()
 	crossAl := v.nodes[parent].crossAlign()
@@ -216,7 +218,37 @@ func (v *View) resolveAnchors(vpW, vpH float32) {
 		}
 		tid := v.keyToNode[anc.targetKey]
 		if tid == 0 || int(tid) >= len(v.nodes) || !v.nodes[tid].isAlive() {
+			if v.dev != nil {
+				v.emitDevWarning("anchor_missing", "warning",
+					fmt.Sprintf("aid=%d:k=%d", aid, anc.targetKey),
+					fmt.Sprintf("AnchorTo on node #%d targets missing or unmounted key %d", aid, anc.targetKey),
+					"ensure the anchor target stays mounted while this anchored node/portal is visible",
+					aid, 0, v.nodeCallsite(aid))
+			}
 			continue
+		}
+		if v.dev != nil {
+			if tid == aid {
+				v.emitDevWarning("anchor_cycle", "warning",
+					fmt.Sprintf("self=%d", aid),
+					fmt.Sprintf("AnchorTo self-cycle on node #%d", aid),
+					"do not anchor a node to itself",
+					aid, 0, v.nodeCallsite(aid))
+				continue
+			}
+			if tcl := v.nodes[tid].coldLayout; tcl != 0 {
+				if ta := v.coldLayouts[tcl].anchorIdx; ta != 0 && int(ta) < len(v.coldAnchors) {
+					if v.keyToNode[v.coldAnchors[ta].targetKey] == aid {
+						lo, hi := min(aid, tid), max(aid, tid)
+						v.emitDevWarning("anchor_cycle", "warning",
+							fmt.Sprintf("pair=%d:%d", lo, hi),
+							fmt.Sprintf("mutual AnchorTo cycle between nodes #%d and #%d", aid, tid),
+							"break the mutual AnchorTo cycle between paired elements",
+							aid, 0, v.nodeCallsite(aid))
+						continue
+					}
+				}
+			}
 		}
 
 		tx, ty := v.nodeWorldOrigin(tid)

@@ -135,6 +135,9 @@ func (h Handle) Apply(s Style) Handle {
 func (h Handle) Input(inp Input) Handle {
 	if h.id != 0 {
 		h.c.v.setNodeInput(h.id, inp)
+		if h.c.hasEnvDisabled() && h.c.effectiveEnvDisabled(true) {
+			h.c.v.setNodeDisabled(h.id, true)
+		}
 	}
 	return h
 }
@@ -151,6 +154,9 @@ func (h Handle) Cursor(cur input.Cursor) Handle {
 func (h Handle) OnClick(fn func(*InputEvent)) Handle {
 	if h.id != 0 {
 		h.c.v.setNodeOnClick(h.id, fn)
+		if h.c.hasEnvDisabled() && h.c.effectiveEnvDisabled(true) {
+			h.c.v.setNodeDisabled(h.id, true)
+		}
 	}
 	return h
 }
@@ -207,6 +213,9 @@ func (h Handle) PreserveFocus() Handle {
 // CaptureShortcuts, and focus/blur callbacks on this node.
 func (h Handle) FocusNode(fn FocusNode) Handle {
 	if h.id != 0 {
+		if h.c.hasEnvDisabled() && h.c.effectiveEnvDisabled(true) {
+			fn.Disabled = true
+		}
 		h.c.v.setNodeFocusNode(h.id, fn)
 	}
 	return h
@@ -216,6 +225,9 @@ func (h Handle) FocusNode(fn FocusNode) Handle {
 func (h Handle) Focusable() Handle {
 	if h.id != 0 {
 		h.c.v.setNodeFocusable(h.id)
+		if h.c.hasEnvDisabled() && h.c.effectiveEnvDisabled(true) {
+			h.c.v.setNodeDisabled(h.id, true)
+		}
 	}
 	return h
 }
@@ -232,6 +244,9 @@ func (h Handle) Key() NodeKey {
 func (h Handle) TabIndex(idx int) Handle {
 	if h.id != 0 {
 		h.c.v.setNodeTabIndex(idx, h.id)
+		if h.c.hasEnvDisabled() && h.c.effectiveEnvDisabled(true) {
+			h.c.v.setNodeDisabled(h.id, true)
+		}
 	}
 	return h
 }
@@ -239,6 +254,9 @@ func (h Handle) TabIndex(idx int) Handle {
 // Disabled enables or disables focus/activation semantics on this node.
 func (h Handle) Disabled(disabled bool) Handle {
 	if h.id != 0 {
+		if !disabled && h.c.hasEnvDisabled() && h.c.effectiveEnvDisabled(true) {
+			disabled = true
+		}
 		h.c.v.setNodeDisabled(h.id, disabled)
 	}
 	return h
@@ -248,6 +266,9 @@ func (h Handle) Disabled(disabled bool) Handle {
 func (h Handle) OnFocus(fn func(visible bool)) Handle {
 	if h.id != 0 {
 		h.c.v.setNodeOnFocus(h.id, fn)
+		if h.c.hasEnvDisabled() && h.c.effectiveEnvDisabled(true) {
+			h.c.v.setNodeDisabled(h.id, true)
+		}
 	}
 	return h
 }
@@ -256,6 +277,9 @@ func (h Handle) OnFocus(fn func(visible bool)) Handle {
 func (h Handle) OnBlur(fn func()) Handle {
 	if h.id != 0 {
 		h.c.v.setNodeOnBlur(h.id, fn)
+		if h.c.hasEnvDisabled() && h.c.effectiveEnvDisabled(true) {
+			h.c.v.setNodeDisabled(h.id, true)
+		}
 	}
 	return h
 }
@@ -749,6 +773,10 @@ func (h Handle) TextInputOpts(opts TextInputOpts) Handle {
 // Materialized lazily into rt/engine.AccessSync only when Surface.AccessibilityOn() is true.
 func (h Handle) Access(a Access) Handle {
 	if h.id != 0 {
+		if h.c.hasEnvDisabled() && h.c.effectiveEnvDisabled(true) {
+			a.States |= input.AccessDisabled
+			h.c.v.setNodeDisabled(h.id, true)
+		}
 		h.c.v.setNodeAccess(h.id, a)
 	}
 	return h
@@ -766,7 +794,12 @@ func (h Handle) AccessVirtual(p AccessProvider) Handle {
 // AccessLabel attaches an accessibility Role and Label without building an Access struct.
 func (h Handle) AccessLabel(role input.AccessRole, label string) Handle {
 	if h.id != 0 {
-		h.c.v.setNodeAccess(h.id, Access{Role: role, Label: label})
+		a := Access{Role: role, Label: label}
+		if h.c.hasEnvDisabled() && h.c.effectiveEnvDisabled(true) {
+			a.States |= input.AccessDisabled
+			h.c.v.setNodeDisabled(h.id, true)
+		}
+		h.c.v.setNodeAccess(h.id, a)
 	}
 	return h
 }

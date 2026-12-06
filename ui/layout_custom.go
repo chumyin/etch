@@ -343,9 +343,15 @@ func (v *View) rebuildDirtyScopesInPlace() bool {
 			}
 			baseDepth := len(v.ctx.ctxStack)
 			v.ctx.ctxStack = append(v.ctx.ctxStack, ss.inheritedCtx...)
+			if len(ss.inheritedCtx) > 0 {
+				v.ctx.syncEnvCache()
+			}
 			v.runScopeBuild(&v.ctx, scID, false)
 			clear(v.ctx.ctxStack[baseDepth:])
 			v.ctx.ctxStack = v.ctx.ctxStack[:baseDepth]
+			if len(ss.inheritedCtx) > 0 {
+				v.ctx.syncEnvCache()
+			}
 		}
 	}
 	v.fullLayoutNeeded = v.fullLayoutNeeded || prevFull

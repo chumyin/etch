@@ -17,6 +17,7 @@ const (
 	CmdL1State      = "l1-state"
 	CmdTasks        = "tasks"
 	CmdCallsites    = "callsites"
+	CmdWarnings     = "warnings"
 )
 
 // MountMode selects how the DevTools workbench is mounted.
@@ -73,6 +74,26 @@ type LayoutIssue struct {
 	Detail       string `json:"detail"`
 	Bounds       Rect   `json:"bounds"`
 	ParentBounds Rect   `json:"parent_bounds,omitempty"`
+	Callsite     string `json:"callsite,omitempty"`
+}
+
+// DevDiagnostic describes a structured dev-mode warning or pitfall surfaced proactively.
+type DevDiagnostic struct {
+	Code       string `json:"code"`
+	Severity   string `json:"severity"`
+	Message    string `json:"message"`
+	Hint       string `json:"hint,omitempty"`
+	NodeID     uint64 `json:"node_id,omitempty"`
+	ScopeID    uint32 `json:"scope_id,omitempty"`
+	Callsite   string `json:"callsite,omitempty"`
+	Count      uint64 `json:"count"`
+	LastSeenNS int64  `json:"last_seen_ns"`
+}
+
+// DevWarningsResult is returned by CmdWarnings.
+type DevWarningsResult struct {
+	Warnings []DevDiagnostic `json:"warnings"`
+	Total    uint64          `json:"total"`
 }
 
 // AuditLayoutResult is returned by CmdAuditLayout.
@@ -117,6 +138,7 @@ type TaskInfo struct {
 	DrainMS      float64 `json:"drain_ms,omitempty"`
 	Restarts     uint32  `json:"restarts,omitempty"`
 	LeakSuspect  bool    `json:"leak_suspect,omitempty"`
+	Callsite     string  `json:"callsite,omitempty"`
 }
 
 // TasksResult is returned by CmdTasks with active goroutines, recent lifecycle history, and leak counters.

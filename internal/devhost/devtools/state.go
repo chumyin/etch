@@ -212,6 +212,7 @@ type Store struct {
 	Atlas         AtlasSnapshot
 	L1State       ctl.L1StateResult
 	Tasks         ctl.TasksResult
+	Warnings      ctl.DevWarningsResult
 	PinnedFlexIDs map[uint64]struct{}
 	LastError     string
 	LastSync      time.Time
@@ -317,7 +318,7 @@ func (s *Store) DiagnosticsSummary() (overrideActive, scrubActive bool, warnCoun
 	motionActive := s.Motion.Paused || (s.Motion.TimeScale != 0 && s.Motion.TimeScale != 1 && (s.Motion.TimeScale-1 > 1e-4 || 1-s.Motion.TimeScale > 1e-4))
 	envActive := s.Env.RightToLeft || s.Env.HighContrast || s.Env.ReduceMotion ||
 		len(s.Overrides.Active) > 0 || (s.OverlayMask != "" && strings.ToLower(s.OverlayMask) != "off")
-	warnCount = len(s.AuditLayout.Issues)
+	warnCount = len(s.AuditLayout.Issues) + s.Tasks.LeakSuspects + len(s.Warnings.Warnings)
 	budgetMS := s.JankBundle.ThresholdMS
 	if budgetMS <= 0 {
 		budgetMS = 16.6

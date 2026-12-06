@@ -858,3 +858,39 @@ func colorOutcome(st term.Styler, padded, raw string) string {
 		return st.Yellow(padded)
 	}
 }
+
+func formatWarningsHuman(data json.RawMessage, st term.Styler, limit int) string {
+	var res ctl.DevWarningsResult
+	if err := json.Unmarshal(data, &res); err != nil {
+		return ""
+	}
+	var b strings.Builder
+	badge := st.BoldGreen("0")
+	if len(res.Warnings) > 0 {
+		badge = st.BoldYellow(fmt.Sprintf("%d", len(res.Warnings)))
+	}
+	fmt.Fprintf(&b, "%s (%s unique, %d total)\n", st.BoldCyan("Dev Warnings"), badge, res.Total)
+	if len(res.Warnings) == 0 {
+		fmt.Fprintf(&b, "  %s", st.BoldGreen("no dev warnings recorded"))
+		return b.String()
+	}
+	shown, total := sliceLeading(res.Warnings, limit)
+	for _, w := range shown {
+		loc := ""
+		if w.Callsite != "" {
+			loc = " " + st.Dim("@"+w.Callsite)
+		}
+		cnt := ""
+		if w.Count > 1 {
+			cnt = " " + st.Dim(fmt.Sprintf("(x%d)", w.Count))
+		}
+		fmt.Fprintf(&b, "  • [%s] %s%s%s\n", st.Yellow(w.Code), w.Message, loc, cnt)
+		if w.Hint != "" {
+			fmt.Fprintf(&b, "      %s %s\n", st.Gray("hint:"), st.Dim(w.Hint))
+		}
+	}
+	if len(shown) < total {
+		fmt.Fprintf(&b, "  %s", st.Dim(fmt.Sprintf("… showing %d of %d (use --limit 0 for all)", len(shown), total)))
+	}
+	return strings.TrimRight(b.String(), "\n")
+}

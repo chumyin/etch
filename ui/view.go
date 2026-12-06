@@ -2,6 +2,7 @@ package ui
 
 import (
 	"context"
+	"fmt"
 	"math"
 	"sync"
 	"sync/atomic"
@@ -285,12 +286,14 @@ type devTaskRecord struct {
 	slotKey      uint64
 	key          string
 	keyType      string
+	callsite     string
 	startedAtNS  int64
 	canceledAtNS int64
 	endedAtNS    int64
 	cancelReason string
 	status       string
 	restarts     uint32
+	leakTimer    *time.Timer
 }
 
 type taskLaunchMeta struct {
@@ -299,6 +302,7 @@ type taskLaunchMeta struct {
 	slotKey  uint64
 	key      string
 	keyType  string
+	callsite string
 	restarts uint32
 	tracked  bool
 }
@@ -475,8 +479,16 @@ type Ctx struct {
 	oldSibScratch []NodeID
 	keyCachePool  []map[NodeKey]int
 	ctxStack      []contextEntry
-	colorScratch  []colorExpr
-	floatScratch  []floatExpr
+	colorScratch      []colorExpr
+	floatScratch      []floatExpr
+	envDisabled       bool
+	envDisabledState  *State[bool]
+	hasEnvTextStyle   bool
+	envTextStyle      TextStyle
+	envTextStyleState *State[TextStyle]
+	hasEnvFg          bool
+	envFg             Color
+	envFgState        *State[Color]
 }
 
 // NewView constructs a View bound to rt and root builder function. Callers can pass
@@ -743,6 +755,7 @@ func (v *View) launchTaskMeta(fn func(context.Context), meta taskLaunchMeta) (co
 			slotKey:     meta.slotKey,
 			key:         meta.key,
 			keyType:     meta.keyType,
+			callsite:    meta.callsite,
 			startedAtNS: time.Now().UnixNano(),
 			status:      "running",
 			restarts:    meta.restarts,
@@ -756,6 +769,10 @@ func (v *View) launchTaskMeta(fn func(context.Context), meta taskLaunchMeta) (co
 			v.taskMu.Lock()
 			if taskID != 0 {
 				if rec := v.taskActiveRecs[taskID]; rec != nil {
+					if rec.leakTimer != nil {
+						rec.leakTimer.Stop()
+						rec.leakTimer = nil
+					}
 					delete(v.taskActiveRecs, taskID)
 					now := time.Now().UnixNano()
 					rec.endedAtNS = now
@@ -791,6 +808,34 @@ func (v *View) launchTaskMeta(fn func(context.Context), meta taskLaunchMeta) (co
 	return cancel, taskID
 }
 
+func (v *View) armTaskLeakTimerLocked(rec *devTaskRecord) {
+	if v == nil || v.dev == nil || rec == nil || rec.leakTimer != nil {
+		return
+	}
+	devState := v.dev
+	id := rec.id
+	key := rec.key
+	reason := rec.cancelReason
+	nodeID := rec.nodeID
+	scopeID := rec.scopeID
+	callsite := rec.callsite
+	rec.leakTimer = time.AfterFunc(devTaskLeakThreshold, func() {
+		v.taskMu.Lock()
+		stillAlive := false
+		if active, ok := v.taskActiveRecs[id]; ok && active.endedAtNS == 0 {
+			stillAlive = true
+		}
+		v.taskMu.Unlock()
+		if stillAlive {
+			emitDevWarningToState(devState, "task_leak", "warning",
+				fmt.Sprintf("task:%d:%s", scopeID, key),
+				fmt.Sprintf("ui.Task(key=%s) ignored cancel (%s) for >%s", key, reason, devTaskLeakThreshold),
+				"select on <-ctx.Done() inside ui.Task so canceled background work exits promptly",
+				nodeID, scopeID, callsite)
+		}
+	})
+}
+
 func (v *View) cancelTaskWithReason(taskID uint64, cancel context.CancelFunc, reason string) {
 	if v != nil && taskID != 0 {
 		v.taskMu.Lock()
@@ -798,6 +843,7 @@ func (v *View) cancelTaskWithReason(taskID uint64, cancel context.CancelFunc, re
 			rec.canceledAtNS = time.Now().UnixNano()
 			rec.cancelReason = reason
 			rec.status = "canceling"
+			v.armTaskLeakTimerLocked(rec)
 		}
 		v.taskMu.Unlock()
 	}
@@ -818,6 +864,7 @@ func (v *View) onSurfaceDetach(_ *engine.Surface) {
 				rec.canceledAtNS = now
 				rec.cancelReason = "detach"
 				rec.status = "canceling"
+				v.armTaskLeakTimerLocked(rec)
 			}
 		}
 	}
@@ -1063,24 +1110,67 @@ func (c *Ctx) floatExprAt(handle uint32) (floatExpr, bool) {
 	return c.floatScratch[handle-1], true
 }
 
-func (c *Ctx) pushContext(keyID uint32, val any) {
-	c.ctxStack = append(c.ctxStack, contextEntry{keyID: keyID, val: val})
-}
-
-func (c *Ctx) popContext() {
-	if n := len(c.ctxStack); n > 0 {
-		c.ctxStack[n-1] = contextEntry{}
-		c.ctxStack = c.ctxStack[:n-1]
+func (c *Ctx) pushContextEntry(e contextEntry) {
+	c.ctxStack = append(c.ctxStack, e)
+	if c.isBuiltinEnvKey(e.keyID) {
+		c.syncEnvCache()
 	}
 }
 
-func (c *Ctx) lookupContext(keyID uint32) (any, bool) {
+func (c *Ctx) popContextCount(count int) {
+	n := len(c.ctxStack)
+	if count <= 0 || n == 0 {
+		return
+	}
+	if count > n {
+		count = n
+	}
+	needSync := false
+	for i := n - count; i < n; i++ {
+		if c.isBuiltinEnvKey(c.ctxStack[i].keyID) {
+			needSync = true
+		}
+		c.ctxStack[i] = contextEntry{}
+	}
+	c.ctxStack = c.ctxStack[:n-count]
+	if needSync {
+		c.syncEnvCache()
+	}
+}
+
+func (c *Ctx) lookupContextEntry(keyID uint32) (contextEntry, bool) {
 	for i := len(c.ctxStack) - 1; i >= 0; i-- {
 		if c.ctxStack[i].keyID == keyID {
-			return c.ctxStack[i].val, true
+			return c.ctxStack[i], true
 		}
 	}
-	return nil, false
+	return contextEntry{}, false
+}
+
+func (c *Ctx) recordContextRead(keyID uint32) {
+	if c == nil || c.v == nil || keyID == 0 || c.curScope == 0 || int(c.curScope) >= len(c.v.scopes) {
+		return
+	}
+	ss := &c.v.scopes[c.curScope]
+	if !containsUint32(ss.ctxReads, keyID) {
+		ss.ctxReads = append(ss.ctxReads, keyID)
+	}
+	for pid := ss.parent; pid != 0 && int(pid) < len(c.v.scopes); {
+		pss := &c.v.scopes[pid]
+		if !containsUint32(pss.ctxSubtreeReads, keyID) {
+			pss.ctxSubtreeReads = append(pss.ctxSubtreeReads, keyID)
+		}
+		pid = pss.parent
+	}
+}
+
+func containsUint32(s []uint32, x uint32) bool {
+	for _, v := range s {
+		if v == x {
+			return true
+		}
+	}
+	return false
 }
 
 func findMotionSlot(ss *scopeSlot, nk NodeKey, kind motion.TrackKind) int {

@@ -141,6 +141,10 @@ func formatCtlResponse(sub string, data json.RawMessage, st term.Styler, opts ct
 		if out := formatCallsitesHuman(trimmed, st); out != "" {
 			return out
 		}
+	case ctl.CmdWarnings:
+		if out := formatWarningsHuman(trimmed, st, opts.Limit); out != "" {
+			return out
+		}
 	}
 
 	return formatGenericJSONHuman(trimmed, st, opts.Limit)

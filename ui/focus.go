@@ -42,6 +42,7 @@ func (v *View) setNodeFocusNode(id NodeID, fn FocusNode) {
 	prevCap := in.captureShortcuts
 	in.focus = fn
 	in.hasFocus = true
+	in.wantFocusable = true
 	in.focusable = !fn.Disabled
 	in.focusTrap = fn.Trap
 	in.captureShortcuts = fn.CaptureShortcuts
@@ -62,6 +63,7 @@ func (v *View) setNodeFocusable(id NodeID) {
 	in := v.allocNodeInteract(id)
 	in.focus.Disabled = false
 	in.hasFocus = true
+	in.wantFocusable = true
 	in.focusable = true
 }
 
@@ -77,6 +79,7 @@ func (v *View) setNodeTabIndex(idx int, id NodeID) {
 	in := v.allocNodeInteract(id)
 	in.focus.TabIndex = idx
 	in.hasFocus = true
+	in.wantFocusable = true
 	if !in.focus.Disabled {
 		in.focusable = true
 	}
@@ -86,12 +89,7 @@ func (v *View) setNodeDisabled(id NodeID, disabled bool) {
 	in := v.allocNodeInteract(id)
 	in.focus.Disabled = disabled
 	in.hasFocus = true
-	if !disabled && (in.hasFocus || in.focus.OnFocus != nil || in.focus.OnBlur != nil || in.focus.TabIndex != 0) {
-		in.focusable = true
-	}
-	if disabled {
-		in.focusable = false
-	}
+	in.focusable = !disabled && in.wantFocusable
 	v.syncNodeDisabledFlag(id, disabled)
 }
 
@@ -99,6 +97,7 @@ func (v *View) setNodeOnFocus(id NodeID, fn func(visible bool)) {
 	in := v.allocNodeInteract(id)
 	in.focus.OnFocus = fn
 	in.hasFocus = true
+	in.wantFocusable = true
 	if !in.focus.Disabled {
 		in.focusable = true
 	}
@@ -108,6 +107,7 @@ func (v *View) setNodeOnBlur(id NodeID, fn func()) {
 	in := v.allocNodeInteract(id)
 	in.focus.OnBlur = fn
 	in.hasFocus = true
+	in.wantFocusable = true
 	if !in.focus.Disabled {
 		in.focusable = true
 	}

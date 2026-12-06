@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/ekesti/etch/gfx/geom"
+	"github.com/ekesti/etch/rt/probe/ctl"
 	"github.com/ekesti/etch/sys/input"
 	"github.com/ekesti/etch/ui"
 )
@@ -356,5 +357,22 @@ func (tv *TestView) AssertAuditParity(t testing.TB, maxDelta ...int) {
 	}
 	if err := tv.AuditParity(md); err != nil {
 		t.Fatalf("uitest.AssertAuditParity: %v", err)
+	}
+}
+
+// DevWarnings returns deduplicated dev-mode diagnostics captured on tv.View.
+func (tv *TestView) DevWarnings() []ctl.DevDiagnostic {
+	if tv == nil || tv.View == nil {
+		return nil
+	}
+	return tv.View.Dev().Diagnostics().Warnings
+}
+
+// AssertNoDevWarnings fails t if any dev-mode warnings were emitted during the test.
+func (tv *TestView) AssertNoDevWarnings(t testing.TB) {
+	t.Helper()
+	warns := tv.DevWarnings()
+	if len(warns) > 0 {
+		t.Fatalf("uitest.AssertNoDevWarnings: unexpected %d dev warning(s): %+v", len(warns), warns)
 	}
 }

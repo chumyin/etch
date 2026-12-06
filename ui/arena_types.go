@@ -649,6 +649,8 @@ type scopeSlot struct {
 	forRun          func(*Ctx, any)
 	forBox          any
 	inheritedCtx    []contextEntry
+	ctxReads        []uint32
+	ctxSubtreeReads []uint32
 	unsubs          []scopeSubSlot
 	uses            []useSlot
 	useIndex        map[NodeKey]int

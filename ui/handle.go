@@ -76,6 +76,9 @@ func Text(c *Ctx, s string, style TextStyle) Handle {
 		return h
 	}
 	v := h.c.v
+	if c != nil && (c.hasEnvTextStyle || c.envTextStyleState != nil) {
+		style = mergeTextStyleOver(c.effectiveEnvTextStyle(true), style)
+	}
 	n := &v.nodes[h.id]
 	ct := v.allocColdText(n)
 	ct.node = h.id
@@ -83,6 +86,11 @@ func Text(c *Ctx, s string, style TextStyle) Handle {
 		ct.str = s
 		v.setColdTextStyle(ct, style)
 		ct.dirty = true
+		if c != nil && (c.hasEnvFg || c.envFgState != nil) {
+			if fg, ok := c.effectiveEnvFg(true); ok {
+				h = h.Fg(fg)
+			}
+		}
 		return h
 	}
 	if ex := v.coldTextExtraOf(ct); ex != nil {
@@ -122,6 +130,11 @@ func Text(c *Ctx, s string, style TextStyle) Handle {
 	if ct.dirty {
 		v.markNodeDirty(h.id, nodeDirtyLayout|nodeDirtyCommit)
 	}
+	if c != nil && (c.hasEnvFg || c.envFgState != nil) {
+		if fg, ok := c.effectiveEnvFg(true); ok {
+			h = h.Fg(fg)
+		}
+	}
 	return h
 }
 
@@ -133,6 +146,9 @@ func TextState(c *Ctx, st *State[string], style TextStyle) Handle {
 		return h
 	}
 	v := h.c.v
+	if c != nil && (c.hasEnvTextStyle || c.envTextStyleState != nil) {
+		style = mergeTextStyleOver(c.effectiveEnvTextStyle(true), style)
+	}
 	n := &v.nodes[h.id]
 	ct := v.allocColdText(n)
 	ct.node = h.id
@@ -190,6 +206,11 @@ func TextState(c *Ctx, st *State[string], style TextStyle) Handle {
 		ct.invalidate()
 		v.markNodeDirty(h.id, nodeDirtyLayout|nodeDirtyCommit)
 	}
+	if c != nil && (c.hasEnvFg || c.envFgState != nil) {
+		if fg, ok := c.effectiveEnvFg(true); ok {
+			h = h.Fg(fg)
+		}
+	}
 	return h
 }
 
@@ -202,6 +223,9 @@ func TextDocument(c *Ctx, src *TextSource, style TextStyle) Handle {
 		return h
 	}
 	v := h.c.v
+	if c != nil && (c.hasEnvTextStyle || c.envTextStyleState != nil) {
+		style = mergeTextStyleOver(c.effectiveEnvTextStyle(true), style)
+	}
 	n := &v.nodes[h.id]
 	ct := v.allocColdText(n)
 	ct.node = h.id
@@ -250,6 +274,11 @@ func TextDocument(c *Ctx, src *TextSource, style TextStyle) Handle {
 	if v.setColdTextStyle(ct, style) {
 		ct.invalidate()
 		v.markNodeDirty(h.id, nodeDirtyLayout|nodeDirtyCommit)
+	}
+	if c != nil && (c.hasEnvFg || c.envFgState != nil) {
+		if fg, ok := c.effectiveEnvFg(true); ok {
+			h = h.Fg(fg)
+		}
 	}
 	return h
 }

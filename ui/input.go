@@ -150,6 +150,7 @@ type nodeInteract struct {
 	opaque           bool
 	passThrough      bool
 	preserveFocus    bool
+	wantFocusable    bool
 	focusable        bool
 	hasFocus         bool
 	focusTrap        bool

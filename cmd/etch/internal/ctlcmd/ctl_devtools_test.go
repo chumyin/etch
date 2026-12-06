@@ -832,4 +832,10 @@ func TestCtlCallsitesTreeDisplayAndTraceStopReplayFile(t *testing.T) {
 	if code != 0 || errOut != "" || !strings.Contains(replayedRaw, `"events"`) {
 		t.Fatalf("trace replay <file> failed: code=%d out=%q err=%q replayed=%q", code, out, errOut, replayedRaw)
 	}
+
+	// Format dev warnings response.
+	warnFormatted := formatCtlResponse(ctl.CmdWarnings, json.RawMessage(`{"warnings":[{"code":"duplicate_key","severity":"warning","message":"dup key","hint":"use distinct keys","callsite":"app.go:10","count":2,"last_seen_ns":1}],"total":2}`), term.NewStyler(io.Discard, true), ctlFormatOpts{Limit: 10})
+	if !strings.Contains(warnFormatted, "Dev Warnings") || !strings.Contains(warnFormatted, "duplicate_key") || !strings.Contains(warnFormatted, "(x2)") {
+		t.Fatalf("unexpected formatWarningsHuman output:\n%s", warnFormatted)
+	}
 }

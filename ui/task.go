@@ -73,6 +73,7 @@ func Task[K comparable](c *Ctx, key K, fn func(ctx context.Context)) {
 			key:      fmt.Sprint(key),
 			keyType:  fmt.Sprintf("%T", key),
 			restarts: slot.restarts,
+			callsite: captureCallerLoc(2),
 			tracked:  true,
 		}
 	}
