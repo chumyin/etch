@@ -203,6 +203,9 @@ func (v *View) onCommit(s *engine.Surface, dirty input.DirtyScope) {
 
 func (v *View) finishCommitFrame(dirty input.DirtyScope) {
 	if len(v.deferredSubtrees) > 0 {
+		if dirty&(input.DirtyTree|input.DirtyLayout) != 0 {
+			v.deferredSubtreesDirty = true
+		}
 		v.syncDeferredSubtrees()
 	}
 	if v.hitOrderDirty {

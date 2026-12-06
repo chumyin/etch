@@ -207,8 +207,11 @@ type View struct {
 	textStyleCache        [16]textStyleCacheSlot
 	windowedTexts         []uint32
 	deferredTexts         []uint32
-	deferredSubtrees      []deferredSubtreeEntry
-	deferredSubtreeIdx    []uint32
+	deferredSubtrees           []deferredSubtreeEntry
+	deferredSubtreeIdx         []uint32
+	deferredSubtreeScrollAncs  []NodeID
+	deferredSubtreesDirty      bool
+	deferredSubtreeScans       uint64
 	preLayoutScratch      []text.Params
 	colorBinds            []colorBindingRes
 	freeColorBinds        []uint32
@@ -920,6 +923,8 @@ func (v *View) onSurfaceDetach(_ *engine.Surface) {
 	v.deferredTexts = v.deferredTexts[:0]
 	v.deferredSubtrees = v.deferredSubtrees[:0]
 	clear(v.deferredSubtreeIdx)
+	v.deferredSubtreeScrollAncs = v.deferredSubtreeScrollAncs[:0]
+	v.deferredSubtreesDirty = false
 	v.layoutScrollStack = v.layoutScrollStack[:0]
 	v.layoutDeferBypass = false
 	clear(v.textStyles[1:])

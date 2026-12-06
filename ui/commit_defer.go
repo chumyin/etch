@@ -129,6 +129,17 @@ func (v *View) upsertDeferredSubtree(e deferredSubtreeEntry) {
 			v.coldScrolls[scIdx].deferredSubtreePosValid = false
 		}
 	}
+	v.deferredSubtreesDirty = true
+	foundAnc := false
+	for _, anc := range v.deferredSubtreeScrollAncs {
+		if anc == e.scrollAnc {
+			foundAnc = true
+			break
+		}
+	}
+	if !foundAnc {
+		v.deferredSubtreeScrollAncs = append(v.deferredSubtreeScrollAncs, e.scrollAnc)
+	}
 	v.ensureDeferredSubtreeIdx(e.node)
 	if idx1 := v.deferredSubtreeIdx[e.node]; idx1 != 0 {
 		pos := int(idx1) - 1
@@ -171,8 +182,41 @@ func (v *View) removeDeferredSubtree(id NodeID) {
 
 func (v *View) syncDeferredSubtrees() {
 	if len(v.deferredSubtrees) == 0 {
+		v.deferredSubtreesDirty = false
+		v.deferredSubtreeScrollAncs = v.deferredSubtreeScrollAncs[:0]
 		return
 	}
+	if !v.deferredSubtreesDirty {
+		anyChanged := len(v.deferredSubtreeScrollAncs) == 0
+		for _, anc := range v.deferredSubtreeScrollAncs {
+			if anc == 0 || int(anc) >= len(v.nodes) || !v.nodes[anc].isAlive() || v.nodes[anc].coldLayout == 0 {
+				anyChanged = true
+				break
+			}
+			scIdx := v.coldLayouts[v.nodes[anc].coldLayout].scrollIdx
+			if scIdx == 0 {
+				anyChanged = true
+				break
+			}
+			cs := &v.coldScrolls[scIdx]
+			if !cs.deferredSubtreePosValid {
+				anyChanged = true
+				break
+			}
+			sx, sy := v.nodeScrollOffset(anc)
+			if sx != cs.deferredSubtreeSX || sy != cs.deferredSubtreeSY {
+				anyChanged = true
+				break
+			}
+		}
+		if !anyChanged {
+			return
+		}
+	}
+	v.deferredSubtreesDirty = false
+	v.deferredSubtreeScans++
+	v.deferredSubtreeScrollAncs = v.deferredSubtreeScrollAncs[:0]
+
 	var moved [8]NodeID
 	var movedSX [8]float32
 	var movedSY [8]float32
@@ -237,6 +281,16 @@ func (v *View) syncDeferredSubtrees() {
 		off := (cs.axes&ScrollVertical != 0 && vpH > 0 && (e.relY+e.h < sy-scrollDeferOverscan || e.relY > sy+vpH+scrollDeferOverscan)) ||
 			(cs.axes&ScrollHorizontal != 0 && vpW > 0 && (e.relX+e.w < sx-scrollDeferOverscan || e.relX > sx+vpW+scrollDeferOverscan))
 		if off {
+			keptAnc := false
+			for _, existing := range v.deferredSubtreeScrollAncs {
+				if existing == anc {
+					keptAnc = true
+					break
+				}
+			}
+			if !keptAnc {
+				v.deferredSubtreeScrollAncs = append(v.deferredSubtreeScrollAncs, anc)
+			}
 			i++
 			continue
 		}
