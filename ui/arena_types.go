@@ -325,6 +325,9 @@ type coldScroll struct {
 	hitSynced               bool
 	deferredSyncPosValid    bool
 	deferredSubtreePosValid bool
+	pendHasOffset           bool
+	pendX                   float32
+	pendY                   float32
 	deferredSyncSX          float32
 	deferredSyncSY          float32
 	deferredSubtreeSX       float32

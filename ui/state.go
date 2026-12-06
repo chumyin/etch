@@ -219,6 +219,7 @@ func (s *State[T]) detachScope(v *View, scope ScopeID) {
 		if s.scopeSubs[i].view == v && s.scopeSubs[i].scope == scope {
 			last := len(s.scopeSubs) - 1
 			s.scopeSubs[i] = s.scopeSubs[last]
+			s.scopeSubs[last] = stateScopeSub{}
 			s.scopeSubs = s.scopeSubs[:last]
 			return
 		}
@@ -245,6 +246,7 @@ func (s *State[T]) detachLeaf(v *View, target uint64) {
 		if s.leafSubs[i].view == v && s.leafSubs[i].target == target {
 			last := len(s.leafSubs) - 1
 			s.leafSubs[i] = s.leafSubs[last]
+			s.leafSubs[last] = stateLeafSub[T]{}
 			s.leafSubs = s.leafSubs[:last]
 			return
 		}

@@ -366,16 +366,20 @@ func Presence(c *Ctx, shown bool, spec TransitionSpec, body func(c *Ctx, st Pres
 		switch ps.status {
 		case presenceUnmounted:
 			ps.gen++
-			l1 := v.surf.LockL1()
-			ps.track = mot.AddTransition(spec, 0, 1, nil)
-			active := mot.IsActive(ps.track)
-			if active {
-				ps.status = presenceEntering
-				mot.SetOnSettle(ps.track, makePresenceEnterSettle(v, parentScope, nk, ps.gen))
+			if mot != nil {
+				l1 := v.surf.LockL1()
+				ps.track = mot.AddTransition(spec, 0, 1, nil)
+				active := mot.IsActive(ps.track)
+				if active {
+					ps.status = presenceEntering
+					mot.SetOnSettle(ps.track, makePresenceEnterSettle(v, parentScope, nk, ps.gen))
+				} else {
+					ps.status = presencePresent
+				}
+				v.surf.UnlockL1(l1)
 			} else {
 				ps.status = presencePresent
 			}
-			v.surf.UnlockL1(l1)
 			needChildRebuild = true
 		case presenceExiting:
 			// Re-entering mid-exit: cancel pending exit settle and smoothly reverse in place.
@@ -383,29 +387,40 @@ func Presence(c *Ctx, shown bool, spec TransitionSpec, body func(c *Ctx, st Pres
 			if ps.childScope != 0 {
 				v.setScopeExitingPresence(ps.childScope, false)
 			}
-			l1 := v.surf.LockL1()
-			mot.RetargetTransition(ps.track, spec, 1, nil)
-			active := mot.IsActive(ps.track)
-			if active {
-				ps.status = presenceEntering
-				mot.SetOnSettle(ps.track, makePresenceEnterSettle(v, parentScope, nk, ps.gen))
+			if mot != nil && ps.track.IsValid() {
+				l1 := v.surf.LockL1()
+				mot.RetargetTransition(ps.track, spec, 1, nil)
+				active := mot.IsActive(ps.track)
+				if active {
+					ps.status = presenceEntering
+					mot.SetOnSettle(ps.track, makePresenceEnterSettle(v, parentScope, nk, ps.gen))
+				} else {
+					ps.status = presencePresent
+				}
+				v.surf.UnlockL1(l1)
 			} else {
 				ps.status = presencePresent
 			}
-			v.surf.UnlockL1(l1)
 			needChildRebuild = true
 		}
 	} else if ps.status == presenceEntering || ps.status == presencePresent {
 		ps.gen++
-		l1 := v.surf.LockL1()
-		mot.RetargetTransition(ps.track, spec, 0, nil)
-		active := mot.IsActive(ps.track)
-		if !active {
-			if ps.track.IsValid() {
+		active := false
+		if mot != nil && ps.track.IsValid() {
+			l1 := v.surf.LockL1()
+			mot.RetargetTransition(ps.track, spec, 0, nil)
+			active = mot.IsActive(ps.track)
+			if !active {
 				mot.Release(ps.track)
 				ps.track = motion.TrackID{}
+				v.surf.UnlockL1(l1)
+			} else {
+				ps.status = presenceExiting
+				mot.SetOnSettle(ps.track, makePresenceExitSettle(v, parentScope, nk, mot, ps.gen))
+				v.surf.UnlockL1(l1)
 			}
-			v.surf.UnlockL1(l1)
+		}
+		if !active {
 			ps.status = presenceUnmounted
 			ps.shown = false
 			if ps.childScope != 0 {
@@ -414,9 +429,6 @@ func Presence(c *Ctx, shown bool, spec TransitionSpec, body func(c *Ctx, st Pres
 			}
 			return
 		}
-		ps.status = presenceExiting
-		mot.SetOnSettle(ps.track, makePresenceExitSettle(v, parentScope, nk, mot, ps.gen))
-		v.surf.UnlockL1(l1)
 		if ps.childScope != 0 {
 			v.setScopeExitingPresence(ps.childScope, true)
 		}

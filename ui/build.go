@@ -147,6 +147,7 @@ func (v *View) runScopeBuild(c *Ctx, scID ScopeID, force bool) {
 	if prevUnsubs|prevUses|prevMots|prevPres != 0 || len(ss.unsubs)|len(ss.uses)|len(ss.motions)|len(ss.presences) != 0 {
 		if len(ss.unsubs) > 0 || prevUnsubs > 0 {
 			// Trim conditional State[T].Get subscriptions that were not read in this build.
+			oldUnsubs := len(ss.unsubs)
 			outUnsubs := ss.unsubs[:0]
 			for i := range ss.unsubs {
 				if ss.unsubs[i].used {
@@ -155,14 +156,15 @@ func (v *View) runScopeBuild(c *Ctx, scID ScopeID, force bool) {
 					ss.unsubs[i].unsub(v, scID)
 				}
 			}
-			if len(outUnsubs) < prevUnsubs {
-				clear(ss.unsubs[len(outUnsubs):prevUnsubs])
+			if len(outUnsubs) < oldUnsubs {
+				clear(ss.unsubs[len(outUnsubs):oldUnsubs])
 			}
 			ss.unsubs = outUnsubs
 		}
 
 		if len(ss.uses) > 0 || prevUses > 0 {
 			// Deterministically dispose unused Use[T] slots in this scope.
+			oldUses := len(ss.uses)
 			outUses := ss.uses[:0]
 			for i := range ss.uses {
 				if ss.uses[i].used {
@@ -171,8 +173,8 @@ func (v *View) runScopeBuild(c *Ctx, scID ScopeID, force bool) {
 					ss.uses[i].dispose()
 				}
 			}
-			if len(outUses) < prevUses {
-				clear(ss.uses[len(outUses):prevUses])
+			if len(outUses) < oldUses {
+				clear(ss.uses[len(outUses):oldUses])
 				if ss.useIndex != nil {
 					clear(ss.useIndex)
 					if len(outUses) > 8 {
@@ -189,6 +191,7 @@ func (v *View) runScopeBuild(c *Ctx, scID ScopeID, force bool) {
 
 		if len(ss.motions) > 0 || prevMots > 0 {
 			// Release unused motion tracks pinned to this scope.
+			oldMots := len(ss.motions)
 			outMots := ss.motions[:0]
 			var releasedL1 bool
 			var releasedAny bool
@@ -208,8 +211,8 @@ func (v *View) runScopeBuild(c *Ctx, scID ScopeID, force bool) {
 			if releasedAny {
 				v.surf.UnlockL1(releasedL1)
 			}
-			if len(outMots) < prevMots {
-				clear(ss.motions[len(outMots):prevMots])
+			if len(outMots) < oldMots {
+				clear(ss.motions[len(outMots):oldMots])
 				if ss.motionIndex != nil {
 					clear(ss.motionIndex)
 					if len(outMots) > 8 {
@@ -226,7 +229,10 @@ func (v *View) runScopeBuild(c *Ctx, scID ScopeID, force bool) {
 
 		if len(ss.presences) > 0 || prevPres > 0 {
 			// Release unused Presence slots pinned to this scope.
+			oldPres := len(ss.presences)
 			outPres := ss.presences[:0]
+			var releasedPresL1 bool
+			var releasedPresAny bool
 			for i := range ss.presences {
 				if ss.presences[i].used {
 					outPres = append(outPres, ss.presences[i])
@@ -236,13 +242,20 @@ func (v *View) runScopeBuild(c *Ctx, scID ScopeID, force bool) {
 					}
 					if ss.presences[i].track.IsValid() {
 						if mot := v.surf.Motion(); mot != nil {
+							if !releasedPresAny {
+								releasedPresL1 = v.surf.LockL1()
+								releasedPresAny = true
+							}
 							mot.Release(ss.presences[i].track)
 						}
 					}
 				}
 			}
-			if len(outPres) < prevPres {
-				clear(ss.presences[len(outPres):prevPres])
+			if releasedPresAny {
+				v.surf.UnlockL1(releasedPresL1)
+			}
+			if len(outPres) < oldPres {
+				clear(ss.presences[len(outPres):oldPres])
 				if ss.presenceIndex != nil {
 					clear(ss.presenceIndex)
 					if len(outPres) > 8 {

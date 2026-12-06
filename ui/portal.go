@@ -97,10 +97,15 @@ func (v *View) upsertPortalStack(id NodeID, opts PortalOpts) {
 }
 
 func (v *View) removePortalEntry(id NodeID) {
-	for i := len(v.portalStack) - 1; i >= 0; i-- {
-		if v.portalStack[i].id == id {
-			v.portalStack = append(v.portalStack[:i], v.portalStack[i+1:]...)
+	kept := v.portalStack[:0]
+	for i := range v.portalStack {
+		if v.portalStack[i].id != id {
+			kept = append(kept, v.portalStack[i])
 		}
+	}
+	if len(kept) < len(v.portalStack) {
+		clear(v.portalStack[len(kept):])
+		v.portalStack = kept
 	}
 	if v.surf != nil && v.surf.Router() != nil {
 		v.surf.Router().PopModal(uint64(id))
@@ -222,6 +227,9 @@ func (v *View) syncPortalModals() {
 			}
 		}
 		kept = append(kept, p)
+	}
+	if len(kept) < len(v.portalStack) {
+		clear(v.portalStack[len(kept):])
 	}
 	v.portalStack = kept
 

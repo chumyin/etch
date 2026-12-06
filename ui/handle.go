@@ -97,6 +97,10 @@ func Text(c *Ctx, s string, style TextStyle) Handle {
 			ex.lastSrcVer = 0
 			ct.invalidate()
 		}
+		if len(ex.spans) > 0 {
+			ex.spans = ex.spans[:0]
+			ct.invalidate()
+		}
 	}
 	if ct.str != s {
 		ct.str = s
@@ -158,6 +162,11 @@ func TextState(c *Ctx, st *State[string], style TextStyle) Handle {
 		ct.invalidate()
 		v.markNodeDirty(h.id, nodeDirtyLayout|nodeDirtyCommit)
 	}
+	if ex != nil && len(ex.spans) > 0 {
+		ex.spans = ex.spans[:0]
+		ct.invalidate()
+		v.markNodeDirty(h.id, nodeDirtyCommit)
+	}
 	if v.setColdTextStyle(ct, style) {
 		ct.invalidate()
 		v.markNodeDirty(h.id, nodeDirtyLayout|nodeDirtyCommit)
@@ -187,6 +196,10 @@ func TextDocument(c *Ctx, src *TextSource, style TextStyle) Handle {
 		ex.st.detachLeaf(v, packSlotGen(n.coldText, ct.gen))
 		ex.st = nil
 		ct.str = ""
+		ct.invalidate()
+	}
+	if ex != nil && len(ex.spans) > 0 {
+		ex.spans = ex.spans[:0]
 		ct.invalidate()
 	}
 	var curSrc *TextSource
