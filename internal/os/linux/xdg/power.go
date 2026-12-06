@@ -14,6 +14,12 @@ import (
 	"github.com/ekesti/etch/internal/os/driver"
 )
 
+const (
+	screenSaverDest  = "org.freedesktop.ScreenSaver"
+	screenSaverPath  = dbus.ObjectPath("/org/freedesktop/ScreenSaver")
+	screenSaverIface = "org.freedesktop.ScreenSaver"
+)
+
 // Power implements driver.Power over logind, ScreenSaver, Portal Inhibit, and
 // /sys/class/power_supply with zero GLib/GIO dependencies.
 type Power struct {
@@ -35,6 +41,9 @@ func NewPower(bus *Bus, portal *Portal, onEvent func(event string)) *Power {
 // Watch subscribes to logind PrepareForSleep (system bus) and ScreenSaver
 // ActiveChanged (session bus).
 func (p *Power) Watch() {
+	if p.onEvent == nil {
+		return
+	}
 	p.mu.Lock()
 	if p.watching {
 		p.mu.Unlock()
@@ -43,39 +52,33 @@ func (p *Power) Watch() {
 	p.watching = true
 	p.mu.Unlock()
 
+	emitBool := func(trueEv, falseEv string) signalHandler {
+		return func(sig *dbus.Signal) {
+			if len(sig.Body) == 0 {
+				return
+			}
+			if v, ok := toBool(sig.Body[0]); ok {
+				if v {
+					p.onEvent(trueEv)
+				} else {
+					p.onEvent(falseEv)
+				}
+			}
+		}
+	}
+
 	_, _ = p.bus.subscribeSystem(signalFilter{
 		Path:   "/org/freedesktop/login1",
 		Iface:  "org.freedesktop.login1.Manager",
 		Member: "PrepareForSleep",
-	}, func(sig *dbus.Signal) {
-		if len(sig.Body) == 0 || p.onEvent == nil {
-			return
-		}
-		if sleeping, ok := toBool(sig.Body[0]); ok {
-			if sleeping {
-				p.onEvent("suspend")
-			} else {
-				p.onEvent("resume")
-			}
-		}
-	})
+	}, emitBool("suspend", "resume"))
 
-	for _, iface := range []string{"org.gnome.ScreenSaver", "org.freedesktop.ScreenSaver"} {
+	lockHandler := emitBool("lock-screen", "unlock-screen")
+	for _, iface := range [2]string{"org.gnome.ScreenSaver", screenSaverIface} {
 		_, _ = p.bus.subscribeSession(signalFilter{
 			Iface:  iface,
 			Member: "ActiveChanged",
-		}, func(sig *dbus.Signal) {
-			if len(sig.Body) == 0 || p.onEvent == nil {
-				return
-			}
-			if locked, ok := toBool(sig.Body[0]); ok {
-				if locked {
-					p.onEvent("lock-screen")
-				} else {
-					p.onEvent("unlock-screen")
-				}
-			}
-		})
+		}, lockHandler)
 	}
 }
 
@@ -93,39 +96,27 @@ func (p *Power) KeepAwake(display bool, reason string) func() {
 	if display {
 		flags |= inhibitIdle
 	}
+	if p.portal != nil {
+		if release, ok := p.portal.inhibit(flags, reason); ok {
+			return release
+		}
+	}
+
 	conn, err := p.bus.Session()
 	if err != nil {
 		return func() {}
 	}
-	if p.portal != nil {
-		p.portal.registerOnce(conn)
-	}
-	var handle dbus.ObjectPath
-	err = conn.Object(PortalDest, PortalPath).Call(
-		InhibitPortalIface+".Inhibit", 0,
-		"", flags, map[string]dbus.Variant{"reason": dbus.MakeVariant(reason)},
-	).Store(&handle)
-	if err == nil && handle != "" && p.portal != nil {
-		var once sync.Once
-		return func() {
-			once.Do(func() {
-				p.portal.CloseRequest(handle)
-			})
-		}
-	}
-
 	var cookie uint32
-	err = conn.Object("org.freedesktop.ScreenSaver", "/org/freedesktop/ScreenSaver").Call(
-		"org.freedesktop.ScreenSaver.Inhibit", 0, p.bus.AppName(), reason,
-	).Store(&cookie)
-	if err != nil {
+	if err := conn.Object(screenSaverDest, screenSaverPath).Call(
+		screenSaverIface+".Inhibit", 0, p.bus.AppName(), reason,
+	).Store(&cookie); err != nil {
 		return func() {}
 	}
 	var once sync.Once
 	return func() {
 		once.Do(func() {
-			_ = conn.Object("org.freedesktop.ScreenSaver", "/org/freedesktop/ScreenSaver").Call(
-				"org.freedesktop.ScreenSaver.UnInhibit", 0, cookie,
+			_ = conn.Object(screenSaverDest, screenSaverPath).Call(
+				screenSaverIface+".UnInhibit", 0, cookie,
 			).Err
 		})
 	}
@@ -169,8 +160,8 @@ func (p *Power) IdleTime() time.Duration {
 		return time.Duration(ms) * time.Millisecond
 	}
 	var sec uint32
-	if err := conn.Object("org.freedesktop.ScreenSaver", "/org/freedesktop/ScreenSaver").Call(
-		"org.freedesktop.ScreenSaver.GetSessionIdleTime", 0,
+	if err := conn.Object(screenSaverDest, screenSaverPath).Call(
+		screenSaverIface+".GetSessionIdleTime", 0,
 	).Store(&sec); err == nil {
 		return time.Duration(sec) * time.Second
 	}

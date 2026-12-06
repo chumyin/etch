@@ -31,6 +31,10 @@ func TrashItemResult(path string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	base := filepath.Base(absPath)
+	if base == "" || base == "." || base == "/" {
+		return "", fmt.Errorf("etch: cannot trash %q", path)
+	}
 	var srcSt syscall.Stat_t
 	if err := syscall.Lstat(absPath, &srcSt); err != nil {
 		return "", err
@@ -40,13 +44,12 @@ func TrashItemResult(path string) (string, error) {
 	if eval, err := filepath.EvalSymlinks(realParent); err == nil {
 		realParent = eval
 	}
-	realPath := filepath.Join(realParent, filepath.Base(absPath))
+	realPath := filepath.Join(realParent, base)
 
 	trashDir, relTop, err := selectTrashDir(srcSt.Dev, realParent)
 	if err != nil {
 		return "", err
 	}
-
 	infoDir := filepath.Join(trashDir, "info")
 	filesDir := filepath.Join(trashDir, "files")
 	if err := os.MkdirAll(infoDir, 0o700); err != nil {
@@ -63,11 +66,6 @@ func TrashItemResult(path string) (string, error) {
 		}
 	}
 
-	base := filepath.Base(absPath)
-	if base == "" || base == "." || base == "/" {
-		return "", fmt.Errorf("etch: cannot trash %q", path)
-	}
-
 	infoPath, dstPath, err := claimTrashSlot(infoDir, filesDir, base, storedPath)
 	if err != nil {
 		return "", err
@@ -80,9 +78,8 @@ func TrashItemResult(path string) (string, error) {
 }
 
 func selectTrashDir(srcDev uint64, realParent string) (trashDir, relTop string, err error) {
-	dataHome := xdgDir("XDG_DATA_HOME", ".local/share")
 	homeTrash := ""
-	if dataHome != "" {
+	if dataHome := xdgDir("XDG_DATA_HOME", ".local/share"); dataHome != "" {
 		homeTrash = filepath.Join(dataHome, "Trash")
 		if err := os.MkdirAll(homeTrash, 0o700); err == nil {
 			var htSt syscall.Stat_t
@@ -115,7 +112,6 @@ func selectTrashDir(srcDev uint64, realParent string) (trashDir, relTop string, 
 	if err := os.MkdirAll(perUser, 0o700); err == nil {
 		return perUser, top, nil
 	}
-
 	return "", "", fmt.Errorf("etch: cannot create trash directory for volume %s", top)
 }
 
@@ -145,7 +141,7 @@ func claimTrashSlot(infoDir, filesDir, base, storedPath string) (infoPath, dstPa
 	if stem == "" {
 		stem, ext = base, ""
 	}
-	for i := 0; i < 10000; i++ {
+	for i := range 10000 {
 		name := base
 		if i > 0 {
 			name = fmt.Sprintf("%s.%d%s", stem, i+1, ext)
@@ -159,13 +155,13 @@ func claimTrashSlot(infoDir, filesDir, base, storedPath string) (infoPath, dstPa
 			}
 			return "", "", err
 		}
-		if _, werr := f.WriteString(content); werr != nil {
-			_ = f.Close()
+		_, werr := f.WriteString(content)
+		cerr := f.Close()
+		if werr != nil || cerr != nil {
 			_ = os.Remove(ip)
-			return "", "", werr
-		}
-		if cerr := f.Close(); cerr != nil {
-			_ = os.Remove(ip)
+			if werr != nil {
+				return "", "", werr
+			}
 			return "", "", cerr
 		}
 		// Ensure target slot does not already exist in files/.
@@ -192,8 +188,8 @@ func encodeTrashPath(p string) string {
 }
 
 func parseTrashInfoPath(b []byte) (string, bool) {
-	for _, line := range strings.Split(string(b), "\n") {
-		if v, ok := strings.CutPrefix(strings.TrimRight(line, "\r"), "Path="); ok {
+	for line := range strings.Lines(string(b)) {
+		if v, ok := strings.CutPrefix(strings.TrimRight(line, "\r\n"), "Path="); ok {
 			p, err := url.PathUnescape(v)
 			return p, err == nil
 		}

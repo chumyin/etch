@@ -25,6 +25,8 @@ const (
 	// NM_METERED_YES = 1, NM_METERED_GUESS_YES = 3.
 	nmMeteredYes      = 1
 	nmMeteredGuessYes = 3
+
+	procRouteUp = 0x1
 )
 
 // Network implements driver.Network via NetworkManager on the system bus,
@@ -56,6 +58,9 @@ func (n *Network) Status() driver.NetworkStatus {
 
 // Watch subscribes to NetworkManager StateChanged and PropertiesChanged signals.
 func (n *Network) Watch() {
+	if n.onChanged == nil {
+		return
+	}
 	n.mu.Lock()
 	if n.watching {
 		n.mu.Unlock()
@@ -65,9 +70,6 @@ func (n *Network) Watch() {
 	n.mu.Unlock()
 
 	emitIfChanged := func() {
-		if n.onChanged == nil {
-			return
-		}
 		st := n.Status()
 		n.mu.Lock()
 		changed := !n.hasLast || n.last != st
@@ -78,14 +80,14 @@ func (n *Network) Watch() {
 			n.onChanged(st)
 		}
 	}
-	_, _ = n.bus.subscribeSystem(signalFilter{
+	_, err1 := n.bus.subscribeSystem(signalFilter{
 		Path:   nmPath,
 		Iface:  nmIface,
 		Member: "StateChanged",
 	}, func(*dbus.Signal) { emitIfChanged() })
-	_, _ = n.bus.subscribeSystem(signalFilter{
+	_, err2 := n.bus.subscribeSystem(signalFilter{
 		Path:   nmPath,
-		Iface:  "org.freedesktop.DBus.Properties",
+		Iface:  dbusPropsIface,
 		Member: "PropertiesChanged",
 		Arg0:   nmIface,
 	}, func(sig *dbus.Signal) {
@@ -103,6 +105,11 @@ func (n *Network) Watch() {
 		}
 		emitIfChanged()
 	})
+	if err1 != nil && err2 != nil {
+		n.mu.Lock()
+		n.watching = false
+		n.mu.Unlock()
+	}
 }
 
 func (n *Network) nmStatus() (driver.NetworkStatus, bool) {
@@ -132,25 +139,20 @@ func (n *Network) nmStatus() (driver.NetworkStatus, bool) {
 }
 
 func hasDefaultRoute() bool {
-	if f, err := os.Open("/proc/net/route"); err == nil {
-		ok := hasDefaultIPv4Route(f)
-		_ = f.Close()
-		if ok {
-			return true
-		}
+	return checkRouteFile("/proc/net/route", hasDefaultIPv4Route) ||
+		checkRouteFile("/proc/net/ipv6_route", hasDefaultIPv6Route)
+}
+
+func checkRouteFile(path string, fn func(io.Reader) bool) bool {
+	f, err := os.Open(path)
+	if err != nil {
+		return false
 	}
-	if f, err := os.Open("/proc/net/ipv6_route"); err == nil {
-		ok := hasDefaultIPv6Route(f)
-		_ = f.Close()
-		if ok {
-			return true
-		}
-	}
-	return false
+	defer func() { _ = f.Close() }()
+	return fn(f)
 }
 
 func hasDefaultIPv4Route(r io.Reader) bool {
-	const rtfUp = 0x1
 	sc := bufio.NewScanner(r)
 	sc.Scan() // header
 	for sc.Scan() {
@@ -158,8 +160,7 @@ func hasDefaultIPv4Route(r io.Reader) bool {
 		if len(fields) < 8 || fields[0] == "lo" || fields[1] != "00000000" || fields[7] != "00000000" {
 			continue
 		}
-		flags, err := strconv.ParseUint(fields[3], 16, 32)
-		if err == nil && flags&rtfUp != 0 {
+		if flags, err := strconv.ParseUint(fields[3], 16, 32); err == nil && flags&procRouteUp != 0 {
 			return true
 		}
 	}
@@ -167,7 +168,6 @@ func hasDefaultIPv4Route(r io.Reader) bool {
 }
 
 func hasDefaultIPv6Route(r io.Reader) bool {
-	const rtfUp = 0x1
 	sc := bufio.NewScanner(r)
 	for sc.Scan() {
 		fields := strings.Fields(sc.Text())
@@ -175,8 +175,7 @@ func hasDefaultIPv6Route(r io.Reader) bool {
 		if len(fields) < 10 || fields[0] != "00000000000000000000000000000000" || fields[1] != "00" || fields[9] == "lo" {
 			continue
 		}
-		flags, err := strconv.ParseUint(fields[8], 16, 32)
-		if err == nil && flags&rtfUp != 0 {
+		if flags, err := strconv.ParseUint(fields[8], 16, 32); err == nil && flags&procRouteUp != 0 {
 			return true
 		}
 	}

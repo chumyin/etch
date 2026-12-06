@@ -54,6 +54,12 @@ func classifySecretErr(err error) error {
 	return fmt.Errorf("secret service: %w", err)
 }
 
+func hasSecretPath(p dbus.ObjectPath) bool { return p != "" && p != "/" }
+
+func secretObj(conn *dbus.Conn, path dbus.ObjectPath) dbus.BusObject {
+	return conn.Object(secretDest, path)
+}
+
 // Secrets implements driver.Secrets directly against org.freedesktop.secrets
 // over D-Bus without libsecret, GLib, or GIO. It is safe to call from any
 // goroutine and before Init.
@@ -80,21 +86,20 @@ func (s *Secrets) withSession(fn func(conn *dbus.Conn, session dbus.ObjectPath) 
 		out     dbus.Variant
 		session dbus.ObjectPath
 	)
-	err = conn.Object(secretDest, secretServicePath).Call(
+	if err := secretObj(conn, secretServicePath).Call(
 		secretServiceIface+".OpenSession", 0, "plain", dbus.MakeVariant(""),
-	).Store(&out, &session)
-	if err != nil {
+	).Store(&out, &session); err != nil {
 		return classifySecretErr(err)
 	}
 	defer func() {
-		_ = conn.Object(secretDest, session).Call(secretSessionIface+".Close", 0).Err
+		_ = secretObj(conn, session).Call(secretSessionIface+".Close", 0).Err
 	}()
 
 	return fn(conn, session)
 }
 
 func maybeWaitPrompt(conn *dbus.Conn, prompt dbus.ObjectPath) error {
-	if prompt == "" || prompt == "/" {
+	if !hasSecretPath(prompt) {
 		return nil
 	}
 	return waitSecretPrompt(conn, prompt)
@@ -108,10 +113,9 @@ func unlockObjects(conn *dbus.Conn, objs []dbus.ObjectPath) error {
 		unlocked []dbus.ObjectPath
 		prompt   dbus.ObjectPath
 	)
-	err := conn.Object(secretDest, secretServicePath).Call(
+	if err := secretObj(conn, secretServicePath).Call(
 		secretServiceIface+".Unlock", 0, objs,
-	).Store(&unlocked, &prompt)
-	if err != nil {
+	).Store(&unlocked, &prompt); err != nil {
 		return classifySecretErr(err)
 	}
 	return maybeWaitPrompt(conn, prompt)
@@ -122,40 +126,36 @@ func waitSecretPrompt(conn *dbus.Conn, prompt dbus.ObjectPath) error {
 	conn.Signal(ch)
 	defer conn.RemoveSignal(ch)
 
-	opts := []dbus.MatchOption{
-		dbus.WithMatchObjectPath(prompt),
-		dbus.WithMatchInterface(secretPromptIface),
-		dbus.WithMatchMember("Completed"),
-	}
-	if err := conn.AddMatchSignal(opts...); err != nil {
+	promptOpts := signalFilter{
+		Path:   prompt,
+		Iface:  secretPromptIface,
+		Member: "Completed",
+	}.matchOptions()
+	if err := conn.AddMatchSignal(promptOpts...); err != nil {
 		return fmt.Errorf("secret service: prompt match: %w", err)
 	}
-	defer func() { _ = conn.RemoveMatchSignal(opts...) }()
+	defer func() { _ = conn.RemoveMatchSignal(promptOpts...) }()
 
-	ownerOpts := []dbus.MatchOption{
-		dbus.WithMatchObjectPath("/org/freedesktop/DBus"),
-		dbus.WithMatchInterface("org.freedesktop.DBus"),
-		dbus.WithMatchMember("NameOwnerChanged"),
-		dbus.WithMatchArg(0, secretDest),
-	}
+	ownerOpts := signalFilter{
+		Path:   dbusPath,
+		Iface:  dbusDest,
+		Member: "NameOwnerChanged",
+		Arg0:   secretDest,
+	}.matchOptions()
 	if err := conn.AddMatchSignal(ownerOpts...); err == nil {
 		defer func() { _ = conn.RemoveMatchSignal(ownerOpts...) }()
 	}
 
-	if err := conn.Object(secretDest, prompt).Call(secretPromptIface+".Prompt", 0, "").Err; err != nil {
+	if err := secretObj(conn, prompt).Call(secretPromptIface+".Prompt", 0, "").Err; err != nil {
 		return classifySecretErr(err)
 	}
 	for sig := range ch {
 		if sig == nil {
 			continue
 		}
-		if sig.Name == "org.freedesktop.DBus.NameOwnerChanged" && len(sig.Body) >= 3 {
-			if name, _ := sig.Body[0].(string); name == secretDest {
-				oldOwner, _ := sig.Body[1].(string)
-				newOwner, _ := sig.Body[2].(string)
-				if oldOwner != newOwner {
-					return fmt.Errorf("secret service: daemon exited during prompt")
-				}
+		if name, oldOwner, newOwner, ok := parseNameOwnerChanged(sig); ok {
+			if name == secretDest && oldOwner != newOwner {
+				return fmt.Errorf("secret service: daemon exited during prompt")
 			}
 			continue
 		}
@@ -186,26 +186,21 @@ func searchSecretItems(conn *dbus.Conn, service, account string) (unlocked, lock
 		"service": service,
 		"account": account,
 	}
-	err = conn.Object(secretDest, secretServicePath).Call(
+	if err := secretObj(conn, secretServicePath).Call(
 		secretServiceIface+".SearchItems", 0, attrs,
-	).Store(&unlocked, &locked)
-	if err != nil {
+	).Store(&unlocked, &locked); err != nil {
 		return nil, nil, classifySecretErr(err)
 	}
 	return unlocked, locked, nil
 }
 
-// SetSecret stores or replaces the secret for (service, account) in the
-// default Secret Service collection.
 func ensureDefaultCollection(conn *dbus.Conn) (dbus.ObjectPath, error) {
+	svc := secretObj(conn, secretServicePath)
 	var coll dbus.ObjectPath
-	err := conn.Object(secretDest, secretServicePath).Call(
-		secretServiceIface+".ReadAlias", 0, "default",
-	).Store(&coll)
-	if err != nil {
+	if err := svc.Call(secretServiceIface+".ReadAlias", 0, "default").Store(&coll); err != nil {
 		return "", classifySecretErr(err)
 	}
-	if coll != "" && coll != "/" {
+	if hasSecretPath(coll) {
 		return coll, nil
 	}
 	var (
@@ -215,21 +210,20 @@ func ensureDefaultCollection(conn *dbus.Conn) (dbus.ObjectPath, error) {
 	props := map[string]dbus.Variant{
 		secretCollIface + ".Label": dbus.MakeVariant("Default keyring"),
 	}
-	err = conn.Object(secretDest, secretServicePath).Call(
-		secretServiceIface+".CreateCollection", 0, props, "default",
-	).Store(&created, &prompt)
-	if err != nil {
+	if err := svc.Call(secretServiceIface+".CreateCollection", 0, props, "default").Store(&created, &prompt); err != nil {
 		return "", classifySecretErr(err)
 	}
 	if err := maybeWaitPrompt(conn, prompt); err != nil {
 		return "", err
 	}
-	if created != "" && created != "/" {
+	if hasSecretPath(created) {
 		return created, nil
 	}
 	return secretDefaultAlias, nil
 }
 
+// SetSecret stores or replaces the secret for (service, account) in the
+// default Secret Service collection.
 func (s *Secrets) SetSecret(service, account string, secret []byte) error {
 	return s.withSession(func(conn *dbus.Conn, session dbus.ObjectPath) error {
 		coll, err := ensureDefaultCollection(conn)
@@ -253,10 +247,9 @@ func (s *Secrets) SetSecret(service, account string, secret []byte) error {
 			item   dbus.ObjectPath
 			prompt dbus.ObjectPath
 		)
-		err = conn.Object(secretDest, coll).Call(
+		if err := secretObj(conn, coll).Call(
 			secretCollIface+".CreateItem", 0, props, payload, true,
-		).Store(&item, &prompt)
-		if err != nil {
+		).Store(&item, &prompt); err != nil {
 			return classifySecretErr(err)
 		}
 		return maybeWaitPrompt(conn, prompt)
@@ -285,13 +278,12 @@ func (s *Secrets) Secret(service, account string) ([]byte, error) {
 			return driver.ErrSecretNotFound
 		}
 		var payload secretPayload
-		if err := conn.Object(secretDest, target).Call(
+		if err := secretObj(conn, target).Call(
 			secretItemIface+".GetSecret", 0, session,
 		).Store(&payload); err != nil {
 			return classifySecretErr(err)
 		}
-		out = make([]byte, len(payload.Value))
-		copy(out, payload.Value)
+		out = append([]byte{}, payload.Value...)
 		return nil
 	})
 	if err != nil {
@@ -308,15 +300,12 @@ func (s *Secrets) DeleteSecret(service, account string) error {
 		if err != nil {
 			return err
 		}
-		if len(locked) > 0 {
-			if err := unlockObjects(conn, locked); err != nil {
-				return err
-			}
+		if err := unlockObjects(conn, locked); err != nil {
+			return err
 		}
 		for _, item := range slices.Concat(unlocked, locked) {
 			var prompt dbus.ObjectPath
-			err := conn.Object(secretDest, item).Call(secretItemIface+".Delete", 0).Store(&prompt)
-			if err != nil {
+			if err := secretObj(conn, item).Call(secretItemIface+".Delete", 0).Store(&prompt); err != nil {
 				return classifySecretErr(err)
 			}
 			if err := maybeWaitPrompt(conn, prompt); err != nil {

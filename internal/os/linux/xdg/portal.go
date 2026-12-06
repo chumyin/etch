@@ -3,8 +3,10 @@
 package xdg
 
 import (
+	"errors"
 	"fmt"
 	"log"
+	"maps"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -36,22 +38,34 @@ const (
 	OpenURIPortalIface         = "org.freedesktop.portal.OpenURI"
 	PortalRequestIface         = "org.freedesktop.portal.Request"
 	PortalSessionIface         = "org.freedesktop.portal.Session"
+
+	portalRespSuccess  uint32 = 0
+	portalRespCanceled uint32 = 1
+	portalRespOther    uint32 = 2
 )
+
+var errPortalClosed = errors.New("xdg: portal closed")
+
+type portalResponseFunc func(code uint32, results map[string]dbus.Variant)
 
 // Portal wraps XDG Desktop Portal calls, request/response correlation,
 // settings monitoring, file choosers, and global shortcuts over godbus.
 type Portal struct {
 	bus *Bus
 
+	// subMu serializes lazy one-time D-Bus signal subscription setup so callers
+	// never issue portal calls before Response/event match rules are installed.
+	// Lock ordering: subMu before mu; Close never acquires subMu.
+	subMu sync.Mutex
+
 	mu                sync.Mutex
 	closed            bool
 	registered        bool
 	requestListening  bool
 	settingsListening bool
-	unsubResp         func()
-	unsubOwner        func()
+	unsubs            []func()
 	nextToken         int
-	requests          map[dbus.ObjectPath]func(code uint32, results map[string]dbus.Variant)
+	requests          map[dbus.ObjectPath]portalResponseFunc
 	settingsListeners []func(ns, key string, val dbus.Variant)
 
 	shortcuts portalShortcuts
@@ -61,57 +75,113 @@ type Portal struct {
 func NewPortal(bus *Bus) *Portal {
 	return &Portal{
 		bus:      bus,
-		requests: map[dbus.ObjectPath]func(uint32, map[string]dbus.Variant){},
+		requests: map[dbus.ObjectPath]portalResponseFunc{},
 	}
+}
+
+func (p *Portal) sessionObj() (*dbus.Conn, dbus.BusObject, error) {
+	conn, err := p.bus.Session()
+	if err != nil {
+		return nil, nil, err
+	}
+	p.registerOnce(conn)
+	return conn, conn.Object(PortalDest, PortalPath), nil
 }
 
 func (p *Portal) registerOnce(conn *dbus.Conn) {
 	p.mu.Lock()
-	if p.registered {
+	if p.registered || p.closed {
 		p.mu.Unlock()
 		return
 	}
 	p.registered = true
 	p.mu.Unlock()
 
-	id := strings.TrimSuffix(DesktopEntryID(), ".desktop")
 	_ = conn.Object(PortalDest, PortalPath).Call(
 		"org.freedesktop.host.portal.Registry.Register", 0,
-		id, map[string]dbus.Variant{},
+		desktopAppID(), map[string]dbus.Variant{},
 	).Err
+}
+
+// subscribeOnce runs setup at most once (serialized by subMu) to install
+// portal signal subscriptions, cleaning them up if Close raced with setup.
+func (p *Portal) subscribeOnce(done *bool, setup func() ([]func(), error)) error {
+	p.subMu.Lock()
+	defer p.subMu.Unlock()
+
+	p.mu.Lock()
+	if p.closed {
+		p.mu.Unlock()
+		return errPortalClosed
+	}
+	if *done {
+		p.mu.Unlock()
+		return nil
+	}
+	p.mu.Unlock()
+
+	unsubs, err := setup()
+	if err != nil {
+		return err
+	}
+	p.mu.Lock()
+	if p.closed {
+		p.mu.Unlock()
+		for _, u := range unsubs {
+			u()
+		}
+		return errPortalClosed
+	}
+	*done = true
+	p.unsubs = append(p.unsubs, unsubs...)
+	p.mu.Unlock()
+	return nil
 }
 
 // Version returns the version property of a portal interface, or 0 if unavailable.
 func (p *Portal) Version(iface string) uint32 {
-	conn, err := p.bus.Session()
+	_, obj, err := p.sessionObj()
 	if err != nil {
 		return 0
 	}
-	p.registerOnce(conn)
 	var v dbus.Variant
-	err = conn.Object(PortalDest, PortalPath).Call(
-		"org.freedesktop.DBus.Properties.Get", 0, iface, "version",
-	).Store(&v)
-	if err != nil {
+	if err := obj.Call(dbusPropsIface+".Get", 0, iface, "version").Store(&v); err != nil {
 		return 0
 	}
 	ver, _ := toUint32(v)
 	return ver
 }
 
-// ReadAllSettings reads all settings for the given namespaces from
-// org.freedesktop.portal.Settings.
-func (p *Portal) ReadAllSettings(namespaces ...string) (map[string]map[string]dbus.Variant, bool) {
-	conn, err := p.bus.Session()
+func (p *Portal) inhibit(flags uint32, reason string) (func(), bool) {
+	_, obj, err := p.sessionObj()
 	if err != nil {
 		return nil, false
 	}
-	p.registerOnce(conn)
-	var all map[string]map[string]dbus.Variant
-	err = conn.Object(PortalDest, PortalPath).Call(
-		SettingsPortalIface+".ReadAll", 0, namespaces,
-	).Store(&all)
+	var handle dbus.ObjectPath
+	err = obj.Call(
+		InhibitPortalIface+".Inhibit", 0,
+		"", flags, map[string]dbus.Variant{"reason": dbus.MakeVariant(reason)},
+	).Store(&handle)
+	if err != nil || handle == "" {
+		return nil, false
+	}
+	var once sync.Once
+	return func() {
+		once.Do(func() { p.CloseRequest(handle) })
+	}, true
+}
+
+// --- Settings Portal ---
+
+// ReadAllSettings reads all settings for the given namespaces from
+// org.freedesktop.portal.Settings.
+func (p *Portal) ReadAllSettings(namespaces ...string) (map[string]map[string]dbus.Variant, bool) {
+	_, obj, err := p.sessionObj()
 	if err != nil {
+		return nil, false
+	}
+	var all map[string]map[string]dbus.Variant
+	if err := obj.Call(SettingsPortalIface+".ReadAll", 0, namespaces).Store(&all); err != nil {
 		return nil, false
 	}
 	return all, true
@@ -119,52 +189,64 @@ func (p *Portal) ReadAllSettings(namespaces ...string) (map[string]map[string]db
 
 // ReadSetting reads a single setting from org.freedesktop.portal.Settings.
 func (p *Portal) ReadSetting(namespace, key string) (any, bool) {
-	conn, err := p.bus.Session()
+	_, obj, err := p.sessionObj()
 	if err != nil {
 		return nil, false
 	}
-	p.registerOnce(conn)
 	var v dbus.Variant
-	err = conn.Object(PortalDest, PortalPath).Call(
-		SettingsPortalIface+".Read", 0, namespace, key,
-	).Store(&v)
-	if err != nil {
+	if err := obj.Call(SettingsPortalIface+".Read", 0, namespace, key).Store(&v); err != nil {
 		return nil, false
 	}
 	return unwrapVariant(v), true
 }
 
+func (p *Portal) readSettingString(namespace, key string) (string, bool) {
+	v, ok := p.ReadSetting(namespace, key)
+	if !ok {
+		return "", false
+	}
+	return toString(v)
+}
+
 // WatchSettings subscribes to SettingChanged signals from the Settings portal.
 func (p *Portal) WatchSettings(fn func(ns, key string, val dbus.Variant)) {
+	if fn == nil {
+		return
+	}
 	p.mu.Lock()
-	p.settingsListeners = append(p.settingsListeners, fn)
-	if p.settingsListening {
+	if p.closed {
 		p.mu.Unlock()
 		return
 	}
-	p.settingsListening = true
+	p.settingsListeners = append(p.settingsListeners, fn)
 	p.mu.Unlock()
 
-	_, _ = p.bus.subscribeSession(signalFilter{
-		Path:   PortalPath,
-		Iface:  SettingsPortalIface,
-		Member: "SettingChanged",
-	}, func(sig *dbus.Signal) {
-		if len(sig.Body) < 3 {
-			return
+	_ = p.subscribeOnce(&p.settingsListening, func() ([]func(), error) {
+		unsub, err := p.bus.subscribeSession(signalFilter{
+			Path:   PortalPath,
+			Iface:  SettingsPortalIface,
+			Member: "SettingChanged",
+		}, func(sig *dbus.Signal) {
+			if len(sig.Body) < 3 {
+				return
+			}
+			ns, ok1 := sig.Body[0].(string)
+			key, ok2 := sig.Body[1].(string)
+			if !ok1 || !ok2 {
+				return
+			}
+			val, _ := sig.Body[2].(dbus.Variant)
+			p.mu.Lock()
+			listeners := slices.Clone(p.settingsListeners)
+			p.mu.Unlock()
+			for _, l := range listeners {
+				l(ns, key, val)
+			}
+		})
+		if err != nil {
+			return nil, err
 		}
-		ns, ok1 := sig.Body[0].(string)
-		key, ok2 := sig.Body[1].(string)
-		if !ok1 || !ok2 {
-			return
-		}
-		val, _ := sig.Body[2].(dbus.Variant)
-		p.mu.Lock()
-		listeners := append([]func(string, string, dbus.Variant){}, p.settingsListeners...)
-		p.mu.Unlock()
-		for _, l := range listeners {
-			l(ns, key, val)
-		}
+		return []func(){unsub}, nil
 	})
 }
 
@@ -176,14 +258,12 @@ func (p *Portal) ColorScheme() (uint32, bool) {
 			return n, true
 		}
 	}
-	if v, ok := p.ReadSetting(GnomeInterfaceSettingsNS, "color-scheme"); ok {
-		if s, ok := toString(v); ok {
-			switch s {
-			case "prefer-dark":
-				return 1, true
-			case "prefer-light":
-				return 2, true
-			}
+	if s, ok := p.readSettingString(GnomeInterfaceSettingsNS, "color-scheme"); ok {
+		switch s {
+		case "prefer-dark":
+			return 1, true
+		case "prefer-light":
+			return 2, true
 		}
 	}
 	return 0, false
@@ -192,24 +272,19 @@ func (p *Portal) ColorScheme() (uint32, bool) {
 // ButtonLayout reads window decoration button layout (e.g. "appmenu:minimize,maximize,close")
 // from the settings portal, returning ("", "") if unset.
 func (p *Portal) ButtonLayout() (start, end string) {
-	v, ok := p.ReadSetting(GnomeWMSettingsNS, "button-layout")
-	if !ok {
-		return "", ""
+	if raw, ok := p.readSettingString(GnomeWMSettingsNS, "button-layout"); ok && raw != "" {
+		return parseButtonLayout(raw)
 	}
-	raw, ok := toString(v)
-	if !ok || raw == "" {
-		return "", ""
-	}
-	return parseButtonLayout(raw)
+	return "", ""
 }
 
 func parseButtonLayout(raw string) (start, end string) {
 	filter := func(side string) string {
 		var kept []string
-		for _, part := range strings.Split(side, ",") {
-			switch strings.TrimSpace(part) {
+		for part := range strings.SplitSeq(side, ",") {
+			switch part = strings.TrimSpace(part); part {
 			case "minimize", "maximize", "close":
-				kept = append(kept, strings.TrimSpace(part))
+				kept = append(kept, part)
 			}
 		}
 		return strings.Join(kept, ",")
@@ -223,14 +298,7 @@ func parseButtonLayout(raw string) (start, end string) {
 // UIFont reads the desktop interface font family from the settings portal
 // (stripping style/size suffix such as "Cantarell 11" -> "Cantarell").
 func (p *Portal) UIFont() string {
-	v, ok := p.ReadSetting(GnomeInterfaceSettingsNS, "font-name")
-	if !ok {
-		return ""
-	}
-	spec, ok := toString(v)
-	if !ok {
-		return ""
-	}
+	spec, _ := p.readSettingString(GnomeInterfaceSettingsNS, "font-name")
 	return parseFontFamily(spec)
 }
 
@@ -239,8 +307,8 @@ func parseFontFamily(spec string) string {
 	if spec == "" {
 		return ""
 	}
-	if comma := strings.IndexByte(spec, ','); comma >= 0 {
-		spec = strings.TrimSpace(spec[:comma])
+	if family, _, ok := strings.Cut(spec, ","); ok {
+		spec = strings.TrimSpace(family)
 	}
 	fields := strings.Fields(spec)
 	// Strip trailing font size if numeric.
@@ -274,9 +342,6 @@ func (p *Portal) FontRendering() driver.FontRendering {
 		return driver.FontRendering{}
 	}
 	ns := all[GnomeInterfaceSettingsNS]
-	if ns == nil {
-		return driver.FontRendering{}
-	}
 	var r driver.FontRendering
 	if s, ok := toString(ns["font-hinting"]); ok {
 		switch s {
@@ -330,125 +395,85 @@ func (p *Portal) Preferences() driver.Preferences {
 }
 
 func portalPreferences(all map[string]map[string]dbus.Variant) driver.Preferences {
-	var prefs driver.Preferences
 	app := all[AppearanceSettingsNS]
 	gnome := all[GnomeInterfaceSettingsNS]
 
-	prefs.ReduceMotion = portalReducesMotion(all)
-	if v, ok := app["accent-color"]; ok {
-		if rgb, ok := toRGBFloat64(v); ok {
-			if rgb[0] >= 0 && rgb[0] <= 1 && rgb[1] >= 0 && rgb[1] <= 1 && rgb[2] >= 0 && rgb[2] <= 1 {
-				clamp := func(f float64) uint8 { return uint8(f*255 + 0.5) }
-				prefs.Accent = driver.Color{R: clamp(rgb[0]), G: clamp(rgb[1]), B: clamp(rgb[2]), A: 255}
-			}
+	prefs := driver.Preferences{
+		ReduceMotion: portalReducesMotion(all),
+	}
+	if rgb, ok := toRGBFloat64(app["accent-color"]); ok &&
+		rgb[0] >= 0 && rgb[0] <= 1 && rgb[1] >= 0 && rgb[1] <= 1 && rgb[2] >= 0 && rgb[2] <= 1 {
+		prefs.Accent = driver.Color{
+			R: uint8(rgb[0]*255 + 0.5),
+			G: uint8(rgb[1]*255 + 0.5),
+			B: uint8(rgb[2]*255 + 0.5),
+			A: 255,
 		}
 	}
-	if v, ok := app["contrast"]; ok {
-		if n, ok := toUint32(v); ok && n == 1 {
-			prefs.HighContrast = true
-		}
+	if n, ok := toUint32(app["contrast"]); ok && n == 1 {
+		prefs.HighContrast = true
+	} else if s, ok := toString(gnome["gtk-theme"]); ok && strings.Contains(strings.ToLower(s), "highcontrast") {
+		prefs.HighContrast = true
 	}
-	if !prefs.HighContrast {
-		if v, ok := gnome["gtk-theme"]; ok {
-			if s, ok := toString(v); ok && strings.Contains(strings.ToLower(s), "highcontrast") {
-				prefs.HighContrast = true
-			}
-		}
-	}
-	if v, ok := gnome["text-scaling-factor"]; ok {
-		if f, ok := toFloat64(v); ok && f >= 0.5 && f <= 5 {
-			prefs.TextScale = f
-		}
+	if f, ok := toFloat64(gnome["text-scaling-factor"]); ok && f >= 0.5 && f <= 5 {
+		prefs.TextScale = f
 	}
 	return prefs
 }
 
 func portalReducesMotion(all map[string]map[string]dbus.Variant) bool {
-	if app := all[AppearanceSettingsNS]; app != nil {
-		if v, ok := app["reduced-motion"]; ok {
-			if n, ok := toUint32(v); ok {
-				return n == 1
-			}
-		}
+	if n, ok := toUint32(all[AppearanceSettingsNS]["reduced-motion"]); ok {
+		return n == 1
 	}
-	if gnome := all[GnomeInterfaceSettingsNS]; gnome != nil {
-		if v, ok := gnome["enable-animations"]; ok {
-			if b, ok := toBool(v); ok {
-				return !b
-			}
-		}
+	if b, ok := toBool(all[GnomeInterfaceSettingsNS]["enable-animations"]); ok {
+		return !b
 	}
 	return false
 }
 
+// --- Portal Request / Session Lifecycle ---
+
 func (p *Portal) ensureRequestListener() error {
-	p.mu.Lock()
-	if p.requestListening {
-		p.mu.Unlock()
-		return nil
-	}
-	p.requestListening = true
-	p.mu.Unlock()
-
-	unsubResp, err := p.bus.subscribeSession(signalFilter{
-		Iface:  PortalRequestIface,
-		Member: "Response",
-	}, func(sig *dbus.Signal) {
-		p.mu.Lock()
-		done := p.requests[sig.Path]
-		if done != nil {
+	return p.subscribeOnce(&p.requestListening, func() ([]func(), error) {
+		unsubResp, err := p.bus.subscribeSession(signalFilter{
+			Iface:  PortalRequestIface,
+			Member: "Response",
+		}, func(sig *dbus.Signal) {
+			p.mu.Lock()
+			done := p.requests[sig.Path]
 			delete(p.requests, sig.Path)
+			p.mu.Unlock()
+			if done == nil || len(sig.Body) < 2 {
+				return
+			}
+			code, _ := toUint32(sig.Body[0])
+			results, _ := sig.Body[1].(map[string]dbus.Variant)
+			done(code, results)
+		})
+		if err != nil {
+			return nil, err
 		}
-		p.mu.Unlock()
-		if done == nil || len(sig.Body) < 2 {
-			return
-		}
-		code, _ := toUint32(sig.Body[0])
-		results, _ := sig.Body[1].(map[string]dbus.Variant)
-		done(code, results)
+		unsubOwner, _ := p.bus.subscribeNameOwnerChanged(PortalDest, p.handlePortalOwnerChanged)
+		return []func(){unsubResp, unsubOwner}, nil
 	})
-	if err != nil {
-		p.mu.Lock()
-		p.requestListening = false
-		p.mu.Unlock()
-		return err
-	}
-	unsubOwner, _ := p.bus.subscribeSession(signalFilter{
-		Path:   "/org/freedesktop/DBus",
-		Iface:  "org.freedesktop.DBus",
-		Member: "NameOwnerChanged",
-		Arg0:   PortalDest,
-	}, p.handlePortalOwnerChanged)
-
-	p.mu.Lock()
-	p.unsubResp = unsubResp
-	p.unsubOwner = unsubOwner
-	p.mu.Unlock()
-	return nil
 }
 
-func (p *Portal) handlePortalOwnerChanged(sig *dbus.Signal) {
-	if len(sig.Body) < 3 {
-		return
-	}
-	oldOwner, _ := sig.Body[1].(string)
-	newOwner, _ := sig.Body[2].(string)
-	if oldOwner == newOwner {
-		return
-	}
+func (p *Portal) handlePortalOwnerChanged(_, newOwner string) {
 	p.mu.Lock()
 	closed := p.closed
 	p.registered = false
 	pending := p.requests
-	p.requests = map[dbus.ObjectPath]func(uint32, map[string]dbus.Variant){}
+	p.requests = map[dbus.ObjectPath]portalResponseFunc{}
 	p.shortcuts.session = ""
 	p.shortcuts.busy = false
+	p.shortcuts.stale = false
+	p.shortcuts.gen++
 	hasShortcuts := len(p.shortcuts.shortcuts) > 0
 	p.mu.Unlock()
 
 	for _, done := range pending {
 		if done != nil {
-			done(2 /* portal restarted/error */, nil)
+			done(portalRespOther, nil)
 		}
 	}
 	if !closed && newOwner != "" && hasShortcuts {
@@ -456,6 +481,15 @@ func (p *Portal) handlePortalOwnerChanged(sig *dbus.Signal) {
 			log.Printf("etch: global shortcuts resync after portal restart: %v", err)
 		}
 	}
+}
+
+func portalSenderName(conn *dbus.Conn) string {
+	for _, n := range conn.Names() {
+		if after, ok := strings.CutPrefix(n, ":"); ok {
+			return strings.ReplaceAll(after, ".", "_")
+		}
+	}
+	return ""
 }
 
 // CallRequest invokes a portal method whose final argument is an options
@@ -467,11 +501,10 @@ func (p *Portal) CallRequest(
 	options map[string]dbus.Variant,
 	done func(code uint32, results map[string]dbus.Variant),
 ) (dbus.ObjectPath, error) {
-	conn, err := p.bus.Session()
+	conn, obj, err := p.sessionObj()
 	if err != nil {
 		return "", err
 	}
-	p.registerOnce(conn)
 	if err := p.ensureRequestListener(); err != nil {
 		return "", err
 	}
@@ -479,51 +512,56 @@ func (p *Portal) CallRequest(
 	p.mu.Lock()
 	if p.closed {
 		p.mu.Unlock()
-		return "", fmt.Errorf("xdg: portal closed")
+		return "", errPortalClosed
 	}
 	p.nextToken++
 	token := "etch" + strconv.Itoa(p.nextToken)
-	sender := ""
-	for _, n := range conn.Names() {
-		if strings.HasPrefix(n, ":") {
-			sender = strings.ReplaceAll(strings.TrimPrefix(n, ":"), ".", "_")
-			break
-		}
-	}
-	expectedPath := dbus.ObjectPath(string(PortalPath) + "/request/" + sender + "/" + token)
+	expectedPath := dbus.ObjectPath(string(PortalPath) + "/request/" + portalSenderName(conn) + "/" + token)
 	p.requests[expectedPath] = done
 	p.mu.Unlock()
 
-	opts := make(map[string]dbus.Variant, len(options)+1)
-	for k, v := range options {
-		opts[k] = v
+	opts := maps.Clone(options)
+	if opts == nil {
+		opts = map[string]dbus.Variant{}
 	}
 	opts["handle_token"] = dbus.MakeVariant(token)
 
-	callArgs := make([]any, 0, len(args)+1)
-	callArgs = append(callArgs, args...)
-	callArgs = append(callArgs, opts)
-
 	var handle dbus.ObjectPath
-	err = conn.Object(PortalDest, PortalPath).Call(iface+"."+method, 0, callArgs...).Store(&handle)
+	err = obj.Call(iface+"."+method, 0, append(slices.Clip(args), opts)...).Store(&handle)
 	if err != nil {
 		p.mu.Lock()
 		delete(p.requests, expectedPath)
 		p.mu.Unlock()
 		return "", err
 	}
-	if handle != "" && handle != expectedPath {
-		p.mu.Lock()
+	if handle == "" {
+		handle = expectedPath
+	}
+
+	p.mu.Lock()
+	if p.closed {
+		delete(p.requests, expectedPath)
+		p.mu.Unlock()
+		_ = conn.Object(PortalDest, handle).Call(PortalRequestIface+".Close", 0).Err
+		return "", errPortalClosed
+	}
+	if handle != expectedPath {
 		if fn := p.requests[expectedPath]; fn != nil {
 			delete(p.requests, expectedPath)
 			p.requests[handle] = fn
 		}
-		p.mu.Unlock()
 	}
-	if handle == "" {
-		handle = expectedPath
-	}
+	p.mu.Unlock()
 	return handle, nil
+}
+
+func (p *Portal) closeObject(handle dbus.ObjectPath, iface string) {
+	if handle == "" {
+		return
+	}
+	if conn, err := p.bus.Session(); err == nil {
+		_ = conn.Object(PortalDest, handle).Call(iface+".Close", 0).Err
+	}
 }
 
 // CloseRequest cancels an open portal request and drops its response handler.
@@ -534,18 +572,11 @@ func (p *Portal) CloseRequest(handle dbus.ObjectPath) {
 	p.mu.Lock()
 	delete(p.requests, handle)
 	p.mu.Unlock()
-	if conn, err := p.bus.Session(); err == nil {
-		_ = conn.Object(PortalDest, handle).Call(PortalRequestIface+".Close", 0).Err
-	}
+	p.closeObject(handle, PortalRequestIface)
 }
 
 func (p *Portal) closeSession(sess dbus.ObjectPath) {
-	if sess == "" {
-		return
-	}
-	if conn, err := p.bus.Session(); err == nil {
-		_ = conn.Object(PortalDest, sess).Call(PortalSessionIface+".Close", 0).Err
-	}
+	p.closeObject(sess, PortalSessionIface)
 }
 
 // Close cancels any open portal requests (invoking their response handlers as
@@ -555,38 +586,29 @@ func (p *Portal) Close() {
 	p.mu.Lock()
 	p.closed = true
 	pending := p.requests
-	p.requests = map[dbus.ObjectPath]func(uint32, map[string]dbus.Variant){}
+	p.requests = map[dbus.ObjectPath]portalResponseFunc{}
+	p.settingsListeners = nil
 	sess := p.shortcuts.session
 	p.shortcuts.session = ""
-	unsubAct := p.shortcuts.unsubAct
-	unsubChange := p.shortcuts.unsubChange
-	unsubResp := p.unsubResp
-	unsubOwner := p.unsubOwner
-	p.shortcuts.unsubAct = nil
-	p.shortcuts.unsubChange = nil
-	p.unsubResp = nil
-	p.unsubOwner = nil
+	p.shortcuts.busy = false
+	p.shortcuts.stale = false
+	p.shortcuts.gen++
+	unsubs := p.unsubs
+	p.unsubs = nil
 	p.mu.Unlock()
 
-	if unsubResp != nil {
-		unsubResp()
+	for _, unsub := range unsubs {
+		unsub()
 	}
-	if unsubOwner != nil {
-		unsubOwner()
-	}
-	if unsubAct != nil {
-		unsubAct()
-	}
-	if unsubChange != nil {
-		unsubChange()
-	}
-	conn, connErr := p.bus.Session()
-	for handle, done := range pending {
-		if connErr == nil {
-			_ = conn.Object(PortalDest, handle).Call(PortalRequestIface+".Close", 0).Err
-		}
-		if done != nil {
-			done(1 /* canceled */, nil)
+	if len(pending) > 0 {
+		conn, connErr := p.bus.Session()
+		for handle, done := range pending {
+			if connErr == nil {
+				_ = conn.Object(PortalDest, handle).Call(PortalRequestIface+".Close", 0).Err
+			}
+			if done != nil {
+				done(portalRespCanceled, nil)
+			}
 		}
 	}
 	p.closeSession(sess)
@@ -632,7 +654,7 @@ func buildPortalFilters(filters []driver.FileFilter) []portalFilter {
 		}
 		name := f.Name
 		if name == "" {
-			name = strings.Join(append(slices.Clip(f.Extensions), f.MIMETypes...), ", ")
+			name = strings.Join(slices.Concat(f.Extensions, f.MIMETypes), ", ")
 		}
 		items = append(items, portalFilter{Name: name, Rules: rules})
 	}
@@ -666,11 +688,7 @@ func portalDefaultPath(defaultPath string, save bool) (folder, name string) {
 }
 
 func decodeFileURIs(results map[string]dbus.Variant) []string {
-	v, ok := results["uris"]
-	if !ok {
-		return nil
-	}
-	uris, ok := unwrapVariant(v).([]string)
+	uris, ok := unwrapVariant(results["uris"]).([]string)
 	if !ok {
 		return nil
 	}
@@ -685,20 +703,30 @@ func decodeFileURIs(results map[string]dbus.Variant) []string {
 	return paths
 }
 
-func openDialogOptions(parentHandle string, opts *driver.OpenDialogOptions) map[string]dbus.Variant {
+func baseFileDialogOptions(parentHandle, buttonLabel string, filters []driver.FileFilter) map[string]dbus.Variant {
 	options := map[string]dbus.Variant{
 		"modal": dbus.MakeVariant(parentHandle != ""),
 	}
-	if opts.ButtonLabel != "" {
-		options["accept_label"] = dbus.MakeVariant(opts.ButtonLabel)
+	if buttonLabel != "" {
+		options["accept_label"] = dbus.MakeVariant(buttonLabel)
 	}
+	if f := buildPortalFilters(filters); len(f) > 0 {
+		options["filters"] = dbus.MakeVariant(f)
+	}
+	return options
+}
+
+func openDialogOptions(parentHandle string, opts *driver.OpenDialogOptions) map[string]dbus.Variant {
+	var filters []driver.FileFilter
+	if !opts.OpenDirectories {
+		filters = opts.Filters
+	}
+	options := baseFileDialogOptions(parentHandle, opts.ButtonLabel, filters)
 	if opts.Multiple {
 		options["multiple"] = dbus.MakeVariant(true)
 	}
 	if opts.OpenDirectories {
 		options["directory"] = dbus.MakeVariant(true)
-	} else if f := buildPortalFilters(opts.Filters); len(f) > 0 {
-		options["filters"] = dbus.MakeVariant(f)
 	}
 	if folder, _ := portalDefaultPath(opts.DefaultPath, false); folder != "" {
 		options["current_folder"] = dbus.MakeVariant(append([]byte(folder), 0))
@@ -707,15 +735,7 @@ func openDialogOptions(parentHandle string, opts *driver.OpenDialogOptions) map[
 }
 
 func saveDialogOptions(parentHandle string, opts *driver.SaveDialogOptions) map[string]dbus.Variant {
-	options := map[string]dbus.Variant{
-		"modal": dbus.MakeVariant(parentHandle != ""),
-	}
-	if opts.ButtonLabel != "" {
-		options["accept_label"] = dbus.MakeVariant(opts.ButtonLabel)
-	}
-	if f := buildPortalFilters(opts.Filters); len(f) > 0 {
-		options["filters"] = dbus.MakeVariant(f)
-	}
+	options := baseFileDialogOptions(parentHandle, opts.ButtonLabel, opts.Filters)
 	folder, name := portalDefaultPath(opts.DefaultPath, true)
 	if name != "" {
 		options["current_name"] = dbus.MakeVariant(name)
@@ -724,6 +744,36 @@ func saveDialogOptions(parentHandle string, opts *driver.SaveDialogOptions) map[
 		options["current_folder"] = dbus.MakeVariant(append([]byte(folder), 0))
 	}
 	return options
+}
+
+func (p *Portal) runFileChooser(
+	method, label, parentHandle, title string,
+	options map[string]dbus.Variant,
+	cb func(paths []string, err error),
+) func() {
+	var once sync.Once
+	finish := func(paths []string, err error) {
+		once.Do(func() { cb(paths, err) })
+	}
+	handle, err := p.CallRequest(FileChooserPortalIface, method, []any{parentHandle, title}, options,
+		func(code uint32, results map[string]dbus.Variant) {
+			switch code {
+			case portalRespSuccess:
+				finish(decodeFileURIs(results), nil)
+			case portalRespCanceled:
+				finish(nil, nil)
+			default:
+				finish(nil, fmt.Errorf("etch: %s failed (code %d)", label, code))
+			}
+		})
+	if err != nil {
+		finish(nil, fmt.Errorf("etch: %s: %w", label, err))
+		return nil
+	}
+	return func() {
+		p.CloseRequest(handle)
+		finish(nil, nil)
+	}
 }
 
 // ShowOpenDialog opens a native desktop file chooser via XDG FileChooser Portal.
@@ -736,40 +786,16 @@ func (p *Portal) ShowOpenDialog(
 	if opts == nil {
 		opts = &driver.OpenDialogOptions{}
 	}
-	tx := driver.CurrentTexts()
 	title := opts.Title
 	if title == "" {
+		tx := driver.CurrentTexts()
 		if opts.OpenDirectories {
 			title = tx.SelectFolder
 		} else {
 			title = tx.Open
 		}
 	}
-	options := openDialogOptions(parentHandle, opts)
-
-	var once sync.Once
-	finish := func(paths []string, err error) {
-		once.Do(func() { cb(paths, err) })
-	}
-	handle, err := p.CallRequest(FileChooserPortalIface, "OpenFile", []any{parentHandle, title}, options,
-		func(code uint32, results map[string]dbus.Variant) {
-			switch code {
-			case 0:
-				finish(decodeFileURIs(results), nil)
-			case 1:
-				finish(nil, nil)
-			default:
-				finish(nil, fmt.Errorf("etch: file chooser portal failed (code %d)", code))
-			}
-		})
-	if err != nil {
-		finish(nil, fmt.Errorf("etch: file chooser portal: %w", err))
-		return nil
-	}
-	return func() {
-		p.CloseRequest(handle)
-		finish(nil, nil)
-	}
+	return p.runFileChooser("OpenFile", "file chooser portal", parentHandle, title, openDialogOptions(parentHandle, opts), cb)
 }
 
 // ShowSaveDialog opens a native desktop save dialog via XDG FileChooser Portal.
@@ -785,35 +811,14 @@ func (p *Portal) ShowSaveDialog(
 	if title == "" {
 		title = driver.CurrentTexts().Save
 	}
-	options := saveDialogOptions(parentHandle, opts)
-
-	var once sync.Once
-	finish := func(path string, err error) {
-		once.Do(func() { cb(path, err) })
-	}
-	handle, err := p.CallRequest(FileChooserPortalIface, "SaveFile", []any{parentHandle, title}, options,
-		func(code uint32, results map[string]dbus.Variant) {
-			switch code {
-			case 0:
-				if paths := decodeFileURIs(results); len(paths) > 0 {
-					finish(paths[0], nil)
-					return
-				}
-				finish("", nil)
-			case 1:
-				finish("", nil)
-			default:
-				finish("", fmt.Errorf("etch: save dialog portal failed (code %d)", code))
+	return p.runFileChooser("SaveFile", "save dialog portal", parentHandle, title, saveDialogOptions(parentHandle, opts),
+		func(paths []string, err error) {
+			if len(paths) > 0 {
+				cb(paths[0], err)
+				return
 			}
+			cb("", err)
 		})
-	if err != nil {
-		finish("", fmt.Errorf("etch: save dialog portal: %w", err))
-		return nil
-	}
-	return func() {
-		p.CloseRequest(handle)
-		finish("", nil)
-	}
 }
 
 // --- GlobalShortcuts Portal ---
@@ -829,15 +834,14 @@ type portalShortcutSpec struct {
 }
 
 type portalShortcuts struct {
-	available   bool
-	shortcuts   map[int]portalShortcut
-	session     dbus.ObjectPath
-	busy        bool
-	stale       bool
-	onPressed   func(id int, activationToken string)
-	onBound     func(id int, trigger string)
-	unsubAct    func()
-	unsubChange func()
+	available bool
+	shortcuts map[int]portalShortcut
+	session   dbus.ObjectPath
+	busy      bool
+	stale     bool
+	gen       uint64
+	onPressed func(id int, activationToken string)
+	onBound   func(id int, trigger string)
 }
 
 // SetHotkeyCallbacks configures callbacks invoked when global shortcuts are
@@ -849,52 +853,52 @@ func (p *Portal) SetHotkeyCallbacks(onPressed func(id int, activationToken strin
 	p.mu.Unlock()
 }
 
+func (p *Portal) ensureShortcutsAvailable() error {
+	return p.subscribeOnce(&p.shortcuts.available, func() ([]func(), error) {
+		if p.Version(GlobalShortcutsPortalIface) == 0 {
+			return nil, fmt.Errorf("etch: global shortcuts require a desktop with the GlobalShortcuts portal: %w", driver.ErrUnsupported)
+		}
+		unsubAct, err := p.bus.subscribeSession(signalFilter{
+			Path:   PortalPath,
+			Iface:  GlobalShortcutsPortalIface,
+			Member: "Activated",
+		}, p.handleShortcutActivated)
+		if err != nil {
+			return nil, err
+		}
+		unsubChange, err := p.bus.subscribeSession(signalFilter{
+			Path:   PortalPath,
+			Iface:  GlobalShortcutsPortalIface,
+			Member: "ShortcutsChanged",
+		}, p.handleShortcutsChanged)
+		if err != nil {
+			unsubAct()
+			return nil, err
+		}
+		return []func(){unsubAct, unsubChange}, nil
+	})
+}
+
 // RegisterHotkey binds a global shortcut through org.freedesktop.portal.GlobalShortcuts.
 func (p *Portal) RegisterHotkey(id int, acc, description string) error {
 	a, err := accel.Parse(acc, "linux")
 	if err != nil {
 		return err
 	}
-	p.mu.Lock()
-	avail := p.shortcuts.available
-	p.mu.Unlock()
-	if !avail {
-		if p.Version(GlobalShortcutsPortalIface) == 0 {
-			return fmt.Errorf("etch: global shortcuts require a desktop with the GlobalShortcuts portal: %w", driver.ErrUnsupported)
-		}
-		unsubAct, _ := p.bus.subscribeSession(signalFilter{
-			Path:   PortalPath,
-			Iface:  GlobalShortcutsPortalIface,
-			Member: "Activated",
-		}, p.handleShortcutActivated)
-		unsubChange, _ := p.bus.subscribeSession(signalFilter{
-			Path:   PortalPath,
-			Iface:  GlobalShortcutsPortalIface,
-			Member: "ShortcutsChanged",
-		}, p.handleShortcutsChanged)
-		p.mu.Lock()
-		if !p.shortcuts.available {
-			p.shortcuts.available = true
-			p.shortcuts.unsubAct = unsubAct
-			p.shortcuts.unsubChange = unsubChange
-		} else {
-			p.mu.Unlock()
-			if unsubAct != nil {
-				unsubAct()
-			}
-			if unsubChange != nil {
-				unsubChange()
-			}
-			p.mu.Lock()
-		}
-		p.mu.Unlock()
+	if err := p.ensureShortcutsAvailable(); err != nil {
+		return err
 	}
 	p.mu.Lock()
+	if p.closed {
+		p.mu.Unlock()
+		return errPortalClosed
+	}
 	if p.shortcuts.shortcuts == nil {
 		p.shortcuts.shortcuts = map[int]portalShortcut{}
 	}
 	p.shortcuts.shortcuts[id] = portalShortcut{Accelerator: a, description: description}
 	p.mu.Unlock()
+
 	if err := p.syncShortcuts(); err != nil {
 		p.mu.Lock()
 		delete(p.shortcuts.shortcuts, id)
@@ -908,9 +912,7 @@ func (p *Portal) RegisterHotkey(id int, acc, description string) error {
 func (p *Portal) UnregisterHotkey(id int) {
 	p.mu.Lock()
 	_, ok := p.shortcuts.shortcuts[id]
-	if ok {
-		delete(p.shortcuts.shortcuts, id)
-	}
+	delete(p.shortcuts.shortcuts, id)
 	p.mu.Unlock()
 	if ok {
 		if err := p.syncShortcuts(); err != nil {
@@ -949,7 +951,29 @@ func shortcutSessionToken() string {
 			return r
 		}
 		return '_'
-	}, strings.TrimSuffix(DesktopEntryID(), ".desktop"))
+	}, desktopAppID())
+}
+
+func (p *Portal) completeShortcutSync(gen uint64, keys map[string]string, errMsg string) {
+	p.mu.Lock()
+	if p.closed || p.shortcuts.gen != gen {
+		p.mu.Unlock()
+		return
+	}
+	p.shortcuts.busy = false
+	stale := p.shortcuts.stale
+	p.shortcuts.stale = false
+	p.mu.Unlock()
+
+	if errMsg != "" {
+		log.Print(errMsg)
+	}
+	p.reportShortcuts(keys, false)
+	if stale {
+		if err := p.syncShortcuts(); err != nil {
+			log.Printf("etch: global shortcuts: %v", err)
+		}
+	}
 }
 
 func (p *Portal) syncShortcuts() error {
@@ -974,6 +998,8 @@ func (p *Portal) syncShortcuts() error {
 	}
 	p.shortcuts.busy = true
 	p.shortcuts.stale = false
+	p.shortcuts.gen++
+	gen := p.shortcuts.gen
 	p.mu.Unlock()
 
 	p.closeSession(oldSess)
@@ -983,57 +1009,14 @@ func (p *Portal) syncShortcuts() error {
 	}
 	_, err := p.CallRequest(GlobalShortcutsPortalIface, "CreateSession", nil, options,
 		func(code uint32, results map[string]dbus.Variant) {
-			p.mu.Lock()
-			closed := p.closed
-			if closed {
-				p.shortcuts.busy = false
-				p.shortcuts.stale = false
-				p.mu.Unlock()
-				return
-			}
-			p.mu.Unlock()
-
-			sessStr, _ := toString(results["session_handle"])
-			session := dbus.ObjectPath(sessStr)
-			if code != 0 || session == "" {
-				p.mu.Lock()
-				p.shortcuts.busy = false
-				stale := p.shortcuts.stale
-				p.shortcuts.stale = false
-				p.mu.Unlock()
-				log.Printf("etch: global shortcuts: the desktop portal did not create a session (response %d)", code)
-				p.reportShortcuts(nil, false)
-				if stale {
-					if err := p.syncShortcuts(); err != nil {
-						log.Printf("etch: global shortcuts: %v", err)
-					}
-				}
-				return
-			}
-			p.mu.Lock()
-			p.shortcuts.stale = false
-			empty := len(p.shortcuts.shortcuts) == 0
-			if empty {
-				p.shortcuts.busy = false
-				p.mu.Unlock()
-				p.closeSession(session)
-				return
-			}
-			p.shortcuts.session = session
-			p.mu.Unlock()
-			if err := p.bindShortcuts(); err != nil {
-				p.mu.Lock()
-				p.shortcuts.busy = false
-				p.shortcuts.stale = false
-				p.mu.Unlock()
-				log.Printf("etch: global shortcuts: %v", err)
-				p.reportShortcuts(nil, false)
-			}
+			p.onShortcutsSessionCreated(gen, code, results)
 		})
 	if err != nil {
 		p.mu.Lock()
-		p.shortcuts.busy = false
-		p.shortcuts.stale = false
+		if p.shortcuts.gen == gen {
+			p.shortcuts.busy = false
+			p.shortcuts.stale = false
+		}
 		p.mu.Unlock()
 		if strings.Contains(err.Error(), "Error.NotAllowed") {
 			return fmt.Errorf("etch: global shortcuts on Wayland need the app installed, with its desktop entry %s: %w", DesktopEntryID(), err)
@@ -1043,42 +1026,48 @@ func (p *Portal) syncShortcuts() error {
 	return nil
 }
 
-func (p *Portal) bindShortcuts() error {
+func (p *Portal) onShortcutsSessionCreated(gen uint64, code uint32, results map[string]dbus.Variant) {
+	sessStr, _ := toString(results["session_handle"])
+	session := dbus.ObjectPath(sessStr)
+	if code != portalRespSuccess || session == "" {
+		p.closeSession(session)
+		p.completeShortcutSync(gen, nil, fmt.Sprintf("etch: global shortcuts: the desktop portal did not create a session (response %d)", code))
+		return
+	}
+
 	p.mu.Lock()
-	sess := p.shortcuts.session
+	if p.closed || p.shortcuts.gen != gen {
+		p.mu.Unlock()
+		p.closeSession(session)
+		return
+	}
+	p.shortcuts.stale = false
 	specs := p.shortcutSpecsLocked()
+	if len(specs) == 0 {
+		p.shortcuts.busy = false
+		p.mu.Unlock()
+		p.closeSession(session)
+		return
+	}
+	p.shortcuts.session = session
 	p.mu.Unlock()
-	_, err := p.CallRequest(GlobalShortcutsPortalIface, "BindShortcuts",
-		[]any{sess, specs, ""}, nil,
+
+	if _, err := p.CallRequest(GlobalShortcutsPortalIface, "BindShortcuts",
+		[]any{session, specs, ""}, nil,
 		func(code uint32, results map[string]dbus.Variant) {
-			p.mu.Lock()
-			p.shortcuts.busy = false
-			closed := p.closed
-			stale := p.shortcuts.stale
-			p.shortcuts.stale = false
-			p.mu.Unlock()
-			if closed {
+			if code != portalRespSuccess {
+				p.completeShortcutSync(gen, nil, fmt.Sprintf("etch: global shortcuts: the desktop did not bind them (response %d)", code))
 				return
 			}
-			if code != 0 {
-				log.Printf("etch: global shortcuts: the desktop did not bind them (response %d)", code)
-				p.reportShortcuts(nil, false)
-			} else {
-				p.reportShortcuts(extractShortcutTriggers(results["shortcuts"]), false)
-			}
-			if stale {
-				if err := p.syncShortcuts(); err != nil {
-					log.Printf("etch: global shortcuts: %v", err)
-				}
-			}
-		})
-	return err
+			p.completeShortcutSync(gen, extractShortcutTriggers(results["shortcuts"]), "")
+		}); err != nil {
+		p.completeShortcutSync(gen, nil, fmt.Sprintf("etch: global shortcuts: %v", err))
+	}
 }
 
 func extractShortcutTriggers(v any) map[string]string {
 	keys := map[string]string{}
-	raw := unwrapVariant(v)
-	items, ok := raw.([][]any)
+	items, ok := unwrapVariant(v).([][]any)
 	if !ok {
 		return keys
 	}

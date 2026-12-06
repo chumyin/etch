@@ -8,6 +8,7 @@ package xdg
 
 import (
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -15,6 +16,12 @@ import (
 	"sync"
 
 	"github.com/godbus/dbus/v5"
+)
+
+const (
+	dbusDest       = "org.freedesktop.DBus"
+	dbusPath       = dbus.ObjectPath("/org/freedesktop/DBus")
+	dbusPropsIface = "org.freedesktop.DBus.Properties"
 )
 
 type signalHandler func(*dbus.Signal)
@@ -53,16 +60,15 @@ func (s signalSub) matches(sig *dbus.Signal) bool {
 	if f.Path != "" && sig.Path != f.Path {
 		return false
 	}
-	if f.Iface != "" && f.Member != "" {
-		if sig.Name != f.Iface+"."+f.Member {
+	if f.Iface != "" || f.Member != "" {
+		dot := strings.LastIndexByte(sig.Name, '.')
+		if dot < 0 {
 			return false
 		}
-	} else if f.Iface != "" {
-		if !strings.HasPrefix(sig.Name, f.Iface+".") {
+		if f.Iface != "" && sig.Name[:dot] != f.Iface {
 			return false
 		}
-	} else if f.Member != "" {
-		if !strings.HasSuffix(sig.Name, "."+f.Member) {
+		if f.Member != "" && sig.Name[dot+1:] != f.Member {
 			return false
 		}
 	}
@@ -75,6 +81,16 @@ func (s signalSub) matches(sig *dbus.Signal) bool {
 		}
 	}
 	return true
+}
+
+func parseNameOwnerChanged(sig *dbus.Signal) (name, oldOwner, newOwner string, ok bool) {
+	if sig.Name != dbusDest+".NameOwnerChanged" || len(sig.Body) < 3 {
+		return "", "", "", false
+	}
+	name, ok1 := sig.Body[0].(string)
+	oldOwner, ok2 := sig.Body[1].(string)
+	newOwner, ok3 := sig.Body[2].(string)
+	return name, oldOwner, newOwner, ok1 && ok2 && ok3
 }
 
 // busEndpoint holds one lazily opened D-Bus connection (session or system) and
@@ -193,6 +209,19 @@ func (b *Bus) subscribeSystem(filter signalFilter, handler signalHandler) (func(
 	return b.subscribe(&b.system, true, filter, handler)
 }
 
+func (b *Bus) subscribeNameOwnerChanged(dest string, fn func(oldOwner, newOwner string)) (func(), error) {
+	return b.subscribeSession(signalFilter{
+		Path:   dbusPath,
+		Iface:  dbusDest,
+		Member: "NameOwnerChanged",
+		Arg0:   dest,
+	}, func(sig *dbus.Signal) {
+		if _, oldOwner, newOwner, ok := parseNameOwnerChanged(sig); ok && oldOwner != newOwner {
+			fn(oldOwner, newOwner)
+		}
+	})
+}
+
 func (b *Bus) subscribe(ep *busEndpoint, system bool, filter signalFilter, handler signalHandler) (func(), error) {
 	conn, err := b.connect(ep, system)
 	if err != nil {
@@ -217,9 +246,12 @@ func (b *Bus) subscribe(ep *busEndpoint, system bool, filter signalFilter, handl
 	return func() {
 		once.Do(func() {
 			b.mu.Lock()
+			closed := b.closed
 			delete(ep.subs, id)
 			b.mu.Unlock()
-			_ = conn.RemoveMatchSignal(opts...)
+			if !closed {
+				_ = conn.RemoveMatchSignal(opts...)
+			}
 		})
 	}, nil
 }
@@ -277,6 +309,10 @@ func DesktopEntryID() string {
 	return filepath.Base(exe) + ".desktop"
 }
 
+func desktopAppID() string {
+	return strings.TrimSuffix(DesktopEntryID(), ".desktop")
+}
+
 func unwrapVariant(v any) any {
 	for {
 		dv, ok := v.(dbus.Variant)
@@ -314,9 +350,11 @@ func toUint32(v any) (uint32, bool) {
 			return uint32(x), true
 		}
 	case uint64:
-		return uint32(x), true
+		if x <= math.MaxUint32 {
+			return uint32(x), true
+		}
 	case int64:
-		if x >= 0 {
+		if x >= 0 && x <= math.MaxUint32 {
 			return uint32(x), true
 		}
 	}
@@ -363,4 +401,52 @@ func xdgDir(env, fallback string) string {
 		return ""
 	}
 	return filepath.Join(home, fallback)
+}
+
+func xdgSearchDirs(homeEnv, homeFallback, dirsEnv, dirsFallback string) []string {
+	var dirs []string
+	if home := xdgDir(homeEnv, homeFallback); home != "" {
+		dirs = append(dirs, home)
+	}
+	env := os.Getenv(dirsEnv)
+	if env == "" {
+		env = dirsFallback
+	}
+	for d := range strings.SplitSeq(env, ":") {
+		if d != "" && filepath.IsAbs(d) {
+			dirs = append(dirs, d)
+		}
+	}
+	return dirs
+}
+
+// scanINI iterates non-comment Key=Value entries in INI-style FreeDesktop
+// files (.desktop, mimeapps.list). Returning false from fn stops scanning.
+func scanINI(data []byte, fn func(section, key, val string) bool) {
+	section := ""
+	for line := range strings.Lines(string(data)) {
+		line = strings.TrimSpace(line)
+		if line == "" || line[0] == '#' {
+			continue
+		}
+		if line[0] == '[' && line[len(line)-1] == ']' {
+			section = line
+			continue
+		}
+		if k, v, ok := strings.Cut(line, "="); ok {
+			if !fn(section, strings.TrimSpace(k), strings.TrimSpace(v)) {
+				return
+			}
+		}
+	}
+}
+
+func splitSemicolon(v string) []string {
+	var out []string
+	for p := range strings.SplitSeq(v, ";") {
+		if p = strings.TrimSpace(p); p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
 }

@@ -9,7 +9,6 @@ import (
 	_ "image/jpeg"
 	_ "image/png"
 	"slices"
-	"strings"
 	"sync"
 
 	"github.com/godbus/dbus/v5"
@@ -80,10 +79,12 @@ type Notifications struct {
 	bus       *Bus
 	onClicked func(id string)
 
-	mu         sync.Mutex
+	subMu      sync.Mutex
 	subscribed bool
-	byDBusID   map[uint32]string
-	byAppID    map[string]uint32
+
+	mu       sync.Mutex
+	byDBusID map[uint32]string
+	byAppID  map[string]uint32
 }
 
 // NewNotifications creates a Notifications manager.
@@ -104,11 +105,11 @@ func (n *Notifications) Supported() bool {
 		return false
 	}
 	var hasOwner bool
-	if err := conn.BusObject().Call("org.freedesktop.DBus.NameHasOwner", 0, notifyDest).Store(&hasOwner); err == nil && hasOwner {
+	if err := conn.BusObject().Call(dbusDest+".NameHasOwner", 0, notifyDest).Store(&hasOwner); err == nil && hasOwner {
 		return true
 	}
 	var activatable []string
-	if err := conn.BusObject().Call("org.freedesktop.DBus.ListActivatableNames", 0).Store(&activatable); err == nil {
+	if err := conn.BusObject().Call(dbusDest+".ListActivatableNames", 0).Store(&activatable); err == nil {
 		return slices.Contains(activatable, notifyDest)
 	}
 	return false
@@ -126,7 +127,7 @@ func (n *Notifications) Show(notif *driver.Notification) error {
 	n.ensureSubscribed()
 
 	hints := map[string]dbus.Variant{}
-	if entry := strings.TrimSuffix(DesktopEntryID(), ".desktop"); entry != "" {
+	if entry := desktopAppID(); entry != "" {
 		hints["desktop-entry"] = dbus.MakeVariant(entry)
 	}
 	if notif.Silent {
@@ -136,10 +137,8 @@ func (n *Notifications) Show(notif *driver.Notification) error {
 	if len(rawImg) == 0 && notif.Sender != nil && len(notif.Sender.Avatar) > 0 {
 		rawImg = notif.Sender.Avatar
 	}
-	if len(rawImg) > 0 {
-		if img, ok := encodeNotifyImage(rawImg); ok {
-			hints["image-data"] = dbus.MakeVariant(img)
-		}
+	if img, ok := encodeNotifyImage(rawImg); ok {
+		hints["image-data"] = dbus.MakeVariant(img)
 	}
 	title := notif.Title
 	if title == "" && notif.Sender != nil {
@@ -161,7 +160,6 @@ func (n *Notifications) Show(notif *driver.Notification) error {
 		n.mu.Unlock()
 	}
 
-	actions := []string{"default", "Open"}
 	var dbusID uint32
 	err = conn.Object(notifyDest, notifyPath).Call(
 		notifyIface+".Notify", 0,
@@ -170,7 +168,7 @@ func (n *Notifications) Show(notif *driver.Notification) error {
 		"",
 		title,
 		body,
-		actions,
+		[]string{"default", "Open"},
 		hints,
 		int32(-1),
 	).Store(&dbusID)
@@ -210,31 +208,39 @@ func (n *Notifications) Remove(id string) {
 // RemoveAll closes all active notifications tracked by this app.
 func (n *Notifications) RemoveAll() {
 	n.mu.Lock()
-	ids := make([]string, 0, len(n.byAppID))
-	for id := range n.byAppID {
-		ids = append(ids, id)
+	dbusIDs := make([]uint32, 0, len(n.byDBusID))
+	for dbusID := range n.byDBusID {
+		dbusIDs = append(dbusIDs, dbusID)
 	}
+	clear(n.byDBusID)
+	clear(n.byAppID)
 	n.mu.Unlock()
-	for _, id := range ids {
-		n.Remove(id)
+	if len(dbusIDs) == 0 {
+		return
+	}
+	conn, err := n.bus.Session()
+	if err != nil {
+		return
+	}
+	obj := conn.Object(notifyDest, notifyPath)
+	for _, dbusID := range dbusIDs {
+		_ = obj.Call(notifyIface+".CloseNotification", 0, dbusID).Err
 	}
 }
 
 func (n *Notifications) ensureSubscribed() {
-	n.mu.Lock()
+	n.subMu.Lock()
+	defer n.subMu.Unlock()
 	if n.subscribed {
-		n.mu.Unlock()
 		return
 	}
-	n.subscribed = true
-	n.mu.Unlock()
 
-	_, _ = n.bus.subscribeSession(signalFilter{
+	_, err1 := n.bus.subscribeSession(signalFilter{
 		Path:   notifyPath,
 		Iface:  notifyIface,
 		Member: "ActionInvoked",
 	}, func(sig *dbus.Signal) {
-		if len(sig.Body) < 1 {
+		if len(sig.Body) < 1 || n.onClicked == nil {
 			return
 		}
 		dbusID, ok := toUint32(sig.Body[0])
@@ -244,12 +250,12 @@ func (n *Notifications) ensureSubscribed() {
 		n.mu.Lock()
 		id, found := n.byDBusID[dbusID]
 		n.mu.Unlock()
-		if found && n.onClicked != nil {
+		if found {
 			n.onClicked(id)
 		}
 	})
 
-	_, _ = n.bus.subscribeSession(signalFilter{
+	_, err2 := n.bus.subscribeSession(signalFilter{
 		Path:   notifyPath,
 		Iface:  notifyIface,
 		Member: "NotificationClosed",
@@ -271,23 +277,14 @@ func (n *Notifications) ensureSubscribed() {
 		n.mu.Unlock()
 	})
 
-	_, _ = n.bus.subscribeSession(signalFilter{
-		Path:   "/org/freedesktop/DBus",
-		Iface:  "org.freedesktop.DBus",
-		Member: "NameOwnerChanged",
-		Arg0:   notifyDest,
-	}, func(sig *dbus.Signal) {
-		if len(sig.Body) < 3 {
-			return
-		}
-		oldOwner, _ := sig.Body[1].(string)
-		newOwner, _ := sig.Body[2].(string)
-		if oldOwner == newOwner {
-			return
-		}
+	_, err3 := n.bus.subscribeNameOwnerChanged(notifyDest, func(_, _ string) {
 		n.mu.Lock()
 		clear(n.byDBusID)
 		clear(n.byAppID)
 		n.mu.Unlock()
 	})
+
+	if err1 == nil || err2 == nil || err3 == nil {
+		n.subscribed = true
+	}
 }
