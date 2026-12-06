@@ -199,6 +199,7 @@ type View struct {
 	sharedPending         []uint64
 	frameSeq              uint64
 	frameNow              time.Duration
+	inFramePass           bool
 	nextFrameReq          bool
 	frameReqScopes        []ScopeID
 	coldTexts             []coldText
@@ -1038,6 +1039,13 @@ func (v *View) RequestFrame() {
 	if v == nil || v.detached.Load() {
 		return
 	}
+	if !v.inFramePass {
+		if v.surf != nil {
+			v.surf.MarkScopeDirty(1)
+			v.surf.MarkDirty(input.DirtyTree)
+		}
+		return
+	}
 	v.nextFrameReq = true
 	v.frameReqScopes = appendUniqueScopeID(v.frameReqScopes, 1)
 }
@@ -1048,11 +1056,18 @@ func (c *Ctx) RequestFrame() {
 	if c == nil || c.v == nil || c.v.detached.Load() {
 		return
 	}
-	c.v.nextFrameReq = true
 	sc := c.curScope
 	if sc == 0 {
 		sc = 1
 	}
+	if !c.v.inFramePass {
+		if c.v.surf != nil {
+			c.v.surf.MarkScopeDirty(uint32(sc))
+			c.v.surf.MarkDirty(input.DirtyTree)
+		}
+		return
+	}
+	c.v.nextFrameReq = true
 	c.v.frameReqScopes = appendUniqueScopeID(c.v.frameReqScopes, sc)
 }
 

@@ -15,6 +15,8 @@ func (v *View) onBuild(s *engine.Surface, dirty input.DirtyScope) {
 	if v == nil || v.detached.Load() || v.rootFn == nil {
 		return
 	}
+	v.inFramePass = true
+	defer func() { v.inFramePass = false }()
 	v.frameSeq++
 	clear(v.ctx.colorScratch)
 	clear(v.ctx.floatScratch)
@@ -301,6 +303,8 @@ func (v *View) onLayout(s *engine.Surface, dirty input.DirtyScope) {
 	if v == nil || v.detached.Load() {
 		return
 	}
+	v.inFramePass = true
+	defer func() { v.inFramePass = false }()
 	v.onLayoutGen++
 	v.flushTextLeaves()
 	v.layoutAll()

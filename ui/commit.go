@@ -96,6 +96,8 @@ func (v *View) onCommit(s *engine.Surface, dirty input.DirtyScope) {
 	if v == nil || v.detached.Load() || s == nil || s.Scene() == nil {
 		return
 	}
+	v.inFramePass = true
+	defer func() { v.inFramePass = false }()
 	if len(v.activeStateLookNodes) > 0 {
 		v.reclaimSettledStateLooks()
 	}
