@@ -233,8 +233,13 @@ func (s *Surface) renderFrame(ev driver.SurfaceEvent) driver.EventOutcome {
 		}
 	}
 	s.finishAtlasPoolFrame(beganPool)
-	if err == nil && s.rt != nil && s.rt.Textures != nil {
-		s.rt.Textures.AdvanceFrame()
+	if err == nil && s.rt != nil {
+		if s.rt.Textures != nil {
+			s.rt.Textures.AdvanceFrame()
+		}
+		if s.rt.Materials != nil {
+			s.rt.Materials.AdvanceFrame()
+		}
 	}
 
 	if wantPhases {

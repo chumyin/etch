@@ -488,6 +488,8 @@ func shaderClassName(s scene.ShaderClass) string {
 		return "clip_mask"
 	case scene.ShaderCurve:
 		return "curve"
+	case scene.ShaderCustom:
+		return "custom"
 	default:
 		return fmt.Sprintf("shader_%d", s)
 	}
@@ -511,6 +513,8 @@ func primKindName(k scene.PrimitiveKind) string {
 		return "decoration"
 	case scene.PrimCurve:
 		return "curve"
+	case scene.PrimCustom:
+		return "custom"
 	default:
 		return fmt.Sprintf("prim_%d", k)
 	}

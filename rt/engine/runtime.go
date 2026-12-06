@@ -29,6 +29,7 @@ type Runtime struct {
 	Text         *text.System
 	Images       *gpu.ImageCache
 	Textures     *gpu.TextureRegistry
+	Materials    *gpu.MaterialRegistry
 	Backend      string
 	Probe        *probe.Recorder
 	ResidencyCfg pacing.ResidencyConfig
@@ -56,6 +57,7 @@ func NewRuntime(opts RuntimeOptions) *Runtime {
 		Text:         text.NewWithPool(pool),
 		Images:       gpu.NewImageCache(opts.ImageBudgetBytes),
 		Textures:     gpu.NewTextureRegistry(),
+		Materials:    gpu.NewMaterialRegistry(),
 		Backend:      opts.Backend,
 		Probe:        rec,
 		ResidencyCfg: opts.Residency,
@@ -117,8 +119,9 @@ func (r *Runtime) Resources() gpu.Resources {
 	}
 	if r.AtlasPool == nil {
 		return gpu.Resources{
-			Images:   r.Images,
-			Textures: r.Textures,
+			Images:    r.Images,
+			Textures:  r.Textures,
+			Materials: r.Materials,
 		}
 	}
 	return gpu.Resources{
@@ -127,6 +130,7 @@ func (r *Runtime) Resources() gpu.Resources {
 		ColorAtlas:  r.AtlasPool.Color,
 		Images:      r.Images,
 		Textures:    r.Textures,
+		Materials:   r.Materials,
 		AtlasLocker: r.AtlasPool.RLocker(),
 	}
 }
@@ -302,5 +306,8 @@ func (r *Runtime) Close() {
 	}
 	if r.Textures != nil {
 		r.Textures.Close()
+	}
+	if r.Materials != nil {
+		r.Materials.Close()
 	}
 }
