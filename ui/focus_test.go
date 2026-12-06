@@ -199,3 +199,75 @@ func TestFocusTrapContainmentRestoreAndCaptureShortcuts(t *testing.T) {
 		t.Fatal("expected ShortcutCapture=false after Blur")
 	}
 }
+
+func TestFocusWithinAndFocusTakesText(t *testing.T) {
+	t.Parallel()
+	client := newTestUTF16TextClient("hi", 2)
+	tick := NewState(0)
+	var parentKey, btnKey, fieldKey, outsideKey NodeKey
+	var ctxWithinParent, ctxTakesText bool
+
+	tv, err := NewTestView(func(c *Ctx) {
+		_ = tick.Get(c)
+		parentKey = c.KeyStrID("parent")
+		btnKey = c.KeyStrID("btn")
+		fieldKey = c.KeyStrID("field")
+		outsideKey = c.KeyStrID("outside")
+		ctxWithinParent = c.FocusWithin(parentKey)
+		ctxTakesText = c.FocusTakesText()
+
+		Col(c).Size(Px(300), Px(200)).Body(func() {
+			Col(c.KeyStr("parent")).Size(Px(200), Px(100)).Body(func() {
+				Box(c.KeyStr("btn")).Size(Px(80), Px(24)).Focusable()
+				Box(c.KeyStr("field")).Size(Px(120), Px(24)).Focusable().TextInput(client, input.TextPurposeNormal)
+			})
+			Box(c.KeyStr("outside")).Size(Px(80), Px(24)).Focusable()
+		})
+	}, TestViewOptions{Width: 300, Height: 200, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatalf("NewTestView: %v", err)
+	}
+	defer tv.Close()
+	tv.StepFrame(0)
+
+	v := tv.View
+	checkCtx := func(wantWithin, wantText bool, label string) {
+		t.Helper()
+		tick.Set(tick.Get(nil) + 1)
+		tv.StepFrame(16 * time.Millisecond)
+		if ctxWithinParent != wantWithin || ctxTakesText != wantText {
+			t.Fatalf("%s: Ctx (within=%v, text=%v), want (%v, %v)", label, ctxWithinParent, ctxTakesText, wantWithin, wantText)
+		}
+	}
+
+	if v.FocusWithin(parentKey) || v.FocusTakesText() {
+		t.Fatal("expected FocusWithin and FocusTakesText false when unfocused")
+	}
+	checkCtx(false, false, "unfocused")
+
+	v.Focus(btnKey)
+	if !v.FocusWithin(parentKey) || !v.FocusWithin(btnKey) || v.FocusWithin(outsideKey) || v.FocusTakesText() {
+		t.Fatalf("btn focus: withinParent=%v withinBtn=%v withinOutside=%v takesText=%v",
+			v.FocusWithin(parentKey), v.FocusWithin(btnKey), v.FocusWithin(outsideKey), v.FocusTakesText())
+	}
+	checkCtx(true, false, "btn")
+
+	v.Focus(fieldKey)
+	if !v.FocusWithin(parentKey) || !v.FocusTakesText() {
+		t.Fatalf("field focus: withinParent=%v takesText=%v", v.FocusWithin(parentKey), v.FocusTakesText())
+	}
+	checkCtx(true, true, "field")
+
+	v.Focus(outsideKey)
+	if v.FocusWithin(parentKey) || !v.FocusWithin(outsideKey) || v.FocusTakesText() {
+		t.Fatalf("outside focus: withinParent=%v withinOutside=%v takesText=%v",
+			v.FocusWithin(parentKey), v.FocusWithin(outsideKey), v.FocusTakesText())
+	}
+	checkCtx(false, false, "outside")
+
+	v.Blur()
+	if v.FocusWithin(parentKey) || v.FocusWithin(outsideKey) || v.FocusTakesText() {
+		t.Fatal("expected FocusWithin and FocusTakesText false after Blur")
+	}
+	checkCtx(false, false, "blur")
+}

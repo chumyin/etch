@@ -313,6 +313,37 @@ func (v *View) IsFocusVisible(key NodeKey) bool {
 	return v.IsFocused(key) && v.focusVisible
 }
 
+// FocusWithin reports whether the currently focused node is key or a descendant of key.
+func (c *Ctx) FocusWithin(key NodeKey) bool {
+	return c != nil && c.v != nil && c.v.FocusWithin(key)
+}
+
+// FocusWithin reports whether the currently focused node is key or a descendant of key.
+func (v *View) FocusWithin(key NodeKey) bool {
+	if v == nil || key == 0 || v.focusedNode == 0 || v.keyToNode == nil || !v.isNodeFocusable(v.focusedNode) {
+		return false
+	}
+	anc := v.keyToNode[key]
+	if anc == 0 {
+		return false
+	}
+	return v.isDescendantOrEqual(v.focusedNode, anc)
+}
+
+// FocusTakesText reports whether the currently focused node accepts text input.
+func (c *Ctx) FocusTakesText() bool {
+	return c != nil && c.v != nil && c.v.FocusTakesText()
+}
+
+// FocusTakesText reports whether the currently focused node accepts text input.
+func (v *View) FocusTakesText() bool {
+	if v == nil || v.focusedNode == 0 || !v.isNodeFocusable(v.focusedNode) {
+		return false
+	}
+	in := v.nodeInteractIf(v.focusedNode)
+	return in != nil && in.hasTextInput
+}
+
 func (v *View) flushPendingFocus() {
 	if !v.pendingFocus.pending {
 		return
