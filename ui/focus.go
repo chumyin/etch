@@ -378,11 +378,11 @@ func (v *View) handlePointerDownFocus(target NodeID) bool {
 	for cur := target; cur != 0 && int(cur) < len(v.nodes) && v.nodes[cur].isAlive(); cur = v.nodes[cur].parent {
 		in := v.nodeInteractIf(cur)
 		if in != nil {
-			if in.focusable && !in.focus.Disabled {
-				return v.setFocusedNode(cur, FocusOpts{Quiet: true, PreventScroll: true}, false)
-			}
 			if in.preserveFocus {
 				return false
+			}
+			if in.focusable && !in.focus.Disabled {
+				return v.setFocusedNode(cur, FocusOpts{Quiet: true, PreventScroll: true}, false)
 			}
 			if in.hasPortal {
 				if po := in.portalAt(v); po != nil && po.Modal {

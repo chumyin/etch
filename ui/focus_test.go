@@ -11,7 +11,7 @@ func TestFocusTabOrderQuietPreventScrollAndPreserve(t *testing.T) {
 	sc := NewScrollState()
 	var focusLog []string
 	var lastVis bool
-	var kA, kB, kC, kOff, kToolbar NodeKey
+	var kA, kB, kC, kOff, kToolbar, kToolbarFoc NodeKey
 
 	tv, err := NewTestView(func(c *Ctx) {
 		kA = c.KeyStrID("a")
@@ -19,10 +19,13 @@ func TestFocusTabOrderQuietPreventScrollAndPreserve(t *testing.T) {
 		kC = c.KeyStrID("c")
 		kOff = c.KeyStrID("off")
 		kToolbar = c.KeyStrID("toolbar")
+		kToolbarFoc = c.KeyStrID("toolbar-focusable")
 
 		Col(c).Size(Px(300), Px(300)).Body(func() {
-			// Toolbar button with PreserveFocus must not blur focused field on click.
+			// Toolbar button with PreserveFocus must not blur focused field on click,
+			// even when also keyboard-focusable (roving focus group / Tab-reachable).
 			Box(c.KeyStr("toolbar")).Size(Px(80), Px(24)).PreserveFocus().OnClick(func(*InputEvent) {})
+			Box(c.KeyStr("toolbar-focusable")).Size(Px(80), Px(24)).Focusable().PreserveFocus().OnClick(func(*InputEvent) {})
 
 			// Positive TabIndex(2) vs TabIndex(1) vs default 0 vs TabIndex(-1).
 			Box(c.KeyStr("b")).Size(Px(80), Px(24)).FocusNode(FocusNode{
@@ -57,8 +60,8 @@ func TestFocusTabOrderQuietPreventScrollAndPreserve(t *testing.T) {
 
 	v := tv.View
 
-	// Tab advances: a (TabIndex 1) -> b (TabIndex 2) -> c (TabIndex 0) -> off (TabIndex 0) -> wraps to a.
-	for _, want := range []NodeKey{kA, kB, kC, kOff, kA} {
+	// Tab advances: a (TabIndex 1) -> b (TabIndex 2) -> toolbar-focusable (TabIndex 0) -> c (TabIndex 0) -> off (TabIndex 0) -> wraps to a.
+	for _, want := range []NodeKey{kA, kB, kToolbarFoc, kC, kOff, kA} {
 		tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyTab})
 		got, ok := v.FocusedKey()
 		if !ok || got != want {
@@ -89,6 +92,13 @@ func TestFocusTabOrderQuietPreventScrollAndPreserve(t *testing.T) {
 	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: b.X + 5, Y: b.Y + 5})
 	if !v.IsFocused(kA) {
 		t.Fatalf("PreserveFocus toolbar blurred kA")
+	}
+	tbFocID := v.keyToNode[kToolbarFoc]
+	bf := v.nodeWindowBounds(tbFocID)
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: bf.X + 5, Y: bf.Y + 5})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: bf.X + 5, Y: bf.Y + 5})
+	if !v.IsFocused(kA) {
+		t.Fatalf("Focusable+PreserveFocus toolbar stole focus from kA")
 	}
 
 	// Focus(kOff, PreventScroll: true) must NOT scroll sc.
