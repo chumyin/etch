@@ -58,6 +58,18 @@ func (v *View) cleanupUnlayered(id NodeID) {
 		v.surf.Scene().Layers().Free(n.layer)
 		n.layer = 0
 	}
+	if n.coldLayer != 0 {
+		cl := &v.coldLayers[n.coldLayer]
+		if cl.effectIdx != 0 && v.coldCustomEffects[cl.effectIdx].matID == 0 {
+			v.freeCustomEffectSlot(&cl.effectIdx)
+		}
+	}
+	if n.coldPaint != 0 {
+		cp := &v.coldPaints[n.coldPaint]
+		if cp.backdropEffectIdx != 0 && v.coldCustomEffects[cp.backdropEffectIdx].matID == 0 {
+			v.freeCustomEffectSlot(&cp.backdropEffectIdx)
+		}
+	}
 	v.cleanupLayerSidecars(n)
 }
 
@@ -149,10 +161,37 @@ func (v *View) syncClippedOuterShadow(id NodeID, outerLayer scene.LayerID, sw, s
 	return cs.clipLayer
 }
 
+func (v *View) applyLayerCustomEffect(n *hotNode, desc *scene.LayerDesc) bool {
+	if n.coldLayer == 0 {
+		return false
+	}
+	cl := &v.coldLayers[n.coldLayer]
+	if cl.effectIdx == 0 {
+		return false
+	}
+	ce := &v.coldCustomEffects[cl.effectIdx]
+	if ce.matID == 0 {
+		v.freeCustomEffectSlot(&cl.effectIdx)
+		return false
+	}
+	desc.EffectMaterial = ce.matID
+	desc.EffectPad = ce.pad
+	desc.EffectTint = ce.tint
+	desc.EffectU0 = ce.u0
+	desc.EffectU1 = ce.u1
+	desc.EffectU2 = ce.u2
+	desc.EffectTex = ce.tex
+	desc.EffectFilterNearest = ce.filterNearest
+	dirty := ce.dirty
+	ce.dirty = false
+	return dirty
+}
+
 func (v *View) nodeHasPassIsolation(n *hotNode) bool {
 	if n.coldLayer != 0 {
 		cl := &v.coldLayers[n.coldLayer]
-		if cl.isolate || cl.blend != scene.BlendNormal {
+		if cl.isolate || cl.blend != scene.BlendNormal ||
+			(cl.effectIdx != 0 && v.coldCustomEffects[cl.effectIdx].matID != 0) {
 			return true
 		}
 	}
@@ -247,10 +286,14 @@ func (v *View) syncBackdropIsolateSplit(id NodeID, preIsolateLayer scene.LayerID
 		ColorFilter:    cf,
 		HasColorFilter: hasCF,
 	}
+	fxDirty := v.applyLayerCustomEffect(n, &isoDesc)
 	if cp.isolateLayer == 0 {
 		cp.isolateLayer, _ = sc.Layers().Alloc(isoDesc)
 	} else {
 		sc.Layers().Set(cp.isolateLayer, isoDesc)
+		if fxDirty {
+			sc.Layers().MarkDirty(cp.isolateLayer)
+		}
 	}
 	return cp.isolateLayer
 }
@@ -556,6 +599,7 @@ func (v *View) nodeNeedsLayer(n *hotNode) bool {
 	if n.coldLayer != 0 {
 		cl := &v.coldLayers[n.coldLayer]
 		if cl.opacity < 1 || cl.clip != ClipNone || cl.isolate || cl.has3D || cl.exportID != 0 || cl.exportOnly ||
+			(cl.effectIdx != 0 && v.coldCustomEffects[cl.effectIdx].matID != 0) ||
 			cl.tx.handle != 0 || cl.tx.val != 0 ||
 			cl.ty.handle != 0 || cl.ty.val != 0 ||
 			cl.sx.handle != 0 || !almostEqual32(cl.sx.val, 1) ||
@@ -585,6 +629,9 @@ func (v *View) nodeNeedsLayer(n *hotNode) bool {
 			}
 		}
 		if cp.stateIdx != 0 && cspHasMask(&v.coldStatePaints[cp.stateIdx], stateMaskOpacity) {
+			return true
+		}
+		if cp.backdropEffectIdx != 0 && v.coldCustomEffects[cp.backdropEffectIdx].matID != 0 {
 			return true
 		}
 	}
@@ -746,12 +793,14 @@ func (v *View) syncNodeLayer(id NodeID, parentLayer scene.LayerID, x, y float32,
 		ClipBounds: geom.RectF{X: 0, Y: 0, W: float64(sw), H: float64(sh)},
 		ClipRadii:  radii,
 	}
+	var fxDirty bool
 	if cl != nil {
 		if cl.exportID != 0 {
 			desc.ExportID = cl.exportID
 		}
 		if !splitBackdropIsolate {
 			desc.Blend = cl.blend
+			fxDirty = v.applyLayerCustomEffect(n, &desc)
 		}
 	}
 	if n.coldPaint != 0 && !splitBackdropIsolate {
@@ -791,14 +840,29 @@ func (v *View) syncNodeLayer(id NodeID, parentLayer scene.LayerID, x, y float32,
 			cur.BlurRadius = desc.BlurRadius
 			cur.ColorFilter = desc.ColorFilter
 			cur.HasColorFilter = desc.HasColorFilter
+			cur.ExportID = desc.ExportID
+			cur.EffectMaterial = desc.EffectMaterial
+			cur.EffectPad = desc.EffectPad
+			cur.EffectTint = desc.EffectTint
+			cur.EffectU0 = desc.EffectU0
+			cur.EffectU1 = desc.EffectU1
+			cur.EffectU2 = desc.EffectU2
+			cur.EffectTex = desc.EffectTex
+			cur.EffectFilterNearest = desc.EffectFilterNearest
 			cur.Flags = flags | motionBit
 			if cur.Transform == (scene.Transform2D{}) {
 				cur.Flags |= scene.LayerExplicitTransform
 			}
 			sc.Layers().Set(n.layer, cur)
+			if fxDirty {
+				sc.Layers().MarkDirty(n.layer)
+			}
 		}
 	} else {
 		sc.Layers().Set(n.layer, desc)
+		if fxDirty {
+			sc.Layers().MarkDirty(n.layer)
+		}
 	}
 
 	if cl != nil && cl.has3D && cl.tr3dIdx != 0 {

@@ -441,7 +441,10 @@ func (v *View) nodeHasBackdropEffect(n *hotNode) bool {
 		return true
 	}
 	_, hasBdCF := v.nodeColorFilter(cp, true)
-	return hasBdCF
+	if hasBdCF {
+		return true
+	}
+	return cp.backdropEffectIdx != 0 && v.coldCustomEffects[cp.backdropEffectIdx].matID != 0
 }
 
 func (v *View) appendNodeBackdropPrimitives(id NodeID, layer scene.LayerID, x, y, w, h float32) {
@@ -524,6 +527,64 @@ func (v *View) appendNodeBackdropPrimitives(id NodeID, layer scene.LayerID, x, y
 		pr.Flags |= cornerStyleFlag(corner)
 		pr.ExtraParamID = bdCFParam
 		v.primBuf = append(v.primBuf, pr)
+	}
+	if cp.backdropEffectIdx != 0 {
+		ce := &v.coldCustomEffects[cp.backdropEffectIdx]
+		if ce.matID == 0 {
+			v.freeCustomEffectSlot(&cp.backdropEffectIdx)
+			return
+		}
+		if v.surf != nil && v.surf.Scene() != nil {
+			sc := v.surf.Scene()
+			if ce.u1 != ([4]float32{}) || ce.u2 != ([4]float32{}) {
+				pe := scene.ParamEntry{Color: ce.u1, Scalars: ce.u2}
+				if ce.paramID == 0 {
+					ce.paramID, _ = sc.Params().Alloc(pe)
+				} else {
+					sc.Params().Set(ce.paramID, pe)
+				}
+			} else if ce.paramID != 0 {
+				sc.Params().Free(ce.paramID)
+				ce.paramID = 0
+			}
+
+			needBinding := ce.tex[0] != 0 || ce.tex[1] != 0 || ce.tex[2] != 0 || ce.backdropBlur > 0
+			if needBinding {
+				bind := scene.CustomTexBinding{
+					Tex:          [4]uint16{0, ce.tex[0], ce.tex[1], ce.tex[2]},
+					BackdropBlur: ce.backdropBlur,
+					Flags:        scene.CustomBindBackdrop,
+				}
+				if ce.bindingID == 0 {
+					ce.bindingID, _ = sc.CustomBindings().Alloc(bind)
+				} else {
+					sc.CustomBindings().Set(ce.bindingID, bind)
+				}
+			} else if ce.bindingID != 0 {
+				sc.CustomBindings().Free(ce.bindingID)
+				ce.bindingID = 0
+			}
+
+			flags := cornerStyleFlag(corner)
+			if ce.filterNearest {
+				flags |= scene.PrimFlagFilterNearest
+			}
+			tint := ce.tint
+			if tint == 0 {
+				tint = scene.PackRGBA8(255, 255, 255, 255)
+			}
+			var pr scene.Primitive
+			if ce.bindingID != 0 {
+				pr = scene.CustomPrimitiveMultiTex(
+					layer, ce.matID, x, y, w, h, radii, ce.u0, ce.paramID, ce.bindingID, tint, flags,
+				)
+			} else {
+				pr = scene.CustomPrimitive(
+					layer, ce.matID, x, y, w, h, radii, ce.u0, ce.paramID, 0, tint, flags,
+				)
+			}
+			v.primBuf = append(v.primBuf, pr)
+		}
 	}
 }
 

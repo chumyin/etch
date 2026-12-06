@@ -280,6 +280,37 @@ func (v *View) allocColdFilterSlot() uint32 {
 	return idx
 }
 
+func (v *View) allocColdCustomEffectSlot() uint32 {
+	var idx uint32
+	if c := len(v.freeCustomEffects); c > 0 {
+		idx = v.freeCustomEffects[c-1]
+		v.freeCustomEffects = v.freeCustomEffects[:c-1]
+	} else {
+		idx = uint32(len(v.coldCustomEffects))
+		v.coldCustomEffects = append(v.coldCustomEffects, coldCustomEffect{})
+	}
+	v.coldCustomEffects[idx] = coldCustomEffect{}
+	return idx
+}
+
+func (v *View) allocColdCustomEffectForLayer(cl *coldLayer) *coldCustomEffect {
+	if cl.effectIdx != 0 {
+		return &v.coldCustomEffects[cl.effectIdx]
+	}
+	idx := v.allocColdCustomEffectSlot()
+	cl.effectIdx = idx
+	return &v.coldCustomEffects[idx]
+}
+
+func (v *View) allocColdCustomEffectForPaint(cp *coldPaint) *coldCustomEffect {
+	if cp.backdropEffectIdx != 0 {
+		return &v.coldCustomEffects[cp.backdropEffectIdx]
+	}
+	idx := v.allocColdCustomEffectSlot()
+	cp.backdropEffectIdx = idx
+	return &v.coldCustomEffects[idx]
+}
+
 func (v *View) allocColdTransform3D(cl *coldLayer) *coldTransform3D {
 	if cl.tr3dIdx != 0 {
 		return &v.coldTransforms3D[cl.tr3dIdx]
@@ -589,6 +620,7 @@ func (v *View) ArenaStats() ArenaStats {
 		len(v.coldShadows)*int(unsafe.Sizeof(coldShadow{})) +
 		len(v.coldBlurs)*int(unsafe.Sizeof(coldBlur{})) +
 		len(v.coldFilters)*int(unsafe.Sizeof(coldFilter{})) +
+		len(v.coldCustomEffects)*int(unsafe.Sizeof(coldCustomEffect{})) +
 		len(v.coldLayers)*int(unsafe.Sizeof(coldLayer{})) +
 		len(v.coldLayerLinks)*int(unsafe.Sizeof(coldLayerLinks{})) +
 		len(v.coldTransforms3D)*int(unsafe.Sizeof(coldTransform3D{})) +

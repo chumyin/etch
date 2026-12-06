@@ -396,6 +396,7 @@ type coldPaint struct {
 	shadowIdx           uint32
 	blurIdx             uint32
 	filterIdx           uint32
+	backdropEffectIdx   uint32
 	stateIdx            uint32
 	backdropChunk       scene.ChunkID
 	isolateLayer        scene.LayerID
@@ -511,6 +512,7 @@ type coldLayer struct {
 	blurParam scene.ParamID
 	linksIdx  uint32
 	tr3dIdx   uint32
+	effectIdx uint32
 	lastSig   layerBindSig
 	clip       ClipMode
 	blend      scene.BlendMode
@@ -518,6 +520,24 @@ type coldLayer struct {
 	isolate    bool
 	has3D      bool
 	exportOnly bool
+}
+
+// coldCustomEffect stores pointer-free (noscan) custom shader material params
+// for LayerEffect (layer post-process) and BackdropEffect (behind-node shader).
+type coldCustomEffect struct {
+	u0            [4]float32
+	u1            [4]float32
+	u2            [4]float32
+	pad           float32
+	backdropBlur  float32
+	tint          uint32
+	matGen        uint32
+	paramID       scene.ParamID
+	tex           [3]uint16
+	matID         uint16
+	bindingID     uint16
+	filterNearest bool
+	dirty         bool
 }
 
 type layerBindSig struct {

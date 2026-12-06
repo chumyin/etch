@@ -84,6 +84,26 @@ func (v *View) freeColdFilters(cp *coldPaint) {
 	cp.filterIdx = 0
 }
 
+func (v *View) freeCustomEffectSlot(slot *uint32) {
+	if *slot == 0 {
+		return
+	}
+	idx := *slot
+	ce := &v.coldCustomEffects[idx]
+	if v.surf != nil && v.surf.Scene() != nil {
+		sc := v.surf.Scene()
+		if ce.paramID != 0 {
+			sc.Params().Free(ce.paramID)
+		}
+		if ce.bindingID != 0 {
+			sc.CustomBindings().Free(ce.bindingID)
+		}
+	}
+	*ce = coldCustomEffect{}
+	v.freeCustomEffects = append(v.freeCustomEffects, idx)
+	*slot = 0
+}
+
 func (v *View) freeColdLayoutExtra(cl *coldLayout) {
 	if cl.extraIdx == 0 {
 		return
@@ -188,6 +208,7 @@ func (v *View) freeSubtreeRec(id NodeID) {
 		v.freeColdPaint(id, n)
 	}
 	if n.coldLayer != 0 {
+		v.clearEffectWatch(id, true)
 		v.freeColdLayer(n)
 	}
 	if n.coldLayout != 0 {
@@ -424,6 +445,8 @@ func (v *View) freeColdPaint(id NodeID, n *hotNode) {
 	v.freeColdShadow(cp)
 	v.freeColdBlur(cp)
 	v.freeColdFilters(cp)
+	v.freeCustomEffectSlot(&cp.backdropEffectIdx)
+	v.clearEffectWatch(id, false)
 	v.freeColdStatePaint(id, cp)
 	if v.surf != nil && v.surf.Scene() != nil {
 		sc := v.surf.Scene()
@@ -443,6 +466,9 @@ func (v *View) freeColdLayer(n *hotNode) {
 	idx := n.coldLayer
 	cl := &v.coldLayers[idx]
 	v.freeColdLayerBindingsOnly(cl)
+	if cl.effectIdx != 0 {
+		v.freeCustomEffectSlot(&cl.effectIdx)
+	}
 	if cl.tr3dIdx != 0 {
 		v.coldTransforms3D[cl.tr3dIdx] = coldTransform3D{}
 		v.freeTransforms3D = append(v.freeTransforms3D, cl.tr3dIdx)
@@ -533,6 +559,12 @@ func (v *View) resetNodePaintOnReuse(id NodeID) {
 			cf.filter = Filter{}
 			fIdx = cf.next
 		}
+		if cp.backdropEffectIdx != 0 {
+			ce := &v.coldCustomEffects[cp.backdropEffectIdx]
+			ce.matID = 0
+			ce.matGen = 0
+		}
+		v.clearEffectWatch(id, false)
 		if cp.stateIdx != 0 {
 			csp := &v.coldStatePaints[cp.stateIdx]
 			csp.bgRGBA = [4]uint32{}
@@ -549,6 +581,7 @@ func (v *View) resetNodePaintOnReuse(id NodeID) {
 		}
 	}
 	if n.coldLayer != 0 {
+		v.clearEffectWatch(id, true)
 		cl := &v.coldLayers[n.coldLayer]
 		cl.clip = ClipNone
 		cl.blend = scene.BlendNormal
@@ -563,6 +596,11 @@ func (v *View) resetNodePaintOnReuse(id NodeID) {
 		cl.originX = 0
 		cl.originY = 0
 		cl.has3D = false
+		if cl.effectIdx != 0 {
+			ce := &v.coldCustomEffects[cl.effectIdx]
+			ce.matID = 0
+			ce.matGen = 0
+		}
 		if cl.tr3dIdx != 0 {
 			v.coldTransforms3D[cl.tr3dIdx] = coldTransform3D{}
 		}
