@@ -101,6 +101,7 @@ type Renderer struct {
 	psCBs          [2]uintptr
 	vsSRVs         [2]uintptr
 	psSRVs         [5]uintptr
+	curveSRVs      [4]uintptr
 	samplers       [2]uintptr
 	mappedScratch  D3D11_MAPPED_SUBRESOURCE
 	blurSrcBox     D3D11_BOX

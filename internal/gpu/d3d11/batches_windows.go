@@ -50,6 +50,15 @@ func (r *Renderer) bindFrameState(slabs *slabStore) {
 	r.srvScratch = slabs.activeXforms3DSRV()
 	comCall3(ctx, vtblID3D11DeviceContextVSSetShaderResources, 8, 1, uintptr(unsafe.Pointer(&r.srvScratch)))
 	comCall3(ctx, vtblID3D11DeviceContextPSSetShaderResources, 8, 1, uintptr(unsafe.Pointer(&r.srvScratch)))
+	if cs := slabs.activeCurveShapesSRV(); cs != 0 {
+		r.curveSRVs = [4]uintptr{
+			cs,
+			slabs.activeCurveSegsSRV(),
+			slabs.activeCurveBandsSRV(),
+			slabs.activeCurveIndicesSRV(),
+		}
+		comCall3(ctx, vtblID3D11DeviceContextPSSetShaderResources, 11, 4, uintptr(unsafe.Pointer(&r.curveSRVs[0])))
+	}
 
 	r.samplers = [2]uintptr{r.dev.samplerLinear, r.dev.samplerPoint}
 	comCall3(ctx, vtblID3D11DeviceContextPSSetSamplers, 0, 2, uintptr(unsafe.Pointer(&r.samplers[0])))

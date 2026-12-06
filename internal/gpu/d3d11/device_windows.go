@@ -52,6 +52,7 @@ type Device struct {
 	psGlyphSubpixel     uintptr
 	psImage             uintptr
 	psClipMask          uintptr
+	psCurve             uintptr
 	psBlurDownsample    uintptr
 	psBlurUpsample      uintptr
 	psBackdropComposite uintptr
@@ -339,6 +340,7 @@ func (d *Device) Close() {
 		&d.psGlyphSubpixel,
 		&d.psImage,
 		&d.psClipMask,
+		&d.psCurve,
 		&d.psBlurDownsample,
 		&d.psBlurUpsample,
 		&d.psBackdropComposite,
@@ -452,6 +454,7 @@ func (d *Device) compileShaders() error {
 		{&d.psGlyphSubpixel, "ps_glyph_subpixel"},
 		{&d.psImage, "ps_image"},
 		{&d.psClipMask, "ps_clip_mask"},
+		{&d.psCurve, "ps_curve"},
 		{&d.psBlurDownsample, "ps_blur_downsample"},
 		{&d.psBlurUpsample, "ps_blur_upsample"},
 		{&d.psBackdropComposite, "ps_backdrop_composite"},
@@ -621,8 +624,7 @@ func (d *Device) shaderPairForClass(c scene.ShaderClass) (vs, ps, blend uintptr)
 	case scene.ShaderSDFRich:
 		return d.vsSDF, d.psSDFRich, d.blendPremul
 	case scene.ShaderCurve:
-		// D3D11 curve shader placeholder: avoids unrecognized-class errors during cross-platform checks.
-		return d.vsSDF, d.psSDF, d.blendPremul
+		return d.vsQuad, d.psCurve, d.blendPremul
 	default:
 		return d.vsSDF, d.psSDF, d.blendPremul
 	}

@@ -60,6 +60,9 @@ func TestD3D11StructSizesAndOffsets(t *testing.T) {
 		{"scene.GradientStopGPU", unsafe.Sizeof(scene.GradientStopGPU{}), 32},
 		{"scene.ParamEntry", unsafe.Sizeof(scene.ParamEntry{}), 32},
 		{"scene.Transform3DGPU", unsafe.Sizeof(scene.Transform3DGPU{}), 128},
+		{"scene.CurveSegGPU", unsafe.Sizeof(scene.CurveSegGPU{}), 32},
+		{"scene.CurveBandGPU", unsafe.Sizeof(scene.CurveBandGPU{}), 8},
+		{"scene.CurveShapeGPU", unsafe.Sizeof(scene.CurveShapeGPU{}), 32},
 	}
 	for _, tc := range sizeTests {
 		if tc.got != tc.want {
@@ -695,6 +698,65 @@ func TestHLSLStructABIParity(t *testing.T) {
 		if !ok || f.offset != tc.goOffset {
 			t.Errorf("Transform3DGPU.%s offset = (%v, %d), want %d", tc.hlslField, ok, f.offset, tc.goOffset)
 		}
+	}
+
+	curveSegHLSL := parseHLSLBlockLayout(t, shaderSource, `struct\s+CurveSegGPU`, false)
+	if curveSegHLSL.size != unsafe.Sizeof(scene.CurveSegGPU{}) {
+		t.Fatalf("HLSL CurveSegGPU size = %d, Go scene.CurveSegGPU = %d", curveSegHLSL.size, unsafe.Sizeof(scene.CurveSegGPU{}))
+	}
+	for _, tc := range []struct {
+		hlslField string
+		goOffset  uintptr
+	}{
+		{"p0", unsafe.Offsetof(scene.CurveSegGPU{}.P0)},
+		{"p1", unsafe.Offsetof(scene.CurveSegGPU{}.P1)},
+		{"p2", unsafe.Offsetof(scene.CurveSegGPU{}.P2)},
+		{"pad", unsafe.Offsetof(scene.CurveSegGPU{}.Pad)},
+	} {
+		f, ok := curveSegHLSL.fields[tc.hlslField]
+		if !ok || f.offset != tc.goOffset {
+			t.Errorf("CurveSegGPU.%s offset = (%v, %d), want %d", tc.hlslField, ok, f.offset, tc.goOffset)
+		}
+	}
+
+	curveBandHLSL := parseHLSLBlockLayout(t, shaderSource, `struct\s+CurveBandGPU`, false)
+	if curveBandHLSL.size != unsafe.Sizeof(scene.CurveBandGPU{}) {
+		t.Fatalf("HLSL CurveBandGPU size = %d, Go scene.CurveBandGPU = %d", curveBandHLSL.size, unsafe.Sizeof(scene.CurveBandGPU{}))
+	}
+	for _, tc := range []struct {
+		hlslField string
+		goOffset  uintptr
+	}{
+		{"start", unsafe.Offsetof(scene.CurveBandGPU{}.Start)},
+		{"count", unsafe.Offsetof(scene.CurveBandGPU{}.Count)},
+	} {
+		f, ok := curveBandHLSL.fields[tc.hlslField]
+		if !ok || f.offset != tc.goOffset {
+			t.Errorf("CurveBandGPU.%s offset = (%v, %d), want %d", tc.hlslField, ok, f.offset, tc.goOffset)
+		}
+	}
+
+	curveShapeHLSL := parseHLSLBlockLayout(t, shaderSource, `struct\s+CurveShapeGPU`, false)
+	if curveShapeHLSL.size != unsafe.Sizeof(scene.CurveShapeGPU{}) {
+		t.Fatalf("HLSL CurveShapeGPU size = %d, Go scene.CurveShapeGPU = %d", curveShapeHLSL.size, unsafe.Sizeof(scene.CurveShapeGPU{}))
+	}
+	for _, tc := range []struct {
+		hlslField string
+		goOffset  uintptr
+	}{
+		{"bbox", unsafe.Offsetof(scene.CurveShapeGPU{}.BBox)},
+		{"h_band_start", unsafe.Offsetof(scene.CurveShapeGPU{}.HBandStart)},
+		{"v_band_start", unsafe.Offsetof(scene.CurveShapeGPU{}.VBandStart)},
+		{"seg_start", unsafe.Offsetof(scene.CurveShapeGPU{}.SegStart)},
+		{"counts", unsafe.Offsetof(scene.CurveShapeGPU{}.Counts)},
+	} {
+		f, ok := curveShapeHLSL.fields[tc.hlslField]
+		if !ok || f.offset != tc.goOffset {
+			t.Errorf("CurveShapeGPU.%s offset = (%v, %d), want %d", tc.hlslField, ok, f.offset, tc.goOffset)
+		}
+	}
+	if !strings.Contains(shaderSource, "float4 ps_curve(") {
+		t.Errorf("shaders.hlsl missing ps_curve entry point")
 	}
 
 	frameCB := parseHLSLBlockLayout(t, shaderSource, `cbuffer\s+FrameCB\s*:\s*register\(b0\)`, true)

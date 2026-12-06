@@ -20,9 +20,13 @@ var (
 	layerStrideBytes   = uint32(unsafe.Sizeof(scene.LayerGPU{}))        // 64 B
 	clipStrideBytes    = uint32(unsafe.Sizeof(scene.ClipNodeGPU{}))     // 64 B
 	paramStrideBytes   = uint32(unsafe.Sizeof(scene.ParamEntry{}))      // 32 B
-	brushStrideBytes   = uint32(unsafe.Sizeof(scene.BrushGPU{}))        // 64 B
-	stopStrideBytes    = uint32(unsafe.Sizeof(scene.GradientStopGPU{})) // 32 B
-	xform3DStrideBytes = uint32(unsafe.Sizeof(scene.Transform3DGPU{}))  // 128 B
+	brushStrideBytes      = uint32(unsafe.Sizeof(scene.BrushGPU{}))        // 64 B
+	stopStrideBytes       = uint32(unsafe.Sizeof(scene.GradientStopGPU{})) // 32 B
+	xform3DStrideBytes    = uint32(unsafe.Sizeof(scene.Transform3DGPU{}))  // 128 B
+	curveShapeStrideBytes = uint32(unsafe.Sizeof(scene.CurveShapeGPU{}))   // 32 B
+	curveSegStrideBytes   = uint32(unsafe.Sizeof(scene.CurveSegGPU{}))     // 32 B
+	curveBandStrideBytes  = uint32(unsafe.Sizeof(scene.CurveBandGPU{}))    // 8 B
+	curveIdxStrideBytes   = uint32(unsafe.Sizeof(uint32(0)))               // 4 B
 )
 
 func devHResultErr(dev *Device, op string, hr uintptr) error {
@@ -244,10 +248,14 @@ type slabStore struct {
 	layers    [slabRingSlots]dynamicStructuredBuf
 	clips     [slabRingSlots]dynamicStructuredBuf
 	params    [slabRingSlots]dynamicStructuredBuf
-	brushes   [slabRingSlots]dynamicStructuredBuf
-	gradStops [slabRingSlots]dynamicStructuredBuf
-	xforms3D  [slabRingSlots]dynamicStructuredBuf
-	primIdx   immutableIndexBuf
+	brushes      [slabRingSlots]dynamicStructuredBuf
+	gradStops    [slabRingSlots]dynamicStructuredBuf
+	xforms3D     [slabRingSlots]dynamicStructuredBuf
+	curveShapes  [slabRingSlots]dynamicStructuredBuf
+	curveSegs    [slabRingSlots]dynamicStructuredBuf
+	curveBands   [slabRingSlots]dynamicStructuredBuf
+	curveIndices [slabRingSlots]dynamicStructuredBuf
+	primIdx      immutableIndexBuf
 
 	frameCB dynamicConstBuf
 	blurCB  dynamicConstBuf
@@ -260,6 +268,7 @@ type slabStore struct {
 	slotFullBrush     [slabRingSlots]bool
 	slotStopsDirty    [slabRingSlots]bool
 	slotXforms3DDirty [slabRingSlots]bool
+	slotCurvesDirty   [slabRingSlots]bool
 	primDirtyScratch  [slabRingSlots][maxTrackedDirtySpans]dirtySpan
 	primDirty         [slabRingSlots][]dirtySpan
 	layerDirtyBuf     [slabRingSlots][maxTrackedDirtySpans]dirtySpan
@@ -288,6 +297,10 @@ func newSlabStore(dev *Device) (slabStore, error) {
 		s.brushes[i].stride = brushStrideBytes
 		s.gradStops[i].stride = stopStrideBytes
 		s.xforms3D[i].stride = xform3DStrideBytes
+		s.curveShapes[i].stride = curveShapeStrideBytes
+		s.curveSegs[i].stride = curveSegStrideBytes
+		s.curveBands[i].stride = curveBandStrideBytes
+		s.curveIndices[i].stride = curveIdxStrideBytes
 		s.primDirty[i] = s.primDirtyScratch[i][:0]
 		s.layerDirty[i] = s.layerDirtyBuf[i][:0]
 		s.paramDirty[i] = s.paramDirtyBuf[i][:0]
@@ -314,6 +327,7 @@ func (s *slabStore) invalidateAll() {
 		s.slotFullBrush[i] = true
 		s.slotStopsDirty[i] = true
 		s.slotXforms3DDirty[i] = true
+		s.slotCurvesDirty[i] = true
 		s.primDirty[i] = s.primDirty[i][:0]
 		s.layerDirty[i] = s.layerDirty[i][:0]
 		s.paramDirty[i] = s.paramDirty[i][:0]
@@ -340,7 +354,11 @@ func (s *slabStore) trimBytes() uint64 {
 		trimStructuredRing(&s.params) +
 		trimStructuredRing(&s.brushes) +
 		trimStructuredRing(&s.gradStops) +
-		trimStructuredRing(&s.xforms3D)
+		trimStructuredRing(&s.xforms3D) +
+		trimStructuredRing(&s.curveShapes) +
+		trimStructuredRing(&s.curveSegs) +
+		trimStructuredRing(&s.curveBands) +
+		trimStructuredRing(&s.curveIndices)
 	if s.primIdx.buf != 0 {
 		freed += uint64(s.primIdx.capElems) * 4
 	}
@@ -479,6 +497,10 @@ func (s *slabStore) sync(plan *scene.FramePlan, frame uint64) error {
 		if plan.Transforms3DDirty || !s.slotSynced[i] {
 			s.slotXforms3DDirty[i] = true
 		}
+
+		if plan.CurvesDirty || !s.slotSynced[i] {
+			s.slotCurvesDirty[i] = true
+		}
 	}
 
 	if err := syncDirtyStructured(s.dev, s.ringCount, &s.prims[slot], plan.Primitives, &s.slotFullPrim[slot], &s.primDirty[slot]); err != nil {
@@ -502,19 +524,40 @@ func (s *slabStore) sync(plan *scene.FramePlan, frame uint64) error {
 	if err := syncFullStructured(s.dev, &s.xforms3D[slot], plan.Transforms3D, &s.slotXforms3DDirty[slot]); err != nil {
 		return err
 	}
+	if len(plan.CurveShapes) > 0 {
+		dirty := s.slotCurvesDirty[slot]
+		d1, d2, d3, d4 := dirty, dirty, dirty, dirty
+		if err := syncFullStructured(s.dev, &s.curveShapes[slot], plan.CurveShapes, &d1); err != nil {
+			return err
+		}
+		if err := syncFullStructured(s.dev, &s.curveSegs[slot], plan.CurveSegs, &d2); err != nil {
+			return err
+		}
+		if err := syncFullStructured(s.dev, &s.curveBands[slot], plan.CurveBands, &d3); err != nil {
+			return err
+		}
+		if err := syncFullStructured(s.dev, &s.curveIndices[slot], plan.CurveIndices, &d4); err != nil {
+			return err
+		}
+		s.slotCurvesDirty[slot] = false
+	}
 
 	s.slotSynced[slot] = true
 	return nil
 }
 
-func (s *slabStore) activePrimsSRV() uintptr     { return s.prims[s.activeSlot].srv }
-func (s *slabStore) activeLayersSRV() uintptr    { return s.layers[s.activeSlot].srv }
-func (s *slabStore) activeClipsSRV() uintptr     { return s.clips[s.activeSlot].srv }
-func (s *slabStore) activeParamsSRV() uintptr    { return s.params[s.activeSlot].srv }
-func (s *slabStore) activeBrushesSRV() uintptr   { return s.brushes[s.activeSlot].srv }
-func (s *slabStore) activeGradStopsSRV() uintptr { return s.gradStops[s.activeSlot].srv }
-func (s *slabStore) activeXforms3DSRV() uintptr  { return s.xforms3D[s.activeSlot].srv }
-func (s *slabStore) primIdxBuf() uintptr         { return s.primIdx.buf }
+func (s *slabStore) activePrimsSRV() uintptr        { return s.prims[s.activeSlot].srv }
+func (s *slabStore) activeLayersSRV() uintptr       { return s.layers[s.activeSlot].srv }
+func (s *slabStore) activeClipsSRV() uintptr        { return s.clips[s.activeSlot].srv }
+func (s *slabStore) activeParamsSRV() uintptr       { return s.params[s.activeSlot].srv }
+func (s *slabStore) activeBrushesSRV() uintptr      { return s.brushes[s.activeSlot].srv }
+func (s *slabStore) activeGradStopsSRV() uintptr    { return s.gradStops[s.activeSlot].srv }
+func (s *slabStore) activeXforms3DSRV() uintptr     { return s.xforms3D[s.activeSlot].srv }
+func (s *slabStore) activeCurveShapesSRV() uintptr  { return s.curveShapes[s.activeSlot].srv }
+func (s *slabStore) activeCurveSegsSRV() uintptr    { return s.curveSegs[s.activeSlot].srv }
+func (s *slabStore) activeCurveBandsSRV() uintptr   { return s.curveBands[s.activeSlot].srv }
+func (s *slabStore) activeCurveIndicesSRV() uintptr { return s.curveIndices[s.activeSlot].srv }
+func (s *slabStore) primIdxBuf() uintptr            { return s.primIdx.buf }
 
 func (s *slabStore) destroy() {
 	s.trim()
