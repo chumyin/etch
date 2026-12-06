@@ -13,6 +13,7 @@ import (
 
 const (
 	popupPadY          = 6
+	popupClipInset     = popupPadY - 2
 	popupRowHeight     = 30
 	popupSepHeight     = 9
 	popupSepPadX       = 10
@@ -57,14 +58,13 @@ type popupMenuRow struct {
 	item   *driver.MenuItem
 	label  string
 	accel  string
+	accelW int
 	hasSub bool
 	y, h   int
 	sep    bool
 }
 
-func (r popupMenuRow) clickable() bool {
-	return !r.sep && r.item != nil && r.item.Enabled
-}
+func (r popupMenuRow) clickable() bool { return !r.sep && r.item != nil && r.item.Enabled }
 
 func (r popupMenuRow) hasSubmenuItems() bool {
 	return r.hasSub && r.item != nil && r.item.Submenu != nil && len(r.item.Submenu.Items) > 0
@@ -76,7 +76,6 @@ type popupMenu struct {
 	parent     *window
 	parentMenu *popupMenu
 	child      *popupMenu
-	xdgSurf    wlxdg.Surface
 	xdgPop     wlxdg.Popup
 
 	rows          []popupMenuRow
@@ -92,7 +91,6 @@ type popupMenu struct {
 	grabSerial    uint32
 	done          bool
 	chosenID      int
-	configured    bool
 	dark          bool
 	rtl           bool
 }
@@ -132,6 +130,10 @@ func (pm *popupMenu) textX() int {
 	return popupTextX
 }
 
+func (pm *popupMenu) canOpenSubmenu(idx int) bool {
+	return idx >= 0 && idx < len(pm.rows) && pm.rows[idx].clickable() && pm.rows[idx].hasSub
+}
+
 func (b *Backend) showPopupMenu(m *driver.Menu, pw driver.Window, pos *driver.Point) {
 	if m == nil || len(m.Items) == 0 || b.wl.Compositor.IsZero() || b.wl.XdgWmBase.IsZero() || b.wl.Shm.IsZero() {
 		return
@@ -152,7 +154,7 @@ func (b *Backend) showPopupMenu(m *driver.Menu, pw driver.Window, pos *driver.Po
 	ay += parent.csdHeight()
 	parent.held.LiftAll(b.mods, parent.send)
 
-	root := b.createPopupMenu(m.Items, m.RightToLeft, parent, parent.xdgSurface, nil, driver.Rect{X: ax, Y: ay, Width: 1, Height: 1}, true)
+	root := b.createPopupMenu(m.Items, m.RightToLeft, parent, nil, driver.Rect{X: ax, Y: ay, Width: 1, Height: 1})
 	if root == nil {
 		return
 	}
@@ -200,25 +202,7 @@ func (b *Backend) abortActivePopup() {
 	}
 }
 
-func (b *Backend) createPopupMenu(items []*driver.MenuItem, rtl bool, parent *window, parentXdgSurf wlxdg.Surface, parentMenu *popupMenu, anchor driver.Rect, grab bool) *popupMenu {
-	var grabSerial uint32
-	if parentMenu != nil {
-		grabSerial = parentMenu.rootMenu().grabSerial
-	} else {
-		grabSerial = b.grabSerial()
-	}
-	pm := &popupMenu{
-		b:          b,
-		parent:     parent,
-		parentMenu: parentMenu,
-		scale:      chromeScaleFor(b, parent),
-		hoverIdx:   -1,
-		pressedIdx: -1,
-		openSubIdx: -1,
-		grabSerial: grabSerial,
-		dark:       theme{b}.IsDark(),
-		rtl:        rtl,
-	}
+func (pm *popupMenu) layoutRows(items []*driver.MenuItem) bool {
 	for _, it := range items {
 		if it != nil && it.Visible && (it.Checked || it.Type == driver.MenuItemCheckbox || it.Type == driver.MenuItemRadio) {
 			pm.hasChecks = true
@@ -241,11 +225,11 @@ func (b *Backend) createPopupMenu(items []*driver.MenuItem, rtl bool, parent *wi
 		label := it.LabelWithSubtitleAndBadge()
 		accel := formatAccelerator(it.Accelerator)
 		hasSub := (it.Submenu != nil && len(it.Submenu.Items) > 0) || it.Type == driver.MenuItemSubmenu
-		lw, _ := measureChromeText(label, 0, false)
-		rowW := textX + lw + popupLabelTrailPad
+		rowW := textX + measureChromeLine(label, false) + popupLabelTrailPad
+		var accelW int
 		if accel != "" {
-			aw, _ := measureChromeText(accel, 0, true)
-			rowW += aw + popupRightColGap
+			accelW = measureChromeLine(accel, true)
+			rowW += accelW + popupRightColGap
 		} else if hasSub {
 			rowW += popupRightColGap
 		}
@@ -254,6 +238,7 @@ func (b *Backend) createPopupMenu(items []*driver.MenuItem, rtl bool, parent *wi
 			item:   it,
 			label:  label,
 			accel:  accel,
+			accelW: accelW,
 			hasSub: hasSub,
 			y:      y,
 			h:      popupRowHeight,
@@ -261,62 +246,64 @@ func (b *Backend) createPopupMenu(items []*driver.MenuItem, rtl bool, parent *wi
 		y += popupRowHeight
 	}
 	if len(pm.rows) == 0 {
-		return nil
+		return false
 	}
 	pm.width = min(maxW, popupMaxWidth)
 	pm.contentHeight = y + popupPadY
 	pm.height = pm.contentHeight
+	return true
+}
 
-	if !pm.layer.initSurface(b, pm) {
+func (b *Backend) createPopupMenu(items []*driver.MenuItem, rtl bool, parent *window, parentMenu *popupMenu, anchor driver.Rect) *popupMenu {
+	isRoot := parentMenu == nil
+	parentXdgSurf := parent.xdgSurface
+	grabSerial := b.grabSerial()
+	if !isRoot {
+		parentXdgSurf = parentMenu.layer.xdgSurf
+		grabSerial = parentMenu.rootMenu().grabSerial
+	}
+
+	pm := &popupMenu{
+		b:          b,
+		parent:     parent,
+		parentMenu: parentMenu,
+		scale:      chromeScaleFor(b, parent),
+		hoverIdx:   -1,
+		pressedIdx: -1,
+		openSubIdx: -1,
+		grabSerial: grabSerial,
+		dark:       theme{b}.IsDark(),
+		rtl:        rtl,
+	}
+	if !pm.layoutRows(items) {
 		return nil
 	}
-	xdgSurf, err := b.wl.XdgWmBase.GetXdgSurface(pm.layer.surface)
+	if err := pm.layer.initXdgSurface(b, pm, pm.render); err != nil {
+		return nil
+	}
+
+	flyout := driver.Flyout{Anchor: anchor, Side: driver.SideBottom, Align: driver.AlignStart}
+	if isRoot {
+		if rtl {
+			flyout.Align = driver.AlignEnd
+		}
+	} else {
+		flyout.Side = driver.SideRight
+		flyout.Gap = popupSubmenuGap
+	}
+	posObj, err := b.buildPositioner(flyout, pm.width, pm.height)
 	if err != nil {
 		pm.layer.destroy(pm)
 		return nil
 	}
-	pm.xdgSurf = xdgSurf
-	pm.xdgSurf.SetListener(wlxdg.SurfaceListener{
-		Configure: func(serial uint32) {
-			_ = pm.xdgSurf.AckConfigure(serial)
-			pm.configured = true
-			pm.render()
-		},
-	})
-
-	align := driver.AlignStart
-	if rtl {
-		align = driver.AlignEnd
-	}
-	side := driver.SideBottom
-	gap := 0
-	if !grab {
-		side = driver.SideRight
-		align = driver.AlignStart
-		gap = popupSubmenuGap
-	}
-	posObj, err := b.buildPositioner(driver.Flyout{
-		Anchor: anchor,
-		Side:   side,
-		Align:  align,
-		Gap:    gap,
-	}, pm.width, pm.height)
-	if err != nil {
-		_ = pm.xdgSurf.Destroy()
-		pm.xdgSurf = wlxdg.Surface{}
-		pm.layer.destroy(pm)
-		return nil
-	}
-	if !grab {
+	if !isRoot {
 		// Submenus must flip cleanly to the opposite side of the parent menu
 		// rather than sliding horizontally on top of parent items.
 		_ = posObj.SetConstraintAdjustment(xdgConstraintSubmenu)
 	}
-	xdgPop, err := pm.xdgSurf.GetPopup(parentXdgSurf, posObj)
+	xdgPop, err := pm.layer.xdgSurf.GetPopup(parentXdgSurf, posObj)
 	_ = posObj.Destroy()
 	if err != nil {
-		_ = pm.xdgSurf.Destroy()
-		pm.xdgSurf = wlxdg.Surface{}
 		pm.layer.destroy(pm)
 		return nil
 	}
@@ -328,8 +315,7 @@ func (b *Backend) createPopupMenu(items []*driver.MenuItem, rtl bool, parent *wi
 	}
 	pm.xdgPop.SetListener(wlxdg.PopupListener{
 		Configure: func(_, _, _, h int32) {
-			ch := int(h)
-			if ch > 0 {
+			if ch := int(h); ch > 0 {
 				if ch < pm.contentHeight {
 					pm.height = max(ch, popupRowHeight+2*popupPadY)
 				} else {
@@ -347,8 +333,7 @@ func (b *Backend) createPopupMenu(items []*driver.MenuItem, rtl bool, parent *wi
 		},
 	})
 
-	_ = pm.layer.surface.Commit()
-	b.flush()
+	pm.layer.commit()
 	return pm
 }
 
@@ -368,12 +353,13 @@ func (pm *popupMenu) openSubmenu(rowIdx int, selectFirst bool) {
 		return
 	}
 	row := pm.rows[rowIdx]
-	if !row.hasSubmenuItems() || pm.xdgSurf.IsZero() {
+	if !row.hasSubmenuItems() || pm.layer.xdgSurf.IsZero() {
 		return
 	}
 	if pm.openSubIdx == rowIdx && pm.child != nil {
 		if selectFirst {
-			pm.child.selectFirst()
+			pm.child.hoverIdx = -1
+			pm.child.stepSelection(1)
 		}
 		return
 	}
@@ -381,34 +367,19 @@ func (pm *popupMenu) openSubmenu(rowIdx int, selectFirst bool) {
 	// Anchor spans the full width of the parent popup so SideRight places the
 	// submenu outside the right edge, and FLIP_X flips it outside the left edge.
 	anchor := driver.Rect{X: 0, Y: row.y - pm.scrollY - popupPadY, Width: pm.width, Height: row.h}
-	child := pm.b.createPopupMenu(row.item.Submenu.Items, pm.rtl, pm.parent, pm.xdgSurf, pm, anchor, false)
+	child := pm.b.createPopupMenu(row.item.Submenu.Items, pm.rtl, pm.parent, pm, anchor)
 	if child == nil {
 		return
 	}
 	pm.child = child
 	pm.openSubIdx = rowIdx
 	if selectFirst {
-		child.selectFirst()
-	}
-}
-
-func (pm *popupMenu) selectFirst() {
-	for i, row := range pm.rows {
-		if row.clickable() {
-			pm.hoverIdx = i
-			pm.render()
-			return
-		}
+		child.stepSelection(1)
 	}
 }
 
 func (pm *popupMenu) clampScroll() {
-	maxScroll := max(pm.contentHeight-pm.height, 0)
-	if pm.scrollY < 0 {
-		pm.scrollY = 0
-	} else if pm.scrollY > maxScroll {
-		pm.scrollY = maxScroll
-	}
+	pm.scrollY = max(0, min(pm.scrollY, max(pm.contentHeight-pm.height, 0)))
 }
 
 func (pm *popupMenu) ensureRowVisible(idx int) {
@@ -429,19 +400,12 @@ func (pm *popupMenu) stepSelection(dir int) {
 	if n == 0 || dir == 0 {
 		return
 	}
-	start := pm.hoverIdx
-	if start < 0 || start >= n {
-		if dir > 0 {
-			start = -1
-		} else {
-			start = n
-		}
-	}
-	for step := 1; step <= n; step++ {
-		next := ((start+dir*step)%n + n) % n
-		if pm.rows[next].clickable() {
-			pm.hoverIdx = next
-			pm.ensureRowVisible(next)
+	idx := pm.hoverIdx
+	for range n {
+		idx = wrapIndex(idx, n, dir)
+		if pm.rows[idx].clickable() {
+			pm.hoverIdx = idx
+			pm.ensureRowVisible(idx)
 			pm.render()
 			return
 		}
@@ -463,18 +427,11 @@ func (pm *popupMenu) activateRow(idx int, selectFirst bool) {
 }
 
 func (pm *popupMenu) destroy() {
-	// Wayland xdg_popup requires destroying child popups before their parent.
+	// Wayland xdg_popup requires destroying child popups before their parent (LIFO).
 	pm.closeChild()
-	if pm.layer.surface.IsZero() {
-		return
-	}
 	if !pm.xdgPop.IsZero() {
 		_ = pm.xdgPop.Destroy()
 		pm.xdgPop = wlxdg.Popup{}
-	}
-	if !pm.xdgSurf.IsZero() {
-		_ = pm.xdgSurf.Destroy()
-		pm.xdgSurf = wlxdg.Surface{}
 	}
 	pm.layer.destroy(pm)
 }
@@ -487,7 +444,7 @@ func (pm *popupMenu) abort() {
 }
 
 func (pm *popupMenu) render() {
-	if !pm.configured || pm.layer.surface.IsZero() {
+	if !pm.layer.canRender() {
 		return
 	}
 	pal := paletteFor(pm.dark)
@@ -498,18 +455,18 @@ func (pm *popupMenu) render() {
 	textX := pm.textX()
 	for i, row := range pm.rows {
 		ry := row.y - pm.scrollY
-		if ry+row.h <= popupPadY-2 || ry >= pm.height-(popupPadY-2) {
+		if ry+row.h <= popupClipInset || ry >= pm.height-popupClipInset {
 			continue
 		}
 		if row.sep {
 			c.fillHairlineH(popupSepPadX, ry+row.h/2, pm.width-2*popupSepPadX, pal.separator)
 			continue
 		}
-		if i == pm.hoverIdx && row.item.Enabled {
+		if i == pm.hoverIdx && row.clickable() {
 			c.fillRoundRect(popupHoverInsetX, ry+popupHoverInsetY, pm.width-2*popupHoverInsetX, row.h-2*popupHoverInsetY, popupHoverRadius, pal.hover)
 		}
 		tc := pal.text
-		if !row.item.Enabled {
+		if !row.clickable() {
 			tc = pal.muted
 		}
 		cy := float64(ry) + float64(row.h)/2.0
@@ -528,7 +485,10 @@ func (pm *popupMenu) render() {
 		c.drawChromeTextCentered(textX, cy, label, false, tc)
 
 		if row.accel != "" {
-			aw, _ := measureChromeText(row.accel, 0, true)
+			aw := row.accelW
+			if aw == 0 {
+				aw = measureChromeLine(row.accel, true)
+			}
 			c.drawChromeTextCentered(pm.width-popupRightPad-aw, cy, row.accel, true, pal.muted)
 		} else if row.hasSub {
 			c.drawSubmenuChevron(float64(pm.width-popupRightPad), cy, pal.muted)
@@ -573,7 +533,7 @@ func (pm *popupMenu) onPointerMove(x, y float64) {
 		pm.hoverIdx = idx
 		pm.render()
 	}
-	if idx >= 0 && idx < len(pm.rows) && pm.rows[idx].clickable() && pm.rows[idx].hasSub {
+	if pm.canOpenSubmenu(idx) {
 		pm.openSubmenu(idx, false)
 	} else if pm.child != nil {
 		pm.closeChild()
@@ -631,7 +591,7 @@ func (pm *popupMenu) onKey(key driver.Key, pressed bool) {
 	case driver.KeyUp:
 		target.stepSelection(-1)
 	case driver.KeyRight:
-		if target.hoverIdx >= 0 && target.hoverIdx < len(target.rows) && target.rows[target.hoverIdx].clickable() && target.rows[target.hoverIdx].hasSub {
+		if target.canOpenSubmenu(target.hoverIdx) {
 			target.openSubmenu(target.hoverIdx, true)
 		}
 	case driver.KeyEnter, driver.KeySpace:

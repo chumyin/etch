@@ -12,26 +12,31 @@ import (
 )
 
 const (
-	msgBoxMinWidth      = 440
-	msgBoxMinHeight     = 148
-	msgBoxPadX          = 24
-	msgBoxPadTop        = 24
-	msgBoxDetailGap     = 10
-	msgBoxCheckRowH     = 36
-	msgBoxFooterReserve = 70
-	msgBoxBtnHeight     = 32
-	msgBoxBtnMinWidth   = 80
-	msgBoxBtnPadX       = 30
-	msgBoxBtnGap        = 10
-	msgBoxBtnRightPad   = 20
-	msgBoxBtnBottomOff  = 48
-	msgBoxCornerRadius  = 6
-	msgBoxCheckSize     = 16
-	msgBoxCheckRadius   = 4
-	msgBoxCheckTopPad   = 4
-	msgBoxCheckLabelX   = 24
-	msgBoxCheckAboveTop = 34
-	msgBoxCheckAboveBot = 10
+	msgBoxMinWidth         = 440
+	msgBoxMinHeight        = 148
+	msgBoxMaxHeight        = 640
+	msgBoxMinClampedHeight = 320
+	msgBoxScreenMarginY    = 120
+	msgBoxPadX             = 24
+	msgBoxPadTop           = 24
+	msgBoxDetailGap        = 10
+	msgBoxCheckRowH        = 36
+	msgBoxFooterReserve    = 70
+	msgBoxFooterPadTop     = 10
+	msgBoxCheckPadTop      = 8
+	msgBoxBtnHeight        = 32
+	msgBoxBtnMinWidth      = 80
+	msgBoxBtnPadX          = 30
+	msgBoxBtnGap           = 10
+	msgBoxBtnRightPad      = 20
+	msgBoxBtnBottomOff     = 48
+	msgBoxCornerRadius     = 6
+	msgBoxCheckSize        = 16
+	msgBoxCheckRadius      = 4
+	msgBoxCheckTopPad      = 4
+	msgBoxCheckLabelX      = 24
+	msgBoxCheckAboveTop    = 34
+	msgBoxCheckAboveBot    = 10
 )
 
 type msgBoxButton struct {
@@ -51,7 +56,6 @@ type messageBox struct {
 	parent     *window
 	layer      chromeLayer
 	opts       *driver.MessageBoxOptions
-	xdgSurf    wlxdg.Surface
 	xdgTop     wlxdg.Toplevel
 	decoration wlxdg.ToplevelDecorationV1
 
@@ -62,16 +66,13 @@ type messageBox struct {
 	msgH         int
 	detailText   string
 	detailH      int
-	btnLabels    []string
-	btnWidths    []int
-	buttons      []msgBoxButton
+	buttons      []msgBoxButton // right-to-left display order
 	hoverBtn     int
 	pressedBtn   int
 	pressedCheck bool
 	focusIdx     int // -1 = none; if checkbox present, 0 = checkbox, 1..N = buttons left-to-right; else 0..N-1
 	checkRect    image.Rectangle
 	checked      bool
-	configured   bool
 	done         bool
 	response     int
 	dark         bool
@@ -82,8 +83,9 @@ func (b *Backend) showMessageBox(parent driver.Window, opts *driver.MessageBoxOp
 		cb(driver.MessageBoxResult{}, nil)
 		return
 	}
+	cancelRes := driver.MessageBoxResult{Response: opts.CancelID, CheckboxChecked: opts.CheckboxChecked}
 	if b.wl.Compositor.IsZero() || b.wl.XdgWmBase.IsZero() || b.wl.Shm.IsZero() {
-		cb(driver.MessageBoxResult{Response: opts.CancelID, CheckboxChecked: opts.CheckboxChecked}, driver.ErrUnsupported)
+		cb(cancelRes, driver.ErrUnsupported)
 		return
 	}
 
@@ -98,7 +100,6 @@ func (b *Backend) showMessageBox(parent driver.Window, opts *driver.MessageBoxOp
 		opts:       opts,
 		width:      msgBoxMinWidth,
 		scale:      chromeScaleFor(b, pw),
-		btnLabels:  buttons,
 		hoverBtn:   -1,
 		pressedBtn: -1,
 		focusIdx:   -1,
@@ -106,97 +107,104 @@ func (b *Backend) showMessageBox(parent driver.Window, opts *driver.MessageBoxOp
 		response:   opts.CancelID,
 		dark:       theme{b}.IsDark(),
 	}
+	mb.layout(buttons)
 
-	// Ensure dialog is wide enough to hold all buttons without overflowing left.
-	btnWidths := make([]int, len(buttons))
+	if err := mb.initToplevel(opts.Title); err != nil {
+		cb(cancelRes, err)
+		return
+	}
+
+	prevModal := b.activeModal
+	b.activeModal = mb
+	b.runChromeLoop(&mb.done)
+	b.activeModal = prevModal
+	mb.destroy()
+
+	cb(driver.MessageBoxResult{Response: mb.response, CheckboxChecked: mb.checked}, nil)
+}
+
+func (mb *messageBox) layout(btnLabels []string) {
+	// Build buttons in right-to-left display order and ensure dialog holds all of them.
+	mb.buttons = make([]msgBoxButton, 0, len(btnLabels))
 	totalBtnW := 2 * msgBoxPadX
-	for i, lbl := range buttons {
-		tw, _ := measureChromeText(lbl, 0, false)
-		btnWidths[i] = max(tw+msgBoxBtnPadX, msgBoxBtnMinWidth)
-		totalBtnW += btnWidths[i]
+	for i := len(btnLabels) - 1; i >= 0; i-- {
+		bw := max(measureChromeLine(btnLabels[i], false)+msgBoxBtnPadX, msgBoxBtnMinWidth)
+		mb.buttons = append(mb.buttons, msgBoxButton{
+			idx:         i,
+			label:       btnLabels[i],
+			w:           bw,
+			h:           msgBoxBtnHeight,
+			isDefault:   i == mb.opts.DefaultID,
+			destructive: slices.Contains(mb.opts.DestructiveIDs, i),
+		})
+		totalBtnW += bw
 		if i > 0 {
 			totalBtnW += msgBoxBtnGap
 		}
 	}
-	mb.btnWidths = btnWidths
 	mb.width = max(mb.width, totalBtnW)
 
-	msg := opts.Message
-	if msg == "" {
-		msg = opts.Title
+	mb.msgText = mb.opts.Message
+	if mb.msgText == "" {
+		mb.msgText = mb.opts.Title
 	}
-	textMaxW := mb.width - 2*msgBoxPadX
-	mb.msgText = msg
-	_, mb.msgH = measureChromeText(msg, textMaxW, false)
-	mb.msgH = max(mb.msgH, chromeLineHeightBody)
-
-	mb.detailText = opts.Detail
-	if mb.detailText != "" {
-		_, mb.detailH = measureChromeText(mb.detailText, textMaxW, true)
-	}
+	mb.detailText = mb.opts.Detail
+	mb.measureBody()
 
 	contentH := msgBoxPadTop + mb.msgH
 	if mb.detailH > 0 {
 		contentH += msgBoxDetailGap + mb.detailH
 	}
-	if opts.CheckboxLabel != "" {
+	if mb.hasCheckbox() {
 		contentH += msgBoxCheckRowH
 	}
-	maxH := 640
-	if b.outputs != nil {
-		for _, out := range b.outputs.List() {
+	maxH := msgBoxMaxHeight
+	if mb.b.outputs != nil {
+		for _, out := range mb.b.outputs.List() {
 			_, _, _, h := out.LogicalBounds()
 			if h > 0 {
-				maxH = min(maxH, max(h-120, 320))
+				maxH = min(maxH, max(h-msgBoxScreenMarginY, msgBoxMinClampedHeight))
 			}
 		}
 	}
 	mb.height = min(max(msgBoxMinHeight, contentH+msgBoxFooterReserve), maxH)
 	mb.layoutFooter()
 
-	defIdx := opts.DefaultID
-	if defIdx < 0 || defIdx >= len(buttons) {
+	defIdx := mb.opts.DefaultID
+	if defIdx < 0 || defIdx >= len(btnLabels) {
 		defIdx = 0
 	}
-	mb.focusIdx = mb.focusIndexForButton(defIdx)
+	mb.focusIdx = defIdx + mb.checkOffset()
+}
 
-	if !mb.layer.initSurface(b, mb) {
-		cb(driver.MessageBoxResult{Response: opts.CancelID, CheckboxChecked: opts.CheckboxChecked}, errWayland("message box surface failed"))
-		return
+func (mb *messageBox) measureBody() {
+	textMaxW := mb.width - 2*msgBoxPadX
+	_, mb.msgH = measureChromeText(mb.msgText, textMaxW, false)
+	mb.msgH = max(mb.msgH, chromeLineHeightBody)
+	if mb.detailText != "" {
+		_, mb.detailH = measureChromeText(mb.detailText, textMaxW, true)
 	}
-	xdgSurf, err := b.wl.XdgWmBase.GetXdgSurface(mb.layer.surface)
-	if err != nil {
-		mb.layer.destroy(mb)
-		cb(driver.MessageBoxResult{Response: opts.CancelID, CheckboxChecked: opts.CheckboxChecked}, err)
-		return
-	}
-	mb.xdgSurf = xdgSurf
-	mb.xdgSurf.SetListener(wlxdg.SurfaceListener{
-		Configure: func(serial uint32) {
-			_ = mb.xdgSurf.AckConfigure(serial)
-			mb.configured = true
-			mb.render()
-		},
-	})
+}
 
-	xdgTop, err := mb.xdgSurf.GetToplevel()
+func (mb *messageBox) initToplevel(title string) error {
+	b := mb.b
+	if err := mb.layer.initXdgSurface(b, mb, mb.render); err != nil {
+		return err
+	}
+	xdgTop, err := mb.layer.xdgSurf.GetToplevel()
 	if err != nil {
-		_ = mb.xdgSurf.Destroy()
-		mb.xdgSurf = wlxdg.Surface{}
-		mb.layer.destroy(mb)
-		cb(driver.MessageBoxResult{Response: opts.CancelID, CheckboxChecked: opts.CheckboxChecked}, err)
-		return
+		mb.destroy()
+		return err
 	}
 	mb.xdgTop = xdgTop
-	title := opts.Title
 	if title == "" {
 		title = b.appName
 	}
 	_ = mb.xdgTop.SetTitle(title)
 	_ = mb.xdgTop.SetMinSize(int32(mb.width), int32(mb.height))
 	_ = mb.xdgTop.SetMaxSize(int32(mb.width), int32(mb.height))
-	if pw != nil && !pw.xdgToplevel.IsZero() {
-		_ = mb.xdgTop.SetParent(pw.xdgToplevel)
+	if mb.parent != nil && !mb.parent.xdgToplevel.IsZero() {
+		_ = mb.xdgTop.SetParent(mb.parent.xdgToplevel)
 	}
 	if !b.wl.DecorationMgr.IsZero() {
 		if dec, err := b.wl.DecorationMgr.GetToplevelDecoration(mb.xdgTop); err == nil {
@@ -208,23 +216,24 @@ func (b *Backend) showMessageBox(parent driver.Window, opts *driver.MessageBoxOp
 		Configure: func(w, h int32, _ []byte) {
 			cw, ch := int(w), int(h)
 			if cw > 0 && ch > 0 && (cw != mb.width || ch != mb.height) {
+				widthChanged := cw != mb.width
 				mb.width, mb.height = cw, ch
+				if widthChanged {
+					mb.measureBody()
+				}
 				mb.layoutFooter()
 			}
 		},
 		Close: func() {
-			mb.response = opts.CancelID
+			mb.response = mb.opts.CancelID
 			mb.done = true
 		},
 	})
+	mb.layer.commit()
+	return nil
+}
 
-	_ = mb.layer.surface.Commit()
-	b.flush()
-
-	prevModal := b.activeModal
-	b.activeModal = mb
-	b.runChromeLoop(&mb.done)
-	b.activeModal = prevModal
+func (mb *messageBox) destroy() {
 	if !mb.decoration.IsZero() {
 		_ = mb.decoration.Destroy()
 		mb.decoration = wlxdg.ToplevelDecorationV1{}
@@ -233,67 +242,46 @@ func (b *Backend) showMessageBox(parent driver.Window, opts *driver.MessageBoxOp
 		_ = mb.xdgTop.Destroy()
 		mb.xdgTop = wlxdg.Toplevel{}
 	}
-	if !mb.xdgSurf.IsZero() {
-		_ = mb.xdgSurf.Destroy()
-		mb.xdgSurf = wlxdg.Surface{}
-	}
 	mb.layer.destroy(mb)
-
-	cb(driver.MessageBoxResult{
-		Response:        mb.response,
-		CheckboxChecked: mb.checked,
-	}, nil)
 }
 
-func (mb *messageBox) hasCheckbox() bool {
-	return mb.opts != nil && mb.opts.CheckboxLabel != ""
-}
+func (mb *messageBox) hasCheckbox() bool { return mb.opts != nil && mb.opts.CheckboxLabel != "" }
 
-func (mb *messageBox) focusCount() int {
-	n := len(mb.buttons)
+func (mb *messageBox) checkOffset() int {
 	if mb.hasCheckbox() {
-		n++
+		return 1
 	}
-	return n
-}
-
-func (mb *messageBox) focusIndexForButton(btnIdx int) int {
-	if mb.hasCheckbox() {
-		return btnIdx + 1
-	}
-	return btnIdx
+	return 0
 }
 
 func (mb *messageBox) focusedButtonIdx() int {
-	if mb.focusIdx < 0 {
-		return -1
+	if bi := mb.focusIdx - mb.checkOffset(); bi >= 0 && bi < len(mb.buttons) {
+		return bi
 	}
-	if mb.hasCheckbox() {
-		if mb.focusIdx == 0 {
-			return -1
+	return -1
+}
+
+func (mb *messageBox) buttonAt(x, y int) int {
+	for i, btn := range mb.buttons {
+		if btn.contains(x, y) {
+			return i
 		}
-		return mb.focusIdx - 1
 	}
-	return mb.focusIdx
+	return -1
+}
+
+func (mb *messageBox) toggleCheckbox() {
+	mb.checked = !mb.checked
+	mb.render()
 }
 
 func (mb *messageBox) layoutFooter() {
-	mb.buttons = mb.buttons[:0]
 	bx := mb.width - msgBoxBtnRightPad
 	by := mb.height - msgBoxBtnBottomOff
-	for i := len(mb.btnLabels) - 1; i >= 0; i-- {
-		bw := mb.btnWidths[i]
-		bx -= bw
-		mb.buttons = append(mb.buttons, msgBoxButton{
-			idx:         i,
-			label:       mb.btnLabels[i],
-			x:           bx,
-			y:           by,
-			w:           bw,
-			h:           msgBoxBtnHeight,
-			isDefault:   i == mb.opts.DefaultID,
-			destructive: slices.Contains(mb.opts.DestructiveIDs, i),
-		})
+	for i := range mb.buttons {
+		bx -= mb.buttons[i].w
+		mb.buttons[i].x = bx
+		mb.buttons[i].y = by
 		bx -= msgBoxBtnGap
 	}
 	if mb.hasCheckbox() {
@@ -302,16 +290,16 @@ func (mb *messageBox) layoutFooter() {
 }
 
 func (mb *messageBox) render() {
-	if !mb.configured || mb.layer.surface.IsZero() {
+	if !mb.layer.canRender() {
 		return
 	}
 	pal := paletteFor(mb.dark)
 	c := newBGRACanvasScaled(mb.width, mb.height, mb.scale)
 	c.fillRect(0, 0, mb.width, mb.height, pal.bg)
 
-	footerTop := mb.height - msgBoxBtnBottomOff - 10
+	footerTop := mb.height - msgBoxBtnBottomOff - msgBoxFooterPadTop
 	if mb.hasCheckbox() {
-		footerTop = min(footerTop, mb.checkRect.Min.Y-8)
+		footerTop = min(footerTop, mb.checkRect.Min.Y-msgBoxCheckPadTop)
 	}
 	textMaxW := mb.width - 2*msgBoxPadX
 	y := msgBoxPadTop
@@ -338,22 +326,19 @@ func (mb *messageBox) render() {
 			c.strokeRoundRect(bx, by, msgBoxCheckSize, msgBoxCheckSize, msgBoxCheckRadius, pal.border)
 		}
 		if mb.focusIdx == 0 {
-			c.strokeRoundRect(bx-2, by-2, msgBoxCheckSize+4, msgBoxCheckSize+4, msgBoxCheckRadius+1, pal.accent)
+			c.strokeFocusRing(bx, by, msgBoxCheckSize, msgBoxCheckSize, msgBoxCheckRadius, pal.accent)
 		}
 		c.drawChromeTextCentered(bx+msgBoxCheckLabelX, float64(by)+half, mb.opts.CheckboxLabel, true, pal.text)
 	}
 
 	focusedBtn := mb.focusedButtonIdx()
 	for i, btn := range mb.buttons {
-		bg := pal.surface
-		fg := pal.text
+		bg, fg := pal.surface, pal.text
 		switch {
 		case btn.destructive:
-			bg = pal.destructive
-			fg = pal.accentText
+			bg, fg = pal.destructive, pal.accentText
 		case btn.isDefault:
-			bg = pal.accent
-			fg = pal.accentText
+			bg, fg = pal.accent, pal.accentText
 		case i == mb.hoverBtn:
 			bg = pal.hover
 		}
@@ -366,9 +351,9 @@ func (mb *messageBox) render() {
 			if btn.isDefault || btn.destructive {
 				ringCol = pal.accentText
 			}
-			c.strokeRoundRect(btn.x-2, btn.y-2, btn.w+4, btn.h+4, msgBoxCornerRadius+1, ringCol)
+			c.strokeFocusRing(btn.x, btn.y, btn.w, btn.h, msgBoxCornerRadius, ringCol)
 		}
-		tw, _ := measureChromeText(btn.label, 0, false)
+		tw := measureChromeLine(btn.label, false)
 		c.drawChromeTextCentered(btn.x+(btn.w-tw)/2, float64(btn.y)+float64(btn.h)/2.0, btn.label, false, fg)
 	}
 
@@ -376,15 +361,7 @@ func (mb *messageBox) render() {
 }
 
 func (mb *messageBox) onPointerMove(x, y float64) {
-	xi, yi := int(x), int(y)
-	hover := -1
-	for i, btn := range mb.buttons {
-		if btn.contains(xi, yi) {
-			hover = i
-			break
-		}
-	}
-	if hover != mb.hoverBtn {
+	if hover := mb.buttonAt(int(x), int(y)); hover != mb.hoverBtn {
 		mb.hoverBtn = hover
 		mb.render()
 	}
@@ -408,23 +385,15 @@ func (mb *messageBox) onPointerButton(btn int, pressed bool, x, y float64) {
 		mb.pressedCheck = mb.hasCheckbox() && image.Pt(xi, yi).In(mb.checkRect)
 		mb.pressedBtn = -1
 		if !mb.pressedCheck {
-			for i, b := range mb.buttons {
-				if b.contains(xi, yi) {
-					mb.pressedBtn = i
-					break
-				}
-			}
+			mb.pressedBtn = mb.buttonAt(xi, yi)
 		}
 		return
 	}
-	wasCheck := mb.pressedCheck
-	wasBtn := mb.pressedBtn
-	mb.pressedCheck = false
-	mb.pressedBtn = -1
+	wasCheck, wasBtn := mb.pressedCheck, mb.pressedBtn
+	mb.pressedCheck, mb.pressedBtn = false, -1
 	if wasCheck && mb.hasCheckbox() && image.Pt(xi, yi).In(mb.checkRect) {
 		mb.focusIdx = 0
-		mb.checked = !mb.checked
-		mb.render()
+		mb.toggleCheckbox()
 		return
 	}
 	if wasBtn >= 0 && wasBtn < len(mb.buttons) && mb.buttons[wasBtn].contains(xi, yi) {
@@ -434,20 +403,10 @@ func (mb *messageBox) onPointerButton(btn int, pressed bool, x, y float64) {
 }
 
 func (mb *messageBox) moveFocus(delta int) {
-	n := mb.focusCount()
-	if n == 0 {
-		return
+	if n := len(mb.buttons) + mb.checkOffset(); n > 0 {
+		mb.focusIdx = wrapIndex(mb.focusIdx, n, delta)
+		mb.render()
 	}
-	if mb.focusIdx < 0 || mb.focusIdx >= n {
-		if delta > 0 {
-			mb.focusIdx = 0
-		} else {
-			mb.focusIdx = n - 1
-		}
-	} else {
-		mb.focusIdx = ((mb.focusIdx+delta)%n + n) % n
-	}
-	mb.render()
 }
 
 func (mb *messageBox) onKey(key driver.Key, pressed bool) {
@@ -469,7 +428,7 @@ func (mb *messageBox) onKey(key driver.Key, pressed bool) {
 	case driver.KeyRight:
 		mb.moveFocus(1)
 	case driver.KeyEnter:
-		if bi := mb.focusedButtonIdx(); bi >= 0 && bi < len(mb.buttons) {
+		if bi := mb.focusedButtonIdx(); bi >= 0 {
 			mb.response = bi
 		} else if mb.opts.DefaultID >= 0 && mb.opts.DefaultID < len(mb.buttons) {
 			mb.response = mb.opts.DefaultID
@@ -478,15 +437,11 @@ func (mb *messageBox) onKey(key driver.Key, pressed bool) {
 		}
 		mb.done = true
 	case driver.KeySpace:
-		if mb.hasCheckbox() && mb.focusIdx == 0 {
-			mb.checked = !mb.checked
-			mb.render()
-		} else if bi := mb.focusedButtonIdx(); bi >= 0 && bi < len(mb.buttons) {
+		if bi := mb.focusedButtonIdx(); bi >= 0 {
 			mb.response = bi
 			mb.done = true
 		} else if mb.hasCheckbox() {
-			mb.checked = !mb.checked
-			mb.render()
+			mb.toggleCheckbox()
 		}
 	}
 }

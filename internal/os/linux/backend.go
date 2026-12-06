@@ -31,6 +31,18 @@ type errWayland string
 
 func (e errWayland) Error() string { return "wayland: " + string(e) }
 
+const (
+	defaultRepeatDelay     = 500 * time.Millisecond
+	defaultRepeatRate      = 25
+	defaultDoubleClickTime = 400 * time.Millisecond
+	defaultDoubleClickDist = 5
+
+	// org.freedesktop.appearance color-scheme values.
+	portalColorSchemeNone  = 0
+	portalColorSchemeDark  = 1
+	portalColorSchemeLight = 2
+)
+
 // Backend is the native Wayland + D-Bus/XDG driver.Backend for Linux.
 type Backend struct {
 	conn        wlx.Transport
@@ -116,8 +128,8 @@ func New() driver.Backend {
 		wl:             &wlglobals.Globals{},
 		windows:        map[uint32]*window{},
 		chromeSurfaces: map[uint32]chromeSurface{},
-		repeatDelay:    500 * time.Millisecond,
-		repeatRate:     25,
+		repeatDelay:    defaultRepeatDelay,
+		repeatRate:     defaultRepeatRate,
 		secrets:        xdg.NewSecrets(),
 	}
 }
@@ -162,46 +174,53 @@ func (b *Backend) Init(h driver.AppHandler, opts driver.AppOptions) error {
 		b.xkb = xkb
 	}
 
+	b.initWayland()
+	if err := b.initLoop(); err != nil {
+		b.cleanup()
+		return err
+	}
+	b.initXDG()
+
+	wl, err := wlglobals.Bind(conn, b.outputs, b.seatMgr, b.dataDev, b.ime)
+	if err != nil {
+		b.cleanup()
+		return err
+	}
+	b.wl = wl
+	if b.seatMgr.HasKeyboard() {
+		if err := conn.Roundtrip(); err != nil {
+			b.cleanup()
+			return fmt.Errorf("wayland: keyboard roundtrip: %w", err)
+		}
+	}
+
+	if b.wl.Compositor.IsZero() || b.wl.XdgWmBase.IsZero() {
+		b.cleanup()
+		return errWayland("compositor missing required wl_compositor or xdg_wm_base")
+	}
+
+	return nil
+}
+
+func (b *Backend) initWayland() {
 	b.clip = newClipboard(b)
-	b.outputs = wloutput.New(conn, wloutput.Handler{
-		OnDone: func(info *wloutput.Info) {
-			outID := info.Output.ID()
-			for _, w := range b.windows {
-				if !w.closed && w.fractionalScale.IsZero() && w.outputs[outID] {
-					w.syncOutputScale()
-				}
-			}
-			if b.h != nil {
-				b.h.DisplaysChanged()
-			}
-		},
-		OnRemove: func(outID uint32) {
-			for _, w := range b.windows {
-				if w.outputs[outID] {
-					delete(w.outputs, outID)
-					if w.fractionalScale.IsZero() {
-						w.syncOutputScale()
-					}
-				}
-			}
-			if b.h != nil {
-				b.h.DisplaysChanged()
-			}
-		},
+	b.outputs = wloutput.New(b.conn, wloutput.Handler{
+		OnDone:   func(info *wloutput.Info) { b.onOutputUpdated(info.Output.ID(), false) },
+		OnRemove: func(outID uint32) { b.onOutputUpdated(outID, true) },
 	})
-	b.dataDev = wldata.New(conn, wldata.Handler{
+	b.dataDev = wldata.New(b.conn, wldata.Handler{
 		OnSelection: b.clip.onSelectionChanged,
 		DnDEnter:    b.clip.onDnDEnter,
 		DnDMotion:   b.clip.onDnDMotion,
 		DnDLeave:    b.clip.onDnDLeave,
 		DnDDrop:     b.clip.onDnDDrop,
 	})
-	b.ime = wlime.New(conn, wlime.Handler{
+	b.ime = wlime.New(b.conn, wlime.Handler{
 		Enter: b.onTextInputEnter,
 		Leave: b.onTextInputLeave,
 		Done:  b.onTextInputDone,
 	})
-	b.seatMgr = wlseat.New(conn, wlseat.Handler{
+	b.seatMgr = wlseat.New(b.conn, wlseat.Handler{
 		OnSeat: func(s core.Seat) {
 			b.dataDev.BindSeat(s)
 			b.ime.BindSeat(s)
@@ -231,30 +250,32 @@ func (b *Backend) Init(h driver.AppHandler, opts driver.AppOptions) error {
 		TouchMotion:        b.onTouchMotion,
 		TouchCancel:        b.onTouchCancel,
 	})
+}
 
-	lp, err := wlloop.New(conn, func() {
+func (b *Backend) initLoop() error {
+	lp, err := wlloop.New(b.conn, func() {
 		if b.h != nil {
 			b.h.Dispatch()
 		}
 	})
 	if err != nil {
-		_ = conn.Close()
-		b.conn = nil
 		return err
 	}
 	b.loop = lp
 	if b.repeatTimer, err = lp.AddTimer(b.onKeyRepeatTick); err != nil {
-		b.cleanup()
 		return err
 	}
 	if b.frameTimer, err = lp.AddTimer(b.onFrameTimerTick); err != nil {
-		b.cleanup()
 		return err
 	}
+	return nil
+}
 
-	// Initialize pure-Go D-Bus/XDG periphery, marshaling callbacks onto the
-	// Wayland epoll main thread.
-	b.bus = xdg.NewBus(func(fn func()) { b.loop.Post(fn) })
+// initXDG wires pure-Go D-Bus/XDG periphery, marshaling callbacks onto the
+// Wayland epoll main thread.
+func (b *Backend) initXDG() {
+	post := func(fn func()) { b.loop.Post(fn) }
+	b.bus = xdg.NewBus(post)
 	b.bus.SetAppName(b.appName)
 	b.portal = xdg.NewPortal(b.bus)
 	b.portal.SetHotkeyCallbacks(
@@ -271,45 +292,7 @@ func (b *Backend) Init(h driver.AppHandler, opts driver.AppOptions) error {
 			}
 		},
 	)
-	b.portal.WatchSettings(func(ns, key string, _ dbus.Variant) {
-		if ns != xdg.AppearanceSettingsNS && ns != xdg.GnomeInterfaceSettingsNS && ns != xdg.GnomeWMSettingsNS {
-			return
-		}
-		if (ns == xdg.AppearanceSettingsNS || ns == xdg.GnomeInterfaceSettingsNS) && key == "color-scheme" {
-			dark := true
-			if scheme, ok := b.portal.ColorScheme(); ok && scheme == 2 {
-				dark = false
-			}
-			for _, tr := range b.liveTrays() {
-				tr.NotifyAppearanceChanged(dark)
-			}
-		}
-		for _, w := range b.windows {
-			if w.closed {
-				continue
-			}
-			if w.controls != nil {
-				if ns == xdg.GnomeWMSettingsNS && key == "button-layout" {
-					w.controls.reloadLayout()
-					if w.h != nil {
-						w.h.TitleBarChanged()
-					}
-				} else {
-					w.controls.render()
-				}
-			}
-			if w.csdBar != nil {
-				if ns == xdg.GnomeWMSettingsNS && key == "button-layout" {
-					w.csdBar.reloadLayout()
-				} else {
-					w.csdBar.render()
-				}
-			}
-		}
-		if b.h != nil {
-			b.h.ThemeChanged()
-		}
-	})
+	b.portal.WatchSettings(b.onPortalSettingChanged)
 	b.notify = xdg.NewNotifications(b.bus, func(id string) {
 		if b.h != nil {
 			b.h.NotificationClicked(id)
@@ -325,7 +308,7 @@ func (b *Backend) Init(h driver.AppHandler, opts driver.AppOptions) error {
 			b.h.NetworkChanged(st)
 		}
 	})
-	b.atspi = xdg.NewATSPI(b.bus, func(fn func()) { b.loop.Post(fn) }, func(on bool) {
+	b.atspi = xdg.NewATSPI(b.bus, post, func(on bool) {
 		kind := driver.AccessibilityOff
 		if on {
 			kind = driver.AccessibilityOn
@@ -337,30 +320,50 @@ func (b *Backend) Init(h driver.AppHandler, opts driver.AppOptions) error {
 		}
 	})
 	b.atspi.Watch()
+}
 
-	wl, err := wlglobals.Bind(conn, b.outputs, b.seatMgr, b.dataDev, b.ime)
-	if err != nil {
-		b.cleanup()
-		return err
-	}
-	b.wl = wl
-	if b.seatMgr.HasKeyboard() {
-		if err := conn.Roundtrip(); err != nil {
-			b.cleanup()
-			return fmt.Errorf("wayland: keyboard roundtrip: %w", err)
+func (b *Backend) onOutputUpdated(outID uint32, removed bool) {
+	for _, w := range b.windows {
+		if !w.outputs[outID] {
+			continue
+		}
+		if removed {
+			delete(w.outputs, outID)
+		}
+		if !w.closed && w.fractionalScale.IsZero() {
+			w.syncOutputScale()
 		}
 	}
-
-	if b.wl.Compositor.IsZero() || b.wl.XdgWmBase.IsZero() {
-		b.cleanup()
-		return errWayland("compositor missing required wl_compositor or xdg_wm_base")
+	if b.h != nil {
+		b.h.DisplaysChanged()
 	}
+}
 
-	return nil
+func (b *Backend) onPortalSettingChanged(ns, key string, _ dbus.Variant) {
+	if ns != xdg.AppearanceSettingsNS && ns != xdg.GnomeInterfaceSettingsNS && ns != xdg.GnomeWMSettingsNS {
+		return
+	}
+	if (ns == xdg.AppearanceSettingsNS || ns == xdg.GnomeInterfaceSettingsNS) && key == "color-scheme" {
+		dark := true
+		if scheme, ok := b.portal.ColorScheme(); ok && scheme == portalColorSchemeLight {
+			dark = false
+		}
+		for _, tr := range b.liveTrays() {
+			tr.NotifyAppearanceChanged(dark)
+		}
+	}
+	buttonLayoutChanged := ns == xdg.GnomeWMSettingsNS && key == "button-layout"
+	for _, w := range b.windows {
+		w.onSettingsChanged(buttonLayoutChanged)
+	}
+	if b.h != nil {
+		b.h.ThemeChanged()
+	}
 }
 
 func (b *Backend) onFrameTimerTick() {
-	var due []*window
+	var buf [8]*window
+	due := buf[:0]
 	for _, w := range b.windows {
 		if !w.closed && w.frameRequested && w.frameImmediate {
 			due = append(due, w)
@@ -488,10 +491,6 @@ func (b *Backend) Wake() {
 	b.loop.Wake()
 }
 
-func (b *Backend) NewWindow(opts *driver.WindowOptions, h driver.WindowHandler) (driver.Window, error) {
-	return b.newWindow(opts, h)
-}
-
 func (*Backend) SetApplicationMenu(*driver.Menu) {}
 func (b *Backend) PopupMenu(m *driver.Menu, w driver.Window, pos *driver.Point) {
 	b.showPopupMenu(m, w, pos)
@@ -617,7 +616,16 @@ func (b *Backend) doubleClick() driver.DoubleClick {
 	if b.portal != nil {
 		return b.portal.DoubleClick()
 	}
-	return driver.DoubleClick{Time: 400 * time.Millisecond, DX: 5, DY: 5}
+	return driver.DoubleClick{Time: defaultDoubleClickTime, DX: defaultDoubleClickDist, DY: defaultDoubleClickDist}
+}
+
+func (b *Backend) hasFocusedWindow() bool {
+	for _, w := range b.windows {
+		if w.focused && !w.closed {
+			return true
+		}
+	}
+	return false
 }
 
 func (b *Backend) activateWithPendingToken(w *window) {
@@ -684,14 +692,7 @@ func (a appController) Unhide() {
 	}
 }
 func (a appController) IsHidden() bool { return a.b.appHidden }
-func (a appController) IsActive() bool {
-	for _, w := range a.b.windows {
-		if w.focused && !w.closed {
-			return true
-		}
-	}
-	return false
-}
+func (a appController) IsActive() bool { return a.b.hasFocusedWindow() }
 func (a appController) SetBadge(label string) {
 	a.b.badge = label
 	xdg.UpdateLauncherEntry(a.b.bus, a.b.progress, a.b.showingProg, a.b.badge)
@@ -813,8 +814,8 @@ func (t theme) IsDark() bool {
 	case "dark":
 		return true
 	}
-	if scheme, ok := t.b.portal.ColorScheme(); ok && scheme != 0 {
-		return scheme == 1
+	if scheme, ok := t.b.portal.ColorScheme(); ok && scheme != portalColorSchemeNone {
+		return scheme == portalColorSchemeDark
 	}
 	return false
 }

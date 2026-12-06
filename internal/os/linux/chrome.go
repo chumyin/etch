@@ -6,14 +6,19 @@ import (
 	"errors"
 	"image"
 	"math"
-	"strings"
 
 	"github.com/ekesti/wlx/proto/core"
 	"github.com/ekesti/wlx/proto/wp"
+	wlxdg "github.com/ekesti/wlx/proto/xdg"
 	wlshm "github.com/ekesti/wlx/shm"
 	wlsurf "github.com/ekesti/wlx/surface"
 
 	"github.com/ekesti/etch/internal/os/driver"
+)
+
+const (
+	chromeMaxScale     = 3.0
+	chromeShmRingSlots = 4
 )
 
 // pendingShmFrame holds the latest software-rendered frame when every slot in
@@ -63,8 +68,6 @@ func (p *pendingShmFrame) store(pix []byte, stride, width, height int, opaque bo
 	return p
 }
 
-const chromeMaxScale = 3.0
-
 // chromeSurface handles pointer/keyboard input on lightweight wl_shm surfaces
 // used by popup menus, modal message boxes, hidden-titlebar controls, and fallback CSD.
 type chromeSurface interface {
@@ -74,13 +77,15 @@ type chromeSurface interface {
 	onKey(key driver.Key, pressed bool)
 }
 
-// chromeLayer owns the Wayland surface, optional wp_viewport, optional wl_subsurface,
-// and wl_shm swapchain shared by every software-rendered chrome surface.
+// chromeLayer owns the Wayland surface, optional wp_viewport, optional wl_subsurface
+// or xdg_surface, and wl_shm swapchain shared by every software-rendered chrome surface.
 type chromeLayer struct {
 	b          *Backend
 	surface    core.Surface
 	viewport   wp.Viewport
 	subsurface core.Subsurface
+	xdgSurf    wlxdg.Surface
+	configured bool
 	shm        *wlshm.Ring
 	pending    *pendingShmFrame
 }
@@ -100,7 +105,7 @@ func (l *chromeLayer) initSurface(b *Backend, cs chromeSurface) bool {
 	l.b = b
 	l.surface = surf
 	l.viewport = vp
-	l.shm = wlshm.NewRing(b.wl.Shm, 4)
+	l.shm = wlshm.NewRing(b.wl.Shm, chromeShmRingSlots)
 	l.shm.SetOnRelease(l.flushPending)
 	b.chromeSurfaces[surf.ID()] = cs
 	return true
@@ -120,6 +125,30 @@ func (l *chromeLayer) initSubsurface(b *Backend, parentSurf core.Surface, cs chr
 	return true
 }
 
+func (l *chromeLayer) initXdgSurface(b *Backend, cs chromeSurface, onConfigure func()) error {
+	if b.wl.XdgWmBase.IsZero() || !l.initSurface(b, cs) {
+		return errWayland("chrome surface failed")
+	}
+	xdgSurf, err := b.wl.XdgWmBase.GetXdgSurface(l.surface)
+	if err != nil {
+		l.destroy(cs)
+		return err
+	}
+	l.xdgSurf = xdgSurf
+	l.xdgSurf.SetListener(wlxdg.SurfaceListener{
+		Configure: func(serial uint32) {
+			_ = l.xdgSurf.AckConfigure(serial)
+			l.configured = true
+			onConfigure()
+		},
+	})
+	return nil
+}
+
+func (l *chromeLayer) canRender() bool {
+	return !l.surface.IsZero() && (l.xdgSurf.IsZero() || l.configured)
+}
+
 func (l *chromeLayer) setPosition(x, y int) {
 	if l.subsurface.IsZero() || l.b == nil {
 		return
@@ -127,20 +156,34 @@ func (l *chromeLayer) setPosition(x, y int) {
 	_ = l.subsurface.SetPosition(int32(x), int32(y))
 }
 
+func (l *chromeLayer) commit() {
+	if l.surface.IsZero() || l.b == nil {
+		return
+	}
+	_ = l.surface.Commit()
+	l.b.flush()
+}
+
+func (l *chromeLayer) submit(pix []byte, width, height int, opaque bool, logW, logH int32, scale float64) error {
+	// Map exact fractional physical pixels to logical DIP size so the compositor
+	// displays 1:1 pixels without resampling blur.
+	wlsurf.ApplyViewport(l.surface, l.viewport, logW, logH, scale)
+	if err := l.shm.Present(l.surface, pix, width*4, width, height, opaque, nil); err != nil {
+		return err
+	}
+	l.pending = nil
+	l.b.flush()
+	return nil
+}
+
 func (l *chromeLayer) present(c *bgraCanvas, opaque bool) {
 	if l.surface.IsZero() || l.b == nil || l.shm == nil {
 		return
 	}
-	// Map exact fractional physical pixels (c.pw x c.ph) to logical DIP size
-	// (c.w x c.h) so the compositor displays 1:1 pixels without resampling blur.
-	wlsurf.ApplyViewport(l.surface, l.viewport, int32(c.w), int32(c.h), c.scale)
-	err := l.shm.Present(l.surface, c.pix, c.pw*4, c.pw, c.ph, opaque, nil)
+	err := l.submit(c.pix, c.pw, c.ph, opaque, int32(c.w), int32(c.h), c.scale)
 	if errors.Is(err, wlshm.ErrBusy) {
 		l.pending = l.pending.store(c.pix, c.pw*4, c.pw, c.ph, opaque, nil, int32(c.w), int32(c.h), c.scale)
-		return
 	}
-	l.pending = nil
-	l.b.flush()
 }
 
 func (l *chromeLayer) flushPending() {
@@ -148,11 +191,7 @@ func (l *chromeLayer) flushPending() {
 		return
 	}
 	p := l.pending
-	wlsurf.ApplyViewport(l.surface, l.viewport, p.logW, p.logH, p.scale)
-	if err := l.shm.Present(l.surface, p.pix, p.width*4, p.width, p.height, p.opaque, nil); err == nil {
-		l.pending = nil
-		l.b.flush()
-	}
+	_ = l.submit(p.pix, p.width, p.height, p.opaque, p.logW, p.logH, p.scale)
 }
 
 func (l *chromeLayer) unmap() {
@@ -165,10 +204,12 @@ func (l *chromeLayer) unmap() {
 
 func (l *chromeLayer) destroy(cs chromeSurface) {
 	l.pending = nil
+	l.configured = false
 	if l.b == nil {
 		return
 	}
 	b := l.b
+	l.b = nil
 	if !l.surface.IsZero() {
 		delete(b.chromeSurfaces, l.surface.ID())
 	}
@@ -181,6 +222,10 @@ func (l *chromeLayer) destroy(cs chromeSurface) {
 	if l.shm != nil {
 		l.shm.Close()
 		l.shm = nil
+	}
+	if !l.xdgSurf.IsZero() {
+		_ = l.xdgSurf.Destroy()
+		l.xdgSurf = wlxdg.Surface{}
 	}
 	if !l.subsurface.IsZero() {
 		_ = l.subsurface.Destroy()
@@ -207,7 +252,7 @@ func chromeScaleFor(b *Backend, parent *window) float64 {
 	if b.wl.Viewporter.IsZero() {
 		s = math.Ceil(s)
 	}
-	return math.Max(1.0, math.Min(s, chromeMaxScale))
+	return max(1.0, min(s, chromeMaxScale))
 }
 
 func (b *Backend) runChromeLoop(done *bool) {
@@ -218,22 +263,14 @@ func (b *Backend) runChromeLoop(done *bool) {
 	}
 }
 
-// parseButtonTokens splits a comma-separated GNOME button-layout segment.
-// When filterControls is true, only minimize/maximize/close tokens are kept.
-func parseButtonTokens(spec string, filterControls bool) []string {
-	if spec == "" {
-		return nil
-	}
-	var out []string
-	for _, raw := range strings.Split(spec, ",") {
-		tok := strings.TrimSpace(raw)
-		if tok == "" {
-			continue
+// wrapIndex steps cur by delta within [0, n), starting at 0 (delta > 0) or n-1
+// (delta <= 0) when cur is out of range.
+func wrapIndex(cur, n, delta int) int {
+	if cur < 0 || cur >= n {
+		if delta > 0 {
+			return 0
 		}
-		if filterControls && tok != winBtnMinimize && tok != winBtnMaximize && tok != winBtnClose {
-			continue
-		}
-		out = append(out, tok)
+		return n - 1
 	}
-	return out
+	return ((cur+delta)%n + n) % n
 }

@@ -75,7 +75,6 @@ func (a appController) Region() driver.Region {
 	if langinfo.newlocale == nil {
 		return r
 	}
-	const lcTimeMask = 1 << 2 // LC_TIME is 2 in glibc and musl
 	loc := langinfo.newlocale(lcTimeMask, "", 0)
 	if loc == 0 {
 		return r // not generated
@@ -89,12 +88,11 @@ func (a appController) Region() driver.Region {
 	// 19971201, as GTK's calendar reads them.
 	if first := langinfo.get(nlTimeFirstWeekday, loc); first != 0 {
 		day := int(*(*byte)(cptr(first)))
-		origin := uint32(langinfo.get(nlTimeWeek1stDay, loc))
 		start := -1
-		switch origin {
-		case 19971130:
+		switch uint32(langinfo.get(nlTimeWeek1stDay, loc)) {
+		case nlTimeWeekOriginSunday:
 			start = 0
-		case 19971201:
+		case nlTimeWeekOriginMonday:
 			start = 1
 		}
 		if start >= 0 && day >= 1 && day <= 7 {
@@ -106,9 +104,13 @@ func (a appController) Region() driver.Region {
 
 // Items of nl_langinfo for LC_TIME in glibc: _NL_ITEM(LC_TIME, index).
 const (
-	tFmt               = 2<<16 | 42
-	nlTimeWeek1stDay   = 2<<16 | 102
-	nlTimeFirstWeekday = 2<<16 | 104
+	lcTimeCategory         = 2 // LC_TIME in glibc and musl
+	lcTimeMask             = 1 << lcTimeCategory
+	tFmt                   = lcTimeCategory<<16 | 42
+	nlTimeWeek1stDay       = lcTimeCategory<<16 | 102
+	nlTimeFirstWeekday     = lcTimeCategory<<16 | 104
+	nlTimeWeekOriginSunday = 19971130
+	nlTimeWeekOriginMonday = 19971201
 )
 
 // langinfoLib is libc's locale objects, bound once.

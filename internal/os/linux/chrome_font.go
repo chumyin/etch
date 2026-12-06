@@ -38,6 +38,10 @@ const (
 	chromeBaselineCenterRatio = 0.365
 	chromeSingleLineHeightEm  = 1.15
 
+	// Fallback bitmap font (basicfont.Face7x13) baseline offsets in DIP.
+	chromeFallbackBaselineTop    = 13
+	chromeFallbackBaselineCenter = 4
+
 	// Stem-contrast gamma darkening applied to antialiased vector glyph masks.
 	chromeGlyphGamma = 0.82
 
@@ -56,12 +60,11 @@ type chromeFontSpec struct {
 }
 
 type cachedGlyph struct {
-	mask  []byte
-	w, h  int
-	ox    int // pixel offset from pen X
-	oy    int // pixel offset from baseline Y
-	adv   float64
-	empty bool
+	mask []byte
+	w, h int
+	ox   int // pixel offset from pen X
+	oy   int // pixel offset from baseline Y
+	adv  float64
 }
 
 type glyphCacheKey struct {
@@ -88,6 +91,12 @@ var (
 		}
 		return lut
 	}()
+	fallbackFontPaths = [...]string{
+		"/usr/share/fonts/TTF/DejaVuSans.ttf",
+		"/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+		"/usr/share/fonts/noto/NotoSans-Regular.ttf",
+		"/usr/share/fonts/gnu-free/FreeSans.ttf",
+	}
 )
 
 func (s *chromeFontStack) ensureCandidatesLocked() {
@@ -118,28 +127,19 @@ func (s *chromeFontStack) ensureCandidatesLocked() {
 		if err != nil {
 			continue
 		}
-		for _, line := range strings.Split(string(out), "\n") {
+		for line := range strings.SplitSeq(string(out), "\n") {
 			if line == "" {
 				continue
 			}
-			parts := strings.SplitN(line, "\t", 2)
-			idx := 0
-			if len(parts) == 2 {
-				idx, _ = strconv.Atoi(strings.TrimSpace(parts[1]))
-			}
-			add(parts[0], idx)
+			path, idxStr, _ := strings.Cut(line, "\t")
+			idx, _ := strconv.Atoi(strings.TrimSpace(idxStr))
+			add(path, idx)
 			if len(s.candidates) >= chromeMaxFontCandidates {
 				break
 			}
 		}
 	}
-
-	for _, fallback := range []string{
-		"/usr/share/fonts/TTF/DejaVuSans.ttf",
-		"/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
-		"/usr/share/fonts/noto/NotoSans-Regular.ttf",
-		"/usr/share/fonts/gnu-free/FreeSans.ttf",
-	} {
+	for _, fallback := range fallbackFontPaths {
 		add(fallback, 0)
 	}
 }
@@ -150,32 +150,22 @@ func (s *chromeFontStack) loadNextFaceLocked() bool {
 		s.nextIdx++
 
 		raw, err := os.ReadFile(spec.path)
-		if err != nil || len(raw) < 4 {
+		if err != nil {
 			continue
 		}
-		r := bytes.NewReader(raw)
-		var face *gtfont.Face
-		if string(raw[:4]) == "ttcf" {
-			loaders, err := gtot.NewLoaders(r)
-			if err != nil || len(loaders) == 0 {
-				continue
-			}
-			idx := spec.ttcIndex
-			if idx < 0 || idx >= len(loaders) {
-				idx = 0
-			}
-			fontObj, err := gtfont.NewFont(loaders[idx])
-			if err != nil || fontObj == nil {
-				continue
-			}
-			face = gtfont.NewFace(fontObj)
-		} else {
-			f, err := gtfont.ParseTTF(r)
-			if err != nil || f == nil {
-				continue
-			}
-			face = f
+		loaders, err := gtot.NewLoaders(bytes.NewReader(raw))
+		if err != nil || len(loaders) == 0 {
+			continue
 		}
+		idx := spec.ttcIndex
+		if idx < 0 || idx >= len(loaders) {
+			idx = 0
+		}
+		fontObj, err := gtfont.NewFont(loaders[idx])
+		if err != nil || fontObj == nil {
+			continue
+		}
+		face := gtfont.NewFace(fontObj)
 		face.SetVariations([]gtfont.Variation{
 			{Tag: gtot.NewTag('w', 'g', 'h', 't'), Value: chromeVarWeightRegular},
 		})
@@ -183,14 +173,6 @@ func (s *chromeFontStack) loadNextFaceLocked() bool {
 		return true
 	}
 	return false
-}
-
-func hasVectorOutline(f *gtfont.Face, g gtfont.GID, r rune) bool {
-	if unicode.IsSpace(r) {
-		return true
-	}
-	_, isOutline := f.GlyphData(g).(gtfont.GlyphOutline)
-	return isOutline
 }
 
 func (s *chromeFontStack) lookupLocked(r rune) (faceIdx int, face *gtfont.Face, gid gtfont.GID, ok bool) {
@@ -204,7 +186,10 @@ func (s *chromeFontStack) lookupLocked(r rune) (faceIdx int, face *gtfont.Face, 
 		if !found || g == 0 {
 			return 0, false
 		}
-		if hasVectorOutline(f, g, r) {
+		if unicode.IsSpace(r) {
+			return g, true
+		}
+		if _, isOutline := f.GlyphData(g).(gtfont.GlyphOutline); isOutline {
 			return g, true
 		}
 		if fallbackFace == nil {
@@ -220,9 +205,8 @@ func (s *chromeFontStack) lookupLocked(r rune) (faceIdx int, face *gtfont.Face, 
 	}
 	for s.loadNextFaceLocked() {
 		i := len(s.faces) - 1
-		f := s.faces[i]
-		if g, hit := check(i, f); hit {
-			return i, f, g, true
+		if g, hit := check(i, s.faces[i]); hit {
+			return i, s.faces[i], g, true
 		}
 	}
 	if fallbackFace != nil {
@@ -241,6 +225,14 @@ func faceUpem(face *gtfont.Face) float64 {
 	return chromeDefaultUpem
 }
 
+func (s *chromeFontStack) storeGlyphLocked(key glyphCacheKey, cg *cachedGlyph) *cachedGlyph {
+	if len(s.glyphCache) > chromeGlyphCacheLimit {
+		clear(s.glyphCache)
+	}
+	s.glyphCache[key] = cg
+	return cg
+}
+
 func (s *chromeFontStack) rasterizeLocked(faceIdx int, face *gtfont.Face, gid gtfont.GID, sizePx float64) *cachedGlyph {
 	key := glyphCacheKey{
 		faceIdx: faceIdx,
@@ -255,61 +247,48 @@ func (s *chromeFontStack) rasterizeLocked(faceIdx int, face *gtfont.Face, gid gt
 
 	outline, isOutline := face.GlyphData(gid).(gtfont.GlyphOutline)
 	if !isOutline || len(outline.Segments) == 0 {
-		cg.empty = true
-		s.glyphCache[key] = cg
-		return cg
+		return s.storeGlyphLocked(key, cg)
 	}
 
 	minX, minY := math.Inf(1), math.Inf(1)
 	maxX, maxY := math.Inf(-1), math.Inf(-1)
 	for _, seg := range outline.Segments {
 		for _, pt := range seg.ArgsSlice() {
-			x := float64(pt.X) * scale
-			y := -float64(pt.Y) * scale
+			x, y := float64(pt.X)*scale, -float64(pt.Y)*scale
 			minX, maxX = min(minX, x), max(maxX, x)
 			minY, maxY = min(minY, y), max(maxY, y)
 		}
 	}
 	if math.IsInf(minX, 1) || maxX <= minX || maxY <= minY {
-		cg.empty = true
-		s.glyphCache[key] = cg
-		return cg
+		return s.storeGlyphLocked(key, cg)
 	}
 
 	x0, y0 := int(math.Floor(minX))-1, int(math.Floor(minY))-1
-	x1, y1 := int(math.Ceil(maxX))+1, int(math.Ceil(maxY))+1
-	w, h := x1-x0, y1-y0
+	w, h := int(math.Ceil(maxX))+1-x0, int(math.Ceil(maxY))+1-y0
 	if w <= 0 || h <= 0 || w > chromeMaxGlyphDim || h > chromeMaxGlyphDim {
-		cg.empty = true
-		s.glyphCache[key] = cg
-		return cg
+		return s.storeGlyphLocked(key, cg)
 	}
 
 	ras := vector.NewRasterizer(w, h)
-	tx := func(x float32) float32 { return float32(float64(x)*scale) - float32(x0) }
-	ty := func(y float32) float32 { return float32(-float64(y)*scale) - float32(y0) }
+	scale32, fx0, fy0 := float32(scale), float32(x0), float32(y0)
+	tx := func(x float32) float32 { return x*scale32 - fx0 }
+	ty := func(y float32) float32 { return -y*scale32 - fy0 }
 	hasContour := false
 	for _, seg := range outline.Segments {
+		a := seg.Args
 		switch seg.Op {
 		case gtot.SegmentOpMoveTo:
 			if hasContour {
 				ras.ClosePath()
 			}
-			ras.MoveTo(tx(seg.Args[0].X), ty(seg.Args[0].Y))
+			ras.MoveTo(tx(a[0].X), ty(a[0].Y))
 			hasContour = true
 		case gtot.SegmentOpLineTo:
-			ras.LineTo(tx(seg.Args[0].X), ty(seg.Args[0].Y))
+			ras.LineTo(tx(a[0].X), ty(a[0].Y))
 		case gtot.SegmentOpQuadTo:
-			ras.QuadTo(
-				tx(seg.Args[0].X), ty(seg.Args[0].Y),
-				tx(seg.Args[1].X), ty(seg.Args[1].Y),
-			)
+			ras.QuadTo(tx(a[0].X), ty(a[0].Y), tx(a[1].X), ty(a[1].Y))
 		case gtot.SegmentOpCubeTo:
-			ras.CubeTo(
-				tx(seg.Args[0].X), ty(seg.Args[0].Y),
-				tx(seg.Args[1].X), ty(seg.Args[1].Y),
-				tx(seg.Args[2].X), ty(seg.Args[2].Y),
-			)
+			ras.CubeTo(tx(a[0].X), ty(a[0].Y), tx(a[1].X), ty(a[1].Y), tx(a[2].X), ty(a[2].Y))
 		}
 	}
 	if hasContour {
@@ -324,28 +303,15 @@ func (s *chromeFontStack) rasterizeLocked(faceIdx int, face *gtfont.Face, gid gt
 		}
 	}
 
-	cg.mask = alphaImg.Pix
-	cg.w, cg.h = w, h
-	cg.ox, cg.oy = x0, y0
-	if len(s.glyphCache) > chromeGlyphCacheLimit {
-		clear(s.glyphCache)
-	}
-	s.glyphCache[key] = cg
-	return cg
+	cg.mask, cg.w, cg.h, cg.ox, cg.oy = alphaImg.Pix, w, h, x0, y0
+	return s.storeGlyphLocked(key, cg)
 }
 
-func chromeFontSizeDIP(small bool) float64 {
+func chromeTextMetrics(small bool) (sizeDIP float64, lineH int) {
 	if small {
-		return chromeFontSizeSmall
+		return chromeFontSizeSmall, chromeLineHeightSmall
 	}
-	return chromeFontSizeBody
-}
-
-func chromeLineHeightDIP(small bool) int {
-	if small {
-		return chromeLineHeightSmall
-	}
-	return chromeLineHeightBody
+	return chromeFontSizeBody, chromeLineHeightBody
 }
 
 func (s *chromeFontStack) measureLine(text string, sizeDIP float64) (int, bool) {
@@ -365,7 +331,7 @@ func (s *chromeFontStack) measureLine(text string, sizeDIP float64) (int, bool) 
 	return int(math.Ceil(width)), true
 }
 
-func (s *chromeFontStack) drawLineAtBaseline(c *bgraCanvas, x, baseY int, text string, sizeDIP float64, col color.NRGBA) bool {
+func (s *chromeFontStack) drawLine(c *bgraCanvas, x int, baseYDIP float64, text string, sizeDIP float64, col color.NRGBA) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if text == "" {
@@ -373,6 +339,7 @@ func (s *chromeFontStack) drawLineAtBaseline(c *bgraCanvas, x, baseY int, text s
 	}
 	sizePx := sizeDIP * c.scale
 	penX := float64(x) * c.scale
+	baseY := int(math.Round(baseYDIP * c.scale))
 
 	for _, r := range text {
 		fi, face, gid, ok := s.lookupLocked(r)
@@ -380,39 +347,16 @@ func (s *chromeFontStack) drawLineAtBaseline(c *bgraCanvas, x, baseY int, text s
 			return false
 		}
 		cg := s.rasterizeLocked(fi, face, gid, sizePx)
-		if !cg.empty && len(cg.mask) > 0 {
-			gx := int(math.Round(penX)) + cg.ox
-			gy := baseY + cg.oy
-			for py := range cg.h {
-				rowOff := py * cg.w
-				for px := range cg.w {
-					cov := cg.mask[rowOff+px]
-					if cov == 0 {
-						continue
-					}
-					aa := col
-					aa.A = uint8((uint32(col.A) * uint32(cov)) / 255)
-					c.blendPixel(gx+px, gy+py, aa)
-				}
-			}
+		if len(cg.mask) > 0 {
+			c.blitMask(int(math.Round(penX))+cg.ox, baseY+cg.oy, cg.w, cg.h, cg.mask, col)
 		}
 		penX += cg.adv
 	}
 	return true
 }
 
-func (s *chromeFontStack) drawLine(c *bgraCanvas, x, y int, text string, sizeDIP float64, col color.NRGBA) bool {
-	baseY := int(math.Round((float64(y) + sizeDIP*chromeBaselineTopRatio) * c.scale))
-	return s.drawLineAtBaseline(c, x, baseY, text, sizeDIP, col)
-}
-
-func (s *chromeFontStack) drawLineCentered(c *bgraCanvas, x int, centerY float64, text string, sizeDIP float64, col color.NRGBA) bool {
-	baseY := int(math.Round((centerY + sizeDIP*chromeBaselineCenterRatio) * c.scale))
-	return s.drawLineAtBaseline(c, x, baseY, text, sizeDIP, col)
-}
-
-// Adapter implementing draw.Image so golang.org/x/image/font.Drawer draws onto
-// bgraCanvas when no system TrueType/OpenType font is available.
+// bgraDrawTarget adapts bgraCanvas to draw.Image so golang.org/x/image/font.Drawer
+// can render basicfont.Face7x13 when no system TrueType/OpenType font is available.
 type bgraDrawTarget struct{ c *bgraCanvas }
 
 func (t bgraDrawTarget) ColorModel() color.Model { return color.RGBAModel }
@@ -430,17 +374,12 @@ func (t bgraDrawTarget) Set(x, y int, col color.Color) {
 	}
 	r, g, b, a := col.RGBA()
 	off := (y*t.c.pw + x) * 4
-	t.c.pix[off] = byte(b >> 8)
-	t.c.pix[off+1] = byte(g >> 8)
-	t.c.pix[off+2] = byte(r >> 8)
-	t.c.pix[off+3] = byte(a >> 8)
+	t.c.pix[off], t.c.pix[off+1], t.c.pix[off+2], t.c.pix[off+3] = byte(b>>8), byte(g>>8), byte(r>>8), byte(a>>8)
 }
 
 func chromeFace() font.Face { return basicfont.Face7x13 }
 
-func measureText(face font.Face, s string) int {
-	return font.MeasureString(face, s).Ceil()
-}
+func measureText(face font.Face, s string) int { return font.MeasureString(face, s).Ceil() }
 
 func (c *bgraCanvas) drawText(face font.Face, x, baselineY int, s string, col color.NRGBA) {
 	d := font.Drawer{
@@ -453,7 +392,8 @@ func (c *bgraCanvas) drawText(face font.Face, x, baselineY int, s string, col co
 }
 
 func measureChromeLine(s string, small bool) int {
-	if w, ok := chromeFonts.measureLine(s, chromeFontSizeDIP(small)); ok {
+	sizeDIP, _ := chromeTextMetrics(small)
+	if w, ok := chromeFonts.measureLine(s, sizeDIP); ok {
 		return w
 	}
 	return measureText(chromeFace(), s)
@@ -470,7 +410,7 @@ func wrapLines(text string, maxWidth int, measure func(string) int) []string {
 		return strings.Split(normalized, "\n")
 	}
 	var lines []string
-	for _, para := range strings.Split(normalized, "\n") {
+	for para := range strings.SplitSeq(normalized, "\n") {
 		if para == "" {
 			lines = append(lines, "")
 			continue
@@ -497,25 +437,20 @@ func wrapLines(text string, maxWidth int, measure func(string) int) []string {
 	return lines
 }
 
-func wrapChromeLines(s string, maxWidth int, small bool) []string {
-	return wrapLines(s, maxWidth, func(line string) int {
-		return measureChromeLine(line, small)
-	})
-}
-
 func measureChromeText(s string, maxWidth int, small bool) (w, h int) {
 	if s == "" {
 		return 0, 0
 	}
-	lines := wrapChromeLines(s, maxWidth, small)
+	sizeDIP, lineH := chromeTextMetrics(small)
+	lines := wrapLines(s, maxWidth, func(line string) int { return measureChromeLine(line, small) })
 	maxW := 0
 	for _, l := range lines {
 		maxW = max(maxW, measureChromeLine(l, small))
 	}
 	if len(lines) <= 1 {
-		return maxW, int(math.Ceil(chromeFontSizeDIP(small) * chromeSingleLineHeightEm))
+		return maxW, int(math.Ceil(sizeDIP * chromeSingleLineHeightEm))
 	}
-	return maxW, len(lines) * chromeLineHeightDIP(small)
+	return maxW, len(lines) * lineH
 }
 
 // truncateChromeText trims s with a trailing ellipsis so it fits within maxWidth DIP.
@@ -543,12 +478,11 @@ func (c *bgraCanvas) drawChromeText(x, y, maxWidth int, s string, small bool, co
 	if s == "" {
 		return
 	}
-	sizeDIP := chromeFontSizeDIP(small)
-	lineH := chromeLineHeightDIP(small)
+	sizeDIP, lineH := chromeTextMetrics(small)
 	cy := y
-	for _, l := range wrapChromeLines(s, maxWidth, small) {
-		if !chromeFonts.drawLine(c, x, cy, l, sizeDIP, col) {
-			c.drawText(chromeFace(), x, cy+13, l, col)
+	for _, l := range wrapLines(s, maxWidth, func(line string) int { return measureChromeLine(line, small) }) {
+		if !chromeFonts.drawLine(c, x, float64(cy)+sizeDIP*chromeBaselineTopRatio, l, sizeDIP, col) {
+			c.drawText(chromeFace(), x, cy+chromeFallbackBaselineTop, l, col)
 		}
 		cy += lineH
 	}
@@ -558,7 +492,8 @@ func (c *bgraCanvas) drawChromeTextCentered(x int, centerY float64, s string, sm
 	if s == "" {
 		return
 	}
-	if !chromeFonts.drawLineCentered(c, x, centerY, s, chromeFontSizeDIP(small), col) {
-		c.drawText(chromeFace(), x, int(math.Round(centerY+4)), s, col)
+	sizeDIP, _ := chromeTextMetrics(small)
+	if !chromeFonts.drawLine(c, x, centerY+sizeDIP*chromeBaselineCenterRatio, s, sizeDIP, col) {
+		c.drawText(chromeFace(), x, int(math.Round(centerY+chromeFallbackBaselineCenter)), s, col)
 	}
 }

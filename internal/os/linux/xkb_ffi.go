@@ -5,10 +5,61 @@ package linux
 import (
 	"unicode/utf8"
 
-	"github.com/ekesti/wlx/proto/wp"
 	wlxkb "github.com/ekesti/wlx/xkb"
 
 	"github.com/ekesti/etch/internal/os/driver"
+)
+
+// XKB keysym constants (xkbcommon/xkbcommon-keysyms.h).
+const (
+	xkbKeySpace      uint32 = 0x0020
+	xkbKeyISOLeftTab uint32 = 0xfe20
+	xkbKeyBackSpace  uint32 = 0xff08
+	xkbKeyTab        uint32 = 0xff09
+	xkbKeyReturn     uint32 = 0xff0d
+	xkbKeyEscape     uint32 = 0xff1b
+	xkbKeyHome       uint32 = 0xff50
+	xkbKeyLeft       uint32 = 0xff51
+	xkbKeyUp         uint32 = 0xff52
+	xkbKeyRight      uint32 = 0xff53
+	xkbKeyDown       uint32 = 0xff54
+	xkbKeyPageUp     uint32 = 0xff55
+	xkbKeyPageDown   uint32 = 0xff56
+	xkbKeyEnd        uint32 = 0xff57
+	xkbKeyInsert     uint32 = 0xff63
+	xkbKeyMenu       uint32 = 0xff67
+	xkbKeyKPEnter    uint32 = 0xff8d
+	xkbKeyKPHome     uint32 = 0xff95
+	xkbKeyKPLeft     uint32 = 0xff96
+	xkbKeyKPUp       uint32 = 0xff97
+	xkbKeyKPRight    uint32 = 0xff98
+	xkbKeyKPDown     uint32 = 0xff99
+	xkbKeyKPPageUp   uint32 = 0xff9a
+	xkbKeyKPPageDown uint32 = 0xff9b
+	xkbKeyKPEnd      uint32 = 0xff9c
+	xkbKeyKPInsert   uint32 = 0xff9e
+	xkbKeyKPDelete   uint32 = 0xff9f
+	xkbKeyKP0        uint32 = 0xffb0
+	xkbKeyKP9        uint32 = 0xffb9
+	xkbKeyF1         uint32 = 0xffbe
+	xkbKeyF12        uint32 = 0xffc9
+	xkbKeyShiftL     uint32 = 0xffe1
+	xkbKeyShiftR     uint32 = 0xffe2
+	xkbKeyControlL   uint32 = 0xffe3
+	xkbKeyControlR   uint32 = 0xffe4
+	xkbKeyMetaL      uint32 = 0xffe7
+	xkbKeyMetaR      uint32 = 0xffe8
+	xkbKeyAltL       uint32 = 0xffe9
+	xkbKeyAltR       uint32 = 0xffea
+	xkbKeySuperL     uint32 = 0xffeb
+	xkbKeySuperR     uint32 = 0xffec
+	xkbKeyHyperL     uint32 = 0xffed
+	xkbKeyHyperR     uint32 = 0xffee
+	xkbKeyDelete     uint32 = 0xffff
+	xkbKeyXF86Back   uint32 = 0x1008ff26
+	xkbKeyXF86Fwd    uint32 = 0x1008ff27
+
+	asciiDEL rune = 0x7f
 )
 
 func xkbModsToDriver(m wlxkb.Modifiers) driver.Modifiers {
@@ -36,8 +87,8 @@ func translateXKBKey(x *wlxkb.State, evdevKey uint32) (sym uint32, key driver.Ke
 	key = keysymToKey(sym, x)
 	// Shifted symbol keys (e.g. Shift+1 -> '!', Shift+= -> '+', Shift+/ -> '?')
 	// produce a shifted keysym that KeyForRune does not recognize; fall back to
-	// the active layout's unshifted (level 0) keysym so shortcuts like Shift+/
-	// and Ctrl+Shift+= keep their layout Key while Text still carries the shifted char.
+	// the active layout's unshifted (level 0) keysym so shortcuts keep their
+	// layout Key while Text still carries the shifted character.
 	if key == driver.KeyUnknown && modifierKeysym(sym) == 0 {
 		if baseSym := x.BaseKeySym(evdevKey); baseSym != 0 {
 			key = keysymToKey(baseSym, x)
@@ -45,7 +96,7 @@ func translateXKBKey(x *wlxkb.State, evdevKey uint32) (sym uint32, key driver.Ke
 	}
 	if s := x.UTF8(evdevKey); s != "" {
 		// Filter ASCII control characters (Ctrl+C, Enter, Backspace, etc.).
-		if r, size := utf8.DecodeRuneInString(s); size > 0 && r >= 0x20 && r != 0x7f {
+		if r, size := utf8.DecodeRuneInString(s); size > 0 && r >= ' ' && r != asciiDEL {
 			text = s
 		}
 	}
@@ -55,134 +106,67 @@ func translateXKBKey(x *wlxkb.State, evdevKey uint32) (sym uint32, key driver.Ke
 // modifierKeysym returns the modifier bit for an XKB modifier keysym, or 0.
 func modifierKeysym(sym uint32) driver.Modifiers {
 	switch sym {
-	case 0xffe1, 0xffe2: // Shift_L, Shift_R
+	case xkbKeyShiftL, xkbKeyShiftR:
 		return driver.ModShift
-	case 0xffe3, 0xffe4: // Control_L, Control_R
+	case xkbKeyControlL, xkbKeyControlR:
 		return driver.ModCtrl
-	case 0xffe9, 0xffea, 0xffe7, 0xffe8: // Alt_L, Alt_R, Meta_L, Meta_R
+	case xkbKeyAltL, xkbKeyAltR, xkbKeyMetaL, xkbKeyMetaR:
 		return driver.ModAlt
-	case 0xffeb, 0xffec, 0xffed, 0xffee: // Super_L, Super_R, Hyper_L, Hyper_R
+	case xkbKeySuperL, xkbKeySuperR, xkbKeyHyperL, xkbKeyHyperR:
 		return driver.ModSuper
+	default:
+		return 0
 	}
-	return 0
 }
 
 // keysymToKey maps XKB keysyms to driver.Key.
 func keysymToKey(sym uint32, x *wlxkb.State) driver.Key {
 	switch sym {
-	case 0xff0d, 0xff8d: // Return, KP_Enter
+	case xkbKeyReturn, xkbKeyKPEnter:
 		return driver.KeyEnter
-	case 0xff1b:
+	case xkbKeyEscape:
 		return driver.KeyEscape
-	case 0xff08:
+	case xkbKeyBackSpace:
 		return driver.KeyBackspace
-	case 0xff09, 0xfe20: // Tab, ISO_Left_Tab
+	case xkbKeyTab, xkbKeyISOLeftTab:
 		return driver.KeyTab
-	case 0x0020:
+	case xkbKeySpace:
 		return driver.KeySpace
-	case 0xffff, 0xff9f:
+	case xkbKeyDelete, xkbKeyKPDelete:
 		return driver.KeyDelete
-	case 0xff63, 0xff9e:
+	case xkbKeyInsert, xkbKeyKPInsert:
 		return driver.KeyInsert
-	case 0xff50, 0xff95:
+	case xkbKeyHome, xkbKeyKPHome:
 		return driver.KeyHome
-	case 0xff57, 0xff9c:
+	case xkbKeyEnd, xkbKeyKPEnd:
 		return driver.KeyEnd
-	case 0xff55, 0xff9a:
+	case xkbKeyPageUp, xkbKeyKPPageUp:
 		return driver.KeyPageUp
-	case 0xff56, 0xff9b:
+	case xkbKeyPageDown, xkbKeyKPPageDown:
 		return driver.KeyPageDown
-	case 0xff51, 0xff96:
+	case xkbKeyLeft, xkbKeyKPLeft:
 		return driver.KeyLeft
-	case 0xff53, 0xff98:
+	case xkbKeyRight, xkbKeyKPRight:
 		return driver.KeyRight
-	case 0xff52, 0xff97:
+	case xkbKeyUp, xkbKeyKPUp:
 		return driver.KeyUp
-	case 0xff54, 0xff99:
+	case xkbKeyDown, xkbKeyKPDown:
 		return driver.KeyDown
-	case 0xff67:
+	case xkbKeyMenu:
 		return driver.KeyContextMenu
-	case 0x1008ff26:
+	case xkbKeyXF86Back:
 		return driver.KeyBack
-	case 0x1008ff27:
+	case xkbKeyXF86Fwd:
 		return driver.KeyForward
 	}
-	if sym >= 0xffbe && sym <= 0xffc9 { // F1..F12
-		return driver.KeyF1 + driver.Key(sym-0xffbe)
+	if sym >= xkbKeyF1 && sym <= xkbKeyF12 {
+		return driver.KeyF1 + driver.Key(sym-xkbKeyF1)
 	}
-	if sym >= 0xffb0 && sym <= 0xffb9 { // KP_0..KP_9
-		return driver.Key0 + driver.Key(sym-0xffb0)
+	if sym >= xkbKeyKP0 && sym <= xkbKeyKP9 {
+		return driver.Key0 + driver.Key(sym-xkbKeyKP0)
 	}
 	if r := x.KeySymToUTF32(sym); r != 0 {
 		return driver.KeyForRune(r)
 	}
 	return driver.KeyUnknown
-}
-
-// cursorToShape maps driver.Cursor to wp_cursor_shape_device_v1::shape enum.
-func cursorToShape(c driver.Cursor) uint32 {
-	switch c {
-	case driver.CursorDefault:
-		return wp.CursorShapeDeviceV1ShapeDefault
-	case driver.CursorContextMenu:
-		return wp.CursorShapeDeviceV1ShapeContextMenu
-	case driver.CursorHelp:
-		return wp.CursorShapeDeviceV1ShapeHelp
-	case driver.CursorPointer:
-		return wp.CursorShapeDeviceV1ShapePointer
-	case driver.CursorProgress:
-		return wp.CursorShapeDeviceV1ShapeProgress
-	case driver.CursorWait:
-		return wp.CursorShapeDeviceV1ShapeWait
-	case driver.CursorCell:
-		return wp.CursorShapeDeviceV1ShapeCell
-	case driver.CursorCrosshair:
-		return wp.CursorShapeDeviceV1ShapeCrosshair
-	case driver.CursorText:
-		return wp.CursorShapeDeviceV1ShapeText
-	case driver.CursorVerticalText:
-		return wp.CursorShapeDeviceV1ShapeVerticalText
-	case driver.CursorAlias:
-		return wp.CursorShapeDeviceV1ShapeAlias
-	case driver.CursorCopy:
-		return wp.CursorShapeDeviceV1ShapeCopy
-	case driver.CursorMove:
-		return wp.CursorShapeDeviceV1ShapeMove
-	case driver.CursorNoDrop:
-		return wp.CursorShapeDeviceV1ShapeNoDrop
-	case driver.CursorNotAllowed:
-		return wp.CursorShapeDeviceV1ShapeNotAllowed
-	case driver.CursorGrab:
-		return wp.CursorShapeDeviceV1ShapeGrab
-	case driver.CursorGrabbing:
-		return wp.CursorShapeDeviceV1ShapeGrabbing
-	case driver.CursorResizeE:
-		return wp.CursorShapeDeviceV1ShapeEResize
-	case driver.CursorResizeN:
-		return wp.CursorShapeDeviceV1ShapeNResize
-	case driver.CursorResizeS:
-		return wp.CursorShapeDeviceV1ShapeSResize
-	case driver.CursorResizeW:
-		return wp.CursorShapeDeviceV1ShapeWResize
-	case driver.CursorResizeEW:
-		return wp.CursorShapeDeviceV1ShapeEwResize
-	case driver.CursorResizeNS:
-		return wp.CursorShapeDeviceV1ShapeNsResize
-	case driver.CursorResizeNESW:
-		return wp.CursorShapeDeviceV1ShapeNeswResize
-	case driver.CursorResizeNWSE:
-		return wp.CursorShapeDeviceV1ShapeNwseResize
-	case driver.CursorResizeColumn:
-		return wp.CursorShapeDeviceV1ShapeColResize
-	case driver.CursorResizeRow:
-		return wp.CursorShapeDeviceV1ShapeRowResize
-	case driver.CursorAllScroll:
-		return wp.CursorShapeDeviceV1ShapeAllScroll
-	case driver.CursorZoomIn:
-		return wp.CursorShapeDeviceV1ShapeZoomIn
-	case driver.CursorZoomOut:
-		return wp.CursorShapeDeviceV1ShapeZoomOut
-	default:
-		return wp.CursorShapeDeviceV1ShapeDefault
-	}
 }
