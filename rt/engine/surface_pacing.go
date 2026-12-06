@@ -236,6 +236,20 @@ func (s *Surface) MarkScopeDirty(scopeID uint32) {
 	s.MarkDirty(input.DirtyTree)
 }
 
+// TakeScopeDirty clears and reports whether scopeID has a pending dirty bit.
+func (s *Surface) TakeScopeDirty(scopeID uint32) bool {
+	if s == nil || s.detached.Load() || scopeID == 0 {
+		return false
+	}
+	s.scopeMu.Lock()
+	taken := s.pendingScopes.Take(scopeID)
+	s.scopeMu.Unlock()
+	if !taken && s.bindings != nil {
+		taken = s.bindings.Scopes.Take(scopeID)
+	}
+	return taken
+}
+
 // DrainDirtyScopes merges goroutine-pending dirty scopes and L1 Watch*-dirtied
 // binding scopes into dst[:0] in ascending order with zero steady-state allocations.
 func (s *Surface) DrainDirtyScopes(dst []uint32) []uint32 {

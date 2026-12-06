@@ -97,3 +97,40 @@ func TestStateSetNoopSkipsRebuildAndAlloc(t *testing.T) {
 		t.Fatalf("builds after distinct Set = %d, want 2", builds)
 	}
 }
+
+func TestParentStateSetRebuildsMemoizedChildInSameFrame(t *testing.T) {
+	t.Parallel()
+	parentVal := ui.NewState(0)
+	childSnap := ui.NewState(0)
+	rendered := 0
+
+	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+		v := parentVal.Get(c)
+		if childSnap.Peek() != v {
+			childSnap.Set(v)
+		}
+		ui.ScopeWhen(c.KeyStr("memo-child"), false, func(c *ui.Ctx) {
+			cur := childSnap.Get(c)
+			rendered = cur
+			ui.Box(c).Size(ui.Px(40), ui.Px(20))
+		})
+	}, uitest.TestViewOptions{Width: 160, Height: 60, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatalf("NewTestView: %v", err)
+	}
+	defer tv.Close()
+	tv.StepFrame(0)
+	if rendered != 0 {
+		t.Fatalf("initial rendered = %d, want 0", rendered)
+	}
+
+	parentVal.Set(7)
+	tv.StepFrame(16 * time.Millisecond)
+	if rendered != 7 {
+		t.Fatalf("same-frame rendered after parent State.Set = %d, want 7", rendered)
+	}
+	tv.StepFrame(16 * time.Millisecond)
+	if tv.FramePending() {
+		t.Fatal("FramePending() = true after idle frame, want false")
+	}
+}

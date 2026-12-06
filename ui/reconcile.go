@@ -77,6 +77,10 @@ func scopeWithNodeKey(c *Ctx, nk NodeKey, dirty bool, fn func(*Ctx)) {
 		ss.inheritedCtx = append(ss.inheritedCtx[:0], c.ctxStack...)
 	}
 
+	if !isNew && !ss.dirty && !dirty && v.surf != nil && v.surf.TakeScopeDirty(uint32(scID)) {
+		ss.dirty = true
+	}
+
 	if !isNew && !ss.dirty && !dirty && !c.forceRebuild {
 		// Clean child scope: preserve its entire retained subtree without executing fn.
 		return

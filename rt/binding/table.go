@@ -72,6 +72,23 @@ func (s *ScopeSet) Mark(scopeID uint32) {
 	s.bits[word] |= 1 << (scopeID & 63)
 }
 
+// Take checks if scopeID is set, clears it, and reports whether it was dirty.
+func (s *ScopeSet) Take(scopeID uint32) bool {
+	if s == nil {
+		return false
+	}
+	word := int(scopeID >> 6)
+	if word >= len(s.bits) {
+		return false
+	}
+	mask := uint64(1) << (scopeID & 63)
+	if s.bits[word]&mask == 0 {
+		return false
+	}
+	s.bits[word] &^= mask
+	return true
+}
+
 // HasDirty reports whether any scope bit is set.
 func (s *ScopeSet) HasDirty() bool {
 	for _, w := range s.bits {
