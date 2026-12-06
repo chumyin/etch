@@ -465,6 +465,8 @@ func (v *View) ArenaStats() ArenaStats {
 		len(v.coldTransitions)*int(unsafe.Sizeof(coldTransition{})) +
 		len(v.coldTexts)*int(unsafe.Sizeof(coldText{})) +
 		len(v.colorBinds)*int(unsafe.Sizeof(colorBindingRes{})) +
+		len(v.chunkMemoIdx)*int(unsafe.Sizeof(uint32(0))) +
+		len(v.chunkMemos)*int(unsafe.Sizeof(chunkCommitMemo{})) +
 		len(v.nodeHooks)*int(unsafe.Sizeof(nodeHook{})) +
 		len(v.drawNodes)*int(unsafe.Sizeof(nodeDraw{})) +
 		len(v.rtAnchors)*int(unsafe.Sizeof(nodeSurfaceAnchor{})) +

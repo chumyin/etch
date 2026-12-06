@@ -30,6 +30,10 @@ func TestArenaSlabsZeroGCPointers(t *testing.T) {
 		t.Fatalf("unsafe.Sizeof(hotNode{}) = %d, want <= 96", sz)
 	}
 
+	if sz := unsafe.Sizeof(chunkCommitMemo{}); sz > 32 {
+		t.Fatalf("unsafe.Sizeof(chunkCommitMemo{}) = %d, want <= 32", sz)
+	}
+
 	checks := []struct {
 		name string
 		typ  reflect.Type
@@ -62,4 +66,57 @@ func TestArenaSlabsZeroGCPointers(t *testing.T) {
 			t.Errorf("%s contains GC pointer field %q; expected 0 GC pointers (noscan slab)", c.name, fieldPath)
 		}
 	}
+}
+
+func TestSparseChunkMemoReuseAndDensity(t *testing.T) {
+	t.Parallel()
+	v := newViewCore(nil, nil, ViewOptions{})
+
+	if _, ok := v.getChunkMemo(42); ok {
+		t.Fatal("expected missing chunkMemo for unpopulated node 42")
+	}
+
+	// Sparse writes across high NodeIDs allocate only one slab entry per active node.
+	ids := []NodeID{10, 500, 1000, 2999}
+	for i, id := range ids {
+		v.setChunkMemo(id, chunkCommitMemo{
+			zOrder: int32(i + 1),
+			ox:     float32(i * 10),
+			oy:     float32(i * 20),
+			first:  id,
+			last:   id + 3,
+			count:  uint32(i + 1),
+		})
+	}
+	if got, want := len(v.chunkMemos), 1+len(ids); got != want {
+		t.Fatalf("len(v.chunkMemos) = %d, want %d (sparse slab)", got, want)
+	}
+	if len(v.chunkMemos) >= len(v.chunkMemoIdx)/10 {
+		t.Fatalf("expected sparse chunkMemos (%d) << chunkMemoIdx (%d)", len(v.chunkMemos), len(v.chunkMemoIdx))
+	}
+
+	// Deleting entries pushes their slab slots onto freeChunkMemos; re-inserting reuses them without growth.
+	v.delChunkMemo(500)
+	v.delChunkMemo(1000)
+	if _, ok := v.getChunkMemo(500); ok {
+		t.Fatal("expected getChunkMemo(500) == false after delChunkMemo")
+	}
+	if _, ok := v.getChunkMemo(1000); ok {
+		t.Fatal("expected getChunkMemo(1000) == false after delChunkMemo")
+	}
+
+	v.setChunkMemo(1200, chunkCommitMemo{zOrder: 77, count: 9})
+	v.setChunkMemo(1500, chunkCommitMemo{zOrder: 88, count: 12})
+	if got, want := len(v.chunkMemos), 1+len(ids); got != want {
+		t.Fatalf("expected freelist reuse without growing chunkMemos: got len=%d, want %d", got, want)
+	}
+
+	if m, ok := v.getChunkMemo(2999); !ok || m.zOrder != 4 || m.count != 4 {
+		t.Fatalf("getChunkMemo(2999) = (%+v, %v), want zOrder=4 count=4 ok=true", m, ok)
+	}
+	if m, ok := v.getChunkMemo(1500); !ok || m.zOrder != 88 || m.count != 12 {
+		t.Fatalf("getChunkMemo(1500) = (%+v, %v), want zOrder=88 count=12 ok=true", m, ok)
+	}
+	// Idempotent delete is a no-op.
+	v.delChunkMemo(500)
 }

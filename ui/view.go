@@ -191,7 +191,9 @@ type View struct {
 	colorBinds            []colorBindingRes
 	freeColorBinds        []uint32
 
-	chunkMemos []chunkCommitMemo
+	chunkMemoIdx   []uint32
+	chunkMemos     []chunkCommitMemo
+	freeChunkMemos []uint32
 
 	tokenMap      map[*State[Color]]uint32
 	sharedTokens  []sharedTokenSlot
@@ -271,7 +273,6 @@ type chunkCommitMemo struct {
 	first  NodeID
 	last   NodeID
 	count  uint32
-	valid  bool
 }
 
 type textStyleCacheSlot struct {
@@ -352,34 +353,51 @@ func (v *View) setColdTextOpts(ct *coldText, o TextOpts) bool {
 }
 
 func (v *View) getChunkMemo(id NodeID) (chunkCommitMemo, bool) {
-	if int(id) < len(v.chunkMemos) {
-		m := v.chunkMemos[id]
-		return m, m.valid
+	if int(id) < len(v.chunkMemoIdx) {
+		if slot := v.chunkMemoIdx[id]; slot != 0 {
+			return v.chunkMemos[slot], true
+		}
 	}
 	return chunkCommitMemo{}, false
 }
 
 func (v *View) setChunkMemo(id NodeID, m chunkCommitMemo) {
-	m.valid = true
-	if int(id) >= len(v.chunkMemos) {
+	if int(id) >= len(v.chunkMemoIdx) {
 		need := int(id) + 1
-		if need <= cap(v.chunkMemos) {
-			oldLen := len(v.chunkMemos)
-			v.chunkMemos = v.chunkMemos[:need]
-			clear(v.chunkMemos[oldLen:])
+		if need <= cap(v.chunkMemoIdx) {
+			oldLen := len(v.chunkMemoIdx)
+			v.chunkMemoIdx = v.chunkMemoIdx[:need]
+			clear(v.chunkMemoIdx[oldLen:])
 		} else {
-			newCap := max(cap(v.chunkMemos)*2, need)
-			grown := make([]chunkCommitMemo, need, newCap)
-			copy(grown, v.chunkMemos)
-			v.chunkMemos = grown
+			newCap := max(cap(v.chunkMemoIdx)*2, need)
+			grown := make([]uint32, need, newCap)
+			copy(grown, v.chunkMemoIdx)
+			v.chunkMemoIdx = grown
 		}
 	}
-	v.chunkMemos[id] = m
+	if slot := v.chunkMemoIdx[id]; slot != 0 {
+		v.chunkMemos[slot] = m
+		return
+	}
+	var slot uint32
+	if n := len(v.freeChunkMemos); n > 0 {
+		slot = v.freeChunkMemos[n-1]
+		v.freeChunkMemos = v.freeChunkMemos[:n-1]
+	} else {
+		slot = uint32(len(v.chunkMemos))
+		v.chunkMemos = append(v.chunkMemos, chunkCommitMemo{})
+	}
+	v.chunkMemoIdx[id] = slot
+	v.chunkMemos[slot] = m
 }
 
 func (v *View) delChunkMemo(id NodeID) {
-	if int(id) < len(v.chunkMemos) && v.chunkMemos[id].valid {
-		v.chunkMemos[id] = chunkCommitMemo{}
+	if int(id) < len(v.chunkMemoIdx) {
+		if slot := v.chunkMemoIdx[id]; slot != 0 {
+			v.chunkMemoIdx[id] = 0
+			v.chunkMemos[slot] = chunkCommitMemo{}
+			v.freeChunkMemos = append(v.freeChunkMemos, slot)
+		}
 	}
 }
 
@@ -472,7 +490,8 @@ func newViewCore(rt *engine.Runtime, root func(*Ctx), opts ViewOptions) *View {
 		textStyles:         make([]textStyleEntry, 1, 16),
 		textStyleIndex:     make(map[textStyleEntry]uint32, 16),
 		colorBinds:         make([]colorBindingRes, 1, 16),
-		chunkMemos:         make([]chunkCommitMemo, 1, 64),
+		chunkMemoIdx:       make([]uint32, 1, 64),
+		chunkMemos:         make([]chunkCommitMemo, 1, 16),
 		tokenMap:           make(map[*State[Color]]uint32, 8),
 		sharedTokens:       make([]sharedTokenSlot, 1, 8),
 		scalarMap:          make(map[*State[float32]]uint32, 8),
@@ -589,8 +608,11 @@ func (v *View) onSurfaceDetach(_ *engine.Surface) {
 	clear(v.textStyles[1:])
 	v.textStyles = v.textStyles[:1]
 	clear(v.textStyleIndex)
+	clear(v.chunkMemoIdx)
+	v.chunkMemoIdx = v.chunkMemoIdx[:1]
 	clear(v.chunkMemos)
 	v.chunkMemos = v.chunkMemos[:1]
+	v.freeChunkMemos = v.freeChunkMemos[:0]
 	v.hitRegionOrder = 0
 	v.hitOrderDirty = false
 	v.paintOrderDirty = false
