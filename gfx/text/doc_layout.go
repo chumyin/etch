@@ -30,6 +30,7 @@ type paraLayout struct {
 	runeLen    int
 	shaped     bool
 	dirty      bool
+	gen        uint64
 	editLayout *Layout
 }
 
@@ -45,6 +46,7 @@ type DocLayout struct {
 	spans        []Span
 	styler       ParagraphStyler
 	gen          uint64
+	paraGen      uint64
 	srcVersion   uint64
 	metrics      lineMetrics
 	lineHeight   float32
@@ -194,6 +196,15 @@ func (d *DocLayout) Width() float32 {
 	return d.width
 }
 
+// CachedSize returns the currently cached width and Fenwick total height in DIPs
+// without consuming pending Source edits or shaping additional paragraphs.
+func (d *DocLayout) CachedSize() (w, h float32) {
+	if d == nil {
+		return 0, 0
+	}
+	return d.width, d.TotalHeight()
+}
+
 // TotalHeight returns the total document height in DIPs in O(log P).
 func (d *DocLayout) TotalHeight() float32 {
 	if d == nil || len(d.paras) == 0 {
@@ -236,6 +247,27 @@ func (d *DocLayout) ParagraphShaped(paraIdx int) bool {
 	}
 	pl := &d.paras[paraIdx]
 	return pl.shaped && !pl.dirty
+}
+
+func (d *DocLayout) nextParaGen() uint64 {
+	d.paraGen++
+	if d.paraGen == 0 {
+		d.paraGen = 1
+	}
+	return d.paraGen
+}
+
+// ParagraphGen returns a monotonic generation counter for paragraph paraIdx's
+// current shaped lines, or 0 if out of range, unshaped, or dirty.
+func (d *DocLayout) ParagraphGen(paraIdx int) uint64 {
+	if d == nil || paraIdx < 0 || paraIdx >= len(d.paras) {
+		return 0
+	}
+	pl := &d.paras[paraIdx]
+	if !pl.shaped || pl.dirty {
+		return 0
+	}
+	return pl.gen
 }
 
 // ParagraphAtY binary-lifts the Fenwick tree in O(log P) to find the paragraph containing y.
@@ -703,6 +735,7 @@ func (d *DocLayout) shapeParaLocked(p int) {
 	pl.runeLen = len(paraRunes)
 	pl.shaped = true
 	pl.dirty = false
+	pl.gen = d.nextParaGen()
 	pl.editLayout = nil
 
 	d.totalLineEst += len(lines) - oldEst
@@ -748,6 +781,7 @@ func (d *DocLayout) maybeRealignPara(p int) {
 	if p == 0 {
 		indent = max(d.params.Indent, 0)
 	}
+	shifted := false
 	for i := range pl.lines {
 		line := &pl.lines[i]
 		loOld, hiOld := float32(0), oldBox
@@ -790,9 +824,13 @@ func (d *DocLayout) maybeRealignPara(p int) {
 			}
 			line.edit = nil
 			pl.editLayout = nil
+			shifted = true
 		}
 	}
 	pl.alignedBox = newBox
+	if shifted {
+		pl.gen = d.nextParaGen()
+	}
 }
 
 // ForEachVisibleParagraph ensures paragraphs intersecting [y0, y1) are shaped

@@ -492,6 +492,7 @@ func (d *DocLayout) preShapeParagraphs(todo []int) {
 		pl.runeLen = r.runes
 		pl.shaped = true
 		pl.dirty = false
+		pl.gen = d.nextParaGen()
 		pl.editLayout = nil
 		d.totalLineEst += len(r.lines) - oldEst
 		if r.width > d.width {

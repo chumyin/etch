@@ -627,5 +627,89 @@ func TestDocLayoutParagraphStylerAndDelta(t *testing.T) {
 				t.Fatalf("parallel vs sequential line geometry mismatch at (%d,%d): par=%+v seq=%+v", p, li, lp[li], ls[li])
 			}
 		}
+		if dlPar.ParagraphGen(p) == 0 {
+			t.Fatalf("expected parallel-shaped para %d to have non-zero ParagraphGen", p)
+		}
+	}
+}
+
+func TestDocLayoutParagraphGenAndCachedSize(t *testing.T) {
+	t.Parallel()
+	sys := newSystem()
+	defer sys.CloseEngine()
+
+	var sb strings.Builder
+	for i := range 24 {
+		if i > 0 {
+			sb.WriteByte('\n')
+		}
+		fmt.Fprintf(&sb, "Para %02d: Some mixed 汉字 and Latin prose wrapping cleanly.", i)
+	}
+	src := NewSource(sb.String())
+	dl := NewDocLayout(sys, Params{Style: Style{Size: 15, LineHeight: 1.4}, Width: 360}, src)
+
+	if dl.ParagraphGen(0) != 0 || dl.ParagraphGen(-1) != 0 || dl.ParagraphGen(99) != 0 {
+		t.Fatalf("expected 0 generation before shaping/out-of-range")
+	}
+
+	dl.EnsureWindow(0, 300)
+	gen0 := dl.ParagraphGen(0)
+	gen1 := dl.ParagraphGen(1)
+	gen2 := dl.ParagraphGen(2)
+	if gen0 == 0 || gen1 == 0 || gen2 == 0 {
+		t.Fatalf("expected non-zero visible generations: (%d,%d,%d)", gen0, gen1, gen2)
+	}
+
+	// Edit paragraph 1 and check CachedSize before SyncSource/EnsureWindow.
+	cachedW, cachedH := dl.CachedSize()
+	b1Start, _ := src.ParagraphByteRange(1)
+	src.Edit(b1Start+len("Para 01:"), 0, "\nInserted line")
+	opsBeforeCached := dl.ShapeOps()
+	cw2, ch2 := dl.CachedSize()
+	if cw2 != cachedW || ch2 != cachedH || dl.ShapeOps() != opsBeforeCached {
+		t.Fatalf("CachedSize mutated layout or shaped paragraphs: (%v,%v)->(%v,%v) ops %d->%d", cachedW, cachedH, cw2, ch2, opsBeforeCached, dl.ShapeOps())
+	}
+
+	dl.SyncSource()
+	if dl.ParagraphGen(1) != 0 {
+		t.Fatalf("expected dirty para 1 generation=0 before EnsureWindow, got %d", dl.ParagraphGen(1))
+	}
+	dl.EnsureWindow(0, 300)
+	// Paragraph 0 remained untouched; paragraph 1 (inserted -> became 1 & 2) got new gens; old para 2 became 3 and kept gen2.
+	if dl.ParagraphGen(0) != gen0 {
+		t.Fatalf("unaffected para 0 generation changed: %d -> %d", gen0, dl.ParagraphGen(0))
+	}
+	if dl.ParagraphGen(1) <= gen2 || dl.ParagraphGen(2) <= gen2 {
+		t.Fatalf("expected edited/inserted paras to advance generation beyond %d, got %d, %d", gen2, dl.ParagraphGen(1), dl.ParagraphGen(2))
+	}
+	if dl.ParagraphGen(3) != gen2 {
+		t.Fatalf("expected shifted unchanged para 3 to preserve gen %d, got %d", gen2, dl.ParagraphGen(3))
+	}
+	if _, newH := dl.CachedSize(); newH <= cachedH {
+		t.Fatalf("expected CachedSize height to grow after newline insertion: %v -> %v", cachedH, newH)
+	}
+
+	dl.InvalidateParagraphs(0, 1)
+	if dl.ParagraphGen(0) != 0 {
+		t.Fatalf("expected Invalidated para 0 gen=0, got %d", dl.ParagraphGen(0))
+	}
+	dl.EnsureWindow(0, 300)
+	if dl.ParagraphGen(0) <= gen0 {
+		t.Fatalf("expected re-shaped para 0 to advance gen past %d, got %d", gen0, dl.ParagraphGen(0))
+	}
+
+	prevGen3 := dl.ParagraphGen(3)
+	dl.SetParams(Params{Style: Style{Size: 16, LineHeight: 1.4}, Width: 360})
+	if dl.ParagraphGen(3) != 0 {
+		t.Fatalf("expected SetParams to reset ParagraphGen to 0")
+	}
+	dl.EnsureWindow(0, 300)
+	if dl.ParagraphGen(3) <= prevGen3 {
+		t.Fatalf("expected re-shaped para 3 after SetParams to advance gen past %d, got %d", prevGen3, dl.ParagraphGen(3))
+	}
+
+	dl.SetParagraphStyler(func(int, string) ParagraphStyle { return ParagraphStyle{} })
+	if dl.ParagraphGen(0) != 0 {
+		t.Fatalf("expected SetParagraphStyler to reset ParagraphGen to 0")
 	}
 }
