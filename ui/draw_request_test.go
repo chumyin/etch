@@ -1,6 +1,7 @@
 package ui_test
 
 import (
+	"sync"
 	"testing"
 	"time"
 
@@ -50,4 +51,44 @@ func TestRequestDrawRepaintsTargetWithoutRebuilding(t *testing.T) {
 	if overDraws != o0+1 {
 		t.Fatalf("RequestDraw overDraws = %d -> %d, want +1", o0, overDraws)
 	}
+}
+
+func TestRequestFrameAndRequestDrawAreThreadSafe(t *testing.T) {
+	var overKey ui.NodeKey
+	var view *ui.View
+	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+		view = c.View()
+		ui.Box(c.KeyStr("root")).Fill().Body(func() {
+			over := ui.Box(c.KeyStr("over")).Float().Fill().PassThrough().DrawOver(func(p *paint.Painter, bounds geom.RectF) {
+				p.FillRect(geom.RectF{W: 2, H: 16}, paint.RGBA(0, 0, 0, 1))
+			})
+			overKey = over.Key()
+		})
+	}, uitest.TestViewOptions{Width: 100, Height: 80, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tv.Close()
+	tv.StepFrame(0)
+
+	stop := make(chan struct{})
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+				view.RequestFrame()
+				view.RequestDraw(overKey)
+			}
+		}
+	}()
+	for range 20 {
+		tv.StepFrame(16 * time.Millisecond)
+	}
+	close(stop)
+	wg.Wait()
 }

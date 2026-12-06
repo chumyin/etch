@@ -265,20 +265,31 @@ func (v *View) clearNodeDrawOnHide(id NodeID) {
 }
 
 // RequestDraw schedules a zero-rebuild commit of key's Draw/DrawOver node on the next frame.
+// Safe to call both during a frame pass and from background goroutines.
 func (v *View) RequestDraw(key NodeKey) {
 	if v == nil || v.detached.Load() || key == 0 {
 		return
 	}
-	if v.inFramePass {
-		for _, existing := range v.drawReqKeys {
-			if existing == key {
-				return
-			}
-		}
-		v.drawReqKeys = append(v.drawReqKeys, key)
-		return
+	v.frameReqMu.Lock()
+	inPass := v.inFramePass
+	dst := &v.asyncDrawReqKeys
+	if inPass {
+		dst = &v.drawReqKeys
 	}
-	v.markKeyDrawDirty(key)
+	dup := false
+	for _, existing := range *dst {
+		if existing == key {
+			dup = true
+			break
+		}
+	}
+	if !dup {
+		*dst = append(*dst, key)
+	}
+	v.frameReqMu.Unlock()
+	if !inPass && v.surf != nil {
+		v.surf.MarkDirty(input.DirtyPaint)
+	}
 }
 
 // RequestDraw schedules a zero-rebuild commit of key's Draw/DrawOver node on the next frame.

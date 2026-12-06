@@ -199,10 +199,12 @@ type View struct {
 	sharedPending         []uint64
 	frameSeq              uint64
 	frameNow              time.Duration
+	frameReqMu            sync.Mutex
 	inFramePass           bool
 	nextFrameReq          bool
 	frameReqScopes        []ScopeID
 	drawReqKeys           []NodeKey
+	asyncDrawReqKeys      []NodeKey
 	coldTexts             []coldText
 	freeTexts             []uint32
 	coldTextExtras        []coldTextExtra
@@ -1066,13 +1068,27 @@ func (c *Ctx) ShowDefinition(word string, x, y float64, style text.Style) bool {
 	return c.v.ShowDefinition(word, x, y, style)
 }
 
+func (v *View) enterFramePass() {
+	v.frameReqMu.Lock()
+	v.inFramePass = true
+	v.frameReqMu.Unlock()
+}
+
+func (v *View) exitFramePass() {
+	v.frameReqMu.Lock()
+	v.inFramePass = false
+	v.frameReqMu.Unlock()
+}
+
 // RequestFrame schedules another build/commit frame for the root scope on the next
 // vsync without triggering a rebuild within the current commit pass.
 func (v *View) RequestFrame() {
 	if v == nil || v.detached.Load() {
 		return
 	}
+	v.frameReqMu.Lock()
 	if !v.inFramePass {
+		v.frameReqMu.Unlock()
 		if v.surf != nil {
 			v.surf.MarkScopeDirty(1)
 			v.surf.MarkDirty(input.DirtyTree)
@@ -1081,6 +1097,7 @@ func (v *View) RequestFrame() {
 	}
 	v.nextFrameReq = true
 	v.frameReqScopes = appendUniqueScopeID(v.frameReqScopes, 1)
+	v.frameReqMu.Unlock()
 }
 
 // RequestFrame schedules another build/commit frame for the enclosing scope on the
@@ -1093,15 +1110,19 @@ func (c *Ctx) RequestFrame() {
 	if sc == 0 {
 		sc = 1
 	}
-	if !c.v.inFramePass {
-		if c.v.surf != nil {
-			c.v.surf.MarkScopeDirty(uint32(sc))
-			c.v.surf.MarkDirty(input.DirtyTree)
+	v := c.v
+	v.frameReqMu.Lock()
+	if !v.inFramePass {
+		v.frameReqMu.Unlock()
+		if v.surf != nil {
+			v.surf.MarkScopeDirty(uint32(sc))
+			v.surf.MarkDirty(input.DirtyTree)
 		}
 		return
 	}
-	c.v.nextFrameReq = true
-	c.v.frameReqScopes = appendUniqueScopeID(c.v.frameReqScopes, sc)
+	v.nextFrameReq = true
+	v.frameReqScopes = appendUniqueScopeID(v.frameReqScopes, sc)
+	v.frameReqMu.Unlock()
 }
 
 func packSlotGen(idx, gen uint32) uint64 {

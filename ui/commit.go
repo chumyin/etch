@@ -96,8 +96,9 @@ func (v *View) onCommit(s *engine.Surface, dirty input.DirtyScope) {
 	if v == nil || v.detached.Load() || s == nil || s.Scene() == nil {
 		return
 	}
-	v.inFramePass = true
-	defer func() { v.inFramePass = false }()
+	v.enterFramePass()
+	defer v.exitFramePass()
+	v.drainAsyncDrawRequests()
 	if len(v.activeStateLookNodes) > 0 {
 		v.reclaimSettledStateLooks()
 	}
@@ -233,26 +234,47 @@ func (v *View) finishCommitFrame(dirty input.DirtyScope) {
 	v.flushFrameRequests()
 }
 
-func (v *View) flushFrameRequests() {
-	if len(v.drawReqKeys) > 0 {
-		keys := v.drawReqKeys
-		v.drawReqKeys = v.drawReqKeys[:0]
-		if v.surf != nil && !v.detached.Load() {
-			for _, k := range keys {
-				v.markKeyDrawDirty(k)
-			}
-		}
-	}
-	if !v.nextFrameReq || v.surf == nil || v.detached.Load() {
-		v.nextFrameReq = false
-		v.frameReqScopes = v.frameReqScopes[:0]
+func (v *View) drainAsyncDrawRequests() {
+	v.frameReqMu.Lock()
+	if len(v.asyncDrawReqKeys) == 0 {
+		v.frameReqMu.Unlock()
 		return
 	}
+	keys := v.asyncDrawReqKeys
+	v.asyncDrawReqKeys = nil
+	v.frameReqMu.Unlock()
+	for _, k := range keys {
+		v.markKeyDrawDirty(k)
+	}
+}
+
+func (v *View) flushFrameRequests() {
+	v.frameReqMu.Lock()
+	var drawKeys []NodeKey
+	if len(v.drawReqKeys) > 0 {
+		drawKeys = append([]NodeKey(nil), v.drawReqKeys...)
+		v.drawReqKeys = v.drawReqKeys[:0]
+	}
+	wantTree := v.nextFrameReq
 	v.nextFrameReq = false
-	for _, sc := range v.frameReqScopes {
-		v.surf.MarkScopeDirty(uint32(sc))
+	var scopes []ScopeID
+	if wantTree && len(v.frameReqScopes) > 0 {
+		scopes = append([]ScopeID(nil), v.frameReqScopes...)
 	}
 	v.frameReqScopes = v.frameReqScopes[:0]
+	v.frameReqMu.Unlock()
+
+	if len(drawKeys) > 0 && v.surf != nil && !v.detached.Load() {
+		for _, k := range drawKeys {
+			v.markKeyDrawDirty(k)
+		}
+	}
+	if !wantTree || v.surf == nil || v.detached.Load() {
+		return
+	}
+	for _, sc := range scopes {
+		v.surf.MarkScopeDirty(uint32(sc))
+	}
 	v.surf.MarkDirty(input.DirtyTree)
 }
 
