@@ -89,6 +89,7 @@ func newCtlBridge(h *Host, ctlAddr, upstreamAddr string) (*ctlBridge, error) {
 			ctl.CmdDevMount:     b.handleDevMount,
 			ctl.CmdL1State:      b.handleL1State,
 			ctl.CmdAuditParity:  b.handleAuditParity,
+			ctl.CmdScreenshot:   b.handleScreenshot,
 		},
 		Fallback: b.fallback,
 	})
@@ -151,6 +152,9 @@ func (b *ctlBridge) capabilities() ctl.Capabilities {
 		ExplainPixel:  true,
 		StateVault:    true,
 		L1State:       true,
+		Screenshot:    true,
+		Chain:         true,
+		Rules:         true,
 	}
 }
 

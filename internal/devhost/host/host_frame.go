@@ -116,6 +116,7 @@ func (h *Host) handleFrameReady(sess *clientSession, payload []byte) {
 		}
 		h.appPlanFresh = true
 		h.hasAppFrame.Store(true)
+		h.hostFrameSeq.Add(1)
 		if h.hasPendingReload.Swap(false) || h.overlay.Mode() == OverlayError {
 			h.overlay.SetSynced(time.Duration(h.pendingSyncDur.Swap(0)))
 		}

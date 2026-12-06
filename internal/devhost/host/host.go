@@ -210,6 +210,8 @@ type Host struct {
 	damageScratch       [34]image.Rectangle
 	appPlanFresh        bool
 	hasAppFrame         atomic.Bool
+	hostFrameSeq        atomic.Uint64
+	captureCache        *gpuBackend.CaptureCache
 	needReset           bool
 	firstSent           bool
 	needPresentOnShow   bool
@@ -461,6 +463,10 @@ func (h *Host) shutdownResources() {
 		if h.renderer != nil {
 			h.renderer.Destroy()
 			h.renderer = nil
+		}
+		if h.captureCache != nil {
+			h.captureCache.Close()
+			h.captureCache = nil
 		}
 		if h.win != nil && !h.windowLost.Load() {
 			h.win.Close()
