@@ -17,10 +17,10 @@ import (
 // The surface of a window that shows content Etch draws itself is a
 // GtkDrawingArea: frames drawn in memory are painted with cairo in the
 // draw signal, while native Wayland handles (wl_display and wl_surface)
-// are exposed on SurfaceNative for direct Vulkan presentation. GTK's
-// frame clock paces frames at the refresh rate of the monitor showing the
-// window (paceFrameClock); keys go through a GtkIMContext while a text
-// input has the focus.
+// are exposed on SurfaceNative for direct Vulkan presentation. Vulkan
+// surfaces on Wayland pace against compositor wl_surface.frame callbacks;
+// software/X11 surfaces use GTK's frame clock. Keys go through a
+// GtkIMContext while a text input has the focus.
 //
 // Frames drawn in memory are drawn in the frame clock's update phase, by a
 // tick callback, before GTK paints: the area then asks GTK to repaint what
@@ -74,8 +74,22 @@ var (
 	cbSurfaceFocusIn, cbSurfaceFocusOut, cbSurfaceScale, cbIMCommit ptr
 	cbIMPreedit, cbIMPreeditEnd                                     ptr
 	cbSurfaceUnrealize, cbSurfaceTick, cbSurfaceGesture             ptr
-	cbDrawHidden                                                    ptr
+	cbDrawHidden, cbWLFrameIdle, cbWLFrameDone                      ptr
 	surfaceCursors                                                  = map[driver.Cursor]ptr{}
+
+	wlOnce                         sync.Once
+	wlAvailable                    bool
+	libWaylandClient               ptr
+	wlProxyMarshalArrayConstructor func(proxy ptr, opcode uint32, args *uintptr, iface ptr) ptr
+	wlProxyAddListener             func(proxy ptr, impl *ptr, data ptr) int32
+	wlProxyDestroy                 func(proxy ptr)
+	wlCallbackInterface            ptr
+	wlCallbackListener             [1]ptr
+
+	// Hookable for deterministic unit tests in package linux.
+	wlSurfaceFrameHook func(wlSurf, data ptr) ptr
+	wlDestroyCBHook    func(cb ptr)
+	wlFrameAvailHook   func() bool
 )
 
 func loadSurface() {
@@ -129,6 +143,12 @@ type surface struct {
 	// while it drew one, and ticking that it draws one.
 	tick           uint32
 	again, ticking bool
+	// Native Wayland Vulkan frame-callback pacing (bypasses GTK 3's 60 Hz fallback timer).
+	usedSoftware       bool
+	wlFrameCB          ptr
+	wlFrameIdle        uint32
+	wlFrameDirty       bool
+	wlArmedThisPresent bool
 	// drawn tells that the content's first frame reached the surface
 	// (FirstFrame), and hiddenFrame that the first frame of a window
 	// hidden, which GTK never paints, waits for its idle callback
@@ -248,6 +268,7 @@ func (w *window) contentWindow() ptr {
 func (s *surface) destroy() {
 	s.cancelPendingDrop()
 	s.CancelDataDrag()
+	s.cancelWLFrame()
 	if s.lastPointer != 0 {
 		gdkEventFree(s.lastPointer)
 		s.lastPointer = 0
@@ -340,6 +361,13 @@ func (s *surface) RequestFrame(_ driver.FrameUrgency) {
 	if s.w.closed {
 		return
 	}
+	if s.w.IsVisible() && s.useWaylandFrame() {
+		s.wlFrameDirty = true
+		if s.wlFrameCB == 0 {
+			s.scheduleWLFrameIdle()
+		}
+		return
+	}
 	s.again = true
 	if s.tick == 0 {
 		s.tick = gtkWidgetAddTickCallback(s.area, cbSurfaceTick, ptr(s.w.id), 0)
@@ -392,10 +420,164 @@ func (s *surface) frameEvent(paced bool, ts, targetPresent, refreshPeriod time.D
 func (s *surface) FirstFrame() { s.drawn = true }
 
 var (
-	_ driver.RenderHost = (*surface)(nil)
-	_ driver.Surface    = (*surface)(nil)
-	_ driver.DamageHost = (*surface)(nil)
+	_ driver.RenderHost      = (*surface)(nil)
+	_ driver.Surface         = (*surface)(nil)
+	_ driver.DamageHost      = (*surface)(nil)
+	_ driver.PresentNotifier = (*surface)(nil)
 )
+
+const (
+	wlSurfaceFrameOpcode = 3
+	gPriorityRedraw      = 120
+)
+
+func loadWaylandFrame() bool {
+	if wlFrameAvailHook != nil {
+		return wlFrameAvailHook()
+	}
+	wlOnce.Do(func() {
+		lib, err := open("libwayland-client.so.0")
+		if err != nil {
+			return
+		}
+		libWaylandClient = lib
+		if !bind(lib, &wlProxyMarshalArrayConstructor, "wl_proxy_marshal_array_constructor") ||
+			!bind(lib, &wlProxyAddListener, "wl_proxy_add_listener") ||
+			!bind(lib, &wlProxyDestroy, "wl_proxy_destroy") {
+			return
+		}
+		iface, err := purego.Dlsym(lib, "wl_callback_interface")
+		if err != nil || iface == 0 {
+			return
+		}
+		wlCallbackInterface = iface
+		if cbWLFrameDone != 0 {
+			wlCallbackListener[0] = cbWLFrameDone
+			wlAvailable = true
+		}
+	})
+	return wlAvailable
+}
+
+func createWLFrameCB(wlSurf, data ptr) ptr {
+	if wlSurfaceFrameHook != nil {
+		return wlSurfaceFrameHook(wlSurf, data)
+	}
+	if !loadWaylandFrame() || wlSurf == 0 {
+		return 0
+	}
+	var arg uintptr
+	cb := wlProxyMarshalArrayConstructor(wlSurf, wlSurfaceFrameOpcode, &arg, wlCallbackInterface)
+	if cb == 0 {
+		return 0
+	}
+	if wlProxyAddListener(cb, &wlCallbackListener[0], data) != 0 {
+		wlProxyDestroy(cb)
+		return 0
+	}
+	return cb
+}
+
+func destroyWLFrameCB(cb ptr) {
+	if cb == 0 {
+		return
+	}
+	if wlDestroyCBHook != nil {
+		wlDestroyCBHook(cb)
+		return
+	}
+	if wlProxyDestroy != nil {
+		wlProxyDestroy(cb)
+	}
+}
+
+func (s *surface) waylandSurfaceHandle() ptr {
+	if s == nil || s.w == nil || s.w.b == nil || s.w.closed {
+		return 0
+	}
+	b := s.w.b
+	if b.waylandDisplay == 0 || b.waylandSurface == nil {
+		return 0
+	}
+	if gw := gtkWidgetGetWindow(s.w.win); gw != 0 {
+		return b.waylandSurface(gw)
+	}
+	return 0
+}
+
+func (s *surface) useWaylandFrame() bool {
+	return s != nil && !s.usedSoftware && s.waylandSurfaceHandle() != 0 && loadWaylandFrame()
+}
+
+func (s *surface) scheduleWLFrameIdle() {
+	if s.wlFrameIdle == 0 && !s.w.closed {
+		s.wlFrameIdle = gIdleAddFull(gPriorityRedraw, cbWLFrameIdle, ptr(s.w.id), 0)
+	}
+}
+
+func (s *surface) cancelWLFrameCB() {
+	if s.wlFrameCB != 0 {
+		cb := s.wlFrameCB
+		s.wlFrameCB = 0
+		destroyWLFrameCB(cb)
+	}
+}
+
+func (s *surface) cancelWLFrame() {
+	s.cancelWLFrameCB()
+	if s.wlFrameIdle != 0 && gSourceRemove != nil {
+		id := s.wlFrameIdle
+		s.wlFrameIdle = 0
+		gSourceRemove(id)
+	}
+	s.wlFrameDirty = false
+	s.wlArmedThisPresent = false
+}
+
+// WillPresent arms a Wayland wl_surface.frame callback before Vulkan commits
+// the surface, so frame pacing tracks the actual compositor refresh rate.
+func (s *surface) WillPresent() {
+	s.wlArmedThisPresent = false
+	if s.wlFrameCB != 0 || !s.useWaylandFrame() {
+		return
+	}
+	wlSurf := s.waylandSurfaceHandle()
+	if wlSurf == 0 {
+		return
+	}
+	if cb := createWLFrameCB(wlSurf, ptr(s.w.id)); cb != 0 {
+		s.wlFrameCB = cb
+		s.wlArmedThisPresent = true
+	}
+}
+
+// DidPresent cancels a newly armed Wayland callback if the present failed.
+func (s *surface) DidPresent(committed bool) {
+	if !committed && s.wlArmedThisPresent {
+		s.cancelWLFrameCB()
+	}
+	s.wlArmedThisPresent = false
+}
+
+func (s *surface) onWLFrameDone(cb ptr) {
+	destroyWLFrameCB(cb)
+	if s == nil || s.wlFrameCB != cb {
+		return
+	}
+	s.wlFrameCB = 0
+	if s.wlFrameDirty && s.w != nil && !s.w.closed && s.w.IsVisible() {
+		s.scheduleWLFrameIdle()
+	}
+}
+
+func (s *surface) onWLFrameIdle() {
+	s.wlFrameIdle = 0
+	if s.w == nil || s.w.closed || !s.w.IsVisible() || !s.wlFrameDirty || s.wlFrameCB != 0 {
+		return
+	}
+	s.wlFrameDirty = false
+	s.send(s.frameEvent(true, driver.MonotonicNow(), 0, 0))
+}
 
 // drawHidden draws the content's first frame in a window hidden, which GTK
 // neither paints nor ticks the frame clock of: the window is then ready to
@@ -424,6 +606,7 @@ func (s *surface) drawing() bool { return s.ticking || s.cr != 0 }
 // repaints what changed; in the draw signal, it is painted whole, and what
 // it changed outside GTK's clip is repainted in the next frame.
 func (s *surface) PresentDamage(pix []byte, stride, width, height int, damage []image.Rectangle) {
+	s.usedSoftware = true
 	scale := max(int(gtkWidgetGetScaleFactor(s.area)), 1)
 	// GTK takes the area to repaint in the coordinates of the widget's
 	// GdkWindow: when the widget has none of its own, its parent's starts
@@ -486,6 +669,7 @@ func (s *surface) refreshMilliHz() int32 {
 }
 
 func (s *surface) PresentPixels(pix []byte, stride, width, height int) {
+	s.usedSoftware = true
 	if s.cr == 0 {
 		// Frames are drawn in the draw signal; outside of it, ask for one.
 		s.queueDraw()
@@ -1051,6 +1235,19 @@ func initSurfaceCallbacks() {
 		}
 		return 0 // G_SOURCE_REMOVE
 	})
+	cbWLFrameIdle = purego.NewCallback(func(data ptr) int32 {
+		if s := b().surfaceOf(data); s != nil {
+			s.onWLFrameIdle()
+		}
+		return 0 // G_SOURCE_REMOVE
+	})
+	cbWLFrameDone = purego.NewCallback(func(data, cb ptr, _ uint32) {
+		if s := b().surfaceOf(data); s != nil {
+			s.onWLFrameDone(cb)
+		} else {
+			destroyWLFrameCB(cb)
+		}
+	})
 	cbSurfaceSize = purego.NewCallback(func(widget, allocation, data ptr) {
 		if s := b().surfaceOf(data); s != nil {
 			s.send(driver.SurfaceEvent{Kind: driver.SurfaceResize})
@@ -1066,6 +1263,7 @@ func initSurfaceCallbacks() {
 	// has them: fcitx5's disconnects from it.
 	cbSurfaceUnrealize = purego.NewCallback(func(widget, data ptr) {
 		if s := b().surfaceOf(data); s != nil {
+			s.cancelWLFrame()
 			s.hadNative = false
 			s.lastNative = driver.SurfaceNative{}
 			s.scrolling = false

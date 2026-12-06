@@ -142,6 +142,7 @@ var (
 	gSetPrgname                    func(name *byte)
 	gGetPrgname                    func() ptr
 	gIdleAddFull                   func(priority int32, fn ptr, data ptr, notify ptr) uint32
+	gSourceRemove                  func(id uint32) bool
 	gTimeoutAdd                    func(ms uint32, fn ptr, data ptr) uint32
 	gMainContextIteration          func(ctx ptr, mayBlock bool) bool
 	gMainContextWakeup             func(ctx ptr)
@@ -488,6 +489,7 @@ func load() error {
 	mustBind(g, &gSetPrgname, "g_set_prgname")
 	mustBind(g, &gGetPrgname, "g_get_prgname")
 	mustBind(g, &gIdleAddFull, "g_idle_add_full")
+	mustBind(g, &gSourceRemove, "g_source_remove")
 	mustBind(g, &gTimeoutAdd, "g_timeout_add")
 	mustBind(g, &gMainContextIteration, "g_main_context_iteration")
 	mustBind(g, &gMainContextWakeup, "g_main_context_wakeup")

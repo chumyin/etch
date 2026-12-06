@@ -80,6 +80,13 @@ type DamageHost interface {
 	PresentDamage(pix []byte, stride, width, height int, damage []image.Rectangle)
 }
 
+// PresentNotifier is an optional RenderHost extension notified around a
+// native GPU backend's presentation commit to the OS surface.
+type PresentNotifier interface {
+	WillPresent()
+	DidPresent(committed bool)
+}
+
 // RendererProvider is an optional RenderHost extension implemented by hosts
 // that supply or decorate their own gpu.Renderer (e.g. tracing, recording,
 // or remote compositor hosts).

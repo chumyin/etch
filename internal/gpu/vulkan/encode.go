@@ -654,6 +654,13 @@ func (r *Renderer) Present() error {
 	if res := vkCall3(r.dev.dp.resetFences, r.dev.dev, 1, uintptr(unsafe.Pointer(&r.inFlightFences[slot]))); res != vkSuccess {
 		return r.dev.vkErr("vkResetFences", res)
 	}
+	var notifier driver.PresentNotifier
+	if !r.isOffscreen && r.hasAcquired {
+		if pn, ok := r.host.(driver.PresentNotifier); ok {
+			notifier = pn
+			notifier.WillPresent()
+		}
+	}
 	r.dev.queueMu.Lock()
 	subRes := vkCall4(r.dev.dp.queueSubmit, r.dev.queue, 1, uintptr(unsafe.Pointer(&r.siScratch)), uintptr(fence))
 	if subRes == vkSuccess {
@@ -694,6 +701,9 @@ func (r *Renderer) Present() error {
 		runtime.KeepAlive(r)
 	}
 	r.dev.queueMu.Unlock()
+	if notifier != nil {
+		notifier.DidPresent(subRes == vkSuccess && presRes >= 0)
+	}
 	if subRes != vkSuccess {
 		return r.dev.vkErr("vkQueueSubmit", subRes)
 	}
