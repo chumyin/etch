@@ -17,7 +17,17 @@ func (h Handle) Apply(s Style) Handle {
 		h = h.H(s.h)
 	}
 	if m&stylePad != 0 {
-		h = h.Pad(s.pad)
+		if m&stylePadLogical != 0 {
+			h = h.PadLogical(s.pad)
+		} else {
+			h = h.Pad(s.pad)
+		}
+	}
+	if m&stylePadStart != 0 {
+		h = h.PadStart(s.pad.Left)
+	}
+	if m&stylePadEnd != 0 {
+		h = h.PadEnd(s.pad.Right)
 	}
 	if m&styleGap != 0 {
 		h = h.RowColGap(s.gapY, s.gapX)

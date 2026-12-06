@@ -245,3 +245,64 @@ func TestScrollAreaBothAxesHorizontalThumbDrag(t *testing.T) {
 	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 83.33, Y: 195})
 	tv.StepFrame(16 * time.Millisecond)
 }
+
+func TestScrollAreaRTLSidePlacement(t *testing.T) {
+	t.Parallel()
+	scroll := ui.NewScrollState()
+
+	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+		pane.ScrollArea(c.KeyStr("sa-rtl"), scroll, func(c *ui.Ctx) {
+			ui.Box(c).Size(ui.Px(600), ui.Px(600)).Bg(ui.Hex(0x1E293B))
+		}, pane.ScrollAreaOpts{
+			Axes:          ui.ScrollBoth,
+			Dir:           ui.DirRTL,
+			MinThumbSize:  24,
+			ScrollbarSize: 10,
+			RenderVBar: func(c *ui.Ctx, bar pane.ScrollbarParts) {
+				bar.Track.Bg(ui.Hex(0x334155))
+				bar.Thumb.Bg(ui.Hex(0x94A3B8))
+			},
+			RenderHBar: func(c *ui.Ctx, bar pane.ScrollbarParts) {
+				bar.Track.Bg(ui.Hex(0x334155))
+				bar.Thumb.Bg(ui.Hex(0x94A3B8))
+			},
+		}).Size(ui.Px(200), ui.Px(200))
+	}, uitest.TestViewOptions{Width: 200, Height: 200, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatalf("NewTestView: %v", err)
+	}
+	defer tv.Close()
+	tv.StepFrame(0)
+
+	// In RTL, clicking the right edge (x=195, y=10) does NOT hit the vertical bar (it is on the left).
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 195, Y: 10, Clicks: 1})
+	tv.StepFrame(16 * time.Millisecond)
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 195, Y: 80})
+	tv.StepFrame(16 * time.Millisecond)
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 195, Y: 80})
+	tv.StepFrame(16 * time.Millisecond)
+	_, sy := scroll.Offset()
+	assertNear32(t, "right edge does not scroll in RTL", sy, 0, 0.5)
+
+	// Drag vertical thumb on the LEFT edge (x=5, y=20) down by half travel (~63.33px) -> scroll Y ~ 200.
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 5, Y: 20})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 5, Y: 20, Clicks: 1})
+	tv.StepFrame(16 * time.Millisecond)
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 5, Y: 83.33})
+	tv.StepFrame(16 * time.Millisecond)
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 5, Y: 83.33})
+	tv.StepFrame(16 * time.Millisecond)
+	_, sy = scroll.Offset()
+	assertNear32(t, "left vertical bar scrolls Y in RTL", sy, 200, 2.5)
+
+	// Horizontal track starts at x=10 in RTL (leaving [0,10) corner gap). Drag from x=30 right by 63.33 -> scroll X ~ 200.
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 30, Y: 195})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 30, Y: 195, Clicks: 1})
+	tv.StepFrame(16 * time.Millisecond)
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 93.33, Y: 195})
+	tv.StepFrame(16 * time.Millisecond)
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 93.33, Y: 195})
+	tv.StepFrame(16 * time.Millisecond)
+	sx, _ := scroll.Offset()
+	assertNear32(t, "horizontal bar right of left corner gap scrolls X in RTL", sx, 200, 2.5)
+}

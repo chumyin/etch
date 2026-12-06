@@ -617,6 +617,9 @@ const (
 	styleBgBrush
 	styleFilters
 	styleBackdropFilters
+	stylePadLogical
+	stylePadStart
+	stylePadEnd
 )
 
 // Style is a reusable value bundle of node visual and layout properties applied
@@ -677,9 +680,38 @@ func (s Style) MaxSize(w, h Size) Style {
 }
 func (s Style) Aspect(ratio float32) Style    { s.mask |= styleAspect; s.aspect = ratio; return s }
 func (s Style) Shrink(weight float32) Style   { s.mask |= styleShrink; s.shrink = weight; return s }
-func (s Style) Pad(e Edge) Style              { s.mask |= stylePad; s.pad = e; return s }
-func (s Style) PadAll(dp float32) Style       { return s.Pad(PadAll(dp)) }
-func (s Style) PadXY(x, y float32) Style      { return s.Pad(PadXY(x, y)) }
+func (s Style) Pad(e Edge) Style {
+	s.mask |= stylePad
+	s.mask &^= stylePadLogical | stylePadStart | stylePadEnd
+	s.pad = e
+	return s
+}
+
+// PadLogical sets direction-relative padding where e.Left is start and
+// e.Right is end, automatically mirroring in RTL layout direction.
+func (s Style) PadLogical(e Edge) Style {
+	s.mask |= stylePad | stylePadLogical
+	s.mask &^= stylePadStart | stylePadEnd
+	s.pad = e
+	return s
+}
+
+// PadStart sets logical start padding (left in LTR, right in RTL).
+func (s Style) PadStart(dp float32) Style {
+	s.mask |= stylePadStart
+	s.pad.Left = dp
+	return s
+}
+
+// PadEnd sets logical end padding (right in LTR, left in RTL).
+func (s Style) PadEnd(dp float32) Style {
+	s.mask |= stylePadEnd
+	s.pad.Right = dp
+	return s
+}
+
+func (s Style) PadAll(dp float32) Style  { return s.Pad(PadAll(dp)) }
+func (s Style) PadXY(x, y float32) Style { return s.Pad(PadXY(x, y)) }
 func (s Style) Justify(a Align) Style         { s.mask |= styleJustify; s.justify = a; return s }
 func (s Style) AlignSelf(a Align) Style       { s.mask |= styleAlignSelf; s.alignSelf = a; return s }
 func (s Style) AlignContent(a Align) Style    { s.mask |= styleAlignContent; s.alignContent = a; return s }
@@ -820,6 +852,23 @@ func (s Style) Merge(over Style) Style {
 	}
 	if m&stylePad != 0 {
 		s.pad = over.pad
+		if m&stylePadLogical != 0 {
+			s.mask |= stylePadLogical
+		} else {
+			s.mask &^= stylePadLogical
+		}
+		if m&stylePadStart == 0 {
+			s.mask &^= stylePadStart
+		}
+		if m&stylePadEnd == 0 {
+			s.mask &^= stylePadEnd
+		}
+	}
+	if m&stylePadStart != 0 {
+		s.pad.Left = over.pad.Left
+	}
+	if m&stylePadEnd != 0 {
+		s.pad.Right = over.pad.Right
 	}
 	if m&styleGap != 0 {
 		s.gapX, s.gapY = over.gapX, over.gapY

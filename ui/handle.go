@@ -262,7 +262,45 @@ func (h Handle) H(hSize Size) Handle {
 func (h Handle) Pad(edge Edge) Handle {
 	if h.id != 0 {
 		v := h.c.v
-		v.allocColdLayout(&v.nodes[h.id]).pad = edge
+		cl := v.allocColdLayout(&v.nodes[h.id])
+		cl.pad = edge
+		if cl.extraIdx != 0 {
+			v.coldLayoutExtras[cl.extraIdx].flags &^= extraFlagLogicalPad
+		}
+	}
+	return h
+}
+
+// PadLogical sets direction-relative padding where edge.Left is start and
+// edge.Right is end, automatically mirroring in RTL layout direction.
+func (h Handle) PadLogical(edge Edge) Handle {
+	if h.id != 0 {
+		v := h.c.v
+		cl := v.allocColdLayout(&v.nodes[h.id])
+		cl.pad = edge
+		v.allocColdLayoutExtra(cl).flags |= extraFlagLogicalPad
+	}
+	return h
+}
+
+// PadStart sets logical start padding (left in LTR, right in RTL).
+func (h Handle) PadStart(dp float32) Handle {
+	if h.id != 0 {
+		v := h.c.v
+		cl := v.allocColdLayout(&v.nodes[h.id])
+		cl.pad.Left = dp
+		v.allocColdLayoutExtra(cl).flags |= extraFlagLogicalPad
+	}
+	return h
+}
+
+// PadEnd sets logical end padding (right in LTR, left in RTL).
+func (h Handle) PadEnd(dp float32) Handle {
+	if h.id != 0 {
+		v := h.c.v
+		cl := v.allocColdLayout(&v.nodes[h.id])
+		cl.pad.Right = dp
+		v.allocColdLayoutExtra(cl).flags |= extraFlagLogicalPad
 	}
 	return h
 }

@@ -32,6 +32,7 @@ type ScrollbarParts struct {
 // ScrollAreaOpts configures a headless ScrollArea viewport and optional custom scrollbars.
 type ScrollAreaOpts struct {
 	Axes          ui.ScrollAxes
+	Dir           ui.Dir
 	MinThumbSize  float32
 	ScrollbarSize float32
 	Label         string
@@ -94,6 +95,11 @@ func ScrollArea(
 	var o ScrollAreaOpts
 	if len(opts) > 0 {
 		o = opts[0]
+	}
+	isRTL := c.Env().RightToLeft
+	if o.Dir != ui.DirAuto {
+		root = root.Dir(o.Dir)
+		isRTL = o.Dir == ui.DirRTL
 	}
 	axes := o.Axes
 	if axes == ui.ScrollNone {
@@ -267,10 +273,14 @@ func ScrollArea(
 						Float().
 						InsetTop(0).
 						InsetBottom(bottomGap).
-						InsetRight(0).
 						W(ui.Px(barSize)).
 						PreserveFocus().
 						Cursor(input.CursorDefault)
+					if isRTL {
+						vTrack = vTrack.InsetLeft(0)
+					} else {
+						vTrack = vTrack.InsetRight(0)
+					}
 					if !vVisible {
 						vTrack = vTrack.Collapsed()
 					} else {
@@ -395,12 +405,15 @@ func ScrollArea(
 
 					hTrack := ui.Box(c).
 						Float().
-						InsetLeft(0).
-						InsetRight(rightGap).
 						InsetBottom(0).
 						H(ui.Px(barSize)).
 						PreserveFocus().
 						Cursor(input.CursorDefault)
+					if isRTL {
+						hTrack = hTrack.InsetLeft(rightGap).InsetRight(0)
+					} else {
+						hTrack = hTrack.InsetLeft(0).InsetRight(rightGap)
+					}
 					if !hVisible {
 						hTrack = hTrack.Collapsed()
 					} else {

@@ -124,7 +124,7 @@ func (v *View) layoutFloats(parent NodeID, parentW, parentH float32, rtl bool) {
 	}
 }
 
-func computeAnchorWorldPos(side AnchorSide, align AnchorAlign, tx, ty, tw, th, aw, ah, off, crossOff float32) (wx, wy float32) {
+func computeAnchorWorldPos(side AnchorSide, align AnchorAlign, tx, ty, tw, th, aw, ah, off, crossOff float32, rtl bool) (wx, wy float32) {
 	switch side {
 	case AnchorTop:
 		wy = ty - ah - off
@@ -146,13 +146,24 @@ func computeAnchorWorldPos(side AnchorSide, align AnchorAlign, tx, ty, tw, th, a
 			wy = ty + crossOff
 		}
 	} else {
-		switch align {
+		effAlign := align
+		effCross := crossOff
+		if rtl {
+			effCross = -crossOff
+			switch align {
+			case AnchorStart:
+				effAlign = AnchorEnd
+			case AnchorEnd:
+				effAlign = AnchorStart
+			}
+		}
+		switch effAlign {
 		case AnchorCenter:
-			wx = tx + (tw-aw)*0.5 + crossOff
+			wx = tx + (tw-aw)*0.5 + effCross
 		case AnchorEnd:
-			wx = tx + tw - aw + crossOff
+			wx = tx + tw - aw + effCross
 		default:
-			wx = tx + crossOff
+			wx = tx + effCross
 		}
 	}
 	return wx, wy
@@ -212,13 +223,17 @@ func (v *View) resolveAnchors(vpW, vpH float32) {
 		tw, th := v.nodes[tid].rect[2], v.nodes[tid].rect[3]
 		aw, ah := v.nodes[aid].rect[2], v.nodes[aid].rect[3]
 
-		wx, wy := computeAnchorWorldPos(anc.side, anc.align, tx, ty, tw, th, aw, ah, anc.offset, anc.crossOffset)
+		rtl := v.effectiveDir(aid) == DirRTL
+		if !rtl && v.nodes[aid].dir() == DirAuto && v.isPortalNode(aid) {
+			rtl = v.effectiveDir(tid) == DirRTL
+		}
+		wx, wy := computeAnchorWorldPos(anc.side, anc.align, tx, ty, tw, th, aw, ah, anc.offset, anc.crossOffset, rtl)
 		m := max(anc.margin, 0)
 		if anc.flags&anchorFlagNoFlip == 0 {
 			over := anchorAxisOverflow(anc.side, wx, wy, aw, ah, m, vpW, vpH)
 			if over > 0 {
 				opp := oppositeAnchorSide(anc.side)
-				ox, oy := computeAnchorWorldPos(opp, anc.align, tx, ty, tw, th, aw, ah, anc.offset, anc.crossOffset)
+				ox, oy := computeAnchorWorldPos(opp, anc.align, tx, ty, tw, th, aw, ah, anc.offset, anc.crossOffset, rtl)
 				if anchorAxisOverflow(opp, ox, oy, aw, ah, m, vpW, vpH) < over {
 					wx, wy = ox, oy
 				}
