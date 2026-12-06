@@ -306,6 +306,7 @@ func (r *Renderer) Caps() gpu.Caps {
 		ExternalTexture:   true,
 		ExternalYCbCr:     true,
 		SubtreeExport:     true,
+		CustomShaders:     true,
 		MaxTextureSize:    max(int(r.dev.pdProps.Limits.MaxImageDimension2D), 8192),
 		MaxInFlight:       maxInFlight,
 		HardwareMSAA:      1,

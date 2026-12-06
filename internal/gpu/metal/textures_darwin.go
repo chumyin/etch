@@ -74,6 +74,7 @@ type stagedUploadStore struct {
 	images     map[uint16]gpuImageTex
 	extImages  map[uint16]gpuExtTex
 	whiteTex   id
+	zeroTex    id
 
 	lastEvictEpoch    uint64
 	lastExtEvictEpoch uint64
@@ -185,6 +186,8 @@ func (s *stagedUploadStore) destroy() {
 	}
 	releaseObj(s.whiteTex)
 	s.whiteTex = 0
+	releaseObj(s.zeroTex)
+	s.zeroTex = 0
 }
 
 // resetSession drops session-scoped atlas pages and cached image textures after
@@ -293,6 +296,53 @@ func (s *stagedUploadStore) ensureWhiteTex() id {
 		mtlOrigin{},
 	)
 	s.whiteTex = tex
+	return tex
+}
+
+func (s *stagedUploadStore) ensureZeroTex() id {
+	if s.zeroTex != 0 {
+		return s.zeroTex
+	}
+	runtime.LockOSThread()
+	pool := poolPush()
+	defer runtime.UnlockOSThread()
+	defer poolPop(pool)
+
+	if s.useSharedTextures {
+		tex := createSharedTexture2D(s.mtlDev, mtlPixelFormatRGBA8Unorm, 1, 1, mtlTextureUsageShaderRead)
+		if tex == 0 {
+			return 0
+		}
+		var zero [4]byte
+		texReplaceRegion(tex, mtlRegion{Size: mtlSize{W: 1, H: 1, D: 1}}, 0, unsafe.Pointer(&zero[0]), 4)
+		runtime.KeepAlive(&zero)
+		s.zeroTex = tex
+		return tex
+	}
+
+	tex := createPrivateTexture2D(s.mtlDev, mtlPixelFormatRGBA8Unorm, 1, 1, mtlTextureUsageShaderRead)
+	if tex == 0 {
+		return 0
+	}
+	buf, ptr, off := s.allocStage(4)
+	if ptr == nil {
+		releaseObj(tex)
+		return 0
+	}
+	*(*uint32)(ptr) = 0
+	blit := s.ensureBlit()
+	if blit == 0 {
+		releaseObj(tex)
+		return 0
+	}
+	blitCopyBufferToTexture(
+		blit,
+		buf, off, 4, 4,
+		mtlSize{W: 1, H: 1, D: 1},
+		tex, 0, 0,
+		mtlOrigin{},
+	)
+	s.zeroTex = tex
 	return tex
 }
 

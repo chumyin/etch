@@ -101,8 +101,11 @@ type Device struct {
 
 	// Lock-free fast-path PSO lookup: [colorFmtSlot][clipSpec][stencilMode][depthMode][psoKind].
 	psoFast [3][2][3][4][psoKindCount]atomic.Uintptr
-	psoMu   sync.RWMutex
-	psos    map[psoKey]vkPipeline
+	psoMu       sync.RWMutex
+	psos        map[psoKey]vkPipeline
+	customPSOMu sync.Mutex
+	customPSOs  map[customPSOKey]vkPipeline
+	vsCustomMod vkShaderModule
 
 	closed atomic.Bool
 	lost   atomic.Bool
@@ -627,6 +630,7 @@ func (d *Device) closeInternal(detachShared bool) {
 		}
 	}
 	d.psoMu.Unlock()
+	d.releaseCustomPSOs()
 
 	for _, mod := range d.shaders {
 		if mod != 0 {

@@ -213,7 +213,7 @@ func (r *Renderer) RenderOverlay(plan *scene.FramePlan, res gpu.Resources) (gpu.
 		rootTV := r.rootTargetView()
 		err = r.bindTargetView(&rootTV, needStencil && rootTV.dsv != 0, &st)
 		if err == nil {
-			err = r.encodeBatches(plan, scale, fullRect, &rootTV, plan.Batches, &st, &stats)
+			err = r.encodeBatches(plan, res, scale, fullRect, &rootTV, plan.Batches, &st, &stats)
 		}
 		if rootTV.stencilCleared && rootTV.dsv != 0 && r.dev.d3dCtx1 != 0 {
 			comCall1(r.dev.d3dCtx1, vtblID3D11DeviceContext1DiscardView, rootTV.dsv)

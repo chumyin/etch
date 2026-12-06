@@ -26,6 +26,7 @@ type vkUploadStore struct {
 	images              map[uint16]*vkTex
 	extImages           map[uint16]*vkExtTex
 	whiteTex            vkTex
+	zeroTex             vkTex
 	lastImageEvictEpoch uint64
 	lastExtEvictEpoch   uint64
 	deferred            [maxInFlight][]vkTex
@@ -558,6 +559,51 @@ func (s *vkUploadStore) ensureWhiteTex() vkDescriptorSet {
 	s.uploadedBytes++
 	s.stagedCopies++
 	return s.whiteTex.descSet
+}
+
+func (s *vkUploadStore) ensureZeroTex() vkDescriptorSet {
+	if s.zeroTex.img != 0 {
+		return s.zeroTex.descSet
+	}
+	cmd := s.ensureActiveCmd()
+	if cmd == 0 {
+		return 0
+	}
+	nt, ok := s.d.createTexture2D(1, 1, vkFormatR8G8B8A8Unorm,
+		vkImageUsageSampledBit|vkImageUsageTransferDstBit)
+	if !ok {
+		return 0
+	}
+	stBuf, stOff, stPtr, ok := s.allocStaging(4)
+	if !ok {
+		s.d.destroyTexture(&nt)
+		return 0
+	}
+	*(*uint32)(stPtr) = 0
+	if s.copyCount > 0 {
+		s.flushCopyRegions()
+	}
+	cmdTransitionImage(s.d, cmd, &s.barScratch, nt.img, vkImageAspectColorBit,
+		vkImageLayoutUndefined, vkImageLayoutTransferDstOptimal,
+		0, vkAccessTransferWriteBit,
+		vkPipelineStageTopOfPipeBit, vkPipelineStageTransferBit)
+	nt.layout = vkImageLayoutTransferDstOptimal
+	nt.bpp = 4
+	nt.descSet = s.allocTexDescriptor(nt.view)
+	s.zeroTex = nt
+	s.queueCopyRegion(stBuf, &s.zeroTex, vkBufferImageCopy{
+		BufferOffset:      stOff,
+		BufferRowLength:   1,
+		BufferImageHeight: 1,
+		ImageSubresource: vkImageSubresourceLayers{
+			AspectMask: vkImageAspectColorBit,
+			LayerCount: 1,
+		},
+		ImageExtent: vkExtent3D{Width: 1, Height: 1, Depth: 1},
+	})
+	s.uploadedBytes += 4
+	s.stagedCopies++
+	return s.zeroTex.descSet
 }
 
 func (s *vkUploadStore) EnsurePage(kind scene.AtlasKind, page atlas.PageID, w, h, bpp int, gen uint64) {
@@ -1356,6 +1402,8 @@ func (s *vkUploadStore) destroy() {
 	}
 	s.d.destroyTexture(&s.whiteTex)
 	s.whiteTex = vkTex{}
+	s.d.destroyTexture(&s.zeroTex)
+	s.zeroTex = vkTex{}
 	s.freeDescSets = nil
 	for i := range maxInFlight {
 		s.deferredDescSets[i] = nil

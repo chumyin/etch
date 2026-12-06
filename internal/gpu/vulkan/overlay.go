@@ -192,6 +192,7 @@ func (r *Renderer) RenderOverlay(plan *scene.FramePlan, res gpu.Resources) (gpu.
 	r.store = ov.store
 	ov.store.beginUploads(cmd, slotIdx)
 	ov.store.ensureWhiteTex()
+	ov.store.ensureZeroTex()
 	ov.atlasSync.Sync(res, ov.store)
 	r.syncPlanImages(plan, res, frame)
 	ov.store.endUploads()

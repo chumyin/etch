@@ -43,6 +43,7 @@ type Device struct {
 	vsQuad        uintptr
 	vsSDF         uintptr
 	vsFullscreen  uintptr
+	vsCustom      uintptr
 	primIdxLayout uintptr
 
 	psSDF               uintptr
@@ -64,8 +65,12 @@ type Device struct {
 
 	blendPremul       uintptr
 	blendSubpixel     uintptr
+	blendAdd          uintptr
 	blendDisabled     uintptr
 	blendNoColorWrite uintptr
+
+	customPSMu sync.Mutex
+	customPSs  map[customPSKey]uintptr
 
 	dssDisabled     uintptr
 	dssStencilWrite uintptr
@@ -333,6 +338,7 @@ func (d *Device) Close() {
 		&d.vsQuad,
 		&d.vsSDF,
 		&d.vsFullscreen,
+		&d.vsCustom,
 		&d.primIdxLayout,
 		&d.psSDF,
 		&d.psSDFRich,
@@ -352,6 +358,7 @@ func (d *Device) Close() {
 		&d.psStencilWrite,
 		&d.blendPremul,
 		&d.blendSubpixel,
+		&d.blendAdd,
 		&d.blendDisabled,
 		&d.blendNoColorWrite,
 		&d.dssDisabled,
@@ -369,6 +376,7 @@ func (d *Device) Close() {
 		comRelease(*p)
 		*p = 0
 	}
+	d.releaseCustomPSs()
 	core := d.core
 	d.core = nil
 	if core == nil {
@@ -396,6 +404,7 @@ func (d *Device) compileShaders() error {
 		{&d.vsQuad, "vs_quad"},
 		{&d.vsSDF, "vs_sdf"},
 		{&d.vsFullscreen, "vs_fullscreen"},
+		{&d.vsCustom, "vs_custom"},
 	}
 	for _, spec := range vsSpecs {
 		bc, err := d3dCompile(shaderSource, spec.entry, "vs_5_0")
@@ -496,6 +505,9 @@ func (d *Device) createStates() error {
 	if d.blendSubpixel, err = d.createBlendState(true, true, d3d11ColorWriteEnableAll); err != nil {
 		return err
 	}
+	if d.blendAdd, err = d.createAddBlendState(); err != nil {
+		return err
+	}
 	if d.blendDisabled, err = d.createBlendState(false, false, d3d11ColorWriteEnableAll); err != nil {
 		return err
 	}
@@ -576,6 +588,28 @@ func (d *Device) createBlendState(enable, dualSource bool, writeMask uint8) (uin
 	var out uintptr
 	if hr := comCall2(d.d3dDev, vtblID3D11DeviceCreateBlendState, uintptr(unsafe.Pointer(&desc)), uintptr(unsafe.Pointer(&out))); comFailed(hr) {
 		return 0, hresultErr("CreateBlendState", hr)
+	}
+	return out, nil
+}
+
+func (d *Device) createAddBlendState() (uintptr, error) {
+	rt := D3D11_RENDER_TARGET_BLEND_DESC{
+		BlendEnable:           1,
+		SrcBlend:              d3d11BlendOne,
+		DestBlend:             d3d11BlendOne,
+		BlendOp:               d3d11BlendOpAdd,
+		SrcBlendAlpha:         d3d11BlendOne,
+		DestBlendAlpha:        d3d11BlendOne,
+		BlendOpAlpha:          d3d11BlendOpAdd,
+		RenderTargetWriteMask: d3d11ColorWriteEnableAll,
+	}
+	var desc D3D11_BLEND_DESC
+	for i := range desc.RenderTarget {
+		desc.RenderTarget[i] = rt
+	}
+	var out uintptr
+	if hr := comCall2(d.d3dDev, vtblID3D11DeviceCreateBlendState, uintptr(unsafe.Pointer(&desc)), uintptr(unsafe.Pointer(&out))); comFailed(hr) {
+		return 0, hresultErr("CreateBlendState(Add)", hr)
 	}
 	return out, nil
 }

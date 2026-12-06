@@ -238,6 +238,19 @@ struct QuadOut {
     uint   prim_id [[flat]];
 };
 
+struct CustomOut {
+    float4 position [[position]];
+    float2 uv;
+    float2 local_px;
+    float2 size_px;
+    float4 color    [[flat]];
+    float4 u0       [[flat]];
+    float4 u1       [[flat]];
+    float4 u2       [[flat]];
+    float4 radii_px [[flat]];
+    uint   pflags   [[flat]];
+};
+
 struct SDFOut {
     float4   position    [[position]];
     float2   local_px;
@@ -797,6 +810,43 @@ vertex QuadOut vs_quad_indexed(
     device const float *visDepths [[buffer(6)]]
 ) {
     return emit_quad_ex(vid, visIndices[iid], visDepths[iid], true, prims, layers, params, xforms3d, u, 1.0f);
+}
+
+vertex CustomOut vs_custom(
+    uint vid [[vertex_id]],
+    uint iid [[instance_id]],
+    device const PrimitiveGPU *prims [[buffer(0)]],
+    device const LayerGPU *layers [[buffer(1)]],
+    device const ParamEntryGPU *params [[buffer(2)]],
+    device const Transform3DGPU *xforms3d [[buffer(3)]],
+    constant FrameUniforms &u [[buffer(4)]]
+) {
+    device const PrimitiveGPU &p = prims[iid];
+    device const LayerGPU &layer = layers[p.layer_id];
+    float scale = max(u.scale, 1e-6f);
+    float4 radii_px = max(p.uv_or_radii * scale, 0.0f);
+    bool has_radii = radii_px.x > 0.0f || radii_px.y > 0.0f || radii_px.z > 0.0f || radii_px.w > 0.0f;
+    bool is_3d = (layer.flags & LAYER_FLAG_TRANSFORM_3D) != 0u && u.xform3d_count > 0u;
+    float expand_px = (has_radii || is_3d) ? 1.0f : 0.0f;
+
+    QuadOut q = emit_quad_ex(vid, iid, 0.0f, false, prims, layers, params, xforms3d, u, expand_px);
+    CustomOut out;
+    out.position = q.position;
+    out.uv = q.norm_uv;
+    out.size_px = p.bounds.zw * scale;
+    out.local_px = q.local_px - p.bounds.xy * scale;
+    out.color = float4(q.color0);
+    out.u0 = p.extra;
+    if (p.param_id > 0u && p.param_id < u.param_count) {
+        out.u1 = params[p.param_id].color;
+        out.u2 = params[p.param_id].scalars;
+    } else {
+        out.u1 = float4(0.0f);
+        out.u2 = float4(0.0f);
+    }
+    out.radii_px = radii_px;
+    out.pflags = uint(p.flags);
+    return out;
 }
 
 vertex QuadOut vs_sdf(

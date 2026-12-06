@@ -106,6 +106,7 @@ func (r *Renderer) Caps() gpu.Caps {
 		ExternalTexture:  true,
 		ExternalYCbCr:    true,
 		SubtreeExport:    true,
+		CustomShaders:    true,
 		MaxTextureSize:   16384,
 		MaxInFlight:      1,
 		HardwareMSAA:     0,
@@ -454,7 +455,7 @@ func (r *Renderer) renderBatchRange(batches []scene.DrawBatch, plan *scene.Frame
 			}
 			if useLocalCull {
 				switch p.Kind {
-				case scene.PrimRect, scene.PrimGlyph, scene.PrimImage, scene.PrimDecoration, scene.PrimCurve:
+				case scene.PrimRect, scene.PrimGlyph, scene.PrimImage, scene.PrimDecoration, scene.PrimCurve, scene.PrimCustom:
 					if p.Bounds[1] > dmgMaxY || p.Bounds[1]+p.Bounds[3] < dmgMinY ||
 						p.Bounds[0] > dmgMaxX || p.Bounds[0]+p.Bounds[2] < dmgMinX {
 						continue
@@ -479,6 +480,9 @@ func (r *Renderer) renderBatchRange(batches []scene.DrawBatch, plan *scene.Frame
 				r.drawClipMask(p, &pl, plan.Params, res, scale)
 			case scene.PrimCurve:
 				r.drawCurve(p, &pl, plan.Params, plan.Brushes, plan.GradientStops, plan.CurveShapes, plan.CurveSegs, plan.CurveBands, plan.CurveIndices, scale)
+			case scene.PrimCustom:
+				stats.CustomDraws++
+				r.drawCustom(p, &pl, plan, res, scale)
 			}
 		}
 	}

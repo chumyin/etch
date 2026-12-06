@@ -74,24 +74,49 @@ func (r *Renderer) ensureUploadCmd() vkCommandBuffer {
 func (r *Renderer) syncPlanImages(plan *scene.FramePlan, res gpu.Resources, frame uint64) {
 	r.store.sweepEvictedImages(res.Images)
 	r.store.sweepEvictedExtTextures(res.Textures)
-	if plan.Flags&scene.PlanHasImages == 0 {
-		return
-	}
-	var prevCacheID, prevExtID uint16
-	for i := range plan.Batches {
-		b := plan.Batches[i]
-		if b.Shader != scene.ShaderImage {
-			continue
-		}
-		imgID := uint16(b.AtlasPage)
-		if b.AtlasKind == scene.ImageSourceExternal {
-			if res.Textures != nil && imgID != prevExtID {
-				r.store.prepareExternalTexture(imgID, res.Textures, frame)
-				prevExtID = imgID
+	if plan.Flags&scene.PlanHasImages != 0 {
+		var prevCacheID, prevExtID uint16
+		for i := range plan.Batches {
+			b := plan.Batches[i]
+			if b.Shader != scene.ShaderImage {
+				continue
 			}
-		} else if res.Images != nil && imgID != prevCacheID {
-			r.store.prepareImage(imgID, res.Images, frame)
-			prevCacheID = imgID
+			imgID := uint16(b.AtlasPage)
+			if b.AtlasKind == scene.ImageSourceExternal {
+				if res.Textures != nil && imgID != prevExtID {
+					r.store.prepareExternalTexture(imgID, res.Textures, frame)
+					prevExtID = imgID
+				}
+			} else if res.Images != nil && imgID != prevCacheID {
+				r.store.prepareImage(imgID, res.Images, frame)
+				prevCacheID = imgID
+			}
+		}
+	}
+	if plan.Flags&scene.PlanHasCustom != 0 && res.Textures != nil {
+		for i := range plan.Batches {
+			b := plan.Batches[i]
+			if b.Shader != scene.ShaderCustom {
+				continue
+			}
+			end := min(int(b.Range.Start+b.Range.Count), len(plan.Primitives))
+			for idx := int(b.Range.Start); idx < end; idx++ {
+				pr := plan.Primitives[idx]
+				if pr.Flags&scene.PrimFlagCustomBinding != 0 {
+					bid := int(pr.ExtraParamID)
+					if bid > 0 && bid < len(plan.CustomBindings) {
+						cb := plan.CustomBindings[bid]
+						if cb.Tex0 != 0 {
+							r.store.prepareExternalTexture(cb.Tex0, res.Textures, frame)
+						}
+						if cb.Tex1 != 0 {
+							r.store.prepareExternalTexture(cb.Tex1, res.Textures, frame)
+						}
+					}
+				} else if pr.ExtraParamID != 0 {
+					r.store.prepareExternalTexture(uint16(pr.ExtraParamID), res.Textures, frame)
+				}
+			}
 		}
 	}
 }
@@ -353,6 +378,7 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 	// Run B1 staged atlas/image uploads.
 	r.store.beginUploads(cmd, slotIdx)
 	r.store.ensureWhiteTex()
+	r.store.ensureZeroTex()
 	r.atlasSync.Sync(res, r.store)
 	r.syncPlanImages(plan, res, frame)
 	r.store.endUploads()
@@ -598,6 +624,9 @@ func (r *Renderer) canUseIndirectGroups(plan *scene.FramePlan) bool {
 	var seenImgSamp [64]uint8
 	for gi := range plan.IndirectGroups {
 		g := plan.IndirectGroups[gi]
+		if g.Shader == scene.ShaderCustom {
+			return false
+		}
 		if g.Shader == scene.ShaderImage {
 			if g.AtlasKind != scene.ImageSourceCache {
 				return false

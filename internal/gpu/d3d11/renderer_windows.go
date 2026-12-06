@@ -100,7 +100,7 @@ type Renderer struct {
 	vbOffset       uint32
 	vsCBScratch    uintptr
 	psCBs          [2]uintptr
-	vsSRVs         [2]uintptr
+	vsSRVs         [3]uintptr
 	psSRVs         [5]uintptr
 	curveSRVs      [4]uintptr
 	samplers       [2]uintptr
@@ -388,6 +388,7 @@ func (r *Renderer) Caps() gpu.Caps {
 		ExternalTexture:   true,
 		ExternalYCbCr:     true,
 		SubtreeExport:     true,
+		CustomShaders:     true,
 		MaxTextureSize:    16384,
 		MaxInFlight:       swapChainBufCount,
 		HardwareMSAA:      1,

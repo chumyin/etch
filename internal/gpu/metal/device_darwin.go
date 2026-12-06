@@ -44,8 +44,10 @@ type Device struct {
 	// Lock-free fast-path PSO lookup indexed by [colorFmtSlot][dsIdx][hasClip][psoKind].
 	psoFast [3][4][2][psoKindCount]atomic.Uintptr
 
-	psoMu sync.RWMutex
-	psos  map[psoKey]id
+	psoMu       sync.RWMutex
+	psos        map[psoKey]id
+	customPSOMu sync.Mutex
+	customPSOs  map[customPSOKey]customPSOEntry
 
 	hasUnifiedMemory         bool
 	supportsFramebufferFetch bool
@@ -121,12 +123,13 @@ func NewDevice() (*Device, error) {
 		funcs:                    make(map[string]id, 24),
 		funcsClip:                [2]map[string]id{make(map[string]id, 8), make(map[string]id, 8)},
 		psos:                     make(map[psoKey]id, 32),
+		customPSOs:               make(map[customPSOKey]customPSOEntry, 8),
 		hasUnifiedMemory:         msg0(mtlDev, selHasUnifiedMemory)&0xff != 0,
 		supportsFramebufferFetch: msg1(mtlDev, selSupportsFamily, uintptr(mtlGPUFamilyApple1))&0xff != 0,
 	}
 
 	funcNames := []string{
-		"vs_quad", "vs_quad_indexed", "vs_sdf", "vs_sdf_indexed", "vs_sdf_fast", "vs_sdf_fast_indexed",
+		"vs_quad", "vs_quad_indexed", "vs_custom", "vs_sdf", "vs_sdf_indexed", "vs_sdf_fast", "vs_sdf_fast_indexed",
 		"vs_solid_opaque", "vs_solid_opaque_indexed", "vs_curve", "vs_curve_indexed", "vs_fullscreen",
 		"fs_sdf", "fs_sdf_rich", "fs_solid_opaque", "fs_glyph_mask", "fs_glyph_mask_bindless",
 		"fs_glyph_color", "fs_glyph_color_bindless",
@@ -207,6 +210,7 @@ func (d *Device) Close() {
 		}
 	}
 	d.psoMu.Unlock()
+	d.releaseCustomPSOs()
 
 	for ci := range d.funcsClip {
 		for _, fn := range d.funcsClip[ci] {

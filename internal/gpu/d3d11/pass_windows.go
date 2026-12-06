@@ -199,7 +199,7 @@ func (r *Renderer) renderFrameScene(
 		} else {
 			r.clearDirtyRects(&st)
 		}
-		if err := r.encodeBatches(plan, scale, fullRect, &rootTV, plan.Batches, &st, stats); err != nil {
+		if err := r.encodeBatches(plan, res, scale, fullRect, &rootTV, plan.Batches, &st, stats); err != nil {
 			return err
 		}
 		if rootTV.stencilCleared && rootTV.dsv != 0 && r.dev.d3dCtx1 != 0 {
@@ -208,11 +208,12 @@ func (r *Renderer) renderFrameScene(
 		return nil
 	}
 
-	return r.renderPassGraph(plan, scale, fullRect, frame, &st, stats)
+	return r.renderPassGraph(plan, res, scale, fullRect, frame, &st, stats)
 }
 
 func (r *Renderer) renderPassGraph(
 	plan *scene.FramePlan,
+	res gpu.Resources,
 	scale float32,
 	fullRect image.Rectangle,
 	frame uint64,
@@ -266,7 +267,7 @@ func (r *Renderer) renderPassGraph(
 			} else {
 				r.clearDirtyRects(st)
 			}
-			if err := r.executePassOps(plan, pnode, scale, fullRect, &rootTV, st, stats); err != nil {
+			if err := r.executePassOps(plan, res, pnode, scale, fullRect, &rootTV, st, stats); err != nil {
 				return err
 			}
 			if rootTV.stencilCleared && rootTV.dsv != 0 && r.dev.d3dCtx1 != 0 {
@@ -337,7 +338,7 @@ func (r *Renderer) renderPassGraph(
 			rt.inUse = false
 			return err
 		}
-		if err := r.executePassOps(plan, pnode, scale, fullRect, &tv, st, stats); err != nil {
+		if err := r.executePassOps(plan, res, pnode, scale, fullRect, &tv, st, stats); err != nil {
 			rt.inUse = false
 			return err
 		}
@@ -372,6 +373,7 @@ func (r *Renderer) passRTForNode(passIdx int, plan *scene.FramePlan) *d3dPassRT 
 
 func (r *Renderer) executePassOps(
 	plan *scene.FramePlan,
+	res gpu.Resources,
 	pnode *scene.PassNode,
 	scale float32,
 	fullRect image.Rectangle,
@@ -385,7 +387,7 @@ func (r *Renderer) executePassOps(
 			start := int(op.BatchStart)
 			end := min(start+int(op.BatchCount), len(plan.Batches))
 			if start < end {
-				if err := r.encodeBatches(plan, scale, fullRect, tv, plan.Batches[start:end], st, stats); err != nil {
+				if err := r.encodeBatches(plan, res, scale, fullRect, tv, plan.Batches[start:end], st, stats); err != nil {
 					return err
 				}
 			}

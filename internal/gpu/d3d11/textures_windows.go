@@ -73,6 +73,8 @@ type textureStore struct {
 	extImages  map[uint16]*gpuExtTex
 	whiteTex   uintptr
 	whiteSRV   uintptr
+	zeroTex    uintptr
+	zeroSRV    uintptr
 
 	boxScratch        D3D11_BOX
 	lastEvictEpoch    uint64
@@ -107,6 +109,10 @@ func (s *textureStore) destroy() {
 	comRelease(s.whiteTex)
 	s.whiteSRV = 0
 	s.whiteTex = 0
+	comRelease(s.zeroSRV)
+	comRelease(s.zeroTex)
+	s.zeroSRV = 0
+	s.zeroTex = 0
 }
 
 // resetSession discards cached session atlas pages and images while keeping
@@ -152,6 +158,21 @@ func (s *textureStore) ensureWhiteSRV() uintptr {
 	s.updateTex2D(tex, 1, 1, 0, 0, pixel[:], 1)
 	s.whiteTex = tex
 	s.whiteSRV = srv
+	return srv
+}
+
+func (s *textureStore) ensureZeroSRV() uintptr {
+	if s.zeroSRV != 0 {
+		return s.zeroSRV
+	}
+	tex, srv, err := createShaderTexture2D(s.dev, dxgiFormatR8G8R8A8Unorm, 1, 1)
+	if err != nil {
+		return 0
+	}
+	var zero [4]byte
+	s.updateTex2D(tex, 1, 1, 0, 0, zero[:], 4)
+	s.zeroTex = tex
+	s.zeroSRV = srv
 	return srv
 }
 

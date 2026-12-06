@@ -34,8 +34,8 @@ func (r *Renderer) bindFrameState(slabs *slabStore) {
 	r.psCBs = [2]uintptr{slabs.frameCB.buf, slabs.blurCB.buf}
 	comCall3(ctx, vtblID3D11DeviceContextPSSetConstantBuffers, 0, 2, uintptr(unsafe.Pointer(&r.psCBs[0])))
 
-	r.vsSRVs = [2]uintptr{slabs.activePrimsSRV(), slabs.activeLayersSRV()}
-	comCall3(ctx, vtblID3D11DeviceContextVSSetShaderResources, 0, 2, uintptr(unsafe.Pointer(&r.vsSRVs[0])))
+	r.vsSRVs = [3]uintptr{slabs.activePrimsSRV(), slabs.activeLayersSRV(), slabs.activeParamsSRV()}
+	comCall3(ctx, vtblID3D11DeviceContextVSSetShaderResources, 0, 3, uintptr(unsafe.Pointer(&r.vsSRVs[0])))
 
 	r.psSRVs = [5]uintptr{
 		slabs.activePrimsSRV(),
@@ -132,6 +132,7 @@ func batchRequiresSRV(s scene.ShaderClass) bool {
 
 func (r *Renderer) encodeBatches(
 	plan *scene.FramePlan,
+	res gpu.Resources,
 	scale float32,
 	fullRect image.Rectangle,
 	tv *d3dTargetView,
@@ -211,7 +212,59 @@ func (r *Renderer) encodeBatches(
 		imgA8 := uint32(0)
 		var uvSRV uintptr
 		isExtNV12 := false
-		if batch.Shader == scene.ShaderImage {
+		isCustom := false
+		var customVS, customPS, customBlend uintptr
+		if batch.Shader == scene.ShaderCustom {
+			if res.Materials == nil {
+				i++
+				continue
+			}
+			matEntry, ok := res.Materials.Get(uint16(batch.AtlasPage))
+			if !ok {
+				i++
+				continue
+			}
+			var err error
+			customPS, customBlend, err = r.dev.customPixelShader(matEntry)
+			if err != nil {
+				return err
+			}
+			if customPS == 0 {
+				i++
+				continue
+			}
+			customVS = r.dev.vsCustom
+			isCustom = true
+			var tex0ID, tex1ID uint16
+			if int(batch.Range.Start) < len(plan.Primitives) {
+				pr := plan.Primitives[batch.Range.Start]
+				if pr.Flags&scene.PrimFlagCustomBinding != 0 {
+					bid := int(pr.ExtraParamID)
+					if bid > 0 && bid < len(plan.CustomBindings) {
+						tex0ID = plan.CustomBindings[bid].Tex0
+						tex1ID = plan.CustomBindings[bid].Tex1
+					}
+				} else {
+					tex0ID = uint16(pr.ExtraParamID)
+				}
+			}
+			if tex0ID != 0 {
+				if ext := r.store.extTexture(tex0ID); ext != nil {
+					srv = ext.srv
+				}
+			}
+			if srv == 0 {
+				srv = r.store.ensureZeroSRV()
+			}
+			if tex1ID != 0 {
+				if ext := r.store.extTexture(tex1ID); ext != nil {
+					uvSRV = ext.srv
+				}
+			}
+			if uvSRV == 0 {
+				uvSRV = r.store.ensureZeroSRV()
+			}
+		} else if batch.Shader == scene.ShaderImage {
 			if batch.AtlasKind == scene.ImageSourceExternal {
 				if ext := r.store.extTexture(uint16(batch.AtlasPage)); ext != nil && ext.isNV12 {
 					isExtNV12 = true
@@ -274,7 +327,9 @@ func (r *Renderer) encodeBatches(
 
 		st.setInputLayout(ctx, r.dev.primIdxLayout)
 		vs, ps, blend := r.dev.shaderPairForClass(batch.Shader)
-		if isExtNV12 {
+		if isCustom {
+			vs, ps, blend = customVS, customPS, customBlend
+		} else if isExtNV12 {
 			ps = r.dev.psImageYCbCr
 		}
 		st.setVS(ctx, vs)
@@ -285,7 +340,15 @@ func (r *Renderer) encodeBatches(
 			comCall3(ctx, vtblID3D11DeviceContextPSSetShaderResources, 5, 1, uintptr(unsafe.Pointer(&r.srvScratch)))
 			st.boundSRV = srv
 		}
-		if isExtNV12 && uvSRV != 0 && uvSRV != st.boundUVSRV {
+		if isCustom {
+			wantSamp := r.dev.samplerLinear
+			if int(batch.Range.Start) < len(plan.Primitives) && plan.Primitives[batch.Range.Start].Flags&scene.PrimFlagFilterNearest != 0 {
+				wantSamp = r.dev.samplerPoint
+			}
+			r.srvScratch = wantSamp
+			comCall3(ctx, vtblID3D11DeviceContextPSSetSamplers, 2, 1, uintptr(unsafe.Pointer(&r.srvScratch)))
+		}
+		if (isExtNV12 || isCustom) && uvSRV != 0 && uvSRV != st.boundUVSRV {
 			r.srvScratch = uvSRV
 			comCall3(ctx, vtblID3D11DeviceContextPSSetShaderResources, 15, 1, uintptr(unsafe.Pointer(&r.srvScratch)))
 			st.boundUVSRV = uvSRV
@@ -300,6 +363,9 @@ func (r *Renderer) encodeBatches(
 			comCall4(ctx, vtblID3D11DeviceContextDrawInstanced, 4, uintptr(rangeCount), 0, uintptr(rangeStart))
 			stats.Draws++
 			stats.Instances += rangeCount
+			if isCustom {
+				stats.CustomDraws += rangeCount
+			}
 		}
 	}
 	return nil

@@ -239,6 +239,7 @@ func (r *Renderer) encodeBatches(
 		firstIdx := i
 		isOpaque := t.needDepth && batch.Flags&scene.BatchFlagOpaque != 0
 		var kind psoKind
+		var customPSO id
 		var tex id
 		var tex2 id
 		var wantImageA8 uint32
@@ -253,6 +254,52 @@ func (r *Renderer) encodeBatches(
 
 		if isOpaque {
 			kind = psoSolidOpaque
+		} else if batch.Shader == scene.ShaderCustom {
+			if res.Materials == nil {
+				continue
+			}
+			matID := uint16(batch.AtlasPage)
+			matEntry, ok := res.Materials.Get(matID)
+			if !ok {
+				continue
+			}
+			cpso, err := r.dev.customPipeline(matEntry, r.pixelFmt, st.encHasStencil || batch.Clip == scene.ClipStencil, t.needDepth)
+			if err != nil {
+				return 0, err
+			}
+			if cpso == 0 {
+				continue
+			}
+			customPSO = cpso
+			var tex0ID, tex1ID uint16
+			if int(runStart) < len(plan.Primitives) {
+				pr := plan.Primitives[runStart]
+				if pr.Flags&scene.PrimFlagCustomBinding != 0 {
+					bid := int(pr.ExtraParamID)
+					if bid > 0 && bid < len(plan.CustomBindings) {
+						tex0ID = plan.CustomBindings[bid].Tex0
+						tex1ID = plan.CustomBindings[bid].Tex1
+					}
+				} else {
+					tex0ID = uint16(pr.ExtraParamID)
+				}
+			}
+			if tex0ID != 0 {
+				if ext, ok := r.store.extTexture(tex0ID); ok {
+					tex = ext.tex
+				}
+			}
+			if tex == 0 {
+				tex = r.store.ensureZeroTex()
+			}
+			if tex1ID != 0 {
+				if ext, ok := r.store.extTexture(tex1ID); ok {
+					tex2 = ext.tex
+				}
+			}
+			if tex2 == 0 {
+				tex2 = r.store.ensureZeroTex()
+			}
 		} else {
 			kind = psoKindForClass(batch.Shader)
 			switch batch.Shader {
@@ -450,10 +497,16 @@ func (r *Renderer) encodeBatches(
 			st.boundImageA8 = wantImageA8
 		}
 
-		hasClip := !t.skipClip && !isOpaque && (batch.Clip != scene.ClipNone || layer.ClipTier() != scene.ClipNone || layer.HasClipChain())
-		pso, err := r.pipelineDepthClip(kind, st.encHasStencil, st.encHasDepth, hasClip)
-		if err != nil {
-			return 0, err
+		var pso id
+		if customPSO != 0 {
+			pso = customPSO
+		} else {
+			hasClip := !t.skipClip && !isOpaque && (batch.Clip != scene.ClipNone || layer.ClipTier() != scene.ClipNone || layer.HasClipChain())
+			var err error
+			pso, err = r.pipelineDepthClip(kind, st.encHasStencil, st.encHasDepth, hasClip)
+			if err != nil {
+				return 0, err
+			}
 		}
 
 		// Handle Memoryless stencil and Early-Z depth state transitions.
@@ -549,6 +602,9 @@ func (r *Renderer) encodeBatches(
 			)
 			stats.Draws++
 			stats.Instances += runCount
+			if batch.Shader == scene.ShaderCustom {
+				stats.CustomDraws += runCount
+			}
 		}
 	}
 	return enc, nil

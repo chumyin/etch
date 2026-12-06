@@ -829,8 +829,51 @@ float shadow_expand_px(PrimitiveGPU p, float s) {
     return 3.0 * blur_px + max(spread_px, 0.0) + 1.0;
 }
 
+struct CustomOut {
+    float4 position : SV_Position;
+    float2 uv       : TEXCOORD0;
+    float2 local_px : TEXCOORD1;
+    nointerpolation float2 size_px  : TEXCOORD2;
+    nointerpolation float4 color    : TEXCOORD3;
+    nointerpolation float4 u0       : TEXCOORD4;
+    nointerpolation float4 u1       : TEXCOORD5;
+    nointerpolation float4 u2       : TEXCOORD6;
+    nointerpolation float4 radii_px : TEXCOORD7;
+    nointerpolation uint   pflags   : TEXCOORD8;
+};
+
 QuadOut vs_quad(uint vid : SV_VertexID, uint prim_idx : PRIM_INDEX) {
     return emit_quad(vid, prim_idx, 1.0);
+}
+
+CustomOut vs_custom(uint vid : SV_VertexID, uint prim_idx : PRIM_INDEX) {
+    PrimitiveGPU p = prims[prim_idx];
+    LayerGPU layer = layers[prim_layer_id(p)];
+    float s = (scale > 0.0) ? scale : 1.0;
+    float4 radii_px = max(p.uv_or_radii * s, 0.0);
+    bool has_radii = radii_px.x > 0.0 || radii_px.y > 0.0 || radii_px.z > 0.0 || radii_px.w > 0.0;
+    bool is_3d = (layer_flags(layer) & LAYER_FLAG_TRANSFORM_3D) != 0u && xform3d_count > 0u;
+    float expand_px = (has_radii || is_3d) ? 1.0 : 0.0;
+
+    QuadOut q = emit_quad(vid, prim_idx, expand_px);
+    CustomOut output;
+    output.position = q.position;
+    output.uv = q.norm_uv;
+    output.size_px = p.bounds.zw * s;
+    output.local_px = q.local_px - p.bounds.xy * s;
+    output.color = unpack_rgba8(prim_inline_color(p)) * layer.opacity;
+    output.u0 = p.extra;
+    uint pid = prim_param_id(p);
+    if (pid > 0u && pid < param_count) {
+        output.u1 = params[pid].color;
+        output.u2 = params[pid].scalars;
+    } else {
+        output.u1 = float4(0.0, 0.0, 0.0, 0.0);
+        output.u2 = float4(0.0, 0.0, 0.0, 0.0);
+    }
+    output.radii_px = radii_px;
+    output.pflags = prim_flags(p);
+    return output;
 }
 
 QuadOut vs_sdf(uint vid : SV_VertexID, uint prim_idx : PRIM_INDEX) {

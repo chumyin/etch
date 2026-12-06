@@ -297,6 +297,7 @@ func (r *Renderer) Caps() gpu.Caps {
 		ExternalTexture:   true,
 		ExternalYCbCr:     true,
 		SubtreeExport:     true,
+		CustomShaders:     true,
 		MaxTextureSize:    16384,
 		MaxInFlight:       maxInFlight,
 		HardwareMSAA:      1,
@@ -1079,6 +1080,7 @@ func (r *Renderer) syncTextures(cmd id, plan *scene.FramePlan, res gpu.Resources
 func (r *Renderer) syncTexturesWith(cmd id, plan *scene.FramePlan, res gpu.Resources, frame uint64, store *stagedUploadStore, atlasSync *gpu.AtlasSync) {
 	store.beginFrame(cmd, r.curSlot)
 	store.ensureWhiteTex()
+	store.ensureZeroTex()
 	store.checkPurgedAtlases(atlasSync, frame)
 	atlasSync.Sync(res, store)
 	if store.needResync {
@@ -1105,6 +1107,32 @@ func (r *Renderer) syncTexturesWith(cmd id, plan *scene.FramePlan, res gpu.Resou
 				store.ensureExternal(res.Textures, imgID, frame)
 			} else {
 				store.ensureImage(res.Images, imgID, frame)
+			}
+		}
+	}
+	if plan.Flags&scene.PlanHasCustom != 0 && res.Textures != nil {
+		for i := range plan.Batches {
+			b := plan.Batches[i]
+			if b.Shader != scene.ShaderCustom {
+				continue
+			}
+			end := min(int(b.Range.Start+b.Range.Count), len(plan.Primitives))
+			for idx := int(b.Range.Start); idx < end; idx++ {
+				pr := plan.Primitives[idx]
+				if pr.Flags&scene.PrimFlagCustomBinding != 0 {
+					bid := int(pr.ExtraParamID)
+					if bid > 0 && bid < len(plan.CustomBindings) {
+						cb := plan.CustomBindings[bid]
+						if cb.Tex0 != 0 {
+							store.ensureExternal(res.Textures, cb.Tex0, frame)
+						}
+						if cb.Tex1 != 0 {
+							store.ensureExternal(res.Textures, cb.Tex1, frame)
+						}
+					}
+				} else if pr.ExtraParamID != 0 {
+					store.ensureExternal(res.Textures, uint16(pr.ExtraParamID), frame)
+				}
 			}
 		}
 	}

@@ -602,10 +602,57 @@ func (r *Renderer) encodeBatches(
 		useBindless := false
 		isExtImage := false
 		isExtNV12 := false
+		isCustom := false
+		var customMat gpu.MaterialEntry
 		var extCfg uint32
 		var bindlessKind psoKind
 		if !isOpaque {
 			switch shader {
+			case scene.ShaderCustom:
+				if res.Materials == nil {
+					continue
+				}
+				matEntry, ok := res.Materials.Get(uint16(batch.AtlasPage))
+				if !ok || len(matEntry.Desc.SPIRV) == 0 {
+					continue
+				}
+				isCustom = true
+				customMat = matEntry
+				var tex0ID, tex1ID uint16
+				wantNearest := false
+				if int(start) < len(plan.Primitives) {
+					pr := plan.Primitives[start]
+					wantNearest = pr.Flags&scene.PrimFlagFilterNearest != 0
+					if pr.Flags&scene.PrimFlagCustomBinding != 0 {
+						bid := int(pr.ExtraParamID)
+						if bid > 0 && bid < len(plan.CustomBindings) {
+							tex0ID = plan.CustomBindings[bid].Tex0
+							tex1ID = plan.CustomBindings[bid].Tex1
+						}
+					} else {
+						tex0ID = uint16(pr.ExtraParamID)
+					}
+				}
+				if tex0ID != 0 {
+					if wantNearest {
+						texDS = r.store.extDescriptorNearest(tex0ID)
+					} else if ext := r.store.extTexture(tex0ID); ext != nil {
+						texDS = ext.tex.descSet
+					}
+				}
+				if texDS == 0 {
+					texDS = r.store.zeroTex.descSet
+				}
+				if tex1ID != 0 {
+					if wantNearest {
+						texUVDS = r.store.extDescriptorNearest(tex1ID)
+					} else if ext := r.store.extTexture(tex1ID); ext != nil {
+						texUVDS = ext.tex.descSet
+					}
+				}
+				if texUVDS == 0 {
+					texUVDS = r.store.zeroTex.descSet
+				}
 			case scene.ShaderGlyphMask, scene.ShaderGlyphColor, scene.ShaderGlyphSubpixel:
 				texDS = r.store.atlasDescriptor(batch.AtlasKind, atlas.PageID(batch.AtlasPage))
 			case scene.ShaderClipMask:
@@ -829,6 +876,9 @@ func (r *Renderer) encodeBatches(
 			flags |= 2
 		}
 		pl := r.dev.pipelineLayoutForKind(kind)
+		if isCustom {
+			pl = r.dev.plImageYCbCr
+		}
 		if !st.slabsBound || st.boundPL != pl {
 			r.fu.viewportW = float32(t.w)
 			r.fu.viewportH = float32(t.h)
@@ -908,11 +958,17 @@ func (r *Renderer) encodeBatches(
 			drawStMode = stencilModeTestEqual
 		}
 
-		clipSpec := clipSpecNone
-		if !t.skipClip && (batch.Clip != scene.ClipNone || (hasAnyClipChains && (layer.HasClipChain() || batch.Flags&scene.BatchFlagUnbounded != 0))) {
-			clipSpec = clipSpecActive
+		var pso vkPipeline
+		var err error
+		if isCustom {
+			pso, err = r.dev.customPipeline(customMat, r.colorFmt, drawStMode, drawDepthMode)
+		} else {
+			clipSpec := clipSpecNone
+			if !t.skipClip && (batch.Clip != scene.ClipNone || (hasAnyClipChains && (layer.HasClipChain() || batch.Flags&scene.BatchFlagUnbounded != 0))) {
+				clipSpec = clipSpecActive
+			}
+			pso, err = r.pipelineSpec(kind, clipSpec, drawStMode, drawDepthMode)
 		}
-		pso, err := r.pipelineSpec(kind, clipSpec, drawStMode, drawDepthMode)
 		if err != nil {
 			return err
 		}
@@ -927,7 +983,7 @@ func (r *Renderer) encodeBatches(
 				uintptr(pl), 1, 1, uintptr(unsafe.Pointer(&r.curTexDS)), 0, 0)
 			st.boundTexDS = texDS
 		}
-		if isExtNV12 && texUVDS != 0 && !hasMixedImageSampler && texUVDS != st.boundUVDS {
+		if (isExtNV12 || isCustom) && texUVDS != 0 && !hasMixedImageSampler && texUVDS != st.boundUVDS {
 			r.curTexDS = texUVDS
 			vkCall8(r.dev.dp.cmdBindDescriptorSets, cmd, vkPipelineBindPointGraphics,
 				uintptr(pl), 3, 1, uintptr(unsafe.Pointer(&r.curTexDS)), 0, 0)
@@ -974,6 +1030,9 @@ func (r *Renderer) encodeBatches(
 			draws := r.drawClippedDirtyRectsCulled(cmd, st, origin, batchClip, cullClip, 4, count, start)
 			stats.Draws += draws
 			stats.Instances += draws * count
+			if isCustom {
+				stats.CustomDraws += draws * count
+			}
 		}
 	}
 	return nil
