@@ -34,69 +34,92 @@ func (a appController) PreferredLanguages() []string {
 	return out
 }
 
-// envLocale returns the locale of a category as glibc reads the
-// environment, LC_ALL, then the category's, then LANG, or "" for the C
-// locale.
-func envLocale(category string) string {
+// rawEnvLocale returns the locale of a category as glibc reads the
+// environment: LC_ALL, then the category's variable, then LANG.
+func rawEnvLocale(category string) string {
 	for _, env := range []string{"LC_ALL", category, "LANG"} {
 		if v := os.Getenv(env); v != "" {
-			if v == "C" || v == "POSIX" || strings.HasPrefix(v, "C.") {
-				return ""
-			}
 			return v
 		}
 	}
 	return ""
 }
 
+// envLocale returns the locale of a category as gettext reads it, returning ""
+// for the C / POSIX locale (where LANGUAGE is ignored).
+func envLocale(category string) string {
+	v := rawEnvLocale(category)
+	if v == "C" || v == "POSIX" || strings.HasPrefix(v, "C.") {
+		return ""
+	}
+	return v
+}
+
 // SavedLocale and SaveLocale leave the app's language to the core's file.
 func (a appController) SavedLocale() (string, bool) { return "", false }
 func (a appController) SaveLocale(string) bool      { return false }
 
-// SetLanguages lays GTK widgets (such as menus) out in rtl when set.
-func (a appController) SetLanguages(tags []string, rtl bool) {
-	dir := int32(1) // GTK_TEXT_DIR_LTR
-	if rtl {
-		dir = 2
-	}
-	if gtkWidgetSetDefaultDirection != nil {
-		gtkWidgetSetDefaultDirection(dir)
-	}
-}
+// SetLanguages is a no-op on Linux; Etch lays out its own surfaces directly.
+func (a appController) SetLanguages(tags []string, rtl bool) {}
 
 // Region returns the formats of LC_TIME, as glibc has them for the
 // environment's locale: the first day of the week and the hour cycle of
 // its time format. A libc without them, as musl, or a locale the system
 // has not generated, leaves them to the core.
 func (a appController) Region() driver.Region {
-	r := driver.Region{Locale: envLocale("LC_TIME"), FirstWeekday: -1}
-	if r.Locale == "" {
+	locale := rawEnvLocale("LC_TIME")
+	if locale == "" {
+		return driver.Region{FirstWeekday: -1}
+	}
+	regionCache.mu.Lock()
+	if regionCache.valid && regionCache.locale == locale {
+		r := regionCache.region
+		regionCache.mu.Unlock()
 		return r
 	}
+	regionCache.mu.Unlock()
+
+	r := computeRegion(locale)
+
+	regionCache.mu.Lock()
+	regionCache.locale = locale
+	regionCache.region = r
+	regionCache.valid = true
+	regionCache.mu.Unlock()
+	return r
+}
+
+var regionCache struct {
+	mu     sync.Mutex
+	valid  bool
+	locale string
+	region driver.Region
+}
+
+func computeRegion(locale string) driver.Region {
+	r := driver.Region{Locale: locale, FirstWeekday: -1}
 	langinfo.once.Do(loadLanginfo)
 	if langinfo.newlocale == nil {
 		return r
 	}
-	const lcTimeMask = 1 << 2 // LC_TIME is 2 in glibc and musl
 	loc := langinfo.newlocale(lcTimeMask, "", 0)
 	if loc == 0 {
 		return r // not generated
 	}
 	defer langinfo.freelocale(loc)
 	if f := langinfo.get(tFmt, loc); f != 0 {
-		r.HourCycle = hourCycleOf(goStr(f))
+		r.HourCycle = hourCycleOf(goString(f))
 	}
 	// _NL_TIME_FIRST_WEEKDAY counts from _NL_TIME_WEEK_1STDAY, a date: 1
 	// is the day of that date, Sunday for 19971130 and Monday for
 	// 19971201, as GTK's calendar reads them.
 	if first := langinfo.get(nlTimeFirstWeekday, loc); first != 0 {
-		day := int(*(*byte)(*(*unsafe.Pointer)(unsafe.Pointer(&first))))
-		origin := uint32(langinfo.get(nlTimeWeek1stDay, loc))
+		day := int(*(*byte)(cptr(first)))
 		start := -1
-		switch origin {
-		case 19971130:
+		switch uint32(langinfo.get(nlTimeWeek1stDay, loc)) {
+		case nlTimeWeekOriginSunday:
 			start = 0
-		case 19971201:
+		case nlTimeWeekOriginMonday:
 			start = 1
 		}
 		if start >= 0 && day >= 1 && day <= 7 {
@@ -108,9 +131,13 @@ func (a appController) Region() driver.Region {
 
 // Items of nl_langinfo for LC_TIME in glibc: _NL_ITEM(LC_TIME, index).
 const (
-	tFmt               = 2<<16 | 42
-	nlTimeWeek1stDay   = 2<<16 | 102
-	nlTimeFirstWeekday = 2<<16 | 104
+	lcTimeCategory         = 2 // LC_TIME in glibc and musl
+	lcTimeMask             = 1 << lcTimeCategory
+	tFmt                   = lcTimeCategory<<16 | 42
+	nlTimeWeek1stDay       = lcTimeCategory<<16 | 102
+	nlTimeFirstWeekday     = lcTimeCategory<<16 | 104
+	nlTimeWeekOriginSunday = 19971130
+	nlTimeWeekOriginMonday = 19971201
 )
 
 // langinfoLib is libc's locale objects, bound once.
@@ -144,10 +171,26 @@ func loadLanginfo() {
 // number, in a pointer.
 func (l *langinfoLib) get(item int, loc uintptr) uintptr {
 	r, _, _ := purego.SyscallN(l.langinfoL, uintptr(item), loc)
-	if r != 0 && item != nlTimeWeek1stDay && *(*byte)(*(*unsafe.Pointer)(unsafe.Pointer(&r))) == 0 {
+	if r != 0 && item != nlTimeWeek1stDay && *(*byte)(cptr(r)) == 0 {
 		return 0 // an empty string: an item the libc has not
 	}
 	return r
+}
+
+func cptr(p uintptr) unsafe.Pointer {
+	return *(*unsafe.Pointer)(unsafe.Pointer(&p))
+}
+
+func goString(p uintptr) string {
+	if p == 0 {
+		return ""
+	}
+	base := cptr(p)
+	n := 0
+	for *(*byte)(unsafe.Add(base, n)) != 0 {
+		n++
+	}
+	return string(unsafe.Slice((*byte)(base), n))
 }
 
 // hourCycleOf returns the hour cycle of a strftime format: 12 for %I, %l

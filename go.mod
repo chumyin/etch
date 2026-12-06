@@ -5,7 +5,9 @@ go 1.27.3
 require (
 	github.com/ebitengine/purego v0.11.1
 	github.com/ekesti/c0 v0.0.0-20261204153020-a69716da5f2c
+	github.com/ekesti/wlx v0.0.0-20261205100650-572c1443ed0a
 	github.com/go-text/typesetting v0.3.5
+	github.com/godbus/dbus/v5 v5.2.4
 	golang.org/x/image v0.46.0
 	golang.org/x/sys v0.48.0
 	golang.org/x/text v0.43.0

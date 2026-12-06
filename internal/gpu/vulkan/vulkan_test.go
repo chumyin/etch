@@ -2339,3 +2339,72 @@ func TestVulkanSpecClipAndEarlyZParity(t *testing.T) {
 		t.Fatalf("SPEC_HAS_CLIP/EarlyZ vs software maxDelta = %d, want <= 1", maxD)
 	}
 }
+
+func TestWSIPresentModeSelection(t *testing.T) {
+	allModes := presentModeMaskImmediate | presentModeMaskMailbox | presentModeMaskFIFO
+	fifoAndMailbox := presentModeMaskMailbox | presentModeMaskFIFO
+
+	if got := selectPresentMode(allModes, vkPresentModeFIFOKHR, false, true); got != vkPresentModeMailboxKHR {
+		t.Fatalf("displayLink paced mode = %d, want MAILBOX (%d)", got, vkPresentModeMailboxKHR)
+	}
+	if got := selectPresentMode(presentModeMaskFIFO, vkPresentModeFIFOKHR, false, true); got != vkPresentModeFIFOKHR {
+		t.Fatalf("displayLink paced without MAILBOX = %d, want FIFO (%d)", got, vkPresentModeFIFOKHR)
+	}
+	if got := selectPresentMode(allModes, vkPresentModeFIFOKHR, false, false); got != vkPresentModeFIFOKHR {
+		t.Fatalf("non-displayLink mode = %d, want FIFO (%d)", got, vkPresentModeFIFOKHR)
+	}
+	if got := selectPresentMode(allModes, vkPresentModeFIFOKHR, true, true); got != vkPresentModeImmediateKHR {
+		t.Fatalf("uncapped mode with IMMEDIATE = %d, want IMMEDIATE (%d)", got, vkPresentModeImmediateKHR)
+	}
+	if got := selectPresentMode(fifoAndMailbox, vkPresentModeFIFOKHR, true, false); got != vkPresentModeMailboxKHR {
+		t.Fatalf("uncapped mode without IMMEDIATE = %d, want MAILBOX (%d)", got, vkPresentModeMailboxKHR)
+	}
+	if got := selectPresentMode(0, vkPresentModeImmediateKHR, false, false); got != vkPresentModeImmediateKHR {
+		t.Fatalf("fallback mode 0 (IMMEDIATE) = %d, want %d", got, vkPresentModeImmediateKHR)
+	}
+}
+
+func TestWSIDeferredResizeCoalescing(t *testing.T) {
+	dev := &Device{}
+	r := &Renderer{
+		dev:    dev,
+		width:  100,
+		height: 80,
+		scale:  1,
+		wsi: vkSwapchainState{
+			surface:    1,
+			swapchain:  42,
+			width:      100,
+			height:     80,
+			images:     []vkImage{1, 2, 3},
+			layouts:    []uint32{vkImageLayoutPresentSrcKHR, vkImageLayoutPresentSrcKHR, vkImageLayoutPresentSrcKHR},
+			lastFrames: []uint64{1, 2, 3},
+		},
+	}
+	r.frameSeq.Store(3)
+
+	if age := r.BufferAge(); age != 3 {
+		t.Fatalf("initial WSI BufferAge = %d, want 3", age)
+	}
+	// Rapid Resize calls must coalesce into wsiDirty without touching the swapchain yet.
+	for i := 1; i <= 5; i++ {
+		if err := r.Resize(100+i*16, 80+i*12, 2); err != nil {
+			t.Fatalf("Resize #%d: %v", i, err)
+		}
+	}
+	if !r.wsiDirty {
+		t.Fatal("expected wsiDirty=true after WSI Resize")
+	}
+	if r.wsi.swapchain != 42 {
+		t.Fatalf("swapchain changed eagerly to %d, want deferred rebuild", r.wsi.swapchain)
+	}
+	if r.width != 180 || r.height != 140 || r.scale != 2 {
+		t.Fatalf("deferred target = %dx%d @ %.1f, want 180x140 @ 2.0", r.width, r.height, r.scale)
+	}
+	if age := r.BufferAge(); age != 0 {
+		t.Fatalf("BufferAge while wsiDirty = %d, want 0", age)
+	}
+	if !r.Ready(nil) {
+		t.Fatal("expected Ready=true while wsiDirty so Render rebuilds swapchain")
+	}
+}

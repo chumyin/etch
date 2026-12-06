@@ -1,0 +1,40 @@
+//go:build linux && !android && (amd64 || arm64)
+
+package linux
+
+func (b *Backend) modalBlocksWindow(w *window) bool {
+	if b.activeModal == nil || w == nil {
+		return false
+	}
+	return b.activeModal.parent == nil || b.activeModal.parent == w
+}
+
+func (b *Backend) modalBlocksChrome(cs chromeSurface) bool {
+	if b.activeModal == nil || cs == nil || cs == b.activeModal {
+		return false
+	}
+	switch t := cs.(type) {
+	case *windowButtonsOverlay:
+		return b.modalBlocksWindow(t.w)
+	case *csdTitleBar:
+		return b.modalBlocksWindow(t.w)
+	default:
+		return false
+	}
+}
+
+// dismissOutsidePopup reports whether an active popup menu intercepts an input
+// event targeting cs (nil for non-chrome windows), closing the popup on press.
+func (b *Backend) dismissOutsidePopup(cs chromeSurface, pressed bool) bool {
+	if b.activePopup == nil || (cs != nil && b.activePopup.containsSurface(cs)) {
+		return false
+	}
+	if pressed {
+		b.activePopup.rootMenu().done = true
+	}
+	return true
+}
+
+func (b *Backend) canDeliverInput(w *window) bool {
+	return w != nil && w.h != nil && !w.closed && !b.modalBlocksWindow(w)
+}

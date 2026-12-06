@@ -1,0 +1,522 @@
+//go:build linux && !android && (amd64 || arm64)
+
+package xdg
+
+import (
+	"fmt"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+
+	"github.com/godbus/dbus/v5"
+
+	"github.com/ekesti/etch/internal/os/driver"
+)
+
+const (
+	atspiBusDest       = "org.a11y.Bus"
+	atspiBusPath       = dbus.ObjectPath("/org/a11y/bus")
+	atspiBusIface      = "org.a11y.Bus"
+	atspiStatusIface   = "org.a11y.Status"
+	atspiRegistryDest  = "org.a11y.atspi.Registry"
+	atspiRegistryRoot  = dbus.ObjectPath("/org/a11y/atspi/accessible/root")
+	atspiSocketIface   = "org.a11y.atspi.Socket"
+	atspiAppIface      = "org.a11y.atspi.Application"
+	atspiAccessIface   = "org.a11y.atspi.Accessible"
+	atspiCompIface     = "org.a11y.atspi.Component"
+	atspiActionIface   = "org.a11y.atspi.Action"
+	atspiTextIface     = "org.a11y.atspi.Text"
+	atspiValueIface    = "org.a11y.atspi.Value"
+	atspiEventObjIface = "org.a11y.atspi.Event.Object"
+
+	atspiAppRootPath = dbus.ObjectPath("/org/a11y/atspi/accessible/root")
+	atspiPrefix      = "/org/a11y/atspi/accessible/etch"
+)
+
+// atspiWindow holds the current accessibility tree for one top-level window.
+type atspiWindow struct {
+	id         uint64
+	title      string
+	tree       *driver.AccessTree
+	byID       map[uint64]int
+	childrenOf map[uint64][]uint64 // 0 = window root's direct children
+	onAction   func(ev driver.SurfaceEvent)
+}
+
+func (w *atspiWindow) node(id uint64) *driver.AccessNode {
+	if w == nil || w.tree == nil || id == 0 {
+		return nil
+	}
+	idx, ok := w.byID[id]
+	if !ok || idx < 0 || idx >= len(w.tree.Nodes) {
+		return nil
+	}
+	return &w.tree.Nodes[idx]
+}
+
+func (w *atspiWindow) childIDs(n *driver.AccessNode) []uint64 {
+	if n != nil {
+		return w.childrenOf[n.ID]
+	}
+	return w.childrenOf[0]
+}
+
+func (w *atspiWindow) focusedText() (val string, selEnd int, ok bool) {
+	if w.tree == nil || w.tree.Focus == 0 {
+		return "", 0, false
+	}
+	n := w.node(w.tree.Focus)
+	if n == nil || (n.Role != driver.RoleTextField && n.Role != driver.RoleText) {
+		return "", 0, false
+	}
+	return n.Value, n.SelEnd, true
+}
+
+func (w *atspiWindow) rebuildIndex() {
+	w.byID = map[uint64]int{}
+	w.childrenOf = map[uint64][]uint64{}
+	if w.tree == nil {
+		return
+	}
+	for i := range w.tree.Nodes {
+		w.byID[w.tree.Nodes[i].ID] = i
+	}
+	for i := range w.tree.Nodes {
+		n := &w.tree.Nodes[i]
+		pid := parentIDOf(w.tree, n)
+		if pid != 0 {
+			if _, ok := w.byID[pid]; !ok {
+				pid = 0
+			}
+		}
+		w.childrenOf[pid] = append(w.childrenOf[pid], n.ID)
+	}
+}
+
+func parentIDOf(tree *driver.AccessTree, n *driver.AccessNode) uint64 {
+	if n.ParentID != 0 {
+		return n.ParentID
+	}
+	if tree != nil && n.Parent >= 0 && n.Parent < len(tree.Nodes) {
+		return tree.Nodes[n.Parent].ID
+	}
+	return 0
+}
+
+// ATSPI implements a pure-Go AT-SPI2 D-Bus accessibility bridge without ATK or
+// GTK. It connects lazily when org.a11y.Status reports assistive technology is
+// enabled.
+type ATSPI struct {
+	bus      *Bus
+	dispatch func(func())
+
+	mu          sync.RWMutex
+	closed      bool
+	enabled     bool
+	conn        *dbus.Conn
+	busName     string
+	registryRef atspiRef
+	windows     map[uint64]*atspiWindow
+	winOrder    []uint64
+	onEnabled   func(bool)
+	unsubs      []func()
+}
+
+// NewATSPI creates an AT-SPI2 bridge backed by bus. onEnabled is called on the
+// main thread whenever desktop assistive technology toggles on or off.
+func NewATSPI(bus *Bus, dispatch func(func()), onEnabled func(bool)) *ATSPI {
+	return &ATSPI{
+		bus:       bus,
+		dispatch:  dispatch,
+		windows:   map[uint64]*atspiWindow{},
+		onEnabled: onEnabled,
+	}
+}
+
+func cancelUnsubs(fns []func()) {
+	for _, fn := range fns {
+		if fn != nil {
+			fn()
+		}
+	}
+}
+
+// Watch checks org.a11y.Status.IsEnabled and subscribes to status changes and
+// org.a11y.Bus restarts on the session bus.
+func (a *ATSPI) Watch() {
+	a.mu.RLock()
+	closed := a.closed
+	a.mu.RUnlock()
+	if closed {
+		return
+	}
+
+	conn, err := a.bus.Session()
+	if err != nil {
+		return
+	}
+
+	unsubProps, _ := a.bus.subscribeSession(signalFilter{
+		Path:   atspiBusPath,
+		Iface:  dbusPropsIface,
+		Member: "PropertiesChanged",
+		Arg0:   atspiStatusIface,
+	}, func(sig *dbus.Signal) {
+		if len(sig.Body) < 2 {
+			return
+		}
+		changed, ok := sig.Body[1].(map[string]dbus.Variant)
+		if !ok {
+			return
+		}
+		if v, ok := changed["IsEnabled"]; ok {
+			if on, ok := toBool(v); ok {
+				a.setEnabled(on)
+			}
+		}
+	})
+
+	unsubOwner, _ := a.bus.subscribeNameOwnerChanged(atspiBusDest, func(_, newOwner string) {
+		if newOwner != "" {
+			a.syncStatus(conn)
+		}
+	})
+
+	nextUnsubs := []func(){unsubProps, unsubOwner}
+	a.mu.Lock()
+	if a.closed {
+		a.mu.Unlock()
+		cancelUnsubs(nextUnsubs)
+		return
+	}
+	prevUnsubs := a.unsubs
+	a.unsubs = nextUnsubs
+	a.mu.Unlock()
+	cancelUnsubs(prevUnsubs)
+
+	a.syncStatus(conn)
+}
+
+func (a *ATSPI) syncStatus(sess *dbus.Conn) {
+	if v, err := sess.Object(atspiBusDest, atspiBusPath).GetProperty(atspiStatusIface + ".IsEnabled"); err == nil {
+		if on, ok := toBool(v); ok {
+			a.setEnabled(on)
+		}
+	}
+}
+
+// Enabled reports whether desktop accessibility is currently active.
+func (a *ATSPI) Enabled() bool {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	return a.enabled
+}
+
+func (a *ATSPI) setEnabled(on bool) {
+	a.mu.Lock()
+	if a.closed {
+		a.mu.Unlock()
+		return
+	}
+	changed := a.enabled != on
+	a.enabled = on
+	needConnect := on && (a.conn == nil || !a.conn.Connected())
+	a.mu.Unlock()
+
+	if needConnect {
+		_ = a.connect()
+	}
+	if changed && a.onEnabled != nil {
+		a.onEnabled(on)
+	}
+}
+
+func (a *ATSPI) connect() error {
+	a.mu.Lock()
+	if a.closed {
+		a.mu.Unlock()
+		return fmt.Errorf("atspi: closed")
+	}
+	if a.conn != nil && a.conn.Connected() {
+		a.mu.Unlock()
+		return nil
+	}
+	stale := a.conn
+	a.conn = nil
+	a.busName = ""
+	a.registryRef = atspiRef{}
+	a.mu.Unlock()
+	if stale != nil {
+		_ = stale.Close()
+	}
+
+	sess, err := a.bus.Session()
+	if err != nil {
+		return err
+	}
+	var addr string
+	if err := sess.Object(atspiBusDest, atspiBusPath).Call(atspiBusIface+".GetAddress", 0).Store(&addr); err != nil {
+		return fmt.Errorf("atspi: GetAddress failed: %w", err)
+	}
+	if addr == "" {
+		return fmt.Errorf("atspi: empty accessibility bus address")
+	}
+	conn, err := dbus.Dial(addr)
+	if err != nil {
+		return err
+	}
+	// Export all AT-SPI2 objects/subtrees before Auth starts godbus's inWorker
+	// so defaultHandler's subtree interface maps are never mutated concurrently.
+	if err := a.exportRoot(conn); err != nil {
+		_ = conn.Close()
+		return err
+	}
+	if err := conn.Auth(nil); err != nil {
+		_ = conn.Close()
+		return err
+	}
+	if err := conn.Hello(); err != nil {
+		_ = conn.Close()
+		return err
+	}
+
+	busName := ""
+	if names := conn.Names(); len(names) > 0 {
+		busName = names[0]
+	}
+
+	a.mu.Lock()
+	if a.closed || (a.conn != nil && a.conn.Connected()) {
+		a.mu.Unlock()
+		_ = conn.Close()
+		return nil
+	}
+	a.conn = conn
+	a.busName = busName
+	a.mu.Unlock()
+
+	// Embed our application root in the desktop AT-SPI2 registry.
+	var regRef atspiRef
+	if err := conn.Object(atspiRegistryDest, atspiRegistryRoot).Call(
+		atspiSocketIface+".Embed", 0, atspiRef{BusName: busName, Path: atspiAppRootPath},
+	).Store(&regRef); err == nil {
+		a.mu.Lock()
+		if a.conn == conn {
+			a.registryRef = regRef
+		}
+		a.mu.Unlock()
+	}
+	return nil
+}
+
+// Close shuts down the AT-SPI2 connection and subscriptions.
+func (a *ATSPI) Close() {
+	a.mu.Lock()
+	a.closed = true
+	a.enabled = false
+	conn := a.conn
+	unsubs := a.unsubs
+	a.conn = nil
+	a.busName = ""
+	a.registryRef = atspiRef{}
+	a.unsubs = nil
+	a.windows = map[uint64]*atspiWindow{}
+	a.winOrder = nil
+	a.mu.Unlock()
+
+	cancelUnsubs(unsubs)
+	if conn != nil {
+		_ = conn.Close()
+	}
+}
+
+// RegisterWindow registers a window with the AT-SPI2 bridge.
+func (a *ATSPI) RegisterWindow(winID uint64, title string, onAction func(driver.SurfaceEvent)) {
+	a.mu.Lock()
+	if a.closed {
+		a.mu.Unlock()
+		return
+	}
+	added := false
+	if _, exists := a.windows[winID]; !exists {
+		a.windows[winID] = &atspiWindow{
+			id:         winID,
+			title:      title,
+			byID:       map[uint64]int{},
+			childrenOf: map[uint64][]uint64{},
+			onAction:   onAction,
+		}
+		a.winOrder = append(a.winOrder, winID)
+		added = true
+	}
+	conn := a.conn
+	busName := a.busName
+	idx := len(a.winOrder) - 1
+	a.mu.Unlock()
+
+	if added && conn != nil {
+		a.emitObjectEvent(conn, atspiAppRootPath, "ChildrenChanged", "add", int32(idx), 0,
+			dbus.MakeVariant(atspiRef{BusName: busName, Path: a.windowPath(winID)}))
+	}
+}
+
+// UnregisterWindow removes a window from the AT-SPI2 bridge.
+func (a *ATSPI) UnregisterWindow(winID uint64) {
+	a.mu.Lock()
+	delete(a.windows, winID)
+	idx := slices.Index(a.winOrder, winID)
+	if idx >= 0 {
+		a.winOrder = slices.Delete(a.winOrder, idx, idx+1)
+	}
+	conn := a.conn
+	busName := a.busName
+	a.mu.Unlock()
+
+	if conn != nil && idx >= 0 {
+		a.emitObjectEvent(conn, atspiAppRootPath, "ChildrenChanged", "remove", int32(idx), 0,
+			dbus.MakeVariant(atspiRef{BusName: busName, Path: a.windowPath(winID)}))
+	}
+}
+
+// UpdateTree replaces a window's full accessibility tree and emits focus /
+// announcement events.
+func (a *ATSPI) UpdateTree(winID uint64, title string, tree *driver.AccessTree) {
+	a.replaceTree(winID, title, func(*driver.AccessTree) *driver.AccessTree { return tree })
+}
+
+// ApplyDelta applies an incremental AccessDelta to a window's tree.
+func (a *ATSPI) ApplyDelta(winID uint64, title string, delta *driver.AccessDelta) {
+	if delta == nil {
+		return
+	}
+	a.replaceTree(winID, title, delta.Apply)
+}
+
+func (a *ATSPI) replaceTree(winID uint64, title string, nextFn func(prev *driver.AccessTree) *driver.AccessTree) {
+	a.mu.Lock()
+	w := a.windows[winID]
+	if w == nil {
+		a.mu.Unlock()
+		return
+	}
+
+	var prevFocus uint64
+	if w.tree != nil {
+		prevFocus = w.tree.Focus
+	}
+	prevText, prevSelEnd, hadPrevText := w.focusedText()
+
+	tree := nextFn(w.tree)
+	w.title = title
+	w.tree = tree
+	w.rebuildIndex()
+
+	var (
+		newText    string
+		newSelEnd  int
+		hasNewText bool
+	)
+	if tree != nil && tree.Focus != 0 && tree.Focus == prevFocus && hadPrevText {
+		newText, newSelEnd, hasNewText = w.focusedText()
+	}
+	conn := a.conn
+	a.mu.Unlock()
+
+	if conn == nil || tree == nil {
+		return
+	}
+	if tree.Focus != prevFocus {
+		if prevFocus != 0 {
+			a.emitObjectEvent(conn, a.nodePath(winID, prevFocus), "StateChanged", "focused", 0, 0, dbus.MakeVariant(int32(0)))
+		}
+		if tree.Focus != 0 {
+			a.emitObjectEvent(conn, a.nodePath(winID, tree.Focus), "StateChanged", "focused", 1, 0, dbus.MakeVariant(int32(0)))
+		}
+	} else if hasNewText {
+		p := a.nodePath(winID, tree.Focus)
+		if prevText != newText {
+			start, delText, delLen, insText, insLen := diffTextRunes(prevText, newText)
+			if delLen > 0 {
+				a.emitObjectEvent(conn, p, "TextChanged", "delete", int32(start), int32(delLen), dbus.MakeVariant(delText))
+			}
+			if insLen > 0 {
+				a.emitObjectEvent(conn, p, "TextChanged", "insert", int32(start), int32(insLen), dbus.MakeVariant(insText))
+			}
+		}
+		if prevSelEnd != newSelEnd {
+			a.emitObjectEvent(conn, p, "TextCaretMoved", "", int32(newSelEnd), 0, dbus.MakeVariant(int32(0)))
+		}
+	}
+	// ATSPI_LIVE_POLITE = 1, ATSPI_LIVE_ASSERTIVE = 2; message goes in any_data.
+	for _, msg := range tree.Announcements {
+		a.emitObjectEvent(conn, a.windowPath(winID), "Announcement", "", 1, 0, dbus.MakeVariant(msg))
+	}
+	for _, msg := range tree.Alerts {
+		a.emitObjectEvent(conn, a.windowPath(winID), "Announcement", "", 2, 0, dbus.MakeVariant(msg))
+	}
+}
+
+func (a *ATSPI) windowPath(winID uint64) dbus.ObjectPath {
+	return dbus.ObjectPath(fmt.Sprintf("%s/w%d", atspiPrefix, winID))
+}
+
+func (a *ATSPI) nodePath(winID, nodeID uint64) dbus.ObjectPath {
+	return dbus.ObjectPath(fmt.Sprintf("%s/w%d/n%d", atspiPrefix, winID, nodeID))
+}
+
+func parseATSPIPath(p dbus.ObjectPath) (winID, nodeID uint64, isRoot, ok bool) {
+	if p == atspiAppRootPath {
+		return 0, 0, true, true
+	}
+	rest, found := strings.CutPrefix(string(p), atspiPrefix+"/w")
+	if !found {
+		return 0, 0, false, false
+	}
+	wStr, nStr, hasNode := strings.Cut(rest, "/n")
+	wid, err := strconv.ParseUint(wStr, 10, 64)
+	if err != nil {
+		return 0, 0, false, false
+	}
+	if !hasNode {
+		return wid, 0, false, true
+	}
+	nid, err := strconv.ParseUint(nStr, 10, 64)
+	if err != nil {
+		return 0, 0, false, false
+	}
+	return wid, nid, false, true
+}
+
+func diffTextRunes(oldStr, newStr string) (start int, delText string, delLen int, insText string, insLen int) {
+	oldR, newR := []rune(oldStr), []rune(newStr)
+	minLen := min(len(oldR), len(newR))
+	prefix := 0
+	for prefix < minLen && oldR[prefix] == newR[prefix] {
+		prefix++
+	}
+	suffix := 0
+	for suffix < minLen-prefix && oldR[len(oldR)-1-suffix] == newR[len(newR)-1-suffix] {
+		suffix++
+	}
+	del := oldR[prefix : len(oldR)-suffix]
+	ins := newR[prefix : len(newR)-suffix]
+	return prefix, string(del), len(del), string(ins), len(ins)
+}
+
+func (a *ATSPI) emitObjectEvent(conn *dbus.Conn, path dbus.ObjectPath, member, detail string, d1, d2 int32, anyData dbus.Variant) {
+	_ = conn.Emit(path, atspiEventObjIface+"."+member, detail, d1, d2, anyData, map[string]dbus.Variant{})
+}
+
+func (a *ATSPI) dispatchAction(fn func(driver.SurfaceEvent), nodeID uint64, act driver.AccessActionKind, text string) bool {
+	if fn == nil || nodeID == 0 {
+		return false
+	}
+	ev := driver.SurfaceEvent{Kind: driver.AccessAction, ID: nodeID, Action: act, Text: text}
+	if a.dispatch != nil {
+		a.dispatch(func() { fn(ev) })
+	} else {
+		fn(ev)
+	}
+	return true
+}

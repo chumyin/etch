@@ -165,16 +165,16 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 		r.residency = driver.ResidencyActive
 	}
 
+	if !r.isOffscreen && (r.wsi.swapchain == 0 || r.wsiDirty) {
+		if err := r.rebuildSwapchain(uint32(r.width), uint32(r.height)); err != nil {
+			return stats, err
+		}
+	}
+
 	needStencil := plan.Flags&scene.PlanHasStencil != 0
 	needRootDepth := plan.Flags&scene.PlanHasOpaqueEarlyZ != 0 && r.dev.depthStencilFmt != 0 &&
 		((plan.Flags&scene.PlanHasPasses == 0 && len(plan.EarlyZBatches) > 0 && plan.EarlyZTotalPrims > 0) ||
 			(plan.Flags&scene.PlanHasPasses != 0 && len(plan.Passes) > 0 && plan.Passes[len(plan.Passes)-1].EarlyZTotalPrims > 0))
-	if needRootDepth {
-		r.ensureDepthStencilAttachment()
-	}
-	if needStencil && !needRootDepth {
-		r.ensureStencilAttachment()
-	}
 
 	slotIdx := int(r.frameIdx % maxInFlight)
 	if r.slotPending[slotIdx] {
@@ -256,11 +256,6 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 			fullDamage = true
 		}
 	} else {
-		if r.wsi.swapchain == 0 {
-			if err := r.rebuildSwapchain(uint32(r.width), uint32(r.height)); err != nil {
-				return stats, err
-			}
-		}
 		imgIdx, acqRes, fromPrefetch := r.acquirer.take(r.wsi.swapchain)
 		if !fromPrefetch {
 			imgIdx, acqRes = r.acquirer.acquire(r.wsi.swapchain, r.imgAvailSems[slotIdx], ^uint64(0))
@@ -269,7 +264,13 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 			if err := r.rebuildSwapchain(uint32(r.width), uint32(r.height)); err != nil {
 				return stats, err
 			}
-			return stats, gpu.ErrFrameSkipped
+			fromPrefetch = false
+			imgIdx, acqRes = r.acquirer.acquire(r.wsi.swapchain, r.imgAvailSems[slotIdx], ^uint64(0))
+			if acqRes == vkErrorOutOfDateKHR {
+				r.wsiDirty = true
+				return stats, gpu.ErrFrameSkipped
+			}
+			fullRect = image.Rect(0, 0, r.width, r.height)
 		}
 		if acqRes != vkSuccess && acqRes != vkSuboptimalKHR {
 			return stats, r.dev.vkErr("vkAcquireNextImageKHR", acqRes)
@@ -287,6 +288,13 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 		if r.wsi.lastFrames[imgIdx] == 0 {
 			fullDamage = true
 		}
+	}
+
+	if needRootDepth {
+		r.ensureDepthStencilAttachment()
+	}
+	if needStencil && !needRootDepth {
+		r.ensureStencilAttachment()
 	}
 
 	// Never LOAD an UNDEFINED target image: force fullDamage on first touch.
@@ -713,13 +721,16 @@ func (r *Renderer) Present() error {
 		return r.dev.vkErr("vkQueueSubmit", subRes)
 	}
 	if presRes == vkErrorOutOfDateKHR || presRes == vkSuboptimalKHR || r.suboptimal {
-		if err := r.rebuildSwapchain(uint32(r.width), uint32(r.height)); err != nil {
-			return err
-		}
+		// Defer swapchain rebuild to the start of the next Render so we do not
+		// stall waiting for the frame just submitted and can coalesce with Resize.
+		r.wsiDirty = true
 		if presRes == vkErrorOutOfDateKHR {
+			r.wsi.resetSems = true
 			return gpu.ErrFrameSkipped
 		}
 	} else if presRes < 0 {
+		r.wsiDirty = true
+		r.wsi.resetSems = true
 		return r.dev.vkErr("vkQueuePresentKHR", presRes)
 	} else if !r.isOffscreen && r.hasAcquired && r.wsi.swapchain != 0 && r.acquireSem != 0 {
 		r.acquirer.start(r.wsi.swapchain, r.acquireSem)
