@@ -5,6 +5,7 @@ import (
 	"github.com/ekesti/etch/gfx/paint"
 	"github.com/ekesti/etch/gfx/scene"
 	"github.com/ekesti/etch/rt/canvas"
+	"github.com/ekesti/etch/sys/input"
 )
 
 type viewDrawScratch struct {
@@ -261,4 +262,52 @@ func (v *View) clearNodeDrawOnHide(id NodeID) {
 		nd.canvas.Clear()
 	}
 	nd.dirty = true
+}
+
+// RequestDraw schedules a zero-rebuild commit of key's Draw/DrawOver node on the next frame.
+func (v *View) RequestDraw(key NodeKey) {
+	if v == nil || v.detached.Load() || key == 0 {
+		return
+	}
+	if v.inFramePass {
+		for _, existing := range v.drawReqKeys {
+			if existing == key {
+				return
+			}
+		}
+		v.drawReqKeys = append(v.drawReqKeys, key)
+		return
+	}
+	v.markKeyDrawDirty(key)
+}
+
+// RequestDraw schedules a zero-rebuild commit of key's Draw/DrawOver node on the next frame.
+func (c *Ctx) RequestDraw(key NodeKey) {
+	if c == nil || c.v == nil {
+		return
+	}
+	c.v.RequestDraw(key)
+}
+
+func (v *View) markKeyDrawDirty(key NodeKey) {
+	if v == nil || key == 0 || v.keyToNode == nil {
+		return
+	}
+	id := v.keyToNode[key]
+	if id == 0 || int(id) >= len(v.nodes) || !v.nodes[id].isAlive() {
+		return
+	}
+	n := &v.nodes[id]
+	if n.coldLayout == 0 {
+		return
+	}
+	hkIdx := v.coldLayouts[n.coldLayout].hookIdx
+	if hkIdx == 0 || v.nodeHooks[hkIdx].drawIdx == 0 {
+		return
+	}
+	v.drawNodes[v.nodeHooks[hkIdx].drawIdx].dirty = true
+	v.markNodeDirty(id, nodeDirtyCommit)
+	if v.surf != nil {
+		v.surf.MarkDirty(input.DirtyPaint)
+	}
 }

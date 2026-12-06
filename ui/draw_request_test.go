@@ -1,0 +1,53 @@
+package ui_test
+
+import (
+	"testing"
+	"time"
+
+	"github.com/ekesti/etch/gfx/geom"
+	"github.com/ekesti/etch/gfx/paint"
+	"github.com/ekesti/etch/ui"
+	"github.com/ekesti/etch/ui/uitest"
+)
+
+func TestRequestDrawRepaintsTargetWithoutRebuilding(t *testing.T) {
+	builds := 0
+	baseDraws := 0
+	overDraws := 0
+	var overKey ui.NodeKey
+	var view *ui.View
+
+	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+		builds++
+		view = c.View()
+		overKey = c.KeyStrID("over")
+		ui.Box(c.KeyStr("root")).Fill().Body(func() {
+			ui.Box(c.KeyStr("base")).Fill().Draw(func(p *paint.Painter, bounds geom.RectF) {
+				baseDraws++
+				p.FillRect(bounds, paint.RGBA(1, 1, 1, 1))
+			})
+			ui.Box(c.KeyStr("over")).Float().Fill().PassThrough().DrawOver(func(p *paint.Painter, bounds geom.RectF) {
+				overDraws++
+				p.FillRect(geom.RectF{W: 2, H: 16}, paint.RGBA(0, 0, 0, 1))
+			})
+		})
+	}, uitest.TestViewOptions{Width: 100, Height: 80, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tv.Close()
+
+	tv.StepFrame(16 * time.Millisecond)
+	b0, d0, o0 := builds, baseDraws, overDraws
+	view.RequestDraw(overKey)
+	tv.StepFrame(16 * time.Millisecond)
+	if builds != b0 {
+		t.Fatalf("RequestDraw rebuilt view: builds %d -> %d", b0, builds)
+	}
+	if baseDraws != d0 {
+		t.Fatalf("RequestDraw repainted sibling Draw node: baseDraws %d -> %d", d0, baseDraws)
+	}
+	if overDraws != o0+1 {
+		t.Fatalf("RequestDraw overDraws = %d -> %d, want +1", o0, overDraws)
+	}
+}

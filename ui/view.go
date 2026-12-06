@@ -202,6 +202,7 @@ type View struct {
 	inFramePass           bool
 	nextFrameReq          bool
 	frameReqScopes        []ScopeID
+	drawReqKeys           []NodeKey
 	coldTexts             []coldText
 	freeTexts             []uint32
 	coldTextExtras        []coldTextExtra

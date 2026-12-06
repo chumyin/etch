@@ -234,6 +234,15 @@ func (v *View) finishCommitFrame(dirty input.DirtyScope) {
 }
 
 func (v *View) flushFrameRequests() {
+	if len(v.drawReqKeys) > 0 {
+		keys := v.drawReqKeys
+		v.drawReqKeys = v.drawReqKeys[:0]
+		if v.surf != nil && !v.detached.Load() {
+			for _, k := range keys {
+				v.markKeyDrawDirty(k)
+			}
+		}
+	}
 	if !v.nextFrameReq || v.surf == nil || v.detached.Load() {
 		v.nextFrameReq = false
 		v.frameReqScopes = v.frameReqScopes[:0]
