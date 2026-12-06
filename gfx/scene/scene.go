@@ -99,6 +99,7 @@ type Scene struct {
 	tileLayerSpanCount   []uint32
 	tileLayerDisqual     []bool
 	hasTileCandidates    bool
+	tileCachePending     bool
 	stopsEpoch           uint32
 	compLayers           []CompositorLayer
 	fullDamageBuf        [1]image.Rectangle

@@ -140,7 +140,7 @@ func (s *Scene) Compile(viewport image.Rectangle, scale float32, bufferAge int) 
 		}
 		rawRects, rawFull := s.damage.DamageForBufferAge(bufferAge)
 		damageRects, damageUnion, fullDamage := s.finalizeDamage(viewport, rawRects, rawFull)
-		if s.hasTileCandidates && s.planFlags&PlanHasTileCache == 0 {
+		if s.tileCachePending {
 			s.advanceTileCacheFastPath()
 		}
 		s.plan.BufferAge = bufferAge

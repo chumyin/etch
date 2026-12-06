@@ -70,8 +70,10 @@ func (s *Scene) tileCacheOutLayers() []CachedLayer {
 
 func (s *Scene) clearTileCache(nLayers int) {
 	s.planFlags &^= PlanHasTileCache
+	s.tileCachePending = false
 	s.cachedLayers = s.cachedLayers[:0]
 	s.hasTileCandidates = false
+	s.tileCachePending = false
 	if nLayers > 0 {
 		s.layerTileEligible = growClearSlice(s.layerTileEligible, nLayers)
 		s.layerStableCount = growClearSlice(s.layerStableCount, nLayers)
@@ -82,8 +84,10 @@ func (s *Scene) clearTileCache(nLayers int) {
 
 func (s *Scene) prepareTileCacheLayers(nLayers int, dirtyParamMask [2]uint64, stopsDirty bool) {
 	s.planFlags &^= PlanHasTileCache
+	s.tileCachePending = false
 	s.cachedLayers = s.cachedLayers[:0]
 	s.hasTileCandidates = false
+	s.tileCachePending = false
 
 	if nLayers <= 0 {
 		return
@@ -268,6 +272,7 @@ func (s *Scene) prepareTileCacheLayers(nLayers int, dirtyParamMask [2]uint64, st
 
 func (s *Scene) finalizeTileCache(nLayers int) {
 	s.planFlags &^= PlanHasTileCache
+	s.tileCachePending = false
 	s.cachedLayers = s.cachedLayers[:0]
 	if nLayers <= 0 || !s.hasTileCandidates || s.hasPasses || len(s.transforms3D) > 0 {
 		return
@@ -304,7 +309,7 @@ func (s *Scene) finalizeTileCache(nLayers int) {
 		if int(lid) >= nLayers {
 			continue
 		}
-		if !s.layerTileEligible[lid] || s.tileLayerDisqual[lid] || s.layerStableCount[lid] < 2 {
+		if !s.layerTileEligible[lid] || s.tileLayerDisqual[lid] {
 			continue
 		}
 		start := s.tileLayerSpanStart[lid]
@@ -313,6 +318,10 @@ func (s *Scene) finalizeTileCache(nLayers int) {
 			continue
 		}
 		if s.planFlags&PlanHasIndirect != 0 && cnt > 256 {
+			continue
+		}
+		if s.layerStableCount[lid] < 2 {
+			s.tileCachePending = true
 			continue
 		}
 		s.cachedLayers = append(s.cachedLayers, CachedLayer{
@@ -330,7 +339,7 @@ func (s *Scene) finalizeTileCache(nLayers int) {
 
 func (s *Scene) advanceTileCacheFastPath() {
 	nLayers := len(s.resolvedLayers)
-	if nLayers <= 0 || !s.hasTileCandidates || s.hasPasses || len(s.transforms3D) > 0 {
+	if nLayers <= 0 || !s.tileCachePending || !s.hasTileCandidates || s.hasPasses || len(s.transforms3D) > 0 {
 		return
 	}
 	for i := range nLayers {
