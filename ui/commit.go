@@ -17,10 +17,11 @@ type commitScrollCtx struct {
 	hasZoomOrRotate bool
 }
 
-func (v *View) onAnimate(s *engine.Surface, _ time.Duration) bool {
+func (v *View) onAnimate(s *engine.Surface, now time.Duration) bool {
 	if v == nil || v.detached.Load() {
 		return false
 	}
+	v.frameNow = now
 	if len(v.activeStateLookNodes) > 0 {
 		v.reclaimSettledStateLooks()
 	}
@@ -150,6 +151,7 @@ func (v *View) onCommit(s *engine.Surface, dirty input.DirtyScope) {
 		if v.dev != nil && dirty != 0 {
 			v.syncDevOverlayIfActive(false)
 		}
+		v.flushFrameRequests()
 		return
 	}
 	if !v.fullLayoutNeeded && v.scopeLocalDirty && len(v.rebuiltScopes) > 0 &&
@@ -226,6 +228,21 @@ func (v *View) finishCommitFrame(dirty input.DirtyScope) {
 	if v.dev != nil {
 		v.syncDevOverlayIfActive(false)
 	}
+	v.flushFrameRequests()
+}
+
+func (v *View) flushFrameRequests() {
+	if !v.nextFrameReq || v.surf == nil || v.detached.Load() {
+		v.nextFrameReq = false
+		v.frameReqScopes = v.frameReqScopes[:0]
+		return
+	}
+	v.nextFrameReq = false
+	for _, sc := range v.frameReqScopes {
+		v.surf.MarkScopeDirty(uint32(sc))
+	}
+	v.frameReqScopes = v.frameReqScopes[:0]
+	v.surf.MarkDirty(input.DirtyTree)
 }
 
 func (v *View) tryScopeLocalCommit() bool {

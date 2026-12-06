@@ -198,6 +198,9 @@ type View struct {
 	sharedMap             map[uint64]uint32
 	sharedPending         []uint64
 	frameSeq              uint64
+	frameNow              time.Duration
+	nextFrameReq          bool
+	frameReqScopes        []ScopeID
 	coldTexts             []coldText
 	freeTexts             []uint32
 	coldTextExtras        []coldTextExtra
@@ -1002,6 +1005,55 @@ func (c *Ctx) Surface() *engine.Surface {
 		return nil
 	}
 	return c.v.surf
+}
+
+// View returns the hosting *ui.View for c.
+func (c *Ctx) View() *View {
+	if c == nil {
+		return nil
+	}
+	return c.v
+}
+
+// Now returns the active frame's deterministic clock timestamp on v's Surface,
+// tracking virtual time in uitest as well as monotonic vsync time in live views.
+func (v *View) FrameNow() time.Time {
+	if v == nil {
+		return time.Time{}
+	}
+	return time.Unix(0, 0).Add(v.frameNow)
+}
+
+// Now returns the active frame's deterministic clock timestamp for c.
+func (c *Ctx) Now() time.Time {
+	if c == nil || c.v == nil {
+		return time.Time{}
+	}
+	return c.v.FrameNow()
+}
+
+// RequestFrame schedules another build/commit frame for the root scope on the next
+// vsync without triggering a rebuild within the current commit pass.
+func (v *View) RequestFrame() {
+	if v == nil || v.detached.Load() {
+		return
+	}
+	v.nextFrameReq = true
+	v.frameReqScopes = appendUniqueScopeID(v.frameReqScopes, 1)
+}
+
+// RequestFrame schedules another build/commit frame for the enclosing scope on the
+// next vsync tick.
+func (c *Ctx) RequestFrame() {
+	if c == nil || c.v == nil || c.v.detached.Load() {
+		return
+	}
+	c.v.nextFrameReq = true
+	sc := c.curScope
+	if sc == 0 {
+		sc = 1
+	}
+	c.v.frameReqScopes = appendUniqueScopeID(c.v.frameReqScopes, sc)
 }
 
 func packSlotGen(idx, gen uint32) uint64 {
