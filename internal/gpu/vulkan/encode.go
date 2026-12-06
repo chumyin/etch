@@ -488,58 +488,8 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 			}
 			useIndirect := !useTileCache && plan.Flags&scene.PlanHasIndirect != 0 &&
 				len(plan.IndirectGroups) > 0 && len(plan.PrimIndices) >= 2048 &&
-				(fullDamage || fullArea == 0 || dirtyArea*3 >= fullArea)
-			if useIndirect && (!r.dev.hasBindless || r.store.bindlessPool == 0) {
-				for gi := range plan.IndirectGroups {
-					if plan.IndirectGroups[gi].Bindless {
-						useIndirect = false
-						break
-					}
-				}
-			}
-			if useIndirect && r.store != nil {
-				// Fallback if any indirect ShaderImage group contains an A8 image
-				// (needs psoImageA8 specialization) or conflicting bindless samplers
-				// on the same image ID.
-				var seenImgSamp [64]uint8
-				for gi := range plan.IndirectGroups {
-					g := plan.IndirectGroups[gi]
-					if g.Shader == scene.ShaderImage {
-						if r.store.imageIsA8(uint16(g.AtlasPage)) {
-							useIndirect = false
-							break
-						}
-						if g.Bindless {
-							end := min(int(g.Start+g.Count), len(plan.PrimIndices))
-							for k := int(g.Start); k < end; k++ {
-								pid := plan.PrimIndices[k]
-								if int(pid) >= len(plan.Primitives) {
-									continue
-								}
-								p := plan.Primitives[pid]
-								if r.store.imageIsA8(p.AuxID) {
-									useIndirect = false
-									break
-								}
-								if p.AuxID < 64 {
-									want := uint8(1)
-									if p.Flags&scene.PrimFlagFilterNearest != 0 {
-										want = 2
-									}
-									if prev := seenImgSamp[p.AuxID]; prev != 0 && prev != want {
-										useIndirect = false
-										break
-									}
-									seenImgSamp[p.AuxID] = want
-								}
-							}
-							if !useIndirect {
-								break
-							}
-						}
-					}
-				}
-			}
+				(fullDamage || fullArea == 0 || dirtyArea*3 >= fullArea) &&
+				r.canUseIndirectGroups(plan)
 			if useIndirect {
 				if err := r.encodeComputeCull(cmd, slotIdx, plan, scale); err != nil {
 					return abortRender(err)
@@ -553,6 +503,17 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 				rootT.orders = plan.EarlyZOrders
 				rootT.depthStep = 0.5 / float32(plan.EarlyZTotalPrims+2)
 			}
+			useDirectIndexed := !useTileCache && !useIndirect && plan.Flags&scene.PlanHasIndirect != 0 &&
+				len(plan.IndirectGroups) > 0 && len(plan.PrimIndices) >= 64 &&
+				len(plan.IndirectGroups) < len(batches) &&
+				(fullDamage || fullArea == 0 || dirtyArea*3 >= fullArea) &&
+				(plan.Flags&scene.PlanHasOpaqueEarlyZ == 0 || rootT.needDepth) &&
+				r.canUseIndirectGroups(plan)
+			if useDirectIndexed {
+				if err := r.uploadDirectIndexed(slotIdx, plan); err != nil {
+					return abortRender(err)
+				}
+			}
 			r.beginDynamicRenderingRect(cmd, targetVW, depthVW, stencilVW, r.width, r.height, renderArea, colorLoad, vkAttachmentLoadOpClear)
 			if colorLoad == vkAttachmentLoadOpLoad {
 				r.clearDirtyColorRects(cmd)
@@ -565,7 +526,9 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 			if useTileCache {
 				encErr = r.encodeMainWithTileCache(cmd, rootT, &st, plan, res, scale, frame, damageUnion, &stats)
 			} else if useIndirect {
-				encErr = r.encodeIndirectGroups(cmd, rootT, &st, plan, res, scale, &stats)
+				encErr = r.encodeIndirectGroups(cmd, rootT, &st, plan, res, scale, &stats, false)
+			} else if useDirectIndexed {
+				encErr = r.encodeIndirectGroups(cmd, rootT, &st, plan, res, scale, &stats, true)
 			} else {
 				encErr = r.encodeBatches(cmd, rootT, &st, batches, plan, res, scale, frame, damageUnion, &stats)
 			}
@@ -595,7 +558,54 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 	return stats, nil
 }
 
-// Present finishes recording, submits the Vulkan command buffer onto the shared
+func (r *Renderer) canUseIndirectGroups(plan *scene.FramePlan) bool {
+	if !r.dev.hasBindless || r.store.bindlessPool == 0 {
+		for gi := range plan.IndirectGroups {
+			if plan.IndirectGroups[gi].Bindless {
+				return false
+			}
+		}
+	}
+	if r.store == nil {
+		return true
+	}
+	// Fallback if any indirect ShaderImage group contains an A8 image
+	// (needs psoImageA8 specialization) or conflicting bindless samplers
+	// on the same image ID.
+	var seenImgSamp [64]uint8
+	for gi := range plan.IndirectGroups {
+		g := plan.IndirectGroups[gi]
+		if g.Shader == scene.ShaderImage {
+			if r.store.imageIsA8(uint16(g.AtlasPage)) {
+				return false
+			}
+			if g.Bindless {
+				end := min(int(g.Start+g.Count), len(plan.PrimIndices))
+				for k := int(g.Start); k < end; k++ {
+					pid := plan.PrimIndices[k]
+					if int(pid) >= len(plan.Primitives) {
+						continue
+					}
+					p := plan.Primitives[pid]
+					if r.store.imageIsA8(p.AuxID) {
+						return false
+					}
+					if p.AuxID < 64 {
+						want := uint8(1)
+						if p.Flags&scene.PrimFlagFilterNearest != 0 {
+							want = 2
+						}
+						if prev := seenImgSamp[p.AuxID]; prev != 0 && prev != want {
+							return false
+						}
+						seenImgSamp[p.AuxID] = want
+					}
+				}
+			}
+		}
+	}
+	return true
+}
 // graphics queue, and presents the swapchain image (when WSI-backed) or waits
 // cleanly on the offscreen fence when headless.
 func (r *Renderer) Present() error {

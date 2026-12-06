@@ -53,13 +53,18 @@ type vkIndirectSlot struct {
 
 	compDS        vkDescriptorSet
 	vertDS        vkDescriptorSet
+	directVertDS  vkDescriptorSet
 	boundPrimBuf  vkBuffer
 	boundLayerBuf vkBuffer
 	dsValid       bool
+	directDSValid bool
 
-	epoch      uint64
-	totalPrims int
-	groupCount int
+	epoch            uint64
+	totalPrims       int
+	groupCount       int
+	directEpoch      uint64
+	directTotalPrims int
+	directGroupCount int
 }
 
 type vkIndirectState struct {
@@ -81,11 +86,11 @@ func (s *vkIndirectState) initPool(d *Device) error {
 	}
 	ps := vkDescriptorPoolSize{
 		Type:            vkDescriptorTypeStorageBuffer,
-		DescriptorCount: maxInFlight * 14,
+		DescriptorCount: maxInFlight * 16,
 	}
 	dpCI := vkDescriptorPoolCreateInfo{
 		SType:         vkStructureTypeDescriptorPoolCreateInfo,
-		MaxSets:       maxInFlight * 2,
+		MaxSets:       maxInFlight * 3,
 		PoolSizeCount: 1,
 		PPoolSizes:    &ps,
 	}
@@ -93,16 +98,17 @@ func (s *vkIndirectState) initPool(d *Device) error {
 		return d.vkErr("vkCreateDescriptorPool(indirect)", res)
 	}
 
-	var layouts [maxInFlight * 2]vkDescriptorSetLayout
+	var layouts [maxInFlight * 3]vkDescriptorSetLayout
 	for i := range maxInFlight {
 		layouts[i] = d.setLayoutComputeCull
 		layouts[maxInFlight+i] = d.setLayoutIndirect
+		layouts[2*maxInFlight+i] = d.setLayoutIndirect
 	}
-	var sets [maxInFlight * 2]vkDescriptorSet
+	var sets [maxInFlight * 3]vkDescriptorSet
 	allocInfo := vkDescriptorSetAllocateInfo{
 		SType:              vkStructureTypeDescriptorSetAllocateInfo,
 		DescriptorPool:     s.descPool,
-		DescriptorSetCount: maxInFlight * 2,
+		DescriptorSetCount: maxInFlight * 3,
 		PSetLayouts:        &layouts[0],
 	}
 	if res := vkCall3(d.dp.allocateDescriptorSets, d.dev, uintptr(unsafe.Pointer(&allocInfo)), uintptr(unsafe.Pointer(&sets[0]))); res != vkSuccess {
@@ -113,7 +119,9 @@ func (s *vkIndirectState) initPool(d *Device) error {
 	for i := range maxInFlight {
 		s.slots[i].compDS = sets[i]
 		s.slots[i].vertDS = sets[maxInFlight+i]
+		s.slots[i].directVertDS = sets[2*maxInFlight+i]
 		s.slots[i].dsValid = false
+		s.slots[i].directDSValid = false
 	}
 	return nil
 }
@@ -133,12 +141,17 @@ func (s *vkIndirectState) destroy(d *Device) {
 		sl.drawArgs.destroy(d)
 		sl.compDS = 0
 		sl.vertDS = 0
+		sl.directVertDS = 0
 		sl.boundPrimBuf = 0
 		sl.boundLayerBuf = 0
 		sl.dsValid = false
+		sl.directDSValid = false
 		sl.epoch = 0
 		sl.totalPrims = 0
 		sl.groupCount = 0
+		sl.directEpoch = 0
+		sl.directTotalPrims = 0
+		sl.directGroupCount = 0
 	}
 	if s.descPool != 0 && d != nil && d.dev != 0 {
 		vkCall3NoPtr(d.dp.destroyDescriptorPool, d.dev, uintptr(s.descPool), 0)
@@ -194,6 +207,33 @@ func (sl *vkIndirectSlot) updateDescriptors(d *Device, primsBuf, layersBuf *vkBu
 	sl.boundPrimBuf = primsBuf.buf
 	sl.boundLayerBuf = layersBuf.buf
 	sl.dsValid = true
+}
+
+func (sl *vkIndirectSlot) updateDirectDescriptors(d *Device) {
+	infos := [2]vkDescriptorBufferInfo{
+		{Buffer: sl.inIndices.buf, Offset: 0, Range: sl.inIndices.capBytes},
+		{Buffer: sl.inDepths.buf, Offset: 0, Range: sl.inDepths.capBytes},
+	}
+	writes := [2]vkWriteDescriptorSet{
+		{
+			SType:           vkStructureTypeWriteDescriptorSet,
+			DstSet:          sl.directVertDS,
+			DstBinding:      0,
+			DescriptorCount: 1,
+			DescriptorType:  vkDescriptorTypeStorageBuffer,
+			PBufferInfo:     &infos[0],
+		},
+		{
+			SType:           vkStructureTypeWriteDescriptorSet,
+			DstSet:          sl.directVertDS,
+			DstBinding:      1,
+			DescriptorCount: 1,
+			DescriptorType:  vkDescriptorTypeStorageBuffer,
+			PBufferInfo:     &infos[1],
+		},
+	}
+	vkCall5(d.dp.updateDescriptorSets, d.dev, 2, uintptr(unsafe.Pointer(&writes[0])), 0, 0)
+	sl.directDSValid = true
 }
 
 func (r *Renderer) encodeComputeCull(cmd vkCommandBuffer, slotIdx int, plan *scene.FramePlan, scale float32) error {
@@ -258,6 +298,10 @@ func (r *Renderer) encodeComputeCull(cmd vkCommandBuffer, slotIdx int, plan *sce
 		}
 		ensureCopyU32(&sl.inIndices, plan.PrimIndices)
 		ensureCopyF32(&sl.inDepths, plan.PrimDepths)
+		sl.directEpoch = 0
+		if reallocated {
+			sl.directDSValid = false
+		}
 
 		if sl.groups.ensure(r.dev, uint64(nGroups)*uint64(unsafe.Sizeof(cullGroupGPU{})), vkBufferUsageStorageBufferBit, vkMemoryPropertyDeviceLocalBit) {
 			reallocated = true
@@ -434,6 +478,54 @@ func indexedPSOKindVK(g scene.IndirectGroup, needDepth bool) psoKind {
 	}
 }
 
+func (r *Renderer) uploadDirectIndexed(slotIdx int, plan *scene.FramePlan) error {
+	ind := &r.indirect
+	if err := ind.initPool(r.dev); err != nil {
+		return err
+	}
+	sl := &ind.slots[slotIdx]
+	nPrims := len(plan.PrimIndices)
+	nGroups := len(plan.IndirectGroups)
+	if nPrims == 0 || nGroups == 0 {
+		return nil
+	}
+	if ind.directEpoch == 0 {
+		ind.directEpoch = 1
+	}
+	if sl.directEpoch != ind.directEpoch || sl.directTotalPrims != nPrims || sl.directGroupCount != nGroups || !sl.directDSValid {
+		reallocated := false
+		if sl.inIndices.ensure(r.dev, uint64(nPrims)*4, vkBufferUsageStorageBufferBit, vkMemoryPropertyDeviceLocalBit) {
+			reallocated = true
+		}
+		if sl.inIndices.ptr != nil {
+			copy(unsafe.Slice((*uint32)(sl.inIndices.ptr), nPrims), plan.PrimIndices)
+		}
+		if sl.inDepths.ensure(r.dev, uint64(nPrims)*4, vkBufferUsageStorageBufferBit, vkMemoryPropertyDeviceLocalBit) {
+			reallocated = true
+		}
+		if sl.inDepths.ptr != nil {
+			depthsDst := unsafe.Slice((*float32)(sl.inDepths.ptr), nPrims)
+			if len(plan.PrimDepths) >= nPrims {
+				copy(depthsDst, plan.PrimDepths[:nPrims])
+			} else {
+				nCopy := copy(depthsDst, plan.PrimDepths)
+				clear(depthsDst[nCopy:])
+			}
+		}
+		if reallocated {
+			sl.dsValid = false
+		}
+		if reallocated || !sl.directDSValid {
+			sl.updateDirectDescriptors(r.dev)
+		}
+		sl.epoch = 0
+		sl.directEpoch = ind.directEpoch
+		sl.directTotalPrims = nPrims
+		sl.directGroupCount = nGroups
+	}
+	return nil
+}
+
 func (r *Renderer) encodeIndirectGroups(
 	cmd vkCommandBuffer,
 	t vkTargetInfo,
@@ -442,9 +534,14 @@ func (r *Renderer) encodeIndirectGroups(
 	res gpu.Resources,
 	scale float32,
 	stats *gpu.FrameStats,
+	direct bool,
 ) error {
 	slotIdx := r.curSlot
 	sl := &r.indirect.slots[slotIdx]
+	vertDS := sl.vertDS
+	if direct {
+		vertDS = sl.directVertDS
+	}
 	targetRect := image.Rect(t.origX, t.origY, t.origX+t.w, t.origY+t.h)
 	origin := image.Pt(t.origX, t.origY)
 	hasA8Clips := res.ShapeAtlas != nil && plan.Flags&scene.PlanHasClipMask != 0
@@ -545,7 +642,7 @@ func (r *Renderer) encodeIndirectGroups(
 			r.fu.flags = hasClipMask
 			r.fu.depthStep = 0
 			r.bindSlabs(cmd, slotIdx, pl, &r.slabs)
-			r.indirect.curVertDS = sl.vertDS
+			r.indirect.curVertDS = vertDS
 			vkCall8(r.dev.dp.cmdBindDescriptorSets, cmd, vkPipelineBindPointGraphics,
 				uintptr(pl), 3, 1, uintptr(unsafe.Pointer(&r.indirect.curVertDS)), 0, 0)
 			st.slabsBound = true
@@ -594,7 +691,11 @@ func (r *Renderer) encodeIndirectGroups(
 				continue
 			}
 			r.setScissorIfChanged(cmd, st, area)
-			vkCall5NoPtr(r.dev.dp.cmdDrawIndirect, cmd, uintptr(sl.drawArgs.buf), argOff, 1, 16)
+			if direct {
+				vkCall5NoPtr(r.dev.dp.cmdDraw, cmd, 4, uintptr(g.Count), 0, uintptr(g.Start))
+			} else {
+				vkCall5NoPtr(r.dev.dp.cmdDrawIndirect, cmd, uintptr(sl.drawArgs.buf), argOff, 1, 16)
+			}
 			stats.Draws++
 			stats.Instances += g.Count
 		}

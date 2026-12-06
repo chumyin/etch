@@ -2132,3 +2132,135 @@ func TestVulkanIndirectDirtyEpochAcrossPartialDamage(t *testing.T) {
 		t.Fatalf("Vulkan validation errors = %d, want 0", errs)
 	}
 }
+
+func TestVulkanDirectIndexedGroupCollapseParity(t *testing.T) {
+	if err := loadVulkanLoader(); err != nil {
+		t.Skipf("Vulkan unavailable: %v", err)
+	}
+	dev, err := NewDeviceWithOptions(DeviceOptions{Validation: true})
+	if err != nil {
+		t.Fatalf("NewDeviceWithOptions: %v", err)
+	}
+	defer dev.Close()
+
+	const w, h = 256, 256
+	vp := image.Rect(0, 0, w, h)
+	sc := scene.NewScene(nil)
+	sc.Layers().Set(0, scene.LayerDesc{Transform: scene.IdentityTransform(), Opacity: 1, Flags: scene.LayerVisible})
+	at := atlas.NewPaged(atlas.Options{BPP: 1, InitialSize: 32, MaxPageSize: 32, MaxPages: 4})
+	slot0, _ := at.Alloc(16, 16, 1)
+	slot1, _ := at.Alloc(16, 16, 1)
+	px := make([]byte, 16*16)
+	for i := range px {
+		px[i] = 200
+	}
+	at.Put(slot0, px, 16)
+	at.Put(slot1, px, 16)
+
+	pInk, _ := sc.Params().Alloc(scene.ParamEntry{Color: [4]float32{0.95, 0.95, 1, 1}})
+	pBg, _ := sc.Params().Alloc(scene.ParamEntry{Color: [4]float32{0.08, 0.12, 0.22, 1}})
+	sc.AllocChunk(0, 0, []scene.Primitive{
+		scene.RectPrimitive(0, 0, 0, w, h, [4]float32{}, 0, pBg, 0),
+	})
+	var chunks [80]scene.ChunkID
+	for i := range 80 {
+		y := float32((i % 20) * 12)
+		x := float32((i / 20) * 60)
+		sl := slot0
+		if i%2 == 1 {
+			sl = slot1
+		}
+		chunks[i] = sc.AllocChunk(0, int32(i+1), []scene.Primitive{
+			scene.InlineRectPrimitive(0, x+2, y+2, 20, 8, [4]float32{}, 0, scene.PackRGBA8(60, 140, 220, 255)),
+			scene.GlyphPrimitive(0, scene.AtlasMask, uint16(sl.Page), x+24, y+2, 8, 8, float32(sl.X), float32(sl.Y), 8, 8, 0, pInk),
+		})
+	}
+
+	res := gpu.Resources{MaskAtlas: at}
+	r, err := NewOffscreenRenderer(dev, w, h, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Destroy()
+
+	// Frame 1: mid-size scene (161 prims < 2048) collapses via useDirectIndexed when len(IndirectGroups) < len(Batches).
+	plan1 := sc.Compile(vp, 1, 0)
+	if plan1.Flags&scene.PlanHasIndirect == 0 || len(plan1.IndirectGroups) >= len(plan1.Batches) {
+		t.Fatalf("expected collapsed IndirectGroups < Batches: groups=%d batches=%d flags=%v", len(plan1.IndirectGroups), len(plan1.Batches), plan1.Flags)
+	}
+	st1, err := r.Render(plan1, res)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Present(); err != nil {
+		t.Fatal(err)
+	}
+	if st1.Draws != uint32(len(plan1.IndirectGroups)) {
+		t.Fatalf("Frame 1 Draws = %d, want collapsed IndirectGroups = %d (batches=%d)", st1.Draws, len(plan1.IndirectGroups), len(plan1.Batches))
+	}
+	if r.indirect.directEpoch != 1 {
+		t.Fatalf("Frame 1 directEpoch = %d, want 1", r.indirect.directEpoch)
+	}
+
+	// Frame 2: swap chunk[5] via tiny partial damage (<1/3 area) -> directEpoch must still advance to 2.
+	sc.FreeChunk(chunks[5])
+	chunks[5] = sc.AllocChunk(0, 1005, []scene.Primitive{
+		scene.InlineRectPrimitive(0, 2, 62, 20, 8, [4]float32{}, 0, scene.PackRGBA8(240, 80, 40, 255)),
+		scene.GlyphPrimitive(0, scene.AtlasMask, uint16(slot0.Page), 24, 62, 8, 8, float32(slot0.X), float32(slot0.Y), 8, 8, 0, pInk),
+	})
+	plan2 := sc.Compile(vp, 1, 1)
+	plan2Part := *plan2
+	plan2Part.FullDamage = false
+	plan2Part.DamageRects = []image.Rectangle{image.Rect(0, 60, 40, 74)}
+	plan2Part.DamageUnion = image.Rect(0, 60, 40, 74)
+	if _, err := r.Render(&plan2Part, res); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Present(); err != nil {
+		t.Fatal(err)
+	}
+	if r.indirect.directEpoch != 2 {
+		t.Fatalf("Frame 2 directEpoch = %d, want 2", r.indirect.directEpoch)
+	}
+
+	// Frame 3: full damage with IndirectDirty=false must re-upload direct indices cleanly and match reference.
+	plan3 := *plan2
+	plan3.FullDamage = true
+	plan3.IndirectDirty = false
+	plan3.BufferAge = 0
+	st3, err := r.Render(&plan3, res)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Present(); err != nil {
+		t.Fatal(err)
+	}
+	if st3.Draws != uint32(len(plan3.IndirectGroups)) {
+		t.Fatalf("Frame 3 Draws = %d, want %d", st3.Draws, len(plan3.IndirectGroups))
+	}
+
+	rRef, err := NewOffscreenRenderer(dev, w, h, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rRef.Destroy()
+	planRef := plan3
+	planRef.Flags &^= scene.PlanHasIndirect
+	if _, err := rRef.Render(&planRef, res); err != nil {
+		t.Fatal(err)
+	}
+	if err := rRef.Present(); err != nil {
+		t.Fatal(err)
+	}
+
+	pixGot := make([]byte, w*h*4)
+	pixWant := make([]byte, w*h*4)
+	r.Readback(pixGot)
+	rRef.Readback(pixWant)
+	if !bytes.Equal(pixGot, pixWant) {
+		t.Fatal("direct indexed group collapse pixel mismatch vs batch reference on MoltenVK")
+	}
+	if errs := dev.ValidationErrors(); errs != 0 {
+		t.Fatalf("Vulkan validation errors = %d, want 0", errs)
+	}
+}
