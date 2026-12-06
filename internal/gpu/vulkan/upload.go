@@ -4,6 +4,7 @@ package vulkan
 
 import (
 	"image"
+	"syscall"
 	"unsafe"
 
 	"github.com/ekesti/etch/gfx/atlas"
@@ -23,8 +24,10 @@ type vkUploadStore struct {
 	deferredDescSets    [maxInFlight][]vkDescriptorSet
 	atlasPages          [3][maxTrackedAtlasPages]vkTex
 	images              map[uint16]*vkTex
+	extImages           map[uint16]*vkExtTex
 	whiteTex            vkTex
 	lastImageEvictEpoch uint64
+	lastExtEvictEpoch   uint64
 	deferred            [maxInFlight][]vkTex
 	deferredBufs        [maxInFlight][]vkBufferMem
 
@@ -60,11 +63,25 @@ type vkUploadStore struct {
 	bindlessImgScratch   [64]vkSampler
 }
 
+type vkExtTex struct {
+	tex      vkTex
+	texUV    vkTex
+	isNV12   bool
+	cs       gpu.YCbCrColorSpace
+	rng      gpu.YCbCrRange
+	gen      uint64
+	kind     gpu.ExternalHandleKind
+	handle   uintptr
+	uvHandle uintptr
+	lastUsed uint64
+}
+
 func newVKUploadStore(d *Device) (*vkUploadStore, error) {
 	s := &vkUploadStore{
 		d:            d,
 		descPools:    make([]vkDescriptorPool, 0, 2),
 		images:       make(map[uint16]*vkTex, 32),
+		extImages:    make(map[uint16]*vkExtTex, 8),
 		freeDescSets: make([]vkDescriptorSet, 0, 16),
 	}
 	s.atlasGen = [3]uint64{1, 1, 1}
@@ -827,6 +844,496 @@ func (s *vkUploadStore) imageDescriptorNearest(idKey uint16) vkDescriptorSet {
 	return cur.descSetNearest
 }
 
+func (s *vkUploadStore) extDescriptorNearest(idKey uint16) vkDescriptorSet {
+	ext := s.extImages[idKey]
+	if ext == nil || ext.tex.img == 0 || ext.tex.view == 0 {
+		return 0
+	}
+	if ext.tex.descSetNearest == 0 {
+		ext.tex.descSetNearest = s.allocTexDescriptorWithSampler(ext.tex.view, s.d.samplerNearest)
+	}
+	return ext.tex.descSetNearest
+}
+
+func (s *vkUploadStore) extUVDescriptor(idKey uint16, nearest bool) vkDescriptorSet {
+	ext := s.extImages[idKey]
+	if ext == nil || !ext.isNV12 || ext.texUV.img == 0 || ext.texUV.view == 0 {
+		return 0
+	}
+	if nearest {
+		if ext.texUV.descSetNearest == 0 {
+			ext.texUV.descSetNearest = s.allocTexDescriptorWithSampler(ext.texUV.view, s.d.samplerNearest)
+		}
+		return ext.texUV.descSetNearest
+	}
+	return ext.texUV.descSet
+}
+
+func (s *vkUploadStore) extTexture(idKey uint16) *vkExtTex {
+	ext := s.extImages[idKey]
+	if ext == nil || ext.tex.img == 0 {
+		return nil
+	}
+	return ext
+}
+
+func (s *vkUploadStore) deferDestroyExt(ext *vkExtTex) {
+	if ext == nil {
+		return
+	}
+	freeTex := func(t *vkTex) {
+		if t.img == s.copyImg {
+			s.flushCopyRegions()
+		}
+		s.freeTexDescriptor(t.descSet)
+		s.freeTexDescriptor(t.descSetNearest)
+		t.descSet = 0
+		t.descSetNearest = 0
+		s.deferDestroy(*t)
+		*t = vkTex{}
+	}
+	freeTex(&ext.tex)
+	freeTex(&ext.texUV)
+}
+
+func vkFormatForExtTex(f gpu.TextureFormat) uint32 {
+	if f == gpu.TexFormatBGRA8Premul {
+		return vkFormatB8G8R8A8Unorm
+	}
+	return vkFormatR8G8B8A8Unorm
+}
+
+func (s *vkUploadStore) uploadSoftwarePlane(pix []byte, width, height, stride, bpp int, vkFmt uint32, dst *vkTex) bool {
+	rowBytes := width * bpp
+	totalBytes := uint64(rowBytes * height)
+	if totalBytes == 0 || stride < rowBytes || len(pix) < (height-1)*stride+rowBytes {
+		return false
+	}
+	cmd := s.ensureActiveCmd()
+	if cmd == 0 {
+		return false
+	}
+	stBuf, stOff, stPtr, ok := s.allocStaging(totalBytes)
+	if !ok {
+		return false
+	}
+	old := *dst
+	canReuse := old.img != 0 && !old.unowned && old.w == width && old.h == height && old.fmt == vkFmt && old.bpp == bpp
+	if canReuse {
+		if s.copyCount > 0 && dst.img == s.copyImg {
+			s.flushCopyRegions()
+		}
+	} else {
+		oldDS := old.descSet
+		oldNearestDS := old.descSetNearest
+		if old.img != 0 {
+			if old.img == s.copyImg {
+				s.flushCopyRegions()
+			}
+			s.deferDestroy(old)
+		}
+		nt, created := s.d.createTexture2D(uint32(width), uint32(height), vkFmt,
+			vkImageUsageSampledBit|vkImageUsageTransferDstBit)
+		if !created {
+			s.freeTexDescriptor(oldDS)
+			s.freeTexDescriptor(oldNearestDS)
+			*dst = vkTex{}
+			return false
+		}
+		nt.bpp = bpp
+		nt.descSet = s.reuseTexDescriptor(oldDS, nt.view)
+		if nt.descSet == 0 {
+			s.freeTexDescriptor(oldNearestDS)
+			s.d.destroyTexture(&nt)
+			*dst = vkTex{}
+			return false
+		}
+		if oldNearestDS != 0 {
+			s.freeTexDescriptor(oldNearestDS)
+			nt.descSetNearest = s.allocTexDescriptorWithSampler(nt.view, s.d.samplerNearest)
+		}
+		*dst = nt
+	}
+
+	copyPixelsToStaging(stPtr, pix, rowBytes, height, stride)
+	if s.copyCount > 0 {
+		s.flushCopyRegions()
+	}
+	srcStage := vkFlags(vkPipelineStageTopOfPipeBit)
+	srcAcc := vkFlags(0)
+	if dst.layout == vkImageLayoutShaderReadOnlyOptimal {
+		srcStage = vkPipelineStageFragmentShaderBit
+		srcAcc = vkAccessShaderReadBit
+	}
+	cmdTransitionImage(s.d, cmd, &s.barScratch, dst.img, vkImageAspectColorBit,
+		dst.layout, vkImageLayoutTransferDstOptimal,
+		srcAcc, vkAccessTransferWriteBit,
+		srcStage, vkPipelineStageTransferBit)
+	dst.layout = vkImageLayoutTransferDstOptimal
+	s.queueCopyRegion(stBuf, dst, vkBufferImageCopy{
+		BufferOffset:      stOff,
+		BufferRowLength:   uint32(width),
+		BufferImageHeight: uint32(height),
+		ImageSubresource:  vkImageSubresourceLayers{AspectMask: vkImageAspectColorBit, LayerCount: 1},
+		ImageExtent:       vkExtent3D{Width: uint32(width), Height: uint32(height), Depth: 1},
+	})
+	s.uploadedBytes += totalBytes
+	s.stagedCopies++
+	return true
+}
+
+func (s *vkUploadStore) wrapUnownedImage(img vkImage, w, h int, vkFmt uint32, oldDS, oldNearestDS vkDescriptorSet) (vkTex, bool) {
+	if img == 0 || w <= 0 || h <= 0 {
+		s.freeTexDescriptor(oldDS)
+		s.freeTexDescriptor(oldNearestDS)
+		return vkTex{}, false
+	}
+	vw := s.d.createTexture2DViewLevel(img, vkFmt, 0)
+	if vw == 0 {
+		s.freeTexDescriptor(oldDS)
+		s.freeTexDescriptor(oldNearestDS)
+		return vkTex{}, false
+	}
+	ds := s.reuseTexDescriptor(oldDS, vw)
+	if ds == 0 {
+		s.freeTexDescriptor(oldNearestDS)
+		vkCall3NoPtr(s.d.dp.destroyImageView, s.d.dev, uintptr(vw), 0)
+		return vkTex{}, false
+	}
+	var dsNearest vkDescriptorSet
+	if oldNearestDS != 0 {
+		s.freeTexDescriptor(oldNearestDS)
+		dsNearest = s.allocTexDescriptorWithSampler(vw, s.d.samplerNearest)
+	}
+	return vkTex{
+		img:            img,
+		view:           vw,
+		descSet:        ds,
+		descSetNearest: dsNearest,
+		w:              w,
+		h:              h,
+		fmt:            vkFmt,
+		layout:         vkImageLayoutShaderReadOnlyOptimal,
+		unowned:        true,
+	}, true
+}
+
+func (s *vkUploadStore) importDMABufPlane(fd int32, offset, stride uint32, modifier uint64, w, h int, vkFmt uint32, oldDS, oldNearestDS vkDescriptorSet) (vkTex, bool) {
+	if !s.d.SupportsDMABuf() || fd < 0 || w <= 0 || h <= 0 {
+		s.freeTexDescriptor(oldDS)
+		s.freeTexDescriptor(oldNearestDS)
+		return vkTex{}, false
+	}
+	dupFD, err := syscall.Dup(int(fd))
+	if err != nil {
+		s.freeTexDescriptor(oldDS)
+		s.freeTexDescriptor(oldNearestDS)
+		return vkTex{}, false
+	}
+	cmd := s.ensureActiveCmd()
+	if cmd == 0 {
+		_ = syscall.Close(dupFD)
+		s.freeTexDescriptor(oldDS)
+		s.freeTexDescriptor(oldNearestDS)
+		return vkTex{}, false
+	}
+
+	extImg := vkExternalMemoryImageCreateInfo{
+		SType:       vkStructureTypeExternalMemoryImageCreateInfo,
+		HandleTypes: vkExternalMemoryHandleTypeDmaBufBit,
+	}
+	var layoutSub vkSubresourceLayout
+	var drmInfo vkImageDrmFormatModifierExplicitCreateInfoEXT
+	tiling := uint32(vkImageTilingLinear)
+	pNext := uintptr(unsafe.Pointer(&extImg))
+	if modifier != 0 && s.d.hasDRMModifiers {
+		tiling = vkImageTilingDrmFormatModifierEXT
+		layoutSub = vkSubresourceLayout{
+			Offset:   vkDeviceSize(offset),
+			RowPitch: vkDeviceSize(stride),
+		}
+		drmInfo = vkImageDrmFormatModifierExplicitCreateInfoEXT{
+			SType:                       vkStructureTypeImageDrmFormatModifierExplicitCreateInfoEXT,
+			PNext:                       pNext,
+			DrmFormatModifier:           modifier,
+			DrmFormatModifierPlaneCount: 1,
+			PPlaneLayouts:               &layoutSub,
+		}
+		pNext = uintptr(unsafe.Pointer(&drmInfo))
+	}
+	ici := vkImageCreateInfo{
+		SType:         vkStructureTypeImageCreateInfo,
+		PNext:         pNext,
+		ImageType:     vkImageType2D,
+		Format:        vkFmt,
+		Extent:        vkExtent3D{Width: uint32(w), Height: uint32(h), Depth: 1},
+		MipLevels:     1,
+		ArrayLayers:   1,
+		Samples:       vkSampleCount1Bit,
+		Tiling:        tiling,
+		Usage:         vkImageUsageSampledBit,
+		SharingMode:   vkSharingModeExclusive,
+		InitialLayout: vkImageLayoutUndefined,
+	}
+	var t vkTex
+	t.w = w
+	t.h = h
+	t.fmt = vkFmt
+	if res := vkCall4(s.d.dp.createImage, s.d.dev, uintptr(unsafe.Pointer(&ici)), 0, uintptr(unsafe.Pointer(&t.img))); res != vkSuccess || t.img == 0 {
+		_ = syscall.Close(dupFD)
+		s.freeTexDescriptor(oldDS)
+		s.freeTexDescriptor(oldNearestDS)
+		return vkTex{}, false
+	}
+	var req vkMemoryRequirements
+	vkCall3(s.d.dp.getImageMemoryReqs, s.d.dev, uintptr(t.img), uintptr(unsafe.Pointer(&req)))
+	memIdx, _, ok := s.d.findMemoryType(req.MemoryTypeBits, vkMemoryPropertyDeviceLocalBit, 0)
+	if !ok {
+		memIdx, _, ok = s.d.findMemoryType(req.MemoryTypeBits, 0, 0)
+	}
+	if !ok {
+		_ = syscall.Close(dupFD)
+		s.d.destroyTexture(&t)
+		s.freeTexDescriptor(oldDS)
+		s.freeTexDescriptor(oldNearestDS)
+		return vkTex{}, false
+	}
+	impFD := vkImportMemoryFdInfoKHR{
+		SType:      vkStructureTypeImportMemoryFdInfoKHR,
+		HandleType: vkExternalMemoryHandleTypeDmaBufBit,
+		Fd:         int32(dupFD),
+	}
+	mai := vkMemoryAllocateInfo{
+		SType:           vkStructureTypeMemoryAllocateInfo,
+		PNext:           uintptr(unsafe.Pointer(&impFD)),
+		AllocationSize:  req.Size,
+		MemoryTypeIndex: memIdx,
+	}
+	if res := vkCall4(s.d.dp.allocateMemory, s.d.dev, uintptr(unsafe.Pointer(&mai)), 0, uintptr(unsafe.Pointer(&t.mem))); res != vkSuccess || t.mem == 0 {
+		_ = syscall.Close(dupFD)
+		s.d.destroyTexture(&t)
+		s.freeTexDescriptor(oldDS)
+		s.freeTexDescriptor(oldNearestDS)
+		return vkTex{}, false
+	}
+	// Vulkan owns dupFD on successful vkAllocateMemory.
+	if res := vkCall4(s.d.dp.bindImageMemory, s.d.dev, uintptr(t.img), uintptr(t.mem), 0); res != vkSuccess {
+		s.d.destroyTexture(&t)
+		s.freeTexDescriptor(oldDS)
+		s.freeTexDescriptor(oldNearestDS)
+		return vkTex{}, false
+	}
+	t.view = s.d.createTexture2DViewLevel(t.img, vkFmt, 0)
+	if t.view == 0 {
+		s.d.destroyTexture(&t)
+		s.freeTexDescriptor(oldDS)
+		s.freeTexDescriptor(oldNearestDS)
+		return vkTex{}, false
+	}
+	t.descSet = s.reuseTexDescriptor(oldDS, t.view)
+	if t.descSet == 0 {
+		s.freeTexDescriptor(oldNearestDS)
+		s.d.destroyTexture(&t)
+		return vkTex{}, false
+	}
+	if oldNearestDS != 0 {
+		s.freeTexDescriptor(oldNearestDS)
+		t.descSetNearest = s.allocTexDescriptorWithSampler(t.view, s.d.samplerNearest)
+	}
+	t.byteSize = req.Size
+	cmdTransitionImage(s.d, cmd, &s.barScratch, t.img, vkImageAspectColorBit,
+		vkImageLayoutUndefined, vkImageLayoutShaderReadOnlyOptimal,
+		0, vkAccessShaderReadBit,
+		vkPipelineStageTopOfPipeBit, vkPipelineStageFragmentShaderBit)
+	t.layout = vkImageLayoutShaderReadOnlyOptimal
+	return t, true
+}
+
+func (s *vkUploadStore) prepareExternalTexture(idKey uint16, reg *gpu.TextureRegistry, curFrame uint64) {
+	if reg == nil || idKey == 0 {
+		return
+	}
+	ent, ok := reg.Get(idKey)
+	if !ok || !ent.HasCur || ent.Desc.Width <= 0 || ent.Desc.Height <= 0 {
+		return
+	}
+	d := ent.Desc
+	cur := s.extImages[idKey]
+	if cur != nil && cur.gen == uint64(ent.Gen) && cur.kind == d.Kind &&
+		cur.tex.img != 0 && cur.tex.w == d.Width && cur.tex.h == d.Height &&
+		cur.handle == d.Handle && cur.uvHandle == d.AuxHandle {
+		cur.lastUsed = curFrame
+		return
+	}
+
+	var next vkExtTex
+	next.gen = uint64(ent.Gen)
+	next.kind = d.Kind
+	next.cs = d.ColorSpace
+	next.rng = d.Range
+	next.handle = d.Handle
+	next.uvHandle = d.AuxHandle
+	next.lastUsed = curFrame
+	next.isNV12 = d.Format == gpu.TexFormatNV12
+
+	switch d.Kind {
+	case gpu.ExternalHandleVkImage:
+		var oldDS, oldNearest vkDescriptorSet
+		var oldUVDS, oldUVNearest vkDescriptorSet
+		if cur != nil {
+			oldDS = cur.tex.descSet
+			oldNearest = cur.tex.descSetNearest
+			oldUVDS = cur.texUV.descSet
+			oldUVNearest = cur.texUV.descSetNearest
+			s.deferDestroy(cur.tex)
+			cur.tex = vkTex{}
+			s.deferDestroy(cur.texUV)
+			cur.texUV = vkTex{}
+		}
+		if next.isNV12 {
+			tY, okY := s.wrapUnownedImage(vkImage(d.Handle), d.Width, d.Height, vkFormatR8Unorm, oldDS, oldNearest)
+			tUV, okUV := s.wrapUnownedImage(vkImage(d.AuxHandle), max(d.Width/2, 1), max(d.Height/2, 1), vkFormatR8G8Unorm, oldUVDS, oldUVNearest)
+			if !okY || !okUV {
+				if okY {
+					s.freeTexDescriptor(tY.descSet)
+					s.freeTexDescriptor(tY.descSetNearest)
+					s.deferDestroy(tY)
+				}
+				if okUV {
+					s.freeTexDescriptor(tUV.descSet)
+					s.freeTexDescriptor(tUV.descSetNearest)
+					s.deferDestroy(tUV)
+				}
+				return
+			}
+			next.tex = tY
+			next.texUV = tUV
+		} else {
+			s.freeTexDescriptor(oldUVDS)
+			s.freeTexDescriptor(oldUVNearest)
+			t, okT := s.wrapUnownedImage(vkImage(d.Handle), d.Width, d.Height, vkFormatForExtTex(d.Format), oldDS, oldNearest)
+			if !okT {
+				return
+			}
+			next.tex = t
+		}
+
+	case gpu.ExternalHandleDMABuf:
+		var oldDS, oldNearest vkDescriptorSet
+		if cur != nil {
+			oldDS = cur.tex.descSet
+			oldNearest = cur.tex.descSetNearest
+			if cur.tex.img == s.copyImg {
+				s.flushCopyRegions()
+			}
+			s.deferDestroy(cur.tex)
+			cur.tex = vkTex{}
+			if cur.texUV.img != 0 {
+				s.freeTexDescriptor(cur.texUV.descSet)
+				s.freeTexDescriptor(cur.texUV.descSetNearest)
+				s.deferDestroy(cur.texUV)
+				cur.texUV = vkTex{}
+			}
+		}
+		vkFmt := vkFormatForExtTex(d.Format)
+		if next.isNV12 {
+			vkFmt = vkFormatR8Unorm
+		}
+		t, okT := s.importDMABufPlane(d.FD, d.Offsets[0], d.Strides[0], d.DRMModifier, d.Width, d.Height, vkFmt, oldDS, oldNearest)
+		if !okT {
+			return
+		}
+		next.tex = t
+		if next.isNV12 {
+			tUV, okUV := s.importDMABufPlane(d.FD, d.Offsets[1], d.Strides[1], d.DRMModifier, max((d.Width+1)/2, 1), max((d.Height+1)/2, 1), vkFormatR8G8Unorm, 0, 0)
+			if !okUV {
+				s.freeTexDescriptor(t.descSet)
+				s.freeTexDescriptor(t.descSetNearest)
+				s.deferDestroy(t)
+				return
+			}
+			next.texUV = tUV
+		}
+
+	case gpu.ExternalHandleSoftwareBuffer:
+		isNew := cur == nil
+		if isNew {
+			cur = new(vkExtTex)
+			s.extImages[idKey] = cur
+		}
+		if next.isNV12 {
+			okY := s.uploadSoftwarePlane(d.CPUPixels, d.Width, d.Height, d.CPUStride, 1, vkFormatR8Unorm, &cur.tex)
+			uvW := max((d.Width+1)/2, 1)
+			uvH := max((d.Height+1)/2, 1)
+			okUV := s.uploadSoftwarePlane(d.CPUChroma, uvW, uvH, d.CPUChromaStride, 2, vkFormatR8G8Unorm, &cur.texUV)
+			if !okY || !okUV {
+				s.deferDestroyExt(cur)
+				delete(s.extImages, idKey)
+				return
+			}
+		} else {
+			if cur.texUV.img != 0 {
+				s.freeTexDescriptor(cur.texUV.descSet)
+				s.freeTexDescriptor(cur.texUV.descSetNearest)
+				s.deferDestroy(cur.texUV)
+				cur.texUV = vkTex{}
+			}
+			if !s.uploadSoftwarePlane(d.CPUPixels, d.Width, d.Height, d.CPUStride, 4, vkFormatForExtTex(d.Format), &cur.tex) {
+				s.deferDestroyExt(cur)
+				delete(s.extImages, idKey)
+				return
+			}
+		}
+		cur.gen = next.gen
+		cur.kind = next.kind
+		cur.isNV12 = next.isNV12
+		cur.cs = next.cs
+		cur.rng = next.rng
+		cur.handle = next.handle
+		cur.uvHandle = next.uvHandle
+		cur.lastUsed = next.lastUsed
+		return
+
+	default:
+		return
+	}
+
+	if cur == nil {
+		cur = new(vkExtTex)
+		s.extImages[idKey] = cur
+	}
+	*cur = next
+}
+
+func (s *vkUploadStore) sweepEvictedExtTextures(reg *gpu.TextureRegistry) {
+	if len(s.extImages) == 0 {
+		return
+	}
+	if reg == nil {
+		for idKey, ext := range s.extImages {
+			s.deferDestroyExt(ext)
+			delete(s.extImages, idKey)
+		}
+		return
+	}
+	epoch := reg.EvictEpoch()
+	if epoch == s.lastExtEvictEpoch {
+		return
+	}
+	s.lastExtEvictEpoch = epoch
+	for idKey, ext := range s.extImages {
+		if ext == nil {
+			delete(s.extImages, idKey)
+			continue
+		}
+		ent, ok := reg.Get(idKey)
+		if !ok || !ent.HasCur {
+			s.deferDestroyExt(ext)
+			delete(s.extImages, idKey)
+		}
+	}
+}
+
 func (s *vkUploadStore) destroy() {
 	for slot := range maxInFlight {
 		s.gcSlot(slot)
@@ -841,6 +1348,11 @@ func (s *vkUploadStore) destroy() {
 	for idKey, img := range s.images {
 		s.d.destroyTexture(img)
 		delete(s.images, idKey)
+	}
+	for idKey, ext := range s.extImages {
+		s.d.destroyTexture(&ext.tex)
+		s.d.destroyTexture(&ext.texUV)
+		delete(s.extImages, idKey)
 	}
 	s.d.destroyTexture(&s.whiteTex)
 	s.whiteTex = vkTex{}
@@ -888,6 +1400,20 @@ func (s *vkUploadStore) resetSession() {
 		s.d.destroyTexture(img)
 		delete(s.images, idKey)
 	}
+	for idKey, ext := range s.extImages {
+		if ext.tex.descSet != 0 {
+			s.freeDescSets = append(s.freeDescSets, ext.tex.descSet)
+			ext.tex.descSet = 0
+		}
+		if ext.texUV.descSet != 0 {
+			s.freeDescSets = append(s.freeDescSets, ext.texUV.descSet)
+			ext.texUV.descSet = 0
+		}
+		s.d.destroyTexture(&ext.tex)
+		s.d.destroyTexture(&ext.texUV)
+		delete(s.extImages, idKey)
+	}
+	s.lastExtEvictEpoch = 0
 	s.bindlessCachedViews = [maxInFlight][3][64]vkImageView{}
 	s.bindlessCachedSamps = [maxInFlight][3][64]vkSampler{}
 	s.bindlessAtlasGen = [maxInFlight][2]uint64{}

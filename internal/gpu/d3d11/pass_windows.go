@@ -17,6 +17,7 @@ type renderStateCache struct {
 	boundBlend       uintptr
 	boundDSS         uintptr
 	boundSRV         uintptr
+	boundUVSRV       uintptr
 	boundClipSRV     uintptr
 	hasScissor       bool
 	lastScissor      D3D11_RECT
@@ -92,7 +93,9 @@ func (r *Renderer) unbindPassSRVs(st *renderStateCache) {
 	comCall3(ctx, vtblID3D11DeviceContextPSSetShaderResources, 5, 1, uintptr(unsafe.Pointer(&r.nullSRV)))
 	comCall3(ctx, vtblID3D11DeviceContextPSSetShaderResources, 9, 1, uintptr(unsafe.Pointer(&r.nullSRV)))
 	comCall3(ctx, vtblID3D11DeviceContextPSSetShaderResources, 10, 1, uintptr(unsafe.Pointer(&r.nullSRV)))
+	comCall3(ctx, vtblID3D11DeviceContextPSSetShaderResources, 15, 1, uintptr(unsafe.Pointer(&r.nullSRV)))
 	st.boundSRV = 0
+	st.boundUVSRV = 0
 }
 
 func (r *Renderer) updateFrameCBIfNeeded(st *renderStateCache, vpW, vpH, orgX, orgY float32, imgA8, hasClipMask uint32) error {
@@ -273,12 +276,19 @@ func (r *Renderer) renderPassGraph(
 		}
 
 		bounds := pnode.BoundsPx
-		if bounds.Empty() || r.passRefs[pi] == 0 {
+		isExport := pnode.Kind == scene.PassExport
+		if bounds.Empty() || (!isExport && r.passRefs[pi] == 0) {
 			continue
 		}
 		pw := bounds.Dx()
 		ph := bounds.Dy()
-		rt, err := r.acquirePassRT(pw, ph, frame)
+		var rt *d3dPassRT
+		var err error
+		if isExport {
+			rt, err = r.acquireExportPassRT(pnode.ExportID, pw, ph, frame)
+		} else {
+			rt, err = r.acquirePassRT(pw, ph, frame)
+		}
 		if err != nil {
 			return err
 		}
@@ -340,7 +350,22 @@ func (r *Renderer) renderPassGraph(
 				return err
 			}
 		}
-		r.passRTs[pi] = rt
+		if !isExport {
+			r.passRTs[pi] = rt
+		}
+	}
+	return nil
+}
+
+func (r *Renderer) passRTForNode(passIdx int, plan *scene.FramePlan) *d3dPassRT {
+	if passIdx < 0 || passIdx >= len(plan.Passes) {
+		return nil
+	}
+	if plan.Passes[passIdx].Kind == scene.PassExport {
+		return r.exportRTs[plan.Passes[passIdx].ExportID]
+	}
+	if passIdx < len(r.passRTs) {
+		return r.passRTs[passIdx]
 	}
 	return nil
 }
@@ -382,27 +407,22 @@ func (r *Renderer) encodeCompositePass(
 	stats *gpu.FrameStats,
 ) error {
 	srcIdx := int(op.PassIndex)
-	var srcRT *d3dPassRT
-	if srcIdx >= 0 && srcIdx < len(r.passRTs) {
-		srcRT = r.passRTs[srcIdx]
-	}
+	srcRT := r.passRTForNode(srcIdx, plan)
 	var maskRT *d3dPassRT
 	maskIdx := -1
 	if op.MaskPass != scene.PassNone {
 		maskIdx = int(op.MaskPass)
-		if maskIdx < len(r.passRTs) {
-			maskRT = r.passRTs[maskIdx]
-		}
+		maskRT = r.passRTForNode(maskIdx, plan)
 	}
 	defer func() {
-		if srcIdx >= 0 && srcIdx < len(r.passRefs) && srcRT != nil {
+		if srcIdx >= 0 && srcIdx < len(r.passRefs) && srcRT != nil && plan.Passes[srcIdx].Kind != scene.PassExport {
 			r.passRefs[srcIdx]--
 			if r.passRefs[srcIdx] <= 0 {
 				srcRT.inUse = false
 				r.passRTs[srcIdx] = nil
 			}
 		}
-		if maskIdx >= 0 && maskIdx < len(r.passRefs) && maskRT != nil {
+		if maskIdx >= 0 && maskIdx < len(r.passRefs) && maskRT != nil && plan.Passes[maskIdx].Kind != scene.PassExport {
 			r.passRefs[maskIdx]--
 			if r.passRefs[maskIdx] <= 0 {
 				maskRT.inUse = false

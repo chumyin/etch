@@ -280,6 +280,54 @@ func (r *Renderer) releasePassPool() {
 	_ = r.releasePassPoolBytes()
 }
 
+func (r *Renderer) acquireExportPassRT(exportID uint16, w, h int, frame uint64) (*d3dPassRT, error) {
+	pw := max(w, 1)
+	ph := max(h, 1)
+	if r.exportRTs == nil {
+		r.exportRTs = make(map[uint16]*d3dPassRT, 4)
+	}
+	rt := r.exportRTs[exportID]
+	if rt != nil && rt.tex != 0 && rt.w == pw && rt.h == ph {
+		rt.inUse = true
+		rt.lastFrame = frame
+		return rt, nil
+	}
+	if rt != nil {
+		rt.release()
+	}
+	tex, rtv, srv, err := createRTTexture2D(r.dev, r.pixelFmt, pw, ph)
+	if err != nil {
+		return nil, err
+	}
+	if rt == nil {
+		rt = new(d3dPassRT)
+		r.exportRTs[exportID] = rt
+	}
+	*rt = d3dPassRT{
+		tex:       tex,
+		rtv:       rtv,
+		srv:       srv,
+		w:         pw,
+		h:         ph,
+		usedW:     pw,
+		usedH:     ph,
+		inUse:     true,
+		lastFrame: frame,
+	}
+	return rt, nil
+}
+
+func (r *Renderer) releaseExportRTs() uint64 {
+	var freed uint64
+	for id, rt := range r.exportRTs {
+		if rt != nil {
+			freed += rt.release()
+		}
+		delete(r.exportRTs, id)
+	}
+	return freed
+}
+
 func (r *Renderer) releasePassPoolBytes() uint64 {
 	var freed uint64
 	for i := range r.passPool {

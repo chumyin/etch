@@ -112,6 +112,12 @@ func (r *Renderer) batchSRV(batch scene.DrawBatch) uintptr {
 	case scene.ShaderClipMask:
 		return r.store.atlasSRV(scene.AtlasShape, uint16(batch.AtlasPage))
 	case scene.ShaderImage:
+		if batch.AtlasKind == scene.ImageSourceExternal {
+			if ext := r.store.extTexture(uint16(batch.AtlasPage)); ext != nil {
+				return ext.srv
+			}
+			return 0
+		}
 		return r.store.imageSRV(uint16(batch.AtlasPage))
 	default:
 		return 0
@@ -203,8 +209,18 @@ func (r *Renderer) encodeBatches(
 		}
 
 		imgA8 := uint32(0)
-		if batch.Shader == scene.ShaderImage && r.store.imageIsA8(uint16(batch.AtlasPage)) {
-			imgA8 = 1
+		var uvSRV uintptr
+		isExtNV12 := false
+		if batch.Shader == scene.ShaderImage {
+			if batch.AtlasKind == scene.ImageSourceExternal {
+				if ext := r.store.extTexture(uint16(batch.AtlasPage)); ext != nil && ext.isNV12 {
+					isExtNV12 = true
+					uvSRV = ext.srvUV
+					imgA8 = uint32(ext.cs&3) | (uint32(ext.rng&1) << 2)
+				}
+			} else if r.store.imageIsA8(uint16(batch.AtlasPage)) {
+				imgA8 = 1
+			}
 		}
 		if err := r.updateFrameCBIfNeeded(st, float32(tv.w), float32(tv.h), float32(tv.originX), float32(tv.originY), imgA8, hasClipMask); err != nil {
 			return err
@@ -258,6 +274,9 @@ func (r *Renderer) encodeBatches(
 
 		st.setInputLayout(ctx, r.dev.primIdxLayout)
 		vs, ps, blend := r.dev.shaderPairForClass(batch.Shader)
+		if isExtNV12 {
+			ps = r.dev.psImageYCbCr
+		}
 		st.setVS(ctx, vs)
 		st.setPS(ctx, ps)
 		st.setBlend(ctx, blend)
@@ -265,6 +284,11 @@ func (r *Renderer) encodeBatches(
 			r.srvScratch = srv
 			comCall3(ctx, vtblID3D11DeviceContextPSSetShaderResources, 5, 1, uintptr(unsafe.Pointer(&r.srvScratch)))
 			st.boundSRV = srv
+		}
+		if isExtNV12 && uvSRV != 0 && uvSRV != st.boundUVSRV {
+			r.srvScratch = uvSRV
+			comCall3(ctx, vtblID3D11DeviceContextPSSetShaderResources, 15, 1, uintptr(unsafe.Pointer(&r.srvScratch)))
+			st.boundUVSRV = uvSRV
 		}
 
 		for _, dr := range tv.dirtyRects {

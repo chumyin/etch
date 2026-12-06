@@ -37,6 +37,7 @@ var shaderSources = []string{
 	"glyph_subpixel_fallback.frag",
 	"image.frag",
 	"image_bindless.frag",
+	"image_ycbcr.frag",
 	"clip_mask.frag",
 	"blur_downsample.frag",
 	"blur_upsample.frag",

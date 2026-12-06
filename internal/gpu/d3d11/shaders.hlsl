@@ -137,6 +137,7 @@ StructuredBuffer<CurveShapeGPU>   curve_shapes  : register(t11);
 StructuredBuffer<CurveSegGPU>     curve_segs    : register(t12);
 StructuredBuffer<CurveBandGPU>    curve_bands   : register(t13);
 StructuredBuffer<uint>            curve_indices : register(t14);
+Texture2D                         tex_uv        : register(t15);
 SamplerState                    samp0      : register(s0);
 SamplerState                    samp_point : register(s1);
 
@@ -1507,6 +1508,108 @@ float4 ps_image(QuadOut input) : SV_Target {
         float a = sample_col.r;
         sample_col = float4(a, a, a, a);
     }
+
+    float4 tint = float4(1.0, 1.0, 1.0, 1.0);
+    if (prim_param_id(p) != 0u || (prim_flags(p) & PRIM_FLAG_INLINE_COLOR) != 0u) {
+        tint = resolve_color(p);
+    }
+    return sample_col * tint * (edge_cov * clip_cov);
+}
+
+float4 ps_image_ycbcr(QuadOut input) : SV_Target {
+    PrimitiveGPU p = prims[input.prim_id];
+    LayerGPU layer = layers[prim_layer_id(p)];
+    float s = (scale > 0.0) ? scale : 1.0;
+    bool is_3d = (layer_flags(layer) & LAYER_FLAG_TRANSFORM_3D) != 0u;
+
+    float iw = p.bounds.z * s;
+    float ih = p.bounds.w * s;
+    float hx = iw * 0.5;
+    float hy = ih * 0.5;
+    float2 center = float2(p.bounds.x * s + hx, p.bounds.y * s + hy);
+    float4 radii = max(p.extra * s, 0.0);
+    float max_rad = max(max(radii.x, radii.y), max(radii.z, radii.w));
+    bool has_radii = max_rad > 0.0;
+    uint img_corner = corner_style_from_prim(prim_flags(p));
+    float2 img_p = input.local_px - center;
+    float img_d = has_radii ? sd_box(img_p, float2(hx, hy), radii, img_corner) : 0.0;
+    float2 dpdx = ddx(input.local_px);
+    float2 dpdy = ddy(input.local_px);
+    float edge_aa = (is_3d && has_radii) ? sd_box_aa(img_p, float2(hx, hy), radii, img_corner, img_d, dpdx, dpdy) : 1.0;
+
+    float2 wpx = input.position.xy + float2(pass_origin_x, pass_origin_y);
+    float clip_cov = eval_layer_clip(layer, s, wpx) * layer.opacity;
+    if (clip_cov <= 0.0) {
+        discard;
+    }
+
+    float edge_cov = 1.0;
+    if (has_radii) {
+        edge_cov = clamp(0.5 - img_d / edge_aa, 0.0, 1.0);
+    } else if (input.norm_uv.x < 0.0 || input.norm_uv.x >= 1.0 || input.norm_uv.y < 0.0 || input.norm_uv.y >= 1.0) {
+        edge_cov = 0.0;
+    }
+    if (edge_cov <= 0.0) {
+        discard;
+    }
+
+    uint tw_u = 0, th_u = 0;
+    tex0.GetDimensions(tw_u, th_u);
+    uint uvw_u = 0, uvh_u = 0;
+    tex_uv.GetDimensions(uvw_u, uvh_u);
+    float tw = float(tw_u);
+    float th = float(th_u);
+    float4 uv_rect = p.uv_or_radii;
+    if (uv_rect.z <= 0.0 || uv_rect.w <= 0.0) {
+        uv_rect = float4(0.0, 0.0, tw, th);
+    } else if ((prim_flags(p) & PRIM_FLAG_NORMALIZED_UV) != 0u ||
+               (uv_rect.x >= 0.0 && uv_rect.y >= 0.0 &&
+                uv_rect.x + uv_rect.z <= 1.0001 && uv_rect.y + uv_rect.w <= 1.0001 &&
+                (tw > 1.0 || th > 1.0))) {
+        uv_rect = float4(uv_rect.x * tw, uv_rect.y * th, uv_rect.z * tw, uv_rect.w * th);
+    }
+    float2 uvY = clamp_atlas_uv(uv_rect, input.norm_uv, tw_u, th_u);
+    float2 uvScale = float2(float(uvw_u) / max(tw, 1.0), float(uvh_u) / max(th, 1.0));
+    float2 uvUV = clamp_atlas_uv(uv_rect * float4(uvScale, uvScale), input.norm_uv, uvw_u, uvh_u);
+
+    float y_val;
+    float2 uv_samp;
+    if ((prim_flags(p) & PRIM_FLAG_FILTER_NEAREST) != 0u) {
+        y_val = tex0.SampleLevel(samp_point, uvY, 0.0).r;
+        uv_samp = tex_uv.SampleLevel(samp_point, uvUV, 0.0).rg;
+    } else {
+        y_val = tex0.SampleLevel(samp0, uvY, 0.0).r;
+        uv_samp = tex_uv.SampleLevel(samp0, uvUV, 0.0).rg;
+    }
+
+    uint cfg = image_is_a8;
+    uint cs = cfg & 3u;
+    bool full = (cfg & 4u) != 0u;
+    float y, cb, cr;
+    if (full) {
+        y = y_val;
+        cb = uv_samp.x - 0.5;
+        cr = uv_samp.y - 0.5;
+    } else {
+        y = clamp((y_val - 16.0 / 255.0) * (255.0 / 219.0), 0.0, 1.0);
+        cb = (uv_samp.x - 128.0 / 255.0) * (255.0 / 224.0);
+        cr = (uv_samp.y - 128.0 / 255.0) * (255.0 / 224.0);
+    }
+    float r, g, b;
+    if (cs == 1u) { // BT.601
+        r = y + 1.402 * cr;
+        g = y - 0.34413629 * cb - 0.71413629 * cr;
+        b = y + 1.772 * cb;
+    } else if (cs == 2u) { // BT.2020
+        r = y + 1.4746 * cr;
+        g = y - 0.16455313 * cb - 0.57135313 * cr;
+        b = y + 1.8814 * cb;
+    } else { // BT.709
+        r = y + 1.5748 * cr;
+        g = y - 0.18732427 * cb - 0.46812427 * cr;
+        b = y + 1.8556 * cb;
+    }
+    float4 sample_col = float4(clamp(float3(r, g, b), 0.0, 1.0), 1.0);
 
     float4 tint = float4(1.0, 1.0, 1.0, 1.0);
     if (prim_param_id(p) != 0u || (prim_flags(p) & PRIM_FLAG_INLINE_COLOR) != 0u) {

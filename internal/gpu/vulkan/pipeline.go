@@ -43,10 +43,11 @@ const (
 	psoImageBindlessIndexed
 	psoCurve
 	psoCurveIndexed
+	psoImageYCbCr
 )
 
 const (
-	psoKindCount = 30
+	psoKindCount = 31
 
 	stencilModeNone      = 0 // no stencil attachment in pass
 	stencilModeDisabled  = 1 // stencil attachment present, stencil test disabled
@@ -75,7 +76,7 @@ func psoHasClipSpec(kind psoKind) bool {
 		psoGlyphMask, psoGlyphMaskBindless, psoGlyphMaskIndexed, psoGlyphMaskBindlessIndexed,
 		psoGlyphColor, psoGlyphColorBindless, psoGlyphColorIndexed, psoGlyphColorBindlessIndexed,
 		psoGlyphSubpixel,
-		psoImage, psoImageA8, psoImageBindless, psoImageIndexed, psoImageBindlessIndexed,
+		psoImage, psoImageA8, psoImageYCbCr, psoImageBindless, psoImageIndexed, psoImageBindlessIndexed,
 		psoBackdropComposite:
 		return true
 	default:
@@ -293,6 +294,9 @@ func (d *Device) initPipelineResources() error {
 	if err := createPL([]vkDescriptorSetLayout{d.setLayoutSampler, d.setLayoutSampler, d.setLayoutSampler}, &blurPCR, &d.plPassBlend); err != nil {
 		return err
 	}
+	if err := createPL([]vkDescriptorSetLayout{d.setLayoutSSBO, d.setLayoutSampler, d.setLayoutSampler, d.setLayoutSampler}, &framePCR, &d.plImageYCbCr); err != nil {
+		return err
+	}
 
 	if d.dp.createPipelineCache != 0 {
 		pcCI := vkPipelineCacheCreateInfo{SType: vkStructureTypePipelineCacheCreateInfo}
@@ -398,6 +402,8 @@ func (d *Device) pipelineLayoutForKind(kind psoKind) vkPipelineLayout {
 		return d.plPassComposite
 	case psoPassBlend:
 		return d.plPassBlend
+	case psoImageYCbCr:
+		return d.plImageYCbCr
 	default:
 		return d.plQuad
 	}
@@ -469,6 +475,8 @@ func (d *Device) psoShaderSpec(kind psoKind) (vs, fs string, blend, dualSrc bool
 		return "quad.vert", "glyph_subpixel_fallback.frag", true, false, vkColorComponentAll
 	case psoImage, psoImageA8:
 		return "quad.vert", "image.frag", true, false, vkColorComponentAll
+	case psoImageYCbCr:
+		return "quad.vert", "image_ycbcr.frag", true, false, vkColorComponentAll
 	case psoImageBindless:
 		return "quad.vert", "image_bindless.frag", true, false, vkColorComponentAll
 	case psoClipMask:

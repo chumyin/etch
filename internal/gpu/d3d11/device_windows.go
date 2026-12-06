@@ -51,6 +51,7 @@ type Device struct {
 	psGlyphColor        uintptr
 	psGlyphSubpixel     uintptr
 	psImage             uintptr
+	psImageYCbCr        uintptr
 	psClipMask          uintptr
 	psCurve             uintptr
 	psBlurDownsample    uintptr
@@ -339,6 +340,7 @@ func (d *Device) Close() {
 		&d.psGlyphColor,
 		&d.psGlyphSubpixel,
 		&d.psImage,
+		&d.psImageYCbCr,
 		&d.psClipMask,
 		&d.psCurve,
 		&d.psBlurDownsample,
@@ -453,6 +455,7 @@ func (d *Device) compileShaders() error {
 		{&d.psGlyphColor, "ps_glyph_color"},
 		{&d.psGlyphSubpixel, "ps_glyph_subpixel"},
 		{&d.psImage, "ps_image"},
+		{&d.psImageYCbCr, "ps_image_ycbcr"},
 		{&d.psClipMask, "ps_clip_mask"},
 		{&d.psCurve, "ps_curve"},
 		{&d.psBlurDownsample, "ps_blur_downsample"},
@@ -627,5 +630,35 @@ func (d *Device) shaderPairForClass(c scene.ShaderClass) (vs, ps, blend uintptr)
 		return d.vsQuad, d.psCurve, d.blendPremul
 	default:
 		return d.vsSDF, d.psSDF, d.blendPremul
+	}
+}
+
+// D3D11Device returns the underlying ID3D11Device COM pointer for native interop.
+func (d *Device) D3D11Device() uintptr {
+	if d == nil {
+		return 0
+	}
+	return d.d3dDev
+}
+
+// D3D11Context returns the underlying ID3D11DeviceContext COM pointer for native interop.
+func (d *Device) D3D11Context() uintptr {
+	if d == nil {
+		return 0
+	}
+	return d.d3dCtx
+}
+
+// LockContext acquires the immediate-context mutex for external D3D11 work.
+func (d *Device) LockContext() {
+	if d != nil {
+		d.lockCtx()
+	}
+}
+
+// UnlockContext releases the immediate-context mutex after external D3D11 work.
+func (d *Device) UnlockContext() {
+	if d != nil {
+		d.unlockCtx()
 	}
 }

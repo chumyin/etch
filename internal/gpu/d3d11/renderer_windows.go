@@ -67,6 +67,7 @@ type Renderer struct {
 	// Pooled transient PassGraph render targets & dst/sharp snapshot texture.
 	passPool         []d3dPassRT
 	passRTs          []*d3dPassRT
+	exportRTs        map[uint16]*d3dPassRT
 	passRefs         []int
 	passDirtyScratch [1]image.Rectangle
 	dstSnapTex       uintptr
@@ -118,10 +119,12 @@ type Renderer struct {
 }
 
 var (
-	_ gpu.Renderer         = (*Renderer)(nil)
-	_ gpu.ReadbackRenderer = (*Renderer)(nil)
-	_ gpu.SessionResetter  = (*Renderer)(nil)
-	_ gpu.OverlayRenderer  = (*Renderer)(nil)
+	_ gpu.Renderer                = (*Renderer)(nil)
+	_ gpu.ReadbackRenderer        = (*Renderer)(nil)
+	_ gpu.SessionResetter         = (*Renderer)(nil)
+	_ gpu.OverlayRenderer         = (*Renderer)(nil)
+	_ gpu.OffscreenTargetExporter = (*Renderer)(nil)
+	_ gpu.ExportPassReader        = (*Renderer)(nil)
 )
 
 // NewRenderer creates a D3D11 Renderer bound to host's HWND, using
@@ -382,6 +385,9 @@ func (r *Renderer) Caps() gpu.Caps {
 		BackdropBlur:      true,
 		NativeCompositor:  r.composed,
 		WideGamut:         false,
+		ExternalTexture:   true,
+		ExternalYCbCr:     true,
+		SubtreeExport:     true,
 		MaxTextureSize:    16384,
 		MaxInFlight:       swapChainBufCount,
 		HardwareMSAA:      1,
@@ -426,6 +432,7 @@ func (r *Renderer) releaseAttachments() {
 	r.releaseBlurPyramid()
 	r.releaseElemBlurPyramid()
 	r.releasePassPool()
+	r.releaseExportRTs()
 	r.releaseDstSnap()
 	r.releaseStencil()
 	_ = r.releaseReadbackBytes()

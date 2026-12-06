@@ -133,7 +133,10 @@ func (r *Renderer) acquirePoolPassRTWithMips(pool *[]vkPassRT, w, h, mipLevels i
 }
 
 func (r *Renderer) ensurePassRTStencil(idx int) vkTex {
-	rt := &r.passRTs[idx]
+	return r.ensurePassRTStencilPtr(&r.passRTs[idx])
+}
+
+func (r *Renderer) ensurePassRTStencilPtr(rt *vkPassRT) vkTex {
 	if rt.stencil.img == 0 && rt.w > 0 && rt.h > 0 && r.dev.stencilFmt != 0 {
 		if st, ok := r.dev.createTexture2D(
 			uint32(rt.w), uint32(rt.h), r.dev.stencilFmt,
@@ -146,7 +149,10 @@ func (r *Renderer) ensurePassRTStencil(idx int) vkTex {
 }
 
 func (r *Renderer) ensurePassRTDepthStencil(idx int) vkTex {
-	rt := &r.passRTs[idx]
+	return r.ensurePassRTDepthStencilPtr(&r.passRTs[idx])
+}
+
+func (r *Renderer) ensurePassRTDepthStencilPtr(rt *vkPassRT) vkTex {
 	if rt.depthStencil.img == 0 && rt.w > 0 && rt.h > 0 && r.dev.depthStencilFmt != 0 {
 		if ds, ok := r.dev.createTexture2D(
 			uint32(rt.w), uint32(rt.h), r.dev.depthStencilFmt,
@@ -156,6 +162,60 @@ func (r *Renderer) ensurePassRTDepthStencil(idx int) vkTex {
 		}
 	}
 	return rt.depthStencil
+}
+
+func (r *Renderer) acquireExportPassRT(exportID uint16, w, h int, frame uint64) *vkPassRT {
+	if w < 1 {
+		w = 1
+	}
+	if h < 1 {
+		h = 1
+	}
+	if r.exportRTs == nil {
+		r.exportRTs = make(map[uint16]*vkPassRT, 4)
+	}
+	rt := r.exportRTs[exportID]
+	if rt != nil && rt.tex.img != 0 && rt.w == w && rt.h == h {
+		rt.inUse = true
+		rt.lastUsedFrame = frame
+		return rt
+	}
+	if rt != nil {
+		r.destroyPassRTEntry(rt)
+	}
+	tex, ok := r.dev.createTexture2D(
+		uint32(w), uint32(h), r.colorFmt,
+		vkImageUsageColorAttachmentBit|vkImageUsageSampledBit|vkImageUsageTransferSrcBit|vkImageUsageTransferDstBit,
+	)
+	if !ok {
+		return nil
+	}
+	tex.descSet = r.store.allocTexDescriptorWithSampler(tex.view, r.dev.samplerLinear)
+	if tex.descSet == 0 {
+		r.dev.destroyTexture(&tex)
+		return nil
+	}
+	if rt == nil {
+		rt = new(vkPassRT)
+		r.exportRTs[exportID] = rt
+	}
+	*rt = vkPassRT{
+		tex:           tex,
+		w:             w,
+		h:             h,
+		inUse:         true,
+		lastUsedFrame: frame,
+	}
+	return rt
+}
+
+func (r *Renderer) releaseExportPassRTs() uint64 {
+	var freed uint64
+	for id, rt := range r.exportRTs {
+		freed += r.destroyPassRTEntry(rt)
+		delete(r.exportRTs, id)
+	}
+	return freed
 }
 
 func (r *Renderer) destroyPassRTEntry(rt *vkPassRT) uint64 {

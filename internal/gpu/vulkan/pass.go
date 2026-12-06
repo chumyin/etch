@@ -52,8 +52,11 @@ type vkBatchState struct {
 	boundPL            vkPipelineLayout
 	boundPSO           vkPipeline
 	boundTexDS         vkDescriptorSet
+	boundUVDS          vkDescriptorSet
 	boundClipDS        vkDescriptorSet
 	boundHasClipMask   uint32
+	hasBoundImageCfg   bool
+	boundImageCfg      uint32
 	hasScissor         bool
 	lastScissor        vkRect2D
 	curStencilRef      uint32
@@ -68,8 +71,11 @@ func (st *vkBatchState) resetAfterReopen() {
 	st.boundPL = 0
 	st.boundPSO = 0
 	st.boundTexDS = 0
+	st.boundUVDS = 0
 	st.boundClipDS = 0
 	st.boundHasClipMask = 0
+	st.hasBoundImageCfg = false
+	st.boundImageCfg = 0
 	st.hasScissor = false
 	st.curStencilRef = 0
 	st.hasActiveStencil = false
@@ -213,12 +219,22 @@ func (r *Renderer) renderPassGraph(
 			continue
 		}
 		pw, ph := pn.BoundsPx.Dx(), pn.BoundsPx.Dy()
-		rtIdx, ok := r.acquirePassRT(pw, ph, frame)
-		if !ok {
-			continue
+		var rt *vkPassRT
+		rtIdx := -1
+		if pn.Kind == scene.PassExport {
+			rt = r.acquireExportPassRT(pn.ExportID, pw, ph, frame)
+			if rt == nil {
+				continue
+			}
+		} else {
+			var ok bool
+			rtIdx, ok = r.acquirePassRT(pw, ph, frame)
+			if !ok {
+				continue
+			}
+			r.passRTIdx[passIdx] = rtIdx
+			rt = &r.passRTs[rtIdx]
 		}
-		r.passRTIdx[passIdx] = rtIdx
-		rt := &r.passRTs[rtIdx]
 
 		// Transition pass RT -> COLOR_ATTACHMENT_OPTIMAL (UNDEFINED discards old contents).
 		oldStage := vkFlags(vkPipelineStageTopOfPipeBit)
@@ -235,25 +251,25 @@ func (r *Renderer) renderPassGraph(
 		needPassDepth := plan.Flags&scene.PlanHasOpaqueEarlyZ != 0 && r.dev.depthStencilFmt != 0 && pn.EarlyZTotalPrims > 0
 		var stTex, dsTex vkTex
 		if needPassDepth {
-			dsTex = r.ensurePassRTDepthStencil(rtIdx)
+			dsTex = r.ensurePassRTDepthStencilPtr(rt)
 			if dsTex.img != 0 && dsTex.layout != vkImageLayoutDepthStencilAttachmentOptimal {
 				cmdTransitionImage(r.dev, cmd, &r.barScratch, dsTex.img, stencilAspectMask(r.dev.depthStencilFmt),
 					dsTex.layout, vkImageLayoutDepthStencilAttachmentOptimal,
 					0, vkAccessDepthStencilReadBit|vkAccessDepthStencilWriteBit,
 					vkPipelineStageTopOfPipeBit, vkPipelineStageEarlyFragmentTestsBit)
-				r.passRTs[rtIdx].depthStencil.layout = vkImageLayoutDepthStencilAttachmentOptimal
+				rt.depthStencil.layout = vkImageLayoutDepthStencilAttachmentOptimal
 			}
 			if needSt {
 				stTex = dsTex
 			}
 		} else if needSt {
-			stTex = r.ensurePassRTStencil(rtIdx)
+			stTex = r.ensurePassRTStencilPtr(rt)
 			if stTex.img != 0 && stTex.layout != vkImageLayoutDepthStencilAttachmentOptimal {
 				cmdTransitionImage(r.dev, cmd, &r.barScratch, stTex.img, stencilAspectMask(r.dev.stencilFmt),
 					stTex.layout, vkImageLayoutDepthStencilAttachmentOptimal,
 					0, vkAccessDepthStencilReadBit|vkAccessDepthStencilWriteBit,
 					vkPipelineStageTopOfPipeBit, vkPipelineStageEarlyFragmentTestsBit)
-				r.passRTs[rtIdx].stencil.layout = vkImageLayoutDepthStencilAttachmentOptimal
+				rt.stencil.layout = vkImageLayoutDepthStencilAttachmentOptimal
 			}
 		}
 
@@ -313,14 +329,14 @@ func (r *Renderer) renderPassGraph(
 		}
 		vkCall1NoPtr(r.dev.dp.cmdEndRendering, cmd)
 
-		// Transition pass target -> SHADER_READ_ONLY_OPTIMAL for sampling (or blur downsample).
-		cmdTransitionImage(r.dev, cmd, &r.barScratch, r.passRTs[rtIdx].tex.img, vkImageAspectColorBit,
+		// Transition pass target -> SHADER_READ_ONLY_OPTIMAL for sampling (or blur downsample / export).
+		cmdTransitionImage(r.dev, cmd, &r.barScratch, rt.tex.img, vkImageAspectColorBit,
 			vkImageLayoutColorAttachmentOptimal, vkImageLayoutShaderReadOnlyOptimal,
 			vkAccessColorAttachmentWriteBit, vkAccessShaderReadBit,
 			vkPipelineStageColorAttachmentOutputBit, vkPipelineStageFragmentShaderBit)
-		r.passRTs[rtIdx].tex.layout = vkImageLayoutShaderReadOnlyOptimal
+		rt.tex.layout = vkImageLayoutShaderReadOnlyOptimal
 
-		if pn.Kind == scene.PassBlur && pn.BlurRadius > 0 {
+		if pn.Kind == scene.PassBlur && pn.BlurRadius > 0 && rtIdx >= 0 {
 			blurredIdx, err := r.encodeElementBlur(cmd, rtIdx, pn.BlurRadius, frame)
 			if err != nil {
 				return err
@@ -328,6 +344,19 @@ func (r *Renderer) renderPassGraph(
 			r.passRTIdx[passIdx] = blurredIdx
 			stats.BlurPasses++
 		}
+	}
+	return nil
+}
+
+func (r *Renderer) passRTForNode(passIdx int, plan *scene.FramePlan) *vkPassRT {
+	if passIdx < 0 || passIdx >= len(plan.Passes) {
+		return nil
+	}
+	if plan.Passes[passIdx].Kind == scene.PassExport {
+		return r.exportRTs[plan.Passes[passIdx].ExportID]
+	}
+	if passIdx < len(r.passRTIdx) && r.passRTIdx[passIdx] >= 0 {
+		return &r.passRTs[r.passRTIdx[passIdx]]
 	}
 	return nil
 }
@@ -341,14 +370,14 @@ func (r *Renderer) encodeCompositePass(
 	frame uint64,
 	stats *gpu.FrameStats,
 ) error {
-	if op.BoundsPx.Empty() || int(op.PassIndex) >= len(r.passRTIdx) {
+	if op.BoundsPx.Empty() || int(op.PassIndex) >= len(plan.Passes) {
 		return nil
 	}
-	srcIdx := r.passRTIdx[op.PassIndex]
-	if srcIdx < 0 {
+	srcRT := r.passRTForNode(int(op.PassIndex), plan)
+	if srcRT == nil {
 		return nil
 	}
-	srcDS := r.passRTs[srcIdx].tex.descSet
+	srcDS := srcRT.tex.descSet
 
 	targetRect := image.Rect(t.origX, t.origY, t.origX+t.w, t.origY+t.h)
 	localOp := op.BoundsPx.Sub(image.Pt(t.origX, t.origY)).Intersect(image.Rect(0, 0, t.w, t.h))
@@ -370,11 +399,11 @@ func (r *Renderer) encodeCompositePass(
 	var maskDS vkDescriptorSet
 	var maskFlags uint32
 	var maskRectPx [4]float32
-	if op.MaskMode != scene.MaskNone && op.MaskPass != scene.PassNone && int(op.MaskPass) < len(r.passRTIdx) {
-		if mIdx := r.passRTIdx[op.MaskPass]; mIdx >= 0 {
+	if op.MaskMode != scene.MaskNone && op.MaskPass != scene.PassNone && int(op.MaskPass) < len(plan.Passes) {
+		if mRT := r.passRTForNode(int(op.MaskPass), plan); mRT != nil {
 			mNode := &plan.Passes[op.MaskPass]
 			if !mNode.BoundsPx.Empty() {
-				maskDS = r.passRTs[mIdx].tex.descSet
+				maskDS = mRT.tex.descSet
 				maskFlags = 1
 				maskRectPx = [4]float32{
 					float32(mNode.BoundsPx.Min.X - t.origX),
@@ -567,10 +596,13 @@ func (r *Renderer) encodeBatches(
 			runBounds = t.batchBounds[i]
 		}
 
-		var texDS vkDescriptorSet
-		var texDSNearest vkDescriptorSet
+		var texDS, texUVDS vkDescriptorSet
+		var texDSNearest, texUVDSNearest vkDescriptorSet
 		hasMixedImageSampler := false
 		useBindless := false
+		isExtImage := false
+		isExtNV12 := false
+		var extCfg uint32
 		var bindlessKind psoKind
 		if !isOpaque {
 			switch shader {
@@ -580,7 +612,20 @@ func (r *Renderer) encodeBatches(
 				texDS = r.store.atlasDescriptor(scene.AtlasShape, atlas.PageID(batch.AtlasPage))
 			case scene.ShaderImage:
 				imgID := uint16(batch.AtlasPage)
-				baseDS := r.store.imageDescriptor(imgID)
+				isExtImage = batch.AtlasKind == scene.ImageSourceExternal
+				var baseDS, baseUVDS vkDescriptorSet
+				if isExtImage {
+					if ext := r.store.extTexture(imgID); ext != nil {
+						baseDS = ext.tex.descSet
+						isExtNV12 = ext.isNV12
+						if isExtNV12 {
+							baseUVDS = ext.texUV.descSet
+							extCfg = uint32(ext.cs&3) | (uint32(ext.rng&1) << 2)
+						}
+					}
+				} else {
+					baseDS = r.store.imageDescriptor(imgID)
+				}
 				if baseDS != 0 {
 					endPrim := min(int(start+count), len(plan.Primitives))
 					firstNearest := false
@@ -595,11 +640,27 @@ func (r *Renderer) encodeBatches(
 					}
 					if hasMixedImageSampler {
 						texDS = baseDS
-						texDSNearest = r.store.imageDescriptorNearest(imgID)
+						if isExtImage {
+							texDSNearest = r.store.extDescriptorNearest(imgID)
+							if isExtNV12 {
+								texUVDS = baseUVDS
+								texUVDSNearest = r.store.extUVDescriptor(imgID, true)
+							}
+						} else {
+							texDSNearest = r.store.imageDescriptorNearest(imgID)
+						}
 					} else if firstNearest {
-						texDS = r.store.imageDescriptorNearest(imgID)
+						if isExtImage {
+							texDS = r.store.extDescriptorNearest(imgID)
+							if isExtNV12 {
+								texUVDS = r.store.extUVDescriptor(imgID, true)
+							}
+						} else {
+							texDS = r.store.imageDescriptorNearest(imgID)
+						}
 					} else {
 						texDS = baseDS
+						texUVDS = baseUVDS
 					}
 				}
 			}
@@ -613,7 +674,7 @@ func (r *Renderer) encodeBatches(
 			if r.dev.hasBindless && r.store.bindlessPool != 0 &&
 				((shader == scene.ShaderGlyphMask && batch.AtlasKind == scene.AtlasMask) ||
 					(shader == scene.ShaderGlyphColor && batch.AtlasKind == scene.AtlasColor) ||
-					(shader == scene.ShaderImage && !hasMixedImageSampler && !r.store.imageIsA8(uint16(batch.AtlasPage)))) &&
+					(shader == scene.ShaderImage && !isExtImage && batch.AtlasKind == scene.ImageSourceCache && !hasMixedImageSampler && !r.store.imageIsA8(uint16(batch.AtlasPage)))) &&
 				batch.AtlasPage < 64 && batch.Clip != scene.ClipStencil &&
 				(batch.Clip == scene.ClipNone || (!layer.HasClipChain() && layer.ClipTier() == batch.Clip)) {
 				endIdx := i
@@ -745,8 +806,12 @@ func (r *Renderer) encodeBatches(
 			kind = bindlessKind
 		} else {
 			kind = psoKindForClass(shader)
-			if shader == scene.ShaderImage && r.store.imageIsA8(uint16(batch.AtlasPage)) {
-				kind = psoImageA8
+			if shader == scene.ShaderImage {
+				if isExtNV12 {
+					kind = psoImageYCbCr
+				} else if !isExtImage && r.store.imageIsA8(uint16(batch.AtlasPage)) {
+					kind = psoImageA8
+				}
 			}
 		}
 
@@ -774,6 +839,7 @@ func (r *Renderer) encodeBatches(
 				r.fu.passOriginX = float32(t.origX)
 				r.fu.passOriginY = float32(t.origY)
 			}
+			r.fu.imageIsA8 = extCfg
 			r.fu.flags = flags
 			slabs := t.slabs
 			if slabs == nil {
@@ -783,13 +849,19 @@ func (r *Renderer) encodeBatches(
 			st.slabsBound = true
 			st.boundPL = pl
 			st.boundHasClipMask = flags
+			st.hasBoundImageCfg = true
+			st.boundImageCfg = extCfg
 			st.boundClipDS = 0
 			st.boundTexDS = 0
-		} else if flags != st.boundHasClipMask || (t.needDepth && firstIdx < len(t.orders)) {
+			st.boundUVDS = 0
+		} else if flags != st.boundHasClipMask || !st.hasBoundImageCfg || extCfg != st.boundImageCfg || (t.needDepth && firstIdx < len(t.orders)) {
+			r.fu.imageIsA8 = extCfg
 			r.fu.flags = flags
 			vkCall6(r.dev.dp.cmdPushConstants, cmd, uintptr(pl),
 				vkShaderStageVertexBit|vkShaderStageFragmentBit, 0, unsafe.Sizeof(r.fu), uintptr(unsafe.Pointer(&r.fu)))
 			st.boundHasClipMask = flags
+			st.hasBoundImageCfg = true
+			st.boundImageCfg = extCfg
 		}
 		if clipDS != 0 && clipDS != st.boundClipDS {
 			r.curTexDS = clipDS
@@ -855,6 +927,12 @@ func (r *Renderer) encodeBatches(
 				uintptr(pl), 1, 1, uintptr(unsafe.Pointer(&r.curTexDS)), 0, 0)
 			st.boundTexDS = texDS
 		}
+		if isExtNV12 && texUVDS != 0 && !hasMixedImageSampler && texUVDS != st.boundUVDS {
+			r.curTexDS = texUVDS
+			vkCall8(r.dev.dp.cmdBindDescriptorSets, cmd, vkPipelineBindPointGraphics,
+				uintptr(pl), 3, 1, uintptr(unsafe.Pointer(&r.curTexDS)), 0, 0)
+			st.boundUVDS = texUVDS
+		}
 
 		if hasMixedImageSampler {
 			endPrim := min(int(start+count), len(plan.Primitives))
@@ -873,6 +951,18 @@ func (r *Renderer) encodeBatches(
 					vkCall8(r.dev.dp.cmdBindDescriptorSets, cmd, vkPipelineBindPointGraphics,
 						uintptr(pl), 1, 1, uintptr(unsafe.Pointer(&r.curTexDS)), 0, 0)
 					st.boundTexDS = subDS
+				}
+				if isExtNV12 {
+					subUVDS := texUVDS
+					if wantNearest && texUVDSNearest != 0 {
+						subUVDS = texUVDSNearest
+					}
+					if subUVDS != 0 && subUVDS != st.boundUVDS {
+						r.curTexDS = subUVDS
+						vkCall8(r.dev.dp.cmdBindDescriptorSets, cmd, vkPipelineBindPointGraphics,
+							uintptr(pl), 3, 1, uintptr(unsafe.Pointer(&r.curTexDS)), 0, 0)
+						st.boundUVDS = subUVDS
+					}
 				}
 				subCount := uint32(subEnd - subStart)
 				draws := r.drawClippedDirtyRectsCulled(cmd, st, origin, batchClip, cullClip, 4, subCount, uint32(subStart))

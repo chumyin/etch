@@ -100,6 +100,9 @@ const (
 	vkStructureTypeCommandBufferBeginInfo                 = 42
 	vkStructureTypeBufferMemoryBarrier                    = 44
 	vkStructureTypeImageMemoryBarrier                          = 45
+	vkStructureTypeExternalMemoryImageCreateInfo              = 1000072001
+	vkStructureTypeImportMemoryFdInfoKHR                      = 1000074000
+	vkStructureTypeImageDrmFormatModifierExplicitCreateInfoEXT = 1000158004
 	vkStructureTypePhysicalDeviceDynamicRenderingFeatures      = 1000044003
 	vkStructureTypePhysicalDeviceFeatures2                     = 1000059000
 	vkStructureTypeDescriptorSetLayoutBindingFlagsCreateInfo   = 1000161000
@@ -155,6 +158,7 @@ const (
 	vkSharingModeExclusive = 0
 
 	vkFormatR8Unorm            = 9
+	vkFormatR8G8Unorm          = 16
 	vkFormatR8G8B8A8Unorm      = 37
 	vkFormatB8G8R8A8Unorm      = 44
 	vkFormatR16G16B16A16Sfloat = 97
@@ -166,10 +170,13 @@ const (
 
 	vkColorSpaceSRGBNonlinearKHR = 0
 
-	vkImageType2D        = 1
-	vkImageViewType2D    = 1
-	vkImageTilingOptimal = 0
-	vkSampleCount1Bit    = 0x00000001
+	vkImageType2D                       = 1
+	vkImageViewType2D                   = 1
+	vkImageTilingOptimal                = 0
+	vkImageTilingLinear                 = 1
+	vkImageTilingDrmFormatModifierEXT   = 1000158000
+	vkExternalMemoryHandleTypeDmaBufBit = 0x00000200
+	vkSampleCount1Bit                   = 0x00000001
 
 	vkImageUsageTransferSrcBit            = 0x00000001
 	vkImageUsageTransferDstBit            = 0x00000002
@@ -305,6 +312,10 @@ const (
 	vkKHRDepthStencilResolveExt    = "VK_KHR_depth_stencil_resolve\x00"
 	vkKHRCreateRenderPass2Ext      = "VK_KHR_create_renderpass2\x00"
 	vkKHRPortabilitySubsetExt      = "VK_KHR_portability_subset\x00"
+	vkKHRExternalMemoryFDExt       = "VK_KHR_external_memory_fd\x00"
+	vkEXTExternalMemoryDMABufExt   = "VK_EXT_external_memory_dma_buf\x00"
+	vkEXTImageDRMFormatModifierExt = "VK_EXT_image_drm_format_modifier\x00"
+	vkKHRExternalSemaphoreFDExt    = "VK_KHR_external_semaphore_fd\x00"
 	vkValidationLayerName          = "VK_LAYER_KHRONOS_validation\x00"
 )
 
@@ -1391,6 +1402,40 @@ type vkDebugUtilsMessengerCallbackDataEXT struct {
 	ObjectCount      uint32
 	_                uint32
 	PObjects         uintptr
+}
+
+type vkExternalMemoryImageCreateInfo struct {
+	SType       uint32
+	_           uint32
+	PNext       uintptr
+	HandleTypes uint32
+	_           uint32
+}
+
+type vkImportMemoryFdInfoKHR struct {
+	SType      uint32
+	_          uint32
+	PNext      uintptr
+	HandleType uint32
+	Fd         int32
+}
+
+type vkSubresourceLayout struct {
+	Offset     vkDeviceSize
+	Size       vkDeviceSize
+	RowPitch   vkDeviceSize
+	ArrayPitch vkDeviceSize
+	DepthPitch vkDeviceSize
+}
+
+type vkImageDrmFormatModifierExplicitCreateInfoEXT struct {
+	SType                       uint32
+	_                           uint32
+	PNext                       uintptr
+	DrmFormatModifier           uint64
+	DrmFormatModifierPlaneCount uint32
+	_                           uint32
+	PPlaneLayouts               *vkSubresourceLayout
 }
 
 var _ = unsafe.Sizeof(vkGraphicsPipelineCreateInfo{})

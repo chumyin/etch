@@ -171,21 +171,30 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 	}
 	r.store.beginFrame()
 	r.store.sweepEvictedImages(res.Images)
+	r.store.sweepEvictedExtTextures(res.Textures)
 	r.atlasSync.Sync(res, r.store)
-	if res.Images != nil && plan.Flags&scene.PlanHasImages != 0 {
-		var prevImgID uint16
+	if plan.Flags&scene.PlanHasImages != 0 {
+		var prevCacheID, prevExtID uint16
 		for i := range plan.Batches {
-			if plan.Batches[i].Shader == scene.ShaderImage {
-				imgID := uint16(plan.Batches[i].AtlasPage)
-				if imgID != prevImgID {
-					r.store.ensureImage(res.Images, imgID, frame)
-					prevImgID = imgID
+			b := plan.Batches[i]
+			if b.Shader != scene.ShaderImage {
+				continue
+			}
+			imgID := uint16(b.AtlasPage)
+			if b.AtlasKind == scene.ImageSourceExternal {
+				if res.Textures != nil && imgID != prevExtID {
+					r.store.ensureExtTexture(res.Textures, imgID, frame)
+					prevExtID = imgID
 				}
+			} else if res.Images != nil && imgID != prevCacheID {
+				r.store.ensureImage(res.Images, imgID, frame)
+				prevCacheID = imgID
 			}
 		}
 	}
 
 	if !fullDamage && len(r.dirtyRects) == 0 {
+		r.store.releaseExtMutexes()
 		stats.UploadedBytes = r.store.frameUploaded
 		stats.StagedCopies = r.store.frameCopies
 		stats.PurgeableBytes = r.purgeableAmt
@@ -193,11 +202,14 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 		return stats, nil
 	}
 
-	if err := r.renderFrameScene(plan, res, scale, fullRect, frame, &stats); err != nil {
+	r.store.acquireExtMutexes()
+	renderErr := r.renderFrameScene(plan, res, scale, fullRect, frame, &stats)
+	r.store.releaseExtMutexes()
+	if renderErr != nil {
 		if r.dev.IsLost() {
 			return stats, r.dev.lostError()
 		}
-		return stats, err
+		return stats, renderErr
 	}
 
 	r.frameEncoded = true
@@ -367,6 +379,131 @@ func (r *Renderer) Readback(dst []byte) (stride, width, height int, ok bool) {
 	}
 	r.frameEncoded = false
 	return stride, r.width, r.height, true
+}
+
+// ExportOffscreenTexture exports the headless offscreen ID3D11Texture2D handle.
+func (r *Renderer) ExportOffscreenTexture() (gpu.ExternalTextureDesc, bool) {
+	if r == nil || r.dev == nil || !r.isOffscreen {
+		return gpu.ExternalTextureDesc{}, false
+	}
+	r.dev.lockCtx()
+	defer r.dev.unlockCtx()
+	if r.targetTex == 0 || r.width <= 0 || r.height <= 0 || r.dev.closed.Load() || r.dev.IsLost() {
+		return gpu.ExternalTextureDesc{}, false
+	}
+	comCall0(r.dev.d3dCtx, vtblID3D11DeviceContextFlush)
+	fmtExt := gpu.TexFormatRGBA8Premul
+	if r.pixelFmt == dxgiFormatB8G8R8A8Unorm {
+		fmtExt = gpu.TexFormatBGRA8Premul
+	}
+	return gpu.ExternalTextureDesc{
+		Kind:          gpu.ExternalHandleD3D11Texture,
+		Width:         r.width,
+		Height:        r.height,
+		Format:        fmtExt,
+		Premultiplied: true,
+		BackendHint:   gpu.BackendD3D11,
+		Handle:        r.targetTex,
+	}, true
+}
+
+// ExportPassTexture returns a zero-copy ID3D11Texture2D descriptor for a PassExport target.
+func (r *Renderer) ExportPassTexture(exportID uint16) (gpu.ExternalTextureDesc, bool) {
+	if r == nil || r.dev == nil || exportID == 0 {
+		return gpu.ExternalTextureDesc{}, false
+	}
+	r.dev.lockCtx()
+	defer r.dev.unlockCtx()
+	if r.dev.closed.Load() || r.dev.IsLost() {
+		return gpu.ExternalTextureDesc{}, false
+	}
+	rt := r.exportRTs[exportID]
+	if rt == nil || rt.tex == 0 || rt.w <= 0 || rt.h <= 0 {
+		return gpu.ExternalTextureDesc{}, false
+	}
+	comCall0(r.dev.d3dCtx, vtblID3D11DeviceContextFlush)
+	fmtExt := gpu.TexFormatRGBA8Premul
+	if r.pixelFmt == dxgiFormatB8G8R8A8Unorm {
+		fmtExt = gpu.TexFormatBGRA8Premul
+	}
+	return gpu.ExternalTextureDesc{
+		Kind:          gpu.ExternalHandleD3D11Texture,
+		Width:         rt.w,
+		Height:        rt.h,
+		Format:        fmtExt,
+		Premultiplied: true,
+		BackendHint:   gpu.BackendD3D11,
+		Handle:        rt.tex,
+	}, true
+}
+
+// ReadbackExportPass reads back a PassExport target as tightly-packed RGBA8 pixels.
+func (r *Renderer) ReadbackExportPass(exportID uint16, dst []byte) (stride, width, height int, ok bool) {
+	if r == nil || r.dev == nil || exportID == 0 {
+		return 0, 0, 0, false
+	}
+	r.dev.lockCtx()
+	wasLost := r.dev.lost.Load()
+	defer func() {
+		newlyLost := !wasLost && r.dev.lost.Load()
+		r.dev.unlockCtx()
+		if newlyLost {
+			r.dev.onDeviceLost()
+		}
+	}()
+	if r.dev.closed.Load() || r.dev.IsLost() {
+		return 0, 0, 0, false
+	}
+	rt := r.exportRTs[exportID]
+	if rt == nil || rt.tex == 0 || rt.w <= 0 || rt.h <= 0 {
+		return 0, 0, 0, false
+	}
+	stride = rt.w * 4
+	need := stride * rt.h
+	if len(dst) < need {
+		return stride, rt.w, rt.h, false
+	}
+	desc := D3D11_TEXTURE2D_DESC{
+		Width:          uint32(rt.w),
+		Height:         uint32(rt.h),
+		MipLevels:      1,
+		ArraySize:      1,
+		Format:         r.pixelFmt,
+		SampleDesc:     DXGI_SAMPLE_DESC{Count: 1, Quality: 0},
+		Usage:          d3d11UsageStaging,
+		CPUAccessFlags: d3d11CPUAccessRead,
+	}
+	var stTex uintptr
+	if hr := comCall3(r.dev.d3dDev, vtblID3D11DeviceCreateTexture2D, uintptr(unsafe.Pointer(&desc)), 0, uintptr(unsafe.Pointer(&stTex))); comFailed(hr) || stTex == 0 {
+		return stride, rt.w, rt.h, false
+	}
+	defer comRelease(stTex)
+
+	ctx := r.dev.d3dCtx
+	comCall2(ctx, vtblID3D11DeviceContextCopyResource, stTex, rt.tex)
+	r.mappedScratch = D3D11_MAPPED_SUBRESOURCE{}
+	if hr := comCall5(ctx, vtblID3D11DeviceContextMap, stTex, 0, d3d11MapRead, 0, uintptr(unsafe.Pointer(&r.mappedScratch))); comFailed(hr) {
+		if IsDeviceRemoved(hr) {
+			r.dev.markLostLocked()
+		}
+		return stride, rt.w, rt.h, false
+	}
+	srcPitch := int(r.mappedScratch.RowPitch)
+	if r.mappedScratch.PData == 0 || srcPitch < stride {
+		comCall2(ctx, vtblID3D11DeviceContextUnmap, stTex, 0)
+		return stride, rt.w, rt.h, false
+	}
+	src := unsafe.Slice((*byte)(nativePtr(r.mappedScratch.PData)), (rt.h-1)*srcPitch+stride)
+	for y := 0; y < rt.h; y++ {
+		copy(dst[y*stride:(y+1)*stride], src[y*srcPitch:y*srcPitch+stride])
+	}
+	comCall2(ctx, vtblID3D11DeviceContextUnmap, stTex, 0)
+	if r.pixelFmt == dxgiFormatB8G8R8A8Unorm {
+		for off := 0; off+3 < need; off += 4 {
+			dst[off], dst[off+2] = dst[off+2], dst[off]
+		}
+	}
+	return stride, rt.w, rt.h, true
 }
 
 func (r *Renderer) ensureReadbackTexture() error {

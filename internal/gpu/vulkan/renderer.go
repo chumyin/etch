@@ -68,6 +68,7 @@ type Renderer struct {
 	// Pooled transient render targets & scratch for PassGraph execution.
 	passRTs        []vkPassRT
 	progTmpRTs     []vkPassRT
+	exportRTs      map[uint16]*vkPassRT
 	passRTIdx      []int
 	passDirtyBuf   [1]image.Rectangle
 	imgCopyScratch vkImageCopy
@@ -302,6 +303,9 @@ func (r *Renderer) Caps() gpu.Caps {
 		BackdropBlur:      true,
 		NativeCompositor:  !r.isOffscreen,
 		WideGamut:         r.wideGamut,
+		ExternalTexture:   true,
+		ExternalYCbCr:     true,
+		SubtreeExport:     true,
 		MaxTextureSize:    max(int(r.dev.pdProps.Limits.MaxImageDimension2D), 8192),
 		MaxInFlight:       maxInFlight,
 		HardwareMSAA:      1,
@@ -324,6 +328,7 @@ func (r *Renderer) rebuildSwapchain(w, h uint32) error {
 	r.waitAllInFlightFences()
 	r.releaseBlurPyramid()
 	r.releaseAllPassRTs()
+	r.releaseExportPassRTs()
 	r.tileCache.purge(r.dev, r.store)
 	r.dev.destroyTexture(&r.stencilTex)
 	r.dev.destroyTexture(&r.depthStencilTex)
@@ -524,6 +529,7 @@ func (r *Renderer) Destroy() {
 	r.dev.destroyTexture(&r.depthStencilTex)
 	r.releaseBlurPyramid()
 	r.releaseAllPassRTs()
+	r.releaseExportPassRTs()
 	r.readbackBuf.destroy(r.dev)
 	r.tileCache.purge(r.dev, r.store)
 	r.indirect.destroy(r.dev)

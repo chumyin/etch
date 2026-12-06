@@ -72,20 +72,26 @@ func (r *Renderer) ensureUploadCmd() vkCommandBuffer {
 }
 
 func (r *Renderer) syncPlanImages(plan *scene.FramePlan, res gpu.Resources, frame uint64) {
-	if res.Images == nil {
+	r.store.sweepEvictedImages(res.Images)
+	r.store.sweepEvictedExtTextures(res.Textures)
+	if plan.Flags&scene.PlanHasImages == 0 {
 		return
 	}
-	r.store.sweepEvictedImages(res.Images)
-	if plan.Flags&scene.PlanHasImages != 0 {
-		var prevImgID uint16
-		for i := range plan.Batches {
-			if plan.Batches[i].Shader == scene.ShaderImage {
-				imgID := uint16(plan.Batches[i].AtlasPage)
-				if imgID != prevImgID {
-					r.store.prepareImage(imgID, res.Images, frame)
-					prevImgID = imgID
-				}
+	var prevCacheID, prevExtID uint16
+	for i := range plan.Batches {
+		b := plan.Batches[i]
+		if b.Shader != scene.ShaderImage {
+			continue
+		}
+		imgID := uint16(b.AtlasPage)
+		if b.AtlasKind == scene.ImageSourceExternal {
+			if res.Textures != nil && imgID != prevExtID {
+				r.store.prepareExternalTexture(imgID, res.Textures, frame)
+				prevExtID = imgID
 			}
+		} else if res.Images != nil && imgID != prevCacheID {
+			r.store.prepareImage(imgID, res.Images, frame)
+			prevCacheID = imgID
 		}
 	}
 }
@@ -593,6 +599,9 @@ func (r *Renderer) canUseIndirectGroups(plan *scene.FramePlan) bool {
 	for gi := range plan.IndirectGroups {
 		g := plan.IndirectGroups[gi]
 		if g.Shader == scene.ShaderImage {
+			if g.AtlasKind != scene.ImageSourceCache {
+				return false
+			}
 			if r.store.imageIsA8(uint16(g.AtlasPage)) {
 				return false
 			}
@@ -758,10 +767,156 @@ func (r *Renderer) Readback(dst []byte) (stride, width, height int, ok bool) {
 	if !r.isOffscreen || r.offscreenTex.img == 0 || r.width <= 0 || r.height <= 0 {
 		return 0, 0, 0, false
 	}
-	stride = r.width * 4
-	need := stride * r.height
+	return r.readbackTex(&r.offscreenTex, r.width, r.height, r.colorFmt == vkFormatB8G8R8A8Unorm, false, dst)
+}
+
+var (
+	_ gpu.OffscreenTargetExporter = (*Renderer)(nil)
+	_ gpu.ExportPassReader        = (*Renderer)(nil)
+)
+
+func vkTexExportFormat(vkFmt uint32) gpu.TextureFormat {
+	if vkFmt == vkFormatB8G8R8A8Unorm {
+		return gpu.TexFormatBGRA8Premul
+	}
+	return gpu.TexFormatRGBA8Premul
+}
+
+func (r *Renderer) transitionTexForRead(tex *vkTex) bool {
+	if tex == nil || tex.img == 0 {
+		return false
+	}
+	if r.curCmd != 0 {
+		if err := r.Present(); err != nil {
+			return false
+		}
+	}
+	r.waitAllInFlightFences()
+	if tex.layout == vkImageLayoutShaderReadOnlyOptimal {
+		return true
+	}
+	slot := r.curSlot
+	fence := r.inFlightFences[slot]
+	cmd := r.cmds[slot]
+	_ = vkCall3NoPtr(r.dev.dp.resetCommandPool, r.dev.dev, uintptr(r.cmdPools[slot]), 0)
+	r.cbBeginScratch = vkCommandBufferBeginInfo{
+		SType: vkStructureTypeCommandBufferBeginInfo,
+		Flags: vkCommandBufferUsageOneTimeSubmitBit,
+	}
+	if res := vkCall2(r.dev.dp.beginCommandBuffer, cmd, uintptr(unsafe.Pointer(&r.cbBeginScratch))); res != vkSuccess {
+		return false
+	}
+	var srcStage, srcAcc uint32
+	switch tex.layout {
+	case vkImageLayoutUndefined:
+		srcStage = vkPipelineStageTopOfPipeBit
+	case vkImageLayoutColorAttachmentOptimal:
+		srcStage = vkPipelineStageColorAttachmentOutputBit
+		srcAcc = vkAccessColorAttachmentWriteBit
+	case vkImageLayoutTransferSrcOptimal:
+		srcStage = vkPipelineStageTransferBit
+		srcAcc = vkAccessTransferReadBit
+	default:
+		srcStage = vkPipelineStageAllCommandsBit
+		srcAcc = vkAccessColorAttachmentWriteBit
+	}
+	cmdTransitionImage(r.dev, cmd, &r.barScratch, tex.img, vkImageAspectColorBit,
+		tex.layout, vkImageLayoutShaderReadOnlyOptimal,
+		srcAcc, vkAccessShaderReadBit,
+		srcStage, vkPipelineStageFragmentShaderBit)
+	tex.layout = vkImageLayoutShaderReadOnlyOptimal
+	if res := vkCall1NoPtr(r.dev.dp.endCommandBuffer, cmd); res != vkSuccess {
+		return false
+	}
+	if res := vkCall3(r.dev.dp.resetFences, r.dev.dev, 1, uintptr(unsafe.Pointer(&r.inFlightFences[slot]))); res != vkSuccess {
+		return false
+	}
+	r.siScratch = vkSubmitInfo{
+		SType:              vkStructureTypeSubmitInfo,
+		CommandBufferCount: 1,
+		PCommandBuffers:    &r.cmds[slot],
+	}
+	r.dev.queueMu.Lock()
+	subRes := vkCall4(r.dev.dp.queueSubmit, r.dev.queue, 1, uintptr(unsafe.Pointer(&r.siScratch)), uintptr(fence))
+	if subRes == vkSuccess {
+		r.slotPending[slot] = true
+	}
+	r.dev.queueMu.Unlock()
+	if subRes != vkSuccess {
+		return false
+	}
+	if waitRes := vkCall5(r.dev.dp.waitForFences, r.dev.dev, 1, uintptr(unsafe.Pointer(&r.inFlightFences[slot])), uintptr(vkTrue), ^uintptr(0)); waitRes != vkSuccess {
+		return false
+	}
+	r.slotPending[slot] = false
+	return true
+}
+
+// ExportOffscreenTexture exports the headless offscreen target VkImage handle.
+func (r *Renderer) ExportOffscreenTexture() (gpu.ExternalTextureDesc, bool) {
+	if r == nil || r.destroyed.Load() || r.dev == nil || r.dev.closed.Load() || r.dev.lost.Load() {
+		return gpu.ExternalTextureDesc{}, false
+	}
+	if !r.isOffscreen || r.offscreenTex.img == 0 || r.width <= 0 || r.height <= 0 {
+		return gpu.ExternalTextureDesc{}, false
+	}
+	if !r.transitionTexForRead(&r.offscreenTex) {
+		return gpu.ExternalTextureDesc{}, false
+	}
+	return gpu.ExternalTextureDesc{
+		Kind:          gpu.ExternalHandleVkImage,
+		Width:         r.width,
+		Height:        r.height,
+		Format:        vkTexExportFormat(r.colorFmt),
+		Premultiplied: true,
+		BackendHint:   gpu.BackendVulkan,
+		Handle:        uintptr(r.offscreenTex.img),
+	}, true
+}
+
+// ExportPassTexture returns a zero-copy VkImage descriptor for a PassExport target.
+func (r *Renderer) ExportPassTexture(exportID uint16) (gpu.ExternalTextureDesc, bool) {
+	if r == nil || r.destroyed.Load() || r.dev == nil || r.dev.closed.Load() || r.dev.lost.Load() || exportID == 0 {
+		return gpu.ExternalTextureDesc{}, false
+	}
+	rt := r.exportRTs[exportID]
+	if rt == nil || rt.tex.img == 0 || rt.w <= 0 || rt.h <= 0 {
+		return gpu.ExternalTextureDesc{}, false
+	}
+	if !r.transitionTexForRead(&rt.tex) {
+		return gpu.ExternalTextureDesc{}, false
+	}
+	return gpu.ExternalTextureDesc{
+		Kind:          gpu.ExternalHandleVkImage,
+		Width:         rt.w,
+		Height:        rt.h,
+		Format:        vkTexExportFormat(r.colorFmt),
+		Premultiplied: true,
+		BackendHint:   gpu.BackendVulkan,
+		Handle:        uintptr(rt.tex.img),
+	}, true
+}
+
+// ReadbackExportPass reads back a PassExport target as tightly-packed RGBA8 pixels.
+func (r *Renderer) ReadbackExportPass(exportID uint16, dst []byte) (stride, width, height int, ok bool) {
+	if r == nil || r.destroyed.Load() || r.dev == nil || r.dev.closed.Load() || r.dev.lost.Load() || exportID == 0 {
+		return 0, 0, 0, false
+	}
+	rt := r.exportRTs[exportID]
+	if rt == nil || rt.tex.img == 0 || rt.w <= 0 || rt.h <= 0 {
+		return 0, 0, 0, false
+	}
+	return r.readbackTex(&rt.tex, rt.w, rt.h, r.colorFmt == vkFormatB8G8R8A8Unorm, true, dst)
+}
+
+func (r *Renderer) readbackTex(tex *vkTex, w, h int, swapRB, restoreShaderReadOnly bool, dst []byte) (stride, width, height int, ok bool) {
+	if tex == nil || tex.img == 0 || w <= 0 || h <= 0 {
+		return 0, 0, 0, false
+	}
+	stride = w * 4
+	need := stride * h
 	if len(dst) < need {
-		return stride, r.width, r.height, false
+		return stride, w, h, false
 	}
 
 	if r.curCmd != 0 {
@@ -793,7 +948,7 @@ func (r *Renderer) Readback(dst []byte) (stride, width, height int, ok bool) {
 	}
 	vkCall2(r.dev.dp.beginCommandBuffer, cmd, uintptr(unsafe.Pointer(&r.cbBeginScratch)))
 
-	oldLayout := r.offscreenTex.layout
+	oldLayout := tex.layout
 	if oldLayout != vkImageLayoutTransferSrcOptimal {
 		var srcStage, srcAcc uint32
 		switch oldLayout {
@@ -809,25 +964,33 @@ func (r *Renderer) Readback(dst []byte) (stride, width, height int, ok bool) {
 			srcStage = vkPipelineStageAllCommandsBit
 			srcAcc = vkAccessColorAttachmentWriteBit
 		}
-		cmdTransitionImage(r.dev, cmd, &r.barScratch, r.offscreenTex.img, vkImageAspectColorBit,
+		cmdTransitionImage(r.dev, cmd, &r.barScratch, tex.img, vkImageAspectColorBit,
 			oldLayout, vkImageLayoutTransferSrcOptimal,
 			srcAcc, vkAccessTransferReadBit,
 			srcStage, vkPipelineStageTransferBit)
-		r.offscreenTex.layout = vkImageLayoutTransferSrcOptimal
+		tex.layout = vkImageLayoutTransferSrcOptimal
 	}
 
 	r.regScratch = vkBufferImageCopy{
-		BufferRowLength:   uint32(r.width),
-		BufferImageHeight: uint32(r.height),
+		BufferRowLength:   uint32(w),
+		BufferImageHeight: uint32(h),
 		ImageSubresource: vkImageSubresourceLayers{
 			AspectMask: vkImageAspectColorBit,
 			LayerCount: 1,
 		},
-		ImageExtent: vkExtent3D{Width: uint32(r.width), Height: uint32(r.height), Depth: 1},
+		ImageExtent: vkExtent3D{Width: uint32(w), Height: uint32(h), Depth: 1},
 	}
 	vkCall6(r.dev.dp.cmdCopyImageToBuffer, cmd,
-		uintptr(r.offscreenTex.img), uintptr(vkImageLayoutTransferSrcOptimal),
+		uintptr(tex.img), uintptr(vkImageLayoutTransferSrcOptimal),
 		uintptr(r.readbackBuf.buf), 1, uintptr(unsafe.Pointer(&r.regScratch)))
+
+	if restoreShaderReadOnly {
+		cmdTransitionImage(r.dev, cmd, &r.barScratch, tex.img, vkImageAspectColorBit,
+			vkImageLayoutTransferSrcOptimal, vkImageLayoutShaderReadOnlyOptimal,
+			vkAccessTransferReadBit, vkAccessShaderReadBit,
+			vkPipelineStageTransferBit, vkPipelineStageFragmentShaderBit)
+		tex.layout = vkImageLayoutShaderReadOnlyOptimal
+	}
 
 	vkCall1NoPtr(r.dev.dp.endCommandBuffer, cmd)
 
@@ -858,7 +1021,12 @@ func (r *Renderer) Readback(dst []byte) (stride, width, height int, ok bool) {
 
 	src := unsafe.Slice((*byte)(r.readbackBuf.ptr), need)
 	copy(dst[:need], src)
-	return stride, r.width, r.height, true
+	if swapRB {
+		for off := 0; off+3 < need; off += 4 {
+			dst[off], dst[off+2] = dst[off+2], dst[off]
+		}
+	}
+	return stride, w, h, true
 }
 
 func (r *Renderer) clearDirtyColorRects(cmd vkCommandBuffer) {

@@ -36,6 +36,28 @@ type gpuImageTex struct {
 	isA8     bool
 }
 
+type gpuExtTex struct {
+	tex           uintptr
+	srv           uintptr
+	texUV         uintptr
+	srvUV         uintptr
+	keyedMutex    uintptr
+	keyedMutexKey uint64
+	hasKeyedMutex bool
+	lockedMutex   bool
+	isNV12        bool
+	cs            gpu.YCbCrColorSpace
+	rng           gpu.YCbCrRange
+	w             int
+	h             int
+	dxgiFmt       uint32
+	gen           uint32
+	kind          gpu.ExternalHandleKind
+	handle        uintptr
+	uvHandle      uintptr
+	lastUsed      uint64
+}
+
 type offerPageRef struct {
 	kind uint8
 	page uint8
@@ -48,11 +70,13 @@ type textureStore struct {
 
 	atlasPages [3][maxTrackedAtlasPages]gpuAtlasPage
 	images     map[uint16]gpuImageTex
+	extImages  map[uint16]*gpuExtTex
 	whiteTex   uintptr
 	whiteSRV   uintptr
 
-	boxScratch     D3D11_BOX
-	lastEvictEpoch uint64
+	boxScratch        D3D11_BOX
+	lastEvictEpoch    uint64
+	lastExtEvictEpoch uint64
 
 	offerResScratch   [3 * maxTrackedAtlasPages]uintptr
 	offerRefScratch   [3 * maxTrackedAtlasPages]offerPageRef
@@ -64,8 +88,9 @@ type textureStore struct {
 
 func newTextureStore(dev *Device) *textureStore {
 	return &textureStore{
-		dev:    dev,
-		images: make(map[uint16]gpuImageTex, 32),
+		dev:       dev,
+		images:    make(map[uint16]gpuImageTex, 32),
+		extImages: make(map[uint16]*gpuExtTex, 8),
 	}
 }
 
@@ -77,6 +102,7 @@ func (s *textureStore) beginFrame() {
 func (s *textureStore) destroy() {
 	_ = s.releaseAllPages()
 	_ = s.releaseAllImages()
+	s.releaseAllExtImages()
 	comRelease(s.whiteSRV)
 	comRelease(s.whiteTex)
 	s.whiteSRV = 0
@@ -88,7 +114,9 @@ func (s *textureStore) destroy() {
 func (s *textureStore) resetSession() {
 	_ = s.releaseAllPages()
 	_ = s.releaseAllImages()
+	s.releaseAllExtImages()
 	s.lastEvictEpoch = 0
+	s.lastExtEvictEpoch = 0
 }
 
 func (s *textureStore) updateTex2D(tex uintptr, w, h int, x, y int, pix []byte, stride int) {
@@ -374,6 +402,289 @@ func (s *textureStore) imageIsA8(imageID uint16) bool {
 		return false
 	}
 	return s.images[imageID].isA8
+}
+
+func releaseExtTexResources(ext *gpuExtTex) {
+	if ext == nil {
+		return
+	}
+	if ext.lockedMutex && ext.keyedMutex != 0 {
+		comCall1(ext.keyedMutex, vtblIDXGIKeyedMutexReleaseSync, uintptr(ext.keyedMutexKey))
+		ext.lockedMutex = false
+	}
+	comRelease(ext.keyedMutex)
+	comRelease(ext.srvUV)
+	comRelease(ext.texUV)
+	comRelease(ext.srv)
+	comRelease(ext.tex)
+	*ext = gpuExtTex{}
+}
+
+func (s *textureStore) releaseAllExtImages() {
+	for idKey, ext := range s.extImages {
+		releaseExtTexResources(ext)
+		delete(s.extImages, idKey)
+	}
+}
+
+func (s *textureStore) sweepEvictedExtTextures(reg *gpu.TextureRegistry) {
+	if len(s.extImages) == 0 {
+		return
+	}
+	if reg == nil {
+		s.releaseAllExtImages()
+		return
+	}
+	epoch := reg.EvictEpoch()
+	if epoch == s.lastExtEvictEpoch {
+		return
+	}
+	s.lastExtEvictEpoch = epoch
+	for idKey, ext := range s.extImages {
+		if ext == nil {
+			delete(s.extImages, idKey)
+			continue
+		}
+		ent, ok := reg.Get(idKey)
+		if !ok || !ent.HasCur {
+			releaseExtTexResources(ext)
+			delete(s.extImages, idKey)
+		}
+	}
+}
+
+func (s *textureStore) extTexture(id uint16) *gpuExtTex {
+	ext := s.extImages[id]
+	if ext == nil || ext.srv == 0 {
+		return nil
+	}
+	return ext
+}
+
+func (s *textureStore) acquireExtMutexes() {
+	for _, ext := range s.extImages {
+		if ext != nil && ext.hasKeyedMutex && ext.keyedMutex != 0 && !ext.lockedMutex {
+			hr := comCall2(ext.keyedMutex, vtblIDXGIKeyedMutexAcquireSync, uintptr(ext.keyedMutexKey), 1000)
+			if !comFailed(hr) {
+				ext.lockedMutex = true
+			}
+		}
+	}
+}
+
+func (s *textureStore) releaseExtMutexes() {
+	for _, ext := range s.extImages {
+		if ext != nil && ext.lockedMutex && ext.keyedMutex != 0 {
+			comCall1(ext.keyedMutex, vtblIDXGIKeyedMutexReleaseSync, uintptr(ext.keyedMutexKey))
+			ext.lockedMutex = false
+		}
+	}
+}
+
+func createSRV2D(dev *Device, tex uintptr, fmtDXGI uint32) (uintptr, error) {
+	srvDesc := D3D11_SHADER_RESOURCE_VIEW_DESC{
+		Format:        fmtDXGI,
+		ViewDimension: d3d11SRVDimensionTexture2D,
+		Params:        [4]uint32{0, 1, 0, 0},
+	}
+	var srv uintptr
+	if hr := comCall3(dev.d3dDev, vtblID3D11DeviceCreateShaderResourceView, tex, uintptr(unsafe.Pointer(&srvDesc)), uintptr(unsafe.Pointer(&srv))); comFailed(hr) || srv == 0 {
+		return 0, devHResultErr(dev, "CreateShaderResourceView(Ext)", hr)
+	}
+	return srv, nil
+}
+
+func dxgiFormatForExtTex(f gpu.TextureFormat) uint32 {
+	if f == gpu.TexFormatBGRA8Premul {
+		return dxgiFormatB8G8R8A8Unorm
+	}
+	return dxgiFormatR8G8R8A8Unorm
+}
+
+func (s *textureStore) ensureExtTexture(reg *gpu.TextureRegistry, imageID uint16, curFrame uint64) uintptr {
+	if reg == nil || imageID == 0 {
+		return 0
+	}
+	ent, ok := reg.Get(imageID)
+	if !ok || !ent.HasCur || ent.Desc.Width <= 0 || ent.Desc.Height <= 0 {
+		return 0
+	}
+	d := ent.Desc
+	cur := s.extImages[imageID]
+	if cur != nil && cur.gen == ent.Gen && cur.kind == d.Kind && cur.srv != 0 &&
+		cur.w == d.Width && cur.h == d.Height && cur.handle == d.Handle && cur.uvHandle == d.AuxHandle {
+		cur.lastUsed = curFrame
+		return cur.srv
+	}
+
+	isNV12 := d.Format == gpu.TexFormatNV12
+	switch d.Kind {
+	case gpu.ExternalHandleD3D11Texture, gpu.ExternalHandleDXGIShared:
+		if cur != nil {
+			releaseExtTexResources(cur)
+		} else {
+			cur = new(gpuExtTex)
+			s.extImages[imageID] = cur
+		}
+		var tex uintptr
+		if d.Kind == gpu.ExternalHandleD3D11Texture {
+			if d.Handle == 0 {
+				delete(s.extImages, imageID)
+				return 0
+			}
+			tex = d.Handle
+			comAddRef(tex)
+		} else {
+			if d.Handle == 0 {
+				delete(s.extImages, imageID)
+				return 0
+			}
+			if dev1 := comQueryInterface(s.dev.d3dDev, &IID_ID3D11Device1); dev1 != 0 {
+				_ = comCall3(dev1, vtblID3D11Device1OpenSharedResource1, d.Handle, uintptr(unsafe.Pointer(&IID_ID3D11Texture2D)), uintptr(unsafe.Pointer(&tex)))
+				comRelease(dev1)
+			}
+			if tex == 0 {
+				if hr := comCall3(s.dev.d3dDev, vtblID3D11DeviceOpenSharedResource, d.Handle, uintptr(unsafe.Pointer(&IID_ID3D11Texture2D)), uintptr(unsafe.Pointer(&tex))); comFailed(hr) || tex == 0 {
+					delete(s.extImages, imageID)
+					return 0
+				}
+			}
+		}
+
+		var keyedMutex uintptr
+		if d.HasKeyedMutex {
+			keyedMutex = comQueryInterface(tex, &IID_IDXGIKeyedMutex)
+			if keyedMutex != 0 {
+				comCall2(keyedMutex, vtblIDXGIKeyedMutexAcquireSync, uintptr(d.KeyedMutexKey), 1000)
+			}
+		}
+		yFmt := dxgiFormatForExtTex(d.Format)
+		if isNV12 {
+			yFmt = dxgiFormatR8Unorm
+		}
+		srv, err := createSRV2D(s.dev, tex, yFmt)
+		if err != nil {
+			if keyedMutex != 0 {
+				comCall1(keyedMutex, vtblIDXGIKeyedMutexReleaseSync, uintptr(d.KeyedMutexKey))
+				comRelease(keyedMutex)
+			}
+			comRelease(tex)
+			delete(s.extImages, imageID)
+			return 0
+		}
+		var texUV, srvUV uintptr
+		if isNV12 {
+			uvSrc := tex
+			if d.Kind == gpu.ExternalHandleD3D11Texture && d.AuxHandle != 0 {
+				texUV = d.AuxHandle
+				comAddRef(texUV)
+				uvSrc = texUV
+			}
+			srvUV, err = createSRV2D(s.dev, uvSrc, dxgiFormatR8G8Unorm)
+			if err != nil {
+				if keyedMutex != 0 {
+					comCall1(keyedMutex, vtblIDXGIKeyedMutexReleaseSync, uintptr(d.KeyedMutexKey))
+					comRelease(keyedMutex)
+				}
+				comRelease(texUV)
+				comRelease(srv)
+				comRelease(tex)
+				delete(s.extImages, imageID)
+				return 0
+			}
+		}
+		*cur = gpuExtTex{
+			tex:           tex,
+			srv:           srv,
+			texUV:         texUV,
+			srvUV:         srvUV,
+			keyedMutex:    keyedMutex,
+			keyedMutexKey: d.KeyedMutexKey,
+			hasKeyedMutex: d.HasKeyedMutex && keyedMutex != 0,
+			lockedMutex:   keyedMutex != 0,
+			isNV12:        isNV12,
+			cs:            d.ColorSpace,
+			rng:           d.Range,
+			w:             d.Width,
+			h:             d.Height,
+			dxgiFmt:       yFmt,
+			gen:           ent.Gen,
+			kind:          d.Kind,
+			handle:        d.Handle,
+			uvHandle:      d.AuxHandle,
+			lastUsed:      curFrame,
+		}
+		return srv
+
+	case gpu.ExternalHandleSoftwareBuffer:
+		if cur == nil {
+			cur = new(gpuExtTex)
+			s.extImages[imageID] = cur
+		}
+		if cur.kind != d.Kind {
+			releaseExtTexResources(cur)
+		}
+		if isNV12 {
+			rowY := d.Width
+			uvW := max((d.Width+1)/2, 1)
+			uvH := max((d.Height+1)/2, 1)
+			rowUV := uvW * 2
+			if d.CPUStride < rowY || len(d.CPUPixels) < (d.Height-1)*d.CPUStride+rowY ||
+				d.CPUChromaStride < rowUV || len(d.CPUChroma) < (uvH-1)*d.CPUChromaStride+rowUV {
+				return 0
+			}
+			if cur.tex == 0 || cur.w != d.Width || cur.h != d.Height || !cur.isNV12 || cur.dxgiFmt != dxgiFormatR8Unorm {
+				releaseExtTexResources(cur)
+				tY, sY, errY := createShaderTexture2D(s.dev, dxgiFormatR8Unorm, d.Width, d.Height)
+				if errY != nil {
+					delete(s.extImages, imageID)
+					return 0
+				}
+				tUV, sUV, errUV := createShaderTexture2D(s.dev, dxgiFormatR8G8Unorm, uvW, uvH)
+				if errUV != nil {
+					comRelease(sY)
+					comRelease(tY)
+					delete(s.extImages, imageID)
+					return 0
+				}
+				cur.tex, cur.srv = tY, sY
+				cur.texUV, cur.srvUV = tUV, sUV
+			}
+			s.updateTex2D(cur.tex, d.Width, d.Height, 0, 0, d.CPUPixels, d.CPUStride)
+			s.updateTex2D(cur.texUV, uvW, uvH, 0, 0, d.CPUChroma, d.CPUChromaStride)
+			cur.dxgiFmt = dxgiFormatR8Unorm
+		} else {
+			fmtDXGI := dxgiFormatForExtTex(d.Format)
+			rowBytes := d.Width * 4
+			if d.CPUStride < rowBytes || len(d.CPUPixels) < (d.Height-1)*d.CPUStride+rowBytes {
+				return 0
+			}
+			if cur.tex == 0 || cur.w != d.Width || cur.h != d.Height || cur.isNV12 || cur.dxgiFmt != fmtDXGI {
+				releaseExtTexResources(cur)
+				tex, srv, err := createShaderTexture2D(s.dev, fmtDXGI, d.Width, d.Height)
+				if err != nil {
+					delete(s.extImages, imageID)
+					return 0
+				}
+				cur.tex, cur.srv = tex, srv
+			}
+			s.updateTex2D(cur.tex, d.Width, d.Height, 0, 0, d.CPUPixels, d.CPUStride)
+			cur.dxgiFmt = fmtDXGI
+		}
+		cur.isNV12 = isNV12
+		cur.cs = d.ColorSpace
+		cur.rng = d.Range
+		cur.w = d.Width
+		cur.h = d.Height
+		cur.gen = ent.Gen
+		cur.kind = d.Kind
+		cur.handle = d.Handle
+		cur.uvHandle = d.AuxHandle
+		cur.lastUsed = curFrame
+		return cur.srv
+	default:
+		return 0
+	}
 }
 
 func (s *textureStore) ensureImage(cache *gpu.ImageCache, imageID uint16, curFrame uint64) uintptr {

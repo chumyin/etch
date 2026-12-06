@@ -56,6 +56,10 @@ type Device struct {
 	hasDualSrcBlend       bool
 	hasBindless           bool
 	hasDynSampledIdx      bool
+	hasExtMemoryFD        bool
+	hasDMABuf             bool
+	hasDRMModifiers       bool
+	hasExtSemFD           bool
 	unifiedMemory         bool
 	memorylessStencil     bool
 	stencilFmt            uint32
@@ -83,6 +87,7 @@ type Device struct {
 	plBackdrop           vkPipelineLayout
 	plPassComposite      vkPipelineLayout
 	plPassBlend          vkPipelineLayout
+	plImageYCbCr         vkPipelineLayout
 
 	cpsCullCount   vkPipeline
 	cpsCullScan    vkPipeline
@@ -466,6 +471,10 @@ func (d *Device) createLogicalDevice() error {
 	addDevExt(vkKHRDepthStencilResolveExt)
 	addDevExt(vkKHRCreateRenderPass2Ext)
 	addDevExt(vkKHRPortabilitySubsetExt)
+	d.hasExtMemoryFD = addDevExt(vkKHRExternalMemoryFDExt)
+	d.hasDMABuf = addDevExt(vkEXTExternalMemoryDMABufExt)
+	d.hasDRMModifiers = addDevExt(vkEXTImageDRMFormatModifierExt)
+	d.hasExtSemFD = addDevExt(vkKHRExternalSemaphoreFDExt)
 	if d.hasBindless && d.pdProps.APIVersion < vkAPIVersion1_2 {
 		if !addDevExt(vkEXTDescriptorIndexingExt) {
 			d.hasBindless = false
@@ -645,6 +654,7 @@ func (d *Device) closeInternal(detachShared bool) {
 	destroyPL(&d.plBackdrop)
 	destroyPL(&d.plPassComposite)
 	destroyPL(&d.plPassBlend)
+	destroyPL(&d.plImageYCbCr)
 
 	destroyDSL := func(dsl *vkDescriptorSetLayout) {
 		if *dsl != 0 {
@@ -713,4 +723,63 @@ func (d *Device) findMemoryType(typeBits, requiredProps, preferredProps uint32) 
 		}
 	}
 	return 0, 0, false
+}
+
+// VkInstance returns the underlying VkInstance handle for native interop.
+func (d *Device) VkInstance() uintptr {
+	if d == nil {
+		return 0
+	}
+	return uintptr(d.inst)
+}
+
+// VkPhysicalDevice returns the underlying VkPhysicalDevice handle for native interop.
+func (d *Device) VkPhysicalDevice() uintptr {
+	if d == nil {
+		return 0
+	}
+	return uintptr(d.pd)
+}
+
+// VkDevice returns the underlying VkDevice handle for native interop.
+func (d *Device) VkDevice() uintptr {
+	if d == nil {
+		return 0
+	}
+	return uintptr(d.dev)
+}
+
+// VkQueue returns the graphics/present VkQueue handle for native interop.
+func (d *Device) VkQueue() uintptr {
+	if d == nil {
+		return 0
+	}
+	return uintptr(d.queue)
+}
+
+// QueueFamilyIndex returns the graphics/present queue family index.
+func (d *Device) QueueFamilyIndex() uint32 {
+	if d == nil {
+		return 0
+	}
+	return d.qFamily
+}
+
+// LockQueue acquires the device queue mutex for external VkQueue submissions.
+func (d *Device) LockQueue() {
+	if d != nil {
+		d.queueMu.Lock()
+	}
+}
+
+// UnlockQueue releases the device queue mutex after external VkQueue submissions.
+func (d *Device) UnlockQueue() {
+	if d != nil {
+		d.queueMu.Unlock()
+	}
+}
+
+// SupportsDMABuf reports whether external memory FD + DMA-BUF extensions are enabled.
+func (d *Device) SupportsDMABuf() bool {
+	return d != nil && d.hasExtMemoryFD && d.hasDMABuf
 }

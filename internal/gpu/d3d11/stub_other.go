@@ -15,10 +15,12 @@ type Device struct{}
 type Renderer struct{}
 
 var (
-	_ gpu.Renderer         = (*Renderer)(nil)
-	_ gpu.ReadbackRenderer = (*Renderer)(nil)
-	_ gpu.SessionResetter  = (*Renderer)(nil)
-	_ gpu.OverlayRenderer  = (*Renderer)(nil)
+	_ gpu.Renderer                = (*Renderer)(nil)
+	_ gpu.ReadbackRenderer        = (*Renderer)(nil)
+	_ gpu.SessionResetter         = (*Renderer)(nil)
+	_ gpu.OverlayRenderer         = (*Renderer)(nil)
+	_ gpu.OffscreenTargetExporter = (*Renderer)(nil)
+	_ gpu.ExportPassReader        = (*Renderer)(nil)
 )
 
 // SharedDevice returns platform.ErrUnsupported on non-Windows platforms.
@@ -48,6 +50,18 @@ func (*Device) IsLost() bool { return false }
 
 // MarkLost records device loss and returns 0 on non-Windows platforms.
 func (*Device) MarkLost() uintptr { return 0 }
+
+// D3D11Device returns 0 on non-Windows platforms.
+func (*Device) D3D11Device() uintptr { return 0 }
+
+// D3D11Context returns 0 on non-Windows platforms.
+func (*Device) D3D11Context() uintptr { return 0 }
+
+// LockContext is a no-op on non-Windows platforms.
+func (*Device) LockContext() {}
+
+// UnlockContext is a no-op on non-Windows platforms.
+func (*Device) UnlockContext() {}
 
 // Caps returns the Direct3D 11 backend identifier on non-Windows platforms.
 func (*Renderer) Caps() gpu.Caps { return gpu.Caps{Backend: gpu.BackendD3D11} }
@@ -81,4 +95,19 @@ func (*Renderer) ResetSession() {}
 // RenderOverlay composites an overlay FramePlan (unsupported on non-Windows platforms).
 func (*Renderer) RenderOverlay(_ *scene.FramePlan, _ gpu.Resources) (gpu.FrameStats, error) {
 	return gpu.FrameStats{}, driver.ErrUnsupported
+}
+
+// ExportOffscreenTexture returns false on non-Windows platforms.
+func (*Renderer) ExportOffscreenTexture() (gpu.ExternalTextureDesc, bool) {
+	return gpu.ExternalTextureDesc{}, false
+}
+
+// ExportPassTexture returns false on non-Windows platforms.
+func (*Renderer) ExportPassTexture(_ uint16) (gpu.ExternalTextureDesc, bool) {
+	return gpu.ExternalTextureDesc{}, false
+}
+
+// ReadbackExportPass returns false on non-Windows platforms.
+func (*Renderer) ReadbackExportPass(_ uint16, _ []byte) (stride, width, height int, ok bool) {
+	return 0, 0, 0, false
 }

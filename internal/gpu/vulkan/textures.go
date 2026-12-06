@@ -24,6 +24,7 @@ type vkTex struct {
 	byteSize       uint64
 	layout         uint32
 	dirtyTransfer  bool
+	unowned        bool
 }
 
 func vkFormatForBPP(bpp int) uint32 {
@@ -176,20 +177,26 @@ func (d *Device) destroyTexture(t *vkTex) {
 		vkCall3NoPtr(d.dp.destroyImageView, d.dev, uintptr(t.view), 0)
 		t.view = 0
 	}
-	if t.img != 0 {
+	if t.img != 0 && !t.unowned {
 		vkCall3NoPtr(d.dp.destroyImage, d.dev, uintptr(t.img), 0)
-		t.img = 0
 	}
-	if t.poolAlloc.pooled {
-		d.imgPool.free(d, t.poolAlloc)
+	t.img = 0
+	if !t.unowned {
+		if t.poolAlloc.pooled {
+			d.imgPool.free(d, t.poolAlloc)
+			t.poolAlloc = vkImagePoolAlloc{}
+			t.mem = 0
+		} else if t.mem != 0 {
+			vkCall3NoPtr(d.dp.freeMemory, d.dev, uintptr(t.mem), 0)
+			t.mem = 0
+		}
+	} else {
+		t.mem = 0
 		t.poolAlloc = vkImagePoolAlloc{}
-		t.mem = 0
-	} else if t.mem != 0 {
-		vkCall3NoPtr(d.dp.freeMemory, d.dev, uintptr(t.mem), 0)
-		t.mem = 0
 	}
 	t.byteSize = 0
 	t.dirtyTransfer = false
+	t.unowned = false
 	t.layout = vkImageLayoutUndefined
 }
 

@@ -180,14 +180,48 @@ func TestGPUIOParityExternalTexturesAndNV12(t *testing.T) {
 		mtlPix := renderWithBackend(t, mtlR, sc, res, vp)
 		assertPixelParity(t, "software vs metal External+NV12", vp, swPix, mtlPix, 2)
 	}
+
+	if vkR, err := OpenOffscreen("vulkan", vp.Dx(), vp.Dy(), 1); err == nil {
+		defer vkR.Destroy()
+		if !vkR.Caps().ExternalTexture || !vkR.Caps().ExternalYCbCr {
+			t.Fatalf("expected Vulkan Caps ExternalTexture+ExternalYCbCr true, got %+v", vkR.Caps())
+		}
+		vkPix := renderWithBackend(t, vkR, sc, res, vp)
+		assertPixelParity(t, "software vs vulkan External+NV12", vp, swPix, vkPix, 2)
+
+		// Frame 2: dynamic reg.Update on NV12 + RGBA8 must update cleanly without stale plane barriers.
+		updated := make([]byte, 16*16*4)
+		for i := 0; i < len(updated); i += 4 {
+			updated[i+0], updated[i+1], updated[i+2], updated[i+3] = 250, 20, 40, 255
+		}
+		_, _ = reg.Update(hRGBA, gpu.ExternalTextureDesc{
+			Kind:          gpu.ExternalHandleSoftwareBuffer,
+			Width:         16,
+			Height:        16,
+			Format:        gpu.TexFormatRGBA8Premul,
+			Premultiplied: true,
+			CPUPixels:     updated,
+			CPUStride:     16 * 4,
+		})
+		swPix2 := renderWithBackend(t, swR, sc, res, vp)
+		vkPix2 := renderWithBackend(t, vkR, sc, res, vp)
+		assertPixelParity(t, "software vs vulkan External update frame 2", vp, swPix2, vkPix2, 2)
+	} else {
+		t.Logf("vulkan offscreen unavailable on host, skipping vulkan parity: %v", err)
+	}
 }
 
 func TestGPUIOOffscreenRenderTargetRoundtripAndPassExport(t *testing.T) {
 	t.Parallel()
-	if runtime.GOOS != "darwin" {
-		return
+	backends := []string{"software"}
+	if runtime.GOOS == "darwin" {
+		backends = append(backends, "metal")
 	}
-	for _, backendName := range []string{"software", "metal"} {
+	if probeVK, err := OpenOffscreen("vulkan", 16, 16, 1); err == nil {
+		probeVK.Destroy()
+		backends = append(backends, "vulkan")
+	}
+	for _, backendName := range backends {
 		t.Run(backendName, func(t *testing.T) {
 			vpA := image.Rect(0, 0, 64, 64)
 			vpB := image.Rect(0, 0, 128, 96)

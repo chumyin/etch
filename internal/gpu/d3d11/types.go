@@ -47,6 +47,8 @@ type GUID struct {
 // COM interface GUIDs from Windows SDK headers (dxgi.h, dxgi1_2.h, dxgi1_3.h, dxgi1_5.h, d3d11.h, d3d11_1.h, dcomp.h).
 var (
 	IID_IDXGIResource        = GUID{0x035f3ab4, 0x482e, 0x4e50, [8]byte{0xb4, 0x1f, 0x8a, 0x7f, 0x8b, 0xd8, 0x96, 0x0b}}
+	IID_IDXGIResource1       = GUID{0x30961379, 0x4609, 0x4a41, [8]byte{0x99, 0x8e, 0x54, 0xfe, 0x56, 0x7e, 0xe0, 0xc1}}
+	IID_IDXGIKeyedMutex      = GUID{0x9d8e1289, 0xd7b3, 0x465f, [8]byte{0x81, 0x26, 0x25, 0x0e, 0x34, 0x9a, 0xf8, 0x5d}}
 	IID_IDXGIDevice          = GUID{0x54ec77fa, 0x1377, 0x44e6, [8]byte{0x8c, 0x32, 0x88, 0xfd, 0x5f, 0x44, 0xc8, 0x4c}}
 	IID_IDXGIDevice3         = GUID{0x6007896c, 0x3244, 0x4afd, [8]byte{0xbf, 0x18, 0xa6, 0xd3, 0xbe, 0xda, 0x50, 0x23}}
 	IID_IDXGIDevice4         = GUID{0x95b4f95f, 0xd8da, 0x4ca4, [8]byte{0x9e, 0xe6, 0x3b, 0x76, 0xd5, 0x96, 0x8a, 0x10}}
@@ -55,6 +57,7 @@ var (
 	IID_IDXGISwapChain1      = GUID{0x790a45f7, 0x0d42, 0x4876, [8]byte{0x98, 0x3a, 0x0a, 0x55, 0xcf, 0xe6, 0xf4, 0xaa}}
 	IID_IDXGISwapChain2      = GUID{0xa8be2ac4, 0x199f, 0x4946, [8]byte{0xb3, 0x31, 0x79, 0x59, 0x9f, 0xb9, 0x8d, 0xe7}}
 	IID_ID3D11Texture2D      = GUID{0x6f15aaf2, 0xd208, 0x4e89, [8]byte{0x9a, 0xb4, 0x48, 0x95, 0x35, 0xd3, 0x4f, 0x9c}}
+	IID_ID3D11Device1        = GUID{0xa04bfb29, 0x08ef, 0x43d6, [8]byte{0xa4, 0x9c, 0xa9, 0xbd, 0xbd, 0xcb, 0xe6, 0x86}}
 	IID_ID3D11DeviceContext1 = GUID{0xbb2c6faa, 0xb5fb, 0x4082, [8]byte{0x8e, 0x6b, 0x38, 0x8b, 0x8c, 0xfa, 0x90, 0xe1}}
 	IID_IDCompositionDevice  = GUID{0xc37ea93a, 0xe7aa, 0x450d, [8]byte{0xb1, 0x6f, 0x97, 0x46, 0xcb, 0x04, 0x07, 0xf3}}
 	IID_IDCompositionVisual  = GUID{0x4d93059d, 0x097b, 0x4651, [8]byte{0x9a, 0x60, 0xf0, 0xf2, 0x51, 0x16, 0xe2, 0xf3}}
@@ -107,6 +110,10 @@ const (
 	vtblIDXGISwapChain2GetMaximumFrameLatency        = 32
 	vtblIDXGISwapChain2GetFrameLatencyWaitableObject = 33
 
+	// IDXGIKeyedMutex (inherits IDXGIDeviceSubObject -> IDXGIObject -> IUnknown)
+	vtblIDXGIKeyedMutexAcquireSync = 8
+	vtblIDXGIKeyedMutexReleaseSync = 9
+
 	// ID3D11Device (inherits IUnknown)
 	vtblID3D11DeviceCreateBuffer             = 3
 	vtblID3D11DeviceCreateTexture2D          = 5
@@ -120,9 +127,16 @@ const (
 	vtblID3D11DeviceCreateDepthStencilState  = 21
 	vtblID3D11DeviceCreateRasterizerState    = 22
 	vtblID3D11DeviceCreateSamplerState       = 23
+	vtblID3D11DeviceOpenSharedResource       = 28
 	vtblID3D11DeviceCheckFeatureSupport      = 33
 	vtblID3D11DeviceGetDeviceRemovedReason   = 39
 	vtblID3D11DeviceGetImmediateContext      = 40
+
+	// ID3D11Device1 (inherits ID3D11Device)
+	vtblID3D11Device1OpenSharedResource1 = 48
+
+	// ID3D11Texture2D (inherits ID3D11Resource -> ID3D11DeviceChild -> IUnknown)
+	vtblID3D11Texture2DGetDesc = 10
 
 	// ID3D11DeviceContext (inherits ID3D11DeviceChild [slots 3..6] -> IUnknown [slots 0..2];
 	// ends at FinishCommandList = 114).
@@ -190,8 +204,10 @@ const (
 	dxgiFormatR8G8R8A8Unorm  = 28
 	dxgiFormatR32Uint        = 42
 	dxgiFormatD24UnormS8Uint = 45
+	dxgiFormatR8G8Unorm      = 49
 	dxgiFormatR8Unorm        = 61
 	dxgiFormatB8G8R8A8Unorm  = 87
+	dxgiFormatNV12           = 103
 
 	// DXGI_USAGE
 	dxgiUsageShaderInput        = 0x10
@@ -241,7 +257,10 @@ const (
 	d3d11CPUAccessRead  = 0x20000
 
 	// D3D11_RESOURCE_MISC_FLAG
+	d3d11ResourceMiscShared           = 0x2
 	d3d11ResourceMiscBufferStructured = 0x40
+	d3d11ResourceMiscSharedKeyedMutex = 0x100
+	d3d11ResourceMiscSharedNTHandle   = 0x800
 
 	// D3D11_MAP
 	d3d11MapRead             = 1
