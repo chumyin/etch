@@ -1386,6 +1386,12 @@ func (b *Backend) RightClickTray(i int) {
 	}
 }
 
+type DefinitionRecord struct {
+	Text string
+	X, Y float64
+	Font driver.DefinitionFont
+}
+
 // Surface is a fake window surface: it records what the content asks of
 // it, and tests deliver events through Send, Frame, and StepFrame.
 type Surface struct {
@@ -1401,6 +1407,7 @@ type Surface struct {
 	pixH             int
 	cursor           driver.Cursor
 	textInput        driver.TextInputState
+	definitions      []DefinitionRecord
 	access           *driver.AccessTree
 	accessN          int
 	announcements    []string
@@ -1428,10 +1435,11 @@ type Surface struct {
 }
 
 var (
-	_ driver.RenderHost     = (*Surface)(nil)
-	_ driver.Surface        = (*Surface)(nil)
-	_ driver.DamageHost     = (*Surface)(nil)
-	_ driver.CompositorHost = (*Surface)(nil)
+	_ driver.RenderHost        = (*Surface)(nil)
+	_ driver.Surface           = (*Surface)(nil)
+	_ driver.DamageHost        = (*Surface)(nil)
+	_ driver.CompositorHost    = (*Surface)(nil)
+	_ driver.DefinitionSurface = (*Surface)(nil)
 )
 
 func (s *Surface) StartDataDrag(r driver.DragRequest) { s.dataDrag = &r }
@@ -1918,6 +1926,19 @@ func (s *Surface) TextInputState() driver.TextInputState {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.textInput
+}
+
+func (s *Surface) ShowDefinition(text string, x, y float64, font driver.DefinitionFont) bool {
+	s.mu.Lock()
+	s.definitions = append(s.definitions, DefinitionRecord{Text: text, X: x, Y: y, Font: font})
+	s.mu.Unlock()
+	return true
+}
+
+func (s *Surface) Definitions() []DefinitionRecord {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.definitions)
 }
 
 // Accessibility returns the last accessibility tree the content gave, and

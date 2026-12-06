@@ -369,3 +369,13 @@ func (tv *TestView) WaitTasks(t testing.TB, timeout time.Duration) {
 		t.Fatal(err)
 	}
 }
+
+// LookUp dispatches a PointerLookUp event at (x, y) and steps one frame.
+func (tv *TestView) LookUp(x, y float64) {
+	if tv == nil || tv.Harness == nil {
+		return
+	}
+	tv.Advance(time.Millisecond)
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerLookUp, X: x, Y: y})
+	tv.StepFrame(16 * time.Millisecond)
+}

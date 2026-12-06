@@ -436,6 +436,19 @@ func (h *Harness) DropFormats() []transfer.Format {
 	return h.fake.DropFormats()
 }
 
+// Definitions returns recorded ShowDefinition calls from the fake surface.
+func (h *Harness) Definitions() []mock.DefinitionRecord {
+	if h == nil || h.fake == nil {
+		return nil
+	}
+	return h.fake.Definitions()
+}
+
+// FramePending reports whether the harness surface has another frame queued.
+func (h *Harness) FramePending() bool {
+	return h != nil && h.Surface != nil && h.Surface.NeedsFrame()
+}
+
 // SetAccessibility enables or disables accessibility on the virtual harness surface.
 func (h *Harness) SetAccessibility(on bool) {
 	if h == nil || h.fake == nil {

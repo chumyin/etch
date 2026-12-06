@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/ekesti/etch/gfx/geom"
+	"github.com/ekesti/etch/internal/os/mock"
 	"github.com/ekesti/etch/rt/probe/ctl"
 	"github.com/ekesti/etch/sys/input"
 	"github.com/ekesti/etch/ui"
@@ -346,6 +347,19 @@ func (tv *TestView) Cursor() input.Cursor {
 		return 0
 	}
 	return tv.Harness.Cursor()
+}
+
+// Definitions returns recorded ShowDefinition calls from the fake surface harness.
+func (tv *TestView) Definitions() []mock.DefinitionRecord {
+	if tv == nil || tv.Harness == nil {
+		return nil
+	}
+	return tv.Harness.Definitions()
+}
+
+// FramePending reports whether the surface has a queued frame, dirty state, or active motion.
+func (tv *TestView) FramePending() bool {
+	return tv != nil && tv.Harness != nil && tv.Harness.FramePending()
 }
 
 // AssertAuditParity fails t if incremental UI rendering diverges from a fresh rebuild beyond maxDelta.
