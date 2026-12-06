@@ -49,7 +49,8 @@ void main() {
     bool has_explicit_col = (prim_param_id(p) != 0u) || ((prim_flags(p) & PRIM_FLAG_INLINE_COLOR) != 0u);
     v_tint = (has_explicit_col && raw_col.a > 0.0) ? v_color : vec4(layer.opacity);
     v_uv_rect = p.uv_or_radii;
-    v_meta = (layer_id << 16u) | (has_clip ? 2u : 0u);
+    uint slot = min(prim_aux_id(p), 63u);
+    v_meta = (layer_id << 16u) | (slot << 8u) | (has_clip ? 2u : 0u);
 
     float expand_dip = 1.0 / scale;
     float x0 = p.bounds.x - expand_dip;

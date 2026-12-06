@@ -24,6 +24,14 @@ type vkBufferMem struct {
 }
 
 func (b *vkBufferMem) ensure(d *Device, needBytes uint64, usage, preferredProps uint32) (reallocated bool) {
+	return b.ensureMem(d, needBytes, usage, vkMemoryPropertyHostVisibleBit|vkMemoryPropertyHostCoherentBit, preferredProps, true)
+}
+
+func (b *vkBufferMem) ensureDeviceLocal(d *Device, needBytes uint64, usage uint32) (reallocated bool) {
+	return b.ensureMem(d, needBytes, usage, vkMemoryPropertyDeviceLocalBit, 0, false)
+}
+
+func (b *vkBufferMem) ensureMem(d *Device, needBytes uint64, usage, requiredProps, preferredProps uint32, mapHost bool) (reallocated bool) {
 	if needBytes == 0 {
 		needBytes = 64
 	}
@@ -45,11 +53,10 @@ func (b *vkBufferMem) ensure(d *Device, needBytes uint64, usage, preferredProps 
 
 	var req vkMemoryRequirements
 	vkCall3(d.dp.getBufferMemoryReqs, d.dev, uintptr(nb.buf), uintptr(unsafe.Pointer(&req)))
-	memIdx, _, ok := d.findMemoryType(
-		req.MemoryTypeBits,
-		vkMemoryPropertyHostVisibleBit|vkMemoryPropertyHostCoherentBit,
-		preferredProps,
-	)
+	memIdx, _, ok := d.findMemoryType(req.MemoryTypeBits, requiredProps, preferredProps)
+	if !ok && !mapHost {
+		memIdx, _, ok = d.findMemoryType(req.MemoryTypeBits, 0, requiredProps)
+	}
 	if !ok {
 		vkCall3NoPtr(d.dp.destroyBuffer, d.dev, uintptr(nb.buf), 0)
 		return false
@@ -69,15 +76,17 @@ func (b *vkBufferMem) ensure(d *Device, needBytes uint64, usage, preferredProps 
 		vkCall3NoPtr(d.dp.freeMemory, d.dev, uintptr(nb.mem), 0)
 		return false
 	}
-	var mapped unsafe.Pointer
-	if res := vkCall6(d.dp.mapMemory, d.dev, uintptr(nb.mem), 0, uintptr(newCap), 0, uintptr(unsafe.Pointer(&mapped))); res != vkSuccess || mapped == nil {
-		vkCall3NoPtr(d.dp.destroyBuffer, d.dev, uintptr(nb.buf), 0)
-		vkCall3NoPtr(d.dp.freeMemory, d.dev, uintptr(nb.mem), 0)
-		return false
+	if mapHost {
+		var mapped unsafe.Pointer
+		if res := vkCall6(d.dp.mapMemory, d.dev, uintptr(nb.mem), 0, uintptr(newCap), 0, uintptr(unsafe.Pointer(&mapped))); res != vkSuccess || mapped == nil {
+			vkCall3NoPtr(d.dp.destroyBuffer, d.dev, uintptr(nb.buf), 0)
+			vkCall3NoPtr(d.dp.freeMemory, d.dev, uintptr(nb.mem), 0)
+			return false
+		}
+		nb.ptr = mapped
 	}
 
 	b.destroy(d)
-	nb.ptr = mapped
 	nb.capBytes = newCap
 	*b = nb
 	return true
@@ -178,22 +187,20 @@ func newVKSlabRing(d *Device) (vkSlabRing, error) {
 		return r, d.vkErr("vkAllocateDescriptorSets(slab)", res)
 	}
 
-	// Ensure initial baseline buffers exist and descriptors are written upfront.
+	// Bind the shared device dummy SSBO upfront so renderer startup performs 0
+	// per-slab vkAllocateMemory/vkMapMemory calls; real slabs allocate lazily on
+	// first non-empty sync.
 	for i := range maxInFlight {
-		r.prims[i].ensure(d, 4096, vkBufferUsageStorageBufferBit, vkMemoryPropertyDeviceLocalBit)
-		r.layers[i].ensure(d, 4096, vkBufferUsageStorageBufferBit, vkMemoryPropertyDeviceLocalBit)
-		r.params[i].ensure(d, 4096, vkBufferUsageStorageBufferBit, vkMemoryPropertyDeviceLocalBit)
-		r.clips[i].ensure(d, 4096, vkBufferUsageStorageBufferBit, vkMemoryPropertyDeviceLocalBit)
-		r.brushes[i].ensure(d, 4096, vkBufferUsageStorageBufferBit, vkMemoryPropertyDeviceLocalBit)
-		r.gradStops[i].ensure(d, 4096, vkBufferUsageStorageBufferBit, vkMemoryPropertyDeviceLocalBit)
-		r.xforms3D[i].ensure(d, 4096, vkBufferUsageStorageBufferBit, vkMemoryPropertyDeviceLocalBit)
-		r.curveShapes[i].ensure(d, 4096, vkBufferUsageStorageBufferBit, vkMemoryPropertyDeviceLocalBit)
-		r.curveSegs[i].ensure(d, 4096, vkBufferUsageStorageBufferBit, vkMemoryPropertyDeviceLocalBit)
-		r.curveBands[i].ensure(d, 4096, vkBufferUsageStorageBufferBit, vkMemoryPropertyDeviceLocalBit)
-		r.curveIndices[i].ensure(d, 4096, vkBufferUsageStorageBufferBit, vkMemoryPropertyDeviceLocalBit)
 		r.updateDescriptorSet(i)
 	}
 	return r, nil
+}
+
+func (r *vkSlabRing) bufInfo(b *vkBufferMem) vkDescriptorBufferInfo {
+	if b.buf != 0 {
+		return vkDescriptorBufferInfo{Buffer: b.buf, Offset: 0, Range: b.capBytes}
+	}
+	return vkDescriptorBufferInfo{Buffer: r.d.dummySSBO.buf, Offset: 0, Range: r.d.dummySSBO.capBytes}
 }
 
 func (r *vkSlabRing) updateDescriptorSet(slot int) {
@@ -201,17 +208,17 @@ func (r *vkSlabRing) updateDescriptorSet(slot int) {
 		return
 	}
 	bufInfos := [11]vkDescriptorBufferInfo{
-		{Buffer: r.prims[slot].buf, Offset: 0, Range: r.prims[slot].capBytes},
-		{Buffer: r.layers[slot].buf, Offset: 0, Range: r.layers[slot].capBytes},
-		{Buffer: r.params[slot].buf, Offset: 0, Range: r.params[slot].capBytes},
-		{Buffer: r.clips[slot].buf, Offset: 0, Range: r.clips[slot].capBytes},
-		{Buffer: r.brushes[slot].buf, Offset: 0, Range: r.brushes[slot].capBytes},
-		{Buffer: r.gradStops[slot].buf, Offset: 0, Range: r.gradStops[slot].capBytes},
-		{Buffer: r.xforms3D[slot].buf, Offset: 0, Range: r.xforms3D[slot].capBytes},
-		{Buffer: r.curveShapes[slot].buf, Offset: 0, Range: r.curveShapes[slot].capBytes},
-		{Buffer: r.curveSegs[slot].buf, Offset: 0, Range: r.curveSegs[slot].capBytes},
-		{Buffer: r.curveBands[slot].buf, Offset: 0, Range: r.curveBands[slot].capBytes},
-		{Buffer: r.curveIndices[slot].buf, Offset: 0, Range: r.curveIndices[slot].capBytes},
+		r.bufInfo(&r.prims[slot]),
+		r.bufInfo(&r.layers[slot]),
+		r.bufInfo(&r.params[slot]),
+		r.bufInfo(&r.clips[slot]),
+		r.bufInfo(&r.brushes[slot]),
+		r.bufInfo(&r.gradStops[slot]),
+		r.bufInfo(&r.xforms3D[slot]),
+		r.bufInfo(&r.curveShapes[slot]),
+		r.bufInfo(&r.curveSegs[slot]),
+		r.bufInfo(&r.curveBands[slot]),
+		r.bufInfo(&r.curveIndices[slot]),
 	}
 	var writes [11]vkWriteDescriptorSet
 	for b := range 11 {
@@ -276,17 +283,22 @@ func trimSlabBuf(d *Device, b *vkBufferMem, maxBytes uint64, dirtyFlag, syncedFl
 func (r *vkSlabRing) trim(maxBytes uint64) uint64 {
 	var released uint64
 	for i := range maxInFlight {
-		released += trimSlabBuf(r.d, &r.prims[i], maxBytes, &r.slotFullPrim[i], &r.slotSynced[i])
-		released += trimSlabBuf(r.d, &r.layers[i], maxBytes, &r.slotFullLayer[i], &r.slotSynced[i])
-		released += trimSlabBuf(r.d, &r.params[i], maxBytes, &r.slotFullParam[i], &r.slotSynced[i])
-		released += trimSlabBuf(r.d, &r.clips[i], maxBytes, &r.slotClipsDirty[i], &r.slotSynced[i])
-		released += trimSlabBuf(r.d, &r.brushes[i], maxBytes, &r.slotFullBrush[i], &r.slotSynced[i])
-		released += trimSlabBuf(r.d, &r.gradStops[i], maxBytes, &r.slotStopsDirty[i], &r.slotSynced[i])
-		released += trimSlabBuf(r.d, &r.xforms3D[i], maxBytes, &r.slotXforms3DDirty[i], &r.slotSynced[i])
-		released += trimSlabBuf(r.d, &r.curveShapes[i], maxBytes, &r.slotCurvesDirty[i], &r.slotSynced[i])
-		released += trimSlabBuf(r.d, &r.curveSegs[i], maxBytes, &r.slotCurvesDirty[i], &r.slotSynced[i])
-		released += trimSlabBuf(r.d, &r.curveBands[i], maxBytes, &r.slotCurvesDirty[i], &r.slotSynced[i])
-		released += trimSlabBuf(r.d, &r.curveIndices[i], maxBytes, &r.slotCurvesDirty[i], &r.slotSynced[i])
+		var slotReleased uint64
+		slotReleased += trimSlabBuf(r.d, &r.prims[i], maxBytes, &r.slotFullPrim[i], &r.slotSynced[i])
+		slotReleased += trimSlabBuf(r.d, &r.layers[i], maxBytes, &r.slotFullLayer[i], &r.slotSynced[i])
+		slotReleased += trimSlabBuf(r.d, &r.params[i], maxBytes, &r.slotFullParam[i], &r.slotSynced[i])
+		slotReleased += trimSlabBuf(r.d, &r.clips[i], maxBytes, &r.slotClipsDirty[i], &r.slotSynced[i])
+		slotReleased += trimSlabBuf(r.d, &r.brushes[i], maxBytes, &r.slotFullBrush[i], &r.slotSynced[i])
+		slotReleased += trimSlabBuf(r.d, &r.gradStops[i], maxBytes, &r.slotStopsDirty[i], &r.slotSynced[i])
+		slotReleased += trimSlabBuf(r.d, &r.xforms3D[i], maxBytes, &r.slotXforms3DDirty[i], &r.slotSynced[i])
+		slotReleased += trimSlabBuf(r.d, &r.curveShapes[i], maxBytes, &r.slotCurvesDirty[i], &r.slotSynced[i])
+		slotReleased += trimSlabBuf(r.d, &r.curveSegs[i], maxBytes, &r.slotCurvesDirty[i], &r.slotSynced[i])
+		slotReleased += trimSlabBuf(r.d, &r.curveBands[i], maxBytes, &r.slotCurvesDirty[i], &r.slotSynced[i])
+		slotReleased += trimSlabBuf(r.d, &r.curveIndices[i], maxBytes, &r.slotCurvesDirty[i], &r.slotSynced[i])
+		if slotReleased > 0 {
+			r.updateDescriptorSet(i)
+			released += slotReleased
+		}
 	}
 	return released
 }
@@ -321,6 +333,7 @@ func (r *vkSlabRing) syncSlot(slotIdx int, plan *scene.FramePlan) {
 	if plan == nil {
 		return
 	}
+
 	for i := range maxInFlight {
 		if plan.SlabReallocated || !r.slotSynced[i] {
 			r.slotFullPrim[i] = true
@@ -368,10 +381,7 @@ func (r *vkSlabRing) syncSlot(slotIdx int, plan *scene.FramePlan) {
 		}
 	}
 
-	descDirty := false
-	if syncSlabDirty(r.d, &r.prims[slotIdx], plan.Primitives, r.slotFullPrim[slotIdx], r.primDirty[slotIdx]) {
-		descDirty = true
-	}
+	descDirty := syncSlabDirty(r.d, &r.prims[slotIdx], plan.Primitives, r.slotFullPrim[slotIdx], r.primDirty[slotIdx])
 	r.slotFullPrim[slotIdx] = false
 	r.primDirty[slotIdx] = r.primDirty[slotIdx][:0]
 
@@ -407,36 +417,19 @@ func (r *vkSlabRing) syncSlot(slotIdx int, plan *scene.FramePlan) {
 	if x3dRealloc, _ := ensureAndFullCopy(r.d, &r.xforms3D[slotIdx], plan.Transforms3D, r.slotXforms3DDirty[slotIdx]); x3dRealloc {
 		descDirty = true
 	}
-	if r.xforms3D[slotIdx].buf == 0 {
-		if r.xforms3D[slotIdx].ensure(r.d, 128, vkBufferUsageStorageBufferBit, vkMemoryPropertyDeviceLocalBit) {
-			descDirty = true
-		}
-	}
 	r.slotXforms3DDirty[slotIdx] = false
 
 	curvesDirty := r.slotCurvesDirty[slotIdx]
-	if re, _ := ensureAndFullCopy(r.d, &r.curveShapes[slotIdx], plan.CurveShapes, curvesDirty); re || r.curveShapes[slotIdx].buf == 0 {
-		if r.curveShapes[slotIdx].buf == 0 {
-			r.curveShapes[slotIdx].ensure(r.d, 4096, vkBufferUsageStorageBufferBit, vkMemoryPropertyDeviceLocalBit)
-		}
+	if re, _ := ensureAndFullCopy(r.d, &r.curveShapes[slotIdx], plan.CurveShapes, curvesDirty); re {
 		descDirty = true
 	}
-	if re, _ := ensureAndFullCopy(r.d, &r.curveSegs[slotIdx], plan.CurveSegs, curvesDirty); re || r.curveSegs[slotIdx].buf == 0 {
-		if r.curveSegs[slotIdx].buf == 0 {
-			r.curveSegs[slotIdx].ensure(r.d, 4096, vkBufferUsageStorageBufferBit, vkMemoryPropertyDeviceLocalBit)
-		}
+	if re, _ := ensureAndFullCopy(r.d, &r.curveSegs[slotIdx], plan.CurveSegs, curvesDirty); re {
 		descDirty = true
 	}
-	if re, _ := ensureAndFullCopy(r.d, &r.curveBands[slotIdx], plan.CurveBands, curvesDirty); re || r.curveBands[slotIdx].buf == 0 {
-		if r.curveBands[slotIdx].buf == 0 {
-			r.curveBands[slotIdx].ensure(r.d, 4096, vkBufferUsageStorageBufferBit, vkMemoryPropertyDeviceLocalBit)
-		}
+	if re, _ := ensureAndFullCopy(r.d, &r.curveBands[slotIdx], plan.CurveBands, curvesDirty); re {
 		descDirty = true
 	}
-	if re, _ := ensureAndFullCopy(r.d, &r.curveIndices[slotIdx], plan.CurveIndices, curvesDirty); re || r.curveIndices[slotIdx].buf == 0 {
-		if r.curveIndices[slotIdx].buf == 0 {
-			r.curveIndices[slotIdx].ensure(r.d, 4096, vkBufferUsageStorageBufferBit, vkMemoryPropertyDeviceLocalBit)
-		}
+	if re, _ := ensureAndFullCopy(r.d, &r.curveIndices[slotIdx], plan.CurveIndices, curvesDirty); re {
 		descDirty = true
 	}
 	r.slotCurvesDirty[slotIdx] = false
@@ -449,9 +442,12 @@ func (r *vkSlabRing) syncSlot(slotIdx int, plan *scene.FramePlan) {
 }
 
 func ensureAndFullCopy[T any](d *Device, b *vkBufferMem, src []T, forceFull bool) (descDirty, copied bool) {
+	if len(src) == 0 {
+		return false, false
+	}
 	need := uint64(len(src)) * uint64(unsafe.Sizeof(*new(T)))
 	if b.ensure(d, need, vkBufferUsageStorageBufferBit, vkMemoryPropertyDeviceLocalBit) {
-		if len(src) > 0 && b.ptr != nil {
+		if b.ptr != nil {
 			copy(unsafe.Slice((*T)(b.ptr), len(src)), src)
 		}
 		return true, true
@@ -460,9 +456,7 @@ func ensureAndFullCopy[T any](d *Device, b *vkBufferMem, src []T, forceFull bool
 		return false, false
 	}
 	if forceFull {
-		if len(src) > 0 {
-			copy(unsafe.Slice((*T)(b.ptr), len(src)), src)
-		}
+		copy(unsafe.Slice((*T)(b.ptr), len(src)), src)
 		return false, true
 	}
 	return false, false

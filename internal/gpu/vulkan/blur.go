@@ -227,7 +227,11 @@ func (r *Renderer) encodeBackdropBlur(
 	if t.needDepth {
 		dm = depthModeAttDisabled
 	}
-	compPSO, err := r.pipelineDepth(psoBackdropComposite, stComp, dm)
+	clipSpec := clipSpecNone
+	if layer.HasClipChain() || layer.ClipTier() != scene.ClipNone {
+		clipSpec = clipSpecActive
+	}
+	compPSO, err := r.pipelineSpec(psoBackdropComposite, clipSpec, stComp, dm)
 	if err != nil {
 		return false, err
 	}

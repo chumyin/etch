@@ -392,3 +392,202 @@ func BenchmarkVulkanFragmented10kPrims(b *testing.B) {
 		}
 	}
 }
+
+func BenchmarkVulkanRendererCreateDestroy(b *testing.B) {
+	if err := loadVulkanLoader(); err != nil {
+		b.Skipf("Vulkan unavailable: %v", err)
+	}
+	dev, err := NewDevice()
+	if err != nil {
+		b.Fatal(err)
+	}
+	defer dev.Close()
+
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		r, err := NewOffscreenRenderer(dev, 640, 480, 1)
+		if err != nil {
+			b.Fatal(err)
+		}
+		r.Destroy()
+	}
+}
+
+func BenchmarkVulkanSlabSyncSteady(b *testing.B) {
+	if err := loadVulkanLoader(); err != nil {
+		b.Skipf("Vulkan unavailable: %v", err)
+	}
+	dev, err := NewDevice()
+	if err != nil {
+		b.Fatal(err)
+	}
+	defer dev.Close()
+
+	slabs, err := newVKSlabRing(dev)
+	if err != nil {
+		b.Fatal(err)
+	}
+	defer slabs.destroy()
+
+	sc, _ := buildVulkanBenchScene1000()
+	plan := sc.Compile(image.Rect(0, 0, 1920, 1080), 1, 0)
+	for slot := range maxInFlight {
+		slabs.syncSlot(slot, plan)
+	}
+	steady := *plan
+	steady.LayersDirty = false
+	steady.LayerDirty = nil
+	steady.SlabReallocated = false
+	steady.SlabDirty = nil
+	steady.ParamDirty = nil
+	steady.ClipsDirty = false
+	steady.BrushDirty = nil
+	steady.StopsDirty = false
+	steady.Transforms3DDirty = false
+	steady.CurvesDirty = false
+
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		slabs.syncSlot(i%maxInFlight, &steady)
+	}
+}
+
+func BenchmarkVulkanBindlessAtlasSync(b *testing.B) {
+	if err := loadVulkanLoader(); err != nil {
+		b.Skipf("Vulkan unavailable: %v", err)
+	}
+	dev, err := NewDevice()
+	if err != nil {
+		b.Fatal(err)
+	}
+	defer dev.Close()
+	if !dev.hasBindless {
+		b.Skip("bindless descriptors unsupported")
+	}
+
+	r, err := NewOffscreenRenderer(dev, 128, 128, 1)
+	if err != nil {
+		b.Fatal(err)
+	}
+	defer r.Destroy()
+
+	sc, res := buildVulkanFragmented10kScene()
+	plan := sc.Compile(image.Rect(0, 0, 128, 128), 1, 0)
+	for range maxInFlight {
+		_, _ = r.Render(plan, res)
+		_ = r.Present()
+	}
+
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		if ds := r.store.syncBindlessAtlas(i%maxInFlight, scene.AtlasMask); ds == 0 {
+			b.Fatal("expected non-zero bindless atlas descriptor set")
+		}
+	}
+}
+
+func BenchmarkVulkanStagingCopy16KB(b *testing.B) {
+	if err := loadVulkanLoader(); err != nil {
+		b.Skipf("Vulkan unavailable: %v", err)
+	}
+	dev, err := NewDevice()
+	if err != nil {
+		b.Fatal(err)
+	}
+	defer dev.Close()
+
+	store, err := newVKUploadStore(dev)
+	if err != nil {
+		b.Fatal(err)
+	}
+	defer store.destroy()
+
+	const size = 64 * 64 * 4
+	pix := make([]byte, size)
+	for i := range pix {
+		pix[i] = byte(i)
+	}
+	store.beginUploads(0, 0)
+	_, _, ptr, ok := store.allocStaging(size)
+	if !ok || ptr == nil {
+		b.Fatal("allocStaging failed")
+	}
+
+	b.SetBytes(size)
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		copyPixelsToStaging(ptr, pix, 64*4, 64, 64*4)
+	}
+}
+
+func BenchmarkVulkanEncodeMultiBatch256Draws(b *testing.B) {
+	if err := loadVulkanLoader(); err != nil {
+		b.Skipf("Vulkan unavailable: %v", err)
+	}
+	dev, err := NewDevice()
+	if err != nil {
+		b.Fatal(err)
+	}
+	defer dev.Close()
+
+	r, err := NewOffscreenRenderer(dev, 128, 128, 1)
+	if err != nil {
+		b.Fatal(err)
+	}
+	defer r.Destroy()
+
+	// 256 distinct scissored layers with tiny 4x4 rects so GPU fill is negligible
+	// and CPU command recording (clip resolution, batchScreenRect, FFI) dominates.
+	sc := scene.NewScene(nil)
+	pCard, _ := sc.Params().Alloc(scene.ParamEntry{Color: [4]float32{0.2, 0.4, 0.7, 0.8}})
+	sc.Layers().Set(0, scene.LayerDesc{Transform: scene.IdentityTransform(), Opacity: 1, Flags: scene.LayerVisible})
+	for i := range 256 {
+		x := float32((i % 16) * 8)
+		y := float32((i / 16) * 8)
+		lay, _ := sc.Layers().Alloc(scene.LayerDesc{
+			Parent:     0,
+			Transform:  scene.IdentityTransform(),
+			ClipBounds: driver.RectF{X: float64(x), Y: float64(y), W: 6, H: 6},
+			Opacity:    1,
+			Flags:      scene.LayerVisible,
+		})
+		sc.AllocChunk(lay, int32(i), []scene.Primitive{
+			scene.RectPrimitive(lay, x, y, 4, 4, [4]float32{1, 1, 1, 1}, 0, pCard, 0),
+		})
+	}
+	plan := sc.Compile(image.Rect(0, 0, 128, 128), 1, 0)
+	for range maxInFlight {
+		_, _ = r.Render(plan, gpu.Resources{})
+		_ = r.Present()
+	}
+
+	steady := *plan
+	steady.FullDamage = false
+	steady.BufferAge = 1
+	steady.DamageRects = []image.Rectangle{image.Rect(0, 0, 128, 128)}
+	steady.LayersDirty = false
+	steady.LayerDirty = nil
+	steady.SlabReallocated = false
+	steady.SlabDirty = nil
+	steady.ParamDirty = nil
+	steady.ClipsDirty = false
+	steady.BrushDirty = nil
+	steady.StopsDirty = false
+	steady.Transforms3DDirty = false
+	steady.CurvesDirty = false
+
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		if _, err := r.Render(&steady, gpu.Resources{}); err != nil {
+			b.Fatal(err)
+		}
+		if err := submitAsyncOffscreen(r); err != nil {
+			b.Fatal(err)
+		}
+	}
+}

@@ -421,7 +421,7 @@ func (r *Renderer) encodeCompositePass(
 	if t.needDepth {
 		dm = depthModeAttDisabled
 	}
-	pso, err := r.pipelineDepth(kind, st.stBase, dm)
+	pso, err := r.pipelineSpec(kind, clipSpecNone, st.stBase, dm)
 	if err != nil {
 		return err
 	}
@@ -480,6 +480,7 @@ func (r *Renderer) encodeBatches(
 	targetRect := image.Rect(t.origX, t.origY, t.origX+t.w, t.origY+t.h)
 	origin := image.Pt(t.origX, t.origY)
 	hasA8Clips := res.ShapeAtlas != nil && plan.Flags&scene.PlanHasClipMask != 0
+	hasAnyClipChains := plan.Flags&scene.PlanHasClipChains != 0
 
 	for i := 0; i < len(batches); i++ {
 		batch := &batches[i]
@@ -819,7 +820,7 @@ func (r *Renderer) encodeBatches(
 			if t.needDepth {
 				stDepthMode = depthModeAttDisabled
 			}
-			stPSO, err := r.pipelineDepth(stKind, stencilModeDisabled, stDepthMode)
+			stPSO, err := r.pipelineSpec(stKind, clipSpecNone, stencilModeDisabled, stDepthMode)
 			if err != nil {
 				return err
 			}
@@ -830,7 +831,11 @@ func (r *Renderer) encodeBatches(
 			drawStMode = stencilModeTestEqual
 		}
 
-		pso, err := r.pipelineDepth(kind, drawStMode, drawDepthMode)
+		clipSpec := clipSpecNone
+		if !t.skipClip && (batch.Clip != scene.ClipNone || (hasAnyClipChains && (layer.HasClipChain() || batch.Flags&scene.BatchFlagUnbounded != 0))) {
+			clipSpec = clipSpecActive
+		}
+		pso, err := r.pipelineSpec(kind, clipSpec, drawStMode, drawDepthMode)
 		if err != nil {
 			return err
 		}

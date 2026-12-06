@@ -8,6 +8,8 @@ layout(std430, set = 0, binding = 1) readonly buffer LayerBuf { LayerGPU layers[
 layout(std430, set = 0, binding = 2) readonly buffer ParamBuf { ParamEntryGPU params[]; };
 layout(set = 1, binding = 0) uniform sampler2D bindlessTex[64];
 
+layout(constant_id = 1) const uint SPEC_HAS_CLIP = 1u;
+
 layout(push_constant) uniform PC {
     FrameUniforms u;
 };
@@ -26,9 +28,8 @@ void main() {
     if (v_norm_uv.x < 0.0 || v_norm_uv.x >= 1.0 || v_norm_uv.y < 0.0 || v_norm_uv.y >= 1.0) {
         discard;
     }
-    PrimitiveGPU p = prims[v_prim_id];
     float clip_cov = 1.0;
-    if ((v_meta & 2u) != 0u) {
+    if (SPEC_HAS_CLIP != 0u && (v_meta & 2u) != 0u) {
         LayerGPU layer = layers[v_meta >> 16u];
         vec2 frag_px = gl_FragCoord.xy + vec2(u.pass_origin_x, u.pass_origin_y);
         clip_cov = eval_layer_clip(layer, u.scale, frag_px, u.clip_count, u.flags);
@@ -36,7 +37,7 @@ void main() {
             discard;
         }
     }
-    uint slot = min(prim_aux_id(p), 63u);
+    uint slot = (v_meta >> 8u) & 63u;
     vec2 sz = vec2(textureSize(bindlessTex[nonuniformEXT(slot)], 0));
     vec2 uv = clamp_atlas_uv(v_uv_rect, v_norm_uv, sz);
     float cov = texture(bindlessTex[nonuniformEXT(slot)], uv).r;

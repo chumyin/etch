@@ -65,7 +65,7 @@ void main() {
         float blur_px = max(p.extra.x * scale, 0.0);
         float spread_px = p.extra.y * scale;
         vec2 half_size = max(vec2(hx, hy) + spread_px, 0.0);
-        v_radii = max(p.uv_or_radii * scale + spread_px, 0.0);
+        v_radii = clamp(p.uv_or_radii * scale + spread_px, vec4(0.0), vec4(min(half_size.x, half_size.y)));
         float inv_s = (blur_px > 0.5) ? (1.0 / (blur_px * 0.5 * 1.41421356)) : 0.0;
         v_half_extra = vec4(half_size, blur_px, inv_s);
         meta |= 1u;
@@ -74,7 +74,7 @@ void main() {
         if ((pflags & PRIM_FLAG_HAIRLINE) != 0u && p.extra.x > 0.0 && border_w < 1.0) {
             border_w = 1.0;
         }
-        v_radii = p.uv_or_radii * scale;
+        v_radii = clamp(p.uv_or_radii * scale, vec4(0.0), vec4(min(hx, hy)));
         v_half_extra = vec4(hx, hy, border_w, layer.opacity);
         if (border_w > 0.0) {
             meta |= 4u;

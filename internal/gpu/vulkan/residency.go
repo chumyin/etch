@@ -123,6 +123,7 @@ func applyResidency(
 					}
 				}
 			}
+			store.invalidateBindlessAtlas()
 			if atlasSync != nil {
 				atlasSync.Reset()
 			}

@@ -51,6 +51,8 @@ type vkUploadStore struct {
 	bindlessSets         [maxInFlight][3]vkDescriptorSet
 	bindlessCachedViews  [maxInFlight][3][64]vkImageView
 	bindlessCachedSamps  [maxInFlight][3][64]vkSampler
+	bindlessAtlasGen     [maxInFlight][2]uint64
+	atlasGen             [3]uint64
 	bindlessInfoScratch  [64]vkDescriptorImageInfo
 	bindlessWantViews    [64]vkImageView
 	bindlessWantSamplers [64]vkSampler
@@ -65,6 +67,7 @@ func newVKUploadStore(d *Device) (*vkUploadStore, error) {
 		images:       make(map[uint16]*vkTex, 32),
 		freeDescSets: make([]vkDescriptorSet, 0, 16),
 	}
+	s.atlasGen = [3]uint64{1, 1, 1}
 	if err := s.addDescPool(); err != nil {
 		return nil, err
 	}
@@ -167,14 +170,27 @@ func (s *vkUploadStore) syncBindlessAtlas(slot int, kind scene.AtlasKind) vkDesc
 	if kind == scene.AtlasColor {
 		bucket = 1
 	}
-	if s.bindlessSets[slot][bucket] == 0 {
+	ds := s.bindlessSets[slot][bucket]
+	if ds == 0 {
 		return 0
+	}
+	gen := s.atlasGen[kind]
+	if s.bindlessAtlasGen[slot][bucket] == gen {
+		return ds
 	}
 	for p := range 64 {
 		s.bindlessWantViews[p] = s.atlasView(kind, atlas.PageID(p))
 		s.bindlessWantSamplers[p] = s.d.samplerLinear
 	}
-	return s.syncBindlessSet(slot, bucket)
+	res := s.syncBindlessSet(slot, bucket)
+	s.bindlessAtlasGen[slot][bucket] = gen
+	return res
+}
+
+func (s *vkUploadStore) invalidateBindlessAtlas() {
+	s.atlasGen[0]++
+	s.atlasGen[1]++
+	s.atlasGen[2]++
 }
 
 // syncBindlessImages populates all live image slots (< 64) in the bindless image
@@ -373,6 +389,7 @@ func (s *vkUploadStore) flushDirtyBarriers() {
 			uintptr(vkPipelineStageTransferBit), uintptr(vkPipelineStageFragmentShaderBit),
 			0, 0, 0, 0, 0,
 			uintptr(n), uintptr(unsafe.Pointer(&s.dirtyBars[0])))
+		s.invalidateBindlessAtlas()
 	}
 }
 
@@ -459,11 +476,9 @@ func (s *vkUploadStore) allocStaging(nbytes uint64) (buf vkBuffer, off uint64, p
 		aligned = 0
 		need = nbytes
 		targetCap := max(oldCap*2, need*2, defaultStagingBytes)
-		pref := uint32(0)
-		if s.d.unifiedMemory {
-			pref = vkMemoryPropertyDeviceLocalBit
-		}
-		if !ring.ensure(s.d, targetCap, vkBufferUsageTransferSrcBit, pref) {
+		// Prefer HOST_CACHED coherent RAM for CPU staging writes (4x+ faster than
+		// uncached write-combined VRAM on unified-memory APUs while staying coherent).
+		if !ring.ensure(s.d, targetCap, vkBufferUsageTransferSrcBit, vkMemoryPropertyHostCachedBit) {
 			return 0, 0, nil, false
 		}
 	}
@@ -556,6 +571,7 @@ func (s *vkUploadStore) EnsurePage(kind scene.AtlasKind, page atlas.PageID, w, h
 	nt.gen = gen
 	nt.descSet = s.reuseTexDescriptor(oldDS, nt.view)
 	*ap = nt
+	s.atlasGen[k]++
 }
 
 func (s *vkUploadStore) UploadRect(kind scene.AtlasKind, page atlas.PageID, rect image.Rectangle, pix []byte, stride int) {
@@ -630,6 +646,7 @@ func (s *vkUploadStore) ReleasePage(kind scene.AtlasKind, page atlas.PageID) {
 		s.deferDestroy(*ap)
 		ds := ap.descSet
 		*ap = vkTex{descSet: ds}
+		s.atlasGen[k]++
 	}
 }
 
@@ -873,6 +890,8 @@ func (s *vkUploadStore) resetSession() {
 	}
 	s.bindlessCachedViews = [maxInFlight][3][64]vkImageView{}
 	s.bindlessCachedSamps = [maxInFlight][3][64]vkSampler{}
+	s.bindlessAtlasGen = [maxInFlight][2]uint64{}
+	s.invalidateBindlessAtlas()
 	s.bindlessImgLocked = [64]vkSampler{}
 	s.lastImageEvictEpoch = 0
 	s.activeCmd = 0

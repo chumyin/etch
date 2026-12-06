@@ -6,6 +6,8 @@ layout(std430, set = 0, binding = 0) readonly buffer PrimBuf  { PrimitiveGPU pri
 layout(std430, set = 0, binding = 1) readonly buffer LayerBuf { LayerGPU layers[]; };
 layout(std430, set = 0, binding = 2) readonly buffer ParamBuf { ParamEntryGPU params[]; };
 
+layout(constant_id = 1) const uint SPEC_HAS_CLIP = 1u;
+
 layout(push_constant) uniform PC {
     FrameUniforms u;
 };
@@ -29,11 +31,26 @@ vec4 resolve_extra_color(PrimitiveGPU p) {
     return vec4(0.0);
 }
 
+float sd_rounded_box_clamped(vec2 p, vec2 b, vec4 r) {
+    float rad = (p.x >= 0.0) ? ((p.y < 0.0) ? r.y : r.z) : ((p.y < 0.0) ? r.x : r.w);
+    vec2 q = abs(p) - b + rad;
+    if (q.x > 0.0 && q.y > 0.0) {
+        return length(q) - rad;
+    }
+    return max(q.x, q.y) - rad;
+}
+
 float eval_shadow_cov(float d, float blur_px, float inv_sigma_sqrt2) {
     if (blur_px <= 0.5) {
         return clamp(0.5 - d, 0.0, 1.0);
     }
     float z = d * inv_sigma_sqrt2;
+    if (z <= -2.8) {
+        return 1.0;
+    }
+    if (z >= 2.8) {
+        return 0.0;
+    }
     float az = abs(z);
     float t = 1.0 / (1.0 + 0.3275911 * az);
     float erfc_abs = t * (0.254829592 + t * (-0.284496736 + t * (1.421413741 + t * (-1.453152027 + t * 1.061405429)))) * exp(-z * z);
@@ -42,7 +59,7 @@ float eval_shadow_cov(float d, float blur_px, float inv_sigma_sqrt2) {
 
 void main() {
     float clip_cov = 1.0;
-    if ((v_meta & 2u) != 0u) {
+    if (SPEC_HAS_CLIP != 0u && (v_meta & 2u) != 0u) {
         LayerGPU layer = layers[v_meta >> 16u];
         vec2 frag_px = gl_FragCoord.xy + vec2(u.pass_origin_x, u.pass_origin_y);
         clip_cov = eval_layer_clip(layer, u.scale, frag_px, u.clip_count, u.flags);
@@ -51,9 +68,9 @@ void main() {
         }
     }
 
+    float dist = sd_rounded_box_clamped(v_p_centered, v_half_extra.xy, v_radii);
     if ((v_meta & 1u) != 0u) {
-        float d = sd_rounded_box(v_p_centered, v_half_extra.xy, v_radii);
-        float cov = eval_shadow_cov(d, v_half_extra.z, v_half_extra.w);
+        float cov = eval_shadow_cov(dist, v_half_extra.z, v_half_extra.w);
         if (cov <= 0.0) {
             discard;
         }
@@ -61,7 +78,6 @@ void main() {
         return;
     }
 
-    float dist = sd_rounded_box(v_p_centered, v_half_extra.xy, v_radii);
     float cov_out = clamp(0.5 - dist, 0.0, 1.0);
     if (cov_out <= 0.0) {
         discard;

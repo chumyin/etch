@@ -15,22 +15,29 @@ import (
 )
 
 func (r *Renderer) pipeline(kind psoKind, stencilMode uint8) (vkPipeline, error) {
-	return r.pipelineDepth(kind, stencilMode, depthModeNone)
+	return r.pipelineSpec(kind, clipSpecActive, stencilMode, depthModeNone)
 }
 
 func (r *Renderer) pipelineDepth(kind psoKind, stencilMode, depthMode uint8) (vkPipeline, error) {
+	return r.pipelineSpec(kind, clipSpecActive, stencilMode, depthMode)
+}
+
+func (r *Renderer) pipelineSpec(kind psoKind, clipSpec, stencilMode, depthMode uint8) (vkPipeline, error) {
+	if !psoHasClipSpec(kind) {
+		clipSpec = clipSpecNone
+	}
 	if r.psoLocalFmt != r.colorFmt {
-		r.psoLocal = [3][4][psoKindCount]vkPipeline{}
+		r.psoLocal = [2][3][4][psoKindCount]vkPipeline{}
 		r.psoLocalFmt = r.colorFmt
 	}
-	if int(stencilMode) < 3 && int(depthMode) < 4 && int(kind) < psoKindCount {
-		if p := r.psoLocal[stencilMode][depthMode][kind]; p != 0 {
+	if int(clipSpec) < 2 && int(stencilMode) < 3 && int(depthMode) < 4 && int(kind) < psoKindCount {
+		if p := r.psoLocal[clipSpec][stencilMode][depthMode][kind]; p != 0 {
 			return p, nil
 		}
 	}
-	p, err := r.dev.pipelineDepth(kind, r.colorFmt, stencilMode, depthMode)
-	if err == nil && int(stencilMode) < 3 && int(depthMode) < 4 && int(kind) < psoKindCount {
-		r.psoLocal[stencilMode][depthMode][kind] = p
+	p, err := r.dev.pipelineSpec(kind, r.colorFmt, clipSpec, stencilMode, depthMode)
+	if err == nil && int(clipSpec) < 2 && int(stencilMode) < 3 && int(depthMode) < 4 && int(kind) < psoKindCount {
+		r.psoLocal[clipSpec][stencilMode][depthMode][kind] = p
 	}
 	return p, err
 }
@@ -436,6 +443,7 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 				r.releaseFramePassRTs(frame)
 			}
 		}()
+
 		if plan.Flags&scene.PlanHasPasses != 0 && len(plan.Passes) > 0 {
 			if err := r.renderPassGraph(cmd, rootT, renderArea, colorLoad, plan, res, scale, frame, damageUnion, &stats); err != nil {
 				return abortRender(err)
@@ -455,10 +463,8 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 					rootT.orders = nil
 					rootT.depthStep = 0
 					depthVW = 0
-					depthImg = 0
 					if !needStencil {
 						stencilVW = 0
-						stencilImg = 0
 						rootT.stencilVW = 0
 						rootT.stencilImg = 0
 						rootT.needStencil = false
@@ -481,9 +487,7 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 			}
 			if !fullDamage && !needStencil && rootT.needDepth && fullArea > 0 && dirtyArea*4 < fullArea {
 				depthVW = 0
-				depthImg = 0
 				stencilVW = 0
-				stencilImg = 0
 				rootT.depthVW = 0
 				rootT.depthImg = 0
 				rootT.needDepth = false
@@ -611,6 +615,7 @@ func (r *Renderer) canUseIndirectGroups(plan *scene.FramePlan) bool {
 	}
 	return true
 }
+
 // graphics queue, and presents the swapchain image (when WSI-backed) or waits
 // cleanly on the offscreen fence when headless.
 func (r *Renderer) Present() error {
