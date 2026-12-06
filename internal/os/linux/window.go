@@ -87,20 +87,23 @@ type window struct {
 	hasPendingCSD bool
 
 	// Frame pacing, unmap/remap handshake, cursor, and IME state.
-	frameRequested bool
-	frameImmediate bool
-	frameDeferred  bool
-	firstFrameDone bool
-	unmapped       bool
-	pendingShow    bool
-	pendingShowAct bool
-	cursor         driver.Cursor
-	resizeEdge     uint32
-	textInputState driver.TextInputState
-	lastIMESurr    string
-	lastIMECur     int
-	lastIMEAnc     int
-	hasLastIMESurr bool
+	frameRequested   bool
+	frameImmediate   bool
+	framePacedWake   bool
+	frameDeferred    bool
+	firstFrameDone   bool
+	unmapped         bool
+	vulkanPresent    bool
+	armedThisPresent bool
+	pendingShow      bool
+	pendingShowAct   bool
+	cursor           driver.Cursor
+	resizeEdge       uint32
+	textInputState   driver.TextInputState
+	lastIMESurr      string
+	lastIMECur       int
+	lastIMEAnc       int
+	hasLastIMESurr   bool
 
 	// Software presentation fallback.
 	shm           *wlshm.Ring
@@ -319,6 +322,8 @@ func (w *window) Close() {
 	w.shmState.reset()
 
 	w.detachBackendRefs()
+	w.framePacedWake = false
+	w.armedThisPresent = false
 	cancelCallback(&w.frameCallback)
 	cancelCallback(&w.unmapSync)
 

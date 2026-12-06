@@ -422,7 +422,9 @@ func (w *window) Hide() {
 	w.viewportApplied = false
 	w.opaqueApplied = false
 	w.frameImmediate = false
+	w.framePacedWake = false
 	w.frameDeferred = false
+	w.armedThisPresent = false
 	cancelCallback(&w.frameCallback)
 
 	w.controls.setVisible(false)

@@ -556,6 +556,7 @@ func TestProtocolDnDWireEnterMotionDropAndLeave(t *testing.T) {
 	)
 	_ = fc.sendEvent(fc.dataDevID, &core.DataDeviceInterface, "motion", uint32(55), 110.0, 130.0)
 	roundtripOrFail(t, b)
+	roundtripOrFail(t, b)
 
 	fc.mu.Lock()
 	acc := fc.offerAccepted[offerID]

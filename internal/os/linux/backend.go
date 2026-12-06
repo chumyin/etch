@@ -401,7 +401,7 @@ func (b *Backend) onFrameTimerTick() {
 	}
 	for _, w := range due {
 		if !w.closed && w.frameRequested && w.frameImmediate {
-			w.deliverFrame(false)
+			w.deliverFrame(w.framePacedWake)
 		}
 	}
 }

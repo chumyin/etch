@@ -717,8 +717,8 @@ func TestViewportAndOpaqueRegionCacheInvalidation(t *testing.T) {
 	}
 }
 
-func TestFrameTimerCoalescingAndReentrantArm(t *testing.T) {
-	be, win, _, _ := newCoreTestWindow(t, 640, 480)
+func attachTestFrameTimer(t *testing.T, be *Backend) {
+	t.Helper()
 	fds, err := unix.Socketpair(unix.AF_UNIX, unix.SOCK_STREAM|unix.SOCK_CLOEXEC, 0)
 	if err != nil {
 		t.Fatalf("socketpair: %v", err)
@@ -738,6 +738,11 @@ func TestFrameTimerCoalescingAndReentrantArm(t *testing.T) {
 	}
 	be.loop = lp
 	be.frameTimer = tmr
+}
+
+func TestFrameTimerCoalescingAndReentrantArm(t *testing.T) {
+	be, win, _, _ := newCoreTestWindow(t, 640, 480)
+	attachTestFrameTimer(t, be)
 
 	rearmed := false
 	win.h = &reentrantFrameHandler{onFrame: func() {
@@ -790,4 +795,82 @@ func TestLocaleRegionCacheRespectsEnvChange(t *testing.T) {
 	if r3.Locale != "xx_YY.UTF-8" || r3.HourCycle != 0 || r3.FirstWeekday != -1 {
 		t.Fatalf("Region cache did not invalidate on LC_TIME change: %+v", r3)
 	}
+}
+
+func TestPresentNotifierWaylandPacingLifecycle(t *testing.T) {
+	be, win, tr, _ := newCoreTestWindow(t, 640, 480)
+	attachTestFrameTimer(t, be)
+
+	var gotEvents []driver.SurfaceEvent
+	win.h = &captureFrameHandler{onEv: func(ev driver.SurfaceEvent) {
+		if ev.Kind == driver.SurfaceFrame {
+			gotEvents = append(gotEvents, ev)
+		}
+	}}
+
+	// 1. WillPresent arms wl_surface.frame without an extra wl_surface.commit;
+	//    DidPresent(false) cancels the newly armed callback.
+	opsBefore := tr.wireOps
+	win.WillPresent()
+	if !win.vulkanPresent || win.frameCallback.IsZero() {
+		t.Fatalf("WillPresent did not arm frame callback: vulkanPresent=%v cbZero=%v", win.vulkanPresent, win.frameCallback.IsZero())
+	}
+	if tr.wireOps-opsBefore != 1 {
+		t.Fatalf("WillPresent wireOps = %d, want 1 (wl_surface.frame only, no commit)", tr.wireOps-opsBefore)
+	}
+	win.DidPresent(false)
+	if !win.frameCallback.IsZero() {
+		t.Fatal("DidPresent(false) did not cancel newly armed frame callback")
+	}
+
+	// 2. Idle wakeup for a Vulkan-presented window uses frameTimer with Paced=true
+	//    instead of issuing an empty wl_surface.commit and waiting a full refresh.
+	opsBefore = tr.wireOps
+	win.RequestFrame(driver.FramePaced)
+	if !be.frameTimerArmed || tr.wireOps != opsBefore {
+		t.Fatalf("idle Vulkan wakeup: timerArmed=%v wireDelta=%d, want true, 0", be.frameTimerArmed, tr.wireOps-opsBefore)
+	}
+	be.onFrameTimerTick()
+	if len(gotEvents) != 1 || !gotEvents[0].Paced {
+		t.Fatalf("idle Vulkan wakeup events = %+v, want 1 Paced=true SurfaceFrame", gotEvents)
+	}
+
+	// 3. Committed present keeps wl_surface.frame armed; RequestFrame while armed
+	//    emits zero wire ops and waits for compositor wl_callback.done.
+	win.WillPresent()
+	win.DidPresent(true)
+	opsBefore = tr.wireOps
+	win.RequestFrame(driver.FramePaced)
+	if be.frameTimerArmed || tr.wireOps != opsBefore {
+		t.Fatalf("RequestFrame while armed: timerArmed=%v wireDelta=%d, want false, 0", be.frameTimerArmed, tr.wireOps-opsBefore)
+	}
+	tr.fireFrameCallback()
+	if len(gotEvents) != 2 || !gotEvents[1].Paced || !win.frameCallback.IsZero() {
+		t.Fatalf("after wl_callback.done: events=%+v cbZero=%v", gotEvents, win.frameCallback.IsZero())
+	}
+
+	// 4. Falling back to software SHM clears vulkanPresent so RequestFrame(FramePaced)
+	//    returns to arming wl_surface.frame + commit directly.
+	pix := make([]byte, 16*16*4)
+	win.PresentDamage(pix, 16*4, 16, 16, nil)
+	if win.vulkanPresent {
+		t.Fatal("PresentDamage did not clear vulkanPresent")
+	}
+	opsBefore = tr.wireOps
+	win.RequestFrame(driver.FramePaced)
+	if win.frameCallback.IsZero() || tr.wireOps-opsBefore != 2 {
+		t.Fatalf("software RequestFrame(FramePaced): cbZero=%v wireDelta=%d, want false, 2 (frame+commit)", win.frameCallback.IsZero(), tr.wireOps-opsBefore)
+	}
+}
+
+type captureFrameHandler struct {
+	coreBenchWinHandler
+	onEv func(driver.SurfaceEvent)
+}
+
+func (h *captureFrameHandler) SurfaceEvent(ev driver.SurfaceEvent) driver.EventOutcome {
+	if h.onEv != nil {
+		h.onEv(ev)
+	}
+	return driver.OutcomeHandled
 }

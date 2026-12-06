@@ -198,7 +198,14 @@ func (w *window) canDeliverFrame() bool {
 	return !w.closed && w.configured && (w.visible || !w.firstFrameDone)
 }
 
-func (w *window) scheduleImmediateFrame() {
+var _ driver.PresentNotifier = (*window)(nil)
+
+func (w *window) scheduleImmediateFrame(paced bool) {
+	if !w.frameImmediate {
+		w.framePacedWake = paced
+	} else if !paced {
+		w.framePacedWake = false
+	}
 	w.frameImmediate = true
 	if w.b.frameTimer != nil && !w.b.frameTimerArmed {
 		w.b.frameTimerArmed = true
@@ -216,10 +223,39 @@ func (w *window) RequestFrame(urgency driver.FrameUrgency) {
 		return
 	}
 	if urgency == driver.FrameImmediate {
-		w.scheduleImmediateFrame()
+		w.scheduleImmediateFrame(false)
 		return
 	}
 	w.armFrameCallback()
+}
+
+// WillPresent arms a Wayland wl_surface.frame callback right before Vulkan's
+// vkQueuePresentKHR commits the surface so pacing attaches atomically to the
+// presented frame without an extra empty wl_surface.commit.
+func (w *window) WillPresent() {
+	w.vulkanPresent = true
+	w.armedThisPresent = false
+	if w.closed || w.surface.IsZero() || !w.canDeliverFrame() || driver.PacingUncapped || !w.frameCallback.IsZero() {
+		return
+	}
+	cb, err := w.surface.Frame()
+	if err != nil {
+		return
+	}
+	if w.frameHandler == nil {
+		w.frameHandler = w.onFrameCallbackEvent
+	}
+	w.frameCallback = cb
+	cb.SetHandler(w.frameHandler)
+	w.armedThisPresent = true
+}
+
+// DidPresent cancels a callback armed by WillPresent if the present failed.
+func (w *window) DidPresent(committed bool) {
+	if !committed && w.armedThisPresent {
+		cancelCallback(&w.frameCallback)
+	}
+	w.armedThisPresent = false
 }
 
 func (w *window) FrameNow() {
@@ -249,10 +285,17 @@ func (w *window) armFrameCallback() {
 	// (initial map before FirstFrame, or remap after Hide()). Drive those frames
 	// with the loop timer so the surface attaches a buffer and maps immediately.
 	if driver.PacingUncapped || !w.firstFrameDone || w.unmapped {
-		w.scheduleImmediateFrame()
+		w.scheduleImmediateFrame(false)
 		return
 	}
 	if !w.frameCallback.IsZero() {
+		return
+	}
+	// Vulkan-presented surfaces arm wl_surface.frame inside WillPresent() on the
+	// actual swapchain commit, so an idle wakeup renders immediately instead of
+	// waiting an extra refresh cycle on an empty commit.
+	if w.vulkanPresent {
+		w.scheduleImmediateFrame(true)
 		return
 	}
 	cb, err := w.surface.Frame()
@@ -274,6 +317,7 @@ func (w *window) deliverFrame(paced bool) {
 	}
 	w.frameRequested = false
 	w.frameImmediate = false
+	w.framePacedWake = false
 	if w.visible {
 		w.unmapped = false
 	}
@@ -315,6 +359,7 @@ func (w *window) PresentDamage(pix []byte, stride, width, height int, damage []i
 	if w.closed || !w.configured || w.surface.IsZero() || w.b.wl.Shm.IsZero() || width <= 0 || height <= 0 {
 		return
 	}
+	w.vulkanPresent = false
 	if w.shm == nil {
 		w.shm = wlshm.NewRing(w.b.wl.Shm, shmRingSlots)
 		w.shm.SetOnRelease(w.flushPendingShm)
