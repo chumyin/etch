@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"context"
 	"math"
 	"sync"
 	"sync/atomic"
@@ -21,6 +22,12 @@ import (
 // ViewOptions configures an L2 retained ui.View.
 type ViewOptions struct {
 	ReducedMotion *bool
+	// Context optionally supplies the parent context for all ui.Task goroutines
+	// launched within this View. Defaults to context.Background() when nil.
+	Context context.Context
+	// DisableTasks suppresses spawning ui.Task goroutines (used by static
+	// snapshot/parity renderers such as AuditParity).
+	DisableTasks bool
 }
 
 // View hosts one retained UI tree (arena, scopes, State subscriptions, Context stacks)
@@ -244,6 +251,13 @@ type View struct {
 	pendingTxtSlots  []uint64
 	pendingTxtQueued []bool
 	txtDrainBuf      []uint64
+
+	taskMu          sync.Mutex
+	taskCtx         context.Context
+	taskCancel      context.CancelFunc
+	activeTaskCount int
+	activeTasks     atomic.Int64
+	taskIdleCh      chan struct{}
 }
 
 type layoutChildItem struct {
@@ -564,9 +578,91 @@ func (v *View) Detach() {
 	}
 }
 
+// ActiveTasks returns the number of ui.Task goroutines currently running on v.
+func (v *View) ActiveTasks() int {
+	if v == nil {
+		return 0
+	}
+	return int(v.activeTasks.Load())
+}
+
+// WaitTasks blocks until all ui.Task goroutines launched on v have exited or ctx ends.
+func (v *View) WaitTasks(ctx context.Context) error {
+	if v == nil {
+		return nil
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	for {
+		v.taskMu.Lock()
+		if v.activeTaskCount == 0 {
+			v.taskMu.Unlock()
+			return nil
+		}
+		ch := v.taskIdleCh
+		if ch == nil {
+			ch = make(chan struct{})
+			v.taskIdleCh = ch
+		}
+		v.taskMu.Unlock()
+
+		select {
+		case <-ch:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+}
+
+func (v *View) launchTask(fn func(context.Context)) context.CancelFunc {
+	if v == nil || fn == nil {
+		return nil
+	}
+	v.taskMu.Lock()
+	if v.detached.Load() || v.opts.DisableTasks {
+		v.taskMu.Unlock()
+		return nil
+	}
+	if v.taskCtx == nil {
+		base := v.opts.Context
+		if base == nil {
+			base = context.Background()
+		}
+		v.taskCtx, v.taskCancel = context.WithCancel(base)
+	}
+	ctx, cancel := context.WithCancel(v.taskCtx)
+	v.activeTaskCount++
+	v.activeTasks.Store(int64(v.activeTaskCount))
+	v.taskMu.Unlock()
+
+	go func() {
+		defer func() {
+			cancel()
+			v.taskMu.Lock()
+			v.activeTaskCount--
+			v.activeTasks.Store(int64(v.activeTaskCount))
+			if v.activeTaskCount == 0 && v.taskIdleCh != nil {
+				close(v.taskIdleCh)
+				v.taskIdleCh = nil
+			}
+			v.taskMu.Unlock()
+		}()
+		fn(ctx)
+	}()
+	return cancel
+}
+
 func (v *View) onSurfaceDetach(_ *engine.Surface) {
 	if v == nil || v.detached.Swap(true) {
 		return
+	}
+	v.taskMu.Lock()
+	taskCancel := v.taskCancel
+	v.taskCancel = nil
+	v.taskMu.Unlock()
+	if taskCancel != nil {
+		taskCancel()
 	}
 	if v.rootNode != 0 {
 		v.freeSubtree(v.rootNode)
@@ -1014,7 +1110,9 @@ func (v *View) AuditParity(maxDelta int) error {
 	}
 	freshRT := engine.NewRuntime(engine.RuntimeOptions{Backend: bk})
 	defer freshRT.Close()
-	freshView := NewView(freshRT, v.rootFn, v.opts)
+	freshOpts := v.opts
+	freshOpts.DisableTasks = true
+	freshView := NewView(freshRT, v.rootFn, freshOpts)
 	defer freshView.Detach()
 	freshView.surf.AttachTarget(engine.SurfaceTarget{
 		InitialWidth:  dipW,

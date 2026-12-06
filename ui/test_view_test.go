@@ -1,11 +1,13 @@
 package ui
 
 import (
+	"context"
+	"time"
+
 	"github.com/ekesti/etch/rt/engine"
 	"github.com/ekesti/etch/rt/enginetest"
 	"github.com/ekesti/etch/rt/probe"
 	"github.com/ekesti/etch/sys/input"
-	"time"
 )
 
 // TestViewOptions configures an isolated virtual-clock L2 test/benchmark harness for white-box tests.
@@ -18,6 +20,8 @@ type TestViewOptions struct {
 	Runtime       *engine.Runtime
 	Probe         *probe.Recorder
 	ReducedMotion *bool
+	Context       context.Context
+	DisableTasks  bool
 }
 
 // TestView pairs a ui.View with a deterministic virtual-clock enginetest.Harness.
@@ -33,6 +37,8 @@ func NewTestView(root func(*Ctx), opts TestViewOptions) (*TestView, error) {
 	var h *enginetest.Harness
 	v, err := BindSurface(root, ViewOptions{
 		ReducedMotion: opts.ReducedMotion,
+		Context:       opts.Context,
+		DisableTasks:  opts.DisableTasks,
 	}, func(cb engine.Callbacks) (*engine.Runtime, *engine.Surface, error) {
 		var herr error
 		h, herr = enginetest.NewHarness(enginetest.HarnessOptions{
@@ -123,6 +129,7 @@ func (tv *TestView) AuditParity(maxDelta int) error {
 		RefreshHz:     tv.opts.RefreshHz,
 		Backend:       tv.backend,
 		ReducedMotion: tv.View.opts.ReducedMotion,
+		DisableTasks:  true,
 	})
 	if err != nil {
 		return err
