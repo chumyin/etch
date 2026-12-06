@@ -646,3 +646,84 @@ func TestSolverFirstFrameLazyColdMemoAndImplicitBoundary(t *testing.T) {
 func vSibling(v *View, id NodeID) NodeID {
 	return v.nodes[id].nextSibling
 }
+
+func TestLayoutLinearSinglePassParityWithFallback(t *testing.T) {
+	t.Parallel()
+	st := text.Style{Family: "system-ui", Size: 13}
+	tv, err := NewTestView(func(c *Ctx) {
+		Col(c).Size(Px(320), Px(400)).Gap(6).PadAll(8).Body(func() {
+			// All-fixed Row (pure fast path)
+			Row(c.KeyStr("row-fixed")).Size(Fill, Px(30)).Gap(4).Body(func() {
+				Box(c.KeyStr("rf0")).Size(Px(40), Px(20))
+				Box(c.KeyStr("rf1")).Size(Pct(0.5), Fill)
+				Box(c.KeyStr("rf2")).Size(Px(30), Px(10))
+			})
+			// Fixed prefix + Flex tail (prefix fast path -> general tail fallback)
+			Row(c.KeyStr("row-flex-tail")).Size(Fill, Px(30)).Gap(4).Body(func() {
+				Box(c.KeyStr("rft0")).Size(Px(50), Px(20))
+				Box(c.KeyStr("rft1")).Size(Flex(1), Fill)
+				Box(c.KeyStr("rft2")).Size(Px(20), Px(20))
+			})
+			// Fixed prefix + Shrink tail (crosses deficit path)
+			Row(c.KeyStr("row-shrink-tail")).Size(Px(100), Px(30)).Gap(4).Body(func() {
+				Box(c.KeyStr("rst0")).Size(Px(60), Px(20))
+				Box(c.KeyStr("rst1")).Size(Px(60), Px(20)).Shrink(1)
+			})
+			// Fixed prefix + AlignEnd / AlignBaseline tail
+			Row(c.KeyStr("row-align-tail")).Size(Fill, Px(40)).Gap(4).Body(func() {
+				Box(c.KeyStr("rat0")).Size(Px(30), Px(16))
+				Box(c.KeyStr("rat1")).Size(Px(30), Px(12)).AlignSelf(AlignEnd)
+				Text(c.KeyStr("rat2"), "Baseline", st).AlignSelf(AlignBaseline)
+			})
+			// Column fixed + leaf Text fast path (hug main axis Text, AlignStart & AlignStretch)
+			Col(c.KeyStr("col-text")).Size(Fill, Px(120)).Gap(4).Body(func() {
+				Box(c.KeyStr("ct0")).Size(Px(40), Px(18))
+				Text(c.KeyStr("ct1"), "Multi-line wrapped text inside fixed Col fast path", st)
+				Text(c.KeyStr("ct2"), "Stretched text", st).AlignSelf(AlignStretch)
+			})
+		})
+	}, TestViewOptions{Width: 340, Height: 420, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatalf("NewTestView: %v", err)
+	}
+	defer tv.Close()
+	tv.StepFrame(0)
+
+	v := tv.View
+	nodeOf := func(name string) *hotNode { return &v.nodes[v.keyToNode[cKeyStr(v, name)]] }
+	// row-fixed innerW = 320 - 16 = 304: pct(0.5) = 152
+	assertNear(t, "rf0 x", nodeOf("rf0").rect[0], 0)
+	assertNear(t, "rf1 x", nodeOf("rf1").rect[0], 44)
+	assertNear(t, "rf1 w", nodeOf("rf1").rect[2], 152)
+	assertNear(t, "rf1 h (crossFill)", nodeOf("rf1").rect[3], 30)
+	assertNear(t, "rf2 x", nodeOf("rf2").rect[0], 200)
+
+	// row-flex-tail innerW = 304: 50 + 4 + flex + 4 + 20 = 304 -> flex = 226
+	assertNear(t, "rft0 x", nodeOf("rft0").rect[0], 0)
+	assertNear(t, "rft1 x", nodeOf("rft1").rect[0], 54)
+	assertNear(t, "rft1 w", nodeOf("rft1").rect[2], 226)
+	assertNear(t, "rft2 x", nodeOf("rft2").rect[0], 284)
+
+	// row-shrink-tail innerW = 100: 60 + 4 + 60 = 124 (deficit 24 on rst1) -> rst1 w = 36
+	assertNear(t, "rst0 w", nodeOf("rst0").rect[2], 60)
+	assertNear(t, "rst1 x", nodeOf("rst1").rect[0], 64)
+	assertNear(t, "rst1 w", nodeOf("rst1").rect[2], 36)
+
+	// row-align-tail: rat1 aligned to bottom of 40px row
+	assertNear(t, "rat0 y", nodeOf("rat0").rect[1], 0)
+	assertNear(t, "rat1 y", nodeOf("rat1").rect[1], 28)
+
+	// col-text: ct1 placed below ct0 (18 + 4 = 22), AlignStart shrinks to line width <= 304; ct2 AlignStretch fills 304
+	ct1 := nodeOf("ct1")
+	assertNear(t, "ct1 y", ct1.rect[1], 22)
+	if ct1.rect[2] <= 0 || ct1.rect[2] > 304 {
+		t.Fatalf("expected AlignStart text width in (0, 304], got %v", ct1.rect[2])
+	}
+	if ct1.rect[3] <= 0 {
+		t.Fatalf("expected non-zero wrapped text height, got %v", ct1.rect[3])
+	}
+	assertNear(t, "ct2 w (AlignStretch)", nodeOf("ct2").rect[2], 304)
+	if err := v.AuditParity(0); err != nil {
+		t.Fatalf("AuditParity: %v", err)
+	}
+}

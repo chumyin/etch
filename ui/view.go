@@ -39,6 +39,7 @@ type View struct {
 	scopes                []scopeSlot
 	freeScopes            []ScopeID
 	liveScopes            int
+	liveTexts             int
 	coldLayouts           []coldLayout
 	freeLayouts           []uint32
 	coldLayoutExtras      []coldLayoutExtra

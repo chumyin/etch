@@ -432,6 +432,9 @@ func (v *View) freeColdText(n *hotNode) {
 	*ct = coldText{gen: gen}
 	v.freeTexts = append(v.freeTexts, idx)
 	n.coldText = 0
+	if v.liveTexts > 0 {
+		v.liveTexts--
+	}
 }
 
 func (v *View) resetNodePaintOnReuse(id NodeID) {

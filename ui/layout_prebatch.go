@@ -12,7 +12,7 @@ const (
 )
 
 func (v *View) canPreLayoutText() bool {
-	return v != nil && v.rt != nil && v.rt.Text != nil && v.rt.Text.ConcurrentShaping()
+	return v != nil && v.liveTexts > 0 && v.rt != nil && v.rt.Text != nil && v.rt.Text.ConcurrentShaping()
 }
 
 func (v *View) preLayoutWrapOrColChildren(parent NodeID, childAvailW float32, rtl bool) {
@@ -197,6 +197,10 @@ func (v *View) collectNodeTexts(id NodeID, availW float32, parentRTL bool, depth
 		v.collectRowChildTexts(n, innerW, rtl, depth)
 		return
 	}
+	if n.kind == nodeGrid {
+		v.collectGridChildTexts(n, innerW, rtl, depth)
+		return
+	}
 	for ch := n.firstChild; ch != 0; ch = v.nodes[ch].nextSibling {
 		cn := &v.nodes[ch]
 		if cn.isFloat() {
@@ -307,6 +311,77 @@ func (v *View) collectRowChildTexts(n *hotNode, innerW float32, rtl bool, depth 
 			cw = innerW
 			if hasHug || (hasShrink && remW < -1e-4) {
 				cw = -1
+			}
+		}
+		v.collectNodeTexts(ch, cw, rtl, depth+1)
+	}
+}
+
+func (v *View) collectGridChildTexts(n *hotNode, innerW float32, rtl bool, depth int) {
+	var widths [16]float32
+	ncols := 0
+	if innerW > 0 && n.coldLayout != 0 {
+		if gIdx := v.coldLayouts[n.coldLayout].gridIdx; gIdx != 0 {
+			cg := &v.coldGrids[gIdx]
+			colTracks := v.gridTemplates(cg, false)
+			if len(colTracks) > 0 && len(colTracks) <= len(widths) && cg.flow == GridFlowRow {
+				var fixedSum, totalFr float32
+				allPredictable := true
+				for i := range colTracks {
+					t := colTracks[i]
+					switch t.Kind {
+					case TrackKindFixed:
+						w := max(t.Min, 0)
+						widths[i] = w
+						fixedSum += w
+					case TrackKindFr:
+						totalFr += max(t.Min, 0)
+					default:
+						allPredictable = false
+					}
+				}
+				if allPredictable {
+					ncols = len(colTracks)
+					colGap := v.coldLayouts[n.coldLayout].gap[0]
+					totalGaps := float32(0)
+					if ncols > 1 && colGap > 0 {
+						totalGaps = colGap * float32(ncols-1)
+					}
+					rem := max(innerW-fixedSum-totalGaps, 0)
+					for i := range colTracks {
+						if colTracks[i].Kind == TrackKindFr {
+							if totalFr > 0 {
+								widths[i] = rem * (max(colTracks[i].Min, 0) / totalFr)
+							} else {
+								widths[i] = 0
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+	col := 0
+	uncertain := ncols == 0
+	for ch := n.firstChild; ch != 0; ch = v.nodes[ch].nextSibling {
+		cn := &v.nodes[ch]
+		if cn.isCollapsed() || cn.isFloat() {
+			continue
+		}
+		cw := float32(-1)
+		if !uncertain {
+			if cn.coldLayout != 0 && v.coldLayouts[cn.coldLayout].extraIdx != 0 {
+				ex := &v.coldLayoutExtras[v.coldLayouts[cn.coldLayout].extraIdx]
+				if ex.gridColStart > 0 || ex.gridRowStart > 0 || ex.gridColSpan > 1 || ex.gridRowSpan > 1 {
+					uncertain = true
+				}
+			}
+			if !uncertain {
+				cw = widths[col]
+				col++
+				if col == ncols {
+					col = 0
+				}
 			}
 		}
 		v.collectNodeTexts(ch, cw, rtl, depth+1)

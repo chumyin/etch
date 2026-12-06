@@ -647,7 +647,7 @@ func (v *View) solveGrid(parent NodeID, rtl bool, insets Edge, innerW, innerH fl
 			maxColSpan = int(it.colSpan)
 		}
 		trCol := v.gridTrackScratch[trackBase+int(it.col)]
-		if it.colSpan == 1 && trCol.kind != TrackKindFixed {
+		if it.colSpan == 1 && trCol.kind != TrackKindFixed && (hugW || trCol.kind != TrackKindFr) {
 			minW, maxW := v.intrinsicWidths(it.id, innerH, rtl)
 			szW := v.nodes[it.id].sizeAt(0)
 			if szW.Kind == SizePercent && !hugW {

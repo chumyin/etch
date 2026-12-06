@@ -219,3 +219,42 @@ func TestTextPreLayoutFlexRowWrappedCacheParity(t *testing.T) {
 		t.Fatalf("LayoutsMade = %d, want %d (flex sibling wrapped text shaped twice)", got, count)
 	}
 }
+
+func TestTextPreLayoutGridWrappedCacheParity(t *testing.T) {
+	t.Parallel()
+	const count = 16
+	bodies := make([]string, count)
+	for i := range count {
+		if i%2 == 0 {
+			bodies[i] = fmt.Sprintf("Cell %d: PreLayoutBatch computes exact Grid TrackFr column widths before nested text layout.", i)
+		} else {
+			bodies[i] = fmt.Sprintf("网格 %d：在多列自适应网格布局前精确计算列宽，使中西文混排仅塑形一次。", i)
+		}
+	}
+
+	tv, err := NewTestView(func(c *Ctx) {
+		st := text.Style{Family: "system-ui", Size: 13}
+		Col(c.KeyStr("scroll")).Size(Px(640), Px(480)).Clip(ClipRect).Scroll(ScrollOpts{Axes: ScrollVertical}).PadAll(12).Body(func() {
+			Grid(c.KeyStr("grid")).
+				W(Fill).H(Hug).
+				Gap(12).
+				GridCols(TrackFr(1), TrackFr(1), TrackFr(1), TrackFr(1)).
+				Body(func() {
+					for i := range count {
+						Box(c.KeyStr(fmt.Sprintf("cell-%d", i))).Size(Fill, Hug).PadAll(6).Body(func() {
+							Text(c, bodies[i], st)
+						})
+					}
+				})
+		})
+	}, TestViewOptions{Width: 660, Height: 500, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatalf("NewTestView: %v", err)
+	}
+	defer tv.Close()
+
+	tv.StepFrame(0)
+	if got := tv.View.rt.Text.LayoutsMade(); got != count {
+		t.Fatalf("LayoutsMade = %d, want %d (Grid wrapped text shaped more than once)", got, count)
+	}
+}

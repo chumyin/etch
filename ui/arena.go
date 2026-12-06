@@ -305,6 +305,7 @@ func (v *View) allocColdText(n *hotNode) *coldText {
 	}
 	v.coldTexts[idx] = coldText{gen: gen}
 	n.coldText = idx
+	v.liveTexts++
 	return &v.coldTexts[idx]
 }
 
