@@ -276,6 +276,21 @@ func (b *TextBlock) Layout() *text.Layout {
 	return b.layout
 }
 
+// CachedSize returns the block's last known layout width and height in DIPs
+// without consuming pending Source edits or triggering additional shaping.
+func (b *TextBlock) CachedSize() (w, h float32) {
+	if b == nil {
+		return 0, 0
+	}
+	if b.doc != nil {
+		return b.doc.CachedSize()
+	}
+	if b.layout != nil && !b.layoutDirty {
+		return b.layout.Width, b.layout.Height
+	}
+	return b.Size()
+}
+
 // Size returns the block's layout width and height in DIPs. When backed by DocLayout,
 // it shapes only the active visible window and reads TotalHeight from the Fenwick index.
 func (b *TextBlock) Size() (w, h float32) {

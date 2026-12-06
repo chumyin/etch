@@ -176,3 +176,48 @@ func TestTextModeSwitchingDetachesSources(t *testing.T) {
 		t.Fatal("expected switching TextState -> Text literal to change pixels")
 	}
 }
+
+func TestTextDocumentNewlineGrowsHugContainer(t *testing.T) {
+	t.Parallel()
+	src := ui.NewTextSource(editorLongDocSeed(32 * 1024))
+	scrollSt := ui.NewScrollState()
+	rootBuilds := 0
+
+	tv, err := workloadNewView("software", probe.NewRecorder(true), func(c *ui.Ctx) {
+		rootBuilds++
+		ui.Col(c).Size(ui.Fill, ui.Fill).Bg(ui.Hex(0x0A0F1C)).Body(func() {
+			ui.Col(c.KeyStr("docScroll")).Size(ui.Fill, ui.Fill).Clip(ui.ClipRect).
+				ScrollState(scrollSt, ui.ScrollOpts{Axes: ui.ScrollVertical}).
+				Body(func() {
+					ui.Box(c.KeyStr("hugCard")).Size(ui.Px(640), ui.Hug).
+						Pad(ui.Edge{Left: 16, Right: 16, Top: 12, Bottom: 12}).
+						Body(func() {
+							ui.TextDocument(c, src, text.Style{Size: 15, LineHeight: 1.45}).Fg(ui.Hex(0xF8FAFC))
+						})
+				})
+		})
+	})
+	if err != nil {
+		t.Fatalf("NewTestView: %v", err)
+	}
+	defer tv.Close()
+
+	tv.StepFrame(0)
+	_, beforeH := scrollSt.ContentSize()
+	if beforeH <= 0 {
+		t.Fatalf("expected positive initial content height, got %v", beforeH)
+	}
+
+	b0Start, _ := src.ParagraphByteRange(0)
+	src.Edit(b0Start, 0, "Inserted para 1\nInserted para 2\n")
+	src.Touch()
+	tv.StepFrame(8 * time.Millisecond)
+
+	if rootBuilds != 1 {
+		t.Fatalf("newline edit triggered scope rebuilds: %d", rootBuilds)
+	}
+	_, afterH := scrollSt.ContentSize()
+	if afterH <= beforeH {
+		t.Fatalf("expected Hug container height to grow on newline insert: before=%v after=%v", beforeH, afterH)
+	}
+}

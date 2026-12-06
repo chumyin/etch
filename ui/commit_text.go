@@ -639,7 +639,7 @@ func (v *View) updateTextVisibleWindowAt(idx uint32, ct *coldText, scrollAnc Nod
 		disable()
 		return
 	}
-	_, blockH := ct.block.Size()
+	_, blockH := ct.block.CachedSize()
 	if blockH <= 0 {
 		disable()
 		return
@@ -679,7 +679,7 @@ func (v *View) updateTextVisibleWindowAt(idx uint32, ct *coldText, scrollAnc Nod
 	ex.winY1 = wantY1
 	ex.winActive = true
 	ct.block.SetVisibleWindow(wantY0, wantY1)
-	if syncBlock {
+	if syncBlock && (ex.src == nil || ex.src.Source == nil || ex.src.Version() == ex.lastSrcVer) {
 		ct.block.Sync()
 	}
 }
