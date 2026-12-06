@@ -18,6 +18,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 
 	"github.com/godbus/dbus/v5"
@@ -25,6 +26,44 @@ import (
 
 	"github.com/ekesti/etch/internal/os/driver"
 )
+
+type fileStamp struct {
+	path    string
+	exists  bool
+	ino     uint64
+	size    int64
+	modSec  int64
+	modNsec int64
+}
+
+func statStamp(path string) fileStamp {
+	var st syscall.Stat_t
+	if syscall.Stat(path, &st) != nil {
+		return fileStamp{path: path}
+	}
+	return fileStamp{
+		path:    path,
+		exists:  true,
+		ino:     st.Ino,
+		size:    st.Size,
+		modSec:  st.Mtim.Sec,
+		modNsec: st.Mtim.Nsec,
+	}
+}
+
+func stampsMatch(stamps []fileStamp) bool {
+	for i := range stamps {
+		if statStamp(stamps[i].path) != stamps[i] {
+			return false
+		}
+	}
+	return true
+}
+
+func dirExists(path string) bool {
+	var st syscall.Stat_t
+	return syscall.Stat(path, &st) == nil && st.Mode&syscall.S_IFMT == syscall.S_IFDIR
+}
 
 type desktopEntry struct {
 	ID         string
@@ -48,8 +87,11 @@ func (e desktopEntry) toDriverApp() driver.Application {
 }
 
 func parseDesktopEntry(id, path string, data []byte) desktopEntry {
+	return parseDesktopEntryWithLangs(id, path, data, preferredLangPrefixes())
+}
+
+func parseDesktopEntryWithLangs(id, path string, data []byte, langs []string) desktopEntry {
 	e := desktopEntry{ID: id, Path: path}
-	langs := preferredLangPrefixes()
 	bestNameRank := len(langs) + 1
 
 	scanINI(data, func(section, k, v string) bool {
@@ -98,7 +140,7 @@ func parseDesktopEntry(id, path string, data []byte) desktopEntry {
 func preferredLangPrefixes() []string {
 	// Per GNU gettext, LANGUAGE is ignored when the effective locale is C/POSIX.
 	locale := ""
-	for _, env := range []string{"LC_ALL", "LC_MESSAGES", "LANG"} {
+	for _, env := range [3]string{"LC_ALL", "LC_MESSAGES", "LANG"} {
 		if v := os.Getenv(env); v != "" {
 			if v == "C" || v == "POSIX" || strings.HasPrefix(v, "C.") {
 				return nil
@@ -113,6 +155,18 @@ func preferredLangPrefixes() []string {
 	}
 	if raw == "" {
 		return nil
+	}
+	// Fast path for a single locale entry (common LANG=xx_YY.UTF-8 case): no map alloc.
+	if !strings.ContainsRune(raw, ':') {
+		part, _, _ := strings.Cut(raw, ".")
+		part, _, _ = strings.Cut(part, "@")
+		if part == "" {
+			return nil
+		}
+		if lang, _, ok := strings.Cut(part, "_"); ok && lang != "" && lang != part {
+			return []string{part, lang}
+		}
+		return []string{part}
 	}
 	var out []string
 	seen := map[string]bool{}
@@ -159,6 +213,10 @@ func hasDesktopOverlap(desktops, list []string) bool {
 }
 
 func (e desktopEntry) shouldShow() bool {
+	return e.shouldShowFor(currentDesktops())
+}
+
+func (e desktopEntry) shouldShowFor(desktops []string) bool {
 	if e.Type != "Application" || e.NoDisplay || e.Hidden || e.Exec == "" || e.Name == "" {
 		return false
 	}
@@ -171,7 +229,6 @@ func (e desktopEntry) shouldShow() bool {
 			return false
 		}
 	}
-	desktops := currentDesktops()
 	if len(e.OnlyShowIn) > 0 && !hasDesktopOverlap(desktops, e.OnlyShowIn) {
 		return false
 	}
@@ -186,17 +243,63 @@ func xdgConfigDirs() []string {
 	return xdgSearchDirs("XDG_CONFIG_HOME", ".config", "XDG_CONFIG_DIRS", "/etc/xdg")
 }
 
-func allDesktopEntries() []desktopEntry {
+func dataDirsEnvKey() string {
+	return os.Getenv("HOME") + "\x00" + os.Getenv("XDG_DATA_HOME") + "\x00" + os.Getenv("XDG_DATA_DIRS")
+}
+
+type desktopEntryCache struct {
+	envKey  string
+	dirs    []fileStamp
+	entries []desktopEntry
+	byID    map[string]desktopEntry
+	byPath  map[string]desktopEntry
+}
+
+var (
+	desktopEntriesMu    sync.Mutex
+	cachedDesktopResult *desktopEntryCache
+)
+
+func loadDesktopEntries() *desktopEntryCache {
+	envKey := dataDirsEnvKey() + "\x00" + os.Getenv("LC_ALL") + "\x00" + os.Getenv("LC_MESSAGES") + "\x00" + os.Getenv("LANG") + "\x00" + os.Getenv("LANGUAGE")
+	desktopEntriesMu.Lock()
+	if c := cachedDesktopResult; c != nil && c.envKey == envKey && stampsMatch(c.dirs) {
+		desktopEntriesMu.Unlock()
+		return c
+	}
+	desktopEntriesMu.Unlock()
+
+	langs := preferredLangPrefixes()
 	seen := map[string]bool{}
-	var entries []desktopEntry
+	var (
+		entries []desktopEntry
+		dirs    []fileStamp
+	)
 	for _, base := range xdgDataDirs() {
-		appDir := filepath.Join(base, "applications")
+		rawAppDir := filepath.Join(base, "applications")
+		// Stamp the unresolved path (syscall.Stat follows symlinks on every
+		// check) so NixOS/Flatpak generation symlink swaps invalidate the cache.
+		rootStamp := statStamp(rawAppDir)
+		dirs = append(dirs, rootStamp)
+		if !rootStamp.exists {
+			continue
+		}
+		appDir := rawAppDir
 		// Resolve top-level symlinks (common on NixOS/Flatpak) so WalkDir descends.
-		if resolved, err := filepath.EvalSymlinks(appDir); err == nil {
+		if resolved, err := filepath.EvalSymlinks(rawAppDir); err == nil {
 			appDir = resolved
 		}
 		_ = filepath.WalkDir(appDir, func(path string, d os.DirEntry, err error) error {
-			if err != nil || d.IsDir() || !strings.HasSuffix(d.Name(), ".desktop") {
+			if err != nil {
+				return nil
+			}
+			if d.IsDir() {
+				if path != appDir {
+					dirs = append(dirs, statStamp(path))
+				}
+				return nil
+			}
+			if !strings.HasSuffix(d.Name(), ".desktop") {
 				return nil
 			}
 			rel, err := filepath.Rel(appDir, path)
@@ -209,20 +312,37 @@ func allDesktopEntries() []desktopEntry {
 			}
 			seen[id] = true
 			if data, err := os.ReadFile(path); err == nil {
-				entries = append(entries, parseDesktopEntry(id, path, data))
+				entries = append(entries, parseDesktopEntryWithLangs(id, path, data, langs))
 			}
 			return nil
 		})
 	}
-	return entries
+	byID := make(map[string]desktopEntry, len(entries))
+	byPath := make(map[string]desktopEntry, len(entries))
+	for _, e := range entries {
+		byID[e.ID] = e
+		byPath[e.Path] = e
+	}
+	res := &desktopEntryCache{
+		envKey:  envKey,
+		dirs:    dirs,
+		entries: entries,
+		byID:    byID,
+		byPath:  byPath,
+	}
+	desktopEntriesMu.Lock()
+	cachedDesktopResult = res
+	desktopEntriesMu.Unlock()
+	return res
 }
 
 // Applications returns installed desktop applications visible on this desktop.
 func Applications() ([]driver.Application, error) {
-	entries := allDesktopEntries()
+	entries := loadDesktopEntries().entries
+	desktops := currentDesktops()
 	out := make([]driver.Application, 0, len(entries))
 	for _, e := range entries {
-		if e.shouldShow() {
+		if e.shouldShowFor(desktops) {
 			out = append(out, e.toDriverApp())
 		}
 	}
@@ -445,19 +565,19 @@ func DefaultApp(rawURL string) (driver.Application, error) {
 		return driver.Application{}, fmt.Errorf("etch: no application found for %q", rawURL)
 	}
 
-	entries := allDesktopEntries()
-	byID := make(map[string]desktopEntry, len(entries))
-	for _, e := range entries {
-		byID[e.ID] = e
-	}
-
+	dc := loadDesktopEntries()
 	defaults, added, removed := lookupMimeApps(mimeType)
-	for _, id := range slices.Concat(defaults, added) {
-		if e, ok := byID[id]; ok && !e.Hidden {
+	for _, id := range defaults {
+		if e, ok := dc.byID[id]; ok && !e.Hidden {
 			return e.toDriverApp(), nil
 		}
 	}
-	for _, e := range entries {
+	for _, id := range added {
+		if e, ok := dc.byID[id]; ok && !e.Hidden {
+			return e.toDriverApp(), nil
+		}
+	}
+	for _, e := range dc.entries {
 		if e.Hidden || removed[e.ID] {
 			continue
 		}
@@ -488,51 +608,160 @@ func mimeAppsPaths() []string {
 	return paths
 }
 
-func lookupMimeApps(mimeType string) (defaults, added []string, removed map[string]bool) {
-	seenDef := map[string]bool{}
-	seenAdd := map[string]bool{}
-	removed = map[string]bool{}
-	addUnique := func(dst *[]string, seen, skip map[string]bool, ids []string) {
-		for _, id := range ids {
-			if !skip[id] && !seen[id] {
-				seen[id] = true
-				*dst = append(*dst, id)
-			}
-		}
+type mimeAppsRecord struct {
+	defaults []string
+	added    []string
+	removed  map[string]bool
+	seenDef  map[string]bool
+	seenAdd  map[string]bool
+}
+
+type mimeAppsCache struct {
+	envKey string
+	files  []fileStamp
+	byMIME map[string]*mimeAppsRecord
+}
+
+var (
+	mimeAppsMu    sync.Mutex
+	cachedMimeApp *mimeAppsCache
+)
+
+func loadMimeAppsCache() *mimeAppsCache {
+	envKey := os.Getenv("XDG_CONFIG_HOME") + "\x00" + os.Getenv("XDG_CONFIG_DIRS") + "\x00" +
+		dataDirsEnvKey() + "\x00" + os.Getenv("XDG_CURRENT_DESKTOP")
+	mimeAppsMu.Lock()
+	if c := cachedMimeApp; c != nil && c.envKey == envKey && stampsMatch(c.files) {
+		mimeAppsMu.Unlock()
+		return c
 	}
-	for _, p := range mimeAppsPaths() {
+	mimeAppsMu.Unlock()
+
+	paths := mimeAppsPaths()
+	files := make([]fileStamp, len(paths))
+	byMIME := map[string]*mimeAppsRecord{}
+	getRec := func(mt string) *mimeAppsRecord {
+		rec := byMIME[mt]
+		if rec == nil {
+			rec = &mimeAppsRecord{}
+			byMIME[mt] = rec
+		}
+		return rec
+	}
+	for i, p := range paths {
+		files[i] = statStamp(p)
+		if !files[i].exists {
+			continue
+		}
 		data, err := os.ReadFile(p)
 		if err != nil {
 			continue
 		}
 		scanINI(data, func(section, k, v string) bool {
-			if !strings.EqualFold(k, mimeType) {
+			if section != defaultAppsSection && section != "[Added Associations]" && section != "[Removed Associations]" {
 				return true
 			}
+			mt := toLowerASCIIFast(k)
+			rec := getRec(mt)
 			ids := splitSemicolon(v)
 			switch section {
 			case defaultAppsSection:
-				addUnique(&defaults, seenDef, nil, ids)
-			case "[Added Associations]":
-				addUnique(&added, seenAdd, removed, ids)
-			case "[Removed Associations]":
+				if rec.seenDef == nil {
+					rec.seenDef = map[string]bool{}
+				}
 				for _, id := range ids {
-					removed[id] = true
+					if !rec.seenDef[id] {
+						rec.seenDef[id] = true
+						rec.defaults = append(rec.defaults, id)
+					}
+				}
+			case "[Added Associations]":
+				if rec.seenAdd == nil {
+					rec.seenAdd = map[string]bool{}
+				}
+				for _, id := range ids {
+					if !rec.removed[id] && !rec.seenAdd[id] {
+						rec.seenAdd[id] = true
+						rec.added = append(rec.added, id)
+					}
+				}
+			case "[Removed Associations]":
+				if rec.removed == nil {
+					rec.removed = map[string]bool{}
+				}
+				for _, id := range ids {
+					rec.removed[id] = true
 				}
 			}
 			return true
 		})
 	}
-	return defaults, added, removed
+	res := &mimeAppsCache{envKey: envKey, files: files, byMIME: byMIME}
+	mimeAppsMu.Lock()
+	cachedMimeApp = res
+	mimeAppsMu.Unlock()
+	return res
 }
 
-func matchSharedMimeGlob(base string) string {
-	lowerBase := strings.ToLower(base)
-	bestMIME := ""
-	bestWeight := -1
-	bestLen := -1
-	for _, dir := range xdgDataDirs() {
-		f, err := os.Open(filepath.Join(dir, "mime", "globs2"))
+func lookupMimeApps(mimeType string) (defaults, added []string, removed map[string]bool) {
+	rec := loadMimeAppsCache().byMIME[toLowerASCIIFast(mimeType)]
+	if rec == nil {
+		return nil, nil, nil
+	}
+	return rec.defaults, rec.added, rec.removed
+}
+
+type mimeGlobRule struct {
+	mime          string
+	pat           string
+	patLen        int
+	weight        int
+	caseSensitive bool
+}
+
+type mimeGlobCache struct {
+	envKey   string
+	files    []fileStamp
+	bySuffix map[string]mimeGlobRule
+	complex  []mimeGlobRule
+}
+
+var (
+	mimeGlobMu     sync.Mutex
+	cachedMimeGlob *mimeGlobCache
+)
+
+func toLowerASCIIFast(s string) string {
+	for i := range len(s) {
+		c := s[i]
+		if (c >= 'A' && c <= 'Z') || c >= 0x80 {
+			return strings.ToLower(s)
+		}
+	}
+	return s
+}
+
+func loadMimeGlobCache() *mimeGlobCache {
+	envKey := dataDirsEnvKey()
+	mimeGlobMu.Lock()
+	if c := cachedMimeGlob; c != nil && c.envKey == envKey && stampsMatch(c.files) {
+		mimeGlobMu.Unlock()
+		return c
+	}
+	mimeGlobMu.Unlock()
+
+	dirs := xdgDataDirs()
+	files := make([]fileStamp, len(dirs))
+	bySuffix := map[string]mimeGlobRule{}
+	var complexRules []mimeGlobRule
+
+	for i, dir := range dirs {
+		p := filepath.Join(dir, "mime", "globs2")
+		files[i] = statStamp(p)
+		if !files[i].exists {
+			continue
+		}
+		f, err := os.Open(p)
 		if err != nil {
 			continue
 		}
@@ -551,24 +780,77 @@ func matchSharedMimeGlob(base string) string {
 				continue
 			}
 			mt, pat := parts[1], parts[2]
-			target, matchPat := lowerBase, strings.ToLower(pat)
-			if len(parts) >= 4 && strings.Contains(parts[3], "cs") {
-				target, matchPat = base, pat
-			}
-			if matched, err := filepath.Match(matchPat, target); err != nil || !matched {
+			caseSensitive := len(parts) >= 4 && strings.Contains(parts[3], "cs")
+			// Index simple case-insensitive "*.literal" suffix rules directly for O(dots) lookup.
+			if !caseSensitive && len(pat) > 2 && pat[0] == '*' && pat[1] == '.' && !strings.ContainsAny(pat[2:], "*?[\\") {
+				suffix := toLowerASCIIFast(pat[1:])
+				prev, exists := bySuffix[suffix]
+				if !exists || weight > prev.weight || (weight == prev.weight && len(pat) > prev.patLen) {
+					bySuffix[suffix] = mimeGlobRule{mime: mt, patLen: len(pat), weight: weight}
+				}
 				continue
 			}
-			if weight > bestWeight || (weight == bestWeight && len(pat) > bestLen) {
-				bestMIME, bestWeight, bestLen = mt, weight, len(pat)
+			matchPat := pat
+			if !caseSensitive {
+				matchPat = toLowerASCIIFast(pat)
 			}
+			complexRules = append(complexRules, mimeGlobRule{
+				mime:          mt,
+				pat:           matchPat,
+				patLen:        len(pat),
+				weight:        weight,
+				caseSensitive: caseSensitive,
+			})
 		}
 		_ = f.Close()
+	}
+
+	res := &mimeGlobCache{
+		envKey:   envKey,
+		files:    files,
+		bySuffix: bySuffix,
+		complex:  complexRules,
+	}
+	mimeGlobMu.Lock()
+	cachedMimeGlob = res
+	mimeGlobMu.Unlock()
+	return res
+}
+
+func matchSharedMimeGlob(base string) string {
+	cache := loadMimeGlobCache()
+	lowerBase := toLowerASCIIFast(base)
+	bestMIME := ""
+	bestWeight := -1
+	bestLen := -1
+
+	for i := range len(lowerBase) {
+		if lowerBase[i] == '.' {
+			if r, ok := cache.bySuffix[lowerBase[i:]]; ok {
+				if r.weight > bestWeight || (r.weight == bestWeight && r.patLen > bestLen) {
+					bestMIME, bestWeight, bestLen = r.mime, r.weight, r.patLen
+				}
+			}
+		}
+	}
+	for i := range cache.complex {
+		r := &cache.complex[i]
+		target := lowerBase
+		if r.caseSensitive {
+			target = base
+		}
+		if matched, err := filepath.Match(r.pat, target); err != nil || !matched {
+			continue
+		}
+		if r.weight > bestWeight || (r.weight == bestWeight && r.patLen > bestLen) {
+			bestMIME, bestWeight, bestLen = r.mime, r.weight, r.patLen
+		}
 	}
 	return bestMIME
 }
 
 func guessMIMEType(path string) string {
-	if st, err := os.Stat(path); err == nil && st.IsDir() {
+	if dirExists(path) {
 		return "inode/directory"
 	}
 	// Check FreeDesktop shared-mime-info globs2 first so compound extensions
@@ -578,7 +860,7 @@ func guessMIMEType(path string) string {
 			return mt
 		}
 	}
-	if ext := strings.ToLower(filepath.Ext(path)); ext != "" {
+	if ext := toLowerASCIIFast(filepath.Ext(path)); ext != "" {
 		if mt := mime.TypeByExtension(ext); mt != "" {
 			mt, _, _ = strings.Cut(mt, ";")
 			return strings.TrimSpace(mt)
@@ -595,7 +877,11 @@ func FileIcon(path string, size int) ([]byte, error) {
 	}
 	var names []string
 	if strings.HasSuffix(path, ".desktop") {
-		if data, err := os.ReadFile(path); err == nil {
+		if e, ok := loadDesktopEntries().byPath[path]; ok {
+			if e.Icon != "" {
+				names = append(names, e.Icon)
+			}
+		} else if data, err := os.ReadFile(path); err == nil {
 			if e := parseDesktopEntry(filepath.Base(path), path, data); e.Icon != "" {
 				names = append(names, e.Icon)
 			}
@@ -634,10 +920,43 @@ var (
 	iconCategories = [...]string{"apps", "mimetypes", "places", "actions", "devices", "status"}
 )
 
+type iconCacheKey struct {
+	envKey string
+	names  string
+	size   int
+}
+
+type iconCacheEntry struct {
+	stamp fileStamp
+	png   []byte
+}
+
+var (
+	iconCacheMu sync.Mutex
+	iconCache   = map[iconCacheKey]iconCacheEntry{}
+)
+
+const maxIconCacheEntries = 256
+
 func lookupIconPNG(names []string, size int) ([]byte, bool) {
 	if size <= 0 {
 		size = 32
 	}
+	key := iconCacheKey{
+		envKey: dataDirsEnvKey(),
+		names:  strings.Join(names, "\x00"),
+		size:   size,
+	}
+	iconCacheMu.Lock()
+	if hit, ok := iconCache[key]; ok {
+		iconCacheMu.Unlock()
+		if statStamp(hit.stamp.path) == hit.stamp {
+			return bytes.Clone(hit.png), true
+		}
+	} else {
+		iconCacheMu.Unlock()
+	}
+
 	var iconDirs []string
 	for _, base := range xdgDataDirs() {
 		iconDirs = append(iconDirs, filepath.Join(base, "icons"))
@@ -645,32 +964,51 @@ func lookupIconPNG(names []string, size int) ([]byte, bool) {
 	iconDirs = append(iconDirs, "/usr/share/pixmaps")
 	sizeDirs := preferredIconSizeDirs(size)
 
+	storeAndReturn := func(matchedPath string, b []byte) ([]byte, bool) {
+		entry := iconCacheEntry{stamp: statStamp(matchedPath), png: b}
+		iconCacheMu.Lock()
+		if len(iconCache) >= maxIconCacheEntries {
+			clear(iconCache)
+		}
+		iconCache[key] = entry
+		iconCacheMu.Unlock()
+		return bytes.Clone(b), true
+	}
+
 	for _, name := range names {
 		if name == "" {
 			continue
 		}
 		if filepath.IsAbs(name) {
 			if b, ok := loadAndScalePNG(name, size); ok {
-				return b, true
+				return storeAndReturn(name, b)
 			}
 			continue
 		}
 		for _, root := range iconDirs {
+			if !dirExists(root) {
+				continue
+			}
 			// Direct pixmaps lookup.
 			for _, cand := range [2]string{filepath.Join(root, name+".png"), filepath.Join(root, name)} {
 				if b, ok := loadAndScalePNG(cand, size); ok {
-					return b, true
+					return storeAndReturn(cand, b)
 				}
 			}
 			for _, theme := range iconThemes {
 				themeDir := filepath.Join(root, theme)
-				if _, err := os.Stat(themeDir); err != nil {
+				if !dirExists(themeDir) {
 					continue
 				}
 				for _, sz := range sizeDirs {
+					szDir := filepath.Join(themeDir, sz)
+					if !dirExists(szDir) {
+						continue
+					}
 					for _, cat := range iconCategories {
-						if b, ok := loadAndScalePNG(filepath.Join(themeDir, sz, cat, name+".png"), size); ok {
-							return b, true
+						p := filepath.Join(szDir, cat, name+".png")
+						if b, ok := loadAndScalePNG(p, size); ok {
+							return storeAndReturn(p, b)
 						}
 					}
 				}

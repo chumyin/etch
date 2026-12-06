@@ -256,6 +256,32 @@ func (b *Bus) subscribe(ep *busEndpoint, system bool, filter signalFilter, handl
 	}, nil
 }
 
+func (b *Bus) dispatchSignal(ep *busEndpoint, sig *dbus.Signal) {
+	b.mu.Lock()
+	var matched []signalHandler
+	for _, sub := range ep.subs {
+		if sub.matches(sig) {
+			matched = append(matched, sub.handler)
+		}
+	}
+	disp := b.dispatch
+	b.mu.Unlock()
+
+	if len(matched) == 0 {
+		return
+	}
+	run := func() {
+		for _, fn := range matched {
+			fn(sig)
+		}
+	}
+	if disp != nil {
+		disp(run)
+	} else {
+		run()
+	}
+}
+
 func (b *Bus) pump(ep *busEndpoint, ch <-chan *dbus.Signal, done <-chan struct{}) {
 	for {
 		select {
@@ -265,48 +291,34 @@ func (b *Bus) pump(ep *busEndpoint, ch <-chan *dbus.Signal, done <-chan struct{}
 			if !ok || sig == nil {
 				return
 			}
-			b.mu.Lock()
-			var matched []signalHandler
-			for _, sub := range ep.subs {
-				if sub.matches(sig) {
-					matched = append(matched, sub.handler)
-				}
-			}
-			disp := b.dispatch
-			b.mu.Unlock()
-
-			if len(matched) == 0 {
-				continue
-			}
-			run := func() {
-				for _, fn := range matched {
-					fn(sig)
-				}
-			}
-			if disp != nil {
-				disp(run)
-			} else {
-				run()
-			}
+			b.dispatchSignal(ep, sig)
 		}
 	}
 }
 
+var (
+	processPIDStr = strconv.Itoa(os.Getpid())
+
+	fallbackDesktopEntryID = sync.OnceValue(func() string {
+		exe, _ := os.Executable()
+		if exe == "" {
+			return "etch.desktop"
+		}
+		return filepath.Base(exe) + ".desktop"
+	})
+)
+
 // DesktopEntryID returns the filename of the app's desktop entry (e.g. "app.desktop").
 func DesktopEntryID() string {
 	if p := os.Getenv("GIO_LAUNCHED_DESKTOP_FILE"); p != "" {
-		if pidStr := os.Getenv("GIO_LAUNCHED_DESKTOP_FILE_PID"); pidStr == "" || pidStr == strconv.Itoa(os.Getpid()) {
+		if pidStr := os.Getenv("GIO_LAUNCHED_DESKTOP_FILE_PID"); pidStr == "" || pidStr == processPIDStr {
 			return filepath.Base(p)
 		}
 	}
 	if p := os.Getenv("BAMF_DESKTOP_FILE_HINT"); p != "" {
 		return filepath.Base(p)
 	}
-	exe, _ := os.Executable()
-	if exe == "" {
-		return "etch.desktop"
-	}
-	return filepath.Base(exe) + ".desktop"
+	return fallbackDesktopEntryID()
 }
 
 func desktopAppID() string {
@@ -442,7 +454,10 @@ func scanINI(data []byte, fn func(section, key, val string) bool) {
 }
 
 func splitSemicolon(v string) []string {
-	var out []string
+	if v == "" {
+		return nil
+	}
+	out := make([]string, 0, strings.Count(v, ";")+1)
 	for p := range strings.SplitSeq(v, ";") {
 		if p = strings.TrimSpace(p); p != "" {
 			out = append(out, p)

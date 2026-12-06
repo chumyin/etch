@@ -44,9 +44,29 @@ const (
 	portalRespOther    uint32 = 2
 )
 
-var errPortalClosed = errors.New("xdg: portal closed")
+var (
+	errPortalClosed = errors.New("xdg: portal closed")
+
+	portalSettingsNamespaces = []string{
+		AppearanceSettingsNS,
+		GnomeInterfaceSettingsNS,
+		GnomeWMSettingsNS,
+		GnomePeripheralsMouseNS,
+	}
+)
 
 type portalResponseFunc func(code uint32, results map[string]dbus.Variant)
+
+type portalDerivedSettings struct {
+	colorScheme   uint32
+	colorSchemeOK bool
+	buttonStart   string
+	buttonEnd     string
+	uiFont        string
+	fontRendering driver.FontRendering
+	doubleClick   driver.DoubleClick
+	prefs         driver.Preferences
+}
 
 // Portal wraps XDG Desktop Portal calls, request/response correlation,
 // settings monitoring, file choosers, and global shortcuts over godbus.
@@ -55,18 +75,28 @@ type Portal struct {
 
 	// subMu serializes lazy one-time D-Bus signal subscription setup so callers
 	// never issue portal calls before Response/event match rules are installed.
-	// Lock ordering: subMu before mu; Close never acquires subMu.
-	subMu sync.Mutex
+	// settingsLoadMu serializes cold Settings.ReadAll cache population.
+	// Lock ordering: settingsLoadMu/subMu before mu; Close never acquires either.
+	subMu          sync.Mutex
+	settingsLoadMu sync.Mutex
+	bgWG           sync.WaitGroup
 
-	mu                sync.Mutex
-	closed            bool
-	registered        bool
-	requestListening  bool
-	settingsListening bool
-	unsubs            []func()
-	nextToken         int
-	requests          map[dbus.ObjectPath]portalResponseFunc
-	settingsListeners []func(ns, key string, val dbus.Variant)
+	mu                   sync.Mutex
+	closed               bool
+	registered           bool
+	ownerListening       bool
+	requestListening     bool
+	settingsWatchStarted bool
+	settingsListening    bool
+	settingsLoaded       bool
+	settingsAvailable    bool
+	settingsGen          uint64
+	settingsCache        map[string]map[string]dbus.Variant
+	derived              portalDerivedSettings
+	unsubs               []func()
+	nextToken            int
+	requests             map[dbus.ObjectPath]portalResponseFunc
+	settingsListeners    []func(ns, key string, val dbus.Variant)
 
 	shortcuts portalShortcuts
 }
@@ -79,13 +109,21 @@ func NewPortal(bus *Bus) *Portal {
 	}
 }
 
-func (p *Portal) sessionObj() (*dbus.Conn, dbus.BusObject, error) {
+func (p *Portal) rawSessionObj() (*dbus.Conn, dbus.BusObject, error) {
 	conn, err := p.bus.Session()
 	if err != nil {
 		return nil, nil, err
 	}
-	p.registerOnce(conn)
 	return conn, conn.Object(PortalDest, PortalPath), nil
+}
+
+func (p *Portal) sessionObj() (*dbus.Conn, dbus.BusObject, error) {
+	conn, obj, err := p.rawSessionObj()
+	if err != nil {
+		return nil, nil, err
+	}
+	p.registerOnce(conn)
+	return conn, obj, nil
 }
 
 func (p *Portal) registerOnce(conn *dbus.Conn) {
@@ -138,9 +176,19 @@ func (p *Portal) subscribeOnce(done *bool, setup func() ([]func(), error)) error
 	return nil
 }
 
+func (p *Portal) ensurePortalOwnerWatch() error {
+	return p.subscribeOnce(&p.ownerListening, func() ([]func(), error) {
+		unsub, err := p.bus.subscribeNameOwnerChanged(PortalDest, p.handlePortalOwnerChanged)
+		if err != nil {
+			return nil, err
+		}
+		return []func(){unsub}, nil
+	})
+}
+
 // Version returns the version property of a portal interface, or 0 if unavailable.
 func (p *Portal) Version(iface string) uint32 {
-	_, obj, err := p.sessionObj()
+	_, obj, err := p.rawSessionObj()
 	if err != nil {
 		return 0
 	}
@@ -173,10 +221,192 @@ func (p *Portal) inhibit(flags uint32, reason string) (func(), bool) {
 
 // --- Settings Portal ---
 
+func isCachedSettingsNS(ns string) bool {
+	switch ns {
+	case AppearanceSettingsNS, GnomeInterfaceSettingsNS, GnomeWMSettingsNS, GnomePeripheralsMouseNS:
+		return true
+	}
+	return false
+}
+
+func (p *Portal) ensureSettingsWatch() error {
+	if err := p.ensurePortalOwnerWatch(); err != nil {
+		return err
+	}
+	return p.subscribeOnce(&p.settingsListening, func() ([]func(), error) {
+		unsub, err := p.bus.subscribeSession(signalFilter{
+			Path:   PortalPath,
+			Iface:  SettingsPortalIface,
+			Member: "SettingChanged",
+		}, p.handleSettingChanged)
+		if err != nil {
+			return nil, err
+		}
+		return []func(){unsub}, nil
+	})
+}
+
+func (p *Portal) handleSettingChanged(sig *dbus.Signal) {
+	if len(sig.Body) < 3 {
+		return
+	}
+	ns, ok1 := sig.Body[0].(string)
+	key, ok2 := sig.Body[1].(string)
+	if !ok1 || !ok2 {
+		return
+	}
+	val, _ := sig.Body[2].(dbus.Variant)
+
+	p.mu.Lock()
+	p.settingsGen++
+	if p.settingsLoaded && isCachedSettingsNS(ns) {
+		if p.settingsCache == nil {
+			p.settingsCache = map[string]map[string]dbus.Variant{}
+		}
+		if p.settingsCache[ns] == nil {
+			p.settingsCache[ns] = map[string]dbus.Variant{}
+		}
+		p.settingsCache[ns][key] = val
+		p.settingsAvailable = true
+		p.rebuildDerivedSettingsLocked()
+	}
+	listeners := slices.Clone(p.settingsListeners)
+	p.mu.Unlock()
+
+	for _, l := range listeners {
+		l(ns, key, val)
+	}
+}
+
+func (p *Portal) loadSettingsCache() bool {
+	p.settingsLoadMu.Lock()
+	defer p.settingsLoadMu.Unlock()
+
+	for range 2 {
+		p.mu.Lock()
+		if p.closed {
+			p.mu.Unlock()
+			return false
+		}
+		if p.settingsLoaded {
+			p.mu.Unlock()
+			return true
+		}
+		gen := p.settingsGen
+		p.mu.Unlock()
+
+		_, obj, err := p.rawSessionObj()
+		if err != nil {
+			return false
+		}
+		var all map[string]map[string]dbus.Variant
+		callErr := obj.Call(SettingsPortalIface+".ReadAll", 0, portalSettingsNamespaces).Store(&all)
+
+		p.mu.Lock()
+		if p.closed {
+			p.mu.Unlock()
+			return false
+		}
+		if p.settingsGen != gen {
+			// A SettingChanged or NameOwnerChanged arrived while ReadAll was in flight;
+			// retry once so we never overwrite newer values with a stale snapshot.
+			p.mu.Unlock()
+			continue
+		}
+		p.settingsLoaded = true
+		if callErr == nil {
+			p.settingsAvailable = true
+			p.settingsCache = all
+		} else {
+			p.settingsAvailable = false
+			p.settingsCache = nil
+		}
+		p.rebuildDerivedSettingsLocked()
+		p.mu.Unlock()
+		return true
+	}
+	return false
+}
+
+func (p *Portal) ensureSettingsCached() bool {
+	p.mu.Lock()
+	if p.settingsLoaded {
+		p.mu.Unlock()
+		return true
+	}
+	watching := p.settingsWatchStarted && !p.closed
+	p.mu.Unlock()
+	if !watching {
+		return false
+	}
+	if p.ensureSettingsWatch() != nil {
+		return false
+	}
+	return p.loadSettingsCache()
+}
+
+func (p *Portal) rebuildDerivedSettingsLocked() {
+	all := p.settingsCache
+	app := all[AppearanceSettingsNS]
+	gnome := all[GnomeInterfaceSettingsNS]
+	wm := all[GnomeWMSettingsNS]
+	mouse := all[GnomePeripheralsMouseNS]
+
+	var d portalDerivedSettings
+	if n, ok := toUint32(app["color-scheme"]); ok && n != 0 {
+		d.colorScheme, d.colorSchemeOK = n, true
+	} else if s, ok := toString(gnome["color-scheme"]); ok {
+		switch s {
+		case "prefer-dark":
+			d.colorScheme, d.colorSchemeOK = 1, true
+		case "prefer-light":
+			d.colorScheme, d.colorSchemeOK = 2, true
+		}
+	}
+	if raw, ok := toString(wm["button-layout"]); ok && raw != "" {
+		d.buttonStart, d.buttonEnd = parseButtonLayout(raw)
+	}
+	if spec, ok := toString(gnome["font-name"]); ok {
+		d.uiFont = parseFontFamily(spec)
+	}
+	d.fontRendering = portalFontRendering(gnome)
+	ms := 400
+	if n, ok := toUint32(mouse["double-click"]); ok && n > 0 {
+		ms = int(n)
+	}
+	d.doubleClick = driver.DoubleClick{Time: time.Duration(ms) * time.Millisecond, DX: 5, DY: 5}
+	d.prefs = portalPreferences(all)
+	p.derived = d
+}
+
 // ReadAllSettings reads all settings for the given namespaces from
 // org.freedesktop.portal.Settings.
 func (p *Portal) ReadAllSettings(namespaces ...string) (map[string]map[string]dbus.Variant, bool) {
-	_, obj, err := p.sessionObj()
+	if len(namespaces) > 0 {
+		allCached := true
+		for _, ns := range namespaces {
+			if !isCachedSettingsNS(ns) {
+				allCached = false
+				break
+			}
+		}
+		if allCached && p.ensureSettingsCached() {
+			p.mu.Lock()
+			if !p.settingsAvailable {
+				p.mu.Unlock()
+				return nil, false
+			}
+			out := make(map[string]map[string]dbus.Variant, len(namespaces))
+			for _, ns := range namespaces {
+				if m := p.settingsCache[ns]; m != nil {
+					out[ns] = maps.Clone(m)
+				}
+			}
+			p.mu.Unlock()
+			return out, true
+		}
+	}
+	_, obj, err := p.rawSessionObj()
 	if err != nil {
 		return nil, false
 	}
@@ -189,7 +419,17 @@ func (p *Portal) ReadAllSettings(namespaces ...string) (map[string]map[string]db
 
 // ReadSetting reads a single setting from org.freedesktop.portal.Settings.
 func (p *Portal) ReadSetting(namespace, key string) (any, bool) {
-	_, obj, err := p.sessionObj()
+	if isCachedSettingsNS(namespace) && p.ensureSettingsCached() {
+		p.mu.Lock()
+		avail := p.settingsAvailable
+		v, ok := p.settingsCache[namespace][key]
+		p.mu.Unlock()
+		if !avail || !ok {
+			return nil, false
+		}
+		return unwrapVariant(v), true
+	}
+	_, obj, err := p.rawSessionObj()
 	if err != nil {
 		return nil, false
 	}
@@ -208,7 +448,9 @@ func (p *Portal) readSettingString(namespace, key string) (string, bool) {
 	return toString(v)
 }
 
-// WatchSettings subscribes to SettingChanged signals from the Settings portal.
+// WatchSettings subscribes to SettingChanged signals from the Settings portal
+// and warms the live settings cache asynchronously so startup does not block on
+// D-Bus roundtrips.
 func (p *Portal) WatchSettings(fn func(ns, key string, val dbus.Variant)) {
 	if fn == nil {
 		return
@@ -219,40 +461,32 @@ func (p *Portal) WatchSettings(fn func(ns, key string, val dbus.Variant)) {
 		return
 	}
 	p.settingsListeners = append(p.settingsListeners, fn)
+	start := !p.settingsWatchStarted
+	if start {
+		p.settingsWatchStarted = true
+		p.bgWG.Add(1)
+	}
 	p.mu.Unlock()
 
-	_ = p.subscribeOnce(&p.settingsListening, func() ([]func(), error) {
-		unsub, err := p.bus.subscribeSession(signalFilter{
-			Path:   PortalPath,
-			Iface:  SettingsPortalIface,
-			Member: "SettingChanged",
-		}, func(sig *dbus.Signal) {
-			if len(sig.Body) < 3 {
-				return
+	if start {
+		go func() {
+			defer p.bgWG.Done()
+			if p.ensureSettingsWatch() == nil {
+				p.loadSettingsCache()
 			}
-			ns, ok1 := sig.Body[0].(string)
-			key, ok2 := sig.Body[1].(string)
-			if !ok1 || !ok2 {
-				return
-			}
-			val, _ := sig.Body[2].(dbus.Variant)
-			p.mu.Lock()
-			listeners := slices.Clone(p.settingsListeners)
-			p.mu.Unlock()
-			for _, l := range listeners {
-				l(ns, key, val)
-			}
-		})
-		if err != nil {
-			return nil, err
-		}
-		return []func(){unsub}, nil
-	})
+		}()
+	}
 }
 
 // ColorScheme reads org.freedesktop.appearance color-scheme (falling back to
 // org.gnome.desktop.interface color-scheme): 1 = dark, 2 = light, 0 = no preference.
 func (p *Portal) ColorScheme() (uint32, bool) {
+	if p.ensureSettingsCached() {
+		p.mu.Lock()
+		n, ok := p.derived.colorScheme, p.derived.colorSchemeOK
+		p.mu.Unlock()
+		return n, ok
+	}
 	if v, ok := p.ReadSetting(AppearanceSettingsNS, "color-scheme"); ok {
 		if n, ok := toUint32(v); ok && n != 0 {
 			return n, true
@@ -272,6 +506,12 @@ func (p *Portal) ColorScheme() (uint32, bool) {
 // ButtonLayout reads window decoration button layout (e.g. "appmenu:minimize,maximize,close")
 // from the settings portal, returning ("", "") if unset.
 func (p *Portal) ButtonLayout() (start, end string) {
+	if p.ensureSettingsCached() {
+		p.mu.Lock()
+		start, end = p.derived.buttonStart, p.derived.buttonEnd
+		p.mu.Unlock()
+		return start, end
+	}
 	if raw, ok := p.readSettingString(GnomeWMSettingsNS, "button-layout"); ok && raw != "" {
 		return parseButtonLayout(raw)
 	}
@@ -298,6 +538,12 @@ func parseButtonLayout(raw string) (start, end string) {
 // UIFont reads the desktop interface font family from the settings portal
 // (stripping style/size suffix such as "Cantarell 11" -> "Cantarell").
 func (p *Portal) UIFont() string {
+	if p.ensureSettingsCached() {
+		p.mu.Lock()
+		font := p.derived.uiFont
+		p.mu.Unlock()
+		return font
+	}
 	spec, _ := p.readSettingString(GnomeInterfaceSettingsNS, "font-name")
 	return parseFontFamily(spec)
 }
@@ -334,14 +580,7 @@ func parseFontFamily(spec string) string {
 	return strings.Join(fields, " ")
 }
 
-// FontRendering reads font antialiasing/hinting/subpixel preferences from the
-// settings portal.
-func (p *Portal) FontRendering() driver.FontRendering {
-	all, ok := p.ReadAllSettings(GnomeInterfaceSettingsNS)
-	if !ok {
-		return driver.FontRendering{}
-	}
-	ns := all[GnomeInterfaceSettingsNS]
+func portalFontRendering(ns map[string]dbus.Variant) driver.FontRendering {
 	var r driver.FontRendering
 	if s, ok := toString(ns["font-hinting"]); ok {
 		switch s {
@@ -368,9 +607,31 @@ func (p *Portal) FontRendering() driver.FontRendering {
 	return r
 }
 
+// FontRendering reads font antialiasing/hinting/subpixel preferences from the
+// settings portal.
+func (p *Portal) FontRendering() driver.FontRendering {
+	if p.ensureSettingsCached() {
+		p.mu.Lock()
+		r := p.derived.fontRendering
+		p.mu.Unlock()
+		return r
+	}
+	all, ok := p.ReadAllSettings(GnomeInterfaceSettingsNS)
+	if !ok {
+		return driver.FontRendering{}
+	}
+	return portalFontRendering(all[GnomeInterfaceSettingsNS])
+}
+
 // DoubleClick reads the double-click time threshold from the settings portal,
 // defaulting to 400ms / 5px.
 func (p *Portal) DoubleClick() driver.DoubleClick {
+	if p.ensureSettingsCached() {
+		p.mu.Lock()
+		dc := p.derived.doubleClick
+		p.mu.Unlock()
+		return dc
+	}
 	ms := 400
 	if v, ok := p.ReadSetting(GnomePeripheralsMouseNS, "double-click"); ok {
 		if n, ok := toUint32(v); ok && n > 0 {
@@ -387,6 +648,12 @@ func (p *Portal) DoubleClick() driver.DoubleClick {
 // Preferences reads desktop accessibility/appearance preferences from the
 // Settings portal (reduced motion, accent color, high contrast, text scale).
 func (p *Portal) Preferences() driver.Preferences {
+	if p.ensureSettingsCached() {
+		p.mu.Lock()
+		prefs := p.derived.prefs
+		p.mu.Unlock()
+		return prefs
+	}
 	all, ok := p.ReadAllSettings(AppearanceSettingsNS, GnomeInterfaceSettingsNS)
 	if !ok {
 		return driver.Preferences{}
@@ -434,7 +701,7 @@ func portalReducesMotion(all map[string]map[string]dbus.Variant) bool {
 // --- Portal Request / Session Lifecycle ---
 
 func (p *Portal) ensureRequestListener() error {
-	return p.subscribeOnce(&p.requestListening, func() ([]func(), error) {
+	if err := p.subscribeOnce(&p.requestListening, func() ([]func(), error) {
 		unsubResp, err := p.bus.subscribeSession(signalFilter{
 			Iface:  PortalRequestIface,
 			Member: "Response",
@@ -453,15 +720,22 @@ func (p *Portal) ensureRequestListener() error {
 		if err != nil {
 			return nil, err
 		}
-		unsubOwner, _ := p.bus.subscribeNameOwnerChanged(PortalDest, p.handlePortalOwnerChanged)
-		return []func(){unsubResp, unsubOwner}, nil
-	})
+		return []func(){unsubResp}, nil
+	}); err != nil {
+		return err
+	}
+	_ = p.ensurePortalOwnerWatch()
+	return nil
 }
 
 func (p *Portal) handlePortalOwnerChanged(_, newOwner string) {
 	p.mu.Lock()
 	closed := p.closed
 	p.registered = false
+	p.settingsLoaded = false
+	p.settingsAvailable = false
+	p.settingsCache = nil
+	p.settingsGen++
 	pending := p.requests
 	p.requests = map[dbus.ObjectPath]portalResponseFunc{}
 	p.shortcuts.session = ""
@@ -588,6 +862,9 @@ func (p *Portal) Close() {
 	pending := p.requests
 	p.requests = map[dbus.ObjectPath]portalResponseFunc{}
 	p.settingsListeners = nil
+	p.settingsLoaded = false
+	p.settingsAvailable = false
+	p.settingsCache = nil
 	sess := p.shortcuts.session
 	p.shortcuts.session = ""
 	p.shortcuts.busy = false
@@ -596,6 +873,8 @@ func (p *Portal) Close() {
 	unsubs := p.unsubs
 	p.unsubs = nil
 	p.mu.Unlock()
+
+	p.bgWG.Wait()
 
 	for _, unsub := range unsubs {
 		unsub()
