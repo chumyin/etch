@@ -135,6 +135,7 @@ const (
 	RefreshMaskTab         uint32 = 1 << 5
 	RefreshMaskAll         uint32 = 1 << 6
 	RefreshMaskL1          uint32 = 1 << 7
+	RefreshMaskTasks       uint32 = 1 << 8
 )
 
 // Store holds reactive DevTools workbench state decoupled from mount targets
@@ -209,6 +210,7 @@ type Store struct {
 	Tokens        TokenState
 	Atlas         AtlasSnapshot
 	L1State       ctl.L1StateResult
+	Tasks         ctl.TasksResult
 	PinnedFlexIDs map[uint64]struct{}
 	LastError     string
 	LastSync      time.Time
@@ -482,6 +484,39 @@ func (s *Store) JumpToL1Section(section, sourceLabel string) {
 	s.setJumpFocus(TabL1, "", section, sourceLabel)
 	s.ActiveTab.Set(TabL1)
 	_ = s.RefreshL1()
+}
+
+// TasksForScope snapshots active and historical ui.Task records belonging to scopeID.
+func (s *Store) TasksForScope(scopeID uint32) (active, history []ctl.TaskInfo) {
+	if s == nil || scopeID == 0 {
+		return nil, nil
+	}
+	s.mu.RLock()
+	for _, ti := range s.Tasks.Active {
+		if ti.ScopeID == scopeID {
+			active = append(active, ti)
+		}
+	}
+	for _, ti := range s.Tasks.History {
+		if ti.ScopeID == scopeID {
+			history = append(history, ti)
+		}
+	}
+	s.mu.RUnlock()
+	return active, history
+}
+
+// JumpToTasks switches to TabPerf/Tasks sub-view and refreshes task telemetry.
+func (s *Store) JumpToTasks() {
+	if s == nil {
+		return
+	}
+	s.setJumpFocus(TabPerf, "tasks", "tasks-xray", "Tasks X-Ray")
+	if s.PerfSubView != nil {
+		s.PerfSubView.Set("tasks")
+	}
+	s.ActiveTab.Set(TabPerf)
+	_ = s.RefreshTasks()
 }
 
 // JumpToAtlas switches to TabPerf/Atlas sub-view with cross-pane spotlight context.

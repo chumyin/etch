@@ -583,7 +583,8 @@ func renderTreeRowLeft(c *ui.Ctx, nd ui.DevNodeInfo, row flatElemRow, mem *treeE
 func renderTreeRowBadges(c *ui.Ctx, st *Store, nd ui.DevNodeInfo, row flatElemRow) {
 	hasFlex := nd.FlexDir != ""
 	hasScroll := nd.Kind == "Scroll" || nd.ContentW > 0 || nd.ContentH > 0
-	if !hasFlex && !hasScroll && !row.hasIssue {
+	hasTasks := nd.ActiveTasks > 0
+	if !hasFlex && !hasScroll && !hasTasks && !row.hasIssue {
 		return
 	}
 	ui.Row(c.KeyStr("rr")).
@@ -591,6 +592,9 @@ func renderTreeRowBadges(c *ui.Ctx, st *Store, nd ui.DevNodeInfo, row flatElemRo
 		Shrink(0).
 		Align(ui.AlignEnd, ui.AlignCenter).
 		Body(func() {
+			if hasTasks {
+				renderMiniBadge(c.KeyStr("tsk"), fmt.Sprintf("T:%d", nd.ActiveTasks), ColIce, ColIceFill)
+			}
 			if hasFlex {
 				renderFlexToggleBadge(c.KeyStr("flx"), st, nd)
 			}

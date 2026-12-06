@@ -220,7 +220,58 @@ func renderPropsSubTab(c *ui.Ctx, st *Store, node ui.DevNodeInfo) {
 					if node.CrossAlign != "" {
 						renderPropKV(c.KeyStr("p-ca"), "crossAlign", node.CrossAlign, ColText)
 					}
+					if node.ActiveTasks > 0 {
+						renderPropKV(c.KeyStr("p-at"), "activeTasks", fmt.Sprintf("%d", node.ActiveTasks), ColIce)
+					}
 				})
+
+			if activeTasks, histTasks := st.TasksForScope(node.ScopeID); len(activeTasks) > 0 || len(histTasks) > 0 {
+				ui.Col(c.KeyStr("props-tasks")).
+					W(ui.Fill).
+					Pad(ui.PadAll(8)).
+					Gap(4).
+					Radius(4).
+					Bg(ColRuleBg).
+					Border(ui.Border{Width: 1, Color: ColHairline}).
+					Body(func() {
+						ui.Row(c.KeyStr("pt-hdr")).W(ui.Fill).Align(ui.AlignSpaceBetween, ui.AlignCenter).Body(func() {
+							ui.Text(c, fmt.Sprintf("SCOPE TASKS (S%d)", node.ScopeID), StyleSection()).Fg(ColTextMuted).NoWrap(true)
+							DevButton(c.KeyStr("pt-xray"), "Tasks X-Ray →", BtnQuiet, DevButtonOpts{
+								Compact:   true,
+								TestID:    "devtools-props-open-tasks",
+								AriaLabel: "Open Tasks X-Ray sub-view",
+							}, func() {
+								st.JumpToTasks()
+							})
+						})
+						for i, ti := range activeTasks {
+							col := ColEmerald
+							lbl := "RUN"
+							if ti.LeakSuspect {
+								col = ColCoral
+								lbl = "LEAK?"
+							} else if ti.Status == "canceling" {
+								col = ColAmber
+								lbl = "CANCEL"
+							}
+							detail := fmt.Sprintf("%s %q %.0fms", lbl, ti.Key, ti.AgeMS)
+							if ti.Restarts > 0 {
+								detail += fmt.Sprintf(" ×%d", ti.Restarts)
+							}
+							renderPropKV(c.KeyInt(i), fmt.Sprintf("T%d", ti.ID), detail, col)
+						}
+						maxHist := min(len(histTasks), 3)
+						for i := range maxHist {
+							ti := histTasks[i]
+							col := ColTextMuted
+							lbl := ti.Status
+							if ti.CancelReason != "" {
+								lbl += ":" + ti.CancelReason
+							}
+							renderPropKV(c.KeyInt(1000+i), fmt.Sprintf("T%d", ti.ID), fmt.Sprintf("%s %q %.1fms", lbl, ti.Key, ti.DurationMS), col)
+						}
+					})
+			}
 
 			if dirty {
 				ui.Row(c.KeyStr("props-act")).W(ui.Fill).Align(ui.AlignEnd, ui.AlignCenter).Body(func() {

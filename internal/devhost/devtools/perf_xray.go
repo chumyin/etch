@@ -23,6 +23,7 @@ const (
 	perfSubScrubber perfSubView = "scrubber"
 	perfSubPixel    perfSubView = "pixel"
 	perfSubAtlas    perfSubView = "atlas"
+	perfSubTasks    perfSubView = "tasks"
 )
 
 var perfSubViews = []perfSubView{
@@ -30,6 +31,7 @@ var perfSubViews = []perfSubView{
 	perfSubScrubber,
 	perfSubPixel,
 	perfSubAtlas,
+	perfSubTasks,
 }
 
 func perfSubViewLabel(v perfSubView) string {
@@ -42,6 +44,8 @@ func perfSubViewLabel(v perfSubView) string {
 		return "Pixel X-Ray"
 	case perfSubAtlas:
 		return "Atlas"
+	case perfSubTasks:
+		return "Tasks"
 	default:
 		return string(v)
 	}
@@ -57,6 +61,8 @@ func perfSubViewCompactLabel(v perfSubView) string {
 		return "Pixel"
 	case perfSubAtlas:
 		return "Atlas"
+	case perfSubTasks:
+		return "Tasks"
 	default:
 		return string(v)
 	}
@@ -72,6 +78,8 @@ func perfSubViewIcon(v perfSubView) icon.Def {
 		return icon.Target
 	case perfSubAtlas:
 		return icon.Grid
+	case perfSubTasks:
+		return icon.Cpu
 	default:
 		return icon.Activity
 	}
@@ -267,6 +275,8 @@ func renderPerfXRayTab(c *ui.Ctx, st *Store) {
 									renderPixelXRaySubView(c, st, snap)
 								case perfSubAtlas:
 									renderAtlasPanel(c, st)
+								case perfSubTasks:
+									renderPerfTasksSubView(c, st)
 								default:
 									renderTimelineSubView(c, st, router.sub, snap, selFrameIdx, vpW)
 								}

@@ -586,3 +586,26 @@ func (s *Store) ClearVault() error {
 	})
 	return rpcErr
 }
+
+// ClearTaskHistory clears recent ui.Task lifecycle history on the connected View.
+func (s *Store) ClearTaskHistory() error {
+	var rpcErr error
+	s.Dispatch(func() {
+		cli := s.getClient()
+		if cli == nil {
+			return
+		}
+		var res ctl.TasksResult
+		if err := cli.DoJSON(ctl.CmdTasks+" clear", &res); err != nil {
+			s.setErrData(err)
+			rpcErr = err
+			return
+		}
+		s.mu.Lock()
+		s.Tasks = res
+		s.mu.Unlock()
+	}, func() {
+		s.bump()
+	})
+	return rpcErr
+}

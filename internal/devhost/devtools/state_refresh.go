@@ -49,6 +49,9 @@ func (s *Store) refreshForTabData(tab TabID) (nextIdx int, updateIdx bool, err e
 		err = s.refreshL1Data()
 	case TabPerf:
 		nextIdx, updateIdx, err = s.refreshPerfData()
+		if s.PerfSubView != nil && s.PerfSubView.Peek() == "tasks" {
+			_ = s.refreshTasksData()
+		}
 	case TabControls:
 		if cerr := s.refreshControlsData(); cerr != nil && err == nil {
 			err = cerr
@@ -71,6 +74,9 @@ func (s *Store) refreshForTabData(tab TabID) (nextIdx int, updateIdx bool, err e
 		}
 		if lerr := s.refreshAuditLayoutData(); lerr != nil && err == nil {
 			err = lerr
+		}
+		if s.hasActiveTasksInNodes() {
+			_ = s.refreshTasksData()
 		}
 	}
 	s.mu.Lock()
@@ -135,6 +141,7 @@ func (s *Store) refreshAllData() (nextIdx int, updateIdx bool) {
 	_ = s.refreshL1Data()
 	_ = s.refreshAuditsData()
 	nextIdx, updateIdx, _ = s.refreshPerfData()
+	_ = s.refreshTasksData()
 	_ = s.refreshControlsData()
 	_ = s.refreshVaultData()
 	s.mu.Lock()
@@ -461,6 +468,50 @@ func (s *Store) refreshPerfData() (nextIdx int, updateIdx bool, err error) {
 	}
 	s.mu.Unlock()
 	return nextIdx, updateIdx, nil
+}
+
+func (s *Store) hasActiveTasksInNodes() bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	for i := range s.Nodes {
+		if s.Nodes[i].ActiveTasks > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// RefreshTasks pulls active/historical ui.Task goroutine telemetry on demand.
+func (s *Store) RefreshTasks() error {
+	var rpcErr error
+	s.Dispatch(func() {
+		rpcErr = s.refreshTasksData()
+	}, func() {
+		s.bump()
+	})
+	return rpcErr
+}
+
+// RefreshTasksSync synchronously pulls ui.Task telemetry.
+func (s *Store) RefreshTasksSync() error {
+	err := s.refreshTasksData()
+	s.bump()
+	return err
+}
+
+func (s *Store) refreshTasksData() error {
+	cli := s.getClient()
+	if cli == nil {
+		return nil
+	}
+	var res ctl.TasksResult
+	if err := cli.DoJSON(ctl.CmdTasks, &res); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	s.Tasks = res
+	s.mu.Unlock()
+	return nil
 }
 
 // RefreshControls pulls Env overrides, Motion clock, Overlay mask, explain-input, and tokens.
