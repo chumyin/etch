@@ -16,7 +16,7 @@ const modulePrefix = "github.com/ekesti/etch/"
 
 func TestSemanticTierImportDAG(t *testing.T) {
 	fset := token.NewFileSet()
-	for _, tier := range []string{"gfx", "rt", "ui", "kit", "sys", "native", "internal"} {
+	for _, tier := range []string{"gfx", "rt", "ui", "kit", "sys", "native", "internal", "examples"} {
 		err := filepath.WalkDir(tier, func(p string, d fs.DirEntry, walkErr error) error {
 			if walkErr != nil {
 				if d == nil && os.IsNotExist(walkErr) {
@@ -85,6 +85,10 @@ func TestSemanticTierImportDAG(t *testing.T) {
 					if hasPkgPrefix(relImp, "internal") || hasPkgPrefix(relImp, "rt/enginetest") || hasPkgPrefix(relImp, "ui/uitest") {
 						t.Errorf("%s (%s): kit tier must not import %s", p, relPkg, impPath)
 					}
+				case tier == "examples":
+					if hasPkgPrefix(relImp, "internal") || hasPkgPrefix(relImp, "native") || hasPkgPrefix(relImp, "rt/enginetest") || hasPkgPrefix(relImp, "ui/uitest") {
+						t.Errorf("%s (%s): examples must only import public APIs (not %s)", p, relPkg, impPath)
+					}
 				case tier == "internal" && hasPkgPrefix(relPkg, "internal/os"):
 					if hasPkgPrefix(relImp, "rt") || hasPkgPrefix(relImp, "ui") ||
 						hasPkgPrefix(relImp, "kit") || hasPkgPrefix(relImp, "native") {
@@ -123,10 +127,31 @@ func TestSemanticTierImportDAG(t *testing.T) {
 			}
 			return nil
 		})
-		if err != nil {
-			t.Fatalf("walk %s: %v", tier, err)
-		}
+			if err != nil {
+				t.Fatalf("walk %s: %v", tier, err)
+			}
 	}
+	// Also ensure example *_test.go files do not reach into internal/*, native/*, or rt/enginetest.
+	_ = filepath.WalkDir("examples", func(p string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil || (d != nil && d.IsDir()) || !strings.HasSuffix(p, "_test.go") {
+			return nil
+		}
+		file, err := parser.ParseFile(fset, p, nil, parser.ImportsOnly)
+		if err != nil {
+			t.Fatalf("parse imports %s: %v", p, err)
+		}
+		for _, imp := range file.Imports {
+			impPath := strings.Trim(imp.Path.Value, `"`)
+			if !strings.HasPrefix(impPath, modulePrefix) {
+				continue
+			}
+			relImp := strings.TrimPrefix(impPath, modulePrefix)
+			if hasPkgPrefix(relImp, "internal") || hasPkgPrefix(relImp, "native") || hasPkgPrefix(relImp, "rt/enginetest") {
+				t.Errorf("%s: example test must only import public APIs (not %s)", p, impPath)
+			}
+		}
+		return nil
+	})
 }
 
 func TestNoExportedInternalTypeLeaks(t *testing.T) {
@@ -225,10 +250,31 @@ func TestNoExportedInternalTypeLeaks(t *testing.T) {
 			}
 			return nil
 		})
-		if err != nil {
-			t.Fatalf("walk %s: %v", tier, err)
-		}
+			if err != nil {
+				t.Fatalf("walk %s: %v", tier, err)
+			}
 	}
+	// Also ensure example *_test.go files do not reach into internal/*, native/*, or rt/enginetest.
+	_ = filepath.WalkDir("examples", func(p string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil || (d != nil && d.IsDir()) || !strings.HasSuffix(p, "_test.go") {
+			return nil
+		}
+		file, err := parser.ParseFile(fset, p, nil, parser.ImportsOnly)
+		if err != nil {
+			t.Fatalf("parse imports %s: %v", p, err)
+		}
+		for _, imp := range file.Imports {
+			impPath := strings.Trim(imp.Path.Value, `"`)
+			if !strings.HasPrefix(impPath, modulePrefix) {
+				continue
+			}
+			relImp := strings.TrimPrefix(impPath, modulePrefix)
+			if hasPkgPrefix(relImp, "internal") || hasPkgPrefix(relImp, "native") || hasPkgPrefix(relImp, "rt/enginetest") {
+				t.Errorf("%s: example test must only import public APIs (not %s)", p, impPath)
+			}
+		}
+		return nil
+	})
 }
 
 func isAllowlistedInternalType(relPkg, typeName string) bool {

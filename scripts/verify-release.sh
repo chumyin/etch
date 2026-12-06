@@ -23,7 +23,7 @@ go test -count=1 -run="TestArenaSlabsZeroGCPointers|TestNodeStructSizes" ./ui
 
 echo "==> [4/5] Race-detector test suite"
 host_os="$(go env GOOS)"
-go test -count=1 -race . ./sys/... ./native/... ./gfx/... ./rt/... ./kit/... ./cmd/etch/... \
+go test -count=1 -race . ./sys/... ./native/... ./gfx/... ./rt/... ./kit/... ./examples/... ./cmd/etch/... \
   ./internal/os/driver/... ./internal/os/stub/... ./internal/os/mock/... "./internal/os/${host_os}/..." \
   ./internal/gpu/... ./internal/devhost/... ./ui/uitest/...
 
