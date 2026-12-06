@@ -225,13 +225,14 @@ func (a *Application) prepareQuitWith(reloading bool) bool {
 	if a.quitting {
 		return false
 	}
+	a.quitting = true
 	before := &QuitEvent{Reloading: reloading}
 	fire1(&a.onBeforeQuit, before)
 	if before.prevented {
+		a.quitting = false
 		fire(&a.onQuitCanceled)
 		return false
 	}
-	a.quitting = true
 	aborted := false
 	windowStates.deferSave++
 	withWindowsSnapshot(func(list []*Window) {

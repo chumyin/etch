@@ -212,5 +212,41 @@ func TestBuildBundleLinuxCreatesAppDir(t *testing.T) {
 			t.Fatalf(".desktop missing %s:\n%s", want, string(desktop))
 		}
 	}
+
+	// Reject unsupported --bundle TargetOS.
+	if _, err := Execute(Options{WorkDir: dir, Pkg: ".", Bundle: true, TargetOS: "plan9", TargetArch: "amd64", AppName: "Bad"}); err == nil {
+		t.Fatal("expected error for unsupported --bundle target OS")
+	}
+	// Reject path separators or control chars in AppName.
+	if _, err := Execute(Options{WorkDir: dir, Pkg: ".", Bundle: true, TargetOS: "linux", TargetArch: "amd64", AppName: "Bad/Name"}); err == nil {
+		t.Fatal("expected error for slash in AppName")
+	}
+
+	// Spaces in AppName + relative Icon + no-icon omission.
+	appDirSp, err := Execute(Options{
+		WorkDir:    dir,
+		Pkg:        ".",
+		Bundle:     true,
+		TargetOS:   "linux",
+		TargetArch: "amd64",
+		AppName:    "My Demo App",
+	})
+	if err != nil {
+		t.Fatalf("Execute linux --bundle with space name failed: %v", err)
+	}
+	deskSp, err := os.ReadFile(filepath.Join(appDirSp, "My Demo App.desktop"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(deskSp), `Exec="My Demo App" %U`) || strings.Contains(string(deskSp), "\nIcon=") {
+		t.Fatalf("unexpected desktop entry for space-named iconless bundle:\n%s", string(deskSp))
+	}
+	appRun, err := os.ReadFile(filepath.Join(appDirSp, "AppRun"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(appRun), `'My Demo App'`) {
+		t.Fatalf("expected quoted binary name in AppRun:\n%s", string(appRun))
+	}
 }
 

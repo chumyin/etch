@@ -5,7 +5,6 @@ import (
 	"encoding/binary"
 	"fmt"
 	"os"
-	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -91,9 +90,20 @@ func writeWindowsSyso(pkgDir, targetArch, name, bundleID, version, iconPath stri
 	})
 
 	coffBytes := buildCOFFRsrc(machine, relocType, groups)
-	sysoPath := filepath.Join(pkgDir, fmt.Sprintf("rsrc_etch_windows_%s.syso", targetArch))
-	if err := os.WriteFile(sysoPath, coffBytes, 0o644); err != nil {
+	f, err := os.CreateTemp(pkgDir, fmt.Sprintf("rsrc_etch_*_windows_%s.syso", targetArch))
+	if err != nil {
 		return "", err
+	}
+	sysoPath := f.Name()
+	_, writeErr := f.Write(coffBytes)
+	closeErr := f.Close()
+	if writeErr != nil {
+		_ = os.Remove(sysoPath)
+		return "", writeErr
+	}
+	if closeErr != nil {
+		_ = os.Remove(sysoPath)
+		return "", closeErr
 	}
 	return sysoPath, nil
 }

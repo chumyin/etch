@@ -28,16 +28,12 @@ func buildLinuxAppDir(opts Options, name, ldflags string) (string, error) {
 		return "", err
 	}
 
-	appRun := fmt.Sprintf("#!/bin/sh\nHERE=\"$(dirname \"$(readlink -f \"$0\")\")\"\nexec \"$HERE/usr/bin/%s\" \"$@\"\n", name)
+	appRun := fmt.Sprintf("#!/bin/sh\nHERE=\"$(dirname \"$(readlink -f \"$0\")\")\"\nAPP_BIN=\"$HERE/usr/bin/\"%s\nexec \"$APP_BIN\" \"$@\"\n", posixSingleQuote(name))
 	if err := os.WriteFile(filepath.Join(bundleDir, "AppRun"), []byte(appRun), 0o755); err != nil {
 		return "", err
 	}
 
-	desktop := buildLinuxDesktopFile(name, opts.BundleID, opts.URLSchemes)
-	if err := os.WriteFile(filepath.Join(bundleDir, name+".desktop"), []byte(desktop), 0o644); err != nil {
-		return "", err
-	}
-
+	var iconExt string
 	if opts.Icon != "" {
 		ext := strings.ToLower(filepath.Ext(opts.Icon))
 		var iconSubDir string
@@ -47,9 +43,9 @@ func buildLinuxAppDir(opts Options, name, ldflags string) (string, error) {
 		case ".png":
 			iconSubDir = filepath.Join(bundleDir, "usr", "share", "icons", "hicolor", "256x256", "apps")
 		default:
-			ext = ".png"
-			iconSubDir = filepath.Join(bundleDir, "usr", "share", "icons", "hicolor", "256x256", "apps")
+			return "", fmt.Errorf("linux AppDir icon %q must be .svg or .png", opts.Icon)
 		}
+		iconExt = ext
 		if err := os.MkdirAll(iconSubDir, 0o755); err != nil {
 			return "", err
 		}
@@ -61,16 +57,45 @@ func buildLinuxAppDir(opts Options, name, ldflags string) (string, error) {
 		}
 	}
 
+	desktop := buildLinuxDesktopFile(name, opts.BundleID, iconExt != "", opts.URLSchemes)
+	if err := os.WriteFile(filepath.Join(bundleDir, name+".desktop"), []byte(desktop), 0o644); err != nil {
+		return "", err
+	}
+
 	return bundleDir, nil
 }
 
-func buildLinuxDesktopFile(name, bundleID string, schemes []string) string {
+func posixSingleQuote(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", "'\\''") + "'"
+}
+
+func desktopExecArg(s string) string {
+	const reserved = " \t\n\"'\\><~|&;$*?(#)`"
+	if !strings.ContainsAny(s, reserved) {
+		return s
+	}
+	var b strings.Builder
+	b.WriteByte('"')
+	for _, r := range s {
+		switch r {
+		case '"', '\\', '$', '`':
+			b.WriteByte('\\')
+		}
+		b.WriteRune(r)
+	}
+	b.WriteByte('"')
+	return b.String()
+}
+
+func buildLinuxDesktopFile(name, bundleID string, hasIcon bool, schemes []string) string {
 	var b strings.Builder
 	b.WriteString("[Desktop Entry]\n")
 	b.WriteString("Type=Application\n")
 	fmt.Fprintf(&b, "Name=%s\n", name)
-	fmt.Fprintf(&b, "Exec=%s %%U\n", name)
-	fmt.Fprintf(&b, "Icon=%s\n", name)
+	fmt.Fprintf(&b, "Exec=%s %%U\n", desktopExecArg(name))
+	if hasIcon {
+		fmt.Fprintf(&b, "Icon=%s\n", name)
+	}
 	if bundleID != "" {
 		fmt.Fprintf(&b, "StartupWMClass=%s\n", bundleID)
 	}

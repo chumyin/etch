@@ -634,8 +634,11 @@ func (b *Backend) Capabilities() driver.Capability {
 	caps := driver.CapClipboardWatch | driver.CapTrash | driver.CapLoginItem
 	if b.bus != nil {
 		if _, err := b.bus.Session(); err == nil {
-			caps |= driver.CapTray | driver.CapGlobalShortcut | driver.CapSecrets
+			caps |= driver.CapTray | driver.CapSecrets
 		}
+	}
+	if b.portal != nil && b.portal.Version(xdg.GlobalShortcutsPortalIface) > 0 {
+		caps |= driver.CapGlobalShortcut
 	}
 	return caps
 }

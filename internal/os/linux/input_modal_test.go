@@ -63,4 +63,14 @@ func TestModalChildWindowBlocksParentInput(t *testing.T) {
 	if b.modalBlocksWindow(parent) || !b.canDeliverInput(parent) {
 		t.Fatal("closing modal child failed to unblock parent")
 	}
+
+	// Cyclic parent pointers must terminate cleanly without hanging.
+	cycA := &window{h: &testWindowHandler{}, visible: true}
+	cycB := &window{h: &testWindowHandler{}, visible: true, opts: &driver.WindowOptions{Modal: true, Parent: cycA}}
+	cycA.opts = &driver.WindowOptions{Modal: true, Parent: cycB}
+	b.windows[5] = cycA
+	b.windows[6] = cycB
+	if b.modalBlocksWindow(other) {
+		t.Fatal("cyclic modal pair unexpectedly blocked unrelated window")
+	}
 }

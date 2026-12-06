@@ -13,7 +13,7 @@ func (b *Backend) modalBlocksWindow(w *window) bool {
 		if ch == nil || ch == w || ch.closed || !ch.visible || ch.opts == nil || !ch.opts.Modal {
 			continue
 		}
-		for p := ch.parentWindow(); p != nil; p = p.parentWindow() {
+		for steps, p := 0, ch.parentWindow(); p != nil && steps < len(b.windows); steps, p = steps+1, p.parentWindow() {
 			if p == w {
 				return true
 			}
@@ -23,7 +23,7 @@ func (b *Backend) modalBlocksWindow(w *window) bool {
 }
 
 func (b *Backend) modalBlocksChrome(cs chromeSurface) bool {
-	if b.activeModal == nil || cs == nil || cs == b.activeModal {
+	if cs == nil || (b.activeModal != nil && cs == b.activeModal) {
 		return false
 	}
 	switch t := cs.(type) {

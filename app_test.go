@@ -302,3 +302,29 @@ func TestQuitEventReloadingFlag(t *testing.T) {
 		t.Fatalf("App.quitForReload Reloading = false, want true")
 	}
 }
+
+func TestPrepareQuitWithReentrantGuardAndCancelReset(t *testing.T) {
+	calls := 0
+	var reentered bool
+	off := App.OnBeforeQuit(func(e *QuitEvent) {
+		calls++
+		// Reentrant prepareQuitWith during OnBeforeQuit must be ignored.
+		reentered = App.prepareQuitWith(true)
+		e.PreventDefault()
+	})
+	defer off()
+
+	if onMainValue(func() bool { return App.prepareQuitWith(false) }) {
+		t.Fatal("expected prepareQuitWith to return false when prevented")
+	}
+	if calls != 1 || reentered {
+		t.Fatalf("expected 1 OnBeforeQuit call and reentered=false, got calls=%d reentered=%v", calls, reentered)
+	}
+	// After PreventDefault(), a.quitting must be reset so a later quit fires again cleanly.
+	if onMainValue(func() bool { return App.prepareQuitWith(true) }) {
+		t.Fatal("expected second prepareQuitWith to return false when prevented")
+	}
+	if calls != 2 {
+		t.Fatalf("expected second prepareQuitWith after cancel to fire OnBeforeQuit (calls=%d)", calls)
+	}
+}

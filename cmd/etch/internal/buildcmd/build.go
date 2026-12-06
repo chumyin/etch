@@ -134,6 +134,12 @@ func Execute(opts Options) (string, error) {
 	opts.TargetOS = goos
 	opts.TargetArch = goarch
 	name := inferAppName(opts)
+	if err := validateBundleName(name); err != nil {
+		return "", err
+	}
+	if opts.Icon != "" && !filepath.IsAbs(opts.Icon) {
+		opts.Icon = filepath.Join(opts.WorkDir, opts.Icon)
+	}
 
 	ldflags := opts.LDFlags
 	if opts.Strip {
@@ -152,6 +158,8 @@ func Execute(opts Options) (string, error) {
 			return buildWindowsBundle(opts, name, ldflags)
 		case "linux":
 			return buildLinuxAppDir(opts, name, ldflags)
+		default:
+			return "", fmt.Errorf("etch build --bundle: unsupported target OS %q (supported: darwin, windows, linux)", goos)
 		}
 	}
 
@@ -231,14 +239,17 @@ func buildWindowsBundle(opts Options, name, ldflags string) (string, error) {
 		}
 	}
 
-	pkgDir := opts.WorkDir
-	if opts.Pkg != "" && opts.Pkg != "." {
-		cand := opts.Pkg
-		if !filepath.IsAbs(cand) {
-			cand = filepath.Join(opts.WorkDir, cand)
-		}
-		if st, err := os.Stat(cand); err == nil && st.IsDir() {
-			pkgDir = cand
+	pkgDir, err := resolvePackageDir(opts.WorkDir, opts.Pkg, opts.Tags, opts.TargetOS, opts.TargetArch)
+	if err != nil {
+		pkgDir = opts.WorkDir
+		if opts.Pkg != "" && opts.Pkg != "." {
+			cand := opts.Pkg
+			if !filepath.IsAbs(cand) {
+				cand = filepath.Join(opts.WorkDir, cand)
+			}
+			if st, serr := os.Stat(cand); serr == nil && st.IsDir() {
+				pkgDir = cand
+			}
 		}
 	}
 	sysoPath, err := writeWindowsSyso(pkgDir, opts.TargetArch, name, opts.BundleID, opts.Version, opts.Icon)
@@ -279,6 +290,41 @@ func runGoBuild(workDir, pkg, outPath, tags, ldflags, targetOS, targetArch strin
 		return fmt.Errorf("go build failed: %w\n%s", err, strings.TrimSpace(string(out)))
 	}
 	return nil
+}
+
+func validateBundleName(name string) error {
+	if strings.TrimSpace(name) == "" {
+		return fmt.Errorf("etch build: bundle name must not be empty")
+	}
+	for _, r := range name {
+		if r == '/' || r == '\\' || r < 0x20 || r == 0x7f {
+			return fmt.Errorf("etch build: invalid bundle name %q", name)
+		}
+	}
+	return nil
+}
+
+func resolvePackageDir(workDir, pkg, tags, targetOS, targetArch string) (string, error) {
+	if pkg == "" {
+		pkg = "."
+	}
+	args := []string{"list"}
+	if tags != "" {
+		args = append(args, "-tags", tags)
+	}
+	args = append(args, "-f", "{{.Dir}}", pkg)
+	cmd := exec.Command("go", args...)
+	cmd.Dir = workDir
+	cmd.Env = append(os.Environ(), "GOOS="+targetOS, "GOARCH="+targetArch)
+	out, err := cmd.Output()
+	if err != nil {
+		return "", err
+	}
+	dir := strings.TrimSpace(string(out))
+	if dir == "" {
+		return "", fmt.Errorf("empty package dir for %q", pkg)
+	}
+	return dir, nil
 }
 
 func buildInfoPlist(name, bundleID, version, iconFile string, schemes []string) string {
