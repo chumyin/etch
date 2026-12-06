@@ -48,61 +48,67 @@ type PanOpts struct {
 }
 
 type panGestureState struct {
-	opts       PanOpts
-	down       bool
-	dragging   bool
-	startX     float32
-	startY     float32
-	lastX      float32
-	lastY      float32
-	lastTS     time.Duration
-	velX       float32
-	velY       float32
-	activeBool *State[bool]
+	opts     PanOpts
+	down     bool
+	dragging bool
+	startX   float32
+	startY   float32
+	lastX    float32
+	lastY    float32
+	lastTS   time.Duration
+	velX     float32
+	velY     float32
+	idleCur  input.Cursor
+	dragCur  input.Cursor
 }
 
 // OnPan attaches a continuous pointer-capture pan/drag gesture to h with slop threshold,
-// incremental & total deltas, smoothed release velocity, and tap fallback OnClick.
+// incremental & total deltas, smoothed release velocity, and tap fallback OnClick without
+// clobbering existing keyboard/wheel handlers on h or rebuilding UI scopes when dragging starts.
 func (h Handle) OnPan(opts PanOpts) Handle {
 	if h.id == 0 || h.c == nil || h.c.v == nil {
 		return h
 	}
-	st := Use(h.c, func() *panGestureState {
-		return &panGestureState{
-			activeBool: NewState(false),
-		}
+	st := Use(h.c.KeyU64(uint64(h.Key())), func() *panGestureState {
+		return &panGestureState{}
 	})
 	st.opts = opts
 
+	idleCur := opts.Cursor
+	if idleCur == 0 {
+		idleCur = input.CursorGrab
+	}
+	dragCur := opts.DragCursor
+	if dragCur == 0 {
+		dragCur = input.CursorGrabbing
+	}
+	st.idleCur = idleCur
+	st.dragCur = dragCur
+
+	v := h.c.v
 	if opts.Disabled {
 		if st.down || st.dragging {
 			st.down = false
 			st.dragging = false
-			st.activeBool.Set(false)
 		}
 	} else {
-		cur := opts.Cursor
-		if cur == 0 {
-			cur = input.CursorGrab
-		}
-		if st.activeBool.Get(h.c) {
-			dragCur := opts.DragCursor
-			if dragCur == 0 {
-				dragCur = input.CursorGrabbing
-			}
+		cur := idleCur
+		if st.dragging {
 			cur = dragCur
 		}
 		h = h.Cursor(cur)
 	}
 
-	return h.Input(Input{
-		Opaque: true,
-		OnPointerHover: func(entered bool, _ *InputEvent) {
-			if !st.opts.Disabled && st.opts.OnHover != nil {
-				st.opts.OnHover(entered)
-			}
-		},
-		OnPointerDown: func(ev *InputEvent) {
+	in := v.allocNodeInteract(h.id)
+	in.opaque = true
+	in.hasInput = true
+	in.input.Opaque = true
+	in.input.OnPointerHover = func(entered bool, _ *InputEvent) {
+		if !st.opts.Disabled && st.opts.OnHover != nil {
+			st.opts.OnHover(entered)
+		}
+	}
+	in.input.OnPointerDown = func(ev *InputEvent) {
 			o := st.opts
 			if o.Disabled || ev == nil || ev.Button != o.Button {
 				return
@@ -118,8 +124,8 @@ func (h Handle) OnPan(opts PanOpts) Handle {
 			st.velX = 0
 			st.velY = 0
 			ev.StopPropagation()
-		},
-		OnPointerMove: func(ev *InputEvent) {
+	}
+	in.input.OnPointerMove = func(ev *InputEvent) {
 			o := st.opts
 			if !st.down || ev == nil {
 				return
@@ -128,7 +134,12 @@ func (h Handle) OnPan(opts PanOpts) Handle {
 				st.down = false
 				if st.dragging {
 					st.dragging = false
-					st.activeBool.Set(false)
+					if ev.v != nil {
+						ev.v.setNodeCursor(ev.currentID, st.idleCur)
+						if ev.v.surf != nil {
+							ev.v.surf.SetCursor(st.idleCur)
+						}
+					}
 					if o.OnPan != nil {
 						o.OnPan(&PanEvent{
 							Phase:     PanCancel,
@@ -180,7 +191,12 @@ func (h Handle) OnPan(opts PanOpts) Handle {
 					return
 				}
 				st.dragging = true
-				st.activeBool.Set(true)
+				if ev.v != nil && !st.opts.Disabled {
+					ev.v.setNodeCursor(ev.currentID, st.dragCur)
+					if ev.v.surf != nil {
+						ev.v.surf.SetCursor(st.dragCur)
+					}
+				}
 				if o.OnPan != nil {
 					o.OnPan(&PanEvent{
 						Phase:     PanStart,
@@ -219,76 +235,87 @@ func (h Handle) OnPan(opts PanOpts) Handle {
 				})
 			}
 			ev.StopPropagation()
-		},
-		OnPointerUp: func(ev *InputEvent) {
-			o := st.opts
-			if !st.down || ev == nil || ev.Button != o.Button {
-				return
+	}
+	in.input.OnPointerUp = func(ev *InputEvent) {
+		o := st.opts
+		if !st.down || ev == nil || ev.Button != o.Button {
+			return
+		}
+		ev.ReleaseCapture()
+		wasDragging := st.dragging
+		st.down = false
+		st.dragging = false
+		if ev.v != nil && !o.Disabled {
+			ev.v.setNodeCursor(ev.currentID, st.idleCur)
+			if ev.v.surf != nil {
+				ev.v.surf.SetCursor(st.idleCur)
 			}
-			ev.ReleaseCapture()
-			wasDragging := st.dragging
-			st.down = false
-			st.dragging = false
-			st.activeBool.Set(false)
-			if wasDragging {
-				if o.OnPan != nil {
-					o.OnPan(&PanEvent{
-						Phase:     PanEnd,
-						WindowX:   ev.WindowX,
-						WindowY:   ev.WindowY,
-						StartX:    st.startX,
-						StartY:    st.startY,
-						DX:        ev.WindowX - st.startX,
-						DY:        ev.WindowY - st.startY,
-						StepX:     ev.WindowX - st.lastX,
-						StepY:     ev.WindowY - st.lastY,
-						VelX:      st.velX,
-						VelY:      st.velY,
-						Button:    ev.Button,
-						Mods:      ev.Mods,
-						Timestamp: ev.Timestamp,
-					})
-				}
-			} else if !o.Disabled && o.OnClick != nil {
-				o.OnClick(ev)
-			}
-			ev.StopPropagation()
-		},
-		OnPointerCancel: func(ev *InputEvent) {
-			o := st.opts
-			if !st.down {
-				return
-			}
-			if ev != nil {
-				ev.ReleaseCapture()
-			}
-			wasDragging := st.dragging
-			st.down = false
-			st.dragging = false
-			st.activeBool.Set(false)
-			if wasDragging && o.OnPan != nil {
-				var wx, wy float32
-				var mods input.Modifiers
-				var ts time.Duration
-				var btn int
-				if ev != nil {
-					wx, wy, mods, ts, btn = ev.WindowX, ev.WindowY, ev.Mods, ev.Timestamp, ev.Button
-				}
+		}
+		if wasDragging {
+			if o.OnPan != nil {
 				o.OnPan(&PanEvent{
-					Phase:     PanCancel,
-					WindowX:   wx,
-					WindowY:   wy,
+					Phase:     PanEnd,
+					WindowX:   ev.WindowX,
+					WindowY:   ev.WindowY,
 					StartX:    st.startX,
 					StartY:    st.startY,
-					DX:        wx - st.startX,
-					DY:        wy - st.startY,
+					DX:        ev.WindowX - st.startX,
+					DY:        ev.WindowY - st.startY,
+					StepX:     ev.WindowX - st.lastX,
+					StepY:     ev.WindowY - st.lastY,
 					VelX:      st.velX,
 					VelY:      st.velY,
-					Button:    btn,
-					Mods:      mods,
-					Timestamp: ts,
+					Button:    ev.Button,
+					Mods:      ev.Mods,
+					Timestamp: ev.Timestamp,
 				})
 			}
-		},
-	})
+		} else if !o.Disabled && o.OnClick != nil {
+			o.OnClick(ev)
+		}
+		ev.StopPropagation()
+	}
+	in.input.OnPointerCancel = func(ev *InputEvent) {
+		o := st.opts
+		if !st.down {
+			return
+		}
+		if ev != nil {
+			ev.ReleaseCapture()
+		}
+		wasDragging := st.dragging
+		st.down = false
+		st.dragging = false
+		if ev != nil && ev.v != nil && !o.Disabled {
+			ev.v.setNodeCursor(ev.currentID, st.idleCur)
+			if ev.v.surf != nil {
+				ev.v.surf.SetCursor(st.idleCur)
+			}
+		}
+		if wasDragging && o.OnPan != nil {
+			var wx, wy float32
+			var mods input.Modifiers
+			var ts time.Duration
+			var btn int
+			if ev != nil {
+				wx, wy, mods, ts, btn = ev.WindowX, ev.WindowY, ev.Mods, ev.Timestamp, ev.Button
+			}
+			o.OnPan(&PanEvent{
+				Phase:     PanCancel,
+				WindowX:   wx,
+				WindowY:   wy,
+				StartX:    st.startX,
+				StartY:    st.startY,
+				DX:        wx - st.startX,
+				DY:        wy - st.startY,
+				VelX:      st.velX,
+				VelY:      st.velY,
+				Button:    btn,
+				Mods:      mods,
+				Timestamp: ts,
+			})
+		}
+	}
+	in.syncDerivedFlags(v)
+	return h
 }

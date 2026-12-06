@@ -212,6 +212,46 @@ func (m *Manager) SetSpringTarget(id TrackID, target float32, spec *SpringSpec, 
 	return true
 }
 
+// SetSpringVelocity updates the velocity of an existing spring track without
+// resetting its target or start position, waking it if outside rest tolerances.
+func (m *Manager) SetSpringVelocity(id TrackID, velocity float32) bool {
+	if m == nil || id.Kind != TrackSpring || int(id.Slot) >= len(m.springs) {
+		return false
+	}
+	s := &m.springs[id.Slot]
+	if !s.alive || s.gen != id.Gen {
+		return false
+	}
+	vel := sanitizeFloat64(float64(velocity))
+	if vel == s.velocity {
+		return true
+	}
+	s.velocity = vel
+	wasActive := s.active
+	s.active = !s.spec.Instant && !m.reducedMotion && (math.Abs(s.target-s.value) > s.spec.SettleEps || math.Abs(s.velocity) > s.spec.VelocityEps)
+	if s.active != wasActive {
+		if s.active {
+			m.activeCount++
+		} else {
+			m.activeCount--
+		}
+	}
+	m.mutateSeq++
+	if !s.active {
+		if s.value != s.target {
+			m.snapSeq++
+		}
+		s.value = s.target
+		s.velocity = 0
+		if s.onSettle != nil {
+			fn := s.onSettle
+			s.onSettle = nil
+			m.pending = append(m.pending, settleTask{fn: fn})
+		}
+	}
+	return true
+}
+
 // SetSpringValue snaps a spring immediately to value with zero velocity.
 func (m *Manager) SetSpringValue(id TrackID, value float32) bool {
 	if m == nil || id.Kind != TrackSpring || int(id.Slot) >= len(m.springs) {

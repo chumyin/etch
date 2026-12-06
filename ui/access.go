@@ -71,6 +71,7 @@ type nodeAccess struct {
 	provider         AccessProvider
 	hasProvider      bool
 	extraDescribedBy []NodeKey
+	extraTestID      string
 }
 
 func (v *View) allocNodeAccess(id NodeID) *nodeAccess {
@@ -115,8 +116,17 @@ func (v *View) freeNodeAccess(in *nodeInteract) {
 
 func (v *View) setNodeAccess(id NodeID, a Access) {
 	na := v.allocNodeAccess(id)
+	if a.TestID == "" && na.extraTestID != "" {
+		a.TestID = na.extraTestID
+	}
 	na.access = a
 	na.hasAccess = true
+}
+
+func (v *View) setNodeTestID(id NodeID, testID string) {
+	na := v.allocNodeAccess(id)
+	na.extraTestID = testID
+	na.access.TestID = testID
 }
 
 func (v *View) addNodeAccessDescribedBy(id NodeID, keys []NodeKey) {
@@ -319,7 +329,8 @@ func (v *View) appendAccessSubtree(id NodeID, parentAXID uint64, depth int, gen 
 	hasFocusConfig := in != nil && (in.focusable || (in.hasFocus && in.focus.Disabled))
 	hasClick := in != nil && (in.onClick != nil || in.input.OnClick != nil)
 	hasTextInput := in != nil && in.hasTextInput
-	emit := hasExplicit || hasProvider || hasFocusConfig || hasClick || hasTextInput || hasText
+	hasTestID := na != nil && na.access.TestID != ""
+	emit := hasExplicit || hasProvider || hasFocusConfig || hasClick || hasTextInput || hasText || hasTestID
 
 	wx := ox + n.rect[0]
 	wy := oy + n.rect[1]
@@ -379,6 +390,9 @@ func (v *View) appendAccessSubtree(id NodeID, parentAXID uint64, depth int, gen 
 		} else if na != nil && len(na.extraDescribedBy) > 0 {
 			v.accessDescribedBuf = v.resolveAccessKeys(na.extraDescribedBy, v.accessDescribedBuf)
 			an.DescribedBy = v.accessDescribedBuf
+		}
+		if an.TestID == "" && na != nil {
+			an.TestID = na.access.TestID
 		}
 		if hasText && !hasExplicit {
 			an.Role = input.RoleText

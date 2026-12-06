@@ -396,7 +396,7 @@ func (v *View) matchSharedSlot(key uint64, mot *motion.Manager) {
 		ct := &v.coldTransitions[v.coldLayouts[n.coldLayout].transIdx]
 		if ct.flags&transFlagHasPrev == 0 {
 			newID = id
-		} else if srcID == 0 {
+		} else if srcID == 0 && ct.flags&transFlagExiting == 0 && !v.isNodeInExitingPresence(id) {
 			srcID = id
 		}
 	}

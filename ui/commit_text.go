@@ -151,6 +151,16 @@ func (v *View) syncTextNode(id NodeID, layer scene.LayerID, ox, oy float32, sctx
 		v.removeDeferredText(n.coldText)
 	}
 	v.updateTextVisibleWindowAt(n.coldText, ct, sctx.scrollNode, scrollRelX, scrollRelY, scrollW, scrollH, sctx.invalid, false)
+	if ex != nil {
+		if ex.hasSel {
+			ct.block.SetSelParam(ex.selParam)
+			ct.block.SetSelection(int(ex.selStart), int(ex.selEnd), int(ex.selEnd), false)
+			ex.selApplied = true
+		} else if ex.selApplied {
+			ct.block.SetSelection(0, 0, 0, false)
+			ex.selApplied = false
+		}
+	}
 	ct.block.Sync()
 }
 
@@ -192,6 +202,11 @@ func (v *View) materializeTextBlock(id NodeID, ct *coldText, layer scene.LayerID
 		}
 		if len(ex.decs) > 0 {
 			ct.block.SetDecorations(ex.decs)
+		}
+		if ex.hasSel {
+			ct.block.SetSelParam(ex.selParam)
+			ct.block.SetSelection(int(ex.selStart), int(ex.selEnd), int(ex.selEnd), false)
+			ex.selApplied = true
 		}
 	}
 	ct.lastFgParam = fgParam

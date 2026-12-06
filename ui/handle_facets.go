@@ -122,11 +122,56 @@ func (h Handle) Apply(s Style) Handle {
 	if m&styleOrigin != 0 {
 		h = h.TransformOrigin(s.originX, s.originY)
 	}
+	if m&styleTranslateX != 0 && m&styleTranslateY != 0 {
+		h = h.Translate(s.tx, s.ty)
+	} else {
+		if m&styleTranslateX != 0 {
+			h = h.TranslateX(s.tx)
+		}
+		if m&styleTranslateY != 0 {
+			h = h.TranslateY(s.ty)
+		}
+	}
+	if m&styleScaleX != 0 && m&styleScaleY != 0 {
+		h = h.ScaleXY(s.sx, s.sy)
+	}
+	if m&styleRotate != 0 {
+		h = h.Rotate(s.rot)
+	}
+	if m&styleHitSlop != 0 {
+		h = h.HitSlop(s.hitSlop)
+	}
+	if m&styleOpaque != 0 {
+		h = h.Opaque()
+	}
+	if m&stylePassThrough != 0 {
+		h = h.PassThrough()
+	}
 	if m&styleCursor != 0 {
 		h = h.Cursor(s.cursor)
 	}
 	if m&styleZOrder != 0 {
 		h = h.ZOrder(s.zOrder)
+	}
+	if m&styleGroup != 0 {
+		h = h.Group()
+	}
+	if m&styleInteractive != 0 && s.inter != nil {
+		if s.inter.hasHover {
+			h = h.Hover(s.inter.hover)
+		}
+		if s.inter.hasPress {
+			h = h.Press(s.inter.press)
+		}
+		if s.inter.hasFocus {
+			h = h.Focus(s.inter.focus)
+		}
+		if s.inter.hasDisabled {
+			h = h.DisabledStyle(s.inter.disabled)
+		}
+		if s.inter.hasTransition {
+			h = h.LookTransition(s.inter.lookSpecs...)
+		}
 	}
 	return h
 }
@@ -809,6 +854,15 @@ func (h Handle) AccessLabel(role input.AccessRole, label string) Handle {
 func (h Handle) AddDescribedBy(keys ...NodeKey) Handle {
 	if h.id != 0 && len(keys) > 0 {
 		h.c.v.addNodeAccessDescribedBy(h.id, keys)
+	}
+	return h
+}
+
+// TestID sets the semantic TestID on this node without overwriting existing
+// accessibility role, label, or action metadata.
+func (h Handle) TestID(id string) Handle {
+	if h.id != 0 {
+		h.c.v.setNodeTestID(h.id, id)
 	}
 	return h
 }

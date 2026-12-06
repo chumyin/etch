@@ -123,6 +123,11 @@ func Text(c *Ctx, s string, style TextStyle) Handle {
 	if ct.str != s {
 		ct.str = s
 		ct.invalidate()
+		if ex := v.coldTextExtraOf(ct); ex != nil && ex.hasSel {
+			ex.hasSel = false
+			ex.selStart = 0
+			ex.selEnd = 0
+		}
 	}
 	if v.setColdTextStyle(ct, style) {
 		ct.invalidate()

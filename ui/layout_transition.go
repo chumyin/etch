@@ -2,6 +2,7 @@ package ui
 
 import (
 	"math"
+	"sync/atomic"
 
 	"github.com/ekesti/etch/rt/motion"
 	"github.com/ekesti/etch/sys/input"
@@ -24,9 +25,29 @@ const (
 	SharedPosition
 )
 
+// Namespace isolates SharedIn / SharedIntIn matched-geometry keys so sibling
+// reusable components never collide on string or integer IDs.
+type Namespace struct {
+	id uint64
+}
+
+var nextSharedNamespaceID atomic.Uint64
+
+// UseNamespace allocates and pins a unique Namespace for matched-geometry transitions
+// in the current scope.
+func UseNamespace(c *Ctx) Namespace {
+	if c == nil || c.v == nil {
+		return Namespace{id: nextSharedNamespaceID.Add(1)}
+	}
+	return Use(c, func() Namespace {
+		return Namespace{id: nextSharedNamespaceID.Add(1)}
+	})
+}
+
 // SharedOpts configures a cross-tree shared-element transition attached via
-// Handle.Shared or Handle.SharedInt. Zero values use ergonomic defaults.
+// Handle.Shared, Handle.SharedIn, Handle.SharedInt, or Handle.SharedIntIn. Zero values use ergonomic defaults.
 type SharedOpts struct {
+	Namespace Namespace
 	Spring    motion.SpringSpec
 	Mode      SharedMode
 	Crossfade bool
@@ -78,8 +99,17 @@ func (h Handle) LayoutTransitionOpts(opts LayoutTransitionOpts) Handle {
 // identifier. Switching tabs or opening a detail hero carrying the same id
 // morphs smoothly from the outgoing/source geometry using a lazy GPU layer.
 func (h Handle) Shared(id string, opts ...SharedOpts) Handle {
+	var ns Namespace
+	if len(opts) > 0 {
+		ns = opts[0].Namespace
+	}
+	return h.SharedIn(ns, id, opts...)
+}
+
+// SharedIn registers a cross-tree shared-element transition scoped to Namespace ns.
+func (h Handle) SharedIn(ns Namespace, id string, opts ...SharedOpts) Handle {
 	if h.id != 0 {
-		h.c.v.setNodeShared(h.id, hashSharedStringKey(id), opts...)
+		h.c.v.setNodeShared(h.id, hashSharedStringKeyIn(ns.id, id), opts...)
 	}
 	return h
 }
@@ -87,19 +117,28 @@ func (h Handle) Shared(id string, opts ...SharedOpts) Handle {
 // SharedInt registers a cross-tree shared-element transition under an integer
 // identifier without string key formatting allocations.
 func (h Handle) SharedInt(id int, opts ...SharedOpts) Handle {
+	var ns Namespace
+	if len(opts) > 0 {
+		ns = opts[0].Namespace
+	}
+	return h.SharedIntIn(ns, id, opts...)
+}
+
+// SharedIntIn registers an integer-keyed shared-element transition scoped to Namespace ns.
+func (h Handle) SharedIntIn(ns Namespace, id int, opts ...SharedOpts) Handle {
 	if h.id != 0 {
-		h.c.v.setNodeShared(h.id, hashSharedIntKey(id), opts...)
+		h.c.v.setNodeShared(h.id, hashSharedIntKeyIn(ns.id, id), opts...)
 	}
 	return h
 }
 
-func hashSharedStringKey(id string) uint64 {
+func hashSharedStringKeyIn(nsID uint64, id string) uint64 {
 	const (
 		offset64 = uint64(14695981039346656037)
 		prime64  = uint64(1099511628211)
 		tag      = uint64(0x53485253) // "SHRS"
 	)
-	h := offset64 ^ tag
+	h := (offset64 ^ tag ^ nsID) * prime64
 	for i := 0; i < len(id); i++ {
 		h ^= uint64(id[i])
 		h *= prime64
@@ -110,8 +149,8 @@ func hashSharedStringKey(id string) uint64 {
 	return h
 }
 
-func hashSharedIntKey(id int) uint64 {
-	x := uint64(id) ^ 0x534852499e3779b9 // "SHRI" + golden ratio
+func hashSharedIntKeyIn(nsID uint64, id int) uint64 {
+	x := uint64(id) ^ nsID ^ 0x534852499e3779b9 // "SHRI" + golden ratio
 	x = (x ^ (x >> 30)) * 0xbf58476d1ce4e5b9
 	x = (x ^ (x >> 27)) * 0x94d049bb133111eb
 	x ^= x >> 31
@@ -173,16 +212,21 @@ func (v *View) setNodeShared(id NodeID, key uint64, opts ...SharedOpts) {
 		v.detachNodeFromSharedSlot(id, ct.sharedKey)
 		ct.flags &^= transFlagHasPrev
 	}
+	hasLayout := ct.flags&transFlagLayout != 0
 	ct.sharedKey = key
 	ct.flags |= transFlagShared
 	ct.flags &^= transFlagNoPromote | transFlagCrossfade
-	ct.mode = SharedAuto
 	ct.velX = 0
 	ct.velY = 0
-	ct.spec = resolveTransitionSpringSpec()
+	if !hasLayout {
+		ct.mode = SharedAuto
+		ct.spec = resolveTransitionSpringSpec()
+	}
 	if len(opts) > 0 {
 		o := opts[0]
-		ct.mode = o.Mode
+		if !hasLayout || o.Mode != SharedAuto {
+			ct.mode = o.Mode
+		}
 		ct.velX = o.VelocityX
 		ct.velY = o.VelocityY
 		if o.NoPromote {

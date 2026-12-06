@@ -620,10 +620,33 @@ const (
 	stylePadLogical
 	stylePadStart
 	stylePadEnd
+	styleTranslateX
+	styleTranslateY
+	styleScaleX
+	styleScaleY
+	styleRotate
+	styleHitSlop
+	styleOpaque
+	stylePassThrough
+	styleGroup
+	styleInteractive
 )
 
-// Style is a reusable value bundle of node visual and layout properties applied
-// via Handle.Apply with zero heap allocations. Build fluently from ui.Style{}.
+type styleInteractiveSpec struct {
+	hasHover      bool
+	hover         Style
+	hasPress      bool
+	press         Style
+	hasFocus      bool
+	focus         Style
+	hasDisabled   bool
+	disabled      Style
+	hasTransition bool
+	lookSpecs     []LookSpec
+}
+
+// Style is a reusable value bundle of node visual, layout, transform, and interactive-state
+// properties applied via Handle.Apply with zero heap allocations when unused. Build fluently from ui.Style{}.
 type Style struct {
 	mask                 uint64
 	w, h                 Size
@@ -632,6 +655,7 @@ type Style struct {
 	aspect               float32
 	shrink               float32
 	pad                  Edge
+	hitSlop              Edge
 	gapX, gapY           float32
 	mainAlign            Align
 	crossAlign           Align
@@ -643,6 +667,9 @@ type Style struct {
 	bg, fg               Color
 	bgBrush              Brush
 	opacity              Float
+	tx, ty               Float
+	sx, sy               Float
+	rot                  Float
 	radii                [4]float32
 	cornerStyle          CornerStyle
 	border               Border
@@ -659,7 +686,10 @@ type Style struct {
 	originY              float32
 	cursor               input.Cursor
 	zOrder               int32
+	inter                *styleInteractiveSpec
 }
+
+func (s Style) Fill() Style        { return s.Size(Fill, Fill) }
 
 func (s Style) W(w Size) Style       { s.mask |= styleW; s.w = w; return s }
 func (s Style) H(h Size) Style       { s.mask |= styleH; s.h = h; return s }
@@ -729,7 +759,99 @@ func (s Style) RowColGap(rowGap, colGap float32) Style {
 }
 func (s Style) Align(main, cross Align) Style {
 	s.mask |= styleAlign
+	s.mask &^= styleJustify
 	s.mainAlign, s.crossAlign = main, cross
+	return s
+}
+
+func (s Style) Translate(x, y Float) Style {
+	s.mask |= styleTranslateX | styleTranslateY
+	s.tx, s.ty = x, y
+	return s
+}
+func (s Style) TranslateX(x Float) Style { s.mask |= styleTranslateX; s.tx = x; return s }
+func (s Style) TranslateY(y Float) Style { s.mask |= styleTranslateY; s.ty = y; return s }
+func (s Style) Scale(v Float) Style      { return s.ScaleXY(v, v) }
+func (s Style) ScaleXY(sx, sy Float) Style {
+	s.mask |= styleScaleX | styleScaleY
+	s.sx, s.sy = sx, sy
+	return s
+}
+func (s Style) Rotate(rad Float) Style    { s.mask |= styleRotate; s.rot = rad; return s }
+func (s Style) HitSlop(e Edge) Style      { s.mask |= styleHitSlop; s.hitSlop = e; return s }
+func (s Style) Opaque() Style             { s.mask |= styleOpaque; s.mask &^= stylePassThrough; return s }
+func (s Style) PassThrough() Style        { s.mask |= stylePassThrough; s.mask &^= styleOpaque; return s }
+func (s Style) Group() Style              { s.mask |= styleGroup; return s }
+
+func (s *Style) cloneInteractive() *styleInteractiveSpec {
+	if s.inter == nil {
+		s.inter = &styleInteractiveSpec{}
+	} else {
+		cp := *s.inter
+		if len(cp.lookSpecs) > 0 {
+			cp.lookSpecs = append([]LookSpec(nil), cp.lookSpecs...)
+		}
+		s.inter = &cp
+	}
+	return s.inter
+}
+
+func (s Style) Hover(sub Style) Style {
+	in := s.cloneInteractive()
+	if in.hasHover {
+		in.hover = in.hover.Merge(sub)
+	} else {
+		in.hover = sub
+		in.hasHover = true
+	}
+	s.mask |= styleInteractive
+	return s
+}
+
+func (s Style) Press(sub Style) Style {
+	in := s.cloneInteractive()
+	if in.hasPress {
+		in.press = in.press.Merge(sub)
+	} else {
+		in.press = sub
+		in.hasPress = true
+	}
+	s.mask |= styleInteractive
+	return s
+}
+
+func (s Style) Focus(sub Style) Style {
+	in := s.cloneInteractive()
+	if in.hasFocus {
+		in.focus = in.focus.Merge(sub)
+	} else {
+		in.focus = sub
+		in.hasFocus = true
+	}
+	s.mask |= styleInteractive
+	return s
+}
+
+func (s Style) DisabledStyle(sub Style) Style {
+	in := s.cloneInteractive()
+	if in.hasDisabled {
+		in.disabled = in.disabled.Merge(sub)
+	} else {
+		in.disabled = sub
+		in.hasDisabled = true
+	}
+	s.mask |= styleInteractive
+	return s
+}
+
+func (s Style) HoverBg(c Color) Style      { return s.Hover(Style{}.Bg(c)) }
+func (s Style) PressBg(c Color) Style      { return s.Press(Style{}.Bg(c)) }
+func (s Style) FocusBorder(b Border) Style { return s.Focus(Style{}.Border(b)) }
+func (s Style) LookTransition(spec ...LookSpec) Style {
+	in := s.cloneInteractive()
+	in.hasTransition = true
+	in.lookSpecs = append(in.lookSpecs[:0], spec...)
+	s.mask |= styleInteractive
 	return s
 }
 func (s Style) Bg(c Color) Style      { s.mask |= styleBg; s.bg = c; return s }
@@ -875,6 +997,9 @@ func (s Style) Merge(over Style) Style {
 	}
 	if m&styleAlign != 0 {
 		s.mainAlign, s.crossAlign = over.mainAlign, over.crossAlign
+		if m&styleJustify == 0 {
+			s.mask &^= styleJustify
+		}
 	}
 	if m&styleBg != 0 {
 		s.bg = over.bg
@@ -902,6 +1027,7 @@ func (s Style) Merge(over Style) Style {
 	}
 	if m&styleBorder != 0 {
 		s.border = over.border
+		s.border.Brush = over.border.Brush.detached()
 	}
 	if m&styleShadow != 0 {
 		s.shadow = over.shadow
@@ -971,6 +1097,58 @@ func (s Style) Merge(over Style) Style {
 	}
 	if m&styleOrigin != 0 {
 		s.originX, s.originY = over.originX, over.originY
+	}
+	if m&styleTranslateX != 0 {
+		s.tx = over.tx
+	}
+	if m&styleTranslateY != 0 {
+		s.ty = over.ty
+	}
+	if m&styleScaleX != 0 {
+		s.sx = over.sx
+	}
+	if m&styleScaleY != 0 {
+		s.sy = over.sy
+	}
+	if m&styleRotate != 0 {
+		s.rot = over.rot
+	}
+	if m&styleHitSlop != 0 {
+		s.hitSlop = over.hitSlop
+	}
+	if m&styleOpaque != 0 {
+		s.mask &^= stylePassThrough
+	}
+	if m&stylePassThrough != 0 {
+		s.mask &^= styleOpaque
+	}
+	if m&styleInteractive != 0 && over.inter != nil {
+		if s.inter == nil {
+			in := *over.inter
+			if len(in.lookSpecs) > 0 {
+				in.lookSpecs = append([]LookSpec(nil), in.lookSpecs...)
+			}
+			s.inter = &in
+		} else {
+			in := s.cloneInteractive()
+			if over.inter.hasHover {
+				s = s.Hover(over.inter.hover)
+			}
+			if over.inter.hasPress {
+				s = s.Press(over.inter.press)
+			}
+			if over.inter.hasFocus {
+				s = s.Focus(over.inter.focus)
+			}
+			if over.inter.hasDisabled {
+				s = s.DisabledStyle(over.inter.disabled)
+			}
+			if over.inter.hasTransition {
+				in = s.cloneInteractive()
+				in.hasTransition = true
+				in.lookSpecs = append([]LookSpec(nil), over.inter.lookSpecs...)
+			}
+		}
 	}
 	s.mask |= m
 	return s

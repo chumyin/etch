@@ -619,6 +619,12 @@ type coldTextExtra struct {
 	scrollH         float32
 	winY0           float32
 	winY1           float32
+	selParam        scene.ParamID
+	selStart        int32
+	selEnd          int32
+	selColorRGBA    uint32
+	hasSel          bool
+	selApplied      bool
 	winActive       bool
 	scrollInvalid   bool
 	inWindowList    bool

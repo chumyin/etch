@@ -1,10 +1,13 @@
 package ui
 
 import (
+	"sync"
 	"unsafe"
 
 	"github.com/ekesti/etch/rt/binding"
+	"github.com/ekesti/etch/rt/engine"
 	"github.com/ekesti/etch/rt/motion"
+	"github.com/ekesti/etch/sys/input"
 )
 
 // Float is an 8 B pointer-free scalar value holding either a literal float32
@@ -98,6 +101,218 @@ func SpringFrom(c *Ctx, initial, target float32, spec SpringSpec) Float {
 		val:   slot.curVal,
 	})
 	return Float{val: slot.curVal, handle: id}
+}
+
+// SpringState is an imperative reactive spring handle that can be driven
+// outside Go rebuilds (for example from OnPan gesture callbacks) while staying
+// bound directly to L1 Float expressions.
+type SpringState struct {
+	mu      sync.Mutex
+	surf    *engine.Surface
+	track   motion.TrackID
+	spec    SpringSpec
+	target  float32
+	current float32
+	owned   bool
+}
+
+// NewSpringState creates a detached SpringState seeded at initial.
+func NewSpringState(initial float32, spec SpringSpec) *SpringState {
+	return &SpringState{
+		spec:    spec,
+		target:  initial,
+		current: initial,
+	}
+}
+
+// UseSpringState returns a scope-persistent SpringState disposed automatically
+// when the owning scope unmounts (via its Dispose method on ui.Use).
+func UseSpringState(c *Ctx, initial float32, spec SpringSpec) *SpringState {
+	if c == nil || c.v == nil {
+		return NewSpringState(initial, spec)
+	}
+	st := Use(c, func() *SpringState {
+		return NewSpringState(initial, spec)
+	})
+	st.mu.Lock()
+	st.spec = spec
+	st.mu.Unlock()
+	if st.surf == nil && c.v.surf != nil {
+		st.attachSurface(c.v.surf)
+	}
+	return st
+}
+
+func (s *SpringState) attachSurface(surf *engine.Surface) {
+	if s == nil || surf == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.surf == surf && s.track != (motion.TrackID{}) {
+		return
+	}
+	mot := surf.Motion()
+	if mot == nil {
+		s.surf = surf
+		return
+	}
+	l1 := surf.LockL1()
+	defer surf.UnlockL1(l1)
+	if s.track != (motion.TrackID{}) && s.owned && s.surf != nil && s.surf != surf {
+		if oldMot := s.surf.Motion(); oldMot != nil {
+			oldMot.Release(s.track)
+		}
+	}
+	s.surf = surf
+	spec := s.spec
+	spec.InitialVelocity = 0
+	s.track = mot.AddSpring(spec, s.current, s.target, nil)
+	s.owned = true
+	if !almostEqual32(s.current, s.target) {
+		surf.MarkDirty(input.DirtyMotion)
+	}
+}
+
+// Dispose releases the underlying motion track if still bound.
+func (s *SpringState) Dispose() {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	surf := s.surf
+	trk := s.track
+	owned := s.owned
+	s.track = motion.TrackID{}
+	s.owned = false
+	s.surf = nil
+	s.mu.Unlock()
+	if surf != nil && trk != (motion.TrackID{}) && owned {
+		if mot := surf.Motion(); mot != nil {
+			l1 := surf.LockL1()
+			mot.Release(trk)
+			surf.UnlockL1(l1)
+		}
+	}
+}
+
+// Value returns the spring's current value (snapped or live from L1).
+func (s *SpringState) Value() float32 {
+	if s == nil {
+		return 0
+	}
+	s.mu.Lock()
+	surf := s.surf
+	trk := s.track
+	cur := s.current
+	s.mu.Unlock()
+	if surf != nil && trk != (motion.TrackID{}) {
+		if mot := surf.Motion(); mot != nil {
+			if v, ok := mot.Value(trk); ok {
+				return v
+			}
+		}
+	}
+	return cur
+}
+
+// Target returns the latest target assigned to s.
+func (s *SpringState) Target() float32 {
+	if s == nil {
+		return 0
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.target
+}
+
+// Set immediately snaps the spring to v with zero velocity and wakes motion.
+func (s *SpringState) Set(v float32) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	s.current = v
+	s.target = v
+	surf := s.surf
+	trk := s.track
+	s.mu.Unlock()
+	if surf != nil && trk != (motion.TrackID{}) {
+		if mot := surf.Motion(); mot != nil {
+			l1 := surf.LockL1()
+			mot.SetSpringValue(trk, v)
+			surf.UnlockL1(l1)
+			surf.MarkDirty(input.DirtyMotion)
+		}
+	}
+}
+
+// AnimateTo updates the spring target (and optional spec/InitialVelocity) without
+// triggering a Go tree rebuild.
+func (s *SpringState) AnimateTo(target float32, opts ...SpringSpec) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	spec := s.spec
+	if len(opts) > 0 {
+		spec = opts[0]
+		s.spec = spec
+	}
+	s.target = target
+	surf := s.surf
+	trk := s.track
+	if surf == nil || trk == (motion.TrackID{}) {
+		s.mu.Unlock()
+		return
+	}
+	mot := surf.Motion()
+	s.mu.Unlock()
+	if mot == nil {
+		return
+	}
+	l1 := surf.LockL1()
+	if val, ok := mot.Value(trk); ok {
+		s.mu.Lock()
+		s.current = val
+		s.mu.Unlock()
+	}
+	if spec.InitialVelocity != 0 {
+		mot.SetSpringVelocity(trk, float32(spec.InitialVelocity))
+	}
+	mot.SetSpringTarget(trk, target, &spec, nil)
+	surf.UnlockL1(l1)
+	surf.MarkDirty(input.DirtyMotion)
+}
+
+// Float binds s to the current build context and returns a reactive Float handle
+// that drives styles, transforms, or opacity at L1 rates with zero Go rebuilds.
+func (s *SpringState) Float(c *Ctx) Float {
+	if s == nil {
+		return Float{}
+	}
+	if c == nil || c.v == nil || c.v.surf == nil {
+		return Float{val: s.Value()}
+	}
+	s.attachSurface(c.v.surf)
+	s.mu.Lock()
+	trk := s.track
+	cur := s.current
+	s.mu.Unlock()
+	if mot := c.v.surf.Motion(); mot != nil && trk != (motion.TrackID{}) {
+		if v, ok := mot.Value(trk); ok {
+			cur = v
+		}
+	}
+	if trk == (motion.TrackID{}) {
+		return Float{val: cur}
+	}
+	id := c.allocFloatExpr(floatExpr{
+		kind:  floatExprTrack,
+		track: trk,
+		val:   cur,
+	})
+	return Float{val: cur, handle: id}
 }
 
 // AnimateFloat smoothly drives a reactive Go-side float32 across target changes using a

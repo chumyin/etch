@@ -326,14 +326,89 @@ func makePresenceScopeFn(v *View, parentScope ScopeID, nk NodeKey) func(*Ctx) {
 	}
 }
 
+// PresenceEffect defines composable GPU-driven enter/exit visual transforms applied via Handle.PresenceEffect.
+type PresenceEffect struct {
+	fade      bool
+	hasScale  bool
+	scaleFrom float32
+	hasSlide  bool
+	slideX    float32
+	slideY    float32
+}
+
+// PresenceFade fades opacity 0 -> 1 on enter and 1 -> 0 on exit.
+func PresenceFade() PresenceEffect { return PresenceEffect{fade: true} }
+
+// PresenceScale scales from from -> 1 on enter and 1 -> from on exit.
+func PresenceScale(from float32) PresenceEffect {
+	return PresenceEffect{hasScale: true, scaleFrom: from}
+}
+
+// PresenceSlide translates from (dx, dy) -> (0, 0) on enter and back on exit.
+func PresenceSlide(dx, dy float32) PresenceEffect {
+	return PresenceEffect{hasSlide: true, slideX: dx, slideY: dy}
+}
+
+// PresenceScaleFade combines PresenceScale(from) and PresenceFade().
+func PresenceScaleFade(from float32) PresenceEffect {
+	return PresenceEffect{fade: true, hasScale: true, scaleFrom: from}
+}
+
+// PresenceSlideFade combines PresenceSlide(dx, dy) and PresenceFade().
+func PresenceSlideFade(dx, dy float32) PresenceEffect {
+	return PresenceEffect{fade: true, hasSlide: true, slideX: dx, slideY: dy}
+}
+
+// Combine merges other onto e, enabling both effects cleanly on one Handle.
+func (e PresenceEffect) Combine(other PresenceEffect) PresenceEffect {
+	if other.fade {
+		e.fade = true
+	}
+	if other.hasScale {
+		e.hasScale = true
+		e.scaleFrom = other.scaleFrom
+	}
+	if other.hasSlide {
+		e.hasSlide = true
+		e.slideX = other.slideX
+		e.slideY = other.slideY
+	}
+	return e
+}
+
+// PresenceEffect applies st.Progress via eff onto h using zero-rebuild GPU tracks.
+func (h Handle) PresenceEffect(st PresenceState, eff PresenceEffect) Handle {
+	if h.id == 0 || h.c == nil {
+		return h
+	}
+	if eff.fade {
+		h = h.Opacity(st.Progress)
+	}
+	if eff.hasScale {
+		h = h.Scale(Lerp(h.c, eff.scaleFrom, 1, st.Progress))
+	}
+	if eff.hasSlide {
+		h = h.Translate(Lerp(h.c, eff.slideX, 0, st.Progress), Lerp(h.c, eff.slideY, 0, st.Progress))
+	}
+	return h
+}
+
+// PresenceOpts configures asymmetric enter/exit specs or spring-driven PresenceWith transitions.
+type PresenceOpts struct {
+	Enter  TransitionSpec
+	Exit   TransitionSpec
+	Spring *SpringSpec
+}
+
 // Presence manages declarative enter/exit choreography using one master-clock
 // motion.Transition track (Progress 0 -> 1 on enter, 1 -> 0 on exit).
-//
-// When shown becomes false, the subtree stays mounted in PresenceExiting
-// (with hit-testing and focus suppressed automatically) until spec finishes,
-// then deterministically unmounts and frees GPU/layer/anchor/binding resources.
-// Flipping shown back to true mid-exit reverses smoothly in place without flicker.
 func Presence(c *Ctx, shown bool, spec TransitionSpec, body func(c *Ctx, st PresenceState)) {
+	PresenceWith(c, shown, PresenceOpts{Enter: spec, Exit: spec}, body)
+}
+
+// PresenceWith manages declarative enter/exit choreography with optional separate Enter/Exit
+// TransitionSpecs or a Spring-driven Progress track.
+func PresenceWith(c *Ctx, shown bool, opts PresenceOpts, body func(c *Ctx, st PresenceState)) {
 	if body == nil {
 		return
 	}
@@ -361,6 +436,12 @@ func Presence(c *Ctx, shown bool, spec TransitionSpec, body func(c *Ctx, st Pres
 		return
 	}
 
+	enterSpec := opts.Enter
+	exitSpec := opts.Exit
+	if exitSpec.Duration == 0 && exitSpec.Delay == 0 && exitSpec.Bezier == ([4]float32{}) && exitSpec.Curve == nil && !exitSpec.Instant && !exitSpec.NoProportionalReverse {
+		exitSpec = enterSpec
+	}
+
 	needChildRebuild := false
 	if shown {
 		switch ps.status {
@@ -368,7 +449,11 @@ func Presence(c *Ctx, shown bool, spec TransitionSpec, body func(c *Ctx, st Pres
 			ps.gen++
 			if mot != nil {
 				l1 := v.surf.LockL1()
-				ps.track = mot.AddTransition(spec, 0, 1, nil)
+				if opts.Spring != nil {
+					ps.track = mot.AddSpring(*opts.Spring, 0, 1, nil)
+				} else {
+					ps.track = mot.AddTransition(enterSpec, 0, 1, nil)
+				}
 				active := mot.IsActive(ps.track)
 				if active {
 					ps.status = presenceEntering
@@ -389,7 +474,11 @@ func Presence(c *Ctx, shown bool, spec TransitionSpec, body func(c *Ctx, st Pres
 			}
 			if mot != nil && ps.track.IsValid() {
 				l1 := v.surf.LockL1()
-				mot.RetargetTransition(ps.track, spec, 1, nil)
+				if opts.Spring != nil {
+					mot.SetSpringTarget(ps.track, 1, opts.Spring, nil)
+				} else {
+					mot.RetargetTransition(ps.track, enterSpec, 1, nil)
+				}
 				active := mot.IsActive(ps.track)
 				if active {
 					ps.status = presenceEntering
@@ -408,7 +497,11 @@ func Presence(c *Ctx, shown bool, spec TransitionSpec, body func(c *Ctx, st Pres
 		active := false
 		if mot != nil && ps.track.IsValid() {
 			l1 := v.surf.LockL1()
-			mot.RetargetTransition(ps.track, spec, 0, nil)
+			if opts.Spring != nil {
+				mot.SetSpringTarget(ps.track, 0, opts.Spring, nil)
+			} else {
+				mot.RetargetTransition(ps.track, exitSpec, 0, nil)
+			}
 			active = mot.IsActive(ps.track)
 			if !active {
 				mot.Release(ps.track)
