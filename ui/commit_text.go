@@ -644,7 +644,7 @@ func (v *View) updateTextVisibleWindowAt(idx uint32, ct *coldText, scrollAnc Nod
 		disable()
 		return
 	}
-	overscan := max(vpH*0.5, 256)
+	overscan := min(max(vpH*0.20, 96), 192)
 	if blockH <= vpH+2*overscan {
 		disable()
 		return

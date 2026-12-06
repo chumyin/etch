@@ -57,6 +57,8 @@ type DocLayout struct {
 	materialized *Layout
 	matVersion   uint64
 	matGen       uint64
+	runeScratch  []rune
+	fontScratch  []*Font
 }
 
 // NewDocLayout constructs a lazy DocLayout backed by src (or seeded from params.Text when src == nil).
@@ -591,7 +593,11 @@ func (d *DocLayout) shapeParaLocked(p int) {
 	wasShaped := pl.shaped
 
 	paraText := d.src.Paragraph(p)
-	paraRunes := []rune(paraText)
+	d.runeScratch = d.runeScratch[:0]
+	for _, r := range paraText {
+		d.runeScratch = append(d.runeScratch, r)
+	}
+	paraRunes := d.runeScratch
 
 	var (
 		workP      Params
@@ -636,7 +642,7 @@ func (d *DocLayout) shapeParaLocked(p int) {
 
 	var y float32
 	continues := p < len(d.paras)-1
-	lines, _ := d.sys.paragraph(nil, workP, paraSpans, paraRunes, 0, len(paraRunes), 0, continues, m, &y)
+	lines, _ := d.sys.paragraph(pl.lines[:0], workP, paraSpans, paraRunes, 0, len(paraRunes), 0, continues, m, &y)
 
 	indent := float32(0)
 	if p == 0 || (hasStyler && ps.Indent != 0) {
@@ -683,8 +689,8 @@ func (d *DocLayout) shapeParaLocked(p int) {
 		y, paraW = shiftStyledLines(lines, ps, y, paraW)
 	}
 
-	fonts := appendLineFonts(nil, lines)
-	d.sys.touchLayoutFonts(fonts)
+	d.fontScratch = appendLineFonts(d.fontScratch[:0], lines)
+	d.sys.touchLayoutFonts(d.fontScratch)
 
 	if !wasShaped {
 		d.shapedCount++
