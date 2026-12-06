@@ -593,10 +593,20 @@ type coldText struct {
 	lastMeasSingleLine bool
 }
 
+type textHitSpan struct {
+	start   int
+	end     int
+	onClick func(*InputEvent)
+}
+
 type coldTextExtra struct {
-	spans           []canvas.TextColorSpan
-	st              *State[string]
-	src             *TextSource
+	spans        []canvas.TextColorSpan
+	bgSpans      []canvas.TextBgSpan
+	decs         []canvas.TextDecorationSpan
+	encodedSpans string
+	hitSpans     []textHitSpan
+	st           *State[string]
+	src          *TextSource
 	lastSrcVer      uint64
 	deferredLayer   scene.LayerID
 	scrollAnc       NodeID

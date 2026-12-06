@@ -325,8 +325,10 @@ func (b *TextBlock) syncGlyphChunk(l *text.Layout, firstLine, lastLine int, scal
 					continue
 				}
 				param := dec.Param
-				if param == 0 {
+				inlineRGBA := dec.InlineRGBA
+				if param == 0 && inlineRGBA == 0 {
 					param = b.spec.FgParam
+					inlineRGBA = b.spec.InlineRGBA
 				}
 				// Emit contiguous glyph runs overlapping [r0, r1) to handle RTL and multi-rune clusters cleanly.
 				inSpan := false
@@ -340,12 +342,12 @@ func (b *TextBlock) syncGlyphChunk(l *text.Layout, firstLine, lastLine int, scal
 						runStart = k
 						inSpan = true
 					} else if !overlap && inSpan {
-						prims = b.sys.AppendDecorations(prims, l, li, runStart, k, b.spec.Layer, param, b.spec.InlineRGBA, scale, dec.Kind, dec.Style)
+						prims = b.sys.AppendDecorations(prims, l, li, runStart, k, b.spec.Layer, param, inlineRGBA, scale, dec.Kind, dec.Style)
 						inSpan = false
 					}
 				}
 				if inSpan {
-					prims = b.sys.AppendDecorations(prims, l, li, runStart, len(line.Glyphs), b.spec.Layer, param, b.spec.InlineRGBA, scale, dec.Kind, dec.Style)
+					prims = b.sys.AppendDecorations(prims, l, li, runStart, len(line.Glyphs), b.spec.Layer, param, inlineRGBA, scale, dec.Kind, dec.Style)
 				}
 			}
 		}
@@ -381,8 +383,10 @@ func (b *TextBlock) syncDocGlyphChunk(doc *text.DocLayout, y0, y1, scale float32
 				continue
 			}
 			param := dec.Param
-			if param == 0 {
+			inlineRGBA := dec.InlineRGBA
+			if param == 0 && inlineRGBA == 0 {
 				param = b.spec.FgParam
+				inlineRGBA = b.spec.InlineRGBA
 			}
 			inSpan := false
 			runStart := 0
@@ -395,12 +399,12 @@ func (b *TextBlock) syncDocGlyphChunk(doc *text.DocLayout, y0, y1, scale float32
 					runStart = k
 					inSpan = true
 				} else if !overlap && inSpan {
-					prims = doc.AppendDecorations(prims, paraIdx, lineIdx, paraY, runStart, k, b.spec.Layer, param, b.spec.InlineRGBA, scale, dec.Kind, dec.Style)
+					prims = doc.AppendDecorations(prims, paraIdx, lineIdx, paraY, runStart, k, b.spec.Layer, param, inlineRGBA, scale, dec.Kind, dec.Style)
 					inSpan = false
 				}
 			}
 			if inSpan {
-				prims = doc.AppendDecorations(prims, paraIdx, lineIdx, paraY, runStart, len(line.Glyphs), b.spec.Layer, param, b.spec.InlineRGBA, scale, dec.Kind, dec.Style)
+				prims = doc.AppendDecorations(prims, paraIdx, lineIdx, paraY, runStart, len(line.Glyphs), b.spec.Layer, param, inlineRGBA, scale, dec.Kind, dec.Style)
 			}
 		}
 		return true

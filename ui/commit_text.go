@@ -66,8 +66,12 @@ func (v *View) syncTextNode(id NodeID, layer scene.LayerID, ox, oy float32, sctx
 	hasSrc := ex != nil && ex.src != nil
 	winActive := ex != nil && ex.winActive
 	var spans []canvas.TextColorSpan
+	var bgSpans []canvas.TextBgSpan
+	var decs []canvas.TextDecorationSpan
 	if ex != nil {
 		spans = ex.spans
+		bgSpans = ex.bgSpans
+		decs = ex.decs
 	}
 	outlineCurves := sctx.hasZoomOrRotate && !hasSrc && len(ct.str) <= 2048
 	if sctx.scrollNode != 0 && !sctx.invalid && !hasSrc && !winActive &&
@@ -94,6 +98,8 @@ func (v *View) syncTextNode(id NodeID, layer scene.LayerID, ox, oy float32, sctx
 			ct.lastInlineRGBA = fgLit
 			v.syncColdTextBlockSource(ct)
 			ct.block.SetColorSpans(ex.spans)
+			ct.block.SetBgSpans(ex.bgSpans)
+			ct.block.SetDecorations(ex.decs)
 			params := v.textParamsForCommit(id, ct, maxW)
 			if ct.dirty || ct.lastMaxW != maxW || ct.block.Params() != params || (!hasSrc && !ct.block.HasContent() && ct.str != "") {
 				ct.lastMaxW = maxW
@@ -131,6 +137,8 @@ func (v *View) syncTextNode(id NodeID, layer scene.LayerID, ox, oy float32, sctx
 		ct.lastInlineRGBA = fgLit
 		v.syncColdTextBlockSource(ct)
 		ct.block.SetColorSpans(spans)
+		ct.block.SetBgSpans(bgSpans)
+		ct.block.SetDecorations(decs)
 		params := v.textParamsForCommit(id, ct, maxW)
 		if ct.dirty || ct.lastMaxW != maxW || ct.block.Params() != params || (!hasSrc && !ct.block.HasContent() && ct.str != "") {
 			ct.lastMaxW = maxW
@@ -175,8 +183,16 @@ func (v *View) materializeTextBlock(id NodeID, ct *coldText, layer scene.LayerID
 		spec.InlineRGBA = 0
 	}
 	ct.block = canvas.NewTextBlock(v.surf, spec)
-	if ex != nil && len(ex.spans) > 0 {
-		ct.block.SetColorSpans(ex.spans)
+	if ex != nil {
+		if len(ex.spans) > 0 {
+			ct.block.SetColorSpans(ex.spans)
+		}
+		if len(ex.bgSpans) > 0 {
+			ct.block.SetBgSpans(ex.bgSpans)
+		}
+		if len(ex.decs) > 0 {
+			ct.block.SetDecorations(ex.decs)
+		}
 	}
 	ct.lastFgParam = fgParam
 	ct.lastInlineRGBA = fgLit
@@ -500,10 +516,16 @@ func (v *View) ensureDeferredTextSynced(idx uint32, ct *coldText) {
 		v.materializeTextBlock(ct.node, ct, ex.deferredLayer, v.nodes[ct.node].zOrder, ex.deferredOX, ex.deferredOY, ct.lastMaxW, ct.lastFgParam, ct.lastInlineRGBA, ex.deferredOutline)
 	} else {
 		var spans []canvas.TextColorSpan
+		var bgSpans []canvas.TextBgSpan
+		var decs []canvas.TextDecorationSpan
 		if ex != nil {
 			spans = ex.spans
+			bgSpans = ex.bgSpans
+			decs = ex.decs
 		}
 		ct.block.SetColorSpans(spans)
+		ct.block.SetBgSpans(bgSpans)
+		ct.block.SetDecorations(decs)
 		if ct.dirty {
 			ct.block.SetParams(v.textParamsForCommit(ct.node, ct, ct.lastMaxW))
 			ct.dirty = false

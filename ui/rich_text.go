@@ -5,18 +5,29 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/ekesti/etch/gfx/text"
 	"github.com/ekesti/etch/rt/canvas"
 )
 
 // TextSpan describes one styled text segment inside RichText.
-// A zero Color inherits the text node's base Fg color.
+// Zero fields inherit the text node's base style and Fg color.
 type TextSpan struct {
-	Text  string
-	Color Color
+	Text          string
+	Color         Color
+	Bg            Color
+	Font          string
+	FontSize      float32
+	Weight        int
+	Italic        bool
+	LetterSpacing float32
+	Underline     bool
+	Strikethrough bool
+	OnClick       func(*InputEvent)
 }
 
 // RichText creates a retained nodeText leaf concatenating spans and attaching
-// per-rune foreground color spans while supporting all standard text modifiers.
+// per-rune styles, background highlights, decorations, and inline click handlers
+// while supporting all standard text modifiers.
 func RichText(c *Ctx, spans ...TextSpan) Handle {
 	h := newHandle(c, nodeText)
 	if h.id == 0 {
@@ -41,7 +52,7 @@ func RichText(c *Ctx, spans ...TextSpan) Handle {
 		}
 	}
 
-	plain, colorSpans := buildRichTextSpans(spans)
+	plain, colorSpans, bgSpans, decs, encodedSpans, hitSpans := buildRichTextSpans(spans)
 
 	var dirtyFlags uint8
 	if ct.str != plain {
@@ -49,21 +60,73 @@ func RichText(c *Ctx, spans ...TextSpan) Handle {
 		ct.invalidate()
 		dirtyFlags |= nodeDirtyLayout | nodeDirtyCommit
 	}
+	ex := v.coldTextExtraOf(ct)
 	var curSpans []canvas.TextColorSpan
-	if ex := v.coldTextExtraOf(ct); ex != nil {
+	var curBgSpans []canvas.TextBgSpan
+	var curDecs []canvas.TextDecorationSpan
+	var curEncoded string
+	if ex != nil {
 		curSpans = ex.spans
+		curBgSpans = ex.bgSpans
+		curDecs = ex.decs
+		curEncoded = ex.encodedSpans
+	}
+	if curEncoded != encodedSpans {
+		if encodedSpans == "" {
+			if ex != nil {
+				ex.encodedSpans = ""
+			}
+		} else {
+			ex = v.allocColdTextExtra(ct)
+			ex.encodedSpans = encodedSpans
+		}
+		ct.invalidate()
+		dirtyFlags |= nodeDirtyLayout | nodeDirtyCommit
 	}
 	if !slices.Equal(curSpans, colorSpans) {
 		if len(colorSpans) == 0 {
-			if ex := v.coldTextExtraOf(ct); ex != nil {
+			if ex != nil {
 				ex.spans = ex.spans[:0]
 			}
 		} else {
-			ex := v.allocColdTextExtra(ct)
+			ex = v.allocColdTextExtra(ct)
 			ex.spans = append(ex.spans[:0], colorSpans...)
 		}
 		ct.dirty = true
 		dirtyFlags |= nodeDirtyCommit
+	}
+	if !slices.Equal(curBgSpans, bgSpans) {
+		if len(bgSpans) == 0 {
+			if ex != nil {
+				ex.bgSpans = ex.bgSpans[:0]
+			}
+		} else {
+			ex = v.allocColdTextExtra(ct)
+			ex.bgSpans = append(ex.bgSpans[:0], bgSpans...)
+		}
+		ct.dirty = true
+		dirtyFlags |= nodeDirtyCommit
+	}
+	if !slices.Equal(curDecs, decs) {
+		if len(decs) == 0 {
+			if ex != nil {
+				ex.decs = ex.decs[:0]
+			}
+		} else {
+			ex = v.allocColdTextExtra(ct)
+			ex.decs = append(ex.decs[:0], decs...)
+		}
+		ct.dirty = true
+		dirtyFlags |= nodeDirtyCommit
+	}
+	if len(hitSpans) == 0 {
+		if ex != nil && len(ex.hitSpans) > 0 {
+			ex.hitSpans = ex.hitSpans[:0]
+		}
+	} else {
+		ex = v.allocColdTextExtra(ct)
+		ex.hitSpans = append(ex.hitSpans[:0], hitSpans...)
+		v.setNodeSpanClick(h.id, true)
 	}
 	if ct.dirty && dirtyFlags == 0 {
 		dirtyFlags = nodeDirtyLayout | nodeDirtyCommit
@@ -74,59 +137,161 @@ func RichText(c *Ctx, spans ...TextSpan) Handle {
 	return h
 }
 
-func buildRichTextSpans(spans []TextSpan) (string, []canvas.TextColorSpan) {
+func buildRichTextSpans(spans []TextSpan) (
+	plain string,
+	colorSpans []canvas.TextColorSpan,
+	bgSpans []canvas.TextBgSpan,
+	decs []canvas.TextDecorationSpan,
+	encodedSpans string,
+	hitSpans []textHitSpan,
+) {
 	if len(spans) == 0 {
-		return "", nil
-	}
-	if len(spans) == 1 {
-		s := spans[0]
-		if s.Text == "" {
-			return "", nil
-		}
-		if s.Color == (Color{}) {
-			return s.Text, nil
-		}
-		nRunes := utf8.RuneCountInString(s.Text)
-		if nRunes == 0 {
-			return s.Text, nil
-		}
-		return s.Text, []canvas.TextColorSpan{{
-			Start:      0,
-			End:        nRunes,
-			InlineRGBA: s.Color.PackRGBA8(),
-		}}
+		return "", nil, nil, nil, "", nil
 	}
 
 	totalBytes := 0
+	nonEmptyCount := 0
+	lastIdx := 0
+	hasStyle := false
 	for i := range spans {
-		totalBytes += len(spans[i].Text)
-	}
-	if totalBytes == 0 {
-		return "", nil
-	}
-
-	var b strings.Builder
-	b.Grow(totalBytes)
-	var outSpans []canvas.TextColorSpan
-	runePos := 0
-	for i := range spans {
-		s := spans[i]
+		s := &spans[i]
 		if s.Text == "" {
 			continue
 		}
-		b.WriteString(s.Text)
+		totalBytes += len(s.Text)
+		nonEmptyCount++
+		lastIdx = i
+		if s.Font != "" || s.FontSize > 0 || s.Weight > 0 || s.Italic || s.LetterSpacing != 0 {
+			hasStyle = true
+		}
+	}
+	if totalBytes == 0 {
+		return "", nil, nil, nil, "", nil
+	}
+
+	if nonEmptyCount == 1 {
+		plain = spans[lastIdx].Text
+	} else {
+		var b strings.Builder
+		b.Grow(totalBytes)
+		for i := range spans {
+			if spans[i].Text != "" {
+				b.WriteString(spans[i].Text)
+			}
+		}
+		plain = b.String()
+	}
+
+	var styleSpans []text.Span
+	if hasStyle {
+		styleSpans = make([]text.Span, 0, nonEmptyCount)
+	}
+
+	runePos := 0
+	for i := range spans {
+		s := &spans[i]
+		if s.Text == "" {
+			continue
+		}
 		nRunes := utf8.RuneCountInString(s.Text)
 		endRune := runePos + nRunes
-		if s.Color != (Color{}) && endRune > runePos {
-			outSpans = append(outSpans, canvas.TextColorSpan{
-				Start:      runePos,
-				End:        endRune,
-				InlineRGBA: s.Color.PackRGBA8(),
-			})
+		if endRune > runePos {
+			var fgRGBA uint32
+			if s.Color != (Color{}) {
+				fgRGBA = s.Color.PackRGBA8()
+				colorSpans = append(colorSpans, canvas.TextColorSpan{
+					Start:      runePos,
+					End:        endRune,
+					InlineRGBA: fgRGBA,
+				})
+			}
+			if s.Bg != (Color{}) {
+				bgSpans = append(bgSpans, canvas.TextBgSpan{
+					Start:      runePos,
+					End:        endRune,
+					InlineRGBA: s.Bg.PackRGBA8(),
+				})
+			}
+			if s.Underline {
+				decs = append(decs, canvas.TextDecorationSpan{
+					Start:      runePos,
+					End:        endRune,
+					Kind:       text.Underline,
+					InlineRGBA: fgRGBA,
+				})
+			}
+			if s.Strikethrough {
+				decs = append(decs, canvas.TextDecorationSpan{
+					Start:      runePos,
+					End:        endRune,
+					Kind:       text.Strikethrough,
+					InlineRGBA: fgRGBA,
+				})
+			}
+			if s.OnClick != nil {
+				hitSpans = append(hitSpans, textHitSpan{
+					start:   runePos,
+					end:     endRune,
+					onClick: s.OnClick,
+				})
+			}
+			if hasStyle {
+				styleSpans = append(styleSpans, text.Span{
+					End:           endRune,
+					Family:        s.Font,
+					Size:          s.FontSize,
+					Weight:        s.Weight,
+					Italic:        s.Italic,
+					LetterSpacing: s.LetterSpacing,
+				})
+			}
 		}
 		runePos = endRune
 	}
-	return b.String(), outSpans
+	if len(styleSpans) > 0 {
+		encodedSpans = text.EncodeSpans(styleSpans)
+	}
+	return plain, colorSpans, bgSpans, decs, encodedSpans, hitSpans
+}
+
+func (v *View) dispatchRichTextSpanClick(id NodeID, ie *InputEvent) {
+	if id == 0 || int(id) >= len(v.nodes) {
+		return
+	}
+	n := &v.nodes[id]
+	if n.coldText == 0 {
+		return
+	}
+	ct := &v.coldTexts[n.coldText]
+	if ct.block == nil {
+		return
+	}
+	ex := v.coldTextExtraOf(ct)
+	if ex == nil || len(ex.hitSpans) == 0 {
+		return
+	}
+	lay := ct.block.Layout()
+	if lay == nil {
+		return
+	}
+	insets := v.nodeContentInsets(id, v.effectiveDir(id) == DirRTL)
+	lx := ie.LocalX - insets.Left
+	ly := ie.LocalY - insets.Top
+	var buf [16]text.Rect
+	for i := range ex.hitSpans {
+		hs := &ex.hitSpans[i]
+		if hs.onClick == nil {
+			continue
+		}
+		rects := lay.AppendSelection(buf[:0], hs.start, hs.end, false)
+		for j := range rects {
+			r := rects[j]
+			if lx >= r.X && lx <= r.X+r.W && ly >= r.Y && ly <= r.Y+r.H {
+				hs.onClick(ie)
+				return
+			}
+		}
+	}
 }
 
 // TextStyle sets the full TextStyle on a Text/RichText node.

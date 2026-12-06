@@ -97,9 +97,19 @@ func Text(c *Ctx, s string, style TextStyle) Handle {
 			ex.lastSrcVer = 0
 			ct.invalidate()
 		}
-		if len(ex.spans) > 0 {
+		if len(ex.spans) > 0 || len(ex.bgSpans) > 0 || len(ex.decs) > 0 || ex.encodedSpans != "" || len(ex.hitSpans) > 0 {
+			layoutChanged := ex.encodedSpans != ""
 			ex.spans = ex.spans[:0]
+			ex.bgSpans = ex.bgSpans[:0]
+			ex.decs = ex.decs[:0]
+			ex.encodedSpans = ""
+			ex.hitSpans = ex.hitSpans[:0]
 			ct.invalidate()
+			if layoutChanged {
+				v.markNodeDirty(h.id, nodeDirtyLayout|nodeDirtyCommit)
+			} else {
+				v.markNodeDirty(h.id, nodeDirtyCommit)
+			}
 		}
 	}
 	if ct.str != s {
@@ -162,10 +172,19 @@ func TextState(c *Ctx, st *State[string], style TextStyle) Handle {
 		ct.invalidate()
 		v.markNodeDirty(h.id, nodeDirtyLayout|nodeDirtyCommit)
 	}
-	if ex != nil && len(ex.spans) > 0 {
+	if ex != nil && (len(ex.spans) > 0 || len(ex.bgSpans) > 0 || len(ex.decs) > 0 || ex.encodedSpans != "" || len(ex.hitSpans) > 0) {
+		layoutChanged := ex.encodedSpans != ""
 		ex.spans = ex.spans[:0]
+		ex.bgSpans = ex.bgSpans[:0]
+		ex.decs = ex.decs[:0]
+		ex.encodedSpans = ""
+		ex.hitSpans = ex.hitSpans[:0]
 		ct.invalidate()
-		v.markNodeDirty(h.id, nodeDirtyCommit)
+		if layoutChanged {
+			v.markNodeDirty(h.id, nodeDirtyLayout|nodeDirtyCommit)
+		} else {
+			v.markNodeDirty(h.id, nodeDirtyCommit)
+		}
 	}
 	if v.setColdTextStyle(ct, style) {
 		ct.invalidate()
@@ -198,8 +217,12 @@ func TextDocument(c *Ctx, src *TextSource, style TextStyle) Handle {
 		ct.str = ""
 		ct.invalidate()
 	}
-	if ex != nil && len(ex.spans) > 0 {
+	if ex != nil && (len(ex.spans) > 0 || len(ex.bgSpans) > 0 || len(ex.decs) > 0 || ex.encodedSpans != "" || len(ex.hitSpans) > 0) {
 		ex.spans = ex.spans[:0]
+		ex.bgSpans = ex.bgSpans[:0]
+		ex.decs = ex.decs[:0]
+		ex.encodedSpans = ""
+		ex.hitSpans = ex.hitSpans[:0]
 		ct.invalidate()
 	}
 	var curSrc *TextSource

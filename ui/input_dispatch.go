@@ -67,7 +67,7 @@ func (in *nodeInteract) hasBubbleHandlerFor(kind input.SurfaceEventKind) bool {
 	case input.PointerDown:
 		return in.input.OnPointerDown != nil
 	case input.PointerUp, input.AccessAction:
-		return in.input.OnPointerUp != nil || in.onClick != nil || in.input.OnClick != nil
+		return in.input.OnPointerUp != nil || in.onClick != nil || in.hasSpanClick || in.input.OnClick != nil
 	case input.PointerCancel:
 		return in.input.OnPointerCancel != nil
 	case input.PointerScroll:
@@ -247,7 +247,7 @@ func (v *View) resolveClickAncestor(downTarget, upHit NodeID, ev input.SurfaceEv
 	}
 	for cur := downTarget; cur != 0 && cur != lca; cur = v.nodes[cur].parent {
 		if in := v.nodeInteractIf(cur); in != nil {
-			if in.onClick != nil || in.input.OnClick != nil ||
+			if in.onClick != nil || in.hasSpanClick || in.input.OnClick != nil ||
 				in.input.OnPointerDown != nil || in.input.OnPointerUp != nil ||
 				in.input.OnPointerMove != nil || in.hasDragSource {
 				return 0
@@ -392,7 +392,10 @@ func (v *View) onEvent(s *engine.Surface, ev input.SurfaceEvent) input.EventOutc
 		var clickHandled bool
 		if clickTarget != 0 {
 			clickHandled, _ = v.dispatchInputPath(clickTarget, ev, func(in *nodeInteract, ie *InputEvent) {
-				if in.onClick != nil {
+				if in.hasSpanClick {
+					v.dispatchRichTextSpanClick(in.node, ie)
+				}
+				if !ie.stopProp && in.onClick != nil {
 					in.onClick(ie)
 				}
 				if !ie.stopProp && in.input.OnClick != nil {

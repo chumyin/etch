@@ -136,7 +136,7 @@ func (v *View) syncNodeHitRegion(id NodeID, layer scene.LayerID, lx, ly, w, h fl
 		if in.onHover != nil || in.input.OnPointerHover != nil || in.hasCursor || in.input.OnLayoutHover != nil || in.hasHoverStyle || in.isGroup {
 			flags |= hit.FlagHoverable
 		}
-		if in.onClick != nil || in.input.OnClick != nil || in.input.OnPointerDown != nil || in.input.OnPointerUp != nil || in.input.OnPointerCancel != nil || in.hasPressStyle || in.isGroup {
+		if in.onClick != nil || in.hasSpanClick || in.input.OnClick != nil || in.input.OnPointerDown != nil || in.input.OnPointerUp != nil || in.input.OnPointerCancel != nil || in.hasPressStyle || in.isGroup {
 			flags |= hit.FlagPressable
 		}
 		if in.input.OnCapture != nil || in.input.OnPointerDown != nil || in.input.OnPointerMove != nil {

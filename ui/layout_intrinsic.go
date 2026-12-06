@@ -450,10 +450,16 @@ func (v *View) textParamsFor(id NodeID, ct *coldText, maxW float32) text.Params 
 
 func (v *View) textParamsForRTL(ct *coldText, maxW float32, rtl bool) text.Params {
 	str := ct.str
-	if ex := v.coldTextExtraOf(ct); ex != nil && ex.src != nil {
-		str = ""
-	}
 	se := v.textStyleEntry(ct)
+	spansStr := se.opts.Spans
+	if ex := v.coldTextExtraOf(ct); ex != nil {
+		if ex.src != nil {
+			str = ""
+		}
+		if ex.encodedSpans != "" {
+			spansStr = ex.encodedSpans
+		}
+	}
 	maxLines := se.opts.MaxLines
 	if maxLines <= 0 && se.opts.NoWrap && se.opts.Truncate != TruncateNone {
 		maxLines = 1
@@ -478,7 +484,7 @@ func (v *View) textParamsForRTL(ct *coldText, maxW float32, rtl bool) text.Param
 		Pretty:         se.opts.Pretty,
 		Indent:         se.opts.Indent,
 		RTL:            rtl,
-		Spans:          se.opts.Spans,
+		Spans:          spansStr,
 	}
 }
 

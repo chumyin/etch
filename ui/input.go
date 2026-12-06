@@ -160,6 +160,7 @@ type nodeInteract struct {
 	hasTextInput     bool
 	hasHoverStyle    bool
 	hasPressStyle    bool
+	hasSpanClick     bool
 	isGroup          bool
 	groupFlags       binding.LookFlags
 	groupLook        binding.LookID
@@ -434,7 +435,7 @@ func (in *nodeInteract) syncDerivedFlags(v *View) {
 }
 
 func (in *nodeInteract) wantsPointerHandler() bool {
-	if in.onHover != nil || in.onClick != nil || (in.focusable && !in.focus.Disabled) || in.hasDragSource || in.hasPortal || in.hasHoverStyle || in.hasPressStyle || in.isGroup {
+	if in.onHover != nil || in.onClick != nil || in.hasSpanClick || (in.focusable && !in.focus.Disabled) || in.hasDragSource || in.hasPortal || in.hasHoverStyle || in.hasPressStyle || in.isGroup {
 		return true
 	}
 	inp := &in.input
@@ -475,6 +476,14 @@ func (v *View) setNodeOnClick(id NodeID, fn func(*InputEvent)) {
 	in := v.allocNodeInteract(id)
 	in.onClick = fn
 	if fn != nil {
+		in.opaque = true
+	}
+}
+
+func (v *View) setNodeSpanClick(id NodeID, has bool) {
+	in := v.allocNodeInteract(id)
+	in.hasSpanClick = has
+	if has {
 		in.opaque = true
 	}
 }

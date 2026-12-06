@@ -26,11 +26,12 @@ type TextBgSpan struct {
 
 // TextDecorationSpan attaches an underline or strikethrough to rune range [Start, End).
 type TextDecorationSpan struct {
-	Start int
-	End   int
-	Kind  text.Decoration
-	Style text.LineStyle
-	Param scene.ParamID
+	Start      int
+	End        int
+	Kind       text.Decoration
+	Style      text.LineStyle
+	Param      scene.ParamID
+	InlineRGBA uint32
 }
 
 // TextBlockSpec configures a retained L1 TextBlock anchored to one ChunkID and LayerID.
@@ -590,6 +591,9 @@ func (b *TextBlock) SetBgSpans(spans []TextBgSpan) {
 	if len(b.bgSpans) == 0 && len(spans) == 0 {
 		return
 	}
+	if slices.Equal(b.bgSpans, spans) {
+		return
+	}
 	b.bgSpans = append(b.bgSpans[:0], spans...)
 	if !isSortedRange(len(b.bgSpans), func(i int) (int, int) { return b.bgSpans[i].Start, b.bgSpans[i].End }) {
 		slices.SortStableFunc(b.bgSpans, func(a, c TextBgSpan) int {
@@ -606,6 +610,9 @@ func (b *TextBlock) SetBgSpans(spans []TextBgSpan) {
 // SetDecorations replaces decoration spans for b.
 func (b *TextBlock) SetDecorations(decs []TextDecorationSpan) {
 	if len(b.decs) == 0 && len(decs) == 0 {
+		return
+	}
+	if slices.Equal(b.decs, decs) {
 		return
 	}
 	b.decs = append(b.decs[:0], decs...)
