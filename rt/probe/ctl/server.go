@@ -132,6 +132,11 @@ type Server struct {
 
 	mu    sync.Mutex
 	conns map[net.Conn]struct{}
+
+	hostFrameSeq    atomic.Uint64
+	hasFrameWaiters atomic.Bool
+	frameWaitMu     sync.Mutex
+	frameWaiters    []chan struct{}
 }
 
 // ListenEnv starts a control Server if ETCH_PROBE_ADDR is non-empty; otherwise returns (nil, nil).
@@ -327,16 +332,57 @@ func (s *Server) serveConn(conn net.Conn) {
 			s.handleStream(conn, enc, args)
 			return
 		}
-		if err := s.dispatchLine(enc, line, cmd, args); err != nil {
+		if err := s.dispatchLine(enc, line); err != nil {
 			_ = writeErr(enc, err.Error())
 		}
+	}
+}
+
+// NotifyHostFrame advances the host frame counter and wakes any waiting
+// wait_frames steps on servers without a local probe.Recorder.
+func (s *Server) NotifyHostFrame() {
+	if s == nil {
+		return
+	}
+	s.hostFrameSeq.Add(1)
+	if !s.hasFrameWaiters.Load() {
+		return
+	}
+	s.frameWaitMu.Lock()
+	for _, ch := range s.frameWaiters {
+		select {
+		case ch <- struct{}{}:
+		default:
+		}
+	}
+	s.frameWaitMu.Unlock()
+}
+
+func (s *Server) registerFrameWaiter(ch chan struct{}) func() {
+	s.frameWaitMu.Lock()
+	s.frameWaiters = append(s.frameWaiters, ch)
+	s.hasFrameWaiters.Store(true)
+	s.frameWaitMu.Unlock()
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			s.frameWaitMu.Lock()
+			for i, w := range s.frameWaiters {
+				if w == ch {
+					s.frameWaiters = slices.Delete(s.frameWaiters, i, i+1)
+					break
+				}
+			}
+			s.hasFrameWaiters.Store(len(s.frameWaiters) > 0)
+			s.frameWaitMu.Unlock()
+		})
 	}
 }
 
 func (s *Server) listCommands() []string {
 	var out []string
 	if s.disableGlobals {
-		out = []string{"ping", "commands", CmdCapabilities}
+		out = []string{"ping", "commands", CmdCapabilities, CmdChain}
 	} else {
 		out = listAllCommands()
 	}
@@ -356,26 +402,54 @@ func (s *Server) listCommands() []string {
 	return out
 }
 
-func (s *Server) dispatchLine(enc *json.Encoder, rawLine, cmd string, args []string) error {
+func (s *Server) dispatchLine(enc *json.Encoder, rawLine string) error {
+	resp := s.execLine(rawLine, 0)
+	return enc.Encode(resp)
+}
+
+func responseOK(v any) Response {
+	if v == nil {
+		return Response{OK: true}
+	}
+	b, err := json.Marshal(v)
+	if err != nil {
+		return Response{OK: false, Error: err.Error()}
+	}
+	return Response{OK: true, Data: b}
+}
+
+func responseErr(err error) Response {
+	return Response{OK: false, Error: err.Error()}
+}
+
+func (s *Server) execLine(rawLine string, depth int) Response {
+	trimmed := strings.TrimSpace(rawLine)
+	if trimmed == "" {
+		return responseErr(errors.New("empty command"))
+	}
+	fields := strings.Fields(trimmed)
+	cmd := strings.ToLower(fields[0])
+	args := fields[1:]
+
 	rest := ""
-	if idx := strings.IndexAny(rawLine, " \t"); idx >= 0 {
-		rest = strings.TrimSpace(rawLine[idx+1:])
+	if idx := strings.IndexAny(trimmed, " \t"); idx >= 0 {
+		rest = strings.TrimSpace(trimmed[idx+1:])
 	}
 
 	if fn := s.localCmds[cmd]; fn != nil {
 		v, err := fn(args, rest)
 		if err != nil {
-			return err
+			return responseErr(err)
 		}
-		return writeOK(enc, v)
+		return responseOK(v)
 	}
 
 	switch cmd {
 	case "ping":
-		return writeOK(enc, map[string]bool{"pong": true})
+		return responseOK(map[string]bool{"pong": true})
 
 	case "commands":
-		return writeOK(enc, s.listCommands())
+		return responseOK(s.listCommands())
 
 	case CmdCapabilities:
 		cmds := s.listCommands()
@@ -389,28 +463,35 @@ func (s *Server) dispatchLine(enc *json.Encoder, rawLine, cmd string, args []str
 			}
 			caps.Chain = true
 			caps.Rules = true
-			return writeOK(enc, caps)
+			return responseOK(caps)
 		}
-		return writeOK(enc, Capabilities{
+		return responseOK(Capabilities{
 			Screenshot: slices.Contains(cmds, CmdScreenshot),
 			Chain:      true,
 			Rules:      true,
 			Commands:   cmds,
 		})
+
+	case CmdChain:
+		v, err := s.handleChain(args, rest, depth)
+		if err != nil {
+			return responseErr(err)
+		}
+		return responseOK(v)
 	}
 
 	if s.rec != nil {
 		switch cmd {
 		case "status":
-			return writeOK(enc, s.buildStatus())
+			return responseOK(s.buildStatus())
 
 		case "mask":
 			if len(args) == 0 || strings.EqualFold(args[0], "get") {
-				return writeOK(enc, s.buildStatus())
+				return responseOK(s.buildStatus())
 			}
 			op := strings.ToLower(args[0])
 			if len(args) < 2 {
-				return fmt.Errorf("usage: mask [get|set <spec>|add <spec>|clear <spec>]")
+				return responseErr(errors.New("usage: mask [get|set <spec>|add <spec>|clear <spec>]"))
 			}
 			spec := strings.Join(args[1:], ",")
 			m := probe.ParseMask(spec)
@@ -422,77 +503,77 @@ func (s *Server) dispatchLine(enc *json.Encoder, rawLine, cmd string, args []str
 			case "clear":
 				s.rec.DisableMask(m)
 			default:
-				return fmt.Errorf("unknown mask op %q", op)
+				return responseErr(fmt.Errorf("unknown mask op %q", op))
 			}
-			return writeOK(enc, s.buildStatus())
+			return responseOK(s.buildStatus())
 
 		case "overlay":
 			if len(args) == 0 || strings.EqualFold(args[0], "get") {
-				return writeOK(enc, map[string]string{"overlay": overlayName(s.rec.Overlay())})
+				return responseOK(map[string]string{"overlay": overlayName(s.rec.Overlay())})
 			}
 			val := args[0]
 			if strings.EqualFold(val, "set") {
 				if len(args) < 2 {
-					return errors.New("usage: overlay set <off|damage|clips|rebuilds|layout|hits|all>")
+					return responseErr(errors.New("usage: overlay set <off|damage|clips|rebuilds|layout|hits|all>"))
 				}
 				val = args[1]
 			}
 			mode := probe.ParseOverlayMode(val)
 			s.rec.SetOverlay(mode)
-			return writeOK(enc, map[string]string{"overlay": overlayName(mode)})
+			return responseOK(map[string]string{"overlay": overlayName(mode)})
 
 		case "summary":
 			sum := s.rec.Summary()
 			if len(args) > 0 && strings.EqualFold(args[0], "reset") {
 				s.rec.Reset()
 			}
-			return writeOK(enc, sum)
+			return responseOK(sum)
 
 		case "buckets":
 			since := int64(-1)
 			if len(args) > 0 {
 				v, err := strconv.ParseInt(args[0], 10, 64)
 				if err != nil {
-					return fmt.Errorf("invalid sinceSec %q: %w", args[0], err)
+					return responseErr(fmt.Errorf("invalid sinceSec %q: %w", args[0], err))
 				}
 				since = v
 			}
-			return writeOK(enc, s.rec.RecentBuckets(nil, since))
+			return responseOK(s.rec.RecentBuckets(nil, since))
 
 		case "frames":
 			since, err := parseSinceSeq(args)
 			if err != nil {
-				return err
+				return responseErr(err)
 			}
-			return writeOK(enc, s.rec.RecentSince(nil, since))
+			return responseOK(s.rec.RecentSince(nil, since))
 
 		case "jank":
 			since, err := parseSinceSeq(args)
 			if err != nil {
-				return err
+				return responseErr(err)
 			}
-			return writeOK(enc, s.rec.RecentJank(nil, since))
+			return responseOK(s.rec.RecentJank(nil, since))
 
 		case "inputs":
 			since, err := parseSinceSeq(args)
 			if err != nil {
-				return err
+				return responseErr(err)
 			}
-			return writeOK(enc, s.rec.RecentInputs(nil, since))
+			return responseOK(s.rec.RecentInputs(nil, since))
 
 		case "scopes":
 			since, err := parseSinceSeq(args)
 			if err != nil {
-				return err
+				return responseErr(err)
 			}
-			return writeOK(enc, s.rec.RecentAttributionsSince(nil, since))
+			return responseOK(s.rec.RecentAttributionsSince(nil, since))
 
 		case "spans":
 			since, err := parseSinceSeq(args)
 			if err != nil {
-				return err
+				return responseErr(err)
 			}
-			return writeOK(enc, spanBundle{
+			return responseOK(spanBundle{
 				Stats:   s.rec.SpanStats(nil),
 				Records: s.rec.RecentSpans(nil, since),
 			})
@@ -505,55 +586,63 @@ func (s *Server) dispatchLine(enc *json.Encoder, rawLine, cmd string, args []str
 			} else if gcStats {
 				probe.FillGoMemStats(&snap)
 			}
-			return writeOK(enc, memoryBundle{
+			return responseOK(memoryBundle{
 				Snapshot: snap,
 				Recent:   s.rec.RecentMemory(nil, 0),
 			})
 
 		case "trigger":
-			return s.handleTrigger(enc, args)
+			v, err := s.execTrigger(args)
+			if err != nil {
+				return responseErr(err)
+			}
+			return responseOK(v)
 
 		case "capture":
-			return s.handleCapture(enc, args)
+			v, err := s.execCapture(args)
+			if err != nil {
+				return responseErr(err)
+			}
+			return responseOK(v)
 
 		case "reset":
 			s.rec.Reset()
-			return writeOK(enc, s.buildStatus())
+			return responseOK(s.buildStatus())
 
 		case "release":
 			s.rec.Release()
-			return writeOK(enc, s.buildStatus())
+			return responseOK(s.buildStatus())
 		}
 	}
 
 	if !s.disableGlobals {
 		if v, handled, err := dispatchRegisteredCommand(cmd, args, rest); handled {
 			if err != nil {
-				return err
+				return responseErr(err)
 			}
-			return writeOK(enc, v)
+			return responseOK(v)
 		}
 	}
 	if s.fallback != nil {
-		resp, handled, err := s.fallback(rawLine)
+		resp, handled, err := s.fallback(trimmed)
 		if err != nil {
-			return err
+			return responseErr(err)
 		}
 		if handled {
-			return enc.Encode(resp)
+			return resp
 		}
 	}
-	return fmt.Errorf("unknown command %q", cmd)
+	return responseErr(fmt.Errorf("unknown command %q", cmd))
 }
 
-func (s *Server) handleTrigger(enc *json.Encoder, args []string) error {
+func (s *Server) execTrigger(args []string) (any, error) {
 	sub := "status"
 	if len(args) > 0 {
 		sub = strings.ToLower(args[0])
 	}
 	switch sub {
 	case "status":
-		return writeOK(enc, s.buildStatus().Trigger)
+		return s.buildStatus().Trigger, nil
 	case "arm":
 		spec := probe.DefaultTriggerSpec()
 		if len(args) > 1 {
@@ -562,14 +651,14 @@ func (s *Server) handleTrigger(enc *json.Encoder, args []string) error {
 		if len(args) > 2 {
 			pf, err := strconv.ParseUint(args[2], 10, 16)
 			if err != nil {
-				return fmt.Errorf("invalid postFrames %q: %w", args[2], err)
+				return nil, fmt.Errorf("invalid postFrames %q: %w", args[2], err)
 			}
 			spec.PostFrames = uint16(pf)
 		}
 		if len(args) > 3 {
 			ms, err := strconv.ParseFloat(args[3], 64)
 			if err != nil || ms < 0 {
-				return fmt.Errorf("invalid budgetMs %q", args[3])
+				return nil, fmt.Errorf("invalid budgetMs %q", args[3])
 			}
 			spec.Budget = time.Duration(ms * float64(time.Millisecond))
 		}
@@ -577,35 +666,35 @@ func (s *Server) handleTrigger(enc *json.Encoder, args []string) error {
 			spec.OneShot = false
 		}
 		s.rec.ArmTrigger(spec)
-		return writeOK(enc, s.buildStatus().Trigger)
+		return s.buildStatus().Trigger, nil
 	case "disarm":
 		s.rec.DisarmTrigger()
-		return writeOK(enc, s.buildStatus().Trigger)
+		return s.buildStatus().Trigger, nil
 	case "now":
 		s.rec.TriggerNow()
-		return writeOK(enc, s.buildStatus().Trigger)
+		return s.buildStatus().Trigger, nil
 	case "dump":
 		inc, ok := s.rec.Incident()
 		if !ok {
-			return writeOK(enc, nil)
+			return nil, nil
 		}
-		return writeOK(enc, inc)
+		return inc, nil
 	case "clear":
 		s.rec.ClearIncident()
-		return writeOK(enc, s.buildStatus().Trigger)
+		return s.buildStatus().Trigger, nil
 	default:
-		return fmt.Errorf("unknown trigger subcommand %q", sub)
+		return nil, fmt.Errorf("unknown trigger subcommand %q", sub)
 	}
 }
 
-func (s *Server) handleCapture(enc *json.Encoder, args []string) error {
+func (s *Server) execCapture(args []string) (any, error) {
 	sub := "status"
 	if len(args) > 0 {
 		sub = strings.ToLower(args[0])
 	}
 	switch sub {
 	case "status":
-		return writeOK(enc, s.buildStatus().Capture)
+		return s.buildStatus().Capture, nil
 	case "start":
 		maxFrames := 4096
 		wrap := true
@@ -620,26 +709,26 @@ func (s *Server) handleCapture(enc *json.Encoder, args []string) error {
 			}
 			v, err := strconv.Atoi(a)
 			if err != nil {
-				return fmt.Errorf("invalid maxFrames %q: %w", a, err)
+				return nil, fmt.Errorf("invalid maxFrames %q: %w", a, err)
 			}
 			maxFrames = v
 		}
 		s.rec.StartCapture(maxFrames, wrap)
-		return writeOK(enc, s.buildStatus().Capture)
+		return s.buildStatus().Capture, nil
 	case "stop":
 		s.rec.StopCapture()
-		return writeOK(enc, s.buildStatus().Capture)
+		return s.buildStatus().Capture, nil
 	case "release":
 		s.rec.ReleaseCapture()
-		return writeOK(enc, s.buildStatus().Capture)
+		return s.buildStatus().Capture, nil
 	case "dump":
 		since, err := parseSinceSeq(args[1:])
 		if err != nil {
-			return err
+			return nil, err
 		}
-		return writeOK(enc, s.rec.CapturedFrames(nil, since))
+		return s.rec.CapturedFrames(nil, since), nil
 	default:
-		return fmt.Errorf("unknown capture subcommand %q", sub)
+		return nil, fmt.Errorf("unknown capture subcommand %q", sub)
 	}
 }
 
