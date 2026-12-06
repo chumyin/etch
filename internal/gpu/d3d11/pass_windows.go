@@ -335,7 +335,7 @@ func (r *Renderer) renderPassGraph(
 			comCall1(r.dev.d3dCtx1, vtblID3D11DeviceContext1DiscardView, tv.dsv)
 		}
 		if pnode.Kind == scene.PassBlur && pnode.BlurRadius > 0 {
-			if err := r.encodeElementBlur(rt, pnode.BlurRadius*scale, pw, ph, st, stats); err != nil {
+			if err := r.encodeElementBlur(rt, pnode.BlurRadius, pw, ph, st, stats); err != nil {
 				rt.inUse = false
 				return err
 			}

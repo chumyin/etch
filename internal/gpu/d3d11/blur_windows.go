@@ -146,11 +146,33 @@ func (r *Renderer) ensureBlurSourceCopy() error {
 	return nil
 }
 
+func clampedUVRect(valid image.Rectangle, texW, texH int) [4]float32 {
+	if texW <= 0 || texH <= 0 || valid.Empty() {
+		return [4]float32{}
+	}
+	invW := 1.0 / float32(texW)
+	invH := 1.0 / float32(texH)
+	u0 := (float32(valid.Min.X) + 0.5) * invW
+	v0 := (float32(valid.Min.Y) + 0.5) * invH
+	u1 := (float32(valid.Max.X) - 0.5) * invW
+	v1 := (float32(valid.Max.Y) - 0.5) * invH
+	if u1 < u0 {
+		u0 = (float32(valid.Min.X) + float32(valid.Max.X)) * 0.5 * invW
+		u1 = u0
+	}
+	if v1 < v0 {
+		v0 = (float32(valid.Min.Y) + float32(valid.Max.Y)) * 0.5 * invH
+		v1 = v0
+	}
+	return [4]float32{u0, v0, u1, v1}
+}
+
 func (r *Renderer) encodeBlurDownUp(
 	slabs *slabStore,
 	mips *[blurPyramidLevels]blurMip,
 	levels int,
 	blurROI image.Rectangle,
+	srcValid image.Rectangle,
 	srcSRV uintptr,
 	srcW, srcH int,
 	stats *gpu.FrameStats,
@@ -162,14 +184,18 @@ func (r *Renderer) encodeBlurDownUp(
 	comCall2(ctx, vtblID3D11DeviceContextOMSetDepthStencilState, r.dev.dssDisabled, 0)
 	comCall3(ctx, vtblID3D11DeviceContextPSSetShader, r.dev.psBlurDownsample, 0, 0)
 
+	var validRects [blurPyramidLevels]image.Rectangle
+	curValid := srcValid
 	for lvl := 0; lvl < levels; lvl++ {
 		mip := mips[lvl]
 		r.bu = BlurUniforms{
-			TexelX: 0.5 / float32(srcW),
-			TexelY: 0.5 / float32(srcH),
+			BoundsPx: clampedUVRect(curValid, srcW, srcH),
+			TexelX:   0.5 / float32(srcW),
+			TexelY:   0.5 / float32(srcH),
 		}
-		mipROI := scaleBlurROI(blurROI, lvl+1, mip.w, mip.h)
-		if err := r.runFullscreenFilterPass(slabs, mip.rtv, mip.w, mip.h, mipROI, srcSRV); err != nil {
+		mipRect := scaleBlurROI(blurROI, lvl+1, mip.w, mip.h, 4*(levels-lvl)+4)
+		validRects[lvl] = mipRect
+		if err := r.runFullscreenFilterPass(slabs, mip.rtv, mip.w, mip.h, rectToD3D11(mipRect), srcSRV); err != nil {
 			return err
 		}
 		if stats != nil {
@@ -177,6 +203,7 @@ func (r *Renderer) encodeBlurDownUp(
 		}
 		srcSRV = mip.srv
 		srcW, srcH = mip.w, mip.h
+		curValid = mipRect
 	}
 
 	if levels > 1 {
@@ -185,11 +212,12 @@ func (r *Renderer) encodeBlurDownUp(
 			srcMip := mips[lvl]
 			dstMip := mips[lvl-1]
 			r.bu = BlurUniforms{
-				TexelX: 0.5 / float32(srcMip.w),
-				TexelY: 0.5 / float32(srcMip.h),
+				BoundsPx: clampedUVRect(validRects[lvl], srcMip.w, srcMip.h),
+				TexelX:   0.5 / float32(srcMip.w),
+				TexelY:   0.5 / float32(srcMip.h),
 			}
-			dstROI := scaleBlurROI(blurROI, lvl, dstMip.w, dstMip.h)
-			if err := r.runFullscreenFilterPass(slabs, dstMip.rtv, dstMip.w, dstMip.h, dstROI, srcMip.srv); err != nil {
+			dstRect := validRects[lvl-1]
+			if err := r.runFullscreenFilterPass(slabs, dstMip.rtv, dstMip.w, dstMip.h, rectToD3D11(dstRect), srcMip.srv); err != nil {
 				return err
 			}
 			if stats != nil {
@@ -218,7 +246,7 @@ func (r *Renderer) encodeElementBlur(
 
 	slabs := r.activeSlabs(st)
 	blurROI := image.Rect(0, 0, pw, ph)
-	if err := r.encodeBlurDownUp(slabs, &r.elemBlurMips, levels, blurROI, rt.srv, rt.w, rt.h, stats); err != nil {
+	if err := r.encodeBlurDownUp(slabs, &r.elemBlurMips, levels, blurROI, blurROI, rt.srv, rt.w, rt.h, stats); err != nil {
 		return err
 	}
 	if levels == 1 {
@@ -226,9 +254,11 @@ func (r *Renderer) encodeElementBlur(
 	}
 
 	m0 := r.elemBlurMips[0]
+	m0Valid := scaleBlurROI(blurROI, 1, m0.w, m0.h, 4*levels+4)
 	r.bu = BlurUniforms{
-		TexelX: 0.5 / float32(m0.w),
-		TexelY: 0.5 / float32(m0.h),
+		BoundsPx: clampedUVRect(m0Valid, m0.w, m0.h),
+		TexelX:   0.5 / float32(m0.w),
+		TexelY:   0.5 / float32(m0.h),
 	}
 	if err := r.runFullscreenFilterPass(slabs, rt.rtv, rt.w, rt.h, rectToD3D11(blurROI), m0.srv); err != nil {
 		return err
@@ -374,18 +404,21 @@ func (r *Renderer) encodeBackdropBlurOn(
 
 	ctx := r.dev.d3dCtx
 	srcSRV := tv.srv
+	srcValid := tvFull
 	if srcSRV == 0 {
 		if err := r.ensureBlurSourceCopy(); err != nil {
 			return false, err
 		}
 		comCall3(ctx, vtblID3D11DeviceContextOMSetRenderTargets, 0, 0, 0)
-		copyROI := blurROI.Inset(-2).Intersect(tvFull)
+		snapPad := max(halo, (4*levels+4)*2+8)
+		copyROI := blurROI.Inset(-snapPad).Intersect(tvFull)
 		if copyROI == tvFull {
 			comCall2(ctx, vtblID3D11DeviceContextCopyResource, r.blurSrcTex, tv.tex)
 		} else {
 			r.copySubresourceRect(r.blurSrcTex, tv.tex, copyROI, copyROI.Min.X, copyROI.Min.Y)
 		}
 		srcSRV = r.blurSrcSRV
+		srcValid = copyROI
 	}
 
 	isProgressive := p.Flags&scene.PrimFlagProgressiveBlur != 0
@@ -400,7 +433,7 @@ func (r *Renderer) encodeBackdropBlurOn(
 		sharpInvH = 1.0 / float32(r.dstSnapH)
 	}
 
-	if err := r.encodeBlurDownUp(r.activeSlabs(st), mips, levels, blurROI, srcSRV, tv.w, tv.h, nil); err != nil {
+	if err := r.encodeBlurDownUp(r.activeSlabs(st), mips, levels, blurROI, srcValid, srcSRV, tv.w, tv.h, nil); err != nil {
 		return false, err
 	}
 
@@ -490,20 +523,19 @@ func (r *Renderer) encodeBackdropBlurOn(
 	return true, nil
 }
 
-func scaleBlurROI(roi image.Rectangle, shift, mipW, mipH int) D3D11_RECT {
-	const mipPad = 2
+func scaleBlurROI(roi image.Rectangle, shift, mipW, mipH, padMip int) image.Rectangle {
 	roundMask := (1 << uint(shift)) - 1
-	l := max((roi.Min.X>>uint(shift))-mipPad, 0)
-	t := max((roi.Min.Y>>uint(shift))-mipPad, 0)
-	r := min(((roi.Max.X+roundMask)>>uint(shift))+mipPad, mipW)
-	b := min(((roi.Max.Y+roundMask)>>uint(shift))+mipPad, mipH)
+	l := max((roi.Min.X>>uint(shift))-padMip, 0)
+	t := max((roi.Min.Y>>uint(shift))-padMip, 0)
+	r := min(((roi.Max.X+roundMask)>>uint(shift))+padMip, mipW)
+	b := min(((roi.Max.Y+roundMask)>>uint(shift))+padMip, mipH)
 	if r <= l {
 		r = min(l+1, mipW)
 	}
 	if b <= t {
 		b = min(t+1, mipH)
 	}
-	return D3D11_RECT{Left: int32(l), Top: int32(t), Right: int32(r), Bottom: int32(b)}
+	return image.Rect(l, t, r, b)
 }
 
 func (r *Renderer) runFullscreenFilterPass(slabs *slabStore, dstRTV uintptr, dstW, dstH int, sc D3D11_RECT, srcSRV uintptr) error {

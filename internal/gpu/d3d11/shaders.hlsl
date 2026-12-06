@@ -1205,29 +1205,41 @@ FullscreenOut vs_fullscreen(uint vid : SV_VertexID) {
     return output;
 }
 
-// B5 Dual-Kawase downsample blur tap pattern.
+// B5 Dual-Kawase downsample blur tap pattern with ROI UV clamping.
 float4 ps_blur_downsample(FullscreenOut input) : SV_Target {
     float2 hp = float2(blur_texel_x, blur_texel_y);
-    float4 sum = tex0.SampleLevel(samp0, input.uv, 0.0) * 4.0;
-    sum += tex0.SampleLevel(samp0, input.uv - hp, 0.0);
-    sum += tex0.SampleLevel(samp0, input.uv + hp, 0.0);
-    sum += tex0.SampleLevel(samp0, input.uv + float2(hp.x, -hp.y), 0.0);
-    sum += tex0.SampleLevel(samp0, input.uv + float2(-hp.x, hp.y), 0.0);
+    float2 uv_min = float2(0.0, 0.0);
+    float2 uv_max = float2(1.0, 1.0);
+    if (blur_bounds_px.z > 0.0 && blur_bounds_px.w > 0.0) {
+        uv_min = blur_bounds_px.xy;
+        uv_max = blur_bounds_px.zw;
+    }
+    float4 sum = tex0.SampleLevel(samp0, clamp(input.uv, uv_min, uv_max), 0.0) * 4.0;
+    sum += tex0.SampleLevel(samp0, clamp(input.uv - hp, uv_min, uv_max), 0.0);
+    sum += tex0.SampleLevel(samp0, clamp(input.uv + hp, uv_min, uv_max), 0.0);
+    sum += tex0.SampleLevel(samp0, clamp(input.uv + float2(hp.x, -hp.y), uv_min, uv_max), 0.0);
+    sum += tex0.SampleLevel(samp0, clamp(input.uv + float2(-hp.x, hp.y), uv_min, uv_max), 0.0);
     return sum * 0.125;
 }
 
-// B5 Dual-Kawase upsample tent filter.
+// B5 Dual-Kawase upsample tent filter with ROI UV clamping.
 float4 ps_blur_upsample(FullscreenOut input) : SV_Target {
     float2 hp = float2(blur_texel_x, blur_texel_y);
+    float2 uv_min = float2(0.0, 0.0);
+    float2 uv_max = float2(1.0, 1.0);
+    if (blur_bounds_px.z > 0.0 && blur_bounds_px.w > 0.0) {
+        uv_min = blur_bounds_px.xy;
+        uv_max = blur_bounds_px.zw;
+    }
     float4 sum = float4(0.0, 0.0, 0.0, 0.0);
-    sum += tex0.SampleLevel(samp0, input.uv + float2(-hp.x * 2.0, 0.0), 0.0);
-    sum += tex0.SampleLevel(samp0, input.uv + float2(-hp.x, hp.y), 0.0) * 2.0;
-    sum += tex0.SampleLevel(samp0, input.uv + float2(0.0, hp.y * 2.0), 0.0);
-    sum += tex0.SampleLevel(samp0, input.uv + float2(hp.x, hp.y), 0.0) * 2.0;
-    sum += tex0.SampleLevel(samp0, input.uv + float2(hp.x * 2.0, 0.0), 0.0);
-    sum += tex0.SampleLevel(samp0, input.uv + float2(hp.x, -hp.y), 0.0) * 2.0;
-    sum += tex0.SampleLevel(samp0, input.uv + float2(0.0, -hp.y * 2.0), 0.0);
-    sum += tex0.SampleLevel(samp0, input.uv + float2(-hp.x, -hp.y), 0.0) * 2.0;
+    sum += tex0.SampleLevel(samp0, clamp(input.uv + float2(-hp.x * 2.0, 0.0), uv_min, uv_max), 0.0);
+    sum += tex0.SampleLevel(samp0, clamp(input.uv + float2(-hp.x, hp.y), uv_min, uv_max), 0.0) * 2.0;
+    sum += tex0.SampleLevel(samp0, clamp(input.uv + float2(0.0, hp.y * 2.0), uv_min, uv_max), 0.0);
+    sum += tex0.SampleLevel(samp0, clamp(input.uv + float2(hp.x, hp.y), uv_min, uv_max), 0.0) * 2.0;
+    sum += tex0.SampleLevel(samp0, clamp(input.uv + float2(hp.x * 2.0, 0.0), uv_min, uv_max), 0.0);
+    sum += tex0.SampleLevel(samp0, clamp(input.uv + float2(hp.x, -hp.y), uv_min, uv_max), 0.0) * 2.0;
+    sum += tex0.SampleLevel(samp0, clamp(input.uv + float2(0.0, -hp.y * 2.0), uv_min, uv_max), 0.0);
+    sum += tex0.SampleLevel(samp0, clamp(input.uv + float2(-hp.x, -hp.y), uv_min, uv_max), 0.0) * 2.0;
     return sum * (1.0 / 12.0);
 }
 

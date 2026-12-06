@@ -1891,7 +1891,7 @@ fragment half4 fs_clear(FullscreenOut in [[stage_in]]) {
     return half4(0.0h);
 }
 
-// B5 Dual-Kawase downsample blur tap pattern.
+// B5 Dual-Kawase downsample blur tap pattern with ROI UV clamping.
 fragment half4 fs_blur_downsample(
     FullscreenOut in [[stage_in]],
     constant BlurUniforms &bu [[buffer(0)]],
@@ -1899,15 +1899,21 @@ fragment half4 fs_blur_downsample(
     sampler samp [[sampler(0)]]
 ) {
     float2 hp = float2(bu.texel_x, bu.texel_y);
-    half4 sum = srcTex.sample(samp, in.uv) * 4.0h;
-    sum += srcTex.sample(samp, in.uv - hp);
-    sum += srcTex.sample(samp, in.uv + hp);
-    sum += srcTex.sample(samp, in.uv + float2(hp.x, -hp.y));
-    sum += srcTex.sample(samp, in.uv + float2(-hp.x, hp.y));
+    float2 uv_min = float2(0.0f);
+    float2 uv_max = float2(1.0f);
+    if (bu.bounds_px.z > 0.0f && bu.bounds_px.w > 0.0f) {
+        uv_min = bu.bounds_px.xy;
+        uv_max = bu.bounds_px.zw;
+    }
+    half4 sum = srcTex.sample(samp, clamp(in.uv, uv_min, uv_max)) * 4.0h;
+    sum += srcTex.sample(samp, clamp(in.uv - hp, uv_min, uv_max));
+    sum += srcTex.sample(samp, clamp(in.uv + hp, uv_min, uv_max));
+    sum += srcTex.sample(samp, clamp(in.uv + float2(hp.x, -hp.y), uv_min, uv_max));
+    sum += srcTex.sample(samp, clamp(in.uv + float2(-hp.x, hp.y), uv_min, uv_max));
     return sum * 0.125h;
 }
 
-// B5 Dual-Kawase upsample tent filter.
+// B5 Dual-Kawase upsample tent filter with ROI UV clamping.
 fragment half4 fs_blur_upsample(
     FullscreenOut in [[stage_in]],
     constant BlurUniforms &bu [[buffer(0)]],
@@ -1915,15 +1921,21 @@ fragment half4 fs_blur_upsample(
     sampler samp [[sampler(0)]]
 ) {
     float2 hp = float2(bu.texel_x, bu.texel_y);
+    float2 uv_min = float2(0.0f);
+    float2 uv_max = float2(1.0f);
+    if (bu.bounds_px.z > 0.0f && bu.bounds_px.w > 0.0f) {
+        uv_min = bu.bounds_px.xy;
+        uv_max = bu.bounds_px.zw;
+    }
     half4 sum = half4(0.0h);
-    sum += srcTex.sample(samp, in.uv + float2(-hp.x * 2.0f, 0.0f));
-    sum += srcTex.sample(samp, in.uv + float2(-hp.x, hp.y)) * 2.0h;
-    sum += srcTex.sample(samp, in.uv + float2(0.0f, hp.y * 2.0f));
-    sum += srcTex.sample(samp, in.uv + float2(hp.x, hp.y)) * 2.0h;
-    sum += srcTex.sample(samp, in.uv + float2(hp.x * 2.0f, 0.0f));
-    sum += srcTex.sample(samp, in.uv + float2(hp.x, -hp.y)) * 2.0h;
-    sum += srcTex.sample(samp, in.uv + float2(0.0f, -hp.y * 2.0f));
-    sum += srcTex.sample(samp, in.uv + float2(-hp.x, -hp.y)) * 2.0h;
+    sum += srcTex.sample(samp, clamp(in.uv + float2(-hp.x * 2.0f, 0.0f), uv_min, uv_max));
+    sum += srcTex.sample(samp, clamp(in.uv + float2(-hp.x, hp.y), uv_min, uv_max)) * 2.0h;
+    sum += srcTex.sample(samp, clamp(in.uv + float2(0.0f, hp.y * 2.0f), uv_min, uv_max));
+    sum += srcTex.sample(samp, clamp(in.uv + float2(hp.x, hp.y), uv_min, uv_max)) * 2.0h;
+    sum += srcTex.sample(samp, clamp(in.uv + float2(hp.x * 2.0f, 0.0f), uv_min, uv_max));
+    sum += srcTex.sample(samp, clamp(in.uv + float2(hp.x, -hp.y), uv_min, uv_max)) * 2.0h;
+    sum += srcTex.sample(samp, clamp(in.uv + float2(0.0f, -hp.y * 2.0f), uv_min, uv_max));
+    sum += srcTex.sample(samp, clamp(in.uv + float2(-hp.x, -hp.y), uv_min, uv_max)) * 2.0h;
     return sum * (1.0h / 12.0h);
 }
 

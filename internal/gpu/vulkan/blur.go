@@ -47,6 +47,27 @@ func kawaseLevels(radiusPx float32) int {
 	return levels
 }
 
+func clampedUVRect(valid image.Rectangle, texW, texH int) [4]float32 {
+	if texW <= 0 || texH <= 0 || valid.Empty() {
+		return [4]float32{}
+	}
+	invW := 1.0 / float32(texW)
+	invH := 1.0 / float32(texH)
+	u0 := (float32(valid.Min.X) + 0.5) * invW
+	v0 := (float32(valid.Min.Y) + 0.5) * invH
+	u1 := (float32(valid.Max.X) - 0.5) * invW
+	v1 := (float32(valid.Max.Y) - 0.5) * invH
+	if u1 < u0 {
+		u0 = (float32(valid.Min.X) + float32(valid.Max.X)) * 0.5 * invW
+		u1 = u0
+	}
+	if v1 < v0 {
+		v0 = (float32(valid.Min.Y) + float32(valid.Max.Y)) * 0.5 * invH
+		v1 = v0
+	}
+	return [4]float32{u0, v0, u1, v1}
+}
+
 func blurMipROI(bx0, by0, bx1, by1 float32, fullW, fullH, dstW, dstH, padMip int) vkRect2D {
 	if fullW <= 0 || fullH <= 0 || dstW <= 0 || dstH <= 0 {
 		return vkRect2D{}
@@ -103,8 +124,9 @@ func (r *Renderer) encodeElementBlur(cmd vkCommandBuffer, srcRTIdx int, radiusPx
 		mipIdxs[lvl] = mIdx
 		acquiredMips++
 		r.bu = blurUniforms{
-			texelX: 0.5 / float32(curW),
-			texelY: 0.5 / float32(curH),
+			boundsPx: clampedUVRect(image.Rect(0, 0, curW, curH), curW, curH),
+			texelX:   0.5 / float32(curW),
+			texelY:   0.5 / float32(curH),
 		}
 		r.runFullscreenFilter(cmd, &r.passRTs[mIdx].tex, mw, mh,
 			vkRect2D{Extent: vkExtent2D{Width: uint32(mw), Height: uint32(mh)}}, downPSO, curDS, true)
@@ -117,8 +139,9 @@ func (r *Renderer) encodeElementBlur(cmd vkCommandBuffer, srcRTIdx int, radiusPx
 		sRT := &r.passRTs[sIdx]
 		dRT := &r.passRTs[dIdx]
 		r.bu = blurUniforms{
-			texelX: 0.5 / float32(sRT.w),
-			texelY: 0.5 / float32(sRT.h),
+			boundsPx: clampedUVRect(image.Rect(0, 0, sRT.w, sRT.h), sRT.w, sRT.h),
+			texelX:   0.5 / float32(sRT.w),
+			texelY:   0.5 / float32(sRT.h),
 		}
 		r.runFullscreenFilter(cmd, &dRT.tex, dRT.w, dRT.h,
 			vkRect2D{Extent: vkExtent2D{Width: uint32(dRT.w), Height: uint32(dRT.h)}}, upPSO, sRT.tex.descSet, true)
@@ -130,8 +153,9 @@ func (r *Renderer) encodeElementBlur(cmd vkCommandBuffer, srcRTIdx int, radiusPx
 	}
 	mip0 := &r.passRTs[mipIdxs[0]]
 	r.bu = blurUniforms{
-		texelX: 0.5 / float32(mip0.w),
-		texelY: 0.5 / float32(mip0.h),
+		boundsPx: clampedUVRect(image.Rect(0, 0, mip0.w, mip0.h), mip0.w, mip0.h),
+		texelX:   0.5 / float32(mip0.w),
+		texelY:   0.5 / float32(mip0.h),
 	}
 	r.runFullscreenFilter(cmd, &r.passRTs[dstIdx].tex, w, h,
 		vkRect2D{Extent: vkExtent2D{Width: uint32(w), Height: uint32(h)}}, upPSO, mip0.tex.descSet, true)
@@ -329,7 +353,8 @@ func (r *Renderer) encodeBackdropBlur(
 			}
 		}
 		if !t.canSample {
-			copyROI = localBlur.Inset(-padPx).Intersect(image.Rect(0, 0, t.w, t.h))
+			snapPad := max(padPx, (4*kawLevels+4)*2+8)
+			copyROI = localBlur.Inset(-snapPad).Intersect(image.Rect(0, 0, t.w, t.h))
 			var ok bool
 			if !copyROI.Empty() {
 				snapIdx, ok = r.acquirePassRT(t.w, t.h, frame)
@@ -420,14 +445,16 @@ func (r *Renderer) encodeBackdropBlur(
 				}
 				roi := vkRect2D{Extent: vkExtent2D{Width: uint32(dstW), Height: uint32(dstH)}}
 				r.bu = blurUniforms{
-					texelX: 0.5 / float32(srcW),
-					texelY: 0.5 / float32(srcH),
+					boundsPx: clampedUVRect(image.Rect(0, 0, srcW, srcH), srcW, srcH),
+					texelX:   0.5 / float32(srcW),
+					texelY:   0.5 / float32(srcH),
 				}
 				r.runFullscreenFilterView(cmd, tmp.tex.img, tmpVW, uint32(lvl-1), dstW, dstH,
 					roi, downPSO, r.dev.plBlur, srcDS, 0, tmpPrevLayout, true)
 				r.bu = blurUniforms{
-					texelX: 0.9 / float32(dstW),
-					texelY: 0.9 / float32(dstH),
+					boundsPx: clampedUVRect(image.Rect(0, 0, dstW, dstH), dstW, dstH),
+					texelX:   0.9 / float32(dstW),
+					texelY:   0.9 / float32(dstH),
 				}
 				r.runFullscreenFilterView(cmd, pyr.tex.img, pyr.mipViews[lvl], uint32(lvl), dstW, dstH,
 					roi, upPSO, r.dev.plBlur, tmpDS, 0, prevLayout, true)
@@ -518,19 +545,28 @@ func (r *Renderer) encodeBackdropBlur(
 				uintptr(barCount), uintptr(unsafe.Pointer(&r.blurBars[0])))
 		}
 
+		var validRects [blurPyramidLevels]image.Rectangle
+		srcValid := image.Rect(0, 0, t.w, t.h)
+		if !t.canSample {
+			srcValid = copyROI
+		}
 		srcW, srcH := t.w, t.h
 		for lvl := 0; lvl < levels; lvl++ {
 			dstW := max(t.w>>uint(lvl+1), 1)
 			dstH := max(t.h>>uint(lvl+1), 1)
 			dstTex := mips[lvl]
 			roi := blurMipROI(rx0, ry0, rx1, ry1, t.w, t.h, dstW, dstH, 4*(levels-lvl)+4)
+			roiRect := image.Rect(int(roi.Offset.X), int(roi.Offset.Y), int(roi.Offset.X)+int(roi.Extent.Width), int(roi.Offset.Y)+int(roi.Extent.Height))
+			validRects[lvl] = roiRect
 			r.bu = blurUniforms{
-				texelX: 0.5 / float32(srcW),
-				texelY: 0.5 / float32(srcH),
+				boundsPx: clampedUVRect(srcValid, srcW, srcH),
+				texelX:   0.5 / float32(srcW),
+				texelY:   0.5 / float32(srcH),
 			}
 			r.runFullscreenFilter(cmd, dstTex, dstW, dstH, roi, downPSO, srcDS, !t.canSample)
 			srcDS = dstTex.descSet
 			srcW, srcH = dstW, dstH
+			srcValid = roiRect
 		}
 
 		for lvl := levels - 1; lvl > 0; lvl-- {
@@ -542,8 +578,9 @@ func (r *Renderer) encodeBackdropBlur(
 			dstH := max(t.h>>lvl, 1)
 			roi := blurMipROI(rx0, ry0, rx1, ry1, t.w, t.h, dstW, dstH, 4*(levels-(lvl-1))+4)
 			r.bu = blurUniforms{
-				texelX: 0.5 / float32(srcW),
-				texelY: 0.5 / float32(srcH),
+				boundsPx: clampedUVRect(validRects[lvl], srcW, srcH),
+				texelX:   0.5 / float32(srcW),
+				texelY:   0.5 / float32(srcH),
 			}
 			r.runFullscreenFilter(cmd, dstTex, dstW, dstH, roi, upPSO, srcDS, true)
 		}

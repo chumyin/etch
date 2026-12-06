@@ -119,13 +119,34 @@ func (r *Renderer) blurDamageBounds(p scene.Primitive, layer scene.LayerGPU, xfo
 	return blurClip, compositeROI
 }
 
-func mipScissorRect(fullROI image.Rectangle, shift uint, dstW, dstH int) image.Rectangle {
+func clampedUVRect(valid image.Rectangle, texW, texH int) [4]float32 {
+	if texW <= 0 || texH <= 0 || valid.Empty() {
+		return [4]float32{}
+	}
+	invW := 1.0 / float32(texW)
+	invH := 1.0 / float32(texH)
+	u0 := (float32(valid.Min.X) + 0.5) * invW
+	v0 := (float32(valid.Min.Y) + 0.5) * invH
+	u1 := (float32(valid.Max.X) - 0.5) * invW
+	v1 := (float32(valid.Max.Y) - 0.5) * invH
+	if u1 < u0 {
+		u0 = (float32(valid.Min.X) + float32(valid.Max.X)) * 0.5 * invW
+		u1 = u0
+	}
+	if v1 < v0 {
+		v0 = (float32(valid.Min.Y) + float32(valid.Max.Y)) * 0.5 * invH
+		v1 = v0
+	}
+	return [4]float32{u0, v0, u1, v1}
+}
+
+func mipScissorRect(fullROI image.Rectangle, shift uint, dstW, dstH, padMip int) image.Rectangle {
 	mipRect := image.Rect(0, 0, dstW, dstH)
 	sc := image.Rect(
-		(fullROI.Min.X>>shift)-4,
-		(fullROI.Min.Y>>shift)-4,
-		((fullROI.Max.X+(1<<shift)-1)>>shift)+4,
-		((fullROI.Max.Y+(1<<shift)-1)>>shift)+4,
+		(fullROI.Min.X>>shift)-padMip,
+		(fullROI.Min.Y>>shift)-padMip,
+		((fullROI.Max.X+(1<<shift)-1)>>shift)+padMip,
+		((fullROI.Max.Y+(1<<shift)-1)>>shift)+padMip,
 	).Intersect(mipRect)
 	if sc.Empty() {
 		return mipRect
@@ -249,13 +270,15 @@ func (r *Renderer) encodeBackdropBlur(
 				dstTex := pyrRT.mipViews[lvl]
 				sc := image.Rect(0, 0, dstW, dstH)
 				r.bu = blurUniforms{
-					texelX: 0.5 / float32(srcW),
-					texelY: 0.5 / float32(srcH),
+					boundsPx: clampedUVRect(image.Rect(0, 0, srcW, srcH), srcW, srcH),
+					texelX:   0.5 / float32(srcW),
+					texelY:   0.5 / float32(srcH),
 				}
 				r.runFullscreenFilter(cmd, tmpTex, dstW, dstH, sc, downPSO, srcTex)
 				r.bu = blurUniforms{
-					texelX: 0.9 / float32(dstW),
-					texelY: 0.9 / float32(dstH),
+					boundsPx: clampedUVRect(sc, dstW, dstH),
+					texelX:   0.9 / float32(dstW),
+					texelY:   0.9 / float32(dstH),
 				}
 				r.runFullscreenFilter(cmd, dstTex, dstW, dstH, sc, upPSO, tmpTex)
 				srcTex = dstTex
@@ -290,6 +313,8 @@ func (r *Renderer) encodeBackdropBlur(
 		}
 
 		// Downsample pyramid: targetTex -> mips[0] -> ...
+		var validRects [blurPyramidLevels]image.Rectangle
+		srcValid := image.Rect(0, 0, t.w, t.h)
 		srcTex := t.tex
 		srcW, srcH := t.w, t.h
 		for lvl := 0; lvl < levels; lvl++ {
@@ -297,14 +322,17 @@ func (r *Renderer) encodeBackdropBlur(
 			dstW := max(t.w>>shift, 1)
 			dstH := max(t.h>>shift, 1)
 			dstTex := mips[lvl]
-			scRect := mipScissorRect(localROI, shift, dstW, dstH)
+			scRect := mipScissorRect(localROI, shift, dstW, dstH, 4*(levels-lvl)+4)
+			validRects[lvl] = scRect
 			r.bu = blurUniforms{
-				texelX: 0.5 / float32(srcW),
-				texelY: 0.5 / float32(srcH),
+				boundsPx: clampedUVRect(srcValid, srcW, srcH),
+				texelX:   0.5 / float32(srcW),
+				texelY:   0.5 / float32(srcH),
 			}
 			r.runFullscreenFilter(cmd, dstTex, dstW, dstH, scRect, downPSO, srcTex)
 			srcTex = dstTex
 			srcW, srcH = dstW, dstH
+			srcValid = scRect
 		}
 
 		// Upsample tent filters back to mips[0].
@@ -312,14 +340,14 @@ func (r *Renderer) encodeBackdropBlur(
 			srcTex = mips[lvl]
 			srcW = max(t.w>>(lvl+1), 1)
 			srcH = max(t.h>>(lvl+1), 1)
-			shift := uint(lvl)
 			dstTex := mips[lvl-1]
-			dstW := max(t.w>>shift, 1)
-			dstH := max(t.h>>shift, 1)
-			scRect := mipScissorRect(localROI, shift, dstW, dstH)
+			dstW := max(t.w>>uint(lvl), 1)
+			dstH := max(t.h>>uint(lvl), 1)
+			scRect := validRects[lvl-1]
 			r.bu = blurUniforms{
-				texelX: 0.5 / float32(srcW),
-				texelY: 0.5 / float32(srcH),
+				boundsPx: clampedUVRect(validRects[lvl], srcW, srcH),
+				texelX:   0.5 / float32(srcW),
+				texelY:   0.5 / float32(srcH),
 			}
 			r.runFullscreenFilter(cmd, dstTex, dstW, dstH, scRect, upPSO, srcTex)
 		}
@@ -430,8 +458,9 @@ func (r *Renderer) encodeElementBlur(cmd id, srcRTIdx int, radiusPx float32, fra
 		mipIdxs[lvl] = mIdx
 		mipTex := r.passRTs[mIdx].tex
 		r.bu = blurUniforms{
-			texelX: 0.5 / float32(curW),
-			texelY: 0.5 / float32(curH),
+			boundsPx: clampedUVRect(image.Rect(0, 0, curW, curH), curW, curH),
+			texelX:   0.5 / float32(curW),
+			texelY:   0.5 / float32(curH),
 		}
 		r.runFullscreenFilter(cmd, mipTex, mw, mh, image.Rect(0, 0, mw, mh), downPSO, curTex)
 		curTex = mipTex
@@ -443,8 +472,9 @@ func (r *Renderer) encodeElementBlur(cmd id, srcRTIdx int, radiusPx float32, fra
 		sRT := r.passRTs[sIdx]
 		dRT := r.passRTs[dIdx]
 		r.bu = blurUniforms{
-			texelX: 0.5 / float32(sRT.w),
-			texelY: 0.5 / float32(sRT.h),
+			boundsPx: clampedUVRect(image.Rect(0, 0, sRT.w, sRT.h), sRT.w, sRT.h),
+			texelX:   0.5 / float32(sRT.w),
+			texelY:   0.5 / float32(sRT.h),
 		}
 		r.runFullscreenFilter(cmd, dRT.tex, dRT.w, dRT.h, image.Rect(0, 0, dRT.w, dRT.h), upPSO, sRT.tex)
 	}
@@ -452,8 +482,9 @@ func (r *Renderer) encodeElementBlur(cmd id, srcRTIdx int, radiusPx float32, fra
 	dstTex := r.passRTs[dstIdx].tex
 	mip0 := r.passRTs[mipIdxs[0]]
 	r.bu = blurUniforms{
-		texelX: 0.5 / float32(mip0.w),
-		texelY: 0.5 / float32(mip0.h),
+		boundsPx: clampedUVRect(image.Rect(0, 0, mip0.w, mip0.h), mip0.w, mip0.h),
+		texelX:   0.5 / float32(mip0.w),
+		texelY:   0.5 / float32(mip0.h),
 	}
 	r.runFullscreenFilter(cmd, dstTex, w, h, image.Rect(0, 0, w, h), upPSO, mip0.tex)
 
