@@ -95,6 +95,57 @@ func (v *View) nodeDepth(id NodeID) int {
 	return d
 }
 
+func (v *View) pushAncestorLayoutScrollCtx(parent NodeID) bool {
+	var accX, accY float32
+	invalid := false
+	for p := parent; p != 0 && int(p) < len(v.nodes); p = v.nodes[p].parent {
+		pn := &v.nodes[p]
+		if !pn.isAlive() || v.isPortalNode(p) {
+			return false
+		}
+		if pn.layoutFlags&layoutFlagScroll != 0 && pn.coldLayout != 0 && v.coldLayouts[pn.coldLayout].scrollIdx != 0 {
+			axes := v.coldScrolls[v.coldLayouts[pn.coldLayout].scrollIdx].axes
+			if axes == 0 {
+				return false
+			}
+			sx, sy := v.nodeScrollOffset(p)
+			cl := &v.coldLayouts[pn.coldLayout]
+			vpW, vpH := pn.rect[2], pn.rect[3]
+			if axes&ScrollHorizontal != 0 && cl.memoFlags&memoForceW == 0 {
+				k := pn.sizeKind(0)
+				if k != SizeFixed && k != SizePercent && k != SizeFill {
+					vpW = 0
+				}
+			}
+			if axes&ScrollVertical != 0 && cl.memoFlags&memoForceH == 0 {
+				k := pn.sizeKind(1)
+				if k != SizeFixed && k != SizePercent && k != SizeFill {
+					vpH = 0
+				}
+			}
+			v.layoutScrollStack = append(v.layoutScrollStack, layoutScrollCtx{
+				scrollNode: p,
+				axes:       axes,
+				sx:         sx,
+				sy:         sy,
+				vpW:        vpW,
+				vpH:        vpH,
+				relX:       accX,
+				relY:       accY,
+				invalid:    invalid,
+			})
+			return true
+		}
+		if v.nodeInvalidatesScrollWindow(pn) {
+			invalid = true
+		} else {
+			accX += pn.rect[0]
+			accY += pn.rect[1]
+		}
+	}
+	return false
+}
+
 func (v *View) tryScopeLocalRelayout() bool {
 	for _, scID := range v.rebuiltScopes {
 		if int(scID) >= len(v.scopes) || !v.scopes[scID].alive {
@@ -120,13 +171,22 @@ func (v *View) tryScopeLocalRelayout() bool {
 		}
 		cl := v.coldLayouts[n.coldLayout]
 		oldRect := n.rect
+		pushed := v.pushAncestorLayoutScrollCtx(n.parent)
 		v.layoutNodeAt(node, oldRect[0], oldRect[1], cl.memoAvailW, cl.memoAvailH, cl.memoFlags&memoForceW != 0, cl.memoFlags&memoForceH != 0, false, v.parentRTL(node))
+		if pushed {
+			v.layoutScrollStack = v.layoutScrollStack[:len(v.layoutScrollStack)-1]
+		}
 		n = &v.nodes[node]
 		newRect := n.rect
 		n.rect[0] = oldRect[0]
 		n.rect[1] = oldRect[1]
 		if newRect[2] != oldRect[2] || newRect[3] != oldRect[3] {
-			v.markNodeDirty(node, nodeDirtyBuild|nodeDirtyLayout|nodeDirtyCommit)
+			n.dirty |= nodeDirtyCommit
+			if n.parent != 0 {
+				v.markNodeDirty(n.parent, nodeDirtyLayout|nodeDirtyCommit)
+			} else {
+				v.markNodeDirty(node, nodeDirtyBuild|nodeDirtyLayout|nodeDirtyCommit)
+			}
 			return false
 		}
 	}
@@ -166,11 +226,15 @@ func (v *View) tryDirtyBoundariesRelayout() bool {
 			continue
 		}
 		oldRect := b.rect
+		pushed := v.pushAncestorLayoutScrollCtx(b.parent)
 		if b.coldLayout == 0 {
 			if b.sizeKind(0) == SizeFixed && b.sizeKind(1) == SizeFixed && b.flags&nodeFlagRelayoutBound == 0 &&
 				(b.sizeVal[0] == 0 || b.rect[2] > 0) && (b.sizeVal[1] == 0 || b.rect[3] > 0) {
 				v.layoutNodeAt(bid, oldRect[0], oldRect[1], oldRect[2], oldRect[3], true, true, false, v.parentRTL(bid))
 			} else {
+				if pushed {
+					v.layoutScrollStack = v.layoutScrollStack[:len(v.layoutScrollStack)-1]
+				}
 				v.allocColdLayout(b)
 				v.clearDirtyBoundaries()
 				return false
@@ -178,10 +242,16 @@ func (v *View) tryDirtyBoundariesRelayout() bool {
 		} else {
 			cl := v.coldLayouts[b.coldLayout]
 			if cl.memoFlags&memoValid == 0 {
+				if pushed {
+					v.layoutScrollStack = v.layoutScrollStack[:len(v.layoutScrollStack)-1]
+				}
 				v.clearDirtyBoundaries()
 				return false
 			}
 			v.layoutNodeAt(bid, oldRect[0], oldRect[1], cl.memoAvailW, cl.memoAvailH, cl.memoFlags&memoForceW != 0, cl.memoFlags&memoForceH != 0, false, v.parentRTL(bid))
+		}
+		if pushed {
+			v.layoutScrollStack = v.layoutScrollStack[:len(v.layoutScrollStack)-1]
 		}
 		b = &v.nodes[bid]
 		newRect := b.rect

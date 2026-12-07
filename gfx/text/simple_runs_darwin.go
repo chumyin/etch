@@ -14,7 +14,10 @@ func (e *coreText) shapeSimpleRun(text []rune, style Style, spans []Span, width 
 		f = &simpleRunFont{}
 		e.simpleRuns[key] = f
 	}
-	return f.shape(&e.shapeScratch, text, style, width, e.shapePlain)
+	if e.shapePlainFn == nil {
+		e.shapePlainFn = e.shapePlain
+	}
+	return f.shape(&e.shapeScratch, text, style, width, e.shapePlainFn)
 }
 
 func (e *coreText) measureFast(p Params, style Style, m lineMetrics) (width, height, baseline float32, singleLine, ok bool) {
@@ -36,5 +39,8 @@ func (e *coreText) measureFast(p Params, style Style, m lineMetrics) (width, hei
 		f = &simpleRunFont{}
 		e.simpleRuns[key] = f
 	}
-	return f.measureText(p, style, m, e.shapePlain)
+	if e.shapePlainFn == nil {
+		e.shapePlainFn = e.shapePlain
+	}
+	return f.measureText(p, style, m, e.shapePlainFn)
 }

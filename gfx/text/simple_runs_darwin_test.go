@@ -137,4 +137,17 @@ func TestSystemMeasureParityAndAllocs(t *testing.T) {
 	if allocs != 0 {
 		t.Fatalf("warm Measure allocs = %v, want 0", allocs)
 	}
+
+	boldStyle := Style{Size: 12, Weight: 600}
+	s.Measure(Params{Text: "Pending", Style: boldStyle, NoWrap: true})
+	allocsNoWrap := testing.AllocsPerRun(50, func() {
+		_, _, _, _ = s.Measure(Params{
+			Text:   "Delivered",
+			Style:  boldStyle,
+			NoWrap: true,
+		})
+	})
+	if allocsNoWrap != 0 {
+		t.Fatalf("warm NoWrap Measure allocs = %v, want 0", allocsNoWrap)
+	}
 }

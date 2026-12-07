@@ -94,9 +94,6 @@ func (v *View) fixedBoundaryHeight(id NodeID) (float32, bool) {
 			n.layoutFlags&(layoutFlagOnLayout|layoutFlagCustom) != 0 {
 			return 0, false
 		}
-		if n.coldLayout != 0 && v.coldLayouts[n.coldLayout].layoutState&coldLayoutMaterialized != 0 {
-			return 0, false
-		}
 		szH := n.sizeAt(1)
 		if szH.Kind != SizeFixed {
 			return 0, false

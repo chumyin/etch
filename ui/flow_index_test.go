@@ -337,3 +337,54 @@ func TestFlowIndexAccessibilityRetainsAllNodes(t *testing.T) {
 		t.Fatalf("expected all 100 L2 accessibility nodes preserved despite flow windowing, got %d", btnCount)
 	}
 }
+
+func TestFlowIndexLocalScopeRelayoutKeepsOffscreenDeferredAndNoDoubleLayout(t *testing.T) {
+	t.Parallel()
+	scroll := NewScrollState()
+	base := make([]int, 3000)
+	for i := range base {
+		base[i] = i
+	}
+	mode := NewState(0)
+
+	tv, err := NewTestView(func(c *Ctx) {
+		Col(c).
+			Size(Fill, Fill).
+			Clip(ClipRect).
+			Scroll(ScrollOpts{State: scroll, Axes: ScrollVertical}).
+			Body(func() {
+				Scope(c, func(c *Ctx) {
+					m := mode.Get(c)
+					items := base
+					if m == 1 {
+						items = base[500:2500]
+					}
+					Col(c).Size(Fill, Hug).Body(func() {
+						For(c, items, func(i int) int { return i }, func(c *Ctx, i int) {
+							Row(c).Size(Fill, Px(36)).Body(func() {
+								Text(c, fmt.Sprintf("Row %04d", i), text.Style{Size: 13})
+								Text(c, "Status", text.Style{Size: 12})
+							})
+						})
+					})
+				})
+			})
+	}, TestViewOptions{Width: 420, Height: 320, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatalf("NewTestView: %v", err)
+	}
+	defer tv.Close()
+
+	tv.StepFrame(0)
+	// Mutating local Scope state inside Scroll container changes content height and
+	// drops 1000 rows: local relayout must preserve scroll context (so offscreen rows
+	// defer layout) and must NOT re-layout the scope subtree a second time.
+	mode.Set(1)
+	tv.StepFrame(16 * time.Millisecond)
+	if got := tv.View.subLayoutNodes; got > 6500 {
+		t.Fatalf("expected local relayout with scroll context to skip offscreen layout & double pass, subLayoutNodes=%d", got)
+	}
+	if got := tv.Harness.Surface.Scene().Slab().Stats().LivePrimitives; got == 0 || got >= 500 {
+		t.Fatalf("expected bounded LivePrimitives after scope relayout, got %d", got)
+	}
+}

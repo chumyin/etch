@@ -493,7 +493,8 @@ type coreText struct {
 	// numbers holds what fonts shape numbers into (shapeNumber).
 	numbers map[numberKey]*numberFont
 	// simpleRuns holds cached ASCII+CJK simple-run shaping per font.
-	simpleRuns map[numberKey]*simpleRunFont
+	simpleRuns   map[numberKey]*simpleRunFont
+	shapePlainFn shapePlain
 	// wrapFonts holds what wrapping keeps for fonts (wrapKept).
 	wrapFonts map[uintptr]*wrapFont
 	frame     uint64
