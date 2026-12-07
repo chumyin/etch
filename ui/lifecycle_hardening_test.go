@@ -207,13 +207,12 @@ func TestScrollCleanupZeroesExprIDs(t *testing.T) {
 	var scrollNodeID NodeID
 
 	tv, err := NewTestView(func(c *Ctx) {
-		vis := VisibilityVisible
-		if !visible.Get(c) {
-			vis = VisibilityCollapsed
-		}
 		Box(c).Size(Px(120), Px(120)).Body(func() {
-			h := Col(c).Size(Px(120), Px(80)).Visibility(vis).
-				ScrollState(st, ScrollOpts{Axes: ScrollVertical}).
+			h := Col(c).Size(Px(120), Px(80))
+			if !visible.Get(c) {
+				h = h.Collapsed()
+			}
+			h = h.ScrollState(st, ScrollOpts{Axes: ScrollVertical}).
 				Body(func() {
 					Box(c).Size(Px(120), Px(240)).Bg(Hex(0x334155))
 				})

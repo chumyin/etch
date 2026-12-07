@@ -40,7 +40,7 @@ func TestLayoutJustifyWrapAlignSelfAndVisibilityRender(t *testing.T) {
 			// Visibility Hidden vs Collapsed: Hidden keeps 20px slot at [0..20] without painting;
 			// Collapsed takes 0x0 and 0 gap so third item sits at x=40.
 			ui.Row(c).Size(ui.Px(200), ui.Px(20)).Gap(10).Body(func() {
-				ui.Box(c).Size(ui.Px(20), ui.Px(20)).Bg(red).Hidden()
+				ui.Box(c).Size(ui.Px(20), ui.Px(20)).Bg(red).Opacity(ui.F(0))
 				ui.Box(c).Size(ui.Px(20), ui.Px(20)).Bg(green).Collapsed()
 				ui.Box(c).Size(ui.Px(20), ui.Px(20)).Bg(blue)
 			})

@@ -35,7 +35,7 @@ func TestDrawAndDrawOverOrderingIdleHideAndUnmount(t *testing.T) {
 						Size(Px(80), Px(80)).
 						Bg(Hex(0x0000FF))
 					if hiddenBox.Get(c) {
-						box.Hidden()
+						box.hidden()
 					}
 					box.Draw(func(p *paint.Painter, b geom.RectF) {
 						drawCalls++
@@ -153,7 +153,7 @@ func TestAnchorLifecycleClipScrollHideAndDetach(t *testing.T) {
 						ah := Box(c).
 							Size(Px(160), Px(180))
 					if hideAnchor.Get(c) {
-						ah.Hidden()
+						ah.hidden()
 					}
 					ah.Anchor(func(a *NodeAnchor) {
 						lastAnchor = *a
@@ -583,7 +583,7 @@ func TestL24ChurnZeroLeaks10K(t *testing.T) {
 	tv.StepFrame(0)
 	tv.Settle(4)
 
-	stats := tv.View.ArenaStats()
+	stats := tv.View.Dev().ArenaStats()
 	if stats.HotNodeSizeOf != 96 {
 		t.Fatalf("HotNodeSizeOf = %d, want 96", stats.HotNodeSizeOf)
 	}

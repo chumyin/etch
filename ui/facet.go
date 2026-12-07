@@ -90,15 +90,6 @@ const (
 	AlignSpaceEvenly
 )
 
-// Visibility controls whether a node occupies layout space and/or commits paint.
-type Visibility uint8
-
-const (
-	VisibilityVisible Visibility = iota
-	VisibilityHidden
-	VisibilityCollapsed
-)
-
 // Dir selects logical inline layout direction for containers and text.
 type Dir uint8
 
@@ -609,7 +600,6 @@ const (
 	styleJustify
 	styleAlignSelf
 	styleAlignContent
-	styleVisibility
 	styleDir
 	styleOrigin
 	styleCursor
@@ -662,7 +652,6 @@ type Style struct {
 	justify              Align
 	alignSelf            Align
 	alignContent         Align
-	vis                  Visibility
 	dir                  Dir
 	bg, fg               Color
 	bgBrush              Brush
@@ -745,7 +734,6 @@ func (s Style) PadXY(x, y float32) Style { return s.Pad(PadXY(x, y)) }
 func (s Style) Justify(a Align) Style         { s.mask |= styleJustify; s.justify = a; return s }
 func (s Style) AlignSelf(a Align) Style       { s.mask |= styleAlignSelf; s.alignSelf = a; return s }
 func (s Style) AlignContent(a Align) Style    { s.mask |= styleAlignContent; s.alignContent = a; return s }
-func (s Style) Visibility(v Visibility) Style { s.mask |= styleVisibility; s.vis = v; return s }
 func (s Style) Dir(d Dir) Style               { s.mask |= styleDir; s.dir = d; return s }
 func (s Style) Gap(dp float32) Style {
 	s.mask |= styleGap
@@ -1088,9 +1076,6 @@ func (s Style) Merge(over Style) Style {
 	}
 	if m&styleAlignContent != 0 {
 		s.alignContent = over.alignContent
-	}
-	if m&styleVisibility != 0 {
-		s.vis = over.vis
 	}
 	if m&styleDir != 0 {
 		s.dir = over.dir

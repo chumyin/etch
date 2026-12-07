@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"path/filepath"
 	"runtime"
-	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -246,147 +245,7 @@ func (v *View) captureNodeCallsite(id NodeID) {
 	}
 }
 
-type devStateSlot[T any] struct {
-	state *State[T]
-	unsub func()
-}
-
-func (s *devStateSlot[T]) Dispose() {
-	if s.unsub != nil {
-		s.unsub()
-		s.unsub = nil
-	}
-}
-
-// PersistDev binds s to etch.OnReload under "ui.state."+key so its JSON-encoded
-// value survives dev reloads. Unmarshaling errors during reload (for example after
-// schema edits) are safely ignored so s keeps its initial value.
-// Outside dev mode (etch.IsDev() == false), PersistDev is a zero-cost no-op.
-func PersistDev[T any](key string, s *State[T]) func() {
-	if !etch.IsDev() || s == nil || strings.TrimSpace(key) == "" {
-		return devNoopFn
-	}
-	return etch.OnReload("ui.state."+key,
-		func() ([]byte, error) {
-			return json.Marshal(s.Peek())
-		},
-		func(b []byte) error {
-			var v T
-			if err := json.Unmarshal(b, &v); err != nil {
-				return err
-			}
-			s.Set(v)
-			return nil
-		},
-	)
-}
-
-// UseDevState creates a scope-pinned State[T] via Use(c, ...) whose JSON value is
-// preserved across dev reloads under key and automatically unregistered when the
-// scope unmounts. Outside dev mode (etch.IsDev() == false), it lowers directly to
-// Use(c, func() *State[T] { return NewState(initial) }) with zero wrapper overhead.
-func UseDevState[T any](c *Ctx, key string, initial T) *State[T] {
-	if !etch.IsDev() || strings.TrimSpace(key) == "" {
-		return Use(c, func() *State[T] { return NewState(initial) })
-	}
-	slot := Use(c, func() *devStateSlot[T] {
-		st := NewState(initial)
-		return &devStateSlot[T]{
-			state: st,
-			unsub: PersistDev(key, st),
-		}
-	})
-	return slot.state
-}
-
-type devTokenEntry struct {
-	id         uint64
-	colorState *State[Color]
-	floatState *State[float32]
-}
-
-var (
-	devViewSeq atomic.Uint64
-
-	devTokenMu     sync.RWMutex
-	devTokenNextID uint64
-	devColorTokens map[string][]devTokenEntry
-	devFloatTokens map[string][]devTokenEntry
-)
-
-// DevColor registers a named Color state token for zero-rebuild dev hot-patching
-// via `etch ctl token` or `--watch-tokens`. Outside dev mode (etch.IsDev() == false),
-// it is a no-op returning an empty func.
-func DevColor(name string, s *State[Color]) func() {
-	if !etch.IsDev() || s == nil || strings.TrimSpace(name) == "" {
-		return func() {}
-	}
-	devTokenMu.Lock()
-	devTokenNextID++
-	id := devTokenNextID
-	if devColorTokens == nil {
-		devColorTokens = make(map[string][]devTokenEntry, 16)
-	}
-	devColorTokens[name] = append(devColorTokens[name], devTokenEntry{id: id, colorState: s})
-	devTokenMu.Unlock()
-
-	var once sync.Once
-	return func() {
-		once.Do(func() {
-			devTokenMu.Lock()
-			list := devColorTokens[name]
-			for i := range list {
-				if list[i].id == id {
-					list = slices.Delete(list, i, i+1)
-					break
-				}
-			}
-			if len(list) == 0 {
-				delete(devColorTokens, name)
-			} else {
-				devColorTokens[name] = list
-			}
-			devTokenMu.Unlock()
-		})
-	}
-}
-
-// DevFloat registers a named float32 state token for zero-rebuild dev hot-patching
-// via `etch ctl token` or `--watch-tokens`. Outside dev mode (etch.IsDev() == false),
-// it is a no-op returning an empty func.
-func DevFloat(name string, s *State[float32]) func() {
-	if !etch.IsDev() || s == nil || strings.TrimSpace(name) == "" {
-		return func() {}
-	}
-	devTokenMu.Lock()
-	devTokenNextID++
-	id := devTokenNextID
-	if devFloatTokens == nil {
-		devFloatTokens = make(map[string][]devTokenEntry, 16)
-	}
-	devFloatTokens[name] = append(devFloatTokens[name], devTokenEntry{id: id, floatState: s})
-	devTokenMu.Unlock()
-
-	var once sync.Once
-	return func() {
-		once.Do(func() {
-			devTokenMu.Lock()
-			list := devFloatTokens[name]
-			for i := range list {
-				if list[i].id == id {
-					list = slices.Delete(list, i, i+1)
-					break
-				}
-			}
-			if len(list) == 0 {
-				delete(devFloatTokens, name)
-			} else {
-				devFloatTokens[name] = list
-			}
-			devTokenMu.Unlock()
-		})
-	}
-}
+var devViewSeq atomic.Uint64
 
 // ParseHexColor parses #rgb, #rrggbb, or #rrggbbaa hex strings into sRGB Color (0..1).
 func ParseHexColor(s string) (Color, bool) {
@@ -530,9 +389,6 @@ func (v *View) attachDev() {
 					v.Dev().Highlight(NodeID(id))
 					return map[string]any{"highlighted": id}, nil
 				})
-			}),
-			ctl.RegisterRawCommand("token", func(args []string, rawArgs string) (any, error) {
-				return handleCtlToken(args, rawArgs)
 			}),
 			ctl.RegisterCommand(ctl.CmdAudit, func(args []string) (any, error) {
 				sub := "all"

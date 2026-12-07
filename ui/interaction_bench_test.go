@@ -199,7 +199,7 @@ func TestL23InteractiveChurn10K(t *testing.T) {
 
 	tv.Harness.SetAccessibility(true)
 	tv.StepFrame(0)
-	if stats := tv.View.ArenaStats(); stats.LiveNodes < N {
+	if stats := tv.View.Dev().ArenaStats(); stats.LiveNodes < N {
 		t.Fatalf("LiveNodes = %d, want >= %d", stats.LiveNodes, N)
 	}
 	if tree, _ := tv.Harness.AccessTree(); tree == nil || len(tree.Nodes) < N/4 {
@@ -209,7 +209,7 @@ func TestL23InteractiveChurn10K(t *testing.T) {
 	mounted.Set(false)
 	tv.StepFrame(16 * time.Millisecond)
 
-	if stats := tv.View.ArenaStats(); stats.LiveNodes > 2 {
+	if stats := tv.View.Dev().ArenaStats(); stats.LiveNodes > 2 {
 		t.Fatalf("arena node leak after unmount: LiveNodes = %d", stats.LiveNodes)
 	}
 	if tree, _ := tv.Harness.AccessTree(); tree != nil && len(tree.Nodes) > 2 {

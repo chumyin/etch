@@ -1,4 +1,4 @@
-package ui
+package offscreen
 
 import (
 	"math"
@@ -7,6 +7,7 @@ import (
 	"github.com/ekesti/etch/gfx/gpu"
 	"github.com/ekesti/etch/rt/engine"
 	"github.com/ekesti/etch/sys/input"
+	"github.com/ekesti/etch/ui"
 )
 
 func TestTextureElementAndSubtreeExportAndUIIn3DRouting(t *testing.T) {
@@ -14,20 +15,20 @@ func TestTextureElementAndSubtreeExportAndUIIn3DRouting(t *testing.T) {
 	rt := engine.NewRuntime(engine.RuntimeOptions{Backend: "software"})
 	defer rt.Close()
 
-	// 1. Subview rendered offscreen with ExportTexture + ExportTextureOnly + interactive button.
+	// 1. Subview rendered offscreen with ExportTexture + offscreenOnly + interactive button.
 	clicks := 0
 	hovered := false
 	reqCount := 0
 	var gotCursor input.Cursor
-	childOV := NewOffscreenView(func(c *Ctx) {
-		Box(c).W(Px(120)).H(Px(80)).Bg(RGBA(20.0/255, 30.0/255, 40.0/255, 1)).ExportTexture(7).Body(func() {
-			Box(c).W(Px(80)).H(Px(40)).Bg(RGBA(40.0/255, 120.0/255, 220.0/255, 1)).
+	childOV := NewOffscreenView(func(c *ui.Ctx) {
+		ui.Box(c).W(ui.Px(120)).H(ui.Px(80)).Bg(ui.RGBA(20.0/255, 30.0/255, 40.0/255, 1)).ExportTexture(7).Body(func() {
+			ui.Box(c).W(ui.Px(80)).H(ui.Px(40)).Bg(ui.RGBA(40.0/255, 120.0/255, 220.0/255, 1)).
 				Cursor(input.CursorPointer).
 				OnHover(func(h bool) { hovered = h }).
-				OnClick(func(*InputEvent) { clicks++ })
+				OnClick(func(*ui.InputEvent) { clicks++ })
 		})
-		// Detached off-viewport subtree export (ExportOnly).
-		Box(c).Float().Pos(500, 400).W(Px(24)).H(Px(24)).Bg(RGBA(230.0/255, 190.0/255, 25.0/255, 1)).ExportTextureOnly(9)
+		// Detached off-viewport subtree export (offscreenOnly=true).
+		ui.Box(c).Float().Pos(500, 400).W(ui.Px(24)).H(ui.Px(24)).Bg(ui.RGBA(230.0/255, 190.0/255, 25.0/255, 1)).ExportTexture(9, true)
 	}, OffscreenViewOptions{
 		Runtime:        rt,
 		Backend:        "software",
@@ -66,7 +67,7 @@ func TestTextureElementAndSubtreeExportAndUIIn3DRouting(t *testing.T) {
 		t.Fatal("rt.Textures.Register failed")
 	}
 
-	hostOV := NewOffscreenView(func(c *Ctx) {
+	hostOV := NewOffscreenView(func(c *ui.Ctx) {
 		Texture(c, texH, TextureOpts{
 			Width:         120,
 			Height:        80,

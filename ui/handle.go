@@ -55,7 +55,7 @@ func ZStack(c *Ctx) Handle { return newHandle(c, nodeZStack) }
 func AnchorBox(c *Ctx) Handle { return Box(c).Float() }
 
 // Custom creates a container driven by a user-supplied CustomLayout.
-func Custom(c *Ctx, l CustomLayout) Handle { return Box(c).CustomLayout(l) }
+func Custom(c *Ctx, l CustomLayout) Handle { return Box(c).customLayout(l) }
 
 // Spacer creates an expanding flexible spacer inside Row/Col containers.
 func Spacer(c *Ctx) Handle {
@@ -96,12 +96,6 @@ func Text(c *Ctx, s string, style TextStyle) Handle {
 		if ex.st != nil {
 			ex.st.detachLeaf(v, packSlotGen(n.coldText, ct.gen))
 			ex.st = nil
-			ct.invalidate()
-		}
-		if ex.src != nil {
-			ex.src.detachLeaf(v, packSlotGen(n.coldText, ct.gen))
-			ex.src = nil
-			ex.lastSrcVer = 0
 			ct.invalidate()
 		}
 		if len(ex.spans) > 0 || len(ex.bgSpans) > 0 || len(ex.decs) > 0 || ex.encodedSpans != "" || len(ex.hitSpans) > 0 {
@@ -185,13 +179,6 @@ func TextState(c *Ctx, st *State[string], style TextStyle) Handle {
 		ct.invalidate()
 		v.markNodeDirty(h.id, nodeDirtyLayout|nodeDirtyCommit)
 	}
-	if ex != nil && ex.src != nil {
-		ex.src.detachLeaf(v, packSlotGen(n.coldText, ct.gen))
-		ex.src = nil
-		ex.lastSrcVer = 0
-		ct.invalidate()
-		v.markNodeDirty(h.id, nodeDirtyLayout|nodeDirtyCommit)
-	}
 	if ex != nil && (len(ex.spans) > 0 || len(ex.bgSpans) > 0 || len(ex.decs) > 0 || ex.encodedSpans != "" || len(ex.hitSpans) > 0) {
 		layoutChanged := ex.encodedSpans != ""
 		ex.spans = ex.spans[:0]
@@ -205,75 +192,6 @@ func TextState(c *Ctx, st *State[string], style TextStyle) Handle {
 		} else {
 			v.markNodeDirty(h.id, nodeDirtyCommit)
 		}
-	}
-	if v.setColdTextStyle(ct, style) {
-		ct.invalidate()
-		v.markNodeDirty(h.id, nodeDirtyLayout|nodeDirtyCommit)
-	}
-	if c != nil && (c.hasEnvFg || c.envFgState != nil) {
-		if fg, ok := c.effectiveEnvFg(true); ok {
-			h = h.Fg(fg)
-		}
-	}
-	return h
-}
-
-// TextDocument creates a retained text leaf bound directly to a piecewise TextSource
-// so large-document in-place edits re-shape only modified paragraphs with zero
-// string copies and zero parent scope rebuilds.
-func TextDocument(c *Ctx, src *TextSource, style TextStyle) Handle {
-	h := newHandle(c, nodeText)
-	if h.id == 0 {
-		return h
-	}
-	v := h.c.v
-	if c != nil && (c.hasEnvTextStyle || c.envTextStyleState != nil) {
-		style = mergeTextStyleOver(c.effectiveEnvTextStyle(true), style)
-	}
-	n := &v.nodes[h.id]
-	ct := v.allocColdText(n)
-	ct.node = h.id
-	var ex *coldTextExtra
-	if src != nil {
-		ex = v.allocColdTextExtra(ct)
-	} else {
-		ex = v.coldTextExtraOf(ct)
-	}
-	if ex != nil && ex.st != nil {
-		ex.st.detachLeaf(v, packSlotGen(n.coldText, ct.gen))
-		ex.st = nil
-		ct.str = ""
-		ct.invalidate()
-	}
-	if ex != nil && (len(ex.spans) > 0 || len(ex.bgSpans) > 0 || len(ex.decs) > 0 || ex.encodedSpans != "" || len(ex.hitSpans) > 0) {
-		ex.spans = ex.spans[:0]
-		ex.bgSpans = ex.bgSpans[:0]
-		ex.decs = ex.decs[:0]
-		ex.encodedSpans = ""
-		ex.hitSpans = ex.hitSpans[:0]
-		ct.invalidate()
-	}
-	var curSrc *TextSource
-	if ex != nil {
-		curSrc = ex.src
-	}
-	if curSrc != src {
-		if curSrc != nil {
-			curSrc.detachLeaf(v, packSlotGen(n.coldText, ct.gen))
-		}
-		if ex != nil {
-			ex.src = src
-			ex.lastSrcVer = 0
-		}
-		if src != nil {
-			src.attachLeaf(v, packSlotGen(n.coldText, ct.gen))
-		}
-		ct.str = ""
-		ct.invalidate()
-		v.markNodeDirty(h.id, nodeDirtyLayout|nodeDirtyCommit)
-	} else if src != nil && src.Source != nil && ex != nil && ex.lastSrcVer != src.Version() {
-		ct.invalidate()
-		v.markNodeDirty(h.id, nodeDirtyLayout|nodeDirtyCommit)
 	}
 	if v.setColdTextStyle(ct, style) {
 		ct.invalidate()
@@ -622,22 +540,20 @@ func (h Handle) Span(cols, rows int) Handle {
 	return h
 }
 
-func (h Handle) Visibility(vis Visibility) Handle {
+func (h Handle) hidden() Handle {
 	if h.id != 0 {
-		n := &h.c.v.nodes[h.id]
-		n.flags &^= nodeFlagHidden | nodeFlagCollapsed
-		switch vis {
-		case VisibilityHidden:
-			n.flags |= nodeFlagHidden
-		case VisibilityCollapsed:
-			n.flags |= nodeFlagCollapsed
-		}
+		h.c.v.nodes[h.id].flags |= nodeFlagHidden
 	}
 	return h
 }
 
-func (h Handle) Hidden() Handle    { return h.Visibility(VisibilityHidden) }
-func (h Handle) Collapsed() Handle { return h.Visibility(VisibilityCollapsed) }
+// Collapsed collapses this node so it occupies no layout space and does not paint.
+func (h Handle) Collapsed() Handle {
+	if h.id != 0 {
+		h.c.v.nodes[h.id].flags |= nodeFlagCollapsed
+	}
+	return h
+}
 
 func (h Handle) Dir(d Dir) Handle {
 	if h.id != 0 {
@@ -860,8 +776,7 @@ func (h Handle) AnchorTo(target *Ref, opts AnchorOpts) Handle {
 	return h
 }
 
-// CustomLayout attaches a custom Measure/Arrange layout policy to this container.
-func (h Handle) CustomLayout(l CustomLayout) Handle {
+func (h Handle) customLayout(l CustomLayout) Handle {
 	if h.id != 0 {
 		v := h.c.v
 		n := &v.nodes[h.id]

@@ -141,7 +141,7 @@ func TestAnchorCustomHitRegionNoPanicAndHideLayerSafety(t *testing.T) {
 						Size(Px(boxW.Get(c)), Px(200)).
 						TranslateX(F(txOff.Get(c)))
 					if hideAnchor.Get(c) {
-						ah.Hidden()
+						ah.hidden()
 					}
 					ah.Anchor(func(a *NodeAnchor) {
 						lastAnchor = *a

@@ -3,13 +3,11 @@ package ui
 import (
 	"testing"
 
-	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/gfx/gpu"
-	"github.com/ekesti/etch/gfx/paint"
 	"github.com/ekesti/etch/rt/engine"
 )
 
-func TestShaderAndDrawableAndBidirectionalExport(t *testing.T) {
+func TestShaderAndBidirectionalExport(t *testing.T) {
 	t.Parallel()
 	rt := engine.NewRuntime(engine.RuntimeOptions{Backend: "software"})
 	defer rt.Close()
@@ -48,10 +46,6 @@ func TestShaderAndDrawableAndBidirectionalExport(t *testing.T) {
 				FilterNearest: true,
 				Alt:           "Custom Shader",
 			}).ExportTexture(77)
-
-			Drawable(c, paint.DrawableFunc(func(p *paint.Painter, bounds geom.RectF) {
-				p.FillRect(bounds, paint.RGBA(0, 1, 0, 1))
-			}), DrawableOpts{Width: 40, Height: 40, Alt: "Green Drawable"})
 		})
 	}, TestViewOptions{
 		Width:   96,
@@ -75,14 +69,10 @@ func TestShaderAndDrawableAndBidirectionalExport(t *testing.T) {
 	if len(buf) < 96*64*4 {
 		t.Fatal("Readback returned empty buffer")
 	}
-	// Verify Shader pixel at (10,10): blue + red shift (R>=140, B>=200), Drawable at (50,10): green.
+	// Verify Shader pixel at (10,10): blue + red shift (R>=140, B>=200).
 	sOff := (10*96 + 10) * 4
 	if buf[sOff+0] < 140 || buf[sOff+2] < 200 || buf[sOff+3] != 255 {
 		t.Fatalf("unexpected ui.Shader pixel at (10,10): %v", buf[sOff:sOff+4])
-	}
-	dOff := (10*96 + 50) * 4
-	if buf[dOff+1] < 250 || buf[dOff+3] != 255 {
-		t.Fatalf("unexpected ui.Drawable pixel at (50,10): %v", buf[dOff:dOff+4])
 	}
 
 	// Updating bound Tex0 triggers automatic watch repaint of the Shader node!

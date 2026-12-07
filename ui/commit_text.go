@@ -65,7 +65,6 @@ func (v *View) syncTextNode(id NodeID, layer scene.LayerID, ox, oy float32, sctx
 	if rectW <= 0 && ct.hasMeas && ct.lastMeasW > 0 && v.textStyleEntry(ct).opts.Truncate != TruncateNone {
 		maxW = 1e-3
 	}
-	hasSrc := ex != nil && ex.src != nil
 	winActive := ex != nil && ex.winActive
 	var spans []canvas.TextColorSpan
 	var bgSpans []canvas.TextBgSpan
@@ -75,8 +74,8 @@ func (v *View) syncTextNode(id NodeID, layer scene.LayerID, ox, oy float32, sctx
 		bgSpans = ex.bgSpans
 		decs = ex.decs
 	}
-	outlineCurves := sctx.hasZoomOrRotate && !hasSrc && len(ct.str) <= 2048
-	if sctx.scrollNode != 0 && !sctx.invalid && !hasSrc && !winActive &&
+	outlineCurves := sctx.hasZoomOrRotate && len(ct.str) <= 2048
+	if sctx.scrollNode != 0 && !sctx.invalid && !winActive &&
 		(ct.block == nil || !ct.block.HasActiveOverlay()) &&
 		v.isScrollRectOffscreen(sctx.scrollNode, scrollRelX, scrollRelY, scrollW, scrollH, sctx.vpW, sctx.vpH) {
 		ex = v.allocColdTextExtra(ct)
@@ -98,12 +97,11 @@ func (v *View) syncTextNode(id NodeID, layer scene.LayerID, ox, oy float32, sctx
 			}
 			ct.lastFgParam = fgParam
 			ct.lastInlineRGBA = fgLit
-			v.syncColdTextBlockSource(ct)
 			ct.block.SetColorSpans(ex.spans)
 			ct.block.SetBgSpans(ex.bgSpans)
 			ct.block.SetDecorations(ex.decs)
 			params := v.textParamsForCommit(id, ct, maxW)
-			if ct.dirty || ct.lastMaxW != maxW || ct.block.Params() != params || (!hasSrc && !ct.block.HasContent() && ct.str != "") {
+			if ct.dirty || ct.lastMaxW != maxW || ct.block.Params() != params || (!ct.block.HasContent() && ct.str != "") {
 				v.subTextShapesCold++
 				ct.lastMaxW = maxW
 				var tShape time.Time
@@ -145,12 +143,11 @@ func (v *View) syncTextNode(id NodeID, layer scene.LayerID, ox, oy float32, sctx
 		}
 		ct.lastFgParam = fgParam
 		ct.lastInlineRGBA = fgLit
-		v.syncColdTextBlockSource(ct)
 		ct.block.SetColorSpans(spans)
 		ct.block.SetBgSpans(bgSpans)
 		ct.block.SetDecorations(decs)
 		params := v.textParamsForCommit(id, ct, maxW)
-		if ct.dirty || ct.lastMaxW != maxW || ct.block.Params() != params || (!hasSrc && !ct.block.HasContent() && ct.str != "") {
+		if ct.dirty || ct.lastMaxW != maxW || ct.block.Params() != params || (!ct.block.HasContent() && ct.str != "") {
 			v.subTextShapesCold++
 			ct.lastMaxW = maxW
 			var tShape time.Time
@@ -189,12 +186,6 @@ func (v *View) textParamsForCommit(id NodeID, ct *coldText, maxW float32) text.P
 func (v *View) materializeTextBlock(id NodeID, ct *coldText, layer scene.LayerID, zOrder int32, ox, oy, maxW float32, fgParam scene.ParamID, fgLit uint32, outlineCurves bool) {
 	params := v.textParamsForCommit(id, ct, maxW)
 	ex := v.coldTextExtraOf(ct)
-	var srcPtr *text.Source
-	var srcVer uint64
-	if ex != nil && ex.src != nil && ex.src.Source != nil {
-		srcPtr = ex.src.Source
-		srcVer = ex.src.Version()
-	}
 	spec := canvas.TextBlockSpec{
 		Layer:         layer,
 		ZOrder:        zOrder,
@@ -203,7 +194,6 @@ func (v *View) materializeTextBlock(id NodeID, ct *coldText, layer scene.LayerID
 		FgParam:       fgParam,
 		InlineRGBA:    fgLit,
 		Params:        params,
-		Source:        srcPtr,
 		JoinedRuns:    true,
 		OutlineCurves: outlineCurves,
 	}
@@ -238,9 +228,6 @@ func (v *View) materializeTextBlock(id NodeID, ct *coldText, layer scene.LayerID
 	ct.lastFgParam = fgParam
 	ct.lastInlineRGBA = fgLit
 	ct.lastMaxW = maxW
-	if ex != nil {
-		ex.lastSrcVer = srcVer
-	}
 	ct.dirty = false
 }
 
@@ -705,7 +692,7 @@ func (v *View) updateTextVisibleWindowAt(idx uint32, ct *coldText, scrollAnc Nod
 	ex.winY1 = wantY1
 	ex.winActive = true
 	ct.block.SetVisibleWindow(wantY0, wantY1)
-	if syncBlock && (ex.src == nil || ex.src.Source == nil || ex.src.Version() == ex.lastSrcVer) {
+	if syncBlock {
 		ct.block.Sync()
 	}
 }

@@ -43,24 +43,6 @@ func TestUIDevZeroOverheadWhenInactive(t *testing.T) {
 	tv.StepFrame(0)
 	tv.StepFrame(16 * time.Millisecond)
 
-	unreg := DevColor("unused", NewState(RGBA(0, 0, 0, 1)))
-	unreg()
-
-	var scopedState *State[int]
-	var tvScopedErr error
-	tvScoped, tvScopedErr := NewTestView(func(c *Ctx) {
-		scopedState = UseDevState(c, "inactive.count", 42)
-		PersistDev("inactive.direct", scopedState)()
-	}, TestViewOptions{Width: 100, Height: 60, Scale: 1, Backend: "software"})
-	if tvScopedErr != nil {
-		t.Fatalf("NewTestView scoped inactive: %v", tvScopedErr)
-	}
-	tvScoped.StepFrame(0)
-	tvScoped.Close()
-	if scopedState == nil || scopedState.Peek() != 42 {
-		t.Fatalf("expected UseDevState inactive initial 42, got %v", scopedState)
-	}
-
 	st := NewState(RGBA(0.2, 0.4, 0.6, 1))
 	allocs := testing.AllocsPerRun(20, func() {
 		st.Set(RGBA(0.2, 0.4, 0.6, 1)) // equal no-op
@@ -77,7 +59,7 @@ func TestUIDevZeroOverheadWhenInactive(t *testing.T) {
 	}
 }
 
-func TestUIDevInspectorPickTokensAndCtl(t *testing.T) {
+func TestUIDevInspectorPickAndCtl(t *testing.T) {
 	t.Setenv("ETCH_DEV", "1")
 	t.Setenv("ETCH_DEV_CTL", "127.0.0.1:0")
 	srv, err := ctl.StartEnv(probe.NewRecorderMask(probe.MaskDefault))
@@ -88,10 +70,6 @@ func TestUIDevInspectorPickTokensAndCtl(t *testing.T) {
 
 	accent := NewState(RGBA(0.1, 0.2, 0.3, 1))
 	opacity := NewState(float32(0.8))
-	unregC := DevColor("accent", accent)
-	defer unregC()
-	unregF := DevFloat("card.opacity", opacity)
-	defer unregF()
 
 	builds := 0
 	tv, err := NewTestView(func(c *Ctx) {
@@ -137,37 +115,15 @@ func TestUIDevInspectorPickTokensAndCtl(t *testing.T) {
 	}
 	tv.View.Dev().ClearHighlight()
 
-	// Exercise ctl tree, pick, highlight, token apply with 0 rebuilds for color token!
+	// Exercise ctl tree returns JSON nodes.
 	cl, err := ctl.Dial(srv.Addr())
 	if err != nil {
 		t.Fatalf("Dial failed: %v", err)
 	}
 	defer cl.Close()
 
-	resp, err := cl.Command(`token set accent #ff8800`)
-	if err != nil || !resp.OK {
-		t.Fatalf("token set failed: err=%v resp=%+v", err, resp)
-	}
-	gotColor := accent.Peek()
-	if gotColor.R < 0.99 || gotColor.G < 0.50 || gotColor.G > 0.56 || gotColor.B > 0.01 {
-		t.Fatalf("unexpected color after token set: %+v", gotColor)
-	}
-
-	resp, err = cl.Command(`token apply {"accent": "#224466", "card.opacity": 0.5}`)
-	if err != nil || !resp.OK {
-		t.Fatalf("token apply failed: err=%v resp=%+v", err, resp)
-	}
-	if opacity.Peek() != 0.5 {
-		t.Fatalf("expected card.opacity=0.5, got %v", opacity.Peek())
-	}
-
-	tv.StepFrame(16 * time.Millisecond)
-	if builds != 1 {
-		t.Fatalf("token color/gap hot-patch should not rebuild root scope (builds=%d)", builds)
-	}
-
 	// Verify ctl `tree` command returns JSON nodes.
-	resp, err = cl.Command("tree")
+	resp, err := cl.Command("tree")
 	if err != nil || !resp.OK {
 		t.Fatalf("ctl tree failed: err=%v resp=%+v", err, resp)
 	}
@@ -281,95 +237,6 @@ func writeUIDevStateJSON(t *testing.T, dir string, state map[string]any) string 
 		t.Fatalf("write ui dev state: %v", err)
 	}
 	return path
-}
-
-func TestUIPersistDevAndSchemaMismatchIsolation(t *testing.T) {
-	etch.ClearReloadState()
-	t.Cleanup(etch.ClearReloadState)
-
-	type goodSchema struct {
-		Route string `json:"route"`
-		Page  int    `json:"page"`
-	}
-	type brokenSchema struct {
-		Count int `json:"count"`
-	}
-
-	tmp := t.TempDir()
-	stateFile := writeUIDevStateJSON(t, tmp, map[string]any{
-		"ui.state.good":   goodSchema{Route: "/invoices", Page: 3},
-		"ui.state.broken": map[string]any{"count": "not-an-int"},
-	})
-	t.Setenv("ETCH_DEV", "1")
-	t.Setenv("ETCH_DEV_CTL", "")
-	t.Setenv("ETCH_DEV_HOST", "")
-	t.Setenv("ETCH_DEV_STATE", stateFile)
-
-	good := NewState(goodSchema{Route: "/", Page: 1})
-	broken := NewState(brokenSchema{Count: 7})
-
-	u1 := PersistDev("good", good)
-	defer u1()
-	u2 := PersistDev("broken", broken)
-	defer u2()
-
-	if g := good.Peek(); g.Route != "/invoices" || g.Page != 3 {
-		t.Fatalf("expected good schema restored to {/invoices 3}, got %+v", g)
-	}
-	if b := broken.Peek(); b.Count != 7 {
-		t.Fatalf("expected broken schema to retain initial Count=7 safely, got %+v", b)
-	}
-}
-
-func TestUIUseDevStateLazySubSceneAndUnmountCleanup(t *testing.T) {
-	etch.ClearReloadState()
-	t.Cleanup(etch.ClearReloadState)
-
-	tmp := t.TempDir()
-	stateFile := writeUIDevStateJSON(t, tmp, map[string]any{
-		"ui.state.tabB.query": "active-customers",
-	})
-	t.Setenv("ETCH_DEV", "1")
-	t.Setenv("ETCH_DEV_CTL", "")
-	t.Setenv("ETCH_DEV_HOST", "")
-	t.Setenv("ETCH_DEV_STATE", stateFile)
-
-	showTabB := NewState(false)
-	var tabBState *State[string]
-	tv, err := NewTestView(func(c *Ctx) {
-		if showTabB.Get(c) {
-			ScopeWhen(c, true, func(c *Ctx) {
-				tabBState = UseDevState(c, "tabB.query", "default-query")
-				Text(c, tabBState.Get(c), text.Style{Size: 13})
-			})
-		}
-	}, TestViewOptions{Width: 200, Height: 80, Scale: 1, Backend: "software"})
-	if err != nil {
-		t.Fatalf("NewTestView: %v", err)
-	}
-	defer tv.Close()
-
-	// Frame 1: Tab B not mounted yet.
-	tv.StepFrame(0)
-	if tabBState != nil {
-		t.Fatal("expected Tab B unmounted on frame 1")
-	}
-
-	// Frame 2: Switch to Tab B -> lazy UseDevState claims saved value.
-	showTabB.Set(true)
-	tv.StepFrame(16 * time.Millisecond)
-	if tabBState == nil || tabBState.Peek() != "active-customers" {
-		t.Fatalf("expected Tab B lazy restore = %q, got %v", "active-customers", tabBState)
-	}
-
-	// Unmount Tab B -> Dispose() must unregister hook; remount must start clean at default.
-	showTabB.Set(false)
-	tv.StepFrame(32 * time.Millisecond)
-	showTabB.Set(true)
-	tv.StepFrame(48 * time.Millisecond)
-	if tabBState.Peek() != "default-query" {
-		t.Fatalf("expected fresh mount after unmount cleanup to use default, got %q", tabBState.Peek())
-	}
 }
 
 func TestUIMultiPassScrollAndFocusRestoreForLazySubScene(t *testing.T) {
@@ -488,20 +355,6 @@ func TestUIMultiPassScrollAndFocusRestoreForLazySubScene(t *testing.T) {
 	tv.StepFrame(48 * time.Millisecond)
 	if tv.View.dev.hasPendingRestore {
 		t.Fatal("expected deleted restore entry to expire past devViewRestoreWindow")
-	}
-}
-
-func BenchmarkUIPersistDevInactive(b *testing.B) {
-	b.Setenv("ETCH_DEV", "")
-	b.Setenv("ETCH_DEV_CTL", "")
-	b.Setenv("ETCH_DEV_STATE", "")
-	b.Setenv("ETCH_DEV_HOST", "")
-	st := NewState(123)
-	b.ReportAllocs()
-	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
-		unsub := PersistDev("bench.key", st)
-		unsub()
 	}
 }
 

@@ -398,7 +398,7 @@ func TestChurnZeroLeaks10K(t *testing.T) {
 	baseHits := hitIdx.Len()
 
 	tv.StepFrame(0)
-	stats := tv.View.ArenaStats()
+	stats := tv.View.Dev().ArenaStats()
 	t.Logf("10k node ArenaStats: LiveNodes=%d LiveScopes=%d BytesPerNode=%.1f HotNodeSizeOf=%d",
 		stats.LiveNodes, stats.LiveScopes, stats.BytesPerNode, stats.HotNodeSizeOf)
 	if stats.LiveNodes < N {

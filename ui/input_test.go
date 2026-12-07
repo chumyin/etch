@@ -238,7 +238,7 @@ func TestInputPreEditKeyPriorityAndHideCleanup(t *testing.T) {
 				clicks++
 			})
 			if hideBtn.Get(c) {
-				btn.Hidden()
+				btn.hidden()
 			}
 		})
 	}, TestViewOptions{Width: 200, Height: 100, Scale: 1, Backend: "software"})

@@ -5,7 +5,6 @@ import (
 	"time"
 
 	"github.com/ekesti/etch/gfx/text"
-	"github.com/ekesti/etch/rt/canvas"
 )
 
 // measureNode resolves intrinsic/constrained dimensions of id using the 4-slot LRU
@@ -454,9 +453,6 @@ func (v *View) textParamsForRTL(ct *coldText, maxW float32, rtl bool) text.Param
 	se := v.textStyleEntry(ct)
 	spansStr := se.opts.Spans
 	if ex := v.coldTextExtraOf(ct); ex != nil {
-		if ex.src != nil {
-			str = ""
-		}
 		if ex.encodedSpans != "" {
 			spansStr = ex.encodedSpans
 		}
@@ -511,27 +507,6 @@ func (v *View) textParamsForRTL(ct *coldText, maxW float32, rtl bool) text.Param
 	}
 }
 
-func (v *View) syncColdTextBlockSource(ct *coldText) {
-	if ct.block == nil {
-		return
-	}
-	ex := v.coldTextExtraOf(ct)
-	if ex != nil && ex.src != nil && ex.src.Source != nil {
-		if dl := ct.block.DocLayout(); dl == nil || dl.Source() != ex.src.Source {
-			ct.block.SetSource(ex.src.Source)
-			ex.lastSrcVer = ex.src.Version()
-		} else if ver := ex.src.Version(); ver != ex.lastSrcVer {
-			ct.block.NotifySourceEdit()
-			ex.lastSrcVer = ver
-		}
-	} else if dl := ct.block.DocLayout(); dl != nil && dl.Source() != nil {
-		ct.block.SetSource(nil)
-		if ex != nil {
-			ex.lastSrcVer = 0
-		}
-	}
-}
-
 func (v *View) measureTextNode(id NodeID, maxW float32) (w, h float32) {
 	w, h, _ = v.measureTextNodeBase(id, maxW, v.effectiveDir(id) == DirRTL)
 	return w, h
@@ -543,10 +518,8 @@ func (v *View) measureTextNodeBase(id NodeID, maxW float32, rtl bool) (w, h, bas
 		return 0, 0, 0
 	}
 	ct := &v.coldTexts[n.coldText]
-	ex := v.coldTextExtraOf(ct)
-	hasSrc := ex != nil && ex.src != nil
 	noWrap := v.textStyleEntry(ct).opts.NoWrap
-	if !hasSrc && ct.hasMeas && ct.lastMeasRTL == rtl &&
+	if ct.hasMeas && ct.lastMeasRTL == rtl &&
 		(noWrap || ct.lastMeasAvailW == maxW || (ct.lastMeasAvailW > 0 && ct.lastMeasSingleLine && maxW >= ct.lastMeasW)) {
 		ct.lastMaxW = maxW
 		return ct.lastMeasW, ct.lastMeasH, ct.lastMeasBase
@@ -554,55 +527,39 @@ func (v *View) measureTextNodeBase(id NodeID, maxW float32, rtl bool) (w, h, bas
 	params := v.textParamsForRTL(ct, maxW, rtl)
 	singleLine := false
 	if ct.block == nil {
-		if !hasSrc || ex.src.Source == nil {
-			if v.rt == nil || v.rt.Text == nil {
-				return 0, 0, 0
-			}
-			v.subTextShapesCold++
-			var tShape time.Time
-			if v.surf != nil && v.surf.ProbeEnabled() {
-				tShape = time.Now()
-			}
-			l := v.rt.Text.Layout(params)
-			if !tShape.IsZero() {
-				v.subTextShapeNS += time.Since(tShape).Nanoseconds()
-			}
-			if l == nil {
-				return 0, 0, 0
-			}
-			w, h = l.Width, l.Height
-			if params.Text == "" && h == 0 && w == 0 {
-				return 0, 0, 0
-			}
-			if len(l.Lines) > 0 {
-				baseline = l.Lines[0].Baseline
-			}
-			singleLine = len(l.Lines) <= 1
-			ct.lastMaxW = maxW
-			ct.lastMeasAvailW = maxW
-			ct.lastMeasW = w
-			ct.lastMeasH = h
-			ct.lastMeasBase = baseline
-			ct.lastMeasRTL = rtl
-			ct.lastMeasSingleLine = singleLine
-			ct.hasMeas = true
-			return w, h, baseline
-		}
-		if v.surf == nil {
+		if v.rt == nil || v.rt.Text == nil {
 			return 0, 0, 0
 		}
-		ct.block = canvas.NewTextBlock(v.surf, canvas.TextBlockSpec{
-			Params:     params,
-			Source:     ex.src.Source,
-			InlineRGBA: ct.color.PackRGBA8(),
-			JoinedRuns: true,
-		})
 		v.subTextShapesCold++
+		var tShape time.Time
+		if v.surf != nil && v.surf.ProbeEnabled() {
+			tShape = time.Now()
+		}
+		l := v.rt.Text.Layout(params)
+		if !tShape.IsZero() {
+			v.subTextShapeNS += time.Since(tShape).Nanoseconds()
+		}
+		if l == nil {
+			return 0, 0, 0
+		}
+		w, h = l.Width, l.Height
+		if params.Text == "" && h == 0 && w == 0 {
+			return 0, 0, 0
+		}
+		if len(l.Lines) > 0 {
+			baseline = l.Lines[0].Baseline
+		}
+		singleLine = len(l.Lines) <= 1
 		ct.lastMaxW = maxW
-		ex.lastSrcVer = ex.src.Version()
-		ct.dirty = true
+		ct.lastMeasAvailW = maxW
+		ct.lastMeasW = w
+		ct.lastMeasH = h
+		ct.lastMeasBase = baseline
+		ct.lastMeasRTL = rtl
+		ct.lastMeasSingleLine = singleLine
+		ct.hasMeas = true
+		return w, h, baseline
 	} else {
-		v.syncColdTextBlockSource(ct)
 		if !ct.block.HasContent() || ct.dirty || ct.lastMaxW != maxW || ct.block.Params() != params {
 			v.subTextShapesCold++
 			ct.lastMaxW = maxW
@@ -621,19 +578,17 @@ func (v *View) measureTextNodeBase(id NodeID, maxW float32, rtl bool) (w, h, bas
 		return 0, 0, 0
 	}
 	baseline = ct.block.FirstBaseline()
-	if !hasSrc {
-		if dl := ct.block.DocLayout(); dl == nil {
-			if l := ct.block.Layout(); l != nil {
-				singleLine = len(l.Lines) <= 1
-			}
+	if dl := ct.block.DocLayout(); dl == nil {
+		if l := ct.block.Layout(); l != nil {
+			singleLine = len(l.Lines) <= 1
 		}
-		ct.lastMeasAvailW = maxW
-		ct.lastMeasW = w
-		ct.lastMeasH = h
-		ct.lastMeasBase = baseline
-		ct.lastMeasRTL = rtl
-		ct.lastMeasSingleLine = singleLine
-		ct.hasMeas = true
 	}
+	ct.lastMeasAvailW = maxW
+	ct.lastMeasW = w
+	ct.lastMeasH = h
+	ct.lastMeasBase = baseline
+	ct.lastMeasRTL = rtl
+	ct.lastMeasSingleLine = singleLine
+	ct.hasMeas = true
 	return w, h, baseline
 }

@@ -525,9 +525,6 @@ func (v *View) freeColdText(n *hotNode) {
 		if ex.st != nil {
 			ex.st.detachLeaf(v, packSlotGen(idx, ct.gen))
 		}
-		if ex.src != nil {
-			ex.src.detachLeaf(v, packSlotGen(idx, ct.gen))
-		}
 		if ex.selParam != 0 && v.surf != nil && v.surf.Scene() != nil {
 			v.surf.Scene().Params().ReleaseColor(ex.selParam)
 			ex.selParam = 0

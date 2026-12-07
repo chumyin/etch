@@ -139,9 +139,6 @@ func (v *View) collectNodeTexts(id NodeID, availW float32, parentRTL bool, depth
 			return
 		}
 		ct := &v.coldTexts[n.coldText]
-		if ex := v.coldTextExtraOf(ct); ex != nil && ex.src != nil && ex.src.Source != nil {
-			return
-		}
 		noWrap := v.textStyleEntry(ct).opts.NoWrap
 		var w float32
 		if !noWrap {

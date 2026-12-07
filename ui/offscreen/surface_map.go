@@ -1,4 +1,4 @@
-package ui
+package offscreen
 
 import (
 	"math"
@@ -6,6 +6,7 @@ import (
 	"github.com/ekesti/etch/gfx/gpu"
 	"github.com/ekesti/etch/rt/engine"
 	"github.com/ekesti/etch/sys/input"
+	"github.com/ekesti/etch/ui"
 )
 
 // OffscreenViewOptions configures a headless / 3D-mapped OffscreenView.
@@ -16,7 +17,7 @@ type OffscreenViewOptions struct {
 	Height         float64
 	Scale          float32
 	Env            input.Env
-	ViewOptions    ViewOptions
+	ViewOptions    ui.ViewOptions
 	Post           func(func())
 	OnRequestFrame func()
 	OnReady        func()
@@ -29,13 +30,13 @@ type OffscreenViewOptions struct {
 // OffscreenView pairs a retained ui.View with a headless rt/engine.Surface
 // supporting full input, cursor, IME, accessibility, and zero-copy texture export.
 type OffscreenView struct {
-	v    *View
+	v    *ui.View
 	surf *engine.Surface
 }
 
 // NewOffscreenView constructs a ui.View bound to a headless offscreen Surface.
-func NewOffscreenView(root func(*Ctx), opts OffscreenViewOptions) *OffscreenView {
-	v, _ := BindSurface(root, opts.ViewOptions, func(cb engine.Callbacks) (*engine.Runtime, *engine.Surface, error) {
+func NewOffscreenView(root func(*ui.Ctx), opts OffscreenViewOptions) *OffscreenView {
+	v, _ := ui.BindSurface(root, opts.ViewOptions, func(cb engine.Callbacks) (*engine.Runtime, *engine.Surface, error) {
 		surf := engine.NewOffscreenSurface(engine.OffscreenSurfaceOptions{
 			Runtime:          opts.Runtime,
 			Callbacks:        cb,
@@ -59,7 +60,7 @@ func NewOffscreenView(root func(*Ctx), opts OffscreenViewOptions) *OffscreenView
 }
 
 // View returns the underlying retained ui.View.
-func (o *OffscreenView) View() *View {
+func (o *OffscreenView) View() *ui.View {
 	if o == nil {
 		return nil
 	}

@@ -32,14 +32,14 @@ func TestHitOrderReorderInsertUnhideAndTrailingModal(t *testing.T) {
 						Key(c, "mid", func() {
 							mid := Box(c).Size(Px(80), Px(80)).Pos(0, 0).OnClick(func(*InputEvent) { lastClick = "mid" })
 							if hideMiddle.Get(c) {
-								mid.Hidden()
+								mid.hidden()
 							}
 						})
 					}
 					Key(c, "second", func() {
 						sec := Box(c).Size(Px(80), Px(80)).Pos(0, 0).OnClick(func(*InputEvent) { lastClick = "second" })
 						if hideSecond.Get(c) {
-							sec.Hidden()
+							sec.hidden()
 						}
 					})
 				} else {

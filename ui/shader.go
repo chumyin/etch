@@ -396,38 +396,3 @@ func (h Handle) BackdropEffect(mat gpu.MaterialHandle, opts ...BackdropEffectOpt
 	}
 	return h
 }
-
-// DrawableOpts configures a declarative ui.Drawable node.
-type DrawableOpts struct {
-	Width  float32
-	Height float32
-	Alt    string
-}
-
-// Drawable renders any paint.Drawable implementation inside a declarative UI box.
-func Drawable(c *Ctx, d paint.Drawable, opts ...DrawableOpts) Handle {
-	var o DrawableOpts
-	if len(opts) > 0 {
-		o = opts[0]
-	}
-	h := Box(c)
-	if o.Width > 0 {
-		h = h.W(Px(o.Width))
-	}
-	if o.Height > 0 {
-		h = h.H(Px(o.Height))
-	}
-	if o.Alt != "" {
-		h = h.Access(Access{
-			Role:  input.RoleImage,
-			Label: o.Alt,
-		})
-	}
-	h = h.Draw(func(p *paint.Painter, bounds geom.RectF) {
-		if d == nil || bounds.W <= 0 || bounds.H <= 0 {
-			return
-		}
-		p.DrawDrawable(d, bounds)
-	})
-	return h
-}

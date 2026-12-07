@@ -62,9 +62,6 @@ func (h Handle) Apply(s Style) Handle {
 	if m&styleAlignContent != 0 {
 		h = h.AlignContent(s.alignContent)
 	}
-	if m&styleVisibility != 0 {
-		h = h.Visibility(s.vis)
-	}
 	if m&styleDir != 0 {
 		h = h.Dir(s.dir)
 	}

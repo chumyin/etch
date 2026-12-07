@@ -665,7 +665,11 @@ func (v *View) allocColorBind(slot *uint32) *colorBindingRes {
 }
 
 // ArenaStats returns live node/scope counts, hot+cold slab memory, and hotNode size.
-func (v *View) ArenaStats() ArenaStats {
+func (dv DevView) ArenaStats() DevArenaStats {
+	v := dv.v
+	if v == nil {
+		return DevArenaStats{}
+	}
 	hotB := len(v.nodes) * int(unsafe.Sizeof(hotNode{}))
 	coldB := len(v.coldLayouts)*int(unsafe.Sizeof(coldLayout{})) +
 		len(v.coldMeasureCaches)*int(unsafe.Sizeof(coldMeasureCache{})) +
@@ -708,7 +712,7 @@ func (v *View) ArenaStats() ArenaStats {
 	if v.liveNodes > 0 {
 		per = float64(tot) / float64(v.liveNodes)
 	}
-	return ArenaStats{
+	return DevArenaStats{
 		LiveNodes:     v.liveNodes,
 		LiveScopes:    v.liveScopes,
 		HotBytes:      hotB,

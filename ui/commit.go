@@ -577,32 +577,6 @@ func (v *View) flushTextLeaves() {
 		if !n.isAlive() || n.coldText != idx || (ct.block == nil && !ex.deferredSync) {
 			continue
 		}
-		if ex.src != nil && ex.src.Source != nil {
-			if ct.block == nil {
-				continue
-			}
-			ver := ex.src.Version()
-			if ver == ex.lastSrcVer {
-				continue
-			}
-			oldW, oldH := ct.block.CachedSize()
-			ex.lastSrcVer = ver
-			if dl := ct.block.DocLayout(); dl == nil || dl.Source() != ex.src.Source {
-				ct.block.SetSource(ex.src.Source)
-			} else {
-				ct.block.NotifySourceEdit()
-			}
-			v.updateTextVisibleWindow(idx, ct, false)
-			ct.block.Sync()
-			v.scopeLocalDirty = false
-			newW, newH := ct.block.CachedSize()
-			if newW != oldW || newH != oldH {
-				if n.sizeKind(0) == SizeAuto || n.sizeKind(0) == SizeHug || n.sizeKind(1) == SizeAuto || n.sizeKind(1) == SizeHug {
-					v.markNodeDirty(ct.node, nodeDirtyLayout|nodeDirtyCommit)
-				}
-			}
-			continue
-		}
 		if ex.st == nil {
 			continue
 		}

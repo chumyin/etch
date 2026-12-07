@@ -42,7 +42,7 @@ func TestViewTrimMemoryAfterLargeUnmount(t *testing.T) {
 	defer tv.Close()
 
 	tv.StepFrame(0)
-	highStats := tv.View.ArenaStats()
+	highStats := tv.View.Dev().ArenaStats()
 	if highStats.LiveNodes < 4000 {
 		t.Fatalf("expected large initial mount (>= 4000 live nodes), got %d", highStats.LiveNodes)
 	}
@@ -50,12 +50,12 @@ func TestViewTrimMemoryAfterLargeUnmount(t *testing.T) {
 	// Pattern 1: For list shrink inside the same root container (2,000 -> 2 rows).
 	rowCount.Set(2)
 	tv.StepFrame(16 * time.Millisecond)
-	preListTrim := tv.View.ArenaStats()
+	preListTrim := tv.View.Dev().ArenaStats()
 	if preListTrim.LiveNodes > 12 {
 		t.Fatalf("expected <= 12 live nodes after list shrink, got %d", preListTrim.LiveNodes)
 	}
 	tv.Harness.Surface.MemoryWarning()
-	postListTrim := tv.View.ArenaStats()
+	postListTrim := tv.View.Dev().ArenaStats()
 	if postListTrim.TotalBytes >= preListTrim.TotalBytes/5 {
 		t.Fatalf("expected >80%% ArenaStats.TotalBytes reduction on list shrink after MemoryWarning, got pre=%d post=%d",
 			preListTrim.TotalBytes, postListTrim.TotalBytes)
@@ -75,13 +75,13 @@ func TestViewTrimMemoryAfterLargeUnmount(t *testing.T) {
 	tv.StepFrame(16 * time.Millisecond)
 	showLarge.Set(false)
 	tv.StepFrame(16 * time.Millisecond)
-	preSwitchTrim := tv.View.ArenaStats()
+	preSwitchTrim := tv.View.Dev().ArenaStats()
 	if preSwitchTrim.LiveNodes > 10 {
 		t.Fatalf("expected <= 10 live nodes after page switch, got %d", preSwitchTrim.LiveNodes)
 	}
 
 	tv.Harness.Surface.MemoryWarning()
-	postSwitchTrim := tv.View.ArenaStats()
+	postSwitchTrim := tv.View.Dev().ArenaStats()
 	if postSwitchTrim.TotalBytes >= preSwitchTrim.TotalBytes/2 {
 		t.Fatalf("expected >50%% ArenaStats.TotalBytes reduction on distinct-key page switch after MemoryWarning, got pre=%d post=%d",
 			preSwitchTrim.TotalBytes, postSwitchTrim.TotalBytes)
@@ -99,7 +99,7 @@ func TestViewTrimMemoryAfterLargeUnmount(t *testing.T) {
 
 	showLarge.Set(true)
 	tv.StepFrame(16 * time.Millisecond)
-	rebuiltStats := tv.View.ArenaStats()
+	rebuiltStats := tv.View.Dev().ArenaStats()
 	if rebuiltStats.LiveNodes != highStats.LiveNodes {
 		t.Fatalf("expected re-mount live nodes %d, got %d", highStats.LiveNodes, rebuiltStats.LiveNodes)
 	}

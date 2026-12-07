@@ -863,89 +863,6 @@ func (s *editorScrollChoreoScenario) step(i int) {
 	s.tv.StepFrame(8 * time.Millisecond)
 }
 
-type editorLongDocSourceScenario struct {
-	tv         *uitest.TestView
-	rootBuilds int
-	src        *ui.TextSource
-	scrollSt   *ui.ScrollState
-	editOff    int
-	pendingDel int
-}
-
-func newEditorLongDocSourceScenario(tb testing.TB, backend string, rec *probe.Recorder, docKB int) *editorLongDocSourceScenario {
-	tb.Helper()
-	seed := editorLongDocSeed(max(docKB, 8) * 1024)
-	mid := len(seed) / 2
-	editOff := mid
-	if rel := strings.Index(seed[mid:], "In complex"); rel >= 0 {
-		editOff = mid + rel
-	}
-	s := &editorLongDocSourceScenario{
-		src:      ui.NewTextSource(seed),
-		scrollSt: ui.NewScrollState(),
-		editOff:  editOff,
-	}
-	bgRoot, bgPaper, bgRail := ui.Hex(0x0A0F1C), ui.Hex(0x111827), ui.Hex(0x0F172A)
-	fg, muted := ui.Hex(0xF1F5F9), ui.Hex(0x94A3B8)
-
-	tv, err := workloadNewView(backend, rec, func(c *ui.Ctx) {
-		s.rootBuilds++
-		ui.Col(c).Size(ui.Fill, ui.Fill).Bg(bgRoot).Body(func() {
-			ui.Row(c).Size(ui.Fill, ui.Px(46)).Bg(bgRail).
-				Pad(ui.Edge{Left: 20, Right: 20, Top: 12}).Gap(12).
-				Body(func() {
-					ui.Text(c, fmt.Sprintf("Editor — Piece-Table TextDocument (%d KiB)", docKB), text.Style{Size: 14}).Fg(fg)
-					ui.Spacer(c)
-					ui.Text(c, "O(log P) Mid-Doc Edit + Fenwick Height", text.Style{Size: 12}).Fg(muted)
-				})
-			ui.Col(c).Size(ui.Fill, ui.Fill).Clip(ui.ClipRect).
-				ScrollState(s.scrollSt, ui.ScrollOpts{Axes: ui.ScrollVertical}).
-				Pad(ui.Edge{Left: 32, Right: 32, Top: 20, Bottom: 20}).
-				Body(func() {
-					ui.Box(c).Size(ui.Px(760), ui.Hug).RelayoutBoundary().
-						Bg(bgPaper).Radius(12).Border(ui.Border{Width: 1, Color: ui.Hex(0x243249)}).
-						Pad(ui.Edge{Left: 28, Top: 24, Right: 28, Bottom: 24}).
-						Body(func() {
-							ui.TextDocument(c, s.src, text.Style{Size: 15, LineHeight: 1.46}).Fg(fg)
-						})
-				})
-		})
-	})
-	if err != nil {
-		tb.Fatalf("editor longDocSource NewTestView(%s): %v", backend, err)
-	}
-	s.tv = tv
-	tv.StepFrame(0)
-	_, ch := s.scrollSt.ContentSize()
-	_, vh := s.scrollSt.ViewportSize()
-	s.scrollSt.ScrollTo(0, max(ch/2-vh/3, 0))
-	tv.StepFrame(4 * time.Millisecond)
-	return s
-}
-
-func (s *editorLongDocSourceScenario) step(i int) {
-	var ins string
-	switch i % 4 {
-	case 0:
-		ins = "han"
-	case 1:
-		ins = "汉字"
-	case 2:
-		ins = "xy"
-	default:
-		ins = "ok "
-	}
-	if s.pendingDel > 120 {
-		s.src.Edit(s.editOff, s.pendingDel, "")
-		s.pendingDel = 0
-	} else {
-		s.src.Edit(s.editOff+s.pendingDel, 0, ins)
-		s.pendingDel += len(ins)
-	}
-	s.src.Touch()
-	s.tv.StepFrame(8 * time.Millisecond)
-}
-
 // ---------------------------------------------------------------------------
 // WAVE 3 SCENARIOS (P3.1, P3.2, P6.1, P6.2)
 // ---------------------------------------------------------------------------
@@ -1491,24 +1408,6 @@ func TestEditorLargeDocAndCanvasSmoke(t *testing.T) {
 				}
 				_, _, after := s.tv.Readback()
 				workloadAssertPixelsDiffer(t, "longDoc1M-delta", before, after, w, h)
-			})
-
-			t.Run("long-doc-1m-source", func(t *testing.T) {
-				if bk == "software" {
-					t.Parallel()
-				}
-				s := newEditorLongDocSourceScenario(t, bk, probe.NewRecorder(true), 1024)
-				defer s.tv.Close()
-				w, h, before := s.tv.Readback()
-				workloadAssertNonBlank(t, "longDoc1MSource-before", w, h, before)
-				for i := range 4 {
-					s.step(i)
-				}
-				if s.rootBuilds != 1 {
-					t.Fatalf("longDoc1MSource caused unexpected root rebuilds: %d", s.rootBuilds)
-				}
-				_, _, after := s.tv.Readback()
-				workloadAssertPixelsDiffer(t, "longDoc1MSource-delta", before, after, w, h)
 			})
 
 			t.Run("canvas-glass-pan", func(t *testing.T) {

@@ -1,0 +1,202 @@
+package offscreen
+
+import (
+	"sync/atomic"
+
+	"github.com/ekesti/etch/gfx/geom"
+	"github.com/ekesti/etch/gfx/gpu"
+	"github.com/ekesti/etch/gfx/paint"
+	"github.com/ekesti/etch/rt/engine"
+	"github.com/ekesti/etch/sys/input"
+	"github.com/ekesti/etch/ui"
+)
+
+// TextureOpts configures a live external GPU or offscreen Texture node.
+type TextureOpts struct {
+	Fit           ui.ImageFit
+	Tint          paint.Color
+	Radius        float32
+	FilterNearest bool
+	Alt           string
+	Width         float32
+	Height        float32
+}
+
+type textureWatchSlot struct {
+	reg       *gpu.TextureRegistry
+	surf      *engine.Surface
+	id        uint16
+	unwatch   func()
+	unmounted atomic.Bool
+}
+
+func newTextureWatchSlot() *textureWatchSlot {
+	return &textureWatchSlot{}
+}
+
+func (s *textureWatchSlot) Dispose() {
+	s.unmounted.Store(true)
+	if s.unwatch != nil {
+		s.unwatch()
+		s.unwatch = nil
+	}
+	s.reg = nil
+	s.surf = nil
+	s.id = 0
+}
+
+func (s *textureWatchSlot) sync(c *ui.Ctx, id uint16, ver *ui.State[uint64]) {
+	if c == nil || c.Surface() == nil {
+		return
+	}
+	surf := c.Surface()
+	rt := c.Runtime()
+	var reg *gpu.TextureRegistry
+	if rt != nil {
+		reg = rt.Textures
+	}
+	if s.reg == reg && s.id == id && s.surf == surf {
+		return
+	}
+	if s.unwatch != nil {
+		s.unwatch()
+		s.unwatch = nil
+	}
+	s.unmounted.Store(false)
+	s.reg = reg
+	s.surf = surf
+	s.id = id
+	if reg == nil || id == 0 {
+		return
+	}
+	s.unwatch = reg.Watch(id, func() {
+		if s.unmounted.Load() {
+			return
+		}
+		if ver != nil {
+			ver.Set(ver.Peek() + 1)
+		}
+		surf.MarkDirty(input.DirtyPaint)
+	})
+}
+
+// Texture renders a registered gpu.TextureHandle (zero-copy video/3D/IOSurface/DMA-BUF/DXGI
+// or offscreen exported UI surface) inside a declarative UI node, automatically invalidating
+// its enclosing scope when the producer calls TextureRegistry.Update.
+func Texture(c *ui.Ctx, tex gpu.TextureHandle, opts ...TextureOpts) ui.Handle {
+	var o TextureOpts
+	if len(opts) > 0 {
+		o = opts[0]
+	}
+	tint := o.Tint
+	if tint == (paint.Color{}) {
+		tint = paint.White
+	}
+	var srcW, srcH float64
+	if c != nil && c.Runtime() != nil && c.Runtime().Textures != nil && tex.Valid() {
+		if ent, ok := c.Runtime().Textures.Get(tex.ID); ok && ent.HasCur {
+			srcW = float64(ent.Desc.Width)
+			srcH = float64(ent.Desc.Height)
+		}
+	}
+	ver := ui.UseState(c, uint64(0))
+	_ = ver.Get(c)
+	slot := ui.Use(c, newTextureWatchSlot)
+	slot.sync(c, tex.ID, ver)
+
+	h := ui.Box(c)
+	if o.Width > 0 {
+		h = h.W(ui.Px(o.Width))
+	} else if srcW > 0 {
+		h = h.W(ui.Px(float32(srcW)))
+	}
+	if o.Height > 0 {
+		h = h.H(ui.Px(o.Height))
+	} else if srcH > 0 {
+		h = h.H(ui.Px(float32(srcH)))
+	}
+	radii := [4]float32{o.Radius, o.Radius, o.Radius, o.Radius}
+	if o.Radius > 0 {
+		h = h.Radius(o.Radius)
+	}
+	if o.Alt != "" {
+		h = h.Access(ui.Access{
+			Role:  input.RoleImage,
+			Label: o.Alt,
+		})
+	}
+	h = h.Draw(func(p *paint.Painter, bounds geom.RectF) {
+		if !tex.Valid() || bounds.W <= 0 || bounds.H <= 0 {
+			return
+		}
+		dst, uv := computeImageFitRects(bounds, srcW, srcH, o.Fit)
+		p.Texture(dst, radii, tex, uv, tint, o.FilterNearest)
+	})
+	return h
+}
+
+func computeImageFitRects(bounds geom.RectF, srcW, srcH float64, fit ui.ImageFit) (dst geom.RectF, uv geom.RectF) {
+	uv = geom.RectF{X: 0, Y: 0, W: 1, H: 1}
+	if bounds.W <= 0 || bounds.H <= 0 || srcW <= 0 || srcH <= 0 || fit == ui.ImageFitFill {
+		return bounds, uv
+	}
+	effFit := fit
+	if effFit == ui.ImageFitScaleDown {
+		if srcW <= bounds.W && srcH <= bounds.H {
+			effFit = ui.ImageFitNone
+		} else {
+			effFit = ui.ImageFitContain
+		}
+	}
+	switch effFit {
+	case ui.ImageFitContain:
+		scale := bounds.W / srcW
+		if sy := bounds.H / srcH; sy < scale {
+			scale = sy
+		}
+		w := srcW * scale
+		h := srcH * scale
+		return geom.RectF{
+			X: bounds.X + (bounds.W-w)*0.5,
+			Y: bounds.Y + (bounds.H-h)*0.5,
+			W: w,
+			H: h,
+		}, uv
+	case ui.ImageFitCover:
+		scale := bounds.W / srcW
+		if sy := bounds.H / srcH; sy > scale {
+			scale = sy
+		}
+		visW := bounds.W / (srcW * scale)
+		visH := bounds.H / (srcH * scale)
+		return bounds, geom.RectF{
+			X: (1 - visW) * 0.5,
+			Y: (1 - visH) * 0.5,
+			W: visW,
+			H: visH,
+		}
+	case ui.ImageFitNone:
+		w := srcW
+		h := srcH
+		if w > bounds.W {
+			visW := bounds.W / w
+			uv.X = (1 - visW) * 0.5
+			uv.W = visW
+			w = bounds.W
+		}
+		if h > bounds.H {
+			visH := bounds.H / h
+			uv.Y = (1 - visH) * 0.5
+			uv.H = visH
+			h = bounds.H
+		}
+		return geom.RectF{
+			X: bounds.X + (bounds.W-w)*0.5,
+			Y: bounds.Y + (bounds.H-h)*0.5,
+			W: w,
+			H: h,
+		}, uv
+	default:
+		return bounds, uv
+	}
+}

@@ -294,7 +294,7 @@ func TestAccessibilityLazyZeroCostAndVirtualProvider10K(t *testing.T) {
 		t.Fatal("expected Announce/Alert to stay no-op while AT inactive")
 	}
 
-	stats := v.ArenaStats()
+	stats := v.Dev().ArenaStats()
 	if stats.LiveNodes >= 40 {
 		t.Fatalf("expected < 40 live UI nodes for virtual list, got %d", stats.LiveNodes)
 	}

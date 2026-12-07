@@ -10,54 +10,6 @@ import (
 	"time"
 )
 
-func TestTextDocumentLazy1MEdit(t *testing.T) {
-	t.Parallel()
-	seed := editorLongDocSeed(1024 * 1024)
-	src := ui.NewTextSource(seed)
-	scrollSt := ui.NewScrollState()
-	rootBuilds := 0
-
-	tv, err := workloadNewView("software", probe.NewRecorder(true), func(c *ui.Ctx) {
-		rootBuilds++
-		ui.Col(c).Size(ui.Fill, ui.Fill).Bg(ui.Hex(0x0A0F1C)).Body(func() {
-			ui.Col(c).Size(ui.Fill, ui.Fill).Clip(ui.ClipRect).
-				ScrollState(scrollSt, ui.ScrollOpts{Axes: ui.ScrollVertical}).
-				Pad(ui.Edge{Left: 24, Right: 24, Top: 16, Bottom: 16}).
-				Body(func() {
-					ui.TextDocument(c, src, text.Style{Size: 15, LineHeight: 1.45}).Fg(ui.Hex(0xF8FAFC))
-				})
-		})
-	})
-	if err != nil {
-		t.Fatalf("NewTestView: %v", err)
-	}
-	defer tv.Close()
-
-	tv.StepFrame(0)
-	if rootBuilds != 1 {
-		t.Fatalf("expected 1 build on cold open, got %d", rootBuilds)
-	}
-	w, h, before := tv.Readback()
-	workloadAssertNonBlank(t, "textdoc-cold", w, h, before)
-
-	if _, contentH := scrollSt.ContentSize(); contentH < 100000 {
-		t.Fatalf("expected large virtual document height from Fenwick index, got %v", contentH)
-	}
-
-	// Edit first visible paragraph in place and wake leaf with Touch.
-	src.Edit(0, 6, "EDITED")
-	src.Touch()
-	tv.StepFrame(8 * time.Millisecond)
-
-	if rootBuilds != 1 {
-		t.Fatalf("TextDocument Touch triggered scope rebuilds: %d", rootBuilds)
-	}
-	_, _, after := tv.Readback()
-	if bytes.Equal(before, after) {
-		t.Fatal("expected TextDocument in-place edit + Touch to update rendered pixels")
-	}
-}
-
 func TestScrollChoreographyExprDAGAndCleanup(t *testing.T) {
 	t.Parallel()
 	scrollSt := ui.NewScrollState()
@@ -134,19 +86,15 @@ func TestScrollChoreographyExprDAGAndCleanup(t *testing.T) {
 
 func TestTextModeSwitchingDetachesSources(t *testing.T) {
 	t.Parallel()
-	src := ui.NewTextSource("from source")
 	st := ui.NewState("from state")
 	mode := ui.NewState(0)
 
 	tv, err := workloadNewView("software", probe.NewRecorder(true), func(c *ui.Ctx) {
 		m := mode.Get(c)
 		ui.Key(c, "leaf", func() {
-			switch m {
-			case 0:
-				ui.TextDocument(c, src, text.Style{Size: 14}).Fg(ui.Hex(0xF8FAFC))
-			case 1:
+			if m == 0 {
 				ui.TextState(c, st, text.Style{Size: 14}).Fg(ui.Hex(0xF8FAFC))
-			default:
+			} else {
 				ui.Text(c, "literal text", text.Style{Size: 14}).Fg(ui.Hex(0xF8FAFC))
 			}
 		})
@@ -163,67 +111,14 @@ func TestTextModeSwitchingDetachesSources(t *testing.T) {
 	tv.StepFrame(8 * time.Millisecond)
 	_, _, b1 := tv.Readback()
 	if bytes.Equal(b0, b1) {
-		t.Fatal("expected switching TextDocument -> TextState to change pixels")
+		t.Fatal("expected switching TextState -> Text literal to change pixels")
 	}
 
-	// Touching detached source must not panic or overwrite TextState.
-	src.Edit(0, 4, "XXXX")
-	src.Touch()
+	// Mutating detached state must not panic or overwrite literal leaf.
+	st.Set("mutated detached")
 	tv.StepFrame(8 * time.Millisecond)
 	_, _, b1After := tv.Readback()
 	if !bytes.Equal(b1, b1After) {
-		t.Fatal("detached TextSource modified TextState leaf")
-	}
-
-	mode.Set(2)
-	tv.StepFrame(8 * time.Millisecond)
-	_, _, b2 := tv.Readback()
-	if bytes.Equal(b1, b2) {
-		t.Fatal("expected switching TextState -> Text literal to change pixels")
-	}
-}
-
-func TestTextDocumentNewlineGrowsHugContainer(t *testing.T) {
-	t.Parallel()
-	src := ui.NewTextSource(editorLongDocSeed(32 * 1024))
-	scrollSt := ui.NewScrollState()
-	rootBuilds := 0
-
-	tv, err := workloadNewView("software", probe.NewRecorder(true), func(c *ui.Ctx) {
-		rootBuilds++
-		ui.Col(c).Size(ui.Fill, ui.Fill).Bg(ui.Hex(0x0A0F1C)).Body(func() {
-			ui.Col(c).Size(ui.Fill, ui.Fill).Clip(ui.ClipRect).
-				ScrollState(scrollSt, ui.ScrollOpts{Axes: ui.ScrollVertical}).
-				Body(func() {
-					ui.Box(c).Size(ui.Px(640), ui.Hug).
-						Pad(ui.Edge{Left: 16, Right: 16, Top: 12, Bottom: 12}).
-						Body(func() {
-							ui.TextDocument(c, src, text.Style{Size: 15, LineHeight: 1.45}).Fg(ui.Hex(0xF8FAFC))
-						})
-				})
-		})
-	})
-	if err != nil {
-		t.Fatalf("NewTestView: %v", err)
-	}
-	defer tv.Close()
-
-	tv.StepFrame(0)
-	_, beforeH := scrollSt.ContentSize()
-	if beforeH <= 0 {
-		t.Fatalf("expected positive initial content height, got %v", beforeH)
-	}
-
-	b0Start, _ := src.ParagraphByteRange(0)
-	src.Edit(b0Start, 0, "Inserted para 1\nInserted para 2\n")
-	src.Touch()
-	tv.StepFrame(8 * time.Millisecond)
-
-	if rootBuilds != 1 {
-		t.Fatalf("newline edit triggered scope rebuilds: %d", rootBuilds)
-	}
-	_, afterH := scrollSt.ContentSize()
-	if afterH <= beforeH {
-		t.Fatalf("expected Hug container height to grow on newline insert: before=%v after=%v", beforeH, afterH)
+		t.Fatal("detached State modified literal Text leaf")
 	}
 }

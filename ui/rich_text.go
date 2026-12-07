@@ -44,12 +44,6 @@ func RichText(c *Ctx, spans ...TextSpan) Handle {
 			ex.st = nil
 			ct.invalidate()
 		}
-		if ex.src != nil {
-			ex.src.detachLeaf(v, packSlotGen(n.coldText, ct.gen))
-			ex.src = nil
-			ex.lastSrcVer = 0
-			ct.invalidate()
-		}
 	}
 
 	plain, colorSpans, bgSpans, decs, encodedSpans, hitSpans := buildRichTextSpans(spans)

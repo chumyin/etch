@@ -2,13 +2,9 @@ package ui
 
 import (
 	"cmp"
-	"encoding/json"
-	"errors"
 	"fmt"
 	"math"
 	"slices"
-	"strconv"
-	"strings"
 	"time"
 
 	"github.com/ekesti/etch/gfx/scene"
@@ -673,104 +669,4 @@ func (v *View) syncDevDebugOverlay(includeLayout bool) {
 		}
 	}
 	v.surf.SetDebugRects(rects)
-}
-
-func handleCtlToken(args []string, rawArgs string) (any, error) {
-	sub := "list"
-	if len(args) > 0 {
-		sub = strings.ToLower(args[0])
-	}
-	switch sub {
-	case "list", "get":
-		devTokenMu.RLock()
-		colors := make([]string, 0, len(devColorTokens))
-		for k := range devColorTokens {
-			colors = append(colors, k)
-		}
-		floats := make([]string, 0, len(devFloatTokens))
-		for k := range devFloatTokens {
-			floats = append(floats, k)
-		}
-		devTokenMu.RUnlock()
-		slices.Sort(colors)
-		slices.Sort(floats)
-		return map[string]any{"colors": colors, "floats": floats}, nil
-
-	case "set":
-		if len(args) < 3 {
-			return nil, errors.New("usage: token set <name> <hex-color|float>")
-		}
-		applied, err := applySingleDevToken(args[1], args[2])
-		if err != nil {
-			return nil, err
-		}
-		return map[string]any{"applied": applied}, nil
-
-	case "apply":
-		payload := rawArgs
-		if idx := strings.IndexAny(payload, " \t"); idx >= 0 {
-			payload = strings.TrimSpace(payload[idx+1:])
-		} else {
-			payload = ""
-		}
-		if payload == "" {
-			return nil, errors.New("usage: token apply <json-object>")
-		}
-		var m map[string]any
-		if err := json.Unmarshal([]byte(payload), &m); err != nil {
-			return nil, fmt.Errorf("invalid token JSON: %w", err)
-		}
-		total := 0
-		for k, val := range m {
-			switch tv := val.(type) {
-			case string:
-				n, err := applySingleDevToken(k, tv)
-				if err == nil {
-					total += n
-				}
-			case float64:
-				if !math.IsNaN(tv) && !math.IsInf(tv, 0) {
-					total += applyFloatDevToken(k, float32(tv))
-				}
-			}
-		}
-		return map[string]any{"applied": total}, nil
-
-	default:
-		return nil, fmt.Errorf("unknown token subcommand %q", sub)
-	}
-}
-
-func applySingleDevToken(name, val string) (int, error) {
-	devTokenMu.RLock()
-	hasColor := len(devColorTokens[name]) > 0
-	hasFloat := len(devFloatTokens[name]) > 0
-	devTokenMu.RUnlock()
-
-	if c, ok := ParseHexColor(val); ok && hasColor {
-		devTokenMu.RLock()
-		list := append([]devTokenEntry(nil), devColorTokens[name]...)
-		devTokenMu.RUnlock()
-		for _, e := range list {
-			e.colorState.Set(c)
-		}
-		return len(list), nil
-	}
-	if f, err := strconv.ParseFloat(val, 32); err == nil && hasFloat {
-		return applyFloatDevToken(name, float32(f)), nil
-	}
-	if !hasColor && !hasFloat {
-		return 0, fmt.Errorf("unknown dev token %q", name)
-	}
-	return 0, fmt.Errorf("invalid value %q for token %q", val, name)
-}
-
-func applyFloatDevToken(name string, val float32) int {
-	devTokenMu.RLock()
-	list := append([]devTokenEntry(nil), devFloatTokens[name]...)
-	devTokenMu.RUnlock()
-	for _, e := range list {
-		e.floatState.Set(val)
-	}
-	return len(list)
 }

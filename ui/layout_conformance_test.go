@@ -49,7 +49,7 @@ func TestL22LayoutConformanceAndCrossBackendDPIParity(t *testing.T) {
 											ui.Box(c).W(ui.Flex(1)).H(ui.Px(16)).MaxW(ui.Px(60)).Bg(ui.Hex(0x2266aa))
 										})
 									}
-									ui.Box(c).Size(ui.Px(20), ui.Px(16)).Bg(ui.Hex(0xcc4444)).Hidden()
+									ui.Box(c).Size(ui.Px(20), ui.Px(16)).Bg(ui.Hex(0xcc4444)).Opacity(ui.F(0))
 									ui.Box(c).Size(ui.Px(20), ui.Px(16)).Bg(ui.Hex(0x44cc44)).Collapsed()
 									ui.Box(c).Ref(tgt).W(ui.Flex(1)).H(ui.Px(16)).Bg(ui.Hex(0xaa6622))
 								})

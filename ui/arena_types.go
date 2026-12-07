@@ -627,8 +627,6 @@ type coldTextExtra struct {
 	encodedSpans string
 	hitSpans     []textHitSpan
 	st           *State[string]
-	src          *TextSource
-	lastSrcVer      uint64
 	deferredLayer   scene.LayerID
 	scrollAnc       NodeID
 	deferredIdx     uint32
@@ -742,8 +740,8 @@ type sharedScalarSlot struct {
 	scalar binding.ScalarID
 }
 
-// ArenaStats reports live node/scope/cold-slab occupancy and average bytes per node.
-type ArenaStats struct {
+// DevArenaStats reports live node/scope/cold-slab occupancy and average bytes per node.
+type DevArenaStats struct {
 	LiveNodes     int
 	LiveScopes    int
 	HotBytes      int

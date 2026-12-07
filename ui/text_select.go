@@ -239,9 +239,6 @@ func textStringOf(v *View, textID NodeID) string {
 		return ""
 	}
 	ct := &v.coldTexts[n.coldText]
-	if ex := v.coldTextExtraOf(ct); ex != nil && ex.src != nil && ex.src.Source != nil {
-		return ex.src.String()
-	}
 	if ex := v.coldTextExtraOf(ct); ex != nil && ex.st != nil {
 		return ex.st.Peek()
 	}
