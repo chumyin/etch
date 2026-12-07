@@ -181,8 +181,21 @@ func (s *surface) syncMetalGeometry() {
 	send(class("CATransaction"), "commit")
 }
 
+func (s *surface) inLiveResize() bool {
+	return s.view != 0 && sendBool(s.view, "inLiveResize")
+}
+
+func (s *surface) presentsWithTransaction() bool {
+	return s.metal != 0 && sendBool(s.metal, "presentsWithTransaction")
+}
+
 func (s *surface) RequestFrame(urgency driver.FrameUrgency) {
 	if s.w == nil || s.w.closed {
+		return
+	}
+	if s.resized && s.inLiveResize() {
+		// AppKit displays the view synchronously inside updateLayer during live
+		// resize; avoid scheduling an out-of-band frame that steals it.
 		return
 	}
 	if driver.PacingUncapped {
@@ -346,6 +359,14 @@ func (s *surface) drawSoon() {
 		if s.w.b.surfaceOf(s.view) != s || s.frameSeq != s.soonSeq {
 			return
 		}
+		if s.resized && s.inLiveResize() {
+			return
+		}
+		if s.link != 0 && s.resized && s.presentsWithTransaction() {
+			s.lastFrame = time.Now()
+			s.RequestFrame(driver.FramePaced)
+			return
+		}
 		s.frameNow(false)
 	})
 }
@@ -481,7 +502,7 @@ func (s *surface) handleUpdateLayer() {
 	// live resize, as zooming animates it, displays the view for
 	// each of its sizes within one pass of the run loop,
 	// committing each: those frames draw at once too.
-	if send(s.view, "inLiveResize") == 0 && !s.resized && s.framePass == caPass {
+	if !s.inLiveResize() && (s.resized && s.presentsWithTransaction() || !s.resized && s.framePass == caPass) {
 		s.frameSeq++
 		s.lastFrame = time.Now()
 		s.RequestFrame(driver.FramePaced)
@@ -502,7 +523,7 @@ func (s *surface) handleDisplayLinkTick(link id) {
 		return
 	}
 	s.idleTicks = 0
-	if s.view != 0 && sendBool(send(s.view, "layer"), "needsDisplay") {
+	if (s.view != 0 && sendBool(send(s.view, "layer"), "needsDisplay")) || (s.resized && s.inLiveResize()) {
 		// AppKit displays the view in this pass, as after a
 		// resize (the view's needsDisplay tells nothing): the
 		// frame shows with the window's changes then.
@@ -537,10 +558,10 @@ func (s *surface) handleTimerTick() {
 func (s *surface) handleResize() {
 	s.resized = true
 	s.syncMetalGeometry()
-	s.send(driver.SurfaceEvent{Kind: driver.SurfaceResize})
 	if s.view != 0 {
 		send(s.view, "setNeedsDisplay:", 1)
 	}
+	s.send(driver.SurfaceEvent{Kind: driver.SurfaceResize})
 }
 
 // Occluded reports whether nothing of the window shows on screen: hidden,
