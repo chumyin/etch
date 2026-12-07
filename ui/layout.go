@@ -326,7 +326,7 @@ func (v *View) layoutNodeAt(id NodeID, x, y, availW, availH float32, forceW, for
 	} else {
 		if !v.layoutDeferBypass && len(v.layoutScrollStack) > 0 &&
 			n.flags&nodeFlagRelayoutBound != 0 && wFixed && hFixed && scrollAxes == 0 && n.firstChild != 0 &&
-			!v.nodeNeedsLayer(n) && !v.isPortalNode(id) && n.layoutFlags&(layoutFlagOnLayout|layoutFlagCustom) == 0 &&
+			!v.nodeNeedsLayer(id, n) && !v.isPortalNode(id) && n.layoutFlags&(layoutFlagOnLayout|layoutFlagCustom) == 0 &&
 			(n.coldLayout == 0 || v.coldLayouts[n.coldLayout].layoutState&coldLayoutMaterialized == 0) {
 			top := v.layoutScrollStack[len(v.layoutScrollStack)-1]
 			if !top.invalid && !v.subtreeHasPortalOrAnchor(id) &&

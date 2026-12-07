@@ -255,6 +255,12 @@ func (v *View) freeSubtreeRec(id NodeID) {
 		n.layer = 0
 	}
 
+	if n.zOrder < 0 && n.parent != 0 {
+		v.adjustNegZParent(n.parent, false)
+	}
+	if len(v.negZParents) > 0 {
+		delete(v.negZParents, id)
+	}
 	v.deleteNodeCallsite(id)
 	v.clearHitSubtreeBit(id)
 	*n = hotNode{}
@@ -539,7 +545,7 @@ func (v *View) resetNodePaintOnReuse(id NodeID) {
 	n.sizeVal = [2]float32{}
 	n.align = 0
 	n.layoutFlags = 0
-	n.zOrder = 0
+	v.setNodeZOrder(id, 0)
 	if n.coldPaint != 0 {
 		cp := &v.coldPaints[n.coldPaint]
 		cp.bgHandle = 0

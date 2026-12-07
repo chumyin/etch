@@ -828,7 +828,7 @@ func (h Handle) Transform3D(m [16]float32) Handle {
 
 func (h Handle) ZOrder(z int32) Handle {
 	if h.id != 0 {
-		h.c.v.nodes[h.id].zOrder = z
+		h.c.v.setNodeZOrder(h.id, z)
 	}
 	return h
 }

@@ -385,7 +385,7 @@ func (v *View) tryScopeLocalCommit() bool {
 			return false
 		}
 		cn := &v.nodes[node]
-		if cn.layer != 0 || v.nodeNeedsLayer(cn) || cn.hasVisualPaint() || v.nodeHasDraw(cn) || cn.firstChild == 0 || cn.chunk != 0 {
+		if cn.layer != 0 || v.nodeNeedsLayer(node, cn) || cn.hasVisualPaint() || v.nodeHasDraw(cn) || cn.firstChild == 0 || cn.chunk != 0 {
 			return false
 		}
 		memo, ok := v.getChunkMemo(node)
@@ -511,10 +511,10 @@ func (v *View) commitLocalTargets(targets []NodeID) {
 		}
 		memo, _ := v.getChunkMemo(nid)
 		sctx := v.resolveScrollCtxForContainer(cn.parent)
-		if !v.nodeNeedsLayer(cn) && cn.layer == 0 && cn.kind != nodeText && !v.nodeHasDraw(cn) && cn.firstChild != 0 {
+		if !v.nodeNeedsLayer(nid, cn) && cn.layer == 0 && cn.kind != nodeText && !v.nodeHasDraw(cn) && cn.firstChild != 0 {
 			v.commitUnlayeredContainer(nid, memo.layer, memo.ox, memo.oy, sctx)
 		} else {
-			forceLayer := cn.layer != 0 && !v.nodeNeedsLayer(cn) && !v.isPortalNode(nid) && !v.isTransitionPromoted(nid)
+			forceLayer := cn.layer != 0 && !v.nodeNeedsLayer(nid, cn) && !v.isPortalNode(nid) && !v.isTransitionPromoted(nid)
 			v.commitSubtree(nid, memo.layer, memo.ox, memo.oy, sctx, forceLayer)
 		}
 		for p := v.nodes[nid].parent; p != 0 && int(p) < len(v.nodes); p = v.nodes[p].parent {
@@ -695,7 +695,7 @@ func (v *View) commitSubtree(id NodeID, parentLayer scene.LayerID, ox, oy float3
 	}
 	isPortal := v.isPortalNode(id)
 	isPromoted := v.isTransitionPromoted(id)
-	needsLayer := v.nodeNeedsLayer(n) || forceLayer
+	needsLayer := v.nodeNeedsLayer(id, n) || forceLayer
 	prevMemo, hasMemo := v.getChunkMemo(id)
 	if n.dirty&(nodeDirtyBuild|nodeDirtyLayout|nodeDirtyCommit|nodeDirtySubtreeCommit) == 0 && !isPortal && !isPromoted && needsLayer == (n.layer != 0) {
 		if hasMemo && prevMemo.count == 0 && prevMemo.zOrder != hiddenMemoZ && prevMemo.layer == parentLayer && prevMemo.ox == ox && prevMemo.oy == oy {
@@ -927,7 +927,7 @@ func (v *View) trySkipCleanRun(runHead NodeID, effLayer scene.LayerID, memo chun
 			return 0, false
 		}
 		cn := &v.nodes[cur]
-		if !cn.isVisible() || v.nodeNeedsLayer(cn) || cn.kind == nodeText || v.nodeHasDraw(cn) || v.nodeHasStatePaint(cn) || cn.firstChild != 0 ||
+		if !cn.isVisible() || v.nodeNeedsLayer(cur, cn) || cn.kind == nodeText || v.nodeHasDraw(cn) || v.nodeHasStatePaint(cn) || cn.firstChild != 0 ||
 			cn.scope != runScope || cn.zOrder != memo.zOrder ||
 			cn.dirty&(nodeDirtyBuild|nodeDirtyLayout|nodeDirtyCommit) != 0 {
 			return 0, false
@@ -946,7 +946,7 @@ func (v *View) trySkipCleanRun(runHead NodeID, effLayer scene.LayerID, memo chun
 	}
 	if cur != 0 {
 		nx := &v.nodes[cur]
-		if nx.isVisible() && !v.nodeNeedsLayer(nx) && nx.kind != nodeText && !v.nodeHasDraw(nx) && !v.nodeHasStatePaint(nx) && nx.firstChild == 0 &&
+		if nx.isVisible() && !v.nodeNeedsLayer(cur, nx) && nx.kind != nodeText && !v.nodeHasDraw(nx) && !v.nodeHasStatePaint(nx) && nx.firstChild == 0 &&
 			nx.scope == runScope && nx.zOrder == memo.zOrder {
 			return 0, false
 		}
@@ -1001,7 +1001,7 @@ func (v *View) commitChildList(parent NodeID, effLayer scene.LayerID, ox, oy flo
 			}
 			v.pruneDroppedScroll(ch)
 		}
-		chNeedsLayer := v.nodeNeedsLayer(cn)
+		chNeedsLayer := v.nodeNeedsLayer(ch, cn)
 		forceLayer := seenChildLayer && cn.isFloat() && !v.isPortalNode(ch) && !v.isTransitionPromoted(ch)
 		chHasDraw := v.nodeHasDraw(cn)
 		if !forceLayer && !chNeedsLayer && cn.kind != nodeText && !chHasDraw && !v.nodeHasStatePaint(cn) && cn.firstChild == 0 {
@@ -1067,7 +1067,7 @@ func (v *View) syncTrailingFloatLayers(fromNode NodeID, parentLayer scene.LayerI
 	}
 	for p := parent; p != 0 && int(p) < len(v.nodes); p = v.nodes[p].parent {
 		pn := &v.nodes[p]
-		if pn.layer != 0 || v.nodeNeedsLayer(pn) {
+		if pn.layer != 0 || v.nodeNeedsLayer(p, pn) {
 			break
 		}
 		if m, ok := v.getChunkMemo(p); ok && m.count == 0 {

@@ -163,6 +163,7 @@ type View struct {
 	lastDropFormats       []transfer.Format
 	keyToNode               map[NodeKey]NodeID
 	hasDuplicateExplicitKey bool
+	negZParents             map[NodeID]uint32
 	coldPaints            []coldPaint
 	freePaints            []uint32
 	brushSlots            []nodeBrushSlot
@@ -924,6 +925,7 @@ func (v *View) onSurfaceDetach(_ *engine.Surface) {
 	v.goMotionMovedSinceArm = false
 	clear(v.goMotionPrevMoved)
 	clear(v.goMotionLayers)
+	clear(v.negZParents)
 	v.sharedPending = v.sharedPending[:0]
 	clear(v.sharedMap)
 	clear(v.sharedSlots)

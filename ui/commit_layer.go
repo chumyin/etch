@@ -565,8 +565,55 @@ func (v *View) syncHitOrderSubtree(id NodeID, idx *hit.Index, order *uint32) boo
 	return found
 }
 
-func (v *View) nodeNeedsLayer(n *hotNode) bool {
-	if n.zOrder != 0 && n.firstChild != 0 {
+func (v *View) setNodeZOrder(id NodeID, z int32) {
+	if id == 0 || int(id) >= len(v.nodes) {
+		return
+	}
+	n := &v.nodes[id]
+	old := n.zOrder
+	if old == z {
+		return
+	}
+	n.zOrder = z
+	if (old < 0) != (z < 0) && n.parent != 0 {
+		v.adjustNegZParent(n.parent, z < 0)
+	}
+}
+
+func (v *View) adjustNegZParent(parent NodeID, add bool) {
+	if parent == 0 || int(parent) >= len(v.nodes) {
+		return
+	}
+	if add {
+		if v.negZParents == nil {
+			v.negZParents = make(map[NodeID]uint32, 4)
+		}
+		prev := v.negZParents[parent]
+		v.negZParents[parent] = prev + 1
+		if prev == 0 && v.nodes[parent].isAlive() {
+			v.markNodeDirty(parent, nodeDirtyCommit)
+		}
+		return
+	}
+	if len(v.negZParents) == 0 {
+		return
+	}
+	cur, ok := v.negZParents[parent]
+	if !ok {
+		return
+	}
+	if cur <= 1 {
+		delete(v.negZParents, parent)
+		if v.nodes[parent].isAlive() {
+			v.markNodeDirty(parent, nodeDirtyCommit)
+		}
+	} else {
+		v.negZParents[parent] = cur - 1
+	}
+}
+
+func (v *View) nodeNeedsLayer(id NodeID, n *hotNode) bool {
+	if n.firstChild != 0 && (n.zOrder != 0 || (len(v.negZParents) > 0 && v.negZParents[id] > 0)) {
 		return true
 	}
 	if n.layoutFlags&layoutFlagScroll != 0 {

@@ -641,3 +641,71 @@ func TestBorderedClipRoundedClipsChildrenToInnerPaddingBox(t *testing.T) {
 		t.Fatalf("expected red header interior at (70,30), got RGBA=%v", hdrPx)
 	}
 }
+
+func TestUnlayeredContainerPaintsNegativeZChildAboveOwnBackground(t *testing.T) {
+	t.Parallel()
+	thumbZ := ui.NewState[int32](-1)
+	showThumb := ui.NewState(true)
+	tv := mustTestView(t, 120, 120, uitest.TestViewOptions{Backend: "software"}, func(c *ui.Ctx) {
+		ui.ZStack(c.KeyStr("root")).Size(ui.Fill, ui.Fill).Bg(ui.Hex(0x111111)).Body(func() {
+			// Sibling underneath the switcher container.
+			ui.Box(c.KeyStr("under")).Pos(10, 10).Size(ui.Px(100), ui.Px(100)).Bg(ui.Hex(0x1D4ED8))
+
+			// Switcher-like unlayered container (ZOrder 0, Opacity 1, Bg #181818)
+			// holding a floating ZOrder(-1) active thumb behind a ZOrder(0) icon.
+			ui.Col(c.KeyStr("switcher")).
+				Float().
+				Pos(20, 20).
+				Size(ui.Px(40), ui.Px(76)).
+				Bg(ui.Hex(0x181818)).
+				Body(func() {
+					if showThumb.Get(c) {
+						ui.Box(c.KeyStr("thumb")).
+							Float().
+							Pos(2, 2).
+							Size(ui.Px(36), ui.Px(36)).
+							Bg(ui.Hex(0xFFFFFF)).
+							ZOrder(thumbZ.Get(c))
+					}
+					ui.Box(c.KeyStr("btn")).
+						Float().
+						Pos(12, 12).
+						Size(ui.Px(16), ui.Px(16)).
+						Bg(ui.Hex(0x22C55E))
+				})
+		})
+	})
+	defer tv.Close()
+	tv.StepFrame(0)
+
+	// ZOrder(-1) thumb at (25, 25) must be white (above container #181818 Bg).
+	if got := pxAt(tv, 25, 25); got[0] < 240 || got[1] < 240 || got[2] < 240 {
+		t.Fatalf("negative-ZOrder thumb at (25,25) hidden behind parent Bg: got RGBA=%v", got)
+	}
+	// ZOrder(0) button center at (40, 40) must be green (above white ZOrder(-1) thumb).
+	if got := pxAt(tv, 40, 40); got[0] > 80 || got[1] < 180 || got[2] > 120 {
+		t.Fatalf("ZOrder(0) child at (40,40) occluded by thumb: got RGBA=%v", got)
+	}
+	// Switcher Bg outside thumb at (40, 80) must be #181818 (above blue #1D4ED8 sibling underneath).
+	if got := pxAt(tv, 40, 80); got[0] > 40 || got[1] > 40 || got[2] > 40 {
+		t.Fatalf("switcher Bg at (40,80) = %v, want dark #181818 above blue sibling", got)
+	}
+
+	// Flipping thumb to ZOrder(0) restores normal paint order cleanly, and toggling back keeps working.
+	thumbZ.Set(0)
+	tv.StepFrame(16 * time.Millisecond)
+	if got := pxAt(tv, 25, 25); got[0] < 240 || got[1] < 240 || got[2] < 240 {
+		t.Fatalf("ZOrder(0) thumb at (25,25) = %v, want white", got)
+	}
+	thumbZ.Set(-1)
+	tv.StepFrame(16 * time.Millisecond)
+	if got := pxAt(tv, 25, 25); got[0] < 240 || got[1] < 240 || got[2] < 240 {
+		t.Fatalf("re-enabled negative-ZOrder thumb at (25,25) = %v, want white", got)
+	}
+	// Unmounting the negative-ZOrder child leaves dark switcher Bg clean.
+	showThumb.Set(false)
+	tv.StepFrame(16 * time.Millisecond)
+	if got := pxAt(tv, 25, 25); got[0] > 40 || got[1] > 40 || got[2] > 40 {
+		t.Fatalf("after unmounting thumb (25,25) = %v, want dark #181818", got)
+	}
+}
