@@ -334,6 +334,9 @@ type FrameCaptureSummary struct {
 	LayerCount         int            `json:"layer_count"`
 	EarlyZPrims        int            `json:"early_z_prims"`
 	EarlyZActive       bool           `json:"early_z_active,omitempty"`
+	EarlyZSkipReason   string         `json:"early_z_skip_reason,omitempty"`
+	TileCacheHits      uint32         `json:"tile_cache_hits,omitempty"`
+	TileCacheMisses    uint32         `json:"tile_cache_misses,omitempty"`
 	IndirectActive     bool           `json:"indirect_active,omitempty"`
 	IndirectGroups     int            `json:"indirect_groups,omitempty"`
 	IndirectSkipReason string         `json:"indirect_skip_reason,omitempty"`
@@ -349,6 +352,20 @@ type FrameCaptureDump struct {
 	Layers      []LayerSummary      `json:"layers,omitempty"`
 	Batches     []BatchSummary      `json:"batches,omitempty"`
 	DamageRects []Rect              `json:"damage_rects,omitempty"`
+}
+
+// HostFrameTiming breaks down Process A compositor, decode, overlay, present, and DevTools timings.
+type HostFrameTiming struct {
+	FrameSeq            uint64 `json:"frame_seq"`
+	HostDecodeNS        int64  `json:"host_decode_ns,omitempty"`
+	HostRenderAppNS     int64  `json:"host_render_app_ns,omitempty"`
+	HostRenderOverlayNS int64  `json:"host_render_overlay_ns,omitempty"`
+	HostPresentNS       int64  `json:"host_present_ns,omitempty"`
+	HostDevToolsNS      int64  `json:"host_devtools_ns,omitempty"`
+	HostQueueWaitNS     int64  `json:"host_queue_wait_ns,omitempty"`
+	HostDraws           uint32 `json:"host_draws,omitempty"`
+	HostInstances       uint32 `json:"host_instances,omitempty"`
+	DevToolsContended   bool   `json:"devtools_contended,omitempty"`
 }
 
 // JankFrameEntry summarizes one captured slow frame for Tier 0 triage and Tier 0.5 replay.
@@ -381,9 +398,10 @@ type JankFrameEntry struct {
 	PrimCount     int       `json:"prim_count,omitempty"`
 	BatchCount    int       `json:"batch_count,omitempty"`
 	CaptureID     uint64    `json:"capture_id,omitempty"`
-	GCCycles      uint32    `json:"gc_cycles,omitempty"`
-	GCPauseNS     uint64    `json:"gc_pause_ns,omitempty"`
-	Cause         string    `json:"cause,omitempty"`
+	GCCycles      uint32           `json:"gc_cycles,omitempty"`
+	GCPauseNS     uint64           `json:"gc_pause_ns,omitempty"`
+	Host          *HostFrameTiming `json:"host,omitempty"`
+	Cause         string           `json:"cause,omitempty"`
 }
 
 // JankBundleResult is returned by CmdJankBundle.
@@ -529,14 +547,17 @@ type L1ProbeInfo struct {
 
 // L1SceneInfo summarizes the latest compiled L0 FramePlan counts.
 type L1SceneInfo struct {
-	Layers       int  `json:"layers"`
-	Primitives   int  `json:"primitives"`
-	Batches      int  `json:"batches"`
-	EarlyZPrims  int  `json:"early_z_prims"`
-	DamageRects  int  `json:"damage_rects"`
-	FullDamage   bool `json:"full_damage"`
-	ExportPasses int  `json:"export_passes,omitempty"`
-	CustomDraws  int  `json:"custom_draws,omitempty"`
+	Layers           int    `json:"layers"`
+	Primitives       int    `json:"primitives"`
+	Batches          int    `json:"batches"`
+	EarlyZPrims      int    `json:"early_z_prims"`
+	EarlyZSkipReason string `json:"early_z_skip_reason,omitempty"`
+	TileCacheHits    uint32 `json:"tile_cache_hits,omitempty"`
+	TileCacheMisses  uint32 `json:"tile_cache_misses,omitempty"`
+	DamageRects      int    `json:"damage_rects"`
+	FullDamage       bool   `json:"full_damage"`
+	ExportPasses     int    `json:"export_passes,omitempty"`
+	CustomDraws      int    `json:"custom_draws,omitempty"`
 }
 
 // L1GPUCapsInfo reports GPU IO and custom shader capabilities of the active backend.

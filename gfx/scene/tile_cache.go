@@ -74,6 +74,8 @@ func (s *Scene) clearTileCache(nLayers int) {
 	s.cachedLayers = s.cachedLayers[:0]
 	s.hasTileCandidates = false
 	s.tileCachePending = false
+	s.tileCacheHits = 0
+	s.tileCacheMisses = 0
 	if nLayers > 0 {
 		s.layerTileEligible = growClearSlice(s.layerTileEligible, nLayers)
 		s.layerStableCount = growClearSlice(s.layerStableCount, nLayers)
@@ -274,6 +276,8 @@ func (s *Scene) finalizeTileCache(nLayers int) {
 	s.planFlags &^= PlanHasTileCache
 	s.tileCachePending = false
 	s.cachedLayers = s.cachedLayers[:0]
+	s.tileCacheHits = 0
+	s.tileCacheMisses = 0
 	if nLayers <= 0 || !s.hasTileCandidates || s.hasPasses || len(s.transforms3D) > 0 {
 		return
 	}
@@ -309,21 +313,24 @@ func (s *Scene) finalizeTileCache(nLayers int) {
 		if int(lid) >= nLayers {
 			continue
 		}
-		if !s.layerTileEligible[lid] || s.tileLayerDisqual[lid] {
+		if !s.layerTileEligible[lid] {
+			continue
+		}
+		cnt := s.tileLayerSpanCount[lid]
+		if cnt == 0 {
 			continue
 		}
 		start := s.tileLayerSpanStart[lid]
-		cnt := s.tileLayerSpanCount[lid]
-		if start < 0 || cnt == 0 {
-			continue
-		}
-		if s.planFlags&PlanHasIndirect != 0 && cnt > 256 {
+		if s.tileLayerDisqual[lid] || start < 0 || (s.planFlags&PlanHasIndirect != 0 && cnt > 256) {
+			s.tileCacheMisses++
 			continue
 		}
 		if s.layerStableCount[lid] < 2 {
+			s.tileCacheMisses++
 			s.tileCachePending = true
 			continue
 		}
+		s.tileCacheHits++
 		s.cachedLayers = append(s.cachedLayers, CachedLayer{
 			LayerID:     lid,
 			ContentHash: s.layerContentHash[lid],

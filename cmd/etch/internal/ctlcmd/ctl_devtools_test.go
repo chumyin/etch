@@ -947,4 +947,16 @@ func TestCtlV2SessionsDiagAndDidYouMean(t *testing.T) {
 			t.Fatalf("buildCtlCommand(%v) = %q, %v; want %q", tc.args, got, err, tc.want)
 		}
 	}
+
+	xrayOut := formatCtlResponse(ctl.CmdXray, json.RawMessage(`{"capture_id":7,"viewport":[800,600],"scale":2,"prim_count":20,"batch_count":4,"layer_count":2,"early_z_prims":0,"early_z_skip_reason":"below-coverage-threshold","tile_cache_hits":1,"tile_cache_misses":2,"indirect_skip_reason":"too_few_batches"}`), term.NewStyler(io.Discard, true), ctlFormatOpts{})
+	for _, want := range []string{"early_z=off(below-coverage-threshold)", "tile_cache=1/2", "indirect=off(too_few_batches)"} {
+		if !strings.Contains(xrayOut, want) {
+			t.Fatalf("expected %q in xray output:\n%s", want, xrayOut)
+		}
+	}
+
+	hostFrameOut := formatFramesHuman(json.RawMessage(`[{"Seq":1,"Frame":9,"Total":4000000,"Wake":1,"Draws":3,"Instances":10,"DamageRects":1,"host":{"frame_seq":9,"host_decode_ns":150000,"host_render_app_ns":900000,"host_present_ns":400000,"devtools_contended":true}}]`), term.NewStyler(io.Discard, true), 10)
+	if !strings.Contains(hostFrameOut, "host=") || !strings.Contains(hostFrameOut, "+dt") {
+		t.Fatalf("expected host timing split in frames output:\n%s", hostFrameOut)
+	}
 }

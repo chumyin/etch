@@ -356,14 +356,17 @@ func sceneInfoFromPlan(p *scene.FramePlan) ctl.L1SceneInfo {
 		}
 	}
 	return ctl.L1SceneInfo{
-		Layers:       len(p.Layers),
-		Primitives:   prims,
-		Batches:      len(p.Batches),
-		EarlyZPrims:  earlyZ,
-		DamageRects:  len(p.DamageRects),
-		FullDamage:   p.FullDamage,
-		ExportPasses: exportPasses,
-		CustomDraws:  customDraws,
+		Layers:           len(p.Layers),
+		Primitives:       prims,
+		Batches:          len(p.Batches),
+		EarlyZPrims:      earlyZ,
+		EarlyZSkipReason: p.Stats.EarlyZSkipReason,
+		TileCacheHits:    p.Stats.TileCacheHits,
+		TileCacheMisses:  p.Stats.TileCacheMisses,
+		DamageRects:      len(p.DamageRects),
+		FullDamage:       p.FullDamage,
+		ExportPasses:     exportPasses,
+		CustomDraws:      customDraws,
 	}
 }
 

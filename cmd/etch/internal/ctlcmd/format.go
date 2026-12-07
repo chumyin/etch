@@ -564,10 +564,11 @@ type ctlFramePayload struct {
 	FullDamage         bool          `json:"FullDamage"`
 	GCCycles           uint32        `json:"gc_cycles"`
 	GCPauseNS          uint64        `json:"gc_pause_ns"`
-	TextShapesCold     uint32        `json:"text_shapes_cold"`
-	GlyphsRasterized   uint32        `json:"glyphs_rasterized"`
-	LayoutNodesVisited uint32        `json:"layout_nodes_visited"`
-	CommitNodesVisited uint32        `json:"commit_nodes_visited"`
+	TextShapesCold     uint32               `json:"text_shapes_cold"`
+	GlyphsRasterized   uint32               `json:"glyphs_rasterized"`
+	LayoutNodesVisited uint32               `json:"layout_nodes_visited"`
+	CommitNodesVisited uint32               `json:"commit_nodes_visited"`
+	Host               *ctl.HostFrameTiming `json:"host"`
 }
 
 func formatFramesHuman(data json.RawMessage, st term.Styler, limit int) string {
@@ -623,6 +624,17 @@ func formatFramesHuman(data json.RawMessage, st term.Styler, limit int) string {
 		}
 		if f.TextShapesCold > 0 || f.GlyphsRasterized > 0 {
 			flags = append(flags, st.Dim(fmt.Sprintf("txt=%d/gly=%d", f.TextShapesCold, f.GlyphsRasterized)))
+		}
+		if f.Host != nil {
+			hTag := fmt.Sprintf("host=%s/%s/%s",
+				term.FormatDuration(time.Duration(f.Host.HostDecodeNS)),
+				term.FormatDuration(time.Duration(f.Host.HostRenderAppNS)),
+				term.FormatDuration(time.Duration(f.Host.HostPresentNS)),
+			)
+			if f.Host.DevToolsContended {
+				hTag += "+dt"
+			}
+			flags = append(flags, st.Cyan(hTag))
 		}
 		dmg := fmt.Sprintf("%d", f.DamageRects)
 		if f.FullDamage {
@@ -810,11 +822,17 @@ func formatL1StateHuman(data json.RawMessage, st term.Styler, limit int) string 
 		res.Motion.ActiveCount, res.Motion.Springs, res.Motion.Tweens, res.Motion.Scrolls,
 		res.Bindings.Tokens, res.Bindings.Colors,
 	)
-	fmt.Fprintf(&b, "  %-12s layers=%d  prims=%d  batches=%d  early_z=%d  custom_draws=%d  exports=%d\n",
+	sceneLine := fmt.Sprintf("  %-12s layers=%d  prims=%d  batches=%d  early_z=%d",
 		st.Gray("scene:"),
 		res.Scene.Layers, res.Scene.Primitives, res.Scene.Batches, res.Scene.EarlyZPrims,
-		res.Scene.CustomDraws, res.Scene.ExportPasses,
 	)
+	if res.Scene.EarlyZPrims == 0 && res.Scene.EarlyZSkipReason != "" {
+		sceneLine += fmt.Sprintf("(%s)", res.Scene.EarlyZSkipReason)
+	}
+	if res.Scene.TileCacheHits > 0 || res.Scene.TileCacheMisses > 0 {
+		sceneLine += fmt.Sprintf("  tile_cache=%d/%d", res.Scene.TileCacheHits, res.Scene.TileCacheMisses)
+	}
+	fmt.Fprintf(&b, "%s  custom_draws=%d  exports=%d\n", sceneLine, res.Scene.CustomDraws, res.Scene.ExportPasses)
 	g := res.GPUIO
 	if g.Caps.Backend != "" || len(g.ExternalTextures) > 0 || len(g.Materials) > 0 || len(g.ExportPasses) > 0 {
 		fmt.Fprintf(&b, "  %-12s backend=%s  ext_tex=%s  ycbcr=%s  export=%s  custom=%s  layer_effects=%d\n",

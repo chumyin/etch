@@ -96,6 +96,7 @@ func newCtlBridge(h *Host, ctlAddr, upstreamAddr string) (*ctlBridge, error) {
 			ctl.CmdPixel:      b.handlePixel,
 			ctl.CmdXray:       b.handleXray,
 			ctl.CmdJank:       b.handleJank,
+			"frames":          b.handleFrames,
 			ctl.CmdVault:      b.handleVault,
 			ctl.CmdMount:      b.handleMount,
 			ctl.CmdL1:         b.handleL1,
@@ -661,6 +662,60 @@ func sceneInfoFromPlan(p *scene.FramePlan) ctl.L1SceneInfo {
 	}
 }
 
+func (b *ctlBridge) handleFrames(_ []string, rawArgs string) (any, error) {
+	if !b.hasUpstream() {
+		if b.h != nil {
+			if recents := b.h.recentHostTimings(0); len(recents) > 0 {
+				out := make([]map[string]any, len(recents))
+				for i := range recents {
+					cp := recents[i]
+					out[i] = map[string]any{
+						"Frame":     cp.FrameSeq,
+						"Draws":     cp.HostDraws,
+						"Instances": cp.HostInstances,
+						"host":      &cp,
+					}
+				}
+				return out, nil
+			}
+		}
+		return []any{}, nil
+	}
+	cmd := "frames"
+	if s := strings.TrimSpace(rawArgs); s != "" {
+		cmd += " " + s
+	}
+	resp, err := b.upstreamCommand(cmd)
+	if err != nil {
+		return nil, err
+	}
+	if !resp.OK {
+		if resp.Error != "" {
+			return nil, errors.New(resp.Error)
+		}
+		return nil, errors.New("upstream frames failed")
+	}
+	var items []map[string]any
+	if err := json.Unmarshal(resp.Data, &items); err != nil {
+		return resp.Data, nil
+	}
+	if b.h != nil {
+		for i := range items {
+			var seq uint64
+			if v, ok := items[i]["Frame"].(float64); ok && v > 0 {
+				seq = uint64(v)
+			}
+			if seq != 0 {
+				if ht, ok := b.h.lookupHostTiming(seq); ok {
+					cp := ht
+					items[i]["host"] = &cp
+				}
+			}
+		}
+	}
+	return items, nil
+}
+
 func (b *ctlBridge) handleJank(args []string, rawArgs string) (any, error) {
 	if len(args) > 0 && strings.EqualFold(args[0], "bundle") {
 		return b.handleJankBundle(args[1:], rawArgs)
@@ -845,6 +900,12 @@ func (b *ctlBridge) handleJankBundle(args []string, _ string) (any, error) {
 				}
 				if entry.BatchCount == 0 {
 					entry.BatchCount = capMatch.BatchCount
+				}
+			}
+			if b.h != nil {
+				if ht, ok := b.h.lookupHostTiming(r.Frame); ok {
+					cp := ht
+					entry.Host = &cp
 				}
 			}
 			entry.Cause = synthesizeJankCause(r, entry.PrimCount)

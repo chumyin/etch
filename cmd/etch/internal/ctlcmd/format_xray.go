@@ -357,12 +357,21 @@ func formatFrameCaptureHuman(data json.RawMessage, st term.Styler, limit int) st
 	} else if capSummary.IndirectSkipReason != "" {
 		indirectSummary = fmt.Sprintf("off(%s)", capSummary.IndirectSkipReason)
 	}
-	fmt.Fprintf(&b, "  %-12s prims=%s  batches=%s  layers=%d  early_z=%d  indirect=%s  damage=%d",
+	earlyZSummary := fmt.Sprintf("%d", capSummary.EarlyZPrims)
+	if !capSummary.EarlyZActive && capSummary.EarlyZSkipReason != "" {
+		earlyZSummary = fmt.Sprintf("off(%s)", capSummary.EarlyZSkipReason)
+	}
+	tileCacheSeg := ""
+	if capSummary.TileCacheHits > 0 || capSummary.TileCacheMisses > 0 {
+		tileCacheSeg = fmt.Sprintf("  tile_cache=%d/%d", capSummary.TileCacheHits, capSummary.TileCacheMisses)
+	}
+	fmt.Fprintf(&b, "  %-12s prims=%s  batches=%s  layers=%d  early_z=%s%s  indirect=%s  damage=%d",
 		st.Gray("counts:"),
 		st.Bold(fmt.Sprintf("%d", capSummary.PrimCount)),
 		st.Bold(fmt.Sprintf("%d", capSummary.BatchCount)),
 		capSummary.LayerCount,
-		capSummary.EarlyZPrims,
+		earlyZSummary,
+		tileCacheSeg,
 		indirectSummary,
 		len(capSummary.DamageRects),
 	)
@@ -499,6 +508,21 @@ func formatJankBundleHuman(data json.RawMessage, st term.Styler, limit int) stri
 				scopesStr = gcTag
 			} else {
 				scopesStr += " " + gcTag
+			}
+		}
+		if f.Host != nil {
+			hTag := st.Cyan(fmt.Sprintf("host=%s/%s/%s",
+				term.FormatDuration(time.Duration(f.Host.HostDecodeNS)),
+				term.FormatDuration(time.Duration(f.Host.HostRenderAppNS)),
+				term.FormatDuration(time.Duration(f.Host.HostPresentNS)),
+			))
+			if f.Host.DevToolsContended {
+				hTag += "+dt"
+			}
+			if scopesStr == st.Dim("-") {
+				scopesStr = hTag
+			} else {
+				scopesStr += " " + hTag
 			}
 		}
 		pb := "-"

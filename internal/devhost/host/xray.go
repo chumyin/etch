@@ -302,6 +302,18 @@ func buildFrameCaptureSummary(id uint64, tsNS int64, p *scene.FramePlan) ctl.Fra
 		}
 	}
 	sum.EarlyZActive = p.Flags&scene.PlanHasOpaqueEarlyZ != 0
+	if !sum.EarlyZActive {
+		sum.EarlyZSkipReason = p.Stats.EarlyZSkipReason
+		if sum.EarlyZSkipReason == "" {
+			if len(p.Batches) == 0 {
+				sum.EarlyZSkipReason = "empty"
+			} else {
+				sum.EarlyZSkipReason = "no-opaque-candidates"
+			}
+		}
+	}
+	sum.TileCacheHits = p.Stats.TileCacheHits
+	sum.TileCacheMisses = p.Stats.TileCacheMisses
 	sum.IndirectGroups = len(p.IndirectGroups)
 	sum.IndirectActive = p.Flags&scene.PlanHasIndirect != 0 && sum.IndirectGroups > 0
 	if !sum.IndirectActive {

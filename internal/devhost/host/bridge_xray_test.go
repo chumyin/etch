@@ -996,10 +996,14 @@ func TestCheckFramePlanIntegrityAndAuditParity(t *testing.T) {
 		t.Fatalf("unexpected audit parity result: %+v", res)
 	}
 
-	// 3. Normal xray capture when upstream has 0 janks must NOT synthesize fake 0ms jank bundle entries.
+	// 3. Normal xray capture when upstream has 0 janks must NOT synthesize fake 0ms jank bundle entries,
+	// and EarlyZ skip reason must be populated when EarlyZ is inactive.
 	var capSum ctl.FrameCaptureSummary
 	if err := cli.DoJSON("xray now", &capSum); err != nil {
 		t.Fatalf("xray now: %v", err)
+	}
+	if capSum.EarlyZActive || capSum.EarlyZSkipReason == "" {
+		t.Fatalf("expected inactive EarlyZ with populated skip reason, got %+v", capSum)
 	}
 	var jb ctl.JankBundleResult
 	if err := cli.DoJSON("jank bundle", &jb); err != nil {
@@ -1007,5 +1011,27 @@ func TestCheckFramePlanIntegrityAndAuditParity(t *testing.T) {
 	}
 	if len(jb.Frames) != 0 {
 		t.Fatalf("expected 0 jank-bundle frames when only normal captures exist, got %+v", jb.Frames)
+	}
+
+	// 4. Host timing split recorded in Process A is surfaced in `frames` and `jank bundle`.
+	h.recordHostTiming(ctl.HostFrameTiming{
+		FrameSeq:          99,
+		HostDecodeNS:      120000,
+		HostRenderAppNS:   850000,
+		HostPresentNS:     340000,
+		HostQueueWaitNS:   45000,
+		HostDraws:         4,
+		HostInstances:     18,
+		DevToolsContended: true,
+	})
+	var hostFrames []struct {
+		Frame uint64               `json:"Frame"`
+		Host  *ctl.HostFrameTiming `json:"host"`
+	}
+	if err := cli.DoJSON("frames", &hostFrames); err != nil {
+		t.Fatalf("frames: %v", err)
+	}
+	if len(hostFrames) != 1 || hostFrames[0].Frame != 99 || hostFrames[0].Host == nil || hostFrames[0].Host.HostRenderAppNS != 850000 || !hostFrames[0].Host.DevToolsContended {
+		t.Fatalf("expected host timing split in frames output, got %+v", hostFrames)
 	}
 }
