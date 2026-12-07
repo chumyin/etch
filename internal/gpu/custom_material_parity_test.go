@@ -423,7 +423,8 @@ void main() {
 	for _, b := range backends {
 		rA, err := OpenOffscreen(b, vpA.Dx(), vpA.Dy(), 1)
 		if err != nil {
-			t.Skipf("%s OpenOffscreen A unavailable: %v", b, err)
+			t.Logf("skipping %s backend: %v", b, err)
+			continue
 		}
 		resA := gpu.Resources{Textures: reg, Materials: mats}
 		planA := scA.Compile(vpA, 1, 0)

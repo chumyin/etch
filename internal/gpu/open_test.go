@@ -1,6 +1,7 @@
 package gpu
 
 import (
+	"errors"
 	"image"
 	"runtime"
 	"testing"
@@ -108,6 +109,9 @@ func TestOpenOffscreenBackends(t *testing.T) {
 		for _, pref := range []string{"auto", "metal", "vulkan"} {
 			r, err := OpenOffscreen(pref, 32, 32, 1)
 			if err != nil {
+				if pref == "vulkan" && errors.Is(err, driver.ErrUnsupported) {
+					continue
+				}
 				t.Fatalf("OpenOffscreen(%q): %v", pref, err)
 			}
 			wantBackend := gpu.BackendMetal

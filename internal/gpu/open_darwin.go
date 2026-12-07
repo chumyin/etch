@@ -8,7 +8,6 @@ import (
 	"github.com/ekesti/etch/gfx/gpu"
 	"github.com/ekesti/etch/internal/gpu/metal"
 	"github.com/ekesti/etch/internal/gpu/software"
-	"github.com/ekesti/etch/internal/gpu/vulkan"
 	"github.com/ekesti/etch/internal/os/driver"
 )
 
@@ -21,11 +20,7 @@ func openPlatform(host driver.RenderHost, mode string) (gpu.Renderer, error) {
 		}
 		return r, nil
 	case "vulkan":
-		r, err := vulkan.NewRenderer(nil, host)
-		if err != nil {
-			return nil, fmt.Errorf("gpu/backend: vulkan init failed: %w", err)
-		}
-		return r, nil
+		return openDarwinVulkan(host)
 	case "auto":
 		if r, err := metal.NewRenderer(nil, host); err == nil {
 			return r, nil
@@ -45,11 +40,7 @@ func openPlatformOffscreen(mode string, width, height int, scale float32) (gpu.R
 		}
 		return r, nil
 	case "vulkan":
-		r, err := vulkan.NewOffscreenRenderer(nil, width, height, scale)
-		if err != nil {
-			return nil, fmt.Errorf("gpu/backend: vulkan offscreen init failed: %w", err)
-		}
-		return r, nil
+		return openDarwinVulkanOffscreen(width, height, scale)
 	case "auto":
 		if r, err := metal.NewOffscreenRenderer(nil, width, height, scale); err == nil {
 			return r, nil
