@@ -544,3 +544,45 @@ func TestDisplayLinkIdleCoastHysteresis(t *testing.T) {
 		t.Fatalf("after coast elapsed: linkRunning=%v idleTicks=%d, want false/0", s.linkRunning, s.idleTicks)
 	}
 }
+
+func TestDisplayLinkImmediateWakeStaysPausedAndBypassesCoast(t *testing.T) {
+	if displayLinkIdleCoastTicks != 4 {
+		t.Fatalf("displayLinkIdleCoastTicks = %d, want 4", displayLinkIdleCoastTicks)
+	}
+	h := &frameHandler{}
+	ph := &testPostHandler{}
+	b := &Backend{h: ph, bySurface: map[id]*surface{}}
+	s := &surface{w: &window{b: b, h: h}}
+	b.bySurface[0] = s
+
+	// 1. Isolated FrameImmediate while link is paused draws via drawSoon without starting CADisplayLink.
+	s.lastFrame = time.Now()
+	s.requestFrameDisplayLink(driver.FrameImmediate, true)
+	if !s.soon || s.linkRunning || s.due {
+		t.Fatalf("isolated immediate wake: soon=%v linkRunning=%v due=%v, want true/false/false", s.soon, s.linkRunning, s.due)
+	}
+	ph.drain()
+	if len(h.events) != 1 || h.events[0].Paced {
+		t.Fatalf("isolated immediate wake events = %+v, want 1 unpaced event", h.events)
+	}
+
+	// 2. Follow-up FramePaced within 2*refresh starts the display link.
+	s.lastFrame = time.Now()
+	s.requestFrameDisplayLink(driver.FramePaced, true)
+	if !s.linkRunning || !s.due || s.soon {
+		t.Fatalf("paced follow-up: linkRunning=%v due=%v soon=%v, want true/true/false", s.linkRunning, s.due, s.soon)
+	}
+
+	// 3. Cold FrameImmediate arriving during idle coasting (!due && !deferred) bypasses the coast tick via drawSoon.
+	s.due = false
+	s.deferred = false
+	s.lastFrame = time.Now().Add(-time.Second)
+	s.requestFrameDisplayLink(driver.FrameImmediate, true)
+	if !s.soon || s.due {
+		t.Fatalf("cold immediate during coast: soon=%v due=%v, want true/false", s.soon, s.due)
+	}
+	ph.drain()
+	if len(h.events) != 2 {
+		t.Fatalf("expected second unpaced immediate event during coast, got %d total events", len(h.events))
+	}
+}

@@ -28,9 +28,9 @@ const (
 	// caLayerWidthHeightSizable is kCALayerWidthSizable | kCALayerHeightSizable.
 	caLayerWidthHeightSizable = (1 << 1) | (1 << 4)
 	// displayLinkIdleCoastTicks keeps CADisplayLink and ProMotion's high-refresh
-	// band warm across brief gaps (~125ms at 120Hz) between animations, gestures,
-	// or async ticks before pausing the link and releasing ProMotion.
-	displayLinkIdleCoastTicks = 15
+	// band warm briefly (~33ms at 120Hz) between consecutive animation frames or
+	// gestures before pausing the link and releasing ProMotion.
+	displayLinkIdleCoastTicks = 4
 )
 
 var (
@@ -205,24 +205,7 @@ func (s *surface) RequestFrame(urgency driver.FrameUrgency) {
 		return
 	}
 	if s.link != 0 && s.w.win != 0 && sendBool(s.w.win, "isVisible") {
-		switch {
-		case s.linkRunning:
-			s.due = true
-			s.idleTicks = 0
-		case (urgency == driver.FrameImmediate || time.Since(s.lastFrame) > 2*s.refresh()) && (s.visible() || !s.drawn):
-			s.drawSoon()
-			if s.visible() {
-				s.linkRunning = true
-				s.idleTicks = 0
-				s.applyDisplayRate(true)
-				send(s.link, "setPaused:", 0)
-			}
-		default:
-			s.due, s.linkRunning = true, true
-			s.idleTicks = 0
-			s.applyDisplayRate(true)
-			send(s.link, "setPaused:", 0)
-		}
+		s.requestFrameDisplayLink(urgency, s.visible())
 		return
 	}
 	if urgency == driver.FrameImmediate {
@@ -243,6 +226,28 @@ func (s *surface) RequestFrame(urgency driver.FrameUrgency) {
 			t := msgTimer(class("NSTimer"), sel("timerWithTimeInterval:target:selector:userInfo:repeats:"), delay.Seconds(), s.view, sel("etchTimer:"), 0, false)
 			send(send(class("NSRunLoop"), "mainRunLoop"), "addTimer:forMode:", uintptr(t), kCFRunLoopCommonModes)
 		})
+	}
+}
+
+func (s *surface) requestFrameDisplayLink(urgency driver.FrameUrgency, visible bool) {
+	cold := time.Since(s.lastFrame) > 2*s.refresh()
+	switch {
+	case s.linkRunning && !s.due && !s.deferred && urgency == driver.FrameImmediate && cold && (visible || !s.drawn):
+		s.drawSoon()
+	case s.linkRunning:
+		s.due = true
+		s.idleTicks = 0
+	case (urgency == driver.FrameImmediate || cold) && (visible || !s.drawn):
+		// Isolated wakes draw in the current run-loop pass without unpausing CADisplayLink,
+		// preventing 120Hz mouseMoved coalescing and unnecessary idle coast wakeups.
+		s.drawSoon()
+	default:
+		s.due, s.linkRunning = true, true
+		s.idleTicks = 0
+		s.applyDisplayRate(true)
+		if s.link != 0 {
+			send(s.link, "setPaused:", 0)
+		}
 	}
 }
 
