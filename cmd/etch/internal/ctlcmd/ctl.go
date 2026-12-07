@@ -193,6 +193,10 @@ func runWithIO(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		}
 		rest = rewritten
 	}
+	st := term.NewStyler(stdout, opts.noColor)
+	if sub == "sessions" {
+		return runCtlSessions(rest[1:], opts.jsonOut, st, stdout, stderr)
+	}
 	if sub == "raw" && len(rest) < 2 {
 		fmt.Fprintln(stderr, "usage: etch ctl raw <command...>")
 		return 2
@@ -204,7 +208,7 @@ func runWithIO(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		waitDur    time.Duration
 		hasRuleWt  bool
 	)
-	if sub != "stream" {
+	if sub != "stream" && sub != ctl.CmdDiag {
 		var uerr error
 		switch sub {
 		case ctl.CmdScreenshot:
@@ -223,7 +227,11 @@ func runWithIO(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		}
 	}
 
-	addr := resolveCtlAddr(opts.addr)
+	addr, addrErr := resolveCtlAddr(opts.addr)
+	if addrErr != nil {
+		fmt.Fprintf(stderr, "etch ctl: %v\n", addrErr)
+		return 1
+	}
 	if addr == "" {
 		fmt.Fprintln(stderr, "etch ctl: no active dev/probe session found (set --addr, ETCH_DEV_CTL, or start 'etch dev')")
 		return 1
@@ -242,7 +250,6 @@ func runWithIO(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		cl.SetCommandTimeout(cmdTimeout)
 	}
 
-	st := term.NewStyler(stdout, opts.noColor)
 	width := 0
 	if outFile, ok := stdout.(*os.File); ok {
 		width, _ = term.Size(int(outFile.Fd()))
@@ -266,6 +273,13 @@ func runWithIO(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if sub == "stream" {
 		return runCtlStream(cl, rest[1:], opts.jsonOut, st, stdout, stderr)
 	}
+	if sub == ctl.CmdDiag {
+		if len(rest) > 1 {
+			fmt.Fprintln(stderr, "usage: etch ctl diag")
+			return 2
+		}
+		return runCtlDiag(cl, opts.jsonOut, st, formatOpts, stdout)
+	}
 
 	resp, err := cl.Command(cmdLine)
 	if err != nil {
@@ -273,10 +287,17 @@ func runWithIO(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return 1
 	}
 	if !resp.OK {
+		errMsg := resp.Error
+		if strings.Contains(errMsg, "unknown command") && !strings.Contains(errMsg, "did you mean") {
+			if hint := ctl.SuggestCommand(sub, nil); hint != "" {
+				errMsg = fmt.Sprintf("%s — did you mean %q?", errMsg, hint)
+			}
+		}
 		if opts.jsonOut {
+			resp.Error = errMsg
 			fmt.Fprintln(stderr, marshalJSONLine(resp))
 		} else {
-			fmt.Fprintf(stderr, "%s %s\n", st.BoldRed("etch ctl:"), resp.Error)
+			fmt.Fprintf(stderr, "%s %s\n", st.BoldRed("etch ctl:"), errMsg)
 		}
 		return 1
 	}
@@ -342,7 +363,7 @@ func runWithIO(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			inFile, okIn := stdin.(*os.File)
 			outFile, okOut := stdout.(*os.File)
 			tty := okIn && okOut && term.IsTerminal(inFile) && term.IsTerminal(outFile)
-			enterInteractive := opts.interactive || (!opts.flat && tty && len(nodes) > 25)
+			enterInteractive := opts.interactive && !opts.flat
 			if enterInteractive && !tty {
 				fmt.Fprintln(stderr, "etch ctl: -i requested without TTY, falling back to formatted tree")
 				enterInteractive = false
@@ -845,33 +866,152 @@ func runCtlStream(cl *ctl.Client, args []string, jsonOut bool, st term.Styler, s
 	}
 }
 
-func resolveCtlAddr(flagAddr string) string {
+type ctlDiagBundle struct {
+	Status     json.RawMessage   `json:"status,omitempty"`
+	Env        json.RawMessage   `json:"env,omitempty"`
+	L1         json.RawMessage   `json:"l1,omitempty"`
+	Audit      json.RawMessage   `json:"audit,omitempty"`
+	JankBundle json.RawMessage   `json:"jank_bundle,omitempty"`
+	Errors     map[string]string `json:"errors,omitempty"`
+}
+
+func runCtlSessions(args []string, jsonOut bool, st term.Styler, stdout, stderr io.Writer) int {
+	if len(args) > 0 {
+		fmt.Fprintln(stderr, "usage: etch ctl sessions")
+		return 2
+	}
+	sessions, err := ctl.ListSessions()
+	if err != nil {
+		fmt.Fprintf(stderr, "etch ctl: sessions: %v\n", err)
+		return 1
+	}
+	if jsonOut {
+		b, _ := json.Marshal(sessions)
+		fmt.Fprintln(stdout, marshalJSONLine(ctl.Response{OK: true, Data: b}))
+		return 0
+	}
+	if len(sessions) == 0 {
+		fmt.Fprintln(stdout, st.Dim("(no active dev/probe sessions)"))
+		return 0
+	}
+	var b strings.Builder
+	b.WriteString(st.BoldCyan("Active Etch Sessions"))
+	fmt.Fprintf(&b, " %s\n", st.Dim(fmt.Sprintf("(%d live)", len(sessions))))
+	fmt.Fprintf(&b, "  %s\n", st.Gray("PID     MODE   ADDR                        CWD                                     APP"))
+	for _, s := range sessions {
+		mode := s.Mode
+		if mode == "" {
+			mode = "dev"
+		}
+		fmt.Fprintf(&b, "  %-6d  %-5s  %-26s  %-38s  %s\n",
+			s.PID, mode,
+			term.TruncateEnd(s.Addr, 26),
+			term.TruncateEnd(s.CWD, 38),
+			s.App,
+		)
+	}
+	fmt.Fprintln(stdout, strings.TrimRight(b.String(), "\n"))
+	return 0
+}
+
+func runCtlDiag(cl *ctl.Client, jsonOut bool, st term.Styler, opts ctlFormatOpts, stdout io.Writer) int {
+	var bundle ctlDiagBundle
+	query := func(key, cmdLine string, dst *json.RawMessage) {
+		resp, err := cl.Command(cmdLine)
+		if err != nil {
+			if bundle.Errors == nil {
+				bundle.Errors = make(map[string]string)
+			}
+			bundle.Errors[key] = err.Error()
+			return
+		}
+		if !resp.OK {
+			if bundle.Errors == nil {
+				bundle.Errors = make(map[string]string)
+			}
+			bundle.Errors[key] = resp.Error
+			return
+		}
+		*dst = resp.Data
+	}
+
+	query("status", "status", &bundle.Status)
+	query("env", "env get", &bundle.Env)
+	query("l1", ctl.CmdL1, &bundle.L1)
+	query("audit", ctl.CmdAudit+" all", &bundle.Audit)
+	query("jank_bundle", ctl.CmdJank+" bundle --limit 5", &bundle.JankBundle)
+
+	if jsonOut {
+		b, _ := json.Marshal(bundle)
+		fmt.Fprintln(stdout, marshalJSONLine(ctl.Response{OK: true, Data: b}))
+		return 0
+	}
+
+	var sections []string
+	if len(bundle.Status) > 0 {
+		sections = append(sections, formatCtlResponse("status", bundle.Status, st, opts))
+	}
+	if len(bundle.Env) > 0 {
+		sections = append(sections, formatCtlResponse("env", bundle.Env, st, opts))
+	}
+	if len(bundle.L1) > 0 {
+		sections = append(sections, formatCtlResponse(ctl.CmdL1, bundle.L1, st, opts))
+	}
+	if len(bundle.Audit) > 0 {
+		sections = append(sections, formatCtlResponse(ctl.CmdAudit, bundle.Audit, st, opts))
+	}
+	if len(bundle.JankBundle) > 0 {
+		sections = append(sections, formatCtlResponse(ctl.CmdJank, bundle.JankBundle, st, opts))
+	}
+	if len(bundle.Errors) > 0 {
+		var eb strings.Builder
+		eb.WriteString(st.Yellow("Unavailable sections:"))
+		for k, v := range bundle.Errors {
+			fmt.Fprintf(&eb, "\n  %s: %s", k, st.Dim(v))
+		}
+		sections = append(sections, eb.String())
+	}
+	if len(sections) == 0 {
+		fmt.Fprintln(stdout, st.Dim("(no diagnostic sections returned)"))
+		return 0
+	}
+	fmt.Fprintln(stdout, strings.Join(sections, "\n\n"))
+	return 0
+}
+
+func resolveCtlAddr(flagAddr string) (string, error) {
 	if a := strings.TrimSpace(flagAddr); a != "" {
-		return a
+		return a, nil
 	}
 	if a := ctl.EnvAddr(); a != "" {
-		return a
+		return a, nil
 	}
-	if wd, err := os.Getwd(); err == nil {
+	wd, wdErr := os.Getwd()
+	if wdErr == nil {
 		if b, rerr := os.ReadFile(filepath.Join(wd, ".etch-dev.addr")); rerr == nil {
 			if a := strings.TrimSpace(string(b)); a != "" {
-				return a
+				return a, nil
 			}
 		}
 	}
+	if a, serr := ctl.ResolveSessionAddr(wd); serr != nil {
+		return "", serr
+	} else if a != "" {
+		return a, nil
+	}
 	if b, err := os.ReadFile(filepath.Join(os.TempDir(), "etch-dev.addr")); err == nil {
 		if a := strings.TrimSpace(string(b)); a != "" {
-			return a
+			return a, nil
 		}
 	}
-	return ""
+	return "", nil
 }
 
 func printCtlUsage(w io.Writer) {
 	fmt.Fprint(w, `Usage: etch ctl [flags] <command> [args...]
 
 Flags:
-  --addr <addr>         Control server address (auto-discovers from env/.etch-dev.addr)
+  --addr <addr>         Control server address (auto-discovers across CWDs via session registry)
   --json                Print raw JSON responses instead of colorized human output
   --no-color            Disable ANSI colors
   --limit <n>           Max recent rows for frames/jank/scopes/lists (default 20, 0=all)
@@ -880,57 +1020,67 @@ Flags:
   --filter <substr>     Filter 'tree' nodes by kind, text, label, role, test_id, callsite, or id
   -o, --out <file>      Write output file (used by 'screenshot' and 'trace stop')
   --timeout <dur|ms>    Override command timeout (e.g. 5s, 2000ms)
-  -i, --interactive     Open interactive TUI tree navigator (auto on TTY when >25 nodes)
-  --flat                Force static trimmed output for 'tree' even on large TTY trees
+  -i, --interactive     Open interactive TUI tree navigator (TTY opt-in)
+  --flat                Force static trimmed output for 'tree'
 
-Commands:
+1. Session & Server:
+  sessions                          List all live Etch dev/app sessions across CWDs
   ping                              Check control connection
-  commands                          List all supported server commands
-  capabilities                      Show supported DevTools host capabilities & commands
   status                            Show probe, trigger, capture, and runtime status
+  capabilities                      Show supported DevTools host capabilities & commands
+  commands                          List all supported server commands
+  windows                           List open Etch windows & geometry
+  diag                              Aggregate status, env, l1, audits, and recent jank in one shot
+  session <reload-prepare|reload-clear|quit>
+  reload [stateFile]                Shorthand for 'session reload-prepare'
+  quit                              Shorthand for 'session quit'
+
+2. UI Inspection:
+  tree                              Inspect live ui.View node tree & bounds (static by default; -i for TUI)
+  focus                             Inspect active text/keyboard focus & IME state
+  pick <x> <y>                      Hit-pick and highlight UI element at (x, y)
+  highlight <nodeID|off>            Highlight node bounds in live overlay
+  node <get <id>|override [get|set <json>|clear [id]]>
+  pixel <x> <y>                     Inspect L0 primitives, color, and L2 hits at pixel (x, y)
+  callsites [on|off|status]         Toggle opt-in node creation source file:line attribution
+  warnings [clear]                  Inspect deduplicated dev-mode warnings & hints
+  tasks [--limit N|clear]           Inspect active/recent scope-bound ui.Task goroutines & leaks
+
+3. Interactive Input & Trace:
+  input [log [--limit N|clear]]     Show recent pointer/key dispatch & hit-stack attribution
+  trace <start|stop [-o <file>]|status|replay [<file.json>|<json>]>
+
+4. Audits:
+  audit <layout|idle|parity|all>    Run layout, idle, parity, or combined audits
+
+5. Performance & Telemetry:
   summary [reset]                   Show P50/P95/max phase breakdown
   frames [sinceSeq]                 Dump recent frame records (--limit N)
   jank [sinceSeq|bundle [limit]]    Dump jank outliers or correlated jank bundle
   scopes [sinceSeq]                 Dump scope rebuild attributions (--limit N)
-  memory [--gc]                     Snapshot atlas/image/GPU/Go heap memory
+  spans [sinceSeq]                  Dump probe span stats and records (--limit N)
+  buckets [sinceSec]                Dump per-second aggregated buckets (--limit N)
+  memory [--gc]                     Snapshot atlas/image/GPU/arena/Go heap memory
   l1                                Inspect live L1 Surface/Pacer/Motion/Bindings/Scene state
-  probe <status|mask|overlay|trigger|capture|inputs|reset|release>
-                                    Manage probe telemetry & debug overlays
-  overlay <off|damage|clips|rebuilds|layout|hits|all>
-  mask <get|set|add|clear> <spec>   Configure probe telemetry mask
-  env <get|set ...|reset>           Inspect or override Dark/RTL/Scale/ReduceMotion/Locale
-  motion <get|pause|resume|scale <f>|step [ms]>
-  tree                              Inspect live ui.View node tree & bounds
-  pick <x> <y>                      Hit-pick and highlight UI element at (x, y)
-  highlight <nodeID|off>            Highlight node bounds in live overlay
-  audit <layout|idle|parity|all>    Run layout, idle, parity, or combined audits
-  tasks [--limit N|clear]           Inspect active/recent scope-bound ui.Task goroutines & leaks
-  callsites [on|off|status]         Toggle opt-in node creation source file:line attribution
-  warnings [clear]                  Inspect deduplicated dev-mode warnings & hints
-  input [log [--limit N|clear]]     Show recent pointer/key dispatch & hit-stack attribution
-  pixel <x> <y>                     Inspect L0 primitives, color, and L2 hits at pixel (x, y)
   xray [now|last|list|dump [id]|clear|arm]
-                                    Capture or inspect L0 FramePlan layers, batches, and damage
+  probe <status|mask|overlay|trigger|capture|inputs|reset|release>
+  overlay <off|damage|clips|rebuilds|layout|hits|all>
+  mask <get|set|add|clear> <spec>   Shorthand for 'probe mask'
+  stream [intervalMs] [sinceSeq]    Stream live probe telemetry ticks
+
+6. Capture & Automation:
   screenshot [-o <png>] [--node <id>] [--pad <dip>] [--crop <x,y,w,h>] [--backend <auto|metal|vulkan|software>] [--inline]
-                                    Render & save PNG screenshot of live app without Screen Recording perms (alias: shot)
   chain [--file <spec.json>] [--continue-on-error] [--var k=v] <step>...
-                                    Run sequential/conditional commands (steps: wait:50ms, wait-frames:2, wait-idle,
-                                    wait-until:cmd?pred, if:prev.ok => cmd, unless:pred => cmd)
   rule <add|list|get|enable|disable|rm|clear|history|test|wait> ...
-                                    Manage zero-overhead trigger rules for conditional capture & screenshots
   when <expr> [--post-frames <n>] [--cooldown <dur>] [--once] --do <step> [--wait [dur]]
-                                    Shorthand for 'rule add' (e.g. when frame.jank --once --do "screenshot -o jank-{frame}.png")
-  node <get <id>|override [get|set <json>|clear [id]]>
-                                    Inspect node or manage non-destructive live node overrides
+
+7. Live Environment & Overrides:
+  env <get|set <k> <v>|set <k=v>|reset>
+  motion <get|pause|resume|scale <f>|step [ms]>
+  token <list|set <k> <v>|apply <json>>
   vault [list|clear]                List or clear preserved dev StateVault entries
   mount [get|set <json>]            Inspect or configure DevTools workbench mount placement
-  token <list|set <k> <v>|apply <json>>
-  trace <start|stop [-o <file>]|status|replay [<file.json>|<json>]>
-                                    Record, save, or replay deterministic input traces
-  windows                           List open Etch windows & geometry
-  stream [intervalMs] [sinceSeq]    Stream live probe telemetry ticks
-  reload [stateFile]                Ask app to snapshot state and exit cleanly
-  quit                              Ask running dev app to exit
+  devparam <list|set ...>           Inspect or update registered DevParams
   raw <command...>                  Send raw line to control server
 `)
 }

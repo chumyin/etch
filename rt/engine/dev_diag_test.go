@@ -200,3 +200,29 @@ func TestExplainInputRingCaptureModalAndCtl(t *testing.T) {
 		t.Fatalf("expected 0 events after clear, got %d", len(cleared.Events))
 	}
 }
+
+func TestParseEnvOverrideArgs(t *testing.T) {
+	t.Parallel()
+	ov, err := parseEnvOverrideArgs([]string{"Dark", "true", "rtl", "false", "reduce-motion", "true", "scale", "2", "locale=fr-FR"})
+	if err != nil {
+		t.Fatalf("parseEnvOverrideArgs: %v", err)
+	}
+	if ov.Dark == nil || !*ov.Dark {
+		t.Fatalf("Dark = %v, want true", ov.Dark)
+	}
+	if ov.RightToLeft == nil || *ov.RightToLeft {
+		t.Fatalf("RightToLeft = %v, want false", ov.RightToLeft)
+	}
+	if ov.ReduceMotion == nil || !*ov.ReduceMotion {
+		t.Fatalf("ReduceMotion = %v, want true", ov.ReduceMotion)
+	}
+	if ov.Scale == nil || *ov.Scale != 2 {
+		t.Fatalf("Scale = %v, want 2", ov.Scale)
+	}
+	if ov.Locale == nil || *ov.Locale != "fr-FR" {
+		t.Fatalf("Locale = %v, want fr-FR", ov.Locale)
+	}
+	if _, err := parseEnvOverrideArgs([]string{"dark", "notabool"}); err == nil {
+		t.Fatal("expected error for invalid trailing bool token")
+	}
+}

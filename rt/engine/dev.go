@@ -676,7 +676,20 @@ func parseEnvOverrideArgs(args []string) (EnvOverride, error) {
 			}
 			continue
 		}
-		switch strings.ToLower(tok) {
+		low := strings.ToLower(tok)
+		if i+1 < len(args) {
+			if _, perr := strconv.ParseBool(strings.TrimSpace(args[i+1])); perr == nil {
+				switch low {
+				case "dark", "rtl", "right_to_left", "reduce-motion", "reduce_motion", "reducemotion", "contrast", "high-contrast", "high_contrast":
+					if err := applyEnvKV(&ov, low, strings.TrimSpace(args[i+1])); err != nil {
+						return EnvOverride{}, err
+					}
+					i++
+					continue
+				}
+			}
+		}
+		switch low {
 		case "dark":
 			b := true
 			ov.Dark = &b
@@ -689,10 +702,10 @@ func parseEnvOverrideArgs(args []string) (EnvOverride, error) {
 		case "ltr":
 			b := false
 			ov.RightToLeft = &b
-		case "reduce-motion", "reducemotion":
+		case "reduce-motion", "reduce_motion", "reducemotion":
 			b := true
 			ov.ReduceMotion = &b
-		case "contrast", "high-contrast":
+		case "contrast", "high-contrast", "high_contrast":
 			b := true
 			ov.HighContrast = &b
 		case "scale", "locale", "text-scale", "text_scale", "textscale":
@@ -700,7 +713,7 @@ func parseEnvOverrideArgs(args []string) (EnvOverride, error) {
 				return EnvOverride{}, fmt.Errorf("missing value for %s", tok)
 			}
 			i++
-			if err := applyEnvKV(&ov, strings.ToLower(tok), args[i]); err != nil {
+			if err := applyEnvKV(&ov, low, args[i]); err != nil {
 				return EnvOverride{}, err
 			}
 		default:

@@ -876,3 +876,53 @@ func TestCtlCallsitesTreeDisplayAndTraceStopReplayFile(t *testing.T) {
 		t.Fatalf("unexpected formatWarningsHuman output:\n%s", warnFormatted)
 	}
 }
+
+func TestCtlV2SessionsDiagAndDidYouMean(t *testing.T) {
+	regFile := filepath.Join(t.TempDir(), "sessions.json")
+	t.Setenv("ETCH_DEV_SESSIONS_FILE", regFile)
+
+	h := newDevToolsTestHarness(t)
+	addr := h.host.Addr()
+
+	// Cross-CWD session registration -> sessions command + auto-discovery without --addr.
+	if err := ctl.RegisterSession(ctl.SessionRecord{
+		PID:  os.Getpid(),
+		Addr: addr,
+		CWD:  t.TempDir(),
+		App:  "./examples/showcase",
+		Mode: "live",
+	}); err != nil {
+		t.Fatalf("RegisterSession: %v", err)
+	}
+
+	var out, errBuf bytes.Buffer
+	if code := runWithIO([]string{"sessions"}, strings.NewReader(""), &out, &errBuf); code != 0 || !strings.Contains(out.String(), "./examples/showcase") {
+		t.Fatalf("sessions command failed: code=%d out=%q err=%q", code, out.String(), errBuf.String())
+	}
+
+	// Empty --addr discovers single global session even from different CWD!
+	out.Reset()
+	errBuf.Reset()
+	if code := runWithIO([]string{"--json", ctl.CmdDiag}, strings.NewReader(""), &out, &errBuf); code != 0 {
+		t.Fatalf("diag --json failed: code=%d out=%q err=%q", code, out.String(), errBuf.String())
+	}
+	var diagResp struct {
+		OK   bool          `json:"ok"`
+		Data ctlDiagBundle `json:"data"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &diagResp); err != nil || !diagResp.OK || len(diagResp.Data.Audit) == 0 || len(diagResp.Data.Status) == 0 || len(diagResp.Data.JankBundle) == 0 {
+		t.Fatalf("unexpected diag JSON: err=%v out=%s", err, out.String())
+	}
+
+	out.Reset()
+	errBuf.Reset()
+	if code := runWithIO([]string{ctl.CmdDiag}, strings.NewReader(""), &out, &errBuf); code != 0 || !strings.Contains(out.String(), "Layout Audit") || !strings.Contains(out.String(), "Jank Bundle") {
+		t.Fatalf("diag human failed: code=%d out=%q err=%q", code, out.String(), errBuf.String())
+	}
+
+	// Typo suggestion across client/server.
+	code, _, typoErr := runCLIForTest(addr, "framse")
+	if code != 1 || !strings.Contains(typoErr, `did you mean "frames"`) {
+		t.Fatalf("expected did you mean suggestion for typo, got code=%d err=%q", code, typoErr)
+	}
+}

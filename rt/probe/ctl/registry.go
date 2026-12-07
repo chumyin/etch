@@ -2,10 +2,12 @@ package ctl
 
 import (
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/ekesti/etch/rt/probe"
 )
@@ -226,6 +228,21 @@ func StartEnv(rec *probe.Recorder) (*Server, error) {
 		return nil, err
 	}
 	activeServer.Store(s)
+	if shouldAutoRegisterSession() && strings.TrimSpace(os.Getenv("ETCH_DEV_SUPERVISED")) == "" {
+		wd, _ := os.Getwd()
+		app := ""
+		if len(os.Args) > 0 {
+			app = filepath.Base(os.Args[0])
+		}
+		_ = RegisterSession(SessionRecord{
+			PID:       os.Getpid(),
+			Addr:      s.Addr(),
+			CWD:       wd,
+			App:       app,
+			Mode:      "app",
+			StartedAt: time.Now().UnixNano(),
+		})
+	}
 	return s, nil
 }
 
@@ -236,6 +253,9 @@ func CloseActive() error {
 	s := activeServer.Swap(nil)
 	if s == nil {
 		return nil
+	}
+	if shouldAutoRegisterSession() {
+		_ = UnregisterSession(os.Getpid(), s.Addr())
 	}
 	return s.Close()
 }
