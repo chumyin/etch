@@ -123,6 +123,7 @@ type AuditIdleResult struct {
 	ActiveMotions int           `json:"active_motions"`
 	PendingScopes int           `json:"pending_scopes"`
 	ActiveTasks   int           `json:"active_tasks,omitempty"`
+	ActiveTimers  int           `json:"active_timers,omitempty"`
 	Blockers      []IdleBlocker `json:"blockers,omitempty"`
 }
 
@@ -344,6 +345,7 @@ type JankFrameEntry struct {
 	RenderNS      int64     `json:"render_ns"`
 	AccessNS      int64     `json:"access_ns,omitempty"`
 	WakeReason    string    `json:"wake_reason,omitempty"`
+	WakeSource    string    `json:"wake_source,omitempty"`
 	DirtyMask     []string  `json:"dirty_mask,omitempty"`
 	RebuiltScopes uint32    `json:"rebuilt_scopes,omitempty"`
 	RootRebuild   bool      `json:"root_rebuild,omitempty"`
@@ -367,23 +369,35 @@ type JankBundleResult struct {
 	Frames      []JankFrameEntry `json:"frames"`
 }
 
+// L1TimerInfo describes a live scheduled timer registered on the Surface.
+type L1TimerInfo struct {
+	ID         uint64  `json:"id"`
+	Name       string  `json:"name,omitempty"`
+	RepeatMS   float64 `json:"repeat_ms,omitempty"`
+	NextFireMS float64 `json:"next_fire_ms"`
+}
+
 // L1SurfaceInfo summarizes Surface viewport, residency, dirty state, and wake attribution.
 type L1SurfaceInfo struct {
-	Viewport        [2]int   `json:"viewport"`
-	DIPViewport     Rect     `json:"dip_viewport"`
-	Scale           float32  `json:"scale"`
-	Visible         bool     `json:"visible"`
-	Focused         bool     `json:"focused"`
-	AccessOn        bool     `json:"access_on"`
-	ResidencyTier   string   `json:"residency_tier"`
-	ResidencyIdleNS int64    `json:"residency_idle_ns,omitempty"`
-	ResidencyNextNS int64    `json:"residency_next_ns,omitempty"`
-	DirtyBits       []string `json:"dirty_bits,omitempty"`
-	LastWakeReason  string   `json:"last_wake_reason,omitempty"`
-	PendingScopes   int      `json:"pending_scopes,omitempty"`
-	PendingScopeIDs []uint32 `json:"pending_scope_ids,omitempty"`
-	FrameSeq        uint64   `json:"frame_seq"`
-	AsyncPipeline   bool     `json:"async_pipeline,omitempty"`
+	Viewport         [2]int        `json:"viewport"`
+	DIPViewport      Rect          `json:"dip_viewport"`
+	Scale            float32       `json:"scale"`
+	Visible          bool          `json:"visible"`
+	Focused          bool          `json:"focused"`
+	AccessOn         bool          `json:"access_on"`
+	AXNodeCount      int           `json:"ax_node_count"`
+	AXLastSyncReason string        `json:"ax_last_sync_reason,omitempty"`
+	AXLastSyncNS     int64         `json:"ax_last_sync_ns,omitempty"`
+	ResidencyTier    string        `json:"residency_tier"`
+	ResidencyIdleNS  int64         `json:"residency_idle_ns,omitempty"`
+	ResidencyNextNS  int64         `json:"residency_next_ns,omitempty"`
+	DirtyBits        []string      `json:"dirty_bits,omitempty"`
+	LastWakeReason   string        `json:"last_wake_reason,omitempty"`
+	PendingScopes    int           `json:"pending_scopes,omitempty"`
+	PendingScopeIDs  []uint32      `json:"pending_scope_ids,omitempty"`
+	ActiveTimers     []L1TimerInfo `json:"active_timers,omitempty"`
+	FrameSeq         uint64        `json:"frame_seq"`
+	AsyncPipeline    bool          `json:"async_pipeline,omitempty"`
 }
 
 // L1PacerInfo reports per-surface frame pacer metrics.

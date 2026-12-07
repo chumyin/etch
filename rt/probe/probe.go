@@ -223,6 +223,7 @@ type FrameRecord struct {
 	Phases          [PhaseCount]time.Duration
 	DirtyMask       uint8
 	Wake            WakeReason
+	WakeSource      string `json:"wake_source,omitempty"`
 	Flags           FrameFlags
 	ResidencyTier   uint8
 	RebuiltScopes   uint32

@@ -821,6 +821,7 @@ func (b *ctlBridge) handleJankBundle(args []string, _ string) (any, error) {
 				RenderNS:      (r.Phases[probe.PhaseGPUEncode] + r.Phases[probe.PhaseGPUPresent]).Nanoseconds(),
 				AccessNS:      r.Phases[probe.PhaseAccess].Nanoseconds(),
 				WakeReason:    wakeStr,
+				WakeSource:    r.WakeSource,
 				DirtyMask:     jankDirtyMaskNames(r.DirtyMask),
 				RebuiltScopes: r.RebuiltScopes,
 				RootRebuild:   r.RootRebuild,

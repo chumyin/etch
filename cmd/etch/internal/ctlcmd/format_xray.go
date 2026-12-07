@@ -109,6 +109,9 @@ func formatAuditIdleHuman(data json.RawMessage, st term.Styler) string {
 	if res.ActiveTasks > 0 {
 		tasksSeg = fmt.Sprintf("  active_tasks=%d", res.ActiveTasks)
 	}
+	if res.ActiveTimers > 0 {
+		tasksSeg += fmt.Sprintf("  active_timers=%d", res.ActiveTimers)
+	}
 	fmt.Fprintf(&b, "  %-12s active_motions=%d  pending_scopes=%d%s  blockers=%d",
 		st.Gray("counters:"), res.ActiveMotions, res.PendingScopes, tasksSeg, len(res.Blockers),
 	)
@@ -485,6 +488,10 @@ func formatJankBundleHuman(data json.RawMessage, st term.Styler, limit int) stri
 		scopesStr := st.Dim("-")
 		if len(f.DirtyScopes) > 0 {
 			scopesStr = term.TruncateEnd(strings.Join(f.DirtyScopes, ","), 32)
+		} else if f.WakeSource != "" {
+			scopesStr = st.Blue("src:" + f.WakeSource)
+		} else if f.WakeReason != "" {
+			scopesStr = st.Dim("wake:" + f.WakeReason)
 		}
 		pb := "-"
 		if f.PrimCount > 0 || f.BatchCount > 0 {

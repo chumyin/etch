@@ -342,5 +342,16 @@ func (a *AccessSync) Flush(s *Surface) bool {
 		a.committedTree = delta.Apply(a.committedTree)
 		input.UpdateAccessibility(a.committedTree)
 	}
+	why := s.consumeAccessReason()
+	syncReason := "delta"
+	switch {
+	case delta.Reset && why != "":
+		syncReason = "reset:" + why
+	case delta.Reset:
+		syncReason = "reset"
+	case why != "":
+		syncReason = why
+	}
+	s.NoteAccessSync(len(a.committed), syncReason)
 	return true
 }

@@ -441,6 +441,26 @@ func (dv DevView) AuditIdle() ctl.AuditIdleResult {
 			}
 		}
 	}
+	if timers := v.surf.SnapshotTimers(); len(timers) > 0 {
+		res.ActiveTimers = len(timers)
+		for _, tm := range timers {
+			name := tm.Name
+			if name == "" {
+				name = "unnamed"
+			}
+			var detail string
+			if tm.RepeatMS > 0 {
+				detail = fmt.Sprintf("name=%s repeat=%.1fms next=%.1fms", name, tm.RepeatMS, tm.NextFireMS)
+			} else {
+				detail = fmt.Sprintf("name=%s oneshot next=%.1fms", name, tm.NextFireMS)
+			}
+			res.Blockers = append(res.Blockers, ctl.IdleBlocker{
+				Kind:   "timer",
+				ID:     fmt.Sprintf("timer:%d", tm.ID),
+				Detail: detail,
+			})
+		}
+	}
 	res.Idle = res.ActiveMotions == 0 && pendingSettles == 0 && res.PendingScopes == 0
 	return res
 }

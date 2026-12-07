@@ -34,7 +34,7 @@ func (s *scheduledTimerSlot) Dispose() {
 	}
 }
 
-func (s *scheduledTimerSlot) sync(surf *engine.Surface, delay, repeat time.Duration, oneShot bool, fn func()) {
+func (s *scheduledTimerSlot) sync(surf *engine.Surface, delay, repeat time.Duration, oneShot bool, fn func(), nameFn func() string) {
 	var oldSurf *engine.Surface
 	var oldID engine.TimerID
 	var needAdd bool
@@ -67,7 +67,11 @@ func (s *scheduledTimerSlot) sync(surf *engine.Surface, delay, repeat time.Durat
 	if !needAdd {
 		return
 	}
-	id := surf.AddTimer(delay, repeat, func() {
+	var timerName string
+	if nameFn != nil {
+		timerName = nameFn()
+	}
+	id := surf.AddNamedTimer(timerName, delay, repeat, func() {
 		s.mu.Lock()
 		if s.disposed || s.gen != gen || (oneShot && s.fired) {
 			s.mu.Unlock()
@@ -112,8 +116,19 @@ func Every(c *Ctx, active bool, interval time.Duration, onTick func()) {
 		if c.v != nil {
 			surf = c.v.surf
 		}
-		slot.sync(surf, interval, interval, false, onTick)
+		slot.sync(surf, interval, interval, false, onTick, func() string {
+			return timerNameForCtx(c, "ui.Every")
+		})
 	})
+}
+
+func timerNameForCtx(c *Ctx, base string) string {
+	if c != nil && c.v != nil && c.v.dev != nil && c.v.dev.callsitesEnabled.Load() {
+		if loc := captureCallerLoc(3); loc != "" {
+			return base + "@" + loc
+		}
+	}
+	return base
 }
 
 // After invokes onDone once on the surface's timer clock after delay
@@ -135,6 +150,8 @@ func After(c *Ctx, active bool, delay time.Duration, onDone func()) {
 		if c.v != nil {
 			surf = c.v.surf
 		}
-		slot.sync(surf, delay, 0, true, onDone)
+		slot.sync(surf, delay, 0, true, onDone, func() string {
+			return timerNameForCtx(c, "ui.After")
+		})
 	})
 }

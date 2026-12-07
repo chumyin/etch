@@ -528,6 +528,7 @@ type ctlFramePayload struct {
 	Total         time.Duration `json:"Total"`
 	FrameBudget   time.Duration `json:"FrameBudget"`
 	Wake          uint8         `json:"Wake"`
+	WakeSource    string        `json:"wake_source"`
 	Flags         uint8         `json:"Flags"`
 	RebuiltScopes uint32        `json:"RebuiltScopes"`
 	RootRebuild   bool          `json:"RootRebuild"`
@@ -580,6 +581,9 @@ func formatFramesHuman(data json.RawMessage, st term.Styler, limit int) string {
 		}
 		if f.Skipped {
 			flags = append(flags, st.Red("skip"))
+		}
+		if f.WakeSource != "" {
+			flags = append(flags, st.Blue("src:"+f.WakeSource))
 		}
 		dmg := fmt.Sprintf("%d", f.DamageRects)
 		if f.FullDamage {
@@ -708,14 +712,42 @@ func formatL1StateHuman(data json.RawMessage, st term.Styler, limit int) string 
 	var b strings.Builder
 	b.WriteString(st.BoldCyan("L1 Runtime State"))
 	fmt.Fprintf(&b, " %s\n", st.Dim(fmt.Sprintf("(frame #%d)", res.Surface.FrameSeq)))
+	axStr := formatBoolFlag(st, res.Surface.AccessOn)
+	if res.Surface.AccessOn || res.Surface.AXNodeCount > 0 || res.Surface.AXLastSyncReason != "" {
+		axDetail := fmt.Sprintf("%s(%d", axStr, res.Surface.AXNodeCount)
+		if res.Surface.AXLastSyncReason != "" {
+			axDetail += ":" + res.Surface.AXLastSyncReason
+		}
+		axDetail += ")"
+		axStr = axDetail
+	}
 	fmt.Fprintf(&b, "  %-12s %dx%d@%.2gx  residency=%s  wake=%s  focused=%s  access=%s\n",
 		st.Gray("surface:"),
 		res.Surface.Viewport[0], res.Surface.Viewport[1], max(res.Surface.Scale, 1),
 		st.Cyan(res.Surface.ResidencyTier),
 		res.Surface.LastWakeReason,
 		formatBoolFlag(st, res.Surface.Focused),
-		formatBoolFlag(st, res.Surface.AccessOn),
+		axStr,
 	)
+	if len(res.Surface.ActiveTimers) > 0 {
+		parts := make([]string, 0, len(res.Surface.ActiveTimers))
+		for _, tm := range res.Surface.ActiveTimers {
+			name := tm.Name
+			if name == "" {
+				name = fmt.Sprintf("#%d", tm.ID)
+			}
+			if tm.RepeatMS > 0 {
+				parts = append(parts, fmt.Sprintf("%s(rep=%.0fms,next=%.0fms)", name, tm.RepeatMS, tm.NextFireMS))
+			} else {
+				parts = append(parts, fmt.Sprintf("%s(next=%.0fms)", name, tm.NextFireMS))
+			}
+		}
+		fmt.Fprintf(&b, "  %-12s %d  %s\n",
+			st.Gray("timers:"),
+			len(res.Surface.ActiveTimers),
+			st.Dim(strings.Join(parts, ", ")),
+		)
+	}
 	fmt.Fprintf(&b, "  %-12s target=%.0fHz  p95=%.2fms  frames=%d  cold_wakes=%d  motion_active=%s\n",
 		st.Gray("pacer:"),
 		res.Pacer.TargetHz, float64(res.Pacer.P95NS)/1e6, res.Pacer.Frames, res.Pacer.ColdWakes,

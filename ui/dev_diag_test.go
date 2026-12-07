@@ -663,3 +663,52 @@ func TestInteractiveCtlInputWithUIView(t *testing.T) {
 		t.Fatalf("typed=%q lastKey=%v; want 'etch v2' & KeyEnter", typed.String(), lastKey)
 	}
 }
+
+func TestAuditIdleTimerAndAXVisibility(t *testing.T) {
+	t.Setenv("ETCH_DEV", "1")
+	t.Setenv("ETCH_DEV_CTL", "127.0.0.1:0")
+	srv, err := ctl.StartEnv(probe.NewRecorderMask(probe.MaskDefault))
+	if err != nil {
+		t.Fatalf("StartEnv: %v", err)
+	}
+	defer func() { _ = ctl.CloseActive() }()
+
+	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+		ui.Every(c, true, 50*time.Millisecond, func() {})
+		ui.Box(c).Access(ui.Access{Role: input.RoleButton, Label: "Ping"}).Size(ui.Px(80), ui.Px(30))
+	}, uitest.TestViewOptions{Width: 200, Height: 120, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatalf("NewTestView: %v", err)
+	}
+	defer tv.Close()
+	tv.SetAccessibility(true)
+	tv.StepFrame(0)
+
+	idle := tv.View.Dev().AuditIdle()
+	if !idle.Idle || idle.ActiveTimers != 1 {
+		t.Fatalf("expected Idle=true and ActiveTimers=1, got %+v", idle)
+	}
+	foundTimerBlocker := false
+	for _, blk := range idle.Blockers {
+		if blk.Kind == "timer" && strings.Contains(blk.Detail, "ui.Every") {
+			foundTimerBlocker = true
+		}
+	}
+	if !foundTimerBlocker {
+		t.Fatalf("expected timer blocker referencing ui.Every, got %+v", idle.Blockers)
+	}
+
+	cl, err := ctl.Dial(srv.Addr())
+	if err != nil {
+		t.Fatalf("Dial: %v", err)
+	}
+	defer cl.Close()
+
+	var l1 ctl.L1StateResult
+	if err := cl.DoJSON(ctl.CmdL1, &l1); err != nil {
+		t.Fatalf("ctl l1: %v", err)
+	}
+	if !l1.Surface.AccessOn || l1.Surface.AXNodeCount < 1 || len(l1.Surface.ActiveTimers) != 1 {
+		t.Fatalf("expected AXNodeCount>=1 and 1 ActiveTimer in l1, got %+v", l1.Surface)
+	}
+}

@@ -116,11 +116,15 @@ func TestCtlHumanFormatters(t *testing.T) {
 	}
 
 	framesRaw := json.RawMessage(`[
-		{"Seq":1,"Frame":1,"Total":1000000,"Wake":1,"Flags":0,"Draws":3,"Instances":10,"DamageRects":1},
+		{"Seq":1,"Frame":1,"Total":1000000,"Wake":1,"wake_source":"timer:blink","Flags":0,"Draws":3,"Instances":10,"DamageRects":1},
 		{"Seq":2,"Frame":2,"Total":18000000,"Wake":3,"Flags":4,"Draws":9,"Instances":42,"FullDamage":true},
 		{"Seq":3,"Frame":3,"Total":1500000,"Wake":2,"Flags":2,"Draws":4,"Instances":12,"DamageRects":2}
 	]`)
-	framesOut := formatFramesHuman(framesRaw, plainSt, 2)
+	framesOut := formatFramesHuman(framesRaw, plainSt, 0)
+	if !strings.Contains(framesOut, "src:timer:blink") {
+		t.Fatalf("expected wake_source in frames output, got: %s", framesOut)
+	}
+	framesOut = formatFramesHuman(framesRaw, plainSt, 2)
 	if !strings.Contains(framesOut, "showing latest 2 of 3") || !strings.Contains(framesOut, "JANK") || !strings.Contains(framesOut, "FULL") {
 		t.Fatalf("unexpected frames output: %s", framesOut)
 	}
@@ -295,7 +299,16 @@ func TestCtlL1AliasEndToEnd(t *testing.T) {
 
 	// Verify human-formatted `etch ctl l1` includes GPU IO & custom material summary cleanly.
 	l1WithGPU := ctl.L1StateResult{
-		Surface: ctl.L1SurfaceInfo{Viewport: [2]int{800, 600}, Scale: 2, ResidencyTier: "active", FrameSeq: 12},
+		Surface: ctl.L1SurfaceInfo{
+			Viewport:         [2]int{800, 600},
+			Scale:            2,
+			AccessOn:         true,
+			AXNodeCount:      17,
+			AXLastSyncReason: "reset:tree",
+			ResidencyTier:    "active",
+			FrameSeq:         12,
+			ActiveTimers:     []ctl.L1TimerInfo{{ID: 1, Name: "blink", RepeatMS: 500, NextFireMS: 210}},
+		},
 		Scene:   ctl.L1SceneInfo{Layers: 2, Primitives: 5, Batches: 2, ExportPasses: 1, CustomDraws: 1},
 		GPUIO: ctl.L1GPUIOInfo{
 			Caps: ctl.L1GPUCapsInfo{Backend: "metal", ExternalTexture: true, ExternalYCbCr: true, SubtreeExport: true, CustomShaders: true},
@@ -313,7 +326,7 @@ func TestCtlL1AliasEndToEnd(t *testing.T) {
 	}
 	raw, _ := json.Marshal(l1WithGPU)
 	human := formatCtlResponse(ctl.CmdL1, raw, term.NewStyler(io.Discard, true), ctlFormatOpts{Limit: 10})
-	for _, want := range []string{"L1 Runtime State", "gpu_io:", "backend=metal", "layer_effects=2", "iosurface", "fx-bloom", "[backdrop]", "export #9"} {
+	for _, want := range []string{"L1 Runtime State", "17:reset:tree", "timers:", "blink(rep=500ms,next=210ms)", "gpu_io:", "backend=metal", "layer_effects=2", "iosurface", "fx-bloom", "[backdrop]", "export #9"} {
 		if !strings.Contains(human, want) {
 			t.Fatalf("expected %q in human l1 output, got:\n%s", want, human)
 		}

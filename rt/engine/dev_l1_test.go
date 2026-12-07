@@ -146,3 +146,58 @@ func TestDevL1StateAndCtlCommand(t *testing.T) {
 		t.Fatalf("unexpected l1 ctl response: %+v", viaCtl)
 	}
 }
+
+func TestDevL1AXSyncAndTimerWakeAttribution(t *testing.T) {
+	rec := probe.NewRecorderMask(probe.MaskAll)
+	now := 10 * time.Millisecond
+	rt := NewRuntime(RuntimeOptions{Probe: rec})
+	defer rt.Close()
+
+	s := NewSurface(SurfaceOptions{
+		Runtime:          rt,
+		Now:              func() time.Duration { return now },
+		NoResidencyTimer: true,
+	})
+	defer s.Detach()
+	s.AttachTarget(SurfaceTarget{
+		InitialWidth:  320,
+		InitialHeight: 200,
+		InitialScale:  1,
+		InitialEnv:    input.Env{Scale: 1, RefreshPeriod: time.Second / 60},
+	})
+
+	// Named timer should show up cleanly in SnapshotTimers and DevL1State.
+	fired := 0
+	s.AddNamedTimer("heartbeat", 20*time.Millisecond, 20*time.Millisecond, func() {
+		fired++
+		s.MarkDirty(input.DirtyPaint)
+	})
+	st := s.DevL1State()
+	if len(st.Surface.ActiveTimers) != 1 || st.Surface.ActiveTimers[0].Name != "heartbeat" || st.Surface.ActiveTimers[0].RepeatMS != 20 {
+		t.Fatalf("expected active heartbeat timer in L1, got %+v", st.Surface.ActiveTimers)
+	}
+
+	// Enable accessibility and flush an AccessSync node set -> AX counters update in L1.
+	axSync := NewAccessSync()
+	s.SetAccessibility(true)
+	axSync.Upsert(input.AccessNode{ID: 1, Role: input.RoleButton, Label: "Play"})
+	axSync.SetChildOrder(0, []uint64{1})
+	if !axSync.Flush(s) {
+		t.Fatal("expected AccessSync.Flush to emit initial reset")
+	}
+	st = s.DevL1State()
+	if !st.Surface.AccessOn || st.Surface.AXNodeCount != 1 || st.Surface.AXLastSyncReason != "reset" || st.Surface.AXLastSyncNS <= 0 {
+		t.Fatalf("unexpected AX sync info in L1: %+v", st.Surface)
+	}
+
+	// Advance clock past timer deadline, fire EvalTimers, step frame -> FrameRecord.WakeSource == "timer:heartbeat".
+	now = 35 * time.Millisecond
+	if !s.EvalTimers() || fired != 1 {
+		t.Fatalf("expected timer to fire once at 35ms, fired=%d", fired)
+	}
+	s.StepFrame(input.SurfaceEvent{Timestamp: now, RefreshPeriod: time.Second / 60})
+	frames := rec.Recent(nil)
+	if len(frames) == 0 || frames[len(frames)-1].WakeSource != "timer:heartbeat" {
+		t.Fatalf("expected WakeSource='timer:heartbeat', got %+v", frames)
+	}
+}
