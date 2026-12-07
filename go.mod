@@ -8,7 +8,11 @@ require (
 	github.com/ekesti/wlx v0.0.0-20261205100650-572c1443ed0a
 	github.com/go-text/typesetting v0.3.5
 	github.com/godbus/dbus/v5 v5.2.4
+	github.com/spf13/cobra v1.10.2
+	github.com/spf13/pflag v1.0.9
 	golang.org/x/image v0.46.0
 	golang.org/x/sys v0.48.0
 	golang.org/x/text v0.43.0
 )
+
+require github.com/inconshreveable/mousetrap v1.1.0 // indirect

@@ -14,10 +14,16 @@ type Styler struct {
 	Enabled bool
 }
 
-// NewStyler returns a Styler enabled only when writing to a non-dumb TTY without NO_COLOR.
+// NewStyler returns a Styler enabled when writing to a non-dumb TTY (or forced
+// via CLICOLOR_FORCE/FORCE_COLOR) and disabled when noColor or NO_COLOR is set.
 func NewStyler(w io.Writer, noColor bool) Styler {
 	if noColor || strings.TrimSpace(os.Getenv("NO_COLOR")) != "" {
 		return Styler{Enabled: false}
+	}
+	for _, k := range []string{"CLICOLOR_FORCE", "FORCE_COLOR"} {
+		if v := strings.TrimSpace(os.Getenv(k)); v != "" && v != "0" {
+			return Styler{Enabled: true}
+		}
 	}
 	if strings.EqualFold(os.Getenv("TERM"), "dumb") {
 		return Styler{Enabled: false}
