@@ -44,6 +44,9 @@ func (v *View) layoutAll() {
 
 	v.propagateDirtyBoundariesUp()
 	v.clearDirtyBoundaries()
+	if v.lastLayoutW > 0 && v.lastLayoutH > 0 && !sameViewport {
+		v.viewportResized = true
+	}
 	v.lastLayoutW = w
 	v.lastLayoutH = h
 	if v.layoutScratchHint > cap(v.layoutChildScratch) {

@@ -342,6 +342,7 @@ func (v *View) onLayout(s *engine.Surface, dirty input.DirtyScope) {
 	if len(v.transitionNodes) > 0 || len(v.sharedPending) > 0 {
 		v.syncLayoutTransitions()
 	}
+	v.viewportResized = false
 	if v.dev != nil {
 		v.applyDevPostLayout()
 	}

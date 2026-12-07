@@ -599,6 +599,18 @@ func (v *View) syncLayoutTransitions() {
 		toRect := [4]float32{ox, oy, n.rect[2], n.rect[3]}
 		toR := v.nodeUniformRadius(n)
 		if transitionRectDiffer(ct.lastRect, toRect, ct.lastRadius, toR) {
+			if v.viewportResized {
+				if ct.flags&transFlagActive != 0 {
+					v.releaseTransitionTracks(ct, mot)
+					ct.flags &^= transFlagActive | transFlagPromoted | transFlagUseClip | transFlagUniformScale | transFlagScaleChanged
+					removeNodeIDFromSlice(&v.activeTransitionNodes, id)
+					ct.epoch++
+					v.markTransitionNodeAndParentDirty(id)
+				}
+				ct.lastRect = toRect
+				ct.lastRadius = toR
+				continue
+			}
 			fromRect := ct.lastRect
 			fromR := ct.lastRadius
 			var vx, vy float32

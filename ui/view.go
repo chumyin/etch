@@ -169,6 +169,7 @@ type View struct {
 	scaleScopes             []ScopeID
 	lastResizeVP            geom.RectF
 	lastResizeScale         float32
+	viewportResized         bool
 	coldPaints            []coldPaint
 	freePaints            []uint32
 	brushSlots            []nodeBrushSlot
