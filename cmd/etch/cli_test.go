@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -282,5 +283,29 @@ func TestGeneratedCtlCommandsHelpAndLiveCompletion(t *testing.T) {
 	}
 	if dur := time.Since(start); dur > 500*time.Millisecond {
 		t.Fatalf("unreachable completion took %v, expected fast fail", dur)
+	}
+}
+
+func TestForwardChangedFlagsSlice(t *testing.T) {
+	t.Parallel()
+	cmd := newDevCmd()
+	if err := cmd.ParseFlags([]string{
+		"--watch", ".",
+		"--watch", "/path/two",
+		"--watch-tokens", "a.json,b.json",
+		"--live",
+	}); err != nil {
+		t.Fatalf("ParseFlags: %v", err)
+	}
+	got := forwardChangedFlags(cmd, "watch", "watch-tokens", "live")
+	want := []string{
+		"--watch", ".",
+		"--watch", "/path/two",
+		"--watch-tokens", "a.json",
+		"--watch-tokens", "b.json",
+		"--live",
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("forwardChangedFlags = %#v, want %#v", got, want)
 	}
 }

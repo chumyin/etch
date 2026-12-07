@@ -119,6 +119,12 @@ func forwardChangedFlags(cmd *cobra.Command, names ...string) []string {
 			}
 			continue
 		}
+		if sv, ok := f.Value.(interface{ GetSlice() []string }); ok {
+			for _, elem := range sv.GetSlice() {
+				out = append(out, "--"+name, elem)
+			}
+			continue
+		}
 		out = append(out, "--"+name, f.Value.String())
 	}
 	return out
