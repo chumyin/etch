@@ -1,0 +1,197 @@
+package pkgcmd
+
+import (
+	"archive/tar"
+	"archive/zip"
+	"bytes"
+	"compress/gzip"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/ekesti/etch/cmd/etch/internal/appconfig"
+)
+
+func TestDSStoreEncoding(t *testing.T) {
+	t.Parallel()
+	outPath := filepath.Join(t.TempDir(), ".DS_Store")
+	if err := WriteDMGDSStore(outPath, "Incipit.app"); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(outPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(data, []byte("Bud1")) || !bytes.Contains(data, []byte("DSDB")) || !bytes.Contains(data, []byte("bplist00")) {
+		t.Fatalf(".DS_Store missing Bud1/DSDB/bplist00 markers")
+	}
+}
+
+func TestBuildDebAndTarGzFromAppDir(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	appDir := filepath.Join(dir, "Demo.AppDir")
+	_ = os.MkdirAll(filepath.Join(appDir, "usr", "bin"), 0o755)
+	_ = os.MkdirAll(filepath.Join(appDir, "usr", "share", "icons", "hicolor", "256x256", "apps"), 0o755)
+	_ = os.WriteFile(filepath.Join(appDir, "usr", "bin", "Demo"), []byte("#!/bin/sh\necho hi\n"), 0o755)
+	_ = os.WriteFile(filepath.Join(appDir, "usr", "share", "icons", "hicolor", "256x256", "apps", "Demo.png"), []byte("png"), 0o644)
+	_ = os.WriteFile(filepath.Join(appDir, "Demo.desktop"), []byte("[Desktop Entry]\nName=Demo\nExec=Demo %U\n"), 0o644)
+
+	cfg := &appconfig.Config{
+		Name:    "Demo",
+		Slug:    "demo",
+		Version: "1.0.0-alpha.1",
+		Linux: appconfig.LinuxConfig{
+			Comment: "Demo App",
+			Command: []string{"demo", "dm"},
+		},
+	}
+
+	tarOut := filepath.Join(dir, "demo.tar.gz")
+	if err := BuildTarGz(appDir, tarOut, "demo"); err != nil {
+		t.Fatalf("BuildTarGz: %v", err)
+	}
+	if _, err := os.Stat(tarOut); err != nil {
+		t.Fatal(err)
+	}
+
+	debOut := filepath.Join(dir, "demo.deb")
+	if err := BuildDeb(cfg, appDir, "amd64", debOut); err != nil {
+		t.Fatalf("BuildDeb: %v", err)
+	}
+	raw, err := os.ReadFile(debOut)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.HasPrefix(raw, []byte("!<arch>\n")) {
+		t.Fatalf("deb missing ar archive header")
+	}
+	members := parseArMembers(t, raw[len("!<arch>\n"):])
+	if string(members["debian-binary"]) != "2.0\n" {
+		t.Fatalf("debian-binary = %q", string(members["debian-binary"]))
+	}
+	ctlFiles := readTarGzMap(t, members["control.tar.gz"])
+	ctl := string(ctlFiles["./control"])
+	if !strings.Contains(ctl, "Package: demo\n") || !strings.Contains(ctl, "Version: 1.0.0~alpha.1\n") || !strings.Contains(ctl, "Architecture: amd64\n") {
+		t.Fatalf("unexpected deb control:\n%s", ctl)
+	}
+	dataFiles := readTarGzMap(t, members["data.tar.gz"])
+	for _, want := range []string{"opt/demo/Demo", "usr/share/applications/demo.desktop", "usr/bin/demo", "usr/bin/dm"} {
+		if _, ok := dataFiles[want]; !ok {
+			t.Fatalf("deb data.tar.gz missing %q", want)
+		}
+	}
+}
+
+func TestBuildZipAndChecksums(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	srcFile := filepath.Join(dir, "hello.txt")
+	_ = os.WriteFile(srcFile, []byte("hello world"), 0o644)
+	zipPath := filepath.Join(dir, "out.zip")
+	if err := BuildZip(srcFile, zipPath); err != nil {
+		t.Fatalf("BuildZip: %v", err)
+	}
+	zr, err := zip.OpenReader(zipPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer zr.Close()
+	if len(zr.File) != 1 || zr.File[0].Name != "hello.txt" {
+		t.Fatalf("unexpected zip entries: %+v", zr.File)
+	}
+
+	sumFile, err := WriteChecksums(dir, []string{zipPath})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sumBytes, _ := os.ReadFile(sumFile)
+	if !strings.Contains(string(sumBytes), "  out.zip\n") {
+		t.Fatalf("unexpected SHA256SUMS:\n%s", string(sumBytes))
+	}
+	if got := SanitizeReleaseFilename("foo~bar+1.deb"); got != "foo.bar.1.deb" {
+		t.Fatalf("SanitizeReleaseFilename = %q", got)
+	}
+}
+
+func TestBuildLiveDMGOnDarwin(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("DMG creation requires macOS")
+	}
+	dir := t.TempDir()
+	appDir := filepath.Join(dir, "DMGDemo.app")
+	_ = os.MkdirAll(filepath.Join(appDir, "Contents", "MacOS"), 0o755)
+	_ = os.MkdirAll(filepath.Join(appDir, "Contents", "Resources"), 0o755)
+	_ = os.WriteFile(filepath.Join(appDir, "Contents", "MacOS", "DMGDemo"), []byte("#!/bin/sh\necho ok\n"), 0o755)
+	_ = os.WriteFile(filepath.Join(appDir, "Contents", "Info.plist"), []byte(`<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict><key>CFBundleExecutable</key><string>DMGDemo</string><key>CFBundleIdentifier</key><string>com.test.dmgdemo</string><key>CFBundleName</key><string>DMGDemo</string></dict></plist>`), 0o644)
+
+	dmgPath := filepath.Join(dir, "DMGDemo-1.0.dmg")
+	out, err := BuildDMG(DMGOptions{
+		AppPath:    appDir,
+		OutPath:    dmgPath,
+		VolumeName: "DMG Demo",
+	})
+	if err != nil {
+		t.Fatalf("BuildDMG: %v", err)
+	}
+	if out != dmgPath {
+		t.Fatalf("BuildDMG path = %q, want %q", out, dmgPath)
+	}
+	if verifyOut, verr := exec.Command("hdiutil", "verify", dmgPath).CombinedOutput(); verr != nil {
+		t.Fatalf("hdiutil verify failed: %v\n%s", verr, verifyOut)
+	}
+}
+
+func parseArMembers(t *testing.T, data []byte) map[string][]byte {
+	t.Helper()
+	out := make(map[string][]byte)
+	for len(data) >= 60 {
+		hdr := string(data[:60])
+		name := strings.TrimSpace(hdr[:16])
+		sizeStr := strings.TrimSpace(hdr[48:58])
+		size, err := strconv.Atoi(sizeStr)
+		if err != nil {
+			t.Fatalf("invalid ar size %q: %v", sizeStr, err)
+		}
+		body := data[60 : 60+size]
+		out[name] = body
+		step := 60 + size
+		if size%2 != 0 {
+			step++
+		}
+		data = data[step:]
+	}
+	return out
+}
+
+func readTarGzMap(t *testing.T, data []byte) map[string][]byte {
+	t.Helper()
+	gz, err := gzip.NewReader(bytes.NewReader(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer gz.Close()
+	tr := tar.NewReader(gz)
+	out := make(map[string][]byte)
+	for {
+		hdr, err := tr.Next()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, _ := io.ReadAll(tr)
+		if hdr.Linkname != "" {
+			b = []byte("-> " + hdr.Linkname)
+		}
+		out[hdr.Name] = b
+	}
+	return out
+}

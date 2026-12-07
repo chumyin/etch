@@ -9,6 +9,9 @@ import (
 	"github.com/ekesti/etch/cmd/etch/internal/ctlcmd"
 	"github.com/ekesti/etch/cmd/etch/internal/devcmd"
 	"github.com/ekesti/etch/cmd/etch/internal/i18ncmd"
+	"github.com/ekesti/etch/cmd/etch/internal/iconcmd"
+	"github.com/ekesti/etch/cmd/etch/internal/pkgcmd"
+	"github.com/ekesti/etch/cmd/etch/internal/signcmd"
 	"github.com/ekesti/etch/cmd/etch/internal/tracecmd"
 )
 
@@ -28,6 +31,14 @@ func runCLI(args []string) int {
 		return ctlcmd.Run(args[1:])
 	case "build":
 		return buildcmd.Run(args[1:])
+	case "icon":
+		return iconcmd.Run(args[1:])
+	case "sign":
+		return signcmd.Run(args[1:])
+	case "notarize":
+		return signcmd.RunNotarize(args[1:])
+	case "package":
+		return pkgcmd.Run(args[1:])
 	case "i18n":
 		return i18ncmd.Run(args[1:])
 	case "trace":
@@ -55,7 +66,11 @@ Commands:
   dev       Run app in Standard Dev Mode with Build-Before-Swap & state handover
   ctl       Control and inspect a running Etch dev/probe session
   trace     Export recorded input traces to Perfetto JSON or uitest Go code
-  build     Build a release binary or macOS .app bundle
+  build     Build a release binary or OS bundle (.app / .exe / .AppDir) from etch.json
+  icon      Compile/convert app icons (.icon / .png / .svg -> .car, .icns, .ico, .png)
+  sign      Sign and strictly verify a built bundle or binary (macOS / Windows)
+  notarize  Submit a macOS .app/.dmg/.zip to Apple notary service and staple
+  package   Package a built bundle into distributables (.dmg, .tar.gz, .deb, .zip)
   i18n      Compile, sync, check, and extract multi-locale catalogs
   version   Print Etch version
   help      Show this help
