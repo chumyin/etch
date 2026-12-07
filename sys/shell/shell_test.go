@@ -140,7 +140,6 @@ func TestCapabilityProbes(t *testing.T) {
 		{"LoginItemSupported", driver.CapLoginItem, LoginItemSupported},
 		{"PreviewItemSupported", driver.CapPreviewItem, PreviewItemSupported},
 		{"TrashSupported", driver.CapTrash, TrashSupported},
-		{"JumpListSupported", driver.CapJumpList, JumpListSupported},
 		{"RecentDocumentsSupported", driver.CapRecentDocuments, RecentDocumentsSupported},
 	}
 	t.Cleanup(func() {

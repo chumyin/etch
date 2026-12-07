@@ -1,11 +1,5 @@
 package macos
 
-import (
-	"errors"
-
-	"github.com/ekesti/etch"
-)
-
 // Vibrancy is a translucent material that blurs what is behind a window,
 // shown behind a transparent page (see etch.WindowOptions.Vibrancy).
 type Vibrancy = string
@@ -44,21 +38,3 @@ const (
 	// and video, where what is on it brings its own contrast.
 	VibrancyGlassClear Vibrancy = "glass-clear"
 )
-
-// SetVibrancy sets the material behind w's content; VibrancyNone ("")
-// removes it.
-func SetVibrancy(w *etch.Window, v Vibrancy) {
-	if w != nil {
-		w.SetVibrancy(v)
-	}
-}
-
-// SetVibrancyTint tints w's material in CSS color syntax, or "" to remove
-// the tint. Only macOS 26's Liquid Glass takes one; other materials and
-// platforms ignore it.
-func SetVibrancyTint(w *etch.Window, tint string) error {
-	if w == nil {
-		return errors.New("etch: nil window")
-	}
-	return w.SetVibrancyTint(tint)
-}

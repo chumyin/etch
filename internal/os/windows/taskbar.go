@@ -182,7 +182,7 @@ func (w *window) freeIcons() {
 	w.icons = [2]uintptr{}
 }
 
-// The app's badge (Dock.SetBadge, App.SetBadgeCount) shows on its windows'
+// The app's badge (App.SetBadge, App.SetBadgeCount) shows on its windows'
 // taskbar buttons as their overlay icon: its text in white on a red disc,
 // a small icon at the window's DPI, as the overlays of Teams and
 // Chromium's web apps are. A count past 99 shows as 99+, which still

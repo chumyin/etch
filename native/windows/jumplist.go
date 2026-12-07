@@ -18,6 +18,17 @@ type JumpListController struct {
 // JumpList manages the Windows taskbar jump list tasks.
 var JumpList = &JumpListController{}
 
+// Supported reports whether Windows taskbar jump lists are supported in this session.
+func (j *JumpListController) Supported() bool {
+	host.NeedsApp("JumpList.Supported")
+	return host.OnMainValue(func() bool {
+		if cb, ok := host.Backend().(driver.CapabilityBackend); ok {
+			return cb.Capabilities()&driver.CapJumpList != 0
+		}
+		return true
+	})
+}
+
 // JumpListTask is an entry in the Tasks category of the Windows jump list.
 type JumpListTask struct {
 	Title       string

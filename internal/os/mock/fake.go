@@ -97,6 +97,7 @@ type Backend struct {
 	DockMenu *driver.Menu
 	// Active is what App.IsActive answers; SetActive changes it.
 	Active bool
+	badge  string
 	// UnsupportedCaps selectively masks driver.Capability flags reported by
 	// Capabilities() so callers and tests can simulate restricted platforms.
 	UnsupportedCaps driver.Capability
@@ -800,8 +801,16 @@ func (app) Hide()                                   {}
 func (app) Unhide()                                 {}
 func (app) IsHidden() bool                          { return false }
 func (a app) IsActive() bool                        { return a.b.Active }
-func (app) SetBadge(string)                         {}
-func (app) Badge() string                           { return "" }
+func (a app) SetBadge(label string) {
+	a.b.mu.Lock()
+	a.b.badge = label
+	a.b.mu.Unlock()
+}
+func (a app) Badge() string {
+	a.b.mu.Lock()
+	defer a.b.mu.Unlock()
+	return a.b.badge
+}
 func (app) Bounce(bool) int                         { return 0 }
 func (app) CancelBounce(int)                        {}
 func (app) SetDockIcon([]byte) error                { return nil }

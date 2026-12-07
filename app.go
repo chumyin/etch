@@ -472,6 +472,21 @@ func (a *Application) IsHidden() bool {
 	return onMainValue(func() bool { return backend().App().IsHidden() })
 }
 
+// SetBadge shows text on the application icon; "" clears it. macOS shows
+// it on the Dock icon, Windows on the taskbar buttons of the app's windows
+// (numbers past 99 as 99+), and Linux on the launcher entry where the dock
+// supports it.
+func (a *Application) SetBadge(text string) {
+	needsApp("App.SetBadge")
+	onMain(func() { backend().App().SetBadge(text) })
+}
+
+// Badge returns the badge text currently shown on the application icon.
+func (a *Application) Badge() string {
+	needsApp("App.Badge")
+	return onMainValue(func() string { return backend().App().Badge() })
+}
+
 // SetBadgeCount shows a counter on the application icon. Zero clears it.
 func (a *Application) SetBadgeCount(n int) {
 	needsApp("App.SetBadgeCount")

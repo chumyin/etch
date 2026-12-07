@@ -50,12 +50,6 @@ func TrashSupported() bool {
 	return hasCapability(driver.CapTrash)
 }
 
-// JumpListSupported reports whether taskbar/dock jump lists are supported.
-func JumpListSupported() bool {
-	host.NeedsApp("shell.JumpListSupported")
-	return hasCapability(driver.CapJumpList)
-}
-
 // RecentDocumentsSupported reports whether recording recent documents in the OS shell is supported.
 func RecentDocumentsSupported() bool {
 	host.NeedsApp("shell.RecentDocumentsSupported")

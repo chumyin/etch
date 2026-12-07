@@ -1,9 +1,7 @@
 package windows
 
-import "github.com/ekesti/etch"
-
 // Vibrancy is a Windows 11 system backdrop material drawn behind a
-// transparent window (see etch.WindowOptions.Vibrancy).
+// transparent window (see etch.WindowOptions.Vibrancy and Window.SetVibrancy).
 type Vibrancy = string
 
 // Windows 11 system backdrops.
@@ -17,12 +15,3 @@ const (
 	// VibrancyTabbed is Mica for windows with tabs in the title bar.
 	VibrancyTabbed Vibrancy = "tabbed"
 )
-
-// SetBackdrop sets the Windows 11 backdrop material behind w's content;
-// VibrancyNone ("") removes it. On Windows, it changes the material of a
-// window created with one, and shows none in other windows.
-func SetBackdrop(w *etch.Window, v Vibrancy) {
-	if w != nil {
-		w.SetVibrancy(v)
-	}
-}

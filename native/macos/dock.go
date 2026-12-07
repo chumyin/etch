@@ -39,7 +39,7 @@ func SetActivationPolicy(p ActivationPolicy) {
 }
 
 // DockController controls the application's Dock icon on macOS.
-// Its methods do nothing on other platforms, except SetBadge.
+// Its methods do nothing on other platforms.
 type DockController struct {
 	mu   sync.Mutex
 	menu *menu.Menu
@@ -82,20 +82,6 @@ func (d *DockController) Menu() *menu.Menu {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	return d.menu
-}
-
-// SetBadge shows text on the Dock icon; "" clears it. Windows shows it on
-// the taskbar buttons of the app's windows, a number past 99 as 99+, and
-// Linux on the launcher entry where the dock supports it.
-func (d *DockController) SetBadge(text string) {
-	host.NeedsApp("Dock.SetBadge")
-	host.OnMain(func() { host.Backend().App().SetBadge(text) })
-}
-
-// Badge returns the text shown on the Dock icon.
-func (d *DockController) Badge() string {
-	host.NeedsApp("Dock.Badge")
-	return host.OnMainValue(func() string { return host.Backend().App().Badge() })
 }
 
 // Bounce bounces the Dock icon to request attention and returns an id for

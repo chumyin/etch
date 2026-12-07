@@ -50,15 +50,27 @@ func TestJumpListSetTasks(t *testing.T) {
 	}
 }
 
+func TestJumpListSupported(t *testing.T) {
+	t.Cleanup(func() {
+		host.OnMain(func() { fb.UnsupportedCaps = 0 })
+	})
+	if !JumpList.Supported() {
+		t.Fatal("JumpList.Supported() = false with CapAll, want true")
+	}
+	host.OnMain(func() { fb.UnsupportedCaps = driver.CapJumpList })
+	if JumpList.Supported() {
+		t.Fatal("JumpList.Supported() = true with CapJumpList masked, want false")
+	}
+}
+
 func TestBackdrop(t *testing.T) {
 	if VibrancyMica != "mica" || VibrancyAcrylic != "acrylic" || VibrancyTabbed != "tabbed" || VibrancyNone != "" {
 		t.Fatalf("unexpected backdrop constants: mica=%q acrylic=%q tabbed=%q none=%q",
 			VibrancyMica, VibrancyAcrylic, VibrancyTabbed, VibrancyNone)
 	}
-	SetBackdrop(nil, VibrancyMica) // must not panic
 
 	w, _ := testWindow(t, etch.WindowOptions{Transparent: true, Vibrancy: VibrancyMica})
-	SetBackdrop(w, VibrancyAcrylic)
-	SetBackdrop(w, VibrancyTabbed)
-	SetBackdrop(w, VibrancyNone)
+	w.SetVibrancy(VibrancyAcrylic)
+	w.SetVibrancy(VibrancyTabbed)
+	w.SetVibrancy(VibrancyNone)
 }

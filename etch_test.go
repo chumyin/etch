@@ -74,6 +74,8 @@ var needsAppCalls = []struct {
 	{"App.Hide", func() { App.Hide() }},
 	{"App.Show", func() { App.Show() }},
 	{"App.IsHidden", func() { App.IsHidden() }},
+	{"App.SetBadge", func() { App.SetBadge("1") }},
+	{"App.Badge", func() { _ = App.Badge() }},
 	{"App.SetBadgeCount", func() { App.SetBadgeCount(1) }},
 	{"App.ShowAboutPanel", func() { App.ShowAboutPanel(AboutPanelOptions{}) }},
 	{"Screen.Displays", func() { Screen.Displays() }},
@@ -160,5 +162,22 @@ func TestFileArgs(t *testing.T) {
 	off()
 	if len(opened) != 1 {
 		t.Errorf("OnOpenFile got %q", opened)
+	}
+}
+
+func TestAppBadge(t *testing.T) {
+	t.Cleanup(func() { App.SetBadge("") })
+
+	App.SetBadge("3")
+	if got := App.Badge(); got != "3" {
+		t.Fatalf("Badge() = %q, want %q", got, "3")
+	}
+	App.SetBadgeCount(12)
+	if got := App.Badge(); got != "12" {
+		t.Fatalf("after SetBadgeCount(12), Badge() = %q, want %q", got, "12")
+	}
+	App.SetBadgeCount(0)
+	if got := App.Badge(); got != "" {
+		t.Fatalf("after SetBadgeCount(0), Badge() = %q, want empty", got)
 	}
 }

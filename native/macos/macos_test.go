@@ -64,8 +64,6 @@ func TestDockMenuAndActions(t *testing.T) {
 	}
 
 	// Exercise remaining Dock methods against mock.Backend.
-	Dock.SetBadge("3")
-	_ = Dock.Badge()
 	id := Dock.Bounce(true)
 	Dock.CancelBounce(id)
 	if err := Dock.SetIcon(nil); err != nil {
@@ -111,23 +109,18 @@ func TestVibrancy(t *testing.T) {
 		}
 	}
 
-	SetVibrancy(nil, VibrancySidebar) // must not panic
-	if err := SetVibrancyTint(nil, "#204060"); err == nil {
-		t.Error("SetVibrancyTint(nil, ...) succeeded, want error")
-	}
-
 	w, _ := testWindow(t, etch.WindowOptions{Transparent: true, Vibrancy: VibrancyGlass})
-	SetVibrancy(w, VibrancySidebar)
-	SetVibrancy(w, VibrancyGlassClear)
-	SetVibrancy(w, VibrancyNone)
+	w.SetVibrancy(VibrancySidebar)
+	w.SetVibrancy(VibrancyGlassClear)
+	w.SetVibrancy(VibrancyNone)
 
-	if err := SetVibrancyTint(w, "#204060"); err != nil {
+	if err := w.SetVibrancyTint("#204060"); err != nil {
 		t.Errorf("SetVibrancyTint valid color: %v", err)
 	}
-	if err := SetVibrancyTint(w, ""); err != nil {
+	if err := w.SetVibrancyTint(""); err != nil {
 		t.Errorf("SetVibrancyTint empty: %v", err)
 	}
-	if err := SetVibrancyTint(w, "not a color"); err == nil {
+	if err := w.SetVibrancyTint("not a color"); err == nil {
 		t.Error("SetVibrancyTint invalid color succeeded")
 	}
 }
