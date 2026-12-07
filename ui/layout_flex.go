@@ -44,8 +44,8 @@ func (v *View) layoutLinear(parent NodeID, horizontal, rtl bool, insets Edge, in
 	tailStartMain := startMain
 	tailAvailMain := availMain
 
-	// Single-pass fast path: LTR, AlignStart main, AlignStart/AlignStretch cross, no flex/extra/shrink/non-leaf-hug.
-	if !rtl && mainAl == AlignStart && (crossAl == AlignStart || crossAl == AlignStretch) {
+	// Single-pass fast path: LTR, AlignStart main, AlignStart (or fixed-cross AlignStretch), no flex/extra/shrink/non-leaf-hug.
+	if !rtl && mainAl == AlignStart && (crossAl == AlignStart || (!hugCross && crossAl == AlignStretch)) {
 		for ch := n.firstChild; ch != 0; ch = v.nodes[ch].nextSibling {
 			cn := &v.nodes[ch]
 			if cn.isCollapsed() || v.isTransparentEmptyScope(ch) {
@@ -58,7 +58,7 @@ func (v *View) layoutLinear(parent NodeID, horizontal, rtl bool, insets Edge, in
 			}
 			ca := crossAl
 			if sa, ok := cn.alignSelf(); ok {
-				if sa != AlignStart && sa != AlignStretch {
+				if sa != AlignStart && (hugCross || sa != AlignStretch) {
 					break
 				}
 				ca = sa
@@ -320,7 +320,7 @@ func (v *View) layoutLinear(parent NodeID, horizontal, rtl bool, insets Edge, in
 	// Place & lay out children along main axis, measuring cross & baseline.
 	var maxAscentBase, maxDescentBase float32
 	hasBaselineChild := false
-	needPass3 := rtl || mainAl != AlignStart || (crossAl != AlignStart && crossAl != AlignStretch)
+	needPass3 := rtl || mainAl != AlignStart || (crossAl != AlignStart && (hugCross || crossAl != AlignStretch))
 
 	pos := tailStartMain
 	for i := range items {
@@ -332,7 +332,7 @@ func (v *View) layoutLinear(parent NodeID, horizontal, rtl bool, insets Edge, in
 		ca := crossAl
 		if sa, ok := cn.alignSelf(); ok {
 			ca = sa
-			if ca != AlignStart && ca != AlignStretch {
+			if ca != AlignStart && (hugCross || ca != AlignStretch) {
 				needPass3 = true
 			}
 		}
@@ -340,7 +340,11 @@ func (v *View) layoutLinear(parent NodeID, horizontal, rtl bool, insets Edge, in
 		if !horizontal {
 			crossAxis = v.effectiveAxis(it.id, 0)
 		}
-		crossFill := crossAxis.Kind == SizeFill || (ca == AlignStretch && crossAxis.Kind == SizeAuto)
+		wantCrossStretch := crossAxis.Kind == SizeFill || (ca == AlignStretch && crossAxis.Kind == SizeAuto)
+		if hugCross && wantCrossStretch {
+			needPass3 = true
+		}
+		crossFill := !hugCross && wantCrossStretch
 
 		prevRect := cn.rect
 		if horizontal {
@@ -411,14 +415,28 @@ func (v *View) layoutLinear(parent NodeID, horizontal, rtl bool, insets Edge, in
 		return usedMain, maxCross, outBaseline, hasFloat
 	}
 
+	leadExtra, stepExtra := justifyDistribution(mainAl, max(availMain-rawUsedMain, 0), prefixVis+len(items))
+	outBaseline = v.finalizeLinearFixup(items, insets, horizontal, rtl, hugCross, availCross, maxCross, gap, tailStartMain, leadExtra, stepExtra, availMain, startCross, crossAl, maxAscentBase, hasBaselineChild, prefixVis == 0, outBaseline)
+
+	v.layoutChildScratch = v.layoutChildScratch[:baseIdx]
+	return usedMain, maxCross, outBaseline, hasFloat
+}
+
+func (v *View) finalizeLinearFixup(
+	items []layoutChildItem,
+	insets Edge,
+	horizontal, rtl, hugCross bool,
+	availCross, maxCross, gap, startMain, leadExtra, stepExtra, rtlExtent, startCross float32,
+	crossAl Align,
+	maxAscentBase float32,
+	hasBaselineChild, checkFirstBaseline bool,
+	outBaseline float32,
+) float32 {
 	finalCrossAvail := availCross
 	if hugCross {
 		finalCrossAvail = maxCross
 	}
-
-	leadExtra, stepExtra := justifyDistribution(mainAl, max(availMain-rawUsedMain, 0), prefixVis+len(items))
-	curMain := tailStartMain + leadExtra
-	finalMainExtent := availMain
+	curMain := startMain + leadExtra
 	for i := range items {
 		it := &items[i]
 		if i > 0 {
@@ -431,11 +449,23 @@ func (v *View) layoutLinear(parent NodeID, horizontal, rtl bool, insets Edge, in
 		}
 		ca = flipRTLAlign(ca, rtl && !horizontal)
 
+		crossAxis := v.effectiveAxis(it.id, 1)
+		if !horizontal {
+			crossAxis = v.effectiveAxis(it.id, 0)
+		}
+		wantCrossStretch := hugCross && finalCrossAvail > 0 &&
+			(crossAxis.Kind == SizeFill || (ca == AlignStretch && crossAxis.Kind == SizeAuto)) &&
+			it.crossSz != finalCrossAvail
+
+		effCross := it.crossSz
+		if wantCrossStretch {
+			effCross = finalCrossAvail
+		}
 		var crossOff float32
 		if horizontal && ca == AlignBaseline {
 			crossOff = maxAscentBase - it.baseline
 		} else {
-			crossOff = crossAlignOffset(ca, it.crossSz, finalCrossAvail)
+			crossOff = crossAlignOffset(ca, effCross, finalCrossAvail)
 		}
 
 		px, py := curMain, startCross+crossOff
@@ -443,11 +473,20 @@ func (v *View) layoutLinear(parent NodeID, horizontal, rtl bool, insets Edge, in
 			px, py = startCross+crossOff, curMain
 		}
 		if horizontal && rtl {
-			px = insets.Left + (finalMainExtent - (curMain - insets.Left + it.mainSize))
+			px = insets.Left + (rtlExtent - (curMain - insets.Left + it.mainSize))
+		}
+		if wantCrossStretch {
+			if horizontal {
+				v.layoutNodeAt(it.id, px, py, it.mainSize, finalCrossAvail, true, true, true, rtl)
+			} else {
+				v.layoutNodeAt(it.id, px, py, finalCrossAvail, it.mainSize, true, true, true, rtl)
+			}
+			it.frozen = true
+			cn = &v.nodes[it.id]
 		}
 		cn.rect[0] = px
 		cn.rect[1] = py
-		if prefixVis == 0 && i == 0 && !hasBaselineChild {
+		if checkFirstBaseline && i == 0 && !hasBaselineChild {
 			if b0 := v.nodeBaseline(it.id); b0 > 0 {
 				outBaseline = py + b0
 			}
@@ -457,9 +496,7 @@ func (v *View) layoutLinear(parent NodeID, horizontal, rtl bool, insets Edge, in
 		}
 		curMain += it.mainSize
 	}
-
-	v.layoutChildScratch = v.layoutChildScratch[:baseIdx]
-	return usedMain, maxCross, outBaseline, hasFloat
+	return outBaseline
 }
 
 // layoutLinearHugMain lays out wrap-content linear containers in one direct pass
@@ -473,7 +510,7 @@ func (v *View) layoutLinearHugMain(parent NodeID, horizontal, rtl bool, insets E
 		startCross = insets.Left
 	}
 
-	needFixup := rtl || (crossAl != AlignStart && crossAl != AlignStretch)
+	needFixup := rtl || (crossAl != AlignStart && (hugCross || crossAl != AlignStretch))
 	baseIdx := len(v.layoutChildScratch)
 	var maxAscentBase, maxDescentBase float32
 	hasBaselineChild := false
@@ -498,43 +535,43 @@ func (v *View) layoutLinearHugMain(parent NodeID, horizontal, rtl bool, insets E
 			pos += gap
 		}
 
-		ca := crossAl
-		if sa, ok := cn.alignSelf(); ok {
-			ca = sa
-			if !needFixup && ca != AlignStart && ca != AlignStretch {
-				needFixup = true
-				for prev := n.firstChild; prev != ch; prev = v.nodes[prev].nextSibling {
-					pn := &v.nodes[prev]
-					if pn.isCollapsed() || v.isTransparentEmptyScope(prev) || v.isEffectiveFloat(prev) {
-						continue
-					}
-					pr := pn.rect
-					pMain, pCross := pr[2], pr[3]
-					if !horizontal {
-						pMain, pCross = pr[3], pr[2]
-					}
-					pb := v.nodeBaseline(prev)
-					if horizontal && pb <= 0 {
-						pb = pr[3]
-					}
-					v.layoutChildScratch = append(v.layoutChildScratch, layoutChildItem{
-						id:       prev,
-						mainSize: pMain,
-						crossSz:  pCross,
-						baseline: pb,
-						x:        pr[0],
-						y:        pr[1],
-					})
-				}
-			}
-		}
-
 		mainAxis := v.effectiveAxis(ch, 0)
 		crossAxis := v.effectiveAxis(ch, 1)
 		if !horizontal {
 			mainAxis, crossAxis = crossAxis, mainAxis
 		}
-		crossFill := crossAxis.Kind == SizeFill || (ca == AlignStretch && crossAxis.Kind == SizeAuto)
+		ca := crossAl
+		if sa, ok := cn.alignSelf(); ok {
+			ca = sa
+		}
+		wantCrossStretch := crossAxis.Kind == SizeFill || (ca == AlignStretch && crossAxis.Kind == SizeAuto)
+		if !needFixup && ((ca != AlignStart && (hugCross || ca != AlignStretch)) || (hugCross && wantCrossStretch)) {
+			needFixup = true
+			for prev := n.firstChild; prev != ch; prev = v.nodes[prev].nextSibling {
+				pn := &v.nodes[prev]
+				if pn.isCollapsed() || v.isTransparentEmptyScope(prev) || v.isEffectiveFloat(prev) {
+					continue
+				}
+				pr := pn.rect
+				pMain, pCross := pr[2], pr[3]
+				if !horizontal {
+					pMain, pCross = pr[3], pr[2]
+				}
+				pb := v.nodeBaseline(prev)
+				if horizontal && pb <= 0 {
+					pb = pr[3]
+				}
+				v.layoutChildScratch = append(v.layoutChildScratch, layoutChildItem{
+					id:       prev,
+					mainSize: pMain,
+					crossSz:  pCross,
+					baseline: pb,
+					x:        pr[0],
+					y:        pr[1],
+				})
+			}
+		}
+		crossFill := !hugCross && wantCrossStretch
 
 		var cMinW, cMinH, cAspect float32
 		cMaxW, cMaxH := float32(math.MaxFloat32), float32(math.MaxFloat32)
@@ -668,49 +705,7 @@ func (v *View) layoutLinearHugMain(parent NodeID, horizontal, rtl bool, insets E
 	}
 
 	items := v.layoutChildScratch[baseIdx:]
-	finalCrossAvail := availCross
-	if hugCross {
-		finalCrossAvail = maxCross
-	}
-	curMain := startMain
-	for i := range items {
-		it := &items[i]
-		if i > 0 {
-			curMain += gap
-		}
-		cn := &v.nodes[it.id]
-		ca := crossAl
-		if sa, ok := cn.alignSelf(); ok {
-			ca = sa
-		}
-		ca = flipRTLAlign(ca, rtl && !horizontal)
-
-		var crossOff float32
-		if horizontal && ca == AlignBaseline {
-			crossOff = maxAscentBase - it.baseline
-		} else {
-			crossOff = crossAlignOffset(ca, it.crossSz, finalCrossAvail)
-		}
-
-		px, py := curMain, startCross+crossOff
-		if !horizontal {
-			px, py = startCross+crossOff, curMain
-		}
-		if horizontal && rtl {
-			px = insets.Left + (usedMain - (curMain - insets.Left + it.mainSize))
-		}
-		cn.rect[0] = px
-		cn.rect[1] = py
-		if i == 0 && !hasBaselineChild {
-			if b0 := v.nodeBaseline(it.id); b0 > 0 {
-				outBaseline = py + b0
-			}
-		}
-		if it.frozen || cn.rect[0] != it.x || cn.rect[1] != it.y {
-			v.markLayoutCommitDirty(it.id)
-		}
-		curMain += it.mainSize
-	}
+	outBaseline = v.finalizeLinearFixup(items, insets, horizontal, rtl, hugCross, availCross, maxCross, gap, startMain, 0, 0, usedMain, startCross, crossAl, maxAscentBase, hasBaselineChild, true, outBaseline)
 
 	v.layoutChildScratch = v.layoutChildScratch[:baseIdx]
 	return usedMain, maxCross, outBaseline, hasFloat
