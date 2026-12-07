@@ -54,7 +54,7 @@ func (tv *TestView) ClickTestID(t testing.TB, testID string) {
 	tv.Click(tv.MustFindByTestID(t, testID))
 }
 
-// RightClickAt dispatches a secondary mouse click (button=2) at (x, y) in DIPs and steps one frame.
+// RightClickAt dispatches a secondary mouse click (ButtonSecondary) at (x, y) in DIPs and steps one frame.
 func (tv *TestView) RightClickAt(x, y float64) {
 	if tv == nil || tv.Harness == nil {
 		return
@@ -62,9 +62,9 @@ func (tv *TestView) RightClickAt(x, y float64) {
 	tv.Advance(time.Millisecond)
 	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: x, Y: y})
 	tv.Advance(time.Millisecond)
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: x, Y: y, Button: 2, Clicks: 1})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: x, Y: y, Button: input.ButtonSecondary, Clicks: 1})
 	tv.Advance(16 * time.Millisecond)
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: x, Y: y, Button: 2, Clicks: 1})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: x, Y: y, Button: input.ButtonSecondary, Clicks: 1})
 	tv.StepFrame(16 * time.Millisecond)
 }
 

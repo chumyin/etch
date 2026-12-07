@@ -103,7 +103,7 @@ func ContextMenu(
 			}).
 			Input(ui.Input{
 				OnPointerDown: func(ev *ui.InputEvent) {
-					secondary := ev.Button == 2 || (ctrlClick && ev.Button == 0 && ev.Mods&input.ModCtrl != 0)
+					secondary := ev.Button == input.ButtonSecondary || (ctrlClick && ev.Button == input.ButtonPrimary && ev.Mods&input.ModCtrl != 0)
 					if secondary {
 						openAt(ev.WindowX, ev.WindowY, false)
 						ev.PreventDefault()

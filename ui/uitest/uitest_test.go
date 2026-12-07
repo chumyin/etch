@@ -159,7 +159,7 @@ func TestUITestHardenedSnapshotQueriesActionsAndDiffDir(t *testing.T) {
 				Access(ui.Access{Role: input.RoleButton, TestID: "dup", Label: "DupOne"}).
 				Input(ui.Input{
 					OnPointerDown: func(ev *ui.InputEvent) {
-						if ev.Button == 2 {
+						if ev.Button == input.ButtonSecondary {
 							rightClicks++
 						}
 					},

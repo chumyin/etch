@@ -119,6 +119,14 @@ const (
 	PointerLookUp
 )
 
+// Canonical mouse button indices reported in SurfaceEvent.Button, matching all
+// OS backends (0=primary/left, 1=secondary/right, 2=middle).
+const (
+	ButtonPrimary   = 0
+	ButtonSecondary = 1
+	ButtonMiddle    = 2
+)
+
 // EditCommands are the menu roles of edit commands sent as SurfaceCommand.
 var EditCommands = map[string]bool{
 	"copy": true, "cut": true, "paste": true, "pasteAndMatchStyle": true,

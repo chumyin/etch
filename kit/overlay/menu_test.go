@@ -230,10 +230,10 @@ func TestContextMenuSecondaryClickAndKeyboard(t *testing.T) {
 	tv.Harness.SetAccessibility(true)
 	tv.StepFrame(0)
 
-	// Right-click (Button=2) at (120, 90) opens context menu at (120, 90).
+	// Right-click (ButtonSecondary) at (120, 90) opens context menu at (120, 90).
 	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 120, Y: 90})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 120, Y: 90, Button: 2, Clicks: 1})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 120, Y: 90, Button: 2})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 120, Y: 90, Button: input.ButtonSecondary, Clicks: 1})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 120, Y: 90, Button: input.ButtonSecondary})
 	tv.Settle(30)
 
 	if tree, _ := tv.Harness.AccessTree(); tree != nil {
@@ -606,8 +606,8 @@ func TestContextMenuNonFocusableAndItemID(t *testing.T) {
 	}
 
 	// Right-click opens menu with TestID propagated from MenuItem.ID.
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 40, Y: 60, Button: 2, Clicks: 1})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 40, Y: 60, Button: 2})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 40, Y: 60, Button: input.ButtonSecondary, Clicks: 1})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 40, Y: 60, Button: input.ButtonSecondary})
 	tv.Settle(30)
 	if _, ok := tv.FindByTestID("action-one"); !ok {
 		t.Fatal("expected menu item with TestID action-one")
