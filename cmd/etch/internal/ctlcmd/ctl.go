@@ -1059,7 +1059,7 @@ Flags:
   status                            Show probe, trigger, capture, and runtime status
   capabilities                      Show supported DevTools host capabilities & commands
   commands                          List all supported server commands
-  windows                           List open Etch windows & geometry
+  windows [resize <w> <h> [id]]      List open Etch windows or resize one
   diag                              Aggregate status, env, l1, audits, and recent jank in one shot
   session <reload-prepare|reload-clear|quit>
   reload [stateFile]                Shorthand for 'session reload-prepare'

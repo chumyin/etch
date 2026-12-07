@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -448,6 +449,97 @@ func captureDevReloadSnapshot() devReloadSnapshot {
 	return snap
 }
 
+func devWindowSnapshot(w *Window) devWindowInfo {
+	b := w.native.Bounds()
+	return devWindowInfo{
+		ID:         w.id,
+		Title:      w.Title(),
+		StateKey:   w.stateKey,
+		X:          b.X,
+		Y:          b.Y,
+		Width:      b.Width,
+		Height:     b.Height,
+		Maximized:  w.native.IsMaximized(),
+		FullScreen: w.native.IsFullScreen(),
+		Focused:    w.native.IsFocused(),
+	}
+}
+
+func handleDevWindowsCommand(args []string) (any, error) {
+	if len(args) == 0 {
+		var out []devWindowInfo
+		onMain(func() {
+			withWindowsSnapshot(func(list []*Window) {
+				for _, w := range list {
+					if w != nil && w.native != nil {
+						out = append(out, devWindowSnapshot(w))
+					}
+				}
+			})
+		})
+		return out, nil
+	}
+	if !strings.EqualFold(args[0], "resize") {
+		return nil, fmt.Errorf("unknown windows subcommand %q (usage: windows [resize <width> <height> [id]])", args[0])
+	}
+	if len(args) != 3 && len(args) != 4 {
+		return nil, errors.New("usage: windows resize <width> <height> [id]")
+	}
+	width, err := strconv.Atoi(args[1])
+	if err != nil || width <= 0 {
+		return nil, fmt.Errorf("invalid resize width %q", args[1])
+	}
+	height, err := strconv.Atoi(args[2])
+	if err != nil || height <= 0 {
+		return nil, fmt.Errorf("invalid resize height %q", args[2])
+	}
+	var targetID int
+	if len(args) == 4 {
+		targetID, err = strconv.Atoi(args[3])
+		if err != nil || targetID <= 0 {
+			return nil, fmt.Errorf("invalid window id %q", args[3])
+		}
+	}
+
+	var out []devWindowInfo
+	onMain(func() {
+		withWindowsSnapshot(func(list []*Window) {
+			var target *Window
+			for _, w := range list {
+				if w == nil || w.native == nil {
+					continue
+				}
+				if targetID > 0 {
+					if w.id == targetID {
+						target = w
+						break
+					}
+					continue
+				}
+				if w.flyout == nil {
+					target = w
+					break
+				}
+			}
+			if target == nil {
+				return
+			}
+			b := target.native.Bounds()
+			b.Width = width
+			b.Height = height
+			target.native.SetBounds(b)
+			out = []devWindowInfo{devWindowSnapshot(target)}
+		})
+	})
+	if len(out) == 0 {
+		if targetID > 0 {
+			return nil, fmt.Errorf("window #%d not found", targetID)
+		}
+		return nil, errors.New("no open window available to resize")
+	}
+	return out, nil
+}
+
 func startDevControl() {
 	if IsDev() {
 		ensureDevStateLoaded()
@@ -469,32 +561,7 @@ func startDevControl() {
 	}
 
 	unsubs := []func(){
-		ctl.RegisterCommand("windows", func(_ []string) (any, error) {
-			var out []devWindowInfo
-			onMain(func() {
-				withWindowsSnapshot(func(list []*Window) {
-					for _, w := range list {
-						if w == nil || w.native == nil {
-							continue
-						}
-						b := w.native.Bounds()
-						out = append(out, devWindowInfo{
-							ID:         w.id,
-							Title:      w.Title(),
-							StateKey:   w.stateKey,
-							X:          b.X,
-							Y:          b.Y,
-							Width:      b.Width,
-							Height:     b.Height,
-							Maximized:  w.native.IsMaximized(),
-							FullScreen: w.native.IsFullScreen(),
-							Focused:    w.native.IsFocused(),
-						})
-					}
-				})
-			})
-			return out, nil
-		}),
+		ctl.RegisterCommand("windows", handleDevWindowsCommand),
 		ctl.RegisterCommand(ctl.CmdSession, func(args []string) (any, error) {
 			if len(args) == 0 {
 				return nil, errors.New("usage: session <reload-prepare [noquit]|reload-clear|quit [reloading]>")

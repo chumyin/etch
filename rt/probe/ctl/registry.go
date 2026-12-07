@@ -76,7 +76,7 @@ var canonicalCommandCatalog = []CommandSpec{
 	{Name: "status", Group: "session", Summary: "Show probe, trigger, capture, and runtime status"},
 	{Name: CmdCapabilities, Group: "session", Summary: "Show supported DevTools host capabilities & commands"},
 	{Name: "commands", Group: "session", Summary: "List all supported server commands"},
-	{Name: "windows", Group: "session", Summary: "List open Etch windows & geometry"},
+	{Name: "windows", Group: "session", Summary: "List open Etch windows & geometry (or windows resize <w> <h> [id])"},
 	{Name: CmdDiag, Group: "session", Summary: "Aggregate status, env, l1, audits, and recent jank in one shot"},
 	{Name: CmdSession, Group: "session", Summary: "Manage session lifecycle (reload-prepare|reload-clear|quit)"},
 

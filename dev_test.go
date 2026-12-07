@@ -192,3 +192,26 @@ func TestDevOnReloadClaimAndExpireTTL(t *testing.T) {
 		t.Fatalf("k.c after TTL expiry = %q, want untouched initC", c)
 	}
 }
+
+func TestHandleDevWindowsCommandValidation(t *testing.T) {
+	if _, err := handleDevWindowsCommand([]string{"bogus"}); err == nil {
+		t.Fatal("expected error for unknown windows subcommand")
+	}
+	for _, args := range [][]string{
+		{"resize"},
+		{"resize", "800"},
+		{"resize", "800", "600", "1", "extra"},
+		{"resize", "0", "600"},
+		{"resize", "800", "-10"},
+		{"resize", "abc", "600"},
+		{"resize", "800", "600", "0"},
+		{"resize", "800", "600", "bad"},
+	} {
+		if _, err := handleDevWindowsCommand(args); err == nil {
+			t.Fatalf("expected validation error for args %v", args)
+		}
+	}
+	if _, err := handleDevWindowsCommand([]string{"resize", "960", "850"}); err == nil {
+		t.Fatal("expected error when no open window matches resize")
+	}
+}
