@@ -291,21 +291,29 @@ func TestStationaryRepeatedClicksSpatialGridAndScrolledScope(t *testing.T) {
 
 	tv, err := NewTestView(func(c *Ctx) {
 		Col(c).Size(Px(400), Px(300)).Body(func() {
-			Scope(c, func(c *Ctx) {
-				cnt := topClicks.Get(c)
-				bg := Hex(0x224488)
-				if cnt%2 == 1 {
-					bg = Hex(0x4466aa)
-				}
-				Box(c).
-					Size(Px(160), Px(36)).
-					Focusable().
-					Bg(bg).
-					HoverBg(Hex(0x335599)).
-					PressBg(Hex(0x112244)).
-					OnClick(func(*InputEvent) {
-						topClicks.Set(topClicks.Peek() + 1)
-					})
+			Row(c).Size(Px(400), Px(36)).Gap(8).Body(func() {
+				Scope(c, func(c *Ctx) {
+					cnt := topClicks.Get(c)
+					bg := Hex(0x224488)
+					if cnt%2 == 1 {
+						bg = Hex(0x4466aa)
+					}
+					Box(c).
+						Size(Px(160), Px(36)).
+						Focusable().
+						Bg(bg).
+						HoverBg(Hex(0x335599)).
+						PressBg(Hex(0x112244)).
+						OnClick(func(*InputEvent) {
+							topClicks.Set(topClicks.Peek() + 1)
+						})
+				})
+				// Register >= 150 visible interactive regions on one layer so rt/hit spatial grid is active.
+				Wrap(c).Size(Px(220), Px(36)).Body(func() {
+					for range 150 {
+						Box(c).Size(Px(4), Px(4)).HoverBg(Hex(0xdddddd))
+					}
+				})
 			})
 
 			Col(c).

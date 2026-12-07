@@ -230,7 +230,7 @@ func (v *View) freeSubtreeRec(id NodeID) {
 				v.removeDeferredSubtree(id)
 			}
 			cl := &v.coldLayouts[n.coldLayout]
-			if cl.transIdx|cl.measIdx|cl.extraIdx|cl.gridIdx|cl.anchorIdx|cl.scrollIdx|cl.stickyIdx|cl.hookIdx != 0 {
+			if cl.transIdx|cl.measIdx|cl.extraIdx|cl.gridIdx|cl.anchorIdx|cl.scrollIdx|cl.stickyIdx|cl.hookIdx|cl.flowIdx != 0 {
 				if cl.scrollIdx != 0 && v.coldScrolls[cl.scrollIdx].hitSynced {
 					v.removeNodeHitRegion(id)
 					v.coldScrolls[cl.scrollIdx].hitSynced = false
@@ -243,6 +243,7 @@ func (v *View) freeSubtreeRec(id NodeID) {
 				v.freeColdScroll(cl)
 				v.freeColdSticky(cl)
 				v.freeNodeHook(cl)
+				v.freeFlowIndex(id, cl)
 			}
 			*cl = coldLayout{}
 			v.freeLayouts = append(v.freeLayouts, n.coldLayout)

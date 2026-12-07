@@ -407,6 +407,9 @@ func (v *View) hideSubtreeResources(id NodeID) {
 		v.cleanupStickyLinks(n.coldLayout)
 		v.clearNodeDrawOnHide(id)
 		v.hideNodeAnchor(id)
+		if flowIdx := v.coldLayouts[n.coldLayout].flowIdx; flowIdx != 0 {
+			v.clearFlowWindowState(id, &v.flowIndices[flowIdx])
+		}
 	}
 	if n.coldText != 0 {
 		ct := &v.coldTexts[n.coldText]
@@ -518,9 +521,18 @@ func (v *View) syncPaintOrderSubtree(id NodeID, sc *scene.Scene) {
 			tb.SyncPaintOrder(&v.paintOrderSync)
 		}
 	}
+	if n.coldLayout != 0 {
+		if flowIdx := v.coldLayouts[n.coldLayout].flowIdx; flowIdx != 0 && v.flowIndices[flowIdx].windowed {
+			for _, ch := range v.flowIndices[flowIdx].liveNodes {
+				v.syncPaintOrderSubtree(ch, sc)
+			}
+			goto afterPaintChildren
+		}
+	}
 	for ch := n.firstChild; ch != 0; ch = v.nodes[ch].nextSibling {
 		v.syncPaintOrderSubtree(ch, sc)
 	}
+afterPaintChildren:
 	if overLayer != 0 {
 		v.paintOrderSync.VisitLayer(sc, overLayer)
 	}
@@ -560,9 +572,17 @@ func (v *View) syncHitOrderSubtree(id NodeID, idx *hit.Index, order *uint32) boo
 			found = true
 		}
 	}
-	for ch := n.firstChild; ch != 0; ch = v.nodes[ch].nextSibling {
-		if v.syncHitOrderSubtree(ch, idx, order) {
-			found = true
+	if n.coldLayout != 0 && v.coldLayouts[n.coldLayout].flowIdx != 0 && v.flowIndices[v.coldLayouts[n.coldLayout].flowIdx].windowed {
+		for _, ch := range v.flowIndices[v.coldLayouts[n.coldLayout].flowIdx].liveNodes {
+			if v.syncHitOrderSubtree(ch, idx, order) {
+				found = true
+			}
+		}
+	} else {
+		for ch := n.firstChild; ch != 0; ch = v.nodes[ch].nextSibling {
+			if v.syncHitOrderSubtree(ch, idx, order) {
+				found = true
+			}
 		}
 	}
 	if !found {

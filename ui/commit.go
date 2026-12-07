@@ -33,6 +33,9 @@ func (v *View) onAnimate(s *engine.Surface, now time.Duration) bool {
 	if len(v.deferredSubtrees) > 0 {
 		v.syncDeferredSubtrees()
 	}
+	if len(v.flowContainers) > 0 {
+		v.syncFlowWindows()
+	}
 	if len(v.windowedTexts) > 0 {
 		v.syncWindowedTexts(true)
 	}
@@ -222,6 +225,9 @@ func (v *View) finishCommitFrame(dirty input.DirtyScope) {
 		}
 		v.syncDeferredSubtrees()
 	}
+	if len(v.flowContainers) > 0 {
+		v.syncFlowWindows()
+	}
 	if v.hitOrderDirty {
 		v.syncHitRegionOrders()
 	}
@@ -406,6 +412,10 @@ func (v *View) tryScopeLocalCommit() bool {
 			return false
 		}
 		cn := &v.nodes[node]
+		if evicted, _ := v.isInsideEvictedFlowItem(node); evicted {
+			v.clearEvictedDirtyBits(node)
+			continue
+		}
 		if cn.layer != 0 || v.nodeNeedsLayer(node, cn) || cn.hasVisualPaint() || v.nodeHasDraw(cn) || cn.firstChild == 0 || cn.chunk != 0 {
 			return false
 		}
@@ -423,6 +433,10 @@ func (v *View) tryScopeLocalCommit() bool {
 		node := v.scopes[scID].node
 		cn := &v.nodes[node]
 		if cn.dirty == 0 {
+			continue
+		}
+		if evicted, _ := v.isInsideEvictedFlowItem(node); evicted {
+			v.clearEvictedDirtyBits(node)
 			continue
 		}
 		memo, _ := v.getChunkMemo(node)
@@ -479,6 +493,10 @@ func (v *View) collectLocalCommitTargets(targets *[16]NodeID, skipRebuilt bool) 
 		if cn.dirty&(nodeDirtyBuild|nodeDirtyLayout|nodeDirtyCommit|nodeDirtySubtreeCommit) == 0 {
 			continue
 		}
+		if evicted, _ := v.isInsideEvictedFlowItem(nid); evicted {
+			v.clearEvictedDirtyBits(nid)
+			continue
+		}
 		if !cn.isVisible() || v.isPortalNode(nid) || v.isTransitionPromoted(nid) {
 			return 0, false
 		}
@@ -530,6 +548,10 @@ func (v *View) commitLocalTargets(targets []NodeID) {
 		if cn.dirty&(nodeDirtyBuild|nodeDirtyLayout|nodeDirtyCommit|nodeDirtySubtreeCommit) == 0 {
 			continue
 		}
+		if evicted, _ := v.isInsideEvictedFlowItem(nid); evicted {
+			v.clearEvictedDirtyBits(nid)
+			continue
+		}
 		memo, _ := v.getChunkMemo(nid)
 		sctx := v.resolveScrollCtxForContainer(cn.parent)
 		if !v.nodeNeedsLayer(nid, cn) && cn.layer == 0 && cn.kind != nodeText && !v.nodeHasDraw(cn) && cn.firstChild != 0 {
@@ -551,10 +573,12 @@ func (v *View) tryLocalNodeCommit() bool {
 	}
 	var targets [16]NodeID
 	nTargets, ok := v.collectLocalCommitTargets(&targets, false)
-	if !ok || nTargets == 0 {
+	if !ok {
 		return false
 	}
-	v.commitLocalTargets(targets[:nTargets])
+	if nTargets > 0 {
+		v.commitLocalTargets(targets[:nTargets])
+	}
 	return true
 }
 
@@ -952,6 +976,9 @@ func (v *View) trySkipCleanRun(runHead NodeID, effLayer scene.LayerID, memo chun
 }
 
 func (v *View) commitChildList(parent NodeID, effLayer scene.LayerID, ox, oy float32, sctx commitScrollCtx) bool {
+	if hasLayer, handled := v.tryCommitFlowWindow(parent, effLayer, ox, oy, sctx); handled {
+		return hasLayer
+	}
 	sc := v.surf.Scene()
 	var runHead, runLast NodeID
 	var runScope ScopeID

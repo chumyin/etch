@@ -105,8 +105,9 @@ func (v *View) auditLayoutDFS(id NodeID, vp geom.RectF, clipStack []devClipAnces
 	if !n.isAlive() {
 		return
 	}
-	if int(id) < len(v.deferredSubtreeIdx) && v.deferredSubtreeIdx[id] != 0 {
-		// Offscreen RelayoutBoundary subtrees have not been laid out yet;
+	if (n.coldLayout != 0 && v.coldLayouts[n.coldLayout].layoutState&coldLayoutDeferred != 0) ||
+		(int(id) < len(v.deferredSubtreeIdx) && v.deferredSubtreeIdx[id] != 0) {
+		// Offscreen deferred subtrees have not been laid out yet;
 		// descending into them emits false zero_size warnings.
 		return
 	}

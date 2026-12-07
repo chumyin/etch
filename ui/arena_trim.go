@@ -121,6 +121,12 @@ func (v *View) TrimMemory(tier gpu.ResidencyTier) int {
 	reclaimed += r
 	v.deferredSubtreeIdx, r = trimTrailingZeroUint32(v.deferredSubtreeIdx, 0, 16, aggressive)
 	reclaimed += r
+	v.flowIndices, v.freeFlowIdx, freeBits, r = trimTrailingFree(v.flowIndices, v.freeFlowIdx, freeBits, 1, 4, aggressive)
+	reclaimed += r
+	v.flowMarks, r = trimTrailingZeroUint32(v.flowMarks, 0, 64, aggressive)
+	reclaimed += r
+	reclaimed += trimEmptyScratch(&v.flowLiveScratch, 64, aggressive)
+	reclaimed += trimEmptyScratch(&v.flowProtScratch, 16, aggressive)
 	v.hitSubtreeBits, r = trimHitBits(v.hitSubtreeBits, len(v.nodes), aggressive)
 	reclaimed += r
 

@@ -238,8 +238,21 @@ func (v *View) layoutNodeAt(id NodeID, x, y, availW, availH float32, forceW, for
 			(cl.memoFlags&memoForceW != 0) == forceW &&
 			(cl.memoFlags&memoForceH != 0) == forceH &&
 			(cl.memoFlags&memoRTL != 0) == rtl {
-			v.setNodeRectLayout(id, x, y, n.rect[2], n.rect[3], markPosDirty)
-			return
+			canHit := true
+			if cl.layoutState&coldLayoutDeferred != 0 {
+				if v.layoutDeferBypass || len(v.layoutScrollStack) == 0 {
+					canHit = false
+				} else {
+					top := v.layoutScrollStack[len(v.layoutScrollStack)-1]
+					if top.invalid || !v.isScrollRectOffscreenFrom(top, top.relX+x, top.relY+y, n.rect[2], n.rect[3]) {
+						canHit = false
+					}
+				}
+			}
+			if canHit {
+				v.setNodeRectLayout(id, x, y, n.rect[2], n.rect[3], markPosDirty)
+				return
+			}
 		}
 	}
 
@@ -326,11 +339,11 @@ func (v *View) layoutNodeAt(id NodeID, x, y, availW, availH float32, forceW, for
 		v.setNodeRectLayout(id, x, y, w, h, markPosDirty)
 	} else {
 		if !v.layoutDeferBypass && len(v.layoutScrollStack) > 0 &&
-			n.flags&nodeFlagRelayoutBound != 0 && wFixed && hFixed && scrollAxes == 0 && n.firstChild != 0 &&
+			wFixed && hFixed && scrollAxes == 0 && n.firstChild != 0 &&
 			!v.nodeNeedsLayer(id, n) && !v.isPortalNode(id) && n.layoutFlags&(layoutFlagOnLayout|layoutFlagCustom) == 0 &&
 			(n.coldLayout == 0 || v.coldLayouts[n.coldLayout].layoutState&coldLayoutMaterialized == 0) {
 			top := v.layoutScrollStack[len(v.layoutScrollStack)-1]
-			if !top.invalid && !v.subtreeHasPortalOrAnchor(id) &&
+			if !top.invalid && !v.subtreeHasDeferBlocker(id) &&
 				v.isScrollRectOffscreenFrom(top, top.relX+x, top.relY+y, w, h) {
 				v.setNodeRectLayout(id, x, y, w, h, markPosDirty)
 				n = &v.nodes[id]
@@ -434,6 +447,7 @@ func (v *View) layoutNodeAt(id NodeID, x, y, availW, availH float32, forceW, for
 			w, h = clampConstraintSize(w, h, minW, maxW, minH, maxH, aspect, wFixed, hFixed)
 			baseline = childBase
 			v.setNodeRectLayout(id, x, y, w, h, markPosDirty)
+			v.updateNodeFlowIndex(id, horizontal, rtl, hasFloat)
 
 		case nodeWrap:
 			var usedW, usedH, childBase float32
@@ -604,7 +618,7 @@ func (v *View) layoutNodeAt(id NodeID, x, y, availW, availH float32, forceW, for
 		cl.memoAvailH = availH
 		cl.memoFlags = mf
 		cl.baseline = baseline
-		if n.flags&nodeFlagRelayoutBound != 0 && wFixed && hFixed && scrollAxes == 0 && n.kind != nodeText {
+		if wFixed && hFixed && scrollAxes == 0 && n.kind != nodeText && n.firstChild != 0 {
 			cl.layoutState = (cl.layoutState &^ coldLayoutDeferred) | coldLayoutMaterialized
 		}
 		if cl.measIdx != 0 {

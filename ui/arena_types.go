@@ -243,6 +243,7 @@ type coldLayout struct {
 	anchorIdx   uint32
 	hookIdx     uint32
 	transIdx    uint32
+	flowIdx     uint32
 	memoFlags   uint8
 	layoutState uint8
 	_           [2]byte

@@ -90,7 +90,11 @@ func (v *View) fixedBoundaryHeight(id NodeID) (float32, bool) {
 			}
 			return 0, false
 		}
-		if n.flags&nodeFlagRelayoutBound == 0 || n.isCollapsed() || n.isFloat() {
+		if n.isCollapsed() || n.isFloat() || v.nodeNeedsLayer(cur, n) || v.isPortalNode(cur) ||
+			n.layoutFlags&(layoutFlagOnLayout|layoutFlagCustom) != 0 {
+			return 0, false
+		}
+		if n.coldLayout != 0 && v.coldLayouts[n.coldLayout].layoutState&coldLayoutMaterialized != 0 {
 			return 0, false
 		}
 		szH := n.sizeAt(1)

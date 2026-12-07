@@ -199,11 +199,14 @@ func newWorkloadStudioScenario(tb testing.TB, backend string, rec *probe.Recorde
 	if s.rootBuilds != 1 {
 		tb.Fatalf("studio initial rootBuilds=%d, want 1", s.rootBuilds)
 	}
-	if chunks := tv.Harness.Surface.Scene().Slab().LiveChunks(); chunks < 2020 {
-		tb.Fatalf("studio fairness: expected >=2020 live chunks, got %d", chunks)
+	if live := tv.View.Dev().ArenaStats().LiveNodes; live < 2020 {
+		tb.Fatalf("studio fairness: expected >=2020 L2 live nodes, got %d", live)
 	}
-	if hits := tv.Harness.Surface.Hit().Len(); hits < 2018 {
-		tb.Fatalf("studio fairness: expected >=2018 hit regions, got %d", hits)
+	if chunks := tv.Harness.Surface.Scene().Slab().LiveChunks(); chunks == 0 || chunks >= 600 {
+		tb.Fatalf("studio viewport windowing: expected bounded non-zero live chunks (<600), got %d", chunks)
+	}
+	if hits := tv.Harness.Surface.Hit().Len(); hits == 0 {
+		tb.Fatalf("studio expected non-zero hit regions, got %d", hits)
 	}
 	return s
 }
@@ -512,8 +515,11 @@ func newWorkloadDataGridScenario(tb testing.TB, backend string, rec *probe.Recor
 	if s.rootBuilds != 1 {
 		tb.Fatalf("datagrid initial rootBuilds=%d, want 1", s.rootBuilds)
 	}
-	if chunks := tv.Harness.Surface.Scene().Slab().LiveChunks(); chunks < 1500 {
-		tb.Fatalf("datagrid fairness: expected >=1500 chunks, got %d", chunks)
+	if live := tv.View.Dev().ArenaStats().LiveNodes; live < 1500 {
+		tb.Fatalf("datagrid fairness: expected >=1500 L2 live nodes, got %d", live)
+	}
+	if chunks := tv.Harness.Surface.Scene().Slab().LiveChunks(); chunks == 0 || chunks >= 600 {
+		tb.Fatalf("datagrid viewport windowing: expected bounded non-zero chunks (<600), got %d", chunks)
 	}
 	return s
 }

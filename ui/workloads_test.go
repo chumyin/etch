@@ -649,11 +649,14 @@ func newWorkloadList3000Scenario(tb testing.TB, backend string, rec *probe.Recor
 	if s.rootBuilds != 1 {
 		tb.Fatalf("list3000 initial rootBuilds=%d, want 1", s.rootBuilds)
 	}
-	if chunks := tv.Harness.Surface.Scene().Slab().LiveChunks(); chunks < 3000 {
-		tb.Fatalf("list3000 fairness: expected >=3000 live chunks, got %d", chunks)
+	if live := tv.View.Dev().ArenaStats().LiveNodes; live < 3000 {
+		tb.Fatalf("list3000 fairness: expected >=3000 L2 live nodes, got %d", live)
 	}
-	if hits := tv.Harness.Surface.Hit().Len(); hits < 3000 {
-		tb.Fatalf("list3000 fairness: expected >=3000 hit regions, got %d", hits)
+	if chunks := tv.Harness.Surface.Scene().Slab().LiveChunks(); chunks == 0 || chunks >= 500 {
+		tb.Fatalf("list3000 viewport windowing: expected bounded non-zero live chunks (<500), got %d", chunks)
+	}
+	if hits := tv.Harness.Surface.Hit().Len(); hits == 0 || hits >= 500 {
+		tb.Fatalf("list3000 viewport windowing: expected bounded non-zero hit regions (<500), got %d", hits)
 	}
 	return s
 }

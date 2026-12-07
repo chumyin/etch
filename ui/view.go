@@ -110,6 +110,13 @@ type View struct {
 	layoutHoverNodes      []NodeID
 	shortcutCaptureNodes  []NodeID
 	dropTargetNodes       []NodeID
+	flowIndices           []nodeFlowIndex
+	freeFlowIdx           []uint32
+	flowContainers        []NodeID
+	flowMarks             []uint32
+	flowMarkGen           uint32
+	flowLiveScratch       []NodeID
+	flowProtScratch       []NodeID
 	hitOwner              uint32
 	hitRegionOrder        uint32
 	hitOrderDirty         bool
@@ -580,6 +587,7 @@ func newViewCore(rt *engine.Runtime, root func(*Ctx), opts ViewOptions) *View {
 		coldAnchorRefs:     make([]*Ref, 1, 4),
 		coldScrolls:        make([]coldScroll, 1, 4),
 		coldStickies:       make([]coldSticky, 1, 4),
+		flowIndices:        make([]nodeFlowIndex, 1, 4),
 		nodeHooks:          make([]nodeHook, 1, 4),
 		drawNodes:          make([]nodeDraw, 1),
 		rtAnchors:          make([]nodeSurfaceAnchor, 1),
@@ -1003,6 +1011,15 @@ func (v *View) onSurfaceDetach(_ *engine.Surface) {
 	v.coldAnchorRefs = v.coldAnchorRefs[:min(len(v.coldAnchorRefs), 1)]
 	v.onLayoutNodes = v.onLayoutNodes[:0]
 	v.scrollOffsetNodes = v.scrollOffsetNodes[:0]
+	clear(v.flowIndices[1:])
+	v.flowIndices = v.flowIndices[:1]
+	v.freeFlowIdx = v.freeFlowIdx[:0]
+	v.flowContainers = v.flowContainers[:0]
+	clear(v.flowMarks)
+	v.flowMarks = v.flowMarks[:0]
+	v.flowMarkGen = 0
+	v.flowLiveScratch = v.flowLiveScratch[:0]
+	v.flowProtScratch = v.flowProtScratch[:0]
 	v.layoutHoverNodes = v.layoutHoverNodes[:0]
 	v.layoutHoverCount = 0
 	v.shortcutCaptureNodes = v.shortcutCaptureNodes[:0]

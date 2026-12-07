@@ -644,6 +644,7 @@ func (dv DevView) ArenaStats() DevArenaStats {
 		len(v.coldAnchors)*int(unsafe.Sizeof(coldAnchor{})) +
 		len(v.coldScrolls)*int(unsafe.Sizeof(coldScroll{})) +
 		len(v.coldStickies)*int(unsafe.Sizeof(coldSticky{})) +
+		len(v.flowIndices)*int(unsafe.Sizeof(nodeFlowIndex{})) +
 		len(v.coldPaints)*int(unsafe.Sizeof(coldPaint{})) +
 		len(v.brushSlots)*int(unsafe.Sizeof(nodeBrushSlot{})) +
 		len(v.coldStatePaints)*int(unsafe.Sizeof(coldStatePaint{})) +
