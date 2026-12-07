@@ -71,12 +71,6 @@ func init() {
 		}
 		return nil
 	}
-	host.NativeOrNilWindow = func(win any) driver.Window {
-		if w, ok := win.(*Window); ok && w != nil {
-			return w.native
-		}
-		return nil
-	}
 	host.CloseWindow = func(win any) {
 		if w, ok := win.(*Window); ok && w != nil {
 			w.close()
@@ -87,13 +81,6 @@ func init() {
 			w.contentCommand(cmd)
 		}
 	}
-	host.FocusedWindow = func() any {
-		w := FocusedWindow()
-		if w == nil {
-			return nil
-		}
-		return w
-	}
 	host.Windows = func() []host.WindowHandle {
 		var out []host.WindowHandle
 		withWindowsSnapshot(func(list []*Window) {
@@ -103,17 +90,6 @@ func init() {
 			}
 		})
 		return out
-	}
-	host.WindowSetVibrancy = func(win any, material string) {
-		if w, ok := win.(*Window); ok && w != nil {
-			w.SetVibrancy(material)
-		}
-	}
-	host.WindowSetVibrancyTint = func(win any, color string) error {
-		if w, ok := win.(*Window); ok && w != nil {
-			return w.SetVibrancyTint(color)
-		}
-		return errDestroyed
 	}
 	host.UpdateBackgrounds = updateBackgrounds
 	host.ContentThemeChanged = contentThemeChanged

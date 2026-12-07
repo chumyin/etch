@@ -11,9 +11,6 @@ import (
 // Notifications use UNUserNotificationCenter, which only works for apps
 // running from a bundle with an identifier.
 
-// Registered by NewNotification so apps without senders do not link Intents.
-var prepareCommunication func(*Backend, *driver.Notification, id, func(error)) bool
-
 // runOnMain runs fn on the main thread; used by callbacks the system
 // delivers on background queues.
 func (b *Backend) runOnMain(fn func()) {
@@ -139,7 +136,7 @@ func (b *Backend) addNotification(n *driver.Notification, done func(error)) {
 		if len(n.Image) > 0 {
 			done = attachImage(content, n.Image, done)
 		}
-		if n.Sender != nil && prepareCommunication != nil && prepareCommunication(b, n, content, done) {
+		if n.Sender != nil && b.addCommunicationNotification(n, content, done) {
 			return
 		}
 		b.submitNotification(n, content, done)

@@ -222,12 +222,6 @@ func init() {
 	host.RefreshMenus = refreshMenus
 	host.AppMenuInit = initAppMenu
 	host.AppMenuSnapshot = func() *driver.Menu { return AppMenu().snapshot() }
-	host.WindowMenuSnapshot = func(win any) *driver.Menu {
-		if w, ok := win.(*etch.Window); ok && w != nil {
-			return WindowMenu(w).snapshot()
-		}
-		return nil
-	}
 	host.MenuItemClicked = menuItemClicked
 	host.SnapshotPopupMenu = snapshotPopupMenu
 	host.ClickPopupItem = clickPopupItem
@@ -445,7 +439,7 @@ func (m *Menu) popup(win *etch.Window, pos *driver.Point, rtl bool) {
 	snap := m.snapshot()
 	snap.RightToLeft = rtl
 	host.OnMain(func() {
-		host.Backend().PopupMenu(snap, host.NativeOrNilWindow(win), pos)
+		host.Backend().PopupMenu(snap, host.WindowNative(win), pos)
 	})
 	runtime.KeepAlive(m)
 }
@@ -631,15 +625,6 @@ func prepareItem(it *MenuItem, parent *Menu) *MenuItem {
 // MenuIcon is an image a menu item shows beside its label, made once and
 // given to any number of items (MenuItem.Icon, SetIcon).
 type MenuIcon struct{ p *driver.MenuIcon }
-
-// PlatformMenuIcon returns what the icon shows, for the items of package
-// ui's menus (ui.MenuItem.Icon), nil for a nil icon.
-func (m *MenuIcon) PlatformMenuIcon() *driver.MenuIcon {
-	if m == nil {
-		return nil
-	}
-	return m.p
-}
 
 // NewMenuIcon makes an icon for menu items of a PNG image, which it copies.
 // The image is shown in its own colors, as a flag; with template, it is a

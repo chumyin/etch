@@ -63,6 +63,13 @@ func TestSemanticTierImportDAG(t *testing.T) {
 					if relImp != "gfx/geom" && relImp != "sys/transfer" {
 						t.Errorf("%s (%s): sys/input must only import gfx/geom or sys/transfer (not %s)", p, relPkg, impPath)
 					}
+				case tier == "sys":
+					if hasPkgPrefix(relImp, "rt") || hasPkgPrefix(relImp, "ui") ||
+						hasPkgPrefix(relImp, "kit") || hasPkgPrefix(relImp, "native") ||
+						hasPkgPrefix(relImp, "internal/gpu") || hasPkgPrefix(relImp, "internal/os/mock") ||
+						isOSBackendImport(relImp) {
+						t.Errorf("%s (%s): sys tier must not import %s", p, relPkg, impPath)
+					}
 				case tier == "rt":
 					if hasPkgPrefix(relImp, "ui") || hasPkgPrefix(relImp, "kit") ||
 						hasPkgPrefix(relImp, "native") || isOSBackendImport(relImp) {
@@ -283,9 +290,6 @@ func isAllowlistedInternalType(relPkg, typeName string) bool {
 
 func isAllowlistedInternalFunc(relPkg, recvName, funcName string) bool {
 	if relPkg == "rt/engine" && recvName == "Surface" && funcName == "AttachContent" {
-		return true
-	}
-	if relPkg == "sys/menu" && recvName == "MenuIcon" && funcName == "PlatformMenuIcon" {
 		return true
 	}
 	return false

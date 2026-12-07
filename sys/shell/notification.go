@@ -60,7 +60,6 @@ func NewNotification(opts NotificationOptions) *Notification {
 		sender.Name = cmp.Or(sender.Name, opts.Title)
 		sender.Avatar = slices.Clone(sender.Avatar)
 		opts.Sender = &sender
-		enableNotificationSenders()
 	}
 	return &Notification{id: id, opts: opts}
 }

@@ -1,5 +1,4 @@
-// Package host bridges the core package etch with outer package desktop
-// without exposing internal primitives on root.
+// Package host bridges root package etch with sys/* and native/* without import cycles.
 package host
 
 import (
@@ -73,16 +72,12 @@ var (
 	WindowNative         func(win any) driver.Window
 	CloseWindow          func(win any)
 	ContentCommand       func(win any, cmd string)
-	FocusedWindow        func() any
 	Windows              func() []WindowHandle
-	WindowSetVibrancy    func(win any, material string)
-	WindowSetVibrancyTint func(win any, color string) error
 	UpdateBackgrounds    func()
 	ContentThemeChanged  func()
 	ContentLocaleChanged func()
 	ActivationPolicy     func() string
 	SetActivationPolicy  func(policy string)
-	NativeOrNilWindow    func(win any) driver.Window
 
 	// Extension hooks registered by sys/* and native/*.
 	PowerEvent            func(event string)
@@ -106,7 +101,6 @@ var (
 	LocaleRTL             func() bool
 	AppMenuInit           func()
 	AppMenuSnapshot       func() *driver.Menu
-	WindowMenuSnapshot    func(win any) *driver.Menu
 	MenuItemClicked       func(id int, win any)
 	SnapshotPopupMenu     func(m *driver.Menu, chosen func(int)) *driver.Menu
 	ClickPopupItem        func(id int) bool

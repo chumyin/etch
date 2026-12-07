@@ -12,14 +12,6 @@ import (
 	"github.com/ekesti/etch/internal/os/driver"
 )
 
-var enableNotificationSenders sync.Once
-
-// EnableNotificationSenders registers the opt-in translator before a sender
-// notification can reach the backend. Later constructors only read the Once.
-func EnableNotificationSenders() {
-	enableNotificationSenders.Do(func() { prepareCommunication = (*Backend).addCommunicationNotification })
-}
-
 var communicationAuthorization struct {
 	once    sync.Once
 	granted bool

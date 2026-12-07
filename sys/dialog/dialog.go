@@ -161,7 +161,7 @@ func Open(opts OpenOptions) ([]string, error) {
 		TreatPackagesAsDirectories: opts.TreatPackagesAsDirectories,
 	}
 	if !host.PostMain(func() {
-		host.Backend().Dialogs().ShowOpenDialog(host.NativeOrNilWindow(opts.Parent), popts, func(paths []string, err error) {
+		host.Backend().Dialogs().ShowOpenDialog(host.WindowNative(opts.Parent), popts, func(paths []string, err error) {
 			host.Deliver(ch, result{paths, err})
 		})
 	}) {
@@ -210,7 +210,7 @@ func Save(opts SaveOptions) (string, error) {
 		TreatPackagesAsDirectories: opts.TreatPackagesAsDirectories,
 	}
 	if !host.PostMain(func() {
-		host.Backend().Dialogs().ShowSaveDialog(host.NativeOrNilWindow(opts.Parent), popts, func(path string, err error) {
+		host.Backend().Dialogs().ShowSaveDialog(host.WindowNative(opts.Parent), popts, func(path string, err error) {
 			host.Deliver(ch, result{path, err})
 		})
 	}) {
@@ -255,7 +255,7 @@ func Message(opts MessageOptions) (MessageResult, error) {
 	}
 	ch := make(chan result, 1)
 	if !host.PostMain(func() {
-		host.Backend().Dialogs().ShowMessageBox(host.NativeOrNilWindow(opts.Parent), popts, func(r driver.MessageBoxResult, err error) {
+		host.Backend().Dialogs().ShowMessageBox(host.WindowNative(opts.Parent), popts, func(r driver.MessageBoxResult, err error) {
 			button := r.Response
 			if button < 0 || button >= len(buttons) {
 				button = cancel // dismissed without a button, e.g. when quitting
