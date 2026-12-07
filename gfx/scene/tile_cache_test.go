@@ -195,9 +195,12 @@ func TestTileCacheSnapTextTransitionAndLayerGrowth(t *testing.T) {
 	if pTransition.Flags&PlanHasTileCache != 0 {
 		t.Fatalf("expected SnapText transition frame not to reuse stale un-snapped tiles, flags=%v", pTransition.Flags)
 	}
+	if pTransition.Stats.TileCacheMisses == 0 {
+		t.Fatalf("expected TileCacheMisses >= 1 on warmup transition frame, got %+v", pTransition.Stats)
+	}
 	pSettled := sc.Compile(vp, 2, 0)
-	if pSettled.Flags&PlanHasTileCache == 0 || len(pSettled.CachedLayers) != 1 {
-		t.Fatalf("expected settled frame cached, flags=%v", pSettled.Flags)
+	if pSettled.Flags&PlanHasTileCache == 0 || len(pSettled.CachedLayers) != 1 || pSettled.Stats.TileCacheHits == 0 {
+		t.Fatalf("expected settled frame cached with TileCacheHits>=1, flags=%v stats=%+v", pSettled.Flags, pSettled.Stats)
 	}
 	settledHash := pSettled.CachedLayers[0].ContentHash
 	if settledHash == motionHash {

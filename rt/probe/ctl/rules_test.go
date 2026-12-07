@@ -2,6 +2,7 @@ package ctl
 
 import (
 	"encoding/json"
+	"fmt"
 	"path/filepath"
 	"sync/atomic"
 	"testing"
@@ -183,12 +184,15 @@ func TestRuleEngineInputScopeAndPollTriggers(t *testing.T) {
 	srv, err := ListenWithOptions("127.0.0.1:0", rec, ServerOptions{
 		DisableGlobals: true,
 		Commands: map[string]RawCommandHandler{
-			CmdAuditLayout: func(_ []string, _ string) (any, error) {
-				issues := []string{}
-				if layoutIssues.Load() > 0 {
-					issues = append(issues, "overflow")
+			CmdAudit: func(args []string, _ string) (any, error) {
+				if len(args) > 0 && args[0] == "layout" {
+					issues := []string{}
+					if layoutIssues.Load() > 0 {
+						issues = append(issues, "overflow")
+					}
+					return map[string]any{"issues": issues}, nil
 				}
-				return map[string]any{"issues": issues}, nil
+				return nil, fmt.Errorf("unexpected audit args: %v", args)
 			},
 		},
 	})
@@ -207,7 +211,7 @@ func TestRuleEngineInputScopeAndPollTriggers(t *testing.T) {
 	for _, spec := range []RuleSpec{
 		{ID: "hit-node", When: "input.has_hit && input.hit_node == 42", MaxFires: 1, Actions: []ChainStep{{Cmd: "ping"}}},
 		{ID: "root-fb", When: "scope.reason == root_fallback", MaxFires: 1, Actions: []ChainStep{{Cmd: "ping"}}},
-		{ID: "poll-layout", Event: "poll", PollCmd: CmdAuditLayout, PollMS: 50, When: "issues.len > 0", MaxFires: 1, Actions: []ChainStep{{Cmd: "ping"}}},
+		{ID: "poll-layout", Event: "poll", PollCmd: CmdAudit + " layout", PollMS: 50, When: "issues.len > 0", MaxFires: 1, Actions: []ChainStep{{Cmd: "ping"}}},
 	} {
 		raw, _ := json.Marshal(spec)
 		var st RuleStatus

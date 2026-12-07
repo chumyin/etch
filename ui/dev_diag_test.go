@@ -78,8 +78,8 @@ func TestAuditLayoutDetectorsAndCtl(t *testing.T) {
 	defer cl.Close()
 
 	var audit ctl.AuditLayoutResult
-	if err := cl.DoJSON(ctl.CmdAuditLayout, &audit); err != nil {
-		t.Fatalf("audit-layout: %v", err)
+	if err := cl.DoJSON(ctl.CmdAudit+" layout", &audit); err != nil {
+		t.Fatalf("audit layout: %v", err)
 	}
 	if audit.NodeCount < 6 {
 		t.Fatalf("expected NodeCount >= 6, got %d", audit.NodeCount)
@@ -135,8 +135,8 @@ func TestAuditIdleDetectorsAndCtl(t *testing.T) {
 
 	// Settled initially -> Idle == true.
 	var idleRes ctl.AuditIdleResult
-	if err := cl.DoJSON(ctl.CmdAuditIdle, &idleRes); err != nil {
-		t.Fatalf("audit-idle: %v", err)
+	if err := cl.DoJSON(ctl.CmdAudit+" idle", &idleRes); err != nil {
+		t.Fatalf("audit idle: %v", err)
 	}
 	if !idleRes.Idle || idleRes.ActiveMotions != 0 || idleRes.PendingScopes != 0 || len(idleRes.Blockers) != 0 {
 		t.Fatalf("expected clean idle result, got %+v", idleRes)
@@ -149,8 +149,8 @@ func TestAuditIdleDetectorsAndCtl(t *testing.T) {
 	tv.View.Surface().MarkDirty(input.DirtyMotion | input.DirtyTree)
 
 	var busyRes ctl.AuditIdleResult
-	if err := cl.DoJSON(ctl.CmdAuditIdle, &busyRes); err != nil {
-		t.Fatalf("audit-idle busy: %v", err)
+	if err := cl.DoJSON(ctl.CmdAudit+" idle", &busyRes); err != nil {
+		t.Fatalf("audit idle busy: %v", err)
 	}
 	if busyRes.Idle || busyRes.ActiveMotions != 1 || busyRes.PendingScopes != 1 || len(busyRes.Blockers) < 2 {
 		t.Fatalf("expected busy audit-idle result with motion+scope blockers, got %+v", busyRes)
@@ -159,8 +159,8 @@ func TestAuditIdleDetectorsAndCtl(t *testing.T) {
 	// Settle everything and re-verify Idle == true.
 	tv.Settle(30)
 	var settledRes ctl.AuditIdleResult
-	if err := cl.DoJSON(ctl.CmdAuditIdle, &settledRes); err != nil {
-		t.Fatalf("audit-idle settled: %v", err)
+	if err := cl.DoJSON(ctl.CmdAudit+" idle", &settledRes); err != nil {
+		t.Fatalf("audit idle settled: %v", err)
 	}
 	if !settledRes.Idle || settledRes.ActiveMotions != 0 || settledRes.PendingScopes != 0 {
 		t.Fatalf("expected settled idle=true, got %+v", settledRes)
@@ -246,8 +246,8 @@ func TestNodeOverrideNonDestructiveAndCtl(t *testing.T) {
 	}
 	payload, _ := json.Marshal(patch)
 	var setRes ctl.NodeOverrideResult
-	if err := cl.DoJSON(fmt.Sprintf("%s set %s", ctl.CmdNodeOverride, payload), &setRes); err != nil {
-		t.Fatalf("node-override set: %v", err)
+	if err := cl.DoJSON(fmt.Sprintf("%s override set %s", ctl.CmdNode, payload), &setRes); err != nil {
+		t.Fatalf("node override set: %v", err)
 	}
 	if len(setRes.Active) != 1 || setRes.Active[0].TestID != "card" {
 		t.Fatalf("unexpected node-override set active: %+v", setRes)
@@ -288,8 +288,8 @@ func TestNodeOverrideNonDestructiveAndCtl(t *testing.T) {
 	hideTrue := true
 	hidePayload, _ := json.Marshal(ctl.NodeOverridePatch{NodeID: cardID, Hidden: &hideTrue})
 	var hideRes ctl.NodeOverrideResult
-	if err := cl.DoJSON(fmt.Sprintf("%s set %s", ctl.CmdNodeOverride, hidePayload), &hideRes); err != nil {
-		t.Fatalf("node-override set hidden: %v", err)
+	if err := cl.DoJSON(fmt.Sprintf("%s override set %s", ctl.CmdNode, hidePayload), &hideRes); err != nil {
+		t.Fatalf("node override set hidden: %v", err)
 	}
 	tv.StepFrame(48 * time.Millisecond)
 	hidPx := pixelAt(20, 20)
@@ -297,10 +297,18 @@ func TestNodeOverrideNonDestructiveAndCtl(t *testing.T) {
 		t.Fatalf("expected black background when Hidden=true override active, got %v", hidPx)
 	}
 
-	// Get overrides via ctl.
+	// Get overrides and single node info via ctl.
+	var singleNode ui.DevNodeInfo
+	if err := cl.DoJSON(fmt.Sprintf("%s get %d", ctl.CmdNode, cardID), &singleNode); err != nil {
+		t.Fatalf("node get: %v", err)
+	}
+	if uint64(singleNode.ID) != cardID || singleNode.TestID != "card" {
+		t.Fatalf("unexpected node get result: %+v", singleNode)
+	}
+
 	var getRes ctl.NodeOverrideResult
-	if err := cl.DoJSON(ctl.CmdNodeOverride+" get", &getRes); err != nil {
-		t.Fatalf("node-override get: %v", err)
+	if err := cl.DoJSON(ctl.CmdNode+" override get", &getRes); err != nil {
+		t.Fatalf("node override get: %v", err)
 	}
 	if len(getRes.Active) != 1 || getRes.Active[0].Hidden == nil || !*getRes.Active[0].Hidden {
 		t.Fatalf("unexpected node-override get result: %+v", getRes)
@@ -308,8 +316,8 @@ func TestNodeOverrideNonDestructiveAndCtl(t *testing.T) {
 
 	// Clear override -> restores original bounds and color!
 	var clearRes ctl.NodeOverrideResult
-	if err := cl.DoJSON(fmt.Sprintf("%s clear %d", ctl.CmdNodeOverride, cardID), &clearRes); err != nil {
-		t.Fatalf("node-override clear: %v", err)
+	if err := cl.DoJSON(fmt.Sprintf("%s override clear %d", ctl.CmdNode, cardID), &clearRes); err != nil {
+		t.Fatalf("node override clear: %v", err)
 	}
 	if len(clearRes.Active) != 0 || clearRes.GoSnippet != "" {
 		t.Fatalf("expected empty active overrides after clear, got %+v", clearRes)
@@ -492,5 +500,298 @@ func TestAuditLayoutSkipsDeferredOffscreenRelayoutBoundary(t *testing.T) {
 	}
 	if len(audit.Issues) != 0 {
 		t.Fatalf("expected 0 layout warnings for deferred offscreen rows, got %d (%+v)", len(audit.Issues), audit.Issues)
+	}
+}
+
+func TestScreenBoundsHitPickFocusAndTransformAudit(t *testing.T) {
+	t.Setenv("ETCH_DEV", "1")
+	t.Setenv("ETCH_DEV_CTL", "127.0.0.1:0")
+	srv, err := ctl.StartEnv(probe.NewRecorderMask(probe.MaskDefault))
+	if err != nil {
+		t.Fatalf("StartEnv: %v", err)
+	}
+	defer func() { _ = ctl.CloseActive() }()
+
+	// A container starts at X=320 (off-viewport in a 240x160 window) and is translated on-screen (-260 -> X=60).
+	// A focusable Box sits at (20, 20) inside the same window.
+	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+		ui.ZStack(c).Size(ui.Fill, ui.Fill).Body(func() {
+			ui.Box(c).
+				Access(ui.Access{TestID: "focus-target"}).
+				Focusable().
+				Pos(20, 20).
+				Size(ui.Px(60), ui.Px(30)).
+				OnClick(func(e *ui.InputEvent) {})
+
+			ui.Box(c).
+				Access(ui.Access{TestID: "translated-card"}).
+				Pos(320, 50).
+				Size(ui.Px(80), ui.Px(40)).
+				TranslateX(ui.F(-260)).
+				Bg(ui.Hex(0x2563EB))
+		})
+	}, uitest.TestViewOptions{Width: 240, Height: 160, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatalf("NewTestView: %v", err)
+	}
+	defer tv.Close()
+	tv.StepFrame(0)
+
+	// 1. TreeSnapshot reports ScreenBounds shifted to X=60 while layout Bounds remains X=320.
+	snap := tv.View.Dev().TreeSnapshot()
+	var card ui.DevNodeInfo
+	for _, nd := range snap {
+		if nd.TestID == "translated-card" {
+			card = nd
+			break
+		}
+	}
+	if card.ID == 0 {
+		t.Fatal("translated-card not found")
+	}
+	if card.Bounds.X != 320 || card.ScreenBounds.X != 60 || card.ScreenBounds.Y != 50 {
+		t.Fatalf("unexpected Bounds=%+v ScreenBounds=%+v", card.Bounds, card.ScreenBounds)
+	}
+
+	// 2. Pick at screen coordinate (80, 70) hits translated-card, while pre-transform (340, 70) does not.
+	hitsScreen := tv.View.Dev().Pick(80, 70)
+	if len(hitsScreen) == 0 || hitsScreen[0].TestID != "translated-card" {
+		t.Fatalf("Pick(80, 70) = %+v, want translated-card", hitsScreen)
+	}
+	hitsPre := tv.View.Dev().Pick(340, 70)
+	for _, h := range hitsPre {
+		if h.TestID == "translated-card" {
+			t.Fatalf("Pick(340, 70) unexpectedly matched translated-card at pre-transform coords: %+v", hitsPre)
+		}
+	}
+
+	// 3. Transform-aware AuditLayout does NOT emit false off_viewport for translated-card.
+	audit := tv.View.Dev().AuditLayout()
+	for _, iss := range audit.Issues {
+		if iss.Kind == "off_viewport" && iss.TestID == "translated-card" {
+			t.Fatalf("unexpected off_viewport for on-screen translated node: %+v", iss)
+		}
+	}
+
+	// 4. Click focus-target and verify ctl focus returns node details & ScreenBounds.
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 40, Y: 35, Button: 0, Timestamp: 10 * time.Millisecond})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 40, Y: 35, Button: 0, Timestamp: 20 * time.Millisecond})
+
+	cl, err := ctl.Dial(srv.Addr())
+	if err != nil {
+		t.Fatalf("Dial: %v", err)
+	}
+	defer cl.Close()
+
+	var focusRes ctl.FocusStateResult
+	if err := cl.DoJSON(ctl.CmdFocus, &focusRes); err != nil {
+		t.Fatalf("ctl focus: %v", err)
+	}
+	if focusRes.FocusedNodeID == 0 || focusRes.TestID != "focus-target" || focusRes.ScreenBounds == nil {
+		t.Fatalf("unexpected FocusStateResult: %+v", focusRes)
+	}
+}
+
+func TestInteractiveCtlInputWithUIView(t *testing.T) {
+	t.Setenv("ETCH_DEV", "1")
+	t.Setenv("ETCH_DEV_CTL", "127.0.0.1:0")
+	srv, err := ctl.StartEnv(probe.NewRecorderMask(probe.MaskDefault))
+	if err != nil {
+		t.Fatalf("StartEnv: %v", err)
+	}
+	defer func() { _ = ctl.CloseActive() }()
+
+	clicks := 0
+	var typed strings.Builder
+	var lastKey input.Key
+	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+		ui.Col(c).Size(ui.Fill, ui.Fill).Gap(8).Body(func() {
+			ui.Box(c).
+				Access(ui.Access{TestID: "action-btn", Label: "Submit"}).
+				Size(ui.Px(120), ui.Px(36)).
+				TranslateX(ui.F(20)).
+				OnClick(func(_ *ui.InputEvent) {
+					clicks++
+				})
+
+			ui.Box(c).
+				Access(ui.Access{TestID: "input-box"}).
+				Focusable().
+				Size(ui.Px(180), ui.Px(32)).
+				Input(ui.Input{
+					OnTextInput: func(e *ui.InputEvent) {
+						typed.WriteString(e.Text)
+					},
+					OnKeyDown: func(e *ui.InputEvent) {
+						lastKey = e.Key
+					},
+				})
+		})
+	}, uitest.TestViewOptions{Width: 320, Height: 200, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatalf("NewTestView: %v", err)
+	}
+	defer tv.Close()
+	tv.StepFrame(0)
+
+	cl, err := ctl.Dial(srv.Addr())
+	if err != nil {
+		t.Fatalf("Dial: %v", err)
+	}
+	defer cl.Close()
+
+	// Click translated button via --test-id!
+	var res ctl.InputActionResult
+	if err := cl.DoJSON(`input click --test-id action-btn`, &res); err != nil {
+		t.Fatalf("input click --test-id: %v", err)
+	}
+	if clicks != 1 {
+		t.Fatalf("expected clicks=1 after ctl click on translated button, got %d (res=%+v)", clicks, res)
+	}
+
+	// Click focusable input-box via --test-id, then type and press Enter.
+	if err := cl.DoJSON(`input click --test-id input-box`, &res); err != nil {
+		t.Fatalf("input click input-box: %v", err)
+	}
+	if err := cl.DoJSON(`input type "etch v2"`, &res); err != nil {
+		t.Fatalf("input type: %v", err)
+	}
+	if err := cl.DoJSON(`input key Enter`, &res); err != nil {
+		t.Fatalf("input key Enter: %v", err)
+	}
+	if typed.String() != "etch v2" || lastKey != input.KeyEnter {
+		t.Fatalf("typed=%q lastKey=%v; want 'etch v2' & KeyEnter", typed.String(), lastKey)
+	}
+}
+
+func TestAuditIdleTimerAndAXVisibility(t *testing.T) {
+	t.Setenv("ETCH_DEV", "1")
+	t.Setenv("ETCH_DEV_CTL", "127.0.0.1:0")
+	srv, err := ctl.StartEnv(probe.NewRecorderMask(probe.MaskDefault))
+	if err != nil {
+		t.Fatalf("StartEnv: %v", err)
+	}
+	defer func() { _ = ctl.CloseActive() }()
+
+	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+		ui.Every(c, true, 50*time.Millisecond, func() {})
+		ui.Box(c).Access(ui.Access{Role: input.RoleButton, Label: "Ping"}).Size(ui.Px(80), ui.Px(30))
+	}, uitest.TestViewOptions{Width: 200, Height: 120, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatalf("NewTestView: %v", err)
+	}
+	defer tv.Close()
+	tv.SetAccessibility(true)
+	tv.StepFrame(0)
+
+	idle := tv.View.Dev().AuditIdle()
+	if !idle.Idle || idle.ActiveTimers != 1 {
+		t.Fatalf("expected Idle=true and ActiveTimers=1, got %+v", idle)
+	}
+	foundTimerBlocker := false
+	for _, blk := range idle.Blockers {
+		if blk.Kind == "timer" && strings.Contains(blk.Detail, "ui.Every") {
+			foundTimerBlocker = true
+		}
+	}
+	if !foundTimerBlocker {
+		t.Fatalf("expected timer blocker referencing ui.Every, got %+v", idle.Blockers)
+	}
+
+	cl, err := ctl.Dial(srv.Addr())
+	if err != nil {
+		t.Fatalf("Dial: %v", err)
+	}
+	defer cl.Close()
+
+	var l1 ctl.L1StateResult
+	if err := cl.DoJSON(ctl.CmdL1, &l1); err != nil {
+		t.Fatalf("ctl l1: %v", err)
+	}
+	if !l1.Surface.AccessOn || l1.Surface.AXNodeCount < 1 || len(l1.Surface.ActiveTimers) != 1 {
+		t.Fatalf("expected AXNodeCount>=1 and 1 ActiveTimer in l1, got %+v", l1.Surface)
+	}
+
+	var memPayload struct {
+		Snapshot probe.MemSample `json:"snapshot"`
+	}
+	if err := cl.DoJSON("memory", &memPayload); err != nil {
+		t.Fatalf("ctl memory: %v", err)
+	}
+	if !memPayload.Snapshot.HasGoMemStats || memPayload.Snapshot.HeapAlloc == 0 || memPayload.Snapshot.HeapSys == 0 ||
+		memPayload.Snapshot.ArenaNodeCap == 0 || memPayload.Snapshot.ArenaNodeLive == 0 || memPayload.Snapshot.ArenaBytes == 0 {
+		t.Fatalf("expected populated Go MemStats and UI arena stats, got %+v", memPayload.Snapshot)
+	}
+}
+
+func TestDevSubPhaseCountersAndScopeMetaAttribution(t *testing.T) {
+	t.Setenv("ETCH_DEV", "1")
+	t.Setenv("ETCH_DEV_CTL", "127.0.0.1:0")
+	rec := probe.NewRecorderMask(probe.MaskAll)
+	srv, err := ctl.StartEnv(rec)
+	if err != nil {
+		t.Fatalf("StartEnv: %v", err)
+	}
+	defer func() { _ = ctl.CloseActive() }()
+
+	cnt := ui.NewState(0)
+	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+		ui.Scope(c, func(c *ui.Ctx) {
+			ui.Text(c, fmt.Sprintf("count=%d", cnt.Get(c)), ui.TextStyle{}).Access(ui.Access{TestID: "counter-lbl"})
+		})
+	}, uitest.TestViewOptions{Width: 300, Height: 160, Scale: 1, Backend: "software", Probe: rec})
+	if err != nil {
+		t.Fatalf("NewTestView: %v", err)
+	}
+	defer tv.Close()
+	tv.View.Dev().SetCallsites(true)
+	tv.StepFrame(0)
+
+	cnt.Set(42)
+	tv.StepFrame(16 * time.Millisecond)
+
+	frames := rec.Recent(nil)
+	if len(frames) < 2 {
+		t.Fatalf("expected >=2 frames, got %d", len(frames))
+	}
+	var sawLayout, sawCommit, sawText, sawGlyph bool
+	for _, f := range frames {
+		if f.LayoutNodesVisited > 0 {
+			sawLayout = true
+		}
+		if f.CommitNodesVisited > 0 {
+			sawCommit = true
+		}
+		if f.TextShapesCold > 0 {
+			sawText = true
+		}
+		if f.GlyphsRasterized > 0 {
+			sawGlyph = true
+		}
+	}
+	if !sawLayout || !sawCommit || !sawText || !sawGlyph {
+		t.Fatalf("expected sub-phase counters populated: lay=%v com=%v txt=%v gly=%v frames=%+v",
+			sawLayout, sawCommit, sawText, sawGlyph, frames)
+	}
+
+	cl, err := ctl.Dial(srv.Addr())
+	if err != nil {
+		t.Fatalf("Dial: %v", err)
+	}
+	defer cl.Close()
+
+	var scopes []ctl.ScopeAttributionOut
+	if err := cl.DoJSON("scopes", &scopes); err != nil {
+		t.Fatalf("ctl scopes: %v", err)
+	}
+	foundMeta := false
+	for _, s := range scopes {
+		if s.ScopeID >= 2 && s.Label == "counter-lbl" && s.Trigger == "State.Set" && strings.Contains(s.Callsite, "dev_diag_test.go:") {
+			foundMeta = true
+			break
+		}
+	}
+	if !foundMeta {
+		t.Fatalf("expected enriched ScopeAttributionOut with label='counter-lbl', trigger='State.Set', callsite; got %+v", scopes)
 	}
 }

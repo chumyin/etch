@@ -97,8 +97,11 @@ func TestCtlHumanFormatters(t *testing.T) {
 			"ImageCacheBytes": 16384,
 			"PurgeableBytes": 8192,
 			"HeapAlloc": 8388608,
+			"HeapSys": 16777216,
 			"TotalAlloc": 16777216,
 			"NumGC": 3,
+			"LastPauseNS": 450000,
+			"GCCPUFraction": 0.012,
 			"ResidencyTier": 1,
 			"HasGoMemStats": true,
 			"LiveChunks": 12,
@@ -107,26 +110,40 @@ func TestCtlHumanFormatters(t *testing.T) {
 			"LiveParams": 16,
 			"LiveBindings": 9,
 			"ActiveMotions": 2,
-			"HitRegions": 14
+			"HitRegions": 14,
+			"ArenaNodeCap": 64,
+			"ArenaNodeLive": 18,
+			"ArenaTextCap": 16,
+			"ArenaBytes": 32768
 		}
 	}`)
 	memOut := FormatMemoryHuman(memRaw, plainSt)
-	if !strings.Contains(memOut, "2.0 MiB") || !strings.Contains(memOut, "8.0 MiB") || !strings.Contains(memOut, "chunks=12") {
-		t.Fatalf("unexpected memory output: %s", memOut)
+	for _, want := range []string{"2.0 MiB", "8.0 MiB", "chunks=12", "heap_sys=16.0 MiB", "last_pause=", "gc_cpu=1.20%", "ui arena:", "nodes=18/64", "texts_cap=16"} {
+		if !strings.Contains(memOut, want) {
+			t.Fatalf("expected %q in memory output:\n%s", want, memOut)
+		}
 	}
 
 	framesRaw := json.RawMessage(`[
-		{"Seq":1,"Frame":1,"Total":1000000,"Wake":1,"Flags":0,"Draws":3,"Instances":10,"DamageRects":1},
-		{"Seq":2,"Frame":2,"Total":18000000,"Wake":3,"Flags":4,"Draws":9,"Instances":42,"FullDamage":true},
+		{"Seq":1,"Frame":1,"Total":1000000,"Wake":1,"wake_source":"timer:blink","Flags":0,"Draws":3,"Instances":10,"DamageRects":1,"layout_nodes_visited":14,"commit_nodes_visited":9,"text_shapes_cold":2,"glyphs_rasterized":5},
+		{"Seq":2,"Frame":2,"Total":18000000,"Wake":3,"Flags":4,"Draws":9,"Instances":42,"FullDamage":true,"gc_cycles":1,"gc_pause_ns":650000},
 		{"Seq":3,"Frame":3,"Total":1500000,"Wake":2,"Flags":2,"Draws":4,"Instances":12,"DamageRects":2}
 	]`)
-	framesOut := formatFramesHuman(framesRaw, plainSt, 2)
+	framesOut := formatFramesHuman(framesRaw, plainSt, 0)
+	if !strings.Contains(framesOut, "src:timer:blink") || !strings.Contains(framesOut, "gc=1/") || !strings.Contains(framesOut, "lay=14/com=9") || !strings.Contains(framesOut, "txt=2/gly=5") {
+		t.Fatalf("expected wake_source, gc, and sub-counters in frames output, got: %s", framesOut)
+	}
+	framesOut = formatFramesHuman(framesRaw, plainSt, 2)
 	if !strings.Contains(framesOut, "showing latest 2 of 3") || !strings.Contains(framesOut, "JANK") || !strings.Contains(framesOut, "FULL") {
 		t.Fatalf("unexpected frames output: %s", framesOut)
 	}
 
-	scopesRaw := json.RawMessage(`[{"Seq":1,"Frame":5,"ScopeID":7,"Reason":2},{"Seq":2,"Frame":6,"ScopeID":8,"Reason":4}]`)
-	scopesOut := formatScopesHuman(scopesRaw, plainSt, 1)
+	scopesRaw := json.RawMessage(`[{"Seq":1,"Frame":5,"ScopeID":7,"Reason":2,"label":"header-bar","via":"State.Set","trigger":"State.Set","callsite":"ui/header.go:42"},{"Seq":2,"Frame":6,"ScopeID":8,"Reason":4}]`)
+	scopesOut := formatScopesHuman(scopesRaw, plainSt, 0)
+	if !strings.Contains(scopesOut, "header-bar") || !strings.Contains(scopesOut, "via=State.Set") || !strings.Contains(scopesOut, "ui/header.go:42") {
+		t.Fatalf("expected scope metadata in formatScopesHuman output, got: %s", scopesOut)
+	}
+	scopesOut = formatScopesHuman(scopesRaw, plainSt, 1)
 	if !strings.Contains(scopesOut, "root_fallback") || !strings.Contains(scopesOut, "showing latest 1 of 2") {
 		t.Fatalf("unexpected scopes output: %s", scopesOut)
 	}
@@ -268,7 +285,7 @@ func TestCtlL1AliasEndToEnd(t *testing.T) {
 	rec := probe.NewRecorderMask(probe.MaskFrame)
 	srv, err := ctl.ListenWithOptions("127.0.0.1:0", rec, ctl.ServerOptions{
 		Commands: map[string]ctl.RawCommandHandler{
-			ctl.CmdL1State: func(_ []string, _ string) (any, error) {
+			ctl.CmdL1: func(_ []string, _ string) (any, error) {
 				return ctl.L1StateResult{
 					TimestampNS: 42,
 					Surface: ctl.L1SurfaceInfo{
@@ -295,7 +312,16 @@ func TestCtlL1AliasEndToEnd(t *testing.T) {
 
 	// Verify human-formatted `etch ctl l1` includes GPU IO & custom material summary cleanly.
 	l1WithGPU := ctl.L1StateResult{
-		Surface: ctl.L1SurfaceInfo{Viewport: [2]int{800, 600}, Scale: 2, ResidencyTier: "active", FrameSeq: 12},
+		Surface: ctl.L1SurfaceInfo{
+			Viewport:         [2]int{800, 600},
+			Scale:            2,
+			AccessOn:         true,
+			AXNodeCount:      17,
+			AXLastSyncReason: "reset:tree",
+			ResidencyTier:    "active",
+			FrameSeq:         12,
+			ActiveTimers:     []ctl.L1TimerInfo{{ID: 1, Name: "blink", RepeatMS: 500, NextFireMS: 210}},
+		},
 		Scene:   ctl.L1SceneInfo{Layers: 2, Primitives: 5, Batches: 2, ExportPasses: 1, CustomDraws: 1},
 		GPUIO: ctl.L1GPUIOInfo{
 			Caps: ctl.L1GPUCapsInfo{Backend: "metal", ExternalTexture: true, ExternalYCbCr: true, SubtreeExport: true, CustomShaders: true},
@@ -312,8 +338,8 @@ func TestCtlL1AliasEndToEnd(t *testing.T) {
 		},
 	}
 	raw, _ := json.Marshal(l1WithGPU)
-	human := formatCtlResponse(ctl.CmdL1State, raw, term.NewStyler(io.Discard, true), ctlFormatOpts{Limit: 10})
-	for _, want := range []string{"L1 Runtime State", "gpu_io:", "backend=metal", "layer_effects=2", "iosurface", "fx-bloom", "[backdrop]", "export #9"} {
+	human := formatCtlResponse(ctl.CmdL1, raw, term.NewStyler(io.Discard, true), ctlFormatOpts{Limit: 10})
+	for _, want := range []string{"L1 Runtime State", "17:reset:tree", "timers:", "blink(rep=500ms,next=210ms)", "gpu_io:", "backend=metal", "layer_effects=2", "iosurface", "fx-bloom", "[backdrop]", "export #9"} {
 		if !strings.Contains(human, want) {
 			t.Fatalf("expected %q in human l1 output, got:\n%s", want, human)
 		}

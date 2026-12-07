@@ -50,8 +50,11 @@ type MemSample struct {
 	ImageCacheBytes uint64
 	PurgeableBytes  uint64
 	HeapAlloc       uint64
+	HeapSys         uint64
 	TotalAlloc      uint64
 	NumGC           uint32
+	LastPauseNS     uint64
+	GCCPUFraction   float64
 	ResidencyTier   uint8
 	HasGoMemStats   bool
 	LiveChunks      uint32
@@ -61,6 +64,10 @@ type MemSample struct {
 	LiveBindings    uint32
 	ActiveMotions   uint32
 	HitRegions      uint32
+	ArenaNodeCap    uint32
+	ArenaNodeLive   uint32
+	ArenaTextCap    uint32
+	ArenaBytes      uint64
 }
 
 // SpanTag identifies one registered app or L2 timing span slot (1..MaxSpanTags).
@@ -178,8 +185,13 @@ func FillGoMemStats(s *MemSample) {
 	var ms runtime.MemStats
 	runtime.ReadMemStats(&ms)
 	s.HeapAlloc = ms.HeapAlloc
+	s.HeapSys = ms.HeapSys
 	s.TotalAlloc = ms.TotalAlloc
 	s.NumGC = ms.NumGC
+	if ms.NumGC > 0 {
+		s.LastPauseNS = ms.PauseNs[(ms.NumGC+255)%256]
+	}
+	s.GCCPUFraction = ms.GCCPUFraction
 	s.HasGoMemStats = true
 }
 

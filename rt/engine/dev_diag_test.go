@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/ekesti/etch/gfx/geom"
+	"github.com/ekesti/etch/gfx/scene"
 	"github.com/ekesti/etch/rt/hit"
 	"github.com/ekesti/etch/rt/probe"
 	"github.com/ekesti/etch/rt/probe/ctl"
@@ -128,8 +129,8 @@ func TestExplainInputRingCaptureModalAndCtl(t *testing.T) {
 	defer cl.Close()
 
 	var explain ctl.ExplainInputResult
-	if err := cl.DoJSON(ctl.CmdExplainInput, &explain); err != nil {
-		t.Fatalf("explain-input: %v", err)
+	if err := cl.DoJSON(ctl.CmdInput+" log", &explain); err != nil {
+		t.Fatalf("input log: %v", err)
 	}
 	if len(explain.Events) != 5 {
 		t.Fatalf("expected 5 recorded events, got %d: %+v", len(explain.Events), explain.Events)
@@ -170,8 +171,8 @@ func TestExplainInputRingCaptureModalAndCtl(t *testing.T) {
 		s.DispatchEvent(input.SurfaceEvent{Kind: input.PointerMove, X: float64(15 + i), Y: 20, Timestamp: now})
 	}
 	var limited ctl.ExplainInputResult
-	if err := cl.DoJSON(fmt.Sprintf("%s 5", ctl.CmdExplainInput), &limited); err != nil {
-		t.Fatalf("explain-input 5: %v", err)
+	if err := cl.DoJSON(fmt.Sprintf("%s log --limit 5", ctl.CmdInput), &limited); err != nil {
+		t.Fatalf("input log --limit 5: %v", err)
 	}
 	if len(limited.Events) != 5 {
 		t.Fatalf("expected 5 events for limit=5, got %d", len(limited.Events))
@@ -181,8 +182,8 @@ func TestExplainInputRingCaptureModalAndCtl(t *testing.T) {
 	}
 
 	var full ctl.ExplainInputResult
-	if err := cl.DoJSON(ctl.CmdExplainInput, &full); err != nil {
-		t.Fatalf("explain-input full: %v", err)
+	if err := cl.DoJSON(ctl.CmdInput+" log", &full); err != nil {
+		t.Fatalf("input log full: %v", err)
 	}
 	if len(full.Events) != inputDiagCap {
 		t.Fatalf("expected ring capacity %d, got %d", inputDiagCap, len(full.Events))
@@ -193,10 +194,93 @@ func TestExplainInputRingCaptureModalAndCtl(t *testing.T) {
 
 	// Verify clear resets ring.
 	var cleared ctl.ExplainInputResult
-	if err := cl.DoJSON(ctl.CmdExplainInput+" clear", &cleared); err != nil {
-		t.Fatalf("explain-input clear: %v", err)
+	if err := cl.DoJSON(ctl.CmdInput+" log clear", &cleared); err != nil {
+		t.Fatalf("input log clear: %v", err)
 	}
 	if len(cleared.Events) != 0 {
 		t.Fatalf("expected 0 events after clear, got %d", len(cleared.Events))
+	}
+}
+
+func TestParseEnvOverrideArgs(t *testing.T) {
+	t.Parallel()
+	ov, err := parseEnvOverrideArgs([]string{"Dark", "true", "rtl", "false", "reduce-motion", "true", "scale", "2", "locale=fr-FR"})
+	if err != nil {
+		t.Fatalf("parseEnvOverrideArgs: %v", err)
+	}
+	if ov.Dark == nil || !*ov.Dark {
+		t.Fatalf("Dark = %v, want true", ov.Dark)
+	}
+	if ov.RightToLeft == nil || *ov.RightToLeft {
+		t.Fatalf("RightToLeft = %v, want false", ov.RightToLeft)
+	}
+	if ov.ReduceMotion == nil || !*ov.ReduceMotion {
+		t.Fatalf("ReduceMotion = %v, want true", ov.ReduceMotion)
+	}
+	if ov.Scale == nil || *ov.Scale != 2 {
+		t.Fatalf("Scale = %v, want 2", ov.Scale)
+	}
+	if ov.Locale == nil || *ov.Locale != "fr-FR" {
+		t.Fatalf("Locale = %v, want fr-FR", ov.Locale)
+	}
+	if _, err := parseEnvOverrideArgs([]string{"dark", "notabool"}); err == nil {
+		t.Fatal("expected error for invalid trailing bool token")
+	}
+}
+
+func TestStandaloneCtlPixelCommand(t *testing.T) {
+	t.Setenv("ETCH_DEV", "1")
+	t.Setenv("ETCH_DEV_CTL", "127.0.0.1:0")
+	rec := probe.NewRecorderMask(probe.MaskFrame)
+	srv, err := ctl.StartEnv(rec)
+	if err != nil {
+		t.Fatalf("StartEnv: %v", err)
+	}
+	defer func() { _ = ctl.CloseActive() }()
+
+	rt := NewRuntime(RuntimeOptions{Probe: rec, Backend: "software"})
+	defer rt.Close()
+
+	s := NewSurface(SurfaceOptions{
+		Runtime:          rt,
+		Now:              func() time.Duration { return 10 * time.Millisecond },
+		NoResidencyTimer: true,
+	})
+	defer s.Detach()
+	s.AttachTarget(SurfaceTarget{
+		InitialWidth:  160,
+		InitialHeight: 120,
+		InitialScale:  1,
+		InitialEnv:    input.Env{Scale: 1, RefreshPeriod: time.Second / 60},
+	})
+	s.Scene().Layers().Set(0, scene.LayerDesc{Transform: scene.IdentityTransform(), Opacity: 1, Flags: scene.LayerVisible})
+	s.Scene().AllocChunk(0, 1, []scene.Primitive{
+		scene.InlineRectPrimitive(0, 20, 20, 80, 60, [4]float32{}, 0, scene.PackRGBA8(40, 180, 90, 255)),
+	})
+	s.Hit().Add(hit.Region{
+		NodeID: 55,
+		Bounds: geom.RectF{X: 20, Y: 20, W: 80, H: 60},
+		Flags:  hit.FlagPressable,
+	})
+	s.StepFrame(input.SurfaceEvent{Timestamp: 10 * time.Millisecond, RefreshPeriod: time.Second / 60})
+
+	cl, err := ctl.Dial(srv.Addr())
+	if err != nil {
+		t.Fatalf("Dial: %v", err)
+	}
+	defer cl.Close()
+
+	var res ctl.ExplainPixelResult
+	if err := cl.DoJSON(ctl.CmdPixel+" 50 50", &res); err != nil {
+		t.Fatalf("pixel 50 50: %v", err)
+	}
+	if res.RGBA != [4]uint8{40, 180, 90, 255} || res.Hex != "#28B45AFF" {
+		t.Fatalf("pixel RGBA/Hex = %v %q, want [40 180 90 255] #28B45AFF", res.RGBA, res.Hex)
+	}
+	if len(res.Primitives) == 0 || res.Primitives[0].Kind != "rect" {
+		t.Fatalf("expected rect primitive at (50,50), got %+v", res.Primitives)
+	}
+	if len(res.L2HitIDs) == 0 || res.L2HitIDs[0] != 55 {
+		t.Fatalf("expected L2HitIDs=[55], got %v", res.L2HitIDs)
 	}
 }

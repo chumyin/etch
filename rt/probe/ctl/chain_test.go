@@ -26,8 +26,11 @@ func TestChainConditionalsWaitFramesAndTemplates(t *testing.T) {
 				}
 				return map[string]any{"path": path, "shot_n": n}, nil
 			},
-			CmdAuditIdle: func(_ []string, _ string) (any, error) {
-				return map[string]any{"idle": idle.Load()}, nil
+			CmdAudit: func(args []string, _ string) (any, error) {
+				if len(args) > 0 && args[0] == "idle" {
+					return map[string]any{"idle": idle.Load()}, nil
+				}
+				return nil, fmt.Errorf("unexpected audit args: %v", args)
 			},
 			"fail-cmd": func(_ []string, _ string) (any, error) {
 				return nil, fmt.Errorf("boom")

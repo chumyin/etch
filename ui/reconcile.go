@@ -61,6 +61,9 @@ func scopeWithNodeKey(c *Ctx, nk NodeKey, dirty bool, fn func(*Ctx)) {
 	} else {
 		ss = &v.scopes[scID]
 	}
+	if v.dev != nil && v.dev.callsitesEnabled.Load() && !v.hasNodeCallsite(id) {
+		v.captureNodeCallsite(id)
+	}
 	ss.fn = fn
 	ss.forRun = nil
 	ss.forBox = nil

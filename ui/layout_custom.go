@@ -4,6 +4,7 @@ import (
 	"math"
 
 	"github.com/ekesti/etch/gfx/geom"
+	"github.com/ekesti/etch/gfx/scene"
 )
 
 // Size2D holds resolved 2D dimensions in DIPs for CustomLayout.
@@ -236,6 +237,92 @@ func (v *View) nodeBoundsAndVisible(id NodeID) (bounds, visible geom.RectF) {
 		W: float64(visX1 - visX0),
 		H: float64(visY1 - visY0),
 	}
+}
+
+func (v *View) layerWorldTransform(lid scene.LayerID) (scene.Transform2D, bool) {
+	if v == nil || v.surf == nil {
+		return scene.IdentityTransform(), false
+	}
+	sc := v.surf.Scene()
+	if sc == nil {
+		return scene.IdentityTransform(), false
+	}
+	if plan := sc.LastPlan(); plan != nil && int(lid) < len(plan.Layers) {
+		return plan.Layers[lid].Transform, true
+	}
+	var chain [16]scene.LayerID
+	depth := 0
+	cur := lid
+	for cur != 0 && depth < len(chain) {
+		desc, ok := sc.Layers().Get(cur)
+		if !ok {
+			return scene.IdentityTransform(), false
+		}
+		chain[depth] = cur
+		depth++
+		cur = desc.Parent
+	}
+	tr := scene.IdentityTransform()
+	for i := depth - 1; i >= 0; i-- {
+		desc, _ := sc.Layers().Get(chain[i])
+		tr = scene.MulTransform(tr, desc.Transform)
+	}
+	return tr, true
+}
+
+// nodeScreenBounds returns id's post-transform axis-aligned bounding box in DIP viewport space.
+func (v *View) nodeScreenBounds(id NodeID) (geom.RectF, bool) {
+	if id == 0 || int(id) >= len(v.nodes) || !v.nodes[id].isAlive() {
+		return geom.RectF{}, false
+	}
+	n := &v.nodes[id]
+	w, h := n.rect[2], n.rect[3]
+	lx, ly := float32(0), float32(0)
+	ownerLayer := scene.LayerID(0)
+	hasOwnerLayer := false
+
+	for cur := id; cur != 0 && int(cur) < len(v.nodes); {
+		cn := &v.nodes[cur]
+		if cn.layer != 0 {
+			ownerLayer = scene.LayerID(cn.layer)
+			hasOwnerLayer = true
+			break
+		}
+		lx += cn.rect[0]
+		ly += cn.rect[1]
+		if v.isPortalNode(cur) {
+			break
+		}
+		p := cn.parent
+		if p != 0 && int(p) < len(v.nodes) {
+			pn := &v.nodes[p]
+			if pn.layoutFlags&layoutFlagScroll != 0 && pn.coldLayout != 0 && int(pn.coldLayout) < len(v.coldLayouts) {
+				cs := &v.coldScrolls[v.coldLayouts[pn.coldLayout].scrollIdx]
+				if cs.contentLayer != 0 {
+					ownerLayer = cs.contentLayer
+					hasOwnerLayer = true
+					break
+				}
+				sx, sy := v.nodeScrollOffset(p)
+				lx -= sx
+				ly -= sy
+			}
+		}
+		cur = p
+	}
+
+	if hasOwnerLayer {
+		if worldTr, ok := v.layerWorldTransform(ownerLayer); ok {
+			if w > 0 && h > 0 {
+				return scene.TransformRect(worldTr, geom.RectF{X: float64(lx), Y: float64(ly), W: float64(w), H: float64(h)}), true
+			}
+			wx := lx*worldTr[0] + ly*worldTr[2] + worldTr[4]
+			wy := lx*worldTr[1] + ly*worldTr[3] + worldTr[5]
+			return geom.RectF{X: float64(wx), Y: float64(wy), W: float64(w), H: float64(h)}, true
+		}
+	}
+	b, _ := v.nodeBoundsAndVisible(id)
+	return b, true
 }
 
 func (v *View) dispatchOnLayoutHooks() bool {

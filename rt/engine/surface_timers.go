@@ -3,6 +3,8 @@ package engine
 import (
 	"slices"
 	"time"
+
+	"github.com/ekesti/etch/rt/probe/ctl"
 )
 
 // TimerID uniquely identifies a scheduled deadline callback registered on a Surface.
@@ -10,6 +12,7 @@ type TimerID uint64
 
 type schedTimer struct {
 	id       TimerID
+	name     string
 	deadline time.Duration
 	repeat   time.Duration
 	fn       func()
@@ -37,6 +40,12 @@ func (st *surfaceTimers) stopLocked() {
 // AddTimer schedules fn to run on the host main loop after delay (and every
 // repeat thereafter when repeat > 0) using the Surface's clock. Safe from any goroutine.
 func (s *Surface) AddTimer(delay, repeat time.Duration, fn func()) TimerID {
+	return s.AddNamedTimer("", delay, repeat, fn)
+}
+
+// AddNamedTimer schedules fn like AddTimer and associates name for DevTools
+// timer and idle wake-source attribution. Safe from any goroutine.
+func (s *Surface) AddNamedTimer(name string, delay, repeat time.Duration, fn func()) TimerID {
 	if s == nil || fn == nil || s.detached.Load() || s.timerStopped.Load() {
 		return 0
 	}
@@ -56,6 +65,7 @@ func (s *Surface) AddTimer(delay, repeat time.Duration, fn func()) TimerID {
 	deadline := s.nowFn() + delay
 	s.timers.list = append(s.timers.list, schedTimer{
 		id:       id,
+		name:     name,
 		deadline: deadline,
 		repeat:   repeat,
 		fn:       fn,
@@ -92,13 +102,46 @@ func (s *Surface) ActiveTimerCount() int {
 	return n
 }
 
+// SnapshotTimers returns a non-destructive snapshot of currently armed timers on s.
+func (s *Surface) SnapshotTimers() []ctl.L1TimerInfo {
+	if s == nil {
+		return nil
+	}
+	now := s.nowFn()
+	s.timerMu.Lock()
+	if len(s.timers.list) == 0 {
+		s.timerMu.Unlock()
+		return nil
+	}
+	out := make([]ctl.L1TimerInfo, len(s.timers.list))
+	for i, t := range s.timers.list {
+		var repMS float64
+		if t.repeat > 0 {
+			repMS = float64(t.repeat) / float64(time.Millisecond)
+		}
+		out[i] = ctl.L1TimerInfo{
+			ID:         uint64(t.id),
+			Name:       t.name,
+			RepeatMS:   repMS,
+			NextFireMS: float64(t.deadline-now) / float64(time.Millisecond),
+		}
+	}
+	s.timerMu.Unlock()
+	return out
+}
+
+type dueTimer struct {
+	name string
+	fn   func()
+}
+
 // EvalTimers runs any scheduled timers whose deadline has been reached according to s.nowFn().
 func (s *Surface) EvalTimers() bool {
 	if s == nil || s.detached.Load() || s.timerStopped.Load() {
 		return false
 	}
 	now := s.nowFn()
-	var due []func()
+	var due []dueTimer
 
 	s.timerMu.Lock()
 	if s.detached.Load() || s.timerStopped.Load() {
@@ -109,7 +152,7 @@ func (s *Surface) EvalTimers() bool {
 	for i := range s.timers.list {
 		t := s.timers.list[i]
 		if t.deadline <= now {
-			due = append(due, t.fn)
+			due = append(due, dueTimer{name: t.name, fn: t.fn})
 			if t.repeat > 0 {
 				next := t.deadline + t.repeat
 				if next <= now {
@@ -127,10 +170,17 @@ func (s *Surface) EvalTimers() bool {
 	s.rescheduleSchedTimerLocked()
 	s.timerMu.Unlock()
 
-	for _, fn := range due {
-		if fn != nil {
-			fn()
+	for _, d := range due {
+		if d.fn == nil {
+			continue
 		}
+		src := "timer"
+		if d.name != "" {
+			src = "timer:" + d.name
+		}
+		s.setEvalTimerSource(src)
+		d.fn()
+		s.setEvalTimerSource("")
 	}
 	return len(due) > 0
 }

@@ -20,6 +20,7 @@ import (
 	"github.com/ekesti/etch/cmd/etch/internal/term"
 	"github.com/ekesti/etch/cmd/etch/internal/tier0"
 	"github.com/ekesti/etch/cmd/etch/internal/tracecmd"
+	"github.com/ekesti/etch/rt/probe/ctl"
 )
 
 type stringSliceFlag []string
@@ -385,11 +386,24 @@ func (s *devSupervisor) writeDiscoveryFiles() func() {
 	globalAddrFile := filepath.Join(os.TempDir(), "etch-dev.addr")
 	_ = os.WriteFile(localAddrFile, []byte(addr+"\n"), 0o600)
 	_ = os.WriteFile(globalAddrFile, []byte(addr+"\n"), 0o600)
+	mode := "dev"
+	if s.cfg.LiveMode {
+		mode = "live"
+	}
+	_ = ctl.RegisterSession(ctl.SessionRecord{
+		PID:       os.Getpid(),
+		Addr:      addr,
+		CWD:       s.cfg.WorkDir,
+		App:       s.cfg.Pkg,
+		Mode:      mode,
+		StartedAt: time.Now().UnixNano(),
+	})
 	return func() {
 		_ = os.Remove(localAddrFile)
 		if cur, err := os.ReadFile(globalAddrFile); err == nil && strings.TrimSpace(string(cur)) == addr {
 			_ = os.Remove(globalAddrFile)
 		}
+		_ = ctl.UnregisterSession(os.Getpid(), addr)
 	}
 }
 

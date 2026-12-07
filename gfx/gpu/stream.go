@@ -589,7 +589,7 @@ func (w *StreamWriter) EncodeFrame(dst []byte, plan *scene.FramePlan, res Resour
 	dst = binary.LittleEndian.AppendUint32(dst, plan.EarlyZTotalPrims)
 	dst = appendRect(dst, plan.DamageUnion)
 
-	// Encode CompileStats (40 bytes fixed).
+	// Encode CompileStats (49 bytes fixed + optional skip reason bytes).
 	dst = binary.LittleEndian.AppendUint32(dst, uint32(int32(plan.Stats.LiveChunks)))
 	dst = binary.LittleEndian.AppendUint32(dst, uint32(int32(plan.Stats.LivePrimitives)))
 	dst = binary.LittleEndian.AppendUint32(dst, uint32(int32(plan.Stats.VisibleChunks)))
@@ -600,6 +600,16 @@ func (w *StreamWriter) EncodeFrame(dst []byte, plan *scene.FramePlan, res Resour
 	dst = binary.LittleEndian.AppendUint32(dst, uint32(int32(plan.Stats.DamageRectCount)))
 	for _, ct := range plan.Stats.ClipTiers {
 		dst = binary.LittleEndian.AppendUint16(dst, ct)
+	}
+	dst = binary.LittleEndian.AppendUint32(dst, plan.Stats.TileCacheHits)
+	dst = binary.LittleEndian.AppendUint32(dst, plan.Stats.TileCacheMisses)
+	skipReason := plan.Stats.EarlyZSkipReason
+	if len(skipReason) > 255 {
+		skipReason = skipReason[:255]
+	}
+	dst = append(dst, byte(len(skipReason)))
+	if len(skipReason) > 0 {
+		dst = append(dst, skipReason...)
 	}
 
 	var secMask uint32

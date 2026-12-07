@@ -48,14 +48,14 @@ func TestControlServerLoopbackLifecycleAndStream(t *testing.T) {
 	}
 	defer cl.Close()
 
-	// Toggle mask & overlay live.
-	resp, err := cl.Command("mask set all")
+	// Toggle mask & overlay live via probe.
+	resp, err := cl.Command("probe mask set all")
 	if err != nil || !resp.OK || rec.Mask() != probe.MaskAll {
-		t.Fatalf("mask set all failed: err=%v resp=%+v mask=%v", err, resp, rec.Mask())
+		t.Fatalf("probe mask set all failed: err=%v resp=%+v mask=%v", err, resp, rec.Mask())
 	}
-	resp, err = cl.Command("overlay set damage")
+	resp, err = cl.Command("probe overlay set damage")
 	if err != nil || !resp.OK || rec.Overlay() != probe.OverlayDamage {
-		t.Fatalf("overlay set damage failed: err=%v resp=%+v", err, resp)
+		t.Fatalf("probe overlay set damage failed: err=%v resp=%+v", err, resp)
 	}
 
 	// Verify status includes runtime hook info.
@@ -72,8 +72,8 @@ func TestControlServerLoopbackLifecycleAndStream(t *testing.T) {
 	}
 
 	// Trigger arm, record slow frame + postFrames, dump incident cleanly.
-	if resp, err := cl.Command("trigger arm jank 2 5"); err != nil || !resp.OK {
-		t.Fatalf("trigger arm failed: %v %+v", err, resp)
+	if resp, err := cl.Command("probe trigger arm jank 2 5"); err != nil || !resp.OK {
+		t.Fatalf("probe trigger arm failed: %v %+v", err, resp)
 	}
 	rec.RecordInput(probe.InputRecord{Kind: 1, HitNodeID: 42, Flags: probe.InputFlagHasHit})
 	rec.RecordSpan(tag, 1, 2*time.Millisecond)
@@ -81,9 +81,9 @@ func TestControlServerLoopbackLifecycleAndStream(t *testing.T) {
 	rec.Record(probe.FrameRecord{Timestamp: 116 * time.Millisecond, Total: 300 * time.Microsecond})
 	rec.Record(probe.FrameRecord{Timestamp: 1100 * time.Millisecond, Total: 300 * time.Microsecond})
 
-	resp, err = cl.Command("trigger dump")
+	resp, err = cl.Command("probe trigger dump")
 	if err != nil || !resp.OK {
-		t.Fatalf("trigger dump failed: %v %+v", err, resp)
+		t.Fatalf("probe trigger dump failed: %v %+v", err, resp)
 	}
 	var inc probe.IncidentSnapshot
 	if err := json.Unmarshal(resp.Data, &inc); err != nil {
@@ -92,25 +92,34 @@ func TestControlServerLoopbackLifecycleAndStream(t *testing.T) {
 	if len(inc.Frames) != 3 || len(inc.Inputs) != 1 || len(inc.Spans) != 1 {
 		t.Fatalf("unexpected frozen incident: %+v", inc)
 	}
-	if _, err := cl.Command("trigger clear"); err != nil {
-		t.Fatalf("trigger clear failed: %v", err)
+	if _, err := cl.Command("probe trigger clear"); err != nil {
+		t.Fatalf("probe trigger clear failed: %v", err)
 	}
 
-	// Capture start/stop/dump/release + buckets + spans + memory gc.
-	if _, err := cl.Command("capture start 64 nowrap"); err != nil {
-		t.Fatalf("capture start: %v", err)
+	// Capture start/stop/dump/release + buckets + spans + memory --gc.
+	if _, err := cl.Command("probe capture start 64 nowrap"); err != nil {
+		t.Fatalf("probe capture start: %v", err)
 	}
 	rec.Record(probe.FrameRecord{Timestamp: 2200 * time.Millisecond, Total: 250 * time.Microsecond})
-	resp, err = cl.Command("capture dump")
+	resp, err = cl.Command("probe capture dump --limit 1")
 	if err != nil || !resp.OK {
-		t.Fatalf("capture dump: %v %+v", err, resp)
+		t.Fatalf("probe capture dump: %v %+v", err, resp)
 	}
 	var capFrames []probe.FrameRecord
 	if err := json.Unmarshal(resp.Data, &capFrames); err != nil || len(capFrames) != 1 {
 		t.Fatalf("expected 1 captured frame: err=%v len=%d", err, len(capFrames))
 	}
-	if _, err := cl.Command("capture release"); err != nil {
-		t.Fatalf("capture release: %v", err)
+	if _, err := cl.Command("probe capture release"); err != nil {
+		t.Fatalf("probe capture release: %v", err)
+	}
+
+	resp, err = cl.Command("frames --limit 2")
+	if err != nil || !resp.OK {
+		t.Fatalf("frames --limit 2 failed: %v %+v", err, resp)
+	}
+	var limFrames []probe.FrameRecord
+	if err := json.Unmarshal(resp.Data, &limFrames); err != nil || len(limFrames) != 2 {
+		t.Fatalf("expected 2 limited frames: err=%v len=%d", err, len(limFrames))
 	}
 
 	resp, err = cl.Command("buckets -1")
@@ -122,12 +131,21 @@ func TestControlServerLoopbackLifecycleAndStream(t *testing.T) {
 		t.Fatalf("expected >=3 second buckets: err=%v len=%d", err, len(buckets))
 	}
 
+	resp, err = cl.Command("memory")
+	if err != nil || !resp.OK {
+		t.Fatalf("memory failed: %v", err)
+	}
+	var mbNoFlag memoryBundle
+	if err := json.Unmarshal(resp.Data, &mbNoFlag); err != nil || !mbNoFlag.Snapshot.HasGoMemStats || mbNoFlag.Snapshot.HeapAlloc == 0 || mbNoFlag.Snapshot.HeapSys == 0 {
+		t.Fatalf("expected live Go MemStats on default memory query: err=%v mb=%+v", err, mbNoFlag)
+	}
+
 	resp, err = cl.Command("memory gc")
 	if err != nil || !resp.OK {
 		t.Fatalf("memory gc failed: %v", err)
 	}
 	var mb memoryBundle
-	if err := json.Unmarshal(resp.Data, &mb); err != nil || !mb.Snapshot.HasGoMemStats || mb.Snapshot.HeapAlloc == 0 {
+	if err := json.Unmarshal(resp.Data, &mb); err != nil || !mb.Snapshot.HasGoMemStats || mb.Snapshot.HeapAlloc == 0 || mb.Snapshot.HeapSys == 0 {
 		t.Fatalf("unexpected memory gc payload: err=%v mb=%+v", err, mb)
 	}
 
@@ -153,11 +171,17 @@ func TestControlServerLoopbackLifecycleAndStream(t *testing.T) {
 		t.Fatalf("expected 1 delta frame in stream tick: err=%v tick=%+v", err, tick)
 	}
 
-	if _, err := cl.Command("release"); err != nil {
-		t.Fatalf("release failed: %v", err)
+	if _, err := cl.Command("probe release"); err != nil {
+		t.Fatalf("probe release failed: %v", err)
 	}
 	if rec.HasStorage() {
-		t.Fatal("release via ctl did not clear probeStore")
+		t.Fatal("probe release via ctl did not clear probeStore")
+	}
+
+	// Unknown command should suggest close match.
+	badResp, err := cl.Command("framse")
+	if err != nil || badResp.OK || !strings.Contains(badResp.Error, `did you mean "frames"`) {
+		t.Fatalf("expected did-you-mean suggestion for 'framse', got err=%v resp=%+v", err, badResp)
 	}
 }
 
@@ -282,13 +306,13 @@ func TestControlRegistryPingCommandsAndEnvSingleton(t *testing.T) {
 		t.Fatalf("unexpected raw command dispatch: %+v", tokOut)
 	}
 
-	resp, err = cl.Command("overlay set layout")
+	resp, err = cl.Command("probe overlay set layout")
 	if err != nil || !resp.OK || rec.Overlay() != probe.OverlayLayout {
-		t.Fatalf("overlay set layout failed: err=%v resp=%+v overlay=%v", err, resp, rec.Overlay())
+		t.Fatalf("probe overlay set layout failed: err=%v resp=%+v overlay=%v", err, resp, rec.Overlay())
 	}
-	resp, err = cl.Command("overlay set hits")
+	resp, err = cl.Command("probe overlay set hits")
 	if err != nil || !resp.OK || rec.Overlay() != probe.OverlayHits {
-		t.Fatalf("overlay set hits failed: err=%v resp=%+v overlay=%v", err, resp, rec.Overlay())
+		t.Fatalf("probe overlay set hits failed: err=%v resp=%+v overlay=%v", err, resp, rec.Overlay())
 	}
 }
 
@@ -354,5 +378,38 @@ func TestControlServerLargePayload8MiBAndCommandDeadline(t *testing.T) {
 		t.Fatal("expected stalled peer Command to time out")
 	} else if time.Since(start) > 500*time.Millisecond {
 		t.Fatalf("Command timeout took too long: %s", time.Since(start))
+	}
+}
+
+func TestControlServerScopesEnrichment(t *testing.T) {
+	unsub := RegisterScopeMetaLookup(func(scopeID uint32) (ScopeMeta, bool) {
+		if scopeID == 12 {
+			return ScopeMeta{ScopeID: 12, Label: "inspector-panel", Callsite: "dev/panel.go:18", Trigger: "State.Set"}, true
+		}
+		return ScopeMeta{}, false
+	})
+	defer unsub()
+
+	rec := probe.NewRecorderMask(probe.MaskAttribution)
+	rec.RecordScope(7, 12, probe.ReasonStateMutation)
+
+	srv, err := Listen("127.0.0.1:0", rec, Hooks{})
+	if err != nil {
+		t.Fatalf("Listen: %v", err)
+	}
+	defer srv.Close()
+
+	cl, err := Dial(srv.Addr())
+	if err != nil {
+		t.Fatalf("Dial: %v", err)
+	}
+	defer cl.Close()
+
+	var out []ScopeAttributionOut
+	if err := cl.DoJSON("scopes", &out); err != nil {
+		t.Fatalf("scopes: %v", err)
+	}
+	if len(out) != 1 || out[0].ScopeID != 12 || out[0].Label != "inspector-panel" || out[0].Trigger != "State.Set" || out[0].Callsite != "dev/panel.go:18" {
+		t.Fatalf("unexpected enriched scopes payload: %+v", out)
 	}
 }

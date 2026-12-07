@@ -12,6 +12,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unsafe"
 
 	"github.com/ekesti/etch"
 	"github.com/ekesti/etch/gfx/geom"
@@ -38,6 +39,7 @@ type DevNodeInfo struct {
 	Key           uint64     `json:"key,omitempty"`
 	Kind          string     `json:"kind"`
 	Bounds        geom.RectF `json:"bounds"`
+	ScreenBounds  geom.RectF `json:"screen_bounds,omitempty"`
 	VisibleRect   geom.RectF `json:"visible_rect,omitempty"`
 	LayerID       uint32     `json:"layer_id,omitempty"`
 	ScrollLayerID uint32     `json:"scroll_layer_id,omitempty"`
@@ -108,6 +110,9 @@ type viewDevState struct {
 	postLayoutSeq     uint64
 	onLayoutTracks    map[NodeID]devOnLayoutTrack
 	scopeRebuilds     map[ScopeID]uint64
+	scopeMetaMu       sync.RWMutex
+	scopeMeta         map[ScopeID]ctl.ScopeMeta
+	scopeTriggers     map[ScopeID]string
 	callsitesEnabled atomic.Bool
 	hasCallsites     atomic.Bool
 	callsitesMu      sync.RWMutex
@@ -529,28 +534,59 @@ func (v *View) attachDev() {
 			ctl.RegisterRawCommand("token", func(args []string, rawArgs string) (any, error) {
 				return handleCtlToken(args, rawArgs)
 			}),
-			ctl.RegisterCommand(ctl.CmdAuditLayout, func(_ []string) (any, error) {
+			ctl.RegisterCommand(ctl.CmdAudit, func(args []string) (any, error) {
+				sub := "all"
+				if len(args) > 0 {
+					sub = strings.ToLower(args[0])
+				}
 				return v.runOnViewThread(func() (any, error) {
-					return v.Dev().AuditLayout(), nil
-				})
-			}),
-			ctl.RegisterCommand(ctl.CmdAuditIdle, func(_ []string) (any, error) {
-				return v.runOnViewThread(func() (any, error) {
-					return v.Dev().AuditIdle(), nil
+					switch sub {
+					case "layout":
+						return v.Dev().AuditLayout(), nil
+					case "idle":
+						return v.Dev().AuditIdle(), nil
+					case "all":
+						l := v.Dev().AuditLayout()
+						id := v.Dev().AuditIdle()
+						return ctl.AuditAllResult{Layout: &l, Idle: &id}, nil
+					default:
+						return nil, fmt.Errorf("unknown audit subcommand %q (usage: audit <layout|idle|all>)", sub)
+					}
 				})
 			}),
 			ctl.RegisterCommand(ctl.CmdTasks, func(args []string) (any, error) {
 				limit := 0
-				if len(args) > 0 {
-					if strings.EqualFold(args[0], "clear") {
+				for i := 0; i < len(args); i++ {
+					a := args[i]
+					if strings.EqualFold(a, "clear") {
 						return v.runOnViewThread(func() (any, error) {
 							v.Dev().ClearTaskHistory()
 							return v.Dev().TasksSnapshot(0), nil
 						})
 					}
-					n, err := strconv.Atoi(args[0])
+					if val, ok := strings.CutPrefix(a, "--limit="); ok {
+						n, err := strconv.Atoi(val)
+						if err != nil || n < 0 {
+							return nil, fmt.Errorf("invalid --limit %q (usage: tasks [--limit N|clear])", val)
+						}
+						limit = n
+						continue
+					}
+					if a == "--limit" {
+						if i+1 >= len(args) {
+							return nil, errors.New("--limit requires a value")
+						}
+						i++
+						n, err := strconv.Atoi(args[i])
+						if err != nil || n < 0 {
+							return nil, fmt.Errorf("invalid --limit %q (usage: tasks [--limit N|clear])", args[i])
+						}
+						limit = n
+						continue
+					}
+					n, err := strconv.Atoi(a)
 					if err != nil || n < 0 {
-						return nil, fmt.Errorf("invalid tasks arg %q (usage: tasks [limit|clear])", args[0])
+						return nil, fmt.Errorf("invalid tasks arg %q (usage: tasks [--limit N|clear])", a)
 					}
 					limit = n
 				}
@@ -558,8 +594,8 @@ func (v *View) attachDev() {
 					return v.Dev().TasksSnapshot(limit), nil
 				})
 			}),
-			ctl.RegisterRawCommand(ctl.CmdNodeOverride, func(args []string, rawArgs string) (any, error) {
-				return v.handleCtlNodeOverride(args, rawArgs)
+			ctl.RegisterRawCommand(ctl.CmdNode, func(args []string, rawArgs string) (any, error) {
+				return v.handleCtlNode(args, rawArgs)
 			}),
 			ctl.RegisterCommand(ctl.CmdCallsites, func(args []string) (any, error) {
 				op := "status"
@@ -590,6 +626,11 @@ func (v *View) attachDev() {
 					return v.Dev().Diagnostics(), nil
 				})
 			}),
+			ctl.RegisterCommand(ctl.CmdFocus, func(_ []string) (any, error) {
+				return v.runOnViewThread(func() (any, error) {
+					return v.Dev().FocusState(), nil
+				})
+			}),
 			ctl.RegisterNodeBoundsLookup(func(id uint64) (ctl.Rect, bool, error) {
 				type boundsRes struct {
 					rect ctl.Rect
@@ -600,9 +641,12 @@ func (v *View) attachDev() {
 					if nid == 0 || int(nid) >= len(v.nodes) || !v.nodes[nid].isAlive() {
 						return boundsRes{}, nil
 					}
-					b, _ := v.nodeBoundsAndVisible(nid)
+					sb, ok := v.nodeScreenBounds(nid)
+					if !ok || sb.W <= 0 || sb.H <= 0 {
+						sb, _ = v.nodeBoundsAndVisible(nid)
+					}
 					return boundsRes{
-						rect: ctl.Rect{X: float32(b.X), Y: float32(b.Y), W: float32(b.W), H: float32(b.H)},
+						rect: ctl.Rect{X: float32(sb.X), Y: float32(sb.Y), W: float32(sb.W), H: float32(sb.H)},
 						ok:   true,
 					}, nil
 				})
@@ -611,6 +655,114 @@ func (v *View) attachDev() {
 				}
 				res, _ := out.(boundsRes)
 				return res.rect, res.ok, nil
+			}),
+			ctl.RegisterNodeTargetLookup(func(q ctl.NodeTargetQuery) (ctl.NodeTargetMatch, bool, error) {
+				type targetRes struct {
+					match ctl.NodeTargetMatch
+					ok    bool
+				}
+				out, err := v.runOnViewThread(func() (any, error) {
+					toMatch := func(nd DevNodeInfo) ctl.NodeTargetMatch {
+						return ctl.NodeTargetMatch{
+							NodeID:       uint64(nd.ID),
+							TestID:       nd.TestID,
+							Label:        nd.Label,
+							Text:         nd.Text,
+							Bounds:       toCtlRect(nd.Bounds),
+							ScreenBounds: toCtlRect(nd.ScreenBounds),
+						}
+					}
+					if q.NodeID != 0 {
+						nid := NodeID(q.NodeID)
+						if int(nid) < len(v.nodes) && v.nodes[nid].isAlive() {
+							return targetRes{match: toMatch(v.buildDevNodeInfo(nid)), ok: true}, nil
+						}
+						return targetRes{}, nil
+					}
+					snap := v.Dev().TreeSnapshot()
+					var fallback *DevNodeInfo
+					textQ := strings.ToLower(strings.TrimSpace(q.Text))
+					labelQ := strings.ToLower(strings.TrimSpace(q.Label))
+					for i := len(snap) - 1; i >= 0; i-- {
+						nd := &snap[i]
+						if !nd.Visible || nd.Kind == "Scope" {
+							continue
+						}
+						if q.TestID != "" && nd.TestID == q.TestID {
+							return targetRes{match: toMatch(*nd), ok: true}, nil
+						}
+						if labelQ != "" && strings.EqualFold(strings.TrimSpace(nd.Label), labelQ) {
+							return targetRes{match: toMatch(*nd), ok: true}, nil
+						}
+						if textQ != "" && (strings.EqualFold(strings.TrimSpace(nd.Text), textQ) || strings.EqualFold(strings.TrimSpace(nd.Label), textQ)) {
+							return targetRes{match: toMatch(*nd), ok: true}, nil
+						}
+						if fallback == nil {
+							if labelQ != "" && strings.Contains(strings.ToLower(nd.Label), labelQ) {
+								cp := *nd
+								fallback = &cp
+							} else if textQ != "" && (strings.Contains(strings.ToLower(nd.Text), textQ) || strings.Contains(strings.ToLower(nd.Label), textQ)) {
+								cp := *nd
+								fallback = &cp
+							}
+						}
+					}
+					if fallback != nil {
+						return targetRes{match: toMatch(*fallback), ok: true}, nil
+					}
+					return targetRes{}, nil
+				})
+				if err != nil {
+					return ctl.NodeTargetMatch{}, false, err
+				}
+				res, _ := out.(targetRes)
+				return res.match, res.ok, nil
+			}),
+			ctl.RegisterArenaStatsLookup(func() (uint32, uint32, uint32, uint64, bool) {
+				type arenaRes struct {
+					nodeCap, nodeLive, textCap uint32
+					bytes                      uint64
+					ok                         bool
+				}
+				out, err := v.runOnViewThread(func() (any, error) {
+					bytes := uint64(cap(v.nodes))*uint64(unsafe.Sizeof(hotNode{})) +
+						uint64(cap(v.scopes))*uint64(unsafe.Sizeof(scopeSlot{})) +
+						uint64(cap(v.coldTexts))*uint64(unsafe.Sizeof(coldText{})) +
+						uint64(cap(v.coldLayouts))*uint64(unsafe.Sizeof(coldLayout{})) +
+						uint64(cap(v.coldGrids))*uint64(unsafe.Sizeof(coldGrid{})) +
+						uint64(cap(v.coldAnchors))*uint64(unsafe.Sizeof(coldAnchor{})) +
+						uint64(cap(v.coldScrolls))*uint64(unsafe.Sizeof(coldScroll{})) +
+						uint64(cap(v.drawNodes))*uint64(unsafe.Sizeof(nodeDraw{})) +
+						uint64(cap(v.interacts))*uint64(unsafe.Sizeof(nodeInteract{})) +
+						uint64(cap(v.accessNodes))*uint64(unsafe.Sizeof(nodeAccess{}))
+					return arenaRes{
+						nodeCap:  uint32(cap(v.nodes)),
+						nodeLive: uint32(max(v.liveNodes, 0)),
+						textCap:  uint32(cap(v.coldTexts)),
+						bytes:    bytes,
+						ok:       true,
+					}, nil
+				})
+				if err != nil {
+					return 0, 0, 0, 0, false
+				}
+				res, _ := out.(arenaRes)
+				return res.nodeCap, res.nodeLive, res.textCap, res.bytes, res.ok
+			}),
+			ctl.RegisterScopeMetaLookup(func(scopeID uint32) (ctl.ScopeMeta, bool) {
+				if d == nil || scopeID == 0 {
+					return ctl.ScopeMeta{}, false
+				}
+				d.scopeMetaMu.RLock()
+				meta, ok := d.scopeMeta[ScopeID(scopeID)]
+				d.scopeMetaMu.RUnlock()
+				if ok {
+					return meta, true
+				}
+				if scopeID == 1 {
+					return ctl.ScopeMeta{ScopeID: 1, Label: "root"}, true
+				}
+				return ctl.ScopeMeta{}, false
 			}),
 		)
 	}
@@ -625,6 +777,10 @@ func (v *View) detachDev() {
 	v.dev.overrides = nil
 	v.dev.onLayoutTracks = nil
 	v.dev.scopeRebuilds = nil
+	v.dev.scopeMetaMu.Lock()
+	v.dev.scopeMeta = nil
+	v.dev.scopeTriggers = nil
+	v.dev.scopeMetaMu.Unlock()
 	v.dev.callsitesEnabled.Store(false)
 	v.dev.callsites = nil
 	v.dev.hasOverrides = false

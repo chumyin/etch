@@ -97,8 +97,16 @@ func (v *View) onCommit(s *engine.Surface, dirty input.DirtyScope) {
 		return
 	}
 	v.goMotionFrameSeq++
+	v.subCommitNodes = 0
+	v.subTextShapesCold = 0
+	v.subTextShapeNS = 0
 	v.enterFramePass()
-	defer v.exitFramePass()
+	defer func() {
+		if s.ProbeEnabled() {
+			s.AddCommitSubCounters(v.subCommitNodes, v.subTextShapesCold, v.subTextShapeNS)
+		}
+		v.exitFramePass()
+	}()
 	v.drainAsyncDrawRequests()
 	if len(v.activeStateLookNodes) > 0 {
 		v.reclaimSettledStateLooks()
@@ -512,6 +520,7 @@ func (v *View) commitLocalTargets(targets []NodeID) {
 		memo, _ := v.getChunkMemo(nid)
 		sctx := v.resolveScrollCtxForContainer(cn.parent)
 		if !v.nodeNeedsLayer(nid, cn) && cn.layer == 0 && cn.kind != nodeText && !v.nodeHasDraw(cn) && cn.firstChild != 0 {
+			v.subCommitNodes++
 			v.commitUnlayeredContainer(nid, memo.layer, memo.ox, memo.oy, sctx)
 		} else {
 			forceLayer := cn.layer != 0 && !v.nodeNeedsLayer(nid, cn) && !v.isPortalNode(nid) && !v.isTransitionPromoted(nid)
@@ -688,6 +697,7 @@ func (v *View) flushTokenAndScalarQueues() {
 // commitSubtree walks a container/scope subtree, updating layers, static sibling
 // ChunkID packing runs, and TextBlocks with zero allocations on steady updates.
 func (v *View) commitSubtree(id NodeID, parentLayer scene.LayerID, ox, oy float32, sctx commitScrollCtx, forceLayer bool) bool {
+	v.subCommitNodes++
 	n := &v.nodes[id]
 	if !n.isVisible() {
 		v.hideSubtreeResources(id)

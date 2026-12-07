@@ -18,6 +18,7 @@ import (
 	"github.com/ekesti/etch/internal/devhost/proto"
 	gpuBackend "github.com/ekesti/etch/internal/gpu"
 	"github.com/ekesti/etch/internal/os/driver"
+	"github.com/ekesti/etch/rt/probe/ctl"
 	"github.com/ekesti/etch/sys/transfer"
 )
 
@@ -216,6 +217,11 @@ type Host struct {
 	firstSent           bool
 	needPresentOnShow   bool
 	lastPresentNS       int64
+
+	hostTimingMu    sync.RWMutex
+	hostTimingRing  [256]ctl.HostFrameTiming
+	hostTimingHead  int
+	hostTimingCount int
 
 	win       driver.Window
 	surf      driver.Surface

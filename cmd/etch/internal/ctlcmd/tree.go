@@ -3,6 +3,7 @@ package ctlcmd
 import (
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"strconv"
 	"strings"
@@ -18,11 +19,12 @@ type ctlRect struct {
 }
 
 type ctlTreeNode struct {
-	ID          uint64  `json:"id"`
-	Parent      uint64  `json:"parent,omitempty"`
-	Key         uint64  `json:"key,omitempty"`
-	Kind        string  `json:"kind"`
-	Bounds      ctlRect `json:"bounds"`
+	ID           uint64  `json:"id"`
+	Parent       uint64  `json:"parent,omitempty"`
+	Key          uint64  `json:"key,omitempty"`
+	Kind         string  `json:"kind"`
+	Bounds       ctlRect `json:"bounds"`
+	ScreenBounds ctlRect `json:"screen_bounds,omitempty"`
 	VisibleRect ctlRect `json:"visible_rect,omitempty"`
 	LayerID     uint32  `json:"layer_id,omitempty"`
 	ChunkID     uint32  `json:"chunk_id,omitempty"`
@@ -274,6 +276,13 @@ func formatTreeNodeLine(n ctlTreeNode, st term.Styler, matched bool, width int) 
 	}
 
 	parts = append(parts, st.Dim(fmt.Sprintf("%.0fx%.0f@%.0f,%.0f", n.Bounds.W, n.Bounds.H, n.Bounds.X, n.Bounds.Y)))
+	if n.ScreenBounds.W > 0 && n.ScreenBounds.H > 0 &&
+		(math.Abs(n.ScreenBounds.X-n.Bounds.X) >= 0.5 ||
+			math.Abs(n.ScreenBounds.Y-n.Bounds.Y) >= 0.5 ||
+			math.Abs(n.ScreenBounds.W-n.Bounds.W) >= 0.5 ||
+			math.Abs(n.ScreenBounds.H-n.Bounds.H) >= 0.5) {
+		parts = append(parts, st.Cyan(fmt.Sprintf("screen=%.0fx%.0f@%.0f,%.0f", n.ScreenBounds.W, n.ScreenBounds.H, n.ScreenBounds.X, n.ScreenBounds.Y)))
+	}
 
 	var states []string
 	if n.Focused {

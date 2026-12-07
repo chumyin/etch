@@ -50,15 +50,18 @@ const (
 // CompileStats summarizes scene complexity, batching, and incremental churn
 // observed during FramePlan compilation.
 type CompileStats struct {
-	LiveChunks      int
-	LivePrimitives  int
-	VisibleChunks   int
-	BatchCount      int
-	PromotedLayers  int
-	DirtyPrimitives int
-	DirtyParams     int
-	DamageRectCount int
-	ClipTiers       [4]uint16 // [Scissor, RoundedSDF, Stencil, A8Mask]
+	LiveChunks       int
+	LivePrimitives   int
+	VisibleChunks    int
+	BatchCount       int
+	PromotedLayers   int
+	DirtyPrimitives  int
+	DirtyParams      int
+	DamageRectCount  int
+	ClipTiers        [4]uint16 // [Scissor, RoundedSDF, Stencil, A8Mask]
+	EarlyZSkipReason string
+	TileCacheHits    uint32
+	TileCacheMisses  uint32
 }
 
 // FramePlan holds the compiled per-frame draw plan, GPU upload ranges,
@@ -170,6 +173,9 @@ func (s *Scene) Compile(viewport image.Rectangle, scale float32, bufferAge int) 
 		s.plan.Stats.DirtyPrimitives = 0
 		s.plan.Stats.DirtyParams = 0
 		s.plan.Stats.DamageRectCount = len(damageRects)
+		s.plan.Stats.EarlyZSkipReason = s.earlyZSkipReason
+		s.plan.Stats.TileCacheHits = s.tileCacheHits
+		s.plan.Stats.TileCacheMisses = s.tileCacheMisses
 		return &s.plan
 	}
 
@@ -428,8 +434,11 @@ func (s *Scene) Compile(viewport image.Rectangle, scale float32, bufferAge int) 
 			PromotedLayers:  len(s.compLayers),
 			DirtyPrimitives: sumSlabDirty(slabDirty),
 			DirtyParams:     sumParamDirty(paramDirty),
-			DamageRectCount: len(damageRects),
-			ClipTiers:       s.clipTiers,
+			DamageRectCount:  len(damageRects),
+			ClipTiers:        s.clipTiers,
+			EarlyZSkipReason: s.earlyZSkipReason,
+			TileCacheHits:    s.tileCacheHits,
+			TileCacheMisses:  s.tileCacheMisses,
 		},
 	}
 	s.prevHasPasses = s.hasPasses

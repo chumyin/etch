@@ -21,7 +21,7 @@ type l1RichMockClient struct {
 
 func (c *l1RichMockClient) Command(line string) (ctl.Response, error) {
 	fields := strings.Fields(line)
-	if len(fields) > 0 && fields[0] == ctl.CmdL1State {
+	if len(fields) > 0 && fields[0] == ctl.CmdL1 {
 		c.cmds = append(c.cmds, line)
 		b, _ := json.Marshal(c.l1)
 		return ctl.Response{OK: true, Data: b}, nil

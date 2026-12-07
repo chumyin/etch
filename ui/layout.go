@@ -197,6 +197,7 @@ func crossAlignOffset(align Align, childSize, availSize float32) float32 {
 }
 
 func (v *View) layoutNodeAt(id NodeID, x, y, availW, availH float32, forceW, forceH, markPosDirty, parentRTL bool) {
+	v.subLayoutNodes++
 	n := &v.nodes[id]
 
 	if n.isCollapsed() {

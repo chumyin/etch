@@ -36,7 +36,7 @@ func (f *tasksFakeClient) Command(line string) (ctl.Response, error) {
 		return marshal(ctl.Capabilities{FrameCapture: true, StateVault: true, L1State: true})
 	case "tree":
 		return marshal(f.nodes)
-	case ctl.CmdAuditLayout:
+	case ctl.CmdAudit:
 		return marshal(ctl.AuditLayoutResult{NodeCount: len(f.nodes)})
 	case ctl.CmdTasks:
 		if len(fields) > 1 && fields[1] == "clear" {
@@ -44,9 +44,9 @@ func (f *tasksFakeClient) Command(line string) (ctl.Response, error) {
 			f.tasks.History = nil
 		}
 		return marshal(f.tasks)
-	case ctl.CmdFrameCapture:
+	case ctl.CmdXray:
 		return marshal([]ctl.FrameCaptureSummary{})
-	case ctl.CmdJankBundle:
+	case ctl.CmdJank:
 		return marshal(ctl.JankBundleResult{})
 	case "frames":
 		return marshal([]probe.FrameRecord{})

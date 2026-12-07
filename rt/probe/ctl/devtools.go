@@ -1,23 +1,27 @@
 package ctl
 
+import "github.com/ekesti/etch/rt/probe"
+
 // Canonical DevTools control-plane command names shared by Tier 0 agents (etch ctl)
 // and Tier 0.5 GUI (DevToolsView) across standalone Process B and --live Process A.
 const (
 	CmdCapabilities = "capabilities"
-	CmdAuditLayout  = "audit-layout"
-	CmdAuditIdle    = "audit-idle"
-	CmdAuditParity  = "audit-parity"
-	CmdExplainInput = "explain-input"
-	CmdNodeOverride = "node-override"
-	CmdExplainPixel = "explain-pixel"
-	CmdFrameCapture = "frame-capture"
-	CmdJankBundle   = "jank-bundle"
+	CmdAudit        = "audit"
+	CmdInput        = "input"
+	CmdNode         = "node"
+	CmdPixel        = "pixel"
+	CmdXray         = "xray"
+	CmdJank         = "jank"
 	CmdVault        = "vault"
-	CmdDevMount     = "dev-mount"
-	CmdL1State      = "l1-state"
+	CmdMount        = "mount"
+	CmdL1           = "l1"
 	CmdTasks        = "tasks"
 	CmdCallsites    = "callsites"
 	CmdWarnings     = "warnings"
+	CmdFocus        = "focus"
+	CmdDiag         = "diag"
+	CmdProbe        = "probe"
+	CmdSession      = "session"
 	CmdScreenshot   = "screenshot"
 	CmdChain        = "chain"
 	CmdRule         = "rule"
@@ -115,13 +119,55 @@ type IdleBlocker struct {
 	Detail string `json:"detail,omitempty"`
 }
 
-// AuditIdleResult is returned by CmdAuditIdle.
+// AuditIdleResult is returned by CmdAudit idle.
 type AuditIdleResult struct {
 	Idle          bool          `json:"idle"`
 	ActiveMotions int           `json:"active_motions"`
 	PendingScopes int           `json:"pending_scopes"`
 	ActiveTasks   int           `json:"active_tasks,omitempty"`
+	ActiveTimers  int           `json:"active_timers,omitempty"`
 	Blockers      []IdleBlocker `json:"blockers,omitempty"`
+}
+
+// ScopeMeta describes human-readable identity and source attribution for a UI scope.
+type ScopeMeta struct {
+	ScopeID  uint32 `json:"scope_id"`
+	Label    string `json:"label,omitempty"`
+	Callsite string `json:"callsite,omitempty"`
+	Trigger  string `json:"trigger,omitempty"`
+}
+
+// ScopeAttributionOut enriches probe.ScopeAttribution with optional UI ScopeMeta.
+type ScopeAttributionOut struct {
+	Seq      uint64                  `json:"Seq"`
+	Frame    uint64                  `json:"Frame"`
+	ScopeID  uint32                  `json:"ScopeID"`
+	Reason   probe.AttributionReason `json:"Reason"`
+	Label    string                  `json:"label,omitempty"`
+	Callsite string                  `json:"callsite,omitempty"`
+	Trigger  string                  `json:"trigger,omitempty"`
+}
+
+// FocusStateResult is returned by CmdFocus.
+type FocusStateResult struct {
+	FocusedNodeID uint64   `json:"focused_node_id,omitempty"`
+	RouterFocused uint64   `json:"router_focused,omitempty"`
+	TestID        string   `json:"test_id,omitempty"`
+	Label         string   `json:"label,omitempty"`
+	Kind          string   `json:"kind,omitempty"`
+	Role          string   `json:"role,omitempty"`
+	TextEditing   bool     `json:"text_editing"`
+	IMEActive     bool     `json:"ime_active,omitempty"`
+	ModalStack    []uint64 `json:"modal_stack,omitempty"`
+	Bounds        *Rect    `json:"bounds,omitempty"`
+	ScreenBounds  *Rect    `json:"screen_bounds,omitempty"`
+}
+
+// AuditAllResult is returned by CmdAudit all.
+type AuditAllResult struct {
+	Layout *AuditLayoutResult `json:"layout,omitempty"`
+	Idle   *AuditIdleResult   `json:"idle,omitempty"`
+	Parity *AuditParityResult `json:"parity,omitempty"`
 }
 
 // TaskInfo describes one active or historical scope-bound ui.Task goroutine execution.
@@ -160,7 +206,7 @@ type TasksResult struct {
 	History        []TaskInfo `json:"history,omitempty"`
 }
 
-// InputEventRecord captures pointer/key dispatch attribution for explain-input.
+// InputEventRecord captures pointer/key dispatch attribution for input log.
 type InputEventRecord struct {
 	Seq          uint64   `json:"seq"`
 	TimestampNS  int64    `json:"ts_ns"`
@@ -176,9 +222,42 @@ type InputEventRecord struct {
 	BlockedBy    string   `json:"blocked_by,omitempty"`
 }
 
-// ExplainInputResult is returned by CmdExplainInput.
+// ExplainInputResult is returned by CmdInput log.
 type ExplainInputResult struct {
 	Events []InputEventRecord `json:"events"`
+}
+
+// NodeTargetQuery locates a UI node by NodeID, TestID, Label, or Text.
+type NodeTargetQuery struct {
+	NodeID uint64 `json:"node_id,omitempty"`
+	TestID string `json:"test_id,omitempty"`
+	Label  string `json:"label,omitempty"`
+	Text   string `json:"text,omitempty"`
+}
+
+// NodeTargetMatch describes the resolved node target for input injection or bounds inspection.
+type NodeTargetMatch struct {
+	NodeID       uint64 `json:"node_id"`
+	TestID       string `json:"test_id,omitempty"`
+	Label        string `json:"label,omitempty"`
+	Text         string `json:"text,omitempty"`
+	Bounds       Rect   `json:"bounds"`
+	ScreenBounds Rect   `json:"screen_bounds"`
+}
+
+// InputActionResult summarizes a synthesized pointer, key, or scroll action via CmdInput.
+type InputActionResult struct {
+	Action  string  `json:"action"`
+	X       float32 `json:"x,omitempty"`
+	Y       float32 `json:"y,omitempty"`
+	DX      float32 `json:"dx,omitempty"`
+	DY      float32 `json:"dy,omitempty"`
+	NodeID  uint64  `json:"node_id,omitempty"`
+	TestID  string  `json:"test_id,omitempty"`
+	Key     string  `json:"key,omitempty"`
+	Text    string  `json:"text,omitempty"`
+	Events  int     `json:"events"`
+	Outcome string  `json:"outcome,omitempty"`
 }
 
 // NodeOverridePatch specifies non-destructive live property tweaks applied in dev mode.
@@ -255,6 +334,9 @@ type FrameCaptureSummary struct {
 	LayerCount         int            `json:"layer_count"`
 	EarlyZPrims        int            `json:"early_z_prims"`
 	EarlyZActive       bool           `json:"early_z_active,omitempty"`
+	EarlyZSkipReason   string         `json:"early_z_skip_reason,omitempty"`
+	TileCacheHits      uint32         `json:"tile_cache_hits,omitempty"`
+	TileCacheMisses    uint32         `json:"tile_cache_misses,omitempty"`
 	IndirectActive     bool           `json:"indirect_active,omitempty"`
 	IndirectGroups     int            `json:"indirect_groups,omitempty"`
 	IndirectSkipReason string         `json:"indirect_skip_reason,omitempty"`
@@ -272,6 +354,20 @@ type FrameCaptureDump struct {
 	DamageRects []Rect              `json:"damage_rects,omitempty"`
 }
 
+// HostFrameTiming breaks down Process A compositor, decode, overlay, present, and DevTools timings.
+type HostFrameTiming struct {
+	FrameSeq            uint64 `json:"frame_seq"`
+	HostDecodeNS        int64  `json:"host_decode_ns,omitempty"`
+	HostRenderAppNS     int64  `json:"host_render_app_ns,omitempty"`
+	HostRenderOverlayNS int64  `json:"host_render_overlay_ns,omitempty"`
+	HostPresentNS       int64  `json:"host_present_ns,omitempty"`
+	HostDevToolsNS      int64  `json:"host_devtools_ns,omitempty"`
+	HostQueueWaitNS     int64  `json:"host_queue_wait_ns,omitempty"`
+	HostDraws           uint32 `json:"host_draws,omitempty"`
+	HostInstances       uint32 `json:"host_instances,omitempty"`
+	DevToolsContended   bool   `json:"devtools_contended,omitempty"`
+}
+
 // JankFrameEntry summarizes one captured slow frame for Tier 0 triage and Tier 0.5 replay.
 type JankFrameEntry struct {
 	Seq           uint64    `json:"seq"`
@@ -287,6 +383,7 @@ type JankFrameEntry struct {
 	RenderNS      int64     `json:"render_ns"`
 	AccessNS      int64     `json:"access_ns,omitempty"`
 	WakeReason    string    `json:"wake_reason,omitempty"`
+	WakeSource    string    `json:"wake_source,omitempty"`
 	DirtyMask     []string  `json:"dirty_mask,omitempty"`
 	RebuiltScopes uint32    `json:"rebuilt_scopes,omitempty"`
 	RootRebuild   bool      `json:"root_rebuild,omitempty"`
@@ -301,7 +398,10 @@ type JankFrameEntry struct {
 	PrimCount     int       `json:"prim_count,omitempty"`
 	BatchCount    int       `json:"batch_count,omitempty"`
 	CaptureID     uint64    `json:"capture_id,omitempty"`
-	Cause         string    `json:"cause,omitempty"`
+	GCCycles      uint32           `json:"gc_cycles,omitempty"`
+	GCPauseNS     uint64           `json:"gc_pause_ns,omitempty"`
+	Host          *HostFrameTiming `json:"host,omitempty"`
+	Cause         string           `json:"cause,omitempty"`
 }
 
 // JankBundleResult is returned by CmdJankBundle.
@@ -310,23 +410,35 @@ type JankBundleResult struct {
 	Frames      []JankFrameEntry `json:"frames"`
 }
 
+// L1TimerInfo describes a live scheduled timer registered on the Surface.
+type L1TimerInfo struct {
+	ID         uint64  `json:"id"`
+	Name       string  `json:"name,omitempty"`
+	RepeatMS   float64 `json:"repeat_ms,omitempty"`
+	NextFireMS float64 `json:"next_fire_ms"`
+}
+
 // L1SurfaceInfo summarizes Surface viewport, residency, dirty state, and wake attribution.
 type L1SurfaceInfo struct {
-	Viewport        [2]int   `json:"viewport"`
-	DIPViewport     Rect     `json:"dip_viewport"`
-	Scale           float32  `json:"scale"`
-	Visible         bool     `json:"visible"`
-	Focused         bool     `json:"focused"`
-	AccessOn        bool     `json:"access_on"`
-	ResidencyTier   string   `json:"residency_tier"`
-	ResidencyIdleNS int64    `json:"residency_idle_ns,omitempty"`
-	ResidencyNextNS int64    `json:"residency_next_ns,omitempty"`
-	DirtyBits       []string `json:"dirty_bits,omitempty"`
-	LastWakeReason  string   `json:"last_wake_reason,omitempty"`
-	PendingScopes   int      `json:"pending_scopes,omitempty"`
-	PendingScopeIDs []uint32 `json:"pending_scope_ids,omitempty"`
-	FrameSeq        uint64   `json:"frame_seq"`
-	AsyncPipeline   bool     `json:"async_pipeline,omitempty"`
+	Viewport         [2]int        `json:"viewport"`
+	DIPViewport      Rect          `json:"dip_viewport"`
+	Scale            float32       `json:"scale"`
+	Visible          bool          `json:"visible"`
+	Focused          bool          `json:"focused"`
+	AccessOn         bool          `json:"access_on"`
+	AXNodeCount      int           `json:"ax_node_count"`
+	AXLastSyncReason string        `json:"ax_last_sync_reason,omitempty"`
+	AXLastSyncNS     int64         `json:"ax_last_sync_ns,omitempty"`
+	ResidencyTier    string        `json:"residency_tier"`
+	ResidencyIdleNS  int64         `json:"residency_idle_ns,omitempty"`
+	ResidencyNextNS  int64         `json:"residency_next_ns,omitempty"`
+	DirtyBits        []string      `json:"dirty_bits,omitempty"`
+	LastWakeReason   string        `json:"last_wake_reason,omitempty"`
+	PendingScopes    int           `json:"pending_scopes,omitempty"`
+	PendingScopeIDs  []uint32      `json:"pending_scope_ids,omitempty"`
+	ActiveTimers     []L1TimerInfo `json:"active_timers,omitempty"`
+	FrameSeq         uint64        `json:"frame_seq"`
+	AsyncPipeline    bool          `json:"async_pipeline,omitempty"`
 }
 
 // L1PacerInfo reports per-surface frame pacer metrics.
@@ -435,14 +547,17 @@ type L1ProbeInfo struct {
 
 // L1SceneInfo summarizes the latest compiled L0 FramePlan counts.
 type L1SceneInfo struct {
-	Layers       int  `json:"layers"`
-	Primitives   int  `json:"primitives"`
-	Batches      int  `json:"batches"`
-	EarlyZPrims  int  `json:"early_z_prims"`
-	DamageRects  int  `json:"damage_rects"`
-	FullDamage   bool `json:"full_damage"`
-	ExportPasses int  `json:"export_passes,omitempty"`
-	CustomDraws  int  `json:"custom_draws,omitempty"`
+	Layers           int    `json:"layers"`
+	Primitives       int    `json:"primitives"`
+	Batches          int    `json:"batches"`
+	EarlyZPrims      int    `json:"early_z_prims"`
+	EarlyZSkipReason string `json:"early_z_skip_reason,omitempty"`
+	TileCacheHits    uint32 `json:"tile_cache_hits,omitempty"`
+	TileCacheMisses  uint32 `json:"tile_cache_misses,omitempty"`
+	DamageRects      int    `json:"damage_rects"`
+	FullDamage       bool   `json:"full_damage"`
+	ExportPasses     int    `json:"export_passes,omitempty"`
+	CustomDraws      int    `json:"custom_draws,omitempty"`
 }
 
 // L1GPUCapsInfo reports GPU IO and custom shader capabilities of the active backend.

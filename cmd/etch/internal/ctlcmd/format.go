@@ -61,8 +61,16 @@ func formatCtlResponse(sub string, data json.RawMessage, st term.Styler, opts ct
 		if out := FormatMemoryHuman(trimmed, st); out != "" {
 			return out
 		}
-	case "frames", "jank":
+	case "frames":
 		if out := formatFramesHuman(trimmed, st, opts.Limit); out != "" {
+			return out
+		}
+	case ctl.CmdJank:
+		if hasJSONKey(trimmed, "threshold_ms") {
+			if out := formatJankBundleHuman(trimmed, st, opts.Limit); out != "" {
+				return out
+			}
+		} else if out := formatFramesHuman(trimmed, st, opts.Limit); out != "" {
 			return out
 		}
 	case "scopes":
@@ -93,49 +101,53 @@ func formatCtlResponse(sub string, data json.RawMessage, st term.Styler, opts ct
 		if out := formatCapabilitiesHuman(trimmed, st); out != "" {
 			return out
 		}
-	case ctl.CmdAuditLayout:
-		if out := formatAuditLayoutHuman(trimmed, st, opts.Limit); out != "" {
+	case ctl.CmdAudit:
+		if out := formatAuditAllOrSubHuman(trimmed, st, opts.Limit); out != "" {
 			return out
 		}
-	case ctl.CmdAuditIdle:
-		if out := formatAuditIdleHuman(trimmed, st); out != "" {
+	case ctl.CmdInput:
+		if hasJSONKey(trimmed, "action") {
+			if out := formatInputActionHuman(trimmed, st); out != "" {
+				return out
+			}
+		} else if out := formatExplainInputHuman(trimmed, st, opts.Limit); out != "" {
 			return out
 		}
-	case ctl.CmdAuditParity:
-		if out := formatAuditParityHuman(trimmed, st); out != "" {
-			return out
-		}
-	case ctl.CmdExplainInput:
-		if out := formatExplainInputHuman(trimmed, st, opts.Limit); out != "" {
-			return out
-		}
-	case ctl.CmdExplainPixel:
+	case ctl.CmdPixel:
 		if out := formatExplainPixelHuman(trimmed, st); out != "" {
 			return out
 		}
-	case ctl.CmdFrameCapture:
+	case ctl.CmdXray:
 		if out := formatFrameCaptureHuman(trimmed, st, opts.Limit); out != "" {
 			return out
 		}
-	case ctl.CmdJankBundle:
-		if out := formatJankBundleHuman(trimmed, st, opts.Limit); out != "" {
-			return out
-		}
-	case ctl.CmdNodeOverride:
-		if out := formatNodeOverrideHuman(trimmed, st); out != "" {
-			return out
+	case ctl.CmdNode:
+		if hasJSONKey(trimmed, "active", "go_snippet") {
+			if out := formatNodeOverrideHuman(trimmed, st); out != "" {
+				return out
+			}
 		}
 	case ctl.CmdVault:
 		if out := formatVaultHuman(trimmed, st, opts.Limit); out != "" {
 			return out
 		}
-	case ctl.CmdDevMount:
+	case ctl.CmdMount:
 		if out := formatDevMountHuman(trimmed, st); out != "" {
 			return out
 		}
-	case ctl.CmdL1State:
+	case ctl.CmdL1:
 		if out := formatL1StateHuman(trimmed, st, opts.Limit); out != "" {
 			return out
+		}
+	case ctl.CmdFocus:
+		if out := formatFocusHuman(trimmed, st); out != "" {
+			return out
+		}
+	case ctl.CmdProbe, "mask", "overlay":
+		if hasJSONKey(trimmed, "mask_names", "frames") {
+			if out := formatStatusHuman(trimmed, st); out != "" {
+				return out
+			}
 		}
 	case ctl.CmdTasks:
 		if out := formatTasksHuman(trimmed, st, opts.Limit); out != "" {
@@ -164,6 +176,45 @@ func formatCtlResponse(sub string, data json.RawMessage, st term.Styler, opts ct
 	}
 
 	return formatGenericJSONHuman(trimmed, st, opts.Limit)
+}
+
+func formatAuditAllOrSubHuman(data json.RawMessage, st term.Styler, limit int) string {
+	if !hasJSONKey(data, "node_count", "issues", "active_motions", "backend", "pixel_checked") && hasJSONKey(data, "layout", "idle", "parity") {
+		var all ctl.AuditAllResult
+		if err := json.Unmarshal(data, &all); err != nil {
+			return ""
+		}
+		var parts []string
+		if all.Layout != nil {
+			b, _ := json.Marshal(all.Layout)
+			if s := formatAuditLayoutHuman(b, st, limit); s != "" {
+				parts = append(parts, s)
+			}
+		}
+		if all.Idle != nil {
+			b, _ := json.Marshal(all.Idle)
+			if s := formatAuditIdleHuman(b, st); s != "" {
+				parts = append(parts, s)
+			}
+		}
+		if all.Parity != nil {
+			b, _ := json.Marshal(all.Parity)
+			if s := formatAuditParityHuman(b, st); s != "" {
+				parts = append(parts, s)
+			}
+		}
+		return strings.Join(parts, "\n\n")
+	}
+	if hasJSONKey(data, "node_count", "issues") {
+		return formatAuditLayoutHuman(data, st, limit)
+	}
+	if hasJSONKey(data, "idle", "active_motions") {
+		return formatAuditIdleHuman(data, st)
+	}
+	if hasJSONKey(data, "backend", "pixel_checked") {
+		return formatAuditParityHuman(data, st)
+	}
+	return ""
 }
 
 func formatCallsitesHuman(data json.RawMessage, st term.Styler) string {
@@ -420,18 +471,25 @@ type ctlMemSample struct {
 	AtlasColorBytes uint64 `json:"AtlasColorBytes"`
 	ImageCacheBytes uint64 `json:"ImageCacheBytes"`
 	PurgeableBytes  uint64 `json:"PurgeableBytes"`
-	HeapAlloc       uint64 `json:"HeapAlloc"`
-	TotalAlloc      uint64 `json:"TotalAlloc"`
-	NumGC           uint32 `json:"NumGC"`
-	ResidencyTier   uint8  `json:"ResidencyTier"`
-	HasGoMemStats   bool   `json:"HasGoMemStats"`
-	LiveChunks      uint32 `json:"LiveChunks"`
-	LivePrims       uint32 `json:"LivePrims"`
-	LiveLayers      uint32 `json:"LiveLayers"`
-	LiveParams      uint32 `json:"LiveParams"`
-	LiveBindings    uint32 `json:"LiveBindings"`
-	ActiveMotions   uint32 `json:"ActiveMotions"`
-	HitRegions      uint32 `json:"HitRegions"`
+	HeapAlloc       uint64  `json:"HeapAlloc"`
+	HeapSys         uint64  `json:"HeapSys"`
+	TotalAlloc      uint64  `json:"TotalAlloc"`
+	NumGC           uint32  `json:"NumGC"`
+	LastPauseNS     uint64  `json:"LastPauseNS"`
+	GCCPUFraction   float64 `json:"GCCPUFraction"`
+	ResidencyTier   uint8   `json:"ResidencyTier"`
+	HasGoMemStats   bool    `json:"HasGoMemStats"`
+	LiveChunks      uint32  `json:"LiveChunks"`
+	LivePrims       uint32  `json:"LivePrims"`
+	LiveLayers      uint32  `json:"LiveLayers"`
+	LiveParams      uint32  `json:"LiveParams"`
+	LiveBindings    uint32  `json:"LiveBindings"`
+	ActiveMotions   uint32  `json:"ActiveMotions"`
+	HitRegions      uint32  `json:"HitRegions"`
+	ArenaNodeCap    uint32  `json:"ArenaNodeCap"`
+	ArenaNodeLive   uint32  `json:"ArenaNodeLive"`
+	ArenaTextCap    uint32  `json:"ArenaTextCap"`
+	ArenaBytes      uint64  `json:"ArenaBytes"`
 }
 
 type ctlMemoryBundle struct {
@@ -460,12 +518,29 @@ func FormatMemoryHuman(data json.RawMessage, st term.Styler) string {
 		st.Gray("retained:"),
 		s.LiveChunks, s.LivePrims, s.LiveLayers, s.LiveParams, s.LiveBindings, s.ActiveMotions, s.HitRegions,
 	)
+	if s.ArenaNodeCap > 0 || s.ArenaTextCap > 0 || s.ArenaBytes > 0 {
+		fmt.Fprintf(&b, "\n  %-12s nodes=%d/%d  texts_cap=%d  bytes=%s",
+			st.Gray("ui arena:"),
+			s.ArenaNodeLive, s.ArenaNodeCap, s.ArenaTextCap, term.FormatBytes(s.ArenaBytes),
+		)
+	}
 	if s.HasGoMemStats {
-		fmt.Fprintf(&b, "\n  %-12s heap_alloc=%s  total_alloc=%s  num_gc=%d",
+		extra := ""
+		if s.HeapSys > 0 {
+			extra += fmt.Sprintf("  heap_sys=%s", term.FormatBytes(s.HeapSys))
+		}
+		if s.LastPauseNS > 0 {
+			extra += fmt.Sprintf("  last_pause=%s", term.FormatDuration(time.Duration(s.LastPauseNS)))
+		}
+		if s.GCCPUFraction > 0 {
+			extra += fmt.Sprintf("  gc_cpu=%.2f%%", s.GCCPUFraction*100)
+		}
+		fmt.Fprintf(&b, "\n  %-12s heap_alloc=%s  total_alloc=%s  num_gc=%d%s",
 			st.Gray("go heap:"),
 			st.BoldGreen(term.FormatBytes(s.HeapAlloc)),
 			term.FormatBytes(s.TotalAlloc),
 			s.NumGC,
+			extra,
 		)
 	}
 	return b.String()
@@ -477,6 +552,7 @@ type ctlFramePayload struct {
 	Total         time.Duration `json:"Total"`
 	FrameBudget   time.Duration `json:"FrameBudget"`
 	Wake          uint8         `json:"Wake"`
+	WakeSource    string        `json:"wake_source"`
 	Flags         uint8         `json:"Flags"`
 	RebuiltScopes uint32        `json:"RebuiltScopes"`
 	RootRebuild   bool          `json:"RootRebuild"`
@@ -485,7 +561,14 @@ type ctlFramePayload struct {
 	Instances     uint32        `json:"Instances"`
 	UploadedBytes uint64        `json:"UploadedBytes"`
 	DamageRects   uint32        `json:"DamageRects"`
-	FullDamage    bool          `json:"FullDamage"`
+	FullDamage         bool          `json:"FullDamage"`
+	GCCycles           uint32        `json:"gc_cycles"`
+	GCPauseNS          uint64        `json:"gc_pause_ns"`
+	TextShapesCold     uint32               `json:"text_shapes_cold"`
+	GlyphsRasterized   uint32               `json:"glyphs_rasterized"`
+	LayoutNodesVisited uint32               `json:"layout_nodes_visited"`
+	CommitNodesVisited uint32               `json:"commit_nodes_visited"`
+	Host               *ctl.HostFrameTiming `json:"host"`
 }
 
 func formatFramesHuman(data json.RawMessage, st term.Styler, limit int) string {
@@ -530,6 +613,29 @@ func formatFramesHuman(data json.RawMessage, st term.Styler, limit int) string {
 		if f.Skipped {
 			flags = append(flags, st.Red("skip"))
 		}
+		if f.WakeSource != "" {
+			flags = append(flags, st.Blue("src:"+f.WakeSource))
+		}
+		if f.GCCycles > 0 || f.GCPauseNS > 0 {
+			flags = append(flags, st.Red(fmt.Sprintf("gc=%d/%s", f.GCCycles, term.FormatDuration(time.Duration(f.GCPauseNS)))))
+		}
+		if f.LayoutNodesVisited > 0 || f.CommitNodesVisited > 0 {
+			flags = append(flags, st.Dim(fmt.Sprintf("lay=%d/com=%d", f.LayoutNodesVisited, f.CommitNodesVisited)))
+		}
+		if f.TextShapesCold > 0 || f.GlyphsRasterized > 0 {
+			flags = append(flags, st.Dim(fmt.Sprintf("txt=%d/gly=%d", f.TextShapesCold, f.GlyphsRasterized)))
+		}
+		if f.Host != nil {
+			hTag := fmt.Sprintf("host=%s/%s/%s",
+				term.FormatDuration(time.Duration(f.Host.HostDecodeNS)),
+				term.FormatDuration(time.Duration(f.Host.HostRenderAppNS)),
+				term.FormatDuration(time.Duration(f.Host.HostPresentNS)),
+			)
+			if f.Host.DevToolsContended {
+				hTag += "+dt"
+			}
+			flags = append(flags, st.Cyan(hTag))
+		}
 		dmg := fmt.Sprintf("%d", f.DamageRects)
 		if f.FullDamage {
 			dmg = st.Yellow("FULL")
@@ -551,10 +657,13 @@ func formatFramesHuman(data json.RawMessage, st term.Styler, limit int) string {
 }
 
 type ctlScopePayload struct {
-	Seq     uint64 `json:"Seq"`
-	Frame   uint64 `json:"Frame"`
-	ScopeID uint32 `json:"ScopeID"`
-	Reason  uint8  `json:"Reason"`
+	Seq      uint64 `json:"Seq"`
+	Frame    uint64 `json:"Frame"`
+	ScopeID  uint32 `json:"ScopeID"`
+	Reason   uint8  `json:"Reason"`
+	Label    string `json:"label"`
+	Callsite string `json:"callsite"`
+	Trigger  string `json:"trigger"`
 }
 
 func formatScopesHuman(data json.RawMessage, st term.Styler, limit int) string {
@@ -581,8 +690,18 @@ func formatScopesHuman(data json.RawMessage, st term.Styler, limit int) string {
 		if int(s.Reason) < len(reasons) {
 			reason = reasons[s.Reason]
 		}
-		fmt.Fprintf(&b, "  frame %-6d seq %-5d scope %-4d %s\n",
-			s.Frame, s.Seq, s.ScopeID, st.Yellow(reason),
+		extra := ""
+		if s.Label != "" {
+			extra += "  " + st.Cyan(s.Label)
+		}
+		if s.Trigger != "" {
+			extra += "  " + st.Blue("via="+s.Trigger)
+		}
+		if s.Callsite != "" {
+			extra += "  " + st.Dim(s.Callsite)
+		}
+		fmt.Fprintf(&b, "  frame %-6d seq %-5d scope %-4d %s%s\n",
+			s.Frame, s.Seq, s.ScopeID, st.Yellow(reason), extra,
 		)
 	}
 	if start > 0 {
@@ -657,14 +776,42 @@ func formatL1StateHuman(data json.RawMessage, st term.Styler, limit int) string 
 	var b strings.Builder
 	b.WriteString(st.BoldCyan("L1 Runtime State"))
 	fmt.Fprintf(&b, " %s\n", st.Dim(fmt.Sprintf("(frame #%d)", res.Surface.FrameSeq)))
+	axStr := formatBoolFlag(st, res.Surface.AccessOn)
+	if res.Surface.AccessOn || res.Surface.AXNodeCount > 0 || res.Surface.AXLastSyncReason != "" {
+		axDetail := fmt.Sprintf("%s(%d", axStr, res.Surface.AXNodeCount)
+		if res.Surface.AXLastSyncReason != "" {
+			axDetail += ":" + res.Surface.AXLastSyncReason
+		}
+		axDetail += ")"
+		axStr = axDetail
+	}
 	fmt.Fprintf(&b, "  %-12s %dx%d@%.2gx  residency=%s  wake=%s  focused=%s  access=%s\n",
 		st.Gray("surface:"),
 		res.Surface.Viewport[0], res.Surface.Viewport[1], max(res.Surface.Scale, 1),
 		st.Cyan(res.Surface.ResidencyTier),
 		res.Surface.LastWakeReason,
 		formatBoolFlag(st, res.Surface.Focused),
-		formatBoolFlag(st, res.Surface.AccessOn),
+		axStr,
 	)
+	if len(res.Surface.ActiveTimers) > 0 {
+		parts := make([]string, 0, len(res.Surface.ActiveTimers))
+		for _, tm := range res.Surface.ActiveTimers {
+			name := tm.Name
+			if name == "" {
+				name = fmt.Sprintf("#%d", tm.ID)
+			}
+			if tm.RepeatMS > 0 {
+				parts = append(parts, fmt.Sprintf("%s(rep=%.0fms,next=%.0fms)", name, tm.RepeatMS, tm.NextFireMS))
+			} else {
+				parts = append(parts, fmt.Sprintf("%s(next=%.0fms)", name, tm.NextFireMS))
+			}
+		}
+		fmt.Fprintf(&b, "  %-12s %d  %s\n",
+			st.Gray("timers:"),
+			len(res.Surface.ActiveTimers),
+			st.Dim(strings.Join(parts, ", ")),
+		)
+	}
 	fmt.Fprintf(&b, "  %-12s target=%.0fHz  p95=%.2fms  frames=%d  cold_wakes=%d  motion_active=%s\n",
 		st.Gray("pacer:"),
 		res.Pacer.TargetHz, float64(res.Pacer.P95NS)/1e6, res.Pacer.Frames, res.Pacer.ColdWakes,
@@ -675,11 +822,17 @@ func formatL1StateHuman(data json.RawMessage, st term.Styler, limit int) string 
 		res.Motion.ActiveCount, res.Motion.Springs, res.Motion.Tweens, res.Motion.Scrolls,
 		res.Bindings.Tokens, res.Bindings.Colors,
 	)
-	fmt.Fprintf(&b, "  %-12s layers=%d  prims=%d  batches=%d  early_z=%d  custom_draws=%d  exports=%d\n",
+	sceneLine := fmt.Sprintf("  %-12s layers=%d  prims=%d  batches=%d  early_z=%d",
 		st.Gray("scene:"),
 		res.Scene.Layers, res.Scene.Primitives, res.Scene.Batches, res.Scene.EarlyZPrims,
-		res.Scene.CustomDraws, res.Scene.ExportPasses,
 	)
+	if res.Scene.EarlyZPrims == 0 && res.Scene.EarlyZSkipReason != "" {
+		sceneLine += fmt.Sprintf("(%s)", res.Scene.EarlyZSkipReason)
+	}
+	if res.Scene.TileCacheHits > 0 || res.Scene.TileCacheMisses > 0 {
+		sceneLine += fmt.Sprintf("  tile_cache=%d/%d", res.Scene.TileCacheHits, res.Scene.TileCacheMisses)
+	}
+	fmt.Fprintf(&b, "%s  custom_draws=%d  exports=%d\n", sceneLine, res.Scene.CustomDraws, res.Scene.ExportPasses)
 	g := res.GPUIO
 	if g.Caps.Backend != "" || len(g.ExternalTextures) > 0 || len(g.Materials) > 0 || len(g.ExportPasses) > 0 {
 		fmt.Fprintf(&b, "  %-12s backend=%s  ext_tex=%s  ycbcr=%s  export=%s  custom=%s  layer_effects=%d\n",

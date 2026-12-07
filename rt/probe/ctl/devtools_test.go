@@ -51,7 +51,7 @@ func TestServerOptionsAggregatorProxyAndGlobalIsolation(t *testing.T) {
 			}
 		},
 		Commands: map[string]RawCommandHandler{
-			CmdExplainPixel: func(args []string, _ string) (any, error) {
+			CmdPixel: func(args []string, _ string) (any, error) {
 				return ExplainPixelResult{
 					X:    120,
 					Y:    240,
@@ -83,16 +83,16 @@ func TestServerOptionsAggregatorProxyAndGlobalIsolation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("host Capabilities: %v", err)
 	}
-	if !caps.LiveHost || !caps.AttachedPanel || !caps.ExplainPixel || !slices.Contains(caps.Commands, CmdExplainPixel) {
+	if !caps.LiveHost || !caps.AttachedPanel || !caps.ExplainPixel || !slices.Contains(caps.Commands, CmdPixel) {
 		t.Fatalf("unexpected host capabilities: %+v", caps)
 	}
 
 	var px ExplainPixelResult
-	if err := hostCli.DoJSON("explain-pixel 120 240", &px); err != nil {
-		t.Fatalf("host explain-pixel: %v", err)
+	if err := hostCli.DoJSON("pixel 120 240", &px); err != nil {
+		t.Fatalf("host pixel: %v", err)
 	}
 	if px.Hex != "#16161AF2" || px.X != 120 || px.Y != 240 {
-		t.Fatalf("unexpected explain-pixel payload: %+v", px)
+		t.Fatalf("unexpected pixel payload: %+v", px)
 	}
 
 	var proxied map[string]string
@@ -127,7 +127,7 @@ func TestDevToolsPayloadJSONRoundTrip(t *testing.T) {
 	hidden := false
 	samples := []any{
 		MountConfig{Mode: MountAttachedPanel, Edge: "right", Open: true, Width: 360, Height: 640},
-		Capabilities{LiveHost: true, AttachedPanel: true, Commands: []string{CmdCapabilities, CmdExplainPixel}},
+		Capabilities{LiveHost: true, AttachedPanel: true, Commands: []string{CmdCapabilities, CmdPixel}},
 		AuditLayoutResult{
 			NodeCount: 42,
 			Issues: []LayoutIssue{{

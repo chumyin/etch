@@ -32,6 +32,68 @@ func (s *Surface) MarkDirty(scope input.DirtyScope) {
 	s.markDirtyWithWake(scope, probe.WakeDirty, false)
 }
 
+// MarkDirtyWithSource behaves like MarkDirty while tagging the wakeup with
+// source (e.g. a callsite or custom owner label) when idle.
+func (s *Surface) MarkDirtyWithSource(scope input.DirtyScope, source string) {
+	if s == nil || scope == content.DirtyNone || s.detached.Load() {
+		return
+	}
+	if source != "" {
+		s.recordWakeSource(source)
+	}
+	s.markDirtyWithWake(scope, probe.WakeDirty, false)
+}
+
+func (s *Surface) setEvalTimerSource(src string) {
+	if s == nil {
+		return
+	}
+	s.wakeSrcMu.Lock()
+	s.evalTimerSrc = src
+	if src != "" || s.pendingWakeSrc != "" {
+		s.hasWakeSrc.Store(true)
+	} else {
+		s.hasWakeSrc.Store(false)
+	}
+	s.wakeSrcMu.Unlock()
+}
+
+func (s *Surface) recordWakeSource(src string) {
+	if s == nil || src == "" {
+		return
+	}
+	s.wakeSrcMu.Lock()
+	if s.pendingWakeSrc == "" {
+		s.pendingWakeSrc = src
+		s.hasWakeSrc.Store(true)
+	}
+	s.wakeSrcMu.Unlock()
+}
+
+func (s *Surface) captureEvalTimerWakeSource() {
+	if s == nil || !s.hasWakeSrc.Load() {
+		return
+	}
+	s.wakeSrcMu.Lock()
+	if s.pendingWakeSrc == "" && s.evalTimerSrc != "" {
+		s.pendingWakeSrc = s.evalTimerSrc
+		s.hasWakeSrc.Store(true)
+	}
+	s.wakeSrcMu.Unlock()
+}
+
+func (s *Surface) consumeWakeSource() string {
+	if s == nil || !s.hasWakeSrc.Load() {
+		return ""
+	}
+	s.wakeSrcMu.Lock()
+	src := s.pendingWakeSrc
+	s.pendingWakeSrc = ""
+	s.hasWakeSrc.Store(s.evalTimerSrc != "")
+	s.wakeSrcMu.Unlock()
+	return src
+}
+
 // RequestNextFrame queues dirty scope bits for the next frame without being
 // cleared by the active frame's post-commit dirty drain.
 func (s *Surface) RequestNextFrame(scope input.DirtyScope) {
@@ -74,6 +136,9 @@ func (s *Surface) markDirtyWithWake(scope content.DirtyScope, reason probe.WakeR
 		}
 	}
 	s.wakeReason.CompareAndSwap(uint32(probe.WakeNone), uint32(reason))
+	if s.hasWakeSrc.Load() {
+		s.captureEvalTimerWakeSource()
+	}
 	if s.inRenderFrame.Load() {
 		return
 	}
@@ -150,6 +215,9 @@ func (s *Surface) requestFrameOnMain(reason probe.WakeReason) {
 		return
 	}
 	s.wakeReason.CompareAndSwap(uint32(probe.WakeNone), uint32(reason))
+	if s.hasWakeSrc.Load() {
+		s.captureEvalTimerWakeSource()
+	}
 	host := s.host()
 	if host == nil {
 		t := s.target.Load()
@@ -221,7 +289,44 @@ func (s *Surface) NoteScopeRebuilt(scopeID uint32, reason probe.AttributionReaso
 	}
 	s.frameRebuiltScopes.Add(1)
 	if pm&probe.MaskAttribution != 0 {
-		s.rt.Probe.RecordScope(s.frameSeq, scopeID, reason)
+		s.rt.Probe.RecordScope(s.frameSeq.Load(), scopeID, reason)
+	}
+}
+
+// ProbeEnabled reports whether any probe telemetry bit is active on s.
+func (s *Surface) ProbeEnabled() bool {
+	return s != nil && s.probeMask() != probe.MaskOff
+}
+
+// AddLayoutSubCounters records visited layout node and cold text shaping counters for the current frame.
+func (s *Surface) AddLayoutSubCounters(nodesVisited, textShapesCold uint32, textShapeNS int64) {
+	if s == nil || s.probeMask() == probe.MaskOff {
+		return
+	}
+	if nodesVisited > 0 {
+		s.frameLayoutNodes.Add(nodesVisited)
+	}
+	if textShapesCold > 0 {
+		s.frameTextShapesCold.Add(textShapesCold)
+	}
+	if textShapeNS > 0 {
+		s.frameTextShapeNS.Add(textShapeNS)
+	}
+}
+
+// AddCommitSubCounters records visited commit node and cold text shaping counters for the current frame.
+func (s *Surface) AddCommitSubCounters(nodesVisited, textShapesCold uint32, textShapeNS int64) {
+	if s == nil || s.probeMask() == probe.MaskOff {
+		return
+	}
+	if nodesVisited > 0 {
+		s.frameCommitNodes.Add(nodesVisited)
+	}
+	if textShapesCold > 0 {
+		s.frameTextShapesCold.Add(textShapesCold)
+	}
+	if textShapeNS > 0 {
+		s.frameTextShapeNS.Add(textShapeNS)
 	}
 }
 
@@ -233,6 +338,7 @@ func (s *Surface) MarkScopeDirty(scopeID uint32) {
 	s.scopeMu.Lock()
 	s.pendingScopes.Mark(scopeID)
 	s.scopeMu.Unlock()
+	s.pendingWakeScope.CompareAndSwap(0, scopeID)
 	s.MarkDirty(input.DirtyTree)
 }
 

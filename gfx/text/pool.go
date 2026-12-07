@@ -76,6 +76,25 @@ type AtlasPool struct {
 	outGlyphs  map[glyphKey]struct{}
 	outRuns    map[runFaceKey]map[string]struct{}
 	outMasks   map[uint64]struct{}
+
+	glyphsRasterized atomic.Uint64
+	atlasUploadBytes atomic.Uint64
+}
+
+// GlyphsRasterized returns the monotonic count of glyph/mask bitmaps rasterized into p.
+func (p *AtlasPool) GlyphsRasterized() uint64 {
+	if p == nil {
+		return 0
+	}
+	return p.glyphsRasterized.Load()
+}
+
+// AtlasUploadBytes returns cumulative pixel bytes uploaded into p's paged atlases.
+func (p *AtlasPool) AtlasUploadBytes() uint64 {
+	if p == nil {
+		return 0
+	}
+	return p.atlasUploadBytes.Load()
 }
 
 var _ scene.AtlasPinner = (*AtlasPool)(nil)

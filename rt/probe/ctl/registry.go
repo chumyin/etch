@@ -2,10 +2,12 @@ package ctl
 
 import (
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/ekesti/etch/rt/probe"
 )
@@ -32,8 +34,11 @@ var (
 	regMu       sync.RWMutex
 	regNextID   uint64
 	regCommands map[string][]registeredCmd
-	regHooks    []registeredHook
-	regBounds   []registeredBoundsLookup
+	regHooks     []registeredHook
+	regBounds    []registeredBoundsLookup
+	regTargets   []registeredTargetLookup
+	regArenas    []registeredArenaLookup
+	regScopeMeta []registeredScopeMetaLookup
 
 	activeMu     sync.Mutex
 	activeServer atomic.Pointer[Server]
@@ -41,26 +46,152 @@ var (
 
 var builtinCommandNames = []string{
 	"buckets",
-	"capabilities",
-	"capture",
+	CmdCapabilities,
 	CmdChain,
 	"commands",
 	"frames",
-	"jank",
-	"mask",
+	CmdJank,
 	"memory",
-	"overlay",
 	"ping",
+	CmdProbe,
 	"quit",
-	"release",
-	"reset",
 	CmdRule,
 	"scopes",
 	"spans",
 	"status",
 	"stream",
 	"summary",
-	"trigger",
+}
+
+// CommandSpec describes a canonical v2 DevTools command for discovery and CLI help.
+type CommandSpec struct {
+	Name    string
+	Group   string
+	Summary string
+}
+
+var canonicalCommandCatalog = []CommandSpec{
+	// 1. Session & Server
+	{Name: "ping", Group: "session", Summary: "Check control server connectivity"},
+	{Name: "status", Group: "session", Summary: "Show probe, trigger, capture, and runtime status"},
+	{Name: CmdCapabilities, Group: "session", Summary: "Show supported DevTools host capabilities & commands"},
+	{Name: "commands", Group: "session", Summary: "List all supported server commands"},
+	{Name: "windows", Group: "session", Summary: "List open Etch windows & geometry"},
+	{Name: CmdDiag, Group: "session", Summary: "Aggregate status, env, l1, audits, and recent jank in one shot"},
+	{Name: CmdSession, Group: "session", Summary: "Manage session lifecycle (reload-prepare|reload-clear|quit)"},
+
+	// 2. UI Inspection
+	{Name: "tree", Group: "ui", Summary: "Inspect live ui.View node tree & bounds"},
+	{Name: CmdFocus, Group: "ui", Summary: "Inspect active text/keyboard focus & IME state"},
+	{Name: "pick", Group: "ui", Summary: "Hit-pick UI element at (x, y) and highlight"},
+	{Name: "highlight", Group: "ui", Summary: "Highlight node bounds in live overlay"},
+	{Name: CmdNode, Group: "ui", Summary: "Inspect node or manage live node overrides (get|override)"},
+	{Name: CmdPixel, Group: "ui", Summary: "Inspect L0 primitives, color, and L2 hits at pixel (x, y)"},
+	{Name: CmdCallsites, Group: "ui", Summary: "Toggle node creation source file:line attribution"},
+	{Name: CmdWarnings, Group: "ui", Summary: "Inspect or clear deduplicated dev-mode warnings"},
+	{Name: CmdTasks, Group: "ui", Summary: "Inspect or clear scope-bound ui.Task goroutines"},
+
+	// 3. Interactive Input & Trace
+	{Name: CmdInput, Group: "input", Summary: "Inject click/rclick/dblclick/hover/type/key/scroll or inspect input log"},
+	{Name: "trace", Group: "input", Summary: "Record, inspect, or replay deterministic input traces"},
+
+	// 4. Audits
+	{Name: CmdAudit, Group: "audit", Summary: "Run layout, idle, parity, or combined audits"},
+
+	// 5. Performance & Telemetry
+	{Name: "summary", Group: "perf", Summary: "Show P50/P95/max phase breakdown"},
+	{Name: "frames", Group: "perf", Summary: "Dump recent frame records (--since S, --limit N)"},
+	{Name: CmdJank, Group: "perf", Summary: "Dump jank outliers or correlated jank bundle"},
+	{Name: "scopes", Group: "perf", Summary: "Dump scope rebuild attributions (--since S, --limit N)"},
+	{Name: "spans", Group: "perf", Summary: "Dump probe span stats and records"},
+	{Name: "buckets", Group: "perf", Summary: "Dump per-second aggregated buckets"},
+	{Name: "memory", Group: "perf", Summary: "Snapshot atlas, image, GPU, arena, and Go heap memory"},
+	{Name: CmdL1, Group: "perf", Summary: "Inspect live L1 Surface, Pacer, Motion, Bindings, and Scene state"},
+	{Name: CmdXray, Group: "perf", Summary: "Capture or inspect L0 FramePlan layers, batches, and tiles"},
+	{Name: CmdProbe, Group: "perf", Summary: "Configure probe mask, overlay, trigger, capture, reset, release"},
+	{Name: "stream", Group: "perf", Summary: "Stream live telemetry ticks"},
+
+	// 6. Capture & Automation
+	{Name: CmdScreenshot, Group: "capture", Summary: "Render & save PNG screenshot of live app or node"},
+	{Name: CmdChain, Group: "capture", Summary: "Run sequential/conditional command chain"},
+	{Name: CmdRule, Group: "capture", Summary: "Manage zero-overhead trigger rules"},
+
+	// 7. Live Environment & Overrides
+	{Name: "env", Group: "env", Summary: "Inspect or override Dark/RTL/Scale/ReduceMotion/Locale"},
+	{Name: "motion", Group: "env", Summary: "Inspect, pause, resume, scale, or step Motion clock"},
+	{Name: "token", Group: "env", Summary: "Inspect or apply live theme tokens"},
+	{Name: CmdVault, Group: "env", Summary: "List or clear preserved dev StateVault entries"},
+	{Name: CmdMount, Group: "env", Summary: "Inspect or configure DevTools workbench mount placement"},
+	{Name: "devparam", Group: "env", Summary: "Inspect or set registered DevParams"},
+}
+
+// CommandCatalog returns the canonical v2 DevTools command catalog.
+func CommandCatalog() []CommandSpec {
+	out := make([]CommandSpec, len(canonicalCommandCatalog))
+	copy(out, canonicalCommandCatalog)
+	return out
+}
+
+// SuggestCommand returns the closest candidate within Levenshtein edit distance <= 2,
+// or "" if no close match exists.
+func SuggestCommand(input string, candidates []string) string {
+	target := strings.ToLower(strings.TrimSpace(input))
+	if target == "" {
+		return ""
+	}
+	if len(candidates) == 0 {
+		for _, spec := range canonicalCommandCatalog {
+			candidates = append(candidates, spec.Name)
+		}
+	}
+	best := ""
+	bestDist := 3
+	for _, cand := range candidates {
+		cl := strings.ToLower(strings.TrimSpace(cand))
+		if cl == "" || cl == target {
+			continue
+		}
+		d := levenshteinDist(target, cl)
+		if d < bestDist || (d == bestDist && d <= 2 && cand < best) {
+			best = cand
+			bestDist = d
+		}
+	}
+	return best
+}
+
+func levenshteinDist(a, b string) int {
+	la, lb := len(a), len(b)
+	if la == 0 {
+		return lb
+	}
+	if lb == 0 {
+		return la
+	}
+	prev := make([]int, lb+1)
+	cur := make([]int, lb+1)
+	for j := 0; j <= lb; j++ {
+		prev[j] = j
+	}
+	for i := 1; i <= la; i++ {
+		cur[0] = i
+		for j := 1; j <= lb; j++ {
+			cost := 1
+			if a[i-1] == b[j-1] {
+				cost = 0
+			}
+			m := prev[j] + 1
+			if cur[j-1]+1 < m {
+				m = cur[j-1] + 1
+			}
+			if prev[j-1]+cost < m {
+				m = prev[j-1] + cost
+			}
+			cur[j] = m
+		}
+		prev, cur = cur, prev
+	}
+	return prev[lb]
 }
 
 // EnvAddr returns the configured control server address from ETCH_DEV_CTL,
@@ -100,6 +231,21 @@ func StartEnv(rec *probe.Recorder) (*Server, error) {
 		return nil, err
 	}
 	activeServer.Store(s)
+	if shouldAutoRegisterSession() && strings.TrimSpace(os.Getenv("ETCH_DEV_SUPERVISED")) == "" {
+		wd, _ := os.Getwd()
+		app := ""
+		if len(os.Args) > 0 {
+			app = filepath.Base(os.Args[0])
+		}
+		_ = RegisterSession(SessionRecord{
+			PID:       os.Getpid(),
+			Addr:      s.Addr(),
+			CWD:       wd,
+			App:       app,
+			Mode:      "app",
+			StartedAt: time.Now().UnixNano(),
+		})
+	}
 	return s, nil
 }
 
@@ -110,6 +256,9 @@ func CloseActive() error {
 	s := activeServer.Swap(nil)
 	if s == nil {
 		return nil
+	}
+	if shouldAutoRegisterSession() {
+		_ = UnregisterSession(os.Getpid(), s.Addr())
 	}
 	return s.Close()
 }
@@ -224,6 +373,175 @@ func ResolveNodeBounds(id uint64) (Rect, bool, error) {
 		}
 	}
 	return Rect{}, false, nil
+}
+
+// NodeTargetLookup resolves a retained UI node matching q by ID, TestID, Label, or Text.
+type NodeTargetLookup func(q NodeTargetQuery) (NodeTargetMatch, bool, error)
+
+type registeredTargetLookup struct {
+	id uint64
+	fn NodeTargetLookup
+}
+
+// RegisterNodeTargetLookup registers a node target resolver used by input click/hover/scroll
+// on standalone ctl servers, returning an idempotent unregister function.
+func RegisterNodeTargetLookup(fn NodeTargetLookup) func() {
+	if fn == nil {
+		return func() {}
+	}
+	regMu.Lock()
+	regNextID++
+	id := regNextID
+	regTargets = append(regTargets, registeredTargetLookup{id: id, fn: fn})
+	regMu.Unlock()
+
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			regMu.Lock()
+			for i := range regTargets {
+				if regTargets[i].id == id {
+					regTargets = slices.Delete(regTargets, i, i+1)
+					break
+				}
+			}
+			regMu.Unlock()
+		})
+	}
+}
+
+// ResolveNodeTarget resolves a UI node target across registered standalone UI lookups.
+func ResolveNodeTarget(q NodeTargetQuery) (NodeTargetMatch, bool, error) {
+	regMu.RLock()
+	fns := make([]NodeTargetLookup, len(regTargets))
+	for i := range regTargets {
+		fns[i] = regTargets[len(regTargets)-1-i].fn
+	}
+	regMu.RUnlock()
+	for _, fn := range fns {
+		if fn == nil {
+			continue
+		}
+		m, ok, err := fn(q)
+		if err != nil {
+			return NodeTargetMatch{}, false, err
+		}
+		if ok {
+			return m, true, nil
+		}
+	}
+	return NodeTargetMatch{}, false, nil
+}
+
+// ArenaStatsLookup returns UI retained arena capacities and byte footprint.
+type ArenaStatsLookup func() (nodeCap, nodeLive, textCap uint32, bytes uint64, ok bool)
+
+type registeredArenaLookup struct {
+	id uint64
+	fn ArenaStatsLookup
+}
+
+// RegisterArenaStatsLookup registers a retained UI arena stats lookup used by `ctl memory`,
+// returning an idempotent unregister function.
+func RegisterArenaStatsLookup(fn ArenaStatsLookup) func() {
+	if fn == nil {
+		return func() {}
+	}
+	regMu.Lock()
+	regNextID++
+	id := regNextID
+	regArenas = append(regArenas, registeredArenaLookup{id: id, fn: fn})
+	regMu.Unlock()
+
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			regMu.Lock()
+			for i := range regArenas {
+				if regArenas[i].id == id {
+					regArenas = slices.Delete(regArenas, i, i+1)
+					break
+				}
+			}
+			regMu.Unlock()
+		})
+	}
+}
+
+// LookupArenaStats queries the latest registered UI arena stats provider.
+func LookupArenaStats() (nodeCap, nodeLive, textCap uint32, bytes uint64, ok bool) {
+	regMu.RLock()
+	fns := make([]ArenaStatsLookup, len(regArenas))
+	for i := range regArenas {
+		fns[i] = regArenas[len(regArenas)-1-i].fn
+	}
+	regMu.RUnlock()
+	for _, fn := range fns {
+		if fn == nil {
+			continue
+		}
+		if nc, nl, tc, ab, hit := fn(); hit {
+			return nc, nl, tc, ab, true
+		}
+	}
+	return 0, 0, 0, 0, false
+}
+
+// ScopeMetaLookup resolves identity, callsite, and trigger metadata for a UI scope ID.
+type ScopeMetaLookup func(scopeID uint32) (ScopeMeta, bool)
+
+type registeredScopeMetaLookup struct {
+	id uint64
+	fn ScopeMetaLookup
+}
+
+// RegisterScopeMetaLookup registers a UI scope metadata resolver used by `ctl scopes`,
+// returning an idempotent unregister function.
+func RegisterScopeMetaLookup(fn ScopeMetaLookup) func() {
+	if fn == nil {
+		return func() {}
+	}
+	regMu.Lock()
+	regNextID++
+	id := regNextID
+	regScopeMeta = append(regScopeMeta, registeredScopeMetaLookup{id: id, fn: fn})
+	regMu.Unlock()
+
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			regMu.Lock()
+			for i := range regScopeMeta {
+				if regScopeMeta[i].id == id {
+					regScopeMeta = slices.Delete(regScopeMeta, i, i+1)
+					break
+				}
+			}
+			regMu.Unlock()
+		})
+	}
+}
+
+// LookupScopeMeta queries registered UI scope metadata resolvers for scopeID.
+func LookupScopeMeta(scopeID uint32) (ScopeMeta, bool) {
+	if scopeID == 0 {
+		return ScopeMeta{}, false
+	}
+	regMu.RLock()
+	fns := make([]ScopeMetaLookup, len(regScopeMeta))
+	for i := range regScopeMeta {
+		fns[i] = regScopeMeta[len(regScopeMeta)-1-i].fn
+	}
+	regMu.RUnlock()
+	for _, fn := range fns {
+		if fn == nil {
+			continue
+		}
+		if meta, ok := fn(scopeID); ok {
+			return meta, true
+		}
+	}
+	return ScopeMeta{}, false
 }
 
 // RegisterHooks registers dynamic RuntimeInfo / SnapshotMemory hooks used by the

@@ -7,6 +7,7 @@ package probe
 
 import (
 	"os"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -223,6 +224,7 @@ type FrameRecord struct {
 	Phases          [PhaseCount]time.Duration
 	DirtyMask       uint8
 	Wake            WakeReason
+	WakeSource      string `json:"wake_source,omitempty"`
 	Flags           FrameFlags
 	ResidencyTier   uint8
 	RebuiltScopes   uint32
@@ -237,9 +239,18 @@ type FrameRecord struct {
 	FullDamage      bool
 	AtlasMaskBytes  uint64
 	AtlasShapeBytes uint64
-	AtlasColorBytes uint64
-	ImageCacheBytes uint64
-	PurgeableBytes  uint64
+	AtlasColorBytes    uint64
+	ImageCacheBytes    uint64
+	PurgeableBytes     uint64
+	GCCycles           uint32 `json:"gc_cycles,omitempty"`
+	GCPauseNS          uint64 `json:"gc_pause_ns,omitempty"`
+	TextShapesCold     uint32 `json:"text_shapes_cold,omitempty"`
+	TextShapeNS        int64  `json:"text_shape_ns,omitempty"`
+	GlyphsRasterized   uint32 `json:"glyphs_rasterized,omitempty"`
+	LayoutNodesVisited uint32 `json:"layout_nodes_visited,omitempty"`
+	CommitNodesVisited uint32 `json:"commit_nodes_visited,omitempty"`
+	UploadBytesSlab    uint64 `json:"upload_bytes_slab,omitempty"`
+	UploadBytesAtlas   uint64 `json:"upload_bytes_atlas,omitempty"`
 }
 
 // ScopeAttribution records why a specific retained scope ran on a frame.
@@ -391,6 +402,11 @@ type Recorder struct {
 	captureHead   int
 	captureCount  int
 	captureWrap   bool
+
+	// GC pause attribution baseline (populated lazily only when jank frames fire).
+	hasJankGCBase        bool
+	lastJankNumGC        uint32
+	lastJankPauseTotalNS uint64
 }
 
 // NewRecorder creates a Recorder initialized to MaskDefault when enabled is true.
@@ -680,6 +696,7 @@ func (r *Recorder) Record(rec FrameRecord) {
 			if rec.Total > budget || rec.Skipped {
 				isJank = true
 				rec.Flags |= FrameFlagJank
+				r.attributeJankGCLocked(&rec)
 				r.jankTotal.Add(1)
 				st.jankRing[st.jankHead] = rec
 				st.jankHead = (st.jankHead + 1) & (jankRingCap - 1)
@@ -705,6 +722,43 @@ func (r *Recorder) Record(rec FrameRecord) {
 	if hasObs {
 		r.notifyFrame(rec)
 	}
+}
+
+func (r *Recorder) attributeJankGCLocked(rec *FrameRecord) {
+	if r == nil || rec == nil {
+		return
+	}
+	var ms runtime.MemStats
+	runtime.ReadMemStats(&ms)
+	if r.hasJankGCBase {
+		if ms.NumGC > r.lastJankNumGC {
+			rec.GCCycles = ms.NumGC - r.lastJankNumGC
+			if ms.PauseTotalNs >= r.lastJankPauseTotalNS {
+				rec.GCPauseNS = ms.PauseTotalNs - r.lastJankPauseTotalNS
+			}
+		}
+	} else if ms.NumGC > 0 {
+		// On the first observed jank frame, attribute any recent GC pauses within the frame window (+50ms slack).
+		nowNS := uint64(time.Now().UnixNano())
+		winNS := uint64(max(rec.Total.Nanoseconds(), int64(50*time.Millisecond)))
+		n := min(int(ms.NumGC), len(ms.PauseNs))
+		var cycles uint32
+		var pauseSum uint64
+		for i := range n {
+			idx := (int(ms.NumGC) - 1 - i) & 255
+			endNS := ms.PauseEnd[idx]
+			if endNS == 0 || endNS > nowNS || nowNS-endNS > winNS {
+				break
+			}
+			cycles++
+			pauseSum += ms.PauseNs[idx]
+		}
+		rec.GCCycles = cycles
+		rec.GCPauseNS = pauseSum
+	}
+	r.hasJankGCBase = true
+	r.lastJankNumGC = ms.NumGC
+	r.lastJankPauseTotalNS = ms.PauseTotalNs
 }
 
 // RecordScope pushes a scope rebuild attribution event if MaskAttribution is enabled.

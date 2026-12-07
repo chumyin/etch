@@ -184,7 +184,7 @@ func (s *State[T]) notifyLocked(v T) {
 	s.mu.Unlock()
 
 	for _, sub := range scopes {
-		sub.view.enqueueDirtyScope(sub.scope)
+		sub.view.enqueueDirtyScopeWithTrigger(sub.scope, "State.Set")
 	}
 	for _, sub := range leaves {
 		sub.fn(sub.view, sub.target, v)

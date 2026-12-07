@@ -122,10 +122,10 @@ func renderOffscreenReadback(pref string, plan *scene.FramePlan, res gpu.Resourc
 
 func (b *ctlBridge) handleAuditParity(args []string, _ string) (any, error) {
 	if len(args) > 0 {
-		return nil, errors.New("usage: audit-parity")
+		return nil, errors.New("usage: audit parity")
 	}
 	if b == nil || b.h == nil {
-		return nil, errors.New("audit-parity: host unavailable")
+		return nil, errors.New("audit parity: host unavailable")
 	}
 
 	var res ctl.AuditParityResult

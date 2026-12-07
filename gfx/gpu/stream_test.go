@@ -373,17 +373,44 @@ func TestStreamCoversAllFramePlanFields(t *testing.T) {
 		"Stats":             true,
 	}
 	compileStatsFields := map[string]bool{
-		"LiveChunks":      true,
-		"LivePrimitives":  true,
-		"VisibleChunks":   true,
-		"BatchCount":      true,
-		"PromotedLayers":  true,
-		"DirtyPrimitives": true,
-		"DirtyParams":     true,
-		"DamageRectCount": true,
-		"ClipTiers":       true,
+		"LiveChunks":       true,
+		"LivePrimitives":   true,
+		"VisibleChunks":    true,
+		"BatchCount":       true,
+		"PromotedLayers":   true,
+		"DirtyPrimitives":  true,
+		"DirtyParams":      true,
+		"DamageRectCount":  true,
+		"ClipTiers":        true,
+		"EarlyZSkipReason": true,
+		"TileCacheHits":    true,
+		"TileCacheMisses":  true,
 	}
 
 	checkStructFieldCoverage(t, reflect.TypeOf(scene.FramePlan{}), framePlanFields)
 	checkStructFieldCoverage(t, reflect.TypeOf(scene.CompileStats{}), compileStatsFields)
+
+	var w StreamWriter
+	var r StreamReader
+	in := scene.FramePlan{
+		Viewport: image.Rect(0, 0, 128, 64),
+		Scale:    1,
+		Stats: scene.CompileStats{
+			LiveChunks:       3,
+			EarlyZSkipReason: "below-coverage-threshold",
+			TileCacheHits:    5,
+			TileCacheMisses:  2,
+		},
+	}
+	pkt, err := w.EncodeFrame(nil, &in, Resources{}, true)
+	if err != nil {
+		t.Fatalf("EncodeFrame: %v", err)
+	}
+	var out scene.FramePlan
+	if _, err := r.DecodeFrame(pkt, &out, Resources{}); err != nil {
+		t.Fatalf("DecodeFrame: %v", err)
+	}
+	if out.Stats.EarlyZSkipReason != "below-coverage-threshold" || out.Stats.TileCacheHits != 5 || out.Stats.TileCacheMisses != 2 {
+		t.Fatalf("round-trip CompileStats mismatch: %+v", out.Stats)
+	}
 }

@@ -446,6 +446,16 @@ func (s *Scene) partitionEarlyZSegment(srcBatches []DrawBatch, srcBounds []geom.
 	usefulOpaque := hasOpaque && opaquePrimCount >= 2 && opaqueOverlapsEarlier &&
 		(viewportArea <= 0 || occludingOpaqueAreaPx >= 0.04*viewportArea)
 	if !usefulOpaque {
+		switch {
+		case !hasOpaque || opaquePrimCount == 0:
+			s.earlyZSkipReason = "no-opaque-candidates"
+		case opaquePrimCount < 2:
+			s.earlyZSkipReason = "too-few-opaque"
+		case !opaqueOverlapsEarlier:
+			s.earlyZSkipReason = "no-overlap"
+		default:
+			s.earlyZSkipReason = "below-coverage-threshold"
+		}
 		s.earlyZBatches = s.earlyZBatches[:outStart]
 		s.earlyZBatchBounds = s.earlyZBatchBounds[:outStart]
 		s.earlyZOrders = s.earlyZOrders[:outStart]
@@ -491,6 +501,7 @@ func (s *Scene) rebuildEarlyZRoot(scale float32) {
 	s.planFlags &^= PlanHasOpaqueEarlyZ
 
 	if len(s.batches) == 0 {
+		s.earlyZSkipReason = "empty"
 		return
 	}
 	effScale := scale
@@ -499,13 +510,22 @@ func (s *Scene) rebuildEarlyZRoot(scale float32) {
 	}
 	vpArea := float64(max(s.prevViewport.Dx(), 0)) * float64(max(s.prevViewport.Dy(), 0))
 	var cursor uint32
+	s.earlyZSkipReason = ""
 	cnt, hasOpq := s.partitionEarlyZSegment(s.batches, s.batchBounds, effScale, vpArea, &cursor, false)
 	if !hasOpq || cursor < 2 || cnt == 0 {
+		if s.earlyZSkipReason == "" {
+			if !hasOpq {
+				s.earlyZSkipReason = "no-opaque-candidates"
+			} else {
+				s.earlyZSkipReason = "too-few-prims"
+			}
+		}
 		s.earlyZBatches = s.earlyZBatches[:0]
 		s.earlyZBatchBounds = s.earlyZBatchBounds[:0]
 		s.earlyZOrders = s.earlyZOrders[:0]
 		return
 	}
+	s.earlyZSkipReason = ""
 	s.earlyZTotalPrims = cursor
 	s.planFlags |= PlanHasOpaqueEarlyZ
 }
@@ -518,6 +538,7 @@ func (s *Scene) rebuildEarlyZPassGraph(scale float32) {
 	s.planFlags &^= PlanHasOpaqueEarlyZ
 
 	if len(s.passes) == 0 || len(s.batches) == 0 {
+		s.earlyZSkipReason = "empty"
 		return
 	}
 	effScale := scale
@@ -567,8 +588,12 @@ func (s *Scene) rebuildEarlyZPassGraph(scale float32) {
 		}
 	}
 	if anyPass {
+		s.earlyZSkipReason = ""
 		s.planFlags |= PlanHasOpaqueEarlyZ
 	} else {
+		if s.earlyZSkipReason == "" {
+			s.earlyZSkipReason = "no-opaque-candidates"
+		}
 		s.earlyZBatches = s.earlyZBatches[:0]
 		s.earlyZBatchBounds = s.earlyZBatchBounds[:0]
 		s.earlyZOrders = s.earlyZOrders[:0]

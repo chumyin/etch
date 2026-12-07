@@ -45,13 +45,14 @@ func (f *xrayFakeClient) Command(line string) (ctl.Response, error) {
 		return marshal(f.caps)
 	case "tree":
 		return marshal(f.nodes)
-	case ctl.CmdAuditLayout:
+	case ctl.CmdAudit:
+		if len(fields) > 1 && fields[1] == "idle" {
+			return marshal(ctl.AuditIdleResult{Idle: true})
+		}
 		return marshal(ctl.AuditLayoutResult{NodeCount: len(f.nodes)})
-	case ctl.CmdAuditIdle:
-		return marshal(ctl.AuditIdleResult{Idle: true})
-	case ctl.CmdNodeOverride:
+	case ctl.CmdNode:
 		return marshal(ctl.NodeOverrideResult{})
-	case ctl.CmdFrameCapture:
+	case ctl.CmdXray:
 		if len(fields) > 1 && fields[1] == "list" {
 			return marshal(f.captures)
 		}
@@ -63,15 +64,15 @@ func (f *xrayFakeClient) Command(line string) (ctl.Response, error) {
 			return marshal(f.captures[len(f.captures)-1])
 		}
 		return marshal(ctl.FrameCaptureSummary{})
-	case ctl.CmdExplainPixel:
+	case ctl.CmdPixel:
 		return marshal(f.pixel)
-	case ctl.CmdJankBundle:
+	case ctl.CmdJank:
 		return marshal(f.jank)
-	case ctl.CmdExplainInput:
+	case ctl.CmdInput:
 		return marshal(ctl.ExplainInputResult{})
 	case ctl.CmdVault:
 		return marshal(map[string]any{"keys": []string{}})
-	case ctl.CmdDevMount:
+	case ctl.CmdMount:
 		return marshal(ctl.MountConfig{Mode: ctl.MountInWindow, Edge: "bottom", Open: true})
 	case "frames":
 		return marshal(f.frames)
@@ -487,15 +488,15 @@ func TestPerfXRayPixelExplainStackAndOwnerNavigation(t *testing.T) {
 		t.Fatalf("pixel owner L2 click failed: node=%d tab=%v", st.SelectedNodeID.Peek(), st.ActiveTab.Peek())
 	}
 
-	// 4. Click Re-query Pixel button -> sends explain-pixel 120 88.
+	// 4. Click Re-query Pixel button -> sends pixel 120 88.
 	st.ActiveTab.Set(TabPerf)
 	tv.StepFrame(16 * time.Millisecond)
 	xrayClickTestID(t, tv, "perf-pixel-requery")
 	cli.mu.Lock()
 	lastCmd := cli.cmds[len(cli.cmds)-1]
 	cli.mu.Unlock()
-	if lastCmd != "explain-pixel 120 88" {
-		t.Fatalf("expected last command 'explain-pixel 120 88', got %q", lastCmd)
+	if lastCmd != "pixel 120 88" {
+		t.Fatalf("expected last command 'pixel 120 88', got %q", lastCmd)
 	}
 }
 

@@ -149,6 +149,10 @@ func (v *View) auditLayoutDFS(id NodeID, vp geom.RectF, clipStack []devClipAnces
 		}
 
 		if vp.W > 0 && vp.H > 0 {
+			sb, okSB := v.nodeScreenBounds(id)
+			if !okSB {
+				sb = b
+			}
 			var scrollX, scrollY bool
 			if !v.isPortalNode(id) {
 				for i := range clipStack {
@@ -161,13 +165,13 @@ func (v *View) auditLayoutDFS(id NodeID, vp geom.RectF, clipStack []devClipAnces
 				}
 			}
 			var outside bool
-			if b.W > 0 && b.H > 0 {
-				outsideX := !scrollX && (b.X+b.W <= 0 || b.X >= vp.W)
-				outsideY := !scrollY && (b.Y+b.H <= 0 || b.Y >= vp.H)
+			if sb.W > 0 && sb.H > 0 {
+				outsideX := !scrollX && (sb.X+sb.W <= 0 || sb.X >= vp.W)
+				outsideY := !scrollY && (sb.Y+sb.H <= 0 || sb.Y >= vp.H)
 				outside = outsideX || outsideY
 			} else if n.kind != nodeSpacer {
-				outsideX := !scrollX && (b.X < 0 || b.X >= vp.W)
-				outsideY := !scrollY && (b.Y < 0 || b.Y >= vp.H)
+				outsideX := !scrollX && (sb.X < 0 || sb.X >= vp.W)
+				outsideY := !scrollY && (sb.Y < 0 || sb.Y >= vp.H)
 				outside = outsideX || outsideY
 			}
 			if outside {
@@ -176,8 +180,8 @@ func (v *View) auditLayoutDFS(id NodeID, vp geom.RectF, clipStack []devClipAnces
 					NodeID:   uint64(id),
 					TestID:   testID,
 					Label:    label,
-					Detail:   fmt.Sprintf("%s node bounds (%.1f,%.1f %.1fx%.1f) lie outside viewport (%.1fx%.1f)", devNodeKindName(n.kind), b.X, b.Y, b.W, b.H, vp.W, vp.H),
-					Bounds:   toCtlRect(b),
+					Detail:   fmt.Sprintf("%s node bounds (%.1f,%.1f %.1fx%.1f) lie outside viewport (%.1fx%.1f)", devNodeKindName(n.kind), sb.X, sb.Y, sb.W, sb.H, vp.W, vp.H),
+					Bounds:   toCtlRect(sb),
 					Callsite: v.nodeCallsite(id),
 				})
 			}
@@ -435,6 +439,26 @@ func (dv DevView) AuditIdle() ctl.AuditIdleResult {
 					Detail: fmt.Sprintf("canceling %.0fms reason=%s key=%s", ti.DrainMS, ti.CancelReason, ti.Key),
 				})
 			}
+		}
+	}
+	if timers := v.surf.SnapshotTimers(); len(timers) > 0 {
+		res.ActiveTimers = len(timers)
+		for _, tm := range timers {
+			name := tm.Name
+			if name == "" {
+				name = "unnamed"
+			}
+			var detail string
+			if tm.RepeatMS > 0 {
+				detail = fmt.Sprintf("name=%s repeat=%.1fms next=%.1fms", name, tm.RepeatMS, tm.NextFireMS)
+			} else {
+				detail = fmt.Sprintf("name=%s oneshot next=%.1fms", name, tm.NextFireMS)
+			}
+			res.Blockers = append(res.Blockers, ctl.IdleBlocker{
+				Kind:   "timer",
+				ID:     fmt.Sprintf("timer:%d", tm.ID),
+				Detail: detail,
+			})
 		}
 	}
 	res.Idle = res.ActiveMotions == 0 && pendingSettles == 0 && res.PendingScopes == 0
@@ -930,6 +954,39 @@ func formatGoHexColor(raw string) string {
 	}
 }
 
+func (v *View) handleCtlNode(args []string, rawArgs string) (any, error) {
+	if len(args) == 0 {
+		return nil, errors.New("usage: node <get <id>|override [get|set <json>|clear [node_id]]>")
+	}
+	sub := strings.ToLower(args[0])
+	switch sub {
+	case "get":
+		if len(args) < 2 {
+			return nil, errors.New("usage: node get <id>")
+		}
+		id, err := strconv.ParseUint(args[1], 10, 32)
+		if err != nil || id == 0 {
+			return nil, fmt.Errorf("invalid node id %q: %w", args[1], err)
+		}
+		return v.runOnViewThread(func() (any, error) {
+			nid := NodeID(id)
+			if int(nid) >= len(v.nodes) || !v.nodes[nid].isAlive() {
+				return nil, fmt.Errorf("node %d not found", id)
+			}
+			return v.buildDevNodeInfo(nid), nil
+		})
+	case "override":
+		ovArgs := args[1:]
+		ovRaw := ""
+		if idx := strings.Index(strings.ToLower(rawArgs), "override"); idx >= 0 {
+			ovRaw = strings.TrimSpace(rawArgs[idx+len("override"):])
+		}
+		return v.handleCtlNodeOverride(ovArgs, ovRaw)
+	default:
+		return nil, fmt.Errorf("unknown node subcommand %q (usage: node <get <id>|override [get|set <json>|clear [node_id]]>)", sub)
+	}
+}
+
 func (v *View) handleCtlNodeOverride(args []string, rawArgs string) (any, error) {
 	sub := "get"
 	if len(args) > 0 {
@@ -948,11 +1005,11 @@ func (v *View) handleCtlNodeOverride(args []string, rawArgs string) (any, error)
 			payload = ""
 		}
 		if payload == "" {
-			return nil, errors.New("usage: node-override set <json>")
+			return nil, errors.New("usage: node override set <json>")
 		}
 		var patch ctl.NodeOverridePatch
 		if err := json.Unmarshal([]byte(payload), &patch); err != nil {
-			return nil, fmt.Errorf("invalid node-override JSON: %w", err)
+			return nil, fmt.Errorf("invalid node override JSON: %w", err)
 		}
 		return v.runOnViewThread(func() (any, error) {
 			return v.Dev().SetNodeOverride(patch)
@@ -970,6 +1027,6 @@ func (v *View) handleCtlNodeOverride(args []string, rawArgs string) (any, error)
 			return v.Dev().ClearNodeOverride(id)
 		})
 	default:
-		return nil, fmt.Errorf("unknown node-override subcommand %q (usage: node-override [get|set <json>|clear [node_id]])", sub)
+		return nil, fmt.Errorf("unknown node override subcommand %q (usage: node override [get|set <json>|clear [node_id]])", sub)
 	}
 }

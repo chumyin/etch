@@ -109,6 +109,9 @@ func formatAuditIdleHuman(data json.RawMessage, st term.Styler) string {
 	if res.ActiveTasks > 0 {
 		tasksSeg = fmt.Sprintf("  active_tasks=%d", res.ActiveTasks)
 	}
+	if res.ActiveTimers > 0 {
+		tasksSeg += fmt.Sprintf("  active_timers=%d", res.ActiveTimers)
+	}
 	fmt.Fprintf(&b, "  %-12s active_motions=%d  pending_scopes=%d%s  blockers=%d",
 		st.Gray("counters:"), res.ActiveMotions, res.PendingScopes, tasksSeg, len(res.Blockers),
 	)
@@ -354,12 +357,21 @@ func formatFrameCaptureHuman(data json.RawMessage, st term.Styler, limit int) st
 	} else if capSummary.IndirectSkipReason != "" {
 		indirectSummary = fmt.Sprintf("off(%s)", capSummary.IndirectSkipReason)
 	}
-	fmt.Fprintf(&b, "  %-12s prims=%s  batches=%s  layers=%d  early_z=%d  indirect=%s  damage=%d",
+	earlyZSummary := fmt.Sprintf("%d", capSummary.EarlyZPrims)
+	if !capSummary.EarlyZActive && capSummary.EarlyZSkipReason != "" {
+		earlyZSummary = fmt.Sprintf("off(%s)", capSummary.EarlyZSkipReason)
+	}
+	tileCacheSeg := ""
+	if capSummary.TileCacheHits > 0 || capSummary.TileCacheMisses > 0 {
+		tileCacheSeg = fmt.Sprintf("  tile_cache=%d/%d", capSummary.TileCacheHits, capSummary.TileCacheMisses)
+	}
+	fmt.Fprintf(&b, "  %-12s prims=%s  batches=%s  layers=%d  early_z=%s%s  indirect=%s  damage=%d",
 		st.Gray("counts:"),
 		st.Bold(fmt.Sprintf("%d", capSummary.PrimCount)),
 		st.Bold(fmt.Sprintf("%d", capSummary.BatchCount)),
 		capSummary.LayerCount,
-		capSummary.EarlyZPrims,
+		earlyZSummary,
+		tileCacheSeg,
 		indirectSummary,
 		len(capSummary.DamageRects),
 	)
@@ -485,6 +497,33 @@ func formatJankBundleHuman(data json.RawMessage, st term.Styler, limit int) stri
 		scopesStr := st.Dim("-")
 		if len(f.DirtyScopes) > 0 {
 			scopesStr = term.TruncateEnd(strings.Join(f.DirtyScopes, ","), 32)
+		} else if f.WakeSource != "" {
+			scopesStr = st.Blue("src:" + f.WakeSource)
+		} else if f.WakeReason != "" {
+			scopesStr = st.Dim("wake:" + f.WakeReason)
+		}
+		if f.GCCycles > 0 || f.GCPauseNS > 0 {
+			gcTag := st.Red(fmt.Sprintf("gc=%d/%s", f.GCCycles, term.FormatDuration(time.Duration(f.GCPauseNS))))
+			if scopesStr == st.Dim("-") {
+				scopesStr = gcTag
+			} else {
+				scopesStr += " " + gcTag
+			}
+		}
+		if f.Host != nil {
+			hTag := st.Cyan(fmt.Sprintf("host=%s/%s/%s",
+				term.FormatDuration(time.Duration(f.Host.HostDecodeNS)),
+				term.FormatDuration(time.Duration(f.Host.HostRenderAppNS)),
+				term.FormatDuration(time.Duration(f.Host.HostPresentNS)),
+			))
+			if f.Host.DevToolsContended {
+				hTag += "+dt"
+			}
+			if scopesStr == st.Dim("-") {
+				scopesStr = hTag
+			} else {
+				scopesStr += " " + hTag
+			}
 		}
 		pb := "-"
 		if f.PrimCount > 0 || f.BatchCount > 0 {
@@ -896,4 +935,69 @@ func formatWarningsHuman(data json.RawMessage, st term.Styler, limit int) string
 		fmt.Fprintf(&b, "  %s", st.Dim(fmt.Sprintf("… showing %d of %d (use --limit 0 for all)", len(shown), total)))
 	}
 	return strings.TrimRight(b.String(), "\n")
+}
+
+func formatFocusHuman(data json.RawMessage, st term.Styler) string {
+	var res ctl.FocusStateResult
+	if err := json.Unmarshal(data, &res); err != nil {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString(st.BoldCyan("Focus State"))
+	if res.FocusedNodeID == 0 && res.RouterFocused == 0 {
+		fmt.Fprintf(&b, "  %s", st.Dim("(none)"))
+	} else {
+		fmt.Fprintf(&b, "  node=#%d  router=#%d", res.FocusedNodeID, res.RouterFocused)
+	}
+	target := formatTargetLabel(res.TestID, res.Label)
+	if res.Kind != "" || target != "" {
+		fmt.Fprintf(&b, "\n  %-12s %s %s", st.Gray("target:"), st.Cyan(res.Kind), target)
+	}
+	fmt.Fprintf(&b, "\n  %-12s text_editing=%s  ime_active=%s",
+		st.Gray("input:"),
+		formatBoolFlag(st, res.TextEditing),
+		formatBoolFlag(st, res.IMEActive),
+	)
+	if len(res.ModalStack) > 0 {
+		fmt.Fprintf(&b, "  modals=%v", res.ModalStack)
+	}
+	if res.Bounds != nil {
+		fmt.Fprintf(&b, "\n  %-12s %s", st.Gray("bounds:"), formatRect(*res.Bounds))
+	}
+	if res.ScreenBounds != nil {
+		fmt.Fprintf(&b, "\n  %-12s %s", st.Gray("screen:"), formatRect(*res.ScreenBounds))
+	}
+	return b.String()
+}
+
+func formatInputActionHuman(data json.RawMessage, st term.Styler) string {
+	var res ctl.InputActionResult
+	if err := json.Unmarshal(data, &res); err != nil || res.Action == "" {
+		return ""
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "%s %s", st.BoldCyan("Input"), st.Bold(res.Action))
+	if res.NodeID != 0 {
+		fmt.Fprintf(&b, " #%d", res.NodeID)
+	}
+	if res.TestID != "" {
+		fmt.Fprintf(&b, " (%s)", st.Yellow(res.TestID))
+	}
+	if res.Key != "" {
+		fmt.Fprintf(&b, " key=%s", st.Cyan(res.Key))
+	}
+	if res.Text != "" {
+		fmt.Fprintf(&b, " text=%q", res.Text)
+	}
+	if res.X != 0 || res.Y != 0 {
+		fmt.Fprintf(&b, " @(%s,%s)", fmtCoord(res.X), fmtCoord(res.Y))
+	}
+	if res.DX != 0 || res.DY != 0 {
+		fmt.Fprintf(&b, " delta=(%s,%s)", fmtCoord(res.DX), fmtCoord(res.DY))
+	}
+	if res.Outcome != "" {
+		fmt.Fprintf(&b, " -> %s", colorOutcome(st, res.Outcome, res.Outcome))
+	}
+	fmt.Fprintf(&b, " %s", st.Dim(fmt.Sprintf("(%d events)", res.Events)))
+	return b.String()
 }

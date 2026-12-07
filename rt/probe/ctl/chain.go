@@ -262,7 +262,7 @@ func (s *Server) execChainStep(idx int, step ChainStep, ctx TemplateContext, cha
 			stepDeadline = chainDeadline
 		}
 		return s.execWaitUntil(out, &WaitUntilSpec{
-			Cmd:        CmdAuditIdle,
+			Cmd:        CmdAudit + " idle",
 			Predicate:  "idle == true",
 			TimeoutMS:  step.WaitIdleMS,
 			IntervalMS: 40,

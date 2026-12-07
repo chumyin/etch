@@ -46,6 +46,11 @@ func (o *offscreenSurfaceInput) UpdateAccessibility(tree *driver.AccessTree) {
 		return
 	}
 	o.s.curAccessTree = tree
+	cnt := 0
+	if tree != nil {
+		cnt = len(tree.Nodes)
+	}
+	o.s.NoteAccessSync(cnt, "direct-tree")
 	if t := o.s.target.Load(); t != nil && t.OnAccessTree != nil {
 		t.OnAccessTree(tree)
 	}
@@ -56,6 +61,11 @@ func (o *offscreenSurfaceInput) ApplyAccessibilityDelta(delta *driver.AccessDelt
 		return
 	}
 	o.s.curAccessTree = delta.Apply(o.s.curAccessTree)
+	cnt := 0
+	if o.s.curAccessTree != nil {
+		cnt = len(o.s.curAccessTree.Nodes)
+	}
+	o.s.NoteAccessSync(cnt, "direct-delta")
 	if t := o.s.target.Load(); t != nil {
 		if t.OnAccessDelta != nil {
 			t.OnAccessDelta(delta)
@@ -300,10 +310,64 @@ func (s *Surface) applyAccessibility(on bool, wake probe.WakeReason, notify bool
 	s.env.AccessibilityOn = on
 	if on {
 		s.markDirtyOnMain(content.DirtyAccess, wake)
+	} else {
+		s.NoteAccessSync(0, "disabled")
 	}
 	if notify && s.cb.OnEnvChanged != nil && !s.detached.Load() {
 		s.cb.OnEnvChanged(s, s.env, content.EnvAccessibility)
 	}
+}
+
+// NoteAccessSync records the latest accessibility sync node count, timestamp, and reason for L1 inspection.
+func (s *Surface) NoteAccessSync(nodeCount int, reason string) {
+	if s == nil {
+		return
+	}
+	if nodeCount < 0 {
+		nodeCount = 0
+	}
+	s.axNodeCount.Store(int32(nodeCount))
+	var ns int64
+	if s.nowFn != nil {
+		ns = s.nowFn().Nanoseconds()
+	}
+	s.axLastSyncNS.Store(ns)
+	s.axSyncMu.Lock()
+	s.axLastSyncReason = reason
+	s.axSyncMu.Unlock()
+}
+
+// AccessSyncInfo returns the latest committed AX node count, sync reason, and timestamp (ns).
+func (s *Surface) AccessSyncInfo() (nodeCount int, reason string, lastNS int64) {
+	if s == nil {
+		return 0, "", 0
+	}
+	nodeCount = int(s.axNodeCount.Load())
+	lastNS = s.axLastSyncNS.Load()
+	s.axSyncMu.Lock()
+	reason = s.axLastSyncReason
+	s.axSyncMu.Unlock()
+	return nodeCount, reason, lastNS
+}
+
+func (s *Surface) setPendingAccessReason(why string) {
+	if s == nil {
+		return
+	}
+	s.axSyncMu.Lock()
+	s.pendingAccessWhy = why
+	s.axSyncMu.Unlock()
+}
+
+func (s *Surface) consumeAccessReason() string {
+	if s == nil {
+		return ""
+	}
+	s.axSyncMu.Lock()
+	why := s.pendingAccessWhy
+	s.pendingAccessWhy = ""
+	s.axSyncMu.Unlock()
+	return why
 }
 
 func (s *Surface) handleEvent(ev driver.SurfaceEvent) driver.EventOutcome {

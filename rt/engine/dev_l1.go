@@ -101,8 +101,11 @@ func (s *Surface) DevL1State() ctl.L1StateResult {
 			MaxTextureSize:  caps.MaxTextureSize,
 		}
 	}
-	frameSeq := s.frameSeq
+	frameSeq := s.frameSeq.Load()
 	s.UnlockL1(l1Locked)
+
+	axCnt, axWhy, axNS := s.AccessSyncInfo()
+	activeTimers := s.SnapshotTimers()
 
 	if s.rt != nil {
 		if s.rt.Textures != nil {
@@ -224,18 +227,22 @@ func (s *Surface) DevL1State() ctl.L1StateResult {
 				H: float32(dipVP.H),
 			},
 			Scale:           s.scale,
-			Visible:         s.visible,
-			Focused:         s.focused,
-			AccessOn:        s.accessOn,
-			ResidencyTier:   residencyTierName(resStats.Tier),
-			ResidencyIdleNS: resStats.IdleDuration.Nanoseconds(),
-			ResidencyNextNS: resStats.NextCheck.Nanoseconds(),
-			DirtyBits:       formatDirtyBits(dirtyMask),
-			LastWakeReason:  wake.String(),
-			PendingScopes:   bindStats.PendingScopeCount + surfPendingCount,
-			PendingScopeIDs: bindStats.PendingScopeIDs,
-			FrameSeq:        frameSeq,
-			AsyncPipeline:   s.asyncPipeline.Load(),
+			Visible:          s.visible,
+			Focused:          s.focused,
+			AccessOn:         s.accessOn,
+			AXNodeCount:      axCnt,
+			AXLastSyncReason: axWhy,
+			AXLastSyncNS:     axNS,
+			ResidencyTier:    residencyTierName(resStats.Tier),
+			ResidencyIdleNS:  resStats.IdleDuration.Nanoseconds(),
+			ResidencyNextNS:  resStats.NextCheck.Nanoseconds(),
+			DirtyBits:        formatDirtyBits(dirtyMask),
+			LastWakeReason:   wake.String(),
+			PendingScopes:    bindStats.PendingScopeCount + surfPendingCount,
+			PendingScopeIDs:  bindStats.PendingScopeIDs,
+			ActiveTimers:     activeTimers,
+			FrameSeq:         frameSeq,
+			AsyncPipeline:    s.asyncPipeline.Load(),
 		},
 		Pacer: ctl.L1PacerInfo{
 			RefreshNS:      pacerStats.RefreshNS,
@@ -349,14 +356,17 @@ func sceneInfoFromPlan(p *scene.FramePlan) ctl.L1SceneInfo {
 		}
 	}
 	return ctl.L1SceneInfo{
-		Layers:       len(p.Layers),
-		Primitives:   prims,
-		Batches:      len(p.Batches),
-		EarlyZPrims:  earlyZ,
-		DamageRects:  len(p.DamageRects),
-		FullDamage:   p.FullDamage,
-		ExportPasses: exportPasses,
-		CustomDraws:  customDraws,
+		Layers:           len(p.Layers),
+		Primitives:       prims,
+		Batches:          len(p.Batches),
+		EarlyZPrims:      earlyZ,
+		EarlyZSkipReason: p.Stats.EarlyZSkipReason,
+		TileCacheHits:    p.Stats.TileCacheHits,
+		TileCacheMisses:  p.Stats.TileCacheMisses,
+		DamageRects:      len(p.DamageRects),
+		FullDamage:       p.FullDamage,
+		ExportPasses:     exportPasses,
+		CustomDraws:      customDraws,
 	}
 }
 

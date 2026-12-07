@@ -9,8 +9,24 @@ import (
 	"github.com/ekesti/etch/rt/probe"
 	"github.com/ekesti/etch/sys/input"
 	"image"
+	"strconv"
 	"time"
 )
+
+var scopeWakeLabels [65]string
+
+func init() {
+	for i := 1; i < len(scopeWakeLabels); i++ {
+		scopeWakeLabels[i] = "scope:" + strconv.Itoa(i)
+	}
+}
+
+func scopeWakeLabel(scopeID uint32) string {
+	if int(scopeID) < len(scopeWakeLabels) {
+		return scopeWakeLabels[scopeID]
+	}
+	return "scope:" + strconv.FormatUint(uint64(scopeID), 10)
+}
 
 // StepFrame executes one frame render directly against the Surface's driver.
 func (s *Surface) StepFrame(ev input.SurfaceEvent) {
@@ -45,6 +61,8 @@ func (s *Surface) renderFrame(ev driver.SurfaceEvent) driver.EventOutcome {
 	if wake != probe.WakeNone {
 		s.lastWake.Store(uint32(wake))
 	}
+	wakeSrc := s.consumeWakeSource()
+	wakeScope := s.pendingWakeScope.Swap(0)
 	pm := s.probeMask()
 	const frameMask = probe.MaskFrame | probe.MaskPhases | probe.MaskJank | probe.MaskAttribution | probe.MaskGPU | probe.MaskMemory
 	wantFrame := pm&frameMask != 0
@@ -54,12 +72,16 @@ func (s *Surface) renderFrame(ev driver.SurfaceEvent) driver.EventOutcome {
 
 	var t0 time.Duration
 	var rec probe.FrameRecord
+	var startGlyphs, startAtlasBytes uint64
 	if wantFrame {
-		s.frameSeq++
 		t0 = driver.MonotonicNow()
-		rec.Frame = s.frameSeq
+		rec.Frame = s.frameSeq.Add(1)
 		rec.Timestamp = animNow
 		rec.Wake = wake
+		if wakeSrc == "" && wakeScope != 0 {
+			wakeSrc = scopeWakeLabel(wakeScope)
+		}
+		rec.WakeSource = wakeSrc
 		if ev.RefreshPeriod > 0 {
 			rec.FrameBudget = ev.RefreshPeriod
 		} else {
@@ -70,6 +92,14 @@ func (s *Surface) renderFrame(ev driver.SurfaceEvent) driver.EventOutcome {
 		}
 		s.pendingInputNS = 0
 		s.frameRebuiltScopes.Store(0)
+		s.frameLayoutNodes.Store(0)
+		s.frameCommitNodes.Store(0)
+		s.frameTextShapesCold.Store(0)
+		s.frameTextShapeNS.Store(0)
+		if s.rt != nil && s.rt.AtlasPool != nil {
+			startGlyphs = s.rt.AtlasPool.GlyphsRasterized()
+			startAtlasBytes = s.rt.AtlasPool.AtlasUploadBytes()
+		}
 	} else if s.pendingInputNS != 0 {
 		s.pendingInputNS = 0
 	}
@@ -284,6 +314,16 @@ func (s *Surface) renderFrame(ev driver.SurfaceEvent) driver.EventOutcome {
 			if wantPhases {
 				tAccess = driver.MonotonicNow()
 			}
+			why := "motion-interval"
+			switch {
+			case dirty&content.DirtyAccess != 0:
+				why = "access"
+			case dirty&content.DirtyTree != 0:
+				why = "tree"
+			case dirty&content.DirtyLayout != 0:
+				why = "layout"
+			}
+			s.setPendingAccessReason(why)
 			accLocked := s.lockUI()
 			s.cb.OnAccess(s)
 			s.unlockUI(accLocked)
@@ -316,6 +356,21 @@ func (s *Surface) renderFrame(ev driver.SurfaceEvent) driver.EventOutcome {
 	}
 
 	if wantFrame {
+		rec.LayoutNodesVisited = s.frameLayoutNodes.Load()
+		rec.CommitNodesVisited = s.frameCommitNodes.Load()
+		rec.TextShapesCold = s.frameTextShapesCold.Load()
+		rec.TextShapeNS = s.frameTextShapeNS.Load()
+		if s.rt != nil && s.rt.AtlasPool != nil {
+			if g := s.rt.AtlasPool.GlyphsRasterized(); g >= startGlyphs {
+				rec.GlyphsRasterized = uint32(g - startGlyphs)
+			}
+			if ab := s.rt.AtlasPool.AtlasUploadBytes(); ab >= startAtlasBytes {
+				rec.UploadBytesAtlas = ab - startAtlasBytes
+			}
+		}
+		if stats.UploadedBytes > rec.UploadBytesAtlas {
+			rec.UploadBytesSlab = stats.UploadedBytes - rec.UploadBytesAtlas
+		}
 		s.recordFrameTelemetry(&rec, dirty, stats, isColdResume, wantGPU, wantMem, wallNow, t0)
 	}
 	return driver.OutcomeHandled
@@ -602,7 +657,7 @@ func (s *Surface) SnapshotMemory(includeGoMemStats bool) probe.MemSample {
 	}
 	var seq uint64
 	if s != nil {
-		seq = s.frameSeq
+		seq = s.frameSeq.Load()
 	}
 	sample := s.buildMemSample(now, seq, 0)
 	if includeGoMemStats {

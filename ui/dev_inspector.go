@@ -11,7 +11,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ekesti/etch/gfx/scene"
 	"github.com/ekesti/etch/rt/engine"
+	"github.com/ekesti/etch/rt/hit"
 	"github.com/ekesti/etch/rt/probe"
 	"github.com/ekesti/etch/rt/probe/ctl"
 )
@@ -47,6 +49,69 @@ func (v *View) appendDevTreeDFS(id NodeID, taskCounts map[NodeID]int, out *[]Dev
 	}
 }
 
+func (v *View) devSetScopeTrigger(scID ScopeID, trigger string) {
+	if v == nil || v.dev == nil || scID == 0 || trigger == "" {
+		return
+	}
+	v.dev.scopeMetaMu.Lock()
+	if v.dev.scopeTriggers == nil {
+		v.dev.scopeTriggers = make(map[ScopeID]string, 8)
+	}
+	v.dev.scopeTriggers[scID] = trigger
+	v.dev.scopeMetaMu.Unlock()
+}
+
+func (v *View) devScopeLabelLocked(scID ScopeID) (label, callsite string) {
+	if scID == 1 {
+		label = "root"
+	}
+	if int(scID) >= len(v.scopes) || !v.scopes[scID].alive {
+		return label, ""
+	}
+	root := v.scopes[scID].node
+	if root == 0 || int(root) >= len(v.nodes) || !v.nodes[root].isAlive() {
+		return label, ""
+	}
+	callsite = v.nodeCallsite(root)
+	if label == "" {
+		if tid, lbl := v.devNodeAccessMeta(root); tid != "" {
+			label = tid
+		} else if lbl != "" {
+			label = lbl
+		}
+	}
+	for ch := v.nodes[root].firstChild; ch != 0 && int(ch) < len(v.nodes); ch = v.nodes[ch].nextSibling {
+		if !v.nodes[ch].isAlive() {
+			continue
+		}
+		if callsite == "" {
+			callsite = v.nodeCallsite(ch)
+		}
+		if label == "" {
+			if tid, lbl := v.devNodeAccessMeta(ch); tid != "" {
+				label = tid
+			} else if lbl != "" {
+				label = lbl
+			} else if v.nodes[ch].coldText != 0 && int(v.nodes[ch].coldText) < len(v.coldTexts) && v.coldTexts[v.nodes[ch].coldText].str != "" {
+				s := v.coldTexts[v.nodes[ch].coldText].str
+				if len(s) > 24 {
+					s = s[:24]
+				}
+				label = s
+			} else if v.nodes[ch].kind != nodeScope {
+				label = devNodeKindName(v.nodes[ch].kind)
+			}
+		}
+		if label != "" && callsite != "" {
+			break
+		}
+	}
+	if label == "" {
+		label = fmt.Sprintf("scope:%d", scID)
+	}
+	return label, callsite
+}
+
 func (v *View) devRecordScopeRebuild(scID ScopeID) {
 	if v == nil || v.dev == nil || scID == 0 {
 		return
@@ -55,6 +120,27 @@ func (v *View) devRecordScopeRebuild(scID ScopeID) {
 		v.dev.scopeRebuilds = make(map[ScopeID]uint64, 8)
 	}
 	v.dev.scopeRebuilds[scID]++
+	label, callsite := v.devScopeLabelLocked(scID)
+	v.dev.scopeMetaMu.Lock()
+	if v.dev.scopeMeta == nil {
+		v.dev.scopeMeta = make(map[ScopeID]ctl.ScopeMeta, 8)
+	}
+	trigger := v.dev.scopeTriggers[scID]
+	delete(v.dev.scopeTriggers, scID)
+	if trigger == "" {
+		if scID == 1 && v.dev.scopeRebuilds[scID] == 1 {
+			trigger = "mount"
+		} else {
+			trigger = "dirty"
+		}
+	}
+	v.dev.scopeMeta[scID] = ctl.ScopeMeta{
+		ScopeID:  uint32(scID),
+		Label:    label,
+		Callsite: callsite,
+		Trigger:  trigger,
+	}
+	v.dev.scopeMetaMu.Unlock()
 }
 
 func (v *View) buildDevNodeInfo(id NodeID) DevNodeInfo {
@@ -68,13 +154,18 @@ func (v *View) buildDevNodeInfo(id NodeID) DevNodeInfo {
 func (v *View) buildDevNodeInfoWithTasks(id NodeID, taskCounts map[NodeID]int) DevNodeInfo {
 	n := &v.nodes[id]
 	b, vis := v.nodeBoundsAndVisible(id)
+	sb, okSB := v.nodeScreenBounds(id)
+	if !okSB {
+		sb = b
+	}
 	info := DevNodeInfo{
-		ID:          id,
-		Parent:      n.parent,
-		Key:         uint64(n.key),
-		Kind:        devNodeKindName(n.kind),
-		Bounds:      b,
-		VisibleRect: vis,
+		ID:           id,
+		Parent:       n.parent,
+		Key:          uint64(n.key),
+		Kind:         devNodeKindName(n.kind),
+		Bounds:       b,
+		ScreenBounds: sb,
+		VisibleRect:  vis,
 		LayerID:     uint32(n.layer),
 		Portal:      v.isPortalNode(id),
 		ChunkID:     uint32(n.chunk),
@@ -417,7 +508,8 @@ func devNodeKindName(k nodeKind) string {
 }
 
 // Pick returns visible nodes intersecting DIP coordinate (x, y), ordered from
-// deepest (topmost) node to root, and highlights the topmost match on the surface.
+// deepest (topmost) node (using transform/clip-aware rt/hit first, then screen_bounds)
+// to root, and highlights the topmost match on the surface.
 func (dv DevView) Pick(x, y float32) []DevNodeInfo {
 	v := dv.v
 	if v == nil || v.detached.Load() || v.rootNode == 0 {
@@ -429,18 +521,48 @@ func (dv DevView) Pick(x, y float32) []DevNodeInfo {
 		taskCounts = v.snapshotActiveTaskNodeCounts()
 	}
 	v.appendDevTreeDFS(v.rootNode, taskCounts, &all)
+
+	byID := make(map[uint64]DevNodeInfo, len(all))
+	for _, nd := range all {
+		byID[uint64(nd.ID)] = nd
+	}
+
 	var hits []DevNodeInfo
+	seen := make(map[NodeID]bool, 8)
+	if v.surf != nil && v.surf.Hit() != nil {
+		var planPtr *scene.FramePlan
+		if sc := v.surf.Scene(); sc != nil {
+			planPtr = sc.LastPlan()
+		}
+		var regions []hit.Region
+		hitRegions := v.surf.Hit().HitTestAll(regions, planPtr, v.surf.DIPViewport(), x, y)
+		for _, hr := range hitRegions {
+			nid := NodeID(hr.NodeID)
+			if nid == 0 || seen[nid] {
+				continue
+			}
+			if nd, ok := byID[hr.NodeID]; ok && nd.Visible {
+				hits = append(hits, nd)
+				seen[nid] = true
+			}
+		}
+	}
+
 	for i := len(all) - 1; i >= 0; i-- {
 		nd := all[i]
-		if !nd.Visible || nd.Kind == "Scope" {
+		if seen[nd.ID] || !nd.Visible || nd.Kind == "Scope" {
 			continue
 		}
-		b := nd.Bounds
+		b := nd.ScreenBounds
+		if b.W <= 0 || b.H <= 0 {
+			b = nd.Bounds
+		}
 		if b.W <= 0 || b.H <= 0 {
 			continue
 		}
 		if float64(x) >= b.X && float64(x) <= b.X+b.W && float64(y) >= b.Y && float64(y) <= b.Y+b.H {
 			hits = append(hits, nd)
+			seen[nd.ID] = true
 		}
 	}
 	if len(hits) > 0 {
@@ -449,6 +571,38 @@ func (dv DevView) Pick(x, y float32) []DevNodeInfo {
 		dv.ClearHighlight()
 	}
 	return hits
+}
+
+// FocusState returns the active UI focus, router focus, text-input/IME, and modal barrier state.
+func (dv DevView) FocusState() ctl.FocusStateResult {
+	var res ctl.FocusStateResult
+	v := dv.v
+	if v == nil || v.detached.Load() {
+		return res
+	}
+	res.FocusedNodeID = uint64(v.focusedNode)
+	if v.surf != nil && v.surf.Router() != nil {
+		res.RouterFocused = v.surf.Router().Focused()
+		if m, ok := v.surf.Router().ActiveModal(); ok && m.ID != 0 {
+			res.ModalStack = []uint64{m.ID}
+		}
+	}
+	if v.focusedNode != 0 && int(v.focusedNode) < len(v.nodes) && v.nodes[v.focusedNode].isAlive() {
+		info := v.buildDevNodeInfo(v.focusedNode)
+		res.TestID = info.TestID
+		res.Label = info.Label
+		res.Kind = info.Kind
+		res.Role = info.Role
+		if in := v.nodeInteractIf(v.focusedNode); in != nil && in.hasTextInput {
+			res.TextEditing = true
+		}
+		res.IMEActive = v.imeActive && v.imeNode == v.focusedNode
+		b := toCtlRect(info.Bounds)
+		res.Bounds = &b
+		sb := toCtlRect(info.ScreenBounds)
+		res.ScreenBounds = &sb
+	}
+	return res
 }
 
 // Highlight highlights id's resolved DIP bounds on the backing surface debug overlay.

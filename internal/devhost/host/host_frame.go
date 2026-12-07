@@ -11,6 +11,7 @@ import (
 	"github.com/ekesti/etch/internal/devhost/proto"
 	"github.com/ekesti/etch/internal/os/driver"
 	"github.com/ekesti/etch/rt/probe"
+	"github.com/ekesti/etch/rt/probe/ctl"
 )
 
 // LastPixels reads back the current composited RGBA8 framebuffer when supported by the renderer.
@@ -55,10 +56,12 @@ func (h *Host) handleFrameReady(sess *clientSession, payload []byte) {
 		}
 		inline = append([]byte(nil), ready.Payload...)
 	}
+	enqT := driver.MonotonicNow()
 	h.postMain(func() {
 		if h.getActiveSession() != sess || h.win == nil || h.renderer == nil {
 			return
 		}
+		queueWaitNS := max((driver.MonotonicNow() - enqT).Nanoseconds(), 0)
 		wasReset := h.needReset || ready.Full
 		hotDiff := false
 		if !wasReset && h.pendingDiffUntilNS.Load() != 0 {
@@ -77,6 +80,7 @@ func (h *Host) handleFrameReady(sess *clientSession, payload []byte) {
 
 		unrenderedPrev := h.appPlanFresh
 		var err error
+		decT := driver.MonotonicNow()
 		if ready.Slot >= 0 {
 			h.shmMu.RLock()
 			shm := h.shm
@@ -89,6 +93,7 @@ func (h *Host) handleFrameReady(sess *clientSession, payload []byte) {
 		} else {
 			_, err = h.reader.DecodeFrame(inline, &h.appPlan, h.appRes)
 		}
+		decodeNS := max((driver.MonotonicNow() - decT).Nanoseconds(), 0)
 		if err != nil {
 			_ = sess.writeFrameAck(proto.FrameAck{
 				WinID:     ready.WinID,
@@ -144,8 +149,22 @@ func (h *Host) handleFrameReady(sess *clientSession, payload []byte) {
 			BufferAge: age,
 			PresentNS: h.lastPresentNS,
 		})
-		h.renderCompositeOnMain()
-		h.maybeStreamPerfOnMain(h.nowFn().UnixNano())
+		frameID := ready.FrameSeq
+		if frameID == 0 {
+			frameID = seq
+		}
+		ht := h.renderCompositeOnMainWithTiming(ctl.HostFrameTiming{
+			FrameSeq:        frameID,
+			HostQueueWaitNS: queueWaitNS,
+			HostDecodeNS:    decodeNS,
+		})
+		dtT := driver.MonotonicNow()
+		dtTriggered := h.maybeStreamPerfOnMain(h.nowFn().UnixNano())
+		if dtTriggered {
+			ht.HostDevToolsNS = max((driver.MonotonicNow() - dtT).Nanoseconds(), 0)
+			ht.DevToolsContended = true
+		}
+		h.recordHostTiming(ht)
 	})
 }
 
@@ -165,18 +184,22 @@ func (h *Host) liveAppLayers() []scene.LayerGPU {
 }
 
 func (h *Host) renderCompositeOnMain() {
+	_ = h.renderCompositeOnMainWithTiming(ctl.HostFrameTiming{})
+}
+
+func (h *Host) renderCompositeOnMainWithTiming(ht ctl.HostFrameTiming) ctl.HostFrameTiming {
 	if h.renderer == nil || h.surf == nil {
-		return
+		return ht
 	}
 	if h.surf.Occluded() && h.firstSent {
 		h.needPresentOnShow = true
-		return
+		return ht
 	}
 	if fw, ok := h.renderer.(gpu.FrameWaiter); ok && h.firstSent {
 		if !fw.Ready(h.wakeDrawableOnMain) {
 			h.drawableDeferrals.Add(1)
 			h.needPresentOnShow = true
-			return
+			return ht
 		}
 	}
 	p0 := driver.MonotonicNow()
@@ -211,6 +234,7 @@ func (h *Host) renderCompositeOnMain() {
 	}
 
 	var err error
+	var appStats gpu.FrameStats
 	if basePlan == &h.appPlan {
 		if h.xray != nil && h.xray.armed.Load() {
 			h.xray.maybeCaptureOnMain(&h.appPlan, h.nowFn().UnixNano())
@@ -251,9 +275,10 @@ func (h *Host) renderCompositeOnMain() {
 
 		maxPrim := int(h.scrubMaxPrim.Load())
 		maxBatch := int(h.scrubMaxBatch.Load())
+		appT := driver.MonotonicNow()
 		if maxPrim < 0 && maxBatch < 0 {
 			h.scrubFrozenID = 0
-			_, err = h.renderer.Render(&h.appPlan, h.appRes)
+			appStats, err = h.renderer.Render(&h.appPlan, h.appRes)
 		} else {
 			srcPlan := &h.appPlan
 			if capID := h.scrubCaptureID.Load(); capID != 0 && h.xray != nil {
@@ -276,8 +301,11 @@ func (h *Host) renderCompositeOnMain() {
 				scrubbed.DamageRects = append(h.damageScratch[:0], vp)
 				scrubbed.DamageUnion = vp
 			}
-			_, err = h.renderer.Render(scrubbed, h.appRes)
+			appStats, err = h.renderer.Render(scrubbed, h.appRes)
 		}
+		ht.HostRenderAppNS = max((driver.MonotonicNow() - appT).Nanoseconds(), 0)
+		ht.HostDraws = appStats.Draws
+		ht.HostInstances = appStats.Instances
 
 		h.appPlan.FullDamage = savedFull
 		h.appPlan.DamageRects = savedRects
@@ -290,16 +318,24 @@ func (h *Host) renderCompositeOnMain() {
 			h.appPlanFresh = false
 		}
 	} else {
-		_, err = h.renderer.Render(basePlan, gpu.Resources{})
+		appT := driver.MonotonicNow()
+		appStats, err = h.renderer.Render(basePlan, gpu.Resources{})
+		ht.HostRenderAppNS = max((driver.MonotonicNow() - appT).Nanoseconds(), 0)
+		ht.HostDraws = appStats.Draws
+		ht.HostInstances = appStats.Instances
 	}
 
 	if err == nil && active {
 		if ovR, ok := h.renderer.(gpu.OverlayRenderer); ok {
+			ovT := driver.MonotonicNow()
 			_, _ = ovR.RenderOverlay(&h.overlayPlan, ovRes)
+			ht.HostRenderOverlayNS = max((driver.MonotonicNow() - ovT).Nanoseconds(), 0)
 		}
 	}
 	if err == nil {
+		presT := driver.MonotonicNow()
 		_ = h.renderer.Present()
+		ht.HostPresentNS = max((driver.MonotonicNow() - presT).Nanoseconds(), 0)
 		h.needPresentOnShow = false
 		if !h.firstSent {
 			h.firstSent = true
@@ -310,6 +346,57 @@ func (h *Host) renderCompositeOnMain() {
 	if animateMore {
 		h.surf.RequestFrame(driver.FramePaced)
 	}
+	return ht
+}
+
+func (h *Host) recordHostTiming(t ctl.HostFrameTiming) {
+	if h == nil || t.FrameSeq == 0 {
+		return
+	}
+	h.hostTimingMu.Lock()
+	h.hostTimingRing[h.hostTimingHead] = t
+	h.hostTimingHead = (h.hostTimingHead + 1) & (len(h.hostTimingRing) - 1)
+	if h.hostTimingCount < len(h.hostTimingRing) {
+		h.hostTimingCount++
+	}
+	h.hostTimingMu.Unlock()
+}
+
+func (h *Host) lookupHostTiming(frameSeq uint64) (ctl.HostFrameTiming, bool) {
+	if h == nil || frameSeq == 0 {
+		return ctl.HostFrameTiming{}, false
+	}
+	h.hostTimingMu.RLock()
+	defer h.hostTimingMu.RUnlock()
+	start := (h.hostTimingHead - h.hostTimingCount) & (len(h.hostTimingRing) - 1)
+	for i := h.hostTimingCount - 1; i >= 0; i-- {
+		t := h.hostTimingRing[(start+i)&(len(h.hostTimingRing)-1)]
+		if t.FrameSeq == frameSeq {
+			return t, true
+		}
+	}
+	return ctl.HostFrameTiming{}, false
+}
+
+func (h *Host) recentHostTimings(limit int) []ctl.HostFrameTiming {
+	if h == nil {
+		return nil
+	}
+	h.hostTimingMu.RLock()
+	defer h.hostTimingMu.RUnlock()
+	if h.hostTimingCount == 0 {
+		return nil
+	}
+	n := h.hostTimingCount
+	if limit > 0 && n > limit {
+		n = limit
+	}
+	out := make([]ctl.HostFrameTiming, 0, n)
+	start := (h.hostTimingHead - n) & (len(h.hostTimingRing) - 1)
+	for i := range n {
+		out = append(out, h.hostTimingRing[(start+i)&(len(h.hostTimingRing)-1)])
+	}
+	return out
 }
 
 func markFullSyncPlan(p *scene.FramePlan) {
@@ -409,27 +496,28 @@ func (h *Host) captureMetricsOnMain() proto.WindowMetrics {
 	}
 }
 
-func (h *Host) maybeStreamPerfOnMain(nowNS int64) {
+func (h *Host) maybeStreamPerfOnMain(nowNS int64) bool {
 	if h == nil || h.mount == nil || !h.mount.isOpen() {
-		return
+		return false
 	}
 	st := h.mount.getStore()
 	if st == nil || st.ActiveTab.Peek() != devtools.TabPerf {
-		return
+		return false
 	}
 	if st.PerfLive != nil && !st.PerfLive.Peek() {
-		return
+		return false
 	}
 	if st.PerfRecording != nil && !st.PerfRecording.Peek() {
-		return
+		return false
 	}
 	const minPerfStreamIntervalNS = int64(100 * time.Millisecond)
 	prev := h.lastPerfStreamNS.Load()
 	if prev != 0 && nowNS-prev < minPerfStreamIntervalNS {
-		return
+		return false
 	}
 	h.lastPerfStreamNS.Store(nowNS)
 	h.mount.scheduleRefresh(devtools.RefreshMaskPerf)
+	return true
 }
 
 func (h *Host) wakePendingOnMain() {

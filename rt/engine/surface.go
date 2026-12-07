@@ -120,8 +120,12 @@ type Surface struct {
 	nowFn              func() time.Duration
 	noResTimer         bool
 	pendingInputNS     time.Duration
-	frameRebuiltScopes atomic.Uint32
-	frameSeq           uint64
+	frameRebuiltScopes  atomic.Uint32
+	frameLayoutNodes    atomic.Uint32
+	frameCommitNodes    atomic.Uint32
+	frameTextShapesCold atomic.Uint32
+	frameTextShapeNS    atomic.Int64
+	frameSeq            atomic.Uint64
 	coldResumeNext     bool
 	lastMemSample      probe.MemSample
 	hasLastMemSample   bool
@@ -165,7 +169,12 @@ type Surface struct {
 	nextFrameDirty     atomic.Uint32
 	wakeReason         atomic.Uint32
 	lastWake           atomic.Uint32
-	resTier             atomic.Uint32
+	pendingWakeScope   atomic.Uint32
+	hasWakeSrc         atomic.Bool
+	wakeSrcMu          sync.Mutex
+	evalTimerSrc       string
+	pendingWakeSrc     string
+	resTier            atomic.Uint32
 	pendingResidencyTrim atomic.Uint32
 	detached            atomic.Bool
 	nextHitOwner       atomic.Uint32
@@ -189,10 +198,15 @@ type Surface struct {
 	scopeMu       sync.Mutex
 	pendingScopes binding.ScopeSet
 
-	headlessInput offscreenSurfaceInput
-	curCursor     sysinput.Cursor
-	curTextInput  sysinput.TextInputState
-	curAccessTree *sysinput.AccessTree
+	headlessInput    offscreenSurfaceInput
+	curCursor        sysinput.Cursor
+	curTextInput     sysinput.TextInputState
+	curAccessTree    *sysinput.AccessTree
+	axNodeCount      atomic.Int32
+	axLastSyncNS     atomic.Int64
+	axSyncMu         sync.Mutex
+	axLastSyncReason string
+	pendingAccessWhy string
 }
 
 var _ content.Content = (*Surface)(nil)

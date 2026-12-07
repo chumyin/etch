@@ -216,16 +216,16 @@ func main() {
 		mu.Unlock()
 		return map[string]int{"applied": len(payload)}, nil
 	})
-	ctl.RegisterCommand("reload_prepare", func(_ []string) (any, error) {
+	ctl.RegisterCommand(ctl.CmdSession, func(args []string) (any, error) {
+		if len(args) > 0 && args[0] == "quit" {
+			time.AfterFunc(10*time.Millisecond, quit)
+			return map[string]bool{"quitting": true}, nil
+		}
 		mu.Lock()
 		snap := cur
 		mu.Unlock()
 		time.AfterFunc(10*time.Millisecond, quit)
 		return snap, nil
-	})
-	ctl.RegisterCommand("app_quit", func(_ []string) (any, error) {
-		time.AfterFunc(10*time.Millisecond, quit)
-		return map[string]bool{"quitting": true}, nil
 	})
 
 	sig := make(chan os.Signal, 2)
@@ -523,10 +523,13 @@ func main() {
 	var once sync.Once
 	quit := func() { once.Do(func() { close(done) }) }
 
-	ctl.RegisterCommand("app_quit", func(args []string) (any, error) {
-		_ = os.WriteFile(%q, []byte(strings.Join(args, " ")), 0o644)
-		time.AfterFunc(20*time.Millisecond, quit)
-		return map[string]bool{"quitting": true}, nil
+	ctl.RegisterCommand(ctl.CmdSession, func(args []string) (any, error) {
+		if len(args) > 0 && args[0] == "quit" {
+			_ = os.WriteFile(%q, []byte(strings.Join(args[1:], " ")), 0o644)
+			time.AfterFunc(20*time.Millisecond, quit)
+			return map[string]bool{"quitting": true}, nil
+		}
+		return map[string]bool{"ok": true}, nil
 	})
 
 	sig := make(chan os.Signal, 2)
@@ -589,9 +592,9 @@ func main() {
 
 	got, err := os.ReadFile(quitLogPath)
 	if err != nil {
-		t.Fatalf("expected graceful app_quit log, got err: %v", err)
+		t.Fatalf("expected graceful session quit log, got err: %v", err)
 	}
 	if string(got) != "reloading" {
-		t.Fatalf("app_quit args = %q, want %q", string(got), "reloading")
+		t.Fatalf("session quit args = %q, want %q", string(got), "reloading")
 	}
 }

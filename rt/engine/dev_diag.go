@@ -200,16 +200,40 @@ func (s *Surface) ClearDevExplainInput() {
 	s.dev.mu.Unlock()
 }
 
-func (s *Surface) handleCtlExplainInput(args []string) (any, error) {
+func (s *Surface) handleCtlInput(args []string) (any, error) {
+	if len(args) > 0 && strings.EqualFold(args[0], "log") {
+		args = args[1:]
+	}
 	limit := 0
-	if len(args) > 0 {
-		if strings.EqualFold(args[0], "clear") {
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if strings.EqualFold(a, "clear") {
 			s.ClearDevExplainInput()
 			return ctl.ExplainInputResult{Events: []ctl.InputEventRecord{}}, nil
 		}
-		v, err := strconv.Atoi(args[0])
+		if val, ok := strings.CutPrefix(a, "--limit="); ok {
+			v, err := strconv.Atoi(val)
+			if err != nil || v < 0 {
+				return nil, fmt.Errorf("invalid --limit %q", val)
+			}
+			limit = v
+			continue
+		}
+		if a == "--limit" {
+			if i+1 >= len(args) {
+				return nil, errors.New("--limit requires a value")
+			}
+			i++
+			v, err := strconv.Atoi(args[i])
+			if err != nil || v < 0 {
+				return nil, fmt.Errorf("invalid --limit %q", args[i])
+			}
+			limit = v
+			continue
+		}
+		v, err := strconv.Atoi(a)
 		if err != nil || v < 0 {
-			return nil, errors.New("usage: explain-input [limit|clear]")
+			return nil, errors.New("usage: input [log [--limit N|clear]|clear]")
 		}
 		limit = v
 	}

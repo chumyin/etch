@@ -280,6 +280,9 @@ func TestEarlyZSkipsRebuildWithoutOpaqueCandidates(t *testing.T) {
 	if p0.Flags&PlanHasOpaqueEarlyZ != 0 {
 		t.Fatalf("expected no early-Z for single background + rounded cards")
 	}
+	if p0.Stats.EarlyZSkipReason == "" {
+		t.Fatalf("expected non-empty EarlyZSkipReason when EarlyZ inactive")
+	}
 
 	// Mutating layer transform should not rebuild EarlyZ or Indirect groups when no opaque candidates exist.
 	sc.Layers().SetTransform(lMove, Transform2D{1.25, 0, 0, 1.25, 24, 12})
@@ -299,7 +302,7 @@ func TestEarlyZSkipsRebuildWithoutOpaqueCandidates(t *testing.T) {
 		InlineRectPrimitive(lMove, 0, 0, 200, 200, [4]float32{}, 0, PackRGBA8(40, 60, 90, 255)),
 	})
 	p2 := sc.Compile(vp, 1, 2)
-	if p2.Flags&PlanHasOpaqueEarlyZ == 0 {
-		t.Fatalf("expected PlanHasOpaqueEarlyZ set after adding opaque occluder")
+	if p2.Flags&PlanHasOpaqueEarlyZ == 0 || p2.Stats.EarlyZSkipReason != "" {
+		t.Fatalf("expected PlanHasOpaqueEarlyZ set and empty EarlyZSkipReason after adding opaque occluder, skip=%q", p2.Stats.EarlyZSkipReason)
 	}
 }

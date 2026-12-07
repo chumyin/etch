@@ -73,6 +73,7 @@ func (s *System) mask(key uint64, draw func() (w, h int, pix []byte), ask bool) 
 		return GlyphImage{}
 	}
 	p.Shape.Put(slot, pix, w)
+	p.atlasUploadBytes.Add(uint64(len(pix)))
 	g := GlyphImage{
 		OK: true, Shape: true,
 		Page: uint16(slot.Page), X: slot.X, Y: slot.Y, W: slot.W, H: slot.H,
@@ -123,6 +124,7 @@ func (s *System) MaskRetainedOrigin(key uint64, draw func() (origin [2]float32, 
 		return GlyphImage{}
 	}
 	p.Shape.Put(slot, pix, w)
+	p.atlasUploadBytes.Add(uint64(len(pix)))
 	g := GlyphImage{
 		OK: true, Shape: true,
 		Left: origin[0], Top: origin[1],
