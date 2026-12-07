@@ -27,9 +27,10 @@ type testAppState struct {
 	chunk    scene.ChunkID
 	res      gpu.Resources
 	fillRGBA uint32
-	lastKey  driver.Key
-	clicks   int
-	doneCh   chan struct{}
+	lastKey    driver.Key
+	clicks     int
+	menuClicks chan int
+	doneCh     chan struct{}
 }
 
 func startMockClientSession(t *testing.T, addr string, width, height int, initRGBA uint32) (*testAppState, chan struct{}) {
@@ -45,9 +46,10 @@ func startMockClientSession(t *testing.T, addr string, width, height int, initRG
 func startMockClientSessionWithOpts(t *testing.T, addr string, opts *driver.WindowOptions, initRGBA uint32) (*testAppState, chan struct{}) {
 	t.Helper()
 	st := &testAppState{
-		b:        client.NewBackend(addr),
-		fillRGBA: initRGBA,
-		doneCh:   make(chan struct{}),
+		b:          client.NewBackend(addr),
+		fillRGBA:   initRGBA,
+		menuClicks: make(chan int, 8),
+		doneCh:     make(chan struct{}),
 	}
 	readyCh := make(chan error, 1)
 
@@ -157,7 +159,14 @@ func (a *clientAppHandler) DidBecomeActive()                    {}
 func (a *clientAppHandler) DidResignActive()                    {}
 func (a *clientAppHandler) OpenURLs([]string)                   {}
 func (a *clientAppHandler) OpenFiles([]string)                  {}
-func (a *clientAppHandler) MenuItemClicked(int)                 {}
+func (a *clientAppHandler) MenuItemClicked(id int) {
+	if a.st != nil && a.st.menuClicks != nil {
+		select {
+		case a.st.menuClicks <- id:
+		default:
+		}
+	}
+}
 func (a *clientAppHandler) ThemeChanged()                       {}
 func (a *clientAppHandler) DisplaysChanged()                    {}
 func (a *clientAppHandler) LocaleChanged()                      {}
@@ -177,7 +186,14 @@ func (w *clientWinHandler) ShouldClose() bool   { return true }
 func (w *clientWinHandler) Closed()             {}
 func (w *clientWinHandler) Focused()            {}
 func (w *clientWinHandler) Blurred()            {}
-func (w *clientWinHandler) MenuItemClicked(int) {}
+func (w *clientWinHandler) MenuItemClicked(id int) {
+	if w.st != nil && w.st.menuClicks != nil {
+		select {
+		case w.st.menuClicks <- id:
+		default:
+		}
+	}
+}
 func (w *clientWinHandler) Resized()            {}
 func (w *clientWinHandler) Moved()              {}
 func (w *clientWinHandler) Minimized()          {}
@@ -1165,5 +1181,115 @@ func TestLiveHostHotPatchUnifiedDiffAndToggle(t *testing.T) {
 	h.CancelHotPatch()
 	if h.pendingDiffUntilNS.Load() != 0 {
 		t.Fatal("expected CancelHotPatch to clear pendingDiffUntilNS immediately")
+	}
+}
+
+func TestLivePopupMenuPaletteAndClickRoundTrip(t *testing.T) {
+	mockB := mock.New()
+	h, err := New(Config{
+		Backend: mockB,
+		Addr:    "127.0.0.1:0",
+		SHMDir:  t.TempDir(),
+		GPUPref: "software",
+		AppName: "MenuRoundTripTest",
+	})
+	if err != nil {
+		t.Fatalf("host.New: %v", err)
+	}
+	hostDone := make(chan error, 1)
+	go func() { hostDone <- h.Run() }()
+	t.Cleanup(func() {
+		h.Quit()
+		<-hostDone
+	})
+
+	c1, _ := startMockClientSession(t, h.Addr(), 320, 200, scene.PackRGBA8(20, 20, 20, 255))
+	defer stopClientSession(c1)
+
+	swatchCol := driver.Color{R: 239, G: 68, B: 68, A: 255}
+	swatchIcon := driver.SwatchIcon(swatchCol)
+	popupMenu := &driver.Menu{
+		Items: []*driver.MenuItem{
+			{ID: 10, Label: "Rename", Enabled: true, Visible: true, Icon: swatchIcon},
+			{
+				ID: 20, Label: "Color", Type: driver.MenuItemSubmenu, Enabled: true, Visible: true,
+				Submenu: &driver.Menu{
+					Palette: true,
+					Items: []*driver.MenuItem{
+						{ID: 21, Label: "Red", Type: driver.MenuItemRadio, Checked: true, Enabled: true, Visible: true, Swatch: &swatchCol, Icon: swatchIcon},
+						{ID: 22, Label: "Blue", Type: driver.MenuItemRadio, Enabled: true, Visible: true, Swatch: &driver.Color{R: 59, G: 130, B: 246, A: 255}},
+					},
+				},
+			},
+		},
+	}
+
+	appMenu := &driver.Menu{
+		Items: []*driver.MenuItem{{ID: 1, Label: "File", Enabled: true, Visible: true}},
+	}
+	doneSend := make(chan struct{})
+	clientOnMain(c1.b, func() {
+		defer close(doneSend)
+		c1.b.SetApplicationMenu(appMenu)
+		c1.b.UpdateMenuItem(&driver.MenuItem{ID: 1, Label: "File Updated", Enabled: false, Visible: true})
+		c1.b.PopupMenu(popupMenu, c1.w, &driver.Point{X: 120, Y: 80})
+	})
+	<-doneSend
+
+	deadline := time.Now().Add(2 * time.Second)
+	var popups []mock.Popup
+	for time.Now().Before(deadline) {
+		popups = mockB.Popups()
+		if len(popups) > 0 && mockB.AppMenu() != nil && len(mockB.MenuUpdates()) > 0 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if len(popups) != 1 {
+		t.Fatalf("host Popups count = %d, want 1", len(popups))
+	}
+	got := popups[0]
+	if got.Pos == nil || got.Pos.X != 120 || got.Pos.Y != 80 {
+		t.Fatalf("popup Pos = %+v, want (120,80)", got.Pos)
+	}
+	if len(got.Menu.Items) != 2 || got.Menu.Items[0].Icon == nil || len(got.Menu.Items[0].Icon.PNG) == 0 {
+		t.Fatalf("popup item 0 icon missing: %+v", got.Menu.Items)
+	}
+	pal := got.Menu.Items[1]
+	if pal.Submenu == nil || !pal.Submenu.Palette || len(pal.Submenu.Items) != 2 {
+		t.Fatalf("popup palette submenu = %+v", pal.Submenu)
+	}
+	if pal.Submenu.Items[0].Swatch == nil || *pal.Submenu.Items[0].Swatch != swatchCol {
+		t.Fatalf("popup swatch 0 = %+v, want %+v", pal.Submenu.Items[0].Swatch, swatchCol)
+	}
+	if gotApp := mockB.AppMenu(); gotApp == nil || len(gotApp.Items) != 1 || gotApp.Items[0].ID != 1 {
+		t.Fatalf("host AppMenu = %+v", gotApp)
+	}
+	if ups := mockB.MenuUpdates(); len(ups) != 1 || ups[0].Label != "File Updated" || ups[0].Enabled {
+		t.Fatalf("host MenuUpdates = %+v", ups)
+	}
+
+	h.onMainSync(func() {
+		mockB.ClickMenuItem(21)
+	})
+	select {
+	case clickedID := <-c1.menuClicks:
+		if clickedID != 21 {
+			t.Fatalf("client MenuItemClicked = %d, want 21", clickedID)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for MsgMenuClick on client")
+	}
+
+	h.onMainSync(func() {
+		mockB.Windows()[0].ClickMenuItem(1)
+	})
+	select {
+	case clickedID := <-c1.menuClicks:
+		if clickedID != 1 {
+			t.Fatalf("client window MenuItemClicked = %d, want 1", clickedID)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for window MsgMenuClick on client")
 	}
 }

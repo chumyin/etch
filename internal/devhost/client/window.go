@@ -282,7 +282,12 @@ func (w *remoteWindow) FlashFrame(bool)                {}
 func (w *remoteWindow) SetSkipTaskbar(bool)            {}
 func (w *remoteWindow) SetVisibleOnAllWorkspaces(bool) {}
 func (w *remoteWindow) SetIcon([]byte) error           { return nil }
-func (w *remoteWindow) SetMenu(*driver.Menu)           {}
+func (w *remoteWindow) SetMenu(m *driver.Menu) {
+	if w == nil || w.b == nil {
+		return
+	}
+	_ = w.b.writeJSON(proto.MsgSetWindowMenu, proto.SetWindowMenuReq{WinID: w.id, Menu: m})
+}
 func (w *remoteWindow) SetAutoHideMenu(bool)           {}
 func (w *remoteWindow) TitleBar() driver.TitleBar {
 	w.mu.RLock()

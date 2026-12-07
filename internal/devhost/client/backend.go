@@ -655,6 +655,12 @@ func (b *Backend) handleIncoming(msg incomingMsg) {
 			return
 		}
 		w.handleDragDone(dd)
+	case proto.MsgMenuClick:
+		mc, err := proto.DecodeJSON[proto.MenuClickMsg](msg.payload)
+		if err != nil {
+			return
+		}
+		b.handleMenuClick(mc)
 	}
 }
 

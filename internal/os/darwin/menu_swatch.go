@@ -54,6 +54,7 @@ func registerSwatchClasses() {
 		method("mouseMoved:", func(self id, _ objc.SEL, ev id) { hoverSwatch(self, swatchAt(self, ev)) }),
 		method("mouseExited:", func(self id, _ objc.SEL, _ id) { hoverSwatch(self, -1) }),
 		method("mouseUp:", func(self id, _ objc.SEL, ev id) { chooseSwatch(self, swatchAt(self, ev)) }),
+		method("rightMouseUp:", func(self id, _ objc.SEL, ev id) { chooseSwatch(self, swatchAt(self, ev)) }),
 		method("acceptsFirstResponder", func(self id, _ objc.SEL) bool { return true }),
 		method("canBecomeKeyView", func(self id, _ objc.SEL) bool { return true }),
 		method("keyDown:", func(self id, _ objc.SEL, ev id) { swatchKeyDown(self, ev) }),
@@ -78,6 +79,27 @@ func registerSwatchClasses() {
 			return chooseSwatch(send(self, "accessibilityParent"), i)
 		}),
 	})
+}
+
+// swatchRowWidth returns the minimum menu width required by any Palette swatch
+// row in m, or 0 if m has none.
+func swatchRowWidth(m *driver.Menu) float64 {
+	var best float64
+	for _, it := range m.Items {
+		if it.Type == driver.MenuItemSeparator || it.Submenu == nil || !it.Submenu.Palette {
+			continue
+		}
+		var n float64
+		for _, sw := range it.Submenu.Items {
+			if sw.Type != driver.MenuItemSeparator && sw.Visible {
+				n++
+			}
+		}
+		if n > 0 {
+			best = max(best, 2*swatchLead+n*swatchSize+max(0, n-1)*swatchGap)
+		}
+	}
+	return best
 }
 
 // buildSwatchRow makes the item of a Palette submenu's item it: a row of

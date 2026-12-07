@@ -797,7 +797,11 @@ func (a hostAppHandler) DidBecomeActive() {
 func (a hostAppHandler) DidResignActive()                    {}
 func (a hostAppHandler) OpenURLs([]string)                   {}
 func (a hostAppHandler) OpenFiles([]string)                  {}
-func (a hostAppHandler) MenuItemClicked(int)                 {}
+func (a hostAppHandler) MenuItemClicked(id int) {
+	if a.h != nil {
+		a.h.sendMenuClick(0, id)
+	}
+}
 func (a hostAppHandler) ThemeChanged()                       {}
 func (a hostAppHandler) DisplaysChanged()                    {}
 func (a hostAppHandler) LocaleChanged()                      {}

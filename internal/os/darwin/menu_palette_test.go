@@ -72,6 +72,10 @@ func TestMenuSwatchRow(t *testing.T) {
 		item := send(menu, "itemAtIndex:", 1)
 		view := send(item, "view")
 		checkSwatchRow(t, item, "etchMenuItemClicked:")
+		wantMinW := float64(2*swatchLead + 3*swatchSize + 2*swatchGap)
+		if got := msgFloat(menu, sel("minimumWidth")); got < wantMinW {
+			t.Errorf("menu minimumWidth = %v, want >= %v for swatch row", got, wantMinW)
+		}
 		dropOwner(owner)
 		if swatchRows[view] != nil {
 			t.Error("the row is held once its menu is let go of")

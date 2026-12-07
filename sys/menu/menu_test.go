@@ -368,6 +368,47 @@ func TestContentPopupMenu(t *testing.T) {
 	}
 }
 
+func TestContentPopupMenuPaletteSwatches(t *testing.T) {
+	var clicked []int
+	m := NewMenu([]*MenuItem{
+		{ID: "rename", Label: "Rename"},
+		{
+			ID:      "color",
+			Label:   "Color",
+			Palette: true,
+			Submenu: []*MenuItem{
+				{ID: "red", Label: "Red", Type: MenuItemRadio, Swatch: "#ef4444", Checked: true, Click: func(*MenuItem, *etch.Window) { clicked = append(clicked, 1) }},
+				{ID: "blue", Label: "Blue", Type: MenuItemRadio, Swatch: "#3b82f6", Click: func(*MenuItem, *etch.Window) { clicked = append(clicked, 2) }},
+			},
+		},
+	})
+	rawSnap := m.snapshot()
+	pal := rawSnap.Items[1]
+	if pal.Submenu == nil || !pal.Submenu.Palette {
+		t.Fatalf("palette submenu = %+v, want Palette=true", pal.Submenu)
+	}
+	if sw := pal.Submenu.Items[0]; sw.Swatch == nil || sw.Icon == nil || len(sw.Icon.PNG) == 0 {
+		t.Fatalf("expected swatch color and fallback SwatchIcon on %+v", sw)
+	}
+	// Clear Type to MenuItemNormal on a raw driver palette item to verify
+	// clonePopupMenuLocked still recurses whenever Submenu != nil.
+	pal.Type = driver.MenuItemNormal
+	var chosenIDs []int
+	popupSnap := snapshotPopupMenu(rawSnap, func(origID int) {
+		chosenIDs = append(chosenIDs, origID)
+		menuItemClicked(origID, nil)
+	})
+	sw0 := popupSnap.Items[1].Submenu.Items[0]
+	sw1 := popupSnap.Items[1].Submenu.Items[1]
+	host.OnMain(func() {
+		fb.ClickMenuItem(sw0.ID)
+		fb.ClickMenuItem(sw1.ID)
+	})
+	if len(chosenIDs) != 2 || len(clicked) != 2 || clicked[0] != 1 || clicked[1] != 2 {
+		t.Fatalf("palette popup click mismatch: chosen=%v clicked=%v", chosenIDs, clicked)
+	}
+}
+
 func TestMenuRelabelOnLocaleChange(t *testing.T) {
 	origLocale := host.LocaleCurrent
 	loc := "en"

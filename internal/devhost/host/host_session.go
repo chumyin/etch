@@ -328,6 +328,38 @@ func (h *Host) serveClient(conn net.Conn) {
 				})
 			}
 
+		case proto.MsgPopupMenu:
+			req, decErr := proto.DecodeJSON[proto.PopupMenuReq](payload)
+			if decErr == nil {
+				h.postMain(func() {
+					h.applyPopupMenuOnMain(sess, req)
+				})
+			}
+
+		case proto.MsgSetAppMenu:
+			req, decErr := proto.DecodeJSON[proto.SetAppMenuReq](payload)
+			if decErr == nil {
+				h.postMain(func() {
+					h.applySetAppMenuOnMain(sess, req)
+				})
+			}
+
+		case proto.MsgSetWindowMenu:
+			req, decErr := proto.DecodeJSON[proto.SetWindowMenuReq](payload)
+			if decErr == nil {
+				h.postMain(func() {
+					h.applySetWindowMenuOnMain(sess, req)
+				})
+			}
+
+		case proto.MsgUpdateMenuItem:
+			req, decErr := proto.DecodeJSON[proto.UpdateMenuItemReq](payload)
+			if decErr == nil {
+				h.postMain(func() {
+					h.applyUpdateMenuItemOnMain(sess, req)
+				})
+			}
+
 		case proto.MsgFrameReady:
 			h.handleFrameReady(sess, payload)
 
@@ -642,7 +674,11 @@ func (w hostWinHandler) Blurred() {
 		w.h.sendWindowEvent(proto.WinEvBlurred)
 	}
 }
-func (w hostWinHandler) MenuItemClicked(int) {}
+func (w hostWinHandler) MenuItemClicked(id int) {
+	if w.active() {
+		w.h.sendMenuClick(1, id)
+	}
+}
 func (w hostWinHandler) Moved() {
 	if w.active() {
 		if w.h.mount != nil {

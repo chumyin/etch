@@ -145,6 +145,9 @@ func (it *MenuItem) snapshotLocked() *driver.MenuItem {
 		p.Type = driver.MenuItemRadio
 	}
 	p.Swatch = menuColor(it.Swatch)
+	if p.Swatch != nil && p.Icon == nil {
+		p.Icon = driver.SwatchIcon(*p.Swatch)
+	}
 	if it.sub != nil {
 		p.Submenu = it.sub.snapshotLocked()
 		p.Submenu.Palette = it.Palette
@@ -190,9 +193,9 @@ func clonePopupMenuLocked(m *driver.Menu, origIDs *[]int) *driver.Menu {
 	out.Items = make([]*driver.MenuItem, len(m.Items))
 	for i, it := range m.Items {
 		cp := *it
-		switch it.Type {
-		case driver.MenuItemSeparator:
-		case driver.MenuItemSubmenu:
+		switch {
+		case it.Type == driver.MenuItemSeparator:
+		case it.Type == driver.MenuItemSubmenu || it.Submenu != nil:
 			cp.Submenu = clonePopupMenuLocked(it.Submenu, origIDs)
 		default:
 			menuItems.next++

@@ -307,13 +307,13 @@ func (b *Backend) buildMenu(m *driver.Menu, title string, owner int) id {
 		keepOpenStart: keepOpenStart, keepOpenWidth: keepOpenWidth,
 		keepOpenView: keepOpenView, keepOpenLabelX: keepOpenLabelX,
 	}
-	if keepOpenView > 0 {
+	if minWidth := max(keepOpenView, swatchRowWidth(m)); minWidth > 0 {
 		// NSMenu sizes itself from its titles, which a view replaces: without
 		// this, it cuts the right of the views off.
-		msgSetFloat(menu, sel("setMinimumWidth:"), keepOpenView)
-		if menuHighlightDelegate != 0 {
-			send(menu, "setDelegate:", uintptr(menuHighlightDelegate))
-		}
+		msgSetFloat(menu, sel("setMinimumWidth:"), minWidth)
+	}
+	if keepOpenView > 0 && menuHighlightDelegate != 0 {
+		send(menu, "setDelegate:", uintptr(menuHighlightDelegate))
 	}
 	for _, it := range m.Items {
 		if it.Type == driver.MenuItemSeparator {
