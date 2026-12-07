@@ -92,6 +92,27 @@ func scopeWithNodeKey(c *Ctx, nk NodeKey, dirty bool, fn func(*Ctx)) {
 	v.runScopeBuild(c, scID, false)
 }
 
+func findUseSlot(ss *scopeSlot, nk NodeKey) int {
+	if cur := ss.useCursor; cur < len(ss.uses) && ss.uses[cur].key == nk {
+		ss.useCursor = cur + 1
+		return cur
+	}
+	if ss.useIndex != nil {
+		if idx, ok := ss.useIndex[nk]; ok && idx < len(ss.uses) && ss.uses[idx].key == nk {
+			ss.useCursor = idx + 1
+			return idx
+		}
+		return -1
+	}
+	for i := range ss.uses {
+		if ss.uses[i].key == nk {
+			ss.useCursor = i + 1
+			return i
+		}
+	}
+	return -1
+}
+
 // Use pins a stateful value created by init across rebuilds of the active scope
 // (keyed positionally or by an explicit c.Key* prefix), and deterministically
 // invokes Dispose() or Close() if T implements either when the slot or scope unmounts.
@@ -108,20 +129,21 @@ func Use[T any](c *Ctx, init func() T) T {
 	}
 	ss := &c.v.scopes[c.curScope]
 	nk := c.consumeSlotKey(&ss.usePosOrd, 1)
-	matchIdx := -1
-	if cur := ss.useCursor; cur < len(ss.uses) && ss.uses[cur].key == nk {
-		matchIdx = cur
-		ss.useCursor = cur + 1
-	} else if ss.useIndex != nil {
-		if idx, ok := ss.useIndex[nk]; ok && idx < len(ss.uses) && ss.uses[idx].key == nk {
-			matchIdx = idx
-			ss.useCursor = idx + 1
+	matchIdx := findUseSlot(ss, nk)
+	if matchIdx >= 0 && ss.uses[matchIdx].used {
+		if c.v.dev != nil {
+			c.v.emitDevWarning("duplicate_use_key", "warning",
+				fmt.Sprintf("sc=%d:p=%d:k=%d", c.curScope, c.curParent, nk),
+				fmt.Sprintf("duplicate ui.Use key under parent #%d in scope %d — disambiguated to prevent state aliasing", c.curParent, c.curScope),
+				"use distinct keys or wrap repeated items in ui.Scope / keyed container Body",
+				c.curParent, c.curScope, captureCallerLoc(2))
 		}
-	} else {
-		for i := range ss.uses {
-			if ss.uses[i].key == nk {
-				matchIdx = i
-				ss.useCursor = i + 1
+		for occ := uint32(1); ; occ++ {
+			cand := deriveDuplicateSlotKey(nk, occ)
+			idx := findUseSlot(ss, cand)
+			if idx < 0 || !ss.uses[idx].used {
+				nk = cand
+				matchIdx = idx
 				break
 			}
 		}

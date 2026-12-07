@@ -138,6 +138,7 @@ func (v *View) runScopeBuild(c *Ctx, scID ScopeID, force bool) {
 		}
 		for i := range ss.motions {
 			ss.motions[i].used = false
+			ss.motions[i].snapped = false
 		}
 		for i := range ss.presences {
 			ss.presences[i].used = false

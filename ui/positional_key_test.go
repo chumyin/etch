@@ -157,3 +157,141 @@ func TestPositionalScopeUseSpringZeroAllocs(t *testing.T) {
 		t.Fatalf("positional Scope+Use+Spring rebuild allocs = %v, want 0", allocs)
 	}
 }
+
+func TestExplicitSlotKeysScopedByParentAndDisambiguatedOnCollision(t *testing.T) {
+	t.Parallel()
+	tick := ui.NewState(0)
+
+	// 1. Two sibling keyed containers in the SAME scope calling Use/AnimateFloat/Presence with identical keys.
+	var ptrA, ptrB *int
+	var animA, animB float32
+	var presPtrA, presPtrB *posDispose
+	var presDisposed atomic.Int32
+
+	tv1, err := uitest.NewTestView(func(c *ui.Ctx) {
+		step := tick.Get(c)
+		ui.Col(c).Size(ui.Fill, ui.Fill).Body(func() {
+			ui.Box(c.KeyStr("card-a")).Size(ui.Px(80), ui.Px(40)).Body(func() {
+				ptrA = ui.Use(c.KeyStr("hover"), func() *int { x := 1; return &x })
+				target := float32(0)
+				if step > 0 {
+					target = 100
+				}
+				animA = ui.AnimateFloat(c.KeyStr("anim"), target, ui.SpringSpec{Stiffness: 400, Damping: 35, Mass: 1})
+				ui.Presence(c.KeyStr("pres"), true, motion.TransitionSpec{Instant: true}, func(c *ui.Ctx, _ ui.PresenceState) {
+					presPtrA = ui.Use(c.KeyStr("pstate"), func() *posDispose {
+						return &posDispose{id: 1, disposed: &presDisposed}
+					})
+					ui.Box(c).Size(ui.Px(10), ui.Px(10))
+				})
+			})
+			ui.Box(c.KeyStr("card-b")).Size(ui.Px(80), ui.Px(40)).Body(func() {
+				ptrB = ui.Use(c.KeyStr("hover"), func() *int { x := 2; return &x })
+				animB = ui.AnimateFloat(c.KeyStr("anim"), 0, ui.SpringSpec{Stiffness: 400, Damping: 35, Mass: 1})
+				ui.Presence(c.KeyStr("pres"), true, motion.TransitionSpec{Instant: true}, func(c *ui.Ctx, _ ui.PresenceState) {
+					presPtrB = ui.Use(c.KeyStr("pstate"), func() *posDispose {
+						return &posDispose{id: 2, disposed: &presDisposed}
+					})
+					ui.Box(c).Size(ui.Px(10), ui.Px(10))
+				})
+			})
+		})
+	}, uitest.TestViewOptions{Width: 200, Height: 120, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatalf("NewTestView tv1: %v", err)
+	}
+	defer tv1.Close()
+
+	tv1.View.Dev().SetDiagnostics(true)
+	tv1.StepFrame(0)
+	if ptrA == nil || ptrB == nil || ptrA == ptrB || *ptrA != 1 || *ptrB != 2 {
+		t.Fatalf("Use slots aliased across distinct parents: ptrA=%p(%v) ptrB=%p(%v)", ptrA, ptrA, ptrB, ptrB)
+	}
+	if presPtrA == nil || presPtrB == nil || presPtrA == presPtrB || presPtrA.id != 1 || presPtrB.id != 2 {
+		t.Fatalf("Presence slots aliased across distinct parents: A=%v B=%v", presPtrA, presPtrB)
+	}
+	tick.Set(1)
+	tv1.StepFrame(16 * time.Millisecond)
+	tv1.StepFrame(16 * time.Millisecond)
+	tv1.StepFrame(16 * time.Millisecond)
+	if animA <= 0 || animB != 0 {
+		t.Fatalf("AnimateFloat tracks aliased across parents: animA=%v animB=%v", animA, animB)
+	}
+	tv1.AssertNoDevWarnings(t)
+
+	// 2. Duplicate explicit keys under the SAME parent emit dev warnings and stay isolated,
+	// while Snap+Follow on the same key reuses cleanly without warnings.
+	dupTick := ui.NewState(0)
+	var dupPtr1, dupPtr2 *int
+	var dupAnim1, dupAnim2, jumpVal float32
+	var dupPres1, dupPres2 *posDispose
+	var dupDisposed atomic.Int32
+
+	tv2, err := uitest.NewTestView(func(c *ui.Ctx) {
+		step := dupTick.Get(c)
+		ui.Col(c.KeyStr("root")).Size(ui.Fill, ui.Fill).Body(func() {
+			dupPtr1 = ui.Use(c.KeyStr("dup-use"), func() *int { x := 10; return &x })
+			dupPtr2 = ui.Use(c.KeyStr("dup-use"), func() *int { x := 20; return &x })
+
+			t1 := float32(0)
+			if step > 0 {
+				t1 = 100
+			}
+			dupAnim1 = ui.AnimateFloat(c.KeyStr("dup-anim"), t1, ui.SpringSpec{Stiffness: 400, Damping: 35, Mass: 1})
+			dupAnim2 = ui.AnimateFloat(c.KeyStr("dup-anim"), 0, ui.SpringSpec{Stiffness: 400, Damping: 35, Mass: 1})
+
+			ui.Presence(c.KeyStr("dup-pres"), true, motion.TransitionSpec{Instant: true}, func(c *ui.Ctx, _ ui.PresenceState) {
+				dupPres1 = ui.Use(c.KeyStr("inner"), func() *posDispose {
+					return &posDispose{id: 11, disposed: &dupDisposed}
+				})
+				ui.Box(c).Size(ui.Px(10), ui.Px(10))
+			})
+			ui.Presence(c.KeyStr("dup-pres"), true, motion.TransitionSpec{Instant: true}, func(c *ui.Ctx, _ ui.PresenceState) {
+				dupPres2 = ui.Use(c.KeyStr("inner"), func() *posDispose {
+					return &posDispose{id: 22, disposed: &dupDisposed}
+				})
+				ui.Box(c).Size(ui.Px(10), ui.Px(10))
+			})
+
+			// Initial Snap immediately followed by non-snap Follow reuses cleanly without duplicate warning.
+			if step == 0 {
+				_ = ui.AnimateFloatSnap(c.KeyStr("jump-follow"), 0, true, ui.SpringSpec{Stiffness: 400, Damping: 35, Mass: 1})
+			}
+			jumpVal = ui.AnimateFloatSnap(c.KeyStr("jump-follow"), 100, false, ui.SpringSpec{Stiffness: 400, Damping: 35, Mass: 1})
+		})
+	}, uitest.TestViewOptions{Width: 200, Height: 120, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatalf("NewTestView tv2: %v", err)
+	}
+	defer tv2.Close()
+
+	tv2.View.Dev().SetDiagnostics(true)
+	tv2.StepFrame(0)
+	if dupPtr1 == dupPtr2 || *dupPtr1 != 10 || *dupPtr2 != 20 {
+		t.Fatalf("same-parent duplicate Use aliased: %p(%d) vs %p(%d)", dupPtr1, *dupPtr1, dupPtr2, *dupPtr2)
+	}
+	if dupPres1 == dupPres2 || dupPres1.id != 11 || dupPres2.id != 22 {
+		t.Fatalf("same-parent duplicate Presence aliased: %v vs %v", dupPres1, dupPres2)
+	}
+
+	dupTick.Set(1)
+	tv2.StepFrame(16 * time.Millisecond)
+	tv2.StepFrame(16 * time.Millisecond)
+	tv2.StepFrame(16 * time.Millisecond)
+	if dupAnim1 <= 0 || dupAnim2 != 0 {
+		t.Fatalf("same-parent duplicate AnimateFloat aliased: anim1=%v anim2=%v", dupAnim1, dupAnim2)
+	}
+	if jumpVal <= 0 || jumpVal >= 100 {
+		t.Fatalf("Snap+Follow expected animated intermediate value in (0, 100), got %v", jumpVal)
+	}
+
+	counts := map[string]int{}
+	for _, w := range tv2.DevWarnings() {
+		counts[w.Code]++
+	}
+	for _, code := range []string{"duplicate_use_key", "duplicate_motion_key", "duplicate_presence_key"} {
+		if counts[code] != 1 {
+			t.Fatalf("expected 1 %q warning, got %d (all=%+v)", code, counts[code], tv2.DevWarnings())
+		}
+	}
+}

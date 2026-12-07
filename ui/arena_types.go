@@ -725,6 +725,7 @@ type motionSlot struct {
 	curVal      float32
 	used        bool
 	drivesScope bool
+	snapped     bool
 }
 
 type sharedTokenSlot struct {

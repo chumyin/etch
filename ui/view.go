@@ -1258,10 +1258,25 @@ func (c *Ctx) consumeNextKey() NodeKey {
 
 func (c *Ctx) consumeSlotKey(ord *uint32, domain byte) NodeKey {
 	if c.hasNextKey {
-		return c.consumeNextKey()
+		k := c.consumeNextKey()
+		h := fnvMixU32(fnvMixByte(uint64(k), domain), uint32(c.curParent))
+		h &^= uint64(1) << 63
+		if h == 0 {
+			h = 1
+		}
+		return NodeKey(h)
 	}
 	*ord++
 	return NodeKey((uint64(1) << 63) | (uint64(domain) << 56) | (uint64(c.curParent) << 24) | uint64(*ord&0xFFFFFF))
+}
+
+func deriveDuplicateSlotKey(base NodeKey, occurrence uint32) NodeKey {
+	h := fnvMixU32(fnvMixByte(uint64(base), 0xD0), occurrence)
+	h &^= uint64(1) << 63
+	if h == 0 {
+		h = 1
+	}
+	return NodeKey(h)
 }
 
 // KeyID derives a stable NodeKey scoped under the active ScopeID (for Focus / ScrollIntoView).
@@ -1421,13 +1436,34 @@ func appendMotionSlot(ss *scopeSlot, nk NodeKey, kind motion.TrackKind, trk moti
 	return &ss.motions[newIdx]
 }
 
+func resolveMotionSlot(c *Ctx, ss *scopeSlot, nk NodeKey, kind motion.TrackKind, allowSamePassReuse bool, callerSkip int) (NodeKey, int) {
+	idx := findMotionSlot(ss, nk, kind)
+	if idx >= 0 && ss.motions[idx].used && !allowSamePassReuse {
+		if c.v.dev != nil {
+			c.v.emitDevWarning("duplicate_motion_key", "warning",
+				fmt.Sprintf("sc=%d:p=%d:k=%d", c.curScope, c.curParent, nk),
+				fmt.Sprintf("duplicate motion key under parent #%d in scope %d — disambiguated to prevent track aliasing", c.curParent, c.curScope),
+				"use distinct keys or wrap repeated items in ui.Scope / keyed container Body",
+				c.curParent, c.curScope, captureCallerLoc(callerSkip))
+		}
+		for occ := uint32(1); ; occ++ {
+			cand := deriveDuplicateSlotKey(nk, occ)
+			i := findMotionSlot(ss, cand, kind)
+			if i < 0 || !ss.motions[i].used {
+				return cand, i
+			}
+		}
+	}
+	return nk, idx
+}
+
 func (c *Ctx) acquireSpring(initial, target float32, spec motion.SpringSpec) *motionSlot {
 	ss := &c.v.scopes[c.curScope]
-	nk := c.consumeSlotKey(&ss.motionPosOrd, 2)
+	nk, idx := resolveMotionSlot(c, ss, c.consumeSlotKey(&ss.motionPosOrd, 2), motion.TrackSpring, false, 3)
 	mot := c.v.surf.Motion()
 	l1 := c.v.surf.LockL1()
 	defer c.v.surf.UnlockL1(l1)
-	if idx := findMotionSlot(ss, nk, motion.TrackSpring); idx >= 0 {
+	if idx >= 0 {
 		ms := &ss.motions[idx]
 		ms.used = true
 		if val, ok := mot.Value(ms.track); ok {
@@ -1450,13 +1486,18 @@ func (c *Ctx) acquireSpring(initial, target float32, spec motion.SpringSpec) *mo
 func (c *Ctx) acquireScopeSpring(initial, target float32, snap bool, spec motion.SpringSpec) float32 {
 	ss := &c.v.scopes[c.curScope]
 	nk := c.consumeSlotKey(&ss.motionPosOrd, 2)
+	existing := findMotionSlot(ss, nk, motion.TrackSpring)
+	allowReuse := existing >= 0 && (snap || ss.motions[existing].snapped)
+	var idx int
+	nk, idx = resolveMotionSlot(c, ss, nk, motion.TrackSpring, allowReuse, 3)
 	mot := c.v.surf.Motion()
 	l1 := c.v.surf.LockL1()
 	var ms *motionSlot
-	if idx := findMotionSlot(ss, nk, motion.TrackSpring); idx >= 0 {
+	if idx >= 0 {
 		ms = &ss.motions[idx]
 		ms.used = true
 		ms.drivesScope = true
+		ms.snapped = snap
 		if val, ok := mot.Value(ms.track); ok {
 			ms.curVal = val
 		}
@@ -1492,6 +1533,7 @@ func (c *Ctx) acquireScopeSpring(initial, target float32, snap bool, spec motion
 		}
 		ms = appendMotionSlot(ss, nk, motion.TrackSpring, trk, target, cur)
 		ms.drivesScope = true
+		ms.snapped = snap
 	}
 	active := ms.track.IsValid() && mot.IsActive(ms.track)
 	outVal := ms.curVal
@@ -1513,11 +1555,11 @@ func appendUniqueScopeID(dst []ScopeID, id ScopeID) []ScopeID {
 
 func (c *Ctx) acquireTween(from, to float32, spec motion.TweenSpec) *motionSlot {
 	ss := &c.v.scopes[c.curScope]
-	nk := c.consumeSlotKey(&ss.motionPosOrd, 2)
+	nk, idx := resolveMotionSlot(c, ss, c.consumeSlotKey(&ss.motionPosOrd, 2), motion.TrackTween, false, 3)
 	mot := c.v.surf.Motion()
 	l1 := c.v.surf.LockL1()
 	defer c.v.surf.UnlockL1(l1)
-	if idx := findMotionSlot(ss, nk, motion.TrackTween); idx >= 0 {
+	if idx >= 0 {
 		ms := &ss.motions[idx]
 		ms.used = true
 		if val, ok := mot.Value(ms.track); ok {
@@ -1539,11 +1581,11 @@ func (c *Ctx) acquireTween(from, to float32, spec motion.TweenSpec) *motionSlot 
 
 func (c *Ctx) acquireTransition(initial, target float32, spec motion.TransitionSpec) *motionSlot {
 	ss := &c.v.scopes[c.curScope]
-	nk := c.consumeSlotKey(&ss.motionPosOrd, 2)
+	nk, idx := resolveMotionSlot(c, ss, c.consumeSlotKey(&ss.motionPosOrd, 2), motion.TrackTransition, false, 3)
 	mot := c.v.surf.Motion()
 	l1 := c.v.surf.LockL1()
 	defer c.v.surf.UnlockL1(l1)
-	if idx := findMotionSlot(ss, nk, motion.TrackTransition); idx >= 0 {
+	if idx >= 0 {
 		ms := &ss.motions[idx]
 		ms.used = true
 		if val, ok := mot.Value(ms.track); ok {

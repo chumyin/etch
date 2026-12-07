@@ -1,6 +1,8 @@
 package ui
 
 import (
+	"fmt"
+
 	"github.com/ekesti/etch/rt/motion"
 )
 
@@ -203,7 +205,26 @@ func acquirePresenceSlot(c *Ctx) (ScopeID, NodeKey, *presenceSlot) {
 	parentScope := c.curScope
 	ss := &c.v.scopes[parentScope]
 	nk := c.consumeSlotKey(&ss.presencePosOrd, 3)
-	if idx := findPresenceSlot(ss, nk); idx >= 0 {
+	idx := findPresenceSlot(ss, nk)
+	if idx >= 0 && ss.presences[idx].used {
+		if c.v.dev != nil {
+			c.v.emitDevWarning("duplicate_presence_key", "warning",
+				fmt.Sprintf("sc=%d:p=%d:k=%d", parentScope, c.curParent, nk),
+				fmt.Sprintf("duplicate ui.Presence key under parent #%d in scope %d — disambiguated to prevent slot aliasing", c.curParent, parentScope),
+				"use distinct keys or wrap repeated items in ui.Scope / keyed container Body",
+				c.curParent, parentScope, captureCallerLoc(3))
+		}
+		for occ := uint32(1); ; occ++ {
+			cand := deriveDuplicateSlotKey(nk, occ)
+			i := findPresenceSlot(ss, cand)
+			if i < 0 || !ss.presences[i].used {
+				nk = cand
+				idx = i
+				break
+			}
+		}
+	}
+	if idx >= 0 {
 		ps := &ss.presences[idx]
 		ps.used = true
 		return parentScope, nk, ps
