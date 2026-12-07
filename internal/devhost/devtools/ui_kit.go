@@ -74,10 +74,11 @@ func DevButton(c *ui.Ctx, label string, variant ButtonVariant, opts DevButtonOpt
 	}
 
 	b := control.Button(c, clickHandler, control.ButtonOpts{
-		Label:         opts.AriaLabel,
-		TestID:        opts.TestID,
-		Disabled:      opts.Disabled,
-		PreserveFocus: opts.PreserveFocus,
+		Label:           opts.AriaLabel,
+		TestID:          opts.TestID,
+		Disabled:        opts.Disabled,
+		PreserveFocus:   opts.PreserveFocus,
+		StopPropagation: opts.StopProp,
 	}).
 		H(ui.Px(hPx)).
 		Radius(CtrlRadius).
@@ -98,47 +99,20 @@ func DevButton(c *ui.Ctx, label string, variant ButtonVariant, opts DevButtonOpt
 	}
 	if !opts.Disabled {
 		var hoverSt, pressSt ui.Style
-		hasHover, hasPress := false, false
 		if hoverBg.A > 0 {
 			hoverSt = hoverSt.Bg(hoverBg)
-			hasHover = true
 		}
 		if hoverBorder.A > 0 {
 			hoverSt = hoverSt.Border(ui.Stroke(1, hoverBorder))
-			hasHover = true
 		}
 		if pressBg.A > 0 {
 			pressSt = pressSt.Bg(pressBg)
-			hasPress = true
 		}
 		if pressBorder.A > 0 {
 			pressSt = pressSt.Border(ui.Stroke(1, pressBorder))
-			hasPress = true
 		}
-		if hasHover {
-			b = b.Hover(hoverSt)
-		}
-		if hasPress {
-			b = b.Press(pressSt)
-		}
-		b = b.FocusBorder(ui.Stroke(1, ColIce.WithAlpha(0.85))).LookTransition()
-	}
-
-	if opts.StopProp {
-		b = b.Input(ui.Input{
-			Opaque: true,
-			OnPointerDown: func(ev *ui.InputEvent) {
-				ev.StopPropagation()
-			},
-		}).OnClick(func(ev *ui.InputEvent) {
-			if ev != nil {
-				ev.StopPropagation()
-			}
-		}).OnKeyDown(func(ev *ui.InputEvent) {
-			if ev != nil && (ev.Key == input.KeyEnter || ev.Key == input.KeySpace) {
-				ev.StopPropagation()
-			}
-		})
+		b = b.Hover(hoverSt).Press(pressSt).
+			FocusBorder(ui.Stroke(1, ColIce.WithAlpha(0.85))).LookTransition()
 	}
 
 	lblStyle := StyleLabel()
@@ -352,8 +326,7 @@ func DevSpotlightCard(c *ui.Ctx, title string, titleIcon icon.Def, hasIcon, spot
 										})
 									}
 									ui.Text(c, title, StyleSection()).
-										Fg(titleCol).Ellipsis().
-										Shrink(1)
+										Fg(titleCol).Ellipsis()
 									// Permanent indicator slot: smoothly glows when spotlight is active without reflow.
 									ui.Box(c).
 										Size(ui.Px(6), ui.Px(6)).
@@ -417,8 +390,7 @@ func DevStatusBanner(
 		ui.Row(c).Gap(6).Cross(ui.AlignCenter).Shrink(1).Body(func() {
 			icon.Icon(c, ico, icon.IconOpts{Size: 12, Color: accent})
 			ui.Text(c, msg, StyleMonoSmall()).
-				Fg(accent).Ellipsis().
-				Shrink(1)
+				Fg(accent).Ellipsis()
 		})
 		ui.Row(c).Gap(4).Align(ui.AlignEnd, ui.AlignCenter).Body(func() {
 			if primaryLabel != "" && onPrimary != nil {
@@ -471,7 +443,7 @@ func DevSwitch(c *ui.Ctx, on bool, accent ui.Color, testID, ariaLabel string, on
 		H(ui.Px(16)).
 		Radius(8).
 		Clip(ui.ClipRounded).
-		Hover(ui.Style{}.Border(ui.Stroke(1, accent.WithAlpha(0.9)))).
+		HoverBorder(ui.Stroke(1, accent.WithAlpha(0.9))).
 		PressBg(ColActive).
 		FocusBorder(ui.Stroke(1, ColIce)).
 		LookTransition().
@@ -587,8 +559,7 @@ func DevStatusLight(c *ui.Ctx, label string, active bool, accent ui.Color, testI
 			Body(func() {
 				ui.Box(c).Size(ui.Px(6), ui.Px(6)).Radius(3).Bg(dotCol)
 				ui.Text(c, label, StyleMonoSmall()).
-					Fg(fgCol).Ellipsis().
-					Shrink(1)
+					Fg(fgCol).Ellipsis()
 			})
 	})
 }
@@ -624,7 +595,7 @@ func DevKVRow(c *ui.Ctx, label, value string, valCol ui.Color) ui.Handle {
 		Align(ui.AlignSpaceBetween, ui.AlignCenter).
 		Body(func() {
 			ui.Text(c, label, StyleMonoSmall()).Fg(ColTextMuted).NoWrap()
-			ui.Text(c, value, StyleMonoSmall()).Fg(valCol).Ellipsis().Shrink(1)
+			ui.Text(c, value, StyleMonoSmall()).Fg(valCol).Ellipsis()
 		})
 }
 

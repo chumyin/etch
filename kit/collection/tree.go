@@ -162,7 +162,7 @@ type TreeOpts[T comparable] struct {
 	ItemTestID     func(T) string
 	Disabled       bool
 	SelectionMode  focus.SelectionMode
-	Loop           *bool
+	Loop           bool
 	TypeaheadReset time.Duration
 	Label          string
 	Description    string
@@ -253,13 +253,10 @@ func TreeView[T comparable](
 	if len(opts) > 0 {
 		o = opts[0]
 	}
-	loop := false
-	if o.Loop != nil {
-		loop = *o.Loop
-	}
+	loop := o.Loop
 
 	var root ui.Handle
-	ui.ScopeWhen(c, true, func(c *ui.Ctx) {
+	ui.Boundary(c, func(c *ui.Ctx) {
 		ctrl := ui.Use(c, func() *treeController[T] {
 			return &treeController[T]{
 				focusedRef: ui.NewState[*ui.Ref](nil),

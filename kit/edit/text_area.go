@@ -37,8 +37,8 @@ type TextAreaOpts struct {
 	Dir              ui.Dir
 	Placeholder      string
 	Style            text.Style
-	TextColor        *ui.Color
-	PlaceholderColor *ui.Color
+	TextColor        ui.Color
+	PlaceholderColor ui.Color
 	Disabled         bool
 	ReadOnly         bool
 	Invalid          bool
@@ -443,10 +443,10 @@ func TextArea(c *ui.Ctx, value *ui.State[string], opts ...TextAreaOpts) ui.Handl
 				if o.NoWrap {
 					th = th.NoWrap()
 				}
-				if empty && o.PlaceholderColor != nil {
-					th = th.Fg(*o.PlaceholderColor)
-				} else if o.TextColor != nil {
-					th = th.Fg(*o.TextColor)
+				if empty && o.PlaceholderColor != (ui.Color{}) {
+					th = th.Fg(o.PlaceholderColor)
+				} else if o.TextColor != (ui.Color{}) {
+					th = th.Fg(o.TextColor)
 				}
 			})
 		})

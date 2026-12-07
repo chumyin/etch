@@ -57,9 +57,7 @@ type ctrlNavMem struct {
 }
 
 func renderControlsTab(c *ui.Ctx, st *Store) {
-	ctrlScroll := ui.Use(c, func() *ui.ScrollState {
-		return ui.NewScrollState()
-	})
+	ctrlScroll := ui.UseScrollState(c)
 	navMem := ui.Use(c, func() *ctrlNavMem {
 		return &ctrlNavMem{}
 	})
@@ -350,16 +348,14 @@ func renderMotionClockSection(c *ui.Ctx, st *Store, mot engine.MotionClockState,
 				ui.Row(c).W(ui.Fill).Gap(6).Cross(ui.AlignCenter).Body(func() {
 					icon.Icon(c, icon.Check, icon.IconOpts{Size: 12, Color: ColEmerald})
 					ui.Text(c, "Surface idle (0 tracks, 0 pending scopes)", StyleMonoSmall()).
-						Fg(ColEmerald).Ellipsis().
-						Shrink(1)
+						Fg(ColEmerald).Ellipsis()
 				})
 			})
 		} else if len(auditIdle.Blockers) == 0 {
 			ui.Key(c, "idle-tick", func() {
 				ui.Text(c, fmt.Sprintf("Ticking: %d motion(s), %d pending scope(s)", auditIdle.ActiveMotions, auditIdle.PendingScopes), StyleMonoSmall()).
 					W(ui.Fill).
-					Fg(ColAmber).Ellipsis().
-					Shrink(1)
+					Fg(ColAmber).Ellipsis()
 			})
 		} else {
 			ui.Key(c, "blockers", func() {
@@ -393,8 +389,7 @@ func renderMotionClockSection(c *ui.Ctx, st *Store, mot engine.MotionClockState,
 								if b.Detail != "" {
 									ui.Key(c, "det", func() {
 										ui.Text(c, b.Detail, StyleMonoSmall()).
-											Fg(ColTextMuted).Ellipsis().
-											Shrink(1)
+											Fg(ColTextMuted).Ellipsis()
 									})
 								}
 							})
@@ -530,8 +525,7 @@ func renderDevWarningsSection(c *ui.Ctx, st *Store, res ctl.DevWarningsResult, s
 							if detail != "" {
 								ui.Key(c, "det", func() {
 									ui.Text(c, detail, StyleMonoSmall()).
-										Fg(ColTextMuted).Ellipsis().
-										Shrink(1)
+										Fg(ColTextMuted).Ellipsis()
 								})
 							}
 						})
@@ -569,7 +563,7 @@ func renderAuditIssuesSection(c *ui.Ctx, st *Store, audit ctl.AuditLayoutResult,
 				ui.Row(c).W(ui.Fill).Gap(6).Cross(ui.AlignCenter).Body(func() {
 					icon.Icon(c, icon.Check, icon.IconOpts{Size: 12, Color: ColEmerald})
 					ui.Text(c, "0 layout issues detected across tree", StyleMonoSmall()).
-						Fg(ColEmerald).Ellipsis().Shrink(1)
+						Fg(ColEmerald).Ellipsis()
 				})
 			})
 			return
@@ -605,8 +599,7 @@ func renderAuditIssuesSection(c *ui.Ctx, st *Store, audit ctl.AuditLayoutResult,
 							if iss.Detail != "" {
 								ui.Key(c, "det", func() {
 									ui.Text(c, iss.Detail, StyleMonoSmall()).
-										Fg(ColTextMuted).Ellipsis().
-										Shrink(1)
+										Fg(ColTextMuted).Ellipsis()
 								})
 							}
 						})
@@ -642,7 +635,7 @@ func renderInputAttributionSection(c *ui.Ctx, st *Store, events []ctl.InputEvent
 		if len(events) == 0 {
 			ui.Key(c, "empty", func() {
 				ui.Text(c, "No recent pointer or keyboard events.", StyleMonoSmall()).
-					W(ui.Fill).Fg(ColTextDim).Ellipsis().Shrink(1)
+					W(ui.Fill).Fg(ColTextDim).Ellipsis()
 			})
 			return
 		}
@@ -689,7 +682,7 @@ func renderInputAttributionSection(c *ui.Ctx, st *Store, events []ctl.InputEvent
 							ui.Text(c, fmt.Sprintf("#%d", ev.Seq), StyleMonoSmall()).Fg(ColTextDim).NoWrap()
 							ui.Text(c, ev.Kind, StyleMonoSmall()).Fg(ColIce).NoWrap()
 							ui.Text(c, ev.Outcome, StyleMonoSmall()).Fg(outCol).NoWrap()
-							ui.Text(c, detail, StyleMonoSmall()).Fg(ColTextMuted).Ellipsis().Shrink(1)
+							ui.Text(c, detail, StyleMonoSmall()).Fg(ColTextMuted).Ellipsis()
 						})
 						ui.Text(c, targetTxt, StyleMonoSmall()).
 							Fg(ColIce).Ellipsis()
@@ -710,9 +703,7 @@ func renderVaultTab(c *ui.Ctx, st *Store) {
 	confirmClear := ui.UseState(c, false)
 	confirming := confirmClear.Get(c)
 
-	vaultScroll := ui.Use(c, func() *ui.ScrollState {
-		return ui.NewScrollState()
-	})
+	vaultScroll := ui.UseScrollState(c)
 
 	pane.ScrollArea(c, vaultScroll, func(c *ui.Ctx) {
 		ui.Col(c).
@@ -768,7 +759,7 @@ func renderVaultTab(c *ui.Ctx, st *Store) {
 					if len(keys) == 0 {
 						ui.Key(c, "empty", func() {
 							ui.Text(c, "No persisted StateVault entries active.", StyleMonoSmall()).
-								W(ui.Fill).Fg(ColTextDim).Ellipsis().Shrink(1)
+								W(ui.Fill).Fg(ColTextDim).Ellipsis()
 						})
 						return
 					}

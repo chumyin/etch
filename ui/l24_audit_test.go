@@ -436,7 +436,7 @@ func TestPresenceModalPortalNestedScopeDragHoverAndCustomWaitFor(t *testing.T) {
 		tv, err := NewTestView(func(c *Ctx) {
 			_ = parentBump.Get(c)
 			Col(c).Size(Px(80), Px(80)).Body(func() {
-				PresenceWith(c, showCustom.Get(c), PresenceOpts{Spring: &springSpec}, func(c *Ctx, st PresenceState) {
+				PresenceWith(c, showCustom.Get(c), PresenceOpts{Spring: springSpec}, func(c *Ctx, st PresenceState) {
 					if st.Exiting {
 						exitDraws++
 					}

@@ -230,7 +230,7 @@ func renderStylesSubTab(c *ui.Ctx, st *Store, node ui.DevNodeInfo) {
 								if node.MainAlign != "" {
 									flexVal += " · " + node.MainAlign
 								}
-								ui.Text(c, flexVal+";", StyleMonoSmall()).Fg(ColStr).Ellipsis().Shrink(1)
+								ui.Text(c, flexVal+";", StyleMonoSmall()).Fg(ColStr).Ellipsis()
 							})
 						})
 					}

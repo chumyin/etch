@@ -375,8 +375,8 @@ func TestTaskAuditParitySuppressesSideEffects(t *testing.T) {
 	if err := tv.AuditParity(0); err != nil {
 		t.Fatalf("AuditParity: %v", err)
 	}
-	if err := tv.View.AuditParity(0); err != nil {
-		t.Fatalf("View.AuditParity: %v", err)
+	if err := tv.View.Dev().AuditParity(0); err != nil {
+		t.Fatalf("View.Dev().AuditParity: %v", err)
 	}
 	if got := launchCount.Load(); got != 1 {
 		t.Fatalf("expected DisableTasks during AuditParity: launchCount = %d, want 1", got)

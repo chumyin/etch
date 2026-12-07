@@ -26,7 +26,7 @@ type ListboxOpts[T comparable] struct {
 	Orientation    focus.Orientation
 	SelectionMode  focus.SelectionMode
 	Selection      *focus.SelectionModel[T]
-	Loop           *bool
+	Loop           bool
 	Disabled       bool
 	Invalid        bool
 	ItemDisabled   func(T) bool
@@ -88,13 +88,10 @@ func Listbox[T comparable](
 	if orient == 0 {
 		orient = focus.Vertical
 	}
-	loop := false
-	if o.Loop != nil {
-		loop = *o.Loop
-	}
+	loop := o.Loop
 
 	var root ui.Handle
-	ui.ScopeWhen(c, true, func(c *ui.Ctx) {
+	ui.Boundary(c, func(c *ui.Ctx) {
 		rovingOpts := focus.RovingOpts{
 			Orientation: orient,
 			Loop:        loop,
@@ -445,7 +442,6 @@ type selectController[T comparable] struct {
 	roving               *focus.RovingController
 	ta                   focus.Typeahead
 	focusedIdx           *ui.State[int]
-	controlsBuf          []*ui.Ref
 	justDismissedOutside bool
 	suppressNextClick    bool
 	pendingFocus         int
@@ -477,7 +473,7 @@ func Select[T comparable](
 	}
 
 	var trigH ui.Handle
-	ui.ScopeWhen(c, true, func(c *ui.Ctx) {
+	ui.Boundary(c, func(c *ui.Ctx) {
 		ctrl := ui.Use(c, func() *selectController[T] {
 			var zero T
 			return &selectController[T]{
@@ -485,7 +481,6 @@ func Select[T comparable](
 				fallbackVal:  ui.NewState(zero),
 				roving:       focus.NewRovingController(focus.RovingOpts{Orientation: focus.Vertical, Loop: true}),
 				focusedIdx:   ui.NewState(-1),
-				controlsBuf:  make([]*ui.Ref, 1),
 				pendingFocus: -1,
 			}
 		})
@@ -504,7 +499,6 @@ func Select[T comparable](
 		focusedIdx := ctrl.focusedIdx.Get(c)
 
 		if !isOpen {
-			ctrl.controlsBuf[0] = nil
 			ctrl.justDismissedOutside = false
 		}
 
@@ -630,7 +624,6 @@ func Select[T comparable](
 				States:       trigStates,
 				Actions:      trigActions,
 				HasPopup:     input.PopupListBox,
-				Controls:     ctrl.controlsBuf,
 				DescribedBy:  o.DescribedBy,
 				ErrorMessage: trigErrMsg,
 				OnAction: func(kind input.AccessActionKind, _ input.SurfaceEvent) bool {
@@ -768,10 +761,7 @@ func Select[T comparable](
 				})
 
 			if !st.Exiting && isOpen {
-				ctrl.controlsBuf[0] = listRef
 				trigH.AddControls(listRef)
-			} else {
-				ctrl.controlsBuf[0] = nil
 			}
 
 			ctrl.roving.Begin(count)

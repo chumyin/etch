@@ -16,24 +16,25 @@ type FormFieldOpts struct {
 	ReadOnly    bool
 	Invalid     bool
 	TestID      string
-	LiveError   *bool // nil defaults to true (announces non-empty Error transitions via c.Alert)
+	NoLiveError bool // disables c.Alert announcements on non-empty Error transitions
 }
 
-// FormFieldParts exposes pre-wired handles and BindControl for composing any L3
-// control inside a FormField without duplicating A11y wiring.
+// FormFieldParts exposes lazy slot builders and BindControl for composing any L3
+// control inside a FormField in caller-defined visual order without duplicating A11y wiring.
 type FormFieldParts struct {
-	Root        ui.Handle
-	Label       ui.Handle
-	Description ui.Handle
-	Error       ui.Handle
-	DescRef     *ui.Ref
-	ErrorRef    *ui.Ref
-	ControlRef  *ui.Ref
-	HasError    bool
-	Invalid     bool
-	Required    bool
-	Disabled    bool
-	BindControl func(ui.Handle) ui.Handle
+	Root           ui.Handle
+	Label          func() ui.Handle
+	Description    func() ui.Handle
+	Error          func() ui.Handle
+	DescRef        *ui.Ref
+	ErrorRef       *ui.Ref
+	ControlRef     *ui.Ref
+	HasDescription bool
+	HasError       bool
+	Invalid        bool
+	Required       bool
+	Disabled       bool
+	BindControl    func(ui.Handle) ui.Handle
 }
 
 type formFieldCtrl struct {
@@ -47,7 +48,8 @@ type formFieldCtrl struct {
 // FormField links Label, Control, Description, and Error into an accessible field
 // container: clicking Label focuses the bound control, Description links via
 // DescribedBy, Error links via ErrorMessage + AccessInvalid, and error transitions
-// emit polite/assertive alerts when LiveError is enabled.
+// emit alerts unless NoLiveError is set. Call p.Label(), p.BindControl(...),
+// p.Description(), and p.Error() in the desired layout order.
 func FormField(
 	c *ui.Ctx,
 	render func(c *ui.Ctx, p FormFieldParts),
@@ -57,12 +59,13 @@ func FormField(
 	if len(opts) > 0 {
 		o = opts[0]
 	}
-	liveErr := o.LiveError == nil || *o.LiveError
+	liveErr := !o.NoLiveError
 	invalid := o.Invalid || o.Error != ""
+	hasDesc := o.Description != ""
 	hasErr := o.Error != ""
 
 	var root ui.Handle
-	ui.ScopeWhen(c, true, func(c *ui.Ctx) {
+	ui.Boundary(c, func(c *ui.Ctx) {
 		ctrl := ui.Use(c, func() *formFieldCtrl {
 			return &formFieldCtrl{
 				controlRef: ui.NewRef(),
@@ -87,61 +90,72 @@ func FormField(
 			root = root.TestID(o.TestID)
 		}
 
+		var descRef *ui.Ref
+		if hasDesc {
+			descRef = ctrl.descRef
+		}
+		var errRef *ui.Ref
+		if hasErr {
+			errRef = ctrl.errorRef
+		}
+
 		root.Body(func() {
-			lblH := ui.Row(c).
-				OnClick(func(*ui.InputEvent) {
-					if !o.Disabled {
-						ctrl.controlRef.Focus()
-					}
-				})
-			if !o.Disabled {
-				lblH = lblH.Cursor(input.CursorPointer)
-			}
-
-			var descH ui.Handle
-			var descRef *ui.Ref
-			if o.Description != "" {
-				ui.Key(c, "desc", func() {
-					descRef = ctrl.descRef
-					descH = ui.Row(c).Ref(descRef)
-				})
-			}
-
-			var errH ui.Handle
-			var errRef *ui.Ref
-			if hasErr {
-				ui.Key(c, "error", func() {
-					errRef = ctrl.errorRef
-					errH = ui.Row(c).
-						Ref(errRef).
-						Access(ui.Access{
-							Role:  input.RoleAlert,
-							Label: o.Error,
-						})
-				})
-			}
-
 			parts := FormFieldParts{
-				Root:        root,
-				Label:       lblH,
-				Description: descH,
-				Error:       errH,
-				DescRef:     descRef,
-				ErrorRef:    errRef,
-				ControlRef:  ctrl.controlRef,
-				HasError:    hasErr,
-				Invalid:     invalid,
-				Required:    o.Required,
-				Disabled:    o.Disabled,
+				Root: root,
+				Label: func() ui.Handle {
+					lblH := ui.Row(c).
+						OnClick(func(*ui.InputEvent) {
+							if !o.Disabled {
+								ctrl.controlRef.Focus()
+							}
+						})
+					if !o.Disabled {
+						lblH = lblH.Cursor(input.CursorPointer)
+					}
+					return lblH
+				},
+				Description: func() ui.Handle {
+					if !hasDesc {
+						return ui.Handle{}
+					}
+					var descH ui.Handle
+					ui.Key(c, "desc", func() {
+						descH = ui.Row(c).Ref(ctrl.descRef)
+					})
+					return descH
+				},
+				Error: func() ui.Handle {
+					if !hasErr {
+						return ui.Handle{}
+					}
+					var errH ui.Handle
+					ui.Key(c, "error", func() {
+						errH = ui.Row(c).
+							Ref(ctrl.errorRef).
+							Access(ui.Access{
+								Role:  input.RoleAlert,
+								Label: o.Error,
+							})
+					})
+					return errH
+				},
+				DescRef:        descRef,
+				ErrorRef:       errRef,
+				ControlRef:     ctrl.controlRef,
+				HasDescription: hasDesc,
+				HasError:       hasErr,
+				Invalid:        invalid,
+				Required:       o.Required,
+				Disabled:       o.Disabled,
 				BindControl: func(h ui.Handle) ui.Handle {
 					h = h.Ref(ctrl.controlRef)
-					if o.Description != "" && descRef != nil {
-						h = h.AddDescribedBy(descRef)
+					if hasDesc {
+						h = h.AddDescribedBy(ctrl.descRef)
 					}
 					if invalid {
 						h = h.SetInvalid(true)
-						if hasErr && errRef != nil {
-							h = h.AddErrorMessage(errRef)
+						if hasErr {
+							h = h.AddErrorMessage(ctrl.errorRef)
 						}
 					}
 					return h

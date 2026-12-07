@@ -255,99 +255,91 @@ func renderShell(c *ui.Ctx, st *Store) {
 						PadXY(10, 10).
 						Gap(6).
 						Body(func() {
-							ui.Key(c, "pres-err", func() {
-								ui.Presence(c, lastErr != "", bannerSpec, func(c *ui.Ctx, ps ui.PresenceState) {
-									DevStatusBanner(
-										c,
-										icon.AlertTriangle,
-										lastErr,
-										ColCoral,
-										ColCoralFill.WithAlpha(0.95),
-										"devtools-error-banner",
-										"", "", nil,
-										"Dismiss error",
-										"devtools-dismiss-err",
-										func() {
-											st.mu.Lock()
-											st.LastError = ""
-											st.mu.Unlock()
-											st.bump()
-										},
-									).
-										MaxW(ui.Px(460)).
-										BindTranslateY(ui.Lerp(c, 12, 0, ps.Progress)).
-										BindOpacity(ps.Progress)
-								})
+							ui.Presence(c, lastErr != "", bannerSpec, func(c *ui.Ctx, ps ui.PresenceState) {
+								DevStatusBanner(
+									c,
+									icon.AlertTriangle,
+									lastErr,
+									ColCoral,
+									ColCoralFill.WithAlpha(0.95),
+									"devtools-error-banner",
+									"", "", nil,
+									"Dismiss error",
+									"devtools-dismiss-err",
+									func() {
+										st.mu.Lock()
+										st.LastError = ""
+										st.mu.Unlock()
+										st.bump()
+									},
+								).
+									MaxW(ui.Px(460)).
+									BindTranslateY(ui.Lerp(c, 12, 0, ps.Progress)).
+									BindOpacity(ps.Progress)
 							})
 
-							ui.Key(c, "pres-toast", func() {
-								ui.Presence(c, toastMsg != "", bannerSpec, func(c *ui.Ctx, ps ui.PresenceState) {
-									DevStatusBanner(
-										c,
-										icon.Check,
-										toastMsg,
-										ColEmerald,
-										ColEmeraldFill.WithAlpha(0.95),
-										"devtools-toast-banner",
-										"", "", nil,
-										"Dismiss notification",
-										"devtools-toast-dismiss",
-										func() {
-											st.ClearToast()
-										},
-									).
-										MaxW(ui.Px(460)).
-										BindTranslateY(ui.Lerp(c, 12, 0, ps.Progress)).
-										BindOpacity(ps.Progress)
-								})
+							ui.Presence(c, toastMsg != "", bannerSpec, func(c *ui.Ctx, ps ui.PresenceState) {
+								DevStatusBanner(
+									c,
+									icon.Check,
+									toastMsg,
+									ColEmerald,
+									ColEmeraldFill.WithAlpha(0.95),
+									"devtools-toast-banner",
+									"", "", nil,
+									"Dismiss notification",
+									"devtools-toast-dismiss",
+									func() {
+										st.ClearToast()
+									},
+								).
+									MaxW(ui.Px(460)).
+									BindTranslateY(ui.Lerp(c, 12, 0, ps.Progress)).
+									BindOpacity(ps.Progress)
 							})
 
-							ui.Key(c, "pres-jump", func() {
-								ui.Presence(c, hasJumpBanner, bannerSpec, func(c *ui.Ctx, ps ui.PresenceState) {
-									DevStatusBanner(
-										c,
-										icon.RotateCcw,
-										"From "+jumpFocus.SourceLabel,
-										ColIce,
-										ColIceFill.WithAlpha(0.95),
-										"devtools-jump-banner",
-										"Back",
-										"devtools-jump-back",
-										func() {
-											st.JumpBack()
-										},
-										"Dismiss jump context",
-										"devtools-jump-dismiss",
-										func() {
-											st.ClearJumpFocus()
-										},
-									).
-										MaxW(ui.Px(460)).
-										BindTranslateY(ui.Lerp(c, 12, 0, ps.Progress)).
-										BindOpacity(ps.Progress)
-								})
+							ui.Presence(c, hasJumpBanner, bannerSpec, func(c *ui.Ctx, ps ui.PresenceState) {
+								DevStatusBanner(
+									c,
+									icon.RotateCcw,
+									"From "+jumpFocus.SourceLabel,
+									ColIce,
+									ColIceFill.WithAlpha(0.95),
+									"devtools-jump-banner",
+									"Back",
+									"devtools-jump-back",
+									func() {
+										st.JumpBack()
+									},
+									"Dismiss jump context",
+									"devtools-jump-dismiss",
+									func() {
+										st.ClearJumpFocus()
+									},
+								).
+									MaxW(ui.Px(460)).
+									BindTranslateY(ui.Lerp(c, 12, 0, ps.Progress)).
+									BindOpacity(ps.Progress)
 							})
 
-							ui.Key(c, "pres-scrub", func() {
-								ui.Presence(c, scrubActive, bannerSpec, func(c *ui.Ctx, ps ui.PresenceState) {
-									DevStatusBanner(
-										c,
-										icon.Film,
-										scrubMsg,
-										ColAmber,
-										ColAmberFill.WithAlpha(0.95),
-										"devtools-scrub-banner",
-										"Exit to Live",
-										"devtools-scrub-exit-banner",
-										func() {
-											st.ExitScrub()
-										},
-										"", "", nil,
-									).
-										MaxW(ui.Px(460)).
-										BindTranslateY(ui.Lerp(c, 12, 0, ps.Progress)).
-										BindOpacity(ps.Progress)
-								})
+							ui.Presence(c, scrubActive, bannerSpec, func(c *ui.Ctx, ps ui.PresenceState) {
+								DevStatusBanner(
+									c,
+									icon.Film,
+									scrubMsg,
+									ColAmber,
+									ColAmberFill.WithAlpha(0.95),
+									"devtools-scrub-banner",
+									"Exit to Live",
+									"devtools-scrub-exit-banner",
+									func() {
+										st.ExitScrub()
+									},
+									"", "", nil,
+								).
+									MaxW(ui.Px(460)).
+									BindTranslateY(ui.Lerp(c, 12, 0, ps.Progress)).
+									BindOpacity(ps.Progress)
 							})
 						})
 				})

@@ -62,6 +62,7 @@ type scrollSlot struct {
 	target             float64
 	hasSnap            bool
 	onSettle           func()
+	observer           func()
 }
 
 // AddScroll creates a single-axis scroll physics track initialized at initialOffset.

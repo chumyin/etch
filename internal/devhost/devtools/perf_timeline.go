@@ -712,7 +712,7 @@ func renderInspectedFrameStrip(
 		ui.Row(c).W(ui.Flex(1)).H(ui.Px(18)).Gap(3).Cross(ui.AlignCenter).Body(func() {
 			ui.Box(c).Size(ui.Px(5), ui.Px(5)).Radius(2.5).Bg(col)
 			ui.Text(c, name, StyleMonoSmall()).Fg(ColTextDim).NoWrap()
-			ui.Text(c, val, StyleMonoSmall()).Fg(col).Ellipsis().Shrink(1)
+			ui.Text(c, val, StyleMonoSmall()).Fg(col).Ellipsis()
 		})
 	}
 
@@ -728,7 +728,7 @@ func renderInspectedFrameStrip(
 				Body(func() {
 					ui.Row(c).Fill().Gap(6).Align(ui.AlignSpaceBetween, ui.AlignCenter).Body(func() {
 						ui.Text(c, "No frames recorded yet — interact with app.", StyleMonoSmall()).
-							Fg(ColTextDim).Ellipsis().Shrink(1)
+							Fg(ColTextDim).Ellipsis()
 						ui.Row(c).Gap(4).Body(func() {
 							renderQuickSubButtons(c, st, subView, true)
 						})
@@ -792,7 +792,7 @@ func renderInspectedFrameStrip(
 										durMS(rec.Phases[probe.PhaseCompile]),
 										durMS(rec.Phases[probe.PhaseGPUEncode]),
 										durMS(rec.Phases[probe.PhaseGPUPresent])),
-									StyleMonoSmall()).Fg(ColTextMuted).Ellipsis().Shrink(1)
+									StyleMonoSmall()).Fg(ColTextMuted).Ellipsis()
 							})
 							ui.Row(c).Gap(4).Align(ui.AlignEnd, ui.AlignCenter).Body(func() {
 								if hasCap {
@@ -823,7 +823,7 @@ func renderInspectedFrameStrip(
 						ui.Row(c).W(ui.Fill).H(ui.Px(22)).Gap(6).Align(ui.AlignSpaceBetween, ui.AlignCenter).Body(func() {
 							ui.Row(c).Gap(6).Cross(ui.AlignCenter).Shrink(1).Body(func() {
 								DevBadge(c, tag, tagCol, ColWell, tagCol.WithAlpha(0.45))
-								ui.Text(c, meta, StyleMonoSmall()).Fg(totCol).Ellipsis().Shrink(1)
+								ui.Text(c, meta, StyleMonoSmall()).Fg(totCol).Ellipsis()
 							})
 							ui.Row(c).Gap(4).Align(ui.AlignEnd, ui.AlignCenter).Body(func() {
 								if hasCap {

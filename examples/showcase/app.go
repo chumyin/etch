@@ -9,7 +9,6 @@ import (
 	"image/color"
 	"slices"
 	"strings"
-	"time"
 
 	ds "github.com/ekesti/etch/examples/designsystem"
 	"github.com/ekesti/etch/kit/collection"
@@ -200,8 +199,7 @@ func renderOverviewPage(c *ui.Ctx, ph ui.Handle, st *ShowcaseState, tok ds.Token
 	})
 
 	ui.PresenceWith(c, st.ShowHero.Get(c), ui.PresenceOpts{
-		Enter:  ui.TransitionSpec{Duration: 80 * time.Millisecond},
-		Spring: &ui.SpringGentle,
+		Spring: ui.SpringGentle,
 	}, func(c *ui.Ctx, pst ui.PresenceState) {
 		ui.Box(c).
 			Size(ui.Px(180), ui.Px(40)).
@@ -229,10 +227,9 @@ func renderFormsPage(c *ui.Ctx, ph ui.Handle, st *ShowcaseState, tok ds.Tokens) 
 		}
 	}, control.ButtonOpts{TestID: "validate-btn"})
 	control.Slider(c, st.SliderVal, func(c *ui.Ctx, p control.SliderParts) {
-		p.Root.Size(ui.Px(220), ui.Px(24)).Body(func() {
-			p.Track.Size(ui.Fill, ui.Px(6)).Radius(3).Bg(tok.Border)
-			p.Thumb.Size(ui.Px(16), ui.Px(16)).Radius(8).Bg(tok.Accent)
-		})
+		p.Root.Size(ui.Px(220), ui.Px(24))
+		p.Track.Size(ui.Fill, ui.Px(6)).Radius(3).Bg(tok.Border)
+		p.Thumb.Size(ui.Px(16), ui.Px(16)).Radius(8).Bg(tok.Accent)
 	}, control.SliderOpts{Min: 0, Max: 100, Step: 5, Label: "Volume", TestID: "vol-slider"})
 }
 

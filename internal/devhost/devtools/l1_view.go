@@ -36,9 +36,7 @@ func renderL1Tab(c *ui.Ctx, st *Store) {
 	jankCount := len(st.JankBundle.Frames)
 	st.mu.RUnlock()
 
-	l1Scroll := ui.Use(c, func() *ui.ScrollState {
-		return ui.NewScrollState()
-	})
+	l1Scroll := ui.UseScrollState(c)
 	navMem := ui.Use(c, func() *l1NavMem {
 		return &l1NavMem{cardY: make(map[string]float32, 6)}
 	})
@@ -282,7 +280,7 @@ func renderL1SurfacePacerCard(c *ui.Ctx, st *Store, l1 ctl.L1StateResult, spotli
 			}
 			ui.Row(c).W(ui.Fill).H(ui.Px(16)).Cross(ui.AlignCenter).Body(func() {
 				ui.Text(c, strings.Join(metaParts, " · "), StyleMonoSmall()).
-					W(ui.Fill).Fg(ColTextMuted).Ellipsis().Shrink(1)
+					W(ui.Fill).Fg(ColTextMuted).Ellipsis()
 			})
 		})
 	})
@@ -366,7 +364,7 @@ func renderL1WakeupCard(c *ui.Ctx, st *Store, l1 ctl.L1StateResult, storedJank i
 				ui.Row(c).W(ui.Flex(1)).H(ui.Px(17)).Gap(4).Cross(ui.AlignCenter).Body(func() {
 					ui.Box(c).Size(ui.Px(5), ui.Px(5)).Radius(2.5).Bg(cCol)
 					ui.Text(c, name, StyleMonoSmall()).Fg(ColTextMuted).NoWrap()
-					ui.Text(c, fmt.Sprintf("%d", cnt), StyleMonoSmall()).Fg(cCol).Ellipsis().Shrink(1)
+					ui.Text(c, fmt.Sprintf("%d", cnt), StyleMonoSmall()).Fg(cCol).Ellipsis()
 				})
 			})
 		}
@@ -442,7 +440,7 @@ func renderL1HitRouterCard(c *ui.Ctx, st *Store, l1 ctl.L1StateResult, spotlight
 			modCol = ColCoral
 		}
 		ui.Row(c).W(ui.Fill).H(ui.Px(16)).Gap(8).Align(ui.AlignSpaceBetween, ui.AlignCenter).Body(func() {
-			ui.Text(c, ptrTxt, StyleMonoSmall()).Fg(ColTextMuted).Ellipsis().Shrink(1)
+			ui.Text(c, ptrTxt, StyleMonoSmall()).Fg(ColTextMuted).Ellipsis()
 			ui.Text(c, modTxt, StyleMonoSmall()).Fg(modCol).NoWrap()
 		})
 
@@ -471,7 +469,7 @@ func renderL1HitRouterCard(c *ui.Ctx, st *Store, l1 ctl.L1StateResult, spotlight
 		if len(h.RecentInput) == 0 {
 			ui.Key(c, "empty", func() {
 				ui.Text(c, "No recent L1 input dispatch records.", StyleMonoSmall()).
-					W(ui.Fill).Fg(ColTextDim).Ellipsis().Shrink(1)
+					W(ui.Fill).Fg(ColTextDim).Ellipsis()
 			})
 			return
 		}
@@ -503,7 +501,7 @@ func renderL1HitRouterCard(c *ui.Ctx, st *Store, l1 ctl.L1StateResult, spotlight
 							ui.Text(c, ev.Outcome, StyleMonoSmall()).Fg(outCol).NoWrap()
 							if ev.BlockedBy != "" {
 								ui.Key(c, "blk", func() {
-									ui.Text(c, ev.BlockedBy, StyleMonoSmall()).Fg(ColCoral).Ellipsis().Shrink(1)
+									ui.Text(c, ev.BlockedBy, StyleMonoSmall()).Fg(ColCoral).Ellipsis()
 								})
 							}
 						})
@@ -643,7 +641,7 @@ func renderL1MotionCard(c *ui.Ctx, st *Store, l1 ctl.L1StateResult, spotlight, w
 		if len(m.Tracks) == 0 {
 			ui.Key(c, "empty", func() {
 				ui.Text(c, "All motion tracks settled (0 active animations).", StyleMonoSmall()).
-					W(ui.Fill).Fg(ColTextDim).Ellipsis().Shrink(1)
+					W(ui.Fill).Fg(ColTextDim).Ellipsis()
 			})
 			return
 		}
@@ -692,7 +690,7 @@ func renderL1MotionCard(c *ui.Ctx, st *Store, l1 ctl.L1StateResult, spotlight, w
 								DevBadge(c, tr.Kind, kindCol, ColTrackBg, ColHairline)
 								ui.Text(c, fmt.Sprintf("#%d:%d", tr.Slot, tr.Gen), StyleMonoSmall()).Fg(ColTextMuted).NoWrap()
 								ui.Text(c, fmt.Sprintf("%.2f → %.2f (v=%.1f)", tr.Value, tr.Target, tr.Velocity), StyleMonoSmall()).
-									Fg(ColText).Ellipsis().Shrink(1)
+									Fg(ColText).Ellipsis()
 							})
 							ui.Text(c, stateTxt, StyleMonoSmall()).Fg(stateCol).NoWrap()
 						})
@@ -786,7 +784,7 @@ func renderL1BindingsCard(c *ui.Ctx, st *Store, l1 ctl.L1StateResult, spotlight,
 func renderFixedKVCell(c *ui.Ctx, label, value string, valCol ui.Color) {
 	ui.Row(c).W(ui.Flex(1)).H(ui.Px(18)).Gap(4).Cross(ui.AlignCenter).Body(func() {
 		ui.Text(c, label, StyleMonoSmall()).Fg(ColTextDim).NoWrap()
-		ui.Text(c, value, StyleMonoSmall()).Fg(valCol).Ellipsis().Shrink(1)
+		ui.Text(c, value, StyleMonoSmall()).Fg(valCol).Ellipsis()
 	})
 }
 
@@ -854,7 +852,7 @@ func renderL1GPUIO(c *ui.Ctx, l1 ctl.L1StateResult, spotlight, wide bool) {
 									et.ID, et.Gen, et.Width, et.Height, et.Kind, et.Format, cs, et.WatcherCount)
 								ui.Key(c, i, func() {
 									ui.Row(c).W(ui.Fill).H(ui.Px(16)).Cross(ui.AlignCenter).Body(func() {
-										ui.Text(c, line, StyleMonoSmall()).W(ui.Fill).Fg(ColText).Ellipsis().Shrink(1)
+										ui.Text(c, line, StyleMonoSmall()).W(ui.Fill).Fg(ColText).Ellipsis()
 									})
 								})
 							}
@@ -886,7 +884,7 @@ func renderL1GPUIO(c *ui.Ctx, l1 ctl.L1StateResult, spotlight, wide bool) {
 									mt.ID, mt.Gen, mt.Name, mt.BlendMode, mt.ExpectsTextures, bdTag, bks)
 								ui.Key(c, i, func() {
 									ui.Row(c).W(ui.Fill).H(ui.Px(16)).Cross(ui.AlignCenter).Body(func() {
-										ui.Text(c, line, StyleMonoSmall()).W(ui.Fill).Fg(ColViolet).Ellipsis().Shrink(1)
+										ui.Text(c, line, StyleMonoSmall()).W(ui.Fill).Fg(ColViolet).Ellipsis()
 									})
 								})
 							}
@@ -914,7 +912,7 @@ func renderL1GPUIO(c *ui.Ctx, l1 ctl.L1StateResult, spotlight, wide bool) {
 									ep.ExportID, ep.LayerID, ep.Width, ep.Height, mode)
 								ui.Key(c, i, func() {
 									ui.Row(c).W(ui.Fill).H(ui.Px(16)).Cross(ui.AlignCenter).Body(func() {
-										ui.Text(c, line, StyleMonoSmall()).W(ui.Fill).Fg(ColEmerald).Ellipsis().Shrink(1)
+										ui.Text(c, line, StyleMonoSmall()).W(ui.Fill).Fg(ColEmerald).Ellipsis()
 									})
 								})
 							}
@@ -936,9 +934,7 @@ func renderL1LensList(c *ui.Ctx, st *Store) {
 	l1 := st.L1State
 	st.mu.RUnlock()
 
-	l1LensScroll := ui.Use(c, func() *ui.ScrollState {
-		return ui.NewScrollState()
-	})
+	l1LensScroll := ui.UseScrollState(c)
 
 	ui.Col(c).Fill().Body(func() {
 		ui.Row(c).
@@ -951,7 +947,7 @@ func renderL1LensList(c *ui.Ctx, st *Store) {
 			Body(func() {
 				tier := nonEmptyOr(l1.Surface.ResidencyTier, "Active")
 				ui.Text(c, fmt.Sprintf("L1 · %s · %d tracks · %d hits", tier, l1.Motion.ActiveCount, l1.Hit.RegionCount), StyleMonoSmall()).
-					Fg(ColIce).Ellipsis().Shrink(1)
+					Fg(ColIce).Ellipsis()
 				ToolbarGroup(c, func() {
 					DevButton(c, "Sync", BtnQuiet, DevButtonOpts{
 						Icon:      icon.Refresh,

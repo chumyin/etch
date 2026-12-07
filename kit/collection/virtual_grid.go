@@ -218,7 +218,7 @@ func VirtualGrid(c *ui.Ctx, opts VirtualGridOpts) ui.Handle {
 	}
 
 	var root ui.Handle
-	ui.ScopeWhen(c, true, func(c *ui.Ctx) {
+	ui.Boundary(c, func(c *ui.Ctx) {
 		overR := resolveOverscan(opts.OverscanRows)
 		overC := resolveOverscan(opts.OverscanCols)
 		rowGap := max(opts.RowGap, 0)

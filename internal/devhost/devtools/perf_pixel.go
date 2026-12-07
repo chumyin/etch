@@ -28,7 +28,7 @@ func renderPixelXRaySubView(c *ui.Ctx, st *Store, snap perfSnapshot) {
 				Body(func() {
 					Chip(c, fmt.Sprintf("(%d, %d)", px.X, px.Y), ColIce, ColWell)
 					ui.Text(c, "Shift+Click live canvas to inspect pixel", StyleMonoSmall()).
-						Fg(ColTextMuted).Ellipsis().Shrink(1)
+						Fg(ColTextMuted).Ellipsis()
 				})
 
 			renderActionPill(c, "Re-query", ColTextMuted, ColWell, ColBorder,
@@ -132,7 +132,7 @@ func renderPixelL2FallbackRows(c *ui.Ctx, st *Store, nodes []ui.DevNodeInfo, hit
 					Gap(6).
 					Align(ui.AlignSpaceBetween, ui.AlignCenter).
 					Body(func() {
-						ui.Text(c, label, StyleMonoSmall()).Fg(ColText).Ellipsis().Shrink(1)
+						ui.Text(c, label, StyleMonoSmall()).Fg(ColText).Ellipsis()
 						renderActionPill(c, fmt.Sprintf("Node #%d →", id), ColIce, ColIceFill, ColIce,
 							fmt.Sprintf("Jump to Node %d", id), fmt.Sprintf("perf-pixel-l2-%d", id), func() {
 								jumpToElementNode(st, id)
@@ -184,7 +184,7 @@ func renderPixelPrimRow(c *ui.Ctx, st *Store, idx int, hit ctl.PixelPrimHit, bat
 						ui.TextSpan{Text: batchSpan, Color: ColBlue},
 						ui.TextSpan{Text: fmt.Sprintf(" · %.0fx%.0f @(%.0f,%.0f) · α%.2f", hit.Bounds.W, hit.Bounds.H, hit.Bounds.X, hit.Bounds.Y, hit.Opacity), Color: ColTextDim},
 						ui.TextSpan{Text: flagsSpan, Color: ColEmerald},
-					).TextStyle(StyleMonoSmall()).Ellipsis().Shrink(1)
+					).TextStyle(StyleMonoSmall()).Ellipsis()
 				})
 
 			ui.Row(c).H(ui.Hug).Gap(4).Align(ui.AlignEnd, ui.AlignCenter).Body(func() {

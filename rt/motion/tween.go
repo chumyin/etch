@@ -38,6 +38,7 @@ type tweenSlot struct {
 	to       float32
 	value    float32
 	onSettle func()
+	observer func()
 }
 
 // AddTween creates a timed tween track animating from -> to.

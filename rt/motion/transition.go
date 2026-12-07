@@ -30,6 +30,7 @@ var DefaultTransitionSpec = TransitionSpec{
 
 type transitionSlot struct {
 	onSettle  func()
+	observer  func()
 	spec      TransitionSpec
 	elapsed   time.Duration
 	effective time.Duration
@@ -144,6 +145,11 @@ func (m *Manager) RetargetTransition(id TrackID, spec TransitionSpec, newTarget 
 			fn := tr.onSettle
 			tr.onSettle = nil
 			m.pending = append(m.pending, settleTask{track: id, fn: fn})
+		}
+		if tr.observer != nil {
+			fn := tr.observer
+			tr.observer = nil
+			m.pending = append(m.pending, settleTask{fn: fn})
 		}
 	} else {
 		tr.active = true

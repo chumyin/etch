@@ -299,10 +299,11 @@ func makePresenceScopeFn(v *View, parentScope ScopeID, nk NodeKey) func(*Ctx) {
 }
 
 // PresenceOpts configures asymmetric enter/exit specs or spring-driven PresenceWith transitions.
+// When Spring is non-zero, it drives both enter and exit instead of Enter/Exit.
 type PresenceOpts struct {
 	Enter  TransitionSpec
 	Exit   TransitionSpec
-	Spring *SpringSpec
+	Spring SpringSpec
 }
 
 // Presence manages declarative enter/exit choreography using one master-clock
@@ -342,6 +343,7 @@ func PresenceWith(c *Ctx, shown bool, opts PresenceOpts, body func(c *Ctx, st Pr
 		exitSpec = enterSpec
 	}
 
+	useSpring := opts.Spring != (SpringSpec{})
 	needChildRebuild := false
 	if shown {
 		switch ps.status {
@@ -349,8 +351,8 @@ func PresenceWith(c *Ctx, shown bool, opts PresenceOpts, body func(c *Ctx, st Pr
 			ps.gen++
 			if mot != nil {
 				l1 := v.surf.LockL1()
-				if opts.Spring != nil {
-					ps.track = mot.AddSpring(*opts.Spring, 0, 1, nil)
+				if useSpring {
+					ps.track = mot.AddSpring(opts.Spring, 0, 1, nil)
 				} else {
 					ps.track = mot.AddTransition(enterSpec, 0, 1, nil)
 				}
@@ -374,8 +376,9 @@ func PresenceWith(c *Ctx, shown bool, opts PresenceOpts, body func(c *Ctx, st Pr
 			}
 			if mot != nil && ps.track.IsValid() {
 				l1 := v.surf.LockL1()
-				if opts.Spring != nil {
-					mot.SetSpringTarget(ps.track, 1, opts.Spring, nil)
+				if useSpring {
+					sp := opts.Spring
+					mot.SetSpringTarget(ps.track, 1, &sp, nil)
 				} else {
 					mot.RetargetTransition(ps.track, enterSpec, 1, nil)
 				}
@@ -397,8 +400,9 @@ func PresenceWith(c *Ctx, shown bool, opts PresenceOpts, body func(c *Ctx, st Pr
 		active := false
 		if mot != nil && ps.track.IsValid() {
 			l1 := v.surf.LockL1()
-			if opts.Spring != nil {
-				mot.SetSpringTarget(ps.track, 0, opts.Spring, nil)
+			if useSpring {
+				sp := opts.Spring
+				mot.SetSpringTarget(ps.track, 0, &sp, nil)
 			} else {
 				mot.RetargetTransition(ps.track, exitSpec, 0, nil)
 			}

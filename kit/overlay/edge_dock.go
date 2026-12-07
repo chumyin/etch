@@ -38,7 +38,7 @@ type EdgeDockOpts struct {
 	SizeSpring     motion.SpringSpec // Morph width/height spring (default SpringSnappy.ForDIP()).
 	ThrowLookahead float32           // Velocity lookahead seconds on release (default 0.14).
 	DragSlop       float32           // Pointer drag threshold DIPs (default 4; <0 disables).
-	AllowSideMorph *bool             // Whether DockLeft/DockRight report Vertical=true (default true).
+	NoSideMorph    bool              // Disables DockLeft/DockRight reporting Vertical=true.
 	DisableDrag    bool
 	Label          string
 	TestID         string
@@ -119,13 +119,10 @@ func EdgeDock(
 	if lookahead <= 0 {
 		lookahead = 0.14
 	}
-	allowMorph := true
-	if o.AllowSideMorph != nil {
-		allowMorph = *o.AllowSideMorph
-	}
+	allowMorph := !o.NoSideMorph
 
 	ui.Box(c).Float().Pos(0, 0).Fill().PassThrough().Body(func() {
-		ui.ScopeWhen(c, true, func(c *ui.Ctx) {
+		ui.Boundary(c, func(c *ui.Ctx) {
 			ctrl := ui.Use(c, func() *edgeDockCtrl {
 				return &edgeDockCtrl{
 					fallbackDock: ui.NewState(DockState{Edge: DockBottom, Offset: 0.5}),

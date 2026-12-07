@@ -34,9 +34,7 @@ var inspSubTabs = []struct {
 }
 
 func renderL0LayersAndBatches(c *ui.Ctx, st *Store, capSum ctl.FrameCaptureSummary, selectedLayer uint32) {
-	l0Scroll := ui.Use(c, func() *ui.ScrollState {
-		return ui.NewScrollState()
-	})
+	l0Scroll := ui.UseScrollState(c)
 
 	childrenByParent := make(map[uint32][]ctl.LayerSummary, len(capSum.Layers))
 	layerSet := make(map[uint32]bool, len(capSum.Layers))
@@ -159,7 +157,7 @@ func renderL0LayersAndBatches(c *ui.Ctx, st *Store, capSum ctl.FrameCaptureSumma
 										ui.Text(c, fmt.Sprintf("%dp", l.PrimCount), StyleMonoSmall()).Fg(ColText).NoWrap()
 										if l.Clip != "" {
 											ui.Key(c, "clip", func() {
-												ui.Text(c, l.Clip, StyleMonoSmall()).Fg(ColAmber).Ellipsis().Shrink(1)
+												ui.Text(c, l.Clip, StyleMonoSmall()).Fg(ColAmber).Ellipsis()
 											})
 										}
 										if l.Opacity < 1 {
@@ -212,7 +210,7 @@ func renderL0LayersAndBatches(c *ui.Ctx, st *Store, capSum ctl.FrameCaptureSumma
 										ui.Text(c, fmt.Sprintf("%dp", b.PrimCount), StyleMonoSmall()).Fg(ColText).NoWrap()
 										if b.BreakReason != "" {
 											ui.Key(c, "brk", func() {
-												ui.Text(c, b.BreakReason, StyleMonoSmall()).Fg(ColAmber).Ellipsis().Shrink(1)
+												ui.Text(c, b.BreakReason, StyleMonoSmall()).Fg(ColAmber).Ellipsis()
 											})
 										}
 									})
@@ -336,9 +334,7 @@ func renderElementsRightPane(c *ui.Ctx, st *Store) {
 		}
 
 		ui.Key(c, "insp-body", func() {
-			inspScroll := ui.Use(c, func() *ui.ScrollState {
-				return ui.NewScrollState()
-			})
+			inspScroll := ui.UseScrollState(c)
 
 			pane.ScrollArea(c, inspScroll, func(c *ui.Ctx) {
 				ui.Col(c).

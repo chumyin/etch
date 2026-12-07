@@ -9,18 +9,18 @@ import (
 
 // PopoverOpts configures a headless Popover anchored to its trigger.
 type PopoverOpts struct {
-	Anchor           ui.AnchorOpts
-	ZOrder           int32
-	Modal            bool
-	DismissOnOutside *bool
-	DismissOnEscape  *bool
-	FocusTrap        bool
-	HasPopup         input.AccessPopup
-	Label            string
-	Description      string
-	TestID           string
-	Transition       motion.TransitionSpec
-	OnDismiss        func(focus.DismissReason)
+	Anchor             ui.AnchorOpts
+	ZOrder             int32
+	Modal              bool
+	NoDismissOnOutside bool
+	NoDismissOnEscape  bool
+	FocusTrap          bool
+	HasPopup           input.AccessPopup
+	Label              string
+	Description        string
+	TestID             string
+	Transition         motion.TransitionSpec
+	OnDismiss          func(focus.DismissReason)
 }
 
 // PopoverContent exposes the live overlay portal handle, presence lifecycle,
@@ -33,16 +33,8 @@ type PopoverContent struct {
 }
 
 type popoverSlot struct {
-	controlsBuf          []*ui.Ref
 	justDismissedOutside bool
 	suppressNextClick    bool
-}
-
-func boolDefault(p *bool, def bool) bool {
-	if p == nil {
-		return def
-	}
-	return *p
 }
 
 func popoverContentRole(popup input.AccessPopup) input.AccessRole {
@@ -75,8 +67,8 @@ func Popover(
 	if len(opts) > 0 {
 		o = opts[0]
 	}
-	dismissOutside := boolDefault(o.DismissOnOutside, true)
-	dismissEscape := boolDefault(o.DismissOnEscape, true)
+	dismissOutside := !o.NoDismissOnOutside
+	dismissEscape := !o.NoDismissOnEscape
 	hasPopup := o.HasPopup
 	if hasPopup == 0 {
 		hasPopup = input.PopupDialog
@@ -91,11 +83,9 @@ func Popover(
 		}
 	}
 
-	ui.ScopeWhen(c, true, func(c *ui.Ctx) {
+	ui.Boundary(c, func(c *ui.Ctx) {
 		slot := ui.Use(c, func() *popoverSlot {
-			return &popoverSlot{
-				controlsBuf: make([]*ui.Ref, 1),
-			}
+			return &popoverSlot{}
 		})
 		trigRef := ui.UseRef(c)
 		portalRef := ui.UseRef(c)
@@ -105,7 +95,6 @@ func Popover(
 			isOpen = open.Get(c)
 		}
 		if !isOpen {
-			slot.controlsBuf[0] = nil
 			slot.justDismissedOutside = false
 		}
 
@@ -150,7 +139,6 @@ func Popover(
 				TestID:      o.TestID,
 				States:      trigStates,
 				HasPopup:    hasPopup,
-				Controls:    slot.controlsBuf,
 				Actions:     input.ActionPress,
 				OnAction: func(kind input.AccessActionKind, _ input.SurfaceEvent) bool {
 					if kind == input.AccessPress {
@@ -233,10 +221,7 @@ func Popover(
 				})
 
 			if !st.Exiting && isOpen {
-				slot.controlsBuf[0] = portalRef
 				trigH.AddControls(portalRef)
-			} else {
-				slot.controlsBuf[0] = nil
 			}
 
 			if renderContent != nil {

@@ -493,7 +493,9 @@ func (v *View) addNodeOnClick(id NodeID, fn func(*InputEvent)) {
 	prev := in.onClick
 	in.onClick = func(ev *InputEvent) {
 		prev(ev)
-		fn(ev)
+		if ev == nil || !ev.stopProp {
+			fn(ev)
+		}
 	}
 }
 
@@ -555,7 +557,9 @@ func (v *View) addNodeOnKeyDown(id NodeID, fn func(*InputEvent)) {
 	prev := in.onKeyDown
 	in.onKeyDown = func(ev *InputEvent) {
 		prev(ev)
-		fn(ev)
+		if ev == nil || !ev.stopProp {
+			fn(ev)
+		}
 	}
 }
 

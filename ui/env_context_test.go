@@ -45,6 +45,7 @@ func TestContextDependencyTrackedMemoizationAndProvideState(t *testing.T) {
 	)
 	forItems := []string{"row-1", "row-2"}
 
+	ctxDensity := ui.NewContext(float32(1))
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		_ = rootTick.Get(c)
 		bag := themeTokenBag{Accent: 0x112233, Tag: "v"}
@@ -55,7 +56,7 @@ func TestContextDependencyTrackedMemoizationAndProvideState(t *testing.T) {
 			ui.Provide(c, ctxThemeBag, bag, func() {
 				ui.Provide(c, ctxGrandKey, grandVal.Get(c), func() {
 					ui.ProvideState(c, ctxReactive, rxState, func() {
-						ui.Provide(c, ui.EnvDensity, float32(1.25), func() {
+						ui.Provide(c, ctxDensity, float32(1.25), func() {
 							ui.Col(c).Size(ui.Fill, ui.Fill).Body(func() {
 								// 1. Clean scope reading NO context must stay skipped when unrelated/bag/grand change.
 								ui.Scope(c, func(c *ui.Ctx) {
@@ -90,10 +91,10 @@ func TestContextDependencyTrackedMemoizationAndProvideState(t *testing.T) {
 									})
 								})
 
-								// 5. For reading EnvDensity keeps rows memoized when unrelated context changes.
+								// 5. For reading ctxDensity keeps rows memoized when unrelated context changes.
 								ui.For(c, forItems, func(s string) string { return s }, func(c *ui.Ctx, s string) {
 									forBuilds.Add(1)
-									seenDensity = ui.Read(c, ui.EnvDensity)
+									seenDensity = ui.Read(c, ctxDensity)
 									ui.Box(c).Size(ui.Px(20), ui.Px(10))
 								})
 							})

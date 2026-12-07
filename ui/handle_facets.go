@@ -157,9 +157,6 @@ func (h Handle) Disabled(disabled bool) Handle {
 		if !disabled && h.c.hasEnvDisabled() && h.c.effectiveEnvDisabled(true) {
 			disabled = true
 		}
-		if !disabled && h.c.v.nodeInteractIf(h.id) == nil {
-			return h
-		}
 		h.c.v.setNodeDisabled(h.id, disabled)
 	}
 	return h
@@ -272,7 +269,7 @@ func (h Handle) Bg(col Color) Handle {
 	return h
 }
 
-// Fg sets foreground text color on a Text/TextState node.
+// Fg sets foreground text color on a Text, TextState, or RichText node.
 func (h Handle) Fg(col Color) Handle {
 	if h.id == 0 {
 		return h
@@ -389,12 +386,12 @@ func (h Handle) Border(b Border) Handle {
 // Shadow sets one or more stacked outer and/or inset box shadows painted in order.
 func (h Handle) Shadow(shadows ...Shadow) Handle {
 	if h.id != 0 {
-		h.c.v.setNodeShadows(h.id, Shadow{}, false, shadows)
+		h.c.v.setNodeShadows(h.id, shadows)
 	}
 	return h
 }
 
-func (v *View) setNodeShadows(id NodeID, head Shadow, hasHead bool, tail []Shadow) {
+func (v *View) setNodeShadows(id NodeID, shadows []Shadow) {
 	n := &v.nodes[id]
 	var cp *coldPaint
 	var curIdx, prevIdx uint32
@@ -421,10 +418,7 @@ func (v *View) setNodeShadows(id NodeID, head Shadow, hasHead bool, tail []Shado
 		curIdx = v.coldShadows[curIdx].next
 	}
 
-	if hasHead {
-		assign(head)
-	}
-	for _, sh := range tail {
+	for _, sh := range shadows {
 		assign(sh)
 	}
 
@@ -651,6 +645,30 @@ func (h Handle) BindScaleXY(sx, sy Float) Handle {
 	return h
 }
 
+func (h Handle) BindScaleX(sx Float) Handle {
+	if h.id != 0 {
+		v := h.c.v
+		n := &v.nodes[h.id]
+		if sx.handle == 0 && sx.val == 1 && n.coldLayer == 0 {
+			return h
+		}
+		v.allocColdLayer(n).sx = sx
+	}
+	return h
+}
+
+func (h Handle) BindScaleY(sy Float) Handle {
+	if h.id != 0 {
+		v := h.c.v
+		n := &v.nodes[h.id]
+		if sy.handle == 0 && sy.val == 1 && n.coldLayer == 0 {
+			return h
+		}
+		v.allocColdLayer(n).sy = sy
+	}
+	return h
+}
+
 func (h Handle) Rotate(rad float32) Handle {
 	return h.BindRotate(Float{val: rad})
 }
@@ -700,6 +718,9 @@ func (h Handle) ZOrder(z int32) Handle {
 func (h Handle) TextInput(opts TextInputOpts) Handle {
 	if h.id != 0 {
 		h.c.v.setNodeTextInput(h.id, opts)
+		if h.c.hasEnvDisabled() && h.c.effectiveEnvDisabled(true) {
+			h.c.v.setNodeDisabled(h.id, true)
+		}
 	}
 	return h
 }

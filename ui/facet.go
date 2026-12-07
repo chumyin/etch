@@ -158,6 +158,12 @@ func Stroke(width float32, col Color) Border {
 	return Border{Width: width, Color: col}
 }
 
+// StrokeSides constructs a solid Border with independent top, right, bottom, left
+// stroke widths in DIPs (parallels PadTRBL).
+func StrokeSides(top, right, bottom, left float32, col Color) Border {
+	return Border{Sides: [4]float32{top, right, bottom, left}, Color: col}
+}
+
 // borderSpec stores only pointer-free border scalar fields inside noscan cold slabs.
 type borderSpec struct {
 	Width      float32
@@ -376,7 +382,9 @@ func (s Shadow) active() bool {
 		(s.Color.PackRGBA8() != 0 || s.Color.handle != 0)
 }
 
-// Blur configures backdrop blur for a box.
+// Blur configures element blur (Backdrop: false) or backdrop blur (Backdrop: true)
+// for a box, including optional directional progressive backdrop blur.
+// Avoid combining Handle.Blur with FilterBlur in Handle.Filters/BackdropFilters.
 type Blur struct {
 	Radius      float32
 	Backdrop    bool
@@ -573,6 +581,11 @@ const (
 // Style is a compact, pointer-free value bundle of GPU-animated interactive
 // visual overrides (Bg, Fg, Border, Opacity) passed to Handle.Hover, Press,
 // Focus, and DisabledStyle. Build fluently from ui.Style{}.
+//
+// Note: Style captures build-time RGBA values (reactive StateColor/Mix inputs
+// snapshot their current color, and Border.Brush is not carried inside Style).
+// For reusable multi-property component styling, prefer an ordinary Go function
+// taking and returning ui.Handle (e.g. func card(h ui.Handle) ui.Handle).
 type Style struct {
 	mask    uint8
 	bg, fg  Color

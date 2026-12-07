@@ -341,15 +341,20 @@ func (v *View) onGoMotionSettleTimer() {
 
 func (v *View) drainAsyncDrawRequests() {
 	v.frameReqMu.Lock()
-	if len(v.asyncDrawReqKeys) == 0 {
+	if len(v.asyncDrawReqKeys) == 0 && len(v.asyncDrawReqRefs) == 0 {
 		v.frameReqMu.Unlock()
 		return
 	}
 	keys := v.asyncDrawReqKeys
 	v.asyncDrawReqKeys = nil
+	refs := v.asyncDrawReqRefs
+	v.asyncDrawReqRefs = nil
 	v.frameReqMu.Unlock()
 	for _, k := range keys {
 		v.markKeyDrawDirty(k, false)
+	}
+	for _, r := range refs {
+		v.markRefDrawDirty(r, false)
 	}
 }
 
@@ -360,6 +365,11 @@ func (v *View) flushFrameRequests() {
 		drawKeys = append([]NodeKey(nil), v.drawReqKeys...)
 		v.drawReqKeys = v.drawReqKeys[:0]
 	}
+	var drawRefs []drawReqRef
+	if len(v.drawReqRefs) > 0 {
+		drawRefs = append([]drawReqRef(nil), v.drawReqRefs...)
+		v.drawReqRefs = v.drawReqRefs[:0]
+	}
 	wantTree := v.nextFrameReq
 	v.nextFrameReq = false
 	var scopes []ScopeID
@@ -369,9 +379,12 @@ func (v *View) flushFrameRequests() {
 	v.frameReqScopes = v.frameReqScopes[:0]
 	v.frameReqMu.Unlock()
 
-	if len(drawKeys) > 0 && v.surf != nil && !v.detached.Load() {
+	if (len(drawKeys) > 0 || len(drawRefs) > 0) && v.surf != nil && !v.detached.Load() {
 		for _, k := range drawKeys {
 			v.markKeyDrawDirty(k, true)
+		}
+		for _, r := range drawRefs {
+			v.markRefDrawDirty(r, true)
 		}
 	}
 	if !wantTree || v.surf == nil || v.detached.Load() {

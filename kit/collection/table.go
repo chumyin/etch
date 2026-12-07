@@ -181,7 +181,7 @@ func Table[T any](
 	}
 
 	var root ui.Handle
-	ui.ScopeWhen(c, true, func(c *ui.Ctx) {
+	ui.Boundary(c, func(c *ui.Ctx) {
 		ctrl := ui.Use(c, func() *tableController[T] {
 			return &tableController[T]{
 				anchorRow:       -1,

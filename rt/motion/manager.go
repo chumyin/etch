@@ -294,7 +294,7 @@ func (m *Manager) Snap(id TrackID, val float32) bool {
 			m.activeCount--
 		}
 		v := sanitizeFloat32(val)
-		tw.from, tw.to, tw.value, tw.elapsed, tw.active, tw.started, tw.onSettle = v, v, v, 0, false, true, nil
+		tw.from, tw.to, tw.value, tw.elapsed, tw.active, tw.started, tw.onSettle, tw.observer = v, v, v, 0, false, true, nil, nil
 		m.mutateSeq++
 		m.snapSeq++
 		return true
@@ -312,7 +312,7 @@ func (m *Manager) Snap(id TrackID, val float32) bool {
 			m.activeCount--
 		}
 		v := sanitizeFloat32(val)
-		tr.from, tr.to, tr.value, tr.elapsed, tr.active, tr.started, tr.onSettle = v, v, v, 0, false, true, nil
+		tr.from, tr.to, tr.value, tr.elapsed, tr.active, tr.started, tr.onSettle, tr.observer = v, v, v, 0, false, true, nil, nil
 		m.mutateSeq++
 		m.snapSeq++
 		return true
@@ -440,6 +440,82 @@ func (m *Manager) SetOnSettle(id TrackID, fn func()) bool {
 	return false
 }
 
+// SetObserverOnSettle attaches a secondary one-shot completion observer to any
+// live TrackID without overwriting its primary owner onSettle lifecycle callback
+// (such as ui.Presence's enter/exit unmount hook). Passing nil clears the observer.
+func (m *Manager) SetObserverOnSettle(id TrackID, fn func()) bool {
+	if m == nil {
+		return false
+	}
+	switch id.Kind {
+	case TrackSpring:
+		if int(id.Slot) < len(m.springs) {
+			s := &m.springs[id.Slot]
+			if s.alive && s.gen == id.Gen {
+				if fn == nil {
+					s.observer = nil
+					return true
+				}
+				if !s.active {
+					m.pending = append(m.pending, settleTask{track: id, fn: fn})
+					return true
+				}
+				s.observer = fn
+				return true
+			}
+		}
+	case TrackTween:
+		if int(id.Slot) < len(m.tweens) {
+			tw := &m.tweens[id.Slot]
+			if tw.alive && tw.gen == id.Gen {
+				if fn == nil {
+					tw.observer = nil
+					return true
+				}
+				if !tw.active {
+					m.pending = append(m.pending, settleTask{track: id, fn: fn})
+					return true
+				}
+				tw.observer = fn
+				return true
+			}
+		}
+	case TrackScroll:
+		if int(id.Slot) < len(m.scrolls) {
+			sc := &m.scrolls[id.Slot]
+			if sc.alive && sc.gen == id.Gen {
+				if fn == nil {
+					sc.observer = nil
+					return true
+				}
+				if !sc.active {
+					m.pending = append(m.pending, settleTask{track: id, fn: fn})
+					return true
+				}
+				sc.observer = fn
+				return true
+			}
+		}
+	case TrackTransition:
+		if int(id.Slot) < len(m.transitions) {
+			tr := &m.transitions[id.Slot]
+			if tr.alive && tr.gen == id.Gen {
+				if fn == nil {
+					tr.observer = nil
+					return true
+				}
+				if !tr.active {
+					m.pending = append(m.pending, settleTask{track: id, fn: fn})
+					return true
+				}
+				tr.observer = fn
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // Release frees any TrackID back to Manager's pool cleanly.
 func (m *Manager) Release(id TrackID) {
 	if m == nil {
@@ -552,10 +628,16 @@ func (m *Manager) Step(now time.Duration, reducedMotion bool) (active int, chang
 		if !s.active {
 			m.activeCount--
 			anySettled = true
+			id := TrackID{Kind: TrackSpring, Gen: s.gen, Slot: uint32(i)}
 			if s.onSettle != nil {
 				fn := s.onSettle
 				s.onSettle = nil
-				m.pending = append(m.pending, settleTask{track: TrackID{Kind: TrackSpring, Gen: s.gen, Slot: uint32(i)}, fn: fn})
+				m.pending = append(m.pending, settleTask{track: id, fn: fn})
+			}
+			if s.observer != nil {
+				fn := s.observer
+				s.observer = nil
+				m.pending = append(m.pending, settleTask{fn: fn})
 			}
 		}
 	}
@@ -571,10 +653,16 @@ func (m *Manager) Step(now time.Duration, reducedMotion bool) (active int, chang
 		if !tw.active {
 			m.activeCount--
 			anySettled = true
+			id := TrackID{Kind: TrackTween, Gen: tw.gen, Slot: uint32(i)}
 			if tw.onSettle != nil {
 				fn := tw.onSettle
 				tw.onSettle = nil
-				m.pending = append(m.pending, settleTask{track: TrackID{Kind: TrackTween, Gen: tw.gen, Slot: uint32(i)}, fn: fn})
+				m.pending = append(m.pending, settleTask{track: id, fn: fn})
+			}
+			if tw.observer != nil {
+				fn := tw.observer
+				tw.observer = nil
+				m.pending = append(m.pending, settleTask{fn: fn})
 			}
 		}
 	}
@@ -590,10 +678,16 @@ func (m *Manager) Step(now time.Duration, reducedMotion bool) (active int, chang
 		if !sc.active {
 			m.activeCount--
 			anySettled = true
+			id := TrackID{Kind: TrackScroll, Gen: sc.gen, Slot: uint32(i)}
 			if sc.onSettle != nil {
 				fn := sc.onSettle
 				sc.onSettle = nil
-				m.pending = append(m.pending, settleTask{track: TrackID{Kind: TrackScroll, Gen: sc.gen, Slot: uint32(i)}, fn: fn})
+				m.pending = append(m.pending, settleTask{track: id, fn: fn})
+			}
+			if sc.observer != nil {
+				fn := sc.observer
+				sc.observer = nil
+				m.pending = append(m.pending, settleTask{fn: fn})
 			}
 		}
 	}
@@ -609,10 +703,16 @@ func (m *Manager) Step(now time.Duration, reducedMotion bool) (active int, chang
 		if !tr.active {
 			m.activeCount--
 			anySettled = true
+			id := TrackID{Kind: TrackTransition, Gen: tr.gen, Slot: uint32(i)}
 			if tr.onSettle != nil {
 				fn := tr.onSettle
 				tr.onSettle = nil
-				m.pending = append(m.pending, settleTask{track: TrackID{Kind: TrackTransition, Gen: tr.gen, Slot: uint32(i)}, fn: fn})
+				m.pending = append(m.pending, settleTask{track: id, fn: fn})
+			}
+			if tr.observer != nil {
+				fn := tr.observer
+				tr.observer = nil
+				m.pending = append(m.pending, settleTask{fn: fn})
 			}
 		}
 	}

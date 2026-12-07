@@ -17,7 +17,7 @@ type ShaderOpts struct {
 	Height        float32
 	Radius        float32
 	Radii         [4]float32
-	Tint          paint.Color // defaults to paint.White when zero
+	Tint          Color // defaults to white when zero
 	U0            [4]float32
 	U1            [4]float32
 	U2            [4]float32
@@ -247,8 +247,12 @@ func Shader(c *Ctx, mat gpu.MaterialHandle, opts ...ShaderOpts) Handle {
 	}
 	if o.Radius > 0 {
 		h = h.Radius(o.Radius)
-	} else if maxR := max(radii[0], radii[1], radii[2], radii[3]); maxR > 0 {
-		h = h.Radius(maxR)
+	} else if radii != ([4]float32{}) {
+		h = h.Corners(radii[0], radii[1], radii[2], radii[3])
+	}
+	tint := paint.White
+	if o.Tint != (Color{}) {
+		tint = o.Tint.Paint()
 	}
 	if o.Alt != "" {
 		h = h.Access(Access{
@@ -267,7 +271,7 @@ func Shader(c *Ctx, mat gpu.MaterialHandle, opts ...ShaderOpts) Handle {
 		p.CustomMaterial(bounds, paint.CustomMaterialParams{
 			Material:      mat,
 			Radii:         radii,
-			Tint:          o.Tint,
+			Tint:          tint,
 			U0:            o.U0,
 			U1:            o.U1,
 			U2:            o.U2,

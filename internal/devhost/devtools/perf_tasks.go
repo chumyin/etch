@@ -159,7 +159,7 @@ func renderTaskInfoRow(c *ui.Ctx, st *Store, ti ctl.TaskInfo, active bool) {
 						Chip(c, fmt.Sprintf("×%d", ti.Restarts), ColViolet, ColVioletFill)
 					})
 				}
-				ui.Text(c, keyLine, StyleMonoSmall()).Fg(ColTextStrong).Ellipsis().Shrink(1)
+				ui.Text(c, keyLine, StyleMonoSmall()).Fg(ColTextStrong).Ellipsis()
 			})
 			ownerMeta := timeText
 			if ti.TestID != "" {

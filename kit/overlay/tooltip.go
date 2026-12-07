@@ -88,7 +88,7 @@ func Tooltip(
 		}
 	}
 
-	ui.ScopeWhen(c, true, func(c *ui.Ctx) {
+	ui.Boundary(c, func(c *ui.Ctx) {
 		grp := o.Group
 		if grp == nil {
 			grp = ui.Read(c, TooltipGroup)

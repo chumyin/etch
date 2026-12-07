@@ -308,7 +308,7 @@ func VirtualList(c *ui.Ctx, opts VirtualListOpts) ui.Handle {
 	}
 
 	var root ui.Handle
-	ui.ScopeWhen(c, true, func(c *ui.Ctx) {
+	ui.Boundary(c, func(c *ui.Ctx) {
 		overscan := opts.Overscan
 		if overscan == 0 {
 			overscan = 2

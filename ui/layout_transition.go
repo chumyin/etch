@@ -27,7 +27,7 @@ const (
 // SharedOpts configures a cross-tree shared-element transition attached via
 // Handle.Shared. Zero values use ergonomic defaults.
 type SharedOpts struct {
-	Spring    motion.SpringSpec
+	Spring    SpringSpec
 	Mode      SharedMode
 	Crossfade bool
 	NoPromote bool
@@ -51,7 +51,7 @@ type sharedElementSlot struct {
 // LayoutTransitionOpts configures an automatic layout FLIP transition attached
 // via Handle.LayoutTransition.
 type LayoutTransitionOpts struct {
-	Spring motion.SpringSpec
+	Spring SpringSpec
 	Mode   SharedMode
 }
 

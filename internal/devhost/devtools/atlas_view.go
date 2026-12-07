@@ -76,7 +76,7 @@ func renderAtlasPanel(c *ui.Ctx, st *Store) {
 			TestID: "perf-atlas-panel",
 		})
 	if spotlight {
-		panel = panel.Border(ui.Border{Sides: [4]float32{2, 0, 0, 0}, Color: ColIce})
+		panel = panel.Border(ui.StrokeSides(2, 0, 0, 0, ColIce))
 	}
 	panel.Body(func() {
 		// Fixed equal-width 3-column KPI grid (zero live reflow across 300..960px).
@@ -112,7 +112,7 @@ func renderAtlasPanel(c *ui.Ctx, st *Store) {
 										ui.Row(c).W(ui.Flex(1)).H(ui.Fill).Cross(ui.AlignCenter).Gap(4).Body(func() {
 											ui.Box(c).Size(ui.Px(6), ui.Px(6)).Radius(2).Bg(s.color)
 											ui.Text(c, s.label, StyleMonoSmall()).Fg(ColTextMuted).NoWrap()
-											ui.Text(c, fmtBytes(s.bytes), StyleMonoSmall()).Fg(ColTextStrong).Ellipsis().Shrink(1)
+											ui.Text(c, fmtBytes(s.bytes), StyleMonoSmall()).Fg(ColTextStrong).Ellipsis()
 										})
 									})
 								})
@@ -213,7 +213,7 @@ func renderAtlasTierRow(c *ui.Ctx, k AtlasKindStats) {
 							metaTxt = "Idle (0 pages)"
 							metaCol = ColTextDim
 						}
-						ui.Text(c, metaTxt, StyleMonoSmall()).Fg(metaCol).Ellipsis().Shrink(1)
+						ui.Text(c, metaTxt, StyleMonoSmall()).Fg(metaCol).Ellipsis()
 					})
 
 					ui.Row(c).H(ui.Fill).Gap(6).Align(ui.AlignEnd, ui.AlignCenter).Body(func() {

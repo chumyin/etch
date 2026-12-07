@@ -1,12 +1,11 @@
 package ui
 
 // Built-in cascading environment keys for subtree propagation of Disabled,
-// default text styling/foreground color, and UI density scaling.
+// default text styling, and foreground color.
 var (
 	EnvDisabled  = NewContext(false)
 	EnvTextStyle = NewContext(TextStyle{})
 	EnvFg        = NewContext(Color{})
-	EnvDensity   = NewContext(float32(1))
 )
 
 // WithTextStyle provides default TextStyle fields to descendant Text, TextState,
@@ -47,11 +46,14 @@ func mergeTextStyleOver(base, over TextStyle) TextStyle {
 	if over.Lang != "" {
 		out.Lang = over.Lang
 	}
+	if over.TabSize != 0 {
+		out.TabSize = over.TabSize
+	}
 	return out
 }
 
 func (c *Ctx) isBuiltinEnvKey(keyID uint32) bool {
-	return keyID == EnvDisabled.id || keyID == EnvTextStyle.id || keyID == EnvFg.id || keyID == EnvDensity.id
+	return keyID == EnvDisabled.id || keyID == EnvTextStyle.id || keyID == EnvFg.id
 }
 
 func (c *Ctx) hasEnvDisabled() bool {

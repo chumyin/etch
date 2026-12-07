@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"fmt"
 	"math"
 	"unsafe"
 
@@ -17,6 +18,10 @@ type Handle struct {
 
 var _ = [1]struct{}{}[unsafe.Sizeof(Handle{})-16]
 
+// Valid reports whether h refers to a mounted node handle without allocating
+// or touching the View's lazy NodeKey index.
+func (h Handle) Valid() bool { return h.id != 0 }
+
 func newHandle(c *Ctx, kind nodeKind) Handle {
 	h, _ := newHandleFlag(c, kind)
 	return h
@@ -27,6 +32,9 @@ func newHandleFlag(c *Ctx, kind nodeKind) (Handle, bool) {
 		return Handle{}, false
 	}
 	id, reused := c.v.reconcileChild(c.curParent, 0, kind)
+	if c.v.dev != nil && c.v.dev.bodyCalled != nil {
+		delete(c.v.dev.bodyCalled, id)
+	}
 	if reused {
 		c.v.resetNodePaintOnReuse(id)
 	}
@@ -42,10 +50,10 @@ func Row(c *Ctx) Handle { return newHandle(c, nodeRow) }
 // Col creates a vertical linear layout container.
 func Col(c *Ctx) Handle { return newHandle(c, nodeCol) }
 
-// Wrap creates a flow-wrapping layout container (full wrapping rules arrive in L2.2).
+// Wrap creates a flow-wrapping layout container.
 func Wrap(c *Ctx) Handle { return newHandle(c, nodeWrap) }
 
-// Grid creates a grid layout container (full track sizing arrives in L2.2).
+// Grid creates a 2D track-sizing grid layout container.
 func Grid(c *Ctx) Handle { return newHandle(c, nodeGrid) }
 
 // ZStack creates an overlapping stack container.
@@ -66,11 +74,12 @@ func Spacer(c *Ctx) Handle {
 }
 
 // Text creates a retained text leaf bound via engine.TextBlock.
-// When style is omitted, Text inherits all fields from cascading EnvTextStyle and EnvFg.
+// When styles are omitted, Text inherits all fields from cascading EnvTextStyle and EnvFg.
+// When multiple styles are passed, non-zero fields merge left-to-right.
 func Text(c *Ctx, s string, styles ...TextStyle) Handle {
 	var style TextStyle
-	if len(styles) > 0 {
-		style = styles[0]
+	for _, st := range styles {
+		style = mergeTextStyleOver(style, st)
 	}
 	h, reused := newHandleFlag(c, nodeText)
 	if h.id == 0 {
@@ -140,11 +149,12 @@ func Text(c *Ctx, s string, styles ...TextStyle) Handle {
 
 // TextState creates a retained text leaf directly bound to st so string updates
 // re-shape only this node's TextBlock without rebuilding parent scopes.
-// When style is omitted, TextState inherits all fields from cascading EnvTextStyle and EnvFg.
+// When styles are omitted, TextState inherits all fields from cascading EnvTextStyle and EnvFg.
+// When multiple styles are passed, non-zero fields merge left-to-right.
 func TextState(c *Ctx, st *State[string], styles ...TextStyle) Handle {
 	var style TextStyle
-	if len(styles) > 0 {
-		style = styles[0]
+	for _, ts := range styles {
+		style = mergeTextStyleOver(style, ts)
 	}
 	h := newHandle(c, nodeText)
 	if h.id == 0 {
@@ -453,7 +463,7 @@ func (h Handle) Shrink(weight float32) Handle {
 			return h
 		}
 		if w == 0 {
-			n.sizeKinds &^= sizeFlagShrink1 | sizeFlagHasExtraShrink
+			n.sizeKinds |= sizeFlagShrinkExplicit0
 			if n.coldLayout != 0 && v.coldLayouts[n.coldLayout].extraIdx != 0 {
 				ex := &v.coldLayoutExtras[v.coldLayouts[n.coldLayout].extraIdx]
 				ex.flags &^= extraFlagShrink
@@ -708,6 +718,8 @@ func (h Handle) NoWrap() Handle {
 }
 
 // Ellipsis constrains a text node to a single non-wrapping line truncated with an end ellipsis.
+// In horizontal Row layouts, truncating text automatically defaults to shrink weight 1 unless
+// overridden by an explicit Shrink(...) call.
 func (h Handle) Ellipsis() Handle {
 	if h.id != 0 {
 		v := h.c.v
@@ -715,9 +727,10 @@ func (h Handle) Ellipsis() Handle {
 		if nd.kind == nodeText {
 			ct := v.allocColdText(nd)
 			opts := v.textStyleEntry(ct).opts
-			if !opts.NoWrap || opts.Truncate != TruncateEnd {
+			if !opts.NoWrap || opts.Truncate != TruncateEnd || opts.MaxLines != 1 {
 				opts.NoWrap = true
 				opts.Truncate = TruncateEnd
+				opts.MaxLines = 1
 				v.setColdTextOpts(ct, opts)
 				ct.invalidate()
 				v.markNodeDirty(h.id, nodeDirtyLayout|nodeDirtyCommit)
@@ -817,24 +830,29 @@ func (h Handle) InsetLeft(dp float32) Handle {
 
 // AnchorTo floats this node and positions it relative to the node bound to target,
 // flipping/clamping automatically within viewport bounds unless disabled in opts.
-func (h Handle) AnchorTo(target *Ref, opts AnchorOpts) Handle {
+// When opts is omitted, defaults to AnchorOpts{}.
+func (h Handle) AnchorTo(target *Ref, opts ...AnchorOpts) Handle {
 	if h.id != 0 {
+		var o AnchorOpts
+		if len(opts) > 0 {
+			o = opts[0]
+		}
 		v := h.c.v
 		n := &v.nodes[h.id]
 		n.flags |= nodeFlagFloat
 		cl := v.allocColdLayout(n)
 		anc := v.allocColdAnchor(cl)
 		anc.node = h.id
-		anc.side = opts.Side
-		anc.align = opts.Align
-		anc.offset = opts.Offset
-		anc.crossOffset = opts.CrossOffset
-		anc.margin = opts.Margin
+		anc.side = o.Side
+		anc.align = o.Align
+		anc.offset = o.Offset
+		anc.crossOffset = o.CrossOffset
+		anc.margin = o.Margin
 		anc.flags = 0
-		if opts.NoFlip {
+		if o.NoFlip {
 			anc.flags |= anchorFlagNoFlip
 		}
-		if opts.NoClamp {
+		if o.NoClamp {
 			anc.flags |= anchorFlagNoClamp
 		}
 		v.setColdAnchorRef(cl.anchorIdx, target)
@@ -915,12 +933,27 @@ func (h Handle) Sticky(opts StickyOpts) Handle {
 }
 
 // Body executes fn synchronously with this node as parent (zero heap AST),
-// reconciling any removed trailing children when fn returns.
+// reconciling any removed trailing children when fn returns. Invoking Body more
+// than once on the same Handle in one build pass detaches earlier children and
+// emits a duplicate_body warning in dev/uitest builds.
 func (h Handle) Body(fn func()) Handle {
 	if h.id == 0 || h.c == nil || h.c.v == nil || fn == nil {
 		return h
 	}
 	v := h.c.v
+	if v.dev != nil {
+		if v.dev.bodyCalled == nil {
+			v.dev.bodyCalled = make(map[NodeID]uint64, 32)
+		}
+		if v.dev.bodyCalled[h.id] == v.frameSeq {
+			v.emitDevWarning("duplicate_body", "warning",
+				fmt.Sprintf("body:id=%d:seq=%d", h.id, v.frameSeq),
+				fmt.Sprintf("Handle.Body called more than once on node #%d in the same build pass; earlier children were detached", h.id),
+				"avoid calling Body again on a container whose children were already mounted (e.g. kit Parts like SliderParts.Root)",
+				h.id, h.c.curScope, captureCallerLoc(2))
+		}
+		v.dev.bodyCalled[h.id] = v.frameSeq
+	}
 	v.pushParent(h.c, h.id)
 	fn()
 	v.popParent(h.c)

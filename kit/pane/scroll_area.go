@@ -196,7 +196,7 @@ func ScrollArea(
 			return
 		}
 
-		ui.ScopeWhen(c, true, func(c *ui.Ctx) {
+		ui.Boundary(c, func(c *ui.Ctx) {
 			_ = st.layoutTick.Get(c)
 			if o.RenderHBar != nil && axes&ui.ScrollHorizontal != 0 {
 				_ = st.hOffset.Get(c)
@@ -509,7 +509,7 @@ func ScrollArea(
 						Orientation: ScrollHorizontal,
 						Track:       hTrack,
 						Thumb:       hThumb,
-						Progress:    ui.Float{}.Add(c, progXVal),
+						Progress:    ui.ConstFloat(progXVal),
 						ThumbSize:   hThumbSize,
 						ThumbOffset: hThumbOffset,
 						MaxOffset:   maxX,

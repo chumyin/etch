@@ -266,7 +266,7 @@ func (v *View) resolveMergedAccessRefs(refs, extra []*Ref, dst []uint64) []uint6
 	out := dst[:0]
 	appendResolved := func(src []*Ref) {
 		for _, r := range src {
-			if r == nil || r.v != v {
+			if r == nil || r.v.Load() != v {
 				continue
 			}
 			nid := r.nodeID()

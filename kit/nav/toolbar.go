@@ -9,7 +9,7 @@ import (
 // ToolbarOpts configures a headless Toolbar container.
 type ToolbarOpts struct {
 	Orientation focus.Orientation
-	Loop        *bool
+	NoLoop      bool
 	RTL         bool
 	Label       string
 	TestID      string
@@ -55,7 +55,7 @@ func (tb *ToolbarScope) Item(c *ui.Ctx, h ui.Handle, disabled ...bool) ui.Handle
 	if dis {
 		h = h.Disabled(true)
 	} else {
-		h = h.Focusable()
+		h = h.Focusable().Disabled(false)
 	}
 
 	tb.st.entries = append(tb.st.entries, toolbarEntry{h: h, disabled: dis})
@@ -108,10 +108,7 @@ func Toolbar(c *ui.Ctx, opts ToolbarOpts, body func(tb *ToolbarScope)) ui.Handle
 	})
 
 	return root.Body(func() {
-		loop := true
-		if opts.Loop != nil {
-			loop = *opts.Loop
-		}
+		loop := !opts.NoLoop
 		rovingOpts := focus.RovingOpts{
 			Orientation: opts.Orientation,
 			Loop:        loop,

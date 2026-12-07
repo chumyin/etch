@@ -17,8 +17,11 @@ type ContextKey[T any] struct {
 // NewContext allocates a unique typed ContextKey with default fallback value.
 func NewContext[T any](fallback T) ContextKey[T] {
 	var eq func(a, b any) bool
-	if reflect.TypeFor[T]().Comparable() {
+	t := reflect.TypeFor[T]()
+	if isStrictlyComparable(t) {
 		eq = comparableContextEqual
+	} else if t != nil && t.Comparable() {
+		eq = safeDynamicContextEqual
 	}
 	return ContextKey[T]{
 		id:       nextContextID.Add(1),
@@ -27,7 +30,42 @@ func NewContext[T any](fallback T) ContextKey[T] {
 	}
 }
 
+func isStrictlyComparable(t reflect.Type) bool {
+	if t == nil || !t.Comparable() {
+		return false
+	}
+	switch t.Kind() {
+	case reflect.Interface:
+		return false
+	case reflect.Array:
+		return isStrictlyComparable(t.Elem())
+	case reflect.Struct:
+		for i := 0; i < t.NumField(); i++ {
+			if !isStrictlyComparable(t.Field(i).Type) {
+				return false
+			}
+		}
+		return true
+	default:
+		return true
+	}
+}
+
 func comparableContextEqual(a, b any) bool {
+	return a == b
+}
+
+func safeDynamicContextEqual(a, b any) bool {
+	if a == nil && b == nil {
+		return true
+	}
+	if a == nil || b == nil {
+		return false
+	}
+	ta := reflect.TypeOf(a)
+	if ta != reflect.TypeOf(b) || !isStrictlyComparable(ta) {
+		return false
+	}
 	return a == b
 }
 

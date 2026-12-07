@@ -45,7 +45,7 @@ func Checkbox(
 		o = opts[0]
 	}
 	var root ui.Handle
-	ui.ScopeWhen(c, true, func(c *ui.Ctx) {
+	ui.Boundary(c, func(c *ui.Ctx) {
 		localState := ui.Use(c, func() *ui.State[CheckState] { return ui.NewState(CheckUnchecked) })
 		st := state
 		if st == nil {
@@ -178,7 +178,7 @@ func Toggle(
 		role = input.RoleCheckBox
 	}
 	var root ui.Handle
-	ui.ScopeWhen(c, true, func(c *ui.Ctx) {
+	ui.Boundary(c, func(c *ui.Ctx) {
 		localChecked := ui.Use(c, func() *ui.State[bool] { return ui.NewState(false) })
 		st := checked
 		if st == nil {
@@ -407,7 +407,7 @@ func CheckboxGroup[T comparable](
 				idx := i
 				v := itemVal
 				ui.Key(c, idx, func() {
-					ui.ScopeWhen(c, true, func(c *ui.Ctx) {
+					ui.Boundary(c, func(c *ui.Ctx) {
 						if sel != nil {
 							_ = sel.Version(c)
 						}

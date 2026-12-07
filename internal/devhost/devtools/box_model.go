@@ -471,8 +471,7 @@ func renderPropKV(c *ui.Ctx, key, val string, valCol ui.Color) {
 				ui.TextSpan{Text: key + ": ", Color: ColAttr},
 				ui.TextSpan{Text: val + ";", Color: valCol},
 			).
-				TextStyle(StyleMonoSmall()).Ellipsis().
-				Shrink(1)
+				TextStyle(StyleMonoSmall()).Ellipsis()
 		})
 }
 
@@ -513,7 +512,7 @@ func renderInlineScrubToken(
 		AllowScrub:       true,
 		ScrubSensitivity: 3,
 		Style:            StyleMonoSmall(),
-		TextColor:        &accent,
+		TextColor:        accent,
 		Label:            label,
 		TestID:           testID,
 		OnChange: func(v float64) {

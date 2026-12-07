@@ -172,7 +172,7 @@ func renderJankRow(c *ui.Ctx, st *Store, subView *ui.State[perfSubView], snap pe
 							ui.TextSpan{Text: fmt.Sprintf("Seq #%d ", key), Color: ColTextStrong},
 							ui.TextSpan{Text: fmt.Sprintf("%.2fms ", totalMS), Color: ColCoral},
 							ui.TextSpan{Text: fmt.Sprintf("· Peak %s (%.1fms) · %dp/%db", topName, float64(topNS)/1e6, entry.PrimCount, entry.BatchCount), Color: ColTextMuted},
-						).TextStyle(StyleMonoSmall()).Ellipsis().Shrink(1)
+						).TextStyle(StyleMonoSmall()).Ellipsis()
 					})
 
 					if entry.CaptureID != 0 {
@@ -324,7 +324,7 @@ func renderJankWaterfallDetailCard(c *ui.Ctx, st *Store, subView *ui.State[perfS
 						ui.TextSpan{Text: fmt.Sprintf("WATERFALL · Seq #%d ", entry.Seq), Color: ColIce},
 						ui.TextSpan{Text: fmt.Sprintf("%.2fms ", totalMS), Color: ColCoral},
 						ui.TextSpan{Text: fmt.Sprintf("(+%.2fms > %.1fms)", overMS, thr), Color: ColTextMuted},
-					).TextStyle(StyleMonoSmall()).Ellipsis().Shrink(1)
+					).TextStyle(StyleMonoSmall()).Ellipsis()
 
 					DevIconButton(c, icon.Close, BtnQuiet, DevButtonOpts{
 						Compact:   true,

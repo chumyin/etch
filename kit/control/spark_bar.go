@@ -80,7 +80,7 @@ func StackedBarChart(
 		o = opts[0]
 	}
 
-	ui.ScopeWhen(c, true, func(c *ui.Ctx) {
+	ui.Boundary(c, func(c *ui.Ctx) {
 		mem := ui.Use(c, func() *stackedBarMem {
 			return &stackedBarMem{
 				hoveredIdx:      -1,

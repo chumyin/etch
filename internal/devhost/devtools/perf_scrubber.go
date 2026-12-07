@@ -264,7 +264,7 @@ func renderScrubberSlider(c *ui.Ctx, cfg scrubberSliderCfg) {
 			ui.RichText(c,
 				ui.TextSpan{Text: cfg.title + " ", Color: ColTextMuted},
 				ui.TextSpan{Text: readout, Color: cfg.accent},
-			).TextStyle(StyleMonoSmall()).Ellipsis().Shrink(1)
+			).TextStyle(StyleMonoSmall()).Ellipsis()
 
 			ui.Row(c).H(ui.Hug).Gap(4).Align(ui.AlignEnd, ui.AlignCenter).Body(func() {
 				if upper >= 10 {
@@ -401,9 +401,7 @@ func renderScrubberBatchList(c *ui.Ctx, st *Store, batches []ctl.BatchSummary, s
 
 			const rowH = float32(24)
 			listH := min(float32(len(batches))*rowH, 120)
-			listScroll := ui.Use(c, func() *ui.ScrollState {
-				return ui.NewScrollState()
-			})
+			listScroll := ui.UseScrollState(c)
 
 			if len(batches) <= 48 {
 				ui.Key(c, "small-list", func() {
@@ -489,7 +487,7 @@ func renderBatchRow(c *ui.Ctx, st *Store, h ui.Handle, idx int, b ctl.BatchSumma
 		HoverBg(ColHover).
 		PressBg(ColActive).
 		LookTransition().
-		Border(ui.Border{Sides: [4]float32{0, 0, 1, 0}, Color: ColHairline}).
+		Border(ui.StrokeSides(0, 0, 1, 0, ColHairline)).
 		PadTRBL(0, 8, 0, 0).
 		Gap(6).
 		Cross(ui.AlignCenter).
@@ -514,7 +512,7 @@ func renderBatchRow(c *ui.Ctx, st *Store, h ui.Handle, idx int, b ctl.BatchSumma
 				ui.TextSpan{Text: fmt.Sprintf("#%d ", b.Index), Color: ColIce},
 				ui.TextSpan{Text: b.Kind + " ", Color: KindColor(b.Kind)},
 				ui.TextSpan{Text: fmt.Sprintf("%d..%d (%dp)", pStart, pEnd, b.PrimCount), Color: ColText},
-			).TextStyle(StyleMonoSmall()).Ellipsis().Shrink(1)
+			).TextStyle(StyleMonoSmall()).Ellipsis()
 
 			ui.Row(c).H(ui.Hug).Gap(4).Align(ui.AlignEnd, ui.AlignCenter).Body(func() {
 				if shortBrk := shortBreakLabel(b.BreakReason); shortBrk != "" {

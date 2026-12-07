@@ -12,7 +12,7 @@ import (
 // spring-animated selection indicator.
 type SegmentedOpts[T any] struct {
 	Orientation  focus.Orientation
-	Loop         *bool
+	NoLoop       bool
 	RTL          bool
 	Disabled     bool
 	ItemDisabled func(T) bool
@@ -140,10 +140,7 @@ func Segmented[T comparable](
 	}
 	dipSpring := spring.ForDIP()
 
-	loop := true
-	if o.Loop != nil {
-		loop = *o.Loop
-	}
+	loop := !o.NoLoop
 	rovingOpts := focus.RovingOpts{
 		Orientation: o.Orientation,
 		Loop:        loop,
@@ -151,7 +148,7 @@ func Segmented[T comparable](
 	}
 
 	var root ui.Handle
-	ui.ScopeWhen(c, true, func(c *ui.Ctx) {
+	ui.Boundary(c, func(c *ui.Ctx) {
 		ctrl := ui.Use(c, func() *segmentedCtrl[T] {
 			var initVal T
 			if len(items) > 0 {

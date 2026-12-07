@@ -22,7 +22,7 @@ func TestFormFieldFocusForwardDescribedByErrorAndLiveAlert(t *testing.T) {
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		ui.Col(c).Size(ui.Fill, ui.Fill).PadAll(12).Body(func() {
 			control.FormField(c, func(c *ui.Ctx, p control.FormFieldParts) {
-				p.Label.TestID("ff-label").Size(ui.Hug, ui.Px(20)).Body(func() {
+				p.Label().TestID("ff-label").Size(ui.Hug, ui.Px(20)).Body(func() {
 					ui.Text(c, "Email address", text.Style{Size: 13})
 				})
 				inpRef = ui.UseRef(c)
@@ -30,13 +30,13 @@ func TestFormFieldFocusForwardDescribedByErrorAndLiveAlert(t *testing.T) {
 					Label:  "Email address",
 					TestID: "ff-input",
 				})).Ref(inpRef).Size(ui.Px(220), ui.Px(28))
-				if p.DescRef != nil {
-					p.Description.TestID("ff-desc").Body(func() {
+				if p.HasDescription {
+					p.Description().TestID("ff-desc").Body(func() {
 						ui.Text(c, "We never share your email.", text.Style{Size: 11})
 					})
 				}
-				if p.ErrorRef != nil {
-					p.Error.TestID("ff-err").Body(func() {
+				if p.HasError {
+					p.Error().TestID("ff-err").Body(func() {
 						ui.Text(c, errMsg.Get(c), text.Style{Size: 11})
 					})
 				}
@@ -55,10 +55,14 @@ func TestFormFieldFocusForwardDescribedByErrorAndLiveAlert(t *testing.T) {
 	tv.SetAccessibility(true)
 	tv.StepFrame(0)
 
-	// Clicking label forwards keyboard focus to the bound input!
+	// Verify caller-defined vertical layout order: Label -> Control -> Description.
 	lbl := tv.MustFindByTestID(t, "ff-label")
 	inp := tv.MustFindByTestID(t, "ff-input")
 	desc := tv.MustFindByTestID(t, "ff-desc")
+	if !(lbl.Bounds.Y < inp.Bounds.Y && inp.Bounds.Y < desc.Bounds.Y) {
+		t.Fatalf("expected vertical order Label(%.1f) < Input(%.1f) < Description(%.1f)",
+			lbl.Bounds.Y, inp.Bounds.Y, desc.Bounds.Y)
+	}
 	tv.Click(lbl)
 	tv.StepFrame(16 * time.Millisecond)
 	if !inpRef.IsFocused() {
@@ -86,6 +90,9 @@ func TestFormFieldFocusForwardDescribedByErrorAndLiveAlert(t *testing.T) {
 	tv.StepFrame(16 * time.Millisecond)
 
 	errNode := tv.MustFindByTestID(t, "ff-err")
+	if !(desc.Bounds.Y < errNode.Bounds.Y) {
+		t.Fatalf("expected Description(%.1f) < Error(%.1f)", desc.Bounds.Y, errNode.Bounds.Y)
+	}
 	tree = tv.AccessTree()
 	inpAX = nil
 	for i := range tree.Nodes {

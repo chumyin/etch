@@ -153,9 +153,7 @@ func renderPerfXRayTab(c *ui.Ctx, st *Store) {
 			lastStoreSub: string(initSub),
 		}
 	})
-	perfScroll := ui.Use(c, func() *ui.ScrollState {
-		return ui.NewScrollState()
-	})
+	perfScroll := ui.UseScrollState(c)
 
 	ui.Col(c).Fill().Bg(ColWell).
 		Access(ui.Access{
@@ -261,7 +259,7 @@ func renderPerfXRayTab(c *ui.Ctx, st *Store) {
 								PadXY(8, 3).
 								Body(func() {
 									ui.Text(c, snap.lastErr, StyleMonoSmall()).
-										Fg(ColCoral).Ellipsis().Shrink(1)
+										Fg(ColCoral).Ellipsis()
 								})
 							HairlineH(c)
 						})
@@ -320,7 +318,7 @@ func renderPerfSubTabBar(c *ui.Ctx, st *Store, subView *ui.State[perfSubView], v
 						if ts.Selected {
 							fg = ColTextStrong
 							pad.Bottom = 0
-							border = ui.Border{Sides: [4]float32{0, 0, 2, 0}, Color: ColIce}
+							border = ui.StrokeSides(0, 0, 2, 0, ColIce)
 						}
 						lbl := perfSubViewLabel(item)
 						if compact {

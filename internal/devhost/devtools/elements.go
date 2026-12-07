@@ -154,8 +154,8 @@ func renderElementsLeftPane(c *ui.Ctx, st *Store) {
 					Purpose:          input.TextPurposeSearch,
 					Placeholder:      "Filter...",
 					Style:            StyleMonoSmall(),
-					TextColor:        &ColText,
-					PlaceholderColor: &ColTextDim,
+					TextColor:        ColText,
+					PlaceholderColor: ColTextDim,
 					Label:            "Filter elements",
 					TestID:           "devtools-tree-filter",
 				}).
@@ -306,9 +306,7 @@ func renderElementsLeftPane(c *ui.Ctx, st *Store) {
 				})
 			} else {
 				ui.Key(c, "tree-list", func() {
-					treeScroll := ui.Use(c, func() *ui.ScrollState {
-						return ui.NewScrollState()
-					})
+					treeScroll := ui.UseScrollState(c)
 
 					if selectedID != 0 && selectedID != mem.lastScrollID {
 						mem.lastScrollID = selectedID
@@ -397,7 +395,7 @@ func renderElementsLeftPane(c *ui.Ctx, st *Store) {
 										Align(ui.AlignSpaceBetween, ui.AlignCenter).
 										Bg(rowBg)
 									if isSpot {
-										rh = rh.Border(ui.Border{Sides: [4]float32{0, 0, 0, 2.5}, Color: ColIce})
+										rh = rh.Border(ui.StrokeSides(0, 0, 0, 2.5, ColIce))
 									} else if !isSel {
 										rh = rh.HoverBg(ColHover).LookTransition()
 									}
@@ -591,8 +589,7 @@ func renderTreeRowLeft(c *ui.Ctx, nd ui.DevNodeInfo, row flatElemRow, mem *treeE
 			n++
 
 			ui.RichText(c, spans[:n]...).
-				TextStyle(StyleMonoSmall()).Ellipsis().
-				Shrink(1)
+				TextStyle(StyleMonoSmall()).Ellipsis()
 		})
 }
 
@@ -704,9 +701,7 @@ func renderTreeBreadcrumbBar(c *ui.Ctx, st *Store, chain []ui.DevNodeInfo) {
 	if len(chain) > 5 {
 		chain = chain[len(chain)-5:]
 	}
-	crumbScroll := ui.Use(c, func() *ui.ScrollState {
-		return ui.NewScrollState()
-	})
+	crumbScroll := ui.UseScrollState(c)
 	HairlineH(c)
 	ui.Row(c).
 		W(ui.Fill).

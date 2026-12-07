@@ -88,6 +88,7 @@ type springSlot struct {
 	start    float64
 	target   float64
 	onSettle func()
+	observer func()
 }
 
 // AddSpring allocates a spring initialized at initial with target and returns its TrackID.
@@ -206,6 +207,11 @@ func (m *Manager) SetSpringTarget(id TrackID, target float32, spec *SpringSpec, 
 		if s.onSettle != nil {
 			fn := s.onSettle
 			s.onSettle = nil
+			m.pending = append(m.pending, settleTask{track: id, fn: fn})
+		}
+		if s.observer != nil {
+			fn := s.observer
+			s.observer = nil
 			m.pending = append(m.pending, settleTask{fn: fn})
 		}
 	}
@@ -246,6 +252,11 @@ func (m *Manager) SetSpringVelocity(id TrackID, velocity float32) bool {
 		if s.onSettle != nil {
 			fn := s.onSettle
 			s.onSettle = nil
+			m.pending = append(m.pending, settleTask{track: id, fn: fn})
+		}
+		if s.observer != nil {
+			fn := s.observer
+			s.observer = nil
 			m.pending = append(m.pending, settleTask{fn: fn})
 		}
 	}
@@ -265,7 +276,7 @@ func (m *Manager) SetSpringValue(id TrackID, value float32) bool {
 		m.activeCount--
 	}
 	v := sanitizeFloat64(float64(value))
-	s.value, s.start, s.target, s.velocity, s.active, s.onSettle = v, v, v, 0, false, nil
+	s.value, s.start, s.target, s.velocity, s.active, s.onSettle, s.observer = v, v, v, 0, false, nil, nil
 	m.mutateSeq++
 	m.snapSeq++
 	return true

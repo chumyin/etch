@@ -27,7 +27,7 @@ const (
 type TabsOpts[T any] struct {
 	Orientation  focus.Orientation
 	Activation   TabActivationMode
-	Loop         *bool
+	NoLoop       bool
 	RTL          bool
 	Disabled     bool
 	ItemDisabled func(T) bool
@@ -58,7 +58,6 @@ type tabsController[T comparable] struct {
 	focusedIdx    *ui.State[int]
 	fallbackState *ui.State[T]
 	tabHandles    []ui.Handle
-	panelControls [][]*ui.Ref
 	prevActive    T
 	hasPrevActive bool
 	items         []T
@@ -147,11 +146,8 @@ func Tabs[T comparable](
 		o = opts[0]
 	}
 
-	ui.ScopeWhen(c, true, func(c *ui.Ctx) {
-		loop := true
-		if o.Loop != nil {
-			loop = *o.Loop
-		}
+	ui.Boundary(c, func(c *ui.Ctx) {
+		loop := !o.NoLoop
 		rovingOpts := focus.RovingOpts{
 			Orientation: o.Orientation,
 			Loop:        loop,
@@ -201,18 +197,6 @@ func Tabs[T comparable](
 		} else {
 			ctrl.tabHandles = ctrl.tabHandles[:len(items)]
 			clear(ctrl.tabHandles)
-		}
-		if cap(ctrl.panelControls) < len(items) {
-			grown := make([][]*ui.Ref, len(items))
-			copy(grown, ctrl.panelControls)
-			ctrl.panelControls = grown
-		} else {
-			ctrl.panelControls = ctrl.panelControls[:len(items)]
-		}
-		for i := range items {
-			if len(ctrl.panelControls[i]) == 0 {
-				ctrl.panelControls[i] = make([]*ui.Ref, 1)
-			}
 		}
 
 		api := TabsAPI[T]{
@@ -360,7 +344,6 @@ func (a TabsAPI[T]) TabList(
 							Actions:  input.ActionPress,
 							PosInSet: idx + 1,
 							SetSize:  count,
-							Controls: ctrl.panelControls[idx],
 							OnAction: func(kind input.AccessActionKind, _ input.SurfaceEvent) bool {
 								if !dis && kind == input.AccessPress {
 									roving.FocusItem(idx)
@@ -435,7 +418,7 @@ func (a TabsAPI[T]) Panel(c *ui.Ctx, item T, body func(c *ui.Ctx, h ui.Handle, s
 
 	if a.opts.KeepMounted {
 		ui.Key(c, idx, func() {
-			ui.ScopeWhen(c, true, func(c *ui.Ctx) {
+			ui.Boundary(c, func(c *ui.Ctx) {
 				panelRef := ui.UseRef(c)
 				p := ui.Col(c).
 					Access(ui.Access{
@@ -444,19 +427,17 @@ func (a TabsAPI[T]) Panel(c *ui.Ctx, item T, body func(c *ui.Ctx, h ui.Handle, s
 					})
 				if isSelected {
 					p = p.Ref(panelRef)
-					ctrl.panelControls[idx][0] = panelRef
 					if idx < len(ctrl.tabHandles) {
 						ctrl.tabHandles[idx].AddControls(panelRef)
 					}
 				} else {
-					ctrl.panelControls[idx][0] = nil
 					p = p.Collapsed()
 				}
 				p.Body(func() {
 					if body != nil {
 						var prog ui.Float
 						if isSelected {
-							prog = ui.Float{}.Add(c, 1)
+							prog = ui.ConstFloat(1)
 						}
 						body(c, p, ui.PresenceState{
 							Phase:    ui.PresencePresent,
@@ -470,9 +451,6 @@ func (a TabsAPI[T]) Panel(c *ui.Ctx, item T, body func(c *ui.Ctx, h ui.Handle, s
 		return
 	}
 
-	if !isSelected {
-		ctrl.panelControls[idx][0] = nil
-	}
 	ui.Key(c, idx, func() {
 		ui.Presence(c, isSelected, a.opts.Transition, func(c *ui.Ctx, st ui.PresenceState) {
 			panelRef := ui.UseRef(c)
@@ -483,12 +461,9 @@ func (a TabsAPI[T]) Panel(c *ui.Ctx, item T, body func(c *ui.Ctx, h ui.Handle, s
 				})
 			if isSelected {
 				p = p.Ref(panelRef)
-				ctrl.panelControls[idx][0] = panelRef
 				if idx < len(ctrl.tabHandles) {
 					ctrl.tabHandles[idx].AddControls(panelRef)
 				}
-			} else {
-				ctrl.panelControls[idx][0] = nil
 			}
 			p.Body(func() {
 				if body != nil {

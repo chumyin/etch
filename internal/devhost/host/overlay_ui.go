@@ -529,6 +529,6 @@ func (o *Overlay) renderScrubCanvasBanner(c *ui.Ctx, snap overlayRenderSnap) {
 		Body(func() {
 			ui.Box(c).Size(ui.Px(7), ui.Px(7)).Radius(3.5).Bg(devtools.ColAmber)
 			ui.Text(c, "FROZEN SCRUB · Click or Esc to Exit", devtools.StyleMonoSmall()).
-				Fg(devtools.ColAmber).Ellipsis().Shrink(1)
+				Fg(devtools.ColAmber).Ellipsis()
 		})
 }

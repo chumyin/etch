@@ -2,6 +2,7 @@ package ui
 
 import (
 	"fmt"
+	"sync/atomic"
 
 	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/sys/input"
@@ -9,13 +10,20 @@ import (
 
 // Ref is an opaque, scope-safe handle bound to a single retained UI node via
 // Handle.Ref. Unlike string or integer NodeKeys, Refs cannot collide across
-// siblings or cards, require zero map lookups for Focus/AnchorTo/ScrollIntoView,
+// siblings or cards, require zero map lookups for Focus/AnchorTo/ScrollIntoView/RequestDraw,
 // and become invalid deterministically when the target node unmounts.
 type Ref struct {
-	v           *View
-	id          NodeID
-	gen         uint32
+	v           atomic.Pointer[View]
+	bound       atomic.Uint64 // (uint64(gen) << 32) | uint64(id)
 	lastBindSeq uint64
+}
+
+func packRefBound(id NodeID, gen uint32) uint64 {
+	return (uint64(gen) << 32) | uint64(id)
+}
+
+func unpackRefBound(b uint64) (NodeID, uint32) {
+	return NodeID(uint32(b)), uint32(b >> 32)
 }
 
 // NewRef allocates an unbound Ref. Prefer UseRef(c) inside View builders so the
@@ -27,24 +35,31 @@ func NewRef() *Ref {
 // UseRef pins a Ref to the active build position via Use.
 func UseRef(c *Ctx) *Ref {
 	r := Use(c, NewRef)
-	if r != nil && r.v == nil && c != nil {
-		r.v = c.v
+	if r != nil && r.v.Load() == nil && c != nil && c.v != nil {
+		r.v.Store(c.v)
 	}
 	return r
 }
 
 func (r *Ref) nodeID() NodeID {
-	if r == nil || r.v == nil || r.v.detached.Load() || r.id == 0 {
+	if r == nil {
 		return 0
 	}
-	v := r.v
-	if int(r.id) >= len(v.nodes) || !v.nodes[r.id].isAlive() {
+	v := r.v.Load()
+	if v == nil || v.detached.Load() {
 		return 0
 	}
-	if int(r.id) >= len(v.nodeGen) || v.nodeGen[r.id] != r.gen {
+	id, gen := unpackRefBound(r.bound.Load())
+	if id == 0 {
 		return 0
 	}
-	return r.id
+	if int(id) >= len(v.nodes) || !v.nodes[id].isAlive() {
+		return 0
+	}
+	if int(id) >= len(v.nodeGen) || v.nodeGen[id] != gen {
+		return 0
+	}
+	return id
 }
 
 // Ref binds this node handle to r for imperative focus, anchoring, scrolling,
@@ -55,18 +70,20 @@ func (h Handle) Ref(r *Ref) Handle {
 		return h
 	}
 	v := h.c.v
-	if r.v == v && r.lastBindSeq == v.frameSeq && r.id != h.id && v.dev != nil {
+	prevID, _ := unpackRefBound(r.bound.Load())
+	if r.v.Load() == v && r.lastBindSeq == v.frameSeq && prevID != h.id && v.dev != nil {
 		v.emitDevWarning("duplicate_ref", "warning",
 			fmt.Sprintf("ref=%p:p=%d:id=%d", r, h.c.curParent, h.id),
-			fmt.Sprintf("ui.Ref bound to multiple nodes in the same build pass (#%d and #%d)", r.id, h.id),
+			fmt.Sprintf("ui.Ref bound to multiple nodes in the same build pass (#%d and #%d)", prevID, h.id),
 			"use a distinct ui.UseRef(c) / ui.NewRef() per target node",
 			h.id, h.c.curScope, captureCallerLoc(2))
 	}
-	r.v = v
-	r.id = h.id
+	r.v.Store(v)
+	var gen uint32
 	if int(h.id) < len(v.nodeGen) {
-		r.gen = v.nodeGen[h.id]
+		gen = v.nodeGen[h.id]
 	}
+	r.bound.Store(packRefBound(h.id, gen))
 	r.lastBindSeq = v.frameSeq
 	return h
 }
@@ -77,18 +94,22 @@ func (r *Ref) Key() NodeKey {
 	if id == 0 {
 		return 0
 	}
-	r.v.ensureNodeKeyIndexed(id)
-	return r.v.nodes[id].key
+	v := r.v.Load()
+	v.ensureNodeKeyIndexed(id)
+	return v.nodes[id].key
 }
 
 // Focus moves keyboard focus to the node bound to r. Calling Focus during build
 // queues a same-frame post-layout focus transition even if h.Ref(r) runs later
 // in the same pass.
 func (r *Ref) Focus(opts ...FocusOpts) {
-	if r == nil || r.v == nil || r.v.detached.Load() {
+	if r == nil {
 		return
 	}
-	v := r.v
+	v := r.v.Load()
+	if v == nil || v.detached.Load() {
+		return
+	}
 	var o FocusOpts
 	if len(opts) > 0 {
 		o = opts[0]
@@ -113,65 +134,94 @@ func (r *Ref) Blur() {
 	if id == 0 {
 		return
 	}
-	if r.v.focusedNode == id {
-		r.v.Blur()
+	v := r.v.Load()
+	if v.focusedNode == id {
+		v.Blur()
 	}
 }
 
 // IsFocused reports whether the node bound to r currently holds keyboard focus.
 func (r *Ref) IsFocused() bool {
 	id := r.nodeID()
-	return id != 0 && r.v.focusedNode == id && r.v.isNodeFocusable(id)
+	if id == 0 {
+		return false
+	}
+	v := r.v.Load()
+	return v.focusedNode == id && v.isNodeFocusable(id)
 }
 
 // IsFocusVisible reports whether the node bound to r should display keyboard focus rings.
 func (r *Ref) IsFocusVisible() bool {
-	return r.IsFocused() && r.v.focusVisible
+	if !r.IsFocused() {
+		return false
+	}
+	return r.v.Load().focusVisible
 }
 
 // FocusWithin reports whether the currently focused node is r's node or a descendant.
 func (r *Ref) FocusWithin() bool {
 	id := r.nodeID()
-	if id == 0 || r.v.focusedNode == 0 || !r.v.isNodeFocusable(r.v.focusedNode) {
+	if id == 0 {
 		return false
 	}
-	return r.v.isDescendantOrEqual(r.v.focusedNode, id)
+	v := r.v.Load()
+	if v.focusedNode == 0 || !v.isNodeFocusable(v.focusedNode) {
+		return false
+	}
+	return v.isDescendantOrEqual(v.focusedNode, id)
 }
 
 // ScrollIntoView reveals the node bound to r through ancestor Scroll containers.
-func (r *Ref) ScrollIntoView(opts ScrollIntoOpts) {
-	if r == nil || r.v == nil || r.v.detached.Load() {
+// When opts is omitted, defaults to ScrollIntoOpts{}.
+func (r *Ref) ScrollIntoView(opts ...ScrollIntoOpts) {
+	if r == nil {
 		return
 	}
-	v := r.v
+	v := r.v.Load()
+	if v == nil || v.detached.Load() {
+		return
+	}
+	var o ScrollIntoOpts
+	if len(opts) > 0 {
+		o = opts[0]
+	}
 	if len(v.ctx.buildFrames) > 0 {
-		v.pendingScrolls = append(v.pendingScrolls, pendingScrollIntoReq{ref: r, opts: opts})
+		v.pendingScrolls = append(v.pendingScrolls, pendingScrollIntoReq{ref: r, opts: o})
 		if v.surf != nil {
 			v.surf.MarkDirty(input.DirtyLayout)
 		}
 		return
 	}
 	if id := r.nodeID(); id != 0 {
-		v.execScrollIntoViewID(id, opts)
+		v.execScrollIntoViewID(id, o)
 	}
 }
 
 // RequestDraw schedules a zero-rebuild commit of the node's Draw/DrawOver hook.
+// Safe to call both during a frame pass and from background goroutines without
+// touching the UI tree or key index.
 func (r *Ref) RequestDraw() {
-	if r == nil || r.v == nil || r.v.detached.Load() {
+	if r == nil {
 		return
 	}
-	if k := r.Key(); k != 0 {
-		r.v.RequestDraw(k)
+	v := r.v.Load()
+	if v == nil || v.detached.Load() {
+		return
 	}
+	id, gen := unpackRefBound(r.bound.Load())
+	if id == 0 {
+		return
+	}
+	v.requestDrawRef(id, gen)
 }
 
-// Bounds returns the resolved bounds and visible rect of the bound node in surface DIPs.
+// Bounds returns the resolved bounds of the bound node in surface DIPs,
+// along with whether the ref is currently mounted.
 func (r *Ref) Bounds() (geom.RectF, bool) {
 	id := r.nodeID()
 	if id == 0 {
 		return geom.RectF{}, false
 	}
-	b, _ := r.v.nodeBoundsAndVisible(id)
+	b, _ := r.v.Load().nodeBoundsAndVisible(id)
 	return b, true
 }

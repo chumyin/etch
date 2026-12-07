@@ -48,13 +48,37 @@ type MenuRenderItemState struct {
 	Count       int
 }
 
+// MenuCloseMode controls whether activating a menu item dismisses the menu.
+type MenuCloseMode uint8
+
+const (
+	// MenuCloseDefault closes on MenuAction items and stays open on checkboxes/radios.
+	MenuCloseDefault MenuCloseMode = iota
+	// MenuCloseAlways closes on every selectable item (including checkboxes/radios).
+	MenuCloseAlways
+	// MenuCloseNever keeps the menu open after item activation.
+	MenuCloseNever
+)
+
+// CtrlClickMode controls whether Ctrl+primary-click opens a ContextMenu.
+type CtrlClickMode uint8
+
+const (
+	// CtrlClickAuto enables Ctrl+click on macOS (darwin) and disables it elsewhere.
+	CtrlClickAuto CtrlClickMode = iota
+	// CtrlClickEnable always allows Ctrl+click to open the ContextMenu.
+	CtrlClickEnable
+	// CtrlClickDisable disables Ctrl+click everywhere.
+	CtrlClickDisable
+)
+
 // MenuOpts configures a headless Menu overlay.
 type MenuOpts struct {
 	Anchor          ui.AnchorOpts
 	ZOrder          int32
 	Transition      motion.TransitionSpec
-	CloseOnSelect   *bool
-	Loop            *bool
+	CloseOnSelect   MenuCloseMode
+	NoLoop          bool
 	SubmenuSide     ui.AnchorSide
 	TypeaheadReset  time.Duration
 	Label           string
@@ -69,17 +93,17 @@ type MenuOpts struct {
 // ContextMenuOpts configures a headless ContextMenu attached to a target region.
 type ContextMenuOpts struct {
 	Open           *ui.State[bool]
-	Focusable      *bool // nil defaults to true
+	NonFocusable   bool
 	ZOrder         int32
 	Transition     motion.TransitionSpec
-	CloseOnSelect  *bool
-	Loop           *bool
+	CloseOnSelect  MenuCloseMode
+	NoLoop         bool
 	SubmenuSide    ui.AnchorSide
 	TypeaheadReset time.Duration
 	Label          string
 	Description    string
 	TestID         string
-	CtrlClick      *bool // nil defaults to true on macOS (darwin) and false elsewhere
+	CtrlClick      CtrlClickMode
 	// OnNativeOpen, when non-nil, is called at window DIP (x, y) before opening
 	// the drawn portal. Return true if handled natively; return false to fall back
 	// to the drawn menu.
@@ -102,8 +126,8 @@ type MenuBarSection struct {
 type MenuBarOpts struct {
 	ZOrder          int32
 	Transition      motion.TransitionSpec
-	CloseOnSelect   *bool
-	Loop            *bool
+	CloseOnSelect   MenuCloseMode
+	NoLoop          bool
 	SubmenuSide     ui.AnchorSide
 	TypeaheadReset  time.Duration
 	Label           string
@@ -115,7 +139,6 @@ type MenuBarOpts struct {
 }
 
 type menuTriggerSlot struct {
-	controlsBuf          []*ui.Ref
 	justDismissedOutside bool
 	suppressNextClick    bool
 	pendingFocus         int
@@ -143,7 +166,7 @@ type menuPanelCfg struct {
 	transition      motion.TransitionSpec
 	anchorRef       *ui.Ref
 	anchor          ui.AnchorOpts
-	closeOnSelect   *bool
+	closeOnSelect   MenuCloseMode
 	loop            bool
 	submenuSide     ui.AnchorSide
 	typeaheadReset  time.Duration
@@ -231,15 +254,13 @@ func Menu(
 	if len(opts) > 0 {
 		o = opts[0]
 	}
-	loop := boolDefault(o.Loop, true)
+	loop := !o.NoLoop
 	anchor := menuAnchorOrDefault(o.Anchor)
 	subSide := submenuSideOrDefault(o.SubmenuSide)
 
-	ui.ScopeWhen(c, true, func(c *ui.Ctx) {
+	ui.Boundary(c, func(c *ui.Ctx) {
 		slot := ui.Use(c, func() *menuTriggerSlot {
-			return &menuTriggerSlot{
-				controlsBuf: make([]*ui.Ref, 1),
-			}
+			return &menuTriggerSlot{}
 		})
 		trigRef := ui.UseRef(c)
 
@@ -248,7 +269,6 @@ func Menu(
 			isOpen = open.Get(c)
 		}
 		if !isOpen {
-			slot.controlsBuf[0] = nil
 			slot.justDismissedOutside = false
 			slot.pendingFocus = 0
 		}
@@ -284,7 +304,6 @@ func Menu(
 				TestID:      o.TestID,
 				States:      trigStates,
 				HasPopup:    input.PopupMenu,
-				Controls:    slot.controlsBuf,
 				Actions:     input.ActionPress,
 				OnAction: func(kind input.AccessActionKind, _ input.SurfaceEvent) bool {
 					if kind == input.AccessPress {
@@ -385,10 +404,7 @@ func Menu(
 				renderContainer: o.RenderContainer,
 				onMountedRef: func(r *ui.Ref) {
 					if !st.Exiting && isOpen {
-						slot.controlsBuf[0] = r
 						trigH.AddControls(r)
-					} else {
-						slot.controlsBuf[0] = nil
 					}
 				},
 			})
@@ -481,8 +497,11 @@ func renderMenuPanel(c *ui.Ctx, st ui.PresenceState, cfg menuPanelCfg) {
 			return
 		}
 		closeSel := it.Kind == MenuAction
-		if cfg.closeOnSelect != nil {
-			closeSel = *cfg.closeOnSelect
+		switch cfg.closeOnSelect {
+		case MenuCloseAlways:
+			closeSel = true
+		case MenuCloseNever:
+			closeSel = false
 		}
 		if closeSel && cfg.onCloseAll != nil {
 			cfg.onCloseAll(focus.DismissSelection)

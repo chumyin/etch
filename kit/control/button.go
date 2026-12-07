@@ -15,11 +15,12 @@ type ButtonOpts struct {
 	TestID        string
 	KeyShortcuts  string
 	Role          input.AccessRole
-	Disabled      bool
-	Busy          bool
-	PreserveFocus bool
-	DescribedBy   []*ui.Ref
-	OnAction      func(input.AccessActionKind)
+	Disabled        bool
+	Busy            bool
+	PreserveFocus   bool
+	StopPropagation bool
+	DescribedBy     []*ui.Ref
+	OnAction        func(input.AccessActionKind)
 }
 
 // Button creates a focusable, keyboard-activated (Enter/Space), ARIA-labeled
@@ -92,7 +93,10 @@ func Button(c *ui.Ctx, onClick func(), opts ...ButtonOpts) ui.Handle {
 	}
 	if onClick != nil {
 		h = h.
-			OnClick(func(*ui.InputEvent) {
+			OnClick(func(ev *ui.InputEvent) {
+				if o.StopPropagation && ev != nil {
+					ev.StopPropagation()
+				}
 				if !o.Disabled {
 					onClick()
 				}
@@ -101,8 +105,29 @@ func Button(c *ui.Ctx, onClick func(), opts ...ButtonOpts) ui.Handle {
 				if !o.Disabled && (ev.Key == input.KeyEnter || ev.Key == input.KeySpace) {
 					onClick()
 					ev.StopPropagation()
+				} else if o.StopPropagation && ev != nil {
+					ev.StopPropagation()
 				}
 			})
+	} else if o.StopPropagation {
+		h = h.
+			OnClick(func(ev *ui.InputEvent) {
+				if ev != nil {
+					ev.StopPropagation()
+				}
+			}).
+			OnKeyDown(func(ev *ui.InputEvent) {
+				if ev != nil {
+					ev.StopPropagation()
+				}
+			})
+	}
+	if o.StopPropagation {
+		h = h.Opaque().OnPointerDown(func(ev *ui.InputEvent) {
+			if ev != nil {
+				ev.StopPropagation()
+			}
+		})
 	}
 	return h
 }
@@ -132,7 +157,7 @@ func ToggleButton(
 		o = opts[0]
 	}
 	var root ui.Handle
-	ui.ScopeWhen(c, true, func(c *ui.Ctx) {
+	ui.Boundary(c, func(c *ui.Ctx) {
 		localPressed := ui.Use(c, func() *ui.State[bool] { return ui.NewState(false) })
 		st := pressed
 		if st == nil {

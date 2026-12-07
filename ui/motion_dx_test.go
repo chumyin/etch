@@ -44,9 +44,7 @@ func TestNamespaceSharedInIsolationAndPresenceExitExclusion(t *testing.T) {
 
 			// Exiting Presence hero must not steal Shared src matching from live slot.
 			ui.PresenceWith(c, !showDest, ui.PresenceOpts{
-				Enter:  ui.TransitionSpec{Duration: 120 * time.Millisecond},
-				Exit:   ui.TransitionSpec{Duration: 120 * time.Millisecond},
-				Spring: &motion.SpringGentle,
+				Spring: motion.SpringGentle,
 			}, func(c *ui.Ctx, pst ui.PresenceState) {
 				ui.Box(c).Pos(20, 80).Size(ui.Px(48), ui.Px(48)).
 					Bg(ui.Hex(0x16A34A)).

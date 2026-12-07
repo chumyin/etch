@@ -62,10 +62,11 @@ func (v *View) setNodeFocusNode(id NodeID, fn FocusNode) {
 
 func (v *View) setNodeFocusable(id NodeID) {
 	in := v.allocNodeInteract(id)
-	in.focus.Disabled = false
 	in.hasFocus = true
 	in.wantFocusable = true
-	in.focusable = true
+	if !in.focus.Disabled {
+		in.focusable = true
+	}
 }
 
 func (v *View) setNodeFocusTrap(id NodeID) {
@@ -87,9 +88,17 @@ func (v *View) setNodeTabIndex(idx int, id NodeID) {
 }
 
 func (v *View) setNodeDisabled(id NodeID, disabled bool) {
+	if !disabled {
+		in := v.nodeInteractIf(id)
+		if in == nil || !in.focus.Disabled {
+			return
+		}
+	}
 	in := v.allocNodeInteract(id)
 	in.focus.Disabled = disabled
-	in.hasFocus = true
+	if disabled {
+		in.hasFocus = true
+	}
 	in.focusable = !disabled && in.wantFocusable
 	v.syncNodeDisabledFlag(id, disabled)
 }
@@ -224,6 +233,27 @@ func (v *View) nodeShowsFocus(id NodeID) bool {
 	return in != nil && in.hasTextInput
 }
 
+// resolveNodeKey looks up key in v.keyToNode, falling back to scanning live
+// nodes if the key was obtained without eagerly indexing (e.g. InputEvent.Target).
+func (v *View) resolveNodeKey(key NodeKey) NodeID {
+	if v == nil || key == 0 {
+		return 0
+	}
+	if v.keyToNode != nil {
+		if id := v.keyToNode[key]; id != 0 && int(id) < len(v.nodes) && v.nodes[id].isAlive() {
+			return id
+		}
+	}
+	for i := 1; i < len(v.nodes); i++ {
+		if v.nodes[i].isAlive() && v.nodes[i].key == key {
+			id := NodeID(i)
+			v.ensureNodeKeyIndexed(id)
+			return id
+		}
+	}
+	return 0
+}
+
 // Focus moves keyboard focus to the node registered with key immediately.
 func (v *View) Focus(key NodeKey, opts ...FocusOpts) {
 	if v == nil || v.detached.Load() || key == 0 {
@@ -233,10 +263,7 @@ func (v *View) Focus(key NodeKey, opts ...FocusOpts) {
 	if len(opts) > 0 {
 		o = opts[0]
 	}
-	id := NodeID(0)
-	if v.keyToNode != nil {
-		id = v.keyToNode[key]
-	}
+	id := v.resolveNodeKey(key)
 	if id == 0 || !v.isNodeFocusable(id) {
 		return
 	}
@@ -263,15 +290,16 @@ func (v *View) FocusedKey() (NodeKey, bool) {
 	if v == nil || !v.isNodeFocusable(v.focusedNode) {
 		return 0, false
 	}
+	v.ensureNodeKeyIndexed(v.focusedNode)
 	return v.nodes[v.focusedNode].key, true
 }
 
 // IsFocused reports whether the node registered with key currently holds focus.
 func (v *View) IsFocused(key NodeKey) bool {
-	if v == nil || key == 0 || v.focusedNode == 0 || v.keyToNode == nil {
+	if v == nil || key == 0 || v.focusedNode == 0 {
 		return false
 	}
-	return v.keyToNode[key] == v.focusedNode && v.isNodeFocusable(v.focusedNode)
+	return v.resolveNodeKey(key) == v.focusedNode && v.isNodeFocusable(v.focusedNode)
 }
 
 // IsFocusVisible reports whether focus should display keyboard focus rings for key.
@@ -281,10 +309,10 @@ func (v *View) IsFocusVisible(key NodeKey) bool {
 
 // FocusWithin reports whether the currently focused node is key or a descendant of key.
 func (v *View) FocusWithin(key NodeKey) bool {
-	if v == nil || key == 0 || v.focusedNode == 0 || v.keyToNode == nil || !v.isNodeFocusable(v.focusedNode) {
+	if v == nil || key == 0 || v.focusedNode == 0 || !v.isNodeFocusable(v.focusedNode) {
 		return false
 	}
-	anc := v.keyToNode[key]
+	anc := v.resolveNodeKey(key)
 	if anc == 0 {
 		return false
 	}

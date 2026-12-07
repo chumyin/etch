@@ -66,7 +66,7 @@ func (v *View) layoutLinear(parent NodeID, horizontal, rtl bool, insets Edge, in
 			if cn.coldLayout != 0 && v.coldLayouts[cn.coldLayout].extraIdx != 0 {
 				break
 			}
-			if s, ok := cn.shrinkInline(); ok && s > 0 {
+			if v.effectiveShrinkWeight(ch, cn, horizontal) > 0 {
 				break
 			}
 			var szW, szH Size
@@ -166,12 +166,7 @@ func (v *View) layoutLinear(parent NodeID, horizontal, rtl bool, insets Edge, in
 		}
 		var cMinW, cMinH, cAspect float32
 		cMaxW, cMaxH := float32(math.MaxFloat32), float32(math.MaxFloat32)
-		var shrinkW float32
-		if s, ok := cn.shrinkInline(); ok {
-			shrinkW = s
-		} else if cn.coldLayout != 0 {
-			shrinkW = v.nodeShrinkWeight(ch)
-		}
+		shrinkW := v.effectiveShrinkWeight(ch, cn, horizontal)
 		if cn.coldLayout != 0 && v.coldLayouts[cn.coldLayout].extraIdx != 0 {
 			cMinW, cMaxW, cMinH, cMaxH, cAspect = v.sizeLimits(ch, innerW, innerH)
 		}

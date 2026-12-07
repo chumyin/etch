@@ -284,7 +284,7 @@ func RenderUnderlineTabWithIcon(
 			Radius(1).
 			Bg(accent).
 			TransformOrigin(0.5, 1.0).
-			BindScaleXY(indProg, ui.Float{}.Add(c, 1)).
+			BindScaleX(indProg).
 			BindOpacity(indProg)
 	})
 }

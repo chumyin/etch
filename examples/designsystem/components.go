@@ -75,7 +75,7 @@ func TextField(c *ui.Ctx, label, desc, errMsg string, val *ui.State[string], tes
 	tok := TokensOf(c)
 	return control.FormField(c, func(c *ui.Ctx, p control.FormFieldParts) {
 		p.Root.Gap(4)
-		p.Label.Body(func() {
+		p.Label().Body(func() {
 			ui.Text(c, label, ui.TextStyle{Size: 12, Weight: 600}).Fg(tok.Text)
 		})
 		borderCol := tok.Border
@@ -88,13 +88,13 @@ func TextField(c *ui.Ctx, label, desc, errMsg string, val *ui.State[string], tes
 			TestID:      testID + "-input",
 			Style:       ui.TextStyle{Size: 13},
 		})).H(ui.Px(32)).PadXY(10, 6).Radius(tok.Radius).Bg(tok.Card).Border(ui.Stroke(1, borderCol))
-		if p.Description.Key() != 0 {
-			p.Description.TestID(testID + "-desc").Body(func() {
+		if p.HasDescription {
+			p.Description().TestID(testID + "-desc").Body(func() {
 				ui.Text(c, desc, ui.TextStyle{Size: 11}).Fg(tok.Muted)
 			})
 		}
-		if p.Error.Key() != 0 {
-			p.Error.TestID(testID + "-err").Body(func() {
+		if p.HasError {
+			p.Error().TestID(testID + "-err").Body(func() {
 				ui.Text(c, errMsg, ui.TextStyle{Size: 11}).Fg(tok.Danger)
 			})
 		}
@@ -182,15 +182,13 @@ func ToastHost(c *ui.Ctx, store *overlay.ToastStore) {
 				Radius(tok.Radius).
 				Bg(tok.Card).
 				Border(ui.Stroke(1, accent)).
-				BindOpacity(st.Progress).
-				Body(func() {
-					ui.Text(c, item.Spec.Title, ui.TextStyle{Size: 13, Weight: 600}).Fg(tok.Text)
-					ui.Row(c).TestID("ds-toast-dismiss").Focusable().OnClick(func(*ui.InputEvent) {
-						dismiss()
-					}).Body(func() {
-						ui.Text(c, "Dismiss", ui.TextStyle{Size: 11}).Fg(tok.Muted)
-					})
-				})
+				BindOpacity(st.Progress)
+			ui.Text(c, item.Spec.Title, ui.TextStyle{Size: 13, Weight: 600}).Fg(tok.Text)
+			ui.Row(c).TestID("ds-toast-dismiss").Focusable().OnClick(func(*ui.InputEvent) {
+				dismiss()
+			}).Body(func() {
+				ui.Text(c, "Dismiss", ui.TextStyle{Size: 11}).Fg(tok.Muted)
+			})
 		},
 	)
 }

@@ -29,13 +29,16 @@ func ContextMenu(
 	if len(opts) > 0 {
 		o = opts[0]
 	}
-	loop := boolDefault(o.Loop, true)
+	loop := !o.NoLoop
 	subSide := submenuSideOrDefault(o.SubmenuSide)
 
-	ui.ScopeWhen(c, true, func(c *ui.Ctx) {
+	ui.Boundary(c, func(c *ui.Ctx) {
 		ctrlClick := runtime.GOOS == "darwin"
-		if o.CtrlClick != nil {
-			ctrlClick = *o.CtrlClick
+		switch o.CtrlClick {
+		case CtrlClickEnable:
+			ctrlClick = true
+		case CtrlClickDisable:
+			ctrlClick = false
 		}
 
 		slot := ui.Use(c, func() *contextMenuSlot {
@@ -82,7 +85,7 @@ func ContextMenu(
 		}
 
 		targetH := ui.Box(c).Ref(targetRef)
-		if boolDefault(o.Focusable, true) {
+		if !o.NonFocusable {
 			targetH = targetH.Focusable()
 		}
 		targetH = targetH.
@@ -193,7 +196,7 @@ func MenuBar(
 	if len(opts) > 0 {
 		o = opts[0]
 	}
-	loop := boolDefault(o.Loop, true)
+	loop := !o.NoLoop
 	subSide := submenuSideOrDefault(o.SubmenuSide)
 
 	barH := ui.Row(c).
@@ -389,7 +392,7 @@ func MenuBar(
 		}
 
 		ui.Box(c).Float().Body(func() {
-			ui.ScopeWhen(c, true, func(c *ui.Ctx) {
+			ui.Boundary(c, func(c *ui.Ctx) {
 				openIdx := slot.activeIdx.Get(c)
 				for i := range sections {
 					idx := i

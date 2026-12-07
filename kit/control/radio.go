@@ -18,7 +18,7 @@ type RadioItemState struct {
 // RadioGroupOpts configures a headless RadioGroup control.
 type RadioGroupOpts[T any] struct {
 	Orientation  focus.Orientation
-	Loop         *bool
+	NoLoop       bool
 	RTL          bool
 	Disabled     bool
 	ReadOnly     bool
@@ -57,10 +57,7 @@ func RadioGroup[T comparable](
 	if len(opts) > 0 {
 		o = opts[0]
 	}
-	loop := true
-	if o.Loop != nil {
-		loop = *o.Loop
-	}
+	loop := !o.NoLoop
 
 	var container ui.Handle
 	if o.Container != nil {
@@ -152,7 +149,7 @@ func RadioGroup[T comparable](
 				idx := i
 				v := itemVal
 				ui.Key(c, idx, func() {
-					ui.ScopeWhen(c, true, func(c *ui.Ctx) {
+					ui.Boundary(c, func(c *ui.Ctx) {
 						var curVal T
 						if active != nil {
 							curVal = active.Get(c)

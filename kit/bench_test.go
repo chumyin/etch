@@ -166,7 +166,6 @@ func BenchmarkNavTabsSwitch(b *testing.B) {
 
 func BenchmarkEditTextInputTyping(b *testing.B) {
 	val := ui.NewState("")
-	tc := ui.Hex(0x111827)
 	var fieldKey ui.NodeKey
 
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
@@ -174,7 +173,7 @@ func BenchmarkEditTextInputTyping(b *testing.B) {
 			h := edit.TextInput(c, val, edit.TextInputOpts{
 				Placeholder: "Search...",
 				Style:       text.Style{Size: 14},
-				TextColor:   &tc,
+				TextColor:   ui.Hex(0x111827),
 			}).Size(ui.Px(240), ui.Px(34))
 			fieldKey = h.Key()
 		})
