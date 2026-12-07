@@ -1440,6 +1440,52 @@ inline float2 clamp_atlas_uv(float4 uv_rect, float2 norm_uv, float2 tex_size) {
     return clamp(s, min_uv, max_uv) / tex_size;
 }
 
+inline half sample_glyph_mask(
+    texture2d<half> tex,
+    sampler samp,
+    float4 uv_rect,
+    float2 norm_uv,
+    float2 foot
+) {
+    float2 tex_size = float2(tex.get_width(), tex.get_height());
+    float2 inv_size = 1.0f / tex_size;
+    float2 s = uv_rect.xy + norm_uv * uv_rect.zw;
+    float2 min_uv = uv_rect.xy + 0.5f;
+    float2 max_uv = uv_rect.xy + max(uv_rect.zw - 0.5f, 0.5f);
+    if (max(foot.x, foot.y) <= 1.5f) {
+        return tex.sample(samp, clamp(s, min_uv, max_uv) * inv_size).r;
+    }
+    float2 half_off = min(foot * 0.25f, uv_rect.zw * 0.5f);
+    half c0 = tex.sample(samp, clamp(s + float2(-half_off.x, -half_off.y), min_uv, max_uv) * inv_size).r;
+    half c1 = tex.sample(samp, clamp(s + float2( half_off.x, -half_off.y), min_uv, max_uv) * inv_size).r;
+    half c2 = tex.sample(samp, clamp(s + float2(-half_off.x,  half_off.y), min_uv, max_uv) * inv_size).r;
+    half c3 = tex.sample(samp, clamp(s + float2( half_off.x,  half_off.y), min_uv, max_uv) * inv_size).r;
+    return (c0 + c1 + c2 + c3) * 0.25h;
+}
+
+inline half4 sample_glyph_color(
+    texture2d<half> tex,
+    sampler samp,
+    float4 uv_rect,
+    float2 norm_uv,
+    float2 foot
+) {
+    float2 tex_size = float2(tex.get_width(), tex.get_height());
+    float2 inv_size = 1.0f / tex_size;
+    float2 s = uv_rect.xy + norm_uv * uv_rect.zw;
+    float2 min_uv = uv_rect.xy + 0.5f;
+    float2 max_uv = uv_rect.xy + max(uv_rect.zw - 0.5f, 0.5f);
+    if (max(foot.x, foot.y) <= 1.5f) {
+        return tex.sample(samp, clamp(s, min_uv, max_uv) * inv_size);
+    }
+    float2 half_off = min(foot * 0.25f, uv_rect.zw * 0.5f);
+    half4 c0 = tex.sample(samp, clamp(s + float2(-half_off.x, -half_off.y), min_uv, max_uv) * inv_size);
+    half4 c1 = tex.sample(samp, clamp(s + float2( half_off.x, -half_off.y), min_uv, max_uv) * inv_size);
+    half4 c2 = tex.sample(samp, clamp(s + float2(-half_off.x,  half_off.y), min_uv, max_uv) * inv_size);
+    half4 c3 = tex.sample(samp, clamp(s + float2( half_off.x,  half_off.y), min_uv, max_uv) * inv_size);
+    return (c0 + c1 + c2 + c3) * 0.25h;
+}
+
 fragment half4 fs_glyph_mask(
     QuadOut in [[stage_in]],
     device const PrimitiveGPU *prims [[buffer(0)]],
@@ -1452,6 +1498,7 @@ fragment half4 fs_glyph_mask(
     sampler samp [[sampler(0)]]
 ) {
     (void)params;
+    float2 foot = fwidth(in.uv_rect.xy + in.norm_uv * in.uv_rect.zw);
     if (any(in.norm_uv < 0.0f) || any(in.norm_uv >= 1.0f)) {
         discard_fragment();
     }
@@ -1465,8 +1512,7 @@ fragment half4 fs_glyph_mask(
             discard_fragment();
         }
     }
-    float2 uv = clamp_atlas_uv(in.uv_rect, in.norm_uv, float2(atlasTex.get_width(), atlasTex.get_height()));
-    half cov = atlasTex.sample(samp, uv).r;
+    half cov = sample_glyph_mask(atlasTex, samp, in.uv_rect, in.norm_uv, foot);
     if (cov <= 0.0h) {
         discard_fragment();
     }
@@ -1485,6 +1531,7 @@ fragment half4 fs_glyph_mask_bindless(
     sampler samp [[sampler(0)]]
 ) {
     (void)params;
+    float2 foot = fwidth(in.uv_rect.xy + in.norm_uv * in.uv_rect.zw);
     if (any(in.norm_uv < 0.0f) || any(in.norm_uv >= 1.0f)) {
         discard_fragment();
     }
@@ -1499,8 +1546,7 @@ fragment half4 fs_glyph_mask_bindless(
         }
     }
     texture2d<half> atlasTex = bindlessTex[min(uint(p.aux_id), 63u)];
-    float2 uv = clamp_atlas_uv(in.uv_rect, in.norm_uv, float2(atlasTex.get_width(), atlasTex.get_height()));
-    half cov = atlasTex.sample(samp, uv).r;
+    half cov = sample_glyph_mask(atlasTex, samp, in.uv_rect, in.norm_uv, foot);
     if (cov <= 0.0h) {
         discard_fragment();
     }
@@ -1550,6 +1596,7 @@ fragment half4 fs_ui_batch(
     sampler samp [[sampler(0)]]
 ) {
     (void)params;
+    float2 foot = fwidth(in.uv_rect.xy + in.norm_uv * in.uv_rect.zw);
     if (in.kind == PRIM_KIND_GLYPH && (any(in.norm_uv < 0.0f) || any(in.norm_uv >= 1.0f))) {
         discard_fragment();
     }
@@ -1564,8 +1611,7 @@ fragment half4 fs_ui_batch(
         }
     }
     if (in.kind == PRIM_KIND_GLYPH) {
-        float2 uv = clamp_atlas_uv(in.uv_rect, in.norm_uv, float2(atlasTex.get_width(), atlasTex.get_height()));
-        half cov = atlasTex.sample(samp, uv).r;
+        half cov = sample_glyph_mask(atlasTex, samp, in.uv_rect, in.norm_uv, foot);
         if (cov <= 0.0h) {
             discard_fragment();
         }
@@ -1586,6 +1632,7 @@ fragment half4 fs_ui_batch_bindless(
     sampler samp [[sampler(0)]]
 ) {
     (void)params;
+    float2 foot = fwidth(in.uv_rect.xy + in.norm_uv * in.uv_rect.zw);
     if (in.kind == PRIM_KIND_GLYPH && (any(in.norm_uv < 0.0f) || any(in.norm_uv >= 1.0f))) {
         discard_fragment();
     }
@@ -1601,8 +1648,7 @@ fragment half4 fs_ui_batch_bindless(
     }
     if (in.kind == PRIM_KIND_GLYPH) {
         texture2d<half> atlasTex = bindlessTex[min(uint(p.aux_id), 63u)];
-        float2 uv = clamp_atlas_uv(in.uv_rect, in.norm_uv, float2(atlasTex.get_width(), atlasTex.get_height()));
-        half cov = atlasTex.sample(samp, uv).r;
+        half cov = sample_glyph_mask(atlasTex, samp, in.uv_rect, in.norm_uv, foot);
         if (cov <= 0.0h) {
             discard_fragment();
         }
@@ -1623,6 +1669,7 @@ fragment half4 fs_glyph_color(
     sampler samp [[sampler(0)]]
 ) {
     (void)params;
+    float2 foot = fwidth(in.uv_rect.xy + in.norm_uv * in.uv_rect.zw);
     if (any(in.norm_uv < 0.0f) || any(in.norm_uv >= 1.0f)) {
         discard_fragment();
     }
@@ -1636,8 +1683,7 @@ fragment half4 fs_glyph_color(
             discard_fragment();
         }
     }
-    float2 uv = clamp_atlas_uv(in.uv_rect, in.norm_uv, float2(atlasTex.get_width(), atlasTex.get_height()));
-    half4 c = atlasTex.sample(samp, uv);
+    half4 c = sample_glyph_color(atlasTex, samp, in.uv_rect, in.norm_uv, foot);
     if (c.a <= 0.0h) {
         discard_fragment();
     }
@@ -1656,6 +1702,7 @@ fragment half4 fs_glyph_color_bindless(
     sampler samp [[sampler(0)]]
 ) {
     (void)params;
+    float2 foot = fwidth(in.uv_rect.xy + in.norm_uv * in.uv_rect.zw);
     if (any(in.norm_uv < 0.0f) || any(in.norm_uv >= 1.0f)) {
         discard_fragment();
     }
@@ -1670,8 +1717,7 @@ fragment half4 fs_glyph_color_bindless(
         }
     }
     texture2d<half> atlasTex = bindlessTex[min(uint(p.aux_id), 63u)];
-    float2 uv = clamp_atlas_uv(in.uv_rect, in.norm_uv, float2(atlasTex.get_width(), atlasTex.get_height()));
-    half4 c = atlasTex.sample(samp, uv);
+    half4 c = sample_glyph_color(atlasTex, samp, in.uv_rect, in.norm_uv, foot);
     if (c.a <= 0.0h) {
         discard_fragment();
     }

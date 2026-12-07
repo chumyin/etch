@@ -1574,6 +1574,100 @@ func TestMetalSnapTextAndTintedColoredGlyphs(t *testing.T) {
 	}
 }
 
+func TestMetalGlyphMinification4TapZeroBleedAndScaledSnap(t *testing.T) {
+	const w, h = 64, 32
+	dev, err := NewDevice()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dev.Close()
+
+	mtl, err := NewOffscreenRenderer(dev, w, h, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mtl.Destroy()
+
+	maskAtlas := atlas.NewPaged(atlas.Options{BPP: 1, InitialSize: 32, MaxPageSize: 64, MaxPages: 2})
+	// Thin 1px vertical stroke at column 3 inside an 8x8 glyph slot.
+	// At 0.25x scale, 1-tap bilinear samples columns {2,6} and would drop the stroke,
+	// whereas the 4-tap minification filter captures it without neighbor bleed.
+	strokeSlot, _ := maskAtlas.Alloc(8, 8, 1)
+	strokePix := make([]byte, 8*8)
+	for y := range 8 {
+		strokePix[y*8+3] = 255
+	}
+	maskAtlas.Put(strokeSlot, strokePix, 8)
+
+	// Adjacent bright neighbor + zero-filled glyph slot to verify zero neighbor bleed.
+	emptySlot, _ := maskAtlas.Alloc(8, 8, 1)
+	maskAtlas.Put(emptySlot, make([]byte, 8*8), 8)
+	brightSlot, _ := maskAtlas.Alloc(8, 8, 1)
+	maskAtlas.Put(brightSlot, bytes.Repeat([]byte{255}, 8*8), 8)
+
+	// 5x8 solid white glyph for verifying non-snapping at 0.5x scale.
+	snapSlot, _ := maskAtlas.Alloc(5, 8, 1)
+	maskAtlas.Put(snapSlot, bytes.Repeat([]byte{255}, 5*8), 5)
+
+	sc := scene.NewScene(nil)
+	sc.Layers().Set(0, scene.LayerDesc{Transform: scene.IdentityTransform(), Opacity: 1, Flags: scene.LayerVisible})
+	pWhite, _ := sc.Params().Alloc(scene.ParamEntry{Color: [4]float32{1, 1, 1, 1}})
+
+	minLayer, _ := sc.Layers().Alloc(scene.LayerDesc{
+		Parent:    0,
+		Transform: scene.Transform2D{0.25, 0, 0, 0.25, 8, 8},
+		Opacity:   1,
+		Flags:     scene.LayerVisible | scene.LayerSnapOnSettle,
+	})
+	scaledSnapLayer, _ := sc.Layers().Alloc(scene.LayerDesc{
+		Parent:    0,
+		Transform: scene.Transform2D{0.5, 0, 0, 0.5, 4.3, 16},
+		Opacity:   1,
+		Flags:     scene.LayerVisible | scene.LayerSnapOnSettle,
+	})
+
+	sc.AllocChunk(0, 0, []scene.Primitive{
+		scene.InlineRectPrimitive(0, 0, 0, w, h, [4]float32{}, 0, scene.PackRGBA8(0, 0, 0, 255)),
+	})
+	sc.AllocChunk(minLayer, 1, []scene.Primitive{
+		scene.GlyphPrimitive(minLayer, scene.AtlasMask, uint16(strokeSlot.Page), 0, 0, 8, 8, float32(strokeSlot.X), float32(strokeSlot.Y), 8, 8, 0, pWhite),
+		scene.GlyphPrimitive(minLayer, scene.AtlasMask, uint16(emptySlot.Page), 64, 0, 8, 8, float32(emptySlot.X), float32(emptySlot.Y), 8, 8, 0, pWhite),
+	})
+	sc.AllocChunk(scaledSnapLayer, 2, []scene.Primitive{
+		scene.GlyphPrimitive(scaledSnapLayer, scene.AtlasMask, uint16(snapSlot.Page), 0, 0, 5, 8, float32(snapSlot.X), float32(snapSlot.Y), 5, 8, scene.PrimFlagSnapText, pWhite),
+	})
+
+	plan := sc.Compile(image.Rect(0, 0, w, h), 1, 0)
+	if _, err := mtl.Render(plan, gpu.Resources{MaskAtlas: maskAtlas}); err != nil {
+		t.Fatal(err)
+	}
+	pix := make([]byte, w*h*4)
+	mtl.Readback(pix)
+	at := func(x, y int) [4]byte {
+		o := (y*w + x) * 4
+		return [4]byte{pix[o], pix[o+1], pix[o+2], pix[o+3]}
+	}
+
+	// 1px stroke minified to 0.25x at (8,8..9) must remain visible (non-zero coverage).
+	strokePx := at(8, 8)
+	if strokePx[0] < 20 {
+		t.Fatalf("0.25x 1px vertical stroke dropped out at (8,8): got=%v", strokePx)
+	}
+	// Empty glyph slot near all-255 neighbor must stay pure black (zero bleed).
+	for dy := range 2 {
+		for dx := range 2 {
+			if got := at(24+dx, 8+dy); got != [4]byte{0, 0, 0, 255} {
+				t.Fatalf("empty 0.25x glyph slot leaked neighbor atlas texels at (%d,%d): %v", 24+dx, 8+dy, got)
+			}
+		}
+	}
+	// 0.5x scaled glyph with PrimFlagSnapText at (4.3, 16) spans [4.3, 6.8), so pixel (6, 17)
+	// center (6.5, 17.5) is covered only if fractional translation is NOT snapped to 4.0.
+	if got := at(6, 17); got != [4]byte{255, 255, 255, 255} {
+		t.Fatalf("0.5x scaled glyph at (6,17) = %v, want [255 255 255 255] without origin snap", got)
+	}
+}
+
 func buildClipA8ParityScene(w, h int) (*scene.Scene, gpu.Resources, scene.LayerID) {
 	shapeAtlas := atlas.NewPaged(atlas.Options{BPP: 1, InitialSize: 64, MaxPageSize: 128, MaxPages: 4})
 	slot, ok := shapeAtlas.Alloc(62, 62, 1)

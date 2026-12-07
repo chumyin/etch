@@ -24,6 +24,8 @@ layout(location = 6) flat in uint v_meta;
 layout(location = 0) out vec4 o_color;
 
 void main() {
+    vec2 atlas_s = v_uv_rect.xy + v_norm_uv * v_uv_rect.zw;
+    vec2 foot = fwidth(atlas_s);
     if (v_norm_uv.x < 0.0 || v_norm_uv.x >= 1.0 || v_norm_uv.y < 0.0 || v_norm_uv.y >= 1.0) {
         discard;
     }
@@ -36,9 +38,20 @@ void main() {
             discard;
         }
     }
-    vec2 sz = vec2(textureSize(tex0, 0));
-    vec2 uv = clamp_atlas_uv(v_uv_rect, v_norm_uv, sz);
-    float cov = texture(tex0, uv).r;
+    vec2 inv_sz = 1.0 / vec2(textureSize(tex0, 0));
+    vec2 min_uv = v_uv_rect.xy + 0.5;
+    vec2 max_uv = v_uv_rect.xy + max(v_uv_rect.zw - 0.5, vec2(0.5));
+    float cov;
+    if (max(foot.x, foot.y) <= 1.5) {
+        cov = texture(tex0, clamp(atlas_s, min_uv, max_uv) * inv_sz).r;
+    } else {
+        vec2 half_off = min(foot * 0.25, v_uv_rect.zw * 0.5);
+        float c0 = texture(tex0, clamp(atlas_s + vec2(-half_off.x, -half_off.y), min_uv, max_uv) * inv_sz).r;
+        float c1 = texture(tex0, clamp(atlas_s + vec2( half_off.x, -half_off.y), min_uv, max_uv) * inv_sz).r;
+        float c2 = texture(tex0, clamp(atlas_s + vec2(-half_off.x,  half_off.y), min_uv, max_uv) * inv_sz).r;
+        float c3 = texture(tex0, clamp(atlas_s + vec2( half_off.x,  half_off.y), min_uv, max_uv) * inv_sz).r;
+        cov = (c0 + c1 + c2 + c3) * 0.25;
+    }
     if (cov <= 0.0) {
         discard;
     }
