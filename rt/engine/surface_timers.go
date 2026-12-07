@@ -15,6 +15,25 @@ type schedTimer struct {
 	fn       func()
 }
 
+type surfaceTimers struct {
+	list     []schedTimer
+	nextID   uint64
+	timer    *time.Timer
+	deadline time.Duration
+	gen      uint64
+	active   bool
+}
+
+func (st *surfaceTimers) stopLocked() {
+	if st.timer != nil {
+		st.timer.Stop()
+		st.timer = nil
+	}
+	st.gen++
+	st.active = false
+	st.list = nil
+}
+
 // AddTimer schedules fn to run on the host main loop after delay (and every
 // repeat thereafter when repeat > 0) using the Surface's clock. Safe from any goroutine.
 func (s *Surface) AddTimer(delay, repeat time.Duration, fn func()) TimerID {
@@ -32,10 +51,10 @@ func (s *Surface) AddTimer(delay, repeat time.Duration, fn func()) TimerID {
 		s.timerMu.Unlock()
 		return 0
 	}
-	s.nextTimerID++
-	id := TimerID(s.nextTimerID)
+	s.timers.nextID++
+	id := TimerID(s.timers.nextID)
 	deadline := s.nowFn() + delay
-	s.schedTimers = append(s.schedTimers, schedTimer{
+	s.timers.list = append(s.timers.list, schedTimer{
 		id:       id,
 		deadline: deadline,
 		repeat:   repeat,
@@ -52,9 +71,9 @@ func (s *Surface) CancelTimer(id TimerID) {
 		return
 	}
 	s.timerMu.Lock()
-	for i := range s.schedTimers {
-		if s.schedTimers[i].id == id {
-			s.schedTimers = slices.Delete(s.schedTimers, i, i+1)
+	for i := range s.timers.list {
+		if s.timers.list[i].id == id {
+			s.timers.list = slices.Delete(s.timers.list, i, i+1)
 			s.rescheduleSchedTimerLocked()
 			break
 		}
@@ -68,7 +87,7 @@ func (s *Surface) ActiveTimerCount() int {
 		return 0
 	}
 	s.timerMu.Lock()
-	n := len(s.schedTimers)
+	n := len(s.timers.list)
 	s.timerMu.Unlock()
 	return n
 }
@@ -86,9 +105,9 @@ func (s *Surface) EvalTimers() bool {
 		s.timerMu.Unlock()
 		return false
 	}
-	kept := s.schedTimers[:0]
-	for i := range s.schedTimers {
-		t := s.schedTimers[i]
+	kept := s.timers.list[:0]
+	for i := range s.timers.list {
+		t := s.timers.list[i]
 		if t.deadline <= now {
 			due = append(due, t.fn)
 			if t.repeat > 0 {
@@ -103,8 +122,8 @@ func (s *Surface) EvalTimers() bool {
 			kept = append(kept, t)
 		}
 	}
-	clear(s.schedTimers[len(kept):])
-	s.schedTimers = kept
+	clear(s.timers.list[len(kept):])
+	s.timers.list = kept
 	s.rescheduleSchedTimerLocked()
 	s.timerMu.Unlock()
 
@@ -121,11 +140,11 @@ func (s *Surface) onSchedTimer(gen uint64) {
 		return
 	}
 	s.timerMu.Lock()
-	if s.timerStopped.Load() || !s.schedTimerActive || gen != s.schedTimerGen {
+	if s.timerStopped.Load() || !s.timers.active || gen != s.timers.gen {
 		s.timerMu.Unlock()
 		return
 	}
-	s.schedTimerActive = false
+	s.timers.active = false
 	s.timerMu.Unlock()
 	if post := s.postFn(); post != nil {
 		post(s.evalTimersFn)
@@ -136,38 +155,39 @@ func (s *Surface) rescheduleSchedTimerLocked() {
 	if s.noResTimer || s.timerStopped.Load() || s.detached.Load() {
 		return
 	}
-	if len(s.schedTimers) == 0 {
-		if s.schedTimerActive && s.schedTimer != nil {
-			if !s.schedTimer.Stop() {
-				s.schedTimerGen++
-				s.schedTimer = nil
+	st := &s.timers
+	if len(st.list) == 0 {
+		if st.active && st.timer != nil {
+			if !st.timer.Stop() {
+				st.gen++
+				st.timer = nil
 			}
-			s.schedTimerActive = false
+			st.active = false
 		}
 		return
 	}
-	minDeadline := s.schedTimers[0].deadline
-	for i := 1; i < len(s.schedTimers); i++ {
-		if s.schedTimers[i].deadline < minDeadline {
-			minDeadline = s.schedTimers[i].deadline
+	minDeadline := st.list[0].deadline
+	for i := 1; i < len(st.list); i++ {
+		if st.list[i].deadline < minDeadline {
+			minDeadline = st.list[i].deadline
 		}
 	}
-	if s.schedTimerActive && s.schedTimer != nil && minDeadline == s.schedDeadline {
+	if st.active && st.timer != nil && minDeadline == st.deadline {
 		return
 	}
-	if s.schedTimerActive && s.schedTimer != nil {
-		if !s.schedTimer.Stop() {
-			s.schedTimerGen++
-			s.schedTimer = nil
+	if st.active && st.timer != nil {
+		if !st.timer.Stop() {
+			st.gen++
+			st.timer = nil
 		}
 	}
-	s.schedDeadline = minDeadline
-	s.schedTimerActive = true
+	st.deadline = minDeadline
+	st.active = true
 	wait := max(minDeadline-s.nowFn(), 0)
-	if s.schedTimer == nil {
-		gen := s.schedTimerGen
-		s.schedTimer = time.AfterFunc(wait, func() { s.onSchedTimer(gen) })
+	if st.timer == nil {
+		gen := st.gen
+		st.timer = time.AfterFunc(wait, func() { s.onSchedTimer(gen) })
 	} else {
-		s.schedTimer.Reset(wait)
+		st.timer.Reset(wait)
 	}
 }

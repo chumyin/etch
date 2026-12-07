@@ -1043,38 +1043,6 @@ func (c *Ctx) Now() time.Time {
 	return c.v.FrameNow()
 }
 
-// CanShowDefinition reports whether the attached surface supports native definition Look Up.
-func (v *View) CanShowDefinition() bool {
-	if v == nil || v.surf == nil {
-		return false
-	}
-	return v.surf.CanShowDefinition()
-}
-
-// ShowDefinition opens the platform's native definition Look Up popover at (x, y).
-func (v *View) ShowDefinition(word string, x, y float64, style text.Style) bool {
-	if v == nil || v.surf == nil {
-		return false
-	}
-	return v.surf.ShowDefinition(word, x, y, style)
-}
-
-// CanShowDefinition reports whether the current View's surface supports native definition Look Up.
-func (c *Ctx) CanShowDefinition() bool {
-	if c == nil || c.v == nil {
-		return false
-	}
-	return c.v.CanShowDefinition()
-}
-
-// ShowDefinition opens the platform's native definition Look Up popover at (x, y).
-func (c *Ctx) ShowDefinition(word string, x, y float64, style text.Style) bool {
-	if c == nil || c.v == nil {
-		return false
-	}
-	return c.v.ShowDefinition(word, x, y, style)
-}
-
 func (v *View) enterFramePass() {
 	v.frameReqMu.Lock()
 	v.inFramePass = true
