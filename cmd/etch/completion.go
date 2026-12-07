@@ -146,11 +146,6 @@ func registerCompletions(root *cobra.Command) {
 		}
 	}
 
-	if cmd := findSub(root, "ctl"); cmd != nil {
-		cmd.ValidArgsFunction = completeCtlArgs
-		_ = cmd.RegisterFlagCompletionFunc("out", extCompletions("png", "json"))
-	}
-
 	if i18nCmd := findSub(root, "i18n"); i18nCmd != nil {
 		for _, subName := range []string{"gen", "sync", "check", "extract"} {
 			if sub := findSub(i18nCmd, subName); sub != nil {
@@ -160,68 +155,42 @@ func registerCompletions(root *cobra.Command) {
 	}
 }
 
-func completeCtlArgs(_ *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
+func completeCtlVerbArgs(spec ctl.CommandSpec) func(*cobra.Command, []string, string) ([]string, cobra.ShellCompDirective) {
+	return func(_ *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
+		var items []string
+		if len(args) == 0 {
+			for _, sub := range spec.Subcommands {
+				items = append(items, sub.Name+"\t"+sub.Summary)
+			}
+			return filterPrefix(items, toComplete), cobra.ShellCompDirectiveNoFileComp
+		}
+
+		subName := strings.ToLower(args[0])
+		if (spec.Name == "i18n" || spec.Name == "env") && subName == "locale" && len(args) == 1 {
+			return completeProjectLocales(true)(nil, nil, toComplete)
+		}
+		if len(args) == 1 {
+			for _, sub := range spec.Subcommands {
+				if strings.EqualFold(sub.Name, subName) {
+					return filterPrefix(sub.Args, toComplete), cobra.ShellCompDirectiveNoFileComp
+				}
+			}
+		}
+		return nil, cobra.ShellCompDirectiveNoFileComp
+	}
+}
+
+func completeCtlRawArgs(_ *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
 	if len(args) == 0 {
 		specs := ctl.CommandCatalog()
-		out := make([]string, 0, len(specs)+1)
+		out := make([]string, 0, len(specs))
 		for _, s := range specs {
 			out = append(out, s.Name+"\t"+s.Summary)
 		}
-		out = append(out, "raw\tSend raw protocol command verbatim")
 		return filterPrefix(out, toComplete), cobra.ShellCompDirectiveNoFileComp
 	}
-
-	verb := strings.ToLower(args[0])
-	switch verb {
-	case "i18n":
-		if len(args) == 1 {
-			return filterPrefix([]string{"locale\tInspect or switch dev locale"}, toComplete), cobra.ShellCompDirectiveNoFileComp
-		}
-		if len(args) == 2 && args[1] == "locale" {
-			return completeProjectLocales(true)(nil, nil, toComplete)
-		}
-	case "env":
-		if len(args) == 1 {
-			return filterPrefix([]string{
-				"dark\tSet dark mode (on/off)",
-				"rtl\tSet right-to-left layout (on/off)",
-				"scale\tOverride display scale factor",
-				"reduce-motion\tToggle reduced motion (on/off)",
-				"locale\tOverride locale tag",
-				"reset\tReset all env overrides",
-			}, toComplete), cobra.ShellCompDirectiveNoFileComp
-		}
-		if len(args) == 2 && args[1] == "locale" {
-			return completeProjectLocales(true)(nil, nil, toComplete)
-		}
-	case "windows":
-		if len(args) == 1 {
-			return filterPrefix([]string{"resize\tResize window (windows resize <w> <h> [id])"}, toComplete), cobra.ShellCompDirectiveNoFileComp
-		}
-	case "audit":
-		if len(args) == 1 {
-			return filterPrefix([]string{"layout", "idle", "parity", "all"}, toComplete), cobra.ShellCompDirectiveNoFileComp
-		}
-	case "probe":
-		if len(args) == 1 {
-			return filterPrefix([]string{"mask", "overlay", "trigger", "capture", "reset", "release"}, toComplete), cobra.ShellCompDirectiveNoFileComp
-		}
-	case "input":
-		if len(args) == 1 {
-			return filterPrefix([]string{"click", "rclick", "dblclick", "hover", "type", "key", "scroll", "log"}, toComplete), cobra.ShellCompDirectiveNoFileComp
-		}
-	case "trace":
-		if len(args) == 1 {
-			return filterPrefix([]string{"start", "stop", "status", "replay", "clear"}, toComplete), cobra.ShellCompDirectiveNoFileComp
-		}
-	case "motion":
-		if len(args) == 1 {
-			return filterPrefix([]string{"pause", "resume", "scale", "step", "reset"}, toComplete), cobra.ShellCompDirectiveNoFileComp
-		}
-	case "session":
-		if len(args) == 1 {
-			return filterPrefix([]string{"reload-prepare", "reload-clear", "quit"}, toComplete), cobra.ShellCompDirectiveNoFileComp
-		}
+	if spec, ok := ctl.LookupSpec(args[0]); ok {
+		return completeCtlVerbArgs(spec)(nil, args[1:], toComplete)
 	}
 	return nil, cobra.ShellCompDirectiveNoFileComp
 }

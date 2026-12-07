@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"os"
 	"runtime"
-	"sort"
 	"strings"
 	"time"
 
@@ -12,14 +11,12 @@ import (
 
 	"github.com/ekesti/etch"
 	"github.com/ekesti/etch/cmd/etch/internal/buildcmd"
-	"github.com/ekesti/etch/cmd/etch/internal/ctlcmd"
 	"github.com/ekesti/etch/cmd/etch/internal/devcmd"
 	"github.com/ekesti/etch/cmd/etch/internal/i18ncmd"
 	"github.com/ekesti/etch/cmd/etch/internal/iconcmd"
 	"github.com/ekesti/etch/cmd/etch/internal/pkgcmd"
 	"github.com/ekesti/etch/cmd/etch/internal/signcmd"
 	"github.com/ekesti/etch/cmd/etch/internal/tracecmd"
-	"github.com/ekesti/etch/rt/probe/ctl"
 )
 
 func newDevCmd() *cobra.Command {
@@ -68,87 +65,6 @@ func newDevCmd() *cobra.Command {
 	f.Bool("no-tier0", false, "disable Tier 0 instant literal hot-patching under --live")
 	f.String("replay", "", "path to recorded trace JSON to replay on launch and reloads")
 	return cmd
-}
-
-func newCtlCmd() *cobra.Command {
-	cmd := &cobra.Command{
-		Use:     "ctl [flags] <command> [args...]",
-		GroupID: "dev",
-		Short:   "Inspect and control a running Etch dev/probe session",
-		Long:    ctlLongDescription(),
-		Args:    cobra.ArbitraryArgs,
-		FParseErrWhitelist: cobra.FParseErrWhitelist{
-			UnknownFlags: true,
-		},
-		Example: strings.TrimSpace(`
-  $ etch ctl status
-  $ etch ctl tree --filter "Settings" --depth 6
-  $ etch ctl windows resize 1024 720
-  $ etch ctl i18n locale zh-Hans
-  $ etch ctl screenshot --out frame.png
-`),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			if len(args) == 0 {
-				_ = cmd.Usage()
-				return &exitError{code: 2, printed: true}
-			}
-			var fwd []string
-			fwd = append(fwd, forwardChangedFlags(cmd,
-				"addr", "json", "limit", "depth", "max-children", "filter", "out", "timeout", "interactive", "flat",
-			)...)
-			if f := cmd.Root().PersistentFlags().Lookup("no-color"); f != nil && f.Changed && f.Value.String() == "true" {
-				fwd = append(fwd, "--no-color")
-			}
-			fwd = append(fwd, args...)
-			return runSubprocessExit(ctlcmd.Run(fwd))
-		},
-	}
-	f := cmd.Flags()
-	f.String("addr", "", "control socket/address (auto-discovered if omitted)")
-	f.Bool("json", false, "emit raw JSON output")
-	f.Int("limit", 20, "max items returned by list commands")
-	f.Int("depth", -1, "max UI tree depth (-1 = auto)")
-	f.Int("max-children", -1, "max children per node in tree output")
-	f.String("filter", "", "filter tree nodes by substring")
-	f.StringP("out", "o", "", "output file path (e.g. screenshot PNG)")
-	f.Duration("timeout", 0, "control dial/command timeout")
-	f.BoolP("interactive", "i", false, "open interactive tree navigator")
-	f.Bool("flat", false, "print tree without hierarchy indentation")
-
-	rawCmd := &cobra.Command{
-		Use:                "raw <command> [args...]",
-		Short:              "Send raw protocol command and arguments verbatim",
-		DisableFlagParsing: true,
-		RunE: func(cmd *cobra.Command, args []string) error {
-			fwd := append([]string{"raw"}, args...)
-			return runSubprocessExit(ctlcmd.Run(fwd))
-		},
-	}
-	cmd.AddCommand(rawCmd)
-	return cmd
-}
-
-func ctlLongDescription() string {
-	specs := ctl.CommandCatalog()
-	byGroup := make(map[string][]ctl.CommandSpec)
-	var groupOrder []string
-	for _, s := range specs {
-		if _, exists := byGroup[s.Group]; !exists {
-			groupOrder = append(groupOrder, s.Group)
-		}
-		byGroup[s.Group] = append(byGroup[s.Group], s)
-	}
-	sort.Strings(groupOrder)
-	var b strings.Builder
-	b.WriteString("Connects to a running Etch app over its DevTools control socket.\n\nProtocol commands:")
-	for _, g := range groupOrder {
-		names := make([]string, 0, len(byGroup[g]))
-		for _, s := range byGroup[g] {
-			names = append(names, s.Name)
-		}
-		fmt.Fprintf(&b, "\n  %-8s %s", g+":", strings.Join(names, ", "))
-	}
-	return b.String()
 }
 
 func newTraceCmd() *cobra.Command {
