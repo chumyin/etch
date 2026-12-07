@@ -32,8 +32,8 @@ type Renderer struct {
 	fbOnly            bool
 	fbOnlyInit        bool
 	fbOnlyHold        int
-	seenDrawables     [maxInFlight]id
-	seenDrawableSeq   [maxInFlight]uint64
+	seenDrawables     [maxTrackedDrawables]id
+	seenDrawableSeq   [maxTrackedDrawables]uint64
 	seenNext          int
 	needFullFrame     bool
 	layerChanged      bool
@@ -310,6 +310,24 @@ func (r *Renderer) Caps() gpu.Caps {
 	}
 }
 
+const (
+	maxTrackedBufferAge = 4
+	maxTrackedDrawables = 4
+)
+
+func (r *Renderer) clearSeenDrawables() {
+	if r.metalLayer != 0 {
+		for i := range r.seenDrawables {
+			if r.seenDrawables[i] != 0 {
+				releaseObj(r.seenDrawables[i])
+			}
+		}
+	}
+	r.seenDrawables = [maxTrackedDrawables]id{}
+	r.seenDrawableSeq = [maxTrackedDrawables]uint64{}
+	r.seenNext = 0
+}
+
 // BufferAge reports the age of the next swapchain drawable or offscreen target.
 func (r *Renderer) BufferAge() int {
 	if r.needFullFrame {
@@ -322,13 +340,27 @@ func (r *Renderer) BufferAge() int {
 		return 0
 	}
 	curSeq := r.frameSeq.Load()
+	if r.metalLayer != 0 {
+		if tex := r.fetcher.peekTexture(r.metalLayer); tex != 0 {
+			for i := range r.seenDrawables {
+				if r.seenDrawables[i] == tex {
+					seq := r.seenDrawableSeq[i]
+					if seq == 0 || seq > curSeq || curSeq-seq+1 > maxTrackedBufferAge {
+						return 0
+					}
+					return int(curSeq-seq) + 1
+				}
+			}
+			return 0
+		}
+	}
 	var minSeq uint64
 	for i := range r.seenDrawables {
 		if r.seenDrawables[i] == 0 || r.seenDrawableSeq[i] == 0 {
 			continue
 		}
 		seq := r.seenDrawableSeq[i]
-		if seq > curSeq {
+		if seq > curSeq || curSeq-seq+1 > maxTrackedBufferAge {
 			continue
 		}
 		if minSeq == 0 || seq < minSeq {
@@ -371,9 +403,7 @@ func (r *Renderer) Resize(width, height int, scale float32) error {
 	r.waitAllInFlight()
 	r.width = width
 	r.height = height
-	r.seenDrawables = [maxInFlight]id{}
-	r.seenDrawableSeq = [maxInFlight]uint64{}
-	r.seenNext = 0
+	r.clearSeenDrawables()
 	r.needFullFrame = true
 	r.offscreenRendered = false
 
@@ -443,9 +473,7 @@ func (r *Renderer) SetResidency(tier driver.ResidencyTier) {
 		blurPurgeBytes += r.tileCache.purge()
 		r.clearPassDescriptorTextures()
 		if !r.isOffscreen {
-			r.seenDrawables = [maxInFlight]id{}
-			r.seenDrawableSeq = [maxInFlight]uint64{}
-			r.seenNext = 0
+			r.clearSeenDrawables()
 			r.needFullFrame = true
 		}
 	}
@@ -478,9 +506,7 @@ func (r *Renderer) Destroy() {
 		r.fetcher.stop()
 	}
 	r.waitAllInFlight()
-	r.seenDrawables = [maxInFlight]id{}
-	r.seenDrawableSeq = [maxInFlight]uint64{}
-	r.seenNext = 0
+	r.clearSeenDrawables()
 	r.needFullFrame = true
 	r.offscreenRendered = false
 	releaseObj(r.offscreenTex)
@@ -688,9 +714,7 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 			r.fbOnly = wantFBOnly
 			r.fbOnlyInit = true
 			r.layerChanged = true
-			r.seenDrawables = [maxInFlight]id{}
-			r.seenDrawableSeq = [maxInFlight]uint64{}
-			r.seenNext = 0
+			r.clearSeenDrawables()
 			if !fullDamage {
 				fullDamage = true
 				r.promoteFullDamage(fullRect, &stats)
@@ -767,9 +791,24 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 			}
 		}
 		if seenIdx < 0 {
-			r.seenDrawables[r.seenNext] = targetTex
-			r.seenDrawableSeq[r.seenNext] = frame
-			r.seenNext = (r.seenNext + 1) % len(r.seenDrawables)
+			evict := 0
+			for i := range r.seenDrawables {
+				if r.seenDrawables[i] == 0 {
+					evict = i
+					break
+				}
+				if r.seenDrawableSeq[i] < r.seenDrawableSeq[evict] {
+					evict = i
+				}
+			}
+			if r.metalLayer != 0 {
+				if r.seenDrawables[evict] != 0 {
+					releaseObj(r.seenDrawables[evict])
+				}
+				msg0(targetTex, selRetain)
+			}
+			r.seenDrawables[evict] = targetTex
+			r.seenDrawableSeq[evict] = frame
 			if !fullDamage {
 				fullDamage = true
 				r.promoteFullDamage(fullRect, &stats)

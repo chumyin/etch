@@ -149,6 +149,20 @@ func (f *swapchainAcquirer) run(ch <-chan vkAcquireReq, done chan<- struct{}) {
 	}
 }
 
+// peek returns the swapchain image index of a completed, unconsumed prefetch
+// without consuming it. Returns ok=false when no ready prefetch exists.
+func (f *swapchainAcquirer) peek(sc vkSwapchainKHR) (uint32, bool) {
+	if sc == 0 {
+		return 0, false
+	}
+	f.mu.Lock()
+	f.ensureInitLocked()
+	ok := !f.stopped && !f.fetching && f.hasResult && (f.res == vkSuccess || f.res == vkSuboptimalKHR)
+	imgIdx := f.imgIdx
+	f.mu.Unlock()
+	return imgIdx, ok
+}
+
 // take consumes a cached or in-flight prefetched acquire result if one was
 // initiated (waiting for completion if currently in flight). Returns ok=false
 // if no prefetch was active so the caller can acquire synchronously.

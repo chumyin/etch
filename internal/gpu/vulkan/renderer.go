@@ -346,6 +346,8 @@ func (r *Renderer) rebuildSwapchain(w, h uint32) error {
 	return nil
 }
 
+const maxTrackedBufferAge = 4
+
 // BufferAge reports the age of the next swapchain or offscreen target image.
 func (r *Renderer) BufferAge() int {
 	if r == nil || r.destroyed.Load() {
@@ -360,17 +362,29 @@ func (r *Renderer) BufferAge() int {
 	if r.wsiDirty || r.wsi.swapchain == 0 || len(r.wsi.lastFrames) == 0 {
 		return 0
 	}
-	minLast := r.wsi.lastFrames[0]
+	cur := r.frameSeq.Load()
+	if imgIdx, ok := r.acquirer.peek(r.wsi.swapchain); ok && int(imgIdx) < len(r.wsi.lastFrames) {
+		last := r.wsi.lastFrames[imgIdx]
+		if last == 0 || cur < last || cur-last+1 > maxTrackedBufferAge {
+			return 0
+		}
+		return int(cur - last + 1)
+	}
+	var minLast uint64
+	hasActive := false
 	for _, f := range r.wsi.lastFrames {
-		if f < minLast {
+		if f == 0 {
+			return 0
+		}
+		if f > cur || cur-f+1 > maxTrackedBufferAge {
+			continue
+		}
+		if !hasActive || f < minLast {
 			minLast = f
+			hasActive = true
 		}
 	}
-	if minLast == 0 {
-		return 0
-	}
-	cur := r.frameSeq.Load()
-	if cur < minLast {
+	if !hasActive {
 		return 0
 	}
 	return int(cur - minLast + 1)

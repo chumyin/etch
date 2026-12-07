@@ -1131,8 +1131,8 @@ func TestMetalZeroDamageUploadPersistenceAndBufferAge(t *testing.T) {
 	}
 	swap.needFullFrame = false
 	swap.frameSeq.Store(2)
-	swap.seenDrawables = [maxInFlight]id{101, 102}
-	swap.seenDrawableSeq = [maxInFlight]uint64{1, 2}
+	swap.seenDrawables = [maxTrackedDrawables]id{101, 102}
+	swap.seenDrawableSeq = [maxTrackedDrawables]uint64{1, 2}
 	if age := swap.BufferAge(); age != 2 {
 		t.Fatalf("double-buffered swapchain BufferAge() = %d, want 2", age)
 	}
@@ -1144,6 +1144,40 @@ func TestMetalZeroDamageUploadPersistenceAndBufferAge(t *testing.T) {
 	swap.SetResidency(driver.ResidencyHidden)
 	if age := swap.BufferAge(); age != 0 {
 		t.Fatalf("hidden swapchain BufferAge() = %d, want 0", age)
+	}
+
+	// Dormant 3rd swapchain slot (> maxTrackedBufferAge) must not poison active 2-drawable BufferAge().
+	swap.needFullFrame = false
+	swap.frameSeq.Store(100)
+	swap.seenDrawables = [maxTrackedDrawables]id{101, 102, 103}
+	swap.seenDrawableSeq = [maxTrackedDrawables]uint64{100, 99, 3}
+	if age := swap.BufferAge(); age != 2 {
+		t.Fatalf("2-active + 1-dormant swapchain BufferAge() = %d, want 2", age)
+	}
+
+	// Prefetched drawable texture yields exact age for that specific drawable.
+	swap.metalLayer = 999
+	swap.fetcher = drawableFetcher{
+		drawable: 501,
+		texFn: func(d id) id {
+			if d == 501 {
+				return 103
+			}
+			return 0
+		},
+	}
+	if age := swap.BufferAge(); age != 0 {
+		t.Fatalf("prefetched dormant drawable BufferAge() = %d, want 0", age)
+	}
+	swap.fetcher.drawable = 502
+	swap.fetcher.texFn = func(d id) id {
+		if d == 502 {
+			return 101
+		}
+		return 0
+	}
+	if age := swap.BufferAge(); age != 1 {
+		t.Fatalf("prefetched active drawable BufferAge() = %d, want 1", age)
 	}
 }
 

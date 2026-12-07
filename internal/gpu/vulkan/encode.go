@@ -326,7 +326,9 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 		targetVW = r.wsi.views[imgIdx]
 		targetDS = r.wsi.descSets[imgIdx]
 		oldTargetLayout = r.wsi.layouts[imgIdx]
-		if r.wsi.lastFrames[imgIdx] == 0 {
+		prevSeq := r.wsi.lastFrames[imgIdx]
+		nextFrame := r.frameSeq.Load() + 1
+		if prevSeq == 0 || plan.BufferAge <= 0 || nextFrame <= prevSeq || nextFrame-prevSeq > uint64(plan.BufferAge) {
 			fullDamage = true
 		}
 	}

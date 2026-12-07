@@ -29,8 +29,9 @@ type drawableFetcher struct {
 	stopped  bool
 	wake     func()
 
-	// Optional test hooks overriding ObjC nextDrawable/release calls.
+	// Optional test hooks overriding ObjC nextDrawable/texture/release calls.
 	nextFn    func(layer id) id // returns an already-retained drawable
+	texFn     func(d id) id     // returns drawable's backing texture
 	releaseFn func(obj id)
 }
 
@@ -138,6 +139,26 @@ func (f *drawableFetcher) run(ch <-chan fetchReq, done chan<- struct{}) {
 			cb()
 		}
 	}
+}
+
+// peekTexture returns the backing texture of a cached, ready prefetched
+// drawable without consuming the drawable, or 0 if none is ready.
+func (f *drawableFetcher) peekTexture(layer id) id {
+	if layer == 0 {
+		return 0
+	}
+	f.mu.Lock()
+	f.ensureInitLocked()
+	var tex id
+	if !f.stopped && !f.fetching && f.drawable != 0 {
+		if f.texFn != nil {
+			tex = f.texFn(f.drawable)
+		} else {
+			tex = msg0(f.drawable, selTexture)
+		}
+	}
+	f.mu.Unlock()
+	return tex
 }
 
 // take returns a retained CAMetalDrawable if one was prefetched (waiting only

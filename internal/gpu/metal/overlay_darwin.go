@@ -72,9 +72,7 @@ func (r *Renderer) ResetSession() {
 	}
 	r.slabs.invalidateAll()
 
-	r.seenDrawables = [maxInFlight]id{}
-	r.seenDrawableSeq = [maxInFlight]uint64{}
-	r.seenNext = 0
+	r.clearSeenDrawables()
 	r.needFullFrame = true
 	r.offscreenRendered = false
 }

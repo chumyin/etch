@@ -1123,6 +1123,26 @@ func TestVulkanBufferAgeAndZeroDamageDirtyFlush(t *testing.T) {
 		t.Fatalf("WSI BufferAge after clear = %d, want 0", age)
 	}
 
+	// Dormant 3rd swapchain image older than maxTrackedBufferAge must not poison active 2-image BufferAge.
+	wsiMock.frameSeq.Store(100)
+	wsiMock.wsi.lastFrames[0] = 100
+	wsiMock.wsi.lastFrames[1] = 99
+	wsiMock.wsi.lastFrames[2] = 3
+	if age := wsiMock.BufferAge(); age != 2 {
+		t.Fatalf("WSI 2-active + 1-dormant BufferAge = %d, want 2", age)
+	}
+	wsiMock.acquirer.hasResult = true
+	wsiMock.acquirer.res = vkSuccess
+	wsiMock.acquirer.imgIdx = 2
+	if age := wsiMock.BufferAge(); age != 0 {
+		t.Fatalf("WSI peek dormant image 2 BufferAge = %d, want 0", age)
+	}
+	wsiMock.acquirer.imgIdx = 0
+	if age := wsiMock.BufferAge(); age != 1 {
+		t.Fatalf("WSI peek active image 0 BufferAge = %d, want 1", age)
+	}
+	wsiMock.acquirer.hasResult = false
+
 	// 2. Render frame 1, then mutate params/brushes/clips/layers/slab/atlas/images on a 0-damage frame.
 	maskAtlas := atlas.NewPaged(atlas.Options{BPP: 1, InitialSize: 32, MaxPageSize: 64, MaxPages: 2})
 	gSlot, _ := maskAtlas.Alloc(4, 4, 1)
