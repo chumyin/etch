@@ -499,9 +499,15 @@ func (b *TextBlock) SetParams(p text.Params) {
 	if b.spec.Source == nil && b.spec.Params == p && !b.layoutDirty && (b.layout != nil || b.doc != nil) {
 		return
 	}
-	oldText := b.spec.Params.Text
+	oldParams := b.spec.Params
+	oldText := oldParams.Text
 	hadSource := b.spec.Source != nil
 	textChanged := oldText != p.Text
+	oldNoText := oldParams
+	oldNoText.Text = ""
+	newNoText := p
+	newNoText.Text = ""
+	nonTextChanged := oldNoText != newNoText
 	b.spec.Params = p
 	b.layout = nil
 	if shouldUseDocLayout(b.spec) {
@@ -509,17 +515,20 @@ func (b *TextBlock) SetParams(p text.Params) {
 			if textChanged && !hadSource && b.spec.Source == nil {
 				b.doc.ApplyStringDiff(oldText, p.Text)
 			}
-			docP := p
-			docP.Text = ""
-			b.doc.SetParams(docP)
+			if nonTextChanged {
+				b.doc.SetParams(newNoText)
+				b.docChunksForceAll = true
+			}
+		} else {
+			b.docChunksForceAll = true
 		}
 		b.layoutDirty = false
 	} else {
 		b.doc = nil
 		b.layoutDirty = true
+		b.docChunksForceAll = true
 	}
 	b.chunkDirty = true
-	b.docChunksForceAll = true
 	b.overlayDirty = true
 	b.markPaintDirty()
 }

@@ -178,12 +178,26 @@ func (n *hotNode) setSizeAt(axis int, sz Size) {
 	n.sizeVal[axis] = sz.Val
 }
 
-func (n *hotNode) mainAlign() Align { return Align(n.align & 0xF) }
+func (n *hotNode) mainAlign() Align { return Align(n.align & 0x7) }
 
-func (n *hotNode) crossAlign() Align { return Align((n.align >> 4) & 0xF) }
+func (n *hotNode) crossAlign() Align { return Align((n.align >> 4) & 0x7) }
 
 func (n *hotNode) setAlign(main, cross Align) {
-	n.align = (uint8(main) & 0xF) | ((uint8(cross) & 0xF) << 4)
+	n.align = (n.align & alignFlagTextTruncate) | (uint8(main) & 0x7) | ((uint8(cross) & 0x7) << 4)
+}
+
+const alignFlagTextTruncate uint8 = 1 << 7
+
+func (n *hotNode) textTruncates() bool {
+	return n.align&alignFlagTextTruncate != 0
+}
+
+func (n *hotNode) setTextTruncates(on bool) {
+	if on {
+		n.align |= alignFlagTextTruncate
+	} else {
+		n.align &^= alignFlagTextTruncate
+	}
 }
 
 const (

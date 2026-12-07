@@ -653,7 +653,7 @@ func (h Handle) TextOpts(o TextOpts) Handle {
 		n := &v.nodes[h.id]
 		if n.kind == nodeText {
 			ct := v.allocColdText(n)
-			if v.setColdTextOpts(ct, o) {
+			if v.setColdTextOpts(n, ct, o) {
 				ct.invalidate()
 				v.markNodeDirty(h.id, nodeDirtyLayout|nodeDirtyCommit)
 			}
@@ -671,7 +671,7 @@ func (h Handle) MaxLines(n int) Handle {
 			opts := v.textStyleEntry(ct).opts
 			if opts.MaxLines != n {
 				opts.MaxLines = n
-				v.setColdTextOpts(ct, opts)
+				v.setColdTextOpts(nd, ct, opts)
 				ct.invalidate()
 				v.markNodeDirty(h.id, nodeDirtyLayout|nodeDirtyCommit)
 			}
@@ -689,7 +689,7 @@ func (h Handle) Truncate(mode TruncateMode) Handle {
 			opts := v.textStyleEntry(ct).opts
 			if opts.Truncate != mode {
 				opts.Truncate = mode
-				v.setColdTextOpts(ct, opts)
+				v.setColdTextOpts(nd, ct, opts)
 				ct.invalidate()
 				v.markNodeDirty(h.id, nodeDirtyLayout|nodeDirtyCommit)
 			}
@@ -708,7 +708,7 @@ func (h Handle) NoWrap() Handle {
 			opts := v.textStyleEntry(ct).opts
 			if !opts.NoWrap {
 				opts.NoWrap = true
-				v.setColdTextOpts(ct, opts)
+				v.setColdTextOpts(nd, ct, opts)
 				ct.invalidate()
 				v.markNodeDirty(h.id, nodeDirtyLayout|nodeDirtyCommit)
 			}
@@ -731,7 +731,7 @@ func (h Handle) Ellipsis() Handle {
 				opts.NoWrap = true
 				opts.Truncate = TruncateEnd
 				opts.MaxLines = 1
-				v.setColdTextOpts(ct, opts)
+				v.setColdTextOpts(nd, ct, opts)
 				ct.invalidate()
 				v.markNodeDirty(h.id, nodeDirtyLayout|nodeDirtyCommit)
 			}
@@ -749,7 +749,7 @@ func (h Handle) TextAlign(a TextAlign) Handle {
 			opts := v.textStyleEntry(ct).opts
 			if opts.Align != a {
 				opts.Align = a
-				v.setColdTextOpts(ct, opts)
+				v.setColdTextOpts(nd, ct, opts)
 				ct.invalidate()
 				v.markNodeDirty(h.id, nodeDirtyCommit)
 			}

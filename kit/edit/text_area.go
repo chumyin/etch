@@ -154,30 +154,38 @@ func TextArea(c *ui.Ctx, value *ui.State[string], opts ...TextAreaOpts) ui.Handl
 	if c != nil && c.Runtime() != nil {
 		ts = c.Runtime().Text
 	}
-	shapeForWidth := func(disp string, wrapW float32) *text.Layout {
-		if ts == nil {
-			return nil
+	docParamsFn := func() text.Params {
+		w := float32(0)
+		if !o.NoWrap {
+			w = ctrl.wrapWidth(false)
 		}
-		w := wrapW
-		if o.NoWrap {
-			w = 0
-		}
-		return ts.Layout(text.Params{
-			Text:       disp,
+		return text.Params{
 			Style:      scaledStyle,
 			Width:      w,
 			NoWrap:     o.NoWrap,
 			KeepSpaces: true,
 			RTL:        isRTL,
-		})
+		}
 	}
 	var shaper func(string) *text.Layout
 	if ts != nil {
 		shaper = func(disp string) *text.Layout {
-			return shapeForWidth(disp, ctrl.wrapWidth(o.NoWrap))
+			p := docParamsFn()
+			p.Text = disp
+			return ts.Layout(p)
 		}
 	}
 	buf.setShaper(shaper)
+	buf.setDocShaper(ts, docParamsFn)
+	if !ctrl.shapeInit || ctrl.lastStyle != scaledStyle || ctrl.lastNoWrap != o.NoWrap || ctrl.lastRTL != isRTL {
+		if ctrl.shapeInit {
+			buf.invalidateLayout()
+		}
+		ctrl.lastStyle = scaledStyle
+		ctrl.lastNoWrap = o.NoWrap
+		ctrl.lastRTL = isRTL
+		ctrl.shapeInit = true
+	}
 	buf.SyncFromState(o.Placeholder)
 
 	scrollOffset := func() (float32, float32) {
@@ -186,10 +194,7 @@ func TextArea(c *ui.Ctx, value *ui.State[string], opts ...TextAreaOpts) ui.Handl
 		}
 		return 0, 0
 	}
-	if shaper != nil {
-		sx, sy := scrollOffset()
-		buf.SetLayout(shaper(buf.DisplayText()), sx, sy, buf.lineHeight)
-	}
+	buf.scrollX, buf.scrollY = scrollOffset()
 
 	readClip := o.ReadClipboard
 	writeClip := o.WriteClipboard
@@ -278,8 +283,7 @@ func TextArea(c *ui.Ctx, value *ui.State[string], opts ...TextAreaOpts) ui.Handl
 			if ts != nil && !o.NoWrap && wrapW > 0 && (wrapW != ctrl.lastWrapW || textScale != ctrl.lastTextScale) {
 				ctrl.lastWrapW = wrapW
 				ctrl.lastTextScale = textScale
-				sx, sy := scrollOffset()
-				buf.SetLayout(shapeForWidth(buf.DisplayText(), wrapW), sx, sy, buf.lineHeight)
+				buf.invalidateLayout()
 			}
 			if o.Render == nil && ctrl.accessOn && (!prevHad || prevBounds != bounds) {
 				cfg := accessCfg
@@ -390,10 +394,7 @@ func TextArea(c *ui.Ctx, value *ui.State[string], opts ...TextAreaOpts) ui.Handl
 				}
 				_ = ctrl.rev.Get(c)
 				buf.SyncFromState(o.Placeholder)
-				if shaper != nil {
-					sx, sy := scrollOffset()
-					buf.SetLayout(shaper(buf.DisplayText()), sx, sy, buf.lineHeight)
-				}
+				buf.scrollX, buf.scrollY = scrollOffset()
 				ctrl.accessOn = c.Env().AccessibilityOn
 				ctrl.lastBuildScale = textScale
 				ctrl.lastBuildAccess = ctrl.accessOn

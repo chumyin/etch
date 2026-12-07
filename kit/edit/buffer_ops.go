@@ -331,6 +331,15 @@ func (b *TextBuffer) MoveHome(extend bool) {
 		return
 	}
 	rCaret := b.UTF16ToRune(b.caret)
+	if doc := b.usableDocLayout(); doc != nil && doc.ParagraphCount() > 0 {
+		if pi, li := doc.LineAt(rCaret); pi >= 0 && li >= 0 {
+			lines := doc.ParagraphLines(pi)
+			rStart, _ := doc.Source().ParagraphRuneRange(pi)
+			targetR := rStart + lines[li].Start
+			b.moveCaretTo(b.RuneToUTF16(targetR), extend, text.Downstream)
+			return
+		}
+	}
 	if lay := b.usableLayout(); lay != nil && len(lay.Lines) > 0 {
 		li := lay.CaretLine(text.CaretPosition{Index: rCaret, Affinity: b.affinity})
 		targetR := lay.Lines[li].Start
@@ -351,6 +360,19 @@ func (b *TextBuffer) MoveEnd(extend bool) {
 		return
 	}
 	rCaret := b.UTF16ToRune(b.caret)
+	if doc := b.usableDocLayout(); doc != nil && doc.ParagraphCount() > 0 {
+		if pi, li := doc.LineAt(rCaret); pi >= 0 && li >= 0 {
+			lines := doc.ParagraphLines(pi)
+			rStart, _ := doc.Source().ParagraphRuneRange(pi)
+			targetR := rStart + lines[li].End
+			aff := text.Downstream
+			if li+1 < len(lines) && lines[li+1].Start == lines[li].End {
+				aff = text.Upstream
+			}
+			b.moveCaretTo(b.RuneToUTF16(targetR), extend, aff)
+			return
+		}
+	}
 	if lay := b.usableLayout(); lay != nil && len(lay.Lines) > 0 {
 		li := lay.CaretLine(text.CaretPosition{Index: rCaret, Affinity: b.affinity})
 		targetR := lay.Lines[li].End
@@ -392,6 +414,58 @@ func (b *TextBuffer) MoveLines(delta int, extend bool) {
 		return
 	}
 	rCaret := b.UTF16ToRune(b.caret)
+	if doc := b.usableDocLayout(); doc != nil && doc.ParagraphCount() > 0 {
+		pos := text.CaretPosition{Index: rCaret, Affinity: b.affinity}
+		pi, li := doc.LineAt(rCaret)
+		if pi < 0 || li < 0 {
+			pi, li = 0, 0
+		}
+		if !b.hasPreferredX {
+			x, _, _ := doc.CaretAt(pos)
+			b.preferredX = x
+			b.hasPreferredX = true
+		}
+		pLines := doc.ParagraphLines(pi)
+		targetPi, targetLi := pi, li+delta
+		for targetLi < 0 && targetPi > 0 {
+			targetPi--
+			pLines = doc.ParagraphLines(targetPi)
+			targetLi += len(pLines)
+		}
+		for targetLi >= len(pLines) && targetPi+1 < doc.ParagraphCount() {
+			targetLi -= len(pLines)
+			targetPi++
+			pLines = doc.ParagraphLines(targetPi)
+		}
+		var target16 int
+		var aff text.Affinity
+		if targetLi < 0 {
+			target16 = 0
+			aff = text.Downstream
+		} else if targetLi >= len(pLines) {
+			target16 = len(b.units)
+			aff = text.Downstream
+		} else {
+			paraY := doc.ParagraphY(targetPi)
+			tl := pLines[targetLi]
+			newPos := doc.PositionAt(b.preferredX, paraY+tl.Y+tl.Height*0.5)
+			target16 = b.RuneToUTF16(newPos.Index)
+			aff = newPos.Affinity
+		}
+		changed := target16 != b.caret || (!extend && b.anchor != target16)
+		if extend {
+			b.caret = target16
+		} else {
+			b.anchor = target16
+			b.caret = target16
+		}
+		b.affinity = aff
+		if changed {
+			b.breakCoalescing()
+			b.bumpRev()
+		}
+		return
+	}
 	if lay := b.usableLayout(); lay != nil && len(lay.Lines) > 0 {
 		pos := text.CaretPosition{Index: rCaret, Affinity: b.affinity}
 		li := lay.CaretLine(pos)
@@ -485,6 +559,9 @@ func (b *TextBuffer) logicalLineStarts() []int {
 
 // LineCount returns the number of lines in the shaped layout (or logical lines).
 func (b *TextBuffer) LineCount() int {
+	if doc := b.usableDocLayout(); doc != nil {
+		return max(doc.LineCountEstimate(), 1)
+	}
 	if lay := b.usableLayout(); lay != nil && len(lay.Lines) > 0 {
 		return len(lay.Lines)
 	}
@@ -562,13 +639,15 @@ func (b *TextBuffer) ReplaceText(r *input.TextRange, txt string) {
 		b.recordUndoBeforeEdit(kind)
 	}
 
-	ins := utf16.Encode([]rune(txt))
-	next := make([]uint16, 0, len(b.units)-(e-a)+len(ins))
-	next = append(next, b.units[:a]...)
-	next = append(next, ins...)
-	next = append(next, b.units[e:]...)
-	b.units = next
-	b.rebuildRunes()
+	ra := countRunesUTF16(b.units[:a])
+	re := ra + countRunesUTF16(b.units[a:e])
+	insRunes := []rune(txt)
+	ins := utf16.Encode(insRunes)
+	b.units = slices.Replace(b.units, a, e, ins...)
+	b.runes = slices.Replace(b.runes, ra, re, insRunes...)
+	b.boundsValid = false
+	b.cachedTextValid = false
+	b.invalidateLayout()
 
 	caret := a + len(ins)
 	b.anchor, b.caret = caret, caret
@@ -621,13 +700,15 @@ func (b *TextBuffer) SetMarkedText(r *input.TextRange, txt string, sel input.Tex
 		b.hasPreMarkSnap = true
 	}
 
-	ins := utf16.Encode([]rune(txt))
-	next := make([]uint16, 0, len(b.units)-(e-a)+len(ins))
-	next = append(next, b.units[:a]...)
-	next = append(next, ins...)
-	next = append(next, b.units[e:]...)
-	b.units = next
-	b.rebuildRunes()
+	ra := countRunesUTF16(b.units[:a])
+	re := ra + countRunesUTF16(b.units[a:e])
+	insRunes := []rune(txt)
+	ins := utf16.Encode(insRunes)
+	b.units = slices.Replace(b.units, a, e, ins...)
+	b.runes = slices.Replace(b.runes, ra, re, insRunes...)
+	b.boundsValid = false
+	b.cachedTextValid = false
+	b.invalidateLayout()
 
 	if len(ins) > 0 {
 		b.hasMarked = true
@@ -659,6 +740,18 @@ func (b *TextBuffer) UnmarkText() {
 
 func (b *TextBuffer) caretRectAt(rIdx int, aff text.Affinity) geom.RectF {
 	lh := b.effectiveLineHeight()
+	if doc := b.usableDocLayout(); doc != nil && doc.ParagraphCount() > 0 {
+		x, y, h := doc.CaretAt(text.CaretPosition{Index: rIdx, Affinity: aff})
+		if h <= 0 {
+			h = lh
+		}
+		return geom.RectF{
+			X: float64(x - b.scrollX),
+			Y: float64(y - b.scrollY),
+			W: 2,
+			H: float64(h),
+		}
+	}
 	if lay := b.usableLayout(); lay != nil && len(lay.Lines) > 0 {
 		x, y, h := lay.CaretAt(text.CaretPosition{Index: rIdx, Affinity: aff})
 		if h <= 0 {
@@ -727,6 +820,19 @@ func (b *TextBuffer) rangeRects(rStart, rEnd int) []geom.RectF {
 	if rEnd <= rStart {
 		return nil
 	}
+	if doc := b.usableDocLayout(); doc != nil && doc.ParagraphCount() > 0 {
+		rects := doc.AppendSelection(nil, rStart, rEnd, 0, 0)
+		out := make([]geom.RectF, len(rects))
+		for i, r := range rects {
+			out[i] = geom.RectF{
+				X: float64(r.X - b.scrollX),
+				Y: float64(r.Y - b.scrollY),
+				W: float64(r.W),
+				H: float64(r.H),
+			}
+		}
+		return out
+	}
 	if lay := b.usableLayout(); lay != nil && len(lay.Lines) > 0 {
 		rects := lay.SelectionVisual(rStart, rEnd, false)
 		out := make([]geom.RectF, len(rects))
@@ -780,6 +886,10 @@ func (b *TextBuffer) rangeRects(rStart, rEnd int) []geom.RectF {
 }
 
 func (b *TextBuffer) positionForLocalPoint(x, y float32) (int, text.Affinity) {
+	if doc := b.usableDocLayout(); doc != nil && doc.ParagraphCount() > 0 {
+		pos := doc.PositionAt(x+b.scrollX, y+b.scrollY)
+		return b.RuneToUTF16(pos.Index), pos.Affinity
+	}
 	if lay := b.usableLayout(); lay != nil && len(lay.Lines) > 0 {
 		pos := lay.PositionAt(x+b.scrollX, y+b.scrollY)
 		return b.RuneToUTF16(pos.Index), pos.Affinity

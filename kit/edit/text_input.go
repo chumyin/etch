@@ -88,6 +88,11 @@ type textFieldCtrl struct {
 	lastTextScale   float32
 	lastBuildScale  float32
 	lastBuildAccess bool
+	lastNoWrap      bool
+	lastRTL         bool
+	lastMask        rune
+	lastStyle       text.Style
+	shapeInit       bool
 	onLayoutChange  func()
 }
 
@@ -564,10 +569,16 @@ func TextInput(c *ui.Ctx, value *ui.State[string], opts ...TextInputOpts) ui.Han
 		}
 	}
 	buf.setShaper(shaper)
-	buf.SyncFromState(o.Placeholder)
-	if shaper != nil {
-		buf.SetLayout(shaper(buf.DisplayText()), buf.scrollX, 0, buf.lineHeight)
+	if !ctrl.shapeInit || ctrl.lastStyle != scaledStyle || ctrl.lastRTL != isRTL || ctrl.lastMask != maskChar {
+		if ctrl.shapeInit {
+			buf.invalidateLayout()
+		}
+		ctrl.lastStyle = scaledStyle
+		ctrl.lastRTL = isRTL
+		ctrl.lastMask = maskChar
+		ctrl.shapeInit = true
 	}
+	buf.SyncFromState(o.Placeholder)
 
 	readClip := o.ReadClipboard
 	writeClip := o.WriteClipboard
@@ -715,9 +726,6 @@ func TextInput(c *ui.Ctx, value *ui.State[string], opts ...TextInputOpts) ui.Han
 				}
 				_ = ctrl.rev.Get(c)
 				buf.SyncFromState(o.Placeholder)
-				if shaper != nil {
-					buf.SetLayout(shaper(buf.DisplayText()), buf.scrollX, 0, buf.lineHeight)
-				}
 				ctrl.ensureSingleLineCaretVisible()
 				ctrl.accessOn = c.Env().AccessibilityOn
 				ctrl.lastBuildScale = textScale

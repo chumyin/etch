@@ -444,7 +444,8 @@ func (v *View) setColdTextStyle(ct *coldText, s text.Style) bool {
 	return true
 }
 
-func (v *View) setColdTextOpts(ct *coldText, o TextOpts) bool {
+func (v *View) setColdTextOpts(n *hotNode, ct *coldText, o TextOpts) bool {
+	n.setTextTruncates(o.Truncate != TruncateNone)
 	cur := v.textStyleEntry(ct)
 	if cur.opts == o {
 		return false

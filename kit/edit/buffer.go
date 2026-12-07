@@ -68,18 +68,26 @@ type TextBuffer struct {
 	txBase        undoSnapshot
 	txMutated     bool
 
-	layout       *text.Layout
-	layoutDirty  bool
-	shaper       func(displayText string) *text.Layout
-	scrollX      float32
-	scrollY      float32
-	originX      float32
-	originY      float32
-	lineHeight   float32
-	charAdvance  float32
-	bounds       text.Boundaries
-	boundsValid  bool
-	bound        *ui.State[string]
+	layout          *text.Layout
+	layoutDirty     bool
+	shaper          func(displayText string) *text.Layout
+	doc             *text.DocLayout
+	docDirty        bool
+	docText         string
+	docParams       text.Params
+	docSys          *text.System
+	docParamsFn     func() text.Params
+	scrollX         float32
+	scrollY         float32
+	originX         float32
+	originY         float32
+	lineHeight      float32
+	charAdvance     float32
+	bounds          text.Boundaries
+	boundsValid     bool
+	cachedText      string
+	cachedTextValid bool
+	bound           *ui.State[string]
 	displayState *ui.State[string]
 	rev          *ui.State[uint64]
 	placeholder  string
@@ -93,18 +101,18 @@ func NewTextBuffer(initial string) *TextBuffer {
 	u := utf16.Encode(r)
 	n := len(u)
 	return &TextBuffer{
-		MaxUndo:      defaultMaxUndo,
-		units:        u,
-		runes:        r,
-		anchor:       n,
-		caret:        n,
-		preferredCol: -1,
-		lineHeight:   18,
-		charAdvance:  8,
-		displayState: ui.NewState(initial),
-		rev:          ui.NewState[uint64](0),
-		lastSynced:   initial,
-		hasSynced:    true,
+		MaxUndo:         defaultMaxUndo,
+		units:           u,
+		runes:           r,
+		anchor:          n,
+		caret:           n,
+		preferredCol:    -1,
+		lineHeight:      18,
+		charAdvance:     8,
+		displayState:    ui.NewState(initial),
+		rev:             ui.NewState[uint64](0),
+		lastSynced:      initial,
+		hasSynced:       true,
 	}
 }
 
@@ -212,7 +220,8 @@ func countRunesUTF16(u []uint16) int {
 func (b *TextBuffer) rebuildRunes() {
 	b.runes = utf16.Decode(b.units)
 	b.boundsValid = false
-	b.layoutDirty = true
+	b.cachedTextValid = false
+	b.invalidateLayout()
 }
 
 func (b *TextBuffer) ensureBoundaries() *text.Boundaries {
@@ -254,13 +263,18 @@ func (b *TextBuffer) RuneToUTF16(runeIdx int) int {
 
 // Text returns the real plain text stored in b.
 func (b *TextBuffer) Text() string {
-	return string(b.runes)
+	if b.cachedTextValid {
+		return b.cachedText
+	}
+	b.cachedText = string(b.runes)
+	b.cachedTextValid = true
+	return b.cachedText
 }
 
 // DisplayText returns the rendered text (masked by MaskChar when non-zero).
 func (b *TextBuffer) DisplayText() string {
 	if b.MaskChar == 0 {
-		return string(b.runes)
+		return b.Text()
 	}
 	n := len(b.runes)
 	if n == 0 {
@@ -588,7 +602,9 @@ func (b *TextBuffer) Clear() {
 	b.units = b.units[:0]
 	b.runes = b.runes[:0]
 	b.boundsValid = false
-	b.layoutDirty = true
+	b.cachedText = ""
+	b.cachedTextValid = false
+	b.invalidateLayout()
 	b.anchor = 0
 	b.caret = 0
 	b.affinity = text.Downstream
@@ -608,6 +624,8 @@ func (b *TextBuffer) Clear() {
 func (b *TextBuffer) SetLayout(lay *text.Layout, scrollX, scrollY, lineHeight float32) {
 	b.layout = lay
 	b.layoutDirty = false
+	b.doc = nil
+	b.docDirty = false
 	b.scrollX = scrollX
 	b.scrollY = scrollY
 	if lineHeight > 0 {
@@ -633,12 +651,55 @@ func (b *TextBuffer) SetCharAdvance(adv float32) {
 	}
 }
 
+func (b *TextBuffer) invalidateLayout() {
+	b.layoutDirty = true
+	b.docDirty = true
+}
+
 func (b *TextBuffer) setShaper(fn func(displayText string) *text.Layout) {
 	b.shaper = fn
 }
 
+func (b *TextBuffer) setDocShaper(sys *text.System, paramsFn func() text.Params) {
+	b.docSys = sys
+	b.docParamsFn = paramsFn
+}
+
+const docLayoutThresholdBytes = 16 * 1024
+
+func (b *TextBuffer) usableDocLayout() *text.DocLayout {
+	if !b.Multiline || b.MaskChar != 0 || b.docSys == nil || b.docParamsFn == nil {
+		return nil
+	}
+	disp := b.Text()
+	if len(disp) < docLayoutThresholdBytes || !strings.ContainsRune(disp, '\n') {
+		b.doc = nil
+		b.docText = ""
+		return nil
+	}
+	p := b.docParamsFn()
+	if b.doc == nil || b.docParams != p {
+		pInit := p
+		pInit.Text = disp
+		b.doc = text.NewDocLayout(b.docSys, pInit, nil)
+		b.docParams = p
+		b.docText = disp
+		b.docDirty = false
+		return b.doc
+	}
+	if b.docDirty || b.docText != disp {
+		b.doc.ApplyStringDiff(b.docText, disp)
+		b.docText = disp
+		b.docDirty = false
+	}
+	return b.doc
+}
+
 func (b *TextBuffer) usableLayout() *text.Layout {
-	if b.layoutDirty && b.shaper != nil {
+	if b.usableDocLayout() != nil {
+		return nil
+	}
+	if (b.layoutDirty || b.layout == nil) && b.shaper != nil {
 		b.layout = b.shaper(b.DisplayText())
 		b.layoutDirty = false
 	}

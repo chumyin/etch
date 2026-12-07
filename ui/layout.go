@@ -741,10 +741,8 @@ func (v *View) effectiveShrinkWeight(id NodeID, cn *hotNode, horizontal bool) fl
 	case sizeFlagHasExtraShrink:
 		return v.nodeShrinkWeight(id)
 	}
-	if horizontal && cn.kind == nodeText && cn.coldText != 0 {
-		if v.textStyleEntry(&v.coldTexts[cn.coldText]).opts.Truncate != TruncateNone {
-			return 1
-		}
+	if horizontal && cn.textTruncates() {
+		return 1
 	}
 	return 0
 }
