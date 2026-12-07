@@ -652,7 +652,7 @@ func (v *View) onEnvChanged(s *engine.Surface, env input.Env, mask input.EnvMask
 		}
 	}
 	if v.builtOnce && mask&(input.EnvDark|input.EnvPreferences|input.EnvUIFont|input.EnvFontRendering|
-		input.EnvLocale|input.EnvRegion|input.EnvRightToLeft|input.EnvActive|input.EnvVibrancy|input.EnvWideGamut) != 0 {
+		input.EnvLocale|input.EnvRegion|input.EnvRightToLeft|input.EnvFocused|input.EnvActive|input.EnvVibrancy|input.EnvWideGamut|input.EnvTitleBar) != 0 {
 		v.surf.MarkScopeDirty(1)
 	}
 }
