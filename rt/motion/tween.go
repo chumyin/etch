@@ -75,6 +75,7 @@ type tweenSlot struct {
 	to       float32
 	value    float32
 	onSettle func()
+	observer func()
 }
 
 // TweenInfo describes a live tween track's configuration and playback phase.

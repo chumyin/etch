@@ -21,13 +21,13 @@ type DialogParts struct {
 type DialogOpts struct {
 	Label            string
 	Description      string
-	TestID           string
-	Alert            bool
-	Modal            *bool
-	DismissOnOutside *bool
-	DismissOnEscape  *bool
-	FocusTrap        *bool
-	InitialFocus     *ui.Ref
+	TestID             string
+	Alert              bool
+	NonModal           bool
+	NoDismissOnOutside bool
+	NoDismissOnEscape  bool
+	NoFocusTrap        bool
+	InitialFocus       *ui.Ref
 	ZOrder           int32
 	Transition       motion.TransitionSpec
 	OnDismiss        func(focus.DismissReason)
@@ -75,10 +75,7 @@ func AlertDialog(
 		o = opts[0]
 	}
 	o.Alert = true
-	if o.DismissOnOutside == nil {
-		f := false
-		o.DismissOnOutside = &f
-	}
+	o.NoDismissOnOutside = true
 	renderDialog(c, open, false, 0, render, o)
 }
 
@@ -105,17 +102,16 @@ func renderDialog(
 	render func(c *ui.Ctx, d DialogParts),
 	o DialogOpts,
 ) {
-	modal := boolDefault(o.Modal, true)
-	defaultOutside := !o.Alert
-	dismissOutside := boolDefault(o.DismissOnOutside, defaultOutside)
-	dismissEscape := boolDefault(o.DismissOnEscape, true)
-	focusTrap := boolDefault(o.FocusTrap, true)
+	modal := !o.NonModal
+	dismissOutside := !o.NoDismissOnOutside && !o.Alert
+	dismissEscape := !o.NoDismissOnEscape
+	focusTrap := !o.NoFocusTrap
 	role := input.RoleDialog
 	if o.Alert {
 		role = input.RoleAlertDialog
 	}
 
-	ui.ScopeWhen(c, true, func(c *ui.Ctx) {
+	ui.Boundary(c, func(c *ui.Ctx) {
 		slot := ui.Use(c, func() *dialogSlot { return &dialogSlot{} })
 		panelRef := ui.UseRef(c)
 		isOpen := false
@@ -151,7 +147,7 @@ func renderDialog(
 				},
 			}).
 				Inset(ui.PadAll(0)).
-				Align(ui.AlignCenter, ui.AlignCenter).
+				Center().
 				OnKeyDown(func(ev *ui.InputEvent) {
 					if dismissEscape && ev.Key == input.KeyEscape {
 						dismissWith(focus.DismissEscape)

@@ -39,7 +39,7 @@ func TestScrollChoreographyExprDAGAndCleanup(t *testing.T) {
 			}
 
 			ui.Col(c).Size(ui.Fill, ui.Fill).Clip(ui.ClipRect).
-				ScrollState(scrollSt, ui.ScrollOpts{Axes: ui.ScrollVertical}).
+				Scroll(ui.ScrollOpts{State: scrollSt, Axes: ui.ScrollVertical}).
 				Pad(ui.Edge{Top: 96, Left: 40, Right: 40, Bottom: 40}).Gap(12).
 				Body(func() {
 					for i := range 60 {

@@ -212,7 +212,7 @@ func TestScrollCleanupZeroesExprIDs(t *testing.T) {
 			if !visible.Get(c) {
 				h = h.Collapsed()
 			}
-			h = h.ScrollState(st, ScrollOpts{Axes: ScrollVertical}).
+			h = h.Scroll(ScrollOpts{State: st, Axes: ScrollVertical}).
 				Body(func() {
 					Box(c).Size(Px(120), Px(240)).Bg(Hex(0x334155))
 				})
@@ -253,7 +253,7 @@ func TestDirectChildStickySpansScrollContent(t *testing.T) {
 
 	tv, err := NewTestView(func(c *Ctx) {
 		Col(c).Size(Px(100), Px(100)).Bg(Hex(0x000000)).
-			ScrollState(st, ScrollOpts{Axes: ScrollVertical}).
+			Scroll(ScrollOpts{State: st, Axes: ScrollVertical}).
 			Body(func() {
 				// Direct child of Scroll container (parent == scrollID): contentH is 300.
 				Box(c).Size(Px(100), Px(20)).Bg(Hex(0x0000ff)).Sticky(StickyTop(0))
@@ -291,7 +291,7 @@ func TestAnchorToTracksGPUScrollOnDirtyMotion(t *testing.T) {
 		targetRef := UseRef(c)
 		ZStack(c).Size(Px(160), Px(160)).Bg(Hex(0x000000)).Body(func() {
 			Col(c).Size(Px(100), Px(160)).
-				ScrollState(st, ScrollOpts{Axes: ScrollVertical}).
+				Scroll(ScrollOpts{State: st, Axes: ScrollVertical}).
 				Body(func() {
 					Box(c).Size(Px(100), Px(60)).Bg(Hex(0x111111))
 					Box(c).Ref(targetRef).Size(Px(40), Px(20)).Bg(Hex(0x0000ff))
@@ -375,7 +375,7 @@ func TestScrollStateOffsetXAndProgressX(t *testing.T) {
 	tv, err := NewTestView(func(c *Ctx) {
 		ZStack(c).Size(Px(100), Px(60)).Bg(Hex(0x000000)).Body(func() {
 			Row(c).Size(Px(100), Px(60)).
-				ScrollState(st, ScrollOpts{Axes: ScrollHorizontal}).
+				Scroll(ScrollOpts{State: st, Axes: ScrollHorizontal}).
 				Body(func() {
 					Box(c).Size(Px(300), Px(60)).Bg(Hex(0x1e293b))
 				})
@@ -436,19 +436,19 @@ func TestLongSessionChurnZeroLeaks(t *testing.T) {
 								BgBrush(grad).
 								BackdropFilters(FilterBlur(8)).
 								Shadow(Shadow{Blur: 4, Color: RGBA(0, 0, 0, 0.5)}).
-								ScrollState(scrollSt, ScrollOpts{Axes: ScrollVertical}).
+								Scroll(ScrollOpts{State: scrollSt, Axes: ScrollVertical}).
 								Body(func() {
 									Box(c).Size(Px(120), Px(20)).Sticky(StickyTop(0))
 									Grid(c).
-									GridCols(TrackFixed(40), TrackFr(1)).GridRows(TrackFixed(20), TrackFixed(20)).
-									Body(func() {
-										Box(c).Size(Px(40), Px(20))
-										Box(c).Size(Px(40), Px(20))
-									})
-							})
+										GridCols(TrackFixed(40), TrackFr(1)).GridRows(TrackFixed(20), TrackFixed(20)).
+										Body(func() {
+											Box(c).Size(Px(40), Px(20))
+											Box(c).Size(Px(40), Px(20))
+										})
+								})
+						})
+						Portal(c, PortalOpts{Modal: false}).Size(Px(60), Px(30)).Bg(Hex(0x1e293b))
 					})
-					Portal(c, PortalOpts{Modal: false}).Size(Px(60), Px(30)).Bg(Hex(0x1e293b))
-				})
 				})
 			}
 		})
@@ -515,7 +515,7 @@ func TestIdleZeroWakeupsAtRest(t *testing.T) {
 		Box(c).Size(Px(160), Px(160)).Bg(Hex(0x000000)).Body(func() {
 			x := Spring(c, 40, motion.SpringSpec{Stiffness: 180, Damping: 20})
 			Col(c).Size(Px(160), Px(100)).Pos(x.Value(), 0).
-				ScrollState(scrollSt, ScrollOpts{Axes: ScrollVertical}).
+				Scroll(ScrollOpts{State: scrollSt, Axes: ScrollVertical}).
 				Body(func() {
 					Box(c).Size(Px(160), Px(300)).Bg(Hex(0x1e293b))
 				})

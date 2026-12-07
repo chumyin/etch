@@ -52,7 +52,7 @@ func TestShowcaseEndToEndAllPagesAndPatterns(t *testing.T) {
 		t.Fatalf("pan card SpringState caused unexpected rebuilds: %d -> %d", baseBuilds, st.PanBuilds)
 	}
 
-	// 2. Forms page: FormField label click focus + live Error alert.
+	// 2. Forms page: FormField label click focus + live Error alert + live Slider.
 	tv.ClickTestID(t, "tab-Forms")
 	tv.Settle(20)
 	tv.ClickTestID(t, "validate-btn")
@@ -61,6 +61,7 @@ func TestShowcaseEndToEndAllPagesAndPatterns(t *testing.T) {
 	if len(tv.Alerts()) == 0 {
 		t.Fatal("expected live error alert on FormField validation")
 	}
+	tv.MustFindByTestID(t, "vol-slider")
 
 	// 3. Data page: Table keyboard resize (RoleSplitter) + VirtualList Alt+Down reorder.
 	tv.ClickTestID(t, "tab-Data")

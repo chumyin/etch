@@ -23,7 +23,7 @@ func renderPerfTasksSubView(c *ui.Ctx, st *Store) {
 	}
 	spotlight := jumpFocus.Tab == TabPerf && jumpFocus.SubView == "tasks"
 
-	ui.Col(c).W(ui.Fill).Pad(ui.PadXY(8, 8)).Gap(8).Body(func() {
+	ui.Col(c).W(ui.Fill).PadXY(8, 8).Gap(8).Body(func() {
 		DevSpotlightCard(c, "UI.TASK GOROUTINE X-RAY", icon.Cpu, true, spotlight, func() {
 			ToolbarGroup(c, func() {
 				if tasks.LeakSuspects > 0 {
@@ -146,20 +146,20 @@ func renderTaskInfoRow(c *ui.Ctx, st *Store, ti ctl.TaskInfo, active bool) {
 	}
 
 	ui.Row(c).W(ui.Fill).PadXY(0, 3).Gap(6).Align(ui.AlignSpaceBetween, ui.AlignCenter).Body(func() {
-		ui.Col(c).Gap(2).Shrink(1).MinW(ui.Px(0)).Body(func() {
-			ui.Row(c).Gap(5).Align(ui.AlignStart, ui.AlignCenter).Body(func() {
-				Chip(c, statusLabel, statusFG, statusBG).Shrink(0)
+		ui.Col(c).Gap(2).Shrink(1).Body(func() {
+			ui.Row(c).Gap(5).Cross(ui.AlignCenter).Body(func() {
+				Chip(c, statusLabel, statusFG, statusBG)
 				if ti.CancelReason != "" {
 					ui.Key(c, "rsn", func() {
-						Chip(c, ti.CancelReason, ColTextMuted, ColWell).Shrink(0)
+						Chip(c, ti.CancelReason, ColTextMuted, ColWell)
 					})
 				}
 				if ti.Restarts > 0 {
 					ui.Key(c, "rst", func() {
-						Chip(c, fmt.Sprintf("×%d", ti.Restarts), ColViolet, ColVioletFill).Shrink(0)
+						Chip(c, fmt.Sprintf("×%d", ti.Restarts), ColViolet, ColVioletFill)
 					})
 				}
-				ui.Text(c, keyLine, StyleMonoSmall()).Fg(ColTextStrong).NoWrap(true).Truncate(ui.TruncateEnd).Shrink(1).MinW(ui.Px(0))
+				ui.Text(c, keyLine, StyleMonoSmall()).Fg(ColTextStrong).Ellipsis()
 			})
 			ownerMeta := timeText
 			if ti.TestID != "" {
@@ -167,7 +167,7 @@ func renderTaskInfoRow(c *ui.Ctx, st *Store, ti ctl.TaskInfo, active bool) {
 			} else if ti.Label != "" {
 				ownerMeta += fmt.Sprintf(" · %q", ti.Label)
 			}
-			ui.Text(c, ownerMeta, StyleMonoSmall()).Fg(ColTextDim).NoWrap(true).Truncate(ui.TruncateEnd)
+			ui.Text(c, ownerMeta, StyleMonoSmall()).Fg(ColTextDim).Ellipsis()
 		})
 
 		if ti.NodeID != 0 || ti.ScopeID != 0 {
@@ -184,7 +184,7 @@ func renderTaskInfoRow(c *ui.Ctx, st *Store, ti ctl.TaskInfo, active bool) {
 					} else {
 						st.JumpToScope(sid)
 					}
-				}).Shrink(0)
+				})
 			})
 		}
 	})

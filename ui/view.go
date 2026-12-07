@@ -221,6 +221,8 @@ type View struct {
 	frameReqScopes        []ScopeID
 	drawReqKeys           []NodeKey
 	asyncDrawReqKeys      []NodeKey
+	drawReqRefs           []drawReqRef
+	asyncDrawReqRefs      []drawReqRef
 	coldTexts             []coldText
 	freeTexts             []uint32
 	coldTextExtras        []coldTextExtra
@@ -1122,7 +1124,7 @@ func (c *Ctx) View() *View {
 	return c.v
 }
 
-// Now returns the active frame's deterministic clock timestamp on v's Surface,
+// FrameNow returns the active frame's deterministic clock timestamp on v's Surface,
 // tracking virtual time in uitest as well as monotonic vsync time in live views.
 func (v *View) FrameNow() time.Time {
 	if v == nil {
@@ -1400,7 +1402,11 @@ func (c *Ctx) acquireSpring(initial, target float32, spec motion.SpringSpec) *mo
 		if val, ok := mot.Value(ms.track); ok {
 			ms.curVal = val
 		}
-		if !almostEqual32(ms.target, target) {
+		if spec.Instant {
+			mot.Snap(ms.track, target)
+			ms.target = target
+			ms.curVal = target
+		} else if !almostEqual32(ms.target, target) {
 			ms.target = target
 			mot.SetSpringTarget(ms.track, target, &spec, nil)
 		}
@@ -1499,7 +1505,11 @@ func (c *Ctx) acquireTransition(initial, target float32, spec motion.TransitionS
 		if val, ok := mot.Value(ms.track); ok {
 			ms.curVal = val
 		}
-		if !almostEqual32(ms.target, target) {
+		if spec.Instant {
+			mot.Snap(ms.track, target)
+			ms.target = target
+			ms.curVal = target
+		} else if !almostEqual32(ms.target, target) {
 			ms.target = target
 			mot.RetargetTransition(ms.track, spec, target, nil)
 		}
@@ -1611,41 +1621,6 @@ func (c *Ctx) acquireTween(active bool, from, to float32, spec motion.TweenSpec,
 	ms.tweenBezier = spec.Bezier
 	ms.tweenResetKey = resetKey
 	return ms
-}
-
-// AuditParity builds a fresh offscreen View from scratch with the same root, viewport,
-// scale, and backend, and verifies pixel parity against v's incremental frame.
-func (v *View) AuditParity(maxDelta int) error {
-	if v == nil || v.surf == nil {
-		return nil
-	}
-	w, hPx, got := v.surf.Capture()
-	sc := float64(v.surf.Scale())
-	if sc <= 0 {
-		sc = 1
-	}
-	dipW := float64(max(w, 1)) / sc
-	dipH := float64(max(hPx, 1)) / sc
-	bk := ""
-	if v.rt != nil {
-		bk = v.rt.Backend
-	}
-	freshRT := engine.NewRuntime(engine.RuntimeOptions{Backend: bk})
-	defer freshRT.Close()
-	freshOpts := v.opts
-	freshOpts.DisableTasks = true
-	freshView := NewView(freshRT, v.rootFn, freshOpts)
-	defer freshView.Detach()
-	freshView.surf.AttachTarget(engine.SurfaceTarget{
-		InitialWidth:  dipW,
-		InitialHeight: dipH,
-		InitialScale:  float32(sc),
-		InitialEnv:    v.surf.Env(),
-	})
-	freshView.surf.MarkDirty(input.DirtyTree)
-	freshView.surf.StepFrame(input.SurfaceEvent{Timestamp: 16 * time.Millisecond})
-	_, _, want := freshView.surf.Capture()
-	return engine.ComparePixels("ui-incremental-vs-full", got, want, w, hPx, maxDelta)
 }
 
 var _ = unsafe.Sizeof(Color{})

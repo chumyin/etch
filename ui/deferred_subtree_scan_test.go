@@ -17,7 +17,7 @@ func TestDeferredSubtreeSkipScanOnPaintOnlyCommit(t *testing.T) {
 		Col(c).
 			Size(Fill, Fill).
 			Clip(ClipRect).
-			ScrollState(scroll, ScrollOpts{Axes: ScrollVertical}).
+			Scroll(ScrollOpts{State: scroll, Axes: ScrollVertical}).
 			Bg(Hex(0xFFFFFF)).
 			Body(func() {
 				for i := range 300 {

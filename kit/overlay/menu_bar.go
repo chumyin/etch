@@ -29,13 +29,16 @@ func ContextMenu(
 	if len(opts) > 0 {
 		o = opts[0]
 	}
-	loop := boolDefault(o.Loop, true)
+	loop := !o.NoLoop
 	subSide := submenuSideOrDefault(o.SubmenuSide)
 
-	ui.ScopeWhen(c, true, func(c *ui.Ctx) {
+	ui.Boundary(c, func(c *ui.Ctx) {
 		ctrlClick := runtime.GOOS == "darwin"
-		if o.CtrlClick != nil {
-			ctrlClick = *o.CtrlClick
+		switch o.CtrlClick {
+		case CtrlClickEnable:
+			ctrlClick = true
+		case CtrlClickDisable:
+			ctrlClick = false
 		}
 
 		slot := ui.Use(c, func() *contextMenuSlot {
@@ -82,7 +85,7 @@ func ContextMenu(
 		}
 
 		targetH := ui.Box(c).Ref(targetRef)
-		if boolDefault(o.Focusable, true) {
+		if !o.NonFocusable {
 			targetH = targetH.Focusable()
 		}
 		targetH = targetH.
@@ -193,7 +196,7 @@ func MenuBar(
 	if len(opts) > 0 {
 		o = opts[0]
 	}
-	loop := boolDefault(o.Loop, true)
+	loop := !o.NoLoop
 	subSide := submenuSideOrDefault(o.SubmenuSide)
 
 	barH := ui.Row(c).
@@ -270,126 +273,126 @@ func MenuBar(
 				trigH := ui.Row(c).Ref(slot.triggerRefs[idx])
 				slot.roving.Register(idx, slot.triggerRefs[idx], sec.Disabled)
 
-			states := input.AccessFocusable
-			if sec.Disabled {
-				states = input.AccessDisabled
-			} else if secOpen {
-				states |= input.AccessExpanded
-			}
+				states := input.AccessFocusable
+				if sec.Disabled {
+					states = input.AccessDisabled
+				} else if secOpen {
+					states |= input.AccessExpanded
+				}
 
-			trigH = trigH.
-				Focusable().
-				Disabled(sec.Disabled).
-				TabIndex(slot.roving.TabIndex(c, idx)).
-				Access(ui.Access{
-					Role:     input.RoleMenuItem,
-					Label:    sec.Label,
-					HasPopup: input.PopupMenu,
-					States:   states,
-					PosInSet: idx + 1,
-					SetSize:  len(sections),
-					Actions:  input.ActionPress,
-					OnAction: func(kind input.AccessActionKind, _ input.SurfaceEvent) bool {
-						if !sec.Disabled && kind == input.AccessPress {
-							slot.suppressNextClick = false
-							if slot.activeIdx.Peek() == idx {
-								setActive(-1)
-							} else {
-								slot.pendingMenuFocus = 1
-								setActive(idx)
+				trigH = trigH.
+					Focusable().
+					Disabled(sec.Disabled).
+					TabIndex(slot.roving.TabIndex(c, idx)).
+					Access(ui.Access{
+						Role:     input.RoleMenuItem,
+						Label:    sec.Label,
+						HasPopup: input.PopupMenu,
+						States:   states,
+						PosInSet: idx + 1,
+						SetSize:  len(sections),
+						Actions:  input.ActionPress,
+						OnAction: func(kind input.AccessActionKind, _ input.SurfaceEvent) bool {
+							if !sec.Disabled && kind == input.AccessPress {
+								slot.suppressNextClick = false
+								if slot.activeIdx.Peek() == idx {
+									setActive(-1)
+								} else {
+									slot.pendingMenuFocus = 1
+									setActive(idx)
+								}
+								return true
 							}
-							return true
-						}
-						return false
-					},
-				}).
-				Input(ui.Input{
-					OnPointerDown: func(ev *ui.InputEvent) {
-						if ev.Button != 0 {
+							return false
+						},
+					}).
+					Input(ui.Input{
+						OnPointerDown: func(ev *ui.InputEvent) {
+							if ev.Button != 0 {
+								return
+							}
+							if slot.justDismissedOutside {
+								slot.justDismissedOutside = false
+								slot.suppressNextClick = slot.dismissedIdx == idx
+							} else {
+								slot.suppressNextClick = false
+							}
+						},
+						OnPointerCancel: func(*ui.InputEvent) {
+							slot.suppressNextClick = false
+						},
+						OnPointerHover: func(entered bool, _ *ui.InputEvent) {
+							if entered && !sec.Disabled {
+								cur := slot.activeIdx.Peek()
+								if cur >= 0 && cur != idx {
+									slot.roving.FocusItem(idx)
+									slot.pendingMenuFocus = 0
+									setActive(idx)
+								}
+							}
+						},
+					}).
+					OnClick(func(*ui.InputEvent) {
+						if sec.Disabled {
 							return
 						}
-						if slot.justDismissedOutside {
-							slot.justDismissedOutside = false
-							slot.suppressNextClick = slot.dismissedIdx == idx
-						} else {
+						if slot.suppressNextClick {
 							slot.suppressNextClick = false
+							return
 						}
-					},
-					OnPointerCancel: func(*ui.InputEvent) {
-						slot.suppressNextClick = false
-					},
-					OnPointerHover: func(entered bool, _ *ui.InputEvent) {
-						if entered && !sec.Disabled {
-							cur := slot.activeIdx.Peek()
-							if cur >= 0 && cur != idx {
-								slot.roving.FocusItem(idx)
-								slot.pendingMenuFocus = 0
-								setActive(idx)
+						if slot.activeIdx.Peek() == idx {
+							setActive(-1)
+						} else {
+							slot.roving.SetActive(idx)
+							slot.pendingMenuFocus = 0
+							setActive(idx)
+						}
+					}).
+					OnKeyDown(func(ev *ui.InputEvent) {
+						if sec.Disabled {
+							return
+						}
+						switch ev.Key {
+						case input.KeyLeft:
+							slot.suppressNextClick = false
+							moveSection(idx, -1, slot.activeIdx.Peek() >= 0)
+							ev.StopPropagation()
+						case input.KeyRight:
+							slot.suppressNextClick = false
+							moveSection(idx, 1, slot.activeIdx.Peek() >= 0)
+							ev.StopPropagation()
+						case input.KeyDown, input.KeyEnter, input.KeySpace:
+							slot.suppressNextClick = false
+							slot.roving.SetActive(idx)
+							slot.pendingMenuFocus = 1
+							setActive(idx)
+							ev.StopPropagation()
+						case input.KeyUp:
+							slot.suppressNextClick = false
+							slot.roving.SetActive(idx)
+							slot.pendingMenuFocus = -1
+							setActive(idx)
+							ev.StopPropagation()
+						case input.KeyEscape:
+							if slot.activeIdx.Peek() >= 0 {
+								slot.suppressNextClick = false
+								setActive(-1)
+								ev.StopPropagation()
 							}
 						}
-					},
-				}).
-				OnClick(func(*ui.InputEvent) {
-					if sec.Disabled {
-						return
-					}
-					if slot.suppressNextClick {
-						slot.suppressNextClick = false
-						return
-					}
-					if slot.activeIdx.Peek() == idx {
-						setActive(-1)
-					} else {
-						slot.roving.SetActive(idx)
-						slot.pendingMenuFocus = 0
-						setActive(idx)
-					}
-				}).
-				OnKeyDown(func(ev *ui.InputEvent) {
-					if sec.Disabled {
-						return
-					}
-					switch ev.Key {
-					case input.KeyLeft:
-						slot.suppressNextClick = false
-						moveSection(idx, -1, slot.activeIdx.Peek() >= 0)
-						ev.StopPropagation()
-					case input.KeyRight:
-						slot.suppressNextClick = false
-						moveSection(idx, 1, slot.activeIdx.Peek() >= 0)
-						ev.StopPropagation()
-					case input.KeyDown, input.KeyEnter, input.KeySpace:
-						slot.suppressNextClick = false
-						slot.roving.SetActive(idx)
-						slot.pendingMenuFocus = 1
-						setActive(idx)
-						ev.StopPropagation()
-					case input.KeyUp:
-						slot.suppressNextClick = false
-						slot.roving.SetActive(idx)
-						slot.pendingMenuFocus = -1
-						setActive(idx)
-						ev.StopPropagation()
-					case input.KeyEscape:
-						if slot.activeIdx.Peek() >= 0 {
-							slot.suppressNextClick = false
-							setActive(-1)
-							ev.StopPropagation()
-						}
-					}
-				})
-			if !sec.Disabled {
-				trigH = trigH.Cursor(input.CursorPointer)
-			}
+					})
+				if !sec.Disabled {
+					trigH = trigH.Cursor(input.CursorPointer)
+				}
 
-			if renderTrigger != nil {
-				renderTrigger(c, trigH, sec, secOpen, idx)
-			}
+				if renderTrigger != nil {
+					renderTrigger(c, trigH, sec, secOpen, idx)
+				}
 			})
 		}
 
 		ui.Box(c).Float().Body(func() {
-			ui.ScopeWhen(c, true, func(c *ui.Ctx) {
+			ui.Boundary(c, func(c *ui.Ctx) {
 				openIdx := slot.activeIdx.Get(c)
 				for i := range sections {
 					idx := i
@@ -428,12 +431,12 @@ func MenuBar(
 									}
 									setActive(-1)
 								},
-							onBarPrev: func() {
-								moveSection(idx, -1, true)
-							},
-							onBarNext: func() {
-								moveSection(idx, 1, true)
-							},
+								onBarPrev: func() {
+									moveSection(idx, -1, true)
+								},
+								onBarNext: func() {
+									moveSection(idx, 1, true)
+								},
 								onOutsidePortal: func() {
 									slot.justDismissedOutside = true
 									slot.dismissedIdx = idx

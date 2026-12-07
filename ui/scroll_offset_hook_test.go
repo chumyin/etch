@@ -70,11 +70,12 @@ func TestScrollOffsetHookLifecycleAndEvents(t *testing.T) {
 						lastX, lastY = x, y
 					}
 				}
+				opts.State = scroll
 				Key(c, "scroller", func() {
 					Col(c).
 						Size(Px(200), Px(200)).
 						Clip(ClipRect).
-						ScrollState(scroll, opts).
+						Scroll(opts).
 						Body(func() {
 							Box(c).Size(Px(200), Px(2000))
 						})

@@ -279,7 +279,7 @@ func TestSolverInlineShrinkZeroColdAllocAndWeights(t *testing.T) {
 	assertNear(t, "Shrink(1) width", v.nodes[s1].rect[2], 60-80/3.5)
 	assertNear(t, "Shrink(0) width", v.nodes[s0].rect[2], 60)
 	assertNear(t, "Shrink(2.5) width", v.nodes[sCustom].rect[2], 60-80*2.5/3.5)
-	if err := v.AuditParity(0); err != nil {
+	if err := v.Dev().AuditParity(0); err != nil {
 		t.Fatalf("AuditParity: %v", err)
 	}
 }
@@ -423,7 +423,7 @@ func TestSolverHugLinearFastPathAndPass3SkipParity(t *testing.T) {
 	assertNear(t, "pass3-skip f1 W", v.nodes[f1].rect[2], 110)
 	assertNear(t, "pass3-skip f2 X", v.nodes[f2].rect[0], 170)
 
-	if err := v.AuditParity(0); err != nil {
+	if err := v.Dev().AuditParity(0); err != nil {
 		t.Fatalf("AuditParity: %v", err)
 	}
 }
@@ -496,7 +496,7 @@ func TestSolverTaffyArchetypesParity(t *testing.T) {
 			}
 			defer tv.Close()
 			tv.StepFrame(0)
-			if err := tv.View.AuditParity(0); err != nil {
+			if err := tv.View.Dev().AuditParity(0); err != nil {
 				t.Fatalf("AuditParity(%s): %v", name, err)
 			}
 		})
@@ -639,7 +639,7 @@ func TestSolverFirstFrameLazyColdMemoAndImplicitBoundary(t *testing.T) {
 	if vd.coldLayouts[vd.nodes[plainA].coldLayout].cacheGen != memoGen {
 		t.Fatalf("plainA cacheGen changed (%d -> %d); expected Frame 3+ subtree memo skip", memoGen, vd.coldLayouts[vd.nodes[plainA].coldLayout].cacheGen)
 	}
-	if err := vd.AuditParity(0); err != nil {
+	if err := vd.Dev().AuditParity(0); err != nil {
 		t.Fatalf("AuditParity: %v", err)
 	}
 }
@@ -731,7 +731,7 @@ func TestLayoutLinearSinglePassParityWithFallback(t *testing.T) {
 		t.Fatalf("expected non-zero wrapped text height, got %v", ct1.rect[3])
 	}
 	assertNear(t, "ct2 w (AlignStretch)", nodeOf("ct2").rect[2], 304)
-	if err := v.AuditParity(0); err != nil {
+	if err := v.Dev().AuditParity(0); err != nil {
 		t.Fatalf("AuditParity: %v", err)
 	}
 }

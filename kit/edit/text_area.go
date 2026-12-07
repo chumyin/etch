@@ -37,8 +37,8 @@ type TextAreaOpts struct {
 	Dir              ui.Dir
 	Placeholder      string
 	Style            text.Style
-	TextColor        *ui.Color
-	PlaceholderColor *ui.Color
+	TextColor        ui.Color
+	PlaceholderColor ui.Color
 	Disabled         bool
 	ReadOnly         bool
 	Invalid          bool
@@ -229,8 +229,8 @@ func TextArea(c *ui.Ctx, value *ui.State[string], opts ...TextAreaOpts) ui.Handl
 		if o.NoWrap {
 			axes = ui.ScrollBoth
 		}
-		h = h.Clip(ui.ClipRect).ScrollState(o.Scroll, ui.ScrollOpts{
-			Axes: axes,
+		h = h.Clip(ui.ClipRect).Scroll(ui.ScrollOpts{
+			State: o.Scroll, Axes: axes,
 			OnOffset: func(x, y float32) {
 				buf.scrollX = x
 				buf.scrollY = y
@@ -243,12 +243,12 @@ func TextArea(c *ui.Ctx, value *ui.State[string], opts ...TextAreaOpts) ui.Handl
 		h = h.
 			Focusable().
 			Cursor(input.CursorText).
-			TextInputOpts(ui.TextInputOpts{
+			TextInput(ui.TextInputOpts{
 				Client:  buf,
 				Purpose: input.TextPurposeMultiline,
 			})
 	} else {
-		h = h.TextInputOpts(ui.TextInputOpts{
+		h = h.TextInput(ui.TextInputOpts{
 			Client:  nil,
 			Purpose: input.TextPurposeMultiline,
 		})
@@ -435,16 +435,18 @@ func TextArea(c *ui.Ctx, value *ui.State[string], opts ...TextAreaOpts) ui.Handl
 				}
 
 				th := ui.TextState(c, buf.displayState, o.Style).
-					NoWrap(o.NoWrap).
 					OnLayout(func(bounds, _ geom.RectF) {
 						ctrl.textBounds = bounds
 						ctrl.hasTextBounds = true
 						ctrl.updateOrigin()
 					})
-				if empty && o.PlaceholderColor != nil {
-					th = th.Fg(*o.PlaceholderColor)
-				} else if o.TextColor != nil {
-					th = th.Fg(*o.TextColor)
+				if o.NoWrap {
+					th = th.NoWrap()
+				}
+				if empty && o.PlaceholderColor != (ui.Color{}) {
+					th = th.Fg(o.PlaceholderColor)
+				} else if o.TextColor != (ui.Color{}) {
+					th = th.Fg(o.TextColor)
 				}
 			})
 		})

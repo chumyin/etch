@@ -39,8 +39,8 @@ type TextInputOpts struct {
 	Dir              ui.Dir
 	Placeholder      string
 	Style            text.Style
-	TextColor        *ui.Color
-	PlaceholderColor *ui.Color
+	TextColor        ui.Color
+	PlaceholderColor ui.Color
 	Disabled         bool
 	ReadOnly         bool
 	Invalid          bool
@@ -74,16 +74,16 @@ const (
 )
 
 type textFieldCtrl struct {
-	buf            *TextBuffer
-	rev            *ui.State[uint64]
-	rootBounds     geom.RectF
-	hasRootBounds  bool
-	textBounds     geom.RectF
-	hasTextBounds  bool
-	accessOn       bool
-	dragActive     bool
-	dragMode       dragSelectMode
-	dragAnchorOrig input.TextRange
+	buf             *TextBuffer
+	rev             *ui.State[uint64]
+	rootBounds      geom.RectF
+	hasRootBounds   bool
+	textBounds      geom.RectF
+	hasTextBounds   bool
+	accessOn        bool
+	dragActive      bool
+	dragMode        dragSelectMode
+	dragAnchorOrig  input.TextRange
 	lastWrapW       float32
 	lastTextScale   float32
 	lastBuildScale  float32
@@ -488,7 +488,7 @@ func buildTextAccess(cfg textAccessConfig) ui.Access {
 // enclosing ui.Key binds directly to the returned ui.Handle, while value.Get(c) is
 // isolated inside an inner ui.Scope so steady typing never rebuilds parent scopes.
 func TextInput(c *ui.Ctx, value *ui.State[string], opts ...TextInputOpts) ui.Handle {
-	h := ui.Row(c).Align(ui.AlignStart, ui.AlignCenter).Clip(ui.ClipRect)
+	h := ui.Row(c).Cross(ui.AlignCenter).Clip(ui.ClipRect)
 	var o TextInputOpts
 	if len(opts) > 0 {
 		o = opts[0]
@@ -606,12 +606,12 @@ func TextInput(c *ui.Ctx, value *ui.State[string], opts ...TextInputOpts) ui.Han
 		h = h.
 			Focusable().
 			Cursor(input.CursorText).
-			TextInputOpts(ui.TextInputOpts{
+			TextInput(ui.TextInputOpts{
 				Client:  buf,
 				Purpose: purpose,
 			})
 	} else {
-		h = h.TextInputOpts(ui.TextInputOpts{
+		h = h.TextInput(ui.TextInputOpts{
 			Client:  nil,
 			Purpose: purpose,
 		})
@@ -763,7 +763,7 @@ func TextInput(c *ui.Ctx, value *ui.State[string], opts ...TextInputOpts) ui.Han
 				}
 
 				th := ui.TextState(c, buf.displayState, o.Style).
-					NoWrap(true).
+					NoWrap().
 					OnLayout(func(bounds, _ geom.RectF) {
 						ctrl.textBounds = bounds
 						ctrl.hasTextBounds = true
@@ -772,10 +772,10 @@ func TextInput(c *ui.Ctx, value *ui.State[string], opts ...TextInputOpts) ui.Han
 				if buf.scrollX != 0 {
 					th = th.TranslateX(-buf.scrollX)
 				}
-				if empty && o.PlaceholderColor != nil {
-					th = th.Fg(*o.PlaceholderColor)
-				} else if o.TextColor != nil {
-					th = th.Fg(*o.TextColor)
+				if empty && o.PlaceholderColor != (ui.Color{}) {
+					th = th.Fg(o.PlaceholderColor)
+				} else if o.TextColor != (ui.Color{}) {
+					th = th.Fg(o.TextColor)
 				}
 			})
 		})

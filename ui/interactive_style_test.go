@@ -141,7 +141,7 @@ func TestInteractiveStyleFocusVisibleAndTextInput(t *testing.T) {
 				Bg(cBase).
 				Focus(Style{}.Bg(cFocus)).
 				Focusable().
-				TextInput(client, input.TextPurposeNormal)
+				TextInput(TextInputOpts{Client: client, Purpose: input.TextPurposeNormal})
 		})
 	}, TestViewOptions{Width: 120, Height: 100, Scale: 1, Backend: "software"})
 	if err != nil {

@@ -100,19 +100,18 @@ func renderStylesSubTab(c *ui.Ctx, st *Store, node ui.DevNodeInfo) {
 					ui.Row(c).
 						W(ui.Fill).
 						H(ui.Px(24)).
-						Pad(ui.PadTRBL(0, 8, 0, 8)).
+						PadXY(8, 0).
 						Gap(6).
 						Radius(4).
 						Bg(ColAmberFill).
-						Border(ui.Border{Width: 1, Color: ColAmber.WithAlpha(0.35)}).
+						Border(ui.Stroke(1, ColAmber.WithAlpha(0.35))).
 						Align(ui.AlignSpaceBetween, ui.AlignCenter).
 						Body(func() {
 							ui.Text(c, fmt.Sprintf("%d override(s)", len(overrides.Active)), StyleMonoSmall()).
 								Fg(ColAmber).
-								NoWrap(true).
-								Shrink(1).
-								MinW(ui.Px(0))
-							ui.Row(c).Gap(4).Shrink(0).Align(ui.AlignEnd, ui.AlignCenter).Body(func() {
+								NoWrap().
+								Shrink(1)
+							ui.Row(c).Gap(4).Align(ui.AlignEnd, ui.AlignCenter).Body(func() {
 								copyLbl := "Copy Go"
 								copyIco := icon.Copy
 								copyAccent := ColIce
@@ -154,11 +153,11 @@ func renderStylesSubTab(c *ui.Ctx, st *Store, node ui.DevNodeInfo) {
 			// Monospace Chrome-style CSS/Etch rule block.
 			ui.Col(c).
 				W(ui.Fill).
-				Pad(ui.PadTRBL(5, 7, 5, 7)).
+				PadXY(7, 5).
 				Gap(1).
 				Radius(4).
 				Bg(ColRuleBg).
-				Border(ui.Border{Width: 1, Color: ColHairline}).
+				Border(ui.Stroke(1, ColHairline)).
 				Body(func() {
 					// Selector header: Row#2 .hero-card {
 					var selSpans [4]ui.TextSpan
@@ -172,9 +171,7 @@ func renderStylesSubTab(c *ui.Ctx, st *Store, node ui.DevNodeInfo) {
 					selSpans[sn] = ui.TextSpan{Text: " {", Color: ColTextDim}
 					sn++
 					ui.RichText(c, selSpans[:sn]...).
-						TextStyle(StyleMonoSmall()).
-						NoWrap(true).
-						Truncate(ui.TruncateEnd).
+						TextStyle(StyleMonoSmall()).Ellipsis().
 						W(ui.Fill)
 
 					// size: W × H;
@@ -183,12 +180,12 @@ func renderStylesSubTab(c *ui.Ctx, st *Store, node ui.DevNodeInfo) {
 							w := float32(v)
 							_ = st.ApplyNodeOverride(ctl.NodeOverridePatch{NodeID: nodeID, W: &w})
 						})
-						ui.Text(c, "×", StyleMonoSmall()).Fg(ColTextDim).NoWrap(true)
+						ui.Text(c, "×", StyleMonoSmall()).Fg(ColTextDim).NoWrap()
 						renderInlineScrubToken(c, effH, 44, ColNum, "Edit Height", "devtools-edit-h", 0, 4096, 1, 0, false, func(v float64) {
 							h := float32(v)
 							_ = st.ApplyNodeOverride(ctl.NodeOverridePatch{NodeID: nodeID, H: &h})
 						})
-						ui.Text(c, ";", StyleMonoSmall()).Fg(ColTextDim).NoWrap(true)
+						ui.Text(c, ";", StyleMonoSmall()).Fg(ColTextDim).NoWrap()
 					})
 
 					// pad: T R B L;
@@ -213,7 +210,7 @@ func renderStylesSubTab(c *ui.Ctx, st *Store, node ui.DevNodeInfo) {
 							p[3] = float32(v)
 							_ = st.ApplyNodeOverride(ctl.NodeOverridePatch{NodeID: nodeID, Pad: &p})
 						})
-						ui.Text(c, ";", StyleMonoSmall()).Fg(ColTextDim).NoWrap(true)
+						ui.Text(c, ";", StyleMonoSmall()).Fg(ColTextDim).NoWrap()
 					})
 
 					// gap: N;
@@ -222,7 +219,7 @@ func renderStylesSubTab(c *ui.Ctx, st *Store, node ui.DevNodeInfo) {
 							g := float32(v)
 							_ = st.ApplyNodeOverride(ctl.NodeOverridePatch{NodeID: nodeID, Gap: &g})
 						})
-						ui.Text(c, ";", StyleMonoSmall()).Fg(ColTextDim).NoWrap(true)
+						ui.Text(c, ";", StyleMonoSmall()).Fg(ColTextDim).NoWrap()
 					})
 
 					// flex: dir · mainAlign;
@@ -233,7 +230,7 @@ func renderStylesSubTab(c *ui.Ctx, st *Store, node ui.DevNodeInfo) {
 								if node.MainAlign != "" {
 									flexVal += " · " + node.MainAlign
 								}
-								ui.Text(c, flexVal+";", StyleMonoSmall()).Fg(ColStr).NoWrap(true).Truncate(ui.TruncateEnd).Shrink(1).MinW(ui.Px(0))
+								ui.Text(c, flexVal+";", StyleMonoSmall()).Fg(ColStr).Ellipsis()
 							})
 						})
 					}
@@ -244,7 +241,7 @@ func renderStylesSubTab(c *ui.Ctx, st *Store, node ui.DevNodeInfo) {
 							r := float32(v)
 							_ = st.ApplyNodeOverride(ctl.NodeOverridePatch{NodeID: nodeID, Radius: &r})
 						})
-						ui.Text(c, ";", StyleMonoSmall()).Fg(ColTextDim).NoWrap(true)
+						ui.Text(c, ";", StyleMonoSmall()).Fg(ColTextDim).NoWrap()
 					})
 
 					// opacity: 0.92;
@@ -253,7 +250,7 @@ func renderStylesSubTab(c *ui.Ctx, st *Store, node ui.DevNodeInfo) {
 							op := float32(v)
 							_ = st.ApplyNodeOverride(ctl.NodeOverridePatch{NodeID: nodeID, Opacity: &op})
 						})
-						ui.Text(c, ";", StyleMonoSmall()).Fg(ColTextDim).NoWrap(true)
+						ui.Text(c, ";", StyleMonoSmall()).Fg(ColTextDim).NoWrap()
 					})
 
 					// bg: [■] #1e293bff;
@@ -264,7 +261,7 @@ func renderStylesSubTab(c *ui.Ctx, st *Store, node ui.DevNodeInfo) {
 						}
 						ui.Row(c).
 							Gap(4).
-							Align(ui.AlignStart, ui.AlignCenter).
+							Cross(ui.AlignCenter).
 							Cursor(input.CursorPointer).
 							OnClick(func(*ui.InputEvent) {
 								tokenTarget.Set("")
@@ -289,15 +286,15 @@ func renderStylesSubTab(c *ui.Ctx, st *Store, node ui.DevNodeInfo) {
 									Size(ui.Px(12), ui.Px(12)).
 									Radius(2).
 									Bg(curColor).
-									Border(ui.Border{Width: 1, Color: ColBorderHi})
-								ui.Text(c, bgLabel, StyleMonoSmall()).Fg(ColStr).NoWrap(true)
+									Border(ui.Stroke(1, ColBorderHi))
+								ui.Text(c, bgLabel, StyleMonoSmall()).Fg(ColStr).NoWrap()
 							})
-						ui.Text(c, ";", StyleMonoSmall()).Fg(ColTextDim).NoWrap(true)
+						ui.Text(c, ";", StyleMonoSmall()).Fg(ColTextDim).NoWrap()
 					})
 
 					// clip: rounded;
 					renderRuleLine(c, "clip", func() {
-						ui.Text(c, nonEmptyOr(node.Clip, "none")+";", StyleMonoSmall()).Fg(ColTextMuted).NoWrap(true)
+						ui.Text(c, nonEmptyOr(node.Clip, "none")+";", StyleMonoSmall()).Fg(ColTextMuted).NoWrap()
 					})
 
 					// visible: true | false;
@@ -310,11 +307,11 @@ func renderStylesSubTab(c *ui.Ctx, st *Store, node ui.DevNodeInfo) {
 						}
 						ui.Box(c).
 							H(ui.Px(16)).
-							Pad(ui.PadTRBL(0, 4, 0, 4)).
+							PadXY(4, 0).
 							Radius(2).
 							Bg(ColWell).
-							Border(ui.Border{Width: 1, Color: ColHairline}).
-							Align(ui.AlignCenter, ui.AlignCenter).
+							Border(ui.Stroke(1, ColHairline)).
+							Center().
 							Cursor(input.CursorPointer).
 							OnClick(func(*ui.InputEvent) {
 								next := !isHidden
@@ -335,12 +332,12 @@ func renderStylesSubTab(c *ui.Ctx, st *Store, node ui.DevNodeInfo) {
 								},
 							}).
 							Body(func() {
-								ui.Text(c, visStr, StyleMonoSmall()).Fg(visCol).NoWrap(true)
+								ui.Text(c, visStr, StyleMonoSmall()).Fg(visCol).NoWrap()
 							})
-						ui.Text(c, ";", StyleMonoSmall()).Fg(ColTextDim).NoWrap(true)
+						ui.Text(c, ";", StyleMonoSmall()).Fg(ColTextDim).NoWrap()
 					})
 
-					ui.Text(c, "}", StyleMonoSmall()).Fg(ColTextDim).NoWrap(true)
+					ui.Text(c, "}", StyleMonoSmall()).Fg(ColTextDim).NoWrap()
 				})
 
 			// Collapsible inline ColorPicker (never takes vertical space when closed).
@@ -348,25 +345,25 @@ func renderStylesSubTab(c *ui.Ctx, st *Store, node ui.DevNodeInfo) {
 				ui.Key(c, "picker-popover", func() {
 					ui.Col(c).
 						W(ui.Fill).
-						Pad(ui.PadAll(8)).
+						PadAll(8).
 						Gap(6).
 						Radius(4).
 						Bg(ColWell).
-						Border(ui.Border{Width: 1, Color: ColBorder}).
+						Border(ui.Stroke(1, ColBorder)).
 						Body(func() {
 							targetLbl := fmt.Sprintf("Node #%d bg", nodeID)
 							if curTokenTarget != "" {
 								targetLbl = fmt.Sprintf("DevColor %q", curTokenTarget)
 							}
 							ui.Row(c).W(ui.Fill).Align(ui.AlignSpaceBetween, ui.AlignCenter).Body(func() {
-								ui.Text(c, targetLbl, StyleMonoSmall()).Fg(ColIce).NoWrap(true).Shrink(1).MinW(ui.Px(0))
+								ui.Text(c, targetLbl, StyleMonoSmall()).Fg(ColIce).NoWrap().Shrink(1)
 								DevIconButton(c, icon.Close, BtnQuiet, DevButtonOpts{
 									Compact:   true,
 									TestID:    "devtools-bg-picker-close",
 									AriaLabel: "Close color picker",
 								}, func() {
 									pickerOpen.Set(false)
-								}).Shrink(0)
+								})
 							})
 
 							control.ColorPicker(c, colMem.state, func(c *ui.Ctx, parts control.ColorPickerParts) {
@@ -396,15 +393,15 @@ func renderStylesSubTab(c *ui.Ctx, st *Store, node ui.DevNodeInfo) {
 				ui.Key(c, "tokens-box", func() {
 					ui.Row(c).
 						W(ui.Fill).
-						Pad(ui.PadTRBL(4, 7, 4, 7)).
+						PadXY(7, 4).
 						Gap(6).
 						Radius(4).
 						Bg(ColRuleBg).
-						Border(ui.Border{Width: 1, Color: ColHairline}).
-						Align(ui.AlignStart, ui.AlignCenter).
+						Border(ui.Stroke(1, ColHairline)).
+						Cross(ui.AlignCenter).
 						Body(func() {
-							ui.Text(c, "TOKENS", StyleSection()).Fg(ColTextDim).NoWrap(true).Shrink(0)
-							ui.Wrap(c).W(ui.Flex(1)).Gap(5).Align(ui.AlignStart, ui.AlignCenter).Body(func() {
+							ui.Text(c, "TOKENS", StyleSection()).Fg(ColTextDim).NoWrap()
+							ui.Wrap(c).W(ui.Flex(1)).Gap(5).Cross(ui.AlignCenter).Body(func() {
 								ui.Key(c, "colors", func() {
 									for i, cname := range tokens.Colors {
 										name := cname
@@ -429,8 +426,8 @@ func renderStylesSubTab(c *ui.Ctx, st *Store, node ui.DevNodeInfo) {
 										name := fname
 										ui.Key(c, i, func() {
 											tokVal := ui.UseState[float64](c, 8)
-											ui.Row(c).Gap(4).Align(ui.AlignStart, ui.AlignCenter).Body(func() {
-												ui.Text(c, name+":", StyleMonoSmall()).Fg(ColAttr).NoWrap(true)
+											ui.Row(c).Gap(4).Cross(ui.AlignCenter).Body(func() {
+												ui.Text(c, name+":", StyleMonoSmall()).Fg(ColAttr).NoWrap()
 												renderInlineScrubToken(c, tokVal.Peek(), 40, ColViolet, "Token "+name, "devtools-token-float-"+name, -512, 1024, 1, 1, false, func(v float64) {
 													tokVal.Set(v)
 													_ = st.ApplyFloatToken(name, float32(v))
@@ -450,19 +447,18 @@ func renderRuleLine(c *ui.Ctx, prop string, body func()) {
 	ui.Row(c).
 		W(ui.Fill).
 		H(ui.Hug).
-		Pad(ui.PadTRBL(0, 0, 0, 8)).
+		PadTRBL(0, 0, 0, 8).
 		Gap(4).
-		Align(ui.AlignStart, ui.AlignCenter).
+		Cross(ui.AlignCenter).
 		Body(func() {
 			ui.Text(c, prop+":", StyleMonoSmall()).
 				W(ui.Px(52)).
 				Fg(ColAttr).
-				NoWrap(true).
-				Shrink(0)
+				NoWrap()
 			ui.Wrap(c).
 				W(ui.Flex(1)).
 				Gap(4).
-				Align(ui.AlignStart, ui.AlignCenter).
+				Cross(ui.AlignCenter).
 				Body(body)
 		})
 }

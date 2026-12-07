@@ -15,6 +15,7 @@ import (
 
 	"github.com/ekesti/etch"
 	"github.com/ekesti/etch/gfx/geom"
+	"github.com/ekesti/etch/rt/engine"
 	"github.com/ekesti/etch/rt/probe"
 	"github.com/ekesti/etch/rt/probe/ctl"
 	"github.com/ekesti/etch/sys/input"
@@ -122,6 +123,7 @@ type viewDevState struct {
 	diagTotal        uint64
 	logWarnings      bool
 	seenKeyPool      []map[NodeKey]NodeID
+	bodyCalled       map[NodeID]uint64
 }
 
 // SetCallsites toggles opt-in node creation callsite attribution on v.Dev().
@@ -837,4 +839,40 @@ func (v *View) applyDevRestorePass(rest *devViewSnapshot, finalPass bool) {
 			rest.FocusedKey = 0
 		}
 	}
+}
+
+// AuditParity builds a fresh offscreen View from scratch with the same root, viewport,
+// scale, and backend, and verifies pixel parity against dv's incremental frame.
+func (dv DevView) AuditParity(maxDelta int) error {
+	v := dv.v
+	if v == nil || v.surf == nil {
+		return nil
+	}
+	w, hPx, got := v.surf.Capture()
+	sc := float64(v.surf.Scale())
+	if sc <= 0 {
+		sc = 1
+	}
+	dipW := float64(max(w, 1)) / sc
+	dipH := float64(max(hPx, 1)) / sc
+	bk := ""
+	if v.rt != nil {
+		bk = v.rt.Backend
+	}
+	freshRT := engine.NewRuntime(engine.RuntimeOptions{Backend: bk})
+	defer freshRT.Close()
+	freshOpts := v.opts
+	freshOpts.DisableTasks = true
+	freshView := NewView(freshRT, v.rootFn, freshOpts)
+	defer freshView.Detach()
+	freshView.surf.AttachTarget(engine.SurfaceTarget{
+		InitialWidth:  dipW,
+		InitialHeight: dipH,
+		InitialScale:  float32(sc),
+		InitialEnv:    v.surf.Env(),
+	})
+	freshView.surf.MarkDirty(input.DirtyTree)
+	freshView.surf.StepFrame(input.SurfaceEvent{Timestamp: 16 * time.Millisecond})
+	_, _, want := freshView.surf.Capture()
+	return engine.ComparePixels("ui-incremental-vs-full", got, want, w, hPx, maxDelta)
 }

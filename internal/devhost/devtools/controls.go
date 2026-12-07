@@ -57,9 +57,7 @@ type ctrlNavMem struct {
 }
 
 func renderControlsTab(c *ui.Ctx, st *Store) {
-	ctrlScroll := ui.Use(c, func() *ui.ScrollState {
-		return ui.NewScrollState()
-	})
+	ctrlScroll := ui.UseScrollState(c)
 	navMem := ui.Use(c, func() *ctrlNavMem {
 		return &ctrlNavMem{}
 	})
@@ -102,7 +100,7 @@ func renderControlsTab(c *ui.Ctx, st *Store) {
 					ui.Col(c).
 						W(ui.Fill).
 						Bg(ColWell).
-						Pad(ui.PadXY(10, 8)).
+						PadXY(10, 8).
 						Gap(7).
 						OnLayout(func(b, _ geom.RectF) {
 							navMem.bodyY = float32(b.Y)
@@ -162,7 +160,7 @@ func renderEnvSimSection(c *ui.Ctx, st *Store, env EnvState, wide bool) {
 		})
 	}, func() {
 		ui.Row(c).W(ui.Fill).H(ui.Px(26)).Gap(8).Align(ui.AlignSpaceBetween, ui.AlignCenter).Body(func() {
-			ui.Text(c, "Display Scale", StyleLabel()).Fg(ColTextStrong).NoWrap(true)
+			ui.Text(c, "Display Scale", StyleLabel()).Fg(ColTextStrong).NoWrap()
 			DevSegmented(c, scaleState, envScaleChoices,
 				func(s string) string { return s },
 				nil,
@@ -189,19 +187,19 @@ func renderEnvSimSection(c *ui.Ctx, st *Store, env EnvState, wide bool) {
 				ui.Row(c).W(ui.Fill).H(ui.Px(26)).Gap(14).Body(func() {
 					renderSwitchCell("Dark Theme", env.Dark, ColIce, "devtools-env-dark", "Toggle dark theme override", func() {
 						_ = st.SetEnv(fmt.Sprintf("dark=%t", !env.Dark))
-					}).W(ui.Flex(1)).MinW(ui.Px(0))
+					}).W(ui.Flex(1))
 					renderSwitchCell("RTL Layout", env.RightToLeft, ColEmerald, "devtools-env-rtl", "Toggle RTL layout override", func() {
 						_ = st.SetEnv(fmt.Sprintf("rtl=%t", !env.RightToLeft))
-					}).W(ui.Flex(1)).MinW(ui.Px(0))
+					}).W(ui.Flex(1))
 				})
 				HairlineH(c)
 				ui.Row(c).W(ui.Fill).H(ui.Px(26)).Gap(14).Body(func() {
 					renderSwitchCell("Hi-Contrast", env.HighContrast, ColAmber, "devtools-env-high-contrast", "Toggle high contrast override", func() {
 						_ = st.SetEnv(fmt.Sprintf("high_contrast=%t", !env.HighContrast))
-					}).W(ui.Flex(1)).MinW(ui.Px(0))
+					}).W(ui.Flex(1))
 					renderSwitchCell("Reduce Motion", env.ReduceMotion, ColViolet, "devtools-env-reduce-motion", "Toggle reduce motion override", func() {
 						_ = st.SetEnv(fmt.Sprintf("reduce_motion=%t", !env.ReduceMotion))
-					}).W(ui.Flex(1)).MinW(ui.Px(0))
+					}).W(ui.Flex(1))
 				})
 			})
 		} else {
@@ -252,7 +250,7 @@ func renderMotionClockSection(c *ui.Ctx, st *Store, mot engine.MotionClockState,
 	}
 
 	DevCard(c, "MOTION CLOCK", icon.Play, true, func() {
-		ui.Text(c, statusTxt, StyleMonoSmall()).Fg(statusCol).NoWrap(true)
+		ui.Text(c, statusTxt, StyleMonoSmall()).Fg(statusCol).NoWrap()
 	}, func() {
 		renderSpeedSeg := func() {
 			DevSegmented(c, speedState, motionSpeedChoices,
@@ -334,38 +332,30 @@ func renderMotionClockSection(c *ui.Ctx, st *Store, mot engine.MotionClockState,
 			ui.Key(c, "wide", func() {
 				ui.Row(c).W(ui.Fill).H(ui.Px(24)).Gap(6).Align(ui.AlignSpaceBetween, ui.AlignCenter).Body(func() {
 					renderSpeedSeg()
-					ToolbarGroup(c, renderMotActs).Shrink(0)
+					ToolbarGroup(c, renderMotActs)
 				})
 			})
 		} else {
 			ui.Key(c, "narrow", func() {
-				ui.Row(c).W(ui.Fill).H(ui.Px(24)).Gap(6).Align(ui.AlignStart, ui.AlignCenter).Body(renderSpeedSeg)
-				ui.Row(c).W(ui.Fill).H(ui.Px(22)).Gap(4).Align(ui.AlignStart, ui.AlignCenter).Body(renderMotActs)
+				ui.Row(c).W(ui.Fill).H(ui.Px(24)).Gap(6).Cross(ui.AlignCenter).Body(renderSpeedSeg)
+				ui.Row(c).W(ui.Fill).H(ui.Px(22)).Gap(4).Cross(ui.AlignCenter).Body(renderMotActs)
 			})
 		}
 
 		// Compact idle / blocker status line(s).
 		if auditIdle.Idle && len(auditIdle.Blockers) == 0 {
 			ui.Key(c, "idle-ok", func() {
-				ui.Row(c).W(ui.Fill).Gap(6).Align(ui.AlignStart, ui.AlignCenter).Body(func() {
-					icon.Icon(c, icon.Check, icon.IconOpts{Size: 12, Color: ColEmerald}).Shrink(0)
+				ui.Row(c).W(ui.Fill).Gap(6).Cross(ui.AlignCenter).Body(func() {
+					icon.Icon(c, icon.Check, icon.IconOpts{Size: 12, Color: ColEmerald})
 					ui.Text(c, "Surface idle (0 tracks, 0 pending scopes)", StyleMonoSmall()).
-						Fg(ColEmerald).
-						NoWrap(true).
-						Truncate(ui.TruncateEnd).
-						Shrink(1).
-						MinW(ui.Px(0))
+						Fg(ColEmerald).Ellipsis()
 				})
 			})
 		} else if len(auditIdle.Blockers) == 0 {
 			ui.Key(c, "idle-tick", func() {
 				ui.Text(c, fmt.Sprintf("Ticking: %d motion(s), %d pending scope(s)", auditIdle.ActiveMotions, auditIdle.PendingScopes), StyleMonoSmall()).
 					W(ui.Fill).
-					Fg(ColAmber).
-					NoWrap(true).
-					Truncate(ui.TruncateEnd).
-					Shrink(1).
-					MinW(ui.Px(0))
+					Fg(ColAmber).Ellipsis()
 			})
 		} else {
 			ui.Key(c, "blockers", func() {
@@ -377,11 +367,11 @@ func renderMotionClockSection(c *ui.Ctx, st *Store, mot engine.MotionClockState,
 						row := ui.Row(c).
 							W(ui.Fill).
 							H(ui.Px(24)).
-							Pad(ui.PadTRBL(0, 8, 0, 8)).
+							PadXY(8, 0).
 							Gap(6).
 							Radius(CtrlRadius).
 							Bg(ColWell).
-							Border(ui.Border{Width: 1, Color: ColHairline}).
+							Border(ui.Stroke(1, ColHairline)).
 							Align(ui.AlignSpaceBetween, ui.AlignCenter)
 						if hasNode {
 							row = row.HoverBg(ColHover).PressBg(ColActive).LookTransition().Cursor(input.CursorPointer).OnClick(func(*ui.InputEvent) {
@@ -389,27 +379,23 @@ func renderMotionClockSection(c *ui.Ctx, st *Store, mot engine.MotionClockState,
 							})
 						}
 						row.Body(func() {
-							ui.Row(c).Gap(6).Align(ui.AlignStart, ui.AlignCenter).Shrink(1).MinW(ui.Px(0)).Body(func() {
-								ui.Text(c, b.Kind, StyleMonoSmall()).Fg(ColAmber).NoWrap(true)
+							ui.Row(c).Gap(6).Cross(ui.AlignCenter).Shrink(1).Body(func() {
+								ui.Text(c, b.Kind, StyleMonoSmall()).Fg(ColAmber).NoWrap()
 								idCol := ColText
 								if hasNode {
 									idCol = ColIce
 								}
-								ui.Text(c, b.ID, StyleMonoSmall()).Fg(idCol).NoWrap(true)
+								ui.Text(c, b.ID, StyleMonoSmall()).Fg(idCol).NoWrap()
 								if b.Detail != "" {
 									ui.Key(c, "det", func() {
 										ui.Text(c, b.Detail, StyleMonoSmall()).
-											Fg(ColTextMuted).
-											NoWrap(true).
-											Truncate(ui.TruncateEnd).
-											Shrink(1).
-											MinW(ui.Px(0))
+											Fg(ColTextMuted).Ellipsis()
 									})
 								}
 							})
 							if hasNode {
 								ui.Key(c, "go", func() {
-									icon.Icon(c, icon.ArrowRight, icon.IconOpts{Size: 12, Color: ColIce}).Shrink(0)
+									icon.Icon(c, icon.ArrowRight, icon.IconOpts{Size: 12, Color: ColIce})
 								})
 							}
 						})
@@ -448,22 +434,22 @@ func renderOverlayMaskSection(c *ui.Ctx, st *Store, activeMode string, showAudit
 
 		if wide {
 			ui.Key(c, "wide", func() {
-				ui.Row(c).W(ui.Fill).H(ui.Px(22)).Gap(4).Align(ui.AlignStart, ui.AlignCenter).Body(func() {
+				ui.Row(c).W(ui.Fill).H(ui.Px(22)).Gap(4).Cross(ui.AlignCenter).Body(func() {
 					for i, sp := range overlayModes {
-						renderModeBtn(i, sp).W(ui.Flex(1)).MinW(ui.Px(0))
+						renderModeBtn(i, sp).W(ui.Flex(1))
 					}
 				})
 			})
 		} else {
 			ui.Key(c, "narrow", func() {
-				ui.Row(c).W(ui.Fill).H(ui.Px(22)).Gap(4).Align(ui.AlignStart, ui.AlignCenter).Body(func() {
+				ui.Row(c).W(ui.Fill).H(ui.Px(22)).Gap(4).Cross(ui.AlignCenter).Body(func() {
 					for i := 0; i < 4; i++ {
-						renderModeBtn(i, overlayModes[i]).W(ui.Flex(1)).MinW(ui.Px(0))
+						renderModeBtn(i, overlayModes[i]).W(ui.Flex(1))
 					}
 				})
-				ui.Row(c).W(ui.Fill).H(ui.Px(22)).Gap(4).Align(ui.AlignStart, ui.AlignCenter).Body(func() {
+				ui.Row(c).W(ui.Fill).H(ui.Px(22)).Gap(4).Cross(ui.AlignCenter).Body(func() {
 					for i := 4; i < len(overlayModes); i++ {
-						renderModeBtn(i, overlayModes[i]).W(ui.Flex(1)).MinW(ui.Px(0))
+						renderModeBtn(i, overlayModes[i]).W(ui.Flex(1))
 					}
 				})
 			})
@@ -504,11 +490,11 @@ func renderDevWarningsSection(c *ui.Ctx, st *Store, res ctl.DevWarningsResult, s
 					row := ui.Row(c).
 						W(ui.Fill).
 						H(ui.Px(22)).
-						Pad(ui.PadTRBL(0, 8, 0, 8)).
+						PadXY(8, 0).
 						Gap(6).
 						Radius(CtrlRadius).
 						Bg(ColWell).
-						Border(ui.Border{Width: 1, Color: ColHairline}).
+						Border(ui.Stroke(1, ColHairline)).
 						Align(ui.AlignSpaceBetween, ui.AlignCenter).
 						TestID(fmt.Sprintf("devtools-warning-row-%d", i))
 					if nid != 0 || sid != 0 {
@@ -521,15 +507,15 @@ func renderDevWarningsSection(c *ui.Ctx, st *Store, res ctl.DevWarningsResult, s
 						})
 					}
 					row.Body(func() {
-						ui.Row(c).Gap(6).Align(ui.AlignStart, ui.AlignCenter).Shrink(1).MinW(ui.Px(0)).Body(func() {
-							ui.Text(c, w.Code, StyleMonoSmall()).Fg(ColAmber).NoWrap(true)
+						ui.Row(c).Gap(6).Cross(ui.AlignCenter).Shrink(1).Body(func() {
+							ui.Text(c, w.Code, StyleMonoSmall()).Fg(ColAmber).NoWrap()
 							if nid != 0 {
 								ui.Key(c, "nid", func() {
-									ui.Text(c, fmt.Sprintf("#%d", nid), StyleMonoSmall()).Fg(ColIce).NoWrap(true)
+									ui.Text(c, fmt.Sprintf("#%d", nid), StyleMonoSmall()).Fg(ColIce).NoWrap()
 								})
 							} else if sid != 0 {
 								ui.Key(c, "sid", func() {
-									ui.Text(c, fmt.Sprintf("S%d", sid), StyleMonoSmall()).Fg(ColIce).NoWrap(true)
+									ui.Text(c, fmt.Sprintf("S%d", sid), StyleMonoSmall()).Fg(ColIce).NoWrap()
 								})
 							}
 							detail := w.Message
@@ -539,17 +525,13 @@ func renderDevWarningsSection(c *ui.Ctx, st *Store, res ctl.DevWarningsResult, s
 							if detail != "" {
 								ui.Key(c, "det", func() {
 									ui.Text(c, detail, StyleMonoSmall()).
-										Fg(ColTextMuted).
-										NoWrap(true).
-										Truncate(ui.TruncateEnd).
-										Shrink(1).
-										MinW(ui.Px(0))
+										Fg(ColTextMuted).Ellipsis()
 								})
 							}
 						})
 						if nid != 0 || sid != 0 {
 							ui.Key(c, "go", func() {
-								icon.Icon(c, icon.ArrowRight, icon.IconOpts{Size: 12, Color: ColIce}).Shrink(0)
+								icon.Icon(c, icon.ArrowRight, icon.IconOpts{Size: 12, Color: ColIce})
 							})
 						}
 					})
@@ -557,7 +539,7 @@ func renderDevWarningsSection(c *ui.Ctx, st *Store, res ctl.DevWarningsResult, s
 			}
 			if len(res.Warnings) > limit {
 				ui.Key(c, "warn-more", func() {
-					ui.Text(c, fmt.Sprintf("+%d more warning(s) via `etch ctl warnings`", len(res.Warnings)-limit), StyleMonoSmall()).Fg(ColTextDim).NoWrap(true)
+					ui.Text(c, fmt.Sprintf("+%d more warning(s) via `etch ctl warnings`", len(res.Warnings)-limit), StyleMonoSmall()).Fg(ColTextDim).NoWrap()
 				})
 			}
 		})
@@ -578,10 +560,10 @@ func renderAuditIssuesSection(c *ui.Ctx, st *Store, audit ctl.AuditLayoutResult,
 	}, func() {
 		if len(audit.Issues) == 0 {
 			ui.Key(c, "iss-ok", func() {
-				ui.Row(c).W(ui.Fill).Gap(6).Align(ui.AlignStart, ui.AlignCenter).Body(func() {
-					icon.Icon(c, icon.Check, icon.IconOpts{Size: 12, Color: ColEmerald}).Shrink(0)
+				ui.Row(c).W(ui.Fill).Gap(6).Cross(ui.AlignCenter).Body(func() {
+					icon.Icon(c, icon.Check, icon.IconOpts{Size: 12, Color: ColEmerald})
 					ui.Text(c, "0 layout issues detected across tree", StyleMonoSmall()).
-						Fg(ColEmerald).NoWrap(true).Truncate(ui.TruncateEnd).Shrink(1).MinW(ui.Px(0))
+						Fg(ColEmerald).Ellipsis()
 				})
 			})
 			return
@@ -595,11 +577,11 @@ func renderAuditIssuesSection(c *ui.Ctx, st *Store, audit ctl.AuditLayoutResult,
 					row := ui.Row(c).
 						W(ui.Fill).
 						H(ui.Px(22)).
-						Pad(ui.PadTRBL(0, 8, 0, 8)).
+						PadXY(8, 0).
 						Gap(6).
 						Radius(CtrlRadius).
 						Bg(ColWell).
-						Border(ui.Border{Width: 1, Color: ColHairline}).
+						Border(ui.Stroke(1, ColHairline)).
 						Align(ui.AlignSpaceBetween, ui.AlignCenter)
 					if nid != 0 {
 						row = row.HoverBg(ColHover).PressBg(ColActive).LookTransition().Cursor(input.CursorPointer).OnClick(func(*ui.InputEvent) {
@@ -607,27 +589,23 @@ func renderAuditIssuesSection(c *ui.Ctx, st *Store, audit ctl.AuditLayoutResult,
 						})
 					}
 					row.Body(func() {
-						ui.Row(c).Gap(6).Align(ui.AlignStart, ui.AlignCenter).Shrink(1).MinW(ui.Px(0)).Body(func() {
-							ui.Text(c, iss.Kind, StyleMonoSmall()).Fg(ColCoral).NoWrap(true)
+						ui.Row(c).Gap(6).Cross(ui.AlignCenter).Shrink(1).Body(func() {
+							ui.Text(c, iss.Kind, StyleMonoSmall()).Fg(ColCoral).NoWrap()
 							if nid != 0 {
 								ui.Key(c, "nid", func() {
-									ui.Text(c, fmt.Sprintf("#%d", nid), StyleMonoSmall()).Fg(ColIce).NoWrap(true)
+									ui.Text(c, fmt.Sprintf("#%d", nid), StyleMonoSmall()).Fg(ColIce).NoWrap()
 								})
 							}
 							if iss.Detail != "" {
 								ui.Key(c, "det", func() {
 									ui.Text(c, iss.Detail, StyleMonoSmall()).
-										Fg(ColTextMuted).
-										NoWrap(true).
-										Truncate(ui.TruncateEnd).
-										Shrink(1).
-										MinW(ui.Px(0))
+										Fg(ColTextMuted).Ellipsis()
 								})
 							}
 						})
 						if nid != 0 {
 							ui.Key(c, "go", func() {
-								icon.Icon(c, icon.ArrowRight, icon.IconOpts{Size: 12, Color: ColIce}).Shrink(0)
+								icon.Icon(c, icon.ArrowRight, icon.IconOpts{Size: 12, Color: ColIce})
 							})
 						}
 					})
@@ -635,7 +613,7 @@ func renderAuditIssuesSection(c *ui.Ctx, st *Store, audit ctl.AuditLayoutResult,
 			}
 			if len(audit.Issues) > limit {
 				ui.Key(c, "iss-more", func() {
-					ui.Text(c, fmt.Sprintf("+%d more issue(s) visible in Elements tree", len(audit.Issues)-limit), StyleMonoSmall()).Fg(ColTextDim).NoWrap(true)
+					ui.Text(c, fmt.Sprintf("+%d more issue(s) visible in Elements tree", len(audit.Issues)-limit), StyleMonoSmall()).Fg(ColTextDim).NoWrap()
 				})
 			}
 		})
@@ -657,7 +635,7 @@ func renderInputAttributionSection(c *ui.Ctx, st *Store, events []ctl.InputEvent
 		if len(events) == 0 {
 			ui.Key(c, "empty", func() {
 				ui.Text(c, "No recent pointer or keyboard events.", StyleMonoSmall()).
-					W(ui.Fill).Fg(ColTextDim).NoWrap(true).Truncate(ui.TruncateEnd).Shrink(1).MinW(ui.Px(0))
+					W(ui.Fill).Fg(ColTextDim).Ellipsis()
 			})
 			return
 		}
@@ -687,11 +665,11 @@ func renderInputAttributionSection(c *ui.Ctx, st *Store, events []ctl.InputEvent
 					row := ui.Row(c).
 						W(ui.Fill).
 						H(ui.Px(22)).
-						Pad(ui.PadTRBL(0, 8, 0, 8)).
+						PadXY(8, 0).
 						Gap(6).
 						Radius(CtrlRadius).
 						Bg(ColWell).
-						Border(ui.Border{Width: 1, Color: ColHairline}).
+						Border(ui.Stroke(1, ColHairline)).
 						Align(ui.AlignSpaceBetween, ui.AlignCenter)
 					if targetID != 0 {
 						row = row.HoverBg(ColHover).PressBg(ColActive).LookTransition().Cursor(input.CursorPointer).OnClick(func(*ui.InputEvent) {
@@ -700,17 +678,14 @@ func renderInputAttributionSection(c *ui.Ctx, st *Store, events []ctl.InputEvent
 						})
 					}
 					row.Body(func() {
-						ui.Row(c).Gap(5).Align(ui.AlignStart, ui.AlignCenter).Shrink(1).MinW(ui.Px(0)).Body(func() {
-							ui.Text(c, fmt.Sprintf("#%d", ev.Seq), StyleMonoSmall()).Fg(ColTextDim).NoWrap(true)
-							ui.Text(c, ev.Kind, StyleMonoSmall()).Fg(ColIce).NoWrap(true)
-							ui.Text(c, ev.Outcome, StyleMonoSmall()).Fg(outCol).NoWrap(true)
-							ui.Text(c, detail, StyleMonoSmall()).Fg(ColTextMuted).NoWrap(true).Truncate(ui.TruncateEnd).Shrink(1).MinW(ui.Px(0))
+						ui.Row(c).Gap(5).Cross(ui.AlignCenter).Shrink(1).Body(func() {
+							ui.Text(c, fmt.Sprintf("#%d", ev.Seq), StyleMonoSmall()).Fg(ColTextDim).NoWrap()
+							ui.Text(c, ev.Kind, StyleMonoSmall()).Fg(ColIce).NoWrap()
+							ui.Text(c, ev.Outcome, StyleMonoSmall()).Fg(outCol).NoWrap()
+							ui.Text(c, detail, StyleMonoSmall()).Fg(ColTextMuted).Ellipsis()
 						})
 						ui.Text(c, targetTxt, StyleMonoSmall()).
-							Fg(ColIce).
-							NoWrap(true).
-							Truncate(ui.TruncateEnd).
-							Shrink(0)
+							Fg(ColIce).Ellipsis()
 					})
 				})
 			}
@@ -728,15 +703,13 @@ func renderVaultTab(c *ui.Ctx, st *Store) {
 	confirmClear := ui.UseState(c, false)
 	confirming := confirmClear.Get(c)
 
-	vaultScroll := ui.Use(c, func() *ui.ScrollState {
-		return ui.NewScrollState()
-	})
+	vaultScroll := ui.UseScrollState(c)
 
 	pane.ScrollArea(c, vaultScroll, func(c *ui.Ctx) {
 		ui.Col(c).
 			W(ui.Fill).
 			Bg(ColWell).
-			Pad(ui.PadXY(10, 10)).
+			PadXY(10, 10).
 			Gap(10).
 			Body(func() {
 				DevCard(c, fmt.Sprintf("SESSION STATE VAULT (%d)", len(keys)), icon.Database, true, func() {
@@ -786,7 +759,7 @@ func renderVaultTab(c *ui.Ctx, st *Store) {
 					if len(keys) == 0 {
 						ui.Key(c, "empty", func() {
 							ui.Text(c, "No persisted StateVault entries active.", StyleMonoSmall()).
-								W(ui.Fill).Fg(ColTextDim).NoWrap(true).Truncate(ui.TruncateEnd).Shrink(1).MinW(ui.Px(0))
+								W(ui.Fill).Fg(ColTextDim).Ellipsis()
 						})
 						return
 					}
@@ -802,15 +775,15 @@ func renderVaultTab(c *ui.Ctx, st *Store) {
 								ui.Key(c, i, func() {
 									ui.Row(c).
 										H(ui.Px(24)).
-										Pad(ui.PadTRBL(0, 7, 0, 5)).
+										PadTRBL(0, 7, 0, 5).
 										Gap(6).
 										Radius(CtrlRadius).
 										Bg(ColWell).
-										Border(ui.Border{Width: 1, Color: ColHairline}).
-										Align(ui.AlignStart, ui.AlignCenter).
+										Border(ui.Stroke(1, ColHairline)).
+										Cross(ui.AlignCenter).
 										Body(func() {
 											Chip(c, ns, ColIce, ColIceSoft)
-											ui.Text(c, rest, StyleMonoSmall()).Fg(ColText).NoWrap(true)
+											ui.Text(c, rest, StyleMonoSmall()).Fg(ColText).NoWrap()
 										})
 								})
 							}

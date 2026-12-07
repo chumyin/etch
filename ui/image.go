@@ -31,7 +31,7 @@ const (
 // ImageOpts configures an Image node.
 type ImageOpts struct {
 	Fit    ImageFit
-	Tint   paint.Color
+	Tint   Color
 	Radius float32
 	Alt    string
 	Width  float32
@@ -41,7 +41,7 @@ type ImageOpts struct {
 // AsyncImageOpts configures an AsyncImage loader node.
 type AsyncImageOpts struct {
 	Fit         ImageFit
-	Tint        paint.Color
+	Tint        Color
 	Radius      float32
 	Alt         string
 	Width       float32
@@ -51,15 +51,15 @@ type AsyncImageOpts struct {
 }
 
 // Image renders a retained gpu.ImageHandle inside a declarative UI node with
-// aspect-ratio fitting, corner radius, tint, and accessibility role/label.
+// aspect-ratio fitting, corner radius, tint, and optional accessibility label.
 func Image(c *Ctx, img gpu.ImageHandle, opts ...ImageOpts) Handle {
 	var o ImageOpts
 	if len(opts) > 0 {
 		o = opts[0]
 	}
-	tint := o.Tint
-	if tint == (paint.Color{}) {
-		tint = paint.White
+	tint := paint.White
+	if o.Tint != (Color{}) {
+		tint = o.Tint.Paint()
 	}
 	var srcW, srcH float64
 	if c != nil && c.v != nil && c.v.surf != nil && c.v.surf.Runtime() != nil && c.v.surf.Runtime().Images != nil && img.ID != 0 {
@@ -83,16 +83,27 @@ func Image(c *Ctx, img gpu.ImageHandle, opts ...ImageOpts) Handle {
 	if o.Radius > 0 {
 		h = h.Radius(o.Radius)
 	}
-	h = h.Access(Access{
-		Role:  input.RoleImage,
-		Label: o.Alt,
-	})
+	if o.Alt != "" {
+		h = h.Access(Access{
+			Role:  input.RoleImage,
+			Label: o.Alt,
+		})
+	}
+	v := (*View)(nil)
+	if c != nil {
+		v = c.v
+	}
+	nodeID := h.id
 	h = h.Draw(func(p *paint.Painter, bounds geom.RectF) {
 		if img.ID == 0 || bounds.W <= 0 || bounds.H <= 0 {
 			return
 		}
+		r := radii
+		if r == ([4]float32{}) && v != nil && nodeID != 0 && int(nodeID) < len(v.nodes) {
+			r = v.nodeRadii(&v.nodes[nodeID])
+		}
 		dst, uv := computeImageFitRects(bounds, srcW, srcH, o.Fit)
-		p.Image(dst, radii, img, uv, tint)
+		p.Image(dst, r, img, uv, tint)
 	})
 	return h
 }

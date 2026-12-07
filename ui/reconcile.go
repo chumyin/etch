@@ -13,6 +13,13 @@ func Scope(c *Ctx, fn func(*Ctx)) {
 	ScopeWhen(c, false, fn)
 }
 
+// Boundary isolates reactive rebuilds (State.Get inside fn wakes only this subtree)
+// while still re-running fn whenever the enclosing parent rebuilds with fresh props.
+// Shorthand for ScopeWhen(c, true, fn).
+func Boundary(c *Ctx, fn func(*Ctx)) {
+	ScopeWhen(c, true, fn)
+}
+
 // ScopeWhen behaves like Scope, but forces fn to rebuild synchronously in the
 // current frame when dirty is true even if no reactive subscription fired beforehand.
 func ScopeWhen(c *Ctx, dirty bool, fn func(*Ctx)) {

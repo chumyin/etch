@@ -21,8 +21,8 @@ func TestScrollGPUOnlyZeroRelayoutSnapAndScrollIntoView(t *testing.T) {
 
 	tv, err := NewTestView(func(c *Ctx) {
 		targetRef = UseRef(c)
-		Col(c).Size(Px(120), Px(80)).ScrollState(st, ScrollOpts{
-			Axes:          ScrollVertical,
+		Col(c).Size(Px(120), Px(80)).Scroll(ScrollOpts{
+			State: st, Axes: ScrollVertical,
 			SnapIntervalY: 40,
 		}).Body(func() {
 			Box(c).Size(Px(120), Px(40)).Bg(red)
@@ -103,8 +103,8 @@ func TestScrollNestedVisibleRectAnd2DScroll(t *testing.T) {
 	var childVis geom.RectF
 
 	tv, err := NewTestView(func(c *Ctx) {
-		Box(c).Size(Px(100), Px(80)).ScrollState(outerSt, ScrollOpts{Axes: ScrollBoth}).Body(func() {
-			Col(c).Pos(50, 0).Size(Px(150), Px(160)).ScrollState(innerSt, ScrollOpts{Axes: ScrollVertical}).Body(func() {
+		Box(c).Size(Px(100), Px(80)).Scroll(ScrollOpts{State: outerSt, Axes: ScrollBoth}).Body(func() {
+			Col(c).Pos(50, 0).Size(Px(150), Px(160)).Scroll(ScrollOpts{State: innerSt, Axes: ScrollVertical}).Body(func() {
 				Box(c).Size(Px(150), Px(100)).OnLayout(func(_, vis geom.RectF) {
 					childVis = vis
 				})
@@ -145,8 +145,8 @@ func TestScrollBottomReversalSteadyFramesWithProbe(t *testing.T) {
 	st := NewScrollState()
 	rec := probe.NewRecorder(true)
 	tv, err := NewTestView(func(c *Ctx) {
-		Col(c).Size(Px(240), Px(160)).ScrollState(st, ScrollOpts{
-			Axes: ScrollVertical,
+		Col(c).Size(Px(240), Px(160)).Scroll(ScrollOpts{
+			State: st, Axes: ScrollVertical,
 		}).Body(func() {
 			for i := 0; i < 16; i++ {
 				Box(c).Size(Px(240), Px(40)).Bg(RGBA(0.2, 0.3, 0.5, 1))
@@ -237,11 +237,11 @@ func TestScrollDropOnRebuildCleansFacetAndHitRegion(t *testing.T) {
 		Col(c).Size(Px(120), Px(240)).Body(func() {
 			leaf := Box(c).Size(Px(120), Px(80))
 			if on {
-				leaf = leaf.ScrollState(stLeaf, ScrollOpts{Axes: ScrollVertical})
+				leaf = leaf.Scroll(ScrollOpts{State: stLeaf, Axes: ScrollVertical})
 			}
 			cont := Col(c).Size(Px(120), Px(80))
 			if on {
-				cont = cont.ScrollState(stContainer, ScrollOpts{Axes: ScrollVertical})
+				cont = cont.Scroll(ScrollOpts{State: stContainer, Axes: ScrollVertical})
 			}
 			cont.Body(func() {
 				Box(c).Size(Px(120), Px(120))

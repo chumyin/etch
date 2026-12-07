@@ -69,78 +69,78 @@ func Breadcrumb[T any](
 
 			ui.Key(c, idx, func() {
 				h := ui.Row(c)
-			if isCurrent {
-				var states input.AccessStates
-				if disabled {
-					states |= input.AccessDisabled
-					h = h.Disabled(true)
-				}
-				h = h.Access(ui.Access{
-					Role:     input.RoleLink,
-					Label:    itemLabel,
-					TestID:   itemTestID,
-					States:   states,
-					Current:  input.CurrentPage,
-					PosInSet: idx + 1,
-					SetSize:  count,
-				})
-			} else {
-				var states input.AccessStates
-				if disabled {
-					states |= input.AccessDisabled
-				} else {
-					states |= input.AccessFocusable
-				}
-				trigger := func() {
-					if !disabled && o.OnNavigate != nil {
-						o.OnNavigate(item, idx)
+				if isCurrent {
+					var states input.AccessStates
+					if disabled {
+						states |= input.AccessDisabled
+						h = h.Disabled(true)
 					}
-				}
-				h = h.
-					Focusable().
-					Disabled(disabled).
-					Access(ui.Access{
+					h = h.Access(ui.Access{
 						Role:     input.RoleLink,
 						Label:    itemLabel,
 						TestID:   itemTestID,
 						States:   states,
-						Actions:  input.ActionPress,
+						Current:  input.CurrentPage,
 						PosInSet: idx + 1,
 						SetSize:  count,
-						OnAction: func(kind input.AccessActionKind, _ input.SurfaceEvent) bool {
-							if !disabled && kind == input.AccessPress {
-								trigger()
-								return true
-							}
-							return false
-						},
-					}).
-					OnClick(func(*ui.InputEvent) {
-						trigger()
-					}).
-					OnKeyDown(func(ev *ui.InputEvent) {
-						if !disabled && ev.Key == input.KeyEnter {
-							trigger()
-							ev.StopPropagation()
-						}
 					})
-				if !disabled {
-					h = h.Cursor(input.CursorPointer)
+				} else {
+					var states input.AccessStates
+					if disabled {
+						states |= input.AccessDisabled
+					} else {
+						states |= input.AccessFocusable
+					}
+					trigger := func() {
+						if !disabled && o.OnNavigate != nil {
+							o.OnNavigate(item, idx)
+						}
+					}
+					h = h.
+						Focusable().
+						Disabled(disabled).
+						Access(ui.Access{
+							Role:     input.RoleLink,
+							Label:    itemLabel,
+							TestID:   itemTestID,
+							States:   states,
+							Actions:  input.ActionPress,
+							PosInSet: idx + 1,
+							SetSize:  count,
+							OnAction: func(kind input.AccessActionKind, _ input.SurfaceEvent) bool {
+								if !disabled && kind == input.AccessPress {
+									trigger()
+									return true
+								}
+								return false
+							},
+						}).
+						OnClick(func(*ui.InputEvent) {
+							trigger()
+						}).
+						OnKeyDown(func(ev *ui.InputEvent) {
+							if !disabled && ev.Key == input.KeyEnter {
+								trigger()
+								ev.StopPropagation()
+							}
+						})
+					if !disabled {
+						h = h.Cursor(input.CursorPointer)
+					}
 				}
-			}
 
-			if render != nil {
-				render(c, h, item, BreadcrumbItemState{
-					Index:     idx,
-					Count:     count,
-					IsCurrent: isCurrent,
-					Disabled:  disabled,
-				})
-			}
+				if render != nil {
+					render(c, h, item, BreadcrumbItemState{
+						Index:     idx,
+						Count:     count,
+						IsCurrent: isCurrent,
+						Disabled:  disabled,
+					})
+				}
 
-			if !isCurrent && o.RenderSeparator != nil {
-				o.RenderSeparator(c, idx)
-			}
+				if !isCurrent && o.RenderSeparator != nil {
+					o.RenderSeparator(c, idx)
+				}
 			})
 		}
 	})

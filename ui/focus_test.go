@@ -46,7 +46,7 @@ func TestFocusTabOrderQuietPreventScrollAndPreserve(t *testing.T) {
 			})
 
 			// Scroller with an offscreen focusable target.
-			Col(c).Size(Px(200), Px(40)).ScrollState(sc, ScrollOpts{Axes: ScrollVertical}).Body(func() {
+			Col(c).Size(Px(200), Px(40)).Scroll(ScrollOpts{State: sc, Axes: ScrollVertical}).Body(func() {
 				Box(c).Size(Px(100), Px(100))
 				Box(c).Ref(rOff).Size(Px(100), Px(20)).Focusable()
 			})
@@ -225,7 +225,7 @@ func TestFocusWithinAndFocusTakesText(t *testing.T) {
 		Col(c).Size(Px(300), Px(200)).Body(func() {
 			Col(c).Ref(parentRef).Size(Px(200), Px(100)).Body(func() {
 				Box(c).Ref(btnRef).Size(Px(80), Px(24)).Focusable()
-				Box(c).Ref(fieldRef).Size(Px(120), Px(24)).Focusable().TextInput(client, input.TextPurposeNormal)
+				Box(c).Ref(fieldRef).Size(Px(120), Px(24)).Focusable().TextInput(TextInputOpts{Client: client, Purpose: input.TextPurposeNormal})
 			})
 			Box(c).Ref(outsideRef).Size(Px(80), Px(24)).Focusable()
 		})

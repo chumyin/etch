@@ -32,15 +32,14 @@ func TestUISVGRenderSizingAccessibilityAndDarkMode(t *testing.T) {
 			ui.SVG(c, doc, ui.SVGOpts{
 				CurrentColor: ui.Hex(0xfef08a),
 				Dark:         dark.Get(c),
-				Label:        "Banner Logo",
+				Alt:          "Banner Logo",
 				TestID:       "svg-intrinsic",
 			})
 			// 2. Width-only (80) preserves 2:1 aspect -> height 40.
 			ui.SVG(c, doc, ui.SVGOpts{
-				W:       80,
-				Tint:    ui.Hex(0xec4899),
-				HasTint: true,
-				TestID:  "svg-scaled",
+				Width:  80,
+				Tint:   ui.Hex(0xec4899),
+				TestID: "svg-scaled",
 			})
 		})
 	}, uitest.TestViewOptions{Width: 120, Height: 120, Scale: 1, Backend: "software"})

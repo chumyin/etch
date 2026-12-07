@@ -44,9 +44,14 @@ type ScrollState struct {
 	pendDY        float32
 }
 
-// NewScrollState creates a detached ScrollState bound cleanly via Handle.ScrollState.
+// NewScrollState creates a detached ScrollState bound cleanly via ScrollOpts{State: s}.
 func NewScrollState() *ScrollState {
 	return &ScrollState{}
+}
+
+// UseScrollState pins a ScrollState to the active build position via Use.
+func UseScrollState(c *Ctx) *ScrollState {
+	return Use(c, NewScrollState)
 }
 
 func (s *ScrollState) detach(v *View) {
@@ -861,11 +866,11 @@ func (v *View) flushScrollIntoView() {
 }
 
 func (v *View) execScrollIntoView(key NodeKey, opts ScrollIntoOpts) {
-	if len(v.keyToNode) == 0 || v.surf == nil {
+	if v.surf == nil {
 		return
 	}
-	tid := v.keyToNode[key]
-	if tid == 0 || int(tid) >= len(v.nodes) || !v.nodes[tid].isAlive() {
+	tid := v.resolveNodeKey(key)
+	if tid == 0 {
 		return
 	}
 	v.execScrollIntoViewID(tid, opts)

@@ -181,7 +181,7 @@ func Table[T any](
 	}
 
 	var root ui.Handle
-	ui.ScopeWhen(c, true, func(c *ui.Ctx) {
+	ui.Boundary(c, func(c *ui.Ctx) {
 		ctrl := ui.Use(c, func() *tableController[T] {
 			return &tableController[T]{
 				anchorRow:       -1,
@@ -315,126 +315,126 @@ func Table[T any](
 								}
 
 								hdrH := ui.Row(c).
-								Size(ui.Fill, ui.Hug).
-								Access(ui.Access{
-									Role:     input.RoleColumnHeader,
-									Label:    col.Label,
-									ColIndex: colIdx + 1,
-									RowIndex: 1,
-									States:   hdrStates,
-									Actions:  hdrActions,
-									OnAction: func(kind input.AccessActionKind, _ input.SurfaceEvent) bool {
-										if col.Sortable && kind == input.AccessPress {
-											toggleSort(col)
-											return true
-										}
-										return false
-									},
-								})
-
-							if col.Sortable {
-								hdrH = hdrH.
-									Focusable().
-									Cursor(input.CursorPointer).
-									OnClick(func(*ui.InputEvent) {
-										toggleSort(col)
-									}).
-									OnKeyDown(func(ev *ui.InputEvent) {
-										if ev.Key == input.KeyEnter || ev.Key == input.KeySpace {
-											toggleSort(col)
-											ev.StopPropagation()
-										}
-									})
-							}
-
-							resizeH := ui.Box(c)
-							if col.Resizable {
-								applyColWidth := func(nw float32, ended bool) {
-									next := slices.Clone(widths)
-									next[colIdx] = nw
-									if st.ColWidths != nil {
-										st.ColWidths.Set(next)
-									}
-									st.BumpVersion()
-									if o.OnResize != nil {
-										o.OnResize(col.ID, nw)
-									}
-									if ended && o.OnResizeEnd != nil {
-										o.OnResizeEnd(col.ID, nw)
-									}
-								}
-								resizeH = resizeH.
-									Size(ui.Px(6), ui.Fill).
-									Focusable().
-									Cursor(input.CursorResizeEW).
+									Size(ui.Fill, ui.Hug).
 									Access(ui.Access{
-										Role:   input.RoleSplitter,
-										Label:  "Resize " + col.Label,
-										States: input.AccessFocusable | input.AccessVertical,
-									}).
-									OnKeyDown(func(ev *ui.InputEvent) {
-										step := float32(10)
-										if ev.Mods&input.ModShift != 0 {
-											step = 25
-										}
-										switch ev.Key {
-										case input.KeyLeft:
-											applyColWidth(clampColWidth(w-step, col), true)
-											ev.StopPropagation()
-										case input.KeyRight:
-											applyColWidth(clampColWidth(w+step, col), true)
-											ev.StopPropagation()
-										}
-									}).
-									Input(ui.Input{
-										Opaque: true,
-										OnPointerDown: func(ev *ui.InputEvent) {
-											if ev.Button != 0 {
-												return
+										Role:     input.RoleColumnHeader,
+										Label:    col.Label,
+										ColIndex: colIdx + 1,
+										RowIndex: 1,
+										States:   hdrStates,
+										Actions:  hdrActions,
+										OnAction: func(kind input.AccessActionKind, _ input.SurfaceEvent) bool {
+											if col.Sortable && kind == input.AccessPress {
+												toggleSort(col)
+												return true
 											}
-											ctrl.resizeActive = true
-											ctrl.resizeCol = colIdx
-											ctrl.resizeStartX = ev.WindowX
-											ctrl.resizeStartW = w
-											ev.SetCapture()
-											ev.StopPropagation()
-										},
-										OnPointerMove: func(ev *ui.InputEvent) {
-											if !ctrl.resizeActive || ctrl.resizeCol != colIdx {
-												return
-											}
-											dx := ev.WindowX - ctrl.resizeStartX
-											applyColWidth(clampColWidth(ctrl.resizeStartW+dx, col), false)
-										},
-										OnPointerUp: func(ev *ui.InputEvent) {
-											if ctrl.resizeActive && ctrl.resizeCol == colIdx {
-												dx := ev.WindowX - ctrl.resizeStartX
-												ctrl.resizeActive = false
-												ev.ReleaseCapture()
-												applyColWidth(clampColWidth(ctrl.resizeStartW+dx, col), true)
-											}
-										},
-										OnPointerCancel: func(ev *ui.InputEvent) {
-											if ctrl.resizeActive && ctrl.resizeCol == colIdx {
-												ctrl.resizeActive = false
-												ev.ReleaseCapture()
-											}
+											return false
 										},
 									})
-							} else {
-								resizeH = resizeH.Collapsed()
-							}
 
-							if renderHeader != nil {
-								renderHeader(c, TableHeaderCellParts[T]{
-									Handle:       hdrH,
-									Column:       col,
-									ColIndex:     colIdx,
-									SortDir:      colSortDir,
-									Width:        w,
-									ResizeHandle: resizeH,
-								})
-							}
+								if col.Sortable {
+									hdrH = hdrH.
+										Focusable().
+										Cursor(input.CursorPointer).
+										OnClick(func(*ui.InputEvent) {
+											toggleSort(col)
+										}).
+										OnKeyDown(func(ev *ui.InputEvent) {
+											if ev.Key == input.KeyEnter || ev.Key == input.KeySpace {
+												toggleSort(col)
+												ev.StopPropagation()
+											}
+										})
+								}
+
+								resizeH := ui.Box(c)
+								if col.Resizable {
+									applyColWidth := func(nw float32, ended bool) {
+										next := slices.Clone(widths)
+										next[colIdx] = nw
+										if st.ColWidths != nil {
+											st.ColWidths.Set(next)
+										}
+										st.BumpVersion()
+										if o.OnResize != nil {
+											o.OnResize(col.ID, nw)
+										}
+										if ended && o.OnResizeEnd != nil {
+											o.OnResizeEnd(col.ID, nw)
+										}
+									}
+									resizeH = resizeH.
+										Size(ui.Px(6), ui.Fill).
+										Focusable().
+										Cursor(input.CursorResizeEW).
+										Access(ui.Access{
+											Role:   input.RoleSplitter,
+											Label:  "Resize " + col.Label,
+											States: input.AccessFocusable | input.AccessVertical,
+										}).
+										OnKeyDown(func(ev *ui.InputEvent) {
+											step := float32(10)
+											if ev.Mods&input.ModShift != 0 {
+												step = 25
+											}
+											switch ev.Key {
+											case input.KeyLeft:
+												applyColWidth(clampColWidth(w-step, col), true)
+												ev.StopPropagation()
+											case input.KeyRight:
+												applyColWidth(clampColWidth(w+step, col), true)
+												ev.StopPropagation()
+											}
+										}).
+										Input(ui.Input{
+											Opaque: true,
+											OnPointerDown: func(ev *ui.InputEvent) {
+												if ev.Button != 0 {
+													return
+												}
+												ctrl.resizeActive = true
+												ctrl.resizeCol = colIdx
+												ctrl.resizeStartX = ev.WindowX
+												ctrl.resizeStartW = w
+												ev.SetCapture()
+												ev.StopPropagation()
+											},
+											OnPointerMove: func(ev *ui.InputEvent) {
+												if !ctrl.resizeActive || ctrl.resizeCol != colIdx {
+													return
+												}
+												dx := ev.WindowX - ctrl.resizeStartX
+												applyColWidth(clampColWidth(ctrl.resizeStartW+dx, col), false)
+											},
+											OnPointerUp: func(ev *ui.InputEvent) {
+												if ctrl.resizeActive && ctrl.resizeCol == colIdx {
+													dx := ev.WindowX - ctrl.resizeStartX
+													ctrl.resizeActive = false
+													ev.ReleaseCapture()
+													applyColWidth(clampColWidth(ctrl.resizeStartW+dx, col), true)
+												}
+											},
+											OnPointerCancel: func(ev *ui.InputEvent) {
+												if ctrl.resizeActive && ctrl.resizeCol == colIdx {
+													ctrl.resizeActive = false
+													ev.ReleaseCapture()
+												}
+											},
+										})
+								} else {
+									resizeH = resizeH.Collapsed()
+								}
+
+								if renderHeader != nil {
+									renderHeader(c, TableHeaderCellParts[T]{
+										Handle:       hdrH,
+										Column:       col,
+										ColIndex:     colIdx,
+										SortDir:      colSortDir,
+										Width:        w,
+										ResizeHandle: resizeH,
+									})
+								}
 							})
 						})
 					}
@@ -570,98 +570,98 @@ func Table[T any](
 									}
 								}
 
-							var cellStates input.AccessStates = input.AccessFocusable
-							if selected {
-								cellStates |= input.AccessSelected
+								var cellStates input.AccessStates = input.AccessFocusable
+								if selected {
+									cellStates |= input.AccessSelected
+								}
+								cellH = cellH.
+									Access(ui.Access{
+										Role:     input.RoleCell,
+										RowIndex: rowIdx + 2,
+										ColIndex: colIdx + 1,
+										States:   cellStates,
+									}).
+									OnKeyDown(func(ev *ui.InputEvent) {
+										nextR, nextC := rowIdx, colIdx
+										moved := false
+										switch ev.Key {
+										case input.KeyLeft:
+											if colIdx > 0 {
+												nextC--
+												moved = true
+											}
+										case input.KeyRight:
+											if colIdx+1 < len(cols) {
+												nextC++
+												moved = true
+											}
+										case input.KeyUp:
+											if rowIdx > 0 {
+												nextR--
+												moved = true
+											}
+										case input.KeyDown:
+											if rowIdx+1 < len(rows) {
+												nextR++
+												moved = true
+											}
+										case input.KeyHome:
+											nextC = 0
+											moved = true
+										case input.KeyEnd:
+											if len(cols) > 0 {
+												nextC = len(cols) - 1
+												moved = true
+											}
+										}
+										if moved {
+											if !virtualized {
+												tid := nextR*len(cols) + nextC
+												if tid >= 0 && tid < len(ctrl.cellRefs) && ctrl.cellRefs[tid] != nil {
+													ctrl.cellRefs[tid].Focus()
+													ev.StopPropagation()
+												}
+												return
+											}
+											if nextR != rowIdx && o.Scroll != nil && o.RowHeight > 0 {
+												_, sy := o.Scroll.Offset()
+												vpH := o.ViewportHeight
+												if vpH <= 0 {
+													_, vpH = o.Scroll.ViewportSize()
+												}
+												rowTop := float32(nextR) * o.RowHeight
+												rowBot := rowTop + o.RowHeight
+												if rowTop < sy {
+													o.Scroll.ScrollTo(0, rowTop)
+												} else if vpH > 0 && rowBot > sy+vpH {
+													o.Scroll.ScrollTo(0, rowBot-vpH)
+												}
+											}
+											if fref, ok := ctrl.mountedCells[(uint64(uint32(nextR))<<32)|uint64(uint32(nextC))]; ok && fref != nil {
+												fref.Focus()
+											} else {
+												ctrl.pendingFocusRow = nextR
+												ctrl.pendingFocusCol = nextC
+											}
+											ev.StopPropagation()
+										}
+									})
+							} else {
+								cellH = ui.Row(c).
+									Size(ui.Px(widths[colIdx]), ui.Fill).
+									Access(ui.Access{
+										Role:     input.RoleCell,
+										RowIndex: rowIdx + 2,
+										ColIndex: colIdx + 1,
+									})
+								if !virtualized {
+									cellH = cellH.H(ui.Hug)
+								}
 							}
-							cellH = cellH.
-								Access(ui.Access{
-									Role:     input.RoleCell,
-									RowIndex: rowIdx + 2,
-									ColIndex: colIdx + 1,
-									States:   cellStates,
-								}).
-								OnKeyDown(func(ev *ui.InputEvent) {
-									nextR, nextC := rowIdx, colIdx
-									moved := false
-									switch ev.Key {
-									case input.KeyLeft:
-										if colIdx > 0 {
-											nextC--
-											moved = true
-										}
-									case input.KeyRight:
-										if colIdx+1 < len(cols) {
-											nextC++
-											moved = true
-										}
-									case input.KeyUp:
-										if rowIdx > 0 {
-											nextR--
-											moved = true
-										}
-									case input.KeyDown:
-										if rowIdx+1 < len(rows) {
-											nextR++
-											moved = true
-										}
-									case input.KeyHome:
-										nextC = 0
-										moved = true
-									case input.KeyEnd:
-										if len(cols) > 0 {
-											nextC = len(cols) - 1
-											moved = true
-										}
-									}
-									if moved {
-										if !virtualized {
-											tid := nextR*len(cols) + nextC
-											if tid >= 0 && tid < len(ctrl.cellRefs) && ctrl.cellRefs[tid] != nil {
-												ctrl.cellRefs[tid].Focus()
-												ev.StopPropagation()
-											}
-											return
-										}
-										if nextR != rowIdx && o.Scroll != nil && o.RowHeight > 0 {
-											_, sy := o.Scroll.Offset()
-											vpH := o.ViewportHeight
-											if vpH <= 0 {
-												_, vpH = o.Scroll.ViewportSize()
-											}
-											rowTop := float32(nextR) * o.RowHeight
-											rowBot := rowTop + o.RowHeight
-											if rowTop < sy {
-												o.Scroll.ScrollTo(0, rowTop)
-											} else if vpH > 0 && rowBot > sy+vpH {
-												o.Scroll.ScrollTo(0, rowBot-vpH)
-											}
-										}
-										if fref, ok := ctrl.mountedCells[(uint64(uint32(nextR))<<32)|uint64(uint32(nextC))]; ok && fref != nil {
-											fref.Focus()
-										} else {
-											ctrl.pendingFocusRow = nextR
-											ctrl.pendingFocusCol = nextC
-										}
-										ev.StopPropagation()
-									}
-								})
-						} else {
-							cellH = ui.Row(c).
-								Size(ui.Px(widths[colIdx]), ui.Fill).
-								Access(ui.Access{
-									Role:     input.RoleCell,
-									RowIndex: rowIdx + 2,
-									ColIndex: colIdx + 1,
-								})
-							if !virtualized {
-								cellH = cellH.H(ui.Hug)
-							}
-						}
 
-						if renderCell != nil {
-							renderCell(c, cellH, row, rowIdx, col, colIdx)
-						}
+							if renderCell != nil {
+								renderCell(c, cellH, row, rowIdx, col, colIdx)
+							}
 						})
 					}
 				}
@@ -719,7 +719,7 @@ func Table[T any](
 			ui.Key(c, "static-body", func() {
 				bodyCol := ui.Col(c)
 				if o.Scroll != nil {
-					bodyCol = bodyCol.Size(ui.Fill, ui.Fill).Clip(ui.ClipRect).ScrollState(o.Scroll, ui.ScrollOpts{Axes: ui.ScrollVertical})
+					bodyCol = bodyCol.Fill().Clip(ui.ClipRect).Scroll(ui.ScrollOpts{State: o.Scroll, Axes: ui.ScrollVertical})
 				} else {
 					bodyCol = bodyCol.Size(ui.Fill, ui.Hug)
 				}

@@ -143,8 +143,9 @@ func (n *hotNode) setDir(d Dir) {
 }
 
 const (
-	sizeFlagShrink1        uint8 = 1 << 3 // packed into axis-0 unused high bit of sizeKinds
-	sizeFlagHasExtraShrink uint8 = 1 << 7 // packed into axis-1 unused high bit of sizeKinds
+	sizeFlagShrink1         uint8 = 1 << 3 // packed into axis-0 unused high bit of sizeKinds
+	sizeFlagHasExtraShrink  uint8 = 1 << 7 // packed into axis-1 unused high bit of sizeKinds
+	sizeFlagShrinkExplicit0 uint8 = sizeFlagShrink1 | sizeFlagHasExtraShrink
 )
 
 func (n *hotNode) sizeKind(axis int) SizeKind {
@@ -157,13 +158,15 @@ func (n *hotNode) setSizeKind(axis int, k SizeKind) {
 }
 
 func (n *hotNode) shrinkInline() (float32, bool) {
-	if n.sizeKinds&sizeFlagShrink1 != 0 {
-		return 1, true
-	}
-	if n.sizeKinds&sizeFlagHasExtraShrink == 0 {
+	bits := n.sizeKinds & sizeFlagShrinkExplicit0
+	switch bits {
+	case 0, sizeFlagShrinkExplicit0:
 		return 0, true
+	case sizeFlagShrink1:
+		return 1, true
+	default:
+		return 0, false
 	}
-	return 0, false
 }
 
 func (n *hotNode) sizeAt(axis int) Size {

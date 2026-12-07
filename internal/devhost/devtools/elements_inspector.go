@@ -34,9 +34,7 @@ var inspSubTabs = []struct {
 }
 
 func renderL0LayersAndBatches(c *ui.Ctx, st *Store, capSum ctl.FrameCaptureSummary, selectedLayer uint32) {
-	l0Scroll := ui.Use(c, func() *ui.ScrollState {
-		return ui.NewScrollState()
-	})
+	l0Scroll := ui.UseScrollState(c)
 
 	childrenByParent := make(map[uint32][]ctl.LayerSummary, len(capSum.Layers))
 	layerSet := make(map[uint32]bool, len(capSum.Layers))
@@ -78,7 +76,7 @@ func renderL0LayersAndBatches(c *ui.Ctx, st *Store, capSum ctl.FrameCaptureSumma
 		ui.Row(c).
 			W(ui.Fill).
 			H(ui.Px(26)).
-			Pad(ui.PadTRBL(0, 6, 0, 6)).
+			PadXY(6, 0).
 			Gap(6).
 			Align(ui.AlignSpaceBetween, ui.AlignCenter).
 			Bg(ColWell).
@@ -92,9 +90,8 @@ func renderL0LayersAndBatches(c *ui.Ctx, st *Store, capSum ctl.FrameCaptureSumma
 					Fg(ColEmerald).
 					MaxLines(1).
 					Truncate(ui.TruncateEnd).
-					NoWrap(true).
-					Shrink(1).
-					MinW(ui.Px(0))
+					NoWrap().
+					Shrink(1)
 
 				ToolbarGroup(c, func() {
 					DevButton(c, "Capture", BtnPrimary, DevButtonOpts{
@@ -119,7 +116,7 @@ func renderL0LayersAndBatches(c *ui.Ctx, st *Store, capSum ctl.FrameCaptureSumma
 							})
 						})
 					}
-				}).Shrink(0)
+				})
 			})
 		HairlineH(c)
 
@@ -128,7 +125,7 @@ func renderL0LayersAndBatches(c *ui.Ctx, st *Store, capSum ctl.FrameCaptureSumma
 				SectionHeader(c, fmt.Sprintf("L0 LAYERS (%d)", len(orderedLayers)), nil)
 				if len(orderedLayers) == 0 {
 					ui.Key(c, "layers-empty", func() {
-						ui.Box(c).W(ui.Fill).Pad(ui.PadAll(8)).Body(func() {
+						ui.Box(c).W(ui.Fill).PadAll(8).Body(func() {
 							ui.Text(c, "Capture a frame to inspect L0 layers", StyleMuted()).Fg(ColTextDim)
 						})
 					})
@@ -146,7 +143,7 @@ func renderL0LayersAndBatches(c *ui.Ctx, st *Store, capSum ctl.FrameCaptureSumma
 							ui.Row(c).
 								W(ui.Fill).
 								H(ui.Px(24)).
-								Pad(ui.PadTRBL(0, 6, 0, 6+indent)).
+								PadTRBL(0, 6, 0, 6+indent).
 								Gap(6).
 								Align(ui.AlignSpaceBetween, ui.AlignCenter).
 								Bg(bg).
@@ -155,22 +152,22 @@ func renderL0LayersAndBatches(c *ui.Ctx, st *Store, capSum ctl.FrameCaptureSumma
 									st.SelectedLayerID.Set(layerID)
 								}).
 								Body(func() {
-									ui.Row(c).Gap(5).Align(ui.AlignStart, ui.AlignCenter).Shrink(1).MinW(ui.Px(0)).Body(func() {
+									ui.Row(c).Gap(5).Cross(ui.AlignCenter).Shrink(1).Body(func() {
 										Chip(c, fmt.Sprintf("L%d", l.ID), ColOrange, ColAmberFill)
-										ui.Text(c, fmt.Sprintf("%dp", l.PrimCount), StyleMonoSmall()).Fg(ColText).NoWrap(true)
+										ui.Text(c, fmt.Sprintf("%dp", l.PrimCount), StyleMonoSmall()).Fg(ColText).NoWrap()
 										if l.Clip != "" {
 											ui.Key(c, "clip", func() {
-												ui.Text(c, l.Clip, StyleMonoSmall()).Fg(ColAmber).NoWrap(true).Truncate(ui.TruncateEnd).Shrink(1).MinW(ui.Px(0))
+												ui.Text(c, l.Clip, StyleMonoSmall()).Fg(ColAmber).Ellipsis()
 											})
 										}
 										if l.Opacity < 1 {
 											ui.Key(c, "opacity", func() {
-												ui.Text(c, fmt.Sprintf("α%.2f", l.Opacity), StyleMonoSmall()).Fg(ColTextMuted).NoWrap(true)
+												ui.Text(c, fmt.Sprintf("α%.2f", l.Opacity), StyleMonoSmall()).Fg(ColTextMuted).NoWrap()
 											})
 										}
 										if !l.Visible {
 											ui.Key(c, "hidden", func() {
-												ui.Text(c, "hidden", StyleMonoSmall()).Fg(ColCoral).NoWrap(true)
+												ui.Text(c, "hidden", StyleMonoSmall()).Fg(ColCoral).NoWrap()
 											})
 										}
 									})
@@ -179,7 +176,7 @@ func renderL0LayersAndBatches(c *ui.Ctx, st *Store, capSum ctl.FrameCaptureSumma
 											devPillButton(c, fmt.Sprintf("→ #%d", nid), ColIce, ColIceSoft, false, fmt.Sprintf("devtools-layer-l2-%d", l.ID), func() {
 												st.ActiveLens.Set(LensL2)
 												st.SelectNode(nid)
-											}).Shrink(0)
+											})
 										})
 									}
 								})
@@ -191,7 +188,7 @@ func renderL0LayersAndBatches(c *ui.Ctx, st *Store, capSum ctl.FrameCaptureSumma
 				SectionHeader(c, fmt.Sprintf("DRAW BATCHES (%d)", len(capSum.Batches)), nil)
 				if len(capSum.Batches) == 0 {
 					ui.Key(c, "batches-empty", func() {
-						ui.Box(c).W(ui.Fill).Pad(ui.PadAll(8)).Body(func() {
+						ui.Box(c).W(ui.Fill).PadAll(8).Body(func() {
 							ui.Text(c, "No batches in active capture", StyleMuted()).Fg(ColTextDim)
 						})
 					})
@@ -202,18 +199,18 @@ func renderL0LayersAndBatches(c *ui.Ctx, st *Store, capSum ctl.FrameCaptureSumma
 							ui.Row(c).
 								W(ui.Fill).
 								H(ui.Px(24)).
-								Pad(ui.PadTRBL(0, 6, 0, 6)).
+								PadXY(6, 0).
 								Gap(6).
 								Align(ui.AlignSpaceBetween, ui.AlignCenter).
 								Bg(ColPlate).
 								Body(func() {
-									ui.Row(c).Gap(5).Align(ui.AlignStart, ui.AlignCenter).Shrink(1).MinW(ui.Px(0)).Body(func() {
-										ui.Text(c, fmt.Sprintf("#%d", b.Index), StyleMonoSmall()).Fg(ColTextDim).NoWrap(true)
+									ui.Row(c).Gap(5).Cross(ui.AlignCenter).Shrink(1).Body(func() {
+										ui.Text(c, fmt.Sprintf("#%d", b.Index), StyleMonoSmall()).Fg(ColTextDim).NoWrap()
 										Chip(c, b.Kind, ColBlue, ColIceSoft)
-										ui.Text(c, fmt.Sprintf("%dp", b.PrimCount), StyleMonoSmall()).Fg(ColText).NoWrap(true)
+										ui.Text(c, fmt.Sprintf("%dp", b.PrimCount), StyleMonoSmall()).Fg(ColText).NoWrap()
 										if b.BreakReason != "" {
 											ui.Key(c, "brk", func() {
-												ui.Text(c, b.BreakReason, StyleMonoSmall()).Fg(ColAmber).NoWrap(true).Truncate(ui.TruncateEnd).Shrink(1).MinW(ui.Px(0))
+												ui.Text(c, b.BreakReason, StyleMonoSmall()).Fg(ColAmber).Ellipsis()
 											})
 										}
 									})
@@ -222,7 +219,7 @@ func renderL0LayersAndBatches(c *ui.Ctx, st *Store, capSum ctl.FrameCaptureSumma
 										if nid, ok := st.FindNodeForLayer(layerID); ok {
 											st.SelectNode(nid)
 										}
-									}).Shrink(0)
+									})
 								})
 						})
 					}
@@ -255,9 +252,9 @@ func renderElementsRightPane(c *ui.Ctx, st *Store) {
 		ui.Row(c).
 			W(ui.Fill).
 			H(ui.Px(SubbarH)).
-			Pad(ui.PadTRBL(0, 6, 0, 6)).
+			PadXY(6, 0).
 			Gap(2).
-			Align(ui.AlignStart, ui.AlignCenter).
+			Cross(ui.AlignCenter).
 			Bg(ColChrome).
 			Clip(ui.ClipRect).
 			Body(func() {
@@ -276,7 +273,6 @@ func renderElementsRightPane(c *ui.Ctx, st *Store) {
 					}
 					ui.Key(c, item.id, func() {
 						RenderUnderlineTab(c, item.label, isActive, ColIce, "", true, onSelect).
-							Shrink(0).
 							Access(ui.Access{
 								Role:    input.RoleTab,
 								Label:   item.label,
@@ -302,12 +298,12 @@ func renderElementsRightPane(c *ui.Ctx, st *Store) {
 				ui.Col(c).
 					W(ui.Fill).
 					H(ui.Flex(1)).
-					Align(ui.AlignCenter, ui.AlignCenter).
+					Center().
 					Gap(8).
-					Pad(ui.PadAll(12)).
+					PadAll(12).
 					Body(func() {
 						ui.Text(c, "Select a node to inspect", StyleMuted()).Fg(ColTextMuted)
-						ui.Row(c).Gap(6).Align(ui.AlignCenter, ui.AlignCenter).Body(func() {
+						ui.Row(c).Gap(6).Center().Body(func() {
 							if len(roots) > 0 {
 								firstRoot := roots[0]
 								ui.Key(c, "sel-root", func() {
@@ -338,14 +334,12 @@ func renderElementsRightPane(c *ui.Ctx, st *Store) {
 		}
 
 		ui.Key(c, "insp-body", func() {
-			inspScroll := ui.Use(c, func() *ui.ScrollState {
-				return ui.NewScrollState()
-			})
+			inspScroll := ui.UseScrollState(c)
 
 			pane.ScrollArea(c, inspScroll, func(c *ui.Ctx) {
 				ui.Col(c).
 					W(ui.Fill).
-					Pad(ui.PadAll(8)).
+					PadAll(8).
 					Gap(8).
 					Body(func() {
 						ui.Key(c, activeSub, func() {

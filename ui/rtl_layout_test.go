@@ -21,15 +21,13 @@ func TestPadLogicalStartEndAndStyleComposition(t *testing.T) {
 				Box(c).Size(Px(30), Px(20))
 			})
 
-			// Style PadXY + PadStart composes Top/Bottom=8, End=10, Start=24 -> RTL Left=10, Right=24.
-			stMix := Style{}.PadXY(10, 8).PadStart(24)
-			Box(c).Size(Px(100), Px(40)).Apply(stMix).Body(func() {
+			// PadXY + PadStart composes Top/Bottom=8, End=10, Start=24 -> RTL Left=10, Right=24.
+			Box(c).Size(Px(100), Px(40)).PadXY(10, 8).PadStart(24).Body(func() {
 				Box(c).Size(Px(30), Px(20))
 			})
 
-			// Style Merge: PadStart(24) overridden by PadTRBL(1, 30, 1, 12) clears logical flag -> physical Left=12.
-			stMerged := Style{}.PadStart(24).Merge(Style{}.Pad(PadTRBL(1, 30, 1, 12)))
-			Box(c).Size(Px(100), Px(40)).Apply(stMerged).Body(func() {
+			// PadStart(24) overridden by PadTRBL(1, 30, 1, 12) clears logical flag -> physical Left=12.
+			Box(c).Size(Px(100), Px(40)).PadStart(24).PadTRBL(1, 30, 1, 12).Body(func() {
 				Box(c).Size(Px(30), Px(20))
 			})
 

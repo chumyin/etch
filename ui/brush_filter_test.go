@@ -109,14 +109,16 @@ func TestBrushChurnAndStyleMergeZeroLeak(t *testing.T) {
 	mode := NewState(2)
 	grad2 := LinearGradient(90, ColorStop(0, Hex(0xf43f5e)), ColorStop(1, Hex(0x3b82f6)))
 	grad3 := LinearGradient(180, ColorStop(0, Hex(0x22c55e)), ColorStop(0.5, Hex(0xeab308)), ColorStop(1, Hex(0xa855f7))).WithSpread(SpreadRepeat)
-	st := Style{}.Size(Px(40), Px(40)).BgBrush(grad2).Merge(Style{}.Radius(6))
+	styleCard := func(h Handle) Handle {
+		return h.Size(Px(40), Px(40)).BgBrush(grad2).Radius(6)
+	}
 
 	tv, err := NewTestView(func(c *Ctx) {
 		m := mode.Get(c)
 		bx := Box(c)
 		switch m {
 		case 2:
-			bx.Apply(st).Border(Border{Width: 2, Brush: grad2})
+			styleCard(bx).Border(Border{Width: 2, Brush: grad2})
 		case 3:
 			bx.Size(Px(40), Px(40)).BgBrush(grad3)
 		case 0:
@@ -196,9 +198,9 @@ func TestFiltersAndBackdropFiltersSemanticsAndChurnZeroLeak(t *testing.T) {
 				CornerStyle(CornerContinuous)
 			switch mode.Get(c) {
 			case 1:
-				glass.Apply(Style{}.
+				glass.
 					Filters(FilterSaturate(0), FilterContrast(1.1)).
-					BackdropFilters(FilterBlur(12), FilterSaturate(1.6)))
+					BackdropFilters(FilterBlur(12), FilterSaturate(1.6))
 			case 2:
 				glass.Filters(FilterBrightness(0.9))
 			case 3:
@@ -302,17 +304,19 @@ func TestFiltersAndBackdropFiltersSemanticsAndChurnZeroLeak(t *testing.T) {
 
 func BenchmarkHandleBackdropFiltersSteady(b *testing.B) {
 	tick := NewState(0)
-	st := Style{}.
-		Bg(RGBA(0.08, 0.12, 0.2, 0.55)).
-		Radius(12).
-		CornerStyle(CornerContinuous).
-		Filters(FilterSaturate(1.1)).
-		BackdropFilters(FilterBlur(12), FilterSaturate(1.5))
+	styleGlass := func(h Handle) Handle {
+		return h.
+			Bg(RGBA(0.08, 0.12, 0.2, 0.55)).
+			Radius(12).
+			CornerStyle(CornerContinuous).
+			Filters(FilterSaturate(1.1)).
+			BackdropFilters(FilterBlur(12), FilterSaturate(1.5))
+	}
 
 	tv, err := NewTestView(func(c *Ctx) {
 		_ = tick.Get(c)
 		Box(c).Pos(20, 20).Size(Px(40), Px(40)).Bg(Hex(0x38bdf8))
-		Box(c).Pos(10, 10).Size(Px(160), Px(90)).Apply(st)
+		styleGlass(Box(c).Pos(10, 10).Size(Px(160), Px(90)))
 	}, TestViewOptions{Width: 200, Height: 130, Scale: 1, Backend: "software"})
 	if err != nil {
 		b.Fatalf("NewTestView: %v", err)

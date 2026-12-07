@@ -128,11 +128,13 @@ func RichText(c *Ctx, spans ...TextSpan) Handle {
 	if dirtyFlags != 0 {
 		v.markNodeDirty(h.id, dirtyFlags)
 	}
+	var baseStyle TextStyle
 	if c != nil && (c.hasEnvTextStyle || c.envTextStyleState != nil) {
-		if v.setColdTextStyle(ct, c.effectiveEnvTextStyle(true)) {
-			ct.invalidate()
-			v.markNodeDirty(h.id, nodeDirtyLayout|nodeDirtyCommit)
-		}
+		baseStyle = c.effectiveEnvTextStyle(true)
+	}
+	if v.setColdTextStyle(ct, baseStyle) {
+		ct.invalidate()
+		v.markNodeDirty(h.id, nodeDirtyLayout|nodeDirtyCommit)
 	}
 	if c != nil && (c.hasEnvFg || c.envFgState != nil) {
 		if fg, ok := c.effectiveEnvFg(true); ok {
@@ -299,12 +301,18 @@ func (v *View) dispatchRichTextSpanClick(id NodeID, ie *InputEvent) {
 	}
 }
 
-// TextStyle sets the full TextStyle on a Text/RichText node.
+// TextStyle sets the TextStyle on a Text, TextState, or RichText node.
+// When an enclosing EnvTextStyle is active, non-zero fields of s merge over it
+// (matching ui.Text and ui.TextState constructors). Use UpdateTextStyle when you
+// need to clear inherited fields explicitly (e.g. Italic = false, LetterSpacing = 0).
 func (h Handle) TextStyle(s TextStyle) Handle {
 	if h.id != 0 {
 		v := h.c.v
 		nd := &v.nodes[h.id]
 		if nd.kind == nodeText {
+			if h.c != nil && (h.c.hasEnvTextStyle || h.c.envTextStyleState != nil) {
+				s = mergeTextStyleOver(h.c.effectiveEnvTextStyle(true), s)
+			}
 			ct := v.allocColdText(nd)
 			if v.setColdTextStyle(ct, s) {
 				ct.invalidate()
@@ -315,17 +323,19 @@ func (h Handle) TextStyle(s TextStyle) Handle {
 	return h
 }
 
-// Font sets the font family on a Text/RichText node.
-func (h Handle) Font(family string) Handle {
-	if h.id != 0 {
+// UpdateTextStyle edits the current resolved TextStyle of a Text, TextState, or
+// RichText node in place on a stack copy and interns the result once. Preserves
+// inherited and previously set fields while allowing explicit zero assignments
+// (such as s.Italic = false or s.LetterSpacing = 0).
+func (h Handle) UpdateTextStyle(fn func(*TextStyle)) Handle {
+	if h.id != 0 && fn != nil {
 		v := h.c.v
 		nd := &v.nodes[h.id]
 		if nd.kind == nodeText {
 			ct := v.allocColdText(nd)
 			st := v.textStyleEntry(ct).style
-			if st.Family != family {
-				st.Family = family
-				v.setColdTextStyle(ct, st)
+			fn(&st)
+			if v.setColdTextStyle(ct, st) {
 				ct.invalidate()
 				v.markNodeDirty(h.id, nodeDirtyLayout|nodeDirtyCommit)
 			}
@@ -334,7 +344,7 @@ func (h Handle) Font(family string) Handle {
 	return h
 }
 
-// FontSize sets the font size in DIPs on a Text/RichText node.
+// FontSize sets the font size in DIPs on a Text, TextState, or RichText node.
 func (h Handle) FontSize(dp float32) Handle {
 	if h.id != 0 {
 		v := h.c.v
@@ -353,7 +363,7 @@ func (h Handle) FontSize(dp float32) Handle {
 	return h
 }
 
-// Weight sets the font weight (100..900) on a Text/RichText node.
+// Weight sets the font weight (100..900) on a Text, TextState, or RichText node.
 func (h Handle) Weight(weight int) Handle {
 	if h.id != 0 {
 		v := h.c.v
@@ -363,44 +373,6 @@ func (h Handle) Weight(weight int) Handle {
 			st := v.textStyleEntry(ct).style
 			if st.Weight != weight {
 				st.Weight = weight
-				v.setColdTextStyle(ct, st)
-				ct.invalidate()
-				v.markNodeDirty(h.id, nodeDirtyLayout|nodeDirtyCommit)
-			}
-		}
-	}
-	return h
-}
-
-// LineHeight sets the line-height multiplier on a Text/RichText node.
-func (h Handle) LineHeight(lh float32) Handle {
-	if h.id != 0 {
-		v := h.c.v
-		nd := &v.nodes[h.id]
-		if nd.kind == nodeText {
-			ct := v.allocColdText(nd)
-			st := v.textStyleEntry(ct).style
-			if st.LineHeight != lh {
-				st.LineHeight = lh
-				v.setColdTextStyle(ct, st)
-				ct.invalidate()
-				v.markNodeDirty(h.id, nodeDirtyLayout|nodeDirtyCommit)
-			}
-		}
-	}
-	return h
-}
-
-// LetterSpacing sets per-character spacing in DIPs on a Text/RichText node.
-func (h Handle) LetterSpacing(ls float32) Handle {
-	if h.id != 0 {
-		v := h.c.v
-		nd := &v.nodes[h.id]
-		if nd.kind == nodeText {
-			ct := v.allocColdText(nd)
-			st := v.textStyleEntry(ct).style
-			if st.LetterSpacing != ls {
-				st.LetterSpacing = ls
 				v.setColdTextStyle(ct, st)
 				ct.invalidate()
 				v.markNodeDirty(h.id, nodeDirtyLayout|nodeDirtyCommit)

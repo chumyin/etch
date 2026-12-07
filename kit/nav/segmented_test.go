@@ -285,8 +285,7 @@ func TestSegmentedVerticalDisabledAndInstantSpring(t *testing.T) {
 		t.Fatalf("disabled Segmented changed active to %q", active.Peek())
 	}
 
-	// Space/Enter selection on focused item with uncontrolled active=nil and Loop=false.
-	noLoop := false
+	// Space/Enter selection on focused item with uncontrolled active=nil and NoLoop=true.
 	var uncontrolledParts nav.SegmentedParts[string]
 	var uncontrolledRefs [2]*ui.Ref
 	tv2, err := uitest.NewTestView(func(c *ui.Ctx) {
@@ -296,7 +295,7 @@ func TestSegmentedVerticalDisabledAndInstantSpring(t *testing.T) {
 				uncontrolledRefs[st.Index] = ui.UseRef(c)
 				ih.Ref(uncontrolledRefs[st.Index]).Size(ui.Px(60), ui.Px(28))
 			})
-		}, nav.SegmentedOpts[string]{Loop: &noLoop})
+		}, nav.SegmentedOpts[string]{NoLoop: true})
 	}, uitest.TestViewOptions{Width: 160, Height: 60, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView #2: %v", err)

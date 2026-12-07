@@ -523,7 +523,7 @@ func TestProgressiveBackdropBlurOverScrollDrawsBlurAndBorder(t *testing.T) {
 			tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 				ui.ZStack(c).Size(ui.Fill, ui.Fill).Bg(ui.Hex(0x0a0f1c)).Body(func() {
 					ui.Col(c).Size(ui.Fill, ui.Fill).Clip(ui.ClipRect).
-						ScrollState(scrollSt, ui.ScrollOpts{Axes: ui.ScrollVertical}).
+						Scroll(ui.ScrollOpts{State: scrollSt, Axes: ui.ScrollVertical}).
 						Body(func() {
 							// High-contrast vertical stripes across the top of the scroll view.
 							ui.Row(c).Size(ui.Fill, ui.Px(140)).Body(func() {

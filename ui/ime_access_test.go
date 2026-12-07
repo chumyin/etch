@@ -119,11 +119,11 @@ func TestIMETextInputClientCaretSyncScrollCompositionAndBlur(t *testing.T) {
 
 	tv, err := NewTestView(func(c *Ctx) {
 		Col(c).Pad(Edge{Left: 30, Top: 50}).Body(func() {
-			Col(c).Size(Px(220), Px(100)).Clip(ClipRect).ScrollState(sc, ScrollOpts{Axes: ScrollVertical}).Body(func() {
+			Col(c).Size(Px(220), Px(100)).Clip(ClipRect).Scroll(ScrollOpts{State: sc, Axes: ScrollVertical}).Body(func() {
 				if showField.Get(c) {
 					Key(c, "field-group", func() {
 						fieldRef = UseRef(c)
-						Box(c).Ref(fieldRef).Size(Px(200), Px(30)).Focusable().TextInput(client, input.TextPurposeNormal)
+						Box(c).Ref(fieldRef).Size(Px(200), Px(30)).Focusable().TextInput(TextInputOpts{Client: client, Purpose: input.TextPurposeNormal})
 						Box(c).Size(Px(200), Px(260))
 					})
 				}
@@ -259,7 +259,7 @@ func TestAccessibilityLazyZeroCostAndVirtualProvider10K(t *testing.T) {
 			})
 			// Virtualized list with only a tiny header/viewport node inside UI, backed by 10k AT rows.
 			listRef = UseRef(c)
-			Col(c).Ref(listRef).Size(Px(200), Px(200)).ScrollState(sc, ScrollOpts{Axes: ScrollVertical}).Access(Access{
+			Col(c).Ref(listRef).Size(Px(200), Px(200)).Scroll(ScrollOpts{State: sc, Axes: ScrollVertical}).Access(Access{
 				Role:  input.RoleList,
 				Label: "Huge List",
 			}).AccessVirtual(prov).Body(func() {
@@ -386,7 +386,7 @@ func TestAccessTextRunsLineBoxesAndScrollIntoViewAction(t *testing.T) {
 				Role:  input.RoleButton,
 				Label: "Outside",
 			})
-			Col(c).Size(Px(200), Px(80)).ScrollState(sc, ScrollOpts{Axes: ScrollVertical}).Body(func() {
+			Col(c).Size(Px(200), Px(80)).Scroll(ScrollOpts{State: sc, Axes: ScrollVertical}).Body(func() {
 				Box(c).Size(Px(120), Px(32)).Focusable().OnClick(func(*InputEvent) {}).Access(Access{
 					Role:  input.RoleButton,
 					Label: "Inside",

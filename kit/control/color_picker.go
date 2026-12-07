@@ -73,7 +73,7 @@ func ColorPicker(
 		o = opts[0]
 	}
 
-	ui.ScopeWhen(c, true, func(c *ui.Ctx) {
+	ui.Boundary(c, func(c *ui.Ctx) {
 		var ext ui.Color
 		hasExt := color != nil
 		if hasExt {

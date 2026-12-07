@@ -265,13 +265,12 @@ func IconFromSVG(c *ui.Ctx, doc *svg.Doc, opts ...IconOpts) ui.Handle {
 		col = ui.RGBA(1, 1, 1, 1)
 	}
 	return ui.SVG(c, doc, ui.SVGOpts{
-		W:            sz,
-		H:            sz,
+		Width:        sz,
+		Height:       sz,
 		CurrentColor: col,
 		Tint:         col,
-		HasTint:      true,
 		Fit:          svg.FitContain,
-		Label:        o.Label,
+		Alt:          o.Label,
 		TestID:       o.TestID,
 	})
 }

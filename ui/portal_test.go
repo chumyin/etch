@@ -27,7 +27,7 @@ func TestPortalEscapesClipModalBlocksAndDismissesNested(t *testing.T) {
 			})
 
 			// Narrow clipped scroll viewport containing a Portal positioned OUTSIDE the clip!
-			Col(c).Size(Px(100), Px(60)).Clip(ClipRect).ScrollState(sc, ScrollOpts{Axes: ScrollVertical}).Body(func() {
+			Col(c).Size(Px(100), Px(60)).Clip(ClipRect).Scroll(ScrollOpts{State: sc, Axes: ScrollVertical}).Body(func() {
 				Box(c).Size(Px(100), Px(160))
 
 				if showP1.Get(c) {

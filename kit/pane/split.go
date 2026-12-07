@@ -170,7 +170,7 @@ func SplitPane(
 	}
 
 	root.Body(func() {
-		ui.ScopeWhen(c, true, func(c *ui.Ctx) {
+		ui.Boundary(c, func(c *ui.Ctx) {
 			st := ui.Use(c, func() *splitPaneState {
 				initRatio := float32(0.5)
 				if o.DefaultRatio > 0 {

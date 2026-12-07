@@ -237,12 +237,7 @@ func (v *View) collectRowChildTexts(n *hotNode, innerW float32, rtl bool, depth 
 		if cn.coldLayout != 0 && v.coldLayouts[cn.coldLayout].extraIdx != 0 {
 			cMinW, cMaxW, _, _, _ = v.sizeLimits(ch, innerW, math.MaxFloat32)
 		}
-		var shrinkW float32
-		if s, ok := cn.shrinkInline(); ok {
-			shrinkW = s
-		} else if cn.coldLayout != 0 {
-			shrinkW = v.nodeShrinkWeight(ch)
-		}
+		shrinkW := v.effectiveShrinkWeight(ch, cn, true)
 		if shrinkW > 0 {
 			hasShrink = true
 		}

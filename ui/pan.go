@@ -69,6 +69,9 @@ func (h Handle) OnPan(opts PanOpts) Handle {
 	if h.id == 0 || h.c == nil || h.c.v == nil {
 		return h
 	}
+	if !opts.Disabled && h.c.hasEnvDisabled() && h.c.effectiveEnvDisabled(true) {
+		opts.Disabled = true
+	}
 	var st *panGestureState
 	Key(h.c, h.Key(), func() {
 		st = Use(h.c, func() *panGestureState {

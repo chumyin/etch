@@ -21,6 +21,9 @@ type Float struct {
 
 var _ = [1]struct{}{}[unsafe.Sizeof(Float{})-8]
 
+// ConstFloat creates a constant literal Float with zero allocations and no *Ctx.
+func ConstFloat(v float32) Float { return Float{val: v} }
+
 // Value returns the scalar's latest known value at build time.
 func (f Float) Value() float32 { return f.val }
 
@@ -412,16 +415,20 @@ func OnSettle(c *Ctx, f Float, fn func()) {
 	}
 	if trk, ok := c.resolveTrackID(f); ok && trk.IsValid() {
 		l1 := c.v.surf.LockL1()
-		mot.SetOnSettle(trk, fn)
+		mot.SetObserverOnSettle(trk, fn)
 		c.v.surf.UnlockL1(l1)
 	}
 }
 
 func (c *Ctx) resolveTrackID(f Float) (motion.TrackID, bool) {
-	if c == nil || f.handle == 0 {
+	return c.resolveTrackIDHandle(f.handle, 0)
+}
+
+func (c *Ctx) resolveTrackIDHandle(handle uint32, depth int) (motion.TrackID, bool) {
+	if c == nil || handle == 0 || depth > 16 {
 		return motion.TrackID{}, false
 	}
-	fe, ok := c.floatExprAt(f.handle)
+	fe, ok := c.floatExprAt(handle)
 	if !ok {
 		return motion.TrackID{}, false
 	}
@@ -430,6 +437,17 @@ func (c *Ctx) resolveTrackID(f Float) (motion.TrackID, bool) {
 		return fe.track, fe.track.IsValid()
 	case floatExprLerp:
 		return fe.tTrk, fe.tKind == floatExprTrack && fe.tTrk.IsValid()
+	case floatExprOp:
+		if trk, ok := c.resolveTrackIDHandle(fe.argA, depth+1); ok {
+			return trk, true
+		}
+		if trk, ok := c.resolveTrackIDHandle(fe.argB, depth+1); ok {
+			return trk, true
+		}
+		if trk, ok := c.resolveTrackIDHandle(fe.argC, depth+1); ok {
+			return trk, true
+		}
+		return motion.TrackID{}, false
 	default:
 		return motion.TrackID{}, false
 	}

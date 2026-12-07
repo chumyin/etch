@@ -104,8 +104,11 @@ func (v *View) setNodeTextInput(id NodeID, opts TextInputOpts) {
 	v.allocTextInputSlot(in, opts)
 	in.textInputGen = v.imeClientGen
 	in.hasTextInput = opts.Client != nil
-	if in.hasTextInput && !in.hasFocus {
-		in.focusable = true
+	if in.hasTextInput {
+		in.wantFocusable = true
+		if !in.focus.Disabled {
+			in.focusable = true
+		}
 	}
 	if v.focusedNode == id && in.hasTextInput {
 		v.setNodeInteractiveFlag(id, binding.LookFocused, true)

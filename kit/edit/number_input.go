@@ -23,12 +23,12 @@ type NumberInputOpts struct {
 	Disabled         bool
 	ReadOnly         bool
 	Invalid          bool
-	ClampOnBlur      *bool // nil defaults to true
+	NoClampOnBlur    bool
 	AllowWheel       bool
 	AllowScrub       bool
 	ScrubSensitivity float64 // DIPs per Step when scrubbing; defaults to 4 when <= 0
 	Style            text.Style
-	TextColor        *ui.Color
+	TextColor        ui.Color
 	Placeholder      string
 	Label            string
 	Description      string
@@ -126,7 +126,7 @@ func NumberInput(
 	if largeStep <= 0 {
 		largeStep = 10 * step
 	}
-	clampOnBlur := o.ClampOnBlur == nil || *o.ClampOnBlur
+	clampOnBlur := !o.NoClampOnBlur
 
 	fixedPrec := o.Precision > 0 || (o.HasPrecision && o.Precision == 0)
 	prec := max(o.Precision, 0)
@@ -177,7 +177,7 @@ func NumberInput(
 	}
 
 	var root ui.Handle
-	ui.ScopeWhen(c, true, func(c *ui.Ctx) {
+	ui.Boundary(c, func(c *ui.Ctx) {
 		initVal := float64(0)
 		if value != nil {
 			initVal = value.Peek()

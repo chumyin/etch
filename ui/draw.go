@@ -337,12 +337,40 @@ func (v *View) RequestDraw(key NodeKey) {
 	}
 }
 
-func (v *View) markKeyDrawDirty(key NodeKey, nextFrame bool) {
-	if v == nil || key == 0 || v.keyToNode == nil {
+type drawReqRef struct {
+	id  NodeID
+	gen uint32
+}
+
+func (v *View) requestDrawRef(id NodeID, gen uint32) {
+	if v == nil || v.detached.Load() || id == 0 {
 		return
 	}
-	id := v.keyToNode[key]
-	if id == 0 || int(id) >= len(v.nodes) || !v.nodes[id].isAlive() {
+	req := drawReqRef{id: id, gen: gen}
+	v.frameReqMu.Lock()
+	inPass := v.inFramePass
+	dst := &v.asyncDrawReqRefs
+	if inPass {
+		dst = &v.drawReqRefs
+	}
+	dup := false
+	for _, existing := range *dst {
+		if existing == req {
+			dup = true
+			break
+		}
+	}
+	if !dup {
+		*dst = append(*dst, req)
+	}
+	v.frameReqMu.Unlock()
+	if !inPass && v.surf != nil {
+		v.surf.MarkDirty(input.DirtyPaint)
+	}
+}
+
+func (v *View) markNodeDrawDirty(id NodeID, nextFrame bool) {
+	if v == nil || id == 0 || int(id) >= len(v.nodes) || !v.nodes[id].isAlive() {
 		return
 	}
 	n := &v.nodes[id]
@@ -362,4 +390,22 @@ func (v *View) markKeyDrawDirty(key NodeKey, nextFrame bool) {
 			v.surf.MarkDirty(input.DirtyPaint)
 		}
 	}
+}
+
+func (v *View) markRefDrawDirty(req drawReqRef, nextFrame bool) {
+	if v == nil || req.id == 0 || int(req.id) >= len(v.nodes) || !v.nodes[req.id].isAlive() {
+		return
+	}
+	if int(req.id) >= len(v.nodeGen) || v.nodeGen[req.id] != req.gen {
+		return
+	}
+	v.markNodeDrawDirty(req.id, nextFrame)
+}
+
+func (v *View) markKeyDrawDirty(key NodeKey, nextFrame bool) {
+	id := v.resolveNodeKey(key)
+	if id == 0 {
+		return
+	}
+	v.markNodeDrawDirty(id, nextFrame)
 }

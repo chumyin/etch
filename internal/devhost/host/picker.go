@@ -505,10 +505,10 @@ func renderInspectorHUDCallout(c *ui.Ctx, node ui.DevNodeInfo, anchor geom.RectF
 		Size(ui.Hug, ui.Hug).
 		MaxW(ui.Px(max(vpW-16, 160))).
 		Radius(6).
-		Pad(ui.PadXY(8, 6)).
+		PadXY(8, 6).
 		Gap(4).
 		Bg(devtools.ColPillBg).
-		Border(ui.Border{Width: 1, Color: devtools.ColBorder}).
+		Border(ui.Stroke(1, devtools.ColBorder)).
 		Shadow(ui.Shadow{Blur: 12, OffsetY: 4, Color: ui.RGBA(0, 0, 0, 0.42)}).
 		PassThrough().
 		OnLayout(func(b, _ geom.RectF) {
@@ -527,17 +527,17 @@ func renderInspectorHUDCallout(c *ui.Ctx, node ui.DevNodeInfo, anchor geom.RectF
 		Body(func() {
 			ui.Row(c).
 				Gap(5).
-				Align(ui.AlignStart, ui.AlignCenter).
+				Cross(ui.AlignCenter).
 				PassThrough().
 				Body(func() {
-					ui.Text(c, node.Kind, devtools.StyleMono()).Fg(devtools.KindColor(node.Kind)).NoWrap(true)
-					ui.Text(c, fmt.Sprintf("#%d", node.ID), devtools.StyleMono()).Fg(devtools.ColTextMuted).NoWrap(true)
+					ui.Text(c, node.Kind, devtools.StyleMono()).Fg(devtools.KindColor(node.Kind)).NoWrap()
+					ui.Text(c, fmt.Sprintf("#%d", node.ID), devtools.StyleMono()).Fg(devtools.ColTextMuted).NoWrap()
 					if node.TestID != "" {
-						ui.Text(c, fmt.Sprintf("%q", node.TestID), devtools.StyleMono()).Fg(devtools.ColIce).NoWrap(true)
+						ui.Text(c, fmt.Sprintf("%q", node.TestID), devtools.StyleMono()).Fg(devtools.ColIce).NoWrap()
 					}
 					ui.Text(c, fmt.Sprintf("%s×%s", fmtDim(node.Bounds.W), fmtDim(node.Bounds.H)), devtools.StyleMono()).
 						Fg(devtools.ColText).
-						NoWrap(true)
+						NoWrap()
 				})
 
 			hasPad := node.Pad[0] > 0 || node.Pad[1] > 0 || node.Pad[2] > 0 || node.Pad[3] > 0
@@ -550,7 +550,7 @@ func renderInspectorHUDCallout(c *ui.Ctx, node ui.DevNodeInfo, anchor geom.RectF
 				ui.Key(c, "hud-chips", func() {
 					ui.Row(c).
 						Gap(4).
-						Align(ui.AlignStart, ui.AlignCenter).
+						Cross(ui.AlignCenter).
 						PassThrough().
 						Body(func() {
 							if hasPad {

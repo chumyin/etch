@@ -99,7 +99,7 @@ func TestSharedDualMountPortalHeroMorph(t *testing.T) {
 
 	tv, err := NewTestView(func(c *Ctx) {
 		Box(c).Size(Fill, Fill).Bg(RGBA(0, 0, 0, 1)).Body(func() {
-			Col(c).Size(Px(200), Px(140)).ScrollState(scroll, ScrollOpts{Axes: ScrollVertical}).Body(func() {
+			Col(c).Size(Px(200), Px(140)).Scroll(ScrollOpts{State: scroll, Axes: ScrollVertical}).Body(func() {
 				h := Box(c).
 					Size(Px(100), Px(60)).
 					Radius(8).
@@ -111,16 +111,16 @@ func TestSharedDualMountPortalHeroMorph(t *testing.T) {
 				Key(c, "hero", func() {
 					Portal(c, PortalOpts{}).Size(Fill, Fill).Body(func() {
 						h := Box(c).
-						Pos(40, 20).
-						Size(Px(240), Px(160)).
-						Radius(24).
-						Bg(RGBA(0, 1, 0, 1)).
-						Shared("42", SharedOpts{Spring: motion.SpringGentle}).
-						Body(func() {
-							Box(c).Size(Px(20), Px(20)).Bg(RGBA(1, 1, 1, 1))
-						})
-					heroID = h.id
-				})
+							Pos(40, 20).
+							Size(Px(240), Px(160)).
+							Radius(24).
+							Bg(RGBA(0, 1, 0, 1)).
+							Shared("42", SharedOpts{Spring: motion.SpringGentle}).
+							Body(func() {
+								Box(c).Size(Px(20), Px(20)).Bg(RGBA(1, 1, 1, 1))
+							})
+						heroID = h.id
+					})
 				})
 			}
 		})

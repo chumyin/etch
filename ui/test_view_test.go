@@ -114,7 +114,7 @@ func (tv *TestView) Close() {
 func (tv *TestView) AuditParity(maxDelta int) error {
 	w, hPx, got := tv.Readback()
 	if w <= 0 || hPx <= 0 || len(got) == 0 {
-		return tv.View.AuditParity(maxDelta)
+		return tv.View.Dev().AuditParity(maxDelta)
 	}
 	sc := float64(tv.View.surf.Scale())
 	if sc <= 0 {

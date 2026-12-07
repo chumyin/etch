@@ -368,6 +368,9 @@ func (v *View) onEvent(s *engine.Surface, ev input.SurfaceEvent) input.EventOutc
 				v.beginPointerPress(target)
 			}
 			handled, prevented = v.dispatchInputPath(target, ev, func(in *nodeInteract, ie *InputEvent) {
+				if in.focus.Disabled {
+					return
+				}
 				if in.input.OnPointerDown != nil {
 					in.input.OnPointerDown(ie)
 				}

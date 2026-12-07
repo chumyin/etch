@@ -19,8 +19,8 @@ func TestStickyTopBottomLeftGPUAndDPISnapping(t *testing.T) {
 
 	st := ui.NewScrollState()
 	tv := mustTestView(t, 120, 100, uitest.TestViewOptions{}, func(c *ui.Ctx) {
-		ui.Col(c).Size(ui.Px(120), ui.Px(100)).Bg(ui.RGBA(0, 0, 0, 1)).ScrollState(st, ui.ScrollOpts{
-			Axes: ui.ScrollVertical,
+		ui.Col(c).Size(ui.Px(120), ui.Px(100)).Bg(ui.RGBA(0, 0, 0, 1)).Scroll(ui.ScrollOpts{
+			State: st, Axes: ui.ScrollVertical,
 		}).Body(func() {
 			// Section 0: 100dp red spacer
 			ui.Box(c).Size(ui.Px(120), ui.Px(100)).Bg(red)
@@ -65,8 +65,8 @@ func TestStickyTopBottomLeftGPUAndDPISnapping(t *testing.T) {
 	// Horizontal StickyLeft(0) test inside horizontal Scroll.
 	stH := ui.NewScrollState()
 	tvH := mustTestView(t, 100, 40, uitest.TestViewOptions{}, func(c *ui.Ctx) {
-		ui.Row(c).Size(ui.Px(100), ui.Px(40)).ScrollState(stH, ui.ScrollOpts{
-			Axes: ui.ScrollHorizontal,
+		ui.Row(c).Size(ui.Px(100), ui.Px(40)).Scroll(ui.ScrollOpts{
+			State: stH, Axes: ui.ScrollHorizontal,
 		}).Body(func() {
 			ui.Row(c).Size(ui.Px(200), ui.Px(40)).Body(func() {
 				ui.Box(c).Size(ui.Px(20), ui.Px(40)).Bg(blue).Sticky(ui.StickyLeft(0))
@@ -109,8 +109,8 @@ func TestStickyHeaderStaysSnappedWithoutJitterDuringScroll(t *testing.T) {
 
 	st := ui.NewScrollState()
 	tv := mustTestView(t, 120, 100, uitest.TestViewOptions{Scale: 1.5}, func(c *ui.Ctx) {
-		ui.Col(c).Size(ui.Px(120), ui.Px(100)).Bg(ui.RGBA(0, 0, 0, 1)).ScrollState(st, ui.ScrollOpts{
-			Axes: ui.ScrollVertical,
+		ui.Col(c).Size(ui.Px(120), ui.Px(100)).Bg(ui.RGBA(0, 0, 0, 1)).Scroll(ui.ScrollOpts{
+			State: st, Axes: ui.ScrollVertical,
 		}).Body(func() {
 			ui.Box(c).Size(ui.Px(120), ui.Px(60)).Bg(red)
 			ui.Col(c).Size(ui.Px(120), ui.Px(620)).Body(func() {

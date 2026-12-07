@@ -466,14 +466,14 @@ func TestAuditShadowsLayersZOrderAndTextPaint(t *testing.T) {
 func TestAuditLayoutBasicStyleFluentAndTestViewHelpers(t *testing.T) {
 	t.Parallel()
 	rm := true
-	card := ui.Style{}.Radius(6).Bg(ui.Hex(0x223344)).Merge(ui.Style{}.Bg(ui.Hex(0x336699)))
+	hover := ui.Style{}.Bg(ui.Hex(0x223344)).Merge(ui.Style{}.Bg(ui.Hex(0x336699)))
 
 	tv := mustTestView(t, 160, 80, uitest.TestViewOptions{ReducedMotion: &rm}, func(c *ui.Ctx) {
-		// Scope wrapping Fill child inside Col, plus empty Hug container and MainAlign center.
-		ui.Col(c).Fill().Align(ui.AlignCenter, ui.AlignCenter).Bg(ui.Hex(0x111111)).Body(func() {
+		// Scope wrapping Fill child inside Col, plus empty Hug container and Center.
+		ui.Col(c).Fill().Center().Bg(ui.Hex(0x111111)).Body(func() {
 			ui.Box(c).Size(ui.Hug, ui.Hug).PadAll(4).Bg(ui.Hex(0x444444))
 			ui.Scope(c, func(c *ui.Ctx) {
-				ui.Box(c).W(ui.Px(40)).H(ui.Pct(0.5)).Apply(card)
+				ui.Box(c).W(ui.Px(40)).H(ui.Pct(0.5)).Radius(6).Bg(ui.Hex(0x336699)).Hover(hover)
 			})
 			// Ensure Spring respects SetReducedMotion via SetEnv/ViewOptions.
 			sp := ui.SpringFrom(c, 0, 20, ui.SpringSnappy)

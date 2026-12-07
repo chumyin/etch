@@ -30,8 +30,8 @@ type ComboboxOpts[T any] struct {
 	ZOrder           int32
 	Transition       motion.TransitionSpec
 	Style            text.Style
-	TextColor        *ui.Color
-	PlaceholderColor *ui.Color
+	TextColor        ui.Color
+	PlaceholderColor ui.Color
 	Disabled         bool
 	ReadOnly         bool
 	Invalid          bool
@@ -59,7 +59,6 @@ type comboboxController[T comparable] struct {
 	hilite         *ui.State[int]
 	fallbackVal    *ui.State[T]
 	fallbackQuery  *ui.State[string]
-	controlsBuf    []*ui.Ref
 	committing     bool
 	filteredIdxBuf []int
 }
@@ -103,7 +102,7 @@ func Combobox[T comparable](
 	}
 
 	var root ui.Handle
-	ui.ScopeWhen(c, true, func(c *ui.Ctx) {
+	ui.Boundary(c, func(c *ui.Ctx) {
 		ctrl := ui.Use(c, func() *comboboxController[T] {
 			var zero T
 			return &comboboxController[T]{
@@ -111,7 +110,6 @@ func Combobox[T comparable](
 				hilite:        ui.NewState(-1),
 				fallbackVal:   ui.NewState(zero),
 				fallbackQuery: ui.NewState(""),
-				controlsBuf:   make([]*ui.Ref, 1),
 			}
 		})
 		inputRef := ui.UseRef(c)
@@ -131,10 +129,6 @@ func Combobox[T comparable](
 		isOpen := o.Inline || ctrl.open.Get(c)
 		curHilite := ctrl.hilite.Get(c)
 		hasVal := indexOfItem(items, curVal) >= 0
-
-		if !isOpen {
-			ctrl.controlsBuf[0] = nil
-		}
 
 		filtered := ctrl.filteredIdxBuf[:0]
 		for i, it := range items {
@@ -258,7 +252,6 @@ func Combobox[T comparable](
 				Actions:      actions,
 				AutoComplete: autoComplete,
 				HasPopup:     input.PopupListBox,
-				Controls:     ctrl.controlsBuf,
 				DescribedBy:  o.DescribedBy,
 				ErrorMessage: errMsg,
 				SelStart:     st.RuneSelection[0],
@@ -373,16 +366,16 @@ func Combobox[T comparable](
 					if st.Empty {
 						shown = st.Placeholder
 					}
-					th := ui.Text(c, shown, o.Style).NoWrap(true)
-					if st.Empty && o.PlaceholderColor != nil {
-						th = th.Fg(*o.PlaceholderColor)
-					} else if o.TextColor != nil {
-						th = th.Fg(*o.TextColor)
+					th := ui.Text(c, shown, o.Style).NoWrap()
+					if st.Empty && o.PlaceholderColor != (ui.Color{}) {
+						th = th.Fg(o.PlaceholderColor)
+					} else if o.TextColor != (ui.Color{}) {
+						th = th.Fg(o.TextColor)
 					}
 					if o.Inline {
 						st.Handle.W(ui.Fill)
 					} else {
-						st.Handle.Size(ui.Fill, ui.Fill)
+						st.Handle.Fill()
 					}
 				},
 			}).
@@ -501,45 +494,45 @@ func Combobox[T comparable](
 
 						ui.Key(c, origIdx, func() {
 							optH := ui.Row(c).
-							PreserveFocus().
-							Disabled(dis).
-							Access(ui.Access{
-								Role:     input.RoleListItem,
-								Label:    lbl,
-								TestID:   itemTestID,
-								PosInSet: fIdx + 1,
-								SetSize:  len(filtered),
-								States:   states,
-								Actions:  actions,
-								OnAction: func(kind input.AccessActionKind, _ input.SurfaceEvent) bool {
-									if dis || kind != input.AccessPress {
-										return false
+								PreserveFocus().
+								Disabled(dis).
+								Access(ui.Access{
+									Role:     input.RoleListItem,
+									Label:    lbl,
+									TestID:   itemTestID,
+									PosInSet: fIdx + 1,
+									SetSize:  len(filtered),
+									States:   states,
+									Actions:  actions,
+									OnAction: func(kind input.AccessActionKind, _ input.SurfaceEvent) bool {
+										if dis || kind != input.AccessPress {
+											return false
+										}
+										commitFiltered(fIdx)
+										return true
+									},
+								}).
+								OnClick(func(*ui.InputEvent) {
+									if !dis {
+										commitFiltered(fIdx)
 									}
-									commitFiltered(fIdx)
-									return true
-								},
-							}).
-							OnClick(func(*ui.InputEvent) {
-								if !dis {
-									commitFiltered(fIdx)
-								}
-							}).
-							OnHover(func(entered bool) {
-								if entered && !dis {
-									ctrl.hilite.Set(fIdx)
-								}
-							})
+								}).
+								OnHover(func(entered bool) {
+									if entered && !dis {
+										ctrl.hilite.Set(fIdx)
+									}
+								})
 
-						if !dis {
-							optH = optH.Cursor(input.CursorPointer)
-						}
-						renderOption(c, optH, item, ComboboxItemState{
-							Highlighted: highlighted,
-							Selected:    selected,
-							Disabled:    dis,
-							Index:       fIdx,
-							Count:       len(filtered),
-						})
+							if !dis {
+								optH = optH.Cursor(input.CursorPointer)
+							}
+							renderOption(c, optH, item, ComboboxItemState{
+								Highlighted: highlighted,
+								Selected:    selected,
+								Disabled:    dis,
+								Index:       fIdx,
+								Count:       len(filtered),
+							})
 						})
 					}
 				})
@@ -553,12 +546,11 @@ func Combobox[T comparable](
 						Label:  o.Label,
 						States: input.AccessVertical,
 					})
-				ctrl.controlsBuf[0] = listRef
 				inputH.AddControls(listRef)
 				renderOptionsList(optCol, ui.PresenceState{
 					Phase:    ui.PresencePresent,
 					Shown:    true,
-					Progress: ui.Float{}.Add(c, 1),
+					Progress: ui.ConstFloat(1),
 				})
 				return
 			}
@@ -588,10 +580,7 @@ func Combobox[T comparable](
 					})
 
 				if !st.Exiting && isOpen {
-					ctrl.controlsBuf[0] = listRef
 					inputH.AddControls(listRef)
-				} else {
-					ctrl.controlsBuf[0] = nil
 				}
 
 				p.Body(func() {

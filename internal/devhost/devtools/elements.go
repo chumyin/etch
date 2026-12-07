@@ -142,34 +142,33 @@ func renderElementsLeftPane(c *ui.Ctx, st *Store) {
 		ui.Row(c).
 			W(ui.Fill).
 			H(ui.Px(SubbarH)).
-			Pad(ui.PadTRBL(0, 8, 0, 8)).
+			PadXY(8, 0).
 			Gap(6).
-			Align(ui.AlignStart, ui.AlignCenter).
+			Cross(ui.AlignCenter).
 			Bg(ColChrome).
 			Clip(ui.ClipRect).
 			Body(func() {
-				renderLensToggle(c, st, st.ActiveLens, lens).Shrink(0)
+				renderLensToggle(c, st, st.ActiveLens, lens)
 
 				edit.TextInput(c, st.TreeFilter, edit.TextInputOpts{
 					Purpose:          input.TextPurposeSearch,
 					Placeholder:      "Filter...",
 					Style:            StyleMonoSmall(),
-					TextColor:        &ColText,
-					PlaceholderColor: &ColTextDim,
+					TextColor:        ColText,
+					PlaceholderColor: ColTextDim,
 					Label:            "Filter elements",
 					TestID:           "devtools-tree-filter",
 				}).
 					W(ui.Flex(1)).
 					Shrink(1).
-					MinW(ui.Px(0)).
 					H(ui.Px(22)).
-					Pad(ui.PadTRBL(0, 7, 0, 7)).
-					Radius(CtrlRadius-1).
+					PadXY(7, 0).
+					Radius(CtrlRadius - 1).
 					Bg(ColWell).
-					Border(ui.Border{Width: 1, Color: ColHairline}).
-					FocusBorder(ui.Border{Width: 1, Color: ColIce.WithAlpha(0.75)}).
+					Border(ui.Stroke(1, ColHairline)).
+					FocusBorder(ui.Stroke(1, ColIce.WithAlpha(0.75))).
 					LookTransition().
-					Align(ui.AlignStart, ui.AlignCenter).
+					Cross(ui.AlignCenter).
 					Clip(ui.ClipRounded)
 
 				countLbl := fmt.Sprintf("%d", len(nodes))
@@ -178,21 +177,20 @@ func renderElementsLeftPane(c *ui.Ctx, st *Store) {
 				} else if lens == LensL1 {
 					countLbl = "L1"
 				}
-				ui.Text(c, countLbl, StyleMonoSmall()).Fg(ColTextMuted).NoWrap(true).Shrink(0)
+				ui.Text(c, countLbl, StyleMonoSmall()).Fg(ColTextMuted).NoWrap()
 
 				if len(auditIssues) > 0 {
 					firstIssueID := auditIssues[0].NodeID
 					ui.Key(c, "audit-jump", func() {
 						ui.Row(c).
 							H(ui.Px(18)).
-							Pad(ui.PadTRBL(0, 5, 0, 5)).
+							PadXY(5, 0).
 							Radius(3).
 							Bg(ColCoralFill).
 							HoverBg(ColCoral.WithAlpha(0.28)).
-							Border(ui.Border{Width: 1, Color: ColCoral.WithAlpha(0.4)}).
+							Border(ui.Stroke(1, ColCoral.WithAlpha(0.4))).
 							LookTransition().
-							Align(ui.AlignCenter, ui.AlignCenter).
-							Shrink(0).
+							Center().
 							Cursor(input.CursorPointer).
 							OnClick(func(*ui.InputEvent) {
 								st.JumpToElement(firstIssueID)
@@ -211,7 +209,7 @@ func renderElementsLeftPane(c *ui.Ctx, st *Store) {
 								},
 							}).
 							Body(func() {
-								ui.Text(c, fmt.Sprintf("!%d", len(auditIssues)), StyleMonoSmall()).Fg(ColCoral).NoWrap(true)
+								ui.Text(c, fmt.Sprintf("!%d", len(auditIssues)), StyleMonoSmall()).Fg(ColCoral).NoWrap()
 							})
 					})
 				}
@@ -282,9 +280,9 @@ func renderElementsLeftPane(c *ui.Ctx, st *Store) {
 					ui.Col(c).
 						W(ui.Fill).
 						H(ui.Flex(1)).
-						Align(ui.AlignCenter, ui.AlignCenter).
+						Center().
 						Gap(6).
-						Pad(ui.PadAll(12)).
+						PadAll(12).
 						Body(func() {
 							msg := "No L2 nodes captured yet"
 							if query != "" {
@@ -308,9 +306,7 @@ func renderElementsLeftPane(c *ui.Ctx, st *Store) {
 				})
 			} else {
 				ui.Key(c, "tree-list", func() {
-					treeScroll := ui.Use(c, func() *ui.ScrollState {
-						return ui.NewScrollState()
-					})
+					treeScroll := ui.UseScrollState(c)
 
 					if selectedID != 0 && selectedID != mem.lastScrollID {
 						mem.lastScrollID = selectedID
@@ -394,12 +390,12 @@ func renderElementsLeftPane(c *ui.Ctx, st *Store) {
 									indent := float32(row.depth) * 12
 									rh := h.W(ui.Fill).
 										H(ui.Px(20)).
-										Pad(ui.PadTRBL(0, 6, 0, 4+indent)).
+										PadTRBL(0, 6, 0, 4+indent).
 										Gap(4).
 										Align(ui.AlignSpaceBetween, ui.AlignCenter).
 										Bg(rowBg)
 									if isSpot {
-										rh = rh.Border(ui.Border{Sides: [4]float32{0, 0, 0, 2.5}, Color: ColIce})
+										rh = rh.Border(ui.StrokeSides(0, 0, 0, 2.5, ColIce))
 									} else if !isSel {
 										rh = rh.HoverBg(ColHover).LookTransition()
 									}
@@ -445,12 +441,12 @@ func renderElementsLeftPane(c *ui.Ctx, st *Store) {
 func renderLensToggle(c *ui.Ctx, st *Store, active *ui.State[TreeLens], cur TreeLens) ui.Handle {
 	return ui.Row(c).
 		H(ui.Px(22)).
-		Pad(ui.PadAll(2)).
+		PadAll(2).
 		Gap(1).
 		Radius(CtrlRadius).
 		Bg(ColWell).
-		Border(ui.Border{Width: 1, Color: ColHairline}).
-		Align(ui.AlignStart, ui.AlignCenter).
+		Border(ui.Stroke(1, ColHairline)).
+		Cross(ui.AlignCenter).
 		Access(ui.Access{
 			Role:   input.RoleGroup,
 			Label:  "Inspector lens",
@@ -477,9 +473,9 @@ func renderLensToggle(c *ui.Ctx, st *Store, active *ui.State[TreeLens], cur Tree
 				ui.Key(c, it.lens, func() {
 					btn := ui.Row(c).
 						H(ui.Px(16)).
-						Pad(ui.PadTRBL(0, 6, 0, 6)).
-						Radius(CtrlRadius-2).
-						Align(ui.AlignCenter, ui.AlignCenter).
+						PadXY(6, 0).
+						Radius(CtrlRadius - 2).
+						Center().
 						Cursor(input.CursorPointer)
 					if bg.A > 0 {
 						btn = btn.Bg(bg)
@@ -510,7 +506,7 @@ func renderLensToggle(c *ui.Ctx, st *Store, active *ui.State[TreeLens], cur Tree
 							},
 						}).
 						Body(func() {
-							ui.Text(c, it.label, StyleMonoSmall()).Fg(fg).NoWrap(true)
+							ui.Text(c, it.label, StyleMonoSmall()).Fg(fg).NoWrap()
 						})
 				})
 			}
@@ -521,9 +517,8 @@ func renderTreeRowLeft(c *ui.Ctx, nd ui.DevNodeInfo, row flatElemRow, mem *treeE
 	ui.Row(c).
 		W(ui.Flex(1)).
 		Shrink(1).
-		MinW(ui.Px(0)).
 		Gap(2).
-		Align(ui.AlignStart, ui.AlignCenter).
+		Cross(ui.AlignCenter).
 		Body(func() {
 			if row.hasKids {
 				chevIco := icon.ChevronRight
@@ -534,7 +529,7 @@ func renderTreeRowLeft(c *ui.Ctx, nd ui.DevNodeInfo, row flatElemRow, mem *treeE
 				ui.Key(c, "chev", func() {
 					ui.Box(c).
 						Size(ui.Px(14), ui.Px(16)).
-						Align(ui.AlignCenter, ui.AlignCenter).
+						Center().
 						Cursor(input.CursorPointer).
 						Input(ui.Input{
 							Opaque: true,
@@ -594,11 +589,7 @@ func renderTreeRowLeft(c *ui.Ctx, nd ui.DevNodeInfo, row flatElemRow, mem *treeE
 			n++
 
 			ui.RichText(c, spans[:n]...).
-				TextStyle(StyleMonoSmall()).
-				NoWrap(true).
-				Truncate(ui.TruncateEnd).
-				Shrink(1).
-				MinW(ui.Px(0))
+				TextStyle(StyleMonoSmall()).Ellipsis()
 		})
 }
 
@@ -611,7 +602,6 @@ func renderTreeRowBadges(c *ui.Ctx, st *Store, nd ui.DevNodeInfo, row flatElemRo
 	}
 	ui.Row(c).
 		Gap(3).
-		Shrink(0).
 		Align(ui.AlignEnd, ui.AlignCenter).
 		Body(func() {
 			if hasTasks {
@@ -653,11 +643,11 @@ func renderFlexToggleBadge(c *ui.Ctx, st *Store, nd ui.DevNodeInfo) {
 
 	b := ui.Box(c).
 		H(ui.Px(14)).
-		Pad(ui.PadTRBL(0, 5, 0, 5)).
+		PadXY(5, 0).
 		Radius(3).
-		Border(ui.Border{Width: 1, Color: borderCol}).
+		Border(ui.Stroke(1, borderCol)).
 		Cursor(input.CursorPointer).
-		Align(ui.AlignCenter, ui.AlignCenter)
+		Center()
 	if bg != (ui.Color{}) {
 		b = b.Bg(bg)
 	}
@@ -691,19 +681,19 @@ func renderFlexToggleBadge(c *ui.Ctx, st *Store, nd ui.DevNodeInfo) {
 			},
 		}).
 		Body(func() {
-			ui.Text(c, "flex", StyleMonoSmall()).Fg(fg).NoWrap(true)
+			ui.Text(c, "flex", StyleMonoSmall()).Fg(fg).NoWrap()
 		})
 }
 
 func renderMiniBadge(c *ui.Ctx, label string, fg, bg ui.Color) {
 	ui.Box(c).
 		H(ui.Px(14)).
-		Pad(ui.PadTRBL(0, 4, 0, 4)).
+		PadXY(4, 0).
 		Radius(3).
 		Bg(bg).
-		Align(ui.AlignCenter, ui.AlignCenter).
+		Center().
 		Body(func() {
-			ui.Text(c, label, StyleMonoSmall()).Fg(fg).NoWrap(true)
+			ui.Text(c, label, StyleMonoSmall()).Fg(fg).NoWrap()
 		})
 }
 
@@ -711,19 +701,17 @@ func renderTreeBreadcrumbBar(c *ui.Ctx, st *Store, chain []ui.DevNodeInfo) {
 	if len(chain) > 5 {
 		chain = chain[len(chain)-5:]
 	}
-	crumbScroll := ui.Use(c, func() *ui.ScrollState {
-		return ui.NewScrollState()
-	})
+	crumbScroll := ui.UseScrollState(c)
 	HairlineH(c)
 	ui.Row(c).
 		W(ui.Fill).
 		H(ui.Px(22)).
-		Pad(ui.PadTRBL(0, 6, 0, 6)).
+		PadXY(6, 0).
 		Gap(3).
 		Bg(ColWell).
-		Align(ui.AlignStart, ui.AlignCenter).
+		Cross(ui.AlignCenter).
 		Clip(ui.ClipRect).
-		ScrollState(crumbScroll, ui.ScrollOpts{Axes: ui.ScrollHorizontal}).
+		Scroll(ui.ScrollOpts{State: crumbScroll, Axes: ui.ScrollHorizontal}).
 		Access(ui.Access{
 			Role:   input.RoleGroup,
 			Label:  "Node ancestors",
@@ -744,22 +732,21 @@ func renderTreeBreadcrumbBar(c *ui.Ctx, st *Store, chain []ui.DevNodeInfo) {
 				}
 				ui.Key(c, i, func() {
 					if i > 0 {
-						ui.Text(c, "›", StyleMonoSmall()).Fg(ColTextDim).NoWrap(true).Shrink(0)
+						ui.Text(c, "›", StyleMonoSmall()).Fg(ColTextDim).NoWrap()
 					}
 					ui.Box(c).
 						H(ui.Px(18)).
-						Pad(ui.PadTRBL(0, 4, 0, 4)).
+						PadXY(4, 0).
 						Radius(3).
 						HoverBg(ColHover).
 						LookTransition().
-						Align(ui.AlignCenter, ui.AlignCenter).
-						Shrink(0).
+						Center().
 						Cursor(input.CursorPointer).
 						OnClick(func(*ui.InputEvent) {
 							st.SelectNode(uint64(nd.ID))
 						}).
 						Body(func() {
-							ui.Text(c, lbl, StyleMonoSmall()).Fg(fg).NoWrap(true)
+							ui.Text(c, lbl, StyleMonoSmall()).Fg(fg).NoWrap()
 						})
 				})
 			}

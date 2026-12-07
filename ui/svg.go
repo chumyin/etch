@@ -8,15 +8,15 @@ import (
 )
 
 // SVGOpts configures sizing, color resolution, fit mode, and accessibility for ui.SVG.
+// When Tint is non-zero, it overrides all vector fills/strokes (no separate flag needed).
 type SVGOpts struct {
-	W            float32
-	H            float32
+	Width        float32
+	Height       float32
 	CurrentColor Color
 	Tint         Color
-	HasTint      bool
 	Dark         bool
 	Fit          svg.FitMode
-	Label        string
+	Alt          string
 	TestID       string
 }
 
@@ -32,7 +32,7 @@ func SVG(c *Ctx, doc *svg.Doc, opts ...SVGOpts) Handle {
 	if doc != nil {
 		natW, natH = doc.Size()
 	}
-	w, h := o.W, o.H
+	w, h := o.Width, o.Height
 	switch {
 	case w > 0 && h > 0:
 	case w > 0 && natW > 0 && natH > 0:
@@ -54,10 +54,10 @@ func SVG(c *Ctx, doc *svg.Doc, opts ...SVGOpts) Handle {
 	}
 
 	handle := Box(c).Size(Px(w), Px(h))
-	if o.Label != "" || o.TestID != "" {
+	if o.Alt != "" || o.TestID != "" {
 		handle = handle.Access(Access{
 			Role:   input.RoleImage,
-			Label:  o.Label,
+			Label:  o.Alt,
 			TestID: o.TestID,
 		})
 	}
@@ -70,8 +70,8 @@ func SVG(c *Ctx, doc *svg.Doc, opts ...SVGOpts) Handle {
 		shaper = svg.NewTextSystemShaper(c.v.rt.Text)
 	}
 	curCol := o.CurrentColor.Paint()
+	hasTint := o.Tint != (Color{})
 	tintCol := o.Tint.Paint()
-	hasTint := o.HasTint
 	dark := o.Dark
 	fit := o.Fit
 

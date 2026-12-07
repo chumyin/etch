@@ -68,7 +68,7 @@ func TestL23VirtualClockZeroLagConformance(t *testing.T) {
 			fieldRef = ui.UseRef(c)
 			ui.Box(c).Ref(fieldRef).Size(ui.Px(180), ui.Px(28)).
 				Focusable().
-				TextInput(client, input.TextPurposeNormal)
+				TextInput(ui.TextInputOpts{Client: client, Purpose: input.TextPurposeNormal})
 
 			ui.Row(c).Size(ui.Fill, ui.Px(80)).Gap(12).Body(func() {
 				ui.Box(c).Size(ui.Px(60), ui.Px(60)).
@@ -290,7 +290,7 @@ func BenchmarkWheelScroll3000Rows(b *testing.B) {
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		builds++
 		ui.Col(c).Size(ui.Fill, ui.Fill).
-			ScrollState(sc, ui.ScrollOpts{Axes: ui.ScrollVertical}).
+			Scroll(ui.ScrollOpts{State: sc, Axes: ui.ScrollVertical}).
 			OnLayout(func(_, _ geom.RectF) { layouts++ }).
 			Body(func() {
 				for i := range 3000 {

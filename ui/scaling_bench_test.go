@@ -145,10 +145,10 @@ func BenchmarkHitMount1ModalIn10kNodes(b *testing.B) {
 				if showModal.Get(c) {
 					ui.Key(c, "modalBtn", func() {
 						ui.Box(c).
-						Size(ui.Px(200), ui.Px(120)).
-						Pos(100, 100).
-						Bg(modalBg).
-						OnClick(benchNoopClick)
+							Size(ui.Px(200), ui.Px(120)).
+							Pos(100, 100).
+							Bg(modalBg).
+							OnClick(benchNoopClick)
 					})
 				}
 			})
@@ -245,7 +245,7 @@ func BenchmarkPaintedRow3000ScrollPointer120Hz(b *testing.B) {
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		builds++
 		ui.Col(c).Size(ui.Fill, ui.Fill).
-			ScrollState(sc, ui.ScrollOpts{Axes: ui.ScrollVertical}).
+			Scroll(ui.ScrollOpts{State: sc, Axes: ui.ScrollVertical}).
 			OnLayout(func(_, _ geom.RectF) { layouts++ }).
 			Body(func() {
 				for i := range n {

@@ -100,6 +100,10 @@ func (h Handle) DisabledStyle(s Style) Handle {
 // Shorthand for h.Hover(ui.Style{}.Bg(c)).
 func (h Handle) HoverBg(c Color) Handle { return h.Hover(Style{}.Bg(c)) }
 
+// HoverBorder sets the Border applied while hovered.
+// Shorthand for h.Hover(ui.Style{}.Border(b)).
+func (h Handle) HoverBorder(b Border) Handle { return h.Hover(Style{}.Border(b)) }
+
 // PressBg sets the background Color applied while pressed.
 // Shorthand for h.Press(ui.Style{}.Bg(c)).
 func (h Handle) PressBg(c Color) Handle { return h.Press(Style{}.Bg(c)) }
@@ -109,10 +113,8 @@ func (h Handle) PressBg(c Color) Handle { return h.Press(Style{}.Bg(c)) }
 func (h Handle) FocusBorder(b Border) Handle { return h.Focus(Style{}.Border(b)) }
 
 // LookTransition opts this node's interactive state overrides (Hover/Press/Focus/
-// DisabledStyle) into smooth spring-driven GPU transitions using spec (or
-// binding.DefaultLookSpec when HoverIn.Stiffness == 0).
-// LookTransition sets the animation LookSpec used by declarative interactive
-// states on this node. When called with no arguments, DefaultLookSpec is used.
+// DisabledStyle) into smooth spring-driven GPU transitions using spec. When called
+// with no arguments (or with zero sub-specs), unset sub-specs default to DefaultLookSpec.
 func (h Handle) LookTransition(spec ...LookSpec) Handle {
 	if h.id != 0 {
 		s := binding.DefaultLookSpec
@@ -186,8 +188,7 @@ func (v *View) setNodeStateStyle(id NodeID, ch binding.LookChannel, s Style) {
 	if id == 0 || int(id) >= len(v.nodes) || !v.nodes[id].isAlive() || int(ch) >= 4 {
 		return
 	}
-	const visualStateMask = styleBg | styleFg | styleBorder | styleOpacity
-	if s.mask&visualStateMask == 0 {
+	if s.mask == 0 {
 		return
 	}
 
@@ -211,7 +212,7 @@ func (v *View) setNodeStateStyle(id NodeID, ch binding.LookChannel, s Style) {
 	if s.mask&styleBorder != 0 {
 		cse := v.allocColdStateExtra(csp)
 		csp.masks[ch] |= stateMaskBorder
-		cse.borders[ch] = s.border.spec()
+		cse.borders[ch] = s.border
 	}
 
 	switch ch {
@@ -243,8 +244,30 @@ func (v *View) setNodeLookTransition(id NodeID, spec binding.LookSpec) {
 	if id == 0 || int(id) >= len(v.nodes) || !v.nodes[id].isAlive() {
 		return
 	}
-	if spec.HoverIn.Stiffness == 0 {
+	if spec == (binding.LookSpec{}) {
 		spec = binding.DefaultLookSpec
+	} else {
+		if spec.HoverIn == (SpringSpec{}) {
+			spec.HoverIn = binding.DefaultLookSpec.HoverIn
+		}
+		if spec.HoverOut == (SpringSpec{}) {
+			spec.HoverOut = binding.DefaultLookSpec.HoverOut
+		}
+		if spec.PressIn == (SpringSpec{}) {
+			spec.PressIn = binding.DefaultLookSpec.PressIn
+		}
+		if spec.PressOut == (SpringSpec{}) {
+			spec.PressOut = binding.DefaultLookSpec.PressOut
+		}
+		if spec.FocusIn == (SpringSpec{}) {
+			spec.FocusIn = binding.DefaultLookSpec.FocusIn
+		}
+		if spec.FocusOut == (SpringSpec{}) {
+			spec.FocusOut = binding.DefaultLookSpec.FocusOut
+		}
+		if spec.Disable == (SpringSpec{}) {
+			spec.Disable = binding.DefaultLookSpec.Disable
+		}
 	}
 	n := &v.nodes[id]
 	cp := v.allocColdPaint(n)

@@ -36,10 +36,10 @@ type ToastSpec struct {
 	Title       string
 	Description string
 	Severity    ToastSeverity
-	Duration    time.Duration // Default 4s; <0 for persistent toast.
-	Data        any
-	Dismissible *bool
-	OnDismiss   func()
+	Duration       time.Duration // Default 4s; <0 for persistent toast.
+	Data           any
+	NonDismissible bool
+	OnDismiss      func()
 }
 
 // ToastItem represents an active toast entry tracked by ToastStore.
@@ -220,13 +220,13 @@ func (s *ToastStore) Items(c *ui.Ctx) []ToastItem {
 
 // ToasterOpts configures the headless Toaster portal viewport and behavior.
 type ToasterOpts struct {
-	MaxVisible   int
-	ZOrder       int32
-	ModalExempt  *bool // nil defaults to true so toasts stay visible/interactive/AT-exposed over modal dialogs
-	Transition   motion.TransitionSpec
-	PauseOnHover *bool
-	PauseOnFocus *bool
-	Position     ToastPosition
+	MaxVisible     int
+	ZOrder         int32
+	NoModalExempt  bool // by default toasts stay visible/interactive/AT-exposed over modal dialogs
+	Transition     motion.TransitionSpec
+	NoPauseOnHover bool
+	NoPauseOnFocus bool
+	Position       ToastPosition
 	Margin       ui.Edge
 	Gap          float32
 	TestID       string
@@ -268,8 +268,8 @@ func Toaster(
 	if maxVis <= 0 {
 		maxVis = 5
 	}
-	pauseHover := boolDefault(o.PauseOnHover, true)
-	pauseFocus := boolDefault(o.PauseOnFocus, true)
+	pauseHover := !o.NoPauseOnHover
+	pauseFocus := !o.NoPauseOnFocus
 	margin := o.Margin
 	if margin == (ui.Edge{}) {
 		margin = ui.PadAll(16)
@@ -279,7 +279,7 @@ func Toaster(
 		gap = 8
 	}
 
-	ui.ScopeWhen(c, true, func(c *ui.Ctx) {
+	ui.Boundary(c, func(c *ui.Ctx) {
 		slot := ui.Use(c, func() *toasterSlot {
 			return &toasterSlot{
 				announced: make(map[uint64]struct{}, 8),
@@ -337,7 +337,7 @@ func Toaster(
 			return
 		}
 
-		modalExempt := boolDefault(o.ModalExempt, true)
+		modalExempt := !o.NoModalExempt
 		zOrder := o.ZOrder
 		if modalExempt && zOrder == 0 {
 			zOrder = 10000
@@ -369,7 +369,7 @@ func Toaster(
 					id := ent.item.ID
 					it := ent.item
 					shown := ent.shown
-					dismissible := boolDefault(it.Spec.Dismissible, true)
+					dismissible := !it.Spec.NonDismissible
 
 					ui.Key(c, id, func() {
 						ui.Presence(c, shown, o.Transition, func(c *ui.Ctx, st ui.PresenceState) {

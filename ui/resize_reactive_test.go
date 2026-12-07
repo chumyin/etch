@@ -117,7 +117,7 @@ func TestLayoutTransitionSnapsOnViewportResize(t *testing.T) {
 			ui.Box(c).TestID("panel").
 				Float().InsetLeft(off).InsetRight(0).InsetTop(0).H(ui.Px(48)).
 				Bg(ui.Hex(0x2563EB)).
-				LayoutTransition(ui.SpringGentle)
+				LayoutTransition(ui.LayoutTransitionOpts{Spring: ui.SpringGentle})
 		})
 	}, uitest.TestViewOptions{Width: 400, Height: 200, Scale: 1, Backend: "software"})
 	if err != nil {

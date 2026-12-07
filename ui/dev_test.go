@@ -145,7 +145,7 @@ func TestUIDevScrollAndFocusHandover(t *testing.T) {
 	buildTree := func(sc *ScrollState) func(*Ctx) {
 		return func(c *Ctx) {
 			Key(c, "scroll-root", func() {
-				Col(c).ScrollState(sc, ScrollOpts{Axes: ScrollVertical}).Size(Px(200), Px(100)).Body(func() {
+				Col(c).Scroll(ScrollOpts{State: sc, Axes: ScrollVertical}).Size(Px(200), Px(100)).Body(func() {
 					Key(c, "btn-1", func() {
 						Box(c).Size(Px(180), Px(120)).Focusable()
 					})
@@ -267,7 +267,7 @@ func TestUIMultiPassScrollAndFocusRestoreForLazySubScene(t *testing.T) {
 			loaded := itemsLoaded.Get(c)
 			if sub {
 				Key(c, "sub", func() {
-					sh := Col(c).ScrollState(scState, ScrollOpts{Axes: ScrollVertical}).Size(Px(200), Px(100))
+					sh := Col(c).Scroll(ScrollOpts{State: scState, Axes: ScrollVertical}).Size(Px(200), Px(100))
 					scrollKey = sh.Key()
 					sh.Body(func() {
 						bh := Box(c).Size(Px(180), Px(80)).Focusable()

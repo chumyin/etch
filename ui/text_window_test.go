@@ -29,7 +29,7 @@ func TestScrollVisibleWindowCullsLongTextAndUpdatesOnScrollAndEdit(t *testing.T)
 
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		ui.Col(c).Size(ui.Fill, ui.Fill).Clip(ui.ClipRect).
-			ScrollState(scrollSt, ui.ScrollOpts{Axes: ui.ScrollVertical}).
+			Scroll(ui.ScrollOpts{State: scrollSt, Axes: ui.ScrollVertical}).
 			Bg(ui.Hex(0x0A0F1C)).
 			Pad(ui.Edge{Left: 20, Right: 20, Top: 20, Bottom: 20}).
 			Body(func() {
@@ -129,7 +129,7 @@ func TestScrollDeferredTextSyncParity(t *testing.T) {
 				cardW = 168
 			}
 			ui.Col(c).Size(ui.Fill, ui.Fill).Clip(ui.ClipRect).
-				ScrollState(scrollSt, ui.ScrollOpts{Axes: ui.ScrollVertical}).
+				Scroll(ui.ScrollOpts{State: scrollSt, Axes: ui.ScrollVertical}).
 				Bg(ui.Hex(0x0A0F1C)).
 				Pad(ui.Edge{Left: 16, Right: 16, Top: 16, Bottom: 16}).
 				Body(func() {

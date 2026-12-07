@@ -117,7 +117,7 @@ func TestInputOnScrollWithoutScrollFacetAndPortalScrollContainment(t *testing.T)
 
 	tv, err := NewTestView(func(c *Ctx) {
 		Col(c).Size(Px(200), Px(100)).
-			ScrollState(sc, ScrollOpts{Axes: ScrollVertical}).
+			Scroll(ScrollOpts{State: sc, Axes: ScrollVertical}).
 			Body(func() {
 				// Node with Input{OnScroll} and NO .Scroll(...) facet (placed inside visible top 40 DIPs).
 				Box(c).Size(Px(100), Px(40)).Input(Input{
@@ -394,7 +394,7 @@ func TestIMEAutoFocusableEmojiCompositionCancelAndSuppressReset(t *testing.T) {
 	tv, err := NewTestView(func(c *Ctx) {
 		// Note: TextInput called WITHOUT .Focusable() -> must auto-enable focusable!
 		fieldKey = Box(c).Size(Px(200), Px(30)).
-			TextInput(client, input.TextPurposeNormal).
+			TextInput(TextInputOpts{Client: client, Purpose: input.TextPurposeNormal}).
 			OnKeyDown(func(ie *InputEvent) {
 				if ie.Key == input.KeyLeft {
 					ie.StopPropagation() // handled without companion TextInput
@@ -469,7 +469,7 @@ func TestAccessibilityOffOnResetScrollOffsetVirtualFocusAndOOB(t *testing.T) {
 
 			listRef = UseRef(c)
 			Col(c).Ref(listRef).Size(Px(200), Px(100)).
-				ScrollState(sc, ScrollOpts{Axes: ScrollVertical}).
+				Scroll(ScrollOpts{State: sc, Axes: ScrollVertical}).
 				Focusable().
 				Access(Access{Role: input.RoleList, Label: "VList"}).
 				AccessVirtual(fv).

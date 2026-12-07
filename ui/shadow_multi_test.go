@@ -23,7 +23,7 @@ func TestMultiShadowOrderAndClippedParity(t *testing.T) {
 				Bg(Hex(0x111827)).
 				Radius(6).
 				CornerStyle(CornerContinuous).
-				Shadows(sGlow, sRing, sInset)
+				Shadow(sGlow, sRing, sInset)
 
 			// Clipped multi-shadow: hosts outer shadows on unclipped outer chunk via syncClippedOuterShadow,
 			// while keeping inset shadow inside clipped layer.
@@ -32,7 +32,7 @@ func TestMultiShadowOrderAndClippedParity(t *testing.T) {
 				Radius(6).
 				CornerStyle(CornerContinuous).
 				Clip(ClipRounded).
-				Shadows(sGlow, sRing, sInset).
+				Shadow(sGlow, sRing, sInset).
 				Body(func() {
 					Box(c).Size(Px(60), Px(10)).Bg(Hex(0xffffff))
 				})
@@ -101,7 +101,7 @@ func TestMultiShadowGrowthShrinkChurnZeroLeak(t *testing.T) {
 		bx := Box(c).Size(Px(40), Px(40)).Bg(Hex(0x1e293b))
 		switch m {
 		case 3:
-			bx.Shadows(
+			bx.Shadow(
 				Shadow{Blur: 8, OffsetY: 4, Color: HexA(0x00000044)},
 				Shadow{Spread: 1, Color: Hex(0x38bdf8)},
 				Shadow{Inset: true, Spread: 1, Color: HexA(0xffffff33)},
@@ -111,7 +111,7 @@ func TestMultiShadowGrowthShrinkChurnZeroLeak(t *testing.T) {
 		case 0:
 			// Zero shadows this build.
 		case 2:
-			bx.Shadows(
+			bx.Shadow(
 				Shadow{Blur: 6, Color: HexA(0x00000055)},
 				Shadow{Spread: 2, Color: Hex(0x22c55e)},
 			)
@@ -151,22 +151,22 @@ func TestMultiShadowGrowthShrinkChurnZeroLeak(t *testing.T) {
 func TestStyleShadowsCornerCursorZOrderAndMerge(t *testing.T) {
 	t.Parallel()
 
-	base := Style{}.
-		Size(Px(32), Px(32)).
-		Radius(8).
-		CornerStyle(CornerContinuous).
-		Shadows(
-			Shadow{Spread: 2, Color: Hex(0xf43f5e)},
-			Shadow{Inset: true, Blur: 3, Color: HexA(0x00000088)},
-		).
-		Cursor(input.CursorPointer).
-		ZOrder(7)
-	over := Style{}.ZOrder(12)
-	merged := base.Merge(over)
+	styleCard := func(h Handle) Handle {
+		return h.
+			Size(Px(32), Px(32)).
+			Radius(8).
+			CornerStyle(CornerContinuous).
+			Shadow(
+				Shadow{Spread: 2, Color: Hex(0xf43f5e)},
+				Shadow{Inset: true, Blur: 3, Color: HexA(0x00000088)},
+			).
+			Cursor(input.CursorPointer).
+			ZOrder(7)
+	}
 
 	tv, err := NewTestView(func(c *Ctx) {
 		Box(c).Fill().Body(func() {
-			Box(c).Pos(10, 10).Apply(merged).Bg(Hex(0x0f172a))
+			styleCard(Box(c).Pos(10, 10)).ZOrder(12).Bg(Hex(0x0f172a))
 		})
 	}, TestViewOptions{Width: 100, Height: 100, Scale: 1, Backend: "software"})
 	if err != nil {
@@ -216,7 +216,7 @@ func BenchmarkHandleMultiShadowSteady(b *testing.B) {
 			Bg(Hex(0x111827)).
 			Radius(14).
 			CornerStyle(CornerContinuous).
-			Shadows(s1, s2, s3)
+			Shadow(s1, s2, s3)
 	}, TestViewOptions{Width: 220, Height: 150, Scale: 1, Backend: "software"})
 	if err != nil {
 		b.Fatalf("NewTestView: %v", err)

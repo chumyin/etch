@@ -7,7 +7,6 @@ import (
 	"github.com/ekesti/etch/kit/icon"
 	"github.com/ekesti/etch/kit/nav"
 	"github.com/ekesti/etch/kit/pane"
-	"github.com/ekesti/etch/rt/motion"
 	"github.com/ekesti/etch/rt/probe/ctl"
 	"github.com/ekesti/etch/sys/clipboard"
 	"github.com/ekesti/etch/sys/input"
@@ -205,7 +204,7 @@ func renderShell(c *ui.Ctx, st *Store) {
 			renderWorkbenchHeader(c, st, activeTab, pickerOn, curMount, caps, auditLayout, env)
 			HairlineH(c)
 
-			bannerSpec := motion.TransitionSpec{
+			bannerSpec := ui.TransitionSpec{
 				Duration: 140 * time.Millisecond,
 				Bezier:   [4]float32{0.22, 1, 0.36, 1},
 			}
@@ -253,102 +252,94 @@ func renderShell(c *ui.Ctx, st *Store) {
 						ZOrder(25).
 						PassThrough().
 						Align(ui.AlignEnd, ui.AlignCenter).
-						Pad(ui.PadXY(10, 10)).
+						PadXY(10, 10).
 						Gap(6).
 						Body(func() {
-							ui.Key(c, "pres-err", func() {
-								ui.Presence(c, lastErr != "", bannerSpec, func(c *ui.Ctx, ps ui.PresenceState) {
-									DevStatusBanner(
-										c,
-										icon.AlertTriangle,
-										lastErr,
-										ColCoral,
-										ColCoralFill.WithAlpha(0.95),
-										"devtools-error-banner",
-										"", "", nil,
-										"Dismiss error",
-										"devtools-dismiss-err",
-										func() {
-											st.mu.Lock()
-											st.LastError = ""
-											st.mu.Unlock()
-											st.bump()
-										},
-									).
-										MaxW(ui.Px(460)).
-										BindTranslateY(ui.Lerp(c, 12, 0, ps.Progress)).
-										BindOpacity(ps.Progress)
-								})
+							ui.Presence(c, lastErr != "", bannerSpec, func(c *ui.Ctx, ps ui.PresenceState) {
+								DevStatusBanner(
+									c,
+									icon.AlertTriangle,
+									lastErr,
+									ColCoral,
+									ColCoralFill.WithAlpha(0.95),
+									"devtools-error-banner",
+									"", "", nil,
+									"Dismiss error",
+									"devtools-dismiss-err",
+									func() {
+										st.mu.Lock()
+										st.LastError = ""
+										st.mu.Unlock()
+										st.bump()
+									},
+								).
+									MaxW(ui.Px(460)).
+									BindTranslateY(ui.Lerp(c, 12, 0, ps.Progress)).
+									BindOpacity(ps.Progress)
 							})
 
-							ui.Key(c, "pres-toast", func() {
-								ui.Presence(c, toastMsg != "", bannerSpec, func(c *ui.Ctx, ps ui.PresenceState) {
-									DevStatusBanner(
-										c,
-										icon.Check,
-										toastMsg,
-										ColEmerald,
-										ColEmeraldFill.WithAlpha(0.95),
-										"devtools-toast-banner",
-										"", "", nil,
-										"Dismiss notification",
-										"devtools-toast-dismiss",
-										func() {
-											st.ClearToast()
-										},
-									).
-										MaxW(ui.Px(460)).
-										BindTranslateY(ui.Lerp(c, 12, 0, ps.Progress)).
-										BindOpacity(ps.Progress)
-								})
+							ui.Presence(c, toastMsg != "", bannerSpec, func(c *ui.Ctx, ps ui.PresenceState) {
+								DevStatusBanner(
+									c,
+									icon.Check,
+									toastMsg,
+									ColEmerald,
+									ColEmeraldFill.WithAlpha(0.95),
+									"devtools-toast-banner",
+									"", "", nil,
+									"Dismiss notification",
+									"devtools-toast-dismiss",
+									func() {
+										st.ClearToast()
+									},
+								).
+									MaxW(ui.Px(460)).
+									BindTranslateY(ui.Lerp(c, 12, 0, ps.Progress)).
+									BindOpacity(ps.Progress)
 							})
 
-							ui.Key(c, "pres-jump", func() {
-								ui.Presence(c, hasJumpBanner, bannerSpec, func(c *ui.Ctx, ps ui.PresenceState) {
-									DevStatusBanner(
-										c,
-										icon.RotateCcw,
-										"From "+jumpFocus.SourceLabel,
-										ColIce,
-										ColIceFill.WithAlpha(0.95),
-										"devtools-jump-banner",
-										"Back",
-										"devtools-jump-back",
-										func() {
-											st.JumpBack()
-										},
-										"Dismiss jump context",
-										"devtools-jump-dismiss",
-										func() {
-											st.ClearJumpFocus()
-										},
-									).
-										MaxW(ui.Px(460)).
-										BindTranslateY(ui.Lerp(c, 12, 0, ps.Progress)).
-										BindOpacity(ps.Progress)
-								})
+							ui.Presence(c, hasJumpBanner, bannerSpec, func(c *ui.Ctx, ps ui.PresenceState) {
+								DevStatusBanner(
+									c,
+									icon.RotateCcw,
+									"From "+jumpFocus.SourceLabel,
+									ColIce,
+									ColIceFill.WithAlpha(0.95),
+									"devtools-jump-banner",
+									"Back",
+									"devtools-jump-back",
+									func() {
+										st.JumpBack()
+									},
+									"Dismiss jump context",
+									"devtools-jump-dismiss",
+									func() {
+										st.ClearJumpFocus()
+									},
+								).
+									MaxW(ui.Px(460)).
+									BindTranslateY(ui.Lerp(c, 12, 0, ps.Progress)).
+									BindOpacity(ps.Progress)
 							})
 
-							ui.Key(c, "pres-scrub", func() {
-								ui.Presence(c, scrubActive, bannerSpec, func(c *ui.Ctx, ps ui.PresenceState) {
-									DevStatusBanner(
-										c,
-										icon.Film,
-										scrubMsg,
-										ColAmber,
-										ColAmberFill.WithAlpha(0.95),
-										"devtools-scrub-banner",
-										"Exit to Live",
-										"devtools-scrub-exit-banner",
-										func() {
-											st.ExitScrub()
-										},
-										"", "", nil,
-									).
-										MaxW(ui.Px(460)).
-										BindTranslateY(ui.Lerp(c, 12, 0, ps.Progress)).
-										BindOpacity(ps.Progress)
-								})
+							ui.Presence(c, scrubActive, bannerSpec, func(c *ui.Ctx, ps ui.PresenceState) {
+								DevStatusBanner(
+									c,
+									icon.Film,
+									scrubMsg,
+									ColAmber,
+									ColAmberFill.WithAlpha(0.95),
+									"devtools-scrub-banner",
+									"Exit to Live",
+									"devtools-scrub-exit-banner",
+									func() {
+										st.ExitScrub()
+									},
+									"", "", nil,
+								).
+									MaxW(ui.Px(460)).
+									BindTranslateY(ui.Lerp(c, 12, 0, ps.Progress)).
+									BindOpacity(ps.Progress)
 							})
 						})
 				})
@@ -402,7 +393,7 @@ func renderWorkbenchHeader(
 
 				ui.Row(c).
 					Fill().
-					Pad(ui.PadTRBL(0, hdrPadX, 0, hdrPadX)).
+					PadXY(hdrPadX, 0).
 					Gap(hdrGap).
 					Align(ui.AlignSpaceBetween, ui.AlignCenter).
 					Bg(ColChrome).
@@ -412,9 +403,8 @@ func renderWorkbenchHeader(
 							W(ui.Flex(1)).
 							H(ui.Fill).
 							Gap(leftGap).
-							Align(ui.AlignStart, ui.AlignCenter).
+							Cross(ui.AlignCenter).
 							Shrink(1).
-							MinW(ui.Px(0)).
 							Clip(ui.ClipRect).
 							Body(func() {
 								pickLbl := ""
@@ -432,7 +422,7 @@ func renderWorkbenchHeader(
 									AriaLabel: "Toggle element picker",
 								}, func() {
 									st.TogglePicker()
-								}).Shrink(0)
+								})
 
 								ToolbarDivider(c)
 
@@ -443,9 +433,8 @@ func renderWorkbenchHeader(
 								ui.Row(c).
 									H(ui.Fill).
 									Gap(tabGap).
-									Align(ui.AlignStart, ui.AlignCenter).
+									Cross(ui.AlignCenter).
 									Shrink(1).
-									MinW(ui.Px(0)).
 									Access(ui.Access{
 										Role:   input.RoleTabList,
 										Label:  "Workbench tabs",
@@ -474,7 +463,6 @@ func renderWorkbenchHeader(
 											}
 											ui.Key(c, tab, func() {
 												RenderUnderlineTabWithIcon(c, lbl, ico, hasIco, isActive, ColIce, badge, compact, onSelect).
-													Shrink(0).
 													Access(ui.Access{
 														Role:    input.RoleTab,
 														Label:   lbl,
@@ -499,7 +487,6 @@ func renderWorkbenchHeader(
 							H(ui.Fill).
 							Gap(rightGap).
 							Align(ui.AlignEnd, ui.AlignCenter).
-							Shrink(0).
 							Clip(ui.ClipRect).
 							Body(func() {
 								if showRTL {
@@ -513,7 +500,7 @@ func renderWorkbenchHeader(
 											AriaLabel: "Toggle RTL layout",
 										}, func() {
 											_ = st.SetEnv(fmt.Sprintf("rtl=%t", !env.RightToLeft))
-										}).Shrink(0)
+										})
 									})
 								}
 
@@ -540,7 +527,7 @@ func renderWorkbenchHeader(
 										Width:  curMount.Width,
 										Height: curMount.Height,
 									})
-								}).Shrink(0)
+								})
 
 								ToolbarDivider(c)
 
@@ -550,7 +537,7 @@ func renderWorkbenchHeader(
 									AriaLabel: "Refresh telemetry",
 								}, func() {
 									_ = st.RefreshForTab(activeTab)
-								}).Shrink(0)
+								})
 
 								DevIconButton(c, icon.Close, BtnQuiet, DevButtonOpts{
 									Compact:   true,
@@ -563,7 +550,7 @@ func renderWorkbenchHeader(
 									}
 									cfg.Open = false
 									_ = st.RequestMount(cfg)
-								}).Shrink(0)
+								})
 							})
 					})
 			})
@@ -581,7 +568,7 @@ func devToolbarButton(
 	h := ui.Row(c).
 		H(ui.Px(22)).
 		Radius(4).
-		Align(ui.AlignCenter, ui.AlignCenter).
+		Center().
 		Focusable().
 		Cursor(input.CursorPointer).
 		OnClick(func(*ui.InputEvent) {
@@ -612,7 +599,7 @@ func devToolbarButton(
 	if iconOnly {
 		h = h.W(ui.Px(22))
 	} else {
-		h = h.Pad(ui.PadTRBL(0, 6, 0, 6))
+		h = h.PadXY(6, 0)
 	}
 	if bg != (ui.Color{}) {
 		h = h.Bg(bg)
@@ -621,12 +608,12 @@ func devToolbarButton(
 		h = h.HoverBg(ColHover)
 	}
 	if active {
-		h = h.Border(ui.Border{Width: 1, Color: ColIce.WithAlpha(0.5)})
+		h = h.Border(ui.Stroke(1, ColIce.WithAlpha(0.5)))
 	} else if bg == ColWell {
-		h = h.Border(ui.Border{Width: 1, Color: ColHairline})
+		h = h.Border(ui.Stroke(1, ColHairline))
 	}
 	return h.Body(func() {
-		ui.Text(c, label, StyleMonoSmall()).Fg(fg).NoWrap(true)
+		ui.Text(c, label, StyleMonoSmall()).Fg(fg).NoWrap()
 	})
 }
 
@@ -646,13 +633,13 @@ func renderSegmented[T comparable](
 			Gap(2).
 			Radius(5).
 			Bg(ColWell).
-			Border(ui.Border{Width: 1, Color: ColHairline}).
-			Align(ui.AlignStart, ui.AlignCenter)
+			Border(ui.Stroke(1, ColHairline)).
+			Cross(ui.AlignCenter)
 
 		parts.Indicator.
 			Bg(ColActive).
 			Radius(3).
-			Border(ui.Border{Width: 1, Color: ColBorder})
+			Border(ui.Stroke(1, ColBorder))
 
 		parts.RenderItems(func(c *ui.Ctx, h ui.Handle, item T, st nav.SegmentedItemState) {
 			fg := ColTextMuted
@@ -662,11 +649,11 @@ func renderSegmented[T comparable](
 				fg = ColIce
 			}
 			h.H(ui.Px(18)).
-				Pad(ui.PadTRBL(0, 7, 0, 7)).
+				PadXY(7, 0).
 				Radius(3).
-				Align(ui.AlignCenter, ui.AlignCenter).
+				Center().
 				Body(func() {
-					ui.Text(c, labelFn(item), StyleMonoSmall()).Fg(fg).NoWrap(true)
+					ui.Text(c, labelFn(item), StyleMonoSmall()).Fg(fg).NoWrap()
 				})
 		})
 	}, nav.SegmentedOpts[T]{
@@ -694,11 +681,11 @@ func devPillButton(
 
 	h := ui.Row(c).
 		H(ui.Px(22)).
-		Pad(ui.PadTRBL(0, 7, 0, 7)).
+		PadXY(7, 0).
 		Radius(4).
 		Bg(bg).
-		Border(ui.Border{Width: 1, Color: borderCol}).
-		Align(ui.AlignCenter, ui.AlignCenter).
+		Border(ui.Stroke(1, borderCol)).
+		Center().
 		Focusable().
 		Cursor(input.CursorPointer).
 		OnClick(func(*ui.InputEvent) {
@@ -730,7 +717,7 @@ func devPillButton(
 		h = h.HoverBg(ColHover)
 	}
 	return h.Body(func() {
-		ui.Text(c, label, StyleMonoSmall()).Fg(fg).NoWrap(true)
+		ui.Text(c, label, StyleMonoSmall()).Fg(fg).NoWrap()
 	})
 }
 

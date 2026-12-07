@@ -13,29 +13,24 @@ import (
 	"github.com/ekesti/etch/ui/uitest"
 )
 
-func TestStyleFullParityAndMergePrecedence(t *testing.T) {
+func TestStyleInteractiveMergePrecedence(t *testing.T) {
 	t.Parallel()
 	base := ui.Style{}.
-		Align(ui.AlignCenter, ui.AlignCenter).
-		Gap(6).
-		Bg(ui.Hex(0x111111)).
-		Translate(4, 8).
-		ScaleXY(1.2, 1.2).
-		HoverBg(ui.Hex(0x222222)).
-		Opaque()
+		Bg(ui.Hex(0xFF0000)).
+		Fg(ui.Hex(0x222222)).
+		Opacity(0.8).
+		Border(ui.Stroke(4, ui.Hex(0x00FF00)))
 	over := ui.Style{}.
-		Align(ui.AlignEnd, ui.AlignEnd).
-		Justify(ui.AlignEnd).
-		Rotate(0.25).
-		PassThrough().
-		Group()
+		Bg(ui.Hex(0x0000FF)).
+		Opacity(0.5)
 	merged := base.Merge(over)
 
-	var r geomCheck
-	_ = r
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
-		ui.Box(c).TestID("styled").Size(ui.Px(120), ui.Px(60)).Apply(merged).Body(func() {
-			ui.Text(c, "Hi", ui.TextStyle{})
+		ui.Box(c).Fill().Bg(ui.Hex(0x000000)).Body(func() {
+			ui.Box(c).TestID("styled").
+				Size(ui.Px(120), ui.Px(60)).
+				Bg(ui.Hex(0x202020)).
+				Hover(merged)
 		})
 	}, uitest.TestViewOptions{Width: 200, Height: 120, Scale: 1, Backend: "software"})
 	if err != nil {
@@ -48,9 +43,25 @@ func TestStyleFullParityAndMergePrecedence(t *testing.T) {
 	if n.Bounds.W != 120 || n.Bounds.H != 60 {
 		t.Fatalf("unexpected bounds: %+v", n.Bounds)
 	}
-}
+	tv.Hover(n)
+	tv.Settle(30)
 
-type geomCheck struct{}
+	w, _, px := tv.Readback()
+	pix := func(x, y int) (r, g, b uint8) {
+		i := (y*w + x) * 4
+		return px[i], px[i+1], px[i+2]
+	}
+	// Interior should reflect over.Bg (0x0000FF) blended at over.Opacity (0.5) over black -> blue ~128, red ~0.
+	ir, ig, ib := pix(60, 30)
+	if ir > 20 || ig > 20 || ib < 90 || ib > 165 {
+		t.Fatalf("expected merged hover interior (~0,0,128), got (%d,%d,%d)", ir, ig, ib)
+	}
+	// Border pixel (x=1, y=30) should preserve base.Border (0x00FF00) at over.Opacity (0.5) -> green ~128.
+	br, bg, bb := pix(1, 30)
+	if bg < 80 || br > 25 || bb > 25 {
+		t.Fatalf("expected preserved base hover border (~0,128,0), got (%d,%d,%d)", br, bg, bb)
+	}
+}
 
 func TestAsyncImageLifecycleAndZeroLeaks(t *testing.T) {
 	t.Parallel()

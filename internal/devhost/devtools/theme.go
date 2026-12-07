@@ -1,7 +1,6 @@
 package devtools
 
 import (
-	"github.com/ekesti/etch/gfx/text"
 	"github.com/ekesti/etch/kit/icon"
 	"github.com/ekesti/etch/sys/input"
 	"github.com/ekesti/etch/ui"
@@ -92,36 +91,36 @@ const fontMono = "monospace"
 const fontUI = "system-ui"
 
 // Typography styles using tabular figures for crisp, jitter-free numeric alignment.
-func StyleSection() text.Style {
-	return text.Style{Family: fontUI, Size: 10, Weight: 600, Features: "tnum"}
+func StyleSection() ui.TextStyle {
+	return ui.TextStyle{Family: fontUI, Size: 10, Weight: 600, Features: "tnum"}
 }
 
-func StyleTitle() text.Style {
-	return text.Style{Family: fontUI, Size: 12.5, Weight: 600, Features: "tnum"}
+func StyleTitle() ui.TextStyle {
+	return ui.TextStyle{Family: fontUI, Size: 12.5, Weight: 600, Features: "tnum"}
 }
 
-func StyleMetricValue() text.Style {
-	return text.Style{Family: fontMono, Size: 14, Weight: 700, Features: "tnum"}
+func StyleMetricValue() ui.TextStyle {
+	return ui.TextStyle{Family: fontMono, Size: 14, Weight: 700, Features: "tnum"}
 }
 
-func StyleLabel() text.Style {
-	return text.Style{Family: fontUI, Size: 11.5, Weight: 500, Features: "tnum"}
+func StyleLabel() ui.TextStyle {
+	return ui.TextStyle{Family: fontUI, Size: 11.5, Weight: 500, Features: "tnum"}
 }
 
-func StyleBody() text.Style {
-	return text.Style{Family: fontUI, Size: 12, Weight: 400, Features: "tnum"}
+func StyleBody() ui.TextStyle {
+	return ui.TextStyle{Family: fontUI, Size: 12, Weight: 400, Features: "tnum"}
 }
 
-func StyleMuted() text.Style {
-	return text.Style{Family: fontUI, Size: 11, Weight: 400, Features: "tnum"}
+func StyleMuted() ui.TextStyle {
+	return ui.TextStyle{Family: fontUI, Size: 11, Weight: 400, Features: "tnum"}
 }
 
-func StyleMono() text.Style {
-	return text.Style{Family: fontMono, Size: 11.5, Weight: 500, Features: "tnum"}
+func StyleMono() ui.TextStyle {
+	return ui.TextStyle{Family: fontMono, Size: 11.5, Weight: 500, Features: "tnum"}
 }
 
-func StyleMonoSmall() text.Style {
-	return text.Style{Family: fontMono, Size: 10.5, Weight: 500, Features: "tnum"}
+func StyleMonoSmall() ui.TextStyle {
+	return ui.TextStyle{Family: fontMono, Size: 10.5, Weight: 500, Features: "tnum"}
 }
 
 // HairlineH draws a crisp 1px horizontal etched divider.
@@ -137,10 +136,10 @@ func HairlineV(c *ui.Ctx) ui.Handle {
 // SectionHeader renders an uppercase tracked instrument section title with optional right slot.
 func SectionHeader(c *ui.Ctx, title string, right func()) {
 	ui.Row(c).W(ui.Fill).H(ui.Px(28)).Align(ui.AlignSpaceBetween, ui.AlignCenter).
-		Pad(ui.PadTRBL(0, 10, 0, 10)).
+		PadXY(10, 0).
 		Bg(ColChrome).
 		Body(func() {
-			ui.Text(c, title, StyleSection()).Fg(ColTextMuted).NoWrap(true)
+			ui.Text(c, title, StyleSection()).Fg(ColTextMuted).NoWrap()
 			if right != nil {
 				right()
 			}
@@ -152,12 +151,12 @@ func Chip(c *ui.Ctx, label string, fg, bg ui.Color) ui.Handle {
 	return ui.Box(c).
 		H(ui.Px(16)).
 		Radius(3).
-		Pad(ui.PadTRBL(0, 5, 0, 5)).
+		PadXY(5, 0).
 		Bg(bg).
-		Border(ui.Border{Width: 1, Color: ColHairline}).
-		Align(ui.AlignCenter, ui.AlignCenter).
+		Border(ui.Stroke(1, ColHairline)).
+		Center().
 		Body(func() {
-			ui.Text(c, label, StyleMonoSmall()).Fg(fg).NoWrap(true)
+			ui.Text(c, label, StyleMonoSmall()).Fg(fg).NoWrap()
 		})
 }
 
@@ -207,9 +206,9 @@ func RenderUnderlineTabWithIcon(
 
 	h := ui.Row(c).
 		H(ui.Fill).
-		Pad(ui.PadTRBL(0, padX, 0, padX)).
+		PadXY(padX, 0).
 		Gap(5).
-		Align(ui.AlignCenter, ui.AlignCenter).
+		Center().
 		Focusable().
 		Cursor(input.CursorPointer).
 		OnClick(func(*ui.InputEvent) {
@@ -238,12 +237,12 @@ func RenderUnderlineTabWithIcon(
 		})
 	if !active {
 		h = h.
-			Hover(ui.Style{}.Bg(ColHover)).
-			Press(ui.Style{}.Bg(ColActive)).
-			FocusBorder(ui.Border{Width: 1, Color: ColIce.WithAlpha(0.75)}).
+			HoverBg(ColHover).
+			PressBg(ColActive).
+			FocusBorder(ui.Stroke(1, ColIce.WithAlpha(0.75))).
 			LookTransition()
 	} else {
-		h = h.FocusBorder(ui.Border{Width: 1, Color: ColIce.WithAlpha(0.75)})
+		h = h.FocusBorder(ui.Stroke(1, ColIce.WithAlpha(0.75)))
 	}
 	indTarget := float32(0)
 	if active {
@@ -260,19 +259,19 @@ func RenderUnderlineTabWithIcon(
 			icon.Icon(c, ico, icon.IconOpts{
 				Size:  icoSize,
 				Color: icoCol,
-			}).Shrink(0)
+			})
 		}
-		ui.Text(c, label, lblStyle).Fg(fg).NoWrap(true)
+		ui.Text(c, label, lblStyle).Fg(fg).NoWrap()
 		if countBadge != "" {
 			ui.Key(c, "badge", func() {
 				ui.Box(c).
 					H(ui.Px(14)).
-					Pad(ui.PadTRBL(0, 4, 0, 4)).
+					PadXY(4, 0).
 					Radius(7).
 					Bg(ColCoralFill).
-					Align(ui.AlignCenter, ui.AlignCenter).
+					Center().
 					Body(func() {
-						ui.Text(c, countBadge, StyleMonoSmall()).Fg(ColCoral).NoWrap(true)
+						ui.Text(c, countBadge, StyleMonoSmall()).Fg(ColCoral).NoWrap()
 					})
 			})
 		}
@@ -285,7 +284,7 @@ func RenderUnderlineTabWithIcon(
 			Radius(1).
 			Bg(accent).
 			TransformOrigin(0.5, 1.0).
-			BindScaleXY(indProg, ui.Float{}.Add(c, 1)).
+			BindScaleX(indProg).
 			BindOpacity(indProg)
 	})
 }
@@ -326,7 +325,7 @@ func RenderEtchMark(c *ui.Ctx, size float32, accent ui.Color) ui.Handle {
 		Size(ui.Px(size), ui.Px(size)).
 		Radius(r).
 		Bg(ColActive).
-		Border(ui.Border{Width: 1, Color: ColBorder}).
+		Border(ui.Stroke(1, ColBorder)).
 		Body(func() {
 			ui.Box(c).Float().Pos(left, top).Size(ui.Px(barW), ui.Px(barH)).Radius(barH * 0.5).Bg(accent)
 			ui.Box(c).Float().Pos(left, top+barH+gap).Size(ui.Px(midW), ui.Px(barH)).Radius(barH * 0.5).Bg(ColText)

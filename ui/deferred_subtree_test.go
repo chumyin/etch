@@ -27,7 +27,7 @@ func TestDeferredRelayoutBoundaryScrollAndForParity(t *testing.T) {
 			ui.Col(c).
 				Size(ui.Fill, ui.Fill).
 				Clip(ui.ClipRect).
-				ScrollState(&scroll, ui.ScrollOpts{Axes: ui.ScrollVertical}).
+				Scroll(ui.ScrollOpts{State: &scroll, Axes: ui.ScrollVertical}).
 				Bg(ui.Hex(0xFFFFFF)).
 				PadAll(12).
 				Body(func() {
@@ -51,7 +51,7 @@ func TestDeferredRelayoutBoundaryScrollAndForParity(t *testing.T) {
 								}).
 								Body(func() {
 									ui.Box(c).Size(ui.Px(16), ui.Px(16)).Radius(8).Bg(ui.Hex(0x2563EB))
-									ui.Text(c, fmt.Sprintf("Order #%04d", id), text.Style{Size: 13}).Fg(ui.Hex(0x0F172A)).NoWrap(true)
+									ui.Text(c, fmt.Sprintf("Order #%04d", id), text.Style{Size: 13}).Fg(ui.Hex(0x0F172A)).NoWrap()
 								})
 						})
 					})

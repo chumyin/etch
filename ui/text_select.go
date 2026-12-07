@@ -10,7 +10,7 @@ import (
 
 // SelectableOpts configures read-only text selection on a Text Handle.
 type SelectableOpts struct {
-	SelectionColor paint.Color
+	SelectionColor Color
 	OnCopy         func(selected string)
 	WriteClipboard func(string) // Optional override; defaults to sys/clipboard.WriteText.
 }
@@ -32,9 +32,9 @@ func (h Handle) Selectable(opts ...SelectableOpts) Handle {
 	if len(opts) > 0 {
 		o = opts[0]
 	}
-	selColor := o.SelectionColor
-	if selColor == (paint.Color{}) {
-		selColor = defaultSelectionColor
+	selColor := defaultSelectionColor
+	if o.SelectionColor != (Color{}) {
+		selColor = o.SelectionColor.Paint()
 	}
 
 	n := &v.nodes[textID]
@@ -49,7 +49,6 @@ func (h Handle) Selectable(opts ...SelectableOpts) Handle {
 	prevUp := in.input.OnPointerUp
 	prevCancel := in.input.OnPointerCancel
 	prevKeyDown := in.input.OnKeyDown
-	prevKeyField := in.onKeyDown
 
 	var anchor int
 	var dragging bool
@@ -125,9 +124,7 @@ func (h Handle) Selectable(opts ...SelectableOpts) Handle {
 		endDrag(ev)
 	}
 	keyHandler := func(ev *InputEvent) {
-		if prevKeyField != nil {
-			prevKeyField(ev)
-		} else if prevKeyDown != nil {
+		if prevKeyDown != nil {
 			prevKeyDown(ev)
 		}
 		if ev == nil || ev.Handled() {
@@ -158,7 +155,6 @@ func (h Handle) Selectable(opts ...SelectableOpts) Handle {
 		}
 	}
 	in.input.OnKeyDown = keyHandler
-	in.onKeyDown = keyHandler
 	in.syncDerivedFlags(v)
 	return h
 }

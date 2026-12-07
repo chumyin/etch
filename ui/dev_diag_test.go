@@ -346,7 +346,7 @@ func TestAuditLayoutSkipsOffViewportInsideScrollContainer(t *testing.T) {
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		ui.Box(c).Size(ui.Px(300), ui.Px(200)).Body(func() {
 			ui.Col(c).Size(ui.Px(260), ui.Px(160)).
-				ScrollState(scroll, ui.ScrollOpts{Axes: ui.ScrollVertical}).
+				Scroll(ui.ScrollOpts{State: scroll, Axes: ui.ScrollVertical}).
 				Access(ui.Access{TestID: "scroller"}).
 				Body(func() {
 					for i := range 50 {
@@ -470,7 +470,7 @@ func TestAuditLayoutSkipsDeferredOffscreenRelayoutBoundary(t *testing.T) {
 		ui.Col(c).
 			Size(ui.Fill, ui.Fill).
 			Clip(ui.ClipRect).
-			ScrollState(scroll, ui.ScrollOpts{Axes: ui.ScrollVertical}).
+			Scroll(ui.ScrollOpts{State: scroll, Axes: ui.ScrollVertical}).
 			Body(func() {
 				ui.Col(c).Size(ui.Fill, ui.Hug).Gap(4).Body(func() {
 					for i := range 240 {
@@ -521,7 +521,7 @@ func TestScreenBoundsHitPickFocusAndTransformAudit(t *testing.T) {
 				Focusable().
 				Pos(20, 20).
 				Size(ui.Px(60), ui.Px(30)).
-				OnClick(func(e *ui.InputEvent) {})
+				OnClick(func(*ui.InputEvent) {})
 
 			ui.Box(c).
 				Access(ui.Access{TestID: "translated-card"}).
@@ -610,7 +610,7 @@ func TestInteractiveCtlInputWithUIView(t *testing.T) {
 				Access(ui.Access{TestID: "action-btn", Label: "Submit"}).
 				Size(ui.Px(120), ui.Px(36)).
 				TranslateX(20).
-				OnClick(func(_ *ui.InputEvent) {
+				OnClick(func(*ui.InputEvent) {
 					clicks++
 				})
 

@@ -109,7 +109,7 @@ func newWorkloadStudioScenario(tb testing.TB, backend string, rec *probe.Recorde
 
 			ui.Row(c).Size(ui.Fill, ui.Fill).Body(func() {
 				ui.Col(c).Size(ui.Px(260), ui.Fill).Bg(bgPanel).Clip(ui.ClipRect).
-					ScrollState(s.sidebarSc, ui.ScrollOpts{Axes: ui.ScrollVertical}).
+					Scroll(ui.ScrollOpts{State: s.sidebarSc, Axes: ui.ScrollVertical}).
 					Pad(ui.Edge{Left: 8, Right: 8, Top: 8, Bottom: 8}).Gap(2).
 					Body(func() {
 						for sec := range 20 {
@@ -153,7 +153,7 @@ func newWorkloadStudioScenario(tb testing.TB, backend string, rec *probe.Recorde
 							s.editorKey = ui.Box(c).Size(ui.Fill, ui.Fill).RelayoutBoundary().
 								Bg(ui.Hex(0x131C2E)).Radius(8).Border(ui.Border{Width: 1, Color: ui.Hex(0x3B82F6)}).
 								Pad(ui.Edge{Left: 16, Top: 14, Right: 16, Bottom: 14}).
-								Focusable().TextInput(s.ime, input.TextPurposeNormal).
+								Focusable().TextInput(ui.TextInputOpts{Client: s.ime, Purpose: input.TextPurposeNormal}).
 								Body(func() {
 									ui.TextState(c, s.docText, text.Style{Size: 15}).Fg(fg)
 								}).Key()
@@ -376,7 +376,7 @@ func newWorkloadAnimListScenario(tb testing.TB, backend string, rec *probe.Recor
 				})
 
 			ui.Box(c).Size(ui.Fill, ui.Fill).Clip(ui.ClipRect).
-				ScrollState(s.scrollSt, ui.ScrollOpts{Axes: ui.ScrollVertical}).
+				Scroll(ui.ScrollOpts{State: s.scrollSt, Axes: ui.ScrollVertical}).
 				Pad(ui.Edge{Left: 24, Right: 24, Top: 12, Bottom: 12}).
 				Body(func() {
 					slot := 0
@@ -456,7 +456,7 @@ func newWorkloadDataGridScenario(tb testing.TB, backend string, rec *probe.Recor
 	tv, err := workloadNewView(backend, rec, func(c *ui.Ctx) {
 		s.rootBuilds++
 		ui.Col(c).Size(ui.Fill, ui.Fill).Bg(bgRoot).
-			ScrollState(s.scrollSt, ui.ScrollOpts{Axes: ui.ScrollVertical}).
+			Scroll(ui.ScrollOpts{State: s.scrollSt, Axes: ui.ScrollVertical}).
 			Pad(ui.Edge{Left: 20, Right: 20, Top: 12, Bottom: 12}).Gap(4).
 			Body(func() {
 				ui.Row(c).Size(ui.Fill, ui.Px(34)).Bg(bgHead).

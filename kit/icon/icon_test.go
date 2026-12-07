@@ -457,9 +457,9 @@ func TestSVGAndIconFromSVG(t *testing.T) {
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		ui.Row(c).Size(ui.Px(80), ui.Px(36)).Pad(ui.PadAll(4)).Gap(8).Body(func() {
 			icon.SVG(c, doc, ui.SVGOpts{
-				W:      24,
-				H:      24,
-				Label:  "Doc Logo",
+				Width:  24,
+				Height: 24,
+				Alt:    "Doc Logo",
 				TestID: "icon-svg",
 			})
 			icon.IconFromSVG(c, doc, icon.IconOpts{

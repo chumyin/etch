@@ -93,10 +93,10 @@ func renderPerfProfilerToolbar(c *ui.Ctx, st *Store, subView *ui.State[perfSubVi
 		liveLbl = "Manual"
 	}
 
-	ui.Col(c).W(ui.Fill).H(ui.Px(68)).Bg(ColChrome).Pad(ui.PadXY(10, 7)).Gap(6).Body(func() {
+	ui.Col(c).W(ui.Fill).H(ui.Px(68)).Bg(ColChrome).PadXY(10, 7).Gap(6).Body(func() {
 		// Row 1: Recording, Live, Drag Tool | Capture, Export, Clear (strict single line).
 		ui.Row(c).W(ui.Fill).H(ui.Px(24)).Gap(4).Align(ui.AlignSpaceBetween, ui.AlignCenter).Body(func() {
-			ui.Row(c).Gap(4).Align(ui.AlignStart, ui.AlignCenter).Shrink(0).Body(func() {
+			ui.Row(c).Gap(4).Cross(ui.AlignCenter).Body(func() {
 				DevButton(c, recLbl, BtnToggle, DevButtonOpts{
 					Icon:      recIco,
 					HasIcon:   true,
@@ -163,7 +163,7 @@ func renderPerfProfilerToolbar(c *ui.Ctx, st *Store, subView *ui.State[perfSubVi
 				})
 			})
 
-			ui.Row(c).Gap(4).Align(ui.AlignEnd, ui.AlignCenter).Shrink(0).Body(func() {
+			ui.Row(c).Gap(4).Align(ui.AlignEnd, ui.AlignCenter).Body(func() {
 				DevButton(c, snapLbl, BtnPrimary, DevButtonOpts{
 					Icon:      icon.Camera,
 					HasIcon:   true,
@@ -196,7 +196,7 @@ func renderPerfProfilerToolbar(c *ui.Ctx, st *Store, subView *ui.State[perfSubVi
 
 		// Row 2: Zoom presets + +/-/pan | Latest + buffer counter (strict single line).
 		ui.Row(c).W(ui.Fill).H(ui.Px(24)).Gap(4).Align(ui.AlignSpaceBetween, ui.AlignCenter).Body(func() {
-			ui.Row(c).Gap(4).Align(ui.AlignStart, ui.AlignCenter).Shrink(0).Body(func() {
+			ui.Row(c).Gap(4).Cross(ui.AlignCenter).Body(func() {
 				zoomPresets := []struct {
 					win   int
 					label string
@@ -212,12 +212,12 @@ func renderPerfProfilerToolbar(c *ui.Ctx, st *Store, subView *ui.State[perfSubVi
 				}
 				ui.Row(c).
 					H(ui.Px(22)).
-					Pad(ui.PadAll(2)).
+					PadAll(2).
 					Gap(2).
 					Radius(CtrlRadius).
 					Bg(ColWell).
-					Border(ui.Border{Width: 1, Color: ColHairline}).
-					Align(ui.AlignStart, ui.AlignCenter).
+					Border(ui.Stroke(1, ColHairline)).
+					Cross(ui.AlignCenter).
 					Body(func() {
 						for i, zp := range zoomPresets {
 							zp := zp
@@ -245,16 +245,16 @@ func renderPerfProfilerToolbar(c *ui.Ctx, st *Store, subView *ui.State[perfSubVi
 									TestID: fmt.Sprintf("perf-zoom-%d", zp.win),
 								}).
 									H(ui.Px(16)).
-									Pad(ui.PadTRBL(0, segPadX, 0, segPadX)).
-									Radius(CtrlRadius-2).
-									Align(ui.AlignCenter, ui.AlignCenter)
+									PadXY(segPadX, 0).
+									Radius(CtrlRadius - 2).
+									Center()
 								if bg.A > 0 {
 									btn = btn.Bg(bg)
 								} else {
 									btn = btn.HoverBg(ColHover).PressBg(ColActive).LookTransition()
 								}
 								btn.Body(func() {
-									ui.Text(c, zp.label, StyleMonoSmall()).Fg(fg).NoWrap(true)
+									ui.Text(c, zp.label, StyleMonoSmall()).Fg(fg).NoWrap()
 								})
 							})
 						}
@@ -292,7 +292,7 @@ func renderPerfProfilerToolbar(c *ui.Ctx, st *Store, subView *ui.State[perfSubVi
 				})
 			})
 
-			ui.Row(c).Gap(4).Align(ui.AlignEnd, ui.AlignCenter).Shrink(0).Body(func() {
+			ui.Row(c).Gap(4).Align(ui.AlignEnd, ui.AlignCenter).Body(func() {
 				following := vp.FollowLive && panOff == 0
 				latestVariant := BtnToggle
 				if following {
@@ -386,7 +386,7 @@ func renderTimelineKPIStrip(c *ui.Ctx, snap perfSnapshot, window []probe.FrameRe
 	// Responsive fixed-row KPI grid: 1x6 when wide, 2x3 when narrow (zero live reflow).
 	ui.Box(c).W(ui.Fill).H(ui.Hug).
 		Bg(ColWell).
-		Pad(ui.PadXY(10, 8)).
+		PadXY(10, 8).
 		Access(ui.Access{
 			Role:   input.RoleGroup,
 			Label:  "Performance KPI Strip",
@@ -492,7 +492,7 @@ func renderTimelineHistogramAndLegend(c *ui.Ctx, st *Store, subView *ui.State[pe
 
 	ui.Col(c).W(ui.Fill).H(ui.Hug).
 		Bg(ColPlate).
-		Pad(ui.PadXY(10, 8)).
+		PadXY(10, 8).
 		Gap(6).
 		Body(func() {
 			control.TimelineChart(c, samples, st.TimelineViewport, func(c *ui.Ctx, parts control.TimelineChartParts) {
@@ -501,7 +501,7 @@ func renderTimelineHistogramAndLegend(c *ui.Ctx, st *Store, subView *ui.State[pe
 					H(ui.Px(172)).
 					Bg(ColWell).
 					Radius(CtrlRadius).
-					Border(ui.Border{Width: 1, Color: ColHairline})
+					Border(ui.Stroke(1, ColHairline))
 			}, control.TimelineChartOpts{
 				MaxValue:       chartMax,
 				MinSpan:        minSpan,
@@ -564,7 +564,7 @@ func renderTimelineHistogramAndLegend(c *ui.Ctx, st *Store, subView *ui.State[pe
 
 			renderPhaseLegendWrap(c)
 			ui.Text(c, "Drag to pan (Shift+Drag or Select tool for range) · Wheel to zoom · Minimap to scrub", StyleMonoSmall()).
-				W(ui.Fill).Fg(ColTextDim).NoWrap(true).Truncate(ui.TruncateEnd)
+				W(ui.Fill).Fg(ColTextDim).Ellipsis()
 		})
 	_ = subView
 }
@@ -599,10 +599,10 @@ func renderTimelineSelectionBar(c *ui.Ctx, st *Store, frames []probe.FrameRecord
 
 	ui.Wrap(c).W(ui.Fill).H(ui.Hug).
 		Bg(ColIceFill.WithAlpha(0.55)).
-		Pad(ui.PadXY(8, 5)).
+		PadXY(8, 5).
 		Gap(6).
 		Radius(CtrlRadius).
-		Border(ui.Border{Width: 1, Color: ColIce.WithAlpha(0.5)}).
+		Border(ui.Stroke(1, ColIce.WithAlpha(0.5))).
 		Align(ui.AlignSpaceBetween, ui.AlignCenter).
 		Access(ui.Access{
 			Role:   input.RoleGroup,
@@ -610,7 +610,7 @@ func renderTimelineSelectionBar(c *ui.Ctx, st *Store, frames []probe.FrameRecord
 			TestID: "perf-selection-bar",
 		}).
 		Body(func() {
-			ui.Wrap(c).Gap(8).Align(ui.AlignStart, ui.AlignCenter).Body(func() {
+			ui.Wrap(c).Gap(8).Cross(ui.AlignCenter).Body(func() {
 				DevBadge(c, fmt.Sprintf("Slice %d..%d (%df)", sel.Start+1, sel.End+1, len(slice)), ColIce, ColChrome, ColIce.WithAlpha(0.5))
 				renderMonoKV(c, "Avg", fmt.Sprintf("%.2fms", avgV), ColTextStrong)
 				renderMonoKV(c, "P95", fmt.Sprintf("%.2fms", p95V), frameBudgetColor(p95V))
@@ -669,14 +669,14 @@ func renderPhaseLegendWrap(c *ui.Ctx) {
 		{"8.3ms", ColAmber},
 	}
 	ui.Wrap(c).W(ui.Fill).H(ui.Hug).Gap(8).
-		Align(ui.AlignStart, ui.AlignCenter).
+		Cross(ui.AlignCenter).
 		Body(func() {
 			for i, it := range items {
 				it := it
 				ui.Key(c, i, func() {
-					ui.Row(c).H(ui.Hug).Gap(4).Align(ui.AlignStart, ui.AlignCenter).Body(func() {
+					ui.Row(c).H(ui.Hug).Gap(4).Cross(ui.AlignCenter).Body(func() {
 						ui.Box(c).Size(ui.Px(6), ui.Px(6)).Radius(2).Bg(it.col)
-						ui.Text(c, it.label, StyleMonoSmall()).Fg(ColTextMuted).NoWrap(true)
+						ui.Text(c, it.label, StyleMonoSmall()).Fg(ColTextMuted).NoWrap()
 					})
 				})
 			}
@@ -693,7 +693,7 @@ func renderTimelineBreakdownAndJank(
 ) {
 	renderInspectedFrameStrip(c, st, subView, snap, snap.frames, hoveredIdx, selFrameIdx, vpW)
 	HairlineH(c)
-	ui.Box(c).W(ui.Fill).H(ui.Hug).Bg(ColWell).Pad(ui.PadXY(10, 10)).Body(func() {
+	ui.Box(c).W(ui.Fill).H(ui.Hug).Bg(ColWell).PadXY(10, 10).Body(func() {
 		renderJankTriageSection(c, st, subView, snap)
 	})
 }
@@ -709,17 +709,17 @@ func renderInspectedFrameStrip(
 ) {
 	// Fixed-height 2-row breakdown strip: hovering frames with varying flags causes 0px vertical reflow.
 	renderPhaseCell := func(name, val string, col ui.Color) {
-		ui.Row(c).W(ui.Flex(1)).MinW(ui.Px(0)).H(ui.Px(18)).Gap(3).Align(ui.AlignStart, ui.AlignCenter).Body(func() {
-			ui.Box(c).Size(ui.Px(5), ui.Px(5)).Radius(2.5).Bg(col).Shrink(0)
-			ui.Text(c, name, StyleMonoSmall()).Fg(ColTextDim).NoWrap(true).Shrink(0)
-			ui.Text(c, val, StyleMonoSmall()).Fg(col).NoWrap(true).Truncate(ui.TruncateEnd).Shrink(1).MinW(ui.Px(0))
+		ui.Row(c).W(ui.Flex(1)).H(ui.Px(18)).Gap(3).Cross(ui.AlignCenter).Body(func() {
+			ui.Box(c).Size(ui.Px(5), ui.Px(5)).Radius(2.5).Bg(col)
+			ui.Text(c, name, StyleMonoSmall()).Fg(ColTextDim).NoWrap()
+			ui.Text(c, val, StyleMonoSmall()).Fg(col).Ellipsis()
 		})
 	}
 
 	if len(frames) == 0 {
 		ui.Key(c, "empty-strip", func() {
 			ui.Box(c).W(ui.Fill).H(ui.Px(34)).
-				Bg(ColChrome).Pad(ui.PadXY(10, 6)).
+				Bg(ColChrome).PadXY(10, 6).
 				Access(ui.Access{
 					Role:   input.RoleGroup,
 					Label:  "Inspected Frame Breakdown",
@@ -728,8 +728,8 @@ func renderInspectedFrameStrip(
 				Body(func() {
 					ui.Row(c).Fill().Gap(6).Align(ui.AlignSpaceBetween, ui.AlignCenter).Body(func() {
 						ui.Text(c, "No frames recorded yet — interact with app.", StyleMonoSmall()).
-							Fg(ColTextDim).NoWrap(true).Truncate(ui.TruncateEnd).Shrink(1).MinW(ui.Px(0))
-						ui.Row(c).Gap(4).Shrink(0).Body(func() {
+							Fg(ColTextDim).Ellipsis()
+						ui.Row(c).Gap(4).Body(func() {
 							renderQuickSubButtons(c, st, subView, true)
 						})
 					})
@@ -771,7 +771,7 @@ func renderInspectedFrameStrip(
 		// Fixed-height breakdown strip keyed strictly by viewport width so hovering across frames has 0px reflow.
 		ui.Box(c).W(ui.Fill).H(ui.Hug).
 			Bg(ColChrome).
-			Pad(ui.PadXY(10, 6)).
+			PadXY(10, 6).
 			Access(ui.Access{
 				Role:   input.RoleGroup,
 				Label:  "Inspected Frame Breakdown",
@@ -781,9 +781,9 @@ func renderInspectedFrameStrip(
 				if vpW >= 660 {
 					ui.Key(c, "wide", func() {
 						ui.Row(c).W(ui.Fill).H(ui.Px(22)).Gap(6).Align(ui.AlignSpaceBetween, ui.AlignCenter).Body(func() {
-							ui.Row(c).Gap(6).Align(ui.AlignStart, ui.AlignCenter).Shrink(1).MinW(ui.Px(0)).Body(func() {
-								DevBadge(c, tag, tagCol, ColWell, tagCol.WithAlpha(0.45)).Shrink(0)
-								ui.Text(c, meta, StyleMonoSmall()).Fg(totCol).NoWrap(true).Shrink(0)
+							ui.Row(c).Gap(6).Cross(ui.AlignCenter).Shrink(1).Body(func() {
+								DevBadge(c, tag, tagCol, ColWell, tagCol.WithAlpha(0.45))
+								ui.Text(c, meta, StyleMonoSmall()).Fg(totCol).NoWrap()
 								ui.Text(c,
 									fmt.Sprintf("B:%.1f L:%.1f C:%.1f S:%.1f E:%.1f P:%.1f",
 										durMS(rec.Phases[probe.PhaseBuild]),
@@ -792,9 +792,9 @@ func renderInspectedFrameStrip(
 										durMS(rec.Phases[probe.PhaseCompile]),
 										durMS(rec.Phases[probe.PhaseGPUEncode]),
 										durMS(rec.Phases[probe.PhaseGPUPresent])),
-									StyleMonoSmall()).Fg(ColTextMuted).NoWrap(true).Truncate(ui.TruncateEnd).Shrink(1).MinW(ui.Px(0))
+									StyleMonoSmall()).Fg(ColTextMuted).Ellipsis()
 							})
-							ui.Row(c).Gap(4).Align(ui.AlignEnd, ui.AlignCenter).Shrink(0).Body(func() {
+							ui.Row(c).Gap(4).Align(ui.AlignEnd, ui.AlignCenter).Body(func() {
 								if hasCap {
 									ui.Key(c, "jump-cap", func() {
 										DevButton(c, fmt.Sprintf("Cap #%d", capID), BtnToggle, DevButtonOpts{
@@ -821,11 +821,11 @@ func renderInspectedFrameStrip(
 				ui.Key(c, "narrow", func() {
 					ui.Col(c).W(ui.Fill).H(ui.Px(46)).Gap(4).Body(func() {
 						ui.Row(c).W(ui.Fill).H(ui.Px(22)).Gap(6).Align(ui.AlignSpaceBetween, ui.AlignCenter).Body(func() {
-							ui.Row(c).Gap(6).Align(ui.AlignStart, ui.AlignCenter).Shrink(1).MinW(ui.Px(0)).Body(func() {
-								DevBadge(c, tag, tagCol, ColWell, tagCol.WithAlpha(0.45)).Shrink(0)
-								ui.Text(c, meta, StyleMonoSmall()).Fg(totCol).NoWrap(true).Truncate(ui.TruncateEnd).Shrink(1).MinW(ui.Px(0))
+							ui.Row(c).Gap(6).Cross(ui.AlignCenter).Shrink(1).Body(func() {
+								DevBadge(c, tag, tagCol, ColWell, tagCol.WithAlpha(0.45))
+								ui.Text(c, meta, StyleMonoSmall()).Fg(totCol).Ellipsis()
 							})
-							ui.Row(c).Gap(4).Align(ui.AlignEnd, ui.AlignCenter).Shrink(0).Body(func() {
+							ui.Row(c).Gap(4).Align(ui.AlignEnd, ui.AlignCenter).Body(func() {
 								if hasCap {
 									ui.Key(c, "jump-cap", func() {
 										DevButton(c, fmt.Sprintf("#%d", capID), BtnToggle, DevButtonOpts{

@@ -168,13 +168,13 @@ func newEditorLongDocScenario(tb testing.TB, backend string, rec *probe.Recorder
 						}
 					})
 				ui.Col(c).Size(ui.Fill, ui.Fill).Clip(ui.ClipRect).
-					ScrollState(s.scrollSt, ui.ScrollOpts{Axes: ui.ScrollVertical}).
+					Scroll(ui.ScrollOpts{State: s.scrollSt, Axes: ui.ScrollVertical}).
 					Pad(ui.Edge{Left: 32, Right: 32, Top: 20, Bottom: 20}).
 					Body(func() {
 						s.editorKey = ui.Box(c).Size(ui.Px(760), ui.Hug).RelayoutBoundary().
 							Bg(bgPaper).Radius(12).Border(ui.Border{Width: 1, Color: ui.Hex(0x243249)}).
 							Pad(ui.Edge{Left: 28, Top: 24, Right: 28, Bottom: 24}).
-							Focusable().TextInput(s.ime, input.TextPurposeNormal).
+							Focusable().TextInput(ui.TextInputOpts{Client: s.ime, Purpose: input.TextPurposeNormal}).
 							DrawOver(func(p *paint.Painter, _ geom.RectF) {
 								p.RoundedRect(geom.RectF{X: 28, Y: 64, W: 280, H: 20}, [4]float32{3, 3, 3, 3}, paint.RGBA(0.22, 0.56, 0.96, 0.22))
 								p.FillRect(geom.RectF{X: 28, Y: 64, W: 2, H: 20}, paint.Hex(0x38BDF8))
@@ -441,7 +441,7 @@ func newEditorProgressiveGlassScenario(tb testing.TB, backend string, rec *probe
 		s.rootBuilds++
 		ui.ZStack(c).Size(ui.Fill, ui.Fill).Bg(bgRoot).Body(func() {
 			ui.Col(c).Size(ui.Fill, ui.Fill).Clip(ui.ClipRect).
-				ScrollState(s.scrollSt, ui.ScrollOpts{Axes: ui.ScrollVertical}).
+				Scroll(ui.ScrollOpts{State: s.scrollSt, Axes: ui.ScrollVertical}).
 				Pad(ui.Edge{Left: 200, Right: 200, Top: 90, Bottom: 100}).Gap(14).
 				Body(func() {
 					for i := range paras {
@@ -542,7 +542,7 @@ func newEditorMathFormulaScenario(tb testing.TB, backend string, rec *probe.Reco
 					ui.Text(c, "Editor — 48 Dense Cubic/Quad Bezier Math Formula Cards", text.Style{Size: 15, Weight: 600}).Fg(fg)
 				})
 			ui.Col(c).Size(ui.Fill, ui.Fill).Clip(ui.ClipRect).
-				ScrollState(s.scrollSt, ui.ScrollOpts{Axes: ui.ScrollVertical}).
+				Scroll(ui.ScrollOpts{State: s.scrollSt, Axes: ui.ScrollVertical}).
 				Pad(ui.Edge{Left: 180, Right: 180, Top: 16, Bottom: 16}).Gap(12).
 				Body(func() {
 					for i := range 48 {
@@ -621,7 +621,7 @@ func newEditorCJKAtlasScenario(tb testing.TB, backend string, rec *probe.Recorde
 					ui.Text(c, "Editor — High-Diversity CJK Glyph Atlas Scroll (120 Blocks)", text.Style{Size: 15}).Fg(fg)
 				})
 			ui.Col(c).Size(ui.Fill, ui.Fill).Clip(ui.ClipRect).
-				ScrollState(s.scrollSt, ui.ScrollOpts{Axes: ui.ScrollVertical}).
+				Scroll(ui.ScrollOpts{State: s.scrollSt, Axes: ui.ScrollVertical}).
 				Pad(ui.Edge{Left: 120, Right: 120, Top: 16, Bottom: 16}).Gap(10).
 				Body(func() {
 					for i := range texts {
@@ -792,7 +792,7 @@ func newEditorScrollChoreoScenario(tb testing.TB, backend string, rec *probe.Rec
 		s.rootBuilds++
 		ui.ZStack(c).Size(ui.Fill, ui.Fill).Bg(bgRoot).Body(func() {
 			ui.Col(c).Size(ui.Fill, ui.Fill).Clip(ui.ClipRect).
-				ScrollState(s.scrollSt, ui.ScrollOpts{Axes: ui.ScrollVertical}).
+				Scroll(ui.ScrollOpts{State: s.scrollSt, Axes: ui.ScrollVertical}).
 				Pad(ui.Edge{Left: 180, Right: 180, Top: 96, Bottom: 80}).Gap(12).
 				Body(func() {
 					for i := range paras {
@@ -1110,7 +1110,7 @@ func newEditorGridReflowScenario(tb testing.TB, backend string, rec *probe.Recor
 					ui.Text(c, "Width 1220 <-> 960 Subtree Layout + Text Wrap", text.Style{Size: 12}).Fg(muted)
 				})
 			ui.Col(c).Size(ui.Fill, ui.Fill).Clip(ui.ClipRect).
-				ScrollState(s.scrollSt, ui.ScrollOpts{Axes: ui.ScrollVertical}).
+				Scroll(ui.ScrollOpts{State: s.scrollSt, Axes: ui.ScrollVertical}).
 				Pad(ui.Edge{Left: 20, Right: 20, Top: 16, Bottom: 16}).
 				Body(func() {
 					ui.Scope(c, func(c *ui.Ctx) {
@@ -1183,7 +1183,7 @@ func newEditorStallIsolationScenario(tb testing.TB, backend string, rec *probe.R
 		s.rootBuilds++
 		ui.ZStack(c).Size(ui.Fill, ui.Fill).Bg(bgRoot).Body(func() {
 			ui.Col(c).Size(ui.Fill, ui.Fill).Clip(ui.ClipRect).
-				ScrollState(s.scrollSt, ui.ScrollOpts{Axes: ui.ScrollVertical}).
+				Scroll(ui.ScrollOpts{State: s.scrollSt, Axes: ui.ScrollVertical}).
 				Pad(ui.Edge{Left: 200, Right: 200, Top: 74, Bottom: 40}).Gap(12).
 				Body(func() {
 					for i := range paras {
@@ -1701,7 +1701,7 @@ func newEditorCustomEditorScenario(tb testing.TB, backend string, rec *probe.Rec
 					ui.Text(c, "L0 DocLayout + L1 Retained SubChunks (0 UI Leakage)", text.Style{Size: 12}).Fg(muted)
 				})
 			ui.Col(c).Size(ui.Fill, ui.Fill).Clip(ui.ClipRect).
-				ScrollState(s.scrollSt, ui.ScrollOpts{Axes: ui.ScrollVertical}).
+				Scroll(ui.ScrollOpts{State: s.scrollSt, Axes: ui.ScrollVertical}).
 				Pad(ui.Edge{Left: 32, Right: 32, Top: 20, Bottom: 20}).
 				Body(func() {
 					ui.Box(c).Size(ui.Px(760), ui.Hug).

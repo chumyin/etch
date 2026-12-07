@@ -388,7 +388,7 @@ func TestTextInputClipsVerticallyCentersAndExposesScrollX(t *testing.T) {
 			Render: func(c *ui.Ctx, st edit.TextInputRenderState) {
 				lastScrollX = st.ScrollX
 				ui.Text(c, st.DisplayText, text.Style{Size: 14}).
-					NoWrap(true).
+					NoWrap().
 					TranslateX(-st.ScrollX).
 					OnLayout(func(bounds, _ geom.RectF) {
 						textBounds = bounds

@@ -728,6 +728,27 @@ func (v *View) nodeShrinkWeight(id NodeID) float32 {
 	return 0
 }
 
+// effectiveShrinkWeight returns the flex shrink weight of ch along the parent's main axis.
+// Truncating text nodes default to shrink weight 1 in horizontal rows unless the caller
+// explicitly set Shrink(0) (sizeFlagShrinkExplicit0) or another shrink weight.
+func (v *View) effectiveShrinkWeight(id NodeID, cn *hotNode, horizontal bool) float32 {
+	bits := cn.sizeKinds & sizeFlagShrinkExplicit0
+	switch bits {
+	case sizeFlagShrink1:
+		return 1
+	case sizeFlagShrinkExplicit0:
+		return 0
+	case sizeFlagHasExtraShrink:
+		return v.nodeShrinkWeight(id)
+	}
+	if horizontal && cn.kind == nodeText && cn.coldText != 0 {
+		if v.textStyleEntry(&v.coldTexts[cn.coldText]).opts.Truncate != TruncateNone {
+			return 1
+		}
+	}
+	return 0
+}
+
 func resolveAxis(sz Size, avail float32, forceFill bool) float32 {
 	switch sz.Kind {
 	case SizeFixed:

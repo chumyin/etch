@@ -564,7 +564,6 @@ func TestEditMenuItems(t *testing.T) {
 
 func TestContextMenuNonFocusableAndItemID(t *testing.T) {
 	t.Parallel()
-	nonFocusable := false
 	var targetKey, otherKey ui.NodeKey
 
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
@@ -582,7 +581,7 @@ func TestContextMenuNonFocusableAndItemID(t *testing.T) {
 					})
 				},
 				overlay.ContextMenuOpts{
-					Focusable: &nonFocusable,
+					NonFocusable: true,
 					RenderContainer: func(c *ui.Ctx, h ui.Handle, _ ui.PresenceState) {
 						h.Size(ui.Px(100), ui.Hug)
 					},

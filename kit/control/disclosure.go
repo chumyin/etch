@@ -36,7 +36,7 @@ func Disclosure(
 		o = opts[0]
 	}
 	var root ui.Handle
-	ui.ScopeWhen(c, true, func(c *ui.Ctx) {
+	ui.Boundary(c, func(c *ui.Ctx) {
 		localOpen := ui.Use(c, func() *ui.State[bool] { return ui.NewState(false) })
 		openState := open
 		if openState == nil {
@@ -138,7 +138,7 @@ type AccordionOpts[T any] struct {
 	Multiple     bool
 	Collapsible  bool
 	Orientation  focus.Orientation
-	Loop         *bool
+	NoLoop       bool
 	Disabled     bool
 	Label        string
 	Description  string
@@ -186,10 +186,7 @@ func Accordion[T comparable](
 	if orient == 0 {
 		orient = focus.Vertical
 	}
-	loop := true
-	if o.Loop != nil {
-		loop = *o.Loop
-	}
+	loop := !o.NoLoop
 
 	container := ui.Col(c)
 	var groupStates input.AccessStates
@@ -299,7 +296,7 @@ func Accordion[T comparable](
 				idx := i
 				v := itemVal
 				ui.Key(c, idx, func() {
-					ui.ScopeWhen(c, true, func(c *ui.Ctx) {
+					ui.Boundary(c, func(c *ui.Ctx) {
 						headerRef := ui.UseRef(c)
 						var curOpen []T
 						if openItems != nil {
@@ -352,71 +349,71 @@ func Accordion[T comparable](
 									Actions:  hActions,
 									PosInSet: idx + 1,
 									SetSize:  len(items),
-								OnAction: func(kind input.AccessActionKind, _ input.SurfaceEvent) bool {
-									if itemDis {
+									OnAction: func(kind input.AccessActionKind, _ input.SurfaceEvent) bool {
+										if itemDis {
+											return false
+										}
+										switch kind {
+										case input.AccessPress:
+											st.roving.SetActive(idx)
+											toggleItem(v)
+											return true
+										case input.AccessExpand:
+											st.roving.SetActive(idx)
+											setItemOpen(v, true)
+											return true
+										case input.AccessCollapse:
+											st.roving.SetActive(idx)
+											setItemOpen(v, false)
+											return true
+										}
 										return false
+									},
+								}).
+								OnClick(func(*ui.InputEvent) {
+									if itemDis {
+										return
 									}
-									switch kind {
-									case input.AccessPress:
-										st.roving.SetActive(idx)
-										toggleItem(v)
-										return true
-									case input.AccessExpand:
-										st.roving.SetActive(idx)
-										setItemOpen(v, true)
-										return true
-									case input.AccessCollapse:
-										st.roving.SetActive(idx)
-										setItemOpen(v, false)
-										return true
-									}
-									return false
-								},
-							}).
-							OnClick(func(*ui.InputEvent) {
-								if itemDis {
-									return
-								}
-								st.roving.SetActive(idx)
-								toggleItem(v)
-							}).
-							OnKeyDown(func(ev *ui.InputEvent) {
-								if itemDis {
-									return
-								}
-								if _, moved := st.roving.HandleKey(c, idx, ev); moved {
-									return
-								}
-								if ev.Key == input.KeySpace || ev.Key == input.KeyEnter {
+									st.roving.SetActive(idx)
 									toggleItem(v)
-									ev.StopPropagation()
-								}
-							})
-						if !itemDis {
-							header = header.Cursor(input.CursorPointer)
-						}
-						st.roving.Register(idx, headerRef, itemDis)
-
-						panelRef := st.panelRefs[idx]
-						renderContent := func(rc *ui.Ctx, body func(c *ui.Ctx, h ui.Handle, st ui.PresenceState)) {
-							if body == nil {
-								return
+								}).
+								OnKeyDown(func(ev *ui.InputEvent) {
+									if itemDis {
+										return
+									}
+									if _, moved := st.roving.HandleKey(c, idx, ev); moved {
+										return
+									}
+									if ev.Key == input.KeySpace || ev.Key == input.KeyEnter {
+										toggleItem(v)
+										ev.StopPropagation()
+									}
+								})
+							if !itemDis {
+								header = header.Cursor(input.CursorPointer)
 							}
-							renderCollapsiblePanel(rc, itemOpen, o.Transition, o.KeepMounted, itemLabel, panelRef, body)
-							header.AddControls(panelRef)
-						}
+							st.roving.Register(idx, headerRef, itemDis)
 
-						renderItem(c, v, AccordionItemParts{
-							Header:        header,
-							Open:          itemOpen,
-							Focused:       curFocused == idx,
-							Disabled:      itemDis,
-							Index:         idx,
-							Count:         len(items),
-							RenderContent: renderContent,
+							panelRef := st.panelRefs[idx]
+							renderContent := func(rc *ui.Ctx, body func(c *ui.Ctx, h ui.Handle, st ui.PresenceState)) {
+								if body == nil {
+									return
+								}
+								renderCollapsiblePanel(rc, itemOpen, o.Transition, o.KeepMounted, itemLabel, panelRef, body)
+								header.AddControls(panelRef)
+							}
+
+							renderItem(c, v, AccordionItemParts{
+								Header:        header,
+								Open:          itemOpen,
+								Focused:       curFocused == idx,
+								Disabled:      itemDis,
+								Index:         idx,
+								Count:         len(items),
+								RenderContent: renderContent,
+							})
 						})
 					})
-				})
 				})
 			}
 		})
@@ -444,7 +441,7 @@ func renderCollapsiblePanel(
 		return
 	}
 
-	ui.ScopeWhen(c, true, func(c *ui.Ctx) {
+	ui.Boundary(c, func(c *ui.Ctx) {
 		settledClosed := ui.Use(c, func() *ui.State[bool] { return ui.NewState(!isOpen) })
 		prevOpen := ui.Use(c, func() *bool { b := isOpen; return &b })
 		curOpenRef := ui.Use(c, func() *bool { return new(bool) })

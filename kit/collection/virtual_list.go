@@ -35,29 +35,29 @@ type VirtualListOpts struct {
 }
 
 type virtualListPool struct {
-	poolSize     int
-	count        int
-	itemH        float32
-	vpH          float32
-	vpW          float32
-	overscan     int
-	ver          uint64
-	scroll       *ui.ScrollState
-	slots        []*ui.State[struct{}]
-	ys           []*ui.State[float32]
-	curIdx       []int
-	curY         []float32
-	curVer       []uint64
-	buildDirty   []bool
-	vpRev        *ui.State[int]
-	activeIdx    int
-	anchorIdx    int
-	hasAnchor    bool
-	axProvider   *virtualListAccessProvider
-	selection    *focus.SelectionModel[int]
-	onActivate   func(int)
-	containerRef *ui.Ref
-	dragPressed  bool
+	poolSize      int
+	count         int
+	itemH         float32
+	vpH           float32
+	vpW           float32
+	overscan      int
+	ver           uint64
+	scroll        *ui.ScrollState
+	slots         []*ui.State[struct{}]
+	ys            []*ui.State[float32]
+	curIdx        []int
+	curY          []float32
+	curVer        []uint64
+	buildDirty    []bool
+	vpRev         *ui.State[int]
+	activeIdx     int
+	anchorIdx     int
+	hasAnchor     bool
+	axProvider    *virtualListAccessProvider
+	selection     *focus.SelectionModel[int]
+	onActivate    func(int)
+	containerRef  *ui.Ref
+	dragPressed   bool
 	dragActive    bool
 	dragFrom      int
 	dragStartWY   float32
@@ -308,7 +308,7 @@ func VirtualList(c *ui.Ctx, opts VirtualListOpts) ui.Handle {
 	}
 
 	var root ui.Handle
-	ui.ScopeWhen(c, true, func(c *ui.Ctx) {
+	ui.Boundary(c, func(c *ui.Ctx) {
 		overscan := opts.Overscan
 		if overscan == 0 {
 			overscan = 2
@@ -365,7 +365,7 @@ func VirtualList(c *ui.Ctx, opts VirtualListOpts) ui.Handle {
 		if opts.Container != nil {
 			root = opts.Container(c)
 		} else {
-			root = ui.Col(c).Size(ui.Fill, ui.Fill)
+			root = ui.Col(c).Fill()
 		}
 		root = root.Ref(pool.containerRef)
 
@@ -382,8 +382,8 @@ func VirtualList(c *ui.Ctx, opts VirtualListOpts) ui.Handle {
 			OnLayout(func(bounds, _ geom.RectF) {
 				pool.vpOriginY = float32(bounds.Y)
 			}).
-			ScrollState(scroll, ui.ScrollOpts{
-				Axes: ui.ScrollVertical,
+			Scroll(ui.ScrollOpts{
+				State: scroll, Axes: ui.ScrollVertical,
 				OnOffset: func(_, sy float32) {
 					pool.sync(sy, false)
 				},
@@ -569,7 +569,7 @@ func VirtualList(c *ui.Ctx, opts VirtualListOpts) ui.Handle {
 								}
 								topY := float32(idx) * opts.RowHeight
 								if opts.Render != nil {
-									rowH := ui.Box(c).Size(ui.Fill, ui.Fill)
+									rowH := ui.Box(c).Fill()
 									if opts.Selection != nil || opts.OnActivate != nil || opts.OnReorder != nil {
 										rowH = wireVirtualListRowInteraction(c, rowH, idx, pool, opts)
 									}
@@ -577,7 +577,7 @@ func VirtualList(c *ui.Ctx, opts VirtualListOpts) ui.Handle {
 									return
 								}
 								if opts.RenderRow != nil {
-									rowH := ui.Row(c).Size(ui.Fill, ui.Fill)
+									rowH := ui.Row(c).Fill()
 									if opts.Selection != nil || opts.OnActivate != nil || opts.OnReorder != nil {
 										rowH = wireVirtualListRowInteraction(c, rowH, idx, pool, opts)
 									}

@@ -149,34 +149,34 @@ func TestInputHoverSeparationAndGPUScrollDispatch(t *testing.T) {
 
 	tv, err := NewTestView(func(c *Ctx) {
 		builds++
-		Col(c).Size(Px(200), Px(60)).ScrollState(sc, ScrollOpts{Axes: ScrollVertical}).Body(func() {
+		Col(c).Size(Px(200), Px(60)).Scroll(ScrollOpts{State: sc, Axes: ScrollVertical}).Body(func() {
 			for i := range 6 {
 				idx := i
 				tag := string(rune('A' + i))
 				Key(c, i, func() {
 					Box(c).Size(Px(200), Px(30)).Input(Input{
-					OnPointerHover: func(entered bool, ev *InputEvent) {
-						if ev.HoverSource != HoverPointer {
-							t.Errorf("expected HoverPointer source")
-						}
-						if entered {
-							ptrEvents = append(ptrEvents, "+"+tag)
-						} else {
-							ptrEvents = append(ptrEvents, "-"+tag)
-						}
-					},
-					OnLayoutHover: func(entered bool, ev *InputEvent) {
-						if ev.HoverSource != HoverLayout {
-							t.Errorf("expected HoverLayout source")
-						}
-						if entered {
-							layEvents = append(layEvents, "+"+tag)
-						} else {
-							layEvents = append(layEvents, "-"+tag)
-						}
-						_ = idx
-					},
-				})
+						OnPointerHover: func(entered bool, ev *InputEvent) {
+							if ev.HoverSource != HoverPointer {
+								t.Errorf("expected HoverPointer source")
+							}
+							if entered {
+								ptrEvents = append(ptrEvents, "+"+tag)
+							} else {
+								ptrEvents = append(ptrEvents, "-"+tag)
+							}
+						},
+						OnLayoutHover: func(entered bool, ev *InputEvent) {
+							if ev.HoverSource != HoverLayout {
+								t.Errorf("expected HoverLayout source")
+							}
+							if entered {
+								layEvents = append(layEvents, "+"+tag)
+							} else {
+								layEvents = append(layEvents, "-"+tag)
+							}
+							_ = idx
+						},
+					})
 				})
 			}
 		})
@@ -311,7 +311,7 @@ func TestStationaryRepeatedClicksSpatialGridAndScrolledScope(t *testing.T) {
 			Col(c).
 				Size(Px(400), Px(264)).
 				Clip(ClipRect).
-				ScrollState(&scroll, ScrollOpts{Axes: ScrollVertical}).
+				Scroll(ScrollOpts{State: &scroll, Axes: ScrollVertical}).
 				Body(func() {
 					// Register >= 150 interactive regions on one layer so rt/hit spatial grid is active.
 					for i := range 160 {

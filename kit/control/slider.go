@@ -66,7 +66,7 @@ func Slider(
 	vertical := o.Orientation == focus.Vertical
 
 	var root ui.Handle
-	ui.ScopeWhen(c, true, func(c *ui.Ctx) {
+	ui.Boundary(c, func(c *ui.Ctx) {
 		mem := ui.Use(c, func() *sliderDragMem {
 			return &sliderDragMem{
 				dragging:    ui.NewState(false),
@@ -332,7 +332,7 @@ func RangeSlider(
 	}
 
 	var root ui.Handle
-	ui.ScopeWhen(c, true, func(c *ui.Ctx) {
+	ui.Boundary(c, func(c *ui.Ctx) {
 		mem := ui.Use(c, func() *rangeSliderMem {
 			return &rangeSliderMem{
 				draggingLow:  ui.NewState(false),

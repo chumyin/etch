@@ -173,3 +173,57 @@ func TestTrimMemoryReclaimsTrailingCaps(t *testing.T) {
 		t.Fatal("expected surviving node 4 chunkMemo to remain valid after TrimMemory")
 	}
 }
+
+func TestStylePointerFreeAndZeroValueColdSlabGuards(t *testing.T) {
+	t.Parallel()
+	if path, has := typeHasGCPointer(reflect.TypeFor[Style]()); has {
+		t.Fatalf("ui.Style must remain GC-pointer-free, found %s", path)
+	}
+	if sz := unsafe.Sizeof(Style{}); sz > 128 {
+		t.Fatalf("ui.Style unexpectedly large: %d B (want <= 128 B)", sz)
+	}
+
+	msg := NewState("Hello")
+	tv, err := NewTestView(func(c *Ctx) {
+		Box(c).
+			Size(Px(120), Px(60)).
+			MinW(Px(0)).
+			MinH(Px(0)).
+			MinSize(Px(0), Px(0)).
+			MaxW(Auto).
+			MaxH(Auto).
+			MaxSize(Auto, Auto).
+			Gap(0).
+			RowColGap(0, 0).
+			Pad(Edge{}).
+			Clip(ClipNone).
+			Translate(0, 0).
+			TranslateX(0).
+			TranslateY(0).
+			Scale(1).
+			ScaleXY(1, 1).
+			Rotate(0).
+			Disabled(false)
+
+		WithTextStyle(c, TextStyle{Size: 14, Weight: 600}, func() {
+			Provide(c, EnvFg, Hex(0x112233), func() {
+				Row(c).Size(Px(100), Px(30)).Cross(AlignCenter).Body(func() {
+					TextState(c, msg).Ellipsis()
+				})
+				Box(c).Size(Px(80), Px(30)).Center().Border(Stroke(1, Hex(0x445566))).PadTRBL(2, 4, 6, 8)
+			})
+		})
+	}, TestViewOptions{Width: 240, Height: 120, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatalf("NewTestView: %v", err)
+	}
+	defer tv.Close()
+	tv.StepFrame(0)
+
+	// Node 2 is the first Box under root scope: all no-op defaults must keep cold slots unallocated.
+	n := &tv.View.nodes[2]
+	if n.coldLayout != 0 || n.coldLayer != 0 || n.coldPaint != 0 {
+		t.Fatalf("expected 0 cold slabs for default-valued Box, got coldLayout=%d coldLayer=%d coldPaint=%d",
+			n.coldLayout, n.coldLayer, n.coldPaint)
+	}
+}

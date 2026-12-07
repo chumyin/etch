@@ -6,7 +6,6 @@ import (
 
 	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/gfx/paint"
-	"github.com/ekesti/etch/gfx/text"
 	"github.com/ekesti/etch/internal/devhost/devtools"
 	"github.com/ekesti/etch/kit/control"
 	kitoverlay "github.com/ekesti/etch/kit/overlay"
@@ -110,8 +109,8 @@ func (o *Overlay) renderStatusPill(c *ui.Ctx, snap overlayRenderSnap) {
 				row := ui.Row(c).
 					MaxW(ui.Px(maxPillLen)).
 					H(ui.Px(pillRailSize)).
-					Align(ui.AlignStart, ui.AlignCenter).
-					Pad(ui.PadTRBL(0, 14, 0, 12)).
+					Cross(ui.AlignCenter).
+					PadTRBL(0, 14, 0, 12).
 					Gap(8).
 					OnLayout(func(b, _ geom.RectF) {
 						if bw := float32(math.Round(b.W*2) / 2); bw > 0 {
@@ -124,14 +123,12 @@ func (o *Overlay) renderStatusPill(c *ui.Ctx, snap overlayRenderSnap) {
 				row.Body(func() {
 					renderPillGrip(c, alpha, d.Dragging || d.Hovering)
 					renderPillStatusDot(c, snap, label, isBuilding, isSynced, alpha)
-					ui.Text(c, label, text.Style{
+					ui.Text(c, label, ui.TextStyle{
 						Family: "system-ui",
 						Size:   12,
 						Weight: 500,
 					}).
-						Fg(ui.RGBA(244.0/255.0, 244.0/255.0, 245.0/255.0, textA*alpha)).
-						NoWrap(true).
-						Truncate(ui.TruncateEnd)
+						Fg(ui.RGBA(244.0/255.0, 244.0/255.0, 245.0/255.0, textA*alpha)).Ellipsis()
 				})
 				return
 			}
@@ -140,8 +137,8 @@ func (o *Overlay) renderStatusPill(c *ui.Ctx, snap overlayRenderSnap) {
 			row := ui.Row(c).
 				MaxW(ui.Px(maxPillLen)).
 				H(ui.Px(pillRailSize)).
-				Align(ui.AlignStart, ui.AlignCenter).
-				Pad(ui.PadTRBL(0, 8, 0, 8)).
+				Cross(ui.AlignCenter).
+				PadXY(8, 0).
 				Gap(6).
 				OnLayout(func(b, _ geom.RectF) {
 					if bw := float32(math.Round(b.W*2) / 2); bw > 0 {
@@ -178,14 +175,13 @@ func (o *Overlay) renderStatusPill(c *ui.Ctx, snap overlayRenderSnap) {
 					TestID:        "dev-pill-etch-badge",
 					PreserveFocus: true,
 				}).
-					Shrink(0).
 					H(ui.Px(24)).
-					Pad(ui.PadXY(5, 0)).
+					PadXY(5, 0).
 					Gap(4).
 					Radius(12).
 					Bg(badgeBg).
-					Border(ui.Border{Width: 1, Color: badgeBorder}).
-					Align(ui.AlignCenter, ui.AlignCenter).
+					Border(ui.Stroke(1, badgeBorder)).
+					Center().
 					Body(func() {
 						devtools.RenderEtchMark(c, 15, badgeAccent)
 						renderPillStatusDot(c, snap, label, isBuilding, isSynced, alpha)
@@ -213,9 +209,7 @@ func (o *Overlay) renderStatusPill(c *ui.Ctx, snap overlayRenderSnap) {
 				}
 				msgBody := func() {
 					ui.Text(c, msgText, devtools.StyleLabel()).
-						Fg(msgFg).
-						NoWrap(true).
-						Truncate(ui.TruncateEnd)
+						Fg(msgFg).Ellipsis()
 				}
 				if hasDiag {
 					diagBg := devtools.ColAmberFill
@@ -236,19 +230,19 @@ func (o *Overlay) renderStatusPill(c *ui.Ctx, snap overlayRenderSnap) {
 						}).
 							Shrink(1).
 							H(ui.Px(24)).
-							Pad(ui.PadXY(6, 0)).
+							PadXY(6, 0).
 							Radius(10).
 							Bg(diagBg).
-							Border(ui.Border{Width: 1, Color: diagBorder}).
-							Align(ui.AlignStart, ui.AlignCenter).
+							Border(ui.Stroke(1, diagBorder)).
+							Cross(ui.AlignCenter).
 							Body(msgBody)
 					})
 				} else {
 					ui.Key(c, "pill-msgs", func() {
 						ui.Row(c).
 							H(ui.Px(24)).
-							Pad(ui.PadXY(4, 0)).
-							Align(ui.AlignStart, ui.AlignCenter).
+							PadXY(4, 0).
+							Cross(ui.AlignCenter).
 							Shrink(1).
 							Body(msgBody)
 					})
@@ -272,12 +266,11 @@ func (o *Overlay) renderStatusPill(c *ui.Ctx, snap overlayRenderSnap) {
 					TestID:        "dev-pill-picker-toggle",
 					PreserveFocus: true,
 				}).
-					Shrink(0).
 					Size(ui.Px(24), ui.Px(24)).
 					Radius(12).
 					Bg(pickBg).
-					Border(ui.Border{Width: 1, Color: pickBorder}).
-					Align(ui.AlignCenter, ui.AlignCenter).
+					Border(ui.Stroke(1, pickBorder)).
+					Center().
 					Body(func() {
 						renderPickerReticle(c, reticleCol)
 					})
@@ -298,17 +291,16 @@ func (o *Overlay) renderStatusPill(c *ui.Ctx, snap overlayRenderSnap) {
 							TestID:        "dev-pill-override-badge",
 							PreserveFocus: true,
 						}).
-							Shrink(0).
 							H(ui.Px(22)).
-							Pad(ui.PadXY(6, 0)).
+							PadXY(6, 0).
 							Gap(4).
 							Radius(11).
 							Bg(devtools.ColAmberFill).
-							Border(ui.Border{Width: 1, Color: devtools.ColAmber.WithAlpha(0.7)}).
-							Align(ui.AlignCenter, ui.AlignCenter).
+							Border(ui.Stroke(1, devtools.ColAmber.WithAlpha(0.7))).
+							Center().
 							Body(func() {
 								ui.Box(c).Size(ui.Px(6), ui.Px(6)).Radius(3).Bg(devtools.ColAmber)
-								ui.Text(c, ovrLabel, devtools.StyleMonoSmall()).Fg(devtools.ColAmber).NoWrap(true)
+								ui.Text(c, ovrLabel, devtools.StyleMonoSmall()).Fg(devtools.ColAmber).NoWrap()
 							})
 					})
 				}
@@ -383,7 +375,7 @@ func renderPillStatusDot(c *ui.Ctx, snap overlayRenderSnap, label string, isBuil
 		Label:         label,
 	}).
 		Size(ui.Px(12), ui.Px(12)).
-		Align(ui.AlignCenter, ui.AlignCenter).
+		Center().
 		Body(func() {
 			if !isBuilding {
 				haloA := float32(0.14)
@@ -397,7 +389,7 @@ func renderPillStatusDot(c *ui.Ctx, snap overlayRenderSnap, label string, isBuil
 						Size(ui.Px(10), ui.Px(10)).
 						Radius(5).
 						Bg(ui.RGBA(244.0/255.0, 244.0/255.0, 245.0/255.0, haloA*alpha)).
-						Align(ui.AlignCenter, ui.AlignCenter).
+						Center().
 						Body(func() {
 							ui.Box(c).
 								Size(ui.Px(5), ui.Px(5)).
