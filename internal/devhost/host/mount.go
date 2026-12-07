@@ -503,10 +503,13 @@ func (m *mountManager) runRefreshMask(mask uint32) {
 	if mask&devtools.RefreshMaskAll != 0 {
 		st.RefreshAllSync()
 	} else {
+		refreshedTree := false
 		if mask&devtools.RefreshMaskTab != 0 {
-			_ = st.RefreshForTabSync(st.ActiveTab.Peek())
+			tab := st.ActiveTab.Peek()
+			_ = st.RefreshForTabSync(tab)
+			refreshedTree = tab == devtools.TabElements
 		}
-		if mask&devtools.RefreshMaskTree != 0 {
+		if mask&devtools.RefreshMaskTree != 0 && !refreshedTree {
 			_ = st.RefreshTreeSync()
 		}
 		if mask&devtools.RefreshMaskAuditLayout != 0 {

@@ -14,6 +14,7 @@ import (
 
 	"github.com/ekesti/etch/gfx/gpu"
 	"github.com/ekesti/etch/gfx/scene"
+	"github.com/ekesti/etch/internal/devhost/devtools"
 	"github.com/ekesti/etch/internal/devhost/proto"
 	"github.com/ekesti/etch/internal/os/content"
 	"github.com/ekesti/etch/internal/os/driver"
@@ -119,6 +120,18 @@ func (b *ctlBridge) Addr() string {
 	return b.srv.Addr()
 }
 
+func (b *ctlBridge) resetUpstreamConn() {
+	if b == nil {
+		return
+	}
+	b.upMu.Lock()
+	if b.upCli != nil {
+		_ = b.upCli.Close()
+		b.upCli = nil
+	}
+	b.upMu.Unlock()
+}
+
 func (b *ctlBridge) SetUpstream(addr string) {
 	if b == nil {
 		return
@@ -141,6 +154,9 @@ func (b *ctlBridge) SetUpstream(addr string) {
 	b.upMu.Unlock()
 	if changed && b.rulesWanted.Load() {
 		b.syncRulePump(true, probe.Mask(b.rulesMask.Load()))
+	}
+	if changed && addr != "" && b.h != nil && b.h.mount != nil && b.h.mount.isOpen() {
+		b.h.mount.scheduleRefresh(devtools.RefreshMaskTab | devtools.RefreshMaskTree)
 	}
 }
 

@@ -1179,3 +1179,127 @@ func TestHostUnrenderedFrameOverwritePromotesFullSync(t *testing.T) {
 			gotRealloc, gotFull, gotLayers, gotInd)
 	}
 }
+
+func TestDevToolsAutoRefreshesTreeAfterLiveRebuild(t *testing.T) {
+	t.Parallel()
+	clk := newTestClock(t)
+
+	var treeMu sync.RWMutex
+	treeNodes := []ui.DevNodeInfo{
+		{ID: 1, Kind: "Col", TestID: "root", Bounds: geom.RectF{X: 0, Y: 0, W: 640, H: 480}, Visible: true},
+		{ID: 2, Parent: 1, Kind: "Text", Label: "OldTitle", Bounds: geom.RectF{X: 20, Y: 20, W: 120, H: 24}, Visible: true},
+	}
+	upSrv := startMockUpstreamServer(t, probe.NewRecorder(false), map[string]ctl.RawCommandHandler{
+		"tree": func(_ []string, _ string) (any, error) {
+			treeMu.RLock()
+			defer treeMu.RUnlock()
+			return append([]ui.DevNodeInfo(nil), treeNodes...), nil
+		},
+	})
+	defer upSrv.Close()
+
+	h, _, _ := newTestHostWithWindow(t, Config{
+		CtlAddr:         "127.0.0.1:0",
+		UpstreamCtlAddr: upSrv.Addr(),
+		AppName:         "DevToolsAutoRefresh",
+		AlwaysShowPill:  true,
+		NowFn:           clk.Now,
+	}, proto.CreateWindow{Title: "Sync", Width: 640, Height: 480})
+
+	st := h.Store()
+	if err := h.OpenDevTools(); err != nil {
+		t.Fatalf("OpenDevTools: %v", err)
+	}
+
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		_, byID, _ := st.SnapshotNodes()
+		if _, hasOld := byID[2]; hasOld {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	_, byID, _ := st.SnapshotNodes()
+	if _, hasOld := byID[2]; !hasOld {
+		t.Fatal("timed out waiting for initial DevTools Elements tree load (node 2)")
+	}
+	h.onMainSync(func() {
+		st.SelectNode(2)
+	})
+	if st.SelectedNodeID.Peek() != 2 {
+		t.Fatalf("SelectedNodeID = %d, want 2", st.SelectedNodeID.Peek())
+	}
+
+	// Simulate Process B rebuilding with a new node tree (node 2 replaced by node 9)
+	// and delivering its first post-reload frame.
+	treeMu.Lock()
+	treeNodes = []ui.DevNodeInfo{
+		{ID: 1, Kind: "Col", TestID: "root", Bounds: geom.RectF{X: 0, Y: 0, W: 640, H: 480}, Visible: true},
+		{ID: 9, Parent: 1, Kind: "Text", Label: "NewTitle", Bounds: geom.RectF{X: 20, Y: 20, W: 140, H: 24}, Visible: true},
+	}
+	treeMu.Unlock()
+
+	sess, cConn := attachMockClientPipe(t, h)
+	ackCh := make(chan uint64, 4)
+	go func() {
+		fr := proto.NewFrameReader(cConn)
+		for {
+			kind, raw, err := fr.ReadFrame()
+			if err != nil {
+				return
+			}
+			if kind == proto.MsgFrameAck {
+				if ack, err := proto.DecodeFrameAck(raw); err == nil {
+					ackCh <- ack.FrameSeq
+				}
+			}
+		}
+	}()
+
+	var sw gpu.StreamWriter
+	sc := scene.NewScene(nil)
+	sc.Layers().Set(0, scene.LayerDesc{Transform: scene.IdentityTransform(), Opacity: 1, Flags: scene.LayerVisible})
+	sc.AllocChunk(0, 1, []scene.Primitive{
+		scene.InlineRectPrimitive(0, 10, 10, 40, 40, [4]float32{}, 0, scene.PackRGBA8(40, 180, 90, 255)),
+	})
+	plan := sc.Compile(image.Rect(0, 0, 640, 480), 1, 0)
+	pkt, err := sw.EncodeFrame(nil, plan, gpu.Resources{}, true)
+	if err != nil {
+		t.Fatalf("EncodeFrame: %v", err)
+	}
+
+	h.SetBuilding("rebuild")
+	h.onMainSync(func() {
+		h.needReset = true
+	})
+	h.handleFrameReady(sess, proto.EncodeFrameReady(proto.FrameReady{
+		WinID:    1,
+		FrameSeq: 1,
+		Slot:     -1,
+		ByteLen:  uint32(len(pkt)),
+		Full:     true,
+		Payload:  pkt,
+	}))
+	select {
+	case seq := <-ackCh:
+		if seq != 1 {
+			t.Fatalf("ack seq = %d, want 1", seq)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for post-rebuild FrameAck")
+	}
+
+	deadline = time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		_, byID, _ := st.SnapshotNodes()
+		if n9, hasNew := byID[9]; hasNew && n9.Label == "NewTitle" && st.SelectedNodeID.Peek() == 0 {
+			return
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	_, byID, _ = st.SnapshotNodes()
+	_, hasNew := byID[9]
+	_, stillOld := byID[2]
+	t.Fatalf("DevTools Elements tree did not auto-refresh after rebuild (hasNew=%v stillOld=%v selected=%d)",
+		hasNew, stillOld, st.SelectedNodeID.Peek())
+}

@@ -227,6 +227,20 @@ func (s *Store) refreshTreeData(includeOverrides bool) error {
 	s.LastError = ""
 	s.LastSync = time.Now()
 	s.mu.Unlock()
+	if s.SelectedNodeID != nil {
+		if sel := s.SelectedNodeID.Peek(); sel != 0 {
+			if _, ok := byID[sel]; !ok {
+				s.SelectedNodeID.Set(0)
+			}
+		}
+	}
+	if s.HoveredNodeID != nil {
+		if hov := s.HoveredNodeID.Peek(); hov != 0 {
+			if _, ok := byID[hov]; !ok {
+				s.HoveredNodeID.Set(0)
+			}
+		}
+	}
 	if hasAnyCallsite && s.CallsitesEnabled != nil && !s.CallsitesEnabled.Peek() {
 		s.CallsitesEnabled.Set(true)
 	}

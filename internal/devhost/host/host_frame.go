@@ -136,8 +136,15 @@ func (h *Host) handleFrameReady(sess *clientSession, payload []byte) {
 				})
 			}
 		}
-		if h.hasPendingReload.Swap(false) || h.overlay.Mode() == OverlayError {
+		reloadSynced := h.hasPendingReload.Swap(false)
+		if reloadSynced || h.overlay.Mode() == OverlayError {
 			h.overlay.SetSynced(time.Duration(h.pendingSyncDur.Swap(0)))
+		}
+		if wasReset && h.bridge != nil {
+			h.bridge.resetUpstreamConn()
+		}
+		if (wasReset || reloadSynced) && h.mount != nil && h.mount.isOpen() {
+			h.mount.scheduleRefresh(devtools.RefreshMaskTab | devtools.RefreshMaskTree)
 		}
 		if h.xray != nil && h.xray.armed.Load() {
 			h.xray.maybeCaptureOnMain(&h.appPlan, h.nowFn().UnixNano())

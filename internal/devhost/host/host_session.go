@@ -158,6 +158,9 @@ func (h *Host) SetSynced(dur time.Duration) {
 	}
 	h.overlay.SetSynced(dur)
 	h.requestOverlayFrame(driver.FrameImmediate)
+	if h.mount != nil && h.mount.isOpen() {
+		h.mount.scheduleRefresh(devtools.RefreshMaskTab | devtools.RefreshMaskTree)
+	}
 }
 
 // SetError displays a Vite-like compile/crash error card over the live window.
