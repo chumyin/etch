@@ -65,7 +65,7 @@ func (in *nodeInteract) hasBubbleHandlerFor(kind input.SurfaceEventKind) bool {
 	case input.PointerMove:
 		return in.input.OnPointerMove != nil
 	case input.PointerDown:
-		return in.input.OnPointerDown != nil
+		return in.input.OnPointerDown != nil || in.onPointerDown != nil
 	case input.PointerUp, input.AccessAction:
 		return in.input.OnPointerUp != nil || in.onClick != nil || in.hasSpanClick || in.input.OnClick != nil
 	case input.PointerCancel:
@@ -167,7 +167,7 @@ func (v *View) tryWindowDragOnPointerDown(target NodeID, clicks int) bool {
 				return true
 			}
 			if in.onClick != nil || in.hasSpanClick || in.input.OnClick != nil ||
-				in.input.OnPointerDown != nil || in.input.OnPointerUp != nil ||
+				in.input.OnPointerDown != nil || in.onPointerDown != nil || in.input.OnPointerUp != nil ||
 				in.hasDragSource || (in.focusable && !in.focus.Disabled) {
 				return false
 			}
@@ -281,7 +281,7 @@ func (v *View) resolveClickAncestor(downTarget, upHit NodeID, ev input.SurfaceEv
 	for cur := downTarget; cur != 0 && cur != lca; cur = v.nodes[cur].parent {
 		if in := v.nodeInteractIf(cur); in != nil {
 			if in.onClick != nil || in.hasSpanClick || in.input.OnClick != nil ||
-				in.input.OnPointerDown != nil || in.input.OnPointerUp != nil ||
+				in.input.OnPointerDown != nil || in.onPointerDown != nil || in.input.OnPointerUp != nil ||
 				in.input.OnPointerMove != nil || in.hasDragSource {
 				return 0
 			}
@@ -370,6 +370,9 @@ func (v *View) onEvent(s *engine.Surface, ev input.SurfaceEvent) input.EventOutc
 			handled, prevented = v.dispatchInputPath(target, ev, func(in *nodeInteract, ie *InputEvent) {
 				if in.input.OnPointerDown != nil {
 					in.input.OnPointerDown(ie)
+				}
+				if !ie.stopProp && in.onPointerDown != nil {
+					in.onPointerDown(ie)
 				}
 			})
 		}

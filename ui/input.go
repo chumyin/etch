@@ -142,6 +142,7 @@ type nodeInteract struct {
 	accessIdx        uint32
 	onHover          func(bool)
 	onClick          func(*InputEvent)
+	onPointerDown    func(*InputEvent)
 	onKeyDown        func(*InputEvent)
 	cursor           sysinput.Cursor
 	hasCursor        bool
@@ -444,10 +445,10 @@ func (in *nodeInteract) wantsPointerHandler() bool {
 		return true
 	}
 	inp := &in.input
-	return inp.OnCapture != nil || inp.OnPointerDown != nil || inp.OnPointerMove != nil ||
-		inp.OnPointerUp != nil || inp.OnPointerCancel != nil || inp.OnClick != nil ||
-		inp.OnPointerHover != nil || inp.OnLayoutHover != nil || inp.OnScroll != nil ||
-		inp.OnPointerLookUp != nil
+	return inp.OnCapture != nil || inp.OnPointerDown != nil || in.onPointerDown != nil ||
+		inp.OnPointerMove != nil || inp.OnPointerUp != nil || inp.OnPointerCancel != nil ||
+		inp.OnClick != nil || inp.OnPointerHover != nil || inp.OnLayoutHover != nil ||
+		inp.OnScroll != nil || inp.OnPointerLookUp != nil
 }
 
 func (in *nodeInteract) wantsHitRegion() bool {
@@ -539,6 +540,26 @@ func (v *View) addNodeOnHover(id NodeID, fn func(bool)) {
 func (v *View) setNodeOnKeyDown(id NodeID, fn func(*InputEvent)) {
 	in := v.allocNodeInteract(id)
 	in.onKeyDown = fn
+}
+
+func (v *View) addNodeOnPointerDown(id NodeID, fn func(*InputEvent)) {
+	if fn == nil {
+		return
+	}
+	in := v.allocNodeInteract(id)
+	if in.onPointerDown == nil {
+		in.onPointerDown = fn
+		in.syncDerivedFlags(v)
+		return
+	}
+	prev := in.onPointerDown
+	in.onPointerDown = func(ev *InputEvent) {
+		prev(ev)
+		if !ev.stopProp {
+			fn(ev)
+		}
+	}
+	in.syncDerivedFlags(v)
 }
 
 func (v *View) addNodeOnKeyDown(id NodeID, fn func(*InputEvent)) {

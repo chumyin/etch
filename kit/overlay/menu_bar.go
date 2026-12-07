@@ -100,27 +100,25 @@ func ContextMenu(
 					}
 					return false
 				},
+			})
+		if renderTarget != nil {
+			renderTarget(c, targetH)
+		}
+		targetH.
+			AddOnPointerDown(func(ev *ui.InputEvent) {
+				secondary := ev.Button == input.ButtonSecondary || (ctrlClick && ev.Button == input.ButtonPrimary && ev.Mods&input.ModCtrl != 0)
+				if secondary {
+					openAt(ev.WindowX, ev.WindowY, false)
+					ev.PreventDefault()
+					ev.StopPropagation()
+				}
 			}).
-			Input(ui.Input{
-				OnPointerDown: func(ev *ui.InputEvent) {
-					secondary := ev.Button == input.ButtonSecondary || (ctrlClick && ev.Button == input.ButtonPrimary && ev.Mods&input.ModCtrl != 0)
-					if secondary {
-						openAt(ev.WindowX, ev.WindowY, false)
-						ev.PreventDefault()
-						ev.StopPropagation()
-					}
-				},
-			}).
-			OnKeyDown(func(ev *ui.InputEvent) {
+			AddOnKeyDown(func(ev *ui.InputEvent) {
 				if ev.Key == input.KeyContextMenu || (ev.Key == input.KeyF10 && ev.Mods&input.ModShift != 0) {
 					openAt(float32(slot.targetBounds.X), float32(slot.targetBounds.Y+slot.targetBounds.H), true)
 					ev.StopPropagation()
 				}
 			})
-
-		if renderTarget != nil {
-			renderTarget(c, targetH)
-		}
 
 		anchor := ui.AnchorOpts{
 			Side:        ui.AnchorBottom,

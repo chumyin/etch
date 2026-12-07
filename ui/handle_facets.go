@@ -218,6 +218,18 @@ func (h Handle) AddOnClick(fn func(*InputEvent)) Handle {
 	return h
 }
 
+// AddOnPointerDown appends a pointer-down handler after any existing Input.OnPointerDown
+// or AddOnPointerDown handlers on this node without clobbering them.
+func (h Handle) AddOnPointerDown(fn func(*InputEvent)) Handle {
+	if h.id != 0 && fn != nil {
+		h.c.v.addNodeOnPointerDown(h.id, fn)
+		if h.c.hasEnvDisabled() && h.c.effectiveEnvDisabled(true) {
+			h.c.v.setNodeDisabled(h.id, true)
+		}
+	}
+	return h
+}
+
 // OnHover registers a pointer enter/leave callback (distinct from OnLayoutHover scroll shifts).
 func (h Handle) OnHover(fn func(entered bool)) Handle {
 	if h.id != 0 {

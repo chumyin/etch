@@ -613,3 +613,40 @@ func TestContextMenuNonFocusableAndItemID(t *testing.T) {
 		t.Fatal("expected menu item with TestID action-one")
 	}
 }
+
+func TestContextMenuPreservedWhenTargetSetsInput(t *testing.T) {
+	t.Parallel()
+	targetDowns := 0
+	items := []overlay.MenuItem{
+		{ID: "preserved-item", Label: "Preserved Item"},
+	}
+	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+		ui.Col(c.KeyStr("root")).Size(ui.Fill, ui.Fill).Body(func() {
+			overlay.ContextMenu(c, items, func(c *ui.Ctx, h ui.Handle) {
+				h.Size(ui.Px(160), ui.Px(80)).
+					Input(ui.Input{
+						OnPointerDown: func(ev *ui.InputEvent) {
+							targetDowns++
+						},
+					}).
+					Body(func() { ui.Text(c, "Target", text.Style{Size: 13}) })
+			}, func(c *ui.Ctx, h ui.Handle, it overlay.MenuItem, st overlay.MenuRenderItemState) {
+				h.Size(ui.Px(120), ui.Px(24)).Body(func() { ui.Text(c, it.Label, text.Style{Size: 13}) })
+			}, overlay.ContextMenuOpts{Label: "TargetMenu"})
+		})
+	}, uitest.TestViewOptions{Width: 300, Height: 200, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatalf("NewTestView: %v", err)
+	}
+	defer tv.Close()
+	tv.StepFrame(0)
+
+	tv.RightClickAt(40, 40)
+	tv.Settle(30)
+	if targetDowns != 1 {
+		t.Fatalf("targetDowns = %d, want 1", targetDowns)
+	}
+	if _, ok := tv.FindByTestID("preserved-item"); !ok {
+		t.Fatal("expected ContextMenu item to open even though renderTarget called h.Input")
+	}
+}
