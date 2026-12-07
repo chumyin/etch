@@ -198,6 +198,7 @@ type View struct {
 	sharedMap             map[uint64]uint32
 	sharedPending         []uint64
 	frameSeq              uint64
+	baseTime              time.Time
 	frameNow              time.Duration
 	frameReqMu            sync.Mutex
 	inFramePass           bool
@@ -548,6 +549,7 @@ func newViewCore(rt *engine.Runtime, root func(*Ctx), opts ViewOptions) *View {
 		rt:                 rt,
 		rootFn:             root,
 		opts:               opts,
+		baseTime:           time.Now(),
 		nodes:              make([]hotNode, 1, 64),
 		scopes:             make([]scopeSlot, 2, 16),
 		coldLayouts:        make([]coldLayout, 1, 16),
@@ -1025,7 +1027,11 @@ func (v *View) FrameNow() time.Time {
 	if v == nil {
 		return time.Time{}
 	}
-	return time.Unix(0, 0).Add(v.frameNow)
+	base := v.baseTime
+	if base.IsZero() {
+		return time.Unix(0, 0).Add(v.frameNow)
+	}
+	return base.Add(v.frameNow)
 }
 
 // Now returns the active frame's deterministic clock timestamp for c.

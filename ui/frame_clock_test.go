@@ -47,6 +47,9 @@ func TestViewFrameNowAndRequestFrame(t *testing.T) {
 	if !buildTimes[len(buildTimes)-1].After(buildTimes[0]) {
 		t.Fatalf("expected FrameNow to advance strictly: first=%v last=%v", buildTimes[0], buildTimes[len(buildTimes)-1])
 	}
+	if buildTimes[0].Year() < 2024 {
+		t.Fatalf("expected FrameNow to reflect creation wall clock (>= 2024), got %v", buildTimes[0])
+	}
 }
 
 func TestViewRequestFrameOutsideFramePass(t *testing.T) {
