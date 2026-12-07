@@ -149,34 +149,34 @@ func TestInputHoverSeparationAndGPUScrollDispatch(t *testing.T) {
 
 	tv, err := NewTestView(func(c *Ctx) {
 		builds++
-		Col(c).Size(Px(200), Px(60)).ScrollState(sc, ScrollOpts{Axes: ScrollVertical}).Body(func() {
+		Col(c).Size(Px(200), Px(60)).Scroll(ScrollOpts{State: sc, Axes: ScrollVertical}).Body(func() {
 			for i := range 6 {
 				idx := i
 				tag := string(rune('A' + i))
 				Key(c, i, func() {
 					Box(c).Size(Px(200), Px(30)).Input(Input{
-					OnPointerHover: func(entered bool, ev *InputEvent) {
-						if ev.HoverSource != HoverPointer {
-							t.Errorf("expected HoverPointer source")
-						}
-						if entered {
-							ptrEvents = append(ptrEvents, "+"+tag)
-						} else {
-							ptrEvents = append(ptrEvents, "-"+tag)
-						}
-					},
-					OnLayoutHover: func(entered bool, ev *InputEvent) {
-						if ev.HoverSource != HoverLayout {
-							t.Errorf("expected HoverLayout source")
-						}
-						if entered {
-							layEvents = append(layEvents, "+"+tag)
-						} else {
-							layEvents = append(layEvents, "-"+tag)
-						}
-						_ = idx
-					},
-				})
+						OnPointerHover: func(entered bool, ev *InputEvent) {
+							if ev.HoverSource != HoverPointer {
+								t.Errorf("expected HoverPointer source")
+							}
+							if entered {
+								ptrEvents = append(ptrEvents, "+"+tag)
+							} else {
+								ptrEvents = append(ptrEvents, "-"+tag)
+							}
+						},
+						OnLayoutHover: func(entered bool, ev *InputEvent) {
+							if ev.HoverSource != HoverLayout {
+								t.Errorf("expected HoverLayout source")
+							}
+							if entered {
+								layEvents = append(layEvents, "+"+tag)
+							} else {
+								layEvents = append(layEvents, "-"+tag)
+							}
+							_ = idx
+						},
+					})
 				})
 			}
 		})
@@ -234,7 +234,7 @@ func TestInputPreEditKeyPriorityAndHideCleanup(t *testing.T) {
 				textLog = append(textLog, ev.Text)
 			},
 		}).Body(func() {
-			btn := Box(c).Size(Px(100), Px(40)).OnClick(func(*InputEvent) {
+			btn := Box(c).Size(Px(100), Px(40)).OnClick(func() {
 				clicks++
 			})
 			if hideBtn.Get(c) {
@@ -303,7 +303,7 @@ func TestStationaryRepeatedClicksSpatialGridAndScrolledScope(t *testing.T) {
 					Bg(bg).
 					HoverBg(Hex(0x335599)).
 					PressBg(Hex(0x112244)).
-					OnClick(func(*InputEvent) {
+					OnClick(func() {
 						topClicks.Set(topClicks.Peek() + 1)
 					})
 			})
@@ -311,7 +311,7 @@ func TestStationaryRepeatedClicksSpatialGridAndScrolledScope(t *testing.T) {
 			Col(c).
 				Size(Px(400), Px(264)).
 				Clip(ClipRect).
-				ScrollState(&scroll, ScrollOpts{Axes: ScrollVertical}).
+				Scroll(ScrollOpts{State: &scroll, Axes: ScrollVertical}).
 				Body(func() {
 					// Register >= 150 interactive regions on one layer so rt/hit spatial grid is active.
 					for i := range 160 {
@@ -329,7 +329,7 @@ func TestStationaryRepeatedClicksSpatialGridAndScrolledScope(t *testing.T) {
 										Focusable().
 										Bg(bg).
 										HoverBg(Hex(0x22c55e)).
-										OnClick(func(*InputEvent) {
+										OnClick(func() {
 											scrolledClicks.Set(scrolledClicks.Peek() + 1)
 										})
 									return
@@ -394,7 +394,7 @@ func TestClickReliabilityMovementChildrenAndDropTarget(t *testing.T) {
 				Size(Px(40), Px(22)).
 				Radius(11).
 				Bg(Hex(0x2563eb)).
-				OnClick(func(*InputEvent) { pillClicks++ })
+				OnClick(func() { pillClicks++ })
 
 			// 2. DragSource button at (10,40)..(110,68)
 			Box(c).
@@ -405,7 +405,7 @@ func TestClickReliabilityMovementChildrenAndDropTarget(t *testing.T) {
 						return DragPayload{Local: "item"}, true
 					},
 				}).
-				OnClick(func(*InputEvent) { dragSrcClicks++ })
+				OnClick(func() { dragSrcClicks++ })
 
 			// 3. DropTarget-only clickable node at (10,76)..(110,104)
 			Box(c).
@@ -414,13 +414,13 @@ func TestClickReliabilityMovementChildrenAndDropTarget(t *testing.T) {
 				DropTarget(DropTarget{
 					OnDrop: func(*DragEvent) bool { return false },
 				}).
-				OnClick(func(*InputEvent) { dropTgtClicks++ })
+				OnClick(func() { dropTgtClicks++ })
 
 			// 4. Non-clickable HoverBg child inside clickable parent button at (10,112)..(170,152)
 			Row(c).
 				Size(Px(160), Px(40)).
 				Bg(Hex(0xe2e8f0)).
-				OnClick(func(*InputEvent) { hoverCardClicks++ }).
+				OnClick(func() { hoverCardClicks++ }).
 				Body(func() {
 					Box(c).Size(Px(60), Px(40)).HoverBg(Hex(0xcbd5e1))
 				})
@@ -429,12 +429,12 @@ func TestClickReliabilityMovementChildrenAndDropTarget(t *testing.T) {
 			Row(c).
 				Size(Px(200), Px(40)).
 				Bg(Hex(0xf1f5f9)).
-				OnClick(func(*InputEvent) { interactiveCardClicks++ }).
+				OnClick(func() { interactiveCardClicks++ }).
 				Body(func() {
 					Box(c).
 						Size(Px(80), Px(40)).
 						Bg(Hex(0x94a3b8)).
-						OnClick(func(*InputEvent) { interactiveChildBtnClicks++ })
+						OnClick(func() { interactiveChildBtnClicks++ })
 					Box(c).
 						Size(Px(60), Px(40)).
 						Bg(Hex(0x475569)).
@@ -633,7 +633,7 @@ func TestHandleDragWindowStartsDragOrZoom(t *testing.T) {
 	btnClicks := 0
 	tv, err := NewTestView(func(c *Ctx) {
 		Row(c).Size(Px(300), Px(40)).DragWindow().Body(func() {
-			Box(c).Size(Px(60), Px(30)).OnClick(func(*InputEvent) {
+			Box(c).Size(Px(60), Px(30)).OnClick(func() {
 				btnClicks++
 			})
 		})

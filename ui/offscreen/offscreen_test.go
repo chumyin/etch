@@ -25,7 +25,7 @@ func TestTextureElementAndSubtreeExportAndUIIn3DRouting(t *testing.T) {
 			ui.Box(c).W(ui.Px(80)).H(ui.Px(40)).Bg(ui.RGBA(40.0/255, 120.0/255, 220.0/255, 1)).
 				Cursor(input.CursorPointer).
 				OnHover(func(h bool) { hovered = h }).
-				OnClick(func(*ui.InputEvent) { clicks++ })
+				OnClick(func() { clicks++ })
 		})
 		// Detached off-viewport subtree export (offscreenOnly=true).
 		ui.Box(c).Float().Pos(500, 400).W(ui.Px(24)).H(ui.Px(24)).Bg(ui.RGBA(230.0/255, 190.0/255, 25.0/255, 1)).ExportTexture(9, true)

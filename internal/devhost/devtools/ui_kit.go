@@ -82,19 +82,19 @@ func DevButton(c *ui.Ctx, label string, variant ButtonVariant, opts DevButtonOpt
 		H(ui.Px(hPx)).
 		Radius(CtrlRadius).
 		Gap(5).
-		Align(ui.AlignCenter, ui.AlignCenter)
+		Center()
 
 	if label == "" && opts.HasIcon {
 		b = b.W(ui.Px(hPx))
 	} else {
-		b = b.Pad(ui.PadTRBL(0, padX, 0, padX))
+		b = b.PadXY(padX, 0)
 	}
 
 	if bg.A > 0 {
 		b = b.Bg(bg)
 	}
 	if borderCol.A > 0 {
-		b = b.Border(ui.Border{Width: 1, Color: borderCol})
+		b = b.Border(ui.Stroke(1, borderCol))
 	}
 	if !opts.Disabled {
 		var hoverSt, pressSt ui.Style
@@ -104,7 +104,7 @@ func DevButton(c *ui.Ctx, label string, variant ButtonVariant, opts DevButtonOpt
 			hasHover = true
 		}
 		if hoverBorder.A > 0 {
-			hoverSt = hoverSt.Border(ui.Border{Width: 1, Color: hoverBorder})
+			hoverSt = hoverSt.Border(ui.Stroke(1, hoverBorder))
 			hasHover = true
 		}
 		if pressBg.A > 0 {
@@ -112,7 +112,7 @@ func DevButton(c *ui.Ctx, label string, variant ButtonVariant, opts DevButtonOpt
 			hasPress = true
 		}
 		if pressBorder.A > 0 {
-			pressSt = pressSt.Border(ui.Border{Width: 1, Color: pressBorder})
+			pressSt = pressSt.Border(ui.Stroke(1, pressBorder))
 			hasPress = true
 		}
 		if hasHover {
@@ -121,7 +121,7 @@ func DevButton(c *ui.Ctx, label string, variant ButtonVariant, opts DevButtonOpt
 		if hasPress {
 			b = b.Press(pressSt)
 		}
-		b = b.FocusBorder(ui.Border{Width: 1, Color: ColIce.WithAlpha(0.85)}).LookTransition()
+		b = b.FocusBorder(ui.Stroke(1, ColIce.WithAlpha(0.85))).LookTransition()
 	}
 
 	if opts.StopProp {
@@ -130,10 +130,11 @@ func DevButton(c *ui.Ctx, label string, variant ButtonVariant, opts DevButtonOpt
 			OnPointerDown: func(ev *ui.InputEvent) {
 				ev.StopPropagation()
 			},
-		}).OnClick(func(ev *ui.InputEvent) {
-			if ev != nil {
-				ev.StopPropagation()
-			}
+			OnClick: func(ev *ui.InputEvent) {
+				if ev != nil {
+					ev.StopPropagation()
+				}
+			},
 		}).OnKeyDown(func(ev *ui.InputEvent) {
 			if ev != nil && (ev.Key == input.KeyEnter || ev.Key == input.KeySpace) {
 				ev.StopPropagation()
@@ -152,12 +153,12 @@ func DevButton(c *ui.Ctx, label string, variant ButtonVariant, opts DevButtonOpt
 				icon.Icon(c, opts.Icon, icon.IconOpts{
 					Size:  iconSz,
 					Color: fg,
-				}).Shrink(0)
+				})
 			})
 		}
 		if label != "" {
 			ui.Key(c, "lbl", func() {
-				ui.Text(c, label, lblStyle).Fg(fg).NoWrap(true)
+				ui.Text(c, label, lblStyle).Fg(fg).NoWrap()
 			})
 		}
 	})
@@ -240,15 +241,15 @@ func DevSegmented[T comparable](
 			H(ui.Px(rootH)).
 			PadAll(2).
 			Gap(2).
-			Radius(CtrlRadius+1).
+			Radius(CtrlRadius + 1).
 			Bg(ColWell).
-			Border(ui.Border{Width: 1, Color: ColHairline}).
-			Align(ui.AlignStart, ui.AlignCenter)
+			Border(ui.Stroke(1, ColHairline)).
+			Cross(ui.AlignCenter)
 
 		parts.Indicator.
 			Bg(ColActive).
 			Radius(CtrlRadius - 1).
-			Border(ui.Border{Width: 1, Color: ColBorder})
+			Border(ui.Stroke(1, ColBorder))
 
 		parts.RenderItems(func(c *ui.Ctx, h ui.Handle, item T, st nav.SegmentedItemState) {
 			fg := ColTextMuted
@@ -260,14 +261,14 @@ func DevSegmented[T comparable](
 			lbl := labelFn(item)
 			ih := h.
 				H(ui.Px(itemH)).
-				Pad(ui.PadTRBL(0, padX, 0, padX)).
+				PadXY(padX, 0).
 				Gap(4).
 				Radius(CtrlRadius - 1).
-				Align(ui.AlignCenter, ui.AlignCenter)
+				Center()
 			if !st.Selected && !st.Disabled {
-				ih = ih.HoverBg(ColHover).PressBg(ColActive).FocusBorder(ui.Border{Width: 1, Color: ColIce.WithAlpha(0.75)}).LookTransition()
+				ih = ih.HoverBg(ColHover).PressBg(ColActive).FocusBorder(ui.Stroke(1, ColIce.WithAlpha(0.75))).LookTransition()
 			} else if !st.Disabled {
-				ih = ih.FocusBorder(ui.Border{Width: 1, Color: ColIce.WithAlpha(0.75)})
+				ih = ih.FocusBorder(ui.Stroke(1, ColIce.WithAlpha(0.75)))
 			}
 			ih.Body(func() {
 				if iconFn != nil {
@@ -276,13 +277,13 @@ func DevSegmented[T comparable](
 							icon.Icon(c, ico, icon.IconOpts{
 								Size:  icoSz,
 								Color: fg,
-							}).Shrink(0)
+							})
 						})
 					}
 				}
 				if lbl != "" {
 					ui.Key(c, "lbl", func() {
-						ui.Text(c, lbl, StyleMonoSmall()).Fg(fg).NoWrap(true)
+						ui.Text(c, lbl, StyleMonoSmall()).Fg(fg).NoWrap()
 					})
 				}
 			})
@@ -327,48 +328,43 @@ func DevSpotlightCard(c *ui.Ctx, title string, titleIcon icon.Def, hasIcon, spot
 				H(ui.Hug).
 				Radius(CardRadius).
 				Bg(ColPlate).
-				Border(ui.Border{Width: borderW, Color: borderCol}).
+				Border(ui.Stroke(borderW, borderCol)).
 				Clip(ui.ClipRounded).
 				Body(func() {
 					ui.Row(c).
 						W(ui.Fill).
 						H(ui.Px(26)).
-						Pad(ui.PadTRBL(0, 10, 0, 10)).
+						PadXY(10, 0).
 						Gap(6).
 						Bg(hdrBg).
 						Align(ui.AlignSpaceBetween, ui.AlignCenter).
 						Body(func() {
 							ui.Row(c).
 								Gap(6).
-								Align(ui.AlignStart, ui.AlignCenter).
+								Cross(ui.AlignCenter).
 								Shrink(1).
-								MinW(ui.Px(0)).
 								Body(func() {
 									if hasIcon {
 										ui.Key(c, "ico", func() {
 											icon.Icon(c, titleIcon, icon.IconOpts{
 												Size:  13,
 												Color: ColIce,
-											}).Shrink(0)
+											})
 										})
 									}
 									ui.Text(c, title, StyleSection()).
-										Fg(titleCol).
-										NoWrap(true).
-										Truncate(ui.TruncateEnd).
-										Shrink(1).
-										MinW(ui.Px(0))
+										Fg(titleCol).Ellipsis().
+										Shrink(1)
 									// Permanent indicator slot: smoothly glows when spotlight is active without reflow.
 									ui.Box(c).
 										Size(ui.Px(6), ui.Px(6)).
 										Radius(3).
 										Bg(ColIce).
-										BindOpacity(spotT).
-										Shrink(0)
+										BindOpacity(spotT)
 								})
 							if rightSlot != nil {
 								ui.Key(c, "right", func() {
-									ui.Row(c).Gap(5).Align(ui.AlignEnd, ui.AlignCenter).Shrink(0).Body(rightSlot)
+									ui.Row(c).Gap(5).Align(ui.AlignEnd, ui.AlignCenter).Body(rightSlot)
 								})
 							}
 						})
@@ -376,7 +372,7 @@ func DevSpotlightCard(c *ui.Ctx, title string, titleIcon icon.Def, hasIcon, spot
 					ui.Col(c).
 						W(ui.Fill).
 						H(ui.Hug).
-						Pad(ui.PadXY(10, 5)).
+						PadXY(10, 5).
 						Gap(4).
 						Body(body)
 				})
@@ -405,9 +401,9 @@ func DevStatusBanner(
 		H(ui.Hug).
 		Radius(10).
 		Bg(bg).
-		Border(ui.Border{Width: 1, Color: borderCol}).
+		Border(ui.Stroke(1, borderCol)).
 		Shadow(ui.Shadow{Blur: 14, OffsetY: 4, Color: ui.RGBA(0, 0, 0, 0.45)}).
-		Pad(ui.PadXY(10, 6)).
+		PadXY(10, 6).
 		Gap(6).
 		Align(ui.AlignSpaceBetween, ui.AlignCenter).
 		Input(ui.Input{Opaque: true})
@@ -419,16 +415,13 @@ func DevStatusBanner(
 		})
 	}
 	return h.Body(func() {
-		ui.Row(c).Gap(6).Align(ui.AlignStart, ui.AlignCenter).Shrink(1).MinW(ui.Px(0)).Body(func() {
-			icon.Icon(c, ico, icon.IconOpts{Size: 12, Color: accent}).Shrink(0)
+		ui.Row(c).Gap(6).Cross(ui.AlignCenter).Shrink(1).Body(func() {
+			icon.Icon(c, ico, icon.IconOpts{Size: 12, Color: accent})
 			ui.Text(c, msg, StyleMonoSmall()).
-				Fg(accent).
-				NoWrap(true).
-				Truncate(ui.TruncateEnd).
-				Shrink(1).
-				MinW(ui.Px(0))
+				Fg(accent).Ellipsis().
+				Shrink(1)
 		})
-		ui.Row(c).Gap(4).Align(ui.AlignEnd, ui.AlignCenter).Shrink(0).Body(func() {
+		ui.Row(c).Gap(4).Align(ui.AlignEnd, ui.AlignCenter).Body(func() {
 			if primaryLabel != "" && onPrimary != nil {
 				ui.Key(c, "act", func() {
 					DevButton(c, primaryLabel, BtnToggle, DevButtonOpts{
@@ -479,13 +472,13 @@ func DevSwitch(c *ui.Ctx, on bool, accent ui.Color, testID, ariaLabel string, on
 		H(ui.Px(16)).
 		Radius(8).
 		Clip(ui.ClipRounded).
-		Hover(ui.Style{}.Border(ui.Border{Width: 1, Color: accent.WithAlpha(0.9)})).
-		Press(ui.Style{}.Bg(ColActive)).
-		FocusBorder(ui.Border{Width: 1, Color: ColIce}).
+		Hover(ui.Style{}.Border(ui.Stroke(1, accent.WithAlpha(0.9)))).
+		PressBg(ColActive).
+		FocusBorder(ui.Stroke(1, ColIce)).
 		LookTransition().
 		Focusable().
 		Cursor(input.CursorPointer).
-		OnClick(func(*ui.InputEvent) {
+		OnClick(func() {
 			if onToggle != nil {
 				onToggle()
 			}
@@ -521,7 +514,7 @@ func DevSwitch(c *ui.Ctx, on bool, accent ui.Color, testID, ariaLabel string, on
 				Fill().
 				Radius(8).
 				Bg(trackBg).
-				Border(ui.Border{Width: 1, Color: trackBorder})
+				Border(ui.Stroke(1, trackBorder))
 			ui.Box(c).
 				Float().
 				Pos(0, 2).
@@ -537,21 +530,21 @@ func DevSettingRow(c *ui.Ctx, title, desc string, rightSlot func()) ui.Handle {
 	return ui.Row(c).
 		W(ui.Fill).
 		H(ui.Hug).
-		Pad(ui.PadXY(2, 4)).
+		PadXY(2, 4).
 		Gap(8).
 		Align(ui.AlignSpaceBetween, ui.AlignCenter).
 		Body(func() {
-			ui.Col(c).W(ui.Flex(1)).H(ui.Hug).Gap(1).MinW(ui.Px(0)).Body(func() {
-				ui.Text(c, title, StyleLabel()).Fg(ColTextStrong).NoWrap(true).Truncate(ui.TruncateEnd)
+			ui.Col(c).W(ui.Flex(1)).H(ui.Hug).Gap(1).Body(func() {
+				ui.Text(c, title, StyleLabel()).Fg(ColTextStrong).Ellipsis()
 				if desc != "" {
 					ui.Key(c, "desc", func() {
-						ui.Text(c, desc, StyleMonoSmall()).Fg(ColTextDim).NoWrap(true).Truncate(ui.TruncateEnd)
+						ui.Text(c, desc, StyleMonoSmall()).Fg(ColTextDim).Ellipsis()
 					})
 				}
 			})
 			if rightSlot != nil {
 				ui.Key(c, "ctrl", func() {
-					ui.Row(c).Gap(4).Align(ui.AlignEnd, ui.AlignCenter).Shrink(0).Body(rightSlot)
+					ui.Row(c).Gap(4).Align(ui.AlignEnd, ui.AlignCenter).Body(rightSlot)
 				})
 			}
 		})
@@ -569,7 +562,6 @@ func DevStatusLight(c *ui.Ctx, label string, active bool, accent ui.Color, testI
 
 	h := ui.Box(c).
 		W(ui.Flex(1)).
-		MinW(ui.Px(0)).
 		H(ui.Px(20))
 	if testID != "" {
 		h = h.Access(ui.Access{
@@ -587,20 +579,17 @@ func DevStatusLight(c *ui.Ctx, label string, active bool, accent ui.Color, testI
 
 		ui.Row(c).
 			Fill().
-			Pad(ui.PadTRBL(0, 6, 0, 6)).
+			PadXY(6, 0).
 			Gap(5).
 			Radius(4).
 			Bg(bg).
-			Border(ui.Border{Width: 1, Color: borderCol}).
-			Align(ui.AlignStart, ui.AlignCenter).
+			Border(ui.Stroke(1, borderCol)).
+			Cross(ui.AlignCenter).
 			Body(func() {
-				ui.Box(c).Size(ui.Px(6), ui.Px(6)).Radius(3).Bg(dotCol).Shrink(0)
+				ui.Box(c).Size(ui.Px(6), ui.Px(6)).Radius(3).Bg(dotCol)
 				ui.Text(c, label, StyleMonoSmall()).
-					Fg(fgCol).
-					NoWrap(true).
-					Truncate(ui.TruncateEnd).
-					Shrink(1).
-					MinW(ui.Px(0))
+					Fg(fgCol).Ellipsis().
+					Shrink(1)
 			})
 	})
 }
@@ -612,16 +601,15 @@ func DevMetricCell(c *ui.Ctx, label, value string, accent ui.Color) ui.Handle {
 	}
 	return ui.Col(c).
 		W(ui.Flex(1)).
-		MinW(ui.Px(0)).
 		H(ui.Hug).
-		Pad(ui.PadXY(7, 3)).
+		PadXY(7, 3).
 		Gap(1).
 		Radius(CtrlRadius).
 		Bg(ColTrackBg).
-		Border(ui.Border{Width: 1, Color: ColHairline}).
+		Border(ui.Stroke(1, ColHairline)).
 		Body(func() {
-			ui.Text(c, label, StyleSection()).W(ui.Fill).MinW(ui.Px(0)).Fg(ColTextDim).NoWrap(true).Truncate(ui.TruncateEnd)
-			ui.Text(c, value, StyleMetricValue()).W(ui.Fill).MinW(ui.Px(0)).Fg(accent).NoWrap(true).Truncate(ui.TruncateEnd)
+			ui.Text(c, label, StyleSection()).W(ui.Fill).Fg(ColTextDim).Ellipsis()
+			ui.Text(c, value, StyleMetricValue()).W(ui.Fill).Fg(accent).Ellipsis()
 		})
 }
 
@@ -636,8 +624,8 @@ func DevKVRow(c *ui.Ctx, label, value string, valCol ui.Color) ui.Handle {
 		Gap(8).
 		Align(ui.AlignSpaceBetween, ui.AlignCenter).
 		Body(func() {
-			ui.Text(c, label, StyleMonoSmall()).Fg(ColTextMuted).NoWrap(true).Shrink(0)
-			ui.Text(c, value, StyleMonoSmall()).Fg(valCol).NoWrap(true).Truncate(ui.TruncateEnd).Shrink(1).MinW(ui.Px(0))
+			ui.Text(c, label, StyleMonoSmall()).Fg(ColTextMuted).NoWrap()
+			ui.Text(c, value, StyleMonoSmall()).Fg(valCol).Ellipsis().Shrink(1)
 		})
 }
 
@@ -648,14 +636,14 @@ func DevMetricTile(c *ui.Ctx, label, value string, accent ui.Color) ui.Handle {
 	}
 	return ui.Col(c).
 		H(ui.Hug).
-		Pad(ui.PadXY(9, 6)).
+		PadXY(9, 6).
 		Gap(2).
 		Radius(CtrlRadius).
 		Bg(ColTrackBg).
-		Border(ui.Border{Width: 1, Color: ColHairline}).
+		Border(ui.Stroke(1, ColHairline)).
 		Body(func() {
-			ui.Text(c, label, StyleSection()).Fg(ColTextDim).NoWrap(true)
-			ui.Text(c, value, StyleMetricValue()).Fg(accent).NoWrap(true)
+			ui.Text(c, label, StyleSection()).Fg(ColTextDim).NoWrap()
+			ui.Text(c, value, StyleMetricValue()).Fg(accent).NoWrap()
 		})
 }
 
@@ -666,24 +654,24 @@ func DevBadge(c *ui.Ctx, label string, fg, bg, borderCol ui.Color) ui.Handle {
 	}
 	h := ui.Box(c).
 		H(ui.Px(18)).
-		Pad(ui.PadTRBL(0, 6, 0, 6)).
+		PadXY(6, 0).
 		Radius(4).
-		Border(ui.Border{Width: 1, Color: borderCol}).
-		Align(ui.AlignCenter, ui.AlignCenter)
+		Border(ui.Stroke(1, borderCol)).
+		Center()
 	if bg.A > 0 {
 		h = h.Bg(bg)
 	}
 	return h.Body(func() {
-		ui.Text(c, label, StyleMonoSmall()).Fg(fg).NoWrap(true)
+		ui.Text(c, label, StyleMonoSmall()).Fg(fg).NoWrap()
 	})
 }
 
 // ToolbarGroup arranges cohesive actions tightly while allowing toolbars to breathe between groups.
 func ToolbarGroup(c *ui.Ctx, body func()) ui.Handle {
-	return ui.Row(c).H(ui.Hug).Gap(4).Align(ui.AlignStart, ui.AlignCenter).Body(body)
+	return ui.Row(c).H(ui.Hug).Gap(4).Cross(ui.AlignCenter).Body(body)
 }
 
 // ToolbarDivider draws a crisp 1px vertical hairline separator between toolbar groups.
 func ToolbarDivider(c *ui.Ctx) ui.Handle {
-	return ui.Box(c).W(ui.Px(1)).H(ui.Px(16)).Bg(ColHairline).Shrink(0)
+	return ui.Box(c).W(ui.Px(1)).H(ui.Px(16)).Bg(ColHairline)
 }

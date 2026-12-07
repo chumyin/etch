@@ -438,7 +438,7 @@ func (v *View) onEvent(s *engine.Surface, ev input.SurfaceEvent) input.EventOutc
 					v.dispatchRichTextSpanClick(in.node, ie)
 				}
 				if !ie.stopProp && in.onClick != nil {
-					in.onClick(ie)
+					in.onClick()
 				}
 				if !ie.stopProp && in.input.OnClick != nil {
 					in.input.OnClick(ie)

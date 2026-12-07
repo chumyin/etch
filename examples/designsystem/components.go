@@ -1,13 +1,11 @@
 package designsystem
 
 import (
-	"github.com/ekesti/etch/gfx/text"
 	"github.com/ekesti/etch/kit/collection"
 	"github.com/ekesti/etch/kit/control"
 	"github.com/ekesti/etch/kit/edit"
 	"github.com/ekesti/etch/kit/nav"
 	"github.com/ekesti/etch/kit/overlay"
-	"github.com/ekesti/etch/rt/motion"
 	"github.com/ekesti/etch/ui"
 )
 
@@ -29,16 +27,16 @@ func Button(c *ui.Ctx, label string, primary bool, onClick func(), opts ...contr
 	}
 	return control.Button(c, onClick, o).
 		H(ui.Px(32)).
-		Pad(ui.PadXY(12, 0)).
+		PadXY(12, 0).
 		Radius(tok.Radius).
 		Bg(bg).
 		HoverBg(tok.HoverBg).
 		PressBg(tok.PressBg).
-		FocusBorder(ui.Border{Width: 1.5, Color: tok.Accent}).
+		FocusBorder(ui.Stroke(1.5, tok.Accent)).
 		LookTransition().
-		Align(ui.AlignCenter, ui.AlignCenter).
+		Center().
 		Body(func() {
-			ui.Text(c, label, text.Style{Size: 13, Weight: 600}).Fg(fg).NoWrap(true)
+			ui.Text(c, label, ui.TextStyle{Size: 13, Weight: 600}).Fg(fg).NoWrap()
 		})
 }
 
@@ -54,17 +52,16 @@ func Switch(c *ui.Ctx, label string, checked *ui.State[bool], testID string, onC
 		if on {
 			trackBg = tok.Accent
 		}
-		h.Gap(8).Align(ui.AlignStart, ui.AlignCenter).Body(func() {
-			ui.Box(c).Size(ui.Px(34), ui.Px(20)).Radius(10).Bg(trackBg).Pad(ui.PadAll(2)).Body(func() {
-				thumbX := ui.Spring(c, func() float32 {
-					if on {
-						return 14
-					}
-					return 0
-				}(), motion.SpringSnappy)
+		h.Gap(8).Cross(ui.AlignCenter).Body(func() {
+			ui.Box(c).Size(ui.Px(34), ui.Px(20)).Radius(10).Bg(trackBg).PadAll(2).Body(func() {
+				thumbTarget := float32(0)
+				if on {
+					thumbTarget = 14
+				}
+				thumbX := ui.Spring(c, thumbTarget, ui.SpringSnappy)
 				ui.Box(c).Size(ui.Px(16), ui.Px(16)).Radius(8).Bg(ui.Hex(0xFFFFFF)).BindTranslateX(thumbX)
 			})
-			ui.Text(c, label, text.Style{Size: 13}).Fg(tok.Text).NoWrap(true)
+			ui.Text(c, label, ui.TextStyle{Size: 13}).NoWrap()
 		})
 	}, control.SwitchOpts{
 		Label:    label,
@@ -79,7 +76,7 @@ func TextField(c *ui.Ctx, label, desc, errMsg string, val *ui.State[string], tes
 	return control.FormField(c, func(c *ui.Ctx, p control.FormFieldParts) {
 		p.Root.Gap(4)
 		p.Label.Body(func() {
-			ui.Text(c, label, text.Style{Size: 12, Weight: 600}).Fg(tok.Text)
+			ui.Text(c, label, ui.TextStyle{Size: 12, Weight: 600})
 		})
 		borderCol := tok.Border
 		if p.Invalid {
@@ -89,16 +86,16 @@ func TextField(c *ui.Ctx, label, desc, errMsg string, val *ui.State[string], tes
 			Label:       label,
 			Placeholder: label,
 			TestID:      testID + "-input",
-			Style:       text.Style{Size: 13},
-		})).H(ui.Px(32)).Pad(ui.PadXY(10, 6)).Radius(tok.Radius).Bg(tok.Card).Border(ui.Border{Width: 1, Color: borderCol})
+			Style:       ui.TextStyle{Size: 13},
+		})).H(ui.Px(32)).PadXY(10, 6).Radius(tok.Radius).Bg(tok.Card).Border(ui.Stroke(1, borderCol))
 		if p.Description.Key() != 0 {
 			p.Description.TestID(testID + "-desc").Body(func() {
-				ui.Text(c, desc, text.Style{Size: 11}).Fg(tok.Muted)
+				ui.Text(c, desc, ui.TextStyle{Size: 11}).Fg(tok.Muted)
 			})
 		}
 		if p.Error.Key() != 0 {
 			p.Error.TestID(testID + "-err").Body(func() {
-				ui.Text(c, errMsg, text.Style{Size: 11}).Fg(tok.Danger)
+				ui.Text(c, errMsg, ui.TextStyle{Size: 11}).Fg(tok.Danger)
 			})
 		}
 	}, control.FormFieldOpts{
@@ -122,8 +119,8 @@ func SegmentedBar[T comparable](c *ui.Ctx, active *ui.State[T], items []T, label
 			if st.Selected {
 				fg = tok.Text
 			}
-			h.Pad(ui.PadXY(10, 4)).Body(func() {
-				ui.Text(c, labelFn(item), text.Style{Size: 12, Weight: 600}).Fg(fg).NoWrap(true)
+			h.PadXY(10, 4).Body(func() {
+				ui.Text(c, labelFn(item), ui.TextStyle{Size: 12, Weight: 600}).Fg(fg).NoWrap()
 			})
 		})
 	}, nav.SegmentedOpts[T]{
@@ -134,7 +131,7 @@ func SegmentedBar[T comparable](c *ui.Ctx, active *ui.State[T], items []T, label
 			}
 			return testPrefix + "-" + labelFn(item)
 		},
-		Spring: motion.SpringSnappy,
+		Spring: ui.SpringSnappy,
 	})
 }
 
@@ -147,8 +144,8 @@ func CommandPalette(c *ui.Ctx, items []string, val, query *ui.State[string], onP
 			if st.Highlighted {
 				bg = tok.AccentDim
 			}
-			h.TestID(testID+"-opt-"+item).H(ui.Px(28)).Pad(ui.PadXY(10, 4)).Radius(4).Bg(bg).Body(func() {
-				ui.Text(c, item, text.Style{Size: 12}).Fg(tok.Text).NoWrap(true)
+			h.TestID(testID+"-opt-"+item).H(ui.Px(28)).PadXY(10, 4).Radius(4).Bg(bg).Body(func() {
+				ui.Text(c, item, ui.TextStyle{Size: 12}).NoWrap()
 			})
 		},
 		collection.ComboboxOpts[string]{
@@ -156,9 +153,9 @@ func CommandPalette(c *ui.Ctx, items []string, val, query *ui.State[string], onP
 			Placeholder: "Type a command...",
 			Label:       "Command Palette",
 			TestID:      testID,
-			Style:       text.Style{Size: 13},
+			Style:       ui.TextStyle{Size: 13},
 			RenderContainer: func(c *ui.Ctx, h ui.Handle, _ ui.PresenceState) {
-				h.Gap(2).Pad(ui.PadAll(6)).Bg(tok.Card).Border(ui.Border{Width: 1, Color: tok.Border}).Radius(tok.Radius)
+				h.Gap(2).PadAll(6).Bg(tok.Card).Border(ui.Stroke(1, tok.Border)).Radius(tok.Radius)
 			},
 			OnChange: func(v string, ok bool) {
 				if ok && onPick != nil {
@@ -166,7 +163,7 @@ func CommandPalette(c *ui.Ctx, items []string, val, query *ui.State[string], onP
 				}
 			},
 		},
-	).Bg(tok.Card).Border(ui.Border{Width: 1, Color: tok.Border}).Radius(tok.Radius).PadAll(6).Gap(6)
+	).Bg(tok.Card).Border(ui.Stroke(1, tok.Border)).Radius(tok.Radius).PadAll(6).Gap(6)
 }
 
 // ToastHost mounts a styled modal-exempt overlay.Toaster for app notifications.
@@ -184,14 +181,12 @@ func ToastHost(c *ui.Ctx, store *overlay.ToastStore) {
 				Gap(8).
 				Radius(tok.Radius).
 				Bg(tok.Card).
-				Border(ui.Border{Width: 1, Color: accent}).
+				Border(ui.Stroke(1, accent)).
 				BindOpacity(st.Progress).
 				Body(func() {
-					ui.Text(c, item.Spec.Title, text.Style{Size: 13, Weight: 600}).Fg(tok.Text)
-					ui.Row(c).TestID("ds-toast-dismiss").Focusable().OnClick(func(*ui.InputEvent) {
-						dismiss()
-					}).Body(func() {
-						ui.Text(c, "Dismiss", text.Style{Size: 11}).Fg(tok.Muted)
+					ui.Text(c, item.Spec.Title, ui.TextStyle{Size: 13, Weight: 600})
+					ui.Row(c).TestID("ds-toast-dismiss").Focusable().OnClick(dismiss).Body(func() {
+						ui.Text(c, "Dismiss", ui.TextStyle{Size: 11}).Fg(tok.Muted)
 					})
 				})
 		},

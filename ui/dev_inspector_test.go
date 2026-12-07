@@ -58,7 +58,7 @@ func TestDevInspectorEnrichedTelemetryAndPick(t *testing.T) {
 			})
 
 			Col(c).Size(Px(300), Px(120)).Clip(ClipRect).
-				ScrollState(scState, ScrollOpts{Axes: ScrollHorizontal | ScrollVertical}).
+				Scroll(ScrollOpts{State: scState, Axes: ScrollHorizontal | ScrollVertical}).
 				Access(Access{TestID: "scroller"}).Body(func() {
 				Box(c).Size(Px(450), Px(260)).Access(Access{TestID: "scroll-child"})
 			})
@@ -300,7 +300,7 @@ func TestDevTreeSnapshotScrollLayerIDMatchesLiveLayerTransform(t *testing.T) {
 	tv, err := NewTestView(func(c *Ctx) {
 		Col(c).Size(Px(400), Px(300)).Access(Access{TestID: "root-col"}).Body(func() {
 			Col(c).Size(Px(300), Px(140)).Clip(ClipRect).
-				ScrollState(scState, ScrollOpts{Axes: ScrollVertical}).
+				Scroll(ScrollOpts{State: scState, Axes: ScrollVertical}).
 				Access(Access{TestID: "scroller"}).Body(func() {
 				Box(c).Size(Px(280), Px(500)).Access(Access{TestID: "scroll-child"})
 			})

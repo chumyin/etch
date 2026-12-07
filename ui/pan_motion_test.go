@@ -146,7 +146,7 @@ func TestLayoutTransitionOptsSharedPosition(t *testing.T) {
 				Pos(posX.Get(c), 20).
 				Size(Px(sizeW.Get(c)), Px(30)).
 				Bg(RGBA(1, 0, 0, 1)).
-				LayoutTransitionOpts(LayoutTransitionOpts{
+				LayoutTransition(LayoutTransitionOpts{
 					Spring: motion.SpringSnappy.ForDIP(),
 					Mode:   SharedPosition,
 				})

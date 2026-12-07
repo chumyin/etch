@@ -523,7 +523,7 @@ func TestProgressiveBackdropBlurOverScrollDrawsBlurAndBorder(t *testing.T) {
 			tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 				ui.ZStack(c).Size(ui.Fill, ui.Fill).Bg(ui.Hex(0x0a0f1c)).Body(func() {
 					ui.Col(c).Size(ui.Fill, ui.Fill).Clip(ui.ClipRect).
-						ScrollState(scrollSt, ui.ScrollOpts{Axes: ui.ScrollVertical}).
+						Scroll(ui.ScrollOpts{State: scrollSt, Axes: ui.ScrollVertical}).
 						Body(func() {
 							// High-contrast vertical stripes across the top of the scroll view.
 							ui.Row(c).Size(ui.Fill, ui.Px(140)).Body(func() {
@@ -620,7 +620,7 @@ func TestTransformOriginStaticAnimatedAndHitTest(t *testing.T) {
 			// at scale=0.5 it anchors bottom-right at (180,60), occupying (150..180, 40..60).
 			ui.Box(c).Pos(120, 20).Size(ui.Px(60), ui.Px(40)).
 				TransformOrigin(1, 1).BindScale(ui.StateFloat(c, scSt)).
-				OnClick(func(*ui.InputEvent) { hits++ }).
+				OnClick(func() { hits++ }).
 				Bg(ui.Hex(0xff0000))
 		})
 	}, uitest.TestViewOptions{Width: 220, Height: 100, Scale: 1, Backend: "software"})

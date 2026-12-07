@@ -22,7 +22,7 @@ func TestDnDSameFrameMultiTypeNegotiationAndZeroClick(t *testing.T) {
 	tv, err := NewTestView(func(c *Ctx) {
 		Row(c).Size(Px(360), Px(100)).Body(func() {
 			srcRef = UseRef(c)
-			Box(c).Ref(srcRef).Size(Px(80), Px(80)).OnClick(func(*InputEvent) {
+			Box(c).Ref(srcRef).Size(Px(80), Px(80)).OnClick(func() {
 				srcClicks++
 			}).DragSource(DragSource{
 				Threshold: 5,

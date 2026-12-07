@@ -140,7 +140,12 @@ func Text(c *Ctx, s string, styles ...TextStyle) Handle {
 
 // TextState creates a retained text leaf directly bound to st so string updates
 // re-shape only this node's TextBlock without rebuilding parent scopes.
-func TextState(c *Ctx, st *State[string], style TextStyle) Handle {
+// When style is omitted, TextState inherits all fields from cascading EnvTextStyle and EnvFg.
+func TextState(c *Ctx, st *State[string], styles ...TextStyle) Handle {
+	var style TextStyle
+	if len(styles) > 0 {
+		style = styles[0]
+	}
 	h := newHandle(c, nodeText)
 	if h.id == 0 {
 		return h
@@ -238,7 +243,11 @@ func (h Handle) H(hSize Size) Handle {
 func (h Handle) Pad(edge Edge) Handle {
 	if h.id != 0 {
 		v := h.c.v
-		cl := v.allocColdLayout(&v.nodes[h.id])
+		n := &v.nodes[h.id]
+		if edge == (Edge{}) && n.coldLayout == 0 {
+			return h
+		}
+		cl := v.allocColdLayout(n)
 		cl.pad = edge
 		if cl.extraIdx != 0 {
 			v.coldLayoutExtras[cl.extraIdx].flags &^= extraFlagLogicalPad
@@ -285,10 +294,16 @@ func (h Handle) PadAll(dp float32) Handle { return h.Pad(PadAll(dp)) }
 
 func (h Handle) PadXY(x, y float32) Handle { return h.Pad(PadXY(x, y)) }
 
+func (h Handle) PadTRBL(t, r, b, l float32) Handle { return h.Pad(PadTRBL(t, r, b, l)) }
+
 func (h Handle) Gap(dp float32) Handle {
 	if h.id != 0 {
 		v := h.c.v
-		v.allocColdLayout(&v.nodes[h.id]).gap = [2]float32{dp, dp}
+		n := &v.nodes[h.id]
+		if dp == 0 && n.coldLayout == 0 {
+			return h
+		}
+		v.allocColdLayout(n).gap = [2]float32{dp, dp}
 	}
 	return h
 }
@@ -296,7 +311,11 @@ func (h Handle) Gap(dp float32) Handle {
 func (h Handle) RowColGap(rowGap, colGap float32) Handle {
 	if h.id != 0 {
 		v := h.c.v
-		v.allocColdLayout(&v.nodes[h.id]).gap = [2]float32{colGap, rowGap}
+		n := &v.nodes[h.id]
+		if rowGap == 0 && colGap == 0 && n.coldLayout == 0 {
+			return h
+		}
+		v.allocColdLayout(n).gap = [2]float32{colGap, rowGap}
 	}
 	return h
 }
@@ -314,10 +333,37 @@ func (h Handle) Align(main, cross Align) Handle {
 	return h
 }
 
+// Center aligns children to the center along both main and cross axes.
+func (h Handle) Center() Handle {
+	return h.Align(AlignCenter, AlignCenter)
+}
+
+// Cross sets cross-axis alignment while preserving the node's main-axis alignment.
+func (h Handle) Cross(cross Align) Handle {
+	if h.id != 0 {
+		v := h.c.v
+		n := &v.nodes[h.id]
+		n.setAlign(n.mainAlign(), cross)
+		if n.kind == nodeGrid {
+			g := v.allocColdGrid(v.allocColdLayout(n))
+			g.flags |= gridFlagAlignCross
+		}
+	}
+	return h
+}
+
+func isZeroMinSize(s Size) bool {
+	return s.Kind == SizeAuto || (s.Kind == SizeFixed && s.Val <= 0)
+}
+
 func (h Handle) MinSize(w, hSize Size) Handle {
 	if h.id != 0 {
 		v := h.c.v
-		ex := v.allocColdLayoutExtra(v.allocColdLayout(&v.nodes[h.id]))
+		n := &v.nodes[h.id]
+		if isZeroMinSize(w) && isZeroMinSize(hSize) && (n.coldLayout == 0 || v.coldLayouts[n.coldLayout].extraIdx == 0) {
+			return h
+		}
+		ex := v.allocColdLayoutExtra(v.allocColdLayout(n))
 		ex.minW, ex.minH = w, hSize
 	}
 	return h
@@ -326,7 +372,11 @@ func (h Handle) MinSize(w, hSize Size) Handle {
 func (h Handle) MinW(w Size) Handle {
 	if h.id != 0 {
 		v := h.c.v
-		v.allocColdLayoutExtra(v.allocColdLayout(&v.nodes[h.id])).minW = w
+		n := &v.nodes[h.id]
+		if isZeroMinSize(w) && (n.coldLayout == 0 || v.coldLayouts[n.coldLayout].extraIdx == 0) {
+			return h
+		}
+		v.allocColdLayoutExtra(v.allocColdLayout(n)).minW = w
 	}
 	return h
 }
@@ -334,7 +384,11 @@ func (h Handle) MinW(w Size) Handle {
 func (h Handle) MinH(hSize Size) Handle {
 	if h.id != 0 {
 		v := h.c.v
-		v.allocColdLayoutExtra(v.allocColdLayout(&v.nodes[h.id])).minH = hSize
+		n := &v.nodes[h.id]
+		if isZeroMinSize(hSize) && (n.coldLayout == 0 || v.coldLayouts[n.coldLayout].extraIdx == 0) {
+			return h
+		}
+		v.allocColdLayoutExtra(v.allocColdLayout(n)).minH = hSize
 	}
 	return h
 }
@@ -342,7 +396,11 @@ func (h Handle) MinH(hSize Size) Handle {
 func (h Handle) MaxSize(w, hSize Size) Handle {
 	if h.id != 0 {
 		v := h.c.v
-		ex := v.allocColdLayoutExtra(v.allocColdLayout(&v.nodes[h.id]))
+		n := &v.nodes[h.id]
+		if w.Kind == SizeAuto && hSize.Kind == SizeAuto && (n.coldLayout == 0 || v.coldLayouts[n.coldLayout].extraIdx == 0) {
+			return h
+		}
+		ex := v.allocColdLayoutExtra(v.allocColdLayout(n))
 		ex.maxW, ex.maxH = w, hSize
 	}
 	return h
@@ -351,7 +409,11 @@ func (h Handle) MaxSize(w, hSize Size) Handle {
 func (h Handle) MaxW(w Size) Handle {
 	if h.id != 0 {
 		v := h.c.v
-		v.allocColdLayoutExtra(v.allocColdLayout(&v.nodes[h.id])).maxW = w
+		n := &v.nodes[h.id]
+		if w.Kind == SizeAuto && (n.coldLayout == 0 || v.coldLayouts[n.coldLayout].extraIdx == 0) {
+			return h
+		}
+		v.allocColdLayoutExtra(v.allocColdLayout(n)).maxW = w
 	}
 	return h
 }
@@ -359,7 +421,11 @@ func (h Handle) MaxW(w Size) Handle {
 func (h Handle) MaxH(hSize Size) Handle {
 	if h.id != 0 {
 		v := h.c.v
-		v.allocColdLayoutExtra(v.allocColdLayout(&v.nodes[h.id])).maxH = hSize
+		n := &v.nodes[h.id]
+		if hSize.Kind == SizeAuto && (n.coldLayout == 0 || v.coldLayouts[n.coldLayout].extraIdx == 0) {
+			return h
+		}
+		v.allocColdLayoutExtra(v.allocColdLayout(n)).maxH = hSize
 	}
 	return h
 }
@@ -622,15 +688,36 @@ func (h Handle) Truncate(mode TruncateMode) Handle {
 	return h
 }
 
-func (h Handle) NoWrap(on bool) Handle {
+// NoWrap disables line wrapping on a text node.
+func (h Handle) NoWrap() Handle {
 	if h.id != 0 {
 		v := h.c.v
 		nd := &v.nodes[h.id]
 		if nd.kind == nodeText {
 			ct := v.allocColdText(nd)
 			opts := v.textStyleEntry(ct).opts
-			if opts.NoWrap != on {
-				opts.NoWrap = on
+			if !opts.NoWrap {
+				opts.NoWrap = true
+				v.setColdTextOpts(ct, opts)
+				ct.invalidate()
+				v.markNodeDirty(h.id, nodeDirtyLayout|nodeDirtyCommit)
+			}
+		}
+	}
+	return h
+}
+
+// Ellipsis constrains a text node to a single non-wrapping line truncated with an end ellipsis.
+func (h Handle) Ellipsis() Handle {
+	if h.id != 0 {
+		v := h.c.v
+		nd := &v.nodes[h.id]
+		if nd.kind == nodeText {
+			ct := v.allocColdText(nd)
+			opts := v.textStyleEntry(ct).opts
+			if !opts.NoWrap || opts.Truncate != TruncateEnd {
+				opts.NoWrap = true
+				opts.Truncate = TruncateEnd
 				v.setColdTextOpts(ct, opts)
 				ct.invalidate()
 				v.markNodeDirty(h.id, nodeDirtyLayout|nodeDirtyCommit)
@@ -652,25 +739,6 @@ func (h Handle) TextAlign(a TextAlign) Handle {
 				v.setColdTextOpts(ct, opts)
 				ct.invalidate()
 				v.markNodeDirty(h.id, nodeDirtyCommit)
-			}
-		}
-	}
-	return h
-}
-
-// FontFeatures sets OpenType features (comma-separated, e.g. "tnum") on a text node.
-func (h Handle) FontFeatures(features string) Handle {
-	if h.id != 0 {
-		v := h.c.v
-		nd := &v.nodes[h.id]
-		if nd.kind == nodeText {
-			ct := v.allocColdText(nd)
-			style := v.textStyleEntry(ct).style
-			if style.Features != features {
-				style.Features = features
-				v.setColdTextStyle(ct, style)
-				ct.invalidate()
-				v.markNodeDirty(h.id, nodeDirtyLayout|nodeDirtyCommit)
 			}
 		}
 	}
@@ -706,10 +774,6 @@ func (h Handle) Inset(e Edge) Handle {
 	}
 	return h
 }
-
-func (h Handle) InsetAll(dp float32) Handle { return h.Inset(PadAll(dp)) }
-
-func (h Handle) InsetXY(x, y float32) Handle { return h.Inset(PadXY(x, y)) }
 
 func (h Handle) InsetTop(dp float32) Handle {
 	if h.id != 0 {
@@ -828,16 +892,15 @@ func (h Handle) OnLayout(fn func(bounds, visible geom.RectF)) Handle {
 }
 
 // Scroll enables hardware-bound GPU scrolling along the requested axes (defaulting
-// Zero Axes to ScrollVertical) backed by rt/motion tracks and rt/binding.
-func (h Handle) Scroll(opts ScrollOpts) Handle {
-	return h.ScrollState(nil, opts)
-}
-
-// ScrollState enables scrolling with an external *ScrollState controller for imperative
-// ScrollTo/ScrollBy/ApplyScroll and live offset observation.
-func (h Handle) ScrollState(st *ScrollState, opts ScrollOpts) Handle {
+// zero Axes to ScrollVertical) backed by rt/motion tracks and rt/binding.
+// Pass opts.State to attach an external *ScrollState controller.
+func (h Handle) Scroll(opts ...ScrollOpts) Handle {
 	if h.id != 0 {
-		h.c.v.attachScrollFacet(h.id, st, opts)
+		var o ScrollOpts
+		if len(opts) > 0 {
+			o = opts[0]
+		}
+		h.c.v.attachScrollFacet(h.id, o.State, o)
 	}
 	return h
 }

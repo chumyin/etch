@@ -4,175 +4,6 @@ import (
 	"github.com/ekesti/etch/sys/input"
 )
 
-// Apply applies all explicitly set properties in s onto the node.
-func (h Handle) Apply(s Style) Handle {
-	if h.id == 0 || h.c == nil || h.c.v == nil {
-		return h
-	}
-	m := s.mask
-	if m&styleW != 0 {
-		h = h.W(s.w)
-	}
-	if m&styleH != 0 {
-		h = h.H(s.h)
-	}
-	if m&stylePad != 0 {
-		if m&stylePadLogical != 0 {
-			h = h.PadLogical(s.pad)
-		} else {
-			h = h.Pad(s.pad)
-		}
-	}
-	if m&stylePadStart != 0 {
-		h = h.PadStart(s.pad.Left)
-	}
-	if m&stylePadEnd != 0 {
-		h = h.PadEnd(s.pad.Right)
-	}
-	if m&styleGap != 0 {
-		h = h.RowColGap(s.gapY, s.gapX)
-	}
-	if m&styleAlign != 0 {
-		h = h.Align(s.mainAlign, s.crossAlign)
-	}
-	if m&styleMinW != 0 {
-		h = h.MinW(s.minW)
-	}
-	if m&styleMinH != 0 {
-		h = h.MinH(s.minH)
-	}
-	if m&styleMaxW != 0 {
-		h = h.MaxW(s.maxW)
-	}
-	if m&styleMaxH != 0 {
-		h = h.MaxH(s.maxH)
-	}
-	if m&styleAspect != 0 {
-		h = h.Aspect(s.aspect)
-	}
-	if m&styleShrink != 0 {
-		h = h.Shrink(s.shrink)
-	}
-	if m&styleJustify != 0 {
-		h = h.Justify(s.justify)
-	}
-	if m&styleAlignSelf != 0 {
-		h = h.AlignSelf(s.alignSelf)
-	}
-	if m&styleAlignContent != 0 {
-		h = h.AlignContent(s.alignContent)
-	}
-	if m&styleDir != 0 {
-		h = h.Dir(s.dir)
-	}
-	if m&styleBg != 0 {
-		h = h.Bg(s.bg)
-	}
-	if m&styleBgBrush != 0 {
-		h = h.BgBrush(s.bgBrush)
-	}
-	if m&styleFg != 0 {
-		h = h.Fg(s.fg)
-	}
-	if m&styleOpacity != 0 {
-		h = h.Opacity(s.opacity)
-	}
-	if m&styleRadii != 0 {
-		h = h.Corners(s.radii[0], s.radii[1], s.radii[2], s.radii[3])
-	}
-	if m&styleCornerStyle != 0 {
-		h = h.CornerStyle(s.cornerStyle)
-	}
-	if m&styleBorder != 0 {
-		h = h.Border(s.border)
-	}
-	if m&styleShadow != 0 {
-		if len(s.extraShadows) > 0 {
-			h.c.v.setNodeShadows(h.id, s.shadow, true, s.extraShadows)
-		} else {
-			h = h.Shadow(s.shadow)
-		}
-	}
-	if m&styleBlur != 0 {
-		h = h.Blur(s.blur)
-	}
-	if m&styleFilters != 0 {
-		if len(s.extraFilters) > 0 {
-			h.c.v.setNodeFilters(h.id, s.filter, true, s.extraFilters, false)
-		} else {
-			h.c.v.setNodeFilters(h.id, s.filter, s.filter.active(), nil, false)
-		}
-	}
-	if m&styleBackdropFilters != 0 {
-		if len(s.extraBackdropFilters) > 0 {
-			h.c.v.setNodeFilters(h.id, s.backdropFilter, true, s.extraBackdropFilters, true)
-		} else {
-			h.c.v.setNodeFilters(h.id, s.backdropFilter, s.backdropFilter.active(), nil, true)
-		}
-	}
-	if m&styleClip != 0 {
-		h = h.Clip(s.clip)
-	}
-	if m&styleIsolate != 0 {
-		h = h.Isolate(s.blend)
-	}
-	if m&styleOrigin != 0 {
-		h = h.TransformOrigin(s.originX, s.originY)
-	}
-	if m&styleTranslateX != 0 && m&styleTranslateY != 0 {
-		h = h.Translate(s.tx, s.ty)
-	} else {
-		if m&styleTranslateX != 0 {
-			h = h.TranslateX(s.tx)
-		}
-		if m&styleTranslateY != 0 {
-			h = h.TranslateY(s.ty)
-		}
-	}
-	if m&styleScaleX != 0 && m&styleScaleY != 0 {
-		h = h.ScaleXY(s.sx, s.sy)
-	}
-	if m&styleRotate != 0 {
-		h = h.Rotate(s.rot)
-	}
-	if m&styleHitSlop != 0 {
-		h = h.HitSlop(s.hitSlop)
-	}
-	if m&styleOpaque != 0 {
-		h = h.Opaque()
-	}
-	if m&stylePassThrough != 0 {
-		h = h.PassThrough()
-	}
-	if m&styleCursor != 0 {
-		h = h.Cursor(s.cursor)
-	}
-	if m&styleZOrder != 0 {
-		h = h.ZOrder(s.zOrder)
-	}
-	if m&styleGroup != 0 {
-		h = h.Group()
-	}
-	if m&styleInteractive != 0 && s.inter != nil {
-		if s.inter.hasHover {
-			h = h.Hover(s.inter.hover)
-		}
-		if s.inter.hasPress {
-			h = h.Press(s.inter.press)
-		}
-		if s.inter.hasFocus {
-			h = h.Focus(s.inter.focus)
-		}
-		if s.inter.hasDisabled {
-			h = h.DisabledStyle(s.inter.disabled)
-		}
-		if s.inter.hasTransition {
-			h = h.LookTransition(s.inter.lookSpecs...)
-		}
-	}
-	return h
-}
-
 // Input configures pointer, hover, wheel, keyboard, text, and hit-test handlers on the node.
 func (h Handle) Input(inp Input) Handle {
 	if h.id != 0 {
@@ -194,7 +25,8 @@ func (h Handle) Cursor(cur input.Cursor) Handle {
 
 // OnClick registers a click handler (and marks the node opaque to pointer hits).
 // Multiple calls on the same Handle chain in registration order.
-func (h Handle) OnClick(fn func(*InputEvent)) Handle {
+// For modifier keys, click count, or propagation control, use Input{OnClick: ...}.
+func (h Handle) OnClick(fn func()) Handle {
 	if h.id != 0 && fn != nil {
 		h.c.v.addNodeOnClick(h.id, fn)
 		if h.c.hasEnvDisabled() && h.c.effectiveEnvDisabled(true) {
@@ -325,6 +157,9 @@ func (h Handle) Disabled(disabled bool) Handle {
 	if h.id != 0 {
 		if !disabled && h.c.hasEnvDisabled() && h.c.effectiveEnvDisabled(true) {
 			disabled = true
+		}
+		if !disabled && h.c.v.nodeInteractIf(h.id) == nil {
+			return h
 		}
 		h.c.v.setNodeDisabled(h.id, disabled)
 	}
@@ -552,16 +387,8 @@ func (h Handle) Border(b Border) Handle {
 	return h
 }
 
-// Shadow sets a single outer or inset box shadow on the node.
-func (h Handle) Shadow(s Shadow) Handle {
-	if h.id != 0 {
-		h.c.v.setNodeShadows(h.id, s, true, nil)
-	}
-	return h
-}
-
-// Shadows sets one or more stacked outer and/or inset box shadows painted in order.
-func (h Handle) Shadows(shadows ...Shadow) Handle {
+// Shadow sets one or more stacked outer and/or inset box shadows painted in order.
+func (h Handle) Shadow(shadows ...Shadow) Handle {
 	if h.id != 0 {
 		h.c.v.setNodeShadows(h.id, Shadow{}, false, shadows)
 	}
@@ -732,7 +559,11 @@ func (v *View) setNodeFilters(id NodeID, head Filter, hasHead bool, tail []Filte
 func (h Handle) Clip(mode ClipMode) Handle {
 	if h.id != 0 {
 		v := h.c.v
-		v.allocColdLayer(&v.nodes[h.id]).clip = mode
+		n := &v.nodes[h.id]
+		if mode == ClipNone && n.coldLayer == 0 {
+			return h
+		}
+		v.allocColdLayer(n).clip = mode
 	}
 	return h
 }
@@ -754,7 +585,11 @@ func (h Handle) Translate(x, y float32) Handle {
 func (h Handle) BindTranslate(x, y Float) Handle {
 	if h.id != 0 {
 		v := h.c.v
-		cl := v.allocColdLayer(&v.nodes[h.id])
+		n := &v.nodes[h.id]
+		if x.handle == 0 && y.handle == 0 && x.val == 0 && y.val == 0 && n.coldLayer == 0 {
+			return h
+		}
+		cl := v.allocColdLayer(n)
 		cl.tx, cl.ty = x, y
 	}
 	return h
@@ -767,7 +602,11 @@ func (h Handle) TranslateX(x float32) Handle {
 func (h Handle) BindTranslateX(x Float) Handle {
 	if h.id != 0 {
 		v := h.c.v
-		v.allocColdLayer(&v.nodes[h.id]).tx = x
+		n := &v.nodes[h.id]
+		if x.handle == 0 && x.val == 0 && n.coldLayer == 0 {
+			return h
+		}
+		v.allocColdLayer(n).tx = x
 	}
 	return h
 }
@@ -779,7 +618,11 @@ func (h Handle) TranslateY(y float32) Handle {
 func (h Handle) BindTranslateY(y Float) Handle {
 	if h.id != 0 {
 		v := h.c.v
-		v.allocColdLayer(&v.nodes[h.id]).ty = y
+		n := &v.nodes[h.id]
+		if y.handle == 0 && y.val == 0 && n.coldLayer == 0 {
+			return h
+		}
+		v.allocColdLayer(n).ty = y
 	}
 	return h
 }
@@ -799,7 +642,11 @@ func (h Handle) ScaleXY(sx, sy float32) Handle {
 func (h Handle) BindScaleXY(sx, sy Float) Handle {
 	if h.id != 0 {
 		v := h.c.v
-		cl := v.allocColdLayer(&v.nodes[h.id])
+		n := &v.nodes[h.id]
+		if sx.handle == 0 && sy.handle == 0 && sx.val == 1 && sy.val == 1 && n.coldLayer == 0 {
+			return h
+		}
+		cl := v.allocColdLayer(n)
 		cl.sx, cl.sy = sx, sy
 	}
 	return h
@@ -812,7 +659,11 @@ func (h Handle) Rotate(rad float32) Handle {
 func (h Handle) BindRotate(rad Float) Handle {
 	if h.id != 0 {
 		v := h.c.v
-		v.allocColdLayer(&v.nodes[h.id]).rot = rad
+		n := &v.nodes[h.id]
+		if rad.handle == 0 && rad.val == 0 && n.coldLayer == 0 {
+			return h
+		}
+		v.allocColdLayer(n).rot = rad
 	}
 	return h
 }
@@ -845,22 +696,9 @@ func (h Handle) ZOrder(z int32) Handle {
 	return h
 }
 
-// TextInput binds a native UTF-16 geom.TextInputClient (and optional purpose)
-// to this node when focused.
-func (h Handle) TextInput(client input.TextInputClient, purpose ...input.TextInputPurpose) Handle {
-	if h.id != 0 {
-		var p input.TextInputPurpose
-		if len(purpose) > 0 {
-			p = purpose[0]
-		}
-		h.c.v.setNodeTextInput(h.id, TextInputOpts{Client: client, Purpose: p})
-	}
-	return h
-}
-
-// TextInputOpts configures UTF-16 IME behavior (Purpose, NoInputMethod, CaretInWindow)
-// for a focusable node.
-func (h Handle) TextInputOpts(opts TextInputOpts) Handle {
+// TextInput configures native UTF-16 IME behavior (Client, Purpose, NoInputMethod, CaretInWindow)
+// on this focusable node.
+func (h Handle) TextInput(opts TextInputOpts) Handle {
 	if h.id != 0 {
 		h.c.v.setNodeTextInput(h.id, opts)
 	}

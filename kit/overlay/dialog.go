@@ -151,7 +151,7 @@ func renderDialog(
 				},
 			}).
 				Inset(ui.PadAll(0)).
-				Align(ui.AlignCenter, ui.AlignCenter).
+				Center().
 				OnKeyDown(func(ev *ui.InputEvent) {
 					if dismissEscape && ev.Key == input.KeyEscape {
 						dismissWith(focus.DismissEscape)

@@ -458,7 +458,7 @@ func (v *View) textParamsForRTL(ct *coldText, maxW float32, rtl bool) text.Param
 		}
 	}
 	maxLines := se.opts.MaxLines
-	if maxLines <= 0 && se.opts.NoWrap && se.opts.Truncate != TruncateNone {
+	if maxLines <= 0 && se.opts.Truncate != TruncateNone {
 		maxLines = 1
 	}
 	if se.opts.NoWrap && se.opts.Truncate == TruncateNone &&

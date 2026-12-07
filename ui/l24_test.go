@@ -145,42 +145,42 @@ func TestAnchorLifecycleClipScrollHideAndDetach(t *testing.T) {
 
 	buildFn := func(c *Ctx) {
 		Col(c).Size(Px(200), Px(120)).
-			ScrollState(&scrollSt, ScrollOpts{Axes: ScrollVertical}).
+			Scroll(ScrollOpts{State: &scrollSt, Axes: ScrollVertical}).
 			Body(func() {
 				Box(c).Size(Px(100), Px(30))
 				if showAnchor.Get(c) {
 					Key(c, "doc", func() {
 						ah := Box(c).
 							Size(Px(160), Px(180))
-					if hideAnchor.Get(c) {
-						ah.hidden()
-					}
-					ah.Anchor(func(a *NodeAnchor) {
-						lastAnchor = *a
-						if !a.Visible {
-							return
+						if hideAnchor.Get(c) {
+							ah.hidden()
 						}
-						if canvas == nil {
-							mountCalls++
-							canvas = rtcanvas.NewCanvas(a.Surface, a.Layer, 0)
-							canvas.AllocSubChunk(0, []scene.Primitive{
-								scene.InlineRectPrimitive(a.Layer, 0, 0, 300, 300, [4]float32{}, 0, scene.PackRGBA8(220, 40, 40, 255)),
-							})
-							canvas.AddPersistentHitRegion(hit.Region{
-								NodeID: 999111,
-								Bounds: geom.RectF{X: 0, Y: 0, W: 40, H: 40},
-							})
-							a.OnUnmount = func() {
-								unmountCalls++
-								if canvas != nil {
-									canvas.Free()
-									canvas = nil
-								}
+						ah.Anchor(func(a *NodeAnchor) {
+							lastAnchor = *a
+							if !a.Visible {
+								return
 							}
-						} else {
-							canvas.SetLayer(a.Layer, 0, 1)
-						}
-					})
+							if canvas == nil {
+								mountCalls++
+								canvas = rtcanvas.NewCanvas(a.Surface, a.Layer, 0)
+								canvas.AllocSubChunk(0, []scene.Primitive{
+									scene.InlineRectPrimitive(a.Layer, 0, 0, 300, 300, [4]float32{}, 0, scene.PackRGBA8(220, 40, 40, 255)),
+								})
+								canvas.AddPersistentHitRegion(hit.Region{
+									NodeID: 999111,
+									Bounds: geom.RectF{X: 0, Y: 0, W: 40, H: 40},
+								})
+								a.OnUnmount = func() {
+									unmountCalls++
+									if canvas != nil {
+										canvas.Free()
+										canvas = nil
+									}
+								}
+							} else {
+								canvas.SetLayer(a.Layer, 0, 1)
+							}
+						})
 					})
 				}
 			})
@@ -366,7 +366,7 @@ func TestPresenceLifecycleMidExitReenterInputFocusAndReducedMotion(t *testing.T)
 					BindOpacity(st.Progress).
 					FocusTrap().
 					Focusable().
-					OnClick(func(*InputEvent) { modalClicks++ }).
+					OnClick(func() { modalClicks++ }).
 					Anchor(func(a *NodeAnchor) {
 						if a.Visible && a.OnUnmount == nil {
 							a.OnUnmount = func() { unmounts++ }

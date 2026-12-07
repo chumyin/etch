@@ -288,10 +288,10 @@ func VirtualGrid(c *ui.Ctx, opts VirtualGridOpts) ui.Handle {
 		}
 
 		root = ui.Box(c).
-			Size(ui.Fill, ui.Fill).
+			Fill().
 			Clip(ui.ClipRect).
-			ScrollState(scroll, ui.ScrollOpts{
-				Axes: ui.ScrollBoth,
+			Scroll(ui.ScrollOpts{
+				State: scroll, Axes: ui.ScrollBoth,
 				OnOffset: func(sx, sy float32) {
 					pool.sync(sx, sy, false)
 				},

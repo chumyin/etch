@@ -674,7 +674,7 @@ func Select[T comparable](
 					ctrl.suppressNextClick = false
 				},
 			}).
-			OnClick(func(*ui.InputEvent) {
+			OnClick(func() {
 				if o.Disabled || o.ReadOnly {
 					return
 				}
@@ -844,7 +844,7 @@ func Select[T comparable](
 										ctrl.focusedIdx.Set(-1)
 									}
 								}).
-								OnClick(func(*ui.InputEvent) {
+								OnClick(func() {
 									commitIndex(idx)
 								}).
 								OnKeyDown(func(ev *ui.InputEvent) {

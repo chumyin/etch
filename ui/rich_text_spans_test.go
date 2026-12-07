@@ -31,11 +31,10 @@ func TestRichTextExtendedSpansBgDecorationAndTypography(t *testing.T) {
 					Color:         Hex(0x38BDF8),
 					Strikethrough: true,
 				},
-			).Font("system-ui").FontSize(13).Fg(Hex(0xE2E8F0))
+			).TextStyle(TextStyle{Family: "system-ui", Size: 13}).Fg(Hex(0xE2E8F0))
 			richID = r.id
 
-			b := Text(c, "BigLink plain Deleted", TextStyle{}).
-				Font("system-ui").FontSize(13).Fg(Hex(0xE2E8F0))
+			b := Text(c, "BigLink plain Deleted", TextStyle{Family: "system-ui", Size: 13}).Fg(Hex(0xE2E8F0))
 			baseID = b.id
 		})
 	}, TestViewOptions{Width: 420, Height: 160, Scale: 1, Backend: "software"})
@@ -125,7 +124,7 @@ func TestRichTextSpanClickHitTestingAndReuseReset(t *testing.T) {
 						ev.StopPropagation()
 					},
 				},
-			).Pad(PadTRBL(0, 0, 0, 12)).Font("system-ui").FontSize(16).OnClick(func(ev *InputEvent) {
+			).PadTRBL(0, 0, 0, 12).TextStyle(TextStyle{Family: "system-ui", Size: 16}).OnClick(func() {
 				nodeClicks++
 			})
 			rtID = h.id

@@ -331,76 +331,76 @@ func Segmented[T comparable](
 						h := ui.Row(c).Ref(itemRef)
 						roving.Register(idx, itemRef, dis)
 
-					h = h.
-						Focusable().
-						Disabled(dis).
-						TabIndex(roving.TabIndex(c, idx)).
-						OnFocus(func(bool) {
-							roving.SetActive(idx)
-							ctrl.focusedIdx.Set(idx)
-						}).
-						OnBlur(func() {
-							if ctrl.focusedIdx.Peek() == idx {
-								ctrl.focusedIdx.Set(-1)
-							}
-						}).
-						Access(ui.Access{
-							Role:     input.RoleRadio,
-							Label:    lbl,
-							TestID:   testID,
-							States:   states,
-							Actions:  input.ActionPress,
-							PosInSet: idx + 1,
-							SetSize:  count,
-							OnAction: func(kind input.AccessActionKind, _ input.SurfaceEvent) bool {
-								if !dis && kind == input.AccessPress {
+						h = h.
+							Focusable().
+							Disabled(dis).
+							TabIndex(roving.TabIndex(c, idx)).
+							OnFocus(func(bool) {
+								roving.SetActive(idx)
+								ctrl.focusedIdx.Set(idx)
+							}).
+							OnBlur(func() {
+								if ctrl.focusedIdx.Peek() == idx {
+									ctrl.focusedIdx.Set(-1)
+								}
+							}).
+							Access(ui.Access{
+								Role:     input.RoleRadio,
+								Label:    lbl,
+								TestID:   testID,
+								States:   states,
+								Actions:  input.ActionPress,
+								PosInSet: idx + 1,
+								SetSize:  count,
+								OnAction: func(kind input.AccessActionKind, _ input.SurfaceEvent) bool {
+									if !dis && kind == input.AccessPress {
+										roving.FocusItem(idx)
+										selectIndex(idx)
+										return true
+									}
+									return false
+								},
+							}).
+							OnClick(func() {
+								if !dis {
 									roving.FocusItem(idx)
 									selectIndex(idx)
-									return true
 								}
-								return false
-							},
-						}).
-						OnClick(func(*ui.InputEvent) {
-							if !dis {
-								roving.FocusItem(idx)
-								selectIndex(idx)
-							}
-						}).
-						OnKeyDown(func(ev *ui.InputEvent) {
-							if o.Disabled {
-								return
-							}
-							if nxt, moved := roving.HandleKey(c, idx, ev); moved {
-								selectIndex(nxt)
-								return
-							}
-							if !dis && (ev.Key == input.KeyEnter || ev.Key == input.KeySpace) {
-								selectIndex(idx)
-								ev.StopPropagation()
-								return
-							}
-						}).
-						OnLayout(func(bounds, _ geom.RectF) {
-							if idx < len(ctrl.itemBounds) {
-								ctrl.itemBounds[idx] = bounds
-								ctrl.hasItemBounds[idx] = true
-								if idx == ctrl.curActiveIdx {
-									ctrl.syncTarget()
+							}).
+							OnKeyDown(func(ev *ui.InputEvent) {
+								if o.Disabled {
+									return
 								}
-							}
-						})
-					if !dis {
-						h = h.Cursor(input.CursorPointer)
-					}
+								if nxt, moved := roving.HandleKey(c, idx, ev); moved {
+									selectIndex(nxt)
+									return
+								}
+								if !dis && (ev.Key == input.KeyEnter || ev.Key == input.KeySpace) {
+									selectIndex(idx)
+									ev.StopPropagation()
+									return
+								}
+							}).
+							OnLayout(func(bounds, _ geom.RectF) {
+								if idx < len(ctrl.itemBounds) {
+									ctrl.itemBounds[idx] = bounds
+									ctrl.hasItemBounds[idx] = true
+									if idx == ctrl.curActiveIdx {
+										ctrl.syncTarget()
+									}
+								}
+							})
+						if !dis {
+							h = h.Cursor(input.CursorPointer)
+						}
 
-					itemRender(c, h, item, SegmentedItemState{
-						Selected: sel,
-						Focused:  foc,
-						Disabled: dis,
-						Index:    idx,
-						Count:    count,
-					})
+						itemRender(c, h, item, SegmentedItemState{
+							Selected: sel,
+							Focused:  foc,
+							Disabled: dis,
+							Index:    idx,
+							Count:    count,
+						})
 					})
 				}
 			}

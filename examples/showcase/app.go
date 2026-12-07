@@ -12,14 +12,12 @@ import (
 	"time"
 
 	ds "github.com/ekesti/etch/examples/designsystem"
-	"github.com/ekesti/etch/gfx/text"
 	"github.com/ekesti/etch/kit/collection"
 	"github.com/ekesti/etch/kit/control"
 	"github.com/ekesti/etch/kit/focus"
 	"github.com/ekesti/etch/kit/icon"
 	"github.com/ekesti/etch/kit/nav"
 	"github.com/ekesti/etch/kit/overlay"
-	"github.com/ekesti/etch/rt/motion"
 	"github.com/ekesti/etch/sys/input"
 	"github.com/ekesti/etch/ui"
 )
@@ -88,12 +86,12 @@ func BuildShowcase(c *ui.Ctx, st *ShowcaseState) {
 		tok := ds.TokensOf(c)
 		pages := []string{"Overview", "Forms", "Data", "Overlays"}
 
-		ui.Col(c).Size(ui.Fill, ui.Fill).Bg(tok.Surface).PadAll(12).Gap(10).Body(func() {
+		ui.Col(c).Fill().Bg(tok.Surface).PadAll(12).Gap(10).Body(func() {
 			// Header: Theme switch + Segmented control + Page tabs
 			ui.Row(c).Size(ui.Fill, ui.Hug).Align(ui.AlignSpaceBetween, ui.AlignCenter).Body(func() {
-				ui.Row(c).Gap(6).Align(ui.AlignStart, ui.AlignCenter).Body(func() {
+				ui.Row(c).Gap(6).Cross(ui.AlignCenter).Body(func() {
 					icon.Icon(c, icon.Layers, icon.IconOpts{Size: 16})
-					ui.Text(c, "Etch Showcase", text.Style{Size: 15, Weight: 700}).Fg(tok.Text).NoWrap(true)
+					ui.Text(c, "Etch Showcase", ui.TextStyle{Size: 15, Weight: 700}).NoWrap()
 				})
 				ds.SegmentedBar(c, st.Segment, []string{"Daily", "Weekly", "Monthly"}, func(s string) string { return s }, "seg")
 				ds.Switch(c, "Dark Mode", st.DarkMode, "theme-switch", func(on bool) {
@@ -106,7 +104,7 @@ func BuildShowcase(c *ui.Ctx, st *ShowcaseState) {
 			})
 
 			nav.Tabs(c, st.Page, pages, func(c *ui.Ctx, api nav.TabsAPI[string]) {
-				ui.Col(c).Size(ui.Fill, ui.Fill).Gap(10).Body(func() {
+				ui.Col(c).Fill().Gap(10).Body(func() {
 					api.TabList(c, func(renderTabs func(func(*ui.Ctx, ui.Handle, string, nav.TabState))) {
 						renderTabs(func(c *ui.Ctx, h ui.Handle, p string, ts nav.TabState) {
 							bg := tok.Elevated
@@ -115,8 +113,8 @@ func BuildShowcase(c *ui.Ctx, st *ShowcaseState) {
 								bg = tok.Accent
 								fg = ui.Hex(0xFFFFFF)
 							}
-							h.Pad(ui.PadXY(12, 6)).Radius(6).Bg(bg).Body(func() {
-								ui.Text(c, p, text.Style{Size: 12, Weight: 600}).Fg(fg).NoWrap(true)
+							h.PadXY(12, 6).Radius(6).Bg(bg).Body(func() {
+								ui.Text(c, p, ui.TextStyle{Size: 12, Weight: 600}).Fg(fg).NoWrap()
 							})
 						})
 					}).Gap(6)
@@ -145,15 +143,15 @@ func BuildShowcase(c *ui.Ctx, st *ShowcaseState) {
 }
 
 func renderOverviewPage(c *ui.Ctx, ph ui.Handle, st *ShowcaseState, tok ds.Tokens) {
-	dragX := ui.UseSpringState(c, 0, motion.SpringSnappy)
-	ph.Size(ui.Fill, ui.Fill).Gap(10)
+	dragX := ui.UseSpringState(c, 0, ui.SpringSnappy)
+	ph.Fill().Gap(10)
 	ui.Scope(c, func(c *ui.Ctx) {
 		st.PanBuilds++
 		ui.Box(c).
 			TestID("pan-card").
 			Size(ui.Px(180), ui.Px(44)).
 			Bg(tok.Card).
-			Border(ui.Border{Width: 1, Color: tok.Border}).
+			Border(ui.Stroke(1, tok.Border)).
 			Radius(tok.Radius).
 			BindTranslateX(dragX.Float(c)).
 			OnPan(ui.PanOpts{
@@ -163,17 +161,17 @@ func renderOverviewPage(c *ui.Ctx, ph ui.Handle, st *ShowcaseState, tok ds.Token
 					case ui.PanStart, ui.PanMove:
 						dragX.Set(ev.DX)
 					case ui.PanEnd, ui.PanCancel:
-						dragX.AnimateTo(0, motion.SpringBouncy)
+						dragX.AnimateTo(0, ui.SpringBouncy)
 					}
 				},
 			}).
-			Align(ui.AlignCenter, ui.AlignCenter).
+			Center().
 			Body(func() {
-				ui.Text(c, "Drag me (0-rebuild spring)", text.Style{Size: 12}).Fg(tok.Text)
+				ui.Text(c, "Drag me (0-rebuild spring)", ui.TextStyle{Size: 12})
 			})
 	})
 
-	ui.Row(c).Gap(12).Align(ui.AlignStart, ui.AlignCenter).Body(func() {
+	ui.Row(c).Gap(12).Cross(ui.AlignCenter).Body(func() {
 		ui.AsyncImage(c, "badge", func(context.Context) (image.Image, error) {
 			img := image.NewNRGBA(image.Rect(0, 0, 16, 16))
 			for y := range 16 {
@@ -189,8 +187,7 @@ func renderOverviewPage(c *ui.Ctx, ph ui.Handle, st *ShowcaseState, tok ds.Token
 			Alt:    "Showcase badge",
 		})
 
-		ui.Text(c, "Copyable build hash 9f8a2b", text.Style{Size: 13}).
-			Fg(tok.Text).
+		ui.Text(c, "Copyable build hash 9f8a2b", ui.TextStyle{Size: 13}).
 			TestID("sel-copy").
 			Selectable(ui.SelectableOpts{
 				WriteClipboard: st.WriteClip,
@@ -202,7 +199,7 @@ func renderOverviewPage(c *ui.Ctx, ph ui.Handle, st *ShowcaseState, tok ds.Token
 
 	ui.PresenceWith(c, st.ShowHero.Get(c), ui.PresenceOpts{
 		Enter:  ui.TransitionSpec{Duration: 80 * time.Millisecond},
-		Spring: &motion.SpringGentle,
+		Spring: &ui.SpringGentle,
 	}, func(c *ui.Ctx, pst ui.PresenceState) {
 		ui.Box(c).
 			Size(ui.Px(180), ui.Px(40)).
@@ -211,15 +208,15 @@ func renderOverviewPage(c *ui.Ctx, ph ui.Handle, st *ShowcaseState, tok ds.Token
 			BindOpacity(pst.Progress).
 			BindScale(ui.Lerp(c, 0.9, 1, pst.Progress)).
 			Shared("hero").
-			Align(ui.AlignCenter, ui.AlignCenter).
+			Center().
 			Body(func() {
-				ui.Text(c, "Shared Namespace Hero", text.Style{Size: 12}).Fg(tok.Text)
+				ui.Text(c, "Shared Namespace Hero", ui.TextStyle{Size: 12})
 			})
 	})
 }
 
 func renderFormsPage(c *ui.Ctx, ph ui.Handle, st *ShowcaseState, tok ds.Tokens) {
-	ph.Size(ui.Fill, ui.Fill).Gap(10)
+	ph.Fill().Gap(10)
 	errTxt := st.EmailError.Get(c)
 	ds.TextField(c, "Contact Email", "Used for alerts", errTxt, st.Email, "email")
 	ds.Button(c, "Validate Email", true, func() {
@@ -245,11 +242,11 @@ func renderDataPage(c *ui.Ctx, ph ui.Handle, st *ShowcaseState, tok ds.Tokens) {
 	rows := []string{"API Gateway", "Auth Worker", "Billing Sync"}
 	listItems := st.ListItems.Get(c)
 
-	ph.Size(ui.Fill, ui.Fill).Gap(10)
+	ph.Fill().Gap(10)
 	collection.Table(c, rows, cols, st.TableState,
 		func(c *ui.Ctx, p collection.TableHeaderCellParts[string]) {
-			p.Handle.Size(ui.Px(p.Width-6), ui.Px(26)).Bg(tok.Elevated).Pad(ui.PadXY(6, 4)).Body(func() {
-				ui.Text(c, p.Column.Label, text.Style{Size: 12, Weight: 600}).Fg(tok.Text)
+			p.Handle.Size(ui.Px(p.Width-6), ui.Px(26)).Bg(tok.Elevated).PadXY(6, 4).Body(func() {
+				ui.Text(c, p.Column.Label, ui.TextStyle{Size: 12, Weight: 600})
 			})
 			p.ResizeHandle.TestID("tbl-resize-" + p.Column.ID).Bg(tok.Border)
 		},
@@ -258,8 +255,8 @@ func renderDataPage(c *ui.Ctx, ph ui.Handle, st *ShowcaseState, tok ds.Tokens) {
 			if cIdx == 1 {
 				txt = "Healthy"
 			}
-			h.TestID(fmt.Sprintf("tbl-cell-%d-%d", rIdx, cIdx)).Pad(ui.PadXY(6, 4)).Body(func() {
-				ui.Text(c, txt, text.Style{Size: 12}).Fg(tok.Text)
+			h.TestID(fmt.Sprintf("tbl-cell-%d-%d", rIdx, cIdx)).PadXY(6, 4).Body(func() {
+				ui.Text(c, txt, ui.TextStyle{Size: 12})
 			})
 		},
 		collection.TableOpts[string]{
@@ -287,15 +284,15 @@ func renderDataPage(c *ui.Ctx, ph ui.Handle, st *ShowcaseState, tok ds.Tokens) {
 			st.ListItems.Set(cur)
 		},
 		RenderRow: func(c *ui.Ctx, h ui.Handle, idx int) {
-			h.TestID("task-row-"+listItems[idx]).Bg(tok.Card).Pad(ui.PadXY(8, 4)).Body(func() {
-				ui.Text(c, listItems[idx], text.Style{Size: 12}).Fg(tok.Text)
+			h.TestID("task-row-"+listItems[idx]).Bg(tok.Card).PadXY(8, 4).Body(func() {
+				ui.Text(c, listItems[idx], ui.TextStyle{Size: 12})
 			})
 		},
 	}).Size(ui.Px(220), ui.Px(112))
 }
 
 func renderOverlaysPage(c *ui.Ctx, ph ui.Handle, st *ShowcaseState, tok ds.Tokens) {
-	ph.Size(ui.Fill, ui.Fill).Gap(10)
+	ph.Fill().Gap(10)
 	ui.Row(c).Gap(8).Body(func() {
 		ds.Button(c, "Open Dialog", true, func() {
 			st.DialogOpen.Set(true)
@@ -306,13 +303,13 @@ func renderOverlaysPage(c *ui.Ctx, ph ui.Handle, st *ShowcaseState, tok ds.Token
 
 		overlay.Popover(c, st.PopoverOpen,
 			func(c *ui.Ctx, h ui.Handle, _ bool) {
-				h.Size(ui.Px(84), ui.Px(32)).Bg(tok.Elevated).Radius(6).Align(ui.AlignCenter, ui.AlignCenter).Body(func() {
-					ui.Text(c, "Info", text.Style{Size: 12}).Fg(tok.Text)
+				h.Size(ui.Px(84), ui.Px(32)).Bg(tok.Elevated).Radius(6).Center().Body(func() {
+					ui.Text(c, "Info", ui.TextStyle{Size: 12})
 				})
 			},
 			func(c *ui.Ctx, p overlay.PopoverContent) {
-				p.Handle.Size(ui.Px(140), ui.Px(48)).Bg(tok.Card).Border(ui.Border{Width: 1, Color: tok.Border}).PadAll(8).Body(func() {
-					ui.Text(c, "Popover detail", text.Style{Size: 12}).Fg(tok.Text)
+				p.Handle.Size(ui.Px(140), ui.Px(48)).Bg(tok.Card).Border(ui.Stroke(1, tok.Border)).PadAll(8).Body(func() {
+					ui.Text(c, "Popover detail", ui.TextStyle{Size: 12})
 				})
 			},
 			overlay.PopoverOpts{Label: "Info Popover", TestID: "pop-trig"},
@@ -324,14 +321,14 @@ func renderOverlaysPage(c *ui.Ctx, ph ui.Handle, st *ShowcaseState, tok ds.Token
 	}, "palette")
 
 	overlay.Dialog(c, st.DialogOpen, func(c *ui.Ctx, d overlay.DialogParts) {
-		d.Panel.Size(ui.Px(260), ui.Px(120)).Bg(tok.Card).Border(ui.Border{Width: 1, Color: tok.Border}).Radius(tok.Radius).PadAll(12).Gap(8).Body(func() {
-			ui.Text(c, "Modal Confirm", text.Style{Size: 14, Weight: 700}).Fg(tok.Text)
+		d.Panel.Size(ui.Px(260), ui.Px(120)).Bg(tok.Card).Border(ui.Stroke(1, tok.Border)).Radius(tok.Radius).PadAll(12).Gap(8).Body(func() {
+			ui.Text(c, "Modal Confirm", ui.TextStyle{Size: 14, Weight: 700})
 			confirmRef := ui.UseRef(c)
 			control.Button(c, func() { d.Close() }, control.ButtonOpts{
 				Label:  "Confirm",
 				TestID: "dlg-confirm",
 			}).Ref(confirmRef).Size(ui.Px(90), ui.Px(28)).Bg(tok.Accent).Radius(6).Body(func() {
-				ui.Text(c, "Confirm", text.Style{Size: 12}).Fg(ui.Hex(0xFFFFFF))
+				ui.Text(c, "Confirm", ui.TextStyle{Size: 12}).Fg(ui.Hex(0xFFFFFF))
 			})
 			d.SetInitialFocus(confirmRef)
 		})

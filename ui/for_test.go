@@ -43,11 +43,11 @@ func TestForPreservesCleanSubtreesZeroAllocsAndDisposesOnFilter(t *testing.T) {
 					Size(ui.Fill, ui.Px(36)).
 					PadXY(10, 0).
 					Bg(ui.StateColor(c, bgSt)).
-					OnClick(func(*ui.InputEvent) {
+					OnClick(func() {
 						clicked = id
 					}).
 					Body(func() {
-						ui.Text(c, fmt.Sprintf("Row #%d", id), text.Style{Size: 14}).Fg(ui.Hex(0xF8FAFC)).NoWrap(true)
+						ui.Text(c, fmt.Sprintf("Row #%d", id), text.Style{Size: 14}).Fg(ui.Hex(0xF8FAFC)).NoWrap()
 					})
 			})
 		})
@@ -111,7 +111,7 @@ func TestForReorderPixelParity(t *testing.T) {
 					ui.Row(c).Size(ui.Fill, ui.Px(32)).PadXY(10, 0).Radius(6).Bg(ui.Hex(0xF1F5F9)).
 						Align(ui.AlignStart, ui.AlignCenter).
 						Body(func() {
-							ui.Text(c, fmt.Sprintf("Order #%04d", id), text.Style{Size: 13}).Fg(ui.Hex(0x0F172A)).NoWrap(true)
+							ui.Text(c, fmt.Sprintf("Order #%04d", id), text.Style{Size: 13}).Fg(ui.Hex(0x0F172A)).NoWrap()
 						})
 				})
 			})
@@ -167,7 +167,7 @@ func TestForReorderSteadyZeroAllocs(t *testing.T) {
 		ui.Col(c).Size(ui.Fill, ui.Hug).Body(func() {
 			ui.For(c, list, func(id int) int { return id }, func(c *ui.Ctx, id int) {
 				ui.Row(c).Size(ui.Fill, ui.Px(28)).Bg(ui.Hex(0x1E293B)).Body(func() {
-					ui.Text(c, fmt.Sprintf("Item %d", id), text.Style{Size: 13}).Fg(ui.Hex(0xFFFFFF)).NoWrap(true)
+					ui.Text(c, fmt.Sprintf("Item %d", id), text.Style{Size: 13}).Fg(ui.Hex(0xFFFFFF)).NoWrap()
 				})
 			})
 		})
@@ -218,7 +218,7 @@ func TestForReactiveSingleItemAndPreLayoutSkip(t *testing.T) {
 				renders[id]++
 				lbl := rowLabels[id].Get(c)
 				ui.Row(c).Size(ui.Fill, ui.Px(28)).Body(func() {
-					ui.Text(c, lbl, text.Style{Size: 13}).Fg(ui.Hex(0xFFFFFF)).NoWrap(true)
+					ui.Text(c, lbl, text.Style{Size: 13}).Fg(ui.Hex(0xFFFFFF)).NoWrap()
 					ui.Text(c, "Status OK", text.Style{Size: 12}).Fg(ui.Hex(0x94A3B8))
 				})
 			})

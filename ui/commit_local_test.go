@@ -21,14 +21,14 @@ func TestCommitLocalScopeAndLeafTextParity(t *testing.T) {
 			ui.Col(c).Size(ui.Fill, ui.Fill).Bg(ui.Hex(0xFFFFFF)).PadAll(12).Gap(8).Body(func() {
 				ui.Row(c).Size(ui.Fill, ui.Px(36)).Align(ui.AlignStart, ui.AlignCenter).Body(func() {
 					ui.Box(c).Size(ui.Flex(1), ui.Hug).Body(func() {
-						ui.TextState(c, qSt, text.Style{Size: 14}).Fg(ui.Hex(0x0F172A)).NoWrap(true)
+						ui.TextState(c, qSt, text.Style{Size: 14}).Fg(ui.Hex(0x0F172A)).NoWrap()
 					})
 				})
 				ui.Scope(c, func(c *ui.Ctx) {
 					if trackSibs != nil {
 						*trackSibs++
 					}
-					ui.Text(c, "Static Header", text.Style{Size: 13}).Fg(ui.Hex(0x64748B)).NoWrap(true)
+					ui.Text(c, "Static Header", text.Style{Size: 13}).Fg(ui.Hex(0x64748B)).NoWrap()
 				})
 				ui.Scope(c, func(c *ui.Ctx) {
 					q := fSt.Get(c)
@@ -36,7 +36,7 @@ func TestCommitLocalScopeAndLeafTextParity(t *testing.T) {
 						for i := range 5 {
 							ui.Key(c, i, func() {
 								ui.Row(c).Size(ui.Fill, ui.Px(24)).Bg(ui.Hex(0xF1F5F9)).Body(func() {
-									ui.Text(c, fmt.Sprintf("%s-%d", q, i), text.Style{Size: 12}).Fg(ui.Hex(0x0F172A)).NoWrap(true)
+									ui.Text(c, fmt.Sprintf("%s-%d", q, i), text.Style{Size: 12}).Fg(ui.Hex(0x0F172A)).NoWrap()
 								})
 							})
 						}

@@ -18,7 +18,7 @@ func TestBulkUnmountBatchHitRemoval(t *testing.T) {
 	tv, err := NewTestView(func(c *Ctx) {
 		Col(c).Size(Fill, Fill).Bg(Hex(0xFFFFFF)).Body(func() {
 			Row(c).Size(Px(160), Px(36)).Bg(Hex(0x2563EB)).
-				OnClick(func(*InputEvent) { keepClicks++ }).
+				OnClick(func() { keepClicks++ }).
 				Body(func() { Text(c, "Keep", text.Style{Size: 13}).Fg(Hex(0xFFFFFF)) })
 			if showList.Get(c) {
 				Key(c, "list", func() {
@@ -27,7 +27,7 @@ func TestBulkUnmountBatchHitRemoval(t *testing.T) {
 							Key(c, i, func() {
 								Row(c).Size(Px(200), Px(24)).Bg(Hex(0xF1F5F9)).
 									HoverBg(Hex(0xE2E8F0)).
-									OnClick(func(*InputEvent) { goneClicks++ }).
+									OnClick(func() { goneClicks++ }).
 									Body(func() { Text(c, fmt.Sprintf("Item %d", i), text.Style{Size: 12}).Fg(Hex(0x0F172A)) })
 							})
 						}

@@ -93,7 +93,7 @@ func TimelineChart(
 		root.Body(func() {
 			canvas = ui.Box(c).
 				Ref(canvasRef).
-				Size(ui.Fill, ui.Fill).
+				Fill().
 				Focusable().
 				Access(ui.Access{
 					Role:   input.RoleGroup,

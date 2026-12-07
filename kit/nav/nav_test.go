@@ -269,7 +269,7 @@ func TestTabsKeepMountedAndPresenceTransition(t *testing.T) {
 					api.Panel(c, item, func(c *ui.Ctx, _ ui.Handle, _ ui.PresenceState) {
 						cnt := ui.Use(c, func() *ui.State[int] { return ui.NewState(0) })
 						panelCounters[idx] = cnt
-						ui.Box(c).Size(ui.Px(160), ui.Px(60)).OnClick(func(*ui.InputEvent) {
+						ui.Box(c).Size(ui.Px(160), ui.Px(60)).OnClick(func() {
 							cnt.Set(cnt.Peek() + 1)
 						})
 					})
@@ -389,7 +389,7 @@ func TestToolbarHeterogeneousRovingAndSeparatorARIA(t *testing.T) {
 				tb.Separator(c).Size(ui.Px(1), ui.Px(20))
 
 				rCustom = ui.UseRef(c)
-				tb.Item(c, ui.Box(c).OnClick(func(*ui.InputEvent) { customClicks++ })).Ref(rCustom).Size(ui.Px(60), ui.Px(30))
+				tb.Item(c, ui.Box(c).OnClick(func() { customClicks++ })).Ref(rCustom).Size(ui.Px(60), ui.Px(30))
 			}).Gap(4).PadAll(4)
 			kRoot = tb.Key()
 

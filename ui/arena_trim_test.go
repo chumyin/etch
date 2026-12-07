@@ -25,7 +25,7 @@ func TestViewTrimMemoryAfterLargeUnmount(t *testing.T) {
 			ui.Col(c).Size(ui.Px(480), ui.Px(320)).Scroll(ui.ScrollOpts{Axes: ui.ScrollVertical}).Body(func() {
 				ui.For(c, rows, func(i int) int { return i }, func(c *ui.Ctx, i int) {
 					ui.Row(c).Size(ui.Fill, ui.Px(28)).PadXY(8, 0).
-						Bg(ui.Hex(0x1E293B)).OnClick(func(*ui.InputEvent) {}).Body(func() {
+						Bg(ui.Hex(0x1E293B)).OnClick(func() {}).Body(func() {
 						ui.Text(c, fmt.Sprintf("item-%d", i), text.Style{Size: 13}).Fg(ui.Hex(0xE2E8F0))
 					})
 				})

@@ -15,25 +15,15 @@ const (
 	PresenceExiting
 )
 
-// PresenceState passes lifecycle phase, normalized master progress, and exit
-// coordination hooks to a Presence subtree builder.
+// PresenceState passes lifecycle phase and normalized master progress
+// to a Presence subtree builder.
 type PresenceState struct {
 	Phase    PresencePhase
 	Shown    bool
 	Entering bool
 	Exiting  bool
 	Progress Float
-	// WaitFor registers an animating Float (e.g. a custom ui.Spring or Tween)
-	// in PresenceCustom so unmount waits until every waited track settles.
-	WaitFor func(f Float)
-	// Done manually completes PresenceExiting in PresenceCustom.
-	Done func()
 }
-
-var (
-	noopWaitFor = func(Float) {}
-	noopDone    = func() {}
-)
 
 type presenceStatus uint8
 
@@ -45,53 +35,16 @@ const (
 )
 
 type presenceSlot struct {
-	gen            uint64
-	body           func(*Ctx, PresenceState)
-	scopeFn        func(*Ctx)
-	track          motion.TrackID
-	waitSpill      []motion.TrackID
-	waitTracks     [4]motion.TrackID
-	key            NodeKey
-	childKey       NodeKey
-	childScope     ScopeID
-	waitRem        int32
-	status         presenceStatus
-	waitTrackLen   uint8
-	shown          bool
-	waitSawAny     bool
-	exitDoneCalled bool
-	used           bool
-}
-
-func (p *presenceSlot) resetWaitTracks() {
-	p.waitRem = 0
-	p.waitTrackLen = 0
-	p.waitSpill = p.waitSpill[:0]
-	p.waitSawAny = false
-	p.exitDoneCalled = false
-}
-
-func (p *presenceSlot) hasWaitedTrack(trk motion.TrackID) bool {
-	for i := uint8(0); i < p.waitTrackLen; i++ {
-		if p.waitTracks[i] == trk {
-			return true
-		}
-	}
-	for _, t := range p.waitSpill {
-		if t == trk {
-			return true
-		}
-	}
-	return false
-}
-
-func (p *presenceSlot) addWaitedTrack(trk motion.TrackID) {
-	if int(p.waitTrackLen) < len(p.waitTracks) {
-		p.waitTracks[p.waitTrackLen] = trk
-		p.waitTrackLen++
-		return
-	}
-	p.waitSpill = append(p.waitSpill, trk)
+	gen        uint64
+	body       func(*Ctx, PresenceState)
+	scopeFn    func(*Ctx)
+	track      motion.TrackID
+	key        NodeKey
+	childKey   NodeKey
+	childScope ScopeID
+	status     presenceStatus
+	shown      bool
+	used       bool
 }
 
 func (v *View) clearExitingSubtreeInteraction(id NodeID) {
@@ -340,8 +293,6 @@ func makePresenceScopeFn(v *View, parentScope ScopeID, nk NodeKey) func(*Ctx) {
 				Entering: phase == PresenceEntering,
 				Exiting:  phase == PresenceExiting,
 				Progress: progFloat,
-				WaitFor:  noopWaitFor,
-				Done:     noopDone,
 			})
 		}
 	}
@@ -372,8 +323,6 @@ func PresenceWith(c *Ctx, shown bool, opts PresenceOpts, body func(c *Ctx, st Pr
 				Phase:    PresencePresent,
 				Shown:    true,
 				Progress: Float{val: 1},
-				WaitFor:  noopWaitFor,
-				Done:     noopDone,
 			})
 		}
 		return

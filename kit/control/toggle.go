@@ -124,7 +124,7 @@ func Checkbox(
 					return false
 				},
 			}).
-			OnClick(func(*ui.InputEvent) {
+			OnClick(func() {
 				toggle()
 			}).
 			OnKeyDown(func(ev *ui.InputEvent) {
@@ -237,7 +237,7 @@ func Toggle(
 					return false
 				},
 			}).
-			OnClick(func(*ui.InputEvent) {
+			OnClick(func() {
 				flip()
 			}).
 			OnKeyDown(func(ev *ui.InputEvent) {
@@ -408,80 +408,80 @@ func CheckboxGroup[T comparable](
 				v := itemVal
 				ui.Key(c, idx, func() {
 					ui.ScopeWhen(c, true, func(c *ui.Ctx) {
-					if sel != nil {
-						_ = sel.Version(c)
-					}
-					itemDis := o.Disabled || (o.ItemDisabled != nil && o.ItemDisabled(v))
-					checked := sel != nil && sel.IsSelected(v)
-
-					toggle := func() {
-						if itemDis || o.ReadOnly || sel == nil {
-							return
+						if sel != nil {
+							_ = sel.Version(c)
 						}
-						sel.Toggle(v)
-						if o.OnChange != nil {
-							o.OnChange(slices.Clone(sel.Items()))
-						}
-					}
+						itemDis := o.Disabled || (o.ItemDisabled != nil && o.ItemDisabled(v))
+						checked := sel != nil && sel.IsSelected(v)
 
-					var itemStates input.AccessStates
-					if itemDis {
-						itemStates |= input.AccessDisabled
-					} else {
-						itemStates |= input.AccessFocusable
-					}
-					if checked {
-						itemStates |= input.AccessChecked
-					}
-					if o.ReadOnly {
-						itemStates |= input.AccessReadOnly
-					}
-					if o.Invalid {
-						itemStates |= input.AccessInvalid
-					}
-					var itemLabel, itemTestID string
-					if o.ItemLabel != nil {
-						itemLabel = o.ItemLabel(v)
-					}
-					if o.ItemTestID != nil {
-						itemTestID = o.ItemTestID(v)
-					}
-
-					ih := ui.Row(c).
-						Focusable().
-						Disabled(itemDis).
-						Access(ui.Access{
-							Role:     input.RoleCheckBox,
-							Label:    itemLabel,
-							TestID:   itemTestID,
-							States:   itemStates,
-							Actions:  input.ActionPress,
-							PosInSet: idx + 1,
-							SetSize:  len(items),
-							OnAction: func(kind input.AccessActionKind, _ input.SurfaceEvent) bool {
-								if !itemDis && !o.ReadOnly && kind == input.AccessPress {
-									toggle()
-									return true
-								}
-								return false
-							},
-						}).
-						OnClick(func(*ui.InputEvent) {
-							toggle()
-						}).
-						OnKeyDown(func(ev *ui.InputEvent) {
-							if !itemDis && ev.Key == input.KeySpace {
-								if !o.ReadOnly {
-									toggle()
-								}
-								ev.StopPropagation()
+						toggle := func() {
+							if itemDis || o.ReadOnly || sel == nil {
+								return
 							}
-						})
-					if !itemDis {
-						ih = ih.Cursor(input.CursorPointer)
-					}
-					render(c, ih, v, checked)
-				})
+							sel.Toggle(v)
+							if o.OnChange != nil {
+								o.OnChange(slices.Clone(sel.Items()))
+							}
+						}
+
+						var itemStates input.AccessStates
+						if itemDis {
+							itemStates |= input.AccessDisabled
+						} else {
+							itemStates |= input.AccessFocusable
+						}
+						if checked {
+							itemStates |= input.AccessChecked
+						}
+						if o.ReadOnly {
+							itemStates |= input.AccessReadOnly
+						}
+						if o.Invalid {
+							itemStates |= input.AccessInvalid
+						}
+						var itemLabel, itemTestID string
+						if o.ItemLabel != nil {
+							itemLabel = o.ItemLabel(v)
+						}
+						if o.ItemTestID != nil {
+							itemTestID = o.ItemTestID(v)
+						}
+
+						ih := ui.Row(c).
+							Focusable().
+							Disabled(itemDis).
+							Access(ui.Access{
+								Role:     input.RoleCheckBox,
+								Label:    itemLabel,
+								TestID:   itemTestID,
+								States:   itemStates,
+								Actions:  input.ActionPress,
+								PosInSet: idx + 1,
+								SetSize:  len(items),
+								OnAction: func(kind input.AccessActionKind, _ input.SurfaceEvent) bool {
+									if !itemDis && !o.ReadOnly && kind == input.AccessPress {
+										toggle()
+										return true
+									}
+									return false
+								},
+							}).
+							OnClick(func() {
+								toggle()
+							}).
+							OnKeyDown(func(ev *ui.InputEvent) {
+								if !itemDis && ev.Key == input.KeySpace {
+									if !o.ReadOnly {
+										toggle()
+									}
+									ev.StopPropagation()
+								}
+							})
+						if !itemDis {
+							ih = ih.Cursor(input.CursorPointer)
+						}
+						render(c, ih, v, checked)
+					})
 				})
 			}
 		})

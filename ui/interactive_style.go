@@ -186,8 +186,7 @@ func (v *View) setNodeStateStyle(id NodeID, ch binding.LookChannel, s Style) {
 	if id == 0 || int(id) >= len(v.nodes) || !v.nodes[id].isAlive() || int(ch) >= 4 {
 		return
 	}
-	const visualStateMask = styleBg | styleFg | styleBorder | styleOpacity
-	if s.mask&visualStateMask == 0 {
+	if s.mask == 0 {
 		return
 	}
 
@@ -211,7 +210,7 @@ func (v *View) setNodeStateStyle(id NodeID, ch binding.LookChannel, s Style) {
 	if s.mask&styleBorder != 0 {
 		cse := v.allocColdStateExtra(csp)
 		csp.masks[ch] |= stateMaskBorder
-		cse.borders[ch] = s.border.spec()
+		cse.borders[ch] = s.border
 	}
 
 	switch ch {

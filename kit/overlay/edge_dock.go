@@ -343,7 +343,7 @@ func EdgeDock(
 							},
 						})
 					} else if o.OnClick != nil {
-						h = h.OnClick(o.OnClick)
+						h = h.Input(ui.Input{Opaque: true, OnClick: o.OnClick})
 					}
 
 					parts := EdgeDockParts{

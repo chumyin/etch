@@ -56,7 +56,7 @@ func renderComputedSubTab(c *ui.Ctx, st *Store, node ui.DevNodeInfo) {
 			// Clean 216x108 concentric box model without -/+ stepper clutter.
 			ui.Col(c).
 				Size(ui.Px(216), ui.Px(108)).
-				Pad(ui.PadTRBL(3, 6, 3, 6)).
+				PadXY(6, 3).
 				Gap(2).
 				Radius(4).
 				Bg(ColEmeraldFill).
@@ -69,7 +69,7 @@ func renderComputedSubTab(c *ui.Ctx, st *Store, node ui.DevNodeInfo) {
 						H(ui.Px(18)).
 						Align(ui.AlignSpaceBetween, ui.AlignCenter).
 						Body(func() {
-							ui.Text(c, "padding", StyleMonoSmall()).Fg(ColEmerald).NoWrap(true)
+							ui.Text(c, "padding", StyleMonoSmall()).Fg(ColEmerald).NoWrap()
 							renderInlineScrubToken(c, float64(effPad[0]), 32, ColEmerald, "Pad Top", "devtools-computed-pad-top", 0, 512, 1, 0, true, func(v float64) {
 								pad := effPad
 								pad[0] = float32(v)
@@ -97,14 +97,14 @@ func renderComputedSubTab(c *ui.Ctx, st *Store, node ui.DevNodeInfo) {
 								Gap(2).
 								Radius(3).
 								Bg(ColWell).
-								Border(ui.Border{Width: 1, Color: ColIce.WithAlpha(0.7)}).
-								Align(ui.AlignCenter, ui.AlignCenter).
+								Border(ui.Stroke(1, ColIce.WithAlpha(0.7))).
+								Center().
 								Body(func() {
 									renderInlineScrubToken(c, effW, 42, ColIce, "Content Width", "devtools-computed-w", 0, 4096, 1, 0, false, func(v float64) {
 										w := float32(v)
 										_ = st.ApplyNodeOverride(ctl.NodeOverridePatch{NodeID: nodeID, W: &w})
 									})
-									ui.Text(c, "×", StyleMonoSmall()).Fg(ColTextMuted).NoWrap(true)
+									ui.Text(c, "×", StyleMonoSmall()).Fg(ColTextMuted).NoWrap()
 									renderInlineScrubToken(c, effH, 42, ColIce, "Content Height", "devtools-computed-h", 0, 4096, 1, 0, false, func(v float64) {
 										h := float32(v)
 										_ = st.ApplyNodeOverride(ctl.NodeOverridePatch{NodeID: nodeID, H: &h})
@@ -122,7 +122,7 @@ func renderComputedSubTab(c *ui.Ctx, st *Store, node ui.DevNodeInfo) {
 					ui.Row(c).
 						W(ui.Fill).
 						H(ui.Px(18)).
-						Align(ui.AlignCenter, ui.AlignCenter).
+						Center().
 						Body(func() {
 							renderInlineScrubToken(c, float64(effPad[2]), 32, ColEmerald, "Pad Bottom", "devtools-computed-pad-bottom", 0, 512, 1, 0, true, func(v float64) {
 								pad := effPad
@@ -135,11 +135,11 @@ func renderComputedSubTab(c *ui.Ctx, st *Store, node ui.DevNodeInfo) {
 			// Dense computed telemetry rows.
 			ui.Col(c).
 				W(ui.Fill).
-				Pad(ui.PadTRBL(5, 7, 5, 7)).
+				PadXY(7, 5).
 				Gap(1).
 				Radius(4).
 				Bg(ColRuleBg).
-				Border(ui.Border{Width: 1, Color: ColHairline}).
+				Border(ui.Stroke(1, ColHairline)).
 				Body(func() {
 					renderPropKV(c, "origin", fmt.Sprintf("(%.0f, %.0f)", node.Bounds.X, node.Bounds.Y), ColNum)
 					renderPropKV(c, "children", fmt.Sprintf("%d", node.ChildCount), ColNum)
@@ -186,11 +186,11 @@ func renderPropsSubTab(c *ui.Ctx, st *Store, node ui.DevNodeInfo) {
 		Body(func() {
 			ui.Col(c).
 				W(ui.Fill).
-				Pad(ui.PadAll(8)).
+				PadAll(8).
 				Gap(2).
 				Radius(4).
 				Bg(ColRuleBg).
-				Border(ui.Border{Width: 1, Color: ColHairline}).
+				Border(ui.Stroke(1, ColHairline)).
 				Body(func() {
 					renderPropKV(c, "id", fmt.Sprintf("#%d", node.ID), ColIce)
 					renderPropKV(c, "kind", node.Kind, KindColor(node.Kind))
@@ -234,11 +234,11 @@ func renderPropsSubTab(c *ui.Ctx, st *Store, node ui.DevNodeInfo) {
 
 			ui.Col(c).
 				W(ui.Fill).
-				Pad(ui.PadAll(8)).
+				PadAll(8).
 				Gap(2).
 				Radius(4).
 				Bg(ColRuleBg).
-				Border(ui.Border{Width: 1, Color: ColHairline}).
+				Border(ui.Stroke(1, ColHairline)).
 				Body(func() {
 					renderPropKV(c, "scopeID", fmt.Sprintf("S%d", node.ScopeID), ColAmber)
 					renderPropKV(c, "rebuilds", fmt.Sprintf("%d", node.RebuildCount), ColNum)
@@ -269,14 +269,14 @@ func renderPropsSubTab(c *ui.Ctx, st *Store, node ui.DevNodeInfo) {
 				ui.Key(c, "props-tasks", func() {
 					ui.Col(c).
 						W(ui.Fill).
-						Pad(ui.PadAll(8)).
+						PadAll(8).
 						Gap(4).
 						Radius(4).
 						Bg(ColRuleBg).
-						Border(ui.Border{Width: 1, Color: ColHairline}).
+						Border(ui.Stroke(1, ColHairline)).
 						Body(func() {
 							ui.Row(c).W(ui.Fill).Align(ui.AlignSpaceBetween, ui.AlignCenter).Body(func() {
-								ui.Text(c, fmt.Sprintf("SCOPE TASKS (S%d)", node.ScopeID), StyleSection()).Fg(ColTextMuted).NoWrap(true)
+								ui.Text(c, fmt.Sprintf("SCOPE TASKS (S%d)", node.ScopeID), StyleSection()).Fg(ColTextMuted).NoWrap()
 								DevButton(c, "Tasks X-Ray →", BtnQuiet, DevButtonOpts{
 									Compact:   true,
 									TestID:    "devtools-props-open-tasks",
@@ -370,11 +370,11 @@ func renderL0SubTab(c *ui.Ctx, st *Store, node ui.DevNodeInfo) {
 		Body(func() {
 			ui.Col(c).
 				W(ui.Fill).
-				Pad(ui.PadAll(8)).
+				PadAll(8).
 				Gap(2).
 				Radius(4).
 				Bg(ColRuleBg).
-				Border(ui.Border{Width: 1, Color: ColHairline}).
+				Border(ui.Stroke(1, ColHairline)).
 				Body(func() {
 					layerStr := "inherited (L0)"
 					if node.LayerID != 0 {
@@ -418,7 +418,7 @@ func renderL0SubTab(c *ui.Ctx, st *Store, node ui.DevNodeInfo) {
 			ui.Wrap(c).
 				W(ui.Fill).
 				Gap(6).
-				Align(ui.AlignStart, ui.AlignCenter).
+				Cross(ui.AlignCenter).
 				Body(func() {
 					DevButton(c, "Perf X-Ray", BtnPrimary, DevButtonOpts{
 						Icon:      icon.Activity,
@@ -465,17 +465,14 @@ func renderPropKV(c *ui.Ctx, key, val string, valCol ui.Color) {
 		W(ui.Fill).
 		H(ui.Px(16)).
 		Gap(6).
-		Align(ui.AlignStart, ui.AlignCenter).
+		Cross(ui.AlignCenter).
 		Body(func() {
 			ui.RichText(c,
 				ui.TextSpan{Text: key + ": ", Color: ColAttr},
 				ui.TextSpan{Text: val + ";", Color: valCol},
 			).
-				TextStyle(StyleMonoSmall()).
-				NoWrap(true).
-				Truncate(ui.TruncateEnd).
-				Shrink(1).
-				MinW(ui.Px(0))
+				TextStyle(StyleMonoSmall()).Ellipsis().
+				Shrink(1)
 		})
 }
 
@@ -552,10 +549,10 @@ func renderInlineScrubToken(
 			Size(ui.Px(width), ui.Px(17)).
 			Radius(2).
 			Bg(ColWell.WithAlpha(0.6)).
-			Border(ui.Border{Width: 1, Color: borderCol}).
+			Border(ui.Stroke(1, borderCol)).
 			Gap(1).
-			Pad(ui.PadTRBL(0, 2, 0, 2)).
-			Align(ui.AlignStart, ui.AlignCenter)
+			PadXY(2, 0).
+			Cross(ui.AlignCenter)
 
 		parts.DecrementBtn.Collapsed()
 		parts.IncrementBtn.Collapsed()
@@ -563,7 +560,7 @@ func renderInlineScrubToken(
 		parts.ScrubHandle.
 			Size(ui.Px(6), ui.Px(14)).
 			Cursor(input.CursorResizeEW).
-			Align(ui.AlignCenter, ui.AlignCenter).
+			Center().
 			Body(func() {
 				ui.Box(c).Size(ui.Px(2), ui.Px(8)).Radius(1).Bg(accent.WithAlpha(0.45))
 			})
@@ -571,7 +568,7 @@ func renderInlineScrubToken(
 		parts.Input.
 			W(ui.Flex(1)).
 			H(ui.Px(16)).
-			Align(ui.AlignStart, ui.AlignCenter)
+			Cross(ui.AlignCenter)
 	}, opts)
 }
 

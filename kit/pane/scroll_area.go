@@ -137,8 +137,8 @@ func ScrollArea(
 		viewport := ui.Box(c).
 			Fill().
 			Clip(ui.ClipRect).
-			ScrollState(sc, ui.ScrollOpts{
-				Axes: axes,
+			Scroll(ui.ScrollOpts{
+				State: sc, Axes: axes,
 				OnOffset: func(x, _ float32) {
 					if o.RenderHBar != nil && axes&ui.ScrollHorizontal != 0 && x != st.lastX {
 						st.lastX = x

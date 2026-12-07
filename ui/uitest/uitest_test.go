@@ -48,7 +48,7 @@ func TestUITestQueriesInputAnnouncementsWaitTasksAndGolden(t *testing.T) {
 					Label:  "Increment",
 					TestID: "inc-btn",
 				}).
-				OnClick(func(*ui.InputEvent) {
+				OnClick(func() {
 					clicks.Set(clicks.Peek() + 1)
 					announceFlag.Set(true)
 				}).

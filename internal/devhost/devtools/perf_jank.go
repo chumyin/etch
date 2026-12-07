@@ -62,11 +62,11 @@ func renderJankTriageSection(c *ui.Ctx, st *Store, subView *ui.State[perfSubView
 		if len(snap.jank.Frames) == 0 {
 			ui.Key(c, "no-jank", func() {
 				ui.Row(c).W(ui.Fill).H(ui.Hug).Gap(6).
-					Align(ui.AlignStart, ui.AlignCenter).
+					Cross(ui.AlignCenter).
 					Body(func() {
-						icon.Icon(c, icon.Check, icon.IconOpts{Size: 13, Color: ColEmerald}).Shrink(0)
+						icon.Icon(c, icon.Check, icon.IconOpts{Size: 13, Color: ColEmerald})
 						ui.Text(c, "No slow frames captured above budget.", StyleMonoSmall()).
-							Fg(ColTextDim).Shrink(1).MinW(ui.Px(0))
+							Fg(ColTextDim).Shrink(1)
 					})
 			})
 			return
@@ -136,10 +136,10 @@ func renderJankRow(c *ui.Ctx, st *Store, subView *ui.State[perfSubView], snap pe
 		Bg(bg).
 		HoverBg(ColHover).
 		PressBg(ColActive).
-		FocusBorder(ui.Border{Width: 1, Color: ColIce.WithAlpha(0.7)}).
+		FocusBorder(ui.Stroke(1, ColIce.WithAlpha(0.7))).
 		LookTransition().
 		Radius(CtrlRadius).
-		Pad(ui.PadXY(8, 7)).
+		PadXY(8, 7).
 		Gap(5).
 		Focusable().
 		Cursor(input.CursorPointer).
@@ -156,23 +156,23 @@ func renderJankRow(c *ui.Ctx, st *Store, subView *ui.State[perfSubView], snap pe
 				return false
 			},
 		}).
-		OnClick(func(*ui.InputEvent) {
+		OnClick(func() {
 			toggleSelect()
 		}).
 		Body(func() {
 			ui.Row(c).W(ui.Fill).H(ui.Hug).Gap(6).
 				Align(ui.AlignSpaceBetween, ui.AlignCenter).
 				Body(func() {
-					ui.Row(c).Gap(5).Align(ui.AlignStart, ui.AlignCenter).Shrink(1).MinW(ui.Px(0)).Body(func() {
+					ui.Row(c).Gap(5).Cross(ui.AlignCenter).Shrink(1).Body(func() {
 						icon.Icon(c, chev, icon.IconOpts{
 							Size:  12,
 							Color: ColTextMuted,
-						}).Shrink(0)
+						})
 						ui.RichText(c,
 							ui.TextSpan{Text: fmt.Sprintf("Seq #%d ", key), Color: ColTextStrong},
 							ui.TextSpan{Text: fmt.Sprintf("%.2fms ", totalMS), Color: ColCoral},
 							ui.TextSpan{Text: fmt.Sprintf("· Peak %s (%.1fms) · %dp/%db", topName, float64(topNS)/1e6, entry.PrimCount, entry.BatchCount), Color: ColTextMuted},
-						).TextStyle(StyleMonoSmall()).NoWrap(true).Truncate(ui.TruncateEnd).Shrink(1).MinW(ui.Px(0))
+						).TextStyle(StyleMonoSmall()).Ellipsis().Shrink(1)
 					})
 
 					if entry.CaptureID != 0 {
@@ -198,7 +198,7 @@ func renderJankRow(c *ui.Ctx, st *Store, subView *ui.State[perfSubView], snap pe
 			if entry.Cause != "" {
 				ui.Key(c, "cause", func() {
 					ui.Text(c, entry.Cause, StyleMonoSmall()).
-						Fg(ColAmber).NoWrap(true).Truncate(ui.TruncateEnd).W(ui.Fill)
+						Fg(ColAmber).Ellipsis().W(ui.Fill)
 				})
 			}
 
@@ -220,7 +220,7 @@ func renderJankRow(c *ui.Ctx, st *Store, subView *ui.State[perfSubView], snap pe
 					}
 					if !hasPos {
 						ui.Key(c, "none", func() {
-							ui.Box(c).W(ui.Fill).H(ui.Fill).Bg(ColCoral.WithAlpha(0.45))
+							ui.Box(c).Fill().Bg(ColCoral.WithAlpha(0.45))
 						})
 					}
 				})
@@ -307,10 +307,10 @@ func renderJankWaterfallDetailCard(c *ui.Ctx, st *Store, subView *ui.State[perfS
 		W(ui.Fill).
 		H(ui.Hug).
 		Bg(ColChrome).
-		Pad(ui.PadXY(10, 9)).
+		PadXY(10, 9).
 		Gap(7).
 		Radius(CtrlRadius).
-		Border(ui.Border{Width: 1, Color: ColCoral.WithAlpha(0.75)}).
+		Border(ui.Stroke(1, ColCoral.WithAlpha(0.75))).
 		Access(ui.Access{
 			Role:   input.RoleGroup,
 			Label:  fmt.Sprintf("Jank Waterfall Frame %d", entry.Seq),
@@ -324,7 +324,7 @@ func renderJankWaterfallDetailCard(c *ui.Ctx, st *Store, subView *ui.State[perfS
 						ui.TextSpan{Text: fmt.Sprintf("WATERFALL · Seq #%d ", entry.Seq), Color: ColIce},
 						ui.TextSpan{Text: fmt.Sprintf("%.2fms ", totalMS), Color: ColCoral},
 						ui.TextSpan{Text: fmt.Sprintf("(+%.2fms > %.1fms)", overMS, thr), Color: ColTextMuted},
-					).TextStyle(StyleMonoSmall()).NoWrap(true).Truncate(ui.TruncateEnd).Shrink(1).MinW(ui.Px(0))
+					).TextStyle(StyleMonoSmall()).Ellipsis().Shrink(1)
 
 					DevIconButton(c, icon.Close, BtnQuiet, DevButtonOpts{
 						Compact:   true,
@@ -333,19 +333,19 @@ func renderJankWaterfallDetailCard(c *ui.Ctx, st *Store, subView *ui.State[perfS
 						AriaLabel: "Close Waterfall Detail",
 					}, func() {
 						st.SelectJank(0)
-					}).Shrink(0)
+					})
 				})
 
 			// Root-cause banner.
-			ui.Row(c).W(ui.Fill).H(ui.Hug).Pad(ui.PadXY(8, 5)).Gap(6).
-				Radius(CtrlRadius-1).
+			ui.Row(c).W(ui.Fill).H(ui.Hug).PadXY(8, 5).Gap(6).
+				Radius(CtrlRadius - 1).
 				Bg(ColCoralFill.WithAlpha(0.65)).
-				Border(ui.Border{Width: 1, Color: ColCoral.WithAlpha(0.4)}).
-				Align(ui.AlignStart, ui.AlignCenter).
+				Border(ui.Stroke(1, ColCoral.WithAlpha(0.4))).
+				Cross(ui.AlignCenter).
 				Body(func() {
-					icon.Icon(c, icon.AlertTriangle, icon.IconOpts{Size: 13, Color: ColCoral}).Shrink(0)
+					icon.Icon(c, icon.AlertTriangle, icon.IconOpts{Size: 13, Color: ColCoral})
 					ui.Text(c, synthesizeJankCause(entry), StyleMonoSmall()).
-						Fg(ColTextStrong).Shrink(1).MinW(ui.Px(0))
+						Fg(ColTextStrong).Shrink(1)
 				})
 
 			for pi, ph := range phases {
@@ -360,11 +360,11 @@ func renderJankWaterfallDetailCard(c *ui.Ctx, st *Store, subView *ui.State[perfS
 				}
 				ui.Key(c, pi, func() {
 					ui.Row(c).W(ui.Fill).H(ui.Px(17)).Gap(6).
-						Align(ui.AlignStart, ui.AlignCenter).
+						Cross(ui.AlignCenter).
 						Body(func() {
-							ui.Text(c, ph.name, StyleMonoSmall()).W(ui.Px(74)).Fg(ColTextMuted).NoWrap(true).Shrink(0)
+							ui.Text(c, ph.name, StyleMonoSmall()).W(ui.Px(74)).Fg(ColTextMuted).NoWrap()
 							ui.Row(c).W(ui.Flex(1)).MinW(ui.Px(40)).H(ui.Px(7)).
-								Radius(3).Bg(ColWell).Border(ui.Border{Width: 1, Color: ColHairline}).Clip(ui.ClipRounded).
+								Radius(3).Bg(ColWell).Border(ui.Stroke(1, ColHairline)).Clip(ui.ClipRounded).
 								Body(func() {
 									if pct > 0 {
 										ui.Key(c, "fill", func() {
@@ -373,13 +373,13 @@ func renderJankWaterfallDetailCard(c *ui.Ctx, st *Store, subView *ui.State[perfS
 									}
 								})
 							ui.Text(c, fmt.Sprintf("%.2fms (%2.0f%%)", phMS, pctWhole), StyleMonoSmall()).
-								W(ui.Px(82)).Fg(ph.col).NoWrap(true).Shrink(0)
+								W(ui.Px(82)).Fg(ph.col).NoWrap()
 						})
 				})
 			}
 
 			// L1 & L0 Signal Badges + Clickable Scope IDs.
-			ui.Wrap(c).W(ui.Fill).H(ui.Hug).Gap(5).Align(ui.AlignStart, ui.AlignCenter).Body(func() {
+			ui.Wrap(c).W(ui.Fill).H(ui.Hug).Gap(5).Cross(ui.AlignCenter).Body(func() {
 				renderMonoKV(c, "Scene", fmt.Sprintf("%dp / %db", entry.PrimCount, entry.BatchCount), ColTextStrong)
 				if entry.ResidencyTier != "" {
 					ui.Key(c, "res", func() {
@@ -414,7 +414,7 @@ func renderJankWaterfallDetailCard(c *ui.Ctx, st *Store, subView *ui.State[perfS
 				}
 			})
 
-			ui.Wrap(c).W(ui.Fill).H(ui.Hug).Gap(6).Align(ui.AlignStart, ui.AlignCenter).Body(func() {
+			ui.Wrap(c).W(ui.Fill).H(ui.Hug).Gap(6).Cross(ui.AlignCenter).Body(func() {
 				if entry.CaptureID != 0 {
 					ui.Key(c, "cap", func() {
 						DevButton(c, fmt.Sprintf("Scrub L0 Cap #%d", entry.CaptureID), BtnPrimary, DevButtonOpts{

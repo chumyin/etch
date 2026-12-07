@@ -157,7 +157,7 @@ func renderPerfXRayTab(c *ui.Ctx, st *Store) {
 		return ui.NewScrollState()
 	})
 
-	ui.Col(c).W(ui.Fill).H(ui.Fill).Bg(ColWell).
+	ui.Col(c).Fill().Bg(ColWell).
 		Access(ui.Access{
 			Role:   input.RoleGroup,
 			Label:  "Performance & X-Ray Workbench",
@@ -258,10 +258,10 @@ func renderPerfXRayTab(c *ui.Ctx, st *Store) {
 						ui.Key(c, "err", func() {
 							ui.Row(c).W(ui.Fill).H(ui.Hug).
 								Bg(ColCoralFill).
-								Pad(ui.PadXY(8, 3)).
+								PadXY(8, 3).
 								Body(func() {
 									ui.Text(c, snap.lastErr, StyleMonoSmall()).
-										Fg(ColCoral).NoWrap(true).Truncate(ui.TruncateEnd).Shrink(1).MinW(ui.Px(0))
+										Fg(ColCoral).Ellipsis().Shrink(1)
 								})
 							HairlineH(c)
 						})
@@ -304,7 +304,7 @@ func renderPerfSubTabBar(c *ui.Ctx, st *Store, subView *ui.State[perfSubView], v
 		W(ui.Fill).
 		H(ui.Px(SubbarH)).
 		Bg(ColChrome).
-		Pad(ui.PadXY(8, 0)).
+		PadXY(8, 0).
 		Gap(6).
 		Align(ui.AlignSpaceBetween, ui.AlignCenter).
 		Body(func() {
@@ -330,7 +330,7 @@ func renderPerfSubTabBar(c *ui.Ctx, st *Store, subView *ui.State[perfSubView], v
 							Pad(pad).
 							Gap(5).
 							Border(border).
-							Align(ui.AlignCenter, ui.AlignCenter)
+							Center()
 						if !ts.Selected {
 							ih = ih.HoverBg(ColHover)
 						}
@@ -344,13 +344,13 @@ func renderPerfSubTabBar(c *ui.Ctx, st *Store, subView *ui.State[perfSubView], v
 									icon.Icon(c, perfSubViewIcon(item), icon.IconOpts{
 										Size:  12,
 										Color: icoCol,
-									}).Shrink(0)
+									})
 								})
 							}
-							ui.Text(c, lbl, StyleMonoSmall()).Fg(fg).NoWrap(true)
+							ui.Text(c, lbl, StyleMonoSmall()).Fg(fg).NoWrap()
 						})
 					})
-				}).H(ui.Fill).Gap(2).Align(ui.AlignStart, ui.AlignCenter)
+				}).H(ui.Fill).Gap(2).Cross(ui.AlignCenter)
 			}, nav.TabsOpts[perfSubView]{
 				ItemLabel:  perfSubViewLabel,
 				ItemTestID: func(item perfSubView) string { return "perf-subtab-" + string(item) },
@@ -364,6 +364,6 @@ func renderPerfSubTabBar(c *ui.Ctx, st *Store, subView *ui.State[perfSubView], v
 				AriaLabel: "Refresh",
 			}, func() {
 				_ = st.RefreshPerf()
-			}).Shrink(0)
+			})
 		})
 }

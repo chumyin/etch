@@ -103,7 +103,7 @@ func TestLayoutTransitionForReorderAndMidFlightRetarget(t *testing.T) {
 				if v == 1 {
 					color = RGBA(1, 0, 0, 1)
 				}
-				h := Box(c).Size(Px(100), Px(40)).Bg(color).LayoutTransition(motion.SpringGentle)
+				h := Box(c).Size(Px(100), Px(40)).Bg(color).LayoutTransition(LayoutTransitionOpts{Spring: motion.SpringGentle})
 				if v == 1 {
 					rowID1 = h.id
 				}

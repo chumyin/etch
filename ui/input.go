@@ -108,11 +108,11 @@ func (e *InputEvent) ReleaseCapture() {
 
 // Input configures pointer, hover, wheel, keyboard, text, and hit-test behavior on a node.
 type Input struct {
-	OnCapture       func(*InputEvent)
-	OnPointerDown   func(*InputEvent)
-	OnPointerMove   func(*InputEvent)
-	OnPointerUp     func(*InputEvent)
-	OnPointerCancel func(*InputEvent)
+	OnCapture        func(*InputEvent)
+	OnPointerDown    func(*InputEvent)
+	OnPointerMove    func(*InputEvent)
+	OnPointerUp      func(*InputEvent)
+	OnPointerCancel  func(*InputEvent)
 	OnClick          func(*InputEvent)
 	OnPointerHover   func(entered bool, ev *InputEvent)
 	OnLayoutHover    func(entered bool, ev *InputEvent)
@@ -123,11 +123,11 @@ type Input struct {
 	OnTextInput      func(*InputEvent)
 	OnCommand        func(*InputEvent)
 	OnCommandEnabled func(*InputEvent)
-	HitSlop         Edge
-	Opaque          bool
-	PassThrough     bool
-	PreserveFocus   bool
-	CustomHit       func(localX, localY float32) bool
+	HitSlop          Edge
+	Opaque           bool
+	PassThrough      bool
+	PreserveFocus    bool
+	CustomHit        func(localX, localY float32) bool
 }
 
 type nodeInteract struct {
@@ -141,7 +141,7 @@ type nodeInteract struct {
 	textInputGen     uint32
 	accessIdx        uint32
 	onHover          func(bool)
-	onClick          func(*InputEvent)
+	onClick          func()
 	onPointerDown    func(*InputEvent)
 	onKeyDown        func(*InputEvent)
 	cursor           sysinput.Cursor
@@ -480,7 +480,7 @@ func (v *View) setNodeCursor(id NodeID, cur sysinput.Cursor) {
 	in.hasCursor = true
 }
 
-func (v *View) addNodeOnClick(id NodeID, fn func(*InputEvent)) {
+func (v *View) addNodeOnClick(id NodeID, fn func()) {
 	if fn == nil {
 		return
 	}
@@ -491,9 +491,9 @@ func (v *View) addNodeOnClick(id NodeID, fn func(*InputEvent)) {
 		return
 	}
 	prev := in.onClick
-	in.onClick = func(ev *InputEvent) {
-		prev(ev)
-		fn(ev)
+	in.onClick = func() {
+		prev()
+		fn()
 	}
 }
 

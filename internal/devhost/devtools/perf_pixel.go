@@ -19,16 +19,16 @@ func renderPixelXRaySubView(c *ui.Ctx, st *Store, snap perfSnapshot) {
 	px := snap.pixel
 	ui.Row(c).W(ui.Fill).H(ui.Hug).
 		Bg(ColChrome).
-		Pad(ui.PadXY(8, 5)).
+		PadXY(8, 5).
 		Gap(6).
 		Align(ui.AlignSpaceBetween, ui.AlignCenter).
 		Body(func() {
-			ui.Row(c).H(ui.Hug).Gap(6).Shrink(1).MinW(ui.Px(0)).
-				Align(ui.AlignStart, ui.AlignCenter).
+			ui.Row(c).H(ui.Hug).Gap(6).Shrink(1).
+				Cross(ui.AlignCenter).
 				Body(func() {
 					Chip(c, fmt.Sprintf("(%d, %d)", px.X, px.Y), ColIce, ColWell)
 					ui.Text(c, "Shift+Click live canvas to inspect pixel", StyleMonoSmall()).
-						Fg(ColTextMuted).NoWrap(true).Truncate(ui.TruncateEnd).Shrink(1).MinW(ui.Px(0))
+						Fg(ColTextMuted).Ellipsis().Shrink(1)
 				})
 
 			renderActionPill(c, "Re-query", ColTextMuted, ColWell, ColBorder,
@@ -40,9 +40,9 @@ func renderPixelXRaySubView(c *ui.Ctx, st *Store, snap perfSnapshot) {
 
 	if px.Hex == "" && len(px.Primitives) == 0 && len(px.L2HitIDs) == 0 {
 		ui.Key(c, "px-empty", func() {
-			ui.Row(c).W(ui.Fill).H(ui.Hug).Bg(ColPlate).Pad(ui.PadXY(8, 10)).Body(func() {
+			ui.Row(c).W(ui.Fill).H(ui.Hug).Bg(ColPlate).PadXY(8, 10).Body(func() {
 				ui.Text(c, "No pixel inspected yet — Shift+Click live canvas or click Re-query.", StyleMonoSmall()).
-					Fg(ColTextDim).Shrink(1).MinW(ui.Px(0))
+					Fg(ColTextDim).Shrink(1)
 			})
 		})
 		return
@@ -56,22 +56,22 @@ func renderPixelXRaySubView(c *ui.Ctx, st *Store, snap perfSnapshot) {
 
 	ui.Wrap(c).W(ui.Fill).H(ui.Hug).
 		Bg(ColPlate).
-		Pad(ui.PadXY(8, 6)).
+		PadXY(8, 6).
 		Gap(8).
 		Align(ui.AlignSpaceBetween, ui.AlignCenter).
 		Body(func() {
-			ui.Row(c).H(ui.Hug).Gap(8).Align(ui.AlignStart, ui.AlignCenter).Body(func() {
+			ui.Row(c).H(ui.Hug).Gap(8).Cross(ui.AlignCenter).Body(func() {
 				ui.Box(c).Size(ui.Px(26), ui.Px(26)).
 					Radius(4).
 					Bg(swatch).
-					Border(ui.Border{Width: 1, Color: ColBorderHi})
+					Border(ui.Stroke(1, ColBorderHi))
 				ui.Col(c).H(ui.Hug).Gap(2).Body(func() {
 					ui.RichText(c,
 						ui.TextSpan{Text: hexLabel + " ", Color: ColText},
 						ui.TextSpan{Text: fmt.Sprintf("RGBA(%d,%d,%d,%d)", px.RGBA[0], px.RGBA[1], px.RGBA[2], px.RGBA[3]), Color: ColTextMuted},
-					).TextStyle(StyleMonoSmall()).NoWrap(true)
+					).TextStyle(StyleMonoSmall()).NoWrap()
 					ui.Text(c, fmt.Sprintf("%d primitives · %d L2 hits", len(px.Primitives), len(px.L2HitIDs)), StyleMonoSmall()).
-						Fg(ColTextDim).NoWrap(true)
+						Fg(ColTextDim).NoWrap()
 				})
 			})
 
@@ -128,11 +128,11 @@ func renderPixelL2FallbackRows(c *ui.Ctx, st *Store, nodes []ui.DevNodeInfo, hit
 			}
 			ui.Key(c, i, func() {
 				ui.Row(c).W(ui.Fill).H(ui.Hug).
-					Pad(ui.PadXY(8, 5)).
+					PadXY(8, 5).
 					Gap(6).
 					Align(ui.AlignSpaceBetween, ui.AlignCenter).
 					Body(func() {
-						ui.Text(c, label, StyleMonoSmall()).Fg(ColText).NoWrap(true).Truncate(ui.TruncateEnd).Shrink(1).MinW(ui.Px(0))
+						ui.Text(c, label, StyleMonoSmall()).Fg(ColText).Ellipsis().Shrink(1)
 						renderActionPill(c, fmt.Sprintf("Node #%d →", id), ColIce, ColIceFill, ColIce,
 							fmt.Sprintf("Jump to Node %d", id), fmt.Sprintf("perf-pixel-l2-%d", id), func() {
 								jumpToElementNode(st, id)
@@ -166,18 +166,17 @@ func renderPixelPrimRow(c *ui.Ctx, st *Store, idx int, hit ctl.PixelPrimHit, bat
 	ui.Row(c).W(ui.Fill).H(ui.Hug).
 		Bg(ColPlate).
 		HoverBg(ColHover).
-		Pad(ui.PadXY(8, 5)).
+		PadXY(8, 5).
 		Align(ui.AlignSpaceBetween, ui.AlignCenter).
 		Gap(6).
 		Body(func() {
-			ui.Row(c).H(ui.Hug).Gap(6).Shrink(1).MinW(ui.Px(0)).
-				Align(ui.AlignStart, ui.AlignCenter).
+			ui.Row(c).H(ui.Hug).Gap(6).Shrink(1).
+				Cross(ui.AlignCenter).
 				Body(func() {
 					ui.Box(c).Size(ui.Px(14), ui.Px(14)).
 						Radius(3).
 						Bg(primCol).
-						Border(ui.Border{Width: 1, Color: ColBorder}).
-						Shrink(0)
+						Border(ui.Stroke(1, ColBorder))
 
 					ui.RichText(c,
 						ui.TextSpan{Text: fmt.Sprintf("#%d ", hit.Index), Color: ColTextMuted},
@@ -185,10 +184,10 @@ func renderPixelPrimRow(c *ui.Ctx, st *Store, idx int, hit ctl.PixelPrimHit, bat
 						ui.TextSpan{Text: batchSpan, Color: ColBlue},
 						ui.TextSpan{Text: fmt.Sprintf(" · %.0fx%.0f @(%.0f,%.0f) · α%.2f", hit.Bounds.W, hit.Bounds.H, hit.Bounds.X, hit.Bounds.Y, hit.Opacity), Color: ColTextDim},
 						ui.TextSpan{Text: flagsSpan, Color: ColEmerald},
-					).TextStyle(StyleMonoSmall()).NoWrap(true).Truncate(ui.TruncateEnd).Shrink(1).MinW(ui.Px(0))
+					).TextStyle(StyleMonoSmall()).Ellipsis().Shrink(1)
 				})
 
-			ui.Row(c).H(ui.Hug).Gap(4).Shrink(0).Align(ui.AlignEnd, ui.AlignCenter).Body(func() {
+			ui.Row(c).H(ui.Hug).Gap(4).Align(ui.AlignEnd, ui.AlignCenter).Body(func() {
 				renderActionPill(c, fmt.Sprintf("L%d", hit.LayerID), ColOrange, ColWell, ColOrange,
 					fmt.Sprintf("Jump to Layer %d", hit.LayerID),
 					fmt.Sprintf("perf-pixel-layer-%d-%d", idx, hit.LayerID),
@@ -259,7 +258,7 @@ func renderMonoKV(c *ui.Ctx, label, val string, valCol ui.Color) {
 	ui.RichText(c,
 		ui.TextSpan{Text: label + " ", Color: ColTextMuted},
 		ui.TextSpan{Text: val, Color: valCol},
-	).TextStyle(StyleMonoSmall()).NoWrap(true)
+	).TextStyle(StyleMonoSmall()).NoWrap()
 }
 
 func renderActionPill(
@@ -274,15 +273,14 @@ func renderActionPill(
 		TestID: testID,
 	}).
 		H(ui.Px(20)).
-		Pad(ui.PadXY(6, 0)).
+		PadXY(6, 0).
 		Radius(4).
 		Bg(bg).
 		HoverBg(ColActive).
-		Border(ui.Border{Width: 1, Color: borderCol}).
-		Align(ui.AlignCenter, ui.AlignCenter).
-		Shrink(0).
+		Border(ui.Stroke(1, borderCol)).
+		Center().
 		Body(func() {
-			ui.Text(c, text, StyleMonoSmall()).Fg(fg).NoWrap(true)
+			ui.Text(c, text, StyleMonoSmall()).Fg(fg).NoWrap()
 		})
 }
 

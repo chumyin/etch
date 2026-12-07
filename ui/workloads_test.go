@@ -28,7 +28,7 @@ const (
 )
 
 var (
-	workloadNoopClick = func(*ui.InputEvent) {}
+	workloadNoopClick = func() {}
 
 	workloadListLabels = func() []string {
 		out := make([]string, 3000)
@@ -491,7 +491,7 @@ func newWorkloadTypingScenario(tb testing.TB, backend string, rec *probe.Recorde
 					Border(ui.Border{Width: 1, Color: ui.Hex(0x3B82F6)}).
 					Pad(ui.Edge{Left: 16, Top: 16, Right: 16, Bottom: 16}).
 					Focusable().
-					TextInput(s.ime, input.TextPurposeNormal).
+					TextInput(ui.TextInputOpts{Client: s.ime, Purpose: input.TextPurposeNormal}).
 					Body(func() {
 						ui.TextState(c, s.docText, text.Style{Size: 16}).Fg(fg)
 					}).Key()
@@ -579,7 +579,7 @@ func newWorkloadList3000Scenario(tb testing.TB, backend string, rec *probe.Recor
 				ui.Col(c).
 					Size(ui.Fill, ui.Fill).
 					Clip(ui.ClipRect).
-					ScrollState(s.scrollSt, ui.ScrollOpts{Axes: ui.ScrollVertical}).
+					Scroll(ui.ScrollOpts{State: s.scrollSt, Axes: ui.ScrollVertical}).
 					AccessVirtual(s.virtualAX).
 					Pad(ui.Edge{Left: 24, Right: 24, Top: 8, Bottom: 8}).
 					Gap(4).

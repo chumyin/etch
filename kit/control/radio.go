@@ -153,124 +153,124 @@ func RadioGroup[T comparable](
 				v := itemVal
 				ui.Key(c, idx, func() {
 					ui.ScopeWhen(c, true, func(c *ui.Ctx) {
-					var curVal T
-					if active != nil {
-						curVal = active.Get(c)
-					}
-					selectedIdx := -1
-					for j, cand := range items {
-						if cand == curVal {
-							selectedIdx = j
-							break
+						var curVal T
+						if active != nil {
+							curVal = active.Get(c)
 						}
-					}
-					if !st.hasLast || curVal != st.lastActive {
-						st.lastActive = curVal
-						st.hasLast = true
-						if selectedIdx >= 0 {
-							selDis := o.Disabled || (o.ItemDisabled != nil && o.ItemDisabled(items[selectedIdx]))
-							if !selDis {
-								st.roving.SetActive(selectedIdx)
+						selectedIdx := -1
+						for j, cand := range items {
+							if cand == curVal {
+								selectedIdx = j
+								break
 							}
 						}
-					}
-
-					itemRef := ui.UseRef(c)
-					curFocused := st.focusedIdx.Get(c)
-					itemDis := o.Disabled || (o.ItemDisabled != nil && o.ItemDisabled(v))
-					isSel := idx == selectedIdx
-
-					var itemStates input.AccessStates
-					if itemDis {
-						itemStates |= input.AccessDisabled
-					} else {
-						itemStates |= input.AccessFocusable
-					}
-					if isSel {
-						itemStates |= input.AccessChecked
-					}
-					if o.Segment {
-						itemStates |= input.AccessSegment
-					}
-					if o.ReadOnly {
-						itemStates |= input.AccessReadOnly
-					}
-					var itemLabel, itemTestID string
-					if o.ItemLabel != nil {
-						itemLabel = o.ItemLabel(v)
-					}
-					if o.ItemTestID != nil {
-						itemTestID = o.ItemTestID(v)
-					}
-
-					ih := ui.Row(c).
-						Ref(itemRef).
-						Focusable().
-						Disabled(itemDis).
-						TabIndex(st.roving.TabIndex(c, idx)).
-						OnFocus(func(bool) {
-							st.focusedIdx.Set(idx)
-						}).
-						OnBlur(func() {
-							if st.focusedIdx.Peek() == idx {
-								st.focusedIdx.Set(-1)
-							}
-						}).
-						Access(ui.Access{
-							Role:     input.RoleRadio,
-							Label:    itemLabel,
-							TestID:   itemTestID,
-							States:   itemStates,
-							Actions:  input.ActionPress,
-							PosInSet: idx + 1,
-							SetSize:  len(items),
-							OnAction: func(kind input.AccessActionKind, _ input.SurfaceEvent) bool {
-								if !itemDis && !o.ReadOnly && kind == input.AccessPress {
-									st.roving.SetActive(idx)
-									selectIndex(idx)
-									return true
+						if !st.hasLast || curVal != st.lastActive {
+							st.lastActive = curVal
+							st.hasLast = true
+							if selectedIdx >= 0 {
+								selDis := o.Disabled || (o.ItemDisabled != nil && o.ItemDisabled(items[selectedIdx]))
+								if !selDis {
+									st.roving.SetActive(selectedIdx)
 								}
-								return false
-							},
-						}).
-						OnClick(func(*ui.InputEvent) {
-							if itemDis {
-								return
 							}
-							st.roving.SetActive(idx)
-							if !o.ReadOnly {
-								selectIndex(idx)
-							}
-						}).
-						OnKeyDown(func(ev *ui.InputEvent) {
-							if itemDis {
-								return
-							}
-							if nxt, moved := st.roving.HandleKey(c, idx, ev); moved {
-								if !o.ReadOnly {
-									selectIndex(nxt)
+						}
+
+						itemRef := ui.UseRef(c)
+						curFocused := st.focusedIdx.Get(c)
+						itemDis := o.Disabled || (o.ItemDisabled != nil && o.ItemDisabled(v))
+						isSel := idx == selectedIdx
+
+						var itemStates input.AccessStates
+						if itemDis {
+							itemStates |= input.AccessDisabled
+						} else {
+							itemStates |= input.AccessFocusable
+						}
+						if isSel {
+							itemStates |= input.AccessChecked
+						}
+						if o.Segment {
+							itemStates |= input.AccessSegment
+						}
+						if o.ReadOnly {
+							itemStates |= input.AccessReadOnly
+						}
+						var itemLabel, itemTestID string
+						if o.ItemLabel != nil {
+							itemLabel = o.ItemLabel(v)
+						}
+						if o.ItemTestID != nil {
+							itemTestID = o.ItemTestID(v)
+						}
+
+						ih := ui.Row(c).
+							Ref(itemRef).
+							Focusable().
+							Disabled(itemDis).
+							TabIndex(st.roving.TabIndex(c, idx)).
+							OnFocus(func(bool) {
+								st.focusedIdx.Set(idx)
+							}).
+							OnBlur(func() {
+								if st.focusedIdx.Peek() == idx {
+									st.focusedIdx.Set(-1)
 								}
-								return
-							}
-							if ev.Key == input.KeySpace || ev.Key == input.KeyEnter {
+							}).
+							Access(ui.Access{
+								Role:     input.RoleRadio,
+								Label:    itemLabel,
+								TestID:   itemTestID,
+								States:   itemStates,
+								Actions:  input.ActionPress,
+								PosInSet: idx + 1,
+								SetSize:  len(items),
+								OnAction: func(kind input.AccessActionKind, _ input.SurfaceEvent) bool {
+									if !itemDis && !o.ReadOnly && kind == input.AccessPress {
+										st.roving.SetActive(idx)
+										selectIndex(idx)
+										return true
+									}
+									return false
+								},
+							}).
+							OnClick(func() {
+								if itemDis {
+									return
+								}
+								st.roving.SetActive(idx)
 								if !o.ReadOnly {
 									selectIndex(idx)
 								}
-								ev.StopPropagation()
-							}
+							}).
+							OnKeyDown(func(ev *ui.InputEvent) {
+								if itemDis {
+									return
+								}
+								if nxt, moved := st.roving.HandleKey(c, idx, ev); moved {
+									if !o.ReadOnly {
+										selectIndex(nxt)
+									}
+									return
+								}
+								if ev.Key == input.KeySpace || ev.Key == input.KeyEnter {
+									if !o.ReadOnly {
+										selectIndex(idx)
+									}
+									ev.StopPropagation()
+								}
+							})
+						if !itemDis {
+							ih = ih.Cursor(input.CursorPointer)
+						}
+						st.roving.Register(idx, itemRef, itemDis)
+						render(c, ih, v, RadioItemState{
+							Selected: isSel,
+							Focused:  curFocused == idx,
+							Disabled: itemDis,
+							Index:    idx,
+							Count:    len(items),
 						})
-					if !itemDis {
-						ih = ih.Cursor(input.CursorPointer)
-					}
-					st.roving.Register(idx, itemRef, itemDis)
-					render(c, ih, v, RadioItemState{
-						Selected: isSel,
-						Focused:  curFocused == idx,
-						Disabled: itemDis,
-						Index:    idx,
-						Count:    len(items),
 					})
-				})
 				})
 			}
 		})

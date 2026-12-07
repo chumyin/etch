@@ -373,7 +373,7 @@ func Combobox[T comparable](
 					if st.Empty {
 						shown = st.Placeholder
 					}
-					th := ui.Text(c, shown, o.Style).NoWrap(true)
+					th := ui.Text(c, shown, o.Style).NoWrap()
 					if st.Empty && o.PlaceholderColor != nil {
 						th = th.Fg(*o.PlaceholderColor)
 					} else if o.TextColor != nil {
@@ -382,7 +382,7 @@ func Combobox[T comparable](
 					if o.Inline {
 						st.Handle.W(ui.Fill)
 					} else {
-						st.Handle.Size(ui.Fill, ui.Fill)
+						st.Handle.Fill()
 					}
 				},
 			}).
@@ -501,45 +501,45 @@ func Combobox[T comparable](
 
 						ui.Key(c, origIdx, func() {
 							optH := ui.Row(c).
-							PreserveFocus().
-							Disabled(dis).
-							Access(ui.Access{
-								Role:     input.RoleListItem,
-								Label:    lbl,
-								TestID:   itemTestID,
-								PosInSet: fIdx + 1,
-								SetSize:  len(filtered),
-								States:   states,
-								Actions:  actions,
-								OnAction: func(kind input.AccessActionKind, _ input.SurfaceEvent) bool {
-									if dis || kind != input.AccessPress {
-										return false
+								PreserveFocus().
+								Disabled(dis).
+								Access(ui.Access{
+									Role:     input.RoleListItem,
+									Label:    lbl,
+									TestID:   itemTestID,
+									PosInSet: fIdx + 1,
+									SetSize:  len(filtered),
+									States:   states,
+									Actions:  actions,
+									OnAction: func(kind input.AccessActionKind, _ input.SurfaceEvent) bool {
+										if dis || kind != input.AccessPress {
+											return false
+										}
+										commitFiltered(fIdx)
+										return true
+									},
+								}).
+								OnClick(func() {
+									if !dis {
+										commitFiltered(fIdx)
 									}
-									commitFiltered(fIdx)
-									return true
-								},
-							}).
-							OnClick(func(*ui.InputEvent) {
-								if !dis {
-									commitFiltered(fIdx)
-								}
-							}).
-							OnHover(func(entered bool) {
-								if entered && !dis {
-									ctrl.hilite.Set(fIdx)
-								}
-							})
+								}).
+								OnHover(func(entered bool) {
+									if entered && !dis {
+										ctrl.hilite.Set(fIdx)
+									}
+								})
 
-						if !dis {
-							optH = optH.Cursor(input.CursorPointer)
-						}
-						renderOption(c, optH, item, ComboboxItemState{
-							Highlighted: highlighted,
-							Selected:    selected,
-							Disabled:    dis,
-							Index:       fIdx,
-							Count:       len(filtered),
-						})
+							if !dis {
+								optH = optH.Cursor(input.CursorPointer)
+							}
+							renderOption(c, optH, item, ComboboxItemState{
+								Highlighted: highlighted,
+								Selected:    selected,
+								Disabled:    dis,
+								Index:       fIdx,
+								Count:       len(filtered),
+							})
 						})
 					}
 				})

@@ -54,15 +54,16 @@ func TestRichTextSpansAndTruncateEnd(t *testing.T) {
 				TextSpan{Text: "mid "},
 				TextSpan{Text: "tail-with-many-words-overflowing", Color: Hex(0x44FF88)},
 			).
-				Font("system-ui").
-				FontSize(13).
-				Weight(500).
-				LineHeight(1.2).
-				LetterSpacing(0.2).
+				TextStyle(TextStyle{
+					Family:        "system-ui",
+					Size:          13,
+					Weight:        500,
+					LineHeight:    1.2,
+					LetterSpacing: 0.2,
+				}).
 				Fg(Hex(0xE2E8F0)).
 				W(Px(w)).
-				NoWrap(true).
-				Truncate(TruncateEnd)
+				Ellipsis()
 			rtNode = h.id
 		})
 	}, TestViewOptions{Width: 420, Height: 80, Scale: 1, Backend: "software"})
@@ -266,13 +267,13 @@ func TestFlexRowShrinkTruncatedTextNextToBadge(t *testing.T) {
 				richID = RichText(c,
 					TextSpan{Text: "ERR ", Color: Hex(0xEF4444)},
 					TextSpan{Text: "Long diagnostic label that overflows 160px easily when shrunk", Color: Hex(0xF8FAFC)},
-				).FontSize(13).NoWrap(true).Truncate(TruncateEnd).Shrink(1).MinW(Px(0)).id
+				).FontSize(13).NoWrap().Truncate(TruncateEnd).Shrink(1).MinW(Px(0)).id
 
 				badge1ID = Box(c).Size(Px(40), Px(22)).Bg(Hex(0x22C55E)).Shrink(0).id
 			})
 			Row(c).Size(Px(w), Px(30)).Align(AlignStart, AlignCenter).Body(func() {
 				textID = Text(c, "Another very long plain text label overflowing 160px", text.Style{Size: 13}).
-					Fg(Hex(0xF8FAFC)).NoWrap(true).Truncate(TruncateEnd).Shrink(1).id
+					Fg(Hex(0xF8FAFC)).NoWrap().Truncate(TruncateEnd).Shrink(1).id
 
 				badge2ID = Box(c).Size(Px(40), Px(22)).Bg(Hex(0x22C55E)).Shrink(0).id
 			})

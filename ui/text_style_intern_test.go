@@ -23,10 +23,10 @@ func TestTextStyleInterningDeduplicationAndInvalidation(t *testing.T) {
 		stMuted := text.Style{Family: "system-ui", Size: 13, LineHeight: 1.4}
 		Col(c).Size(Px(400), Hug).Body(func() {
 			for i := range 333 {
-				Text(c, fmt.Sprintf("a-%d", i), stMain).NoWrap(true)
+				Text(c, fmt.Sprintf("a-%d", i), stMain).NoWrap()
 				Text(c, fmt.Sprintf("b-%d", i), stBadge).MaxLines(1)
 				if alt && i == 0 {
-					Text(c, fmt.Sprintf("c-%d", i), stBadge).NoWrap(true)
+					Text(c, fmt.Sprintf("c-%d", i), stBadge).NoWrap()
 				} else {
 					Text(c, fmt.Sprintf("c-%d", i), stMuted)
 				}
@@ -71,9 +71,9 @@ func TestTextLayoutCommitParamsParityAndCacheReuse(t *testing.T) {
 		nest = func(depth int) {
 			if depth == 0 {
 				Col(c).W(Px(160)).H(Hug).Gap(4).Body(func() {
-					Text(c, leftStr, st).W(Px(160)).NoWrap(true)
-					Text(c, truncStr, st).W(Px(80)).NoWrap(true).Truncate(TruncateEnd)
-					Text(c, rightStr, st).W(Px(160)).NoWrap(true).TextAlign(text.End)
+					Text(c, leftStr, st).W(Px(160)).NoWrap()
+					Text(c, truncStr, st).W(Px(80)).NoWrap().Truncate(TruncateEnd)
+					Text(c, rightStr, st).W(Px(160)).NoWrap().TextAlign(text.End)
 				})
 				return
 			}
@@ -167,9 +167,9 @@ func TestTextPreLayoutScrollAndMultiScriptCacheParity(t *testing.T) {
 			for i := 0; i < len(samples); i += 3 {
 				Key(c, i, func() {
 					Row(c).W(Fill).H(Px(40)).Gap(8).Body(func() {
-						Text(c, samples[i], st).NoWrap(true)
-						Text(c, samples[i+1], st).NoWrap(true)
-						Text(c, samples[i+2], st).NoWrap(true)
+						Text(c, samples[i], st).NoWrap()
+						Text(c, samples[i+1], st).NoWrap()
+						Text(c, samples[i+2], st).NoWrap()
 					})
 				})
 			}
@@ -204,15 +204,15 @@ func TestTextPreLayoutFlexRowWrappedCacheParity(t *testing.T) {
 			for i := range count {
 				Key(c, i, func() {
 					Row(c).
-					Size(Fill, Hug).
-					PadXY(12, 10).
-					Gap(12).
-					Body(func() {
-						Box(c).Size(Px(36), Px(36))
-						Col(c).Size(Flex(1), Hug).MinW(Px(0)).Body(func() {
-							Text(c, bodies[i], st)
+						Size(Fill, Hug).
+						PadXY(12, 10).
+						Gap(12).
+						Body(func() {
+							Box(c).Size(Px(36), Px(36))
+							Col(c).Size(Flex(1), Hug).MinW(Px(0)).Body(func() {
+								Text(c, bodies[i], st)
+							})
 						})
-					})
 				})
 			}
 		})
@@ -366,12 +366,11 @@ func TestHandleFontFeatures(t *testing.T) {
 	useTnum := NewState(false)
 	var lblKey NodeKey
 	tv, err := NewTestView(func(c *Ctx) {
-		st := text.Style{Family: "system-ui", Size: 14}
-		lbl := Text(c, "12345", st)
+		st := TextStyle{Family: "system-ui", Size: 14}
 		if useTnum.Get(c) {
-			lbl.FontFeatures("tnum")
+			st.Features = "tnum"
 		}
-		lblKey = lbl.Key()
+		lblKey = Text(c, "12345", st).Key()
 	}, TestViewOptions{Width: 200, Height: 60, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)

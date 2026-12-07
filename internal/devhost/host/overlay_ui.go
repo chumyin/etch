@@ -6,7 +6,6 @@ import (
 
 	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/gfx/paint"
-	"github.com/ekesti/etch/gfx/text"
 	"github.com/ekesti/etch/internal/devhost/devtools"
 	"github.com/ekesti/etch/kit/control"
 	"github.com/ekesti/etch/rt/motion"
@@ -224,13 +223,16 @@ func renderInWindowDrawer(c *ui.Ctx, st *devtools.Store, snap overlayRenderSnap)
 		Pos(dx, dy).
 		Size(ui.Px(dw), ui.Px(dh)).
 		Bg(devtools.ColPlate).
-		Border(ui.Border{Width: 1, Color: devtools.ColBorder}).
+		Border(ui.Stroke(1, devtools.ColBorder)).
 		Shadow(ui.Shadow{Blur: 18, OffsetY: -4, Color: ui.RGBA(0, 0, 0, 0.36)}).
 		Clip(ui.ClipRect).
-		OnClick(func(ev *ui.InputEvent) {
-			if ev != nil {
-				ev.StopPropagation()
-			}
+		Input(ui.Input{
+			Opaque: true,
+			OnClick: func(ev *ui.InputEvent) {
+				if ev != nil {
+					ev.StopPropagation()
+				}
+			},
 		}).
 		Access(ui.Access{
 			Role:   input.RoleGroup,
@@ -329,8 +331,8 @@ func (o *Overlay) renderErrorCard(c *ui.Ctx, snap overlayRenderSnap) {
 	ui.Box(c).
 		Fill().
 		Bg(ui.RGBA(10.0/255.0, 12.0/255.0, 18.0/255.0, 0.77)).
-		Align(ui.AlignCenter, ui.AlignCenter).
-		OnClick(func(*ui.InputEvent) {}).
+		Center().
+		OnClick(func() {}).
 		Body(func() {
 			ui.Col(c).
 				W(ui.Px(cardW)).
@@ -348,10 +350,13 @@ func (o *Overlay) renderErrorCard(c *ui.Ctx, snap overlayRenderSnap) {
 					OffsetY: 12,
 					Color:   ui.RGBA(0, 0, 0, 0.50),
 				}).
-				OnClick(func(ev *ui.InputEvent) {
-					if ev != nil {
-						ev.StopPropagation()
-					}
+				Input(ui.Input{
+					Opaque: true,
+					OnClick: func(ev *ui.InputEvent) {
+						if ev != nil {
+							ev.StopPropagation()
+						}
+					},
 				}).
 				Body(func() {
 					// Header row: status dot + title/subtitle on left, interactive L3 action buttons on right.
@@ -366,30 +371,26 @@ func (o *Overlay) renderErrorCard(c *ui.Ctx, snap overlayRenderSnap) {
 								Gap(3).
 								Body(func() {
 									ui.Row(c).
-										Align(ui.AlignStart, ui.AlignCenter).
+										Cross(ui.AlignCenter).
 										Gap(8).
 										Body(func() {
 											ui.Box(c).
 												Size(ui.Px(8), ui.Px(8)).
 												Radius(4).
 												Bg(ui.Hex(0xEF4444))
-											ui.Text(c, "Etch  ·  "+title, text.Style{
+											ui.Text(c, "Etch  ·  "+title, ui.TextStyle{
 												Family: "system-ui",
 												Size:   15,
 												Weight: 700,
 											}).
-												Fg(ui.Hex(0xFCA5A5)).
-												NoWrap(true).
-												Truncate(ui.TruncateEnd)
+												Fg(ui.Hex(0xFCA5A5)).Ellipsis()
 										})
-									ui.Text(c, "Window stayed live — fix and save a file to reload automatically", text.Style{
+									ui.Text(c, "Window stayed live — fix and save a file to reload automatically", ui.TextStyle{
 										Family: "system-ui",
 										Size:   11.5,
 										Weight: 400,
 									}).
-										Fg(ui.RGBA(168.0/255.0, 178.0/255.0, 200.0/255.0, 0.94)).
-										NoWrap(true).
-										Truncate(ui.TruncateEnd)
+										Fg(ui.RGBA(168.0/255.0, 178.0/255.0, 200.0/255.0, 0.94)).Ellipsis()
 								})
 
 							ui.Row(c).
@@ -402,20 +403,17 @@ func (o *Overlay) renderErrorCard(c *ui.Ctx, snap overlayRenderSnap) {
 										KeyShortcuts: "Mod+C",
 									}).
 										Radius(7).
-										Pad(ui.PadXY(10, 6)).
+										PadXY(10, 6).
 										Bg(copyBg).
-										Border(ui.Border{
-											Width: 1,
-											Color: copyBorder,
-										}).
+										Border(ui.Stroke(1, copyBorder)).
 										Body(func() {
-											ui.Text(c, copyLabel, text.Style{
+											ui.Text(c, copyLabel, ui.TextStyle{
 												Family: "system-ui",
 												Size:   11.5,
 												Weight: 600,
 											}).
 												Fg(ui.Hex(0xF1F5F9)).
-												NoWrap(true)
+												NoWrap()
 										})
 
 									control.Button(c, o.triggerDismiss, control.ButtonOpts{
@@ -424,20 +422,20 @@ func (o *Overlay) renderErrorCard(c *ui.Ctx, snap overlayRenderSnap) {
 										KeyShortcuts: "Escape",
 									}).
 										Radius(7).
-										Pad(ui.PadXY(10, 6)).
+										PadXY(10, 6).
 										Bg(ui.RGBA(35.0/255.0, 39.0/255.0, 54.0/255.0, 0.96)).
 										Border(ui.Border{
 											Width: 1,
 											Color: ui.RGBA(1, 1, 1, 0.14),
 										}).
 										Body(func() {
-											ui.Text(c, "Dismiss", text.Style{
+											ui.Text(c, "Dismiss", ui.TextStyle{
 												Family: "system-ui",
 												Size:   11.5,
 												Weight: 600,
 											}).
 												Fg(ui.Hex(0xE2E8F0)).
-												NoWrap(true)
+												NoWrap()
 										})
 								})
 						})
@@ -455,15 +453,15 @@ func (o *Overlay) renderErrorCard(c *ui.Ctx, snap overlayRenderSnap) {
 							Color: ui.RGBA(1, 1, 1, 0.10),
 						}).
 						Clip(ui.ClipRounded).
-						ScrollState(o.errScroll, ui.ScrollOpts{
-							Axes: ui.ScrollVertical,
+						Scroll(ui.ScrollOpts{
+							State: o.errScroll, Axes: ui.ScrollVertical,
 						}).
 						Body(func() {
 							detail := snap.detail
 							if detail == "" {
 								detail = title
 							}
-							ui.Text(c, detail, text.Style{
+							ui.Text(c, detail, ui.TextStyle{
 								Family:     "monospace",
 								Size:       12,
 								Weight:     400,
@@ -478,14 +476,12 @@ func (o *Overlay) renderErrorCard(c *ui.Ctx, snap overlayRenderSnap) {
 						W(ui.Fill).
 						Align(ui.AlignSpaceBetween, ui.AlignCenter).
 						Body(func() {
-							ui.Text(c, "Press Esc to dismiss overlay  ·  Ctrl+C or [r] in terminal to retry", text.Style{
+							ui.Text(c, "Press Esc to dismiss overlay  ·  Ctrl+C or [r] in terminal to retry", ui.TextStyle{
 								Family: "system-ui",
 								Size:   11,
 								Weight: 500,
 							}).
-								Fg(ui.RGBA(148.0/255.0, 163.0/255.0, 184.0/255.0, 0.86)).
-								NoWrap(true).
-								Truncate(ui.TruncateEnd)
+								Fg(ui.RGBA(148.0/255.0, 163.0/255.0, 184.0/255.0, 0.86)).Ellipsis()
 						})
 				})
 		})
@@ -529,16 +525,16 @@ func (o *Overlay) renderScrubCanvasBanner(c *ui.Ctx, snap overlayRenderSnap) {
 		Pos(x, y).
 		W(ui.Px(w)).
 		H(ui.Px(26)).
-		Pad(ui.PadXY(10, 0)).
+		PadXY(10, 0).
 		Gap(6).
 		Radius(13).
 		Bg(devtools.ColChrome.WithAlpha(0.95)).
 		HoverBg(devtools.ColActive).
-		Border(ui.Border{Width: 1, Color: devtools.ColAmber.WithAlpha(0.85)}).
-		Align(ui.AlignCenter, ui.AlignCenter).
+		Border(ui.Stroke(1, devtools.ColAmber.WithAlpha(0.85))).
+		Center().
 		Body(func() {
 			ui.Box(c).Size(ui.Px(7), ui.Px(7)).Radius(3.5).Bg(devtools.ColAmber)
 			ui.Text(c, "FROZEN SCRUB · Click or Esc to Exit", devtools.StyleMonoSmall()).
-				Fg(devtools.ColAmber).NoWrap(true).Truncate(ui.TruncateEnd).Shrink(1).MinW(ui.Px(0))
+				Fg(devtools.ColAmber).Ellipsis().Shrink(1)
 		})
 }

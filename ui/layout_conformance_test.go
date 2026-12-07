@@ -72,7 +72,7 @@ func TestL22LayoutConformanceAndCrossBackendDPIParity(t *testing.T) {
 									ui.Box(c).Size(ui.Px(48), ui.Px(12)).Bg(ui.Hex(0x556677))
 								}
 							})
-							ui.Col(c).W(ui.Fill).H(ui.Px(80)).ScrollState(scrollSt, ui.ScrollOpts{Axes: ui.ScrollVertical}).Body(func() {
+							ui.Col(c).W(ui.Fill).H(ui.Px(80)).Scroll(ui.ScrollOpts{State: scrollSt, Axes: ui.ScrollVertical}).Body(func() {
 								ui.Box(c).Size(ui.Fill, ui.Px(20)).Bg(ui.Hex(0x224466))
 								ui.Col(c).W(ui.Fill).H(ui.Px(160)).Body(func() {
 									ui.Box(c).Size(ui.Fill, ui.Px(18)).Bg(ui.Hex(0x4488cc)).Sticky(ui.StickyTop(0))

@@ -55,7 +55,7 @@ func (tb *ToolbarScope) Item(c *ui.Ctx, h ui.Handle, disabled ...bool) ui.Handle
 	if dis {
 		h = h.Disabled(true)
 	} else {
-		h = h.Focusable().Disabled(false)
+		h = h.Focusable()
 	}
 
 	tb.st.entries = append(tb.st.entries, toolbarEntry{h: h, disabled: dis})

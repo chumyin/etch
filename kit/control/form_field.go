@@ -89,7 +89,7 @@ func FormField(
 
 		root.Body(func() {
 			lblH := ui.Row(c).
-				OnClick(func(*ui.InputEvent) {
+				OnClick(func() {
 					if !o.Disabled {
 						ctrl.controlRef.Focus()
 					}

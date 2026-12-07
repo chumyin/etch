@@ -303,7 +303,7 @@ func BenchmarkScrollGPUOnly3000Rows(b *testing.B) {
 
 	rt, v := newOffscreenBenchView(320, 400, "software", func(c *ui.Ctx) {
 		builds++
-		ui.Col(c).Size(ui.Fill, ui.Fill).ScrollState(st, ui.ScrollOpts{Axes: ui.ScrollVertical}).Body(func() {
+		ui.Col(c).Size(ui.Fill, ui.Fill).Scroll(ui.ScrollOpts{State: st, Axes: ui.ScrollVertical}).Body(func() {
 			for i := range 3000 {
 				ui.Key(c, i, func() {
 					ui.Box(c).Size(ui.Px(300), ui.Px(20)).Bg(ui.Hex(0x223344))

@@ -49,7 +49,7 @@ type sharedElementSlot struct {
 }
 
 // LayoutTransitionOpts configures an automatic layout FLIP transition attached
-// via Handle.LayoutTransitionOpts.
+// via Handle.LayoutTransition.
 type LayoutTransitionOpts struct {
 	Spring motion.SpringSpec
 	Mode   SharedMode
@@ -58,18 +58,13 @@ type LayoutTransitionOpts struct {
 // LayoutTransition opts the node into automatic lazy FLIP animations whenever
 // its layout position, size, or corner radius changes across frames.
 // At rest it holds zero GPU layers, bindings, links, or motion tracks.
-func (h Handle) LayoutTransition(spec ...SpringSpec) Handle {
+func (h Handle) LayoutTransition(opts ...LayoutTransitionOpts) Handle {
 	if h.id != 0 {
-		h.c.v.setNodeLayoutTransition(h.id, resolveTransitionSpringSpec(spec...))
-	}
-	return h
-}
-
-// LayoutTransitionOpts configures a lazy FLIP transition with an explicit Spring
-// and morph Mode (e.g. SharedEnvelope or SharedPosition).
-func (h Handle) LayoutTransitionOpts(opts LayoutTransitionOpts) Handle {
-	if h.id != 0 {
-		h.c.v.setNodeLayoutTransitionOpts(h.id, resolveTransitionSpringSpec(opts.Spring), opts.Mode)
+		var o LayoutTransitionOpts
+		if len(opts) > 0 {
+			o = opts[0]
+		}
+		h.c.v.setNodeLayoutTransitionOpts(h.id, resolveTransitionSpringSpec(o.Spring), o.Mode)
 	}
 	return h
 }
@@ -133,10 +128,6 @@ func toUnitTransitionSpec(s motion.SpringSpec, initVel float32) motion.SpringSpe
 	}
 	out.InitialVelocity = float64(initVel)
 	return out
-}
-
-func (v *View) setNodeLayoutTransition(id NodeID, spec motion.SpringSpec) {
-	v.setNodeLayoutTransitionOpts(id, spec, SharedAuto)
 }
 
 func (v *View) setNodeLayoutTransitionOpts(id NodeID, spec motion.SpringSpec, mode SharedMode) {

@@ -187,14 +187,14 @@ func TestCornerBevelParityAllPrimitives(t *testing.T) {
 						Radius(16).CornerStyle(CornerBevel).
 						Bg(Hex(0x2563eb)).
 						Border(Border{Width: 3, Color: Hex(0xf8fafc)}).
-						Shadows(Shadow{Blur: 8, Spread: 2, OffsetY: 3, Color: RGBA(0, 0, 0, 0.55)})
+						Shadow(Shadow{Blur: 8, Spread: 2, OffsetY: 3, Color: RGBA(0, 0, 0, 0.55)})
 
 					// 2. Per-side border + inset shadow + CornerBevel.
 					Box(c).Pos(92, 12).Size(Px(64), Px(48)).
 						Radius(14).CornerStyle(CornerBevel).
 						Bg(Hex(0x16a34a)).
 						Border(Border{Sides: [4]float32{6, 2, 2, 8}, Color: Hex(0xfef08a)}).
-						Shadows(Shadow{Blur: 6, OffsetX: 2, OffsetY: 2, Inset: true, Color: RGBA(0, 0, 0, 0.5)})
+						Shadow(Shadow{Blur: 6, OffsetX: 2, OffsetY: 2, Inset: true, Color: RGBA(0, 0, 0, 0.5)})
 
 					// 3. Clipped child with CornerBevel + overflowing child rectangle.
 					Box(c).Pos(12, 76).Size(Px(64), Px(48)).

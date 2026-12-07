@@ -35,29 +35,29 @@ type VirtualListOpts struct {
 }
 
 type virtualListPool struct {
-	poolSize     int
-	count        int
-	itemH        float32
-	vpH          float32
-	vpW          float32
-	overscan     int
-	ver          uint64
-	scroll       *ui.ScrollState
-	slots        []*ui.State[struct{}]
-	ys           []*ui.State[float32]
-	curIdx       []int
-	curY         []float32
-	curVer       []uint64
-	buildDirty   []bool
-	vpRev        *ui.State[int]
-	activeIdx    int
-	anchorIdx    int
-	hasAnchor    bool
-	axProvider   *virtualListAccessProvider
-	selection    *focus.SelectionModel[int]
-	onActivate   func(int)
-	containerRef *ui.Ref
-	dragPressed  bool
+	poolSize      int
+	count         int
+	itemH         float32
+	vpH           float32
+	vpW           float32
+	overscan      int
+	ver           uint64
+	scroll        *ui.ScrollState
+	slots         []*ui.State[struct{}]
+	ys            []*ui.State[float32]
+	curIdx        []int
+	curY          []float32
+	curVer        []uint64
+	buildDirty    []bool
+	vpRev         *ui.State[int]
+	activeIdx     int
+	anchorIdx     int
+	hasAnchor     bool
+	axProvider    *virtualListAccessProvider
+	selection     *focus.SelectionModel[int]
+	onActivate    func(int)
+	containerRef  *ui.Ref
+	dragPressed   bool
 	dragActive    bool
 	dragFrom      int
 	dragStartWY   float32
@@ -365,7 +365,7 @@ func VirtualList(c *ui.Ctx, opts VirtualListOpts) ui.Handle {
 		if opts.Container != nil {
 			root = opts.Container(c)
 		} else {
-			root = ui.Col(c).Size(ui.Fill, ui.Fill)
+			root = ui.Col(c).Fill()
 		}
 		root = root.Ref(pool.containerRef)
 
@@ -382,8 +382,8 @@ func VirtualList(c *ui.Ctx, opts VirtualListOpts) ui.Handle {
 			OnLayout(func(bounds, _ geom.RectF) {
 				pool.vpOriginY = float32(bounds.Y)
 			}).
-			ScrollState(scroll, ui.ScrollOpts{
-				Axes: ui.ScrollVertical,
+			Scroll(ui.ScrollOpts{
+				State: scroll, Axes: ui.ScrollVertical,
 				OnOffset: func(_, sy float32) {
 					pool.sync(sy, false)
 				},
@@ -569,7 +569,7 @@ func VirtualList(c *ui.Ctx, opts VirtualListOpts) ui.Handle {
 								}
 								topY := float32(idx) * opts.RowHeight
 								if opts.Render != nil {
-									rowH := ui.Box(c).Size(ui.Fill, ui.Fill)
+									rowH := ui.Box(c).Fill()
 									if opts.Selection != nil || opts.OnActivate != nil || opts.OnReorder != nil {
 										rowH = wireVirtualListRowInteraction(c, rowH, idx, pool, opts)
 									}
@@ -577,7 +577,7 @@ func VirtualList(c *ui.Ctx, opts VirtualListOpts) ui.Handle {
 									return
 								}
 								if opts.RenderRow != nil {
-									rowH := ui.Row(c).Size(ui.Fill, ui.Fill)
+									rowH := ui.Row(c).Fill()
 									if opts.Selection != nil || opts.OnActivate != nil || opts.OnReorder != nil {
 										rowH = wireVirtualListRowInteraction(c, rowH, idx, pool, opts)
 									}
@@ -611,104 +611,102 @@ func wireVirtualListRowInteraction(
 	pool *virtualListPool,
 	opts VirtualListOpts,
 ) ui.Handle {
+	inp := ui.Input{Opaque: true}
 	if opts.OnReorder != nil {
-		h = h.Input(ui.Input{
-			Opaque: true,
-			OnPointerDown: func(ev *ui.InputEvent) {
-				if ev.Button != 0 {
+		inp.OnPointerDown = func(ev *ui.InputEvent) {
+			if ev.Button != 0 {
+				return
+			}
+			pool.dragPressed = true
+			pool.dragActive = false
+			pool.dragFrom = idx
+			pool.dragStartWY = ev.WindowY
+			ev.SetCapture()
+		}
+		inp.OnPointerMove = func(ev *ui.InputEvent) {
+			if !pool.dragPressed || pool.dragFrom < 0 {
+				return
+			}
+			if !pool.dragActive {
+				dy := ev.WindowY - pool.dragStartWY
+				if dy < 0 {
+					dy = -dy
+				}
+				if dy < 4 {
 					return
 				}
-				pool.dragPressed = true
-				pool.dragActive = false
-				pool.dragFrom = idx
-				pool.dragStartWY = ev.WindowY
-				ev.SetCapture()
-			},
-			OnPointerMove: func(ev *ui.InputEvent) {
-				if !pool.dragPressed || pool.dragFrom < 0 {
-					return
+				pool.dragActive = true
+			}
+			localY := ev.WindowY - pool.vpOriginY
+			if pool.scroll != nil && pool.itemH > 0 {
+				sx, sy := pool.scroll.Offset()
+				totalH := float32(pool.count) * pool.itemH
+				maxSY := max(totalH-pool.vpH, 0)
+				if localY < pool.itemH && sy > 0 {
+					nextSY := max(sy-pool.itemH*0.5, 0)
+					pool.scroll.ScrollTo(sx, nextSY)
+					pool.sync(nextSY, false)
+				} else if localY > pool.vpH-pool.itemH && sy < maxSY {
+					nextSY := min(sy+pool.itemH*0.5, maxSY)
+					pool.scroll.ScrollTo(sx, nextSY)
+					pool.sync(nextSY, false)
 				}
-				if !pool.dragActive {
-					dy := ev.WindowY - pool.dragStartWY
-					if dy < 0 {
-						dy = -dy
+			}
+			_, sy := pool.scroll.Offset()
+			contentY := localY + sy
+			target := int(contentY / pool.itemH)
+			if target < 0 {
+				target = 0
+			} else if target >= pool.count {
+				target = pool.count - 1
+			}
+			if pool.dragDropIdx.Peek() != target {
+				pool.dragDropIdx.Set(target)
+			}
+		}
+		inp.OnPointerUp = func(ev *ui.InputEvent) {
+			if !pool.dragPressed {
+				return
+			}
+			wasDrag := pool.dragActive
+			from := pool.dragFrom
+			to := pool.dragDropIdx.Peek()
+			pool.dragPressed = false
+			pool.dragActive = false
+			pool.dragFrom = -1
+			pool.dragDropIdx.Set(-1)
+			ev.ReleaseCapture()
+			if wasDrag {
+				pool.suppressClick = true
+			}
+			if wasDrag && from >= 0 && to >= 0 && from != to && from < pool.count && to < pool.count {
+				opts.OnReorder(from, to)
+				pool.activeIdx = to
+				if opts.Selection != nil {
+					opts.Selection.Select(to)
+				}
+				lbl := fmt.Sprintf("Item %d", from+1)
+				if opts.RowLabel != nil {
+					if l := opts.RowLabel(to); l != "" {
+						lbl = l
 					}
-					if dy < 4 {
-						return
-					}
-					pool.dragActive = true
 				}
-				localY := ev.WindowY - pool.vpOriginY
-				if pool.scroll != nil && pool.itemH > 0 {
-					sx, sy := pool.scroll.Offset()
-					totalH := float32(pool.count) * pool.itemH
-					maxSY := max(totalH-pool.vpH, 0)
-					if localY < pool.itemH && sy > 0 {
-						nextSY := max(sy-pool.itemH*0.5, 0)
-						pool.scroll.ScrollTo(sx, nextSY)
-						pool.sync(nextSY, false)
-					} else if localY > pool.vpH-pool.itemH && sy < maxSY {
-						nextSY := min(sy+pool.itemH*0.5, maxSY)
-						pool.scroll.ScrollTo(sx, nextSY)
-						pool.sync(nextSY, false)
-					}
-				}
-				_, sy := pool.scroll.Offset()
-				contentY := localY + sy
-				target := int(contentY / pool.itemH)
-				if target < 0 {
-					target = 0
-				} else if target >= pool.count {
-					target = pool.count - 1
-				}
-				if pool.dragDropIdx.Peek() != target {
-					pool.dragDropIdx.Set(target)
-				}
-			},
-			OnPointerUp: func(ev *ui.InputEvent) {
-				if !pool.dragPressed {
-					return
-				}
-				wasDrag := pool.dragActive
-				from := pool.dragFrom
-				to := pool.dragDropIdx.Peek()
+				c.Announce(fmt.Sprintf("Moved %s to position %d of %d", lbl, to+1, pool.count))
+			}
+		}
+		inp.OnPointerCancel = func(ev *ui.InputEvent) {
+			if pool.dragPressed {
 				pool.dragPressed = false
 				pool.dragActive = false
 				pool.dragFrom = -1
 				pool.dragDropIdx.Set(-1)
-				ev.ReleaseCapture()
-				if wasDrag {
-					pool.suppressClick = true
+				if ev != nil {
+					ev.ReleaseCapture()
 				}
-				if wasDrag && from >= 0 && to >= 0 && from != to && from < pool.count && to < pool.count {
-					opts.OnReorder(from, to)
-					pool.activeIdx = to
-					if opts.Selection != nil {
-						opts.Selection.Select(to)
-					}
-					lbl := fmt.Sprintf("Item %d", from+1)
-					if opts.RowLabel != nil {
-						if l := opts.RowLabel(to); l != "" {
-							lbl = l
-						}
-					}
-					c.Announce(fmt.Sprintf("Moved %s to position %d of %d", lbl, to+1, pool.count))
-				}
-			},
-			OnPointerCancel: func(ev *ui.InputEvent) {
-				if pool.dragPressed {
-					pool.dragPressed = false
-					pool.dragActive = false
-					pool.dragFrom = -1
-					pool.dragDropIdx.Set(-1)
-					if ev != nil {
-						ev.ReleaseCapture()
-					}
-				}
-			},
-		})
+			}
+		}
 	}
-	return h.OnClick(func(ev *ui.InputEvent) {
+	inp.OnClick = func(ev *ui.InputEvent) {
 		if pool.suppressClick {
 			pool.suppressClick = false
 			return
@@ -745,5 +743,6 @@ func wireVirtualListRowInteraction(
 		if opts.OnActivate != nil {
 			opts.OnActivate(idx)
 		}
-	})
+	}
+	return h.Input(inp)
 }

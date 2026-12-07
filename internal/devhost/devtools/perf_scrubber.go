@@ -26,27 +26,27 @@ func renderScrubberSubView(c *ui.Ctx, st *Store, snap perfSnapshot, selCapIdx, s
 	hasCap := capSum.CaptureID != 0 || capSum.PrimCount > 0 || len(capSum.Batches) > 0 || len(capSum.Layers) > 0
 
 	// Clear Capture <-> Scrub Mode header & action bar (structured non-wrapping rows).
-	ui.Col(c).W(ui.Fill).H(ui.Hug).Bg(ColChrome).Pad(ui.PadXY(10, 8)).Gap(6).Body(func() {
+	ui.Col(c).W(ui.Fill).H(ui.Hug).Bg(ColChrome).PadXY(10, 8).Gap(6).Body(func() {
 		ui.Row(c).W(ui.Fill).H(ui.Px(22)).Gap(6).
 			Align(ui.AlignSpaceBetween, ui.AlignCenter).
 			Body(func() {
 				if scrubbing {
 					ui.Key(c, "mode-scrub", func() {
-						DevBadge(c, fmt.Sprintf("FROZEN SCRUB · Cap #%d", capSum.CaptureID), ColAmber, ColAmberFill, ColAmber.WithAlpha(0.7)).Shrink(1).MinW(ui.Px(0))
+						DevBadge(c, fmt.Sprintf("FROZEN SCRUB · Cap #%d", capSum.CaptureID), ColAmber, ColAmberFill, ColAmber.WithAlpha(0.7)).Shrink(1)
 					})
 				} else if hasCap {
 					ui.Key(c, "mode-live", func() {
-						DevBadge(c, fmt.Sprintf("LIVE · Cap #%d", capSum.CaptureID), ColIce, ColIceFill, ColIce.WithAlpha(0.5)).Shrink(1).MinW(ui.Px(0))
+						DevBadge(c, fmt.Sprintf("LIVE · Cap #%d", capSum.CaptureID), ColIce, ColIceFill, ColIce.WithAlpha(0.5)).Shrink(1)
 					})
 				} else {
 					ui.Key(c, "mode-none", func() {
-						DevBadge(c, "NO CAPTURE", ColTextDim, ColWell, ColHairline).Shrink(0)
+						DevBadge(c, "NO CAPTURE", ColTextDim, ColWell, ColHairline)
 					})
 				}
-				DevBadge(c, fmt.Sprintf("%d/8 FIFO", len(snap.captures)), ColTextMuted, ColWell, ColHairline).Shrink(0)
+				DevBadge(c, fmt.Sprintf("%d/8 FIFO", len(snap.captures)), ColTextMuted, ColWell, ColHairline)
 			})
 
-		ui.Row(c).W(ui.Fill).H(ui.Px(24)).Gap(5).Align(ui.AlignStart, ui.AlignCenter).Body(func() {
+		ui.Row(c).W(ui.Fill).H(ui.Px(24)).Gap(5).Cross(ui.AlignCenter).Body(func() {
 			DevButton(c, "Capture Now", BtnPrimary, DevButtonOpts{
 				Icon:      icon.Camera,
 				HasIcon:   true,
@@ -92,7 +92,7 @@ func renderScrubberSubView(c *ui.Ctx, st *Store, snap perfSnapshot, selCapIdx, s
 		if len(snap.captures) > 0 {
 			ui.Key(c, "cap-bar", func() {
 				ui.Wrap(c).W(ui.Fill).H(ui.Hug).Gap(5).
-					Align(ui.AlignStart, ui.AlignCenter).
+					Cross(ui.AlignCenter).
 					Body(func() {
 						for i, cp := range snap.captures {
 							cp := cp
@@ -120,9 +120,9 @@ func renderScrubberSubView(c *ui.Ctx, st *Store, snap perfSnapshot, selCapIdx, s
 
 	if !hasCap {
 		ui.Key(c, "no-cap", func() {
-			ui.Row(c).W(ui.Fill).H(ui.Hug).Pad(ui.PadXY(10, 12)).Body(func() {
+			ui.Row(c).W(ui.Fill).H(ui.Hug).PadXY(10, 12).Body(func() {
 				ui.Text(c, "No active FramePlan capture — click Capture Now to snapshot primitives and batches.", StyleMonoSmall()).
-					Fg(ColTextDim).Shrink(1).MinW(ui.Px(0))
+					Fg(ColTextDim).Shrink(1)
 			})
 		})
 		return
@@ -134,7 +134,7 @@ func renderScrubberSubView(c *ui.Ctx, st *Store, snap perfSnapshot, selCapIdx, s
 		if capSum.PrimCount > 0 && capSum.EarlyZPrims > 0 {
 			earlyZRatio = min(float32(capSum.EarlyZPrims)/float32(capSum.PrimCount), 1)
 		}
-		ui.Col(c).W(ui.Fill).H(ui.Hug).Bg(ColPlate).Pad(ui.PadXY(8, 5)).Gap(5).Body(func() {
+		ui.Col(c).W(ui.Fill).H(ui.Hug).Bg(ColPlate).PadXY(8, 5).Gap(5).Body(func() {
 			ui.Wrap(c).W(ui.Fill).H(ui.Hug).Gap(10).Body(func() {
 				renderMonoKV(c, "Cap", fmt.Sprintf("#%d", capSum.CaptureID), ColIce)
 				renderMonoKV(c, "Prims", strconv.Itoa(capSum.PrimCount), ColText)
@@ -258,15 +258,15 @@ func renderScrubberSlider(c *ui.Ctx, cfg scrubberSliderCfg) {
 		effectiveCur = min(cfg.curVal, upper)
 	}
 
-	ui.Col(c).W(ui.Fill).H(ui.Hug).Bg(ColPlate).Pad(ui.PadXY(10, 7)).Gap(4).Body(func() {
+	ui.Col(c).W(ui.Fill).H(ui.Hug).Bg(ColPlate).PadXY(10, 7).Gap(4).Body(func() {
 		ui.Row(c).W(ui.Fill).H(ui.Hug).
 			Align(ui.AlignSpaceBetween, ui.AlignCenter).Gap(6).Body(func() {
 			ui.RichText(c,
 				ui.TextSpan{Text: cfg.title + " ", Color: ColTextMuted},
 				ui.TextSpan{Text: readout, Color: cfg.accent},
-			).TextStyle(StyleMonoSmall()).NoWrap(true).Truncate(ui.TruncateEnd).Shrink(1).MinW(ui.Px(0))
+			).TextStyle(StyleMonoSmall()).Ellipsis().Shrink(1)
 
-			ui.Row(c).H(ui.Hug).Gap(4).Shrink(0).Align(ui.AlignEnd, ui.AlignCenter).Body(func() {
+			ui.Row(c).H(ui.Hug).Gap(4).Align(ui.AlignEnd, ui.AlignCenter).Body(func() {
 				if upper >= 10 {
 					ui.Key(c, "dec10", func() {
 						renderActionPill(c, "-10", ColTextMuted, ColWell, ColBorder,
@@ -310,18 +310,18 @@ func renderScrubberSlider(c *ui.Ctx, cfg scrubberSliderCfg) {
 		control.Slider(c, sliderVal, func(c *ui.Ctx, parts control.SliderParts) {
 			tw := trackW.Get(c)
 			parts.Root.W(ui.Fill).H(ui.Px(28)).
-				Align(ui.AlignStart, ui.AlignCenter).
+				Cross(ui.AlignCenter).
 				OnLayout(func(bounds, _ geom.RectF) {
 					if bounds.W > 0 && float32(bounds.W) != trackW.Peek() {
 						trackW.Set(float32(bounds.W))
 					}
 				})
 			parts.Track.W(ui.Fill).H(ui.Px(28)).
-				Align(ui.AlignStart, ui.AlignCenter).
+				Cross(ui.AlignCenter).
 				Body(func() {
 					ui.Row(c).W(ui.Fill).H(ui.Px(6)).Radius(3).
 						Bg(ColTrackBg).
-						Border(ui.Border{Width: 1, Color: ColHairline}).
+						Border(ui.Stroke(1, ColHairline)).
 						Clip(ui.ClipRounded).
 						Body(func() {
 							if parts.Fraction > 0 {
@@ -337,7 +337,7 @@ func renderScrubberSlider(c *ui.Ctx, cfg scrubberSliderCfg) {
 			}
 			thumbX := parts.Fraction * max(tw-16, 0)
 			parts.Thumb.Float().Pos(thumbX, 6).Size(ui.Px(16), ui.Px(16)).Radius(8).
-				Bg(thumbCol).Border(ui.Border{Width: 2, Color: cfg.accent})
+				Bg(thumbCol).Border(ui.Stroke(2, cfg.accent))
 		}, control.SliderOpts{
 			Min:      0,
 			Max:      maxSlider,
@@ -359,7 +359,7 @@ func renderScrubberBatchList(c *ui.Ctx, st *Store, batches []ctl.BatchSummary, s
 	ui.Col(c).W(ui.Fill).H(ui.Hug).Bg(ColPlate).Body(func() {
 		ui.Wrap(c).W(ui.Fill).H(ui.Hug).
 			Bg(ColChrome).
-			Pad(ui.PadXY(8, 4)).
+			PadXY(8, 4).
 			Gap(8).
 			Align(ui.AlignSpaceBetween, ui.AlignCenter).
 			Body(func() {
@@ -370,7 +370,7 @@ func renderScrubberBatchList(c *ui.Ctx, st *Store, batches []ctl.BatchSummary, s
 				ui.RichText(c,
 					ui.TextSpan{Text: "BATCHES ", Color: ColTextMuted},
 					ui.TextSpan{Text: batchTxt, Color: ColBlue},
-				).TextStyle(StyleSection()).NoWrap(true)
+				).TextStyle(StyleSection()).NoWrap()
 
 				ui.Row(c).H(ui.Hug).Gap(6).Align(ui.AlignEnd, ui.AlignCenter).Body(func() {
 					renderBreakTag(c, "layer", ColOrange)
@@ -383,7 +383,7 @@ func renderScrubberBatchList(c *ui.Ctx, st *Store, batches []ctl.BatchSummary, s
 
 		if len(batches) == 0 {
 			ui.Key(c, "empty", func() {
-				ui.Row(c).W(ui.Fill).H(ui.Hug).Pad(ui.PadXY(8, 6)).Body(func() {
+				ui.Row(c).W(ui.Fill).H(ui.Hug).PadXY(8, 6).Body(func() {
 					ui.Text(c, "No GPU batches recorded in capture.", StyleMonoSmall()).Fg(ColTextDim)
 				})
 			})
@@ -423,7 +423,7 @@ func renderScrubberBatchList(c *ui.Ctx, st *Store, batches []ctl.BatchSummary, s
 									}
 									ui.Key(c, idx, func() {
 										h := ui.Row(c).W(ui.Fill).H(ui.Px(rowH)).
-											OnClick(func(*ui.InputEvent) {
+											OnClick(func() {
 												st.SetScrubLimit(-1, b.Index)
 											})
 										renderBatchRow(c, st, h, idx, b, pStart, pEnd, scrubBatch)
@@ -490,9 +490,9 @@ func renderBatchRow(c *ui.Ctx, st *Store, h ui.Handle, idx int, b ctl.BatchSumma
 		PressBg(ColActive).
 		LookTransition().
 		Border(ui.Border{Sides: [4]float32{0, 0, 1, 0}, Color: ColHairline}).
-		Pad(ui.PadTRBL(0, 8, 0, 0)).
+		PadTRBL(0, 8, 0, 0).
 		Gap(6).
-		Align(ui.AlignStart, ui.AlignCenter).
+		Cross(ui.AlignCenter).
 		Cursor(input.CursorPointer).
 		Access(ui.Access{
 			Role:    input.RoleButton,
@@ -509,14 +509,14 @@ func renderBatchRow(c *ui.Ctx, st *Store, h ui.Handle, idx int, b ctl.BatchSumma
 			},
 		}).
 		Body(func() {
-			ui.Box(c).W(ui.Px(3)).H(ui.Fill).Bg(breakCol).Shrink(0)
+			ui.Box(c).W(ui.Px(3)).H(ui.Fill).Bg(breakCol)
 			ui.RichText(c,
 				ui.TextSpan{Text: fmt.Sprintf("#%d ", b.Index), Color: ColIce},
 				ui.TextSpan{Text: b.Kind + " ", Color: KindColor(b.Kind)},
 				ui.TextSpan{Text: fmt.Sprintf("%d..%d (%dp)", pStart, pEnd, b.PrimCount), Color: ColText},
-			).TextStyle(StyleMonoSmall()).NoWrap(true).Truncate(ui.TruncateEnd).Shrink(1).MinW(ui.Px(0))
+			).TextStyle(StyleMonoSmall()).Ellipsis().Shrink(1)
 
-			ui.Row(c).H(ui.Hug).Gap(4).Shrink(0).Align(ui.AlignEnd, ui.AlignCenter).Body(func() {
+			ui.Row(c).H(ui.Hug).Gap(4).Align(ui.AlignEnd, ui.AlignCenter).Body(func() {
 				if shortBrk := shortBreakLabel(b.BreakReason); shortBrk != "" {
 					ui.Key(c, "brk", func() {
 						Chip(c, shortBrk, breakCol, ColWell)
@@ -553,9 +553,9 @@ func shortBreakLabel(reason string) string {
 }
 
 func renderBreakTag(c *ui.Ctx, label string, col ui.Color) {
-	ui.Row(c).H(ui.Hug).Gap(3).Align(ui.AlignStart, ui.AlignCenter).Body(func() {
+	ui.Row(c).H(ui.Hug).Gap(3).Cross(ui.AlignCenter).Body(func() {
 		ui.Box(c).Size(ui.Px(6), ui.Px(6)).Radius(2).Bg(col)
-		ui.Text(c, label, StyleMonoSmall()).Fg(ColTextDim).NoWrap(true)
+		ui.Text(c, label, StyleMonoSmall()).Fg(ColTextDim).NoWrap()
 	})
 }
 
@@ -575,8 +575,8 @@ func breakReasonColor(reason string) ui.Color {
 }
 
 func renderCaptureLayerStrip(c *ui.Ctx, st *Store, layers []ctl.LayerSummary) {
-	ui.Col(c).W(ui.Fill).H(ui.Hug).Bg(ColPlate).Pad(ui.PadXY(8, 5)).Gap(4).Body(func() {
-		ui.Text(c, "SCENE LAYERS", StyleSection()).Fg(ColTextMuted).NoWrap(true)
+	ui.Col(c).W(ui.Fill).H(ui.Hug).Bg(ColPlate).PadXY(8, 5).Gap(4).Body(func() {
+		ui.Text(c, "SCENE LAYERS", StyleSection()).Fg(ColTextMuted).NoWrap()
 		ui.Wrap(c).W(ui.Fill).H(ui.Hug).Gap(5).Body(func() {
 			for i, layer := range layers {
 				layer := layer

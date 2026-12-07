@@ -84,7 +84,7 @@ func renderAtlasPanel(c *ui.Ctx, st *Store) {
 			W(ui.Fill).
 			H(ui.Hug).
 			Bg(ColChrome).
-			Pad(ui.PadXY(8, 6)).
+			PadXY(8, 6).
 			Gap(6).
 			Body(func() {
 				DevMetricCell(c, "GPU BACKING", fmtBytes(reportedTotal), ColTextStrong)
@@ -94,7 +94,7 @@ func renderAtlasPanel(c *ui.Ctx, st *Store) {
 		HairlineH(c)
 
 		// Memory breakdown legend (fixed 2-column rows) & proportional bar.
-		ui.Col(c).W(ui.Fill).H(ui.Hug).Pad(ui.PadXY(8, 6)).Gap(5).Body(func() {
+		ui.Col(c).W(ui.Fill).H(ui.Hug).PadXY(8, 6).Gap(5).Body(func() {
 			ui.Col(c).W(ui.Fill).H(ui.Hug).Gap(3).Body(func() {
 				for i := 0; i < len(slices); i += 2 {
 					rowIdx := i / 2
@@ -104,15 +104,15 @@ func renderAtlasPanel(c *ui.Ctx, st *Store) {
 								idx := i + j
 								ui.Key(c, j, func() {
 									if idx >= len(slices) {
-										ui.Spacer(c).W(ui.Flex(1)).MinW(ui.Px(0))
+										ui.Spacer(c)
 										return
 									}
 									s := slices[idx]
 									ui.Key(c, s.key, func() {
-										ui.Row(c).W(ui.Flex(1)).MinW(ui.Px(0)).H(ui.Fill).Align(ui.AlignStart, ui.AlignCenter).Gap(4).Body(func() {
-											ui.Box(c).Size(ui.Px(6), ui.Px(6)).Radius(2).Bg(s.color).Shrink(0)
-											ui.Text(c, s.label, StyleMonoSmall()).Fg(ColTextMuted).NoWrap(true).Shrink(0)
-											ui.Text(c, fmtBytes(s.bytes), StyleMonoSmall()).Fg(ColTextStrong).NoWrap(true).Truncate(ui.TruncateEnd).Shrink(1).MinW(ui.Px(0))
+										ui.Row(c).W(ui.Flex(1)).H(ui.Fill).Cross(ui.AlignCenter).Gap(4).Body(func() {
+											ui.Box(c).Size(ui.Px(6), ui.Px(6)).Radius(2).Bg(s.color)
+											ui.Text(c, s.label, StyleMonoSmall()).Fg(ColTextMuted).NoWrap()
+											ui.Text(c, fmtBytes(s.bytes), StyleMonoSmall()).Fg(ColTextStrong).Ellipsis().Shrink(1)
 										})
 									})
 								})
@@ -125,7 +125,7 @@ func renderAtlasPanel(c *ui.Ctx, st *Store) {
 			ui.Row(c).W(ui.Fill).H(ui.Px(8)).
 				Radius(3).
 				Bg(ColWell).
-				Border(ui.Border{Width: 1, Color: ColHairline}).
+				Border(ui.Stroke(1, ColHairline)).
 				Clip(ui.ClipRounded).
 				Access(ui.Access{
 					Role:   input.RoleGroup,
@@ -148,7 +148,7 @@ func renderAtlasPanel(c *ui.Ctx, st *Store) {
 					}
 					if !hasAny {
 						ui.Key(c, "empty", func() {
-							ui.Box(c).W(ui.Fill).H(ui.Fill).Bg(ColTrackBg)
+							ui.Box(c).Fill().Bg(ColTrackBg)
 						})
 					}
 				})
@@ -157,17 +157,17 @@ func renderAtlasPanel(c *ui.Ctx, st *Store) {
 
 		SectionHeader(c, "ATLAS TIERS", func() {
 			ui.Text(c, fmt.Sprintf("%d tiers · %d pages", len(atlas.Kinds), totalPages), StyleMonoSmall()).
-				Fg(ColTextDim).NoWrap(true).Shrink(0)
+				Fg(ColTextDim).NoWrap()
 		})
 		HairlineH(c)
 
 		if len(atlas.Kinds) == 0 {
 			ui.Row(c).W(ui.Fill).H(ui.Hug).
-				Pad(ui.PadXY(8, 10)).
-				Align(ui.AlignStart, ui.AlignCenter).
+				PadXY(8, 10).
+				Cross(ui.AlignCenter).
 				Body(func() {
 					ui.Text(c, "Zero allocation / Idle — no GPU atlas pages allocated.", StyleMonoSmall()).
-						Fg(ColTextDim).Shrink(1).MinW(ui.Px(0))
+						Fg(ColTextDim).Shrink(1)
 				})
 			return
 		}
@@ -198,40 +198,40 @@ func renderAtlasTierRow(c *ui.Ctx, k AtlasKindStats) {
 		Bg(ColPlate).
 		HoverBg(ColHover).
 		LookTransition().
-		Pad(ui.PadXY(8, 6)).
+		PadXY(8, 6).
 		Gap(4).
 		Body(func() {
 			// Fixed single-line tier header (truncates details safely down to 300px without wrap reflow).
 			ui.Row(c).W(ui.Fill).H(ui.Px(20)).Gap(6).
 				Align(ui.AlignSpaceBetween, ui.AlignCenter).
 				Body(func() {
-					ui.Row(c).H(ui.Fill).Gap(6).Align(ui.AlignStart, ui.AlignCenter).Shrink(1).MinW(ui.Px(0)).Body(func() {
-						Chip(c, atlasTierDisplayName(k.Kind), tierCol, tierCol.WithAlpha(0.16)).Shrink(0)
+					ui.Row(c).H(ui.Fill).Gap(6).Cross(ui.AlignCenter).Shrink(1).Body(func() {
+						Chip(c, atlasTierDisplayName(k.Kind), tierCol, tierCol.WithAlpha(0.16))
 						metaTxt := fmt.Sprintf("%d/%d act · %d pin", k.ActivePages, k.Pages, k.PinnedPages)
 						metaCol := ColTextMuted
 						if k.Pages == 0 {
 							metaTxt = "Idle (0 pages)"
 							metaCol = ColTextDim
 						}
-						ui.Text(c, metaTxt, StyleMonoSmall()).Fg(metaCol).NoWrap(true).Truncate(ui.TruncateEnd).Shrink(1).MinW(ui.Px(0))
+						ui.Text(c, metaTxt, StyleMonoSmall()).Fg(metaCol).Ellipsis().Shrink(1)
 					})
 
-					ui.Row(c).H(ui.Fill).Gap(6).Align(ui.AlignEnd, ui.AlignCenter).Shrink(0).Body(func() {
+					ui.Row(c).H(ui.Fill).Gap(6).Align(ui.AlignEnd, ui.AlignCenter).Body(func() {
 						if k.TotalArea > 0 {
 							ui.Key(c, "area", func() {
 								ui.RichText(c,
 									ui.TextSpan{Text: fmt.Sprintf("%d/%d ", k.UsedArea, k.TotalArea), Color: ColTextMuted},
 									ui.TextSpan{Text: fmt.Sprintf("%.1f%%", fillPct), Color: tierCol},
-								).TextStyle(StyleMonoSmall()).NoWrap(true)
+								).TextStyle(StyleMonoSmall()).NoWrap()
 							})
 						} else {
 							ui.Key(c, "pct", func() {
-								ui.Text(c, fmt.Sprintf("%.1f%%", fillPct), StyleMonoSmall()).Fg(tierCol).NoWrap(true)
+								ui.Text(c, fmt.Sprintf("%.1f%%", fillPct), StyleMonoSmall()).Fg(tierCol).NoWrap()
 							})
 						}
 						if k.BackingBytes > 0 {
 							ui.Key(c, "bytes", func() {
-								ui.Text(c, fmtBytes(uint64(k.BackingBytes)), StyleMonoSmall()).Fg(ColText).NoWrap(true)
+								ui.Text(c, fmtBytes(uint64(k.BackingBytes)), StyleMonoSmall()).Fg(ColText).NoWrap()
 							})
 						}
 					})
@@ -260,7 +260,7 @@ func renderAtlasTierRow(c *ui.Ctx, k AtlasKindStats) {
 				H(ui.Px(gridH)).
 				Bg(ColWell).
 				Radius(3).
-				Border(ui.Border{Width: 1, Color: ColHairline}).
+				Border(ui.Stroke(1, ColHairline)).
 				Access(ui.Access{
 					Role:   input.RoleGroup,
 					Label:  fmt.Sprintf("%s Atlas Page Grid", k.Kind),

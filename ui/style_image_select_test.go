@@ -13,29 +13,21 @@ import (
 	"github.com/ekesti/etch/ui/uitest"
 )
 
-func TestStyleFullParityAndMergePrecedence(t *testing.T) {
+func TestStyleInteractiveMergePrecedence(t *testing.T) {
 	t.Parallel()
 	base := ui.Style{}.
-		Align(ui.AlignCenter, ui.AlignCenter).
-		Gap(6).
 		Bg(ui.Hex(0x111111)).
-		Translate(4, 8).
-		ScaleXY(1.2, 1.2).
-		HoverBg(ui.Hex(0x222222)).
-		Opaque()
+		Fg(ui.Hex(0x222222)).
+		Opacity(0.8).
+		Border(ui.Stroke(1, ui.Hex(0x333333)))
 	over := ui.Style{}.
-		Align(ui.AlignEnd, ui.AlignEnd).
-		Justify(ui.AlignEnd).
-		Rotate(0.25).
-		PassThrough().
-		Group()
+		Bg(ui.Hex(0x444444)).
+		Opacity(0.5)
 	merged := base.Merge(over)
 
-	var r geomCheck
-	_ = r
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
-		ui.Box(c).TestID("styled").Size(ui.Px(120), ui.Px(60)).Apply(merged).Body(func() {
-			ui.Text(c, "Hi", ui.TextStyle{})
+		ui.Box(c).TestID("styled").Size(ui.Px(120), ui.Px(60)).Center().Gap(6).Hover(merged).Body(func() {
+			ui.Text(c, "Hi")
 		})
 	}, uitest.TestViewOptions{Width: 200, Height: 120, Scale: 1, Backend: "software"})
 	if err != nil {
@@ -49,8 +41,6 @@ func TestStyleFullParityAndMergePrecedence(t *testing.T) {
 		t.Fatalf("unexpected bounds: %+v", n.Bounds)
 	}
 }
-
-type geomCheck struct{}
 
 func TestAsyncImageLifecycleAndZeroLeaks(t *testing.T) {
 	t.Parallel()

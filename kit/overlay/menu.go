@@ -68,18 +68,18 @@ type MenuOpts struct {
 
 // ContextMenuOpts configures a headless ContextMenu attached to a target region.
 type ContextMenuOpts struct {
-	Open            *ui.State[bool]
-	Focusable       *bool // nil defaults to true
-	ZOrder          int32
-	Transition      motion.TransitionSpec
-	CloseOnSelect   *bool
-	Loop            *bool
-	SubmenuSide     ui.AnchorSide
-	TypeaheadReset  time.Duration
-	Label           string
-	Description     string
-	TestID          string
-	CtrlClick       *bool // nil defaults to true on macOS (darwin) and false elsewhere
+	Open           *ui.State[bool]
+	Focusable      *bool // nil defaults to true
+	ZOrder         int32
+	Transition     motion.TransitionSpec
+	CloseOnSelect  *bool
+	Loop           *bool
+	SubmenuSide    ui.AnchorSide
+	TypeaheadReset time.Duration
+	Label          string
+	Description    string
+	TestID         string
+	CtrlClick      *bool // nil defaults to true on macOS (darwin) and false elsewhere
 	// OnNativeOpen, when non-nil, is called at window DIP (x, y) before opening
 	// the drawn portal. Return true if handled natively; return false to fall back
 	// to the drawn menu.
@@ -283,9 +283,9 @@ func Menu(
 				Description: o.Description,
 				TestID:      o.TestID,
 				States:      trigStates,
-				HasPopup: input.PopupMenu,
-				Controls: slot.controlsBuf,
-				Actions:  input.ActionPress,
+				HasPopup:    input.PopupMenu,
+				Controls:    slot.controlsBuf,
+				Actions:     input.ActionPress,
 				OnAction: func(kind input.AccessActionKind, _ input.SurfaceEvent) bool {
 					if kind == input.AccessPress {
 						slot.suppressNextClick = false
@@ -316,7 +316,7 @@ func Menu(
 					slot.suppressNextClick = false
 				},
 			}).
-			OnClick(func(*ui.InputEvent) {
+			OnClick(func() {
 				if slot.suppressNextClick {
 					slot.suppressNextClick = false
 					return
@@ -812,7 +812,7 @@ func renderMenuPanel(c *ui.Ctx, st ui.PresenceState, cfg menuPanelCfg) {
 								}
 							},
 						}).
-						OnClick(func(*ui.InputEvent) {
+						OnClick(func() {
 							activateIdx(idx)
 						})
 				}

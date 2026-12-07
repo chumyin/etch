@@ -123,7 +123,7 @@ func TestAnchorCustomHitRegionNoPanicAndHideLayerSafety(t *testing.T) {
 						uiHovers++
 					}
 				}).
-				OnClick(func(e *InputEvent) { uiClicks++ })
+				OnClick(func() { uiClicks++ })
 
 			if showDecoyLayer.Get(c) {
 				Key(c, "decoy", func() {
@@ -135,7 +135,7 @@ func TestAnchorCustomHitRegionNoPanicAndHideLayerSafety(t *testing.T) {
 			}
 
 			Col(c).Size(Px(240), Px(100)).
-				ScrollState(&scrollSt, ScrollOpts{Axes: ScrollVertical}).
+				Scroll(ScrollOpts{State: &scrollSt, Axes: ScrollVertical}).
 				Body(func() {
 					ah := Box(c).
 						Size(Px(boxW.Get(c)), Px(200)).
@@ -273,7 +273,7 @@ func TestPresenceModalPortalNestedScopeDragHoverAndCustomWaitFor(t *testing.T) {
 			Box(c).Size(Px(200), Px(200)).Body(func() {
 				Box(c).
 					Size(Px(180), Px(180)).
-					OnClick(func(e *InputEvent) { bgClicks++ })
+					OnClick(func() { bgClicks++ })
 
 				Presence(c, showModal.Get(c), spec, func(c *Ctx, st PresenceState) {
 					Box(c).
@@ -297,7 +297,7 @@ func TestPresenceModalPortalNestedScopeDragHoverAndCustomWaitFor(t *testing.T) {
 										}
 										hoverState = h
 									}).
-									OnClick(func(e *InputEvent) { nestedClicks++ }).
+									OnClick(func() { nestedClicks++ }).
 									DragSource(DragSource{
 										Threshold: 4,
 										OnDragStart: func(e *InputEvent) (DragPayload, bool) {
@@ -726,7 +726,7 @@ func TestRecycledLayerIDAndReorderedLayeredSiblingsPaintOrder(t *testing.T) {
 					// Scroll container allocates parent layer (1) + content layer (2);
 					// unmounting frees child (2) before parent (1) so recycled IDs come out [2, 1].
 					Col(c).Size(Px(160), Px(120)).Clip(ClipRect).
-						ScrollState(&scrollSt, ScrollOpts{Axes: ScrollVertical}).
+						Scroll(ScrollOpts{State: &scrollSt, Axes: ScrollVertical}).
 						Body(func() {
 							Box(c).Size(Px(100), Px(200)).Bg(Hex(0x111827))
 						})

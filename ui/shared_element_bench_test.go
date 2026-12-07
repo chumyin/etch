@@ -58,7 +58,7 @@ func BenchmarkSharedPortalHeroMorph(b *testing.B) {
 
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		ui.Box(c).Size(ui.Fill, ui.Fill).Body(func() {
-			ui.Col(c).Size(ui.Px(320), ui.Px(240)).ScrollState(scroll, ui.ScrollOpts{}).Body(func() {
+			ui.Col(c).Size(ui.Px(320), ui.Px(240)).Scroll(ui.ScrollOpts{State: scroll}).Body(func() {
 				for i := range 12 {
 					ui.Key(c, i, func() {
 						ui.Box(c).

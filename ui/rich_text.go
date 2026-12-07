@@ -315,25 +315,6 @@ func (h Handle) TextStyle(s TextStyle) Handle {
 	return h
 }
 
-// Font sets the font family on a Text/RichText node.
-func (h Handle) Font(family string) Handle {
-	if h.id != 0 {
-		v := h.c.v
-		nd := &v.nodes[h.id]
-		if nd.kind == nodeText {
-			ct := v.allocColdText(nd)
-			st := v.textStyleEntry(ct).style
-			if st.Family != family {
-				st.Family = family
-				v.setColdTextStyle(ct, st)
-				ct.invalidate()
-				v.markNodeDirty(h.id, nodeDirtyLayout|nodeDirtyCommit)
-			}
-		}
-	}
-	return h
-}
-
 // FontSize sets the font size in DIPs on a Text/RichText node.
 func (h Handle) FontSize(dp float32) Handle {
 	if h.id != 0 {
@@ -344,63 +325,6 @@ func (h Handle) FontSize(dp float32) Handle {
 			st := v.textStyleEntry(ct).style
 			if st.Size != dp {
 				st.Size = dp
-				v.setColdTextStyle(ct, st)
-				ct.invalidate()
-				v.markNodeDirty(h.id, nodeDirtyLayout|nodeDirtyCommit)
-			}
-		}
-	}
-	return h
-}
-
-// Weight sets the font weight (100..900) on a Text/RichText node.
-func (h Handle) Weight(weight int) Handle {
-	if h.id != 0 {
-		v := h.c.v
-		nd := &v.nodes[h.id]
-		if nd.kind == nodeText {
-			ct := v.allocColdText(nd)
-			st := v.textStyleEntry(ct).style
-			if st.Weight != weight {
-				st.Weight = weight
-				v.setColdTextStyle(ct, st)
-				ct.invalidate()
-				v.markNodeDirty(h.id, nodeDirtyLayout|nodeDirtyCommit)
-			}
-		}
-	}
-	return h
-}
-
-// LineHeight sets the line-height multiplier on a Text/RichText node.
-func (h Handle) LineHeight(lh float32) Handle {
-	if h.id != 0 {
-		v := h.c.v
-		nd := &v.nodes[h.id]
-		if nd.kind == nodeText {
-			ct := v.allocColdText(nd)
-			st := v.textStyleEntry(ct).style
-			if st.LineHeight != lh {
-				st.LineHeight = lh
-				v.setColdTextStyle(ct, st)
-				ct.invalidate()
-				v.markNodeDirty(h.id, nodeDirtyLayout|nodeDirtyCommit)
-			}
-		}
-	}
-	return h
-}
-
-// LetterSpacing sets per-character spacing in DIPs on a Text/RichText node.
-func (h Handle) LetterSpacing(ls float32) Handle {
-	if h.id != 0 {
-		v := h.c.v
-		nd := &v.nodes[h.id]
-		if nd.kind == nodeText {
-			ct := v.allocColdText(nd)
-			st := v.textStyleEntry(ct).style
-			if st.LetterSpacing != ls {
-				st.LetterSpacing = ls
 				v.setColdTextStyle(ct, st)
 				ct.invalidate()
 				v.markNodeDirty(h.id, nodeDirtyLayout|nodeDirtyCommit)

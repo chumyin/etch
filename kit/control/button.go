@@ -92,7 +92,7 @@ func Button(c *ui.Ctx, onClick func(), opts ...ButtonOpts) ui.Handle {
 	}
 	if onClick != nil {
 		h = h.
-			OnClick(func(*ui.InputEvent) {
+			OnClick(func() {
 				if !o.Disabled {
 					onClick()
 				}
@@ -187,7 +187,7 @@ func ToggleButton(
 					return false
 				},
 			}).
-			OnClick(func(*ui.InputEvent) {
+			OnClick(func() {
 				flip()
 			}).
 			OnKeyDown(func(ev *ui.InputEvent) {
@@ -259,7 +259,7 @@ func Link(c *ui.Ctx, onNavigate func(), opts ...LinkOpts) ui.Handle {
 	}
 	if onNavigate != nil {
 		h = h.
-			OnClick(func(*ui.InputEvent) {
+			OnClick(func() {
 				if !o.Disabled {
 					onNavigate()
 				}

@@ -58,7 +58,7 @@ func TestVirtualList1MRecyclingSelectionAndAccessProvider(t *testing.T) {
 					}
 					h.PadXY(10, 0).Bg(bg).Align(ui.AlignStart, ui.AlignCenter).Body(func() {
 						ui.Text(c, fmt.Sprintf("v%d row %d", v, rowIndex), text.Style{Size: 13}).
-							Fg(ui.Hex(0x0F172A)).NoWrap(true)
+							Fg(ui.Hex(0x0F172A)).NoWrap()
 					})
 				},
 			})

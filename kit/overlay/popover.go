@@ -177,7 +177,7 @@ func Popover(
 					slot.suppressNextClick = false
 				},
 			}).
-			OnClick(func(*ui.InputEvent) {
+			OnClick(func() {
 				if slot.suppressNextClick {
 					slot.suppressNextClick = false
 					return

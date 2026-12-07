@@ -339,80 +339,80 @@ func (a TabsAPI[T]) TabList(
 						ctrl.tabHandles[idx] = h
 					}
 
-				h = h.
-					Focusable().
-					Disabled(dis).
-					TabIndex(roving.TabIndex(c, idx)).
-					OnFocus(func(bool) {
-						roving.SetActive(idx)
-						ctrl.focusedIdx.Set(idx)
-					}).
-					OnBlur(func() {
-						if ctrl.focusedIdx.Peek() == idx {
-							ctrl.focusedIdx.Set(-1)
-						}
-					}).
-					Access(ui.Access{
-						Role:     input.RoleTab,
-						Label:    lbl,
-						TestID:   itemTestID,
-						States:   states,
-						Actions:  input.ActionPress,
-						PosInSet: idx + 1,
-						SetSize:  count,
-						Controls: ctrl.panelControls[idx],
-						OnAction: func(kind input.AccessActionKind, _ input.SurfaceEvent) bool {
-							if !dis && kind == input.AccessPress {
+					h = h.
+						Focusable().
+						Disabled(dis).
+						TabIndex(roving.TabIndex(c, idx)).
+						OnFocus(func(bool) {
+							roving.SetActive(idx)
+							ctrl.focusedIdx.Set(idx)
+						}).
+						OnBlur(func() {
+							if ctrl.focusedIdx.Peek() == idx {
+								ctrl.focusedIdx.Set(-1)
+							}
+						}).
+						Access(ui.Access{
+							Role:     input.RoleTab,
+							Label:    lbl,
+							TestID:   itemTestID,
+							States:   states,
+							Actions:  input.ActionPress,
+							PosInSet: idx + 1,
+							SetSize:  count,
+							Controls: ctrl.panelControls[idx],
+							OnAction: func(kind input.AccessActionKind, _ input.SurfaceEvent) bool {
+								if !dis && kind == input.AccessPress {
+									roving.FocusItem(idx)
+									selectIndex(idx)
+									return true
+								}
+								return false
+							},
+						}).
+						OnClick(func() {
+							if !dis {
+								ctrl.ta.Clear()
 								roving.FocusItem(idx)
 								selectIndex(idx)
-								return true
 							}
-							return false
-						},
-					}).
-					OnClick(func(*ui.InputEvent) {
-						if !dis {
-							ctrl.ta.Clear()
-							roving.FocusItem(idx)
-							selectIndex(idx)
-						}
-					}).
-					OnKeyDown(func(ev *ui.InputEvent) {
-						if a.opts.Disabled {
-							return
-						}
-						if nxt, moved := roving.HandleKey(c, idx, ev); moved {
-							ctrl.ta.Clear()
-							if a.opts.Activation == TabAutomatic {
-								selectIndex(nxt)
+						}).
+						OnKeyDown(func(ev *ui.InputEvent) {
+							if a.opts.Disabled {
+								return
 							}
-							return
-						}
-						if a.opts.Activation == TabManual && !dis && (ev.Key == input.KeyEnter || ev.Key == input.KeySpace) {
-							ctrl.ta.Clear()
-							selectIndex(idx)
-							ev.StopPropagation()
-							return
-						}
-						if nxt, ok := ctrl.ta.MatchKey(ev, count, idx, itemLabelAt, isItemDisabled); ok {
-							roving.FocusItem(nxt)
-							if a.opts.Activation == TabAutomatic {
-								selectIndex(nxt)
+							if nxt, moved := roving.HandleKey(c, idx, ev); moved {
+								ctrl.ta.Clear()
+								if a.opts.Activation == TabAutomatic {
+									selectIndex(nxt)
+								}
+								return
 							}
-							ev.StopPropagation()
-						}
-					})
-				if !dis {
-					h = h.Cursor(input.CursorPointer)
-				}
+							if a.opts.Activation == TabManual && !dis && (ev.Key == input.KeyEnter || ev.Key == input.KeySpace) {
+								ctrl.ta.Clear()
+								selectIndex(idx)
+								ev.StopPropagation()
+								return
+							}
+							if nxt, ok := ctrl.ta.MatchKey(ev, count, idx, itemLabelAt, isItemDisabled); ok {
+								roving.FocusItem(nxt)
+								if a.opts.Activation == TabAutomatic {
+									selectIndex(nxt)
+								}
+								ev.StopPropagation()
+							}
+						})
+					if !dis {
+						h = h.Cursor(input.CursorPointer)
+					}
 
-				itemRender(c, h, item, TabState{
-					Selected: sel,
-					Focused:  foc,
-					Disabled: dis,
-					Index:    idx,
-					Count:    count,
-				})
+					itemRender(c, h, item, TabState{
+						Selected: sel,
+						Focused:  foc,
+						Disabled: dis,
+						Index:    idx,
+						Count:    count,
+					})
 				})
 			}
 		}
@@ -462,8 +462,6 @@ func (a TabsAPI[T]) Panel(c *ui.Ctx, item T, body func(c *ui.Ctx, h ui.Handle, s
 							Phase:    ui.PresencePresent,
 							Shown:    isSelected,
 							Progress: prog,
-							WaitFor:  func(ui.Float) {},
-							Done:     func() {},
 						})
 					}
 				})
