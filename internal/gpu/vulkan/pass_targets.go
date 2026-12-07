@@ -291,7 +291,8 @@ func passNeedsStencil(plan *scene.FramePlan, ops []scene.PassOp) bool {
 			continue
 		}
 		for bi := op.BatchStart; bi < op.BatchStart+op.BatchCount; bi++ {
-			if plan.Batches[bi].Clip == scene.ClipStencil {
+			b := plan.Batches[bi]
+			if b.Shader == scene.ShaderCustom && b.Clip == scene.ClipStencil {
 				return true
 			}
 		}
