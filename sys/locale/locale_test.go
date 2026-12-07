@@ -154,6 +154,7 @@ func TestDevOverrideTransientAndPseudo(t *testing.T) {
 		_ = SetDevOverride("")
 		SetLocale("")
 		SetLanguages("en")
+		_ = ChosenLocale()
 		host.AppPath = origAppPath
 	})
 

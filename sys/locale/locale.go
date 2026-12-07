@@ -46,10 +46,16 @@ type localeState struct {
 	generation uint64
 	// shown is what the app shows, as the windows and listeners last heard
 	// of it, nil before anything asked.
-	shown atomic.Pointer[shownLocale]
+	shown    atomic.Pointer[shownLocale]
+	fallback atomic.Pointer[fallbackCache]
 
 	onLocaleChanged host.Listeners[func(string)]
 	onRegionChanged host.Listeners[func(input.Region)]
+}
+
+type fallbackCache struct {
+	env   string
+	shown *shownLocale
 }
 
 // shownLocale is the language and the formats the app shows.
@@ -102,6 +108,7 @@ func SetLanguages(tags ...string) {
 	if len(out) == 0 {
 		locales.languages = nil
 	}
+	locales.fallback.Store(nil)
 	locales.mu.Unlock()
 	if host.PostMain != nil {
 		host.PostMain(func() { updateLocale(true) })
@@ -167,6 +174,7 @@ func SetLocale(tag string) {
 		}
 		locales.override, locales.chosen = normalized, true
 		save := !locales.fromEnv
+		locales.fallback.Store(nil)
 		locales.mu.Unlock()
 		if save {
 			saveLocale(normalized)
@@ -272,6 +280,7 @@ func SetDevOverride(tag string) error {
 	apply := func() {
 		locales.mu.Lock()
 		locales.devOverride = normalized
+		locales.fallback.Store(nil)
 		locales.mu.Unlock()
 		if host.Backend != nil && host.Initialized != nil && host.Initialized() && host.Backend() != nil {
 			updateLocale(true)
@@ -327,19 +336,25 @@ func shown() *shownLocale {
 }
 
 func fallbackShown() *shownLocale {
+	env := os.Getenv("ETCH_LOCALE")
+	if fc := locales.fallback.Load(); fc != nil && fc.env == env {
+		return fc.shown
+	}
 	locales.mu.Lock()
 	eff := locales.devOverride
 	if eff == "" {
 		eff = locales.override
 	}
 	if eff == "" {
-		if envTag := normalizeLocale(os.Getenv("ETCH_LOCALE")); envTag != "" {
+		if envTag := normalizeLocale(env); envTag != "" {
 			eff = envTag
 		}
 	}
 	loc := resolveLocale(eff, nil, appLanguages(locales.languages))
+	s := &shownLocale{locale: loc}
+	locales.fallback.Store(&fallbackCache{env: env, shown: s})
 	locales.mu.Unlock()
-	return &shownLocale{locale: loc}
+	return s
 }
 
 // startLocale tells the backend the app's languages, once it runs. Main
@@ -482,6 +497,7 @@ func loadLocale() {
 	tag = normalizeLocale(tag)
 	locales.mu.Lock()
 	locales.override, locales.fromEnv = tag, fromEnv && tag != ""
+	locales.fallback.Store(nil)
 	locales.mu.Unlock()
 }
 
@@ -669,7 +685,7 @@ func isRTLLocale(tag string) bool {
 }
 
 func matchLocale(want, supported []string) string {
-	if len(supported) == 0 {
+	if len(want) == 0 || len(supported) == 0 {
 		return ""
 	}
 	var supTags []language.Tag
