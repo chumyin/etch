@@ -1060,6 +1060,7 @@ Flags:
   capabilities                      Show supported DevTools host capabilities & commands
   commands                          List all supported server commands
   windows [resize <w> <h> [id]]      List open Etch windows or resize one
+  i18n [locale <tag|reset>]         Inspect i18n locale & catalogs or switch live locale
   diag                              Aggregate status, env, l1, audits, and recent jank in one shot
   session <reload-prepare|reload-clear|quit>
   reload [stateFile]                Shorthand for 'session reload-prepare'

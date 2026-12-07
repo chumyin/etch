@@ -154,6 +154,14 @@ func TestCtlHumanFormatters(t *testing.T) {
 		t.Fatalf("unexpected windows output: %s", winsOut)
 	}
 
+	i18nRaw := json.RawMessage(`{"locale":"en-XA","dev_override":"en-XA","pseudo":true,"supported_languages":["en","ja","zh-Hans"],"catalogs":[{"name":"locales","source":"en","messages":10,"languages":["en","ja","zh-Hans"]}]}`)
+	i18nOut := formatI18nHuman(i18nRaw, plainSt)
+	for _, want := range []string{"en-XA", "[pseudo]", "en, ja, zh-Hans", "messages=10"} {
+		if !strings.Contains(i18nOut, want) {
+			t.Fatalf("expected %q in i18n output:\n%s", want, i18nOut)
+		}
+	}
+
 	genericOut := formatGenericJSONHuman(json.RawMessage(`{"dark":true,"scale":2}`), plainSt, 10)
 	if !strings.Contains(genericOut, "dark: true") || !strings.Contains(genericOut, "scale: 2") {
 		t.Fatalf("unexpected generic output: %s", genericOut)

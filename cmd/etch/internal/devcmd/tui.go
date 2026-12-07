@@ -289,6 +289,7 @@ func (u *devTerminalUI) printHelp() {
 		{"f", "Toggle live reload changed-area flash overlay (--live)"},
 		{"d", "Toggle Light / Dark appearance override (env set)"},
 		{"l", "Toggle LTR / RTL layout direction override (env set)"},
+		{"L", "Cycle active locale across catalog languages & pseudo-locales"},
 		{"m", "Cycle motion speed (1.0x → 0.25x → paused → 1.0x)"},
 		{"s", "Single-step paused motion +16.67ms frame"},
 		{"p", "Print live 9-phase probe & memory summary"},

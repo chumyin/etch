@@ -63,6 +63,14 @@ func TestClassifyReloadEventAllTiers(t *testing.T) {
 			wantTier: tier1ProcessSwap,
 		},
 		{
+			name: "locale_json_tier1",
+			ev: watchEvent{
+				Kind:        changeLocale,
+				LocaleFiles: []string{filepath.Join(workDir, "locales/en.json")},
+			},
+			wantTier: tier1ProcessSwap,
+		},
+		{
 			name: "empty_event_noop",
 			ev: watchEvent{
 				Kind: changeNone,

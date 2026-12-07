@@ -116,10 +116,12 @@ type devSupervisor struct {
 	replayJSON string
 	keyCh      chan string
 
-	darkOverride bool
-	rtlOverride  bool
-	motionMode   int // 0=1.0x, 1=0.25x, 2=paused
-	reloads      int
+	darkOverride    bool
+	rtlOverride     bool
+	motionMode      int // 0=1.0x, 1=0.25x, 2=paused
+	localeIx        int
+	lastLocaleGenAt time.Time
+	reloads         int
 	readyDur     time.Duration
 	buildErr     bool
 
@@ -543,6 +545,8 @@ func (s *devSupervisor) Run(ctx context.Context) error {
 				s.toggleDark()
 			case "l", "rtl":
 				s.toggleRTL()
+			case "L", "locale":
+				s.cycleLocale()
 			case "m", "motion":
 				s.cycleMotion()
 			case "s", "step":
@@ -555,6 +559,14 @@ func (s *devSupervisor) Run(ctx context.Context) error {
 				s.ui.printHelp()
 			}
 		case ev := <-watchCh:
+			if s.isSelfLocaleGenEvent(ev) {
+				continue
+			}
+			if len(ev.LocaleFiles) > 0 {
+				if err := s.regenLocales(ev.LocaleFiles); err != nil {
+					s.ui.logWarn("i18n gen failed: " + err.Error())
+				}
+			}
 			dec := classifyReloadEvent(ev, s.cfg.WorkDir, s.tier0)
 			switch dec.Tier {
 			case tier0Noop:
@@ -589,7 +601,11 @@ func (s *devSupervisor) Run(ctx context.Context) error {
 				if len(dec.TokenFiles) > 0 {
 					s.applyTokenFiles(dec.TokenFiles)
 				}
-				s.rebuildAndSwap(ctx, shortFileList(s.cfg.WorkDir, ev.GoFiles), false)
+				reason := dec.Reason
+				if reason == "" {
+					reason = shortFileList(s.cfg.WorkDir, ev.GoFiles)
+				}
+				s.rebuildAndSwap(ctx, reason, false)
 			}
 		}
 	}

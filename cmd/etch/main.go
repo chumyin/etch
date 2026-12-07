@@ -8,6 +8,7 @@ import (
 	"github.com/ekesti/etch/cmd/etch/internal/buildcmd"
 	"github.com/ekesti/etch/cmd/etch/internal/ctlcmd"
 	"github.com/ekesti/etch/cmd/etch/internal/devcmd"
+	"github.com/ekesti/etch/cmd/etch/internal/i18ncmd"
 	"github.com/ekesti/etch/cmd/etch/internal/tracecmd"
 )
 
@@ -27,6 +28,8 @@ func runCLI(args []string) int {
 		return ctlcmd.Run(args[1:])
 	case "build":
 		return buildcmd.Run(args[1:])
+	case "i18n":
+		return i18ncmd.Run(args[1:])
 	case "trace":
 		return tracecmd.Run(args[1:])
 	case "version", "-v", "--version":
@@ -53,6 +56,7 @@ Commands:
   ctl       Control and inspect a running Etch dev/probe session
   trace     Export recorded input traces to Perfetto JSON or uitest Go code
   build     Build a release binary or macOS .app bundle
+  i18n      Compile, sync, check, and extract multi-locale catalogs
   version   Print Etch version
   help      Show this help
 

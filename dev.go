@@ -14,6 +14,7 @@ import (
 	devclient "github.com/ekesti/etch/internal/devhost/client"
 	"github.com/ekesti/etch/internal/devparam"
 	"github.com/ekesti/etch/internal/os/driver"
+	"github.com/ekesti/etch/internal/os/host"
 	"github.com/ekesti/etch/rt/probe"
 	"github.com/ekesti/etch/rt/probe/ctl"
 )
@@ -48,6 +49,17 @@ type devWindowInfo struct {
 	Maximized  bool   `json:"maximized,omitempty"`
 	FullScreen bool   `json:"fullscreen,omitempty"`
 	Focused    bool   `json:"focused,omitempty"`
+}
+
+type devI18nInfo struct {
+	Locale             string   `json:"locale"`
+	ChosenLocale       string   `json:"chosen_locale,omitempty"`
+	DevOverride        string   `json:"dev_override,omitempty"`
+	PreferredLanguages []string `json:"preferred_languages,omitempty"`
+	SupportedLanguages []string `json:"supported_languages,omitempty"`
+	RightToLeft        bool     `json:"right_to_left"`
+	Pseudo             bool     `json:"pseudo,omitempty"`
+	Catalogs           any      `json:"catalogs,omitempty"`
 }
 
 var (
@@ -540,6 +552,72 @@ func handleDevWindowsCommand(args []string) (any, error) {
 	return out, nil
 }
 
+func devI18nSnapshot() devI18nInfo {
+	var info devI18nInfo
+	if host.LocaleCurrent != nil {
+		info.Locale = host.LocaleCurrent()
+	}
+	if host.LocaleChosen != nil {
+		info.ChosenLocale = host.LocaleChosen()
+	}
+	if host.LocaleDevOverride != nil {
+		info.DevOverride = host.LocaleDevOverride()
+	}
+	if host.LocalePreferred != nil {
+		info.PreferredLanguages = host.LocalePreferred()
+	}
+	if host.LocaleLanguages != nil {
+		info.SupportedLanguages = host.LocaleLanguages()
+	}
+	if host.LocaleRTL != nil {
+		info.RightToLeft = host.LocaleRTL()
+	}
+	if strings.EqualFold(info.Locale, "en-XA") || strings.EqualFold(info.Locale, "ar-XB") {
+		info.Pseudo = true
+	}
+	if host.I18nStats != nil {
+		info.Catalogs = host.I18nStats()
+	}
+	return info
+}
+
+func handleDevI18nCommand(args []string) (any, error) {
+	if len(args) == 0 || strings.EqualFold(args[0], "status") || strings.EqualFold(args[0], "get") {
+		var out devI18nInfo
+		onMain(func() {
+			out = devI18nSnapshot()
+		})
+		if out.Locale == "" && !isMainThread() {
+			out = devI18nSnapshot()
+		}
+		return out, nil
+	}
+	if strings.EqualFold(args[0], "locale") {
+		if len(args) != 2 {
+			return nil, errors.New("usage: i18n locale <tag|reset>")
+		}
+		tag := strings.TrimSpace(args[1])
+		if strings.EqualFold(tag, "reset") || strings.EqualFold(tag, "clear") || strings.EqualFold(tag, "system") {
+			tag = ""
+		}
+		if host.LocaleSetDevOverride == nil {
+			return nil, errors.New("locale subsystem not initialized")
+		}
+		if err := host.LocaleSetDevOverride(tag); err != nil {
+			return nil, err
+		}
+		var out devI18nInfo
+		onMain(func() {
+			out = devI18nSnapshot()
+		})
+		if out.Locale == "" && !isMainThread() {
+			out = devI18nSnapshot()
+		}
+		return out, nil
+	}
+	return nil, fmt.Errorf("unknown i18n subcommand %q (usage: i18n [locale <tag|reset>])", args[0])
+}
+
 func startDevControl() {
 	if IsDev() {
 		ensureDevStateLoaded()
@@ -562,6 +640,7 @@ func startDevControl() {
 
 	unsubs := []func(){
 		ctl.RegisterCommand("windows", handleDevWindowsCommand),
+		ctl.RegisterCommand("i18n", handleDevI18nCommand),
 		ctl.RegisterCommand(ctl.CmdSession, func(args []string) (any, error) {
 			if len(args) == 0 {
 				return nil, errors.New("usage: session <reload-prepare [noquit]|reload-clear|quit [reloading]>")

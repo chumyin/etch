@@ -81,6 +81,10 @@ func formatCtlResponse(sub string, data json.RawMessage, st term.Styler, opts ct
 		if out := formatWindowsHuman(trimmed, st); out != "" {
 			return out
 		}
+	case "i18n":
+		if out := formatI18nHuman(trimmed, st); out != "" {
+			return out
+		}
 	case "env":
 		if out := formatEnvHuman(trimmed, st); out != "" {
 			return out
@@ -762,6 +766,56 @@ func formatWindowsHuman(data json.RawMessage, st term.Styler) string {
 
 func formatEnvHuman(data json.RawMessage, st term.Styler) string {
 	return formatKVTitle("Environment Overrides", data, st)
+}
+
+func formatI18nHuman(data json.RawMessage, st term.Styler) string {
+	var p struct {
+		Locale             string   `json:"locale"`
+		ChosenLocale       string   `json:"chosen_locale"`
+		DevOverride        string   `json:"dev_override"`
+		PreferredLanguages []string `json:"preferred_languages"`
+		SupportedLanguages []string `json:"supported_languages"`
+		RightToLeft        bool     `json:"right_to_left"`
+		Pseudo             bool     `json:"pseudo"`
+		Catalogs           []struct {
+			Name      string   `json:"name"`
+			Source    string   `json:"source"`
+			Languages []string `json:"languages"`
+			Messages  int      `json:"messages"`
+		} `json:"catalogs"`
+	}
+	if err := json.Unmarshal(data, &p); err != nil || p.Locale == "" {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString(st.BoldCyan("i18n & Locale"))
+	b.WriteByte('\n')
+	dir := "LTR"
+	if p.RightToLeft {
+		dir = "RTL"
+	}
+	fmt.Fprintf(&b, "  locale=%s  dir=%s", st.Bold(p.Locale), dir)
+	if p.DevOverride != "" {
+		fmt.Fprintf(&b, "  dev_override=%s", st.Magenta(p.DevOverride))
+	}
+	if p.ChosenLocale != "" {
+		fmt.Fprintf(&b, "  chosen=%s", p.ChosenLocale)
+	}
+	if p.Pseudo {
+		fmt.Fprintf(&b, "  %s", st.Yellow("[pseudo]"))
+	}
+	b.WriteByte('\n')
+	if len(p.SupportedLanguages) > 0 {
+		fmt.Fprintf(&b, "  supported: %s\n", strings.Join(p.SupportedLanguages, ", "))
+	}
+	if len(p.PreferredLanguages) > 0 {
+		fmt.Fprintf(&b, "  preferred: %s\n", strings.Join(p.PreferredLanguages, ", "))
+	}
+	for _, cat := range p.Catalogs {
+		fmt.Fprintf(&b, "  catalog %-10s source=%s  messages=%d  langs=[%s]\n",
+			cat.Name, cat.Source, cat.Messages, strings.Join(cat.Languages, ", "))
+	}
+	return strings.TrimRight(b.String(), "\n")
 }
 
 func formatMotionHuman(data json.RawMessage, st term.Styler) string {

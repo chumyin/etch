@@ -215,3 +215,21 @@ func TestHandleDevWindowsCommandValidation(t *testing.T) {
 		t.Fatal("expected error when no open window matches resize")
 	}
 }
+
+func TestHandleDevI18nCommand(t *testing.T) {
+	if _, err := handleDevI18nCommand([]string{"bogus"}); err == nil {
+		t.Fatal("expected error for unknown i18n subcommand")
+	}
+	if _, err := handleDevI18nCommand([]string{"locale"}); err == nil {
+		t.Fatal("expected usage error for i18n locale without arg")
+	}
+	res, err := handleDevI18nCommand(nil)
+	if err != nil {
+		t.Fatalf("handleDevI18nCommand(): %v", err)
+	}
+	info, ok := res.(devI18nInfo)
+	if !ok {
+		t.Fatalf("unexpected type %T", res)
+	}
+	_ = info
+}

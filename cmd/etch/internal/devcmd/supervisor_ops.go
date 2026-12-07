@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/ekesti/etch/cmd/etch/internal/ctlcmd"
+	"github.com/ekesti/etch/cmd/etch/internal/i18ncmd"
 	"github.com/ekesti/etch/cmd/etch/internal/term"
 	"github.com/ekesti/etch/internal/devparam"
 	"github.com/ekesti/etch/rt/probe/ctl"
@@ -552,4 +553,64 @@ func (s *devSupervisor) stopChildWithMode(reloading bool) {
 		return
 	}
 	terminateProcess(cp.cmd, waitExit, 1500*time.Millisecond)
+}
+
+func (s *devSupervisor) regenLocales(files []string) error {
+	start := time.Now()
+	seen := make(map[string]bool)
+	totalMsgs := 0
+	for _, f := range files {
+		dir := filepath.Dir(f)
+		if seen[dir] {
+			continue
+		}
+		seen[dir] = true
+		res, err := i18ncmd.Generate(i18ncmd.GenOptions{Dir: dir})
+		if err != nil {
+			return err
+		}
+		totalMsgs += res.Messages
+	}
+	s.lastLocaleGenAt = time.Now()
+	if len(seen) > 0 {
+		s.ui.logAction("i18n", fmt.Sprintf("compiled %d messages in %s",
+			totalMsgs, s.ui.st.BoldCyan(term.FormatDuration(time.Since(start)))))
+	}
+	return nil
+}
+
+func (s *devSupervisor) isSelfLocaleGenEvent(ev watchEvent) bool {
+	if s.lastLocaleGenAt.IsZero() || time.Since(s.lastLocaleGenAt) > 2*time.Second {
+		return false
+	}
+	return ev.Kind == changeGo && len(ev.GoFiles) == 1 && filepath.Base(ev.GoFiles[0]) == "catalog_gen.go"
+}
+
+func (s *devSupervisor) cycleLocale() {
+	resp, err := s.ctlSimple("i18n")
+	if err != nil || !resp.OK {
+		s.ui.logWarn(fmt.Sprintf("i18n status failed: %v %s", err, resp.Error))
+		return
+	}
+	var snap struct {
+		SupportedLanguages []string `json:"supported_languages"`
+	}
+	_ = json.Unmarshal(resp.Data, &snap)
+	cycle := append([]string(nil), snap.SupportedLanguages...)
+	cycle = append(cycle, "en-XA", "ar-XB", "reset")
+	if len(cycle) == 0 {
+		return
+	}
+	s.localeIx = (s.localeIx + 1) % len(cycle)
+	next := cycle[s.localeIx]
+	r2, cerr := s.ctlSimple("i18n locale " + next)
+	if cerr != nil || !r2.OK {
+		s.ui.logWarn(fmt.Sprintf("i18n locale %s failed: %v %s", next, cerr, r2.Error))
+		return
+	}
+	label := next
+	if label == "reset" {
+		label = "reset (system)"
+	}
+	s.ui.logAction("locale", s.ui.st.BoldCyan(label))
 }

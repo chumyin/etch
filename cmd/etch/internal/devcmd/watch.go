@@ -16,6 +16,7 @@ const (
 	changeGo   changeKind = 1 << iota
 	changeToken
 	changeNative
+	changeLocale
 )
 
 type fileSig struct {
@@ -28,6 +29,7 @@ type watchEvent struct {
 	GoFiles     []string
 	TokenFiles  []string
 	NativeFiles []string
+	LocaleFiles []string
 }
 
 type watcherConfig struct {
@@ -109,6 +111,7 @@ func (w *watcher) run(ctx context.Context, out chan<- watchEvent) {
 	goSeen := make(map[string]struct{})
 	tokSeen := make(map[string]struct{})
 	natSeen := make(map[string]struct{})
+	locSeen := make(map[string]struct{})
 	var debounceTimer *time.Timer
 	var debounceC <-chan time.Time
 
@@ -140,10 +143,14 @@ func (w *watcher) run(ctx context.Context, out chan<- watchEvent) {
 		for p := range natSeen {
 			ev.NativeFiles = append(ev.NativeFiles, p)
 		}
+		for p := range locSeen {
+			ev.LocaleFiles = append(ev.LocaleFiles, p)
+		}
 		pendingKind = changeNone
 		clear(goSeen)
 		clear(tokSeen)
 		clear(natSeen)
+		clear(locSeen)
 		debounceTimer = nil
 		debounceC = nil
 		select {
@@ -172,6 +179,9 @@ func (w *watcher) run(ctx context.Context, out chan<- watchEvent) {
 			}
 			for _, p := range ev.NativeFiles {
 				natSeen[p] = struct{}{}
+			}
+			for _, p := range ev.LocaleFiles {
+				locSeen[p] = struct{}{}
 			}
 			if debounceTimer == nil {
 				debounceTimer = time.NewTimer(w.cfg.Debounce)
@@ -269,6 +279,10 @@ func (w *watcher) addEventFile(ev *watchEvent, path string) {
 		ev.Kind |= changeNative
 		ev.NativeFiles = append(ev.NativeFiles, path)
 	}
+	if k&changeLocale != 0 {
+		ev.Kind |= changeLocale
+		ev.LocaleFiles = append(ev.LocaleFiles, path)
+	}
 }
 
 func (w *watcher) classify(cleanPath string) changeKind {
@@ -276,6 +290,11 @@ func (w *watcher) classify(cleanPath string) changeKind {
 		return changeToken
 	}
 	base := filepath.Base(cleanPath)
+	if filepath.Base(filepath.Dir(cleanPath)) == "locales" &&
+		strings.HasSuffix(base, ".json") &&
+		!strings.HasPrefix(base, ".") && !strings.HasPrefix(base, "_") {
+		return changeLocale
+	}
 	if base == "go.mod" || base == "go.sum" {
 		return changeGo
 	}

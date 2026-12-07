@@ -77,6 +77,14 @@ func classifyReloadEvent(ev watchEvent, workDir string, t0 *tier0.Engine) reload
 		}
 	}
 
+	if ev.Kind&changeLocale != 0 {
+		return reloadDecision{
+			Tier:       tier1ProcessSwap,
+			Reason:     "i18n · " + shortFileList(workDir, ev.LocaleFiles),
+			TokenFiles: ev.TokenFiles,
+		}
+	}
+
 	if ev.Kind&changeToken != 0 && ev.Kind&changeGo == 0 {
 		return reloadDecision{
 			Tier:       tier0ParamPatch,

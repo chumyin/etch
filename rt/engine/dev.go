@@ -14,6 +14,7 @@ import (
 	"github.com/ekesti/etch/gfx/geom"
 	backend "github.com/ekesti/etch/internal/gpu"
 	"github.com/ekesti/etch/internal/os/content"
+	"github.com/ekesti/etch/internal/os/host"
 	"github.com/ekesti/etch/rt/hit"
 	"github.com/ekesti/etch/rt/probe"
 	"github.com/ekesti/etch/rt/probe/ctl"
@@ -152,7 +153,7 @@ func (d *surfaceDevState) applyEnvOverride(base content.Env) content.Env {
 	if d.override.Scale != nil && *d.override.Scale > 0 {
 		out.Scale = *d.override.Scale
 	}
-	if d.override.Locale != nil {
+	if d.override.Locale != nil && *d.override.Locale != "" {
 		out.Locale = *d.override.Locale
 	}
 	return out
@@ -355,8 +356,18 @@ func (s *Surface) SetEnvOverride(ov EnvOverride) {
 		d.override.Scale = &v
 	}
 	if ov.Locale != nil {
-		v := *ov.Locale
-		d.override.Locale = &v
+		v := strings.TrimSpace(*ov.Locale)
+		if strings.EqualFold(v, "reset") || strings.EqualFold(v, "clear") || strings.EqualFold(v, "system") {
+			v = ""
+		}
+		if v == "" {
+			d.override.Locale = nil
+		} else {
+			d.override.Locale = &v
+		}
+		if host.LocaleSetDevOverride != nil {
+			_ = host.LocaleSetDevOverride(v)
+		}
 	}
 	d.hasEnvOverride = d.hasAnyOverrideLocked()
 	raw := d.rawEnv
@@ -380,6 +391,7 @@ func (s *Surface) ClearEnvOverrides() {
 	}
 	d := s.dev
 	d.mu.Lock()
+	hadLocale := d.override.Locale != nil
 	if !d.hasEnvOverride {
 		d.mu.Unlock()
 		return
@@ -389,6 +401,9 @@ func (s *Surface) ClearEnvOverrides() {
 	raw := d.rawEnv
 	hasRaw := d.hasRawEnv
 	d.mu.Unlock()
+	if hadLocale && host.LocaleSetDevOverride != nil {
+		_ = host.LocaleSetDevOverride("")
+	}
 	if !hasRaw {
 		raw = s.env
 	}
