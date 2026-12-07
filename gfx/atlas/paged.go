@@ -35,6 +35,7 @@ type PagedAtlas struct {
 	opts         Options
 	pages        []*Page
 	nextGen      uint64
+	version      uint64
 	evictions    uint64
 	repackEpoch  atomic.Uint64
 	backingBytes atomic.Uint64
@@ -86,6 +87,14 @@ func (pa *PagedAtlas) Page(id PageID) *Page {
 // PageCount returns the number of page slots currently tracked (check Active).
 func (pa *PagedAtlas) PageCount() int { return len(pa.pages) }
 
+// Version returns a monotonic counter incremented on every atlas page or pixel mutation.
+func (pa *PagedAtlas) Version() uint64 {
+	if pa == nil {
+		return 0
+	}
+	return pa.version
+}
+
 func (pa *PagedAtlas) setPageGen(id PageID, gen uint64) {
 	if int(id) < len(pa.pageGens) {
 		pa.pageGens[id].Store(gen)
@@ -134,6 +143,7 @@ func (pa *PagedAtlas) addPage(w, h int) *Page {
 			p.init(pa.opts.BPP, w, h, pa.allocGen())
 			pa.setPageGen(p.ID, p.gen)
 			pa.syncBackingBytes()
+			pa.version++
 			return p
 		}
 	}
@@ -142,6 +152,7 @@ func (pa *PagedAtlas) addPage(w, h int) *Page {
 	pa.pages = append(pa.pages, p)
 	pa.setPageGen(p.ID, p.gen)
 	pa.syncBackingBytes()
+	pa.version++
 	return p
 }
 
@@ -265,6 +276,7 @@ func (pa *PagedAtlas) EnsurePageFor(minW, minH int, curFrame uint64) (reclaimed 
 		pa.setPageGen(id, p.gen)
 		pa.evictions++
 		pa.syncBackingBytes()
+		pa.version++
 		return id, true, true
 	}
 	if id, okVictim := pa.findVictimPage(0); okVictim {
@@ -273,6 +285,7 @@ func (pa *PagedAtlas) EnsurePageFor(minW, minH int, curFrame uint64) (reclaimed 
 		pa.setPageGen(id, p.gen)
 		pa.evictions++
 		pa.syncBackingBytes()
+		pa.version++
 		return id, true, true
 	}
 	return 0, false, false
@@ -304,6 +317,7 @@ func (pa *PagedAtlas) Put(slot Slot, src []byte, stride int) {
 		return
 	}
 	p.put(int(slot.X), int(slot.Y), int(slot.W), int(slot.H), src, stride)
+	pa.version++
 }
 
 // Touch updates page's last-used frame stamp without allocating or modifying pixels.
@@ -399,6 +413,7 @@ func (pa *PagedAtlas) EvictColdestPinned(minW, minH int) (id PageID, repackEpoch
 		pa.setPageGen(best.ID, best.gen)
 	}
 	pa.evictions++
+	pa.version++
 	return best.ID, pa.repackEpoch.Add(1), true
 }
 
@@ -435,6 +450,7 @@ func (pa *PagedAtlas) ReclaimColdPage(curFrame uint64) (PageID, bool) {
 	pa.pages[id].reset(pa.allocGen())
 	pa.setPageGen(id, pa.pages[id].gen)
 	pa.evictions++
+	pa.version++
 	return id, true
 }
 
@@ -461,6 +477,9 @@ func (pa *PagedAtlas) Shrink(keepPages int) (reclaimed []PageID) {
 		}
 		pa.trimTrailingInactive()
 		pa.syncBackingBytes()
+		if len(reclaimed) > 0 {
+			pa.version++
+		}
 		return reclaimed
 	}
 
@@ -500,6 +519,9 @@ func (pa *PagedAtlas) Shrink(keepPages int) (reclaimed []PageID) {
 	}
 	pa.trimTrailingInactive()
 	pa.syncBackingBytes()
+	if len(reclaimed) > 0 {
+		pa.version++
+	}
 	return reclaimed
 }
 
@@ -523,6 +545,7 @@ func (pa *PagedAtlas) ForceReset() {
 		}
 		pa.pages = pa.pages[:0]
 		pa.backingBytes.Store(0)
+		pa.version++
 		pa.repackEpoch.Add(1)
 		return
 	}
@@ -532,6 +555,7 @@ func (pa *PagedAtlas) ForceReset() {
 			pa.setPageGen(p.ID, p.gen)
 		}
 	}
+	pa.version++
 	pa.repackEpoch.Add(1)
 }
 

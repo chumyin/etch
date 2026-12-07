@@ -132,18 +132,25 @@ func TestAtlasSyncIncrementalAndSwap(t *testing.T) {
 		t.Fatalf("incremental sync mismatch: %+v ensures=%d", st, up.ensures)
 	}
 
-	// Third frame with no mutations must do zero uploads.
+	// Third frame with no mutations must short-circuit via PagedAtlas.Version() without scanning pages.
 	st = sync.SyncKind(scene.AtlasMask, pa, up)
-	if st.FullPages != 0 || st.PartialRects != 0 || st.UploadedBytes != 0 {
-		t.Fatalf("steady frame should upload nothing, got %+v", st)
+	if st.PagesChecked != 0 || st.FullPages != 0 || st.PartialRects != 0 || st.UploadedBytes != 0 {
+		t.Fatalf("steady frame should short-circuit via atlas version, got %+v", st)
 	}
+	// ResetKind must bypass version skip and re-ensure.
+	sync.ResetKind(scene.AtlasMask)
+	stReset := sync.SyncKind(scene.AtlasMask, pa, up)
+	if up.ensures != 2 || stReset.PagesChecked == 0 || stReset.PartialRects == 0 {
+		t.Fatalf("ResetKind should re-sync after reset: ensures=%d stats=%+v", up.ensures, stReset)
+	}
+	sync.SyncKind(scene.AtlasMask, pa, up) // re-steady
 
 	// Swapping to a new PagedAtlas instance must re-ensure even if gen/ver match.
 	pa2 := atlas.NewPaged(atlas.Options{BPP: 1, InitialSize: 64, MaxPageSize: 128, MaxPages: 4})
 	s2, _ := pa2.Alloc(12, 10, 1)
 	pa2.Put(s2, pix, 12)
 	st2 := sync.SyncKind(scene.AtlasMask, pa2, up)
-	if up.ensures != 2 || st2.FullPages != 0 || st2.PartialRects != 1 || st2.UploadedBytes != 13*11 {
+	if up.ensures != 3 || st2.FullPages != 0 || st2.PartialRects != 1 || st2.UploadedBytes != 13*11 {
 		t.Fatalf("swapped atlas did not re-ensure: ensures=%d stats=%+v", up.ensures, st2)
 	}
 
@@ -151,7 +158,7 @@ func TestAtlasSyncIncrementalAndSwap(t *testing.T) {
 	paLarge := atlas.NewPaged(atlas.Options{BPP: 1, InitialSize: 1024, MaxPageSize: 1024, MaxPages: 2})
 	var largeSync AtlasSync
 	stEmpty := largeSync.SyncKind(scene.AtlasMask, paLarge, up)
-	if up.ensures != 3 || stEmpty.FullPages != 0 || stEmpty.PartialRects != 0 || stEmpty.UploadedBytes != 0 {
+	if up.ensures != 4 || stEmpty.FullPages != 0 || stEmpty.PartialRects != 0 || stEmpty.UploadedBytes != 0 {
 		t.Fatalf("empty ensured page should upload nothing: ensures=%d stats=%+v", up.ensures, stEmpty)
 	}
 	largeSlot, ok := paLarge.Alloc(12, 10, 1)

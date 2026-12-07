@@ -28,6 +28,7 @@ func (pa *PagedAtlas) EnsurePageSnapshot(id PageID, w, h, bpp int, gen uint64) *
 			pa.nextGen = gen + 1
 		}
 		pa.syncBackingBytes()
+		pa.version++
 		pa.repackEpoch.Add(1)
 	}
 	return p
@@ -72,6 +73,7 @@ func (pa *PagedAtlas) ApplyRect(id PageID, gen uint64, rect image.Rectangle, pix
 	if len(p.log) > atlasLog {
 		p.compactLog()
 	}
+	pa.version++
 	return true
 }
 
@@ -88,5 +90,6 @@ func (pa *PagedAtlas) ReleasePageSnapshot(id PageID) {
 	pa.setPageGen(id, 0)
 	pa.trimTrailingInactive()
 	pa.syncBackingBytes()
+	pa.version++
 	pa.repackEpoch.Add(1)
 }

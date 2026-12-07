@@ -35,6 +35,8 @@ type pageSyncState struct {
 
 type kindSyncState struct {
 	pa      *atlas.PagedAtlas
+	lastVer uint64
+	synced  bool
 	maxSeen int
 	pages   [maxTrackedPages]pageSyncState
 }
@@ -97,6 +99,7 @@ func (s *AtlasSync) SyncKind(kind scene.AtlasKind, pa *atlas.PagedAtlas, uploade
 	}
 
 	ks := &s.kinds[kind]
+	ver := pa.Version()
 	if ks.pa != pa {
 		for i := 0; i < ks.maxSeen; i++ {
 			if ks.pages[i].active {
@@ -104,6 +107,8 @@ func (s *AtlasSync) SyncKind(kind scene.AtlasKind, pa *atlas.PagedAtlas, uploade
 			}
 		}
 		*ks = kindSyncState{pa: pa}
+	} else if ks.synced && ks.lastVer == ver {
+		return stats
 	}
 
 	n := pa.PageCount()
@@ -178,5 +183,7 @@ func (s *AtlasSync) SyncKind(kind scene.AtlasKind, pa *atlas.PagedAtlas, uploade
 		ps.h = int32(p.H)
 		ps.bpp = uint8(p.BPP)
 	}
+	ks.lastVer = ver
+	ks.synced = true
 	return stats
 }

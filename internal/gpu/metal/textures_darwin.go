@@ -407,10 +407,10 @@ func (s *stagedUploadStore) allocStage(size uint64) (buf id, ptr unsafe.Pointer,
 // checkPurgedAtlases inspects tracked GPU atlas textures before AtlasSync.Sync
 // runs; any kind with an MTLPurgeableStateEmpty page has that dead texture
 // retired and its tracking reset via atlasSync.ResetKind so it re-uploads in one pass.
-// Active non-volatile pages are only probed on startup or every 64 frames to avoid
+// Active non-volatile pages are only probed on startup or every 256 frames to avoid
 // per-frame kernel purgeable-state synchronization overhead.
 func (s *stagedUploadStore) checkPurgedAtlases(atlasSync *gpu.AtlasSync, frame uint64) {
-	probeNonVolatile := frame <= 4 || frame%64 == 0
+	probeNonVolatile := frame <= 4 || frame%256 == 0
 	if !s.hasVolatileAtlas && !probeNonVolatile {
 		return
 	}

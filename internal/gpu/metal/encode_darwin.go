@@ -153,6 +153,16 @@ func (r *Renderer) encodeBatches(
 	stats *gpu.FrameStats,
 ) (id, error) {
 	targetRect := image.Rect(t.origX, t.origY, t.origX+t.w, t.origY+t.h)
+	hasDamageUnion := false
+	var damageUnion image.Rectangle
+	if len(r.dirtyRects) > 0 {
+		damageUnion = r.dirtyRects[0]
+		for k := 1; k < len(r.dirtyRects); k++ {
+			damageUnion = damageUnion.Union(r.dirtyRects[k])
+		}
+		damageUnion = damageUnion.Intersect(targetRect)
+		hasDamageUnion = !damageUnion.Empty() && damageUnion != targetRect
+	}
 	fullScissor := mtlScissorRect{X: 0, Y: 0, Width: uint64(t.w), Height: uint64(t.h)}
 	if !st.hasScissor {
 		st.lastScissor = fullScissor
@@ -172,6 +182,12 @@ func (r *Renderer) encodeBatches(
 		layer := plan.Layers[batch.LayerID]
 		if !layer.Visible() || layer.Opacity <= 0 {
 			continue
+		}
+		if hasDamageUnion && batch.Shader != scene.ShaderBackdropBlur &&
+			batch.Flags&scene.BatchFlagUnbounded == 0 && i < len(t.batchBounds) && !layer.IsTransform3D() {
+			if sr, ok := batchScreenRect(t.batchBounds[i], false, layer, scale, targetRect); !ok || !sr.Overlaps(damageUnion) {
+				continue
+			}
 		}
 
 		clipTex, hasClipMask := r.store.whiteTex, uint32(0)
