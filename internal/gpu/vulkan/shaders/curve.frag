@@ -235,26 +235,27 @@ float sd_quad_bezier(vec2 pos, vec2 A, vec2 B, vec2 C) {
     return sqrt(res);
 }
 
-void solve_quad_roots(float y0, float y1, float y2, out float t1, out float t2) {
+bool solve_quad_roots(float y0, float y1, float y2, uint mask, out float t1, out float t2) {
+    float disc2 = y1 * y1 - y0 * y2;
+    if (mask == 3u && disc2 <= 0.0) {
+        t1 = 0.0;
+        t2 = 0.0;
+        return false;
+    }
     float a = y0 - 2.0 * y1 + y2;
     float b = y0 - y1;
     float c = y0;
-    if (abs(a) < 1e-5) {
-        float tlin = (abs(b) > 1e-7) ? clamp(c / (2.0 * b), 0.0, 1.0) : 0.0;
-        t1 = tlin;
-        t2 = tlin;
-        return;
-    }
-    float disc = sqrt(max(b * b - a * c, 0.0));
+    float disc = sqrt(max(disc2, 0.0));
     if (b >= 0.0) {
         float denom = b + disc;
-        t1 = (denom > 1e-7) ? (c / denom) : 0.0;
-        t2 = (b + disc) / a;
+        t1 = (denom > 1e-20) ? clamp(c / denom, 0.0, 1.0) : 0.0;
+        t2 = (abs(a) > 1e-20) ? clamp(denom / a, 0.0, 1.0) : t1;
     } else {
         float denom = b - disc;
-        t1 = (b - disc) / a;
-        t2 = (denom < -1e-7) ? (c / denom) : 0.0;
+        t2 = (denom < -1e-20) ? clamp(c / denom, 0.0, 1.0) : 0.0;
+        t1 = (abs(a) > 1e-20) ? clamp(denom / a, 0.0, 1.0) : t2;
     }
+    return true;
 }
 
 float eval_curve_fill(vec2 q, float px_per_unit, bool even_odd, CurveShapeGPU shape) {
@@ -290,8 +291,10 @@ float eval_curve_fill(vec2 q, float px_per_unit, bool even_odd, CurveShapeGPU sh
                 }
                 continue;
             }
-            float t1, t2;
-            solve_quad_roots(p0.y, p1.y, p2.y, t1, t2);
+            float t1 = 0.0, t2 = 0.0;
+            if (!solve_quad_roots(p0.y, p1.y, p2.y, mask, t1, t2)) {
+                continue;
+            }
             if ((mask & 1u) != 0u) {
                 float x1 = (p0.x - 2.0 * p1.x + p2.x) * t1 * t1 - 2.0 * (p0.x - p1.x) * t1 + p0.x;
                 w_h -= clamp(0.5 + x1 * px_per_unit, 0.0, 1.0);
@@ -332,8 +335,10 @@ float eval_curve_fill(vec2 q, float px_per_unit, bool even_odd, CurveShapeGPU sh
                 }
                 continue;
             }
-            float t1, t2;
-            solve_quad_roots(p0.x, p1.x, p2.x, t1, t2);
+            float t1 = 0.0, t2 = 0.0;
+            if (!solve_quad_roots(p0.x, p1.x, p2.x, mask, t1, t2)) {
+                continue;
+            }
             if ((mask & 1u) != 0u) {
                 float y1 = (p0.y - 2.0 * p1.y + p2.y) * t1 * t1 - 2.0 * (p0.y - p1.y) * t1 + p0.y;
                 w_v -= clamp(0.5 + y1 * px_per_unit, 0.0, 1.0);

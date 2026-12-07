@@ -1499,6 +1499,156 @@ func TestCurveFillStrokeZoomRotateParity(t *testing.T) {
 	assertParityMaxDiff(t, "CurveFillStrokeZoomRotate", "vulkan", "software", vkPix, swPix, pixVp, 4)
 }
 
+func TestCurveFillNonMonotonicApexNoSpuriousBarParity(t *testing.T) {
+	vp := image.Rect(0, 0, 220, 100)
+	sc := scene.NewScene(nil)
+	lBg, _ := sc.Layers().Alloc(scene.LayerDesc{
+		Transform: scene.IdentityTransform(),
+		Opacity:   1,
+		Flags:     scene.LayerVisible,
+	})
+	lCurve, _ := sc.Layers().Alloc(scene.LayerDesc{
+		Transform: scene.IdentityTransform(),
+		Opacity:   1,
+		Flags:     scene.LayerVisible,
+	})
+	sc.AllocChunk(lBg, 0, []scene.Primitive{
+		scene.InlineRectPrimitive(lBg, 0, 0, 220, 100, [4]float32{}, 0, scene.PackRGBA8(0, 0, 0, 255)),
+	})
+
+	// Horizontal arch crescent (EvenOdd): tests H-band mask==3 when disc2 < 0
+	// both in the exterior above the outer arch apex (y=30, P1.y=5) and in the
+	// solid interior above the inner arch apex (y=40, P1.y=20).
+	hID, hBox, ok := sc.Curves().Intern(201, true, func(b *scene.CurveBuilder) {
+		b.MoveTo(10, 55)
+		b.QuadTo(50, 5, 90, 55)
+		b.LineTo(90, 70)
+		b.LineTo(10, 70)
+		b.Close()
+
+		b.MoveTo(20, 60)
+		b.QuadTo(50, 20, 80, 60)
+		b.LineTo(80, 65)
+		b.LineTo(20, 65)
+		b.Close()
+	})
+	if !ok {
+		t.Fatal("failed to intern horizontal arch curve")
+	}
+
+	// Vertical arch crescent (NonZero): tests V-band mask==3 when disc2 < 0.
+	vID, vBox, ok := sc.Curves().Intern(202, true, func(b *scene.CurveBuilder) {
+		b.MoveTo(55, 10)
+		b.QuadTo(5, 50, 55, 90)
+		b.LineTo(70, 90)
+		b.LineTo(70, 10)
+		b.Close()
+
+		b.MoveTo(60, 20)
+		b.LineTo(65, 20)
+		b.LineTo(65, 80)
+		b.LineTo(60, 80)
+		b.QuadTo(20, 50, 60, 20)
+		b.Close()
+	})
+	if !ok {
+		t.Fatal("failed to intern vertical arch curve")
+	}
+
+	cHoriz := scene.CurvePrimitive(
+		lCurve, hID, scene.CurveFillEvenOdd,
+		[4]float32{hBox[0], hBox[1], hBox[2] - hBox[0], hBox[3] - hBox[1]},
+		[4]float32{1, 0, 0, 1}, 0, 0, 0, 1,
+		0, 0, scene.PackRGBA8(235, 234, 230, 255),
+	)
+	cVert := scene.CurvePrimitive(
+		lCurve, vID, scene.CurveFillNonZero,
+		[4]float32{110 + vBox[0], vBox[1], vBox[2] - vBox[0], vBox[3] - vBox[1]},
+		[4]float32{1, 0, 0, 1}, 110, 0, 0, 1,
+		0, 0, scene.PackRGBA8(235, 234, 230, 255),
+	)
+	sc.AllocChunk(lCurve, 10, []scene.Primitive{cHoriz, cVert})
+
+	scale := 2
+	pixVp := image.Rect(0, 0, vp.Dx()*scale, vp.Dy()*scale)
+	plan := sc.Compile(pixVp, float32(scale), 0)
+
+	renderBackend := func(pref string) []byte {
+		r, err := OpenOffscreen(pref, pixVp.Dx(), pixVp.Dy(), float32(scale))
+		if err != nil {
+			t.Fatalf("OpenOffscreen(%s): %v", pref, err)
+		}
+		defer r.Destroy()
+		if _, err := r.Render(plan, gpu.Resources{}); err != nil {
+			t.Fatalf("Render(%s): %v", pref, err)
+		}
+		pix := make([]byte, pixVp.Dx()*pixVp.Dy()*4)
+		if _, _, _, ok := r.(gpu.ReadbackRenderer).Readback(pix); !ok {
+			t.Fatalf("Readback(%s) failed", pref)
+		}
+		return pix
+	}
+
+	swPix := renderBackend("software")
+	mtlPix := renderBackend("metal")
+	vkPix := renderBackend("vulkan")
+
+	pixelR := func(pix []byte, dipX, dipY int) byte {
+		px := dipX*scale + 1
+		py := dipY*scale + 1
+		return pix[(py*pixVp.Dx()+px)*4]
+	}
+
+	for _, b := range []struct {
+		name string
+		pix  []byte
+	}{
+		{"software", swPix},
+		{"metal", mtlPix},
+		{"vulkan", vkPix},
+	} {
+		// Horizontal arch interior crest between outer apex (y=30) and inner apex (y=40),
+		// spanning x=40..60 where inner quad has mask==3 and disc2 < 0.
+		for x := 40; x <= 60; x += 4 {
+			if got := pixelR(b.pix, x, 35); got < 225 {
+				t.Errorf("%s horiz interior (%d,35) expected bright fill >=225, got R=%d", b.name, x, got)
+			}
+		}
+		// Horizontal exterior strip between P1.y=5 and outer apex (y=30).
+		for x := 35; x <= 65; x += 5 {
+			if got := pixelR(b.pix, x, 18); got > 5 {
+				t.Errorf("%s horiz exterior (%d,18) expected dark bg <=5, got R=%d", b.name, x, got)
+			}
+		}
+		// Horizontal hole interior.
+		if got := pixelR(b.pix, 50, 52); got > 5 {
+			t.Errorf("%s horiz hole (50,52) expected dark bg <=5, got R=%d", b.name, got)
+		}
+
+		// Vertical arch interior crest between outer apex (x=30) and inner apex (x=40),
+		// spanning y=40..60 where inner quad has mask==3 and disc2 < 0.
+		for y := 40; y <= 60; y += 4 {
+			if got := pixelR(b.pix, 110+35, y); got < 225 {
+				t.Errorf("%s vert interior (%d,%d) expected bright fill >=225, got R=%d", b.name, 110+35, y, got)
+			}
+		}
+		// Vertical exterior strip between P1.x=5 and outer apex (x=30).
+		for y := 35; y <= 65; y += 5 {
+			if got := pixelR(b.pix, 110+18, y); got > 5 {
+				t.Errorf("%s vert exterior (%d,%d) expected dark bg <=5, got R=%d", b.name, 110+18, y, got)
+			}
+		}
+		// Vertical hole interior.
+		if got := pixelR(b.pix, 110+52, 50); got > 5 {
+			t.Errorf("%s vert hole (%d,50) expected dark bg <=5, got R=%d", b.name, 110+52, got)
+		}
+	}
+
+	assertParityMaxDiff(t, "CurveFillNonMonotonicApexNoSpuriousBar", "metal", "vulkan", mtlPix, vkPix, pixVp, 4)
+	assertParityMaxDiff(t, "CurveFillNonMonotonicApexNoSpuriousBar", "metal", "software", mtlPix, swPix, pixVp, 4)
+	assertParityMaxDiff(t, "CurveFillNonMonotonicApexNoSpuriousBar", "vulkan", "software", vkPix, swPix, pixVp, 4)
+}
+
 func TestBindlessMultiRunAndMultiPassParity(t *testing.T) {
 	vp := image.Rect(0, 0, 192, 128)
 	maskAt := atlas.NewPaged(atlas.Options{BPP: 1, InitialSize: 16, MaxPageSize: 16, MaxPages: 4})

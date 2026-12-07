@@ -1815,26 +1815,25 @@ inline float sd_quad_bezier(float2 pos, float2 A, float2 B, float2 C) {
     return sqrt(res);
 }
 
-inline void solve_quad_roots(float y0, float y1, float y2, thread float &t1, thread float &t2) {
+inline bool solve_quad_roots(float y0, float y1, float y2, uint32_t mask, thread float &t1, thread float &t2) {
+    float disc2 = y1 * y1 - y0 * y2;
+    if (mask == 3u && disc2 <= 0.0f) {
+        return false;
+    }
     float a = y0 - 2.0f * y1 + y2;
     float b = y0 - y1;
     float c = y0;
-    if (fabs(a) < 1e-5f) {
-        float tlin = (fabs(b) > 1e-7f) ? clamp(c / (2.0f * b), 0.0f, 1.0f) : 0.0f;
-        t1 = tlin;
-        t2 = tlin;
-        return;
-    }
-    float disc = sqrt(max(b * b - a * c, 0.0f));
+    float disc = sqrt(max(disc2, 0.0f));
     if (b >= 0.0f) {
         float denom = b + disc;
-        t1 = (denom > 1e-7f) ? (c / denom) : 0.0f;
-        t2 = (b + disc) / a;
+        t1 = (denom > 1e-20f) ? clamp(c / denom, 0.0f, 1.0f) : 0.0f;
+        t2 = (fabs(a) > 1e-20f) ? clamp(denom / a, 0.0f, 1.0f) : t1;
     } else {
         float denom = b - disc;
-        t1 = (b - disc) / a;
-        t2 = (denom < -1e-7f) ? (c / denom) : 0.0f;
+        t2 = (denom < -1e-20f) ? clamp(c / denom, 0.0f, 1.0f) : 0.0f;
+        t1 = (fabs(a) > 1e-20f) ? clamp(denom / a, 0.0f, 1.0f) : t2;
     }
+    return true;
 }
 
 inline float eval_curve_fill(
@@ -1878,8 +1877,10 @@ inline float eval_curve_fill(
                 }
                 continue;
             }
-            float t1, t2;
-            solve_quad_roots(p0.y, p1.y, p2.y, t1, t2);
+            float t1 = 0.0f, t2 = 0.0f;
+            if (!solve_quad_roots(p0.y, p1.y, p2.y, mask, t1, t2)) {
+                continue;
+            }
             if ((mask & 1u) != 0u) {
                 float x1 = (p0.x - 2.0f * p1.x + p2.x) * t1 * t1 - 2.0f * (p0.x - p1.x) * t1 + p0.x;
                 w_h -= clamp(0.5f + x1 * px_per_unit, 0.0f, 1.0f);
@@ -1920,8 +1921,10 @@ inline float eval_curve_fill(
                 }
                 continue;
             }
-            float t1, t2;
-            solve_quad_roots(p0.x, p1.x, p2.x, t1, t2);
+            float t1 = 0.0f, t2 = 0.0f;
+            if (!solve_quad_roots(p0.x, p1.x, p2.x, mask, t1, t2)) {
+                continue;
+            }
             if ((mask & 1u) != 0u) {
                 float y1 = (p0.y - 2.0f * p1.y + p2.y) * t1 * t1 - 2.0f * (p0.y - p1.y) * t1 + p0.y;
                 w_v -= clamp(0.5f + y1 * px_per_unit, 0.0f, 1.0f);

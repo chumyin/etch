@@ -96,36 +96,40 @@ func clamp64(v, lo, hi float64) float64 {
 	return v
 }
 
-func solveQuadRootsSoft(y0, y1, y2 float32) (t1, t2 float32) {
+func solveQuadRootsSoft(y0, y1, y2 float32, mask uint32) (t1, t2 float32, ok bool) {
+	disc2 := y1*y1 - y0*y2
+	if mask == 3 && disc2 <= 0 {
+		return 0, 0, false
+	}
 	a := y0 - 2*y1 + y2
 	b := y0 - y1
 	c := y0
-	if abs32(a) < 1e-5 {
-		tlin := float32(0)
-		if abs32(b) > 1e-7 {
-			tlin = clamp01(c / (2 * b))
-		}
-		return tlin, tlin
-	}
-	disc2 := b*b - a*c
 	if disc2 < 0 {
 		disc2 = 0
 	}
 	disc := float32(math.Sqrt(float64(disc2)))
 	if b >= 0 {
 		denom := b + disc
-		if denom > 1e-7 {
-			t1 = c / denom
+		if denom > 1e-20 {
+			t1 = clamp01(c / denom)
 		}
-		t2 = (b + disc) / a
+		if abs32(a) > 1e-20 {
+			t2 = clamp01(denom / a)
+		} else {
+			t2 = t1
+		}
 	} else {
-		t1 = (b - disc) / a
 		denom := b - disc
-		if denom < -1e-7 {
-			t2 = c / denom
+		if denom < -1e-20 {
+			t2 = clamp01(c / denom)
+		}
+		if abs32(a) > 1e-20 {
+			t1 = clamp01(denom / a)
+		} else {
+			t1 = t2
 		}
 	}
-	return t1, t2
+	return t1, t2, true
 }
 
 func evalCurveFillSoft(
@@ -182,7 +186,10 @@ func evalCurveFillSoft(
 				}
 				continue
 			}
-			t1, t2 := solveQuadRootsSoft(p0y, p1y, p2y)
+			t1, t2, ok := solveQuadRootsSoft(p0y, p1y, p2y, mask)
+			if !ok {
+				continue
+			}
 			if mask&1 != 0 {
 				x1 := (p0x-2*p1x+p2x)*t1*t1 - 2*(p0x-p1x)*t1 + p0x
 				wH -= clamp01(0.5 + x1*pxPerUnit)
@@ -241,7 +248,10 @@ func evalCurveFillSoft(
 				}
 				continue
 			}
-			t1, t2 := solveQuadRootsSoft(p0x, p1x, p2x)
+			t1, t2, ok := solveQuadRootsSoft(p0x, p1x, p2x, mask)
+			if !ok {
+				continue
+			}
 			if mask&1 != 0 {
 				y1 := (p0y-2*p1y+p2y)*t1*t1 - 2*(p0y-p1y)*t1 + p0y
 				wV -= clamp01(0.5 + y1*pxPerUnit)
