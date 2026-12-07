@@ -69,9 +69,11 @@ func newDevCmd() *cobra.Command {
 
 func newTraceCmd() *cobra.Command {
 	parent := &cobra.Command{
-		Use:     "trace",
-		GroupID: "dev",
-		Short:   "Export recorded input traces to Perfetto JSON or uitest Go code",
+		Use:                        "trace",
+		GroupID:                    "dev",
+		Short:                      "Export recorded input traces to Perfetto JSON or uitest Go code",
+		SuggestionsMinimumDistance: 2,
+		RunE:                       requireSubcommandRunE,
 		Example: strings.TrimSpace(`
   $ etch trace export trace.json -o trace.perfetto.json
   $ etch trace gen-test trace.json -o replay_test.go -name TestReplayFlow
@@ -294,10 +296,12 @@ func newPackageCmd() *cobra.Command {
 
 func newI18nCmd() *cobra.Command {
 	parent := &cobra.Command{
-		Use:     "i18n",
-		GroupID: "tools",
-		Short:   "Compile, sync, check, and extract multi-locale catalogs",
-		Long:    "Compiles locales/*.json into zero-alloc static Go tables, syncs translation drift with .i18n-state.json, validates ICU placeholders/plurals, and extracts inline i18n.T(...) calls. Defaults read automatically from etch.json.",
+		Use:                        "i18n",
+		GroupID:                    "tools",
+		Short:                      "Compile, sync, check, and extract multi-locale catalogs",
+		Long:                       "Compiles locales/*.json into zero-alloc static Go tables, syncs translation drift with .i18n-state.json, validates ICU placeholders/plurals, and extracts inline i18n.T(...) calls. Defaults read automatically from etch.json.",
+		SuggestionsMinimumDistance: 2,
+		RunE:                       requireSubcommandRunE,
 		Example: strings.TrimSpace(`
   $ etch i18n gen
   $ etch i18n sync

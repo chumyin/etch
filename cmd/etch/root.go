@@ -130,3 +130,10 @@ func runSubprocessExit(code int) error {
 	}
 	return &exitError{code: code, printed: true}
 }
+
+func requireSubcommandRunE(cmd *cobra.Command, args []string) error {
+	if len(args) > 0 {
+		return fmt.Errorf("unknown command %q for %q", args[0], cmd.CommandPath())
+	}
+	return cmd.Help()
+}

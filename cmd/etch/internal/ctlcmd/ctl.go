@@ -1009,6 +1009,12 @@ func runCtlDiag(cl *ctl.Client, jsonOut bool, st term.Styler, opts ctlFormatOpts
 	return 0
 }
 
+// ResolveAddr locates an active DevTools control socket using explicit flag,
+// ETCH_DEV_CTL, local .etch-dev.addr files, or the session registry.
+func ResolveAddr(flagAddr string) (string, error) {
+	return resolveCtlAddr(flagAddr)
+}
+
 func resolveCtlAddr(flagAddr string) (string, error) {
 	if a := strings.TrimSpace(flagAddr); a != "" {
 		return a, nil

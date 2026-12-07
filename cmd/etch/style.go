@@ -52,7 +52,7 @@ func renderHelp(w io.Writer, cmd *cobra.Command, fullHelp bool) {
 
 	// USAGE
 	fmt.Fprintln(w, st.BoldYellow("USAGE"))
-	if cmd.Runnable() {
+	if cmd.Runnable() && !cmd.HasAvailableSubCommands() {
 		fmt.Fprintf(w, "  %s\n", st.Bold(cmd.UseLine()))
 	}
 	if cmd.HasAvailableSubCommands() {

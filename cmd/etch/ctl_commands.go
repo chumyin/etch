@@ -18,6 +18,7 @@ func newCtlCmd() *cobra.Command {
 		Short:                      "Inspect and control a running Etch dev/probe session",
 		Long:                       "Connects to a running Etch app over its DevTools control socket. Protocol subcommands are generated directly from ctl.CommandCatalog().",
 		SuggestionsMinimumDistance: 2,
+		RunE:                       requireSubcommandRunE,
 		Example: strings.TrimSpace(`
   $ etch ctl status
   $ etch ctl tree --filter "Settings" --depth 6
@@ -158,12 +159,11 @@ func newCtlSessionsCmd() *cobra.Command {
 }
 
 func newCtlRawCmd() *cobra.Command {
-	return &cobra.Command{
-		Use:                "raw <command> [args...]",
-		GroupID:            "util",
-		Short:              "Send raw protocol command and arguments verbatim",
-		DisableFlagParsing: true,
-		ValidArgsFunction:  completeCtlRawArgs,
+	cmd := &cobra.Command{
+		Use:               "raw <command> [args...]",
+		GroupID:           "util",
+		Short:             "Send raw protocol command and arguments verbatim",
+		ValidArgsFunction: completeCtlRawArgs,
 		RunE: func(c *cobra.Command, args []string) error {
 			fwd := forwardCtlPersistentFlags(c)
 			fwd = append(fwd, "raw")
@@ -171,6 +171,11 @@ func newCtlRawCmd() *cobra.Command {
 			return runSubprocessExit(ctlcmd.Run(fwd))
 		},
 	}
+	// Stop flag parsing at the first positional <command> so flags belonging
+	// to the raw protocol command itself are preserved verbatim while still
+	// honoring ctl's persistent --addr/--json/--timeout flags before it.
+	cmd.Flags().SetInterspersed(false)
+	return cmd
 }
 
 func forwardCtlPersistentFlags(cmd *cobra.Command) []string {

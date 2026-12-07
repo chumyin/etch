@@ -11,6 +11,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/ekesti/etch/cmd/etch/internal/appconfig"
+	"github.com/ekesti/etch/cmd/etch/internal/ctlcmd"
 	"github.com/ekesti/etch/rt/probe/ctl"
 )
 
@@ -156,43 +157,106 @@ func registerCompletions(root *cobra.Command) {
 }
 
 func completeCtlVerbArgs(spec ctl.CommandSpec) func(*cobra.Command, []string, string) ([]string, cobra.ShellCompDirective) {
-	return func(_ *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
-		var items []string
+	return func(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
+		tokens := make([]string, 0, 1+len(args))
+		tokens = append(tokens, spec.Name)
+		tokens = append(tokens, args...)
+
+		live := probeLiveCompletion(ctlFlagAddr(cmd), tokens, toComplete)
+
+		var static []string
 		if len(args) == 0 {
 			for _, sub := range spec.Subcommands {
-				items = append(items, sub.Name+"\t"+sub.Summary)
+				static = append(static, sub.Name+"\t"+sub.Summary)
 			}
-			return filterPrefix(items, toComplete), cobra.ShellCompDirectiveNoFileComp
-		}
-
-		subName := strings.ToLower(args[0])
-		if (spec.Name == "i18n" || spec.Name == "env") && subName == "locale" && len(args) == 1 {
-			return completeProjectLocales(true)(nil, nil, toComplete)
-		}
-		if len(args) == 1 {
-			for _, sub := range spec.Subcommands {
-				if strings.EqualFold(sub.Name, subName) {
-					return filterPrefix(sub.Args, toComplete), cobra.ShellCompDirectiveNoFileComp
+		} else {
+			subName := strings.ToLower(args[0])
+			if (spec.Name == "i18n" || spec.Name == "env") && subName == "locale" && len(args) == 1 {
+				static, _ = completeProjectLocales(true)(cmd, nil, toComplete)
+			} else if len(args) == 1 {
+				for _, sub := range spec.Subcommands {
+					if strings.EqualFold(sub.Name, subName) {
+						static = append(static, sub.Args...)
+						break
+					}
 				}
 			}
 		}
-		return nil, cobra.ShellCompDirectiveNoFileComp
+
+		merged := mergeCompletions(live, filterPrefix(static, toComplete))
+		return merged, cobra.ShellCompDirectiveNoFileComp
 	}
 }
 
-func completeCtlRawArgs(_ *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
+func completeCtlRawArgs(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
+	live := probeLiveCompletion(ctlFlagAddr(cmd), args, toComplete)
+
+	var static []string
 	if len(args) == 0 {
 		specs := ctl.CommandCatalog()
-		out := make([]string, 0, len(specs))
+		static = make([]string, 0, len(specs))
 		for _, s := range specs {
-			out = append(out, s.Name+"\t"+s.Summary)
+			static = append(static, s.Name+"\t"+s.Summary)
 		}
-		return filterPrefix(out, toComplete), cobra.ShellCompDirectiveNoFileComp
+		static = filterPrefix(static, toComplete)
+	} else if spec, ok := ctl.LookupSpec(args[0]); ok {
+		return completeCtlVerbArgs(spec)(cmd, args[1:], toComplete)
 	}
-	if spec, ok := ctl.LookupSpec(args[0]); ok {
-		return completeCtlVerbArgs(spec)(nil, args[1:], toComplete)
+
+	return mergeCompletions(live, static), cobra.ShellCompDirectiveNoFileComp
+}
+
+func ctlFlagAddr(cmd *cobra.Command) string {
+	if cmd == nil {
+		return ""
 	}
-	return nil, cobra.ShellCompDirectiveNoFileComp
+	if f := cmd.Flags().Lookup("addr"); f != nil && f.Value != nil {
+		return f.Value.String()
+	}
+	return ""
+}
+
+func probeLiveCompletion(flagAddr string, args []string, prefix string) []string {
+	addr, err := ctlcmd.ResolveAddr(flagAddr)
+	if err != nil || strings.TrimSpace(addr) == "" {
+		return nil
+	}
+	cl, err := ctl.DialTimeout(addr, 50*time.Millisecond)
+	if err != nil {
+		return nil
+	}
+	defer cl.Close()
+	cl.SetCommandTimeout(60 * time.Millisecond)
+
+	res, err := cl.Complete(args, prefix)
+	if err != nil {
+		return nil
+	}
+	out := make([]string, 0, len(res.Items))
+	for _, it := range res.Items {
+		if it.Description != "" {
+			out = append(out, it.Value+"\t"+it.Description)
+		} else {
+			out = append(out, it.Value)
+		}
+	}
+	return out
+}
+
+func mergeCompletions(primary, fallback []string) []string {
+	seen := make(map[string]bool, len(primary)+len(fallback))
+	out := make([]string, 0, len(primary)+len(fallback))
+	for _, list := range [][]string{primary, fallback} {
+		for _, item := range list {
+			val, _, _ := strings.Cut(item, "\t")
+			if seen[val] {
+				continue
+			}
+			seen[val] = true
+			out = append(out, item)
+		}
+	}
+	return out
 }
 
 func completeProjectLocales(includeDevSpecial bool) func(*cobra.Command, []string, string) ([]string, cobra.ShellCompDirective) {
