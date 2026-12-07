@@ -65,6 +65,7 @@ func (v *View) freeColdSticky(cl *coldLayout) {
 }
 
 func (v *View) attachStickyFacet(id NodeID, opts StickyOpts) {
+	v.markDeferBlockerSubtree(id)
 	n := &v.nodes[id]
 	var flags uint8 = stickyActive
 	if opts.PinTop {

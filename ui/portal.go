@@ -45,6 +45,7 @@ func (v *View) setNodePortal(id NodeID, opts PortalOpts) {
 	v.allocPortalSlot(in, opts)
 	in.hasPortal = true
 	in.opaque = true
+	v.markDeferBlockerSubtree(id)
 	if opts.FocusTrap {
 		in.focusTrap = true
 		in.focus.Trap = true

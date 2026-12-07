@@ -129,6 +129,20 @@ func (v *View) TrimMemory(tier gpu.ResidencyTier) int {
 	reclaimed += trimEmptyScratch(&v.flowProtScratch, 16, aggressive)
 	v.hitSubtreeBits, r = trimHitBits(v.hitSubtreeBits, len(v.nodes), aggressive)
 	reclaimed += r
+	v.deferBlockerBits, r = trimHitBits(v.deferBlockerBits, len(v.nodes), aggressive)
+	reclaimed += r
+	if len(v.textBlockPool) > 0 {
+		for i, tb := range v.textBlockPool {
+			if tb != nil {
+				tb.Free()
+				v.textBlockPool[i] = nil
+			}
+		}
+		v.textBlockPool = v.textBlockPool[:0]
+		if aggressive {
+			v.textBlockPool = nil
+		}
+	}
 
 	reclaimed += trimEmptyScratch(&v.primBuf, 256, aggressive)
 	reclaimed += trimEmptyScratch(&v.layoutChildScratch, 256, aggressive)

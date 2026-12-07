@@ -205,7 +205,15 @@ func (v *View) materializeTextBlock(id NodeID, ct *coldText, layer scene.LayerID
 	if v.surf != nil && v.surf.ProbeEnabled() {
 		tShape = time.Now()
 	}
-	ct.block = canvas.NewTextBlock(v.surf, spec)
+	if nPool := len(v.textBlockPool); nPool > 0 {
+		tb := v.textBlockPool[nPool-1]
+		v.textBlockPool[nPool-1] = nil
+		v.textBlockPool = v.textBlockPool[:nPool-1]
+		tb.Reinit(v.surf, spec)
+		ct.block = tb
+	} else {
+		ct.block = canvas.NewTextBlock(v.surf, spec)
+	}
 	if !tShape.IsZero() {
 		v.subTextShapeNS += time.Since(tShape).Nanoseconds()
 	}

@@ -856,6 +856,7 @@ func (h Handle) AnchorTo(target *Ref, opts ...AnchorOpts) Handle {
 			anc.flags |= anchorFlagNoClamp
 		}
 		v.setColdAnchorRef(cl.anchorIdx, target)
+		v.markDeferBlockerSubtree(h.id)
 	}
 	return h
 }
@@ -905,6 +906,7 @@ func (h Handle) OnLayout(fn func(bounds, visible geom.RectF)) Handle {
 		}
 		hk.onLayout = fn
 		n.layoutFlags |= layoutFlagOnLayout
+		v.markDeferBlockerSubtree(h.id)
 	}
 	return h
 }

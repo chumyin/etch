@@ -51,6 +51,8 @@ func (v *View) preLayoutWrapOrColChildren(parent NodeID, childAvailW float32, rt
 			}
 		}
 	}
+	inScrollCol := n.kind == nodeCol && len(v.layoutScrollStack) > 0 && !scrollTop.invalid && scrollTop.axes&ScrollVertical != 0 && scrollTop.vpH > 0
+	const maxScrollHugCollect = 64
 	for ch := n.firstChild; ch != 0; ch = v.nodes[ch].nextSibling {
 		cn := &v.nodes[ch]
 		if cn.isCollapsed() || v.isEffectiveFloat(ch) || v.isTransparentEmptyScope(ch) {
@@ -66,6 +68,9 @@ func (v *View) preLayoutWrapOrColChildren(parent NodeID, childAvailW float32, rt
 			} else {
 				trackY = false
 			}
+		}
+		if inScrollCol && !trackY && len(v.preLayoutScratch) >= maxScrollHugCollect {
+			break
 		}
 		v.collectNodeTexts(ch, childAvailW, rtl, 0)
 	}

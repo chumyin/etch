@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/gfx/text"
 	"github.com/ekesti/etch/sys/input"
 )
@@ -386,5 +387,73 @@ func TestFlowIndexLocalScopeRelayoutKeepsOffscreenDeferredAndNoDoubleLayout(t *t
 	}
 	if got := tv.Harness.Surface.Scene().Slab().Stats().LivePrimitives; got == 0 || got >= 500 {
 		t.Fatalf("expected bounded LivePrimitives after scope relayout, got %d", got)
+	}
+}
+
+func TestFlowIndexTextBlockPoolRecyclingAndBlockerIsolation(t *testing.T) {
+	t.Parallel()
+	scroll := NewScrollState()
+	search := NewState("")
+	items := make([]int, 120)
+	for i := range items {
+		items[i] = i
+	}
+	onLayoutCount := 0
+
+	tv, err := NewTestView(func(c *Ctx) {
+		Col(c).Size(Fill, Fill).Body(func() {
+			// Blocker sibling outside scroll container (TextInput + OnLayout + Portal-like anchor).
+			Row(c).Size(Fill, Px(32)).OnLayout(func(bounds, visible geom.RectF) {
+				onLayoutCount++
+			}).Body(func() {
+				Text(c, search.Get(c), text.Style{Size: 12}).
+					TextInput(TextInputOpts{})
+			})
+			Col(c).
+				Size(Fill, Fill).
+				Clip(ClipRect).
+				Scroll(ScrollOpts{State: scroll, Axes: ScrollVertical}).
+				Body(func() {
+					For(c, items, func(i int) int { return i }, func(c *Ctx, i int) {
+						Row(c).Size(Fill, Px(36)).Bg(Hex(0xFFFFFF)).Body(func() {
+							Text(c, fmt.Sprintf("Pooled Row %03d", i), text.Style{Size: 13}).Fg(Hex(0x111827))
+						})
+					})
+				})
+		})
+	}, TestViewOptions{Width: 400, Height: 300, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatalf("NewTestView: %v", err)
+	}
+	defer tv.Close()
+
+	tv.StepFrame(0)
+	if onLayoutCount == 0 {
+		t.Fatalf("expected header OnLayout to fire")
+	}
+	// None of the scroll list rows should have deferBlockerBits set.
+	if len(tv.View.flowContainers) != 1 {
+		t.Fatalf("expected 1 flowContainer, got %d", len(tv.View.flowContainers))
+	}
+	fi := &tv.View.flowIndices[tv.View.coldLayouts[tv.View.nodes[tv.View.flowContainers[0]].coldLayout].flowIdx]
+	for _, sp := range fi.spans {
+		if tv.View.hasDeferBlockerSubtree(sp.id) {
+			t.Fatalf("offscreen/list row %d unexpectedly flagged with deferBlockerBit", sp.id)
+		}
+	}
+
+	// Scroll down to middle (evicted top blocks are immediately reused by incoming rows),
+	// then to the bottom edge where fewer rows overlap overscan so surplus blocks remain pooled.
+	scroll.ScrollTo(0, 2000)
+	tv.StepFrame(16 * time.Millisecond)
+	scroll.ScrollTo(0, 4050)
+	tv.StepFrame(16 * time.Millisecond)
+	if len(tv.View.textBlockPool) == 0 {
+		t.Fatalf("expected surplus evicted TextBlocks in textBlockPool at scroll bottom, got 0")
+	}
+	scroll.ScrollTo(0, 0)
+	tv.StepFrame(16 * time.Millisecond)
+	if len(tv.View.textBlockPool) > maxTextBlockPool {
+		t.Fatalf("textBlockPool exceeded max %d: got %d", maxTextBlockPool, len(tv.View.textBlockPool))
 	}
 }

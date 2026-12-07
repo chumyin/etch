@@ -829,6 +829,82 @@ func (b *TextBlock) ClearChunks() {
 	b.overlayDirty = true
 }
 
+// Recycle releases retained Scene chunks and clears references on b while keeping
+// its allocated struct and scratch slices reusable via Reinit.
+func (b *TextBlock) Recycle() {
+	if b == nil {
+		return
+	}
+	b.Free()
+	b.spec = TextBlockSpec{}
+	b.layout = nil
+	b.doc = nil
+	b.docSynced = false
+	b.docChunksForceAll = false
+	clear(b.glyphCurves)
+	b.glyphCurvesEpoch = 0
+	b.fgSpans = b.fgSpans[:0]
+	b.bgSpans = b.bgSpans[:0]
+	b.decs = b.decs[:0]
+	b.selStart = 0
+	b.selEnd = 0
+	b.caret = text.CaretPosition{}
+	b.caretWidth = 1.5
+	b.caretShow = false
+	b.clipY0 = 0
+	b.clipY1 = 0
+	b.lastScale = 0
+	b.lastRepackEpoch = 0
+	b.lastTextGen = 0
+	b.hasClipWin = false
+	b.layoutDirty = true
+	b.chunkDirty = true
+	b.overlayDirty = true
+}
+
+// Reinit rebinds a recycled TextBlock to s and spec without reallocating b or its scratch slices.
+func (b *TextBlock) Reinit(s *engine.Surface, spec TextBlockSpec) {
+	if b == nil {
+		return
+	}
+	var sc *scene.Scene
+	var sys *text.System
+	if s != nil {
+		sc = s.Scene()
+		if rt := s.Runtime(); rt != nil {
+			sys = rt.Text
+		}
+	}
+	if spec.CaretParam == 0 && spec.FgParam != 0 {
+		spec.CaretParam = spec.FgParam
+	}
+	b.surf = s
+	b.sc = sc
+	b.sys = sys
+	b.spec = spec
+	b.layout = nil
+	b.doc = nil
+	b.docSynced = false
+	b.docChunksForceAll = false
+	b.fgSpans = b.fgSpans[:0]
+	b.bgSpans = b.bgSpans[:0]
+	b.decs = b.decs[:0]
+	b.selStart = 0
+	b.selEnd = 0
+	b.caret = text.CaretPosition{}
+	b.caretWidth = 1.5
+	b.caretShow = false
+	b.clipY0 = 0
+	b.clipY1 = 0
+	b.lastScale = 0
+	b.lastRepackEpoch = 0
+	b.lastTextGen = 0
+	b.hasClipWin = false
+	b.layoutDirty = true
+	b.chunkDirty = true
+	b.overlayDirty = true
+}
+
 // HasActiveOverlay reports whether b has an active selection or caret overlay.
 func (b *TextBlock) HasActiveOverlay() bool {
 	return b != nil && (b.caretShow || b.selEnd > b.selStart || len(b.bgSpans) > 0)

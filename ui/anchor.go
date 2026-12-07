@@ -54,6 +54,7 @@ func (v *View) allocNodeAnchor(id NodeID, hk *nodeHook) *nodeSurfaceAnchor {
 	v.rtAnchors[idx] = nodeSurfaceAnchor{node: id, dirty: true}
 	hk.rtAnchorIdx = idx
 	v.liveRtAnchors++
+	v.markDeferBlockerSubtree(id)
 	return &v.rtAnchors[idx]
 }
 

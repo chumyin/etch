@@ -13,6 +13,7 @@ import (
 	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/gfx/scene"
 	"github.com/ekesti/etch/gfx/text"
+	"github.com/ekesti/etch/rt/canvas"
 	"github.com/ekesti/etch/rt/engine"
 	"github.com/ekesti/etch/rt/hit"
 	"github.com/ekesti/etch/rt/motion"
@@ -126,6 +127,8 @@ type View struct {
 	lastLayerAllocSeq     uint64
 	paintOrderSync        scene.ChunkOrderSync
 	hitSubtreeBits        []uint64
+	deferBlockerBits      []uint64
+	textBlockPool         []*canvas.TextBlock
 	capturedNode          NodeID
 	eventPathBuf          []NodeID
 	eventScratch          []InputEvent
@@ -1007,6 +1010,14 @@ func (v *View) onSurfaceDetach(_ *engine.Surface) {
 	v.clearTextInputState()
 	v.surf.SetShortcutCapture(false)
 	v.hitSubtreeBits = v.hitSubtreeBits[:0]
+	v.deferBlockerBits = v.deferBlockerBits[:0]
+	for i, tb := range v.textBlockPool {
+		if tb != nil {
+			tb.Free()
+			v.textBlockPool[i] = nil
+		}
+	}
+	v.textBlockPool = v.textBlockPool[:0]
 	clear(v.coldAnchorRefs)
 	v.coldAnchorRefs = v.coldAnchorRefs[:min(len(v.coldAnchorRefs), 1)]
 	v.onLayoutNodes = v.onLayoutNodes[:0]

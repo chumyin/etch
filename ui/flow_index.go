@@ -8,7 +8,10 @@ import (
 	"github.com/ekesti/etch/sys/input"
 )
 
-const flowIndexMinChildren = 32
+const (
+	flowIndexMinChildren = 32
+	maxTextBlockPool     = 128
+)
 
 type flowSpan struct {
 	id    NodeID
@@ -114,17 +117,55 @@ func (v *View) clearFlowWindowState(parent NodeID, fi *nodeFlowIndex) {
 	v.removeFlowContainer(parent)
 }
 
+func (v *View) hasDeferBlockerSubtree(id NodeID) bool {
+	w := int(id >> 6)
+	return w < len(v.deferBlockerBits) && (v.deferBlockerBits[w]&(uint64(1)<<(id&63))) != 0
+}
+
+func (v *View) markDeferBlockerSubtree(id NodeID) {
+	if id == 0 {
+		return
+	}
+	if need := int(len(v.nodes)>>6) + 1; len(v.deferBlockerBits) < need {
+		if need <= cap(v.deferBlockerBits) {
+			oldLen := len(v.deferBlockerBits)
+			v.deferBlockerBits = v.deferBlockerBits[:need]
+			clear(v.deferBlockerBits[oldLen:])
+		} else {
+			newCap := max(cap(v.deferBlockerBits)*2, need, 16)
+			grown := make([]uint64, need, newCap)
+			copy(grown, v.deferBlockerBits)
+			v.deferBlockerBits = grown
+		}
+	}
+	for cur := id; cur != 0 && int(cur) < len(v.nodes); cur = v.nodes[cur].parent {
+		w := int(cur >> 6)
+		mask := uint64(1) << (cur & 63)
+		if v.deferBlockerBits[w]&mask != 0 {
+			break
+		}
+		v.deferBlockerBits[w] |= mask
+	}
+}
+
+func (v *View) clearDeferBlockerBit(id NodeID) {
+	w := int(id >> 6)
+	if w < len(v.deferBlockerBits) {
+		v.deferBlockerBits[w] &^= uint64(1) << (id & 63)
+	}
+}
+
 // subtreeHasDeferBlocker reports whether id's subtree contains anchors, portals,
 // sticky elements, text inputs, or OnLayout callbacks that should not be layout-deferred.
 func (v *View) subtreeHasDeferBlocker(id NodeID) bool {
-	if v.liveAnchors == 0 && v.liveRtAnchors == 0 &&
-		len(v.portalConfigs)-1 <= len(v.freePortalConfigs) &&
-		len(v.onLayoutNodes) == 0 &&
-		len(v.textInputs)-1 <= len(v.freeTextInputs) &&
-		len(v.coldStickies)-1 <= len(v.freeStickies) {
+	if !v.hasDeferBlockerSubtree(id) {
 		return false
 	}
-	return v.scanSubtreeDeferBlocker(id)
+	if v.scanSubtreeDeferBlocker(id) {
+		return true
+	}
+	v.clearDeferBlockerBit(id)
+	return false
 }
 
 func (v *View) scanSubtreeDeferBlocker(id NodeID) bool {
@@ -513,7 +554,12 @@ func (v *View) evictSubtreeL1(id NodeID) bool {
 			ex.deferredSync = false
 		}
 		if ct.block != nil {
-			ct.block.Free()
+			if len(v.textBlockPool) < maxTextBlockPool {
+				ct.block.Recycle()
+				v.textBlockPool = append(v.textBlockPool, ct.block)
+			} else {
+				ct.block.Free()
+			}
 			ct.block = nil
 			freed = true
 		}

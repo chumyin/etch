@@ -109,6 +109,7 @@ func (v *View) setNodeTextInput(id NodeID, opts TextInputOpts) {
 		if !in.focus.Disabled {
 			in.focusable = true
 		}
+		v.markDeferBlockerSubtree(id)
 	}
 	if v.focusedNode == id && in.hasTextInput {
 		v.setNodeInteractiveFlag(id, binding.LookFocused, true)

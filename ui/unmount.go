@@ -273,6 +273,7 @@ func (v *View) freeSubtreeRec(id NodeID) {
 		v.deleteNodeCallsite(id)
 	}
 	v.clearHitSubtreeBit(id)
+	v.clearDeferBlockerBit(id)
 	*n = hotNode{}
 	v.freeNodes = append(v.freeNodes, id)
 	v.liveNodes--
