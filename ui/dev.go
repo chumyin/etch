@@ -12,6 +12,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unsafe"
 
 	"github.com/ekesti/etch"
 	"github.com/ekesti/etch/gfx/geom"
@@ -713,6 +714,37 @@ func (v *View) attachDev() {
 				}
 				res, _ := out.(targetRes)
 				return res.match, res.ok, nil
+			}),
+			ctl.RegisterArenaStatsLookup(func() (uint32, uint32, uint32, uint64, bool) {
+				type arenaRes struct {
+					nodeCap, nodeLive, textCap uint32
+					bytes                      uint64
+					ok                         bool
+				}
+				out, err := v.runOnViewThread(func() (any, error) {
+					bytes := uint64(cap(v.nodes))*uint64(unsafe.Sizeof(hotNode{})) +
+						uint64(cap(v.scopes))*uint64(unsafe.Sizeof(scopeSlot{})) +
+						uint64(cap(v.coldTexts))*uint64(unsafe.Sizeof(coldText{})) +
+						uint64(cap(v.coldLayouts))*uint64(unsafe.Sizeof(coldLayout{})) +
+						uint64(cap(v.coldGrids))*uint64(unsafe.Sizeof(coldGrid{})) +
+						uint64(cap(v.coldAnchors))*uint64(unsafe.Sizeof(coldAnchor{})) +
+						uint64(cap(v.coldScrolls))*uint64(unsafe.Sizeof(coldScroll{})) +
+						uint64(cap(v.drawNodes))*uint64(unsafe.Sizeof(nodeDraw{})) +
+						uint64(cap(v.interacts))*uint64(unsafe.Sizeof(nodeInteract{})) +
+						uint64(cap(v.accessNodes))*uint64(unsafe.Sizeof(nodeAccess{}))
+					return arenaRes{
+						nodeCap:  uint32(cap(v.nodes)),
+						nodeLive: uint32(max(v.liveNodes, 0)),
+						textCap:  uint32(cap(v.coldTexts)),
+						bytes:    bytes,
+						ok:       true,
+					}, nil
+				})
+				if err != nil {
+					return 0, 0, 0, 0, false
+				}
+				res, _ := out.(arenaRes)
+				return res.nodeCap, res.nodeLive, res.textCap, res.bytes, res.ok
 			}),
 		)
 	}

@@ -11,6 +11,7 @@ import (
 	"io"
 	"net"
 	"os"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -592,19 +593,28 @@ func (s *Server) execLine(rawLine string, depth int) Response {
 			})
 
 		case "memory":
-			gcStats := false
+			forceGC := false
 			for _, a := range args {
 				if strings.EqualFold(a, "gc") || strings.EqualFold(a, "--gc") {
-					gcStats = true
+					forceGC = true
 				} else {
 					return responseErr(fmt.Errorf("unknown memory argument %q (usage: memory [--gc|gc])", a))
 				}
 			}
+			if forceGC {
+				runtime.GC()
+			}
 			var snap probe.MemSample
 			if s.hooks.SnapshotMemory != nil {
-				snap = s.hooks.SnapshotMemory(gcStats)
-			} else if gcStats {
+				snap = s.hooks.SnapshotMemory(true)
+			} else {
 				probe.FillGoMemStats(&snap)
+			}
+			if nc, nl, tc, ab, ok := LookupArenaStats(); ok {
+				snap.ArenaNodeCap = nc
+				snap.ArenaNodeLive = nl
+				snap.ArenaTextCap = tc
+				snap.ArenaBytes = ab
 			}
 			return responseOK(memoryBundle{
 				Snapshot: snap,

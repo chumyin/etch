@@ -97,8 +97,11 @@ func TestCtlHumanFormatters(t *testing.T) {
 			"ImageCacheBytes": 16384,
 			"PurgeableBytes": 8192,
 			"HeapAlloc": 8388608,
+			"HeapSys": 16777216,
 			"TotalAlloc": 16777216,
 			"NumGC": 3,
+			"LastPauseNS": 450000,
+			"GCCPUFraction": 0.012,
 			"ResidencyTier": 1,
 			"HasGoMemStats": true,
 			"LiveChunks": 12,
@@ -107,22 +110,28 @@ func TestCtlHumanFormatters(t *testing.T) {
 			"LiveParams": 16,
 			"LiveBindings": 9,
 			"ActiveMotions": 2,
-			"HitRegions": 14
+			"HitRegions": 14,
+			"ArenaNodeCap": 64,
+			"ArenaNodeLive": 18,
+			"ArenaTextCap": 16,
+			"ArenaBytes": 32768
 		}
 	}`)
 	memOut := FormatMemoryHuman(memRaw, plainSt)
-	if !strings.Contains(memOut, "2.0 MiB") || !strings.Contains(memOut, "8.0 MiB") || !strings.Contains(memOut, "chunks=12") {
-		t.Fatalf("unexpected memory output: %s", memOut)
+	for _, want := range []string{"2.0 MiB", "8.0 MiB", "chunks=12", "heap_sys=16.0 MiB", "last_pause=", "gc_cpu=1.20%", "ui arena:", "nodes=18/64", "texts_cap=16"} {
+		if !strings.Contains(memOut, want) {
+			t.Fatalf("expected %q in memory output:\n%s", want, memOut)
+		}
 	}
 
 	framesRaw := json.RawMessage(`[
 		{"Seq":1,"Frame":1,"Total":1000000,"Wake":1,"wake_source":"timer:blink","Flags":0,"Draws":3,"Instances":10,"DamageRects":1},
-		{"Seq":2,"Frame":2,"Total":18000000,"Wake":3,"Flags":4,"Draws":9,"Instances":42,"FullDamage":true},
+		{"Seq":2,"Frame":2,"Total":18000000,"Wake":3,"Flags":4,"Draws":9,"Instances":42,"FullDamage":true,"gc_cycles":1,"gc_pause_ns":650000},
 		{"Seq":3,"Frame":3,"Total":1500000,"Wake":2,"Flags":2,"Draws":4,"Instances":12,"DamageRects":2}
 	]`)
 	framesOut := formatFramesHuman(framesRaw, plainSt, 0)
-	if !strings.Contains(framesOut, "src:timer:blink") {
-		t.Fatalf("expected wake_source in frames output, got: %s", framesOut)
+	if !strings.Contains(framesOut, "src:timer:blink") || !strings.Contains(framesOut, "gc=1/") {
+		t.Fatalf("expected wake_source and gc in frames output, got: %s", framesOut)
 	}
 	framesOut = formatFramesHuman(framesRaw, plainSt, 2)
 	if !strings.Contains(framesOut, "showing latest 2 of 3") || !strings.Contains(framesOut, "JANK") || !strings.Contains(framesOut, "FULL") {

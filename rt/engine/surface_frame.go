@@ -73,9 +73,8 @@ func (s *Surface) renderFrame(ev driver.SurfaceEvent) driver.EventOutcome {
 	var t0 time.Duration
 	var rec probe.FrameRecord
 	if wantFrame {
-		s.frameSeq++
 		t0 = driver.MonotonicNow()
-		rec.Frame = s.frameSeq
+		rec.Frame = s.frameSeq.Add(1)
 		rec.Timestamp = animNow
 		rec.Wake = wake
 		if wakeSrc == "" && wakeScope != 0 {
@@ -634,7 +633,7 @@ func (s *Surface) SnapshotMemory(includeGoMemStats bool) probe.MemSample {
 	}
 	var seq uint64
 	if s != nil {
-		seq = s.frameSeq
+		seq = s.frameSeq.Load()
 	}
 	sample := s.buildMemSample(now, seq, 0)
 	if includeGoMemStats {

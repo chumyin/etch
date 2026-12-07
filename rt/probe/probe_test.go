@@ -1,6 +1,7 @@
 package probe
 
 import (
+	"runtime"
 	"sync"
 	"testing"
 	"time"
@@ -396,5 +397,28 @@ func TestProbeSummaryCadenceAndMissedVSync(t *testing.T) {
 	}
 	if sum.EffectiveFPS <= 95 || sum.EffectiveFPS >= 115 {
 		t.Fatalf("EffectiveFPS = %.2f, want ~100", sum.EffectiveFPS)
+	}
+}
+
+func TestProbeJankGCAttribution(t *testing.T) {
+	r := NewRecorderMask(MaskFrame | MaskJank)
+	// Normal frame should not read MemStats or tag GC.
+	r.Record(FrameRecord{Timestamp: 16 * time.Millisecond, FrameBudget: 16 * time.Millisecond, Total: 2 * time.Millisecond})
+	// Establish jank GC baseline, then force a GC cycle before the next jank frame.
+	r.Record(FrameRecord{Timestamp: 32 * time.Millisecond, FrameBudget: 16 * time.Millisecond, Total: 20 * time.Millisecond})
+	runtime.GC()
+	r.Record(FrameRecord{Timestamp: 64 * time.Millisecond, FrameBudget: 16 * time.Millisecond, Total: 24 * time.Millisecond})
+	janks := r.RecentJank(nil, 0)
+	if len(janks) < 2 {
+		t.Fatalf("expected 2 jank frames, got %d", len(janks))
+	}
+	last := janks[len(janks)-1]
+	if last.GCCycles == 0 || last.GCPauseNS == 0 {
+		t.Fatalf("expected GC attribution on jank frame after runtime.GC(), got cycles=%d pause=%d", last.GCCycles, last.GCPauseNS)
+	}
+	var m MemSample
+	FillGoMemStats(&m)
+	if !m.HasGoMemStats || m.HeapSys == 0 || m.LastPauseNS == 0 {
+		t.Fatalf("expected HeapSys & LastPauseNS in FillGoMemStats, got %+v", m)
 	}
 }

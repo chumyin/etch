@@ -131,12 +131,21 @@ func TestControlServerLoopbackLifecycleAndStream(t *testing.T) {
 		t.Fatalf("expected >=3 second buckets: err=%v len=%d", err, len(buckets))
 	}
 
+	resp, err = cl.Command("memory")
+	if err != nil || !resp.OK {
+		t.Fatalf("memory failed: %v", err)
+	}
+	var mbNoFlag memoryBundle
+	if err := json.Unmarshal(resp.Data, &mbNoFlag); err != nil || !mbNoFlag.Snapshot.HasGoMemStats || mbNoFlag.Snapshot.HeapAlloc == 0 || mbNoFlag.Snapshot.HeapSys == 0 {
+		t.Fatalf("expected live Go MemStats on default memory query: err=%v mb=%+v", err, mbNoFlag)
+	}
+
 	resp, err = cl.Command("memory gc")
 	if err != nil || !resp.OK {
 		t.Fatalf("memory gc failed: %v", err)
 	}
 	var mb memoryBundle
-	if err := json.Unmarshal(resp.Data, &mb); err != nil || !mb.Snapshot.HasGoMemStats || mb.Snapshot.HeapAlloc == 0 {
+	if err := json.Unmarshal(resp.Data, &mb); err != nil || !mb.Snapshot.HasGoMemStats || mb.Snapshot.HeapAlloc == 0 || mb.Snapshot.HeapSys == 0 {
 		t.Fatalf("unexpected memory gc payload: err=%v mb=%+v", err, mb)
 	}
 

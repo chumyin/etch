@@ -37,6 +37,7 @@ var (
 	regHooks    []registeredHook
 	regBounds   []registeredBoundsLookup
 	regTargets  []registeredTargetLookup
+	regArenas   []registeredArenaLookup
 
 	activeMu     sync.Mutex
 	activeServer atomic.Pointer[Server]
@@ -429,6 +430,60 @@ func ResolveNodeTarget(q NodeTargetQuery) (NodeTargetMatch, bool, error) {
 		}
 	}
 	return NodeTargetMatch{}, false, nil
+}
+
+// ArenaStatsLookup returns UI retained arena capacities and byte footprint.
+type ArenaStatsLookup func() (nodeCap, nodeLive, textCap uint32, bytes uint64, ok bool)
+
+type registeredArenaLookup struct {
+	id uint64
+	fn ArenaStatsLookup
+}
+
+// RegisterArenaStatsLookup registers a retained UI arena stats lookup used by `ctl memory`,
+// returning an idempotent unregister function.
+func RegisterArenaStatsLookup(fn ArenaStatsLookup) func() {
+	if fn == nil {
+		return func() {}
+	}
+	regMu.Lock()
+	regNextID++
+	id := regNextID
+	regArenas = append(regArenas, registeredArenaLookup{id: id, fn: fn})
+	regMu.Unlock()
+
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			regMu.Lock()
+			for i := range regArenas {
+				if regArenas[i].id == id {
+					regArenas = slices.Delete(regArenas, i, i+1)
+					break
+				}
+			}
+			regMu.Unlock()
+		})
+	}
+}
+
+// LookupArenaStats queries the latest registered UI arena stats provider.
+func LookupArenaStats() (nodeCap, nodeLive, textCap uint32, bytes uint64, ok bool) {
+	regMu.RLock()
+	fns := make([]ArenaStatsLookup, len(regArenas))
+	for i := range regArenas {
+		fns[i] = regArenas[len(regArenas)-1-i].fn
+	}
+	regMu.RUnlock()
+	for _, fn := range fns {
+		if fn == nil {
+			continue
+		}
+		if nc, nl, tc, ab, hit := fn(); hit {
+			return nc, nl, tc, ab, true
+		}
+	}
+	return 0, 0, 0, 0, false
 }
 
 // RegisterHooks registers dynamic RuntimeInfo / SnapshotMemory hooks used by the

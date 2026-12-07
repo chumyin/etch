@@ -101,7 +101,7 @@ func (s *Surface) DevL1State() ctl.L1StateResult {
 			MaxTextureSize:  caps.MaxTextureSize,
 		}
 	}
-	frameSeq := s.frameSeq
+	frameSeq := s.frameSeq.Load()
 	s.UnlockL1(l1Locked)
 
 	axCnt, axWhy, axNS := s.AccessSyncInfo()

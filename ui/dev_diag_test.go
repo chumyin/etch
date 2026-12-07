@@ -711,4 +711,15 @@ func TestAuditIdleTimerAndAXVisibility(t *testing.T) {
 	if !l1.Surface.AccessOn || l1.Surface.AXNodeCount < 1 || len(l1.Surface.ActiveTimers) != 1 {
 		t.Fatalf("expected AXNodeCount>=1 and 1 ActiveTimer in l1, got %+v", l1.Surface)
 	}
+
+	var memPayload struct {
+		Snapshot probe.MemSample `json:"snapshot"`
+	}
+	if err := cl.DoJSON("memory", &memPayload); err != nil {
+		t.Fatalf("ctl memory: %v", err)
+	}
+	if !memPayload.Snapshot.HasGoMemStats || memPayload.Snapshot.HeapAlloc == 0 || memPayload.Snapshot.HeapSys == 0 ||
+		memPayload.Snapshot.ArenaNodeCap == 0 || memPayload.Snapshot.ArenaNodeLive == 0 || memPayload.Snapshot.ArenaBytes == 0 {
+		t.Fatalf("expected populated Go MemStats and UI arena stats, got %+v", memPayload.Snapshot)
+	}
 }

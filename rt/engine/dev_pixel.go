@@ -50,7 +50,7 @@ func (s *Surface) captureSurfacePixels(pref string, wantScale float32, needPlan 
 			h = max(int(float64(h)*float64(targetScale)/float64(sc)+0.5), 1)
 		}
 		targetVP := image.Rect(0, 0, w, h)
-		frameSeq := s.frameSeq
+		frameSeq := s.frameSeq.Load()
 		prefTrimmed := strings.TrimSpace(pref)
 		wantAuto := prefTrimmed == "" || strings.EqualFold(prefTrimmed, "auto")
 

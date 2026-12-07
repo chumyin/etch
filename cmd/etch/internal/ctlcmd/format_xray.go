@@ -493,6 +493,14 @@ func formatJankBundleHuman(data json.RawMessage, st term.Styler, limit int) stri
 		} else if f.WakeReason != "" {
 			scopesStr = st.Dim("wake:" + f.WakeReason)
 		}
+		if f.GCCycles > 0 || f.GCPauseNS > 0 {
+			gcTag := st.Red(fmt.Sprintf("gc=%d/%s", f.GCCycles, term.FormatDuration(time.Duration(f.GCPauseNS))))
+			if scopesStr == st.Dim("-") {
+				scopesStr = gcTag
+			} else {
+				scopesStr += " " + gcTag
+			}
+		}
 		pb := "-"
 		if f.PrimCount > 0 || f.BatchCount > 0 {
 			pb = fmt.Sprintf("%d/%d", f.PrimCount, f.BatchCount)

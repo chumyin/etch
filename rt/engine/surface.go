@@ -118,7 +118,7 @@ type Surface struct {
 	noResTimer         bool
 	pendingInputNS     time.Duration
 	frameRebuiltScopes atomic.Uint32
-	frameSeq           uint64
+	frameSeq           atomic.Uint64
 	coldResumeNext     bool
 	lastMemSample      probe.MemSample
 	hasLastMemSample   bool

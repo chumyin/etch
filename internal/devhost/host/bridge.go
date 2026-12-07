@@ -835,6 +835,8 @@ func (b *ctlBridge) handleJankBundle(args []string, _ string) (any, error) {
 				ScopeIDs:      matchScopeIDsForJank(r, attrs),
 				PrimCount:     int(r.Instances),
 				BatchCount:    int(r.Draws),
+				GCCycles:      r.GCCycles,
+				GCPauseNS:     r.GCPauseNS,
 			}
 			if capMatch := matchCaptureForJank(r.Timestamp.Nanoseconds(), captures); capMatch != nil {
 				entry.CaptureID = capMatch.CaptureID

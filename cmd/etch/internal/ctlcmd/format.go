@@ -471,18 +471,25 @@ type ctlMemSample struct {
 	AtlasColorBytes uint64 `json:"AtlasColorBytes"`
 	ImageCacheBytes uint64 `json:"ImageCacheBytes"`
 	PurgeableBytes  uint64 `json:"PurgeableBytes"`
-	HeapAlloc       uint64 `json:"HeapAlloc"`
-	TotalAlloc      uint64 `json:"TotalAlloc"`
-	NumGC           uint32 `json:"NumGC"`
-	ResidencyTier   uint8  `json:"ResidencyTier"`
-	HasGoMemStats   bool   `json:"HasGoMemStats"`
-	LiveChunks      uint32 `json:"LiveChunks"`
-	LivePrims       uint32 `json:"LivePrims"`
-	LiveLayers      uint32 `json:"LiveLayers"`
-	LiveParams      uint32 `json:"LiveParams"`
-	LiveBindings    uint32 `json:"LiveBindings"`
-	ActiveMotions   uint32 `json:"ActiveMotions"`
-	HitRegions      uint32 `json:"HitRegions"`
+	HeapAlloc       uint64  `json:"HeapAlloc"`
+	HeapSys         uint64  `json:"HeapSys"`
+	TotalAlloc      uint64  `json:"TotalAlloc"`
+	NumGC           uint32  `json:"NumGC"`
+	LastPauseNS     uint64  `json:"LastPauseNS"`
+	GCCPUFraction   float64 `json:"GCCPUFraction"`
+	ResidencyTier   uint8   `json:"ResidencyTier"`
+	HasGoMemStats   bool    `json:"HasGoMemStats"`
+	LiveChunks      uint32  `json:"LiveChunks"`
+	LivePrims       uint32  `json:"LivePrims"`
+	LiveLayers      uint32  `json:"LiveLayers"`
+	LiveParams      uint32  `json:"LiveParams"`
+	LiveBindings    uint32  `json:"LiveBindings"`
+	ActiveMotions   uint32  `json:"ActiveMotions"`
+	HitRegions      uint32  `json:"HitRegions"`
+	ArenaNodeCap    uint32  `json:"ArenaNodeCap"`
+	ArenaNodeLive   uint32  `json:"ArenaNodeLive"`
+	ArenaTextCap    uint32  `json:"ArenaTextCap"`
+	ArenaBytes      uint64  `json:"ArenaBytes"`
 }
 
 type ctlMemoryBundle struct {
@@ -511,12 +518,29 @@ func FormatMemoryHuman(data json.RawMessage, st term.Styler) string {
 		st.Gray("retained:"),
 		s.LiveChunks, s.LivePrims, s.LiveLayers, s.LiveParams, s.LiveBindings, s.ActiveMotions, s.HitRegions,
 	)
+	if s.ArenaNodeCap > 0 || s.ArenaTextCap > 0 || s.ArenaBytes > 0 {
+		fmt.Fprintf(&b, "\n  %-12s nodes=%d/%d  texts_cap=%d  bytes=%s",
+			st.Gray("ui arena:"),
+			s.ArenaNodeLive, s.ArenaNodeCap, s.ArenaTextCap, term.FormatBytes(s.ArenaBytes),
+		)
+	}
 	if s.HasGoMemStats {
-		fmt.Fprintf(&b, "\n  %-12s heap_alloc=%s  total_alloc=%s  num_gc=%d",
+		extra := ""
+		if s.HeapSys > 0 {
+			extra += fmt.Sprintf("  heap_sys=%s", term.FormatBytes(s.HeapSys))
+		}
+		if s.LastPauseNS > 0 {
+			extra += fmt.Sprintf("  last_pause=%s", term.FormatDuration(time.Duration(s.LastPauseNS)))
+		}
+		if s.GCCPUFraction > 0 {
+			extra += fmt.Sprintf("  gc_cpu=%.2f%%", s.GCCPUFraction*100)
+		}
+		fmt.Fprintf(&b, "\n  %-12s heap_alloc=%s  total_alloc=%s  num_gc=%d%s",
 			st.Gray("go heap:"),
 			st.BoldGreen(term.FormatBytes(s.HeapAlloc)),
 			term.FormatBytes(s.TotalAlloc),
 			s.NumGC,
+			extra,
 		)
 	}
 	return b.String()
@@ -538,6 +562,8 @@ type ctlFramePayload struct {
 	UploadedBytes uint64        `json:"UploadedBytes"`
 	DamageRects   uint32        `json:"DamageRects"`
 	FullDamage    bool          `json:"FullDamage"`
+	GCCycles      uint32        `json:"gc_cycles"`
+	GCPauseNS     uint64        `json:"gc_pause_ns"`
 }
 
 func formatFramesHuman(data json.RawMessage, st term.Styler, limit int) string {
@@ -584,6 +610,9 @@ func formatFramesHuman(data json.RawMessage, st term.Styler, limit int) string {
 		}
 		if f.WakeSource != "" {
 			flags = append(flags, st.Blue("src:"+f.WakeSource))
+		}
+		if f.GCCycles > 0 || f.GCPauseNS > 0 {
+			flags = append(flags, st.Red(fmt.Sprintf("gc=%d/%s", f.GCCycles, term.FormatDuration(time.Duration(f.GCPauseNS)))))
 		}
 		dmg := fmt.Sprintf("%d", f.DamageRects)
 		if f.FullDamage {

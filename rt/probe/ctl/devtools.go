@@ -360,6 +360,8 @@ type JankFrameEntry struct {
 	PrimCount     int       `json:"prim_count,omitempty"`
 	BatchCount    int       `json:"batch_count,omitempty"`
 	CaptureID     uint64    `json:"capture_id,omitempty"`
+	GCCycles      uint32    `json:"gc_cycles,omitempty"`
+	GCPauseNS     uint64    `json:"gc_pause_ns,omitempty"`
 	Cause         string    `json:"cause,omitempty"`
 }
 
