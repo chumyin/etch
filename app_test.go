@@ -212,8 +212,15 @@ func endSession(mode string) {
 	fb.IgnoresQuit = true
 	stopGrace = 0
 	App.OnWindowAllClosed(func() { fmt.Println("all closed") })
+	App.OnQuitCanceled(func() { fmt.Println("canceled") })
 	App.OnBeforeQuit(func(e *QuitEvent) {
 		fmt.Println("before", e.SessionEnding)
+		if mode == "preempt" && !e.SessionEnding {
+			// Simulate OS logout/shutdown arriving while an interactive unsaved-changes dialog is open.
+			fb.EndSession()
+			e.PreventDefault()
+			return
+		}
 		if mode == "fresh" {
 			e.PreventDefault()
 		}
@@ -235,6 +242,17 @@ func endSession(mode string) {
 		})
 		if mode == "quit" {
 			App.Quit() // its loop does not stop (IgnoresQuit)
+		}
+		if mode == "preempt" {
+			postMain(func() {
+				_ = App.prepareQuitWith(false)
+				if !w.IsDestroyed() {
+					fmt.Println("the window is open")
+				}
+				fmt.Println("ended")
+				os.Exit(0)
+			})
+			return
 		}
 		postMain(func() {
 			fb.EndSession()
@@ -326,5 +344,22 @@ func TestPrepareQuitWithReentrantGuardAndCancelReset(t *testing.T) {
 	}
 	if calls != 2 {
 		t.Fatalf("expected second prepareQuitWith after cancel to fire OnBeforeQuit (calls=%d)", calls)
+	}
+}
+
+func TestEndSessionOverridesInFlightInteractiveQuit(t *testing.T) {
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(exe, "-test.run=^$")
+	cmd.Env = append(os.Environ(), "ETCH_TEST_END_SESSION=preempt")
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("subprocess failed: %v\n%s", err, out)
+	}
+	want := "before false\nbefore true\nclose\nwill true\nquit\nended\n"
+	if string(out) != want {
+		t.Fatalf("output:\n%s\nwant:\n%s", string(out), want)
 	}
 }

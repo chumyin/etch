@@ -334,8 +334,8 @@ func (b *Backend) initXDG() {
 // startXDGWatchers subscribes to Desktop Portal settings and AT-SPI2 status
 // off the main thread so D-Bus connection/AddMatch roundtrips do not block startup.
 func (b *Backend) startXDGWatchers() {
-	portal, atspi := b.portal, b.atspi
-	if portal == nil && atspi == nil {
+	portal, atspi, power := b.portal, b.atspi, b.power
+	if portal == nil && atspi == nil && power == nil {
 		return
 	}
 	b.xdgInitWG.Add(1)
@@ -346,6 +346,14 @@ func (b *Backend) startXDGWatchers() {
 		}
 		if atspi != nil {
 			atspi.Watch()
+		}
+		if power != nil {
+			power.WatchShutdown(func() {
+				if b.h != nil {
+					b.h.Terminating()
+				}
+				b.Quit()
+			})
 		}
 	}()
 }

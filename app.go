@@ -29,11 +29,12 @@ type Application struct {
 	finished   sync.Once
 
 	// quitting is only touched on the main thread.
-	quitting    bool
-	stopping    bool        // the quit sequence ran: the event loop is to stop (main thread)
-	ended       bool        // the event loop stopped: finish runs (main thread)
-	relaunch    bool        // Relaunch: start again once quit (main thread)
-	initialized atomic.Bool // Run initialized the backend (written main thread, read any goroutine)
+	quitting      bool
+	stopping      bool        // the quit sequence ran: the event loop is to stop (main thread)
+	sessionEnding bool        // OS session shutdown preempted any interactive quit (main thread)
+	ended         bool        // the event loop stopped: finish runs (main thread)
+	relaunch      bool        // Relaunch: start again once quit (main thread)
+	initialized   atomic.Bool // Run initialized the backend (written main thread, read any goroutine)
 
 	// relaunchArgs are Relaunch's arguments, nil for the ones the app
 	// started with (main thread).
@@ -225,6 +226,9 @@ func (a *Application) prepareQuitWith(reloading bool) bool {
 	a.quitting = true
 	before := &QuitEvent{Reloading: reloading}
 	fire1(&a.onBeforeQuit, before)
+	if a.sessionEnding || a.stopping || a.ended {
+		return false
+	}
 	if before.prevented {
 		a.quitting = false
 		fire(&a.onQuitCanceled)
@@ -234,6 +238,9 @@ func (a *Application) prepareQuitWith(reloading bool) bool {
 	windowStates.deferSave++
 	withWindowsSnapshot(func(list []*Window) {
 		for _, w := range list {
+			if a.sessionEnding || a.stopping || a.ended {
+				return
+			}
 			if !w.close() {
 				aborted = true
 				return
@@ -242,6 +249,9 @@ func (a *Application) prepareQuitWith(reloading bool) bool {
 	})
 	windowStates.deferSave--
 	saveWindowStates()
+	if a.sessionEnding || a.stopping || a.ended {
+		return false
+	}
 	if aborted {
 		a.quitting = false
 		fire(&a.onQuitCanceled)
@@ -249,6 +259,9 @@ func (a *Application) prepareQuitWith(reloading bool) bool {
 	}
 	will := &QuitEvent{Reloading: reloading}
 	fire1(&a.onWillQuit, will)
+	if a.sessionEnding || a.stopping || a.ended {
+		return false
+	}
 	if will.prevented {
 		a.quitting = false
 		fire(&a.onQuitCanceled)
@@ -264,16 +277,15 @@ func (a *Application) prepareQuitWith(reloading bool) bool {
 }
 
 // endSession runs the quit sequence when the OS ends the session
-// (Terminating: logout, restart or shutdown on Windows and macOS), on
-// the main thread before finish. The OS has decided, so it cannot be
+// (Terminating: logout, restart or shutdown on Windows, macOS, and Linux),
+// on the main thread before finish. The OS has decided, so it cannot be
 // canceled: QuitEvent.SessionEnding is set, and what OnBeforeQuit,
-// OnClose and OnWillQuit listeners prevent is ignored. A quit whose
-// sequence ran, or is running in a nested loop, already called them,
-// so they are not called again.
+// OnClose and OnWillQuit listeners prevent is ignored.
 func (a *Application) endSession() {
-	if a.quitting || a.stopping || a.ended {
+	if a.stopping || a.ended || a.sessionEnding {
 		return
 	}
+	a.sessionEnding = true
 	a.quitting = true // the windows closing below do not quit
 	a.stopping = true // a Quit from a listener only asks the loop to stop
 	fire1(&a.onBeforeQuit, &QuitEvent{SessionEnding: true})
