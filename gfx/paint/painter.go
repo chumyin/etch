@@ -28,6 +28,10 @@ type Painter struct {
 	opDepth  int
 	opSpill  []float32
 
+	subpixelInline [painterInlineDepth]bool
+	subpixelDepth  int
+	subpixelSpill  []bool
+
 	scratchCmds [6]PathCmd
 	stopScratch []GradientStop
 }
@@ -56,6 +60,8 @@ func (p *Painter) Reset(sink Sink) {
 	p.xfSpill = p.xfSpill[:0]
 	p.opDepth = 0
 	p.opSpill = p.opSpill[:0]
+	p.subpixelDepth = 0
+	p.subpixelSpill = p.subpixelSpill[:0]
 }
 
 // SetOrigin resets all stacks to base translation (ox, oy) cleanly so an
@@ -70,6 +76,8 @@ func (p *Painter) SetOrigin(ox, oy float32) {
 	p.xfSpill = p.xfSpill[:0]
 	p.opDepth = 0
 	p.opSpill = p.opSpill[:0]
+	p.subpixelDepth = 0
+	p.subpixelSpill = p.subpixelSpill[:0]
 	p.cur = DrawState{
 		Transform: Translate2D(ox, oy),
 		Opacity:   1,
@@ -82,9 +90,10 @@ func (p *Painter) Save() SaveMark {
 		return SaveMark{}
 	}
 	return SaveMark{
-		clip: uint16(p.clipDepth),
-		xf:   uint16(p.xfDepth),
-		op:   uint16(p.opDepth),
+		clip:     uint16(p.clipDepth),
+		xf:       uint16(p.xfDepth),
+		op:       uint16(p.opDepth),
+		subpixel: uint16(p.subpixelDepth),
 	}
 }
 
@@ -101,6 +110,9 @@ func (p *Painter) Restore(mark SaveMark) {
 	}
 	for p.opDepth > int(mark.op) {
 		p.PopOpacity()
+	}
+	for p.subpixelDepth > int(mark.subpixel) {
+		p.PopSubpixelText()
 	}
 }
 
@@ -254,6 +266,36 @@ func (p *Painter) PopOpacity() {
 		idx := len(p.opSpill) - 1
 		p.cur.Opacity = p.opSpill[idx]
 		p.opSpill = p.opSpill[:idx]
+	}
+}
+
+// PushSubpixelText sets whether emitted text glyphs omit settled integer-pixel
+// snapping so animated custom Draw text glides smoothly along X and Y.
+func (p *Painter) PushSubpixelText(enabled bool) {
+	if p == nil {
+		return
+	}
+	if p.subpixelDepth < painterInlineDepth {
+		p.subpixelInline[p.subpixelDepth] = p.cur.SubpixelText
+	} else {
+		p.subpixelSpill = append(p.subpixelSpill, p.cur.SubpixelText)
+	}
+	p.subpixelDepth++
+	p.cur.SubpixelText = enabled
+}
+
+// PopSubpixelText restores the previous SubpixelText flag. Extra pops are no-ops.
+func (p *Painter) PopSubpixelText() {
+	if p == nil || p.subpixelDepth == 0 {
+		return
+	}
+	p.subpixelDepth--
+	if p.subpixelDepth < painterInlineDepth {
+		p.cur.SubpixelText = p.subpixelInline[p.subpixelDepth]
+	} else {
+		idx := len(p.subpixelSpill) - 1
+		p.cur.SubpixelText = p.subpixelSpill[idx]
+		p.subpixelSpill = p.subpixelSpill[:idx]
 	}
 }
 

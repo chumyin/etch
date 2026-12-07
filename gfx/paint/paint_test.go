@@ -279,6 +279,40 @@ func TestMat2DRotationAndMul(t *testing.T) {
 	}
 }
 
+func TestPainterSubpixelTextStackAndSaveRestore(t *testing.T) {
+	t.Parallel()
+	var sink noopSink
+	p := NewPainter(sink)
+	if p.State().SubpixelText {
+		t.Fatal("default SubpixelText = true, want false")
+	}
+	p.PushSubpixelText(true)
+	if !p.State().SubpixelText {
+		t.Fatal("SubpixelText after Push(true) = false, want true")
+	}
+	mark := p.Save()
+	p.PushSubpixelText(false)
+	if p.State().SubpixelText {
+		t.Fatal("SubpixelText after nested Push(false) = true, want false")
+	}
+	p.Restore(mark)
+	if !p.State().SubpixelText {
+		t.Fatal("SubpixelText after Restore = false, want true")
+	}
+	p.SetOrigin(4, 8)
+	if p.State().SubpixelText {
+		t.Fatal("SubpixelText after SetOrigin = true, want false")
+	}
+	for i := 0; i < painterInlineDepth+3; i++ {
+		p.PushSubpixelText(i%2 == 0)
+	}
+	p.Reset(sink)
+	if p.State().SubpixelText {
+		t.Fatal("SubpixelText after Reset = true, want false")
+	}
+	p.PopSubpixelText()
+}
+
 type noopSink struct{}
 
 func (noopSink) FillRect(*DrawState, geom.RectF, [4]float32, Color)                           {}

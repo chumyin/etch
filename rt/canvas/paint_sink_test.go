@@ -393,6 +393,79 @@ func TestCanvasSinkTextColored(t *testing.T) {
 	}
 }
 
+func TestCanvasSinkSubpixelTextClearsSnapFlag(t *testing.T) {
+	t.Parallel()
+	var cv *canvas.Canvas
+	var sink canvas.CanvasSink
+	var painter paint.Painter
+
+	h, err := enginetest.NewHarness(enginetest.HarnessOptions{
+		Width:   160,
+		Height:  96,
+		Backend: "software",
+		Callbacks: engine.Callbacks{
+			OnBuild: func(s *engine.Surface, _ content.DirtyScope) {
+				cv = canvas.NewCanvas(s, 0, 0)
+				lay := s.Runtime().Text.Layout(text.Params{
+					Text:  "Ab",
+					Style: text.Style{Size: 18},
+				})
+				sink.Reset(cv, false)
+				painter.Reset(&sink)
+				painter.Text(paint.PtF{X: 8, Y: 8}, lay, paint.White)
+				painter.PushSubpixelText(true)
+				painter.Text(paint.PtF{X: 8.3, Y: 36.4}, lay, paint.White)
+				painter.PopSubpixelText()
+				painter.Text(paint.PtF{X: 8, Y: 64}, lay, paint.White)
+				cv.CommitBase()
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("NewHarness: %v", err)
+	}
+	defer h.Close()
+
+	h.Surface.MarkDirty(content.DirtyTree)
+	if !h.StepFrame(0) {
+		t.Fatal("frame did not execute")
+	}
+	prims := h.Surface.Scene().Slab().ChunkPrimitives(canvas.BaseChunkForTest(cv))
+	var glyphs []scene.Primitive
+	for _, pr := range prims {
+		if pr.Kind == scene.PrimGlyph {
+			glyphs = append(glyphs, pr)
+		}
+	}
+	if len(glyphs) < 6 {
+		t.Fatalf("expected at least 6 glyph primitives across 3 lines, got %d", len(glyphs))
+	}
+	var snappedTop, unsnappedMid, snappedBot int
+	for _, g := range glyphs {
+		snapped := g.Flags&scene.PrimFlagSnapText != 0
+		switch {
+		case g.Bounds[1] < 28:
+			if !snapped {
+				t.Fatalf("default top glyph missing PrimFlagSnapText: %+v", g)
+			}
+			snappedTop++
+		case g.Bounds[1] < 56:
+			if snapped {
+				t.Fatalf("subpixel middle glyph still has PrimFlagSnapText: %+v", g)
+			}
+			unsnappedMid++
+		default:
+			if !snapped {
+				t.Fatalf("restored bottom glyph missing PrimFlagSnapText: %+v", g)
+			}
+			snappedBot++
+		}
+	}
+	if snappedTop == 0 || unsnappedMid == 0 || snappedBot == 0 {
+		t.Fatalf("unexpected glyph bucket counts: top=%d mid=%d bot=%d", snappedTop, unsnappedMid, snappedBot)
+	}
+}
+
 func BenchmarkCanvasSinkCompiledPathGradientZeroAlloc(b *testing.B) {
 	h, err := enginetest.NewHarness(enginetest.HarnessOptions{Width: 128, Height: 128})
 	if err != nil {

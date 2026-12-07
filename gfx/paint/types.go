@@ -159,16 +159,18 @@ type ClipState struct {
 // DrawState captures resolved Painter stack state (transform, clip, cumulative opacity)
 // passed to Sink implementations with zero allocations.
 type DrawState struct {
-	Transform Mat2D
-	Clip      ClipState
-	Opacity   float32
+	Transform    Mat2D
+	Clip         ClipState
+	Opacity      float32
+	SubpixelText bool
 }
 
 // SaveMark captures the current Painter stack depths for O(1) zero-alloc Restore.
 type SaveMark struct {
-	clip uint16
-	xf   uint16
-	op   uint16
+	clip     uint16
+	xf       uint16
+	op       uint16
+	subpixel uint16
 }
 
 // Radii constructs uniform per-corner radii [r, r, r, r].

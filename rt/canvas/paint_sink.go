@@ -778,6 +778,11 @@ func (s *CanvasSink) emitText(st *paint.DrawState, pos paint.PtF, layout *text.L
 			s.canvas.prims[i].Bounds[1] += oy
 		}
 	}
+	if st.SubpixelText {
+		for i := start; i < len(s.canvas.prims); i++ {
+			s.canvas.prims[i].Flags &^= scene.PrimFlagSnapText
+		}
+	}
 }
 
 func (s *CanvasSink) OverlayFill(st *paint.DrawState, r geom.RectF, radii [4]float32, color paint.Color) {
