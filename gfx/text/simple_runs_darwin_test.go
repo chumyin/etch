@@ -86,3 +86,55 @@ func TestSimpleRunParityAndDisagreementFallback(t *testing.T) {
 		}
 	}
 }
+
+func TestSystemMeasureParityAndAllocs(t *testing.T) {
+	s := New()
+	defer s.CloseEngine()
+
+	refSys := New()
+	defer refSys.CloseEngine()
+
+	cases := []Params{
+		{Text: "", Style: Style{Size: 14}},
+		{Text: "Order #0042", Style: Style{Size: 14}, NoWrap: true},
+		{Text: "Pending", Style: Style{Size: 12, Weight: 600}, NoWrap: true},
+		{Text: "Hi Alice, we checked order 1042 and everything looks great for delivery tomorrow morning.", Style: Style{Size: 14, LineHeight: 1.43}, Width: 420},
+		{Text: "Short line.\nSecond paragraph that wraps across multiple lines when constrained cleanly.", Style: Style{Size: 14, LineHeight: 1.5}, Width: 260},
+		{Text: "Hello   world   spaced", Style: Style{Size: 14}, Width: 95},
+		{Text: "Leading ff fi fl ligatures wrap test with enough words to cross multiple lines.", Style: Style{Size: 14}, Width: 220},
+		{Text: "订单 1042 已发货，请查收快递信息。", Style: Style{Size: 14}, Width: 200},
+		{Text: "   ", Style: Style{Size: 14}, Width: 80},
+		{Text: "Fits", Style: Style{Size: 14}, Width: 100, MaxLines: 1, Ellipsis: "..."},
+	}
+
+	for _, p := range cases {
+		w, h, base, single := s.Measure(p)
+		want := refSys.Layout(p)
+		var wantBase float32
+		if len(want.Lines) > 0 {
+			wantBase = want.Lines[0].Baseline
+		}
+		wantSingle := len(want.Lines) <= 1
+		if math.Abs(float64(w-want.Width)) > 1e-2 ||
+			math.Abs(float64(h-want.Height)) > 1e-2 ||
+			math.Abs(float64(base-wantBase)) > 1e-2 ||
+			single != wantSingle {
+			t.Fatalf("Measure(%+v) = (w=%.3f, h=%.3f, base=%.3f, single=%v), want (w=%.3f, h=%.3f, base=%.3f, single=%v)",
+				p, w, h, base, single, want.Width, want.Height, wantBase, wantSingle)
+		}
+	}
+
+	// After warmup, wrapped and unwrapped ASCII measurements must allocate 0 B.
+	warmStyle := Style{Size: 14, LineHeight: 1.4}
+	s.Measure(Params{Text: "ABCDEFGHIJKLMNOPQRSTUVWXYZ abcdefghijklmnopqrstuvwxyz 0123456789.,;:!?", Style: warmStyle, Width: 240})
+	allocs := testing.AllocsPerRun(50, func() {
+		_, _, _, _ = s.Measure(Params{
+			Text:  "Hello world, we shipped order 1042 and checked delivery status cleanly today.",
+			Style: warmStyle,
+			Width: 260,
+		})
+	})
+	if allocs != 0 {
+		t.Fatalf("warm Measure allocs = %v, want 0", allocs)
+	}
+}

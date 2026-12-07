@@ -16,3 +16,25 @@ func (e *coreText) shapeSimpleRun(text []rune, style Style, spans []Span, width 
 	}
 	return f.shape(&e.shapeScratch, text, style, width, e.shapePlain)
 }
+
+func (e *coreText) measureFast(p Params, style Style, m lineMetrics) (width, height, baseline float32, singleLine, ok bool) {
+	if !canFastMeasureParams(p, style) {
+		return 0, 0, 0, false, false
+	}
+	if p.Text == "" {
+		lineH := max(m.lineHeight, m.ascent+m.descent)
+		base := (lineH-m.ascent-m.descent)/2 + m.ascent
+		return 0, lineH, base, true, true
+	}
+	font := e.ctFont(style)
+	if font == 0 {
+		return 0, 0, 0, false, false
+	}
+	key := numberKey{font, style.Italic}
+	f := e.simpleRuns[key]
+	if f == nil {
+		f = &simpleRunFont{}
+		e.simpleRuns[key] = f
+	}
+	return f.measureText(p, style, m, e.shapePlain)
+}

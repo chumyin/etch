@@ -535,21 +535,13 @@ func (v *View) measureTextNodeBase(id NodeID, maxW float32, rtl bool) (w, h, bas
 		if v.surf != nil && v.surf.ProbeEnabled() {
 			tShape = time.Now()
 		}
-		l := v.rt.Text.Layout(params)
+		w, h, baseline, singleLine = v.rt.Text.Measure(params)
 		if !tShape.IsZero() {
 			v.subTextShapeNS += time.Since(tShape).Nanoseconds()
 		}
-		if l == nil {
-			return 0, 0, 0
-		}
-		w, h = l.Width, l.Height
 		if params.Text == "" && h == 0 && w == 0 {
 			return 0, 0, 0
 		}
-		if len(l.Lines) > 0 {
-			baseline = l.Lines[0].Baseline
-		}
-		singleLine = len(l.Lines) <= 1
 		ct.lastMaxW = maxW
 		ct.lastMeasAvailW = maxW
 		ct.lastMeasW = w

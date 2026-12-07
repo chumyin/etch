@@ -1,6 +1,10 @@
 package text
 
-import "math"
+import (
+	"math"
+	"strings"
+	"unicode/utf8"
+)
 
 // simpleRunFont caches single-rune shaping and ASCII pairwise kerning on top of
 // the system's text engine so ordinary UI labels (printable ASCII and CJK
@@ -264,4 +268,409 @@ func sameSimpleLines(a, b []shapedLine) bool {
 		}
 	}
 	return true
+}
+
+func languageShapesUTF8(s, lang string) bool {
+	if lang == "" {
+		return false
+	}
+	base, _, _ := strings.Cut(strings.ToLower(lang), "-")
+	base, _, _ = strings.Cut(base, "_")
+	switch base {
+	case "tr", "az", "crh", "tt", "kk", "ba", "nl", "pl", "ca":
+		return true
+	}
+	limit := rune(0xFF)
+	if writesHan(lang) {
+		limit = 0x7F
+	}
+	for i := 0; i < len(s); {
+		b := s[i]
+		if b < 0x80 {
+			i++
+			continue
+		}
+		r, sz := utf8.DecodeRuneInString(s[i:])
+		if r == utf8.RuneError && sz == 1 {
+			return true
+		}
+		if r > limit {
+			return true
+		}
+		i += sz
+	}
+	return false
+}
+
+func isASCIIWordBoundChar(b byte) bool {
+	return b == '(' || b == '[' || b == '{' || b == '"' || b == '\''
+}
+
+func isASCIIWordCloseChar(b byte) bool {
+	return b == '.' || b == ',' || b == ';' || b == ':' || b == '!' || b == '?' ||
+		b == ')' || b == ']' || b == '}' || b == '"' || b == '\''
+}
+
+func isPlainASCIIWord(word string) bool {
+	i, n := 0, len(word)
+	for i < n && isASCIIWordBoundChar(word[i]) {
+		i++
+	}
+	for n > i && isASCIIWordCloseChar(word[n-1]) {
+		n--
+	}
+	if i == n {
+		return false
+	}
+	for k := i; k < n; k++ {
+		c := word[k]
+		if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '\'') {
+			return false
+		}
+	}
+	return true
+}
+
+func canFastMeasureParams(p Params, style Style) bool {
+	if p.Spans != "" || p.RTL || style.LetterSpacing != 0 || style.Features != "" ||
+		p.KeepSpaces || p.Balance || p.Pretty || p.Indent > 0 || p.TruncateStart || p.TruncateMiddle {
+		return false
+	}
+	if style.TabSize > 0 && strings.IndexByte(p.Text, '\t') >= 0 {
+		return false
+	}
+	if p.Text != "" && (strings.ContainsRune(p.Text, '\u2028') || languageShapesUTF8(p.Text, style.Lang)) {
+		return false
+	}
+	return true
+}
+
+// measureText measures p without building a full Layout or allocating rune/glyph
+// slices once f is warmed up.
+func (f *simpleRunFont) measureText(p Params, style Style, m lineMetrics, shape shapePlain) (width, height, baseline float32, singleLine, ok bool) {
+	if f.disagreed {
+		return 0, 0, 0, false, false
+	}
+	if p.Text == "" {
+		lineH := max(m.lineHeight, m.ascent+m.descent)
+		base := (lineH-m.ascent-m.descent)/2 + m.ascent
+		return 0, lineH, base, true, true
+	}
+
+	wrap := !p.NoWrap && p.Width > 0
+	limit := float64(p.Width) + 1.0/1024
+	var maxW float64
+	var totalH float32
+	var firstBase float32
+	lineCount := 0
+
+	emitLine := func(lineW float64, lineAsc, lineDesc float32) bool {
+		if p.MaxLines > 0 && lineCount >= p.MaxLines {
+			return false
+		}
+		if p.MaxLines > 0 && lineCount+1 == p.MaxLines && p.Width > 0 && float32(lineW) > p.Width+1e-3 {
+			return false
+		}
+		lh := max(m.lineHeight, lineAsc+lineDesc)
+		if lineCount == 0 {
+			firstBase = totalH + (lh-lineAsc-lineDesc)/2 + lineAsc
+		}
+		totalH += lh
+		if lineW > maxW {
+			maxW = lineW
+		}
+		lineCount++
+		return true
+	}
+
+	s := p.Text
+	for start := 0; start <= len(s); {
+		relEnd := strings.IndexByte(s[start:], '\n')
+		var end int
+		if relEnd < 0 {
+			end = len(s)
+		} else {
+			end = start + relEnd
+		}
+		para := s[start:end]
+		if len(para) > 0 && para[len(para)-1] == '\r' {
+			para = para[:len(para)-1]
+		}
+		if para == "" {
+			if !emitLine(0, m.ascent, m.descent) {
+				return 0, 0, 0, false, false
+			}
+			start = end + 1
+			continue
+		}
+
+		// Single-line / unwrapped paragraph walk.
+		if !wrap {
+			pen := 0.0
+			trimmedW := 0.0
+			lineAsc := m.ascent
+			lineDesc := m.descent
+			prevR := rune(-1)
+			var prevG simpleGlyph
+			var prevNonSpaceR rune = -1
+			var prevNonSpacePenBefore float64
+			for i := 0; i < len(para); {
+				r, sz, rOk := nextSimpleRune(para[i:])
+				if !rOk {
+					return 0, 0, 0, false, false
+				}
+				if r == 'f' && i+1 < len(para) && (para[i+1] == 'f' || para[i+1] == 'i' || para[i+1] == 'l') {
+					return 0, 0, 0, false, false
+				}
+				curG, gOk := f.lookupGlyph(r, style, shape)
+				if !gOk || curG.font == nil {
+					return 0, 0, 0, false, false
+				}
+				if curG.font.Ascent > lineAsc {
+					lineAsc = curG.font.Ascent
+				}
+				if curG.font.Descent > lineDesc {
+					lineDesc = curG.font.Descent
+				}
+				if prevR >= 0 {
+					adv := prevG.advance
+					if isSimpleASCIIRune(prevR) && isSimpleASCIIRune(r) && prevG.font == curG.font {
+						var pOk bool
+						adv, pOk = f.asciiPairAdvance(prevR, r, prevG, curG, style, shape)
+						if !pOk {
+							return 0, 0, 0, false, false
+						}
+					}
+					pen += float64(adv)
+				}
+				if r != ' ' {
+					prevNonSpaceR = r
+					prevNonSpacePenBefore = pen
+					trimmedW = pen + float64(curG.advance)
+				} else if prevNonSpaceR >= 0 && prevR == prevNonSpaceR {
+					// Keep trailing-glyph pair advance toward the hanging space, matching line()/put().
+					trimmedW = prevNonSpacePenBefore + float64(curG.advance)
+					if isSimpleASCIIRune(prevNonSpaceR) && prevG.font == curG.font {
+						if pairAdv, pOk := f.asciiPairAdvance(prevNonSpaceR, ' ', prevG, curG, style, shape); pOk {
+							trimmedW = prevNonSpacePenBefore + float64(pairAdv)
+						}
+					}
+				}
+				prevR = r
+				prevG = curG
+				i += sz
+			}
+			if !emitLine(trimmedW, lineAsc, lineDesc) {
+				return 0, 0, 0, false, false
+			}
+			start = end + 1
+			continue
+		}
+
+		// Wrapped paragraph walk: break at ' ' boundaries for plain words matching CoreText.
+		spG, spOk := f.lookupGlyph(' ', style, shape)
+		if !spOk || spG.font == nil {
+			return 0, 0, 0, false, false
+		}
+
+		hasWord := false
+		pen := 0.0
+		trimmedW := 0.0
+		lineAsc := m.ascent
+		lineDesc := m.descent
+		prevR := rune(-1)
+		var prevG simpleGlyph
+		pendingSpaces := 0
+
+		resetLine := func() {
+			hasWord = false
+			pen = 0
+			trimmedW = 0
+			lineAsc = m.ascent
+			lineDesc = m.descent
+			prevR = -1
+			prevG = simpleGlyph{}
+			pendingSpaces = 0
+		}
+
+		for i := 0; i < len(para); {
+			if para[i] == ' ' {
+				pendingSpaces++
+				i++
+				continue
+			}
+			wStart := i
+			for i < len(para) && para[i] != ' ' {
+				i++
+			}
+			word := para[wStart:i]
+
+			// Measure word both appended after pendingSpaces (on current line) and fresh at line start.
+			var joinPen float64
+			joinPrevR, joinPrevG := prevR, prevG
+			if hasWord {
+				joinPen = pen
+				for sIdx := 0; sIdx < pendingSpaces; sIdx++ {
+					adv := joinPrevG.advance
+					if isSimpleASCIIRune(joinPrevR) && joinPrevG.font == spG.font {
+						var pOk bool
+						adv, pOk = f.asciiPairAdvance(joinPrevR, ' ', joinPrevG, spG, style, shape)
+						if !pOk {
+							return 0, 0, 0, false, false
+						}
+					}
+					joinPen += float64(adv)
+					joinPrevR = ' '
+					joinPrevG = spG
+				}
+			} else if pendingSpaces > 0 {
+				// Leading spaces on a line contribute to pen if line starts with space.
+				for sIdx := 0; sIdx < pendingSpaces; sIdx++ {
+					if joinPrevR >= 0 {
+						adv := joinPrevG.advance
+						if isSimpleASCIIRune(joinPrevR) && joinPrevG.font == spG.font {
+							var pOk bool
+							adv, pOk = f.asciiPairAdvance(joinPrevR, ' ', joinPrevG, spG, style, shape)
+							if !pOk {
+								return 0, 0, 0, false, false
+							}
+						}
+						joinPen += float64(adv)
+					}
+					joinPrevR = ' '
+					joinPrevG = spG
+				}
+			}
+
+			wAsc := lineAsc
+			wDesc := lineDesc
+			wordAlonePen := 0.0
+			wordAloneTrimW := 0.0
+			var waPrevR rune = -1
+			var waPrevG simpleGlyph
+			waAsc := m.ascent
+			waDesc := m.descent
+
+			for wi := 0; wi < len(word); {
+				r, sz, rOk := nextSimpleRune(word[wi:])
+				if !rOk {
+					return 0, 0, 0, false, false
+				}
+				if r == 'f' && wi+1 < len(word) && (word[wi+1] == 'f' || word[wi+1] == 'i' || word[wi+1] == 'l') {
+					return 0, 0, 0, false, false
+				}
+				curG, gOk := f.lookupGlyph(r, style, shape)
+				if !gOk || curG.font == nil {
+					return 0, 0, 0, false, false
+				}
+				if curG.font.Ascent > wAsc {
+					wAsc = curG.font.Ascent
+				}
+				if curG.font.Descent > wDesc {
+					wDesc = curG.font.Descent
+				}
+				if curG.font.Ascent > waAsc {
+					waAsc = curG.font.Ascent
+				}
+				if curG.font.Descent > waDesc {
+					waDesc = curG.font.Descent
+				}
+				if joinPrevR >= 0 {
+					adv := joinPrevG.advance
+					if isSimpleASCIIRune(joinPrevR) && isSimpleASCIIRune(r) && joinPrevG.font == curG.font {
+						var pOk bool
+						adv, pOk = f.asciiPairAdvance(joinPrevR, r, joinPrevG, curG, style, shape)
+						if !pOk {
+							return 0, 0, 0, false, false
+						}
+					}
+					joinPen += float64(adv)
+				}
+				joinPrevR = r
+				joinPrevG = curG
+
+				if waPrevR >= 0 {
+					adv := waPrevG.advance
+					if isSimpleASCIIRune(waPrevR) && isSimpleASCIIRune(r) && waPrevG.font == curG.font {
+						var pOk bool
+						adv, pOk = f.asciiPairAdvance(waPrevR, r, waPrevG, curG, style, shape)
+						if !pOk {
+							return 0, 0, 0, false, false
+						}
+					}
+					wordAlonePen += float64(adv)
+				}
+				waPrevR = r
+				waPrevG = curG
+				wordAloneTrimW = wordAlonePen + float64(curG.advance)
+				wi += sz
+			}
+			joinTrimW := joinPen + float64(joinPrevG.advance)
+
+			if joinTrimW <= limit {
+				pen = joinPen
+				trimmedW = joinTrimW
+				lineAsc = wAsc
+				lineDesc = wDesc
+				prevR = joinPrevR
+				prevG = joinPrevG
+				pendingSpaces = 0
+				hasWord = true
+				continue
+			}
+
+			// Word overflows current line. If not a plain ASCII word or nothing placed yet, fall back.
+			if !hasWord || pendingSpaces == 0 || !isPlainASCIIWord(word) || wordAloneTrimW > limit {
+				return 0, 0, 0, false, false
+			}
+			// Finalize previous line. Pairwise trailing-char -> space advance matches CoreText trim.
+			endW := trimmedW
+			if prevR >= 0 && isSimpleASCIIRune(prevR) && prevG.font == spG.font {
+				if pairAdv, pOk := f.asciiPairAdvance(prevR, ' ', prevG, spG, style, shape); pOk {
+					endW = pen + float64(pairAdv)
+				}
+			}
+			if !emitLine(endW, lineAsc, lineDesc) {
+				return 0, 0, 0, false, false
+			}
+			resetLine()
+			pen = wordAlonePen
+			trimmedW = wordAloneTrimW
+			lineAsc = waAsc
+			lineDesc = waDesc
+			prevR = waPrevR
+			prevG = waPrevG
+			hasWord = true
+		}
+
+		// Trailing spaces at end of paragraph hang cleanly.
+		if !hasWord && pendingSpaces > 0 {
+			// Paragraph of only spaces: line is trimmed to 0 width, keeps font metrics.
+			trimmedW = 0
+		}
+		if !emitLine(trimmedW, lineAsc, lineDesc) {
+			return 0, 0, 0, false, false
+		}
+		start = end + 1
+	}
+
+	return float32(maxW), totalH, firstBase, lineCount <= 1, true
+}
+
+func nextSimpleRune(s string) (r rune, sz int, ok bool) {
+	b := s[0]
+	if b < 0x80 {
+		if !isSimpleASCIIRune(rune(b)) {
+			return 0, 0, false
+		}
+		return rune(b), 1, true
+	}
+	r, sz = utf8.DecodeRuneInString(s)
+	if r == utf8.RuneError && sz == 1 {
+		return 0, 0, false
+	}
+	if !isSimpleCJKRune(r) {
+		return 0, 0, false
+	}
+	return r, sz, true
 }

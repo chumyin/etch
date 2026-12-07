@@ -271,6 +271,51 @@ type Glyph struct {
 // modified.
 func (s *System) Layout(p Params) *Layout { return s.LayoutFrom(nil, p) }
 
+type fastMeasurer interface {
+	measureFast(p Params, style Style, m lineMetrics) (width, height, baseline float32, singleLine, ok bool)
+}
+
+// Measure returns p's outer width, height, first-line baseline, and whether it
+// fits on at most one line, using a zero-alloc fast path when possible and
+// falling back to Layout when full shaping is required.
+func (s *System) Measure(p Params) (width, height, baseline float32, singleLine bool) {
+	s.mu.Lock()
+	s.takeAppFonts()
+	if c, ok := s.layouts[p]; ok {
+		s.useLayout(c)
+		l := &c.layout
+		var base float32
+		if len(l.Lines) > 0 {
+			base = l.Lines[0].Baseline
+		}
+		single := len(l.Lines) <= 1
+		w, h := l.Width, l.Height
+		s.mu.Unlock()
+		return w, h, base, single
+	}
+	if fm, ok := s.engine().(fastMeasurer); ok {
+		style := p.Style
+		if style.Lang == "" {
+			style.Lang = s.lang
+		}
+		m := metricsOf(s.font(p.Style), p.Style)
+		if w, h, base, single, fastOK := fm.measureFast(p, style, m); fastOK {
+			s.mu.Unlock()
+			return w, h, base, single
+		}
+	}
+	s.mu.Unlock()
+
+	l := s.Layout(p)
+	if l == nil {
+		return 0, 0, 0, true
+	}
+	if len(l.Lines) > 0 {
+		baseline = l.Lines[0].Baseline
+	}
+	return l.Width, l.Height, baseline, len(l.Lines) <= 1
+}
+
 const largeIncrementalBypassBytes = 16 << 10
 
 func realignCached(l *Layout, p Params) *cached {
