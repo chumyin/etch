@@ -3,6 +3,7 @@
 package locale
 
 import (
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -37,6 +38,9 @@ type localeState struct {
 	// chosen tells that SetLocale chose the language, which reading the
 	// saved one again does not undo.
 	chosen bool
+	// devOverride is a transient developer override (e.g. via etch ctl)
+	// that takes precedence over override without being saved to disk.
+	devOverride string
 	// generation counts the SetLocale calls; the work they queue runs for
 	// the last one only.
 	generation uint64
@@ -63,6 +67,11 @@ func init() {
 	host.LocaleCurrent = Locale
 	host.LocaleRegion = Region
 	host.LocaleRTL = IsRTL
+	host.LocaleLanguages = Languages
+	host.LocaleChosen = ChosenLocale
+	host.LocalePreferred = PreferredLanguages
+	host.LocaleSetDevOverride = SetDevOverride
+	host.LocaleDevOverride = DevOverride
 }
 
 // PreferredLanguages returns the languages the user reads, most preferred
@@ -250,18 +259,87 @@ func IsRTL() bool {
 	return isRTLLocale(Locale())
 }
 
+// SetDevOverride sets or clears a transient developer locale override (e.g.
+// "ja", "zh-Hans", "en-XA", "ar-XB", or "" to clear). Unlike SetLocale, it is
+// never saved to disk or system defaults.
+func SetDevOverride(tag string) error {
+	normalized := ""
+	if strings.TrimSpace(tag) != "" {
+		if normalized = normalizeLocale(tag); normalized == "" {
+			return fmt.Errorf("etch/sys/locale: invalid locale tag %q", tag)
+		}
+	}
+	apply := func() {
+		locales.mu.Lock()
+		locales.devOverride = normalized
+		locales.mu.Unlock()
+		if host.Backend != nil && host.Initialized != nil && host.Initialized() && host.Backend() != nil {
+			updateLocale(true)
+		}
+	}
+	if host.IsMainThread != nil && host.PostMain != nil && host.Initialized != nil && host.Initialized() {
+		if host.IsMainThread() {
+			apply()
+		} else {
+			done := make(chan struct{})
+			if !host.PostMain(func() {
+				defer close(done)
+				apply()
+			}) {
+				apply()
+			} else {
+				<-done
+			}
+		}
+	} else {
+		apply()
+	}
+	return nil
+}
+
+// DevOverride returns the active transient developer locale override, or "".
+func DevOverride() string {
+	locales.mu.Lock()
+	defer locales.mu.Unlock()
+	return locales.devOverride
+}
+
 // shown returns what the app shows, working it out on the main thread the first time.
 func shown() *shownLocale {
 	if s := locales.shown.Load(); s != nil {
 		return s
 	}
-	return host.OnMainValue(func() *shownLocale {
-		if s := locales.shown.Load(); s != nil {
-			return s
+	if host.Backend != nil && host.OnMain != nil && host.Initialized != nil && host.Initialized() && host.Backend() != nil {
+		var res *shownLocale
+		host.OnMain(func() {
+			if s := locales.shown.Load(); s != nil {
+				res = s
+				return
+			}
+			updateLocale(false)
+			res = locales.shown.Load()
+		})
+		if res != nil {
+			return res
 		}
-		updateLocale(false)
-		return locales.shown.Load()
-	})
+	}
+	return fallbackShown()
+}
+
+func fallbackShown() *shownLocale {
+	locales.mu.Lock()
+	eff := locales.devOverride
+	if eff == "" {
+		eff = locales.override
+	}
+	if eff == "" {
+		if envTag := normalizeLocale(os.Getenv("ETCH_LOCALE")); envTag != "" {
+			eff = envTag
+		}
+	}
+	loc := resolveLocale(eff, nil, appLanguages(locales.languages))
+	locales.mu.Unlock()
+	return &shownLocale{locale: loc}
 }
 
 // startLocale tells the backend the app's languages, once it runs. Main
@@ -298,7 +376,11 @@ func updateLocale(tell bool) {
 	ctl := host.Backend().App()
 	next := &shownLocale{preferred: normalizeTags(ctl.PreferredLanguages())}
 	locales.mu.Lock()
-	next.locale = resolveLocale(locales.override, next.preferred, appLanguages(locales.languages))
+	eff := locales.devOverride
+	if eff == "" {
+		eff = locales.override
+	}
+	next.locale = resolveLocale(eff, next.preferred, appLanguages(locales.languages))
 	locales.mu.Unlock()
 	next.region = regionOf(ctl.Region(), next.preferred)
 	before := locales.shown.Swap(next)

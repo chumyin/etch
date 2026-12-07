@@ -99,6 +99,12 @@ var (
 	LocaleCurrent         func() string
 	LocaleRegion          func() input.Region
 	LocaleRTL             func() bool
+	LocaleLanguages       func() []string
+	LocaleChosen          func() string
+	LocalePreferred       func() []string
+	LocaleSetDevOverride  func(string) error
+	LocaleDevOverride     func() string
+	I18nStats             func() any
 	AppMenuInit           func()
 	AppMenuSnapshot       func() *driver.Menu
 	MenuItemClicked       func(id int, win any)

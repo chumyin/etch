@@ -145,3 +145,61 @@ func TestLocaleFallbackPathWithoutHostAppPath(t *testing.T) {
 		t.Errorf("localeFilePath = %q, want base %q", p, localeFile)
 	}
 }
+
+func TestDevOverrideTransientAndPseudo(t *testing.T) {
+	dir := t.TempDir()
+	origAppPath := host.AppPath
+	host.AppPath = func(string) (string, error) { return dir, nil }
+	t.Cleanup(func() {
+		_ = SetDevOverride("")
+		SetLocale("")
+		SetLanguages("en")
+		host.AppPath = origAppPath
+	})
+
+	ch := make(chan string, 8)
+	off := OnLocaleChanged(func(loc string) { ch <- loc })
+	defer off()
+
+	SetLanguages("en", "ja", "zh-Hans")
+	SetLocale("ja")
+	if got := testutil.For(t, "OnLocaleChanged(ja)", ch); got != "ja" {
+		t.Fatalf("OnLocaleChanged(ja) = %q, want ja", got)
+	}
+	if Locale() != "ja" || ChosenLocale() != "ja" {
+		t.Fatalf("initial Locale=%q ChosenLocale=%q", Locale(), ChosenLocale())
+	}
+
+	if err := SetDevOverride("invalid%%%tag"); err == nil {
+		t.Fatal("expected error for invalid dev override tag")
+	}
+	if err := SetDevOverride("zh-Hans"); err != nil {
+		t.Fatalf("SetDevOverride(zh-Hans): %v", err)
+	}
+	if got := Locale(); got != "zh-Hans" {
+		t.Fatalf("Locale() under dev override = %q, want zh-Hans", got)
+	}
+	if got := DevOverride(); got != "zh-Hans" {
+		t.Fatalf("DevOverride() = %q, want zh-Hans", got)
+	}
+	if got := ChosenLocale(); got != "ja" {
+		t.Fatalf("ChosenLocale() mutated by dev override: got %q, want ja", got)
+	}
+	if data, err := os.ReadFile(filepath.Join(dir, localeFile)); err != nil || string(data) != "ja\n" {
+		t.Fatalf("saved locale overwritten by dev override: (%q, %v)", data, err)
+	}
+
+	if err := SetDevOverride("ar-XB"); err != nil {
+		t.Fatalf("SetDevOverride(ar-XB): %v", err)
+	}
+	if Locale() != "ar-XB" || !IsRTL() {
+		t.Fatalf("ar-XB: Locale=%q IsRTL=%v", Locale(), IsRTL())
+	}
+
+	if err := SetDevOverride(""); err != nil {
+		t.Fatalf("SetDevOverride(\"\"): %v", err)
+	}
+	if Locale() != "ja" || DevOverride() != "" || IsRTL() {
+		t.Fatalf("after reset: Locale=%q DevOverride=%q IsRTL=%v", Locale(), DevOverride(), IsRTL())
+	}
+}

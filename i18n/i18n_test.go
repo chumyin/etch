@@ -1,0 +1,201 @@
+package i18n
+
+import (
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	syslocale "github.com/ekesti/etch/sys/locale"
+)
+
+func TestNormalizeBaseDirectionAutonymAndMatch(t *testing.T) {
+	t.Parallel()
+	cases := map[string]string{
+		"":              "",
+		"C":             "",
+		"POSIX":         "",
+		"  en_us.UTF-8": "en-US",
+		"iw":            "he",
+		"in_id":         "id-ID",
+		"zh_hans_cn":    "zh-Hans-CN",
+		"en-xa":         "en-XA",
+		"ar-xb":         "ar-XB",
+		"123":           "",
+	}
+	for in, want := range cases {
+		if got := Normalize(in); got != want {
+			t.Errorf("Normalize(%q) = %q, want %q", in, got, want)
+		}
+	}
+	if got := Base("zh-Hant-TW"); got != "zh" {
+		t.Errorf("Base(zh-Hant-TW) = %q, want zh", got)
+	}
+	if !IsRTL("ar") || !IsRTL("he-IL") || !IsRTL("ar-XB") || Direction("ar-XB") != DirRTL {
+		t.Error("expected RTL locales to report DirRTL")
+	}
+	if IsRTL("en-US") || IsRTL("ja") || IsRTL("zh-Hans") || Direction("en") != DirLTR {
+		t.Error("expected LTR locales to report DirLTR")
+	}
+	if got := Match([]string{"zh-TW", "en-US"}, []string{"en", "zh-Hans", "zh-Hant"}); got != "zh-Hant" {
+		t.Errorf("Match(zh-TW) = %q, want zh-Hant", got)
+	}
+	if got := Match([]string{"zh-CN"}, []string{"en", "zh-Hans", "zh-Hant"}); got != "zh-Hans" {
+		t.Errorf("Match(zh-CN) = %q, want zh-Hans", got)
+	}
+	supported := []string{"en", "ja", "zh-Hans", "zh-Hant"}
+	if ResolveIndex("zh-Hant-HK", supported) != 3 {
+		t.Errorf("ResolveIndex(zh-Hant-HK) = %d, want 3", ResolveIndex("zh-Hant-HK", supported))
+	}
+	if ResolveIndex("en-XA", supported) != 0 {
+		t.Errorf("ResolveIndex(en-XA) = %d, want 0", ResolveIndex("en-XA", supported))
+	}
+	if Autonym("ja") != "日本語" || Autonym("zh-Hans") != "简体中文" || Autonym("zh-Hant") != "繁體中文" || Autonym("en") != "English" {
+		t.Errorf("unexpected autonyms: ja=%q zh-Hans=%q zh-Hant=%q en=%q",
+			Autonym("ja"), Autonym("zh-Hans"), Autonym("zh-Hant"), Autonym("en"))
+	}
+}
+
+func TestTextLazyAndPseudo(t *testing.T) {
+	syslocale.SetLanguages("en", "ja", "zh-Hans")
+	if err := syslocale.SetDevOverride(""); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = syslocale.SetDevOverride("")
+		syslocale.SetLanguages("en")
+	})
+
+	msg := Dynamic(func(loc string) string {
+		switch loc {
+		case "ja":
+			return "設定"
+		case "zh-Hans":
+			return "设置"
+		default:
+			if IsPseudo(loc) {
+				return Pseudo(loc, "Settings")
+			}
+			return "Settings"
+		}
+	})
+	if msg.In("ja") != "設定" || msg.In("zh-Hans") != "设置" || msg.In("en") != "Settings" {
+		t.Fatalf("unexpected msg.In results")
+	}
+	if !strings.HasPrefix(msg.In("en-XA"), "[") || !strings.Contains(msg.In("ar-XB"), "\u202eSettings\u202c") {
+		t.Fatalf("unexpected pseudo Text outputs: xa=%q xb=%q", msg.In("en-XA"), msg.In("ar-XB"))
+	}
+
+	_ = syslocale.SetDevOverride("ja")
+	if got := msg.String(); got != "設定" {
+		t.Fatalf("msg.String() = %q, want 設定", got)
+	}
+	_ = syslocale.SetDevOverride("en-XA")
+	if got := T("Hello"); !strings.HasPrefix(got, "[") {
+		t.Fatalf("T(\"Hello\") under en-XA = %q", got)
+	}
+}
+
+func TestPluralRulesAndICU(t *testing.T) {
+	t.Parallel()
+	if PluralCategoryInt("en", 1) != PluralOne || PluralCategoryInt("en", 0) != PluralOther || PluralCategoryInt("en", 2) != PluralOther {
+		t.Error("unexpected en plural categories")
+	}
+	for _, loc := range []string{"ja", "zh-Hans", "zh-Hant", "ko"} {
+		if cats := PluralCategories(loc); !slices.Equal(cats, []Plural{PluralOther}) {
+			t.Errorf("%s PluralCategories = %v, want [other]", loc, cats)
+		}
+		if PluralCategoryInt(loc, 1) != PluralOther {
+			t.Errorf("%s PluralCategoryInt(1) != other", loc)
+		}
+	}
+	if PluralCategoryInt("ru", 1) != PluralOne || PluralCategoryInt("ru", 2) != PluralFew || PluralCategoryInt("ru", 5) != PluralMany || PluralCategoryInt("ru", 11) != PluralMany {
+		t.Error("unexpected ru plural categories")
+	}
+	if PluralCategoryInt("ar", 0) != PluralZero || PluralCategoryInt("ar", 2) != PluralTwo || PluralCategoryInt("ar", 5) != PluralFew {
+		t.Error("unexpected ar plural categories")
+	}
+
+	pm, err := ParseMessage("{count, plural, =0 {No words} one {# word} other {{total} words}}")
+	if err != nil {
+		t.Fatalf("ParseMessage plural: %v", err)
+	}
+	if len(pm.Args) != 2 || pm.Args[0].Name != "count" || pm.Args[0].Type != ArgInt || pm.Args[1].Name != "total" || pm.Args[1].Type != ArgString {
+		t.Fatalf("unexpected plural args: %+v", pm.Args)
+	}
+
+	trimmed, err := TrimPluralBranches("{count, plural, =0 {Zero} one {# item} other {# items}}", "zh-Hans")
+	if err != nil {
+		t.Fatalf("TrimPluralBranches: %v", err)
+	}
+	if strings.Contains(trimmed, "one {") || !strings.Contains(trimmed, "=0 {Zero}") || !strings.Contains(trimmed, "other {# items}") {
+		t.Fatalf("unexpected TrimPluralBranches output: %q", trimmed)
+	}
+
+	// Apostrophe inside English contractions must not swallow following placeholders.
+	if _, err := ParseMessage("{count, plural, one {1 file couldn't be loaded.} other {{count} files couldn't be loaded.}}"); err != nil {
+		t.Fatalf("apostrophe in contraction failed: %v", err)
+	}
+	// '#' outside plural is literal.
+	if tagMsg, err := ParseMessage("Create #{tag}"); err != nil || len(tagMsg.Nodes) != 2 || tagMsg.Nodes[0].Text != "Create #" {
+		t.Fatalf("literal # outside plural failed: %+v, err=%v", tagMsg, err)
+	}
+}
+
+func TestFormatNumberDateAndRelativeTime(t *testing.T) {
+	t.Parallel()
+	if got := FormatInt("en", 1234567); got != "1,234,567" {
+		t.Errorf("FormatInt(en) = %q", got)
+	}
+	if got := FormatInt("de", 1234567); got != "1.234.567" {
+		t.Errorf("FormatInt(de) = %q", got)
+	}
+	if got := FormatNumber("en", 12.5, NumberOptions{MinFractionDigits: 1, MaxFractionDigits: 1}); got != "12.5" {
+		t.Errorf("FormatNumber(12.5) = %q", got)
+	}
+	if got := FormatNumber("de", 12.5, NumberOptions{MinFractionDigits: 2, MaxFractionDigits: 2}); got != "12,50" {
+		t.Errorf("FormatNumber(de, 12.5) = %q", got)
+	}
+
+	tm := time.Date(2026, time.January, 5, 15, 4, 0, 0, time.UTC)
+	if got := FormatDate("en", tm, DateOptions{Skeleton: "Hm"}); got != "15:04" {
+		t.Errorf("Hm = %q", got)
+	}
+	if got := FormatDate("ja", tm, DateOptions{Skeleton: "yMMMEdHm"}); got != "2026年1月5日(月) 15:04" {
+		t.Errorf("ja yMMMEdHm = %q", got)
+	}
+	if got := FormatDate("zh-Hans", tm, DateOptions{Skeleton: "yMMMEdHm"}); got != "2026年1月5日周一 15:04" {
+		t.Errorf("zh-Hans yMMMEdHm = %q", got)
+	}
+	if got := FormatDate("zh-Hant", tm, DateOptions{Skeleton: "yMMMEdHm"}); got != "2026年1月5日 週一 15:04" {
+		t.Errorf("zh-Hant yMMMEdHm = %q", got)
+	}
+	if got := FormatDate("en", tm, DateOptions{Skeleton: "yMMMEdHm"}); got != "Mon, Jan 5, 2026, 15:04" {
+		t.Errorf("en yMMMEdHm = %q", got)
+	}
+	if got := FormatDate("en", tm, DateOptions{Date: StyleMedium, Time: StyleShort}); got != "Jan 5, 2026, 3:04 PM" {
+		t.Errorf("en Medium/Short = %q", got)
+	}
+
+	if got := FormatRelativeTime("en", -1, RelativeDay, RelativeTimeOptions{Auto: true}); got != "yesterday" {
+		t.Errorf("en -1d auto = %q", got)
+	}
+	if got := FormatRelativeTime("ja", -1, RelativeDay, RelativeTimeOptions{Auto: true}); got != "昨日" {
+		t.Errorf("ja -1d auto = %q", got)
+	}
+	if got := FormatRelativeTime("zh-Hans", -1, RelativeDay, RelativeTimeOptions{Auto: true}); got != "昨天" {
+		t.Errorf("zh-Hans -1d auto = %q", got)
+	}
+	if got := FormatRelativeTime("en", -3, RelativeMinute, RelativeTimeOptions{}); got != "3 minutes ago" {
+		t.Errorf("en -3m = %q", got)
+	}
+	if got := FormatRelativeTime("ja", -3, RelativeMinute, RelativeTimeOptions{}); got != "3分前" {
+		t.Errorf("ja -3m = %q", got)
+	}
+	if got := FormatRelativeTime("zh-Hans", -3, RelativeMinute, RelativeTimeOptions{}); got != "3分钟前" {
+		t.Errorf("zh-Hans -3m = %q", got)
+	}
+	if got := FormatRelativeTime("zh-Hant", 2, RelativeHour, RelativeTimeOptions{}); got != "2小時後" {
+		t.Errorf("zh-Hant +2h = %q", got)
+	}
+}
