@@ -85,7 +85,7 @@ func TestCtlInputHighLevelCommands(t *testing.T) {
 	if err := cl.DoJSON(`input rclick 50 30`, &rclickRes); err != nil {
 		t.Fatalf("input rclick: %v", err)
 	}
-	if rclickRes.Action != "rclick" || seen[len(seen)-1].Button != 2 {
+	if rclickRes.Action != "rclick" || seen[len(seen)-1].Button != input.ButtonSecondary {
 		t.Fatalf("unexpected rclickRes: %+v", rclickRes)
 	}
 

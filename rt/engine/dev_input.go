@@ -70,16 +70,16 @@ func (s *Surface) handleCtlPointerAction(verb string, rest []string) (any, error
 		switch verb {
 		case "hover":
 		case "click":
-			dispatch(input.SurfaceEvent{Kind: input.PointerDown, X: float64(x), Y: float64(y), Button: 0, Clicks: 1, Timestamp: ts + time.Millisecond})
-			dispatch(input.SurfaceEvent{Kind: input.PointerUp, X: float64(x), Y: float64(y), Button: 0, Clicks: 1, Timestamp: ts + 16*time.Millisecond})
+			dispatch(input.SurfaceEvent{Kind: input.PointerDown, X: float64(x), Y: float64(y), Button: input.ButtonPrimary, Clicks: 1, Timestamp: ts + time.Millisecond})
+			dispatch(input.SurfaceEvent{Kind: input.PointerUp, X: float64(x), Y: float64(y), Button: input.ButtonPrimary, Clicks: 1, Timestamp: ts + 16*time.Millisecond})
 		case "rclick":
-			dispatch(input.SurfaceEvent{Kind: input.PointerDown, X: float64(x), Y: float64(y), Button: 2, Clicks: 1, Timestamp: ts + time.Millisecond})
-			dispatch(input.SurfaceEvent{Kind: input.PointerUp, X: float64(x), Y: float64(y), Button: 2, Clicks: 1, Timestamp: ts + 16*time.Millisecond})
+			dispatch(input.SurfaceEvent{Kind: input.PointerDown, X: float64(x), Y: float64(y), Button: input.ButtonSecondary, Clicks: 1, Timestamp: ts + time.Millisecond})
+			dispatch(input.SurfaceEvent{Kind: input.PointerUp, X: float64(x), Y: float64(y), Button: input.ButtonSecondary, Clicks: 1, Timestamp: ts + 16*time.Millisecond})
 		case "dblclick":
-			dispatch(input.SurfaceEvent{Kind: input.PointerDown, X: float64(x), Y: float64(y), Button: 0, Clicks: 1, Timestamp: ts + time.Millisecond})
-			dispatch(input.SurfaceEvent{Kind: input.PointerUp, X: float64(x), Y: float64(y), Button: 0, Clicks: 1, Timestamp: ts + 16*time.Millisecond})
-			dispatch(input.SurfaceEvent{Kind: input.PointerDown, X: float64(x), Y: float64(y), Button: 0, Clicks: 2, Timestamp: ts + 32*time.Millisecond})
-			dispatch(input.SurfaceEvent{Kind: input.PointerUp, X: float64(x), Y: float64(y), Button: 0, Clicks: 2, Timestamp: ts + 48*time.Millisecond})
+			dispatch(input.SurfaceEvent{Kind: input.PointerDown, X: float64(x), Y: float64(y), Button: input.ButtonPrimary, Clicks: 1, Timestamp: ts + time.Millisecond})
+			dispatch(input.SurfaceEvent{Kind: input.PointerUp, X: float64(x), Y: float64(y), Button: input.ButtonPrimary, Clicks: 1, Timestamp: ts + 16*time.Millisecond})
+			dispatch(input.SurfaceEvent{Kind: input.PointerDown, X: float64(x), Y: float64(y), Button: input.ButtonPrimary, Clicks: 2, Timestamp: ts + 32*time.Millisecond})
+			dispatch(input.SurfaceEvent{Kind: input.PointerUp, X: float64(x), Y: float64(y), Button: input.ButtonPrimary, Clicks: 2, Timestamp: ts + 48*time.Millisecond})
 		}
 		s.RequestFrame(probe.WakeInput)
 		return ctl.InputActionResult{
