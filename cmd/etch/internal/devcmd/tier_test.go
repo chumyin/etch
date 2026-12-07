@@ -1,6 +1,7 @@
 package devcmd
 
 import (
+	"os"
 	"path/filepath"
 	"testing"
 )
@@ -86,5 +87,31 @@ func TestClassifyReloadEventAllTiers(t *testing.T) {
 				t.Fatalf("classifyReloadEvent = %s, want %s (reason=%q)", dec.Tier, tc.wantTier, dec.Reason)
 			}
 		})
+	}
+}
+
+func TestParseDevConfigReadsEtchJSON(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "etch.json"), []byte(`{
+  "name": "Demo",
+  "main": "./cmd/demo",
+  "i18n": {"dir": "locales", "source": "fr", "lookup": true}
+}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := parseDevConfig(nil, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Pkg != "./cmd/demo" || cfg.I18nSource != "fr" || !cfg.I18nLookup {
+		t.Fatalf("unexpected dev config from etch.json: Pkg=%q Source=%q Lookup=%v", cfg.Pkg, cfg.I18nSource, cfg.I18nLookup)
+	}
+	override, err := parseDevConfig([]string{"./other"}, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if override.Pkg != "./other" {
+		t.Fatalf("explicit pos arg overridden: got %q", override.Pkg)
 	}
 }

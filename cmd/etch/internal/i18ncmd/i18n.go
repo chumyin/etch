@@ -14,6 +14,7 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/ekesti/etch/cmd/etch/internal/appconfig"
 	"github.com/ekesti/etch/i18n"
 )
 
@@ -60,6 +61,30 @@ Run 'etch i18n <command> -h' for flags.
 `)
 }
 
+func applyI18nConfig(fs *flag.FlagSet, dir, source *string, lookup *bool) error {
+	set := make(map[string]bool)
+	fs.Visit(func(f *flag.Flag) {
+		set[f.Name] = true
+	})
+	cfg, err := appconfig.Load(".")
+	if err != nil {
+		return err
+	}
+	if cfg.I18n == nil {
+		return nil
+	}
+	if dir != nil && !set["dir"] && cfg.I18n.Dir != "" {
+		*dir = cfg.I18n.Dir
+	}
+	if source != nil && !set["source"] && cfg.I18n.Source != "" {
+		*source = cfg.I18n.Source
+	}
+	if lookup != nil && !set["lookup"] && cfg.I18n.Lookup {
+		*lookup = true
+	}
+	return nil
+}
+
 func runGen(args []string) int {
 	fs := flag.NewFlagSet("gen", flag.ContinueOnError)
 	dir := fs.String("dir", "locales", "catalogs directory")
@@ -69,6 +94,10 @@ func runGen(args []string) int {
 	lookup := fs.Bool("lookup", false, "generate dynamic Has/Lookup/FormatWith helpers")
 	if err := fs.Parse(args); err != nil {
 		return 2
+	}
+	if err := applyI18nConfig(fs, dir, source, lookup); err != nil {
+		fmt.Fprintf(os.Stderr, "etch i18n gen: %v\n", err)
+		return 1
 	}
 	res, err := Generate(GenOptions{
 		Dir:    *dir,
@@ -92,6 +121,10 @@ func runSync(args []string) int {
 	state := fs.String("state", ".i18n-state.json", "drift state file inside -dir")
 	if err := fs.Parse(args); err != nil {
 		return 2
+	}
+	if err := applyI18nConfig(fs, dir, source, nil); err != nil {
+		fmt.Fprintf(os.Stderr, "etch i18n sync: %v\n", err)
+		return 1
 	}
 	res, err := Sync(SyncOptions{
 		Dir:       *dir,
@@ -117,6 +150,10 @@ func runCheck(args []string) int {
 	strict := fs.Bool("strict", false, "fail if any entry is untranslated or needs_review")
 	if err := fs.Parse(args); err != nil {
 		return 2
+	}
+	if err := applyI18nConfig(fs, dir, source, nil); err != nil {
+		fmt.Fprintf(os.Stderr, "etch i18n check: %v\n", err)
+		return 1
 	}
 	var scanDirs []string
 	if strings.TrimSpace(*scan) != "" {
@@ -158,6 +195,10 @@ func runExtract(args []string) int {
 	state := fs.String("state", ".i18n-state.json", "drift state file inside -dir")
 	if err := fs.Parse(args); err != nil {
 		return 2
+	}
+	if err := applyI18nConfig(fs, dir, source, nil); err != nil {
+		fmt.Fprintf(os.Stderr, "etch i18n extract: %v\n", err)
+		return 1
 	}
 	var scanDirs []string
 	for _, p := range strings.Split(*scan, ",") {

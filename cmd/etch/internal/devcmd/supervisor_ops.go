@@ -565,7 +565,11 @@ func (s *devSupervisor) regenLocales(files []string) error {
 			continue
 		}
 		seen[dir] = true
-		res, err := i18ncmd.Generate(i18ncmd.GenOptions{Dir: dir})
+		res, err := i18ncmd.Generate(i18ncmd.GenOptions{
+			Dir:    dir,
+			Source: s.cfg.I18nSource,
+			Lookup: s.cfg.I18nLookup,
+		})
 		if err != nil {
 			return err
 		}

@@ -17,6 +17,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/ekesti/etch/cmd/etch/internal/appconfig"
 	"github.com/ekesti/etch/cmd/etch/internal/term"
 	"github.com/ekesti/etch/cmd/etch/internal/tier0"
 	"github.com/ekesti/etch/cmd/etch/internal/tracecmd"
@@ -60,6 +61,8 @@ type supervisorConfig struct {
 	LiveDiff         bool
 	NoTier0          bool
 	LiveHostAddr     string
+	I18nSource       string
+	I18nLookup       bool
 	OnBuilding       func(reason string)
 	OnBuildError     func(title, errText string)
 	OnSynced         func(totalDur time.Duration)
@@ -198,10 +201,27 @@ func parseDevConfig(args []string, wd string) (supervisorConfig, error) {
 	}
 
 	pkg := "."
+	explicitPkg := false
 	if fs.NArg() > 0 {
 		pkg = fs.Arg(0)
+		explicitPkg = true
 	} else if len(posArgs) > 0 {
 		pkg = posArgs[0]
+		explicitPkg = true
+	}
+
+	appCfg, err := appconfig.Load(wd)
+	if err != nil {
+		return supervisorConfig{}, err
+	}
+	if !explicitPkg && appCfg.Main != "" {
+		pkg = appCfg.Main
+	}
+	var i18nSource string
+	var i18nLookup bool
+	if appCfg.I18n != nil {
+		i18nSource = appCfg.I18n.Source
+		i18nLookup = appCfg.I18n.Lookup
 	}
 
 	var appArgs []string
@@ -233,6 +253,8 @@ func parseDevConfig(args []string, wd string) (supervisorConfig, error) {
 		LiveMode:    *liveMode,
 		LiveDiff:    *liveDiff,
 		NoTier0:     *noTier0,
+		I18nSource:  i18nSource,
+		I18nLookup:  i18nLookup,
 	}, nil
 }
 
