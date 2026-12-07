@@ -112,6 +112,7 @@ func (w *Window) attachContent(ct Content) {
 		},
 		PlaceViews:     w.placeViews,
 		SyncCompositor: w.syncCompositor,
+		SyncOverlays:   w.syncOverlays,
 		PopupMenu: func(m *driver.Menu, x, y float64, chosen func(int)) {
 			pos := &driver.Point{X: int(math.Round(x)), Y: int(math.Round(y))}
 			snap := m
@@ -563,4 +564,16 @@ func (w *Window) syncCompositor(layers []driver.CompositorLayer) bool {
 		return s.SyncCompositor(layers)
 	}
 	return false
+}
+
+// syncOverlays submits or clears OS-compositor-lowered animation overlays on
+// the window's surface when it implements driver.OverlayHost. Main thread only.
+func (w *Window) syncOverlays(layers []driver.OverlayLayer) bool {
+	if w.native == nil {
+		return len(layers) == 0
+	}
+	if s, ok := w.native.Surface().(driver.OverlayHost); ok {
+		return s.SyncOverlays(layers)
+	}
+	return len(layers) == 0
 }

@@ -157,9 +157,12 @@ type Scene struct {
 	prevCurveVer      uint64
 	prevCustomBindVer uint64
 	prevSlabVer       uint64
-	layersResolveSeq uint64
-	layerOrderSeq    uint64
-	hasCompiled      bool
+	suppressedLayers  []bool
+	suppressedSeq     uint64
+	prevSuppressedSeq uint64
+	layersResolveSeq  uint64
+	layerOrderSeq     uint64
+	hasCompiled       bool
 }
 
 // NewScene creates a retained Scene using pinner for chunk atlas page retention.

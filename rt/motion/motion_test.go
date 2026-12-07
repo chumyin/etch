@@ -965,3 +965,86 @@ func TestScrollOSMomentumBoundarySingleBounceNoRepeatShake(t *testing.T) {
 	}
 	m.ApplyScrollMomentum(scReuse, 0, input.ScrollPhaseEnded, true, false, 0.016, nil)
 }
+
+func TestAmbientTweenCosinePacingAndRestart(t *testing.T) {
+	t.Parallel()
+	m := NewManager()
+	spec := TweenSpec{
+		Duration:  1200 * time.Millisecond,
+		Delay:     450 * time.Millisecond,
+		Repeat:    -1,
+		Cadence:   CadenceAmbient,
+		CurveKind: CurveCosine,
+	}
+	tw := m.AddTween(spec, 1, 0, nil)
+	if !m.IsActive(tw) {
+		t.Fatal("expected ambient cosine tween active")
+	}
+	h := m.PacingHint()
+	if h.FullRate || !h.AmbientOnly || h.TargetFPS != 0 || h.WaitDelay != 450*time.Millisecond {
+		t.Fatalf("initial PacingHint = %+v, want WaitDelay=450ms AmbientOnly=true", h)
+	}
+
+	now := time.Duration(0)
+	m.Step(now, false)
+	now += 450 * time.Millisecond
+	m.Step(now, false)
+	h = m.PacingHint()
+	if h.FullRate || !h.AmbientOnly || h.TargetFPS != float64(AmbientFPS) || h.WaitDelay != 0 {
+		t.Fatalf("post-delay PacingHint = %+v, want TargetFPS=30 AmbientOnly=true", h)
+	}
+	if v, _ := m.Value(tw); math.Abs(float64(v-1)) > 1e-4 {
+		t.Fatalf("at start of cosine cycle value = %v, want 1", v)
+	}
+
+	now += 600 * time.Millisecond
+	m.Step(now, false)
+	if v, _ := m.Value(tw); math.Abs(float64(v)) > 1e-4 {
+		t.Fatalf("at half cosine period value = %v, want 0", v)
+	}
+
+	// Mixing a full-rate spring switches PacingHint to FullRate.
+	sp := m.AddSpring(SpringSnappy, 0, 100, nil)
+	if hMix := m.PacingHint(); !hMix.FullRate {
+		t.Fatalf("mixed spring+ambient PacingHint = %+v, want FullRate=true", hMix)
+	}
+	m.ReleaseSpring(sp)
+	if hAfter := m.PacingHint(); hAfter.FullRate || hAfter.TargetFPS != float64(AmbientFPS) {
+		t.Fatalf("after releasing spring PacingHint = %+v, want TargetFPS=30", hAfter)
+	}
+
+	// InspectTween exposes live playback metadata.
+	info, ok := m.InspectTween(tw)
+	if !ok || !info.Active || info.InDelay || info.HasCustomCurve || info.From != 1 || info.To != 0 {
+		t.Fatalf("InspectTween = %+v ok=%v", info, ok)
+	}
+
+	// RestartTween resets elapsed cleanly back into Delay.
+	if !m.RestartTween(tw, spec, 1, 0, nil) {
+		t.Fatal("RestartTween returned false")
+	}
+	if v, _ := m.Value(tw); v != 1 {
+		t.Fatalf("after RestartTween value = %v, want 1", v)
+	}
+	if hRestart := m.PacingHint(); hRestart.WaitDelay != 450*time.Millisecond {
+		t.Fatalf("after RestartTween PacingHint = %+v, want WaitDelay=450ms", hRestart)
+	}
+
+	// Reduced motion settles infinite cosine pulse at rest value (From = 1).
+	m.Step(now+33*time.Millisecond, true)
+	if m.IsActive(tw) {
+		t.Fatal("expected reduced motion to deactivate infinite pulse")
+	}
+	if v, _ := m.Value(tw); v != 1 {
+		t.Fatalf("reduced motion pulse value = %v, want 1", v)
+	}
+
+	// StopTween snaps & deactivates cleanly.
+	m.RestartTween(tw, spec, 1, 0, nil)
+	if !m.StopTween(tw, 0.5) || m.IsActive(tw) {
+		t.Fatal("expected StopTween to deactivate")
+	}
+	if v, _ := m.Value(tw); v != 0.5 {
+		t.Fatalf("StopTween value = %v, want 0.5", v)
+	}
+}

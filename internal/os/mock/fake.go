@@ -1439,6 +1439,9 @@ type Surface struct {
 	compositor       driver.CompositorState
 	compositorSyncs  int
 	compositorReject bool
+	overlayLayers    []driver.OverlayLayer
+	overlaySyncs     int
+	overlayAccept    bool
 	damageCalls      int
 	lastDamage       []image.Rectangle
 }
@@ -1448,6 +1451,7 @@ var (
 	_ driver.Surface           = (*Surface)(nil)
 	_ driver.DamageHost        = (*Surface)(nil)
 	_ driver.CompositorHost    = (*Surface)(nil)
+	_ driver.OverlayHost       = (*Surface)(nil)
 	_ driver.DefinitionSurface = (*Surface)(nil)
 )
 
@@ -1673,6 +1677,26 @@ func (s *Surface) SyncCompositor(layers []driver.CompositorLayer) bool {
 	return true
 }
 
+func (s *Surface) SyncOverlays(layers []driver.OverlayLayer) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.overlayAccept && len(layers) > 0 {
+		return false
+	}
+	s.overlaySyncs++
+	if len(layers) == 0 {
+		s.overlayLayers = nil
+		return true
+	}
+	cloned := make([]driver.OverlayLayer, len(layers))
+	for i, l := range layers {
+		l.Anims = slices.Clone(l.Anims)
+		cloned[i] = l
+	}
+	s.overlayLayers = cloned
+	return true
+}
+
 func (s *Surface) SetCursor(c driver.Cursor) {
 	s.mu.Lock()
 	s.cursor = c
@@ -1820,6 +1844,13 @@ func (s *Surface) SetCompositorAccept(accept bool) {
 	s.mu.Unlock()
 }
 
+// SetOverlayAccept configures whether SyncOverlays accepts native overlay lowering.
+func (s *Surface) SetOverlayAccept(accept bool) {
+	s.mu.Lock()
+	s.overlayAccept = accept
+	s.mu.Unlock()
+}
+
 // LastUrgency returns the urgency passed to the most recent RequestFrame call.
 func (s *Surface) LastUrgency() driver.FrameUrgency {
 	s.mu.Lock()
@@ -1881,6 +1912,20 @@ func (s *Surface) CompositorSyncs() int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.compositorSyncs
+}
+
+// OverlayLayers returns a copy of the currently lowered overlay layers.
+func (s *Surface) OverlayLayers() []driver.OverlayLayer {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.overlayLayers)
+}
+
+// OverlaySyncs returns how many times SyncOverlays was invoked.
+func (s *Surface) OverlaySyncs() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.overlaySyncs
 }
 
 // DamageCalls returns how many times PresentDamage was called.

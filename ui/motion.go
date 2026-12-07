@@ -2,6 +2,7 @@ package ui
 
 import (
 	"sync"
+	"time"
 	"unsafe"
 
 	"github.com/ekesti/etch/rt/binding"
@@ -342,6 +343,60 @@ func TransitionFrom(c *Ctx, initial, target float32, spec TransitionSpec) Float 
 		val:   slot.curVal,
 	})
 	return Float{val: slot.curVal, handle: id}
+}
+
+// Tween creates or updates a declarative L1 motion.Tween track bound into Float
+// expressions. When active is false (or ReduceMotion is enabled), the track stops at
+// its resting value with zero background wakeups. Changing resetKey restarts the tween.
+func Tween(c *Ctx, active bool, from, to float32, spec motion.TweenSpec, resetKey uint64) Float {
+	if c == nil || c.v == nil || c.v.surf == nil {
+		return Float{val: from}
+	}
+	slot := c.acquireTween(active, from, to, spec, resetKey)
+	id := c.allocFloatExpr(floatExpr{
+		kind:  floatExprTrack,
+		track: slot.track,
+		val:   slot.curVal,
+	})
+	return Float{val: slot.curVal, handle: id}
+}
+
+// PulseOpts configures a declarative looping cosine pulse track for ambient UI
+// animations such as breathing carets, status pulse dots, and shimmers.
+type PulseOpts struct {
+	From     float32        // resting start value (defaults to 1 when both From and To are 0)
+	To       float32        // peak/trough target value (defaults to 0)
+	Period   time.Duration  // full cosine cycle period (defaults to 1200ms)
+	Delay    time.Duration  // optional hold duration at From before pulsing begins
+	Cadence  motion.Cadence // defaults to motion.CadenceAmbient (30 Hz) when MaxFPS == 0
+	MaxFPS   float32        // > 0 overrides Cadence target FPS
+	Active   bool           // false rests at From with zero wakeups
+	ResetKey uint64         // change to restart Delay and phase cleanly
+}
+
+// Pulse returns a declarative L1 cosine-oscillating Float suitable for BindOpacity,
+// BindScale, BindTranslate, or BindRotate.
+func Pulse(c *Ctx, opts PulseOpts) Float {
+	from, to := opts.From, opts.To
+	if from == 0 && to == 0 {
+		from = 1
+	}
+	period := opts.Period
+	if period <= 0 {
+		period = 1200 * time.Millisecond
+	}
+	cadence := opts.Cadence
+	if cadence == 0 && opts.MaxFPS == 0 {
+		cadence = motion.CadenceAmbient
+	}
+	return Tween(c, opts.Active, from, to, motion.TweenSpec{
+		Duration:  period,
+		Delay:     opts.Delay,
+		Repeat:    -1,
+		Cadence:   cadence,
+		MaxFPS:    opts.MaxFPS,
+		CurveKind: motion.CurveCosine,
+	}, opts.ResetKey)
 }
 
 // OnSettle attaches a one-shot callback invoked on the main thread when the

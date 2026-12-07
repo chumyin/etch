@@ -202,16 +202,83 @@ func (s *Surface) RequestFrame(reason probe.WakeReason) {
 	s.requestFrameOnMain(reason)
 }
 
-// NeedsFrame reports whether s has a pending frame request, dirty state, or active motion.
+func (s *Surface) syncHostFrameRate(fps float64) {
+	if s == nil {
+		return
+	}
+	if fps < 0 {
+		fps = 0
+	}
+	if fps == s.lastTargetFPS {
+		return
+	}
+	s.lastTargetFPS = fps
+	if h := s.host(); h != nil {
+		h.SetFrameRate(fps)
+	}
+}
+
+func (s *Surface) cancelAmbientTimer() {
+	if s == nil {
+		return
+	}
+	s.ambientSleeping.Store(false)
+	if id := s.ambientTimerID; id != 0 {
+		s.ambientTimerID = 0
+		s.CancelTimer(id)
+	}
+}
+
+func (s *Surface) wakeAmbientMotion() {
+	s.ambientTimerID = 0
+	s.ambientSleeping.Store(false)
+	if s.detached.Load() {
+		return
+	}
+	if s.hasDirty() {
+		s.requestFrameOnMain(probe.WakeDirty)
+		return
+	}
+	if s.activeMotionCountL1() > 0 {
+		s.requestFrameOnMain(probe.WakeMotion)
+	}
+}
+
+func (s *Surface) armAmbientTimer(name string, delay, animNow time.Duration) {
+	s.cancelAmbientTimer()
+	if s == nil || s.detached.Load() || s.timerStopped.Load() {
+		return
+	}
+	if s.motion != nil {
+		locked := s.LockL1()
+		s.motion.AnchorSleep(animNow)
+		s.UnlockL1(locked)
+	}
+	if delay < time.Millisecond {
+		delay = time.Millisecond
+	}
+	s.ambientSleeping.Store(true)
+	s.ambientTimerID = s.AddNamedTimer(name, delay, 0, s.wakeAmbientMotion)
+	if s.ambientTimerID == 0 {
+		s.ambientSleeping.Store(false)
+	}
+}
+
+// NeedsFrame reports whether s has a pending frame request, dirty state, or active full-rate motion.
 func (s *Surface) NeedsFrame() bool {
 	if s == nil || s.detached.Load() {
 		return false
 	}
-	return s.frameRequested.Load() || s.hasDirty() || s.nextFrameDirty.Load() != 0 || s.activeMotionCountL1() > 0
+	return s.frameRequested.Load() || s.hasDirty() || s.nextFrameDirty.Load() != 0 ||
+		(!s.overlaysActive.Load() && !s.ambientSleeping.Load() && s.activeMotionCountL1() > 0)
 }
 
 func (s *Surface) requestFrameOnMain(reason probe.WakeReason) {
-	if s.detached.Load() || s.inRenderFrame.Load() || s.frameRequested.Swap(true) {
+	if s.detached.Load() || s.inRenderFrame.Load() {
+		return
+	}
+	s.cancelAmbientTimer()
+	if s.frameRequested.Swap(true) {
 		return
 	}
 	s.wakeReason.CompareAndSwap(uint32(probe.WakeNone), uint32(reason))

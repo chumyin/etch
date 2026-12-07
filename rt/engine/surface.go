@@ -63,6 +63,7 @@ type SurfaceTarget struct {
 	OnAccessDelta     func(*sysinput.AccessDelta)
 	OnAccessTree      func(*sysinput.AccessTree)
 	SyncCompositor    func([]scene.CompositorLayer) bool
+	SyncOverlays      func([]platform.OverlayLayer) bool
 	OnShortcutCapture func(bool)
 	InitialEnv        sysinput.Env
 	InitialWidth      float64 // DIPs; used when host == nil
@@ -189,9 +190,14 @@ type Surface struct {
 	resTimer     *time.Timer
 	resDeadline  time.Duration
 	timerGen     uint64
-	timerActive  bool
-	timers       surfaceTimers
-	timerStopped atomic.Bool
+	timerActive     bool
+	timers          surfaceTimers
+	timerStopped    atomic.Bool
+	lastTargetFPS   float64
+	ambientTimerID  TimerID
+	ambientSleeping atomic.Bool
+	overlaysActive  atomic.Bool
+	loweredLayers   []scene.LayerID
 
 	captureBuf []byte
 
@@ -528,6 +534,19 @@ func (s *Surface) syncCompositorFn() func([]platform.CompositorLayer) bool {
 	return nil
 }
 
+func (s *Surface) syncOverlaysFn() func([]platform.OverlayLayer) bool {
+	if s == nil {
+		return nil
+	}
+	if t := s.target.Load(); t != nil && t.SyncOverlays != nil {
+		return t.SyncOverlays
+	}
+	if c := s.conn.Load(); c != nil {
+		return c.SyncOverlays
+	}
+	return nil
+}
+
 func (s *Surface) onReadyFn() func() {
 	if s == nil {
 		return nil
@@ -561,6 +580,7 @@ func (s *Surface) AttachContent(conn *content.Conn) {
 			Post:           conn.Post,
 			OnReady:        conn.Ready,
 			SyncCompositor: conn.SyncCompositor,
+			SyncOverlays:   conn.SyncOverlays,
 			InitialEnv:     conn.Env,
 		}
 		if pre := content.DirtyScope(s.dirtyBits.Swap(0)); pre != content.DirtyNone {
@@ -936,8 +956,12 @@ func (s *Surface) Detach() {
 	}
 	s.timerGen++
 	s.timerActive = false
+	s.ambientTimerID = 0
+	s.ambientSleeping.Store(false)
 	s.timers.stopLocked()
 	s.timerMu.Unlock()
+	s.demoteOverlays(false)
+	s.syncHostFrameRate(0)
 
 	s.frameRequested.Store(false)
 	s.framePosted.Store(false)

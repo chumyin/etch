@@ -184,7 +184,8 @@ type surface struct {
 	// comp shows the frames drawn in memory in a window without a
 	// redirection bitmap, where GDI cannot (compositor.go); nil while none
 	// shows.
-	comp *compositor
+	comp    *compositor
+	overlay *winOverlayHost
 	// gdiFailed tells that SetDIBitsToDevice refused a frame, which was
 	// logged once.
 	gdiFailed bool
@@ -264,6 +265,7 @@ func (s *surface) fit() {
 	var r rect
 	procGetClientRect.Call(s.w.hwnd, uintptr(unsafe.Pointer(&r)))
 	procSetWindowPos.Call(s.hwnd, 0, 0, 0, uintptr(r.Right-r.Left), uintptr(r.Bottom-r.Top), swpNoZOrder|swpNoActivate)
+	s.syncOverlayGeometry()
 }
 
 func (s *surface) dpi() int {
@@ -1403,6 +1405,7 @@ func (s *surface) message(hwnd uintptr, m uint32, wp, lp uintptr) (uintptr, bool
 		s.CancelDataDrag()
 		s.destroyAccess()
 		s.revokeFileDrops()
+		s.destroyOverlays()
 		s.freeComp()
 		s.SetBackground(driver.Color{})
 		delete(s.w.b.surfaces, hwnd)

@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"time"
 	"unsafe"
 
 	"github.com/ekesti/etch/gfx/geom"
@@ -712,14 +713,25 @@ type useSlot struct {
 }
 
 type motionSlot struct {
-	key         NodeKey
-	kind        motion.TrackKind
-	track       motion.TrackID
-	target      float32
-	curVal      float32
-	used        bool
-	drivesScope bool
-	snapped     bool
+	key           NodeKey
+	kind          motion.TrackKind
+	track         motion.TrackID
+	target        float32
+	curVal        float32
+	used          bool
+	drivesScope   bool
+	snapped       bool
+	tweenActive   bool
+	tweenReverse  bool
+	tweenCurve    motion.CurveKind
+	tweenCadence  motion.Cadence
+	tweenFrom     float32
+	tweenMaxFPS   float32
+	tweenRepeat   int32
+	tweenDuration time.Duration
+	tweenDelay    time.Duration
+	tweenBezier   [4]float32
+	tweenResetKey uint64
 }
 
 type sharedTokenSlot struct {

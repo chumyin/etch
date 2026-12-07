@@ -516,20 +516,23 @@ func (m *Manager) Step(now time.Duration, reducedMotion bool) (active int, chang
 		return 0, false
 	}
 	m.inStep = true
-	var dt time.Duration
+	var dt, rawDT time.Duration
 	const maxFrameDT = 50 * time.Millisecond
 	if !m.hasTime {
 		m.hasTime = true
 		m.lastNow = now
 	} else if now > m.lastNow {
 		dt = now - m.lastNow
+		rawDT = dt
 		m.lastNow = now
 		if m.wasIdle && dt > 2*maxFrameDT {
 			// Resuming after an idle period: anchor frame 1 at dt=0 instead of jumping by maxFrameDT.
 			dt = 0
+			rawDT = 0
 		}
 	} else {
 		dt = 0
+		rawDT = 0
 	}
 	m.wasIdle = false
 	// Cap huge pauses (e.g. debugger halt or laptop sleep) at 50ms so springs/scrolls stay stable.
@@ -565,7 +568,7 @@ func (m *Manager) Step(now time.Duration, reducedMotion bool) (active int, chang
 		if !tw.alive || !tw.active {
 			continue
 		}
-		if tw.step(dt, now, rm) {
+		if tw.step(dt, rawDT, rm) {
 			changed = true
 		}
 		if !tw.active {

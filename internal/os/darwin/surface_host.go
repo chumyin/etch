@@ -14,6 +14,7 @@ import (
 var (
 	_ driver.RenderHost        = (*surface)(nil)
 	_ driver.CompositorHost    = (*surface)(nil)
+	_ driver.OverlayHost       = (*surface)(nil)
 	_ driver.Surface           = (*surface)(nil)
 	_ driver.DefinitionSurface = (*surface)(nil)
 )
@@ -178,6 +179,7 @@ func (s *surface) syncMetalGeometry() {
 	send(class("CATransaction"), "setDisableActions:", 1)
 	msgSetRect(s.metal, sel("setFrame:"), msgRect(s.view, sel("bounds")))
 	msgSetFloat(s.metal, sel("setContentsScale:"), s.scale())
+	s.syncOverlayRootGeometry()
 	send(class("CATransaction"), "commit")
 }
 
@@ -513,7 +515,11 @@ func (s *surface) handleUpdateLayer() {
 
 func (s *surface) handleDisplayLinkTick(link id) {
 	if !s.due && !s.deferred {
-		if s.idleTicks < displayLinkIdleCoastTicks {
+		coast := int(displayLinkIdleCoastTicks)
+		if s.customFPS > 0 {
+			coast = max(int(s.customFPS/8), 2)
+		}
+		if int(s.idleTicks) < coast {
 			s.idleTicks++
 			return
 		}

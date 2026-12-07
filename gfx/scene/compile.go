@@ -139,6 +139,7 @@ func (s *Scene) Compile(viewport image.Rectangle, scale float32, bufferAge int) 
 		curveVer == s.prevCurveVer &&
 		customBindVer == s.prevCustomBindVer &&
 		slabVer == s.prevSlabVer &&
+		s.suppressedSeq == s.prevSuppressedSeq &&
 		len(s.pendingRemovals) == 0 &&
 		!s.damage.HasPending() {
 		s.damage.CommitFrame()
@@ -215,6 +216,7 @@ func (s *Scene) Compile(viewport image.Rectangle, scale float32, bufferAge int) 
 	dirtyParamMask := s.params.DirtyMask()
 	hasAnyDirtyParam := (dirtyParamMask[0] | dirtyParamMask[1]) != 0
 	needResolveLayers := !s.hasCompiled || structDirty || layerVer != s.prevLayerVer ||
+		s.suppressedSeq != s.prevSuppressedSeq ||
 		len(s.prevLayers) != nLayers ||
 		(s.layers.HasLayerParams() && hasAnyDirtyParam) ||
 		s.prevHasPasses || s.hasPasses || vpOrScaleChanged
@@ -454,6 +456,7 @@ func (s *Scene) Compile(viewport image.Rectangle, scale float32, bufferAge int) 
 	s.prevCurveVer = s.curves.Version()
 	s.prevCustomBindVer = s.customBinds.Version()
 	s.prevSlabVer = slabStats.Version
+	s.prevSuppressedSeq = s.suppressedSeq
 	s.hasCompiled = true
 	return &s.plan
 }

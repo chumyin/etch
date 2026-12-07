@@ -199,6 +199,7 @@ func (b *Backend) loseComposition(err error) {
 		}
 	}
 	for _, s := range b.surfaces {
+		s.freeOverlayComp()
 		if s.comp != nil {
 			s.comp.free()
 		}

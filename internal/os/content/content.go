@@ -124,6 +124,9 @@ type Conn struct {
 	// SyncCompositor submits promoted OS compositor layers in paint order and
 	// reports whether the host accepted native promotion.
 	SyncCompositor func(layers []driver.CompositorLayer) bool
+	// SyncOverlays submits idle compositor-lowered leaf overlays (or nil to
+	// demote) and reports whether the host accepted native lowering.
+	SyncOverlays func(layers []driver.OverlayLayer) bool
 	// ContentSize, set by a window that takes its content's size
 	// (etch.FlyoutOptions.FitContent), nil in others, hears the size
 	// the content takes, in DIPs.

@@ -5,6 +5,29 @@ import (
 	"time"
 )
 
+// Cadence selects a track's target refresh pacing.
+type Cadence uint8
+
+const (
+	// CadenceDefault runs at the surface's native display refresh rate.
+	CadenceDefault Cadence = iota
+	// CadenceAmbient paces low-urgency ambient animations (carets, spinners, pulses, shimmers) at AmbientFPS (30 Hz).
+	CadenceAmbient
+)
+
+// AmbientFPS is the default frame rate for CadenceAmbient tracks.
+const AmbientFPS float32 = 30
+
+// CurveKind selects an analytic easing waveform when TweenSpec.Curve is nil.
+type CurveKind uint8
+
+const (
+	// CurveBezier evaluates Bezier (or Linear when Bezier is zero).
+	CurveBezier CurveKind = iota
+	// CurveCosine evaluates 0.5 - 0.5*cos(2*pi*u): starts at 0 (from), reaches 1 (to) at u=0.5, returns to 0 at u=1.
+	CurveCosine
+)
+
 // TweenSpec configures a parameterized time-based easing or pulsing track.
 type TweenSpec struct {
 	Duration time.Duration
@@ -12,10 +35,24 @@ type TweenSpec struct {
 	// Bezier holds CSS/UI cubic-bezier control points [x1, y1, x2, y2]. Zero selects Linear.
 	Bezier [4]float32
 	// Curve optionally overrides Bezier with any arbitrary normalized curve f(t in [0..1]).
-	Curve   func(float32) float32
-	Repeat  int  // 0 = once, -1 = infinite loop, N > 0 = repeat N additional cycles
-	Reverse bool // ping-pong back and forth across cycles
-	Instant bool // snap immediately to target on start/retarget (e.g. reduced-motion override)
+	Curve     func(float32) float32
+	Repeat    int       // 0 = once, -1 = infinite loop, N > 0 = repeat N additional cycles
+	Reverse   bool      // ping-pong back and forth across cycles
+	Instant   bool      // snap immediately to target on start/retarget (e.g. reduced-motion override)
+	Cadence   Cadence   // target pacing cadence (default = native display refresh; ambient = 30 Hz)
+	MaxFPS    float32   // > 0 caps target FPS for pacing (e.g. 30); 0 uses Cadence
+	CurveKind CurveKind // analytic curve selection when Curve is nil
+}
+
+// EffectiveFPS returns the requested FPS cap for s, or 0 for native display refresh.
+func (s TweenSpec) EffectiveFPS() float32 {
+	if s.MaxFPS > 0 {
+		return s.MaxFPS
+	}
+	if s.Cadence == CadenceAmbient {
+		return AmbientFPS
+	}
+	return 0
 }
 
 var (
@@ -38,6 +75,34 @@ type tweenSlot struct {
 	to       float32
 	value    float32
 	onSettle func()
+}
+
+// TweenInfo describes a live tween track's configuration and playback phase.
+type TweenInfo struct {
+	From           float32
+	To             float32
+	Value          float32
+	Spec           TweenSpec
+	Elapsed        time.Duration
+	Active         bool
+	InDelay        bool
+	DelayRemaining time.Duration
+	HasCustomCurve bool
+}
+
+// PacingHint summarizes the aggregate frame pacing requirements of all active tracks.
+type PacingHint struct {
+	// FullRate is true when any active spring, scroll, transition, stepper, or
+	// full-rate tween needs display-rate frames immediately.
+	FullRate bool
+	// TargetFPS holds the highest requested FPS among active ambient tracks (> 0
+	// only when FullRate is false and at least one ambient track is past Delay).
+	TargetFPS float64
+	// WaitDelay holds the minimum remaining delay across active delayed tracks
+	// when FullRate is false and TargetFPS == 0.
+	WaitDelay time.Duration
+	// AmbientOnly is true when ActiveCount > 0 and !FullRate.
+	AmbientOnly bool
 }
 
 // AddTween creates a timed tween track animating from -> to.
@@ -73,7 +138,9 @@ func (m *Manager) AddTween(spec TweenSpec, from, to float32, onSettle func()) Tr
 	active := !spec.Instant && !m.reducedMotion && (spec.Duration > 0 || spec.Delay > 0 || spec.Repeat < 0)
 	initVal := from
 	if !active {
-		initVal = to
+		if !(spec.Repeat < 0 && (spec.Reverse || spec.CurveKind == CurveCosine)) {
+			initVal = to
+		}
 		if onSettle != nil {
 			m.pending = append(m.pending, settleTask{fn: onSettle})
 			onSettle = nil
@@ -96,6 +163,175 @@ func (m *Manager) AddTween(spec TweenSpec, from, to float32, onSettle func()) Tr
 	}
 	m.mutateSeq++
 	return TrackID{Kind: TrackTween, Gen: gen, Slot: slotIdx}
+}
+
+// RestartTween restarts an existing tween track cleanly from from toward to with spec.
+func (m *Manager) RestartTween(id TrackID, spec TweenSpec, from, to float32, onSettle func()) bool {
+	if m == nil || id.Kind != TrackTween || int(id.Slot) >= len(m.tweens) {
+		return false
+	}
+	tw := &m.tweens[id.Slot]
+	if !tw.alive || tw.gen != id.Gen {
+		return false
+	}
+	from = sanitizeFloat32(from)
+	to = sanitizeFloat32(to)
+	if spec.Duration < 0 {
+		spec.Duration = 0
+	}
+	if spec.Delay < 0 {
+		spec.Delay = 0
+	}
+	for bi := range 4 {
+		spec.Bezier[bi] = sanitizeFloat32(spec.Bezier[bi])
+	}
+	wasActive := tw.active
+	active := !spec.Instant && !m.reducedMotion && (spec.Duration > 0 || spec.Delay > 0 || spec.Repeat < 0)
+	tw.spec = spec
+	tw.from = from
+	tw.to = to
+	tw.elapsed = 0
+	tw.started = false
+	if onSettle != nil {
+		tw.onSettle = onSettle
+	} else {
+		tw.onSettle = nil
+	}
+	if !active {
+		rest := to
+		if spec.Repeat < 0 && (spec.Reverse || spec.CurveKind == CurveCosine) {
+			rest = from
+		}
+		if tw.value != rest {
+			m.snapSeq++
+		}
+		tw.value = rest
+		tw.active = false
+		if wasActive {
+			m.activeCount--
+		}
+		if tw.onSettle != nil {
+			fn := tw.onSettle
+			tw.onSettle = nil
+			m.pending = append(m.pending, settleTask{track: id, fn: fn})
+		}
+	} else {
+		if tw.value != from {
+			m.snapSeq++
+		}
+		tw.value = from
+		tw.active = true
+		if !wasActive {
+			m.activeCount++
+		}
+	}
+	m.mutateSeq++
+	return true
+}
+
+// AnchorSleep anchors active delayed/ambient tweens to frame timestamp now right before
+// an engine sleep timer is armed, so waking later advances elapsed by the full sleep duration.
+func (m *Manager) AnchorSleep(now time.Duration) {
+	if m == nil || m.activeCount == 0 {
+		return
+	}
+	m.hasTime = true
+	m.lastNow = now
+	m.wasIdle = false
+	for i := 1; i < len(m.tweens); i++ {
+		tw := &m.tweens[i]
+		if !tw.alive || !tw.active {
+			continue
+		}
+		if !tw.started && (tw.spec.Delay > 0 || tw.spec.EffectiveFPS() > 0) {
+			tw.started = true
+		}
+	}
+}
+
+// StopTween stops id immediately and sets its value to val cleanly.
+func (m *Manager) StopTween(id TrackID, val float32) bool {
+	return m.Snap(id, val)
+}
+
+// InspectTween returns playback state and timing metadata for a live tween track.
+func (m *Manager) InspectTween(id TrackID) (TweenInfo, bool) {
+	if m == nil || id.Kind != TrackTween || int(id.Slot) >= len(m.tweens) {
+		return TweenInfo{}, false
+	}
+	tw := &m.tweens[id.Slot]
+	if !tw.alive || tw.gen != id.Gen {
+		return TweenInfo{}, false
+	}
+	var delayRem time.Duration
+	inDelay := false
+	if tw.active && tw.spec.Delay > 0 && tw.elapsed < tw.spec.Delay {
+		inDelay = true
+		delayRem = tw.spec.Delay - tw.elapsed
+	}
+	return TweenInfo{
+		From:           tw.from,
+		To:             tw.to,
+		Value:          tw.value,
+		Spec:           tw.spec,
+		Elapsed:        tw.elapsed,
+		Active:         tw.active,
+		InDelay:        inDelay,
+		DelayRemaining: delayRem,
+		HasCustomCurve: tw.spec.Curve != nil,
+	}, true
+}
+
+// PacingHint reports the aggregate target FPS or sleep delay across all active tracks.
+func (m *Manager) PacingHint() PacingHint {
+	if m == nil || m.activeCount == 0 {
+		return PacingHint{}
+	}
+	for i := 1; i < len(m.springs); i++ {
+		if m.springs[i].alive && m.springs[i].active {
+			return PacingHint{FullRate: true}
+		}
+	}
+	for i := 1; i < len(m.scrolls); i++ {
+		if m.scrolls[i].alive && m.scrolls[i].active {
+			return PacingHint{FullRate: true}
+		}
+	}
+	for i := 1; i < len(m.transitions); i++ {
+		if m.transitions[i].alive && m.transitions[i].active {
+			return PacingHint{FullRate: true}
+		}
+	}
+	for i := 1; i < len(m.steppers); i++ {
+		if m.steppers[i].alive {
+			return PacingHint{FullRate: true}
+		}
+	}
+	var out PacingHint
+	for i := 1; i < len(m.tweens); i++ {
+		tw := &m.tweens[i]
+		if !tw.alive || !tw.active {
+			continue
+		}
+		if tw.spec.Delay > 0 && tw.elapsed < tw.spec.Delay {
+			rem := tw.spec.Delay - tw.elapsed
+			if out.WaitDelay == 0 || rem < out.WaitDelay {
+				out.WaitDelay = rem
+			}
+			continue
+		}
+		fps := float64(tw.spec.EffectiveFPS())
+		if fps <= 0 {
+			return PacingHint{FullRate: true}
+		}
+		if fps > out.TargetFPS {
+			out.TargetFPS = fps
+		}
+	}
+	if out.TargetFPS > 0 || out.WaitDelay > 0 {
+		out.AmbientOnly = true
+	}
+	return out
 }
 
 // RetargetTween restarts tw smoothly from its current value toward newTo.
@@ -168,10 +404,10 @@ func (m *Manager) ReleaseTween(id TrackID) bool {
 	return true
 }
 
-func (tw *tweenSlot) step(dt, _ time.Duration, reducedMotion bool) bool {
+func (tw *tweenSlot) step(dt, rawDT time.Duration, reducedMotion bool) bool {
 	if reducedMotion {
 		target := tw.to
-		if tw.spec.Repeat < 0 && tw.spec.Reverse {
+		if tw.spec.Repeat < 0 && (tw.spec.Reverse || tw.spec.CurveKind == CurveCosine) {
 			target = tw.from
 		}
 		changed := tw.value != target
@@ -180,11 +416,14 @@ func (tw *tweenSlot) step(dt, _ time.Duration, reducedMotion bool) bool {
 		return changed
 	}
 
+	stepDT := dt
+	if tw.spec.Delay > 0 || tw.spec.EffectiveFPS() > 0 || tw.spec.Repeat < 0 {
+		stepDT = rawDT
+	}
 	if !tw.started {
-		// First Step tick anchors elapsed=0 without consuming a stale frame delta.
 		tw.started = true
-	} else if dt > 0 {
-		tw.elapsed += dt
+	} else if stepDT > 0 {
+		tw.elapsed += stepDT
 	}
 	if tw.elapsed < tw.spec.Delay {
 		return false
@@ -229,6 +468,9 @@ func evalTweenCurve(spec TweenSpec, u float64) float32 {
 	}
 	if spec.Curve != nil {
 		return sanitizeFloat32(spec.Curve(float32(u)))
+	}
+	if spec.CurveKind == CurveCosine {
+		return float32(0.5 - 0.5*math.Cos(2*math.Pi*u))
 	}
 	bz := spec.Bezier
 	if bz == ([4]float32{}) {

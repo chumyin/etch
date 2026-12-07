@@ -6,6 +6,7 @@ import (
 	"github.com/ekesti/etch/internal/gpu/software"
 	"github.com/ekesti/etch/internal/os/content"
 	"github.com/ekesti/etch/internal/os/driver"
+	"github.com/ekesti/etch/rt/motion"
 	"github.com/ekesti/etch/rt/probe"
 	"github.com/ekesti/etch/sys/input"
 	"image"
@@ -42,6 +43,8 @@ func (s *Surface) renderFrame(ev driver.SurfaceEvent) driver.EventOutcome {
 		return driver.OutcomeHandled
 	}
 	s.inRenderFrame.Store(true)
+	s.cancelAmbientTimer()
+	s.demoteOverlays(false)
 	s.drawableWaitPosted.Store(false)
 	s.frameRequested.Store(false)
 	if ev.Paced && s.visible && (s.hasDirty() || s.activeMotionCountL1() > 0 || s.cb.OnAnimate != nil) {
@@ -280,6 +283,10 @@ func (s *Surface) renderFrame(ev driver.SurfaceEvent) driver.EventOutcome {
 	rec.HostWait = time.Duration(max(stats.HostWaitNS, 0))
 
 	compDetached := err == nil && s.syncCompositorLayers()
+	promotedOverlays := false
+	if err == nil && !compDetached {
+		promotedOverlays = s.tryPromoteOverlaysLocked(animNow, cbMotionActive, overlayFading, scrollGestureActive)
+	}
 	if l1Locked {
 		s.l1Mu.Unlock()
 		l1Locked = false
@@ -350,10 +357,42 @@ func (s *Surface) renderFrame(ev driver.SurfaceEvent) driver.EventOutcome {
 		s.restoreDirty(content.DirtyScope(next))
 	}
 	s.inRenderFrame.Store(false)
-	if motionActive || overlayFading {
-		s.requestFrameOnMain(probe.WakeMotion)
+	if promotedOverlays {
+		s.syncHostFrameRate(0)
+		s.cancelAmbientTimer()
 	} else if s.hasDirty() {
+		s.syncHostFrameRate(0)
 		s.requestFrameOnMain(probe.WakeDirty)
+	} else if cbMotionActive || overlayFading || scrollGestureActive {
+		s.syncHostFrameRate(0)
+		s.requestFrameOnMain(probe.WakeMotion)
+	} else if motionActive {
+		var hint motion.PacingHint
+		remainingL1 := false
+		if s.motion != nil {
+			locked := s.LockL1()
+			remainingL1 = s.motion.ActiveCount() > 0 || s.motion.PendingSettleCount() > 0
+			hint = s.motion.PacingHint()
+			s.UnlockL1(locked)
+		}
+		if !remainingL1 {
+			s.syncHostFrameRate(0)
+		} else {
+			switch {
+			case !hint.FullRate && hint.TargetFPS > 0:
+				s.syncHostFrameRate(hint.TargetFPS)
+				interval := time.Duration(float64(time.Second) / hint.TargetFPS)
+				s.armAmbientTimer("motion.ambient", interval, animNow)
+			case !hint.FullRate && hint.WaitDelay > 0:
+				s.syncHostFrameRate(0)
+				s.armAmbientTimer("motion.delay", hint.WaitDelay, animNow)
+			default:
+				s.syncHostFrameRate(0)
+				s.requestFrameOnMain(probe.WakeMotion)
+			}
+		}
+	} else {
+		s.syncHostFrameRate(0)
 	}
 
 	if wantFrame {
@@ -737,7 +776,16 @@ func (s *Surface) Capture() (width, height int, rgba []byte) {
 		return 0, 0, nil
 	}
 	l1Locked := s.LockL1()
-	defer s.UnlockL1(l1Locked)
+	wasLowered := s.overlaysActive.Load()
+	if wasLowered {
+		s.demoteOverlaysLocked(true)
+	}
+	defer func() {
+		s.UnlockL1(l1Locked)
+		if wasLowered && !s.detached.Load() {
+			s.requestFrameOnMain(probe.WakeMotion)
+		}
+	}()
 	w, h := max(s.viewport.Dx(), 1), max(s.viewport.Dy(), 1)
 	r := s.driver.Renderer()
 	if rr, ok := r.(gpu.ReadbackRenderer); ok {

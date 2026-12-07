@@ -275,6 +275,10 @@ func (s *Surface) applyVisibility(visible bool, now time.Duration) {
 		} else {
 			s.requestFrameOnMain(probe.WakeExplicit)
 		}
+	} else {
+		s.cancelAmbientTimer()
+		s.demoteOverlays(false)
+		s.syncHostFrameRate(0)
 	}
 }
 

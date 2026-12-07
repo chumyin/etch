@@ -161,7 +161,7 @@ func (s *Scene) resolveLayers(scale float32, dirtyParamMask [2]uint64, layersDir
 			pGPU = s.resolvedLayers[parentID]
 		}
 
-		visible := desc.Flags&LayerVisible != 0
+		visible := desc.Flags&LayerVisible != 0 && !(int(id) < len(s.suppressedLayers) && s.suppressedLayers[id])
 		if hasPassCandidate {
 			if id != 0 {
 				visible = visible && s.layerRenderVisible[parentID]

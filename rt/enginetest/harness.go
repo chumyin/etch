@@ -316,6 +316,13 @@ func (h *Harness) SetSyncCompositor(fn func([]scene.CompositorLayer) bool) {
 	}
 }
 
+// SetSyncOverlays registers the SyncOverlays callback on the harness content connection.
+func (h *Harness) SetSyncOverlays(fn func([]driver.OverlayLayer) bool) {
+	if h != nil && h.conn != nil {
+		h.conn.SyncOverlays = fn
+	}
+}
+
 // MarkConnDirty marks dirty scope directly on the harness content connection.
 func (h *Harness) MarkConnDirty(scope input.DirtyScope) bool {
 	if h == nil || h.conn == nil {
@@ -519,6 +526,14 @@ func (h *Harness) Definitions() []DefinitionRecord {
 		}
 	}
 	return out
+}
+
+// FakeSurface returns the backing mock.Surface used by h.
+func (h *Harness) FakeSurface() *mock.Surface {
+	if h == nil {
+		return nil
+	}
+	return h.fake
 }
 
 // FramePending reports whether the harness surface has another frame queued.
