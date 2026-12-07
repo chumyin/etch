@@ -198,6 +198,7 @@ func (s *Scene) prepareTileCacheLayers(nLayers int, dirtyParamMask [2]uint64, st
 			var fullPrims uint32
 			var fullBounds geom.RectF
 			h := fnvOffset
+			hasMixed := false
 			for _, idx := range layerChunks[i] {
 				if int(idx) >= len(slots) {
 					continue
@@ -205,6 +206,10 @@ func (s *Scene) prepareTileCacheLayers(nLayers int, dirtyParamMask [2]uint64, st
 				sl := &slots[idx]
 				if !sl.isAlive() || sl.count == 0 {
 					continue
+				}
+				if sl.hasMixedLayers() {
+					hasMixed = true
+					break
 				}
 				fullPrims += sl.count
 				fullBounds = unionRectF(fullBounds, sl.localBounds)
@@ -214,6 +219,11 @@ func (s *Scene) prepareTileCacheLayers(nLayers int, dirtyParamMask [2]uint64, st
 				h *= fnvPrime
 				h ^= uint64(sl.start) | (uint64(sl.count) << 32)
 				h *= fnvPrime
+			}
+			if hasMixed {
+				fullPrims = 0
+				fullBounds = geom.RectF{}
+				h = 0
 			}
 			s.tileCachedFullPrims[i] = fullPrims
 			s.tileCachedFullBounds[i] = fullBounds

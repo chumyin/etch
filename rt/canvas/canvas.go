@@ -1,6 +1,7 @@
 package canvas
 
 import (
+	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/gfx/gpu"
 	"github.com/ekesti/etch/gfx/scene"
 	"github.com/ekesti/etch/internal/os/content"
@@ -50,6 +51,11 @@ type Canvas struct {
 	stageCustomBinds    []uint16
 	reuseCustomBinds    []uint16
 	reuseCustomCursor   int
+	baseClipLayers      []scene.LayerID
+	overClipLayers      []scene.LayerID
+	stageClipLayers     []scene.LayerID
+	reuseClipLayers     []scene.LayerID
+	reuseClipCursor     int
 	baseBrushPassActive bool
 	overBrushPassActive bool
 }
@@ -110,10 +116,15 @@ func (c *Canvas) SetOverLayer(layer scene.LayerID) {
 	}
 	c.overLayer = layer
 	sc := c.Scene()
-	if sc == nil || c.overID == 0 {
+	if sc == nil {
 		return
 	}
-	sc.SetChunkLayer(c.overID, c.effectiveOverLayer(), c.overZ)
+	effOver := c.effectiveOverLayer()
+	c.reparentClipLayers(c.overClipLayers, effOver)
+	if c.overID == 0 {
+		return
+	}
+	sc.SetChunkLayer(c.overID, effOver, c.overZ)
 	c.surf.MarkDirty(content.DirtyPaint)
 }
 
@@ -130,6 +141,12 @@ func (c *Canvas) SetLayer(layer scene.LayerID, zOrder, overZ int32) {
 	sc := c.Scene()
 	if !changed || sc == nil {
 		return
+	}
+	if layerChanged {
+		c.reparentClipLayers(c.baseClipLayers, layer)
+		if c.overLayer == 0 {
+			c.reparentClipLayers(c.overClipLayers, layer)
+		}
 	}
 	if c.chunk != 0 {
 		sc.SetChunkLayer(c.chunk, layer, zOrder)
@@ -200,11 +217,13 @@ func (c *Canvas) BeginBrushPass(overlay bool) {
 		c.reuseBrushes, c.overBrushes = c.overBrushes, c.reuseBrushes[:0]
 		c.reuseParams, c.overParams = c.overParams, c.reuseParams[:0]
 		c.reuseCustomBinds, c.overCustomBinds = c.overCustomBinds, c.reuseCustomBinds[:0]
+		c.reuseClipLayers, c.overClipLayers = c.overClipLayers, c.reuseClipLayers[:0]
 		c.overBrushPassActive = true
 	} else {
 		c.reuseBrushes, c.baseBrushes = c.baseBrushes, c.reuseBrushes[:0]
 		c.reuseParams, c.baseParams = c.baseParams, c.reuseParams[:0]
 		c.reuseCustomBinds, c.baseCustomBinds = c.baseCustomBinds, c.reuseCustomBinds[:0]
+		c.reuseClipLayers, c.baseClipLayers = c.baseClipLayers, c.reuseClipLayers[:0]
 		c.baseBrushPassActive = true
 	}
 	c.reuseCursor = 0
@@ -213,6 +232,8 @@ func (c *Canvas) BeginBrushPass(overlay bool) {
 	c.stageParams = c.stageParams[:0]
 	c.reuseCustomCursor = 0
 	c.stageCustomBinds = c.stageCustomBinds[:0]
+	c.reuseClipCursor = 0
+	c.stageClipLayers = c.stageClipLayers[:0]
 }
 
 // AllocOrReuseBrush acquires a BrushTable ID for the current Sink pass, reusing
@@ -275,10 +296,12 @@ func (c *Canvas) finishBrushPass(overlay bool) {
 			c.freeBrushes(&c.overBrushes)
 			c.freeParams(&c.overParams)
 			c.freeCustomBinds(&c.overCustomBinds)
+			c.freeClipLayers(&c.overClipLayers)
 		} else {
 			c.freeBrushes(&c.baseBrushes)
 			c.freeParams(&c.baseParams)
 			c.freeCustomBinds(&c.baseCustomBinds)
+			c.freeClipLayers(&c.baseClipLayers)
 		}
 		return
 	}
@@ -305,6 +328,15 @@ func (c *Canvas) finishBrushPass(overlay bool) {
 				}
 			}
 		}
+		if len(c.reuseClipLayers[c.reuseClipCursor:]) > 0 {
+			if lt := sc.Layers(); lt != nil {
+				for _, id := range c.reuseClipLayers[c.reuseClipCursor:] {
+					if id != 0 {
+						lt.Free(id)
+					}
+				}
+			}
+		}
 	}
 	c.reuseBrushes = c.reuseBrushes[:0]
 	c.reuseCursor = 0
@@ -312,14 +344,18 @@ func (c *Canvas) finishBrushPass(overlay bool) {
 	c.reuseParamCursor = 0
 	c.reuseCustomBinds = c.reuseCustomBinds[:0]
 	c.reuseCustomCursor = 0
+	c.reuseClipLayers = c.reuseClipLayers[:0]
+	c.reuseClipCursor = 0
 	if overlay {
 		c.overBrushes, c.stageBrushes = c.stageBrushes, c.overBrushes[:0]
 		c.overParams, c.stageParams = c.stageParams, c.overParams[:0]
 		c.overCustomBinds, c.stageCustomBinds = c.stageCustomBinds, c.overCustomBinds[:0]
+		c.overClipLayers, c.stageClipLayers = c.stageClipLayers, c.overClipLayers[:0]
 	} else {
 		c.baseBrushes, c.stageBrushes = c.stageBrushes, c.baseBrushes[:0]
 		c.baseParams, c.stageParams = c.stageParams, c.baseParams[:0]
 		c.baseCustomBinds, c.stageCustomBinds = c.stageCustomBinds, c.baseCustomBinds[:0]
+		c.baseClipLayers, c.stageClipLayers = c.stageClipLayers, c.baseClipLayers[:0]
 	}
 }
 
@@ -405,6 +441,95 @@ func (c *Canvas) freeCustomBinds(ids *[]uint16) {
 	*ids = (*ids)[:0]
 }
 
+// AllocOrReuseClipLayer acquires a child scene.LayerID under parent carrying
+// rect/radii clip bounds for the current Sink pass, reusing a prior clip slot
+// in place when available.
+func (c *Canvas) AllocOrReuseClipLayer(parent scene.LayerID, rect geom.RectF, radii [4]float32) (scene.LayerID, bool) {
+	sc := c.Scene()
+	if sc == nil {
+		return 0, false
+	}
+	lt := sc.Layers()
+	if lt == nil {
+		return 0, false
+	}
+	flags := scene.LayerVisible
+	if pDesc, ok := lt.Get(parent); ok && pDesc.Flags&scene.LayerSnapOnSettle != 0 {
+		flags |= scene.LayerSnapOnSettle
+	}
+	if radii != ([4]float32{}) {
+		flags |= scene.LayerClipRounded
+	} else {
+		flags |= scene.LayerClipRect
+	}
+	desc := scene.LayerDesc{
+		Parent:     parent,
+		Flags:      flags,
+		Opacity:    1,
+		Transform:  scene.IdentityTransform(),
+		ClipBounds: rect,
+		ClipRadii:  radii,
+	}
+	for c.reuseClipCursor < len(c.reuseClipLayers) {
+		id := c.reuseClipLayers[c.reuseClipCursor]
+		c.reuseClipCursor++
+		if id != 0 && lt.Set(id, desc) {
+			c.stageClipLayers = append(c.stageClipLayers, id)
+			return id, true
+		}
+	}
+	id, ok := lt.Alloc(desc)
+	if !ok {
+		return 0, false
+	}
+	c.stageClipLayers = append(c.stageClipLayers, id)
+	return id, true
+}
+
+func (c *Canvas) reparentClipLayers(ids []scene.LayerID, parent scene.LayerID) {
+	if len(ids) == 0 {
+		return
+	}
+	sc := c.Scene()
+	if sc == nil {
+		return
+	}
+	lt := sc.Layers()
+	if lt == nil {
+		return
+	}
+	var snapFlag scene.LayerFlags
+	if pDesc, ok := lt.Get(parent); ok && pDesc.Flags&scene.LayerSnapOnSettle != 0 {
+		snapFlag = scene.LayerSnapOnSettle
+	}
+	for _, id := range ids {
+		if id == 0 {
+			continue
+		}
+		if desc, ok := lt.Get(id); ok {
+			desc.Parent = parent
+			desc.Flags = (desc.Flags &^ scene.LayerSnapOnSettle) | snapFlag
+			lt.Set(id, desc)
+		}
+	}
+}
+
+func (c *Canvas) freeClipLayers(ids *[]scene.LayerID) {
+	if len(*ids) == 0 {
+		return
+	}
+	if sc := c.Scene(); sc != nil {
+		if lt := sc.Layers(); lt != nil {
+			for _, id := range *ids {
+				if id != 0 {
+					lt.Free(id)
+				}
+			}
+		}
+	}
+	*ids = (*ids)[:0]
+}
+
 func (c *Canvas) freeBrushes(ids *[]scene.BrushID) {
 	if len(*ids) == 0 {
 		return
@@ -441,11 +566,16 @@ func (c *Canvas) Clear() {
 	c.freeCustomBinds(&c.overCustomBinds)
 	c.freeCustomBinds(&c.stageCustomBinds)
 	c.freeCustomBinds(&c.reuseCustomBinds)
+	c.freeClipLayers(&c.baseClipLayers)
+	c.freeClipLayers(&c.overClipLayers)
+	c.freeClipLayers(&c.stageClipLayers)
+	c.freeClipLayers(&c.reuseClipLayers)
 	c.baseBrushPassActive = false
 	c.overBrushPassActive = false
 	c.reuseCursor = 0
 	c.reuseParamCursor = 0
 	c.reuseCustomCursor = 0
+	c.reuseClipCursor = 0
 	if sc := c.Scene(); sc != nil {
 		freed := false
 		if c.chunk != 0 {
@@ -479,7 +609,7 @@ func (c *Canvas) CommitBase() {
 		}
 		return
 	}
-	c.commitChunk(&c.chunk, c.zOrder, c.prims)
+	c.commitChunkOnLayer(&c.chunk, c.layer, c.zOrder, c.prims, len(c.baseClipLayers) > 0)
 	c.prims = c.prims[:0]
 	c.surf.MarkDirty(content.DirtyPaint)
 }
@@ -499,7 +629,7 @@ func (c *Canvas) CommitOver() {
 		}
 		return
 	}
-	c.commitChunkOnLayer(&c.overID, c.effectiveOverLayer(), c.overZ, c.prims)
+	c.commitChunkOnLayer(&c.overID, c.effectiveOverLayer(), c.overZ, c.prims, len(c.overClipLayers) > 0)
 	c.prims = c.prims[:0]
 	c.surf.MarkDirty(content.DirtyPaint)
 }
@@ -730,17 +860,25 @@ func (c *Canvas) Flush() {
 		c.overFn(c)
 		c.overBuf = c.prims
 		c.prims = saved
-		c.commitChunkOnLayer(&c.overID, c.effectiveOverLayer(), c.overZ, c.overBuf)
+		c.commitChunkOnLayer(&c.overID, c.effectiveOverLayer(), c.overZ, c.overBuf, len(c.overClipLayers) > 0)
 	}
 }
 
 func (c *Canvas) commitChunk(id *scene.ChunkID, zOrder int32, prims []scene.Primitive) {
-	c.commitChunkOnLayer(id, c.layer, zOrder, prims)
+	c.commitChunkOnLayer(id, c.layer, zOrder, prims, len(c.baseClipLayers) > 0)
 }
 
-func (c *Canvas) commitChunkOnLayer(id *scene.ChunkID, layer scene.LayerID, zOrder int32, prims []scene.Primitive) {
-	for i := range prims {
-		prims[i].LayerID = layer
+func (c *Canvas) commitChunkOnLayer(id *scene.ChunkID, layer scene.LayerID, zOrder int32, prims []scene.Primitive, preserveSubLayers bool) {
+	if preserveSubLayers {
+		for i := range prims {
+			if prims[i].LayerID == 0 {
+				prims[i].LayerID = layer
+			}
+		}
+	} else {
+		for i := range prims {
+			prims[i].LayerID = layer
+		}
 	}
 	sc := c.surf.Scene()
 	if *id == 0 {
@@ -770,11 +908,16 @@ func (c *Canvas) Free() {
 	c.freeCustomBinds(&c.overCustomBinds)
 	c.freeCustomBinds(&c.stageCustomBinds)
 	c.freeCustomBinds(&c.reuseCustomBinds)
+	c.freeClipLayers(&c.baseClipLayers)
+	c.freeClipLayers(&c.overClipLayers)
+	c.freeClipLayers(&c.stageClipLayers)
+	c.freeClipLayers(&c.reuseClipLayers)
 	c.baseBrushPassActive = false
 	c.overBrushPassActive = false
 	c.reuseCursor = 0
 	c.reuseParamCursor = 0
 	c.reuseCustomCursor = 0
+	c.reuseClipCursor = 0
 	if c.hasPersistHits && c.surf != nil {
 		if hitIdx := c.surf.Hit(); hitIdx != nil {
 			hitIdx.RemoveOwner(c.persistHitOwner)

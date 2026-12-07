@@ -81,8 +81,34 @@ func (s *Scene) appendBatchBounded(minBatchIdx int, layer LayerID, clip ClipTier
 	s.batchBounds = append(s.batchBounds, bounds)
 }
 
+func (s *Scene) markLayerClipPlanFlags(layer LayerGPU) {
+	if !layer.HasClipChain() {
+		return
+	}
+	s.planFlags |= PlanHasClipChains
+	if s.planFlags&PlanHasClipMask != 0 {
+		return
+	}
+	idx := layer.ClipAux
+	for step := 0; step < 8 && idx != ClipNodeNone && int(idx) < len(s.clips); step++ {
+		cn := s.clips[idx]
+		if ClipTier(cn.Tier) == ClipA8Mask {
+			s.planFlags |= PlanHasClipMask
+			break
+		}
+		idx = cn.ParentIndex
+	}
+}
+
 func (s *Scene) emitChunkBatches(sl *chunkSlot, minBatchIdx int) {
 	if sl.count == 0 {
+		return
+	}
+	if sl.hasGradient() {
+		s.planFlags |= PlanHasGradients
+	}
+	if sl.hasMixedLayers() {
+		s.emitMixedLayerChunkBatches(sl, minBatchIdx)
 		return
 	}
 	layer := s.resolvedLayers[sl.layer]
@@ -94,23 +120,7 @@ func (s *Scene) emitChunkBatches(sl *chunkSlot, minBatchIdx int) {
 	if layer.IsTransform3D() {
 		bflags |= BatchFlag3D
 	}
-	if sl.hasGradient() {
-		s.planFlags |= PlanHasGradients
-	}
-	if layer.HasClipChain() {
-		s.planFlags |= PlanHasClipChains
-		if s.planFlags&PlanHasClipMask == 0 {
-			idx := layer.ClipAux
-			for step := 0; step < 8 && idx != ClipNodeNone && int(idx) < len(s.clips); step++ {
-				cn := s.clips[idx]
-				if ClipTier(cn.Tier) == ClipA8Mask {
-					s.planFlags |= PlanHasClipMask
-					break
-				}
-				idx = cn.ParentIndex
-			}
-		}
-	}
+	s.markLayerClipPlanFlags(layer)
 	prims := s.slab.prims
 	is3D := bflags&BatchFlag3D != 0
 	runStart := sl.start
@@ -129,6 +139,86 @@ func (s *Scene) emitChunkBatches(sl *chunkSlot, minBatchIdx int) {
 		}
 	}
 	s.appendBatchBounded(minBatchIdx, sl.layer, clip, bflags, sl.localBounds, runStart, end-runStart, runShader, runKind, runPage)
+}
+
+func (s *Scene) emitMixedLayerChunkBatches(sl *chunkSlot, minBatchIdx int) {
+	prims := s.slab.prims
+	layers := s.resolvedLayers
+	end := sl.start + sl.count
+
+	var (
+		hasRun    bool
+		runStart  uint32
+		runLayer  LayerID
+		runClip   ClipTier
+		runFlags  uint8
+		runBounds geom.RectF
+		runShader ShaderClass
+		runKind   AtlasKind
+		runPage   atlas.PageID
+	)
+	flush := func(stop uint32) {
+		if !hasRun || stop <= runStart {
+			hasRun = false
+			return
+		}
+		s.appendBatchBounded(minBatchIdx, runLayer, runClip, runFlags, runBounds, runStart, stop-runStart, runShader, runKind, runPage)
+		hasRun = false
+	}
+
+	for i := sl.start; i < end; i++ {
+		pLayer := prims[i].LayerID
+		if int(pLayer) >= len(layers) {
+			pLayer = sl.layer
+		}
+		lg := layers[pLayer]
+		clip := lg.ClipTier()
+		if !lg.Visible() || lg.Opacity <= 0 || (clip != ClipNone && (lg.ClipBounds[2] <= 0 || lg.ClipBounds[3] <= 0)) {
+			flush(i)
+			continue
+		}
+		s.markLayerClipPlanFlags(lg)
+		is3D := lg.IsTransform3D()
+		var bflags uint8
+		var bounds geom.RectF
+		if pLayer == sl.layer {
+			bounds = sl.localBounds
+		} else {
+			bflags |= BatchFlagUnbounded
+		}
+		if is3D {
+			bflags |= BatchFlag3D
+		}
+		sh, ak, ap := normalizeBatchKey(prims[i], is3D)
+		if !hasRun {
+			hasRun = true
+			runStart = i
+			runLayer = pLayer
+			runClip = clip
+			runFlags = bflags
+			runBounds = bounds
+			runShader = sh
+			runKind = ak
+			runPage = ap
+			continue
+		}
+		if pLayer != runLayer ||
+			sh == ShaderBackdropBlur || runShader == ShaderBackdropBlur ||
+			sh == ShaderCustom || runShader == ShaderCustom ||
+			sh != runShader || ak != runKind || ap != runPage {
+			flush(i)
+			hasRun = true
+			runStart = i
+			runLayer = pLayer
+			runClip = clip
+			runFlags = bflags
+			runBounds = bounds
+			runShader = sh
+			runKind = ak
+			runPage = ap
+		}
+	}
+	flush(end)
 }
 
 func (s *Scene) emitBatches() {

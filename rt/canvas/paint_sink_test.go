@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/ekesti/etch/gfx/geom"
+	"github.com/ekesti/etch/gfx/gpu"
 	"github.com/ekesti/etch/gfx/paint"
 	"github.com/ekesti/etch/gfx/scene"
 	"github.com/ekesti/etch/gfx/text"
@@ -502,5 +503,327 @@ func BenchmarkCanvasSinkCompiledPathGradientZeroAlloc(b *testing.B) {
 		p.Reset(&sink)
 		p.FillCompiledPathBrush(cp, paint.FillNonZero, lin)
 		cv.CommitBase()
+	}
+}
+
+func TestCanvasSinkSceneClipAllPrimitives(t *testing.T) {
+	t.Parallel()
+	for _, be := range enginetest.AvailableBackends() {
+		be := be
+		t.Run(be, func(t *testing.T) {
+			var cv *canvas.Canvas
+			var sink canvas.CanvasSink
+			var painter paint.Painter
+			var imgH gpu.ImageHandle
+
+			const (
+				W = 160
+				H = 140
+			)
+			clipRect := geom.RectF{X: 30, Y: 20, W: 70, H: 90}
+
+			h, err := enginetest.NewHarness(enginetest.HarnessOptions{
+				Width:   W,
+				Height:  H,
+				Backend: be,
+				Callbacks: engine.Callbacks{
+					OnBuild: func(s *engine.Surface, _ content.DirtyScope) {
+						if cv == nil {
+							cv = canvas.NewCanvas(s, 0, 0)
+							imgPix := make([]byte, 4*4*4)
+							for i := 0; i < len(imgPix); i += 4 {
+								imgPix[i], imgPix[i+1], imgPix[i+2], imgPix[i+3] = 0, 220, 0, 255
+							}
+							var ok bool
+							imgH, ok = cv.PinImage(4, 4, 16, 0, imgPix)
+							if !ok {
+								t.Fatal("PinImage failed")
+							}
+						}
+						lay := s.Runtime().Text.Layout(text.Params{
+							Text:  "MMMMMMMMMMMMMM",
+							Style: text.Style{Size: 18, Weight: 700},
+						})
+						var pb paint.PathBuilder
+						pb.Rect(10, 52, 130, 14)
+
+						sink.Reset(cv, false)
+						painter.Reset(&sink)
+						// Unclipped black backdrop.
+						painter.FillRect(geom.RectF{X: 0, Y: 0, W: W, H: H}, paint.Black)
+
+						// Clipped group straddling clipRect on left & right.
+						painter.PushClip(clipRect)
+						painter.Shadow(geom.RectF{X: 24, Y: 24, W: 84, H: 12}, paint.ShadowStyle{
+							Blur:  6,
+							Color: paint.Hex(0xFFFFFF),
+						})
+						painter.TextColored(paint.PtF{X: 8, Y: 26}, lay, paint.Hex(0xEF4444), []paint.TextColorSpan{
+							{Start: 4, End: 10, Color: paint.Hex(0x3B82F6)},
+						})
+						painter.FillPath(pb.Commands(), paint.FillNonZero, paint.Hex(0xF59E0B))
+						painter.Image(geom.RectF{X: 10, Y: 72, W: 130, H: 14}, [4]float32{}, imgH, geom.RectF{W: 1, H: 1}, paint.White)
+						painter.RoundedRect(geom.RectF{X: 10, Y: 92, W: 130, H: 14}, [4]float32{6, 6, 6, 6}, paint.Hex(0xEC4899))
+						painter.PopClip()
+
+						// Unclipped white square drawn AFTER clipped group overlapping (50..66, 52..66)
+						// to verify intra-chunk painter's order is preserved.
+						painter.FillRect(geom.RectF{X: 50, Y: 52, W: 16, H: 14}, paint.White)
+						cv.CommitBase()
+					},
+				},
+			})
+			if err != nil {
+				t.Fatalf("NewHarness(%s): %v", be, err)
+			}
+			defer h.Close()
+
+			h.Surface.MarkDirty(content.DirtyTree)
+			if !h.StepFrame(0) {
+				t.Fatal("StepFrame failed")
+			}
+			w, hp, pix := h.Readback()
+			if w != W || hp != H {
+				t.Fatalf("unexpected readback dims %dx%d", w, hp)
+			}
+
+			// 1. Zero leaked pixels outside clipRect (entire outside region must stay pure black).
+			leaked := 0
+			for y := 0; y < H; y++ {
+				for x := 0; x < W; x++ {
+					if x >= int(clipRect.X) && x < int(clipRect.X+clipRect.W) &&
+						y >= int(clipRect.Y) && y < int(clipRect.Y+clipRect.H) {
+						continue
+					}
+					i := (y*w + x) * 4
+					if pix[i] > 2 || pix[i+1] > 2 || pix[i+2] > 2 {
+						leaked++
+					}
+				}
+			}
+			if leaked != 0 {
+				t.Fatalf("%s: expected 0 leaked pixels outside clipRect %v, got %d", be, clipRect, leaked)
+			}
+
+			// 2. Verify clipped text, path, image, and rounded rect rendered inside clipRect.
+			countNonBlack := func(x0, y0, x1, y1 int) int {
+				n := 0
+				for y := y0; y < y1; y++ {
+					for x := x0; x < x1; x++ {
+						i := (y*w + x) * 4
+						if pix[i] > 30 || pix[i+1] > 30 || pix[i+2] > 30 {
+							n++
+						}
+					}
+				}
+				return n
+			}
+			if n := countNonBlack(32, 26, 98, 46); n == 0 {
+				t.Fatalf("%s: expected clipped text pixels inside clipRect", be)
+			}
+			if n := countNonBlack(34, 54, 46, 64); n == 0 {
+				t.Fatalf("%s: expected clipped FillPath pixels inside clipRect", be)
+			}
+			if n := countNonBlack(34, 74, 96, 84); n == 0 {
+				t.Fatalf("%s: expected clipped Image pixels inside clipRect", be)
+			}
+			if n := countNonBlack(34, 94, 96, 104); n == 0 {
+				t.Fatalf("%s: expected clipped RoundedRect pixels inside clipRect", be)
+			}
+
+			// 3. Verify unclipped white overlay painted ON TOP of the clipped orange path at (58, 59).
+			ov := (59*w + 58) * 4
+			if pix[ov] < 240 || pix[ov+1] < 240 || pix[ov+2] < 240 {
+				t.Fatalf("%s: expected post-clip unclipped white rect on top at (58,59), got RGBA=%v", be, pix[ov:ov+4])
+			}
+		})
+	}
+}
+
+func TestCanvasSinkRoundedClipCorners(t *testing.T) {
+	t.Parallel()
+	for _, be := range enginetest.AvailableBackends() {
+		be := be
+		t.Run(be, func(t *testing.T) {
+			var cv *canvas.Canvas
+			var sink canvas.CanvasSink
+			var painter paint.Painter
+
+			const (
+				W = 96
+				H = 96
+			)
+			clip := geom.RectF{X: 16, Y: 16, W: 64, H: 64}
+			radii := [4]float32{20, 20, 20, 20}
+
+			h, err := enginetest.NewHarness(enginetest.HarnessOptions{
+				Width:   W,
+				Height:  H,
+				Backend: be,
+				Callbacks: engine.Callbacks{
+					OnBuild: func(s *engine.Surface, _ content.DirtyScope) {
+						if cv == nil {
+							cv = canvas.NewCanvas(s, 0, 0)
+						}
+						var pb paint.PathBuilder
+						pb.Rect(0, 0, W, H)
+
+						sink.Reset(cv, false)
+						painter.Reset(&sink)
+						painter.FillRect(geom.RectF{X: 0, Y: 0, W: W, H: H}, paint.Black)
+						painter.PushRoundedClip(clip, radii)
+						painter.FillRect(geom.RectF{X: 0, Y: 0, W: W, H: H}, paint.Hex(0x2563EB))
+						painter.FillPath(pb.Commands(), paint.FillNonZero, paint.Hex(0x22C55E))
+						painter.PopClip()
+						cv.CommitBase()
+					},
+				},
+			})
+			if err != nil {
+				t.Fatalf("NewHarness(%s): %v", be, err)
+			}
+			defer h.Close()
+
+			h.Surface.MarkDirty(content.DirtyTree)
+			if !h.StepFrame(0) {
+				t.Fatal("StepFrame failed")
+			}
+			w, _, pix := h.Readback()
+
+			// Center must be bright green.
+			c := (48*w + 48) * 4
+			if pix[c+1] < 180 {
+				t.Fatalf("%s: expected green inside rounded clip center, got RGBA=%v", be, pix[c:c+4])
+			}
+			// All four rounded corners inside clip's bounding box but outside the r=20 arc must remain black.
+			corners := [][2]int{{17, 17}, {78, 17}, {17, 78}, {78, 78}}
+			for _, pt := range corners {
+				i := (pt[1]*w + pt[0]) * 4
+				if pix[i] > 5 || pix[i+1] > 5 || pix[i+2] > 5 {
+					t.Fatalf("%s: rounded clip corner (%d,%d) leaked RGBA=%v", be, pt[0], pt[1], pix[i:i+4])
+				}
+			}
+		})
+	}
+}
+
+func TestCanvasSinkClipLayerReuseAndLeakFree(t *testing.T) {
+	t.Parallel()
+	h, err := enginetest.NewHarness(enginetest.HarnessOptions{Width: 128, Height: 96})
+	if err != nil {
+		t.Fatalf("NewHarness: %v", err)
+	}
+	defer h.Close()
+
+	lt := h.Surface.Scene().Layers()
+	parentL, _ := lt.Alloc(scene.LayerDesc{Parent: 0, Flags: scene.LayerVisible, Opacity: 1, Transform: scene.IdentityTransform()})
+	cv := canvas.NewCanvas(h.Surface, parentL, 0)
+	defer cv.Free()
+
+	lay := h.Surface.Runtime().Text.Layout(text.Params{
+		Text:  "Hello world clipping",
+		Style: text.Style{Size: 16},
+	})
+	var sink canvas.CanvasSink
+	var p paint.Painter
+
+	// 1. Primitives strictly inside PushClip must allocate 0 child clip layers.
+	liveBefore := lt.LiveCount()
+	sink.Reset(cv, false)
+	p.Reset(&sink)
+	p.PushClip(geom.RectF{X: 0, Y: 0, W: 128, H: 96})
+	p.RoundedRect(geom.RectF{X: 8, Y: 8, W: 40, H: 20}, [4]float32{4, 4, 4, 4}, paint.White)
+	p.PopClip()
+	cv.CommitBase()
+	if got := lt.LiveCount(); got != liveBefore {
+		t.Fatalf("strictly-inside clipped draw allocated clip layers: got count=%d want=%d", got, liveBefore)
+	}
+
+	// 2. Straddling text under PushClip allocates 1 child clip layer; identical redraw reuses it with 0 Version churn.
+	drawClipped := func() {
+		sink.Reset(cv, false)
+		p.Reset(&sink)
+		p.PushClip(geom.RectF{X: 16, Y: 8, W: 40, H: 24})
+		p.Text(paint.PtF{X: 4, Y: 10}, lay, paint.White)
+		p.PopClip()
+		cv.CommitBase()
+	}
+	drawClipped()
+	countAfter1 := lt.LiveCount()
+	if countAfter1 != liveBefore+1 {
+		t.Fatalf("expected 1 child clip layer, got delta=%d", countAfter1-liveBefore)
+	}
+	verAfter1 := lt.Version()
+	drawClipped()
+	if lt.LiveCount() != countAfter1 {
+		t.Fatalf("expected in-place clip layer reuse without growth: got %d want %d", lt.LiveCount(), countAfter1)
+	}
+	if lt.Version() != verAfter1 {
+		t.Fatalf("expected unchanged LayerTable.Version on steady-state clipped redraw: got %d want %d", lt.Version(), verAfter1)
+	}
+
+	// 3. SetLayer reparents active child clip layers cleanly.
+	parentL2, _ := lt.Alloc(scene.LayerDesc{Parent: 0, Flags: scene.LayerVisible, Opacity: 1, Transform: scene.IdentityTransform()})
+	cv.SetLayer(parentL2, 0, 1)
+	prims := h.Surface.Scene().Slab().ChunkPrimitives(canvas.BaseChunkForTest(cv))
+	if len(prims) == 0 {
+		t.Fatal("expected emitted glyph primitives")
+	}
+	clipID := prims[0].LayerID
+	if clipID == parentL2 {
+		t.Fatal("expected clipped glyph to stay on child clip layer")
+	}
+	if desc, ok := lt.Get(clipID); !ok || desc.Parent != parentL2 {
+		t.Fatalf("expected child clip layer %d to reparent to %d, got ok=%v parent=%d", clipID, parentL2, ok, desc.Parent)
+	}
+
+	// 4. Redrawing without clip frees the child clip layer cleanly.
+	sink.Reset(cv, false)
+	p.Reset(&sink)
+	p.FillRect(geom.RectF{X: 0, Y: 0, W: 16, H: 16}, paint.White)
+	cv.CommitBase()
+	if got := lt.LiveCount(); got != liveBefore+1 { // +1 for parentL2
+		t.Fatalf("expected unused clip layer to be freed, got count=%d want=%d", got, liveBefore+1)
+	}
+}
+
+func BenchmarkCanvasSinkClippedZeroAlloc(b *testing.B) {
+	h, err := enginetest.NewHarness(enginetest.HarnessOptions{Width: 256, Height: 256})
+	if err != nil {
+		b.Fatalf("NewHarness: %v", err)
+	}
+	defer h.Close()
+
+	cv := canvas.NewCanvas(h.Surface, 0, 0)
+	defer cv.Free()
+
+	lay := h.Surface.Runtime().Text.Layout(text.Params{
+		Text:  "Clipped zero-alloc steady frame text",
+		Style: text.Style{Size: 14},
+	})
+	var pb paint.PathBuilder
+	pb.RoundedRect(0, 0, 120, 40, [4]float32{6, 6, 6, 6})
+	cp := paint.NewPath(pb.Commands())
+
+	var sink canvas.CanvasSink
+	var p paint.Painter
+	clip := geom.RectF{X: 16, Y: 16, W: 90, H: 60}
+	radii := [4]float32{8, 8, 8, 8}
+
+	run := func() {
+		sink.Reset(cv, false)
+		p.Reset(&sink)
+		p.PushRoundedClip(clip, radii)
+		p.FillCompiledPath(cp, paint.FillNonZero, paint.Hex(0x3B82F6))
+		p.Text(paint.PtF{X: 8, Y: 24}, lay, paint.White)
+		p.PopClip()
+		cv.CommitBase()
+	}
+	run()
+
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		run()
 	}
 }

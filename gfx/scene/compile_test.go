@@ -2020,3 +2020,114 @@ func TestCompileSnapOnSettleRequiresUnitScale(t *testing.T) {
 		t.Fatalf("0.99x scaled layer must NOT set SnapText")
 	}
 }
+
+func TestCompileMixedLayerChunkPreservesOrderAndClips(t *testing.T) {
+	sc := NewScene(nil)
+	sc.Layers().Set(0, LayerDesc{Transform: IdentityTransform(), Opacity: 1, Flags: LayerVisible})
+	parentL, ok := sc.Layers().Alloc(LayerDesc{
+		Parent:    0,
+		Flags:     LayerVisible,
+		Opacity:   1,
+		Transform: IdentityTransform(),
+	})
+	if !ok {
+		t.Fatal("alloc parentL failed")
+	}
+	clipRectL, ok := sc.Layers().Alloc(LayerDesc{
+		Parent:     parentL,
+		Flags:      LayerVisible | LayerClipRect,
+		Opacity:    1,
+		Transform:  IdentityTransform(),
+		ClipBounds: geom.RectF{X: 10, Y: 10, W: 40, H: 40},
+	})
+	if !ok {
+		t.Fatal("alloc clipRectL failed")
+	}
+	clipRoundL, ok := sc.Layers().Alloc(LayerDesc{
+		Parent:     parentL,
+		Flags:      LayerVisible | LayerClipRounded,
+		Opacity:    1,
+		Transform:  IdentityTransform(),
+		ClipBounds: geom.RectF{X: 60, Y: 10, W: 40, H: 40},
+		ClipRadii:  [4]float32{8, 8, 8, 8},
+	})
+	if !ok {
+		t.Fatal("alloc clipRoundL failed")
+	}
+	emptyClipL, ok := sc.Layers().Alloc(LayerDesc{
+		Parent:     parentL,
+		Flags:      LayerVisible | LayerClipRect,
+		Opacity:    1,
+		Transform:  IdentityTransform(),
+		ClipBounds: geom.RectF{X: 110, Y: 10, W: 0, H: 40},
+	})
+	if !ok {
+		t.Fatal("alloc emptyClipL failed")
+	}
+
+	cid := sc.AllocChunk(parentL, 0, []Primitive{
+		InlineRectPrimitive(0, 0, 0, 20, 20, [4]float32{}, 0, PackRGBA8(255, 0, 0, 255)),
+		InlineRectPrimitive(clipRectL, 5, 5, 50, 50, [4]float32{}, 0, PackRGBA8(0, 255, 0, 255)),
+		InlineRectPrimitive(parentL, 20, 20, 20, 20, [4]float32{}, 0, PackRGBA8(0, 0, 255, 255)),
+		InlineRectPrimitive(clipRoundL, 55, 5, 50, 50, [4]float32{}, 0, PackRGBA8(255, 255, 0, 255)),
+		InlineRectPrimitive(emptyClipL, 110, 10, 20, 20, [4]float32{}, 0, PackRGBA8(255, 0, 255, 255)),
+		InlineRectPrimitive(parentL, 80, 20, 20, 20, [4]float32{}, 0, PackRGBA8(255, 255, 255, 255)),
+	})
+
+	vp := image.Rect(0, 0, 200, 200)
+	plan := sc.Compile(vp, 1, 0)
+	type wantBatch struct {
+		layer LayerID
+		clip  ClipTier
+		count uint32
+	}
+	want := []wantBatch{
+		{parentL, ClipNone, 1},
+		{clipRectL, ClipScissor, 1},
+		{parentL, ClipNone, 1},
+		{clipRoundL, ClipRoundedSDF, 1},
+		{parentL, ClipNone, 1},
+	}
+	if len(plan.Batches) != len(want) {
+		t.Fatalf("got %d batches %+v, want %d %+v", len(plan.Batches), plan.Batches, len(want), want)
+	}
+	for i, w := range want {
+		b := plan.Batches[i]
+		if b.LayerID != w.layer || b.Clip != w.clip || b.Range.Count != w.count {
+			t.Fatalf("batch[%d] = (layer=%d clip=%v count=%d), want %+v", i, b.LayerID, b.Clip, b.Range.Count, w)
+		}
+	}
+
+	// Mutating child clip layer bounds without updating the chunk must emit damage.
+	desc, _ := sc.Layers().Get(clipRectL)
+	desc.ClipBounds = geom.RectF{X: 15, Y: 10, W: 35, H: 40}
+	sc.Layers().Set(clipRectL, desc)
+	plan2 := sc.Compile(vp, 1, 1)
+	if len(plan2.DamageRects) == 0 && !plan2.FullDamage {
+		t.Fatalf("expected damage when child clip layer mutated, got empty damage")
+	}
+
+	// Un-emptying emptyClipL without updating the chunk must restore its batch.
+	emptyDesc, _ := sc.Layers().Get(emptyClipL)
+	emptyDesc.ClipBounds = geom.RectF{X: 110, Y: 10, W: 20, H: 40}
+	sc.Layers().Set(emptyClipL, emptyDesc)
+	plan3 := sc.Compile(vp, 1, 2)
+	if len(plan3.Batches) != 6 || plan3.Batches[4].LayerID != emptyClipL {
+		t.Fatalf("expected 6 batches after emptyClipL became non-empty, got %+v", plan3.Batches)
+	}
+
+	// SetChunkLayer migrates parent-owned prims while preserving child sub-layer IDs.
+	parentL2, _ := sc.Layers().Alloc(LayerDesc{
+		Parent:    0,
+		Flags:     LayerVisible,
+		Opacity:   1,
+		Transform: IdentityTransform(),
+	})
+	if !sc.SetChunkLayer(cid, parentL2, 1) {
+		t.Fatal("SetChunkLayer failed")
+	}
+	prims := sc.Slab().ChunkPrimitives(cid)
+	if prims[0].LayerID != parentL2 || prims[1].LayerID != clipRectL || prims[2].LayerID != parentL2 || prims[3].LayerID != clipRoundL {
+		t.Fatalf("unexpected LayerIDs after SetChunkLayer: [%d, %d, %d, %d]", prims[0].LayerID, prims[1].LayerID, prims[2].LayerID, prims[3].LayerID)
+	}
+}

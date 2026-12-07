@@ -13,12 +13,17 @@ import (
 // CanvasSink adapts Tier-0 gfx/paint.Sink calls directly onto a retained
 // rt/canvas.Canvas with zero steady-frame heap allocations.
 type CanvasSink struct {
-	canvas      *Canvas
-	pathBuilder paint.PathBuilder
-	pathScratch []paint.PathCmd
-	stopScratch []scene.GradientStopGPU
-	spanScratch []text.ColorSpan
-	overlay     bool
+	canvas         *Canvas
+	pathBuilder    paint.PathBuilder
+	pathScratch    []paint.PathCmd
+	stopScratch    []scene.GradientStopGPU
+	spanScratch    []text.ColorSpan
+	baseLayer      scene.LayerID
+	clipCacheLayer scene.LayerID
+	clipCacheRect  geom.RectF
+	clipCacheRadii [4]float32
+	hasClipCache   bool
+	overlay        bool
 }
 
 var (
@@ -29,7 +34,11 @@ var (
 
 // NewCanvasSink constructs a reusable CanvasSink targeting c.
 func NewCanvasSink(c *Canvas) *CanvasSink {
-	return &CanvasSink{canvas: c}
+	var baseLayer scene.LayerID
+	if c != nil {
+		baseLayer = c.layer
+	}
+	return &CanvasSink{canvas: c, baseLayer: baseLayer}
 }
 
 // Reset binds s to c and resets staging primitives cleanly without shrinking scratch buffers.
@@ -39,11 +48,20 @@ func (s *CanvasSink) Reset(c *Canvas, overlay bool) {
 	}
 	s.canvas = c
 	s.overlay = overlay
+	s.hasClipCache = false
+	s.clipCacheLayer = 0
 	s.pathBuilder.Reset()
 	s.pathScratch = s.pathScratch[:0]
 	if c != nil {
+		if overlay {
+			s.baseLayer = c.effectiveOverLayer()
+		} else {
+			s.baseLayer = c.layer
+		}
 		c.BeginBrushPass(overlay)
 		c.ResetPrimitives()
+	} else {
+		s.baseLayer = 0
 	}
 }
 
@@ -63,6 +81,40 @@ func (s *CanvasSink) ready() bool {
 	return s != nil && s.canvas != nil && s.canvas.Scene() != nil
 }
 
+// layerForClip returns the scene.LayerID to emit a primitive with worldBounds onto,
+// culling primitives completely outside st.Clip and lazily acquiring/reusing a child
+// GPU clip layer only when the primitive straddles st.Clip.Rect or intersects rounded
+// clip corners.
+func (s *CanvasSink) layerForClip(st *paint.DrawState, worldBounds geom.RectF) (scene.LayerID, bool) {
+	if !st.Clip.HasClip {
+		return s.baseLayer, false
+	}
+	cr := st.Clip.Rect
+	if cr.W <= 0 || cr.H <= 0 || rectsDisjoint(worldBounds, cr) {
+		return 0, true
+	}
+	radii := st.Clip.Radii
+	if radii == ([4]float32{}) {
+		if rectContains(cr, worldBounds) {
+			return s.baseLayer, false
+		}
+	} else if rectInsideRoundedClip(cr, radii, worldBounds) {
+		return s.baseLayer, false
+	}
+	if s.hasClipCache && s.clipCacheRect == cr && s.clipCacheRadii == radii {
+		return s.clipCacheLayer, false
+	}
+	id, ok := s.canvas.AllocOrReuseClipLayer(s.baseLayer, cr, radii)
+	if !ok {
+		return s.baseLayer, false
+	}
+	s.hasClipCache = true
+	s.clipCacheRect = cr
+	s.clipCacheRadii = radii
+	s.clipCacheLayer = id
+	return id, false
+}
+
 func (s *CanvasSink) FillRect(st *paint.DrawState, r geom.RectF, radii [4]float32, color paint.Color) {
 	if !s.ready() {
 		return
@@ -75,29 +127,23 @@ func (s *CanvasSink) FillRect(st *paint.DrawState, r geom.RectF, radii [4]float3
 	if paint.IsAxisAlignedMat2D(st.Transform) {
 		tr := paint.TransformRectF(st.Transform, r)
 		rad := scaleRadii(radii, st.Transform)
+		layer := s.baseLayer
 		if st.Clip.HasClip {
-			clipped := intersectRectF(tr, st.Clip.Rect)
-			if clipped.W <= 0 || clipped.H <= 0 {
-				return
-			}
-			if rad != ([4]float32{}) {
-				if clipped.X > tr.X {
-					rad[0], rad[3] = 0, 0
+			if st.Clip.Radii == ([4]float32{}) && rad == ([4]float32{}) {
+				tr = intersectRectF(tr, st.Clip.Rect)
+				if tr.W <= 0 || tr.H <= 0 {
+					return
 				}
-				if clipped.X+clipped.W < tr.X+tr.W {
-					rad[1], rad[2] = 0, 0
-				}
-				if clipped.Y > tr.Y {
-					rad[0], rad[1] = 0, 0
-				}
-				if clipped.Y+clipped.H < tr.Y+tr.H {
-					rad[2], rad[3] = 0, 0
+			} else {
+				var culled bool
+				layer, culled = s.layerForClip(st, tr)
+				if culled {
+					return
 				}
 			}
-			tr = clipped
 		}
 		s.canvas.AddPrimitive(scene.InlineRectPrimitive(
-			s.canvas.layer,
+			layer,
 			float32(tr.X), float32(tr.Y), float32(tr.W), float32(tr.H),
 			rad, 0, rgba,
 		))
@@ -166,14 +212,23 @@ func (s *CanvasSink) Border(st *paint.DrawState, r geom.RectF, style paint.Borde
 
 func (s *CanvasSink) emitClippedRect(st *paint.DrawState, x, y, w, h float32, rgba uint32) {
 	r := geom.RectF{X: float64(x), Y: float64(y), W: float64(w), H: float64(h)}
+	layer := s.baseLayer
 	if st.Clip.HasClip {
-		r = intersectRectF(r, st.Clip.Rect)
-		if r.W <= 0 || r.H <= 0 {
-			return
+		if st.Clip.Radii == ([4]float32{}) {
+			r = intersectRectF(r, st.Clip.Rect)
+			if r.W <= 0 || r.H <= 0 {
+				return
+			}
+		} else {
+			var culled bool
+			layer, culled = s.layerForClip(st, r)
+			if culled {
+				return
+			}
 		}
 	}
 	s.canvas.AddPrimitive(scene.InlineRectPrimitive(
-		s.canvas.layer,
+		layer,
 		float32(r.X), float32(r.Y), float32(r.W), float32(r.H),
 		[4]float32{}, 0, rgba,
 	))
@@ -196,7 +251,20 @@ func (s *CanvasSink) Shadow(st *paint.DrawState, r geom.RectF, style paint.Shado
 	sx, sy := st.Transform[0], st.Transform[3]
 	ms := min(sx, sy)
 	tr := paint.TransformRectF(st.Transform, r)
-	if st.Clip.HasClip && rectsDisjoint(tr, expandRect(st.Clip.Rect, float64(3*style.Blur*ms+max(style.Spread*ms, 0)+max(float32(math.Abs(float64(style.OffsetX*sx))), float32(math.Abs(float64(style.OffsetY*sy))))))) {
+	var shadowBounds geom.RectF
+	if style.Inset {
+		shadowBounds = tr
+	} else {
+		pad := float64(3*style.Blur*ms + max(style.Spread*ms, 0))
+		shadowBounds = expandRect(geom.RectF{
+			X: tr.X + float64(style.OffsetX*sx),
+			Y: tr.Y + float64(style.OffsetY*sy),
+			W: tr.W,
+			H: tr.H,
+		}, pad)
+	}
+	layer, culled := s.layerForClip(st, shadowBounds)
+	if culled {
 		return
 	}
 	rad := scaleRadii(style.Radii, st.Transform)
@@ -204,14 +272,14 @@ func (s *CanvasSink) Shadow(st *paint.DrawState, r geom.RectF, style paint.Shado
 	var pr scene.Primitive
 	if style.Inset {
 		pr = scene.InsetShadowPrimitive(
-			s.canvas.layer,
+			layer,
 			float32(tr.X), float32(tr.Y), float32(tr.W), float32(tr.H),
 			rad, style.Blur*ms, style.Spread*ms, style.OffsetX*sx, style.OffsetY*sy,
 			0, 0,
 		).WithInlineColor(rgba)
 	} else {
 		pr = scene.ShadowPrimitive(
-			s.canvas.layer,
+			layer,
 			float32(tr.X)+style.OffsetX*sx, float32(tr.Y)+style.OffsetY*sy, float32(tr.W), float32(tr.H),
 			rad, style.Blur*ms, style.Spread*ms, 0,
 		).WithInlineColor(rgba)
@@ -406,20 +474,40 @@ func (s *CanvasSink) resolveBrush(st *paint.DrawState, brush paint.Brush) (scene
 	return id, fallback, true
 }
 
+func (s *CanvasSink) emitAtlasPath(layer scene.LayerID, cmds []paint.PathCmd, isStroke bool, rule paint.FillRule, width, ox, oy float32, rgba uint32) {
+	if s.canvas.paths == nil {
+		return
+	}
+	scale := float32(1)
+	if s.canvas.surf != nil && s.canvas.surf.Scale() > 0 {
+		scale = s.canvas.surf.Scale()
+	}
+	if isStroke {
+		s.canvas.prims = s.canvas.paths.EmitStroke(s.canvas.prims, layer, cmds, width, scale, ox, oy, 0, rgba)
+	} else {
+		s.canvas.prims = s.canvas.paths.EmitFill(s.canvas.prims, layer, cmds, rule, scale, ox, oy, 0, rgba)
+	}
+}
+
 func (s *CanvasSink) emitPath(st *paint.DrawState, cmds []paint.PathCmd, hash uint64, isStroke bool, rule paint.FillRule, width float32, rgba uint32, brushID scene.BrushID) {
 	if s.emitCurvePath(st, cmds, hash, isStroke, rule, width, rgba, brushID) {
 		return
 	}
 	if paint.IsTranslationMat2D(st.Transform) {
 		ox, oy := st.Transform[4], st.Transform[5]
-		if st.Clip.HasClip && pathDisjointFromClip(cmds, ox, oy, width*0.5+1, st.Clip.Rect) {
-			return
+		layer := s.baseLayer
+		if st.Clip.HasClip {
+			bb, ok := pathBounds(cmds, ox, oy, width*0.5+1)
+			if !ok {
+				return
+			}
+			var culled bool
+			layer, culled = s.layerForClip(st, bb)
+			if culled {
+				return
+			}
 		}
-		if isStroke {
-			s.canvas.AddPathStroke(cmds, width, ox, oy, 0, rgba)
-		} else {
-			s.canvas.AddPathFill(cmds, rule, ox, oy, 0, rgba)
-		}
+		s.emitAtlasPath(layer, cmds, isStroke, rule, width, ox, oy, rgba)
 		return
 	}
 	linear := st.Transform
@@ -433,14 +521,19 @@ func (s *CanvasSink) emitPath(st *paint.DrawState, cmds []paint.PathCmd, hash ui
 			strokeScale = 1
 		}
 	}
-	if st.Clip.HasClip && pathDisjointFromClip(tCmds, ox, oy, width*strokeScale*0.5+1, st.Clip.Rect) {
-		return
+	layer := s.baseLayer
+	if st.Clip.HasClip {
+		bb, ok := pathBounds(tCmds, ox, oy, width*strokeScale*0.5+1)
+		if !ok {
+			return
+		}
+		var culled bool
+		layer, culled = s.layerForClip(st, bb)
+		if culled {
+			return
+		}
 	}
-	if isStroke {
-		s.canvas.AddPathStroke(tCmds, width*strokeScale, ox, oy, 0, rgba)
-	} else {
-		s.canvas.AddPathFill(tCmds, rule, ox, oy, 0, rgba)
-	}
+	s.emitAtlasPath(layer, tCmds, isStroke, rule, width*strokeScale, ox, oy, rgba)
 }
 
 func (s *CanvasSink) emitCurvePath(st *paint.DrawState, cmds []paint.PathCmd, ck uint64, isStroke bool, rule paint.FillRule, width float32, rgba uint32, brushID scene.BrushID) bool {
@@ -484,7 +577,8 @@ func (s *CanvasSink) emitCurvePath(st *paint.DrawState, cmds []paint.PathCmd, ck
 	if layerRect.W <= 0 || layerRect.H <= 0 {
 		return true
 	}
-	if st.Clip.HasClip && rectsDisjoint(layerRect, expandRect(st.Clip.Rect, 2)) {
+	layer, culled := s.layerForClip(st, expandRect(layerRect, 2))
+	if culled {
 		return true
 	}
 	sx, sy, avgScale := gpu.TransformScale(t)
@@ -505,7 +599,7 @@ func (s *CanvasSink) emitCurvePath(st *paint.DrawState, cmds []paint.PathCmd, ck
 		flags |= scene.PrimFlagGradient
 	}
 	pr := scene.CurvePrimitive(
-		s.canvas.layer,
+		layer,
 		shapeID,
 		mode,
 		[4]float32{float32(layerRect.X), float32(layerRect.Y), float32(layerRect.W), float32(layerRect.H)},
@@ -538,7 +632,7 @@ func buildCurveFromPathCmds(b *scene.CurveBuilder, cmds []paint.PathCmd) {
 	}
 }
 
-func pathDisjointFromClip(cmds []paint.PathCmd, ox, oy, pad float32, clip geom.RectF) bool {
+func pathBounds(cmds []paint.PathCmd, ox, oy, pad float32) (geom.RectF, bool) {
 	minX, minY := float32(math.Inf(1)), float32(math.Inf(1))
 	maxX, maxY := float32(math.Inf(-1)), float32(math.Inf(-1))
 	for i := range cmds {
@@ -556,15 +650,14 @@ func pathDisjointFromClip(cmds []paint.PathCmd, ox, oy, pad float32, clip geom.R
 		}
 	}
 	if minX > maxX || minY > maxY {
-		return true
+		return geom.RectF{}, false
 	}
-	bb := geom.RectF{
+	return geom.RectF{
 		X: float64(minX + ox - pad),
 		Y: float64(minY + oy - pad),
 		W: float64(maxX - minX + 2*pad),
 		H: float64(maxY - minY + 2*pad),
-	}
-	return rectsDisjoint(bb, clip)
+	}, true
 }
 
 func (s *CanvasSink) transformPath(cmds []paint.PathCmd, m paint.Mat2D) []paint.PathCmd {
@@ -611,7 +704,8 @@ func (s *CanvasSink) CustomMaterial(st *paint.DrawState, r geom.RectF, params pa
 		return
 	}
 	tr := paint.TransformRectF(st.Transform, r)
-	if st.Clip.HasClip && rectsDisjoint(tr, st.Clip.Rect) {
+	layer, culled := s.layerForClip(st, tr)
+	if culled {
 		return
 	}
 	rad := scaleRadii(params.Radii, st.Transform)
@@ -640,20 +734,20 @@ func (s *CanvasSink) CustomMaterial(st *paint.DrawState, r geom.RectF, params pa
 		}
 		if bid, ok := s.canvas.AllocOrReuseCustomBinding(bind); ok {
 			pr = scene.CustomPrimitiveMultiTex(
-				s.canvas.layer, params.Material.ID,
+				layer, params.Material.ID,
 				float32(tr.X), float32(tr.Y), float32(tr.W), float32(tr.H),
 				rad, params.U0, pid, bid, eff.PremulRGBA8(), flags,
 			)
 		} else {
 			pr = scene.CustomPrimitive(
-				s.canvas.layer, params.Material.ID,
+				layer, params.Material.ID,
 				float32(tr.X), float32(tr.Y), float32(tr.W), float32(tr.H),
 				rad, params.U0, pid, params.Tex0.ID, eff.PremulRGBA8(), flags,
 			)
 		}
 	} else {
 		pr = scene.CustomPrimitive(
-			s.canvas.layer, params.Material.ID,
+			layer, params.Material.ID,
 			float32(tr.X), float32(tr.Y), float32(tr.W), float32(tr.H),
 			rad, params.U0, pid, params.Tex0.ID, eff.PremulRGBA8(), flags,
 		)
@@ -670,7 +764,8 @@ func (s *CanvasSink) emitImage(st *paint.DrawState, r geom.RectF, radii [4]float
 		return
 	}
 	tr := paint.TransformRectF(st.Transform, r)
-	if st.Clip.HasClip && rectsDisjoint(tr, st.Clip.Rect) {
+	layer, culled := s.layerForClip(st, tr)
+	if culled {
 		return
 	}
 	rad := scaleRadii(radii, st.Transform)
@@ -684,14 +779,14 @@ func (s *CanvasSink) emitImage(st *paint.DrawState, r geom.RectF, radii [4]float
 	var pr scene.Primitive
 	if srcKind == scene.ImageSourceExternal {
 		pr = scene.ExternalImagePrimitiveRounded(
-			s.canvas.layer, texID,
+			layer, texID,
 			float32(tr.X), float32(tr.Y), float32(tr.W), float32(tr.H),
 			float32(uv.X), float32(uv.Y), float32(uv.W), float32(uv.H),
 			rad, 0, flags,
 		).WithInlineColor(eff.PremulRGBA8())
 	} else {
 		pr = scene.ImagePrimitiveRounded(
-			s.canvas.layer, texID,
+			layer, texID,
 			float32(tr.X), float32(tr.Y), float32(tr.W), float32(tr.H),
 			float32(uv.X), float32(uv.Y), float32(uv.W), float32(uv.H),
 			rad, 0, flags,
@@ -721,16 +816,8 @@ func (s *CanvasSink) emitText(st *paint.DrawState, pos paint.PtF, layout *text.L
 		return
 	}
 	ox, oy := paint.ApplyMat2D(st.Transform, pos.X, pos.Y)
-	if st.Clip.HasClip {
-		bounds := geom.RectF{
-			X: float64(ox),
-			Y: float64(oy),
-			W: float64(layout.Width),
-			H: float64(layout.Height),
-		}
-		if rectsDisjoint(bounds, st.Clip.Rect) {
-			return
-		}
+	if st.Clip.HasClip && (st.Clip.Rect.W <= 0 || st.Clip.Rect.H <= 0) {
+		return
 	}
 	scale := s.canvas.surf.Scale()
 	if scale <= 0 {
@@ -759,18 +846,22 @@ func (s *CanvasSink) emitText(st *paint.DrawState, pos paint.PtF, layout *text.L
 	for li := range layout.Lines {
 		line := &layout.Lines[li]
 		if st.Clip.HasClip {
-			ly0 := float64(oy + line.Y)
-			ly1 := ly0 + float64(line.Height)
-			lx0 := float64(ox + line.X)
-			lx1 := lx0 + float64(line.Width)
+			pad := float64(max(line.Height*0.5, 8))
+			ly0 := float64(oy+line.Y) - pad
+			ly1 := float64(oy+line.Y+line.Height) + pad
+			lx0 := float64(ox+line.X) - pad
+			lx1 := float64(ox+line.X+line.Width) + pad
 			if ly1 <= st.Clip.Rect.Y || ly0 >= st.Clip.Rect.Y+st.Clip.Rect.H ||
 				lx1 <= st.Clip.Rect.X || lx0 >= st.Clip.Rect.X+st.Clip.Rect.W {
 				continue
 			}
 		}
 		s.canvas.prims = sys.AppendLinePrimitivesSpanned(
-			s.canvas.prims, layout, li, s.canvas.layer, 0, rgba, resolved, scale, text.Shade(0), opaque,
+			s.canvas.prims, layout, li, s.baseLayer, 0, rgba, resolved, scale, text.Shade(0), opaque,
 		)
+	}
+	if len(s.canvas.prims) == start {
+		return
 	}
 	if ox != 0 || oy != 0 {
 		for i := start; i < len(s.canvas.prims); i++ {
@@ -781,6 +872,43 @@ func (s *CanvasSink) emitText(st *paint.DrawState, pos paint.PtF, layout *text.L
 	if st.SubpixelText {
 		for i := start; i < len(s.canvas.prims); i++ {
 			s.canvas.prims[i].Flags &^= scene.PrimFlagSnapText
+		}
+	}
+	if st.Clip.HasClip {
+		cr := st.Clip.Rect
+		out := start
+		minX, minY := math.Inf(1), math.Inf(1)
+		maxX, maxY := math.Inf(-1), math.Inf(-1)
+		for i := start; i < len(s.canvas.prims); i++ {
+			b := s.canvas.prims[i].Bounds
+			x0, y0 := float64(b[0]), float64(b[1])
+			x1, y1 := x0+float64(b[2]), y0+float64(b[3])
+			if x1 <= cr.X-1 || x0 >= cr.X+cr.W+1 || y1 <= cr.Y-1 || y0 >= cr.Y+cr.H+1 {
+				continue
+			}
+			if out != i {
+				s.canvas.prims[out] = s.canvas.prims[i]
+			}
+			out++
+			minX = min(minX, x0)
+			minY = min(minY, y0)
+			maxX = max(maxX, x1)
+			maxY = max(maxY, y1)
+		}
+		s.canvas.prims = s.canvas.prims[:out]
+		if out == start {
+			return
+		}
+		glyphBounds := geom.RectF{X: minX, Y: minY, W: maxX - minX, H: maxY - minY}
+		layer, culled := s.layerForClip(st, expandRect(glyphBounds, 1))
+		if culled {
+			s.canvas.prims = s.canvas.prims[:start]
+			return
+		}
+		if layer != s.baseLayer {
+			for i := start; i < out; i++ {
+				s.canvas.prims[i].LayerID = layer
+			}
 		}
 	}
 }
@@ -812,7 +940,34 @@ func intersectRectF(a, b geom.RectF) geom.RectF {
 }
 
 func rectsDisjoint(a, b geom.RectF) bool {
-	return a.X+a.W <= b.X || b.X+b.W <= a.X || a.Y+a.H <= b.Y || b.Y+b.H <= a.Y
+	return a.W <= 0 || a.H <= 0 || b.W <= 0 || b.H <= 0 ||
+		a.X+a.W <= b.X || b.X+b.W <= a.X || a.Y+a.H <= b.Y || b.Y+b.H <= a.Y
+}
+
+func rectContains(outer, inner geom.RectF) bool {
+	return inner.X >= outer.X &&
+		inner.Y >= outer.Y &&
+		inner.X+inner.W <= outer.X+outer.W &&
+		inner.Y+inner.H <= outer.Y+outer.H
+}
+
+func rectInsideRoundedClip(clip geom.RectF, radii [4]float32, b geom.RectF) bool {
+	if !rectContains(clip, b) {
+		return false
+	}
+	if r := float64(radii[0]); r > 0 && b.X < clip.X+r && b.Y < clip.Y+r {
+		return false
+	}
+	if r := float64(radii[1]); r > 0 && b.X+b.W > clip.X+clip.W-r && b.Y < clip.Y+r {
+		return false
+	}
+	if r := float64(radii[2]); r > 0 && b.X+b.W > clip.X+clip.W-r && b.Y+b.H > clip.Y+clip.H-r {
+		return false
+	}
+	if r := float64(radii[3]); r > 0 && b.X < clip.X+r && b.Y+b.H > clip.Y+clip.H-r {
+		return false
+	}
+	return true
 }
 
 func expandRect(r geom.RectF, pad float64) geom.RectF {

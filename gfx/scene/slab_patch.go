@@ -8,11 +8,15 @@ import (
 	"github.com/ekesti/etch/gfx/geom"
 )
 
-func computeChunkMeta(prims []Primitive, layer LayerID) (bounds geom.RectF, mask [2]uint64, atlasMask [3]uint64, hasBlur, hasGradient bool) {
+func computeChunkMeta(prims []Primitive, layer LayerID) (bounds geom.RectF, mask [2]uint64, atlasMask [3]uint64, hasBlur, hasGradient, hasMixedLayers bool) {
 	first := true
 	for i := range prims {
 		p := &prims[i]
-		p.LayerID = layer
+		if p.LayerID == 0 {
+			p.LayerID = layer
+		} else if p.LayerID != layer {
+			hasMixedLayers = true
+		}
 		if p.Kind == PrimBackdropBlur && p.Extra[0] > 0 && p.Bounds[2] > 0 && p.Bounds[3] > 0 {
 			hasBlur = true
 		}
@@ -59,7 +63,7 @@ func computeChunkMeta(prims []Primitive, layer LayerID) (bounds geom.RectF, mask
 			}
 		}
 	}
-	return bounds, mask, atlasMask, hasBlur, hasGradient
+	return bounds, mask, atlasMask, hasBlur, hasGradient, hasMixedLayers
 }
 
 func (s *Slab) syncChunkAtlasMask(sl *chunkSlot, newMask [3]uint64) {
@@ -195,6 +199,7 @@ func (s *Slab) removeTrackingChunk(list *[]uint32, idxPtr func(*chunkSlot) *int3
 
 func paramListIdxPtr(sl *chunkSlot) *int32 { return &sl.paramListIdx }
 func brushListIdxPtr(sl *chunkSlot) *int32 { return &sl.brushListIdx }
+func mixedListIdxPtr(sl *chunkSlot) *int32 { return &sl.mixedListIdx }
 func layerListIdxPtr(sl *chunkSlot) *int32 { return &sl.layerListIdx }
 
 func (s *Slab) ensureLayerList(layer LayerID) {
@@ -265,6 +270,14 @@ func (s *Slab) syncChunkTracking(idx uint32, sl *chunkSlot, wasBlur bool) {
 	} else if !hasBrush && sl.brushListIdx != 0 {
 		s.removeTrackingChunk(&s.brushChunks, brushListIdxPtr, sl)
 	}
+
+	hasMixed := sl.hasMixedLayers()
+	if hasMixed && sl.mixedListIdx == 0 {
+		s.mixedLayerChunks = append(s.mixedLayerChunks, idx)
+		sl.mixedListIdx = int32(len(s.mixedLayerChunks))
+	} else if !hasMixed && sl.mixedListIdx != 0 {
+		s.removeTrackingChunk(&s.mixedLayerChunks, mixedListIdxPtr, sl)
+	}
 }
 
 func (s *Slab) clearChunkTracking(sl *chunkSlot) {
@@ -277,16 +290,19 @@ func (s *Slab) clearChunkTracking(sl *chunkSlot) {
 	if sl.brushListIdx != 0 {
 		s.removeTrackingChunk(&s.brushChunks, brushListIdxPtr, sl)
 	}
+	if sl.mixedListIdx != 0 {
+		s.removeTrackingChunk(&s.mixedLayerChunks, mixedListIdxPtr, sl)
+	}
 	if sl.layerListIdx != 0 {
 		s.removeLayerChunk(sl)
 	}
 }
 
 func (s *Slab) refreshChunkMeta(idx uint32, sl *chunkSlot, wasBlur, wasDirty bool) {
-	bounds, mask, atlasMask, hasBlur, hasGradient := computeChunkMeta(s.prims[sl.start:sl.start+sl.count], sl.layer)
+	bounds, mask, atlasMask, hasBlur, hasGradient, hasMixedLayers := computeChunkMeta(s.prims[sl.start:sl.start+sl.count], sl.layer)
 	sl.localBounds = bounds
 	sl.paramMask = mask
-	sl.flags = packChunkFlags(true, wasDirty, hasBlur, hasGradient, sl.hasPrevBounds(), sl.wasVisible())
+	sl.flags = packChunkFlags(true, wasDirty, hasBlur, hasGradient, sl.hasPrevBounds(), sl.wasVisible(), hasMixedLayers)
 	s.syncChunkTracking(idx, sl, wasBlur)
 	s.syncChunkAtlasMask(sl, atlasMask)
 }
@@ -329,14 +345,19 @@ func (s *Slab) appendDirty(start, count uint32) {
 
 const batchGradientFlags = PrimFlagGradient | PrimFlagBorderGradient
 
-func primsBatchSignatureDiffers(a, b []Primitive) bool {
+func primsBatchSignatureDiffers(a, b []Primitive, layer LayerID) bool {
 	if len(a) != len(b) {
 		return true
 	}
 	for i := range a {
 		p := &a[i]
 		oldP := &b[i]
-		if p.ShaderClass() != oldP.ShaderClass() ||
+		al := p.LayerID
+		if al == 0 {
+			al = layer
+		}
+		if al != oldP.LayerID ||
+			p.ShaderClass() != oldP.ShaderClass() ||
 			(p.Kind == PrimBackdropBlur) != (oldP.Kind == PrimBackdropBlur) ||
 			(p.Flags&batchGradientFlags) != (oldP.Flags&batchGradientFlags) ||
 			((p.Kind == PrimGlyph || p.Kind == PrimClipMask || p.Kind == PrimImage) &&
@@ -360,10 +381,11 @@ func (s *Slab) UpdateChunk(id ChunkID, prims []Primitive) bool {
 	oldNonEmpty := sl.count > 0
 	wasDirty := sl.isDirty()
 	wasBlur := sl.hasBlur()
+	wasMixed := sl.hasMixedLayers()
 	batchChanged := true
 	if uint32(newCount) <= sl.cap {
 		if newCount == oldCount {
-			batchChanged = primsBatchSignatureDiffers(prims, s.prims[sl.start:int(sl.start)+oldCount])
+			batchChanged = primsBatchSignatureDiffers(prims, s.prims[sl.start:int(sl.start)+oldCount], sl.layer)
 		}
 		if newCount > 0 {
 			copy(s.prims[sl.start:int(sl.start)+newCount], prims)
@@ -387,7 +409,7 @@ func (s *Slab) UpdateChunk(id ChunkID, prims []Primitive) bool {
 		s.refreshChunkMeta(id.Index(), sl, wasBlur, wasDirty)
 		s.appendDirty(start, uint32(newCount))
 	}
-	if (sl.localBounds != oldBounds || (sl.count > 0) != oldNonEmpty) && int(sl.layer) < len(s.layerGridVer) {
+	if (sl.localBounds != oldBounds || (sl.count > 0) != oldNonEmpty || sl.hasMixedLayers() != wasMixed) && int(sl.layer) < len(s.layerGridVer) {
 		s.layerGridVer[sl.layer]++
 	}
 	if sl.localBounds != oldBounds {
@@ -410,15 +432,20 @@ func (s *Slab) PatchPrimitive(id ChunkID, primIdx int, p Primitive) bool {
 		return false
 	}
 	pos := sl.start + uint32(primIdx)
-	p.LayerID = sl.layer
+	if p.LayerID == 0 {
+		p.LayerID = sl.layer
+	}
 	oldP := s.prims[pos]
-	if p.ShaderClass() != oldP.ShaderClass() ||
+	layerChanged := p.LayerID != oldP.LayerID
+	if layerChanged ||
+		p.ShaderClass() != oldP.ShaderClass() ||
 		(p.Flags&batchGradientFlags) != (oldP.Flags&batchGradientFlags) ||
 		((p.Kind == PrimGlyph || p.Kind == PrimClipMask || p.Kind == PrimImage) && (p.AtlasKind != oldP.AtlasKind || p.AuxID != oldP.AuxID)) {
 		s.batchMetaDirty = true
 	}
 	s.prims[pos] = p
-	fastOK := oldP.Kind == p.Kind &&
+	fastOK := !layerChanged &&
+		oldP.Kind == p.Kind &&
 		oldP.ParamID == p.ParamID &&
 		oldP.ExtraParamID == p.ExtraParamID &&
 		(oldP.Flags&PrimFlagInlineColor) == (p.Flags&PrimFlagInlineColor) &&
@@ -429,8 +456,9 @@ func (s *Slab) PatchPrimitive(id ChunkID, primIdx int, p Primitive) bool {
 	}
 	if !fastOK {
 		oldBounds := sl.localBounds
+		wasMixed := sl.hasMixedLayers()
 		s.refreshChunkMeta(id.Index(), sl, sl.hasBlur(), sl.isDirty())
-		if sl.localBounds != oldBounds && int(sl.layer) < len(s.layerGridVer) {
+		if (sl.localBounds != oldBounds || sl.hasMixedLayers() != wasMixed) && int(sl.layer) < len(s.layerGridVer) {
 			s.layerGridVer[sl.layer]++
 		}
 		if sl.localBounds != oldBounds {
@@ -438,7 +466,7 @@ func (s *Slab) PatchPrimitive(id ChunkID, primIdx int, p Primitive) bool {
 		}
 	} else if (p.Kind == PrimGlyph || p.Kind == PrimClipMask) &&
 		(p.AtlasKind != oldP.AtlasKind || p.AuxID != oldP.AuxID) {
-		_, _, atlasMask, _, _ := computeChunkMeta(s.prims[sl.start:sl.start+sl.count], sl.layer)
+		_, _, atlasMask, _, _, _ := computeChunkMeta(s.prims[sl.start:sl.start+sl.count], sl.layer)
 		s.syncChunkAtlasMask(sl, atlasMask)
 	}
 	s.markSlotDirty(id.Index(), sl)
@@ -457,14 +485,20 @@ func (s *Slab) SetChunkLayer(id ChunkID, layer LayerID, zOrder int32) bool {
 		return true
 	}
 	if sl.layer != layer {
+		oldLayer := sl.layer
 		s.removeLayerChunk(sl)
 		if sl.count > 0 {
 			for i := sl.start; i < sl.start+sl.count; i++ {
-				s.prims[i].LayerID = layer
+				if s.prims[i].LayerID == oldLayer || s.prims[i].LayerID == 0 {
+					s.prims[i].LayerID = layer
+				}
 			}
 			s.appendDirty(sl.start, sl.count)
 		}
 		sl.layer = layer
+		if sl.hasMixedLayers() {
+			s.refreshChunkMeta(id.Index(), sl, sl.hasBlur(), sl.isDirty())
+		}
 		s.addLayerChunk(id.Index(), sl)
 	}
 	sl.zOrder = zOrder

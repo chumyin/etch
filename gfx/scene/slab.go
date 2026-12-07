@@ -75,6 +75,7 @@ const (
 	chunkFlagHasGradient
 	chunkFlagHasPrevBounds
 	chunkFlagWasVisible
+	chunkFlagMixedLayers
 )
 
 type chunkSlot struct {
@@ -91,19 +92,21 @@ type chunkSlot struct {
 	zOrder          int32
 	paramListIdx    int32
 	brushListIdx    int32
+	mixedListIdx    int32
 	layerListIdx    int32
 	layer           LayerID
 	flags           chunkFlags
 }
 
-func (c *chunkSlot) isAlive() bool       { return c.flags&chunkFlagAlive != 0 }
-func (c *chunkSlot) isDirty() bool       { return c.flags&chunkFlagDirty != 0 }
-func (c *chunkSlot) hasBlur() bool       { return c.flags&chunkFlagHasBlur != 0 }
-func (c *chunkSlot) hasGradient() bool   { return c.flags&chunkFlagHasGradient != 0 }
-func (c *chunkSlot) hasPrevBounds() bool { return c.flags&chunkFlagHasPrevBounds != 0 }
-func (c *chunkSlot) wasVisible() bool    { return c.flags&chunkFlagWasVisible != 0 }
+func (c *chunkSlot) isAlive() bool        { return c.flags&chunkFlagAlive != 0 }
+func (c *chunkSlot) isDirty() bool        { return c.flags&chunkFlagDirty != 0 }
+func (c *chunkSlot) hasBlur() bool        { return c.flags&chunkFlagHasBlur != 0 }
+func (c *chunkSlot) hasGradient() bool    { return c.flags&chunkFlagHasGradient != 0 }
+func (c *chunkSlot) hasPrevBounds() bool  { return c.flags&chunkFlagHasPrevBounds != 0 }
+func (c *chunkSlot) wasVisible() bool     { return c.flags&chunkFlagWasVisible != 0 }
+func (c *chunkSlot) hasMixedLayers() bool { return c.flags&chunkFlagMixedLayers != 0 }
 
-func packChunkFlags(alive, dirty, hasBlur, hasGradient, hasPrevBounds, wasVisible bool) chunkFlags {
+func packChunkFlags(alive, dirty, hasBlur, hasGradient, hasPrevBounds, wasVisible, hasMixedLayers bool) chunkFlags {
 	var f chunkFlags
 	if alive {
 		f |= chunkFlagAlive
@@ -123,6 +126,9 @@ func packChunkFlags(alive, dirty, hasBlur, hasGradient, hasPrevBounds, wasVisibl
 	if wasVisible {
 		f |= chunkFlagWasVisible
 	}
+	if hasMixedLayers {
+		f |= chunkFlagMixedLayers
+	}
 	return f
 }
 
@@ -133,9 +139,10 @@ type Slab struct {
 	prims        []Primitive
 	slots        []chunkSlot
 	freeSlots    []uint32
-	paramChunks  []uint32
-	brushChunks  []uint32
-	layerChunks  [][]uint32
+	paramChunks      []uint32
+	brushChunks      []uint32
+	mixedLayerChunks []uint32
+	layerChunks      [][]uint32
 	layerGridVer []uint64
 	dirtyInline  [16]uint32
 	dirtyCount   uint8
@@ -473,6 +480,7 @@ func (s *Slab) Reset() {
 	s.freeSlots = s.freeSlots[:0]
 	s.paramChunks = s.paramChunks[:0]
 	s.brushChunks = s.brushChunks[:0]
+	s.mixedLayerChunks = s.mixedLayerChunks[:0]
 	for i := range s.layerChunks {
 		if len(s.layerChunks[i]) > 0 {
 			s.layerChunks[i] = s.layerChunks[i][:0]

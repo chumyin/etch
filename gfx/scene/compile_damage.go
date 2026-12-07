@@ -158,6 +158,20 @@ func (s *Scene) setChunkVisible(idx uint32, layer LayerID, visible bool) {
 	}
 }
 
+func (s *Scene) chunkHasDirtyMixedLayer(sl *chunkSlot) bool {
+	if !sl.hasMixedLayers() || sl.count == 0 {
+		return false
+	}
+	prims := s.slab.prims[sl.start : sl.start+sl.count]
+	for i := range prims {
+		lid := prims[i].LayerID
+		if lid != sl.layer && int(lid) < len(s.layerDirty) && s.layerDirty[lid] {
+			return true
+		}
+	}
+	return false
+}
+
 func (s *Scene) processChunkSlot(idx uint32, sl *chunkSlot, scale float32, dirtyParamMask [2]uint64, hasAnyDirtyParam, hasAnyDirtyBrush, fullVisRebuild, appendOrder, layersResolved, hasPromoted, fullScan bool) (visibilityChanged bool) {
 	if !sl.isAlive() {
 		if !fullScan && int(idx) < len(s.visListIdx) && s.visListIdx[idx] != 0 {
@@ -195,7 +209,8 @@ func (s *Scene) processChunkSlot(idx uint32, sl *chunkSlot, scale float32, dirty
 		worldBounds = sl.prevWorldBounds
 		hasBounds = sl.hasPrevBounds()
 		chunkVisible = sl.wasVisible()
-		if hasBounds && s.chunkHasDirtyParamOrBrush(sl, dirtyParamMask, hasAnyDirtyParam, hasAnyDirtyBrush) {
+		if hasBounds && (s.chunkHasDirtyParamOrBrush(sl, dirtyParamMask, hasAnyDirtyParam, hasAnyDirtyBrush) ||
+			(layersResolved && sl.hasMixedLayers() && s.chunkHasDirtyMixedLayer(sl))) {
 			s.recordDamageRect(sl.layer, worldBounds, scale)
 		}
 	} else {
@@ -431,6 +446,19 @@ func (s *Scene) gatherChunkDamageAndOrder(scale float32, dirtyParamMask [2]uint6
 				}
 				if s.processDirtyLayerChunks(lid, scale, dirtyParamMask, hasAnyDirtyParam, hasAnyDirtyBrush) {
 					visibilityChanged = true
+				}
+			}
+			for _, idx := range s.slab.mixedLayerChunks {
+				if s.isChunkVisited(idx) || int(idx) >= len(slots) {
+					continue
+				}
+				sl := &slots[idx]
+				if !sl.isAlive() || !sl.hasMixedLayers() {
+					continue
+				}
+				if sl.hasPrevBounds() && s.chunkHasDirtyMixedLayer(sl) {
+					s.recordDamageRect(sl.layer, sl.prevWorldBounds, scale)
+					s.markChunkVisited(idx)
 				}
 			}
 		}
