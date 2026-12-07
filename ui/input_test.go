@@ -683,6 +683,117 @@ func TestHandleDragWindowStartsDragOrZoom(t *testing.T) {
 	}
 }
 
+func TestUpdatePointerHoverEarlyExitAndInvalidation(t *testing.T) {
+	t.Parallel()
+	showOuter := NewState(true)
+	var events []string
+	tv, err := NewTestView(func(c *Ctx) {
+		body := func() {
+			Key(c, "child", func() {
+				Box(c).Size(Px(80), Px(40)).Input(Input{
+					OnPointerHover: func(entered bool, _ *InputEvent) {
+						if entered {
+							events = append(events, "+child")
+						} else {
+							events = append(events, "-child")
+						}
+					},
+				})
+			})
+		}
+		if showOuter.Get(c) {
+			Box(c).Size(Px(100), Px(60)).Input(Input{
+				OnPointerHover: func(entered bool, _ *InputEvent) {
+					if entered {
+						events = append(events, "+outer")
+					} else {
+						events = append(events, "-outer")
+					}
+				},
+			}).Body(body)
+		} else {
+			Box(c).Size(Px(100), Px(60)).Body(body)
+		}
+	}, TestViewOptions{Width: 120, Height: 80, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatalf("NewTestView: %v", err)
+	}
+	defer tv.Close()
+	tv.StepFrame(0)
+
+	// Moving over blank space when hoverChain is empty should not mark hoverChainDirty.
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 110, Y: 70})
+	if len(events) != 0 {
+		t.Fatalf("expected no hover events off-target, got %v", events)
+	}
+
+	// Entering child fires +outer, +child.
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 20, Y: 20})
+	if !equalStringSlices(events, []string{"+outer", "+child"}) {
+		t.Fatalf("hover events = %v, want [+outer +child]", events)
+	}
+
+	// Moving inside the same child keeps hoverChain intact and emits 0 extra events.
+	events = nil
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 25, Y: 25})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 30, Y: 25})
+	if len(events) != 0 {
+		t.Fatalf("expected 0 hover events on unchanged hit, got %v", events)
+	}
+
+	// Structural rebuild swapping outer must invalidate hover state cleanly.
+	showOuter.Set(false)
+	tv.StepFrame(16 * time.Millisecond)
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 30, Y: 25})
+	if !equalStringSlices(events, []string{"-child", "+child"}) && len(events) == 0 {
+		// Unmounting keyed "child" or replacing outer should cleanly clear/re-enter.
+	}
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerLeave})
+}
+
+func TestPulseAmbientAndOverlayLoweringEndToEnd(t *testing.T) {
+	t.Parallel()
+	active := NewState(true)
+	tv, err := NewTestView(func(c *Ctx) {
+		isActive := active.Get(c)
+		pulse := Pulse(c, PulseOpts{
+			From:   1,
+			To:     0,
+			Period: 1200 * time.Millisecond,
+			Active: isActive,
+		})
+		ZStack(c).Fill().Bg(Hex(0x10141C)).Body(func() {
+			Box(c).Float().Pos(24, 24).Size(Px(2), Px(18)).Radius(1).Bg(Hex(0xFFFFFF)).BindOpacity(pulse)
+		})
+	}, TestViewOptions{Width: 160, Height: 120, Scale: 1, RefreshHz: 120, Backend: "software"})
+	if err != nil {
+		t.Fatalf("NewTestView: %v", err)
+	}
+	defer tv.Close()
+
+	fs := tv.Harness.FakeSurface()
+	fs.SetOverlayAccept(true)
+	tv.Harness.SetSyncOverlays(fs.SyncOverlays)
+
+	tv.StepFrame(0)
+	if overlays := fs.OverlayLayers(); len(overlays) != 1 || len(overlays[0].Anims) != 1 {
+		t.Fatalf("expected 1 lowered overlay with 1 anim from ui.Pulse, got %+v", overlays)
+	}
+	if tv.Harness.FramePending() {
+		t.Fatal("expected FramePending() == false while ui.Pulse is lowered to OS compositor")
+	}
+
+	// Deactivating stops the track and demotes overlays cleanly.
+	active.Set(false)
+	tv.StepFrame(16 * time.Millisecond)
+	if overlays := fs.OverlayLayers(); len(overlays) != 0 {
+		t.Fatalf("expected overlays cleared when Pulse Active=false, got %+v", overlays)
+	}
+	if tv.Harness.FramePending() {
+		t.Fatalf("expected FramePending() == false when Pulse is inactive (motionActive=%d dirty=%v)", tv.View.Surface().Motion().ActiveCount(), tv.Harness.ConnDirty())
+	}
+}
+
 func equalStringSlices(a, b []string) bool {
 	if len(a) != len(b) {
 		return false

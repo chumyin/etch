@@ -416,9 +416,18 @@ func (v *View) removeFromHoverChains(id NodeID, fireExit bool) {
 	}
 	filterOutNodeID(&v.hoverChain, id)
 	filterOutNodeID(&v.layoutHoverChain, id)
+	v.hoverChainDirty = true
 }
 
 func (v *View) updatePointerHover(hitID NodeID, ev input.SurfaceEvent) (consumed bool) {
+	if hitID == 0 && len(v.hoverChain) == 0 {
+		v.hoverChainDirty = false
+		return false
+	}
+	if !v.hoverChainDirty && len(v.hoverChain) > 0 && v.hoverChain[0] == hitID {
+		return false
+	}
+	v.hoverChainDirty = false
 	nextBase := len(v.nextHoverBuf)
 	for cur := hitID; cur != 0 && int(cur) < len(v.nodes) && v.nodes[cur].isAlive(); cur = v.nodes[cur].parent {
 		v.nextHoverBuf = append(v.nextHoverBuf, cur)

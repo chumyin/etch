@@ -669,6 +669,7 @@ func (v *View) reconcileChild(parent NodeID, key NodeKey, kind nodeKind) (NodeID
 	} else {
 		id = v.allocNode(c.curScope, key, kind)
 		v.nodes[id].parent = parent
+		v.hoverChainDirty = true
 		if explicit {
 			v.nodes[id].flags |= nodeFlagExplicitKey
 			v.ensureNodeKeyIndexed(id)

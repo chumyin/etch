@@ -277,6 +277,7 @@ func (v *View) freeSubtreeRec(id NodeID) {
 	*n = hotNode{}
 	v.freeNodes = append(v.freeNodes, id)
 	v.liveNodes--
+	v.hoverChainDirty = true
 }
 
 func (v *View) freeScope(scID ScopeID) {

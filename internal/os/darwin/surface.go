@@ -169,6 +169,8 @@ type surface struct {
 	residency    driver.ResidencyTier
 	compState    driver.CompositorState
 	compAccepted bool
+	overlayRoot  id
+	overlays     map[uint64]*darwinOverlay
 	// placed are where the content shows the window's embedded views under
 	// it (embed.go).
 	placed       []driver.ViewPlacement
@@ -249,6 +251,7 @@ func (s *surface) destroy() {
 	}
 	s.compState.Reset()
 	s.compAccepted = false
+	s.destroyOverlays()
 	s.destroyAccess()
 	send(s.view, "removeTrackingArea:", uintptr(s.tracking))
 	release(s.tracking)
@@ -605,13 +608,17 @@ func (s *surface) mouse(kind driver.SurfaceEventKind, ev id, button int) {
 	} else if kind == driver.PointerUp {
 		s.buttons &^= 1 << uint(min(max(button, 0), 7))
 	}
+	var clicks int
+	if kind == driver.PointerDown || kind == driver.PointerUp {
+		clicks = sendInt(ev, "clickCount")
+	}
 	s.send(driver.SurfaceEvent{
 		Kind:     kind,
 		X:        x,
 		Y:        y,
 		Button:   button,
 		Buttons:  s.buttons,
-		Clicks:   sendInt(ev, "clickCount"),
+		Clicks:   clicks,
 		Mods:     eventMods(ev),
 		Pointer:  pointer,
 		Pressure: pressure,

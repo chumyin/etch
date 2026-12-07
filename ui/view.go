@@ -124,6 +124,7 @@ type View struct {
 	eventScratch          []InputEvent
 	eventDepth            int
 	hoverChain            []NodeID
+	hoverChainDirty       bool
 	nextHoverBuf          []NodeID
 	prevHoverScratch      []NodeID
 	pressedChain          []NodeID
@@ -967,6 +968,7 @@ func (v *View) onSurfaceDetach(_ *engine.Surface) {
 		}
 	}
 	v.hoverChain = v.hoverChain[:0]
+	v.hoverChainDirty = false
 	v.pressedChain = v.pressedChain[:0]
 	v.activeStateLookNodes = v.activeStateLookNodes[:0]
 	v.transitionNodes = v.transitionNodes[:0]
@@ -1509,6 +1511,106 @@ func (c *Ctx) acquireTransition(initial, target float32, spec motion.TransitionS
 		cur = val
 	}
 	return appendMotionSlot(ss, nk, motion.TrackTransition, trk, target, cur)
+}
+
+func (c *Ctx) acquireTween(active bool, from, to float32, spec motion.TweenSpec, resetKey uint64) *motionSlot {
+	ss := &c.v.scopes[c.curScope]
+	nk, idx := resolveMotionSlot(c, ss, c.consumeSlotKey(2), motion.TrackTween, false, 3)
+	mot := c.v.surf.Motion()
+	l1 := c.v.surf.LockL1()
+	defer c.v.surf.UnlockL1(l1)
+	rm := c.v.surf.Env().Preferences.ReduceMotion
+	runActive := active && !rm && !spec.Instant && (spec.Duration > 0 || spec.Delay > 0 || spec.Repeat < 0)
+	restVal := from
+	if spec.Repeat >= 0 && !spec.Reverse && spec.CurveKind != motion.CurveCosine {
+		restVal = to
+	}
+	if idx >= 0 {
+		ms := &ss.motions[idx]
+		ms.used = true
+		if val, ok := mot.Value(ms.track); ok {
+			ms.curVal = val
+		}
+		if !runActive {
+			if ms.tweenActive || !almostEqual32(ms.curVal, restVal) || mot.IsActive(ms.track) {
+				mot.StopTween(ms.track, restVal)
+			}
+			ms.tweenActive = false
+			ms.tweenFrom = from
+			ms.target = to
+			ms.tweenDuration = spec.Duration
+			ms.tweenDelay = spec.Delay
+			ms.tweenRepeat = int32(spec.Repeat)
+			ms.tweenMaxFPS = spec.MaxFPS
+			ms.tweenReverse = spec.Reverse
+			ms.tweenCurve = spec.CurveKind
+			ms.tweenCadence = spec.Cadence
+			ms.tweenBezier = spec.Bezier
+			ms.tweenResetKey = resetKey
+			ms.curVal = restVal
+			return ms
+		}
+		needRestart := !ms.tweenActive ||
+			ms.tweenResetKey != resetKey ||
+			!almostEqual32(ms.tweenFrom, from) ||
+			!almostEqual32(ms.target, to) ||
+			ms.tweenDuration != spec.Duration ||
+			ms.tweenDelay != spec.Delay ||
+			ms.tweenRepeat != int32(spec.Repeat) ||
+			ms.tweenMaxFPS != spec.MaxFPS ||
+			ms.tweenReverse != spec.Reverse ||
+			ms.tweenCurve != spec.CurveKind ||
+			ms.tweenCadence != spec.Cadence ||
+			ms.tweenBezier != spec.Bezier
+		if needRestart {
+			mot.RestartTween(ms.track, spec, from, to, nil)
+			ms.tweenActive = true
+			ms.tweenFrom = from
+			ms.target = to
+			ms.tweenDuration = spec.Duration
+			ms.tweenDelay = spec.Delay
+			ms.tweenRepeat = int32(spec.Repeat)
+			ms.tweenMaxFPS = spec.MaxFPS
+			ms.tweenReverse = spec.Reverse
+			ms.tweenCurve = spec.CurveKind
+			ms.tweenCadence = spec.Cadence
+			ms.tweenBezier = spec.Bezier
+			ms.tweenResetKey = resetKey
+			if val, ok := mot.Value(ms.track); ok {
+				ms.curVal = val
+			} else {
+				ms.curVal = from
+			}
+		}
+		return ms
+	}
+	var trk motion.TrackID
+	var cur float32
+	if !runActive {
+		stopSpec := spec
+		stopSpec.Instant = true
+		trk = mot.AddTween(stopSpec, restVal, restVal, nil)
+		cur = restVal
+	} else {
+		trk = mot.AddTween(spec, from, to, nil)
+		cur = from
+		if val, ok := mot.Value(trk); ok {
+			cur = val
+		}
+	}
+	ms := appendMotionSlot(ss, nk, motion.TrackTween, trk, to, cur)
+	ms.tweenActive = runActive
+	ms.tweenFrom = from
+	ms.tweenDuration = spec.Duration
+	ms.tweenDelay = spec.Delay
+	ms.tweenRepeat = int32(spec.Repeat)
+	ms.tweenMaxFPS = spec.MaxFPS
+	ms.tweenReverse = spec.Reverse
+	ms.tweenCurve = spec.CurveKind
+	ms.tweenCadence = spec.Cadence
+	ms.tweenBezier = spec.Bezier
+	ms.tweenResetKey = resetKey
+	return ms
 }
 
 // AuditParity builds a fresh offscreen View from scratch with the same root, viewport,
