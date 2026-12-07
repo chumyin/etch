@@ -156,30 +156,11 @@ func TestRichTextSpansAndTruncateEnd(t *testing.T) {
 	}
 }
 
-func TestResponsiveAndResponsiveClass(t *testing.T) {
+func TestResponsive(t *testing.T) {
 	t.Parallel()
-	if got := ClassifyWidth(0); got != SizeCompact {
-		t.Fatalf("ClassifyWidth(0) = %v, want SizeCompact", got)
-	}
-	if got := ClassifyWidth(519.9); got != SizeCompact {
-		t.Fatalf("ClassifyWidth(519.9) = %v, want SizeCompact", got)
-	}
-	if got := ClassifyWidth(520); got != SizeMedium {
-		t.Fatalf("ClassifyWidth(520) = %v, want SizeMedium", got)
-	}
-	if got := ClassifyWidth(879.9); got != SizeMedium {
-		t.Fatalf("ClassifyWidth(879.9) = %v, want SizeMedium", got)
-	}
-	if got := ClassifyWidth(880); got != SizeExpanded {
-		t.Fatalf("ClassifyWidth(880) = %v, want SizeExpanded", got)
-	}
-
 	parentBuilds := 0
 	respBuilds := 0
-	classBuilds := 0
 	var lastRespW float32
-	var lastCls SizeClass
-	var lastClsW float32
 
 	tv, err := NewTestView(func(c *Ctx) {
 		parentBuilds++
@@ -195,13 +176,6 @@ func TestResponsiveAndResponsiveClass(t *testing.T) {
 				}
 				Box(c).Fill().Bg(col)
 			}).H(Px(50))
-
-			ResponsiveClass(c, func(c *Ctx, cls SizeClass, w, h float32) {
-				classBuilds++
-				lastCls = cls
-				lastClsW = w
-				Box(c).Fill().Bg(Hex(0x1E293B))
-			}).H(Px(50))
 		})
 	}, TestViewOptions{Width: 340, Height: 120, Scale: 1, Backend: "software"})
 	if err != nil {
@@ -216,14 +190,10 @@ func TestResponsiveAndResponsiveClass(t *testing.T) {
 	if lastRespW != 340 {
 		t.Fatalf("lastRespW at 340 = %v, want 340", lastRespW)
 	}
-	if lastCls != SizeCompact || lastClsW != 340 {
-		t.Fatalf("ResponsiveClass at 340 = (%v, %v), want (SizeCompact, 340)", lastCls, lastClsW)
-	}
 
 	// Sub-breakpoint resize: 340 -> 400.
-	// Responsive rebuilds; ResponsiveClass MUST NOT rebuild; parent MUST NOT rebuild.
+	// Responsive rebuilds; parent MUST NOT rebuild.
 	respBefore := respBuilds
-	classBefore := classBuilds
 	tv.Resize(400, 120, 1)
 	tv.StepFrame(16 * time.Millisecond)
 
@@ -233,13 +203,9 @@ func TestResponsiveAndResponsiveClass(t *testing.T) {
 	if respBuilds != respBefore+1 || lastRespW != 400 {
 		t.Fatalf("Responsive after 340->400: builds=%d->%d w=%v", respBefore, respBuilds, lastRespW)
 	}
-	if classBuilds != classBefore {
-		t.Fatalf("ResponsiveClass rebuilt on sub-breakpoint 340->400: %d -> %d", classBefore, classBuilds)
-	}
 
-	// Cross 520 breakpoint: 400 -> 640 (SizeMedium).
+	// Cross 520 breakpoint: 400 -> 640.
 	respBefore = respBuilds
-	classBefore = classBuilds
 	tv.Resize(640, 120, 1)
 	tv.StepFrame(16 * time.Millisecond)
 
@@ -249,32 +215,17 @@ func TestResponsiveAndResponsiveClass(t *testing.T) {
 	if respBuilds != respBefore+1 || lastRespW != 640 {
 		t.Fatalf("Responsive after 400->640: builds=%d->%d w=%v", respBefore, respBuilds, lastRespW)
 	}
-	if classBuilds != classBefore+1 || lastCls != SizeMedium || lastClsW != 640 {
-		t.Fatalf("ResponsiveClass after 400->640: builds=%d->%d cls=%v w=%v", classBefore, classBuilds, lastCls, lastClsW)
-	}
 
-	// Sub-breakpoint resize within SizeMedium: 640 -> 700.
-	classBefore = classBuilds
-	tv.Resize(700, 120, 1)
-	tv.StepFrame(16 * time.Millisecond)
-	if classBuilds != classBefore {
-		t.Fatalf("ResponsiveClass rebuilt on sub-breakpoint 640->700: %d -> %d", classBefore, classBuilds)
-	}
-
-	// Cross 880 breakpoint: 700 -> 1000 (SizeExpanded).
+	// Cross 880 breakpoint: 640 -> 1000.
 	respBefore = respBuilds
-	classBefore = classBuilds
 	tv.Resize(1000, 120, 1)
 	tv.StepFrame(16 * time.Millisecond)
 
 	if parentBuilds != 1 {
-		t.Fatalf("parentBuilds after 700->1000 = %d, want 1", parentBuilds)
+		t.Fatalf("parentBuilds after 640->1000 = %d, want 1", parentBuilds)
 	}
 	if respBuilds != respBefore+1 || lastRespW != 1000 {
-		t.Fatalf("Responsive after 700->1000: builds=%d->%d w=%v", respBefore, respBuilds, lastRespW)
-	}
-	if classBuilds != classBefore+1 || lastCls != SizeExpanded || lastClsW != 1000 {
-		t.Fatalf("ResponsiveClass after 700->1000: builds=%d->%d cls=%v w=%v", classBefore, classBuilds, lastCls, lastClsW)
+		t.Fatalf("Responsive after 640->1000: builds=%d->%d w=%v", respBefore, respBuilds, lastRespW)
 	}
 
 	// Sub-threshold 0.25 DIP change must NOT trigger Responsive rebuild.

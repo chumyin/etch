@@ -27,7 +27,7 @@ func TestOverlayFloatInsetAndAnchorFlipClamp(t *testing.T) {
 			Box(c).Ref(botTarget).Pos(40, 165).Size(Px(60), Px(20)).Float()
 
 			// Anchor declared BEFORE or AFTER target; bottom-preferring tooltip flips above botTarget.
-			AnchorBox(c).Size(Px(80), Px(40)).AnchorTo(botTarget, AnchorOpts{
+			Box(c).Float().Size(Px(80), Px(40)).AnchorTo(botTarget, AnchorOpts{
 				Side:   AnchorBottom,
 				Align:  AnchorCenter,
 				Offset: 5,
@@ -36,7 +36,7 @@ func TestOverlayFloatInsetAndAnchorFlipClamp(t *testing.T) {
 
 			// Top-right target (X=260..290, Y=10..30): AnchorRight flips to AnchorLeft, clamped cleanly.
 			Box(c).Ref(topTarget).Pos(260, 10).Size(Px(30), Px(20)).Float()
-			AnchorBox(c).Size(Px(50), Px(24)).AnchorTo(topTarget, AnchorOpts{
+			Box(c).Float().Size(Px(50), Px(24)).AnchorTo(topTarget, AnchorOpts{
 				Side:   AnchorRight,
 				Align:  AnchorStart,
 				Offset: 4,
@@ -49,7 +49,7 @@ func TestOverlayFloatInsetAndAnchorFlipClamp(t *testing.T) {
 				y = 100
 			}
 			Box(c).Ref(movTarget).Pos(100, y).Size(Px(40), Px(20)).Float()
-			AnchorBox(c).Size(Px(40), Px(20)).AnchorTo(movTarget, AnchorOpts{
+			Box(c).Float().Size(Px(40), Px(20)).AnchorTo(movTarget, AnchorOpts{
 				Side:   AnchorBottom,
 				Offset: 4,
 			})

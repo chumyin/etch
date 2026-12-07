@@ -754,7 +754,7 @@ func Select[T comparable](
 				},
 			}).
 				Ref(listRef).
-				Opacity(st.Progress).
+				BindOpacity(st.Progress).
 				Access(ui.Access{
 					Role:   input.RoleList,
 					Label:  o.Label,

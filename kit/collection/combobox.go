@@ -558,7 +558,7 @@ func Combobox[T comparable](
 				renderOptionsList(optCol, ui.PresenceState{
 					Phase:    ui.PresencePresent,
 					Shown:    true,
-					Progress: ui.F(1),
+					Progress: ui.Float{}.Add(c, 1),
 				})
 				return
 			}
@@ -580,7 +580,7 @@ func Combobox[T comparable](
 					},
 				}).
 					Ref(listRef).
-					Opacity(st.Progress).
+					BindOpacity(st.Progress).
 					Access(ui.Access{
 						Role:   input.RoleList,
 						Label:  o.Label,

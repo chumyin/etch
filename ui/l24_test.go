@@ -269,8 +269,8 @@ func TestTransitionMasterClockLockstep50Cards(t *testing.T) {
 			for i := range 50 {
 				Key(c, i, func() {
 					h := Box(c).Size(Px(40), Px(4)).
-						TranslateX(Lerp(c, 0, float32(10+i*2), master)).
-						Opacity(Lerp(c, 0.2, 1.0, master)).
+						BindTranslateX(Lerp(c, 0, float32(10+i*2), master)).
+						BindOpacity(Lerp(c, 0.2, 1.0, master)).
 						Bg(Hex(0x3B82F6))
 					if i == 0 {
 						cardRef0 = UseRef(c)
@@ -363,7 +363,7 @@ func TestPresenceLifecycleMidExitReenterInputFocusAndReducedMotion(t *testing.T)
 				Box(c).Ref(drawerRef).
 					Pos(20, 40).
 					Size(Px(160), Px(80)).
-					Opacity(st.Progress).
+					BindOpacity(st.Progress).
 					FocusTrap().
 					Focusable().
 					OnClick(func(*InputEvent) { modalClicks++ }).
@@ -474,58 +474,6 @@ func TestPresenceLifecycleMidExitReenterInputFocusAndReducedMotion(t *testing.T)
 	if rmUnmounts != 1 {
 		t.Fatalf("ReducedMotion exit did not unmount cleanly: rmUnmounts=%d", rmUnmounts)
 	}
-
-	// 7. PresenceCustom: WaitFor waits for slower spring before unmounting, and Done triggers manual exit.
-	showCustom := NewState(true)
-	customUnmounts := 0
-	var doneTrigger func()
-	tvCustom, err := NewTestView(func(c *Ctx) {
-		PresenceCustom(c, showCustom.Get(c), func(c *Ctx, st PresenceState) {
-			doneTrigger = st.Done
-			targ := float32(1)
-			if st.Exiting {
-				targ = 0
-			}
-			fast := SpringFrom(c, 1, targ, motion.SpringSnappy)
-			slow := SpringFrom(c, 1, targ, motion.SpringGentle)
-			st.WaitFor(fast)
-			st.WaitFor(slow)
-			Box(c).Size(Px(40), Px(40)).Opacity(slow).Anchor(func(a *NodeAnchor) {
-				if a.Visible && a.OnUnmount == nil {
-					a.OnUnmount = func() { customUnmounts++ }
-				}
-			})
-		})
-	}, TestViewOptions{Width: 80, Height: 80, Scale: 1, Backend: "software"})
-	if err != nil {
-		t.Fatalf("NewTestView(Custom): %v", err)
-	}
-	defer tvCustom.Close()
-	tvCustom.StepFrame(0)
-	tvCustom.Settle(40)
-	showCustom.Set(false)
-	tvCustom.StepFrame(16 * time.Millisecond)
-	if customUnmounts != 0 {
-		t.Fatal("PresenceCustom unmounted immediately before springs settled")
-	}
-	tvCustom.Settle(120)
-	if customUnmounts != 1 {
-		t.Fatalf("PresenceCustom failed to unmount after springs settled, customUnmounts=%d", customUnmounts)
-	}
-
-	showCustom.Set(true)
-	tvCustom.StepFrame(16 * time.Millisecond)
-	tvCustom.Settle(40)
-	showCustom.Set(false)
-	tvCustom.StepFrame(16 * time.Millisecond)
-	if doneTrigger == nil {
-		t.Fatal("missing Done trigger")
-	}
-	doneTrigger()
-	tvCustom.StepFrame(16 * time.Millisecond)
-	if customUnmounts != 2 {
-		t.Fatalf("PresenceCustom Done() did not trigger unmount, customUnmounts=%d", customUnmounts)
-	}
 }
 
 func TestL24ChurnZeroLeaks10K(t *testing.T) {
@@ -555,7 +503,7 @@ func TestL24ChurnZeroLeaks10K(t *testing.T) {
 								})
 						default:
 							Presence(c, true, motion.TransitionSpec{Instant: true}, func(c *Ctx, st PresenceState) {
-								Box(c).Size(Px(16), Px(4)).Opacity(st.Progress).Bg(Hex(0x10B981))
+								Box(c).Size(Px(16), Px(4)).BindOpacity(st.Progress).Bg(Hex(0x10B981))
 							})
 						}
 					})

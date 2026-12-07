@@ -145,7 +145,6 @@ func BuildShowcase(c *ui.Ctx, st *ShowcaseState) {
 }
 
 func renderOverviewPage(c *ui.Ctx, ph ui.Handle, st *ShowcaseState, tok ds.Tokens) {
-	ns := ui.UseNamespace(c)
 	dragX := ui.UseSpringState(c, 0, motion.SpringSnappy)
 	ph.Size(ui.Fill, ui.Fill).Gap(10)
 	ui.Scope(c, func(c *ui.Ctx) {
@@ -156,7 +155,7 @@ func renderOverviewPage(c *ui.Ctx, ph ui.Handle, st *ShowcaseState, tok ds.Token
 			Bg(tok.Card).
 			Border(ui.Border{Width: 1, Color: tok.Border}).
 			Radius(tok.Radius).
-			TranslateX(dragX.Float(c)).
+			BindTranslateX(dragX.Float(c)).
 			OnPan(ui.PanOpts{
 				Slop: 4,
 				OnPan: func(ev *ui.PanEvent) {
@@ -209,8 +208,9 @@ func renderOverviewPage(c *ui.Ctx, ph ui.Handle, st *ShowcaseState, tok ds.Token
 			Size(ui.Px(180), ui.Px(40)).
 			Radius(tok.Radius).
 			Bg(tok.AccentDim).
-			PresenceEffect(pst, ui.PresenceScaleFade(0.9)).
-			SharedIn(ns, "hero").
+			BindOpacity(pst.Progress).
+			BindScale(ui.Lerp(c, 0.9, 1, pst.Progress)).
+			Shared("hero").
 			Align(ui.AlignCenter, ui.AlignCenter).
 			Body(func() {
 				ui.Text(c, "Shared Namespace Hero", text.Style{Size: 12}).Fg(tok.Text)

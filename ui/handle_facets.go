@@ -193,19 +193,8 @@ func (h Handle) Cursor(cur input.Cursor) Handle {
 }
 
 // OnClick registers a click handler (and marks the node opaque to pointer hits).
+// Multiple calls on the same Handle chain in registration order.
 func (h Handle) OnClick(fn func(*InputEvent)) Handle {
-	if h.id != 0 {
-		h.c.v.setNodeOnClick(h.id, fn)
-		if h.c.hasEnvDisabled() && h.c.effectiveEnvDisabled(true) {
-			h.c.v.setNodeDisabled(h.id, true)
-		}
-	}
-	return h
-}
-
-// AddOnClick appends a click handler after any existing OnClick handler on this node
-// without clobbering widget-level behavior.
-func (h Handle) AddOnClick(fn func(*InputEvent)) Handle {
 	if h.id != 0 && fn != nil {
 		h.c.v.addNodeOnClick(h.id, fn)
 		if h.c.hasEnvDisabled() && h.c.effectiveEnvDisabled(true) {
@@ -215,9 +204,9 @@ func (h Handle) AddOnClick(fn func(*InputEvent)) Handle {
 	return h
 }
 
-// AddOnPointerDown appends a pointer-down handler after any existing Input.OnPointerDown
-// or AddOnPointerDown handlers on this node without clobbering them.
-func (h Handle) AddOnPointerDown(fn func(*InputEvent)) Handle {
+// OnPointerDown registers a pointer-down handler on this node.
+// Multiple calls on the same Handle chain in registration order unless propagation is stopped.
+func (h Handle) OnPointerDown(fn func(*InputEvent)) Handle {
 	if h.id != 0 && fn != nil {
 		h.c.v.addNodeOnPointerDown(h.id, fn)
 		if h.c.hasEnvDisabled() && h.c.effectiveEnvDisabled(true) {
@@ -228,16 +217,8 @@ func (h Handle) AddOnPointerDown(fn func(*InputEvent)) Handle {
 }
 
 // OnHover registers a pointer enter/leave callback (distinct from OnLayoutHover scroll shifts).
+// Multiple calls on the same Handle chain in registration order.
 func (h Handle) OnHover(fn func(entered bool)) Handle {
-	if h.id != 0 {
-		h.c.v.setNodeOnHover(h.id, fn)
-	}
-	return h
-}
-
-// AddOnHover appends a pointer enter/leave callback after any existing OnHover
-// handler on this node without overwriting prior hover listeners.
-func (h Handle) AddOnHover(fn func(entered bool)) Handle {
 	if h.id != 0 && fn != nil {
 		h.c.v.addNodeOnHover(h.id, fn)
 	}
@@ -245,16 +226,8 @@ func (h Handle) AddOnHover(fn func(entered bool)) Handle {
 }
 
 // OnKeyDown registers a key-press handler on this node (fires before TextInput when focused).
+// Multiple calls on the same Handle chain in registration order.
 func (h Handle) OnKeyDown(fn func(*InputEvent)) Handle {
-	if h.id != 0 {
-		h.c.v.setNodeOnKeyDown(h.id, fn)
-	}
-	return h
-}
-
-// AddOnKeyDown appends a key-press handler after any existing OnKeyDown handler on this node
-// without clobbering widget-level keyboard navigation.
-func (h Handle) AddOnKeyDown(fn func(*InputEvent)) Handle {
 	if h.id != 0 && fn != nil {
 		h.c.v.addNodeOnKeyDown(h.id, fn)
 	}
@@ -484,8 +457,13 @@ func (h Handle) Fg(col Color) Handle {
 	return h
 }
 
-// Opacity sets layer opacity from a constant or reactive Float (e.g. ui.F(0.5), Spring, StateFloat).
-func (h Handle) Opacity(alpha Float) Handle {
+// Opacity sets constant layer opacity (0..1).
+func (h Handle) Opacity(alpha float32) Handle {
+	return h.BindOpacity(Float{val: alpha})
+}
+
+// BindOpacity sets layer opacity from a reactive Float (e.g. Spring, Transition, StateFloat).
+func (h Handle) BindOpacity(alpha Float) Handle {
 	if h.id == 0 {
 		return h
 	}
@@ -496,7 +474,7 @@ func (h Handle) Opacity(alpha Float) Handle {
 		if n.coldLayer != 0 {
 			cl := &v.coldLayers[n.coldLayer]
 			cl.opacity = 1
-			cl.op = Const(1)
+			cl.op = Float{val: 1}
 		}
 		return h
 	}
@@ -769,7 +747,11 @@ func (h Handle) Isolate(blend BlendMode) Handle {
 	return h
 }
 
-func (h Handle) Translate(x, y Float) Handle {
+func (h Handle) Translate(x, y float32) Handle {
+	return h.BindTranslate(Float{val: x}, Float{val: y})
+}
+
+func (h Handle) BindTranslate(x, y Float) Handle {
 	if h.id != 0 {
 		v := h.c.v
 		cl := v.allocColdLayer(&v.nodes[h.id])
@@ -778,7 +760,11 @@ func (h Handle) Translate(x, y Float) Handle {
 	return h
 }
 
-func (h Handle) TranslateX(x Float) Handle {
+func (h Handle) TranslateX(x float32) Handle {
+	return h.BindTranslateX(Float{val: x})
+}
+
+func (h Handle) BindTranslateX(x Float) Handle {
 	if h.id != 0 {
 		v := h.c.v
 		v.allocColdLayer(&v.nodes[h.id]).tx = x
@@ -786,7 +772,11 @@ func (h Handle) TranslateX(x Float) Handle {
 	return h
 }
 
-func (h Handle) TranslateY(y Float) Handle {
+func (h Handle) TranslateY(y float32) Handle {
+	return h.BindTranslateY(Float{val: y})
+}
+
+func (h Handle) BindTranslateY(y Float) Handle {
 	if h.id != 0 {
 		v := h.c.v
 		v.allocColdLayer(&v.nodes[h.id]).ty = y
@@ -794,11 +784,19 @@ func (h Handle) TranslateY(y Float) Handle {
 	return h
 }
 
-func (h Handle) Scale(s Float) Handle {
+func (h Handle) Scale(s float32) Handle {
 	return h.ScaleXY(s, s)
 }
 
-func (h Handle) ScaleXY(sx, sy Float) Handle {
+func (h Handle) BindScale(s Float) Handle {
+	return h.BindScaleXY(s, s)
+}
+
+func (h Handle) ScaleXY(sx, sy float32) Handle {
+	return h.BindScaleXY(Float{val: sx}, Float{val: sy})
+}
+
+func (h Handle) BindScaleXY(sx, sy Float) Handle {
 	if h.id != 0 {
 		v := h.c.v
 		cl := v.allocColdLayer(&v.nodes[h.id])
@@ -807,7 +805,11 @@ func (h Handle) ScaleXY(sx, sy Float) Handle {
 	return h
 }
 
-func (h Handle) Rotate(rad Float) Handle {
+func (h Handle) Rotate(rad float32) Handle {
+	return h.BindRotate(Float{val: rad})
+}
+
+func (h Handle) BindRotate(rad Float) Handle {
 	if h.id != 0 {
 		v := h.c.v
 		v.allocColdLayer(&v.nodes[h.id]).rot = rad
@@ -883,19 +885,6 @@ func (h Handle) Access(a Access) Handle {
 func (h Handle) AccessVirtual(p AccessProvider) Handle {
 	if h.id != 0 {
 		h.c.v.setNodeAccessProvider(h.id, p)
-	}
-	return h
-}
-
-// AccessLabel attaches an accessibility Role and Label without building an Access struct.
-func (h Handle) AccessLabel(role input.AccessRole, label string) Handle {
-	if h.id != 0 {
-		a := Access{Role: role, Label: label}
-		if h.c.hasEnvDisabled() && h.c.effectiveEnvDisabled(true) {
-			a.States |= input.AccessDisabled
-			h.c.v.setNodeDisabled(h.id, true)
-		}
-		h.c.v.setNodeAccess(h.id, a)
 	}
 	return h
 }

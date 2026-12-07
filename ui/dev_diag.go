@@ -583,7 +583,7 @@ func (v *View) captureNodeOrig(id NodeID) devNodeOrig {
 		bgRGBA:        n.bgRGBA,
 		radius:        n.radius,
 		opacity:       1,
-		op:            Const(1),
+		op:            Float{val: 1},
 		hiddenFlags:   n.flags & (nodeFlagHidden | nodeFlagCollapsed),
 		hadColdLayout: n.coldLayout != 0,
 		hadColdLayer:  n.coldLayer != 0,
@@ -653,7 +653,7 @@ func (v *View) applySingleNodeOverride(id NodeID, ov *devNodeOverride) {
 		a := clamp01(*p.Opacity)
 		clay := v.allocColdLayer(n)
 		clay.opacity = a
-		clay.op = Const(a)
+		clay.op = Float{val: a}
 	}
 	if p.Hidden != nil {
 		if *p.Hidden {
@@ -925,7 +925,7 @@ func formatSingleNodeOverrideSnippet(p ctl.NodeOverridePatch) string {
 		fmt.Fprintf(&b, ".Bg(%s)", formatGoHexColor(*p.Bg))
 	}
 	if p.Opacity != nil {
-		fmt.Fprintf(&b, ".Opacity(ui.F(%s))", fmtFloat32(*p.Opacity))
+		fmt.Fprintf(&b, ".Opacity(%s)", fmtFloat32(*p.Opacity))
 	}
 	if p.Hidden != nil && *p.Hidden {
 		b.WriteString(".Hidden()")

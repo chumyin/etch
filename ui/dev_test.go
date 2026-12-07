@@ -77,7 +77,7 @@ func TestUIDevInspectorPickAndCtl(t *testing.T) {
 		Col(c).Gap(8).Body(func() {
 			Box(c).Size(Px(120), Px(40)).
 				Bg(StateColor(c, accent)).
-				Opacity(StateFloat(c, opacity)).
+				BindOpacity(StateFloat(c, opacity)).
 				Access(Access{TestID: "hero-card", Label: "Hero Card"}).
 				Body(func() {
 					Text(c, "Etch", text.Style{Size: 14})

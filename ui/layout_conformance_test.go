@@ -49,7 +49,7 @@ func TestL22LayoutConformanceAndCrossBackendDPIParity(t *testing.T) {
 											ui.Box(c).W(ui.Flex(1)).H(ui.Px(16)).MaxW(ui.Px(60)).Bg(ui.Hex(0x2266aa))
 										})
 									}
-									ui.Box(c).Size(ui.Px(20), ui.Px(16)).Bg(ui.Hex(0xcc4444)).Opacity(ui.F(0))
+									ui.Box(c).Size(ui.Px(20), ui.Px(16)).Bg(ui.Hex(0xcc4444)).Opacity(0)
 									ui.Box(c).Size(ui.Px(20), ui.Px(16)).Bg(ui.Hex(0x44cc44)).Collapsed()
 									ui.Box(c).Ref(tgt).W(ui.Flex(1)).H(ui.Px(16)).Bg(ui.Hex(0xaa6622))
 								})
@@ -83,7 +83,7 @@ func TestL22LayoutConformanceAndCrossBackendDPIParity(t *testing.T) {
 
 					// 4. Out-of-flow pinned float badge + AnchorTo popover.
 					ui.Box(c).Float().InsetRight(6).InsetBottom(6).Size(ui.Px(14), ui.Px(14)).Bg(ui.Hex(0xee55aa))
-					ui.AnchorBox(c).Size(ui.Px(60), ui.Px(22)).Bg(ui.Hex(0x2a3344)).
+					ui.Box(c).Float().Size(ui.Px(60), ui.Px(22)).Bg(ui.Hex(0x2a3344)).
 						AnchorTo(tgt, ui.AnchorOpts{Side: ui.AnchorBottom, Align: ui.AnchorEnd, Offset: 4, Margin: 4})
 				})
 			}, uitest.TestViewOptions{Width: 320, Height: 240, Scale: 1.5, Backend: bk})
@@ -167,7 +167,7 @@ func TestEmptyScopeSkipsGapAndAddOnHoverChains(t *testing.T) {
 		ui.Row(c).Size(ui.Px(300), ui.Px(80)).Gap(12).Body(func() {
 			ui.Box(c).Size(ui.Px(40), ui.Px(20)).
 				OnHover(func(e bool) { hoverA = append(hoverA, e) }).
-				AddOnHover(func(e bool) { hoverB = append(hoverB, e) })
+				OnHover(func(e bool) { hoverB = append(hoverB, e) })
 			ui.ScopeWhen(c, true, func(*ui.Ctx) {})
 			ui.After(c, false, time.Second, func() {})
 			ui.Presence(c, false, ui.TransitionSpec{Instant: true}, func(*ui.Ctx, ui.PresenceState) {})

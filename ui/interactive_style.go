@@ -148,11 +148,11 @@ func GroupFocus(c *Ctx) Float { return groupChannel(c, binding.ChannelFocus) }
 
 func groupChannel(c *Ctx, ch binding.LookChannel) Float {
 	if c == nil || c.v == nil || c.v.surf == nil {
-		return Const(0)
+		return Float{}
 	}
 	tbl := c.v.surf.Bindings()
 	if tbl == nil {
-		return Const(0)
+		return Float{}
 	}
 	v := c.v
 	for cur := c.curParent; cur != 0 && int(cur) < len(v.nodes) && v.nodes[cur].isAlive(); cur = v.nodes[cur].parent {
@@ -179,7 +179,7 @@ func groupChannel(c *Ctx, ch binding.LookChannel) Float {
 		})
 		return Float{val: w, handle: id}
 	}
-	return Const(0)
+	return Float{}
 }
 
 func (v *View) setNodeStateStyle(id NodeID, ch binding.LookChannel, s Style) {
@@ -205,7 +205,7 @@ func (v *View) setNodeStateStyle(id NodeID, ch binding.LookChannel, s Style) {
 	}
 	if s.mask&styleOpacity != 0 {
 		csp.masks[ch] |= stateMaskOpacity
-		csp.opacity[ch] = clamp01(s.opacity.val)
+		csp.opacity[ch] = clamp01(s.opacity)
 		v.allocColdLayer(n)
 	}
 	if s.mask&styleBorder != 0 {

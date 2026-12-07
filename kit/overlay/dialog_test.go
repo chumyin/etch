@@ -28,8 +28,8 @@ func TestDialogModalFocusTrapRestoreAndDismissReasons(t *testing.T) {
 				open.Set(true)
 			}).Key()
 			overlay.Dialog(c, open, func(c *ui.Ctx, d overlay.DialogParts) {
-				d.Backdrop.Opacity(d.Presence.Progress)
-				d.Panel.Size(ui.Px(180), ui.Px(100)).Opacity(d.Presence.Progress).Body(func() {
+				d.Backdrop.BindOpacity(d.Presence.Progress)
+				d.Panel.Size(ui.Px(180), ui.Px(100)).BindOpacity(d.Presence.Progress).Body(func() {
 					btn1Key = ui.Box(c).Size(ui.Px(60), ui.Px(24)).Focusable().Key()
 					btn2Key = ui.Box(c).Size(ui.Px(60), ui.Px(24)).Focusable().OnClick(func(*ui.InputEvent) {
 						d.Close()

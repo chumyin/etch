@@ -21,16 +21,16 @@ func TestScrollChoreographyExprDAGAndCleanup(t *testing.T) {
 		ui.ZStack(c).Size(ui.Fill, ui.Fill).Bg(ui.Hex(0x0A0F1C)).Body(func() {
 			// Reference ProgressY even before the Scroll container is declared below.
 			prog := scrollSt.ProgressY(c)
-			smooth := ui.Smoothstep(c, 0, 1, prog)
+			smooth := prog.Clamp(c, 0, 1)
 			accent := ui.Mix(c, ui.Hex(0x38BDF8), ui.Hex(0xF43F5E), prog)
 
 			if showHeader.Get(c) {
 				ui.Key(c, "hdr", func() {
 					ui.Col(c).Size(ui.Px(600), ui.Px(64)).Pos(40, 12).
 						TransformOrigin(0, 0).
-						ScaleXY(smooth.Remap(c, 0, 1, 0.5, 1.0), ui.F(1)).
-						Translate(prog.Mul(c, 40).Add(c, 4), ui.F(0)).
-						Opacity(prog.Remap(c, 0, 1, 0.7, 1.0).Clamp(c, 0.7, 1.0)).
+						BindScaleXY(smooth.Remap(c, 0, 1, 0.5, 1.0), ui.Lerp(c, 1, 1, ui.Float{})).
+						BindTranslateX(prog.Mul(c, 40).Add(c, 4)).
+						BindOpacity(prog.Remap(c, 0, 1, 0.7, 1.0).Clamp(c, 0.7, 1.0)).
 						Bg(accent).Radius(8).
 						Body(func() {
 							ui.Text(c, "Expr Header", text.Style{Size: 13}).Fg(ui.Hex(0x0A0F1C))

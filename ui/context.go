@@ -7,7 +7,7 @@ import (
 
 var nextContextID atomic.Uint32
 
-// ContextKey identifies a typed top-down Context[T] slot with a zero-allocation fallback.
+// ContextKey identifies a typed top-down Context slot with a zero-allocation fallback.
 type ContextKey[T any] struct {
 	id       uint32
 	fallback T
@@ -27,30 +27,6 @@ func NewContext[T any](fallback T) ContextKey[T] {
 	}
 }
 
-// NewContextWithEqual allocates a ContextKey using a custom equality predicate eq
-// so non-comparable structs (containing slices/maps/funcs) can still keep clean
-// descendant scopes memoized when unchanged.
-func NewContextWithEqual[T any](fallback T, eq func(a, b T) bool) ContextKey[T] {
-	var wrapped func(a, b any) bool
-	if eq != nil {
-		wrapped = func(a, b any) bool {
-			ta, okA := a.(T)
-			tb, okB := b.(T)
-			if !okA || !okB {
-				return false
-			}
-			return eq(ta, tb)
-		}
-	} else if reflect.TypeFor[T]().Comparable() {
-		wrapped = comparableContextEqual
-	}
-	return ContextKey[T]{
-		id:       nextContextID.Add(1),
-		fallback: fallback,
-		eq:       wrapped,
-	}
-}
-
 func comparableContextEqual(a, b any) bool {
 	return a == b
 }
@@ -64,52 +40,6 @@ type contextEntry struct {
 	val   any
 	state any
 	eq    func(a, b any) bool
-}
-
-// EnvBinding pairs a ContextKey with a value or reactive State for ProvideEnv.
-type EnvBinding struct {
-	entry contextEntry
-}
-
-// BindContext creates a value binding for ProvideEnv.
-func BindContext[T any](key ContextKey[T], val T) EnvBinding {
-	return EnvBinding{
-		entry: contextEntry{
-			keyID: key.id,
-			val:   val,
-			eq:    key.eq,
-		},
-	}
-}
-
-// BindContextState creates a reactive *State[T] binding for ProvideEnv.
-// Only scopes that Read/UseEnv the key subscribe to st; intermediate scopes remain memoized.
-func BindContextState[T any](key ContextKey[T], st *State[T]) EnvBinding {
-	return EnvBinding{
-		entry: contextEntry{
-			keyID: key.id,
-			state: st,
-			eq:    ptrContextEqual,
-		},
-	}
-}
-
-// ProvideEnv binds multiple context entries cleanly without nested Provide closures.
-func ProvideEnv(c *Ctx, body func(), bindings ...EnvBinding) {
-	if body == nil {
-		return
-	}
-	if c == nil || c.v == nil || len(bindings) == 0 {
-		body()
-		return
-	}
-	for i := range bindings {
-		c.pushContextEntry(bindings[i].entry)
-	}
-	defer func() {
-		c.popContextCount(len(bindings))
-	}()
-	body()
 }
 
 // Provide binds val for key during body execution and records the binding on the
@@ -132,7 +62,7 @@ func Provide[T any](c *Ctx, key ContextKey[T], val T, body func()) {
 }
 
 // ProvideState binds reactive state st for key during body execution. Updates to st
-// wake only scopes that Read/UseEnv key without invalidating intermediate clean scopes.
+// wake only scopes that Read key without invalidating intermediate clean scopes.
 func ProvideState[T any](c *Ctx, key ContextKey[T], st *State[T], body func()) {
 	if body == nil {
 		return
@@ -169,9 +99,4 @@ func Read[T any](c *Ctx, key ContextKey[T]) T {
 		}
 	}
 	return key.fallback
-}
-
-// UseEnv is an ergonomic alias for Read.
-func UseEnv[T any](c *Ctx, key ContextKey[T]) T {
-	return Read(c, key)
 }

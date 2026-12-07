@@ -18,8 +18,6 @@ func TestNamespaceSharedInIsolationAndPresenceExitExclusion(t *testing.T) {
 	reopen := ui.NewState(false)
 
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
-		nsA := ui.UseNamespace(c)
-		nsB := ui.UseNamespace(c)
 		st := step.Get(c)
 		showDest := reopen.Get(c)
 
@@ -28,19 +26,19 @@ func TestNamespaceSharedInIsolationAndPresenceExitExclusion(t *testing.T) {
 				ui.Key(c, "src", func() {
 					ui.Box(c).Pos(10, 10).Size(ui.Px(40), ui.Px(40)).
 						Bg(ui.Hex(0x2563EB)).
-						SharedIn(nsA, "pill")
+						Shared("nsA:pill")
 					ui.Box(c).Pos(200, 10).Size(ui.Px(40), ui.Px(40)).
 						Bg(ui.Hex(0xDC2626)).
-						SharedIn(nsB, "pill")
+						Shared("nsB:pill")
 				})
 			} else {
 				ui.Key(c, "dst", func() {
 					ui.Box(c).TestID("dstA").Pos(180, 10).Size(ui.Px(80), ui.Px(40)).
 						Bg(ui.Hex(0x2563EB)).
-						SharedIn(nsA, "pill")
+						Shared("nsA:pill")
 					ui.Box(c).TestID("dstB").Pos(20, 140).Size(ui.Px(80), ui.Px(40)).
 						Bg(ui.Hex(0xDC2626)).
-						SharedIn(nsB, "pill")
+						Shared("nsB:pill")
 				})
 			}
 
@@ -52,14 +50,16 @@ func TestNamespaceSharedInIsolationAndPresenceExitExclusion(t *testing.T) {
 			}, func(c *ui.Ctx, pst ui.PresenceState) {
 				ui.Box(c).Pos(20, 80).Size(ui.Px(48), ui.Px(48)).
 					Bg(ui.Hex(0x16A34A)).
-					PresenceEffect(pst, ui.PresenceScaleFade(0.8)).
-					SharedIn(nsA, "hero")
+					TransformOrigin(0.5, 0.5).
+					BindScale(ui.Lerp(c, 0.8, 1.0, pst.Progress)).
+					BindOpacity(pst.Progress).
+					Shared("nsA:hero")
 			})
 			if showDest {
 				ui.Key(c, "liveHero", func() {
 					ui.Box(c).TestID("liveHero").Pos(120, 80).Size(ui.Px(64), ui.Px(64)).
 						Bg(ui.Hex(0x16A34A)).
-						SharedIn(nsA, "hero")
+						Shared("nsA:hero")
 				})
 			}
 		})
@@ -103,7 +103,7 @@ func TestSpringStatePanZeroGoRebuildAndPreservedHandlers(t *testing.T) {
 		ui.Box(c).Size(ui.Fill, ui.Fill).Body(func() {
 			ui.Box(c).TestID("card").Pos(40, 40).Size(ui.Px(80), ui.Px(40)).
 				Bg(ui.Hex(0x3B82F6)).
-				Translate(dragX.Float(c), dragY.Float(c)).
+				BindTranslate(dragX.Float(c), dragY.Float(c)).
 				Focusable().
 				Input(ui.Input{
 					OnScroll: func(ev *ui.InputEvent) {
@@ -219,7 +219,7 @@ func TestGoMotionLayerInMotionAnimateFloatAndSettle(t *testing.T) {
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		x := ui.AnimateFloat(c, target.Get(c), ui.SpringSpec{Stiffness: 300, Damping: 35, Mass: 1})
 		ui.Col(c).Size(ui.Fill, ui.Fill).Body(func() {
-			ui.Box(c).TestID("mover").Size(ui.Px(40), ui.Px(20)).Translate(ui.F(x), ui.F(0))
+			ui.Box(c).TestID("mover").Size(ui.Px(40), ui.Px(20)).Translate(x, 0)
 		})
 	}, uitest.TestViewOptions{Width: 200, Height: 100, Scale: 1, Backend: "software"})
 	if err != nil {
@@ -259,7 +259,7 @@ func TestGoMotionLayerInMotionManualRequestFrameAndDiscreteJump(t *testing.T) {
 	pos := ui.NewState[float32](0)
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		ui.Col(c).Size(ui.Fill, ui.Fill).Body(func() {
-			ui.Box(c).TestID("manual").Size(ui.Px(40), ui.Px(20)).Translate(ui.F(pos.Get(c)), ui.F(0))
+			ui.Box(c).TestID("manual").Size(ui.Px(40), ui.Px(20)).Translate(pos.Get(c), 0)
 		})
 	}, uitest.TestViewOptions{Width: 200, Height: 100, Scale: 1, Backend: "software"})
 	if err != nil {
@@ -298,7 +298,7 @@ func TestGoMotionLayerSettleRestoresSnapText(t *testing.T) {
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		x := ui.AnimateFloat(c, target.Get(c), ui.SpringSpec{Stiffness: 400, Damping: 40, Mass: 1})
 		ui.Col(c).Size(ui.Fill, ui.Fill).Body(func() {
-			ui.Box(c).Size(ui.Px(80), ui.Px(30)).Translate(ui.F(x), ui.F(0.3)).Body(func() {
+			ui.Box(c).Size(ui.Px(80), ui.Px(30)).Translate(x, 0.3).Body(func() {
 				ui.Text(c, "Hello", ui.TextStyle{})
 			})
 		})

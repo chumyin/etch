@@ -555,7 +555,7 @@ func VirtualList(c *ui.Ctx, opts VirtualListOpts) ui.Handle {
 							Float().
 							Pos(0, 0).
 							Size(ui.Fill, ui.Px(opts.RowHeight)).
-							TranslateY(ui.StateFloat(c, pool.ys[slot])).
+							BindTranslateY(ui.StateFloat(c, pool.ys[slot])).
 							RelayoutBoundary()
 
 						slotOuter.Body(func() {

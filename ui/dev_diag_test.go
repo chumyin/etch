@@ -252,7 +252,7 @@ func TestNodeOverrideNonDestructiveAndCtl(t *testing.T) {
 	if len(setRes.Active) != 1 || setRes.Active[0].TestID != "card" {
 		t.Fatalf("unexpected node-override set active: %+v", setRes)
 	}
-	wantSnippet := `.Size(ui.Px(120), ui.Px(60)).PadAll(8).Gap(12).Radius(10).Bg(ui.Hex(0xFF0000)).Opacity(ui.F(0.5))`
+	wantSnippet := `.Size(ui.Px(120), ui.Px(60)).PadAll(8).Gap(12).Radius(10).Bg(ui.Hex(0xFF0000)).Opacity(0.5)`
 	if setRes.GoSnippet != wantSnippet {
 		t.Fatalf("GoSnippet = %q, want %q", setRes.GoSnippet, wantSnippet)
 	}
@@ -527,7 +527,7 @@ func TestScreenBoundsHitPickFocusAndTransformAudit(t *testing.T) {
 				Access(ui.Access{TestID: "translated-card"}).
 				Pos(320, 50).
 				Size(ui.Px(80), ui.Px(40)).
-				TranslateX(ui.F(-260)).
+				TranslateX(-260).
 				Bg(ui.Hex(0x2563EB))
 		})
 	}, uitest.TestViewOptions{Width: 240, Height: 160, Scale: 1, Backend: "software"})
@@ -609,7 +609,7 @@ func TestInteractiveCtlInputWithUIView(t *testing.T) {
 			ui.Box(c).
 				Access(ui.Access{TestID: "action-btn", Label: "Submit"}).
 				Size(ui.Px(120), ui.Px(36)).
-				TranslateX(ui.F(20)).
+				TranslateX(20).
 				OnClick(func(_ *ui.InputEvent) {
 					clicks++
 				})

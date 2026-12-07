@@ -33,7 +33,7 @@ func BenchmarkReactiveColor120Hz(b *testing.B) {
 		ui.Col(c).Size(ui.Fill, ui.Fill).Body(func() {
 			for i := range 20 {
 				ui.Key(c, i, func() {
-					ui.Box(c).Size(ui.Fixed(40), ui.Fixed(10)).Bg(ui.StateColor(c, col))
+					ui.Box(c).Size(ui.Px(40), ui.Px(10)).Bg(ui.StateColor(c, col))
 				})
 			}
 		})
@@ -67,10 +67,8 @@ func BenchmarkReactiveColor120Hz(b *testing.B) {
 
 func BenchmarkReactiveSpring100Nodes120Hz(b *testing.B) {
 	var builds int
-	loopSpec := motion.TweenSpec{
+	loopSpec := ui.TransitionSpec{
 		Duration: 500 * time.Millisecond,
-		Repeat:   -1,
-		Reverse:  true,
 		Bezier:   motion.EaseStandard,
 	}
 
@@ -79,10 +77,10 @@ func BenchmarkReactiveSpring100Nodes120Hz(b *testing.B) {
 		ui.Box(c).Size(ui.Fill, ui.Fill).Body(func() {
 			for i := range 100 {
 				ui.Key(c, i, func() {
-					tw := ui.Tween(c, 0, 80, loopSpec)
-					ui.Box(c).Size(ui.Fixed(20), ui.Fixed(12)).
+					tw := ui.TransitionFrom(c, 0, 80, loopSpec)
+					ui.Box(c).Size(ui.Px(20), ui.Px(12)).
 						Pos(float32(i%10)*24, float32(i/10)*16).
-						Translate(tw, ui.Const(0)).
+						BindTranslateX(tw).
 						Bg(ui.Hex(0x336699))
 				})
 			}
@@ -148,7 +146,7 @@ func BenchmarkSingleScopeRebuild1000Nodes(b *testing.B) {
 		ui.Col(c).Size(ui.Fill, ui.Fill).Body(func() {
 			for i := range 998 {
 				ui.Key(c, i, func() {
-					ui.Box(c).Size(ui.Fixed(10), ui.Fixed(1)).Bg(ui.Hex(0x223344))
+					ui.Box(c).Size(ui.Px(10), ui.Px(1)).Bg(ui.Hex(0x223344))
 				})
 			}
 			ui.Scope(c, func(c *ui.Ctx) {
@@ -157,7 +155,7 @@ func BenchmarkSingleScopeRebuild1000Nodes(b *testing.B) {
 				if on {
 					col = ui.Hex(0xcc4422)
 				}
-				ui.Box(c).Size(ui.Fixed(40), ui.Fixed(20)).Bg(col)
+				ui.Box(c).Size(ui.Px(40), ui.Px(20)).Bg(col)
 			})
 		})
 	})
@@ -182,7 +180,7 @@ func BenchmarkFullBuildCommit1000Nodes(b *testing.B) {
 			ui.Col(c).Size(ui.Fill, ui.Fill).Body(func() {
 				for j := range 999 {
 					ui.Key(c, j, func() {
-						ui.Box(c).Size(ui.Fixed(16), ui.Fixed(2)).Bg(ui.Hex(0x334455))
+						ui.Box(c).Size(ui.Px(16), ui.Px(2)).Bg(ui.Hex(0x334455))
 					})
 				}
 			})
@@ -206,7 +204,7 @@ func BenchmarkFullTreeRebuild1000Nodes(b *testing.B) {
 		ui.Col(c).Size(ui.Fill, ui.Fill).Body(func() {
 			for j := range 999 {
 				ui.Key(c, j, func() {
-					ui.Box(c).Size(ui.Fixed(16), ui.Fixed(2)).Bg(col)
+					ui.Box(c).Size(ui.Px(16), ui.Px(2)).Bg(col)
 				})
 			}
 		})
@@ -235,11 +233,11 @@ func BenchmarkRelayoutBoundary3000Rows(b *testing.B) {
 			for i := range 3000 {
 				ui.Key(c, i, func() {
 					if i == 0 {
-						ui.Box(c).Size(ui.Fixed(300), ui.Fixed(20)).RelayoutBoundary().Body(func() {
+						ui.Box(c).Size(ui.Px(300), ui.Px(20)).RelayoutBoundary().Body(func() {
 							ui.TextState(c, rowMsg, text.Style{Size: 12}).Fg(ui.Hex(0xffffff))
 						})
 					} else {
-						ui.Box(c).Size(ui.Fixed(300), ui.Fixed(20))
+						ui.Box(c).Size(ui.Px(300), ui.Px(20))
 					}
 				})
 			}
@@ -308,7 +306,7 @@ func BenchmarkScrollGPUOnly3000Rows(b *testing.B) {
 		ui.Col(c).Size(ui.Fill, ui.Fill).ScrollState(st, ui.ScrollOpts{Axes: ui.ScrollVertical}).Body(func() {
 			for i := range 3000 {
 				ui.Key(c, i, func() {
-					ui.Box(c).Size(ui.Fixed(300), ui.Fixed(20)).Bg(ui.Hex(0x223344))
+					ui.Box(c).Size(ui.Px(300), ui.Px(20)).Bg(ui.Hex(0x223344))
 				})
 			}
 		})

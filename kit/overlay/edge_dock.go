@@ -179,8 +179,12 @@ func EdgeDock(
 
 			var curW, curH float32
 			if measured {
-				curW = ui.AnimateFloatSnap(c, natW, !ctrl.posInitialized, sizeSpring)
-				curH = ui.AnimateFloatSnap(c, natH, !ctrl.posInitialized, sizeSpring)
+				szSp := sizeSpring
+				if !ctrl.posInitialized {
+					szSp.Instant = true
+				}
+				curW = ui.AnimateFloat(c, natW, szSp)
+				curH = ui.AnimateFloat(c, natH, szSp)
 				ctrl.lastShellW = curW
 				ctrl.lastShellH = curH
 			}
@@ -211,8 +215,12 @@ func EdgeDock(
 			}
 
 			snapPos := isDragging || !ctrl.posInitialized || resized
-			animX := ui.AnimateFloatSnap(c, targetX, snapPos, xSpec)
-			animY := ui.AnimateFloatSnap(c, targetY, snapPos, ySpec)
+			if snapPos {
+				xSpec.Instant = true
+				ySpec.Instant = true
+			}
+			animX := ui.AnimateFloat(c, targetX, xSpec)
+			animY := ui.AnimateFloat(c, targetY, ySpec)
 			ctrl.curX = animX
 			ctrl.curY = animY
 			if measured && !ctrl.posInitialized {

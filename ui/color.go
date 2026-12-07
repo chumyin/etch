@@ -139,18 +139,20 @@ func StateColor(c *Ctx, st *State[Color]) Color {
 		kind:       colorExprState,
 		baseState:  st,
 		baseLit:    val.Premul(),
-		alphaFloat: Const(1),
+		alphaFloat: Float{val: 1},
 	})
 	return Color{R: val.R, G: val.G, B: val.B, A: val.A, handle: id}
 }
 
-// Mix blends a -> b in perceptual Oklab by t, constant-folding when inputs are literals.
-func Mix(c *Ctx, a, b Color, t Float) Color {
-	return MixIn(c, binding.MixOklab, a, b, t)
+// Mix blends c -> other in perceptual Oklab by t [0..1] as a pure value operation.
+func (c Color) Mix(other Color, t float32) Color {
+	m := binding.MixPremul(binding.MixOklab, c.Premul(), other.Premul(), clamp01(t))
+	return Color{R: m[0], G: m[1], B: m[2], A: m[3]}
 }
 
-// MixIn blends a -> b in space by t, constant-folding when inputs are literals.
-func MixIn(c *Ctx, space MixSpace, a, b Color, t Float) Color {
+// Mix blends a -> b in perceptual Oklab by reactive t, constant-folding when inputs are literals.
+func Mix(c *Ctx, a, b Color, t Float) Color {
+	const space = binding.MixOklab
 	if a.handle == 0 && b.handle == 0 && t.handle == 0 {
 		m := binding.MixPremul(space, a.Premul(), b.Premul(), clamp01(t.val))
 		return Color{R: m[0], G: m[1], B: m[2], A: m[3]}
@@ -165,7 +167,7 @@ func MixIn(c *Ctx, space MixSpace, a, b Color, t Float) Color {
 		baseLit:    a.Premul(),
 		mixLit:     b.Premul(),
 		mixFloat:   t,
-		alphaFloat: Const(1),
+		alphaFloat: Float{val: 1},
 	}
 	if a.handle != 0 {
 		if ae, ok := c.colorExprAt(a.handle); ok && ae.kind == colorExprState {
@@ -206,68 +208,6 @@ func MixIn(c *Ctx, space MixSpace, a, b Color, t Float) Color {
 	}
 	id := c.allocColorExpr(expr)
 	return Color{R: cur[0], G: cur[1], B: cur[2], A: cur[3], handle: id}
-}
-
-// Alpha scales base's premultiplied channels by a, constant-folding when inputs are literals.
-func Alpha(c *Ctx, base Color, a Float) Color {
-	if base.handle == 0 && a.handle == 0 {
-		s := clamp01(a.val)
-		return Color{R: base.R * s, G: base.G * s, B: base.B * s, A: base.A * s}
-	}
-	if c == nil {
-		s := clamp01(a.val)
-		return Color{R: base.R * s, G: base.G * s, B: base.B * s, A: base.A * s}
-	}
-	expr := colorExpr{
-		kind:       colorExprAlpha,
-		baseLit:    base.Premul(),
-		mixFloat:   Const(0),
-		alphaFloat: a,
-		hasAlpha:   true,
-	}
-	baseCur := expr.baseLit
-	if base.handle != 0 {
-		if be, ok := c.colorExprAt(base.handle); ok {
-			switch be.kind {
-			case colorExprState:
-				expr.baseState = be.baseState
-				expr.baseLit = be.baseState.Peek().Premul()
-				baseCur = expr.baseLit
-			case colorExprMix:
-				expr.kind = colorExprMixAlpha
-				expr.space = be.space
-				expr.baseState = be.baseState
-				expr.baseLit = be.baseLit
-				expr.mixState = be.mixState
-				expr.mixLit = be.mixLit
-				expr.mixFloat = be.mixFloat
-				baseCur = binding.MixPremul(be.space, be.baseLit, be.mixLit, clamp01(be.mixFloat.val))
-			case colorExprAlpha:
-				if !be.hasAlpha || be.alphaFloat.handle == 0 {
-					scalePrev := clamp01(be.alphaFloat.val)
-					expr.baseState = be.baseState
-					expr.baseLit = be.baseLit
-					if be.baseState == nil {
-						expr.baseLit = [4]float32{be.baseLit[0] * scalePrev, be.baseLit[1] * scalePrev, be.baseLit[2] * scalePrev, be.baseLit[3] * scalePrev}
-					} else if a.handle == 0 {
-						expr.alphaFloat = Const(clamp01(a.val) * scalePrev)
-					}
-					baseCur = expr.baseLit
-				} else if a.handle == 0 {
-					expr.baseState = be.baseState
-					expr.baseLit = be.baseLit
-					expr.alphaFloat = be.alphaFloat
-					// Constant factor applied cleanly into Lerp if needed; keep reactivity of inner Float.
-					s := clamp01(a.val)
-					expr.baseLit = [4]float32{be.baseLit[0] * s, be.baseLit[1] * s, be.baseLit[2] * s, be.baseLit[3] * s}
-					baseCur = expr.baseLit
-				}
-			}
-		}
-	}
-	s := clamp01(a.val)
-	id := c.allocColorExpr(expr)
-	return Color{R: baseCur[0] * s, G: baseCur[1] * s, B: baseCur[2] * s, A: baseCur[3] * s, handle: id}
 }
 
 // colorSig captures structural identity of a reactive Color binding so steady

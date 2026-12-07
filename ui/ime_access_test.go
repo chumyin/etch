@@ -500,10 +500,10 @@ func TestAccessibilityBoundsReflectTranslations(t *testing.T) {
 
 	tv, err := NewTestView(func(c *Ctx) {
 		Box(c).Pos(10, 30).Size(Px(200), Px(160)).
-			Translate(F(offX.Get(c)), F(offY.Get(c))).
+			Translate(offX.Get(c), offY.Get(c)).
 			Body(func() {
 				Box(c).Pos(5, 8).Size(Px(80), Px(24)).
-					TranslateY(StateFloat(c, dynY)).
+					BindTranslateY(StateFloat(c, dynY)).
 					Access(Access{
 						Role:  input.RoleButton,
 						Label: "TranslatedBtn",
@@ -553,8 +553,8 @@ func TestAccessBoundsIncludeLayerScaleAndTransformOrigin(t *testing.T) {
 			Box(c).
 				Pos(0, 0).Size(Px(200), Px(100)).
 				TransformOrigin(0.5, 0.5).
-				Scale(StateFloat(c, scale)).
-				Translate(F(100), F(20)).
+				BindScale(StateFloat(c, scale)).
+				Translate(100, 20).
 				Access(Access{Role: input.RoleButton, Label: "ScaledBox"}).
 				Body(func() {
 					Box(c).

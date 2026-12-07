@@ -52,7 +52,7 @@ func TestStateSetNoopSkipsRebuildAndAlloc(t *testing.T) {
 	builds := 0
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		builds++
-		ui.Row(c).Size(ui.Fill, ui.Fill).Bg(ui.StateColor(c, cSt)).Opacity(ui.StateFloat(c, fSt)).Body(func() {
+		ui.Row(c).Size(ui.Fill, ui.Fill).Bg(ui.StateColor(c, cSt)).BindOpacity(ui.StateFloat(c, fSt)).Body(func() {
 			_ = bSt.Get(c)
 			_ = iSt.Get(c)
 			ui.TextState(c, sSt, text.Style{Size: 14})

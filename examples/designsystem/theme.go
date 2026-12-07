@@ -73,5 +73,5 @@ func ProvideTheme(c *ui.Ctx, tokens *ui.State[Tokens], body func()) {
 
 // TokensOf subscribes the active scope to design tokens from ThemeCtx.
 func TokensOf(c *ui.Ctx) Tokens {
-	return ui.UseEnv(c, ThemeCtx)
+	return ui.Read(c, ThemeCtx)
 }

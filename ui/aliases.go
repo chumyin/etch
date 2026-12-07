@@ -12,7 +12,6 @@ type (
 	TextStyle      = text.Style
 	TextAlign      = text.Align
 	SpringSpec     = motion.SpringSpec
-	TweenSpec      = motion.TweenSpec
 	TransitionSpec = motion.TransitionSpec
 	BlendMode      = scene.BlendMode
 	BorderStyle    = scene.BorderSubStyle

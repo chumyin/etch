@@ -143,6 +143,8 @@ func renderInWindowDrawer(c *ui.Ctx, st *devtools.Store, snap overlayRenderSnap)
 	isDragging := sash.dragging.Get(c)
 	isHovered := sash.hovered.Get(c)
 	snapMotion := !initialized || isDragging
+	sp := spring
+	sp.Instant = snapMotion
 
 	var dx, dy, dw, dh float32
 	switch edge {
@@ -152,7 +154,7 @@ func renderInWindowDrawer(c *ui.Ctx, st *devtools.Store, snap overlayRenderSnap)
 			reqW = 420
 		}
 		targetW := clampInWindowExtent(reqW, snap.vpW)
-		dw = ui.AnimateFloatSnap(c, targetW, snapMotion, spring)
+		dw = ui.AnimateFloat(c, targetW, sp)
 		dh = snap.vpH
 		dx = max(snap.vpW-dw, 0)
 		dy = 0
@@ -162,7 +164,7 @@ func renderInWindowDrawer(c *ui.Ctx, st *devtools.Store, snap overlayRenderSnap)
 			reqW = 420
 		}
 		targetW := clampInWindowExtent(reqW, snap.vpW)
-		dw = ui.AnimateFloatSnap(c, targetW, snapMotion, spring)
+		dw = ui.AnimateFloat(c, targetW, sp)
 		dh = snap.vpH
 		dx = 0
 		dy = 0
@@ -173,7 +175,7 @@ func renderInWindowDrawer(c *ui.Ctx, st *devtools.Store, snap overlayRenderSnap)
 		}
 		targetH := clampInWindowExtent(reqH, snap.vpH)
 		dw = snap.vpW
-		dh = ui.AnimateFloatSnap(c, targetH, snapMotion, spring)
+		dh = ui.AnimateFloat(c, targetH, sp)
 		dx = 0
 		dy = 0
 	default: // "bottom"
@@ -183,7 +185,7 @@ func renderInWindowDrawer(c *ui.Ctx, st *devtools.Store, snap overlayRenderSnap)
 		}
 		targetH := clampInWindowExtent(reqH, snap.vpH)
 		dw = snap.vpW
-		dh = ui.AnimateFloatSnap(c, targetH, snapMotion, spring)
+		dh = ui.AnimateFloat(c, targetH, sp)
 		dx = 0
 		dy = max(snap.vpH-dh, 0)
 	}

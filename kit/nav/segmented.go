@@ -226,10 +226,14 @@ func Segmented[T comparable](
 			ctrl.hasMeasured = false
 		}
 
-		indX := ui.AnimateFloatSnap(c, targetX, snap, dipSpring)
-		indY := ui.AnimateFloatSnap(c, targetY, snap, dipSpring)
-		indW := ui.AnimateFloatSnap(c, targetW, snap, dipSpring)
-		indH := ui.AnimateFloatSnap(c, targetH, snap, dipSpring)
+		sp := dipSpring
+		if snap {
+			sp.Instant = true
+		}
+		indX := ui.AnimateFloat(c, targetX, sp)
+		indY := ui.AnimateFloat(c, targetY, sp)
+		indW := ui.AnimateFloat(c, targetW, sp)
+		indH := ui.AnimateFloat(c, targetH, sp)
 
 		if o.Orientation == focus.Vertical {
 			root = ui.Col(c)

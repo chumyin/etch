@@ -19,9 +19,9 @@ func renderChildBadge(c *Ctx, builds *int) {
 			Box(c).
 				Size(Px(40), Px(40)).
 				Bg(RGBA(1, 0, 0, 1)).
-				Opacity(Lerp(c, 0.25, 1.0, gh)).
+				BindOpacity(Lerp(c, 0.25, 1.0, gh)).
 				TransformOrigin(0.5, 0.5).
-				Scale(Lerp(c, 0.5, 1.0, gh))
+				BindScale(Lerp(c, 0.5, 1.0, gh))
 
 			// Bg Mix driven by GroupPress over GroupHover boundary cleanly.
 			Box(c).

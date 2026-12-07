@@ -76,7 +76,7 @@ func TestDevTokensAndCtl(t *testing.T) {
 		ui.Col(c).Gap(8).Body(func() {
 			ui.Box(c).Size(ui.Px(120), ui.Px(40)).
 				Bg(ui.StateColor(c, accent)).
-				Opacity(ui.StateFloat(c, opacity)).
+				BindOpacity(ui.StateFloat(c, opacity)).
 				Access(ui.Access{TestID: "hero-card", Label: "Hero Card"}).
 				Body(func() {
 					ui.Text(c, "Etch", text.Style{Size: 14})

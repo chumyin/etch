@@ -454,9 +454,9 @@ func (a TabsAPI[T]) Panel(c *ui.Ctx, item T, body func(c *ui.Ctx, h ui.Handle, s
 				}
 				p.Body(func() {
 					if body != nil {
-						prog := ui.F(0)
+						var prog ui.Float
 						if isSelected {
-							prog = ui.F(1)
+							prog = ui.Float{}.Add(c, 1)
 						}
 						body(c, p, ui.PresenceState{
 							Phase:    ui.PresencePresent,

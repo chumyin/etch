@@ -480,14 +480,6 @@ func (v *View) setNodeCursor(id NodeID, cur sysinput.Cursor) {
 	in.hasCursor = true
 }
 
-func (v *View) setNodeOnClick(id NodeID, fn func(*InputEvent)) {
-	in := v.allocNodeInteract(id)
-	in.onClick = fn
-	if fn != nil {
-		in.opaque = true
-	}
-}
-
 func (v *View) addNodeOnClick(id NodeID, fn func(*InputEvent)) {
 	if fn == nil {
 		return
@@ -513,12 +505,6 @@ func (v *View) setNodeSpanClick(id NodeID, has bool) {
 	}
 }
 
-func (v *View) setNodeOnHover(id NodeID, fn func(bool)) {
-	in := v.allocNodeInteract(id)
-	in.onHover = fn
-	in.hasHoverFn = fn != nil
-}
-
 func (v *View) addNodeOnHover(id NodeID, fn func(bool)) {
 	if fn == nil {
 		return
@@ -535,11 +521,6 @@ func (v *View) addNodeOnHover(id NodeID, fn func(bool)) {
 		fn(entered)
 	}
 	in.hasHoverFn = true
-}
-
-func (v *View) setNodeOnKeyDown(id NodeID, fn func(*InputEvent)) {
-	in := v.allocNodeInteract(id)
-	in.onKeyDown = fn
 }
 
 func (v *View) addNodeOnPointerDown(id NodeID, fn func(*InputEvent)) {

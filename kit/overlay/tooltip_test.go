@@ -56,7 +56,7 @@ func TestTooltipHoverDelayCancelCloseDelayAndKeyboard(t *testing.T) {
 					})
 				},
 				func(c *ui.Ctx, st ui.PresenceState) {
-					ui.Box(c).Size(ui.Px(100), ui.Px(28)).Opacity(st.Progress).Body(func() {
+					ui.Box(c).Size(ui.Px(100), ui.Px(28)).BindOpacity(st.Progress).Body(func() {
 						ui.Text(c, "Save changes", text.Style{Size: 12})
 					})
 				},
@@ -267,7 +267,7 @@ func TestTooltipEscapeWhileHoveredInteractiveBridgeAccessMergeAndUnmountCleanup(
 		ui.Box(c).Size(ui.Fill, ui.Fill).Body(func() {
 			hintRef := ui.UseRef(c)
 			ui.Box(c).Ref(hintRef).Pos(200, 10).Size(ui.Px(80), ui.Px(20)).
-				AccessLabel(input.RoleText, "Extra hint")
+				Access(ui.Access{Role: input.RoleText, Label: "Extra hint"})
 
 			if showTip.Get(c) {
 				ui.Key(c, "tip", func() {

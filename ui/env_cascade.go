@@ -9,79 +9,16 @@ var (
 	EnvDensity   = NewContext(float32(1))
 )
 
-// WithDisabled propagates disabled state to all interactive descendants built inside body.
-// When disabled is true, descendant focusable/clickable widgets become disabled without
-// requiring explicit Disabled(true) calls at every leaf.
-func WithDisabled(c *Ctx, disabled bool, body func()) {
-	if c != nil && !disabled && c.hasEnvDisabled() && c.effectiveEnvDisabled(false) {
-		// Parent disabled scope already forces disabled=true unless parent is re-enabled explicitly;
-		// keep nested WithDisabled(false) scoped if caller intentionally overrides, or allow direct override:
-	}
-	Provide(c, EnvDisabled, disabled, body)
-}
-
-// IsDisabled reports whether an ancestor WithDisabled/EnvDisabled scope disables this subtree.
-func IsDisabled(c *Ctx) bool {
-	if c == nil || c.v == nil {
-		return false
-	}
-	return c.effectiveEnvDisabled(true)
-}
-
 // WithTextStyle provides default TextStyle fields to descendant Text, TextState,
-// TextDocument, RichText, and Label nodes. Any non-zero field on style overrides the
-// inherited parent EnvTextStyle field; zero fields continue to inherit.
+// and RichText nodes. Any non-zero field on style overrides the inherited parent
+// EnvTextStyle field; zero fields continue to inherit.
 func WithTextStyle(c *Ctx, style TextStyle, body func()) {
-	merged := mergeTextStyleOver(CurrentTextStyleNoRecord(c), style)
+	var base TextStyle
+	if c != nil && c.v != nil {
+		base = c.effectiveEnvTextStyle(false)
+	}
+	merged := mergeTextStyleOver(base, style)
 	Provide(c, EnvTextStyle, merged, body)
-}
-
-// CurrentTextStyle returns the effective cascading TextStyle for the current scope.
-func CurrentTextStyle(c *Ctx) TextStyle {
-	if c == nil || c.v == nil {
-		return TextStyle{}
-	}
-	c.recordContextRead(EnvTextStyle.id)
-	return c.effectiveEnvTextStyle(true)
-}
-
-func CurrentTextStyleNoRecord(c *Ctx) TextStyle {
-	if c == nil || c.v == nil {
-		return TextStyle{}
-	}
-	return c.effectiveEnvTextStyle(false)
-}
-
-// WithFg sets the default foreground text Color for descendant text leaves when
-// no explicit .Fg(...) modifier is applied on the leaf.
-func WithFg(c *Ctx, col Color, body func()) {
-	Provide(c, EnvFg, col, body)
-}
-
-// WithDensity sets a layout/spacing density multiplier (>= 0; defaults to 1.0)
-// readable by components and layouts via ui.Density(c).
-func WithDensity(c *Ctx, scale float32, body func()) {
-	if scale <= 0 {
-		scale = 1
-	}
-	Provide(c, EnvDensity, scale, body)
-}
-
-// Density returns the active density scale multiplier (default 1.0).
-func Density(c *Ctx) float32 {
-	if c == nil || c.v == nil {
-		return 1
-	}
-	d := Read(c, EnvDensity)
-	if d <= 0 {
-		return 1
-	}
-	return d
-}
-
-// Label creates a retained text leaf inheriting all fields from cascading EnvTextStyle and EnvFg.
-func Label(c *Ctx, s string) Handle {
-	return Text(c, s, TextStyle{})
 }
 
 func mergeTextStyleOver(base, over TextStyle) TextStyle {

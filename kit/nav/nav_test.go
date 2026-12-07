@@ -340,7 +340,7 @@ func TestTabsKeepMountedAndPresenceTransition(t *testing.T) {
 						if st.Exiting {
 							exitingCount++
 						}
-						ui.Box(c).Size(ui.Px(160), ui.Px(60)).Opacity(st.Progress)
+						ui.Box(c).Size(ui.Px(160), ui.Px(60)).BindOpacity(st.Progress)
 					})
 				}
 			}, nav.TabsOpts[string]{

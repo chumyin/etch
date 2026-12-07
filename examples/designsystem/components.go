@@ -62,7 +62,7 @@ func Switch(c *ui.Ctx, label string, checked *ui.State[bool], testID string, onC
 					}
 					return 0
 				}(), motion.SpringSnappy)
-				ui.Box(c).Size(ui.Px(16), ui.Px(16)).Radius(8).Bg(ui.Hex(0xFFFFFF)).TranslateX(thumbX)
+				ui.Box(c).Size(ui.Px(16), ui.Px(16)).Radius(8).Bg(ui.Hex(0xFFFFFF)).BindTranslateX(thumbX)
 			})
 			ui.Text(c, label, text.Style{Size: 13}).Fg(tok.Text).NoWrap(true)
 		})
@@ -185,7 +185,7 @@ func ToastHost(c *ui.Ctx, store *overlay.ToastStore) {
 				Radius(tok.Radius).
 				Bg(tok.Card).
 				Border(ui.Border{Width: 1, Color: accent}).
-				Opacity(st.Progress).
+				BindOpacity(st.Progress).
 				Body(func() {
 					ui.Text(c, item.Spec.Title, text.Style{Size: 13, Weight: 600}).Fg(tok.Text)
 					ui.Row(c).TestID("ds-toast-dismiss").Focusable().OnClick(func(*ui.InputEvent) {

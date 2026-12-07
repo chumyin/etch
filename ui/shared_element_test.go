@@ -104,7 +104,7 @@ func TestSharedDualMountPortalHeroMorph(t *testing.T) {
 					Size(Px(100), Px(60)).
 					Radius(8).
 					Bg(RGBA(0, 1, 0, 1)).
-					SharedInt(42)
+					Shared("42")
 				srcID = h.id
 			})
 			if openHero.Get(c) {
@@ -115,7 +115,7 @@ func TestSharedDualMountPortalHeroMorph(t *testing.T) {
 						Size(Px(240), Px(160)).
 						Radius(24).
 						Bg(RGBA(0, 1, 0, 1)).
-						SharedInt(42, SharedOpts{Spring: motion.SpringGentle}).
+						Shared("42", SharedOpts{Spring: motion.SpringGentle}).
 						Body(func() {
 							Box(c).Size(Px(20), Px(20)).Bg(RGBA(1, 1, 1, 1))
 						})
@@ -247,7 +247,7 @@ func TestSharedPresenceHeroOpenCloseAndMidExitReopen(t *testing.T) {
 				Size(Px(80), Px(50)).
 				Radius(8).
 				Bg(RGBA(0, 0, 1, 1)).
-				SharedInt(99)
+				Shared("99")
 			srcID = hSrc.id
 
 			Presence(c, openHero.Get(c), motion.TransitionSpec{Duration: 280 * time.Millisecond}, func(c *Ctx, st PresenceState) {
@@ -257,7 +257,7 @@ func TestSharedPresenceHeroOpenCloseAndMidExitReopen(t *testing.T) {
 						Size(Px(200), Px(140)).
 						Radius(24).
 						Bg(RGBA(0, 0, 1, 1)).
-						SharedInt(99, SharedOpts{Spring: motion.SpringGentle}).
+						Shared("99", SharedOpts{Spring: motion.SpringGentle}).
 						Body(func() {
 							Box(c).Size(Px(24), Px(24)).Bg(RGBA(1, 1, 1, 1))
 						})

@@ -44,7 +44,7 @@ func TestDevInspectorEnrichedTelemetryAndPick(t *testing.T) {
 				Align(AlignSpaceAround, AlignEnd).
 				Bg(StateColor(c, accent)).
 				Corners(2, 4, 6, 8).
-				Opacity(StateFloat(c, cardOpacity)).
+				BindOpacity(StateFloat(c, cardOpacity)).
 				Clip(ClipRounded).
 				Access(Access{TestID: "header-row"}).Body(func() {
 				Box(c).Size(Px(40), Px(20)).Radius(5).Bg(HexA(0xff0000ff)).CornerStyle(CornerContinuous).Clip(ClipRounded).
@@ -54,7 +54,7 @@ func TestDevInspectorEnrichedTelemetryAndPick(t *testing.T) {
 
 			ZStack(c).Size(Px(200), Px(40)).Align(AlignCenter, AlignCenter).
 				Access(Access{TestID: "stack-box"}).Body(func() {
-				Box(c).Size(Px(20), Px(20)).Opacity(F(1)).Access(Access{TestID: "opaque-box"})
+				Box(c).Size(Px(20), Px(20)).Opacity(1).Access(Access{TestID: "opaque-box"})
 			})
 
 			Col(c).Size(Px(300), Px(120)).Clip(ClipRect).

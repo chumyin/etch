@@ -130,11 +130,11 @@ func DevButton(c *ui.Ctx, label string, variant ButtonVariant, opts DevButtonOpt
 			OnPointerDown: func(ev *ui.InputEvent) {
 				ev.StopPropagation()
 			},
-		}).AddOnClick(func(ev *ui.InputEvent) {
+		}).OnClick(func(ev *ui.InputEvent) {
 			if ev != nil {
 				ev.StopPropagation()
 			}
-		}).AddOnKeyDown(func(ev *ui.InputEvent) {
+		}).OnKeyDown(func(ev *ui.InputEvent) {
 			if ev != nil && (ev.Key == input.KeyEnter || ev.Key == input.KeySpace) {
 				ev.StopPropagation()
 			}
@@ -363,7 +363,7 @@ func DevSpotlightCard(c *ui.Ctx, title string, titleIcon icon.Def, hasIcon, spot
 										Size(ui.Px(6), ui.Px(6)).
 										Radius(3).
 										Bg(ColIce).
-										Opacity(spotT).
+										BindOpacity(spotT).
 										Shrink(0)
 								})
 							if rightSlot != nil {
@@ -525,7 +525,7 @@ func DevSwitch(c *ui.Ctx, on bool, accent ui.Color, testID, ariaLabel string, on
 			ui.Box(c).
 				Float().
 				Pos(0, 2).
-				TranslateX(thumbX).
+				BindTranslateX(thumbX).
 				Size(ui.Px(12), ui.Px(12)).
 				Radius(6).
 				Bg(thumbCol)

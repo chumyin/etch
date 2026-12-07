@@ -51,9 +51,6 @@ func Grid(c *Ctx) Handle { return newHandle(c, nodeGrid) }
 // ZStack creates an overlapping stack container.
 func ZStack(c *Ctx) Handle { return newHandle(c, nodeZStack) }
 
-// AnchorBox creates an out-of-flow floating Box container for tooltips, popovers, and menus.
-func AnchorBox(c *Ctx) Handle { return Box(c).Float() }
-
 // Custom creates a container driven by a user-supplied CustomLayout.
 func Custom(c *Ctx, l CustomLayout) Handle { return Box(c).customLayout(l) }
 
@@ -69,7 +66,12 @@ func Spacer(c *Ctx) Handle {
 }
 
 // Text creates a retained text leaf bound via engine.TextBlock.
-func Text(c *Ctx, s string, style TextStyle) Handle {
+// When style is omitted, Text inherits all fields from cascading EnvTextStyle and EnvFg.
+func Text(c *Ctx, s string, styles ...TextStyle) Handle {
+	var style TextStyle
+	if len(styles) > 0 {
+		style = styles[0]
+	}
 	h, reused := newHandleFlag(c, nodeText)
 	if h.id == 0 {
 		return h

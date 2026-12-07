@@ -36,14 +36,8 @@ var (
 // Px sizes an axis to an exact DIP length.
 func Px(dp float32) Size { return Size{Kind: SizeFixed, Val: dp} }
 
-// Fixed is an alias for Px.
-func Fixed(dp float32) Size { return Px(dp) }
-
 // Pct sizes an axis to frac (0..1) of its parent's available inner extent.
 func Pct(frac float32) Size { return Size{Kind: SizePercent, Val: frac} }
-
-// Percent is an alias for Pct.
-func Percent(frac float32) Size { return Pct(frac) }
 
 // Flex expands an axis to claim available space weighted by weight (<= 0 defaults to 1).
 func Flex(weight float32) Size {
@@ -66,15 +60,6 @@ func PadXY(x, y float32) Edge { return Edge{Top: y, Right: x, Bottom: y, Left: x
 
 // PadTRBL returns explicit top, right, bottom, left insets.
 func PadTRBL(t, r, b, l float32) Edge { return Edge{Top: t, Right: r, Bottom: b, Left: l} }
-
-// InsetAll returns uniform insets on all four sides.
-func InsetAll(dp float32) Edge { return PadAll(dp) }
-
-// InsetXY returns symmetric horizontal and vertical insets.
-func InsetXY(x, y float32) Edge { return PadXY(x, y) }
-
-// InsetTRBL returns explicit top, right, bottom, left insets.
-func InsetTRBL(t, r, b, l float32) Edge { return PadTRBL(t, r, b, l) }
 
 // Align selects main/cross alignment or distribution within containers.
 type Align uint8
@@ -655,10 +640,10 @@ type Style struct {
 	dir                  Dir
 	bg, fg               Color
 	bgBrush              Brush
-	opacity              Float
-	tx, ty               Float
-	sx, sy               Float
-	rot                  Float
+	opacity              float32
+	tx, ty               float32
+	sx, sy               float32
+	rot                  float32
 	radii                [4]float32
 	cornerStyle          CornerStyle
 	border               Border
@@ -752,20 +737,20 @@ func (s Style) Align(main, cross Align) Style {
 	return s
 }
 
-func (s Style) Translate(x, y Float) Style {
+func (s Style) Translate(x, y float32) Style {
 	s.mask |= styleTranslateX | styleTranslateY
 	s.tx, s.ty = x, y
 	return s
 }
-func (s Style) TranslateX(x Float) Style { s.mask |= styleTranslateX; s.tx = x; return s }
-func (s Style) TranslateY(y Float) Style { s.mask |= styleTranslateY; s.ty = y; return s }
-func (s Style) Scale(v Float) Style      { return s.ScaleXY(v, v) }
-func (s Style) ScaleXY(sx, sy Float) Style {
+func (s Style) TranslateX(x float32) Style { s.mask |= styleTranslateX; s.tx = x; return s }
+func (s Style) TranslateY(y float32) Style { s.mask |= styleTranslateY; s.ty = y; return s }
+func (s Style) Scale(v float32) Style      { return s.ScaleXY(v, v) }
+func (s Style) ScaleXY(sx, sy float32) Style {
 	s.mask |= styleScaleX | styleScaleY
 	s.sx, s.sy = sx, sy
 	return s
 }
-func (s Style) Rotate(rad Float) Style    { s.mask |= styleRotate; s.rot = rad; return s }
+func (s Style) Rotate(rad float32) Style    { s.mask |= styleRotate; s.rot = rad; return s }
 func (s Style) HitSlop(e Edge) Style      { s.mask |= styleHitSlop; s.hitSlop = e; return s }
 func (s Style) Opaque() Style             { s.mask |= styleOpaque; s.mask &^= stylePassThrough; return s }
 func (s Style) PassThrough() Style        { s.mask |= stylePassThrough; s.mask &^= styleOpaque; return s }
@@ -845,7 +830,7 @@ func (s Style) LookTransition(spec ...LookSpec) Style {
 func (s Style) Bg(c Color) Style      { s.mask |= styleBg; s.bg = c; return s }
 func (s Style) BgBrush(b Brush) Style { s.mask |= styleBgBrush; s.bgBrush = b.detached(); return s }
 func (s Style) Fg(c Color) Style      { s.mask |= styleFg; s.fg = c; return s }
-func (s Style) Opacity(a Float) Style { s.mask |= styleOpacity; s.opacity = a; return s }
+func (s Style) Opacity(a float32) Style { s.mask |= styleOpacity; s.opacity = a; return s }
 func (s Style) Radius(r float32) Style {
 	return s.Corners(r, r, r, r)
 }

@@ -68,7 +68,7 @@ func TestMenuHeterogeneousItemsNavigationTypeaheadAndSubmenu(t *testing.T) {
 				overlay.MenuOpts{
 					Label: "View Menu",
 					RenderContainer: func(c *ui.Ctx, h ui.Handle, st ui.PresenceState) {
-						h.Size(ui.Px(160), ui.Hug).Opacity(st.Progress)
+						h.Size(ui.Px(160), ui.Hug).BindOpacity(st.Progress)
 					},
 					OnSelect: func(it overlay.MenuItem) {
 						picked = append(picked, it.ID)
@@ -216,7 +216,7 @@ func TestContextMenuSecondaryClickAndKeyboard(t *testing.T) {
 					Label:      "Canvas context",
 					Transition: spec,
 					RenderContainer: func(c *ui.Ctx, h ui.Handle, st ui.PresenceState) {
-						h.Size(ui.Px(110), ui.Hug).Opacity(st.Progress)
+						h.Size(ui.Px(110), ui.Hug).BindOpacity(st.Progress)
 					},
 					OnSelect: func(it overlay.MenuItem) { picked = it.ID },
 				},

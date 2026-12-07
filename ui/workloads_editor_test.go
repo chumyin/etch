@@ -358,7 +358,7 @@ func newEditorDeskPageScenario(tb testing.TB, backend string, rec *probe.Recorde
 		deskOp := ui.Lerp(c, 1.0, 0.35, t)
 
 		ui.ZStack(c).Size(ui.Fill, ui.Fill).Bg(bgDesk).Body(func() {
-			ui.Col(c).Size(ui.Fill, ui.Fill).Opacity(deskOp).Isolate(ui.BlendNormal).
+			ui.Col(c).Size(ui.Fill, ui.Fill).BindOpacity(deskOp).Isolate(ui.BlendNormal).
 				Pad(ui.Edge{Left: 28, Top: 24, Right: 28, Bottom: 24}).Gap(16).
 				Body(func() {
 					ui.Text(c, "Incipit Desk (12 Live Document Thumbnails)", text.Style{Size: 16, Weight: 600}).Fg(fg)
@@ -379,7 +379,7 @@ func newEditorDeskPageScenario(tb testing.TB, backend string, rec *probe.Recorde
 				})
 
 			ui.Col(c).Size(ui.Px(900), ui.Px(700)).Pos(190, 50).
-				TransformOrigin(0.5, 0.5).Translate(dx, dy).Scale(sc).
+				TransformOrigin(0.5, 0.5).BindTranslate(dx, dy).BindScale(sc).
 				Bg(bgPaper).Radius(18).CornerStyle(ui.CornerContinuous).Clip(ui.ClipRounded).
 				Shadow(ui.Shadow{Color: ui.RGBA(0, 0, 0, 0.48), Blur: 30, OffsetY: 14}).
 				Border(ui.Border{Width: 1, Color: ui.Hex(0x38BDF8)}).
@@ -698,7 +698,7 @@ func newEditorCanvasPanScenario(tb testing.TB, backend string, rec *probe.Record
 		py := ui.StateFloat(c, s.panY)
 		ui.ZStack(c).Size(ui.Fill, ui.Fill).Bg(bgRoot).Clip(ui.ClipRect).Body(func() {
 			ui.Col(c).Size(ui.Px(cols*(cardW+gap)), ui.Px(rows*(cardH+gap))).
-				Translate(px, py).Gap(gap).
+				BindTranslate(px, py).Gap(gap).
 				Body(func() {
 					for r := range rows {
 						ui.Key(c, r, func() {
@@ -798,7 +798,7 @@ func newEditorScrollChoreoScenario(tb testing.TB, backend string, rec *probe.Rec
 					for i := range paras {
 						ui.Key(c, i, func() {
 							ui.Box(c).Size(ui.Fill, ui.Hug).
-								Bg(ui.Mix(c, bgCardA, bgCardB, ui.F(float32(i%5)*0.2))).
+								Bg(bgCardA.Mix(bgCardB, float32(i%5)*0.2)).
 								Radius(10).Border(ui.Border{Width: 1, Color: ui.Hex(0x243249)}).
 								Pad(ui.Edge{Left: 16, Right: 16, Top: 12, Bottom: 12}).
 								Body(func() {
@@ -815,8 +815,8 @@ func newEditorScrollChoreoScenario(tb testing.TB, backend string, rec *probe.Rec
 
 			ui.Col(c).Size(ui.Px(840), ui.Px(72)).Pos(220, 14).
 				TransformOrigin(0.5, 0).
-				ScaleXY(ui.F(1), frac.Remap(c, 0, 1, 1.0, 50.0/72.0)).
-				Opacity(frac.Remap(c, 0, 1, 1.0, 0.82)).
+				BindScaleXY(ui.Lerp(c, 1, 1, ui.Float{}), frac.Remap(c, 0, 1, 1.0, 50.0/72.0)).
+				BindOpacity(frac.Remap(c, 0, 1, 1.0, 0.82)).
 				Bg(ui.RGBA(0.06, 0.09, 0.16, 0.65)).Radius(18).CornerStyle(ui.CornerContinuous).
 				Blur(ui.Blur{Radius: 14, Backdrop: true}).
 				Border(ui.Border{Width: 1, Color: ui.RGBA(1, 1, 1, 0.18)}).
@@ -826,7 +826,7 @@ func newEditorScrollChoreoScenario(tb testing.TB, backend string, rec *probe.Rec
 						ui.Text(c, "Editor — Scroll Choreography Header", text.Style{Size: 14, Weight: 600}).Fg(fg)
 						ui.Spacer(c)
 						ui.Box(c).Size(ui.Px(84), ui.Px(20)).
-							Translate(frac.Remap(c, 0, 1, 0, -24), ui.F(0)).
+							BindTranslateX(frac.Remap(c, 0, 1, 0, -24)).
 							Bg(badgeCol).Radius(10).Pad(ui.Edge{Left: 10, Top: 3}).
 							Body(func() {
 								ui.Text(c, "Scroll DAG", text.Style{Size: 10, Weight: 700}).Fg(bgRoot)
@@ -836,7 +836,7 @@ func newEditorScrollChoreoScenario(tb testing.TB, backend string, rec *probe.Rec
 					ui.Box(c).Size(ui.Px(800), ui.Px(4)).Bg(ui.RGBA(1, 1, 1, 0.12)).Radius(2).Body(func() {
 						ui.Box(c).Size(ui.Px(800), ui.Px(4)).
 							TransformOrigin(0, 0.5).
-							ScaleXY(frac.Remap(c, 0, 1, 0.15, 1.0), ui.F(1)).
+							BindScaleXY(frac.Remap(c, 0, 1, 0.15, 1.0), ui.Lerp(c, 1, 1, ui.Float{})).
 							Bg(badgeCol).Radius(2)
 					})
 				})
@@ -1043,7 +1043,7 @@ func newEditorZoomGlyphScenario(tb testing.TB, backend string, rec *probe.Record
 				rotRad := ui.Lerp(c, float32(-14.0*math.Pi/180.0), float32(14.0*math.Pi/180.0), t)
 
 				ui.Wrap(c).Size(ui.Px(1120), ui.Px(680)).Pos(80, 60).
-					TransformOrigin(0.5, 0.5).Scale(sc).Rotate(rotRad).Gap(12).
+					TransformOrigin(0.5, 0.5).BindScale(sc).BindRotate(rotRad).Gap(12).
 					Body(func() {
 						for i := range cards {
 							ui.Key(c, i, func() {

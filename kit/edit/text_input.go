@@ -770,7 +770,7 @@ func TextInput(c *ui.Ctx, value *ui.State[string], opts ...TextInputOpts) ui.Han
 						ctrl.updateOrigin()
 					})
 				if buf.scrollX != 0 {
-					th = th.TranslateX(ui.F(-buf.scrollX))
+					th = th.TranslateX(-buf.scrollX)
 				}
 				if empty && o.PlaceholderColor != nil {
 					th = th.Fg(*o.PlaceholderColor)

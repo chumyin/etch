@@ -83,7 +83,7 @@ func newWorkloadStudioScenario(tb testing.TB, backend string, rec *probe.Recorde
 	for i := range s.badges {
 		s.badges[i] = ui.NewState(idleBadge)
 	}
-	pulseSpec := motion.TweenSpec{Duration: 800 * time.Millisecond, Repeat: -1, Reverse: true, Bezier: motion.EaseInOut}
+	pulseSpec := ui.TransitionSpec{Duration: 800 * time.Millisecond, Bezier: motion.EaseInOut}
 	bgRoot, bgPanel, bgRowEven, bgRowOdd := ui.Hex(0x0B1120), ui.Hex(0x111827), ui.Hex(0x162032), ui.Hex(0x1B263B)
 	fg, muted := ui.Hex(0xF8FAFC), ui.Hex(0x94A3B8)
 	hoverFn := func(bool) { s.hovers++ }
@@ -94,8 +94,8 @@ func newWorkloadStudioScenario(tb testing.TB, backend string, rec *probe.Recorde
 			ui.Row(c).Size(ui.Fill, ui.Px(48)).Bg(bgPanel).
 				Pad(ui.Edge{Left: 16, Right: 16, Top: 9, Bottom: 9}).Gap(8).
 				Body(func() {
-					pulse := ui.Tween(c, 0.35, 1.0, pulseSpec)
-					ui.Box(c).Size(ui.Px(10), ui.Px(10)).Radius(5).Opacity(pulse).Bg(ui.Hex(0x22C55E))
+					pulse := ui.TransitionFrom(c, 0.35, 1.0, pulseSpec)
+					ui.Box(c).Size(ui.Px(10), ui.Px(10)).Radius(5).BindOpacity(pulse).Bg(ui.Hex(0x22C55E))
 					ui.Text(c, "Etch Studio — Complex Workspace", text.Style{Size: 15}).Fg(fg)
 					ui.Spacer(c)
 					for b := range 6 {
@@ -268,7 +268,7 @@ func newWorkloadMorphScenario(tb testing.TB, backend string, rec *probe.Recorder
 
 		ui.ZStack(c).Size(ui.Fill, ui.Fill).Bg(ui.Hex(0x0B1120)).Body(func() {
 			ui.Col(c).Size(ui.Fill, ui.Fill).
-				Scale(gridScale).Opacity(gridOp).
+				BindScale(gridScale).BindOpacity(gridOp).
 				Pad(ui.Edge{Left: 24, Top: 24, Right: 24, Bottom: 24}).Gap(12).
 				Body(func() {
 					ui.Text(c, "Workload — Hero Morph Gallery (48 Cards + BackdropBlur Portal)", text.Style{Size: 16}).Fg(fg)
@@ -303,11 +303,11 @@ func newWorkloadMorphScenario(tb testing.TB, backend string, rec *probe.Recorder
 
 				ui.Portal(c, ui.PortalOpts{ZOrder: 120, Modal: true}).Size(ui.Fill, ui.Fill).Body(func() {
 					ui.Box(c).Size(ui.Fill, ui.Fill).
-						Opacity(st.Progress).Bg(ui.RGBA(0.03, 0.05, 0.1, 0.55)).
+						BindOpacity(st.Progress).Bg(ui.RGBA(0.03, 0.05, 0.1, 0.55)).
 						Blur(ui.Blur{Radius: 14, Backdrop: true})
 
 					ui.Col(c).Size(ui.Px(640), ui.Px(500)).Pos(320, 140).
-						Translate(dx, dy).Scale(sc).Opacity(st.Progress).
+						BindTranslate(dx, dy).BindScale(sc).BindOpacity(st.Progress).
 						Bg(ui.Hex(0x162032)).Radius(18).
 						Shadow(ui.Shadow{Color: ui.RGBA(0, 0, 0, 0.45), Blur: 28, OffsetY: 14}).
 						Border(ui.Border{Width: 1, Color: ui.Hex(0x38BDF8)}).
@@ -397,7 +397,7 @@ func newWorkloadAnimListScenario(tb testing.TB, backend string, rec *probe.Recor
 								bg = cardB
 							}
 							ui.Row(c).Size(ui.Px(1100), ui.Px(30)).
-								Pos(0, 0).TranslateY(ySpring).
+								Pos(0, 0).BindTranslateY(ySpring).
 								Bg(bg).Radius(6).Border(ui.Border{Width: 1, Color: ui.Hex(0x334155)}).
 								Pad(ui.Edge{Left: 12, Top: 6}).Cursor(input.CursorPointer).OnClick(workloadNoopClick).
 								Body(func() {
@@ -643,7 +643,7 @@ func newWorkloadIncipitCanvasScenario(tb testing.TB, backend string, rec *probe.
 
 			ui.Presence(c, open, palSpec, func(c *ui.Ctx, st ui.PresenceState) {
 				ui.Portal(c, ui.PortalOpts{ZOrder: 100}).Size(ui.Px(520), ui.Px(260)).
-					Pos(380, 110).TranslateY(ui.Lerp(c, -16, 0, st.Progress)).Opacity(st.Progress).
+					Pos(380, 110).BindTranslateY(ui.Lerp(c, -16, 0, st.Progress)).BindOpacity(st.Progress).
 					Bg(ui.RGBA(0.1, 0.14, 0.24, 0.65)).Radius(14).
 					Blur(ui.Blur{Radius: 16, Backdrop: true}).
 					Shadow(ui.Shadow{Color: ui.RGBA(0, 0, 0, 0.45), Blur: 24, OffsetY: 10}).

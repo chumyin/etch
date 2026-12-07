@@ -341,7 +341,7 @@ func VirtualGrid(c *ui.Ctx, opts VirtualGridOpts) ui.Handle {
 							Float().
 							Pos(0, 0).
 							Size(ui.Px(opts.ColWidth), ui.Px(opts.RowHeight)).
-							Translate(ui.StateFloat(c, pool.xs[slot]), ui.StateFloat(c, pool.ys[slot])).
+							BindTranslate(ui.StateFloat(c, pool.xs[slot]), ui.StateFloat(c, pool.ys[slot])).
 							RelayoutBoundary()
 
 						slotOuter.Body(func() {

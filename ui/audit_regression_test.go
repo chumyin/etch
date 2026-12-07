@@ -72,21 +72,21 @@ func TestAuditStaticAndReactiveLayerTransforms(t *testing.T) {
 	tv := mustTestView(t, 120, 100, uitest.TestViewOptions{}, func(c *ui.Ctx) {
 		ui.Box(c).Fill().Bg(ui.Hex(0x000000)).Body(func() {
 			// 1. Static ScaleXY (distinguishes Y scale from X) + TranslateY.
-			ui.Box(c).Pos(10, 10).Size(ui.Fixed(10), ui.Fixed(10)).
-				ScaleXY(ui.F(1), ui.F(3)).TranslateY(ui.F(10)).Bg(ui.Hex(0x00ff00))
+			ui.Box(c).Pos(10, 10).Size(ui.Px(10), ui.Px(10)).
+				ScaleXY(1, 3).TranslateY(10).Bg(ui.Hex(0x00ff00))
 
 			// 2. Reactive Translate + ScaleXY + Opacity via StateFloat.
-			h := ui.Box(c).Pos(40, 10).Size(ui.Fixed(10), ui.Fixed(10)).
-				Translate(ui.StateFloat(c, rx), ui.StateFloat(c, ry)).
-				ScaleXY(ui.F(1), ui.StateFloat(c, sy)).
-				Opacity(ui.StateFloat(c, op)).
+			h := ui.Box(c).Pos(40, 10).Size(ui.Px(10), ui.Px(10)).
+				BindTranslate(ui.StateFloat(c, rx), ui.StateFloat(c, ry)).
+				BindScaleXY(ui.Lerp(c, 1, 1, ui.Float{}), ui.StateFloat(c, sy)).
+				BindOpacity(ui.StateFloat(c, op)).
 				Bg(ui.Hex(0xff0000))
 			if zeroScale.Get(c) {
-				h.Scale(ui.F(0))
+				h.Scale(0)
 			}
 
 			// 3. Transform3D clear when toggled off incrementally.
-			h3d := ui.Box(c).Pos(80, 10).Size(ui.Fixed(20), ui.Fixed(20)).
+			h3d := ui.Box(c).Pos(80, 10).Size(ui.Px(20), ui.Px(20)).
 				Bg(ui.Hex(0x0000ff))
 			if use3D.Get(c) {
 				h3d.Transform3D([16]float32{
@@ -153,9 +153,9 @@ func TestAuditSettledSpringPersistsAcrossSiblingRebuild(t *testing.T) {
 				target = 60
 			}
 			sp := ui.Spring(c, target, ui.SpringSnappy)
-			ui.Box(c).Pos(10, 10).Size(ui.Fixed(20), ui.Fixed(20)).
-				TranslateX(sp).Bg(ui.Hex(0x00ff00))
-			ui.Box(c).Pos(10, 40).Size(ui.Fixed(40), ui.Fixed(12)).Body(func() {
+			ui.Box(c).Pos(10, 10).Size(ui.Px(20), ui.Px(20)).
+				BindTranslateX(sp).Bg(ui.Hex(0x00ff00))
+			ui.Box(c).Pos(10, 40).Size(ui.Px(40), ui.Px(12)).Body(func() {
 				ui.Text(c, label.Get(c), text.Style{Size: 10}).Fg(ui.Hex(0xffffff))
 			})
 		})
@@ -193,9 +193,9 @@ func TestAuditConcurrentStateChurnAndABASafety(t *testing.T) {
 		ui.Box(c).Fill().Bg(ui.Hex(0x000000)).Body(func() {
 			if show.Get(c) {
 				ui.Key(c, "ab", func() {
-					ui.Box(c).Pos(10, 10).Size(ui.Fixed(30), ui.Fixed(20)).
-						Bg(ui.StateColor(c, col)).Opacity(ui.StateFloat(c, sc))
-					ui.Box(c).Pos(50, 10).Size(ui.Fixed(60), ui.Fixed(20)).Body(func() {
+					ui.Box(c).Pos(10, 10).Size(ui.Px(30), ui.Px(20)).
+						Bg(ui.StateColor(c, col)).BindOpacity(ui.StateFloat(c, sc))
+					ui.Box(c).Pos(50, 10).Size(ui.Px(60), ui.Px(20)).Body(func() {
 						ui.TextState(c, txt, text.Style{Size: 12}).Fg(ui.Hex(0xffffff))
 					})
 				})
@@ -241,17 +241,17 @@ func TestAuditReconcileKeysMixedKindsAndTextColorReset(t *testing.T) {
 			// Mixed kind under the same explicit key ("morph"): Box <-> Text.
 			ui.Key(c, "morph", func() {
 				if !flip.Get(c) {
-					ui.Box(c).Size(ui.Fixed(40), ui.Fixed(20)).Bg(ui.Hex(0x224488))
+					ui.Box(c).Size(ui.Px(40), ui.Px(20)).Bg(ui.Hex(0x224488))
 				} else {
 					ui.Text(c, "OK", text.Style{Size: 14}).Fg(ui.Hex(0xffffff))
 				}
 			})
 			// Explicit typed key collision safety (string "1" vs int 1).
 			ui.Key(c, "1", func() {
-				ui.Box(c).Size(ui.Fixed(12), ui.Fixed(12)).Bg(ui.Hex(0xff0000))
+				ui.Box(c).Size(ui.Px(12), ui.Px(12)).Bg(ui.Hex(0xff0000))
 			})
 			ui.Key(c, 1, func() {
-				ui.Box(c).Size(ui.Fixed(12), ui.Fixed(12)).Bg(ui.Hex(0x00ff00))
+				ui.Box(c).Size(ui.Px(12), ui.Px(12)).Bg(ui.Hex(0x00ff00))
 			})
 
 			// Same-ordinal reused Text with Fg toggling off must reset coldText.color to default.
@@ -303,7 +303,7 @@ func TestAuditNonComparableContextRootAndChildScopes(t *testing.T) {
 						fn := ui.Read(c, ctxFuncKey)
 						sl := ui.Read(c, ctxSliceKey)
 						order = append(order, "child")
-						ui.Box(c).Size(ui.Fixed(float32(len(sl)*10+fn())), ui.Fixed(10)).Bg(ui.Hex(0x4488cc))
+						ui.Box(c).Size(ui.Px(float32(len(sl)*10+fn())), ui.Px(10)).Bg(ui.Hex(0x4488cc))
 					})
 				})
 			})
@@ -314,7 +314,7 @@ func TestAuditNonComparableContextRootAndChildScopes(t *testing.T) {
 			if condRead.Get(c) {
 				v = condVal.Get(c)
 			}
-			ui.Box(c).Size(ui.Fixed(float32(10+v)), ui.Fixed(10)).Bg(ui.Hex(0x228844))
+			ui.Box(c).Size(ui.Px(float32(10+v)), ui.Px(10)).Bg(ui.Hex(0x228844))
 		})
 	})
 	tv.StepFrame(0)
@@ -361,20 +361,19 @@ func TestAuditColorCompositionFluentOrderAndBindings(t *testing.T) {
 	tv := mustTestView(t, 160, 80, uitest.TestViewOptions{}, func(c *ui.Ctx) {
 		ui.Box(c).Fill().Bg(ui.Hex(0x000000)).Body(func() {
 			// .Bg before .Squircle + .Border
-			ui.Box(c).Pos(4, 4).Size(ui.Fixed(30), ui.Fixed(30)).
+			ui.Box(c).Pos(4, 4).Size(ui.Px(30), ui.Px(30)).
 				Bg(ui.Hex(0x00ff00)).Radius(6).CornerStyle(ui.CornerContinuous).
 				Border(ui.Border{Width: 2, Color: ui.Hex(0xffffff)})
 
-			// Alpha(StateColor, Const(0.5))
-			ui.Box(c).Pos(40, 4).Size(ui.Fixed(30), ui.Fixed(30)).
-				Bg(ui.Alpha(c, ui.StateColor(c, base), ui.F(0.5)))
+			// StateColor + Opacity(0.5)
+			ui.Box(c).Pos(40, 4).Size(ui.Px(30), ui.Px(30)).
+				Bg(ui.StateColor(c, base)).Opacity(0.5)
 
-			// Nested MixIn + Lerp + Alpha
-			nested := ui.Alpha(c,
-				ui.MixIn(c, ui.MixOklab, ui.StateColor(c, base), ui.StateColor(c, mix), ui.Lerp(c, 0, 1, ui.StateFloat(c, tSt))),
-				ui.Lerp(c, 0.2, 1.0, ui.StateFloat(c, aSt)),
-			)
-			ui.Box(c).Pos(80, 4).Size(ui.Fixed(30), ui.Fixed(30)).Bg(nested)
+			// Nested Mix + Lerp + BindOpacity
+			nested := ui.Mix(c, ui.StateColor(c, base), ui.StateColor(c, mix), ui.Lerp(c, 0, 1, ui.StateFloat(c, tSt)))
+			ui.Box(c).Pos(80, 4).Size(ui.Px(30), ui.Px(30)).
+				Bg(nested).
+				BindOpacity(ui.Lerp(c, 0.2, 1.0, ui.StateFloat(c, aSt)))
 		})
 	})
 	tv.StepFrame(0)
@@ -383,7 +382,7 @@ func TestAuditColorCompositionFluentOrderAndBindings(t *testing.T) {
 	}
 
 	if got := pxAt(tv, 55, 19); got[0] < 100 || got[0] > 160 {
-		t.Fatalf("Alpha(StateColor, 0.5) unexpected pixel %v", got)
+		t.Fatalf("StateColor + Opacity(0.5) unexpected pixel %v", got)
 	}
 	base.Set(ui.Hex(0x00ff00))
 	tSt.Set(1.0)
@@ -402,14 +401,14 @@ func TestAuditShadowsLayersZOrderAndTextPaint(t *testing.T) {
 	tv := mustTestView(t, 200, 120, uitest.TestViewOptions{}, func(c *ui.Ctx) {
 		ui.Box(c).Fill().Bg(ui.Hex(0x181820)).Body(func() {
 			// ZStack + explicit ZOrder sibling break.
-			ui.ZStack(c).Pos(8, 8).Size(ui.Fixed(40), ui.Fixed(40)).Body(func() {
-				ui.Box(c).ZOrder(5).Size(ui.Fixed(30), ui.Fixed(30)).Bg(ui.Hex(0xff0000))
-				ui.Box(c).ZOrder(1).Size(ui.Fixed(30), ui.Fixed(30)).Bg(ui.Hex(0x00ff00))
+			ui.ZStack(c).Pos(8, 8).Size(ui.Px(40), ui.Px(40)).Body(func() {
+				ui.Box(c).ZOrder(5).Size(ui.Px(30), ui.Px(30)).Bg(ui.Hex(0xff0000))
+				ui.Box(c).ZOrder(1).Size(ui.Px(30), ui.Px(30)).Bg(ui.Hex(0x00ff00))
 			})
 
 			// Layered container ZOrder>=2 keeps its own Bg below higher-ZOrder children,
 			// AND keeps outer shadow visible outside clip bounds!
-			outer := ui.Box(c).Pos(60, 16).Size(ui.Fixed(36), ui.Fixed(36)).
+			outer := ui.Box(c).Pos(60, 16).Size(ui.Px(36), ui.Px(36)).
 				Clip(ui.ClipRounded).Radius(6).ZOrder(2).
 				Bg(ui.Hex(0x2244aa)).
 				Shadow(ui.Shadow{Blur: 8, OffsetY: 4, Color: ui.HexA(0xffffffaa)})
@@ -417,16 +416,16 @@ func TestAuditShadowsLayersZOrderAndTextPaint(t *testing.T) {
 				outer.Clip(ui.ClipNone).ZOrder(0)
 			}
 			outer.Body(func() {
-				ui.Box(c).Pos(6, 6).ZOrder(3).Size(ui.Fixed(16), ui.Fixed(16)).Bg(ui.Hex(0xffff00))
+				ui.Box(c).Pos(6, 6).ZOrder(3).Size(ui.Px(16), ui.Px(16)).Bg(ui.Hex(0xffff00))
 			})
 
 			// Inset shadow persists across rebuilds.
-			ui.Box(c).Pos(116, 16).Size(ui.Fixed(36), ui.Fixed(36)).
+			ui.Box(c).Pos(116, 16).Size(ui.Px(36), ui.Px(36)).
 				Radius(6).Bg(ui.Hex(0x88aacc)).
 				Shadow(ui.Shadow{Blur: 6, Inset: true, OffsetY: 2, Color: ui.HexA(0x000000aa)})
 
 			// Unlayered Text with .Bg + .Border + dynamic TextState growth reflow.
-			ui.Box(c).Pos(10, 68).Size(ui.Fixed(80), ui.Hug).Body(func() {
+			ui.Box(c).Pos(10, 68).Size(ui.Px(80), ui.Hug).Body(func() {
 				ui.TextState(c, msg, text.Style{Size: 12}).
 					Fg(ui.Hex(0xffffff)).
 					Bg(ui.Hex(0x334455)).
@@ -478,7 +477,7 @@ func TestAuditLayoutBasicStyleFluentAndTestViewHelpers(t *testing.T) {
 			})
 			// Ensure Spring respects SetReducedMotion via SetEnv/ViewOptions.
 			sp := ui.SpringFrom(c, 0, 20, ui.SpringSnappy)
-			ui.Box(c).Size(ui.Fixed(10), ui.Fixed(10)).TranslateX(sp).Bg(ui.Hex(0x00ff00))
+			ui.Box(c).Size(ui.Px(10), ui.Px(10)).BindTranslateX(sp).Bg(ui.Hex(0x00ff00))
 		})
 	})
 	tv.StepFrame(0)
@@ -504,12 +503,12 @@ func TestClippedOuterShadowTracksTransformAndOpacity(t *testing.T) {
 	tv := mustTestView(t, 240, 160, uitest.TestViewOptions{}, func(c *ui.Ctx) {
 		builds++
 		ui.Box(c).Fill().Bg(ui.Hex(0x10141c)).Body(func() {
-			box := ui.Box(c).Pos(20, 20).Size(ui.Fixed(40), ui.Fixed(40)).
+			box := ui.Box(c).Pos(20, 20).Size(ui.Px(40), ui.Px(40)).
 				Radius(10).
 				TransformOrigin(0.5, 0.5).
-				TranslateX(ui.StateFloat(c, tx)).
-				Scale(ui.StateFloat(c, sc)).
-				Opacity(ui.StateFloat(c, op)).
+				BindTranslateX(ui.StateFloat(c, tx)).
+				BindScale(ui.StateFloat(c, sc)).
+				BindOpacity(ui.StateFloat(c, op)).
 				Bg(ui.Hex(0x2244aa))
 			if clipped.Get(c) {
 				box.CornerStyle(ui.CornerContinuous).Clip(ui.ClipRounded).

@@ -217,7 +217,7 @@ func TestScrollCleanupZeroesExprIDs(t *testing.T) {
 					Box(c).Size(Px(120), Px(240)).Bg(Hex(0x334155))
 				})
 			scrollNodeID = h.id
-			Box(c).Pos(0, 0).Size(Px(10), Px(10)).TranslateY(st.ProgressY(c).Mul(c, 40)).Bg(Hex(0x38bdf8))
+			Box(c).Pos(0, 0).Size(Px(10), Px(10)).BindTranslateY(st.ProgressY(c).Mul(c, 40)).Bg(Hex(0x38bdf8))
 		})
 	}, TestViewOptions{Width: 120, Height: 120, Scale: 1, Backend: "software"})
 	if err != nil {
@@ -381,9 +381,9 @@ func TestScrollStateOffsetXAndProgressX(t *testing.T) {
 				})
 			// Knob moves X from 0 -> 80 via ProgressX (maxX = 200), while second indicator uses OffsetX*0.25.
 			Box(c).Pos(0, 10).Size(Px(10), Px(10)).
-				TranslateX(st.ProgressX(c).Mul(c, 80)).Bg(Hex(0xff0000))
+				BindTranslateX(st.ProgressX(c).Mul(c, 80)).Bg(Hex(0xff0000))
 			Box(c).Pos(0, 35).Size(Px(10), Px(10)).
-				TranslateX(st.OffsetX(c).Mul(c, 0.25)).Bg(Hex(0x00ff00))
+				BindTranslateX(st.OffsetX(c).Mul(c, 0.25)).Bg(Hex(0x00ff00))
 		})
 	}, TestViewOptions{Width: 100, Height: 60, Scale: 1, Backend: "software"})
 	if err != nil {
@@ -476,6 +476,11 @@ func TestLongSessionChurnZeroLeaks(t *testing.T) {
 	}
 	if len(v.coldGrids) > 4 {
 		t.Fatalf("coldGrids not trimmed: len=%d", len(v.coldGrids))
+	}
+	waitCtx, waitCancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer waitCancel()
+	if err := tv.View.WaitTasks(waitCtx); err != nil {
+		t.Fatalf("WaitTasks: %v", err)
 	}
 	if n := v.ActiveTasks(); n != 0 {
 		t.Fatalf("expected 0 active tasks after unmount, got %d", n)

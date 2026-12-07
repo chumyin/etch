@@ -52,9 +52,9 @@ func TestPositionalKeyIdentityAndExplicitPrefixDisjoint(t *testing.T) {
 
 			ui.Scope(c, func(c *ui.Ctx) {
 				sp := ui.Spring(c, float32(tick.Get(c)*10), ui.SpringSnappy)
-				tw := ui.Tween(c, 0, 1, motion.TweenSpec{Duration: 100 * time.Millisecond})
+				tw := ui.TransitionFrom(c, 0, 1, ui.TransitionSpec{Duration: 100 * time.Millisecond})
 				tr := ui.Transition(c, 1, motion.TransitionSpec{Duration: 100 * time.Millisecond})
-				ui.Box(c).Size(ui.Px(20), ui.Px(20)).TranslateX(sp).Opacity(tw).Scale(tr).Bg(ui.Hex(0x2563EB))
+				ui.Box(c).Size(ui.Px(20), ui.Px(20)).BindTranslateX(sp).BindOpacity(tw).BindScale(tr).Bg(ui.Hex(0x2563EB))
 			})
 
 			ui.ScopeWhen(c, dirtyWhen, func(c *ui.Ctx) {
@@ -67,19 +67,14 @@ func TestPositionalKeyIdentityAndExplicitPrefixDisjoint(t *testing.T) {
 					presMounts++
 					return &posDispose{id: 3, disposed: &disposed}
 				})
-				ui.Box(c).Size(ui.Px(12), ui.Px(12)).Opacity(st.Progress).Bg(ui.Hex(0xF59E0B))
+				ui.Box(c).Size(ui.Px(12), ui.Px(12)).BindOpacity(st.Progress).Bg(ui.Hex(0xF59E0B))
 			})
 
-			ui.PresenceCustom(c, showCust.Get(c), func(c *ui.Ctx, st ui.PresenceState) {
-				if !st.Exiting {
-					_ = ui.Use(c, func() *posDispose {
-						custMounts++
-						return &posDispose{id: 4, disposed: &disposed}
-					})
-				}
-				if st.Exiting {
-					st.Done()
-				}
+			ui.PresenceWith(c, showCust.Get(c), ui.PresenceOpts{Enter: motion.TransitionSpec{Instant: true}}, func(c *ui.Ctx, st ui.PresenceState) {
+				_ = ui.Use(c, func() *posDispose {
+					custMounts++
+					return &posDispose{id: 4, disposed: &disposed}
+				})
 				ui.Box(c).Size(ui.Px(12), ui.Px(12)).Bg(ui.Hex(0xEF4444))
 			})
 		})
@@ -133,7 +128,7 @@ func TestPositionalScopeUseSpringZeroAllocs(t *testing.T) {
 				stateVal := ui.Use(c, func() *int { x := 7; return &x })
 				_ = *stateVal + v
 				sp := ui.Spring(c, targ, ui.SpringSnappy)
-				ui.Box(c).Size(ui.Px(40), ui.Px(20)).TranslateX(sp).Bg(ui.Hex(0x3B82F6))
+				ui.Box(c).Size(ui.Px(40), ui.Px(20)).BindTranslateX(sp).Bg(ui.Hex(0x3B82F6))
 			})
 		})
 	}, uitest.TestViewOptions{Width: 200, Height: 80, Scale: 1, Backend: "software"})
@@ -290,11 +285,11 @@ func TestExplicitSlotKeysScopedByParentAndDisambiguatedOnCollision(t *testing.T)
 			// Initial Snap immediately followed by non-snap Follow reuses cleanly without duplicate warning.
 			if step == 0 {
 				ui.Key(c, "jump-follow", func() {
-					_ = ui.AnimateFloatSnap(c, 0, true, ui.SpringSpec{Stiffness: 400, Damping: 35, Mass: 1})
+					_ = ui.AnimateFloat(c, 0, ui.SpringSpec{Stiffness: 400, Damping: 35, Mass: 1, Instant: true})
 				})
 			}
 			ui.Key(c, "jump-follow", func() {
-				jumpVal = ui.AnimateFloatSnap(c, 100, false, ui.SpringSpec{Stiffness: 400, Damping: 35, Mass: 1})
+				jumpVal = ui.AnimateFloat(c, 100, ui.SpringSpec{Stiffness: 400, Damping: 35, Mass: 1})
 			})
 		})
 	}, uitest.TestViewOptions{Width: 200, Height: 120, Scale: 1, Backend: "software"})
@@ -379,7 +374,7 @@ func TestShapeBPlusKeyRefUseStateAndDiagnostics(t *testing.T) {
 					ui.Box(c).Ref(targetRef).Size(ui.Px(60), ui.Px(20)).Focusable()
 				})
 			}
-			ui.AnchorBox(c).Ref(popRef).Size(ui.Px(40), ui.Px(16)).AnchorTo(targetRef, ui.AnchorOpts{
+			ui.Box(c).Float().Ref(popRef).Size(ui.Px(40), ui.Px(16)).AnchorTo(targetRef, ui.AnchorOpts{
 				Side:   ui.AnchorBottom,
 				Offset: 4,
 			})

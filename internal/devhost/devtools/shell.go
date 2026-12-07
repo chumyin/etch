@@ -276,8 +276,8 @@ func renderShell(c *ui.Ctx, st *Store) {
 										},
 									).
 										MaxW(ui.Px(460)).
-										TranslateY(ui.Lerp(c, 12, 0, ps.Progress)).
-										Opacity(ps.Progress)
+										BindTranslateY(ui.Lerp(c, 12, 0, ps.Progress)).
+										BindOpacity(ps.Progress)
 								})
 							})
 
@@ -298,8 +298,8 @@ func renderShell(c *ui.Ctx, st *Store) {
 										},
 									).
 										MaxW(ui.Px(460)).
-										TranslateY(ui.Lerp(c, 12, 0, ps.Progress)).
-										Opacity(ps.Progress)
+										BindTranslateY(ui.Lerp(c, 12, 0, ps.Progress)).
+										BindOpacity(ps.Progress)
 								})
 							})
 
@@ -324,8 +324,8 @@ func renderShell(c *ui.Ctx, st *Store) {
 										},
 									).
 										MaxW(ui.Px(460)).
-										TranslateY(ui.Lerp(c, 12, 0, ps.Progress)).
-										Opacity(ps.Progress)
+										BindTranslateY(ui.Lerp(c, 12, 0, ps.Progress)).
+										BindOpacity(ps.Progress)
 								})
 							})
 
@@ -346,8 +346,8 @@ func renderShell(c *ui.Ctx, st *Store) {
 										"", "", nil,
 									).
 										MaxW(ui.Px(460)).
-										TranslateY(ui.Lerp(c, 12, 0, ps.Progress)).
-										Opacity(ps.Progress)
+										BindTranslateY(ui.Lerp(c, 12, 0, ps.Progress)).
+										BindOpacity(ps.Progress)
 								})
 							})
 						})

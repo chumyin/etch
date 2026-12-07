@@ -443,7 +443,7 @@ func NumberInput(
 					OnBlur: func() {
 						commitText(clampOnBlur)
 					},
-				}).AddOnKeyDown(func(ev *ui.InputEvent) {
+				}).OnKeyDown(func(ev *ui.InputEvent) {
 					if o.Disabled {
 						return
 					}

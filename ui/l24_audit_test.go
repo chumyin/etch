@@ -129,7 +129,7 @@ func TestAnchorCustomHitRegionNoPanicAndHideLayerSafety(t *testing.T) {
 				Key(c, "decoy", func() {
 					Box(c).
 						Size(Px(40), Px(20)).
-						TranslateX(F(1)).
+						TranslateX(1).
 						Bg(Hex(0x64748B))
 				})
 			}
@@ -139,7 +139,7 @@ func TestAnchorCustomHitRegionNoPanicAndHideLayerSafety(t *testing.T) {
 				Body(func() {
 					ah := Box(c).
 						Size(Px(boxW.Get(c)), Px(200)).
-						TranslateX(F(txOff.Get(c)))
+						TranslateX(txOff.Get(c))
 					if hideAnchor.Get(c) {
 						ah.hidden()
 					}
@@ -278,7 +278,7 @@ func TestPresenceModalPortalNestedScopeDragHoverAndCustomWaitFor(t *testing.T) {
 				Presence(c, showModal.Get(c), spec, func(c *Ctx, st PresenceState) {
 					Box(c).
 						Size(Px(100), Px(100)).
-						Opacity(st.Progress).
+						BindOpacity(st.Progress).
 						Portal(PortalOpts{
 							Modal:            true,
 							DismissOnEscape:  true,
@@ -424,32 +424,25 @@ func TestPresenceModalPortalNestedScopeDragHoverAndCustomWaitFor(t *testing.T) {
 		}
 	})
 
-	// Subtest C: PresenceCustom duplicate WaitFor on same track + mid-exit parent rebuild.
-	t.Run("CustomWaitForDedupAndMidExitRebuild", func(t *testing.T) {
+	// Subtest C: PresenceWith Spring-driven exit + mid-exit parent rebuild.
+	t.Run("SpringPresenceMidExitRebuild", func(t *testing.T) {
 		t.Parallel()
 		showCustom := NewState(true)
 		parentBump := NewState(0)
 		exitDraws := 0
 		unmountCalls := 0
+		springSpec := motion.SpringSnappy
 
 		tv, err := NewTestView(func(c *Ctx) {
 			_ = parentBump.Get(c)
 			Col(c).Size(Px(80), Px(80)).Body(func() {
-				PresenceCustom(c, showCustom.Get(c), func(c *Ctx, st PresenceState) {
-					target := float32(1)
+				PresenceWith(c, showCustom.Get(c), PresenceOpts{Spring: &springSpec}, func(c *Ctx, st PresenceState) {
 					if st.Exiting {
 						exitDraws++
-						target = 0
-					}
-					opVal := SpringFrom(c, 1, target, motion.SpringSnappy)
-					if st.Exiting {
-						// Register the same track twice.
-						st.WaitFor(opVal)
-						st.WaitFor(opVal)
 					}
 					Box(c).
 						Size(Px(60), Px(60)).
-						Opacity(opVal).
+						BindOpacity(st.Progress).
 						Bg(Hex(0xF97316)).
 						Anchor(func(a *NodeAnchor) {
 							if a.Visible && a.OnUnmount == nil {
@@ -478,7 +471,7 @@ func TestPresenceModalPortalNestedScopeDragHoverAndCustomWaitFor(t *testing.T) {
 
 		tv.Settle(80)
 		if unmountCalls != 1 {
-			t.Fatalf("expected PresenceCustom to settle and unmount once after duplicate WaitFor + mid-exit rebuild, got %d", unmountCalls)
+			t.Fatalf("expected PresenceWith spring to settle and unmount once after mid-exit rebuild, got %d", unmountCalls)
 		}
 	})
 }
@@ -512,7 +505,7 @@ func BenchmarkPresenceSteadyZeroAlloc(b *testing.B) {
 	tick := NewState(0)
 	steadySpec := TransitionDefault
 	bodyFn := func(c *Ctx, st PresenceState) {
-		Box(c).Size(Px(64), Px(32)).Opacity(st.Progress).Bg(Hex(0x10B981))
+		Box(c).Size(Px(64), Px(32)).BindOpacity(st.Progress).Bg(Hex(0x10B981))
 	}
 
 	rt := engine.NewRuntime(engine.RuntimeOptions{Backend: "software"})
@@ -743,7 +736,7 @@ func TestRecycledLayerIDAndReorderedLayeredSiblingsPaintOrder(t *testing.T) {
 					ZStack(c).Size(Px(160), Px(120)).Body(func() {
 						if !flipped.Get(c) {
 							Key(c, "desk", func() {
-								Box(c).Size(Px(160), Px(120)).Opacity(F(0.5)).Isolate(BlendNormal).
+								Box(c).Size(Px(160), Px(120)).Opacity(0.5).Isolate(BlendNormal).
 									Bg(Hex(0xFF0000))
 							})
 							Key(c, "activePage", func() {
@@ -756,7 +749,7 @@ func TestRecycledLayerIDAndReorderedLayeredSiblingsPaintOrder(t *testing.T) {
 									Clip(ClipRounded).Radius(8).Bg(Hex(0x1B263B))
 							})
 							Key(c, "desk", func() {
-								Box(c).Size(Px(160), Px(120)).Opacity(F(0.5)).Isolate(BlendNormal).
+								Box(c).Size(Px(160), Px(120)).Opacity(0.5).Isolate(BlendNormal).
 									Bg(Hex(0xFF0000))
 							})
 						}

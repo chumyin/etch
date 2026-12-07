@@ -19,7 +19,7 @@ func TestDevCallsiteAttributionZeroDefaultAndOptIn(t *testing.T) {
 			if showExtra.Get(c) {
 				ui.Key(c, "extra", func() {
 					ui.Box(c).Size(ui.Px(40), ui.Px(20)).
-						AccessLabel(0, "extra-callsite")
+						Access(ui.Access{Label: "extra-callsite"})
 				})
 			}
 		})

@@ -150,7 +150,7 @@ func renderDialog(
 					dismissWith(focus.DismissOutside)
 				},
 			}).
-				InsetAll(0).
+				Inset(ui.PadAll(0)).
 				Align(ui.AlignCenter, ui.AlignCenter).
 				OnKeyDown(func(ev *ui.InputEvent) {
 					if dismissEscape && ev.Key == input.KeyEscape {
@@ -165,7 +165,7 @@ func renderDialog(
 			root.Body(func() {
 				backdrop := ui.Box(c).
 					Float().
-					InsetAll(0)
+					Inset(ui.PadAll(0))
 				if modal {
 					if dismissOutside {
 						backdrop = backdrop.Input(ui.Input{

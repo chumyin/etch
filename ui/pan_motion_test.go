@@ -78,7 +78,9 @@ func TestAnimateFloatSpringRebuildAndSnap(t *testing.T) {
 
 	tv, err := NewTestView(func(c *Ctx) {
 		builds++
-		w := AnimateFloatSnap(c, targetW.Get(c), snapMode.Get(c), motion.SpringSnappy.ForDIP())
+		spec := motion.SpringSnappy.ForDIP()
+		spec.Instant = snapMode.Get(c)
+		w := AnimateFloat(c, targetW.Get(c), spec)
 		lastW = w
 		Box(c).Pos(10, 10).Size(Px(w), Px(32)).Bg(RGBA(1, 0, 0, 1))
 	}, TestViewOptions{Width: 260, Height: 100, Scale: 1, Backend: "software"})

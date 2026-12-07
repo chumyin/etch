@@ -12,19 +12,13 @@ import (
 
 // Float is an 8 B pointer-free scalar value holding either a literal float32
 // (handle == 0) or a build-scratch handle to a reactive State[float32], Spring,
-// Tween, ScrollState offset/progress, or L1 expression DAG combinator.
+// Transition, ScrollState offset/progress, or L1 expression DAG combinator.
 type Float struct {
 	val    float32
 	handle uint32
 }
 
 var _ = [1]struct{}{}[unsafe.Sizeof(Float{})-8]
-
-// Const returns a literal constant Float.
-func Const(v float32) Float { return Float{val: v} }
-
-// F is a concise alias for Const.
-func F(v float32) Float { return Float{val: v} }
 
 // Value returns the scalar's latest known value at build time.
 func (f Float) Value() float32 { return f.val }
@@ -314,17 +308,12 @@ func (s *SpringState) Float(c *Ctx) Float {
 
 // AnimateFloat smoothly drives a reactive Go-side float32 across target changes using a
 // persistent spring slot in the current scope, automatically scheduling layout/paint updates
-// until settled (zero active frames and zero rebuilds at rest).
+// until settled (zero active frames and zero rebuilds at rest). Set spec.Instant = true to snap.
 func AnimateFloat(c *Ctx, target float32, spec SpringSpec) float32 {
-	return AnimateFloatSnap(c, target, false, spec)
-}
-
-// AnimateFloatSnap behaves like AnimateFloat, snapping immediately to target when snap is true.
-func AnimateFloatSnap(c *Ctx, target float32, snap bool, spec SpringSpec) float32 {
 	if c == nil || c.v == nil || c.v.surf == nil {
 		return target
 	}
-	return c.acquireScopeSpring(target, target, snap, spec)
+	return c.acquireScopeSpring(target, target, spec.Instant, spec)
 }
 
 // AnimateFloatFrom creates a scope-bound spring seeded at initial when first mounted
@@ -333,21 +322,7 @@ func AnimateFloatFrom(c *Ctx, initial, target float32, spec SpringSpec) float32 
 	if c == nil || c.v == nil || c.v.surf == nil {
 		return target
 	}
-	return c.acquireScopeSpring(initial, target, false, spec)
-}
-
-// Tween creates or retargets a motion.Tween track animating from -> to.
-func Tween(c *Ctx, from, to float32, spec TweenSpec) Float {
-	if c == nil || c.v == nil || c.v.surf == nil {
-		return Float{val: to}
-	}
-	slot := c.acquireTween(from, to, spec)
-	id := c.allocFloatExpr(floatExpr{
-		kind:  floatExprTrack,
-		track: slot.track,
-		val:   slot.curVal,
-	})
-	return Float{val: slot.curVal, handle: id}
+	return c.acquireScopeSpring(initial, target, spec.Instant, spec)
 }
 
 // Transition creates or smoothly retargets a master-clock motion.Transition track seeded at initial target.
@@ -542,32 +517,6 @@ func (f Float) Add(c *Ctx, d float32) Float {
 		op:   binding.ExprAdd,
 		argA: f.handle,
 		c0:   d,
-		val:  cur,
-	})
-	return Float{val: cur, handle: id}
-}
-
-// Smoothstep evaluates Hermite smoothstep across [edge0, edge1] for t, constant-folding
-// when t is constant or building an L1 rt/binding.ExprSmoothstep node when reactive.
-func Smoothstep(c *Ctx, edge0, edge1 float32, t Float) Float {
-	var cur float32
-	if span := edge1 - edge0; span == 0 {
-		if t.val >= edge1 {
-			cur = 1
-		}
-	} else {
-		u := clamp01((t.val - edge0) / span)
-		cur = u * u * (3 - 2*u)
-	}
-	if t.handle == 0 || c == nil {
-		return Float{val: cur}
-	}
-	id := c.allocFloatExpr(floatExpr{
-		kind: floatExprOp,
-		op:   binding.ExprSmoothstep,
-		argA: t.handle,
-		c0:   edge0,
-		c1:   edge1,
 		val:  cur,
 	})
 	return Float{val: cur, handle: id}

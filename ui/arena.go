@@ -401,7 +401,7 @@ func (v *View) allocColdLayer(n *hotNode) *coldLayer {
 		idx = uint32(len(v.coldLayers))
 		v.coldLayers = appendSlab(v.coldLayers, coldLayer{})
 	}
-	v.coldLayers[idx] = coldLayer{sx: Const(1), sy: Const(1), op: Const(1), opacity: 1}
+	v.coldLayers[idx] = coldLayer{sx: Float{val: 1}, sy: Float{val: 1}, op: Float{val: 1}, opacity: 1}
 	n.coldLayer = idx
 	return &v.coldLayers[idx]
 }

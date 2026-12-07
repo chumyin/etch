@@ -32,8 +32,8 @@ func TestHandleNonDestructiveChains(t *testing.T) {
 				AddDescribedBy(descRef).
 				AddErrorMessage(errRef).
 				SetInvalid(true).
-				AddOnClick(func(*ui.InputEvent) { clicks = append(clicks, "user") }).
-				AddOnKeyDown(func(ev *ui.InputEvent) {
+				OnClick(func(*ui.InputEvent) { clicks = append(clicks, "user") }).
+				OnKeyDown(func(ev *ui.InputEvent) {
 					if ev.Key == input.KeyEnter {
 						keys = append(keys, "user")
 					}

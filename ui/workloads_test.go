@@ -354,10 +354,8 @@ type workloadFieldScenario struct {
 
 func newWorkloadFieldScenario(tb testing.TB, backend string, rec *probe.Recorder) *workloadFieldScenario {
 	tb.Helper()
-	loopSpec := motion.TweenSpec{
+	loopSpec := ui.TransitionSpec{
 		Duration: 600 * time.Millisecond,
-		Repeat:   -1,
-		Reverse:  true,
 		Bezier:   motion.EaseStandard,
 	}
 	presSpec := motion.TransitionSpec{
@@ -378,13 +376,13 @@ func newWorkloadFieldScenario(tb testing.TB, backend string, rec *probe.Recorder
 			ui.Box(c).Size(ui.Fill, ui.Fill).Body(func() {
 				for i := range 80 {
 					ui.Key(c, i, func() {
-						tw := ui.Tween(c, 0, 28, loopSpec)
+						tw := ui.TransitionFrom(c, 0, 28, loopSpec)
 						x := float32((i%10)*120 + 24)
 						y := float32((i/10)*92 + 28)
 						ui.Box(c).
 							Size(ui.Px(96), ui.Px(72)).
 							Pos(x, y).
-							Translate(tw, ui.Const(0)).
+							BindTranslateX(tw).
 							Bg(cardBg).
 							Radius(10).
 							Border(ui.Border{Width: 1, Color: cardBorder}).
@@ -402,8 +400,8 @@ func newWorkloadFieldScenario(tb testing.TB, backend string, rec *probe.Recorder
 				ui.Col(c).
 					Size(ui.Px(320), ui.Fill).
 					Pos(float32(workloadWidth-320), 0).
-					TranslateX(ui.Lerp(c, 320, 0, st.Progress)).
-					Opacity(st.Progress).
+					BindTranslateX(ui.Lerp(c, 320, 0, st.Progress)).
+					BindOpacity(st.Progress).
 					Bg(ui.Hex(0x162032)).
 					Border(ui.Border{Width: 1, Color: ui.Hex(0x475569)}).
 					Pad(ui.Edge{Left: 20, Top: 24, Right: 20, Bottom: 24}).
@@ -672,10 +670,8 @@ type workloadGlassScenario struct {
 func newWorkloadGlassScenario(tb testing.TB, backend string, rec *probe.Recorder) *workloadGlassScenario {
 	tb.Helper()
 	s := &workloadGlassScenario{}
-	loopSpec := motion.TweenSpec{
+	loopSpec := ui.TransitionSpec{
 		Duration: 900 * time.Millisecond,
-		Repeat:   -1,
-		Reverse:  true,
 		Bezier:   motion.EaseInOut,
 	}
 	palette := [4]ui.Color{
@@ -723,11 +719,11 @@ func newWorkloadGlassScenario(tb testing.TB, backend string, rec *probe.Recorder
 				})
 
 			// Animated floating glass Portal popover
-			popMove := ui.Tween(c, 0, 220, loopSpec)
+			popMove := ui.TransitionFrom(c, 0, 220, loopSpec)
 			ui.Portal(c, ui.PortalOpts{ZOrder: 50}).
 				Size(ui.Px(360), ui.Px(220)).
 				Pos(360, 220).
-				Translate(popMove, ui.Const(0)).
+				BindTranslateX(popMove).
 				Bg(ui.RGBA(0.1, 0.14, 0.24, 0.52)).
 				Radius(16).
 				Blur(ui.Blur{Radius: 16, Backdrop: true}).

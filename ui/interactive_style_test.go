@@ -225,7 +225,7 @@ func TestInteractiveStyleFgAndOpacity(t *testing.T) {
 			Box(c).
 				Size(Px(100), Px(40)).
 				Bg(RGBA(1, 0, 0, 1)).
-				Hover(Style{}.Opacity(F(0.25)))
+				Hover(Style{}.Opacity(0.25))
 			Row(c).
 				Size(Px(100), Px(40)).
 				Body(func() {

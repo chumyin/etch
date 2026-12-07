@@ -107,7 +107,7 @@ func ContextMenu(
 			renderTarget(c, targetH)
 		}
 		targetH.
-			AddOnPointerDown(func(ev *ui.InputEvent) {
+			OnPointerDown(func(ev *ui.InputEvent) {
 				secondary := ev.Button == input.ButtonSecondary || (ctrlClick && ev.Button == input.ButtonPrimary && ev.Mods&input.ModCtrl != 0)
 				if secondary {
 					openAt(ev.WindowX, ev.WindowY, false)
@@ -115,7 +115,7 @@ func ContextMenu(
 					ev.StopPropagation()
 				}
 			}).
-			AddOnKeyDown(func(ev *ui.InputEvent) {
+			OnKeyDown(func(ev *ui.InputEvent) {
 				if ev.Key == input.KeyContextMenu || (ev.Key == input.KeyF10 && ev.Mods&input.ModShift != 0) {
 					openAt(float32(slot.targetBounds.X), float32(slot.targetBounds.Y+slot.targetBounds.H), true)
 					ev.StopPropagation()

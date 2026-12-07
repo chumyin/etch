@@ -30,7 +30,7 @@ func TestDisclosurePresenceControlsAndActions(t *testing.T) {
 				},
 				func(c *ui.Ctx, _ ui.Handle, st ui.PresenceState) {
 					contentBuilds++
-					ui.Box(c).Size(ui.Fill, ui.Px(40)).Opacity(st.Progress)
+					ui.Box(c).Size(ui.Fill, ui.Px(40)).BindOpacity(st.Progress)
 				},
 				control.DisclosureOpts{
 					Label:        "Details",

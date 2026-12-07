@@ -615,9 +615,9 @@ func (v *View) resetNodePaintOnReuse(id NodeID) {
 		cl.isolate = false
 		cl.opacity = 1
 		cl.tx, cl.ty = Float{}, Float{}
-		cl.sx, cl.sy = Const(1), Const(1)
+		cl.sx, cl.sy = Float{val: 1}, Float{val: 1}
 		cl.rot = Float{}
-		cl.op = Const(1)
+		cl.op = Float{val: 1}
 		cl.originX = 0
 		cl.originY = 0
 		cl.has3D = false

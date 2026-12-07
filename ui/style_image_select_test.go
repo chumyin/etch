@@ -19,14 +19,14 @@ func TestStyleFullParityAndMergePrecedence(t *testing.T) {
 		Align(ui.AlignCenter, ui.AlignCenter).
 		Gap(6).
 		Bg(ui.Hex(0x111111)).
-		Translate(ui.F(4), ui.F(8)).
-		ScaleXY(ui.F(1.2), ui.F(1.2)).
+		Translate(4, 8).
+		ScaleXY(1.2, 1.2).
 		HoverBg(ui.Hex(0x222222)).
 		Opaque()
 	over := ui.Style{}.
 		Align(ui.AlignEnd, ui.AlignEnd).
 		Justify(ui.AlignEnd).
-		Rotate(ui.F(0.25)).
+		Rotate(0.25).
 		PassThrough().
 		Group()
 	merged := base.Merge(over)

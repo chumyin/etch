@@ -1,7 +1,6 @@
 package ui_test
 
 import (
-	"slices"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -15,16 +14,14 @@ import (
 
 type themeTokenBag struct {
 	Accent uint32
-	Tags   []string
+	Tag    string
 }
 
 var (
 	ctxUnrelated = ui.NewContext(0)
-	ctxThemeBag  = ui.NewContextWithEqual(themeTokenBag{}, func(a, b themeTokenBag) bool {
-		return a.Accent == b.Accent && slices.Equal(a.Tags, b.Tags)
-	})
-	ctxGrandKey = ui.NewContext("init")
-	ctxReactive = ui.NewContext("rx-init")
+	ctxThemeBag  = ui.NewContext(themeTokenBag{})
+	ctxGrandKey  = ui.NewContext("init")
+	ctxReactive  = ui.NewContext("rx-init")
 )
 
 func TestContextDependencyTrackedMemoizationAndProvideState(t *testing.T) {
@@ -50,59 +47,61 @@ func TestContextDependencyTrackedMemoizationAndProvideState(t *testing.T) {
 
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		_ = rootTick.Get(c)
-		bag := themeTokenBag{Accent: 0x112233, Tags: []string{"v"}}
+		bag := themeTokenBag{Accent: 0x112233, Tag: "v"}
 		if bagVer.Get(c) > 0 {
-			bag = themeTokenBag{Accent: 0x445566, Tags: []string{"v2"}}
+			bag = themeTokenBag{Accent: 0x445566, Tag: "v2"}
 		}
-		ui.ProvideEnv(c, func() {
-			ui.Col(c).Size(ui.Fill, ui.Fill).Body(func() {
-				// 1. Clean scope reading NO context must stay skipped when unrelated/bag/grand change.
-				ui.Scope(c, func(c *ui.Ctx) {
-					cleanChildBuilds.Add(1)
-					ui.Box(c).Size(ui.Px(20), ui.Px(10))
-				})
+		ui.Provide(c, ctxUnrelated, unrelatedVal.Get(c), func() {
+			ui.Provide(c, ctxThemeBag, bag, func() {
+				ui.Provide(c, ctxGrandKey, grandVal.Get(c), func() {
+					ui.ProvideState(c, ctxReactive, rxState, func() {
+						ui.Provide(c, ui.EnvDensity, float32(1.25), func() {
+							ui.Col(c).Size(ui.Fill, ui.Fill).Body(func() {
+								// 1. Clean scope reading NO context must stay skipped when unrelated/bag/grand change.
+								ui.Scope(c, func(c *ui.Ctx) {
+									cleanChildBuilds.Add(1)
+									ui.Box(c).Size(ui.Px(20), ui.Px(10))
+								})
 
-				// 2. Scope reading NewContextWithEqual struct must rebuild only when equal() says changed.
-				ui.Scope(c, func(c *ui.Ctx) {
-					bagChildBuilds.Add(1)
-					_ = ui.UseEnv(c, ctxThemeBag)
-					ui.Box(c).Size(ui.Px(20), ui.Px(10))
-				})
+								// 2. Scope reading comparable struct must rebuild only when value changes.
+								ui.Scope(c, func(c *ui.Ctx) {
+									bagChildBuilds.Add(1)
+									_ = ui.Read(c, ctxThemeBag)
+									ui.Box(c).Size(ui.Px(20), ui.Px(10))
+								})
 
-				// 3. Intermediate clean parent wrapping a grandchild that reads ctxGrandKey.
-				ui.Scope(c, func(c *ui.Ctx) {
-					grandParentBuilds.Add(1)
-					ui.Scope(c, func(c *ui.Ctx) {
-						grandChildBuilds.Add(1)
-						_ = ui.Read(c, ctxGrandKey)
-						ui.Box(c).Size(ui.Px(20), ui.Px(10))
+								// 3. Intermediate clean parent wrapping a grandchild that reads ctxGrandKey.
+								ui.Scope(c, func(c *ui.Ctx) {
+									grandParentBuilds.Add(1)
+									ui.Scope(c, func(c *ui.Ctx) {
+										grandChildBuilds.Add(1)
+										_ = ui.Read(c, ctxGrandKey)
+										ui.Box(c).Size(ui.Px(20), ui.Px(10))
+									})
+								})
+
+								// 4. ProvideState keeps intermediate scope clean while updating leaf reader.
+								ui.Scope(c, func(c *ui.Ctx) {
+									rxMidBuilds.Add(1)
+									ui.Scope(c, func(c *ui.Ctx) {
+										rxLeafBuilds.Add(1)
+										seenRx = ui.Read(c, ctxReactive)
+										ui.Box(c).Size(ui.Px(20), ui.Px(10))
+									})
+								})
+
+								// 5. For reading EnvDensity keeps rows memoized when unrelated context changes.
+								ui.For(c, forItems, func(s string) string { return s }, func(c *ui.Ctx, s string) {
+									forBuilds.Add(1)
+									seenDensity = ui.Read(c, ui.EnvDensity)
+									ui.Box(c).Size(ui.Px(20), ui.Px(10))
+								})
+							})
+						})
 					})
-				})
-
-				// 4. ProvideState keeps intermediate scope clean while updating leaf reader.
-				ui.Scope(c, func(c *ui.Ctx) {
-					rxMidBuilds.Add(1)
-					ui.Scope(c, func(c *ui.Ctx) {
-						rxLeafBuilds.Add(1)
-						seenRx = ui.Read(c, ctxReactive)
-						ui.Box(c).Size(ui.Px(20), ui.Px(10))
-					})
-				})
-
-				// 5. For reading Density keeps rows memoized when unrelated context changes.
-				ui.For(c, forItems, func(s string) string { return s }, func(c *ui.Ctx, s string) {
-					forBuilds.Add(1)
-					seenDensity = ui.Density(c)
-					ui.Box(c).Size(ui.Px(20), ui.Px(10))
 				})
 			})
-		},
-			ui.BindContext(ctxUnrelated, unrelatedVal.Get(c)),
-			ui.BindContext(ctxThemeBag, bag),
-			ui.BindContext(ctxGrandKey, grandVal.Get(c)),
-			ui.BindContextState(ctxReactive, rxState),
-			ui.BindContext(ui.EnvDensity, float32(1.25)),
-		)
+		})
 	}, uitest.TestViewOptions{Width: 200, Height: 120, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
@@ -167,7 +166,7 @@ func TestCascadingEnvDisabledTextStyleAndPlainBoxDisabledFalseFix(t *testing.T) 
 			plainRef = ui.UseRef(c)
 			ui.Box(c).Ref(plainRef).Size(ui.Px(40), ui.Px(20)).Disabled(false)
 
-			ui.WithDisabled(c, dis.Get(c), func() {
+			ui.Provide(c, ui.EnvDisabled, dis.Get(c), func() {
 				ui.Key(c, "dis-scope", func() {
 					ui.Scope(c, func(c *ui.Ctx) {
 						btnRef = ui.UseRef(c)
@@ -180,8 +179,8 @@ func TestCascadingEnvDisabledTextStyleAndPlainBoxDisabledFalseFix(t *testing.T) 
 			})
 
 			ui.WithTextStyle(c, ui.TextStyle{Size: 22}, func() {
-				ui.WithFg(c, ui.Hex(0x22AA44), func() {
-					ui.Label(c, "Inherited").OnLayout(func(b, _ geom.RectF) { labelBounds = b })
+				ui.Provide(c, ui.EnvFg, ui.Hex(0x22AA44), func() {
+					ui.Text(c, "Inherited").OnLayout(func(b, _ geom.RectF) { labelBounds = b })
 				})
 			})
 		})

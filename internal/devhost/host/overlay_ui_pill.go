@@ -347,7 +347,7 @@ func (o *Overlay) renderStatusPill(c *ui.Ctx, snap overlayRenderSnap) {
 									Pos(pillRailSize, 0).
 									Size(ui.Px(maxPillLen), ui.Px(pillRailSize)).
 									TransformOrigin(0, 0).
-									Rotate(ui.F(math.Pi / 2)).
+									Rotate(math.Pi / 2).
 									PassThrough().
 									Body(renderPillRow)
 							})

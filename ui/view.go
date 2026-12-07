@@ -1413,6 +1413,9 @@ func (c *Ctx) acquireSpring(initial, target float32, spec motion.SpringSpec) *mo
 }
 
 func (c *Ctx) acquireScopeSpring(initial, target float32, snap bool, spec motion.SpringSpec) float32 {
+	if spec.Instant {
+		snap = true
+	}
 	ss := &c.v.scopes[c.curScope]
 	nk := c.consumeSlotKey(2)
 	existing := findMotionSlot(ss, nk, motion.TrackSpring)
@@ -1480,32 +1483,6 @@ func appendUniqueScopeID(dst []ScopeID, id ScopeID) []ScopeID {
 		}
 	}
 	return append(dst, id)
-}
-
-func (c *Ctx) acquireTween(from, to float32, spec motion.TweenSpec) *motionSlot {
-	ss := &c.v.scopes[c.curScope]
-	nk, idx := resolveMotionSlot(c, ss, c.consumeSlotKey(2), motion.TrackTween, false, 3)
-	mot := c.v.surf.Motion()
-	l1 := c.v.surf.LockL1()
-	defer c.v.surf.UnlockL1(l1)
-	if idx >= 0 {
-		ms := &ss.motions[idx]
-		ms.used = true
-		if val, ok := mot.Value(ms.track); ok {
-			ms.curVal = val
-		}
-		if !almostEqual32(ms.target, to) {
-			ms.target = to
-			mot.RetargetTween(ms.track, spec, to, nil)
-		}
-		return ms
-	}
-	trk := mot.AddTween(spec, from, to, nil)
-	cur := from
-	if val, ok := mot.Value(trk); ok {
-		cur = val
-	}
-	return appendMotionSlot(ss, nk, motion.TrackTween, trk, to, cur)
 }
 
 func (c *Ctx) acquireTransition(initial, target float32, spec motion.TransitionSpec) *motionSlot {

@@ -1,6 +1,7 @@
 package ui_test
 
 import (
+	"strconv"
 	"testing"
 	"time"
 
@@ -64,7 +65,7 @@ func BenchmarkSharedPortalHeroMorph(b *testing.B) {
 							Size(ui.Px(120), ui.Px(64)).
 							Radius(10).
 							Bg(ui.RGBA(0.2, 0.3, 0.4, 1)).
-							SharedInt(i)
+							Shared("item-" + strconv.Itoa(i))
 					})
 				}
 			})
@@ -75,7 +76,7 @@ func BenchmarkSharedPortalHeroMorph(b *testing.B) {
 						Size(ui.Px(360), ui.Px(260)).
 						Radius(24).
 						Bg(ui.RGBA(0.2, 0.3, 0.4, 1)).
-						SharedInt(2).
+						Shared("item-2").
 						Body(func() {
 							ui.Box(c).Size(ui.Px(60), ui.Px(24)).Bg(ui.RGBA(1, 1, 1, 1))
 						})

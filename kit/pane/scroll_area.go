@@ -319,7 +319,7 @@ func ScrollArea(
 						vThumb = ui.Box(c).
 							Size(ui.Fill, ui.Px(vThumbSize)).
 							Pos(0, 0).
-							TranslateY(progY.Mul(c, vTravel)).
+							BindTranslateY(progY.Mul(c, vTravel)).
 							PreserveFocus().
 							Cursor(input.CursorDefault).
 							Input(ui.Input{
@@ -452,7 +452,7 @@ func ScrollArea(
 						hThumb = ui.Box(c).
 							Size(ui.Px(hThumbSize), ui.Fill).
 							Pos(0, 0).
-							TranslateX(ui.F(hThumbOffset)).
+							TranslateX(hThumbOffset).
 							PreserveFocus().
 							Cursor(input.CursorDefault).
 							Input(ui.Input{
@@ -509,7 +509,7 @@ func ScrollArea(
 						Orientation: ScrollHorizontal,
 						Track:       hTrack,
 						Thumb:       hThumb,
-						Progress:    ui.F(progXVal),
+						Progress:    ui.Float{}.Add(c, progXVal),
 						ThumbSize:   hThumbSize,
 						ThumbOffset: hThumbOffset,
 						MaxOffset:   maxX,

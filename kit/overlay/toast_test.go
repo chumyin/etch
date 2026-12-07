@@ -22,7 +22,7 @@ func TestToasterVirtualClockPauseOnHoverFocusAndPresence(t *testing.T) {
 		ui.Box(c).Size(ui.Fill, ui.Fill).Body(func() {
 			overlay.Toaster(c, store,
 				func(c *ui.Ctx, _ ui.Handle, item overlay.ToastItem, st ui.PresenceState, dismiss func()) {
-					ui.Box(c).Size(ui.Px(180), ui.Px(40)).Opacity(st.Progress).Body(func() {
+					ui.Box(c).Size(ui.Px(180), ui.Px(40)).BindOpacity(st.Progress).Body(func() {
 						ui.Text(c, item.Spec.Title, text.Style{Size: 13})
 					})
 					_ = dismiss

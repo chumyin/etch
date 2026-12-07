@@ -227,7 +227,7 @@ func TestFloatSiblingAfterLayeredSiblingWinsHitAndPaintOrder(t *testing.T) {
 	tv, err := NewTestView(func(c *Ctx) {
 		Box(c).Size(Px(200), Px(160)).Body(func() {
 			// Earlier sibling owns a layer via TranslateY.
-			Box(c).Pos(0, 0).Size(Px(160), Px(100)).TranslateY(F(10)).
+			Box(c).Pos(0, 0).Size(Px(160), Px(100)).TranslateY(10).
 				Bg(Hex(0x114488)).OnClick(func(*InputEvent) { underClicks++ })
 
 			// Trailing unlayered float overlay must win over earlier layered sibling.

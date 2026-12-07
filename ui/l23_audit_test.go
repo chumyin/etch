@@ -31,7 +31,7 @@ func TestPortalChildClickNestedModalAndViewportInset(t *testing.T) {
 					DismissOnEscape:  true,
 					DismissOnOutside: true,
 					OnDismiss:        func() { dismissed = append(dismissed, "p1") },
-				}).Inset(InsetAll(0)).OnLayout(func(b, _ geom.RectF) {
+				}).Inset(PadAll(0)).OnLayout(func(b, _ geom.RectF) {
 					backdropRect = b
 				}).Body(func() {
 					// Child inside modal Portal (same layer) must remain clickable despite Portal Opaque!
@@ -465,7 +465,7 @@ func TestAccessibilityOffOnResetScrollOffsetVirtualFocusAndOOB(t *testing.T) {
 			Box(c).Ref(disRef).Size(Px(80), Px(24)).
 				FocusNode(FocusNode{Disabled: true}).
 				OnClick(func(*InputEvent) { disClicks++ }).
-				AccessLabel(input.RoleButton, "Disabled Btn")
+				Access(Access{Role: input.RoleButton, Label: "Disabled Btn"})
 
 			listRef = UseRef(c)
 			Col(c).Ref(listRef).Size(Px(200), Px(100)).

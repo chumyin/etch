@@ -110,7 +110,7 @@ func TestFloatMulAddReactiveLayerTransform(t *testing.T) {
 		Box(c).
 			Size(Px(20), Px(20)).
 			Bg(Hex(0x2563EB)).
-			Translate(f.Mul(c, 40), f.Add(c, 10))
+			BindTranslate(f.Mul(c, 40), f.Add(c, 10))
 	}, TestViewOptions{Width: 160, Height: 80, Scale: 2, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
