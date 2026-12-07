@@ -187,7 +187,9 @@ func (h *Host) handleFrameReady(sess *clientSession, payload []byte) {
 		if wasReset && h.bridge != nil {
 			h.bridge.resetUpstreamConn()
 		}
-		if (wasReset || reloadSynced) && h.mount != nil && h.mount.isOpen() {
+		if wasReset && h.mount != nil && h.mount.isOpen() {
+			h.mount.scheduleRefresh(devtools.RefreshMaskAll)
+		} else if reloadSynced && h.mount != nil && h.mount.isOpen() {
 			h.mount.scheduleRefresh(devtools.RefreshMaskTab | devtools.RefreshMaskTree)
 		}
 		if h.xray != nil && h.xray.armed.Load() {

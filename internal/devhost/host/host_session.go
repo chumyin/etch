@@ -440,6 +440,35 @@ func (h *Host) resetAppStateForNewClient() {
 	}
 	h.appPlanFresh = false
 	h.clientRequestedFrame.Store(false)
+
+	h.unrenderedOverwrites.Store(0)
+	h.drawableDeferrals.Store(0)
+	h.renderErrors.Store(0)
+	h.slabSyncRecoveries.Store(0)
+	h.lastSeenJankTotal.Store(0)
+	h.lastSeenJankSeq.Store(0)
+	h.lastPerfStreamNS.Store(0)
+
+	h.hostTimingMu.Lock()
+	h.hostTimingHead = 0
+	h.hostTimingCount = 0
+	h.hostTimingRing = [256]ctl.HostFrameTiming{}
+	h.hostTimingMu.Unlock()
+
+	if h.xray != nil {
+		h.xray.resetForReload()
+	}
+	h.scrubFrozenID = 0
+	h.scrubCaptureID.Store(0)
+	h.scrubMaxPrim.Store(-1)
+	h.scrubMaxBatch.Store(-1)
+
+	if h.mount != nil {
+		if st := h.mount.getStore(); st != nil {
+			st.ResetForReload()
+		}
+		h.syncOverlayFromMount()
+	}
 }
 
 func (h *Host) applyWindowOpOnMain(sess *clientSession, op proto.WindowOp) {

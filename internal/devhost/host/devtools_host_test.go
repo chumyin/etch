@@ -1303,3 +1303,127 @@ func TestDevToolsAutoRefreshesTreeAfterLiveRebuild(t *testing.T) {
 	t.Fatalf("DevTools Elements tree did not auto-refresh after rebuild (hasNew=%v stillOld=%v selected=%d)",
 		hasNew, stillOld, st.SelectedNodeID.Peek())
 }
+
+func TestHostRebuildClearsJankWarningsErrorsAndPillCounters(t *testing.T) {
+	t.Parallel()
+	clk := newTestClock(t)
+
+	h, _, _ := newTestHostWithWindow(t, Config{
+		CtlAddr:        "127.0.0.1:0",
+		AppName:        "RebuildCounterReset",
+		AlwaysShowPill: true,
+		NowFn:          clk.Now,
+	}, proto.CreateWindow{Title: "Sync", Width: 640, Height: 480})
+
+	// Populate stale diagnostics, captures, host timings, and error counters from prior build,
+	// with DevTools closed so ResetForReload/syncOverlayFromMount must clear Pill badges on its own.
+	st := h.Store()
+	st.JankBundle = ctl.JankBundleResult{
+		ThresholdMS: 16.6,
+		Frames:      []ctl.JankFrameEntry{{Seq: 4, TotalNS: int64(28 * time.Millisecond)}},
+	}
+	st.Warnings = ctl.DevWarningsResult{
+		Warnings: []ctl.DevDiagnostic{{Code: "dup", Message: "duplicate key"}},
+		Total:    1,
+	}
+	st.LastError = "old rpc err"
+	st.ToastMessage.Set("old toast")
+	h.onMainSync(func() {
+		sc0 := scene.NewScene(nil)
+		plan0 := sc0.Compile(image.Rect(0, 0, 640, 480), 1, 0)
+		h.xray.capture(plan0, clk.Now().UnixNano())
+		h.unrenderedOverwrites.Store(3)
+		h.drawableDeferrals.Store(2)
+		h.renderErrors.Store(1)
+		h.slabSyncRecoveries.Store(4)
+		h.lastSeenJankTotal.Store(5)
+		h.lastSeenJankSeq.Store(9)
+		h.recordHostTiming(ctl.HostFrameTiming{FrameSeq: 99, HostDecodeNS: 1234})
+		h.syncOverlayFromMount()
+	})
+
+	h.overlay.mu.Lock()
+	preWarn, preJank := h.overlay.warnCount, h.overlay.jankCount
+	h.overlay.mu.Unlock()
+	if preWarn != 1 || preJank != 1 {
+		t.Fatalf("pre-rebuild pill counts = (%d, %d), want (1, 1)", preWarn, preJank)
+	}
+
+	sess, cConn := attachMockClientPipe(t, h)
+	ackCh := make(chan uint64, 4)
+	go func() {
+		fr := proto.NewFrameReader(cConn)
+		for {
+			kind, raw, err := fr.ReadFrame()
+			if err != nil {
+				return
+			}
+			if kind == proto.MsgFrameAck {
+				if ack, err := proto.DecodeFrameAck(raw); err == nil {
+					ackCh <- ack.FrameSeq
+				}
+			}
+		}
+	}()
+
+	var sw gpu.StreamWriter
+	sc := scene.NewScene(nil)
+	sc.Layers().Set(0, scene.LayerDesc{Transform: scene.IdentityTransform(), Opacity: 1, Flags: scene.LayerVisible})
+	sc.AllocChunk(0, 1, []scene.Primitive{
+		scene.InlineRectPrimitive(0, 10, 10, 40, 40, [4]float32{}, 0, scene.PackRGBA8(40, 180, 90, 255)),
+	})
+	plan := sc.Compile(image.Rect(0, 0, 640, 480), 1, 0)
+	pkt, err := sw.EncodeFrame(nil, plan, gpu.Resources{}, true)
+	if err != nil {
+		t.Fatalf("EncodeFrame: %v", err)
+	}
+
+	h.SetBuilding("rebuild")
+	h.onMainSync(func() {
+		h.needReset.Store(true)
+	})
+	h.handleFrameReady(sess, proto.EncodeFrameReady(proto.FrameReady{
+		WinID:    1,
+		FrameSeq: 1,
+		Slot:     -1,
+		ByteLen:  uint32(len(pkt)),
+		Full:     true,
+		Payload:  pkt,
+	}))
+	select {
+	case seq := <-ackCh:
+		if seq != 1 {
+			t.Fatalf("ack seq = %d, want 1", seq)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for post-rebuild FrameAck")
+	}
+
+	// Verify Store diagnostics, overlay badge counts, xray captures, and error/timing counters cleared cleanly.
+	ovr, scrub, warnCount, jankCount := st.DiagnosticsSummary()
+	if ovr || scrub || warnCount != 0 || jankCount != 0 {
+		t.Fatalf("post-rebuild DiagnosticsSummary = (%v,%v,%d,%d), want (false,false,0,0)", ovr, scrub, warnCount, jankCount)
+	}
+	if st.LastError != "" || st.ToastMessage.Peek() != "" {
+		t.Fatalf("expected LastError and ToastMessage cleared, got err=%q toast=%q", st.LastError, st.ToastMessage.Peek())
+	}
+	h.overlay.mu.Lock()
+	postWarn, postJank := h.overlay.warnCount, h.overlay.jankCount
+	h.overlay.mu.Unlock()
+	if postWarn != 0 || postJank != 0 {
+		t.Fatalf("post-rebuild pill counts = (%d, %d), want (0, 0)", postWarn, postJank)
+	}
+	if len(h.xray.list()) != 0 || h.xray.userCleared.Load() {
+		t.Fatalf("expected xray cleared with userCleared=false, captures=%d userCleared=%v", len(h.xray.list()), h.xray.userCleared.Load())
+	}
+	if h.unrenderedOverwrites.Load() != 0 || h.drawableDeferrals.Load() != 0 ||
+		h.renderErrors.Load() != 0 || h.slabSyncRecoveries.Load() != 0 ||
+		h.lastSeenJankTotal.Load() != 0 || h.lastSeenJankSeq.Load() != 0 {
+		t.Fatal("expected per-build host error and jank counters reset to 0")
+	}
+	for _, ht := range h.recentHostTimings(0) {
+		if ht.FrameSeq == 99 {
+			t.Fatalf("stale pre-rebuild host timing survived rebuild: %+v", ht)
+		}
+	}
+}

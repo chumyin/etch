@@ -138,6 +138,20 @@ func (x *xrayStore) clear() {
 	x.mu.Unlock()
 }
 
+func (x *xrayStore) resetForReload() {
+	if x == nil {
+		return
+	}
+	x.armed.Store(false)
+	x.userCleared.Store(false)
+	x.lastAutoJankNS.Store(0)
+	x.mu.Lock()
+	x.head = 0
+	x.count = 0
+	x.ring = [xrayRingCap]xrayCapture{}
+	x.mu.Unlock()
+}
+
 func (x *xrayStore) snapshotLatestPlan(dst *scene.FramePlan) bool {
 	return x.snapshotPlanByID(0, dst)
 }

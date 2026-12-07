@@ -318,6 +318,57 @@ func (s *Store) ClearPerf() {
 	s.bump()
 }
 
+// ResetForReload clears per-build diagnostics, perf/jank history, captures, transient
+// messages, and error banners after a Process B rebuild swap while keeping user
+// workbench preferences and the cached tree (which is immediately refreshed) intact.
+func (s *Store) ResetForReload() {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	s.Frames = nil
+	s.JankBundle.Frames = nil
+	s.Captures = nil
+	s.ActiveCapture = ctl.FrameCaptureSummary{}
+	s.Warnings = ctl.DevWarningsResult{}
+	s.AuditLayout = ctl.AuditLayoutResult{}
+	s.AuditIdle = ctl.AuditIdleResult{}
+	s.Tasks = ctl.TasksResult{}
+	s.L1State = ctl.L1StateResult{}
+	s.Overrides = ctl.NodeOverrideResult{}
+	s.PixelExplain = ctl.ExplainPixelResult{}
+	s.LastError = ""
+	s.mu.Unlock()
+
+	s.ClearToast()
+	s.ClearJumpFocus()
+	if s.SelectedCaptureIdx != nil {
+		s.SelectedCaptureIdx.Set(-1)
+	}
+	if s.SelectedPerfFrame != nil {
+		s.SelectedPerfFrame.Set(-1)
+	}
+	if s.SelectedJankSeq != nil {
+		s.SelectedJankSeq.Set(0)
+	}
+	if s.PerfPanOffset != nil {
+		s.PerfPanOffset.Set(0)
+	}
+	if s.TimelineViewport != nil {
+		s.TimelineViewport.Set(control.TimelineViewport{Span: 120, FollowLive: true})
+	}
+	if s.TimelineSelection != nil {
+		s.TimelineSelection.Set(control.TimelineSelection{})
+	}
+	if s.ScrubMaxPrim != nil {
+		s.ScrubMaxPrim.Set(-1)
+	}
+	if s.ScrubMaxBatch != nil {
+		s.ScrubMaxBatch.Set(-1)
+	}
+	s.bump()
+}
+
 // CaptureFrameNow requests a single zero-cost Process A FramePlan snapshot and selects it.
 func (s *Store) CaptureFrameNow() error {
 	var (
