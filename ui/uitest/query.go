@@ -6,7 +6,7 @@ import (
 	"testing"
 
 	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/internal/os/mock"
+	"github.com/ekesti/etch/rt/enginetest"
 	"github.com/ekesti/etch/rt/probe/ctl"
 	"github.com/ekesti/etch/sys/input"
 	"github.com/ekesti/etch/ui"
@@ -349,8 +349,14 @@ func (tv *TestView) Cursor() input.Cursor {
 	return tv.Harness.Cursor()
 }
 
+// DefinitionFont aliases font metadata passed to ShowDefinition.
+type DefinitionFont = enginetest.DefinitionFont
+
+// DefinitionRecord aliases a recorded ShowDefinition invocation.
+type DefinitionRecord = enginetest.DefinitionRecord
+
 // Definitions returns recorded ShowDefinition calls from the fake surface harness.
-func (tv *TestView) Definitions() []mock.DefinitionRecord {
+func (tv *TestView) Definitions() []DefinitionRecord {
 	if tv == nil || tv.Harness == nil {
 		return nil
 	}

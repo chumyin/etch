@@ -997,9 +997,27 @@ func (s *Surface) handleCtlScreenshot(args []string, rawArgs string) (any, error
 	cap := rawCap.(surfaceScreenshotCapture)
 
 	// Encode PNG and write disk output OFF the main/UI thread.
-	cropPx, cropDIP, err := backend.ResolveCropRect(req, cap.fullW, cap.fullH, cap.scale, nodeBounds)
+	var cropArr *[4]float32
+	if req.Crop != nil {
+		arr := [4]float32{req.Crop.X, req.Crop.Y, req.Crop.W, req.Crop.H}
+		cropArr = &arr
+	}
+	var nb *backend.CropRect
+	if nodeBounds != nil {
+		nb = &backend.CropRect{X: nodeBounds.X, Y: nodeBounds.Y, W: nodeBounds.W, H: nodeBounds.H}
+	}
+	cropPx, cropDIPRect, err := backend.ResolveCropRect(backend.CropRequest{
+		NodeID: req.NodeID,
+		Pad:    req.Pad,
+		Crop:   cropArr,
+		CropPx: req.CropPx,
+	}, cap.fullW, cap.fullH, cap.scale, nb)
 	if err != nil {
 		return nil, err
+	}
+	var cropDIP *ctl.Rect
+	if cropDIPRect != nil {
+		cropDIP = &ctl.Rect{X: cropDIPRect.X, Y: cropDIPRect.Y, W: cropDIPRect.W, H: cropDIPRect.H}
 	}
 	pngBytes, shaHex, encodeDur, err := backend.EncodeScreenshotPNG(cap.rgba, cap.stride, cap.fullW, cap.fullH, cropPx)
 	if err != nil {

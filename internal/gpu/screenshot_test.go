@@ -11,7 +11,6 @@ import (
 
 	"github.com/ekesti/etch/gfx/gpu"
 	"github.com/ekesti/etch/gfx/scene"
-	"github.com/ekesti/etch/rt/probe/ctl"
 )
 
 func TestEncodeScreenshotPNGUnpremulAndCrop(t *testing.T) {
@@ -53,8 +52,8 @@ func TestEncodeScreenshotPNGUnpremulAndCrop(t *testing.T) {
 
 func TestResolveCropRectModes(t *testing.T) {
 	// Node bounds + pad with scale 2x
-	node := &ctl.Rect{X: 10, Y: 20, W: 30, H: 40}
-	cropPx, cropDIP, err := ResolveCropRect(ctl.ScreenshotRequest{NodeID: 5, Pad: 2}, 200, 200, 2, node)
+	node := &CropRect{X: 10, Y: 20, W: 30, H: 40}
+	cropPx, cropDIP, err := ResolveCropRect(CropRequest{NodeID: 5, Pad: 2}, 200, 200, 2, node)
 	if err != nil {
 		t.Fatalf("ResolveCropRect node: %v", err)
 	}
@@ -66,7 +65,7 @@ func TestResolveCropRectModes(t *testing.T) {
 	}
 
 	// Out-of-bounds should return error cleanly.
-	if _, _, err := ResolveCropRect(ctl.ScreenshotRequest{CropPx: &[4]int{300, 300, 10, 10}}, 200, 200, 1, nil); err == nil {
+	if _, _, err := ResolveCropRect(CropRequest{CropPx: &[4]int{300, 300, 10, 10}}, 200, 200, 1, nil); err == nil {
 		t.Fatal("expected out-of-bounds crop error")
 	}
 }

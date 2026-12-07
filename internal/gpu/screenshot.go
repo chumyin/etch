@@ -17,7 +17,6 @@ import (
 
 	"github.com/ekesti/etch/gfx/gpu"
 	"github.com/ekesti/etch/gfx/scene"
-	"github.com/ekesti/etch/rt/probe/ctl"
 )
 
 // MaxInlinePNGBytes caps inline base64 PNG payloads to stay comfortably within
@@ -220,9 +219,22 @@ func MarkFullSyncPlan(p *scene.FramePlan) {
 	}
 }
 
+// CropRect is a DIP-space rectangle for screenshot cropping.
+type CropRect struct {
+	X, Y, W, H float32
+}
+
+// CropRequest specifies how a captured framebuffer should be cropped.
+type CropRequest struct {
+	NodeID uint64
+	Pad    float32
+	Crop   *[4]float32
+	CropPx *[4]int
+}
+
 // ResolveCropRect converts req's pixel crop, DIP crop, or node bounds into a clamped
 // physical pixel rectangle within [0, 0, fullW, fullH].
-func ResolveCropRect(req ctl.ScreenshotRequest, fullW, fullH int, scale float32, nodeBounds *ctl.Rect) (cropPx image.Rectangle, cropDIP *ctl.Rect, err error) {
+func ResolveCropRect(req CropRequest, fullW, fullH int, scale float32, nodeBounds *CropRect) (cropPx image.Rectangle, cropDIP *CropRect, err error) {
 	full := image.Rect(0, 0, fullW, fullH)
 	if full.Empty() {
 		return image.Rectangle{}, nil, errors.New("screenshot: empty viewport")
@@ -236,7 +248,7 @@ func ResolveCropRect(req ctl.ScreenshotRequest, fullW, fullH int, scale float32,
 		if r.Empty() {
 			return image.Rectangle{}, nil, fmt.Errorf("screenshot: crop_px %v is outside viewport %dx%d", *req.CropPx, fullW, fullH)
 		}
-		dip := ctl.Rect{
+		dip := CropRect{
 			X: float32(r.Min.X) / scale,
 			Y: float32(r.Min.Y) / scale,
 			W: float32(r.Dx()) / scale,
@@ -245,9 +257,9 @@ func ResolveCropRect(req ctl.ScreenshotRequest, fullW, fullH int, scale float32,
 		return r, &dip, nil
 	}
 
-	var src *ctl.Rect
+	var src *CropRect
 	if req.Crop != nil {
-		c := *req.Crop
+		c := CropRect{X: req.Crop[0], Y: req.Crop[1], W: req.Crop[2], H: req.Crop[3]}
 		src = &c
 	} else if nodeBounds != nil {
 		c := *nodeBounds
@@ -272,7 +284,7 @@ func ResolveCropRect(req ctl.ScreenshotRequest, fullW, fullH int, scale float32,
 	if r.Empty() {
 		return image.Rectangle{}, nil, fmt.Errorf("screenshot: crop %+v is outside viewport %.1fx%.1f", *src, float64(fullW)/sc, float64(fullH)/sc)
 	}
-	clamped := ctl.Rect{
+	clamped := CropRect{
 		X: float32(r.Min.X) / scale,
 		Y: float32(r.Min.Y) / scale,
 		W: float32(r.Dx()) / scale,

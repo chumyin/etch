@@ -188,9 +188,27 @@ func (b *ctlBridge) handleScreenshot(args []string, rawArgs string) (any, error)
 	}
 
 	// Un-premultiply, crop, PNG encode, hash, and write disk output OFF the host main thread.
-	cropPx, cropDIP, err := gpuBackend.ResolveCropRect(req, capData.fullW, capData.fullH, capData.scale, nodeBounds)
+	var cropArr *[4]float32
+	if req.Crop != nil {
+		arr := [4]float32{req.Crop.X, req.Crop.Y, req.Crop.W, req.Crop.H}
+		cropArr = &arr
+	}
+	var nb *gpuBackend.CropRect
+	if nodeBounds != nil {
+		nb = &gpuBackend.CropRect{X: nodeBounds.X, Y: nodeBounds.Y, W: nodeBounds.W, H: nodeBounds.H}
+	}
+	cropPx, cropDIPRect, err := gpuBackend.ResolveCropRect(gpuBackend.CropRequest{
+		NodeID: req.NodeID,
+		Pad:    req.Pad,
+		Crop:   cropArr,
+		CropPx: req.CropPx,
+	}, capData.fullW, capData.fullH, capData.scale, nb)
 	if err != nil {
 		return nil, err
+	}
+	var cropDIP *ctl.Rect
+	if cropDIPRect != nil {
+		cropDIP = &ctl.Rect{X: cropDIPRect.X, Y: cropDIPRect.Y, W: cropDIPRect.W, H: cropDIPRect.H}
 	}
 	pngBytes, shaHex, encodeDur, err := gpuBackend.EncodeScreenshotPNG(capData.rgba, capData.stride, capData.fullW, capData.fullH, cropPx)
 	if err != nil {

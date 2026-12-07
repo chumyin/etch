@@ -483,12 +483,42 @@ func (h *Harness) DropFormats() []transfer.Format {
 	return h.fake.DropFormats()
 }
 
+// DefinitionFont mirrors Font metadata passed to Surface.ShowDefinition.
+type DefinitionFont struct {
+	Family string
+	Size   float64
+	Weight int
+	Italic bool
+}
+
+// DefinitionRecord records a single Surface.ShowDefinition invocation.
+type DefinitionRecord struct {
+	Text string
+	X, Y float64
+	Font DefinitionFont
+}
+
 // Definitions returns recorded ShowDefinition calls from the fake surface.
-func (h *Harness) Definitions() []mock.DefinitionRecord {
+func (h *Harness) Definitions() []DefinitionRecord {
 	if h == nil || h.fake == nil {
 		return nil
 	}
-	return h.fake.Definitions()
+	raw := h.fake.Definitions()
+	out := make([]DefinitionRecord, len(raw))
+	for i, r := range raw {
+		out[i] = DefinitionRecord{
+			Text: r.Text,
+			X:    r.X,
+			Y:    r.Y,
+			Font: DefinitionFont{
+				Family: r.Font.Family,
+				Size:   r.Font.Size,
+				Weight: r.Font.Weight,
+				Italic: r.Font.Italic,
+			},
+		}
+	}
+	return out
 }
 
 // FramePending reports whether the harness surface has another frame queued.
