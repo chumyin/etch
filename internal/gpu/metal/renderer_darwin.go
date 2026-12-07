@@ -36,6 +36,9 @@ type Renderer struct {
 	seenDrawableSeq   [maxInFlight]uint64
 	seenNext          int
 	needFullFrame     bool
+	layerChanged      bool
+	synced            bool
+	curSync           bool
 	offscreenRendered bool
 
 	width  int
@@ -157,7 +160,8 @@ func NewRenderer(dev *Device, host driver.RenderHost) (*Renderer, error) {
 	msg1(layer, selSetDisplaySyncEnabled, displaySync)
 	msg1(layer, selSetAllowsNextDrawableTimeout, 1)
 	msg1(layer, selSetFramebufferOnly, 1)
-	setLayerDrawableSize(layer, float64(physW), float64(physH))
+	msg1(layer, selSetPresentsWithTransaction, 1)
+	setLayerDrawableSizeAtomic(layer, float64(physW), float64(physH))
 
 	r := &Renderer{
 		dev:               dev,
@@ -169,6 +173,8 @@ func NewRenderer(dev *Device, host driver.RenderHost) (*Renderer, error) {
 		fbOnly:            true,
 		fbOnlyInit:        true,
 		needFullFrame:     true,
+		layerChanged:      true,
+		synced:            true,
 		width:             physW,
 		height:            physH,
 		scale:             float32(scale),
@@ -347,13 +353,15 @@ func (r *Renderer) Resize(width, height int, scale float32) error {
 	if height <= 0 {
 		height = 1
 	}
+	scaleChanged := scale > 0 && scale != r.scale
 	if scale > 0 {
 		r.scale = scale
 	}
 	if width == r.width && height == r.height && (!r.isOffscreen || r.offscreenTex != 0) {
-		if !r.isOffscreen && r.metalLayer != 0 {
+		if !r.isOffscreen && r.metalLayer != 0 && scaleChanged {
 			r.fetcher.drain()
-			setLayerDrawableSize(r.metalLayer, float64(width), float64(height))
+			setLayerDrawableSizeAtomic(r.metalLayer, float64(width), float64(height))
+			r.layerChanged = true
 		}
 		return nil
 	}
@@ -406,7 +414,8 @@ func (r *Renderer) Resize(width, height int, scale float32) error {
 			)
 		}
 	} else if r.metalLayer != 0 {
-		setLayerDrawableSize(r.metalLayer, float64(width), float64(height))
+		setLayerDrawableSizeAtomic(r.metalLayer, float64(width), float64(height))
+		r.layerChanged = true
 	}
 	return nil
 }
@@ -527,6 +536,7 @@ func (r *Renderer) abortFrame() {
 	}
 	releaseObj(r.curDrawable)
 	r.curDrawable = 0
+	r.curSync = false
 	r.curTarget = 0
 	r.clearPassDescriptorTextures()
 	releaseObj(r.curCmd)
@@ -677,6 +687,7 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 			msg1(r.metalLayer, selSetFramebufferOnly, v)
 			r.fbOnly = wantFBOnly
 			r.fbOnlyInit = true
+			r.layerChanged = true
 			r.seenDrawables = [maxInFlight]id{}
 			r.seenDrawableSeq = [maxInFlight]uint64{}
 			r.seenNext = 0
@@ -706,15 +717,47 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 		targetTex = r.offscreenTex
 	} else {
 		t0 := time.Now()
-		drawable := r.fetcher.take(r.metalLayer)
+		sync := r.layerChanged
+		if r.metalLayer != 0 {
+			if sync {
+				r.fetcher.drain()
+			}
+			if sync != r.synced {
+				var on uintptr
+				if sync {
+					on = 1
+				}
+				msg1(r.metalLayer, selSetPresentsWithTransaction, on)
+				r.synced = sync
+			}
+		}
+		var drawable id
+		if sync {
+			drawable = r.fetcher.fetchRetained(r.metalLayer)
+		} else {
+			drawable = r.fetcher.take(r.metalLayer)
+			if drawable != 0 {
+				targetTex = msg0(drawable, selTexture)
+				if targetTex == 0 || int(msg0(targetTex, selWidth)) != r.width || int(msg0(targetTex, selHeight)) != r.height {
+					r.fetcher.releaseDrawable(drawable)
+					drawable = r.fetcher.fetchRetained(r.metalLayer)
+				}
+			}
+		}
 		stallNS += time.Since(t0).Nanoseconds()
 		if drawable == 0 {
 			r.abortFrame()
 			return stats, gpu.ErrFrameSkipped
 		}
-		// fetcher.take returns an already-retained CAMetalDrawable; Present releases it after commit.
-		r.curDrawable = drawable
 		targetTex = msg0(drawable, selTexture)
+		if targetTex == 0 || int(msg0(targetTex, selWidth)) <= 0 || int(msg0(targetTex, selHeight)) <= 0 {
+			r.fetcher.releaseDrawable(drawable)
+			r.abortFrame()
+			return stats, gpu.ErrFrameSkipped
+		}
+		// fetcher returns an already-retained CAMetalDrawable; Present releases it after commit.
+		r.curDrawable = drawable
+		r.curSync = sync
 
 		seenIdx := -1
 		for i := range r.seenDrawables {
@@ -896,7 +939,7 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 // Ready implements gpu.FrameWaiter so paced Engine frames defer without
 // stalling the main thread when WindowServer has not released a drawable yet.
 func (r *Renderer) Ready(wake func()) bool {
-	if r == nil || r.isOffscreen || r.metalLayer == 0 || r.residency != driver.ResidencyActive {
+	if r == nil || r.isOffscreen || r.metalLayer == 0 || r.residency != driver.ResidencyActive || r.layerChanged {
 		return true
 	}
 	return r.fetcher.ready(r.metalLayer, wake)
@@ -917,12 +960,11 @@ func (r *Renderer) Present() error {
 	r.curCmd = 0
 	drawable := r.curDrawable
 	r.curDrawable = 0
+	sync := r.curSync
+	r.curSync = false
 
-	if !r.isOffscreen && drawable != 0 {
-		msg1(cmd, selPresentDrawable, uintptr(drawable))
-	}
-	msg0(cmd, selCommit)
 	if r.isOffscreen {
+		msg0(cmd, selCommit)
 		msg0(cmd, selWaitUntilCompleted)
 		releaseObj(cmd)
 		if drawable != 0 {
@@ -930,10 +972,21 @@ func (r *Renderer) Present() error {
 		}
 	} else {
 		if drawable != 0 {
+			r.layerChanged = false
+			if sync {
+				msg0(cmd, selCommit)
+				msg0(cmd, selWaitUntilScheduled)
+				msg0(drawable, selPresent)
+			} else {
+				msg1(cmd, selPresentDrawable, uintptr(drawable))
+				msg0(cmd, selCommit)
+			}
 			releaseObj(drawable)
+		} else {
+			msg0(cmd, selCommit)
 		}
 		r.inflightCmds[r.curSlot] = cmd
-		if r.metalLayer != 0 {
+		if !sync && r.metalLayer != 0 {
 			r.fetcher.start(r.metalLayer)
 		}
 	}

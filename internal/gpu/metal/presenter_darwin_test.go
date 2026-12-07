@@ -3,10 +3,14 @@
 package metal
 
 import (
+	"image"
 	"runtime"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/ekesti/etch/gfx/gpu"
+	"github.com/ekesti/etch/gfx/scene"
 )
 
 func TestDrawableFetcherPrefetchDrainStopAndZero(t *testing.T) {
@@ -172,5 +176,75 @@ func TestDrawableFetcherReadyWakeAndDrain(t *testing.T) {
 	}
 	if released.Load() != 1 {
 		t.Fatalf("released = %d, want 1", released.Load())
+	}
+}
+
+func TestRendererResizeSyncAndAbortState(t *testing.T) {
+	entered := make(chan struct{}, 1)
+	gate := make(chan id, 1)
+	defer close(gate)
+	r := &Renderer{
+		metalLayer:   id(0x1234),
+		layerChanged: false,
+		curSync:      true,
+		fetcher: drawableFetcher{
+			nextFn: func(layer id) id {
+				entered <- struct{}{}
+				return <-gate
+			},
+			releaseFn: func(obj id) {},
+		},
+	}
+	defer func() {
+		gate <- 0
+		r.fetcher.stop()
+	}()
+	r.fetcher.start(r.metalLayer)
+	<-entered
+
+	// Normal steady-state frame waits for in-flight prefetch.
+	if r.Ready(nil) {
+		t.Fatal("expected Ready()=false while steady prefetch is in flight")
+	}
+
+	// After a layer geometry/backing change, Ready() must report true so resize
+	// frames are not deferred behind a stale prefetch.
+	r.layerChanged = true
+	if !r.Ready(nil) {
+		t.Fatal("expected Ready()=true when layerChanged=true")
+	}
+
+	// abortFrame clears curSync for the aborted frame while preserving layerChanged
+	// so the next retry still presents synchronously with Core Animation.
+	r.abortFrame()
+	if r.curSync {
+		t.Fatal("expected curSync=false after abortFrame")
+	}
+	if !r.layerChanged {
+		t.Fatal("expected layerChanged=true to persist across abortFrame")
+	}
+}
+
+func TestOffscreenResizeRenderPresent(t *testing.T) {
+	dev, err := SharedDevice()
+	if err != nil {
+		t.Skipf("SharedDevice unavailable: %v", err)
+	}
+	r, err := NewOffscreenRenderer(dev, 64, 48, 1)
+	if err != nil {
+		t.Fatalf("NewOffscreenRenderer: %v", err)
+	}
+	defer r.Destroy()
+
+	if err := r.Resize(96, 72, 2); err != nil {
+		t.Fatalf("Resize: %v", err)
+	}
+	sc := scene.NewScene(nil)
+	plan := sc.Compile(image.Rect(0, 0, 96, 72), 2, 0)
+	if _, err := r.Render(plan, gpu.Resources{}); err != nil {
+		t.Fatalf("Render after Resize: %v", err)
+	}
+	if err := r.Present(); err != nil {
+		t.Fatalf("Present after Resize: %v", err)
 	}
 }

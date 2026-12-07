@@ -403,6 +403,7 @@ var (
 	clsMTLStencilDescriptor        objc.Class
 	clsMTLSamplerDescriptor        objc.Class
 	clsMTLFunctionConstantValues   objc.Class
+	clsCATransaction               objc.Class
 
 	selAlloc                sel
 	selInit                 sel
@@ -483,6 +484,8 @@ var (
 	selRenderCommandEncoderWithDesc    sel
 	selEndEncoding                     sel
 	selPresentDrawable                 sel
+	selWaitUntilScheduled              sel
+	selPresent                         sel
 	selCommit                          sel
 	selWaitUntilCompleted              sel
 
@@ -503,14 +506,19 @@ var (
 	selSetComputeBufferOffsetAtIndex sel
 	selSetComputeBytesLengthAtIndex  sel
 
-	// CAMetalLayer selectors
+	// CAMetalLayer and CATransaction selectors
 	selSetDevice                    sel
 	selSetMaximumDrawableCount      sel
 	selSetDisplaySyncEnabled        sel
 	selSetFramebufferOnly           sel
 	selSetAllowsNextDrawableTimeout sel
+	selSetPresentsWithTransaction   sel
 	selNextDrawable                 sel
 	selTexture                      sel
+	selWidth                        sel
+	selHeight                       sel
+	selBegin                        sel
+	selSetDisableActions            sel
 )
 
 func mustDlopen(path string) uintptr {
@@ -581,6 +589,7 @@ func init() {
 	clsMTLStencilDescriptor = objc.GetClass("MTLStencilDescriptor")
 	clsMTLSamplerDescriptor = objc.GetClass("MTLSamplerDescriptor")
 	clsMTLFunctionConstantValues = objc.GetClass("MTLFunctionConstantValues")
+	clsCATransaction = objc.GetClass("CATransaction")
 
 	selAlloc = objc.RegisterName("alloc")
 	selInit = objc.RegisterName("init")
@@ -661,6 +670,8 @@ func init() {
 	selRenderCommandEncoderWithDesc = objc.RegisterName("renderCommandEncoderWithDescriptor:")
 	selEndEncoding = objc.RegisterName("endEncoding")
 	selPresentDrawable = objc.RegisterName("presentDrawable:")
+	selWaitUntilScheduled = objc.RegisterName("waitUntilScheduled")
+	selPresent = objc.RegisterName("present")
 	selCommit = objc.RegisterName("commit")
 	selWaitUntilCompleted = objc.RegisterName("waitUntilCompleted")
 
@@ -686,8 +697,24 @@ func init() {
 	selSetDisplaySyncEnabled = objc.RegisterName("setDisplaySyncEnabled:")
 	selSetFramebufferOnly = objc.RegisterName("setFramebufferOnly:")
 	selSetAllowsNextDrawableTimeout = objc.RegisterName("setAllowsNextDrawableTimeout:")
+	selSetPresentsWithTransaction = objc.RegisterName("setPresentsWithTransaction:")
 	selNextDrawable = objc.RegisterName("nextDrawable")
 	selTexture = objc.RegisterName("texture")
+	selWidth = objc.RegisterName("width")
+	selHeight = objc.RegisterName("height")
+	selBegin = objc.RegisterName("begin")
+	selSetDisableActions = objc.RegisterName("setDisableActions:")
+}
+
+func setLayerDrawableSizeAtomic(layer id, w, h float64) {
+	if clsCATransaction != 0 {
+		msg0(id(clsCATransaction), selBegin)
+		msg1(id(clsCATransaction), selSetDisableActions, 1)
+		setLayerDrawableSize(layer, w, h)
+		msg0(id(clsCATransaction), selCommit)
+		return
+	}
+	setLayerDrawableSize(layer, w, h)
 }
 
 func msgNewTextureView(tex id, pixelFmt, level, slice uint64) id {
