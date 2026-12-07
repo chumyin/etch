@@ -414,6 +414,7 @@ func (b *Backend) appMessage(m uint32, wp, lp uintptr) (uintptr, bool) {
 	case wmEndSession:
 		if wp != 0 {
 			b.h.Terminating()
+			b.Quit()
 		}
 		return 0, true
 	}

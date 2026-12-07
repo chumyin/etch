@@ -607,6 +607,21 @@ func TestPowerKeepAwakeNeverNil(t *testing.T) {
 	rel() // must not panic
 }
 
+func TestPowerPrepareForShutdownHandler(t *testing.T) {
+	called := 0
+	cb := func() { called++ }
+	handlePrepareForShutdown(nil, cb)
+	handlePrepareForShutdown(&dbus.Signal{}, cb)
+	handlePrepareForShutdown(&dbus.Signal{Body: []any{false}}, cb)
+	if called != 0 {
+		t.Fatalf("expected 0 shutdown calls on false/empty signals, got %d", called)
+	}
+	handlePrepareForShutdown(&dbus.Signal{Body: []any{true}}, cb)
+	if called != 1 {
+		t.Fatalf("expected 1 shutdown call on true signal, got %d", called)
+	}
+}
+
 func TestDesktopEntryIDIgnoresForeignPIDAndOpenPathMissingFails(t *testing.T) {
 	t.Setenv("GIO_LAUNCHED_DESKTOP_FILE", "/usr/share/applications/kitty.desktop")
 	t.Setenv("GIO_LAUNCHED_DESKTOP_FILE_PID", "1") // not our PID

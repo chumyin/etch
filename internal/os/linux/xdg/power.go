@@ -27,8 +27,9 @@ type Power struct {
 	portal  *Portal
 	onEvent func(event string)
 
-	mu       sync.Mutex
-	watching bool
+	mu           sync.Mutex
+	watching     bool
+	watchingShut bool
 }
 
 var _ driver.Power = (*Power)(nil)
@@ -79,6 +80,38 @@ func (p *Power) Watch() {
 			Iface:  iface,
 			Member: "ActiveChanged",
 		}, lockHandler)
+	}
+}
+
+// WatchShutdown subscribes to logind PrepareForShutdown on the system bus
+// and invokes onShutdown when active == true.
+func (p *Power) WatchShutdown(onShutdown func()) {
+	if onShutdown == nil {
+		return
+	}
+	p.mu.Lock()
+	if p.watchingShut {
+		p.mu.Unlock()
+		return
+	}
+	p.watchingShut = true
+	p.mu.Unlock()
+
+	_, _ = p.bus.subscribeSystem(signalFilter{
+		Path:   "/org/freedesktop/login1",
+		Iface:  "org.freedesktop.login1.Manager",
+		Member: "PrepareForShutdown",
+	}, func(sig *dbus.Signal) {
+		handlePrepareForShutdown(sig, onShutdown)
+	})
+}
+
+func handlePrepareForShutdown(sig *dbus.Signal, onShutdown func()) {
+	if sig == nil || onShutdown == nil || len(sig.Body) == 0 {
+		return
+	}
+	if active, ok := toBool(sig.Body[0]); ok && active {
+		onShutdown()
 	}
 }
 

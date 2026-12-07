@@ -418,11 +418,55 @@ const (
 	nsTerminateCancel = 0
 	nsTerminateNow    = 1
 
-	kCoreEventClass    = 0x61657674 // 'aevt'
-	kAEQuitApplication = 0x71756974 // 'quit'
-	keyErrorNumber     = 0x6572726E // 'errn'
-	userCanceledErr    = -128
+	kCoreEventClass       = 0x61657674 // 'aevt'
+	kAEQuitApplication    = 0x71756974 // 'quit'
+	kAEQuitReason         = 0x7768793f // 'why?'
+	kAELogOut             = 0x6c6f676f // 'logo'
+	kAEReallyLogOut       = 0x726c676f // 'rlgo'
+	kAEShowRestartDialog  = 0x72727374 // 'rrst'
+	kAERestart            = 0x72657374 // 'rest'
+	kAEShowShutdownDialog = 0x7273646e // 'rsdn'
+	kAEShutDown           = 0x73687574 // 'shut'
+	aeTypeEnumerated      = 0x656e756d // 'enum'
+	aeTypeType            = 0x74797065 // 'type'
+	keyErrorNumber        = 0x6572726E // 'errn'
+	userCanceledErr       = -128
 )
+
+func isSessionEndingQuitReason(code uint32) bool {
+	switch code {
+	case kAELogOut, kAEReallyLogOut, kAEShowRestartDialog, kAERestart, kAEShowShutdownDialog, kAEShutDown:
+		return true
+	default:
+		return false
+	}
+}
+
+func isSessionEndingQuitEvent(event id) bool {
+	if event == 0 {
+		return false
+	}
+	desc := send(event, "attributeDescriptorForKeyword:", kAEQuitReason)
+	if desc == 0 {
+		return false
+	}
+	var code uint32
+	switch uint32(send(desc, "descriptorType")) {
+	case aeTypeEnumerated:
+		code = uint32(send(desc, "enumCodeValue"))
+	case aeTypeType:
+		code = uint32(send(desc, "typeCodeValue"))
+	default:
+		code = uint32(send(desc, "enumCodeValue"))
+		if code == 0 {
+			code = uint32(send(desc, "typeCodeValue"))
+		}
+		if code == 0 {
+			code = uint32(send(desc, "int32Value"))
+		}
+	}
+	return isSessionEndingQuitReason(code)
+}
 
 func registerAppDelegate() {
 	classDef("EtchAppDelegate", "NSObject", []string{"NSApplicationDelegate"}, []objc.MethodDef{
@@ -434,6 +478,12 @@ func registerAppDelegate() {
 			aem := send(class("NSAppleEventManager"), "sharedAppleEventManager")
 			send(aem, "setEventHandler:andSelector:forEventClass:andEventID:", uintptr(self),
 				uintptr(sel("etchHandleQuitEvent:withReplyEvent:")), kCoreEventClass, kAEQuitApplication)
+			// Observe NSWorkspaceWillPowerOffNotification unconditionally so OS
+			// logout/restart/shutdown always reaches Terminating() even if Power().Watch()
+			// was not enabled by the app.
+			workspace := send(send(class("NSWorkspace"), "sharedWorkspace"), "notificationCenter")
+			send(workspace, "addObserver:selector:name:object:", uintptr(self),
+				uintptr(sel("etchWillPowerOff:")), uintptr(nsString("NSWorkspaceWillPowerOffNotification")), 0)
 		}),
 		method("applicationDidFinishLaunching:", func(self id, _ objc.SEL, n id) {
 			b := theBackend
@@ -466,6 +516,11 @@ func registerAppDelegate() {
 		}),
 		method("etchHandleQuitEvent:withReplyEvent:", func(self id, _ objc.SEL, event, reply id) {
 			b := theBackend
+			if isSessionEndingQuitEvent(event) {
+				b.h.Terminating()
+				b.Quit()
+				return
+			}
 			if b.h.QuitRequested() {
 				b.Quit()
 				return
@@ -475,6 +530,10 @@ func registerAppDelegate() {
 				code := send(class("NSAppleEventDescriptor"), "descriptorWithInt32:", uintptr(uint32(canceled)))
 				send(reply, "setParamDescriptor:forKeyword:", uintptr(code), keyErrorNumber)
 			}
+		}),
+		method("etchWillPowerOff:", func(self id, _ objc.SEL, n id) {
+			theBackend.h.Terminating()
+			theBackend.Quit()
 		}),
 		method("applicationWillTerminate:", func(self id, _ objc.SEL, n id) {
 			theBackend.h.Terminating()
