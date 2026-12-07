@@ -51,7 +51,6 @@ type tooltipSlot struct {
 	lastTS       time.Duration
 	groupID      uint64
 	groupBound   *focus.HoverDelayGroup
-	tipKey       ui.NodeKey
 	trigHover    bool
 	tipHover     bool
 	hoverWant    bool
@@ -104,6 +103,7 @@ func Tooltip(
 			}
 		})
 		trigRef := ui.UseRef(c)
+		tipRef := ui.UseRef(c)
 		if slot.groupBound != grp {
 			if slot.groupBound != nil && slot.groupID != 0 {
 				slot.groupBound.Deactivate(slot.groupID, slot.lastTS)
@@ -341,8 +341,8 @@ func Tooltip(
 		if renderTrigger != nil {
 			renderTrigger(c, trigH)
 		}
-		if isOpen && !o.Disabled && slot.tipKey != 0 {
-			trigH.AddDescribedBy(slot.tipKey)
+		if isOpen && !o.Disabled {
+			trigH.AddDescribedBy(tipRef)
 		}
 
 		ui.Presence(c, isOpen && !o.Disabled, o.Transition, func(c *ui.Ctx, st ui.PresenceState) {
@@ -355,13 +355,13 @@ func Tooltip(
 					closeImmediate(slot.lastTS)
 				},
 			}).
+				Ref(tipRef).
 				Access(ui.Access{
 					Role:        input.RoleTooltip,
 					Label:       o.Label,
 					Description: o.Description,
 					TestID:      o.TestID,
 				})
-			slot.tipKey = p.Key()
 			if o.Interactive {
 				p = p.Input(ui.Input{
 					OnPointerHover: onTipHover,
@@ -371,7 +371,7 @@ func Tooltip(
 			}
 
 			if !st.Exiting && isOpen && !o.Disabled {
-				trigH.AddDescribedBy(slot.tipKey)
+				trigH.AddDescribedBy(tipRef)
 			}
 
 			if renderContent != nil {

@@ -24,7 +24,7 @@ func TestTabsHorizontalAutomaticSkipDisabledARIAAndZeroParentRebuild(t *testing.
 	items := []string{"Overview", "Billing", "Security", "Audit"}
 	active := ui.NewState("Overview")
 	rootBuilds := 0
-	var tabKeys [4]ui.NodeKey
+	var tabRefs [4]*ui.Ref
 	var changes []string
 
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
@@ -33,8 +33,8 @@ func TestTabsHorizontalAutomaticSkipDisabledARIAAndZeroParentRebuild(t *testing.
 			nav.Tabs(c, active, items, func(c *ui.Ctx, api nav.TabsAPI[string]) {
 				api.TabList(c, func(renderTabs func(func(c *ui.Ctx, h ui.Handle, item string, st nav.TabState))) {
 					renderTabs(func(c *ui.Ctx, h ui.Handle, item string, st nav.TabState) {
-						tabKeys[st.Index] = h.Key()
-						h.Size(ui.Px(90), ui.Px(32)).Body(func() {
+						tabRefs[st.Index] = ui.UseRef(c)
+						h.Ref(tabRefs[st.Index]).Size(ui.Px(90), ui.Px(32)).Body(func() {
 							ui.Text(c, item, text.Style{Size: 13})
 							if st.Selected {
 								ui.Box(c).Size(ui.Fill, ui.Px(2)).Shared("indicator")
@@ -111,13 +111,13 @@ func TestTabsHorizontalAutomaticSkipDisabledARIAAndZeroParentRebuild(t *testing.
 	}
 
 	// ArrowRight from Overview (0) skips disabled Billing (1) -> selects Security (2).
-	tv.View.Focus(tabKeys[0])
+	tabRefs[0].Focus()
 	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyRight})
 	tv.Settle(60)
 	if active.Peek() != "Security" {
 		t.Fatalf("ArrowRight active = %q, want Security", active.Peek())
 	}
-	if !tv.View.IsFocused(tabKeys[2]) {
+	if !tabRefs[2].IsFocused() {
 		t.Fatal("expected focus to move to Security tab (index 2)")
 	}
 
@@ -167,16 +167,16 @@ func TestTabsVerticalManualActivationAndClick(t *testing.T) {
 	t.Parallel()
 	items := []string{"First", "Second", "Third"}
 	active := ui.NewState("First")
-	var tabKeys [3]ui.NodeKey
+	var tabRefs [3]*ui.Ref
 	var focusedStates [3]bool
 
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		nav.Tabs(c, active, items, func(c *ui.Ctx, api nav.TabsAPI[string]) {
 			api.TabList(c, func(renderTabs func(func(c *ui.Ctx, h ui.Handle, item string, st nav.TabState))) {
 				renderTabs(func(c *ui.Ctx, h ui.Handle, item string, st nav.TabState) {
-					tabKeys[st.Index] = h.Key()
+					tabRefs[st.Index] = ui.UseRef(c)
 					focusedStates[st.Index] = st.Focused
-					h.Size(ui.Px(100), ui.Px(30))
+					h.Ref(tabRefs[st.Index]).Size(ui.Px(100), ui.Px(30))
 				})
 			})
 			for _, item := range items {
@@ -211,11 +211,11 @@ func TestTabsVerticalManualActivationAndClick(t *testing.T) {
 	}
 
 	// Focus First, press ArrowDown -> moves focus to Second without changing active.
-	tv.View.Focus(tabKeys[0])
+	tabRefs[0].Focus()
 	tv.StepFrame(16 * time.Millisecond)
 	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyDown})
 	tv.StepFrame(16 * time.Millisecond)
-	if !tv.View.IsFocused(tabKeys[1]) {
+	if !tabRefs[1].IsFocused() {
 		t.Fatal("ArrowDown in vertical Tabs did not move focus to Second")
 	}
 	if active.Peek() != "First" {
@@ -228,7 +228,7 @@ func TestTabsVerticalManualActivationAndClick(t *testing.T) {
 	// ArrowRight in vertical mode is ignored.
 	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyRight})
 	tv.StepFrame(16 * time.Millisecond)
-	if !tv.View.IsFocused(tabKeys[1]) {
+	if !tabRefs[1].IsFocused() {
 		t.Fatal("ArrowRight should not move focus in vertical Tabs")
 	}
 
@@ -369,26 +369,27 @@ func TestToolbarHeterogeneousRovingAndSeparatorARIA(t *testing.T) {
 	t.Parallel()
 	boldClicks := 0
 	customClicks := 0
-	var kBold, kItalic, kCustom, kRoot, kSibling ui.NodeKey
+	var rBold, rItalic, rCustom *ui.Ref
+	var kRoot, kSibling ui.NodeKey
 
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		ui.Col(c).Size(ui.Px(360), ui.Px(120)).Body(func() {
 			tb := nav.Toolbar(c, nav.ToolbarOpts{
 				Label: "Formatting",
 			}, func(tb *nav.ToolbarScope) {
-				b1 := tb.Item(c, control.Button(c, func() { boldClicks++ })).Size(ui.Px(60), ui.Px(30))
-				kBold = b1.Key()
+				rBold = ui.UseRef(c)
+				tb.Item(c, control.Button(c, func() { boldClicks++ })).Ref(rBold).Size(ui.Px(60), ui.Px(30))
 
 				// Disabled button must be skipped by roving navigation.
 				tb.Item(c, control.Button(c, nil, control.ButtonOpts{Disabled: true}), true).Size(ui.Px(60), ui.Px(30))
 
-				b2 := tb.Item(c, control.Button(c, func() {})).Size(ui.Px(60), ui.Px(30))
-				kItalic = b2.Key()
+				rItalic = ui.UseRef(c)
+				tb.Item(c, control.Button(c, func() {})).Ref(rItalic).Size(ui.Px(60), ui.Px(30))
 
 				tb.Separator(c).Size(ui.Px(1), ui.Px(20))
 
-				c1 := tb.Item(c, ui.Box(c).OnClick(func(*ui.InputEvent) { customClicks++ })).Size(ui.Px(60), ui.Px(30))
-				kCustom = c1.Key()
+				rCustom = ui.UseRef(c)
+				tb.Item(c, ui.Box(c).OnClick(func(*ui.InputEvent) { customClicks++ })).Ref(rCustom).Size(ui.Px(60), ui.Px(30))
 			}).Gap(4).PadAll(4)
 			kRoot = tb.Key()
 
@@ -427,7 +428,7 @@ func TestToolbarHeterogeneousRovingAndSeparatorARIA(t *testing.T) {
 	}
 
 	// Focus bold, verify kit.Button Enter works.
-	tv.View.Focus(kBold)
+	rBold.Focus()
 	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyEnter})
 	if boldClicks != 1 {
 		t.Fatalf("boldClicks = %d, want 1", boldClicks)
@@ -436,34 +437,34 @@ func TestToolbarHeterogeneousRovingAndSeparatorARIA(t *testing.T) {
 	// ArrowRight skips disabledBtn -> italic; ArrowRight skips separator -> custom; ArrowRight loops -> bold.
 	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyRight})
 	tv.StepFrame(16 * time.Millisecond)
-	if !tv.View.IsFocused(kItalic) {
+	if !rItalic.IsFocused() {
 		t.Fatal("ArrowRight from bold did not focus italic (skipping disabled)")
 	}
 	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyRight})
 	tv.StepFrame(16 * time.Millisecond)
-	if !tv.View.IsFocused(kCustom) {
+	if !rCustom.IsFocused() {
 		t.Fatal("ArrowRight from italic did not focus custom (skipping separator)")
 	}
 	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyRight})
 	tv.StepFrame(16 * time.Millisecond)
-	if !tv.View.IsFocused(kBold) {
+	if !rBold.IsFocused() {
 		t.Fatal("Loop ArrowRight from custom did not wrap to bold")
 	}
 
 	// End -> custom; Home -> bold; ArrowLeft wraps -> custom.
 	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyEnd})
 	tv.StepFrame(16 * time.Millisecond)
-	if !tv.View.IsFocused(kCustom) {
+	if !rCustom.IsFocused() {
 		t.Fatal("End did not focus custom")
 	}
 	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyHome})
 	tv.StepFrame(16 * time.Millisecond)
-	if !tv.View.IsFocused(kBold) {
+	if !rBold.IsFocused() {
 		t.Fatal("Home did not focus bold")
 	}
 	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyLeft})
 	tv.StepFrame(16 * time.Millisecond)
-	if !tv.View.IsFocused(kCustom) {
+	if !rCustom.IsFocused() {
 		t.Fatal("Loop ArrowLeft from bold did not wrap to custom")
 	}
 
@@ -513,15 +514,15 @@ func TestBreadcrumbCurrentPageSeparatorsNavigationAndZeroRootLeak(t *testing.T) 
 	crumbs := []string{"Home", "Projects", "Etch"}
 	sepCalls := 0
 	var navCalls []string
-	var itemKeys [3]ui.NodeKey
+	var itemRefs [3]*ui.Ref
 	var bcKey, nextSibKey ui.NodeKey
 
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		sepCalls = 0
 		ui.Col(c).Size(ui.Px(320), ui.Px(100)).Body(func() {
 			bc := nav.Breadcrumb(c, crumbs, func(c *ui.Ctx, h ui.Handle, item string, st nav.BreadcrumbItemState) {
-				itemKeys[st.Index] = h.Key()
-				h.Size(ui.Px(70), ui.Px(24)).Body(func() {
+				itemRefs[st.Index] = ui.UseRef(c)
+				h.Ref(itemRefs[st.Index]).Size(ui.Px(70), ui.Px(24)).Body(func() {
 					ui.Text(c, item, text.Style{Size: 12})
 				})
 			}, nav.BreadcrumbOpts[string]{
@@ -586,7 +587,7 @@ func TestBreadcrumbCurrentPageSeparatorsNavigationAndZeroRootLeak(t *testing.T) 
 	tv.StepFrame(16 * time.Millisecond)
 
 	// Focus "Projects" and press Enter -> navigates to "Projects".
-	tv.View.Focus(itemKeys[1])
+	itemRefs[1].Focus()
 	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyEnter})
 	tv.StepFrame(16 * time.Millisecond)
 

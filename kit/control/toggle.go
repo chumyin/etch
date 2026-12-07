@@ -26,8 +26,8 @@ type CheckboxOpts struct {
 	Disabled        bool
 	ReadOnly        bool
 	Invalid         bool
-	DescribedBy     []ui.NodeKey
-	ErrorMessage    []ui.NodeKey
+	DescribedBy     []*ui.Ref
+	ErrorMessage    []*ui.Ref
 	AllowMixedCycle bool
 	OnChange        func(CheckState)
 }
@@ -98,7 +98,7 @@ func Checkbox(
 		if o.Invalid {
 			states |= input.AccessInvalid
 		}
-		var errMsg []ui.NodeKey
+		var errMsg []*ui.Ref
 		if o.Invalid {
 			errMsg = o.ErrorMessage
 		}
@@ -156,8 +156,8 @@ type ToggleOpts struct {
 	Disabled     bool
 	ReadOnly     bool
 	Invalid      bool
-	DescribedBy  []ui.NodeKey
-	ErrorMessage []ui.NodeKey
+	DescribedBy  []*ui.Ref
+	ErrorMessage []*ui.Ref
 	OnChange     func(bool)
 }
 
@@ -211,7 +211,7 @@ func Toggle(
 		if o.Invalid {
 			states |= input.AccessInvalid
 		}
-		var errMsg []ui.NodeKey
+		var errMsg []*ui.Ref
 		if o.Invalid {
 			errMsg = o.ErrorMessage
 		}
@@ -268,8 +268,8 @@ type SwitchOpts struct {
 	Disabled     bool
 	ReadOnly     bool
 	Invalid      bool
-	DescribedBy  []ui.NodeKey
-	ErrorMessage []ui.NodeKey
+	DescribedBy  []*ui.Ref
+	ErrorMessage []*ui.Ref
 	OnChange     func(bool)
 }
 
@@ -309,8 +309,8 @@ type CheckboxGroupOpts[T any] struct {
 	Label        string
 	Description  string
 	TestID       string
-	DescribedBy  []ui.NodeKey
-	ErrorMessage []ui.NodeKey
+	DescribedBy  []*ui.Ref
+	ErrorMessage []*ui.Ref
 	ItemLabel    func(T) string
 	ItemDisabled func(T) bool
 	ItemTestID   func(T) string
@@ -383,7 +383,7 @@ func CheckboxGroup[T comparable](
 	if o.Invalid {
 		groupStates |= input.AccessInvalid
 	}
-	var errMsg []ui.NodeKey
+	var errMsg []*ui.Ref
 	if o.Invalid {
 		errMsg = o.ErrorMessage
 	}

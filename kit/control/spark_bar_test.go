@@ -35,12 +35,14 @@ func TestStackedBarChart120BarsHoverSelectAndThreshold(t *testing.T) {
 	var hovered []int
 	var selected []int
 	var lastParts control.StackedBarChartParts
+	var canvasRef *ui.Ref
 
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		rootBuilds++
 		control.StackedBarChart(c, samplesState.Get(c), func(c *ui.Ctx, parts control.StackedBarChartParts) {
 			lastParts = parts
-			parts.Canvas.Size(ui.Px(480), ui.Px(100)).Pos(10, 10)
+			canvasRef = ui.UseRef(c)
+			parts.Canvas.Ref(canvasRef).Size(ui.Px(480), ui.Px(100)).Pos(10, 10)
 		}, control.StackedBarChartOpts{
 			MaxValue:      20,
 			BarGap:        1,
@@ -136,7 +138,7 @@ func TestStackedBarChart120BarsHoverSelectAndThreshold(t *testing.T) {
 	}
 
 	// 5. Keyboard navigation on focused Canvas.
-	tv.View.Focus(lastParts.Canvas.Key())
+	canvasRef.Focus()
 	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyRight})
 	tv.StepFrame(16 * time.Millisecond)
 	if lastParts.SelectedIndex != midIdx+1 {

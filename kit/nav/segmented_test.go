@@ -19,7 +19,7 @@ func TestSegmentedIndicatorSpringInterpolationARIAKeyboardAndZeroParentRebuild(t
 	items := []string{"Day", "Week", "Month", "Year"}
 	active := ui.NewState("Day")
 	rootBuilds := 0
-	var itemKeys [4]ui.NodeKey
+	var itemRefs [4]*ui.Ref
 	var segStates [4]nav.SegmentedItemState
 	var lastParts nav.SegmentedParts[string]
 	var changes []string
@@ -34,7 +34,8 @@ func TestSegmentedIndicatorSpringInterpolationARIAKeyboardAndZeroParentRebuild(t
 				parts.Root.PadAll(4).Gap(6)
 				parts.Indicator.Bg(ui.Hex(0x3366FF)).Radius(6)
 				parts.RenderItems(func(c *ui.Ctx, ih ui.Handle, item string, st nav.SegmentedItemState) {
-					itemKeys[st.Index] = ih.Key()
+					itemRefs[st.Index] = ui.UseRef(c)
+					ih.Ref(itemRefs[st.Index])
 					segStates[st.Index] = st
 					// Varying widths to verify both IndicatorX and IndicatorW animate smoothly.
 					w := float32(60 + st.Index*15)
@@ -113,7 +114,7 @@ func TestSegmentedIndicatorSpringInterpolationARIAKeyboardAndZeroParentRebuild(t
 	}
 
 	// 3. ArrowRight from Day(0) skips disabled Week(1) -> selects Month(2) at X = 4 + 60 + 6 + 75 + 6 = 151, W = 90.
-	tv.View.Focus(itemKeys[0])
+	itemRefs[0].Focus()
 	tv.StepFrame(16 * time.Millisecond)
 	if !segStates[0].Focused {
 		t.Fatal("expected Day Focused=true")
@@ -127,7 +128,7 @@ func TestSegmentedIndicatorSpringInterpolationARIAKeyboardAndZeroParentRebuild(t
 	if active.Peek() != "Month" {
 		t.Fatalf("ArrowRight active = %q, want Month", active.Peek())
 	}
-	if !tv.View.IsFocused(itemKeys[2]) {
+	if !itemRefs[2].IsFocused() {
 		t.Fatal("expected focus on Month (index 2)")
 	}
 	if tv.Harness.Surface.Motion().ActiveCount() == 0 {
@@ -181,7 +182,7 @@ func TestSegmentedIndicatorSpringInterpolationARIAKeyboardAndZeroParentRebuild(t
 	}
 
 	// 7. Wrap ArrowRight -> Day(0), End -> Year(3), ArrowLeft -> Month(2), Home -> Day(0).
-	tv.View.Focus(itemKeys[3])
+	itemRefs[3].Focus()
 	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyRight})
 	tv.Settle(120)
 	if active.Peek() != "Day" {
@@ -218,7 +219,7 @@ func TestSegmentedVerticalDisabledAndInstantSpring(t *testing.T) {
 	items := []string{"A", "B", "C"}
 	active := ui.NewState("A")
 	disabled := ui.NewState(false)
-	var itemKeys [3]ui.NodeKey
+	var itemRefs [3]*ui.Ref
 	var lastParts nav.SegmentedParts[string]
 
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
@@ -226,8 +227,8 @@ func TestSegmentedVerticalDisabledAndInstantSpring(t *testing.T) {
 			lastParts = parts
 			parts.Root.PadAll(2).Gap(4)
 			parts.RenderItems(func(c *ui.Ctx, ih ui.Handle, item string, st nav.SegmentedItemState) {
-				itemKeys[st.Index] = ih.Key()
-				ih.Size(ui.Px(80), ui.Px(28))
+				itemRefs[st.Index] = ui.UseRef(c)
+				ih.Ref(itemRefs[st.Index]).Size(ui.Px(80), ui.Px(28))
 			})
 		}, nav.SegmentedOpts[string]{
 			Orientation: focus.Vertical,
@@ -259,7 +260,7 @@ func TestSegmentedVerticalDisabledAndInstantSpring(t *testing.T) {
 	}
 
 	// Instant spring jumps immediately with 0 active tracks on ArrowDown.
-	tv.View.Focus(itemKeys[0])
+	itemRefs[0].Focus()
 	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyDown})
 	tv.StepFrame(16 * time.Millisecond)
 	if active.Peek() != "B" {
@@ -287,13 +288,13 @@ func TestSegmentedVerticalDisabledAndInstantSpring(t *testing.T) {
 	// Space/Enter selection on focused item with uncontrolled active=nil and Loop=false.
 	noLoop := false
 	var uncontrolledParts nav.SegmentedParts[string]
-	var uncontrolledKeys [2]ui.NodeKey
+	var uncontrolledRefs [2]*ui.Ref
 	tv2, err := uitest.NewTestView(func(c *ui.Ctx) {
 		nav.Segmented(c, nil, []string{"One", "Two"}, func(c *ui.Ctx, parts nav.SegmentedParts[string]) {
 			uncontrolledParts = parts
 			parts.RenderItems(func(c *ui.Ctx, ih ui.Handle, item string, st nav.SegmentedItemState) {
-				uncontrolledKeys[st.Index] = ih.Key()
-				ih.Size(ui.Px(60), ui.Px(28))
+				uncontrolledRefs[st.Index] = ui.UseRef(c)
+				ih.Ref(uncontrolledRefs[st.Index]).Size(ui.Px(60), ui.Px(28))
 			})
 		}, nav.SegmentedOpts[string]{Loop: &noLoop})
 	}, uitest.TestViewOptions{Width: 160, Height: 60, Scale: 1, Backend: "software"})
@@ -305,7 +306,7 @@ func TestSegmentedVerticalDisabledAndInstantSpring(t *testing.T) {
 	if uncontrolledParts.Active != "One" {
 		t.Fatalf("uncontrolled initial Active = %q, want One", uncontrolledParts.Active)
 	}
-	tv2.View.Focus(uncontrolledKeys[1])
+	uncontrolledRefs[1].Focus()
 	tv2.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeySpace})
 	tv2.Settle(120)
 	if uncontrolledParts.Active != "Two" {

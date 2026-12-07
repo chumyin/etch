@@ -50,8 +50,8 @@ type TextAreaOpts struct {
 	Label            string
 	Description      string
 	TestID           string
-	DescribedBy      []ui.NodeKey
-	ErrorMessage     []ui.NodeKey
+	DescribedBy      []*ui.Ref
+	ErrorMessage     []*ui.Ref
 	OnChange         func(string)
 	OnSubmit         func(string) // invoked on Cmd/Ctrl+Enter
 	OnCancel         func()
@@ -118,6 +118,8 @@ func TextArea(c *ui.Ctx, value *ui.State[string], opts ...TextAreaOpts) ui.Handl
 		}
 		return newTextFieldCtrl(initStr)
 	})
+	fieldRef := ui.UseRef(c)
+	h = h.Ref(fieldRef)
 	if o.Buffer != nil {
 		o.Buffer.ensureState()
 		ctrl.buf = o.Buffer
@@ -381,7 +383,6 @@ func TextArea(c *ui.Ctx, value *ui.State[string], opts ...TextAreaOpts) ui.Handl
 		}).
 		Access(buildTextAccess(accessCfg)).
 		Body(func() {
-			fieldKey := h.Key()
 			envDirty := ctrl.lastBuildScale != textScale || ctrl.lastBuildAccess != ctrl.accessOn
 			ui.ScopeWhen(c, envDirty, func(c *ui.Ctx) {
 				if value != nil {
@@ -404,7 +405,7 @@ func TextArea(c *ui.Ctx, value *ui.State[string], opts ...TextAreaOpts) ui.Handl
 
 				disp := buf.DisplayText()
 				empty := buf.RuneCount() == 0
-				focused := fieldKey != 0 && c.IsFocused(fieldKey)
+				focused := fieldRef.IsFocused()
 
 				if o.Render != nil {
 					marked, hasMarked := buf.MarkedRange()

@@ -255,7 +255,7 @@ func MenuBar(
 			if !ok {
 				return
 			}
-			slot.roving.FocusItem(c, nxt)
+			slot.roving.FocusItem(nxt)
 			if openMenu {
 				slot.pendingMenuFocus = 1
 				setActive(nxt)
@@ -268,8 +268,7 @@ func MenuBar(
 			secOpen := curOpen == idx && !sec.Disabled
 			ui.Key(c, idx, func() {
 				trigH := ui.Row(c).Ref(slot.triggerRefs[idx])
-				trigKey := trigH.Key()
-				slot.roving.Register(idx, trigKey, sec.Disabled)
+				slot.roving.Register(idx, slot.triggerRefs[idx], sec.Disabled)
 
 			states := input.AccessFocusable
 			if sec.Disabled {
@@ -323,7 +322,7 @@ func MenuBar(
 						if entered && !sec.Disabled {
 							cur := slot.activeIdx.Peek()
 							if cur >= 0 && cur != idx {
-								slot.roving.FocusItem(c, idx)
+								slot.roving.FocusItem(idx)
 								slot.pendingMenuFocus = 0
 								setActive(idx)
 							}

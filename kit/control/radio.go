@@ -27,8 +27,8 @@ type RadioGroupOpts[T any] struct {
 	Label        string
 	Description  string
 	TestID       string
-	DescribedBy  []ui.NodeKey
-	ErrorMessage []ui.NodeKey
+	DescribedBy  []*ui.Ref
+	ErrorMessage []*ui.Ref
 	ItemLabel    func(T) string
 	ItemDisabled func(T) bool
 	ItemTestID   func(T) string
@@ -86,7 +86,7 @@ func RadioGroup[T comparable](
 	if o.Invalid {
 		groupStates |= input.AccessInvalid
 	}
-	var errMsg []ui.NodeKey
+	var errMsg []*ui.Ref
 	if o.Invalid {
 		errMsg = o.ErrorMessage
 	}
@@ -118,7 +118,7 @@ func RadioGroup[T comparable](
 			st.roving.Begin(len(items))
 			for i, itemVal := range items {
 				itemDis := o.Disabled || (o.ItemDisabled != nil && o.ItemDisabled(itemVal))
-				st.roving.Register(i, 0, itemDis)
+				st.roving.Register(i, nil, itemDis)
 			}
 
 			if render == nil {
@@ -175,6 +175,7 @@ func RadioGroup[T comparable](
 						}
 					}
 
+					itemRef := ui.UseRef(c)
 					curFocused := st.focusedIdx.Get(c)
 					itemDis := o.Disabled || (o.ItemDisabled != nil && o.ItemDisabled(v))
 					isSel := idx == selectedIdx
@@ -203,6 +204,7 @@ func RadioGroup[T comparable](
 					}
 
 					ih := ui.Row(c).
+						Ref(itemRef).
 						Focusable().
 						Disabled(itemDis).
 						TabIndex(st.roving.TabIndex(c, idx)).
@@ -260,7 +262,7 @@ func RadioGroup[T comparable](
 					if !itemDis {
 						ih = ih.Cursor(input.CursorPointer)
 					}
-					st.roving.Register(idx, ih.Key(), itemDis)
+					st.roving.Register(idx, itemRef, itemDis)
 					render(c, ih, v, RadioItemState{
 						Selected: isSel,
 						Focused:  curFocused == idx,

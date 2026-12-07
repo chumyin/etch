@@ -126,9 +126,7 @@ func Disclosure(
 
 			if renderContent != nil {
 				renderCollapsiblePanel(c, isOpen, o.Transition, o.KeepMounted, o.Label, panelRef, renderContent)
-				if k := panelRef.Key(); k != 0 {
-					trigger.AddControls(k)
-				}
+				trigger.AddControls(panelRef)
 			}
 		})
 	})
@@ -241,7 +239,7 @@ func Accordion[T comparable](
 			st.roving.Begin(len(items))
 			for i, itemVal := range items {
 				itemDis := o.Disabled || (o.ItemDisabled != nil && o.ItemDisabled(itemVal))
-				st.roving.Register(i, 0, itemDis)
+				st.roving.Register(i, nil, itemDis)
 			}
 
 			setItemOpen := func(v T, wantOpen bool) {
@@ -302,6 +300,7 @@ func Accordion[T comparable](
 				v := itemVal
 				ui.Key(c, idx, func() {
 					ui.ScopeWhen(c, true, func(c *ui.Ctx) {
+						headerRef := ui.UseRef(c)
 						var curOpen []T
 						if openItems != nil {
 							curOpen = openItems.Get(c)
@@ -333,6 +332,7 @@ func Accordion[T comparable](
 							}
 
 							header := ui.Row(c).
+								Ref(headerRef).
 								Focusable().
 								Disabled(itemDis).
 								TabIndex(st.roving.TabIndex(c, idx)).
@@ -395,7 +395,7 @@ func Accordion[T comparable](
 						if !itemDis {
 							header = header.Cursor(input.CursorPointer)
 						}
-						st.roving.Register(idx, header.Key(), itemDis)
+						st.roving.Register(idx, headerRef, itemDis)
 
 						panelRef := st.panelRefs[idx]
 						renderContent := func(rc *ui.Ctx, body func(c *ui.Ctx, h ui.Handle, st ui.PresenceState)) {
@@ -403,9 +403,7 @@ func Accordion[T comparable](
 								return
 							}
 							renderCollapsiblePanel(rc, itemOpen, o.Transition, o.KeepMounted, itemLabel, panelRef, body)
-							if k := panelRef.Key(); k != 0 {
-								header.AddControls(k)
-							}
+							header.AddControls(panelRef)
 						}
 
 						renderItem(c, v, AccordionItemParts{
@@ -417,9 +415,6 @@ func Accordion[T comparable](
 							Count:         len(items),
 							RenderContent: renderContent,
 						})
-						if k := panelRef.Key(); k != 0 {
-							header.AddControls(k)
-						}
 					})
 				})
 				})

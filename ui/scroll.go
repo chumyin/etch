@@ -835,18 +835,6 @@ func (v *View) nodeScrollOffsetLocked(id NodeID) (sx, sy float32) {
 	return sx, sy
 }
 
-// ScrollIntoView queues key+opts to scroll ancestor Scroll containers minimally
-// after layout settles so target + opts.Margin are revealed cleanly.
-func (c *Ctx) ScrollIntoView(key NodeKey, opts ScrollIntoOpts) {
-	if c == nil || c.v == nil || key == 0 {
-		return
-	}
-	c.v.pendingScrolls = append(c.v.pendingScrolls, pendingScrollIntoReq{key: key, opts: opts})
-	if c.v.surf != nil {
-		c.v.surf.MarkDirty(input.DirtyLayout)
-	}
-}
-
 // ScrollIntoView reveals the retained node identified by key + opts.Margin through
 // ancestor Scroll containers immediately.
 func (v *View) ScrollIntoView(key NodeKey, opts ScrollIntoOpts) {

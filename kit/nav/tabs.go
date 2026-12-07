@@ -58,7 +58,7 @@ type tabsController[T comparable] struct {
 	focusedIdx    *ui.State[int]
 	fallbackState *ui.State[T]
 	tabHandles    []ui.Handle
-	panelControls [][]ui.NodeKey
+	panelControls [][]*ui.Ref
 	prevActive    T
 	hasPrevActive bool
 	items         []T
@@ -203,7 +203,7 @@ func Tabs[T comparable](
 			clear(ctrl.tabHandles)
 		}
 		if cap(ctrl.panelControls) < len(items) {
-			grown := make([][]ui.NodeKey, len(items))
+			grown := make([][]*ui.Ref, len(items))
 			copy(grown, ctrl.panelControls)
 			ctrl.panelControls = grown
 		} else {
@@ -211,7 +211,7 @@ func Tabs[T comparable](
 		}
 		for i := range items {
 			if len(ctrl.panelControls[i]) == 0 {
-				ctrl.panelControls[i] = make([]ui.NodeKey, 1)
+				ctrl.panelControls[i] = make([]*ui.Ref, 1)
 			}
 		}
 
@@ -294,7 +294,7 @@ func (a TabsAPI[T]) TabList(
 
 			// Pre-populate disabled flags so TabIndex sees the full set on iteration 0.
 			for i := 0; i < count; i++ {
-				roving.Register(i, 0, isItemDisabled(i))
+				roving.Register(i, nil, isItemDisabled(i))
 			}
 
 			selectIndex := func(idx int) {
@@ -332,9 +332,9 @@ func (a TabsAPI[T]) TabList(
 				}
 
 				ui.Key(c, idx, func() {
-					h := ui.Row(c)
-					key := h.Key()
-					roving.Register(idx, key, dis)
+					tabRef := ui.UseRef(c)
+					h := ui.Row(c).Ref(tabRef)
+					roving.Register(idx, tabRef, dis)
 					if idx < len(ctrl.tabHandles) {
 						ctrl.tabHandles[idx] = h
 					}
@@ -363,7 +363,7 @@ func (a TabsAPI[T]) TabList(
 						Controls: ctrl.panelControls[idx],
 						OnAction: func(kind input.AccessActionKind, _ input.SurfaceEvent) bool {
 							if !dis && kind == input.AccessPress {
-								roving.FocusItem(c, idx)
+								roving.FocusItem(idx)
 								selectIndex(idx)
 								return true
 							}
@@ -373,7 +373,7 @@ func (a TabsAPI[T]) TabList(
 					OnClick(func(*ui.InputEvent) {
 						if !dis {
 							ctrl.ta.Clear()
-							roving.FocusItem(c, idx)
+							roving.FocusItem(idx)
 							selectIndex(idx)
 						}
 					}).
@@ -395,7 +395,7 @@ func (a TabsAPI[T]) TabList(
 							return
 						}
 						if nxt, ok := ctrl.ta.MatchKey(ev, count, idx, itemLabelAt, isItemDisabled); ok {
-							roving.FocusItem(c, nxt)
+							roving.FocusItem(nxt)
 							if a.opts.Activation == TabAutomatic {
 								selectIndex(nxt)
 							}
@@ -436,18 +436,20 @@ func (a TabsAPI[T]) Panel(c *ui.Ctx, item T, body func(c *ui.Ctx, h ui.Handle, s
 	if a.opts.KeepMounted {
 		ui.Key(c, idx, func() {
 			ui.ScopeWhen(c, true, func(c *ui.Ctx) {
+				panelRef := ui.UseRef(c)
 				p := ui.Col(c).
 					Access(ui.Access{
 						Role:  input.RoleTabPanel,
 						Label: label,
 					})
 				if isSelected {
-					ctrl.panelControls[idx][0] = p.Key()
+					p = p.Ref(panelRef)
+					ctrl.panelControls[idx][0] = panelRef
 					if idx < len(ctrl.tabHandles) {
-						ctrl.tabHandles[idx].AddControls(p.Key())
+						ctrl.tabHandles[idx].AddControls(panelRef)
 					}
 				} else {
-					ctrl.panelControls[idx][0] = 0
+					ctrl.panelControls[idx][0] = nil
 					p = p.Collapsed()
 				}
 				p.Body(func() {
@@ -471,22 +473,24 @@ func (a TabsAPI[T]) Panel(c *ui.Ctx, item T, body func(c *ui.Ctx, h ui.Handle, s
 	}
 
 	if !isSelected {
-		ctrl.panelControls[idx][0] = 0
+		ctrl.panelControls[idx][0] = nil
 	}
 	ui.Key(c, idx, func() {
 		ui.Presence(c, isSelected, a.opts.Transition, func(c *ui.Ctx, st ui.PresenceState) {
+			panelRef := ui.UseRef(c)
 			p := ui.Col(c).
 				Access(ui.Access{
 					Role:  input.RoleTabPanel,
 					Label: label,
 				})
 			if isSelected {
-				ctrl.panelControls[idx][0] = p.Key()
+				p = p.Ref(panelRef)
+				ctrl.panelControls[idx][0] = panelRef
 				if idx < len(ctrl.tabHandles) {
-					ctrl.tabHandles[idx].AddControls(p.Key())
+					ctrl.tabHandles[idx].AddControls(panelRef)
 				}
 			} else {
-				ctrl.panelControls[idx][0] = 0
+				ctrl.panelControls[idx][0] = nil
 			}
 			p.Body(func() {
 				if body != nil {

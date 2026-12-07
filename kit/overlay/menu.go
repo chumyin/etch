@@ -115,7 +115,7 @@ type MenuBarOpts struct {
 }
 
 type menuTriggerSlot struct {
-	controlsBuf          []ui.NodeKey
+	controlsBuf          []*ui.Ref
 	justDismissedOutside bool
 	suppressNextClick    bool
 	pendingFocus         int
@@ -127,7 +127,6 @@ type menuPanelSlot struct {
 	pendingSubClose *ui.State[bool]
 	roving          *focus.RovingController
 	ta              focus.Typeahead
-	itemKeys        []ui.NodeKey
 	itemRefs        []*ui.Ref
 	subInitialFocus int
 	hoverSubPanel   bool
@@ -150,7 +149,7 @@ type menuPanelCfg struct {
 	typeaheadReset  time.Duration
 	label           string
 	isSubmenu       bool
-	parentItemKey   ui.NodeKey
+	parentItemRef   *ui.Ref
 	initialFocusDir *int
 	onSelect        func(MenuItem)
 	onCloseSelf     func(focus.DismissReason)
@@ -162,7 +161,7 @@ type menuPanelCfg struct {
 	onPanelHover    func(bool)
 	renderItem      func(c *ui.Ctx, h ui.Handle, item MenuItem, st MenuRenderItemState)
 	renderContainer func(c *ui.Ctx, h ui.Handle, st ui.PresenceState)
-	onMountedKey    func(ui.NodeKey)
+	onMountedRef    func(*ui.Ref)
 }
 
 func isMenuNavigable(it MenuItem) bool {
@@ -239,7 +238,7 @@ func Menu(
 	ui.ScopeWhen(c, true, func(c *ui.Ctx) {
 		slot := ui.Use(c, func() *menuTriggerSlot {
 			return &menuTriggerSlot{
-				controlsBuf: make([]ui.NodeKey, 1),
+				controlsBuf: make([]*ui.Ref, 1),
 			}
 		})
 		trigRef := ui.UseRef(c)
@@ -249,7 +248,7 @@ func Menu(
 			isOpen = open.Get(c)
 		}
 		if !isOpen {
-			slot.controlsBuf[0] = 0
+			slot.controlsBuf[0] = nil
 			slot.justDismissedOutside = false
 			slot.pendingFocus = 0
 		}
@@ -384,12 +383,12 @@ func Menu(
 				},
 				renderItem:      renderItem,
 				renderContainer: o.RenderContainer,
-				onMountedKey: func(k ui.NodeKey) {
+				onMountedRef: func(r *ui.Ref) {
 					if !st.Exiting && isOpen {
-						slot.controlsBuf[0] = k
-						trigH.AddControls(k)
+						slot.controlsBuf[0] = r
+						trigH.AddControls(r)
 					} else {
-						slot.controlsBuf[0] = 0
+						slot.controlsBuf[0] = nil
 					}
 				},
 			})
@@ -416,13 +415,8 @@ func renderMenuPanel(c *ui.Ctx, st ui.PresenceState, cfg menuPanelCfg) {
 		Loop:        cfg.loop,
 	})
 	slot.ta.ResetDelay = cfg.typeaheadReset
+	portalRef := ui.UseRef(c)
 
-	if cap(slot.itemKeys) < len(items) {
-		slot.itemKeys = make([]ui.NodeKey, len(items))
-	} else {
-		slot.itemKeys = slot.itemKeys[:len(items)]
-		clear(slot.itemKeys)
-	}
 	if cap(slot.itemRefs) < len(items) {
 		grown := make([]*ui.Ref, len(items))
 		copy(grown, slot.itemRefs)
@@ -446,7 +440,7 @@ func renderMenuPanel(c *ui.Ctx, st ui.PresenceState, cfg menuPanelCfg) {
 
 	slot.roving.Begin(len(items))
 	for i := range items {
-		slot.roving.Register(i, 0, !isMenuNavigable(items[i]))
+		slot.roving.Register(i, slot.itemRefs[i], !isMenuNavigable(items[i]))
 	}
 
 	initFocusDir := 0
@@ -456,11 +450,9 @@ func renderMenuPanel(c *ui.Ctx, st ui.PresenceState, cfg menuPanelCfg) {
 	}
 
 	currentIdx := func() int {
-		if fk, ok := c.FocusedKey(); ok && fk != 0 {
-			for i, k := range slot.itemKeys {
-				if k == fk {
-					return i
-				}
+		for i, r := range slot.itemRefs {
+			if r != nil && r.IsFocused() {
+				return i
 			}
 		}
 		if cur := slot.hilite.Peek(); cur >= 0 && cur < len(items) {
@@ -474,7 +466,7 @@ func renderMenuPanel(c *ui.Ctx, st ui.PresenceState, cfg menuPanelCfg) {
 			return
 		}
 		slot.hilite.Set(idx)
-		slot.roving.FocusItem(c, idx)
+		slot.roving.FocusItem(idx)
 	}
 
 	activateIdx := func(idx int) {
@@ -563,8 +555,8 @@ func renderMenuPanel(c *ui.Ctx, st ui.PresenceState, cfg menuPanelCfg) {
 				if cfg.onCloseSelf != nil {
 					cfg.onCloseSelf(focus.DismissProgrammatic)
 				}
-				if cfg.parentItemKey != 0 {
-					c.Focus(cfg.parentItemKey)
+				if cfg.parentItemRef != nil {
+					cfg.parentItemRef.Focus()
 				}
 				ev.StopPropagation()
 			} else if cfg.onBarPrev != nil {
@@ -575,8 +567,8 @@ func renderMenuPanel(c *ui.Ctx, st ui.PresenceState, cfg menuPanelCfg) {
 			if cfg.onCloseSelf != nil {
 				cfg.onCloseSelf(focus.DismissEscape)
 			}
-			if cfg.isSubmenu && cfg.parentItemKey != 0 {
-				c.Focus(cfg.parentItemKey)
+			if cfg.isSubmenu && cfg.parentItemRef != nil {
+				cfg.parentItemRef.Focus()
 			}
 			ev.StopPropagation()
 		default:
@@ -612,6 +604,7 @@ func renderMenuPanel(c *ui.Ctx, st ui.PresenceState, cfg menuPanelCfg) {
 	}
 
 	portal := ui.Col(c).
+		Ref(portalRef).
 		Float().
 		Portal(ui.PortalOpts{
 			ZOrder:           cfg.zOrder,
@@ -655,8 +648,8 @@ func renderMenuPanel(c *ui.Ctx, st ui.PresenceState, cfg menuPanelCfg) {
 			},
 		})
 
-	if cfg.onMountedKey != nil {
-		cfg.onMountedKey(portal.Key())
+	if cfg.onMountedRef != nil {
+		cfg.onMountedRef(portalRef)
 	}
 	if cfg.renderContainer != nil {
 		cfg.renderContainer(c, portal, st)
@@ -794,9 +787,8 @@ func renderMenuPanel(c *ui.Ctx, st ui.PresenceState, cfg menuPanelCfg) {
 							return false
 						},
 					})
-				itemKey := itemH.Key()
-				slot.itemKeys[idx] = itemKey
-				slot.roving.Register(idx, itemKey, !nav)
+				itemRef := slot.itemRefs[idx]
+				slot.roving.Register(idx, itemRef, !nav)
 
 				if nav {
 					itemH = itemH.
@@ -806,7 +798,7 @@ func renderMenuPanel(c *ui.Ctx, st ui.PresenceState, cfg menuPanelCfg) {
 								if entered {
 									slot.hilite.Set(idx)
 									slot.roving.SetActive(idx)
-									c.Focus(itemKey, ui.FocusOpts{Quiet: true, PreventScroll: true})
+									itemRef.Focus(ui.FocusOpts{Quiet: true, PreventScroll: true})
 									if it.Kind == MenuSubmenu {
 										slot.pendingSubClose.Set(false)
 										slot.openSub.Set(idx)
@@ -828,7 +820,7 @@ func renderMenuPanel(c *ui.Ctx, st ui.PresenceState, cfg menuPanelCfg) {
 				if cfg.renderItem != nil {
 					cfg.renderItem(c, itemH, it, MenuRenderItemState{
 						Highlighted: idx == hi,
-						Focused:     c.IsFocused(itemKey),
+						Focused:     itemRef.IsFocused(),
 						Disabled:    it.Disabled,
 						Checked:     it.Checked,
 						SubmenuOpen: subOpen,
@@ -860,7 +852,7 @@ func renderMenuPanel(c *ui.Ctx, st ui.PresenceState, cfg menuPanelCfg) {
 							typeaheadReset:  cfg.typeaheadReset,
 							label:           it.Label,
 							isSubmenu:       true,
-							parentItemKey:   itemKey,
+							parentItemRef:   itemRef,
 							initialFocusDir: &slot.subInitialFocus,
 							onSelect:        cfg.onSelect,
 							onCloseSelf: func(focus.DismissReason) {
@@ -904,7 +896,7 @@ func renderMenuPanel(c *ui.Ctx, st ui.PresenceState, cfg menuPanelCfg) {
 			}
 			if ok {
 				slot.hilite.Set(target)
-				slot.roving.FocusItem(c, target)
+				slot.roving.FocusItem(target)
 			}
 		}
 	})

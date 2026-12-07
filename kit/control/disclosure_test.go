@@ -17,7 +17,7 @@ func TestDisclosurePresenceControlsAndActions(t *testing.T) {
 	open := ui.NewState(false)
 	rootBuilds := 0
 	contentBuilds := 0
-	var triggerKey ui.NodeKey
+	var triggerRef *ui.Ref
 	var changes []bool
 
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
@@ -25,8 +25,8 @@ func TestDisclosurePresenceControlsAndActions(t *testing.T) {
 		ui.Col(c).Size(ui.Px(220), ui.Hug).Body(func() {
 			control.Disclosure(c, open,
 				func(c *ui.Ctx, h ui.Handle, isOpen bool) {
-					triggerKey = h.Key()
-					h.Size(ui.Fill, ui.Px(30))
+					triggerRef = ui.UseRef(c)
+					h.Ref(triggerRef).Size(ui.Fill, ui.Px(30))
 				},
 				func(c *ui.Ctx, _ ui.Handle, st ui.PresenceState) {
 					contentBuilds++
@@ -57,7 +57,7 @@ func TestDisclosurePresenceControlsAndActions(t *testing.T) {
 	}
 
 	// Open via Space on focused trigger
-	tv.View.Focus(triggerKey)
+	triggerRef.Focus()
 	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeySpace})
 	tv.StepFrame(16 * time.Millisecond)
 	if !open.Peek() || contentBuilds == 0 {
@@ -152,13 +152,14 @@ func TestAccordionSingleCollapsibleMultipleAndRovingHeaders(t *testing.T) {
 	t.Parallel()
 	sections := []string{"General", "Security", "Billing", "Danger"}
 	openSingle := ui.NewState([]string{"General"})
-	var headerKeys [4]ui.NodeKey
+	var headerRefs [4]*ui.Ref
 	var changes [][]string
 
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		control.Accordion(c, openSingle, sections, func(c *ui.Ctx, sec string, parts control.AccordionItemParts) {
-			headerKeys[parts.Index] = parts.Header.Key()
-			parts.Header.Size(ui.Px(200), ui.Px(30))
+			ref := ui.UseRef(c)
+			headerRefs[parts.Index] = ref
+			parts.Header.Ref(ref).Size(ui.Px(200), ui.Px(30))
 			parts.RenderContent(c, func(c *ui.Ctx, _ ui.Handle, st ui.PresenceState) {
 				ui.Box(c).Size(ui.Px(200), ui.Px(40))
 			})
@@ -178,7 +179,7 @@ func TestAccordionSingleCollapsibleMultipleAndRovingHeaders(t *testing.T) {
 	tv.StepFrame(0)
 
 	// Non-collapsible single mode: pressing Space on open "General" keeps it open
-	tv.View.Focus(headerKeys[0])
+	headerRefs[0].Focus()
 	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeySpace})
 	tv.StepFrame(16 * time.Millisecond)
 	if !slices.Equal(openSingle.Peek(), []string{"General"}) {
@@ -188,7 +189,7 @@ func TestAccordionSingleCollapsibleMultipleAndRovingHeaders(t *testing.T) {
 	// ArrowDown -> Security(1), Space opens Security and closes General
 	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyDown})
 	tv.StepFrame(16 * time.Millisecond)
-	if !tv.View.IsFocused(headerKeys[1]) {
+	if !headerRefs[1].IsFocused() {
 		t.Fatal("ArrowDown did not focus Security header")
 	}
 	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeySpace})
@@ -200,14 +201,14 @@ func TestAccordionSingleCollapsibleMultipleAndRovingHeaders(t *testing.T) {
 	// ArrowDown skips disabled Billing(2) -> Danger(3)
 	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyDown})
 	tv.StepFrame(16 * time.Millisecond)
-	if !tv.View.IsFocused(headerKeys[3]) {
+	if !headerRefs[3].IsFocused() {
 		t.Fatal("ArrowDown did not skip disabled Billing header to Danger")
 	}
 
 	// Home -> General(0)
 	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyHome})
 	tv.StepFrame(16 * time.Millisecond)
-	if !tv.View.IsFocused(headerKeys[0]) {
+	if !headerRefs[0].IsFocused() {
 		t.Fatal("Home did not focus first header")
 	}
 
@@ -226,12 +227,13 @@ func TestAccordionMultipleOpenAndClose(t *testing.T) {
 	t.Parallel()
 	sections := []string{"One", "Two", "Three"}
 	openMulti := ui.NewState([]string{"One"})
-	var headerKeys [3]ui.NodeKey
+	var headerRefs [3]*ui.Ref
 
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		control.Accordion(c, openMulti, sections, func(c *ui.Ctx, sec string, parts control.AccordionItemParts) {
-			headerKeys[parts.Index] = parts.Header.Key()
-			parts.Header.Size(ui.Px(200), ui.Px(28))
+			ref := ui.UseRef(c)
+			headerRefs[parts.Index] = ref
+			parts.Header.Ref(ref).Size(ui.Px(200), ui.Px(28))
 			parts.RenderContent(c, func(c *ui.Ctx, _ ui.Handle, st ui.PresenceState) {
 				ui.Box(c).Size(ui.Px(200), ui.Px(30))
 			})
@@ -246,7 +248,7 @@ func TestAccordionMultipleOpenAndClose(t *testing.T) {
 	tv.StepFrame(0)
 
 	// Open Two while One stays open
-	tv.View.Focus(headerKeys[1])
+	headerRefs[1].Focus()
 	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyEnter})
 	tv.StepFrame(16 * time.Millisecond)
 	if !slices.Equal(openMulti.Peek(), []string{"One", "Two"}) {
@@ -254,7 +256,7 @@ func TestAccordionMultipleOpenAndClose(t *testing.T) {
 	}
 
 	// Close One
-	tv.View.Focus(headerKeys[0])
+	headerRefs[0].Focus()
 	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeySpace})
 	tv.StepFrame(16 * time.Millisecond)
 	if !slices.Equal(openMulti.Peek(), []string{"Two"}) {

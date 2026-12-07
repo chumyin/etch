@@ -33,8 +33,8 @@ type NumberInputOpts struct {
 	Label            string
 	Description      string
 	TestID           string
-	DescribedBy      []ui.NodeKey
-	ErrorMessage     []ui.NodeKey
+	DescribedBy      []*ui.Ref
+	ErrorMessage     []*ui.Ref
 	ValueText        func(float64) string
 	Format           func(float64) string
 	Parse            func(string) (float64, bool)
@@ -63,7 +63,7 @@ type numberInputCtrl struct {
 	scrubbing  *ui.State[bool]
 	lastVal    float64
 	hasSynced  bool
-	inputKey   ui.NodeKey
+	inputRef   *ui.Ref
 	scrubLastX float32
 	scrubAccum float64
 }
@@ -76,6 +76,7 @@ func newNumberInputCtrl(initialText string, initialVal float64) *numberInputCtrl
 		scrubbing: ui.NewState(false),
 		lastVal:   initialVal,
 		hasSynced: true,
+		inputRef:  ui.NewRef(),
 	}
 }
 
@@ -273,7 +274,7 @@ func NumberInput(
 			if o.ValueText != nil {
 				valStr = o.ValueText(val)
 			}
-			var errMsg []ui.NodeKey
+			var errMsg []*ui.Ref
 			if o.Invalid {
 				errMsg = o.ErrorMessage
 			}
@@ -328,8 +329,8 @@ func NumberInput(
 			}
 		}
 
-		root = ui.Row(c)
-		rootKey := root.Key()
+		rootRef := ui.UseRef(c)
+		root = ui.Row(c).Ref(rootRef)
 		root = root.
 			Disabled(o.Disabled).
 			Input(ui.Input{
@@ -337,8 +338,7 @@ func NumberInput(
 					if !o.AllowWheel || o.Disabled || o.ReadOnly || ev.DY == 0 {
 						return
 					}
-					focused := (ctrl.inputKey != 0 && c.IsFocused(ctrl.inputKey)) ||
-						(rootKey != 0 && c.IsFocused(rootKey))
+					focused := ctrl.inputRef.IsFocused() || rootRef.IsFocused()
 					if !focused {
 						return
 					}
@@ -423,7 +423,7 @@ func NumberInput(
 					decBtn = decBtn.Cursor(input.CursorPointer)
 				}
 
-				inpErrMsg := []ui.NodeKey(nil)
+				inpErrMsg := []*ui.Ref(nil)
 				if o.Invalid {
 					inpErrMsg = o.ErrorMessage
 				}
@@ -474,8 +474,7 @@ func NumberInput(
 						commitText(true)
 						ev.StopPropagation()
 					}
-				})
-				ctrl.inputKey = inp.Key()
+				}).Ref(ctrl.inputRef)
 
 				incBtn = ui.Row(c).
 					Focusable().

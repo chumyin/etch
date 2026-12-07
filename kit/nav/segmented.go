@@ -22,7 +22,7 @@ type SegmentedOpts[T any] struct {
 	Label        string
 	Description  string
 	TestID       string
-	DescribedBy  []ui.NodeKey
+	DescribedBy  []*ui.Ref
 	OnChange     func(T)
 }
 
@@ -279,7 +279,7 @@ func Segmented[T comparable](
 			roving := ctrl.roving
 			roving.Begin(count)
 			for i := 0; i < count; i++ {
-				roving.Register(i, 0, isItemDisabled(i))
+				roving.Register(i, nil, isItemDisabled(i))
 			}
 
 			selectIndex := func(idx int) {
@@ -323,9 +323,9 @@ func Segmented[T comparable](
 					}
 
 					ui.Key(c, idx, func() {
-						h := ui.Row(c)
-						key := h.Key()
-						roving.Register(idx, key, dis)
+						itemRef := ui.UseRef(c)
+						h := ui.Row(c).Ref(itemRef)
+						roving.Register(idx, itemRef, dis)
 
 					h = h.
 						Focusable().
@@ -350,7 +350,7 @@ func Segmented[T comparable](
 							SetSize:  count,
 							OnAction: func(kind input.AccessActionKind, _ input.SurfaceEvent) bool {
 								if !dis && kind == input.AccessPress {
-									roving.FocusItem(c, idx)
+									roving.FocusItem(idx)
 									selectIndex(idx)
 									return true
 								}
@@ -359,7 +359,7 @@ func Segmented[T comparable](
 						}).
 						OnClick(func(*ui.InputEvent) {
 							if !dis {
-								roving.FocusItem(c, idx)
+								roving.FocusItem(idx)
 								selectIndex(idx)
 							}
 						}).

@@ -292,14 +292,6 @@ func (v *View) RequestDraw(key NodeKey) {
 	}
 }
 
-// RequestDraw schedules a zero-rebuild commit of key's Draw/DrawOver node on the next frame.
-func (c *Ctx) RequestDraw(key NodeKey) {
-	if c == nil || c.v == nil {
-		return
-	}
-	c.v.RequestDraw(key)
-}
-
 func (v *View) markKeyDrawDirty(key NodeKey, nextFrame bool) {
 	if v == nil || key == 0 || v.keyToNode == nil {
 		return

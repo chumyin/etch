@@ -15,7 +15,7 @@ func TestRovingControllerArrowsLoopSkipDisabledAndTabIndex(t *testing.T) {
 	t.Parallel()
 	items := []string{"Alpha", "Beta", "Gamma", "Delta"}
 	disabled := []bool{false, true, false, false}
-	var keys [4]ui.NodeKey
+	var refs [4]*ui.Ref
 	var roving *focus.RovingController
 
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
@@ -30,15 +30,16 @@ func TestRovingControllerArrowsLoopSkipDisabledAndTabIndex(t *testing.T) {
 			for i := range items {
 				idx := i
 				ui.Key(c, idx, func() {
-					h := ui.Box(c).Size(ui.Px(60), ui.Px(36)).
+					ref := ui.UseRef(c)
+					ui.Box(c).Ref(ref).Size(ui.Px(60), ui.Px(36)).
 						Focusable().
 						Disabled(disabled[i]).
 						TabIndex(roving.TabIndex(c, idx)).
 						OnKeyDown(func(ev *ui.InputEvent) {
 							roving.HandleKey(c, idx, ev)
 						})
-					keys[i] = h.Key()
-					roving.Register(i, keys[i], disabled[i])
+					refs[i] = ref
+					roving.Register(i, ref, disabled[i])
 				})
 			}
 		})
@@ -49,35 +50,35 @@ func TestRovingControllerArrowsLoopSkipDisabledAndTabIndex(t *testing.T) {
 	defer tv.Close()
 	tv.StepFrame(0)
 
-	tv.View.Focus(keys[0])
-	if !tv.View.IsFocused(keys[0]) {
+	refs[0].Focus()
+	if !refs[0].IsFocused() {
 		t.Fatal("item 0 did not receive initial focus")
 	}
 
 	// ArrowRight from 0 skips disabled index 1 -> focuses index 2.
 	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyRight})
 	tv.StepFrame(16 * time.Millisecond)
-	if !tv.View.IsFocused(keys[2]) || roving.ActiveIndex() != 2 {
+	if !refs[2].IsFocused() || roving.ActiveIndex() != 2 {
 		t.Fatalf("expected focus on index 2 after skipping disabled, active=%d focused=%v",
-			roving.ActiveIndex(), tv.View.IsFocused(keys[2]))
+			roving.ActiveIndex(), refs[2].IsFocused())
 	}
 
 	// End -> index 3; ArrowRight wraps -> index 0.
 	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyEnd})
 	tv.StepFrame(16 * time.Millisecond)
-	if !tv.View.IsFocused(keys[3]) {
+	if !refs[3].IsFocused() {
 		t.Fatal("End did not focus index 3")
 	}
 	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyRight})
 	tv.StepFrame(16 * time.Millisecond)
-	if !tv.View.IsFocused(keys[0]) {
+	if !refs[0].IsFocused() {
 		t.Fatal("Loop ArrowRight from last did not wrap to index 0")
 	}
 
 	// ArrowLeft from 0 wraps backwards -> index 3.
 	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyLeft})
 	tv.StepFrame(16 * time.Millisecond)
-	if !tv.View.IsFocused(keys[3]) {
+	if !refs[3].IsFocused() {
 		t.Fatal("Loop ArrowLeft from 0 did not wrap to index 3")
 	}
 }

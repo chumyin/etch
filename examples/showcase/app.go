@@ -326,13 +326,14 @@ func renderOverlaysPage(c *ui.Ctx, ph ui.Handle, st *ShowcaseState, tok ds.Token
 	overlay.Dialog(c, st.DialogOpen, func(c *ui.Ctx, d overlay.DialogParts) {
 		d.Panel.Size(ui.Px(260), ui.Px(120)).Bg(tok.Card).Border(ui.Border{Width: 1, Color: tok.Border}).Radius(tok.Radius).PadAll(12).Gap(8).Body(func() {
 			ui.Text(c, "Modal Confirm", text.Style{Size: 14, Weight: 700}).Fg(tok.Text)
-			confirmBtn := control.Button(c, func() { d.Close() }, control.ButtonOpts{
+			confirmRef := ui.UseRef(c)
+			control.Button(c, func() { d.Close() }, control.ButtonOpts{
 				Label:  "Confirm",
 				TestID: "dlg-confirm",
-			}).Size(ui.Px(90), ui.Px(28)).Bg(tok.Accent).Radius(6).Body(func() {
+			}).Ref(confirmRef).Size(ui.Px(90), ui.Px(28)).Bg(tok.Accent).Radius(6).Body(func() {
 				ui.Text(c, "Confirm", text.Style{Size: 12}).Fg(ui.Hex(0xFFFFFF))
 			})
-			d.SetInitialFocus(confirmBtn.Key())
+			d.SetInitialFocus(confirmRef)
 		})
 	}, overlay.DialogOpts{Label: "Confirm Dialog", TestID: "modal-dlg"})
 }

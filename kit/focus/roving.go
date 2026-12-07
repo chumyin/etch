@@ -25,7 +25,7 @@ type RovingOpts struct {
 }
 
 type rovingItem struct {
-	key      ui.NodeKey
+	ref      *ui.Ref
 	disabled bool
 }
 
@@ -72,8 +72,8 @@ func (r *RovingController) Begin(count int) {
 	}
 }
 
-// Register records key and disabled state at index i for the current build pass.
-func (r *RovingController) Register(i int, key ui.NodeKey, disabled bool) {
+// Register records ref and disabled state at index i for the current build pass.
+func (r *RovingController) Register(i int, ref *ui.Ref, disabled bool) {
 	if r == nil || i < 0 {
 		return
 	}
@@ -82,7 +82,7 @@ func (r *RovingController) Register(i int, key ui.NodeKey, disabled bool) {
 		copy(grow, r.items)
 		r.items = grow
 	}
-	r.items[i] = rovingItem{key: key, disabled: disabled}
+	r.items[i] = rovingItem{ref: ref, disabled: disabled}
 }
 
 // Count returns the number of registered items.
@@ -93,12 +93,12 @@ func (r *RovingController) Count() int {
 	return len(r.items)
 }
 
-// KeyAt returns the registered NodeKey at index i, or 0 if out of range.
-func (r *RovingController) KeyAt(i int) ui.NodeKey {
+// RefAt returns the registered Ref at index i, or nil if out of range.
+func (r *RovingController) RefAt(i int) *ui.Ref {
 	if r == nil || i < 0 || i >= len(r.items) {
-		return 0
+		return nil
 	}
-	return r.items[i].key
+	return r.items[i].ref
 }
 
 // ActiveIndex returns the currently active item index without subscribing to rebuilds.
@@ -144,13 +144,13 @@ func (r *RovingController) TabIndex(c *ui.Ctx, i int) int {
 }
 
 // FocusItem moves keyboard focus to item i (if enabled) and updates ActiveIndex.
-func (r *RovingController) FocusItem(c *ui.Ctx, i int) bool {
+func (r *RovingController) FocusItem(i int) bool {
 	if r == nil || i < 0 || i >= len(r.items) || r.items[i].disabled {
 		return false
 	}
 	r.active.Set(i)
-	if c != nil && r.items[i].key != 0 {
-		c.Focus(r.items[i].key)
+	if r.items[i].ref != nil {
+		r.items[i].ref.Focus()
 	}
 	return true
 }
@@ -229,7 +229,7 @@ func (r *RovingController) HandleKey(c *ui.Ctx, cur int, ev *ui.InputEvent) (int
 	if dir != 0 {
 		nxt, ok := r.Move(cur, dir)
 		if ok {
-			r.FocusItem(c, nxt)
+			r.FocusItem(nxt)
 			ev.StopPropagation()
 			return nxt, true
 		}
@@ -240,13 +240,13 @@ func (r *RovingController) HandleKey(c *ui.Ctx, cur int, ev *ui.InputEvent) (int
 	switch ev.Key {
 	case input.KeyHome:
 		if nxt, ok := r.FirstEnabled(); ok {
-			r.FocusItem(c, nxt)
+			r.FocusItem(nxt)
 			ev.StopPropagation()
 			return nxt, true
 		}
 	case input.KeyEnd:
 		if nxt, ok := r.LastEnabled(); ok {
-			r.FocusItem(c, nxt)
+			r.FocusItem(nxt)
 			ev.StopPropagation()
 			return nxt, true
 		}
@@ -270,7 +270,7 @@ func (r *RovingController) HandleKey(c *ui.Ctx, cur int, ev *ui.InputEvent) (int
 			moved = true
 		}
 		if moved {
-			r.FocusItem(c, nxt)
+			r.FocusItem(nxt)
 			ev.StopPropagation()
 			return nxt, true
 		}

@@ -18,7 +18,7 @@ type ButtonOpts struct {
 	Disabled      bool
 	Busy          bool
 	PreserveFocus bool
-	DescribedBy   []ui.NodeKey
+	DescribedBy   []*ui.Ref
 	OnAction      func(input.AccessActionKind)
 }
 
@@ -115,7 +115,7 @@ type ToggleButtonOpts struct {
 	KeyShortcuts  string
 	Disabled      bool
 	PreserveFocus bool
-	DescribedBy   []ui.NodeKey
+	DescribedBy   []*ui.Ref
 	OnChange      func(bool)
 }
 
@@ -215,7 +215,7 @@ type LinkOpts struct {
 	KeyShortcuts string
 	Disabled     bool
 	Current      input.AccessCurrent
-	DescribedBy  []ui.NodeKey
+	DescribedBy  []*ui.Ref
 }
 
 // Link creates a focusable, WAI-ARIA compliant hyperlink handle (RoleLink)

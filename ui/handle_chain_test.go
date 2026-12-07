@@ -15,8 +15,10 @@ func TestHandleNonDestructiveChains(t *testing.T) {
 
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		ui.Col(c).Size(ui.Fill, ui.Fill).Body(func() {
-			desc := ui.Text(c, "Helpful hint", ui.TextStyle{})
-			errNode := ui.Text(c, "Required field", ui.TextStyle{})
+			descRef := ui.UseRef(c)
+			errRef := ui.UseRef(c)
+			ui.Text(c, "Helpful hint", ui.TextStyle{}).Ref(descRef)
+			ui.Text(c, "Required field", ui.TextStyle{}).Ref(errRef)
 			ui.Box(c).Size(ui.Px(120), ui.Px(36)).
 				Focusable().
 				Access(ui.Access{Role: input.RoleButton, Label: "Submit"}).
@@ -27,8 +29,8 @@ func TestHandleNonDestructiveChains(t *testing.T) {
 					}
 				}).
 				TestID("submit").
-				AddDescribedBy(desc.Key()).
-				AddErrorMessage(errNode.Key()).
+				AddDescribedBy(descRef).
+				AddErrorMessage(errRef).
 				SetInvalid(true).
 				AddOnClick(func(*ui.InputEvent) { clicks = append(clicks, "user") }).
 				AddOnKeyDown(func(ev *ui.InputEvent) {

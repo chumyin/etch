@@ -56,7 +56,7 @@ type virtualListPool struct {
 	axProvider   *virtualListAccessProvider
 	selection    *focus.SelectionModel[int]
 	onActivate   func(int)
-	containerKey ui.NodeKey
+	containerRef *ui.Ref
 	dragPressed  bool
 	dragActive    bool
 	dragFrom      int
@@ -68,12 +68,13 @@ type virtualListPool struct {
 
 func newVirtualListPool(poolSize int, scroll *ui.ScrollState) *virtualListPool {
 	p := &virtualListPool{
-		scroll:      scroll,
-		vpRev:       ui.NewState(0),
-		activeIdx:   -1,
-		anchorIdx:   -1,
-		dragFrom:    -1,
-		dragDropIdx: ui.NewState(-1),
+		scroll:       scroll,
+		vpRev:        ui.NewState(0),
+		activeIdx:    -1,
+		anchorIdx:    -1,
+		containerRef: ui.NewRef(),
+		dragFrom:     -1,
+		dragDropIdx:  ui.NewState(-1),
 	}
 	p.axProvider = &virtualListAccessProvider{pool: p}
 	p.ensureSize(poolSize)
@@ -366,7 +367,7 @@ func VirtualList(c *ui.Ctx, opts VirtualListOpts) ui.Handle {
 		} else {
 			root = ui.Col(c).Size(ui.Fill, ui.Fill)
 		}
-		pool.containerKey = root.Key()
+		root = root.Ref(pool.containerRef)
 
 		var listStates input.AccessStates = input.AccessVertical
 		if opts.Selection != nil {
@@ -733,8 +734,8 @@ func wireVirtualListRowInteraction(
 				pool.anchorIdx = idx
 				pool.hasAnchor = true
 			}
-			if pool.containerKey != 0 {
-				c.Focus(pool.containerKey, ui.FocusOpts{Quiet: true, PreventScroll: true})
+			if pool.containerRef != nil {
+				pool.containerRef.Focus(ui.FocusOpts{Quiet: true, PreventScroll: true})
 			}
 			if opts.OnActivate != nil && ev.Clicks >= 2 {
 				opts.OnActivate(idx)

@@ -120,6 +120,7 @@ func TestTimelineChartScrollZoomDragPanClickSelectAndMinimap(t *testing.T) {
 	var markerClicks [][2]int
 	var vpChanges []control.TimelineViewport
 	var lastParts control.TimelineChartParts
+	var canvasRef *ui.Ref
 
 	// Canvas is 400x140 at (20, 10):
 	// Ruler: y in [10, 28) (local [0, 18))
@@ -129,7 +130,8 @@ func TestTimelineChartScrollZoomDragPanClickSelectAndMinimap(t *testing.T) {
 		rootBuilds++
 		control.TimelineChart(c, samplesState.Get(c), vpState, func(c *ui.Ctx, parts control.TimelineChartParts) {
 			lastParts = parts
-			parts.Canvas.Size(ui.Px(400), ui.Px(140)).Pos(20, 10)
+			canvasRef = ui.UseRef(c)
+			parts.Canvas.Ref(canvasRef).Size(ui.Px(400), ui.Px(140)).Pos(20, 10)
 		}, control.TimelineChartOpts{
 			MaxValue:       20,
 			MinSpan:        8,
@@ -310,7 +312,7 @@ func TestTimelineChartScrollZoomDragPanClickSelectAndMinimap(t *testing.T) {
 	}
 
 	// 7. Keyboard navigation & zoom shortcuts on focused Canvas.
-	tv.View.Focus(lastParts.Canvas.Key())
+	canvasRef.Focus()
 	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyRight})
 	tv.StepFrame(16 * time.Millisecond)
 	if lastParts.SelectedIndex != 26 {

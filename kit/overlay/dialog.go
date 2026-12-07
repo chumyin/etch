@@ -14,7 +14,7 @@ type DialogParts struct {
 	Panel           ui.Handle
 	Presence        ui.PresenceState
 	Close           func()
-	SetInitialFocus func(ui.NodeKey)
+	SetInitialFocus func(*ui.Ref)
 }
 
 // DialogOpts configures a headless Dialog, AlertDialog, or Sheet overlay.
@@ -27,7 +27,7 @@ type DialogOpts struct {
 	DismissOnOutside *bool
 	DismissOnEscape  *bool
 	FocusTrap        *bool
-	InitialFocus     ui.NodeKey
+	InitialFocus     *ui.Ref
 	ZOrder           int32
 	Transition       motion.TransitionSpec
 	OnDismiss        func(focus.DismissReason)
@@ -117,6 +117,7 @@ func renderDialog(
 
 	ui.ScopeWhen(c, true, func(c *ui.Ctx) {
 		slot := ui.Use(c, func() *dialogSlot { return &dialogSlot{} })
+		panelRef := ui.UseRef(c)
 		isOpen := false
 		if open != nil {
 			isOpen = open.Get(c)
@@ -181,6 +182,7 @@ func renderDialog(
 				}
 
 				panel := ui.Box(c).
+					Ref(panelRef).
 					Opaque().
 					Focusable().
 					TabIndex(-1).
@@ -217,20 +219,20 @@ func renderDialog(
 						Panel:    panel,
 						Presence: st,
 						Close:    func() { dismissWith(focus.DismissProgrammatic) },
-						SetInitialFocus: func(k ui.NodeKey) {
-							if k != 0 {
-								initialFocus = k
+						SetInitialFocus: func(r *ui.Ref) {
+							if r != nil {
+								initialFocus = r
 							}
 						},
 					})
 				}
 
-				if (modal || focusTrap || initialFocus != 0) && isOpen && !st.Exiting && !slot.wasOpen {
+				if (modal || focusTrap || initialFocus != nil) && isOpen && !st.Exiting && !slot.wasOpen {
 					slot.wasOpen = true
-					if initialFocus != 0 {
-						c.Focus(initialFocus)
+					if initialFocus != nil {
+						initialFocus.Focus()
 					} else {
-						c.Focus(panel.Key())
+						panelRef.Focus()
 					}
 				}
 			})

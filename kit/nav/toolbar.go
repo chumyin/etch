@@ -22,7 +22,7 @@ type toolbarEntry struct {
 
 type toolbarState struct {
 	roving  *focus.RovingController
-	keys    []ui.NodeKey
+	refs    []*ui.Ref
 	entries []toolbarEntry
 }
 
@@ -43,7 +43,14 @@ func (tb *ToolbarScope) Item(c *ui.Ctx, h ui.Handle, disabled ...bool) ui.Handle
 	}
 	dis := len(disabled) > 0 && disabled[0]
 	idx := len(tb.st.entries)
-	key := h.Key()
+	var ref *ui.Ref
+	if idx < len(tb.st.refs) {
+		ref = tb.st.refs[idx]
+	} else {
+		ref = ui.NewRef()
+		tb.st.refs = append(tb.st.refs, ref)
+	}
+	h = h.Ref(ref)
 
 	if dis {
 		h = h.Disabled(true)
@@ -51,9 +58,8 @@ func (tb *ToolbarScope) Item(c *ui.Ctx, h ui.Handle, disabled ...bool) ui.Handle
 		h = h.Focusable().Disabled(false)
 	}
 
-	tb.st.keys = append(tb.st.keys, key)
 	tb.st.entries = append(tb.st.entries, toolbarEntry{h: h, disabled: dis})
-	tb.st.roving.Register(idx, key, dis)
+	tb.st.roving.Register(idx, ref, dis)
 	return h
 }
 
@@ -119,7 +125,6 @@ func Toolbar(c *ui.Ctx, opts ToolbarOpts, body func(tb *ToolbarScope)) ui.Handle
 		})
 		st.roving.SetOpts(rovingOpts)
 		st.roving.Begin(0)
-		st.keys = st.keys[:0]
 		st.entries = st.entries[:0]
 
 		tb := &ToolbarScope{
@@ -142,12 +147,13 @@ func Toolbar(c *ui.Ctx, opts ToolbarOpts, body func(tb *ToolbarScope)) ui.Handle
 		}
 
 		root.OnKeyDown(func(ev *ui.InputEvent) {
-			if len(st.keys) == 0 {
+			if len(st.entries) == 0 {
 				return
 			}
 			curIdx := -1
-			for i, k := range st.keys {
-				if k != 0 && k == ev.Target {
+			for i := 0; i < len(st.entries); i++ {
+				ref := st.roving.RefAt(i)
+				if ref != nil && (ref.FocusWithin() || (ev.Target != 0 && ref.Key() == ev.Target)) {
 					curIdx = i
 					break
 				}

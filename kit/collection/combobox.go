@@ -46,8 +46,8 @@ type ComboboxOpts[T any] struct {
 	Label            string
 	Description      string
 	TestID           string
-	DescribedBy      []ui.NodeKey
-	ErrorMessage     []ui.NodeKey
+	DescribedBy      []*ui.Ref
+	ErrorMessage     []*ui.Ref
 	OnChange         func(T, bool)
 	OnInputChange    func(string)
 	OnDismiss        func(focus.DismissReason)
@@ -59,7 +59,7 @@ type comboboxController[T comparable] struct {
 	hilite         *ui.State[int]
 	fallbackVal    *ui.State[T]
 	fallbackQuery  *ui.State[string]
-	controlsBuf    []ui.NodeKey
+	controlsBuf    []*ui.Ref
 	committing     bool
 	filteredIdxBuf []int
 }
@@ -111,10 +111,11 @@ func Combobox[T comparable](
 				hilite:        ui.NewState(-1),
 				fallbackVal:   ui.NewState(zero),
 				fallbackQuery: ui.NewState(""),
-				controlsBuf:   make([]ui.NodeKey, 1),
+				controlsBuf:   make([]*ui.Ref, 1),
 			}
 		})
 		inputRef := ui.UseRef(c)
+		listRef := ui.UseRef(c)
 
 		valState := value
 		if valState == nil {
@@ -132,7 +133,7 @@ func Combobox[T comparable](
 		hasVal := indexOfItem(items, curVal) >= 0
 
 		if !isOpen {
-			ctrl.controlsBuf[0] = 0
+			ctrl.controlsBuf[0] = nil
 		}
 
 		filtered := ctrl.filteredIdxBuf[:0]
@@ -242,7 +243,7 @@ func Combobox[T comparable](
 			if !o.Disabled && !o.ReadOnly {
 				actions = input.ActionSetValue | input.ActionExpand | input.ActionCollapse
 			}
-			var errMsg []ui.NodeKey
+			var errMsg []*ui.Ref
 			if o.Invalid {
 				errMsg = o.ErrorMessage
 			}
@@ -309,7 +310,7 @@ func Combobox[T comparable](
 		}
 
 		root.Body(func() {
-			inpErrMsg := []ui.NodeKey(nil)
+			inpErrMsg := []*ui.Ref(nil)
 			if o.Invalid {
 				inpErrMsg = o.ErrorMessage
 			}
@@ -546,13 +547,14 @@ func Combobox[T comparable](
 
 			if o.Inline {
 				optCol := ui.Col(c).
+					Ref(listRef).
 					Access(ui.Access{
 						Role:   input.RoleList,
 						Label:  o.Label,
 						States: input.AccessVertical,
 					})
-				ctrl.controlsBuf[0] = optCol.Key()
-				inputH.AddControls(optCol.Key())
+				ctrl.controlsBuf[0] = listRef
+				inputH.AddControls(listRef)
 				renderOptionsList(optCol, ui.PresenceState{
 					Phase:    ui.PresencePresent,
 					Shown:    true,
@@ -577,6 +579,7 @@ func Combobox[T comparable](
 						}
 					},
 				}).
+					Ref(listRef).
 					Opacity(st.Progress).
 					Access(ui.Access{
 						Role:   input.RoleList,
@@ -585,10 +588,10 @@ func Combobox[T comparable](
 					})
 
 				if !st.Exiting && isOpen {
-					ctrl.controlsBuf[0] = p.Key()
-					inputH.AddControls(p.Key())
+					ctrl.controlsBuf[0] = listRef
+					inputH.AddControls(listRef)
 				} else {
-					ctrl.controlsBuf[0] = 0
+					ctrl.controlsBuf[0] = nil
 				}
 
 				p.Body(func() {

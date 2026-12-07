@@ -26,9 +26,9 @@ type FormFieldParts struct {
 	Label       ui.Handle
 	Description ui.Handle
 	Error       ui.Handle
-	DescKey     ui.NodeKey
-	ErrorKey    ui.NodeKey
-	ControlKey  ui.NodeKey
+	DescRef     *ui.Ref
+	ErrorRef    *ui.Ref
+	ControlRef  *ui.Ref
 	HasError    bool
 	Invalid     bool
 	Required    bool
@@ -37,9 +37,11 @@ type FormFieldParts struct {
 }
 
 type formFieldCtrl struct {
-	controlKey  ui.NodeKey
-	lastAnnErr  string
-	hasAnnErr   bool
+	controlRef *ui.Ref
+	descRef    *ui.Ref
+	errorRef   *ui.Ref
+	lastAnnErr string
+	hasAnnErr  bool
 }
 
 // FormField links Label, Control, Description, and Error into an accessible field
@@ -61,7 +63,13 @@ func FormField(
 
 	var root ui.Handle
 	ui.ScopeWhen(c, true, func(c *ui.Ctx) {
-		ctrl := ui.Use(c, func() *formFieldCtrl { return &formFieldCtrl{} })
+		ctrl := ui.Use(c, func() *formFieldCtrl {
+			return &formFieldCtrl{
+				controlRef: ui.NewRef(),
+				descRef:    ui.NewRef(),
+				errorRef:   ui.NewRef(),
+			}
+		})
 
 		if liveErr {
 			if o.Error != "" && (!ctrl.hasAnnErr || ctrl.lastAnnErr != o.Error) {
@@ -82,8 +90,8 @@ func FormField(
 		root.Body(func() {
 			lblH := ui.Row(c).
 				OnClick(func(*ui.InputEvent) {
-					if !o.Disabled && ctrl.controlKey != 0 {
-						c.Focus(ctrl.controlKey)
+					if !o.Disabled {
+						ctrl.controlRef.Focus()
 					}
 				})
 			if !o.Disabled {
@@ -91,24 +99,25 @@ func FormField(
 			}
 
 			var descH ui.Handle
-			var descKey ui.NodeKey
+			var descRef *ui.Ref
 			if o.Description != "" {
 				ui.Key(c, "desc", func() {
-					descH = ui.Row(c)
-					descKey = descH.Key()
+					descRef = ctrl.descRef
+					descH = ui.Row(c).Ref(descRef)
 				})
 			}
 
 			var errH ui.Handle
-			var errKey ui.NodeKey
+			var errRef *ui.Ref
 			if hasErr {
 				ui.Key(c, "error", func() {
+					errRef = ctrl.errorRef
 					errH = ui.Row(c).
+						Ref(errRef).
 						Access(ui.Access{
 							Role:  input.RoleAlert,
 							Label: o.Error,
 						})
-					errKey = errH.Key()
 				})
 			}
 
@@ -117,24 +126,22 @@ func FormField(
 				Label:       lblH,
 				Description: descH,
 				Error:       errH,
-				DescKey:     descKey,
-				ErrorKey:    errKey,
-				ControlKey:  ctrl.controlKey,
+				DescRef:     descRef,
+				ErrorRef:    errRef,
+				ControlRef:  ctrl.controlRef,
 				HasError:    hasErr,
 				Invalid:     invalid,
 				Required:    o.Required,
 				Disabled:    o.Disabled,
 				BindControl: func(h ui.Handle) ui.Handle {
-					if k := h.Key(); k != 0 {
-						ctrl.controlKey = k
-					}
-					if o.Description != "" && descKey != 0 {
-						h = h.AddDescribedBy(descKey)
+					h = h.Ref(ctrl.controlRef)
+					if o.Description != "" && descRef != nil {
+						h = h.AddDescribedBy(descRef)
 					}
 					if invalid {
 						h = h.SetInvalid(true)
-						if hasErr && errKey != 0 {
-							h = h.AddErrorMessage(errKey)
+						if hasErr && errRef != nil {
+							h = h.AddErrorMessage(errRef)
 						}
 					}
 					return h

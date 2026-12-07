@@ -87,11 +87,12 @@ func TimelineChart(
 		curHover := mem.hoveredIdx
 		curSelected := resolvedSelected
 
-		var canvasKey ui.NodeKey
+		canvasRef := ui.UseRef(c)
 		root := ui.Box(c)
 		var canvas ui.Handle
 		root.Body(func() {
 			canvas = ui.Box(c).
+				Ref(canvasRef).
 				Size(ui.Fill, ui.Fill).
 				Focusable().
 				Access(ui.Access{
@@ -104,7 +105,6 @@ func TimelineChart(
 					mem.bounds = bounds
 					mem.hasBounds = bounds.W > 0 && bounds.H > 0
 				})
-			canvasKey = canvas.Key()
 
 			canvas = canvas.
 				Input(ui.Input{
@@ -127,7 +127,7 @@ func TimelineChart(
 						ev.SetCapture()
 						ev.StopPropagation()
 						ev.PreventDefault()
-						c.Focus(canvasKey, ui.FocusOpts{Quiet: true, PreventScroll: true})
+						canvasRef.Focus(ui.FocusOpts{Quiet: true, PreventScroll: true})
 
 						bands := computeTimelineBands(float32(mem.bounds.W), float32(mem.bounds.H), mem.opts.ShowRuler, mem.opts.ShowMinimap)
 						vp := mem.peekViewport()

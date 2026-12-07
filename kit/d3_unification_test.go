@@ -96,8 +96,9 @@ func TestWaveD3NilStateHandlesContainerAndRowHooks(t *testing.T) {
 				func(c *ui.Ctx, p overlay.PopoverContent) {
 					popContainerSeen = true
 					p.Handle.Size(ui.Px(120), ui.Px(60)).Body(func() {
-						inBtn := ui.Box(c).TestID("pop-inner").Focusable().Size(ui.Px(60), ui.Px(24)).Key()
-						c.Focus(inBtn)
+						inRef := ui.UseRef(c)
+						ui.Box(c).Ref(inRef).TestID("pop-inner").Focusable().Size(ui.Px(60), ui.Px(24))
+						inRef.Focus()
 					})
 				},
 				overlay.PopoverOpts{

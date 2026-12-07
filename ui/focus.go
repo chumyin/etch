@@ -224,26 +224,6 @@ func (v *View) nodeShowsFocus(id NodeID) bool {
 	return in != nil && in.hasTextInput
 }
 
-// Focus moves keyboard focus to the node registered with key.
-// Calling Focus during build queues a same-frame post-layout focus transition.
-func (c *Ctx) Focus(key NodeKey, opts ...FocusOpts) {
-	if c == nil || c.v == nil || key == 0 {
-		return
-	}
-	var o FocusOpts
-	if len(opts) > 0 {
-		o = opts[0]
-	}
-	if len(c.buildFrames) > 0 {
-		c.v.pendingFocus = pendingFocusReq{key: key, opts: o, pending: true}
-		if c.v.surf != nil {
-			c.v.surf.MarkDirty(input.DirtyLayout)
-		}
-		return
-	}
-	c.v.Focus(key, opts...)
-}
-
 // Focus moves keyboard focus to the node registered with key immediately.
 func (v *View) Focus(key NodeKey, opts ...FocusOpts) {
 	if v == nil || v.detached.Load() || key == 0 {
@@ -279,24 +259,11 @@ func (v *View) Blur() {
 }
 
 // FocusedKey returns the NodeKey of the currently focused node, if one is focused.
-func (c *Ctx) FocusedKey() (NodeKey, bool) {
-	if c == nil || c.v == nil {
-		return 0, false
-	}
-	return c.v.FocusedKey()
-}
-
-// FocusedKey returns the NodeKey of the currently focused node, if one is focused.
 func (v *View) FocusedKey() (NodeKey, bool) {
 	if v == nil || !v.isNodeFocusable(v.focusedNode) {
 		return 0, false
 	}
 	return v.nodes[v.focusedNode].key, true
-}
-
-// IsFocused reports whether the node registered with key currently holds focus.
-func (c *Ctx) IsFocused(key NodeKey) bool {
-	return c != nil && c.v != nil && c.v.IsFocused(key)
 }
 
 // IsFocused reports whether the node registered with key currently holds focus.
@@ -308,18 +275,8 @@ func (v *View) IsFocused(key NodeKey) bool {
 }
 
 // IsFocusVisible reports whether focus should display keyboard focus rings for key.
-func (c *Ctx) IsFocusVisible(key NodeKey) bool {
-	return c != nil && c.v != nil && c.v.IsFocusVisible(key)
-}
-
-// IsFocusVisible reports whether focus should display keyboard focus rings for key.
 func (v *View) IsFocusVisible(key NodeKey) bool {
 	return v.IsFocused(key) && v.focusVisible
-}
-
-// FocusWithin reports whether the currently focused node is key or a descendant of key.
-func (c *Ctx) FocusWithin(key NodeKey) bool {
-	return c != nil && c.v != nil && c.v.FocusWithin(key)
 }
 
 // FocusWithin reports whether the currently focused node is key or a descendant of key.

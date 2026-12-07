@@ -186,7 +186,7 @@ type flatTreeNode[T comparable] struct {
 
 type treeController[T comparable] struct {
 	fallbackState *TreeState[T]
-	focusedKey    *ui.State[ui.NodeKey]
+	focusedRef    *ui.State[*ui.Ref]
 	flatBuf       []flatTreeNode[T]
 	orderedBuf    []T
 }
@@ -262,7 +262,7 @@ func TreeView[T comparable](
 	ui.ScopeWhen(c, true, func(c *ui.Ctx) {
 		ctrl := ui.Use(c, func() *treeController[T] {
 			return &treeController[T]{
-				focusedKey: ui.NewState(ui.NodeKey(0)),
+				focusedRef: ui.NewState[*ui.Ref](nil),
 			}
 		})
 
@@ -291,7 +291,7 @@ func TreeView[T comparable](
 
 		_ = st.Version(c)
 		_ = st.Selection.Version(c)
-		focusedKey := ctrl.focusedKey.Get(c)
+		focusedRef := ctrl.focusedRef.Get(c)
 
 		sel := st.Selection
 		selMode := sel.Mode()
@@ -308,7 +308,7 @@ func TreeView[T comparable](
 
 		st.Roving.Begin(count)
 		for i := range count {
-			st.Roving.Register(i, 0, flat[i].disabled)
+			st.Roving.Register(i, nil, flat[i].disabled)
 		}
 
 		labelAt := func(i int) string {
@@ -404,10 +404,10 @@ func TreeView[T comparable](
 				}
 
 				ui.Key(c, nd.item, func() {
-					h := ui.Row(c)
-					itemKey := h.Key()
-					st.Roving.Register(idx, itemKey, nd.disabled)
-					focused := focusedKey != 0 && focusedKey == itemKey
+					itemRef := ui.UseRef(c)
+					h := ui.Row(c).Ref(itemRef)
+					st.Roving.Register(idx, itemRef, nd.disabled)
+					focused := focusedRef != nil && focusedRef == itemRef
 					h = h.
 						Focusable().
 						TabIndex(st.Roving.TabIndex(c, idx)).
@@ -427,7 +427,7 @@ func TreeView[T comparable](
 							}
 							switch kind {
 							case input.AccessPress:
-								st.Roving.FocusItem(c, idx)
+								st.Roving.FocusItem(idx)
 								if selMode != focus.SelectionNone {
 									sel.Select(nd.item)
 									notifySelection()
@@ -452,11 +452,11 @@ func TreeView[T comparable](
 					}).
 					OnFocus(func(bool) {
 						st.Roving.SetActive(idx)
-						ctrl.focusedKey.Set(itemKey)
+						ctrl.focusedRef.Set(itemRef)
 					}).
 					OnBlur(func() {
-						if ctrl.focusedKey.Peek() == itemKey {
-							ctrl.focusedKey.Set(0)
+						if ctrl.focusedRef.Peek() == itemRef {
+							ctrl.focusedRef.Set(nil)
 						}
 					}).
 					Input(func() ui.Input {
@@ -471,7 +471,7 @@ func TreeView[T comparable](
 								if nd.disabled {
 									return
 								}
-								st.Roving.FocusItem(c, idx)
+								st.Roving.FocusItem(idx)
 								if selMode != focus.SelectionNone {
 									if sel.HandleClick(ordered, nd.item, mods, o.ItemDisabled) {
 										notifySelection()
@@ -516,8 +516,8 @@ func TreeView[T comparable](
 								// Move focus to first enabled direct child.
 								for ci := idx + 1; ci < count; ci++ {
 									if flat[ci].parentFlat == idx && !flat[ci].disabled {
-										st.Roving.FocusItem(c, ci)
-										c.ScrollIntoView(st.Roving.KeyAt(ci), ui.ScrollIntoOpts{Margin: ui.PadAll(4)})
+										st.Roving.FocusItem(ci)
+										st.Roving.RefAt(ci).ScrollIntoView(ui.ScrollIntoOpts{Margin: ui.PadAll(4)})
 										break
 									}
 									if flat[ci].level <= nd.level {
@@ -532,15 +532,15 @@ func TreeView[T comparable](
 							if nd.expandable && nd.expanded {
 								setExpanded(false)
 							} else if nd.parentFlat >= 0 && !flat[nd.parentFlat].disabled {
-								st.Roving.FocusItem(c, nd.parentFlat)
-								c.ScrollIntoView(st.Roving.KeyAt(nd.parentFlat), ui.ScrollIntoOpts{Margin: ui.PadAll(4)})
+								st.Roving.FocusItem(nd.parentFlat)
+								st.Roving.RefAt(nd.parentFlat).ScrollIntoView(ui.ScrollIntoOpts{Margin: ui.PadAll(4)})
 							}
 							ev.StopPropagation()
 							return
 						}
 
 						if nxt, moved := st.Roving.HandleKey(c, idx, ev); moved {
-							c.ScrollIntoView(st.Roving.KeyAt(nxt), ui.ScrollIntoOpts{Margin: ui.PadAll(4)})
+							st.Roving.RefAt(nxt).ScrollIntoView(ui.ScrollIntoOpts{Margin: ui.PadAll(4)})
 							if shift && selMode == focus.SelectionMultiple {
 								sel.SelectRange(ordered, flat[nxt].item, o.ItemDisabled)
 								notifySelection()
@@ -591,8 +591,8 @@ func TreeView[T comparable](
 							ev.StopPropagation()
 						default:
 							if match, ok := st.Typeahead.MatchKey(ev, count, idx, labelAt, disabledAt); ok {
-								st.Roving.FocusItem(c, match)
-								c.ScrollIntoView(st.Roving.KeyAt(match), ui.ScrollIntoOpts{Margin: ui.PadAll(4)})
+								st.Roving.FocusItem(match)
+								st.Roving.RefAt(match).ScrollIntoView(ui.ScrollIntoOpts{Margin: ui.PadAll(4)})
 								ev.StopPropagation()
 							}
 						}

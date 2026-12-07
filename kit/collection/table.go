@@ -121,8 +121,8 @@ type tableController[T any] struct {
 	resizeStartW    float32
 	anchorRow       int
 	hasAnchor       bool
-	cellKeys        []ui.NodeKey
-	mountedCells    map[uint64]ui.NodeKey
+	cellRefs        []*ui.Ref
+	mountedCells    map[uint64]*ui.Ref
 	pendingFocusRow int
 	pendingFocusCol int
 }
@@ -185,7 +185,7 @@ func Table[T any](
 		ctrl := ui.Use(c, func() *tableController[T] {
 			return &tableController[T]{
 				anchorRow:       -1,
-				mountedCells:    make(map[uint64]ui.NodeKey, 64),
+				mountedCells:    make(map[uint64]*ui.Ref, 64),
 				pendingFocusRow: -1,
 				pendingFocusCol: -1,
 			}
@@ -274,10 +274,10 @@ func Table[T any](
 		virtualized := o.Scroll != nil && o.RowHeight > 0
 		if o.GridMode && !virtualized {
 			needCells := len(rows) * len(cols)
-			if cap(ctrl.cellKeys) < needCells {
-				ctrl.cellKeys = make([]ui.NodeKey, needCells)
+			if cap(ctrl.cellRefs) < needCells {
+				ctrl.cellRefs = make([]*ui.Ref, needCells)
 			} else {
-				ctrl.cellKeys = ctrl.cellKeys[:needCells]
+				ctrl.cellRefs = ctrl.cellRefs[:needCells]
 			}
 		}
 
@@ -546,19 +546,27 @@ func Table[T any](
 							if o.GridMode {
 								cellID := rowIdx*len(cols) + colIdx
 								if !virtualized {
+									cellRef := ui.UseRef(c)
 									cellH = ui.Row(c).
+										Ref(cellRef).
 										Size(ui.Px(widths[colIdx]), ui.Hug).
 										Focusable()
-									ctrl.cellKeys[cellID] = cellH.Key()
+									ctrl.cellRefs[cellID] = cellRef
 								} else {
+									coord := (uint64(uint32(rowIdx)) << 32) | uint64(uint32(colIdx))
+									cellRef := ctrl.mountedCells[coord]
+									if cellRef == nil {
+										cellRef = ui.NewRef()
+										ctrl.mountedCells[coord] = cellRef
+									}
 									cellH = ui.Row(c).
+										Ref(cellRef).
 										Size(ui.Px(widths[colIdx]), ui.Fill).
 										Focusable()
-									ctrl.mountedCells[(uint64(uint32(rowIdx))<<32)|uint64(uint32(colIdx))] = cellH.Key()
 									if ctrl.pendingFocusRow == rowIdx && ctrl.pendingFocusCol == colIdx {
 										ctrl.pendingFocusRow = -1
 										ctrl.pendingFocusCol = -1
-										c.Focus(cellH.Key())
+										cellRef.Focus()
 									}
 								}
 
@@ -609,8 +617,8 @@ func Table[T any](
 									if moved {
 										if !virtualized {
 											tid := nextR*len(cols) + nextC
-											if tid >= 0 && tid < len(ctrl.cellKeys) && ctrl.cellKeys[tid] != 0 {
-												c.Focus(ctrl.cellKeys[tid])
+											if tid >= 0 && tid < len(ctrl.cellRefs) && ctrl.cellRefs[tid] != nil {
+												ctrl.cellRefs[tid].Focus()
 												ev.StopPropagation()
 											}
 											return
@@ -629,8 +637,8 @@ func Table[T any](
 												o.Scroll.ScrollTo(0, rowBot-vpH)
 											}
 										}
-										if fk, ok := ctrl.mountedCells[(uint64(uint32(nextR))<<32)|uint64(uint32(nextC))]; ok && fk != 0 {
-											c.Focus(fk)
+										if fref, ok := ctrl.mountedCells[(uint64(uint32(nextR))<<32)|uint64(uint32(nextC))]; ok && fref != nil {
+											fref.Focus()
 										} else {
 											ctrl.pendingFocusRow = nextR
 											ctrl.pendingFocusCol = nextC

@@ -33,7 +33,7 @@ type PopoverContent struct {
 }
 
 type popoverSlot struct {
-	controlsBuf          []ui.NodeKey
+	controlsBuf          []*ui.Ref
 	justDismissedOutside bool
 	suppressNextClick    bool
 }
@@ -94,17 +94,18 @@ func Popover(
 	ui.ScopeWhen(c, true, func(c *ui.Ctx) {
 		slot := ui.Use(c, func() *popoverSlot {
 			return &popoverSlot{
-				controlsBuf: make([]ui.NodeKey, 1),
+				controlsBuf: make([]*ui.Ref, 1),
 			}
 		})
 		trigRef := ui.UseRef(c)
+		portalRef := ui.UseRef(c)
 
 		isOpen := false
 		if open != nil {
 			isOpen = open.Get(c)
 		}
 		if !isOpen {
-			slot.controlsBuf[0] = 0
+			slot.controlsBuf[0] = nil
 			slot.justDismissedOutside = false
 		}
 
@@ -218,6 +219,7 @@ func Popover(
 					dismissWith(focus.DismissOutside)
 				},
 			}).
+				Ref(portalRef).
 				Access(ui.Access{
 					Role:        contentRole,
 					Label:       o.Label,
@@ -231,10 +233,10 @@ func Popover(
 				})
 
 			if !st.Exiting && isOpen {
-				slot.controlsBuf[0] = p.Key()
-				trigH.AddControls(p.Key())
+				slot.controlsBuf[0] = portalRef
+				trigH.AddControls(portalRef)
 			} else {
-				slot.controlsBuf[0] = 0
+				slot.controlsBuf[0] = nil
 			}
 
 			if renderContent != nil {

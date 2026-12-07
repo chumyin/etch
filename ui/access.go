@@ -39,9 +39,9 @@ type Access struct {
 	Current         input.AccessCurrent
 	AutoComplete    input.AccessAutoComplete
 	HasPopup        input.AccessPopup
-	Controls        []NodeKey
-	DescribedBy     []NodeKey
-	ErrorMessage    []NodeKey
+	Controls        []*Ref
+	DescribedBy     []*Ref
+	ErrorMessage    []*Ref
 	OnAction        func(kind input.AccessActionKind, ev input.SurfaceEvent) bool
 }
 
@@ -70,9 +70,9 @@ type nodeAccess struct {
 	hasAccess         bool
 	provider          AccessProvider
 	hasProvider       bool
-	extraControls     []NodeKey
-	extraDescribedBy  []NodeKey
-	extraErrorMessage []NodeKey
+	extraControls     []*Ref
+	extraDescribedBy  []*Ref
+	extraErrorMessage []*Ref
 	extraTestID       string
 	hasExtraInvalid   bool
 	extraInvalid      bool
@@ -151,47 +151,47 @@ func (v *View) setNodeInvalid(id NodeID, invalid bool) {
 	}
 }
 
-func appendUniqueNodeKeys(dst, keys []NodeKey) []NodeKey {
-	for _, k := range keys {
-		if k == 0 {
+func appendUniqueRefs(dst, refs []*Ref) []*Ref {
+	for _, r := range refs {
+		if r == nil {
 			continue
 		}
 		dup := false
 		for _, prev := range dst {
-			if prev == k {
+			if prev == r {
 				dup = true
 				break
 			}
 		}
 		if !dup {
-			dst = append(dst, k)
+			dst = append(dst, r)
 		}
 	}
 	return dst
 }
 
-func (v *View) addNodeAccessControls(id NodeID, keys []NodeKey) {
-	if len(keys) == 0 {
+func (v *View) addNodeAccessControls(id NodeID, refs []*Ref) {
+	if len(refs) == 0 {
 		return
 	}
 	na := v.allocNodeAccess(id)
-	na.extraControls = appendUniqueNodeKeys(na.extraControls, keys)
+	na.extraControls = appendUniqueRefs(na.extraControls, refs)
 }
 
-func (v *View) addNodeAccessErrorMessage(id NodeID, keys []NodeKey) {
-	if len(keys) == 0 {
+func (v *View) addNodeAccessErrorMessage(id NodeID, refs []*Ref) {
+	if len(refs) == 0 {
 		return
 	}
 	na := v.allocNodeAccess(id)
-	na.extraErrorMessage = appendUniqueNodeKeys(na.extraErrorMessage, keys)
+	na.extraErrorMessage = appendUniqueRefs(na.extraErrorMessage, refs)
 }
 
-func (v *View) addNodeAccessDescribedBy(id NodeID, keys []NodeKey) {
-	if len(keys) == 0 {
+func (v *View) addNodeAccessDescribedBy(id NodeID, refs []*Ref) {
+	if len(refs) == 0 {
 		return
 	}
 	na := v.allocNodeAccess(id)
-	na.extraDescribedBy = appendUniqueNodeKeys(na.extraDescribedBy, keys)
+	na.extraDescribedBy = appendUniqueRefs(na.extraDescribedBy, refs)
 }
 
 func (v *View) setNodeAccessProvider(id NodeID, p AccessProvider) {
@@ -255,22 +255,22 @@ func (v *View) ensureAccessSync() *engine.AccessSync {
 	return v.accessSync
 }
 
-func (v *View) resolveAccessKeys(keys []NodeKey, dst []uint64) []uint64 {
-	return v.resolveMergedAccessKeys(keys, nil, dst)
+func (v *View) resolveAccessRefs(refs []*Ref, dst []uint64) []uint64 {
+	return v.resolveMergedAccessRefs(refs, nil, dst)
 }
 
-func (v *View) resolveMergedAccessKeys(keys, extra []NodeKey, dst []uint64) []uint64 {
-	if (len(keys) == 0 && len(extra) == 0) || len(v.keyToNode) == 0 {
+func (v *View) resolveMergedAccessRefs(refs, extra []*Ref, dst []uint64) []uint64 {
+	if len(refs) == 0 && len(extra) == 0 {
 		return nil
 	}
 	out := dst[:0]
-	appendResolved := func(src []NodeKey) {
-		for _, k := range src {
-			if k == 0 {
+	appendResolved := func(src []*Ref) {
+		for _, r := range src {
+			if r == nil || r.v != v {
 				continue
 			}
-			nid := v.keyToNode[k]
-			if nid == 0 || int(nid) >= len(v.nodes) || !v.nodes[nid].isAlive() || !v.isNodeVisibleInTree(nid) {
+			nid := r.nodeID()
+			if nid == 0 || !v.isNodeVisibleInTree(nid) {
 				continue
 			}
 			uid := uint64(nid)
@@ -286,7 +286,7 @@ func (v *View) resolveMergedAccessKeys(keys, extra []NodeKey, dst []uint64) []ui
 			}
 		}
 	}
-	appendResolved(keys)
+	appendResolved(refs)
 	appendResolved(extra)
 	return out
 }
@@ -447,23 +447,23 @@ func (v *View) appendAccessSubtree(id NodeID, parentAXID uint64, depth int, gen 
 				AutoComplete:    a.AutoComplete,
 				HasPopup:        a.HasPopup,
 			}
-			v.accessControlsBuf = v.resolveMergedAccessKeys(a.Controls, na.extraControls, v.accessControlsBuf)
-			v.accessDescribedBuf = v.resolveMergedAccessKeys(a.DescribedBy, na.extraDescribedBy, v.accessDescribedBuf)
-			v.accessErrMsgBuf = v.resolveMergedAccessKeys(a.ErrorMessage, na.extraErrorMessage, v.accessErrMsgBuf)
+			v.accessControlsBuf = v.resolveMergedAccessRefs(a.Controls, na.extraControls, v.accessControlsBuf)
+			v.accessDescribedBuf = v.resolveMergedAccessRefs(a.DescribedBy, na.extraDescribedBy, v.accessDescribedBuf)
+			v.accessErrMsgBuf = v.resolveMergedAccessRefs(a.ErrorMessage, na.extraErrorMessage, v.accessErrMsgBuf)
 			an.Controls = v.accessControlsBuf
 			an.DescribedBy = v.accessDescribedBuf
 			an.ErrorMessage = v.accessErrMsgBuf
 		} else if na != nil {
 			if len(na.extraControls) > 0 {
-				v.accessControlsBuf = v.resolveAccessKeys(na.extraControls, v.accessControlsBuf)
+				v.accessControlsBuf = v.resolveAccessRefs(na.extraControls, v.accessControlsBuf)
 				an.Controls = v.accessControlsBuf
 			}
 			if len(na.extraDescribedBy) > 0 {
-				v.accessDescribedBuf = v.resolveAccessKeys(na.extraDescribedBy, v.accessDescribedBuf)
+				v.accessDescribedBuf = v.resolveAccessRefs(na.extraDescribedBy, v.accessDescribedBuf)
 				an.DescribedBy = v.accessDescribedBuf
 			}
 			if len(na.extraErrorMessage) > 0 {
-				v.accessErrMsgBuf = v.resolveAccessKeys(na.extraErrorMessage, v.accessErrMsgBuf)
+				v.accessErrMsgBuf = v.resolveAccessRefs(na.extraErrorMessage, v.accessErrMsgBuf)
 				an.ErrorMessage = v.accessErrMsgBuf
 			}
 			if na.hasExtraInvalid && na.extraInvalid {

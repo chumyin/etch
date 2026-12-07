@@ -265,8 +265,9 @@ func TestTooltipEscapeWhileHoveredInteractiveBridgeAccessMergeAndUnmountCleanup(
 
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		ui.Box(c).Size(ui.Fill, ui.Fill).Body(func() {
-			hintKey := ui.Box(c).Pos(200, 10).Size(ui.Px(80), ui.Px(20)).
-				AccessLabel(input.RoleText, "Extra hint").Key()
+			hintRef := ui.UseRef(c)
+			ui.Box(c).Ref(hintRef).Pos(200, 10).Size(ui.Px(80), ui.Px(20)).
+				AccessLabel(input.RoleText, "Extra hint")
 
 			if showTip.Get(c) {
 				ui.Key(c, "tip", func() {
@@ -276,7 +277,7 @@ func TestTooltipEscapeWhileHoveredInteractiveBridgeAccessMergeAndUnmountCleanup(
 								Access(ui.Access{
 									Role:        input.RoleLink,
 									Label:       "Docs",
-									DescribedBy: []ui.NodeKey{hintKey},
+									DescribedBy: []*ui.Ref{hintRef},
 								})
 						},
 						func(c *ui.Ctx, _ ui.PresenceState) {

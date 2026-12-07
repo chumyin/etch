@@ -19,17 +19,17 @@ func TestSliderPointerDragCaptureKeyboardAndARIA(t *testing.T) {
 	rootBuilds := 0
 	var changed []float64
 	var ended []float64
-	var thumbKey ui.NodeKey
+	var thumbRef *ui.Ref
 	var lastDragging bool
 
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		rootBuilds++
 		control.Slider(c, val, func(c *ui.Ctx, parts control.SliderParts) {
-			thumbKey = parts.Thumb.Key()
+			thumbRef = ui.UseRef(c)
 			lastDragging = parts.Dragging
 			parts.Root.Size(ui.Px(200), ui.Px(24)).Pos(20, 20)
 			parts.Track.Size(ui.Px(200), ui.Px(6)).Pos(0, 9)
-			parts.Thumb.Size(ui.Px(16), ui.Px(16)).Pos(parts.Fraction*184, 4)
+			parts.Thumb.Ref(thumbRef).Size(ui.Px(16), ui.Px(16)).Pos(parts.Fraction*184, 4)
 		}, control.SliderOpts{
 			Min:         0,
 			Max:         100,
@@ -55,7 +55,7 @@ func TestSliderPointerDragCaptureKeyboardAndARIA(t *testing.T) {
 	if val.Peek() != 50 || !lastDragging {
 		t.Fatalf("on PointerDown at midpoint: val=%.1f dragging=%v, want 50 / true", val.Peek(), lastDragging)
 	}
-	if !tv.View.IsFocused(thumbKey) {
+	if !thumbRef.IsFocused() {
 		t.Fatal("Track PointerDown should focus Thumb")
 	}
 
@@ -77,7 +77,7 @@ func TestSliderPointerDragCaptureKeyboardAndARIA(t *testing.T) {
 	}
 
 	// Keyboard stepping: ArrowRight (+5), PageDown (-20), Home (0), End (100)
-	tv.View.Focus(thumbKey)
+	thumbRef.Focus()
 	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyRight})
 	if val.Peek() != 75 {
 		t.Fatalf("ArrowRight val=%.1f, want 75", val.Peek())
@@ -125,15 +125,15 @@ func TestSliderInvertedAndVertical(t *testing.T) {
 	t.Parallel()
 	val := ui.NewState(20.0)
 	var frac float32
-	var thumbKey ui.NodeKey
+	var thumbRef *ui.Ref
 
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		control.Slider(c, val, func(c *ui.Ctx, parts control.SliderParts) {
 			frac = parts.Fraction
-			thumbKey = parts.Thumb.Key()
+			thumbRef = ui.UseRef(c)
 			parts.Root.Size(ui.Px(24), ui.Px(100)).Pos(10, 10)
 			parts.Track.Size(ui.Px(6), ui.Px(100)).Pos(9, 0)
-			parts.Thumb.Size(ui.Px(16), ui.Px(16)).Pos(4, parts.Fraction*84)
+			parts.Thumb.Ref(thumbRef).Size(ui.Px(16), ui.Px(16)).Pos(4, parts.Fraction*84)
 		}, control.SliderOpts{
 			Min:         0,
 			Max:         100,
@@ -169,7 +169,7 @@ func TestSliderInvertedAndVertical(t *testing.T) {
 		t.Fatalf("inverted vertical click val=%.1f, want 80", val.Peek())
 	}
 
-	tv.View.Focus(thumbKey)
+	thumbRef.Focus()
 	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyUp})
 	if val.Peek() != 70 {
 		t.Fatalf("inverted vertical ArrowUp val=%.1f, want 70", val.Peek())
@@ -180,20 +180,20 @@ func TestRangeSliderNearestThumbMinGapClampAndDualARIA(t *testing.T) {
 	t.Parallel()
 	low := ui.NewState(20.0)
 	high := ui.NewState(80.0)
-	var lowKey, highKey ui.NodeKey
+	var lowRef, highRef *ui.Ref
 	var dragLow, dragHigh bool
 	var endLow, endHigh float64
 
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		control.RangeSlider(c, low, high, func(c *ui.Ctx, parts control.RangeSliderParts) {
-			lowKey = parts.LowThumb.Key()
-			highKey = parts.HighThumb.Key()
+			lowRef = ui.UseRef(c)
+			highRef = ui.UseRef(c)
 			dragLow = parts.DraggingLow
 			dragHigh = parts.DraggingHigh
 			parts.Root.Size(ui.Px(200), ui.Px(24)).Pos(0, 0)
 			parts.Track.Size(ui.Px(200), ui.Px(6)).Pos(0, 9)
-			parts.LowThumb.Size(ui.Px(14), ui.Px(14)).Pos(parts.LowFraction*186, 5)
-			parts.HighThumb.Size(ui.Px(14), ui.Px(14)).Pos(parts.HighFraction*186, 5)
+			parts.LowThumb.Ref(lowRef).Size(ui.Px(14), ui.Px(14)).Pos(parts.LowFraction*186, 5)
+			parts.HighThumb.Ref(highRef).Size(ui.Px(14), ui.Px(14)).Pos(parts.HighFraction*186, 5)
 		}, control.RangeSliderOpts{
 			Min:         0,
 			Max:         100,
@@ -235,14 +235,14 @@ func TestRangeSliderNearestThumbMinGapClampAndDualARIA(t *testing.T) {
 	}
 
 	// Keyboard on HighThumb clamped to >= Low + MinGap (80)
-	tv.View.Focus(highKey)
+	highRef.Focus()
 	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyHome})
 	if high.Peek() != 80 {
 		t.Fatalf("HighThumb Home clamped = %.1f, want 80", high.Peek())
 	}
 
 	// Keyboard on LowThumb
-	tv.View.Focus(lowKey)
+	lowRef.Focus()
 	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyLeft})
 	if low.Peek() != 65 {
 		t.Fatalf("LowThumb ArrowLeft = %.1f, want 65", low.Peek())

@@ -65,13 +65,15 @@ func TestColorPickerPointerDragClickStabilityAndExternalSync(t *testing.T) {
 	rootBuilds := 0
 	var changes []ui.Color
 	var lastParts control.ColorPickerParts
+	var svRef *ui.Ref
 
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		rootBuilds++
 		control.ColorPicker(c, colState, func(c *ui.Ctx, parts control.ColorPickerParts) {
 			lastParts = parts
+			svRef = ui.UseRef(c)
 			parts.Root.Gap(8).Pos(10, 10)
-			parts.SVPlane.Size(ui.Px(200), ui.Px(100))
+			parts.SVPlane.Ref(svRef).Size(ui.Px(200), ui.Px(100))
 			parts.HueBar.Size(ui.Px(200), ui.Px(20))
 			parts.AlphaBar.Size(ui.Px(200), ui.Px(20))
 		}, control.ColorPickerOpts{
@@ -217,7 +219,7 @@ func TestColorPickerPointerDragClickStabilityAndExternalSync(t *testing.T) {
 	if math.Abs(float64(lastParts.Hue-125)) > 0.5 {
 		t.Fatalf("HueBar AccessIncrement = %.2f, want 125", lastParts.Hue)
 	}
-	tv.View.Focus(lastParts.SVPlane.Key())
+	svRef.Focus()
 	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyLeft})
 	tv.StepFrame(16 * time.Millisecond)
 	if math.Abs(float64(lastParts.Sat-0.95)) > 1e-3 {

@@ -243,7 +243,7 @@ func TestAccessibilityLazyZeroCostAndVirtualProvider10K(t *testing.T) {
 		}
 		Col(c).Body(func() {
 			panelRef = UseRef(c)
-			panel := Box(c).Ref(panelRef).Size(Px(200), Px(40)).Access(Access{
+			Box(c).Ref(panelRef).Size(Px(200), Px(40)).Access(Access{
 				Role:  input.RoleRegion,
 				Label: "Details Panel",
 			})
@@ -251,7 +251,7 @@ func TestAccessibilityLazyZeroCostAndVirtualProvider10K(t *testing.T) {
 			Box(c).Ref(btnRef).Size(Px(120), Px(32)).Focusable().Access(Access{
 				Role:     input.RoleButton,
 				Label:    "Toggle Panel",
-				Controls: []NodeKey{panel.Key()},
+				Controls: []*Ref{panelRef},
 			}).OnClick(func(*InputEvent) {
 				btnClicks++
 			}).Body(func() {
@@ -439,27 +439,22 @@ func TestAccessTextRunsLineBoxesAndScrollIntoViewAction(t *testing.T) {
 func TestAddDescribedBySurvivesAccessAndExitingPresenceExcludedFromAX(t *testing.T) {
 	t.Parallel()
 	showTip := NewState(true)
-	rev := NewState(0)
-	var tipKey NodeKey
 
 	tv, err := NewTestView(func(c *Ctx) {
-		_ = rev.Get(c)
 		Col(c).Body(func() {
-			btn := Box(c).Size(Px(100), Px(30)).Focusable()
-			if tipKey != 0 {
+			tipRef := UseRef(c)
+			Box(c).Size(Px(100), Px(30)).Focusable().
 				// Attach DescribedBy BEFORE Access() to verify Access() preserves extraDescribedBy.
-				btn.AddDescribedBy(tipKey)
-			}
-			btn.Access(Access{
-				Role:  input.RoleButton,
-				Label: "ActionBtn",
-			})
+				AddDescribedBy(tipRef).
+				Access(Access{
+					Role:  input.RoleButton,
+					Label: "ActionBtn",
+				})
 			Presence(c, showTip.Get(c), TransitionSpec{Duration: 80 * time.Millisecond}, func(c *Ctx, _ PresenceState) {
-				tip := Box(c).Size(Px(80), Px(20)).Access(Access{
+				Box(c).Ref(tipRef).Size(Px(80), Px(20)).Access(Access{
 					Role:  input.RoleTooltip,
 					Label: "HintTip",
 				})
-				tipKey = tip.Key()
 			})
 		})
 	}, TestViewOptions{Width: 240, Height: 140, Scale: 1, Backend: "software"})
@@ -469,9 +464,6 @@ func TestAddDescribedBySurvivesAccessAndExitingPresenceExcludedFromAX(t *testing
 	defer tv.Close()
 	tv.Harness.SetAccessibility(true)
 	tv.StepFrame(0)
-	// Second build attaches AddDescribedBy(tipKey) BEFORE Access(Access{...}).
-	rev.Set(1)
-	tv.StepFrame(16 * time.Millisecond)
 
 	tree, _ := tv.Harness.AccessTree()
 	var btnNode *input.AccessNode

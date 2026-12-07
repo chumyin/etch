@@ -24,8 +24,8 @@ type SliderOpts struct {
 	Label        string
 	Description  string
 	TestID       string
-	DescribedBy  []ui.NodeKey
-	ErrorMessage []ui.NodeKey
+	DescribedBy  []*ui.Ref
+	ErrorMessage []*ui.Ref
 	ValueText    func(float64) string
 	OnChange     func(float64)
 	OnChangeEnd  func(float64)
@@ -82,6 +82,7 @@ func Slider(
 		dragging := mem.dragging.Get(c)
 		frac := valueToFraction(curVal, minVal, maxVal, o.Inverted)
 
+		thumbRef := ui.UseRef(c)
 		parts := SliderParts{
 			Root:     ui.Box(c),
 			Value:    curVal,
@@ -91,9 +92,8 @@ func Slider(
 		}
 		parts.Root.Body(func() {
 			parts.Track = ui.Box(c)
-			parts.Thumb = ui.Box(c)
+			parts.Thumb = ui.Box(c).Ref(thumbRef)
 		})
-		thumbKey := parts.Thumb.Key()
 
 		commitVal := func(next float64, fireEnd bool) {
 			next = snapAndClampSlider(next, minVal, maxVal, step)
@@ -127,7 +127,7 @@ func Slider(
 			ev.SetCapture()
 			ev.StopPropagation()
 			ev.PreventDefault()
-			c.Focus(thumbKey, ui.FocusOpts{Quiet: true, PreventScroll: true})
+			thumbRef.Focus(ui.FocusOpts{Quiet: true, PreventScroll: true})
 			mem.dragging.Set(true)
 			if v, ok := valueFromEvent(ev); ok {
 				commitVal(v, false)
@@ -256,8 +256,8 @@ type RangeSliderOpts struct {
 	HighLabel    string
 	Description  string
 	TestID       string
-	DescribedBy  []ui.NodeKey
-	ErrorMessage []ui.NodeKey
+	DescribedBy  []*ui.Ref
+	ErrorMessage []*ui.Ref
 	ValueText    func(float64) string
 	OnChange     func(low, high float64)
 	OnChangeEnd  func(low, high float64)
@@ -355,6 +355,8 @@ func RangeSlider(
 		dragLow := mem.draggingLow.Get(c)
 		dragHigh := mem.draggingHigh.Get(c)
 
+		lowRef := ui.UseRef(c)
+		highRef := ui.UseRef(c)
 		parts := RangeSliderParts{
 			Root:         ui.Box(c),
 			Low:          curLow,
@@ -372,11 +374,9 @@ func RangeSlider(
 			TestID:      o.TestID,
 		}).Body(func() {
 			parts.Track = ui.Box(c)
-			parts.LowThumb = ui.Box(c)
-			parts.HighThumb = ui.Box(c)
+			parts.LowThumb = ui.Box(c).Ref(lowRef)
+			parts.HighThumb = ui.Box(c).Ref(highRef)
 		})
-		lowKey := parts.LowThumb.Key()
-		highKey := parts.HighThumb.Key()
 
 		peekBounds := func() (float64, float64) {
 			l, h := curLow, curHigh
@@ -456,13 +456,13 @@ func RangeSlider(
 			mem.activeThumb = target
 			if target == rangeDragLow {
 				mem.draggingLow.Set(true)
-				c.Focus(lowKey, ui.FocusOpts{Quiet: true, PreventScroll: true})
+				lowRef.Focus(ui.FocusOpts{Quiet: true, PreventScroll: true})
 				if hasVal {
 					commitLow(v, false)
 				}
 			} else {
 				mem.draggingHigh.Set(true)
-				c.Focus(highKey, ui.FocusOpts{Quiet: true, PreventScroll: true})
+				highRef.Focus(ui.FocusOpts{Quiet: true, PreventScroll: true})
 				if hasVal {
 					commitHigh(v, false)
 				}
@@ -599,8 +599,8 @@ type sliderThumbConfig struct {
 	description  string
 	testID       string
 	invalid      bool
-	describedBy  []ui.NodeKey
-	errorMessage []ui.NodeKey
+	describedBy  []*ui.Ref
+	errorMessage []*ui.Ref
 	valueText    func(float64) string
 	minVal       float64
 	maxVal       float64
@@ -637,7 +637,7 @@ func wireSliderThumb(h ui.Handle, cfg sliderThumbConfig) ui.Handle {
 	} else {
 		states |= input.AccessHorizontal
 	}
-	var errMsg []ui.NodeKey
+	var errMsg []*ui.Ref
 	if cfg.invalid {
 		errMsg = cfg.errorMessage
 	}

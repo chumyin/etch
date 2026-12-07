@@ -17,22 +17,25 @@ func TestFormFieldFocusForwardDescribedByErrorAndLiveAlert(t *testing.T) {
 	email := ui.NewState("")
 	errMsg := ui.NewState("")
 
+	var inpRef *ui.Ref
+
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		ui.Col(c).Size(ui.Fill, ui.Fill).PadAll(12).Body(func() {
 			control.FormField(c, func(c *ui.Ctx, p control.FormFieldParts) {
 				p.Label.TestID("ff-label").Size(ui.Hug, ui.Px(20)).Body(func() {
 					ui.Text(c, "Email address", text.Style{Size: 13})
 				})
+				inpRef = ui.UseRef(c)
 				p.BindControl(edit.TextInput(c, email, edit.TextInputOpts{
 					Label:  "Email address",
 					TestID: "ff-input",
-				})).Size(ui.Px(220), ui.Px(28))
-				if p.Description.Key() != 0 {
+				})).Ref(inpRef).Size(ui.Px(220), ui.Px(28))
+				if p.DescRef != nil {
 					p.Description.TestID("ff-desc").Body(func() {
 						ui.Text(c, "We never share your email.", text.Style{Size: 11})
 					})
 				}
-				if p.Error.Key() != 0 {
+				if p.ErrorRef != nil {
 					p.Error.TestID("ff-err").Body(func() {
 						ui.Text(c, errMsg.Get(c), text.Style{Size: 11})
 					})
@@ -58,8 +61,8 @@ func TestFormFieldFocusForwardDescribedByErrorAndLiveAlert(t *testing.T) {
 	desc := tv.MustFindByTestID(t, "ff-desc")
 	tv.Click(lbl)
 	tv.StepFrame(16 * time.Millisecond)
-	if fk, _ := tv.View.FocusedKey(); fk != inp.Key {
-		t.Fatalf("clicking FormField label focused %v, want input %v", fk, inp.Key)
+	if !inpRef.IsFocused() {
+		t.Fatalf("clicking FormField label did not focus bound input")
 	}
 
 	tree := tv.AccessTree()

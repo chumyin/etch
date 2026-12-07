@@ -136,8 +136,9 @@ func TestDialogInitialFocusAndModalExemptToaster(t *testing.T) {
 			overlay.Dialog(c, dlgOpen,
 				func(c *ui.Ctx, d overlay.DialogParts) {
 					d.Panel.Size(ui.Px(220), ui.Px(120)).Body(func() {
-						fh := ui.Box(c).TestID("dlg-field").Focusable().Size(ui.Px(120), ui.Px(28))
-						d.SetInitialFocus(fh.Key())
+						fhRef := ui.UseRef(c)
+						ui.Box(c).Ref(fhRef).TestID("dlg-field").Focusable().Size(ui.Px(120), ui.Px(28))
+						d.SetInitialFocus(fhRef)
 					})
 				},
 				overlay.DialogOpts{

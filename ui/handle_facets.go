@@ -905,27 +905,27 @@ func (h Handle) AccessLabel(role input.AccessRole, label string) Handle {
 
 // AddControls appends accessibility Controls targets onto this node without
 // overwriting existing Access metadata or inferred widget roles.
-func (h Handle) AddControls(keys ...NodeKey) Handle {
-	if h.id != 0 && len(keys) > 0 {
-		h.c.v.addNodeAccessControls(h.id, keys)
+func (h Handle) AddControls(refs ...*Ref) Handle {
+	if h.id != 0 && len(refs) > 0 {
+		h.c.v.addNodeAccessControls(h.id, refs)
 	}
 	return h
 }
 
 // AddDescribedBy appends accessibility DescribedBy targets onto this node without
 // overwriting existing Access metadata or inferred widget roles.
-func (h Handle) AddDescribedBy(keys ...NodeKey) Handle {
-	if h.id != 0 && len(keys) > 0 {
-		h.c.v.addNodeAccessDescribedBy(h.id, keys)
+func (h Handle) AddDescribedBy(refs ...*Ref) Handle {
+	if h.id != 0 && len(refs) > 0 {
+		h.c.v.addNodeAccessDescribedBy(h.id, refs)
 	}
 	return h
 }
 
 // AddErrorMessage appends accessibility ErrorMessage targets onto this node without
 // overwriting existing Access metadata or inferred widget roles.
-func (h Handle) AddErrorMessage(keys ...NodeKey) Handle {
-	if h.id != 0 && len(keys) > 0 {
-		h.c.v.addNodeAccessErrorMessage(h.id, keys)
+func (h Handle) AddErrorMessage(refs ...*Ref) Handle {
+	if h.id != 0 && len(refs) > 0 {
+		h.c.v.addNodeAccessErrorMessage(h.id, refs)
 	}
 	return h
 }
