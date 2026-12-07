@@ -669,6 +669,8 @@ type scopeSlot struct {
 	alive           bool
 	dirty           bool
 	exitingPresence bool
+	readsViewport   bool
+	readsScale      bool
 	depth           uint16
 	node            NodeID
 	parent          ScopeID

@@ -52,6 +52,10 @@ func (v *View) onBuild(s *engine.Surface, dirty input.DirtyScope) {
 		v.dirtyScopes = v.dirtyScopes[:0]
 		v.runScopeBuild(&v.ctx, 1, false)
 		v.builtOnce = true
+		if v.surf != nil {
+			v.lastResizeVP = v.surf.DIPViewport()
+			v.lastResizeScale = v.surf.Scale()
+		}
 		return
 	}
 
@@ -111,6 +115,8 @@ func (v *View) onBuild(s *engine.Surface, dirty input.DirtyScope) {
 func (v *View) runScopeBuild(c *Ctx, scID ScopeID, force bool) {
 	ss := &v.scopes[scID]
 	ss.dirty = false
+	ss.readsViewport = false
+	ss.readsScale = false
 	ss.ctxReads = ss.ctxReads[:0]
 	ss.ctxSubtreeReads = ss.ctxSubtreeReads[:0]
 	ss.useCursor = 0

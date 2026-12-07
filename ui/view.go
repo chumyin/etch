@@ -164,6 +164,10 @@ type View struct {
 	keyToNode               map[NodeKey]NodeID
 	hasDuplicateExplicitKey bool
 	negZParents             map[NodeID]uint32
+	viewportScopes          []ScopeID
+	scaleScopes             []ScopeID
+	lastResizeVP            geom.RectF
+	lastResizeScale         float32
 	coldPaints            []coldPaint
 	freePaints            []uint32
 	brushSlots            []nodeBrushSlot
@@ -616,6 +620,7 @@ func (v *View) surfaceCallbacks() engine.Callbacks {
 		OnEvent:      v.onEvent,
 		OnAnimate:    v.onAnimate,
 		OnEnvChanged: v.onEnvChanged,
+		OnResize:     v.onResize,
 		OnBuild:      v.onBuild,
 		OnLayout:     v.onLayout,
 		OnCommit:     v.onCommit,
@@ -623,6 +628,47 @@ func (v *View) surfaceCallbacks() engine.Callbacks {
 		OnAccess:     v.onAccess,
 		OnResidency:  v.onResidency,
 		OnDetach:     v.onSurfaceDetach,
+	}
+}
+
+func (v *View) notifyResizeScopes(s *engine.Surface, scopes *[]ScopeID, check func(*scopeSlot) bool) {
+	if len(*scopes) == 0 {
+		return
+	}
+	write := 0
+	for _, scID := range *scopes {
+		if scID == 0 || int(scID) >= len(v.scopes) {
+			continue
+		}
+		ss := &v.scopes[scID]
+		if !ss.alive || !check(ss) {
+			continue
+		}
+		(*scopes)[write] = scID
+		write++
+		s.MarkScopeDirty(uint32(scID))
+	}
+	*scopes = (*scopes)[:write]
+}
+
+func (v *View) onResize(s *engine.Surface) {
+	if v == nil || v.detached.Load() || !v.builtOnce || s == nil {
+		return
+	}
+	vp := s.DIPViewport()
+	sc := s.Scale()
+	vpChanged := vp != v.lastResizeVP
+	scaleChanged := sc != v.lastResizeScale
+	if !vpChanged && !scaleChanged {
+		return
+	}
+	v.lastResizeVP = vp
+	v.lastResizeScale = sc
+	if vpChanged {
+		v.notifyResizeScopes(s, &v.viewportScopes, func(ss *scopeSlot) bool { return ss.readsViewport })
+	}
+	if scaleChanged {
+		v.notifyResizeScopes(s, &v.scaleScopes, func(ss *scopeSlot) bool { return ss.readsScale })
 	}
 }
 
@@ -926,6 +972,8 @@ func (v *View) onSurfaceDetach(_ *engine.Surface) {
 	clear(v.goMotionPrevMoved)
 	clear(v.goMotionLayers)
 	clear(v.negZParents)
+	v.viewportScopes = v.viewportScopes[:0]
+	v.scaleScopes = v.scaleScopes[:0]
 	v.sharedPending = v.sharedPending[:0]
 	clear(v.sharedMap)
 	clear(v.sharedSlots)
@@ -996,18 +1044,34 @@ func (c *Ctx) HighContrast() bool {
 	return c.Env().Preferences.HighContrast
 }
 
-// Viewport returns the logical DIP viewport rect.
+// Viewport returns the logical DIP viewport rect and subscribes the active
+// build scope so resizing the surface rebuilds it automatically.
 func (c *Ctx) Viewport() geom.RectF {
 	if c == nil || c.v == nil || c.v.surf == nil {
 		return geom.RectF{}
 	}
+	if c.curScope != 0 && int(c.curScope) < len(c.v.scopes) {
+		ss := &c.v.scopes[c.curScope]
+		if ss.alive && !ss.readsViewport {
+			ss.readsViewport = true
+			c.v.viewportScopes = appendUniqueScopeID(c.v.viewportScopes, c.curScope)
+		}
+	}
 	return c.v.surf.DIPViewport()
 }
 
-// Scale returns the active DPI scale factor.
+// Scale returns the active DPI scale factor and subscribes the active build
+// scope so backing scale changes rebuild it automatically.
 func (c *Ctx) Scale() float32 {
 	if c == nil || c.v == nil || c.v.surf == nil {
 		return 1
+	}
+	if c.curScope != 0 && int(c.curScope) < len(c.v.scopes) {
+		ss := &c.v.scopes[c.curScope]
+		if ss.alive && !ss.readsScale {
+			ss.readsScale = true
+			c.v.scaleScopes = appendUniqueScopeID(c.v.scaleScopes, c.curScope)
+		}
 	}
 	return c.v.surf.Scale()
 }

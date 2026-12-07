@@ -382,10 +382,16 @@ func (s *Surface) handleNonFrameEvent(ev driver.SurfaceEvent, now time.Duration)
 	host := s.host()
 	switch ev.Kind {
 	case driver.SurfaceResize:
+		prevVP, prevScale := s.DIPViewport(), s.scale
 		s.syncGeometryFromHost(host)
 		s.resizeDriverIfNeeded(max(s.viewport.Dx(), 1), max(s.viewport.Dy(), 1), maxFloat32(s.scale, 1))
 		s.coldResumeNext = true
 		s.markDirtyOnMain(content.DirtyLayout, probe.WakeResize)
+		if s.cb.OnResize != nil && !s.detached.Load() && (s.DIPViewport() != prevVP || s.scale != prevScale) {
+			uiLocked := s.lockUI()
+			s.cb.OnResize(s)
+			s.unlockUI(uiLocked)
+		}
 	case driver.SurfaceRenew:
 		if s.driver != nil {
 			_ = s.driver.Renew()

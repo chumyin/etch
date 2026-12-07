@@ -26,6 +26,7 @@ import (
 type Callbacks struct {
 	OnEvent      func(s *Surface, ev sysinput.SurfaceEvent) sysinput.EventOutcome
 	OnEnvChanged func(s *Surface, env sysinput.Env, mask sysinput.EnvMask)
+	OnResize     func(s *Surface)
 	OnAnimate    func(s *Surface, now time.Duration) (motionActive bool)
 	OnBuild      func(s *Surface, dirty sysinput.DirtyScope)
 	OnLayout     func(s *Surface, dirty sysinput.DirtyScope)
