@@ -235,6 +235,7 @@ func (v *View) trackDevOnLayoutOscillation() {
 	if d.onLayoutTracks == nil {
 		d.onLayoutTracks = make(map[NodeID]devOnLayoutTrack, len(v.onLayoutNodes))
 	}
+	motionActive := v.surf != nil && v.surf.Motion() != nil && v.surf.Motion().ActiveCount() > 0
 	for _, id := range v.onLayoutNodes {
 		if id == 0 || int(id) >= len(v.nodes) || !v.nodes[id].isAlive() {
 			continue
@@ -263,7 +264,10 @@ func (v *View) trackDevOnLayoutOscillation() {
 			continue
 		}
 		if hk.lastBounds != tr.lastBounds || hk.lastVisible != tr.lastVisible {
-			if tr.lastSeq == seq-1 {
+			if motionActive {
+				// Active motion/spring animations legitimately move/resize nodes across frames.
+				tr.streak = 0
+			} else if tr.lastSeq == seq-1 {
 				tr.streak++
 			} else {
 				tr.streak = 1

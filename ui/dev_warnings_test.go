@@ -117,3 +117,30 @@ func TestDevDiagnosticsDuplicateKeyHookMismatchLayoutAndTaskLeak(t *testing.T) {
 	}
 	tv.AssertNoDevWarnings(t)
 }
+
+func TestDevWarningsSuppressLayoutCycleDuringActiveMotion(t *testing.T) {
+	t.Parallel()
+	targetW := ui.NewState(float32(40))
+	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+		ui.Box(c.KeyStr("root")).Size(ui.Fill, ui.Fill).Body(func() {
+			w := ui.AnimateFloat(c, targetW.Get(c), ui.SpringSpec{Stiffness: 400, Damping: 32})
+			ui.Box(c.KeyStr("animated")).Size(ui.Px(w), ui.Px(20)).OnLayout(func(_, _ geom.RectF) {})
+		})
+	}, uitest.TestViewOptions{Width: 240, Height: 120, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatalf("NewTestView: %v", err)
+	}
+	defer tv.Close()
+
+	tv.View.Dev().SetDiagnostics(true)
+	tv.StepFrame(0)
+	targetW.Set(180)
+	for range 6 {
+		tv.StepFrame(16 * time.Millisecond)
+	}
+	for _, w := range tv.DevWarnings() {
+		if w.Code == "layout_cycle" {
+			t.Fatalf("unexpected layout_cycle warning during active spring: %+v", w)
+		}
+	}
+}
