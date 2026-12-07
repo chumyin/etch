@@ -1,6 +1,7 @@
 package engine_test
 
 import (
+	"github.com/ekesti/etch"
 	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/gfx/gpu"
 	"github.com/ekesti/etch/gfx/scene"
@@ -8,6 +9,7 @@ import (
 	"github.com/ekesti/etch/internal/gpu/software"
 	"github.com/ekesti/etch/internal/os/content"
 	"github.com/ekesti/etch/internal/os/driver"
+	"github.com/ekesti/etch/internal/os/host"
 	"github.com/ekesti/etch/rt/binding"
 	"github.com/ekesti/etch/rt/canvas"
 	"github.com/ekesti/etch/rt/engine"
@@ -16,6 +18,7 @@ import (
 	"github.com/ekesti/etch/rt/motion"
 	"github.com/ekesti/etch/rt/probe"
 	"github.com/ekesti/etch/sys/input"
+	sysmenu "github.com/ekesti/etch/sys/menu"
 	"github.com/ekesti/etch/sys/transfer"
 	"image"
 	"runtime"
@@ -1987,5 +1990,54 @@ func TestSurfaceMotionAccessThrottleAndFlushOnSettle(t *testing.T) {
 	}
 	if recs := rec.Recent(nil); len(recs) == 0 || recs[len(recs)-1].Phases[probe.PhaseAccess] == 0 {
 		t.Fatalf("expected final settle AX call attributed under PhaseAccess, last=%+v", recs)
+	}
+}
+
+func TestSurfacePopupMenuDispatchAndGCDurability(t *testing.T) {
+	t.Parallel()
+	h, err := enginetest.NewHarness(enginetest.HarnessOptions{Width: 160, Height: 120, Backend: "software"})
+	if err != nil {
+		t.Fatalf("NewHarness: %v", err)
+	}
+	defer h.Close()
+
+	var clicks int
+	buildPopup := func() *sysmenu.Menu {
+		return sysmenu.NewMenu([]*sysmenu.MenuItem{
+			{Label: "Action", Click: func(_ *sysmenu.MenuItem, _ *etch.Window) { clicks++ }},
+		})
+	}
+	// Headless enginetest surface has conn.PopupMenu == nil -> returns false.
+	if h.Surface.PopupMenu(buildPopup(), 10, 20) {
+		t.Fatal("expected Surface.PopupMenu to return false when conn.PopupMenu is nil")
+	}
+
+	// Surface wired to a host PopupMenu handler snapshots, preserves weak items across GC, and dispatches Click.
+	rt := engine.NewRuntime(engine.RuntimeOptions{})
+	defer rt.Close()
+	s := engine.NewSurface(engine.SurfaceOptions{Runtime: rt, NoResidencyTimer: true})
+	defer s.Detach()
+
+	var snap *driver.Menu
+	var gotX, gotY float64
+	s.AttachContent(&content.Conn{
+		PopupMenu: func(m *driver.Menu, x, y float64, chosen func(int)) {
+			gotX, gotY = x, y
+			snap = host.SnapshotPopupMenu(m, chosen)
+		},
+	})
+	if !s.PopupMenu(buildPopup(), 42, 84) {
+		t.Fatal("expected Surface.PopupMenu to return true when conn.PopupMenu is wired")
+	}
+	if gotX != 42 || gotY != 84 || snap == nil || len(snap.Items) != 1 {
+		t.Fatalf("unexpected PopupMenu payload: x=%v y=%v snap=%+v", gotX, gotY, snap)
+	}
+	runtime.GC()
+	runtime.GC()
+	if !host.ClickPopupItem(snap.Items[0].ID) {
+		t.Fatal("expected ClickPopupItem to resolve snapshot item ID")
+	}
+	if clicks != 1 {
+		t.Fatalf("PopupMenu Click count = %d, want 1", clicks)
 	}
 }

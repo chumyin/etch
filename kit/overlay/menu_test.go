@@ -650,3 +650,55 @@ func TestContextMenuPreservedWhenTargetSetsInput(t *testing.T) {
 		t.Fatal("expected ContextMenu item to open even though renderTarget called h.Input")
 	}
 }
+
+func TestContextMenuOnNativeOpenInterceptAndFallback(t *testing.T) {
+	t.Parallel()
+	intercept := true
+	nativeCalls := 0
+	var gotX, gotY float32
+	items := []overlay.MenuItem{
+		{ID: "native-fallback", Label: "Fallback Item"},
+	}
+	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+		ui.Col(c.KeyStr("root")).Size(ui.Fill, ui.Fill).Body(func() {
+			overlay.ContextMenu(c, items, func(c *ui.Ctx, h ui.Handle) {
+				h.Size(ui.Px(160), ui.Px(80)).Body(func() { ui.Text(c, "Target", text.Style{Size: 13}) })
+			}, func(c *ui.Ctx, h ui.Handle, it overlay.MenuItem, st overlay.MenuRenderItemState) {
+				h.Size(ui.Px(120), ui.Px(24)).Body(func() { ui.Text(c, it.Label, text.Style{Size: 13}) })
+			}, overlay.ContextMenuOpts{
+				Label: "NativeMenu",
+				OnNativeOpen: func(x, y float32) bool {
+					nativeCalls++
+					gotX, gotY = x, y
+					return intercept
+				},
+			})
+		})
+	}, uitest.TestViewOptions{Width: 300, Height: 200, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatalf("NewTestView: %v", err)
+	}
+	defer tv.Close()
+	tv.StepFrame(0)
+
+	// Returning true from OnNativeOpen intercepts and prevents drawn portal from opening.
+	tv.RightClickAt(45, 55)
+	tv.Settle(10)
+	if nativeCalls != 1 || gotX != 45 || gotY != 55 {
+		t.Fatalf("nativeCalls=%d pos=(%v,%v), want 1 at (45,55)", nativeCalls, gotX, gotY)
+	}
+	if _, ok := tv.FindByTestID("native-fallback"); ok {
+		t.Fatal("expected drawn menu portal to stay closed when OnNativeOpen returns true")
+	}
+
+	// Returning false falls back to the drawn portal cleanly.
+	intercept = false
+	tv.RightClickAt(45, 55)
+	tv.Settle(30)
+	if nativeCalls != 2 {
+		t.Fatalf("nativeCalls = %d, want 2", nativeCalls)
+	}
+	if _, ok := tv.FindByTestID("native-fallback"); !ok {
+		t.Fatal("expected drawn menu portal fallback when OnNativeOpen returns false")
+	}
+}

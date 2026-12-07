@@ -8,12 +8,14 @@ import (
 	"github.com/ekesti/etch/internal/gpu/software"
 	"github.com/ekesti/etch/internal/os/content"
 	platform "github.com/ekesti/etch/internal/os/driver"
+	"github.com/ekesti/etch/internal/os/host"
 	"github.com/ekesti/etch/rt/binding"
 	"github.com/ekesti/etch/rt/hit"
 	"github.com/ekesti/etch/rt/motion"
 	"github.com/ekesti/etch/rt/pacing"
 	"github.com/ekesti/etch/rt/probe"
 	sysinput "github.com/ekesti/etch/sys/input"
+	sysmenu "github.com/ekesti/etch/sys/menu"
 	"image"
 	"math"
 	"sync"
@@ -984,4 +986,29 @@ func (s *Surface) Detach() {
 			s.rt.SyncResidency()
 		}
 	}
+}
+
+// PopupMenu displays a native OS popup menu at surface-local DIP coordinates (x, y).
+// Returns false when no native popup menu host is attached (e.g. headless/offscreen).
+func (s *Surface) PopupMenu(m *sysmenu.Menu, x, y float64) bool {
+	if s == nil || m == nil || s.detached.Load() {
+		return false
+	}
+	conn := s.attachedConn()
+	if conn == nil || conn.PopupMenu == nil || host.MenuSnapshot == nil {
+		return false
+	}
+	snap := host.MenuSnapshot(m)
+	if snap == nil {
+		return false
+	}
+	// Hold a strong reference to m in chosen so weak item entries stay alive
+	// while the asynchronous native menu tracking loop runs.
+	conn.PopupMenu(snap, x, y, func(origID int) {
+		_ = m
+		if host.MenuItemClicked != nil {
+			host.MenuItemClicked(origID, nil)
+		}
+	})
+	return true
 }

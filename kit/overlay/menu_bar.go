@@ -66,6 +66,9 @@ func ContextMenu(
 		}
 
 		openAt := func(x, y float32, focusFirst bool) {
+			if o.OnNativeOpen != nil && o.OnNativeOpen(x, y) {
+				return
+			}
 			slot.posX.Set(x)
 			slot.posY.Set(y)
 			if focusFirst {

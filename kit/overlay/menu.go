@@ -80,6 +80,10 @@ type ContextMenuOpts struct {
 	Description     string
 	TestID          string
 	CtrlClick       *bool // nil defaults to true on macOS (darwin) and false elsewhere
+	// OnNativeOpen, when non-nil, is called at window DIP (x, y) before opening
+	// the drawn portal. Return true if handled natively; return false to fall back
+	// to the drawn menu.
+	OnNativeOpen    func(x, y float32) bool
 	OnSelect        func(MenuItem)
 	OnOpenChange    func(bool)
 	OnDismiss       func(focus.DismissReason)

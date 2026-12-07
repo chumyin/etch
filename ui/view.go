@@ -17,6 +17,7 @@ import (
 	"github.com/ekesti/etch/rt/hit"
 	"github.com/ekesti/etch/rt/motion"
 	"github.com/ekesti/etch/sys/input"
+	sysmenu "github.com/ekesti/etch/sys/menu"
 	"github.com/ekesti/etch/sys/transfer"
 )
 
@@ -1074,6 +1075,15 @@ func (c *Ctx) Scale() float32 {
 		}
 	}
 	return c.v.surf.Scale()
+}
+
+// PopupMenu displays a native OS popup menu at surface-local DIP coordinates (x, y).
+// Returns false when no native popup menu host is attached.
+func (c *Ctx) PopupMenu(m *sysmenu.Menu, x, y float32) bool {
+	if c == nil || c.v == nil || c.v.surf == nil {
+		return false
+	}
+	return c.v.surf.PopupMenu(m, float64(x), float64(y))
 }
 
 // Runtime returns the parent engine.Runtime.
