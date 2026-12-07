@@ -187,12 +187,17 @@ func Base(locale string) string {
 	return n
 }
 
-// stripExtensions drops BCP 47 "-u-" / "-t-" / "-x-" extensions without allocating
-// on ordinary tags.
+// stripExtensions drops BCP 47 "-u-" / "-t-" / "-x-" extensions without allocating.
 func stripExtensions(tag string) string {
-	for _, marker := range []string{"-u-", "-t-", "-x-"} {
-		if i := strings.Index(tag, marker); i >= 0 {
-			tag = tag[:i]
+	if len(tag) < 5 {
+		return tag
+	}
+	for i := 0; i+2 < len(tag); i++ {
+		if tag[i] == '-' && tag[i+2] == '-' {
+			switch tag[i+1] | 0x20 {
+			case 'u', 't', 'x':
+				return tag[:i]
+			}
 		}
 	}
 	return tag
@@ -326,6 +331,9 @@ func resolveIndexStrict(locale string, supported []string) int {
 		}
 	}
 	cur := stripExtensions(locale)
+	if cur == locale {
+		cur = Parent(cur)
+	}
 	for cur != "" {
 		for i, s := range supported {
 			if s == cur {

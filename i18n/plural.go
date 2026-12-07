@@ -55,10 +55,19 @@ func ParsePlural(s string) (Plural, bool) {
 }
 
 func pluralBase(locale string) string {
-	if i := strings.IndexByte(locale, '-'); i > 0 {
-		return strings.ToLower(locale[:i])
+	base := locale
+	for i := 0; i < len(locale); i++ {
+		if locale[i] == '-' || locale[i] == '_' {
+			base = locale[:i]
+			break
+		}
 	}
-	return strings.ToLower(locale)
+	for i := 0; i < len(base); i++ {
+		if base[i] < 'a' || base[i] > 'z' {
+			return strings.ToLower(base)
+		}
+	}
+	return base
 }
 
 // PluralCategories returns the CLDR cardinal plural categories used by locale

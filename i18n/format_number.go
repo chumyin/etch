@@ -1,6 +1,7 @@
 package i18n
 
 import (
+	"bytes"
 	"math"
 	"strconv"
 	"strings"
@@ -35,51 +36,53 @@ func symbolsForLocale(locale string) numberSymbols {
 
 // FormatInt formats an integer using locale-appropriate digit grouping.
 func FormatInt(locale string, n int64) string {
-	return formatGroupedInt(n, symbolsForLocale(locale).group)
+	if n >= 0 && n < 100 {
+		return strconv.Itoa(int(n))
+	}
+	groupSep := ""
+	if n >= 1000 || n <= -1000 {
+		groupSep = symbolsForLocale(locale).group
+	}
+	var raw [40]byte
+	b := appendGroupedInt(raw[:0], n, groupSep)
+	return string(b)
 }
 
-func formatGroupedInt(n int64, groupSep string) string {
+func appendGroupedInt(dst []byte, n int64, groupSep string) []byte {
+	var digitBuf [20]byte
+	var digits []byte
 	neg := n < 0
-	var digits string
 	if neg {
 		if n == math.MinInt64 {
-			digits = "9223372036854775808"
+			digits = []byte("9223372036854775808")
 		} else {
-			var buf [20]byte
-			b := strconv.AppendInt(buf[:0], -n, 10)
-			digits = string(b)
+			digits = strconv.AppendInt(digitBuf[:0], -n, 10)
 		}
+		dst = append(dst, '-')
 	} else {
-		var buf [20]byte
-		b := strconv.AppendInt(buf[:0], n, 10)
-		digits = string(b)
+		digits = strconv.AppendInt(digitBuf[:0], n, 10)
 	}
+	return appendGroupedDigitBytes(dst, digits, groupSep)
+}
+
+func appendGroupedDigitBytes(dst, digits []byte, groupSep string) []byte {
 	if len(digits) <= 3 || groupSep == "" {
-		if !neg {
-			return digits
-		}
-		return "-" + digits
-	}
-	var out [40]byte
-	pos := 0
-	if neg {
-		out[pos] = '-'
-		pos++
+		return append(dst, digits...)
 	}
 	rem := len(digits) % 3
 	if rem > 0 {
-		pos += copy(out[pos:], digits[:rem])
+		dst = append(dst, digits[:rem]...)
 		if rem < len(digits) {
-			pos += copy(out[pos:], groupSep)
+			dst = append(dst, groupSep...)
 		}
 	}
 	for i := rem; i < len(digits); i += 3 {
-		pos += copy(out[pos:], digits[i:i+3])
+		dst = append(dst, digits[i:i+3]...)
 		if i+3 < len(digits) {
-			pos += copy(out[pos:], groupSep)
+			dst = append(dst, groupSep...)
 		}
 	}
-	return string(out[:pos])
+	return dst
 }
 
 // FormatNumber formats v according to opts and locale symbols.
@@ -96,6 +99,12 @@ func FormatNumber(locale string, v float64, opts NumberOptions) string {
 	if opts.Compact {
 		return formatCompactNumber(locale, v, opts)
 	}
+	var raw [96]byte
+	b := appendFormattedNumber(raw[:0], locale, v, opts)
+	return string(b)
+}
+
+func appendFormattedNumber(dst []byte, locale string, v float64, opts NumberOptions) []byte {
 	syms := symbolsForLocale(locale)
 	useGroup := true
 	if opts.UseGrouping != nil {
@@ -117,8 +126,10 @@ func FormatNumber(locale string, v float64, opts NumberOptions) string {
 
 	neg := math.Signbit(v) && v != 0
 	abs := math.Abs(v)
-	raw := strconv.FormatFloat(abs, 'f', maxFrac, 64)
-	intPart, fracPart, hasDot := strings.Cut(raw, ".")
+
+	var fraw [64]byte
+	fbuf := strconv.AppendFloat(fraw[:0], abs, 'f', maxFrac, 64)
+	intPart, fracPart, hasDot := bytes.Cut(fbuf, []byte{'.'})
 	if hasDot {
 		trimTo := maxFrac
 		for trimTo > minFrac && trimTo > 0 && fracPart[trimTo-1] == '0' {
@@ -127,37 +138,15 @@ func FormatNumber(locale string, v float64, opts NumberOptions) string {
 		fracPart = fracPart[:trimTo]
 	}
 
-	var b strings.Builder
-	b.Grow(len(intPart) + len(fracPart) + 8)
 	if neg {
-		b.WriteByte('-')
+		dst = append(dst, '-')
 	}
-	writeGroupedDigits(&b, intPart, groupSep)
+	dst = appendGroupedDigitBytes(dst, intPart, groupSep)
 	if len(fracPart) > 0 {
-		b.WriteString(syms.decimal)
-		b.WriteString(fracPart)
+		dst = append(dst, syms.decimal...)
+		dst = append(dst, fracPart...)
 	}
-	return b.String()
-}
-
-func writeGroupedDigits(b *strings.Builder, digits, groupSep string) {
-	if len(digits) <= 3 || groupSep == "" {
-		b.WriteString(digits)
-		return
-	}
-	rem := len(digits) % 3
-	if rem > 0 {
-		b.WriteString(digits[:rem])
-		if rem < len(digits) {
-			b.WriteString(groupSep)
-		}
-	}
-	for i := rem; i < len(digits); i += 3 {
-		b.WriteString(digits[i : i+3])
-		if i+3 < len(digits) {
-			b.WriteString(groupSep)
-		}
-	}
+	return dst
 }
 
 func formatCompactNumber(locale string, v float64, opts NumberOptions) string {

@@ -1,6 +1,7 @@
 package i18n
 
 import (
+	"math"
 	"slices"
 	"strings"
 	"testing"
@@ -197,5 +198,101 @@ func TestFormatNumberDateAndRelativeTime(t *testing.T) {
 	}
 	if got := FormatRelativeTime("zh-Hant", 2, RelativeHour, RelativeTimeOptions{}); got != "2小時後" {
 		t.Errorf("zh-Hant +2h = %q", got)
+	}
+}
+
+func TestFormattingEdgeCasesAndAllocs(t *testing.T) {
+	tm := time.Date(2026, time.May, 18, 14, 30, 5, 0, time.UTC)
+
+	// Non-canonical tags route cleanly via Normalize slow path.
+	if got := FormatDate("zh_TW.UTF-8", tm, DateOptions{Skeleton: "yMMMEdHm"}); got != "2026年5月18日 週一 14:30" {
+		t.Errorf("zh_TW.UTF-8 date = %q", got)
+	}
+	if got := FormatDate("ZH-HANT", tm, DateOptions{Date: StyleFull}); got != "2026年5月18日星期一" {
+		t.Errorf("ZH-HANT full = %q", got)
+	}
+	if got := FormatDate("ja_JP", tm, DateOptions{Skeleton: "MMMd"}); got != "5月18日" {
+		t.Errorf("ja_JP MMMd = %q", got)
+	}
+	if got := FormatDate("zh-Hans-CN-u-ca-gregory", tm, DateOptions{Date: StyleMedium, Time: StyleShort}); got != "2026年5月18日 14:30" {
+		t.Errorf("zh-Hans-CN ext Medium/Short = %q", got)
+	}
+	if got := FormatDate("de", tm, DateOptions{Skeleton: "yMMMEdHm"}); got != "Mo, 18. Mai 2026, 14:30" {
+		t.Errorf("de yMMMEdHm = %q", got)
+	}
+	if got := FormatDate("fr", tm, DateOptions{Skeleton: "yMMMM"}); got != "mai 2026" {
+		t.Errorf("fr yMMMM = %q", got)
+	}
+	if got := FormatDate("es", tm, DateOptions{Skeleton: "Md"}); got != "18/5" {
+		t.Errorf("es Md = %q", got)
+	}
+	if got := FormatDate("ko", tm, DateOptions{Date: StyleMedium, Time: StyleMedium}); got != "2026. 5. 18., 오후 2:30:05" {
+		t.Errorf("ko Medium/Medium = %q", got)
+	}
+
+	// Relative time edge cases across locales and styles.
+	if got := FormatRelativeTime("zh_TW.UTF-8", -1, RelativeDay, RelativeTimeOptions{Auto: true}); got != "昨天" {
+		t.Errorf("zh_TW.UTF-8 -1d = %q", got)
+	}
+	if got := FormatRelativeTime("de", 1, RelativeYear, RelativeTimeOptions{Auto: true}); got != "nächstes Jahr" {
+		t.Errorf("de +1y = %q", got)
+	}
+	if got := FormatRelativeTime("fr", -2, RelativeDay, RelativeTimeOptions{}); got != "il y a 2 jours" {
+		t.Errorf("fr -2d = %q", got)
+	}
+	if got := FormatRelativeTime("es", 1.5, RelativeHour, RelativeTimeOptions{Auto: true}); got != "dentro de 1,5 horas" {
+		t.Errorf("es +1.5h = %q", got)
+	}
+	if got := FormatRelativeTime("en", -1, RelativeDay, RelativeTimeOptions{Style: RelativeNarrow}); got != "1d ago" {
+		t.Errorf("en narrow = %q", got)
+	}
+
+	// Numbers & ints including edge bounds.
+	if got := FormatInt("en", 0); got != "0" {
+		t.Errorf("FormatInt(0) = %q", got)
+	}
+	if got := FormatInt("en", 42); got != "42" {
+		t.Errorf("FormatInt(42) = %q", got)
+	}
+	if got := FormatInt("en", -5); got != "-5" {
+		t.Errorf("FormatInt(-5) = %q", got)
+	}
+	if got := FormatInt("en", math.MinInt64); got != "-9,223,372,036,854,775,808" {
+		t.Errorf("FormatInt(MinInt64) = %q", got)
+	}
+	if got := FormatNumber("en", math.Copysign(0, -1), NumberOptions{}); got != "0" {
+		t.Errorf("FormatNumber(-0.0) = %q", got)
+	}
+	if got := FormatNumber("fr", 123456.5, NumberOptions{}); got != "123\u202f456,5" {
+		t.Errorf("FormatNumber(fr) = %q", got)
+	}
+
+	// Match with BCP-47 extensions.
+	if got := Match([]string{"zh-TW-u-ca-roc"}, []string{"en", "ja", "zh-Hans", "zh-Hant"}); got != "zh-Hant" {
+		t.Errorf("Match(zh-TW-u-ca-roc) = %q", got)
+	}
+
+	// Zero-alloc guarantees on hot read paths.
+	if allocs := testing.AllocsPerRun(100, func() {
+		_ = FormatRelativeTime("zh-Hans", -1, RelativeDay, RelativeTimeOptions{Auto: true})
+	}); allocs != 0 {
+		t.Errorf("FormatRelativeTime(auto) allocs = %.1f, want 0", allocs)
+	}
+	if allocs := testing.AllocsPerRun(100, func() {
+		_ = FormatDate("zh-Hans", tm, DateOptions{Skeleton: "EEEE"})
+	}); allocs != 0 {
+		t.Errorf("FormatDate(EEEE) allocs = %.1f, want 0", allocs)
+	}
+	pref := []string{"zh-TW"}
+	sup := []string{"en", "ja", "zh-Hans", "zh-Hant"}
+	if allocs := testing.AllocsPerRun(100, func() {
+		_ = Match(pref, sup)
+	}); allocs != 0 {
+		t.Errorf("Match allocs = %.1f, want 0", allocs)
+	}
+	if allocs := testing.AllocsPerRun(100, func() {
+		_ = FormatInt("en", 42)
+	}); allocs != 0 {
+		t.Errorf("FormatInt(42) allocs = %.1f, want 0", allocs)
 	}
 }

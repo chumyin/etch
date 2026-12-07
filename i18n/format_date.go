@@ -25,6 +25,20 @@ type DateOptions struct {
 	Skeleton string
 }
 
+type localeKind uint8
+
+const (
+	kindEn localeKind = iota
+	kindJa
+	kindZhHans
+	kindZhHant
+	kindKo
+	kindDe
+	kindFr
+	kindEs
+	kindCount
+)
+
 type dateLocale struct {
 	weekdaysLong  [7]string
 	weekdaysShort [7]string
@@ -33,127 +47,152 @@ type dateLocale struct {
 	am, pm        string
 }
 
-var (
-	enDates = dateLocale{
+var dateLocales = [kindCount]dateLocale{
+	kindEn: {
 		weekdaysLong:  [7]string{"Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"},
 		weekdaysShort: [7]string{"Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"},
 		monthsShort:   [12]string{"Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"},
 		monthsLong:    [12]string{"January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"},
 		am:            "AM",
 		pm:            "PM",
-	}
-	jaDates = dateLocale{
+	},
+	kindJa: {
 		weekdaysLong:  [7]string{"日曜日", "月曜日", "火曜日", "水曜日", "木曜日", "金曜日", "土曜日"},
 		weekdaysShort: [7]string{"日", "月", "火", "水", "木", "金", "土"},
 		am:            "午前",
 		pm:            "午後",
-	}
-	zhHansDates = dateLocale{
+	},
+	kindZhHans: {
 		weekdaysLong:  [7]string{"星期日", "星期一", "星期二", "星期三", "星期四", "星期五", "星期六"},
 		weekdaysShort: [7]string{"周日", "周一", "周二", "周三", "周四", "周五", "周六"},
 		am:            "上午",
 		pm:            "下午",
-	}
-	zhHantDates = dateLocale{
+	},
+	kindZhHant: {
 		weekdaysLong:  [7]string{"星期日", "星期一", "星期二", "星期三", "星期四", "星期五", "星期六"},
 		weekdaysShort: [7]string{"週日", "週一", "週二", "週三", "週四", "週五", "週六"},
 		am:            "上午",
 		pm:            "下午",
-	}
-	deDates = dateLocale{
-		weekdaysLong:  [7]string{"Sonntag", "Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag"},
-		weekdaysShort: [7]string{"So", "Mo", "Di", "Mi", "Do", "Fr", "Sa"},
-		monthsShort:   [12]string{"Jan", "Feb", "Mär", "Apr", "Mai", "Jun", "Jul", "Aug", "Sep", "Okt", "Nov", "Dez"},
-		monthsLong:    [12]string{"Januar", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September", "Oktober", "November", "Dezember"},
-	}
-	frDates = dateLocale{
-		weekdaysLong:  [7]string{"dimanche", "lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi"},
-		weekdaysShort: [7]string{"dim.", "lun.", "mar.", "mer.", "jeu.", "ven.", "sam."},
-		monthsShort:   [12]string{"janv.", "févr.", "mars", "avr.", "mai", "juin", "juil.", "août", "sept.", "oct.", "nov.", "déc."},
-		monthsLong:    [12]string{"janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre", "octobre", "novembre", "décembre"},
-	}
-	esDates = dateLocale{
-		weekdaysLong:  [7]string{"domingo", "lunes", "martes", "miércoles", "jueves", "viernes", "sábado"},
-		weekdaysShort: [7]string{"dom", "lun", "mar", "mié", "jue", "vie", "sáb"},
-		monthsShort:   [12]string{"ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"},
-		monthsLong:    [12]string{"enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"},
-	}
-	koDates = dateLocale{
+	},
+	kindKo: {
 		weekdaysLong:  [7]string{"일요일", "월요일", "화요일", "수요일", "목요일", "금요일", "토요일"},
 		weekdaysShort: [7]string{"일", "월", "화", "수", "목", "금", "토"},
 		am:            "오전",
 		pm:            "오후",
-	}
-)
-
-func dateKindFor(locale string) string {
-	n := stripExtensions(Normalize(locale))
-	switch {
-	case n == "zh-Hant" || strings.HasPrefix(n, "zh-Hant-") || n == "zh-TW" || n == "zh-HK" || n == "zh-MO":
-		return "zh-Hant"
-	case strings.HasPrefix(n, "zh"):
-		return "zh-Hans"
-	case strings.HasPrefix(n, "ja"):
-		return "ja"
-	case strings.HasPrefix(n, "ko"):
-		return "ko"
-	case strings.HasPrefix(n, "de"):
-		return "de"
-	case strings.HasPrefix(n, "fr"):
-		return "fr"
-	case strings.HasPrefix(n, "es"):
-		return "es"
-	default:
-		return "en"
-	}
+	},
+	kindDe: {
+		weekdaysLong:  [7]string{"Sonntag", "Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag"},
+		weekdaysShort: [7]string{"So", "Mo", "Di", "Mi", "Do", "Fr", "Sa"},
+		monthsShort:   [12]string{"Jan", "Feb", "Mär", "Apr", "Mai", "Jun", "Jul", "Aug", "Sep", "Okt", "Nov", "Dez"},
+		monthsLong:    [12]string{"Januar", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September", "Oktober", "November", "Dezember"},
+	},
+	kindFr: {
+		weekdaysLong:  [7]string{"dimanche", "lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi"},
+		weekdaysShort: [7]string{"dim.", "lun.", "mar.", "mer.", "jeu.", "ven.", "sam."},
+		monthsShort:   [12]string{"janv.", "févr.", "mars", "avr.", "mai", "juin", "juil.", "août", "sept.", "oct.", "nov.", "déc."},
+		monthsLong:    [12]string{"janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre", "octobre", "novembre", "décembre"},
+	},
+	kindEs: {
+		weekdaysLong:  [7]string{"domingo", "lunes", "martes", "miércoles", "jueves", "viernes", "sábado"},
+		weekdaysShort: [7]string{"dom", "lun", "mar", "mié", "jue", "vie", "sáb"},
+		monthsShort:   [12]string{"ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"},
+		monthsLong:    [12]string{"enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"},
+	},
 }
 
-func dateLocaleData(kind string) *dateLocale {
-	switch kind {
-	case "ja":
-		return &jaDates
-	case "zh-Hans":
-		return &zhHansDates
-	case "zh-Hant":
-		return &zhHantDates
-	case "ko":
-		return &koDates
-	case "de":
-		return &deDates
-	case "fr":
-		return &frDates
-	case "es":
-		return &esDates
-	default:
-		return &enDates
+func dateKindFor(locale string) localeKind {
+	if kind, ok := classifyCanonicalKind(locale); ok {
+		return kind
 	}
+	n := stripExtensions(Normalize(locale))
+	if kind, ok := classifyCanonicalKind(n); ok {
+		return kind
+	}
+	return kindEn
+}
+
+func classifyCanonicalKind(locale string) (localeKind, bool) {
+	switch locale {
+	case "", "en", "en-US", "en-GB":
+		return kindEn, true
+	case "ja", "ja-JP":
+		return kindJa, true
+	case "zh-Hans", "zh", "zh-CN", "zh-SG", "zh-MY":
+		return kindZhHans, true
+	case "zh-Hant", "zh-TW", "zh-HK", "zh-MO":
+		return kindZhHant, true
+	case "ko", "ko-KR":
+		return kindKo, true
+	case "de", "de-DE":
+		return kindDe, true
+	case "fr", "fr-FR":
+		return kindFr, true
+	case "es", "es-ES":
+		return kindEs, true
+	}
+	switch {
+	case strings.HasPrefix(locale, "zh-Hant-") ||
+		strings.HasPrefix(locale, "zh-TW-") ||
+		strings.HasPrefix(locale, "zh-HK-") ||
+		strings.HasPrefix(locale, "zh-MO-"):
+		return kindZhHant, true
+	case strings.HasPrefix(locale, "zh-"):
+		return kindZhHans, true
+	case strings.HasPrefix(locale, "ja-"):
+		return kindJa, true
+	case strings.HasPrefix(locale, "ko-"):
+		return kindKo, true
+	case strings.HasPrefix(locale, "de-"):
+		return kindDe, true
+	case strings.HasPrefix(locale, "fr-"):
+		return kindFr, true
+	case strings.HasPrefix(locale, "es-"):
+		return kindEs, true
+	case strings.HasPrefix(locale, "en-"):
+		return kindEn, true
+	}
+	return kindEn, false
 }
 
 // FormatDate formats t in a deterministic localized representation using opts.
 func FormatDate(locale string, t time.Time, opts DateOptions) string {
 	kind := dateKindFor(locale)
-	d := dateLocaleData(kind)
+	d := &dateLocales[kind]
 	if opts.Skeleton != "" {
-		return formatDateSkeleton(kind, d, t, opts.Skeleton)
-	}
-	dateStr := formatDateStyle(kind, d, t, opts.Date)
-	timeStr := formatTimeStyle(kind, d, t, opts.Time)
-	switch {
-	case dateStr != "" && timeStr != "":
-		if kind == "ja" || kind == "zh-Hans" || kind == "zh-Hant" {
-			return dateStr + " " + timeStr
+		switch opts.Skeleton {
+		case "EEEE":
+			return d.weekdaysLong[t.Weekday()]
+		case "E":
+			return d.weekdaysShort[t.Weekday()]
 		}
-		return dateStr + ", " + timeStr
-	case dateStr != "":
-		return dateStr
-	case timeStr != "":
-		return timeStr
-	default:
-		return formatDateStyle(kind, d, t, StyleMedium)
+		var raw [64]byte
+		b := appendDateSkeleton(raw[:0], kind, d, t, opts.Skeleton)
+		return string(b)
 	}
+	var raw [64]byte
+	b := raw[:0]
+	hasDate := opts.Date != StyleNone
+	hasTime := opts.Time != StyleNone
+	switch {
+	case hasDate && hasTime:
+		b = appendDateStyle(b, kind, d, t, opts.Date)
+		if kind == kindJa || kind == kindZhHans || kind == kindZhHant {
+			b = append(b, ' ')
+		} else {
+			b = append(b, ", "...)
+		}
+		b = appendTimeStyle(b, kind, d, t, opts.Time)
+	case hasDate:
+		b = appendDateStyle(b, kind, d, t, opts.Date)
+	case hasTime:
+		b = appendTimeStyle(b, kind, d, t, opts.Time)
+	default:
+		b = appendDateStyle(b, kind, d, t, StyleMedium)
+	}
+	return string(b)
 }
 
-func formatDateSkeleton(kind string, d *dateLocale, t time.Time, skeleton string) string {
+func appendDateSkeleton(b []byte, kind localeKind, d *dateLocale, t time.Time, skeleton string) []byte {
 	yr := t.Year()
 	mo := int(t.Month())
 	day := t.Day()
@@ -161,192 +200,334 @@ func formatDateSkeleton(kind string, d *dateLocale, t time.Time, skeleton string
 
 	switch skeleton {
 	case "Hm":
-		return writeHHMM(t.Hour(), t.Minute())
+		return appendHHMM(b, t.Hour(), t.Minute())
 	case "jm":
-		return formatTimeStyle(kind, d, t, StyleShort)
+		return appendTimeStyle(b, kind, d, t, StyleShort)
 	case "EEEE":
-		return d.weekdaysLong[wd]
+		return append(b, d.weekdaysLong[wd]...)
 	case "E":
-		return d.weekdaysShort[wd]
+		return append(b, d.weekdaysShort[wd]...)
 	case "MMMd":
 		switch kind {
-		case "ja", "zh-Hans", "zh-Hant":
-			return strconv.Itoa(mo) + "月" + strconv.Itoa(day) + "日"
-		case "ko":
-			return strconv.Itoa(mo) + "월 " + strconv.Itoa(day) + "일"
-		case "de":
-			return strconv.Itoa(day) + ". " + d.monthsShort[mo-1]
-		case "fr":
-			return strconv.Itoa(day) + " " + d.monthsShort[mo-1]
-		case "es":
-			return strconv.Itoa(day) + " " + d.monthsShort[mo-1]
+		case kindJa, kindZhHans, kindZhHant:
+			b = appendInt(b, mo)
+			b = append(b, "月"...)
+			b = appendInt(b, day)
+			return append(b, "日"...)
+		case kindKo:
+			b = appendInt(b, mo)
+			b = append(b, "월 "...)
+			b = appendInt(b, day)
+			return append(b, "일"...)
+		case kindDe:
+			b = appendInt(b, day)
+			b = append(b, ". "...)
+			return append(b, d.monthsShort[mo-1]...)
+		case kindFr, kindEs:
+			b = appendInt(b, day)
+			b = append(b, ' ')
+			return append(b, d.monthsShort[mo-1]...)
 		default:
-			return d.monthsShort[mo-1] + " " + strconv.Itoa(day)
+			b = append(b, d.monthsShort[mo-1]...)
+			b = append(b, ' ')
+			return appendInt(b, day)
 		}
 	case "Md":
 		switch kind {
-		case "ja", "zh-Hans", "zh-Hant", "en":
-			return strconv.Itoa(mo) + "/" + strconv.Itoa(day)
-		case "ko":
-			return strconv.Itoa(mo) + ". " + strconv.Itoa(day) + "."
+		case kindJa, kindZhHans, kindZhHant, kindEn:
+			b = appendInt(b, mo)
+			b = append(b, '/')
+			return appendInt(b, day)
+		case kindKo:
+			b = appendInt(b, mo)
+			b = append(b, ". "...)
+			b = appendInt(b, day)
+			return append(b, '.')
 		default:
-			return strconv.Itoa(day) + "/" + strconv.Itoa(mo)
+			b = appendInt(b, day)
+			b = append(b, '/')
+			return appendInt(b, mo)
 		}
 	case "yMMMM":
 		switch kind {
-		case "ja", "zh-Hans", "zh-Hant":
-			return strconv.Itoa(yr) + "年" + strconv.Itoa(mo) + "月"
-		case "ko":
-			return strconv.Itoa(yr) + "년 " + strconv.Itoa(mo) + "월"
-		case "es":
-			return d.monthsLong[mo-1] + " de " + strconv.Itoa(yr)
+		case kindJa, kindZhHans, kindZhHant:
+			b = appendInt(b, yr)
+			b = append(b, "年"...)
+			b = appendInt(b, mo)
+			return append(b, "月"...)
+		case kindKo:
+			b = appendInt(b, yr)
+			b = append(b, "년 "...)
+			b = appendInt(b, mo)
+			return append(b, "월"...)
+		case kindEs:
+			b = append(b, d.monthsLong[mo-1]...)
+			b = append(b, " de "...)
+			return appendInt(b, yr)
 		default:
-			return d.monthsLong[mo-1] + " " + strconv.Itoa(yr)
+			b = append(b, d.monthsLong[mo-1]...)
+			b = append(b, ' ')
+			return appendInt(b, yr)
 		}
 	case "yMMMEdHm":
-		hm := writeHHMM(t.Hour(), t.Minute())
+		h, m := t.Hour(), t.Minute()
 		switch kind {
-		case "ja":
-			return strconv.Itoa(yr) + "年" + strconv.Itoa(mo) + "月" + strconv.Itoa(day) + "日(" + d.weekdaysShort[wd] + ") " + hm
-		case "zh-Hans":
-			return strconv.Itoa(yr) + "年" + strconv.Itoa(mo) + "月" + strconv.Itoa(day) + "日" + d.weekdaysShort[wd] + " " + hm
-		case "zh-Hant":
-			return strconv.Itoa(yr) + "年" + strconv.Itoa(mo) + "月" + strconv.Itoa(day) + "日 " + d.weekdaysShort[wd] + " " + hm
-		case "ko":
-			return strconv.Itoa(yr) + "년 " + strconv.Itoa(mo) + "월 " + strconv.Itoa(day) + "일 (" + d.weekdaysShort[wd] + ") " + hm
-		case "de":
-			return d.weekdaysShort[wd] + ", " + strconv.Itoa(day) + ". " + d.monthsShort[mo-1] + " " + strconv.Itoa(yr) + ", " + hm
-		case "fr":
-			return d.weekdaysShort[wd] + " " + strconv.Itoa(day) + " " + d.monthsShort[mo-1] + " " + strconv.Itoa(yr) + ", " + hm
-		case "es":
-			return d.weekdaysShort[wd] + ", " + strconv.Itoa(day) + " " + d.monthsShort[mo-1] + " " + strconv.Itoa(yr) + ", " + hm
+		case kindJa:
+			b = appendCJKDate(b, yr, mo, day)
+			b = append(b, '(')
+			b = append(b, d.weekdaysShort[wd]...)
+			b = append(b, ") "...)
+			return appendHHMM(b, h, m)
+		case kindZhHans:
+			b = appendCJKDate(b, yr, mo, day)
+			b = append(b, d.weekdaysShort[wd]...)
+			b = append(b, ' ')
+			return appendHHMM(b, h, m)
+		case kindZhHant:
+			b = appendCJKDate(b, yr, mo, day)
+			b = append(b, ' ')
+			b = append(b, d.weekdaysShort[wd]...)
+			b = append(b, ' ')
+			return appendHHMM(b, h, m)
+		case kindKo:
+			b = appendInt(b, yr)
+			b = append(b, "년 "...)
+			b = appendInt(b, mo)
+			b = append(b, "월 "...)
+			b = appendInt(b, day)
+			b = append(b, "일 ("...)
+			b = append(b, d.weekdaysShort[wd]...)
+			b = append(b, ") "...)
+			return appendHHMM(b, h, m)
+		case kindDe:
+			b = append(b, d.weekdaysShort[wd]...)
+			b = append(b, ", "...)
+			b = appendInt(b, day)
+			b = append(b, ". "...)
+			b = append(b, d.monthsShort[mo-1]...)
+			b = append(b, ' ')
+			b = appendInt(b, yr)
+			b = append(b, ", "...)
+			return appendHHMM(b, h, m)
+		case kindFr:
+			b = append(b, d.weekdaysShort[wd]...)
+			b = append(b, ' ')
+			b = appendInt(b, day)
+			b = append(b, ' ')
+			b = append(b, d.monthsShort[mo-1]...)
+			b = append(b, ' ')
+			b = appendInt(b, yr)
+			b = append(b, ", "...)
+			return appendHHMM(b, h, m)
+		case kindEs:
+			b = append(b, d.weekdaysShort[wd]...)
+			b = append(b, ", "...)
+			b = appendInt(b, day)
+			b = append(b, ' ')
+			b = append(b, d.monthsShort[mo-1]...)
+			b = append(b, ' ')
+			b = appendInt(b, yr)
+			b = append(b, ", "...)
+			return appendHHMM(b, h, m)
 		default:
-			return d.weekdaysShort[wd] + ", " + d.monthsShort[mo-1] + " " + strconv.Itoa(day) + ", " + strconv.Itoa(yr) + ", " + hm
+			b = append(b, d.weekdaysShort[wd]...)
+			b = append(b, ", "...)
+			b = append(b, d.monthsShort[mo-1]...)
+			b = append(b, ' ')
+			b = appendInt(b, day)
+			b = append(b, ", "...)
+			b = appendInt(b, yr)
+			b = append(b, ", "...)
+			return appendHHMM(b, h, m)
 		}
-	case "yMMMd":
-		return formatDateStyle(kind, d, t, StyleMedium)
 	default:
-		return formatDateStyle(kind, d, t, StyleMedium)
+		return appendDateStyle(b, kind, d, t, StyleMedium)
 	}
 }
 
-func formatDateStyle(kind string, d *dateLocale, t time.Time, style DateStyle) string {
+func appendDateStyle(b []byte, kind localeKind, d *dateLocale, t time.Time, style DateStyle) []byte {
 	yr := t.Year()
 	mo := int(t.Month())
 	day := t.Day()
 	wd := int(t.Weekday())
+	yr2 := yr % 100
+	if yr2 < 0 {
+		yr2 = -yr2
+	}
 	switch style {
 	case StyleNone:
-		return ""
+		return b
 	case StyleShort:
 		switch kind {
-		case "ja", "zh-Hans", "zh-Hant":
-			return strconv.Itoa(yr) + "/" + strconv.Itoa(mo) + "/" + strconv.Itoa(day)
-		case "de":
-			return writeTwo(day) + "." + writeTwo(mo) + "." + writeTwo(yr%100)
-		case "fr", "es":
-			return writeTwo(day) + "/" + writeTwo(mo) + "/" + strconv.Itoa(yr)
-		case "ko":
-			return strconv.Itoa(yr%100) + ". " + strconv.Itoa(mo) + ". " + strconv.Itoa(day) + "."
+		case kindJa, kindZhHans, kindZhHant:
+			b = appendInt(b, yr)
+			b = append(b, '/')
+			b = appendInt(b, mo)
+			b = append(b, '/')
+			return appendInt(b, day)
+		case kindDe:
+			b = appendTwo(b, day)
+			b = append(b, '.')
+			b = appendTwo(b, mo)
+			b = append(b, '.')
+			return appendTwo(b, yr2)
+		case kindFr, kindEs:
+			b = appendTwo(b, day)
+			b = append(b, '/')
+			b = appendTwo(b, mo)
+			b = append(b, '/')
+			return appendInt(b, yr)
+		case kindKo:
+			b = appendInt(b, yr2)
+			b = append(b, ". "...)
+			b = appendInt(b, mo)
+			b = append(b, ". "...)
+			b = appendInt(b, day)
+			return append(b, '.')
 		default:
-			return strconv.Itoa(mo) + "/" + strconv.Itoa(day) + "/" + writeTwo(yr%100)
+			b = appendInt(b, mo)
+			b = append(b, '/')
+			b = appendInt(b, day)
+			b = append(b, '/')
+			return appendTwo(b, yr2)
 		}
 	case StyleMedium:
 		switch kind {
-		case "ja", "zh-Hans", "zh-Hant":
-			return strconv.Itoa(yr) + "年" + strconv.Itoa(mo) + "月" + strconv.Itoa(day) + "日"
-		case "ko":
-			return strconv.Itoa(yr) + ". " + strconv.Itoa(mo) + ". " + strconv.Itoa(day) + "."
-		case "de":
-			return writeTwo(day) + "." + writeTwo(mo) + "." + strconv.Itoa(yr)
-		case "fr":
-			return strconv.Itoa(day) + " " + d.monthsShort[mo-1] + " " + strconv.Itoa(yr)
-		case "es":
-			return strconv.Itoa(day) + " " + d.monthsShort[mo-1] + " " + strconv.Itoa(yr)
+		case kindJa, kindZhHans, kindZhHant:
+			return appendCJKDate(b, yr, mo, day)
+		case kindKo:
+			b = appendInt(b, yr)
+			b = append(b, ". "...)
+			b = appendInt(b, mo)
+			b = append(b, ". "...)
+			b = appendInt(b, day)
+			return append(b, '.')
+		case kindDe:
+			b = appendTwo(b, day)
+			b = append(b, '.')
+			b = appendTwo(b, mo)
+			b = append(b, '.')
+			return appendInt(b, yr)
+		case kindFr, kindEs:
+			b = appendInt(b, day)
+			b = append(b, ' ')
+			b = append(b, d.monthsShort[mo-1]...)
+			b = append(b, ' ')
+			return appendInt(b, yr)
 		default:
-			return d.monthsShort[mo-1] + " " + strconv.Itoa(day) + ", " + strconv.Itoa(yr)
+			b = append(b, d.monthsShort[mo-1]...)
+			b = append(b, ' ')
+			b = appendInt(b, day)
+			b = append(b, ", "...)
+			return appendInt(b, yr)
 		}
 	case StyleLong, StyleFull:
-		prefix := ""
-		if style == StyleFull {
-			switch kind {
-			case "ja":
-				prefix = ""
-			case "zh-Hans", "zh-Hant":
-				prefix = ""
-			case "ko":
-				prefix = ""
-			default:
-				prefix = d.weekdaysLong[wd] + ", "
-			}
-		}
+		hasFullPrefix := style == StyleFull && kind != kindJa && kind != kindZhHans && kind != kindZhHant && kind != kindKo
 		switch kind {
-		case "ja":
-			base := strconv.Itoa(yr) + "年" + strconv.Itoa(mo) + "月" + strconv.Itoa(day) + "日"
+		case kindJa, kindZhHans, kindZhHant:
+			b = appendCJKDate(b, yr, mo, day)
 			if style == StyleFull {
-				return base + d.weekdaysLong[wd]
+				b = append(b, d.weekdaysLong[wd]...)
 			}
-			return base
-		case "zh-Hans", "zh-Hant":
-			base := strconv.Itoa(yr) + "年" + strconv.Itoa(mo) + "月" + strconv.Itoa(day) + "日"
+			return b
+		case kindKo:
+			b = appendInt(b, yr)
+			b = append(b, "년 "...)
+			b = appendInt(b, mo)
+			b = append(b, "월 "...)
+			b = appendInt(b, day)
+			b = append(b, "일"...)
 			if style == StyleFull {
-				return base + d.weekdaysLong[wd]
+				b = append(b, ' ')
+				b = append(b, d.weekdaysLong[wd]...)
 			}
-			return base
-		case "ko":
-			base := strconv.Itoa(yr) + "년 " + strconv.Itoa(mo) + "월 " + strconv.Itoa(day) + "일"
-			if style == StyleFull {
-				return base + " " + d.weekdaysLong[wd]
+			return b
+		case kindDe:
+			if hasFullPrefix {
+				b = append(b, d.weekdaysLong[wd]...)
+				b = append(b, ", "...)
 			}
-			return base
-		case "de":
-			return prefix + strconv.Itoa(day) + ". " + d.monthsLong[mo-1] + " " + strconv.Itoa(yr)
-		case "fr":
-			return prefix + strconv.Itoa(day) + " " + d.monthsLong[mo-1] + " " + strconv.Itoa(yr)
-		case "es":
-			return prefix + strconv.Itoa(day) + " de " + d.monthsLong[mo-1] + " de " + strconv.Itoa(yr)
+			b = appendInt(b, day)
+			b = append(b, ". "...)
+			b = append(b, d.monthsLong[mo-1]...)
+			b = append(b, ' ')
+			return appendInt(b, yr)
+		case kindFr:
+			if hasFullPrefix {
+				b = append(b, d.weekdaysLong[wd]...)
+				b = append(b, ", "...)
+			}
+			b = appendInt(b, day)
+			b = append(b, ' ')
+			b = append(b, d.monthsLong[mo-1]...)
+			b = append(b, ' ')
+			return appendInt(b, yr)
+		case kindEs:
+			if hasFullPrefix {
+				b = append(b, d.weekdaysLong[wd]...)
+				b = append(b, ", "...)
+			}
+			b = appendInt(b, day)
+			b = append(b, " de "...)
+			b = append(b, d.monthsLong[mo-1]...)
+			b = append(b, " de "...)
+			return appendInt(b, yr)
 		default:
-			return prefix + d.monthsLong[mo-1] + " " + strconv.Itoa(day) + ", " + strconv.Itoa(yr)
+			if hasFullPrefix {
+				b = append(b, d.weekdaysLong[wd]...)
+				b = append(b, ", "...)
+			}
+			b = append(b, d.monthsLong[mo-1]...)
+			b = append(b, ' ')
+			b = appendInt(b, day)
+			b = append(b, ", "...)
+			return appendInt(b, yr)
 		}
 	}
-	return ""
+	return b
 }
 
-func formatTimeStyle(kind string, d *dateLocale, t time.Time, style DateStyle) string {
+func appendTimeStyle(b []byte, kind localeKind, d *dateLocale, t time.Time, style DateStyle) []byte {
 	if style == StyleNone {
-		return ""
+		return b
 	}
 	h, m, s := t.Hour(), t.Minute(), t.Second()
 	switch kind {
-	case "ja", "zh-Hans", "zh-Hant":
-		base := strconv.Itoa(h) + ":" + writeTwo(m)
-		if kind == "zh-Hans" || kind == "zh-Hant" {
-			base = writeTwo(h) + ":" + writeTwo(m)
-		}
+	case kindJa:
+		b = appendInt(b, h)
+		b = append(b, ':')
+		b = appendTwo(b, m)
 		if style >= StyleMedium {
-			base += ":" + writeTwo(s)
+			b = append(b, ':')
+			b = appendTwo(b, s)
 		}
-		return base
-	case "de", "fr", "es":
-		base := writeTwo(h) + ":" + writeTwo(m)
+		return b
+	case kindZhHans, kindZhHant, kindDe, kindFr, kindEs:
+		b = appendHHMM(b, h, m)
 		if style >= StyleMedium {
-			base += ":" + writeTwo(s)
+			b = append(b, ':')
+			b = appendTwo(b, s)
 		}
-		return base
-	case "ko":
+		return b
+	case kindKo:
 		ampm := d.am
-		h12 := h % 12
 		if h >= 12 {
 			ampm = d.pm
 		}
+		h12 := h % 12
 		if h12 == 0 {
 			h12 = 12
 		}
-		base := ampm + " " + strconv.Itoa(h12) + ":" + writeTwo(m)
+		b = append(b, ampm...)
+		b = append(b, ' ')
+		b = appendInt(b, h12)
+		b = append(b, ':')
+		b = appendTwo(b, m)
 		if style >= StyleMedium {
-			base += ":" + writeTwo(s)
+			b = append(b, ':')
+			b = appendTwo(b, s)
 		}
-		return base
+		return b
 	default:
 		ampm := d.am
 		if h >= 12 {
@@ -356,27 +537,35 @@ func formatTimeStyle(kind string, d *dateLocale, t time.Time, style DateStyle) s
 		if h12 == 0 {
 			h12 = 12
 		}
-		base := strconv.Itoa(h12) + ":" + writeTwo(m)
+		b = appendInt(b, h12)
+		b = append(b, ':')
+		b = appendTwo(b, m)
 		if style >= StyleMedium {
-			base += ":" + writeTwo(s)
+			b = append(b, ':')
+			b = appendTwo(b, s)
 		}
-		return base + " " + ampm
+		b = append(b, ' ')
+		return append(b, ampm...)
 	}
 }
 
-func writeHHMM(h, m int) string {
-	var buf [5]byte
-	buf[0] = byte('0' + h/10)
-	buf[1] = byte('0' + h%10)
-	buf[2] = ':'
-	buf[3] = byte('0' + m/10)
-	buf[4] = byte('0' + m%10)
-	return string(buf[:])
+func appendCJKDate(b []byte, yr, mo, day int) []byte {
+	b = appendInt(b, yr)
+	b = append(b, "年"...)
+	b = appendInt(b, mo)
+	b = append(b, "月"...)
+	b = appendInt(b, day)
+	return append(b, "日"...)
 }
 
-func writeTwo(n int) string {
-	var buf [2]byte
-	buf[0] = byte('0' + n/10)
-	buf[1] = byte('0' + n%10)
-	return string(buf[:])
+func appendInt(b []byte, n int) []byte {
+	return strconv.AppendInt(b, int64(n), 10)
+}
+
+func appendTwo(b []byte, n int) []byte {
+	return append(b, byte('0'+n/10), byte('0'+n%10))
+}
+
+func appendHHMM(b []byte, h, m int) []byte {
+	return append(b, byte('0'+h/10), byte('0'+h%10), ':', byte('0'+m/10), byte('0'+m%10))
 }
