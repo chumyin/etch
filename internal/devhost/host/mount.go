@@ -231,8 +231,14 @@ func (m *mountManager) OpenDiagnosticsTab() {
 		m.scheduleRefresh(devtools.RefreshMaskPerf | devtools.RefreshMaskL1)
 	} else if warnCount > 0 {
 		st.ActiveTab.Set(devtools.TabControls)
-		if len(st.AuditLayout.Issues) > 0 && st.AuditLayout.Issues[0].NodeID != 0 {
-			st.SelectNode(st.AuditLayout.Issues[0].NodeID)
+		var targetNode uint64
+		if warns := st.SnapshotWarnings(); len(warns.Warnings) > 0 && warns.Warnings[0].NodeID != 0 {
+			targetNode = warns.Warnings[0].NodeID
+		} else if audit := st.SnapshotAuditLayout(); len(audit.Issues) > 0 && audit.Issues[0].NodeID != 0 {
+			targetNode = audit.Issues[0].NodeID
+		}
+		if targetNode != 0 {
+			st.SelectNode(targetNode)
 		}
 		m.scheduleRefresh(devtools.RefreshMaskControls)
 	}

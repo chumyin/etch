@@ -378,6 +378,7 @@ func renderWorkbenchHeader(
 				st.mu.RLock()
 				caps = st.Capabilities
 				auditLayout = st.AuditLayout
+				warnCount := len(st.Warnings.Warnings)
 				env = st.Env
 				st.mu.RUnlock()
 
@@ -386,7 +387,7 @@ func renderWorkbenchHeader(
 				showPickLabel := w >= 620
 				showRTL := w >= 520
 				showTabIcons := w >= 540
-				issueCount := len(auditLayout.Issues)
+				issueCount := len(auditLayout.Issues) + warnCount
 
 				hdrPadX := float32(8)
 				hdrGap := float32(6)

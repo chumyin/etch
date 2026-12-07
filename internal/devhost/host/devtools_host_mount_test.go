@@ -538,3 +538,55 @@ func TestPillDiagButtonOpensControlsAndWakesExternalDevSurf(t *testing.T) {
 		t.Fatal("expected postRefreshDone to wake external devSurf via RequestFrame(probe.WakeDirty)")
 	}
 }
+
+func TestPillL2WarningsBadgeAndClickToJump(t *testing.T) {
+	t.Parallel()
+	mockB := mock.New()
+	mockB.AttachedPanelSupported = true
+	h, _, mw := newTestHostWithWindow(t, Config{
+		Backend:        mockB,
+		CtlAddr:        "127.0.0.1:0",
+		AppName:        "L2WarnPillTest",
+		AlwaysShowPill: true,
+	}, proto.CreateWindow{Title: "Main", Width: 800, Height: 600})
+	h.onMainSync(func() {
+		h.win.Show()
+	})
+
+	st := h.Store()
+	h.onMainSync(func() {
+		st.Warnings = ctl.DevWarningsResult{
+			Warnings: []ctl.DevDiagnostic{{
+				Code:     "DUPLICATE_KEY",
+				Severity: "warn",
+				Message:  "duplicate key in sibling group",
+				Callsite: "app.go:42",
+				NodeID:   2,
+				Count:    1,
+			}},
+			Total: 1,
+		}
+		h.syncOverlayFromMount()
+		h.renderCompositeOnMain()
+	})
+
+	var diagB geom.RectF
+	h.onMainSync(func() {
+		if n, ok := overlayFindNode(t, h, "dev-pill-diag-btn"); ok {
+			diagB = n.Bounds
+		}
+	})
+	if diagB.W <= 0 {
+		t.Fatalf("expected visible dev-pill-diag-btn for L2 warnings, got bounds=%+v", diagB)
+	}
+
+	h.onMainSync(func() {
+		overlayClick(t, h, mw, diagB)
+	})
+	if !h.mount.isOpen() || st.ActiveTab.Peek() != devtools.TabControls {
+		t.Fatalf("expected clicking dev-pill-diag-btn to open TabControls, got open=%v tab=%v", h.mount.isOpen(), st.ActiveTab.Peek())
+	}
+	if st.SelectedNodeID.Peek() != 2 {
+		t.Fatalf("expected SelectedNodeID=2 from L2 warning jump, got %d", st.SelectedNodeID.Peek())
+	}
+}

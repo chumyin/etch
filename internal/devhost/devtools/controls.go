@@ -85,6 +85,7 @@ func renderControlsTab(c *ui.Ctx, st *Store) {
 				overlayMode := st.OverlayMask
 				auditIdle := st.AuditIdle
 				auditLayout := st.AuditLayout
+				warnings := st.Warnings
 				inputs := st.Inputs.Events
 				st.mu.RUnlock()
 
@@ -113,7 +114,12 @@ func renderControlsTab(c *ui.Ctx, st *Store) {
 							ui.Box(c).W(ui.Fill).H(ui.Hug).OnLayout(func(b, _ geom.RectF) {
 								navMem.auditY = float32(b.Y)
 							}).Body(func() {
-								renderAuditIssuesSection(c, st, auditLayout, auditSpot)
+								ui.Col(c).W(ui.Fill).Gap(7).Body(func() {
+									if len(warnings.Warnings) > 0 {
+										renderDevWarningsSection(c, st, warnings, auditSpot)
+									}
+									renderAuditIssuesSection(c, st, auditLayout, auditSpot)
+								})
 							})
 							renderInputAttributionSection(c, st, inputs)
 						})
@@ -483,6 +489,78 @@ func renderOverlayMaskSection(c *ui.Ctx, st *Store, activeMode string, showAudit
 				st.SetShowAuditOverlay(!showAudit)
 			})
 		}).H(ui.Px(26))
+	})
+}
+
+func renderDevWarningsSection(c *ui.Ctx, st *Store, res ctl.DevWarningsResult, spotlight bool) {
+	DevSpotlightCard(c, fmt.Sprintf("L2 WARNINGS (%d)", len(res.Warnings)), icon.AlertTriangle, true, spotlight, nil, func() {
+		ui.Col(c).W(ui.Fill).Gap(4).TestID("devtools-controls-warnings").Body(func() {
+			limit := min(len(res.Warnings), 6)
+			for i := 0; i < limit; i++ {
+				w := res.Warnings[i]
+				nid := w.NodeID
+				sid := w.ScopeID
+				ui.Key(c, i, func() {
+					row := ui.Row(c).
+						W(ui.Fill).
+						H(ui.Px(22)).
+						Pad(ui.PadTRBL(0, 8, 0, 8)).
+						Gap(6).
+						Radius(CtrlRadius).
+						Bg(ColWell).
+						Border(ui.Border{Width: 1, Color: ColHairline}).
+						Align(ui.AlignSpaceBetween, ui.AlignCenter).
+						TestID(fmt.Sprintf("devtools-warning-row-%d", i))
+					if nid != 0 || sid != 0 {
+						row = row.HoverBg(ColHover).PressBg(ColActive).LookTransition().Cursor(input.CursorPointer).OnClick(func(*ui.InputEvent) {
+							if nid != 0 {
+								st.JumpToElement(nid)
+							} else if sid != 0 {
+								st.JumpToScope(sid)
+							}
+						})
+					}
+					row.Body(func() {
+						ui.Row(c).Gap(6).Align(ui.AlignStart, ui.AlignCenter).Shrink(1).MinW(ui.Px(0)).Body(func() {
+							ui.Text(c, w.Code, StyleMonoSmall()).Fg(ColAmber).NoWrap(true)
+							if nid != 0 {
+								ui.Key(c, "nid", func() {
+									ui.Text(c, fmt.Sprintf("#%d", nid), StyleMonoSmall()).Fg(ColIce).NoWrap(true)
+								})
+							} else if sid != 0 {
+								ui.Key(c, "sid", func() {
+									ui.Text(c, fmt.Sprintf("S%d", sid), StyleMonoSmall()).Fg(ColIce).NoWrap(true)
+								})
+							}
+							detail := w.Message
+							if w.Callsite != "" {
+								detail = w.Callsite + " — " + detail
+							}
+							if detail != "" {
+								ui.Key(c, "det", func() {
+									ui.Text(c, detail, StyleMonoSmall()).
+										Fg(ColTextMuted).
+										NoWrap(true).
+										Truncate(ui.TruncateEnd).
+										Shrink(1).
+										MinW(ui.Px(0))
+								})
+							}
+						})
+						if nid != 0 || sid != 0 {
+							ui.Key(c, "go", func() {
+								icon.Icon(c, icon.ArrowRight, icon.IconOpts{Size: 12, Color: ColIce}).Shrink(0)
+							})
+						}
+					})
+				})
+			}
+			if len(res.Warnings) > limit {
+				ui.Key(c, "warn-more", func() {
+					ui.Text(c, fmt.Sprintf("+%d more warning(s) via `etch ctl warnings`", len(res.Warnings)-limit), StyleMonoSmall()).Fg(ColTextDim).NoWrap(true)
+				})
+			}
+		})
 	})
 }
 

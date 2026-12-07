@@ -307,6 +307,20 @@ func (s *Store) SnapshotAuditLayout() ctl.AuditLayoutResult {
 	return s.AuditLayout
 }
 
+// SnapshotWarnings returns a thread-safe snapshot of the cached L2 diagnostics.
+func (s *Store) SnapshotWarnings() ctl.DevWarningsResult {
+	if s == nil {
+		return ctl.DevWarningsResult{}
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	out := s.Warnings
+	if len(s.Warnings.Warnings) > 0 {
+		out.Warnings = append([]ctl.DevDiagnostic(nil), s.Warnings.Warnings...)
+	}
+	return out
+}
+
 // DiagnosticsSummary returns a thread-safe snapshot of active override/scrub flags
 // and warning/jank counts for the status pill and diagnostics jump hooks.
 func (s *Store) DiagnosticsSummary() (overrideActive, scrubActive bool, warnCount, jankCount int) {

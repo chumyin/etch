@@ -1163,3 +1163,48 @@ func TestFlexBadgeTogglePinsOverlayAndAuditOutlinesToggle(t *testing.T) {
 		t.Fatal("expected clicking Audit Outlines toggle to enable ShowAuditOverlay")
 	}
 }
+
+func TestControlsL2WarningsRenderAndJump(t *testing.T) {
+	t.Parallel()
+	cli := newMockWorkbenchClient()
+	cli.auditLayout = ctl.AuditLayoutResult{NodeCount: 3}
+	cli.auditIdle = ctl.AuditIdleResult{Idle: true}
+
+	st := NewStore(cli)
+	st.RefreshAll()
+	st.mu.Lock()
+	st.Warnings = ctl.DevWarningsResult{
+		Warnings: []ctl.DevDiagnostic{{
+			Code:     "DUPLICATE_KEY",
+			Severity: "warn",
+			Message:  "duplicate key",
+			Callsite: "view.go:19",
+			NodeID:   2,
+			Count:    1,
+		}},
+		Total: 1,
+	}
+	st.mu.Unlock()
+	st.ActiveTab.Set(TabControls)
+	st.bump()
+
+	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+		RenderView(c, st)
+	}, uitest.TestViewOptions{Width: 680, Height: 600, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatalf("NewTestView: %v", err)
+	}
+	defer tv.Close()
+	tv.Harness.SetAccessibility(true)
+	tv.Settle(90)
+
+	if _, ok := mustFindElementsNodeByTestID(t, tv, "devtools-controls-warnings"), true; !ok {
+		t.Fatal("missing devtools-controls-warnings")
+	}
+	warnRow := mustFindElementsNodeByTestID(t, tv, "devtools-warning-row-0")
+	elementsClickCenter(tv, warnRow.Bounds)
+	if st.ActiveTab.Peek() != TabElements || st.SelectedNodeID.Peek() != 2 {
+		t.Fatalf("expected warning row click to jump to TabElements node 2, got tab=%v node=%d",
+			st.ActiveTab.Peek(), st.SelectedNodeID.Peek())
+	}
+}
