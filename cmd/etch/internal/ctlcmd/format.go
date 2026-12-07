@@ -630,11 +630,18 @@ func formatFramesHuman(data json.RawMessage, st term.Styler, limit int) string {
 			flags = append(flags, st.Dim(fmt.Sprintf("txt=%d/gly=%d", f.TextShapesCold, f.GlyphsRasterized)))
 		}
 		if f.Host != nil {
-			hTag := fmt.Sprintf("host=%s/%s/%s",
+			timing := fmt.Sprintf("%s/%s/%s",
 				term.FormatDuration(time.Duration(f.Host.HostDecodeNS)),
 				term.FormatDuration(time.Duration(f.Host.HostRenderAppNS)),
 				term.FormatDuration(time.Duration(f.Host.HostPresentNS)),
 			)
+			hTag := "host=" + timing
+			if f.Host.HostQueueWaitNS >= 500_000 {
+				hTag = fmt.Sprintf("host=q:%s,%s",
+					term.FormatDuration(time.Duration(f.Host.HostQueueWaitNS)),
+					timing,
+				)
+			}
 			if f.Host.DevToolsContended {
 				hTag += "+dt"
 			}

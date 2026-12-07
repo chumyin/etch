@@ -277,6 +277,7 @@ func (s *Surface) renderFrame(ev driver.SurfaceEvent) driver.EventOutcome {
 		rec.Phases[probe.PhaseGPUEncode] = time.Duration(max(stats.EncodeNS, 0))
 		rec.Phases[probe.PhaseGPUPresent] = time.Duration(max(stats.PresentNS, 0))
 	}
+	rec.HostWait = time.Duration(max(stats.HostWaitNS, 0))
 
 	compDetached := err == nil && s.syncCompositorLayers()
 	if l1Locked {
@@ -615,7 +616,12 @@ func (s *Surface) recordFrameTelemetry(rec *probe.FrameRecord, dirty content.Dir
 			rec.ImageCacheBytes = s.rt.Images.UsedBytes()
 		}
 	}
-	rec.Total = max(driver.MonotonicNow()-t0, 0)
+	rawTotal := max(driver.MonotonicNow()-t0, 0)
+	if rec.HostWait > 0 {
+		rec.Total = max(rawTotal-rec.HostWait, 0)
+	} else {
+		rec.Total = rawTotal
+	}
 	s.rt.Probe.Record(*rec)
 
 	// Post-stopwatch memory snapshot so optional strided ReadMemStats never pollutes frame timing.

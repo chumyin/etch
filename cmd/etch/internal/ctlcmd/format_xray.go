@@ -511,14 +511,22 @@ func formatJankBundleHuman(data json.RawMessage, st term.Styler, limit int) stri
 			}
 		}
 		if f.Host != nil {
-			hTag := st.Cyan(fmt.Sprintf("host=%s/%s/%s",
+			timing := fmt.Sprintf("%s/%s/%s",
 				term.FormatDuration(time.Duration(f.Host.HostDecodeNS)),
 				term.FormatDuration(time.Duration(f.Host.HostRenderAppNS)),
 				term.FormatDuration(time.Duration(f.Host.HostPresentNS)),
-			))
-			if f.Host.DevToolsContended {
-				hTag += "+dt"
+			)
+			hStr := "host=" + timing
+			if f.Host.HostQueueWaitNS >= 500_000 {
+				hStr = fmt.Sprintf("host=q:%s,%s",
+					term.FormatDuration(time.Duration(f.Host.HostQueueWaitNS)),
+					timing,
+				)
 			}
+			if f.Host.DevToolsContended {
+				hStr += "+dt"
+			}
+			hTag := st.Cyan(hStr)
 			if scopesStr == st.Dim("-") {
 				scopesStr = hTag
 			} else {

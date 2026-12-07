@@ -2041,3 +2041,84 @@ func TestSurfacePopupMenuDispatchAndGCDurability(t *testing.T) {
 		t.Fatalf("PopupMenu Click count = %d, want 1", clicks)
 	}
 }
+
+type hostWaitSpyRenderer struct {
+	gpu.Renderer
+	sleep      atomic.Int64
+	reportHost atomic.Bool
+}
+
+func (r *hostWaitSpyRenderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameStats, error) {
+	t0 := time.Now()
+	stats, err := r.Renderer.Render(plan, res)
+	if d := time.Duration(r.sleep.Load()); d > 0 {
+		time.Sleep(d)
+	}
+	elapsed := time.Since(t0).Nanoseconds()
+	if r.reportHost.Load() {
+		stats.HostWaitNS = elapsed
+		stats.EncodeNS = 50_000
+	} else {
+		stats.HostWaitNS = 0
+		stats.EncodeNS = elapsed
+	}
+	return stats, err
+}
+
+func TestSurfaceExcludesDevHostWaitFromAppJank(t *testing.T) {
+	t.Parallel()
+	spy := &hostWaitSpyRenderer{Renderer: software.NewRenderer(120, 90, 1)}
+	rec := probe.NewRecorderMask(probe.MaskFrame | probe.MaskPhases | probe.MaskJank)
+	rt := engine.NewRuntime(engine.RuntimeOptions{Probe: rec})
+	defer rt.Close()
+
+	h, err := enginetest.NewHarness(enginetest.HarnessOptions{
+		Runtime:   rt,
+		Width:     120,
+		Height:    90,
+		Renderer:  spy,
+		RefreshHz: 120,
+	})
+	if err != nil {
+		t.Fatalf("NewHarness: %v", err)
+	}
+	defer h.Close()
+
+	// Warm up past initial cold-resume frame.
+	h.Surface.MarkDirty(content.DirtyPaint)
+	if !h.StepFrame(8 * time.Millisecond) {
+		t.Fatal("warmup StepFrame did not run")
+	}
+
+	// Frame with 15ms DevHost IPC wait on an 8.33ms budget must NOT flag app JANK.
+	spy.sleep.Store(int64(15 * time.Millisecond))
+	spy.reportHost.Store(true)
+	h.Surface.MarkDirty(content.DirtyPaint)
+	if !h.StepFrame(8 * time.Millisecond) {
+		t.Fatal("host-wait StepFrame did not run")
+	}
+	recs := rec.Recent(nil)
+	last := recs[len(recs)-1]
+	if last.Flags&probe.FrameFlagJank != 0 {
+		t.Fatalf("expected no FrameFlagJank for DevHost wait frame, got flags=%v total=%v hostWait=%v",
+			last.Flags, last.Total, last.HostWait)
+	}
+	if last.HostWait < 15*time.Millisecond {
+		t.Fatalf("HostWait = %v, want >= 15ms", last.HostWait)
+	}
+	if last.Total >= 8*time.Millisecond {
+		t.Fatalf("Total = %v, want < 8ms with HostWait excluded", last.Total)
+	}
+
+	// Frame with 15ms real encode/render work MUST flag JANK.
+	spy.reportHost.Store(false)
+	h.Surface.MarkDirty(content.DirtyPaint)
+	if !h.StepFrame(8 * time.Millisecond) {
+		t.Fatal("real-jank StepFrame did not run")
+	}
+	recs = rec.Recent(nil)
+	last = recs[len(recs)-1]
+	if last.Flags&probe.FrameFlagJank == 0 {
+		t.Fatalf("expected FrameFlagJank when real GPU/encode stalls 15ms, got total=%v flags=%v", last.Total, last.Flags)
+	}
+}

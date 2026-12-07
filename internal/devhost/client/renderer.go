@@ -85,7 +85,6 @@ func (r *remoteRenderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.F
 	if plan == nil || r.w == nil || r.w.b == nil {
 		return stats, nil
 	}
-	start := time.Now()
 	b := r.w.b
 
 	r.mu.Lock()
@@ -103,6 +102,7 @@ func (r *remoteRenderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.F
 	slot := int32(-1)
 	var inline []byte
 	var byteLen int
+	encodeStart := time.Now()
 
 	b.shmMu.RLock()
 	shm := b.shm
@@ -139,6 +139,7 @@ func (r *remoteRenderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.F
 		byteLen = len(pkt)
 		inline = pkt
 	}
+	encodeNS := time.Since(encodeStart).Nanoseconds()
 
 	fr := proto.FrameReady{
 		WinID:    r.w.id,
@@ -152,6 +153,7 @@ func (r *remoteRenderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.F
 		Payload:  inline,
 	}
 
+	waitStart := time.Now()
 	err := b.writeFrameReady(fr)
 	if err != nil {
 		b.dropFrameWait(seq)
@@ -181,9 +183,11 @@ func (r *remoteRenderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.F
 		}
 		b.dropFrameWait(seq)
 	}
+	waitNS := time.Since(waitStart).Nanoseconds()
 	r.mu.Unlock()
 
-	stats.EncodeNS = time.Since(start).Nanoseconds()
+	stats.EncodeNS = encodeNS
+	stats.HostWaitNS = waitNS
 	stats.UploadedBytes = uint64(byteLen)
 	return stats, nil
 }

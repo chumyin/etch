@@ -63,6 +63,7 @@ type FrameStats struct {
 	CompileNS      int64
 	EncodeNS       int64
 	PresentNS      int64
+	HostWaitNS     int64 // out-of-process display host IPC/ACK wait excluded from app frame budget
 	FullDamage     bool
 }
 

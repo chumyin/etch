@@ -956,7 +956,17 @@ func TestCtlV2SessionsDiagAndDidYouMean(t *testing.T) {
 	}
 
 	hostFrameOut := formatFramesHuman(json.RawMessage(`[{"Seq":1,"Frame":9,"Total":4000000,"Wake":1,"Draws":3,"Instances":10,"DamageRects":1,"host":{"frame_seq":9,"host_decode_ns":150000,"host_render_app_ns":900000,"host_present_ns":400000,"devtools_contended":true}}]`), term.NewStyler(io.Discard, true), 10)
-	if !strings.Contains(hostFrameOut, "host=") || !strings.Contains(hostFrameOut, "+dt") {
-		t.Fatalf("expected host timing split in frames output:\n%s", hostFrameOut)
+	if !strings.Contains(hostFrameOut, "host=") || !strings.Contains(hostFrameOut, "+dt") || strings.Contains(hostFrameOut, "host=q:") {
+		t.Fatalf("expected compact host timing split in frames output without q: when queue wait <500us:\n%s", hostFrameOut)
+	}
+
+	queuedFrameOut := formatFramesHuman(json.RawMessage(`[{"Seq":2,"Frame":10,"Total":4000000,"Wake":1,"Draws":3,"Instances":10,"DamageRects":1,"host":{"frame_seq":10,"host_queue_wait_ns":8200000,"host_decode_ns":150000,"host_render_app_ns":900000,"host_present_ns":400000}}]`), term.NewStyler(io.Discard, true), 10)
+	if !strings.Contains(queuedFrameOut, "host=q:") {
+		t.Fatalf("expected host=q: queue wait tag when host_queue_wait_ns >= 500us:\n%s", queuedFrameOut)
+	}
+
+	jankBundleOut := formatCtlResponse(ctl.CmdJank, json.RawMessage(`{"threshold_ms":8.33,"frames":[{"seq":10,"frame":10,"total_ns":8900000,"build_ns":400000,"layout_ns":100000,"commit_ns":150000,"compile_ns":10000,"render_ns":8200000,"prim_count":100,"batch_count":10,"host":{"frame_seq":10,"host_queue_wait_ns":8200000,"host_decode_ns":4000,"host_render_app_ns":115000,"host_present_ns":13000}}]}`), term.NewStyler(io.Discard, true), ctlFormatOpts{})
+	if !strings.Contains(jankBundleOut, "host=q:") {
+		t.Fatalf("expected host=q: queue wait tag in jank bundle output:\n%s", jankBundleOut)
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -87,6 +88,7 @@ type mockHost struct {
 	dstRes   gpu.Resources
 	lastSlot int32
 	lastFull bool
+	ackDelay atomic.Int64
 	vaultMu  sync.Mutex
 	vault    map[string][]byte
 	errCh    chan error
@@ -215,6 +217,9 @@ func (h *mockHost) serve() {
 			}
 			h.lastSlot = ready.Slot
 			h.lastFull = full
+			if d := time.Duration(h.ackDelay.Load()); d > 0 {
+				time.Sleep(d)
+			}
 			ack := proto.AppendFrameAck(ackBuf[:0], proto.FrameAck{
 				WinID:     ready.WinID,
 				FrameSeq:  ready.FrameSeq,
@@ -990,5 +995,43 @@ func TestRemoteWindowSuppressesNoOpAccessibilityOn(t *testing.T) {
 
 	if len(got) != 2 || got[0] != driver.AccessibilityOff || got[1] != driver.SurfaceFrame {
 		t.Fatalf("delivered SurfaceEvents = %v, want [AccessibilityOff SurfaceFrame] (suppressing AccessibilityOn)", got)
+	}
+}
+
+func TestRemoteRendererSplitsHostWaitFromEncodeNS(t *testing.T) {
+	t.Parallel()
+	h := startMockHost(t, 64*1024)
+	h.ackDelay.Store(int64(20 * time.Millisecond))
+
+	b := NewBackend(h.addr)
+	if err := b.Init(&testAppHandler{}, driver.AppOptions{Name: "wait-split"}); err != nil {
+		t.Fatalf("Init: %v", err)
+	}
+	defer b.Quit()
+
+	win, err := b.NewWindow(&driver.WindowOptions{Width: 320, Height: 240, Surface: true}, &testWinHandler{})
+	if err != nil {
+		t.Fatalf("NewWindow: %v", err)
+	}
+	rr, err := win.(driver.RendererProvider).OpenRenderer("")
+	if err != nil {
+		t.Fatalf("OpenRenderer: %v", err)
+	}
+
+	sc := scene.NewScene(nil)
+	sc.Layers().Set(0, scene.LayerDesc{Transform: scene.IdentityTransform(), Opacity: 1, Flags: scene.LayerVisible})
+	sc.AllocChunk(0, 0, []scene.Primitive{
+		scene.InlineRectPrimitive(0, 0, 0, 100, 100, [4]float32{}, 0, scene.PackRGBA8(10, 20, 30, 255)),
+	})
+	plan := sc.Compile(image.Rect(0, 0, 320, 240), 2, 0)
+	stats, err := rr.Render(plan, gpu.Resources{})
+	if err != nil {
+		t.Fatalf("Render: %v", err)
+	}
+	if time.Duration(stats.HostWaitNS) < 15*time.Millisecond {
+		t.Fatalf("HostWaitNS = %v, want >= 15ms", time.Duration(stats.HostWaitNS))
+	}
+	if time.Duration(stats.EncodeNS) >= 10*time.Millisecond {
+		t.Fatalf("EncodeNS = %v, want < 10ms (IPC wait must not pollute EncodeNS)", time.Duration(stats.EncodeNS))
 	}
 }

@@ -249,8 +249,9 @@ type FrameRecord struct {
 	GlyphsRasterized   uint32 `json:"glyphs_rasterized,omitempty"`
 	LayoutNodesVisited uint32 `json:"layout_nodes_visited,omitempty"`
 	CommitNodesVisited uint32 `json:"commit_nodes_visited,omitempty"`
-	UploadBytesSlab    uint64 `json:"upload_bytes_slab,omitempty"`
-	UploadBytesAtlas   uint64 `json:"upload_bytes_atlas,omitempty"`
+	UploadBytesSlab    uint64        `json:"upload_bytes_slab,omitempty"`
+	UploadBytesAtlas   uint64        `json:"upload_bytes_atlas,omitempty"`
+	HostWait           time.Duration `json:"host_wait_ns,omitempty"`
 }
 
 // ScopeAttribution records why a specific retained scope ran on a frame.
