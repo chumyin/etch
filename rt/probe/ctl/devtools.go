@@ -205,6 +205,39 @@ type ExplainInputResult struct {
 	Events []InputEventRecord `json:"events"`
 }
 
+// NodeTargetQuery locates a UI node by NodeID, TestID, Label, or Text.
+type NodeTargetQuery struct {
+	NodeID uint64 `json:"node_id,omitempty"`
+	TestID string `json:"test_id,omitempty"`
+	Label  string `json:"label,omitempty"`
+	Text   string `json:"text,omitempty"`
+}
+
+// NodeTargetMatch describes the resolved node target for input injection or bounds inspection.
+type NodeTargetMatch struct {
+	NodeID       uint64 `json:"node_id"`
+	TestID       string `json:"test_id,omitempty"`
+	Label        string `json:"label,omitempty"`
+	Text         string `json:"text,omitempty"`
+	Bounds       Rect   `json:"bounds"`
+	ScreenBounds Rect   `json:"screen_bounds"`
+}
+
+// InputActionResult summarizes a synthesized pointer, key, or scroll action via CmdInput.
+type InputActionResult struct {
+	Action  string  `json:"action"`
+	X       float32 `json:"x,omitempty"`
+	Y       float32 `json:"y,omitempty"`
+	DX      float32 `json:"dx,omitempty"`
+	DY      float32 `json:"dy,omitempty"`
+	NodeID  uint64  `json:"node_id,omitempty"`
+	TestID  string  `json:"test_id,omitempty"`
+	Key     string  `json:"key,omitempty"`
+	Text    string  `json:"text,omitempty"`
+	Events  int     `json:"events"`
+	Outcome string  `json:"outcome,omitempty"`
+}
+
 // NodeOverridePatch specifies non-destructive live property tweaks applied in dev mode.
 type NodeOverridePatch struct {
 	NodeID  uint64      `json:"node_id"`

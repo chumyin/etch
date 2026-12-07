@@ -591,3 +591,75 @@ func TestScreenBoundsHitPickFocusAndTransformAudit(t *testing.T) {
 		t.Fatalf("unexpected FocusStateResult: %+v", focusRes)
 	}
 }
+
+func TestInteractiveCtlInputWithUIView(t *testing.T) {
+	t.Setenv("ETCH_DEV", "1")
+	t.Setenv("ETCH_DEV_CTL", "127.0.0.1:0")
+	srv, err := ctl.StartEnv(probe.NewRecorderMask(probe.MaskDefault))
+	if err != nil {
+		t.Fatalf("StartEnv: %v", err)
+	}
+	defer func() { _ = ctl.CloseActive() }()
+
+	clicks := 0
+	var typed strings.Builder
+	var lastKey input.Key
+	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+		ui.Col(c).Size(ui.Fill, ui.Fill).Gap(8).Body(func() {
+			ui.Box(c).
+				Access(ui.Access{TestID: "action-btn", Label: "Submit"}).
+				Size(ui.Px(120), ui.Px(36)).
+				TranslateX(ui.F(20)).
+				OnClick(func(_ *ui.InputEvent) {
+					clicks++
+				})
+
+			ui.Box(c).
+				Access(ui.Access{TestID: "input-box"}).
+				Focusable().
+				Size(ui.Px(180), ui.Px(32)).
+				Input(ui.Input{
+					OnTextInput: func(e *ui.InputEvent) {
+						typed.WriteString(e.Text)
+					},
+					OnKeyDown: func(e *ui.InputEvent) {
+						lastKey = e.Key
+					},
+				})
+		})
+	}, uitest.TestViewOptions{Width: 320, Height: 200, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatalf("NewTestView: %v", err)
+	}
+	defer tv.Close()
+	tv.StepFrame(0)
+
+	cl, err := ctl.Dial(srv.Addr())
+	if err != nil {
+		t.Fatalf("Dial: %v", err)
+	}
+	defer cl.Close()
+
+	// Click translated button via --test-id!
+	var res ctl.InputActionResult
+	if err := cl.DoJSON(`input click --test-id action-btn`, &res); err != nil {
+		t.Fatalf("input click --test-id: %v", err)
+	}
+	if clicks != 1 {
+		t.Fatalf("expected clicks=1 after ctl click on translated button, got %d (res=%+v)", clicks, res)
+	}
+
+	// Click focusable input-box via --test-id, then type and press Enter.
+	if err := cl.DoJSON(`input click --test-id input-box`, &res); err != nil {
+		t.Fatalf("input click input-box: %v", err)
+	}
+	if err := cl.DoJSON(`input type "etch v2"`, &res); err != nil {
+		t.Fatalf("input type: %v", err)
+	}
+	if err := cl.DoJSON(`input key Enter`, &res); err != nil {
+		t.Fatalf("input key Enter: %v", err)
+	}
+	if typed.String() != "etch v2" || lastKey != input.KeyEnter {
+		t.Fatalf("typed=%q lastKey=%v; want 'etch v2' & KeyEnter", typed.String(), lastKey)
+	}
+}

@@ -569,8 +569,8 @@ func (s *Surface) attachDevControl() {
 	unsubs = append(unsubs, ctl.RegisterRawCommand("trace", func(args []string, rawArgs string) (any, error) {
 		return s.handleCtlTrace(args, rawArgs)
 	}))
-	unsubs = append(unsubs, ctl.RegisterCommand(ctl.CmdInput, func(args []string) (any, error) {
-		return s.handleCtlInput(args)
+	unsubs = append(unsubs, ctl.RegisterRawCommand(ctl.CmdInput, func(args []string, rawArgs string) (any, error) {
+		return s.handleCtlInputRaw(args, rawArgs)
 	}))
 	unsubs = append(unsubs, ctl.RegisterCommand(ctl.CmdPixel, func(args []string) (any, error) {
 		return s.handleCtlPixel(args)

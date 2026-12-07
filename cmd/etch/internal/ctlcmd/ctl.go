@@ -182,6 +182,10 @@ func runWithIO(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	case "shot":
 		sub = ctl.CmdScreenshot
 		rest[0] = sub
+	case "click", "rclick", "dblclick", "hover", "type", "key", "scroll":
+		rest[0] = sub
+		rest = append([]string{ctl.CmdInput}, rest...)
+		sub = ctl.CmdInput
 	case "when":
 		sub = ctl.CmdRule
 		rewritten := []string{ctl.CmdRule, "add"}
@@ -459,8 +463,29 @@ func buildCtlCommand(sub string, rest []string, opts ctlCLIOpts) (string, error)
 			}
 			return ctl.CmdInput + " log", nil
 		}
+		op := strings.ToLower(rest[1])
+		switch op {
+		case "click", "rclick", "dblclick", "hover", "key", "scroll":
+			if len(rest) < 3 {
+				return "", fmt.Errorf("usage: etch ctl input %s <args...>", op)
+			}
+			quoted := make([]string, len(rest[2:]))
+			for i, a := range rest[2:] {
+				if strings.ContainsAny(a, " \t\n\r\"'") {
+					quoted[i] = strconv.Quote(a)
+				} else {
+					quoted[i] = a
+				}
+			}
+			return ctl.CmdInput + " " + op + " " + strings.Join(quoted, " "), nil
+		case "type":
+			if len(rest) < 3 {
+				return "", errors.New("usage: etch ctl input type <text>")
+			}
+			return ctl.CmdInput + " type " + strconv.Quote(strings.Join(rest[2:], " ")), nil
+		}
 		argIdx := 1
-		if strings.EqualFold(rest[1], "log") {
+		if op == "log" {
 			argIdx = 2
 		}
 		if argIdx < len(rest) {
@@ -1052,7 +1077,14 @@ Flags:
   tasks [--limit N|clear]           Inspect active/recent scope-bound ui.Task goroutines & leaks
 
 3. Interactive Input & Trace:
-  input [log [--limit N|clear]]     Show recent pointer/key dispatch & hit-stack attribution
+  input <click|rclick|dblclick|hover|type|key|scroll|log> ...
+  click <x y|--node id|--test-id id|--text str>
+  rclick <target>                   Right-click target coordinate or node
+  dblclick <target>                 Double-click target coordinate or node
+  hover <target>                    Move pointer to target coordinate or node
+  type <text>                       Send text input to focused control
+  key <combo>                       Send key/chord (e.g. Enter, cmd+s, ctrl+shift+k)
+  scroll <dx> <dy> [--at x,y|--node id|--test-id id]
   trace <start|stop [-o <file>]|status|replay [<file.json>|<json>]>
 
 4. Audits:

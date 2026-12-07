@@ -652,6 +652,68 @@ func (v *View) attachDev() {
 				res, _ := out.(boundsRes)
 				return res.rect, res.ok, nil
 			}),
+			ctl.RegisterNodeTargetLookup(func(q ctl.NodeTargetQuery) (ctl.NodeTargetMatch, bool, error) {
+				type targetRes struct {
+					match ctl.NodeTargetMatch
+					ok    bool
+				}
+				out, err := v.runOnViewThread(func() (any, error) {
+					toMatch := func(nd DevNodeInfo) ctl.NodeTargetMatch {
+						return ctl.NodeTargetMatch{
+							NodeID:       uint64(nd.ID),
+							TestID:       nd.TestID,
+							Label:        nd.Label,
+							Text:         nd.Text,
+							Bounds:       toCtlRect(nd.Bounds),
+							ScreenBounds: toCtlRect(nd.ScreenBounds),
+						}
+					}
+					if q.NodeID != 0 {
+						nid := NodeID(q.NodeID)
+						if int(nid) < len(v.nodes) && v.nodes[nid].isAlive() {
+							return targetRes{match: toMatch(v.buildDevNodeInfo(nid)), ok: true}, nil
+						}
+						return targetRes{}, nil
+					}
+					snap := v.Dev().TreeSnapshot()
+					var fallback *DevNodeInfo
+					textQ := strings.ToLower(strings.TrimSpace(q.Text))
+					labelQ := strings.ToLower(strings.TrimSpace(q.Label))
+					for i := len(snap) - 1; i >= 0; i-- {
+						nd := &snap[i]
+						if !nd.Visible || nd.Kind == "Scope" {
+							continue
+						}
+						if q.TestID != "" && nd.TestID == q.TestID {
+							return targetRes{match: toMatch(*nd), ok: true}, nil
+						}
+						if labelQ != "" && strings.EqualFold(strings.TrimSpace(nd.Label), labelQ) {
+							return targetRes{match: toMatch(*nd), ok: true}, nil
+						}
+						if textQ != "" && (strings.EqualFold(strings.TrimSpace(nd.Text), textQ) || strings.EqualFold(strings.TrimSpace(nd.Label), textQ)) {
+							return targetRes{match: toMatch(*nd), ok: true}, nil
+						}
+						if fallback == nil {
+							if labelQ != "" && strings.Contains(strings.ToLower(nd.Label), labelQ) {
+								cp := *nd
+								fallback = &cp
+							} else if textQ != "" && (strings.Contains(strings.ToLower(nd.Text), textQ) || strings.Contains(strings.ToLower(nd.Label), textQ)) {
+								cp := *nd
+								fallback = &cp
+							}
+						}
+					}
+					if fallback != nil {
+						return targetRes{match: toMatch(*fallback), ok: true}, nil
+					}
+					return targetRes{}, nil
+				})
+				if err != nil {
+					return ctl.NodeTargetMatch{}, false, err
+				}
+				res, _ := out.(targetRes)
+				return res.match, res.ok, nil
+			}),
 		)
 	}
 }

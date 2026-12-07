@@ -930,3 +930,35 @@ func formatFocusHuman(data json.RawMessage, st term.Styler) string {
 	}
 	return b.String()
 }
+
+func formatInputActionHuman(data json.RawMessage, st term.Styler) string {
+	var res ctl.InputActionResult
+	if err := json.Unmarshal(data, &res); err != nil || res.Action == "" {
+		return ""
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "%s %s", st.BoldCyan("Input"), st.Bold(res.Action))
+	if res.NodeID != 0 {
+		fmt.Fprintf(&b, " #%d", res.NodeID)
+	}
+	if res.TestID != "" {
+		fmt.Fprintf(&b, " (%s)", st.Yellow(res.TestID))
+	}
+	if res.Key != "" {
+		fmt.Fprintf(&b, " key=%s", st.Cyan(res.Key))
+	}
+	if res.Text != "" {
+		fmt.Fprintf(&b, " text=%q", res.Text)
+	}
+	if res.X != 0 || res.Y != 0 {
+		fmt.Fprintf(&b, " @(%s,%s)", fmtCoord(res.X), fmtCoord(res.Y))
+	}
+	if res.DX != 0 || res.DY != 0 {
+		fmt.Fprintf(&b, " delta=(%s,%s)", fmtCoord(res.DX), fmtCoord(res.DY))
+	}
+	if res.Outcome != "" {
+		fmt.Fprintf(&b, " -> %s", colorOutcome(st, res.Outcome, res.Outcome))
+	}
+	fmt.Fprintf(&b, " %s", st.Dim(fmt.Sprintf("(%d events)", res.Events)))
+	return b.String()
+}

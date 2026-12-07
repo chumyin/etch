@@ -925,4 +925,26 @@ func TestCtlV2SessionsDiagAndDidYouMean(t *testing.T) {
 	if code != 1 || !strings.Contains(typoErr, `did you mean "frames"`) {
 		t.Fatalf("expected did you mean suggestion for typo, got code=%d err=%q", code, typoErr)
 	}
+
+	// Interactive input shorthand formatting & CLI wire construction.
+	actOut := formatCtlResponse(ctl.CmdInput, json.RawMessage(`{"action":"click","x":50,"y":30,"node_id":12,"test_id":"save-btn","events":3,"outcome":"Handled"}`), term.NewStyler(io.Discard, true), ctlFormatOpts{})
+	if !strings.Contains(actOut, "Input click") || !strings.Contains(actOut, "save-btn") || !strings.Contains(actOut, "Handled") {
+		t.Fatalf("unexpected formatInputActionHuman output: %s", actOut)
+	}
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"click", "--test-id", "save-btn"}, `input click --test-id save-btn`},
+		{[]string{"click", "--text", "Save Changes"}, `input click --text "Save Changes"`},
+		{[]string{"type", "hello", "world"}, `input type "hello world"`},
+		{[]string{"key", "cmd+s"}, `input key cmd+s`},
+		{[]string{"scroll", "0", "-120", "--at", "100,80"}, `input scroll 0 -120 --at 100,80`},
+	} {
+		rebuilt := append([]string{ctl.CmdInput}, tc.args...)
+		got, err := buildCtlCommand(ctl.CmdInput, rebuilt, defaultCtlCLIOpts())
+		if err != nil || got != tc.want {
+			t.Fatalf("buildCtlCommand(%v) = %q, %v; want %q", tc.args, got, err, tc.want)
+		}
+	}
 }

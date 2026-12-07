@@ -106,7 +106,11 @@ func formatCtlResponse(sub string, data json.RawMessage, st term.Styler, opts ct
 			return out
 		}
 	case ctl.CmdInput:
-		if out := formatExplainInputHuman(trimmed, st, opts.Limit); out != "" {
+		if hasJSONKey(trimmed, "action") {
+			if out := formatInputActionHuman(trimmed, st); out != "" {
+				return out
+			}
+		} else if out := formatExplainInputHuman(trimmed, st, opts.Limit); out != "" {
 			return out
 		}
 	case ctl.CmdPixel:

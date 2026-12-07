@@ -36,6 +36,7 @@ var (
 	regCommands map[string][]registeredCmd
 	regHooks    []registeredHook
 	regBounds   []registeredBoundsLookup
+	regTargets  []registeredTargetLookup
 
 	activeMu     sync.Mutex
 	activeServer atomic.Pointer[Server]
@@ -370,6 +371,64 @@ func ResolveNodeBounds(id uint64) (Rect, bool, error) {
 		}
 	}
 	return Rect{}, false, nil
+}
+
+// NodeTargetLookup resolves a retained UI node matching q by ID, TestID, Label, or Text.
+type NodeTargetLookup func(q NodeTargetQuery) (NodeTargetMatch, bool, error)
+
+type registeredTargetLookup struct {
+	id uint64
+	fn NodeTargetLookup
+}
+
+// RegisterNodeTargetLookup registers a node target resolver used by input click/hover/scroll
+// on standalone ctl servers, returning an idempotent unregister function.
+func RegisterNodeTargetLookup(fn NodeTargetLookup) func() {
+	if fn == nil {
+		return func() {}
+	}
+	regMu.Lock()
+	regNextID++
+	id := regNextID
+	regTargets = append(regTargets, registeredTargetLookup{id: id, fn: fn})
+	regMu.Unlock()
+
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			regMu.Lock()
+			for i := range regTargets {
+				if regTargets[i].id == id {
+					regTargets = slices.Delete(regTargets, i, i+1)
+					break
+				}
+			}
+			regMu.Unlock()
+		})
+	}
+}
+
+// ResolveNodeTarget resolves a UI node target across registered standalone UI lookups.
+func ResolveNodeTarget(q NodeTargetQuery) (NodeTargetMatch, bool, error) {
+	regMu.RLock()
+	fns := make([]NodeTargetLookup, len(regTargets))
+	for i := range regTargets {
+		fns[i] = regTargets[len(regTargets)-1-i].fn
+	}
+	regMu.RUnlock()
+	for _, fn := range fns {
+		if fn == nil {
+			continue
+		}
+		m, ok, err := fn(q)
+		if err != nil {
+			return NodeTargetMatch{}, false, err
+		}
+		if ok {
+			return m, true, nil
+		}
+	}
+	return NodeTargetMatch{}, false, nil
 }
 
 // RegisterHooks registers dynamic RuntimeInfo / SnapshotMemory hooks used by the
