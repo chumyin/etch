@@ -723,3 +723,75 @@ func TestAuditIdleTimerAndAXVisibility(t *testing.T) {
 		t.Fatalf("expected populated Go MemStats and UI arena stats, got %+v", memPayload.Snapshot)
 	}
 }
+
+func TestDevSubPhaseCountersAndScopeMetaAttribution(t *testing.T) {
+	t.Setenv("ETCH_DEV", "1")
+	t.Setenv("ETCH_DEV_CTL", "127.0.0.1:0")
+	rec := probe.NewRecorderMask(probe.MaskAll)
+	srv, err := ctl.StartEnv(rec)
+	if err != nil {
+		t.Fatalf("StartEnv: %v", err)
+	}
+	defer func() { _ = ctl.CloseActive() }()
+
+	cnt := ui.NewState(0)
+	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+		ui.Scope(c, func(c *ui.Ctx) {
+			ui.Text(c, fmt.Sprintf("count=%d", cnt.Get(c)), ui.TextStyle{}).Access(ui.Access{TestID: "counter-lbl"})
+		})
+	}, uitest.TestViewOptions{Width: 300, Height: 160, Scale: 1, Backend: "software", Probe: rec})
+	if err != nil {
+		t.Fatalf("NewTestView: %v", err)
+	}
+	defer tv.Close()
+	tv.View.Dev().SetCallsites(true)
+	tv.StepFrame(0)
+
+	cnt.Set(42)
+	tv.StepFrame(16 * time.Millisecond)
+
+	frames := rec.Recent(nil)
+	if len(frames) < 2 {
+		t.Fatalf("expected >=2 frames, got %d", len(frames))
+	}
+	var sawLayout, sawCommit, sawText, sawGlyph bool
+	for _, f := range frames {
+		if f.LayoutNodesVisited > 0 {
+			sawLayout = true
+		}
+		if f.CommitNodesVisited > 0 {
+			sawCommit = true
+		}
+		if f.TextShapesCold > 0 {
+			sawText = true
+		}
+		if f.GlyphsRasterized > 0 {
+			sawGlyph = true
+		}
+	}
+	if !sawLayout || !sawCommit || !sawText || !sawGlyph {
+		t.Fatalf("expected sub-phase counters populated: lay=%v com=%v txt=%v gly=%v frames=%+v",
+			sawLayout, sawCommit, sawText, sawGlyph, frames)
+	}
+
+	cl, err := ctl.Dial(srv.Addr())
+	if err != nil {
+		t.Fatalf("Dial: %v", err)
+	}
+	defer cl.Close()
+
+	var scopes []ctl.ScopeAttributionOut
+	if err := cl.DoJSON("scopes", &scopes); err != nil {
+		t.Fatalf("ctl scopes: %v", err)
+	}
+	foundMeta := false
+	for _, s := range scopes {
+		if s.ScopeID >= 2 && s.Label == "counter-lbl" && s.Trigger == "State.Set" && strings.Contains(s.Callsite, "dev_diag_test.go:") {
+			foundMeta = true
+			break
+		}
+	}
+	if !foundMeta {
+		t.Fatalf("expected enriched ScopeAttributionOut with label='counter-lbl', trigger='State.Set', callsite; got %+v", scopes)
+	}
+}

@@ -2,6 +2,7 @@ package ui
 
 import (
 	"math"
+	"time"
 
 	"github.com/ekesti/etch/gfx/text"
 	"github.com/ekesti/etch/rt/canvas"
@@ -557,7 +558,15 @@ func (v *View) measureTextNodeBase(id NodeID, maxW float32, rtl bool) (w, h, bas
 			if v.rt == nil || v.rt.Text == nil {
 				return 0, 0, 0
 			}
+			v.subTextShapesCold++
+			var tShape time.Time
+			if v.surf != nil && v.surf.ProbeEnabled() {
+				tShape = time.Now()
+			}
 			l := v.rt.Text.Layout(params)
+			if !tShape.IsZero() {
+				v.subTextShapeNS += time.Since(tShape).Nanoseconds()
+			}
 			if l == nil {
 				return 0, 0, 0
 			}
@@ -588,14 +597,23 @@ func (v *View) measureTextNodeBase(id NodeID, maxW float32, rtl bool) (w, h, bas
 			InlineRGBA: ct.color.PackRGBA8(),
 			JoinedRuns: true,
 		})
+		v.subTextShapesCold++
 		ct.lastMaxW = maxW
 		ex.lastSrcVer = ex.src.Version()
 		ct.dirty = true
 	} else {
 		v.syncColdTextBlockSource(ct)
 		if !ct.block.HasContent() || ct.dirty || ct.lastMaxW != maxW || ct.block.Params() != params {
+			v.subTextShapesCold++
 			ct.lastMaxW = maxW
+			var tShape time.Time
+			if v.surf != nil && v.surf.ProbeEnabled() {
+				tShape = time.Now()
+			}
 			ct.block.SetParams(params)
+			if !tShape.IsZero() {
+				v.subTextShapeNS += time.Since(tShape).Nanoseconds()
+			}
 		}
 	}
 	w, h = ct.block.Size()

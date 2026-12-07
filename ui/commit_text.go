@@ -1,6 +1,8 @@
 package ui
 
 import (
+	"time"
+
 	"github.com/ekesti/etch/gfx/scene"
 	"github.com/ekesti/etch/gfx/text"
 	"github.com/ekesti/etch/rt/canvas"
@@ -102,8 +104,16 @@ func (v *View) syncTextNode(id NodeID, layer scene.LayerID, ox, oy float32, sctx
 			ct.block.SetDecorations(ex.decs)
 			params := v.textParamsForCommit(id, ct, maxW)
 			if ct.dirty || ct.lastMaxW != maxW || ct.block.Params() != params || (!hasSrc && !ct.block.HasContent() && ct.str != "") {
+				v.subTextShapesCold++
 				ct.lastMaxW = maxW
+				var tShape time.Time
+				if v.surf != nil && v.surf.ProbeEnabled() {
+					tShape = time.Now()
+				}
 				ct.block.SetParams(params)
+				if !tShape.IsZero() {
+					v.subTextShapeNS += time.Since(tShape).Nanoseconds()
+				}
 			}
 			ct.dirty = false
 			ct.block.ClearChunks()
@@ -141,8 +151,16 @@ func (v *View) syncTextNode(id NodeID, layer scene.LayerID, ox, oy float32, sctx
 		ct.block.SetDecorations(decs)
 		params := v.textParamsForCommit(id, ct, maxW)
 		if ct.dirty || ct.lastMaxW != maxW || ct.block.Params() != params || (!hasSrc && !ct.block.HasContent() && ct.str != "") {
+			v.subTextShapesCold++
 			ct.lastMaxW = maxW
+			var tShape time.Time
+			if v.surf != nil && v.surf.ProbeEnabled() {
+				tShape = time.Now()
+			}
 			ct.block.SetParams(params)
+			if !tShape.IsZero() {
+				v.subTextShapeNS += time.Since(tShape).Nanoseconds()
+			}
 		}
 		ct.dirty = false
 	}
@@ -192,7 +210,15 @@ func (v *View) materializeTextBlock(id NodeID, ct *coldText, layer scene.LayerID
 	if fgParam != 0 {
 		spec.InlineRGBA = 0
 	}
+	v.subTextShapesCold++
+	var tShape time.Time
+	if v.surf != nil && v.surf.ProbeEnabled() {
+		tShape = time.Now()
+	}
 	ct.block = canvas.NewTextBlock(v.surf, spec)
+	if !tShape.IsZero() {
+		v.subTextShapeNS += time.Since(tShape).Nanoseconds()
+	}
 	if ex != nil {
 		if len(ex.spans) > 0 {
 			ct.block.SetColorSpans(ex.spans)

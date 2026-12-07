@@ -293,6 +293,43 @@ func (s *Surface) NoteScopeRebuilt(scopeID uint32, reason probe.AttributionReaso
 	}
 }
 
+// ProbeEnabled reports whether any probe telemetry bit is active on s.
+func (s *Surface) ProbeEnabled() bool {
+	return s != nil && s.probeMask() != probe.MaskOff
+}
+
+// AddLayoutSubCounters records visited layout node and cold text shaping counters for the current frame.
+func (s *Surface) AddLayoutSubCounters(nodesVisited, textShapesCold uint32, textShapeNS int64) {
+	if s == nil || s.probeMask() == probe.MaskOff {
+		return
+	}
+	if nodesVisited > 0 {
+		s.frameLayoutNodes.Add(nodesVisited)
+	}
+	if textShapesCold > 0 {
+		s.frameTextShapesCold.Add(textShapesCold)
+	}
+	if textShapeNS > 0 {
+		s.frameTextShapeNS.Add(textShapeNS)
+	}
+}
+
+// AddCommitSubCounters records visited commit node and cold text shaping counters for the current frame.
+func (s *Surface) AddCommitSubCounters(nodesVisited, textShapesCold uint32, textShapeNS int64) {
+	if s == nil || s.probeMask() == probe.MaskOff {
+		return
+	}
+	if nodesVisited > 0 {
+		s.frameCommitNodes.Add(nodesVisited)
+	}
+	if textShapesCold > 0 {
+		s.frameTextShapesCold.Add(textShapesCold)
+	}
+	if textShapeNS > 0 {
+		s.frameTextShapeNS.Add(textShapeNS)
+	}
+}
+
 // MarkScopeDirty marks scopeID dirty from any goroutine and schedules a DirtyTree frame.
 func (s *Surface) MarkScopeDirty(scopeID uint32) {
 	if s == nil || s.detached.Load() || scopeID == 0 {

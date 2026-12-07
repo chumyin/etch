@@ -1,5 +1,7 @@
 package ctl
 
+import "github.com/ekesti/etch/rt/probe"
+
 // Canonical DevTools control-plane command names shared by Tier 0 agents (etch ctl)
 // and Tier 0.5 GUI (DevToolsView) across standalone Process B and --live Process A.
 const (
@@ -125,6 +127,25 @@ type AuditIdleResult struct {
 	ActiveTasks   int           `json:"active_tasks,omitempty"`
 	ActiveTimers  int           `json:"active_timers,omitempty"`
 	Blockers      []IdleBlocker `json:"blockers,omitempty"`
+}
+
+// ScopeMeta describes human-readable identity and source attribution for a UI scope.
+type ScopeMeta struct {
+	ScopeID  uint32 `json:"scope_id"`
+	Label    string `json:"label,omitempty"`
+	Callsite string `json:"callsite,omitempty"`
+	Trigger  string `json:"trigger,omitempty"`
+}
+
+// ScopeAttributionOut enriches probe.ScopeAttribution with optional UI ScopeMeta.
+type ScopeAttributionOut struct {
+	Seq      uint64                  `json:"Seq"`
+	Frame    uint64                  `json:"Frame"`
+	ScopeID  uint32                  `json:"ScopeID"`
+	Reason   probe.AttributionReason `json:"Reason"`
+	Label    string                  `json:"label,omitempty"`
+	Callsite string                  `json:"callsite,omitempty"`
+	Trigger  string                  `json:"trigger,omitempty"`
 }
 
 // FocusStateResult is returned by CmdFocus.

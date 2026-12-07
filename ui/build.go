@@ -303,8 +303,16 @@ func (v *View) onLayout(s *engine.Surface, dirty input.DirtyScope) {
 	if v == nil || v.detached.Load() {
 		return
 	}
+	v.subLayoutNodes = 0
+	v.subTextShapesCold = 0
+	v.subTextShapeNS = 0
 	v.enterFramePass()
-	defer v.exitFramePass()
+	defer func() {
+		if s != nil && s.ProbeEnabled() {
+			s.AddLayoutSubCounters(v.subLayoutNodes, v.subTextShapesCold, v.subTextShapeNS)
+		}
+		v.exitFramePass()
+	}()
 	v.onLayoutGen++
 	v.flushTextLeaves()
 	v.layoutAll()
@@ -338,6 +346,16 @@ func (v *View) enqueueDirtyScope(scope ScopeID) {
 		return
 	}
 	v.surf.MarkScopeDirty(uint32(scope))
+}
+
+func (v *View) enqueueDirtyScopeWithTrigger(scope ScopeID, trigger string) {
+	if v == nil || v.detached.Load() || scope == 0 {
+		return
+	}
+	if v.dev != nil && trigger != "" {
+		v.devSetScopeTrigger(scope, trigger)
+	}
+	v.enqueueDirtyScope(scope)
 }
 
 func (v *View) touchScopeSub(scope ScopeID, ptr uintptr) bool {

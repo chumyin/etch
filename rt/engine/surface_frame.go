@@ -72,6 +72,7 @@ func (s *Surface) renderFrame(ev driver.SurfaceEvent) driver.EventOutcome {
 
 	var t0 time.Duration
 	var rec probe.FrameRecord
+	var startGlyphs, startAtlasBytes uint64
 	if wantFrame {
 		t0 = driver.MonotonicNow()
 		rec.Frame = s.frameSeq.Add(1)
@@ -91,6 +92,14 @@ func (s *Surface) renderFrame(ev driver.SurfaceEvent) driver.EventOutcome {
 		}
 		s.pendingInputNS = 0
 		s.frameRebuiltScopes.Store(0)
+		s.frameLayoutNodes.Store(0)
+		s.frameCommitNodes.Store(0)
+		s.frameTextShapesCold.Store(0)
+		s.frameTextShapeNS.Store(0)
+		if s.rt != nil && s.rt.AtlasPool != nil {
+			startGlyphs = s.rt.AtlasPool.GlyphsRasterized()
+			startAtlasBytes = s.rt.AtlasPool.AtlasUploadBytes()
+		}
 	} else if s.pendingInputNS != 0 {
 		s.pendingInputNS = 0
 	}
@@ -347,6 +356,21 @@ func (s *Surface) renderFrame(ev driver.SurfaceEvent) driver.EventOutcome {
 	}
 
 	if wantFrame {
+		rec.LayoutNodesVisited = s.frameLayoutNodes.Load()
+		rec.CommitNodesVisited = s.frameCommitNodes.Load()
+		rec.TextShapesCold = s.frameTextShapesCold.Load()
+		rec.TextShapeNS = s.frameTextShapeNS.Load()
+		if s.rt != nil && s.rt.AtlasPool != nil {
+			if g := s.rt.AtlasPool.GlyphsRasterized(); g >= startGlyphs {
+				rec.GlyphsRasterized = uint32(g - startGlyphs)
+			}
+			if ab := s.rt.AtlasPool.AtlasUploadBytes(); ab >= startAtlasBytes {
+				rec.UploadBytesAtlas = ab - startAtlasBytes
+			}
+		}
+		if stats.UploadedBytes > rec.UploadBytesAtlas {
+			rec.UploadBytesSlab = stats.UploadedBytes - rec.UploadBytesAtlas
+		}
 		s.recordFrameTelemetry(&rec, dirty, stats, isColdResume, wantGPU, wantMem, wallNow, t0)
 	}
 	return driver.OutcomeHandled

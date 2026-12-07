@@ -117,8 +117,12 @@ type Surface struct {
 	nowFn              func() time.Duration
 	noResTimer         bool
 	pendingInputNS     time.Duration
-	frameRebuiltScopes atomic.Uint32
-	frameSeq           atomic.Uint64
+	frameRebuiltScopes  atomic.Uint32
+	frameLayoutNodes    atomic.Uint32
+	frameCommitNodes    atomic.Uint32
+	frameTextShapesCold atomic.Uint32
+	frameTextShapeNS    atomic.Int64
+	frameSeq            atomic.Uint64
 	coldResumeNext     bool
 	lastMemSample      probe.MemSample
 	hasLastMemSample   bool

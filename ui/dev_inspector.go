@@ -49,6 +49,69 @@ func (v *View) appendDevTreeDFS(id NodeID, taskCounts map[NodeID]int, out *[]Dev
 	}
 }
 
+func (v *View) devSetScopeTrigger(scID ScopeID, trigger string) {
+	if v == nil || v.dev == nil || scID == 0 || trigger == "" {
+		return
+	}
+	v.dev.scopeMetaMu.Lock()
+	if v.dev.scopeTriggers == nil {
+		v.dev.scopeTriggers = make(map[ScopeID]string, 8)
+	}
+	v.dev.scopeTriggers[scID] = trigger
+	v.dev.scopeMetaMu.Unlock()
+}
+
+func (v *View) devScopeLabelLocked(scID ScopeID) (label, callsite string) {
+	if scID == 1 {
+		label = "root"
+	}
+	if int(scID) >= len(v.scopes) || !v.scopes[scID].alive {
+		return label, ""
+	}
+	root := v.scopes[scID].node
+	if root == 0 || int(root) >= len(v.nodes) || !v.nodes[root].isAlive() {
+		return label, ""
+	}
+	callsite = v.nodeCallsite(root)
+	if label == "" {
+		if tid, lbl := v.devNodeAccessMeta(root); tid != "" {
+			label = tid
+		} else if lbl != "" {
+			label = lbl
+		}
+	}
+	for ch := v.nodes[root].firstChild; ch != 0 && int(ch) < len(v.nodes); ch = v.nodes[ch].nextSibling {
+		if !v.nodes[ch].isAlive() {
+			continue
+		}
+		if callsite == "" {
+			callsite = v.nodeCallsite(ch)
+		}
+		if label == "" {
+			if tid, lbl := v.devNodeAccessMeta(ch); tid != "" {
+				label = tid
+			} else if lbl != "" {
+				label = lbl
+			} else if v.nodes[ch].coldText != 0 && int(v.nodes[ch].coldText) < len(v.coldTexts) && v.coldTexts[v.nodes[ch].coldText].str != "" {
+				s := v.coldTexts[v.nodes[ch].coldText].str
+				if len(s) > 24 {
+					s = s[:24]
+				}
+				label = s
+			} else if v.nodes[ch].kind != nodeScope {
+				label = devNodeKindName(v.nodes[ch].kind)
+			}
+		}
+		if label != "" && callsite != "" {
+			break
+		}
+	}
+	if label == "" {
+		label = fmt.Sprintf("scope:%d", scID)
+	}
+	return label, callsite
+}
+
 func (v *View) devRecordScopeRebuild(scID ScopeID) {
 	if v == nil || v.dev == nil || scID == 0 {
 		return
@@ -57,6 +120,27 @@ func (v *View) devRecordScopeRebuild(scID ScopeID) {
 		v.dev.scopeRebuilds = make(map[ScopeID]uint64, 8)
 	}
 	v.dev.scopeRebuilds[scID]++
+	label, callsite := v.devScopeLabelLocked(scID)
+	v.dev.scopeMetaMu.Lock()
+	if v.dev.scopeMeta == nil {
+		v.dev.scopeMeta = make(map[ScopeID]ctl.ScopeMeta, 8)
+	}
+	trigger := v.dev.scopeTriggers[scID]
+	delete(v.dev.scopeTriggers, scID)
+	if trigger == "" {
+		if scID == 1 && v.dev.scopeRebuilds[scID] == 1 {
+			trigger = "mount"
+		} else {
+			trigger = "dirty"
+		}
+	}
+	v.dev.scopeMeta[scID] = ctl.ScopeMeta{
+		ScopeID:  uint32(scID),
+		Label:    label,
+		Callsite: callsite,
+		Trigger:  trigger,
+	}
+	v.dev.scopeMetaMu.Unlock()
 }
 
 func (v *View) buildDevNodeInfo(id NodeID) DevNodeInfo {

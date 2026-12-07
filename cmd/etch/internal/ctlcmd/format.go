@@ -561,9 +561,13 @@ type ctlFramePayload struct {
 	Instances     uint32        `json:"Instances"`
 	UploadedBytes uint64        `json:"UploadedBytes"`
 	DamageRects   uint32        `json:"DamageRects"`
-	FullDamage    bool          `json:"FullDamage"`
-	GCCycles      uint32        `json:"gc_cycles"`
-	GCPauseNS     uint64        `json:"gc_pause_ns"`
+	FullDamage         bool          `json:"FullDamage"`
+	GCCycles           uint32        `json:"gc_cycles"`
+	GCPauseNS          uint64        `json:"gc_pause_ns"`
+	TextShapesCold     uint32        `json:"text_shapes_cold"`
+	GlyphsRasterized   uint32        `json:"glyphs_rasterized"`
+	LayoutNodesVisited uint32        `json:"layout_nodes_visited"`
+	CommitNodesVisited uint32        `json:"commit_nodes_visited"`
 }
 
 func formatFramesHuman(data json.RawMessage, st term.Styler, limit int) string {
@@ -614,6 +618,12 @@ func formatFramesHuman(data json.RawMessage, st term.Styler, limit int) string {
 		if f.GCCycles > 0 || f.GCPauseNS > 0 {
 			flags = append(flags, st.Red(fmt.Sprintf("gc=%d/%s", f.GCCycles, term.FormatDuration(time.Duration(f.GCPauseNS)))))
 		}
+		if f.LayoutNodesVisited > 0 || f.CommitNodesVisited > 0 {
+			flags = append(flags, st.Dim(fmt.Sprintf("lay=%d/com=%d", f.LayoutNodesVisited, f.CommitNodesVisited)))
+		}
+		if f.TextShapesCold > 0 || f.GlyphsRasterized > 0 {
+			flags = append(flags, st.Dim(fmt.Sprintf("txt=%d/gly=%d", f.TextShapesCold, f.GlyphsRasterized)))
+		}
 		dmg := fmt.Sprintf("%d", f.DamageRects)
 		if f.FullDamage {
 			dmg = st.Yellow("FULL")
@@ -635,10 +645,13 @@ func formatFramesHuman(data json.RawMessage, st term.Styler, limit int) string {
 }
 
 type ctlScopePayload struct {
-	Seq     uint64 `json:"Seq"`
-	Frame   uint64 `json:"Frame"`
-	ScopeID uint32 `json:"ScopeID"`
-	Reason  uint8  `json:"Reason"`
+	Seq      uint64 `json:"Seq"`
+	Frame    uint64 `json:"Frame"`
+	ScopeID  uint32 `json:"ScopeID"`
+	Reason   uint8  `json:"Reason"`
+	Label    string `json:"label"`
+	Callsite string `json:"callsite"`
+	Trigger  string `json:"trigger"`
 }
 
 func formatScopesHuman(data json.RawMessage, st term.Styler, limit int) string {
@@ -665,8 +678,18 @@ func formatScopesHuman(data json.RawMessage, st term.Styler, limit int) string {
 		if int(s.Reason) < len(reasons) {
 			reason = reasons[s.Reason]
 		}
-		fmt.Fprintf(&b, "  frame %-6d seq %-5d scope %-4d %s\n",
-			s.Frame, s.Seq, s.ScopeID, st.Yellow(reason),
+		extra := ""
+		if s.Label != "" {
+			extra += "  " + st.Cyan(s.Label)
+		}
+		if s.Trigger != "" {
+			extra += "  " + st.Blue("via="+s.Trigger)
+		}
+		if s.Callsite != "" {
+			extra += "  " + st.Dim(s.Callsite)
+		}
+		fmt.Fprintf(&b, "  frame %-6d seq %-5d scope %-4d %s%s\n",
+			s.Frame, s.Seq, s.ScopeID, st.Yellow(reason), extra,
 		)
 	}
 	if start > 0 {

@@ -34,10 +34,11 @@ var (
 	regMu       sync.RWMutex
 	regNextID   uint64
 	regCommands map[string][]registeredCmd
-	regHooks    []registeredHook
-	regBounds   []registeredBoundsLookup
-	regTargets  []registeredTargetLookup
-	regArenas   []registeredArenaLookup
+	regHooks     []registeredHook
+	regBounds    []registeredBoundsLookup
+	regTargets   []registeredTargetLookup
+	regArenas    []registeredArenaLookup
+	regScopeMeta []registeredScopeMetaLookup
 
 	activeMu     sync.Mutex
 	activeServer atomic.Pointer[Server]
@@ -484,6 +485,63 @@ func LookupArenaStats() (nodeCap, nodeLive, textCap uint32, bytes uint64, ok boo
 		}
 	}
 	return 0, 0, 0, 0, false
+}
+
+// ScopeMetaLookup resolves identity, callsite, and trigger metadata for a UI scope ID.
+type ScopeMetaLookup func(scopeID uint32) (ScopeMeta, bool)
+
+type registeredScopeMetaLookup struct {
+	id uint64
+	fn ScopeMetaLookup
+}
+
+// RegisterScopeMetaLookup registers a UI scope metadata resolver used by `ctl scopes`,
+// returning an idempotent unregister function.
+func RegisterScopeMetaLookup(fn ScopeMetaLookup) func() {
+	if fn == nil {
+		return func() {}
+	}
+	regMu.Lock()
+	regNextID++
+	id := regNextID
+	regScopeMeta = append(regScopeMeta, registeredScopeMetaLookup{id: id, fn: fn})
+	regMu.Unlock()
+
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			regMu.Lock()
+			for i := range regScopeMeta {
+				if regScopeMeta[i].id == id {
+					regScopeMeta = slices.Delete(regScopeMeta, i, i+1)
+					break
+				}
+			}
+			regMu.Unlock()
+		})
+	}
+}
+
+// LookupScopeMeta queries registered UI scope metadata resolvers for scopeID.
+func LookupScopeMeta(scopeID uint32) (ScopeMeta, bool) {
+	if scopeID == 0 {
+		return ScopeMeta{}, false
+	}
+	regMu.RLock()
+	fns := make([]ScopeMetaLookup, len(regScopeMeta))
+	for i := range regScopeMeta {
+		fns[i] = regScopeMeta[len(regScopeMeta)-1-i].fn
+	}
+	regMu.RUnlock()
+	for _, fn := range fns {
+		if fn == nil {
+			continue
+		}
+		if meta, ok := fn(scopeID); ok {
+			return meta, true
+		}
+	}
+	return ScopeMeta{}, false
 }
 
 // RegisterHooks registers dynamic RuntimeInfo / SnapshotMemory hooks used by the

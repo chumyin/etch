@@ -380,3 +380,36 @@ func TestControlServerLargePayload8MiBAndCommandDeadline(t *testing.T) {
 		t.Fatalf("Command timeout took too long: %s", time.Since(start))
 	}
 }
+
+func TestControlServerScopesEnrichment(t *testing.T) {
+	unsub := RegisterScopeMetaLookup(func(scopeID uint32) (ScopeMeta, bool) {
+		if scopeID == 12 {
+			return ScopeMeta{ScopeID: 12, Label: "inspector-panel", Callsite: "dev/panel.go:18", Trigger: "State.Set"}, true
+		}
+		return ScopeMeta{}, false
+	})
+	defer unsub()
+
+	rec := probe.NewRecorderMask(probe.MaskAttribution)
+	rec.RecordScope(7, 12, probe.ReasonStateMutation)
+
+	srv, err := Listen("127.0.0.1:0", rec, Hooks{})
+	if err != nil {
+		t.Fatalf("Listen: %v", err)
+	}
+	defer srv.Close()
+
+	cl, err := Dial(srv.Addr())
+	if err != nil {
+		t.Fatalf("Dial: %v", err)
+	}
+	defer cl.Close()
+
+	var out []ScopeAttributionOut
+	if err := cl.DoJSON("scopes", &out); err != nil {
+		t.Fatalf("scopes: %v", err)
+	}
+	if len(out) != 1 || out[0].ScopeID != 12 || out[0].Label != "inspector-panel" || out[0].Trigger != "State.Set" || out[0].Callsite != "dev/panel.go:18" {
+		t.Fatalf("unexpected enriched scopes payload: %+v", out)
+	}
+}

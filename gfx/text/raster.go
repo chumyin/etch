@@ -565,6 +565,8 @@ func (s *System) rasterizeWith(eng engine, f *Font, id uint32, scale, dx float32
 	} else {
 		a.Put(slot, b.pix, b.w)
 	}
+	s.pool.glyphsRasterized.Add(1)
+	s.pool.atlasUploadBytes.Add(uint64(len(b.pix)))
 	return GlyphImage{
 		OK: true, Colored: b.color, Subpixel: b.subpixel, Thin: f.thin && !b.color,
 		Page: uint16(slot.Page), X: slot.X, Y: slot.Y, W: slot.W, H: slot.H,
@@ -581,6 +583,8 @@ func (s *System) uploadMaskBitmap(b bitmap) GlyphImage {
 		return GlyphImage{}
 	}
 	s.pool.Mask.Put(slot, b.pix, b.w)
+	s.pool.glyphsRasterized.Add(1)
+	s.pool.atlasUploadBytes.Add(uint64(len(b.pix)))
 	return GlyphImage{
 		OK:   true,
 		Page: uint16(slot.Page), X: slot.X, Y: slot.Y, W: slot.W, H: slot.H,

@@ -748,7 +748,7 @@ func (b *ctlBridge) handleJankBundle(args []string, _ string) (any, error) {
 	}
 
 	var recs []probe.FrameRecord
-	var attrs []probe.ScopeAttribution
+	var attrs []ctl.ScopeAttributionOut
 	if b.hasUpstream() {
 		if resp, err := b.upstreamCommand("jank"); err == nil && resp.OK && len(resp.Data) > 0 {
 			_ = json.Unmarshal(resp.Data, &recs)
@@ -831,7 +831,7 @@ func (b *ctlBridge) handleJankBundle(args []string, _ string) (any, error) {
 				DamageRects:   r.DamageRects,
 				BlurPasses:    r.BlurPasses,
 				FullDamage:    r.FullDamage,
-				DirtyScopes:   jankDirtyScopesForRecord(r),
+				DirtyScopes:   jankDirtyScopesForRecord(r, attrs),
 				ScopeIDs:      matchScopeIDsForJank(r, attrs),
 				PrimCount:     int(r.Instances),
 				BatchCount:    int(r.Draws),
@@ -906,7 +906,7 @@ func jankResidencyTierName(tier uint8) string {
 	}
 }
 
-func matchScopeIDsForJank(r probe.FrameRecord, attrs []probe.ScopeAttribution) []uint32 {
+func matchScopeIDsForJank(r probe.FrameRecord, attrs []ctl.ScopeAttributionOut) []uint32 {
 	if len(attrs) == 0 {
 		return nil
 	}
@@ -997,13 +997,25 @@ func synthesizeJankCause(r probe.FrameRecord, primCount int) string {
 	return "Slow frame"
 }
 
-func jankDirtyScopesForRecord(r probe.FrameRecord) []string {
+func jankDirtyScopesForRecord(r probe.FrameRecord, attrs []ctl.ScopeAttributionOut) []string {
 	var scopes []string
 	if r.RootRebuild {
 		scopes = append(scopes, "root-rebuild")
 	}
 	if r.RebuiltScopes > 0 {
 		scopes = append(scopes, fmt.Sprintf("rebuilt:%d", r.RebuiltScopes))
+	}
+	for _, a := range attrs {
+		match := (r.Frame != 0 && a.Frame == r.Frame) || (r.Frame == 0 && r.Seq != 0 && a.Seq == r.Seq)
+		if !match {
+			continue
+		}
+		if a.Label != "" {
+			tag := fmt.Sprintf("S%d(%s)", a.ScopeID, a.Label)
+			if !slices.Contains(scopes, tag) {
+				scopes = append(scopes, tag)
+			}
+		}
 	}
 	if r.Wake != probe.WakeNone {
 		scopes = append(scopes, "wake:"+r.Wake.String())

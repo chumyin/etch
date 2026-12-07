@@ -241,6 +241,8 @@ func (s *System) compositeGlyphRunLocked(fk runFaceKey, keyStr string, f *Font, 
 	} else {
 		a.Put(slot, b.pix, b.w)
 	}
+	p.glyphsRasterized.Add(1)
+	p.atlasUploadBytes.Add(uint64(len(b.pix)))
 	g := GlyphImage{
 		OK: true, Subpixel: b.subpixel, Thin: f != nil && f.thin,
 		Page: uint16(slot.Page), X: slot.X, Y: slot.Y, W: slot.W, H: slot.H,

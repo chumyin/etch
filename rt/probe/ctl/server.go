@@ -576,7 +576,38 @@ func (s *Server) execLine(rawLine string, depth int) Response {
 			if limit > 0 && len(attrs) > limit {
 				attrs = attrs[len(attrs)-limit:]
 			}
-			return responseOK(attrs)
+			out := make([]ScopeAttributionOut, len(attrs))
+			var metaCache map[uint32]ScopeMeta
+			for i, a := range attrs {
+				item := ScopeAttributionOut{
+					Seq:     a.Seq,
+					Frame:   a.Frame,
+					ScopeID: a.ScopeID,
+					Reason:  a.Reason,
+				}
+				if a.ScopeID != 0 {
+					var meta ScopeMeta
+					var ok bool
+					if metaCache != nil {
+						meta, ok = metaCache[a.ScopeID]
+					}
+					if !ok {
+						if meta, ok = LookupScopeMeta(a.ScopeID); ok {
+							if metaCache == nil {
+								metaCache = make(map[uint32]ScopeMeta, 8)
+							}
+							metaCache[a.ScopeID] = meta
+						}
+					}
+					if ok {
+						item.Label = meta.Label
+						item.Callsite = meta.Callsite
+						item.Trigger = meta.Trigger
+					}
+				}
+				out[i] = item
+			}
+			return responseOK(out)
 
 		case "spans":
 			since, limit, err := parseSeqLimitArgs(args)

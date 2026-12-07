@@ -248,6 +248,11 @@ type View struct {
 	unmountHitIDs       []NodeID
 	unmountHitBits      []uint64
 	layoutScratchHint   int
+
+	subLayoutNodes    uint32
+	subCommitNodes    uint32
+	subTextShapesCold uint32
+	subTextShapeNS    int64
 	layoutLineScratch   []wrapLineItem
 	layoutScrollStack   []layoutScrollCtx
 	layoutDeferBypass   bool

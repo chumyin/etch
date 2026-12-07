@@ -110,6 +110,9 @@ type viewDevState struct {
 	postLayoutSeq     uint64
 	onLayoutTracks    map[NodeID]devOnLayoutTrack
 	scopeRebuilds     map[ScopeID]uint64
+	scopeMetaMu       sync.RWMutex
+	scopeMeta         map[ScopeID]ctl.ScopeMeta
+	scopeTriggers     map[ScopeID]string
 	callsitesEnabled atomic.Bool
 	hasCallsites     atomic.Bool
 	callsitesMu      sync.RWMutex
@@ -746,6 +749,21 @@ func (v *View) attachDev() {
 				res, _ := out.(arenaRes)
 				return res.nodeCap, res.nodeLive, res.textCap, res.bytes, res.ok
 			}),
+			ctl.RegisterScopeMetaLookup(func(scopeID uint32) (ctl.ScopeMeta, bool) {
+				if d == nil || scopeID == 0 {
+					return ctl.ScopeMeta{}, false
+				}
+				d.scopeMetaMu.RLock()
+				meta, ok := d.scopeMeta[ScopeID(scopeID)]
+				d.scopeMetaMu.RUnlock()
+				if ok {
+					return meta, true
+				}
+				if scopeID == 1 {
+					return ctl.ScopeMeta{ScopeID: 1, Label: "root"}, true
+				}
+				return ctl.ScopeMeta{}, false
+			}),
 		)
 	}
 }
@@ -759,6 +777,10 @@ func (v *View) detachDev() {
 	v.dev.overrides = nil
 	v.dev.onLayoutTracks = nil
 	v.dev.scopeRebuilds = nil
+	v.dev.scopeMetaMu.Lock()
+	v.dev.scopeMeta = nil
+	v.dev.scopeTriggers = nil
+	v.dev.scopeMetaMu.Unlock()
 	v.dev.callsitesEnabled.Store(false)
 	v.dev.callsites = nil
 	v.dev.hasOverrides = false

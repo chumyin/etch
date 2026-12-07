@@ -125,21 +125,25 @@ func TestCtlHumanFormatters(t *testing.T) {
 	}
 
 	framesRaw := json.RawMessage(`[
-		{"Seq":1,"Frame":1,"Total":1000000,"Wake":1,"wake_source":"timer:blink","Flags":0,"Draws":3,"Instances":10,"DamageRects":1},
+		{"Seq":1,"Frame":1,"Total":1000000,"Wake":1,"wake_source":"timer:blink","Flags":0,"Draws":3,"Instances":10,"DamageRects":1,"layout_nodes_visited":14,"commit_nodes_visited":9,"text_shapes_cold":2,"glyphs_rasterized":5},
 		{"Seq":2,"Frame":2,"Total":18000000,"Wake":3,"Flags":4,"Draws":9,"Instances":42,"FullDamage":true,"gc_cycles":1,"gc_pause_ns":650000},
 		{"Seq":3,"Frame":3,"Total":1500000,"Wake":2,"Flags":2,"Draws":4,"Instances":12,"DamageRects":2}
 	]`)
 	framesOut := formatFramesHuman(framesRaw, plainSt, 0)
-	if !strings.Contains(framesOut, "src:timer:blink") || !strings.Contains(framesOut, "gc=1/") {
-		t.Fatalf("expected wake_source and gc in frames output, got: %s", framesOut)
+	if !strings.Contains(framesOut, "src:timer:blink") || !strings.Contains(framesOut, "gc=1/") || !strings.Contains(framesOut, "lay=14/com=9") || !strings.Contains(framesOut, "txt=2/gly=5") {
+		t.Fatalf("expected wake_source, gc, and sub-counters in frames output, got: %s", framesOut)
 	}
 	framesOut = formatFramesHuman(framesRaw, plainSt, 2)
 	if !strings.Contains(framesOut, "showing latest 2 of 3") || !strings.Contains(framesOut, "JANK") || !strings.Contains(framesOut, "FULL") {
 		t.Fatalf("unexpected frames output: %s", framesOut)
 	}
 
-	scopesRaw := json.RawMessage(`[{"Seq":1,"Frame":5,"ScopeID":7,"Reason":2},{"Seq":2,"Frame":6,"ScopeID":8,"Reason":4}]`)
-	scopesOut := formatScopesHuman(scopesRaw, plainSt, 1)
+	scopesRaw := json.RawMessage(`[{"Seq":1,"Frame":5,"ScopeID":7,"Reason":2,"label":"header-bar","via":"State.Set","trigger":"State.Set","callsite":"ui/header.go:42"},{"Seq":2,"Frame":6,"ScopeID":8,"Reason":4}]`)
+	scopesOut := formatScopesHuman(scopesRaw, plainSt, 0)
+	if !strings.Contains(scopesOut, "header-bar") || !strings.Contains(scopesOut, "via=State.Set") || !strings.Contains(scopesOut, "ui/header.go:42") {
+		t.Fatalf("expected scope metadata in formatScopesHuman output, got: %s", scopesOut)
+	}
+	scopesOut = formatScopesHuman(scopesRaw, plainSt, 1)
 	if !strings.Contains(scopesOut, "root_fallback") || !strings.Contains(scopesOut, "showing latest 1 of 2") {
 		t.Fatalf("unexpected scopes output: %s", scopesOut)
 	}

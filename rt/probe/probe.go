@@ -239,11 +239,18 @@ type FrameRecord struct {
 	FullDamage      bool
 	AtlasMaskBytes  uint64
 	AtlasShapeBytes uint64
-	AtlasColorBytes uint64
-	ImageCacheBytes uint64
-	PurgeableBytes  uint64
-	GCCycles        uint32 `json:"gc_cycles,omitempty"`
-	GCPauseNS       uint64 `json:"gc_pause_ns,omitempty"`
+	AtlasColorBytes    uint64
+	ImageCacheBytes    uint64
+	PurgeableBytes     uint64
+	GCCycles           uint32 `json:"gc_cycles,omitempty"`
+	GCPauseNS          uint64 `json:"gc_pause_ns,omitempty"`
+	TextShapesCold     uint32 `json:"text_shapes_cold,omitempty"`
+	TextShapeNS        int64  `json:"text_shape_ns,omitempty"`
+	GlyphsRasterized   uint32 `json:"glyphs_rasterized,omitempty"`
+	LayoutNodesVisited uint32 `json:"layout_nodes_visited,omitempty"`
+	CommitNodesVisited uint32 `json:"commit_nodes_visited,omitempty"`
+	UploadBytesSlab    uint64 `json:"upload_bytes_slab,omitempty"`
+	UploadBytesAtlas   uint64 `json:"upload_bytes_atlas,omitempty"`
 }
 
 // ScopeAttribution records why a specific retained scope ran on a frame.
