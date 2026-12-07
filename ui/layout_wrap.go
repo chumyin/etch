@@ -24,7 +24,7 @@ func (v *View) layoutWrap(parent NodeID, rtl bool, insets Edge, innerW, innerH f
 
 	for ch := n.firstChild; ch != 0; ch = v.nodes[ch].nextSibling {
 		cn := &v.nodes[ch]
-		if cn.isCollapsed() {
+		if cn.isCollapsed() || v.isTransparentEmptyScope(ch) {
 			v.layoutNodeAt(ch, 0, 0, 0, 0, true, true, true, rtl)
 			continue
 		}

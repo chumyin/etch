@@ -48,7 +48,7 @@ func (v *View) layoutLinear(parent NodeID, horizontal, rtl bool, insets Edge, in
 	if !rtl && mainAl == AlignStart && (crossAl == AlignStart || crossAl == AlignStretch) {
 		for ch := n.firstChild; ch != 0; ch = v.nodes[ch].nextSibling {
 			cn := &v.nodes[ch]
-			if cn.isCollapsed() {
+			if cn.isCollapsed() || v.isTransparentEmptyScope(ch) {
 				v.layoutNodeAt(ch, 0, 0, 0, 0, true, true, true, false)
 				continue
 			}
@@ -151,7 +151,7 @@ func (v *View) layoutLinear(parent NodeID, horizontal, rtl bool, insets Edge, in
 	hasShrink := false
 	for ch := startCh; ch != 0; ch = v.nodes[ch].nextSibling {
 		cn := &v.nodes[ch]
-		if cn.isCollapsed() {
+		if cn.isCollapsed() || v.isTransparentEmptyScope(ch) {
 			v.layoutNodeAt(ch, 0, 0, 0, 0, true, true, true, rtl)
 			continue
 		}
@@ -486,7 +486,7 @@ func (v *View) layoutLinearHugMain(parent NodeID, horizontal, rtl bool, insets E
 
 	for ch := n.firstChild; ch != 0; ch = v.nodes[ch].nextSibling {
 		cn := &v.nodes[ch]
-		if cn.isCollapsed() {
+		if cn.isCollapsed() || v.isTransparentEmptyScope(ch) {
 			v.layoutNodeAt(ch, 0, 0, 0, 0, true, true, true, rtl)
 			continue
 		}
@@ -505,7 +505,7 @@ func (v *View) layoutLinearHugMain(parent NodeID, horizontal, rtl bool, insets E
 				needFixup = true
 				for prev := n.firstChild; prev != ch; prev = v.nodes[prev].nextSibling {
 					pn := &v.nodes[prev]
-					if pn.isCollapsed() || v.isEffectiveFloat(prev) {
+					if pn.isCollapsed() || v.isTransparentEmptyScope(prev) || v.isEffectiveFloat(prev) {
 						continue
 					}
 					pr := pn.rect

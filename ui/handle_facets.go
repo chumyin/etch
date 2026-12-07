@@ -226,6 +226,15 @@ func (h Handle) OnHover(fn func(entered bool)) Handle {
 	return h
 }
 
+// AddOnHover appends a pointer enter/leave callback after any existing OnHover
+// handler on this node without overwriting prior hover listeners.
+func (h Handle) AddOnHover(fn func(entered bool)) Handle {
+	if h.id != 0 && fn != nil {
+		h.c.v.addNodeOnHover(h.id, fn)
+	}
+	return h
+}
+
 // OnKeyDown registers a key-press handler on this node (fires before TextInput when focused).
 func (h Handle) OnKeyDown(fn func(*InputEvent)) Handle {
 	if h.id != 0 {

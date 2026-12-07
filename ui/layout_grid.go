@@ -380,7 +380,7 @@ func (v *View) buildGridPlacement(parent NodeID, g *coldGrid) (itemBase, numCols
 	n := &v.nodes[parent]
 	for ch := n.firstChild; ch != 0; ch = v.nodes[ch].nextSibling {
 		cn := &v.nodes[ch]
-		if cn.isCollapsed() || v.isEffectiveFloat(ch) {
+		if cn.isCollapsed() || v.isTransparentEmptyScope(ch) || v.isEffectiveFloat(ch) {
 			continue
 		}
 		cs, rs, cw, rh := v.gridCellPlacement(ch)
@@ -590,7 +590,7 @@ func (v *View) solveGrid(parent NodeID, rtl bool, insets Edge, innerW, innerH fl
 	// Collapse hidden children with SizeCollapsed and track whether floats exist.
 	for ch := n.firstChild; ch != 0; ch = v.nodes[ch].nextSibling {
 		cn := &v.nodes[ch]
-		if !measureOnly && cn.isCollapsed() {
+		if !measureOnly && (cn.isCollapsed() || v.isTransparentEmptyScope(ch)) {
 			v.layoutNodeAt(ch, 0, 0, 0, 0, true, true, true, rtl)
 		} else if v.isEffectiveFloat(ch) {
 			hasFloat = true

@@ -518,6 +518,24 @@ func (v *View) setNodeOnHover(id NodeID, fn func(bool)) {
 	in.hasHoverFn = fn != nil
 }
 
+func (v *View) addNodeOnHover(id NodeID, fn func(bool)) {
+	if fn == nil {
+		return
+	}
+	in := v.allocNodeInteract(id)
+	if in.onHover == nil {
+		in.onHover = fn
+		in.hasHoverFn = true
+		return
+	}
+	prev := in.onHover
+	in.onHover = func(entered bool) {
+		prev(entered)
+		fn(entered)
+	}
+	in.hasHoverFn = true
+}
+
 func (v *View) setNodeOnKeyDown(id NodeID, fn func(*InputEvent)) {
 	in := v.allocNodeInteract(id)
 	in.onKeyDown = fn

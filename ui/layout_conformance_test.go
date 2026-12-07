@@ -157,3 +157,35 @@ func TestNodeScopePropagatesFloatLayoutTransparently(t *testing.T) {
 		t.Fatalf("flow sibling bounds = %+v, want {70 0 40 20} (float scopes must not consume gap or flow)", flowSiblingBounds)
 	}
 }
+
+func TestEmptyScopeSkipsGapAndAddOnHoverChains(t *testing.T) {
+	t.Parallel()
+	var afterSiblingBounds geom.RectF
+	var hoverA, hoverB []bool
+	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+		ui.Row(c.KeyStr("root")).Size(ui.Px(300), ui.Px(80)).Gap(12).Body(func() {
+			ui.Box(c.KeyStr("first")).Size(ui.Px(40), ui.Px(20)).
+				OnHover(func(e bool) { hoverA = append(hoverA, e) }).
+				AddOnHover(func(e bool) { hoverB = append(hoverB, e) })
+			ui.ScopeWhen(c.KeyStr("empty-scope"), true, func(*ui.Ctx) {})
+			ui.After(c.KeyStr("inactive-after"), false, time.Second, func() {})
+			ui.Presence(c.KeyStr("hidden-pres"), false, ui.TransitionSpec{Instant: true}, func(*ui.Ctx, ui.PresenceState) {})
+			ui.Box(c.KeyStr("second")).Size(ui.Px(40), ui.Px(20)).
+				OnLayout(func(b, _ geom.RectF) { afterSiblingBounds = b })
+		})
+	}, uitest.TestViewOptions{Width: 300, Height: 80, Scale: 1, Backend: "noop"})
+	if err != nil {
+		t.Fatalf("NewTestView: %v", err)
+	}
+	defer tv.Close()
+	tv.StepFrame(0)
+
+	if afterSiblingBounds != (geom.RectF{X: 52, Y: 0, W: 40, H: 20}) {
+		t.Fatalf("second box bounds = %+v, want {52 0 40 20} (empty scopes must not insert phantom gaps)", afterSiblingBounds)
+	}
+	tv.MoveTo(20, 10)
+	tv.MoveTo(200, 10)
+	if len(hoverA) != 2 || len(hoverB) != 2 || !hoverA[0] || hoverA[1] || !hoverB[0] || hoverB[1] {
+		t.Fatalf("AddOnHover did not chain cleanly: hoverA=%v hoverB=%v", hoverA, hoverB)
+	}
+}

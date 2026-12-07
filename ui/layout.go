@@ -492,7 +492,7 @@ func (v *View) layoutNodeAt(id NodeID, x, y, availW, availH float32, forceW, for
 			scratchBase := len(v.layoutChildScratch)
 			for ch := n.firstChild; ch != 0; ch = v.nodes[ch].nextSibling {
 				cn := &v.nodes[ch]
-				if cn.isCollapsed() {
+				if cn.isCollapsed() || v.isTransparentEmptyScope(ch) {
 					v.layoutNodeAt(ch, insets.Left, insets.Top, 0, 0, true, true, true, rtl)
 					continue
 				}
@@ -660,6 +660,34 @@ func (v *View) isScopeAllFloat(id NodeID) bool {
 		hasFloatChild = true
 	}
 	return hasFloatChild
+}
+
+func (v *View) isTransparentEmptyScope(id NodeID) bool {
+	if id == 0 || int(id) >= len(v.nodes) {
+		return false
+	}
+	n := &v.nodes[id]
+	if n.kind != nodeScope || n.isCollapsed() {
+		return false
+	}
+	if n.sizeAt(0).Kind != SizeAuto || n.sizeAt(1).Kind != SizeAuto {
+		return false
+	}
+	if n.coldPaint != 0 || n.layoutFlags != 0 {
+		return false
+	}
+	if n.coldLayout != 0 {
+		cl := &v.coldLayouts[n.coldLayout]
+		if cl.pad != (Edge{}) || cl.extraIdx != 0 || cl.scrollIdx != 0 || cl.gridIdx != 0 || cl.anchorIdx != 0 || cl.hookIdx != 0 {
+			return false
+		}
+	}
+	for ch := n.firstChild; ch != 0; ch = v.nodes[ch].nextSibling {
+		if !v.nodes[ch].isCollapsed() && !v.isTransparentEmptyScope(ch) {
+			return false
+		}
+	}
+	return true
 }
 
 func (v *View) effectiveAxis(id NodeID, axis int) Size {

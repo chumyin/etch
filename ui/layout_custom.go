@@ -109,7 +109,7 @@ func (v *View) layoutCustom(id NodeID, custom CustomLayout, rtl bool, insets Edg
 
 	for ch := n.firstChild; ch != 0; ch = v.nodes[ch].nextSibling {
 		cn := &v.nodes[ch]
-		if !measureOnly && cn.isCollapsed() {
+		if !measureOnly && (cn.isCollapsed() || v.isTransparentEmptyScope(ch)) {
 			v.layoutNodeAt(ch, 0, 0, 0, 0, true, true, true, rtl)
 			continue
 		}
@@ -117,7 +117,7 @@ func (v *View) layoutCustom(id NodeID, custom CustomLayout, rtl bool, insets Edg
 			hasFloat = true
 			continue
 		}
-		if cn.isCollapsed() {
+		if cn.isCollapsed() || v.isTransparentEmptyScope(ch) {
 			continue
 		}
 		v.customChildScratch = append(v.customChildScratch, ch)

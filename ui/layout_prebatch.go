@@ -25,7 +25,7 @@ func (v *View) preLayoutWrapOrColChildren(parent NodeID, childAvailW float32, rt
 	count := 0
 	for ch := n.firstChild; ch != 0; ch = v.nodes[ch].nextSibling {
 		cn := &v.nodes[ch]
-		if !cn.isCollapsed() && !v.isEffectiveFloat(ch) {
+		if !cn.isCollapsed() && !v.isEffectiveFloat(ch) && !v.isTransparentEmptyScope(ch) {
 			count++
 			if hasScroll || isRoot || count >= uiPreLayoutMinChildren {
 				break
@@ -53,7 +53,7 @@ func (v *View) preLayoutWrapOrColChildren(parent NodeID, childAvailW float32, rt
 	}
 	for ch := n.firstChild; ch != 0; ch = v.nodes[ch].nextSibling {
 		cn := &v.nodes[ch]
-		if cn.isCollapsed() || v.isEffectiveFloat(ch) {
+		if cn.isCollapsed() || v.isEffectiveFloat(ch) || v.isTransparentEmptyScope(ch) {
 			continue
 		}
 		if trackY {
@@ -114,7 +114,7 @@ func (v *View) collectNodeTexts(id NodeID, availW float32, parentRTL bool, depth
 		subCnt := 0
 		for ch := n.firstChild; ch != 0; ch = v.nodes[ch].nextSibling {
 			cn := &v.nodes[ch]
-			if !cn.isCollapsed() && !v.isEffectiveFloat(ch) {
+			if !cn.isCollapsed() && !v.isEffectiveFloat(ch) && !v.isTransparentEmptyScope(ch) {
 				subCnt++
 				if subCnt >= uiPreLayoutMinChildren {
 					return
@@ -202,7 +202,7 @@ func (v *View) collectNodeTexts(id NodeID, availW float32, parentRTL bool, depth
 		return
 	}
 	for ch := n.firstChild; ch != 0; ch = v.nodes[ch].nextSibling {
-		if v.isEffectiveFloat(ch) {
+		if v.isEffectiveFloat(ch) || v.isTransparentEmptyScope(ch) {
 			continue
 		}
 		v.collectNodeTexts(ch, innerW, rtl, depth+1)
@@ -213,7 +213,7 @@ func (v *View) collectRowChildTexts(n *hotNode, innerW float32, rtl bool, depth 
 	if innerW <= 0 {
 		for ch := n.firstChild; ch != 0; ch = v.nodes[ch].nextSibling {
 			cn := &v.nodes[ch]
-			if cn.isCollapsed() || v.isEffectiveFloat(ch) {
+			if cn.isCollapsed() || v.isEffectiveFloat(ch) || v.isTransparentEmptyScope(ch) {
 				continue
 			}
 			cw := innerW
@@ -231,7 +231,7 @@ func (v *View) collectRowChildTexts(n *hotNode, innerW float32, rtl bool, depth 
 	hasMaxClamp := false
 	for ch := n.firstChild; ch != 0; ch = v.nodes[ch].nextSibling {
 		cn := &v.nodes[ch]
-		if cn.isCollapsed() || v.isEffectiveFloat(ch) {
+		if cn.isCollapsed() || v.isEffectiveFloat(ch) || v.isTransparentEmptyScope(ch) {
 			continue
 		}
 		flowCnt++
@@ -278,7 +278,7 @@ func (v *View) collectRowChildTexts(n *hotNode, innerW float32, rtl bool, depth 
 	remW := innerW - fixedW - totalGaps
 	for ch := n.firstChild; ch != 0; ch = v.nodes[ch].nextSibling {
 		cn := &v.nodes[ch]
-		if cn.isCollapsed() || v.isEffectiveFloat(ch) {
+		if cn.isCollapsed() || v.isEffectiveFloat(ch) || v.isTransparentEmptyScope(ch) {
 			continue
 		}
 		var cMinW float32
@@ -364,7 +364,7 @@ func (v *View) collectGridChildTexts(n *hotNode, innerW float32, rtl bool, depth
 	uncertain := ncols == 0
 	for ch := n.firstChild; ch != 0; ch = v.nodes[ch].nextSibling {
 		cn := &v.nodes[ch]
-		if cn.isCollapsed() || v.isEffectiveFloat(ch) {
+		if cn.isCollapsed() || v.isEffectiveFloat(ch) || v.isTransparentEmptyScope(ch) {
 			continue
 		}
 		cw := float32(-1)
