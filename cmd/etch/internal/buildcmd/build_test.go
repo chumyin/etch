@@ -4,8 +4,13 @@ import (
 	"bytes"
 	"debug/pe"
 	"encoding/binary"
+	"image"
+	"image/color"
+	"image/png"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"unicode/utf16"
@@ -247,6 +252,162 @@ func TestBuildBundleLinuxCreatesAppDir(t *testing.T) {
 	}
 	if !strings.Contains(string(appRun), `'My Demo App'`) {
 		t.Fatalf("expected quoted binary name in AppRun:\n%s", string(appRun))
+	}
+}
+
+func makeSquarePNGBytes(t *testing.T, size int) []byte {
+	t.Helper()
+	img := image.NewNRGBA(image.Rect(0, 0, size, size))
+	for y := range size {
+		for x := range size {
+			img.SetNRGBA(x, y, color.NRGBA{R: 60, G: 120, B: 220, A: 255})
+		}
+	}
+	var b bytes.Buffer
+	if err := png.Encode(&b, img); err != nil {
+		t.Fatal(err)
+	}
+	return b.Bytes()
+}
+
+func TestBuildFromEtchJSONAndFeatures(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module example.com/manifestapp\n\ngo 1.24\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(dir, "cmd/app"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "cmd/app/main.go"), []byte("package main\nfunc main() {}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(dir, "assets"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "assets/icon.png"), makeSquarePNGBytes(t, 128), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(dir, "locales"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.WriteFile(filepath.Join(dir, "locales/en.json"), []byte(`{"hello":"Hello"}`), 0o644)
+	_ = os.WriteFile(filepath.Join(dir, "locales/zh-Hans.json"), []byte(`{"hello":"你好"}`), 0o644)
+
+	_ = os.MkdirAll(filepath.Join(dir, "resources/darwin"), 0o755)
+	_ = os.MkdirAll(filepath.Join(dir, "resources/linux"), 0o755)
+	_ = os.WriteFile(filepath.Join(dir, "resources/common.txt"), []byte("common"), 0o644)
+	_ = os.WriteFile(filepath.Join(dir, "resources/darwin/mac.txt"), []byte("mac"), 0o644)
+	_ = os.WriteFile(filepath.Join(dir, "resources/linux/lin.txt"), []byte("lin"), 0o644)
+
+	manifest := `{
+  "name": "Manifest Demo",
+  "slug": "manifest-demo",
+  "id": "com.example.manifestdemo",
+  "version": "3.4.5",
+  "copyright": "Copyright © 2026 Etch Labs",
+  "main": "./cmd/app",
+  "out": "dist",
+  "icon": "assets/icon.png",
+  "i18n": {"dir": "locales", "source": "en"},
+  "fileAssociations": [{"ext": ["note"], "name": "Note File", "mimeType": "application/x-note", "role": "Editor"}],
+  "macos": {"minVersion": "14.0", "infoPlist": {"LSUIElement": true}}
+}`
+	if err := os.WriteFile(filepath.Join(dir, "etch.json"), []byte(manifest), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	appPath, err := Execute(Options{
+		WorkDir:  dir,
+		Bundle:   true,
+		Platform: "darwin/universal",
+		Strip:    true,
+	})
+	if err != nil {
+		t.Fatalf("Execute darwin/universal failed: %v", err)
+	}
+	if !strings.HasSuffix(appPath, filepath.Join("dist", "darwin-universal", "Manifest Demo.app")) {
+		t.Fatalf("unexpected bundle path: %s", appPath)
+	}
+	// Verify auto-generated catalog_gen.go.
+	if _, err := os.Stat(filepath.Join(dir, "locales", "catalog_gen.go")); err != nil {
+		t.Fatalf("expected auto-generated locales/catalog_gen.go: %v", err)
+	}
+	// Verify fat universal Mach-O binary.
+	binData, err := os.ReadFile(filepath.Join(appPath, "Contents", "MacOS", "Manifest Demo"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(binData) < 8 || binary.BigEndian.Uint32(binData[:4]) != 0xcafebabe || binary.BigEndian.Uint32(binData[4:8]) != 2 {
+		t.Fatalf("expected universal fat Mach-O with 2 slices")
+	}
+	// Verify PNG -> ICNS conversion, localizations, and resources.
+	for _, rel := range []string{
+		"Contents/Resources/AppIcon.icns",
+		"Contents/Resources/common.txt",
+		"Contents/Resources/mac.txt",
+		"Contents/Resources/en.lproj/InfoPlist.strings",
+		"Contents/Resources/zh_CN.lproj/InfoPlist.strings",
+	} {
+		if _, err := os.Stat(filepath.Join(appPath, rel)); err != nil {
+			t.Fatalf("missing bundle file %s: %v", rel, err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(appPath, "Contents/Resources/lin.txt")); !os.IsNotExist(err) {
+		t.Fatalf("linux resource should not be copied into darwin bundle")
+	}
+	plistBytes, err := os.ReadFile(filepath.Join(appPath, "Contents", "Info.plist"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	plist := string(plistBytes)
+	for _, want := range []string{
+		"<string>com.example.manifestdemo</string>",
+		"<string>14.0</string>",
+		"<key>LSUIElement</key>",
+		"<true/>",
+		"<string>zh_CN</string>",
+		"<string>note</string>",
+		"<string>Copyright © 2026 Etch Labs</string>",
+	} {
+		if !strings.Contains(plist, want) {
+			t.Fatalf("Info.plist missing %s:\n%s", want, plist)
+		}
+	}
+	if runtime.GOOS == "darwin" {
+		if out, err := exec.Command("codesign", "--verify", "--deep", "--strict", appPath).CombinedOutput(); err != nil {
+			t.Fatalf("ad-hoc codesign verify failed: %v\n%s", err, out)
+		}
+	}
+
+	// Verify Windows PNG icon auto-conversion + stale .syso cleanup.
+	stale := filepath.Join(dir, "cmd/app/rsrc_etch_stale_windows_amd64.syso")
+	if err := os.WriteFile(stale, []byte("stale"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	exeOut, err := Execute(Options{
+		WorkDir:  dir,
+		Bundle:   true,
+		Platform: "windows/amd64",
+		NoI18n:   true,
+	})
+	if err != nil {
+		t.Fatalf("Execute windows/amd64 failed: %v", err)
+	}
+	if _, err := os.Stat(stale); !os.IsNotExist(err) {
+		t.Fatalf("expected stale .syso to be cleaned up")
+	}
+	pf, err := pe.Open(exeOut)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pf.Close()
+	rsrcData, err := pf.Section(".rsrc").Data()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(rsrcData, utf16Bytes("Copyright © 2026 Etch Labs")) {
+		t.Fatalf("expected LegalCopyright in Windows .rsrc")
 	}
 }
 

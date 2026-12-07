@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -39,7 +40,13 @@ type winResGroup struct {
 	items  []winResLeaf
 }
 
-func writeWindowsSyso(pkgDir, targetArch, name, bundleID, version, iconPath string) (string, error) {
+func writeWindowsSyso(pkgDir, targetArch, name, displayName, bundleID, version, copyright string, icoBytes []byte) (string, error) {
+	// Clean up stale temporary Etch .syso files from interrupted builds.
+	if stale, err := filepath.Glob(filepath.Join(pkgDir, "rsrc_etch_*_windows_*.syso")); err == nil {
+		for _, p := range stale {
+			_ = os.Remove(p)
+		}
+	}
 	machine, relocType, err := coffTargetForArch(targetArch)
 	if err != nil {
 		return "", err
@@ -50,16 +57,15 @@ func writeWindowsSyso(pkgDir, targetArch, name, bundleID, version, iconPath stri
 	if version == "" {
 		version = "0.1.0"
 	}
+	if displayName == "" {
+		displayName = name
+	}
 
 	var groups []winResGroup
-	if iconPath != "" {
-		rawIcon, rerr := os.ReadFile(iconPath)
-		if rerr != nil {
-			return "", fmt.Errorf("read windows icon %q: %w", iconPath, rerr)
-		}
-		icons, groupData, ierr := parseICOForResources(rawIcon)
+	if len(icoBytes) > 0 {
+		icons, groupData, ierr := parseICOForResources(icoBytes)
 		if ierr != nil {
-			return "", fmt.Errorf("parse windows icon %q: %w", iconPath, ierr)
+			return "", fmt.Errorf("parse windows icon: %w", ierr)
 		}
 		if len(icons) > 0 {
 			groups = append(groups, winResGroup{typeID: rtIcon, items: icons})
@@ -67,7 +73,7 @@ func writeWindowsSyso(pkgDir, targetArch, name, bundleID, version, iconPath stri
 		}
 	}
 
-	verBytes := buildVSVersionInfo(name, bundleID, version)
+	verBytes := buildVSVersionInfo(displayName, bundleID, version, copyright)
 	groups = append(groups, winResGroup{
 		typeID: rtVersion,
 		items:  []winResLeaf{{id: 1, data: verBytes}},
@@ -307,7 +313,7 @@ func buildVersionBlock(wValueLen, wType uint16, key string, value []byte, childr
 	return buf
 }
 
-func buildVSVersionInfo(name, bundleID, version string) []byte {
+func buildVSVersionInfo(name, bundleID, version, copyright string) []byte {
 	v0, v1, v2, v3 := parseVersion4(version)
 	verStr := fmt.Sprintf("%d.%d.%d.%d", v0, v1, v2, v3)
 	ms := (uint32(v0) << 16) | uint32(v1)
@@ -333,9 +339,14 @@ func buildVSVersionInfo(name, bundleID, version string) []byte {
 		strEntry("EtchIdentifier", bundleID),
 		strEntry("FileDescription", name),
 		strEntry("FileVersion", verStr),
+	}
+	if copyright != "" {
+		strEntries = append(strEntries, strEntry("LegalCopyright", copyright))
+	}
+	strEntries = append(strEntries,
 		strEntry("ProductName", name),
 		strEntry("ProductVersion", version),
-	}
+	)
 	strTable := buildVersionBlock(0, 1, "040904b0", nil, strEntries...)
 	strFileInfo := buildVersionBlock(0, 1, "StringFileInfo", nil, strTable)
 

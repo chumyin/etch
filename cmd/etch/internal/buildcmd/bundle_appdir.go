@@ -5,21 +5,37 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+
+	"github.com/ekesti/etch/cmd/etch/internal/appconfig"
+	"github.com/ekesti/etch/cmd/etch/internal/iconcmd"
 )
 
-func buildLinuxAppDir(opts Options, name, ldflags string) (string, error) {
-	bundleDir := opts.Out
-	if bundleDir == "" {
-		bundleDir = filepath.Join(opts.WorkDir, name+".AppDir")
-	} else if !strings.HasSuffix(bundleDir, ".AppDir") {
-		bundleDir += ".AppDir"
+func buildLinuxAppDir(opts Options, cfg *appconfig.Config, name, ldflags string) (string, error) {
+	finalDir := opts.Out
+	if finalDir == "" {
+		finalDir = filepath.Join(opts.WorkDir, name+".AppDir")
+	} else {
+		if !filepath.IsAbs(finalDir) {
+			finalDir = filepath.Join(opts.WorkDir, finalDir)
+		}
+		if st, err := os.Stat(finalDir); err == nil && st.IsDir() && !strings.HasSuffix(finalDir, ".AppDir") {
+			finalDir = filepath.Join(finalDir, name+".AppDir")
+		} else if !strings.HasSuffix(finalDir, ".AppDir") {
+			finalDir += ".AppDir"
+		}
 	}
-	if !filepath.IsAbs(bundleDir) {
-		bundleDir = filepath.Join(opts.WorkDir, bundleDir)
+	if err := os.MkdirAll(filepath.Dir(finalDir), 0o755); err != nil {
+		return "", err
 	}
+	stageDir, err := os.MkdirTemp(filepath.Dir(finalDir), ".staging-appdir-*")
+	if err != nil {
+		return "", err
+	}
+	defer os.RemoveAll(stageDir)
 
-	usrBin := filepath.Join(bundleDir, "usr", "bin")
+	usrBin := filepath.Join(stageDir, "usr", "bin")
 	if err := os.MkdirAll(usrBin, 0o755); err != nil {
 		return "", err
 	}
@@ -29,40 +45,63 @@ func buildLinuxAppDir(opts Options, name, ldflags string) (string, error) {
 	}
 
 	appRun := fmt.Sprintf("#!/bin/sh\nHERE=\"$(dirname \"$(readlink -f \"$0\")\")\"\nAPP_BIN=\"$HERE/usr/bin/\"%s\nexec \"$APP_BIN\" \"$@\"\n", posixSingleQuote(name))
-	if err := os.WriteFile(filepath.Join(bundleDir, "AppRun"), []byte(appRun), 0o755); err != nil {
+	if err := os.WriteFile(filepath.Join(stageDir, "AppRun"), []byte(appRun), 0o755); err != nil {
 		return "", err
 	}
 
 	var iconExt string
+	var iconBytes []byte
 	if opts.Icon != "" {
-		ext := strings.ToLower(filepath.Ext(opts.Icon))
+		resIcon, err := iconcmd.Resolve(iconcmd.ResolveOptions{
+			TargetOS: "linux",
+			Icon:     opts.Icon,
+		})
+		if err != nil {
+			return "", err
+		}
 		var iconSubDir string
-		switch ext {
-		case ".svg":
-			iconSubDir = filepath.Join(bundleDir, "usr", "share", "icons", "hicolor", "scalable", "apps")
-		case ".png":
-			iconSubDir = filepath.Join(bundleDir, "usr", "share", "icons", "hicolor", "256x256", "apps")
+		switch {
+		case len(resIcon.SVG) > 0:
+			iconExt = ".svg"
+			iconBytes = resIcon.SVG
+			iconSubDir = filepath.Join(stageDir, "usr", "share", "icons", "hicolor", "scalable", "apps")
+		case len(resIcon.PNG) > 0:
+			iconExt = ".png"
+			iconBytes = resIcon.PNG
+			iconSubDir = filepath.Join(stageDir, "usr", "share", "icons", "hicolor", "256x256", "apps")
 		default:
 			return "", fmt.Errorf("linux AppDir icon %q must be .svg or .png", opts.Icon)
 		}
-		iconExt = ext
 		if err := os.MkdirAll(iconSubDir, 0o755); err != nil {
 			return "", err
 		}
-		if err := copyFile(opts.Icon, filepath.Join(iconSubDir, name+ext), 0o644); err != nil {
+		if err := os.WriteFile(filepath.Join(iconSubDir, name+iconExt), iconBytes, 0o644); err != nil {
 			return "", err
 		}
-		if err := copyFile(opts.Icon, filepath.Join(bundleDir, name+ext), 0o644); err != nil {
+		if err := os.WriteFile(filepath.Join(stageDir, name+iconExt), iconBytes, 0o644); err != nil {
 			return "", err
 		}
 	}
 
-	desktop := buildLinuxDesktopFile(name, opts.BundleID, iconExt != "", opts.URLSchemes)
-	if err := os.WriteFile(filepath.Join(bundleDir, name+".desktop"), []byte(desktop), 0o644); err != nil {
+	if cfg != nil {
+		resFiles, err := cfg.CollectResources(opts.TargetOS, opts.TargetArch)
+		if err != nil {
+			return "", err
+		}
+		if err := copyResources(resFiles, filepath.Join(stageDir, "usr", "share", cfg.Slug)); err != nil {
+			return "", err
+		}
+	}
+
+	desktop := buildLinuxDesktopFile(name, opts.BundleID, iconExt != "", opts.URLSchemes, cfg)
+	if err := os.WriteFile(filepath.Join(stageDir, name+".desktop"), []byte(desktop), 0o644); err != nil {
 		return "", err
 	}
 
-	return bundleDir, nil
+	if err := replacePath(stageDir, finalDir); err != nil {
+		return "", err
+	}
+	return finalDir, nil
 }
 
 func posixSingleQuote(s string) string {
@@ -87,11 +126,14 @@ func desktopExecArg(s string) string {
 	return b.String()
 }
 
-func buildLinuxDesktopFile(name, bundleID string, hasIcon bool, schemes []string) string {
+func buildLinuxDesktopFile(name, bundleID string, hasIcon bool, schemes []string, cfg *appconfig.Config) string {
 	var b strings.Builder
 	b.WriteString("[Desktop Entry]\n")
 	b.WriteString("Type=Application\n")
 	fmt.Fprintf(&b, "Name=%s\n", name)
+	if cfg != nil && cfg.Linux.Comment != "" {
+		fmt.Fprintf(&b, "Comment=%s\n", cfg.Linux.Comment)
+	}
 	fmt.Fprintf(&b, "Exec=%s %%U\n", desktopExecArg(name))
 	if hasIcon {
 		fmt.Fprintf(&b, "Icon=%s\n", name)
@@ -99,18 +141,61 @@ func buildLinuxDesktopFile(name, bundleID string, hasIcon bool, schemes []string
 	if bundleID != "" {
 		fmt.Fprintf(&b, "StartupWMClass=%s\n", bundleID)
 	}
-	b.WriteString("Categories=Utility;\n")
-	if len(schemes) > 0 {
-		b.WriteString("MimeType=")
-		for _, s := range schemes {
-			s = strings.TrimSpace(strings.TrimSuffix(s, "://"))
-			if s != "" {
-				fmt.Fprintf(&b, "x-scheme-handler/%s;", s)
+	cats := []string{"Utility"}
+	if cfg != nil && len(cfg.Linux.Categories) > 0 {
+		cats = cfg.Linux.Categories
+	}
+	b.WriteString("Categories=" + strings.Join(cats, ";") + ";\n")
+
+	var mimes []string
+	for _, s := range schemes {
+		s = strings.TrimSpace(strings.TrimSuffix(s, "://"))
+		if s != "" {
+			mimes = append(mimes, "x-scheme-handler/"+s)
+		}
+	}
+	if cfg != nil {
+		slug := cfg.Slug
+		if slug == "" {
+			slug = appconfig.Slugify(name)
+		}
+		for _, fa := range cfg.FileAssociations {
+			mt := fa.MimeType
+			if mt == "" && len(fa.Ext) > 0 {
+				mt = "application/x-" + slug + "-" + strings.ToLower(fa.Ext[0])
+			}
+			if mt != "" && !slices.Contains(mimes, mt) {
+				mimes = append(mimes, mt)
 			}
 		}
-		b.WriteByte('\n')
+	}
+	if len(mimes) > 0 {
+		b.WriteString("MimeType=" + strings.Join(mimes, ";") + ";\n")
 	}
 	return b.String()
+}
+
+func copyResources(res []appconfig.Resource, dstDir string) error {
+	if len(res) == 0 {
+		return nil
+	}
+	if err := os.MkdirAll(dstDir, 0o755); err != nil {
+		return err
+	}
+	for _, r := range res {
+		dst := filepath.Join(dstDir, filepath.FromSlash(r.RelPath))
+		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+			return err
+		}
+		mode := r.Mode
+		if mode == 0 {
+			mode = 0o644
+		}
+		if err := copyFile(r.Src, dst, mode); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func copyFile(src, dst string, mode os.FileMode) error {
@@ -119,12 +204,12 @@ func copyFile(src, dst string, mode os.FileMode) error {
 		return err
 	}
 	defer in.Close()
-	out, err := os.OpenFile(dst, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, mode)
+	out, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, mode)
 	if err != nil {
 		return err
 	}
 	if _, err := io.Copy(out, in); err != nil {
-		_ = out.Close()
+		out.Close()
 		return err
 	}
 	return out.Close()
