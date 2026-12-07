@@ -23,11 +23,11 @@ func TestParseCLIChainStepAndRuleBuild(t *testing.T) {
 		t.Fatalf("unexpected parsed step: %+v", st)
 	}
 
-	wu, err := parseCLIChainStep(`unless:prev.idle == true => wait-until:audit-idle?idle == true@2s`)
+	wu, err := parseCLIChainStep(`unless:prev.idle == true => wait-until:audit idle?idle == true@2s`)
 	if err != nil {
 		t.Fatalf("parseCLIChainStep wait-until: %v", err)
 	}
-	if wu.Unless != "prev.idle == true" || wu.WaitUntil == nil || wu.WaitUntil.Cmd != "audit-idle" || wu.WaitUntil.TimeoutMS != 2000 {
+	if wu.Unless != "prev.idle == true" || wu.WaitUntil == nil || wu.WaitUntil.Cmd != "audit idle" || wu.WaitUntil.TimeoutMS != 2000 {
 		t.Fatalf("unexpected wait-until step: %+v", wu)
 	}
 

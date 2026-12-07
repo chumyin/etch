@@ -2,6 +2,7 @@ package etch
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"slices"
@@ -494,32 +495,39 @@ func startDevControl() {
 			})
 			return out, nil
 		}),
-		ctl.RegisterCommand("reload_prepare", func(args []string) (any, error) {
-			var snap devReloadSnapshot
-			onMain(func() {
-				snap = captureDevReloadSnapshot()
-			})
-			noQuit := len(args) > 0 && strings.EqualFold(args[0], "noquit")
-			if !noQuit {
-				// Let the control server encode and flush the response line before quitting.
-				time.AfterFunc(15*time.Millisecond, func() {
-					App.quitForReload()
-				})
+		ctl.RegisterCommand(ctl.CmdSession, func(args []string) (any, error) {
+			if len(args) == 0 {
+				return nil, errors.New("usage: session <reload-prepare [noquit]|reload-clear|quit [reloading]>")
 			}
-			return snap, nil
-		}),
-		ctl.RegisterCommand("reload_clear", func(_ []string) (any, error) {
-			ClearReloadState()
-			return map[string]bool{"cleared": true}, nil
+			sub := strings.ToLower(args[0])
+			switch sub {
+			case "reload-prepare":
+				var snap devReloadSnapshot
+				onMain(func() {
+					snap = captureDevReloadSnapshot()
+				})
+				noQuit := len(args) > 1 && strings.EqualFold(args[1], "noquit")
+				if !noQuit {
+					// Let the control server encode and flush the response line before quitting.
+					time.AfterFunc(15*time.Millisecond, func() {
+						App.quitForReload()
+					})
+				}
+				return snap, nil
+			case "reload-clear":
+				ClearReloadState()
+				return map[string]bool{"cleared": true}, nil
+			case "quit":
+				reloading := len(args) > 1 && strings.EqualFold(args[1], "reloading")
+				time.AfterFunc(10*time.Millisecond, func() {
+					App.quitWith(reloading)
+				})
+				return map[string]bool{"quitting": true}, nil
+			default:
+				return nil, fmt.Errorf("unknown session subcommand %q (expected reload-prepare|reload-clear|quit)", sub)
+			}
 		}),
 		ctl.RegisterRawCommand("devparam", devparam.HandleCtlCommand),
-		ctl.RegisterCommand("app_quit", func(args []string) (any, error) {
-			reloading := len(args) > 0 && strings.EqualFold(args[0], "reloading")
-			time.AfterFunc(10*time.Millisecond, func() {
-				App.quitWith(reloading)
-			})
-			return map[string]bool{"quitting": true}, nil
-		}),
 	}
 
 	devMu.Lock()

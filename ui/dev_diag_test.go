@@ -78,8 +78,8 @@ func TestAuditLayoutDetectorsAndCtl(t *testing.T) {
 	defer cl.Close()
 
 	var audit ctl.AuditLayoutResult
-	if err := cl.DoJSON(ctl.CmdAuditLayout, &audit); err != nil {
-		t.Fatalf("audit-layout: %v", err)
+	if err := cl.DoJSON(ctl.CmdAudit+" layout", &audit); err != nil {
+		t.Fatalf("audit layout: %v", err)
 	}
 	if audit.NodeCount < 6 {
 		t.Fatalf("expected NodeCount >= 6, got %d", audit.NodeCount)
@@ -135,8 +135,8 @@ func TestAuditIdleDetectorsAndCtl(t *testing.T) {
 
 	// Settled initially -> Idle == true.
 	var idleRes ctl.AuditIdleResult
-	if err := cl.DoJSON(ctl.CmdAuditIdle, &idleRes); err != nil {
-		t.Fatalf("audit-idle: %v", err)
+	if err := cl.DoJSON(ctl.CmdAudit+" idle", &idleRes); err != nil {
+		t.Fatalf("audit idle: %v", err)
 	}
 	if !idleRes.Idle || idleRes.ActiveMotions != 0 || idleRes.PendingScopes != 0 || len(idleRes.Blockers) != 0 {
 		t.Fatalf("expected clean idle result, got %+v", idleRes)
@@ -149,8 +149,8 @@ func TestAuditIdleDetectorsAndCtl(t *testing.T) {
 	tv.View.Surface().MarkDirty(input.DirtyMotion | input.DirtyTree)
 
 	var busyRes ctl.AuditIdleResult
-	if err := cl.DoJSON(ctl.CmdAuditIdle, &busyRes); err != nil {
-		t.Fatalf("audit-idle busy: %v", err)
+	if err := cl.DoJSON(ctl.CmdAudit+" idle", &busyRes); err != nil {
+		t.Fatalf("audit idle busy: %v", err)
 	}
 	if busyRes.Idle || busyRes.ActiveMotions != 1 || busyRes.PendingScopes != 1 || len(busyRes.Blockers) < 2 {
 		t.Fatalf("expected busy audit-idle result with motion+scope blockers, got %+v", busyRes)
@@ -159,8 +159,8 @@ func TestAuditIdleDetectorsAndCtl(t *testing.T) {
 	// Settle everything and re-verify Idle == true.
 	tv.Settle(30)
 	var settledRes ctl.AuditIdleResult
-	if err := cl.DoJSON(ctl.CmdAuditIdle, &settledRes); err != nil {
-		t.Fatalf("audit-idle settled: %v", err)
+	if err := cl.DoJSON(ctl.CmdAudit+" idle", &settledRes); err != nil {
+		t.Fatalf("audit idle settled: %v", err)
 	}
 	if !settledRes.Idle || settledRes.ActiveMotions != 0 || settledRes.PendingScopes != 0 {
 		t.Fatalf("expected settled idle=true, got %+v", settledRes)
@@ -246,8 +246,8 @@ func TestNodeOverrideNonDestructiveAndCtl(t *testing.T) {
 	}
 	payload, _ := json.Marshal(patch)
 	var setRes ctl.NodeOverrideResult
-	if err := cl.DoJSON(fmt.Sprintf("%s set %s", ctl.CmdNodeOverride, payload), &setRes); err != nil {
-		t.Fatalf("node-override set: %v", err)
+	if err := cl.DoJSON(fmt.Sprintf("%s override set %s", ctl.CmdNode, payload), &setRes); err != nil {
+		t.Fatalf("node override set: %v", err)
 	}
 	if len(setRes.Active) != 1 || setRes.Active[0].TestID != "card" {
 		t.Fatalf("unexpected node-override set active: %+v", setRes)
@@ -288,8 +288,8 @@ func TestNodeOverrideNonDestructiveAndCtl(t *testing.T) {
 	hideTrue := true
 	hidePayload, _ := json.Marshal(ctl.NodeOverridePatch{NodeID: cardID, Hidden: &hideTrue})
 	var hideRes ctl.NodeOverrideResult
-	if err := cl.DoJSON(fmt.Sprintf("%s set %s", ctl.CmdNodeOverride, hidePayload), &hideRes); err != nil {
-		t.Fatalf("node-override set hidden: %v", err)
+	if err := cl.DoJSON(fmt.Sprintf("%s override set %s", ctl.CmdNode, hidePayload), &hideRes); err != nil {
+		t.Fatalf("node override set hidden: %v", err)
 	}
 	tv.StepFrame(48 * time.Millisecond)
 	hidPx := pixelAt(20, 20)
@@ -297,10 +297,18 @@ func TestNodeOverrideNonDestructiveAndCtl(t *testing.T) {
 		t.Fatalf("expected black background when Hidden=true override active, got %v", hidPx)
 	}
 
-	// Get overrides via ctl.
+	// Get overrides and single node info via ctl.
+	var singleNode ui.DevNodeInfo
+	if err := cl.DoJSON(fmt.Sprintf("%s get %d", ctl.CmdNode, cardID), &singleNode); err != nil {
+		t.Fatalf("node get: %v", err)
+	}
+	if uint64(singleNode.ID) != cardID || singleNode.TestID != "card" {
+		t.Fatalf("unexpected node get result: %+v", singleNode)
+	}
+
 	var getRes ctl.NodeOverrideResult
-	if err := cl.DoJSON(ctl.CmdNodeOverride+" get", &getRes); err != nil {
-		t.Fatalf("node-override get: %v", err)
+	if err := cl.DoJSON(ctl.CmdNode+" override get", &getRes); err != nil {
+		t.Fatalf("node override get: %v", err)
 	}
 	if len(getRes.Active) != 1 || getRes.Active[0].Hidden == nil || !*getRes.Active[0].Hidden {
 		t.Fatalf("unexpected node-override get result: %+v", getRes)
@@ -308,8 +316,8 @@ func TestNodeOverrideNonDestructiveAndCtl(t *testing.T) {
 
 	// Clear override -> restores original bounds and color!
 	var clearRes ctl.NodeOverrideResult
-	if err := cl.DoJSON(fmt.Sprintf("%s clear %d", ctl.CmdNodeOverride, cardID), &clearRes); err != nil {
-		t.Fatalf("node-override clear: %v", err)
+	if err := cl.DoJSON(fmt.Sprintf("%s override clear %d", ctl.CmdNode, cardID), &clearRes); err != nil {
+		t.Fatalf("node override clear: %v", err)
 	}
 	if len(clearRes.Active) != 0 || clearRes.GoSnippet != "" {
 		t.Fatalf("expected empty active overrides after clear, got %+v", clearRes)

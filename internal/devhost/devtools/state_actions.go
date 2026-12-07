@@ -97,9 +97,9 @@ func (s *Store) ExportCaptureJSON(captureID uint64) (string, error) {
 	var dump ctl.FrameCaptureDump
 	gotDump := false
 	if cli != nil {
-		cmd := ctl.CmdFrameCapture + " dump"
+		cmd := ctl.CmdXray + " dump"
 		if captureID != 0 {
-			cmd = fmt.Sprintf("%s dump %d", ctl.CmdFrameCapture, captureID)
+			cmd = fmt.Sprintf("%s dump %d", ctl.CmdXray, captureID)
 		}
 		if err := cli.DoJSON(cmd, &dump); err == nil && (dump.Summary.CaptureID != 0 || len(dump.Primitives) > 0) {
 			gotDump = true
@@ -284,7 +284,7 @@ func (s *Store) RequestMount(cfg ctl.MountConfig) error {
 		return err
 	}
 	var actual ctl.MountConfig
-	if err := cli.DoJSON(ctl.CmdDevMount+" set "+string(b), &actual); err != nil {
+	if err := cli.DoJSON(ctl.CmdMount+" set "+string(b), &actual); err != nil {
 		s.setErr(err)
 		return err
 	}
@@ -331,7 +331,7 @@ func (s *Store) CaptureFrameNow() error {
 		if cli == nil {
 			return
 		}
-		if err := cli.DoJSON(ctl.CmdFrameCapture+" now", &capSum); err != nil {
+		if err := cli.DoJSON(ctl.CmdXray+" now", &capSum); err != nil {
 			s.setErrData(err)
 			rpcErr = err
 			return
@@ -367,7 +367,7 @@ func (s *Store) ApplyNodeOverride(patch ctl.NodeOverridePatch) error {
 			return
 		}
 		var res ctl.NodeOverrideResult
-		if err := cli.DoJSON(ctl.CmdNodeOverride+" set "+string(b), &res); err != nil {
+		if err := cli.DoJSON(ctl.CmdNode+" override set "+string(b), &res); err != nil {
 			s.setErrData(err)
 			rpcErr = err
 			return
@@ -390,7 +390,7 @@ func (s *Store) ClearNodeOverride(nodeID uint64) error {
 		if cli == nil {
 			return
 		}
-		cmd := ctl.CmdNodeOverride + " clear"
+		cmd := ctl.CmdNode + " override clear"
 		if nodeID != 0 {
 			cmd += " " + strconv.FormatUint(nodeID, 10)
 		}
@@ -515,7 +515,7 @@ func (s *Store) SetOverlayMask(mode string) error {
 		if cli == nil {
 			return
 		}
-		if _, err := cli.Command("overlay set " + mode); err != nil {
+		if _, err := cli.Command("probe overlay set " + mode); err != nil {
 			s.setErrData(err)
 			rpcErr = err
 			return

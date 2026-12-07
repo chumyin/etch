@@ -4,20 +4,22 @@ package ctl
 // and Tier 0.5 GUI (DevToolsView) across standalone Process B and --live Process A.
 const (
 	CmdCapabilities = "capabilities"
-	CmdAuditLayout  = "audit-layout"
-	CmdAuditIdle    = "audit-idle"
-	CmdAuditParity  = "audit-parity"
-	CmdExplainInput = "explain-input"
-	CmdNodeOverride = "node-override"
-	CmdExplainPixel = "explain-pixel"
-	CmdFrameCapture = "frame-capture"
-	CmdJankBundle   = "jank-bundle"
+	CmdAudit        = "audit"
+	CmdInput        = "input"
+	CmdNode         = "node"
+	CmdPixel        = "pixel"
+	CmdXray         = "xray"
+	CmdJank         = "jank"
 	CmdVault        = "vault"
-	CmdDevMount     = "dev-mount"
-	CmdL1State      = "l1-state"
+	CmdMount        = "mount"
+	CmdL1           = "l1"
 	CmdTasks        = "tasks"
 	CmdCallsites    = "callsites"
 	CmdWarnings     = "warnings"
+	CmdFocus        = "focus"
+	CmdDiag         = "diag"
+	CmdProbe        = "probe"
+	CmdSession      = "session"
 	CmdScreenshot   = "screenshot"
 	CmdChain        = "chain"
 	CmdRule         = "rule"
@@ -115,13 +117,20 @@ type IdleBlocker struct {
 	Detail string `json:"detail,omitempty"`
 }
 
-// AuditIdleResult is returned by CmdAuditIdle.
+// AuditIdleResult is returned by CmdAudit idle.
 type AuditIdleResult struct {
 	Idle          bool          `json:"idle"`
 	ActiveMotions int           `json:"active_motions"`
 	PendingScopes int           `json:"pending_scopes"`
 	ActiveTasks   int           `json:"active_tasks,omitempty"`
 	Blockers      []IdleBlocker `json:"blockers,omitempty"`
+}
+
+// AuditAllResult is returned by CmdAudit all.
+type AuditAllResult struct {
+	Layout *AuditLayoutResult `json:"layout,omitempty"`
+	Idle   *AuditIdleResult   `json:"idle,omitempty"`
+	Parity *AuditParityResult `json:"parity,omitempty"`
 }
 
 // TaskInfo describes one active or historical scope-bound ui.Task goroutine execution.
@@ -160,7 +169,7 @@ type TasksResult struct {
 	History        []TaskInfo `json:"history,omitempty"`
 }
 
-// InputEventRecord captures pointer/key dispatch attribution for explain-input.
+// InputEventRecord captures pointer/key dispatch attribution for input log.
 type InputEventRecord struct {
 	Seq          uint64   `json:"seq"`
 	TimestampNS  int64    `json:"ts_ns"`
@@ -176,7 +185,7 @@ type InputEventRecord struct {
 	BlockedBy    string   `json:"blocked_by,omitempty"`
 }
 
-// ExplainInputResult is returned by CmdExplainInput.
+// ExplainInputResult is returned by CmdInput log.
 type ExplainInputResult struct {
 	Events []InputEventRecord `json:"events"`
 }

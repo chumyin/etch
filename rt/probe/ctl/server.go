@@ -500,43 +500,6 @@ func (s *Server) execLine(rawLine string, depth int) Response {
 		case "status":
 			return responseOK(s.buildStatus())
 
-		case "mask":
-			if len(args) == 0 || strings.EqualFold(args[0], "get") {
-				return responseOK(s.buildStatus())
-			}
-			op := strings.ToLower(args[0])
-			if len(args) < 2 {
-				return responseErr(errors.New("usage: mask [get|set <spec>|add <spec>|clear <spec>]"))
-			}
-			spec := strings.Join(args[1:], ",")
-			m := probe.ParseMask(spec)
-			switch op {
-			case "set":
-				s.rec.SetMask(m)
-			case "add":
-				s.rec.EnableMask(m)
-			case "clear":
-				s.rec.DisableMask(m)
-			default:
-				return responseErr(fmt.Errorf("unknown mask op %q", op))
-			}
-			return responseOK(s.buildStatus())
-
-		case "overlay":
-			if len(args) == 0 || strings.EqualFold(args[0], "get") {
-				return responseOK(map[string]string{"overlay": overlayName(s.rec.Overlay())})
-			}
-			val := args[0]
-			if strings.EqualFold(val, "set") {
-				if len(args) < 2 {
-					return responseErr(errors.New("usage: overlay set <off|damage|clips|rebuilds|layout|hits|all>"))
-				}
-				val = args[1]
-			}
-			mode := probe.ParseOverlayMode(val)
-			s.rec.SetOverlay(mode)
-			return responseOK(map[string]string{"overlay": overlayName(mode)})
-
 		case "summary":
 			sum := s.rec.Summary()
 			if len(args) > 0 && strings.EqualFold(args[0], "reset") {
@@ -546,55 +509,97 @@ func (s *Server) execLine(rawLine string, depth int) Response {
 
 		case "buckets":
 			since := int64(-1)
-			if len(args) > 0 {
-				v, err := strconv.ParseInt(args[0], 10, 64)
+			limit := 0
+			for i := 0; i < len(args); i++ {
+				a := args[i]
+				if val, ok := strings.CutPrefix(a, "--limit="); ok {
+					v, err := strconv.Atoi(val)
+					if err != nil || v < 0 {
+						return responseErr(fmt.Errorf("invalid --limit %q", val))
+					}
+					limit = v
+					continue
+				}
+				if a == "--limit" {
+					if i+1 >= len(args) {
+						return responseErr(errors.New("--limit requires a value"))
+					}
+					i++
+					v, err := strconv.Atoi(args[i])
+					if err != nil || v < 0 {
+						return responseErr(fmt.Errorf("invalid --limit %q", args[i]))
+					}
+					limit = v
+					continue
+				}
+				v, err := strconv.ParseInt(a, 10, 64)
 				if err != nil {
-					return responseErr(fmt.Errorf("invalid sinceSec %q: %w", args[0], err))
+					return responseErr(fmt.Errorf("invalid sinceSec %q: %w", a, err))
 				}
 				since = v
 			}
-			return responseOK(s.rec.RecentBuckets(nil, since))
+			recs := s.rec.RecentBuckets(nil, since)
+			if limit > 0 && len(recs) > limit {
+				recs = recs[len(recs)-limit:]
+			}
+			return responseOK(recs)
 
 		case "frames":
-			since, err := parseSinceSeq(args)
+			since, limit, err := parseSeqLimitArgs(args)
 			if err != nil {
 				return responseErr(err)
 			}
-			return responseOK(s.rec.RecentSince(nil, since))
+			recs := s.rec.RecentSince(nil, since)
+			if limit > 0 && len(recs) > limit {
+				recs = recs[len(recs)-limit:]
+			}
+			return responseOK(recs)
 
-		case "jank":
-			since, err := parseSinceSeq(args)
+		case CmdJank:
+			since, limit, err := parseSeqLimitArgs(args)
 			if err != nil {
 				return responseErr(err)
 			}
-			return responseOK(s.rec.RecentJank(nil, since))
-
-		case "inputs":
-			since, err := parseSinceSeq(args)
-			if err != nil {
-				return responseErr(err)
+			recs := s.rec.RecentJank(nil, since)
+			if limit > 0 && len(recs) > limit {
+				recs = recs[len(recs)-limit:]
 			}
-			return responseOK(s.rec.RecentInputs(nil, since))
+			return responseOK(recs)
 
 		case "scopes":
-			since, err := parseSinceSeq(args)
+			since, limit, err := parseSeqLimitArgs(args)
 			if err != nil {
 				return responseErr(err)
 			}
-			return responseOK(s.rec.RecentAttributionsSince(nil, since))
+			attrs := s.rec.RecentAttributionsSince(nil, since)
+			if limit > 0 && len(attrs) > limit {
+				attrs = attrs[len(attrs)-limit:]
+			}
+			return responseOK(attrs)
 
 		case "spans":
-			since, err := parseSinceSeq(args)
+			since, limit, err := parseSeqLimitArgs(args)
 			if err != nil {
 				return responseErr(err)
+			}
+			recs := s.rec.RecentSpans(nil, since)
+			if limit > 0 && len(recs) > limit {
+				recs = recs[len(recs)-limit:]
 			}
 			return responseOK(spanBundle{
 				Stats:   s.rec.SpanStats(nil),
-				Records: s.rec.RecentSpans(nil, since),
+				Records: recs,
 			})
 
 		case "memory":
-			gcStats := len(args) > 0 && strings.EqualFold(args[0], "gc")
+			gcStats := false
+			for _, a := range args {
+				if strings.EqualFold(a, "gc") || strings.EqualFold(a, "--gc") {
+					gcStats = true
+				} else {
+					return responseErr(fmt.Errorf("unknown memory argument %q (usage: memory [--gc|gc])", a))
+				}
+			}
 			var snap probe.MemSample
 			if s.hooks.SnapshotMemory != nil {
 				snap = s.hooks.SnapshotMemory(gcStats)
@@ -606,27 +611,12 @@ func (s *Server) execLine(rawLine string, depth int) Response {
 				Recent:   s.rec.RecentMemory(nil, 0),
 			})
 
-		case "trigger":
-			v, err := s.execTrigger(args)
+		case CmdProbe:
+			v, err := s.execProbe(args)
 			if err != nil {
 				return responseErr(err)
 			}
 			return responseOK(v)
-
-		case "capture":
-			v, err := s.execCapture(args)
-			if err != nil {
-				return responseErr(err)
-			}
-			return responseOK(v)
-
-		case "reset":
-			s.rec.Reset()
-			return responseOK(s.buildStatus())
-
-		case "release":
-			s.rec.Release()
-			return responseOK(s.buildStatus())
 		}
 	}
 
@@ -647,7 +637,84 @@ func (s *Server) execLine(rawLine string, depth int) Response {
 			return resp
 		}
 	}
-	return responseErr(fmt.Errorf("unknown command %q", cmd))
+	if hint := SuggestCommand(cmd, s.listCommands()); hint != "" {
+		return responseErr(fmt.Errorf("unknown command %q — did you mean %q? (run 'commands' to list)", cmd, hint))
+	}
+	return responseErr(fmt.Errorf("unknown command %q (run 'commands' to list)", cmd))
+}
+
+func (s *Server) execProbe(args []string) (any, error) {
+	if len(args) == 0 || strings.EqualFold(args[0], "status") {
+		return s.buildStatus(), nil
+	}
+	sub := strings.ToLower(args[0])
+	rest := args[1:]
+	switch sub {
+	case "mask":
+		if len(rest) == 0 || strings.EqualFold(rest[0], "get") {
+			return s.buildStatus(), nil
+		}
+		op := strings.ToLower(rest[0])
+		if len(rest) < 2 {
+			return nil, errors.New("usage: probe mask [get|set <spec>|add <spec>|clear <spec>]")
+		}
+		spec := strings.Join(rest[1:], ",")
+		m := probe.ParseMask(spec)
+		switch op {
+		case "set":
+			s.rec.SetMask(m)
+		case "add":
+			s.rec.EnableMask(m)
+		case "clear":
+			s.rec.DisableMask(m)
+		default:
+			return nil, fmt.Errorf("unknown probe mask op %q", op)
+		}
+		return s.buildStatus(), nil
+
+	case "overlay":
+		if len(rest) == 0 || strings.EqualFold(rest[0], "get") {
+			return map[string]string{"overlay": overlayName(s.rec.Overlay())}, nil
+		}
+		val := rest[0]
+		if strings.EqualFold(val, "set") {
+			if len(rest) < 2 {
+				return nil, errors.New("usage: probe overlay set <off|damage|clips|rebuilds|layout|hits|all>")
+			}
+			val = rest[1]
+		}
+		mode := probe.ParseOverlayMode(val)
+		s.rec.SetOverlay(mode)
+		return map[string]string{"overlay": overlayName(mode)}, nil
+
+	case "inputs":
+		since, limit, err := parseSeqLimitArgs(rest)
+		if err != nil {
+			return nil, err
+		}
+		recs := s.rec.RecentInputs(nil, since)
+		if limit > 0 && len(recs) > limit {
+			recs = recs[len(recs)-limit:]
+		}
+		return recs, nil
+
+	case "trigger":
+		return s.execTrigger(rest)
+
+	case "capture":
+		return s.execCapture(rest)
+
+	case "reset":
+		s.rec.Reset()
+		return s.buildStatus(), nil
+
+	case "release":
+		s.rec.Release()
+		return s.buildStatus(), nil
+
+	default:
+		return nil, fmt.Errorf("unknown probe subcommand %q (usage: probe <status|mask|overlay|trigger|capture|inputs|reset|release>)", sub)
+	}
 }
 
 func (s *Server) execTrigger(args []string) (any, error) {
@@ -737,11 +804,15 @@ func (s *Server) execCapture(args []string) (any, error) {
 		s.rec.ReleaseCapture()
 		return s.buildStatus().Capture, nil
 	case "dump":
-		since, err := parseSinceSeq(args[1:])
+		since, limit, err := parseSeqLimitArgs(args[1:])
 		if err != nil {
 			return nil, err
 		}
-		return s.rec.CapturedFrames(nil, since), nil
+		recs := s.rec.CapturedFrames(nil, since)
+		if limit > 0 && len(recs) > limit {
+			recs = recs[len(recs)-limit:]
+		}
+		return recs, nil
 	default:
 		return nil, fmt.Errorf("unknown capture subcommand %q", sub)
 	}
@@ -891,15 +962,64 @@ func (s *Server) buildStatus() statusView {
 	}
 }
 
-func parseSinceSeq(args []string) (uint64, error) {
-	if len(args) == 0 {
-		return 0, nil
+func parseSeqLimitArgs(args []string) (sinceSeq uint64, limit int, err error) {
+	seenPos := false
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if val, ok := strings.CutPrefix(a, "--since="); ok {
+			v, perr := strconv.ParseUint(val, 10, 64)
+			if perr != nil {
+				return 0, 0, fmt.Errorf("invalid --since %q: %w", val, perr)
+			}
+			sinceSeq = v
+			continue
+		}
+		if a == "--since" {
+			if i+1 >= len(args) {
+				return 0, 0, errors.New("--since requires a value")
+			}
+			i++
+			v, perr := strconv.ParseUint(args[i], 10, 64)
+			if perr != nil {
+				return 0, 0, fmt.Errorf("invalid --since %q: %w", args[i], perr)
+			}
+			sinceSeq = v
+			continue
+		}
+		if val, ok := strings.CutPrefix(a, "--limit="); ok {
+			v, perr := strconv.Atoi(val)
+			if perr != nil || v < 0 {
+				return 0, 0, fmt.Errorf("invalid --limit %q", val)
+			}
+			limit = v
+			continue
+		}
+		if a == "--limit" {
+			if i+1 >= len(args) {
+				return 0, 0, errors.New("--limit requires a value")
+			}
+			i++
+			v, perr := strconv.Atoi(args[i])
+			if perr != nil || v < 0 {
+				return 0, 0, fmt.Errorf("invalid --limit %q", args[i])
+			}
+			limit = v
+			continue
+		}
+		if strings.HasPrefix(a, "--") {
+			return 0, 0, fmt.Errorf("unknown flag %q", a)
+		}
+		if seenPos {
+			return 0, 0, fmt.Errorf("unexpected extra argument %q", a)
+		}
+		v, perr := strconv.ParseUint(a, 10, 64)
+		if perr != nil {
+			return 0, 0, fmt.Errorf("invalid sinceSeq %q: %w", a, perr)
+		}
+		sinceSeq = v
+		seenPos = true
 	}
-	v, err := strconv.ParseUint(args[0], 10, 64)
-	if err != nil {
-		return 0, fmt.Errorf("invalid sinceSeq %q: %w", args[0], err)
-	}
-	return v, nil
+	return sinceSeq, limit, nil
 }
 
 func formatMask(m probe.Mask) string {

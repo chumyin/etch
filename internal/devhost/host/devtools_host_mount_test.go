@@ -185,8 +185,8 @@ func TestMountManagerThreeTargetHotSwitchFullScreenAndFallback(t *testing.T) {
 
 	// 1. MountInWindow -> renders animated split drawer inside overlay, strict input bounds.
 	var mc ctl.MountConfig
-	if err := cli.DoJSON(`dev-mount set {"mode":"in_window","edge":"bottom","open":true,"height":220}`, &mc); err != nil {
-		t.Fatalf("dev-mount in_window: %v", err)
+	if err := cli.DoJSON(`mount set {"mode":"in_window","edge":"bottom","open":true,"height":220}`, &mc); err != nil {
+		t.Fatalf("mount in_window: %v", err)
 	}
 	if mc.Mode != ctl.MountInWindow || !mc.Open || len(mockB.Windows()) != 1 {
 		t.Fatalf("unexpected in_window state: mc=%+v wins=%d", mc, len(mockB.Windows()))
@@ -202,8 +202,8 @@ func TestMountManagerThreeTargetHotSwitchFullScreenAndFallback(t *testing.T) {
 	})
 
 	// 2. Hot-switch to MountAttachedPanel -> non-activating panel + CompanionTracker sync on move/resize.
-	if err := cli.DoJSON(`dev-mount set {"mode":"attached_panel","edge":"right","open":true,"width":340,"height":480}`, &mc); err != nil {
-		t.Fatalf("dev-mount attached_panel: %v", err)
+	if err := cli.DoJSON(`mount set {"mode":"attached_panel","edge":"right","open":true,"width":340,"height":480}`, &mc); err != nil {
+		t.Fatalf("mount attached_panel: %v", err)
 	}
 	if len(mockB.Windows()) != 2 {
 		t.Fatalf("expected 2 windows (parent + attached panel), got %d", len(mockB.Windows()))
@@ -249,8 +249,8 @@ func TestMountManagerThreeTargetHotSwitchFullScreenAndFallback(t *testing.T) {
 	}
 
 	// 3. Hot-switch to MountDetachedWindow -> closes attached panel, opens independent OS window.
-	if err := cli.DoJSON(`dev-mount set {"mode":"detached_window","open":true,"width":520,"height":620}`, &mc); err != nil {
-		t.Fatalf("dev-mount detached_window: %v", err)
+	if err := cli.DoJSON(`mount set {"mode":"detached_window","open":true,"width":520,"height":620}`, &mc); err != nil {
+		t.Fatalf("mount detached_window: %v", err)
 	}
 	if !panelWin.IsClosed() || len(mockB.Windows()) != 3 {
 		t.Fatalf("expected attached panel closed and 3rd detached window created, panelClosed=%v wins=%d", panelWin.IsClosed(), len(mockB.Windows()))

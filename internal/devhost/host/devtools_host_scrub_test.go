@@ -727,15 +727,15 @@ func TestScrubReplaysFrozenCaptureIDBlocksLiveScrollAndExitsOnEsc(t *testing.T) 
 	})
 	waitForPixel(t, h, 50, 50, [4]byte{40, 110, 230, 255})
 
-	// Test frame-capture dump RPC for Cap #1.
+	// Test xray dump RPC for Cap #1.
 	var dump ctl.FrameCaptureDump
 	cli, err := ctl.Dial(h.CtlAddr())
 	if err != nil {
 		t.Fatalf("ctl.Dial: %v", err)
 	}
 	defer cli.Close()
-	if err := cli.DoJSON(fmt.Sprintf("frame-capture dump %d", cap1ID), &dump); err != nil {
-		t.Fatalf("frame-capture dump %d failed: %v", cap1ID, err)
+	if err := cli.DoJSON(fmt.Sprintf("xray dump %d", cap1ID), &dump); err != nil {
+		t.Fatalf("xray dump %d failed: %v", cap1ID, err)
 	}
 	if dump.Summary.CaptureID != cap1ID || len(dump.Primitives) != 2 {
 		t.Fatalf("unexpected capture dump: %+v", dump)

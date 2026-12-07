@@ -61,8 +61,16 @@ func formatCtlResponse(sub string, data json.RawMessage, st term.Styler, opts ct
 		if out := FormatMemoryHuman(trimmed, st); out != "" {
 			return out
 		}
-	case "frames", "jank":
+	case "frames":
 		if out := formatFramesHuman(trimmed, st, opts.Limit); out != "" {
+			return out
+		}
+	case ctl.CmdJank:
+		if hasJSONKey(trimmed, "threshold_ms") {
+			if out := formatJankBundleHuman(trimmed, st, opts.Limit); out != "" {
+				return out
+			}
+		} else if out := formatFramesHuman(trimmed, st, opts.Limit); out != "" {
 			return out
 		}
 	case "scopes":
@@ -93,49 +101,45 @@ func formatCtlResponse(sub string, data json.RawMessage, st term.Styler, opts ct
 		if out := formatCapabilitiesHuman(trimmed, st); out != "" {
 			return out
 		}
-	case ctl.CmdAuditLayout:
-		if out := formatAuditLayoutHuman(trimmed, st, opts.Limit); out != "" {
+	case ctl.CmdAudit:
+		if out := formatAuditAllOrSubHuman(trimmed, st, opts.Limit); out != "" {
 			return out
 		}
-	case ctl.CmdAuditIdle:
-		if out := formatAuditIdleHuman(trimmed, st); out != "" {
-			return out
-		}
-	case ctl.CmdAuditParity:
-		if out := formatAuditParityHuman(trimmed, st); out != "" {
-			return out
-		}
-	case ctl.CmdExplainInput:
+	case ctl.CmdInput:
 		if out := formatExplainInputHuman(trimmed, st, opts.Limit); out != "" {
 			return out
 		}
-	case ctl.CmdExplainPixel:
+	case ctl.CmdPixel:
 		if out := formatExplainPixelHuman(trimmed, st); out != "" {
 			return out
 		}
-	case ctl.CmdFrameCapture:
+	case ctl.CmdXray:
 		if out := formatFrameCaptureHuman(trimmed, st, opts.Limit); out != "" {
 			return out
 		}
-	case ctl.CmdJankBundle:
-		if out := formatJankBundleHuman(trimmed, st, opts.Limit); out != "" {
-			return out
-		}
-	case ctl.CmdNodeOverride:
-		if out := formatNodeOverrideHuman(trimmed, st); out != "" {
-			return out
+	case ctl.CmdNode:
+		if hasJSONKey(trimmed, "active", "go_snippet") {
+			if out := formatNodeOverrideHuman(trimmed, st); out != "" {
+				return out
+			}
 		}
 	case ctl.CmdVault:
 		if out := formatVaultHuman(trimmed, st, opts.Limit); out != "" {
 			return out
 		}
-	case ctl.CmdDevMount:
+	case ctl.CmdMount:
 		if out := formatDevMountHuman(trimmed, st); out != "" {
 			return out
 		}
-	case ctl.CmdL1State:
+	case ctl.CmdL1:
 		if out := formatL1StateHuman(trimmed, st, opts.Limit); out != "" {
 			return out
+		}
+	case ctl.CmdProbe, "mask", "overlay":
+		if hasJSONKey(trimmed, "mask_names", "frames") {
+			if out := formatStatusHuman(trimmed, st); out != "" {
+				return out
+			}
 		}
 	case ctl.CmdTasks:
 		if out := formatTasksHuman(trimmed, st, opts.Limit); out != "" {
@@ -164,6 +168,45 @@ func formatCtlResponse(sub string, data json.RawMessage, st term.Styler, opts ct
 	}
 
 	return formatGenericJSONHuman(trimmed, st, opts.Limit)
+}
+
+func formatAuditAllOrSubHuman(data json.RawMessage, st term.Styler, limit int) string {
+	if !hasJSONKey(data, "node_count", "issues", "active_motions", "backend", "pixel_checked") && hasJSONKey(data, "layout", "idle", "parity") {
+		var all ctl.AuditAllResult
+		if err := json.Unmarshal(data, &all); err != nil {
+			return ""
+		}
+		var parts []string
+		if all.Layout != nil {
+			b, _ := json.Marshal(all.Layout)
+			if s := formatAuditLayoutHuman(b, st, limit); s != "" {
+				parts = append(parts, s)
+			}
+		}
+		if all.Idle != nil {
+			b, _ := json.Marshal(all.Idle)
+			if s := formatAuditIdleHuman(b, st); s != "" {
+				parts = append(parts, s)
+			}
+		}
+		if all.Parity != nil {
+			b, _ := json.Marshal(all.Parity)
+			if s := formatAuditParityHuman(b, st); s != "" {
+				parts = append(parts, s)
+			}
+		}
+		return strings.Join(parts, "\n\n")
+	}
+	if hasJSONKey(data, "node_count", "issues") {
+		return formatAuditLayoutHuman(data, st, limit)
+	}
+	if hasJSONKey(data, "idle", "active_motions") {
+		return formatAuditIdleHuman(data, st)
+	}
+	if hasJSONKey(data, "backend", "pixel_checked") {
+		return formatAuditParityHuman(data, st)
+	}
+	return ""
 }
 
 func formatCallsitesHuman(data json.RawMessage, st term.Styler) string {

@@ -29,32 +29,33 @@ func (f *fakeDevClient) Command(line string) (ctl.Response, error) {
 		return marshal(f.caps)
 	case "tree":
 		return marshal(f.nodes)
-	case ctl.CmdAuditLayout:
+	case ctl.CmdAudit:
+		if strings.Contains(line, "idle") {
+			return marshal(ctl.AuditIdleResult{Idle: true})
+		}
 		return marshal(ctl.AuditLayoutResult{NodeCount: len(f.nodes)})
-	case ctl.CmdAuditIdle:
-		return marshal(ctl.AuditIdleResult{Idle: true})
-	case ctl.CmdNodeOverride:
+	case ctl.CmdNode:
 		return marshal(ctl.NodeOverrideResult{})
-	case ctl.CmdFrameCapture:
+	case ctl.CmdXray:
 		if strings.Contains(line, "list") {
 			return marshal([]ctl.FrameCaptureSummary{f.capture})
 		}
 		return marshal(f.capture)
-	case ctl.CmdExplainPixel:
+	case ctl.CmdPixel:
 		return marshal(ctl.ExplainPixelResult{X: 12, Y: 24, Hex: "#38BDF8FF"})
-	case ctl.CmdJankBundle:
+	case ctl.CmdJank:
 		return marshal(ctl.JankBundleResult{ThresholdMS: 16.6})
-	case ctl.CmdExplainInput:
+	case ctl.CmdInput:
 		return marshal(ctl.ExplainInputResult{})
 	case ctl.CmdVault:
 		return marshal(map[string]any{"keys": []string{"scroll.main"}})
-	case ctl.CmdDevMount:
+	case ctl.CmdMount:
 		return marshal(ctl.MountConfig{Mode: ctl.MountInWindow, Edge: "bottom", Open: true})
 	case "env":
 		return marshal(EnvState{Dark: true, Scale: 2})
 	case "motion":
 		return marshal(map[string]any{"scale": 1.0})
-	case "overlay":
+	case ctl.CmdProbe:
 		return marshal(map[string]string{"overlay": "off"})
 	case "token":
 		return marshal(TokenState{Colors: []string{"accent"}, Floats: []string{"gap"}})

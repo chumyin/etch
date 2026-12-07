@@ -128,8 +128,8 @@ func TestExplainInputRingCaptureModalAndCtl(t *testing.T) {
 	defer cl.Close()
 
 	var explain ctl.ExplainInputResult
-	if err := cl.DoJSON(ctl.CmdExplainInput, &explain); err != nil {
-		t.Fatalf("explain-input: %v", err)
+	if err := cl.DoJSON(ctl.CmdInput+" log", &explain); err != nil {
+		t.Fatalf("input log: %v", err)
 	}
 	if len(explain.Events) != 5 {
 		t.Fatalf("expected 5 recorded events, got %d: %+v", len(explain.Events), explain.Events)
@@ -170,8 +170,8 @@ func TestExplainInputRingCaptureModalAndCtl(t *testing.T) {
 		s.DispatchEvent(input.SurfaceEvent{Kind: input.PointerMove, X: float64(15 + i), Y: 20, Timestamp: now})
 	}
 	var limited ctl.ExplainInputResult
-	if err := cl.DoJSON(fmt.Sprintf("%s 5", ctl.CmdExplainInput), &limited); err != nil {
-		t.Fatalf("explain-input 5: %v", err)
+	if err := cl.DoJSON(fmt.Sprintf("%s log --limit 5", ctl.CmdInput), &limited); err != nil {
+		t.Fatalf("input log --limit 5: %v", err)
 	}
 	if len(limited.Events) != 5 {
 		t.Fatalf("expected 5 events for limit=5, got %d", len(limited.Events))
@@ -181,8 +181,8 @@ func TestExplainInputRingCaptureModalAndCtl(t *testing.T) {
 	}
 
 	var full ctl.ExplainInputResult
-	if err := cl.DoJSON(ctl.CmdExplainInput, &full); err != nil {
-		t.Fatalf("explain-input full: %v", err)
+	if err := cl.DoJSON(ctl.CmdInput+" log", &full); err != nil {
+		t.Fatalf("input log full: %v", err)
 	}
 	if len(full.Events) != inputDiagCap {
 		t.Fatalf("expected ring capacity %d, got %d", inputDiagCap, len(full.Events))
@@ -193,8 +193,8 @@ func TestExplainInputRingCaptureModalAndCtl(t *testing.T) {
 
 	// Verify clear resets ring.
 	var cleared ctl.ExplainInputResult
-	if err := cl.DoJSON(ctl.CmdExplainInput+" clear", &cleared); err != nil {
-		t.Fatalf("explain-input clear: %v", err)
+	if err := cl.DoJSON(ctl.CmdInput+" log clear", &cleared); err != nil {
+		t.Fatalf("input log clear: %v", err)
 	}
 	if len(cleared.Events) != 0 {
 		t.Fatalf("expected 0 events after clear, got %d", len(cleared.Events))

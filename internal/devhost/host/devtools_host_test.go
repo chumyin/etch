@@ -411,21 +411,30 @@ func TestDevToolsRefreshDoesNotBlockMainThread(t *testing.T) {
 			cmdMu.Unlock()
 			return nodes, nil
 		},
-		ctl.CmdAuditLayout: func(_ []string, _ string) (any, error) {
+		ctl.CmdAudit: func(args []string, _ string) (any, error) {
+			sub := "layout"
+			if len(args) > 0 {
+				sub = args[0]
+			}
 			time.Sleep(50 * time.Millisecond)
+			if sub == "idle" {
+				cmdMu.Lock()
+				cmds = append(cmds, ctl.CmdAudit+" idle")
+				cmdMu.Unlock()
+				return ctl.AuditIdleResult{Idle: true}, nil
+			}
 			auditCalls.Add(1)
 			cmdMu.Lock()
-			cmds = append(cmds, ctl.CmdAuditLayout)
+			cmds = append(cmds, ctl.CmdAudit+" layout")
 			cmdMu.Unlock()
 			return ctl.AuditLayoutResult{NodeCount: len(nodes)}, nil
 		},
-		ctl.CmdAuditIdle:    slowHandler(ctl.CmdAuditIdle, ctl.AuditIdleResult{Idle: true}),
-		ctl.CmdNodeOverride: slowHandler(ctl.CmdNodeOverride, ctl.NodeOverrideResult{}),
-		"env":               slowHandler("env", devtools.EnvState{Dark: true, Scale: 1}),
-		"motion":            slowHandler("motion", map[string]any{"time_scale": 1.0}),
-		"overlay":           slowHandler("overlay", map[string]string{"overlay": "off"}),
-		"token":             slowHandler("token", devtools.TokenState{}),
-		"frames":            slowHandler("frames", []probe.FrameRecord{}),
+		ctl.CmdNode:   slowHandler(ctl.CmdNode, ctl.NodeOverrideResult{}),
+		"env":       slowHandler("env", devtools.EnvState{Dark: true, Scale: 1}),
+		"motion":    slowHandler("motion", map[string]any{"time_scale": 1.0}),
+		ctl.CmdProbe: slowHandler(ctl.CmdProbe, map[string]string{"overlay": "off"}),
+		"token":     slowHandler("token", devtools.TokenState{}),
+		"frames":    slowHandler("frames", []probe.FrameRecord{}),
 	})
 	defer upSrv.Close()
 
@@ -513,11 +522,11 @@ func TestStoreRefreshForTabSelectivityAndAsyncDispatch(t *testing.T) {
 	gotElem := append([]string(nil), cmds...)
 	cmds = nil
 	mu.Unlock()
-	if len(gotElem) != 2 || gotElem[0] != "tree" || gotElem[1] != ctl.CmdAuditLayout {
-		t.Fatalf("TabElements fetched %v, want [tree audit-layout]", gotElem)
+	if len(gotElem) != 2 || gotElem[0] != "tree" || gotElem[1] != ctl.CmdAudit+" layout" {
+		t.Fatalf("TabElements fetched %v, want [tree, audit layout]", gotElem)
 	}
 
-	// 2. TabPerf: fetches ONLY frames + jank-bundle + frame-capture list.
+	// 2. TabPerf: fetches ONLY frames + jank bundle + xray list.
 	if err := st.RefreshForTab(devtools.TabPerf); err != nil {
 		t.Fatalf("RefreshForTab(TabPerf): %v", err)
 	}
@@ -525,8 +534,8 @@ func TestStoreRefreshForTabSelectivityAndAsyncDispatch(t *testing.T) {
 	gotPerf := append([]string(nil), cmds...)
 	cmds = nil
 	mu.Unlock()
-	if len(gotPerf) != 3 || gotPerf[0] != "frames 0" || gotPerf[1] != ctl.CmdJankBundle+" 16" || gotPerf[2] != ctl.CmdFrameCapture+" list" {
-		t.Fatalf("TabPerf fetched %v, want [frames 0, jank-bundle 16, frame-capture list]", gotPerf)
+	if len(gotPerf) != 3 || gotPerf[0] != "frames 0" || gotPerf[1] != ctl.CmdJank+" bundle 16" || gotPerf[2] != ctl.CmdXray+" list" {
+		t.Fatalf("TabPerf fetched %v, want [frames 0, jank bundle 16, xray list]", gotPerf)
 	}
 
 	// 3. TabVault: fetches ONLY vault + tokens.
@@ -541,7 +550,7 @@ func TestStoreRefreshForTabSelectivityAndAsyncDispatch(t *testing.T) {
 		t.Fatalf("TabVault fetched %v, want [vault list, token list]", gotVault)
 	}
 
-	// 4. TabControls: fetches env + motion + overlay + explain-input + token + audit-layout + audit-idle + vault.
+	// 4. TabControls: fetches env + motion + probe overlay + input log + token + audit layout + audit idle + vault.
 	if err := st.RefreshForTab(devtools.TabControls); err != nil {
 		t.Fatalf("RefreshForTab(TabControls): %v", err)
 	}
@@ -549,7 +558,7 @@ func TestStoreRefreshForTabSelectivityAndAsyncDispatch(t *testing.T) {
 	gotCtrl := append([]string(nil), cmds...)
 	cmds = nil
 	mu.Unlock()
-	for _, forbidden := range []string{"tree", "frames 0", ctl.CmdFrameCapture} {
+	for _, forbidden := range []string{"tree", "frames 0", ctl.CmdXray} {
 		for _, c := range gotCtrl {
 			if strings.HasPrefix(c, forbidden) {
 				t.Fatalf("TabControls unexpectedly fetched %q (all=%v)", c, gotCtrl)

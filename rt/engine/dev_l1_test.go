@@ -93,7 +93,7 @@ func TestDevL1StateAndCtlCommand(t *testing.T) {
 	now = 110 * time.Millisecond
 	s.DispatchEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 25, Y: 25, Button: 0, Timestamp: now})
 
-	// Verify DevL1State() directly and via ctl l1-state command.
+	// Verify DevL1State() directly and via ctl l1 command.
 	st := s.DevL1State()
 	if st.Surface.Viewport != [2]int{800, 600} || st.Surface.Scale != 2 {
 		t.Fatalf("unexpected surface viewport/scale: %+v", st.Surface)
@@ -136,13 +136,13 @@ func TestDevL1StateAndCtlCommand(t *testing.T) {
 	defer cl.Close()
 
 	var viaCtl ctl.L1StateResult
-	if err := cl.DoJSON(ctl.CmdL1State, &viaCtl); err != nil {
-		t.Fatalf("l1-state command failed: %v", err)
+	if err := cl.DoJSON(ctl.CmdL1, &viaCtl); err != nil {
+		t.Fatalf("l1 command failed: %v", err)
 	}
 	if viaCtl.Hit.Focused != 77 || viaCtl.Bindings.Colors != 1 || viaCtl.Scene.Primitives != 1 ||
 		len(viaCtl.GPUIO.Materials) != 1 || !viaCtl.GPUIO.Materials[0].ReadsBackdrop ||
 		len(viaCtl.GPUIO.ExternalTextures) != 1 || len(viaCtl.GPUIO.ExportPasses) != 1 ||
 		viaCtl.GPUIO.LayerEffectPasses != 1 {
-		t.Fatalf("unexpected l1-state ctl response: %+v", viaCtl)
+		t.Fatalf("unexpected l1 ctl response: %+v", viaCtl)
 	}
 }

@@ -93,14 +93,14 @@ func newCtlBridge(h *Host, ctlAddr, upstreamAddr string) (*ctlBridge, error) {
 		Capabilities:   b.capabilities,
 		OnRulesChanged: b.onRulesChanged,
 		Commands: map[string]ctl.RawCommandHandler{
-			ctl.CmdExplainPixel: b.handleExplainPixel,
-			ctl.CmdFrameCapture: b.handleFrameCapture,
-			ctl.CmdJankBundle:   b.handleJankBundle,
-			ctl.CmdVault:        b.handleVault,
-			ctl.CmdDevMount:     b.handleDevMount,
-			ctl.CmdL1State:      b.handleL1State,
-			ctl.CmdAuditParity:  b.handleAuditParity,
-			ctl.CmdScreenshot:   b.handleScreenshot,
+			ctl.CmdPixel:      b.handlePixel,
+			ctl.CmdXray:       b.handleXray,
+			ctl.CmdJank:       b.handleJank,
+			ctl.CmdVault:      b.handleVault,
+			ctl.CmdMount:      b.handleMount,
+			ctl.CmdL1:         b.handleL1,
+			ctl.CmdAudit:      b.handleAudit,
+			ctl.CmdScreenshot: b.handleScreenshot,
 		},
 		Fallback: b.fallback,
 	})
@@ -287,7 +287,7 @@ func (b *ctlBridge) runRuleStreamPump(addr string, needMask probe.Mask, stopCh, 
 		}
 
 		if needMask != probe.MaskOff {
-			_, _ = cli.Command("mask add " + formatPumpMask(needMask))
+			_, _ = cli.Command("probe mask add " + formatPumpMask(needMask))
 		}
 		if err := cli.StartStream(50, 0); err != nil {
 			_ = cli.Close()
@@ -460,9 +460,26 @@ func (b *ctlBridge) snapshotLivePlanAndPixels(needPixels bool) (plan scene.Frame
 	return plan, false, pix, stride, w, h, scale
 }
 
-func (b *ctlBridge) handleExplainPixel(args []string, _ string) (any, error) {
+func (b *ctlBridge) forwardUpstreamJSON(cmdLine string) (any, error) {
+	resp, err := b.upstreamCommand(cmdLine)
+	if err != nil {
+		return nil, err
+	}
+	if !resp.OK {
+		if resp.Error != "" {
+			return nil, errors.New(resp.Error)
+		}
+		return nil, fmt.Errorf("%s: upstream error", cmdLine)
+	}
+	if len(resp.Data) == 0 {
+		return nil, nil
+	}
+	return json.RawMessage(resp.Data), nil
+}
+
+func (b *ctlBridge) handlePixel(args []string, _ string) (any, error) {
 	if len(args) < 2 {
-		return nil, errors.New("usage: explain-pixel <x> <y>")
+		return nil, errors.New("usage: pixel <x> <y>")
 	}
 	xf, err := strconv.ParseFloat(args[0], 64)
 	if err != nil {
@@ -502,7 +519,7 @@ func (b *ctlBridge) handleExplainPixel(args []string, _ string) (any, error) {
 	return res, nil
 }
 
-func (b *ctlBridge) handleFrameCapture(args []string, _ string) (any, error) {
+func (b *ctlBridge) handleXray(args []string, _ string) (any, error) {
 	sub := "now"
 	if len(args) > 0 {
 		sub = strings.ToLower(args[0])
@@ -510,7 +527,7 @@ func (b *ctlBridge) handleFrameCapture(args []string, _ string) (any, error) {
 	switch sub {
 	case "now":
 		if b.h == nil || b.h.xray == nil {
-			return nil, errors.New("frame-capture: xray store unavailable")
+			return nil, errors.New("xray: store unavailable")
 		}
 		var (
 			sum      ctl.FrameCaptureSummary
@@ -530,12 +547,12 @@ func (b *ctlBridge) handleFrameCapture(args []string, _ string) (any, error) {
 				return last, nil
 			}
 		}
-		return nil, errors.New("frame-capture: no app frame available")
+		return nil, errors.New("xray: no app frame available")
 
 	case "last":
 		sum, ok := b.h.xray.last()
 		if !ok {
-			return nil, errors.New("frame-capture: no captures recorded")
+			return nil, errors.New("xray: no captures recorded")
 		}
 		return sum, nil
 
@@ -570,18 +587,18 @@ func (b *ctlBridge) handleFrameCapture(args []string, _ string) (any, error) {
 		}
 		dump, ok := b.h.xray.dumpByID(id)
 		if !ok {
-			return nil, errors.New("frame-capture: no matching capture found")
+			return nil, errors.New("xray: no matching capture found")
 		}
 		return dump, nil
 
 	default:
-		return nil, fmt.Errorf("unknown frame-capture subcommand %q (expected now|last|list|dump|clear)", sub)
+		return nil, fmt.Errorf("unknown xray subcommand %q (expected now|last|list|dump|clear|arm)", sub)
 	}
 }
 
-func (b *ctlBridge) handleL1State(_ []string, _ string) (any, error) {
+func (b *ctlBridge) handleL1(_ []string, _ string) (any, error) {
 	if b.hasUpstream() {
-		resp, err := b.upstreamCommand(ctl.CmdL1State)
+		resp, err := b.upstreamCommand(ctl.CmdL1)
 		if err != nil {
 			return nil, err
 		}
@@ -589,7 +606,7 @@ func (b *ctlBridge) handleL1State(_ []string, _ string) (any, error) {
 			if resp.Error != "" {
 				return nil, errors.New(resp.Error)
 			}
-			return nil, errors.New("l1-state: upstream error")
+			return nil, errors.New("l1: upstream error")
 		}
 		var res ctl.L1StateResult
 		if len(resp.Data) > 0 {
@@ -644,12 +661,88 @@ func sceneInfoFromPlan(p *scene.FramePlan) ctl.L1SceneInfo {
 	}
 }
 
+func (b *ctlBridge) handleJank(args []string, rawArgs string) (any, error) {
+	if len(args) > 0 && strings.EqualFold(args[0], "bundle") {
+		return b.handleJankBundle(args[1:], rawArgs)
+	}
+	line := ctl.CmdJank
+	if strings.TrimSpace(rawArgs) != "" {
+		line += " " + strings.TrimSpace(rawArgs)
+	}
+	return b.forwardUpstreamJSON(line)
+}
+
+func (b *ctlBridge) handleAudit(args []string, rawArgs string) (any, error) {
+	if len(args) == 0 {
+		return b.handleAuditAll()
+	}
+	sub := strings.ToLower(args[0])
+	switch sub {
+	case "parity":
+		return b.handleAuditParity(args[1:], rawArgs)
+	case "all":
+		return b.handleAuditAll()
+	default:
+		line := ctl.CmdAudit
+		if strings.TrimSpace(rawArgs) != "" {
+			line += " " + strings.TrimSpace(rawArgs)
+		}
+		return b.forwardUpstreamJSON(line)
+	}
+}
+
+func (b *ctlBridge) handleAuditAll() (ctl.AuditAllResult, error) {
+	var out ctl.AuditAllResult
+	if b.hasUpstream() {
+		resp, err := b.upstreamCommand(ctl.CmdAudit + " all")
+		if err != nil {
+			return out, err
+		}
+		if !resp.OK {
+			if resp.Error != "" {
+				return out, errors.New(resp.Error)
+			}
+			return out, errors.New("audit all: upstream error")
+		}
+		if len(resp.Data) > 0 {
+			_ = json.Unmarshal(resp.Data, &out)
+		}
+	}
+	if parityAny, err := b.handleAuditParity(nil, ""); err == nil {
+		if parity, ok := parityAny.(ctl.AuditParityResult); ok {
+			out.Parity = &parity
+		}
+	}
+	return out, nil
+}
+
 func (b *ctlBridge) handleJankBundle(args []string, _ string) (any, error) {
 	limit := 32
-	if len(args) > 0 {
-		v, err := strconv.Atoi(args[0])
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if val, ok := strings.CutPrefix(a, "--limit="); ok {
+			v, err := strconv.Atoi(val)
+			if err != nil || v < 0 {
+				return nil, fmt.Errorf("invalid --limit %q", val)
+			}
+			limit = v
+			continue
+		}
+		if a == "--limit" {
+			if i+1 >= len(args) {
+				return nil, errors.New("--limit requires a value")
+			}
+			i++
+			v, err := strconv.Atoi(args[i])
+			if err != nil || v < 0 {
+				return nil, fmt.Errorf("invalid --limit %q", args[i])
+			}
+			limit = v
+			continue
+		}
+		v, err := strconv.Atoi(a)
 		if err != nil || v <= 0 {
-			return nil, fmt.Errorf("invalid limit %q", args[0])
+			return nil, fmt.Errorf("invalid limit %q", a)
 		}
 		limit = v
 	}
@@ -991,7 +1084,7 @@ func (b *ctlBridge) handleVault(args []string, _ string) (any, error) {
 	}
 }
 
-func (b *ctlBridge) handleDevMount(args []string, rawArgs string) (any, error) {
+func (b *ctlBridge) handleMount(args []string, rawArgs string) (any, error) {
 	sub := "get"
 	if len(args) > 0 {
 		sub = strings.ToLower(args[0])
@@ -1009,7 +1102,7 @@ func (b *ctlBridge) handleDevMount(args []string, rawArgs string) (any, error) {
 
 	case "set":
 		if len(args) < 2 {
-			return nil, errors.New("usage: dev-mount set <json ctl.MountConfig>")
+			return nil, errors.New("usage: mount set <json ctl.MountConfig>")
 		}
 		idx := strings.Index(strings.ToLower(rawArgs), "set")
 		payload := ""
@@ -1017,7 +1110,7 @@ func (b *ctlBridge) handleDevMount(args []string, rawArgs string) (any, error) {
 			payload = strings.TrimSpace(rawArgs[idx+len("set"):])
 		}
 		if payload == "" {
-			return nil, errors.New("usage: dev-mount set <json ctl.MountConfig>")
+			return nil, errors.New("usage: mount set <json ctl.MountConfig>")
 		}
 		var mc ctl.MountConfig
 		if err := json.Unmarshal([]byte(payload), &mc); err != nil {
@@ -1027,13 +1120,13 @@ func (b *ctlBridge) handleDevMount(args []string, rawArgs string) (any, error) {
 		case ctl.MountInWindow, ctl.MountDetachedWindow:
 		case ctl.MountAttachedPanel:
 			if !b.supportsAttached {
-				return nil, errors.New("dev-mount: attached_panel not supported by backend")
+				return nil, errors.New("mount: attached_panel not supported by backend")
 			}
 			if mc.Edge == "" {
 				mc.Edge = "right"
 			}
 		default:
-			return nil, fmt.Errorf("dev-mount: invalid mount mode %q", mc.Mode)
+			return nil, fmt.Errorf("mount: invalid mount mode %q", mc.Mode)
 		}
 		if mc.Edge != "" {
 			edge := strings.ToLower(strings.TrimSpace(mc.Edge))
@@ -1041,11 +1134,11 @@ func (b *ctlBridge) handleDevMount(args []string, rawArgs string) (any, error) {
 			case "left", "right", "top", "bottom":
 				mc.Edge = edge
 			default:
-				return nil, fmt.Errorf("dev-mount: invalid edge %q", mc.Edge)
+				return nil, fmt.Errorf("mount: invalid edge %q", mc.Edge)
 			}
 		}
 		if mc.Width < 0 || mc.Height < 0 {
-			return nil, errors.New("dev-mount: width and height must be non-negative")
+			return nil, errors.New("mount: width and height must be non-negative")
 		}
 		b.mountMu.Lock()
 		onFn := b.onMount
@@ -1064,6 +1157,6 @@ func (b *ctlBridge) handleDevMount(args []string, rawArgs string) (any, error) {
 		return mc, nil
 
 	default:
-		return nil, fmt.Errorf("unknown dev-mount subcommand %q (expected get|set)", sub)
+		return nil, fmt.Errorf("unknown mount subcommand %q (expected get|set)", sub)
 	}
 }

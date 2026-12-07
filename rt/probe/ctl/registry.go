@@ -41,26 +41,152 @@ var (
 
 var builtinCommandNames = []string{
 	"buckets",
-	"capabilities",
-	"capture",
+	CmdCapabilities,
 	CmdChain,
 	"commands",
 	"frames",
-	"jank",
-	"mask",
+	CmdJank,
 	"memory",
-	"overlay",
 	"ping",
+	CmdProbe,
 	"quit",
-	"release",
-	"reset",
 	CmdRule,
 	"scopes",
 	"spans",
 	"status",
 	"stream",
 	"summary",
-	"trigger",
+}
+
+// CommandSpec describes a canonical v2 DevTools command for discovery and CLI help.
+type CommandSpec struct {
+	Name    string
+	Group   string
+	Summary string
+}
+
+var canonicalCommandCatalog = []CommandSpec{
+	// 1. Session & Server
+	{Name: "ping", Group: "session", Summary: "Check control server connectivity"},
+	{Name: "status", Group: "session", Summary: "Show probe, trigger, capture, and runtime status"},
+	{Name: CmdCapabilities, Group: "session", Summary: "Show supported DevTools host capabilities & commands"},
+	{Name: "commands", Group: "session", Summary: "List all supported server commands"},
+	{Name: "windows", Group: "session", Summary: "List open Etch windows & geometry"},
+	{Name: CmdDiag, Group: "session", Summary: "Aggregate status, env, l1, audits, and recent jank in one shot"},
+	{Name: CmdSession, Group: "session", Summary: "Manage session lifecycle (reload-prepare|reload-clear|quit)"},
+
+	// 2. UI Inspection
+	{Name: "tree", Group: "ui", Summary: "Inspect live ui.View node tree & bounds"},
+	{Name: CmdFocus, Group: "ui", Summary: "Inspect active text/keyboard focus & IME state"},
+	{Name: "pick", Group: "ui", Summary: "Hit-pick UI element at (x, y) and highlight"},
+	{Name: "highlight", Group: "ui", Summary: "Highlight node bounds in live overlay"},
+	{Name: CmdNode, Group: "ui", Summary: "Inspect node or manage live node overrides (get|override)"},
+	{Name: CmdPixel, Group: "ui", Summary: "Inspect L0 primitives, color, and L2 hits at pixel (x, y)"},
+	{Name: CmdCallsites, Group: "ui", Summary: "Toggle node creation source file:line attribution"},
+	{Name: CmdWarnings, Group: "ui", Summary: "Inspect or clear deduplicated dev-mode warnings"},
+	{Name: CmdTasks, Group: "ui", Summary: "Inspect or clear scope-bound ui.Task goroutines"},
+
+	// 3. Interactive Input & Trace
+	{Name: CmdInput, Group: "input", Summary: "Inject click/rclick/dblclick/hover/type/key/scroll or inspect input log"},
+	{Name: "trace", Group: "input", Summary: "Record, inspect, or replay deterministic input traces"},
+
+	// 4. Audits
+	{Name: CmdAudit, Group: "audit", Summary: "Run layout, idle, parity, or combined audits"},
+
+	// 5. Performance & Telemetry
+	{Name: "summary", Group: "perf", Summary: "Show P50/P95/max phase breakdown"},
+	{Name: "frames", Group: "perf", Summary: "Dump recent frame records (--since S, --limit N)"},
+	{Name: CmdJank, Group: "perf", Summary: "Dump jank outliers or correlated jank bundle"},
+	{Name: "scopes", Group: "perf", Summary: "Dump scope rebuild attributions (--since S, --limit N)"},
+	{Name: "spans", Group: "perf", Summary: "Dump probe span stats and records"},
+	{Name: "buckets", Group: "perf", Summary: "Dump per-second aggregated buckets"},
+	{Name: "memory", Group: "perf", Summary: "Snapshot atlas, image, GPU, arena, and Go heap memory"},
+	{Name: CmdL1, Group: "perf", Summary: "Inspect live L1 Surface, Pacer, Motion, Bindings, and Scene state"},
+	{Name: CmdXray, Group: "perf", Summary: "Capture or inspect L0 FramePlan layers, batches, and tiles"},
+	{Name: CmdProbe, Group: "perf", Summary: "Configure probe mask, overlay, trigger, capture, reset, release"},
+	{Name: "stream", Group: "perf", Summary: "Stream live telemetry ticks"},
+
+	// 6. Capture & Automation
+	{Name: CmdScreenshot, Group: "capture", Summary: "Render & save PNG screenshot of live app or node"},
+	{Name: CmdChain, Group: "capture", Summary: "Run sequential/conditional command chain"},
+	{Name: CmdRule, Group: "capture", Summary: "Manage zero-overhead trigger rules"},
+
+	// 7. Live Environment & Overrides
+	{Name: "env", Group: "env", Summary: "Inspect or override Dark/RTL/Scale/ReduceMotion/Locale"},
+	{Name: "motion", Group: "env", Summary: "Inspect, pause, resume, scale, or step Motion clock"},
+	{Name: "token", Group: "env", Summary: "Inspect or apply live theme tokens"},
+	{Name: CmdVault, Group: "env", Summary: "List or clear preserved dev StateVault entries"},
+	{Name: CmdMount, Group: "env", Summary: "Inspect or configure DevTools workbench mount placement"},
+	{Name: "devparam", Group: "env", Summary: "Inspect or set registered DevParams"},
+}
+
+// CommandCatalog returns the canonical v2 DevTools command catalog.
+func CommandCatalog() []CommandSpec {
+	out := make([]CommandSpec, len(canonicalCommandCatalog))
+	copy(out, canonicalCommandCatalog)
+	return out
+}
+
+// SuggestCommand returns the closest candidate within Levenshtein edit distance <= 2,
+// or "" if no close match exists.
+func SuggestCommand(input string, candidates []string) string {
+	target := strings.ToLower(strings.TrimSpace(input))
+	if target == "" {
+		return ""
+	}
+	if len(candidates) == 0 {
+		for _, spec := range canonicalCommandCatalog {
+			candidates = append(candidates, spec.Name)
+		}
+	}
+	best := ""
+	bestDist := 3
+	for _, cand := range candidates {
+		cl := strings.ToLower(strings.TrimSpace(cand))
+		if cl == "" || cl == target {
+			continue
+		}
+		d := levenshteinDist(target, cl)
+		if d < bestDist || (d == bestDist && d <= 2 && cand < best) {
+			best = cand
+			bestDist = d
+		}
+	}
+	return best
+}
+
+func levenshteinDist(a, b string) int {
+	la, lb := len(a), len(b)
+	if la == 0 {
+		return lb
+	}
+	if lb == 0 {
+		return la
+	}
+	prev := make([]int, lb+1)
+	cur := make([]int, lb+1)
+	for j := 0; j <= lb; j++ {
+		prev[j] = j
+	}
+	for i := 1; i <= la; i++ {
+		cur[0] = i
+		for j := 1; j <= lb; j++ {
+			cost := 1
+			if a[i-1] == b[j-1] {
+				cost = 0
+			}
+			m := prev[j] + 1
+			if cur[j-1]+1 < m {
+				m = cur[j-1] + 1
+			}
+			if prev[j-1]+cost < m {
+				m = prev[j-1] + cost
+			}
+			cur[j] = m
+		}
+		prev, cur = cur, prev
+	}
+	return prev[lb]
 }
 
 // EnvAddr returns the configured control server address from ETCH_DEV_CTL,

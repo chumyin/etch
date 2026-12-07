@@ -426,33 +426,33 @@ func TestBridgeEndToEndCommandsProxyAndRestartResilience(t *testing.T) {
 	if !caps.LiveHost || !caps.AttachedPanel || !caps.FrameCapture || !caps.ExplainPixel || !caps.StateVault {
 		t.Fatalf("unexpected capabilities: %+v", caps)
 	}
-	for _, wantCmd := range []string{ctl.CmdExplainPixel, ctl.CmdFrameCapture, ctl.CmdJankBundle, ctl.CmdVault, ctl.CmdDevMount} {
+	for _, wantCmd := range []string{ctl.CmdPixel, ctl.CmdXray, ctl.CmdJank, ctl.CmdVault, ctl.CmdMount} {
 		if !slices.Contains(caps.Commands, wantCmd) {
 			t.Fatalf("capabilities missing command %q: %+v", wantCmd, caps.Commands)
 		}
 	}
 
-	// 2. frame-capture now / last / list / clear / arm
+	// 2. xray now / last / list / clear / arm
 	var capSum ctl.FrameCaptureSummary
-	if err := cli.DoJSON("frame-capture now", &capSum); err != nil {
-		t.Fatalf("frame-capture now: %v", err)
+	if err := cli.DoJSON("xray now", &capSum); err != nil {
+		t.Fatalf("xray now: %v", err)
 	}
 	if capSum.CaptureID != 1 || capSum.PrimCount != 1 || capSum.BatchCount != 1 {
-		t.Fatalf("unexpected frame-capture now summary: %+v", capSum)
+		t.Fatalf("unexpected xray now summary: %+v", capSum)
 	}
 	var lastSum ctl.FrameCaptureSummary
-	if err := cli.DoJSON("frame-capture last", &lastSum); err != nil || lastSum.CaptureID != 1 {
-		t.Fatalf("frame-capture last: err=%v %+v", err, lastSum)
+	if err := cli.DoJSON("xray last", &lastSum); err != nil || lastSum.CaptureID != 1 {
+		t.Fatalf("xray last: err=%v %+v", err, lastSum)
 	}
 	var capList []ctl.FrameCaptureSummary
-	if err := cli.DoJSON("frame-capture list", &capList); err != nil || len(capList) != 1 {
-		t.Fatalf("frame-capture list: err=%v len=%d", err, len(capList))
+	if err := cli.DoJSON("xray list", &capList); err != nil || len(capList) != 1 {
+		t.Fatalf("xray list: err=%v len=%d", err, len(capList))
 	}
 
 	// Arm one-shot capture and render a second frame through Process B -> Process A.
 	var armResp map[string]bool
-	if err := cli.DoJSON("frame-capture arm", &armResp); err != nil || !armResp["armed"] {
-		t.Fatalf("frame-capture arm: err=%v resp=%+v", err, armResp)
+	if err := cli.DoJSON("xray arm", &armResp); err != nil || !armResp["armed"] {
+		t.Fatalf("xray arm: err=%v resp=%+v", err, armResp)
 	}
 	sc.AllocChunk(0, 2, []scene.Primitive{
 		scene.InlineRectPrimitive(0, 20, 20, 40, 40, [4]float32{}, 0, scene.PackRGBA8(40, 200, 110, 255)),
@@ -463,7 +463,7 @@ func TestBridgeEndToEndCommandsProxyAndRestartResilience(t *testing.T) {
 	}
 	armDeadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(armDeadline) {
-		if err := cli.DoJSON("frame-capture last", &lastSum); err == nil && lastSum.CaptureID == 2 {
+		if err := cli.DoJSON("xray last", &lastSum); err == nil && lastSum.CaptureID == 2 {
 			break
 		}
 		time.Sleep(10 * time.Millisecond)
@@ -472,28 +472,28 @@ func TestBridgeEndToEndCommandsProxyAndRestartResilience(t *testing.T) {
 		t.Fatalf("expected armed one-shot capture #2 with PrimCount=2, got %+v", lastSum)
 	}
 
-	// 3. explain-pixel (L0 pixel + primitive + L2 pick enrichment)
+	// 3. pixel (L0 pixel + primitive + L2 pick enrichment)
 	var px ctl.ExplainPixelResult
-	if err := cli.DoJSON("explain-pixel 50 50", &px); err != nil {
-		t.Fatalf("explain-pixel: %v", err)
+	if err := cli.DoJSON("pixel 50 50", &px); err != nil {
+		t.Fatalf("pixel: %v", err)
 	}
 	if px.RGBA != [4]uint8{40, 200, 110, 255} || px.Hex != "#28C86EFF" {
-		t.Fatalf("explain-pixel RGBA/Hex = %v %q, want [40 200 110 255] #28C86EFF", px.RGBA, px.Hex)
+		t.Fatalf("pixel RGBA/Hex = %v %q, want [40 200 110 255] #28C86EFF", px.RGBA, px.Hex)
 	}
 	if len(px.Primitives) != 2 || px.Primitives[0].Kind != "rect" || px.Primitives[1].Kind != "rect" {
-		t.Fatalf("explain-pixel primitives = %+v, want 2 covering rects", px.Primitives)
+		t.Fatalf("pixel primitives = %+v, want 2 covering rects", px.Primitives)
 	}
 	if !slices.Equal(px.L2HitIDs, []uint64{42, 1}) || px.L2TopTestID != "primary-btn" || px.L2TopLabel != "Save" {
-		t.Fatalf("explain-pixel L2 enrichment = ids=%v testid=%q label=%q", px.L2HitIDs, px.L2TopTestID, px.L2TopLabel)
+		t.Fatalf("pixel L2 enrichment = ids=%v testid=%q label=%q", px.L2HitIDs, px.L2TopTestID, px.L2TopLabel)
 	}
 
-	// 4. jank-bundle
+	// 4. jank bundle
 	var jb ctl.JankBundleResult
-	if err := cli.DoJSON("jank-bundle 5", &jb); err != nil {
-		t.Fatalf("jank-bundle: %v", err)
+	if err := cli.DoJSON("jank bundle 5", &jb); err != nil {
+		t.Fatalf("jank bundle: %v", err)
 	}
 	if jb.ThresholdMS != 16 || len(jb.Frames) != 1 || jb.Frames[0].BuildNS != int64(3*time.Millisecond) || jb.Frames[0].CaptureID != 2 {
-		t.Fatalf("unexpected jank-bundle: %+v", jb)
+		t.Fatalf("unexpected jank bundle: %+v", jb)
 	}
 
 	// 5. vault list / clear
@@ -511,21 +511,21 @@ func TestBridgeEndToEndCommandsProxyAndRestartResilience(t *testing.T) {
 		t.Fatalf("expected 0 vault keys after clear, got %d", keys)
 	}
 
-	// 6. dev-mount get / set
+	// 6. mount get / set
 	var mc ctl.MountConfig
-	if err := cli.DoJSON("dev-mount get", &mc); err != nil {
-		t.Fatalf("dev-mount get: %v", err)
+	if err := cli.DoJSON("mount get", &mc); err != nil {
+		t.Fatalf("mount get: %v", err)
 	}
 	if mc.Mode != ctl.MountAttachedPanel {
 		t.Fatalf("expected default attached_panel when supported, got %+v", mc)
 	}
-	if err := cli.DoJSON(`dev-mount set {"mode":"detached_window","open":true,"width":480,"height":720}`, &mc); err != nil {
-		t.Fatalf("dev-mount set: %v", err)
+	if err := cli.DoJSON(`mount set {"mode":"detached_window","open":true,"width":480,"height":720}`, &mc); err != nil {
+		t.Fatalf("mount set: %v", err)
 	}
 	if mc.Mode != ctl.MountDetachedWindow || !mc.Open || mc.Width != 480 {
 		t.Fatalf("unexpected updated mount: %+v", mc)
 	}
-	if resp, err := cli.Command(`dev-mount set {"mode":"invalid"}`); err != nil || resp.OK {
+	if resp, err := cli.Command(`mount set {"mode":"invalid"}`); err != nil || resp.OK {
 		t.Fatalf("expected invalid mount mode to fail, err=%v resp=%+v", err, resp)
 	}
 
@@ -614,28 +614,28 @@ func TestBridgeEndToEndCommandsProxyAndRestartResilience(t *testing.T) {
 					t.Errorf("worker %d iter %d tree: err=%v tr=%+v", id, i, err, tr)
 				}
 				var p ctl.ExplainPixelResult
-				if err := c.DoJSON("explain-pixel 50 50", &p); err != nil || p.Hex != "#28C86EFF" {
-					t.Errorf("worker %d iter %d explain-pixel: err=%v p=%+v", id, i, err, p)
+				if err := c.DoJSON("pixel 50 50", &p); err != nil || p.Hex != "#28C86EFF" {
+					t.Errorf("worker %d iter %d pixel: err=%v p=%+v", id, i, err, p)
 				}
 				var fc ctl.FrameCaptureSummary
-				if err := c.DoJSON("frame-capture now", &fc); err != nil || fc.PrimCount != 2 {
-					t.Errorf("worker %d iter %d frame-capture: err=%v fc=%+v", id, i, err, fc)
+				if err := c.DoJSON("xray now", &fc); err != nil || fc.PrimCount != 2 {
+					t.Errorf("worker %d iter %d xray: err=%v fc=%+v", id, i, err, fc)
 				}
 			}
 		}(g)
 	}
 	wg.Wait()
 
-	// Verify frame-capture clear + jank-bundle when upstream is offline.
-	if err := cli.DoJSON("frame-capture clear", &map[string]any{}); err != nil {
-		t.Fatalf("frame-capture clear: %v", err)
+	// Verify xray clear + jank bundle when upstream is offline.
+	if err := cli.DoJSON("xray clear", &map[string]any{}); err != nil {
+		t.Fatalf("xray clear: %v", err)
 	}
 	h.SetUpstreamCtlAddr("")
-	if err := cli.DoJSON("jank-bundle", &jb); err != nil {
-		t.Fatalf("jank-bundle offline: %v", err)
+	if err := cli.DoJSON("jank bundle", &jb); err != nil {
+		t.Fatalf("jank bundle offline: %v", err)
 	}
 	if len(jb.Frames) != 0 {
-		t.Fatalf("expected 0 jank-bundle frames after clear & upstream offline, got %+v", jb.Frames)
+		t.Fatalf("expected 0 jank bundle frames after clear & upstream offline, got %+v", jb.Frames)
 	}
 }
 
@@ -668,15 +668,15 @@ func TestBridgeDevMountRejectsAttachedPanelWhenUnsupported(t *testing.T) {
 	if caps.AttachedPanel {
 		t.Fatalf("expected AttachedPanel=false when backend does not support it")
 	}
-	if resp, err := cli.Command(`dev-mount set {"mode":"attached_panel","open":true}`); err != nil {
-		t.Fatalf("dev-mount set command err: %v", err)
+	if resp, err := cli.Command(`mount set {"mode":"attached_panel","open":true}`); err != nil {
+		t.Fatalf("mount set command err: %v", err)
 	} else if resp.OK {
 		t.Fatalf("expected attached_panel set to fail when unsupported, got OK")
 	}
 
 	var mc ctl.MountConfig
-	if err := cli.DoJSON("dev-mount get", &mc); err != nil {
-		t.Fatalf("dev-mount get: %v", err)
+	if err := cli.DoJSON("mount get", &mc); err != nil {
+		t.Fatalf("mount get: %v", err)
 	}
 	if mc.Mode != ctl.MountInWindow {
 		t.Fatalf("expected default mode %q, got %q", ctl.MountInWindow, mc.Mode)
@@ -765,7 +765,7 @@ func TestBridgeL1StateMergeLazyListAndEnrichedJankBundle(t *testing.T) {
 	upRec.RecordScope(7, 202, probe.ReasonStateMutation)
 
 	upSrv := startMockUpstreamServer(t, upRec, map[string]ctl.RawCommandHandler{
-		ctl.CmdL1State: func(_ []string, _ string) (any, error) {
+		ctl.CmdL1: func(_ []string, _ string) (any, error) {
 			return ctl.L1StateResult{
 				TimestampNS: 123456,
 				Surface: ctl.L1SurfaceInfo{
@@ -870,46 +870,46 @@ func TestBridgeL1StateMergeLazyListAndEnrichedJankBundle(t *testing.T) {
 	}
 	defer cli.Close()
 
-	// 1. Capabilities advertises L1State.
+	// 1. Capabilities advertises L1.
 	caps, err := cli.Capabilities()
-	if err != nil || !caps.L1State || !slices.Contains(caps.Commands, ctl.CmdL1State) {
+	if err != nil || !caps.L1State || !slices.Contains(caps.Commands, ctl.CmdL1) {
 		t.Fatalf("unexpected L1State capability: err=%v caps=%+v", err, caps)
 	}
 
-	// 2. l1-state proxies upstream and merges live host Scene stats.
+	// 2. l1 proxies upstream and merges live host Scene stats.
 	var l1 ctl.L1StateResult
-	if err := cli.DoJSON(ctl.CmdL1State, &l1); err != nil {
-		t.Fatalf("l1-state: %v", err)
+	if err := cli.DoJSON(ctl.CmdL1, &l1); err != nil {
+		t.Fatalf("l1: %v", err)
 	}
 	if l1.Surface.FrameSeq != 7 || l1.Pacer.TargetHz != 120 {
-		t.Fatalf("unexpected upstream l1-state fields: %+v", l1)
+		t.Fatalf("unexpected upstream l1 fields: %+v", l1)
 	}
 	if l1.Scene.Primitives != 2 || l1.Scene.Batches != 1 || l1.Scene.Layers < 1 {
 		t.Fatalf("expected merged host appPlan Scene stats, got %+v", l1.Scene)
 	}
 
-	// 3. Lazy initial capture on frame-capture list; clear keeps subsequent list empty.
+	// 3. Lazy initial capture on xray list; clear keeps subsequent list empty.
 	var capList []ctl.FrameCaptureSummary
-	if err := cli.DoJSON("frame-capture list", &capList); err != nil {
-		t.Fatalf("frame-capture list: %v", err)
+	if err := cli.DoJSON("xray list", &capList); err != nil {
+		t.Fatalf("xray list: %v", err)
 	}
 	if len(capList) != 1 || capList[0].PrimCount != 2 {
 		t.Fatalf("expected lazy initial capture with PrimCount=2, got %+v", capList)
 	}
-	if err := cli.DoJSON("frame-capture clear", &map[string]any{}); err != nil {
-		t.Fatalf("frame-capture clear: %v", err)
+	if err := cli.DoJSON("xray clear", &map[string]any{}); err != nil {
+		t.Fatalf("xray clear: %v", err)
 	}
-	if err := cli.DoJSON("frame-capture list", &capList); err != nil {
-		t.Fatalf("frame-capture list after clear: %v", err)
+	if err := cli.DoJSON("xray list", &capList); err != nil {
+		t.Fatalf("xray list after clear: %v", err)
 	}
 	if len(capList) != 0 {
-		t.Fatalf("expected empty frame-capture list after clear, got %+v", capList)
+		t.Fatalf("expected empty xray list after clear, got %+v", capList)
 	}
 
-	// 4. Enriched jank-bundle populates all fields, ScopeIDs, Cause, and auto-L0 capture.
+	// 4. Enriched jank bundle populates all fields, ScopeIDs, Cause, and auto-L0 capture.
 	var jb ctl.JankBundleResult
-	if err := cli.DoJSON("jank-bundle 5", &jb); err != nil {
-		t.Fatalf("jank-bundle: %v", err)
+	if err := cli.DoJSON("jank bundle 5", &jb); err != nil {
+		t.Fatalf("jank bundle: %v", err)
 	}
 	if len(jb.Frames) != 1 {
 		t.Fatalf("expected 1 jank frame, got %+v", jb)
@@ -958,7 +958,7 @@ func TestCheckFramePlanIntegrityAndAuditParity(t *testing.T) {
 		}
 	}
 
-	// 2. Host audit-parity RPC succeeds with OK=true on valid rendered plan.
+	// 2. Host audit parity RPC succeeds with OK=true on valid rendered plan.
 	h, _, _ := newTestHostWithWindow(t, Config{
 		AppName:        "AuditParity",
 		GPUPref:        "software",
@@ -989,21 +989,21 @@ func TestCheckFramePlanIntegrityAndAuditParity(t *testing.T) {
 	})
 
 	var res ctl.AuditParityResult
-	if err := cli.DoJSON(ctl.CmdAuditParity, &res); err != nil {
-		t.Fatalf("audit-parity RPC: %v", err)
+	if err := cli.DoJSON(ctl.CmdAudit+" parity", &res); err != nil {
+		t.Fatalf("audit parity RPC: %v", err)
 	}
 	if !res.OK || !res.PixelChecked || res.MaxDelta != 0 || res.TotalPixels != 160*120 {
-		t.Fatalf("unexpected audit-parity result: %+v", res)
+		t.Fatalf("unexpected audit parity result: %+v", res)
 	}
 
-	// 3. Normal frame-capture when upstream has 0 janks must NOT synthesize fake 0ms jank-bundle entries.
+	// 3. Normal xray capture when upstream has 0 janks must NOT synthesize fake 0ms jank bundle entries.
 	var capSum ctl.FrameCaptureSummary
-	if err := cli.DoJSON("frame-capture now", &capSum); err != nil {
-		t.Fatalf("frame-capture now: %v", err)
+	if err := cli.DoJSON("xray now", &capSum); err != nil {
+		t.Fatalf("xray now: %v", err)
 	}
 	var jb ctl.JankBundleResult
-	if err := cli.DoJSON("jank-bundle", &jb); err != nil {
-		t.Fatalf("jank-bundle: %v", err)
+	if err := cli.DoJSON("jank bundle", &jb); err != nil {
+		t.Fatalf("jank bundle: %v", err)
 	}
 	if len(jb.Frames) != 0 {
 		t.Fatalf("expected 0 jank-bundle frames when only normal captures exist, got %+v", jb.Frames)

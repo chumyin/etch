@@ -747,7 +747,7 @@ func (s *Store) JumpToPixel(x, y int) error {
 		if cli == nil {
 			return
 		}
-		if err := cli.DoJSON(fmt.Sprintf("%s %d %d", ctl.CmdExplainPixel, x, y), &res); err != nil {
+		if err := cli.DoJSON(fmt.Sprintf("%s %d %d", ctl.CmdPixel, x, y), &res); err != nil {
 			s.setErrData(err)
 			rpcErr = err
 			return

@@ -930,6 +930,39 @@ func formatGoHexColor(raw string) string {
 	}
 }
 
+func (v *View) handleCtlNode(args []string, rawArgs string) (any, error) {
+	if len(args) == 0 {
+		return nil, errors.New("usage: node <get <id>|override [get|set <json>|clear [node_id]]>")
+	}
+	sub := strings.ToLower(args[0])
+	switch sub {
+	case "get":
+		if len(args) < 2 {
+			return nil, errors.New("usage: node get <id>")
+		}
+		id, err := strconv.ParseUint(args[1], 10, 32)
+		if err != nil || id == 0 {
+			return nil, fmt.Errorf("invalid node id %q: %w", args[1], err)
+		}
+		return v.runOnViewThread(func() (any, error) {
+			nid := NodeID(id)
+			if int(nid) >= len(v.nodes) || !v.nodes[nid].isAlive() {
+				return nil, fmt.Errorf("node %d not found", id)
+			}
+			return v.buildDevNodeInfo(nid), nil
+		})
+	case "override":
+		ovArgs := args[1:]
+		ovRaw := ""
+		if idx := strings.Index(strings.ToLower(rawArgs), "override"); idx >= 0 {
+			ovRaw = strings.TrimSpace(rawArgs[idx+len("override"):])
+		}
+		return v.handleCtlNodeOverride(ovArgs, ovRaw)
+	default:
+		return nil, fmt.Errorf("unknown node subcommand %q (usage: node <get <id>|override [get|set <json>|clear [node_id]]>)", sub)
+	}
+}
+
 func (v *View) handleCtlNodeOverride(args []string, rawArgs string) (any, error) {
 	sub := "get"
 	if len(args) > 0 {
@@ -948,11 +981,11 @@ func (v *View) handleCtlNodeOverride(args []string, rawArgs string) (any, error)
 			payload = ""
 		}
 		if payload == "" {
-			return nil, errors.New("usage: node-override set <json>")
+			return nil, errors.New("usage: node override set <json>")
 		}
 		var patch ctl.NodeOverridePatch
 		if err := json.Unmarshal([]byte(payload), &patch); err != nil {
-			return nil, fmt.Errorf("invalid node-override JSON: %w", err)
+			return nil, fmt.Errorf("invalid node override JSON: %w", err)
 		}
 		return v.runOnViewThread(func() (any, error) {
 			return v.Dev().SetNodeOverride(patch)
@@ -970,6 +1003,6 @@ func (v *View) handleCtlNodeOverride(args []string, rawArgs string) (any, error)
 			return v.Dev().ClearNodeOverride(id)
 		})
 	default:
-		return nil, fmt.Errorf("unknown node-override subcommand %q (usage: node-override [get|set <json>|clear [node_id]])", sub)
+		return nil, fmt.Errorf("unknown node override subcommand %q (usage: node override [get|set <json>|clear [node_id]])", sub)
 	}
 }

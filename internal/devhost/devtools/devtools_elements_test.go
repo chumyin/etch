@@ -180,24 +180,25 @@ func (m *mockWorkbenchClient) Command(line string) (ctl.Response, error) {
 		return marshal(m.caps)
 	case "tree":
 		return marshal(m.nodes)
-	case ctl.CmdAuditLayout:
+	case ctl.CmdAudit:
+		if len(fields) > 1 && fields[1] == "idle" {
+			return marshal(m.auditIdle)
+		}
 		return marshal(m.auditLayout)
-	case ctl.CmdAuditIdle:
-		return marshal(m.auditIdle)
-	case ctl.CmdNodeOverride:
-		if len(fields) >= 3 && fields[1] == "set" {
-			raw := strings.TrimSpace(strings.TrimPrefix(line, ctl.CmdNodeOverride+" set"))
+	case ctl.CmdNode:
+		if len(fields) >= 4 && fields[1] == "override" && fields[2] == "set" {
+			raw := strings.TrimSpace(strings.TrimPrefix(line, ctl.CmdNode+" override set"))
 			var patch ctl.NodeOverridePatch
 			if err := json.Unmarshal([]byte(raw), &patch); err == nil {
 				m.upsertOverrideLocked(patch)
 			}
-		} else if len(fields) >= 2 && fields[1] == "clear" {
-			if len(fields) == 2 {
+		} else if len(fields) >= 3 && fields[1] == "override" && fields[2] == "clear" {
+			if len(fields) == 3 {
 				m.overrides = ctl.NodeOverrideResult{}
 			} else {
 				var filtered []ctl.NodeOverridePatch
 				for _, p := range m.overrides.Active {
-					if p.NodeID != 0 && fields[2] != "0" && !strings.Contains(fields[2], "") {
+					if p.NodeID != 0 && fields[3] != "0" && !strings.Contains(fields[3], "") {
 						filtered = append(filtered, p)
 					}
 				}
@@ -206,9 +207,9 @@ func (m *mockWorkbenchClient) Command(line string) (ctl.Response, error) {
 			}
 		}
 		return marshal(m.overrides)
-	case ctl.CmdFrameCapture:
+	case ctl.CmdXray:
 		return marshal(m.captures)
-	case ctl.CmdJankBundle:
+	case ctl.CmdJank:
 		return marshal(ctl.JankBundleResult{ThresholdMS: 16.6})
 	case "frames":
 		return marshal([]any{})
@@ -256,12 +257,12 @@ func (m *mockWorkbenchClient) Command(line string) (ctl.Response, error) {
 			}
 		}
 		return marshal(m.motion)
-	case "overlay":
-		if len(fields) >= 3 && fields[1] == "set" {
-			m.overlay = fields[2]
+	case ctl.CmdProbe:
+		if len(fields) >= 4 && fields[1] == "overlay" && fields[2] == "set" {
+			m.overlay = fields[3]
 		}
 		return marshal(map[string]string{"overlay": m.overlay})
-	case ctl.CmdExplainInput:
+	case ctl.CmdInput:
 		return marshal(m.inputs)
 	case "token":
 		return marshal(m.tokens)
@@ -270,9 +271,9 @@ func (m *mockWorkbenchClient) Command(line string) (ctl.Response, error) {
 			m.vaultKeys = nil
 		}
 		return marshal(map[string]any{"keys": m.vaultKeys})
-	case ctl.CmdDevMount:
+	case ctl.CmdMount:
 		if len(fields) >= 3 && fields[1] == "set" {
-			raw := strings.TrimSpace(strings.TrimPrefix(line, ctl.CmdDevMount+" set"))
+			raw := strings.TrimSpace(strings.TrimPrefix(line, ctl.CmdMount+" set"))
 			var cfg ctl.MountConfig
 			if err := json.Unmarshal([]byte(raw), &cfg); err == nil {
 				m.mount = cfg
@@ -495,8 +496,8 @@ func TestWorkbenchShellTabsLensHoverSelectBoxScrubLiveEditAndControls(t *testing
 	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: sx + 12, Y: sy, Timestamp: 26 * time.Millisecond})
 	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: sx + 12, Y: sy, Button: 0, Timestamp: 42 * time.Millisecond})
 	tv.Settle(60)
-	if !cli.hasCmdPrefix(ctl.CmdNodeOverride + " set") {
-		t.Fatalf("expected Styles scrub to send node-override set, cmds=%v", cli.cmds)
+	if !cli.hasCmdPrefix(ctl.CmdNode + " override set") {
+		t.Fatalf("expected Styles scrub to send node override set, cmds=%v", cli.cmds)
 	}
 	if st.Overrides.GoSnippet == "" {
 		t.Fatal("expected non-empty GoSnippet after Styles scrub")
@@ -543,8 +544,8 @@ func TestWorkbenchShellTabsLensHoverSelectBoxScrubLiveEditAndControls(t *testing
 
 	resetBtn := mustFindElementsNodeByTestID(t, tv, "devtools-snippet-reset")
 	elementsClickCenter(tv, resetBtn.Bounds)
-	if !cli.hasCmdPrefix(ctl.CmdNodeOverride + " clear") {
-		t.Fatalf("expected Reset to send node-override clear, cmds=%v", cli.cmds)
+	if !cli.hasCmdPrefix(ctl.CmdNode + " override clear") {
+		t.Fatalf("expected Reset to send node override clear, cmds=%v", cli.cmds)
 	}
 
 	// 3b. Switch Inspector sub-tabs: Computed -> Props -> L0 -> Styles.
@@ -612,8 +613,8 @@ func TestWorkbenchShellTabsLensHoverSelectBoxScrubLiveEditAndControls(t *testing
 
 	dmgBtn := mustFindElementsNodeByTestID(t, tv, "devtools-overlay-damage")
 	elementsClickCenter(tv, dmgBtn.Bounds)
-	if !cli.hasCmdPrefix("overlay set damage") {
-		t.Fatalf("expected overlay set damage command, cmds=%v", cli.cmds)
+	if !cli.hasCmdPrefix("probe overlay set damage") {
+		t.Fatalf("expected probe overlay set damage command, cmds=%v", cli.cmds)
 	}
 
 	// Click recent input attribution event row -> highlights & selects TargetNodeID=2.

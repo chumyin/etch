@@ -179,12 +179,6 @@ func runWithIO(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 
 	sub := strings.ToLower(rest[0])
 	switch sub {
-	case "l1":
-		sub = ctl.CmdL1State
-		rest[0] = sub
-	case "cap":
-		sub = ctl.CmdFrameCapture
-		rest[0] = sub
 	case "shot":
 		sub = ctl.CmdScreenshot
 		rest[0] = sub
@@ -260,9 +254,12 @@ func runWithIO(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		Filter:      opts.filter,
 		Width:       width,
 	}
-	if (sub == ctl.CmdExplainInput || sub == ctl.CmdJankBundle || sub == ctl.CmdTasks) && len(rest) == 2 && !opts.limitSet {
-		if n, perr := strconv.Atoi(rest[1]); perr == nil && n >= 0 {
-			formatOpts.Limit = n
+	if (sub == ctl.CmdInput || sub == ctl.CmdJank || sub == ctl.CmdTasks) && !opts.limitSet {
+		for _, a := range rest[1:] {
+			if n, perr := strconv.Atoi(a); perr == nil && n >= 0 {
+				formatOpts.Limit = n
+				break
+			}
 		}
 	}
 
@@ -387,11 +384,22 @@ func buildCtlCommand(sub string, rest []string, opts ctlCLIOpts) (string, error)
 	switch sub {
 	case "reload":
 		if len(rest) > 1 {
-			return "reload_prepare " + strings.Join(rest[1:], " "), nil
+			return ctl.CmdSession + " reload-prepare " + strings.Join(rest[1:], " "), nil
 		}
-		return "reload_prepare", nil
+		return ctl.CmdSession + " reload-prepare", nil
 	case "quit":
-		return "app_quit", nil
+		return ctl.CmdSession + " quit", nil
+	case ctl.CmdSession:
+		if len(rest) < 2 {
+			return "", errors.New("usage: etch ctl session <reload-prepare [noquit]|reload-clear|quit [reloading]>")
+		}
+		op := strings.ToLower(rest[1])
+		switch op {
+		case "reload-prepare", "reload-clear", "quit":
+			return ctl.CmdSession + " " + op + joinTailArgs(rest[2:]), nil
+		default:
+			return "", fmt.Errorf("unknown session op %q (usage: etch ctl session <reload-prepare|reload-clear|quit>)", rest[1])
+		}
 	case "raw":
 		return strings.Join(rest[1:], " "), nil
 	case ctl.CmdCapabilities:
@@ -399,95 +407,197 @@ func buildCtlCommand(sub string, rest []string, opts ctlCLIOpts) (string, error)
 			return "", errors.New("usage: etch ctl capabilities")
 		}
 		return ctl.CmdCapabilities, nil
-	case ctl.CmdAuditLayout:
+	case ctl.CmdL1:
 		if len(rest) > 1 {
-			return "", errors.New("usage: etch ctl audit-layout")
+			return "", errors.New("usage: etch ctl l1")
 		}
-		return ctl.CmdAuditLayout, nil
-	case ctl.CmdAuditIdle:
-		if len(rest) > 1 {
-			return "", errors.New("usage: etch ctl audit-idle")
+		return ctl.CmdL1, nil
+	case ctl.CmdAudit:
+		if len(rest) == 1 {
+			return ctl.CmdAudit + " all", nil
 		}
-		return ctl.CmdAuditIdle, nil
-	case ctl.CmdAuditParity:
-		if len(rest) > 1 {
-			return "", errors.New("usage: etch ctl audit-parity")
+		if len(rest) > 2 {
+			return "", errors.New("usage: etch ctl audit <layout|idle|parity|all>")
 		}
-		return ctl.CmdAuditParity, nil
-	case ctl.CmdExplainInput:
-		return buildLimitCommand(ctl.CmdExplainInput, rest, opts)
-	case ctl.CmdExplainPixel:
+		op := strings.ToLower(rest[1])
+		switch op {
+		case "layout", "idle", "parity", "all":
+			return ctl.CmdAudit + " " + op, nil
+		default:
+			return "", fmt.Errorf("unknown audit op %q (usage: etch ctl audit <layout|idle|parity|all>)", rest[1])
+		}
+	case ctl.CmdInput:
+		if len(rest) == 1 {
+			if opts.limitSet {
+				return fmt.Sprintf("%s log --limit %d", ctl.CmdInput, opts.limit), nil
+			}
+			return ctl.CmdInput + " log", nil
+		}
+		argIdx := 1
+		if strings.EqualFold(rest[1], "log") {
+			argIdx = 2
+		}
+		if argIdx < len(rest) {
+			if strings.EqualFold(rest[argIdx], "clear") {
+				if argIdx+1 < len(rest) {
+					return "", errors.New("usage: etch ctl input [log [--limit N|clear]]")
+				}
+				return ctl.CmdInput + " log clear", nil
+			}
+			if argIdx+1 < len(rest) {
+				return "", errors.New("usage: etch ctl input [log [--limit N|clear]]")
+			}
+			n, err := strconv.Atoi(rest[argIdx])
+			if err != nil || n < 0 {
+				return "", fmt.Errorf("invalid input argument %q (usage: etch ctl input [log [limit|clear]])", rest[argIdx])
+			}
+			return fmt.Sprintf("%s log --limit %d", ctl.CmdInput, n), nil
+		}
+		if opts.limitSet {
+			return fmt.Sprintf("%s log --limit %d", ctl.CmdInput, opts.limit), nil
+		}
+		return ctl.CmdInput + " log", nil
+	case ctl.CmdPixel:
 		if len(rest) != 3 {
-			return "", errors.New("usage: etch ctl explain-pixel <x> <y>")
+			return "", errors.New("usage: etch ctl pixel <x> <y>")
 		}
 		if !isFiniteNumber(rest[1]) || !isFiniteNumber(rest[2]) {
-			return "", fmt.Errorf("invalid coordinates %q %q (usage: etch ctl explain-pixel <x> <y>)", rest[1], rest[2])
+			return "", fmt.Errorf("invalid coordinates %q %q (usage: etch ctl pixel <x> <y>)", rest[1], rest[2])
 		}
-		return fmt.Sprintf("%s %s %s", ctl.CmdExplainPixel, rest[1], rest[2]), nil
-	case ctl.CmdFrameCapture:
+		return fmt.Sprintf("%s %s %s", ctl.CmdPixel, rest[1], rest[2]), nil
+	case ctl.CmdXray:
+		if len(rest) == 1 {
+			return ctl.CmdXray, nil
+		}
+		op := strings.ToLower(rest[1])
+		switch op {
+		case "now", "last", "list", "clear", "arm":
+			if len(rest) > 2 {
+				return "", fmt.Errorf("usage: etch ctl xray %s", op)
+			}
+			return ctl.CmdXray + " " + op, nil
+		case "dump":
+			if len(rest) > 3 {
+				return "", errors.New("usage: etch ctl xray dump [capture_id]")
+			}
+			if len(rest) == 3 {
+				if _, err := strconv.ParseUint(rest[2], 10, 64); err != nil {
+					return "", fmt.Errorf("invalid capture_id %q", rest[2])
+				}
+				return ctl.CmdXray + " dump " + rest[2], nil
+			}
+			return ctl.CmdXray + " dump", nil
+		default:
+			return "", fmt.Errorf("unknown xray op %q (usage: etch ctl xray [now|last|list|dump [id]|clear|arm])", rest[1])
+		}
+	case ctl.CmdJank:
+		if len(rest) > 1 && strings.EqualFold(rest[1], "bundle") {
+			if len(rest) > 3 {
+				return "", errors.New("usage: etch ctl jank bundle [limit]")
+			}
+			if len(rest) == 3 {
+				n, err := strconv.Atoi(rest[2])
+				if err != nil || n < 0 {
+					return "", fmt.Errorf("invalid limit %q (usage: etch ctl jank bundle [limit])", rest[2])
+				}
+				return fmt.Sprintf("%s bundle --limit %d", ctl.CmdJank, n), nil
+			}
+			if opts.limitSet {
+				return fmt.Sprintf("%s bundle --limit %d", ctl.CmdJank, opts.limit), nil
+			}
+			return ctl.CmdJank + " bundle", nil
+		}
+		return buildSeqLimitCommand(ctl.CmdJank, rest, opts)
+	case "frames", "scopes", "spans":
+		return buildSeqLimitCommand(sub, rest, opts)
+	case "buckets":
 		if len(rest) > 2 {
-			return "", errors.New("usage: etch ctl frame-capture [now|last|list|clear]")
+			return "", errors.New("usage: etch ctl buckets [sinceSec]")
+		}
+		cmd := "buckets"
+		if len(rest) == 2 {
+			cmd += " " + rest[1]
+		}
+		if opts.limitSet {
+			cmd += fmt.Sprintf(" --limit %d", opts.limit)
+		}
+		return cmd, nil
+	case "memory":
+		if len(rest) > 2 {
+			return "", errors.New("usage: etch ctl memory [--gc|gc]")
 		}
 		if len(rest) == 2 {
-			op := strings.ToLower(rest[1])
-			switch op {
-			case "now", "last", "list", "clear":
-				return ctl.CmdFrameCapture + " " + op, nil
-			default:
-				return "", fmt.Errorf("unknown frame-capture op %q (usage: etch ctl frame-capture [now|last|list|clear])", rest[1])
+			if strings.EqualFold(rest[1], "gc") || strings.EqualFold(rest[1], "--gc") {
+				return "memory --gc", nil
 			}
+			return "", fmt.Errorf("unknown memory arg %q (usage: etch ctl memory [--gc])", rest[1])
 		}
-		return ctl.CmdFrameCapture, nil
-	case ctl.CmdJankBundle:
-		return buildLimitCommand(ctl.CmdJankBundle, rest, opts)
+		return "memory", nil
 	case ctl.CmdTasks:
 		if len(rest) == 2 && strings.EqualFold(rest[1], "clear") {
 			return ctl.CmdTasks + " clear", nil
 		}
 		if len(rest) > 2 {
-			return "", errors.New("usage: etch ctl tasks [limit|clear]")
+			return "", errors.New("usage: etch ctl tasks [--limit N|clear]")
 		}
 		if len(rest) == 2 {
 			n, err := strconv.Atoi(rest[1])
 			if err != nil || n < 0 {
-				return "", fmt.Errorf("invalid limit %q (usage: etch ctl tasks [limit|clear])", rest[1])
+				return "", fmt.Errorf("invalid limit %q (usage: etch ctl tasks [--limit N|clear])", rest[1])
 			}
-			return fmt.Sprintf("%s %d", ctl.CmdTasks, n), nil
+			return fmt.Sprintf("%s --limit %d", ctl.CmdTasks, n), nil
 		}
 		if opts.limitSet {
-			return fmt.Sprintf("%s %d", ctl.CmdTasks, opts.limit), nil
+			return fmt.Sprintf("%s --limit %d", ctl.CmdTasks, opts.limit), nil
 		}
 		return ctl.CmdTasks, nil
-	case ctl.CmdNodeOverride:
-		if len(rest) == 1 {
-			return ctl.CmdNodeOverride, nil
+	case ctl.CmdNode:
+		if len(rest) < 2 {
+			return "", errors.New("usage: etch ctl node <get <id>|override [get|set <json>|clear [id]]>")
 		}
-		op := strings.ToLower(rest[1])
-		switch op {
+		subOp := strings.ToLower(rest[1])
+		switch subOp {
 		case "get":
-			if len(rest) > 2 {
-				return "", errors.New("usage: etch ctl node-override [get|set <json>|clear [id]]")
+			if len(rest) != 3 {
+				return "", errors.New("usage: etch ctl node get <id>")
 			}
-			return ctl.CmdNodeOverride + " get", nil
-		case "set":
-			if len(rest) < 3 {
-				return "", errors.New("usage: etch ctl node-override set <json>")
+			if _, err := strconv.ParseUint(rest[2], 10, 64); err != nil {
+				return "", fmt.Errorf("invalid node id %q", rest[2])
 			}
-			compacted, err := compactJSONArg(strings.Join(rest[2:], " "))
-			if err != nil {
-				return "", fmt.Errorf("node-override set: %w", err)
-			}
-			return ctl.CmdNodeOverride + " set " + compacted, nil
-		case "clear":
+			return ctl.CmdNode + " get " + rest[2], nil
+		case "override":
 			if len(rest) == 2 {
-				return ctl.CmdNodeOverride + " clear", nil
+				return ctl.CmdNode + " override get", nil
 			}
-			if len(rest) == 3 {
-				return ctl.CmdNodeOverride + " clear " + rest[2], nil
+			op := strings.ToLower(rest[2])
+			switch op {
+			case "get":
+				if len(rest) > 3 {
+					return "", errors.New("usage: etch ctl node override [get|set <json>|clear [id]]")
+				}
+				return ctl.CmdNode + " override get", nil
+			case "set":
+				if len(rest) < 4 {
+					return "", errors.New("usage: etch ctl node override set <json>")
+				}
+				compacted, err := compactJSONArg(strings.Join(rest[3:], " "))
+				if err != nil {
+					return "", fmt.Errorf("node override set: %w", err)
+				}
+				return ctl.CmdNode + " override set " + compacted, nil
+			case "clear":
+				if len(rest) == 3 {
+					return ctl.CmdNode + " override clear", nil
+				}
+				if len(rest) == 4 {
+					return ctl.CmdNode + " override clear " + rest[3], nil
+				}
+				return "", errors.New("usage: etch ctl node override clear [id]")
+			default:
+				return "", fmt.Errorf("unknown node override op %q (usage: etch ctl node override [get|set <json>|clear [id]])", rest[2])
 			}
-			return "", errors.New("usage: etch ctl node-override clear [id]")
 		default:
-			return "", fmt.Errorf("unknown node-override op %q (usage: etch ctl node-override [get|set <json>|clear [id]])", rest[1])
+			return "", fmt.Errorf("unknown node op %q (usage: etch ctl node <get <id>|override ...>)", rest[1])
 		}
 	case ctl.CmdVault:
 		if len(rest) > 2 {
@@ -503,29 +613,44 @@ func buildCtlCommand(sub string, rest []string, opts ctlCLIOpts) (string, error)
 			}
 		}
 		return ctl.CmdVault, nil
-	case ctl.CmdDevMount:
+	case ctl.CmdMount:
 		if len(rest) == 1 {
-			return ctl.CmdDevMount, nil
+			return ctl.CmdMount, nil
 		}
 		op := strings.ToLower(rest[1])
 		switch op {
 		case "get":
 			if len(rest) > 2 {
-				return "", errors.New("usage: etch ctl dev-mount [get|set <json>]")
+				return "", errors.New("usage: etch ctl mount [get|set <json>]")
 			}
-			return ctl.CmdDevMount + " get", nil
+			return ctl.CmdMount + " get", nil
 		case "set":
 			if len(rest) < 3 {
-				return "", errors.New("usage: etch ctl dev-mount set <json>")
+				return "", errors.New("usage: etch ctl mount set <json>")
 			}
 			compacted, err := compactJSONArg(strings.Join(rest[2:], " "))
 			if err != nil {
-				return "", fmt.Errorf("dev-mount set: %w", err)
+				return "", fmt.Errorf("mount set: %w", err)
 			}
-			return ctl.CmdDevMount + " set " + compacted, nil
+			return ctl.CmdMount + " set " + compacted, nil
 		default:
-			return "", fmt.Errorf("unknown dev-mount op %q (usage: etch ctl dev-mount [get|set <json>])", rest[1])
+			return "", fmt.Errorf("unknown mount op %q (usage: etch ctl mount [get|set <json>])", rest[1])
 		}
+	case "mask":
+		if len(rest) == 1 {
+			return ctl.CmdProbe + " mask get", nil
+		}
+		return ctl.CmdProbe + " mask " + strings.Join(rest[1:], " "), nil
+	case "overlay":
+		if len(rest) == 1 {
+			return ctl.CmdProbe + " overlay get", nil
+		}
+		return ctl.CmdProbe + " overlay " + strings.Join(rest[1:], " "), nil
+	case ctl.CmdProbe:
+		if len(rest) == 1 {
+			return ctl.CmdProbe + " status", nil
+		}
+		return strings.Join(rest, " "), nil
 	case ctl.CmdCallsites:
 		if len(rest) == 1 {
 			return ctl.CmdCallsites + " status", nil
@@ -579,6 +704,30 @@ func buildCtlCommand(sub string, rest []string, opts ctlCLIOpts) (string, error)
 	default:
 		return strings.Join(rest, " "), nil
 	}
+}
+
+func joinTailArgs(tail []string) string {
+	if len(tail) == 0 {
+		return ""
+	}
+	return " " + strings.Join(tail, " ")
+}
+
+func buildSeqLimitCommand(name string, rest []string, opts ctlCLIOpts) (string, error) {
+	if len(rest) > 2 {
+		return "", fmt.Errorf("usage: etch ctl %s [sinceSeq]", name)
+	}
+	cmd := name
+	if len(rest) == 2 {
+		if _, err := strconv.ParseUint(rest[1], 10, 64); err != nil {
+			return "", fmt.Errorf("invalid sinceSeq %q (usage: etch ctl %s [sinceSeq])", rest[1], name)
+		}
+		cmd += " " + rest[1]
+	}
+	if opts.limitSet {
+		cmd += fmt.Sprintf(" --limit %d", opts.limit)
+	}
+	return cmd, nil
 }
 
 func writeTraceOutFile(path string, data json.RawMessage) error {
@@ -740,27 +889,27 @@ Commands:
   capabilities                      Show supported DevTools host capabilities & commands
   status                            Show probe, trigger, capture, and runtime status
   summary [reset]                   Show P50/P95/max phase breakdown
-  frames [sinceSeq]                 Dump recent frame records
-  jank [sinceSeq]                   Dump recorded jank outlier frames
-  jank-bundle [limit]               Show slow-frame phase breakdown and capture links
-  scopes [sinceSeq]                 Dump scope rebuild attributions
-  memory [gc]                       Snapshot atlas/image/GPU/Go heap memory
+  frames [sinceSeq]                 Dump recent frame records (--limit N)
+  jank [sinceSeq|bundle [limit]]    Dump jank outliers or correlated jank bundle
+  scopes [sinceSeq]                 Dump scope rebuild attributions (--limit N)
+  memory [--gc]                     Snapshot atlas/image/GPU/Go heap memory
+  l1                                Inspect live L1 Surface/Pacer/Motion/Bindings/Scene state
+  probe <status|mask|overlay|trigger|capture|inputs|reset|release>
+                                    Manage probe telemetry & debug overlays
   overlay <off|damage|clips|rebuilds|layout|hits|all>
   mask <get|set|add|clear> <spec>   Configure probe telemetry mask
   env <get|set ...|reset>           Inspect or override Dark/RTL/Scale/ReduceMotion/Locale
   motion <get|pause|resume|scale <f>|step [ms]>
-  tree                              Inspect live ui.View node tree & bounds (auto TUI if >25 nodes)
+  tree                              Inspect live ui.View node tree & bounds
   pick <x> <y>                      Hit-pick and highlight UI element at (x, y)
   highlight <nodeID|off>            Highlight node bounds in live overlay
-  audit-layout                      Audit live view tree for layout, clipping, and visibility issues
-  audit-idle                        Check whether motions and dirty scopes have settled
-  audit-parity                      Validate live FramePlan integrity and cross-backend pixel parity
-  tasks [limit|clear]               Inspect active/recent scope-bound ui.Task goroutines & leaks
+  audit <layout|idle|parity|all>    Run layout, idle, parity, or combined audits
+  tasks [--limit N|clear]           Inspect active/recent scope-bound ui.Task goroutines & leaks
   callsites [on|off|status]         Toggle opt-in node creation source file:line attribution
   warnings [clear]                  Inspect deduplicated dev-mode warnings & hints
-  explain-input [limit]             Show recent pointer/key dispatch & hit-stack attribution
-  explain-pixel <x> <y>             Inspect L0 primitives, color, and L2 hits at pixel (x, y)
-  frame-capture [now|last|list|clear]
+  input [log [--limit N|clear]]     Show recent pointer/key dispatch & hit-stack attribution
+  pixel <x> <y>                     Inspect L0 primitives, color, and L2 hits at pixel (x, y)
+  xray [now|last|list|dump [id]|clear|arm]
                                     Capture or inspect L0 FramePlan layers, batches, and damage
   screenshot [-o <png>] [--node <id>] [--pad <dip>] [--crop <x,y,w,h>] [--backend <auto|metal|vulkan|software>] [--inline]
                                     Render & save PNG screenshot of live app without Screen Recording perms (alias: shot)
@@ -771,10 +920,10 @@ Commands:
                                     Manage zero-overhead trigger rules for conditional capture & screenshots
   when <expr> [--post-frames <n>] [--cooldown <dur>] [--once] --do <step> [--wait [dur]]
                                     Shorthand for 'rule add' (e.g. when frame.jank --once --do "screenshot -o jank-{frame}.png")
-  node-override [get|set <json>|clear [id]]
-                                    Inspect, apply, or clear non-destructive live node overrides
+  node <get <id>|override [get|set <json>|clear [id]]>
+                                    Inspect node or manage non-destructive live node overrides
   vault [list|clear]                List or clear preserved dev StateVault entries
-  dev-mount [get|set <json>]        Inspect or configure DevTools workbench mount placement
+  mount [get|set <json>]            Inspect or configure DevTools workbench mount placement
   token <list|set <k> <v>|apply <json>>
   trace <start|stop [-o <file>]|status|replay [<file.json>|<json>]>
                                     Record, save, or replay deterministic input traces

@@ -529,28 +529,59 @@ func (v *View) attachDev() {
 			ctl.RegisterRawCommand("token", func(args []string, rawArgs string) (any, error) {
 				return handleCtlToken(args, rawArgs)
 			}),
-			ctl.RegisterCommand(ctl.CmdAuditLayout, func(_ []string) (any, error) {
+			ctl.RegisterCommand(ctl.CmdAudit, func(args []string) (any, error) {
+				sub := "all"
+				if len(args) > 0 {
+					sub = strings.ToLower(args[0])
+				}
 				return v.runOnViewThread(func() (any, error) {
-					return v.Dev().AuditLayout(), nil
-				})
-			}),
-			ctl.RegisterCommand(ctl.CmdAuditIdle, func(_ []string) (any, error) {
-				return v.runOnViewThread(func() (any, error) {
-					return v.Dev().AuditIdle(), nil
+					switch sub {
+					case "layout":
+						return v.Dev().AuditLayout(), nil
+					case "idle":
+						return v.Dev().AuditIdle(), nil
+					case "all":
+						l := v.Dev().AuditLayout()
+						id := v.Dev().AuditIdle()
+						return ctl.AuditAllResult{Layout: &l, Idle: &id}, nil
+					default:
+						return nil, fmt.Errorf("unknown audit subcommand %q (usage: audit <layout|idle|all>)", sub)
+					}
 				})
 			}),
 			ctl.RegisterCommand(ctl.CmdTasks, func(args []string) (any, error) {
 				limit := 0
-				if len(args) > 0 {
-					if strings.EqualFold(args[0], "clear") {
+				for i := 0; i < len(args); i++ {
+					a := args[i]
+					if strings.EqualFold(a, "clear") {
 						return v.runOnViewThread(func() (any, error) {
 							v.Dev().ClearTaskHistory()
 							return v.Dev().TasksSnapshot(0), nil
 						})
 					}
-					n, err := strconv.Atoi(args[0])
+					if val, ok := strings.CutPrefix(a, "--limit="); ok {
+						n, err := strconv.Atoi(val)
+						if err != nil || n < 0 {
+							return nil, fmt.Errorf("invalid --limit %q (usage: tasks [--limit N|clear])", val)
+						}
+						limit = n
+						continue
+					}
+					if a == "--limit" {
+						if i+1 >= len(args) {
+							return nil, errors.New("--limit requires a value")
+						}
+						i++
+						n, err := strconv.Atoi(args[i])
+						if err != nil || n < 0 {
+							return nil, fmt.Errorf("invalid --limit %q (usage: tasks [--limit N|clear])", args[i])
+						}
+						limit = n
+						continue
+					}
+					n, err := strconv.Atoi(a)
 					if err != nil || n < 0 {
-						return nil, fmt.Errorf("invalid tasks arg %q (usage: tasks [limit|clear])", args[0])
+						return nil, fmt.Errorf("invalid tasks arg %q (usage: tasks [--limit N|clear])", a)
 					}
 					limit = n
 				}
@@ -558,8 +589,8 @@ func (v *View) attachDev() {
 					return v.Dev().TasksSnapshot(limit), nil
 				})
 			}),
-			ctl.RegisterRawCommand(ctl.CmdNodeOverride, func(args []string, rawArgs string) (any, error) {
-				return v.handleCtlNodeOverride(args, rawArgs)
+			ctl.RegisterRawCommand(ctl.CmdNode, func(args []string, rawArgs string) (any, error) {
+				return v.handleCtlNode(args, rawArgs)
 			}),
 			ctl.RegisterCommand(ctl.CmdCallsites, func(args []string) (any, error) {
 				op := "status"

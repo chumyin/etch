@@ -268,7 +268,7 @@ func TestCtlL1AliasEndToEnd(t *testing.T) {
 	rec := probe.NewRecorderMask(probe.MaskFrame)
 	srv, err := ctl.ListenWithOptions("127.0.0.1:0", rec, ctl.ServerOptions{
 		Commands: map[string]ctl.RawCommandHandler{
-			ctl.CmdL1State: func(_ []string, _ string) (any, error) {
+			ctl.CmdL1: func(_ []string, _ string) (any, error) {
 				return ctl.L1StateResult{
 					TimestampNS: 42,
 					Surface: ctl.L1SurfaceInfo{
@@ -312,7 +312,7 @@ func TestCtlL1AliasEndToEnd(t *testing.T) {
 		},
 	}
 	raw, _ := json.Marshal(l1WithGPU)
-	human := formatCtlResponse(ctl.CmdL1State, raw, term.NewStyler(io.Discard, true), ctlFormatOpts{Limit: 10})
+	human := formatCtlResponse(ctl.CmdL1, raw, term.NewStyler(io.Discard, true), ctlFormatOpts{Limit: 10})
 	for _, want := range []string{"L1 Runtime State", "gpu_io:", "backend=metal", "layer_effects=2", "iosurface", "fx-bloom", "[backdrop]", "export #9"} {
 		if !strings.Contains(human, want) {
 			t.Fatalf("expected %q in human l1 output, got:\n%s", want, human)

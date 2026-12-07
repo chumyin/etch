@@ -206,7 +206,7 @@ func (s *Store) refreshTreeData(includeOverrides bool) error {
 	}
 	var ov ctl.NodeOverrideResult
 	if includeOverrides {
-		_ = cli.DoJSON(ctl.CmdNodeOverride+" get", &ov)
+		_ = cli.DoJSON(ctl.CmdNode+" override get", &ov)
 	}
 	hasAnyCallsite := false
 	for i := range nodes {
@@ -257,7 +257,7 @@ func (s *Store) refreshAuditLayoutData() error {
 		return nil
 	}
 	var layoutRes ctl.AuditLayoutResult
-	if err := cli.DoJSON(ctl.CmdAuditLayout, &layoutRes); err != nil {
+	if err := cli.DoJSON(ctl.CmdAudit+" layout", &layoutRes); err != nil {
 		s.setErrData(err)
 		return err
 	}
@@ -273,12 +273,12 @@ func (s *Store) refreshAuditsData() error {
 		return nil
 	}
 	var layoutRes ctl.AuditLayoutResult
-	if err := cli.DoJSON(ctl.CmdAuditLayout, &layoutRes); err != nil {
+	if err := cli.DoJSON(ctl.CmdAudit+" layout", &layoutRes); err != nil {
 		s.setErrData(err)
 		return err
 	}
 	var idleRes ctl.AuditIdleResult
-	_ = cli.DoJSON(ctl.CmdAuditIdle, &idleRes)
+	_ = cli.DoJSON(ctl.CmdAudit+" idle", &idleRes)
 
 	s.mu.Lock()
 	s.AuditLayout = layoutRes
@@ -339,7 +339,7 @@ func (s *Store) refreshL1Data() error {
 		return nil
 	}
 	var l1 ctl.L1StateResult
-	if err := cli.DoJSON(ctl.CmdL1State, &l1); err != nil {
+	if err := cli.DoJSON(ctl.CmdL1, &l1); err != nil {
 		return err
 	}
 	s.mu.Lock()
@@ -462,11 +462,11 @@ func (s *Store) refreshPerfData() (nextIdx int, updateIdx bool, err error) {
 	var jank ctl.JankBundleResult
 	if recording {
 		_ = cli.DoJSON("frames 0", &frames)
-		_ = cli.DoJSON(ctl.CmdJankBundle+" 16", &jank)
+		_ = cli.DoJSON(ctl.CmdJank+" bundle 16", &jank)
 	}
 
 	var captures []ctl.FrameCaptureSummary
-	_ = cli.DoJSON(ctl.CmdFrameCapture+" list", &captures)
+	_ = cli.DoJSON(ctl.CmdXray+" list", &captures)
 
 	s.mu.Lock()
 	if recording {
@@ -569,10 +569,10 @@ func (s *Store) refreshControlsData() error {
 	var ov struct {
 		Overlay string `json:"overlay"`
 	}
-	_ = cli.DoJSON("overlay get", &ov)
+	_ = cli.DoJSON("probe overlay get", &ov)
 
 	var inputs ctl.ExplainInputResult
-	_ = cli.DoJSON(ctl.CmdExplainInput+" 16", &inputs)
+	_ = cli.DoJSON(ctl.CmdInput+" log 16", &inputs)
 
 	var toks TokenState
 	_ = cli.DoJSON("token list", &toks)

@@ -219,7 +219,7 @@ func (s *devSupervisor) requestReloadState() string {
 	}
 	defer cl.Close()
 
-	resp, err := cl.Command("reload_prepare noquit")
+	resp, err := cl.Command("session reload-prepare noquit")
 	if err != nil || !resp.OK || len(resp.Data) == 0 || string(resp.Data) == "null" {
 		return ""
 	}
@@ -233,7 +233,7 @@ func (s *devSupervisor) requestReloadState() string {
 
 func (s *devSupervisor) clearReloadState() {
 	if cl, err := ctl.Dial(s.cfg.CtlAddr); err == nil {
-		_, _ = cl.Command("reload_clear")
+		_, _ = cl.Command("session reload-clear")
 		cl.Close()
 	}
 	if s.cfg.OnClearVault != nil {
@@ -372,7 +372,7 @@ func (s *devSupervisor) ctlSimple(cmdLine string) (ctl.Response, error) {
 func (s *devSupervisor) cycleOverlay() {
 	s.overlayIx = (s.overlayIx + 1) % len(overlayCycleOrder)
 	next := overlayCycleOrder[s.overlayIx]
-	resp, err := s.ctlSimple("overlay set " + next)
+	resp, err := s.ctlSimple("probe overlay set " + next)
 	if err != nil || !resp.OK {
 		s.ui.logWarn(fmt.Sprintf("overlay %s failed: %v %s", next, err, resp.Error))
 		return
@@ -534,9 +534,9 @@ func (s *devSupervisor) stopChildWithMode(reloading bool) {
 		return
 	}
 	if s.cfg.CtlAddr != "" {
-		cmd := "app_quit"
+		cmd := "session quit"
 		if reloading {
-			cmd = "app_quit reloading"
+			cmd = "session quit reloading"
 		}
 		_, _ = s.ctlSimple(cmd)
 	}

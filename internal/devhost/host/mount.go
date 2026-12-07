@@ -567,11 +567,12 @@ func (c *hostDevClient) Capabilities() (ctl.Capabilities, error) {
 		caps := c.h.bridge.capabilities()
 		caps.Commands = []string{
 			ctl.CmdCapabilities,
-			ctl.CmdExplainPixel,
-			ctl.CmdFrameCapture,
-			ctl.CmdJankBundle,
+			ctl.CmdPixel,
+			ctl.CmdXray,
+			ctl.CmdJank,
+			ctl.CmdAudit,
 			ctl.CmdVault,
-			ctl.CmdDevMount,
+			ctl.CmdMount,
 		}
 		return caps, nil
 	}
@@ -583,7 +584,7 @@ func (c *hostDevClient) Capabilities() (ctl.Capabilities, error) {
 		LiveHost:      true,
 		AttachedPanel: supported,
 		StateVault:    c.h != nil && c.h.vault != nil,
-		Commands:      []string{ctl.CmdCapabilities, ctl.CmdVault, ctl.CmdDevMount},
+		Commands:      []string{ctl.CmdCapabilities, ctl.CmdVault, ctl.CmdMount},
 	}, nil
 }
 
@@ -613,9 +614,9 @@ func (c *hostDevClient) Command(line string) (ctl.Response, error) {
 		caps, err := c.Capabilities()
 		return marshal(caps, err)
 
-	case ctl.CmdDevMount:
+	case ctl.CmdMount:
 		if c.h != nil && c.h.bridge != nil {
-			v, err := c.h.bridge.handleDevMount(args, rawArgs)
+			v, err := c.h.bridge.handleMount(args, rawArgs)
 			return marshal(v, err)
 		}
 		sub := "get"
@@ -638,31 +639,39 @@ func (c *hostDevClient) Command(line string) (ctl.Response, error) {
 			actual, err := c.m.ApplyConfig(mc)
 			return marshal(actual, err)
 		}
-		return marshal(nil, fmt.Errorf("unknown dev-mount subcommand %q", sub))
+		return marshal(nil, fmt.Errorf("unknown mount subcommand %q", sub))
 
-	case ctl.CmdExplainPixel:
+	case ctl.CmdPixel:
 		if c.h != nil && c.h.bridge != nil {
-			v, err := c.h.bridge.handleExplainPixel(args, rawArgs)
+			v, err := c.h.bridge.handlePixel(args, rawArgs)
 			return marshal(v, err)
 		}
-		return ctl.Response{OK: false, Error: "explain-pixel unavailable"}, nil
+		return ctl.Response{OK: false, Error: "pixel unavailable"}, nil
 
-	case ctl.CmdFrameCapture:
+	case ctl.CmdXray:
 		if c.h != nil && c.h.bridge != nil {
 			if c.h.ready.Load() && c.h.b.IsMainThread() {
 				c.m.refreshAtlasStatsOnMain()
 			}
-			v, err := c.h.bridge.handleFrameCapture(args, rawArgs)
+			v, err := c.h.bridge.handleXray(args, rawArgs)
 			return marshal(v, err)
 		}
-		return ctl.Response{OK: false, Error: "frame-capture unavailable"}, nil
+		return ctl.Response{OK: false, Error: "xray unavailable"}, nil
 
-	case ctl.CmdJankBundle:
+	case ctl.CmdJank:
+		if len(args) > 0 && strings.EqualFold(args[0], "bundle") {
+			if c.h != nil && c.h.bridge != nil {
+				v, err := c.h.bridge.handleJankBundle(args[1:], rawArgs)
+				return marshal(v, err)
+			}
+			return marshal(ctl.JankBundleResult{ThresholdMS: 16.6}, nil)
+		}
+
+	case ctl.CmdAudit:
 		if c.h != nil && c.h.bridge != nil {
-			v, err := c.h.bridge.handleJankBundle(args, rawArgs)
+			v, err := c.h.bridge.handleAudit(args, rawArgs)
 			return marshal(v, err)
 		}
-		return marshal(ctl.JankBundleResult{ThresholdMS: 16.6}, nil)
 
 	case ctl.CmdVault:
 		if c.h != nil && c.h.bridge != nil {
