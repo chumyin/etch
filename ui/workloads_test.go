@@ -28,7 +28,7 @@ const (
 )
 
 var (
-	workloadNoopClick = func() {}
+	workloadNoopClick = func(*ui.InputEvent) {}
 
 	workloadListLabels = func() []string {
 		out := make([]string, 3000)

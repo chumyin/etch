@@ -10,7 +10,7 @@
 //   - Direct targeting: NewRef() / UseRef(c) attached via h.Ref(ref) for Ref.Focus, Ref.ScrollIntoView, and Access relations.
 //   - Plain-value styling: Px, Pct, Fill, Hug, PadAll/PadXY/PadTRBL, Center/Cross/Align, Stroke,
 //     NoWrap/Ellipsis, Opacity(float32), Translate/Scale/Rotate(float32), Hover/Press/Focus/DisabledStyle.
-//   - Composable input handlers: OnClick(func()), OnHover, OnKeyDown, OnPointerDown (multiple calls on the same Handle chain cleanly).
+//   - Composable input handlers: OnClick, OnHover, OnKeyDown, OnPointerDown (multiple calls on the same Handle chain cleanly).
 //
 // Tier 2 — Scale & Zero-Rebuild Channels (Animation, Scroll, Context, Subtrees):
 //   - Subtree boundaries: Scope(c, fn) / ScopeWhen(c, dirty, fn) isolate fine-grained reactive rebuilds.

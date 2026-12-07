@@ -263,7 +263,7 @@ func renderStylesSubTab(c *ui.Ctx, st *Store, node ui.DevNodeInfo) {
 							Gap(4).
 							Cross(ui.AlignCenter).
 							Cursor(input.CursorPointer).
-							OnClick(func() {
+							OnClick(func(*ui.InputEvent) {
 								tokenTarget.Set("")
 								pickerOpen.Set(!isPickerOpen)
 							}).
@@ -313,7 +313,7 @@ func renderStylesSubTab(c *ui.Ctx, st *Store, node ui.DevNodeInfo) {
 							Border(ui.Stroke(1, ColHairline)).
 							Center().
 							Cursor(input.CursorPointer).
-							OnClick(func() {
+							OnClick(func(*ui.InputEvent) {
 								next := !isHidden
 								_ = st.ApplyNodeOverride(ctl.NodeOverridePatch{NodeID: nodeID, Hidden: &next})
 							}).

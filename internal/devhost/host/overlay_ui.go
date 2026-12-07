@@ -226,13 +226,10 @@ func renderInWindowDrawer(c *ui.Ctx, st *devtools.Store, snap overlayRenderSnap)
 		Border(ui.Stroke(1, devtools.ColBorder)).
 		Shadow(ui.Shadow{Blur: 18, OffsetY: -4, Color: ui.RGBA(0, 0, 0, 0.36)}).
 		Clip(ui.ClipRect).
-		Input(ui.Input{
-			Opaque: true,
-			OnClick: func(ev *ui.InputEvent) {
-				if ev != nil {
-					ev.StopPropagation()
-				}
-			},
+		OnClick(func(ev *ui.InputEvent) {
+			if ev != nil {
+				ev.StopPropagation()
+			}
 		}).
 		Access(ui.Access{
 			Role:   input.RoleGroup,
@@ -332,7 +329,7 @@ func (o *Overlay) renderErrorCard(c *ui.Ctx, snap overlayRenderSnap) {
 		Fill().
 		Bg(ui.RGBA(10.0/255.0, 12.0/255.0, 18.0/255.0, 0.77)).
 		Center().
-		OnClick(func() {}).
+		OnClick(func(*ui.InputEvent) {}).
 		Body(func() {
 			ui.Col(c).
 				W(ui.Px(cardW)).
@@ -350,13 +347,10 @@ func (o *Overlay) renderErrorCard(c *ui.Ctx, snap overlayRenderSnap) {
 					OffsetY: 12,
 					Color:   ui.RGBA(0, 0, 0, 0.50),
 				}).
-				Input(ui.Input{
-					Opaque: true,
-					OnClick: func(ev *ui.InputEvent) {
-						if ev != nil {
-							ev.StopPropagation()
-						}
-					},
+				OnClick(func(ev *ui.InputEvent) {
+					if ev != nil {
+						ev.StopPropagation()
+					}
 				}).
 				Body(func() {
 					// Header row: status dot + title/subtitle on left, interactive L3 action buttons on right.

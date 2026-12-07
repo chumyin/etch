@@ -519,7 +519,7 @@ func Combobox[T comparable](
 										return true
 									},
 								}).
-								OnClick(func() {
+								OnClick(func(*ui.InputEvent) {
 									if !dis {
 										commitFiltered(fIdx)
 									}

@@ -107,7 +107,7 @@ func Disclosure(
 						return false
 					},
 				}).
-				OnClick(func() {
+				OnClick(func(*ui.InputEvent) {
 					toggle()
 				}).
 				OnKeyDown(func(ev *ui.InputEvent) {
@@ -373,7 +373,7 @@ func Accordion[T comparable](
 										return false
 									},
 								}).
-								OnClick(func() {
+								OnClick(func(*ui.InputEvent) {
 									if itemDis {
 										return
 									}

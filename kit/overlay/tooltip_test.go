@@ -68,7 +68,7 @@ func TestTooltipHoverDelayCancelCloseDelayAndKeyboard(t *testing.T) {
 				},
 			)
 			// Sibling button directly beneath where tooltip appears (y=54..82) to verify PassThrough.
-			ui.Box(c).Pos(20, 56).Size(ui.Px(80), ui.Px(24)).OnClick(func() {
+			ui.Box(c).Pos(20, 56).Size(ui.Px(80), ui.Px(24)).OnClick(func(*ui.InputEvent) {
 				bgClicks++
 			})
 		})

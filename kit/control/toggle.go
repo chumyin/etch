@@ -124,7 +124,7 @@ func Checkbox(
 					return false
 				},
 			}).
-			OnClick(func() {
+			OnClick(func(*ui.InputEvent) {
 				toggle()
 			}).
 			OnKeyDown(func(ev *ui.InputEvent) {
@@ -237,7 +237,7 @@ func Toggle(
 					return false
 				},
 			}).
-			OnClick(func() {
+			OnClick(func(*ui.InputEvent) {
 				flip()
 			}).
 			OnKeyDown(func(ev *ui.InputEvent) {
@@ -466,7 +466,7 @@ func CheckboxGroup[T comparable](
 									return false
 								},
 							}).
-							OnClick(func() {
+							OnClick(func(*ui.InputEvent) {
 								toggle()
 							}).
 							OnKeyDown(func(ev *ui.InputEvent) {

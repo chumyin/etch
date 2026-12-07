@@ -252,7 +252,7 @@ func TestAccessibilityLazyZeroCostAndVirtualProvider10K(t *testing.T) {
 				Role:     input.RoleButton,
 				Label:    "Toggle Panel",
 				Controls: []*Ref{panelRef},
-			}).OnClick(func() {
+			}).OnClick(func(*InputEvent) {
 				btnClicks++
 			}).Body(func() {
 				Text(c, "Toggle", text.Style{})
@@ -387,7 +387,7 @@ func TestAccessTextRunsLineBoxesAndScrollIntoViewAction(t *testing.T) {
 				Label: "Outside",
 			})
 			Col(c).Size(Px(200), Px(80)).Scroll(ScrollOpts{State: sc, Axes: ScrollVertical}).Body(func() {
-				Box(c).Size(Px(120), Px(32)).Focusable().OnClick(func() {}).Access(Access{
+				Box(c).Size(Px(120), Px(32)).Focusable().OnClick(func(*InputEvent) {}).Access(Access{
 					Role:  input.RoleButton,
 					Label: "Inside",
 				})

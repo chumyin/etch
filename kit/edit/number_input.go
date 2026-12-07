@@ -408,7 +408,7 @@ func NumberInput(
 
 				decBtn = ui.Row(c).
 					Focusable().
-					OnClick(func() {
+					OnClick(func(*ui.InputEvent) {
 						if canDecNow(currentVal()) {
 							stepBy(-step)
 						}
@@ -478,7 +478,7 @@ func NumberInput(
 
 				incBtn = ui.Row(c).
 					Focusable().
-					OnClick(func() {
+					OnClick(func(*ui.InputEvent) {
 						if canIncNow(currentVal()) {
 							stepBy(step)
 						}

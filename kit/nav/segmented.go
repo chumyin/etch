@@ -361,7 +361,7 @@ func Segmented[T comparable](
 									return false
 								},
 							}).
-							OnClick(func() {
+							OnClick(func(*ui.InputEvent) {
 								if !dis {
 									roving.FocusItem(idx)
 									selectIndex(idx)

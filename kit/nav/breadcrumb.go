@@ -115,7 +115,7 @@ func Breadcrumb[T any](
 								return false
 							},
 						}).
-						OnClick(func() {
+						OnClick(func(*ui.InputEvent) {
 							trigger()
 						}).
 						OnKeyDown(func(ev *ui.InputEvent) {

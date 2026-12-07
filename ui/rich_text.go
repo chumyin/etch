@@ -333,3 +333,22 @@ func (h Handle) FontSize(dp float32) Handle {
 	}
 	return h
 }
+
+// Weight sets the font weight (100..900) on a Text/RichText node.
+func (h Handle) Weight(weight int) Handle {
+	if h.id != 0 {
+		v := h.c.v
+		nd := &v.nodes[h.id]
+		if nd.kind == nodeText {
+			ct := v.allocColdText(nd)
+			st := v.textStyleEntry(ct).style
+			if st.Weight != weight {
+				st.Weight = weight
+				v.setColdTextStyle(ct, st)
+				ct.invalidate()
+				v.markNodeDirty(h.id, nodeDirtyLayout|nodeDirtyCommit)
+			}
+		}
+	}
+	return h
+}

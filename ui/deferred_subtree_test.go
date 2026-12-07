@@ -41,7 +41,7 @@ func TestDeferredRelayoutBoundaryScrollAndForParity(t *testing.T) {
 								Bg(ui.Hex(0xE2E8F0)).
 								Align(ui.AlignStart, ui.AlignCenter).
 								Gap(12).
-								OnClick(func() {
+								OnClick(func(*ui.InputEvent) {
 									if onClickID != nil {
 										*onClickID = id
 									}

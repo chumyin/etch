@@ -124,7 +124,7 @@ func TestRichTextSpanClickHitTestingAndReuseReset(t *testing.T) {
 						ev.StopPropagation()
 					},
 				},
-			).PadTRBL(0, 0, 0, 12).TextStyle(TextStyle{Family: "system-ui", Size: 16}).OnClick(func() {
+			).PadTRBL(0, 0, 0, 12).TextStyle(TextStyle{Family: "system-ui", Size: 16}).OnClick(func(*InputEvent) {
 				nodeClicks++
 			})
 			rtID = h.id

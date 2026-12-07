@@ -22,7 +22,7 @@ func TestPortalChildClickNestedModalAndViewportInset(t *testing.T) {
 
 	tv, err := NewTestView(func(c *Ctx) {
 		Col(c).Size(Px(320), Px(240)).Body(func() {
-			Box(c).Size(Px(80), Px(30)).OnClick(func() { bgClicks++ })
+			Box(c).Size(Px(80), Px(30)).OnClick(func(*InputEvent) { bgClicks++ })
 
 			// Small 40x20 container hosting a Portal with InsetAll(0) -> must size to viewport (320x240)!
 			Box(c).Size(Px(40), Px(20)).Body(func() {
@@ -35,7 +35,7 @@ func TestPortalChildClickNestedModalAndViewportInset(t *testing.T) {
 					backdropRect = b
 				}).Body(func() {
 					// Child inside modal Portal (same layer) must remain clickable despite Portal Opaque!
-					Box(c).Size(Px(80), Px(30)).OnClick(func() {
+					Box(c).Size(Px(80), Px(30)).OnClick(func(*InputEvent) {
 						p1BtnClicks++
 					})
 
@@ -47,7 +47,7 @@ func TestPortalChildClickNestedModalAndViewportInset(t *testing.T) {
 								DismissOnOutside: false,
 								OnDismiss:        func() { dismissed = append(dismissed, "p2"); showP2.Set(false) },
 							}).Pos(100, 80).Size(Px(120), Px(80)).Body(func() {
-								Box(c).Size(Px(60), Px(30)).OnClick(func() {
+								Box(c).Size(Px(60), Px(30)).OnClick(func(*InputEvent) {
 									p2ChildClicks++
 								})
 							})
@@ -186,12 +186,12 @@ func TestInputReentrancyHoverReleaseAndHitOrderIntegrity(t *testing.T) {
 			Box(c).Size(Px(100), Px(60)).Body(func() {
 				if showSecond.Get(c) {
 					Key(c, "back", func() {
-						Box(c).Pos(0, 0).Size(Px(60), Px(40)).Float().Opaque().OnClick(func() {
+						Box(c).Pos(0, 0).Size(Px(60), Px(40)).Float().Opaque().OnClick(func(*InputEvent) {
 							firstClicks++
 						}).Input(Input{Opaque: lateDirty.Get(c) >= 0}) // dirty only this early sibling later
 					})
 				}
-				Box(c).Pos(0, 0).Size(Px(60), Px(40)).Float().Opaque().OnClick(func() {
+				Box(c).Pos(0, 0).Size(Px(60), Px(40)).Float().Opaque().OnClick(func(*InputEvent) {
 					secondClicks++
 				})
 			})
@@ -231,10 +231,10 @@ func TestInputCustomHitNodeLocalAndChainingOrder(t *testing.T) {
 	tv, err := NewTestView(func(c *Ctx) {
 		Col(c).Size(Px(200), Px(200)).Body(func() {
 			Box(c).Size(Px(200), Px(40))
-			Box(c).Size(Px(100), Px(40)).OnClick(func() { underClicks++ })
+			Box(c).Size(Px(100), Px(40)).OnClick(func(*InputEvent) { underClicks++ })
 			// Overlays "under" via Float at offset (30, 50): CustomHit must receive (0..40, 0..40)!
 			Box(c).Pos(30, 50).Size(Px(40), Px(40)).Float().
-				OnClick(func() {}).
+				OnClick(func(*InputEvent) {}).
 				HitSlop(Edge{Left: 5, Top: 5, Right: 5, Bottom: 5}).
 				Input(Input{
 					OnKeyDown: func(*InputEvent) { topKeyDown++ },
@@ -464,7 +464,7 @@ func TestAccessibilityOffOnResetScrollOffsetVirtualFocusAndOOB(t *testing.T) {
 			disRef = UseRef(c)
 			Box(c).Ref(disRef).Size(Px(80), Px(24)).
 				FocusNode(FocusNode{Disabled: true}).
-				OnClick(func() { disClicks++ }).
+				OnClick(func(*InputEvent) { disClicks++ }).
 				Access(Access{Role: input.RoleButton, Label: "Disabled Btn"})
 
 			listRef = UseRef(c)

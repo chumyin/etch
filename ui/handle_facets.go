@@ -25,8 +25,7 @@ func (h Handle) Cursor(cur input.Cursor) Handle {
 
 // OnClick registers a click handler (and marks the node opaque to pointer hits).
 // Multiple calls on the same Handle chain in registration order.
-// For modifier keys, click count, or propagation control, use Input{OnClick: ...}.
-func (h Handle) OnClick(fn func()) Handle {
+func (h Handle) OnClick(fn func(*InputEvent)) Handle {
 	if h.id != 0 && fn != nil {
 		h.c.v.addNodeOnClick(h.id, fn)
 		if h.c.hasEnvDisabled() && h.c.effectiveEnvDisabled(true) {

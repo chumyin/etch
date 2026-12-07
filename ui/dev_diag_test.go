@@ -521,7 +521,7 @@ func TestScreenBoundsHitPickFocusAndTransformAudit(t *testing.T) {
 				Focusable().
 				Pos(20, 20).
 				Size(ui.Px(60), ui.Px(30)).
-				OnClick(func() {})
+				OnClick(func(*ui.InputEvent) {})
 
 			ui.Box(c).
 				Access(ui.Access{TestID: "translated-card"}).
@@ -610,7 +610,7 @@ func TestInteractiveCtlInputWithUIView(t *testing.T) {
 				Access(ui.Access{TestID: "action-btn", Label: "Submit"}).
 				Size(ui.Px(120), ui.Px(36)).
 				TranslateX(20).
-				OnClick(func() {
+				OnClick(func(*ui.InputEvent) {
 					clicks++
 				})
 

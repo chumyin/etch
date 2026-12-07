@@ -211,7 +211,7 @@ func RenderUnderlineTabWithIcon(
 		Center().
 		Focusable().
 		Cursor(input.CursorPointer).
-		OnClick(func() {
+		OnClick(func(*ui.InputEvent) {
 			if onClick != nil {
 				onClick()
 			}

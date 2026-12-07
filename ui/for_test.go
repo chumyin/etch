@@ -43,7 +43,7 @@ func TestForPreservesCleanSubtreesZeroAllocsAndDisposesOnFilter(t *testing.T) {
 					Size(ui.Fill, ui.Px(36)).
 					PadXY(10, 0).
 					Bg(ui.StateColor(c, bgSt)).
-					OnClick(func() {
+					OnClick(func(*ui.InputEvent) {
 						clicked = id
 					}).
 					Body(func() {

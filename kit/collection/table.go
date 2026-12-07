@@ -336,7 +336,7 @@ func Table[T any](
 									hdrH = hdrH.
 										Focusable().
 										Cursor(input.CursorPointer).
-										OnClick(func() {
+										OnClick(func(*ui.InputEvent) {
 											toggleSort(col)
 										}).
 										OnKeyDown(func(ev *ui.InputEvent) {

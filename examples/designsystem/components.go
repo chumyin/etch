@@ -185,7 +185,9 @@ func ToastHost(c *ui.Ctx, store *overlay.ToastStore) {
 				BindOpacity(st.Progress).
 				Body(func() {
 					ui.Text(c, item.Spec.Title, ui.TextStyle{Size: 13, Weight: 600}).Fg(tok.Text)
-					ui.Row(c).TestID("ds-toast-dismiss").Focusable().OnClick(dismiss).Body(func() {
+					ui.Row(c).TestID("ds-toast-dismiss").Focusable().OnClick(func(*ui.InputEvent) {
+						dismiss()
+					}).Body(func() {
 						ui.Text(c, "Dismiss", ui.TextStyle{Size: 11}).Fg(tok.Muted)
 					})
 				})

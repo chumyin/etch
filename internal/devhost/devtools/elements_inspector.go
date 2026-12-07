@@ -150,7 +150,7 @@ func renderL0LayersAndBatches(c *ui.Ctx, st *Store, capSum ctl.FrameCaptureSumma
 								Align(ui.AlignSpaceBetween, ui.AlignCenter).
 								Bg(bg).
 								Cursor(input.CursorPointer).
-								OnClick(func() {
+								OnClick(func(*ui.InputEvent) {
 									st.SelectedLayerID.Set(layerID)
 								}).
 								Body(func() {

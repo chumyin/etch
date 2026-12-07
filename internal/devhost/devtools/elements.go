@@ -192,7 +192,7 @@ func renderElementsLeftPane(c *ui.Ctx, st *Store) {
 							LookTransition().
 							Center().
 							Cursor(input.CursorPointer).
-							OnClick(func() {
+							OnClick(func(*ui.InputEvent) {
 								st.JumpToElement(firstIssueID)
 							}).
 							Access(ui.Access{
@@ -410,7 +410,7 @@ func renderElementsLeftPane(c *ui.Ctx, st *Store) {
 												st.HoverNode(0)
 											}
 										}).
-										OnClick(func() {
+										OnClick(func(*ui.InputEvent) {
 											st.SelectNode(rowID)
 										}).
 										Access(ui.Access{
@@ -485,7 +485,7 @@ func renderLensToggle(c *ui.Ctx, st *Store, active *ui.State[TreeLens], cur Tree
 						btn = btn.HoverBg(ColHover)
 					}
 					btn.
-						OnClick(func() {
+						OnClick(func(*ui.InputEvent) {
 							active.Set(it.lens)
 							if it.lens == LensL1 && st != nil && !st.HasL1State() {
 								_ = st.RefreshL1()
@@ -747,7 +747,7 @@ func renderTreeBreadcrumbBar(c *ui.Ctx, st *Store, chain []ui.DevNodeInfo) {
 						LookTransition().
 						Center().
 						Cursor(input.CursorPointer).
-						OnClick(func() {
+						OnClick(func(*ui.InputEvent) {
 							st.SelectNode(uint64(nd.ID))
 						}).
 						Body(func() {

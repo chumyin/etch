@@ -37,7 +37,7 @@ func TestPopoverTriggerToggleScopeIsolationAndAccess(t *testing.T) {
 				},
 				func(c *ui.Ctx, p overlay.PopoverContent) {
 					p.Handle.Size(ui.Px(140), ui.Px(60)).BindOpacity(p.Presence.Progress).Body(func() {
-						ui.Box(c).Size(ui.Px(60), ui.Px(24)).Focusable().OnClick(func() {
+						ui.Box(c).Size(ui.Px(60), ui.Px(24)).Focusable().OnClick(func(*ui.InputEvent) {
 							p.Close()
 						})
 					})
@@ -168,7 +168,7 @@ func TestPopoverAnchorFlipAndModalFocusTrap(t *testing.T) {
 
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		ui.Box(c).Size(ui.Fill, ui.Fill).Body(func() {
-			ui.Box(c).Pos(10, 10).Size(ui.Px(60), ui.Px(25)).OnClick(func() {
+			ui.Box(c).Pos(10, 10).Size(ui.Px(60), ui.Px(25)).OnClick(func(*ui.InputEvent) {
 				bgClicks++
 			})
 			overlay.Popover(c, open,

@@ -620,7 +620,7 @@ func TestTransformOriginStaticAnimatedAndHitTest(t *testing.T) {
 			// at scale=0.5 it anchors bottom-right at (180,60), occupying (150..180, 40..60).
 			ui.Box(c).Pos(120, 20).Size(ui.Px(60), ui.Px(40)).
 				TransformOrigin(1, 1).BindScale(ui.StateFloat(c, scSt)).
-				OnClick(func() { hits++ }).
+				OnClick(func(*ui.InputEvent) { hits++ }).
 				Bg(ui.Hex(0xff0000))
 		})
 	}, uitest.TestViewOptions{Width: 220, Height: 100, Scale: 1, Backend: "software"})

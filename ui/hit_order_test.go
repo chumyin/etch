@@ -26,28 +26,28 @@ func TestHitOrderReorderInsertUnhideAndTrailingModal(t *testing.T) {
 			Box(c).Size(Px(100), Px(100)).Body(func() {
 				if !orderFlipped.Get(c) {
 					Key(c, "first", func() {
-						Box(c).Size(Px(80), Px(80)).Pos(0, 0).OnClick(func() { lastClick = "first" })
+						Box(c).Size(Px(80), Px(80)).Pos(0, 0).OnClick(func(*InputEvent) { lastClick = "first" })
 					})
 					if showMiddle.Get(c) {
 						Key(c, "mid", func() {
-							mid := Box(c).Size(Px(80), Px(80)).Pos(0, 0).OnClick(func() { lastClick = "mid" })
+							mid := Box(c).Size(Px(80), Px(80)).Pos(0, 0).OnClick(func(*InputEvent) { lastClick = "mid" })
 							if hideMiddle.Get(c) {
 								mid.hidden()
 							}
 						})
 					}
 					Key(c, "second", func() {
-						sec := Box(c).Size(Px(80), Px(80)).Pos(0, 0).OnClick(func() { lastClick = "second" })
+						sec := Box(c).Size(Px(80), Px(80)).Pos(0, 0).OnClick(func(*InputEvent) { lastClick = "second" })
 						if hideSecond.Get(c) {
 							sec.hidden()
 						}
 					})
 				} else {
 					Key(c, "second", func() {
-						Box(c).Size(Px(80), Px(80)).Pos(0, 0).OnClick(func() { lastClick = "second" })
+						Box(c).Size(Px(80), Px(80)).Pos(0, 0).OnClick(func(*InputEvent) { lastClick = "second" })
 					})
 					Key(c, "first", func() {
-						Box(c).Size(Px(80), Px(80)).Pos(0, 0).OnClick(func() { lastClick = "first" })
+						Box(c).Size(Px(80), Px(80)).Pos(0, 0).OnClick(func(*InputEvent) { lastClick = "first" })
 					})
 				}
 			})
@@ -58,7 +58,7 @@ func TestHitOrderReorderInsertUnhideAndTrailingModal(t *testing.T) {
 					Key(c, i, func() {
 						h := Box(c).Size(Px(80), Px(20))
 						if i == 0 {
-							h.OnClick(func() { bgClicks++ })
+							h.OnClick(func(*InputEvent) { bgClicks++ })
 						}
 					})
 				}
@@ -66,7 +66,7 @@ func TestHitOrderReorderInsertUnhideAndTrailingModal(t *testing.T) {
 			Scope(c, func(c *Ctx) {
 				if showModal.Get(c) {
 					Key(c, "modal", func() {
-						Box(c).Size(Px(80), Px(80)).Pos(100, 0).OnClick(func() { modalClicks++ })
+						Box(c).Size(Px(80), Px(80)).Pos(100, 0).OnClick(func(*InputEvent) { modalClicks++ })
 					})
 				}
 			})
@@ -228,11 +228,11 @@ func TestFloatSiblingAfterLayeredSiblingWinsHitAndPaintOrder(t *testing.T) {
 		Box(c).Size(Px(200), Px(160)).Body(func() {
 			// Earlier sibling owns a layer via TranslateY.
 			Box(c).Pos(0, 0).Size(Px(160), Px(100)).TranslateY(10).
-				Bg(Hex(0x114488)).OnClick(func() { underClicks++ })
+				Bg(Hex(0x114488)).OnClick(func(*InputEvent) { underClicks++ })
 
 			// Trailing unlayered float overlay must win over earlier layered sibling.
 			Box(c).Float().Pos(0, 0).Size(Px(160), Px(100)).
-				Opaque().OnClick(func() { overlayClicks++ })
+				Opaque().OnClick(func(*InputEvent) { overlayClicks++ })
 		})
 	}, TestViewOptions{Width: 200, Height: 160, Scale: 1, Backend: "software"})
 	if err != nil {

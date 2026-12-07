@@ -664,7 +664,7 @@ func (v *View) handleAccessAction(ev input.SurfaceEvent) bool {
 		handled, _ := v.dispatchInputPath(id, ev, func(in *nodeInteract, ie *InputEvent) {
 			if in.onClick != nil {
 				invoked = true
-				in.onClick()
+				in.onClick(ie)
 			}
 			if !ie.stopProp && in.input.OnClick != nil {
 				invoked = true

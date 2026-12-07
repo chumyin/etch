@@ -234,7 +234,7 @@ func TestInputPreEditKeyPriorityAndHideCleanup(t *testing.T) {
 				textLog = append(textLog, ev.Text)
 			},
 		}).Body(func() {
-			btn := Box(c).Size(Px(100), Px(40)).OnClick(func() {
+			btn := Box(c).Size(Px(100), Px(40)).OnClick(func(*InputEvent) {
 				clicks++
 			})
 			if hideBtn.Get(c) {
@@ -303,7 +303,7 @@ func TestStationaryRepeatedClicksSpatialGridAndScrolledScope(t *testing.T) {
 					Bg(bg).
 					HoverBg(Hex(0x335599)).
 					PressBg(Hex(0x112244)).
-					OnClick(func() {
+					OnClick(func(*InputEvent) {
 						topClicks.Set(topClicks.Peek() + 1)
 					})
 			})
@@ -329,7 +329,7 @@ func TestStationaryRepeatedClicksSpatialGridAndScrolledScope(t *testing.T) {
 										Focusable().
 										Bg(bg).
 										HoverBg(Hex(0x22c55e)).
-										OnClick(func() {
+										OnClick(func(*InputEvent) {
 											scrolledClicks.Set(scrolledClicks.Peek() + 1)
 										})
 									return
@@ -394,7 +394,7 @@ func TestClickReliabilityMovementChildrenAndDropTarget(t *testing.T) {
 				Size(Px(40), Px(22)).
 				Radius(11).
 				Bg(Hex(0x2563eb)).
-				OnClick(func() { pillClicks++ })
+				OnClick(func(*InputEvent) { pillClicks++ })
 
 			// 2. DragSource button at (10,40)..(110,68)
 			Box(c).
@@ -405,7 +405,7 @@ func TestClickReliabilityMovementChildrenAndDropTarget(t *testing.T) {
 						return DragPayload{Local: "item"}, true
 					},
 				}).
-				OnClick(func() { dragSrcClicks++ })
+				OnClick(func(*InputEvent) { dragSrcClicks++ })
 
 			// 3. DropTarget-only clickable node at (10,76)..(110,104)
 			Box(c).
@@ -414,13 +414,13 @@ func TestClickReliabilityMovementChildrenAndDropTarget(t *testing.T) {
 				DropTarget(DropTarget{
 					OnDrop: func(*DragEvent) bool { return false },
 				}).
-				OnClick(func() { dropTgtClicks++ })
+				OnClick(func(*InputEvent) { dropTgtClicks++ })
 
 			// 4. Non-clickable HoverBg child inside clickable parent button at (10,112)..(170,152)
 			Row(c).
 				Size(Px(160), Px(40)).
 				Bg(Hex(0xe2e8f0)).
-				OnClick(func() { hoverCardClicks++ }).
+				OnClick(func(*InputEvent) { hoverCardClicks++ }).
 				Body(func() {
 					Box(c).Size(Px(60), Px(40)).HoverBg(Hex(0xcbd5e1))
 				})
@@ -429,12 +429,12 @@ func TestClickReliabilityMovementChildrenAndDropTarget(t *testing.T) {
 			Row(c).
 				Size(Px(200), Px(40)).
 				Bg(Hex(0xf1f5f9)).
-				OnClick(func() { interactiveCardClicks++ }).
+				OnClick(func(*InputEvent) { interactiveCardClicks++ }).
 				Body(func() {
 					Box(c).
 						Size(Px(80), Px(40)).
 						Bg(Hex(0x94a3b8)).
-						OnClick(func() { interactiveChildBtnClicks++ })
+						OnClick(func(*InputEvent) { interactiveChildBtnClicks++ })
 					Box(c).
 						Size(Px(60), Px(40)).
 						Bg(Hex(0x475569)).
@@ -633,7 +633,7 @@ func TestHandleDragWindowStartsDragOrZoom(t *testing.T) {
 	btnClicks := 0
 	tv, err := NewTestView(func(c *Ctx) {
 		Row(c).Size(Px(300), Px(40)).DragWindow().Body(func() {
-			Box(c).Size(Px(60), Px(30)).OnClick(func() {
+			Box(c).Size(Px(60), Px(30)).OnClick(func(*InputEvent) {
 				btnClicks++
 			})
 		})

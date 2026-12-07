@@ -141,7 +141,7 @@ type nodeInteract struct {
 	textInputGen     uint32
 	accessIdx        uint32
 	onHover          func(bool)
-	onClick          func()
+	onClick          func(*InputEvent)
 	onPointerDown    func(*InputEvent)
 	onKeyDown        func(*InputEvent)
 	cursor           sysinput.Cursor
@@ -480,7 +480,7 @@ func (v *View) setNodeCursor(id NodeID, cur sysinput.Cursor) {
 	in.hasCursor = true
 }
 
-func (v *View) addNodeOnClick(id NodeID, fn func()) {
+func (v *View) addNodeOnClick(id NodeID, fn func(*InputEvent)) {
 	if fn == nil {
 		return
 	}
@@ -491,9 +491,9 @@ func (v *View) addNodeOnClick(id NodeID, fn func()) {
 		return
 	}
 	prev := in.onClick
-	in.onClick = func() {
-		prev()
-		fn()
+	in.onClick = func(ev *InputEvent) {
+		prev(ev)
+		fn(ev)
 	}
 }
 

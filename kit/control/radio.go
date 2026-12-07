@@ -233,7 +233,7 @@ func RadioGroup[T comparable](
 									return false
 								},
 							}).
-							OnClick(func() {
+							OnClick(func(*ui.InputEvent) {
 								if itemDis {
 									return
 								}

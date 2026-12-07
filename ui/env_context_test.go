@@ -173,7 +173,7 @@ func TestCascadingEnvDisabledTextStyleAndPlainBoxDisabledFalseFix(t *testing.T) 
 						ui.Box(c).Ref(btnRef).Size(ui.Px(100), ui.Px(30)).
 							Focusable().
 							Access(ui.Access{Role: input.RoleButton, Label: "Save"}).
-							OnClick(func() { clicks++ })
+							OnClick(func(*ui.InputEvent) { clicks++ })
 					})
 				})
 			})

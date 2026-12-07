@@ -316,7 +316,7 @@ func Menu(
 					slot.suppressNextClick = false
 				},
 			}).
-			OnClick(func() {
+			OnClick(func(*ui.InputEvent) {
 				if slot.suppressNextClick {
 					slot.suppressNextClick = false
 					return
@@ -812,7 +812,7 @@ func renderMenuPanel(c *ui.Ctx, st ui.PresenceState, cfg menuPanelCfg) {
 								}
 							},
 						}).
-						OnClick(func() {
+						OnClick(func(*ui.InputEvent) {
 							activateIdx(idx)
 						})
 				}

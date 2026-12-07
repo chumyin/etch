@@ -168,7 +168,7 @@ func TestL23InteractiveChurn10K(t *testing.T) {
 						case 0:
 							h.Focusable().Access(ui.Access{Role: input.RoleButton, Label: "Btn"})
 						case 1:
-							h.OnClick(func() {})
+							h.OnClick(func(*ui.InputEvent) {})
 						case 2:
 							h.DragSource(ui.DragSource{OnDragStart: func(*ui.InputEvent) (ui.DragPayload, bool) { return ui.DragPayload{}, false }})
 						case 3:
@@ -398,7 +398,7 @@ func BenchmarkReactiveColor1000Interactive120Hz(b *testing.B) {
 					h := ui.Box(c).Size(ui.Px(40), ui.Px(10)).
 						Focusable().
 						Cursor(input.CursorPointer).
-						OnClick(func() {})
+						OnClick(func(*ui.InputEvent) {})
 					if i == 0 {
 						h.Bg(ui.StateColor(c, col))
 					}

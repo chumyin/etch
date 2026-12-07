@@ -156,7 +156,7 @@ func renderJankRow(c *ui.Ctx, st *Store, subView *ui.State[perfSubView], snap pe
 				return false
 			},
 		}).
-		OnClick(func() {
+		OnClick(func(*ui.InputEvent) {
 			toggleSelect()
 		}).
 		Body(func() {

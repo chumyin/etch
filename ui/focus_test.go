@@ -24,8 +24,8 @@ func TestFocusTabOrderQuietPreventScrollAndPreserve(t *testing.T) {
 		Col(c).Size(Px(300), Px(300)).Body(func() {
 			// Toolbar button with PreserveFocus must not blur focused field on click,
 			// even when also keyboard-focusable (roving focus group / Tab-reachable).
-			Box(c).Ref(rToolbar).Size(Px(80), Px(24)).PreserveFocus().OnClick(func() {})
-			Box(c).Ref(rToolbarFoc).Size(Px(80), Px(24)).Focusable().PreserveFocus().OnClick(func() {})
+			Box(c).Ref(rToolbar).Size(Px(80), Px(24)).PreserveFocus().OnClick(func(*InputEvent) {})
+			Box(c).Ref(rToolbarFoc).Size(Px(80), Px(24)).Focusable().PreserveFocus().OnClick(func(*InputEvent) {})
 
 			// Positive TabIndex(2) vs TabIndex(1) vs default 0 vs TabIndex(-1).
 			Box(c).Ref(rB).Size(Px(80), Px(24)).FocusNode(FocusNode{

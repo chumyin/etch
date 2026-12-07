@@ -22,7 +22,7 @@ func TestPortalEscapesClipModalBlocksAndDismissesNested(t *testing.T) {
 	tv, err := NewTestView(func(c *Ctx) {
 		Col(c).Size(Px(300), Px(200)).Body(func() {
 			outerRef = UseRef(c)
-			Box(c).Ref(outerRef).Size(Px(80), Px(24)).Focusable().OnClick(func() {
+			Box(c).Ref(outerRef).Size(Px(80), Px(24)).Focusable().OnClick(func(*InputEvent) {
 				bgClicks++
 			})
 
@@ -39,7 +39,7 @@ func TestPortalEscapesClipModalBlocksAndDismissesNested(t *testing.T) {
 							DismissOnEscape:  true,
 							FocusTrap:        true,
 							OnDismiss:        func() { dismissed = append(dismissed, "p1"); showP1.Set(false) },
-						}).Ref(p1Ref).Pos(120, 40).Size(Px(120), Px(80)).Bg(RGBA(0.2, 0.2, 0.8, 1)).OnClick(func() {
+						}).Ref(p1Ref).Pos(120, 40).Size(Px(120), Px(80)).Bg(RGBA(0.2, 0.2, 0.8, 1)).OnClick(func(*InputEvent) {
 							p1Clicks++
 						}).Body(func() {
 							Box(c).Size(Px(60), Px(20)).Focusable()
@@ -51,7 +51,7 @@ func TestPortalEscapesClipModalBlocksAndDismissesNested(t *testing.T) {
 										DismissOnEscape:  true,
 										FocusTrap:        true,
 										OnDismiss:        func() { dismissed = append(dismissed, "p2"); showP2.Set(false) },
-									}).Pos(20, 50).Size(Px(100), Px(60)).Bg(RGBA(0.9, 0.2, 0.2, 1)).OnClick(func() {
+									}).Pos(20, 50).Size(Px(100), Px(60)).Bg(RGBA(0.9, 0.2, 0.2, 1)).OnClick(func(*InputEvent) {
 										p2Clicks++
 									}).Body(func() {
 										p2BtnRef = UseRef(c)

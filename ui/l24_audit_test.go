@@ -123,7 +123,7 @@ func TestAnchorCustomHitRegionNoPanicAndHideLayerSafety(t *testing.T) {
 						uiHovers++
 					}
 				}).
-				OnClick(func() { uiClicks++ })
+				OnClick(func(*InputEvent) { uiClicks++ })
 
 			if showDecoyLayer.Get(c) {
 				Key(c, "decoy", func() {
@@ -273,7 +273,7 @@ func TestPresenceModalPortalNestedScopeDragHoverAndCustomWaitFor(t *testing.T) {
 			Box(c).Size(Px(200), Px(200)).Body(func() {
 				Box(c).
 					Size(Px(180), Px(180)).
-					OnClick(func() { bgClicks++ })
+					OnClick(func(*InputEvent) { bgClicks++ })
 
 				Presence(c, showModal.Get(c), spec, func(c *Ctx, st PresenceState) {
 					Box(c).
@@ -297,7 +297,7 @@ func TestPresenceModalPortalNestedScopeDragHoverAndCustomWaitFor(t *testing.T) {
 										}
 										hoverState = h
 									}).
-									OnClick(func() { nestedClicks++ }).
+									OnClick(func(*InputEvent) { nestedClicks++ }).
 									DragSource(DragSource{
 										Threshold: 4,
 										OnDragStart: func(e *InputEvent) (DragPayload, bool) {

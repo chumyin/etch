@@ -22,7 +22,7 @@ func TestHandleNonDestructiveChains(t *testing.T) {
 			ui.Box(c).Size(ui.Px(120), ui.Px(36)).
 				Focusable().
 				Access(ui.Access{Role: input.RoleButton, Label: "Submit"}).
-				OnClick(func() { clicks = append(clicks, "widget") }).
+				OnClick(func(*ui.InputEvent) { clicks = append(clicks, "widget") }).
 				OnKeyDown(func(ev *ui.InputEvent) {
 					if ev.Key == input.KeyEnter {
 						keys = append(keys, "widget")
@@ -32,7 +32,7 @@ func TestHandleNonDestructiveChains(t *testing.T) {
 				AddDescribedBy(descRef).
 				AddErrorMessage(errRef).
 				SetInvalid(true).
-				OnClick(func() { clicks = append(clicks, "user") }).
+				OnClick(func(*ui.InputEvent) { clicks = append(clicks, "user") }).
 				OnKeyDown(func(ev *ui.InputEvent) {
 					if ev.Key == input.KeyEnter {
 						keys = append(keys, "user")

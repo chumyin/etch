@@ -329,7 +329,7 @@ func MenuBar(
 							}
 						},
 					}).
-					OnClick(func() {
+					OnClick(func(*ui.InputEvent) {
 						if sec.Disabled {
 							return
 						}

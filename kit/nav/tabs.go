@@ -370,7 +370,7 @@ func (a TabsAPI[T]) TabList(
 								return false
 							},
 						}).
-						OnClick(func() {
+						OnClick(func(*ui.InputEvent) {
 							if !dis {
 								ctrl.ta.Clear()
 								roving.FocusItem(idx)

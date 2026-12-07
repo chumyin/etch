@@ -246,7 +246,7 @@ func TestScrollDropOnRebuildCleansFacetAndHitRegion(t *testing.T) {
 			cont.Body(func() {
 				Box(c).Size(Px(120), Px(120))
 			})
-			clickBox := Box(c).Ref(clickRef).Size(Px(120), Px(80)).OnClick(func() {})
+			clickBox := Box(c).Ref(clickRef).Size(Px(120), Px(80)).OnClick(func(*InputEvent) {})
 			if on {
 				clickBox = clickBox.Scroll(ScrollOpts{Axes: ScrollVertical})
 			}

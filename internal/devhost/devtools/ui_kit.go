@@ -130,11 +130,10 @@ func DevButton(c *ui.Ctx, label string, variant ButtonVariant, opts DevButtonOpt
 			OnPointerDown: func(ev *ui.InputEvent) {
 				ev.StopPropagation()
 			},
-			OnClick: func(ev *ui.InputEvent) {
-				if ev != nil {
-					ev.StopPropagation()
-				}
-			},
+		}).OnClick(func(ev *ui.InputEvent) {
+			if ev != nil {
+				ev.StopPropagation()
+			}
 		}).OnKeyDown(func(ev *ui.InputEvent) {
 			if ev != nil && (ev.Key == input.KeyEnter || ev.Key == input.KeySpace) {
 				ev.StopPropagation()
@@ -478,7 +477,7 @@ func DevSwitch(c *ui.Ctx, on bool, accent ui.Color, testID, ariaLabel string, on
 		LookTransition().
 		Focusable().
 		Cursor(input.CursorPointer).
-		OnClick(func() {
+		OnClick(func(*ui.InputEvent) {
 			if onToggle != nil {
 				onToggle()
 			}

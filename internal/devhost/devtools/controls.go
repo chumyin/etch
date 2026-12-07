@@ -378,7 +378,7 @@ func renderMotionClockSection(c *ui.Ctx, st *Store, mot engine.MotionClockState,
 							Border(ui.Stroke(1, ColHairline)).
 							Align(ui.AlignSpaceBetween, ui.AlignCenter)
 						if hasNode {
-							row = row.HoverBg(ColHover).PressBg(ColActive).LookTransition().Cursor(input.CursorPointer).OnClick(func() {
+							row = row.HoverBg(ColHover).PressBg(ColActive).LookTransition().Cursor(input.CursorPointer).OnClick(func(*ui.InputEvent) {
 								st.JumpToElement(nid)
 							})
 						}
@@ -503,7 +503,7 @@ func renderDevWarningsSection(c *ui.Ctx, st *Store, res ctl.DevWarningsResult, s
 						Align(ui.AlignSpaceBetween, ui.AlignCenter).
 						TestID(fmt.Sprintf("devtools-warning-row-%d", i))
 					if nid != 0 || sid != 0 {
-						row = row.HoverBg(ColHover).PressBg(ColActive).LookTransition().Cursor(input.CursorPointer).OnClick(func() {
+						row = row.HoverBg(ColHover).PressBg(ColActive).LookTransition().Cursor(input.CursorPointer).OnClick(func(*ui.InputEvent) {
 							if nid != 0 {
 								st.JumpToElement(nid)
 							} else if sid != 0 {
@@ -590,7 +590,7 @@ func renderAuditIssuesSection(c *ui.Ctx, st *Store, audit ctl.AuditLayoutResult,
 						Border(ui.Stroke(1, ColHairline)).
 						Align(ui.AlignSpaceBetween, ui.AlignCenter)
 					if nid != 0 {
-						row = row.HoverBg(ColHover).PressBg(ColActive).LookTransition().Cursor(input.CursorPointer).OnClick(func() {
+						row = row.HoverBg(ColHover).PressBg(ColActive).LookTransition().Cursor(input.CursorPointer).OnClick(func(*ui.InputEvent) {
 							st.JumpToElement(nid)
 						})
 					}
@@ -679,7 +679,7 @@ func renderInputAttributionSection(c *ui.Ctx, st *Store, events []ctl.InputEvent
 						Border(ui.Stroke(1, ColHairline)).
 						Align(ui.AlignSpaceBetween, ui.AlignCenter)
 					if targetID != 0 {
-						row = row.HoverBg(ColHover).PressBg(ColActive).LookTransition().Cursor(input.CursorPointer).OnClick(func() {
+						row = row.HoverBg(ColHover).PressBg(ColActive).LookTransition().Cursor(input.CursorPointer).OnClick(func(*ui.InputEvent) {
 							st.HoverNode(targetID)
 							st.JumpToElement(targetID)
 						})

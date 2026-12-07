@@ -579,7 +579,7 @@ func devToolbarButton(
 		Center().
 		Focusable().
 		Cursor(input.CursorPointer).
-		OnClick(func() {
+		OnClick(func(*ui.InputEvent) {
 			if onClick != nil {
 				onClick()
 			}
@@ -696,7 +696,7 @@ func devPillButton(
 		Center().
 		Focusable().
 		Cursor(input.CursorPointer).
-		OnClick(func() {
+		OnClick(func(*ui.InputEvent) {
 			if onClick != nil {
 				onClick()
 			}

@@ -366,7 +366,7 @@ func TestPresenceLifecycleMidExitReenterInputFocusAndReducedMotion(t *testing.T)
 					BindOpacity(st.Progress).
 					FocusTrap().
 					Focusable().
-					OnClick(func() { modalClicks++ }).
+					OnClick(func(*InputEvent) { modalClicks++ }).
 					Anchor(func(a *NodeAnchor) {
 						if a.Visible && a.OnUnmount == nil {
 							a.OnUnmount = func() { unmounts++ }

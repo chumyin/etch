@@ -12,7 +12,7 @@ import (
 )
 
 var (
-	benchNoopClick = func() {}
+	benchNoopClick = func(*ui.InputEvent) {}
 	benchRowLabels = func() []string {
 		out := make([]string, 3000)
 		for i := range out {

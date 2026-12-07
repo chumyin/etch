@@ -423,7 +423,7 @@ func renderScrubberBatchList(c *ui.Ctx, st *Store, batches []ctl.BatchSummary, s
 									}
 									ui.Key(c, idx, func() {
 										h := ui.Row(c).W(ui.Fill).H(ui.Px(rowH)).
-											OnClick(func() {
+											OnClick(func(*ui.InputEvent) {
 												st.SetScrubLimit(-1, b.Index)
 											})
 										renderBatchRow(c, st, h, idx, b, pStart, pEnd, scrubBatch)
