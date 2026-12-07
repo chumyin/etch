@@ -196,7 +196,7 @@ func (v *View) onCommit(s *engine.Surface, dirty input.DirtyScope) {
 			fullPaintDFS = true
 		}
 	}
-	v.commitSubtree(v.rootNode, 0, 0, 0, commitScrollCtx{})
+	v.commitSubtree(v.rootNode, 0, 0, 0, commitScrollCtx{}, false)
 	v.hitOrderFullDFS = false
 	if fullPaintDFS && v.surf != nil && v.surf.Scene() != nil {
 		sc := v.surf.Scene()
@@ -288,7 +288,7 @@ func (v *View) tryScopeLocalCommit() bool {
 			return false
 		}
 		cn := &v.nodes[node]
-		if v.nodeNeedsLayer(cn) || cn.hasVisualPaint() || v.nodeHasDraw(cn) || cn.firstChild == 0 || cn.chunk != 0 {
+		if cn.layer != 0 || v.nodeNeedsLayer(cn) || cn.hasVisualPaint() || v.nodeHasDraw(cn) || cn.firstChild == 0 || cn.chunk != 0 {
 			return false
 		}
 		memo, ok := v.getChunkMemo(node)
@@ -309,7 +309,14 @@ func (v *View) tryScopeLocalCommit() bool {
 		}
 		memo, _ := v.getChunkMemo(node)
 		sctx := v.resolveScrollCtxForContainer(node)
-		v.commitChildList(node, memo.layer, memo.ox+cn.rect[0], memo.oy+cn.rect[1], sctx)
+		hasLayer := v.commitChildList(node, memo.layer, memo.ox+cn.rect[0], memo.oy+cn.rect[1], sctx)
+		if hasLayer != memo.hasChildLayer {
+			memo.hasChildLayer = hasLayer
+			v.setChunkMemo(node, memo)
+			if p := v.nodes[node].parent; p != 0 {
+				v.syncTrailingFloatLayers(node, memo.layer, memo.ox, memo.oy, v.resolveScrollCtxForContainer(p))
+			}
+		}
 		v.nodes[node].dirty = 0
 		for p := v.nodes[node].parent; p != 0 && int(p) < len(v.nodes); p = v.nodes[p].parent {
 			v.nodes[p].dirty &^= nodeDirtySubtreeCommit
@@ -407,10 +414,11 @@ func (v *View) commitLocalTargets(targets []NodeID) {
 		}
 		memo, _ := v.getChunkMemo(nid)
 		sctx := v.resolveScrollCtxForContainer(cn.parent)
-		if !v.nodeNeedsLayer(cn) && cn.kind != nodeText && !v.nodeHasDraw(cn) && cn.firstChild != 0 {
+		if !v.nodeNeedsLayer(cn) && cn.layer == 0 && cn.kind != nodeText && !v.nodeHasDraw(cn) && cn.firstChild != 0 {
 			v.commitUnlayeredContainer(nid, memo.layer, memo.ox, memo.oy, sctx)
 		} else {
-			v.commitSubtree(nid, memo.layer, memo.ox, memo.oy, sctx)
+			forceLayer := cn.layer != 0 && !v.nodeNeedsLayer(cn) && !v.isPortalNode(nid) && !v.isTransitionPromoted(nid)
+			v.commitSubtree(nid, memo.layer, memo.ox, memo.oy, sctx, forceLayer)
 		}
 		for p := v.nodes[nid].parent; p != 0 && int(p) < len(v.nodes); p = v.nodes[p].parent {
 			v.nodes[p].dirty &^= nodeDirtySubtreeCommit
@@ -582,18 +590,22 @@ func (v *View) flushTokenAndScalarQueues() {
 
 // commitSubtree walks a container/scope subtree, updating layers, static sibling
 // ChunkID packing runs, and TextBlocks with zero allocations on steady updates.
-func (v *View) commitSubtree(id NodeID, parentLayer scene.LayerID, ox, oy float32, sctx commitScrollCtx) {
+func (v *View) commitSubtree(id NodeID, parentLayer scene.LayerID, ox, oy float32, sctx commitScrollCtx, forceLayer bool) bool {
 	n := &v.nodes[id]
 	if !n.isVisible() {
 		v.hideSubtreeResources(id)
-		return
+		return false
 	}
 	isPortal := v.isPortalNode(id)
 	isPromoted := v.isTransitionPromoted(id)
+	needsLayer := v.nodeNeedsLayer(n) || forceLayer
 	prevMemo, hasMemo := v.getChunkMemo(id)
-	if n.dirty&(nodeDirtyBuild|nodeDirtyLayout|nodeDirtyCommit|nodeDirtySubtreeCommit) == 0 && !isPortal && !isPromoted {
+	if n.dirty&(nodeDirtyBuild|nodeDirtyLayout|nodeDirtyCommit|nodeDirtySubtreeCommit) == 0 && !isPortal && !isPromoted && needsLayer == (n.layer != 0) {
 		if hasMemo && prevMemo.count == 0 && prevMemo.zOrder != hiddenMemoZ && prevMemo.layer == parentLayer && prevMemo.ox == ox && prevMemo.oy == oy {
-			return
+			if needsLayer {
+				return !isPortal
+			}
+			return prevMemo.hasChildLayer
 		}
 	}
 	if hasMemo && prevMemo.zOrder == hiddenMemoZ {
@@ -612,7 +624,6 @@ func (v *View) commitSubtree(id NodeID, parentLayer scene.LayerID, ox, oy float3
 		cx, cy = v.nodeWorldOrigin(id)
 	}
 
-	needsLayer := v.nodeNeedsLayer(n)
 	var effLayer scene.LayerID
 	var childOX, childOY float32
 
@@ -718,8 +729,9 @@ func (v *View) commitSubtree(id NodeID, parentLayer scene.LayerID, ox, oy float3
 			}
 		}
 		n.dirty = 0
-		v.setChunkMemo(id, chunkCommitMemo{layer: parentLayer, ox: ox, oy: oy})
-		return
+		memoHasLayer := needsLayer && !isPortal
+		v.setChunkMemo(id, chunkCommitMemo{layer: parentLayer, ox: ox, oy: oy, hasChildLayer: memoHasLayer})
+		return memoHasLayer
 	}
 
 	hasDraw := v.nodeHasDraw(n)
@@ -799,9 +811,14 @@ func (v *View) commitSubtree(id NodeID, parentLayer scene.LayerID, ox, oy float3
 			}
 		}
 	}
-	v.commitChildList(id, effLayer, childOX, childOY, childSctx)
+	subHasLayer := v.commitChildList(id, effLayer, childOX, childOY, childSctx)
 	v.nodes[id].dirty = 0
-	v.setChunkMemo(id, chunkCommitMemo{layer: parentLayer, zOrder: bgZ, ox: ox, oy: oy})
+	memoHasLayer := subHasLayer
+	if needsLayer {
+		memoHasLayer = !isPortal
+	}
+	v.setChunkMemo(id, chunkCommitMemo{layer: parentLayer, zOrder: bgZ, ox: ox, oy: oy, hasChildLayer: memoHasLayer})
+	return memoHasLayer
 }
 
 func (v *View) trySkipCleanRun(runHead NodeID, effLayer scene.LayerID, memo chunkCommitMemo) (NodeID, bool) {
@@ -840,12 +857,13 @@ func (v *View) trySkipCleanRun(runHead NodeID, effLayer scene.LayerID, memo chun
 	return cur, true
 }
 
-func (v *View) commitChildList(parent NodeID, effLayer scene.LayerID, ox, oy float32, sctx commitScrollCtx) {
+func (v *View) commitChildList(parent NodeID, effLayer scene.LayerID, ox, oy float32, sctx commitScrollCtx) bool {
 	sc := v.surf.Scene()
 	var runHead, runLast NodeID
 	var runScope ScopeID
 	var runZ int32
 	var runCount uint32
+	seenChildLayer := false
 	v.primBuf = v.primBuf[:0]
 
 	flushRun := func() {
@@ -887,8 +905,9 @@ func (v *View) commitChildList(parent NodeID, effLayer scene.LayerID, ox, oy flo
 			v.pruneDroppedScroll(ch)
 		}
 		chNeedsLayer := v.nodeNeedsLayer(cn)
+		forceLayer := seenChildLayer && cn.isFloat() && !v.isPortalNode(ch) && !v.isTransitionPromoted(ch)
 		chHasDraw := v.nodeHasDraw(cn)
-		if !chNeedsLayer && cn.kind != nodeText && !chHasDraw && !v.nodeHasStatePaint(cn) && cn.firstChild == 0 {
+		if !forceLayer && !chNeedsLayer && cn.kind != nodeText && !chHasDraw && !v.nodeHasStatePaint(cn) && cn.firstChild == 0 {
 			if runHead == 0 && cn.chunk != 0 && cn.dirty&(nodeDirtyBuild|nodeDirtyLayout|nodeDirtyCommit) == 0 {
 				if memo, ok := v.getChunkMemo(ch); ok && memo.count > 0 &&
 					memo.layer == effLayer && memo.ox == ox && memo.oy == oy && memo.zOrder == cn.zOrder {
@@ -924,23 +943,55 @@ func (v *View) commitChildList(parent NodeID, effLayer scene.LayerID, ox, oy flo
 			ch = cn.nextSibling
 		} else {
 			flushRun()
-			if !chNeedsLayer && cn.kind != nodeText && !chHasDraw && cn.firstChild != 0 {
-				v.commitUnlayeredContainer(ch, effLayer, ox, oy, sctx)
+			var subLayer bool
+			if !forceLayer && !chNeedsLayer && cn.kind != nodeText && !chHasDraw && cn.firstChild != 0 {
+				subLayer = v.commitUnlayeredContainer(ch, effLayer, ox, oy, sctx)
 			} else {
-				v.commitSubtree(ch, effLayer, ox, oy, sctx)
+				subLayer = v.commitSubtree(ch, effLayer, ox, oy, sctx, forceLayer)
+			}
+			if subLayer {
+				seenChildLayer = true
 			}
 			ch = v.nodes[ch].nextSibling
 		}
 	}
 	flushRun()
+	return seenChildLayer
 }
 
-func (v *View) commitUnlayeredContainer(ch NodeID, effLayer scene.LayerID, ox, oy float32, sctx commitScrollCtx) {
+func (v *View) syncTrailingFloatLayers(fromNode NodeID, parentLayer scene.LayerID, ox, oy float32, sctx commitScrollCtx) {
+	parent := v.nodes[fromNode].parent
+	if parent == 0 {
+		return
+	}
+	if v.nodes[parent].layer == parentLayer && v.nodes[parent].firstChild != 0 {
+		v.commitChildList(parent, parentLayer, ox, oy, sctx)
+		return
+	}
+	for p := parent; p != 0 && int(p) < len(v.nodes); p = v.nodes[p].parent {
+		pn := &v.nodes[p]
+		if pn.layer != 0 || v.nodeNeedsLayer(pn) {
+			break
+		}
+		if m, ok := v.getChunkMemo(p); ok && m.count == 0 {
+			m.hasChildLayer = true
+			v.setChunkMemo(p, m)
+		}
+	}
+	for ch := v.nodes[fromNode].nextSibling; ch != 0; ch = v.nodes[ch].nextSibling {
+		cn := &v.nodes[ch]
+		if cn.isVisible() && cn.isFloat() && !v.isPortalNode(ch) && !v.isTransitionPromoted(ch) && cn.layer == 0 {
+			v.commitSubtree(ch, parentLayer, ox, oy, sctx, true)
+		}
+	}
+}
+
+func (v *View) commitUnlayeredContainer(ch NodeID, effLayer scene.LayerID, ox, oy float32, sctx commitScrollCtx) bool {
 	cn := &v.nodes[ch]
 	prevMemo, hasMemo := v.getChunkMemo(ch)
 	if cn.dirty&(nodeDirtyBuild|nodeDirtyLayout|nodeDirtyCommit|nodeDirtySubtreeCommit) == 0 {
 		if hasMemo && prevMemo.count == 0 && prevMemo.zOrder != hiddenMemoZ && prevMemo.layer == effLayer && prevMemo.ox == ox && prevMemo.oy == oy {
-			return
+			return prevMemo.hasChildLayer
 		}
 	}
 	if hasMemo && prevMemo.zOrder == hiddenMemoZ {
@@ -958,7 +1009,7 @@ func (v *View) commitUnlayeredContainer(ch NodeID, effLayer scene.LayerID, ox, o
 			cn.chunk = 0
 		}
 		cn.dirty = 0
-		return
+		return prevMemo.hasChildLayer
 	}
 	v.cleanupUnlayered(ch)
 	if cn.coldLayout != 0 && v.coldLayouts[cn.coldLayout].layoutState&coldLayoutDeferred != 0 {
@@ -980,7 +1031,7 @@ func (v *View) commitUnlayeredContainer(ch NodeID, effLayer scene.LayerID, ox, o
 		})
 		cn.dirty = 0
 		v.setChunkMemo(ch, chunkCommitMemo{layer: effLayer, zOrder: cn.zOrder, ox: ox, oy: oy})
-		return
+		return false
 	}
 	if cn.hasVisualPaint() {
 		memo, ok := v.getChunkMemo(ch)
@@ -1009,9 +1060,10 @@ func (v *View) commitUnlayeredContainer(ch NodeID, effLayer scene.LayerID, ox, o
 			childSctx.relY += v.nodes[ch].rect[1]
 		}
 	}
-	v.commitChildList(ch, effLayer, ox+cn.rect[0], oy+cn.rect[1], childSctx)
+	subHasLayer := v.commitChildList(ch, effLayer, ox+cn.rect[0], oy+cn.rect[1], childSctx)
 	v.nodes[ch].dirty = 0
-	v.setChunkMemo(ch, chunkCommitMemo{layer: effLayer, zOrder: cn.zOrder, ox: ox, oy: oy})
+	v.setChunkMemo(ch, chunkCommitMemo{layer: effLayer, zOrder: cn.zOrder, ox: ox, oy: oy, hasChildLayer: subHasLayer})
+	return subHasLayer
 }
 
 func (v *View) syncSingleChunk(owner NodeID, layer scene.LayerID, zOrder int32) {

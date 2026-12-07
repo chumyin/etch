@@ -348,13 +348,14 @@ type wrapLineItem struct {
 }
 
 type chunkCommitMemo struct {
-	layer  scene.LayerID
-	zOrder int32
-	ox     float32
-	oy     float32
-	first  NodeID
-	last   NodeID
-	count  uint32
+	layer         scene.LayerID
+	zOrder        int32
+	ox            float32
+	oy            float32
+	first         NodeID
+	last          NodeID
+	count         uint32
+	hasChildLayer bool
 }
 
 type textStyleCacheSlot struct {

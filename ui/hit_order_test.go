@@ -202,3 +202,35 @@ func TestCompactActiveHookListsLifecycle(t *testing.T) {
 		t.Fatalf("expected empty DropFormats() after unmount, got %v", fmts)
 	}
 }
+
+func TestFloatSiblingAfterLayeredSiblingWinsHitAndPaintOrder(t *testing.T) {
+	t.Parallel()
+	underClicks := 0
+	overlayClicks := 0
+
+	tv, err := NewTestView(func(c *Ctx) {
+		Box(c).Size(Px(200), Px(160)).Body(func() {
+			// Earlier sibling owns a layer via TranslateY.
+			Box(c.KeyStr("layered")).Pos(0, 0).Size(Px(160), Px(100)).TranslateY(F(10)).
+				Bg(Hex(0x114488)).OnClick(func(*InputEvent) { underClicks++ })
+
+			// Trailing unlayered float overlay must win over earlier layered sibling.
+			Box(c.KeyStr("float-overlay")).Float().Pos(0, 0).Size(Px(160), Px(100)).
+				Opaque().OnClick(func(*InputEvent) { overlayClicks++ })
+		})
+	}, TestViewOptions{Width: 200, Height: 160, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatalf("NewTestView: %v", err)
+	}
+	defer tv.Close()
+	tv.StepFrame(0)
+
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 50, Y: 50})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 50, Y: 50, Button: 0, Clicks: 1})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 50, Y: 50, Button: 0, Clicks: 1})
+	tv.StepFrame(16 * time.Millisecond)
+
+	if overlayClicks != 1 || underClicks != 0 {
+		t.Fatalf("overlayClicks=%d underClicks=%d, want 1, 0", overlayClicks, underClicks)
+	}
+}
