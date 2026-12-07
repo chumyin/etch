@@ -230,7 +230,7 @@ func (s *Scene) resolveLayers(scale float32, dirtyParamMask [2]uint64, layersDir
 			}
 		}
 
-		if !is3D && !inMotion && desc.Flags&LayerSnapOnSettle != 0 && IsAxisAligned(wt) {
+		if !is3D && !inMotion && desc.Flags&LayerSnapOnSettle != 0 && IsUnitTranslation(wt) {
 			effScale := float64(scale)
 			if effScale <= 0 {
 				effScale = 1

@@ -567,6 +567,16 @@ func IsAxisAligned(t Transform2D) bool {
 	return t[1] == 0 && t[2] == 0 && t[0] >= 0 && t[3] >= 0
 }
 
+// IsUnitTranslation reports whether t has unit scale and no rotation/skew
+// (within 1e-4), meaning text pixel-snapping will not introduce per-glyph
+// spacing jitter during scale or rotation motion.
+func IsUnitTranslation(t Transform2D) bool {
+	return math.Abs(float64(t[0]-1)) <= 1e-4 &&
+		math.Abs(float64(t[1])) <= 1e-4 &&
+		math.Abs(float64(t[2])) <= 1e-4 &&
+		math.Abs(float64(t[3]-1)) <= 1e-4
+}
+
 // InvertTransform computes the exact inverse of 2D affine matrix t, returning
 // false when t is singular.
 func InvertTransform(t Transform2D) (Transform2D, bool) {

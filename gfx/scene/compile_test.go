@@ -1980,3 +1980,43 @@ func TestDrawBatchLocalBoundsAndMergeFlags(t *testing.T) {
 		t.Fatalf("expected cross-layer merged batch with BatchFlagUnbounded, got %+v", p3.Batches)
 	}
 }
+
+func TestCompileSnapOnSettleRequiresUnitScale(t *testing.T) {
+	sc := NewScene(nil)
+	sc.Layers().Set(0, LayerDesc{Transform: IdentityTransform(), Opacity: 1, Flags: LayerVisible})
+	unitL, _ := sc.Layers().Alloc(LayerDesc{
+		Parent:    0,
+		Flags:     LayerVisible | LayerSnapOnSettle,
+		Opacity:   1,
+		Transform: TranslateTransform(10.3, 20.6),
+	})
+	scaledL, _ := sc.Layers().Alloc(LayerDesc{
+		Parent:    0,
+		Flags:     LayerVisible | LayerSnapOnSettle,
+		Opacity:   1,
+		Transform: Transform2D{0.5, 0, 0, 0.5, 10.3, 20.6},
+	})
+	nearUnitL, _ := sc.Layers().Alloc(LayerDesc{
+		Parent:    0,
+		Flags:     LayerVisible | LayerSnapOnSettle,
+		Opacity:   1,
+		Transform: Transform2D{0.99, 0, 0, 0.99, 10.3, 20.6},
+	})
+
+	plan := sc.Compile(image.Rect(0, 0, 200, 200), 1, 0)
+	if !plan.Layers[unitL].SnapText() {
+		t.Fatalf("unit translation layer should set SnapText=true")
+	}
+	if plan.Layers[unitL].Transform[4] != 10 || plan.Layers[unitL].Transform[5] != 21 {
+		t.Fatalf("unit translation = (%v,%v), want (10,21)", plan.Layers[unitL].Transform[4], plan.Layers[unitL].Transform[5])
+	}
+	if plan.Layers[scaledL].SnapText() {
+		t.Fatalf("0.5x scaled layer must NOT set SnapText")
+	}
+	if plan.Layers[scaledL].Transform[4] != 10.3 || plan.Layers[scaledL].Transform[5] != 20.6 {
+		t.Fatalf("0.5x scaled translation = (%v,%v), want preserved (10.3,20.6)", plan.Layers[scaledL].Transform[4], plan.Layers[scaledL].Transform[5])
+	}
+	if plan.Layers[nearUnitL].SnapText() {
+		t.Fatalf("0.99x scaled layer must NOT set SnapText")
+	}
+}

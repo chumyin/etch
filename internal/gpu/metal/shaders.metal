@@ -734,8 +734,10 @@ inline QuadOut emit_quad_ex(
     float2 world_px = world_dip * scale;
     if ((p.flags & PRIM_FLAG_SNAP_TEXT) != 0u &&
         (layer.flags & LAYER_FLAG_SNAP_TEXT) != 0u &&
-        layer.transform[1] == 0.0f && layer.transform[2] == 0.0f &&
-        layer.transform[0] >= 0.0f && layer.transform[3] >= 0.0f) {
+        fabs(layer.transform[0] - 1.0f) <= 1e-4f &&
+        fabs(layer.transform[1]) <= 1e-4f &&
+        fabs(layer.transform[2]) <= 1e-4f &&
+        fabs(layer.transform[3] - 1.0f) <= 1e-4f) {
         float2 origin_px = transform_pt(layer, p.bounds.x, p.bounds.y) * scale;
         world_px += round(origin_px) - origin_px;
     }

@@ -1341,6 +1341,49 @@ func TestSoftwareSnapTextAndColoredGlyphInlineTint(t *testing.T) {
 	}
 }
 
+func TestSoftwareSnapTextSkipsScaledLayers(t *testing.T) {
+	const w, h = 32, 16
+	sc := scene.NewScene(nil)
+	maskAtlas := atlas.NewPaged(atlas.Options{BPP: 1, InitialSize: 32, MaxPageSize: 64, MaxPages: 2})
+	slot, _ := maskAtlas.Alloc(5, 8, 1)
+	pixMask := make([]byte, 5*8)
+	for i := range pixMask {
+		pixMask[i] = 255
+	}
+	maskAtlas.Put(slot, pixMask, 5)
+	pWhite, _ := sc.Params().Alloc(scene.ParamEntry{Color: [4]float32{1, 1, 1, 1}})
+
+	sc.Layers().Set(0, scene.LayerDesc{Transform: scene.IdentityTransform(), Opacity: 1, Flags: scene.LayerVisible})
+	scaledL, _ := sc.Layers().Alloc(scene.LayerDesc{
+		Parent:    0,
+		Transform: scene.Transform2D{0.5, 0, 0, 0.5, 4.3, 4.0},
+		Opacity:   1,
+		Flags:     scene.LayerVisible | scene.LayerSnapOnSettle,
+	})
+	sc.AllocChunk(0, 0, []scene.Primitive{
+		scene.InlineRectPrimitive(0, 0, 0, w, h, [4]float32{}, 0, scene.PackRGBA8(0, 0, 0, 255)),
+	})
+	sc.AllocChunk(scaledL, 1, []scene.Primitive{
+		scene.GlyphPrimitive(scaledL, scene.AtlasMask, uint16(slot.Page), 0, 0, 5, 8, float32(slot.X), float32(slot.Y), 5, 8, scene.PrimFlagSnapText, pWhite),
+	})
+
+	plan := sc.Compile(image.Rect(0, 0, w, h), 1, 0)
+	if plan.Layers[scaledL].SnapText() {
+		t.Fatalf("expected SnapText()=false on 0.5x scaled layer")
+	}
+
+	r := NewRenderer(w, h, 1)
+	defer r.Destroy()
+	if _, err := r.Render(plan, gpu.Resources{MaskAtlas: maskAtlas}); err != nil {
+		t.Fatal(err)
+	}
+	// At x=4.3 with scaled width 2.5 ([4.3, 6.8)), pixel 6 center 6.5 falls inside
+	// the un-snapped glyph (snapping to 4.0 would end at 6.5 exclusive -> black).
+	if got := pixelAt(r.Pixels(), w, 6, 5); got != [4]byte{255, 255, 255, 255} {
+		t.Fatalf("scaled glyph pixel (6,5) = %v, expected [255 255 255 255] without origin snapping", got)
+	}
+}
+
 func TestSoftwareResetSessionAndRenderOverlayIsolatedAtlas(t *testing.T) {
 	const w, h = 64, 64
 

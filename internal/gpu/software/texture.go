@@ -49,7 +49,7 @@ func resolveGlyphPlacement(p *scene.Primitive, pl *preparedLayer, scale float32)
 	gy = p.Bounds[1] * scale
 	if !pl.is3D {
 		t := pl.layer.Transform
-		if p.Flags&scene.PrimFlagSnapText != 0 && pl.layer.SnapText() && scene.IsAxisAligned(t) {
+		if p.Flags&scene.PrimFlagSnapText != 0 && pl.layer.SnapText() && scene.IsUnitTranslation(t) {
 			rawWX := (t[0]*p.Bounds[0] + t[4]) * scale
 			rawWY := (t[3]*p.Bounds[1] + t[5]) * scale
 			wx = float32(math.Round(float64(rawWX)))
