@@ -113,6 +113,19 @@ func (c *Client) Capabilities() (Capabilities, error) {
 	return Capabilities{Commands: cmds}, nil
 }
 
+// Complete queries the live control server for dynamic completion candidates.
+func (c *Client) Complete(args []string, prefix string) (CompletionResult, error) {
+	payload, err := json.Marshal(completeRequest{Args: args, Prefix: prefix})
+	if err != nil {
+		return CompletionResult{}, err
+	}
+	var out CompletionResult
+	if err := c.DoJSON(CmdComplete+" "+string(payload), &out); err != nil {
+		return CompletionResult{}, err
+	}
+	return out, nil
+}
+
 // StartStream writes a stream command without closing; read events via ReadNext().
 func (c *Client) StartStream(intervalMs int, sinceSeq uint64) error {
 	_, err := fmt.Fprintf(c.conn, "stream %d %d\n", intervalMs, sinceSeq)

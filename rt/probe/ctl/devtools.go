@@ -25,6 +25,7 @@ const (
 	CmdScreenshot   = "screenshot"
 	CmdChain        = "chain"
 	CmdRule         = "rule"
+	CmdComplete     = "complete"
 )
 
 // MountMode selects how the DevTools workbench is mounted.

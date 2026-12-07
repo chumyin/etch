@@ -49,6 +49,7 @@ var builtinCommandNames = []string{
 	CmdCapabilities,
 	CmdChain,
 	"commands",
+	CmdComplete,
 	"frames",
 	CmdJank,
 	"memory",
@@ -63,11 +64,36 @@ var builtinCommandNames = []string{
 	"summary",
 }
 
-// CommandSpec describes a canonical v2 DevTools command for discovery and CLI help.
-type CommandSpec struct {
+// SubSpec describes a subcommand verb and its expected argument hints.
+type SubSpec struct {
 	Name    string
-	Group   string
 	Summary string
+	Args    []string
+}
+
+// CommandSpec describes a canonical v2 DevTools command for discovery, CLI
+// subcommand generation, and shell completion.
+type CommandSpec struct {
+	Name        string
+	Group       string
+	Summary     string
+	Aliases     []string
+	Usage       string
+	Flags       []string
+	Subcommands []SubSpec
+}
+
+// CompletionItem represents a single shell-completion candidate returned by
+// CmdComplete.
+type CompletionItem struct {
+	Value       string `json:"value"`
+	Description string `json:"description,omitempty"`
+}
+
+// CompletionResult is the response payload of CmdComplete.
+type CompletionResult struct {
+	Items     []CompletionItem `json:"items"`
+	Directive string           `json:"directive,omitempty"` // "no_file_comp", "default"
 }
 
 var canonicalCommandCatalog = []CommandSpec{
@@ -76,54 +102,267 @@ var canonicalCommandCatalog = []CommandSpec{
 	{Name: "status", Group: "session", Summary: "Show probe, trigger, capture, and runtime status"},
 	{Name: CmdCapabilities, Group: "session", Summary: "Show supported DevTools host capabilities & commands"},
 	{Name: "commands", Group: "session", Summary: "List all supported server commands"},
-	{Name: "windows", Group: "session", Summary: "List open Etch windows & geometry (or windows resize <w> <h> [id])"},
-	{Name: "i18n", Group: "session", Summary: "Inspect active locale & catalogs (or i18n locale <tag|reset>)"},
+	{
+		Name:    "windows",
+		Group:   "session",
+		Summary: "List open Etch windows & geometry (or windows resize <w> <h> [id])",
+		Usage:   "[resize <width> <height> [id]]",
+		Subcommands: []SubSpec{
+			{Name: "resize", Summary: "Resize window dimensions", Args: []string{"1280", "800"}},
+		},
+	},
+	{
+		Name:    "i18n",
+		Group:   "session",
+		Summary: "Inspect active locale & catalogs (or i18n locale <tag|reset>)",
+		Usage:   "[locale <tag|reset>]",
+		Subcommands: []SubSpec{
+			{Name: "locale", Summary: "Inspect or switch transient dev locale"},
+		},
+	},
 	{Name: CmdDiag, Group: "session", Summary: "Aggregate status, env, l1, audits, and recent jank in one shot"},
-	{Name: CmdSession, Group: "session", Summary: "Manage session lifecycle (reload-prepare|reload-clear|quit)"},
+	{
+		Name:    CmdSession,
+		Group:   "session",
+		Summary: "Manage session lifecycle (reload-prepare|reload-clear|quit)",
+		Usage:   "<reload-prepare|reload-clear|quit>",
+		Subcommands: []SubSpec{
+			{Name: "reload-prepare", Summary: "Snapshot dev state before swap", Args: []string{"noquit"}},
+			{Name: "reload-clear", Summary: "Clear preserved dev reload state"},
+			{Name: "quit", Summary: "Exit running dev session", Args: []string{"reloading"}},
+		},
+	},
 
 	// 2. UI Inspection
-	{Name: "tree", Group: "ui", Summary: "Inspect live ui.View node tree & bounds"},
+	{
+		Name:    "tree",
+		Group:   "ui",
+		Summary: "Inspect live ui.View node tree & bounds",
+		Flags:   []string{"filter", "depth", "max-children", "interactive", "flat"},
+	},
 	{Name: CmdFocus, Group: "ui", Summary: "Inspect active text/keyboard focus & IME state"},
-	{Name: "pick", Group: "ui", Summary: "Hit-pick UI element at (x, y) and highlight"},
-	{Name: "highlight", Group: "ui", Summary: "Highlight node bounds in live overlay"},
-	{Name: CmdNode, Group: "ui", Summary: "Inspect node or manage live node overrides (get|override)"},
-	{Name: CmdPixel, Group: "ui", Summary: "Inspect L0 primitives, color, and L2 hits at pixel (x, y)"},
-	{Name: CmdCallsites, Group: "ui", Summary: "Toggle node creation source file:line attribution"},
-	{Name: CmdWarnings, Group: "ui", Summary: "Inspect or clear deduplicated dev-mode warnings"},
-	{Name: CmdTasks, Group: "ui", Summary: "Inspect or clear scope-bound ui.Task goroutines"},
+	{Name: "pick", Group: "ui", Summary: "Hit-pick UI element at (x, y) and highlight", Usage: "<x> <y>"},
+	{Name: "highlight", Group: "ui", Summary: "Highlight node bounds in live overlay", Usage: "<node-id>"},
+	{
+		Name:    CmdNode,
+		Group:   "ui",
+		Summary: "Inspect node or manage live node overrides (get|override)",
+		Usage:   "<get|override|clear>",
+		Subcommands: []SubSpec{
+			{Name: "get", Summary: "Inspect properties of node ID"},
+			{Name: "override", Summary: "Apply transient visual override"},
+			{Name: "clear", Summary: "Clear node overrides"},
+		},
+	},
+	{Name: CmdPixel, Group: "ui", Summary: "Inspect L0 primitives, color, and L2 hits at pixel (x, y)", Usage: "<x> <y>"},
+	{
+		Name:    CmdCallsites,
+		Group:   "ui",
+		Summary: "Toggle node creation source file:line attribution",
+		Usage:   "[on|off]",
+		Subcommands: []SubSpec{
+			{Name: "on", Summary: "Enable node callsite attribution"},
+			{Name: "off", Summary: "Disable node callsite attribution"},
+		},
+	},
+	{
+		Name:    CmdWarnings,
+		Group:   "ui",
+		Summary: "Inspect or clear deduplicated dev-mode warnings",
+		Usage:   "[clear]",
+		Flags:   []string{"limit"},
+		Subcommands: []SubSpec{
+			{Name: "clear", Summary: "Clear recorded warnings"},
+		},
+	},
+	{
+		Name:    CmdTasks,
+		Group:   "ui",
+		Summary: "Inspect or clear scope-bound ui.Task goroutines",
+		Usage:   "[clear]",
+		Flags:   []string{"limit"},
+		Subcommands: []SubSpec{
+			{Name: "clear", Summary: "Clear finished task history"},
+		},
+	},
 
 	// 3. Interactive Input & Trace
-	{Name: CmdInput, Group: "input", Summary: "Inject click/rclick/dblclick/hover/type/key/scroll or inspect input log"},
-	{Name: "trace", Group: "input", Summary: "Record, inspect, or replay deterministic input traces"},
+	{
+		Name:    CmdInput,
+		Group:   "input",
+		Summary: "Inject click/rclick/dblclick/hover/type/key/scroll or inspect input log",
+		Usage:   "<click|rclick|dblclick|hover|type|key|scroll|log> [args...]",
+		Subcommands: []SubSpec{
+			{Name: "click", Summary: "Click at coordinates (x y)"},
+			{Name: "rclick", Summary: "Right-click at coordinates (x y)"},
+			{Name: "dblclick", Summary: "Double-click at coordinates (x y)"},
+			{Name: "hover", Summary: "Move pointer to coordinates (x y)"},
+			{Name: "type", Summary: "Type literal text"},
+			{Name: "key", Summary: "Send key press / modifiers"},
+			{Name: "scroll", Summary: "Scroll wheel delta"},
+			{Name: "log", Summary: "Show recent input events"},
+		},
+	},
+	{
+		Name:    "trace",
+		Group:   "input",
+		Summary: "Record, inspect, or replay deterministic input traces",
+		Usage:   "<start|stop|status|replay|clear>",
+		Flags:   []string{"out"},
+		Subcommands: []SubSpec{
+			{Name: "start", Summary: "Start recording input trace"},
+			{Name: "stop", Summary: "Stop and return trace JSON"},
+			{Name: "status", Summary: "Show active trace recorder status"},
+			{Name: "replay", Summary: "Replay trace file or JSON"},
+			{Name: "clear", Summary: "Clear recorded trace buffer"},
+		},
+	},
 
 	// 4. Audits
-	{Name: CmdAudit, Group: "audit", Summary: "Run layout, idle, parity, or combined audits"},
+	{
+		Name:    CmdAudit,
+		Group:   "audit",
+		Summary: "Run layout, idle, parity, or combined audits",
+		Usage:   "[layout|idle|parity|all]",
+		Subcommands: []SubSpec{
+			{Name: "layout", Summary: "Audit geometry clipping & overlaps"},
+			{Name: "idle", Summary: "Audit idle CPU/frame steadiness"},
+			{Name: "parity", Summary: "Audit native parity checks"},
+			{Name: "all", Summary: "Run all audits"},
+		},
+	},
 
 	// 5. Performance & Telemetry
 	{Name: "summary", Group: "perf", Summary: "Show P50/P95/max phase breakdown"},
-	{Name: "frames", Group: "perf", Summary: "Dump recent frame records (--since S, --limit N)"},
-	{Name: CmdJank, Group: "perf", Summary: "Dump jank outliers or correlated jank bundle"},
-	{Name: "scopes", Group: "perf", Summary: "Dump scope rebuild attributions (--since S, --limit N)"},
-	{Name: "spans", Group: "perf", Summary: "Dump probe span stats and records"},
-	{Name: "buckets", Group: "perf", Summary: "Dump per-second aggregated buckets"},
+	{Name: "frames", Group: "perf", Summary: "Dump recent frame records (--since S, --limit N)", Flags: []string{"limit"}},
+	{Name: CmdJank, Group: "perf", Summary: "Dump jank outliers or correlated jank bundle", Flags: []string{"limit"}},
+	{Name: "scopes", Group: "perf", Summary: "Dump scope rebuild attributions (--since S, --limit N)", Flags: []string{"limit"}},
+	{Name: "spans", Group: "perf", Summary: "Dump probe span stats and records", Flags: []string{"limit"}},
+	{Name: "buckets", Group: "perf", Summary: "Dump per-second aggregated buckets", Flags: []string{"limit"}},
 	{Name: "memory", Group: "perf", Summary: "Snapshot atlas, image, GPU, arena, and Go heap memory"},
 	{Name: CmdL1, Group: "perf", Summary: "Inspect live L1 Surface, Pacer, Motion, Bindings, and Scene state"},
 	{Name: CmdXray, Group: "perf", Summary: "Capture or inspect L0 FramePlan layers, batches, and tiles"},
-	{Name: CmdProbe, Group: "perf", Summary: "Configure probe mask, overlay, trigger, capture, reset, release"},
-	{Name: "stream", Group: "perf", Summary: "Stream live telemetry ticks"},
+	{
+		Name:    CmdProbe,
+		Group:   "perf",
+		Summary: "Configure probe mask, overlay, trigger, capture, reset, release",
+		Usage:   "<mask|overlay|trigger|capture|reset|release>",
+		Subcommands: []SubSpec{
+			{Name: "mask", Summary: "Set telemetry category mask", Args: []string{"off", "default", "all"}},
+			{Name: "overlay", Summary: "Toggle visual debug overlay", Args: []string{"off", "damage", "clips", "rebuilds", "layout", "hits", "all"}},
+			{Name: "trigger", Summary: "Configure probe capture trigger"},
+			{Name: "capture", Summary: "Start manual probe capture"},
+			{Name: "reset", Summary: "Reset probe ring buffers"},
+			{Name: "release", Summary: "Release manual capture state"},
+		},
+	},
+	{Name: "stream", Group: "perf", Summary: "Stream live telemetry ticks", Usage: "[interval-ms]"},
 
 	// 6. Capture & Automation
-	{Name: CmdScreenshot, Group: "capture", Summary: "Render & save PNG screenshot of live app or node"},
-	{Name: CmdChain, Group: "capture", Summary: "Run sequential/conditional command chain"},
-	{Name: CmdRule, Group: "capture", Summary: "Manage zero-overhead trigger rules"},
+	{
+		Name:    CmdScreenshot,
+		Group:   "capture",
+		Summary: "Render & save PNG screenshot of live app or node",
+		Aliases: []string{"shot"},
+		Usage:   "[node-id]",
+		Flags:   []string{"out"},
+	},
+	{
+		Name:    CmdChain,
+		Group:   "capture",
+		Summary: "Run sequential/conditional command chain",
+		Usage:   "<json-steps>",
+	},
+	{
+		Name:    CmdRule,
+		Group:   "capture",
+		Summary: "Manage zero-overhead trigger rules",
+		Usage:   "<add|list|remove|clear|hits|wait>",
+		Subcommands: []SubSpec{
+			{Name: "add", Summary: "Add a trigger rule"},
+			{Name: "list", Summary: "List registered rules"},
+			{Name: "remove", Summary: "Remove rule by ID"},
+			{Name: "clear", Summary: "Clear all trigger rules"},
+			{Name: "hits", Summary: "Inspect rule trigger counts"},
+			{Name: "wait", Summary: "Wait for rule match"},
+		},
+	},
 
 	// 7. Live Environment & Overrides
-	{Name: "env", Group: "env", Summary: "Inspect or override Dark/RTL/Scale/ReduceMotion/Locale"},
-	{Name: "motion", Group: "env", Summary: "Inspect, pause, resume, scale, or step Motion clock"},
-	{Name: "token", Group: "env", Summary: "Inspect or apply live theme tokens"},
-	{Name: CmdVault, Group: "env", Summary: "List or clear preserved dev StateVault entries"},
-	{Name: CmdMount, Group: "env", Summary: "Inspect or configure DevTools workbench mount placement"},
-	{Name: "devparam", Group: "env", Summary: "Inspect or set registered DevParams"},
+	{
+		Name:    "env",
+		Group:   "env",
+		Summary: "Inspect or override Dark/RTL/Scale/ReduceMotion/Locale",
+		Usage:   "[dark|rtl|scale|reduce-motion|locale|reset] [value]",
+		Subcommands: []SubSpec{
+			{Name: "dark", Summary: "Override dark appearance", Args: []string{"on", "off", "reset"}},
+			{Name: "rtl", Summary: "Override right-to-left layout", Args: []string{"on", "off", "reset"}},
+			{Name: "scale", Summary: "Override UI scale factor", Args: []string{"1.0", "1.5", "2.0", "reset"}},
+			{Name: "reduce-motion", Summary: "Override reduced motion", Args: []string{"on", "off", "reset"}},
+			{Name: "locale", Summary: "Override locale tag"},
+			{Name: "reset", Summary: "Reset all env overrides"},
+		},
+	},
+	{
+		Name:    "motion",
+		Group:   "env",
+		Summary: "Inspect, pause, resume, scale, or step Motion clock",
+		Usage:   "[pause|resume|scale|step|reset]",
+		Subcommands: []SubSpec{
+			{Name: "pause", Summary: "Pause motion clock"},
+			{Name: "resume", Summary: "Resume motion clock"},
+			{Name: "scale", Summary: "Scale motion clock speed", Args: []string{"0.25", "0.5", "1.0", "2.0"}},
+			{Name: "step", Summary: "Step paused motion clock", Args: []string{"16ms"}},
+			{Name: "reset", Summary: "Restore normal motion clock"},
+		},
+	},
+	{
+		Name:    "token",
+		Group:   "env",
+		Summary: "Inspect or apply live theme tokens",
+		Usage:   "[list|get|set|apply|reset]",
+		Subcommands: []SubSpec{
+			{Name: "list", Summary: "List registered color & float tokens"},
+			{Name: "get", Summary: "Read live token value"},
+			{Name: "set", Summary: "Override single token value"},
+			{Name: "apply", Summary: "Apply JSON object of token overrides"},
+			{Name: "reset", Summary: "Clear live token overrides"},
+		},
+	},
+	{
+		Name:    CmdVault,
+		Group:   "env",
+		Summary: "List or clear preserved dev StateVault entries",
+		Usage:   "[list|clear]",
+		Subcommands: []SubSpec{
+			{Name: "list", Summary: "List stored vault keys"},
+			{Name: "clear", Summary: "Clear stored vault entries"},
+		},
+	},
+	{
+		Name:    CmdMount,
+		Group:   "env",
+		Summary: "Inspect or configure DevTools workbench mount placement",
+		Usage:   "[status|bottom|right|left|floating|detach|close]",
+		Subcommands: []SubSpec{
+			{Name: "status", Summary: "Inspect workbench mount state"},
+			{Name: "bottom", Summary: "Dock DevTools at bottom"},
+			{Name: "right", Summary: "Dock DevTools at right"},
+			{Name: "left", Summary: "Dock DevTools at left"},
+			{Name: "floating", Summary: "Detach DevTools to floating window"},
+			{Name: "close", Summary: "Close mounted DevTools"},
+		},
+	},
+	{
+		Name:    "devparam",
+		Group:   "env",
+		Summary: "Inspect or set registered DevParams",
+		Usage:   "<patch|reset>",
+		Subcommands: []SubSpec{
+			{Name: "patch", Summary: "Apply JSON DevParam patch"},
+			{Name: "reset", Summary: "Clear DevParam overrides"},
+		},
+	},
 }
 
 // CommandCatalog returns the canonical v2 DevTools command catalog.
@@ -131,6 +370,20 @@ func CommandCatalog() []CommandSpec {
 	out := make([]CommandSpec, len(canonicalCommandCatalog))
 	copy(out, canonicalCommandCatalog)
 	return out
+}
+
+// LookupSpec looks up a CommandSpec by canonical name or alias (case-insensitive).
+func LookupSpec(name string) (CommandSpec, bool) {
+	key := strings.ToLower(strings.TrimSpace(name))
+	if key == "" {
+		return CommandSpec{}, false
+	}
+	for _, spec := range canonicalCommandCatalog {
+		if strings.EqualFold(spec.Name, key) || slices.Contains(spec.Aliases, key) {
+			return spec, true
+		}
+	}
+	return CommandSpec{}, false
 }
 
 // SuggestCommand returns the closest candidate within Levenshtein edit distance <= 2,

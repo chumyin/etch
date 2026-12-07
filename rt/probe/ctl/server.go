@@ -391,7 +391,7 @@ func (s *Server) registerFrameWaiter(ch chan struct{}) func() {
 func (s *Server) listCommands() []string {
 	var out []string
 	if s.disableGlobals {
-		out = []string{"ping", "commands", CmdCapabilities, CmdChain, CmdRule}
+		out = []string{"ping", "commands", CmdCapabilities, CmdComplete, CmdChain, CmdRule}
 	} else {
 		out = listAllCommands()
 	}
@@ -459,6 +459,9 @@ func (s *Server) execLine(rawLine string, depth int) Response {
 
 	case "commands":
 		return responseOK(s.listCommands())
+
+	case CmdComplete:
+		return responseOK(s.handleComplete(args, rest))
 
 	case CmdCapabilities:
 		cmds := s.listCommands()
