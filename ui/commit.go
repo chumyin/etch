@@ -96,6 +96,7 @@ func (v *View) onCommit(s *engine.Surface, dirty input.DirtyScope) {
 	if v == nil || v.detached.Load() || s == nil || s.Scene() == nil {
 		return
 	}
+	v.goMotionFrameSeq++
 	v.enterFramePass()
 	defer v.exitFramePass()
 	v.drainAsyncDrawRequests()
@@ -232,6 +233,102 @@ func (v *View) finishCommitFrame(dirty input.DirtyScope) {
 		v.syncDevOverlayIfActive(false)
 	}
 	v.flushFrameRequests()
+}
+
+const goMotionSettleDelay = 48 * time.Millisecond
+
+func (v *View) hasActiveGoMotion() bool {
+	if len(v.scopeSpringScopes) > 0 {
+		return true
+	}
+	return v.surf != nil && v.surf.Motion() != nil && v.surf.Motion().ActiveCount() > 0
+}
+
+func (v *View) armGoMotionLayer(id scene.LayerID) {
+	if id == 0 {
+		return
+	}
+	if v.goMotionPrevMoved == nil {
+		v.goMotionPrevMoved = make(map[scene.LayerID]uint64, 8)
+	}
+	v.goMotionPrevMoved[id] = v.goMotionFrameSeq
+	if v.goMotionLayers == nil {
+		v.goMotionLayers = make(map[scene.LayerID]struct{}, 8)
+	}
+	v.goMotionLayers[id] = struct{}{}
+	if v.goMotionSettleID == 0 && v.surf != nil {
+		v.goMotionMovedSinceArm = false
+		v.goMotionSettleID = v.surf.AddTimer(goMotionSettleDelay, 0, v.onGoMotionSettleTimer)
+	} else {
+		v.goMotionMovedSinceArm = true
+	}
+}
+
+func (v *View) trackGoMotionLayer(id scene.LayerID, desc *scene.LayerDesc, transformChanged bool) {
+	if desc == nil {
+		return
+	}
+	if desc.Flags&scene.LayerInMotion != 0 {
+		// Caller explicitly manages LayerInMotion; do not auto-strip it on settle.
+		delete(v.goMotionLayers, id)
+		return
+	}
+	if transformChanged {
+		if v.goMotionPrevMoved == nil {
+			v.goMotionPrevMoved = make(map[scene.LayerID]uint64, 8)
+		} else if len(v.goMotionPrevMoved) > 256 {
+			for k, seq := range v.goMotionPrevMoved {
+				if v.goMotionFrameSeq-seq > 4 {
+					delete(v.goMotionPrevMoved, k)
+				}
+			}
+		}
+		prevSeq, seen := v.goMotionPrevMoved[id]
+		v.goMotionPrevMoved[id] = v.goMotionFrameSeq
+		consecutive := seen && v.goMotionFrameSeq-prevSeq <= 2
+		if v.hasActiveGoMotion() || consecutive {
+			desc.Flags |= scene.LayerInMotion
+			v.armGoMotionLayer(id)
+			return
+		}
+	}
+	if _, moving := v.goMotionLayers[id]; moving {
+		desc.Flags |= scene.LayerInMotion
+	}
+}
+
+func (v *View) onGoMotionSettleTimer() {
+	if v == nil {
+		return
+	}
+	v.goMotionSettleID = 0
+	if v.detached.Load() || v.surf == nil {
+		return
+	}
+	if v.goMotionMovedSinceArm {
+		v.goMotionMovedSinceArm = false
+		if len(v.goMotionLayers) > 0 {
+			v.goMotionSettleID = v.surf.AddTimer(goMotionSettleDelay, 0, v.onGoMotionSettleTimer)
+		}
+		return
+	}
+	if len(v.goMotionLayers) == 0 {
+		return
+	}
+	changed := false
+	if sc := v.surf.Scene(); sc != nil {
+		for id := range v.goMotionLayers {
+			if d, ok := sc.Layers().Get(id); ok && d.Flags&scene.LayerInMotion != 0 {
+				sc.Layers().SetInMotion(id, false)
+				changed = true
+			}
+		}
+	}
+	clear(v.goMotionLayers)
+	clear(v.goMotionPrevMoved)
+	if changed {
+		v.surf.RequestNextFrame(input.DirtyPaint)
+	}
 }
 
 func (v *View) drainAsyncDrawRequests() {

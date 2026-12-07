@@ -193,6 +193,11 @@ type View struct {
 	transitionNodes       []NodeID
 	activeTransitionNodes []NodeID
 	scopeSpringScopes     []ScopeID
+	goMotionFrameSeq      uint64
+	goMotionPrevMoved     map[scene.LayerID]uint64
+	goMotionLayers        map[scene.LayerID]struct{}
+	goMotionSettleID      engine.TimerID
+	goMotionMovedSinceArm bool
 	sharedSlots           []sharedElementSlot
 	freeSharedSlots       []uint32
 	sharedMap             map[uint64]uint32
@@ -912,6 +917,13 @@ func (v *View) onSurfaceDetach(_ *engine.Surface) {
 	v.transitionNodes = v.transitionNodes[:0]
 	v.activeTransitionNodes = v.activeTransitionNodes[:0]
 	v.scopeSpringScopes = v.scopeSpringScopes[:0]
+	if v.surf != nil && v.goMotionSettleID != 0 {
+		v.surf.CancelTimer(v.goMotionSettleID)
+	}
+	v.goMotionSettleID = 0
+	v.goMotionMovedSinceArm = false
+	clear(v.goMotionPrevMoved)
+	clear(v.goMotionLayers)
 	v.sharedPending = v.sharedPending[:0]
 	clear(v.sharedMap)
 	clear(v.sharedSlots)

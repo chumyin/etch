@@ -828,7 +828,15 @@ func (v *View) syncNodeLayer(id NodeID, parentLayer scene.LayerID, x, y float32,
 	}
 	hasStickyBind := hasSticky && v.coldStickies[v.coldLayouts[n.coldLayout].stickyIdx].layerBind != 0
 	if n.layer == 0 {
+		initialMoving := desc.Flags&scene.LayerInMotion == 0 && v.builtOnce &&
+			desc.Transform != scene.IdentityTransform() && v.hasActiveGoMotion()
+		if initialMoving {
+			desc.Flags |= scene.LayerInMotion
+		}
 		n.layer, _ = sc.Layers().Alloc(desc)
+		if initialMoving && n.layer != 0 {
+			v.armGoMotionLayer(n.layer)
+		}
 	} else if (hasBindings && cl.layerBind != 0) || hasStickyBind {
 		// Preserve live/settled LayerBinding Transform, Opacity, Clip, and LayerInMotion;
 		// update only structural/non-binding layer attributes in place.
@@ -859,6 +867,9 @@ func (v *View) syncNodeLayer(id NodeID, parentLayer scene.LayerID, x, y float32,
 			}
 		}
 	} else {
+		prevDesc, hadPrev := sc.Layers().Get(n.layer)
+		transformChanged := hadPrev && prevDesc.Transform != desc.Transform
+		v.trackGoMotionLayer(n.layer, &desc, transformChanged)
 		sc.Layers().Set(n.layer, desc)
 		if fxDirty {
 			sc.Layers().MarkDirty(n.layer)

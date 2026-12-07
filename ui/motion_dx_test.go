@@ -1,9 +1,11 @@
 package ui_test
 
 import (
+	"image"
 	"testing"
 	"time"
 
+	"github.com/ekesti/etch/gfx/scene"
 	"github.com/ekesti/etch/rt/motion"
 	"github.com/ekesti/etch/sys/input"
 	"github.com/ekesti/etch/ui"
@@ -196,5 +198,142 @@ func TestAnimateFloatFromAndSnapJump(t *testing.T) {
 	last := vals[len(vals)-1]
 	if !(last < 100 && last > 0) {
 		t.Fatalf("expected spring value strictly between 0 and 100 after stepping, got %v", last)
+	}
+}
+
+func countInMotionLayers(sc *scene.Scene) int {
+	if sc == nil {
+		return 0
+	}
+	n := 0
+	for id := scene.LayerID(0); int(id) < sc.Layers().Len(); id++ {
+		if d, ok := sc.Layers().Get(id); ok && d.Flags&scene.LayerInMotion != 0 {
+			n++
+		}
+	}
+	return n
+}
+
+func TestGoMotionLayerInMotionAnimateFloatAndSettle(t *testing.T) {
+	t.Parallel()
+	target := ui.NewState[float32](0)
+	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+		x := ui.AnimateFloat(c, target.Get(c), ui.SpringSpec{Stiffness: 300, Damping: 35, Mass: 1})
+		ui.Col(c).Size(ui.Fill, ui.Fill).Body(func() {
+			ui.Box(c).TestID("mover").Size(ui.Px(40), ui.Px(20)).Translate(ui.F(x), ui.F(0))
+		})
+	}, uitest.TestViewOptions{Width: 200, Height: 100, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatalf("NewTestView: %v", err)
+	}
+	defer tv.Close()
+	tv.StepFrame(0)
+	sc := tv.View.Surface().Scene()
+	if got := countInMotionLayers(sc); got != 0 {
+		t.Fatalf("initial in-motion layer count = %d, want 0", got)
+	}
+
+	// Start AnimateFloat transition: should set LayerInMotion as soon as the layer begins moving.
+	target.Set(100)
+	for range 4 {
+		tv.StepFrame(16 * time.Millisecond)
+		if countInMotionLayers(sc) > 0 {
+			break
+		}
+	}
+	if got := countInMotionLayers(sc); got == 0 {
+		t.Fatalf("expected LayerInMotion=true while AnimateFloat is driving layer transform")
+	}
+
+	// After settling + 48ms timer cooldown, LayerInMotion should clear automatically.
+	tv.Settle(100)
+	for range 8 {
+		tv.StepFrame(16 * time.Millisecond)
+	}
+	if got := countInMotionLayers(sc); got != 0 {
+		t.Fatalf("settled in-motion layer count = %d, want 0", got)
+	}
+}
+
+func TestGoMotionLayerInMotionManualRequestFrameAndDiscreteJump(t *testing.T) {
+	t.Parallel()
+	pos := ui.NewState[float32](0)
+	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+		ui.Col(c).Size(ui.Fill, ui.Fill).Body(func() {
+			ui.Box(c).TestID("manual").Size(ui.Px(40), ui.Px(20)).Translate(ui.F(pos.Get(c)), ui.F(0))
+		})
+	}, uitest.TestViewOptions{Width: 200, Height: 100, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatalf("NewTestView: %v", err)
+	}
+	defer tv.Close()
+	tv.StepFrame(0)
+	sc := tv.View.Surface().Scene()
+
+	// Single discrete jump without active motion or consecutive frames must stay crisp (LayerInMotion=false).
+	pos.Set(50)
+	tv.StepFrame(16 * time.Millisecond)
+	if got := countInMotionLayers(sc); got != 0 {
+		t.Fatalf("discrete 1-frame jump in-motion count = %d, want 0", got)
+	}
+
+	// Consecutive per-frame changes must mark LayerInMotion until cooldown elapses.
+	pos.Set(60)
+	tv.StepFrame(16 * time.Millisecond)
+	pos.Set(70)
+	tv.StepFrame(16 * time.Millisecond)
+	if got := countInMotionLayers(sc); got == 0 {
+		t.Fatalf("consecutive manual frames should set LayerInMotion=true")
+	}
+	for range 8 {
+		tv.StepFrame(16 * time.Millisecond)
+	}
+	if got := countInMotionLayers(sc); got != 0 {
+		t.Fatalf("after manual motion stops, in-motion count = %d, want 0", got)
+	}
+}
+
+func TestGoMotionLayerSettleRestoresSnapText(t *testing.T) {
+	t.Parallel()
+	target := ui.NewState[float32](0)
+	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+		x := ui.AnimateFloat(c, target.Get(c), ui.SpringSpec{Stiffness: 400, Damping: 40, Mass: 1})
+		ui.Col(c).Size(ui.Fill, ui.Fill).Body(func() {
+			ui.Box(c).Size(ui.Px(80), ui.Px(30)).Translate(ui.F(x), ui.F(0.3)).Body(func() {
+				ui.Text(c, "Hello", ui.TextStyle{})
+			})
+		})
+	}, uitest.TestViewOptions{Width: 200, Height: 100, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatalf("NewTestView: %v", err)
+	}
+	defer tv.Close()
+	tv.StepFrame(0)
+
+	target.Set(40)
+	tv.StepFrame(16 * time.Millisecond)
+	tv.StepFrame(16 * time.Millisecond)
+	sc := tv.View.Surface().Scene()
+	vp := image.Rect(0, 0, 200, 100)
+	planMoving := sc.Compile(vp, 1, 0)
+	for id, gl := range planMoving.Layers {
+		if d, ok := sc.Layers().Get(scene.LayerID(id)); ok && d.Flags&scene.LayerInMotion != 0 && gl.SnapText() {
+			t.Fatalf("moving layer %d should have SnapText()=false", id)
+		}
+	}
+
+	tv.Settle(80)
+	for range 8 {
+		tv.StepFrame(16 * time.Millisecond)
+	}
+	planSettled := sc.Compile(vp, 1, 0)
+	foundSnapped := false
+	for id, gl := range planSettled.Layers {
+		if d, ok := sc.Layers().Get(scene.LayerID(id)); ok && d.Transform[4] > 39 && gl.SnapText() {
+			foundSnapped = true
+		}
+	}
+	if !foundSnapped {
+		t.Fatalf("expected settled translated layer to restore SnapText()=true")
 	}
 }
