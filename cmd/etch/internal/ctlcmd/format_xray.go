@@ -897,3 +897,36 @@ func formatWarningsHuman(data json.RawMessage, st term.Styler, limit int) string
 	}
 	return strings.TrimRight(b.String(), "\n")
 }
+
+func formatFocusHuman(data json.RawMessage, st term.Styler) string {
+	var res ctl.FocusStateResult
+	if err := json.Unmarshal(data, &res); err != nil {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString(st.BoldCyan("Focus State"))
+	if res.FocusedNodeID == 0 && res.RouterFocused == 0 {
+		fmt.Fprintf(&b, "  %s", st.Dim("(none)"))
+	} else {
+		fmt.Fprintf(&b, "  node=#%d  router=#%d", res.FocusedNodeID, res.RouterFocused)
+	}
+	target := formatTargetLabel(res.TestID, res.Label)
+	if res.Kind != "" || target != "" {
+		fmt.Fprintf(&b, "\n  %-12s %s %s", st.Gray("target:"), st.Cyan(res.Kind), target)
+	}
+	fmt.Fprintf(&b, "\n  %-12s text_editing=%s  ime_active=%s",
+		st.Gray("input:"),
+		formatBoolFlag(st, res.TextEditing),
+		formatBoolFlag(st, res.IMEActive),
+	)
+	if len(res.ModalStack) > 0 {
+		fmt.Fprintf(&b, "  modals=%v", res.ModalStack)
+	}
+	if res.Bounds != nil {
+		fmt.Fprintf(&b, "\n  %-12s %s", st.Gray("bounds:"), formatRect(*res.Bounds))
+	}
+	if res.ScreenBounds != nil {
+		fmt.Fprintf(&b, "\n  %-12s %s", st.Gray("screen:"), formatRect(*res.ScreenBounds))
+	}
+	return b.String()
+}

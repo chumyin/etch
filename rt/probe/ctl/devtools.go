@@ -126,6 +126,21 @@ type AuditIdleResult struct {
 	Blockers      []IdleBlocker `json:"blockers,omitempty"`
 }
 
+// FocusStateResult is returned by CmdFocus.
+type FocusStateResult struct {
+	FocusedNodeID uint64   `json:"focused_node_id,omitempty"`
+	RouterFocused uint64   `json:"router_focused,omitempty"`
+	TestID        string   `json:"test_id,omitempty"`
+	Label         string   `json:"label,omitempty"`
+	Kind          string   `json:"kind,omitempty"`
+	Role          string   `json:"role,omitempty"`
+	TextEditing   bool     `json:"text_editing"`
+	IMEActive     bool     `json:"ime_active,omitempty"`
+	ModalStack    []uint64 `json:"modal_stack,omitempty"`
+	Bounds        *Rect    `json:"bounds,omitempty"`
+	ScreenBounds  *Rect    `json:"screen_bounds,omitempty"`
+}
+
 // AuditAllResult is returned by CmdAudit all.
 type AuditAllResult struct {
 	Layout *AuditLayoutResult `json:"layout,omitempty"`

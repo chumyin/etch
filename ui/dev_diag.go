@@ -149,6 +149,10 @@ func (v *View) auditLayoutDFS(id NodeID, vp geom.RectF, clipStack []devClipAnces
 		}
 
 		if vp.W > 0 && vp.H > 0 {
+			sb, okSB := v.nodeScreenBounds(id)
+			if !okSB {
+				sb = b
+			}
 			var scrollX, scrollY bool
 			if !v.isPortalNode(id) {
 				for i := range clipStack {
@@ -161,13 +165,13 @@ func (v *View) auditLayoutDFS(id NodeID, vp geom.RectF, clipStack []devClipAnces
 				}
 			}
 			var outside bool
-			if b.W > 0 && b.H > 0 {
-				outsideX := !scrollX && (b.X+b.W <= 0 || b.X >= vp.W)
-				outsideY := !scrollY && (b.Y+b.H <= 0 || b.Y >= vp.H)
+			if sb.W > 0 && sb.H > 0 {
+				outsideX := !scrollX && (sb.X+sb.W <= 0 || sb.X >= vp.W)
+				outsideY := !scrollY && (sb.Y+sb.H <= 0 || sb.Y >= vp.H)
 				outside = outsideX || outsideY
 			} else if n.kind != nodeSpacer {
-				outsideX := !scrollX && (b.X < 0 || b.X >= vp.W)
-				outsideY := !scrollY && (b.Y < 0 || b.Y >= vp.H)
+				outsideX := !scrollX && (sb.X < 0 || sb.X >= vp.W)
+				outsideY := !scrollY && (sb.Y < 0 || sb.Y >= vp.H)
 				outside = outsideX || outsideY
 			}
 			if outside {
@@ -176,8 +180,8 @@ func (v *View) auditLayoutDFS(id NodeID, vp geom.RectF, clipStack []devClipAnces
 					NodeID:   uint64(id),
 					TestID:   testID,
 					Label:    label,
-					Detail:   fmt.Sprintf("%s node bounds (%.1f,%.1f %.1fx%.1f) lie outside viewport (%.1fx%.1f)", devNodeKindName(n.kind), b.X, b.Y, b.W, b.H, vp.W, vp.H),
-					Bounds:   toCtlRect(b),
+					Detail:   fmt.Sprintf("%s node bounds (%.1f,%.1f %.1fx%.1f) lie outside viewport (%.1fx%.1f)", devNodeKindName(n.kind), sb.X, sb.Y, sb.W, sb.H, vp.W, vp.H),
+					Bounds:   toCtlRect(sb),
 					Callsite: v.nodeCallsite(id),
 				})
 			}

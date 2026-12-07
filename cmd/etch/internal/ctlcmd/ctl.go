@@ -433,6 +433,11 @@ func buildCtlCommand(sub string, rest []string, opts ctlCLIOpts) (string, error)
 			return "", errors.New("usage: etch ctl l1")
 		}
 		return ctl.CmdL1, nil
+	case ctl.CmdFocus:
+		if len(rest) > 1 {
+			return "", errors.New("usage: etch ctl focus")
+		}
+		return ctl.CmdFocus, nil
 	case ctl.CmdAudit:
 		if len(rest) == 1 {
 			return ctl.CmdAudit + " all", nil

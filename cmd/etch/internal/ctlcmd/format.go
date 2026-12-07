@@ -135,6 +135,10 @@ func formatCtlResponse(sub string, data json.RawMessage, st term.Styler, opts ct
 		if out := formatL1StateHuman(trimmed, st, opts.Limit); out != "" {
 			return out
 		}
+	case ctl.CmdFocus:
+		if out := formatFocusHuman(trimmed, st); out != "" {
+			return out
+		}
 	case ctl.CmdProbe, "mask", "overlay":
 		if hasJSONKey(trimmed, "mask_names", "frames") {
 			if out := formatStatusHuman(trimmed, st); out != "" {

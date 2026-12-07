@@ -38,6 +38,7 @@ type DevNodeInfo struct {
 	Key           uint64     `json:"key,omitempty"`
 	Kind          string     `json:"kind"`
 	Bounds        geom.RectF `json:"bounds"`
+	ScreenBounds  geom.RectF `json:"screen_bounds,omitempty"`
 	VisibleRect   geom.RectF `json:"visible_rect,omitempty"`
 	LayerID       uint32     `json:"layer_id,omitempty"`
 	ScrollLayerID uint32     `json:"scroll_layer_id,omitempty"`
@@ -621,6 +622,11 @@ func (v *View) attachDev() {
 					return v.Dev().Diagnostics(), nil
 				})
 			}),
+			ctl.RegisterCommand(ctl.CmdFocus, func(_ []string) (any, error) {
+				return v.runOnViewThread(func() (any, error) {
+					return v.Dev().FocusState(), nil
+				})
+			}),
 			ctl.RegisterNodeBoundsLookup(func(id uint64) (ctl.Rect, bool, error) {
 				type boundsRes struct {
 					rect ctl.Rect
@@ -631,9 +637,12 @@ func (v *View) attachDev() {
 					if nid == 0 || int(nid) >= len(v.nodes) || !v.nodes[nid].isAlive() {
 						return boundsRes{}, nil
 					}
-					b, _ := v.nodeBoundsAndVisible(nid)
+					sb, ok := v.nodeScreenBounds(nid)
+					if !ok || sb.W <= 0 || sb.H <= 0 {
+						sb, _ = v.nodeBoundsAndVisible(nid)
+					}
 					return boundsRes{
-						rect: ctl.Rect{X: float32(b.X), Y: float32(b.Y), W: float32(b.W), H: float32(b.H)},
+						rect: ctl.Rect{X: float32(sb.X), Y: float32(sb.Y), W: float32(sb.W), H: float32(sb.H)},
 						ok:   true,
 					}, nil
 				})

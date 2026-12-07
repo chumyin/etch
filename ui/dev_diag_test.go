@@ -502,3 +502,92 @@ func TestAuditLayoutSkipsDeferredOffscreenRelayoutBoundary(t *testing.T) {
 		t.Fatalf("expected 0 layout warnings for deferred offscreen rows, got %d (%+v)", len(audit.Issues), audit.Issues)
 	}
 }
+
+func TestScreenBoundsHitPickFocusAndTransformAudit(t *testing.T) {
+	t.Setenv("ETCH_DEV", "1")
+	t.Setenv("ETCH_DEV_CTL", "127.0.0.1:0")
+	srv, err := ctl.StartEnv(probe.NewRecorderMask(probe.MaskDefault))
+	if err != nil {
+		t.Fatalf("StartEnv: %v", err)
+	}
+	defer func() { _ = ctl.CloseActive() }()
+
+	// A container starts at X=320 (off-viewport in a 240x160 window) and is translated on-screen (-260 -> X=60).
+	// A focusable Box sits at (20, 20) inside the same window.
+	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+		ui.ZStack(c).Size(ui.Fill, ui.Fill).Body(func() {
+			ui.Box(c).
+				Access(ui.Access{TestID: "focus-target"}).
+				Focusable().
+				Pos(20, 20).
+				Size(ui.Px(60), ui.Px(30)).
+				OnClick(func(e *ui.InputEvent) {})
+
+			ui.Box(c).
+				Access(ui.Access{TestID: "translated-card"}).
+				Pos(320, 50).
+				Size(ui.Px(80), ui.Px(40)).
+				TranslateX(ui.F(-260)).
+				Bg(ui.Hex(0x2563EB))
+		})
+	}, uitest.TestViewOptions{Width: 240, Height: 160, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatalf("NewTestView: %v", err)
+	}
+	defer tv.Close()
+	tv.StepFrame(0)
+
+	// 1. TreeSnapshot reports ScreenBounds shifted to X=60 while layout Bounds remains X=320.
+	snap := tv.View.Dev().TreeSnapshot()
+	var card ui.DevNodeInfo
+	for _, nd := range snap {
+		if nd.TestID == "translated-card" {
+			card = nd
+			break
+		}
+	}
+	if card.ID == 0 {
+		t.Fatal("translated-card not found")
+	}
+	if card.Bounds.X != 320 || card.ScreenBounds.X != 60 || card.ScreenBounds.Y != 50 {
+		t.Fatalf("unexpected Bounds=%+v ScreenBounds=%+v", card.Bounds, card.ScreenBounds)
+	}
+
+	// 2. Pick at screen coordinate (80, 70) hits translated-card, while pre-transform (340, 70) does not.
+	hitsScreen := tv.View.Dev().Pick(80, 70)
+	if len(hitsScreen) == 0 || hitsScreen[0].TestID != "translated-card" {
+		t.Fatalf("Pick(80, 70) = %+v, want translated-card", hitsScreen)
+	}
+	hitsPre := tv.View.Dev().Pick(340, 70)
+	for _, h := range hitsPre {
+		if h.TestID == "translated-card" {
+			t.Fatalf("Pick(340, 70) unexpectedly matched translated-card at pre-transform coords: %+v", hitsPre)
+		}
+	}
+
+	// 3. Transform-aware AuditLayout does NOT emit false off_viewport for translated-card.
+	audit := tv.View.Dev().AuditLayout()
+	for _, iss := range audit.Issues {
+		if iss.Kind == "off_viewport" && iss.TestID == "translated-card" {
+			t.Fatalf("unexpected off_viewport for on-screen translated node: %+v", iss)
+		}
+	}
+
+	// 4. Click focus-target and verify ctl focus returns node details & ScreenBounds.
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 40, Y: 35, Button: 0, Timestamp: 10 * time.Millisecond})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 40, Y: 35, Button: 0, Timestamp: 20 * time.Millisecond})
+
+	cl, err := ctl.Dial(srv.Addr())
+	if err != nil {
+		t.Fatalf("Dial: %v", err)
+	}
+	defer cl.Close()
+
+	var focusRes ctl.FocusStateResult
+	if err := cl.DoJSON(ctl.CmdFocus, &focusRes); err != nil {
+		t.Fatalf("ctl focus: %v", err)
+	}
+	if focusRes.FocusedNodeID == 0 || focusRes.TestID != "focus-target" || focusRes.ScreenBounds == nil {
+		t.Fatalf("unexpected FocusStateResult: %+v", focusRes)
+	}
+}
