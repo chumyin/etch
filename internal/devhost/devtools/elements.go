@@ -41,61 +41,61 @@ type treeExpandMem struct {
 }
 
 func renderElementsTab(c *ui.Ctx, st *Store) {
-	splitRatioH := ui.Use(c.KeyStr("elements-split-ratio-h"), func() *ui.State[float32] {
+	splitRatioH := ui.Use(c, func() *ui.State[float32] {
 		return ui.NewState[float32](0.50)
 	})
-	splitRatioV := ui.Use(c.KeyStr("elements-split-ratio-v"), func() *ui.State[float32] {
+	splitRatioV := ui.Use(c, func() *ui.State[float32] {
 		return ui.NewState[float32](0.54)
 	})
 
-	ui.Responsive(c.KeyStr("elements-resp"), func(c *ui.Ctx, w, _ float32) {
+	ui.Responsive(c, func(c *ui.Ctx, w, _ float32) {
 		_ = st.Rev.Get(c)
 		vertical := w < 620
-		key := "elements-split-h"
 		ratio := splitRatioH
 		orient := focus.Horizontal
 		minFirst, minSecond := float32(220), float32(240)
 		defRatio := float32(0.50)
 		if vertical {
-			key = "elements-split-v"
 			ratio = splitRatioV
 			orient = focus.Vertical
 			minFirst, minSecond = 120, 140
 			defRatio = 0.54
 		}
 
-		pane.SplitPane(
-			c.KeyStr(key),
-			ratio,
-			func(c *ui.Ctx, first ui.Handle) {
-				first.Bg(ColPlate).Body(func() {
-					renderElementsLeftPane(c, st)
-				})
-			},
-			func(c *ui.Ctx, second ui.Handle) {
-				second.Bg(ColPlate).Body(func() {
-					renderElementsRightPane(c, st)
-				})
-			},
-			func(c *ui.Ctx, sash ui.Handle, ss pane.SashState) {
-				bg := ColHairline
-				if ss.Dragging {
-					bg = ColIce
-				} else if ss.Hovered || ss.Focused {
-					bg = ColBorderHi
-				}
-				sash.Bg(bg)
-			},
-			pane.SplitPaneOpts{
-				Orientation:  orient,
-				MinFirst:     minFirst,
-				MinSecond:    minSecond,
-				SashSize:     4,
-				DefaultRatio: defRatio,
-				Label:        "Elements inspector split",
-				TestID:       "devtools-elements-split",
-			},
-		).Fill()
+		ui.Key(c, vertical, func() {
+			pane.SplitPane(
+				c,
+				ratio,
+				func(c *ui.Ctx, first ui.Handle) {
+					first.Bg(ColPlate).Body(func() {
+						renderElementsLeftPane(c, st)
+					})
+				},
+				func(c *ui.Ctx, second ui.Handle) {
+					second.Bg(ColPlate).Body(func() {
+						renderElementsRightPane(c, st)
+					})
+				},
+				func(c *ui.Ctx, sash ui.Handle, ss pane.SashState) {
+					bg := ColHairline
+					if ss.Dragging {
+						bg = ColIce
+					} else if ss.Hovered || ss.Focused {
+						bg = ColBorderHi
+					}
+					sash.Bg(bg)
+				},
+				pane.SplitPaneOpts{
+					Orientation:  orient,
+					MinFirst:     minFirst,
+					MinSecond:    minSecond,
+					SashSize:     4,
+					DefaultRatio: defRatio,
+					Label:        "Elements inspector split",
+					TestID:       "devtools-elements-split",
+				},
+			).Fill()
+		})
 	})
 }
 
@@ -137,9 +137,9 @@ func renderElementsLeftPane(c *ui.Ctx, st *Store) {
 		}
 	}
 
-	ui.Col(c.KeyStr("left-pane")).Fill().Bg(ColPlate).Body(func() {
+	ui.Col(c).Fill().Bg(ColPlate).Body(func() {
 		// 30px toolbar: L2 | L1 | L0 lens toggle, slim filter, node count, !N warning jump.
-		ui.Row(c.KeyStr("left-toolbar")).
+		ui.Row(c).
 			W(ui.Fill).
 			H(ui.Px(SubbarH)).
 			Pad(ui.PadTRBL(0, 8, 0, 8)).
@@ -148,9 +148,9 @@ func renderElementsLeftPane(c *ui.Ctx, st *Store) {
 			Bg(ColChrome).
 			Clip(ui.ClipRect).
 			Body(func() {
-				renderLensToggle(c.KeyStr("lens"), st, st.ActiveLens, lens).Shrink(0)
+				renderLensToggle(c, st, st.ActiveLens, lens).Shrink(0)
 
-				edit.TextInput(c.KeyStr("tree-filter"), st.TreeFilter, edit.TextInputOpts{
+				edit.TextInput(c, st.TreeFilter, edit.TextInputOpts{
 					Purpose:          input.TextPurposeSearch,
 					Placeholder:      "Filter...",
 					Style:            StyleMonoSmall(),
@@ -182,247 +182,263 @@ func renderElementsLeftPane(c *ui.Ctx, st *Store) {
 
 				if len(auditIssues) > 0 {
 					firstIssueID := auditIssues[0].NodeID
-					ui.Row(c.KeyStr("audit-jump")).
-						H(ui.Px(18)).
-						Pad(ui.PadTRBL(0, 5, 0, 5)).
-						Radius(3).
-						Bg(ColCoralFill).
-						HoverBg(ColCoral.WithAlpha(0.28)).
-						Border(ui.Border{Width: 1, Color: ColCoral.WithAlpha(0.4)}).
-						LookTransition().
-						Align(ui.AlignCenter, ui.AlignCenter).
-						Shrink(0).
-						Cursor(input.CursorPointer).
-						OnClick(func(*ui.InputEvent) {
-							st.JumpToElement(firstIssueID)
-						}).
-						Access(ui.Access{
-							Role:    input.RoleButton,
-							Label:   fmt.Sprintf("%d layout issues", len(auditIssues)),
-							TestID:  "devtools-audit-jump",
-							Actions: input.ActionPress,
-							OnAction: func(kind input.AccessActionKind, _ input.SurfaceEvent) bool {
-								if kind == input.AccessPress {
-									st.JumpToElement(firstIssueID)
-									return true
-								}
-								return false
-							},
-						}).
-						Body(func() {
-							ui.Text(c, fmt.Sprintf("!%d", len(auditIssues)), StyleMonoSmall()).Fg(ColCoral).NoWrap(true)
-						})
+					ui.Key(c, "audit-jump", func() {
+						ui.Row(c).
+							H(ui.Px(18)).
+							Pad(ui.PadTRBL(0, 5, 0, 5)).
+							Radius(3).
+							Bg(ColCoralFill).
+							HoverBg(ColCoral.WithAlpha(0.28)).
+							Border(ui.Border{Width: 1, Color: ColCoral.WithAlpha(0.4)}).
+							LookTransition().
+							Align(ui.AlignCenter, ui.AlignCenter).
+							Shrink(0).
+							Cursor(input.CursorPointer).
+							OnClick(func(*ui.InputEvent) {
+								st.JumpToElement(firstIssueID)
+							}).
+							Access(ui.Access{
+								Role:    input.RoleButton,
+								Label:   fmt.Sprintf("%d layout issues", len(auditIssues)),
+								TestID:  "devtools-audit-jump",
+								Actions: input.ActionPress,
+								OnAction: func(kind input.AccessActionKind, _ input.SurfaceEvent) bool {
+									if kind == input.AccessPress {
+										st.JumpToElement(firstIssueID)
+										return true
+									}
+									return false
+								},
+							}).
+							Body(func() {
+								ui.Text(c, fmt.Sprintf("!%d", len(auditIssues)), StyleMonoSmall()).Fg(ColCoral).NoWrap(true)
+							})
+					})
 				}
 			})
 
-		HairlineH(c.KeyStr("left-sep"))
+		HairlineH(c)
 
 		if lens == LensL1 {
-			renderL1LensList(c, st)
+			ui.Key(c, LensL1, func() {
+				renderL1LensList(c, st)
+			})
 			return
 		}
 		if lens == LensL0 {
-			renderL0LayersAndBatches(c, st, activeCap, selectedLayer)
+			ui.Key(c, LensL0, func() {
+				renderL0LayersAndBatches(c, st, activeCap, selectedLayer)
+			})
 			return
 		}
 
-		// Expansion state & memoized flat rows for VirtualList.
-		mem := ui.Use(c.KeyStr("tree-exp-mem"), func() *treeExpandMem {
-			return &treeExpandMem{
-				expanded: make(map[uint64]bool),
-				expVer:   ui.NewState[uint64](0),
+		ui.Key(c, LensL2, func() {
+			// Expansion state & memoized flat rows for VirtualList.
+			mem := ui.Use(c, func() *treeExpandMem {
+				return &treeExpandMem{
+					expanded: make(map[uint64]bool),
+					expVer:   ui.NewState[uint64](0),
+				}
+			})
+			expVer := mem.expVer.Get(c)
+
+			query := strings.TrimSpace(strings.ToLower(filterText))
+
+			if len(rootIDs) > 0 && (!mem.initDone || mem.lastRootCnt == 0) {
+				expandDefaultLevels(mem.expanded, rootIDs, nodeChildren, 2)
+				expandAncestors(mem.expanded, nodeByID, selectedID)
+				mem.initDone = true
+				mem.lastRootCnt = len(rootIDs)
+				mem.cachedRev = ^uint64(0) // force re-flatten
+			} else if len(rootIDs) == 0 {
+				mem.lastRootCnt = 0
+			}
+
+			if selectedID != 0 && selectedID != mem.lastSel {
+				if expandAncestors(mem.expanded, nodeByID, selectedID) {
+					expVer++
+					mem.expVer.Set(expVer)
+				}
+				mem.lastSel = selectedID
+			} else if selectedID == 0 {
+				mem.lastSel = 0
+			}
+
+			if mem.cachedRev != rev || mem.cachedQ != query || mem.cachedExp != expVer ||
+				mem.cachedNodes != len(nodes) || mem.cachedIssues != len(auditIssues) {
+				mem.rows = buildFlatElemRows(nodes, rootIDs, nodeByID, nodeChildren, issueMap, mem.expanded, query)
+				mem.cachedRev = rev
+				mem.cachedQ = query
+				mem.cachedExp = expVer
+				mem.cachedNodes = len(nodes)
+				mem.cachedIssues = len(auditIssues)
+				mem.flatVer++
+			}
+
+			flatRows := mem.rows
+
+			if len(flatRows) == 0 {
+				ui.Key(c, "tree-empty", func() {
+					ui.Col(c).
+						W(ui.Fill).
+						H(ui.Flex(1)).
+						Align(ui.AlignCenter, ui.AlignCenter).
+						Gap(6).
+						Pad(ui.PadAll(12)).
+						Body(func() {
+							msg := "No L2 nodes captured yet"
+							if query != "" {
+								msg = fmt.Sprintf("No nodes match %q", filterText)
+							}
+							ui.Text(c, msg, StyleMuted()).Fg(ColTextMuted)
+							if query == "" {
+								ui.Key(c, "sync-btn", func() {
+									DevButton(c, "Sync Tree", BtnSecondary, DevButtonOpts{
+										Icon:      icon.Refresh,
+										HasIcon:   true,
+										Compact:   true,
+										TestID:    "devtools-tree-sync",
+										AriaLabel: "Sync L2 element tree",
+									}, func() {
+										st.RefreshAll()
+									})
+								})
+							}
+						})
+				})
+			} else {
+				ui.Key(c, "tree-list", func() {
+					treeScroll := ui.Use(c, func() *ui.ScrollState {
+						return ui.NewScrollState()
+					})
+
+					if selectedID != 0 && selectedID != mem.lastScrollID {
+						mem.lastScrollID = selectedID
+						for idx, r := range flatRows {
+							if r.id == selectedID {
+								ensureRowVisible(treeScroll, idx, 20)
+								break
+							}
+						}
+					} else if selectedID == 0 {
+						mem.lastScrollID = 0
+					}
+
+					// Never include HoveredNodeID in VirtualList Version: hover must not rebuild row
+					// subtrees or drop in-flight pointer clicks across tree rows and badges.
+					vlVer := mem.flatVer ^ (selectedID * 0x9e3779b97f4a7c15) ^ (pinnedFlexRev * 0xc2b2ae3d27d4eb4f) ^ (spotlightNodeID * 0x517cc1b727220a95)
+
+					ui.Box(c).
+						W(ui.Fill).
+						H(ui.Flex(1)).
+						Clip(ui.ClipRect).
+						OnHover(func(entered bool) {
+							if !entered {
+								st.HoverNode(0)
+							}
+						}).
+						Body(func() {
+							collection.VirtualList(c, collection.VirtualListOpts{
+								Scroll:    treeScroll,
+								ItemCount: len(flatRows),
+								RowHeight: 20,
+								Overscan:  6,
+								Version:   vlVer,
+								Label:     "L2 UI Node Tree",
+								TestID:    "devtools-node-tree",
+								AccessChild: func(idx int) input.AccessNode {
+									if idx < 0 || idx >= len(flatRows) {
+										return input.AccessNode{}
+									}
+									r := flatRows[idx]
+									nd, ok := nodeByID[r.id]
+									lbl := fmt.Sprintf("#%d", r.id)
+									if ok {
+										lbl = fmt.Sprintf("%s#%d %s", nd.Kind, nd.ID, nd.TestID)
+									}
+									var states input.AccessStates = input.AccessSelectable | input.AccessFocusable
+									if r.id == selectedID {
+										states |= input.AccessSelected
+									}
+									return input.AccessNode{
+										Role:   input.RoleTreeItem,
+										Label:  lbl,
+										States: states,
+									}
+								},
+								OnActivate: func(idx int) {
+									if idx >= 0 && idx < len(flatRows) {
+										st.SelectNode(flatRows[idx].id)
+									}
+								},
+								RenderRow: func(c *ui.Ctx, h ui.Handle, idx int) {
+									if idx < 0 || idx >= len(flatRows) {
+										return
+									}
+									row := flatRows[idx]
+									nd, ok := nodeByID[row.id]
+									if !ok {
+										return
+									}
+									rowID := row.id
+									isSel := rowID == selectedID
+									isSpot := spotlightNodeID != 0 && rowID == spotlightNodeID
+
+									rowBg := ColPlate
+									if isSpot {
+										rowBg = ColIceFill.WithAlpha(0.75)
+									} else if isSel {
+										rowBg = ColActive
+									}
+
+									indent := float32(row.depth) * 12
+									rh := h.W(ui.Fill).
+										H(ui.Px(20)).
+										Pad(ui.PadTRBL(0, 6, 0, 4+indent)).
+										Gap(4).
+										Align(ui.AlignSpaceBetween, ui.AlignCenter).
+										Bg(rowBg)
+									if isSpot {
+										rh = rh.Border(ui.Border{Sides: [4]float32{0, 0, 0, 2.5}, Color: ColIce})
+									} else if !isSel {
+										rh = rh.HoverBg(ColHover).LookTransition()
+									}
+									rh.
+										Cursor(input.CursorPointer).
+										OnHover(func(entered bool) {
+											if entered {
+												st.HoverNode(rowID)
+											} else if st.HoveredNodeID.Peek() == rowID {
+												st.HoverNode(0)
+											}
+										}).
+										OnClick(func(*ui.InputEvent) {
+											st.SelectNode(rowID)
+										}).
+										Access(ui.Access{
+											Role:  input.RoleTreeItem,
+											Label: fmt.Sprintf("%s#%d %s", nd.Kind, nd.ID, nd.TestID),
+										}).
+										Body(func() {
+											renderTreeRowLeft(c, nd, row, mem)
+											renderTreeRowBadges(c, st, nd, row)
+										})
+								},
+							}).Fill()
+						})
+				})
+			}
+
+			// 22px horizontal-scrollable Breadcrumb bar at the bottom of the Tree pane.
+			if selectedID != 0 {
+				chain := st.AncestorChain(selectedID)
+				if len(chain) > 0 {
+					ui.Key(c, "crumb", func() {
+						renderTreeBreadcrumbBar(c, st, chain)
+					})
+				}
 			}
 		})
-		expVer := mem.expVer.Get(c)
-
-		query := strings.TrimSpace(strings.ToLower(filterText))
-
-		if len(rootIDs) > 0 && (!mem.initDone || mem.lastRootCnt == 0) {
-			expandDefaultLevels(mem.expanded, rootIDs, nodeChildren, 2)
-			expandAncestors(mem.expanded, nodeByID, selectedID)
-			mem.initDone = true
-			mem.lastRootCnt = len(rootIDs)
-			mem.cachedRev = ^uint64(0) // force re-flatten
-		} else if len(rootIDs) == 0 {
-			mem.lastRootCnt = 0
-		}
-
-		if selectedID != 0 && selectedID != mem.lastSel {
-			if expandAncestors(mem.expanded, nodeByID, selectedID) {
-				expVer++
-				mem.expVer.Set(expVer)
-			}
-			mem.lastSel = selectedID
-		} else if selectedID == 0 {
-			mem.lastSel = 0
-		}
-
-		if mem.cachedRev != rev || mem.cachedQ != query || mem.cachedExp != expVer ||
-			mem.cachedNodes != len(nodes) || mem.cachedIssues != len(auditIssues) {
-			mem.rows = buildFlatElemRows(nodes, rootIDs, nodeByID, nodeChildren, issueMap, mem.expanded, query)
-			mem.cachedRev = rev
-			mem.cachedQ = query
-			mem.cachedExp = expVer
-			mem.cachedNodes = len(nodes)
-			mem.cachedIssues = len(auditIssues)
-			mem.flatVer++
-		}
-
-		flatRows := mem.rows
-
-		if len(flatRows) == 0 {
-			ui.Col(c.KeyStr("tree-empty")).
-				W(ui.Fill).
-				H(ui.Flex(1)).
-				Align(ui.AlignCenter, ui.AlignCenter).
-				Gap(6).
-				Pad(ui.PadAll(12)).
-				Body(func() {
-					msg := "No L2 nodes captured yet"
-					if query != "" {
-						msg = fmt.Sprintf("No nodes match %q", filterText)
-					}
-					ui.Text(c, msg, StyleMuted()).Fg(ColTextMuted)
-					if query == "" {
-						DevButton(c.KeyStr("tree-sync-btn"), "Sync Tree", BtnSecondary, DevButtonOpts{
-							Icon:      icon.Refresh,
-							HasIcon:   true,
-							Compact:   true,
-							TestID:    "devtools-tree-sync",
-							AriaLabel: "Sync L2 element tree",
-						}, func() {
-							st.RefreshAll()
-						})
-					}
-				})
-		} else {
-			treeScroll := ui.Use(c.KeyStr("tree-scroll"), func() *ui.ScrollState {
-				return ui.NewScrollState()
-			})
-
-			if selectedID != 0 && selectedID != mem.lastScrollID {
-				mem.lastScrollID = selectedID
-				for idx, r := range flatRows {
-					if r.id == selectedID {
-						ensureRowVisible(treeScroll, idx, 20)
-						break
-					}
-				}
-			} else if selectedID == 0 {
-				mem.lastScrollID = 0
-			}
-
-			// Never include HoveredNodeID in VirtualList Version: hover must not rebuild row
-			// subtrees or drop in-flight pointer clicks across tree rows and badges.
-			vlVer := mem.flatVer ^ (selectedID * 0x9e3779b97f4a7c15) ^ (pinnedFlexRev * 0xc2b2ae3d27d4eb4f) ^ (spotlightNodeID * 0x517cc1b727220a95)
-
-			ui.Box(c.KeyStr("tree-vl-box")).
-				W(ui.Fill).
-				H(ui.Flex(1)).
-				Clip(ui.ClipRect).
-				OnHover(func(entered bool) {
-					if !entered {
-						st.HoverNode(0)
-					}
-				}).
-				Body(func() {
-					collection.VirtualList(c.KeyStr("l2-vlist"), collection.VirtualListOpts{
-						Scroll:    treeScroll,
-						ItemCount: len(flatRows),
-						RowHeight: 20,
-						Overscan:  6,
-						Version:   vlVer,
-						Label:     "L2 UI Node Tree",
-						TestID:    "devtools-node-tree",
-						AccessChild: func(idx int) input.AccessNode {
-							if idx < 0 || idx >= len(flatRows) {
-								return input.AccessNode{}
-							}
-							r := flatRows[idx]
-							nd, ok := nodeByID[r.id]
-							lbl := fmt.Sprintf("#%d", r.id)
-							if ok {
-								lbl = fmt.Sprintf("%s#%d %s", nd.Kind, nd.ID, nd.TestID)
-							}
-							var states input.AccessStates = input.AccessSelectable | input.AccessFocusable
-							if r.id == selectedID {
-								states |= input.AccessSelected
-							}
-							return input.AccessNode{
-								Role:   input.RoleTreeItem,
-								Label:  lbl,
-								States: states,
-							}
-						},
-						OnActivate: func(idx int) {
-							if idx >= 0 && idx < len(flatRows) {
-								st.SelectNode(flatRows[idx].id)
-							}
-						},
-						RenderRow: func(c *ui.Ctx, h ui.Handle, idx int) {
-							if idx < 0 || idx >= len(flatRows) {
-								return
-							}
-							row := flatRows[idx]
-							nd, ok := nodeByID[row.id]
-							if !ok {
-								return
-							}
-							rowID := row.id
-							isSel := rowID == selectedID
-							isSpot := spotlightNodeID != 0 && rowID == spotlightNodeID
-
-							rowBg := ColPlate
-							if isSpot {
-								rowBg = ColIceFill.WithAlpha(0.75)
-							} else if isSel {
-								rowBg = ColActive
-							}
-
-							indent := float32(row.depth) * 12
-							rh := h.W(ui.Fill).
-								H(ui.Px(20)).
-								Pad(ui.PadTRBL(0, 6, 0, 4+indent)).
-								Gap(4).
-								Align(ui.AlignSpaceBetween, ui.AlignCenter).
-								Bg(rowBg)
-							if isSpot {
-								rh = rh.Border(ui.Border{Sides: [4]float32{0, 0, 0, 2.5}, Color: ColIce})
-							} else if !isSel {
-								rh = rh.HoverBg(ColHover).LookTransition()
-							}
-							rh.
-								Cursor(input.CursorPointer).
-								OnHover(func(entered bool) {
-									if entered {
-										st.HoverNode(rowID)
-									} else if st.HoveredNodeID.Peek() == rowID {
-										st.HoverNode(0)
-									}
-								}).
-								OnClick(func(*ui.InputEvent) {
-									st.SelectNode(rowID)
-								}).
-								Access(ui.Access{
-									Role:  input.RoleTreeItem,
-									Label: fmt.Sprintf("%s#%d %s", nd.Kind, nd.ID, nd.TestID),
-								}).
-								Body(func() {
-									renderTreeRowLeft(c, nd, row, mem)
-									renderTreeRowBadges(c, st, nd, row)
-								})
-						},
-					}).Fill()
-				})
-		}
-
-		// 22px horizontal-scrollable Breadcrumb bar at the bottom of the Tree pane.
-		if selectedID != 0 {
-			chain := st.AncestorChain(selectedID)
-			if len(chain) > 0 {
-				renderTreeBreadcrumbBar(c, st, chain)
-			}
-		}
 	})
 }
 
@@ -458,49 +474,51 @@ func renderLensToggle(c *ui.Ctx, st *Store, active *ui.State[TreeLens], cur Tree
 					fg = ColTextStrong
 					bg = ColActive
 				}
-				btn := ui.Row(c.KeyStr(it.label)).
-					H(ui.Px(16)).
-					Pad(ui.PadTRBL(0, 6, 0, 6)).
-					Radius(CtrlRadius-2).
-					Align(ui.AlignCenter, ui.AlignCenter).
-					Cursor(input.CursorPointer)
-				if bg.A > 0 {
-					btn = btn.Bg(bg)
-				} else {
-					btn = btn.HoverBg(ColHover)
-				}
-				btn.
-					OnClick(func(*ui.InputEvent) {
-						active.Set(it.lens)
-						if it.lens == LensL1 && st != nil && !st.HasL1State() {
-							_ = st.RefreshL1()
-						}
-					}).
-					Access(ui.Access{
-						Role:    input.RoleButton,
-						Label:   it.label,
-						TestID:  it.testID,
-						Actions: input.ActionPress,
-						OnAction: func(kind input.AccessActionKind, _ input.SurfaceEvent) bool {
-							if kind == input.AccessPress {
-								active.Set(it.lens)
-								if it.lens == LensL1 && st != nil && !st.HasL1State() {
-									_ = st.RefreshL1()
-								}
-								return true
+				ui.Key(c, it.lens, func() {
+					btn := ui.Row(c).
+						H(ui.Px(16)).
+						Pad(ui.PadTRBL(0, 6, 0, 6)).
+						Radius(CtrlRadius-2).
+						Align(ui.AlignCenter, ui.AlignCenter).
+						Cursor(input.CursorPointer)
+					if bg.A > 0 {
+						btn = btn.Bg(bg)
+					} else {
+						btn = btn.HoverBg(ColHover)
+					}
+					btn.
+						OnClick(func(*ui.InputEvent) {
+							active.Set(it.lens)
+							if it.lens == LensL1 && st != nil && !st.HasL1State() {
+								_ = st.RefreshL1()
 							}
-							return false
-						},
-					}).
-					Body(func() {
-						ui.Text(c, it.label, StyleMonoSmall()).Fg(fg).NoWrap(true)
-					})
+						}).
+						Access(ui.Access{
+							Role:    input.RoleButton,
+							Label:   it.label,
+							TestID:  it.testID,
+							Actions: input.ActionPress,
+							OnAction: func(kind input.AccessActionKind, _ input.SurfaceEvent) bool {
+								if kind == input.AccessPress {
+									active.Set(it.lens)
+									if it.lens == LensL1 && st != nil && !st.HasL1State() {
+										_ = st.RefreshL1()
+									}
+									return true
+								}
+								return false
+							},
+						}).
+						Body(func() {
+							ui.Text(c, it.label, StyleMonoSmall()).Fg(fg).NoWrap(true)
+						})
+				})
 			}
 		})
 }
 
 func renderTreeRowLeft(c *ui.Ctx, nd ui.DevNodeInfo, row flatElemRow, mem *treeExpandMem) {
-	ui.Row(c.KeyStr("rl")).
+	ui.Row(c).
 		W(ui.Flex(1)).
 		Shrink(1).
 		MinW(ui.Px(0)).
@@ -513,33 +531,37 @@ func renderTreeRowLeft(c *ui.Ctx, nd ui.DevNodeInfo, row flatElemRow, mem *treeE
 					chevIco = icon.ChevronDown
 				}
 				rowID := row.id
-				ui.Box(c.KeyStr("chev")).
-					Size(ui.Px(14), ui.Px(16)).
-					Align(ui.AlignCenter, ui.AlignCenter).
-					Cursor(input.CursorPointer).
-					Input(ui.Input{
-						Opaque: true,
-						OnPointerDown: func(ev *ui.InputEvent) {
-							ev.StopPropagation()
-						},
-						OnClick: func(ev *ui.InputEvent) {
-							if mem.expanded[rowID] {
-								delete(mem.expanded, rowID)
-							} else {
-								mem.expanded[rowID] = true
-							}
-							mem.expVer.Set(mem.expVer.Peek() + 1)
-							ev.StopPropagation()
-						},
-					}).
-					Body(func() {
-						icon.Icon(c.KeyStr("ico"), chevIco, icon.IconOpts{
-							Size:  11,
-							Color: ColTextMuted,
+				ui.Key(c, "chev", func() {
+					ui.Box(c).
+						Size(ui.Px(14), ui.Px(16)).
+						Align(ui.AlignCenter, ui.AlignCenter).
+						Cursor(input.CursorPointer).
+						Input(ui.Input{
+							Opaque: true,
+							OnPointerDown: func(ev *ui.InputEvent) {
+								ev.StopPropagation()
+							},
+							OnClick: func(ev *ui.InputEvent) {
+								if mem.expanded[rowID] {
+									delete(mem.expanded, rowID)
+								} else {
+									mem.expanded[rowID] = true
+								}
+								mem.expVer.Set(mem.expVer.Peek() + 1)
+								ev.StopPropagation()
+							},
+						}).
+						Body(func() {
+							icon.Icon(c, chevIco, icon.IconOpts{
+								Size:  11,
+								Color: ColTextMuted,
+							})
 						})
-					})
+				})
 			} else {
-				ui.Spacer(c.KeyStr("leaf-sp")).Size(ui.Px(14), ui.Px(16))
+				ui.Key(c, "leaf-sp", func() {
+					ui.Spacer(c).Size(ui.Px(14), ui.Px(16))
+				})
 			}
 
 			var spans [7]ui.TextSpan
@@ -571,7 +593,7 @@ func renderTreeRowLeft(c *ui.Ctx, nd ui.DevNodeInfo, row flatElemRow, mem *treeE
 			spans[n] = ui.TextSpan{Text: ">", Color: ColTextDim}
 			n++
 
-			ui.RichText(c.KeyStr("rt"), spans[:n]...).
+			ui.RichText(c, spans[:n]...).
 				TextStyle(StyleMonoSmall()).
 				NoWrap(true).
 				Truncate(ui.TruncateEnd).
@@ -587,22 +609,30 @@ func renderTreeRowBadges(c *ui.Ctx, st *Store, nd ui.DevNodeInfo, row flatElemRo
 	if !hasFlex && !hasScroll && !hasTasks && !row.hasIssue {
 		return
 	}
-	ui.Row(c.KeyStr("rr")).
+	ui.Row(c).
 		Gap(3).
 		Shrink(0).
 		Align(ui.AlignEnd, ui.AlignCenter).
 		Body(func() {
 			if hasTasks {
-				renderMiniBadge(c.KeyStr("tsk"), fmt.Sprintf("T:%d", nd.ActiveTasks), ColIce, ColIceFill)
+				ui.Key(c, "tsk", func() {
+					renderMiniBadge(c, fmt.Sprintf("T:%d", nd.ActiveTasks), ColIce, ColIceFill)
+				})
 			}
 			if hasFlex {
-				renderFlexToggleBadge(c.KeyStr("flx"), st, nd)
+				ui.Key(c, "flx", func() {
+					renderFlexToggleBadge(c, st, nd)
+				})
 			}
 			if hasScroll {
-				renderMiniBadge(c.KeyStr("scr"), "scroll", ColUnripe, ColUnripeSurface)
+				ui.Key(c, "scr", func() {
+					renderMiniBadge(c, "scroll", ColUnripe, ColUnripeSurface)
+				})
 			}
 			if row.hasIssue {
-				renderMiniBadge(c.KeyStr("iss"), "!", ColCoral, ColCoralFill)
+				ui.Key(c, "iss", func() {
+					renderMiniBadge(c, "!", ColCoral, ColCoralFill)
+				})
 			}
 		})
 }
@@ -681,11 +711,11 @@ func renderTreeBreadcrumbBar(c *ui.Ctx, st *Store, chain []ui.DevNodeInfo) {
 	if len(chain) > 5 {
 		chain = chain[len(chain)-5:]
 	}
-	crumbScroll := ui.Use(c.KeyStr("crumb-scroll"), func() *ui.ScrollState {
+	crumbScroll := ui.Use(c, func() *ui.ScrollState {
 		return ui.NewScrollState()
 	})
-	HairlineH(c.KeyStr("crumb-sep"))
-	ui.Row(c.KeyStr("breadcrumb-bar")).
+	HairlineH(c)
+	ui.Row(c).
 		W(ui.Fill).
 		H(ui.Px(22)).
 		Pad(ui.PadTRBL(0, 6, 0, 6)).
@@ -704,9 +734,6 @@ func renderTreeBreadcrumbBar(c *ui.Ctx, st *Store, chain []ui.DevNodeInfo) {
 			for i, item := range chain {
 				nd := item
 				isCur := i == lastIdx
-				if i > 0 {
-					ui.Text(c.KeyInt(1000+i), "›", StyleMonoSmall()).Fg(ColTextDim).NoWrap(true).Shrink(0)
-				}
 				lbl := fmt.Sprintf("%s#%d", nd.Kind, nd.ID)
 				if nd.TestID != "" {
 					lbl = fmt.Sprintf("%s#%s", nd.Kind, nd.TestID)
@@ -715,21 +742,26 @@ func renderTreeBreadcrumbBar(c *ui.Ctx, st *Store, chain []ui.DevNodeInfo) {
 				if isCur {
 					fg = ColIce
 				}
-				ui.Box(c.KeyInt(i)).
-					H(ui.Px(18)).
-					Pad(ui.PadTRBL(0, 4, 0, 4)).
-					Radius(3).
-					HoverBg(ColHover).
-					LookTransition().
-					Align(ui.AlignCenter, ui.AlignCenter).
-					Shrink(0).
-					Cursor(input.CursorPointer).
-					OnClick(func(*ui.InputEvent) {
-						st.SelectNode(uint64(nd.ID))
-					}).
-					Body(func() {
-						ui.Text(c, lbl, StyleMonoSmall()).Fg(fg).NoWrap(true)
-					})
+				ui.Key(c, i, func() {
+					if i > 0 {
+						ui.Text(c, "›", StyleMonoSmall()).Fg(ColTextDim).NoWrap(true).Shrink(0)
+					}
+					ui.Box(c).
+						H(ui.Px(18)).
+						Pad(ui.PadTRBL(0, 4, 0, 4)).
+						Radius(3).
+						HoverBg(ColHover).
+						LookTransition().
+						Align(ui.AlignCenter, ui.AlignCenter).
+						Shrink(0).
+						Cursor(input.CursorPointer).
+						OnClick(func(*ui.InputEvent) {
+							st.SelectNode(uint64(nd.ID))
+						}).
+						Body(func() {
+							ui.Text(c, lbl, StyleMonoSmall()).Fg(fg).NoWrap(true)
+						})
+				})
 			}
 		})
 }

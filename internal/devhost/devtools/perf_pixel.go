@@ -17,13 +17,13 @@ import (
 
 func renderPixelXRaySubView(c *ui.Ctx, st *Store, snap perfSnapshot) {
 	px := snap.pixel
-	ui.Row(c.KeyStr("px-bar")).W(ui.Fill).H(ui.Hug).
+	ui.Row(c).W(ui.Fill).H(ui.Hug).
 		Bg(ColChrome).
 		Pad(ui.PadXY(8, 5)).
 		Gap(6).
 		Align(ui.AlignSpaceBetween, ui.AlignCenter).
 		Body(func() {
-			ui.Row(c.KeyStr("left")).H(ui.Hug).Gap(6).Shrink(1).MinW(ui.Px(0)).
+			ui.Row(c).H(ui.Hug).Gap(6).Shrink(1).MinW(ui.Px(0)).
 				Align(ui.AlignStart, ui.AlignCenter).
 				Body(func() {
 					Chip(c, fmt.Sprintf("(%d, %d)", px.X, px.Y), ColIce, ColWell)
@@ -31,17 +31,19 @@ func renderPixelXRaySubView(c *ui.Ctx, st *Store, snap perfSnapshot) {
 						Fg(ColTextMuted).NoWrap(true).Truncate(ui.TruncateEnd).Shrink(1).MinW(ui.Px(0))
 				})
 
-			renderActionPill(c.KeyStr("requery"), "Re-query", ColTextMuted, ColWell, ColBorder,
+			renderActionPill(c, "Re-query", ColTextMuted, ColWell, ColBorder,
 				"Re-query Pixel", "perf-pixel-requery", func() {
 					_ = st.JumpToPixel(px.X, px.Y)
 				})
 		})
-	HairlineH(c.KeyStr("px-bar-sep"))
+	HairlineH(c)
 
 	if px.Hex == "" && len(px.Primitives) == 0 && len(px.L2HitIDs) == 0 {
-		ui.Row(c.KeyStr("px-empty")).W(ui.Fill).H(ui.Hug).Bg(ColPlate).Pad(ui.PadXY(8, 10)).Body(func() {
-			ui.Text(c, "No pixel inspected yet — Shift+Click live canvas or click Re-query.", StyleMonoSmall()).
-				Fg(ColTextDim).Shrink(1).MinW(ui.Px(0))
+		ui.Key(c, "px-empty", func() {
+			ui.Row(c).W(ui.Fill).H(ui.Hug).Bg(ColPlate).Pad(ui.PadXY(8, 10)).Body(func() {
+				ui.Text(c, "No pixel inspected yet — Shift+Click live canvas or click Re-query.", StyleMonoSmall()).
+					Fg(ColTextDim).Shrink(1).MinW(ui.Px(0))
+			})
 		})
 		return
 	}
@@ -52,19 +54,19 @@ func renderPixelXRaySubView(c *ui.Ctx, st *Store, snap perfSnapshot) {
 		hexLabel = fmt.Sprintf("#%02X%02X%02X%02X", px.RGBA[0], px.RGBA[1], px.RGBA[2], px.RGBA[3])
 	}
 
-	ui.Wrap(c.KeyStr("pixel-head")).W(ui.Fill).H(ui.Hug).
+	ui.Wrap(c).W(ui.Fill).H(ui.Hug).
 		Bg(ColPlate).
 		Pad(ui.PadXY(8, 6)).
 		Gap(8).
 		Align(ui.AlignSpaceBetween, ui.AlignCenter).
 		Body(func() {
-			ui.Row(c.KeyStr("left")).H(ui.Hug).Gap(8).Align(ui.AlignStart, ui.AlignCenter).Body(func() {
-				ui.Box(c.KeyStr("swatch")).Size(ui.Px(26), ui.Px(26)).
+			ui.Row(c).H(ui.Hug).Gap(8).Align(ui.AlignStart, ui.AlignCenter).Body(func() {
+				ui.Box(c).Size(ui.Px(26), ui.Px(26)).
 					Radius(4).
 					Bg(swatch).
 					Border(ui.Border{Width: 1, Color: ColBorderHi})
-				ui.Col(c.KeyStr("info")).H(ui.Hug).Gap(2).Body(func() {
-					ui.RichText(c.KeyStr("hex"),
+				ui.Col(c).H(ui.Hug).Gap(2).Body(func() {
+					ui.RichText(c,
 						ui.TextSpan{Text: hexLabel + " ", Color: ColText},
 						ui.TextSpan{Text: fmt.Sprintf("RGBA(%d,%d,%d,%d)", px.RGBA[0], px.RGBA[1], px.RGBA[2], px.RGBA[3]), Color: ColTextMuted},
 					).TextStyle(StyleMonoSmall()).NoWrap(true)
@@ -76,30 +78,38 @@ func renderPixelXRaySubView(c *ui.Ctx, st *Store, snap perfSnapshot) {
 			if len(px.L2HitIDs) > 0 {
 				topID := px.L2HitIDs[len(px.L2HitIDs)-1]
 				ownerLabel := formatL2OwnerLabel(px, topID)
-				renderActionPill(c.KeyStr("owner-l2"), "Node #"+strconv.FormatUint(topID, 10)+" · "+ownerLabel+" →", ColIce, ColIceFill, ColIce,
-					"Inspect L2 Owner "+ownerLabel, "perf-pixel-owner-l2", func() {
-						jumpToElementNode(st, topID)
-					})
+				ui.Key(c, "owner-l2", func() {
+					renderActionPill(c, "Node #"+strconv.FormatUint(topID, 10)+" · "+ownerLabel+" →", ColIce, ColIceFill, ColIce,
+						"Inspect L2 Owner "+ownerLabel, "perf-pixel-owner-l2", func() {
+							jumpToElementNode(st, topID)
+						})
+				})
 			}
 		})
-	HairlineH(c.KeyStr("px-head-sep"))
+	HairlineH(c)
 
 	if len(px.Primitives) == 0 {
 		if len(px.L2HitIDs) > 0 {
-			renderPixelL2FallbackRows(c, st, snap.nodes, px.L2HitIDs)
+			ui.Key(c, "l2-fallback", func() {
+				renderPixelL2FallbackRows(c, st, snap.nodes, px.L2HitIDs)
+			})
 		}
 		return
 	}
 
-	ui.Col(c.KeyStr("stack")).W(ui.Fill).H(ui.Hug).Bg(ColPlate).Body(func() {
-		for i, hit := range px.Primitives {
-			batchIdx := findBatchForPrim(snap.activeCap.Batches, hit.Index)
-			ownerID := resolvePixelOwnerNode(st, snap.nodes, px.L2HitIDs, hit.LayerID)
-			renderPixelPrimRow(c.KeyInt(i), st, i, hit, batchIdx, ownerID)
-			if i+1 < len(px.Primitives) {
-				HairlineH(c.KeyStr("sep-" + strconv.Itoa(i)))
+	ui.Key(c, "prim-stack", func() {
+		ui.Col(c).W(ui.Fill).H(ui.Hug).Bg(ColPlate).Body(func() {
+			for i, hit := range px.Primitives {
+				batchIdx := findBatchForPrim(snap.activeCap.Batches, hit.Index)
+				ownerID := resolvePixelOwnerNode(st, snap.nodes, px.L2HitIDs, hit.LayerID)
+				ui.Key(c, i, func() {
+					renderPixelPrimRow(c, st, i, hit, batchIdx, ownerID)
+					if i+1 < len(px.Primitives) {
+						HairlineH(c)
+					}
+				})
 			}
-		}
+		})
 	})
 }
 
@@ -108,7 +118,7 @@ func renderPixelL2FallbackRows(c *ui.Ctx, st *Store, nodes []ui.DevNodeInfo, hit
 	for _, n := range nodes {
 		byID[uint64(n.ID)] = n
 	}
-	ui.Col(c.KeyStr("l2-stack")).W(ui.Fill).H(ui.Hug).Bg(ColPlate).Body(func() {
+	ui.Col(c).W(ui.Fill).H(ui.Hug).Bg(ColPlate).Body(func() {
 		for i := len(hitIDs) - 1; i >= 0; i-- {
 			id := hitIDs[i]
 			n, ok := byID[id]
@@ -116,20 +126,22 @@ func renderPixelL2FallbackRows(c *ui.Ctx, st *Store, nodes []ui.DevNodeInfo, hit
 			if ok && n.TestID != "" {
 				label = fmt.Sprintf("%s #%d", n.Kind, id)
 			}
-			ui.Row(c.KeyInt(i)).W(ui.Fill).H(ui.Hug).
-				Pad(ui.PadXY(8, 5)).
-				Gap(6).
-				Align(ui.AlignSpaceBetween, ui.AlignCenter).
-				Body(func() {
-					ui.Text(c, label, StyleMonoSmall()).Fg(ColText).NoWrap(true).Truncate(ui.TruncateEnd).Shrink(1).MinW(ui.Px(0))
-					renderActionPill(c.KeyStr("jump"), fmt.Sprintf("Node #%d →", id), ColIce, ColIceFill, ColIce,
-						fmt.Sprintf("Jump to Node %d", id), fmt.Sprintf("perf-pixel-l2-%d", id), func() {
-							jumpToElementNode(st, id)
-						})
-				})
-			if i > 0 {
-				HairlineH(c.KeyStr("sep-" + strconv.Itoa(i)))
-			}
+			ui.Key(c, i, func() {
+				ui.Row(c).W(ui.Fill).H(ui.Hug).
+					Pad(ui.PadXY(8, 5)).
+					Gap(6).
+					Align(ui.AlignSpaceBetween, ui.AlignCenter).
+					Body(func() {
+						ui.Text(c, label, StyleMonoSmall()).Fg(ColText).NoWrap(true).Truncate(ui.TruncateEnd).Shrink(1).MinW(ui.Px(0))
+						renderActionPill(c, fmt.Sprintf("Node #%d →", id), ColIce, ColIceFill, ColIce,
+							fmt.Sprintf("Jump to Node %d", id), fmt.Sprintf("perf-pixel-l2-%d", id), func() {
+								jumpToElementNode(st, id)
+							})
+					})
+				if i > 0 {
+					HairlineH(c)
+				}
+			})
 		}
 	})
 }
@@ -158,16 +170,16 @@ func renderPixelPrimRow(c *ui.Ctx, st *Store, idx int, hit ctl.PixelPrimHit, bat
 		Align(ui.AlignSpaceBetween, ui.AlignCenter).
 		Gap(6).
 		Body(func() {
-			ui.Row(c.KeyStr("left")).H(ui.Hug).Gap(6).Shrink(1).MinW(ui.Px(0)).
+			ui.Row(c).H(ui.Hug).Gap(6).Shrink(1).MinW(ui.Px(0)).
 				Align(ui.AlignStart, ui.AlignCenter).
 				Body(func() {
-					ui.Box(c.KeyStr("swatch")).Size(ui.Px(14), ui.Px(14)).
+					ui.Box(c).Size(ui.Px(14), ui.Px(14)).
 						Radius(3).
 						Bg(primCol).
 						Border(ui.Border{Width: 1, Color: ColBorder}).
 						Shrink(0)
 
-					ui.RichText(c.KeyStr("desc"),
+					ui.RichText(c,
 						ui.TextSpan{Text: fmt.Sprintf("#%d ", hit.Index), Color: ColTextMuted},
 						ui.TextSpan{Text: hit.Kind, Color: KindColor(hit.Kind)},
 						ui.TextSpan{Text: batchSpan, Color: ColBlue},
@@ -176,20 +188,22 @@ func renderPixelPrimRow(c *ui.Ctx, st *Store, idx int, hit ctl.PixelPrimHit, bat
 					).TextStyle(StyleMonoSmall()).NoWrap(true).Truncate(ui.TruncateEnd).Shrink(1).MinW(ui.Px(0))
 				})
 
-			ui.Row(c.KeyStr("actions")).H(ui.Hug).Gap(4).Shrink(0).Align(ui.AlignEnd, ui.AlignCenter).Body(func() {
-				renderActionPill(c.KeyStr("layer"), fmt.Sprintf("L%d", hit.LayerID), ColOrange, ColWell, ColOrange,
+			ui.Row(c).H(ui.Hug).Gap(4).Shrink(0).Align(ui.AlignEnd, ui.AlignCenter).Body(func() {
+				renderActionPill(c, fmt.Sprintf("L%d", hit.LayerID), ColOrange, ColWell, ColOrange,
 					fmt.Sprintf("Jump to Layer %d", hit.LayerID),
 					fmt.Sprintf("perf-pixel-layer-%d-%d", idx, hit.LayerID),
 					func() {
 						st.JumpToLayer(hit.LayerID)
 					})
 				if ownerID != 0 {
-					renderActionPill(c.KeyStr("node"), fmt.Sprintf("Node #%d →", ownerID), ColIce, ColIceFill, ColIce,
-						fmt.Sprintf("Jump to Node #%d", ownerID),
-						fmt.Sprintf("perf-pixel-node-%d-%d", idx, ownerID),
-						func() {
-							jumpToElementNode(st, ownerID)
-						})
+					ui.Key(c, "node", func() {
+						renderActionPill(c, fmt.Sprintf("Node #%d →", ownerID), ColIce, ColIceFill, ColIce,
+							fmt.Sprintf("Jump to Node #%d", ownerID),
+							fmt.Sprintf("perf-pixel-node-%d-%d", idx, ownerID),
+							func() {
+								jumpToElementNode(st, ownerID)
+							})
+					})
 				}
 			})
 		})

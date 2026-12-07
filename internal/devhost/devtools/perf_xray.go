@@ -153,7 +153,7 @@ func renderPerfXRayTab(c *ui.Ctx, st *Store) {
 			lastStoreSub: string(initSub),
 		}
 	})
-	perfScroll := ui.Use(c.KeyStr("perf-scroll"), func() *ui.ScrollState {
+	perfScroll := ui.Use(c, func() *ui.ScrollState {
 		return ui.NewScrollState()
 	})
 
@@ -164,7 +164,7 @@ func renderPerfXRayTab(c *ui.Ctx, st *Store) {
 			TestID: "perf-xray-tab",
 		}).
 		Body(func() {
-			ui.Responsive(c.KeyStr("perf-resp"), func(c *ui.Ctx, vpW, _ float32) {
+			ui.Responsive(c, func(c *ui.Ctx, vpW, _ float32) {
 				_ = st.Rev.Get(c)
 				selFrameIdx := st.SelectedPerfFrame.Get(c)
 				selCapIdx := st.SelectedCaptureIdx.Get(c)
@@ -250,36 +250,40 @@ func renderPerfXRayTab(c *ui.Ctx, st *Store) {
 
 				activeSub := router.sub.Get(c)
 
-				ui.Col(c.KeyStr("perf-col")).Fill().Body(func() {
+				ui.Col(c).Fill().Body(func() {
 					renderPerfSubTabBar(c, st, router.sub, vpW)
-					HairlineH(c.KeyStr("subbar-sep"))
+					HairlineH(c)
 
 					if snap.lastErr != "" {
-						ui.Row(c.KeyStr("err")).W(ui.Fill).H(ui.Hug).
-							Bg(ColCoralFill).
-							Pad(ui.PadXY(8, 3)).
-							Body(func() {
-								ui.Text(c, snap.lastErr, StyleMonoSmall()).
-									Fg(ColCoral).NoWrap(true).Truncate(ui.TruncateEnd).Shrink(1).MinW(ui.Px(0))
-							})
-						HairlineH(c.KeyStr("err-sep"))
+						ui.Key(c, "err", func() {
+							ui.Row(c).W(ui.Fill).H(ui.Hug).
+								Bg(ColCoralFill).
+								Pad(ui.PadXY(8, 3)).
+								Body(func() {
+									ui.Text(c, snap.lastErr, StyleMonoSmall()).
+										Fg(ColCoral).NoWrap(true).Truncate(ui.TruncateEnd).Shrink(1).MinW(ui.Px(0))
+								})
+							HairlineH(c)
+						})
 					}
 
-					pane.ScrollArea(c.KeyStr("scroll"), perfScroll, func(c *ui.Ctx) {
-						ui.Col(c.KeyStr("body")).W(ui.Fill).H(ui.Hug).
+					pane.ScrollArea(c, perfScroll, func(c *ui.Ctx) {
+						ui.Col(c).W(ui.Fill).H(ui.Hug).
 							Body(func() {
-								switch activeSub {
-								case perfSubScrubber:
-									renderScrubberSubView(c, st, snap, selCapIdx, scrubPrim, scrubBatch)
-								case perfSubPixel:
-									renderPixelXRaySubView(c, st, snap)
-								case perfSubAtlas:
-									renderAtlasPanel(c, st)
-								case perfSubTasks:
-									renderPerfTasksSubView(c, st)
-								default:
-									renderTimelineSubView(c, st, router.sub, snap, selFrameIdx, vpW)
-								}
+								ui.Key(c, activeSub, func() {
+									switch activeSub {
+									case perfSubScrubber:
+										renderScrubberSubView(c, st, snap, selCapIdx, scrubPrim, scrubBatch)
+									case perfSubPixel:
+										renderPixelXRaySubView(c, st, snap)
+									case perfSubAtlas:
+										renderAtlasPanel(c, st)
+									case perfSubTasks:
+										renderPerfTasksSubView(c, st)
+									default:
+										renderTimelineSubView(c, st, router.sub, snap, selFrameIdx, vpW)
+									}
+								})
 							})
 					}, pane.ScrollAreaOpts{
 						Axes:          ui.ScrollVertical,
@@ -296,7 +300,7 @@ func renderPerfXRayTab(c *ui.Ctx, st *Store) {
 func renderPerfSubTabBar(c *ui.Ctx, st *Store, subView *ui.State[perfSubView], vpW float32) {
 	compact := vpW < 460
 	showIcons := vpW >= 480
-	ui.Row(c.KeyStr("subbar")).
+	ui.Row(c).
 		W(ui.Fill).
 		H(ui.Px(SubbarH)).
 		Bg(ColChrome).
@@ -304,7 +308,7 @@ func renderPerfSubTabBar(c *ui.Ctx, st *Store, subView *ui.State[perfSubView], v
 		Gap(6).
 		Align(ui.AlignSpaceBetween, ui.AlignCenter).
 		Body(func() {
-			nav.Tabs(c.KeyStr("subtabs"), subView, perfSubViews, func(c *ui.Ctx, api nav.TabsAPI[perfSubView]) {
+			nav.Tabs(c, subView, perfSubViews, func(c *ui.Ctx, api nav.TabsAPI[perfSubView]) {
 				api.TabList(c, func(renderItems func(func(c *ui.Ctx, h ui.Handle, item perfSubView, st nav.TabState))) {
 					renderItems(func(c *ui.Ctx, h ui.Handle, item perfSubView, ts nav.TabState) {
 						fg := ColTextMuted
@@ -336,10 +340,12 @@ func renderPerfSubTabBar(c *ui.Ctx, st *Store, subView *ui.State[perfSubView], v
 								if ts.Selected {
 									icoCol = ColIce
 								}
-								icon.Icon(c.KeyStr("ico"), perfSubViewIcon(item), icon.IconOpts{
-									Size:  12,
-									Color: icoCol,
-								}).Shrink(0)
+								ui.Key(c, "ico", func() {
+									icon.Icon(c, perfSubViewIcon(item), icon.IconOpts{
+										Size:  12,
+										Color: icoCol,
+									}).Shrink(0)
+								})
 							}
 							ui.Text(c, lbl, StyleMonoSmall()).Fg(fg).NoWrap(true)
 						})
@@ -352,7 +358,7 @@ func renderPerfSubTabBar(c *ui.Ctx, st *Store, subView *ui.State[perfSubView], v
 				TestID:     "perf-subview-tabs",
 			})
 
-			DevIconButton(c.KeyStr("refresh"), icon.Refresh, BtnQuiet, DevButtonOpts{
+			DevIconButton(c, icon.Refresh, BtnQuiet, DevButtonOpts{
 				Compact:   true,
 				TestID:    "perf-refresh-btn",
 				AriaLabel: "Refresh",

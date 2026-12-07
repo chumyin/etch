@@ -1,7 +1,6 @@
 package host
 
 import (
-	"fmt"
 	"math"
 	"strings"
 
@@ -20,7 +19,6 @@ func (o *Overlay) renderRoot(c *ui.Ctx) {
 
 	// Transparent pass-through root container so only the pill, drawer, error card,
 	// or active picker canvas intercept input while keeping overlay damage tight.
-	c.Key("overlay-root")
 	ui.Box(c).Fill().PassThrough().Body(func() {
 		if snap.diffActive {
 			for i, r := range snap.diffRects {
@@ -31,64 +29,70 @@ func (o *Overlay) renderRoot(c *ui.Ctx) {
 				y := float32(r.Min.Y)
 				w := float32(r.Dx())
 				h := float32(r.Dy())
-				// Outer subtle light halo so dark diff outlines stay legible on dark themes.
-				c.Key(fmt.Sprintf("diff-halo-%d", i))
-				ui.Box(c).
-					Float().
-					PassThrough().
-					Pos(x-1, y-1).
-					Size(ui.Px(w+2), ui.Px(h+2)).
-					Radius(6).
-					Border(ui.Border{
-						Width: 1,
-						Color: ui.RGBA(1, 1, 1, 0.59*snap.diffAlpha),
-					})
-				// Crisp monochrome changed-region outline + faint fill.
-				c.Key(fmt.Sprintf("diff-box-%d", i))
-				ui.Box(c).
-					Float().
-					PassThrough().
-					Pos(x, y).
-					Size(ui.Px(w), ui.Px(h)).
-					Radius(5).
-					Bg(ui.RGBA(24.0/255.0, 24.0/255.0, 27.0/255.0, 0.08*snap.diffAlpha)).
-					Border(ui.Border{
-						Width: 2,
-						Color: ui.RGBA(24.0/255.0, 24.0/255.0, 27.0/255.0, 0.82*snap.diffAlpha),
-					})
+				ui.Key(c, i, func() {
+					// Outer subtle light halo so dark diff outlines stay legible on dark themes.
+					ui.Box(c).
+						Float().
+						PassThrough().
+						Pos(x-1, y-1).
+						Size(ui.Px(w+2), ui.Px(h+2)).
+						Radius(6).
+						Border(ui.Border{
+							Width: 1,
+							Color: ui.RGBA(1, 1, 1, 0.59*snap.diffAlpha),
+						})
+					// Crisp monochrome changed-region outline + faint fill.
+					ui.Box(c).
+						Float().
+						PassThrough().
+						Pos(x, y).
+						Size(ui.Px(w), ui.Px(h)).
+						Radius(5).
+						Bg(ui.RGBA(24.0/255.0, 24.0/255.0, 27.0/255.0, 0.08*snap.diffAlpha)).
+						Border(ui.Border{
+							Width: 2,
+							Color: ui.RGBA(24.0/255.0, 24.0/255.0, 27.0/255.0, 0.82*snap.diffAlpha),
+						})
+				})
 			}
 		}
 
 		// Chrome-grade canvas inspector (0 primitives when closed & picker off).
 		if o.store != nil {
-			c.Key("canvas-inspector")
-			renderCanvasInspector(c, o.store, o.renderLayers, snap.vpW, snap.vpH, snap.pickerActive, snap.devToolsOpen)
+			ui.Key(c, "canvas-inspector", func() {
+				renderCanvasInspector(c, o.store, o.renderLayers, snap.vpW, snap.vpH, snap.pickerActive, snap.devToolsOpen)
+			})
 		}
 
 		// On-canvas Scrub indicator banner so user can always exit scrub mode cleanly.
 		if snap.scrubActive && snap.mode != OverlayError {
-			c.Key("scrub-canvas-banner")
-			o.renderScrubCanvasBanner(c, snap)
+			ui.Key(c, "scrub-canvas-banner", func() {
+				o.renderScrubCanvasBanner(c, snap)
+			})
 		}
 
 		// In-window DevTools split drawer (MountInWindow).
 		if snap.inWindowOpen && o.store != nil && snap.mode != OverlayError {
-			c.Key("inwindow-drawer")
-			renderInWindowDrawer(c, o.store, snap)
+			ui.Key(c, "inwindow-drawer", func() {
+				renderInWindowDrawer(c, o.store, snap)
+			})
 		}
 
 		switch snap.mode {
 		case OverlayHidden:
 			if snap.alwaysShowPill {
-				c.Key("status-pill")
-				o.renderStatusPill(c, snap)
+				ui.Key(c, "status-pill", func() {
+					o.renderStatusPill(c, snap)
+				})
 			}
 		case OverlayBuilding, OverlaySynced:
-			c.Key("status-pill")
-			o.renderStatusPill(c, snap)
+			ui.Key(c, "status-pill", func() {
+				o.renderStatusPill(c, snap)
+			})
 		case OverlayError:
-			c.Key("error-card")
-			o.renderErrorCard(c, snap)
+			ui.Key(c, "error-card", func() {
+				o.renderErrorCard(c, snap)
+			})
 		}
 	})
 }
@@ -124,13 +128,13 @@ func renderInWindowDrawer(c *ui.Ctx, st *devtools.Store, snap overlayRenderSnap)
 		RetargetMode: motion.RetargetPreserveVelocity,
 	}.ForDIP()
 
-	initState := ui.Use(c.KeyStr("drawer-init"), func() *ui.State[bool] { return ui.NewState(false) })
+	initState := ui.UseState(c, false)
 	initialized := initState.Peek()
 	if !initialized {
 		initState.Set(true)
 	}
 
-	sash := ui.Use(c.KeyStr("drawer-sash-state"), func() *inWindowSashState {
+	sash := ui.Use(c, func() *inWindowSashState {
 		return &inWindowSashState{
 			dragging: ui.NewState(false),
 			hovered:  ui.NewState(false),
@@ -213,7 +217,7 @@ func renderInWindowDrawer(c *ui.Ctx, st *devtools.Store, snap overlayRenderSnap)
 		sashBg = devtools.ColBorderHi
 	}
 
-	ui.Col(c.KeyStr("drawer-shell")).
+	ui.Col(c).
 		Float().
 		Pos(dx, dy).
 		Size(ui.Px(dw), ui.Px(dh)).
@@ -234,7 +238,7 @@ func renderInWindowDrawer(c *ui.Ctx, st *devtools.Store, snap overlayRenderSnap)
 		Body(func() {
 			devtools.RenderView(c, st)
 
-			ui.Box(c.KeyStr("drawer-sash")).
+			ui.Box(c).
 				Float().
 				Pos(sx, sy).
 				Size(ui.Px(sw), ui.Px(sh)).
@@ -511,7 +515,6 @@ func (o *Overlay) renderScrubCanvasBanner(c *ui.Ctx, snap overlayRenderSnap) {
 	if snap.inWindowOpen && strings.EqualFold(snap.inWindowEdge, "top") {
 		y = float32(snap.inWindowH) + 10
 	}
-	c.Key("scrub-banner-btn")
 	control.Button(c, func() {
 		o.triggerExitScrub()
 	}, control.ButtonOpts{
@@ -532,7 +535,7 @@ func (o *Overlay) renderScrubCanvasBanner(c *ui.Ctx, snap overlayRenderSnap) {
 		Border(ui.Border{Width: 1, Color: devtools.ColAmber.WithAlpha(0.85)}).
 		Align(ui.AlignCenter, ui.AlignCenter).
 		Body(func() {
-			ui.Box(c.KeyStr("dot")).Size(ui.Px(7), ui.Px(7)).Radius(3.5).Bg(devtools.ColAmber)
+			ui.Box(c).Size(ui.Px(7), ui.Px(7)).Radius(3.5).Bg(devtools.ColAmber)
 			ui.Text(c, "FROZEN SCRUB · Click or Esc to Exit", devtools.StyleMonoSmall()).
 				Fg(devtools.ColAmber).NoWrap(true).Truncate(ui.TruncateEnd).Shrink(1).MinW(ui.Px(0))
 		})

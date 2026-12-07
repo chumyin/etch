@@ -48,13 +48,13 @@ func renderComputedSubTab(c *ui.Ctx, st *Store, node ui.DevNodeInfo) {
 		effH = float64(*nodePatch.H)
 	}
 
-	ui.Col(c.KeyStr("computed-root")).
+	ui.Col(c).
 		W(ui.Fill).
 		Gap(5).
 		Align(ui.AlignCenter, ui.AlignStart).
 		Body(func() {
 			// Clean 216x108 concentric box model without -/+ stepper clutter.
-			ui.Col(c.KeyStr("bm-padding-box")).
+			ui.Col(c).
 				Size(ui.Px(216), ui.Px(108)).
 				Pad(ui.PadTRBL(3, 6, 3, 6)).
 				Gap(2).
@@ -64,34 +64,34 @@ func renderComputedSubTab(c *ui.Ctx, st *Store, node ui.DevNodeInfo) {
 				Align(ui.AlignCenter, ui.AlignSpaceBetween).
 				Body(func() {
 					// Top edge: label + top padding.
-					ui.Row(c.KeyStr("bm-pad-top-row")).
+					ui.Row(c).
 						W(ui.Fill).
 						H(ui.Px(18)).
 						Align(ui.AlignSpaceBetween, ui.AlignCenter).
 						Body(func() {
 							ui.Text(c, "padding", StyleMonoSmall()).Fg(ColEmerald).NoWrap(true)
-							renderInlineScrubToken(c.KeyStr("pad-top"), float64(effPad[0]), 32, ColEmerald, "Pad Top", "devtools-computed-pad-top", 0, 512, 1, 0, true, func(v float64) {
+							renderInlineScrubToken(c, float64(effPad[0]), 32, ColEmerald, "Pad Top", "devtools-computed-pad-top", 0, 512, 1, 0, true, func(v float64) {
 								pad := effPad
 								pad[0] = float32(v)
 								_ = st.ApplyNodeOverride(ctl.NodeOverridePatch{NodeID: nodeID, Pad: &pad})
 							})
-							ui.Spacer(c.KeyStr("pad-top-bal")).Size(ui.Px(42), ui.Px(12))
+							ui.Spacer(c).Size(ui.Px(42), ui.Px(12))
 						})
 
 					// Middle row: left padding | content core | right padding.
-					ui.Row(c.KeyStr("bm-mid-row")).
+					ui.Row(c).
 						W(ui.Fill).
 						H(ui.Flex(1)).
 						Gap(4).
 						Align(ui.AlignSpaceBetween, ui.AlignCenter).
 						Body(func() {
-							renderInlineScrubToken(c.KeyStr("pad-left"), float64(effPad[3]), 32, ColEmerald, "Pad Left", "devtools-computed-pad-left", 0, 512, 1, 0, true, func(v float64) {
+							renderInlineScrubToken(c, float64(effPad[3]), 32, ColEmerald, "Pad Left", "devtools-computed-pad-left", 0, 512, 1, 0, true, func(v float64) {
 								pad := effPad
 								pad[3] = float32(v)
 								_ = st.ApplyNodeOverride(ctl.NodeOverridePatch{NodeID: nodeID, Pad: &pad})
 							})
 
-							ui.Row(c.KeyStr("bm-content-core")).
+							ui.Row(c).
 								W(ui.Flex(1)).
 								H(ui.Fill).
 								Gap(2).
@@ -100,18 +100,18 @@ func renderComputedSubTab(c *ui.Ctx, st *Store, node ui.DevNodeInfo) {
 								Border(ui.Border{Width: 1, Color: ColIce.WithAlpha(0.7)}).
 								Align(ui.AlignCenter, ui.AlignCenter).
 								Body(func() {
-									renderInlineScrubToken(c.KeyStr("box-w"), effW, 42, ColIce, "Content Width", "devtools-computed-w", 0, 4096, 1, 0, false, func(v float64) {
+									renderInlineScrubToken(c, effW, 42, ColIce, "Content Width", "devtools-computed-w", 0, 4096, 1, 0, false, func(v float64) {
 										w := float32(v)
 										_ = st.ApplyNodeOverride(ctl.NodeOverridePatch{NodeID: nodeID, W: &w})
 									})
 									ui.Text(c, "×", StyleMonoSmall()).Fg(ColTextMuted).NoWrap(true)
-									renderInlineScrubToken(c.KeyStr("box-h"), effH, 42, ColIce, "Content Height", "devtools-computed-h", 0, 4096, 1, 0, false, func(v float64) {
+									renderInlineScrubToken(c, effH, 42, ColIce, "Content Height", "devtools-computed-h", 0, 4096, 1, 0, false, func(v float64) {
 										h := float32(v)
 										_ = st.ApplyNodeOverride(ctl.NodeOverridePatch{NodeID: nodeID, H: &h})
 									})
 								})
 
-							renderInlineScrubToken(c.KeyStr("pad-right"), float64(effPad[1]), 32, ColEmerald, "Pad Right", "devtools-computed-pad-right", 0, 512, 1, 0, true, func(v float64) {
+							renderInlineScrubToken(c, float64(effPad[1]), 32, ColEmerald, "Pad Right", "devtools-computed-pad-right", 0, 512, 1, 0, true, func(v float64) {
 								pad := effPad
 								pad[1] = float32(v)
 								_ = st.ApplyNodeOverride(ctl.NodeOverridePatch{NodeID: nodeID, Pad: &pad})
@@ -119,12 +119,12 @@ func renderComputedSubTab(c *ui.Ctx, st *Store, node ui.DevNodeInfo) {
 						})
 
 					// Bottom edge: bottom padding.
-					ui.Row(c.KeyStr("bm-pad-bot-row")).
+					ui.Row(c).
 						W(ui.Fill).
 						H(ui.Px(18)).
 						Align(ui.AlignCenter, ui.AlignCenter).
 						Body(func() {
-							renderInlineScrubToken(c.KeyStr("pad-bottom"), float64(effPad[2]), 32, ColEmerald, "Pad Bottom", "devtools-computed-pad-bottom", 0, 512, 1, 0, true, func(v float64) {
+							renderInlineScrubToken(c, float64(effPad[2]), 32, ColEmerald, "Pad Bottom", "devtools-computed-pad-bottom", 0, 512, 1, 0, true, func(v float64) {
 								pad := effPad
 								pad[2] = float32(v)
 								_ = st.ApplyNodeOverride(ctl.NodeOverridePatch{NodeID: nodeID, Pad: &pad})
@@ -133,7 +133,7 @@ func renderComputedSubTab(c *ui.Ctx, st *Store, node ui.DevNodeInfo) {
 				})
 
 			// Dense computed telemetry rows.
-			ui.Col(c.KeyStr("computed-tele")).
+			ui.Col(c).
 				W(ui.Fill).
 				Pad(ui.PadTRBL(5, 7, 5, 7)).
 				Gap(1).
@@ -141,19 +141,25 @@ func renderComputedSubTab(c *ui.Ctx, st *Store, node ui.DevNodeInfo) {
 				Bg(ColRuleBg).
 				Border(ui.Border{Width: 1, Color: ColHairline}).
 				Body(func() {
-					renderPropKV(c.KeyStr("ct-orig"), "origin", fmt.Sprintf("(%.0f, %.0f)", node.Bounds.X, node.Bounds.Y), ColNum)
-					renderPropKV(c.KeyStr("ct-kids"), "children", fmt.Sprintf("%d", node.ChildCount), ColNum)
+					renderPropKV(c, "origin", fmt.Sprintf("(%.0f, %.0f)", node.Bounds.X, node.Bounds.Y), ColNum)
+					renderPropKV(c, "children", fmt.Sprintf("%d", node.ChildCount), ColNum)
 					if node.FlexDir != "" || node.MainAlign != "" || node.CrossAlign != "" {
 						alignStr := fmt.Sprintf("%s · %s · %s", nonEmptyOr(node.FlexDir, "none"), nonEmptyOr(node.MainAlign, "start"), nonEmptyOr(node.CrossAlign, "start"))
-						renderPropKV(c.KeyStr("ct-align"), "align", alignStr, ColAttr)
+						ui.Key(c, "ct-align", func() {
+							renderPropKV(c, "align", alignStr, ColAttr)
+						})
 					}
 					if node.Kind == "Scroll" || node.ContentW > 0 || node.ContentH > 0 {
-						renderPropKV(c.KeyStr("ct-scroll"), "scroll", fmt.Sprintf("(%.0f, %.0f) / %.0f×%.0f", node.ScrollX, node.ScrollY, node.ContentW, node.ContentH), ColOrange)
+						ui.Key(c, "ct-scroll", func() {
+							renderPropKV(c, "scroll", fmt.Sprintf("(%.0f, %.0f) / %.0f×%.0f", node.ScrollX, node.ScrollY, node.ContentW, node.ContentH), ColOrange)
+						})
 					}
-					renderPropKV(c.KeyStr("ct-clip"), "clip", nonEmptyOr(node.Clip, "none"), ColAmber)
-					renderPropKV(c.KeyStr("ct-rad"), "radius", formatRadiiReadout(node.Radius), ColNum)
+					renderPropKV(c, "clip", nonEmptyOr(node.Clip, "none"), ColAmber)
+					renderPropKV(c, "radius", formatRadiiReadout(node.Radius), ColNum)
 					if node.Role != "" || node.Label != "" {
-						renderPropKV(c.KeyStr("ct-a11y"), "a11y", fmt.Sprintf("%s · %q", nonEmptyOr(node.Role, "—"), nonEmptyOr(node.Label, node.Text)), ColIce)
+						ui.Key(c, "ct-a11y", func() {
+							renderPropKV(c, "a11y", fmt.Sprintf("%s · %q", nonEmptyOr(node.Role, "—"), nonEmptyOr(node.Label, node.Text)), ColIce)
+						})
 					}
 				})
 		})
@@ -174,11 +180,11 @@ func renderPropsSubTab(c *ui.Ctx, st *Store, node ui.DevNodeInfo) {
 		}
 	}
 
-	ui.Col(c.KeyStr("props-root")).
+	ui.Col(c).
 		W(ui.Fill).
 		Gap(6).
 		Body(func() {
-			ui.Col(c.KeyStr("props-id")).
+			ui.Col(c).
 				W(ui.Fill).
 				Pad(ui.PadAll(8)).
 				Gap(2).
@@ -186,29 +192,37 @@ func renderPropsSubTab(c *ui.Ctx, st *Store, node ui.DevNodeInfo) {
 				Bg(ColRuleBg).
 				Border(ui.Border{Width: 1, Color: ColHairline}).
 				Body(func() {
-					renderPropKV(c.KeyStr("p-id"), "id", fmt.Sprintf("#%d", node.ID), ColIce)
-					renderPropKV(c.KeyStr("p-kind"), "kind", node.Kind, KindColor(node.Kind))
+					renderPropKV(c, "id", fmt.Sprintf("#%d", node.ID), ColIce)
+					renderPropKV(c, "kind", node.Kind, KindColor(node.Kind))
 					if node.TestID != "" {
-						renderPropKV(c.KeyStr("p-tid"), "testID", fmt.Sprintf("%q", node.TestID), ColStr)
+						ui.Key(c, "p-tid", func() {
+							renderPropKV(c, "testID", fmt.Sprintf("%q", node.TestID), ColStr)
+						})
 					}
-					renderPropKV(c.KeyStr("p-parent"), "parent", fmt.Sprintf("#%d", node.Parent), ColTextMuted)
+					renderPropKV(c, "parent", fmt.Sprintf("#%d", node.Parent), ColTextMuted)
 					if node.Role != "" {
-						renderPropKV(c.KeyStr("p-role"), "role", node.Role, ColAttr)
+						ui.Key(c, "p-role", func() {
+							renderPropKV(c, "role", node.Role, ColAttr)
+						})
 					}
 					if lbl := nonEmptyOr(node.Label, node.Text); lbl != "" {
-						renderPropKV(c.KeyStr("p-lbl"), "label", fmt.Sprintf("%q", lbl), ColStr)
+						ui.Key(c, "p-lbl", func() {
+							renderPropKV(c, "label", fmt.Sprintf("%q", lbl), ColStr)
+						})
 					}
 					if node.Callsite != "" {
-						renderPropKV(c.KeyStr("p-callsite"), "callsite", node.Callsite, ColAmber)
+						ui.Key(c, "p-callsite", func() {
+							renderPropKV(c, "callsite", node.Callsite, ColAmber)
+						})
 					}
 					callsitesOn := st != nil && st.CallsitesEnabled != nil && st.CallsitesEnabled.Get(c)
-					ui.Row(c.KeyStr("p-cs-row")).W(ui.Fill).Align(ui.AlignSpaceBetween, ui.AlignCenter).Body(func() {
+					ui.Row(c).W(ui.Fill).Align(ui.AlignSpaceBetween, ui.AlignCenter).Body(func() {
 						ui.Text(c, "callsites", StyleMonoSmall()).Fg(ColTextMuted)
 						btnLbl := "Enable Callsites"
 						if callsitesOn {
 							btnLbl = "Disable Callsites"
 						}
-						DevButton(c.KeyStr("p-cs-toggle"), btnLbl, BtnQuiet, DevButtonOpts{
+						DevButton(c, btnLbl, BtnQuiet, DevButtonOpts{
 							Compact:   true,
 							TestID:    "devtools-callsites-toggle",
 							AriaLabel: btnLbl,
@@ -218,7 +232,7 @@ func renderPropsSubTab(c *ui.Ctx, st *Store, node ui.DevNodeInfo) {
 					})
 				})
 
-			ui.Col(c.KeyStr("props-scope")).
+			ui.Col(c).
 				W(ui.Fill).
 				Pad(ui.PadAll(8)).
 				Gap(2).
@@ -226,81 +240,101 @@ func renderPropsSubTab(c *ui.Ctx, st *Store, node ui.DevNodeInfo) {
 				Bg(ColRuleBg).
 				Border(ui.Border{Width: 1, Color: ColHairline}).
 				Body(func() {
-					renderPropKV(c.KeyStr("p-sc"), "scopeID", fmt.Sprintf("S%d", node.ScopeID), ColAmber)
-					renderPropKV(c.KeyStr("p-reb"), "rebuilds", fmt.Sprintf("%d", node.RebuildCount), ColNum)
-					renderPropKV(c.KeyStr("p-vis"), "visible", fmt.Sprintf("%t", node.Visible), ColKeyword)
+					renderPropKV(c, "scopeID", fmt.Sprintf("S%d", node.ScopeID), ColAmber)
+					renderPropKV(c, "rebuilds", fmt.Sprintf("%d", node.RebuildCount), ColNum)
+					renderPropKV(c, "visible", fmt.Sprintf("%t", node.Visible), ColKeyword)
 					if node.FlexDir != "" {
-						renderPropKV(c.KeyStr("p-fd"), "flexDir", node.FlexDir, ColAttr)
+						ui.Key(c, "p-fd", func() {
+							renderPropKV(c, "flexDir", node.FlexDir, ColAttr)
+						})
 					}
 					if node.MainAlign != "" {
-						renderPropKV(c.KeyStr("p-ma"), "mainAlign", node.MainAlign, ColText)
+						ui.Key(c, "p-ma", func() {
+							renderPropKV(c, "mainAlign", node.MainAlign, ColText)
+						})
 					}
 					if node.CrossAlign != "" {
-						renderPropKV(c.KeyStr("p-ca"), "crossAlign", node.CrossAlign, ColText)
+						ui.Key(c, "p-ca", func() {
+							renderPropKV(c, "crossAlign", node.CrossAlign, ColText)
+						})
 					}
 					if node.ActiveTasks > 0 {
-						renderPropKV(c.KeyStr("p-at"), "activeTasks", fmt.Sprintf("%d", node.ActiveTasks), ColIce)
+						ui.Key(c, "p-at", func() {
+							renderPropKV(c, "activeTasks", fmt.Sprintf("%d", node.ActiveTasks), ColIce)
+						})
 					}
 				})
 
 			if activeTasks, histTasks := st.TasksForScope(node.ScopeID); len(activeTasks) > 0 || len(histTasks) > 0 {
-				ui.Col(c.KeyStr("props-tasks")).
-					W(ui.Fill).
-					Pad(ui.PadAll(8)).
-					Gap(4).
-					Radius(4).
-					Bg(ColRuleBg).
-					Border(ui.Border{Width: 1, Color: ColHairline}).
-					Body(func() {
-						ui.Row(c.KeyStr("pt-hdr")).W(ui.Fill).Align(ui.AlignSpaceBetween, ui.AlignCenter).Body(func() {
-							ui.Text(c, fmt.Sprintf("SCOPE TASKS (S%d)", node.ScopeID), StyleSection()).Fg(ColTextMuted).NoWrap(true)
-							DevButton(c.KeyStr("pt-xray"), "Tasks X-Ray →", BtnQuiet, DevButtonOpts{
-								Compact:   true,
-								TestID:    "devtools-props-open-tasks",
-								AriaLabel: "Open Tasks X-Ray sub-view",
-							}, func() {
-								st.JumpToTasks()
+				ui.Key(c, "props-tasks", func() {
+					ui.Col(c).
+						W(ui.Fill).
+						Pad(ui.PadAll(8)).
+						Gap(4).
+						Radius(4).
+						Bg(ColRuleBg).
+						Border(ui.Border{Width: 1, Color: ColHairline}).
+						Body(func() {
+							ui.Row(c).W(ui.Fill).Align(ui.AlignSpaceBetween, ui.AlignCenter).Body(func() {
+								ui.Text(c, fmt.Sprintf("SCOPE TASKS (S%d)", node.ScopeID), StyleSection()).Fg(ColTextMuted).NoWrap(true)
+								DevButton(c, "Tasks X-Ray →", BtnQuiet, DevButtonOpts{
+									Compact:   true,
+									TestID:    "devtools-props-open-tasks",
+									AriaLabel: "Open Tasks X-Ray sub-view",
+								}, func() {
+									st.JumpToTasks()
+								})
+							})
+							ui.Key(c, "act", func() {
+								for i, ti := range activeTasks {
+									col := ColEmerald
+									lbl := "RUN"
+									if ti.LeakSuspect {
+										col = ColCoral
+										lbl = "LEAK?"
+									} else if ti.Status == "canceling" {
+										col = ColAmber
+										lbl = "CANCEL"
+									}
+									detail := fmt.Sprintf("%s %q %.0fms", lbl, ti.Key, ti.AgeMS)
+									if ti.Restarts > 0 {
+										detail += fmt.Sprintf(" ×%d", ti.Restarts)
+									}
+									ui.Key(c, i, func() {
+										renderPropKV(c, fmt.Sprintf("T%d", ti.ID), detail, col)
+									})
+								}
+							})
+							ui.Key(c, "hist", func() {
+								maxHist := min(len(histTasks), 3)
+								for i := range maxHist {
+									ti := histTasks[i]
+									col := ColTextMuted
+									lbl := ti.Status
+									if ti.CancelReason != "" {
+										lbl += ":" + ti.CancelReason
+									}
+									ui.Key(c, i, func() {
+										renderPropKV(c, fmt.Sprintf("T%d", ti.ID), fmt.Sprintf("%s %q %.1fms", lbl, ti.Key, ti.DurationMS), col)
+									})
+								}
 							})
 						})
-						for i, ti := range activeTasks {
-							col := ColEmerald
-							lbl := "RUN"
-							if ti.LeakSuspect {
-								col = ColCoral
-								lbl = "LEAK?"
-							} else if ti.Status == "canceling" {
-								col = ColAmber
-								lbl = "CANCEL"
-							}
-							detail := fmt.Sprintf("%s %q %.0fms", lbl, ti.Key, ti.AgeMS)
-							if ti.Restarts > 0 {
-								detail += fmt.Sprintf(" ×%d", ti.Restarts)
-							}
-							renderPropKV(c.KeyInt(i), fmt.Sprintf("T%d", ti.ID), detail, col)
-						}
-						maxHist := min(len(histTasks), 3)
-						for i := range maxHist {
-							ti := histTasks[i]
-							col := ColTextMuted
-							lbl := ti.Status
-							if ti.CancelReason != "" {
-								lbl += ":" + ti.CancelReason
-							}
-							renderPropKV(c.KeyInt(1000+i), fmt.Sprintf("T%d", ti.ID), fmt.Sprintf("%s %q %.1fms", lbl, ti.Key, ti.DurationMS), col)
-						}
-					})
+				})
 			}
 
 			if dirty {
-				ui.Row(c.KeyStr("props-act")).W(ui.Fill).Align(ui.AlignEnd, ui.AlignCenter).Body(func() {
-					DevButton(c.KeyStr("reset-node"), "Reset Node Overrides", BtnDanger, DevButtonOpts{
-						Icon:      icon.RotateCcw,
-						HasIcon:   true,
-						Compact:   true,
-						TestID:    "devtools-reset-node",
-						AriaLabel: "Reset node overrides",
-					}, func() {
-						_ = st.ClearNodeOverride(nodeID)
+				ui.Key(c, "props-act", func() {
+					ui.Row(c).W(ui.Fill).Align(ui.AlignEnd, ui.AlignCenter).Body(func() {
+						DevButton(c, "Reset Node Overrides", BtnDanger, DevButtonOpts{
+							Icon:      icon.RotateCcw,
+							HasIcon:   true,
+							Compact:   true,
+							TestID:    "devtools-reset-node",
+							AriaLabel: "Reset node overrides",
+						}, func() {
+							_ = st.ClearNodeOverride(nodeID)
+						})
 					})
 				})
 			}
@@ -330,11 +364,11 @@ func renderL0SubTab(c *ui.Ctx, st *Store, node ui.DevNodeInfo) {
 		}
 	}
 
-	ui.Col(c.KeyStr("l0-sub-root")).
+	ui.Col(c).
 		W(ui.Fill).
 		Gap(6).
 		Body(func() {
-			ui.Col(c.KeyStr("l0-card")).
+			ui.Col(c).
 				W(ui.Fill).
 				Pad(ui.PadAll(8)).
 				Gap(2).
@@ -346,37 +380,47 @@ func renderL0SubTab(c *ui.Ctx, st *Store, node ui.DevNodeInfo) {
 					if node.LayerID != 0 {
 						layerStr = fmt.Sprintf("L%d", node.LayerID)
 					}
-					renderPropKV(c.KeyStr("l0-lid"), "layerID", layerStr, ColOrange)
+					renderPropKV(c, "layerID", layerStr, ColOrange)
 					if activeCap.CaptureID != 0 {
-						renderPropKV(c.KeyStr("l0-cap"), "capture", fmt.Sprintf("#%d (%d prims / %d batches)", activeCap.CaptureID, activeCap.PrimCount, activeCap.BatchCount), ColEmerald)
+						ui.Key(c, "cap-on", func() {
+							renderPropKV(c, "capture", fmt.Sprintf("#%d (%d prims / %d batches)", activeCap.CaptureID, activeCap.PrimCount, activeCap.BatchCount), ColEmerald)
+						})
 					} else {
-						renderPropKV(c.KeyStr("l0-cap"), "capture", "none", ColTextDim)
+						ui.Key(c, "cap-off", func() {
+							renderPropKV(c, "capture", "none", ColTextDim)
+						})
 					}
 					if matchedLayer != nil {
-						renderPropKV(c.KeyStr("l0-prims"), "layerPrims", fmt.Sprintf("%d", matchedLayer.PrimCount), ColNum)
-						renderPropKV(c.KeyStr("l0-clip"), "layerClip", nonEmptyOr(matchedLayer.Clip, "none"), ColAmber)
-						renderPropKV(c.KeyStr("l0-op"), "layerAlpha", fmt.Sprintf("%.2f", matchedLayer.Opacity), ColNum)
+						ui.Key(c, "matched-layer", func() {
+							renderPropKV(c, "layerPrims", fmt.Sprintf("%d", matchedLayer.PrimCount), ColNum)
+							renderPropKV(c, "layerClip", nonEmptyOr(matchedLayer.Clip, "none"), ColAmber)
+							renderPropKV(c, "layerAlpha", fmt.Sprintf("%.2f", matchedLayer.Opacity), ColNum)
+						})
 					}
 					if len(matchedBatches) > 0 {
-						for i, b := range matchedBatches {
-							if i >= 4 {
-								break
+						ui.Key(c, "matched-batches", func() {
+							for i, b := range matchedBatches {
+								if i >= 4 {
+									break
+								}
+								desc := fmt.Sprintf("%s · %dp", b.Kind, b.PrimCount)
+								if b.BreakReason != "" {
+									desc += " · " + b.BreakReason
+								}
+								ui.Key(c, i, func() {
+									renderPropKV(c, fmt.Sprintf("batch#%d", b.Index), desc, ColBlue)
+								})
 							}
-							desc := fmt.Sprintf("%s · %dp", b.Kind, b.PrimCount)
-							if b.BreakReason != "" {
-								desc += " · " + b.BreakReason
-							}
-							renderPropKV(c.KeyInt(i), fmt.Sprintf("batch#%d", b.Index), desc, ColBlue)
-						}
+						})
 					}
 				})
 
-			ui.Wrap(c.KeyStr("l0-acts")).
+			ui.Wrap(c).
 				W(ui.Fill).
 				Gap(6).
 				Align(ui.AlignStart, ui.AlignCenter).
 				Body(func() {
-					DevButton(c.KeyStr("open-perf"), "Perf X-Ray", BtnPrimary, DevButtonOpts{
+					DevButton(c, "Perf X-Ray", BtnPrimary, DevButtonOpts{
 						Icon:      icon.Activity,
 						HasIcon:   true,
 						Compact:   true,
@@ -386,7 +430,7 @@ func renderL0SubTab(c *ui.Ctx, st *Store, node ui.DevNodeInfo) {
 						st.ActiveTab.Set(TabPerf)
 						_ = st.RefreshForTab(TabPerf)
 					})
-					DevButton(c.KeyStr("open-l1"), "L1 Runtime", BtnSecondary, DevButtonOpts{
+					DevButton(c, "L1 Runtime", BtnSecondary, DevButtonOpts{
 						Icon:      icon.Cpu,
 						HasIcon:   true,
 						Compact:   true,
@@ -397,17 +441,19 @@ func renderL0SubTab(c *ui.Ctx, st *Store, node ui.DevNodeInfo) {
 					})
 					if node.LayerID != 0 {
 						lid := node.LayerID
-						DevButton(c.KeyStr("view-layer"), fmt.Sprintf("Filter L%d", lid), BtnToggle, DevButtonOpts{
-							Icon:      icon.Layers,
-							HasIcon:   true,
-							Compact:   true,
-							Active:    true,
-							Accent:    ColOrange,
-							Fill:      ColAmberFill,
-							TestID:    "devtools-insp-layer-btn",
-							AriaLabel: fmt.Sprintf("Filter Layer L%d", lid),
-						}, func() {
-							st.JumpToLayer(lid)
+						ui.Key(c, "view-layer", func() {
+							DevButton(c, fmt.Sprintf("Filter L%d", lid), BtnToggle, DevButtonOpts{
+								Icon:      icon.Layers,
+								HasIcon:   true,
+								Compact:   true,
+								Active:    true,
+								Accent:    ColOrange,
+								Fill:      ColAmberFill,
+								TestID:    "devtools-insp-layer-btn",
+								AriaLabel: fmt.Sprintf("Filter Layer L%d", lid),
+							}, func() {
+								st.JumpToLayer(lid)
+							})
 						})
 					}
 				})
@@ -421,7 +467,7 @@ func renderPropKV(c *ui.Ctx, key, val string, valCol ui.Color) {
 		Gap(6).
 		Align(ui.AlignStart, ui.AlignCenter).
 		Body(func() {
-			ui.RichText(c.KeyStr("kv"),
+			ui.RichText(c,
 				ui.TextSpan{Text: key + ": ", Color: ColAttr},
 				ui.TextSpan{Text: val + ";", Color: valCol},
 			).
@@ -444,7 +490,7 @@ func renderInlineScrubToken(
 	dashZero bool,
 	onChange func(float64),
 ) ui.Handle {
-	mem := ui.Use(c.KeyStr("mem-"+testID), func() *scrubSyncMem {
+	mem := ui.Use(c, func() *scrubSyncMem {
 		return &scrubSyncMem{
 			val:     ui.NewState(extVal),
 			lastExt: extVal,
@@ -497,7 +543,7 @@ func renderInlineScrubToken(
 		}
 	}
 
-	return edit.NumberInput(c.KeyStr("num-"+testID), mem.val, func(c *ui.Ctx, parts edit.NumberInputParts) {
+	return edit.NumberInput(c, mem.val, func(c *ui.Ctx, parts edit.NumberInputParts) {
 		borderCol := ColHairline
 		if parts.Scrubbing {
 			borderCol = accent
@@ -519,7 +565,7 @@ func renderInlineScrubToken(
 			Cursor(input.CursorResizeEW).
 			Align(ui.AlignCenter, ui.AlignCenter).
 			Body(func() {
-				ui.Box(c.KeyStr("grip")).Size(ui.Px(2), ui.Px(8)).Radius(1).Bg(accent.WithAlpha(0.45))
+				ui.Box(c).Size(ui.Px(2), ui.Px(8)).Radius(1).Bg(accent.WithAlpha(0.45))
 			})
 
 		parts.Input.

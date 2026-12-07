@@ -56,30 +56,38 @@ func renderJankTriageSection(c *ui.Ctx, st *Store, subView *ui.State[perfSubView
 		selJankSeq = st.SelectedJankSeq.Peek()
 	}
 
-	DevCard(c.KeyStr("sec-jank"), fmt.Sprintf("JANK OUTLIERS > %.1fms", thr), icon.Flame, true, func() {
-		DevBadge(c.KeyStr("cnt"), fmt.Sprintf("%d outliers", len(snap.jank.Frames)), outCol, outBg, outCol.WithAlpha(0.45))
+	DevCard(c, fmt.Sprintf("JANK OUTLIERS > %.1fms", thr), icon.Flame, true, func() {
+		DevBadge(c, fmt.Sprintf("%d outliers", len(snap.jank.Frames)), outCol, outBg, outCol.WithAlpha(0.45))
 	}, func() {
 		if len(snap.jank.Frames) == 0 {
-			ui.Row(c.KeyStr("no-jank")).W(ui.Fill).H(ui.Hug).Gap(6).
-				Align(ui.AlignStart, ui.AlignCenter).
-				Body(func() {
-					icon.Icon(c.KeyStr("ok-ico"), icon.Check, icon.IconOpts{Size: 13, Color: ColEmerald}).Shrink(0)
-					ui.Text(c, "No slow frames captured above budget.", StyleMonoSmall()).
-						Fg(ColTextDim).Shrink(1).MinW(ui.Px(0))
-				})
+			ui.Key(c, "no-jank", func() {
+				ui.Row(c).W(ui.Fill).H(ui.Hug).Gap(6).
+					Align(ui.AlignStart, ui.AlignCenter).
+					Body(func() {
+						icon.Icon(c, icon.Check, icon.IconOpts{Size: 13, Color: ColEmerald}).Shrink(0)
+						ui.Text(c, "No slow frames captured above budget.", StyleMonoSmall()).
+							Fg(ColTextDim).Shrink(1).MinW(ui.Px(0))
+					})
+			})
 			return
 		}
 
 		for i, entry := range snap.jank.Frames {
 			key := jankEntryKey(entry, i)
 			isSel := selJankSeq != 0 && key == selJankSeq
-			renderJankRow(c.KeyInt(i), st, subView, snap, i, key, entry, isSel)
-			if isSel {
-				renderJankWaterfallDetailCard(c.KeyStr(fmt.Sprintf("wf-%d", key)), st, subView, snap, entry, thr)
-			}
-			if i+1 < len(snap.jank.Frames) {
-				HairlineH(c.KeyStr("jank-sep-" + strconv.Itoa(i)))
-			}
+			ui.Key(c, i, func() {
+				renderJankRow(c, st, subView, snap, i, key, entry, isSel)
+				if isSel {
+					ui.Key(c, "wf", func() {
+						renderJankWaterfallDetailCard(c, st, subView, snap, entry, thr)
+					})
+				}
+				if i+1 < len(snap.jank.Frames) {
+					ui.Key(c, "sep", func() {
+						HairlineH(c)
+					})
+				}
+			})
 		}
 	})
 }
@@ -152,15 +160,15 @@ func renderJankRow(c *ui.Ctx, st *Store, subView *ui.State[perfSubView], snap pe
 			toggleSelect()
 		}).
 		Body(func() {
-			ui.Row(c.KeyStr("top")).W(ui.Fill).H(ui.Hug).Gap(6).
+			ui.Row(c).W(ui.Fill).H(ui.Hug).Gap(6).
 				Align(ui.AlignSpaceBetween, ui.AlignCenter).
 				Body(func() {
-					ui.Row(c.KeyStr("meta-grp")).Gap(5).Align(ui.AlignStart, ui.AlignCenter).Shrink(1).MinW(ui.Px(0)).Body(func() {
-						icon.Icon(c.KeyStr("chev"), chev, icon.IconOpts{
+					ui.Row(c).Gap(5).Align(ui.AlignStart, ui.AlignCenter).Shrink(1).MinW(ui.Px(0)).Body(func() {
+						icon.Icon(c, chev, icon.IconOpts{
 							Size:  12,
 							Color: ColTextMuted,
 						}).Shrink(0)
-						ui.RichText(c.KeyStr("meta"),
+						ui.RichText(c,
 							ui.TextSpan{Text: fmt.Sprintf("Seq #%d ", key), Color: ColTextStrong},
 							ui.TextSpan{Text: fmt.Sprintf("%.2fms ", totalMS), Color: ColCoral},
 							ui.TextSpan{Text: fmt.Sprintf("· Peak %s (%.1fms) · %dp/%db", topName, float64(topNS)/1e6, entry.PrimCount, entry.BatchCount), Color: ColTextMuted},
@@ -168,30 +176,34 @@ func renderJankRow(c *ui.Ctx, st *Store, subView *ui.State[perfSubView], snap pe
 					})
 
 					if entry.CaptureID != 0 {
-						DevButton(c.KeyStr("inspect"), fmt.Sprintf("Cap #%d", entry.CaptureID), BtnToggle, DevButtonOpts{
-							Icon:      icon.Film,
-							HasIcon:   true,
-							Compact:   true,
-							Active:    true,
-							Accent:    ColIce,
-							Fill:      ColIceFill,
-							StopProp:  true,
-							TestID:    fmt.Sprintf("perf-jank-inspect-%d", entry.CaptureID),
-							AriaLabel: fmt.Sprintf("Inspect in X-Ray #%d", entry.CaptureID),
-						}, func() {
-							st.JumpToCapture(entry.CaptureID)
-							subView.Set(perfSubScrubber)
+						ui.Key(c, "inspect", func() {
+							DevButton(c, fmt.Sprintf("Cap #%d", entry.CaptureID), BtnToggle, DevButtonOpts{
+								Icon:      icon.Film,
+								HasIcon:   true,
+								Compact:   true,
+								Active:    true,
+								Accent:    ColIce,
+								Fill:      ColIceFill,
+								StopProp:  true,
+								TestID:    fmt.Sprintf("perf-jank-inspect-%d", entry.CaptureID),
+								AriaLabel: fmt.Sprintf("Inspect in X-Ray #%d", entry.CaptureID),
+							}, func() {
+								st.JumpToCapture(entry.CaptureID)
+								subView.Set(perfSubScrubber)
+							})
 						})
 					}
 				})
 
 			if entry.Cause != "" {
-				ui.Text(c.KeyStr("cause"), entry.Cause, StyleMonoSmall()).
-					Fg(ColAmber).NoWrap(true).Truncate(ui.TruncateEnd).W(ui.Fill)
+				ui.Key(c, "cause", func() {
+					ui.Text(c, entry.Cause, StyleMonoSmall()).
+						Fg(ColAmber).NoWrap(true).Truncate(ui.TruncateEnd).W(ui.Fill)
+				})
 			}
 
 			// Proportional 4px phase micro-bar.
-			ui.Row(c.KeyStr("phase-bar")).W(ui.Fill).H(ui.Px(4)).
+			ui.Row(c).W(ui.Fill).H(ui.Px(4)).
 				Radius(2).
 				Bg(ColWell).
 				Clip(ui.ClipRounded).
@@ -202,26 +214,34 @@ func renderJankRow(c *ui.Ctx, st *Store, subView *ui.State[perfSubView], snap pe
 							continue
 						}
 						hasPos = true
-						ui.Box(c.KeyInt(pi)).W(ui.Flex(float32(ph.ns))).H(ui.Fill).Bg(ph.col)
+						ui.Key(c, pi, func() {
+							ui.Box(c).W(ui.Flex(float32(ph.ns))).H(ui.Fill).Bg(ph.col)
+						})
 					}
 					if !hasPos {
-						ui.Box(c.KeyStr("none")).W(ui.Fill).H(ui.Fill).Bg(ColCoral.WithAlpha(0.45))
+						ui.Key(c, "none", func() {
+							ui.Box(c).W(ui.Fill).H(ui.Fill).Bg(ColCoral.WithAlpha(0.45))
+						})
 					}
 				})
 
 			if len(entry.DirtyScopes) > 0 {
-				ui.Wrap(c.KeyStr("scopes")).W(ui.Fill).H(ui.Hug).Gap(4).Body(func() {
-					for si, scope := range entry.DirtyScopes {
-						scope := scope
-						DevButton(c.KeyInt(si), scope, BtnSecondary, DevButtonOpts{
-							Compact:   true,
-							StopProp:  true,
-							TestID:    fmt.Sprintf("perf-jank-scope-%d-%d", idx, si),
-							AriaLabel: "Scope " + scope,
-						}, func() {
-							selectScopeNodeOrFilter(st, snap.nodes, scope)
-						})
-					}
+				ui.Key(c, "scopes", func() {
+					ui.Wrap(c).W(ui.Fill).H(ui.Hug).Gap(4).Body(func() {
+						for si, scope := range entry.DirtyScopes {
+							scope := scope
+							ui.Key(c, si, func() {
+								DevButton(c, scope, BtnSecondary, DevButtonOpts{
+									Compact:   true,
+									StopProp:  true,
+									TestID:    fmt.Sprintf("perf-jank-scope-%d-%d", idx, si),
+									AriaLabel: "Scope " + scope,
+								}, func() {
+									selectScopeNodeOrFilter(st, snap.nodes, scope)
+								})
+							})
+						}
+					})
 				})
 			}
 		})
@@ -297,16 +317,16 @@ func renderJankWaterfallDetailCard(c *ui.Ctx, st *Store, subView *ui.State[perfS
 			TestID: "perf-jank-waterfall",
 		}).
 		Body(func() {
-			ui.Row(c.KeyStr("wf-hdr")).W(ui.Fill).H(ui.Hug).Gap(6).
+			ui.Row(c).W(ui.Fill).H(ui.Hug).Gap(6).
 				Align(ui.AlignSpaceBetween, ui.AlignCenter).
 				Body(func() {
-					ui.RichText(c.KeyStr("wf-title"),
+					ui.RichText(c,
 						ui.TextSpan{Text: fmt.Sprintf("WATERFALL · Seq #%d ", entry.Seq), Color: ColIce},
 						ui.TextSpan{Text: fmt.Sprintf("%.2fms ", totalMS), Color: ColCoral},
 						ui.TextSpan{Text: fmt.Sprintf("(+%.2fms > %.1fms)", overMS, thr), Color: ColTextMuted},
 					).TextStyle(StyleMonoSmall()).NoWrap(true).Truncate(ui.TruncateEnd).Shrink(1).MinW(ui.Px(0))
 
-					DevIconButton(c.KeyStr("wf-close"), icon.Close, BtnQuiet, DevButtonOpts{
+					DevIconButton(c, icon.Close, BtnQuiet, DevButtonOpts{
 						Compact:   true,
 						StopProp:  true,
 						TestID:    "perf-jank-waterfall-close",
@@ -317,14 +337,14 @@ func renderJankWaterfallDetailCard(c *ui.Ctx, st *Store, subView *ui.State[perfS
 				})
 
 			// Root-cause banner.
-			ui.Row(c.KeyStr("wf-cause")).W(ui.Fill).H(ui.Hug).Pad(ui.PadXY(8, 5)).Gap(6).
+			ui.Row(c).W(ui.Fill).H(ui.Hug).Pad(ui.PadXY(8, 5)).Gap(6).
 				Radius(CtrlRadius-1).
 				Bg(ColCoralFill.WithAlpha(0.65)).
 				Border(ui.Border{Width: 1, Color: ColCoral.WithAlpha(0.4)}).
 				Align(ui.AlignStart, ui.AlignCenter).
 				Body(func() {
-					icon.Icon(c.KeyStr("ico"), icon.AlertTriangle, icon.IconOpts{Size: 13, Color: ColCoral}).Shrink(0)
-					ui.Text(c.KeyStr("txt"), synthesizeJankCause(entry), StyleMonoSmall()).
+					icon.Icon(c, icon.AlertTriangle, icon.IconOpts{Size: 13, Color: ColCoral}).Shrink(0)
+					ui.Text(c, synthesizeJankCause(entry), StyleMonoSmall()).
 						Fg(ColTextStrong).Shrink(1).MinW(ui.Px(0))
 				})
 
@@ -338,77 +358,93 @@ func renderJankWaterfallDetailCard(c *ui.Ctx, st *Store, subView *ui.State[perfS
 				if totalNS > 0 {
 					pctWhole = float64(ph.ns) * 100.0 / float64(totalNS)
 				}
-				ui.Row(c.KeyInt(100+pi)).W(ui.Fill).H(ui.Px(17)).Gap(6).
-					Align(ui.AlignStart, ui.AlignCenter).
-					Body(func() {
-						ui.Text(c.KeyStr("n"), ph.name, StyleMonoSmall()).W(ui.Px(74)).Fg(ColTextMuted).NoWrap(true).Shrink(0)
-						ui.Row(c.KeyStr("trk")).W(ui.Flex(1)).MinW(ui.Px(40)).H(ui.Px(7)).
-							Radius(3).Bg(ColWell).Border(ui.Border{Width: 1, Color: ColHairline}).Clip(ui.ClipRounded).
-							Body(func() {
-								if pct > 0 {
-									ui.Box(c.KeyStr("fill")).W(ui.Pct(pct)).H(ui.Fill).Bg(ph.col)
-								}
-							})
-						ui.Text(c.KeyStr("v"), fmt.Sprintf("%.2fms (%2.0f%%)", phMS, pctWhole), StyleMonoSmall()).
-							W(ui.Px(82)).Fg(ph.col).NoWrap(true).Shrink(0)
-					})
+				ui.Key(c, pi, func() {
+					ui.Row(c).W(ui.Fill).H(ui.Px(17)).Gap(6).
+						Align(ui.AlignStart, ui.AlignCenter).
+						Body(func() {
+							ui.Text(c, ph.name, StyleMonoSmall()).W(ui.Px(74)).Fg(ColTextMuted).NoWrap(true).Shrink(0)
+							ui.Row(c).W(ui.Flex(1)).MinW(ui.Px(40)).H(ui.Px(7)).
+								Radius(3).Bg(ColWell).Border(ui.Border{Width: 1, Color: ColHairline}).Clip(ui.ClipRounded).
+								Body(func() {
+									if pct > 0 {
+										ui.Key(c, "fill", func() {
+											ui.Box(c).W(ui.Pct(pct)).H(ui.Fill).Bg(ph.col)
+										})
+									}
+								})
+							ui.Text(c, fmt.Sprintf("%.2fms (%2.0f%%)", phMS, pctWhole), StyleMonoSmall()).
+								W(ui.Px(82)).Fg(ph.col).NoWrap(true).Shrink(0)
+						})
+				})
 			}
 
 			// L1 & L0 Signal Badges + Clickable Scope IDs.
-			ui.Wrap(c.KeyStr("wf-sigs")).W(ui.Fill).H(ui.Hug).Gap(5).Align(ui.AlignStart, ui.AlignCenter).Body(func() {
-				renderMonoKV(c.KeyStr("wf-pb"), "Scene", fmt.Sprintf("%dp / %db", entry.PrimCount, entry.BatchCount), ColTextStrong)
+			ui.Wrap(c).W(ui.Fill).H(ui.Hug).Gap(5).Align(ui.AlignStart, ui.AlignCenter).Body(func() {
+				renderMonoKV(c, "Scene", fmt.Sprintf("%dp / %db", entry.PrimCount, entry.BatchCount), ColTextStrong)
 				if entry.ResidencyTier != "" {
-					DevBadge(c.KeyStr("wf-res"), "Res:"+entry.ResidencyTier, ColEmerald, ColEmeraldFill, ColEmerald.WithAlpha(0.4))
+					ui.Key(c, "res", func() {
+						DevBadge(c, "Res:"+entry.ResidencyTier, ColEmerald, ColEmeraldFill, ColEmerald.WithAlpha(0.4))
+					})
 				}
 				if entry.UploadedBytes > 0 {
-					DevBadge(c.KeyStr("wf-up"), "Up:"+fmtBytes(entry.UploadedBytes), ColAmber, ColAmberFill, ColAmber.WithAlpha(0.4))
+					ui.Key(c, "up", func() {
+						DevBadge(c, "Up:"+fmtBytes(entry.UploadedBytes), ColAmber, ColAmberFill, ColAmber.WithAlpha(0.4))
+					})
 				}
 				if entry.ClipTiers != [4]uint16{} {
-					DevBadge(c.KeyStr("wf-cl"), fmt.Sprintf("Clips %d/%d/%d/%d", entry.ClipTiers[0], entry.ClipTiers[1], entry.ClipTiers[2], entry.ClipTiers[3]), ColViolet, ColVioletFill, ColViolet.WithAlpha(0.4))
+					ui.Key(c, "cl", func() {
+						DevBadge(c, fmt.Sprintf("Clips %d/%d/%d/%d", entry.ClipTiers[0], entry.ClipTiers[1], entry.ClipTiers[2], entry.ClipTiers[3]), ColViolet, ColVioletFill, ColViolet.WithAlpha(0.4))
+					})
 				}
 				for si, sid := range entry.ScopeIDs {
 					sid := sid
-					DevButton(c.KeyInt(2000+si), fmt.Sprintf("Scope S%d", sid), BtnToggle, DevButtonOpts{
-						Compact:   true,
-						Active:    true,
-						Accent:    ColAmber,
-						Fill:      ColAmberFill,
-						StopProp:  true,
-						TestID:    fmt.Sprintf("perf-waterfall-scope-%d", sid),
-						AriaLabel: fmt.Sprintf("Inspect Scope S%d in Elements", sid),
-					}, func() {
-						st.JumpToScope(sid)
+					ui.Key(c, si, func() {
+						DevButton(c, fmt.Sprintf("Scope S%d", sid), BtnToggle, DevButtonOpts{
+							Compact:   true,
+							Active:    true,
+							Accent:    ColAmber,
+							Fill:      ColAmberFill,
+							StopProp:  true,
+							TestID:    fmt.Sprintf("perf-waterfall-scope-%d", sid),
+							AriaLabel: fmt.Sprintf("Inspect Scope S%d in Elements", sid),
+						}, func() {
+							st.JumpToScope(sid)
+						})
 					})
 				}
 			})
 
-			ui.Wrap(c.KeyStr("wf-acts")).W(ui.Fill).H(ui.Hug).Gap(6).Align(ui.AlignStart, ui.AlignCenter).Body(func() {
+			ui.Wrap(c).W(ui.Fill).H(ui.Hug).Gap(6).Align(ui.AlignStart, ui.AlignCenter).Body(func() {
 				if entry.CaptureID != 0 {
-					DevButton(c.KeyStr("wf-cap"), fmt.Sprintf("Scrub L0 Cap #%d", entry.CaptureID), BtnPrimary, DevButtonOpts{
-						Icon:      icon.Film,
-						HasIcon:   true,
-						Compact:   true,
-						StopProp:  true,
-						TestID:    "perf-waterfall-inspect-cap",
-						AriaLabel: "Inspect in Draw-Order Scrubber",
-					}, func() {
-						st.JumpToCapture(entry.CaptureID)
-						subView.Set(perfSubScrubber)
+					ui.Key(c, "cap", func() {
+						DevButton(c, fmt.Sprintf("Scrub L0 Cap #%d", entry.CaptureID), BtnPrimary, DevButtonOpts{
+							Icon:      icon.Film,
+							HasIcon:   true,
+							Compact:   true,
+							StopProp:  true,
+							TestID:    "perf-waterfall-inspect-cap",
+							AriaLabel: "Inspect in Draw-Order Scrubber",
+						}, func() {
+							st.JumpToCapture(entry.CaptureID)
+							subView.Set(perfSubScrubber)
+						})
 					})
 				} else {
-					DevButton(c.KeyStr("wf-snap"), "Snap L0 Frame", BtnPrimary, DevButtonOpts{
-						Icon:      icon.Camera,
-						HasIcon:   true,
-						Compact:   true,
-						StopProp:  true,
-						TestID:    "perf-waterfall-snap-l0",
-						AriaLabel: "Capture L0 Frame",
-					}, func() {
-						_ = st.CaptureFrameNow()
-						subView.Set(perfSubScrubber)
+					ui.Key(c, "snap", func() {
+						DevButton(c, "Snap L0 Frame", BtnPrimary, DevButtonOpts{
+							Icon:      icon.Camera,
+							HasIcon:   true,
+							Compact:   true,
+							StopProp:  true,
+							TestID:    "perf-waterfall-snap-l0",
+							AriaLabel: "Capture L0 Frame",
+						}, func() {
+							_ = st.CaptureFrameNow()
+							subView.Set(perfSubScrubber)
+						})
 					})
 				}
-				DevButton(c.KeyStr("wf-l1"), "L1 Runtime", BtnSecondary, DevButtonOpts{
+				DevButton(c, "L1 Runtime", BtnSecondary, DevButtonOpts{
 					Icon:      icon.Cpu,
 					HasIcon:   true,
 					Compact:   true,
@@ -422,7 +458,7 @@ func renderJankWaterfallDetailCard(c *ui.Ctx, st *Store, subView *ui.State[perfS
 					}
 					st.JumpToL1Section(target, fmt.Sprintf("Perf Jank #%d", entry.Seq))
 				})
-				DevButton(c.KeyStr("wf-atlas"), "Atlas Memory", BtnSecondary, DevButtonOpts{
+				DevButton(c, "Atlas Memory", BtnSecondary, DevButtonOpts{
 					Icon:      icon.Grid,
 					HasIcon:   true,
 					Compact:   true,
@@ -434,19 +470,21 @@ func renderJankWaterfallDetailCard(c *ui.Ctx, st *Store, subView *ui.State[perfS
 				})
 				if len(snap.nodes) > 0 {
 					firstID := uint64(snap.nodes[0].ID)
-					DevButton(c.KeyStr("wf-elem"), "Elements", BtnQuiet, DevButtonOpts{
-						Icon:      icon.Layers,
-						HasIcon:   true,
-						Compact:   true,
-						StopProp:  true,
-						TestID:    "perf-waterfall-elements",
-						AriaLabel: "Jump to Elements Tree",
-					}, func() {
-						id := st.SelectedNodeID.Peek()
-						if id == 0 {
-							id = firstID
-						}
-						st.JumpToElement(id)
+					ui.Key(c, "elem", func() {
+						DevButton(c, "Elements", BtnQuiet, DevButtonOpts{
+							Icon:      icon.Layers,
+							HasIcon:   true,
+							Compact:   true,
+							StopProp:  true,
+							TestID:    "perf-waterfall-elements",
+							AriaLabel: "Jump to Elements Tree",
+						}, func() {
+							id := st.SelectedNodeID.Peek()
+							if id == 0 {
+								id = firstID
+							}
+							st.JumpToElement(id)
+						})
 					})
 				}
 			})

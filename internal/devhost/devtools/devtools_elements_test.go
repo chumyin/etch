@@ -411,7 +411,7 @@ func TestWorkbenchShellTabsLensHoverSelectBoxScrubLiveEditAndControls(t *testing
 	var perfRenderCalls int
 	RegisterPerfTab(func(c *ui.Ctx, s *Store) {
 		perfRenderCalls++
-		ui.Box(c.KeyStr("perf-stub")).Size(ui.Px(200), ui.Px(40)).Body(func() {
+		ui.Box(c).Size(ui.Px(200), ui.Px(40)).Body(func() {
 			ui.Text(c, "Perf Stub", StyleLabel()).Fg(ColIce)
 		})
 	})

@@ -55,14 +55,14 @@ func Switch(c *ui.Ctx, label string, checked *ui.State[bool], testID string, onC
 			trackBg = tok.Accent
 		}
 		h.Gap(8).Align(ui.AlignStart, ui.AlignCenter).Body(func() {
-			ui.Box(c.KeyStr("track")).Size(ui.Px(34), ui.Px(20)).Radius(10).Bg(trackBg).Pad(ui.PadAll(2)).Body(func() {
+			ui.Box(c).Size(ui.Px(34), ui.Px(20)).Radius(10).Bg(trackBg).Pad(ui.PadAll(2)).Body(func() {
 				thumbX := ui.Spring(c, func() float32 {
 					if on {
 						return 14
 					}
 					return 0
 				}(), motion.SpringSnappy)
-				ui.Box(c.KeyStr("thumb")).Size(ui.Px(16), ui.Px(16)).Radius(8).Bg(ui.Hex(0xFFFFFF)).TranslateX(thumbX)
+				ui.Box(c).Size(ui.Px(16), ui.Px(16)).Radius(8).Bg(ui.Hex(0xFFFFFF)).TranslateX(thumbX)
 			})
 			ui.Text(c, label, text.Style{Size: 13}).Fg(tok.Text).NoWrap(true)
 		})
@@ -85,7 +85,7 @@ func TextField(c *ui.Ctx, label, desc, errMsg string, val *ui.State[string], tes
 		if p.Invalid {
 			borderCol = tok.Danger
 		}
-		p.BindControl(edit.TextInput(c.KeyStr("inp"), val, edit.TextInputOpts{
+		p.BindControl(edit.TextInput(c, val, edit.TextInputOpts{
 			Label:       label,
 			Placeholder: label,
 			TestID:      testID + "-input",
@@ -172,7 +172,7 @@ func CommandPalette(c *ui.Ctx, items []string, val, query *ui.State[string], onP
 // ToastHost mounts a styled modal-exempt overlay.Toaster for app notifications.
 func ToastHost(c *ui.Ctx, store *overlay.ToastStore) {
 	tok := TokensOf(c)
-	overlay.Toaster(c.KeyStr("toaster"), store,
+	overlay.Toaster(c, store,
 		func(c *ui.Ctx, h ui.Handle, item overlay.ToastItem, st ui.PresenceState, dismiss func()) {
 			accent := tok.Accent
 			if item.Spec.Severity == overlay.ToastError {
@@ -188,7 +188,7 @@ func ToastHost(c *ui.Ctx, store *overlay.ToastStore) {
 				Opacity(st.Progress).
 				Body(func() {
 					ui.Text(c, item.Spec.Title, text.Style{Size: 13, Weight: 600}).Fg(tok.Text)
-					ui.Row(c.KeyStr("dismiss")).TestID("ds-toast-dismiss").Focusable().OnClick(func(*ui.InputEvent) {
+					ui.Row(c).TestID("ds-toast-dismiss").Focusable().OnClick(func(*ui.InputEvent) {
 						dismiss()
 					}).Body(func() {
 						ui.Text(c, "Dismiss", text.Style{Size: 11}).Fg(tok.Muted)

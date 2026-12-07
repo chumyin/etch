@@ -257,24 +257,26 @@ func RenderUnderlineTabWithIcon(
 			if active {
 				icoCol = accent
 			}
-			icon.Icon(c.KeyStr("ico"), ico, icon.IconOpts{
+			icon.Icon(c, ico, icon.IconOpts{
 				Size:  icoSize,
 				Color: icoCol,
 			}).Shrink(0)
 		}
 		ui.Text(c, label, lblStyle).Fg(fg).NoWrap(true)
 		if countBadge != "" {
-			ui.Box(c.KeyStr("badge")).
-				H(ui.Px(14)).
-				Pad(ui.PadTRBL(0, 4, 0, 4)).
-				Radius(7).
-				Bg(ColCoralFill).
-				Align(ui.AlignCenter, ui.AlignCenter).
-				Body(func() {
-					ui.Text(c, countBadge, StyleMonoSmall()).Fg(ColCoral).NoWrap(true)
-				})
+			ui.Key(c, "badge", func() {
+				ui.Box(c).
+					H(ui.Px(14)).
+					Pad(ui.PadTRBL(0, 4, 0, 4)).
+					Radius(7).
+					Bg(ColCoralFill).
+					Align(ui.AlignCenter, ui.AlignCenter).
+					Body(func() {
+						ui.Text(c, countBadge, StyleMonoSmall()).Fg(ColCoral).NoWrap(true)
+					})
+			})
 		}
-		ui.Box(c.KeyStr("ind")).
+		ui.Box(c).
 			Float().
 			InsetLeft(4).
 			InsetRight(4).
@@ -326,11 +328,8 @@ func RenderEtchMark(c *ui.Ctx, size float32, accent ui.Color) ui.Handle {
 		Bg(ColActive).
 		Border(ui.Border{Width: 1, Color: ColBorder}).
 		Body(func() {
-			c.Key("mark-l2")
 			ui.Box(c).Float().Pos(left, top).Size(ui.Px(barW), ui.Px(barH)).Radius(barH * 0.5).Bg(accent)
-			c.Key("mark-l1")
 			ui.Box(c).Float().Pos(left, top+barH+gap).Size(ui.Px(midW), ui.Px(barH)).Radius(barH * 0.5).Bg(ColText)
-			c.Key("mark-l0")
 			ui.Box(c).Float().Pos(left, top+2*(barH+gap)).Size(ui.Px(barW), ui.Px(barH)).Radius(barH * 0.5).Bg(ColTextMuted)
 		})
 }

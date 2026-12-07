@@ -23,17 +23,23 @@ func renderPerfTasksSubView(c *ui.Ctx, st *Store) {
 	}
 	spotlight := jumpFocus.Tab == TabPerf && jumpFocus.SubView == "tasks"
 
-	ui.Col(c.KeyStr("tasks-root")).W(ui.Fill).Pad(ui.PadXY(8, 8)).Gap(8).Body(func() {
-		DevSpotlightCard(c.KeyStr("tasks-summary"), "UI.TASK GOROUTINE X-RAY", icon.Cpu, true, spotlight, func() {
-			ToolbarGroup(c.KeyStr("acts"), func() {
+	ui.Col(c).W(ui.Fill).Pad(ui.PadXY(8, 8)).Gap(8).Body(func() {
+		DevSpotlightCard(c, "UI.TASK GOROUTINE X-RAY", icon.Cpu, true, spotlight, func() {
+			ToolbarGroup(c, func() {
 				if tasks.LeakSuspects > 0 {
-					DevBadge(c.KeyStr("leak"), fmt.Sprintf("%d LEAK?", tasks.LeakSuspects), ColCoral, ColCoralFill, ColCoral.WithAlpha(0.55))
+					ui.Key(c, "leak", func() {
+						DevBadge(c, fmt.Sprintf("%d LEAK?", tasks.LeakSuspects), ColCoral, ColCoralFill, ColCoral.WithAlpha(0.55))
+					})
 				} else if tasks.ActiveCount > 0 {
-					DevBadge(c.KeyStr("live"), fmt.Sprintf("%d ACTIVE", tasks.ActiveCount), ColEmerald, ColEmeraldFill, ColEmerald.WithAlpha(0.50))
+					ui.Key(c, "live", func() {
+						DevBadge(c, fmt.Sprintf("%d ACTIVE", tasks.ActiveCount), ColEmerald, ColEmeraldFill, ColEmerald.WithAlpha(0.50))
+					})
 				} else {
-					DevBadge(c.KeyStr("idle"), "IDLE", ColTextMuted, ColWell, ColHairline)
+					ui.Key(c, "idle", func() {
+						DevBadge(c, "IDLE", ColTextMuted, ColWell, ColHairline)
+					})
 				}
-				DevButton(c.KeyStr("sync"), "Sync", BtnQuiet, DevButtonOpts{
+				DevButton(c, "Sync", BtnQuiet, DevButtonOpts{
 					Icon:      icon.Refresh,
 					HasIcon:   true,
 					Compact:   true,
@@ -43,58 +49,64 @@ func renderPerfTasksSubView(c *ui.Ctx, st *Store) {
 					_ = st.RefreshTasks()
 				})
 				if len(tasks.History) > 0 {
-					DevButton(c.KeyStr("clear"), "Clear", BtnSecondary, DevButtonOpts{
-						Icon:      icon.RotateCcw,
-						HasIcon:   true,
-						Compact:   true,
-						TestID:    "devtools-tasks-clear",
-						AriaLabel: "Clear ui.Task history",
-					}, func() {
-						_ = st.ClearTaskHistory()
+					ui.Key(c, "clear", func() {
+						DevButton(c, "Clear", BtnSecondary, DevButtonOpts{
+							Icon:      icon.RotateCcw,
+							HasIcon:   true,
+							Compact:   true,
+							TestID:    "devtools-tasks-clear",
+							AriaLabel: "Clear ui.Task history",
+						}, func() {
+							_ = st.ClearTaskHistory()
+						})
 					})
 				}
 			})
 		}, func() {
-			ui.Row(c.KeyStr("r1")).W(ui.Fill).H(ui.Px(18)).Gap(6).Body(func() {
-				renderFixedKVCell(c.KeyStr("act"), "Active", fmt.Sprintf("%d", tasks.ActiveCount), ColIce)
-				renderFixedKVCell(c.KeyStr("can"), "Canceling", fmt.Sprintf("%d", tasks.CancelingCount), ColAmber)
+			ui.Row(c).W(ui.Fill).H(ui.Px(18)).Gap(6).Body(func() {
+				renderFixedKVCell(c, "Active", fmt.Sprintf("%d", tasks.ActiveCount), ColIce)
+				renderFixedKVCell(c, "Canceling", fmt.Sprintf("%d", tasks.CancelingCount), ColAmber)
 				leakCol := ColEmerald
 				if tasks.LeakSuspects > 0 {
 					leakCol = ColCoral
 				}
-				renderFixedKVCell(c.KeyStr("lk"), "Leaks", fmt.Sprintf("%d", tasks.LeakSuspects), leakCol)
+				renderFixedKVCell(c, "Leaks", fmt.Sprintf("%d", tasks.LeakSuspects), leakCol)
 			})
-			ui.Row(c.KeyStr("r2")).W(ui.Fill).H(ui.Px(18)).Gap(6).Body(func() {
-				renderFixedKVCell(c.KeyStr("st"), "Started", fmt.Sprintf("%d", tasks.TotalStarted), ColText)
-				renderFixedKVCell(c.KeyStr("dn"), "Done", fmt.Sprintf("%d", tasks.TotalCompleted), ColEmerald)
-				renderFixedKVCell(c.KeyStr("cn"), "Canceled", fmt.Sprintf("%d", tasks.TotalCanceled), ColAmber)
-				renderFixedKVCell(c.KeyStr("rs"), "Restarts", fmt.Sprintf("%d", tasks.TotalRestarts), ColViolet)
+			ui.Row(c).W(ui.Fill).H(ui.Px(18)).Gap(6).Body(func() {
+				renderFixedKVCell(c, "Started", fmt.Sprintf("%d", tasks.TotalStarted), ColText)
+				renderFixedKVCell(c, "Done", fmt.Sprintf("%d", tasks.TotalCompleted), ColEmerald)
+				renderFixedKVCell(c, "Canceled", fmt.Sprintf("%d", tasks.TotalCanceled), ColAmber)
+				renderFixedKVCell(c, "Restarts", fmt.Sprintf("%d", tasks.TotalRestarts), ColViolet)
 			})
 		})
 
-		DevCard(c.KeyStr("tasks-active"), fmt.Sprintf("ACTIVE GOROUTINES (%d)", len(tasks.Active)), icon.Activity, true, nil, func() {
+		DevCard(c, fmt.Sprintf("ACTIVE GOROUTINES (%d)", len(tasks.Active)), icon.Activity, true, nil, func() {
 			if len(tasks.Active) == 0 {
 				ui.Text(c, "No active ui.Task goroutines", StyleMuted()).Fg(ColTextDim)
 				return
 			}
 			for i, ti := range tasks.Active {
-				if i > 0 {
-					HairlineH(c.KeyInt(20000 + i))
-				}
-				renderTaskInfoRow(c.KeyInt(i), st, ti, true)
+				ui.Key(c, i, func() {
+					if i > 0 {
+						HairlineH(c)
+					}
+					renderTaskInfoRow(c, st, ti, true)
+				})
 			}
 		})
 
-		DevCard(c.KeyStr("tasks-history"), fmt.Sprintf("RECENT HISTORY (%d)", len(tasks.History)), icon.Layers, true, nil, func() {
+		DevCard(c, fmt.Sprintf("RECENT HISTORY (%d)", len(tasks.History)), icon.Layers, true, nil, func() {
 			if len(tasks.History) == 0 {
 				ui.Text(c, "No completed or canceled ui.Task runs recorded yet", StyleMuted()).Fg(ColTextDim)
 				return
 			}
 			for i, ti := range tasks.History {
-				if i > 0 {
-					HairlineH(c.KeyInt(30000 + i))
-				}
-				renderTaskInfoRow(c.KeyInt(1000+i), st, ti, false)
+				ui.Key(c, i, func() {
+					if i > 0 {
+						HairlineH(c)
+					}
+					renderTaskInfoRow(c, st, ti, false)
+				})
 			}
 		})
 	})
@@ -134,14 +146,18 @@ func renderTaskInfoRow(c *ui.Ctx, st *Store, ti ctl.TaskInfo, active bool) {
 	}
 
 	ui.Row(c).W(ui.Fill).PadXY(0, 3).Gap(6).Align(ui.AlignSpaceBetween, ui.AlignCenter).Body(func() {
-		ui.Col(c.KeyStr("l")).Gap(2).Shrink(1).MinW(ui.Px(0)).Body(func() {
-			ui.Row(c.KeyStr("top")).Gap(5).Align(ui.AlignStart, ui.AlignCenter).Body(func() {
-				Chip(c.KeyStr("st"), statusLabel, statusFG, statusBG).Shrink(0)
+		ui.Col(c).Gap(2).Shrink(1).MinW(ui.Px(0)).Body(func() {
+			ui.Row(c).Gap(5).Align(ui.AlignStart, ui.AlignCenter).Body(func() {
+				Chip(c, statusLabel, statusFG, statusBG).Shrink(0)
 				if ti.CancelReason != "" {
-					Chip(c.KeyStr("rsn"), ti.CancelReason, ColTextMuted, ColWell).Shrink(0)
+					ui.Key(c, "rsn", func() {
+						Chip(c, ti.CancelReason, ColTextMuted, ColWell).Shrink(0)
+					})
 				}
 				if ti.Restarts > 0 {
-					Chip(c.KeyStr("rst"), fmt.Sprintf("×%d", ti.Restarts), ColViolet, ColVioletFill).Shrink(0)
+					ui.Key(c, "rst", func() {
+						Chip(c, fmt.Sprintf("×%d", ti.Restarts), ColViolet, ColVioletFill).Shrink(0)
+					})
 				}
 				ui.Text(c, keyLine, StyleMonoSmall()).Fg(ColTextStrong).NoWrap(true).Truncate(ui.TruncateEnd).Shrink(1).MinW(ui.Px(0))
 			})
@@ -161,13 +177,15 @@ func renderTaskInfoRow(c *ui.Ctx, st *Store, ti ctl.TaskInfo, active bool) {
 			if nid != 0 {
 				targetLbl = fmt.Sprintf("→ #%d", nid)
 			}
-			devPillButton(c.KeyStr("jump"), targetLbl, ColIce, ColIceSoft, false, fmt.Sprintf("devtools-task-jump-%d", ti.ID), func() {
-				if nid != 0 {
-					st.JumpToElement(nid)
-				} else {
-					st.JumpToScope(sid)
-				}
-			}).Shrink(0)
+			ui.Key(c, "jump", func() {
+				devPillButton(c, targetLbl, ColIce, ColIceSoft, false, fmt.Sprintf("devtools-task-jump-%d", ti.ID), func() {
+					if nid != 0 {
+						st.JumpToElement(nid)
+					} else {
+						st.JumpToScope(sid)
+					}
+				}).Shrink(0)
+			})
 		}
 	})
 }

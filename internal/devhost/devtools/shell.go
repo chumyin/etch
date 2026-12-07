@@ -174,7 +174,7 @@ func renderShell(c *ui.Ctx, st *Store) {
 
 	scrubActive := scrubPrim >= 0 || scrubBatch >= 0
 
-	ui.Col(c.KeyStr("devtools-root")).
+	ui.Col(c).
 		Fill().
 		Bg(ColPlate).
 		Access(ui.Access{
@@ -203,7 +203,7 @@ func renderShell(c *ui.Ctx, st *Store) {
 		}).
 		Body(func() {
 			renderWorkbenchHeader(c, st, activeTab, pickerOn, curMount, caps, auditLayout, env)
-			HairlineH(c.KeyStr("hdr-sep"))
+			HairlineH(c)
 
 			bannerSpec := motion.TransitionSpec{
 				Duration: 140 * time.Millisecond,
@@ -219,34 +219,36 @@ func renderShell(c *ui.Ctx, st *Store) {
 				}
 			}
 
-			ui.ZStack(c.KeyStr("viewport-stack")).
+			ui.ZStack(c).
 				W(ui.Fill).
 				H(ui.Flex(1)).
 				Clip(ui.ClipRect).
 				Body(func() {
-					ui.Box(c.KeyStr("tab-viewport")).
+					ui.Box(c).
 						Fill().
 						Bg(ColPlate).
 						Clip(ui.ClipRect).
 						Body(func() {
-							switch activeTab {
-							case TabElements:
-								renderElementsTab(c, st)
-							case TabL1:
-								RenderL1Tab(c, st)
-							case TabPerf:
-								RenderPerfTab(c, st)
-							case TabControls:
-								renderControlsTab(c, st)
-							case TabVault:
-								renderVaultTab(c, st)
-							default:
-								renderElementsTab(c, st)
-							}
+							ui.Key(c, activeTab, func() {
+								switch activeTab {
+								case TabElements:
+									renderElementsTab(c, st)
+								case TabL1:
+									RenderL1Tab(c, st)
+								case TabPerf:
+									RenderPerfTab(c, st)
+								case TabControls:
+									renderControlsTab(c, st)
+								case TabVault:
+									renderVaultTab(c, st)
+								default:
+									renderElementsTab(c, st)
+								}
+							})
 						})
 
 					// Floating banner dock at bottom-center: animated Presence pills never shift viewport layout.
-					ui.Col(c.KeyStr("floating-banners")).
+					ui.Col(c).
 						Fill().
 						ZOrder(25).
 						PassThrough().
@@ -254,91 +256,99 @@ func renderShell(c *ui.Ctx, st *Store) {
 						Pad(ui.PadXY(10, 10)).
 						Gap(6).
 						Body(func() {
-							ui.Presence(c.KeyStr("pres-err"), lastErr != "", bannerSpec, func(c *ui.Ctx, ps ui.PresenceState) {
-								DevStatusBanner(
-									c.KeyStr("err-banner"),
-									icon.AlertTriangle,
-									lastErr,
-									ColCoral,
-									ColCoralFill.WithAlpha(0.95),
-									"devtools-error-banner",
-									"", "", nil,
-									"Dismiss error",
-									"devtools-dismiss-err",
-									func() {
-										st.mu.Lock()
-										st.LastError = ""
-										st.mu.Unlock()
-										st.bump()
-									},
-								).
-									MaxW(ui.Px(460)).
-									TranslateY(ui.Lerp(c, 12, 0, ps.Progress)).
-									Opacity(ps.Progress)
+							ui.Key(c, "pres-err", func() {
+								ui.Presence(c, lastErr != "", bannerSpec, func(c *ui.Ctx, ps ui.PresenceState) {
+									DevStatusBanner(
+										c,
+										icon.AlertTriangle,
+										lastErr,
+										ColCoral,
+										ColCoralFill.WithAlpha(0.95),
+										"devtools-error-banner",
+										"", "", nil,
+										"Dismiss error",
+										"devtools-dismiss-err",
+										func() {
+											st.mu.Lock()
+											st.LastError = ""
+											st.mu.Unlock()
+											st.bump()
+										},
+									).
+										MaxW(ui.Px(460)).
+										TranslateY(ui.Lerp(c, 12, 0, ps.Progress)).
+										Opacity(ps.Progress)
+								})
 							})
 
-							ui.Presence(c.KeyStr("pres-toast"), toastMsg != "", bannerSpec, func(c *ui.Ctx, ps ui.PresenceState) {
-								DevStatusBanner(
-									c.KeyStr("toast-banner"),
-									icon.Check,
-									toastMsg,
-									ColEmerald,
-									ColEmeraldFill.WithAlpha(0.95),
-									"devtools-toast-banner",
-									"", "", nil,
-									"Dismiss notification",
-									"devtools-toast-dismiss",
-									func() {
-										st.ClearToast()
-									},
-								).
-									MaxW(ui.Px(460)).
-									TranslateY(ui.Lerp(c, 12, 0, ps.Progress)).
-									Opacity(ps.Progress)
+							ui.Key(c, "pres-toast", func() {
+								ui.Presence(c, toastMsg != "", bannerSpec, func(c *ui.Ctx, ps ui.PresenceState) {
+									DevStatusBanner(
+										c,
+										icon.Check,
+										toastMsg,
+										ColEmerald,
+										ColEmeraldFill.WithAlpha(0.95),
+										"devtools-toast-banner",
+										"", "", nil,
+										"Dismiss notification",
+										"devtools-toast-dismiss",
+										func() {
+											st.ClearToast()
+										},
+									).
+										MaxW(ui.Px(460)).
+										TranslateY(ui.Lerp(c, 12, 0, ps.Progress)).
+										Opacity(ps.Progress)
+								})
 							})
 
-							ui.Presence(c.KeyStr("pres-jump"), hasJumpBanner, bannerSpec, func(c *ui.Ctx, ps ui.PresenceState) {
-								DevStatusBanner(
-									c.KeyStr("jump-banner"),
-									icon.RotateCcw,
-									"From "+jumpFocus.SourceLabel,
-									ColIce,
-									ColIceFill.WithAlpha(0.95),
-									"devtools-jump-banner",
-									"Back",
-									"devtools-jump-back",
-									func() {
-										st.JumpBack()
-									},
-									"Dismiss jump context",
-									"devtools-jump-dismiss",
-									func() {
-										st.ClearJumpFocus()
-									},
-								).
-									MaxW(ui.Px(460)).
-									TranslateY(ui.Lerp(c, 12, 0, ps.Progress)).
-									Opacity(ps.Progress)
+							ui.Key(c, "pres-jump", func() {
+								ui.Presence(c, hasJumpBanner, bannerSpec, func(c *ui.Ctx, ps ui.PresenceState) {
+									DevStatusBanner(
+										c,
+										icon.RotateCcw,
+										"From "+jumpFocus.SourceLabel,
+										ColIce,
+										ColIceFill.WithAlpha(0.95),
+										"devtools-jump-banner",
+										"Back",
+										"devtools-jump-back",
+										func() {
+											st.JumpBack()
+										},
+										"Dismiss jump context",
+										"devtools-jump-dismiss",
+										func() {
+											st.ClearJumpFocus()
+										},
+									).
+										MaxW(ui.Px(460)).
+										TranslateY(ui.Lerp(c, 12, 0, ps.Progress)).
+										Opacity(ps.Progress)
+								})
 							})
 
-							ui.Presence(c.KeyStr("pres-scrub"), scrubActive, bannerSpec, func(c *ui.Ctx, ps ui.PresenceState) {
-								DevStatusBanner(
-									c.KeyStr("scrub-banner"),
-									icon.Film,
-									scrubMsg,
-									ColAmber,
-									ColAmberFill.WithAlpha(0.95),
-									"devtools-scrub-banner",
-									"Exit to Live",
-									"devtools-scrub-exit-banner",
-									func() {
-										st.ExitScrub()
-									},
-									"", "", nil,
-								).
-									MaxW(ui.Px(460)).
-									TranslateY(ui.Lerp(c, 12, 0, ps.Progress)).
-									Opacity(ps.Progress)
+							ui.Key(c, "pres-scrub", func() {
+								ui.Presence(c, scrubActive, bannerSpec, func(c *ui.Ctx, ps ui.PresenceState) {
+									DevStatusBanner(
+										c,
+										icon.Film,
+										scrubMsg,
+										ColAmber,
+										ColAmberFill.WithAlpha(0.95),
+										"devtools-scrub-banner",
+										"Exit to Live",
+										"devtools-scrub-exit-banner",
+										func() {
+											st.ExitScrub()
+										},
+										"", "", nil,
+									).
+										MaxW(ui.Px(460)).
+										TranslateY(ui.Lerp(c, 12, 0, ps.Progress)).
+										Opacity(ps.Progress)
+								})
 							})
 						})
 				})
@@ -355,12 +365,12 @@ func renderWorkbenchHeader(
 	auditLayout ctl.AuditLayoutResult,
 	env EnvState,
 ) {
-	ui.Box(c.KeyStr("hdr-wrap")).
+	ui.Box(c).
 		W(ui.Fill).
 		H(ui.Px(HeaderH)).
 		Bg(ColChrome).
 		Body(func() {
-			ui.Responsive(c.KeyStr("hdr-resp"), func(c *ui.Ctx, w, _ float32) {
+			ui.Responsive(c, func(c *ui.Ctx, w, _ float32) {
 				_ = st.Rev.Get(c)
 				activeTab = st.ActiveTab.Get(c)
 				pickerOn = st.PickerActive.Get(c)
@@ -389,7 +399,7 @@ func renderWorkbenchHeader(
 					rightGap = 2
 				}
 
-				ui.Row(c.KeyStr("header")).
+				ui.Row(c).
 					Fill().
 					Pad(ui.PadTRBL(0, hdrPadX, 0, hdrPadX)).
 					Gap(hdrGap).
@@ -397,7 +407,7 @@ func renderWorkbenchHeader(
 					Bg(ColChrome).
 					Body(func() {
 						// Left cluster: Pick button | 1px hairline | Icon Underline Tabs.
-						ui.Row(c.KeyStr("hdr-left")).
+						ui.Row(c).
 							W(ui.Flex(1)).
 							H(ui.Fill).
 							Gap(leftGap).
@@ -410,7 +420,7 @@ func renderWorkbenchHeader(
 								if showPickLabel {
 									pickLbl = "Inspect"
 								}
-								DevButton(c.KeyStr("picker"), pickLbl, BtnToggle, DevButtonOpts{
+								DevButton(c, pickLbl, BtnToggle, DevButtonOpts{
 									Icon:      icon.Crosshair,
 									HasIcon:   true,
 									Compact:   true,
@@ -423,13 +433,13 @@ func renderWorkbenchHeader(
 									st.TogglePicker()
 								}).Shrink(0)
 
-								ToolbarDivider(c.KeyStr("pick-sep"))
+								ToolbarDivider(c)
 
 								tabGap := float32(2)
 								if ultraCompact {
 									tabGap = 1
 								}
-								ui.Row(c.KeyStr("tabs")).
+								ui.Row(c).
 									H(ui.Fill).
 									Gap(tabGap).
 									Align(ui.AlignStart, ui.AlignCenter).
@@ -461,28 +471,30 @@ func renderWorkbenchHeader(
 											if isActive {
 												states |= input.AccessSelected
 											}
-											RenderUnderlineTabWithIcon(c.KeyStr(string(tab)), lbl, ico, hasIco, isActive, ColIce, badge, compact, onSelect).
-												Shrink(0).
-												Access(ui.Access{
-													Role:    input.RoleTab,
-													Label:   lbl,
-													TestID:  tabTestID(tab),
-													States:  states,
-													Actions: input.ActionPress,
-													OnAction: func(kind input.AccessActionKind, _ input.SurfaceEvent) bool {
-														if kind == input.AccessPress {
-															onSelect()
-															return true
-														}
-														return false
-													},
-												})
+											ui.Key(c, tab, func() {
+												RenderUnderlineTabWithIcon(c, lbl, ico, hasIco, isActive, ColIce, badge, compact, onSelect).
+													Shrink(0).
+													Access(ui.Access{
+														Role:    input.RoleTab,
+														Label:   lbl,
+														TestID:  tabTestID(tab),
+														States:  states,
+														Actions: input.ActionPress,
+														OnAction: func(kind input.AccessActionKind, _ input.SurfaceEvent) bool {
+															if kind == input.AccessPress {
+																onSelect()
+																return true
+															}
+															return false
+														},
+													})
+											})
 										}
 									})
 							})
 
 						// Right cluster: RTL quick toggle | Mount switcher | Refresh | Close.
-						ui.Row(c.KeyStr("hdr-right")).
+						ui.Row(c).
 							H(ui.Fill).
 							Gap(rightGap).
 							Align(ui.AlignEnd, ui.AlignCenter).
@@ -490,16 +502,18 @@ func renderWorkbenchHeader(
 							Clip(ui.ClipRect).
 							Body(func() {
 								if showRTL {
-									DevButton(c.KeyStr("rtl"), "RTL", BtnToggle, DevButtonOpts{
-										Compact:   true,
-										Active:    env.RightToLeft,
-										Accent:    ColIce,
-										Fill:      ColIceFill,
-										TestID:    "devtools-rtl-toggle",
-										AriaLabel: "Toggle RTL layout",
-									}, func() {
-										_ = st.SetEnv(fmt.Sprintf("rtl=%t", !env.RightToLeft))
-									}).Shrink(0)
+									ui.Key(c, "rtl", func() {
+										DevButton(c, "RTL", BtnToggle, DevButtonOpts{
+											Compact:   true,
+											Active:    env.RightToLeft,
+											Accent:    ColIce,
+											Fill:      ColIceFill,
+											TestID:    "devtools-rtl-toggle",
+											AriaLabel: "Toggle RTL layout",
+										}, func() {
+											_ = st.SetEnv(fmt.Sprintf("rtl=%t", !env.RightToLeft))
+										}).Shrink(0)
+									})
 								}
 
 								mMode := curMount.Mode
@@ -510,7 +524,7 @@ func renderWorkbenchHeader(
 								if ultraCompact {
 									mLbl = ""
 								}
-								DevButton(c.KeyStr("mount-cycle"), mLbl, BtnSecondary, DevButtonOpts{
+								DevButton(c, mLbl, BtnSecondary, DevButtonOpts{
 									Icon:      mountIcon(mMode),
 									HasIcon:   true,
 									Compact:   true,
@@ -527,9 +541,9 @@ func renderWorkbenchHeader(
 									})
 								}).Shrink(0)
 
-								ToolbarDivider(c.KeyStr("act-sep"))
+								ToolbarDivider(c)
 
-								DevIconButton(c.KeyStr("refresh"), icon.Refresh, BtnQuiet, DevButtonOpts{
+								DevIconButton(c, icon.Refresh, BtnQuiet, DevButtonOpts{
 									Compact:   true,
 									TestID:    "devtools-refresh-btn",
 									AriaLabel: "Refresh telemetry",
@@ -537,7 +551,7 @@ func renderWorkbenchHeader(
 									_ = st.RefreshForTab(activeTab)
 								}).Shrink(0)
 
-								DevIconButton(c.KeyStr("close"), icon.Close, BtnQuiet, DevButtonOpts{
+								DevIconButton(c, icon.Close, BtnQuiet, DevButtonOpts{
 									Compact:   true,
 									TestID:    "devtools-close",
 									AriaLabel: "Close DevTools",

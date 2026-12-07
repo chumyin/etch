@@ -90,13 +90,13 @@ func BuildShowcase(c *ui.Ctx, st *ShowcaseState) {
 
 		ui.Col(c).Size(ui.Fill, ui.Fill).Bg(tok.Surface).PadAll(12).Gap(10).Body(func() {
 			// Header: Theme switch + Segmented control + Page tabs
-			ui.Row(c.KeyStr("header")).Size(ui.Fill, ui.Hug).Align(ui.AlignSpaceBetween, ui.AlignCenter).Body(func() {
-				ui.Row(c.KeyStr("brand")).Gap(6).Align(ui.AlignStart, ui.AlignCenter).Body(func() {
-					icon.Icon(c.KeyStr("logo"), icon.Layers, icon.IconOpts{Size: 16})
+			ui.Row(c).Size(ui.Fill, ui.Hug).Align(ui.AlignSpaceBetween, ui.AlignCenter).Body(func() {
+				ui.Row(c).Gap(6).Align(ui.AlignStart, ui.AlignCenter).Body(func() {
+					icon.Icon(c, icon.Layers, icon.IconOpts{Size: 16})
 					ui.Text(c, "Etch Showcase", text.Style{Size: 15, Weight: 700}).Fg(tok.Text).NoWrap(true)
 				})
-				ds.SegmentedBar(c.KeyStr("cadence"), st.Segment, []string{"Daily", "Weekly", "Monthly"}, func(s string) string { return s }, "seg")
-				ds.Switch(c.KeyStr("theme-sw"), "Dark Mode", st.DarkMode, "theme-switch", func(on bool) {
+				ds.SegmentedBar(c, st.Segment, []string{"Daily", "Weekly", "Monthly"}, func(s string) string { return s }, "seg")
+				ds.Switch(c, "Dark Mode", st.DarkMode, "theme-switch", func(on bool) {
 					if on {
 						st.Tokens.Set(ds.DarkTokens())
 					} else {
@@ -105,8 +105,8 @@ func BuildShowcase(c *ui.Ctx, st *ShowcaseState) {
 				})
 			})
 
-			nav.Tabs(c.KeyStr("nav-tabs"), st.Page, pages, func(c *ui.Ctx, api nav.TabsAPI[string]) {
-				ui.Col(c.KeyStr("tabs-col")).Size(ui.Fill, ui.Fill).Gap(10).Body(func() {
+			nav.Tabs(c, st.Page, pages, func(c *ui.Ctx, api nav.TabsAPI[string]) {
+				ui.Col(c).Size(ui.Fill, ui.Fill).Gap(10).Body(func() {
 					api.TabList(c, func(renderTabs func(func(*ui.Ctx, ui.Handle, string, nav.TabState))) {
 						renderTabs(func(c *ui.Ctx, h ui.Handle, p string, ts nav.TabState) {
 							bg := tok.Elevated
@@ -150,7 +150,7 @@ func renderOverviewPage(c *ui.Ctx, ph ui.Handle, st *ShowcaseState, tok ds.Token
 	ph.Size(ui.Fill, ui.Fill).Gap(10)
 	ui.Scope(c, func(c *ui.Ctx) {
 		st.PanBuilds++
-		ui.Box(c.KeyStr("pan-card")).
+		ui.Box(c).
 			TestID("pan-card").
 			Size(ui.Px(180), ui.Px(44)).
 			Bg(tok.Card).
@@ -174,7 +174,7 @@ func renderOverviewPage(c *ui.Ctx, ph ui.Handle, st *ShowcaseState, tok ds.Token
 			})
 	})
 
-	ui.Row(c.KeyStr("media-row")).Gap(12).Align(ui.AlignStart, ui.AlignCenter).Body(func() {
+	ui.Row(c).Gap(12).Align(ui.AlignStart, ui.AlignCenter).Body(func() {
 		ui.AsyncImage(c, "badge", func(context.Context) (image.Image, error) {
 			img := image.NewNRGBA(image.Rect(0, 0, 16, 16))
 			for y := range 16 {
@@ -205,7 +205,7 @@ func renderOverviewPage(c *ui.Ctx, ph ui.Handle, st *ShowcaseState, tok ds.Token
 		Enter:  ui.TransitionSpec{Duration: 80 * time.Millisecond},
 		Spring: &motion.SpringGentle,
 	}, func(c *ui.Ctx, pst ui.PresenceState) {
-		ui.Box(c.KeyStr("hero")).
+		ui.Box(c).
 			Size(ui.Px(180), ui.Px(40)).
 			Radius(tok.Radius).
 			Bg(tok.AccentDim).
@@ -221,15 +221,15 @@ func renderOverviewPage(c *ui.Ctx, ph ui.Handle, st *ShowcaseState, tok ds.Token
 func renderFormsPage(c *ui.Ctx, ph ui.Handle, st *ShowcaseState, tok ds.Tokens) {
 	ph.Size(ui.Fill, ui.Fill).Gap(10)
 	errTxt := st.EmailError.Get(c)
-	ds.TextField(c.KeyStr("email-ff"), "Contact Email", "Used for alerts", errTxt, st.Email, "email")
-	ds.Button(c.KeyStr("validate-btn"), "Validate Email", true, func() {
+	ds.TextField(c, "Contact Email", "Used for alerts", errTxt, st.Email, "email")
+	ds.Button(c, "Validate Email", true, func() {
 		if !strings.Contains(st.Email.Peek(), "@") {
 			st.EmailError.Set("Must contain @")
 		} else {
 			st.EmailError.Set("")
 		}
 	}, control.ButtonOpts{TestID: "validate-btn"})
-	control.Slider(c.KeyStr("vol"), st.SliderVal, func(c *ui.Ctx, p control.SliderParts) {
+	control.Slider(c, st.SliderVal, func(c *ui.Ctx, p control.SliderParts) {
 		p.Root.Size(ui.Px(220), ui.Px(24)).Body(func() {
 			p.Track.Size(ui.Fill, ui.Px(6)).Radius(3).Bg(tok.Border)
 			p.Thumb.Size(ui.Px(16), ui.Px(16)).Radius(8).Bg(tok.Accent)
@@ -246,7 +246,7 @@ func renderDataPage(c *ui.Ctx, ph ui.Handle, st *ShowcaseState, tok ds.Tokens) {
 	listItems := st.ListItems.Get(c)
 
 	ph.Size(ui.Fill, ui.Fill).Gap(10)
-	collection.Table(c.KeyStr("svc-table"), rows, cols, st.TableState,
+	collection.Table(c, rows, cols, st.TableState,
 		func(c *ui.Ctx, p collection.TableHeaderCellParts[string]) {
 			p.Handle.Size(ui.Px(p.Width-6), ui.Px(26)).Bg(tok.Elevated).Pad(ui.PadXY(6, 4)).Body(func() {
 				ui.Text(c, p.Column.Label, text.Style{Size: 12, Weight: 600}).Fg(tok.Text)
@@ -271,7 +271,7 @@ func renderDataPage(c *ui.Ctx, ph ui.Handle, st *ShowcaseState, tok ds.Tokens) {
 		},
 	).Size(ui.Px(280), ui.Px(120))
 
-	collection.VirtualList(c.KeyStr("tasks"), collection.VirtualListOpts{
+	collection.VirtualList(c, collection.VirtualListOpts{
 		Scroll:         st.ListScroll,
 		ItemCount:      len(listItems),
 		RowHeight:      28,
@@ -296,15 +296,15 @@ func renderDataPage(c *ui.Ctx, ph ui.Handle, st *ShowcaseState, tok ds.Tokens) {
 
 func renderOverlaysPage(c *ui.Ctx, ph ui.Handle, st *ShowcaseState, tok ds.Tokens) {
 	ph.Size(ui.Fill, ui.Fill).Gap(10)
-	ui.Row(c.KeyStr("actions")).Gap(8).Body(func() {
-		ds.Button(c.KeyStr("open-dlg"), "Open Dialog", true, func() {
+	ui.Row(c).Gap(8).Body(func() {
+		ds.Button(c, "Open Dialog", true, func() {
 			st.DialogOpen.Set(true)
 		}, control.ButtonOpts{TestID: "open-dlg-btn"})
-		ds.Button(c.KeyStr("push-toast"), "Notify", false, func() {
+		ds.Button(c, "Notify", false, func() {
 			st.Toasts.Push(overlay.ToastSpec{Title: "Saved changes", Severity: overlay.ToastInfo})
 		}, control.ButtonOpts{TestID: "push-toast-btn"})
 
-		overlay.Popover(c.KeyStr("pop"), st.PopoverOpen,
+		overlay.Popover(c, st.PopoverOpen,
 			func(c *ui.Ctx, h ui.Handle, _ bool) {
 				h.Size(ui.Px(84), ui.Px(32)).Bg(tok.Elevated).Radius(6).Align(ui.AlignCenter, ui.AlignCenter).Body(func() {
 					ui.Text(c, "Info", text.Style{Size: 12}).Fg(tok.Text)
@@ -319,14 +319,14 @@ func renderOverlaysPage(c *ui.Ctx, ph ui.Handle, st *ShowcaseState, tok ds.Token
 		)
 	})
 
-	ds.CommandPalette(c.KeyStr("cmd"), []string{"Toggle Theme", "New File", "Open Settings"}, st.PaletteVal, st.PaletteQuery, func(cmd string) {
+	ds.CommandPalette(c, []string{"Toggle Theme", "New File", "Open Settings"}, st.PaletteVal, st.PaletteQuery, func(cmd string) {
 		st.LastCommand.Set(cmd)
 	}, "palette")
 
-	overlay.Dialog(c.KeyStr("dlg"), st.DialogOpen, func(c *ui.Ctx, d overlay.DialogParts) {
+	overlay.Dialog(c, st.DialogOpen, func(c *ui.Ctx, d overlay.DialogParts) {
 		d.Panel.Size(ui.Px(260), ui.Px(120)).Bg(tok.Card).Border(ui.Border{Width: 1, Color: tok.Border}).Radius(tok.Radius).PadAll(12).Gap(8).Body(func() {
 			ui.Text(c, "Modal Confirm", text.Style{Size: 14, Weight: 700}).Fg(tok.Text)
-			confirmBtn := control.Button(c.KeyStr("dlg-confirm"), func() { d.Close() }, control.ButtonOpts{
+			confirmBtn := control.Button(c, func() { d.Close() }, control.ButtonOpts{
 				Label:  "Confirm",
 				TestID: "dlg-confirm",
 			}).Size(ui.Px(90), ui.Px(28)).Bg(tok.Accent).Radius(6).Body(func() {

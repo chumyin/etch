@@ -287,7 +287,7 @@ func renderCanvasInspector(c *ui.Ctx, st *devtools.Store, appLayers []scene.Laye
 		}
 	}
 
-	canvasBox := ui.Box(c.KeyStr("inspector-canvas")).
+	canvasBox := ui.Box(c).
 		Float().
 		Pos(0, 0).
 		Size(ui.Px(vpW), ui.Px(vpH)).
@@ -491,15 +491,15 @@ func drawDashedLine(p *paint.Painter, a, b paint.PtF, dash, gap, width float32, 
 }
 
 func renderInspectorHUDCallout(c *ui.Ctx, node ui.DevNodeInfo, anchor geom.RectF, issueLabel string, vpW, vpH float32) {
-	hudW := ui.Use(c.KeyStr("hud-w"), func() *ui.State[float32] { return ui.NewState[float32](220) })
-	hudH := ui.Use(c.KeyStr("hud-h"), func() *ui.State[float32] { return ui.NewState[float32](48) })
+	hudW := ui.UseState(c, float32(220))
+	hudH := ui.UseState(c, float32(48))
 
 	if anchor.W <= 0 || anchor.H <= 0 {
 		anchor = node.Bounds
 	}
 	hx, hy := computeHUDPosition(anchor, hudW.Get(c), hudH.Get(c), vpW, vpH)
 
-	ui.Col(c.KeyStr("inspector-hud")).
+	ui.Col(c).
 		Float().
 		Pos(hx, hy).
 		Size(ui.Hug, ui.Hug).
@@ -525,7 +525,7 @@ func renderInspectorHUDCallout(c *ui.Ctx, node ui.DevNodeInfo, anchor geom.RectF
 			TestID: "dev-inspector-hud",
 		}).
 		Body(func() {
-			ui.Row(c.KeyStr("hud-head")).
+			ui.Row(c).
 				Gap(5).
 				Align(ui.AlignStart, ui.AlignCenter).
 				PassThrough().
@@ -547,30 +547,44 @@ func renderInspectorHUDCallout(c *ui.Ctx, node ui.DevNodeInfo, anchor geom.RectF
 			hasClip := node.Clip != ""
 			hasIssue := issueLabel != ""
 			if hasPad || hasGap || hasLayer || hasRebuild || hasClip || hasIssue {
-				ui.Row(c.KeyStr("hud-chips")).
-					Gap(4).
-					Align(ui.AlignStart, ui.AlignCenter).
-					PassThrough().
-					Body(func() {
-						if hasPad {
-							devtools.Chip(c.KeyStr("chip-pad"), fmtPadCompact(node.Pad), devtools.ColEmerald, devtools.ColWell).PassThrough()
-						}
-						if hasGap {
-							devtools.Chip(c.KeyStr("chip-gap"), "gap "+fmtDim(float64(node.Gap)), devtools.ColViolet, devtools.ColWell).PassThrough()
-						}
-						if hasLayer {
-							devtools.Chip(c.KeyStr("chip-layer"), fmt.Sprintf("L%d", node.LayerID), devtools.ColBlue, devtools.ColWell).PassThrough()
-						}
-						if hasRebuild {
-							devtools.Chip(c.KeyStr("chip-reb"), fmt.Sprintf("rebuild×%d", node.RebuildCount), devtools.ColAmber, devtools.ColWell).PassThrough()
-						}
-						if hasClip {
-							devtools.Chip(c.KeyStr("chip-clip"), "clip:"+node.Clip, devtools.ColAmber, devtools.ColWell).PassThrough()
-						}
-						if hasIssue {
-							devtools.Chip(c.KeyStr("chip-issue"), issueLabel, devtools.ColCoral, devtools.ColCoralFill).PassThrough()
-						}
-					})
+				ui.Key(c, "hud-chips", func() {
+					ui.Row(c).
+						Gap(4).
+						Align(ui.AlignStart, ui.AlignCenter).
+						PassThrough().
+						Body(func() {
+							if hasPad {
+								ui.Key(c, "pad", func() {
+									devtools.Chip(c, fmtPadCompact(node.Pad), devtools.ColEmerald, devtools.ColWell).PassThrough()
+								})
+							}
+							if hasGap {
+								ui.Key(c, "gap", func() {
+									devtools.Chip(c, "gap "+fmtDim(float64(node.Gap)), devtools.ColViolet, devtools.ColWell).PassThrough()
+								})
+							}
+							if hasLayer {
+								ui.Key(c, "layer", func() {
+									devtools.Chip(c, fmt.Sprintf("L%d", node.LayerID), devtools.ColBlue, devtools.ColWell).PassThrough()
+								})
+							}
+							if hasRebuild {
+								ui.Key(c, "reb", func() {
+									devtools.Chip(c, fmt.Sprintf("rebuild×%d", node.RebuildCount), devtools.ColAmber, devtools.ColWell).PassThrough()
+								})
+							}
+							if hasClip {
+								ui.Key(c, "clip", func() {
+									devtools.Chip(c, "clip:"+node.Clip, devtools.ColAmber, devtools.ColWell).PassThrough()
+								})
+							}
+							if hasIssue {
+								ui.Key(c, "issue", func() {
+									devtools.Chip(c, issueLabel, devtools.ColCoral, devtools.ColCoralFill).PassThrough()
+								})
+							}
+						})
+				})
 			}
 		})
 }

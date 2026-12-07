@@ -148,13 +148,17 @@ func DevButton(c *ui.Ctx, label string, variant ButtonVariant, opts DevButtonOpt
 
 	return b.Body(func() {
 		if opts.HasIcon {
-			icon.Icon(c.KeyStr("ico"), opts.Icon, icon.IconOpts{
-				Size:  iconSz,
-				Color: fg,
-			}).Shrink(0)
+			ui.Key(c, "ico", func() {
+				icon.Icon(c, opts.Icon, icon.IconOpts{
+					Size:  iconSz,
+					Color: fg,
+				}).Shrink(0)
+			})
 		}
 		if label != "" {
-			ui.Text(c.KeyStr("lbl"), label, lblStyle).Fg(fg).NoWrap(true)
+			ui.Key(c, "lbl", func() {
+				ui.Text(c, label, lblStyle).Fg(fg).NoWrap(true)
+			})
 		}
 	})
 }
@@ -268,14 +272,18 @@ func DevSegmented[T comparable](
 			ih.Body(func() {
 				if iconFn != nil {
 					if ico, ok := iconFn(item); ok {
-						icon.Icon(c.KeyStr("ico"), ico, icon.IconOpts{
-							Size:  icoSz,
-							Color: fg,
-						}).Shrink(0)
+						ui.Key(c, "ico", func() {
+							icon.Icon(c, ico, icon.IconOpts{
+								Size:  icoSz,
+								Color: fg,
+							}).Shrink(0)
+						})
 					}
 				}
 				if lbl != "" {
-					ui.Text(c.KeyStr("lbl"), lbl, StyleMonoSmall()).Fg(fg).NoWrap(true)
+					ui.Key(c, "lbl", func() {
+						ui.Text(c, lbl, StyleMonoSmall()).Fg(fg).NoWrap(true)
+					})
 				}
 			})
 		})
@@ -314,7 +322,7 @@ func DevSpotlightCard(c *ui.Ctx, title string, titleIcon icon.Def, hasIcon, spot
 			borderCol := ui.Mix(c, ColHairline, ColIce.WithAlpha(0.85), spotT)
 			hdrBg := ui.Mix(c, ColChrome, ColIceFill.WithAlpha(0.55), spotT)
 			titleCol := ui.Mix(c, ColTextMuted, ColTextStrong, spotT)
-			ui.Col(c.KeyStr("card")).
+			ui.Col(c).
 				W(ui.Fill).
 				H(ui.Hug).
 				Radius(CardRadius).
@@ -322,7 +330,7 @@ func DevSpotlightCard(c *ui.Ctx, title string, titleIcon icon.Def, hasIcon, spot
 				Border(ui.Border{Width: borderW, Color: borderCol}).
 				Clip(ui.ClipRounded).
 				Body(func() {
-					ui.Row(c.KeyStr("hdr")).
+					ui.Row(c).
 						W(ui.Fill).
 						H(ui.Px(26)).
 						Pad(ui.PadTRBL(0, 10, 0, 10)).
@@ -330,26 +338,28 @@ func DevSpotlightCard(c *ui.Ctx, title string, titleIcon icon.Def, hasIcon, spot
 						Bg(hdrBg).
 						Align(ui.AlignSpaceBetween, ui.AlignCenter).
 						Body(func() {
-							ui.Row(c.KeyStr("title-grp")).
+							ui.Row(c).
 								Gap(6).
 								Align(ui.AlignStart, ui.AlignCenter).
 								Shrink(1).
 								MinW(ui.Px(0)).
 								Body(func() {
 									if hasIcon {
-										icon.Icon(c.KeyStr("ico"), titleIcon, icon.IconOpts{
-											Size:  13,
-											Color: ColIce,
-										}).Shrink(0)
+										ui.Key(c, "ico", func() {
+											icon.Icon(c, titleIcon, icon.IconOpts{
+												Size:  13,
+												Color: ColIce,
+											}).Shrink(0)
+										})
 									}
-									ui.Text(c.KeyStr("t"), title, StyleSection()).
+									ui.Text(c, title, StyleSection()).
 										Fg(titleCol).
 										NoWrap(true).
 										Truncate(ui.TruncateEnd).
 										Shrink(1).
 										MinW(ui.Px(0))
 									// Permanent indicator slot: smoothly glows when spotlight is active without reflow.
-									ui.Box(c.KeyStr("linked-dot")).
+									ui.Box(c).
 										Size(ui.Px(6), ui.Px(6)).
 										Radius(3).
 										Bg(ColIce).
@@ -357,11 +367,13 @@ func DevSpotlightCard(c *ui.Ctx, title string, titleIcon icon.Def, hasIcon, spot
 										Shrink(0)
 								})
 							if rightSlot != nil {
-								ui.Row(c.KeyStr("right")).Gap(5).Align(ui.AlignEnd, ui.AlignCenter).Shrink(0).Body(rightSlot)
+								ui.Key(c, "right", func() {
+									ui.Row(c).Gap(5).Align(ui.AlignEnd, ui.AlignCenter).Shrink(0).Body(rightSlot)
+								})
 							}
 						})
-					HairlineH(c.KeyStr("sep"))
-					ui.Col(c.KeyStr("body")).
+					HairlineH(c)
+					ui.Col(c).
 						W(ui.Fill).
 						H(ui.Hug).
 						Pad(ui.PadXY(10, 5)).
@@ -407,36 +419,40 @@ func DevStatusBanner(
 		})
 	}
 	return h.Body(func() {
-		ui.Row(c.KeyStr("msg-grp")).Gap(6).Align(ui.AlignStart, ui.AlignCenter).Shrink(1).MinW(ui.Px(0)).Body(func() {
-			icon.Icon(c.KeyStr("ico"), ico, icon.IconOpts{Size: 12, Color: accent}).Shrink(0)
-			ui.Text(c.KeyStr("msg"), msg, StyleMonoSmall()).
+		ui.Row(c).Gap(6).Align(ui.AlignStart, ui.AlignCenter).Shrink(1).MinW(ui.Px(0)).Body(func() {
+			icon.Icon(c, ico, icon.IconOpts{Size: 12, Color: accent}).Shrink(0)
+			ui.Text(c, msg, StyleMonoSmall()).
 				Fg(accent).
 				NoWrap(true).
 				Truncate(ui.TruncateEnd).
 				Shrink(1).
 				MinW(ui.Px(0))
 		})
-		ui.Row(c.KeyStr("acts")).Gap(4).Align(ui.AlignEnd, ui.AlignCenter).Shrink(0).Body(func() {
+		ui.Row(c).Gap(4).Align(ui.AlignEnd, ui.AlignCenter).Shrink(0).Body(func() {
 			if primaryLabel != "" && onPrimary != nil {
-				DevButton(c.KeyStr("act"), primaryLabel, BtnToggle, DevButtonOpts{
-					Compact:   true,
-					Active:    true,
-					Accent:    accent,
-					Fill:      ColPlate,
-					TestID:    primaryTestID,
-					AriaLabel: primaryLabel,
-				}, onPrimary)
+				ui.Key(c, "act", func() {
+					DevButton(c, primaryLabel, BtnToggle, DevButtonOpts{
+						Compact:   true,
+						Active:    true,
+						Accent:    accent,
+						Fill:      ColPlate,
+						TestID:    primaryTestID,
+						AriaLabel: primaryLabel,
+					}, onPrimary)
+				})
 			}
 			if onDismiss != nil {
 				lbl := dismissLabel
 				if lbl == "" {
 					lbl = "Dismiss"
 				}
-				DevIconButton(c.KeyStr("close"), icon.Close, BtnQuiet, DevButtonOpts{
-					Compact:   true,
-					TestID:    dismissTestID,
-					AriaLabel: lbl,
-				}, onDismiss)
+				ui.Key(c, "close", func() {
+					DevIconButton(c, icon.Close, BtnQuiet, DevButtonOpts{
+						Compact:   true,
+						TestID:    dismissTestID,
+						AriaLabel: lbl,
+					}, onDismiss)
+				})
 			}
 		})
 	})
@@ -501,12 +517,12 @@ func DevSwitch(c *ui.Ctx, on bool, accent ui.Color, testID, ariaLabel string, on
 			trackBorder := ui.Mix(c, ColBorder, accent.WithAlpha(0.85), prog)
 			thumbCol := ui.Mix(c, ColTextMuted, ColTextStrong, prog)
 
-			ui.Box(c.KeyStr("track")).
+			ui.Box(c).
 				Fill().
 				Radius(8).
 				Bg(trackBg).
 				Border(ui.Border{Width: 1, Color: trackBorder})
-			ui.Box(c.KeyStr("thumb")).
+			ui.Box(c).
 				Float().
 				Pos(0, 2).
 				TranslateX(thumbX).
@@ -525,14 +541,18 @@ func DevSettingRow(c *ui.Ctx, title, desc string, rightSlot func()) ui.Handle {
 		Gap(8).
 		Align(ui.AlignSpaceBetween, ui.AlignCenter).
 		Body(func() {
-			ui.Col(c.KeyStr("txt")).W(ui.Flex(1)).H(ui.Hug).Gap(1).MinW(ui.Px(0)).Body(func() {
+			ui.Col(c).W(ui.Flex(1)).H(ui.Hug).Gap(1).MinW(ui.Px(0)).Body(func() {
 				ui.Text(c, title, StyleLabel()).Fg(ColTextStrong).NoWrap(true).Truncate(ui.TruncateEnd)
 				if desc != "" {
-					ui.Text(c, desc, StyleMonoSmall()).Fg(ColTextDim).NoWrap(true).Truncate(ui.TruncateEnd)
+					ui.Key(c, "desc", func() {
+						ui.Text(c, desc, StyleMonoSmall()).Fg(ColTextDim).NoWrap(true).Truncate(ui.TruncateEnd)
+					})
 				}
 			})
 			if rightSlot != nil {
-				ui.Row(c.KeyStr("ctrl")).Gap(4).Align(ui.AlignEnd, ui.AlignCenter).Shrink(0).Body(rightSlot)
+				ui.Key(c, "ctrl", func() {
+					ui.Row(c).Gap(4).Align(ui.AlignEnd, ui.AlignCenter).Shrink(0).Body(rightSlot)
+				})
 			}
 		})
 }
@@ -565,7 +585,7 @@ func DevStatusLight(c *ui.Ctx, label string, active bool, accent ui.Color, testI
 		dotCol := ui.Mix(c, ColTextDim, accent, prog)
 		fgCol := ui.Mix(c, ColTextDim, ColTextStrong, prog)
 
-		ui.Row(c.KeyStr("pill")).
+		ui.Row(c).
 			Fill().
 			Pad(ui.PadTRBL(0, 6, 0, 6)).
 			Gap(5).
@@ -574,8 +594,8 @@ func DevStatusLight(c *ui.Ctx, label string, active bool, accent ui.Color, testI
 			Border(ui.Border{Width: 1, Color: borderCol}).
 			Align(ui.AlignStart, ui.AlignCenter).
 			Body(func() {
-				ui.Box(c.KeyStr("dot")).Size(ui.Px(6), ui.Px(6)).Radius(3).Bg(dotCol).Shrink(0)
-				ui.Text(c.KeyStr("lbl"), label, StyleMonoSmall()).
+				ui.Box(c).Size(ui.Px(6), ui.Px(6)).Radius(3).Bg(dotCol).Shrink(0)
+				ui.Text(c, label, StyleMonoSmall()).
 					Fg(fgCol).
 					NoWrap(true).
 					Truncate(ui.TruncateEnd).
@@ -600,8 +620,8 @@ func DevMetricCell(c *ui.Ctx, label, value string, accent ui.Color) ui.Handle {
 		Bg(ColTrackBg).
 		Border(ui.Border{Width: 1, Color: ColHairline}).
 		Body(func() {
-			ui.Text(c.KeyStr("lbl"), label, StyleSection()).W(ui.Fill).MinW(ui.Px(0)).Fg(ColTextDim).NoWrap(true).Truncate(ui.TruncateEnd)
-			ui.Text(c.KeyStr("val"), value, StyleMetricValue()).W(ui.Fill).MinW(ui.Px(0)).Fg(accent).NoWrap(true).Truncate(ui.TruncateEnd)
+			ui.Text(c, label, StyleSection()).W(ui.Fill).MinW(ui.Px(0)).Fg(ColTextDim).NoWrap(true).Truncate(ui.TruncateEnd)
+			ui.Text(c, value, StyleMetricValue()).W(ui.Fill).MinW(ui.Px(0)).Fg(accent).NoWrap(true).Truncate(ui.TruncateEnd)
 		})
 }
 
@@ -616,8 +636,8 @@ func DevKVRow(c *ui.Ctx, label, value string, valCol ui.Color) ui.Handle {
 		Gap(8).
 		Align(ui.AlignSpaceBetween, ui.AlignCenter).
 		Body(func() {
-			ui.Text(c.KeyStr("k"), label, StyleMonoSmall()).Fg(ColTextMuted).NoWrap(true).Shrink(0)
-			ui.Text(c.KeyStr("v"), value, StyleMonoSmall()).Fg(valCol).NoWrap(true).Truncate(ui.TruncateEnd).Shrink(1).MinW(ui.Px(0))
+			ui.Text(c, label, StyleMonoSmall()).Fg(ColTextMuted).NoWrap(true).Shrink(0)
+			ui.Text(c, value, StyleMonoSmall()).Fg(valCol).NoWrap(true).Truncate(ui.TruncateEnd).Shrink(1).MinW(ui.Px(0))
 		})
 }
 
@@ -634,8 +654,8 @@ func DevMetricTile(c *ui.Ctx, label, value string, accent ui.Color) ui.Handle {
 		Bg(ColTrackBg).
 		Border(ui.Border{Width: 1, Color: ColHairline}).
 		Body(func() {
-			ui.Text(c.KeyStr("lbl"), label, StyleSection()).Fg(ColTextDim).NoWrap(true)
-			ui.Text(c.KeyStr("val"), value, StyleMetricValue()).Fg(accent).NoWrap(true)
+			ui.Text(c, label, StyleSection()).Fg(ColTextDim).NoWrap(true)
+			ui.Text(c, value, StyleMetricValue()).Fg(accent).NoWrap(true)
 		})
 }
 
@@ -654,7 +674,7 @@ func DevBadge(c *ui.Ctx, label string, fg, bg, borderCol ui.Color) ui.Handle {
 		h = h.Bg(bg)
 	}
 	return h.Body(func() {
-		ui.Text(c.KeyStr("t"), label, StyleMonoSmall()).Fg(fg).NoWrap(true)
+		ui.Text(c, label, StyleMonoSmall()).Fg(fg).NoWrap(true)
 	})
 }
 

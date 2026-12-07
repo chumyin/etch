@@ -41,17 +41,15 @@ func renderTimelineSubView(c *ui.Ctx, st *Store, subView *ui.State[perfSubView],
 		panOff = 0
 	}
 
-	hoveredHistIdx := ui.Use(c.KeyStr("hist-hover"), func() *ui.State[int] {
-		return ui.NewState(-1)
-	})
+	hoveredHistIdx := ui.UseState(c, -1)
 	hoveredAllIdx := hoveredHistIdx.Get(c)
 
 	renderPerfProfilerToolbar(c, st, subView, totalFrames, zoomWin, panOff, clamped, snap.activeCap.CaptureID, vpW)
-	HairlineH(c.KeyStr("prof-tb-sep"))
+	HairlineH(c)
 	renderTimelineKPIStrip(c, snap, window, start, end, totalFrames, vpW)
-	HairlineH(c.KeyStr("kpi-sep"))
+	HairlineH(c)
 	renderTimelineHistogramAndLegend(c, st, subView, snap, selFrameIdx, hoveredHistIdx)
-	HairlineH(c.KeyStr("hist-sep"))
+	HairlineH(c)
 	renderTimelineBreakdownAndJank(c, st, subView, snap, hoveredAllIdx, selFrameIdx, vpW)
 }
 
@@ -95,11 +93,11 @@ func renderPerfProfilerToolbar(c *ui.Ctx, st *Store, subView *ui.State[perfSubVi
 		liveLbl = "Manual"
 	}
 
-	ui.Col(c.KeyStr("tb-rows")).W(ui.Fill).H(ui.Px(68)).Bg(ColChrome).Pad(ui.PadXY(10, 7)).Gap(6).Body(func() {
+	ui.Col(c).W(ui.Fill).H(ui.Px(68)).Bg(ColChrome).Pad(ui.PadXY(10, 7)).Gap(6).Body(func() {
 		// Row 1: Recording, Live, Drag Tool | Capture, Export, Clear (strict single line).
-		ui.Row(c.KeyStr("tb-r1")).W(ui.Fill).H(ui.Px(24)).Gap(4).Align(ui.AlignSpaceBetween, ui.AlignCenter).Body(func() {
-			ui.Row(c.KeyStr("l")).Gap(4).Align(ui.AlignStart, ui.AlignCenter).Shrink(0).Body(func() {
-				DevButton(c.KeyStr("rec"), recLbl, BtnToggle, DevButtonOpts{
+		ui.Row(c).W(ui.Fill).H(ui.Px(24)).Gap(4).Align(ui.AlignSpaceBetween, ui.AlignCenter).Body(func() {
+			ui.Row(c).Gap(4).Align(ui.AlignStart, ui.AlignCenter).Shrink(0).Body(func() {
+				DevButton(c, recLbl, BtnToggle, DevButtonOpts{
 					Icon:      recIco,
 					HasIcon:   true,
 					Compact:   true,
@@ -117,7 +115,7 @@ func renderPerfProfilerToolbar(c *ui.Ctx, st *Store, subView *ui.State[perfSubVi
 						}
 					}
 				})
-				DevButton(c.KeyStr("live"), liveLbl, BtnToggle, DevButtonOpts{
+				DevButton(c, liveLbl, BtnToggle, DevButtonOpts{
 					Icon:      icon.Zap,
 					HasIcon:   true,
 					Compact:   true,
@@ -139,7 +137,7 @@ func renderPerfProfilerToolbar(c *ui.Ctx, st *Store, subView *ui.State[perfSubVi
 				if st.TimelineTool != nil {
 					curTool = st.TimelineTool.Peek()
 				}
-				DevButton(c.KeyStr("tool-pan"), panLbl, BtnToggle, DevButtonOpts{
+				DevButton(c, panLbl, BtnToggle, DevButtonOpts{
 					Compact:   true,
 					Active:    curTool == control.TimelineDragPan,
 					Accent:    ColIce,
@@ -151,7 +149,7 @@ func renderPerfProfilerToolbar(c *ui.Ctx, st *Store, subView *ui.State[perfSubVi
 						st.TimelineTool.Set(control.TimelineDragPan)
 					}
 				})
-				DevButton(c.KeyStr("tool-sel"), selLbl, BtnToggle, DevButtonOpts{
+				DevButton(c, selLbl, BtnToggle, DevButtonOpts{
 					Compact:   true,
 					Active:    curTool == control.TimelineDragSelect,
 					Accent:    ColIce,
@@ -165,8 +163,8 @@ func renderPerfProfilerToolbar(c *ui.Ctx, st *Store, subView *ui.State[perfSubVi
 				})
 			})
 
-			ui.Row(c.KeyStr("r")).Gap(4).Align(ui.AlignEnd, ui.AlignCenter).Shrink(0).Body(func() {
-				DevButton(c.KeyStr("snap-l0"), snapLbl, BtnPrimary, DevButtonOpts{
+			ui.Row(c).Gap(4).Align(ui.AlignEnd, ui.AlignCenter).Shrink(0).Body(func() {
+				DevButton(c, snapLbl, BtnPrimary, DevButtonOpts{
 					Icon:      icon.Camera,
 					HasIcon:   true,
 					Compact:   true,
@@ -175,7 +173,7 @@ func renderPerfProfilerToolbar(c *ui.Ctx, st *Store, subView *ui.State[perfSubVi
 				}, func() {
 					_ = st.CaptureFrameNow()
 				})
-				DevButton(c.KeyStr("export"), expLbl, BtnSecondary, DevButtonOpts{
+				DevButton(c, expLbl, BtnSecondary, DevButtonOpts{
 					Icon:      icon.Copy,
 					HasIcon:   true,
 					Compact:   true,
@@ -184,7 +182,7 @@ func renderPerfProfilerToolbar(c *ui.Ctx, st *Store, subView *ui.State[perfSubVi
 				}, func() {
 					_, _ = st.ExportPerfTraceJSON()
 				})
-				DevButton(c.KeyStr("clear"), clrLbl, BtnQuiet, DevButtonOpts{
+				DevButton(c, clrLbl, BtnQuiet, DevButtonOpts{
 					Icon:      icon.Trash,
 					HasIcon:   true,
 					Compact:   true,
@@ -197,8 +195,8 @@ func renderPerfProfilerToolbar(c *ui.Ctx, st *Store, subView *ui.State[perfSubVi
 		})
 
 		// Row 2: Zoom presets + +/-/pan | Latest + buffer counter (strict single line).
-		ui.Row(c.KeyStr("tb-r2")).W(ui.Fill).H(ui.Px(24)).Gap(4).Align(ui.AlignSpaceBetween, ui.AlignCenter).Body(func() {
-			ui.Row(c.KeyStr("l")).Gap(4).Align(ui.AlignStart, ui.AlignCenter).Shrink(0).Body(func() {
+		ui.Row(c).W(ui.Fill).H(ui.Px(24)).Gap(4).Align(ui.AlignSpaceBetween, ui.AlignCenter).Body(func() {
+			ui.Row(c).Gap(4).Align(ui.AlignStart, ui.AlignCenter).Shrink(0).Body(func() {
 				zoomPresets := []struct {
 					win   int
 					label string
@@ -212,7 +210,7 @@ func renderPerfProfilerToolbar(c *ui.Ctx, st *Store, subView *ui.State[perfSubVi
 				if narrow {
 					segPadX = 4
 				}
-				ui.Row(c.KeyStr("zoom-seg")).
+				ui.Row(c).
 					H(ui.Px(22)).
 					Pad(ui.PadAll(2)).
 					Gap(2).
@@ -221,7 +219,7 @@ func renderPerfProfilerToolbar(c *ui.Ctx, st *Store, subView *ui.State[perfSubVi
 					Border(ui.Border{Width: 1, Color: ColHairline}).
 					Align(ui.AlignStart, ui.AlignCenter).
 					Body(func() {
-						for _, zp := range zoomPresets {
+						for i, zp := range zoomPresets {
 							zp := zp
 							active := zoomWin == zp.win || (zp.win == 480 && totalFrames > 0 && zoomWin >= totalFrames && zp.label == "All" && zoomWin > 240)
 							fg := ColTextMuted
@@ -230,44 +228,46 @@ func renderPerfProfilerToolbar(c *ui.Ctx, st *Store, subView *ui.State[perfSubVi
 								fg = ColTextStrong
 								bg = ColActive
 							}
-							btn := control.Button(c.KeyStr(fmt.Sprintf("z%d", zp.win)), func() {
-								next := vp
-								if zp.win == 480 && totalFrames > 0 {
-									next = vp.FitAll(totalFrames, 8)
-								} else {
-									next.Span = float64(zp.win)
-									if st.PerfZoomWindow != nil {
-										st.PerfZoomWindow.Set(zp.win)
+							ui.Key(c, i, func() {
+								btn := control.Button(c, func() {
+									next := vp
+									if zp.win == 480 && totalFrames > 0 {
+										next = vp.FitAll(totalFrames, 8)
+									} else {
+										next.Span = float64(zp.win)
+										if st.PerfZoomWindow != nil {
+											st.PerfZoomWindow.Set(zp.win)
+										}
 									}
+									st.SyncTimelineViewport(next)
+								}, control.ButtonOpts{
+									Label:  fmt.Sprintf("Zoom %s window", zp.label),
+									TestID: fmt.Sprintf("perf-zoom-%d", zp.win),
+								}).
+									H(ui.Px(16)).
+									Pad(ui.PadTRBL(0, segPadX, 0, segPadX)).
+									Radius(CtrlRadius-2).
+									Align(ui.AlignCenter, ui.AlignCenter)
+								if bg.A > 0 {
+									btn = btn.Bg(bg)
+								} else {
+									btn = btn.HoverBg(ColHover).PressBg(ColActive).LookTransition()
 								}
-								st.SyncTimelineViewport(next)
-							}, control.ButtonOpts{
-								Label:  fmt.Sprintf("Zoom %s window", zp.label),
-								TestID: fmt.Sprintf("perf-zoom-%d", zp.win),
-							}).
-								H(ui.Px(16)).
-								Pad(ui.PadTRBL(0, segPadX, 0, segPadX)).
-								Radius(CtrlRadius-2).
-								Align(ui.AlignCenter, ui.AlignCenter)
-							if bg.A > 0 {
-								btn = btn.Bg(bg)
-							} else {
-								btn = btn.HoverBg(ColHover).PressBg(ColActive).LookTransition()
-							}
-							btn.Body(func() {
-								ui.Text(c, zp.label, StyleMonoSmall()).Fg(fg).NoWrap(true)
+								btn.Body(func() {
+									ui.Text(c, zp.label, StyleMonoSmall()).Fg(fg).NoWrap(true)
+								})
 							})
 						}
 					})
 
-				DevIconButton(c.KeyStr("zoom-in"), icon.ZoomIn, BtnSecondary, DevButtonOpts{
+				DevIconButton(c, icon.ZoomIn, BtnSecondary, DevButtonOpts{
 					Compact:   true,
 					TestID:    "perf-zoom-in",
 					AriaLabel: "Zoom in timeline",
 				}, func() {
 					st.SyncTimelineViewport(vp.ZoomAt(0.75, 0.5, totalFrames, 8, maxSpan))
 				})
-				DevIconButton(c.KeyStr("zoom-out"), icon.ZoomOut, BtnSecondary, DevButtonOpts{
+				DevIconButton(c, icon.ZoomOut, BtnSecondary, DevButtonOpts{
 					Compact:   true,
 					TestID:    "perf-zoom-out",
 					AriaLabel: "Zoom out timeline",
@@ -276,14 +276,14 @@ func renderPerfProfilerToolbar(c *ui.Ctx, st *Store, subView *ui.State[perfSubVi
 				})
 
 				panStep := max(vp.Span*0.25, 4)
-				DevButton(c.KeyStr("pan-prev"), "‹", BtnSecondary, DevButtonOpts{
+				DevButton(c, "‹", BtnSecondary, DevButtonOpts{
 					Compact:   true,
 					TestID:    "perf-pan-prev",
 					AriaLabel: "Pan earlier frames",
 				}, func() {
 					st.SyncTimelineViewport(vp.PanBy(-panStep, totalFrames, 8, maxSpan))
 				})
-				DevButton(c.KeyStr("pan-next"), "›", BtnSecondary, DevButtonOpts{
+				DevButton(c, "›", BtnSecondary, DevButtonOpts{
 					Compact:   true,
 					TestID:    "perf-pan-next",
 					AriaLabel: "Pan newer frames",
@@ -292,13 +292,13 @@ func renderPerfProfilerToolbar(c *ui.Ctx, st *Store, subView *ui.State[perfSubVi
 				})
 			})
 
-			ui.Row(c.KeyStr("r")).Gap(4).Align(ui.AlignEnd, ui.AlignCenter).Shrink(0).Body(func() {
+			ui.Row(c).Gap(4).Align(ui.AlignEnd, ui.AlignCenter).Shrink(0).Body(func() {
 				following := vp.FollowLive && panOff == 0
 				latestVariant := BtnToggle
 				if following {
 					latestVariant = BtnQuiet
 				}
-				DevButton(c.KeyStr("pan-latest"), latestLbl, latestVariant, DevButtonOpts{
+				DevButton(c, latestLbl, latestVariant, DevButtonOpts{
 					Icon:      icon.Play,
 					HasIcon:   true,
 					Compact:   true,
@@ -313,7 +313,9 @@ func renderPerfProfilerToolbar(c *ui.Ctx, st *Store, subView *ui.State[perfSubVi
 					st.SyncTimelineViewport(next)
 				})
 				if showCounter {
-					DevBadge(c.KeyStr("buf-cap"), fmt.Sprintf("%d/%df", totalFrames, maxPerfFrameWindow), ColTextMuted, ColWell, ColHairline)
+					ui.Key(c, "buf-cap", func() {
+						DevBadge(c, fmt.Sprintf("%d/%df", totalFrames, maxPerfFrameWindow), ColTextMuted, ColWell, ColHairline)
+					})
 				}
 			})
 		})
@@ -382,7 +384,7 @@ func renderTimelineKPIStrip(c *ui.Ctx, snap perfSnapshot, window []probe.FrameRe
 	}
 
 	// Responsive fixed-row KPI grid: 1x6 when wide, 2x3 when narrow (zero live reflow).
-	ui.Box(c.KeyStr("kpi-strip")).W(ui.Fill).H(ui.Hug).
+	ui.Box(c).W(ui.Fill).H(ui.Hug).
 		Bg(ColWell).
 		Pad(ui.PadXY(10, 8)).
 		Access(ui.Access{
@@ -392,26 +394,30 @@ func renderTimelineKPIStrip(c *ui.Ctx, snap perfSnapshot, window []probe.FrameRe
 		}).
 		Body(func() {
 			if vpW >= 640 {
-				ui.Row(c.KeyStr("kpi-r1")).W(ui.Fill).H(ui.Hug).Gap(6).Body(func() {
-					DevMetricCell(c.KeyStr("fps"), "FPS", fpsStr, avgCol)
-					DevMetricCell(c.KeyStr("last"), "LAST", lastStr, lastCol)
-					DevMetricCell(c.KeyStr("p95"), "P95", p95Str, p95Col)
-					DevMetricCell(c.KeyStr("max"), "MAX", maxStr, maxCol)
-					DevMetricCell(c.KeyStr("budget"), "BUDGET", fmt.Sprintf("%.1fms", budgetMS), budgetCol)
-					DevMetricCell(c.KeyStr("scene"), "PRIMS/B", fmt.Sprintf("%d/%d", prims, batches), ColBlue)
+				ui.Key(c, "wide", func() {
+					ui.Row(c).W(ui.Fill).H(ui.Hug).Gap(6).Body(func() {
+						DevMetricCell(c, "FPS", fpsStr, avgCol)
+						DevMetricCell(c, "LAST", lastStr, lastCol)
+						DevMetricCell(c, "P95", p95Str, p95Col)
+						DevMetricCell(c, "MAX", maxStr, maxCol)
+						DevMetricCell(c, "BUDGET", fmt.Sprintf("%.1fms", budgetMS), budgetCol)
+						DevMetricCell(c, "PRIMS/B", fmt.Sprintf("%d/%d", prims, batches), ColBlue)
+					})
 				})
 				return
 			}
-			ui.Col(c.KeyStr("kpi-cols")).W(ui.Fill).H(ui.Hug).Gap(6).Body(func() {
-				ui.Row(c.KeyStr("kpi-r1")).W(ui.Fill).H(ui.Hug).Gap(6).Body(func() {
-					DevMetricCell(c.KeyStr("fps"), "FPS", fpsStr, avgCol)
-					DevMetricCell(c.KeyStr("p95"), "P95", p95Str, p95Col)
-					DevMetricCell(c.KeyStr("max"), "MAX", maxStr, maxCol)
-				})
-				ui.Row(c.KeyStr("kpi-r2")).W(ui.Fill).H(ui.Hug).Gap(6).Body(func() {
-					DevMetricCell(c.KeyStr("last"), "LAST", lastStr, lastCol)
-					DevMetricCell(c.KeyStr("budget"), "BUDGET", fmt.Sprintf("%.1fms", budgetMS), budgetCol)
-					DevMetricCell(c.KeyStr("scene"), "PRIMS/B", fmt.Sprintf("%d/%d", prims, batches), ColBlue)
+			ui.Key(c, "narrow", func() {
+				ui.Col(c).W(ui.Fill).H(ui.Hug).Gap(6).Body(func() {
+					ui.Row(c).W(ui.Fill).H(ui.Hug).Gap(6).Body(func() {
+						DevMetricCell(c, "FPS", fpsStr, avgCol)
+						DevMetricCell(c, "P95", p95Str, p95Col)
+						DevMetricCell(c, "MAX", maxStr, maxCol)
+					})
+					ui.Row(c).W(ui.Fill).H(ui.Hug).Gap(6).Body(func() {
+						DevMetricCell(c, "LAST", lastStr, lastCol)
+						DevMetricCell(c, "BUDGET", fmt.Sprintf("%.1fms", budgetMS), budgetCol)
+						DevMetricCell(c, "PRIMS/B", fmt.Sprintf("%d/%d", prims, batches), ColBlue)
+					})
 				})
 			})
 		})
@@ -484,12 +490,12 @@ func renderTimelineHistogramAndLegend(c *ui.Ctx, st *Store, subView *ui.State[pe
 		activeSel = st.TimelineSelection.Peek().Normalized(len(snap.frames))
 	}
 
-	ui.Col(c.KeyStr("hist-sec")).W(ui.Fill).H(ui.Hug).
+	ui.Col(c).W(ui.Fill).H(ui.Hug).
 		Bg(ColPlate).
 		Pad(ui.PadXY(10, 8)).
 		Gap(6).
 		Body(func() {
-			control.TimelineChart(c.KeyStr("chart"), samples, st.TimelineViewport, func(c *ui.Ctx, parts control.TimelineChartParts) {
+			control.TimelineChart(c, samples, st.TimelineViewport, func(c *ui.Ctx, parts control.TimelineChartParts) {
 				parts.Canvas.
 					W(ui.Fill).
 					H(ui.Px(172)).
@@ -551,11 +557,13 @@ func renderTimelineHistogramAndLegend(c *ui.Ctx, st *Store, subView *ui.State[pe
 			})
 
 			if activeSel.Active && activeSel.End < len(snap.frames) {
-				renderTimelineSelectionBar(c, st, snap.frames, activeSel)
+				ui.Key(c, "sel-bar", func() {
+					renderTimelineSelectionBar(c, st, snap.frames, activeSel)
+				})
 			}
 
 			renderPhaseLegendWrap(c)
-			ui.Text(c.KeyStr("hint"), "Drag to pan (Shift+Drag or Select tool for range) · Wheel to zoom · Minimap to scrub", StyleMonoSmall()).
+			ui.Text(c, "Drag to pan (Shift+Drag or Select tool for range) · Wheel to zoom · Minimap to scrub", StyleMonoSmall()).
 				W(ui.Fill).Fg(ColTextDim).NoWrap(true).Truncate(ui.TruncateEnd)
 		})
 	_ = subView
@@ -589,7 +597,7 @@ func renderTimelineSelectionBar(c *ui.Ctx, st *Store, frames []probe.FrameRecord
 		jankCol = ColCoral
 	}
 
-	ui.Wrap(c.KeyStr("sel-bar")).W(ui.Fill).H(ui.Hug).
+	ui.Wrap(c).W(ui.Fill).H(ui.Hug).
 		Bg(ColIceFill.WithAlpha(0.55)).
 		Pad(ui.PadXY(8, 5)).
 		Gap(6).
@@ -602,16 +610,16 @@ func renderTimelineSelectionBar(c *ui.Ctx, st *Store, frames []probe.FrameRecord
 			TestID: "perf-selection-bar",
 		}).
 		Body(func() {
-			ui.Wrap(c.KeyStr("stats")).Gap(8).Align(ui.AlignStart, ui.AlignCenter).Body(func() {
-				DevBadge(c.KeyStr("rng"), fmt.Sprintf("Slice %d..%d (%df)", sel.Start+1, sel.End+1, len(slice)), ColIce, ColChrome, ColIce.WithAlpha(0.5))
-				renderMonoKV(c.KeyStr("avg"), "Avg", fmt.Sprintf("%.2fms", avgV), ColTextStrong)
-				renderMonoKV(c.KeyStr("p95"), "P95", fmt.Sprintf("%.2fms", p95V), frameBudgetColor(p95V))
-				renderMonoKV(c.KeyStr("max"), "Max", fmt.Sprintf("%.2fms", maxV), frameBudgetColor(maxV))
-				renderMonoKV(c.KeyStr("tot"), "Sum", fmt.Sprintf("%.1fms", sum), ColTextMuted)
-				renderMonoKV(c.KeyStr("jnk"), "Jank", strconv.Itoa(janks), jankCol)
+			ui.Wrap(c).Gap(8).Align(ui.AlignStart, ui.AlignCenter).Body(func() {
+				DevBadge(c, fmt.Sprintf("Slice %d..%d (%df)", sel.Start+1, sel.End+1, len(slice)), ColIce, ColChrome, ColIce.WithAlpha(0.5))
+				renderMonoKV(c, "Avg", fmt.Sprintf("%.2fms", avgV), ColTextStrong)
+				renderMonoKV(c, "P95", fmt.Sprintf("%.2fms", p95V), frameBudgetColor(p95V))
+				renderMonoKV(c, "Max", fmt.Sprintf("%.2fms", maxV), frameBudgetColor(maxV))
+				renderMonoKV(c, "Sum", fmt.Sprintf("%.1fms", sum), ColTextMuted)
+				renderMonoKV(c, "Jank", strconv.Itoa(janks), jankCol)
 			})
-			ui.Row(c.KeyStr("acts")).Gap(4).Align(ui.AlignEnd, ui.AlignCenter).Body(func() {
-				DevButton(c.KeyStr("zoom"), "Zoom Slice", BtnPrimary, DevButtonOpts{
+			ui.Row(c).Gap(4).Align(ui.AlignEnd, ui.AlignCenter).Body(func() {
+				DevButton(c, "Zoom Slice", BtnPrimary, DevButtonOpts{
 					Icon:      icon.ZoomIn,
 					HasIcon:   true,
 					Compact:   true,
@@ -624,7 +632,7 @@ func renderTimelineSelectionBar(c *ui.Ctx, st *Store, frames []probe.FrameRecord
 						FollowLive: false,
 					})
 				})
-				DevButton(c.KeyStr("exp"), "Export", BtnSecondary, DevButtonOpts{
+				DevButton(c, "Export", BtnSecondary, DevButtonOpts{
 					Icon:      icon.Copy,
 					HasIcon:   true,
 					Compact:   true,
@@ -633,7 +641,7 @@ func renderTimelineSelectionBar(c *ui.Ctx, st *Store, frames []probe.FrameRecord
 				}, func() {
 					_, _ = st.ExportPerfTraceJSON()
 				})
-				DevIconButton(c.KeyStr("clr"), icon.Close, BtnQuiet, DevButtonOpts{
+				DevIconButton(c, icon.Close, BtnQuiet, DevButtonOpts{
 					Compact:   true,
 					TestID:    "perf-sel-clear",
 					AriaLabel: "Clear Timeline Selection",
@@ -660,14 +668,16 @@ func renderPhaseLegendWrap(c *ui.Ctx) {
 		{"16.6ms", ColCoral},
 		{"8.3ms", ColAmber},
 	}
-	ui.Wrap(c.KeyStr("legend")).W(ui.Fill).H(ui.Hug).Gap(8).
+	ui.Wrap(c).W(ui.Fill).H(ui.Hug).Gap(8).
 		Align(ui.AlignStart, ui.AlignCenter).
 		Body(func() {
 			for i, it := range items {
 				it := it
-				ui.Row(c.KeyInt(i)).H(ui.Hug).Gap(4).Align(ui.AlignStart, ui.AlignCenter).Body(func() {
-					ui.Box(c).Size(ui.Px(6), ui.Px(6)).Radius(2).Bg(it.col)
-					ui.Text(c, it.label, StyleMonoSmall()).Fg(ColTextMuted).NoWrap(true)
+				ui.Key(c, i, func() {
+					ui.Row(c).H(ui.Hug).Gap(4).Align(ui.AlignStart, ui.AlignCenter).Body(func() {
+						ui.Box(c).Size(ui.Px(6), ui.Px(6)).Radius(2).Bg(it.col)
+						ui.Text(c, it.label, StyleMonoSmall()).Fg(ColTextMuted).NoWrap(true)
+					})
 				})
 			}
 		})
@@ -682,8 +692,8 @@ func renderTimelineBreakdownAndJank(
 	vpW float32,
 ) {
 	renderInspectedFrameStrip(c, st, subView, snap, snap.frames, hoveredIdx, selFrameIdx, vpW)
-	HairlineH(c.KeyStr("brk-sep"))
-	ui.Box(c.KeyStr("jank-pad")).W(ui.Fill).H(ui.Hug).Bg(ColWell).Pad(ui.PadXY(10, 10)).Body(func() {
+	HairlineH(c)
+	ui.Box(c).W(ui.Fill).H(ui.Hug).Bg(ColWell).Pad(ui.PadXY(10, 10)).Body(func() {
 		renderJankTriageSection(c, st, subView, snap)
 	})
 }
@@ -698,31 +708,33 @@ func renderInspectedFrameStrip(
 	vpW float32,
 ) {
 	// Fixed-height 2-row breakdown strip: hovering frames with varying flags causes 0px vertical reflow.
-	renderPhaseCell := func(key, name, val string, col ui.Color) {
-		ui.Row(c.KeyStr(key)).W(ui.Flex(1)).MinW(ui.Px(0)).H(ui.Px(18)).Gap(3).Align(ui.AlignStart, ui.AlignCenter).Body(func() {
-			ui.Box(c.KeyStr("d")).Size(ui.Px(5), ui.Px(5)).Radius(2.5).Bg(col).Shrink(0)
-			ui.Text(c.KeyStr("k"), name, StyleMonoSmall()).Fg(ColTextDim).NoWrap(true).Shrink(0)
-			ui.Text(c.KeyStr("v"), val, StyleMonoSmall()).Fg(col).NoWrap(true).Truncate(ui.TruncateEnd).Shrink(1).MinW(ui.Px(0))
+	renderPhaseCell := func(name, val string, col ui.Color) {
+		ui.Row(c).W(ui.Flex(1)).MinW(ui.Px(0)).H(ui.Px(18)).Gap(3).Align(ui.AlignStart, ui.AlignCenter).Body(func() {
+			ui.Box(c).Size(ui.Px(5), ui.Px(5)).Radius(2.5).Bg(col).Shrink(0)
+			ui.Text(c, name, StyleMonoSmall()).Fg(ColTextDim).NoWrap(true).Shrink(0)
+			ui.Text(c, val, StyleMonoSmall()).Fg(col).NoWrap(true).Truncate(ui.TruncateEnd).Shrink(1).MinW(ui.Px(0))
 		})
 	}
 
 	if len(frames) == 0 {
-		ui.Box(c.KeyStr("empty-strip")).W(ui.Fill).H(ui.Px(34)).
-			Bg(ColChrome).Pad(ui.PadXY(10, 6)).
-			Access(ui.Access{
-				Role:   input.RoleGroup,
-				Label:  "Inspected Frame Breakdown",
-				TestID: "perf-frame-breakdown",
-			}).
-			Body(func() {
-				ui.Row(c.KeyStr("r1")).Fill().Gap(6).Align(ui.AlignSpaceBetween, ui.AlignCenter).Body(func() {
-					ui.Text(c, "No frames recorded yet — interact with app.", StyleMonoSmall()).
-						Fg(ColTextDim).NoWrap(true).Truncate(ui.TruncateEnd).Shrink(1).MinW(ui.Px(0))
-					ui.Row(c.KeyStr("q")).Gap(4).Shrink(0).Body(func() {
-						renderQuickSubButtons(c, st, subView, true)
+		ui.Key(c, "empty-strip", func() {
+			ui.Box(c).W(ui.Fill).H(ui.Px(34)).
+				Bg(ColChrome).Pad(ui.PadXY(10, 6)).
+				Access(ui.Access{
+					Role:   input.RoleGroup,
+					Label:  "Inspected Frame Breakdown",
+					TestID: "perf-frame-breakdown",
+				}).
+				Body(func() {
+					ui.Row(c).Fill().Gap(6).Align(ui.AlignSpaceBetween, ui.AlignCenter).Body(func() {
+						ui.Text(c, "No frames recorded yet — interact with app.", StyleMonoSmall()).
+							Fg(ColTextDim).NoWrap(true).Truncate(ui.TruncateEnd).Shrink(1).MinW(ui.Px(0))
+						ui.Row(c).Gap(4).Shrink(0).Body(func() {
+							renderQuickSubButtons(c, st, subView, true)
+						})
 					})
 				})
-			})
+		})
 		return
 	}
 
@@ -755,87 +767,97 @@ func renderInspectedFrameStrip(
 		meta += " · Root"
 	}
 
-	// Fixed-height breakdown strip keyed strictly by viewport width so hovering across frames has 0px reflow.
-	ui.Box(c.KeyStr("strip")).W(ui.Fill).H(ui.Hug).
-		Bg(ColChrome).
-		Pad(ui.PadXY(10, 6)).
-		Access(ui.Access{
-			Role:   input.RoleGroup,
-			Label:  "Inspected Frame Breakdown",
-			TestID: "perf-frame-breakdown",
-		}).
-		Body(func() {
-			if vpW >= 660 {
-				ui.Row(c.KeyStr("r1")).W(ui.Fill).H(ui.Px(22)).Gap(6).Align(ui.AlignSpaceBetween, ui.AlignCenter).Body(func() {
-					ui.Row(c.KeyStr("l")).Gap(6).Align(ui.AlignStart, ui.AlignCenter).Shrink(1).MinW(ui.Px(0)).Body(func() {
-						DevBadge(c, tag, tagCol, ColWell, tagCol.WithAlpha(0.45)).Shrink(0)
-						ui.Text(c.KeyStr("meta"), meta, StyleMonoSmall()).Fg(totCol).NoWrap(true).Shrink(0)
-						ui.Text(c.KeyStr("phases"),
-							fmt.Sprintf("B:%.1f L:%.1f C:%.1f S:%.1f E:%.1f P:%.1f",
-								durMS(rec.Phases[probe.PhaseBuild]),
-								durMS(rec.Phases[probe.PhaseLayout]),
-								durMS(rec.Phases[probe.PhaseCommit]),
-								durMS(rec.Phases[probe.PhaseCompile]),
-								durMS(rec.Phases[probe.PhaseGPUEncode]),
-								durMS(rec.Phases[probe.PhaseGPUPresent])),
-							StyleMonoSmall()).Fg(ColTextMuted).NoWrap(true).Truncate(ui.TruncateEnd).Shrink(1).MinW(ui.Px(0))
-					})
-					ui.Row(c.KeyStr("r")).Gap(4).Align(ui.AlignEnd, ui.AlignCenter).Shrink(0).Body(func() {
-						if hasCap {
-							DevButton(c.KeyStr("jump-cap"), fmt.Sprintf("Cap #%d", capID), BtnToggle, DevButtonOpts{
-								Icon:      icon.Film,
-								HasIcon:   true,
-								Compact:   true,
-								Active:    true,
-								Accent:    ColIce,
-								Fill:      ColIceFill,
-								TestID:    "perf-frame-jump-capture",
-								AriaLabel: fmt.Sprintf("Inspect Capture #%d", capID),
-							}, func() {
-								st.JumpToCapture(capID)
-								subView.Set(perfSubScrubber)
+	ui.Key(c, "strip", func() {
+		// Fixed-height breakdown strip keyed strictly by viewport width so hovering across frames has 0px reflow.
+		ui.Box(c).W(ui.Fill).H(ui.Hug).
+			Bg(ColChrome).
+			Pad(ui.PadXY(10, 6)).
+			Access(ui.Access{
+				Role:   input.RoleGroup,
+				Label:  "Inspected Frame Breakdown",
+				TestID: "perf-frame-breakdown",
+			}).
+			Body(func() {
+				if vpW >= 660 {
+					ui.Key(c, "wide", func() {
+						ui.Row(c).W(ui.Fill).H(ui.Px(22)).Gap(6).Align(ui.AlignSpaceBetween, ui.AlignCenter).Body(func() {
+							ui.Row(c).Gap(6).Align(ui.AlignStart, ui.AlignCenter).Shrink(1).MinW(ui.Px(0)).Body(func() {
+								DevBadge(c, tag, tagCol, ColWell, tagCol.WithAlpha(0.45)).Shrink(0)
+								ui.Text(c, meta, StyleMonoSmall()).Fg(totCol).NoWrap(true).Shrink(0)
+								ui.Text(c,
+									fmt.Sprintf("B:%.1f L:%.1f C:%.1f S:%.1f E:%.1f P:%.1f",
+										durMS(rec.Phases[probe.PhaseBuild]),
+										durMS(rec.Phases[probe.PhaseLayout]),
+										durMS(rec.Phases[probe.PhaseCommit]),
+										durMS(rec.Phases[probe.PhaseCompile]),
+										durMS(rec.Phases[probe.PhaseGPUEncode]),
+										durMS(rec.Phases[probe.PhaseGPUPresent])),
+									StyleMonoSmall()).Fg(ColTextMuted).NoWrap(true).Truncate(ui.TruncateEnd).Shrink(1).MinW(ui.Px(0))
 							})
-						}
-						renderQuickSubButtons(c, st, subView, hasCap)
-					})
-				})
-				return
-			}
-			ui.Col(c.KeyStr("col2")).W(ui.Fill).H(ui.Px(46)).Gap(4).Body(func() {
-				ui.Row(c.KeyStr("r1")).W(ui.Fill).H(ui.Px(22)).Gap(6).Align(ui.AlignSpaceBetween, ui.AlignCenter).Body(func() {
-					ui.Row(c.KeyStr("l")).Gap(6).Align(ui.AlignStart, ui.AlignCenter).Shrink(1).MinW(ui.Px(0)).Body(func() {
-						DevBadge(c, tag, tagCol, ColWell, tagCol.WithAlpha(0.45)).Shrink(0)
-						ui.Text(c.KeyStr("meta"), meta, StyleMonoSmall()).Fg(totCol).NoWrap(true).Truncate(ui.TruncateEnd).Shrink(1).MinW(ui.Px(0))
-					})
-					ui.Row(c.KeyStr("r")).Gap(4).Align(ui.AlignEnd, ui.AlignCenter).Shrink(0).Body(func() {
-						if hasCap {
-							DevButton(c.KeyStr("jump-cap"), fmt.Sprintf("#%d", capID), BtnToggle, DevButtonOpts{
-								Icon:      icon.Film,
-								HasIcon:   true,
-								Compact:   true,
-								Active:    true,
-								Accent:    ColIce,
-								Fill:      ColIceFill,
-								TestID:    "perf-frame-jump-capture",
-								AriaLabel: fmt.Sprintf("Inspect Capture #%d", capID),
-							}, func() {
-								st.JumpToCapture(capID)
-								subView.Set(perfSubScrubber)
+							ui.Row(c).Gap(4).Align(ui.AlignEnd, ui.AlignCenter).Shrink(0).Body(func() {
+								if hasCap {
+									ui.Key(c, "jump-cap", func() {
+										DevButton(c, fmt.Sprintf("Cap #%d", capID), BtnToggle, DevButtonOpts{
+											Icon:      icon.Film,
+											HasIcon:   true,
+											Compact:   true,
+											Active:    true,
+											Accent:    ColIce,
+											Fill:      ColIceFill,
+											TestID:    "perf-frame-jump-capture",
+											AriaLabel: fmt.Sprintf("Inspect Capture #%d", capID),
+										}, func() {
+											st.JumpToCapture(capID)
+											subView.Set(perfSubScrubber)
+										})
+									})
+								}
+								renderQuickSubButtons(c, st, subView, hasCap)
 							})
-						}
-						renderQuickSubButtons(c, st, subView, true)
+						})
 					})
-				})
-				ui.Row(c.KeyStr("r2")).W(ui.Fill).H(ui.Px(20)).Gap(4).Body(func() {
-					renderPhaseCell("b", "B", fmt.Sprintf("%.1f", durMS(rec.Phases[probe.PhaseBuild])), ColIce)
-					renderPhaseCell("l", "L", fmt.Sprintf("%.1f", durMS(rec.Phases[probe.PhaseLayout])), ColViolet)
-					renderPhaseCell("cm", "C", fmt.Sprintf("%.1f", durMS(rec.Phases[probe.PhaseCommit])), ColBlue)
-					renderPhaseCell("cp", "S", fmt.Sprintf("%.1f", durMS(rec.Phases[probe.PhaseCompile])), ColAmber)
-					renderPhaseCell("ge", "E", fmt.Sprintf("%.1f", durMS(rec.Phases[probe.PhaseGPUEncode])), ColEmerald)
-					renderPhaseCell("gp", "P", fmt.Sprintf("%.1f", durMS(rec.Phases[probe.PhaseGPUPresent])), ColOrange)
+					return
+				}
+				ui.Key(c, "narrow", func() {
+					ui.Col(c).W(ui.Fill).H(ui.Px(46)).Gap(4).Body(func() {
+						ui.Row(c).W(ui.Fill).H(ui.Px(22)).Gap(6).Align(ui.AlignSpaceBetween, ui.AlignCenter).Body(func() {
+							ui.Row(c).Gap(6).Align(ui.AlignStart, ui.AlignCenter).Shrink(1).MinW(ui.Px(0)).Body(func() {
+								DevBadge(c, tag, tagCol, ColWell, tagCol.WithAlpha(0.45)).Shrink(0)
+								ui.Text(c, meta, StyleMonoSmall()).Fg(totCol).NoWrap(true).Truncate(ui.TruncateEnd).Shrink(1).MinW(ui.Px(0))
+							})
+							ui.Row(c).Gap(4).Align(ui.AlignEnd, ui.AlignCenter).Shrink(0).Body(func() {
+								if hasCap {
+									ui.Key(c, "jump-cap", func() {
+										DevButton(c, fmt.Sprintf("#%d", capID), BtnToggle, DevButtonOpts{
+											Icon:      icon.Film,
+											HasIcon:   true,
+											Compact:   true,
+											Active:    true,
+											Accent:    ColIce,
+											Fill:      ColIceFill,
+											TestID:    "perf-frame-jump-capture",
+											AriaLabel: fmt.Sprintf("Inspect Capture #%d", capID),
+										}, func() {
+											st.JumpToCapture(capID)
+											subView.Set(perfSubScrubber)
+										})
+									})
+								}
+								renderQuickSubButtons(c, st, subView, true)
+							})
+						})
+						ui.Row(c).W(ui.Fill).H(ui.Px(20)).Gap(4).Body(func() {
+							renderPhaseCell("B", fmt.Sprintf("%.1f", durMS(rec.Phases[probe.PhaseBuild])), ColIce)
+							renderPhaseCell("L", fmt.Sprintf("%.1f", durMS(rec.Phases[probe.PhaseLayout])), ColViolet)
+							renderPhaseCell("C", fmt.Sprintf("%.1f", durMS(rec.Phases[probe.PhaseCommit])), ColBlue)
+							renderPhaseCell("S", fmt.Sprintf("%.1f", durMS(rec.Phases[probe.PhaseCompile])), ColAmber)
+							renderPhaseCell("E", fmt.Sprintf("%.1f", durMS(rec.Phases[probe.PhaseGPUEncode])), ColEmerald)
+							renderPhaseCell("P", fmt.Sprintf("%.1f", durMS(rec.Phases[probe.PhaseGPUPresent])), ColOrange)
+						})
+					})
 				})
 			})
-		})
+	})
 }
 
 func renderQuickSubButtons(c *ui.Ctx, st *Store, subView *ui.State[perfSubView], iconCompact bool) {
@@ -843,7 +865,7 @@ func renderQuickSubButtons(c *ui.Ctx, st *Store, subView *ui.State[perfSubView],
 	if iconCompact {
 		l1Lbl, scrubLbl, pixLbl = "", "", ""
 	}
-	DevButton(c.KeyStr("go-l1"), l1Lbl, BtnQuiet, DevButtonOpts{
+	DevButton(c, l1Lbl, BtnQuiet, DevButtonOpts{
 		Icon:      icon.Cpu,
 		HasIcon:   true,
 		Compact:   true,
@@ -852,7 +874,7 @@ func renderQuickSubButtons(c *ui.Ctx, st *Store, subView *ui.State[perfSubView],
 	}, func() {
 		st.JumpToL1()
 	})
-	DevButton(c.KeyStr("go-scrub"), scrubLbl, BtnQuiet, DevButtonOpts{
+	DevButton(c, scrubLbl, BtnQuiet, DevButtonOpts{
 		Icon:      icon.Film,
 		HasIcon:   true,
 		Compact:   true,
@@ -861,7 +883,7 @@ func renderQuickSubButtons(c *ui.Ctx, st *Store, subView *ui.State[perfSubView],
 	}, func() {
 		subView.Set(perfSubScrubber)
 	})
-	DevButton(c.KeyStr("go-pixel"), pixLbl, BtnQuiet, DevButtonOpts{
+	DevButton(c, pixLbl, BtnQuiet, DevButtonOpts{
 		Icon:      icon.Target,
 		HasIcon:   true,
 		Compact:   true,

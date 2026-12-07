@@ -80,43 +80,49 @@ func renderAtlasPanel(c *ui.Ctx, st *Store) {
 	}
 	panel.Body(func() {
 		// Fixed equal-width 3-column KPI grid (zero live reflow across 300..960px).
-		ui.Row(c.KeyStr("summary")).
+		ui.Row(c).
 			W(ui.Fill).
 			H(ui.Hug).
 			Bg(ColChrome).
 			Pad(ui.PadXY(8, 6)).
 			Gap(6).
 			Body(func() {
-				DevMetricCell(c.KeyStr("backing"), "GPU BACKING", fmtBytes(reportedTotal), ColTextStrong)
-				DevMetricCell(c.KeyStr("pages"), "ATLAS PAGES", fmt.Sprintf("%d (%d/%d)", totalPages, totalActive, totalPinned), ColIce)
-				DevMetricCell(c.KeyStr("images"), "IMAGES", fmt.Sprintf("%d (%s)", atlas.ImageCount, fmtBytes(atlas.ImageBytes)), ColOrange)
+				DevMetricCell(c, "GPU BACKING", fmtBytes(reportedTotal), ColTextStrong)
+				DevMetricCell(c, "ATLAS PAGES", fmt.Sprintf("%d (%d/%d)", totalPages, totalActive, totalPinned), ColIce)
+				DevMetricCell(c, "IMAGES", fmt.Sprintf("%d (%s)", atlas.ImageCount, fmtBytes(atlas.ImageBytes)), ColOrange)
 			})
 		HairlineH(c)
 
 		// Memory breakdown legend (fixed 2-column rows) & proportional bar.
-		ui.Col(c.KeyStr("mem")).W(ui.Fill).H(ui.Hug).Pad(ui.PadXY(8, 6)).Gap(5).Body(func() {
-			ui.Col(c.KeyStr("legend")).W(ui.Fill).H(ui.Hug).Gap(3).Body(func() {
+		ui.Col(c).W(ui.Fill).H(ui.Hug).Pad(ui.PadXY(8, 6)).Gap(5).Body(func() {
+			ui.Col(c).W(ui.Fill).H(ui.Hug).Gap(3).Body(func() {
 				for i := 0; i < len(slices); i += 2 {
 					rowIdx := i / 2
-					ui.Row(c.KeyInt(rowIdx)).W(ui.Fill).H(ui.Px(16)).Gap(8).Body(func() {
-						for j := 0; j < 2; j++ {
-							idx := i + j
-							if idx >= len(slices) {
-								ui.Spacer(c.KeyInt(j)).W(ui.Flex(1)).MinW(ui.Px(0))
-								continue
+					ui.Key(c, rowIdx, func() {
+						ui.Row(c).W(ui.Fill).H(ui.Px(16)).Gap(8).Body(func() {
+							for j := 0; j < 2; j++ {
+								idx := i + j
+								ui.Key(c, j, func() {
+									if idx >= len(slices) {
+										ui.Spacer(c).W(ui.Flex(1)).MinW(ui.Px(0))
+										return
+									}
+									s := slices[idx]
+									ui.Key(c, s.key, func() {
+										ui.Row(c).W(ui.Flex(1)).MinW(ui.Px(0)).H(ui.Fill).Align(ui.AlignStart, ui.AlignCenter).Gap(4).Body(func() {
+											ui.Box(c).Size(ui.Px(6), ui.Px(6)).Radius(2).Bg(s.color).Shrink(0)
+											ui.Text(c, s.label, StyleMonoSmall()).Fg(ColTextMuted).NoWrap(true).Shrink(0)
+											ui.Text(c, fmtBytes(s.bytes), StyleMonoSmall()).Fg(ColTextStrong).NoWrap(true).Truncate(ui.TruncateEnd).Shrink(1).MinW(ui.Px(0))
+										})
+									})
+								})
 							}
-							s := slices[idx]
-							ui.Row(c.KeyStr(s.key)).W(ui.Flex(1)).MinW(ui.Px(0)).H(ui.Fill).Align(ui.AlignStart, ui.AlignCenter).Gap(4).Body(func() {
-								ui.Box(c).Size(ui.Px(6), ui.Px(6)).Radius(2).Bg(s.color).Shrink(0)
-								ui.Text(c.KeyStr("lbl"), s.label, StyleMonoSmall()).Fg(ColTextMuted).NoWrap(true).Shrink(0)
-								ui.Text(c.KeyStr("val"), fmtBytes(s.bytes), StyleMonoSmall()).Fg(ColTextStrong).NoWrap(true).Truncate(ui.TruncateEnd).Shrink(1).MinW(ui.Px(0))
-							})
-						}
+						})
 					})
 				}
 			})
 
-			ui.Row(c.KeyStr("mem-bar")).W(ui.Fill).H(ui.Px(8)).
+			ui.Row(c).W(ui.Fill).H(ui.Px(8)).
 				Radius(3).
 				Bg(ColWell).
 				Border(ui.Border{Width: 1, Color: ColHairline}).
@@ -133,26 +139,30 @@ func renderAtlasPanel(c *ui.Ctx, st *Store) {
 							continue
 						}
 						hasAny = true
-						ui.Box(c.KeyStr(s.key)).
-							W(ui.Flex(float32(s.bytes))).
-							H(ui.Fill).
-							Bg(s.color)
+						ui.Key(c, s.key, func() {
+							ui.Box(c).
+								W(ui.Flex(float32(s.bytes))).
+								H(ui.Fill).
+								Bg(s.color)
+						})
 					}
 					if !hasAny {
-						ui.Box(c.KeyStr("empty")).W(ui.Fill).H(ui.Fill).Bg(ColTrackBg)
+						ui.Key(c, "empty", func() {
+							ui.Box(c).W(ui.Fill).H(ui.Fill).Bg(ColTrackBg)
+						})
 					}
 				})
 		})
 		HairlineH(c)
 
-		SectionHeader(c.KeyStr("tiers-hdr"), "ATLAS TIERS", func() {
+		SectionHeader(c, "ATLAS TIERS", func() {
 			ui.Text(c, fmt.Sprintf("%d tiers · %d pages", len(atlas.Kinds), totalPages), StyleMonoSmall()).
 				Fg(ColTextDim).NoWrap(true).Shrink(0)
 		})
 		HairlineH(c)
 
 		if len(atlas.Kinds) == 0 {
-			ui.Row(c.KeyStr("empty-tiers")).W(ui.Fill).H(ui.Hug).
+			ui.Row(c).W(ui.Fill).H(ui.Hug).
 				Pad(ui.PadXY(8, 10)).
 				Align(ui.AlignStart, ui.AlignCenter).
 				Body(func() {
@@ -163,10 +173,12 @@ func renderAtlasPanel(c *ui.Ctx, st *Store) {
 		}
 
 		for i, k := range atlas.Kinds {
-			renderAtlasTierRow(c.KeyInt(i), k)
-			if i+1 < len(atlas.Kinds) {
-				HairlineH(c.KeyStr("sep-" + k.Kind))
-			}
+			ui.Key(c, i, func() {
+				renderAtlasTierRow(c, k)
+				if i+1 < len(atlas.Kinds) {
+					HairlineH(c)
+				}
+			})
 		}
 	})
 }
@@ -190,10 +202,10 @@ func renderAtlasTierRow(c *ui.Ctx, k AtlasKindStats) {
 		Gap(4).
 		Body(func() {
 			// Fixed single-line tier header (truncates details safely down to 300px without wrap reflow).
-			ui.Row(c.KeyStr("hdr")).W(ui.Fill).H(ui.Px(20)).Gap(6).
+			ui.Row(c).W(ui.Fill).H(ui.Px(20)).Gap(6).
 				Align(ui.AlignSpaceBetween, ui.AlignCenter).
 				Body(func() {
-					ui.Row(c.KeyStr("left")).H(ui.Fill).Gap(6).Align(ui.AlignStart, ui.AlignCenter).Shrink(1).MinW(ui.Px(0)).Body(func() {
+					ui.Row(c).H(ui.Fill).Gap(6).Align(ui.AlignStart, ui.AlignCenter).Shrink(1).MinW(ui.Px(0)).Body(func() {
 						Chip(c, atlasTierDisplayName(k.Kind), tierCol, tierCol.WithAlpha(0.16)).Shrink(0)
 						metaTxt := fmt.Sprintf("%d/%d act · %d pin", k.ActivePages, k.Pages, k.PinnedPages)
 						metaCol := ColTextMuted
@@ -204,29 +216,37 @@ func renderAtlasTierRow(c *ui.Ctx, k AtlasKindStats) {
 						ui.Text(c, metaTxt, StyleMonoSmall()).Fg(metaCol).NoWrap(true).Truncate(ui.TruncateEnd).Shrink(1).MinW(ui.Px(0))
 					})
 
-					ui.Row(c.KeyStr("right")).H(ui.Fill).Gap(6).Align(ui.AlignEnd, ui.AlignCenter).Shrink(0).Body(func() {
+					ui.Row(c).H(ui.Fill).Gap(6).Align(ui.AlignEnd, ui.AlignCenter).Shrink(0).Body(func() {
 						if k.TotalArea > 0 {
-							ui.RichText(c,
-								ui.TextSpan{Text: fmt.Sprintf("%d/%d ", k.UsedArea, k.TotalArea), Color: ColTextMuted},
-								ui.TextSpan{Text: fmt.Sprintf("%.1f%%", fillPct), Color: tierCol},
-							).TextStyle(StyleMonoSmall()).NoWrap(true)
+							ui.Key(c, "area", func() {
+								ui.RichText(c,
+									ui.TextSpan{Text: fmt.Sprintf("%d/%d ", k.UsedArea, k.TotalArea), Color: ColTextMuted},
+									ui.TextSpan{Text: fmt.Sprintf("%.1f%%", fillPct), Color: tierCol},
+								).TextStyle(StyleMonoSmall()).NoWrap(true)
+							})
 						} else {
-							ui.Text(c, fmt.Sprintf("%.1f%%", fillPct), StyleMonoSmall()).Fg(tierCol).NoWrap(true)
+							ui.Key(c, "pct", func() {
+								ui.Text(c, fmt.Sprintf("%.1f%%", fillPct), StyleMonoSmall()).Fg(tierCol).NoWrap(true)
+							})
 						}
 						if k.BackingBytes > 0 {
-							ui.Text(c, fmtBytes(uint64(k.BackingBytes)), StyleMonoSmall()).Fg(ColText).NoWrap(true)
+							ui.Key(c, "bytes", func() {
+								ui.Text(c, fmtBytes(uint64(k.BackingBytes)), StyleMonoSmall()).Fg(ColText).NoWrap(true)
+							})
 						}
 					})
 				})
 
 			// Crisp 6px occupancy progress track.
-			ui.Row(c.KeyStr("track")).W(ui.Fill).H(ui.Px(6)).
+			ui.Row(c).W(ui.Fill).H(ui.Px(6)).
 				Radius(3).
 				Bg(ColTrackBg).
 				Clip(ui.ClipRounded).
 				Body(func() {
 					if fillRatio > 0 {
-						ui.Box(c.KeyStr("fill")).W(ui.Pct(max(fillRatio, 0.005))).H(ui.Fill).Bg(tierCol)
+						ui.Key(c, "fill", func() {
+							ui.Box(c).W(ui.Pct(max(fillRatio, 0.005))).H(ui.Fill).Bg(tierCol)
+						})
 					}
 				})
 
@@ -235,7 +255,7 @@ func renderAtlasTierRow(c *ui.Ctx, k AtlasKindStats) {
 			if k.Pages == 0 {
 				gridH = 14
 			}
-			ui.Box(c.KeyStr("grid")).
+			ui.Box(c).
 				W(ui.Fill).
 				H(ui.Px(gridH)).
 				Bg(ColWell).
