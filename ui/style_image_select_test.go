@@ -202,3 +202,35 @@ func TestSelectableTextDragWordSelectCopyAndParamZeroLeak(t *testing.T) {
 		t.Fatalf("selection ParamID leaked on unmount: got %d > base %d", got, baseParams)
 	}
 }
+
+func TestDynamicCursorSyncsOnCommitWhileHovered(t *testing.T) {
+	t.Parallel()
+	cur := ui.NewState(input.CursorText)
+	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+		ui.Box(c).TestID("editor").Size(ui.Px(120), ui.Px(60)).Cursor(cur.Get(c))
+	}, uitest.TestViewOptions{Width: 160, Height: 80, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatalf("NewTestView: %v", err)
+	}
+	defer tv.Close()
+	tv.StepFrame(0)
+
+	node := tv.MustFindByTestID(t, "editor")
+	tv.Hover(node)
+	if got := tv.Cursor(); got != input.CursorText {
+		t.Fatalf("initial hover cursor = %v, want CursorText", got)
+	}
+
+	// Updating cursor on the hovered node without moving the pointer must sync on commit.
+	cur.Set(input.CursorResizeEW)
+	tv.StepFrame(16 * 1e6)
+	if got := tv.Cursor(); got != input.CursorResizeEW {
+		t.Fatalf("updated cursor while hovered = %v, want CursorResizeEW", got)
+	}
+
+	cur.Set(input.CursorText)
+	tv.StepFrame(32 * 1e6)
+	if got := tv.Cursor(); got != input.CursorText {
+		t.Fatalf("restored cursor while hovered = %v, want CursorText", got)
+	}
+}

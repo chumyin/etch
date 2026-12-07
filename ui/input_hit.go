@@ -289,6 +289,14 @@ func (v *View) syncNodeHitRegion(id NodeID, layer scene.LayerID, lx, ly, w, h fl
 		if hasScroll {
 			v.coldScrolls[cl.scrollIdx].hitSynced = true
 		}
+		if r := v.surf.Router(); r != nil {
+			nid := uint64(id)
+			if r.Captured() == nid || (r.Captured() == 0 && r.Hovered() == nid) {
+				if r.SyncCursor(cursor) {
+					v.surf.SetCursor(cursor)
+				}
+			}
+		}
 		return
 	}
 
