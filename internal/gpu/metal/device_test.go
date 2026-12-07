@@ -112,8 +112,8 @@ func TestB1StagedPrivateAtlasAndResidencyPurge(t *testing.T) {
 	msg0(cmd, selCommit)
 	msg0(cmd, selWaitUntilCompleted)
 
-	if st.FullPages != 1 || store.frameCopies != 1 {
-		t.Fatalf("expected 1 B1 initial page blit copy, sync=%+v copies=%d", st, store.frameCopies)
+	if st.FullPages != 0 || st.PartialRects != 1 || store.frameCopies != 1 {
+		t.Fatalf("expected 1 B1 initial partial page blit copy, sync=%+v copies=%d", st, store.frameCopies)
 	}
 
 	// Read back from MTLStorageModePrivate atlas texture to confirm staged blit succeeded.
@@ -231,7 +231,7 @@ func TestUMASharedAtlasAndImageZeroBlitAndResidency(t *testing.T) {
 			t.Fatalf("UMA shared upload allocated unused staging buffer slot %d", i)
 		}
 	}
-	if stColor.FullPages != 1 || stMask.FullPages != 1 || imgTex1 == 0 || store.frameCopies != 3 {
+	if stColor.FullPages != 0 || stColor.PartialRects != 1 || stMask.FullPages != 0 || stMask.PartialRects != 1 || imgTex1 == 0 || store.frameCopies != 3 {
 		t.Fatalf("unexpected UMA sync counts: color=%+v mask=%+v img=%v copies=%d", stColor, stMask, imgTex1, store.frameCopies)
 	}
 

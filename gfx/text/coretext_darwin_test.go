@@ -743,3 +743,26 @@ func TestCoreTextUnwrappedCTLineParity(t *testing.T) {
 		}
 	}
 }
+
+func TestCoreTextNamedDescCache(t *testing.T) {
+	t.Parallel()
+	s := newSystem()
+	e := s.engine().(*coreText)
+
+	for _, sz := range []float32{13, 19, 34, 46} {
+		_ = s.Layout(Params{Text: "Ag Serif", Style: Style{Family: "Times New Roman, MissingFallbackFamilyXYZ", Size: sz}})
+	}
+	hitKey := descKey{family: "Times New Roman", weight: 400, italic: false}
+	missKey := descKey{family: "MissingFallbackFamilyXYZ", weight: 400, italic: false}
+	if desc, ok := e.namedDescs[hitKey]; !ok || desc == 0 {
+		t.Fatalf("expected cached non-zero descriptor for %+v, got (%v, %v)", hitKey, desc, ok)
+	}
+	if desc, ok := e.namedDescs[missKey]; !ok || desc != 0 {
+		t.Fatalf("expected cached zero miss descriptor for %+v, got (%v, %v)", missKey, desc, ok)
+	}
+
+	e.close()
+	if len(e.namedDescs) != 0 {
+		t.Fatalf("close() did not clear namedDescs: len=%d", len(e.namedDescs))
+	}
+}

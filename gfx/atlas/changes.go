@@ -51,6 +51,20 @@ func (p *Page) AppendChanges(dst []image.Rectangle, scratch *ChangeScratch, gen,
 	return coalesceRects(dst, &scratch.areas, tail), p.gen, p.version, false
 }
 
+// AppendInitialChanges appends the dirty rectangles written since page creation
+// or last reset into dst, avoiding full-page uploads of empty texels when a new
+// GPU page is ensured. Returns full=false with empty rects when no writes exist.
+func (p *Page) AppendInitialChanges(dst []image.Rectangle, scratch *ChangeScratch) (rects []image.Rectangle, full bool) {
+	if p == nil || !p.active {
+		return dst, true
+	}
+	if p.version == p.logMinVer {
+		return dst, false
+	}
+	out, _, _, full := p.AppendChanges(dst, scratch, p.gen, p.logMinVer)
+	return out, full
+}
+
 // Changes returns the dirty rectangles updated since version on generation gen,
 // coalesced into at most maxUploadRects tight rectangles without mutating Page state.
 // Prefer AppendChanges with a caller-owned ChangeScratch for zero-alloc hot loops.

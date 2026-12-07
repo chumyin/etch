@@ -88,12 +88,33 @@ func (e *coreText) weighted(font uintptr, size float32, weight int) uintptr {
 
 // named returns a font of a family the system has, owned, or 0.
 func (e *coreText) named(family string, size float32, weight int, italic bool) uintptr {
-	desc := namedDesc(family, weight, italic)
+	desc := e.cachedNamedDesc(family, weight, italic)
 	if desc == 0 {
 		return 0
 	}
-	defer cfRelease(desc)
 	return ctFontWithDescriptor(desc, float64(size), 0)
+}
+
+func (e *coreText) cachedNamedDesc(family string, weight int, italic bool) uintptr {
+	key := descKey{family: family, weight: weight, italic: italic}
+	if desc, ok := e.namedDescs[key]; ok {
+		return desc
+	}
+	if len(e.namedDescs) >= 512 {
+		e.releaseNamedDescs()
+	}
+	desc := namedDesc(family, weight, italic)
+	e.namedDescs[key] = desc
+	return desc
+}
+
+func (e *coreText) releaseNamedDescs() {
+	for _, desc := range e.namedDescs {
+		if desc != 0 {
+			cfRelease(desc)
+		}
+	}
+	clear(e.namedDescs)
 }
 
 // namedDesc returns the descriptor of the face of a family the system has
@@ -186,7 +207,8 @@ func (e *coreText) ctFont(style Style) uintptr {
 				d := registeredDesc(faces, key)
 				cfRetain(d)
 				descs = append(descs, d)
-			} else if d := namedDesc(family, key.Weight, key.Italic); d != 0 {
+			} else if d := e.cachedNamedDesc(family, key.Weight, key.Italic); d != 0 {
+				cfRetain(d)
 				descs = append(descs, d)
 			}
 		}
@@ -588,6 +610,7 @@ func (e *coreText) releaseFonts() { e.releaseDead(cfRelease) }
 // descriptors of the app's fonts it registered.
 func (e *coreText) close() {
 	e.forgetPrimary()
+	e.releaseNamedDescs()
 	e.forgetFonts()
 	e.closeFonts(cfRelease)
 	release := func(obj uintptr) {

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"image"
 	"math"
+	"slices"
 	"unsafe"
 
 	"github.com/ekesti/etch/gfx/atlas"
@@ -328,7 +329,8 @@ func (r *streamAtlasRecorder) UploadRect(kind scene.AtlasKind, page atlas.PageID
 		return
 	}
 	start := len(r.buf)
-	r.buf = append(r.buf, make([]byte, need)...)
+	r.buf = slices.Grow(r.buf, need)
+	r.buf = r.buf[:start+need]
 	dst := r.buf[start:]
 	for y := 0; y < rect.Dy(); y++ {
 		copy(dst[y*rowBytes:(y+1)*rowBytes], pix[y*stride:y*stride+rowBytes])

@@ -455,8 +455,9 @@ type coreText struct {
 	// (Style.TabSize), owned.
 	tabStyles map[tabStyleKey]uintptr
 
-	primary map[Style]uintptr // the CTFont of each style
-	fonts   map[uint][]*Font  // by CFHash of their CTFont
+	primary    map[Style]uintptr   // the CTFont of each style
+	namedDescs map[descKey]uintptr // cached CTFontDescriptor per (family, weight, italic)
+	fonts      map[uint][]*Font    // by CFHash of their CTFont
 	// native finds Fonts by their CTFont, which they retain until they
 	// are unreachable (nativeFonts).
 	native map[uintptr]*Font
@@ -528,6 +529,12 @@ type attrsKey struct {
 	lang string
 }
 
+type descKey struct {
+	family string
+	weight int
+	italic bool
+}
+
 type registeredFace struct {
 	desc   uintptr
 	weight float64 // -1 to 1
@@ -546,6 +553,7 @@ func newCoreText() (*coreText, error) {
 	}
 	e := &coreText{
 		primary:     map[Style]uintptr{},
+		namedDescs:  map[descKey]uintptr{},
 		fonts:       map[uint][]*Font{},
 		native:      map[uintptr]*Font{},
 		oblique:     map[*Font]*Font{},

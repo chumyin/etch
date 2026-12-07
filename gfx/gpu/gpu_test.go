@@ -117,8 +117,8 @@ func TestAtlasSyncIncrementalAndSwap(t *testing.T) {
 	var sync AtlasSync
 	up := &recordingUploader{}
 	st := sync.SyncKind(scene.AtlasMask, pa, up)
-	if up.ensures != 1 || st.FullPages != 1 {
-		t.Fatalf("initial sync mismatch: ensures=%d full=%d", up.ensures, st.FullPages)
+	if up.ensures != 1 || st.FullPages != 0 || st.PartialRects != 1 || st.UploadedBytes != 13*11 {
+		t.Fatalf("initial sync mismatch: ensures=%d stats=%+v", up.ensures, st)
 	}
 
 	// Second allocation & write on the same page must do partial rect upload only.
@@ -143,8 +143,26 @@ func TestAtlasSyncIncrementalAndSwap(t *testing.T) {
 	s2, _ := pa2.Alloc(12, 10, 1)
 	pa2.Put(s2, pix, 12)
 	st2 := sync.SyncKind(scene.AtlasMask, pa2, up)
-	if up.ensures != 2 || st2.FullPages != 1 {
-		t.Fatalf("swapped atlas did not re-ensure: ensures=%d full=%d", up.ensures, st2.FullPages)
+	if up.ensures != 2 || st2.FullPages != 0 || st2.PartialRects != 1 || st2.UploadedBytes != 13*11 {
+		t.Fatalf("swapped atlas did not re-ensure: ensures=%d stats=%+v", up.ensures, st2)
+	}
+
+	// Brand-new large page (1024x1024) with one small glyph must upload only its dirty rect (143 B, not 1 MiB).
+	paLarge := atlas.NewPaged(atlas.Options{BPP: 1, InitialSize: 1024, MaxPageSize: 1024, MaxPages: 2})
+	var largeSync AtlasSync
+	stEmpty := largeSync.SyncKind(scene.AtlasMask, paLarge, up)
+	if up.ensures != 3 || stEmpty.FullPages != 0 || stEmpty.PartialRects != 0 || stEmpty.UploadedBytes != 0 {
+		t.Fatalf("empty ensured page should upload nothing: ensures=%d stats=%+v", up.ensures, stEmpty)
+	}
+	largeSlot, ok := paLarge.Alloc(12, 10, 1)
+	if !ok {
+		t.Fatal("large Alloc failed")
+	}
+	paLarge.Put(largeSlot, pix, 12)
+	var largeSync2 AtlasSync
+	stLarge := largeSync2.SyncKind(scene.AtlasMask, paLarge, up)
+	if stLarge.FullPages != 0 || stLarge.PartialRects != 1 || stLarge.UploadedBytes != 13*11 {
+		t.Fatalf("large initial page uploaded too much: %+v", stLarge)
 	}
 }
 

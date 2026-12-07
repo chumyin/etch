@@ -145,33 +145,29 @@ func (s *AtlasSync) SyncKind(kind scene.AtlasKind, pa *atlas.PagedAtlas, uploade
 			continue
 		}
 
+		var full bool
 		if needEnsure {
+			s.rectBuf, full = p.AppendInitialChanges(s.rectBuf[:0], &s.scratch)
+		} else {
+			s.rectBuf, _, _, full = p.AppendChanges(s.rectBuf[:0], &s.scratch, ps.gen, ps.version)
+		}
+		rects := s.rectBuf
+		stride := p.W * p.BPP
+		if full {
 			fullRect := image.Rect(0, 0, p.W, p.H)
-			stride := p.W * p.BPP
 			uploader.UploadRect(kind, p.ID, fullRect, pix, stride)
 			stats.FullPages++
 			stats.UploadedBytes += uint64(stride * p.H)
 		} else {
-			var full bool
-			s.rectBuf, _, _, full = p.AppendChanges(s.rectBuf[:0], &s.scratch, ps.gen, ps.version)
-			rects := s.rectBuf
-			stride := p.W * p.BPP
-			if full {
-				fullRect := image.Rect(0, 0, p.W, p.H)
-				uploader.UploadRect(kind, p.ID, fullRect, pix, stride)
-				stats.FullPages++
-				stats.UploadedBytes += uint64(stride * p.H)
-			} else {
-				for _, r := range rects {
-					if r.Empty() {
-						continue
-					}
-					off := r.Min.Y*stride + r.Min.X*p.BPP
-					sub := pix[off:]
-					uploader.UploadRect(kind, p.ID, r, sub, stride)
-					stats.PartialRects++
-					stats.UploadedBytes += uint64(r.Dx() * r.Dy() * p.BPP)
+			for _, r := range rects {
+				if r.Empty() {
+					continue
 				}
+				off := r.Min.Y*stride + r.Min.X*p.BPP
+				sub := pix[off:]
+				uploader.UploadRect(kind, p.ID, r, sub, stride)
+				stats.PartialRects++
+				stats.UploadedBytes += uint64(r.Dx() * r.Dy() * p.BPP)
 			}
 		}
 
