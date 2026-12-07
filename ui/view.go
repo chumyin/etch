@@ -163,11 +163,9 @@ type View struct {
 	dragEventScratch      DragEvent
 	osDropTarget          NodeID
 	dropFormatsDirty      bool
-	dropFormatsScratch    []transfer.Format
-	lastDropFormats       []transfer.Format
-	keyToNode         map[NodeKey]NodeID
-	keyIndexedBits    []uint64
-	negZParents       map[NodeID]uint32
+	dropFormatsScratch []transfer.Format
+	lastDropFormats    []transfer.Format
+	negZParents        map[NodeID]uint32
 	viewportScopes          []ScopeID
 	scaleScopes             []ScopeID
 	lastResizeVP            geom.RectF
@@ -1001,7 +999,6 @@ func (v *View) onSurfaceDetach(_ *engine.Surface) {
 	v.clearTextInputState()
 	v.surf.SetShortcutCapture(false)
 	v.hitSubtreeBits = v.hitSubtreeBits[:0]
-	v.keyIndexedBits = v.keyIndexedBits[:0]
 	clear(v.coldAnchorRefs)
 	v.coldAnchorRefs = v.coldAnchorRefs[:min(len(v.coldAnchorRefs), 1)]
 	v.onLayoutNodes = v.onLayoutNodes[:0]

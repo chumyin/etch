@@ -144,9 +144,6 @@ func (v *View) ensureTrapEntry(id NodeID, restore bool) {
 			return
 		}
 	}
-	if v.focusedNode != 0 {
-		v.ensureNodeKeyIndexed(v.focusedNode)
-	}
 	v.trapStack = append(v.trapStack, focusTrapEntry{
 		trapID:       id,
 		restoreID:    v.focusedNode,
@@ -182,9 +179,7 @@ func (v *View) popTrapEntry(id NodeID, tryRestore bool) {
 		if tryRestore && ent.restoreFocus && (v.focusedNode == 0 || v.isDescendantOrEqual(v.focusedNode, id)) {
 			target := ent.restoreID
 			if !v.isNodeFocusable(target) && ent.restoreKey != 0 {
-				if v.keyToNode != nil {
-					target = v.keyToNode[ent.restoreKey]
-				}
+				target = v.resolveNodeKey(ent.restoreKey)
 			}
 			if v.isNodeFocusable(target) {
 				if len(v.ctx.buildFrames) > 0 && ent.restoreKey != 0 {
@@ -233,22 +228,14 @@ func (v *View) nodeShowsFocus(id NodeID) bool {
 	return in != nil && in.hasTextInput
 }
 
-// resolveNodeKey looks up key in v.keyToNode, falling back to scanning live
-// nodes if the key was obtained without eagerly indexing (e.g. InputEvent.Target).
+// resolveNodeKey scans live nodes for key.
 func (v *View) resolveNodeKey(key NodeKey) NodeID {
 	if v == nil || key == 0 {
 		return 0
 	}
-	if v.keyToNode != nil {
-		if id := v.keyToNode[key]; id != 0 && int(id) < len(v.nodes) && v.nodes[id].isAlive() {
-			return id
-		}
-	}
 	for i := 1; i < len(v.nodes); i++ {
 		if v.nodes[i].isAlive() && v.nodes[i].key == key {
-			id := NodeID(i)
-			v.ensureNodeKeyIndexed(id)
-			return id
+			return NodeID(i)
 		}
 	}
 	return 0
@@ -290,7 +277,6 @@ func (v *View) FocusedKey() (NodeKey, bool) {
 	if v == nil || !v.isNodeFocusable(v.focusedNode) {
 		return 0, false
 	}
-	v.ensureNodeKeyIndexed(v.focusedNode)
 	return v.nodes[v.focusedNode].key, true
 }
 

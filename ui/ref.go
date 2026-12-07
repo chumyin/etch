@@ -95,7 +95,6 @@ func (r *Ref) Key() NodeKey {
 		return 0
 	}
 	v := r.v.Load()
-	v.ensureNodeKeyIndexed(id)
 	return v.nodes[id].key
 }
 

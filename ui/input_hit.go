@@ -19,9 +19,16 @@ func (v *View) markHitSubtree(id NodeID) {
 		return
 	}
 	if need := int(len(v.nodes)>>6) + 1; len(v.hitSubtreeBits) < need {
-		grown := make([]uint64, need)
-		copy(grown, v.hitSubtreeBits)
-		v.hitSubtreeBits = grown
+		if need <= cap(v.hitSubtreeBits) {
+			oldLen := len(v.hitSubtreeBits)
+			v.hitSubtreeBits = v.hitSubtreeBits[:need]
+			clear(v.hitSubtreeBits[oldLen:])
+		} else {
+			newCap := max(cap(v.hitSubtreeBits)*2, need, 16)
+			grown := make([]uint64, need, newCap)
+			copy(grown, v.hitSubtreeBits)
+			v.hitSubtreeBits = grown
+		}
 	}
 	for cur := id; cur != 0 && int(cur) < len(v.nodes); cur = v.nodes[cur].parent {
 		w := int(cur >> 6)
@@ -122,7 +129,8 @@ func (v *View) flushUnmountHitBatch() {
 			}
 			words := int(maxID>>6) + 1
 			if cap(v.unmountHitBits) < words {
-				v.unmountHitBits = make([]uint64, words)
+				newCap := max(cap(v.unmountHitBits)*2, words, 16)
+				v.unmountHitBits = make([]uint64, words, newCap)
 			} else {
 				v.unmountHitBits = v.unmountHitBits[:words]
 			}

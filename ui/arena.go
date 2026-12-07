@@ -124,41 +124,6 @@ func (v *View) allocNode(scope ScopeID, key NodeKey, kind nodeKind) NodeID {
 	return id
 }
 
-func (v *View) hasKeyIndexedBit(id NodeID) bool {
-	w := int(id >> 6)
-	return w < len(v.keyIndexedBits) && (v.keyIndexedBits[w]&(uint64(1)<<(id&63))) != 0
-}
-
-func (v *View) setKeyIndexedBit(id NodeID) {
-	if need := int(len(v.nodes)>>6) + 1; len(v.keyIndexedBits) < need {
-		grown := make([]uint64, need)
-		copy(grown, v.keyIndexedBits)
-		v.keyIndexedBits = grown
-	}
-	v.keyIndexedBits[id>>6] |= uint64(1) << (id & 63)
-}
-
-func (v *View) clearKeyIndexedBit(id NodeID) {
-	w := int(id >> 6)
-	if w < len(v.keyIndexedBits) {
-		v.keyIndexedBits[w] &^= uint64(1) << (id & 63)
-	}
-}
-
-func (v *View) ensureNodeKeyIndexed(id NodeID) {
-	if v == nil || id == 0 || int(id) >= len(v.nodes) || !v.nodes[id].isAlive() {
-		return
-	}
-	if v.hasKeyIndexedBit(id) && v.keyToNode != nil && v.keyToNode[v.nodes[id].key] == id {
-		return
-	}
-	if v.keyToNode == nil {
-		v.keyToNode = make(map[NodeKey]NodeID, 8)
-	}
-	v.keyToNode[v.nodes[id].key] = id
-	v.setKeyIndexedBit(id)
-}
-
 func (v *View) allocScope() ScopeID {
 	var id ScopeID
 	if n := len(v.freeScopes); n > 0 {

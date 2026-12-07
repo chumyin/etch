@@ -683,11 +683,6 @@ func (v *View) findNodeByKey(k NodeKey) NodeID {
 	if k == 0 {
 		return 0
 	}
-	if v.keyToNode != nil {
-		if id := v.keyToNode[k]; id != 0 && int(id) < len(v.nodes) && v.nodes[id].isAlive() {
-			return id
-		}
-	}
 	for i := 1; i < len(v.nodes); i++ {
 		if v.nodes[i].isAlive() && v.nodes[i].key == k {
 			return NodeID(i)

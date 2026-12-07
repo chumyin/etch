@@ -206,64 +206,60 @@ func (v *View) freeSubtreeRec(id NodeID) {
 	}
 	n := &v.nodes[id]
 
-	if n.ownedScope != 0 {
-		v.freeScope(n.ownedScope)
-		n.ownedScope = 0
-	}
-	if n.chunk != 0 && v.surf != nil && v.surf.Scene() != nil {
-		v.surf.Scene().FreeChunk(n.chunk)
-		n.chunk = 0
+	if (uint64(n.ownedScope)|uint64(n.chunk)|uint64(n.coldText)|uint64(n.coldPaint)|uint64(n.coldLayer)|uint64(n.coldLayout)|uint64(n.layer)) != 0 {
+		if n.ownedScope != 0 {
+			v.freeScope(n.ownedScope)
+			n.ownedScope = 0
+		}
+		if n.chunk != 0 && v.surf != nil && v.surf.Scene() != nil {
+			v.surf.Scene().FreeChunk(n.chunk)
+			n.chunk = 0
+		}
+		if n.coldText != 0 {
+			v.freeColdText(n)
+		}
+		if n.coldPaint != 0 {
+			v.freeColdPaint(id, n)
+		}
+		if n.coldLayer != 0 {
+			v.clearEffectWatch(id, true)
+			v.freeColdLayer(n)
+		}
+		if n.coldLayout != 0 {
+			if len(v.deferredSubtrees) > 0 {
+				v.removeDeferredSubtree(id)
+			}
+			cl := &v.coldLayouts[n.coldLayout]
+			if cl.transIdx|cl.measIdx|cl.extraIdx|cl.gridIdx|cl.anchorIdx|cl.scrollIdx|cl.stickyIdx|cl.hookIdx != 0 {
+				if cl.scrollIdx != 0 && v.coldScrolls[cl.scrollIdx].hitSynced {
+					v.removeNodeHitRegion(id)
+					v.coldScrolls[cl.scrollIdx].hitSynced = false
+				}
+				v.freeColdTransition(id, cl)
+				v.freeColdMeasureCache(cl)
+				v.freeColdLayoutExtra(cl)
+				v.freeColdGrid(cl)
+				v.freeColdAnchor(cl)
+				v.freeColdScroll(cl)
+				v.freeColdSticky(cl)
+				v.freeNodeHook(cl)
+			}
+			*cl = coldLayout{}
+			v.freeLayouts = append(v.freeLayouts, n.coldLayout)
+			n.coldLayout = 0
+		}
+		if n.layer != 0 && v.surf != nil && v.surf.Scene() != nil {
+			v.surf.Scene().Layers().Free(n.layer)
+			n.layer = 0
+		}
 	}
 	v.delChunkMemo(id)
-	if n.coldText != 0 {
-		v.freeColdText(n)
-	}
-	if n.coldPaint != 0 {
-		v.freeColdPaint(id, n)
-	}
-	if n.coldLayer != 0 {
-		v.clearEffectWatch(id, true)
-		v.freeColdLayer(n)
-	}
-	if n.coldLayout != 0 {
-		if len(v.deferredSubtrees) > 0 {
-			v.removeDeferredSubtree(id)
-		}
-		cl := &v.coldLayouts[n.coldLayout]
-		if cl.transIdx|cl.measIdx|cl.extraIdx|cl.gridIdx|cl.anchorIdx|cl.scrollIdx|cl.stickyIdx|cl.hookIdx != 0 {
-			if cl.scrollIdx != 0 && v.coldScrolls[cl.scrollIdx].hitSynced {
-				v.removeNodeHitRegion(id)
-				v.coldScrolls[cl.scrollIdx].hitSynced = false
-			}
-			v.freeColdTransition(id, cl)
-			v.freeColdMeasureCache(cl)
-			v.freeColdLayoutExtra(cl)
-			v.freeColdGrid(cl)
-			v.freeColdAnchor(cl)
-			v.freeColdScroll(cl)
-			v.freeColdSticky(cl)
-			v.freeNodeHook(cl)
-		}
-		*cl = coldLayout{}
-		v.freeLayouts = append(v.freeLayouts, n.coldLayout)
-		n.coldLayout = 0
-	}
-	if (n.flags&nodeFlagExplicitKey != 0 || v.hasKeyIndexedBit(id)) && v.keyToNode != nil {
-		if v.keyToNode[n.key] == id {
-			delete(v.keyToNode, n.key)
-		}
-	}
-	v.clearKeyIndexedBit(id)
 	if int(id) < len(v.nodeGen) {
 		gen := v.nodeGen[id] + 1
 		if gen == 0 {
 			gen = 1
 		}
 		v.nodeGen[id] = gen
-	}
-	if n.layer != 0 && v.surf != nil && v.surf.Scene() != nil {
-		v.surf.Scene().Layers().Free(n.layer)
-		n.layer = 0
 	}
 
 	if n.zOrder < 0 && n.parent != 0 {
@@ -272,7 +268,9 @@ func (v *View) freeSubtreeRec(id NodeID) {
 	if len(v.negZParents) > 0 {
 		delete(v.negZParents, id)
 	}
-	v.deleteNodeCallsite(id)
+	if v.dev != nil {
+		v.deleteNodeCallsite(id)
+	}
 	v.clearHitSubtreeBit(id)
 	*n = hotNode{}
 	v.freeNodes = append(v.freeNodes, id)

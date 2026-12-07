@@ -123,8 +123,6 @@ func (v *View) TrimMemory(tier gpu.ResidencyTier) int {
 	reclaimed += r
 	v.hitSubtreeBits, r = trimHitBits(v.hitSubtreeBits, len(v.nodes), aggressive)
 	reclaimed += r
-	v.keyIndexedBits, r = trimHitBits(v.keyIndexedBits, len(v.nodes), aggressive)
-	reclaimed += r
 
 	reclaimed += trimEmptyScratch(&v.primBuf, 256, aggressive)
 	reclaimed += trimEmptyScratch(&v.layoutChildScratch, 256, aggressive)
@@ -143,13 +141,6 @@ func (v *View) TrimMemory(tier gpu.ResidencyTier) int {
 		v.ctx.keyCachePool = nil
 	}
 	if aggressive {
-		if len(v.keyToNode) > 0 {
-			fresh := make(map[NodeKey]NodeID, len(v.keyToNode))
-			for k, nid := range v.keyToNode {
-				fresh[k] = nid
-			}
-			v.keyToNode = fresh
-		}
 		if len(v.accessLiveGen) > 0 {
 			v.accessLiveGen = make(map[uint64]uint32)
 		}

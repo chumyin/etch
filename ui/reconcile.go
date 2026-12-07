@@ -663,9 +663,6 @@ func (v *View) reconcileChild(parent NodeID, key NodeKey, kind nodeKind) (NodeID
 		}
 		n.nextSibling = 0
 		n.scope = c.curScope
-		if explicit {
-			v.ensureNodeKeyIndexed(id)
-		}
 		if kind != nodeScope {
 			n.dirty |= nodeDirtyBuild | nodeDirtyCommit
 			if n.firstChild != 0 {
@@ -679,7 +676,6 @@ func (v *View) reconcileChild(parent NodeID, key NodeKey, kind nodeKind) (NodeID
 		v.hoverChainDirty = true
 		if explicit {
 			v.nodes[id].flags |= nodeFlagExplicitKey
-			v.ensureNodeKeyIndexed(id)
 		}
 		fr.listChanged = true
 	}
