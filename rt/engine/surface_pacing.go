@@ -223,14 +223,13 @@ func (s *Surface) cancelAmbientTimer() {
 		return
 	}
 	s.ambientSleeping.Store(false)
-	if id := s.ambientTimerID; id != 0 {
-		s.ambientTimerID = 0
+	if id := TimerID(s.ambientTimerID.Swap(0)); id != 0 {
 		s.CancelTimer(id)
 	}
 }
 
 func (s *Surface) wakeAmbientMotion() {
-	s.ambientTimerID = 0
+	s.ambientTimerID.Store(0)
 	s.ambientSleeping.Store(false)
 	if s.detached.Load() {
 		return
@@ -258,8 +257,16 @@ func (s *Surface) armAmbientTimer(name string, delay, animNow time.Duration) {
 		delay = time.Millisecond
 	}
 	s.ambientSleeping.Store(true)
-	s.ambientTimerID = s.AddNamedTimer(name, delay, 0, s.wakeAmbientMotion)
-	if s.ambientTimerID == 0 {
+	id := s.AddNamedTimer(name, delay, 0, s.wakeAmbientMotion)
+	if id == 0 {
+		s.ambientSleeping.Store(false)
+		return
+	}
+	s.ambientTimerID.Store(uint64(id))
+	if s.detached.Load() || s.timerStopped.Load() {
+		if prev := TimerID(s.ambientTimerID.Swap(0)); prev != 0 {
+			s.CancelTimer(prev)
+		}
 		s.ambientSleeping.Store(false)
 	}
 }

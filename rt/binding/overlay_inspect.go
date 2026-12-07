@@ -2,13 +2,25 @@ package binding
 
 import (
 	"github.com/ekesti/etch/gfx/scene"
-	"github.com/ekesti/etch/internal/os/driver"
 	"github.com/ekesti/etch/rt/motion"
+)
+
+// OverlayProp identifies an animatable property on a lowered compositor overlay layer.
+type OverlayProp uint8
+
+const (
+	OverlayPropOpacity OverlayProp = iota
+	OverlayPropTranslateX
+	OverlayPropTranslateY
+	OverlayPropScale
+	OverlayPropScaleX
+	OverlayPropScaleY
+	OverlayPropRotate
 )
 
 // ActiveLayerAnim pairs an active OS-lowerable property on a LayerBinding with its driving Tween TrackID.
 type ActiveLayerAnim struct {
-	Prop  driver.OverlayProp
+	Prop  OverlayProp
 	Track motion.TrackID
 }
 
@@ -101,21 +113,21 @@ func (t *Table) ActiveLayerMotionOverlays(mot *motion.Manager) ([]ActiveLayerOve
 				return nil, false
 			}
 			addMatchedTrack(lb.spec.Opacity)
-			anims = append(anims, ActiveLayerAnim{Prop: driver.OverlayPropOpacity, Track: lb.spec.Opacity})
+			anims = append(anims, ActiveLayerAnim{Prop: OverlayPropOpacity, Track: lb.spec.Opacity})
 		}
 		if lb.spec.TranslateX.IsValid() && mot.IsActive(lb.spec.TranslateX) {
 			if !checkTween(lb.spec.TranslateX) {
 				return nil, false
 			}
 			addMatchedTrack(lb.spec.TranslateX)
-			anims = append(anims, ActiveLayerAnim{Prop: driver.OverlayPropTranslateX, Track: lb.spec.TranslateX})
+			anims = append(anims, ActiveLayerAnim{Prop: OverlayPropTranslateX, Track: lb.spec.TranslateX})
 		}
 		if lb.spec.TranslateY.IsValid() && mot.IsActive(lb.spec.TranslateY) {
 			if !checkTween(lb.spec.TranslateY) {
 				return nil, false
 			}
 			addMatchedTrack(lb.spec.TranslateY)
-			anims = append(anims, ActiveLayerAnim{Prop: driver.OverlayPropTranslateY, Track: lb.spec.TranslateY})
+			anims = append(anims, ActiveLayerAnim{Prop: OverlayPropTranslateY, Track: lb.spec.TranslateY})
 		}
 
 		sxActive := lb.spec.ScaleX.IsValid() && mot.IsActive(lb.spec.ScaleX)
@@ -125,21 +137,21 @@ func (t *Table) ActiveLayerMotionOverlays(mot *motion.Manager) ([]ActiveLayerOve
 				return nil, false
 			}
 			addMatchedTrack(lb.spec.ScaleX)
-			anims = append(anims, ActiveLayerAnim{Prop: driver.OverlayPropScale, Track: lb.spec.ScaleX})
+			anims = append(anims, ActiveLayerAnim{Prop: OverlayPropScale, Track: lb.spec.ScaleX})
 		} else {
 			if sxActive {
 				if !checkTween(lb.spec.ScaleX) {
 					return nil, false
 				}
 				addMatchedTrack(lb.spec.ScaleX)
-				anims = append(anims, ActiveLayerAnim{Prop: driver.OverlayPropScaleX, Track: lb.spec.ScaleX})
+				anims = append(anims, ActiveLayerAnim{Prop: OverlayPropScaleX, Track: lb.spec.ScaleX})
 			}
 			if syActive {
 				if !checkTween(lb.spec.ScaleY) {
 					return nil, false
 				}
 				addMatchedTrack(lb.spec.ScaleY)
-				anims = append(anims, ActiveLayerAnim{Prop: driver.OverlayPropScaleY, Track: lb.spec.ScaleY})
+				anims = append(anims, ActiveLayerAnim{Prop: OverlayPropScaleY, Track: lb.spec.ScaleY})
 			}
 		}
 
@@ -148,7 +160,7 @@ func (t *Table) ActiveLayerMotionOverlays(mot *motion.Manager) ([]ActiveLayerOve
 				return nil, false
 			}
 			addMatchedTrack(lb.spec.Rotation)
-			anims = append(anims, ActiveLayerAnim{Prop: driver.OverlayPropRotate, Track: lb.spec.Rotation})
+			anims = append(anims, ActiveLayerAnim{Prop: OverlayPropRotate, Track: lb.spec.Rotation})
 		}
 		if len(anims) == 0 {
 			continue

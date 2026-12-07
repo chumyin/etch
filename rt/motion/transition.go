@@ -149,7 +149,7 @@ func (m *Manager) RetargetTransition(id TrackID, spec TransitionSpec, newTarget 
 		if tr.observer != nil {
 			fn := tr.observer
 			tr.observer = nil
-			m.pending = append(m.pending, settleTask{fn: fn})
+			m.pending = append(m.pending, settleTask{track: id, fn: fn, observer: true})
 		}
 	} else {
 		tr.active = true

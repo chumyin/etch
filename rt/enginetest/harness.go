@@ -316,11 +316,53 @@ func (h *Harness) SetSyncCompositor(fn func([]scene.CompositorLayer) bool) {
 	}
 }
 
-// SetSyncOverlays registers the SyncOverlays callback on the harness content connection.
-func (h *Harness) SetSyncOverlays(fn func([]driver.OverlayLayer) bool) {
-	if h != nil && h.conn != nil {
-		h.conn.SyncOverlays = fn
+// OverlayLayerInfo describes one mock OS-lowered compositor overlay installed on the harness.
+type OverlayLayerInfo struct {
+	ID        uint64
+	AnimCount int
+}
+
+// EnableMockOverlays wires mock overlay lowering onto the harness content connection.
+func (h *Harness) EnableMockOverlays(accept bool) {
+	if h == nil || h.fake == nil {
+		return
 	}
+	h.fake.SetOverlayAccept(accept)
+	if h.conn != nil {
+		h.conn.SyncOverlays = h.fake.SyncOverlays
+	}
+}
+
+// FrameRate returns the latest preferred frame rate configured on the mock surface.
+func (h *Harness) FrameRate() float64 {
+	if h == nil || h.fake == nil {
+		return 0
+	}
+	return h.fake.FrameRate()
+}
+
+// Frames returns the number of frames rendered on the mock surface.
+func (h *Harness) Frames() int {
+	if h == nil || h.fake == nil {
+		return 0
+	}
+	return h.fake.Frames()
+}
+
+// OverlayLayers returns snapshots of the currently lowered mock overlay layers.
+func (h *Harness) OverlayLayers() []OverlayLayerInfo {
+	if h == nil || h.fake == nil {
+		return nil
+	}
+	raw := h.fake.OverlayLayers()
+	if len(raw) == 0 {
+		return nil
+	}
+	out := make([]OverlayLayerInfo, len(raw))
+	for i, l := range raw {
+		out[i] = OverlayLayerInfo{ID: l.ID, AnimCount: len(l.Anims)}
+	}
+	return out
 }
 
 // MarkConnDirty marks dirty scope directly on the harness content connection.
@@ -526,14 +568,6 @@ func (h *Harness) Definitions() []DefinitionRecord {
 		}
 	}
 	return out
-}
-
-// FakeSurface returns the backing mock.Surface used by h.
-func (h *Harness) FakeSurface() *mock.Surface {
-	if h == nil {
-		return nil
-	}
-	return h.fake
 }
 
 // FramePending reports whether the harness surface has another frame queued.

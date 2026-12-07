@@ -332,6 +332,10 @@ func TestTaskForReorderPreservesAndFilterCancels(t *testing.T) {
 	tv.StepFrame(16 * time.Millisecond)
 	waitChan(t, canceled[2], "task 2 cancel on filter")
 
+	deadline := time.Now().Add(2 * time.Second)
+	for tv.View.ActiveTasks() != 2 && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+	}
 	if got := tv.View.ActiveTasks(); got != 2 {
 		t.Fatalf("ActiveTasks after filtering 1 of 3 = %d, want 2", got)
 	}

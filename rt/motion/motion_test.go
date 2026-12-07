@@ -1048,3 +1048,50 @@ func TestAmbientTweenCosinePacingAndRestart(t *testing.T) {
 		t.Fatalf("StopTween value = %v, want 0.5", v)
 	}
 }
+
+func TestTweenImmediateSettleObserverAndIndependentCancel(t *testing.T) {
+	t.Parallel()
+	m := NewManager()
+
+	// 1. RetargetTween immediate settle fires both onSettle and observer independently.
+	tw1 := m.AddTween(TweenSpec{Duration: 200 * time.Millisecond}, 0, 1, nil)
+	var owner1, obs1 int
+	m.SetOnSettle(tw1, func() { owner1++ })
+	m.SetObserverOnSettle(tw1, func() { obs1++ })
+	m.RetargetTween(tw1, TweenSpec{Instant: true}, 0.5, nil)
+	m.Step(16*time.Millisecond, false)
+	if owner1 != 1 || obs1 != 1 {
+		t.Fatalf("RetargetTween immediate settle: owner1=%d obs1=%d, want 1, 1", owner1, obs1)
+	}
+
+	// 2. RestartTween immediate settle fires both onSettle and observer independently.
+	tw2 := m.AddTween(TweenSpec{Duration: 200 * time.Millisecond}, 0, 1, nil)
+	var owner2, obs2 int
+	m.SetObserverOnSettle(tw2, func() { obs2++ })
+	m.RestartTween(tw2, TweenSpec{Instant: true}, 0, 1, func() { owner2++ })
+	m.Step(32*time.Millisecond, false)
+	if owner2 != 1 || obs2 != 1 {
+		t.Fatalf("RestartTween immediate settle: owner2=%d obs2=%d, want 1, 1", owner2, obs2)
+	}
+
+	// 3. Clearing primary onSettle does NOT cancel pending observer, and clearing observer does NOT cancel primary.
+	tw3 := m.AddTween(TweenSpec{Instant: true}, 1, 1, nil)
+	var owner3, obs3 int
+	m.SetOnSettle(tw3, func() { owner3++ })
+	m.SetObserverOnSettle(tw3, func() { obs3++ })
+	m.SetOnSettle(tw3, nil)
+	m.Step(48*time.Millisecond, false)
+	if owner3 != 0 || obs3 != 1 {
+		t.Fatalf("SetOnSettle(nil) affected observer: owner3=%d obs3=%d, want 0, 1", owner3, obs3)
+	}
+
+	tw4 := m.AddTween(TweenSpec{Instant: true}, 1, 1, nil)
+	var owner4, obs4 int
+	m.SetOnSettle(tw4, func() { owner4++ })
+	m.SetObserverOnSettle(tw4, func() { obs4++ })
+	m.SetObserverOnSettle(tw4, nil)
+	m.Step(64*time.Millisecond, false)
+	if owner4 != 1 || obs4 != 0 {
+		t.Fatalf("SetObserverOnSettle(nil) affected owner: owner4=%d obs4=%d, want 1, 0", owner4, obs4)
+	}
+}

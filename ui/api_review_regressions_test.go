@@ -7,8 +7,10 @@ import (
 	"time"
 
 	"github.com/ekesti/etch/gfx/geom"
+	"github.com/ekesti/etch/gfx/gpu"
 	"github.com/ekesti/etch/gfx/paint"
 	"github.com/ekesti/etch/rt/binding"
+	"github.com/ekesti/etch/rt/motion"
 	"github.com/ekesti/etch/sys/input"
 )
 
@@ -491,5 +493,67 @@ func TestHandleValidDuplicateBodyWarningAndP2Ergonomics(t *testing.T) {
 	}
 	if !found {
 		t.Fatalf("expected duplicate_body dev warning, got %+v", tv.View.Dev().Diagnostics().Warnings)
+	}
+}
+
+func TestImageChainedCornersOverrideRadiusAndOnSettleTween(t *testing.T) {
+	t.Parallel()
+
+	var imgHandle gpu.ImageHandle
+	pix := make([]byte, 40*40*4)
+	for i := range pix {
+		pix[i] = 255
+	}
+
+	settled := 0
+	activeTween := NewState(true)
+
+	var tv *TestView
+	var err error
+	tv, err = NewTestView(func(c *Ctx) {
+		if imgHandle.ID == 0 && c.v.surf != nil && c.v.surf.Runtime() != nil && c.v.surf.Runtime().Images != nil {
+			h, ok := c.v.surf.Runtime().Images.AllocPinned(40, 40, 40*4, gpu.FormatRGBA8Premul, pix)
+			if ok {
+				imgHandle = h
+			}
+		}
+		tw := Tween(c, activeTween.Get(c), 0, 1, motion.TweenSpec{
+			Duration: 64 * time.Millisecond,
+		}, 0)
+		OnSettle(c, tw, func() {
+			settled++
+		})
+		ZStack(c).Fill().Bg(Hex(0x000000)).Body(func() {
+			Image(c, imgHandle, ImageOpts{
+				Width:  40,
+				Height: 40,
+				Radius: 12,
+				Fit:    ImageFitFill,
+			}).Corners(0, 12, 12, 12)
+		})
+	}, TestViewOptions{Width: 60, Height: 60, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatalf("NewTestView: %v", err)
+	}
+	defer tv.Close()
+
+	tv.StepFrame(0)
+	// Top-left corner had ImageOpts{Radius: 12} overridden to 0 via .Corners(0, 12, 12, 12),
+	// so pixel (1, 1) must be painted white from the solid image rather than clipped out.
+	w, _, px := tv.Readback()
+	offTL := (1*w + 1) * 4
+	if px[offTL] < 200 || px[offTL+1] < 200 || px[offTL+2] < 200 {
+		t.Fatalf("chained .Corners(0, ...) did not override ImageOpts.Radius=12 at (1,1): rgba=%v", px[offTL:offTL+4])
+	}
+	// Top-right corner keeps radius 12, so corner pixel (38, 1) remains clipped to black bg.
+	offTR := (1*w + 38) * 4
+	if px[offTR] > 20 || px[offTR+1] > 20 || px[offTR+2] > 20 {
+		t.Fatalf("expected top-right corner radius 12 at (38,1) to remain bg black, got rgba=%v", px[offTR:offTR+4])
+	}
+
+	// ui.OnSettle must fire once the ui.Tween settles.
+	tv.Settle(30)
+	if settled != 1 {
+		t.Fatalf("OnSettle(c, Tween(...)) settled count = %d, want 1", settled)
 	}
 }

@@ -212,7 +212,7 @@ func (m *Manager) SetSpringTarget(id TrackID, target float32, spec *SpringSpec, 
 		if s.observer != nil {
 			fn := s.observer
 			s.observer = nil
-			m.pending = append(m.pending, settleTask{fn: fn})
+			m.pending = append(m.pending, settleTask{track: id, fn: fn, observer: true})
 		}
 	}
 	return true
@@ -257,7 +257,7 @@ func (m *Manager) SetSpringVelocity(id TrackID, velocity float32) bool {
 		if s.observer != nil {
 			fn := s.observer
 			s.observer = nil
-			m.pending = append(m.pending, settleTask{fn: fn})
+			m.pending = append(m.pending, settleTask{track: id, fn: fn, observer: true})
 		}
 	}
 	return true

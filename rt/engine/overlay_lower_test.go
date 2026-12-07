@@ -66,19 +66,19 @@ func TestAmbientPacingFrameRateAndMixedFullRate(t *testing.T) {
 	h.Surface.MarkDirty(content.DirtyTree)
 	h.StepFrame(0)
 
-	if got := h.FakeSurface().FrameRate(); got != 30 {
+	if got := h.FrameRate(); got != 30 {
 		t.Fatalf("ambient FrameRate = %v, want 30", got)
 	}
 	if h.FramePending() {
 		t.Fatal("expected FramePending() == false while sleeping between 30 Hz ambient ticks")
 	}
 
-	framesBefore := h.FakeSurface().Frames()
+	framesBefore := h.Frames()
 	// Advance 100ms in 1/120s steps (~3 timer wakes at 30 Hz, far fewer than 12 at 120 Hz).
 	for range 12 {
 		h.StepFrame(time.Second / 120)
 	}
-	delta := h.FakeSurface().Frames() - framesBefore
+	delta := h.Frames() - framesBefore
 	if delta < 2 || delta > 4 {
 		t.Fatalf("30 Hz ambient frames over 100ms = %d, want 2..4", delta)
 	}
@@ -89,7 +89,7 @@ func TestAmbientPacingFrameRateAndMixedFullRate(t *testing.T) {
 		sp = h.Surface.Motion().AddSpring(motion.SpringSnappy, 0, 100, nil)
 	}
 	h.StepFrame(time.Second / 30)
-	if got := h.FakeSurface().FrameRate(); got != 0 {
+	if got := h.FrameRate(); got != 0 {
 		t.Fatalf("mixed spring FrameRate = %v, want 0 (native max)", got)
 	}
 	if !h.FramePending() {
@@ -170,28 +170,26 @@ func TestOverlayLoweringPromoteCaptureOccludeDemote(t *testing.T) {
 	}
 	defer h.Close()
 
-	fs := h.FakeSurface()
-	fs.SetOverlayAccept(true)
-	h.SetSyncOverlays(fs.SyncOverlays)
+	h.EnableMockOverlays(true)
 
 	h.Surface.MarkDirty(content.DirtyTree)
 	h.StepFrame(0)
 
-	overlays := fs.OverlayLayers()
+	overlays := h.OverlayLayers()
 	if len(overlays) != 1 || overlays[0].ID != uint64(caretLayer) {
 		t.Fatalf("OverlayLayers = %+v, want 1 layer (%d)", overlays, caretLayer)
 	}
-	if len(overlays[0].Anims) != 1 {
-		t.Fatalf("OverlayLayers[0].Anims = %+v, want 1 anim", overlays[0].Anims)
+	if overlays[0].AnimCount != 1 {
+		t.Fatalf("OverlayLayers[0].AnimCount = %d, want 1", overlays[0].AnimCount)
 	}
 	if h.FramePending() {
 		t.Fatal("expected FramePending() == false once lowered to OS compositor overlay")
 	}
 
 	// Advancing time with zero user input must execute zero GPU frames.
-	framesBefore := fs.Frames()
+	framesBefore := h.Frames()
 	h.Advance(600 * time.Millisecond)
-	if got := fs.Frames(); got != framesBefore {
+	if got := h.Frames(); got != framesBefore {
 		t.Fatalf("expected 0 GPU frames while OS compositor overlay active, got %d", got-framesBefore)
 	}
 
@@ -201,7 +199,7 @@ func TestOverlayLoweringPromoteCaptureOccludeDemote(t *testing.T) {
 	if len(rgba) == 0 || w <= 0 {
 		t.Fatal("Capture returned empty pixels")
 	}
-	if len(fs.OverlayLayers()) != 0 {
+	if len(h.OverlayLayers()) != 0 {
 		t.Fatal("expected Capture() to demote OS compositor overlays cleanly")
 	}
 	off := (50*w + 41) * 4
@@ -211,8 +209,8 @@ func TestOverlayLoweringPromoteCaptureOccludeDemote(t *testing.T) {
 
 	// Next frame re-promotes automatically.
 	h.StepFrame(16 * time.Millisecond)
-	if len(fs.OverlayLayers()) != 1 {
-		t.Fatalf("expected automatic re-promotion after Capture wakeup, got %d overlays", len(fs.OverlayLayers()))
+	if len(h.OverlayLayers()) != 1 {
+		t.Fatalf("expected automatic re-promotion after Capture wakeup, got %d overlays", len(h.OverlayLayers()))
 	}
 
 	// Making an overlapping layer visible above caretLayer must prevent overlay promotion and restore L1 pacing.
@@ -223,10 +221,10 @@ func TestOverlayLoweringPromoteCaptureOccludeDemote(t *testing.T) {
 	}
 	h.Surface.MarkDirty(content.DirtyLayout)
 	h.StepFrame(16 * time.Millisecond)
-	if len(fs.OverlayLayers()) != 0 {
-		t.Fatalf("expected occluded layer NOT to promote, got %+v", fs.OverlayLayers())
+	if len(h.OverlayLayers()) != 0 {
+		t.Fatalf("expected occluded layer NOT to promote, got %+v", h.OverlayLayers())
 	}
-	if got := fs.FrameRate(); got != 30 {
+	if got := h.FrameRate(); got != 30 {
 		t.Fatalf("expected Layer 1 fallback FrameRate=30 when occluded, got %v", got)
 	}
 }

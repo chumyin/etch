@@ -216,6 +216,11 @@ func (m *Manager) RestartTween(id TrackID, spec TweenSpec, from, to float32, onS
 			tw.onSettle = nil
 			m.pending = append(m.pending, settleTask{track: id, fn: fn})
 		}
+		if tw.observer != nil {
+			fn := tw.observer
+			tw.observer = nil
+			m.pending = append(m.pending, settleTask{track: id, fn: fn, observer: true})
+		}
 	} else {
 		if tw.value != from {
 			m.snapSeq++
@@ -374,7 +379,12 @@ func (m *Manager) RetargetTween(id TrackID, spec TweenSpec, newTo float32, onSet
 		if tw.onSettle != nil {
 			fn := tw.onSettle
 			tw.onSettle = nil
-			m.pending = append(m.pending, settleTask{fn: fn})
+			m.pending = append(m.pending, settleTask{track: id, fn: fn})
+		}
+		if tw.observer != nil {
+			fn := tw.observer
+			tw.observer = nil
+			m.pending = append(m.pending, settleTask{track: id, fn: fn, observer: true})
 		}
 	} else {
 		tw.active = true

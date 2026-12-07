@@ -771,12 +771,10 @@ func TestPulseAmbientAndOverlayLoweringEndToEnd(t *testing.T) {
 	}
 	defer tv.Close()
 
-	fs := tv.Harness.FakeSurface()
-	fs.SetOverlayAccept(true)
-	tv.Harness.SetSyncOverlays(fs.SyncOverlays)
+	tv.Harness.EnableMockOverlays(true)
 
 	tv.StepFrame(0)
-	if overlays := fs.OverlayLayers(); len(overlays) != 1 || len(overlays[0].Anims) != 1 {
+	if overlays := tv.Harness.OverlayLayers(); len(overlays) != 1 || overlays[0].AnimCount != 1 {
 		t.Fatalf("expected 1 lowered overlay with 1 anim from ui.Pulse, got %+v", overlays)
 	}
 	if tv.Harness.FramePending() {
@@ -786,7 +784,7 @@ func TestPulseAmbientAndOverlayLoweringEndToEnd(t *testing.T) {
 	// Deactivating stops the track and demotes overlays cleanly.
 	active.Set(false)
 	tv.StepFrame(16 * time.Millisecond)
-	if overlays := fs.OverlayLayers(); len(overlays) != 0 {
+	if overlays := tv.Harness.OverlayLayers(); len(overlays) != 0 {
 		t.Fatalf("expected overlays cleared when Pulse Active=false, got %+v", overlays)
 	}
 	if tv.Harness.FramePending() {

@@ -89,6 +89,27 @@ func (s *Surface) tryPromoteOverlaysLocked(animNow time.Duration, cbMotionActive
 	return true
 }
 
+func toDriverOverlayProp(p binding.OverlayProp) driver.OverlayProp {
+	switch p {
+	case binding.OverlayPropOpacity:
+		return driver.OverlayPropOpacity
+	case binding.OverlayPropTranslateX:
+		return driver.OverlayPropTranslateX
+	case binding.OverlayPropTranslateY:
+		return driver.OverlayPropTranslateY
+	case binding.OverlayPropScale:
+		return driver.OverlayPropScale
+	case binding.OverlayPropScaleX:
+		return driver.OverlayPropScaleX
+	case binding.OverlayPropScaleY:
+		return driver.OverlayPropScaleY
+	case binding.OverlayPropRotate:
+		return driver.OverlayPropRotate
+	default:
+		return driver.OverlayPropOpacity
+	}
+}
+
 func (s *Surface) buildOverlayLayerLocked(al binding.ActiveLayerOverlay, _ time.Duration, candidateSet map[scene.LayerID]bool) (driver.OverlayLayer, int32, bool) {
 	if s.sc == nil || s.motion == nil {
 		return driver.OverlayLayer{}, 0, false
@@ -109,8 +130,9 @@ func (s *Surface) buildOverlayLayerLocked(al binding.ActiveLayerOverlay, _ time.
 		if !ok || !info.Active || info.InDelay || info.HasCustomCurve || info.Spec.Duration <= 0 {
 			return driver.OverlayLayer{}, 0, false
 		}
-		resolved = append(resolved, resolvedAnim{prop: a.Prop, info: info})
-		switch a.Prop {
+		prop := toDriverOverlayProp(a.Prop)
+		resolved = append(resolved, resolvedAnim{prop: prop, info: info})
+		switch prop {
 		case driver.OverlayPropOpacity:
 			hasOpacityAnim = true
 		case driver.OverlayPropTranslateX:

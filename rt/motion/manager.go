@@ -38,8 +38,9 @@ type StepperID struct {
 // settleTask buffers one-shot settle callbacks so Step never invokes user code
 // while iterating internal track slices.
 type settleTask struct {
-	track TrackID
-	fn    func()
+	track    TrackID
+	fn       func()
+	observer bool
 }
 
 type stepperSlot struct {
@@ -352,7 +353,16 @@ func (m *Manager) IsActive(id TrackID) bool {
 
 func (m *Manager) cancelPendingSettle(id TrackID) {
 	for i := range m.pending {
-		if m.pending[i].track == id {
+		if m.pending[i].track == id && !m.pending[i].observer {
+			m.pending[i].fn = nil
+			m.pending[i].track = TrackID{}
+		}
+	}
+}
+
+func (m *Manager) cancelPendingObserver(id TrackID) {
+	for i := range m.pending {
+		if m.pending[i].track == id && m.pending[i].observer {
 			m.pending[i].fn = nil
 			m.pending[i].track = TrackID{}
 		}
@@ -454,10 +464,11 @@ func (m *Manager) SetObserverOnSettle(id TrackID, fn func()) bool {
 			if s.alive && s.gen == id.Gen {
 				if fn == nil {
 					s.observer = nil
+					m.cancelPendingObserver(id)
 					return true
 				}
 				if !s.active {
-					m.pending = append(m.pending, settleTask{track: id, fn: fn})
+					m.pending = append(m.pending, settleTask{track: id, fn: fn, observer: true})
 					return true
 				}
 				s.observer = fn
@@ -470,10 +481,11 @@ func (m *Manager) SetObserverOnSettle(id TrackID, fn func()) bool {
 			if tw.alive && tw.gen == id.Gen {
 				if fn == nil {
 					tw.observer = nil
+					m.cancelPendingObserver(id)
 					return true
 				}
 				if !tw.active {
-					m.pending = append(m.pending, settleTask{track: id, fn: fn})
+					m.pending = append(m.pending, settleTask{track: id, fn: fn, observer: true})
 					return true
 				}
 				tw.observer = fn
@@ -486,10 +498,11 @@ func (m *Manager) SetObserverOnSettle(id TrackID, fn func()) bool {
 			if sc.alive && sc.gen == id.Gen {
 				if fn == nil {
 					sc.observer = nil
+					m.cancelPendingObserver(id)
 					return true
 				}
 				if !sc.active {
-					m.pending = append(m.pending, settleTask{track: id, fn: fn})
+					m.pending = append(m.pending, settleTask{track: id, fn: fn, observer: true})
 					return true
 				}
 				sc.observer = fn
@@ -502,10 +515,11 @@ func (m *Manager) SetObserverOnSettle(id TrackID, fn func()) bool {
 			if tr.alive && tr.gen == id.Gen {
 				if fn == nil {
 					tr.observer = nil
+					m.cancelPendingObserver(id)
 					return true
 				}
 				if !tr.active {
-					m.pending = append(m.pending, settleTask{track: id, fn: fn})
+					m.pending = append(m.pending, settleTask{track: id, fn: fn, observer: true})
 					return true
 				}
 				tr.observer = fn
@@ -640,7 +654,7 @@ func (m *Manager) Step(now time.Duration, reducedMotion bool) (active int, chang
 			if s.observer != nil {
 				fn := s.observer
 				s.observer = nil
-				m.pending = append(m.pending, settleTask{fn: fn})
+				m.pending = append(m.pending, settleTask{track: id, fn: fn, observer: true})
 			}
 		}
 	}
@@ -665,7 +679,7 @@ func (m *Manager) Step(now time.Duration, reducedMotion bool) (active int, chang
 			if tw.observer != nil {
 				fn := tw.observer
 				tw.observer = nil
-				m.pending = append(m.pending, settleTask{fn: fn})
+				m.pending = append(m.pending, settleTask{track: id, fn: fn, observer: true})
 			}
 		}
 	}
@@ -690,7 +704,7 @@ func (m *Manager) Step(now time.Duration, reducedMotion bool) (active int, chang
 			if sc.observer != nil {
 				fn := sc.observer
 				sc.observer = nil
-				m.pending = append(m.pending, settleTask{fn: fn})
+				m.pending = append(m.pending, settleTask{track: id, fn: fn, observer: true})
 			}
 		}
 	}
@@ -715,7 +729,7 @@ func (m *Manager) Step(now time.Duration, reducedMotion bool) (active int, chang
 			if tr.observer != nil {
 				fn := tr.observer
 				tr.observer = nil
-				m.pending = append(m.pending, settleTask{fn: fn})
+				m.pending = append(m.pending, settleTask{track: id, fn: fn, observer: true})
 			}
 		}
 	}
