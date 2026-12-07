@@ -1754,3 +1754,96 @@ func TestEarlyZDynamicOpaqueHoverBetweenContiguousGlyphsParity(t *testing.T) {
 		}
 	}
 }
+
+func TestOklabLinearFadeToTransparentNoDarkBandParity(t *testing.T) {
+	t.Parallel()
+	const w, h = 160, 128
+	vp := image.Rect(0, 0, w, h)
+
+	sc := scene.NewScene(nil)
+	darkBG := [4]float32{23.0 / 255.0, 23.0 / 255.0, 22.0 / 255.0, 1}
+	lightBG := [4]float32{245.0 / 255.0, 245.0 / 255.0, 245.0 / 255.0, 1}
+	premulA := func(c [4]float32, a float32) [4]float32 {
+		return [4]float32{c[0] * a, c[1] * a, c[2] * a, a}
+	}
+
+	allocLin := func(x0, y0, x1, y1 float32, flags uint32, c0, c1 [4]float32) scene.BrushID {
+		id, _ := sc.Brushes().Alloc(scene.BrushGPU{
+			Kind:   scene.BrushLinearGradient,
+			Flags:  flags,
+			P0:     [2]float32{x0, y0},
+			P1:     [2]float32{x1, y1},
+			Color0: c0,
+			Color1: c1,
+			Stops:  [2]float32{0, 1},
+		})
+		return id
+	}
+
+	bDarkOklab := allocLin(0, 0, 0, 64, scene.BrushFlagInterpOKLab, premulA(darkBG, 0.85), [4]float32{})
+	bDarkLinear := allocLin(0, 64, 0, 128, scene.BrushFlagInterpLinear, premulA(darkBG, 0.85), [4]float32{})
+	bLightOklab := allocLin(80, 0, 80, 64, scene.BrushFlagInterpOKLab, premulA(lightBG, 0.85), [4]float32{})
+	bLightLinear := allocLin(80, 64, 80, 128, scene.BrushFlagInterpLinear, premulA(lightBG, 0.85), [4]float32{})
+
+	sc.AllocChunk(0, 0, []scene.Primitive{
+		scene.InlineRectPrimitive(0, 0, 0, 80, 128, [4]float32{}, 0, scene.PackRGBA8(23, 23, 22, 255)),
+		scene.InlineRectPrimitive(0, 80, 0, 80, 128, [4]float32{}, 0, scene.PackRGBA8(245, 245, 245, 255)),
+		scene.GradientRectPrimitive(0, 0, 0, 80, 64, [4]float32{}, 0, bDarkOklab, 0),
+		scene.GradientRectPrimitive(0, 0, 64, 80, 64, [4]float32{}, 0, bDarkLinear, 0),
+		scene.GradientRectPrimitive(0, 80, 0, 80, 64, [4]float32{}, 0, bLightOklab, 0),
+		scene.GradientRectPrimitive(0, 80, 64, 80, 64, [4]float32{}, 0, bLightLinear, 0),
+	})
+
+	plan := sc.Compile(vp, 1, 1)
+	res := gpu.Resources{}
+	swPix := renderParityOffscreen(t, "software", plan, res, vp)
+
+	checkNoDarkBand := func(name string, pix []byte) {
+		t.Helper()
+		for y := 0; y < h; y++ {
+			for x := 0; x < w; x++ {
+				off := (y*w + x) * 4
+				wantR, wantG, wantB := uint8(23), uint8(23), uint8(22)
+				if x >= 80 {
+					wantR, wantG, wantB = 245, 245, 245
+				}
+				dr := int(pix[off+0]) - int(wantR)
+				dg := int(pix[off+1]) - int(wantG)
+				db := int(pix[off+2]) - int(wantB)
+				if dr < -1 || dr > 1 || dg < -1 || dg > 1 || db < -1 || db > 1 {
+					t.Fatalf("%s gradient fade-to-transparent darkened/shifted at (%d,%d): got RGBA(%d,%d,%d,%d), want ~(%d,%d,%d,255)",
+						name, x, y, pix[off+0], pix[off+1], pix[off+2], pix[off+3], wantR, wantG, wantB)
+				}
+			}
+		}
+	}
+	checkNoDarkBand("software", swPix)
+
+	var candidates []string
+	switch runtime.GOOS {
+	case "darwin":
+		candidates = []string{"metal", "vulkan"}
+	case "linux":
+		candidates = []string{"vulkan"}
+	case "windows":
+		candidates = []string{"d3d11"}
+	}
+	for _, pref := range candidates {
+		r, err := OpenOffscreen(pref, w, h, 1)
+		if err != nil {
+			continue
+		}
+		_, rerr := r.Render(plan, res)
+		pix := make([]byte, w*h*4)
+		_, _, _, ok := r.(gpu.ReadbackRenderer).Readback(pix)
+		r.Destroy()
+		if rerr != nil {
+			t.Fatalf("Render(%s): %v", pref, rerr)
+		}
+		if !ok {
+			t.Fatalf("Readback(%s) failed", pref)
+		}
+		checkNoDarkBand(pref, pix)
+		assertParityMaxDiff(t, "OklabLinearFadeToTransparentNoDarkBand", pref, "software", pix, swPix, vp, 1)
+	}
+}

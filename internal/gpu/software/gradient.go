@@ -66,6 +66,10 @@ func mixGradientColors(c0, c1 gpu.ColorF, frac float32, flags uint32) gpu.ColorF
 			c0[3] + (c1[3]-c0[3])*frac,
 		}
 	}
+	a := c0[3] + (c1[3]-c0[3])*frac
+	if a <= 1e-6 {
+		return gpu.ColorF{}
+	}
 	var r0, g0, b0, r1, g1, b1 float32
 	if c0[3] > 1e-6 {
 		invA0 := 1.0 / c0[3]
@@ -75,20 +79,25 @@ func mixGradientColors(c0, c1 gpu.ColorF, frac float32, flags uint32) gpu.ColorF
 		invA1 := 1.0 / c1[3]
 		r1, g1, b1 = c1[0]*invA1, c1[1]*invA1, c1[2]*invA1
 	}
+	if c0[3] <= 1e-6 {
+		r0, g0, b0 = r1, g1, b1
+	} else if c1[3] <= 1e-6 {
+		r1, g1, b1 = r0, g0, b0
+	}
+	tCol := clamp01((frac * c1[3]) / a)
 	lr0, lg0, lb0 := srgbToLinear(r0), srgbToLinear(g0), srgbToLinear(b0)
 	lr1, lg1, lb1 := srgbToLinear(r1), srgbToLinear(g1), srgbToLinear(b1)
 	var lr, lg, lb float32
 	if flags&scene.BrushFlagInterpOKLab != 0 {
 		L0, a0, ob0 := linearSRGBToOKLab(lr0, lg0, lb0)
 		L1, a1, ob1 := linearSRGBToOKLab(lr1, lg1, lb1)
-		lr, lg, lb = oklabToLinearSRGB(L0+(L1-L0)*frac, a0+(a1-a0)*frac, ob0+(ob1-ob0)*frac)
+		lr, lg, lb = oklabToLinearSRGB(L0+(L1-L0)*tCol, a0+(a1-a0)*tCol, ob0+(ob1-ob0)*tCol)
 	} else {
-		lr = lr0 + (lr1-lr0)*frac
-		lg = lg0 + (lg1-lg0)*frac
-		lb = lb0 + (lb1-lb0)*frac
+		lr = lr0 + (lr1-lr0)*tCol
+		lg = lg0 + (lg1-lg0)*tCol
+		lb = lb0 + (lb1-lb0)*tCol
 	}
 	sr, sg, sb := linearToSRGB(lr), linearToSRGB(lg), linearToSRGB(lb)
-	a := c0[3] + (c1[3]-c0[3])*frac
 	return gpu.ColorF{sr * a, sg * a, sb * a, a}
 }
 

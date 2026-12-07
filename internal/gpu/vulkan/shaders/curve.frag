@@ -80,20 +80,29 @@ vec4 mix_gradient_colors(vec4 c0, vec4 c1, float frac, uint flags) {
     if ((flags & (BRUSH_FLAG_INTERP_OKLAB | BRUSH_FLAG_INTERP_LINEAR)) == 0u) {
         return mix(c0, c1, frac);
     }
+    float a = mix(c0.a, c1.a, frac);
+    if (a <= 1e-6) {
+        return vec4(0.0);
+    }
     vec3 s0 = (c0.a > 1e-6) ? (c0.rgb / c0.a) : vec3(0.0);
     vec3 s1 = (c1.a > 1e-6) ? (c1.rgb / c1.a) : vec3(0.0);
+    if (c0.a <= 1e-6) {
+        s0 = s1;
+    } else if (c1.a <= 1e-6) {
+        s1 = s0;
+    }
+    float t_col = clamp((frac * c1.a) / a, 0.0, 1.0);
     vec3 lin0 = vec3(srgb_to_linear_c(s0.r), srgb_to_linear_c(s0.g), srgb_to_linear_c(s0.b));
     vec3 lin1 = vec3(srgb_to_linear_c(s1.r), srgb_to_linear_c(s1.g), srgb_to_linear_c(s1.b));
     vec3 lin;
     if ((flags & BRUSH_FLAG_INTERP_OKLAB) != 0u) {
         vec3 lab0 = linear_srgb_to_oklab(lin0);
         vec3 lab1 = linear_srgb_to_oklab(lin1);
-        lin = oklab_to_linear_srgb(mix(lab0, lab1, frac));
+        lin = oklab_to_linear_srgb(mix(lab0, lab1, t_col));
     } else {
-        lin = mix(lin0, lin1, frac);
+        lin = mix(lin0, lin1, t_col);
     }
     vec3 srgb = vec3(linear_to_srgb_c(lin.r), linear_to_srgb_c(lin.g), linear_to_srgb_c(lin.b));
-    float a = mix(c0.a, c1.a, frac);
     return vec4(srgb * a, a);
 }
 

@@ -352,3 +352,66 @@ func absDiffByte(a, b byte) byte {
 	}
 	return b - a
 }
+
+func TestProgressiveBackdropBlurFadeGradientNoDarkBand(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name   string
+		ground Color
+		r, g, b byte
+	}{
+		{name: "dark", ground: Hex(0x171716), r: 23, g: 23, b: 22},
+		{name: "light", ground: Hex(0xf5f5f5), r: 245, g: 245, b: 245},
+	} {
+		tc := tc
+		for _, bk := range []string{"software", "metal"} {
+			bk := bk
+			t.Run(tc.name+"/"+bk, func(t *testing.T) {
+				if bk == "software" {
+					t.Parallel()
+				}
+				tv, err := NewTestView(func(c *Ctx) {
+					Box(c).Fill().Bg(tc.ground).Body(func() {
+						// Matches Incipit pillBackdrop fade strip: progressive blur + fade-to-transparent Oklab gradient over ground.
+						Box(c).Float().InsetLeft(0).InsetBottom(32).Size(Px(160), Px(32)).
+							Blur(Blur{
+								Radius:      8,
+								Backdrop:    true,
+								Progressive: true,
+								DirY:        1,
+								StartFrac:   0,
+							})
+						Box(c).Float().InsetLeft(0).InsetBottom(0).Size(Px(160), Px(32)).
+							Bg(tc.ground.WithAlpha(0.85))
+						Box(c).Float().InsetLeft(0).InsetBottom(32).Size(Px(160), Px(32)).
+							BgBrush(LinearGradient(0,
+								ColorStop(0, tc.ground.WithAlpha(0.85)),
+								ColorStop(1, tc.ground.WithAlpha(0)),
+							))
+					})
+				}, TestViewOptions{Width: 160, Height: 120, Scale: 2, Backend: bk})
+				if err != nil {
+					if bk == "software" {
+						t.Fatalf("NewTestView(software): %v", err)
+					}
+					t.Skipf("backend %s unavailable on host: %v", bk, err)
+				}
+				defer tv.Close()
+				tv.StepFrame(0)
+				if err := tv.AuditParity(2); err != nil {
+					t.Fatalf("%s AuditParity: %v", bk, err)
+				}
+				w, h, pix := tv.Readback()
+				for y := 0; y < h; y++ {
+					for x := 0; x < w; x++ {
+						off := (y*w + x) * 4
+						if absDiffByte(pix[off], tc.r) > 2 || absDiffByte(pix[off+1], tc.g) > 2 || absDiffByte(pix[off+2], tc.b) > 2 {
+							t.Fatalf("%s (%s) dark/shifted band at (%d,%d): got RGBA(%d,%d,%d,%d), want ~(%d,%d,%d,255)",
+								tc.name, bk, x, y, pix[off], pix[off+1], pix[off+2], pix[off+3], tc.r, tc.g, tc.b)
+						}
+					}
+				}
+			})
+		}
+	}
+}

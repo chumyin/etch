@@ -74,9 +74,10 @@ func mixLinear(c0, c1 [4]float32, t float32) [4]float32 {
 	} else if a1 <= 1e-5 {
 		lr1, lg1, lb1 = lr0, lg0, lb0
 	}
-	r := linearToSRGB(lr0 + (lr1-lr0)*t)
-	g := linearToSRGB(lg0 + (lg1-lg0)*t)
-	b := linearToSRGB(lb0 + (lb1-lb0)*t)
+	tCol := clamp01f((t * a1) / a)
+	r := linearToSRGB(lr0 + (lr1-lr0)*tCol)
+	g := linearToSRGB(lg0 + (lg1-lg0)*tCol)
+	b := linearToSRGB(lb0 + (lb1-lb0)*tCol)
 	return [4]float32{clamp01f(r) * a, clamp01f(g) * a, clamp01f(b) * a, a}
 }
 
@@ -100,9 +101,10 @@ func mixOklab(c0, c1 [4]float32, t float32) [4]float32 {
 	} else if a1 <= 1e-5 {
 		l1, oa1, ob1 = l0, oa0, ob0
 	}
-	L := l0 + (l1-l0)*t
-	oa := oa0 + (oa1-oa0)*t
-	ob := ob0 + (ob1-ob0)*t
+	tCol := clamp01f((t * a1) / a)
+	L := l0 + (l1-l0)*tCol
+	oa := oa0 + (oa1-oa0)*tCol
+	ob := ob0 + (ob1-ob0)*tCol
 	lr, lg, lb := oklabToLinear(L, oa, ob)
 	r := clamp01f(linearToSRGB(lr))
 	g := clamp01f(linearToSRGB(lg))

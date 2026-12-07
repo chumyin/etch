@@ -34,6 +34,20 @@ func TestMixPremulOklabAndLinearPreservesMidpointLightness(t *testing.T) {
 	if math.Abs(float64(midAlpha[3]-0.5)) > 0.02 || midAlpha[2] <= midAlpha[0] {
 		t.Fatalf("unexpected alpha-zero Oklab blend: %v", midAlpha)
 	}
+
+	// Fading any color from alpha 0.85 -> 0 or tiny non-zero alpha must preserve straight RGB without darkening.
+	gray := PremulRGBA(23.0/255.0, 23.0/255.0, 22.0/255.0, 0.85)
+	fadeOklab := MixPremul(MixOklab, gray, trans, 0.5)
+	fadeLinear := MixPremul(MixLinear, gray, trans, 0.5)
+	for _, res := range [][4]float32{fadeOklab, fadeLinear} {
+		if math.Abs(float64(res[3]-0.425)) > 0.01 {
+			t.Fatalf("expected alpha 0.425, got %v", res)
+		}
+		straightR := res[0] / res[3]
+		if math.Abs(float64(straightR-23.0/255.0)) > 0.005 {
+			t.Fatalf("fade-to-transparent darkened straight RGB: got %v, want %v (res=%v)", straightR, 23.0/255.0, res)
+		}
+	}
 }
 
 func TestTokensLooksBindingsAndLinksFlush(t *testing.T) {

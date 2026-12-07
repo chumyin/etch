@@ -402,20 +402,29 @@ float4 mix_gradient_colors(float4 c0, float4 c1, float ratio, uint flags) {
     if ((flags & (BRUSH_FLAG_INTERP_OKLAB | BRUSH_FLAG_INTERP_LINEAR)) == 0u) {
         return lerp(c0, c1, ratio);
     }
+    float a = lerp(c0.a, c1.a, ratio);
+    if (a <= 1e-6) {
+        return float4(0.0, 0.0, 0.0, 0.0);
+    }
     float3 s0 = (c0.a > 1e-6) ? (c0.rgb / c0.a) : float3(0.0, 0.0, 0.0);
     float3 s1 = (c1.a > 1e-6) ? (c1.rgb / c1.a) : float3(0.0, 0.0, 0.0);
+    if (c0.a <= 1e-6) {
+        s0 = s1;
+    } else if (c1.a <= 1e-6) {
+        s1 = s0;
+    }
+    float t_col = clamp((ratio * c1.a) / a, 0.0, 1.0);
     float3 lin0 = float3(srgb_to_linear_c(s0.r), srgb_to_linear_c(s0.g), srgb_to_linear_c(s0.b));
     float3 lin1 = float3(srgb_to_linear_c(s1.r), srgb_to_linear_c(s1.g), srgb_to_linear_c(s1.b));
     float3 lin;
     if ((flags & BRUSH_FLAG_INTERP_OKLAB) != 0u) {
         float3 lab0 = linear_srgb_to_oklab(lin0);
         float3 lab1 = linear_srgb_to_oklab(lin1);
-        lin = oklab_to_linear_srgb(lerp(lab0, lab1, ratio));
+        lin = oklab_to_linear_srgb(lerp(lab0, lab1, t_col));
     } else {
-        lin = lerp(lin0, lin1, ratio);
+        lin = lerp(lin0, lin1, t_col);
     }
     float3 srgb = float3(linear_to_srgb_c(lin.r), linear_to_srgb_c(lin.g), linear_to_srgb_c(lin.b));
-    float a = lerp(c0.a, c1.a, ratio);
     return float4(srgb * a, a);
 }
 
