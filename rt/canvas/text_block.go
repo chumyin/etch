@@ -108,6 +108,7 @@ type TextBlock struct {
 	selScratch      []scene.Primitive
 	rectScratch     []text.Rect
 	glyphCurves     map[glyphCurveKey]glyphCurveEntry
+	glyphCurvesEpoch uint64
 	fgSpans         []text.ColorSpan
 	bgSpans         []TextBgSpan
 	decs            []TextDecorationSpan

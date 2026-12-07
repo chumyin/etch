@@ -205,6 +205,12 @@ func (s *Scene) Compile(viewport image.Rectangle, scale float32, bufferAge int) 
 		s.rebuildLayerOrder()
 	}
 
+	if s.curves.NeedsCompactCheck() {
+		if remap, compacted := s.curves.CompactMarked(s.slab.MarkLiveCurves); compacted {
+			s.slab.RemapCurves(remap)
+		}
+	}
+
 	nLayers := s.layers.Len()
 	dirtyParamMask := s.params.DirtyMask()
 	hasAnyDirtyParam := (dirtyParamMask[0] | dirtyParamMask[1]) != 0

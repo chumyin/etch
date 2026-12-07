@@ -608,6 +608,14 @@ func (b *TextBlock) internGlyphCurve(f *text.Font, id uint32) (uint16, [4]float3
 	if b == nil || b.sc == nil || f == nil || f.Color() {
 		return 0, [4]float32{}, false
 	}
+	curves := b.sc.Curves()
+	if curves == nil {
+		return 0, [4]float32{}, false
+	}
+	if ep := curves.CompactEpoch(); b.glyphCurvesEpoch != ep {
+		clear(b.glyphCurves)
+		b.glyphCurvesEpoch = ep
+	}
 	if b.glyphCurves == nil {
 		b.glyphCurves = make(map[glyphCurveKey]glyphCurveEntry, 256)
 	}
@@ -618,10 +626,6 @@ func (b *TextBlock) internGlyphCurve(f *text.Font, id uint32) (uint16, [4]float3
 	segs := text.GlyphPath(f, id)
 	if len(segs) == 0 {
 		b.glyphCurves[key] = glyphCurveEntry{valid: false}
-		return 0, [4]float32{}, false
-	}
-	curves := b.sc.Curves()
-	if curves == nil {
 		return 0, [4]float32{}, false
 	}
 	shapeID, bbox, ok := curves.Intern(0, true, func(cb *scene.CurveBuilder) {

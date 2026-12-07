@@ -190,28 +190,33 @@ func (b *CurveBuilder) finish() {
 
 // CurveTable stores deduplicated GPU-resident quadratic Bezier shapes and spatial band tables.
 type CurveTable struct {
-	shapes    []CurveShapeGPU
-	segs      []CurveSegGPU
-	bands     []CurveBandGPU
-	indices   []uint32
-	byCaller  map[uint64]uint16
-	byGeom    map[curveKey]uint16
-	builder   CurveBuilder
-	segXRange [][2]float32
-	segYRange [][2]float32
-	version   uint64
-	dirty     bool
+	shapes       []CurveShapeGPU
+	shapeGeom    []curveKey
+	segs         []CurveSegGPU
+	bands        []CurveBandGPU
+	indices      []uint32
+	byCaller     map[uint64]uint16
+	byGeom       map[curveKey]uint16
+	builder      CurveBuilder
+	segXRange    [][2]float32
+	segYRange    [][2]float32
+	mark         []bool
+	remap        []uint16
+	compactEpoch uint64
+	version      uint64
+	dirty        bool
 }
 
 // NewCurveTable creates an empty CurveTable initialized with the sentinel slot 0.
 func NewCurveTable() *CurveTable {
 	t := &CurveTable{
-		shapes:   make([]CurveShapeGPU, 1, 64),
-		segs:     make([]CurveSegGPU, 0, 512),
-		bands:    make([]CurveBandGPU, 0, 512),
-		indices:  make([]uint32, 0, 1024),
-		byCaller: make(map[uint64]uint16, 64),
-		byGeom:   make(map[curveKey]uint16, 64),
+		shapes:    make([]CurveShapeGPU, 1, 64),
+		shapeGeom: make([]curveKey, 1, 64),
+		segs:      make([]CurveSegGPU, 0, 512),
+		bands:     make([]CurveBandGPU, 0, 512),
+		indices:   make([]uint32, 0, 1024),
+		byCaller:  make(map[uint64]uint16, 64),
+		byGeom:    make(map[curveKey]uint16, 64),
 	}
 	return t
 }
@@ -224,14 +229,161 @@ func (t *CurveTable) Clear() {
 	if len(t.shapes) > 1 || len(t.segs) > 0 {
 		t.shapes = t.shapes[:1]
 		t.shapes[0] = CurveShapeGPU{}
+		t.shapeGeom = t.shapeGeom[:1]
+		t.shapeGeom[0] = curveKey{}
 		t.segs = t.segs[:0]
 		t.bands = t.bands[:0]
 		t.indices = t.indices[:0]
 		clear(t.byCaller)
 		clear(t.byGeom)
+		t.compactEpoch++
 		t.version++
 		t.dirty = true
 	}
+}
+
+// CompactEpoch returns a counter incremented whenever existing shape IDs are compacted or cleared.
+func (t *CurveTable) CompactEpoch() uint64 {
+	if t == nil {
+		return 0
+	}
+	return t.compactEpoch
+}
+
+// NeedsCompactCheck reports whether t has grown dirty past the lightweight compaction threshold.
+func (t *CurveTable) NeedsCompactCheck() bool {
+	return t != nil && t.dirty && (len(t.shapes) > 128 || len(t.segs) > 2048 || len(t.indices) > 8192)
+}
+
+// CompactMarked marks live curve IDs via markLive and compacts dead entries when worthwhile.
+// When compaction occurs it returns the old->new shape ID remap slice and true.
+func (t *CurveTable) CompactMarked(markLive func([]bool)) ([]uint16, bool) {
+	if t == nil || len(t.shapes) <= 1 || markLive == nil {
+		return nil, false
+	}
+	nShapes := len(t.shapes)
+	if cap(t.mark) < nShapes {
+		t.mark = make([]bool, nShapes)
+	} else {
+		t.mark = t.mark[:nShapes]
+		clear(t.mark)
+	}
+	markLive(t.mark)
+	return t.Compact(t.mark)
+}
+
+// Compact reclaims unreferenced curves (mark[id] == false for id >= 1) in place and returns
+// the old->new shape ID remap table if compaction was performed.
+func (t *CurveTable) Compact(mark []bool) ([]uint16, bool) {
+	if t == nil || len(t.shapes) <= 1 {
+		return nil, false
+	}
+	nShapes := len(t.shapes)
+	liveShapes := 0
+	liveSegs := 0
+	for id := 1; id < nShapes; id++ {
+		if id < len(mark) && mark[id] {
+			liveShapes++
+			liveSegs += int(t.shapes[id].SegCount())
+		}
+	}
+	totalShapes := nShapes - 1
+	if liveShapes == totalShapes {
+		return nil, false
+	}
+	if liveShapes*2 >= totalShapes && liveSegs*2 >= len(t.segs) && nShapes < 32768 {
+		return nil, false
+	}
+
+	if cap(t.remap) < nShapes {
+		t.remap = make([]uint16, nShapes)
+	} else {
+		t.remap = t.remap[:nShapes]
+		clear(t.remap)
+	}
+
+	if liveShapes == 0 {
+		t.Clear()
+		return t.remap, true
+	}
+
+	writeShape := 1
+	writeSeg := 0
+	writeBand := 0
+	writeIdx := 0
+
+	for oldID := 1; oldID < nShapes; oldID++ {
+		if oldID >= len(mark) || !mark[oldID] {
+			continue
+		}
+		sh := t.shapes[oldID]
+		segCount := int(sh.SegCount())
+		oldSegStart := int(sh.SegStart)
+		newSegStart := writeSeg
+		if segCount > 0 {
+			copy(t.segs[newSegStart:newSegStart+segCount], t.segs[oldSegStart:oldSegStart+segCount])
+			writeSeg += segCount
+		}
+
+		hCount := int(sh.HBandCount())
+		vCount := int(sh.VBandCount())
+		newHBandStart := uint32(writeBand)
+		copyBandRange := func(bandStart, count int) {
+			for b := 0; b < count; b++ {
+				band := t.bands[bandStart+b]
+				oldIdxStart := int(band.Start)
+				newIdxStart := uint32(writeIdx)
+				for k := 0; k < int(band.Count); k++ {
+					t.indices[writeIdx] = uint32(int(t.indices[oldIdxStart+k]) - oldSegStart + newSegStart)
+					writeIdx++
+				}
+				t.bands[writeBand] = CurveBandGPU{
+					Start: newIdxStart,
+					Count: band.Count,
+				}
+				writeBand++
+			}
+		}
+		copyBandRange(int(sh.HBandStart), hCount)
+		newVBandStart := uint32(writeBand)
+		copyBandRange(int(sh.VBandStart), vCount)
+
+		t.shapes[writeShape] = CurveShapeGPU{
+			BBox:       sh.BBox,
+			HBandStart: newHBandStart,
+			VBandStart: newVBandStart,
+			SegStart:   uint32(newSegStart),
+			Counts:     sh.Counts,
+		}
+		t.shapeGeom[writeShape] = t.shapeGeom[oldID]
+		t.remap[oldID] = uint16(writeShape)
+		writeShape++
+	}
+
+	t.shapes = t.shapes[:writeShape]
+	t.shapeGeom = t.shapeGeom[:writeShape]
+	t.segs = t.segs[:writeSeg]
+	t.bands = t.bands[:writeBand]
+	t.indices = t.indices[:writeIdx]
+
+	clear(t.byGeom)
+	for id := 1; id < len(t.shapeGeom); id++ {
+		t.byGeom[t.shapeGeom[id]] = uint16(id)
+	}
+	for k, oldID := range t.byCaller {
+		if int(oldID) < len(t.remap) {
+			if newID := t.remap[oldID]; newID != 0 {
+				t.byCaller[k] = newID
+				continue
+			}
+		}
+		delete(t.byCaller, k)
+	}
+
+	t.compactEpoch++
+	t.version++
+	t.dirty = true
+	return t.remap, true
 }
 
 // Version returns the monotonic mutation version of the CurveTable.
@@ -482,6 +634,7 @@ func (t *CurveTable) Intern(callerKey uint64, autoClose bool, build func(*CurveB
 		SegStart:   segStart,
 		Counts:     counts,
 	})
+	t.shapeGeom = append(t.shapeGeom, gKey)
 	t.byGeom[gKey] = shapeID
 	if callerKey != 0 {
 		t.byCaller[varck] = shapeID

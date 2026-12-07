@@ -669,3 +669,53 @@ func (s *Slab) ClearDirty() {
 	s.batchMetaDirty = false
 	s.boundsDirty = false
 }
+
+// MarkLiveCurves sets mark[AuxID] = true for every PrimCurve primitive in alive chunks.
+func (s *Slab) MarkLiveCurves(mark []bool) {
+	if s == nil || len(mark) == 0 {
+		return
+	}
+	for idx := range s.slots {
+		sl := &s.slots[idx]
+		if !sl.isAlive() || sl.count == 0 {
+			continue
+		}
+		prims := s.prims[sl.start : sl.start+sl.count]
+		for i := range prims {
+			p := &prims[i]
+			if p.Kind == PrimCurve && int(p.AuxID) < len(mark) {
+				mark[p.AuxID] = true
+			}
+		}
+	}
+}
+
+// RemapCurves updates PrimCurve AuxIDs in alive chunks according to remap and
+// marks updated primitive slots dirty for incremental GPU slab upload.
+func (s *Slab) RemapCurves(remap []uint16) {
+	if s == nil || len(remap) == 0 {
+		return
+	}
+	changed := false
+	for idx := range s.slots {
+		sl := &s.slots[idx]
+		if !sl.isAlive() || sl.count == 0 {
+			continue
+		}
+		prims := s.prims[sl.start : sl.start+sl.count]
+		for i := range prims {
+			p := &prims[i]
+			if p.Kind != PrimCurve || int(p.AuxID) >= len(remap) {
+				continue
+			}
+			if newID := remap[p.AuxID]; newID != 0 && newID != p.AuxID {
+				p.AuxID = newID
+				s.appendDirty(sl.start+uint32(i), 1)
+				changed = true
+			}
+		}
+	}
+	if changed {
+		s.version++
+	}
+}
