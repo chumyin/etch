@@ -190,12 +190,15 @@ func TestUIDevScrollAndFocusHandover(t *testing.T) {
 	scState1 := NewScrollState()
 	buildTree := func(sc *ScrollState) func(*Ctx) {
 		return func(c *Ctx) {
-			c.KeyStr("scroll-root")
-			Col(c).ScrollState(sc, ScrollOpts{Axes: ScrollVertical}).Size(Px(200), Px(100)).Body(func() {
-				c.KeyStr("btn-1")
-				Box(c).Size(Px(180), Px(120)).Focusable()
-				c.KeyStr("btn-2")
-				Box(c).Size(Px(180), Px(120)).Focusable()
+			Key(c, "scroll-root", func() {
+				Col(c).ScrollState(sc, ScrollOpts{Axes: ScrollVertical}).Size(Px(200), Px(100)).Body(func() {
+					Key(c, "btn-1", func() {
+						Box(c).Size(Px(180), Px(120)).Focusable()
+					})
+					Key(c, "btn-2", func() {
+						Box(c).Size(Px(180), Px(120)).Focusable()
+					})
+				})
 			})
 		}
 	}

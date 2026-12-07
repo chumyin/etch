@@ -23,7 +23,7 @@ func TestL22LayoutConformanceAndCrossBackendDPIParity(t *testing.T) {
 			badgeText := ui.NewState("Live")
 
 			tv, err := uitest.NewTestView(func(c *ui.Ctx) {
-				tgt := c.KeyStrID("anchorTgt")
+				tgt := ui.UseRef(c)
 				isFold := folded.Get(c)
 
 				ui.ZStack(c).Fill().Bg(ui.Hex(0x10141c)).Body(func() {
@@ -49,8 +49,7 @@ func TestL22LayoutConformanceAndCrossBackendDPIParity(t *testing.T) {
 									}
 									ui.Box(c).Size(ui.Px(20), ui.Px(16)).Bg(ui.Hex(0xcc4444)).Hidden()
 									ui.Box(c).Size(ui.Px(20), ui.Px(16)).Bg(ui.Hex(0x44cc44)).Collapsed()
-									c.KeyStr("anchorTgt")
-									ui.Box(c).W(ui.Flex(1)).H(ui.Px(16)).Bg(ui.Hex(0xaa6622))
+									ui.Box(c).Ref(tgt).W(ui.Flex(1)).H(ui.Px(16)).Bg(ui.Hex(0xaa6622))
 								})
 
 							// 2. Touching fractional Flex(1) grid + RowColGap (tests DPI accumulated edge snap + Dense).
@@ -83,7 +82,7 @@ func TestL22LayoutConformanceAndCrossBackendDPIParity(t *testing.T) {
 					// 4. Out-of-flow pinned float badge + AnchorTo popover.
 					ui.Box(c).Float().InsetRight(6).InsetBottom(6).Size(ui.Px(14), ui.Px(14)).Bg(ui.Hex(0xee55aa))
 					ui.AnchorBox(c).Size(ui.Px(60), ui.Px(22)).Bg(ui.Hex(0x2a3344)).
-						AnchorTo(tgt, ui.AnchorOpts{Side: ui.AnchorBottom, Align: ui.AnchorEnd, Offset: 4, Margin: 4})
+						AnchorToRef(tgt, ui.AnchorOpts{Side: ui.AnchorBottom, Align: ui.AnchorEnd, Offset: 4, Margin: 4})
 				})
 			}, uitest.TestViewOptions{Width: 320, Height: 240, Scale: 1.5, Backend: bk})
 			if err != nil {

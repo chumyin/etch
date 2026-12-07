@@ -44,6 +44,10 @@ func (v *View) TrimMemory(tier gpu.ResidencyTier) int {
 	reclaimed += v.compactGridTracks(aggressive)
 	v.coldAnchors, v.freeAnchors, freeBits, r = trimTrailingFree(v.coldAnchors, v.freeAnchors, freeBits, 1, 4, aggressive)
 	reclaimed += r
+	if len(v.coldAnchorRefs) > len(v.coldAnchors) {
+		clear(v.coldAnchorRefs[len(v.coldAnchors):])
+		v.coldAnchorRefs = v.coldAnchorRefs[:len(v.coldAnchors)]
+	}
 	v.coldScrolls, v.freeScrolls, freeBits, r = trimTrailingFree(v.coldScrolls, v.freeScrolls, freeBits, 1, 4, aggressive)
 	reclaimed += r
 	v.coldStickies, v.freeStickies, freeBits, r = trimTrailingFree(v.coldStickies, v.freeStickies, freeBits, 1, 4, aggressive)
@@ -118,6 +122,8 @@ func (v *View) TrimMemory(tier gpu.ResidencyTier) int {
 	v.deferredSubtreeIdx, r = trimTrailingZeroUint32(v.deferredSubtreeIdx, 0, 16, aggressive)
 	reclaimed += r
 	v.hitSubtreeBits, r = trimHitBits(v.hitSubtreeBits, len(v.nodes), aggressive)
+	reclaimed += r
+	v.keyIndexedBits, r = trimHitBits(v.keyIndexedBits, len(v.nodes), aggressive)
 	reclaimed += r
 
 	reclaimed += trimEmptyScratch(&v.primBuf, 256, aggressive)

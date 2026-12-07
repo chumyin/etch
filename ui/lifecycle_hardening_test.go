@@ -282,17 +282,17 @@ func TestAnchorToTracksGPUScrollOnDirtyMotion(t *testing.T) {
 	st := NewScrollState()
 
 	tv, err := NewTestView(func(c *Ctx) {
-		targetKey := c.KeyStrID("anchor-target")
+		targetRef := UseRef(c)
 		ZStack(c).Size(Px(160), Px(160)).Bg(Hex(0x000000)).Body(func() {
-			Col(c.KeyStr("sc")).Size(Px(100), Px(160)).
+			Col(c).Size(Px(100), Px(160)).
 				ScrollState(st, ScrollOpts{Axes: ScrollVertical}).
 				Body(func() {
 					Box(c).Size(Px(100), Px(60)).Bg(Hex(0x111111))
-					Box(c.KeyStr("anchor-target")).Size(Px(40), Px(20)).Bg(Hex(0x0000ff))
+					Box(c).Ref(targetRef).Size(Px(40), Px(20)).Bg(Hex(0x0000ff))
 					Box(c).Size(Px(100), Px(200)).Bg(Hex(0x111111))
 				})
-			Box(c.KeyStr("popover")).Size(Px(20), Px(20)).Bg(Hex(0xff0000)).
-				AnchorTo(targetKey, AnchorOpts{Side: AnchorRight, Align: AnchorStart, Offset: 4})
+			Box(c).Size(Px(20), Px(20)).Bg(Hex(0xff0000)).
+				AnchorToRef(targetRef, AnchorOpts{Side: AnchorRight, Align: AnchorStart, Offset: 4})
 		})
 	}, TestViewOptions{Width: 160, Height: 160, Scale: 1, Backend: "software"})
 	if err != nil {

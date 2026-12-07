@@ -475,8 +475,7 @@ func newWorkloadTypingScenario(tb testing.TB, backend string, rec *probe.Recorde
 			// Isolated editor viewport with TextInput + TextState inside RelayoutBoundary
 			ui.Col(c.KeyStr("main")).Size(ui.Fill, ui.Fill).Pad(ui.Edge{Left: 32, Top: 28, Right: 32, Bottom: 28}).Gap(16).Body(func() {
 				ui.Text(c, "Document Compose (ASCII + CJK IME)", text.Style{Size: 16}).Fg(fg)
-				s.editorKey = c.KeyStrID("editorInput")
-				ui.Box(c.KeyStr("editorInput")).
+				s.editorKey = ui.Box(c.KeyStr("editorInput")).
 					Size(ui.Fill, ui.Px(240)).
 					RelayoutBoundary().
 					Bg(ui.Hex(0x1E293B)).
@@ -487,7 +486,7 @@ func newWorkloadTypingScenario(tb testing.TB, backend string, rec *probe.Recorde
 					TextInput(s.ime, input.TextPurposeNormal).
 					Body(func() {
 						ui.TextState(c, s.docText, text.Style{Size: 16}).Fg(fg)
-					})
+					}).Key()
 			})
 		})
 	})

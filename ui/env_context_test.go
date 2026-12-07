@@ -158,21 +158,24 @@ func TestCascadingEnvDisabledTextStyleAndPlainBoxDisabledFalseFix(t *testing.T) 
 	t.Parallel()
 	dis := ui.NewState(true)
 	clicks := 0
-	var btnKey, plainKey ui.NodeKey
+	var btnRef, plainRef *ui.Ref
 	var labelBounds geom.RectF
 
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
-		ui.Col(c.KeyStr("root")).Size(ui.Fill, ui.Fill).Body(func() {
+		ui.Col(c).Size(ui.Fill, ui.Fill).Body(func() {
 			// Regression guard: Box(...).Disabled(false) without .Focusable() must NOT become Tab-focusable.
-			plainKey = ui.Box(c.KeyStr("plain")).Size(ui.Px(40), ui.Px(20)).Disabled(false).Key()
+			plainRef = ui.UseRef(c)
+			ui.Box(c).Ref(plainRef).Size(ui.Px(40), ui.Px(20)).Disabled(false)
 
 			ui.WithDisabled(c, dis.Get(c), func() {
-				ui.Scope(c.KeyStr("dis-scope"), func(c *ui.Ctx) {
-					btnKey = ui.Box(c.KeyStr("btn")).Size(ui.Px(100), ui.Px(30)).
-						Focusable().
-						Access(ui.Access{Role: input.RoleButton, Label: "Save"}).
-						OnClick(func(*ui.InputEvent) { clicks++ }).
-						Key()
+				ui.Key(c, "dis-scope", func() {
+					ui.Scope(c, func(c *ui.Ctx) {
+						btnRef = ui.UseRef(c)
+						ui.Box(c).Ref(btnRef).Size(ui.Px(100), ui.Px(30)).
+							Focusable().
+							Access(ui.Access{Role: input.RoleButton, Label: "Save"}).
+							OnClick(func(*ui.InputEvent) { clicks++ })
+					})
 				})
 			})
 
@@ -191,8 +194,8 @@ func TestCascadingEnvDisabledTextStyleAndPlainBoxDisabledFalseFix(t *testing.T) 
 	tv.StepFrame(0)
 
 	// Plain Box(...).Disabled(false) cannot take Tab focus.
-	tv.Focus(plainKey)
-	if fk, ok := tv.View.FocusedKey(); ok && fk == plainKey {
+	plainRef.Focus()
+	if plainRef.IsFocused() {
 		t.Fatal("Box(...).Disabled(false) without Focusable() must not be focusable")
 	}
 
@@ -204,8 +207,8 @@ func TestCascadingEnvDisabledTextStyleAndPlainBoxDisabledFalseFix(t *testing.T) 
 	if clicks != 0 {
 		t.Fatalf("disabled button received OnClick (%d clicks)", clicks)
 	}
-	tv.Focus(btnKey)
-	if fk, ok := tv.View.FocusedKey(); ok && fk == btnKey {
+	btnRef.Focus()
+	if btnRef.IsFocused() {
 		t.Fatal("button inside WithDisabled(true) should not accept focus")
 	}
 	tree, _ := tv.Harness.AccessTree()
@@ -223,8 +226,8 @@ func TestCascadingEnvDisabledTextStyleAndPlainBoxDisabledFalseFix(t *testing.T) 
 	// Turning WithDisabled(false) re-enables button inside memoized Scope.
 	dis.Set(false)
 	tv.StepFrame(16 * time.Millisecond)
-	tv.Focus(btnKey)
-	if fk, ok := tv.View.FocusedKey(); !ok || fk != btnKey {
+	btnRef.Focus()
+	if !btnRef.IsFocused() {
 		t.Fatal("button should accept focus after WithDisabled(false)")
 	}
 	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 20, Y: 35, Button: 0, Clicks: 1})

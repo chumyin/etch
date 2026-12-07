@@ -252,7 +252,7 @@ func TestTransitionMasterClockLockstep50Cards(t *testing.T) {
 		Bezier:   motion.EaseStandard,
 	}
 	builds := 0
-	var cardKey0, cardKey49 NodeKey
+	var cardRef0, cardRef49 *Ref
 
 	tv, err := NewTestView(func(c *Ctx) {
 		builds++
@@ -263,17 +263,20 @@ func TestTransitionMasterClockLockstep50Cards(t *testing.T) {
 		master := Transition(c, targ, spec)
 		Col(c).Size(Px(300), Px(300)).Body(func() {
 			for i := range 50 {
-				kid := c.KeyIntID(i)
-				if i == 0 {
-					cardKey0 = kid
-				}
-				if i == 49 {
-					cardKey49 = kid
-				}
-				Box(c.KeyInt(i)).Size(Px(40), Px(4)).
-					TranslateX(Lerp(c, 0, float32(10+i*2), master)).
-					Opacity(Lerp(c, 0.2, 1.0, master)).
-					Bg(Hex(0x3B82F6))
+				Key(c, i, func() {
+					h := Box(c).Size(Px(40), Px(4)).
+						TranslateX(Lerp(c, 0, float32(10+i*2), master)).
+						Opacity(Lerp(c, 0.2, 1.0, master)).
+						Bg(Hex(0x3B82F6))
+					if i == 0 {
+						cardRef0 = UseRef(c)
+						h.Ref(cardRef0)
+					}
+					if i == 49 {
+						cardRef49 = UseRef(c)
+						h.Ref(cardRef49)
+					}
+				})
 			}
 		})
 	}, TestViewOptions{Width: 300, Height: 300, Scale: 1, Backend: "software"})
@@ -305,8 +308,8 @@ func TestTransitionMasterClockLockstep50Cards(t *testing.T) {
 		t.Fatalf("animation must not trigger UI rebuilds, got builds=%d", builds)
 	}
 	sc := tv.Harness.Surface.Scene()
-	n0 := tv.View.keyToNode[cardKey0]
-	n49 := tv.View.keyToNode[cardKey49]
+	n0 := cardRef0.nodeID()
+	n49 := cardRef49.nodeID()
 	d0, _ := sc.Layers().Get(tv.View.nodes[n0].layer)
 	d49, _ := sc.Layers().Get(tv.View.nodes[n49].layer)
 	p0 := d0.Transform[4] / 10.0
@@ -337,11 +340,11 @@ func TestPresenceLifecycleMidExitReenterInputFocusAndReducedMotion(t *testing.T)
 	modalClicks := 0
 	var seenCounter int
 	var phases []PresencePhase
-	var drawerKey NodeKey
+	var drawerRef *Ref
 
 	tv, err := NewTestView(func(c *Ctx) {
 		Col(c).Size(Px(240), Px(160)).Body(func() {
-			Box(c.KeyStr("bgBtn")).Size(Px(80), Px(30)).Focusable()
+			Box(c).Size(Px(80), Px(30)).Focusable()
 
 			Presence(c, show.Get(c), spec, func(c *Ctx, st PresenceState) {
 				phases = append(phases, st.Phase)
@@ -352,8 +355,8 @@ func TestPresenceLifecycleMidExitReenterInputFocusAndReducedMotion(t *testing.T)
 				})
 				seenCounter = *counter
 
-				drawerKey = c.KeyStrID("drawerBox")
-				Box(c.KeyStr("drawerBox")).
+				drawerRef = UseRef(c)
+				Box(c).Ref(drawerRef).
 					Pos(20, 40).
 					Size(Px(160), Px(80)).
 					Opacity(st.Progress).
@@ -385,8 +388,8 @@ func TestPresenceLifecycleMidExitReenterInputFocusAndReducedMotion(t *testing.T)
 	if mounts != 1 || len(phases) == 0 || phases[len(phases)-1] != PresenceEntering {
 		t.Fatalf("expected PresenceEntering after mount, mounts=%d phases=%v", mounts, phases)
 	}
-	tv.View.Focus(drawerKey)
-	if tv.View.focusedNode == 0 || tv.View.nodes[tv.View.focusedNode].key != drawerKey {
+	drawerRef.Focus()
+	if !drawerRef.IsFocused() {
 		t.Fatalf("expected focus inside mounted Presence subtree, focused=%d", tv.View.focusedNode)
 	}
 
@@ -402,7 +405,7 @@ func TestPresenceLifecycleMidExitReenterInputFocusAndReducedMotion(t *testing.T)
 	if phases[len(phases)-1] != PresenceExiting || unmounts != 0 {
 		t.Fatalf("expected subtree retained in PresenceExiting without unmount yet, phases=%v unmounts=%d", phases, unmounts)
 	}
-	if tv.View.focusedNode != 0 && tv.View.nodes[tv.View.focusedNode].key == drawerKey {
+	if drawerRef.IsFocused() {
 		t.Fatal("expected focus blurred out of PresenceExiting subtree immediately")
 	}
 	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 60, Y: 70})

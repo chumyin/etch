@@ -306,8 +306,7 @@ func TestBuildForSharedBuilderReactiveAndReorder(t *testing.T) {
 	}
 	colID := tv.View.nodes[tv.View.rootNode].firstChild
 	item2ID := tv.View.nodes[tv.View.nodes[colID].firstChild].nextSibling
-	item2Scope := tv.View.nodes[item2ID].ownedScope
-	if nid := tv.View.keyToNode[deriveStrKey(item2Scope, "lbl")]; nid == 0 || tv.View.coldTexts[tv.View.nodes[nid].coldText].str != "beta:42" {
+	if nid := tv.View.nodes[item2ID].firstChild; nid == 0 || tv.View.coldTexts[tv.View.nodes[nid].coldText].str != "beta:42" {
 		t.Fatalf("item2 label text did not update via forRun: nid=%d", nid)
 	}
 

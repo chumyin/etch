@@ -169,8 +169,7 @@ func newEditorLongDocScenario(tb testing.TB, backend string, rec *probe.Recorder
 					ScrollState(s.scrollSt, ui.ScrollOpts{Axes: ui.ScrollVertical}).
 					Pad(ui.Edge{Left: 32, Right: 32, Top: 20, Bottom: 20}).
 					Body(func() {
-						s.editorKey = c.KeyStrID("longEditor")
-						ui.Box(c.KeyStr("longEditor")).Size(ui.Px(760), ui.Hug).RelayoutBoundary().
+						s.editorKey = ui.Box(c.KeyStr("longEditor")).Size(ui.Px(760), ui.Hug).RelayoutBoundary().
 							Bg(bgPaper).Radius(12).Border(ui.Border{Width: 1, Color: ui.Hex(0x243249)}).
 							Pad(ui.Edge{Left: 28, Top: 24, Right: 28, Bottom: 24}).
 							Focusable().TextInput(s.ime, input.TextPurposeNormal).
@@ -180,7 +179,7 @@ func newEditorLongDocScenario(tb testing.TB, backend string, rec *probe.Recorder
 							}).
 							Body(func() {
 								ui.TextState(c, s.docState, text.Style{Size: 15, LineHeight: 1.46}).Fg(fg)
-							})
+							}).Key()
 					})
 			})
 		})

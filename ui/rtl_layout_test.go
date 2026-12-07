@@ -95,14 +95,13 @@ func TestAnchorToRTLMirroring(t *testing.T) {
 	t.Parallel()
 
 	tv, err := NewTestView(func(c *Ctx) {
-		kTarget := c.KeyStrID("rtlTarget")
+		rtlTarget := UseRef(c)
 		ZStack(c).Dir(DirRTL).Size(Px(300), Px(200)).Body(func() {
-			c.KeyStr("rtlTarget")
-			Box(c).Pos(100, 40).Size(Px(80), Px(20)).Float()
+			Box(c).Ref(rtlTarget).Pos(100, 40).Size(Px(80), Px(20)).Float()
 
 			// AnchorBottom + AnchorStart + CrossOffset(6) in RTL aligns right edges shifted left by 6:
 			// tx(100) + tw(80) - aw(30) - 6 = 144.
-			AnchorBox(c).Size(Px(30), Px(24)).AnchorTo(kTarget, AnchorOpts{
+			AnchorBox(c).Size(Px(30), Px(24)).AnchorToRef(rtlTarget, AnchorOpts{
 				Side:        AnchorBottom,
 				Align:       AnchorStart,
 				Offset:      4,
@@ -111,7 +110,7 @@ func TestAnchorToRTLMirroring(t *testing.T) {
 
 			// AnchorBottom + AnchorEnd + CrossOffset(6) in RTL aligns left edges shifted left by 6:
 			// tx(100) - 6 = 94.
-			AnchorBox(c).Size(Px(30), Px(24)).AnchorTo(kTarget, AnchorOpts{
+			AnchorBox(c).Size(Px(30), Px(24)).AnchorToRef(rtlTarget, AnchorOpts{
 				Side:        AnchorBottom,
 				Align:       AnchorEnd,
 				Offset:      4,

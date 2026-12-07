@@ -33,6 +33,7 @@ type focusTrapEntry struct {
 
 type pendingFocusReq struct {
 	key     NodeKey
+	ref     *Ref
 	opts    FocusOpts
 	pending bool
 }
@@ -133,6 +134,9 @@ func (v *View) ensureTrapEntry(id NodeID, restore bool) {
 			v.trapStack[i].restoreFocus = restore
 			return
 		}
+	}
+	if v.focusedNode != 0 {
+		v.ensureNodeKeyIndexed(v.focusedNode)
 	}
 	v.trapStack = append(v.trapStack, focusTrapEntry{
 		trapID:       id,
@@ -350,6 +354,12 @@ func (v *View) flushPendingFocus() {
 	}
 	req := v.pendingFocus
 	v.pendingFocus = pendingFocusReq{}
+	if req.ref != nil {
+		if id := req.ref.nodeID(); id != 0 && v.isNodeFocusable(id) {
+			v.setFocusedNode(id, req.opts, !req.opts.Quiet)
+		}
+		return
+	}
 	v.Focus(req.key, req.opts)
 }
 

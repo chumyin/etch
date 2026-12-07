@@ -17,10 +17,10 @@ func TestScrollGPUOnlyZeroRelayoutSnapAndScrollIntoView(t *testing.T) {
 	blue := RGBA(0, 0, 1, 1)
 
 	st := NewScrollState()
-	var targetKey NodeKey
+	var targetRef *Ref
 
 	tv, err := NewTestView(func(c *Ctx) {
-		targetKey = c.KeyStrID("deepTarget")
+		targetRef = UseRef(c)
 		Col(c).Size(Px(120), Px(80)).ScrollState(st, ScrollOpts{
 			Axes:          ScrollVertical,
 			SnapIntervalY: 40,
@@ -28,8 +28,7 @@ func TestScrollGPUOnlyZeroRelayoutSnapAndScrollIntoView(t *testing.T) {
 			Box(c).Size(Px(120), Px(40)).Bg(red)
 			Box(c).Size(Px(120), Px(40)).Bg(green)
 			Box(c).Size(Px(120), Px(40)).Bg(blue)
-			c.KeyStr("deepTarget")
-			Box(c).Size(Px(120), Px(40)).Bg(red)
+			Box(c).Ref(targetRef).Size(Px(120), Px(40)).Bg(red)
 		})
 	}, TestViewOptions{Width: 120, Height: 80, Scale: 1, Backend: "software"})
 	if err != nil {
@@ -88,7 +87,7 @@ func TestScrollGPUOnlyZeroRelayoutSnapAndScrollIntoView(t *testing.T) {
 	// Scroll back to 0 then ScrollIntoView(deepTarget at Y=[120..160)) with Bottom margin 0 -> offset 80.
 	st.ScrollTo(0, 0)
 	tv.StepFrame(16 * time.Millisecond)
-	v.ScrollIntoView(targetKey, ScrollIntoOpts{})
+	targetRef.ScrollIntoView(ScrollIntoOpts{})
 	tv.StepFrame(16 * time.Millisecond)
 	_, yOff2 := st.Offset()
 	assertNear(t, "ScrollIntoView bottom item offset", yOff2, 80)
@@ -230,11 +229,11 @@ func TestScrollDropOnRebuildCleansFacetAndHitRegion(t *testing.T) {
 	scrollable := NewState(true)
 	stLeaf := NewScrollState()
 	stContainer := NewScrollState()
-	var clickKey NodeKey
+	var clickRef *Ref
 
 	tv, err := NewTestView(func(c *Ctx) {
 		on := scrollable.Get(c)
-		clickKey = c.KeyStrID("clickable")
+		clickRef = UseRef(c)
 		Col(c).Size(Px(120), Px(240)).Body(func() {
 			leaf := Box(c).Size(Px(120), Px(80))
 			if on {
@@ -247,8 +246,7 @@ func TestScrollDropOnRebuildCleansFacetAndHitRegion(t *testing.T) {
 			cont.Body(func() {
 				Box(c).Size(Px(120), Px(120))
 			})
-			c.KeyStr("clickable")
-			clickBox := Box(c).Size(Px(120), Px(80)).OnClick(func(*InputEvent) {})
+			clickBox := Box(c).Ref(clickRef).Size(Px(120), Px(80)).OnClick(func(*InputEvent) {})
 			if on {
 				clickBox = clickBox.Scroll(ScrollOpts{Axes: ScrollVertical})
 			}
@@ -264,7 +262,7 @@ func TestScrollDropOnRebuildCleansFacetAndHitRegion(t *testing.T) {
 	if hitIdx == nil || hitIdx.Len() != 3 {
 		t.Fatalf("expected 3 hit regions initially, got %d", hitIdx.Len())
 	}
-	clickID := tv.View.keyToNode[clickKey]
+	clickID := clickRef.nodeID()
 	if reg, ok := hitIdx.Find(uint64(clickID)); !ok || reg.Flags&hit.FlagScrollable == 0 {
 		t.Fatalf("expected clickable node initially FlagScrollable, ok=%v flags=%v", ok, reg.Flags)
 	}

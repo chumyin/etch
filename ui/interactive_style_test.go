@@ -126,15 +126,17 @@ func TestInteractiveStyleFocusVisibleAndTextInput(t *testing.T) {
 	cFocus := RGBA(0.9, 0.7, 0.1, 1)
 	cBorder := RGBA(0.1, 0.8, 0.9, 1)
 	client := newTestUTF16TextClient("hi", 2)
+	var btnRef *Ref
 
 	tv, err := NewTestView(func(c *Ctx) {
 		Col(c).Gap(10).Body(func() {
-			Box(c.KeyStr("btn")).
+			btnRef = UseRef(c)
+			Box(c).Ref(btnRef).
 				Size(Px(100), Px(40)).
 				Bg(cBase).
 				FocusBorder(Border{Width: 4, Color: cBorder}).
 				Focusable()
-			Box(c.KeyStr("input")).
+			Box(c).
 				Size(Px(100), Px(40)).
 				Bg(cBase).
 				Focus(Style{}.Bg(cFocus)).
@@ -152,7 +154,7 @@ func TestInteractiveStyleFocusVisibleAndTextInput(t *testing.T) {
 	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 50, Y: 20, Button: 0, Buttons: 1, Timestamp: time.Millisecond})
 	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 50, Y: 20, Button: 0, Buttons: 0, Timestamp: 2 * time.Millisecond})
 	tv.StepFrame(16 * time.Millisecond)
-	if !tv.View.IsFocused(tv.View.ctx.KeyStrID("btn")) {
+	if !btnRef.IsFocused() {
 		t.Fatal("expected btn to hold focus after click")
 	}
 	r, g, b, _ := readbackPixelAt(tv, 2, 20)

@@ -144,14 +144,13 @@ func newWorkloadStudioScenario(tb testing.TB, backend string, rec *probe.Recorde
 										p.FillRect(geom.RectF{X: 10, Y: float64(16 + ln*26), W: 14, H: 4}, paint.Hex(0x475569))
 									}
 								})
-							s.editorKey = c.KeyStrID("editorInput")
-							ui.Box(c.KeyStr("editorInput")).Size(ui.Fill, ui.Fill).RelayoutBoundary().
+							s.editorKey = ui.Box(c.KeyStr("editorInput")).Size(ui.Fill, ui.Fill).RelayoutBoundary().
 								Bg(ui.Hex(0x131C2E)).Radius(8).Border(ui.Border{Width: 1, Color: ui.Hex(0x3B82F6)}).
 								Pad(ui.Edge{Left: 16, Top: 14, Right: 16, Bottom: 14}).
 								Focusable().TextInput(s.ime, input.TextPurposeNormal).
 								Body(func() {
 									ui.TextState(c, s.docText, text.Style{Size: 15}).Fg(fg)
-								})
+								}).Key()
 						})
 					})
 

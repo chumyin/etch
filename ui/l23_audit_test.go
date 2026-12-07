@@ -323,24 +323,28 @@ func TestDnDEscapeBlurCancelOcclusionAndNoneReject(t *testing.T) {
 
 func TestFocusModalContainmentDisabledShortcutsAndBlurReentrancy(t *testing.T) {
 	t.Parallel()
-	var keyA, keyRedirect NodeKey
+	var refA, refRedirect, m1Ref, m2Ref *Ref
 	var blurred int
 
 	tv, err := NewTestView(func(c *Ctx) {
 		Col(c).Size(Px(300), Px(200)).Body(func() {
-			keyA = Box(c.KeyStr("a")).Size(Px(60), Px(24)).OnBlur(func() {
+			refA = UseRef(c)
+			refRedirect = UseRef(c)
+			m1Ref = UseRef(c)
+			m2Ref = UseRef(c)
+			Box(c).Ref(refA).Size(Px(60), Px(24)).OnBlur(func() {
 				blurred++
-				c.Focus(keyRedirect) // re-entrant Focus inside OnBlur!
-			}).Key()
-			keyRedirect = Box(c.KeyStr("redir")).Size(Px(60), Px(24)).Focusable().Key()
+				refRedirect.Focus() // re-entrant Focus inside OnBlur!
+			})
+			Box(c).Ref(refRedirect).Size(Px(60), Px(24)).Focusable()
 
 			// Disabled focusable with CaptureShortcuts must NOT turn ShortcutCapture on!
-			Box(c.KeyStr("disCap")).Size(Px(60), Px(24)).
+			Box(c).Size(Px(60), Px(24)).
 				FocusNode(FocusNode{Disabled: true, CaptureShortcuts: true})
 
-			Portal(c.KeyStr("modal"), PortalOpts{Modal: true}).Pos(100, 20).Size(Px(140), Px(100)).Body(func() {
-				Box(c.KeyStr("m1")).Size(Px(60), Px(24)).Focusable()
-				Box(c.KeyStr("m2")).Size(Px(60), Px(24)).Focusable()
+			Portal(c, PortalOpts{Modal: true}).Pos(100, 20).Size(Px(140), Px(100)).Body(func() {
+				Box(c).Ref(m1Ref).Size(Px(60), Px(24)).Focusable()
+				Box(c).Ref(m2Ref).Size(Px(60), Px(24)).Focusable()
 			})
 		})
 	}, TestViewOptions{Width: 300, Height: 200, Scale: 1, Backend: "software"})
@@ -355,26 +359,24 @@ func TestFocusModalContainmentDisabledShortcutsAndBlurReentrancy(t *testing.T) {
 	}
 
 	// Tab inside modal portal (with FocusTrap=false) must stay inside modal m1 <-> m2!
-	m1Key := cKeyStr(tv.View, "m1")
-	m2Key := cKeyStr(tv.View, "m2")
-	tv.View.Focus(m1Key)
+	m1Ref.Focus()
 	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyTab})
-	if !tv.View.IsFocused(m2Key) {
+	if !m2Ref.IsFocused() {
 		got, _ := tv.View.FocusedKey()
 		t.Fatalf("Tab moved to %v, want m2 inside modal", got)
 	}
 	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyTab})
-	if !tv.View.IsFocused(m1Key) {
+	if !m1Ref.IsFocused() {
 		got, _ := tv.View.FocusedKey()
 		t.Fatalf("Tab escaped modal to %v, want wrap to m1", got)
 	}
 
 	// Re-entrant Focus inside OnBlur must not be clobbered by original target.
-	tv.View.Focus(keyA)
-	tv.View.Focus(m1Key)
-	if blurred != 1 || !tv.View.IsFocused(keyRedirect) {
+	refA.Focus()
+	m1Ref.Focus()
+	if blurred != 1 || !refRedirect.IsFocused() {
 		got, _ := tv.View.FocusedKey()
-		t.Fatalf("OnBlur redirect failed: blurred=%d focused=%v (want %v)", blurred, got, keyRedirect)
+		t.Fatalf("OnBlur redirect failed: blurred=%d focused=%v (want %v)", blurred, got, refRedirect.Key())
 	}
 }
 
@@ -449,23 +451,25 @@ func TestAccessibilityOffOnResetScrollOffsetVirtualFocusAndOOB(t *testing.T) {
 	}
 	sc := NewScrollState()
 	disClicks := 0
-	var disKey, listKey NodeKey
+	var disRef, listRef *Ref
 
 	tv, err := NewTestView(func(c *Ctx) {
 		Col(c).Size(Px(240), Px(200)).Body(func() {
-			disKey = Box(c.KeyStr("dis")).Size(Px(80), Px(24)).
+			disRef = UseRef(c)
+			Box(c).Ref(disRef).Size(Px(80), Px(24)).
 				FocusNode(FocusNode{Disabled: true}).
 				OnClick(func(*InputEvent) { disClicks++ }).
-				AccessLabel(input.RoleButton, "Disabled Btn").Key()
+				AccessLabel(input.RoleButton, "Disabled Btn")
 
-			listKey = Col(c.KeyStr("vlist")).Size(Px(200), Px(100)).
+			listRef = UseRef(c)
+			Col(c).Ref(listRef).Size(Px(200), Px(100)).
 				ScrollState(sc, ScrollOpts{Axes: ScrollVertical}).
 				Focusable().
 				Access(Access{Role: input.RoleList, Label: "VList"}).
 				AccessVirtual(fv).
 				Body(func() {
-					Box(c.KeyStr("content")).Size(Px(200), Px(400))
-				}).Key()
+					Box(c).Size(Px(200), Px(400))
+				})
 		})
 	}, TestViewOptions{Width: 240, Height: 200, Scale: 1, Backend: "software"})
 	if err != nil {
@@ -474,7 +478,7 @@ func TestAccessibilityOffOnResetScrollOffsetVirtualFocusAndOOB(t *testing.T) {
 	defer tv.Close()
 	tv.StepFrame(0)
 
-	tv.View.Focus(listKey)
+	listRef.Focus()
 	sc.ScrollTo(0, 30)
 	tv.Harness.SetAccessibility(true)
 	tv.StepFrame(16 * time.Millisecond)
@@ -483,7 +487,7 @@ func TestAccessibilityOffOnResetScrollOffsetVirtualFocusAndOOB(t *testing.T) {
 	if tree == nil || len(tree.Nodes) < 100 {
 		t.Fatalf("expected virtual AX tree, got %+v", tree)
 	}
-	listID := tv.View.keyToNode[listKey]
+	listID := listRef.nodeID()
 	if tree.Focus != virtualAccessID(listID, 12) {
 		t.Fatalf("AccessTree.Focus = %d, want virtual child 12 (%d)", tree.Focus, virtualAccessID(listID, 12))
 	}
@@ -495,7 +499,7 @@ func TestAccessibilityOffOnResetScrollOffsetVirtualFocusAndOOB(t *testing.T) {
 		if n.ID == virtualAccessID(listID, 0) {
 			row0 = n
 		}
-		if n.ID == uint64(tv.View.keyToNode[disKey]) {
+		if n.ID == uint64(disRef.nodeID()) {
 			disNode = n
 		}
 	}

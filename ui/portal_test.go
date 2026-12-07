@@ -17,12 +17,12 @@ func TestPortalEscapesClipModalBlocksAndDismissesNested(t *testing.T) {
 	dismissed := []string{}
 	sc := NewScrollState()
 
-	var outerKey, p2BtnKey NodeKey
+	var outerRef, p1Ref, p2BtnRef *Ref
 
 	tv, err := NewTestView(func(c *Ctx) {
 		Col(c).Size(Px(300), Px(200)).Body(func() {
-			outerKey = c.KeyStrID("outerBtn")
-			Box(c.KeyStr("outerBtn")).Size(Px(80), Px(24)).Focusable().OnClick(func(*InputEvent) {
+			outerRef = UseRef(c)
+			Box(c).Ref(outerRef).Size(Px(80), Px(24)).Focusable().OnClick(func(*InputEvent) {
 				bgClicks++
 			})
 
@@ -31,31 +31,36 @@ func TestPortalEscapesClipModalBlocksAndDismissesNested(t *testing.T) {
 				Box(c).Size(Px(100), Px(160))
 
 				if showP1.Get(c) {
-					Portal(c.KeyStr("p1"), PortalOpts{
-						Modal:            true,
-						DismissOnOutside: true,
-						DismissOnEscape:  true,
-						FocusTrap:        true,
-						OnDismiss:        func() { dismissed = append(dismissed, "p1"); showP1.Set(false) },
-					}).Pos(120, 40).Size(Px(120), Px(80)).Bg(RGBA(0.2, 0.2, 0.8, 1)).OnClick(func(*InputEvent) {
-						p1Clicks++
-					}).Body(func() {
-						Box(c.KeyStr("p1In")).Size(Px(60), Px(20)).Focusable()
-						if showP2.Get(c) {
-							Portal(c.KeyStr("p2"), PortalOpts{
-								Modal:            true,
-								DismissOnOutside: true,
-								DismissOnEscape:  true,
-								FocusTrap:        true,
-								OnDismiss:        func() { dismissed = append(dismissed, "p2"); showP2.Set(false) },
-							}).Pos(20, 50).Size(Px(100), Px(60)).Bg(RGBA(0.9, 0.2, 0.2, 1)).OnClick(func(*InputEvent) {
-								p2Clicks++
-							}).Body(func() {
-								p2BtnKey = c.KeyStrID("p2Btn")
-								Box(c.KeyStr("p2Btn")).Size(Px(60), Px(20)).Focusable()
-								c.Focus(p2BtnKey)
-							})
-						}
+					Key(c, "p1", func() {
+						p1Ref = UseRef(c)
+						Portal(c, PortalOpts{
+							Modal:            true,
+							DismissOnOutside: true,
+							DismissOnEscape:  true,
+							FocusTrap:        true,
+							OnDismiss:        func() { dismissed = append(dismissed, "p1"); showP1.Set(false) },
+						}).Ref(p1Ref).Pos(120, 40).Size(Px(120), Px(80)).Bg(RGBA(0.2, 0.2, 0.8, 1)).OnClick(func(*InputEvent) {
+							p1Clicks++
+						}).Body(func() {
+							Box(c).Size(Px(60), Px(20)).Focusable()
+							if showP2.Get(c) {
+								Key(c, "p2", func() {
+									Portal(c, PortalOpts{
+										Modal:            true,
+										DismissOnOutside: true,
+										DismissOnEscape:  true,
+										FocusTrap:        true,
+										OnDismiss:        func() { dismissed = append(dismissed, "p2"); showP2.Set(false) },
+									}).Pos(20, 50).Size(Px(100), Px(60)).Bg(RGBA(0.9, 0.2, 0.2, 1)).OnClick(func(*InputEvent) {
+										p2Clicks++
+									}).Body(func() {
+										p2BtnRef = UseRef(c)
+										Box(c).Ref(p2BtnRef).Size(Px(60), Px(20)).Focusable()
+										p2BtnRef.Focus()
+									})
+								})
+							}
+						})
 					})
 				}
 			})
@@ -69,7 +74,7 @@ func TestPortalEscapesClipModalBlocksAndDismissesNested(t *testing.T) {
 
 	v := tv.View
 	// Focus should immediately be on p2Btn inside nested Portal p2.
-	if !v.IsFocused(p2BtnKey) {
+	if !p2BtnRef.IsFocused() {
 		got, _ := v.FocusedKey()
 		t.Fatalf("expected p2Btn focused, got %v", got)
 	}
@@ -82,7 +87,7 @@ func TestPortalEscapesClipModalBlocksAndDismissesNested(t *testing.T) {
 	}
 
 	// Verify p1 & p2 layers are parented under RootLayerID (0).
-	if p1ID := v.keyToNode[cKeyStr(v, "p1")]; p1ID != 0 {
+	if p1ID := p1Ref.nodeID(); p1ID != 0 {
 		if l, ok := v.surf.Scene().Layers().Get(v.nodes[p1ID].layer); !ok || l.Parent != 0 {
 			t.Fatalf("expected portal layer parented under RootLayerID(0), got %+v ok=%v", l, ok)
 		}
@@ -119,7 +124,7 @@ func TestPortalEscapesClipModalBlocksAndDismissesNested(t *testing.T) {
 	if !equalStringSlices(dismissed, []string{"p2", "p1"}) {
 		t.Fatalf("dismissed after Escape = %v, want [p2 p1]", dismissed)
 	}
-	_ = outerKey
+	_ = outerRef
 
 	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 10, Y: 10})
 	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 10, Y: 10})
@@ -127,11 +132,6 @@ func TestPortalEscapesClipModalBlocksAndDismissesNested(t *testing.T) {
 		t.Fatalf("after modals closed: bgClicks=%d p1Clicks=%d modalDepth=%d lastHit=%+v portalStack=%d",
 			bgClicks, p1Clicks, tv.Harness.Surface.Router().ModalDepth(), tv.Harness.Surface.LastHit(), len(v.portalStack))
 	}
-}
-
-func cKeyStr(v *View, s string) NodeKey {
-	v.ctx.curScope = 1
-	return v.ctx.KeyStrID(s)
 }
 
 func TestPortalFlyoutMeasureFitContentAndOnFit(t *testing.T) {

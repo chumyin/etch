@@ -834,14 +834,15 @@ func (h Handle) InsetLeft(dp float32) Handle {
 	return h
 }
 
-// AnchorTo floats this node and positions it relative to the node with targetKey,
+// AnchorTo floats this node and positions it relative to targetKey,
 // flipping/clamping automatically within viewport bounds unless disabled in opts.
 func (h Handle) AnchorTo(targetKey NodeKey, opts AnchorOpts) Handle {
 	if h.id != 0 {
 		v := h.c.v
 		n := &v.nodes[h.id]
 		n.flags |= nodeFlagFloat
-		anc := v.allocColdAnchor(v.allocColdLayout(n))
+		cl := v.allocColdLayout(n)
+		anc := v.allocColdAnchor(cl)
 		anc.node = h.id
 		anc.targetKey = targetKey
 		anc.side = opts.Side
@@ -856,6 +857,35 @@ func (h Handle) AnchorTo(targetKey NodeKey, opts AnchorOpts) Handle {
 		if opts.NoClamp {
 			anc.flags |= anchorFlagNoClamp
 		}
+		v.setColdAnchorRef(cl.anchorIdx, nil)
+	}
+	return h
+}
+
+// AnchorToRef floats this node and positions it relative to the node bound to target,
+// flipping/clamping automatically within viewport bounds unless disabled in opts.
+func (h Handle) AnchorToRef(target *Ref, opts AnchorOpts) Handle {
+	if h.id != 0 {
+		v := h.c.v
+		n := &v.nodes[h.id]
+		n.flags |= nodeFlagFloat
+		cl := v.allocColdLayout(n)
+		anc := v.allocColdAnchor(cl)
+		anc.node = h.id
+		anc.targetKey = 0
+		anc.side = opts.Side
+		anc.align = opts.Align
+		anc.offset = opts.Offset
+		anc.crossOffset = opts.CrossOffset
+		anc.margin = opts.Margin
+		anc.flags = 0
+		if opts.NoFlip {
+			anc.flags |= anchorFlagNoFlip
+		}
+		if opts.NoClamp {
+			anc.flags |= anchorFlagNoClamp
+		}
+		v.setColdAnchorRef(cl.anchorIdx, target)
 	}
 	return h
 }

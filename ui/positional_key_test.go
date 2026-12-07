@@ -295,3 +295,166 @@ func TestExplicitSlotKeysScopedByParentAndDisambiguatedOnCollision(t *testing.T)
 		}
 	}
 }
+
+func TestShapeBPlusKeyRefUseStateAndDiagnostics(t *testing.T) {
+	t.Parallel()
+	showBanner := ui.NewState(false)
+	showTarget := ui.NewState(true)
+	var stA, stB *ui.State[int]
+	var unkeyedRef, targetRef, popRef *ui.Ref
+	var tailInst *posDispose
+	var tailDisposed atomic.Int32
+
+	// 1. Default uitest diagnostics are ON, lexical ui.Key preserves trailing unkeyed sibling,
+	// UseState stays per-keyed item across reorder, AnchorToRef/Focus/Bounds work, and unmount clears Ref.
+	order := ui.NewState([]string{"a", "b"})
+	statesByID := map[string]*ui.State[int]{}
+
+	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+		ui.Col(c).Size(ui.Px(240), ui.Px(200)).Body(func() {
+			if showBanner.Get(c) {
+				ui.Key(c, "banner", func() {
+					ui.Box(c).Size(ui.Px(200), ui.Px(20))
+				})
+			}
+
+			// Trailing unkeyed sibling keeps identity & positional Use across banner toggles.
+			tailInst = ui.Use(c, func() *posDispose {
+				return &posDispose{id: 99, disposed: &tailDisposed}
+			})
+			unkeyedRef = ui.UseRef(c)
+			ui.Box(c).Ref(unkeyedRef).Size(ui.Px(100), ui.Px(20))
+
+			for _, id := range order.Get(c) {
+				ui.Key(c, id, func() {
+					st := ui.UseState(c, 0)
+					statesByID[id] = st
+					_ = st.Get(c)
+					ui.Box(c).Size(ui.Px(80), ui.Px(20))
+				})
+			}
+
+			targetRef = ui.UseRef(c)
+			popRef = ui.UseRef(c)
+			if showTarget.Get(c) {
+				ui.Key(c, "tgt", func() {
+					ui.Box(c).Ref(targetRef).Size(ui.Px(60), ui.Px(20)).Focusable()
+				})
+			}
+			ui.AnchorBox(c).Ref(popRef).Size(ui.Px(40), ui.Px(16)).AnchorToRef(targetRef, ui.AnchorOpts{
+				Side:   ui.AnchorBottom,
+				Offset: 4,
+			})
+		})
+	}, uitest.TestViewOptions{Width: 240, Height: 200, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatalf("NewTestView: %v", err)
+	}
+	defer tv.Close()
+
+	tv.StepFrame(0)
+	tv.AssertNoDevWarnings(t)
+	stA, stB = statesByID["a"], statesByID["b"]
+	if stA == nil || stB == nil || stA == stB {
+		t.Fatalf("expected distinct UseState per keyed item: stA=%p stB=%p", stA, stB)
+	}
+	stA.Set(11)
+	stB.Set(22)
+
+	// Toggle banner on -> off while reordering keyed items: unkeyed sibling & keyed UseState preserve identity!
+	prevTail := tailInst
+	prevUnkeyedKey := unkeyedRef.Key()
+	showBanner.Set(true)
+	order.Set([]string{"b", "a"})
+	tv.StepFrame(16 * time.Millisecond)
+	showBanner.Set(false)
+	tv.StepFrame(16 * time.Millisecond)
+	if tailInst != prevTail || tailDisposed.Load() != 0 || unkeyedRef.Key() != prevUnkeyedKey {
+		t.Fatalf("toggling keyed branch disrupted unkeyed sibling: tailDisposed=%d key %v->%v",
+			tailDisposed.Load(), prevUnkeyedKey, unkeyedRef.Key())
+	}
+	if statesByID["a"] != stA || statesByID["a"].Peek() != 11 || statesByID["b"] != stB || statesByID["b"].Peek() != 22 {
+		t.Fatalf("reordered UseState drifted: a=%d b=%d", statesByID["a"].Peek(), statesByID["b"].Peek())
+	}
+
+	// Ref Focus, Bounds, and AnchorToRef resolution work cleanly.
+	targetRef.Focus()
+	if !targetRef.IsFocused() {
+		t.Fatal("expected targetRef.IsFocused() == true")
+	}
+	tb, ok := targetRef.Bounds()
+	pb, okPop := popRef.Bounds()
+	if !ok || !okPop || pb.Y < tb.Y+tb.H {
+		t.Fatalf("AnchorToRef bounds unexpected: target=(%+v,%v) pop=(%+v,%v)", tb, ok, pb, okPop)
+	}
+
+	// Unmounting target invalidates targetRef and emits anchor_missing via default-on diagnostics.
+	showTarget.Set(false)
+	tv.StepFrame(16 * time.Millisecond)
+	if targetRef.IsFocused() || targetRef.Key() != 0 {
+		t.Fatalf("expected unmounted Ref invalidated, got focused=%v key=%d", targetRef.IsFocused(), targetRef.Key())
+	}
+	sawMissing := false
+	for _, w := range tv.DevWarnings() {
+		if w.Code == "anchor_missing" {
+			sawMissing = true
+		}
+	}
+	if !sawMissing {
+		t.Fatalf("expected default-on diagnostics to record anchor_missing, got %+v", tv.DevWarnings())
+	}
+
+	// 2. Duplicate Ref binding emits duplicate_ref.
+	sharedRef := ui.NewRef()
+	tvDup, err := uitest.NewTestView(func(c *ui.Ctx) {
+		ui.Col(c).Size(ui.Px(100), ui.Px(80)).Body(func() {
+			ui.Box(c).Ref(sharedRef).Size(ui.Px(20), ui.Px(20))
+			ui.Box(c).Ref(sharedRef).Size(ui.Px(20), ui.Px(20))
+		})
+	}, uitest.TestViewOptions{Width: 100, Height: 80, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatalf("NewTestView tvDup: %v", err)
+	}
+	defer tvDup.Close()
+	tvDup.StepFrame(0)
+	sawDupRef := false
+	for _, w := range tvDup.DevWarnings() {
+		if w.Code == "duplicate_ref" {
+			sawDupRef = true
+		}
+	}
+	if !sawDupRef {
+		t.Fatalf("expected duplicate_ref warning, got %+v", tvDup.DevWarnings())
+	}
+}
+
+// 3. UseState incurs zero heap allocations on steady-state rebuilds.
+func TestUseStateSteadyStateZeroAllocs(t *testing.T) {
+	tick := ui.NewState(0)
+	tvAlloc, err := uitest.NewTestView(func(c *ui.Ctx) {
+		ui.Scope(c, func(c *ui.Ctx) {
+			v := tick.Get(c)
+			local := ui.UseState(c, 5)
+			_ = local.Peek() + v
+			ui.Box(c).Size(ui.Px(20), ui.Px(20))
+		})
+	}, uitest.TestViewOptions{Width: 80, Height: 40, Scale: 1, Backend: "software", DisableDiagnostics: true})
+	if err != nil {
+		t.Fatalf("NewTestView tvAlloc: %v", err)
+	}
+	defer tvAlloc.Close()
+	tvAlloc.StepFrame(0)
+	tick.Set(1)
+	tvAlloc.StepFrame(16 * time.Millisecond)
+	tick.Set(2)
+	tvAlloc.StepFrame(16 * time.Millisecond)
+	i := 2
+	allocs := testing.AllocsPerRun(50, func() {
+		i++
+		tick.Set(i)
+		tvAlloc.StepFrame(16 * time.Millisecond)
+	})
+	if allocs != 0 {
+		t.Fatalf("UseState steady-state rebuild allocs = %v, want 0", allocs)
+	}
+}

@@ -115,15 +115,17 @@ func TestIMETextInputClientCaretSyncScrollCompositionAndBlur(t *testing.T) {
 	client := newTestUTF16TextClient("a😀b", 3) // 'a' (1) + '😀' (2) = caret at UTF-16 offset 3
 	showField := NewState(true)
 	sc := NewScrollState()
-	var fieldKey NodeKey
+	var fieldRef *Ref
 
 	tv, err := NewTestView(func(c *Ctx) {
 		Col(c).Pad(Edge{Left: 30, Top: 50}).Body(func() {
-			Col(c.KeyStr("sv")).Size(Px(220), Px(100)).Clip(ClipRect).ScrollState(sc, ScrollOpts{Axes: ScrollVertical}).Body(func() {
+			Col(c).Size(Px(220), Px(100)).Clip(ClipRect).ScrollState(sc, ScrollOpts{Axes: ScrollVertical}).Body(func() {
 				if showField.Get(c) {
-					fieldKey = c.KeyStrID("field")
-					Box(c.KeyStr("field")).Size(Px(200), Px(30)).Focusable().TextInput(client, input.TextPurposeNormal)
-					Box(c.KeyStr("spacer")).Size(Px(200), Px(260))
+					Key(c, "field-group", func() {
+						fieldRef = UseRef(c)
+						Box(c).Ref(fieldRef).Size(Px(200), Px(30)).Focusable().TextInput(client, input.TextPurposeNormal)
+						Box(c).Size(Px(200), Px(260))
+					})
 				}
 			})
 		})
@@ -136,7 +138,7 @@ func TestIMETextInputClientCaretSyncScrollCompositionAndBlur(t *testing.T) {
 
 	// Same-frame Focus activates TextInput with translated window-space caret rect:
 	// origin = (30, 50), local caret at offset 3 -> (24, 4) => window (54, 54).
-	tv.View.Focus(fieldKey)
+	fieldRef.Focus()
 	st := tv.Harness.TextInputState()
 	if !st.Active {
 		t.Fatal("expected TextInputState.Active = true on Focus")
@@ -183,7 +185,7 @@ func TestIMETextInputClientCaretSyncScrollCompositionAndBlur(t *testing.T) {
 	}
 
 	// Re-focus then unmount node also deactivates IME cleanly.
-	tv.View.Focus(fieldKey)
+	fieldRef.Focus()
 	if st := tv.Harness.TextInputState(); !st.Active {
 		t.Fatal("expected Active=true after re-Focus")
 	}
@@ -229,7 +231,7 @@ func TestAccessibilityLazyZeroCostAndVirtualProvider10K(t *testing.T) {
 	t.Parallel()
 	prov := &mockVirtualListProvider{totalRows: 10000, clickedRow: -1}
 	btnClicks := 0
-	var btnKey, panelKey NodeKey
+	var btnRef, panelRef, listRef *Ref
 	announceNow := false
 	sc := NewScrollState()
 
@@ -240,28 +242,31 @@ func TestAccessibilityLazyZeroCostAndVirtualProvider10K(t *testing.T) {
 			announceNow = false
 		}
 		Col(c).Body(func() {
-			panelKey = c.KeyStrID("panel")
-			Box(c.KeyStr("panel")).Size(Px(200), Px(40)).Access(Access{
+			panelRef = UseRef(c)
+			panel := Box(c).Ref(panelRef).Size(Px(200), Px(40)).Access(Access{
 				Role:  input.RoleRegion,
 				Label: "Details Panel",
 			})
-			btnKey = c.KeyStrID("btn")
-			Box(c.KeyStr("btn")).Size(Px(120), Px(32)).Focusable().Access(Access{
+			btnRef = UseRef(c)
+			Box(c).Ref(btnRef).Size(Px(120), Px(32)).Focusable().Access(Access{
 				Role:     input.RoleButton,
 				Label:    "Toggle Panel",
-				Controls: []NodeKey{panelKey},
+				Controls: []NodeKey{panel.Key()},
 			}).OnClick(func(*InputEvent) {
 				btnClicks++
 			}).Body(func() {
-				Text(c.KeyStr("lbl"), "Toggle", text.Style{})
+				Text(c, "Toggle", text.Style{})
 			})
 			// Virtualized list with only a tiny header/viewport node inside UI, backed by 10k AT rows.
-			Col(c.KeyStr("list")).Size(Px(200), Px(200)).ScrollState(sc, ScrollOpts{Axes: ScrollVertical}).Access(Access{
+			listRef = UseRef(c)
+			Col(c).Ref(listRef).Size(Px(200), Px(200)).ScrollState(sc, ScrollOpts{Axes: ScrollVertical}).Access(Access{
 				Role:  input.RoleList,
 				Label: "Huge List",
 			}).AccessVirtual(prov).Body(func() {
 				for i := 0; i < 10; i++ {
-					Box(c.Key(i)).Size(Px(200), Px(20))
+					Key(c, i, func() {
+						Box(c).Size(Px(200), Px(20))
+					})
 				}
 			})
 		})
@@ -318,8 +323,8 @@ func TestAccessibilityLazyZeroCostAndVirtualProvider10K(t *testing.T) {
 	}
 
 	// Verify Controls resolution & virtual row #5000 action routing.
-	btnID := v.keyToNode[btnKey]
-	panelID := v.keyToNode[panelKey]
+	btnID := btnRef.nodeID()
+	panelID := panelRef.nodeID()
 	var foundBtn, foundVirt5000 bool
 	for _, n := range tree.Nodes {
 		if n.ID == uint64(btnID) {
@@ -339,7 +344,7 @@ func TestAccessibilityLazyZeroCostAndVirtualProvider10K(t *testing.T) {
 		t.Fatalf("foundBtn=%v foundVirt5000=%v", foundBtn, foundVirt5000)
 	}
 
-	listID := v.keyToNode[cKeyStr(v, "list")]
+	listID := listRef.nodeID()
 	tv.SendEvent(input.SurfaceEvent{
 		Kind:   input.AccessAction,
 		ID:     virtualAccessID(listID, 5000),
@@ -351,8 +356,8 @@ func TestAccessibilityLazyZeroCostAndVirtualProvider10K(t *testing.T) {
 
 	// Real node AccessFocus & AccessPress dispatch.
 	tv.SendEvent(input.SurfaceEvent{Kind: input.AccessAction, ID: uint64(btnID), Action: input.AccessFocus})
-	if !v.IsFocused(btnKey) {
-		t.Fatal("expected AccessFocus action to focus btnKey")
+	if !btnRef.IsFocused() {
+		t.Fatal("expected AccessFocus action to focus btnRef")
 	}
 	tv.SendEvent(input.SurfaceEvent{Kind: input.AccessAction, ID: uint64(btnID), Action: input.AccessPress})
 	if btnClicks != 1 {

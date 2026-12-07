@@ -650,36 +650,43 @@ func vSibling(v *View, id NodeID) NodeID {
 func TestLayoutLinearSinglePassParityWithFallback(t *testing.T) {
 	t.Parallel()
 	st := text.Style{Family: "system-ui", Size: 13}
+	refs := map[string]*Ref{
+		"rf0": NewRef(), "rf1": NewRef(), "rf2": NewRef(),
+		"rft0": NewRef(), "rft1": NewRef(), "rft2": NewRef(),
+		"rst0": NewRef(), "rst1": NewRef(),
+		"rat0": NewRef(), "rat1": NewRef(),
+		"ct1":  NewRef(), "ct2":  NewRef(),
+	}
 	tv, err := NewTestView(func(c *Ctx) {
 		Col(c).Size(Px(320), Px(400)).Gap(6).PadAll(8).Body(func() {
 			// All-fixed Row (pure fast path)
-			Row(c.KeyStr("row-fixed")).Size(Fill, Px(30)).Gap(4).Body(func() {
-				Box(c.KeyStr("rf0")).Size(Px(40), Px(20))
-				Box(c.KeyStr("rf1")).Size(Pct(0.5), Fill)
-				Box(c.KeyStr("rf2")).Size(Px(30), Px(10))
+			Row(c).Size(Fill, Px(30)).Gap(4).Body(func() {
+				Box(c).Ref(refs["rf0"]).Size(Px(40), Px(20))
+				Box(c).Ref(refs["rf1"]).Size(Pct(0.5), Fill)
+				Box(c).Ref(refs["rf2"]).Size(Px(30), Px(10))
 			})
 			// Fixed prefix + Flex tail (prefix fast path -> general tail fallback)
-			Row(c.KeyStr("row-flex-tail")).Size(Fill, Px(30)).Gap(4).Body(func() {
-				Box(c.KeyStr("rft0")).Size(Px(50), Px(20))
-				Box(c.KeyStr("rft1")).Size(Flex(1), Fill)
-				Box(c.KeyStr("rft2")).Size(Px(20), Px(20))
+			Row(c).Size(Fill, Px(30)).Gap(4).Body(func() {
+				Box(c).Ref(refs["rft0"]).Size(Px(50), Px(20))
+				Box(c).Ref(refs["rft1"]).Size(Flex(1), Fill)
+				Box(c).Ref(refs["rft2"]).Size(Px(20), Px(20))
 			})
 			// Fixed prefix + Shrink tail (crosses deficit path)
-			Row(c.KeyStr("row-shrink-tail")).Size(Px(100), Px(30)).Gap(4).Body(func() {
-				Box(c.KeyStr("rst0")).Size(Px(60), Px(20))
-				Box(c.KeyStr("rst1")).Size(Px(60), Px(20)).Shrink(1)
+			Row(c).Size(Px(100), Px(30)).Gap(4).Body(func() {
+				Box(c).Ref(refs["rst0"]).Size(Px(60), Px(20))
+				Box(c).Ref(refs["rst1"]).Size(Px(60), Px(20)).Shrink(1)
 			})
 			// Fixed prefix + AlignEnd / AlignBaseline tail
-			Row(c.KeyStr("row-align-tail")).Size(Fill, Px(40)).Gap(4).Body(func() {
-				Box(c.KeyStr("rat0")).Size(Px(30), Px(16))
-				Box(c.KeyStr("rat1")).Size(Px(30), Px(12)).AlignSelf(AlignEnd)
-				Text(c.KeyStr("rat2"), "Baseline", st).AlignSelf(AlignBaseline)
+			Row(c).Size(Fill, Px(40)).Gap(4).Body(func() {
+				Box(c).Ref(refs["rat0"]).Size(Px(30), Px(16))
+				Box(c).Ref(refs["rat1"]).Size(Px(30), Px(12)).AlignSelf(AlignEnd)
+				Text(c, "Baseline", st).AlignSelf(AlignBaseline)
 			})
 			// Column fixed + leaf Text fast path (hug main axis Text, AlignStart & AlignStretch)
-			Col(c.KeyStr("col-text")).Size(Fill, Px(120)).Gap(4).Body(func() {
-				Box(c.KeyStr("ct0")).Size(Px(40), Px(18))
-				Text(c.KeyStr("ct1"), "Multi-line wrapped text inside fixed Col fast path", st)
-				Text(c.KeyStr("ct2"), "Stretched text", st).AlignSelf(AlignStretch)
+			Col(c).Size(Fill, Px(120)).Gap(4).Body(func() {
+				Box(c).Size(Px(40), Px(18))
+				Text(c, "Multi-line wrapped text inside fixed Col fast path", st).Ref(refs["ct1"])
+				Text(c, "Stretched text", st).Ref(refs["ct2"]).AlignSelf(AlignStretch)
 			})
 		})
 	}, TestViewOptions{Width: 340, Height: 420, Scale: 1, Backend: "software"})
@@ -690,7 +697,7 @@ func TestLayoutLinearSinglePassParityWithFallback(t *testing.T) {
 	tv.StepFrame(0)
 
 	v := tv.View
-	nodeOf := func(name string) *hotNode { return &v.nodes[v.keyToNode[cKeyStr(v, name)]] }
+	nodeOf := func(name string) *hotNode { return &v.nodes[refs[name].nodeID()] }
 	// row-fixed innerW = 320 - 16 = 304: pct(0.5) = 152
 	assertNear(t, "rf0 x", nodeOf("rf0").rect[0], 0)
 	assertNear(t, "rf1 x", nodeOf("rf1").rect[0], 44)

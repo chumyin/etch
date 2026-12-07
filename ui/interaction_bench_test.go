@@ -61,12 +61,12 @@ func TestL23VirtualClockZeroLagConformance(t *testing.T) {
 	dragOvers := 0
 	drops := 0
 	dismissed := 0
-	var fieldKey ui.NodeKey
+	var fieldRef *ui.Ref
 
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		ui.Col(c).Size(ui.Fill, ui.Fill).Gap(8).Pad(ui.PadAll(8)).Body(func() {
-			fieldKey = c.KeyStrID("imeField")
-			ui.Box(c.KeyStr("imeField")).Size(ui.Px(180), ui.Px(28)).
+			fieldRef = ui.UseRef(c)
+			ui.Box(c).Ref(fieldRef).Size(ui.Px(180), ui.Px(28)).
 				Focusable().
 				TextInput(client, input.TextPurposeNormal)
 
@@ -112,7 +112,7 @@ func TestL23VirtualClockZeroLagConformance(t *testing.T) {
 	tv.StepFrame(0)
 
 	// 1. Focus -> same-frame IME activation at translated origin (8,8) + caret (16,2) = (24,10).
-	tv.View.Focus(fieldKey)
+	fieldRef.Focus()
 	if st := tv.Harness.TextInputState(); !st.Active || st.Caret.X != 24 || st.Caret.Y != 10 {
 		t.Fatalf("unexpected IME state on focus: %+v", st)
 	}

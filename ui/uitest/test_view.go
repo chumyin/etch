@@ -20,10 +20,11 @@ type TestViewOptions struct {
 	Backend       string
 	Runtime       *engine.Runtime
 	Probe            *probe.Recorder
-	ReducedMotion    *bool
-	RespectTextScale *bool
-	Context          context.Context
-	DisableTasks     bool
+	ReducedMotion      *bool
+	RespectTextScale   *bool
+	Context            context.Context
+	DisableTasks       bool
+	DisableDiagnostics bool
 }
 
 // TestView pairs a ui.View with a deterministic virtual-clock enginetest.Harness.
@@ -62,6 +63,9 @@ func NewTestView(root func(*ui.Ctx), opts TestViewOptions) (*TestView, error) {
 	})
 	if err != nil {
 		return nil, err
+	}
+	if !opts.DisableDiagnostics {
+		v.Dev().SetDiagnostics(true)
 	}
 	return &TestView{
 		View:    v,
@@ -136,6 +140,7 @@ func (tv *TestView) AuditParity(maxDelta int) error {
 		ReducedMotion:    tv.opts.ReducedMotion,
 		RespectTextScale: tv.opts.RespectTextScale,
 		DisableTasks:     true,
+		DisableDiagnostics: true,
 	})
 	if err != nil {
 		return err

@@ -15,19 +15,17 @@ func TestRequestDrawRepaintsTargetWithoutRebuilding(t *testing.T) {
 	builds := 0
 	baseDraws := 0
 	overDraws := 0
-	var overKey ui.NodeKey
-	var view *ui.View
+	var overRef *ui.Ref
 
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		builds++
-		view = c.View()
-		overKey = c.KeyStrID("over")
-		ui.Box(c.KeyStr("root")).Fill().Body(func() {
-			ui.Box(c.KeyStr("base")).Fill().Draw(func(p *paint.Painter, bounds geom.RectF) {
+		overRef = ui.UseRef(c)
+		ui.Box(c).Fill().Body(func() {
+			ui.Box(c).Fill().Draw(func(p *paint.Painter, bounds geom.RectF) {
 				baseDraws++
 				p.FillRect(bounds, paint.RGBA(1, 1, 1, 1))
 			})
-			ui.Box(c.KeyStr("over")).Float().Fill().PassThrough().DrawOver(func(p *paint.Painter, bounds geom.RectF) {
+			ui.Box(c).Ref(overRef).Float().Fill().PassThrough().DrawOver(func(p *paint.Painter, bounds geom.RectF) {
 				overDraws++
 				p.FillRect(geom.RectF{W: 2, H: 16}, paint.RGBA(0, 0, 0, 1))
 			})
@@ -40,7 +38,7 @@ func TestRequestDrawRepaintsTargetWithoutRebuilding(t *testing.T) {
 
 	tv.StepFrame(16 * time.Millisecond)
 	b0, d0, o0 := builds, baseDraws, overDraws
-	view.RequestDraw(overKey)
+	overRef.RequestDraw()
 	tv.StepFrame(16 * time.Millisecond)
 	if builds != b0 {
 		t.Fatalf("RequestDraw rebuilt view: builds %d -> %d", b0, builds)
@@ -56,8 +54,8 @@ func TestRequestDrawRepaintsTargetWithoutRebuilding(t *testing.T) {
 func TestRequestFrameAndRequestDrawAreThreadSafe(t *testing.T) {
 	var overKey ui.NodeKey
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
-		ui.Box(c.KeyStr("root")).Fill().Body(func() {
-			over := ui.Box(c.KeyStr("over")).Float().Fill().PassThrough().DrawOver(func(p *paint.Painter, bounds geom.RectF) {
+		ui.Box(c).Fill().Body(func() {
+			over := ui.Box(c).Float().Fill().PassThrough().DrawOver(func(p *paint.Painter, bounds geom.RectF) {
 				p.FillRect(geom.RectF{W: 2, H: 16}, paint.RGBA(0, 0, 0, 1))
 			})
 			overKey = over.Key()
@@ -96,21 +94,19 @@ func TestRequestFrameAndRequestDrawAreThreadSafe(t *testing.T) {
 func TestRequestDrawInsideDrawCallbackAnimatesWithoutMotionTracks(t *testing.T) {
 	builds := 0
 	draws := 0
-	var contentKey ui.NodeKey
-	var view *ui.View
+	var contentRef *ui.Ref
 
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		builds++
-		view = c.View()
-		ui.Box(c.KeyStr("root")).Fill().Body(func() {
-			b := ui.Box(c.KeyStr("content")).Fill().Draw(func(p *paint.Painter, bounds geom.RectF) {
+		contentRef = ui.UseRef(c)
+		ui.Box(c).Fill().Body(func() {
+			ui.Box(c).Ref(contentRef).Fill().Draw(func(p *paint.Painter, bounds geom.RectF) {
 				draws++
 				p.FillRect(bounds, paint.RGBA(1, 1, 1, 1))
 				if draws < 5 {
-					view.RequestDraw(contentKey)
+					contentRef.RequestDraw()
 				}
 			})
-			contentKey = b.Key()
 		})
 	}, uitest.TestViewOptions{Width: 100, Height: 80, Scale: 1, Backend: "software"})
 	if err != nil {

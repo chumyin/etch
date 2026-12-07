@@ -48,6 +48,7 @@ type View struct {
 	detached  atomic.Bool
 
 	nodes                 []hotNode
+	nodeGen               []uint32
 	freeNodes             []NodeID
 	liveNodes             int
 	scopes                []scopeSlot
@@ -65,6 +66,7 @@ type View struct {
 	gridTracks            []Track
 	liveGrids             int
 	coldAnchors           []coldAnchor
+	coldAnchorRefs        []*Ref
 	freeAnchors           []uint32
 	liveAnchors           int
 	coldScrolls           []coldScroll
@@ -163,6 +165,7 @@ type View struct {
 	dropFormatsScratch    []transfer.Format
 	lastDropFormats       []transfer.Format
 	keyToNode               map[NodeKey]NodeID
+	keyIndexedBits          []uint64
 	hasDuplicateExplicitKey bool
 	negZParents             map[NodeID]uint32
 	viewportScopes          []ScopeID
@@ -569,12 +572,14 @@ func newViewCore(rt *engine.Runtime, root func(*Ctx), opts ViewOptions) *View {
 		opts:               opts,
 		baseTime:           time.Now(),
 		nodes:              make([]hotNode, 1, 64),
+		nodeGen:            make([]uint32, 1, 64),
 		scopes:             make([]scopeSlot, 2, 16),
 		coldLayouts:        make([]coldLayout, 1, 16),
 		coldMeasureCaches:  make([]coldMeasureCache, 1, 8),
 		coldLayoutExtras:   make([]coldLayoutExtra, 1, 8),
 		coldGrids:          make([]coldGrid, 1, 4),
 		coldAnchors:        make([]coldAnchor, 1, 4),
+		coldAnchorRefs:     make([]*Ref, 1, 4),
 		coldScrolls:        make([]coldScroll, 1, 4),
 		coldStickies:       make([]coldSticky, 1, 4),
 		nodeHooks:          make([]nodeHook, 1, 4),
@@ -995,6 +1000,9 @@ func (v *View) onSurfaceDetach(_ *engine.Surface) {
 	v.clearTextInputState()
 	v.surf.SetShortcutCapture(false)
 	v.hitSubtreeBits = v.hitSubtreeBits[:0]
+	v.keyIndexedBits = v.keyIndexedBits[:0]
+	clear(v.coldAnchorRefs)
+	v.coldAnchorRefs = v.coldAnchorRefs[:min(len(v.coldAnchorRefs), 1)]
 	v.onLayoutNodes = v.onLayoutNodes[:0]
 	v.scrollOffsetNodes = v.scrollOffsetNodes[:0]
 	v.layoutHoverNodes = v.layoutHoverNodes[:0]
@@ -1257,9 +1265,29 @@ func (c *Ctx) consumeNextKey() NodeKey {
 }
 
 func (c *Ctx) consumeSlotKey(ord *uint32, domain byte) NodeKey {
+	var pathHash uint64
+	keyed := false
+	if len(c.buildFrames) > 0 {
+		fr := &c.buildFrames[len(c.buildFrames)-1]
+		pathHash = fr.pathHash
+		if fr.keyDepth > 0 {
+			keyed = true
+			switch domain {
+			case 1:
+				fr.useOrd++
+				return derivePathSlotKey(pathHash, domain, fr.useOrd, true)
+			case 2:
+				fr.motionOrd++
+				return derivePathSlotKey(pathHash, domain, fr.motionOrd, true)
+			case 3:
+				fr.presOrd++
+				return derivePathSlotKey(pathHash, domain, fr.presOrd, true)
+			}
+		}
+	}
 	if c.hasNextKey {
 		k := c.consumeNextKey()
-		h := fnvMixU32(fnvMixByte(uint64(k), domain), uint32(c.curParent))
+		h := fnvMixU64(fnvMixByte(pathHash, domain), uint64(k))
 		h &^= uint64(1) << 63
 		if h == 0 {
 			h = 1
@@ -1267,7 +1295,8 @@ func (c *Ctx) consumeSlotKey(ord *uint32, domain byte) NodeKey {
 		return NodeKey(h)
 	}
 	*ord++
-	return NodeKey((uint64(1) << 63) | (uint64(domain) << 56) | (uint64(c.curParent) << 24) | uint64(*ord&0xFFFFFF))
+	_ = keyed
+	return derivePathSlotKey(pathHash, domain, *ord, false)
 }
 
 func deriveDuplicateSlotKey(base NodeKey, occurrence uint32) NodeKey {

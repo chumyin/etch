@@ -136,6 +136,9 @@ func (v *View) freeColdAnchor(cl *coldLayout) {
 	}
 	idx := cl.anchorIdx
 	v.coldAnchors[idx] = coldAnchor{}
+	if int(idx) < len(v.coldAnchorRefs) {
+		v.coldAnchorRefs[idx] = nil
+	}
 	v.freeAnchors = append(v.freeAnchors, idx)
 	cl.anchorIdx = 0
 	if v.liveAnchors > 0 {
@@ -245,10 +248,18 @@ func (v *View) freeSubtreeRec(id NodeID) {
 		v.freeLayouts = append(v.freeLayouts, n.coldLayout)
 		n.coldLayout = 0
 	}
-	if n.flags&nodeFlagExplicitKey != 0 && v.keyToNode != nil {
+	if (n.flags&nodeFlagExplicitKey != 0 || v.hasKeyIndexedBit(id)) && v.keyToNode != nil {
 		if v.keyToNode[n.key] == id {
 			delete(v.keyToNode, n.key)
 		}
+	}
+	v.clearKeyIndexedBit(id)
+	if int(id) < len(v.nodeGen) {
+		gen := v.nodeGen[id] + 1
+		if gen == 0 {
+			gen = 1
+		}
+		v.nodeGen[id] = gen
 	}
 	if n.layer != 0 && v.surf != nil && v.surf.Scene() != nil {
 		v.surf.Scene().Layers().Free(n.layer)

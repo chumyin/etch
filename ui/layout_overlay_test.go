@@ -10,9 +10,9 @@ func TestOverlayFloatInsetAndAnchorFlipClamp(t *testing.T) {
 	moveTarget := NewState(false)
 
 	tv, err := NewTestView(func(c *Ctx) {
-		kTopTarget := c.KeyStrID("topTarget")
-		kBotTarget := c.KeyStrID("botTarget")
-		kMovTarget := c.KeyStrID("movTarget")
+		topTarget := UseRef(c)
+		botTarget := UseRef(c)
+		movTarget := UseRef(c)
 
 		ZStack(c).Size(Px(300), Px(200)).Body(func() {
 			// Flow Row with 2 flow boxes + 1 float box (must NOT consume flow space or Gap!).
@@ -24,11 +24,10 @@ func TestOverlayFloatInsetAndAnchorFlipClamp(t *testing.T) {
 			})
 
 			// Target near bottom edge (Y=165..185): AnchorBottom overflows 200 -> auto-flips to AnchorTop!
-			c.KeyStr("botTarget")
-			Box(c).Pos(40, 165).Size(Px(60), Px(20)).Float()
+			Box(c).Ref(botTarget).Pos(40, 165).Size(Px(60), Px(20)).Float()
 
 			// Anchor declared BEFORE or AFTER target; bottom-preferring tooltip flips above botTarget.
-			AnchorBox(c).Size(Px(80), Px(40)).AnchorTo(kBotTarget, AnchorOpts{
+			AnchorBox(c).Size(Px(80), Px(40)).AnchorToRef(botTarget, AnchorOpts{
 				Side:   AnchorBottom,
 				Align:  AnchorCenter,
 				Offset: 5,
@@ -36,9 +35,8 @@ func TestOverlayFloatInsetAndAnchorFlipClamp(t *testing.T) {
 			})
 
 			// Top-right target (X=260..290, Y=10..30): AnchorRight flips to AnchorLeft, clamped cleanly.
-			c.KeyStr("topTarget")
-			Box(c).Pos(260, 10).Size(Px(30), Px(20)).Float()
-			AnchorBox(c).Size(Px(50), Px(24)).AnchorTo(kTopTarget, AnchorOpts{
+			Box(c).Ref(topTarget).Pos(260, 10).Size(Px(30), Px(20)).Float()
+			AnchorBox(c).Size(Px(50), Px(24)).AnchorToRef(topTarget, AnchorOpts{
 				Side:   AnchorRight,
 				Align:  AnchorStart,
 				Offset: 4,
@@ -50,9 +48,8 @@ func TestOverlayFloatInsetAndAnchorFlipClamp(t *testing.T) {
 			if moveTarget.Get(c) {
 				y = 100
 			}
-			c.KeyStr("movTarget")
-			Box(c).Pos(100, y).Size(Px(40), Px(20)).Float()
-			AnchorBox(c).Size(Px(40), Px(20)).AnchorTo(kMovTarget, AnchorOpts{
+			Box(c).Ref(movTarget).Pos(100, y).Size(Px(40), Px(20)).Float()
+			AnchorBox(c).Size(Px(40), Px(20)).AnchorToRef(movTarget, AnchorOpts{
 				Side:   AnchorBottom,
 				Offset: 4,
 			})

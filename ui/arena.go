@@ -100,7 +100,16 @@ func (v *View) allocNode(scope ScopeID, key NodeKey, kind nodeKind) NodeID {
 	} else {
 		id = NodeID(len(v.nodes))
 		v.nodes = appendSlab(v.nodes, hotNode{})
+		v.nodeGen = appendSlab(v.nodeGen, uint32(0))
 	}
+	for len(v.nodeGen) <= int(id) {
+		v.nodeGen = appendSlab(v.nodeGen, uint32(0))
+	}
+	gen := v.nodeGen[id] + 1
+	if gen == 0 {
+		gen = 1
+	}
+	v.nodeGen[id] = gen
 	v.nodes[id] = hotNode{
 		key:   key,
 		scope: scope,
@@ -113,6 +122,41 @@ func (v *View) allocNode(scope ScopeID, key NodeKey, kind nodeKind) NodeID {
 		v.captureNodeCallsite(id)
 	}
 	return id
+}
+
+func (v *View) hasKeyIndexedBit(id NodeID) bool {
+	w := int(id >> 6)
+	return w < len(v.keyIndexedBits) && (v.keyIndexedBits[w]&(uint64(1)<<(id&63))) != 0
+}
+
+func (v *View) setKeyIndexedBit(id NodeID) {
+	if need := int(len(v.nodes)>>6) + 1; len(v.keyIndexedBits) < need {
+		grown := make([]uint64, need)
+		copy(grown, v.keyIndexedBits)
+		v.keyIndexedBits = grown
+	}
+	v.keyIndexedBits[id>>6] |= uint64(1) << (id & 63)
+}
+
+func (v *View) clearKeyIndexedBit(id NodeID) {
+	w := int(id >> 6)
+	if w < len(v.keyIndexedBits) {
+		v.keyIndexedBits[w] &^= uint64(1) << (id & 63)
+	}
+}
+
+func (v *View) ensureNodeKeyIndexed(id NodeID) {
+	if v == nil || id == 0 || int(id) >= len(v.nodes) || !v.nodes[id].isAlive() {
+		return
+	}
+	if v.hasKeyIndexedBit(id) && v.keyToNode != nil && v.keyToNode[v.nodes[id].key] == id {
+		return
+	}
+	if v.keyToNode == nil {
+		v.keyToNode = make(map[NodeKey]NodeID, 8)
+	}
+	v.keyToNode[v.nodes[id].key] = id
+	v.setKeyIndexedBit(id)
 }
 
 func (v *View) allocScope() ScopeID {
@@ -560,9 +604,28 @@ func (v *View) allocColdAnchor(cl *coldLayout) *coldAnchor {
 		v.coldAnchors = append(v.coldAnchors, coldAnchor{})
 	}
 	v.coldAnchors[idx] = coldAnchor{}
+	if int(idx) < len(v.coldAnchorRefs) {
+		v.coldAnchorRefs[idx] = nil
+	}
 	v.liveAnchors++
 	cl.anchorIdx = idx
 	return &v.coldAnchors[idx]
+}
+
+func (v *View) setColdAnchorRef(idx uint32, target *Ref) {
+	if idx == 0 {
+		return
+	}
+	if target == nil {
+		if int(idx) < len(v.coldAnchorRefs) {
+			v.coldAnchorRefs[idx] = nil
+		}
+		return
+	}
+	for len(v.coldAnchorRefs) <= int(idx) {
+		v.coldAnchorRefs = append(v.coldAnchorRefs, nil)
+	}
+	v.coldAnchorRefs[idx] = target
 }
 
 func (v *View) allocNodeHook(id NodeID, cl *coldLayout) *nodeHook {

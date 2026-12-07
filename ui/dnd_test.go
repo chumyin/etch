@@ -17,12 +17,12 @@ func TestDnDSameFrameMultiTypeNegotiationAndZeroClick(t *testing.T) {
 	var droppedLocal any
 	var endRes transfer.Result
 	srcClicks := 0
-	var srcKey NodeKey
+	var srcRef *Ref
 
 	tv, err := NewTestView(func(c *Ctx) {
 		Row(c).Size(Px(360), Px(100)).Body(func() {
-			srcKey = c.KeyStrID("src")
-			Box(c.KeyStr("src")).Size(Px(80), Px(80)).OnClick(func(*InputEvent) {
+			srcRef = UseRef(c)
+			Box(c).Ref(srcRef).Size(Px(80), Px(80)).OnClick(func(*InputEvent) {
 				srcClicks++
 			}).DragSource(DragSource{
 				Threshold: 5,
@@ -44,18 +44,18 @@ func TestDnDSameFrameMultiTypeNegotiationAndZeroClick(t *testing.T) {
 			})
 
 			// Target A wants PNG only -> must NOT match Markdown/Text drag.
-			Box(c.KeyStr("dropA")).Size(Px(80), Px(80)).DropTarget(DropTarget{
+			Box(c).Size(Px(80), Px(80)).DropTarget(DropTarget{
 				AcceptFormats: []transfer.Format{transfer.PNG},
 				OnDragEnter:   func(*DragEvent) { log = append(log, "enterA") },
 				OnDrop:        func(*DragEvent) bool { log = append(log, "dropA"); return true },
 			})
 
 			// Target B negotiates Markdown > Text and accepts Move.
-			Box(c.KeyStr("dropB")).Size(Px(100), Px(80)).DropTarget(DropTarget{
+			Box(c).Size(Px(100), Px(80)).DropTarget(DropTarget{
 				AcceptFormats: []transfer.Format{transfer.Text, transfer.Markdown},
 				OnDragEnter: func(de *DragEvent) {
 					st, ok := c.ActiveDrag()
-					activeDuringEnter = ok && st.SourceKey == srcKey
+					activeDuringEnter = ok && st.SourceKey == srcRef.Key()
 					log = append(log, "enterB")
 				},
 				OnDragOver: func(de *DragEvent) transfer.Operation {

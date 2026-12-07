@@ -10,6 +10,7 @@ import (
 
 type pendingScrollIntoReq struct {
 	key  NodeKey
+	ref  *Ref
 	opts ScrollIntoOpts
 }
 
@@ -860,6 +861,12 @@ func (v *View) flushScrollIntoView() {
 		return
 	}
 	for _, req := range v.pendingScrolls {
+		if req.ref != nil {
+			if id := req.ref.nodeID(); id != 0 {
+				v.execScrollIntoViewID(id, req.opts)
+			}
+			continue
+		}
 		v.execScrollIntoView(req.key, req.opts)
 	}
 	v.pendingScrolls = v.pendingScrolls[:0]

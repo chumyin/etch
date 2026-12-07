@@ -39,9 +39,7 @@ func Responsive(c *Ctx, fn func(c *Ctx, w, h float32)) Handle {
 	if box.id == 0 {
 		return box
 	}
-	st := Use(c.KeyU64(uint64(box.Key())), func() *State[Size2D] {
-		return NewState(Size2D{})
-	})
+	st := UseState(c, Size2D{})
 	box.OnLayout(func(bounds, _ geom.RectF) {
 		w, h := float32(bounds.W), float32(bounds.H)
 		prev := st.Peek()
@@ -70,9 +68,7 @@ func ResponsiveClass(c *Ctx, fn func(c *Ctx, cls SizeClass, w, h float32)) Handl
 	if box.id == 0 {
 		return box
 	}
-	st := Use(c.KeyU64(uint64(box.Key())), func() *State[responsiveClassState] {
-		return NewState(responsiveClassState{})
-	})
+	st := UseState(c, responsiveClassState{})
 	box.OnLayout(func(bounds, _ geom.RectF) {
 		w, h := float32(bounds.W), float32(bounds.H)
 		prev := st.Peek()

@@ -214,8 +214,21 @@ func (v *View) nodeWorldOrigin(id NodeID) (wx, wy float32) {
 	return wx, wy
 }
 
+func (v *View) resolveAnchorTargetID(idx int) NodeID {
+	if idx <= 0 || idx >= len(v.coldAnchors) {
+		return 0
+	}
+	if idx < len(v.coldAnchorRefs) && v.coldAnchorRefs[idx] != nil {
+		return v.coldAnchorRefs[idx].nodeID()
+	}
+	if v.keyToNode != nil {
+		return v.keyToNode[v.coldAnchors[idx].targetKey]
+	}
+	return 0
+}
+
 func (v *View) resolveAnchors(vpW, vpH float32) {
-	if len(v.coldAnchors) <= 1 || len(v.keyToNode) == 0 {
+	if len(v.coldAnchors) <= 1 {
 		return
 	}
 	for i := 1; i < len(v.coldAnchors); i++ {
@@ -224,12 +237,17 @@ func (v *View) resolveAnchors(vpW, vpH float32) {
 		if aid == 0 || int(aid) >= len(v.nodes) || !v.nodes[aid].isAlive() || v.nodes[aid].isCollapsed() {
 			continue
 		}
-		tid := v.keyToNode[anc.targetKey]
+		tid := v.resolveAnchorTargetID(i)
 		if tid == 0 || int(tid) >= len(v.nodes) || !v.nodes[tid].isAlive() {
 			if v.dev != nil {
+				dedup := fmt.Sprintf("aid=%d:k=%d", aid, anc.targetKey)
+				detail := fmt.Sprintf("AnchorTo on node #%d targets missing or unmounted key %d", aid, anc.targetKey)
+				if i < len(v.coldAnchorRefs) && v.coldAnchorRefs[i] != nil {
+					dedup = fmt.Sprintf("aid=%d:ref=%p", aid, v.coldAnchorRefs[i])
+					detail = fmt.Sprintf("AnchorTo on node #%d targets missing or unmounted ui.Ref", aid)
+				}
 				v.emitDevWarning("anchor_missing", "warning",
-					fmt.Sprintf("aid=%d:k=%d", aid, anc.targetKey),
-					fmt.Sprintf("AnchorTo on node #%d targets missing or unmounted key %d", aid, anc.targetKey),
+					dedup, detail,
 					"ensure the anchor target stays mounted while this anchored node/portal is visible",
 					aid, 0, v.nodeCallsite(aid))
 			}
@@ -246,7 +264,7 @@ func (v *View) resolveAnchors(vpW, vpH float32) {
 			}
 			if tcl := v.nodes[tid].coldLayout; tcl != 0 {
 				if ta := v.coldLayouts[tcl].anchorIdx; ta != 0 && int(ta) < len(v.coldAnchors) {
-					if v.keyToNode[v.coldAnchors[ta].targetKey] == aid {
+					if v.resolveAnchorTargetID(int(ta)) == aid {
 						lo, hi := min(aid, tid), max(aid, tid)
 						v.emitDevWarning("anchor_cycle", "warning",
 							fmt.Sprintf("pair=%d:%d", lo, hi),

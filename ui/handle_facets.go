@@ -321,9 +321,10 @@ func (h Handle) Focusable() Handle {
 
 // Key returns the deterministic NodeKey bound to this node (0 if invalid).
 func (h Handle) Key() NodeKey {
-	if h.id == 0 || h.c == nil || h.c.v == nil || int(h.id) >= len(h.c.v.nodes) {
+	if h.id == 0 || h.c == nil || h.c.v == nil || int(h.id) >= len(h.c.v.nodes) || !h.c.v.nodes[h.id].isAlive() {
 		return 0
 	}
+	h.c.v.ensureNodeKeyIndexed(h.id)
 	return h.c.v.nodes[h.id].key
 }
 

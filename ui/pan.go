@@ -69,8 +69,11 @@ func (h Handle) OnPan(opts PanOpts) Handle {
 	if h.id == 0 || h.c == nil || h.c.v == nil {
 		return h
 	}
-	st := Use(h.c.KeyU64(uint64(h.Key())), func() *panGestureState {
-		return &panGestureState{}
+	var st *panGestureState
+	Key(h.c, h.Key(), func() {
+		st = Use(h.c, func() *panGestureState {
+			return &panGestureState{}
+		})
 	})
 	st.opts = opts
 

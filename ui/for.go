@@ -50,9 +50,16 @@ func For[T any, K comparable](c *Ctx, items []T, keyFn func(T) K, render func(*C
 		}
 	}
 
+	var pathHash uint64
+	if len(c.buildFrames) > 0 {
+		pathHash = c.buildFrames[len(c.buildFrames)-1].pathHash
+	}
+	if pathHash == 0 {
+		pathHash = uint64(parentScope)
+	}
 	for i := range items {
 		item := items[i]
-		nk := deriveComparableKey(parentScope, keyFn(item))
+		nk := derivePathComparableKey(pathHash, keyFn(item))
 		id, _ := v.reconcileChild(parentNode, nk, nodeScope)
 		n := &v.nodes[id]
 
