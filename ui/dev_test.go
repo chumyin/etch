@@ -96,9 +96,7 @@ func TestUIDevInspectorPickTokensAndCtl(t *testing.T) {
 	builds := 0
 	tv, err := NewTestView(func(c *Ctx) {
 		builds++
-		c.KeyStr("root")
 		Col(c).Gap(8).Body(func() {
-			c.KeyStr("card")
 			Box(c).Size(Px(120), Px(40)).
 				Bg(StateColor(c, accent)).
 				Opacity(StateFloat(c, opacity)).
@@ -401,15 +399,18 @@ func TestUIMultiPassScrollAndFocusRestoreForLazySubScene(t *testing.T) {
 			sub := showSub.Get(c)
 			loaded := itemsLoaded.Get(c)
 			if sub {
-				sh := Col(c.KeyStr("sub-scroll")).ScrollState(scState, ScrollOpts{Axes: ScrollVertical}).Size(Px(200), Px(100))
-				scrollKey = sh.Key()
-				sh.Body(func() {
-					bh := Box(c.KeyStr("sub-btn")).Size(Px(180), Px(80)).Focusable()
-					btnKey = bh.Key()
-					if loaded {
-						c.KeyStr("sub-item-2")
-						Box(c).Size(Px(180), Px(160))
-					}
+				Key(c, "sub", func() {
+					sh := Col(c).ScrollState(scState, ScrollOpts{Axes: ScrollVertical}).Size(Px(200), Px(100))
+					scrollKey = sh.Key()
+					sh.Body(func() {
+						bh := Box(c).Size(Px(180), Px(80)).Focusable()
+						btnKey = bh.Key()
+						if loaded {
+							Key(c, "sub-item-2", func() {
+								Box(c).Size(Px(180), Px(160))
+							})
+						}
+					})
 				})
 			}
 		})

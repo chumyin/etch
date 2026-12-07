@@ -91,60 +91,66 @@ func newWorkloadStudioScenario(tb testing.TB, backend string, rec *probe.Recorde
 	tv, err := workloadNewView(backend, rec, func(c *ui.Ctx) {
 		s.rootBuilds++
 		ui.Col(c).Size(ui.Fill, ui.Fill).Bg(bgRoot).Body(func() {
-			ui.Row(c.KeyStr("toolbar")).Size(ui.Fill, ui.Px(48)).Bg(bgPanel).
+			ui.Row(c).Size(ui.Fill, ui.Px(48)).Bg(bgPanel).
 				Pad(ui.Edge{Left: 16, Right: 16, Top: 9, Bottom: 9}).Gap(8).
 				Body(func() {
 					pulse := ui.Tween(c, 0.35, 1.0, pulseSpec)
-					ui.Box(c.KeyStr("dot")).Size(ui.Px(10), ui.Px(10)).Radius(5).Opacity(pulse).Bg(ui.Hex(0x22C55E))
+					ui.Box(c).Size(ui.Px(10), ui.Px(10)).Radius(5).Opacity(pulse).Bg(ui.Hex(0x22C55E))
 					ui.Text(c, "Etch Studio — Complex Workspace", text.Style{Size: 15}).Fg(fg)
 					ui.Spacer(c)
 					for b := range 6 {
-						ui.Box(c.KeyInt(9000+b)).Size(ui.Px(74), ui.Px(28)).Bg(bgRowEven).Radius(6).
-							Pad(ui.Edge{Left: 10, Top: 5}).Cursor(input.CursorPointer).OnClick(workloadNoopClick).
-							Body(func() { ui.Text(c, fmt.Sprintf("Action %d", b+1), text.Style{Size: 12}).Fg(fg) })
+						ui.Key(c, b, func() {
+							ui.Box(c).Size(ui.Px(74), ui.Px(28)).Bg(bgRowEven).Radius(6).
+								Pad(ui.Edge{Left: 10, Top: 5}).Cursor(input.CursorPointer).OnClick(workloadNoopClick).
+								Body(func() { ui.Text(c, fmt.Sprintf("Action %d", b+1), text.Style{Size: 12}).Fg(fg) })
+						})
 					}
 				})
 
-			ui.Row(c.KeyStr("panes")).Size(ui.Fill, ui.Fill).Body(func() {
-				ui.Col(c.KeyStr("sidebar")).Size(ui.Px(260), ui.Fill).Bg(bgPanel).Clip(ui.ClipRect).
+			ui.Row(c).Size(ui.Fill, ui.Fill).Body(func() {
+				ui.Col(c).Size(ui.Px(260), ui.Fill).Bg(bgPanel).Clip(ui.ClipRect).
 					ScrollState(s.sidebarSc, ui.ScrollOpts{Axes: ui.ScrollVertical}).
 					Pad(ui.Edge{Left: 8, Right: 8, Top: 8, Bottom: 8}).Gap(2).
 					Body(func() {
 						for sec := range 20 {
-							ui.Col(c.KeyInt(5000+sec)).Size(ui.Fill, ui.Hug).Gap(2).Body(func() {
-								ui.Box(c.KeyInt(6000+sec)).Size(ui.Fill, ui.Px(24)).Bg(ui.Hex(0x0F172A)).Radius(4).
-									Sticky(ui.StickyTop(0)).Pad(ui.Edge{Left: 8, Top: 4}).
-									Body(func() {
-										ui.Text(c, fmt.Sprintf("PACKAGE %02d", sec), text.Style{Size: 11}).Fg(ui.Hex(0x38BDF8))
-									})
-								for r := range 100 {
-									idx := sec*100 + r
-									bg := bgRowEven
-									if idx&1 == 1 {
-										bg = bgRowOdd
-									}
-									ui.Box(c.KeyInt(idx)).Size(ui.Fill, ui.Px(24)).Bg(bg).Radius(4).
-										Pad(ui.Edge{Left: 10, Top: 4}).Cursor(input.CursorPointer).
-										OnHover(hoverFn).OnClick(workloadNoopClick).
+							ui.Key(c, sec, func() {
+								ui.Col(c).Size(ui.Fill, ui.Hug).Gap(2).Body(func() {
+									ui.Box(c).Size(ui.Fill, ui.Px(24)).Bg(ui.Hex(0x0F172A)).Radius(4).
+										Sticky(ui.StickyTop(0)).Pad(ui.Edge{Left: 8, Top: 4}).
 										Body(func() {
-											ui.Text(c, workloadComplexSidebarLabels[idx], text.Style{Size: 11}).Fg(ui.Hex(0xCBD5E1))
+											ui.Text(c, fmt.Sprintf("PACKAGE %02d", sec), text.Style{Size: 11}).Fg(ui.Hex(0x38BDF8))
 										})
-								}
+									for r := range 100 {
+										idx := sec*100 + r
+										bg := bgRowEven
+										if idx&1 == 1 {
+											bg = bgRowOdd
+										}
+										ui.Key(c, r, func() {
+											ui.Box(c).Size(ui.Fill, ui.Px(24)).Bg(bg).Radius(4).
+												Pad(ui.Edge{Left: 10, Top: 4}).Cursor(input.CursorPointer).
+												OnHover(hoverFn).OnClick(workloadNoopClick).
+												Body(func() {
+													ui.Text(c, workloadComplexSidebarLabels[idx], text.Style{Size: 11}).Fg(ui.Hex(0xCBD5E1))
+												})
+										})
+									}
+								})
 							})
 						}
 					})
 
-				ui.Col(c.KeyStr("editorPane")).Size(ui.Fill, ui.Fill).Pad(ui.Edge{Left: 20, Top: 16, Right: 20, Bottom: 16}).Gap(12).
+				ui.Col(c).Size(ui.Fill, ui.Fill).Pad(ui.Edge{Left: 20, Top: 16, Right: 20, Bottom: 16}).Gap(12).
 					Body(func() {
 						ui.Text(c, "main.go — Document Editor (RelayoutBoundary)", text.Style{Size: 14}).Fg(muted)
-						ui.Row(c.KeyStr("editorRow")).Size(ui.Fill, ui.Fill).Gap(8).Body(func() {
-							ui.Box(c.KeyStr("gutter")).Size(ui.Px(36), ui.Fill).Bg(bgPanel).Radius(6).
+						ui.Row(c).Size(ui.Fill, ui.Fill).Gap(8).Body(func() {
+							ui.Box(c).Size(ui.Px(36), ui.Fill).Bg(bgPanel).Radius(6).
 								Draw(func(p *paint.Painter, b geom.RectF) {
 									for ln := range 14 {
 										p.FillRect(geom.RectF{X: 10, Y: float64(16 + ln*26), W: 14, H: 4}, paint.Hex(0x475569))
 									}
 								})
-							s.editorKey = ui.Box(c.KeyStr("editorInput")).Size(ui.Fill, ui.Fill).RelayoutBoundary().
+							s.editorKey = ui.Box(c).Size(ui.Fill, ui.Fill).RelayoutBoundary().
 								Bg(ui.Hex(0x131C2E)).Radius(8).Border(ui.Border{Width: 1, Color: ui.Hex(0x3B82F6)}).
 								Pad(ui.Edge{Left: 16, Top: 14, Right: 16, Bottom: 14}).
 								Focusable().TextInput(s.ime, input.TextPurposeNormal).
@@ -154,27 +160,29 @@ func newWorkloadStudioScenario(tb testing.TB, backend string, rec *probe.Recorde
 						})
 					})
 
-				ui.Col(c.KeyStr("inspector")).Size(ui.Px(240), ui.Fill).Bg(bgPanel).
+				ui.Col(c).Size(ui.Px(240), ui.Fill).Bg(bgPanel).
 					Pad(ui.Edge{Left: 12, Top: 14, Right: 12, Bottom: 14}).Gap(8).
 					Body(func() {
 						ui.Text(c, "Inspector Diagnostics", text.Style{Size: 13}).Fg(fg)
 						for i := range s.badges {
 							st := s.badges[i]
-							ui.Box(c.KeyInt(7000+i)).Size(ui.Fill, ui.Px(46)).Bg(ui.StateColor(c, st)).
-								Radius(6).Border(ui.Border{Width: 1, Color: ui.Hex(0x334155)}).
-								Pad(ui.Edge{Left: 10, Top: 8}).Cursor(input.CursorPointer).
-								OnHover(func(entered bool) {
-									s.hovers++
-									if entered {
-										st.Set(hotBadge)
-									} else {
-										st.Set(idleBadge)
-									}
-								}).
-								OnClick(workloadNoopClick).
-								Body(func() {
-									ui.Text(c, fmt.Sprintf("Metric Probe #%02d", i+1), text.Style{Size: 12}).Fg(fg)
-								})
+							ui.Key(c, i, func() {
+								ui.Box(c).Size(ui.Fill, ui.Px(46)).Bg(ui.StateColor(c, st)).
+									Radius(6).Border(ui.Border{Width: 1, Color: ui.Hex(0x334155)}).
+									Pad(ui.Edge{Left: 10, Top: 8}).Cursor(input.CursorPointer).
+									OnHover(func(entered bool) {
+										s.hovers++
+										if entered {
+											st.Set(hotBadge)
+										} else {
+											st.Set(idleBadge)
+										}
+									}).
+									OnClick(workloadNoopClick).
+									Body(func() {
+										ui.Text(c, fmt.Sprintf("Metric Probe #%02d", i+1), text.Style{Size: 12}).Fg(fg)
+									})
+							})
 						}
 					})
 			})
@@ -259,24 +267,28 @@ func newWorkloadMorphScenario(tb testing.TB, backend string, rec *probe.Recorder
 		gridOp := ui.Lerp(c, 1.0, 0.55, master)
 
 		ui.ZStack(c).Size(ui.Fill, ui.Fill).Bg(ui.Hex(0x0B1120)).Body(func() {
-			ui.Col(c.KeyStr("gallery")).Size(ui.Fill, ui.Fill).
+			ui.Col(c).Size(ui.Fill, ui.Fill).
 				Scale(gridScale).Opacity(gridOp).
 				Pad(ui.Edge{Left: 24, Top: 24, Right: 24, Bottom: 24}).Gap(12).
 				Body(func() {
 					ui.Text(c, "Workload — Hero Morph Gallery (48 Cards + BackdropBlur Portal)", text.Style{Size: 16}).Fg(fg)
 					for r := range rows {
-						ui.Row(c.KeyInt(100+r)).Size(ui.Fill, ui.Px(108)).Gap(12).Body(func() {
-							for col := range cols {
-								idx := r*cols + col
-								ui.Box(c.KeyInt(idx)).Size(ui.Px(142), ui.Px(108)).
-									Bg(cardBg).Radius(12).Border(ui.Border{Width: 1, Color: borderCol}).
-									Pad(ui.Edge{Left: 12, Top: 12}).
-									Cursor(input.CursorPointer).
-									OnClick(workloadNoopClick).
-									Body(func() {
-										ui.Text(c, workloadComplexMorphTitles[idx], text.Style{Size: 13}).Fg(fg)
+						ui.Key(c, r, func() {
+							ui.Row(c).Size(ui.Fill, ui.Px(108)).Gap(12).Body(func() {
+								for col := range cols {
+									idx := r*cols + col
+									ui.Key(c, col, func() {
+										ui.Box(c).Size(ui.Px(142), ui.Px(108)).
+											Bg(cardBg).Radius(12).Border(ui.Border{Width: 1, Color: borderCol}).
+											Pad(ui.Edge{Left: 12, Top: 12}).
+											Cursor(input.CursorPointer).
+											OnClick(workloadNoopClick).
+											Body(func() {
+												ui.Text(c, workloadComplexMorphTitles[idx], text.Style{Size: 13}).Fg(fg)
+											})
 									})
-							}
+								}
+							})
 						})
 					}
 				})
@@ -290,11 +302,11 @@ func newWorkloadMorphScenario(tb testing.TB, backend string, rec *probe.Recorder
 				sc := ui.Lerp(c, 0.32, 1.0, st.Progress)
 
 				ui.Portal(c, ui.PortalOpts{ZOrder: 120, Modal: true}).Size(ui.Fill, ui.Fill).Body(func() {
-					ui.Box(c.KeyStr("scrim")).Size(ui.Fill, ui.Fill).
+					ui.Box(c).Size(ui.Fill, ui.Fill).
 						Opacity(st.Progress).Bg(ui.RGBA(0.03, 0.05, 0.1, 0.55)).
 						Blur(ui.Blur{Radius: 14, Backdrop: true})
 
-					ui.Col(c.KeyStr("detailSheet")).Size(ui.Px(640), ui.Px(500)).Pos(320, 140).
+					ui.Col(c).Size(ui.Px(640), ui.Px(500)).Pos(320, 140).
 						Translate(dx, dy).Scale(sc).Opacity(st.Progress).
 						Bg(ui.Hex(0x162032)).Radius(18).
 						Shadow(ui.Shadow{Color: ui.RGBA(0, 0, 0, 0.45), Blur: 28, OffsetY: 14}).
@@ -357,13 +369,13 @@ func newWorkloadAnimListScenario(tb testing.TB, backend string, rec *probe.Recor
 		cut := s.filterCut.Get(c)
 
 		ui.Col(c).Size(ui.Fill, ui.Fill).Bg(ui.Hex(0x0B1120)).Body(func() {
-			ui.Row(c.KeyStr("head")).Size(ui.Fill, ui.Px(48)).Bg(ui.Hex(0x111827)).
+			ui.Row(c).Size(ui.Fill, ui.Px(48)).Bg(ui.Hex(0x111827)).
 				Pad(ui.Edge{Left: 20, Top: 12}).
 				Body(func() {
 					ui.Text(c, "Workload — Animated Reorder/Filter Task List (200 Spring Rows)", text.Style{Size: 15}).Fg(fg)
 				})
 
-			ui.Box(c.KeyStr("listBox")).Size(ui.Fill, ui.Fill).Clip(ui.ClipRect).
+			ui.Box(c).Size(ui.Fill, ui.Fill).Clip(ui.ClipRect).
 				ScrollState(s.scrollSt, ui.ScrollOpts{Axes: ui.ScrollVertical}).
 				Pad(ui.Edge{Left: 24, Right: 24, Top: 12, Bottom: 12}).
 				Body(func() {
@@ -378,18 +390,20 @@ func newWorkloadAnimListScenario(tb testing.TB, backend string, rec *probe.Recor
 						}
 						targetY := float32(slot * 36)
 						slot++
-						ySpring := ui.Spring(c.KeyInt(id), targetY, ui.SpringSnappy)
-						bg := cardA
-						if id&1 == 1 {
-							bg = cardB
-						}
-						ui.Row(c.KeyInt(id)).Size(ui.Px(1100), ui.Px(30)).
-							Pos(0, 0).TranslateY(ySpring).
-							Bg(bg).Radius(6).Border(ui.Border{Width: 1, Color: ui.Hex(0x334155)}).
-							Pad(ui.Edge{Left: 12, Top: 6}).Cursor(input.CursorPointer).OnClick(workloadNoopClick).
-							Body(func() {
-								ui.Text(c, workloadComplexTaskLabels[id], text.Style{Size: 12}).Fg(fg)
-							})
+						ui.Key(c, id, func() {
+							ySpring := ui.Spring(c, targetY, ui.SpringSnappy)
+							bg := cardA
+							if id&1 == 1 {
+								bg = cardB
+							}
+							ui.Row(c).Size(ui.Px(1100), ui.Px(30)).
+								Pos(0, 0).TranslateY(ySpring).
+								Bg(bg).Radius(6).Border(ui.Border{Width: 1, Color: ui.Hex(0x334155)}).
+								Pad(ui.Edge{Left: 12, Top: 6}).Cursor(input.CursorPointer).OnClick(workloadNoopClick).
+								Body(func() {
+									ui.Text(c, workloadComplexTaskLabels[id], text.Style{Size: 12}).Fg(fg)
+								})
+						})
 					}
 				})
 		})
@@ -445,15 +459,15 @@ func newWorkloadDataGridScenario(tb testing.TB, backend string, rec *probe.Recor
 			ScrollState(s.scrollSt, ui.ScrollOpts{Axes: ui.ScrollVertical}).
 			Pad(ui.Edge{Left: 20, Right: 20, Top: 12, Bottom: 12}).Gap(4).
 			Body(func() {
-				ui.Row(c.KeyStr("stickyHeader")).Size(ui.Fill, ui.Px(34)).Bg(bgHead).
+				ui.Row(c).Size(ui.Fill, ui.Px(34)).Bg(bgHead).
 					Sticky(ui.StickyTop(0)).Radius(6).
 					Border(ui.Border{Width: 1, Color: ui.Hex(0x334155)}).
 					Pad(ui.Edge{Left: 12, Right: 12, Top: 8}).Gap(16).
 					Body(func() {
-						ui.Box(c.KeyStr("h0")).Size(ui.Px(220), ui.Px(18)).Body(func() { ui.Text(c, "SERVICE", text.Style{Size: 12}).Fg(accent) })
-						ui.Box(c.KeyStr("h1")).Size(ui.Px(220), ui.Px(18)).Body(func() { ui.Text(c, "LATENCY", text.Style{Size: 12}).Fg(accent) })
-						ui.Box(c.KeyStr("h2")).Size(ui.Px(220), ui.Px(18)).Body(func() { ui.Text(c, "STATUS", text.Style{Size: 12}).Fg(accent) })
-						ui.Box(c.KeyStr("h3")).Size(ui.Px(220), ui.Px(18)).Body(func() { ui.Text(c, "ACTION", text.Style{Size: 12}).Fg(accent) })
+						ui.Box(c).Size(ui.Px(220), ui.Px(18)).Body(func() { ui.Text(c, "SERVICE", text.Style{Size: 12}).Fg(accent) })
+						ui.Box(c).Size(ui.Px(220), ui.Px(18)).Body(func() { ui.Text(c, "LATENCY", text.Style{Size: 12}).Fg(accent) })
+						ui.Box(c).Size(ui.Px(220), ui.Px(18)).Body(func() { ui.Text(c, "STATUS", text.Style{Size: 12}).Fg(accent) })
+						ui.Box(c).Size(ui.Px(220), ui.Px(18)).Body(func() { ui.Text(c, "ACTION", text.Style{Size: 12}).Fg(accent) })
 					})
 
 				for r := range 1500 {
@@ -461,29 +475,31 @@ func newWorkloadDataGridScenario(tb testing.TB, backend string, rec *probe.Recor
 					if r&1 == 1 {
 						bg = oddBg
 					}
-					row := ui.Row(c.KeyInt(r)).Size(ui.Fill, ui.Px(28)).Radius(4).
-						Pad(ui.Edge{Left: 12, Right: 12, Top: 5}).Gap(16).
-						Cursor(input.CursorPointer).OnHover(hoverFn).OnClick(workloadNoopClick)
-					if r < len(s.liveColor) {
-						row.RelayoutBoundary().Bg(ui.StateColor(c, s.liveColor[r]))
-					} else {
-						row.Bg(bg)
-					}
-					row.Body(func() {
-						ui.Box(c.KeyInt(10000+r)).Size(ui.Px(220), ui.Px(18)).
-							Body(func() { ui.Text(c, workloadComplexGridCellLabels[r][0], text.Style{Size: 12}).Fg(fg) })
-						ui.Box(c.KeyInt(20000+r)).Size(ui.Px(220), ui.Px(18)).
-							Body(func() {
-								if r < len(s.liveMetric) {
-									ui.TextState(c, s.liveMetric[r], text.Style{Size: 12}).Fg(accent)
-								} else {
-									ui.Text(c, workloadComplexGridCellLabels[r][1], text.Style{Size: 12}).Fg(ui.Hex(0x94A3B8))
-								}
-							})
-						ui.Box(c.KeyInt(30000+r)).Size(ui.Px(220), ui.Px(18)).
-							Body(func() { ui.Text(c, workloadComplexGridCellLabels[r][2], text.Style{Size: 12}).Fg(ui.Hex(0x4ADE80)) })
-						ui.Box(c.KeyInt(40000+r)).Size(ui.Px(120), ui.Px(18)).
-							Body(func() { ui.Text(c, "Inspect", text.Style{Size: 12}).Fg(accent) })
+					ui.Key(c, r, func() {
+						row := ui.Row(c).Size(ui.Fill, ui.Px(28)).Radius(4).
+							Pad(ui.Edge{Left: 12, Right: 12, Top: 5}).Gap(16).
+							Cursor(input.CursorPointer).OnHover(hoverFn).OnClick(workloadNoopClick)
+						if r < len(s.liveColor) {
+							row.RelayoutBoundary().Bg(ui.StateColor(c, s.liveColor[r]))
+						} else {
+							row.Bg(bg)
+						}
+						row.Body(func() {
+							ui.Box(c).Size(ui.Px(220), ui.Px(18)).
+								Body(func() { ui.Text(c, workloadComplexGridCellLabels[r][0], text.Style{Size: 12}).Fg(fg) })
+							ui.Box(c).Size(ui.Px(220), ui.Px(18)).
+								Body(func() {
+									if r < len(s.liveMetric) {
+										ui.TextState(c, s.liveMetric[r], text.Style{Size: 12}).Fg(accent)
+									} else {
+										ui.Text(c, workloadComplexGridCellLabels[r][1], text.Style{Size: 12}).Fg(ui.Hex(0x94A3B8))
+									}
+								})
+							ui.Box(c).Size(ui.Px(220), ui.Px(18)).
+								Body(func() { ui.Text(c, workloadComplexGridCellLabels[r][2], text.Style{Size: 12}).Fg(ui.Hex(0x4ADE80)) })
+							ui.Box(c).Size(ui.Px(120), ui.Px(18)).
+								Body(func() { ui.Text(c, "Inspect", text.Style{Size: 12}).Fg(accent) })
+						})
 					})
 				}
 			})
@@ -553,29 +569,33 @@ func newWorkloadIncipitCanvasScenario(tb testing.TB, backend string, rec *probe.
 		s.builds++
 		open := s.paletteOpen.Get(c)
 		ui.ZStack(c).Size(ui.Fill, ui.Fill).Bg(ui.Hex(0x0B1220)).Body(func() {
-			ui.Col(c.KeyStr("chrome")).Size(ui.Fill, ui.Fill).Body(func() {
-				ui.Row(c.KeyStr("tb")).Size(ui.Fill, ui.Px(48)).Bg(ui.Hex(0x111827)).
+			ui.Col(c).Size(ui.Fill, ui.Fill).Body(func() {
+				ui.Row(c).Size(ui.Fill, ui.Px(48)).Bg(ui.Hex(0x111827)).
 					Pad(ui.Edge{Left: 16, Right: 16, Top: 9, Bottom: 9}).Gap(8).
 					Body(func() {
 						ui.Text(c, "Workload — 64-Block Anchor Canvas + Frosted Command Palette", text.Style{Size: 15}).Fg(fg)
 						ui.Spacer(c)
 						for b := range 8 {
-							ui.Box(c.KeyInt(b)).Size(ui.Px(68), ui.Px(28)).Bg(ui.Hex(0x1E293B)).Radius(6).
-								Pad(ui.Edge{Left: 10, Top: 6}).Cursor(input.CursorPointer).OnClick(workloadNoopClick).
-								Body(func() { ui.Text(c, fmt.Sprintf("Tool %d", b+1), text.Style{Size: 12}).Fg(fg) })
+							ui.Key(c, b, func() {
+								ui.Box(c).Size(ui.Px(68), ui.Px(28)).Bg(ui.Hex(0x1E293B)).Radius(6).
+									Pad(ui.Edge{Left: 10, Top: 6}).Cursor(input.CursorPointer).OnClick(workloadNoopClick).
+									Body(func() { ui.Text(c, fmt.Sprintf("Tool %d", b+1), text.Style{Size: 12}).Fg(fg) })
+							})
 						}
 					})
-				ui.Row(c.KeyStr("ws")).Size(ui.Fill, ui.Fill).Body(func() {
-					ui.Col(c.KeyStr("outline")).Size(ui.Px(220), ui.Fill).Bg(ui.Hex(0x162032)).
+				ui.Row(c).Size(ui.Fill, ui.Fill).Body(func() {
+					ui.Col(c).Size(ui.Px(220), ui.Fill).Bg(ui.Hex(0x162032)).
 						Pad(ui.Edge{Left: 12, Top: 14, Right: 12, Bottom: 14}).Gap(6).
 						Body(func() {
 							for i := range 16 {
-								ui.Box(c.KeyInt(100+i)).Size(ui.Fill, ui.Px(26)).Bg(ui.Hex(0x1E293B)).Radius(5).
-									Pad(ui.Edge{Left: 8, Top: 5}).Cursor(input.CursorPointer).OnClick(workloadNoopClick).
-									Body(func() { ui.Text(c, workloadOutlineLabels[i], text.Style{Size: 11}).Fg(ui.Hex(0xCBD5E1)) })
+								ui.Key(c, i, func() {
+									ui.Box(c).Size(ui.Fill, ui.Px(26)).Bg(ui.Hex(0x1E293B)).Radius(5).
+										Pad(ui.Edge{Left: 8, Top: 5}).Cursor(input.CursorPointer).OnClick(workloadNoopClick).
+										Body(func() { ui.Text(c, workloadOutlineLabels[i], text.Style{Size: 11}).Fg(ui.Hex(0xCBD5E1)) })
+								})
 							}
 						})
-					ui.Box(c.KeyStr("docViewport")).Size(ui.Fill, ui.Fill).
+					ui.Box(c).Size(ui.Fill, ui.Fill).
 						Anchor(func(a *ui.NodeAnchor) {
 							s.anchorLayer = a.Layer
 							if canvas == nil && a.Visible {
@@ -632,9 +652,11 @@ func newWorkloadIncipitCanvasScenario(tb testing.TB, backend string, rec *probe.
 					Body(func() {
 						ui.TextState(c, s.paletteQuery, text.Style{Size: 15}).Fg(fg)
 						for r := range 4 {
-							ui.Row(c.KeyInt(900+r)).Size(ui.Fill, ui.Px(34)).Bg(ui.RGBA(1, 1, 1, 0.08)).Radius(6).
-								Pad(ui.Edge{Left: 10, Top: 8}).
-								Body(func() { ui.Text(c, fmt.Sprintf("Command Result %d", r+1), text.Style{Size: 12}).Fg(fg) })
+							ui.Key(c, r, func() {
+								ui.Row(c).Size(ui.Fill, ui.Px(34)).Bg(ui.RGBA(1, 1, 1, 0.08)).Radius(6).
+									Pad(ui.Edge{Left: 10, Top: 8}).
+									Body(func() { ui.Text(c, fmt.Sprintf("Command Result %d", r+1), text.Style{Size: 12}).Fg(fg) })
+							})
 						}
 					})
 			})

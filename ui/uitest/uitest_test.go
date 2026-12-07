@@ -40,8 +40,8 @@ func TestUITestQueriesInputAnnouncementsWaitTasksAndGolden(t *testing.T) {
 				status.Set("done")
 			})
 		}
-		ui.Col(c.KeyStr("root")).Size(ui.Fill, ui.Fill).Pad(ui.PadAll(8)).Gap(8).Body(func() {
-			ui.Box(c.KeyStr("inc")).Size(ui.Px(120), ui.Px(32)).Bg(ui.Hex(0x2563eb)).
+		ui.Col(c).Size(ui.Fill, ui.Fill).Pad(ui.PadAll(8)).Gap(8).Body(func() {
+			ui.Box(c).Size(ui.Px(120), ui.Px(32)).Bg(ui.Hex(0x2563eb)).
 				Focusable().
 				Access(ui.Access{
 					Role:   input.RoleButton,
@@ -61,7 +61,7 @@ func TestUITestQueriesInputAnnouncementsWaitTasksAndGolden(t *testing.T) {
 					ui.Text(c, "Increment", text.Style{Size: 14})
 				})
 
-			ui.Box(c.KeyStr("status")).Size(ui.Px(160), ui.Px(24)).Access(ui.Access{
+			ui.Box(c).Size(ui.Px(160), ui.Px(24)).Access(ui.Access{
 				Role:   input.RoleStatus,
 				Label:  "Status: " + status.Get(c),
 				TestID: "status-lbl",
@@ -153,8 +153,8 @@ func TestUITestHardenedSnapshotQueriesActionsAndDiffDir(t *testing.T) {
 		if dark.Get(c) {
 			bg = ui.Hex(0x112233)
 		}
-		ui.Col(c.KeyStr("root")).Size(ui.Fill, ui.Fill).Body(func() {
-			ui.Box(c.KeyStr("first")).Size(ui.Px(80), ui.Px(30)).Bg(bg).
+		ui.Col(c).Size(ui.Fill, ui.Fill).Body(func() {
+			ui.Box(c).Size(ui.Px(80), ui.Px(30)).Bg(bg).
 				Focusable().
 				Access(ui.Access{Role: input.RoleButton, TestID: "dup", Label: "DupOne"}).
 				Input(ui.Input{
@@ -168,7 +168,7 @@ func TestUITestHardenedSnapshotQueriesActionsAndDiffDir(t *testing.T) {
 					},
 				}).
 				Body(func() { ui.Text(c, "Item alpha", text.Style{Size: 12}) })
-			ui.Box(c.KeyStr("second")).Size(ui.Px(80), ui.Px(30)).
+			ui.Box(c).Size(ui.Px(80), ui.Px(30)).
 				Access(ui.Access{Role: input.RoleButton, TestID: "dup", Label: "DupTwo"}).
 				Body(func() { ui.Text(c, "Item beta", text.Style{Size: 12}) })
 		})

@@ -14,11 +14,13 @@ func TestDevCallsiteAttributionZeroDefaultAndOptIn(t *testing.T) {
 	showExtra := ui.NewState(false)
 
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
-		ui.Col(c.KeyStr("root")).Body(func() {
-			targetKey = ui.Box(c.KeyStr("box1")).Size(ui.Px(40), ui.Px(20)).Key()
+		ui.Col(c).Body(func() {
+			targetKey = ui.Box(c).Size(ui.Px(40), ui.Px(20)).Key()
 			if showExtra.Get(c) {
-				ui.Box(c.KeyStr("box2")).Size(ui.Px(40), ui.Px(20)).
-					AccessLabel(0, "extra-callsite")
+				ui.Key(c, "extra", func() {
+					ui.Box(c).Size(ui.Px(40), ui.Px(20)).
+						AccessLabel(0, "extra-callsite")
+				})
 			}
 		})
 	}, uitest.TestViewOptions{Width: 200, Height: 120, Scale: 1, Backend: "software"})

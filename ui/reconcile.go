@@ -23,8 +23,7 @@ func ScopeWhen(c *Ctx, dirty bool, fn func(*Ctx)) {
 		fn(c)
 		return
 	}
-	nk := c.consumeNextKey()
-	scopeWithNodeKey(c, nk, dirty, fn)
+	scopeWithNodeKey(c, 0, dirty, fn)
 }
 
 func scopeWithNodeKey(c *Ctx, nk NodeKey, dirty bool, fn func(*Ctx)) {
@@ -35,8 +34,6 @@ func scopeWithNodeKey(c *Ctx, nk NodeKey, dirty bool, fn func(*Ctx)) {
 		fn(c)
 		return
 	}
-	// Never leak a staged c.Key(...) from an enclosing scope into nested fn builds.
-	c.hasNextKey = false
 	v := c.v
 	parentNode := c.curParent
 	id, _ := v.reconcileChild(parentNode, nk, nodeScope)
@@ -134,7 +131,7 @@ func appendUseSlot(ss *scopeSlot, nk NodeKey, val any, dispose func()) {
 
 func acquireUseSlot(c *Ctx, callerSkip int) (*scopeSlot, NodeKey, int) {
 	ss := &c.v.scopes[c.curScope]
-	nk := c.consumeSlotKey(&ss.usePosOrd, 1)
+	nk := c.consumeSlotKey(1)
 	matchIdx := findUseSlot(ss, nk)
 	if matchIdx >= 0 && ss.uses[matchIdx].used {
 		if c.v.dev != nil {
@@ -161,9 +158,6 @@ func acquireUseSlot(c *Ctx, callerSkip int) (*scopeSlot, NodeKey, int) {
 // Steady-state rebuilds incur zero heap allocations.
 func UseState[T any](c *Ctx, initial T) *State[T] {
 	if c == nil || c.v == nil || c.curScope == 0 {
-		if c != nil {
-			c.hasNextKey = false
-		}
 		return NewState(initial)
 	}
 	ss, nk, matchIdx := acquireUseSlot(c, 3)
@@ -236,9 +230,6 @@ func Key[K comparable](c *Ctx, k K, fn func()) {
 // invokes Dispose() or Close() if T implements either when the slot or scope unmounts.
 func Use[T any](c *Ctx, init func() T) T {
 	if c == nil || c.v == nil || c.curScope == 0 {
-		if c != nil {
-			c.hasNextKey = false
-		}
 		if init != nil {
 			return init()
 		}
@@ -382,127 +373,20 @@ func fnvMixStr(h uint64, s string) uint64 {
 	return h
 }
 
-func deriveIntKey(scope ScopeID, k int) NodeKey {
-	h := fnvMixU32(fnvOffset64, uint32(scope))
-	h = fnvMixByte(h, 2)
-	h = fnvMixU64(h, uint64(k))
-	if h == 0 {
-		h = 1
-	}
-	return NodeKey(h)
-}
-
-func deriveStrKey(scope ScopeID, k string) NodeKey {
-	h := fnvMixU32(fnvOffset64, uint32(scope))
-	h = fnvMixByte(h, 1)
-	h = fnvMixStr(h, k)
-	if h == 0 {
-		h = 1
-	}
-	return NodeKey(h)
-}
-
-func deriveU64Key(scope ScopeID, k uint64) NodeKey {
-	h := fnvMixU32(fnvOffset64, uint32(scope))
-	h = fnvMixByte(h, 3)
-	h = fnvMixU64(h, k)
-	if h == 0 {
-		h = 1
-	}
-	return NodeKey(h)
-}
-
-func deriveOrdinalKey(scopeBase uint64, ordinal uint32) NodeKey {
-	h := fnvMixU32(scopeBase, ordinal)
-	sum := h | (uint64(ordinal) & 0x1)
-	if sum == 0 {
-		sum = 1
-	}
-	return NodeKey(sum)
-}
-
-func deriveNodeKey(scope ScopeID, salt any, ordinal uint32) NodeKey {
-	h := fnvMixU32(fnvOffset64, uint32(scope))
-	if salt == nil {
-		h = fnvMixByte(h, 0)
-		h = fnvMixU32(h, ordinal)
-		sum := h | (uint64(ordinal) & 0x1)
-		if sum == 0 {
-			sum = 1
-		}
-		return NodeKey(sum)
-	}
-	switch k := salt.(type) {
-	case NodeKey:
-		h = fnvMixByte(h, 4)
-		h = fnvMixU64(h, uint64(k))
-	case string:
-		h = fnvMixByte(h, 1)
-		h = fnvMixStr(h, k)
-	case int:
-		h = fnvMixByte(h, 2)
-		h = fnvMixU64(h, uint64(k))
-	case int64:
-		h = fnvMixByte(h, 5)
-		h = fnvMixU64(h, uint64(k))
-	case int32:
-		h = fnvMixByte(h, 6)
-		h = fnvMixU32(h, uint32(k))
-	case int16:
-		h = fnvMixByte(h, 7)
-		h = fnvMixU32(h, uint32(uint16(k)))
-	case int8:
-		h = fnvMixByte(h, 8)
-		h = fnvMixByte(h, byte(k))
-	case uint:
-		h = fnvMixByte(h, 9)
-		h = fnvMixU64(h, uint64(k))
-	case uint64:
-		h = fnvMixByte(h, 3)
-		h = fnvMixU64(h, k)
-	case uint32:
-		h = fnvMixByte(h, 10)
-		h = fnvMixU32(h, k)
-	case uint16:
-		h = fnvMixByte(h, 11)
-		h = fnvMixU32(h, uint32(k))
-	case uint8:
-		h = fnvMixByte(h, 12)
-		h = fnvMixByte(h, k)
-	case uintptr:
-		h = fnvMixByte(h, 13)
-		h = fnvMixU64(h, uint64(k))
-	case bool:
-		h = fnvMixByte(h, 14)
-		if k {
-			h = fnvMixByte(h, 1)
-		} else {
-			h = fnvMixByte(h, 0)
-		}
-	default:
-		rt := reflect.TypeOf(salt)
-		if rt != nil {
-			h = fnvMixByte(h, 15)
-			h = fnvMixStr(h, rt.PkgPath())
-			h = fnvMixStr(h, rt.Name())
-			if rt.Kind() == reflect.Pointer {
-				h = fnvMixU64(h, uint64(reflect.ValueOf(salt).Pointer()))
-				if h == 0 {
-					h = 1
-				}
-				return NodeKey(h)
-			}
-		}
-		if st, ok := salt.(interface{ String() string }); ok {
-			h = fnvMixStr(h, st.String())
-		} else {
-			h = fnvMixStr(h, fmt.Sprint(salt))
+func mixAnyHash(h uint64, key any) uint64 {
+	rt := reflect.TypeOf(key)
+	if rt != nil {
+		h = fnvMixByte(h, 15)
+		h = fnvMixStr(h, rt.PkgPath())
+		h = fnvMixStr(h, rt.Name())
+		if rt.Kind() == reflect.Pointer {
+			return fnvMixU64(h, uint64(reflect.ValueOf(key).Pointer()))
 		}
 	}
-	if h == 0 {
-		h = 1
+	if st, ok := key.(interface{ String() string }); ok {
+		return fnvMixStr(h, st.String())
 	}
-	return NodeKey(h)
+	return fnvMixStr(h, fmt.Sprint(key))
 }
 
 func mixComparableHash[K comparable](base uint64, key K) uint64 {
@@ -522,14 +406,27 @@ func mixComparableHash[K comparable](base uint64, key K) uint64 {
 		return fnvMixU32(fnvMixByte(base, 10), *p)
 	case *int32:
 		return fnvMixU32(fnvMixByte(base, 6), uint32(*p))
+	case *int16:
+		return fnvMixU32(fnvMixByte(base, 7), uint32(uint16(*p)))
+	case *int8:
+		return fnvMixByte(fnvMixByte(base, 8), byte(*p))
 	case *uint:
 		return fnvMixU64(fnvMixByte(base, 9), uint64(*p))
+	case *uint16:
+		return fnvMixU32(fnvMixByte(base, 11), uint32(*p))
+	case *uint8:
+		return fnvMixByte(fnvMixByte(base, 12), *p)
 	case *uintptr:
 		return fnvMixU64(fnvMixByte(base, 13), uint64(*p))
+	case *bool:
+		if *p {
+			return fnvMixByte(fnvMixByte(base, 14), 1)
+		}
+		return fnvMixByte(fnvMixByte(base, 14), 0)
 	case *NodeKey:
 		return fnvMixU64(fnvMixByte(base, 4), uint64(*p))
 	default:
-		return uint64(deriveNodeKey(ScopeID(base), key, 0))
+		return mixAnyHash(base, key)
 	}
 }
 
@@ -759,7 +656,7 @@ func (v *View) reconcileChild(parent NodeID, key NodeKey, kind nodeKind) (NodeID
 		}
 		n.nextSibling = 0
 		n.scope = c.curScope
-		if explicit && v.hasDuplicateExplicitKey && v.keyToNode[key] != id {
+		if explicit {
 			v.ensureNodeKeyIndexed(id)
 		}
 		if kind != nodeScope {
@@ -774,11 +671,6 @@ func (v *View) reconcileChild(parent NodeID, key NodeKey, kind nodeKind) (NodeID
 		v.nodes[id].parent = parent
 		if explicit {
 			v.nodes[id].flags |= nodeFlagExplicitKey
-			if v.keyToNode != nil {
-				if prev := v.keyToNode[key]; prev != 0 && prev != id {
-					v.hasDuplicateExplicitKey = true
-				}
-			}
 			v.ensureNodeKeyIndexed(id)
 		}
 		fr.listChanged = true

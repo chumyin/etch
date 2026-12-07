@@ -22,7 +22,6 @@ func (v *View) onBuild(s *engine.Surface, dirty input.DirtyScope) {
 	clear(v.ctx.floatScratch)
 	v.ctx.colorScratch = v.ctx.colorScratch[:0]
 	v.ctx.floatScratch = v.ctx.floatScratch[:0]
-	v.ctx.hasNextKey = false
 	v.rebuiltScopes = v.rebuiltScopes[:0]
 	v.scopeLocalDirty = false
 	v.fullLayoutNeeded = false
@@ -37,7 +36,7 @@ func (v *View) onBuild(s *engine.Surface, dirty input.DirtyScope) {
 
 	if !v.builtOnce || v.rootNode == 0 || !v.nodes[v.rootNode].isAlive() {
 		if v.rootNode == 0 {
-			v.rootNode = v.allocNode(1, deriveNodeKey(1, "root", 1), nodeScope)
+			v.rootNode = v.allocNode(1, derivePathComparableKey(fnvOffset64, "root"), nodeScope)
 		}
 		v.scopes[1] = scopeSlot{
 			alive: true,
@@ -120,11 +119,8 @@ func (v *View) runScopeBuild(c *Ctx, scID ScopeID, force bool) {
 	ss.ctxReads = ss.ctxReads[:0]
 	ss.ctxSubtreeReads = ss.ctxSubtreeReads[:0]
 	ss.useCursor = 0
-	ss.usePosOrd = 0
 	ss.motionCursor = 0
-	ss.motionPosOrd = 0
 	ss.presenceCursor = 0
-	ss.presencePosOrd = 0
 	prevUnsubs := len(ss.unsubs)
 	prevUses := len(ss.uses)
 	prevMots := len(ss.motions)
@@ -146,10 +142,8 @@ func (v *View) runScopeBuild(c *Ctx, scID ScopeID, force bool) {
 	}
 
 	prevScope := c.curScope
-	prevOrdBase := c.curScopeOrdBase
 	prevForce := c.forceRebuild
 	c.curScope = scID
-	c.curScopeOrdBase = fnvMixByte(fnvMixU32(fnvOffset64, uint32(scID)), 0)
 	c.forceRebuild = force
 
 	v.pushParent(c, ss.node)
@@ -160,7 +154,6 @@ func (v *View) runScopeBuild(c *Ctx, scID ScopeID, force bool) {
 	} else {
 		ss.callBuilder(c)
 	}
-	c.hasNextKey = false
 	v.popParent(c)
 
 	if prevUnsubs|prevUses|prevMots|prevPres != 0 || len(ss.unsubs)|len(ss.uses)|len(ss.motions)|len(ss.presences) != 0 {
@@ -292,7 +285,6 @@ func (v *View) runScopeBuild(c *Ctx, scID ScopeID, force bool) {
 
 	v.markNodeDirty(ss.node, nodeDirtyBuild|nodeDirtyLayout|nodeDirtyCommit)
 	c.curScope = prevScope
-	c.curScopeOrdBase = prevOrdBase
 	c.forceRebuild = prevForce
 	if scID == 1 {
 		v.fullLayoutNeeded = true

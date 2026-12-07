@@ -22,11 +22,11 @@ func TestPortalChildClickNestedModalAndViewportInset(t *testing.T) {
 
 	tv, err := NewTestView(func(c *Ctx) {
 		Col(c).Size(Px(320), Px(240)).Body(func() {
-			Box(c.KeyStr("bg")).Size(Px(80), Px(30)).OnClick(func(*InputEvent) { bgClicks++ })
+			Box(c).Size(Px(80), Px(30)).OnClick(func(*InputEvent) { bgClicks++ })
 
 			// Small 40x20 container hosting a Portal with InsetAll(0) -> must size to viewport (320x240)!
-			Box(c.KeyStr("smallParent")).Size(Px(40), Px(20)).Body(func() {
-				Col(c.KeyStr("p1")).Portal(PortalOpts{
+			Box(c).Size(Px(40), Px(20)).Body(func() {
+				Col(c).Portal(PortalOpts{
 					Modal:            true,
 					DismissOnEscape:  true,
 					DismissOnOutside: true,
@@ -35,31 +35,35 @@ func TestPortalChildClickNestedModalAndViewportInset(t *testing.T) {
 					backdropRect = b
 				}).Body(func() {
 					// Child inside modal Portal (same layer) must remain clickable despite Portal Opaque!
-					Box(c.KeyStr("p1Btn")).Size(Px(80), Px(30)).OnClick(func(*InputEvent) {
+					Box(c).Size(Px(80), Px(30)).OnClick(func(*InputEvent) {
 						p1BtnClicks++
 					})
 
 					if showP2.Get(c) {
-						Portal(c.KeyStr("p2"), PortalOpts{
-							Modal:            true,
-							DismissOnEscape:  true,
-							DismissOnOutside: false,
-							OnDismiss:        func() { dismissed = append(dismissed, "p2"); showP2.Set(false) },
-						}).Pos(100, 80).Size(Px(120), Px(80)).Body(func() {
-							Box(c.KeyStr("p2Child")).Size(Px(60), Px(30)).OnClick(func(*InputEvent) {
-								p2ChildClicks++
+						Key(c, "p2", func() {
+							Portal(c, PortalOpts{
+								Modal:            true,
+								DismissOnEscape:  true,
+								DismissOnOutside: false,
+								OnDismiss:        func() { dismissed = append(dismissed, "p2"); showP2.Set(false) },
+							}).Pos(100, 80).Size(Px(120), Px(80)).Body(func() {
+								Box(c).Size(Px(60), Px(30)).OnClick(func(*InputEvent) {
+									p2ChildClicks++
+								})
 							})
 						})
 					}
 
 					// Non-dismissible non-modal tooltip rendered above p2 must NOT swallow Escape for p2!
 					if showTip.Get(c) {
-						Portal(c.KeyStr("tip"), PortalOpts{
-							ZOrder:           5000,
-							Modal:            false,
-							DismissOnEscape:  false,
-							DismissOnOutside: false,
-						}).Pos(220, 10).Size(Px(60), Px(20))
+						Key(c, "tip", func() {
+							Portal(c, PortalOpts{
+								ZOrder:           5000,
+								Modal:            false,
+								DismissOnEscape:  false,
+								DismissOnOutside: false,
+							}).Pos(220, 10).Size(Px(60), Px(20))
+						})
 					}
 				})
 			})
@@ -112,19 +116,19 @@ func TestInputOnScrollWithoutScrollFacetAndPortalScrollContainment(t *testing.T)
 	var lastDY float32
 
 	tv, err := NewTestView(func(c *Ctx) {
-		Col(c.KeyStr("scroll")).Size(Px(200), Px(100)).
+		Col(c).Size(Px(200), Px(100)).
 			ScrollState(sc, ScrollOpts{Axes: ScrollVertical}).
 			Body(func() {
 				// Node with Input{OnScroll} and NO .Scroll(...) facet (placed inside visible top 40 DIPs).
-				Box(c.KeyStr("customWheel")).Size(Px(100), Px(40)).Input(Input{
+				Box(c).Size(Px(100), Px(40)).Input(Input{
 					OnScroll: func(ie *InputEvent) {
 						wheelEvents++
 						lastDY = ie.DY
 						ie.PreventDefault()
 					},
 				})
-				Box(c.KeyStr("content")).Size(Px(200), Px(400))
-				Portal(c.KeyStr("portalWheel"), PortalOpts{}).Pos(110, 10).Size(Px(80), Px(60)).Input(Input{
+				Box(c).Size(Px(200), Px(400))
+				Portal(c, PortalOpts{}).Pos(110, 10).Size(Px(80), Px(60)).Input(Input{
 					OnScroll: func(*InputEvent) {},
 				})
 			})
@@ -160,7 +164,7 @@ func TestInputReentrancyHoverReleaseAndHitOrderIntegrity(t *testing.T) {
 	tv, err := NewTestView(func(c *Ctx) {
 		Col(c).Size(Px(200), Px(200)).Body(func() {
 			// Button that clears hover test + dispatches a re-entrant KeyPressed inside PointerDown!
-			Box(c.KeyStr("btn")).Size(Px(80), Px(30)).
+			Box(c).Size(Px(80), Px(30)).
 				OnHover(func(enter bool) {
 					if enter {
 						hovers = append(hovers, "enter")
@@ -179,13 +183,15 @@ func TestInputReentrancyHoverReleaseAndHitOrderIntegrity(t *testing.T) {
 				})
 
 			// Overlapping siblings: clean earlier sibling skipped on partial commit must NOT invert hit order!
-			Box(c.KeyStr("zStack")).Size(Px(100), Px(60)).Body(func() {
+			Box(c).Size(Px(100), Px(60)).Body(func() {
 				if showSecond.Get(c) {
-					Box(c.KeyStr("back")).Pos(0, 0).Size(Px(60), Px(40)).Float().Opaque().OnClick(func(*InputEvent) {
-						firstClicks++
-					}).Input(Input{Opaque: lateDirty.Get(c) >= 0}) // dirty only this early sibling later
+					Key(c, "back", func() {
+						Box(c).Pos(0, 0).Size(Px(60), Px(40)).Float().Opaque().OnClick(func(*InputEvent) {
+							firstClicks++
+						}).Input(Input{Opaque: lateDirty.Get(c) >= 0}) // dirty only this early sibling later
+					})
 				}
-				Box(c.KeyStr("front")).Pos(0, 0).Size(Px(60), Px(40)).Float().Opaque().OnClick(func(*InputEvent) {
+				Box(c).Pos(0, 0).Size(Px(60), Px(40)).Float().Opaque().OnClick(func(*InputEvent) {
 					secondClicks++
 				})
 			})
@@ -224,10 +230,10 @@ func TestInputCustomHitNodeLocalAndChainingOrder(t *testing.T) {
 
 	tv, err := NewTestView(func(c *Ctx) {
 		Col(c).Size(Px(200), Px(200)).Body(func() {
-			Box(c.KeyStr("spacer")).Size(Px(200), Px(40))
-			Box(c.KeyStr("under")).Size(Px(100), Px(40)).OnClick(func(*InputEvent) { underClicks++ })
+			Box(c).Size(Px(200), Px(40))
+			Box(c).Size(Px(100), Px(40)).OnClick(func(*InputEvent) { underClicks++ })
 			// Overlays "under" via Float at offset (30, 50): CustomHit must receive (0..40, 0..40)!
-			Box(c.KeyStr("top")).Pos(30, 50).Size(Px(40), Px(40)).Float().
+			Box(c).Pos(30, 50).Size(Px(40), Px(40)).Float().
 				OnClick(func(*InputEvent) {}).
 				HitSlop(Edge{Left: 5, Top: 5, Right: 5, Bottom: 5}).
 				Input(Input{
@@ -266,7 +272,7 @@ func TestDnDEscapeBlurCancelOcclusionAndNoneReject(t *testing.T) {
 
 	tv, err := NewTestView(func(c *Ctx) {
 		Row(c).Size(Px(300), Px(100)).Body(func() {
-			Box(c.KeyStr("src")).Size(Px(60), Px(60)).DragSource(DragSource{
+			Box(c).Size(Px(60), Px(60)).DragSource(DragSource{
 				Threshold: 4,
 				OnDragStart: func(*InputEvent) (DragPayload, bool) {
 					return DragPayload{
@@ -276,7 +282,7 @@ func TestDnDEscapeBlurCancelOcclusionAndNoneReject(t *testing.T) {
 				},
 				OnDragEnd: func(res transfer.Result) { endRes = append(endRes, res) },
 			})
-			Box(c.KeyStr("dst")).Size(Px(80), Px(60)).DropTarget(DropTarget{
+			Box(c).Size(Px(80), Px(60)).DropTarget(DropTarget{
 				AcceptFormats: []transfer.Format{transfer.Text},
 				OnDragOver: func(*DragEvent) transfer.Operation {
 					if allowOver {
@@ -387,7 +393,7 @@ func TestIMEAutoFocusableEmojiCompositionCancelAndSuppressReset(t *testing.T) {
 
 	tv, err := NewTestView(func(c *Ctx) {
 		// Note: TextInput called WITHOUT .Focusable() -> must auto-enable focusable!
-		fieldKey = Box(c.KeyStr("field")).Size(Px(200), Px(30)).
+		fieldKey = Box(c).Size(Px(200), Px(30)).
 			TextInput(client, input.TextPurposeNormal).
 			OnKeyDown(func(ie *InputEvent) {
 				if ie.Key == input.KeyLeft {

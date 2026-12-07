@@ -291,7 +291,6 @@ const (
 )
 
 type coldAnchor struct {
-	targetKey   NodeKey
 	node        NodeID
 	offset      float32
 	crossOffset float32
@@ -682,18 +681,15 @@ type scopeSlot struct {
 	ctxReads        []uint32
 	ctxSubtreeReads []uint32
 	unsubs          []scopeSubSlot
-	uses            []useSlot
-	useIndex        map[NodeKey]int
-	useCursor       int
-	usePosOrd       uint32
-	motions         []motionSlot
-	motionIndex     map[NodeKey]int
-	motionCursor    int
-	motionPosOrd    uint32
-	presences       []presenceSlot
-	presenceIndex   map[NodeKey]int
-	presenceCursor  int
-	presencePosOrd  uint32
+	uses           []useSlot
+	useIndex       map[NodeKey]int
+	useCursor      int
+	motions        []motionSlot
+	motionIndex    map[NodeKey]int
+	motionCursor   int
+	presences      []presenceSlot
+	presenceIndex  map[NodeKey]int
+	presenceCursor int
 }
 
 func (ss *scopeSlot) hasBuilder() bool {

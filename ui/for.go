@@ -11,7 +11,6 @@ func For[T any, K comparable](c *Ctx, items []T, keyFn func(T) K, render func(*C
 	if c == nil || c.v == nil || keyFn == nil || render == nil {
 		return
 	}
-	c.hasNextKey = false
 	v := c.v
 	parentNode := c.curParent
 	parentScope := c.curScope
@@ -110,30 +109,5 @@ func For[T any, K comparable](c *Ctx, items []T, keyFn func(T) K, render func(*C
 		ss.forRun = getForRun()
 		ss.fn = nil
 		v.runScopeBuild(c, scID, false)
-	}
-}
-
-func deriveComparableKey[K comparable](scope ScopeID, key K) NodeKey {
-	switch p := any(&key).(type) {
-	case *int:
-		return deriveIntKey(scope, *p)
-	case *string:
-		return deriveStrKey(scope, *p)
-	case *uint64:
-		return deriveU64Key(scope, *p)
-	case *int64:
-		return deriveNodeKey(scope, *p, 0)
-	case *uint32:
-		return deriveNodeKey(scope, *p, 0)
-	case *int32:
-		return deriveNodeKey(scope, *p, 0)
-	case *uint:
-		return deriveNodeKey(scope, *p, 0)
-	case *uintptr:
-		return deriveNodeKey(scope, *p, 0)
-	case *NodeKey:
-		return deriveNodeKey(scope, *p, 0)
-	default:
-		return deriveNodeKey(scope, key, 0)
 	}
 }

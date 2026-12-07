@@ -21,7 +21,7 @@ func TestTextureElementAndSubtreeExportAndUIIn3DRouting(t *testing.T) {
 	var gotCursor input.Cursor
 	childOV := NewOffscreenView(func(c *Ctx) {
 		Box(c).W(Px(120)).H(Px(80)).Bg(RGBA(20.0/255, 30.0/255, 40.0/255, 1)).ExportTexture(7).Body(func() {
-			Box(c.Key("btn")).W(Px(80)).H(Px(40)).Bg(RGBA(40.0/255, 120.0/255, 220.0/255, 1)).
+			Box(c).W(Px(80)).H(Px(40)).Bg(RGBA(40.0/255, 120.0/255, 220.0/255, 1)).
 				Cursor(input.CursorPointer).
 				OnHover(func(h bool) { hovered = h }).
 				OnClick(func(*InputEvent) { clicks++ })

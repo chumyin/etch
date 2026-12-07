@@ -22,7 +22,7 @@ func TestViewTrimMemoryAfterLargeUnmount(t *testing.T) {
 			for i := range rows {
 				rows[i] = i
 			}
-			ui.Col(c.KeyStr("root")).Size(ui.Px(480), ui.Px(320)).Scroll(ui.ScrollOpts{Axes: ui.ScrollVertical}).Body(func() {
+			ui.Col(c).Size(ui.Px(480), ui.Px(320)).Scroll(ui.ScrollOpts{Axes: ui.ScrollVertical}).Body(func() {
 				ui.For(c, rows, func(i int) int { return i }, func(c *ui.Ctx, i int) {
 					ui.Row(c).Size(ui.Fill, ui.Px(28)).PadXY(8, 0).
 						Bg(ui.Hex(0x1E293B)).OnClick(func(*ui.InputEvent) {}).Body(func() {
@@ -32,7 +32,7 @@ func TestViewTrimMemoryAfterLargeUnmount(t *testing.T) {
 			})
 			return
 		}
-		ui.Col(c.KeyStr("small-root")).Size(ui.Px(480), ui.Px(320)).PadAll(12).Body(func() {
+		ui.Col(c).Size(ui.Px(480), ui.Px(320)).PadAll(12).Body(func() {
 			ui.Text(c, "compact-page", text.Style{Size: 16}).Fg(ui.Hex(0xFFFFFF))
 		})
 	}, uitest.TestViewOptions{Width: 480, Height: 320, Scale: 1, Backend: "software"})

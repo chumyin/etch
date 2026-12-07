@@ -89,9 +89,6 @@ func Spring(c *Ctx, target float32, spec SpringSpec) Float {
 // SpringFrom creates a motion.Spring track starting at initial and animating to target.
 func SpringFrom(c *Ctx, initial, target float32, spec SpringSpec) Float {
 	if c == nil || c.v == nil || c.v.surf == nil {
-		if c != nil {
-			c.hasNextKey = false
-		}
 		return Float{val: target}
 	}
 	slot := c.acquireSpring(initial, target, spec)
@@ -325,9 +322,6 @@ func AnimateFloat(c *Ctx, target float32, spec SpringSpec) float32 {
 // AnimateFloatSnap behaves like AnimateFloat, snapping immediately to target when snap is true.
 func AnimateFloatSnap(c *Ctx, target float32, snap bool, spec SpringSpec) float32 {
 	if c == nil || c.v == nil || c.v.surf == nil {
-		if c != nil {
-			c.hasNextKey = false
-		}
 		return target
 	}
 	return c.acquireScopeSpring(target, target, snap, spec)
@@ -337,9 +331,6 @@ func AnimateFloatSnap(c *Ctx, target float32, snap bool, spec SpringSpec) float3
 // and animates smoothly to target.
 func AnimateFloatFrom(c *Ctx, initial, target float32, spec SpringSpec) float32 {
 	if c == nil || c.v == nil || c.v.surf == nil {
-		if c != nil {
-			c.hasNextKey = false
-		}
 		return target
 	}
 	return c.acquireScopeSpring(initial, target, false, spec)
@@ -348,9 +339,6 @@ func AnimateFloatFrom(c *Ctx, initial, target float32, spec SpringSpec) float32 
 // Tween creates or retargets a motion.Tween track animating from -> to.
 func Tween(c *Ctx, from, to float32, spec TweenSpec) Float {
 	if c == nil || c.v == nil || c.v.surf == nil {
-		if c != nil {
-			c.hasNextKey = false
-		}
 		return Float{val: to}
 	}
 	slot := c.acquireTween(from, to, spec)
@@ -370,9 +358,6 @@ func Transition(c *Ctx, target float32, spec TransitionSpec) Float {
 // TransitionFrom creates or smoothly retargets a master-clock motion.Transition track starting at initial and animating toward target.
 func TransitionFrom(c *Ctx, initial, target float32, spec TransitionSpec) Float {
 	if c == nil || c.v == nil || c.v.surf == nil {
-		if c != nil {
-			c.hasNextKey = false
-		}
 		return Float{val: target}
 	}
 	slot := c.acquireTransition(initial, target, spec)

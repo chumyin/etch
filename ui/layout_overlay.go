@@ -215,16 +215,10 @@ func (v *View) nodeWorldOrigin(id NodeID) (wx, wy float32) {
 }
 
 func (v *View) resolveAnchorTargetID(idx int) NodeID {
-	if idx <= 0 || idx >= len(v.coldAnchors) {
+	if idx <= 0 || idx >= len(v.coldAnchorRefs) || v.coldAnchorRefs[idx] == nil {
 		return 0
 	}
-	if idx < len(v.coldAnchorRefs) && v.coldAnchorRefs[idx] != nil {
-		return v.coldAnchorRefs[idx].nodeID()
-	}
-	if v.keyToNode != nil {
-		return v.keyToNode[v.coldAnchors[idx].targetKey]
-	}
-	return 0
+	return v.coldAnchorRefs[idx].nodeID()
 }
 
 func (v *View) resolveAnchors(vpW, vpH float32) {
@@ -240,14 +234,13 @@ func (v *View) resolveAnchors(vpW, vpH float32) {
 		tid := v.resolveAnchorTargetID(i)
 		if tid == 0 || int(tid) >= len(v.nodes) || !v.nodes[tid].isAlive() {
 			if v.dev != nil {
-				dedup := fmt.Sprintf("aid=%d:k=%d", aid, anc.targetKey)
-				detail := fmt.Sprintf("AnchorTo on node #%d targets missing or unmounted key %d", aid, anc.targetKey)
-				if i < len(v.coldAnchorRefs) && v.coldAnchorRefs[i] != nil {
-					dedup = fmt.Sprintf("aid=%d:ref=%p", aid, v.coldAnchorRefs[i])
-					detail = fmt.Sprintf("AnchorTo on node #%d targets missing or unmounted ui.Ref", aid)
+				var targetRef *Ref
+				if i < len(v.coldAnchorRefs) {
+					targetRef = v.coldAnchorRefs[i]
 				}
 				v.emitDevWarning("anchor_missing", "warning",
-					dedup, detail,
+					fmt.Sprintf("aid=%d:ref=%p", aid, targetRef),
+					fmt.Sprintf("AnchorTo on node #%d targets missing or unmounted ui.Ref", aid),
 					"ensure the anchor target stays mounted while this anchored node/portal is visible",
 					aid, 0, v.nodeCallsite(aid))
 			}

@@ -71,7 +71,7 @@ func TestL23VirtualClockZeroLagConformance(t *testing.T) {
 				TextInput(client, input.TextPurposeNormal)
 
 			ui.Row(c).Size(ui.Fill, ui.Px(80)).Gap(12).Body(func() {
-				ui.Box(c.KeyStr("src")).Size(ui.Px(60), ui.Px(60)).
+				ui.Box(c).Size(ui.Px(60), ui.Px(60)).
 					DragSource(ui.DragSource{
 						OnDragStart: func(*ui.InputEvent) (ui.DragPayload, bool) {
 							return ui.DragPayload{
@@ -80,7 +80,7 @@ func TestL23VirtualClockZeroLagConformance(t *testing.T) {
 							}, true
 						},
 					})
-				ui.Box(c.KeyStr("dst")).Size(ui.Px(80), ui.Px(60)).
+				ui.Box(c).Size(ui.Px(80), ui.Px(60)).
 					DropTarget(ui.DropTarget{
 						AcceptFormats: []transfer.Format{transfer.Text},
 						OnDragEnter:   func(*ui.DragEvent) { dragEnters++ },
@@ -90,17 +90,19 @@ func TestL23VirtualClockZeroLagConformance(t *testing.T) {
 			})
 
 			if showModal.Get(c) {
-				ui.Portal(c.KeyStr("modal"), ui.PortalOpts{
-					Modal:            true,
-					DismissOnOutside: true,
-					DismissOnEscape:  true,
-					FocusTrap:        true,
-					OnDismiss: func() {
-						dismissed++
-						showModal.Set(false)
-					},
-				}).Pos(140, 20).Size(ui.Px(140), ui.Px(80)).Body(func() {
-					ui.Box(c.KeyStr("modalBtn")).Size(ui.Px(100), ui.Px(24)).Focusable()
+				ui.Key(c, "modal", func() {
+					ui.Portal(c, ui.PortalOpts{
+						Modal:            true,
+						DismissOnOutside: true,
+						DismissOnEscape:  true,
+						FocusTrap:        true,
+						OnDismiss: func() {
+							dismissed++
+							showModal.Set(false)
+						},
+					}).Pos(140, 20).Size(ui.Px(140), ui.Px(80)).Body(func() {
+						ui.Box(c).Size(ui.Px(100), ui.Px(24)).Focusable()
+					})
 				})
 			}
 		})
@@ -158,19 +160,21 @@ func TestL23InteractiveChurn10K(t *testing.T) {
 		ui.Col(c).Size(ui.Fill, ui.Fill).Body(func() {
 			if mounted.Get(c) {
 				for i := range N {
-					h := ui.Box(c.KeyInt(i)).Size(ui.Px(20), ui.Px(4)).
-						Bg(ui.Hex(0x334455)).
-						Cursor(input.CursorPointer)
-					switch i % 4 {
-					case 0:
-						h.Focusable().Access(ui.Access{Role: input.RoleButton, Label: "Btn"})
-					case 1:
-						h.OnClick(func(*ui.InputEvent) {})
-					case 2:
-						h.DragSource(ui.DragSource{OnDragStart: func(*ui.InputEvent) (ui.DragPayload, bool) { return ui.DragPayload{}, false }})
-					case 3:
-						h.DropTarget(ui.DropTarget{AcceptFormats: []transfer.Format{transfer.Text}})
-					}
+					ui.Key(c, i, func() {
+						h := ui.Box(c).Size(ui.Px(20), ui.Px(4)).
+							Bg(ui.Hex(0x334455)).
+							Cursor(input.CursorPointer)
+						switch i % 4 {
+						case 0:
+							h.Focusable().Access(ui.Access{Role: input.RoleButton, Label: "Btn"})
+						case 1:
+							h.OnClick(func(*ui.InputEvent) {})
+						case 2:
+							h.DragSource(ui.DragSource{OnDragStart: func(*ui.InputEvent) (ui.DragPayload, bool) { return ui.DragPayload{}, false }})
+						case 3:
+							h.DropTarget(ui.DropTarget{AcceptFormats: []transfer.Format{transfer.Text}})
+						}
+					})
 				}
 			}
 		})
@@ -245,9 +249,11 @@ func BenchmarkHoverSweep100Nodes(b *testing.B) {
 			layouts++
 		}).Body(func() {
 			for i := range 100 {
-				ui.Box(c.KeyInt(i)).Size(ui.Px(10), ui.Px(100)).
-					Cursor(input.CursorPointer).
-					OnHover(func(bool) { hovers++ })
+				ui.Key(c, i, func() {
+					ui.Box(c).Size(ui.Px(10), ui.Px(100)).
+						Cursor(input.CursorPointer).
+						OnHover(func(bool) { hovers++ })
+				})
 			}
 		})
 	}, uitest.TestViewOptions{Width: 1000, Height: 100, Scale: 1, Backend: "software"})
@@ -288,7 +294,9 @@ func BenchmarkWheelScroll3000Rows(b *testing.B) {
 			OnLayout(func(_, _ geom.RectF) { layouts++ }).
 			Body(func() {
 				for i := range 3000 {
-					ui.Box(c.KeyInt(i)).Size(ui.Px(300), ui.Px(20))
+					ui.Key(c, i, func() {
+						ui.Box(c).Size(ui.Px(300), ui.Px(20))
+					})
 				}
 			})
 	}, uitest.TestViewOptions{Width: 300, Height: 600, Scale: 1, Backend: "software"})
@@ -329,12 +337,12 @@ func BenchmarkWheelScroll3000Rows(b *testing.B) {
 
 func buildNestedBubbleChain(c *ui.Ctx, depth int, hits *int) {
 	if depth == 0 {
-		ui.Box(c.KeyInt(depth)).Size(ui.Px(100), ui.Px(100)).Input(ui.Input{
+		ui.Box(c).Size(ui.Px(100), ui.Px(100)).Input(ui.Input{
 			OnPointerDown: func(*ui.InputEvent) { *hits++ },
 		})
 		return
 	}
-	ui.Box(c.KeyInt(depth)).Size(ui.Fill, ui.Fill).Input(ui.Input{
+	ui.Box(c).Size(ui.Fill, ui.Fill).Input(ui.Input{
 		OnPointerDown: func(*ui.InputEvent) { *hits++ },
 	}).Body(func() {
 		buildNestedBubbleChain(c, depth-1, hits)
@@ -346,7 +354,7 @@ func BenchmarkInputBubbleDepth10(b *testing.B) {
 	hits := 0
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		builds++
-		ui.Box(c.KeyStr("root")).Size(ui.Fill, ui.Fill).
+		ui.Box(c).Size(ui.Fill, ui.Fill).
 			OnLayout(func(_, _ geom.RectF) { layouts++ }).
 			Body(func() {
 				buildNestedBubbleChain(c, 9, &hits)
@@ -386,13 +394,15 @@ func BenchmarkReactiveColor1000Interactive120Hz(b *testing.B) {
 		builds++
 		ui.Col(c).Size(ui.Fill, ui.Fill).OnLayout(func(_, _ geom.RectF) { layouts++ }).Body(func() {
 			for i := range 1000 {
-				h := ui.Box(c.KeyInt(i)).Size(ui.Px(40), ui.Px(10)).
-					Focusable().
-					Cursor(input.CursorPointer).
-					OnClick(func(*ui.InputEvent) {})
-				if i == 0 {
-					h.Bg(ui.StateColor(c, col))
-				}
+				ui.Key(c, i, func() {
+					h := ui.Box(c).Size(ui.Px(40), ui.Px(10)).
+						Focusable().
+						Cursor(input.CursorPointer).
+						OnClick(func(*ui.InputEvent) {})
+					if i == 0 {
+						h.Bg(ui.StateColor(c, col))
+					}
+				})
 			}
 		})
 	})
@@ -430,13 +440,13 @@ func BenchmarkDragMove120Hz(b *testing.B) {
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		builds++
 		ui.Row(c).Size(ui.Fill, ui.Fill).OnLayout(func(_, _ geom.RectF) { layouts++ }).Body(func() {
-			ui.Box(c.KeyStr("src")).Size(ui.Px(80), ui.Px(80)).DragSource(ui.DragSource{
+			ui.Box(c).Size(ui.Px(80), ui.Px(80)).DragSource(ui.DragSource{
 				Threshold: 4,
 				OnDragStart: func(*ui.InputEvent) (ui.DragPayload, bool) {
 					return ui.DragPayload{Data: payloadData, Operations: transfer.Copy}, true
 				},
 			})
-			ui.Box(c.KeyStr("dst")).Size(ui.Px(200), ui.Px(80)).DropTarget(ui.DropTarget{
+			ui.Box(c).Size(ui.Px(200), ui.Px(80)).DropTarget(ui.DropTarget{
 				AcceptFormats: []transfer.Format{transfer.Text},
 				OnDragOver:    func(*ui.DragEvent) transfer.Operation { overs++; return transfer.Copy },
 				OnDrop:        func(*ui.DragEvent) bool { return true },

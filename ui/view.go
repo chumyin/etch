@@ -164,10 +164,9 @@ type View struct {
 	dropFormatsDirty      bool
 	dropFormatsScratch    []transfer.Format
 	lastDropFormats       []transfer.Format
-	keyToNode               map[NodeKey]NodeID
-	keyIndexedBits          []uint64
-	hasDuplicateExplicitKey bool
-	negZParents             map[NodeID]uint32
+	keyToNode         map[NodeKey]NodeID
+	keyIndexedBits    []uint64
+	negZParents       map[NodeID]uint32
 	viewportScopes          []ScopeID
 	scaleScopes             []ScopeID
 	lastResizeVP            geom.RectF
@@ -506,17 +505,14 @@ func (v *View) delChunkMemo(id NodeID) {
 
 // Ctx is passed synchronously during UI scope execution. Main thread only.
 type Ctx struct {
-	v               *View
-	curScope        ScopeID
-	curScopeOrdBase uint64
-	curParent     NodeID
-	nextKey       NodeKey
-	hasNextKey    bool
-	forceRebuild  bool
-	buildFrames   []buildFrame
-	oldSibScratch []NodeID
-	keyCachePool  []map[NodeKey]int
-	ctxStack      []contextEntry
+	v                 *View
+	curScope          ScopeID
+	curParent         NodeID
+	forceRebuild      bool
+	buildFrames       []buildFrame
+	oldSibScratch     []NodeID
+	keyCachePool      []map[NodeKey]int
+	ctxStack          []contextEntry
 	colorScratch      []colorExpr
 	floatScratch      []floatExpr
 	envDisabled       bool
@@ -1210,93 +1206,24 @@ func unpackSlotGen(v uint64) (idx, gen uint32) {
 	return uint32(v), uint32(v >> 32)
 }
 
-// Key stages an explicit reconciliation key k for the next node created on c.
-func (c *Ctx) Key(k any) *Ctx {
-	if c == nil {
-		return nil
+func (c *Ctx) consumeSlotKey(domain byte) NodeKey {
+	if len(c.buildFrames) == 0 {
+		return derivePathSlotKey(uint64(c.curScope), domain, 1, false)
 	}
-	c.nextKey = c.KeyID(k)
-	c.hasNextKey = true
-	return c
-}
-
-// KeyInt stages a zero-allocation integer reconciliation key for the next node created on c.
-func (c *Ctx) KeyInt(k int) *Ctx {
-	if c == nil {
-		return nil
+	fr := &c.buildFrames[len(c.buildFrames)-1]
+	var ord uint32
+	switch domain {
+	case 1:
+		fr.useOrd++
+		ord = fr.useOrd
+	case 2:
+		fr.motionOrd++
+		ord = fr.motionOrd
+	default:
+		fr.presOrd++
+		ord = fr.presOrd
 	}
-	c.nextKey = c.KeyIntID(k)
-	c.hasNextKey = true
-	return c
-}
-
-// KeyStr stages a zero-allocation string reconciliation key for the next node created on c.
-func (c *Ctx) KeyStr(k string) *Ctx {
-	if c == nil {
-		return nil
-	}
-	c.nextKey = c.KeyStrID(k)
-	c.hasNextKey = true
-	return c
-}
-
-// KeyU64 stages a zero-allocation uint64 reconciliation key for the next node created on c.
-func (c *Ctx) KeyU64(k uint64) *Ctx {
-	if c == nil {
-		return nil
-	}
-	sc := ScopeID(1)
-	if c.curScope != 0 {
-		sc = c.curScope
-	}
-	c.nextKey = deriveU64Key(sc, k)
-	c.hasNextKey = true
-	return c
-}
-
-func (c *Ctx) consumeNextKey() NodeKey {
-	if !c.hasNextKey {
-		return 0
-	}
-	k := c.nextKey
-	c.nextKey = 0
-	c.hasNextKey = false
-	return k
-}
-
-func (c *Ctx) consumeSlotKey(ord *uint32, domain byte) NodeKey {
-	var pathHash uint64
-	keyed := false
-	if len(c.buildFrames) > 0 {
-		fr := &c.buildFrames[len(c.buildFrames)-1]
-		pathHash = fr.pathHash
-		if fr.keyDepth > 0 {
-			keyed = true
-			switch domain {
-			case 1:
-				fr.useOrd++
-				return derivePathSlotKey(pathHash, domain, fr.useOrd, true)
-			case 2:
-				fr.motionOrd++
-				return derivePathSlotKey(pathHash, domain, fr.motionOrd, true)
-			case 3:
-				fr.presOrd++
-				return derivePathSlotKey(pathHash, domain, fr.presOrd, true)
-			}
-		}
-	}
-	if c.hasNextKey {
-		k := c.consumeNextKey()
-		h := fnvMixU64(fnvMixByte(pathHash, domain), uint64(k))
-		h &^= uint64(1) << 63
-		if h == 0 {
-			h = 1
-		}
-		return NodeKey(h)
-	}
-	*ord++
-	_ = keyed
-	return derivePathSlotKey(pathHash, domain, *ord, false)
+	return derivePathSlotKey(fr.pathHash, domain, ord, fr.keyDepth > 0)
 }
 
 func deriveDuplicateSlotKey(base NodeKey, occurrence uint32) NodeKey {
@@ -1306,33 +1233,6 @@ func deriveDuplicateSlotKey(base NodeKey, occurrence uint32) NodeKey {
 		h = 1
 	}
 	return NodeKey(h)
-}
-
-// KeyID derives a stable NodeKey scoped under the active ScopeID (for Focus / ScrollIntoView).
-func (c *Ctx) KeyID(k any) NodeKey {
-	sc := ScopeID(1)
-	if c != nil && c.curScope != 0 {
-		sc = c.curScope
-	}
-	return deriveNodeKey(sc, k, 0)
-}
-
-// KeyIntID derives a zero-allocation integer NodeKey scoped under the active ScopeID.
-func (c *Ctx) KeyIntID(k int) NodeKey {
-	sc := ScopeID(1)
-	if c != nil && c.curScope != 0 {
-		sc = c.curScope
-	}
-	return deriveIntKey(sc, k)
-}
-
-// KeyStrID derives a zero-allocation string NodeKey scoped under the active ScopeID.
-func (c *Ctx) KeyStrID(k string) NodeKey {
-	sc := ScopeID(1)
-	if c != nil && c.curScope != 0 {
-		sc = c.curScope
-	}
-	return deriveStrKey(sc, k)
 }
 
 func (c *Ctx) allocColorExpr(expr colorExpr) uint32 {
@@ -1488,7 +1388,7 @@ func resolveMotionSlot(c *Ctx, ss *scopeSlot, nk NodeKey, kind motion.TrackKind,
 
 func (c *Ctx) acquireSpring(initial, target float32, spec motion.SpringSpec) *motionSlot {
 	ss := &c.v.scopes[c.curScope]
-	nk, idx := resolveMotionSlot(c, ss, c.consumeSlotKey(&ss.motionPosOrd, 2), motion.TrackSpring, false, 3)
+	nk, idx := resolveMotionSlot(c, ss, c.consumeSlotKey(2), motion.TrackSpring, false, 3)
 	mot := c.v.surf.Motion()
 	l1 := c.v.surf.LockL1()
 	defer c.v.surf.UnlockL1(l1)
@@ -1514,7 +1414,7 @@ func (c *Ctx) acquireSpring(initial, target float32, spec motion.SpringSpec) *mo
 
 func (c *Ctx) acquireScopeSpring(initial, target float32, snap bool, spec motion.SpringSpec) float32 {
 	ss := &c.v.scopes[c.curScope]
-	nk := c.consumeSlotKey(&ss.motionPosOrd, 2)
+	nk := c.consumeSlotKey(2)
 	existing := findMotionSlot(ss, nk, motion.TrackSpring)
 	allowReuse := existing >= 0 && (snap || ss.motions[existing].snapped)
 	var idx int
@@ -1584,7 +1484,7 @@ func appendUniqueScopeID(dst []ScopeID, id ScopeID) []ScopeID {
 
 func (c *Ctx) acquireTween(from, to float32, spec motion.TweenSpec) *motionSlot {
 	ss := &c.v.scopes[c.curScope]
-	nk, idx := resolveMotionSlot(c, ss, c.consumeSlotKey(&ss.motionPosOrd, 2), motion.TrackTween, false, 3)
+	nk, idx := resolveMotionSlot(c, ss, c.consumeSlotKey(2), motion.TrackTween, false, 3)
 	mot := c.v.surf.Motion()
 	l1 := c.v.surf.LockL1()
 	defer c.v.surf.UnlockL1(l1)
@@ -1610,7 +1510,7 @@ func (c *Ctx) acquireTween(from, to float32, spec motion.TweenSpec) *motionSlot 
 
 func (c *Ctx) acquireTransition(initial, target float32, spec motion.TransitionSpec) *motionSlot {
 	ss := &c.v.scopes[c.curScope]
-	nk, idx := resolveMotionSlot(c, ss, c.consumeSlotKey(&ss.motionPosOrd, 2), motion.TrackTransition, false, 3)
+	nk, idx := resolveMotionSlot(c, ss, c.consumeSlotKey(2), motion.TrackTransition, false, 3)
 	mot := c.v.surf.Motion()
 	l1 := c.v.surf.LockL1()
 	defer c.v.surf.UnlockL1(l1)

@@ -24,7 +24,7 @@ func TestDeferredRelayoutBoundaryScrollAndForParity(t *testing.T) {
 		var scroll ui.ScrollState
 		tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 			cur := order.Get(c)
-			ui.Col(c.KeyStr("scroll")).
+			ui.Col(c).
 				Size(ui.Fill, ui.Fill).
 				Clip(ui.ClipRect).
 				ScrollState(&scroll, ui.ScrollOpts{Axes: ui.ScrollVertical}).

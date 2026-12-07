@@ -17,7 +17,7 @@ func TestScopeWhenSyncRebuildAndSkip(t *testing.T) {
 
 	tv, err := NewTestView(func(c *Ctx) {
 		tick := parentTick.Get(c)
-		Col(c.KeyStr("root")).Size(Fill, Fill).Body(func() {
+		Col(c).Size(Fill, Fill).Body(func() {
 			ScopeWhen(c, dirtyChild, func(c *Ctx) {
 				childBuilds++
 				lastSeenTick = tick
@@ -61,7 +61,7 @@ func TestScrollOffsetHookLifecycleAndEvents(t *testing.T) {
 	var lastX, lastY float32
 
 	tv, err := NewTestView(func(c *Ctx) {
-		Col(c.KeyStr("root")).Size(Px(200), Px(200)).Body(func() {
+		Col(c).Size(Px(200), Px(200)).Body(func() {
 			if mounted.Get(c) {
 				opts := ScrollOpts{Axes: ScrollVertical}
 				if hookEnabled.Get(c) {
@@ -70,13 +70,15 @@ func TestScrollOffsetHookLifecycleAndEvents(t *testing.T) {
 						lastX, lastY = x, y
 					}
 				}
-				Col(c.KeyStr("scroller")).
-					Size(Px(200), Px(200)).
-					Clip(ClipRect).
-					ScrollState(scroll, opts).
-					Body(func() {
-						Box(c.KeyStr("content")).Size(Px(200), Px(2000))
-					})
+				Key(c, "scroller", func() {
+					Col(c).
+						Size(Px(200), Px(200)).
+						Clip(ClipRect).
+						ScrollState(scroll, opts).
+						Body(func() {
+							Box(c).Size(Px(200), Px(2000))
+						})
+				})
 			}
 		})
 	}, TestViewOptions{Width: 200, Height: 200, Scale: 1, Backend: "software"})

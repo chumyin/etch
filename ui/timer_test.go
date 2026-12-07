@@ -11,7 +11,7 @@ func TestEveryTicksAndCancelsCleanly(t *testing.T) {
 	ticks := 0
 
 	tv, err := NewTestView(func(c *Ctx) {
-		Every(c.KeyStr("ticker"), active.Get(c), 50*time.Millisecond, func() {
+		Every(c, active.Get(c), 50*time.Millisecond, func() {
 			ticks++
 		})
 	}, TestViewOptions{Width: 100, Height: 40, Scale: 1, Backend: "software"})
@@ -60,7 +60,7 @@ func TestAfterFiresOnceCancelsEarlyAndRearms(t *testing.T) {
 	fired := 0
 
 	tv, err := NewTestView(func(c *Ctx) {
-		After(c.KeyStr("once"), active.Get(c), 80*time.Millisecond, func() {
+		After(c, active.Get(c), 80*time.Millisecond, func() {
 			fired++
 		})
 	}, TestViewOptions{Width: 100, Height: 40, Scale: 1, Backend: "software"})
@@ -107,7 +107,7 @@ func TestFloatMulAddReactiveLayerTransform(t *testing.T) {
 	s := NewState[float32](0.5)
 	tv, err := NewTestView(func(c *Ctx) {
 		f := StateFloat(c, s)
-		Box(c.KeyStr("mover")).
+		Box(c).
 			Size(Px(20), Px(20)).
 			Bg(Hex(0x2563EB)).
 			Translate(f.Mul(c, 40), f.Add(c, 10))

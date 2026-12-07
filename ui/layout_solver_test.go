@@ -166,8 +166,9 @@ func TestSolverRelayoutBoundaryIsolationAndRTLFlip(t *testing.T) {
 			})
 			Col(c).Size(Px(200), Px(200)).Body(func() {
 				for i := range 1000 {
-					c.KeyInt(i)
-					Box(c).Size(Px(20), Px(1))
+					Key(c, i, func() {
+						Box(c).Size(Px(20), Px(1))
+					})
 				}
 			})
 		})

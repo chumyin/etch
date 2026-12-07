@@ -30,31 +30,33 @@ func TestDrawAndDrawOverOrderingIdleHideAndUnmount(t *testing.T) {
 	tv, err := NewTestView(func(c *Ctx) {
 		Col(c).Size(Px(120), Px(120)).Body(func() {
 			if showBox.Get(c) {
-				box := Box(c.KeyStr("canvasBox")).
-					Size(Px(80), Px(80)).
-					Bg(Hex(0x0000FF))
-				if hiddenBox.Get(c) {
-					box.Hidden()
-				}
-				box.Draw(func(p *paint.Painter, b geom.RectF) {
-					drawCalls++
-					seenBounds = b
-					p.FillRect(geom.RectF{X: 0, Y: 0, W: 80, H: 80}, paint.Hex(0xFF0000))
-				}).
-					Body(func() {
-						Box(c.KeyStr("inner")).Size(Px(40), Px(40)).Pos(20, 20).Bg(Hex(0x00FF00))
-					})
-				if enableOver.Get(c) {
-					box.DrawOver(func(p *paint.Painter, b geom.RectF) {
-						overCalls++
-						p.FillRect(geom.RectF{X: 30, Y: 0, W: 20, H: 80}, paint.Hex(0x00FFFF))
-					})
-				}
+				Key(c, "canvasBox", func() {
+					box := Box(c).
+						Size(Px(80), Px(80)).
+						Bg(Hex(0x0000FF))
+					if hiddenBox.Get(c) {
+						box.Hidden()
+					}
+					box.Draw(func(p *paint.Painter, b geom.RectF) {
+						drawCalls++
+						seenBounds = b
+						p.FillRect(geom.RectF{X: 0, Y: 0, W: 80, H: 80}, paint.Hex(0xFF0000))
+					}).
+						Body(func() {
+							Box(c).Size(Px(40), Px(40)).Pos(20, 20).Bg(Hex(0x00FF00))
+						})
+					if enableOver.Get(c) {
+						box.DrawOver(func(p *paint.Painter, b geom.RectF) {
+							overCalls++
+							p.FillRect(geom.RectF{X: 30, Y: 0, W: 20, H: 80}, paint.Hex(0x00FFFF))
+						})
+					}
+				})
 			}
 
 			Scope(c, func(c *Ctx) {
 				_ = siblingBump.Get(c)
-				Box(c.KeyStr("sib")).Size(Px(20), Px(20)).Bg(Hex(0x333333))
+				Box(c).Size(Px(20), Px(20)).Bg(Hex(0x333333))
 			})
 		})
 	}, TestViewOptions{Width: 120, Height: 120, Scale: 1, Backend: "software"})
@@ -145,10 +147,11 @@ func TestAnchorLifecycleClipScrollHideAndDetach(t *testing.T) {
 		Col(c).Size(Px(200), Px(120)).
 			ScrollState(&scrollSt, ScrollOpts{Axes: ScrollVertical}).
 			Body(func() {
-				Box(c.KeyStr("spacer")).Size(Px(100), Px(30))
+				Box(c).Size(Px(100), Px(30))
 				if showAnchor.Get(c) {
-					ah := Box(c.KeyStr("doc")).
-						Size(Px(160), Px(180))
+					Key(c, "doc", func() {
+						ah := Box(c).
+							Size(Px(160), Px(180))
 					if hideAnchor.Get(c) {
 						ah.Hidden()
 					}
@@ -177,6 +180,7 @@ func TestAnchorLifecycleClipScrollHideAndDetach(t *testing.T) {
 						} else {
 							canvas.SetLayer(a.Layer, 0, 1)
 						}
+					})
 					})
 				}
 			})
@@ -452,7 +456,7 @@ func TestPresenceLifecycleMidExitReenterInputFocusAndReducedMotion(t *testing.T)
 	rmUnmounts := 0
 	tvRM, err := NewTestView(func(c *Ctx) {
 		Presence(c, showRM.Get(c), spec, func(c *Ctx, st PresenceState) {
-			Box(c.KeyStr("rmBox")).Size(Px(40), Px(40)).Anchor(func(a *NodeAnchor) {
+			Box(c).Size(Px(40), Px(40)).Anchor(func(a *NodeAnchor) {
 				if a.Visible && a.OnUnmount == nil {
 					a.OnUnmount = func() { rmUnmounts++ }
 				}
@@ -486,7 +490,7 @@ func TestPresenceLifecycleMidExitReenterInputFocusAndReducedMotion(t *testing.T)
 			slow := SpringFrom(c, 1, targ, motion.SpringGentle)
 			st.WaitFor(fast)
 			st.WaitFor(slow)
-			Box(c.KeyStr("custBox")).Size(Px(40), Px(40)).Opacity(slow).Anchor(func(a *NodeAnchor) {
+			Box(c).Size(Px(40), Px(40)).Opacity(slow).Anchor(func(a *NodeAnchor) {
 				if a.Visible && a.OnUnmount == nil {
 					a.OnUnmount = func() { customUnmounts++ }
 				}
@@ -535,24 +539,26 @@ func TestL24ChurnZeroLeaks10K(t *testing.T) {
 		Col(c).Size(Fill, Fill).Body(func() {
 			if mounted.Get(c) {
 				for i := range N {
-					switch i % 3 {
-					case 0:
-						Box(c.KeyInt(i)).Size(Px(16), Px(4)).
-							Draw(func(p *paint.Painter, b geom.RectF) {
-								p.FillRect(b, paint.Hex(0x2563EB))
+					Key(c, i, func() {
+						switch i % 3 {
+						case 0:
+							Box(c).Size(Px(16), Px(4)).
+								Draw(func(p *paint.Painter, b geom.RectF) {
+									p.FillRect(b, paint.Hex(0x2563EB))
+								})
+						case 1:
+							Box(c).Size(Px(16), Px(4)).
+								Anchor(func(a *NodeAnchor) {
+									if a.Visible && a.OnUnmount == nil {
+										a.OnUnmount = func() { unmounts.Add(1) }
+									}
+								})
+						default:
+							Presence(c, true, motion.TransitionSpec{Instant: true}, func(c *Ctx, st PresenceState) {
+								Box(c).Size(Px(16), Px(4)).Opacity(st.Progress).Bg(Hex(0x10B981))
 							})
-					case 1:
-						Box(c.KeyInt(i)).Size(Px(16), Px(4)).
-							Anchor(func(a *NodeAnchor) {
-								if a.Visible && a.OnUnmount == nil {
-									a.OnUnmount = func() { unmounts.Add(1) }
-								}
-							})
-					default:
-						Presence(c.KeyInt(i), true, motion.TransitionSpec{Instant: true}, func(c *Ctx, st PresenceState) {
-							Box(c.KeyStr("p")).Size(Px(16), Px(4)).Opacity(st.Progress).Bg(Hex(0x10B981))
-						})
-					}
+						}
+					})
 				}
 			}
 		})
@@ -620,7 +626,7 @@ func BenchmarkAnchor120HzScrollAndThemeCrossFade(b *testing.B) {
 	v := NewView(rt, func(c *Ctx) {
 		builds++
 		Col(c).Size(Px(800), Px(600)).Body(func() {
-			Box(c.KeyStr("docViewport")).Size(Px(800), Px(600)).
+			Box(c).Size(Px(800), Px(600)).
 				Anchor(func(a *NodeAnchor) {
 					anchorLayer = a.Layer
 					if canvas == nil && a.Visible {
@@ -708,7 +714,7 @@ func BenchmarkDraw120Hz(b *testing.B) {
 	defer rt.Close()
 	v := NewView(rt, func(c *Ctx) {
 		pVal := float32(phase.Get(c)%64) * 2
-		Box(c.KeyStr("canvas")).Size(Px(200), Px(120)).
+		Box(c).Size(Px(200), Px(120)).
 			Draw(func(p *paint.Painter, bounds geom.RectF) {
 				p.RoundedRect(bounds, [4]float32{8, 8, 8, 8}, paint.Hex(0x1E293B))
 				p.Border(bounds, paint.BorderStyle{Width: 1, Color: paint.Hex(0x64748B), SubStyle: scene.BorderSolid})

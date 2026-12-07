@@ -382,16 +382,16 @@ func TestAccessTextRunsLineBoxesAndScrollIntoViewAction(t *testing.T) {
 
 	tv, err := NewTestView(func(c *Ctx) {
 		Col(c).Size(Px(200), Px(160)).Body(func() {
-			Box(c.KeyStr("outside")).Size(Px(100), Px(30)).Focusable().Access(Access{
+			Box(c).Size(Px(100), Px(30)).Focusable().Access(Access{
 				Role:  input.RoleButton,
 				Label: "Outside",
 			})
-			Col(c.KeyStr("scroller")).Size(Px(200), Px(80)).ScrollState(sc, ScrollOpts{Axes: ScrollVertical}).Body(func() {
-				Box(c.KeyStr("inside")).Size(Px(120), Px(32)).Focusable().OnClick(func(*InputEvent) {}).Access(Access{
+			Col(c).Size(Px(200), Px(80)).ScrollState(sc, ScrollOpts{Axes: ScrollVertical}).Body(func() {
+				Box(c).Size(Px(120), Px(32)).Focusable().OnClick(func(*InputEvent) {}).Access(Access{
 					Role:  input.RoleButton,
 					Label: "Inside",
 				})
-				Box(c.KeyStr("editor")).Size(Px(160), Px(100)).Focusable().Access(Access{
+				Box(c).Size(Px(160), Px(100)).Focusable().Access(Access{
 					Role:      input.RoleTextField,
 					Label:     "Editor",
 					TextRuns:  wantRuns,
@@ -445,7 +445,7 @@ func TestAddDescribedBySurvivesAccessAndExitingPresenceExcludedFromAX(t *testing
 	tv, err := NewTestView(func(c *Ctx) {
 		_ = rev.Get(c)
 		Col(c).Body(func() {
-			btn := Box(c.KeyStr("btn")).Size(Px(100), Px(30)).Focusable()
+			btn := Box(c).Size(Px(100), Px(30)).Focusable()
 			if tipKey != 0 {
 				// Attach DescribedBy BEFORE Access() to verify Access() preserves extraDescribedBy.
 				btn.AddDescribedBy(tipKey)
@@ -455,7 +455,7 @@ func TestAddDescribedBySurvivesAccessAndExitingPresenceExcludedFromAX(t *testing
 				Label: "ActionBtn",
 			})
 			Presence(c, showTip.Get(c), TransitionSpec{Duration: 80 * time.Millisecond}, func(c *Ctx, _ PresenceState) {
-				tip := Box(c.KeyStr("exiting-tip")).Size(Px(80), Px(20)).Access(Access{
+				tip := Box(c).Size(Px(80), Px(20)).Access(Access{
 					Role:  input.RoleTooltip,
 					Label: "HintTip",
 				})
@@ -507,10 +507,10 @@ func TestAccessibilityBoundsReflectTranslations(t *testing.T) {
 	dynY := NewState[float32](15)
 
 	tv, err := NewTestView(func(c *Ctx) {
-		Box(c.KeyStr("outer")).Pos(10, 30).Size(Px(200), Px(160)).
+		Box(c).Pos(10, 30).Size(Px(200), Px(160)).
 			Translate(F(offX.Get(c)), F(offY.Get(c))).
 			Body(func() {
-				Box(c.KeyStr("child")).Pos(5, 8).Size(Px(80), Px(24)).
+				Box(c).Pos(5, 8).Size(Px(80), Px(24)).
 					TranslateY(StateFloat(c, dynY)).
 					Access(Access{
 						Role:  input.RoleButton,
@@ -558,14 +558,14 @@ func TestAccessBoundsIncludeLayerScaleAndTransformOrigin(t *testing.T) {
 
 	tv, err := NewTestView(func(c *Ctx) {
 		Box(c).Size(Px(400), Px(300)).Body(func() {
-			Box(c.KeyStr("scaled")).
+			Box(c).
 				Pos(0, 0).Size(Px(200), Px(100)).
 				TransformOrigin(0.5, 0.5).
 				Scale(StateFloat(c, scale)).
 				Translate(F(100), F(20)).
 				Access(Access{Role: input.RoleButton, Label: "ScaledBox"}).
 				Body(func() {
-					Box(c.KeyStr("inner")).
+					Box(c).
 						Pos(20, 10).Size(Px(40), Px(20)).
 						Access(Access{Role: input.RoleButton, Label: "ScaledInner"})
 				})

@@ -30,12 +30,16 @@ func BenchmarkHitMount3000Interactive(b *testing.B) {
 	rt, v := newOffscreenBenchView(1440, 900, "software", func(c *ui.Ctx) {
 		ui.Col(c).Size(ui.Fill, ui.Fill).Body(func() {
 			if show.Get(c) {
-				for i := range n {
-					ui.Box(c.KeyInt(i)).
-						Size(ui.Px(300), ui.Px(20)).
-						Bg(bg).
-						OnClick(benchNoopClick)
-				}
+				ui.Key(c, "mount-list", func() {
+					for i := range n {
+						ui.Key(c, i, func() {
+							ui.Box(c).
+								Size(ui.Px(300), ui.Px(20)).
+								Bg(bg).
+								OnClick(benchNoopClick)
+						})
+					}
+				})
 			}
 		})
 	})
@@ -74,12 +78,16 @@ func BenchmarkHitUnmount3000Interactive(b *testing.B) {
 	rt, v := newOffscreenBenchView(1440, 900, "software", func(c *ui.Ctx) {
 		ui.Col(c).Size(ui.Fill, ui.Fill).Body(func() {
 			if show.Get(c) {
-				for i := range n {
-					ui.Box(c.KeyInt(i)).
-						Size(ui.Px(300), ui.Px(20)).
-						Bg(bg).
-						OnClick(benchNoopClick)
-				}
+				ui.Key(c, "unmount-list", func() {
+					for i := range n {
+						ui.Key(c, i, func() {
+							ui.Box(c).
+								Size(ui.Px(300), ui.Px(20)).
+								Bg(bg).
+								OnClick(benchNoopClick)
+						})
+					}
+				})
 			}
 		})
 	})
@@ -125,19 +133,23 @@ func BenchmarkHitMount1ModalIn10kNodes(b *testing.B) {
 		ui.Box(c).Size(ui.Fill, ui.Fill).Body(func() {
 			ui.Col(c).Size(ui.Fill, ui.Fill).Body(func() {
 				for i := range n {
-					h := ui.Box(c.KeyInt(i)).Size(ui.Px(240), ui.Px(16)).Bg(rowBg)
-					if i%10 == 0 {
-						h.OnClick(benchNoopClick)
-					}
+					ui.Key(c, i, func() {
+						h := ui.Box(c).Size(ui.Px(240), ui.Px(16)).Bg(rowBg)
+						if i%10 == 0 {
+							h.OnClick(benchNoopClick)
+						}
+					})
 				}
 			})
 			ui.Scope(c, func(c *ui.Ctx) {
 				if showModal.Get(c) {
-					ui.Box(c.KeyStr("modalBtn")).
+					ui.Key(c, "modalBtn", func() {
+						ui.Box(c).
 						Size(ui.Px(200), ui.Px(120)).
 						Pos(100, 100).
 						Bg(modalBg).
 						OnClick(benchNoopClick)
+					})
 				}
 			})
 		})
@@ -174,14 +186,16 @@ func BenchmarkPaintedTextRow3000ColorTick120Hz(b *testing.B) {
 		builds++
 		ui.Col(c).Size(ui.Fill, ui.Fill).OnLayout(func(_, _ geom.RectF) { layouts++ }).Body(func() {
 			for i := range n {
-				h := ui.Box(c.KeyInt(i)).Size(ui.Px(320), ui.Px(22)).OnClick(benchNoopClick)
-				if i == 0 {
-					h.Bg(ui.StateColor(c, col))
-				} else {
-					h.Bg(rowBg)
-				}
-				h.Body(func() {
-					ui.Text(c, benchRowLabels[i], text.Style{Size: 12}).Fg(fg)
+				ui.Key(c, i, func() {
+					h := ui.Box(c).Size(ui.Px(320), ui.Px(22)).OnClick(benchNoopClick)
+					if i == 0 {
+						h.Bg(ui.StateColor(c, col))
+					} else {
+						h.Bg(rowBg)
+					}
+					h.Body(func() {
+						ui.Text(c, benchRowLabels[i], text.Style{Size: 12}).Fg(fg)
+					})
 				})
 			}
 		})
@@ -235,14 +249,16 @@ func BenchmarkPaintedRow3000ScrollPointer120Hz(b *testing.B) {
 			OnLayout(func(_, _ geom.RectF) { layouts++ }).
 			Body(func() {
 				for i := range n {
-					ui.Box(c.KeyInt(i)).
-						Size(ui.Px(320), ui.Px(24)).
-						Bg(rowBg).
-						OnHover(hoverFn).
-						OnClick(benchNoopClick).
-						Body(func() {
-							ui.Text(c, benchRowLabels[i], text.Style{Size: 12}).Fg(fg)
-						})
+					ui.Key(c, i, func() {
+						ui.Box(c).
+							Size(ui.Px(320), ui.Px(24)).
+							Bg(rowBg).
+							OnHover(hoverFn).
+							OnClick(benchNoopClick).
+							Body(func() {
+								ui.Text(c, benchRowLabels[i], text.Style{Size: 12}).Fg(fg)
+							})
+					})
 				}
 			})
 	}, uitest.TestViewOptions{Width: 1440, Height: 900, Scale: 1, Backend: "software"})
@@ -309,7 +325,7 @@ func BenchmarkOnLayoutHookWith3000InteractiveNodes(b *testing.B) {
 	rt, v := newOffscreenBenchView(1440, 900, "software", func(c *ui.Ctx) {
 		builds++
 		ui.Col(c).Size(ui.Fill, ui.Fill).Body(func() {
-			ui.Box(c.KeyStr("header")).
+			ui.Box(c).
 				Size(ui.Px(300), ui.Px(28)).
 				Bg(hdrBg).
 				RelayoutBoundary().
@@ -318,10 +334,12 @@ func BenchmarkOnLayoutHookWith3000InteractiveNodes(b *testing.B) {
 					ui.TextState(c, msg, text.Style{Size: 13}).Fg(fg)
 				})
 			for i := range n {
-				ui.Box(c.KeyInt(i)).
-					Size(ui.Px(300), ui.Px(20)).
-					Bg(rowBg).
-					OnClick(benchNoopClick)
+				ui.Key(c, i, func() {
+					ui.Box(c).
+						Size(ui.Px(300), ui.Px(20)).
+						Bg(rowBg).
+						OnClick(benchNoopClick)
+				})
 			}
 		})
 	})

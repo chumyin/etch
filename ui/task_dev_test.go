@@ -28,9 +28,10 @@ func TestTaskDevXRayTelemetryLifecycleAndCtlCommand(t *testing.T) {
 	unblockLeaked := make(chan struct{})
 
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
-		ui.Col(c.KeyStr("root")).Size(ui.Px(320), ui.Px(120)).Body(func() {
+		ui.Col(c).Size(ui.Px(320), ui.Px(120)).Body(func() {
 			if enabled.Get(c) {
-				ui.Scope(c.KeyStr("worker"), func(c *ui.Ctx) {
+				ui.Key(c, "worker", func() {
+					ui.Scope(c, func(c *ui.Ctx) {
 					q := query.Get(c)
 					ui.Task(c, q, func(ctx context.Context) {
 						switch q {
@@ -48,6 +49,7 @@ func TestTaskDevXRayTelemetryLifecycleAndCtlCommand(t *testing.T) {
 						TestID: "task-owner",
 						Label:  "Worker Card",
 					})
+				})
 				})
 			}
 		})

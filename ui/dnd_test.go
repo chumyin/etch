@@ -133,21 +133,23 @@ func TestDnDNativeExternalFileAndSourceUnmountCancel(t *testing.T) {
 	tv, err := NewTestView(func(c *Ctx) {
 		Row(c).Size(Px(300), Px(100)).Body(func() {
 			if showSrc.Get(c) {
-				Box(c.KeyStr("nsrc")).Size(Px(80), Px(80)).DragSource(DragSource{
-					Threshold: 4,
-					OnDragStart: func(*InputEvent) (DragPayload, bool) {
-						return DragPayload{
-							Data:       transfer.New(transfer.NewItem(transfer.Bytes(transfer.Text, []byte("native")))),
-							Operations: transfer.Copy,
-							Native:     true,
-						}, true
-					},
-					OnDragEnd: func(r transfer.Result) {
-						endRes = r
-					},
+				Key(c, "nsrc", func() {
+					Box(c).Size(Px(80), Px(80)).DragSource(DragSource{
+						Threshold: 4,
+						OnDragStart: func(*InputEvent) (DragPayload, bool) {
+							return DragPayload{
+								Data:       transfer.New(transfer.NewItem(transfer.Bytes(transfer.Text, []byte("native")))),
+								Operations: transfer.Copy,
+								Native:     true,
+							}, true
+						},
+						OnDragEnd: func(r transfer.Result) {
+							endRes = r
+						},
+					})
 				})
 			}
-			Box(c.KeyStr("osdrop")).Size(Px(160), Px(80)).DropTarget(DropTarget{
+			Box(c).Size(Px(160), Px(80)).DropTarget(DropTarget{
 				AcceptFormats: []transfer.Format{transfer.Text, transfer.FileList},
 				OnDragOver:    func(*DragEvent) transfer.Operation { return transfer.Copy },
 				OnDrop: func(de *DragEvent) bool {

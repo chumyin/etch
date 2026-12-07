@@ -25,23 +25,23 @@ func TestNamespaceSharedInIsolationAndPresenceExitExclusion(t *testing.T) {
 
 		ui.Col(c).Size(ui.Fill, ui.Fill).Body(func() {
 			if st == 0 {
-				c.KeyStr("srcA")
-				ui.Box(c).Pos(10, 10).Size(ui.Px(40), ui.Px(40)).
-					Bg(ui.Hex(0x2563EB)).
-					SharedIn(nsA, "pill")
-				c.KeyStr("srcB")
-				ui.Box(c).Pos(200, 10).Size(ui.Px(40), ui.Px(40)).
-					Bg(ui.Hex(0xDC2626)).
-					SharedIn(nsB, "pill")
+				ui.Key(c, "src", func() {
+					ui.Box(c).Pos(10, 10).Size(ui.Px(40), ui.Px(40)).
+						Bg(ui.Hex(0x2563EB)).
+						SharedIn(nsA, "pill")
+					ui.Box(c).Pos(200, 10).Size(ui.Px(40), ui.Px(40)).
+						Bg(ui.Hex(0xDC2626)).
+						SharedIn(nsB, "pill")
+				})
 			} else {
-				c.KeyStr("dstA")
-				ui.Box(c).TestID("dstA").Pos(180, 10).Size(ui.Px(80), ui.Px(40)).
-					Bg(ui.Hex(0x2563EB)).
-					SharedIn(nsA, "pill")
-				c.KeyStr("dstB")
-				ui.Box(c).TestID("dstB").Pos(20, 140).Size(ui.Px(80), ui.Px(40)).
-					Bg(ui.Hex(0xDC2626)).
-					SharedIn(nsB, "pill")
+				ui.Key(c, "dst", func() {
+					ui.Box(c).TestID("dstA").Pos(180, 10).Size(ui.Px(80), ui.Px(40)).
+						Bg(ui.Hex(0x2563EB)).
+						SharedIn(nsA, "pill")
+					ui.Box(c).TestID("dstB").Pos(20, 140).Size(ui.Px(80), ui.Px(40)).
+						Bg(ui.Hex(0xDC2626)).
+						SharedIn(nsB, "pill")
+				})
 			}
 
 			// Exiting Presence hero must not steal Shared src matching from live slot.
@@ -50,17 +50,17 @@ func TestNamespaceSharedInIsolationAndPresenceExitExclusion(t *testing.T) {
 				Exit:   ui.TransitionSpec{Duration: 120 * time.Millisecond},
 				Spring: &motion.SpringGentle,
 			}, func(c *ui.Ctx, pst ui.PresenceState) {
-				c.KeyStr("exitingHero")
 				ui.Box(c).Pos(20, 80).Size(ui.Px(48), ui.Px(48)).
 					Bg(ui.Hex(0x16A34A)).
 					PresenceEffect(pst, ui.PresenceScaleFade(0.8)).
 					SharedIn(nsA, "hero")
 			})
 			if showDest {
-				c.KeyStr("liveHero")
-				ui.Box(c).TestID("liveHero").Pos(120, 80).Size(ui.Px(64), ui.Px(64)).
-					Bg(ui.Hex(0x16A34A)).
-					SharedIn(nsA, "hero")
+				ui.Key(c, "liveHero", func() {
+					ui.Box(c).TestID("liveHero").Pos(120, 80).Size(ui.Px(64), ui.Px(64)).
+						Bg(ui.Hex(0x16A34A)).
+						SharedIn(nsA, "hero")
+				})
 			}
 		})
 	}, uitest.TestViewOptions{Width: 320, Height: 240, Scale: 1, Backend: "software"})
@@ -101,7 +101,6 @@ func TestSpringStatePanZeroGoRebuildAndPreservedHandlers(t *testing.T) {
 		dragY := ui.UseSpringState(c, 0, motion.SpringSnappy)
 
 		ui.Box(c).Size(ui.Fill, ui.Fill).Body(func() {
-			c.KeyStr("card")
 			ui.Box(c).TestID("card").Pos(40, 40).Size(ui.Px(80), ui.Px(40)).
 				Bg(ui.Hex(0x3B82F6)).
 				Translate(dragX.Float(c), dragY.Float(c)).
@@ -182,7 +181,7 @@ func TestAnimateFloatFromAndSnapJump(t *testing.T) {
 	t.Parallel()
 	var vals []float32
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
-		v := ui.AnimateFloatFrom(c.KeyStr("slide"), 100, 0, ui.SpringSpec{Stiffness: 300, Damping: 35, Mass: 1})
+		v := ui.AnimateFloatFrom(c, 100, 0, ui.SpringSpec{Stiffness: 300, Damping: 35, Mass: 1})
 		vals = append(vals, v)
 	}, uitest.TestViewOptions{Width: 100, Height: 60, Scale: 1, Backend: "software"})
 	if err != nil {

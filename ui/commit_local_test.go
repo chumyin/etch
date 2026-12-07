@@ -18,8 +18,8 @@ func TestCommitLocalScopeAndLeafTextParity(t *testing.T) {
 
 	buildView := func(qSt, fSt *ui.State[string], trackSibs *int) (*uitest.TestView, error) {
 		return uitest.NewTestView(func(c *ui.Ctx) {
-			ui.Col(c.KeyStr("root")).Size(ui.Fill, ui.Fill).Bg(ui.Hex(0xFFFFFF)).PadAll(12).Gap(8).Body(func() {
-				ui.Row(c.KeyStr("topbar")).Size(ui.Fill, ui.Px(36)).Align(ui.AlignStart, ui.AlignCenter).Body(func() {
+			ui.Col(c).Size(ui.Fill, ui.Fill).Bg(ui.Hex(0xFFFFFF)).PadAll(12).Gap(8).Body(func() {
+				ui.Row(c).Size(ui.Fill, ui.Px(36)).Align(ui.AlignStart, ui.AlignCenter).Body(func() {
 					ui.Box(c).Size(ui.Flex(1), ui.Hug).Body(func() {
 						ui.TextState(c, qSt, text.Style{Size: 14}).Fg(ui.Hex(0x0F172A)).NoWrap(true)
 					})
@@ -34,8 +34,10 @@ func TestCommitLocalScopeAndLeafTextParity(t *testing.T) {
 					q := fSt.Get(c)
 					ui.Col(c).Size(ui.Fill, ui.Hug).Gap(4).Body(func() {
 						for i := range 5 {
-							ui.Row(c.KeyInt(i)).Size(ui.Fill, ui.Px(24)).Bg(ui.Hex(0xF1F5F9)).Body(func() {
-								ui.Text(c, fmt.Sprintf("%s-%d", q, i), text.Style{Size: 12}).Fg(ui.Hex(0x0F172A)).NoWrap(true)
+							ui.Key(c, i, func() {
+								ui.Row(c).Size(ui.Fill, ui.Px(24)).Bg(ui.Hex(0xF1F5F9)).Body(func() {
+									ui.Text(c, fmt.Sprintf("%s-%d", q, i), text.Style{Size: 12}).Fg(ui.Hex(0x0F172A)).NoWrap(true)
+								})
 							})
 						}
 					})

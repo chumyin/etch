@@ -23,37 +23,51 @@ func TestHitOrderReorderInsertUnhideAndTrailingModal(t *testing.T) {
 
 	tv, err := NewTestView(func(c *Ctx) {
 		Box(c).Size(Px(200), Px(200)).Body(func() {
-			Box(c.KeyStr("stack")).Size(Px(100), Px(100)).Body(func() {
+			Box(c).Size(Px(100), Px(100)).Body(func() {
 				if !orderFlipped.Get(c) {
-					Box(c.KeyStr("first")).Size(Px(80), Px(80)).Pos(0, 0).OnClick(func(*InputEvent) { lastClick = "first" })
+					Key(c, "first", func() {
+						Box(c).Size(Px(80), Px(80)).Pos(0, 0).OnClick(func(*InputEvent) { lastClick = "first" })
+					})
 					if showMiddle.Get(c) {
-						mid := Box(c.KeyStr("mid")).Size(Px(80), Px(80)).Pos(0, 0).OnClick(func(*InputEvent) { lastClick = "mid" })
-						if hideMiddle.Get(c) {
-							mid.Hidden()
+						Key(c, "mid", func() {
+							mid := Box(c).Size(Px(80), Px(80)).Pos(0, 0).OnClick(func(*InputEvent) { lastClick = "mid" })
+							if hideMiddle.Get(c) {
+								mid.Hidden()
+							}
+						})
+					}
+					Key(c, "second", func() {
+						sec := Box(c).Size(Px(80), Px(80)).Pos(0, 0).OnClick(func(*InputEvent) { lastClick = "second" })
+						if hideSecond.Get(c) {
+							sec.Hidden()
 						}
-					}
-					sec := Box(c.KeyStr("second")).Size(Px(80), Px(80)).Pos(0, 0).OnClick(func(*InputEvent) { lastClick = "second" })
-					if hideSecond.Get(c) {
-						sec.Hidden()
-					}
+					})
 				} else {
-					Box(c.KeyStr("second")).Size(Px(80), Px(80)).Pos(0, 0).OnClick(func(*InputEvent) { lastClick = "second" })
-					Box(c.KeyStr("first")).Size(Px(80), Px(80)).Pos(0, 0).OnClick(func(*InputEvent) { lastClick = "first" })
+					Key(c, "second", func() {
+						Box(c).Size(Px(80), Px(80)).Pos(0, 0).OnClick(func(*InputEvent) { lastClick = "second" })
+					})
+					Key(c, "first", func() {
+						Box(c).Size(Px(80), Px(80)).Pos(0, 0).OnClick(func(*InputEvent) { lastClick = "first" })
+					})
 				}
 			})
 
 			// Sibling non-interactive list + trailing modal Scope.
-			Col(c.KeyStr("bgList")).Size(Px(100), Px(80)).Pos(100, 0).Body(func() {
+			Col(c).Size(Px(100), Px(80)).Pos(100, 0).Body(func() {
 				for i := range 50 {
-					h := Box(c.KeyInt(i)).Size(Px(80), Px(20))
-					if i == 0 {
-						h.OnClick(func(*InputEvent) { bgClicks++ })
-					}
+					Key(c, i, func() {
+						h := Box(c).Size(Px(80), Px(20))
+						if i == 0 {
+							h.OnClick(func(*InputEvent) { bgClicks++ })
+						}
+					})
 				}
 			})
 			Scope(c, func(c *Ctx) {
 				if showModal.Get(c) {
-					Box(c.KeyStr("modal")).Size(Px(80), Px(80)).Pos(100, 0).OnClick(func(*InputEvent) { modalClicks++ })
+					Key(c, "modal", func() {
+						Box(c).Size(Px(80), Px(80)).Pos(100, 0).OnClick(func(*InputEvent) { modalClicks++ })
+					})
 				}
 			})
 		})
@@ -128,15 +142,17 @@ func TestCompactActiveHookListsLifecycle(t *testing.T) {
 	tv, err := NewTestView(func(c *Ctx) {
 		Col(c).Size(Px(200), Px(200)).Body(func() {
 			if mounted.Get(c) {
-				h := Box(c.KeyStr("target")).Size(Px(100), Px(50))
-				if enabled.Get(c) {
-					h.OnLayout(func(_, _ geom.RectF) { onLayoutCount++ }).
-						CaptureShortcuts(true).
-						DropTarget(DropTarget{AcceptFormats: []transfer.Format{transfer.Text}})
-				} else {
-					h.OnLayout(nil).
-						CaptureShortcuts(false)
-				}
+				Key(c, "target", func() {
+					h := Box(c).Size(Px(100), Px(50))
+					if enabled.Get(c) {
+						h.OnLayout(func(_, _ geom.RectF) { onLayoutCount++ }).
+							CaptureShortcuts(true).
+							DropTarget(DropTarget{AcceptFormats: []transfer.Format{transfer.Text}})
+					} else {
+						h.OnLayout(nil).
+							CaptureShortcuts(false)
+					}
+				})
 			}
 		})
 	}, TestViewOptions{Width: 200, Height: 200, Scale: 1, Backend: "software"})
@@ -211,11 +227,11 @@ func TestFloatSiblingAfterLayeredSiblingWinsHitAndPaintOrder(t *testing.T) {
 	tv, err := NewTestView(func(c *Ctx) {
 		Box(c).Size(Px(200), Px(160)).Body(func() {
 			// Earlier sibling owns a layer via TranslateY.
-			Box(c.KeyStr("layered")).Pos(0, 0).Size(Px(160), Px(100)).TranslateY(F(10)).
+			Box(c).Pos(0, 0).Size(Px(160), Px(100)).TranslateY(F(10)).
 				Bg(Hex(0x114488)).OnClick(func(*InputEvent) { underClicks++ })
 
 			// Trailing unlayered float overlay must win over earlier layered sibling.
-			Box(c.KeyStr("float-overlay")).Float().Pos(0, 0).Size(Px(160), Px(100)).
+			Box(c).Float().Pos(0, 0).Size(Px(160), Px(100)).
 				Opaque().OnClick(func(*InputEvent) { overlayClicks++ })
 		})
 	}, TestViewOptions{Width: 200, Height: 160, Scale: 1, Backend: "software"})

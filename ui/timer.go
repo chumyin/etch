@@ -105,9 +105,6 @@ func (s *scheduledTimerSlot) sync(surf *engine.Surface, delay, repeat time.Durat
 // underlying scope and cancels the timer so idle timers cause zero frame wakeups.
 func Every(c *Ctx, active bool, interval time.Duration, onTick func()) {
 	if c == nil || !active || interval <= 0 || onTick == nil {
-		if c != nil {
-			c.hasNextKey = false
-		}
 		return
 	}
 	Scope(c, func(c *Ctx) {
@@ -136,9 +133,6 @@ func timerNameForCtx(c *Ctx, base string) string {
 // cancels the pending timer; re-enabling active rearms the timer from the beginning.
 func After(c *Ctx, active bool, delay time.Duration, onDone func()) {
 	if c == nil || !active || onDone == nil {
-		if c != nil {
-			c.hasNextKey = false
-		}
 		return
 	}
 	if delay < 0 {

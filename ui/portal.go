@@ -19,7 +19,6 @@ type PortalOpts struct {
 	DismissOnEscape  bool
 	FocusTrap        bool
 	AnchorRef        *Ref
-	AnchorKey        NodeKey
 	Anchor           AnchorOpts
 	OnDismiss        func()
 }
@@ -53,9 +52,7 @@ func (v *View) setNodePortal(id NodeID, opts PortalOpts) {
 		v.ensureTrapEntry(id, true)
 	}
 	if opts.AnchorRef != nil {
-		Handle{c: &v.ctx, id: id}.AnchorToRef(opts.AnchorRef, opts.Anchor)
-	} else if opts.AnchorKey != 0 {
-		Handle{c: &v.ctx, id: id}.AnchorTo(opts.AnchorKey, opts.Anchor)
+		Handle{c: &v.ctx, id: id}.AnchorTo(opts.AnchorRef, opts.Anchor)
 	}
 	v.upsertPortalStack(id, opts)
 }
@@ -312,8 +309,7 @@ func (v *View) dismissTopPortalAboveTargetOnEscape(target NodeID) bool {
 		if in == nil || !in.hasPortal || !v.isNodeVisibleInTree(p.id) || v.isNodeInExitingPresence(p.id) {
 			continue
 		}
-		isAnchor := (p.opts.AnchorRef != nil && p.opts.AnchorRef.nodeID() == target) ||
-			(p.opts.AnchorKey != 0 && v.nodes[target].key == p.opts.AnchorKey)
+		isAnchor := p.opts.AnchorRef != nil && p.opts.AnchorRef.nodeID() == target
 		if target != 0 && (v.isDescendantOrEqual(target, p.id) || isAnchor) {
 			return false
 		}

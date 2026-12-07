@@ -14,8 +14,8 @@ func TestViewportReactiveResizeRebuildsSubscribedScopesOnly(t *testing.T) {
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		builds++
 		vp := c.Viewport()
-		ui.Box(c.KeyStr("root")).Fill().Clip(ui.ClipRect).Body(func() {
-			ui.Box(c.KeyStr("vp-box")).TestID("vp-box").
+		ui.Box(c).Fill().Clip(ui.ClipRect).Body(func() {
+			ui.Box(c).TestID("vp-box").
 				Size(ui.Px(float32(vp.W)), ui.Px(float32(vp.H))).
 				Bg(ui.Hex(0x2563EB))
 		})
@@ -60,8 +60,8 @@ func TestFlexOnlyResizeSkipsGoRebuild(t *testing.T) {
 	builds := 0
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		builds++
-		ui.Box(c.KeyStr("root")).Fill().Body(func() {
-			ui.Box(c.KeyStr("flex-box")).TestID("flex-box").Fill().Bg(ui.Hex(0x16A34A))
+		ui.Box(c).Fill().Body(func() {
+			ui.Box(c).TestID("flex-box").Fill().Bg(ui.Hex(0x16A34A))
 		})
 	}, uitest.TestViewOptions{Width: 400, Height: 240, Scale: 1, Backend: "software"})
 	if err != nil {
@@ -89,7 +89,7 @@ func TestScaleReactiveResizeRebuildsSubscribedScope(t *testing.T) {
 	var seen []float32
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		seen = append(seen, c.Scale())
-		ui.Box(c.KeyStr("root")).Fill()
+		ui.Box(c).Fill()
 	}, uitest.TestViewOptions{Width: 200, Height: 100, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
@@ -113,8 +113,8 @@ func TestLayoutTransitionSnapsOnViewportResize(t *testing.T) {
 	offset := ui.NewState[float32](0)
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		off := offset.Get(c)
-		ui.Box(c.KeyStr("root")).Fill().Body(func() {
-			ui.Box(c.KeyStr("panel")).TestID("panel").
+		ui.Box(c).Fill().Body(func() {
+			ui.Box(c).TestID("panel").
 				Float().InsetLeft(off).InsetRight(0).InsetTop(0).H(ui.Px(48)).
 				Bg(ui.Hex(0x2563EB)).
 				LayoutTransition(ui.SpringGentle)

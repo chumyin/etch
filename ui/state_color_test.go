@@ -109,7 +109,7 @@ func TestParentStateSetRebuildsMemoizedChildInSameFrame(t *testing.T) {
 		if childSnap.Peek() != v {
 			childSnap.Set(v)
 		}
-		ui.ScopeWhen(c.KeyStr("memo-child"), false, func(c *ui.Ctx) {
+		ui.ScopeWhen(c, false, func(c *ui.Ctx) {
 			cur := childSnap.Get(c)
 			rendered = cur
 			ui.Box(c).Size(ui.Px(40), ui.Px(20))

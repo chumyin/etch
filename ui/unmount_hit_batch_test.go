@@ -17,17 +17,21 @@ func TestBulkUnmountBatchHitRemoval(t *testing.T) {
 
 	tv, err := NewTestView(func(c *Ctx) {
 		Col(c).Size(Fill, Fill).Bg(Hex(0xFFFFFF)).Body(func() {
-			Row(c.KeyStr("keepBtn")).Size(Px(160), Px(36)).Bg(Hex(0x2563EB)).
+			Row(c).Size(Px(160), Px(36)).Bg(Hex(0x2563EB)).
 				OnClick(func(*InputEvent) { keepClicks++ }).
 				Body(func() { Text(c, "Keep", text.Style{Size: 13}).Fg(Hex(0xFFFFFF)) })
 			if showList.Get(c) {
-				Col(c.KeyStr("list")).Size(Fill, Fill).Body(func() {
-					for i := range 240 {
-						Row(c.KeyInt(i)).Size(Px(200), Px(24)).Bg(Hex(0xF1F5F9)).
-							HoverBg(Hex(0xE2E8F0)).
-							OnClick(func(*InputEvent) { goneClicks++ }).
-							Body(func() { Text(c, fmt.Sprintf("Item %d", i), text.Style{Size: 12}).Fg(Hex(0x0F172A)) })
-					}
+				Key(c, "list", func() {
+					Col(c).Size(Fill, Fill).Body(func() {
+						for i := range 240 {
+							Key(c, i, func() {
+								Row(c).Size(Px(200), Px(24)).Bg(Hex(0xF1F5F9)).
+									HoverBg(Hex(0xE2E8F0)).
+									OnClick(func(*InputEvent) { goneClicks++ }).
+									Body(func() { Text(c, fmt.Sprintf("Item %d", i), text.Style{Size: 12}).Fg(Hex(0x0F172A)) })
+							})
+						}
+					})
 				})
 			}
 		})

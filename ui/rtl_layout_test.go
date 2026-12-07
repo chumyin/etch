@@ -101,7 +101,7 @@ func TestAnchorToRTLMirroring(t *testing.T) {
 
 			// AnchorBottom + AnchorStart + CrossOffset(6) in RTL aligns right edges shifted left by 6:
 			// tx(100) + tw(80) - aw(30) - 6 = 144.
-			AnchorBox(c).Size(Px(30), Px(24)).AnchorToRef(rtlTarget, AnchorOpts{
+			AnchorBox(c).Size(Px(30), Px(24)).AnchorTo(rtlTarget, AnchorOpts{
 				Side:        AnchorBottom,
 				Align:       AnchorStart,
 				Offset:      4,
@@ -110,7 +110,7 @@ func TestAnchorToRTLMirroring(t *testing.T) {
 
 			// AnchorBottom + AnchorEnd + CrossOffset(6) in RTL aligns left edges shifted left by 6:
 			// tx(100) - 6 = 94.
-			AnchorBox(c).Size(Px(30), Px(24)).AnchorToRef(rtlTarget, AnchorOpts{
+			AnchorBox(c).Size(Px(30), Px(24)).AnchorTo(rtlTarget, AnchorOpts{
 				Side:        AnchorBottom,
 				Align:       AnchorEnd,
 				Offset:      4,

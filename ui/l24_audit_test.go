@@ -24,7 +24,7 @@ func TestDrawUnlayeredBgBorderAndSiblingZOrder(t *testing.T) {
 		Col(c).Size(Px(200), Px(200)).Body(func() {
 			// Leaf .Bg + .Border + .Draw (with unbalanced PushTransform/PopTransform guard):
 			// .Draw must appear ABOVE .Bg (unlayered isolation) without corrupting siblings.
-			Box(c.KeyStr("leaf")).
+			Box(c).
 				Size(Px(40), Px(40)).
 				Bg(Hex(0x0000FF)).
 				Border(Border{Width: 2, Color: Hex(0xFFFFFF)}).
@@ -37,7 +37,7 @@ func TestDrawUnlayeredBgBorderAndSiblingZOrder(t *testing.T) {
 				})
 
 			// Container .Bg + .Draw + .DrawOver with child + trailing sibling.
-			Box(c.KeyStr("cont")).
+			Box(c).
 				Size(Px(60), Px(60)).
 				Bg(Hex(0x111111)).
 				Draw(func(p *paint.Painter, b geom.RectF) {
@@ -49,10 +49,10 @@ func TestDrawUnlayeredBgBorderAndSiblingZOrder(t *testing.T) {
 					p.FillRect(geom.RectF{X: 35, Y: 0, W: 20, H: 60}, paint.Hex(0x00FFFF))
 				}).
 				Body(func() {
-					Box(c.KeyStr("inner")).Size(Px(20), Px(20)).Pos(10, 10).Bg(Hex(0x00FF00))
+					Box(c).Size(Px(20), Px(20)).Pos(10, 10).Bg(Hex(0x00FF00))
 				})
 
-			Box(c.KeyStr("sib")).Size(Px(20), Px(20)).Bg(Hex(0x22C55E))
+			Box(c).Size(Px(20), Px(20)).Bg(Hex(0x22C55E))
 		})
 	}, TestViewOptions{Width: 200, Height: 200, Scale: 1, Backend: "software"})
 	if err != nil {
@@ -115,7 +115,7 @@ func TestAnchorCustomHitRegionNoPanicAndHideLayerSafety(t *testing.T) {
 
 	tv, err = NewTestView(func(c *Ctx) {
 		Col(c).Size(Px(240), Px(140)).Body(func() {
-			Box(c.KeyStr("uiBtn")).
+			Box(c).
 				Size(Px(80), Px(30)).
 				Bg(Hex(0x334155)).
 				OnHover(func(h bool) {
@@ -126,16 +126,18 @@ func TestAnchorCustomHitRegionNoPanicAndHideLayerSafety(t *testing.T) {
 				OnClick(func(e *InputEvent) { uiClicks++ })
 
 			if showDecoyLayer.Get(c) {
-				Box(c.KeyStr("decoy")).
-					Size(Px(40), Px(20)).
-					TranslateX(F(1)).
-					Bg(Hex(0x64748B))
+				Key(c, "decoy", func() {
+					Box(c).
+						Size(Px(40), Px(20)).
+						TranslateX(F(1)).
+						Bg(Hex(0x64748B))
+				})
 			}
 
 			Col(c).Size(Px(240), Px(100)).
 				ScrollState(&scrollSt, ScrollOpts{Axes: ScrollVertical}).
 				Body(func() {
-					ah := Box(c.KeyStr("anchored")).
+					ah := Box(c).
 						Size(Px(boxW.Get(c)), Px(200)).
 						TranslateX(F(txOff.Get(c)))
 					if hideAnchor.Get(c) {
@@ -268,13 +270,13 @@ func TestPresenceModalPortalNestedScopeDragHoverAndCustomWaitFor(t *testing.T) {
 		}
 
 		tv, err := NewTestView(func(c *Ctx) {
-			Box(c.KeyStr("root")).Size(Px(200), Px(200)).Body(func() {
-				Box(c.KeyStr("bgBtn")).
+			Box(c).Size(Px(200), Px(200)).Body(func() {
+				Box(c).
 					Size(Px(180), Px(180)).
 					OnClick(func(e *InputEvent) { bgClicks++ })
 
 				Presence(c, showModal.Get(c), spec, func(c *Ctx, st PresenceState) {
-					Box(c.KeyStr("overlay")).
+					Box(c).
 						Size(Px(100), Px(100)).
 						Opacity(st.Progress).
 						Portal(PortalOpts{
@@ -286,7 +288,7 @@ func TestPresenceModalPortalNestedScopeDragHoverAndCustomWaitFor(t *testing.T) {
 						Body(func() {
 							// Nested clean Scope that will NOT rebuild on every frame.
 							Scope(c, func(c *Ctx) {
-								Box(c.KeyStr("nestedTarget")).
+								Box(c).
 									Size(Px(80), Px(80)).
 									Bg(Hex(0x2563EB)).
 									OnHover(func(h bool) {
@@ -384,11 +386,13 @@ func TestPresenceModalPortalNestedScopeDragHoverAndCustomWaitFor(t *testing.T) {
 					if st.Exiting {
 						sawExiting++
 					}
-					Box(c.KeyStr("instBox")).Size(Px(40), Px(40)).Bg(Hex(0xEF4444))
+					Box(c).Size(Px(40), Px(40)).Bg(Hex(0xEF4444))
 				})
 				if showOther.Get(c) {
-					Scope(c, func(c *Ctx) {
-						Box(c.KeyStr("other")).Size(Px(40), Px(40)).Bg(Hex(0x22C55E))
+					Key(c, "other", func() {
+						Scope(c, func(c *Ctx) {
+							Box(c).Size(Px(40), Px(40)).Bg(Hex(0x22C55E))
+						})
 					})
 				}
 			})
@@ -443,7 +447,7 @@ func TestPresenceModalPortalNestedScopeDragHoverAndCustomWaitFor(t *testing.T) {
 						st.WaitFor(opVal)
 						st.WaitFor(opVal)
 					}
-					Box(c.KeyStr("panel")).
+					Box(c).
 						Size(Px(60), Px(60)).
 						Opacity(opVal).
 						Bg(Hex(0xF97316)).
@@ -508,7 +512,7 @@ func BenchmarkPresenceSteadyZeroAlloc(b *testing.B) {
 	tick := NewState(0)
 	steadySpec := TransitionDefault
 	bodyFn := func(c *Ctx, st PresenceState) {
-		Box(c.KeyStr("p")).Size(Px(64), Px(32)).Opacity(st.Progress).Bg(Hex(0x10B981))
+		Box(c).Size(Px(64), Px(32)).Opacity(st.Progress).Bg(Hex(0x10B981))
 	}
 
 	rt := engine.NewRuntime(engine.RuntimeOptions{Backend: "software"})
@@ -558,7 +562,7 @@ func BenchmarkDrawHoisted120Hz(b *testing.B) {
 	defer rt.Close()
 	v := NewView(rt, func(c *Ctx) {
 		curVal.Store(uint32(phase.Get(c)))
-		Box(c.KeyStr("canvas")).Size(Px(200), Px(120)).Draw(drawFn)
+		Box(c).Size(Px(200), Px(120)).Draw(drawFn)
 	}, ViewOptions{})
 	defer v.Detach()
 	surf := v.Surface()
@@ -588,7 +592,7 @@ func TestAnchorScaleAndAtlasEpochInvalidation(t *testing.T) {
 	var lastEpoch uint64
 
 	tv, err := NewTestView(func(c *Ctx) {
-		Box(c.KeyStr("anchored")).Size(Px(180), Px(90)).Anchor(func(a *NodeAnchor) {
+		Box(c).Size(Px(180), Px(90)).Anchor(func(a *NodeAnchor) {
 			if !a.Visible {
 				return
 			}
@@ -645,21 +649,31 @@ func TestUnlayeredContainerDynamicBgAndSiblingReorderPaintOrder(t *testing.T) {
 			if active.Get(c) {
 				rowBg = Hex(0x2563EB)
 			}
-			Row(c.KeyStr("nav")).Size(Px(160), Px(40)).Bg(rowBg).Pad(Edge{Left: 8, Top: 8}).Gap(8).Body(func() {
+			Row(c).Size(Px(160), Px(40)).Bg(rowBg).Pad(Edge{Left: 8, Top: 8}).Gap(8).Body(func() {
 				if active.Get(c) {
-					Box(c.KeyStr("ind")).Size(Px(6), Px(20)).Bg(Hex(0x38BDF8))
+					Key(c, "ind", func() {
+						Box(c).Size(Px(6), Px(20)).Bg(Hex(0x38BDF8))
+					})
 				}
-				Box(c.KeyStr("label")).Size(Px(60), Px(20)).Bg(Hex(0x22C55E))
+				Box(c).Size(Px(60), Px(20)).Bg(Hex(0x22C55E))
 			})
 
 			// Overlapping unlayered siblings that reorder without reallocating chunks.
-			Box(c.KeyStr("stack")).Size(Px(80), Px(60)).Body(func() {
+			Box(c).Size(Px(80), Px(60)).Body(func() {
 				if !flipped.Get(c) {
-					Box(c.KeyStr("red")).Size(Px(40), Px(40)).Pos(0, 0).Bg(Hex(0xFF0000))
-					Box(c.KeyStr("yellow")).Size(Px(40), Px(40)).Pos(10, 10).Bg(Hex(0xFFFF00))
+					Key(c, "red", func() {
+						Box(c).Size(Px(40), Px(40)).Pos(0, 0).Bg(Hex(0xFF0000))
+					})
+					Key(c, "yellow", func() {
+						Box(c).Size(Px(40), Px(40)).Pos(10, 10).Bg(Hex(0xFFFF00))
+					})
 				} else {
-					Box(c.KeyStr("yellow")).Size(Px(40), Px(40)).Pos(10, 10).Bg(Hex(0xFFFF00))
-					Box(c.KeyStr("red")).Size(Px(40), Px(40)).Pos(0, 0).Bg(Hex(0xFF0000))
+					Key(c, "yellow", func() {
+						Box(c).Size(Px(40), Px(40)).Pos(10, 10).Bg(Hex(0xFFFF00))
+					})
+					Key(c, "red", func() {
+						Box(c).Size(Px(40), Px(40)).Pos(0, 0).Bg(Hex(0xFF0000))
+					})
 				}
 			})
 		})
@@ -715,26 +729,38 @@ func TestRecycledLayerIDAndReorderedLayeredSiblingsPaintOrder(t *testing.T) {
 	tv, err := NewTestView(func(c *Ctx) {
 		Box(c).Size(Px(160), Px(120)).Bg(Hex(0x0A0F1C)).Body(func() {
 			if tab.Get(c) == 0 {
-				// Scroll container allocates parent layer (1) + content layer (2);
-				// unmounting frees child (2) before parent (1) so recycled IDs come out [2, 1].
-				Col(c.KeyStr("scroll")).Size(Px(160), Px(120)).Clip(ClipRect).
-					ScrollState(&scrollSt, ScrollOpts{Axes: ScrollVertical}).
-					Body(func() {
-						Box(c.KeyStr("doc")).Size(Px(100), Px(200)).Bg(Hex(0x111827))
-					})
+				Key(c, "tab0", func() {
+					// Scroll container allocates parent layer (1) + content layer (2);
+					// unmounting frees child (2) before parent (1) so recycled IDs come out [2, 1].
+					Col(c).Size(Px(160), Px(120)).Clip(ClipRect).
+						ScrollState(&scrollSt, ScrollOpts{Axes: ScrollVertical}).
+						Body(func() {
+							Box(c).Size(Px(100), Px(200)).Bg(Hex(0x111827))
+						})
+				})
 			} else {
-				ZStack(c).Size(Px(160), Px(120)).Body(func() {
-					if !flipped.Get(c) {
-						Box(c.KeyStr("desk")).Size(Px(160), Px(120)).Opacity(F(0.5)).Isolate(BlendNormal).
-							Bg(Hex(0xFF0000))
-						Box(c.KeyStr("activePage")).Size(Px(80), Px(80)).Pos(40, 20).
-							Clip(ClipRounded).Radius(8).Bg(Hex(0x1B263B))
-					} else {
-						Box(c.KeyStr("activePage")).Size(Px(80), Px(80)).Pos(40, 20).
-							Clip(ClipRounded).Radius(8).Bg(Hex(0x1B263B))
-						Box(c.KeyStr("desk")).Size(Px(160), Px(120)).Opacity(F(0.5)).Isolate(BlendNormal).
-							Bg(Hex(0xFF0000))
-					}
+				Key(c, "tab1", func() {
+					ZStack(c).Size(Px(160), Px(120)).Body(func() {
+						if !flipped.Get(c) {
+							Key(c, "desk", func() {
+								Box(c).Size(Px(160), Px(120)).Opacity(F(0.5)).Isolate(BlendNormal).
+									Bg(Hex(0xFF0000))
+							})
+							Key(c, "activePage", func() {
+								Box(c).Size(Px(80), Px(80)).Pos(40, 20).
+									Clip(ClipRounded).Radius(8).Bg(Hex(0x1B263B))
+							})
+						} else {
+							Key(c, "activePage", func() {
+								Box(c).Size(Px(80), Px(80)).Pos(40, 20).
+									Clip(ClipRounded).Radius(8).Bg(Hex(0x1B263B))
+							})
+							Key(c, "desk", func() {
+								Box(c).Size(Px(160), Px(120)).Opacity(F(0.5)).Isolate(BlendNormal).
+									Bg(Hex(0xFF0000))
+							})
+						}
+					})
 				})
 			}
 		})

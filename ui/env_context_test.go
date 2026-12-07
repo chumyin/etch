@@ -55,24 +55,24 @@ func TestContextDependencyTrackedMemoizationAndProvideState(t *testing.T) {
 			bag = themeTokenBag{Accent: 0x445566, Tags: []string{"v2"}}
 		}
 		ui.ProvideEnv(c, func() {
-			ui.Col(c.KeyStr("root")).Size(ui.Fill, ui.Fill).Body(func() {
+			ui.Col(c).Size(ui.Fill, ui.Fill).Body(func() {
 				// 1. Clean scope reading NO context must stay skipped when unrelated/bag/grand change.
-				ui.Scope(c.KeyStr("clean"), func(c *ui.Ctx) {
+				ui.Scope(c, func(c *ui.Ctx) {
 					cleanChildBuilds.Add(1)
 					ui.Box(c).Size(ui.Px(20), ui.Px(10))
 				})
 
 				// 2. Scope reading NewContextWithEqual struct must rebuild only when equal() says changed.
-				ui.Scope(c.KeyStr("bag"), func(c *ui.Ctx) {
+				ui.Scope(c, func(c *ui.Ctx) {
 					bagChildBuilds.Add(1)
 					_ = ui.UseEnv(c, ctxThemeBag)
 					ui.Box(c).Size(ui.Px(20), ui.Px(10))
 				})
 
 				// 3. Intermediate clean parent wrapping a grandchild that reads ctxGrandKey.
-				ui.Scope(c.KeyStr("grand-parent"), func(c *ui.Ctx) {
+				ui.Scope(c, func(c *ui.Ctx) {
 					grandParentBuilds.Add(1)
-					ui.Scope(c.KeyStr("grand-child"), func(c *ui.Ctx) {
+					ui.Scope(c, func(c *ui.Ctx) {
 						grandChildBuilds.Add(1)
 						_ = ui.Read(c, ctxGrandKey)
 						ui.Box(c).Size(ui.Px(20), ui.Px(10))
@@ -80,9 +80,9 @@ func TestContextDependencyTrackedMemoizationAndProvideState(t *testing.T) {
 				})
 
 				// 4. ProvideState keeps intermediate scope clean while updating leaf reader.
-				ui.Scope(c.KeyStr("rx-mid"), func(c *ui.Ctx) {
+				ui.Scope(c, func(c *ui.Ctx) {
 					rxMidBuilds.Add(1)
-					ui.Scope(c.KeyStr("rx-leaf"), func(c *ui.Ctx) {
+					ui.Scope(c, func(c *ui.Ctx) {
 						rxLeafBuilds.Add(1)
 						seenRx = ui.Read(c, ctxReactive)
 						ui.Box(c).Size(ui.Px(20), ui.Px(10))

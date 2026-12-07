@@ -17,15 +17,19 @@ func TestSharedTabPillCrossTreeFlightAndZeroLayerAtRest(t *testing.T) {
 		cur := activeTab.Get(c)
 		Row(c).Size(Px(300), Px(40)).Bg(RGBA(0, 0, 0, 1)).Body(func() {
 			for i := range 3 {
-				Box(c.KeyInt(i)).Size(Px(100), Px(40)).Body(func() {
-					if i == cur {
-						Box(c.KeyStr("pill")).
-							Pos(10, 8).
-							Size(Px(80), Px(24)).
-							Radius(12).
-							Bg(RGBA(1, 0, 0, 1)).
-							Shared("tab-pill", SharedOpts{Spring: motion.SpringGentle})
-					}
+				Key(c, i, func() {
+					Box(c).Size(Px(100), Px(40)).Body(func() {
+						if i == cur {
+							Key(c, "pill", func() {
+								Box(c).
+									Pos(10, 8).
+									Size(Px(80), Px(24)).
+									Radius(12).
+									Bg(RGBA(1, 0, 0, 1)).
+									Shared("tab-pill", SharedOpts{Spring: motion.SpringGentle})
+							})
+						}
+					})
 				})
 			}
 		})
@@ -96,7 +100,7 @@ func TestSharedDualMountPortalHeroMorph(t *testing.T) {
 	tv, err := NewTestView(func(c *Ctx) {
 		Box(c).Size(Fill, Fill).Bg(RGBA(0, 0, 0, 1)).Body(func() {
 			Col(c).Size(Px(200), Px(140)).ScrollState(scroll, ScrollOpts{Axes: ScrollVertical}).Body(func() {
-				h := Box(c.KeyStr("src-card")).
+				h := Box(c).
 					Size(Px(100), Px(60)).
 					Radius(8).
 					Bg(RGBA(0, 1, 0, 1)).
@@ -104,8 +108,9 @@ func TestSharedDualMountPortalHeroMorph(t *testing.T) {
 				srcID = h.id
 			})
 			if openHero.Get(c) {
-				Portal(c, PortalOpts{}).Size(Fill, Fill).Body(func() {
-					h := Box(c.KeyStr("hero-card")).
+				Key(c, "hero", func() {
+					Portal(c, PortalOpts{}).Size(Fill, Fill).Body(func() {
+						h := Box(c).
 						Pos(40, 20).
 						Size(Px(240), Px(160)).
 						Radius(24).
@@ -115,6 +120,7 @@ func TestSharedDualMountPortalHeroMorph(t *testing.T) {
 							Box(c).Size(Px(20), Px(20)).Bg(RGBA(1, 1, 1, 1))
 						})
 					heroID = h.id
+				})
 				})
 			}
 		})
@@ -189,14 +195,18 @@ func TestSharedGestureVelocityHandoff(t *testing.T) {
 		cur := tab.Get(c)
 		Row(c).Size(Px(300), Px(40)).Body(func() {
 			for i := range 2 {
-				Box(c.KeyInt(i)).Size(Px(100), Px(40)).Body(func() {
-					if i == cur {
-						Box(c.KeyStr("p")).Size(Px(80), Px(30)).Bg(RGBA(1, 0, 0, 1)).
-							Shared("vel-pill", SharedOpts{
-								Spring:    motion.SpringGentle,
-								VelocityX: useVel,
+				Key(c, i, func() {
+					Box(c).Size(Px(100), Px(40)).Body(func() {
+						if i == cur {
+							Key(c, "p", func() {
+								Box(c).Size(Px(80), Px(30)).Bg(RGBA(1, 0, 0, 1)).
+									Shared("vel-pill", SharedOpts{
+										Spring:    motion.SpringGentle,
+										VelocityX: useVel,
+									})
 							})
-					}
+						}
+					})
 				})
 			}
 		})
@@ -232,7 +242,7 @@ func TestSharedPresenceHeroOpenCloseAndMidExitReopen(t *testing.T) {
 
 	tv, err := NewTestView(func(c *Ctx) {
 		Box(c).Size(Fill, Fill).Bg(RGBA(0, 0, 0, 1)).Body(func() {
-			hSrc := Box(c.KeyStr("src-card")).
+			hSrc := Box(c).
 				Pos(20, srcY.Get(c)).
 				Size(Px(80), Px(50)).
 				Radius(8).
@@ -242,7 +252,7 @@ func TestSharedPresenceHeroOpenCloseAndMidExitReopen(t *testing.T) {
 
 			Presence(c, openHero.Get(c), motion.TransitionSpec{Duration: 280 * time.Millisecond}, func(c *Ctx, st PresenceState) {
 				Portal(c, PortalOpts{}).Size(Fill, Fill).Body(func() {
-					hDst := Box(c.KeyStr("hero-detail")).
+					hDst := Box(c).
 						Pos(80, 40).
 						Size(Px(200), Px(140)).
 						Radius(24).

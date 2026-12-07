@@ -40,11 +40,13 @@ func TestPositionalKeyIdentityAndExplicitPrefixDisjoint(t *testing.T) {
 			seenA = a.id
 			seenB = b.id
 
-			// Dynamic branch uses explicit KeyStr while sibling positional Scope below stays unaffected.
+			// Dynamic branch uses lexical ui.Key while sibling positional Scope below stays unaffected.
 			if cond.Get(c) {
-				ui.Scope(c.KeyStr("branch"), func(c *ui.Ctx) {
-					condRuns++
-					ui.Text(c, "branch", text.Style{Size: 12})
+				ui.Key(c, "branch", func() {
+					ui.Scope(c, func(c *ui.Ctx) {
+						condRuns++
+						ui.Text(c, "branch", text.Style{Size: 12})
+					})
 				})
 			}
 
@@ -171,28 +173,48 @@ func TestExplicitSlotKeysScopedByParentAndDisambiguatedOnCollision(t *testing.T)
 	tv1, err := uitest.NewTestView(func(c *ui.Ctx) {
 		step := tick.Get(c)
 		ui.Col(c).Size(ui.Fill, ui.Fill).Body(func() {
-			ui.Box(c.KeyStr("card-a")).Size(ui.Px(80), ui.Px(40)).Body(func() {
-				ptrA = ui.Use(c.KeyStr("hover"), func() *int { x := 1; return &x })
-				target := float32(0)
-				if step > 0 {
-					target = 100
-				}
-				animA = ui.AnimateFloat(c.KeyStr("anim"), target, ui.SpringSpec{Stiffness: 400, Damping: 35, Mass: 1})
-				ui.Presence(c.KeyStr("pres"), true, motion.TransitionSpec{Instant: true}, func(c *ui.Ctx, _ ui.PresenceState) {
-					presPtrA = ui.Use(c.KeyStr("pstate"), func() *posDispose {
-						return &posDispose{id: 1, disposed: &presDisposed}
+			ui.Key(c, "card-a", func() {
+				ui.Box(c).Size(ui.Px(80), ui.Px(40)).Body(func() {
+					ui.Key(c, "hover", func() {
+						ptrA = ui.Use(c, func() *int { x := 1; return &x })
 					})
-					ui.Box(c).Size(ui.Px(10), ui.Px(10))
+					target := float32(0)
+					if step > 0 {
+						target = 100
+					}
+					ui.Key(c, "anim", func() {
+						animA = ui.AnimateFloat(c, target, ui.SpringSpec{Stiffness: 400, Damping: 35, Mass: 1})
+					})
+					ui.Key(c, "pres", func() {
+						ui.Presence(c, true, motion.TransitionSpec{Instant: true}, func(c *ui.Ctx, _ ui.PresenceState) {
+							ui.Key(c, "pstate", func() {
+								presPtrA = ui.Use(c, func() *posDispose {
+									return &posDispose{id: 1, disposed: &presDisposed}
+								})
+							})
+							ui.Box(c).Size(ui.Px(10), ui.Px(10))
+						})
+					})
 				})
 			})
-			ui.Box(c.KeyStr("card-b")).Size(ui.Px(80), ui.Px(40)).Body(func() {
-				ptrB = ui.Use(c.KeyStr("hover"), func() *int { x := 2; return &x })
-				animB = ui.AnimateFloat(c.KeyStr("anim"), 0, ui.SpringSpec{Stiffness: 400, Damping: 35, Mass: 1})
-				ui.Presence(c.KeyStr("pres"), true, motion.TransitionSpec{Instant: true}, func(c *ui.Ctx, _ ui.PresenceState) {
-					presPtrB = ui.Use(c.KeyStr("pstate"), func() *posDispose {
-						return &posDispose{id: 2, disposed: &presDisposed}
+			ui.Key(c, "card-b", func() {
+				ui.Box(c).Size(ui.Px(80), ui.Px(40)).Body(func() {
+					ui.Key(c, "hover", func() {
+						ptrB = ui.Use(c, func() *int { x := 2; return &x })
 					})
-					ui.Box(c).Size(ui.Px(10), ui.Px(10))
+					ui.Key(c, "anim", func() {
+						animB = ui.AnimateFloat(c, 0, ui.SpringSpec{Stiffness: 400, Damping: 35, Mass: 1})
+					})
+					ui.Key(c, "pres", func() {
+						ui.Presence(c, true, motion.TransitionSpec{Instant: true}, func(c *ui.Ctx, _ ui.PresenceState) {
+							ui.Key(c, "pstate", func() {
+								presPtrB = ui.Use(c, func() *posDispose {
+									return &posDispose{id: 2, disposed: &presDisposed}
+								})
+							})
+							ui.Box(c).Size(ui.Px(10), ui.Px(10))
+						})
+					})
 				})
 			})
 		})
@@ -229,35 +251,51 @@ func TestExplicitSlotKeysScopedByParentAndDisambiguatedOnCollision(t *testing.T)
 
 	tv2, err := uitest.NewTestView(func(c *ui.Ctx) {
 		step := dupTick.Get(c)
-		ui.Col(c.KeyStr("root")).Size(ui.Fill, ui.Fill).Body(func() {
-			dupPtr1 = ui.Use(c.KeyStr("dup-use"), func() *int { x := 10; return &x })
-			dupPtr2 = ui.Use(c.KeyStr("dup-use"), func() *int { x := 20; return &x })
+		ui.Col(c).Size(ui.Fill, ui.Fill).Body(func() {
+			ui.Key(c, "dup-use", func() {
+				dupPtr1 = ui.Use(c, func() *int { x := 10; return &x })
+			})
+			ui.Key(c, "dup-use", func() {
+				dupPtr2 = ui.Use(c, func() *int { x := 20; return &x })
+			})
 
 			t1 := float32(0)
 			if step > 0 {
 				t1 = 100
 			}
-			dupAnim1 = ui.AnimateFloat(c.KeyStr("dup-anim"), t1, ui.SpringSpec{Stiffness: 400, Damping: 35, Mass: 1})
-			dupAnim2 = ui.AnimateFloat(c.KeyStr("dup-anim"), 0, ui.SpringSpec{Stiffness: 400, Damping: 35, Mass: 1})
-
-			ui.Presence(c.KeyStr("dup-pres"), true, motion.TransitionSpec{Instant: true}, func(c *ui.Ctx, _ ui.PresenceState) {
-				dupPres1 = ui.Use(c.KeyStr("inner"), func() *posDispose {
-					return &posDispose{id: 11, disposed: &dupDisposed}
-				})
-				ui.Box(c).Size(ui.Px(10), ui.Px(10))
+			ui.Key(c, "dup-anim", func() {
+				dupAnim1 = ui.AnimateFloat(c, t1, ui.SpringSpec{Stiffness: 400, Damping: 35, Mass: 1})
 			})
-			ui.Presence(c.KeyStr("dup-pres"), true, motion.TransitionSpec{Instant: true}, func(c *ui.Ctx, _ ui.PresenceState) {
-				dupPres2 = ui.Use(c.KeyStr("inner"), func() *posDispose {
-					return &posDispose{id: 22, disposed: &dupDisposed}
+			ui.Key(c, "dup-anim", func() {
+				dupAnim2 = ui.AnimateFloat(c, 0, ui.SpringSpec{Stiffness: 400, Damping: 35, Mass: 1})
+			})
+
+			ui.Key(c, "dup-pres", func() {
+				ui.Presence(c, true, motion.TransitionSpec{Instant: true}, func(c *ui.Ctx, _ ui.PresenceState) {
+					dupPres1 = ui.Use(c, func() *posDispose {
+						return &posDispose{id: 11, disposed: &dupDisposed}
+					})
+					ui.Box(c).Size(ui.Px(10), ui.Px(10))
 				})
-				ui.Box(c).Size(ui.Px(10), ui.Px(10))
+			})
+			ui.Key(c, "dup-pres", func() {
+				ui.Presence(c, true, motion.TransitionSpec{Instant: true}, func(c *ui.Ctx, _ ui.PresenceState) {
+					dupPres2 = ui.Use(c, func() *posDispose {
+						return &posDispose{id: 22, disposed: &dupDisposed}
+					})
+					ui.Box(c).Size(ui.Px(10), ui.Px(10))
+				})
 			})
 
 			// Initial Snap immediately followed by non-snap Follow reuses cleanly without duplicate warning.
 			if step == 0 {
-				_ = ui.AnimateFloatSnap(c.KeyStr("jump-follow"), 0, true, ui.SpringSpec{Stiffness: 400, Damping: 35, Mass: 1})
+				ui.Key(c, "jump-follow", func() {
+					_ = ui.AnimateFloatSnap(c, 0, true, ui.SpringSpec{Stiffness: 400, Damping: 35, Mass: 1})
+				})
 			}
-			jumpVal = ui.AnimateFloatSnap(c.KeyStr("jump-follow"), 100, false, ui.SpringSpec{Stiffness: 400, Damping: 35, Mass: 1})
+			ui.Key(c, "jump-follow", func() {
+				jumpVal = ui.AnimateFloatSnap(c, 100, false, ui.SpringSpec{Stiffness: 400, Damping: 35, Mass: 1})
+			})
 		})
 	}, uitest.TestViewOptions{Width: 200, Height: 120, Scale: 1, Backend: "software"})
 	if err != nil {
@@ -306,7 +344,7 @@ func TestShapeBPlusKeyRefUseStateAndDiagnostics(t *testing.T) {
 	var tailDisposed atomic.Int32
 
 	// 1. Default uitest diagnostics are ON, lexical ui.Key preserves trailing unkeyed sibling,
-	// UseState stays per-keyed item across reorder, AnchorToRef/Focus/Bounds work, and unmount clears Ref.
+	// UseState stays per-keyed item across reorder, AnchorTo/Focus/Bounds work, and unmount clears Ref.
 	order := ui.NewState([]string{"a", "b"})
 	statesByID := map[string]*ui.State[int]{}
 
@@ -341,7 +379,7 @@ func TestShapeBPlusKeyRefUseStateAndDiagnostics(t *testing.T) {
 					ui.Box(c).Ref(targetRef).Size(ui.Px(60), ui.Px(20)).Focusable()
 				})
 			}
-			ui.AnchorBox(c).Ref(popRef).Size(ui.Px(40), ui.Px(16)).AnchorToRef(targetRef, ui.AnchorOpts{
+			ui.AnchorBox(c).Ref(popRef).Size(ui.Px(40), ui.Px(16)).AnchorTo(targetRef, ui.AnchorOpts{
 				Side:   ui.AnchorBottom,
 				Offset: 4,
 			})
@@ -377,7 +415,7 @@ func TestShapeBPlusKeyRefUseStateAndDiagnostics(t *testing.T) {
 		t.Fatalf("reordered UseState drifted: a=%d b=%d", statesByID["a"].Peek(), statesByID["b"].Peek())
 	}
 
-	// Ref Focus, Bounds, and AnchorToRef resolution work cleanly.
+	// Ref Focus, Bounds, and AnchorTo resolution work cleanly.
 	targetRef.Focus()
 	if !targetRef.IsFocused() {
 		t.Fatal("expected targetRef.IsFocused() == true")
@@ -385,7 +423,7 @@ func TestShapeBPlusKeyRefUseStateAndDiagnostics(t *testing.T) {
 	tb, ok := targetRef.Bounds()
 	pb, okPop := popRef.Bounds()
 	if !ok || !okPop || pb.Y < tb.Y+tb.H {
-		t.Fatalf("AnchorToRef bounds unexpected: target=(%+v,%v) pop=(%+v,%v)", tb, ok, pb, okPop)
+		t.Fatalf("AnchorTo bounds unexpected: target=(%+v,%v) pop=(%+v,%v)", tb, ok, pb, okPop)
 	}
 
 	// Unmounting target invalidates targetRef and emits anchor_missing via default-on diagnostics.

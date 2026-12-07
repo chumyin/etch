@@ -247,7 +247,7 @@ func newWorkloadHoverScenario(tb testing.TB, backend string, rec *probe.Recorder
 			OnLayout(func(_, _ geom.RectF) { s.layouts++ }).
 			Body(func() {
 				// Chrome top toolbar
-				ui.Row(c.KeyStr("toolbar")).Size(ui.Fill, ui.Px(toolbarH)).
+				ui.Row(c).Size(ui.Fill, ui.Px(toolbarH)).
 					Bg(ui.Hex(0x162032)).
 					Pad(ui.Edge{Left: 24, Right: 24, Top: 12, Bottom: 12}).
 					Gap(12).
@@ -255,48 +255,54 @@ func newWorkloadHoverScenario(tb testing.TB, backend string, rec *probe.Recorder
 						ui.Text(c, "Etch Workload — Dense Card Grid", text.Style{Size: 16}).Fg(ui.Hex(0xF8FAFC))
 						ui.Spacer(c)
 						for b := range 4 {
-							ui.Box(c.KeyInt(1000+b)).Size(ui.Px(88), ui.Px(30)).
-								Bg(ui.Hex(0x1E293B)).
-								Radius(6).
-								Pad(ui.Edge{Left: 10, Top: 6}).
-								Cursor(input.CursorPointer).
-								OnClick(workloadNoopClick).
-								Body(func() {
-									ui.Text(c, fmt.Sprintf("Filter %d", b+1), text.Style{Size: 12}).Fg(textCol)
-								})
+							ui.Key(c, b, func() {
+								ui.Box(c).Size(ui.Px(88), ui.Px(30)).
+									Bg(ui.Hex(0x1E293B)).
+									Radius(6).
+									Pad(ui.Edge{Left: 10, Top: 6}).
+									Cursor(input.CursorPointer).
+									OnClick(workloadNoopClick).
+									Body(func() {
+										ui.Text(c, fmt.Sprintf("Filter %d", b+1), text.Style{Size: 12}).Fg(textCol)
+									})
+							})
 						}
 					})
 
 				// 12x10 painted, text-bearing, interactive card grid
-				ui.Col(c.KeyStr("grid")).Size(ui.Fill, ui.Fill).
+				ui.Col(c).Size(ui.Fill, ui.Fill).
 					Pad(ui.Edge{Left: pad, Top: pad, Right: pad, Bottom: pad}).
 					Gap(gap).
 					Body(func() {
 						for r := range rows {
-							ui.Row(c.KeyInt(2000+r)).Size(ui.Fill, ui.Px(cardH)).Gap(gap).Body(func() {
-								for col := range cols {
-									idx := r*cols + col
-									st := s.cardState[idx]
-									ui.Box(c.KeyInt(idx)).
-										Size(ui.Px(cardW), ui.Px(cardH)).
-										Bg(ui.StateColor(c, st)).
-										Radius(8).
-										Border(ui.Border{Width: 1, Color: borderCol}).
-										Pad(ui.Edge{Left: 10, Top: 10, Right: 10, Bottom: 10}).
-										Cursor(input.CursorPointer).
-										OnHover(func(entered bool) {
-											s.hovers++
-											if entered {
-												st.Set(hoverCol)
-											} else {
-												st.Set(baseCol)
-											}
-										}).
-										OnClick(workloadNoopClick).
-										Body(func() {
-											ui.Text(c, workloadCardLabels[idx], text.Style{Size: 12}).Fg(textCol)
+							ui.Key(c, r, func() {
+								ui.Row(c).Size(ui.Fill, ui.Px(cardH)).Gap(gap).Body(func() {
+									for col := range cols {
+										idx := r*cols + col
+										st := s.cardState[idx]
+										ui.Key(c, col, func() {
+											ui.Box(c).
+												Size(ui.Px(cardW), ui.Px(cardH)).
+												Bg(ui.StateColor(c, st)).
+												Radius(8).
+												Border(ui.Border{Width: 1, Color: borderCol}).
+												Pad(ui.Edge{Left: 10, Top: 10, Right: 10, Bottom: 10}).
+												Cursor(input.CursorPointer).
+												OnHover(func(entered bool) {
+													s.hovers++
+													if entered {
+														st.Set(hoverCol)
+													} else {
+														st.Set(baseCol)
+													}
+												}).
+												OnClick(workloadNoopClick).
+												Body(func() {
+													ui.Text(c, workloadCardLabels[idx], text.Style{Size: 12}).Fg(textCol)
+												})
 										})
-								}
+									}
+								})
 							})
 						}
 					})
@@ -369,29 +375,31 @@ func newWorkloadFieldScenario(tb testing.TB, backend string, rec *probe.Recorder
 		s.builds++
 		open := s.drawerOpen.Get(c)
 		ui.ZStack(c).Size(ui.Fill, ui.Fill).Bg(ui.Hex(0x0B1220)).Body(func() {
-			ui.Box(c.KeyStr("field")).Size(ui.Fill, ui.Fill).Body(func() {
+			ui.Box(c).Size(ui.Fill, ui.Fill).Body(func() {
 				for i := range 80 {
-					tw := ui.Tween(c.KeyInt(i), 0, 28, loopSpec)
-					x := float32((i%10)*120 + 24)
-					y := float32((i/10)*92 + 28)
-					ui.Box(c.KeyInt(i)).
-						Size(ui.Px(96), ui.Px(72)).
-						Pos(x, y).
-						Translate(tw, ui.Const(0)).
-						Bg(cardBg).
-						Radius(10).
-						Border(ui.Border{Width: 1, Color: cardBorder}).
-						Pad(ui.Edge{Left: 8, Top: 8, Right: 8, Bottom: 8}).
-						Cursor(input.CursorPointer).
-						OnClick(workloadNoopClick).
-						Body(func() {
-							ui.Text(c, workloadCardLabels[i], text.Style{Size: 12}).Fg(textCol)
-						})
+					ui.Key(c, i, func() {
+						tw := ui.Tween(c, 0, 28, loopSpec)
+						x := float32((i%10)*120 + 24)
+						y := float32((i/10)*92 + 28)
+						ui.Box(c).
+							Size(ui.Px(96), ui.Px(72)).
+							Pos(x, y).
+							Translate(tw, ui.Const(0)).
+							Bg(cardBg).
+							Radius(10).
+							Border(ui.Border{Width: 1, Color: cardBorder}).
+							Pad(ui.Edge{Left: 8, Top: 8, Right: 8, Bottom: 8}).
+							Cursor(input.CursorPointer).
+							OnClick(workloadNoopClick).
+							Body(func() {
+								ui.Text(c, workloadCardLabels[i], text.Style{Size: 12}).Fg(textCol)
+							})
+					})
 				}
 			})
 
 			ui.Presence(c, open, presSpec, func(c *ui.Ctx, st ui.PresenceState) {
-				ui.Col(c.KeyStr("drawer")).
+				ui.Col(c).
 					Size(ui.Px(320), ui.Fill).
 					Pos(float32(workloadWidth-320), 0).
 					TranslateX(ui.Lerp(c, 320, 0, st.Progress)).
@@ -453,29 +461,31 @@ func newWorkloadTypingScenario(tb testing.TB, backend string, rec *probe.Recorde
 		s.rootBuilds++
 		ui.Row(c).Size(ui.Fill, ui.Fill).Bg(editorBg).Body(func() {
 			// Sidebar with 20 interactive painted+text items
-			ui.Col(c.KeyStr("sidebar")).Size(ui.Px(240), ui.Fill).
+			ui.Col(c).Size(ui.Px(240), ui.Fill).
 				Bg(sidebarBg).
 				Pad(ui.Edge{Left: 12, Top: 16, Right: 12, Bottom: 16}).
 				Gap(6).
 				Body(func() {
 					ui.Text(c, "Files", text.Style{Size: 14}).Fg(fg)
 					for i := range 20 {
-						ui.Box(c.KeyInt(i)).Size(ui.Fill, ui.Px(28)).
-							Bg(navBg).
-							Radius(6).
-							Pad(ui.Edge{Left: 10, Top: 6}).
-							Cursor(input.CursorPointer).
-							OnClick(workloadNoopClick).
-							Body(func() {
-								ui.Text(c, fmt.Sprintf("chapter_%02d.md", i+1), text.Style{Size: 12}).Fg(ui.Hex(0xCBD5E1))
-							})
+						ui.Key(c, i, func() {
+							ui.Box(c).Size(ui.Fill, ui.Px(28)).
+								Bg(navBg).
+								Radius(6).
+								Pad(ui.Edge{Left: 10, Top: 6}).
+								Cursor(input.CursorPointer).
+								OnClick(workloadNoopClick).
+								Body(func() {
+									ui.Text(c, fmt.Sprintf("chapter_%02d.md", i+1), text.Style{Size: 12}).Fg(ui.Hex(0xCBD5E1))
+								})
+						})
 					}
 				})
 
 			// Isolated editor viewport with TextInput + TextState inside RelayoutBoundary
-			ui.Col(c.KeyStr("main")).Size(ui.Fill, ui.Fill).Pad(ui.Edge{Left: 32, Top: 28, Right: 32, Bottom: 28}).Gap(16).Body(func() {
+			ui.Col(c).Size(ui.Fill, ui.Fill).Pad(ui.Edge{Left: 32, Top: 28, Right: 32, Bottom: 28}).Gap(16).Body(func() {
 				ui.Text(c, "Document Compose (ASCII + CJK IME)", text.Style{Size: 16}).Fg(fg)
-				s.editorKey = ui.Box(c.KeyStr("editorInput")).
+				s.editorKey = ui.Box(c).
 					Size(ui.Fill, ui.Px(240)).
 					RelayoutBoundary().
 					Bg(ui.Hex(0x1E293B)).
@@ -561,14 +571,14 @@ func newWorkloadList3000Scenario(tb testing.TB, backend string, rec *probe.Recor
 		s.rootBuilds++
 		ui.ZStack(c).Size(ui.Fill, ui.Fill).Bg(ui.Hex(0x0F172A)).Body(func() {
 			ui.Col(c).Size(ui.Fill, ui.Fill).Body(func() {
-				ui.Row(c.KeyStr("header")).Size(ui.Fill, ui.Px(48)).
+				ui.Row(c).Size(ui.Fill, ui.Px(48)).
 					Bg(ui.Hex(0x111827)).
 					Pad(ui.Edge{Left: 24, Top: 12}).
 					Body(func() {
 						ui.Text(c, "Workload — 3,000 Painted+Text Interactive Rows", text.Style{Size: 15}).Fg(fg)
 					})
 
-				ui.Col(c.KeyStr("list")).
+				ui.Col(c).
 					Size(ui.Fill, ui.Fill).
 					Clip(ui.ClipRect).
 					ScrollState(s.scrollSt, ui.ScrollOpts{Axes: ui.ScrollVertical}).
@@ -577,7 +587,7 @@ func newWorkloadList3000Scenario(tb testing.TB, backend string, rec *probe.Recor
 					Gap(4).
 					Body(func() {
 						// Row 0 isolated via RelayoutBoundary + TextState
-						ui.Row(c.KeyInt(0)).
+						ui.Row(c).
 							Size(ui.Px(960), ui.Px(28)).
 							RelayoutBoundary().
 							Bg(evenBg).
@@ -595,17 +605,19 @@ func newWorkloadList3000Scenario(tb testing.TB, backend string, rec *probe.Recor
 							if i&1 == 1 {
 								bg = oddBg
 							}
-							ui.Row(c.KeyInt(i)).
-								Size(ui.Px(960), ui.Px(28)).
-								Bg(bg).
-								Radius(4).
-								Pad(ui.Edge{Left: 12, Top: 6}).
-								Cursor(input.CursorPointer).
-								OnHover(hoverFn).
-								OnClick(workloadNoopClick).
-								Body(func() {
-									ui.Text(c, workloadListLabels[i], text.Style{Size: 12}).Fg(fg)
-								})
+							ui.Key(c, i, func() {
+								ui.Row(c).
+									Size(ui.Px(960), ui.Px(28)).
+									Bg(bg).
+									Radius(4).
+									Pad(ui.Edge{Left: 12, Top: 6}).
+									Cursor(input.CursorPointer).
+									OnHover(hoverFn).
+									OnClick(workloadNoopClick).
+									Body(func() {
+										ui.Text(c, workloadListLabels[i], text.Style{Size: 12}).Fg(fg)
+									})
+							})
 						}
 					})
 			})
@@ -678,25 +690,27 @@ func newWorkloadGlassScenario(tb testing.TB, backend string, rec *probe.Recorder
 		s.builds++
 		ui.ZStack(c).Size(ui.Fill, ui.Fill).Bg(ui.Hex(0x0B1120)).Body(func() {
 			// Colorful backdrop cards
-			ui.Box(c.KeyStr("backdrop")).Size(ui.Fill, ui.Fill).Body(func() {
+			ui.Box(c).Size(ui.Fill, ui.Fill).Body(func() {
 				for i := range 24 {
 					col := palette[i%len(palette)]
 					x := float32((i%6)*200 + 30)
 					y := float32((i/6)*180 + 40)
-					ui.Box(c.KeyInt(i)).
-						Size(ui.Px(160), ui.Px(140)).
-						Pos(x, y).
-						Bg(col).
-						Radius(18).
-						Pad(ui.Edge{Left: 14, Top: 14}).
-						Body(func() {
-							ui.Text(c, workloadCardLabels[i], text.Style{Size: 13}).Fg(fg)
-						})
+					ui.Key(c, i, func() {
+						ui.Box(c).
+							Size(ui.Px(160), ui.Px(140)).
+							Pos(x, y).
+							Bg(col).
+							Radius(18).
+							Pad(ui.Edge{Left: 14, Top: 14}).
+							Body(func() {
+								ui.Text(c, workloadCardLabels[i], text.Style{Size: 13}).Fg(fg)
+							})
+					})
 				}
 			})
 
 			// Translucent sidebar with BackdropBlur
-			ui.Col(c.KeyStr("glassSidebar")).
+			ui.Col(c).
 				Size(ui.Px(280), ui.Fill).
 				Bg(ui.RGBA(0.08, 0.12, 0.2, 0.55)).
 				Blur(ui.Blur{Radius: 18, Backdrop: true}).
@@ -771,7 +785,7 @@ func newWorkloadPageScenario(tb testing.TB, backend string, rec *probe.Recorder)
 		s.builds++
 		ui.Col(c).Size(ui.Fill, ui.Fill).Bg(ui.Hex(0x0B1220)).Body(func() {
 			// Toolbar (8 interactive painted+text buttons)
-			ui.Row(c.KeyStr("pageToolbar")).
+			ui.Row(c).
 				Size(ui.Fill, ui.Px(48)).
 				Bg(ui.Hex(0x111827)).
 				Pad(ui.Edge{Left: 16, Right: 16, Top: 9, Bottom: 9}).
@@ -780,40 +794,44 @@ func newWorkloadPageScenario(tb testing.TB, backend string, rec *probe.Recorder)
 					ui.Text(c, "Incipit Document", text.Style{Size: 15}).Fg(fg)
 					ui.Spacer(c)
 					for b := range 8 {
-						ui.Box(c.KeyInt(b)).Size(ui.Px(68), ui.Px(30)).
-							Bg(ui.Hex(0x1E293B)).
-							Radius(6).
-							Pad(ui.Edge{Left: 10, Top: 6}).
-							Cursor(input.CursorPointer).
-							OnClick(workloadNoopClick).
-							Body(func() {
-								ui.Text(c, fmt.Sprintf("Tool %d", b+1), text.Style{Size: 12}).Fg(fg)
-							})
+						ui.Key(c, b, func() {
+							ui.Box(c).Size(ui.Px(68), ui.Px(30)).
+								Bg(ui.Hex(0x1E293B)).
+								Radius(6).
+								Pad(ui.Edge{Left: 10, Top: 6}).
+								Cursor(input.CursorPointer).
+								OnClick(workloadNoopClick).
+								Body(func() {
+									ui.Text(c, fmt.Sprintf("Tool %d", b+1), text.Style{Size: 12}).Fg(fg)
+								})
+						})
 					}
 				})
 
 			// Body row: outline sidebar + hybrid Anchor document canvas
-			ui.Row(c.KeyStr("workspace")).Size(ui.Fill, ui.Fill).Body(func() {
-				ui.Col(c.KeyStr("outline")).
+			ui.Row(c).Size(ui.Fill, ui.Fill).Body(func() {
+				ui.Col(c).
 					Size(ui.Px(220), ui.Fill).
 					Bg(ui.Hex(0x162032)).
 					Pad(ui.Edge{Left: 12, Top: 14, Right: 12, Bottom: 14}).
 					Gap(6).
 					Body(func() {
 						for i := range 16 {
-							ui.Box(c.KeyInt(100+i)).Size(ui.Fill, ui.Px(26)).
-								Bg(ui.Hex(0x1E293B)).
-								Radius(5).
-								Pad(ui.Edge{Left: 8, Top: 5}).
-								Cursor(input.CursorPointer).
-								OnClick(workloadNoopClick).
-								Body(func() {
-									ui.Text(c, workloadOutlineLabels[i], text.Style{Size: 11}).Fg(ui.Hex(0xCBD5E1))
-								})
+							ui.Key(c, i, func() {
+								ui.Box(c).Size(ui.Fill, ui.Px(26)).
+									Bg(ui.Hex(0x1E293B)).
+									Radius(5).
+									Pad(ui.Edge{Left: 8, Top: 5}).
+									Cursor(input.CursorPointer).
+									OnClick(workloadNoopClick).
+									Body(func() {
+										ui.Text(c, workloadOutlineLabels[i], text.Style{Size: 11}).Fg(ui.Hex(0xCBD5E1))
+									})
+							})
 						}
 					})
 
-				ui.Box(c.KeyStr("docViewport")).
+				ui.Box(c).
 					Size(ui.Fill, ui.Fill).
 					Anchor(func(a *ui.NodeAnchor) {
 						s.anchorLayer = a.Layer

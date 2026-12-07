@@ -24,11 +24,11 @@ func TestBrushLinearRadialConicAndBorderPosition(t *testing.T) {
 	tv, err := NewTestView(func(c *Ctx) {
 		Box(c).Fill().Bg(Hex(0x000000)).Body(func() {
 			// 2-stop left->right linear gradient fill.
-			Box(c.KeyStr("lin2")).Pos(10, 10).Size(Px(80), Px(30)).
+			Box(c).Pos(10, 10).Size(Px(80), Px(30)).
 				BgBrush(LinearGradient(90, ColorStop(0, Hex(0xff0000)), ColorStop(1, Hex(0x0000ff))))
 
 			// 3-stop multi-stop left->right linear gradient fill.
-			Box(c.KeyStr("lin3")).Pos(10, 50).Size(Px(80), Px(30)).
+			Box(c).Pos(10, 50).Size(Px(80), Px(30)).
 				BgBrush(LinearGradient(90,
 					ColorStop(0, Hex(0xff0000)),
 					ColorStop(0.5, Hex(0x00ff00)),
@@ -36,15 +36,15 @@ func TestBrushLinearRadialConicAndBorderPosition(t *testing.T) {
 				))
 
 			// Radial gradient center->edge.
-			Box(c.KeyStr("rad")).Pos(110, 10).Size(Px(40), Px(40)).
+			Box(c).Pos(110, 10).Size(Px(40), Px(40)).
 				BgBrush(RadialGradient(0.5, 0.5, 0, 0.5, ColorStop(0, Hex(0xffffff)), ColorStop(1, Hex(0x000000))))
 
 			// Conic gradient.
-			Box(c.KeyStr("con")).Pos(160, 10).Size(Px(40), Px(40)).
+			Box(c).Pos(160, 10).Size(Px(40), Px(40)).
 				BgBrush(ConicGradient(0.5, 0.5, 0, math.Pi*2, ColorStop(0, Hex(0xff0000)), ColorStop(1, Hex(0x00ff00))))
 
 			// BorderPosition BorderOutside with gradient border: stroke stays outside [110..150, 60..90].
-			Box(c.KeyStr("bpos")).Pos(110, 60).Size(Px(40), Px(30)).
+			Box(c).Pos(110, 60).Size(Px(40), Px(30)).
 				Bg(Hex(0x111111)).
 				Border(Border{
 					Width:    4,
@@ -113,7 +113,7 @@ func TestBrushChurnAndStyleMergeZeroLeak(t *testing.T) {
 
 	tv, err := NewTestView(func(c *Ctx) {
 		m := mode.Get(c)
-		bx := Box(c.KeyStr("g"))
+		bx := Box(c)
 		switch m {
 		case 2:
 			bx.Apply(st).Border(Border{Width: 2, Brush: grad2})
@@ -158,7 +158,7 @@ func BenchmarkHandleBgBrushSteady(b *testing.B) {
 
 	tv, err := NewTestView(func(c *Ctx) {
 		_ = tick.Get(c)
-		Box(c.KeyStr("card")).Pos(10, 10).Size(Px(160), Px(90)).
+		Box(c).Pos(10, 10).Size(Px(160), Px(90)).
 			Radius(12).
 			BgBrush(g)
 	}, TestViewOptions{Width: 200, Height: 130, Scale: 1, Backend: "software"})
@@ -188,9 +188,9 @@ func TestFiltersAndBackdropFiltersSemanticsAndChurnZeroLeak(t *testing.T) {
 	tv, err := NewTestView(func(c *Ctx) {
 		Box(c).Fill().Bg(Hex(0x000000)).Body(func() {
 			// High-contrast stripe behind glass card to make backdrop blur observable.
-			Box(c.KeyStr("stripe")).Pos(35, 10).Size(Px(10), Px(60)).Bg(Hex(0xffffff))
+			Box(c).Pos(35, 10).Size(Px(10), Px(60)).Bg(Hex(0xffffff))
 
-			glass := Box(c.KeyStr("glass")).Pos(10, 10).Size(Px(60), Px(60)).
+			glass := Box(c).Pos(10, 10).Size(Px(60), Px(60)).
 				Bg(RGBA(0.05, 0.08, 0.15, 0.35)).
 				Radius(10).
 				CornerStyle(CornerContinuous)
@@ -311,8 +311,8 @@ func BenchmarkHandleBackdropFiltersSteady(b *testing.B) {
 
 	tv, err := NewTestView(func(c *Ctx) {
 		_ = tick.Get(c)
-		Box(c.KeyStr("bg")).Pos(20, 20).Size(Px(40), Px(40)).Bg(Hex(0x38bdf8))
-		Box(c.KeyStr("card")).Pos(10, 10).Size(Px(160), Px(90)).Apply(st)
+		Box(c).Pos(20, 20).Size(Px(40), Px(40)).Bg(Hex(0x38bdf8))
+		Box(c).Pos(10, 10).Size(Px(160), Px(90)).Apply(st)
 	}, TestViewOptions{Width: 200, Height: 130, Scale: 1, Backend: "software"})
 	if err != nil {
 		b.Fatalf("NewTestView: %v", err)

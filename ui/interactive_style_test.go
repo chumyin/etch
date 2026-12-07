@@ -38,7 +38,7 @@ func TestInteractiveStylePrecedenceAndDisabled(t *testing.T) {
 	builds := 0
 	tv, err := NewTestView(func(c *Ctx) {
 		builds++
-		Box(c.KeyStr("btn")).
+		Box(c).
 			Size(Px(100), Px(60)).
 			Bg(cBase).
 			HoverBg(cHover).
@@ -222,11 +222,11 @@ func TestInteractiveStyleFgAndOpacity(t *testing.T) {
 	tv, err := NewTestView(func(c *Ctx) {
 		builds++
 		Col(c).Bg(RGBA(0, 0, 0, 1)).Body(func() {
-			Box(c.KeyStr("opBox")).
+			Box(c).
 				Size(Px(100), Px(40)).
 				Bg(RGBA(1, 0, 0, 1)).
 				Hover(Style{}.Opacity(F(0.25)))
-			Row(c.KeyStr("txtRow")).
+			Row(c).
 				Size(Px(100), Px(40)).
 				Body(func() {
 					Text(c, "████", text.Style{Size: 20, Weight: 700}).
@@ -282,7 +282,7 @@ func TestInteractiveStyleRebuildStability(t *testing.T) {
 	t.Parallel()
 	label := NewState("v1")
 	tv, err := NewTestView(func(c *Ctx) {
-		Row(c.KeyStr("btn")).
+		Row(c).
 			Size(Px(100), Px(40)).
 			Bg(RGBA(0.2, 0.2, 0.2, 1)).
 			HoverBg(RGBA(0.9, 0.2, 0.2, 1)).
@@ -321,10 +321,12 @@ func TestInteractiveStyle3000RowsZeroLookAndZeroAlloc(t *testing.T) {
 		builds++
 		Col(c).Size(Fill, Fill).Body(func() {
 			for i := range 3000 {
-				Box(c.KeyInt(i)).
-					Size(Px(200), Px(20)).
-					Bg(cBase).
-					HoverBg(cHover)
+				Key(c, i, func() {
+					Box(c).
+						Size(Px(200), Px(20)).
+						Bg(cBase).
+						HoverBg(cHover)
+				})
 			}
 		})
 	}, TestViewOptions{Width: 200, Height: 600, Scale: 1, Backend: "software"})
@@ -377,11 +379,13 @@ func TestInteractiveStyleLazyLookTransitionLifecycle(t *testing.T) {
 		builds++
 		Col(c).Size(Fill, Fill).Body(func() {
 			for i := range 100 {
-				Box(c.KeyInt(i)).
-					Size(Px(100), Px(10)).
-					Bg(cBase).
-					HoverBg(cHover).
-					LookTransition(binding.DefaultLookSpec)
+				Key(c, i, func() {
+					Box(c).
+						Size(Px(100), Px(10)).
+						Bg(cBase).
+						HoverBg(cHover).
+						LookTransition(binding.DefaultLookSpec)
+				})
 			}
 		})
 	}, TestViewOptions{Width: 120, Height: 1000, Scale: 1, Backend: "software"})

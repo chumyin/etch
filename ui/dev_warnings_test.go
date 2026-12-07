@@ -23,10 +23,10 @@ func TestDevDiagnosticsDuplicateKeyHookMismatchLayoutAndTaskLeak(t *testing.T) {
 	defer closeOnce.Do(func() { close(leakRelease) })
 
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
-		ui.Col(c.KeyStr("root")).Size(ui.Fill, ui.Fill).Body(func() {
+		ui.Col(c).Size(ui.Fill, ui.Fill).Body(func() {
 			// 1. Duplicate sibling explicit keys.
-			ui.Box(c.KeyStr("dup")).Size(ui.Px(20), ui.Px(10))
-			ui.Box(c.KeyStr("dup")).Size(ui.Px(20), ui.Px(10))
+			ui.Key(c, "dup", func() { ui.Box(c).Size(ui.Px(20), ui.Px(10)) })
+			ui.Key(c, "dup", func() { ui.Box(c).Size(ui.Px(20), ui.Px(10)) })
 
 			// 2. Conditional Use[T] slot mismatch across frames.
 			if modeSwap.Get(c) {
@@ -36,13 +36,13 @@ func TestDevDiagnosticsDuplicateKeyHookMismatchLayoutAndTaskLeak(t *testing.T) {
 			}
 
 			// 3. Conflicting MinW > MaxW constraints + missing AnchorTo target.
-			ui.Box(c.KeyStr("bad-lim")).MinSize(ui.Px(100), ui.Px(20)).MaxSize(ui.Px(50), ui.Px(20))
-			ui.Box(c.KeyStr("dangling-anchor")).Float().Size(ui.Px(20), ui.Px(20)).
-				AnchorTo(ui.NodeKey(999999), ui.AnchorOpts{Side: ui.AnchorBottom})
+			ui.Box(c).MinSize(ui.Px(100), ui.Px(20)).MaxSize(ui.Px(50), ui.Px(20))
+			ui.Box(c).Float().Size(ui.Px(20), ui.Px(20)).
+				AnchorTo(ui.NewRef(), ui.AnchorOpts{Side: ui.AnchorBottom})
 
 			// 4. Layout cycle when runCycle is true (>3 OnLayout -> State.Set iterations in one frame).
 			cycW := float32(40 + cycleRev.Get(c))
-			ui.Box(c.KeyStr("cyc")).Size(ui.Px(cycW), ui.Px(20)).OnLayout(func(_, _ geom.RectF) {
+			ui.Box(c).Size(ui.Px(cycW), ui.Px(20)).OnLayout(func(_, _ geom.RectF) {
 				if runCycle.Peek() {
 					cycleRev.Set(cycleRev.Peek() + 1)
 				}
@@ -50,11 +50,13 @@ func TestDevDiagnosticsDuplicateKeyHookMismatchLayoutAndTaskLeak(t *testing.T) {
 
 			// 5. Proactive ui.Task leak detector vs clean ctx-respecting Task.
 			if spawnLeakyTask.Get(c) {
-				ui.Task(c.KeyStr("leaky"), "leak-k", func(ctx context.Context) {
-					<-leakRelease // intentionally ignores <-ctx.Done()!
-				})
-				ui.Task(c.KeyStr("clean"), "clean-k", func(ctx context.Context) {
-					<-ctx.Done()
+				ui.Key(c, "tasks", func() {
+					ui.Task(c, "leak-k", func(ctx context.Context) {
+						<-leakRelease // intentionally ignores <-ctx.Done()!
+					})
+					ui.Task(c, "clean-k", func(ctx context.Context) {
+						<-ctx.Done()
+					})
 				})
 			}
 		})
@@ -122,9 +124,9 @@ func TestDevWarningsSuppressLayoutCycleDuringActiveMotion(t *testing.T) {
 	t.Parallel()
 	targetW := ui.NewState(float32(40))
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
-		ui.Box(c.KeyStr("root")).Size(ui.Fill, ui.Fill).Body(func() {
+		ui.Box(c).Size(ui.Fill, ui.Fill).Body(func() {
 			w := ui.AnimateFloat(c, targetW.Get(c), ui.SpringSpec{Stiffness: 400, Damping: 32})
-			ui.Box(c.KeyStr("animated")).Size(ui.Px(w), ui.Px(20)).OnLayout(func(_, _ geom.RectF) {})
+			ui.Box(c).Size(ui.Px(w), ui.Px(20)).OnLayout(func(_, _ geom.RectF) {})
 		})
 	}, uitest.TestViewOptions{Width: 240, Height: 120, Scale: 1, Backend: "software"})
 	if err != nil {

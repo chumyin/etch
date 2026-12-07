@@ -204,7 +204,7 @@ func (v *View) lookupPresenceSlotLive(scID ScopeID, nk NodeKey) *presenceSlot {
 func acquirePresenceSlot(c *Ctx) (ScopeID, NodeKey, *presenceSlot) {
 	parentScope := c.curScope
 	ss := &c.v.scopes[parentScope]
-	nk := c.consumeSlotKey(&ss.presencePosOrd, 3)
+	nk := c.consumeSlotKey(3)
 	idx := findPresenceSlot(ss, nk)
 	if idx >= 0 && ss.presences[idx].used {
 		if c.v.dev != nil {
@@ -434,9 +434,6 @@ func PresenceWith(c *Ctx, shown bool, opts PresenceOpts, body func(c *Ctx, st Pr
 		return
 	}
 	if c == nil || c.v == nil || c.v.surf == nil || c.curScope == 0 {
-		if c != nil {
-			c.hasNextKey = false
-		}
 		if shown {
 			body(c, PresenceState{
 				Phase:    PresencePresent,
@@ -675,9 +672,6 @@ func PresenceCustom(c *Ctx, shown bool, body func(c *Ctx, st PresenceState)) {
 		return
 	}
 	if c == nil || c.v == nil || c.v.surf == nil || c.curScope == 0 {
-		if c != nil {
-			c.hasNextKey = false
-		}
 		if shown {
 			body(c, PresenceState{
 				Phase:    PresencePresent,

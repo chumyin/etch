@@ -65,7 +65,9 @@ func TestScopeIsolationAndChunkPacking(t *testing.T) {
 						if i == 0 && v%2 == 0 {
 							col = ui.Hex(0xcc4422)
 						}
-						ui.Box(c.KeyInt(i)).Size(ui.Fixed(12), ui.Fixed(2)).Bg(col)
+						ui.Key(c, i, func() {
+							ui.Box(c).Size(ui.Fixed(12), ui.Fixed(2)).Bg(col)
+						})
 					}
 				})
 			})
@@ -118,8 +120,10 @@ func TestUseDeterministicDispose(t *testing.T) {
 		ui.Col(c).Body(func() {
 			if show.Get(c) {
 				ui.Scope(c, func(c *ui.Ctx) {
-					_ = ui.Use(c.KeyStr(slotKey.Get(c)), func() disposeCounter {
-						return disposeCounter{n: &disposes}
+					ui.Key(c, slotKey.Get(c), func() {
+						_ = ui.Use(c, func() disposeCounter {
+							return disposeCounter{n: &disposes}
+						})
 					})
 					_ = ui.Use(c, func() closeCounter {
 						return closeCounter{n: &closes}
@@ -353,22 +357,24 @@ func TestChurnZeroLeaks10K(t *testing.T) {
 		ui.Col(c).Size(ui.Fill, ui.Fill).Body(func() {
 			if mounted.Get(c) {
 				for i := range N {
-					// Mix literal fills, reactive fills, borders, shadows, springs, Use, and Text across 10k nodes.
-					h := ui.Box(c.KeyInt(i)).Size(ui.Fixed(20), ui.Fixed(4))
-					switch i % 5 {
-					case 0:
-						h.Bg(ui.StateColor(c, col)).Radius(2)
-					case 1:
-						h.Bg(ui.Hex(0x223344)).Border(ui.Border{Width: 1, Color: ui.Hex(0x88aacc)})
-					case 2:
-						_ = ui.Use(c.KeyInt(i), func() disposeCounter { return disposeCounter{n: &disposes} })
-						h.Bg(ui.Hex(0x556677)).Shadow(ui.Shadow{Blur: 2, Color: ui.HexA(0x00000044)})
-					case 3:
-						sp := ui.SpringFrom(c.KeyInt(i), 0, 1, motion.SpringSnappy)
-						h.Bg(ui.Hex(0x667788)).Opacity(sp)
-					default:
-						h.Bg(ui.Hex(0x334455))
-					}
+					ui.Key(c, i, func() {
+						// Mix literal fills, reactive fills, borders, shadows, springs, Use, and Text across 10k nodes.
+						h := ui.Box(c).Size(ui.Fixed(20), ui.Fixed(4))
+						switch i % 5 {
+						case 0:
+							h.Bg(ui.StateColor(c, col)).Radius(2)
+						case 1:
+							h.Bg(ui.Hex(0x223344)).Border(ui.Border{Width: 1, Color: ui.Hex(0x88aacc)})
+						case 2:
+							_ = ui.Use(c, func() disposeCounter { return disposeCounter{n: &disposes} })
+							h.Bg(ui.Hex(0x556677)).Shadow(ui.Shadow{Blur: 2, Color: ui.HexA(0x00000044)})
+						case 3:
+							sp := ui.SpringFrom(c, 0, 1, motion.SpringSnappy)
+							h.Bg(ui.Hex(0x667788)).Opacity(sp)
+						default:
+							h.Bg(ui.Hex(0x334455))
+						}
+					})
 				}
 			}
 		})
@@ -461,14 +467,18 @@ func TestAuditParityCrossBackend(t *testing.T) {
 					ui.Scope(c, func(c *ui.Ctx) {
 						ui.Row(c).Size(ui.Fill, ui.Fixed(30)).Gap(6).Body(func() {
 							for _, k := range order.Get(c) {
-								ui.Box(c.KeyStr(k)).Size(ui.Fixed(36), ui.Fixed(26)).Radius(4).
-									Bg(ui.Hex(0x557799)).Body(func() {
-									ui.Text(c, k, text.Style{Size: 12}).Fg(ui.Hex(0xffffff))
+								ui.Key(c, k, func() {
+									ui.Box(c).Size(ui.Fixed(36), ui.Fixed(26)).Radius(4).
+										Bg(ui.Hex(0x557799)).Body(func() {
+										ui.Text(c, k, text.Style{Size: 12}).Fg(ui.Hex(0xffffff))
+									})
 								})
 							}
 							if showExtra.Get(c) {
-								ui.Box(c.KeyStr("extra")).Size(ui.Fixed(26), ui.Fixed(26)).
-									Border(ui.Border{Width: 1, Style: scene.BorderDashed, DashPeriod: 6, DashLen: 3, Color: ui.Hex(0xeecc44)})
+								ui.Key(c, "extra", func() {
+									ui.Box(c).Size(ui.Fixed(26), ui.Fixed(26)).
+										Border(ui.Border{Width: 1, Style: scene.BorderDashed, DashPeriod: 6, DashLen: 3, Color: ui.Hex(0xeecc44)})
+								})
 							}
 						})
 					})
@@ -512,21 +522,23 @@ func TestProgressiveBackdropBlurOverScrollDrawsBlurAndBorder(t *testing.T) {
 			scrollSt := ui.NewScrollState()
 			tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 				ui.ZStack(c).Size(ui.Fill, ui.Fill).Bg(ui.Hex(0x0a0f1c)).Body(func() {
-					ui.Col(c.KeyStr("scroll")).Size(ui.Fill, ui.Fill).Clip(ui.ClipRect).
+					ui.Col(c).Size(ui.Fill, ui.Fill).Clip(ui.ClipRect).
 						ScrollState(scrollSt, ui.ScrollOpts{Axes: ui.ScrollVertical}).
 						Body(func() {
 							// High-contrast vertical stripes across the top of the scroll view.
-							ui.Row(c.KeyStr("stripes")).Size(ui.Fill, ui.Px(140)).Body(func() {
+							ui.Row(c).Size(ui.Fill, ui.Px(140)).Body(func() {
 								for i := range 10 {
 									col := ui.Hex(0x0a0f1c)
 									if i%2 == 1 {
 										col = ui.Hex(0xf8fafc)
 									}
-									ui.Box(c.KeyInt(i)).Size(ui.Px(20), ui.Fill).Bg(col)
+									ui.Key(c, i, func() {
+										ui.Box(c).Size(ui.Px(20), ui.Fill).Bg(col)
+									})
 								}
 							})
 						})
-					ui.Row(c.KeyStr("pill")).Size(ui.Px(160), ui.Px(60)).Pos(20, 20).
+					ui.Row(c).Size(ui.Px(160), ui.Px(60)).Pos(20, 20).
 						Bg(ui.RGBA(0.06, 0.09, 0.16, 0.35)).Radius(16).CornerStyle(ui.CornerContinuous).
 						Blur(ui.Blur{Radius: 12, Backdrop: true, Progressive: true, DirY: 1, StartFrac: 0.0}).
 						Border(ui.Border{Width: 2, Color: ui.Hex(0xfbbf24)})
@@ -601,12 +613,12 @@ func TestTransformOriginStaticAnimatedAndHitTest(t *testing.T) {
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		ui.Box(c).Size(ui.Fill, ui.Fill).Bg(ui.Hex(0x000000)).Body(func() {
 			// 1. Static center-pivoted scale 0.5 on 80x40 at (20,20): occupies (40..80, 30..50).
-			ui.Box(c.KeyStr("static")).Pos(20, 20).Size(ui.Px(80), ui.Px(40)).
+			ui.Box(c).Pos(20, 20).Size(ui.Px(80), ui.Px(40)).
 				TransformOrigin(0.5, 0.5).Scale(ui.F(0.5)).Bg(ui.Hex(0x00ff00))
 
 			// 2. Animated/reactive bottom-right (1,1) pivot on 60x40 at (120,20):
 			// at scale=0.5 it anchors bottom-right at (180,60), occupying (150..180, 40..60).
-			ui.Box(c.KeyStr("anim")).Pos(120, 20).Size(ui.Px(60), ui.Px(40)).
+			ui.Box(c).Pos(120, 20).Size(ui.Px(60), ui.Px(40)).
 				TransformOrigin(1, 1).Scale(ui.StateFloat(c, scSt)).
 				OnClick(func(*ui.InputEvent) { hits++ }).
 				Bg(ui.Hex(0xff0000))
@@ -680,12 +692,12 @@ func TestIsolatedBackdropSiblingDrawsForegroundParity(t *testing.T) {
 			scSt := ui.NewState(float32(0.85))
 			tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 				ui.ZStack(c).Size(ui.Fill, ui.Fill).Bg(ui.Hex(0x0A0F1C)).Body(func() {
-					ui.Col(c.KeyStr("desk")).Size(ui.Fill, ui.Fill).Opacity(ui.StateFloat(c, opSt)).Isolate(ui.BlendNormal).
+					ui.Col(c).Size(ui.Fill, ui.Fill).Opacity(ui.StateFloat(c, opSt)).Isolate(ui.BlendNormal).
 						Pad(ui.Edge{Left: 12, Top: 12, Right: 12, Bottom: 12}).
 						Body(func() {
-							ui.Box(c.KeyStr("card")).Size(ui.Px(100), ui.Px(80)).Bg(ui.Hex(0x162033)).Radius(10)
+							ui.Box(c).Size(ui.Px(100), ui.Px(80)).Bg(ui.Hex(0x162033)).Radius(10)
 						})
-					ui.Col(c.KeyStr("fg")).Pos(40, 20).Size(ui.Px(120), ui.Px(100)).
+					ui.Col(c).Pos(40, 20).Size(ui.Px(120), ui.Px(100)).
 						TransformOrigin(0.5, 0.5).Translate(ui.F(-10), ui.F(-5)).Scale(ui.StateFloat(c, scSt)).
 						Bg(ui.Hex(0x38BDF8)).Radius(12).CornerStyle(ui.CornerContinuous).Clip(ui.ClipRounded).
 						Pad(ui.Edge{Left: 12, Top: 10}).

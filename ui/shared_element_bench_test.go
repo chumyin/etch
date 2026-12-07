@@ -15,15 +15,19 @@ func BenchmarkSharedPillSwitch(b *testing.B) {
 		cur := tab.Get(c)
 		ui.Row(c).Size(ui.Px(600), ui.Px(44)).Body(func() {
 			for i := range 6 {
-				ui.Box(c.KeyInt(i)).Size(ui.Px(100), ui.Px(44)).Body(func() {
-					if i == cur {
-						ui.Box(c.KeyStr("pill")).
-							Pos(8, 8).
-							Size(ui.Px(84), ui.Px(28)).
-							Radius(14).
-							Bg(ui.RGBA(0.2, 0.5, 1, 1)).
-							Shared("nav-pill")
-					}
+				ui.Key(c, i, func() {
+					ui.Box(c).Size(ui.Px(100), ui.Px(44)).Body(func() {
+						if i == cur {
+							ui.Key(c, "pill", func() {
+								ui.Box(c).
+									Pos(8, 8).
+									Size(ui.Px(84), ui.Px(28)).
+									Radius(14).
+									Bg(ui.RGBA(0.2, 0.5, 1, 1)).
+									Shared("nav-pill")
+							})
+						}
+					})
 				})
 			}
 		})
@@ -55,16 +59,18 @@ func BenchmarkSharedPortalHeroMorph(b *testing.B) {
 		ui.Box(c).Size(ui.Fill, ui.Fill).Body(func() {
 			ui.Col(c).Size(ui.Px(320), ui.Px(240)).ScrollState(scroll, ui.ScrollOpts{}).Body(func() {
 				for i := range 12 {
-					ui.Box(c.KeyInt(i)).
-						Size(ui.Px(120), ui.Px(64)).
-						Radius(10).
-						Bg(ui.RGBA(0.2, 0.3, 0.4, 1)).
-						SharedInt(i)
+					ui.Key(c, i, func() {
+						ui.Box(c).
+							Size(ui.Px(120), ui.Px(64)).
+							Radius(10).
+							Bg(ui.RGBA(0.2, 0.3, 0.4, 1)).
+							SharedInt(i)
+					})
 				}
 			})
 			ui.Presence(c, open.Get(c), spec, func(c *ui.Ctx, _ ui.PresenceState) {
 				ui.Portal(c, ui.PortalOpts{}).Size(ui.Fill, ui.Fill).Body(func() {
-					ui.Box(c.KeyStr("hero")).
+					ui.Box(c).
 						Pos(80, 40).
 						Size(ui.Px(360), ui.Px(260)).
 						Radius(24).

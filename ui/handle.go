@@ -26,8 +26,7 @@ func newHandleFlag(c *Ctx, kind nodeKind) (Handle, bool) {
 	if c == nil || c.v == nil || c.curParent == 0 {
 		return Handle{}, false
 	}
-	nk := c.consumeNextKey()
-	id, reused := c.v.reconcileChild(c.curParent, nk, kind)
+	id, reused := c.v.reconcileChild(c.curParent, 0, kind)
 	if reused {
 		c.v.resetNodePaintOnReuse(id)
 	}
@@ -834,9 +833,9 @@ func (h Handle) InsetLeft(dp float32) Handle {
 	return h
 }
 
-// AnchorTo floats this node and positions it relative to targetKey,
+// AnchorTo floats this node and positions it relative to the node bound to target,
 // flipping/clamping automatically within viewport bounds unless disabled in opts.
-func (h Handle) AnchorTo(targetKey NodeKey, opts AnchorOpts) Handle {
+func (h Handle) AnchorTo(target *Ref, opts AnchorOpts) Handle {
 	if h.id != 0 {
 		v := h.c.v
 		n := &v.nodes[h.id]
@@ -844,35 +843,6 @@ func (h Handle) AnchorTo(targetKey NodeKey, opts AnchorOpts) Handle {
 		cl := v.allocColdLayout(n)
 		anc := v.allocColdAnchor(cl)
 		anc.node = h.id
-		anc.targetKey = targetKey
-		anc.side = opts.Side
-		anc.align = opts.Align
-		anc.offset = opts.Offset
-		anc.crossOffset = opts.CrossOffset
-		anc.margin = opts.Margin
-		anc.flags = 0
-		if opts.NoFlip {
-			anc.flags |= anchorFlagNoFlip
-		}
-		if opts.NoClamp {
-			anc.flags |= anchorFlagNoClamp
-		}
-		v.setColdAnchorRef(cl.anchorIdx, nil)
-	}
-	return h
-}
-
-// AnchorToRef floats this node and positions it relative to the node bound to target,
-// flipping/clamping automatically within viewport bounds unless disabled in opts.
-func (h Handle) AnchorToRef(target *Ref, opts AnchorOpts) Handle {
-	if h.id != 0 {
-		v := h.c.v
-		n := &v.nodes[h.id]
-		n.flags |= nodeFlagFloat
-		cl := v.allocColdLayout(n)
-		anc := v.allocColdAnchor(cl)
-		anc.node = h.id
-		anc.targetKey = 0
 		anc.side = opts.Side
 		anc.align = opts.Align
 		anc.offset = opts.Offset

@@ -22,16 +22,16 @@ func TestTextScaleEndToEndAndRichTextLiveRelayout(t *testing.T) {
 		seenScale = c.TextScale()
 		seenContrast = c.HighContrast()
 		ui.Col(c).Body(func() {
-			ui.Text(c.KeyStr("plain"), "Hello World", text.Style{Size: 14}).
+			ui.Text(c, "Hello World", text.Style{Size: 14}).
 				OnLayout(func(b, _ geom.RectF) { plainBounds = b })
-			ui.RichText(c.KeyStr("rich"),
+			ui.RichText(c,
 				ui.TextSpan{Text: "Lead ", FontSize: 20},
 				ui.TextSpan{Text: "Body", FontSize: 12},
 			).OnLayout(func(b, _ geom.RectF) { richBounds = b })
 			// Memoized child scope that does NOT read TextScale directly.
 			ui.Scope(c, func(c *ui.Ctx) {
 				_ = tick.Get(c)
-				ui.Text(c.KeyStr("child"), "Scoped", text.Style{Size: 16}).
+				ui.Text(c, "Scoped", text.Style{Size: 16}).
 					OnLayout(func(b, _ geom.RectF) { childScopeBounds = b })
 			})
 		})
@@ -95,7 +95,7 @@ func TestRespectTextScaleFalseOptOut(t *testing.T) {
 
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		seenScale = c.TextScale()
-		ui.Text(c.KeyStr("fixed"), "Constant", text.Style{Size: 16}).
+		ui.Text(c, "Constant", text.Style{Size: 16}).
 			OnLayout(func(b, _ geom.RectF) { bounds = b })
 	}, uitest.TestViewOptions{
 		Width:            300,

@@ -21,7 +21,7 @@ func TestTextStyleInterningDeduplicationAndInvalidation(t *testing.T) {
 		stMain := text.Style{Family: "system-ui", Size: 14, Weight: 500}
 		stBadge := text.Style{Family: "system-ui", Size: 11, Weight: 600}
 		stMuted := text.Style{Family: "system-ui", Size: 13, LineHeight: 1.4}
-		Col(c.KeyStr("root")).Size(Px(400), Hug).Body(func() {
+		Col(c).Size(Px(400), Hug).Body(func() {
 			for i := range 333 {
 				Text(c, fmt.Sprintf("a-%d", i), stMain).NoWrap(true)
 				Text(c, fmt.Sprintf("b-%d", i), stBadge).MaxLines(1)
@@ -70,18 +70,18 @@ func TestTextLayoutCommitParamsParityAndCacheReuse(t *testing.T) {
 		var nest func(depth int)
 		nest = func(depth int) {
 			if depth == 0 {
-				Col(c.KeyStr("leaf")).W(Px(160)).H(Hug).Gap(4).Body(func() {
+				Col(c).W(Px(160)).H(Hug).Gap(4).Body(func() {
 					Text(c, leftStr, st).W(Px(160)).NoWrap(true)
 					Text(c, truncStr, st).W(Px(80)).NoWrap(true).Truncate(TruncateEnd)
 					Text(c, rightStr, st).W(Px(160)).NoWrap(true).TextAlign(text.End)
 				})
 				return
 			}
-			Col(c.KeyStr(fmt.Sprintf("nest-%d", depth))).W(Fill).H(Hug).Body(func() {
+			Col(c).W(Fill).H(Hug).Body(func() {
 				nest(depth - 1)
 			})
 		}
-		Col(c.KeyStr("root")).Size(Px(480), Px(320)).Body(func() {
+		Col(c).Size(Px(480), Px(320)).Body(func() {
 			nest(10)
 		})
 	}, TestViewOptions{Width: 480, Height: 320, Scale: 1, Backend: "software"})
@@ -163,12 +163,14 @@ func TestTextPreLayoutScrollAndMultiScriptCacheParity(t *testing.T) {
 
 	tv, err := NewTestView(func(c *Ctx) {
 		st := text.Style{Family: "system-ui", Size: 13}
-		Col(c.KeyStr("scroll")).Size(Px(480), Px(320)).Clip(ClipRect).Scroll(ScrollOpts{Axes: ScrollVertical}).Gap(6).Body(func() {
+		Col(c).Size(Px(480), Px(320)).Clip(ClipRect).Scroll(ScrollOpts{Axes: ScrollVertical}).Gap(6).Body(func() {
 			for i := 0; i < len(samples); i += 3 {
-				Row(c.KeyStr(fmt.Sprintf("card-%d", i))).W(Fill).H(Px(40)).Gap(8).Body(func() {
-					Text(c, samples[i], st).NoWrap(true)
-					Text(c, samples[i+1], st).NoWrap(true)
-					Text(c, samples[i+2], st).NoWrap(true)
+				Key(c, i, func() {
+					Row(c).W(Fill).H(Px(40)).Gap(8).Body(func() {
+						Text(c, samples[i], st).NoWrap(true)
+						Text(c, samples[i+1], st).NoWrap(true)
+						Text(c, samples[i+2], st).NoWrap(true)
+					})
 				})
 			}
 		})
@@ -198,9 +200,10 @@ func TestTextPreLayoutFlexRowWrappedCacheParity(t *testing.T) {
 
 	tv, err := NewTestView(func(c *Ctx) {
 		st := text.Style{Family: "system-ui", Size: 13}
-		Col(c.KeyStr("root")).W(Px(600)).H(Hug).PadAll(12).Gap(8).Body(func() {
+		Col(c).W(Px(600)).H(Hug).PadAll(12).Gap(8).Body(func() {
 			for i := range count {
-				Row(c.KeyStr(fmt.Sprintf("msg-%d", i))).
+				Key(c, i, func() {
+					Row(c).
 					Size(Fill, Hug).
 					PadXY(12, 10).
 					Gap(12).
@@ -210,6 +213,7 @@ func TestTextPreLayoutFlexRowWrappedCacheParity(t *testing.T) {
 							Text(c, bodies[i], st)
 						})
 					})
+				})
 			}
 		})
 	}, TestViewOptions{Width: 620, Height: 800, Scale: 1, Backend: "software"})
@@ -238,15 +242,17 @@ func TestTextPreLayoutGridWrappedCacheParity(t *testing.T) {
 
 	tv, err := NewTestView(func(c *Ctx) {
 		st := text.Style{Family: "system-ui", Size: 13}
-		Col(c.KeyStr("scroll")).Size(Px(640), Px(480)).Clip(ClipRect).Scroll(ScrollOpts{Axes: ScrollVertical}).PadAll(12).Body(func() {
-			Grid(c.KeyStr("grid")).
+		Col(c).Size(Px(640), Px(480)).Clip(ClipRect).Scroll(ScrollOpts{Axes: ScrollVertical}).PadAll(12).Body(func() {
+			Grid(c).
 				W(Fill).H(Hug).
 				Gap(12).
 				GridCols(TrackFr(1), TrackFr(1), TrackFr(1), TrackFr(1)).
 				Body(func() {
 					for i := range count {
-						Box(c.KeyStr(fmt.Sprintf("cell-%d", i))).Size(Fill, Hug).PadAll(6).Body(func() {
-							Text(c, bodies[i], st)
+						Key(c, i, func() {
+							Box(c).Size(Fill, Hug).PadAll(6).Body(func() {
+								Text(c, bodies[i], st)
+							})
 						})
 					}
 				})
@@ -284,7 +290,7 @@ func TestBuildForSharedBuilderReactiveAndReorder(t *testing.T) {
 				if it.id == 2 {
 					txt = fmt.Sprintf("%s:%d", it.label, item2Count.Get(c))
 				}
-				Text(c.KeyStr("lbl"), txt, text.Style{Size: 13})
+				Text(c, txt, text.Style{Size: 13})
 			})
 		})
 	}, TestViewOptions{Width: 240, Height: 200, Scale: 1, Backend: "software"})
@@ -355,27 +361,13 @@ func TestTextStyleCacheCollisionsAndHits(t *testing.T) {
 	}
 }
 
-func TestDeriveOrdinalKeyParity(t *testing.T) {
-	t.Parallel()
-	for _, sc := range []ScopeID{1, 2, 17, 1024} {
-		base := fnvMixByte(fnvMixU32(fnvOffset64, uint32(sc)), 0)
-		for ord := uint32(1); ord <= 128; ord++ {
-			got := deriveOrdinalKey(base, ord)
-			want := deriveNodeKey(sc, nil, ord)
-			if got != want {
-				t.Fatalf("scope=%d ord=%d: deriveOrdinalKey=%d != deriveNodeKey=%d", sc, ord, got, want)
-			}
-		}
-	}
-}
-
 func TestHandleFontFeatures(t *testing.T) {
 	t.Parallel()
 	useTnum := NewState(false)
 	var lblKey NodeKey
 	tv, err := NewTestView(func(c *Ctx) {
 		st := text.Style{Family: "system-ui", Size: 14}
-		lbl := Text(c.KeyStr("lbl"), "12345", st)
+		lbl := Text(c, "12345", st)
 		if useTnum.Get(c) {
 			lbl.FontFeatures("tnum")
 		}

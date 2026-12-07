@@ -19,7 +19,7 @@ func TestMultiShadowOrderAndClippedParity(t *testing.T) {
 	tv, err := NewTestView(func(c *Ctx) {
 		Box(c).Fill().Bg(Hex(0x000000)).Body(func() {
 			// Unclipped multi-shadow: outer zero-blur red ring + outer blue glow + inset green ring.
-			Box(c.KeyStr("unclipped")).Pos(20, 20).Size(Px(40), Px(40)).
+			Box(c).Pos(20, 20).Size(Px(40), Px(40)).
 				Bg(Hex(0x111827)).
 				Radius(6).
 				CornerStyle(CornerContinuous).
@@ -27,7 +27,7 @@ func TestMultiShadowOrderAndClippedParity(t *testing.T) {
 
 			// Clipped multi-shadow: hosts outer shadows on unclipped outer chunk via syncClippedOuterShadow,
 			// while keeping inset shadow inside clipped layer.
-			Box(c.KeyStr("clipped")).Pos(90, 20).Size(Px(40), Px(40)).
+			Box(c).Pos(90, 20).Size(Px(40), Px(40)).
 				Bg(Hex(0x111827)).
 				Radius(6).
 				CornerStyle(CornerContinuous).
@@ -98,7 +98,7 @@ func TestMultiShadowGrowthShrinkChurnZeroLeak(t *testing.T) {
 	mode := NewState(3)
 	tv, err := NewTestView(func(c *Ctx) {
 		m := mode.Get(c)
-		bx := Box(c.KeyStr("target")).Size(Px(40), Px(40)).Bg(Hex(0x1e293b))
+		bx := Box(c).Size(Px(40), Px(40)).Bg(Hex(0x1e293b))
 		switch m {
 		case 3:
 			bx.Shadows(
@@ -166,7 +166,7 @@ func TestStyleShadowsCornerCursorZOrderAndMerge(t *testing.T) {
 
 	tv, err := NewTestView(func(c *Ctx) {
 		Box(c).Fill().Body(func() {
-			Box(c.KeyStr("styled")).Pos(10, 10).Apply(merged).Bg(Hex(0x0f172a))
+			Box(c).Pos(10, 10).Apply(merged).Bg(Hex(0x0f172a))
 		})
 	}, TestViewOptions{Width: 100, Height: 100, Scale: 1, Backend: "software"})
 	if err != nil {
@@ -212,7 +212,7 @@ func BenchmarkHandleMultiShadowSteady(b *testing.B) {
 
 	tv, err := NewTestView(func(c *Ctx) {
 		_ = tick.Get(c)
-		Box(c.KeyStr("card")).Pos(20, 20).Size(Px(160), Px(90)).
+		Box(c).Pos(20, 20).Size(Px(160), Px(90)).
 			Bg(Hex(0x111827)).
 			Radius(14).
 			CornerStyle(CornerContinuous).

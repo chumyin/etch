@@ -38,29 +38,35 @@ func TestScopePruningKeySwapOver8Slots(t *testing.T) {
 			// swap drops old-0..2 and adds new-0..3 so len(out) >= prevLen.
 			for i := 3; i < 10; i++ {
 				key := fmt.Sprintf("keep-%d", i)
-				_ = Use(c.KeyStr(key), func() testUseDisposer {
-					initCount[key]++
-					return testUseDisposer{key: key, val: i, disposed: disposedCount}
+				Key(c, key, func() {
+					_ = Use(c, func() testUseDisposer {
+						initCount[key]++
+						return testUseDisposer{key: key, val: i, disposed: disposedCount}
+					})
+					_ = Spring(c, float32(i), motion.SpringSpec{Stiffness: 180, Damping: 20})
 				})
-				_ = Spring(c.KeyStr("m-"+key), float32(i), motion.SpringSpec{Stiffness: 180, Damping: 20})
 			}
 			if !isSwapped {
 				for i := 0; i < 3; i++ {
 					key := fmt.Sprintf("old-%d", i)
-					_ = Use(c.KeyStr(key), func() testUseDisposer {
-						initCount[key]++
-						return testUseDisposer{key: key, val: i, disposed: disposedCount}
+					Key(c, key, func() {
+						_ = Use(c, func() testUseDisposer {
+							initCount[key]++
+							return testUseDisposer{key: key, val: i, disposed: disposedCount}
+						})
+						_ = Spring(c, float32(i), motion.SpringSpec{Stiffness: 180, Damping: 20})
 					})
-					_ = Spring(c.KeyStr("m-"+key), float32(i), motion.SpringSpec{Stiffness: 180, Damping: 20})
 				}
 			} else {
 				for i := 0; i < 4; i++ {
 					key := fmt.Sprintf("new-%d", i)
-					_ = Use(c.KeyStr(key), func() testUseDisposer {
-						initCount[key]++
-						return testUseDisposer{key: key, val: i, disposed: disposedCount}
+					Key(c, key, func() {
+						_ = Use(c, func() testUseDisposer {
+							initCount[key]++
+							return testUseDisposer{key: key, val: i, disposed: disposedCount}
+						})
+						_ = Spring(c, float32(i), motion.SpringSpec{Stiffness: 180, Damping: 20})
 					})
-					_ = Spring(c.KeyStr("m-"+key), float32(i), motion.SpringSpec{Stiffness: 180, Damping: 20})
 				}
 			}
 		})
@@ -115,15 +121,16 @@ func TestRichTextToPlainTextReuseClearsSpans(t *testing.T) {
 	tv, err := NewTestView(func(c *Ctx) {
 		rich := useRich.Get(c)
 		Box(c).Fill().Bg(Hex(0x000000)).Body(func() {
-			k := c.KeyStr("label")
-			if rich {
-				RichText(k,
-					TextSpan{Text: "Hello", Color: Hex(0xff0000)},
-					TextSpan{Text: "World", Color: Hex(0x00ff00)},
-				).FontSize(20)
-			} else {
-				Text(k, "HelloWorld", text.Style{Size: 20}).Fg(Hex(0xffffff))
-			}
+			Key(c, "label", func() {
+				if rich {
+					RichText(c,
+						TextSpan{Text: "Hello", Color: Hex(0xff0000)},
+						TextSpan{Text: "World", Color: Hex(0x00ff00)},
+					).FontSize(20)
+				} else {
+					Text(c, "HelloWorld", text.Style{Size: 20}).Fg(Hex(0xffffff))
+				}
+			})
 		})
 	}, TestViewOptions{Width: 180, Height: 60, Scale: 1, Backend: "software"})
 	if err != nil {
@@ -162,7 +169,7 @@ func TestUncontrolledScrollPreservesOffsetOnSnapChange(t *testing.T) {
 
 	tv, err := NewTestView(func(c *Ctx) {
 		pts := snap.Get(c)
-		h := Col(c.KeyStr("unc")).Size(Px(120), Px(80)).Scroll(ScrollOpts{
+		h := Col(c).Size(Px(120), Px(80)).Scroll(ScrollOpts{
 			Axes:        ScrollVertical,
 			SnapPointsY: pts,
 		}).Body(func() {
@@ -205,13 +212,13 @@ func TestScrollCleanupZeroesExprIDs(t *testing.T) {
 			vis = VisibilityCollapsed
 		}
 		Box(c).Size(Px(120), Px(120)).Body(func() {
-			h := Col(c.KeyStr("sc")).Size(Px(120), Px(80)).Visibility(vis).
+			h := Col(c).Size(Px(120), Px(80)).Visibility(vis).
 				ScrollState(st, ScrollOpts{Axes: ScrollVertical}).
 				Body(func() {
 					Box(c).Size(Px(120), Px(240)).Bg(Hex(0x334155))
 				})
 			scrollNodeID = h.id
-			Box(c.KeyStr("bar")).Pos(0, 0).Size(Px(10), Px(10)).TranslateY(st.ProgressY(c).Mul(c, 40)).Bg(Hex(0x38bdf8))
+			Box(c).Pos(0, 0).Size(Px(10), Px(10)).TranslateY(st.ProgressY(c).Mul(c, 40)).Bg(Hex(0x38bdf8))
 		})
 	}, TestViewOptions{Width: 120, Height: 120, Scale: 1, Backend: "software"})
 	if err != nil {
@@ -250,7 +257,7 @@ func TestDirectChildStickySpansScrollContent(t *testing.T) {
 			ScrollState(st, ScrollOpts{Axes: ScrollVertical}).
 			Body(func() {
 				// Direct child of Scroll container (parent == scrollID): contentH is 300.
-				Box(c.KeyStr("hdr")).Size(Px(100), Px(20)).Bg(Hex(0x0000ff)).Sticky(StickyTop(0))
+				Box(c).Size(Px(100), Px(20)).Bg(Hex(0x0000ff)).Sticky(StickyTop(0))
 				Box(c).Size(Px(100), Px(280)).Bg(Hex(0x00ff00))
 			})
 	}, TestViewOptions{Width: 100, Height: 100, Scale: 1, Backend: "software"})
@@ -292,7 +299,7 @@ func TestAnchorToTracksGPUScrollOnDirtyMotion(t *testing.T) {
 					Box(c).Size(Px(100), Px(200)).Bg(Hex(0x111111))
 				})
 			Box(c).Size(Px(20), Px(20)).Bg(Hex(0xff0000)).
-				AnchorToRef(targetRef, AnchorOpts{Side: AnchorRight, Align: AnchorStart, Offset: 4})
+				AnchorTo(targetRef, AnchorOpts{Side: AnchorRight, Align: AnchorStart, Offset: 4})
 		})
 	}, TestViewOptions{Width: 160, Height: 160, Scale: 1, Backend: "software"})
 	if err != nil {
@@ -334,12 +341,12 @@ func TestNestedResponsiveSettlesInOneFrame(t *testing.T) {
 
 	tv, err := NewTestView(func(c *Ctx) {
 		Box(c).Size(Px(200), Px(100)).Body(func() {
-			Responsive(c.KeyStr("outer"), func(c *Ctx, ow, oh float32) {
+			Responsive(c, func(c *Ctx, ow, oh float32) {
 				if ow <= 0 || oh <= 0 {
 					return
 				}
 				Box(c).Size(Px(ow-40), Px(oh-20)).Body(func() {
-					Responsive(c.KeyStr("inner"), func(c *Ctx, iw, ih float32) {
+					Responsive(c, func(c *Ctx, iw, ih float32) {
 						innerBuilds++
 						innerW, innerH = iw, ih
 						Box(c).Fill().Bg(Hex(0x22c55e))
@@ -368,15 +375,15 @@ func TestScrollStateOffsetXAndProgressX(t *testing.T) {
 
 	tv, err := NewTestView(func(c *Ctx) {
 		ZStack(c).Size(Px(100), Px(60)).Bg(Hex(0x000000)).Body(func() {
-			Row(c.KeyStr("hscroll")).Size(Px(100), Px(60)).
+			Row(c).Size(Px(100), Px(60)).
 				ScrollState(st, ScrollOpts{Axes: ScrollHorizontal}).
 				Body(func() {
 					Box(c).Size(Px(300), Px(60)).Bg(Hex(0x1e293b))
 				})
 			// Knob moves X from 0 -> 80 via ProgressX (maxX = 200), while second indicator uses OffsetX*0.25.
-			Box(c.KeyStr("progKnob")).Pos(0, 10).Size(Px(10), Px(10)).
+			Box(c).Pos(0, 10).Size(Px(10), Px(10)).
 				TranslateX(st.ProgressX(c).Mul(c, 80)).Bg(Hex(0xff0000))
-			Box(c.KeyStr("offKnob")).Pos(0, 35).Size(Px(10), Px(10)).
+			Box(c).Pos(0, 35).Size(Px(10), Px(10)).
 				TranslateX(st.OffsetX(c).Mul(c, 0.25)).Bg(Hex(0x00ff00))
 		})
 	}, TestViewOptions{Width: 100, Height: 60, Scale: 1, Backend: "software"})
@@ -417,22 +424,23 @@ func TestLongSessionChurnZeroLeaks(t *testing.T) {
 	tv, err := NewTestView(func(c *Ctx) {
 		on := showInner.Get(c)
 		// Persistent outer Grid ensures v.liveGrids stays > 0 so gridTracks compaction is exercised.
-		Grid(c.KeyStr("outer-grid")).GridCols(TrackFr(1), TrackFr(1)).GridRows(TrackFr(1)).Size(Px(240), Px(160)).Body(func() {
+		Grid(c).GridCols(TrackFr(1), TrackFr(1)).GridRows(TrackFr(1)).Size(Px(240), Px(160)).Body(func() {
 			Box(c).Bg(Hex(0x0f172a))
 			if on {
-				Box(c.KeyStr("churn-host")).Body(func() {
-					Task(c, "churn-task", func(ctx context.Context) {
-						<-ctx.Done()
-					})
-					Presence(c, true, TransitionSpec{Duration: 0}, func(c *Ctx, _ PresenceState) {
-						Col(c).Size(Px(120), Px(100)).
-							BgBrush(grad).
-							BackdropFilters(FilterBlur(8)).
-							Shadow(Shadow{Blur: 4, Color: RGBA(0, 0, 0, 0.5)}).
-							ScrollState(scrollSt, ScrollOpts{Axes: ScrollVertical}).
-							Body(func() {
-								Box(c).Size(Px(120), Px(20)).Sticky(StickyTop(0))
-								Grid(c.KeyStr("inner-grid")).
+				Key(c, "churn", func() {
+					Box(c).Body(func() {
+						Task(c, "churn-task", func(ctx context.Context) {
+							<-ctx.Done()
+						})
+						Presence(c, true, TransitionSpec{Duration: 0}, func(c *Ctx, _ PresenceState) {
+							Col(c).Size(Px(120), Px(100)).
+								BgBrush(grad).
+								BackdropFilters(FilterBlur(8)).
+								Shadow(Shadow{Blur: 4, Color: RGBA(0, 0, 0, 0.5)}).
+								ScrollState(scrollSt, ScrollOpts{Axes: ScrollVertical}).
+								Body(func() {
+									Box(c).Size(Px(120), Px(20)).Sticky(StickyTop(0))
+									Grid(c).
 									GridCols(TrackFixed(40), TrackFr(1)).GridRows(TrackFixed(20), TrackFixed(20)).
 									Body(func() {
 										Box(c).Size(Px(40), Px(20))
@@ -441,6 +449,7 @@ func TestLongSessionChurnZeroLeaks(t *testing.T) {
 							})
 					})
 					Portal(c, PortalOpts{Modal: false}).Size(Px(60), Px(30)).Bg(Hex(0x1e293b))
+				})
 				})
 			}
 		})

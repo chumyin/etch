@@ -148,28 +148,30 @@ func newEditorLongDocScenario(tb testing.TB, backend string, rec *probe.Recorder
 	tv, err := workloadNewView(backend, rec, func(c *ui.Ctx) {
 		s.rootBuilds++
 		ui.Col(c).Size(ui.Fill, ui.Fill).Bg(bgRoot).Body(func() {
-			ui.Row(c.KeyStr("top")).Size(ui.Fill, ui.Px(46)).Bg(bgRail).
+			ui.Row(c).Size(ui.Fill, ui.Px(46)).Bg(bgRail).
 				Pad(ui.Edge{Left: 20, Right: 20, Top: 12}).Gap(12).
 				Body(func() {
 					ui.Text(c, fmt.Sprintf("Editor — Long Wrapped Document Edit (%d KiB)", docKB), text.Style{Size: 14}).Fg(fg)
 					ui.Spacer(c)
 					ui.Text(c, "Mid-Doc IME Composition + Wrapped CJK/ASCII", text.Style{Size: 12}).Fg(muted)
 				})
-			ui.Row(c.KeyStr("body")).Size(ui.Fill, ui.Fill).Body(func() {
-				ui.Col(c.KeyStr("outline")).Size(ui.Px(220), ui.Fill).Bg(bgRail).
+			ui.Row(c).Size(ui.Fill, ui.Fill).Body(func() {
+				ui.Col(c).Size(ui.Px(220), ui.Fill).Bg(bgRail).
 					Pad(ui.Edge{Left: 14, Top: 16, Right: 14}).Gap(6).
 					Body(func() {
 						for i := range 14 {
-							ui.Box(c.KeyInt(i)).Size(ui.Fill, ui.Px(26)).Bg(bgPaper).Radius(5).
-								Pad(ui.Edge{Left: 10, Top: 5}).
-								Body(func() { ui.Text(c, workloadOutlineLabels[i], text.Style{Size: 11}).Fg(muted) })
+							ui.Key(c, i, func() {
+								ui.Box(c).Size(ui.Fill, ui.Px(26)).Bg(bgPaper).Radius(5).
+									Pad(ui.Edge{Left: 10, Top: 5}).
+									Body(func() { ui.Text(c, workloadOutlineLabels[i], text.Style{Size: 11}).Fg(muted) })
+							})
 						}
 					})
-				ui.Col(c.KeyStr("docScroll")).Size(ui.Fill, ui.Fill).Clip(ui.ClipRect).
+				ui.Col(c).Size(ui.Fill, ui.Fill).Clip(ui.ClipRect).
 					ScrollState(s.scrollSt, ui.ScrollOpts{Axes: ui.ScrollVertical}).
 					Pad(ui.Edge{Left: 32, Right: 32, Top: 20, Bottom: 20}).
 					Body(func() {
-						s.editorKey = ui.Box(c.KeyStr("longEditor")).Size(ui.Px(760), ui.Hug).RelayoutBoundary().
+						s.editorKey = ui.Box(c).Size(ui.Px(760), ui.Hug).RelayoutBoundary().
 							Bg(bgPaper).Radius(12).Border(ui.Border{Width: 1, Color: ui.Hex(0x243249)}).
 							Pad(ui.Edge{Left: 28, Top: 24, Right: 28, Bottom: 24}).
 							Focusable().TextInput(s.ime, input.TextPurposeNormal).
@@ -259,19 +261,19 @@ func newEditorThemeMorphScenario(tb testing.TB, backend string, rec *probe.Recor
 		acc := ui.Mix(c, lightAccent, darkAccent, t)
 
 		ui.Col(c).Size(ui.Fill, ui.Fill).Bg(bgRoot).Body(func() {
-			ui.Row(c.KeyStr("bar")).Size(ui.Fill, ui.Px(48)).Bg(bgPaper).
+			ui.Row(c).Size(ui.Fill, ui.Px(48)).Bg(bgPaper).
 				Border(ui.Border{Sides: [4]float32{0, 0, 1, 0}, Color: bd}).
 				Pad(ui.Edge{Left: 24, Right: 24, Top: 12}).Gap(12).
 				Body(func() {
 					ui.Text(c, "Editor — 360ms Theme Color Morph (Rich Text)", text.Style{Size: 15, Weight: 600}).Fg(ink)
 					ui.Spacer(c)
-					ui.Box(c.KeyStr("pill")).Size(ui.Px(110), ui.Px(24)).Bg(acc).Radius(12).
+					ui.Box(c).Size(ui.Px(110), ui.Px(24)).Bg(acc).Radius(12).
 						Pad(ui.Edge{Left: 12, Top: 4}).
 						Body(func() { ui.Text(c, "Oklab Mix", text.Style{Size: 11}).Fg(bgPaper) })
 				})
-			ui.Row(c.KeyStr("workspace")).Size(ui.Fill, ui.Fill).Pad(ui.Edge{Left: 24, Right: 24, Top: 18}).Gap(20).
+			ui.Row(c).Size(ui.Fill, ui.Fill).Pad(ui.Edge{Left: 24, Right: 24, Top: 18}).Gap(20).
 				Body(func() {
-					ui.Col(c.KeyStr("page")).Size(ui.Fill, ui.Fill).Bg(bgPaper).Radius(14).
+					ui.Col(c).Size(ui.Fill, ui.Fill).Bg(bgPaper).Radius(14).
 						Border(ui.Border{Width: 1, Color: bd}).
 						Pad(ui.Edge{Left: 28, Right: 28, Top: 22, Bottom: 22}).Gap(12).
 						Body(func() {
@@ -280,17 +282,19 @@ func newEditorThemeMorphScenario(tb testing.TB, backend string, rec *probe.Recor
 									TextOpts(ui.TextOpts{Spans: spans[i]}).Fg(ink)
 							}
 						})
-					ui.Col(c.KeyStr("rail")).Size(ui.Px(180), ui.Fill).Bg(bgPaper).Radius(12).
+					ui.Col(c).Size(ui.Px(180), ui.Fill).Bg(bgPaper).Radius(12).
 						Border(ui.Border{Width: 1, Color: bd}).
 						Pad(ui.Edge{Left: 14, Top: 14}).Gap(8).
 						Body(func() {
 							ui.Text(c, "OUTLINE RAILS", text.Style{Size: 11, Weight: 700}).Fg(acc)
 							for i := range 12 {
-								ui.Row(c.KeyInt(100+i)).Size(ui.Fill, ui.Px(20)).Gap(8).Align(ui.AlignStart, ui.AlignCenter).
-									Body(func() {
-										ui.Box(c.KeyInt(200+i)).Size(ui.Px(14), ui.Px(3)).Radius(2).Bg(acc)
-										ui.Text(c, workloadOutlineLabels[i], text.Style{Size: 11}).Fg(muted)
-									})
+								ui.Key(c, i, func() {
+									ui.Row(c).Size(ui.Fill, ui.Px(20)).Gap(8).Align(ui.AlignStart, ui.AlignCenter).
+										Body(func() {
+											ui.Box(c).Size(ui.Px(14), ui.Px(3)).Radius(2).Bg(acc)
+											ui.Text(c, workloadOutlineLabels[i], text.Style{Size: 11}).Fg(muted)
+										})
+								})
 							}
 						})
 				})
@@ -354,25 +358,27 @@ func newEditorDeskPageScenario(tb testing.TB, backend string, rec *probe.Recorde
 		deskOp := ui.Lerp(c, 1.0, 0.35, t)
 
 		ui.ZStack(c).Size(ui.Fill, ui.Fill).Bg(bgDesk).Body(func() {
-			ui.Col(c.KeyStr("deskGrid")).Size(ui.Fill, ui.Fill).Opacity(deskOp).Isolate(ui.BlendNormal).
+			ui.Col(c).Size(ui.Fill, ui.Fill).Opacity(deskOp).Isolate(ui.BlendNormal).
 				Pad(ui.Edge{Left: 28, Top: 24, Right: 28, Bottom: 24}).Gap(16).
 				Body(func() {
 					ui.Text(c, "Incipit Desk (12 Live Document Thumbnails)", text.Style{Size: 16, Weight: 600}).Fg(fg)
 					ui.Wrap(c).Size(ui.Fill, ui.Fill).Gap(16).Body(func() {
 						for i := range 12 {
-							ui.Col(c.KeyInt(i)).Size(ui.Px(280), ui.Px(190)).Bg(bgThumb).Radius(14).CornerStyle(ui.CornerContinuous).Clip(ui.ClipRounded).
-								Border(ui.Border{Width: 1, Color: ui.Hex(0x243249)}).
-								Pad(ui.Edge{Left: 16, Top: 14, Right: 16, Bottom: 12}).Gap(8).
-								Body(func() {
-									ui.Text(c, fmt.Sprintf("Notebook %02d", i+1), text.Style{Size: 14, Weight: 600}).Fg(fg)
-									ui.Text(c, paras[i%len(paras)], text.Style{Size: 11, LineHeight: 1.45}).Fg(muted).
-										TextOpts(ui.TextOpts{MaxLines: 4, Truncate: ui.TruncateEnd})
-								})
+							ui.Key(c, i, func() {
+								ui.Col(c).Size(ui.Px(280), ui.Px(190)).Bg(bgThumb).Radius(14).CornerStyle(ui.CornerContinuous).Clip(ui.ClipRounded).
+									Border(ui.Border{Width: 1, Color: ui.Hex(0x243249)}).
+									Pad(ui.Edge{Left: 16, Top: 14, Right: 16, Bottom: 12}).Gap(8).
+									Body(func() {
+										ui.Text(c, fmt.Sprintf("Notebook %02d", i+1), text.Style{Size: 14, Weight: 600}).Fg(fg)
+										ui.Text(c, paras[i%len(paras)], text.Style{Size: 11, LineHeight: 1.45}).Fg(muted).
+											TextOpts(ui.TextOpts{MaxLines: 4, Truncate: ui.TruncateEnd})
+									})
+							})
 						}
 					})
 				})
 
-			ui.Col(c.KeyStr("activePage")).Size(ui.Px(900), ui.Px(700)).Pos(190, 50).
+			ui.Col(c).Size(ui.Px(900), ui.Px(700)).Pos(190, 50).
 				TransformOrigin(0.5, 0.5).Translate(dx, dy).Scale(sc).
 				Bg(bgPaper).Radius(18).CornerStyle(ui.CornerContinuous).Clip(ui.ClipRounded).
 				Shadow(ui.Shadow{Color: ui.RGBA(0, 0, 0, 0.48), Blur: 30, OffsetY: 14}).
@@ -384,7 +390,7 @@ func newEditorDeskPageScenario(tb testing.TB, backend string, rec *probe.Recorde
 						ui.Text(c, paras[i], text.Style{Size: 14, LineHeight: 1.43}).
 							TextOpts(ui.TextOpts{Spans: spans[i]}).Fg(fg)
 					}
-					ui.Box(c.KeyStr("codeCard")).Size(ui.Fill, ui.Px(74)).Bg(ui.Hex(0x0B1120)).Radius(10).
+					ui.Box(c).Size(ui.Fill, ui.Px(74)).Bg(ui.Hex(0x0B1120)).Radius(10).
 						Border(ui.Border{Width: 1, Color: ui.Hex(0x334155)}).Pad(ui.Edge{Left: 14, Top: 12}).
 						Body(func() {
 							ui.Text(c, "func (s *Scene) RetainScalePhase(scale float32) { /* steady */ }", text.Style{Family: "Menlo", Size: 12}).Fg(ui.Hex(0x38BDF8))
@@ -434,7 +440,7 @@ func newEditorProgressiveGlassScenario(tb testing.TB, backend string, rec *probe
 	tv, err := workloadNewView(backend, rec, func(c *ui.Ctx) {
 		s.rootBuilds++
 		ui.ZStack(c).Size(ui.Fill, ui.Fill).Bg(bgRoot).Body(func() {
-			ui.Col(c.KeyStr("docScroll")).Size(ui.Fill, ui.Fill).Clip(ui.ClipRect).
+			ui.Col(c).Size(ui.Fill, ui.Fill).Clip(ui.ClipRect).
 				ScrollState(s.scrollSt, ui.ScrollOpts{Axes: ui.ScrollVertical}).
 				Pad(ui.Edge{Left: 200, Right: 200, Top: 90, Bottom: 100}).Gap(14).
 				Body(func() {
@@ -442,18 +448,20 @@ func newEditorProgressiveGlassScenario(tb testing.TB, backend string, rec *probe
 						if i%6 == 0 {
 							ui.Text(c, workloadOutlineLabels[(i/6)%len(workloadOutlineLabels)], text.Style{Size: 18, Weight: 700}).Fg(ui.Hex(0x38BDF8))
 						}
-						ui.Box(c.KeyInt(i)).Size(ui.Fill, ui.Hug).Bg(bgCard).Radius(10).
-							Border(ui.Border{Width: 1, Color: ui.Hex(0x243249)}).
-							Pad(ui.Edge{Left: 18, Right: 18, Top: 12, Bottom: 12}).
-							Body(func() {
-								ui.Text(c, paras[i], text.Style{Size: 14, LineHeight: 1.43}).
-									TextOpts(ui.TextOpts{Spans: spans[i]}).Fg(fg)
-							})
+						ui.Key(c, i, func() {
+							ui.Box(c).Size(ui.Fill, ui.Hug).Bg(bgCard).Radius(10).
+								Border(ui.Border{Width: 1, Color: ui.Hex(0x243249)}).
+								Pad(ui.Edge{Left: 18, Right: 18, Top: 12, Bottom: 12}).
+								Body(func() {
+									ui.Text(c, paras[i], text.Style{Size: 14, LineHeight: 1.43}).
+										TextOpts(ui.TextOpts{Spans: spans[i]}).Fg(fg)
+								})
+						})
 					}
 				})
 
 			// Top progressive frosted backdrop pill header
-			ui.Row(c.KeyStr("topPill")).Size(ui.Px(680), ui.Px(54)).Pos(300, 14).
+			ui.Row(c).Size(ui.Px(680), ui.Px(54)).Pos(300, 14).
 				Bg(ui.RGBA(0.06, 0.09, 0.16, 0.62)).Radius(24).CornerStyle(ui.CornerContinuous).
 				Blur(ui.Blur{Radius: 14, Backdrop: true, Progressive: true, DirY: 1, StartFrac: 0.1}).
 				Shadow(ui.Shadow{Color: ui.RGBA(0, 0, 0, 0.35), Blur: 18, OffsetY: 6}).
@@ -466,7 +474,7 @@ func newEditorProgressiveGlassScenario(tb testing.TB, backend string, rec *probe
 				})
 
 			// Bottom progressive scroll-edge fade dock
-			ui.Row(c.KeyStr("botDock")).Size(ui.Px(460), ui.Px(52)).Pos(410, 732).
+			ui.Row(c).Size(ui.Px(460), ui.Px(52)).Pos(410, 732).
 				Bg(ui.RGBA(0.07, 0.11, 0.2, 0.65)).Radius(22).CornerStyle(ui.CornerContinuous).
 				Blur(ui.Blur{Radius: 12, Backdrop: true, Progressive: true, DirY: -1, StartFrac: 0.15}).
 				Border(ui.Border{Width: 1, Color: ui.RGBA(1, 1, 1, 0.18)}).
@@ -528,32 +536,34 @@ func newEditorMathFormulaScenario(tb testing.TB, backend string, rec *probe.Reco
 	tv, err := workloadNewView(backend, rec, func(c *ui.Ctx) {
 		s.rootBuilds++
 		ui.Col(c).Size(ui.Fill, ui.Fill).Bg(bgRoot).Body(func() {
-			ui.Row(c.KeyStr("bar")).Size(ui.Fill, ui.Px(46)).Bg(ui.Hex(0x0F172A)).
+			ui.Row(c).Size(ui.Fill, ui.Px(46)).Bg(ui.Hex(0x0F172A)).
 				Pad(ui.Edge{Left: 24, Top: 13}).
 				Body(func() {
 					ui.Text(c, "Editor — 48 Dense Cubic/Quad Bezier Math Formula Cards", text.Style{Size: 15, Weight: 600}).Fg(fg)
 				})
-			ui.Col(c.KeyStr("formulaScroll")).Size(ui.Fill, ui.Fill).Clip(ui.ClipRect).
+			ui.Col(c).Size(ui.Fill, ui.Fill).Clip(ui.ClipRect).
 				ScrollState(s.scrollSt, ui.ScrollOpts{Axes: ui.ScrollVertical}).
 				Pad(ui.Edge{Left: 180, Right: 180, Top: 16, Bottom: 16}).Gap(12).
 				Body(func() {
 					for i := range 48 {
 						g := variants[i%len(variants)]
-						ui.Row(c.KeyInt(i)).Size(ui.Fill, ui.Px(88)).Bg(bgCard).Radius(12).
-							Border(ui.Border{Width: 1, Color: ui.Hex(0x243249)}).
-							Pad(ui.Edge{Left: 18, Right: 18, Top: 10}).Gap(18).
-							Draw(func(p *paint.Painter, _ geom.RectF) {
-								p.PushTranslate(420, 8)
-								p.FillPath(g.fills, paint.FillNonZero, pathColor)
-								p.StrokePath(g.strokes, 2.0, strokeColor)
-								p.PopTransform()
-							}).
-							Body(func() {
-								ui.Col(c.KeyInt(1000+i)).Size(ui.Px(380), ui.Fill).Gap(4).Body(func() {
-									ui.Text(c, fmt.Sprintf("Equation (%d): Variational Energy Integral", i+1), text.Style{Size: 13, Weight: 600}).Fg(fg)
-									ui.Text(c, "Cubic + quadratic Bezier glyph outlines, summation, & curve plot", text.Style{Size: 11}).Fg(ui.Hex(0x94A3B8))
+						ui.Key(c, i, func() {
+							ui.Row(c).Size(ui.Fill, ui.Px(88)).Bg(bgCard).Radius(12).
+								Border(ui.Border{Width: 1, Color: ui.Hex(0x243249)}).
+								Pad(ui.Edge{Left: 18, Right: 18, Top: 10}).Gap(18).
+								Draw(func(p *paint.Painter, _ geom.RectF) {
+									p.PushTranslate(420, 8)
+									p.FillPath(g.fills, paint.FillNonZero, pathColor)
+									p.StrokePath(g.strokes, 2.0, strokeColor)
+									p.PopTransform()
+								}).
+								Body(func() {
+									ui.Col(c).Size(ui.Px(380), ui.Fill).Gap(4).Body(func() {
+										ui.Text(c, fmt.Sprintf("Equation (%d): Variational Energy Integral", i+1), text.Style{Size: 13, Weight: 600}).Fg(fg)
+										ui.Text(c, "Cubic + quadratic Bezier glyph outlines, summation, & curve plot", text.Style{Size: 11}).Fg(ui.Hex(0x94A3B8))
+									})
 								})
-							})
+						})
 					}
 				})
 		})
@@ -605,21 +615,23 @@ func newEditorCJKAtlasScenario(tb testing.TB, backend string, rec *probe.Recorde
 	tv, err := workloadNewView(backend, rec, func(c *ui.Ctx) {
 		s.rootBuilds++
 		ui.Col(c).Size(ui.Fill, ui.Fill).Bg(bgRoot).Body(func() {
-			ui.Row(c.KeyStr("bar")).Size(ui.Fill, ui.Px(46)).Bg(ui.Hex(0x0F172A)).
+			ui.Row(c).Size(ui.Fill, ui.Px(46)).Bg(ui.Hex(0x0F172A)).
 				Pad(ui.Edge{Left: 24, Top: 13}).
 				Body(func() {
 					ui.Text(c, "Editor — High-Diversity CJK Glyph Atlas Scroll (120 Blocks)", text.Style{Size: 15}).Fg(fg)
 				})
-			ui.Col(c.KeyStr("cjkScroll")).Size(ui.Fill, ui.Fill).Clip(ui.ClipRect).
+			ui.Col(c).Size(ui.Fill, ui.Fill).Clip(ui.ClipRect).
 				ScrollState(s.scrollSt, ui.ScrollOpts{Axes: ui.ScrollVertical}).
 				Pad(ui.Edge{Left: 120, Right: 120, Top: 16, Bottom: 16}).Gap(10).
 				Body(func() {
 					for i := range texts {
 						st := text.Style{Size: sizes[i%4], Weight: weights[(i/2)%4], Italic: i%5 == 0, LineHeight: 1.45}
-						ui.Box(c.KeyInt(i)).Size(ui.Fill, ui.Hug).Bg(bgCard).Radius(8).
-							Border(ui.Border{Width: 1, Color: ui.Hex(0x243249)}).
-							Pad(ui.Edge{Left: 16, Right: 16, Top: 12, Bottom: 12}).
-							Body(func() { ui.Text(c, texts[i], st).Fg(fg) })
+						ui.Key(c, i, func() {
+							ui.Box(c).Size(ui.Fill, ui.Hug).Bg(bgCard).Radius(8).
+								Border(ui.Border{Width: 1, Color: ui.Hex(0x243249)}).
+								Pad(ui.Edge{Left: 16, Right: 16, Top: 12, Bottom: 12}).
+								Body(func() { ui.Text(c, texts[i], st).Fg(fg) })
+						})
 					}
 				})
 		})
@@ -685,27 +697,31 @@ func newEditorCanvasPanScenario(tb testing.TB, backend string, rec *probe.Record
 		px := ui.StateFloat(c, s.panX)
 		py := ui.StateFloat(c, s.panY)
 		ui.ZStack(c).Size(ui.Fill, ui.Fill).Bg(bgRoot).Clip(ui.ClipRect).Body(func() {
-			ui.Col(c.KeyStr("panCanvas")).Size(ui.Px(cols*(cardW+gap)), ui.Px(rows*(cardH+gap))).
+			ui.Col(c).Size(ui.Px(cols*(cardW+gap)), ui.Px(rows*(cardH+gap))).
 				Translate(px, py).Gap(gap).
 				Body(func() {
 					for r := range rows {
-						ui.Row(c.KeyInt(10000+r)).Size(ui.Fill, ui.Px(cardH)).Gap(gap).Body(func() {
-							for col := range cols {
-								idx := r*cols + col
-								ui.Col(c.KeyInt(idx)).Size(ui.Px(cardW), ui.Px(cardH)).
-									Bg(bgCard).Radius(10).Border(ui.Border{Width: 1, Color: bdCard}).
-									Pad(ui.Edge{Left: 12, Right: 12, Top: 10, Bottom: 10}).Gap(4).
-									Cursor(input.CursorPointer).OnClick(workloadNoopClick).
-									Body(func() {
-										ui.Text(c, titles[idx], text.Style{Size: 12, Weight: 600}).Fg(fg)
-										ui.Text(c, "Spatial grid + GPU pan node", text.Style{Size: 10}).Fg(muted)
+						ui.Key(c, r, func() {
+							ui.Row(c).Size(ui.Fill, ui.Px(cardH)).Gap(gap).Body(func() {
+								for col := range cols {
+									idx := r*cols + col
+									ui.Key(c, col, func() {
+										ui.Col(c).Size(ui.Px(cardW), ui.Px(cardH)).
+											Bg(bgCard).Radius(10).Border(ui.Border{Width: 1, Color: bdCard}).
+											Pad(ui.Edge{Left: 12, Right: 12, Top: 10, Bottom: 10}).Gap(4).
+											Cursor(input.CursorPointer).OnClick(workloadNoopClick).
+											Body(func() {
+												ui.Text(c, titles[idx], text.Style{Size: 12, Weight: 600}).Fg(fg)
+												ui.Text(c, "Spatial grid + GPU pan node", text.Style{Size: 10}).Fg(muted)
+											})
 									})
-							}
+								}
+							})
 						})
 					}
 				})
 
-			ui.Row(c.KeyStr("canvasHud")).Size(ui.Px(540), ui.Px(48)).Pos(370, 16).
+			ui.Row(c).Size(ui.Px(540), ui.Px(48)).Pos(370, 16).
 				Bg(ui.RGBA(0.06, 0.09, 0.16, 0.62)).Radius(22).CornerStyle(ui.CornerContinuous).
 				Blur(ui.Blur{Radius: 14, Backdrop: true, Progressive: true, DirY: 1, StartFrac: 0.1}).
 				Shadow(ui.Shadow{Color: ui.RGBA(0, 0, 0, 0.35), Blur: 16, OffsetY: 6}).
@@ -775,19 +791,21 @@ func newEditorScrollChoreoScenario(tb testing.TB, backend string, rec *probe.Rec
 	tv, err := workloadNewView(backend, rec, func(c *ui.Ctx) {
 		s.rootBuilds++
 		ui.ZStack(c).Size(ui.Fill, ui.Fill).Bg(bgRoot).Body(func() {
-			ui.Col(c.KeyStr("choreoScroll")).Size(ui.Fill, ui.Fill).Clip(ui.ClipRect).
+			ui.Col(c).Size(ui.Fill, ui.Fill).Clip(ui.ClipRect).
 				ScrollState(s.scrollSt, ui.ScrollOpts{Axes: ui.ScrollVertical}).
 				Pad(ui.Edge{Left: 180, Right: 180, Top: 96, Bottom: 80}).Gap(12).
 				Body(func() {
 					for i := range paras {
-						ui.Box(c.KeyInt(i)).Size(ui.Fill, ui.Hug).
-							Bg(ui.Mix(c, bgCardA, bgCardB, ui.F(float32(i%5)*0.2))).
-							Radius(10).Border(ui.Border{Width: 1, Color: ui.Hex(0x243249)}).
-							Pad(ui.Edge{Left: 16, Right: 16, Top: 12, Bottom: 12}).
-							Body(func() {
-								ui.Text(c, paras[i], text.Style{Size: 13, LineHeight: 1.42}).
-									TextOpts(ui.TextOpts{Spans: spans[i]}).Fg(fg)
-							})
+						ui.Key(c, i, func() {
+							ui.Box(c).Size(ui.Fill, ui.Hug).
+								Bg(ui.Mix(c, bgCardA, bgCardB, ui.F(float32(i%5)*0.2))).
+								Radius(10).Border(ui.Border{Width: 1, Color: ui.Hex(0x243249)}).
+								Pad(ui.Edge{Left: 16, Right: 16, Top: 12, Bottom: 12}).
+								Body(func() {
+									ui.Text(c, paras[i], text.Style{Size: 13, LineHeight: 1.42}).
+										TextOpts(ui.TextOpts{Spans: spans[i]}).Fg(fg)
+								})
+						})
 					}
 				})
 
@@ -795,7 +813,7 @@ func newEditorScrollChoreoScenario(tb testing.TB, backend string, rec *probe.Rec
 			frac := s.scrollSt.ProgressY(c)
 			badgeCol := ui.Mix(c, accentA, accentB, frac)
 
-			ui.Col(c.KeyStr("choreoHeader")).Size(ui.Px(840), ui.Px(72)).Pos(220, 14).
+			ui.Col(c).Size(ui.Px(840), ui.Px(72)).Pos(220, 14).
 				TransformOrigin(0.5, 0).
 				ScaleXY(ui.F(1), frac.Remap(c, 0, 1, 1.0, 50.0/72.0)).
 				Opacity(frac.Remap(c, 0, 1, 1.0, 0.82)).
@@ -804,10 +822,10 @@ func newEditorScrollChoreoScenario(tb testing.TB, backend string, rec *probe.Rec
 				Border(ui.Border{Width: 1, Color: ui.RGBA(1, 1, 1, 0.18)}).
 				Pad(ui.Edge{Left: 20, Right: 20, Top: 10, Bottom: 8}).Gap(6).
 				Body(func() {
-					ui.Row(c.KeyStr("hdrTop")).Size(ui.Fill, ui.Hug).Gap(10).Align(ui.AlignStart, ui.AlignCenter).Body(func() {
+					ui.Row(c).Size(ui.Fill, ui.Hug).Gap(10).Align(ui.AlignStart, ui.AlignCenter).Body(func() {
 						ui.Text(c, "Editor — Scroll Choreography Header", text.Style{Size: 14, Weight: 600}).Fg(fg)
 						ui.Spacer(c)
-						ui.Box(c.KeyStr("stickyBadge")).Size(ui.Px(84), ui.Px(20)).
+						ui.Box(c).Size(ui.Px(84), ui.Px(20)).
 							Translate(frac.Remap(c, 0, 1, 0, -24), ui.F(0)).
 							Bg(badgeCol).Radius(10).Pad(ui.Edge{Left: 10, Top: 3}).
 							Body(func() {
@@ -815,8 +833,8 @@ func newEditorScrollChoreoScenario(tb testing.TB, backend string, rec *probe.Rec
 							})
 						ui.Text(c, "200 cards", text.Style{Size: 11}).Fg(muted)
 					})
-					ui.Box(c.KeyStr("progressTrack")).Size(ui.Px(800), ui.Px(4)).Bg(ui.RGBA(1, 1, 1, 0.12)).Radius(2).Body(func() {
-						ui.Box(c.KeyStr("progressFill")).Size(ui.Px(800), ui.Px(4)).
+					ui.Box(c).Size(ui.Px(800), ui.Px(4)).Bg(ui.RGBA(1, 1, 1, 0.12)).Radius(2).Body(func() {
+						ui.Box(c).Size(ui.Px(800), ui.Px(4)).
 							TransformOrigin(0, 0.5).
 							ScaleXY(frac.Remap(c, 0, 1, 0.15, 1.0), ui.F(1)).
 							Bg(badgeCol).Radius(2)
@@ -873,18 +891,18 @@ func newEditorLongDocSourceScenario(tb testing.TB, backend string, rec *probe.Re
 	tv, err := workloadNewView(backend, rec, func(c *ui.Ctx) {
 		s.rootBuilds++
 		ui.Col(c).Size(ui.Fill, ui.Fill).Bg(bgRoot).Body(func() {
-			ui.Row(c.KeyStr("top")).Size(ui.Fill, ui.Px(46)).Bg(bgRail).
+			ui.Row(c).Size(ui.Fill, ui.Px(46)).Bg(bgRail).
 				Pad(ui.Edge{Left: 20, Right: 20, Top: 12}).Gap(12).
 				Body(func() {
 					ui.Text(c, fmt.Sprintf("Editor — Piece-Table TextDocument (%d KiB)", docKB), text.Style{Size: 14}).Fg(fg)
 					ui.Spacer(c)
 					ui.Text(c, "O(log P) Mid-Doc Edit + Fenwick Height", text.Style{Size: 12}).Fg(muted)
 				})
-			ui.Col(c.KeyStr("docScroll")).Size(ui.Fill, ui.Fill).Clip(ui.ClipRect).
+			ui.Col(c).Size(ui.Fill, ui.Fill).Clip(ui.ClipRect).
 				ScrollState(s.scrollSt, ui.ScrollOpts{Axes: ui.ScrollVertical}).
 				Pad(ui.Edge{Left: 32, Right: 32, Top: 20, Bottom: 20}).
 				Body(func() {
-					ui.Box(c.KeyStr("longEditor")).Size(ui.Px(760), ui.Hug).RelayoutBoundary().
+					ui.Box(c).Size(ui.Px(760), ui.Hug).RelayoutBoundary().
 						Bg(bgPaper).Radius(12).Border(ui.Border{Width: 1, Color: ui.Hex(0x243249)}).
 						Pad(ui.Edge{Left: 28, Top: 24, Right: 28, Bottom: 24}).
 						Body(func() {
@@ -1020,7 +1038,7 @@ func newEditorVectorZoomScenario(tb testing.TB, backend string, rec *probe.Recor
 	tv, err := workloadNewView(backend, rec, func(c *ui.Ctx) {
 		s.rootBuilds++
 		ui.Col(c).Size(ui.Fill, ui.Fill).Bg(bgRoot).Body(func() {
-			ui.Row(c.KeyStr("bar")).Size(ui.Fill, ui.Px(44)).Bg(ui.Hex(0x0F172A)).
+			ui.Row(c).Size(ui.Fill, ui.Px(44)).Bg(ui.Hex(0x0F172A)).
 				Pad(ui.Edge{Left: 24, Right: 24, Top: 12}).Gap(12).
 				Body(func() {
 					ui.Text(c, "Editor — P3.1 Vector Zoom Curves (120 Items × 24 Cubics/Quads)", text.Style{Size: 14, Weight: 600}).Fg(fg)
@@ -1036,7 +1054,7 @@ func newEditorVectorZoomScenario(tb testing.TB, backend string, rec *probe.Recor
 				u := float32(phase) / 12.0
 				sc := float32(0.55 + (2.8-0.55)*u)
 				rotRad := float32((-12.0 + 24.0*float64(u)) * math.Pi / 180.0)
-				ui.Box(c.KeyStr("vecCanvas")).Size(ui.Fill, ui.Fill).Clip(ui.ClipRect).
+				ui.Box(c).Size(ui.Fill, ui.Fill).Clip(ui.ClipRect).
 					Draw(func(p *paint.Painter, _ geom.RectF) {
 						const (
 							cols  = 12
@@ -1107,18 +1125,20 @@ func newEditorZoomGlyphScenario(tb testing.TB, backend string, rec *probe.Record
 				sc := ui.Lerp(c, 0.45, 3.2, t)
 				rotRad := ui.Lerp(c, float32(-14.0*math.Pi/180.0), float32(14.0*math.Pi/180.0), t)
 
-				ui.Wrap(c.KeyStr("glyphCanvas")).Size(ui.Px(1120), ui.Px(680)).Pos(80, 60).
+				ui.Wrap(c).Size(ui.Px(1120), ui.Px(680)).Pos(80, 60).
 					TransformOrigin(0.5, 0.5).Scale(sc).Rotate(rotRad).Gap(12).
 					Body(func() {
 						for i := range cards {
-							ui.Col(c.KeyInt(i)).Size(ui.Px(268), ui.Px(102)).Bg(bgCard).Radius(12).
-								Border(ui.Border{Width: 1, Color: bd}).
-								Pad(ui.Edge{Left: 12, Right: 12, Top: 10, Bottom: 10}).Gap(4).
-								Body(func() {
-									ui.Text(c, fmt.Sprintf("Note #%02d — Typographic Node", i+1), text.Style{Size: 13, Weight: 600}).Fg(fg)
-									ui.Text(c, cards[i], text.Style{Size: 11, LineHeight: 1.38}).Fg(muted).
-										TextOpts(ui.TextOpts{MaxLines: 3, Truncate: ui.TruncateEnd})
-								})
+							ui.Key(c, i, func() {
+								ui.Col(c).Size(ui.Px(268), ui.Px(102)).Bg(bgCard).Radius(12).
+									Border(ui.Border{Width: 1, Color: bd}).
+									Pad(ui.Edge{Left: 12, Right: 12, Top: 10, Bottom: 10}).Gap(4).
+									Body(func() {
+										ui.Text(c, fmt.Sprintf("Note #%02d — Typographic Node", i+1), text.Style{Size: 13, Weight: 600}).Fg(fg)
+										ui.Text(c, cards[i], text.Style{Size: 11, LineHeight: 1.38}).Fg(muted).
+											TextOpts(ui.TextOpts{MaxLines: 3, Truncate: ui.TruncateEnd})
+									})
+							})
 						}
 					})
 			})
@@ -1165,14 +1185,14 @@ func newEditorGridReflowScenario(tb testing.TB, backend string, rec *probe.Recor
 	tv, err := workloadNewView(backend, rec, func(c *ui.Ctx) {
 		s.rootBuilds++
 		ui.Col(c).Size(ui.Fill, ui.Fill).Bg(bgRoot).Body(func() {
-			ui.Row(c.KeyStr("bar")).Size(ui.Fill, ui.Px(44)).Bg(ui.Hex(0x0F172A)).
+			ui.Row(c).Size(ui.Fill, ui.Px(44)).Bg(ui.Hex(0x0F172A)).
 				Pad(ui.Edge{Left: 24, Right: 24, Top: 12}).Gap(12).
 				Body(func() {
 					ui.Text(c, "Editor — P6.2 Parallel Grid Reflow (240 Cards)", text.Style{Size: 14, Weight: 600}).Fg(fg)
 					ui.Spacer(c)
 					ui.Text(c, "Width 1220 <-> 960 Subtree Layout + Text Wrap", text.Style{Size: 12}).Fg(muted)
 				})
-			ui.Col(c.KeyStr("gridScroll")).Size(ui.Fill, ui.Fill).Clip(ui.ClipRect).
+			ui.Col(c).Size(ui.Fill, ui.Fill).Clip(ui.ClipRect).
 				ScrollState(s.scrollSt, ui.ScrollOpts{Axes: ui.ScrollVertical}).
 				Pad(ui.Edge{Left: 20, Right: 20, Top: 16, Bottom: 16}).
 				Body(func() {
@@ -1183,19 +1203,21 @@ func newEditorGridReflowScenario(tb testing.TB, backend string, rec *probe.Recor
 							gridW = 1220
 							cardW = 188
 						}
-						ui.Wrap(c.KeyStr("wrapGrid")).Size(ui.Px(gridW), ui.Hug).Gap(10).Body(func() {
+						ui.Wrap(c).Size(ui.Px(gridW), ui.Hug).Gap(10).Body(func() {
 							for i := range bodies {
-								ui.Col(c.KeyInt(i)).Size(ui.Px(cardW), ui.Hug).Bg(bgCard).Radius(10).
-									Border(ui.Border{Width: 1, Color: bd}).
-									Pad(ui.Edge{Left: 12, Right: 12, Top: 10, Bottom: 10}).Gap(6).
-									Body(func() {
-										ui.Row(c.KeyInt(1000+i)).Size(ui.Fill, ui.Hug).Gap(6).Body(func() {
-											ui.Text(c, fmt.Sprintf("Item #%03d", i+1), text.Style{Size: 12, Weight: 600}).Fg(fg)
-											ui.Spacer(c)
-											ui.Box(c.KeyInt(2000+i)).Size(ui.Px(34), ui.Px(14)).Bg(acc).Radius(7)
+								ui.Key(c, i, func() {
+									ui.Col(c).Size(ui.Px(cardW), ui.Hug).Bg(bgCard).Radius(10).
+										Border(ui.Border{Width: 1, Color: bd}).
+										Pad(ui.Edge{Left: 12, Right: 12, Top: 10, Bottom: 10}).Gap(6).
+										Body(func() {
+											ui.Row(c).Size(ui.Fill, ui.Hug).Gap(6).Body(func() {
+												ui.Text(c, fmt.Sprintf("Item #%03d", i+1), text.Style{Size: 12, Weight: 600}).Fg(fg)
+												ui.Spacer(c)
+												ui.Box(c).Size(ui.Px(34), ui.Px(14)).Bg(acc).Radius(7)
+											})
+											ui.Text(c, bodies[i], text.Style{Size: 11, LineHeight: 1.38}).Fg(muted)
 										})
-										ui.Text(c, bodies[i], text.Style{Size: 11, LineHeight: 1.38}).Fg(muted)
-									})
+								})
 							}
 						})
 					})
@@ -1243,18 +1265,20 @@ func newEditorStallIsolationScenario(tb testing.TB, backend string, rec *probe.R
 	tv, err := workloadNewView(backend, rec, func(c *ui.Ctx) {
 		s.rootBuilds++
 		ui.ZStack(c).Size(ui.Fill, ui.Fill).Bg(bgRoot).Body(func() {
-			ui.Col(c.KeyStr("docScroll")).Size(ui.Fill, ui.Fill).Clip(ui.ClipRect).
+			ui.Col(c).Size(ui.Fill, ui.Fill).Clip(ui.ClipRect).
 				ScrollState(s.scrollSt, ui.ScrollOpts{Axes: ui.ScrollVertical}).
 				Pad(ui.Edge{Left: 200, Right: 200, Top: 74, Bottom: 40}).Gap(12).
 				Body(func() {
 					for i := range paras {
-						ui.Box(c.KeyInt(i)).Size(ui.Fill, ui.Hug).Bg(bgCard).Radius(10).
-							Border(ui.Border{Width: 1, Color: ui.Hex(0x243249)}).
-							Pad(ui.Edge{Left: 16, Right: 16, Top: 12, Bottom: 12}).
-							Body(func() {
-								ui.Text(c, paras[i], text.Style{Size: 14, LineHeight: 1.43}).
-									TextOpts(ui.TextOpts{Spans: spans[i]}).Fg(fg)
-							})
+						ui.Key(c, i, func() {
+							ui.Box(c).Size(ui.Fill, ui.Hug).Bg(bgCard).Radius(10).
+								Border(ui.Border{Width: 1, Color: ui.Hex(0x243249)}).
+								Pad(ui.Edge{Left: 16, Right: 16, Top: 12, Bottom: 12}).
+								Body(func() {
+									ui.Text(c, paras[i], text.Style{Size: 14, LineHeight: 1.43}).
+										TextOpts(ui.TextOpts{Spans: spans[i]}).Fg(fg)
+								})
+						})
 					}
 				})
 
@@ -1263,14 +1287,14 @@ func newEditorStallIsolationScenario(tb testing.TB, backend string, rec *probe.R
 				if s.stallArmed && tick > 0 {
 					time.Sleep(15 * time.Millisecond)
 				}
-				ui.Row(c.KeyStr("stallHud")).Size(ui.Px(540), ui.Px(46)).Pos(370, 14).
+				ui.Row(c).Size(ui.Px(540), ui.Px(46)).Pos(370, 14).
 					Bg(ui.RGBA(0.06, 0.09, 0.16, 0.72)).Radius(18).
 					Border(ui.Border{Width: 1, Color: ui.RGBA(1, 1, 1, 0.18)}).
 					Pad(ui.Edge{Left: 18, Right: 18, Top: 13}).Gap(12).
 					Body(func() {
 						ui.Text(c, "Editor — P6.1 Motion Isolation", text.Style{Size: 13, Weight: 600}).Fg(fg)
 						ui.Spacer(c)
-						ui.Box(c.KeyStr("tickBar")).Size(ui.Px(float32(36+(tick%6)*8)), ui.Px(14)).Bg(acc).Radius(7)
+						ui.Box(c).Size(ui.Px(float32(36+(tick%6)*8)), ui.Px(14)).Bg(acc).Radius(7)
 					})
 			})
 		})
@@ -1770,22 +1794,22 @@ func newEditorCustomEditorScenario(tb testing.TB, backend string, rec *probe.Rec
 		docH := max(s.doc.TotalHeight(), 800)
 
 		ui.Col(c).Size(ui.Fill, ui.Fill).Bg(bgRoot).Body(func() {
-			ui.Row(c.KeyStr("top")).Size(ui.Fill, ui.Px(46)).Bg(bgRail).
+			ui.Row(c).Size(ui.Fill, ui.Px(46)).Bg(bgRail).
 				Pad(ui.Edge{Left: 20, Right: 20, Top: 12}).Gap(12).
 				Body(func() {
 					ui.Text(c, "Editor — Custom Editor (1 MiB Rich Prose + NodeAnchor/DocLayout)", text.Style{Size: 14}).Fg(fg)
 					ui.Spacer(c)
 					ui.Text(c, "L0 DocLayout + L1 Retained SubChunks (0 UI Leakage)", text.Style{Size: 12}).Fg(muted)
 				})
-			ui.Col(c.KeyStr("docScroll")).Size(ui.Fill, ui.Fill).Clip(ui.ClipRect).
+			ui.Col(c).Size(ui.Fill, ui.Fill).Clip(ui.ClipRect).
 				ScrollState(s.scrollSt, ui.ScrollOpts{Axes: ui.ScrollVertical}).
 				Pad(ui.Edge{Left: 32, Right: 32, Top: 20, Bottom: 20}).
 				Body(func() {
-					ui.Box(c.KeyStr("longEditor")).Size(ui.Px(760), ui.Hug).
+					ui.Box(c).Size(ui.Px(760), ui.Hug).
 						Bg(bgPaper).Radius(12).Border(ui.Border{Width: 1, Color: ui.Hex(0x243249)}).
 						Pad(ui.Edge{Left: 28, Top: 24, Right: 28, Bottom: 24}).
 						Body(func() {
-							ui.Box(c.KeyStr("customEditor")).Size(ui.Px(colW), ui.Px(docH)).Anchor(func(a *ui.NodeAnchor) {
+							ui.Box(c).Size(ui.Px(colW), ui.Px(docH)).Anchor(func(a *ui.NodeAnchor) {
 								if !a.Visible {
 									if s.canvas != nil {
 										s.canvas.Free()

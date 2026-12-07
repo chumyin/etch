@@ -14,21 +14,23 @@ func TestDeferredSubtreeSkipScanOnPaintOnlyCommit(t *testing.T) {
 	scroll := NewScrollState()
 
 	tv, err := NewTestView(func(c *Ctx) {
-		Col(c.KeyStr("scroll")).
+		Col(c).
 			Size(Fill, Fill).
 			Clip(ClipRect).
 			ScrollState(scroll, ScrollOpts{Axes: ScrollVertical}).
 			Bg(Hex(0xFFFFFF)).
 			Body(func() {
 				for i := range 300 {
-					Row(c.KeyInt(i)).
-						Size(Fill, Px(40)).
-						RelayoutBoundary().
-						Bg(Hex(0xFFFFFF)).
-						HoverBg(Hex(0xE2E8F0)).
-						Body(func() {
-							Text(c, fmt.Sprintf("Row %03d", i), text.Style{Size: 13}).Fg(Hex(0x0F172A))
-						})
+					Key(c, i, func() {
+						Row(c).
+							Size(Fill, Px(40)).
+							RelayoutBoundary().
+							Bg(Hex(0xFFFFFF)).
+							HoverBg(Hex(0xE2E8F0)).
+							Body(func() {
+								Text(c, fmt.Sprintf("Row %03d", i), text.Style{Size: 13}).Fg(Hex(0x0F172A))
+							})
+					})
 				}
 			})
 	}, TestViewOptions{Width: 400, Height: 320, Scale: 1, Backend: "software"})

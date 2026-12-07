@@ -28,7 +28,7 @@ func TestScrollVisibleWindowCullsLongTextAndUpdatesOnScrollAndEdit(t *testing.T)
 	scrollSt := ui.NewScrollState()
 
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
-		ui.Col(c.KeyStr("scroll")).Size(ui.Fill, ui.Fill).Clip(ui.ClipRect).
+		ui.Col(c).Size(ui.Fill, ui.Fill).Clip(ui.ClipRect).
 			ScrollState(scrollSt, ui.ScrollOpts{Axes: ui.ScrollVertical}).
 			Bg(ui.Hex(0x0A0F1C)).
 			Pad(ui.Edge{Left: 20, Right: 20, Top: 20, Bottom: 20}).
@@ -128,19 +128,21 @@ func TestScrollDeferredTextSyncParity(t *testing.T) {
 				gridW = 900
 				cardW = 168
 			}
-			ui.Col(c.KeyStr("scroll")).Size(ui.Fill, ui.Fill).Clip(ui.ClipRect).
+			ui.Col(c).Size(ui.Fill, ui.Fill).Clip(ui.ClipRect).
 				ScrollState(scrollSt, ui.ScrollOpts{Axes: ui.ScrollVertical}).
 				Bg(ui.Hex(0x0A0F1C)).
 				Pad(ui.Edge{Left: 16, Right: 16, Top: 16, Bottom: 16}).
 				Body(func() {
-					ui.Wrap(c.KeyStr("wrapGrid")).Size(ui.Px(gridW), ui.Hug).Gap(10).Body(func() {
+					ui.Wrap(c).Size(ui.Px(gridW), ui.Hug).Gap(10).Body(func() {
 						for i := range bodies {
-							ui.Col(c.KeyInt(i)).Size(ui.Px(cardW), ui.Hug).Bg(ui.Hex(0x162033)).Radius(8).
-								Pad(ui.Edge{Left: 10, Right: 10, Top: 8, Bottom: 8}).Gap(4).
-								Body(func() {
-									ui.Text(c, fmt.Sprintf("Item #%03d", i+1), text.Style{Size: 12, Weight: 600}).Fg(ui.Hex(0xF8FAFC))
-									ui.Text(c, bodies[i], text.Style{Size: 11, LineHeight: 1.35}).Fg(ui.Hex(0x94A3B8))
-								})
+							ui.Key(c, i, func() {
+								ui.Col(c).Size(ui.Px(cardW), ui.Hug).Bg(ui.Hex(0x162033)).Radius(8).
+									Pad(ui.Edge{Left: 10, Right: 10, Top: 8, Bottom: 8}).Gap(4).
+									Body(func() {
+										ui.Text(c, fmt.Sprintf("Item #%03d", i+1), text.Style{Size: 12, Weight: 600}).Fg(ui.Hex(0xF8FAFC))
+										ui.Text(c, bodies[i], text.Style{Size: 11, LineHeight: 1.35}).Fg(ui.Hex(0x94A3B8))
+									})
+							})
 						}
 					})
 				})

@@ -400,7 +400,7 @@ func TestTaskNilFnCancelsAndClearsKey(t *testing.T) {
 					close(canceledCh)
 				}
 			}
-			ui.Task(c.KeyStr("task-slot"), "k", fn)
+			ui.Task(c, "k", fn)
 			ui.Text(c, "sibling", text.Style{Size: 14}).Fg(ui.Hex(0xFFFFFF))
 		})
 	}, uitest.TestViewOptions{Width: 240, Height: 80, Scale: 1, Backend: "software"})

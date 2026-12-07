@@ -157,11 +157,11 @@ func TestAlignStretchInHugCrossFlexUsesMaxCross(t *testing.T) {
 	tv := mustTestView(t, 240, 200, uitest.TestViewOptions{}, func(c *ui.Ctx) {
 		ui.Col(c).Size(ui.Px(240), ui.Px(200)).Bg(ui.RGBA(0, 0, 0, 1)).Body(func() {
 			ui.Row(c).W(ui.Pct(1)).Align(ui.AlignStart, ui.AlignStretch).Body(func() {
-				short := ui.Col(c.KeyStr("short")).W(ui.Flex(1)).Bg(red).Access(ui.Access{TestID: "short"})
+				short := ui.Col(c).W(ui.Flex(1)).Bg(red).Access(ui.Access{TestID: "short"})
 				short.Body(func() {
 					ui.Box(c).Size(ui.Px(20), ui.Px(24))
 				})
-				tall := ui.Col(c.KeyStr("tall")).W(ui.Flex(1)).Bg(green).Access(ui.Access{TestID: "tall"})
+				tall := ui.Col(c).W(ui.Flex(1)).Bg(green).Access(ui.Access{TestID: "tall"})
 				tall.Body(func() {
 					ui.Box(c).Size(ui.Px(20), ui.Px(50))
 				})

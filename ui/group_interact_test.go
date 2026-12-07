@@ -123,7 +123,7 @@ func TestGroupInteractLookTransitionBothOrders(t *testing.T) {
 		builds++
 		Col(c).Size(Px(200), Px(100)).Bg(RGBA(0, 0, 0, 1)).Body(func() {
 			// Order A: LookTransition before Group
-			Box(c.KeyStr("gA")).
+			Box(c).
 				Size(Px(200), Px(40)).
 				LookTransition(spec).
 				Group().
@@ -131,7 +131,7 @@ func TestGroupInteractLookTransitionBothOrders(t *testing.T) {
 					Box(c).Size(Px(40), Px(40)).Bg(Mix(c, RGBA(0.1, 0.1, 0.1, 1), RGBA(1, 0, 0, 1), GroupHover(c)))
 				})
 			// Order B: Group before LookTransition
-			Box(c.KeyStr("gB")).
+			Box(c).
 				Size(Px(200), Px(40)).
 				Group().
 				LookTransition(spec).
@@ -182,15 +182,15 @@ func TestGroupInteractNestedScopingAndNoAncestor(t *testing.T) {
 		noAncVal = GroupHover(c).Value()
 		Col(c).Size(Px(200), Px(100)).Group().Body(func() {
 			// Outer sibling binds to outer Group.
-			Box(c.KeyStr("outerInd")).
+			Box(c).
 				Size(Px(50), Px(40)).
 				Bg(Mix(c, RGBA(0, 0, 0, 1), RGBA(0, 1, 0, 1), GroupHover(c)))
 			// Inner Group shadows outer Group.
-			Row(c.KeyStr("innerGrp")).
+			Row(c).
 				Size(Px(200), Px(40)).
 				Group().
 				Body(func() {
-					Box(c.KeyStr("innerInd")).
+					Box(c).
 						Size(Px(50), Px(40)).
 						Bg(Mix(c, RGBA(0, 0, 0, 1), RGBA(0, 0, 1, 1), GroupHover(c)))
 				})

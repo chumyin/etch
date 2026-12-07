@@ -29,7 +29,7 @@ func TestForPreservesCleanSubtreesZeroAllocsAndDisposesOnFilter(t *testing.T) {
 
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		list := items.Get(c)
-		ui.Col(c.KeyStr("list")).Size(ui.Px(320), ui.Hug).Gap(4).Body(func() {
+		ui.Col(c).Size(ui.Px(320), ui.Hug).Gap(4).Body(func() {
 			ui.For(c, list, func(id int) int { return id }, func(c *ui.Ctx, id int) {
 				renders[id]++
 				tracker := ui.Use(c, func() *forDisposeTracker {
@@ -106,7 +106,7 @@ func TestForReorderPixelParity(t *testing.T) {
 	buildList := func(st *ui.State[[]int]) func(*ui.Ctx) {
 		return func(c *ui.Ctx) {
 			list := st.Get(c)
-			ui.Col(c.KeyStr("root")).Size(ui.Fill, ui.Fill).Bg(ui.Hex(0xFFFFFF)).PadAll(12).Gap(6).Body(func() {
+			ui.Col(c).Size(ui.Fill, ui.Fill).Bg(ui.Hex(0xFFFFFF)).PadAll(12).Gap(6).Body(func() {
 				ui.For(c, list, func(id int) int { return id }, func(c *ui.Ctx, id int) {
 					ui.Row(c).Size(ui.Fill, ui.Px(32)).PadXY(10, 0).Radius(6).Bg(ui.Hex(0xF1F5F9)).
 						Align(ui.AlignStart, ui.AlignCenter).
@@ -164,7 +164,7 @@ func TestForReorderSteadyZeroAllocs(t *testing.T) {
 	items := ui.NewState(a)
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		list := items.Get(c)
-		ui.Col(c.KeyStr("list")).Size(ui.Fill, ui.Hug).Body(func() {
+		ui.Col(c).Size(ui.Fill, ui.Hug).Body(func() {
 			ui.For(c, list, func(id int) int { return id }, func(c *ui.Ctx, id int) {
 				ui.Row(c).Size(ui.Fill, ui.Px(28)).Bg(ui.Hex(0x1E293B)).Body(func() {
 					ui.Text(c, fmt.Sprintf("Item %d", id), text.Style{Size: 13}).Fg(ui.Hex(0xFFFFFF)).NoWrap(true)
@@ -213,7 +213,7 @@ func TestForReactiveSingleItemAndPreLayoutSkip(t *testing.T) {
 
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		cur := order.Get(c)
-		ui.Col(c.KeyStr("list")).Size(ui.Px(360), ui.Hug).Body(func() {
+		ui.Col(c).Size(ui.Px(360), ui.Hug).Body(func() {
 			ui.For(c, cur, func(id int) int { return id }, func(c *ui.Ctx, id int) {
 				renders[id]++
 				lbl := rowLabels[id].Get(c)
@@ -272,7 +272,7 @@ func TestForRefreshesBoundItemOnRebuild(t *testing.T) {
 
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		cur := items.Get(c)
-		ui.Col(c.KeyStr("list")).Size(ui.Fill, ui.Hug).Body(func() {
+		ui.Col(c).Size(ui.Fill, ui.Hug).Body(func() {
 			ui.For(c, cur, func(it rowItem) int { return it.id }, func(c *ui.Ctx, it rowItem) {
 				renders[it.id]++
 				seen[it.id] = it.label

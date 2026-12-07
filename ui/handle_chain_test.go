@@ -15,11 +15,8 @@ func TestHandleNonDestructiveChains(t *testing.T) {
 
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		ui.Col(c).Size(ui.Fill, ui.Fill).Body(func() {
-			c.KeyStr("desc")
 			desc := ui.Text(c, "Helpful hint", ui.TextStyle{})
-			c.KeyStr("err")
 			errNode := ui.Text(c, "Required field", ui.TextStyle{})
-			c.KeyStr("btn")
 			ui.Box(c).Size(ui.Px(120), ui.Px(36)).
 				Focusable().
 				Access(ui.Access{Role: input.RoleButton, Label: "Submit"}).

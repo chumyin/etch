@@ -45,7 +45,9 @@ func TestL22LayoutConformanceAndCrossBackendDPIParity(t *testing.T) {
 									ui.TextState(c, badgeText, text.Style{Size: 18}).
 										Fg(ui.Hex(0x66ccff)).MaxLines(1).Truncate(ui.TruncateMiddle)
 									if !isFold {
-										ui.Box(c).W(ui.Flex(1)).H(ui.Px(16)).MaxW(ui.Px(60)).Bg(ui.Hex(0x2266aa))
+										ui.Key(c, "fold-sp", func() {
+											ui.Box(c).W(ui.Flex(1)).H(ui.Px(16)).MaxW(ui.Px(60)).Bg(ui.Hex(0x2266aa))
+										})
 									}
 									ui.Box(c).Size(ui.Px(20), ui.Px(16)).Bg(ui.Hex(0xcc4444)).Hidden()
 									ui.Box(c).Size(ui.Px(20), ui.Px(16)).Bg(ui.Hex(0x44cc44)).Collapsed()
@@ -82,7 +84,7 @@ func TestL22LayoutConformanceAndCrossBackendDPIParity(t *testing.T) {
 					// 4. Out-of-flow pinned float badge + AnchorTo popover.
 					ui.Box(c).Float().InsetRight(6).InsetBottom(6).Size(ui.Px(14), ui.Px(14)).Bg(ui.Hex(0xee55aa))
 					ui.AnchorBox(c).Size(ui.Px(60), ui.Px(22)).Bg(ui.Hex(0x2a3344)).
-						AnchorToRef(tgt, ui.AnchorOpts{Side: ui.AnchorBottom, Align: ui.AnchorEnd, Offset: 4, Margin: 4})
+						AnchorTo(tgt, ui.AnchorOpts{Side: ui.AnchorBottom, Align: ui.AnchorEnd, Offset: 4, Margin: 4})
 				})
 			}, uitest.TestViewOptions{Width: 320, Height: 240, Scale: 1.5, Backend: bk})
 			if err != nil {
@@ -122,21 +124,21 @@ func TestNodeScopePropagatesFloatLayoutTransparently(t *testing.T) {
 	t.Parallel()
 	var rightBoxBounds, doubleScopeBounds, flowSiblingBounds geom.RectF
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
-		ui.Row(c.KeyStr("root")).Size(ui.Px(400), ui.Px(200)).Gap(20).Body(func() {
-			ui.Box(c.KeyStr("left")).Size(ui.Px(50), ui.Px(20))
-			ui.ScopeWhen(c.KeyStr("outer"), true, func(c *ui.Ctx) {
-				ui.Box(c.KeyStr("right-box")).Float().InsetRight(0).InsetBottom(10).
+		ui.Row(c).Size(ui.Px(400), ui.Px(200)).Gap(20).Body(func() {
+			ui.Box(c).Size(ui.Px(50), ui.Px(20))
+			ui.ScopeWhen(c, true, func(c *ui.Ctx) {
+				ui.Box(c).Float().InsetRight(0).InsetBottom(10).
 					Size(ui.Px(80), ui.Px(30)).
 					OnLayout(func(b, _ geom.RectF) { rightBoxBounds = b })
 			})
-			ui.ScopeWhen(c.KeyStr("nested-outer"), true, func(c *ui.Ctx) {
-				ui.ScopeWhen(c.KeyStr("nested-inner"), true, func(c *ui.Ctx) {
-					ui.Box(c.KeyStr("double-box")).Float().InsetRight(12).InsetTop(10).
+			ui.ScopeWhen(c, true, func(c *ui.Ctx) {
+				ui.ScopeWhen(c, true, func(c *ui.Ctx) {
+					ui.Box(c).Float().InsetRight(12).InsetTop(10).
 						Size(ui.Px(60), ui.Px(24)).
 						OnLayout(func(b, _ geom.RectF) { doubleScopeBounds = b })
 				})
 			})
-			ui.Box(c.KeyStr("after")).Size(ui.Px(40), ui.Px(20)).
+			ui.Box(c).Size(ui.Px(40), ui.Px(20)).
 				OnLayout(func(b, _ geom.RectF) { flowSiblingBounds = b })
 		})
 	}, uitest.TestViewOptions{Width: 400, Height: 200, Scale: 1, Backend: "noop"})
@@ -162,14 +164,14 @@ func TestEmptyScopeSkipsGapAndAddOnHoverChains(t *testing.T) {
 	var afterSiblingBounds geom.RectF
 	var hoverA, hoverB []bool
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
-		ui.Row(c.KeyStr("root")).Size(ui.Px(300), ui.Px(80)).Gap(12).Body(func() {
-			ui.Box(c.KeyStr("first")).Size(ui.Px(40), ui.Px(20)).
+		ui.Row(c).Size(ui.Px(300), ui.Px(80)).Gap(12).Body(func() {
+			ui.Box(c).Size(ui.Px(40), ui.Px(20)).
 				OnHover(func(e bool) { hoverA = append(hoverA, e) }).
 				AddOnHover(func(e bool) { hoverB = append(hoverB, e) })
-			ui.ScopeWhen(c.KeyStr("empty-scope"), true, func(*ui.Ctx) {})
-			ui.After(c.KeyStr("inactive-after"), false, time.Second, func() {})
-			ui.Presence(c.KeyStr("hidden-pres"), false, ui.TransitionSpec{Instant: true}, func(*ui.Ctx, ui.PresenceState) {})
-			ui.Box(c.KeyStr("second")).Size(ui.Px(40), ui.Px(20)).
+			ui.ScopeWhen(c, true, func(*ui.Ctx) {})
+			ui.After(c, false, time.Second, func() {})
+			ui.Presence(c, false, ui.TransitionSpec{Instant: true}, func(*ui.Ctx, ui.PresenceState) {})
+			ui.Box(c).Size(ui.Px(40), ui.Px(20)).
 				OnLayout(func(b, _ geom.RectF) { afterSiblingBounds = b })
 		})
 	}, uitest.TestViewOptions{Width: 300, Height: 80, Scale: 1, Backend: "noop"})

@@ -20,7 +20,7 @@ func TestTextDocumentLazy1MEdit(t *testing.T) {
 	tv, err := workloadNewView("software", probe.NewRecorder(true), func(c *ui.Ctx) {
 		rootBuilds++
 		ui.Col(c).Size(ui.Fill, ui.Fill).Bg(ui.Hex(0x0A0F1C)).Body(func() {
-			ui.Col(c.KeyStr("docScroll")).Size(ui.Fill, ui.Fill).Clip(ui.ClipRect).
+			ui.Col(c).Size(ui.Fill, ui.Fill).Clip(ui.ClipRect).
 				ScrollState(scrollSt, ui.ScrollOpts{Axes: ui.ScrollVertical}).
 				Pad(ui.Edge{Left: 24, Right: 24, Top: 16, Bottom: 16}).
 				Body(func() {
@@ -73,23 +73,27 @@ func TestScrollChoreographyExprDAGAndCleanup(t *testing.T) {
 			accent := ui.Mix(c, ui.Hex(0x38BDF8), ui.Hex(0xF43F5E), prog)
 
 			if showHeader.Get(c) {
-				ui.Col(c.KeyStr("hdr")).Size(ui.Px(600), ui.Px(64)).Pos(40, 12).
-					TransformOrigin(0, 0).
-					ScaleXY(smooth.Remap(c, 0, 1, 0.5, 1.0), ui.F(1)).
-					Translate(prog.Mul(c, 40).Add(c, 4), ui.F(0)).
-					Opacity(prog.Remap(c, 0, 1, 0.7, 1.0).Clamp(c, 0.7, 1.0)).
-					Bg(accent).Radius(8).
-					Body(func() {
-						ui.Text(c, "Expr Header", text.Style{Size: 13}).Fg(ui.Hex(0x0A0F1C))
-					})
+				ui.Key(c, "hdr", func() {
+					ui.Col(c).Size(ui.Px(600), ui.Px(64)).Pos(40, 12).
+						TransformOrigin(0, 0).
+						ScaleXY(smooth.Remap(c, 0, 1, 0.5, 1.0), ui.F(1)).
+						Translate(prog.Mul(c, 40).Add(c, 4), ui.F(0)).
+						Opacity(prog.Remap(c, 0, 1, 0.7, 1.0).Clamp(c, 0.7, 1.0)).
+						Bg(accent).Radius(8).
+						Body(func() {
+							ui.Text(c, "Expr Header", text.Style{Size: 13}).Fg(ui.Hex(0x0A0F1C))
+						})
+				})
 			}
 
-			ui.Col(c.KeyStr("scroller")).Size(ui.Fill, ui.Fill).Clip(ui.ClipRect).
+			ui.Col(c).Size(ui.Fill, ui.Fill).Clip(ui.ClipRect).
 				ScrollState(scrollSt, ui.ScrollOpts{Axes: ui.ScrollVertical}).
 				Pad(ui.Edge{Top: 96, Left: 40, Right: 40, Bottom: 40}).Gap(12).
 				Body(func() {
 					for i := range 60 {
-						ui.Box(c.KeyInt(i)).Size(ui.Fill, ui.Px(48)).Bg(ui.Hex(0x1E293B)).Radius(6)
+						ui.Key(c, i, func() {
+							ui.Box(c).Size(ui.Fill, ui.Px(48)).Bg(ui.Hex(0x1E293B)).Radius(6)
+						})
 					}
 				})
 		})
@@ -136,14 +140,16 @@ func TestTextModeSwitchingDetachesSources(t *testing.T) {
 
 	tv, err := workloadNewView("software", probe.NewRecorder(true), func(c *ui.Ctx) {
 		m := mode.Get(c)
-		switch m {
-		case 0:
-			ui.TextDocument(c.KeyStr("leaf"), src, text.Style{Size: 14}).Fg(ui.Hex(0xF8FAFC))
-		case 1:
-			ui.TextState(c.KeyStr("leaf"), st, text.Style{Size: 14}).Fg(ui.Hex(0xF8FAFC))
-		default:
-			ui.Text(c.KeyStr("leaf"), "literal text", text.Style{Size: 14}).Fg(ui.Hex(0xF8FAFC))
-		}
+		ui.Key(c, "leaf", func() {
+			switch m {
+			case 0:
+				ui.TextDocument(c, src, text.Style{Size: 14}).Fg(ui.Hex(0xF8FAFC))
+			case 1:
+				ui.TextState(c, st, text.Style{Size: 14}).Fg(ui.Hex(0xF8FAFC))
+			default:
+				ui.Text(c, "literal text", text.Style{Size: 14}).Fg(ui.Hex(0xF8FAFC))
+			}
+		})
 	})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
@@ -186,10 +192,10 @@ func TestTextDocumentNewlineGrowsHugContainer(t *testing.T) {
 	tv, err := workloadNewView("software", probe.NewRecorder(true), func(c *ui.Ctx) {
 		rootBuilds++
 		ui.Col(c).Size(ui.Fill, ui.Fill).Bg(ui.Hex(0x0A0F1C)).Body(func() {
-			ui.Col(c.KeyStr("docScroll")).Size(ui.Fill, ui.Fill).Clip(ui.ClipRect).
+			ui.Col(c).Size(ui.Fill, ui.Fill).Clip(ui.ClipRect).
 				ScrollState(scrollSt, ui.ScrollOpts{Axes: ui.ScrollVertical}).
 				Body(func() {
-					ui.Box(c.KeyStr("hugCard")).Size(ui.Px(640), ui.Hug).
+					ui.Box(c).Size(ui.Px(640), ui.Hug).
 						Pad(ui.Edge{Left: 16, Right: 16, Top: 12, Bottom: 12}).
 						Body(func() {
 							ui.TextDocument(c, src, text.Style{Size: 15, LineHeight: 1.45}).Fg(ui.Hex(0xF8FAFC))
