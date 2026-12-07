@@ -319,26 +319,53 @@ func (r *StreamReader) DecodeFrame(src []byte, dstPlan *scene.FramePlan, dstRes 
 	off += 38
 
 	dmgUnion, ok := readRect(src, &off)
-	if !ok || off+40 > len(src) {
+	if !ok || off+49 > len(src) {
 		return false, ErrInvalidFrameStream
 	}
-	sb := src[off : off+40]
-	off += 40
+	sb := src[off : off+49]
+	off += 49
+	skipLen := int(sb[48])
+	if off+skipLen > len(src) {
+		return false, ErrInvalidFrameStream
+	}
+	var earlyZSkip string
+	if skipLen > 0 {
+		switch string(src[off : off+skipLen]) {
+		case "empty":
+			earlyZSkip = "empty"
+		case "no-opaque-candidates":
+			earlyZSkip = "no-opaque-candidates"
+		case "too-few-opaque":
+			earlyZSkip = "too-few-opaque"
+		case "too-few-prims":
+			earlyZSkip = "too-few-prims"
+		case "no-overlap":
+			earlyZSkip = "no-overlap"
+		case "below-coverage-threshold":
+			earlyZSkip = "below-coverage-threshold"
+		default:
+			earlyZSkip = string(src[off : off+skipLen])
+		}
+		off += skipLen
+	}
 	stats := scene.CompileStats{
-		LiveChunks:      int(int32(binary.LittleEndian.Uint32(sb[0:4]))),
-		LivePrimitives:  int(int32(binary.LittleEndian.Uint32(sb[4:8]))),
-		VisibleChunks:   int(int32(binary.LittleEndian.Uint32(sb[8:12]))),
-		BatchCount:      int(int32(binary.LittleEndian.Uint32(sb[12:16]))),
-		PromotedLayers:  int(int32(binary.LittleEndian.Uint32(sb[16:20]))),
-		DirtyPrimitives: int(int32(binary.LittleEndian.Uint32(sb[20:24]))),
-		DirtyParams:     int(int32(binary.LittleEndian.Uint32(sb[24:28]))),
-		DamageRectCount: int(int32(binary.LittleEndian.Uint32(sb[28:32]))),
+		LiveChunks:       int(int32(binary.LittleEndian.Uint32(sb[0:4]))),
+		LivePrimitives:   int(int32(binary.LittleEndian.Uint32(sb[4:8]))),
+		VisibleChunks:    int(int32(binary.LittleEndian.Uint32(sb[8:12]))),
+		BatchCount:       int(int32(binary.LittleEndian.Uint32(sb[12:16]))),
+		PromotedLayers:   int(int32(binary.LittleEndian.Uint32(sb[16:20]))),
+		DirtyPrimitives:  int(int32(binary.LittleEndian.Uint32(sb[20:24]))),
+		DirtyParams:      int(int32(binary.LittleEndian.Uint32(sb[24:28]))),
+		DamageRectCount:  int(int32(binary.LittleEndian.Uint32(sb[28:32]))),
 		ClipTiers: [4]uint16{
 			binary.LittleEndian.Uint16(sb[32:34]),
 			binary.LittleEndian.Uint16(sb[34:36]),
 			binary.LittleEndian.Uint16(sb[36:38]),
 			binary.LittleEndian.Uint16(sb[38:40]),
 		},
+		TileCacheHits:    binary.LittleEndian.Uint32(sb[40:44]),
+		TileCacheMisses:  binary.LittleEndian.Uint32(sb[44:48]),
+		EarlyZSkipReason: earlyZSkip,
 	}
 
 	full = frameFlags&streamFlagFull != 0
