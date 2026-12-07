@@ -386,12 +386,11 @@ func (d *Device) Close() {
 			comRelease(*p)
 			*p = 0
 		}
+		d.ctxMu.Unlock()
 	} else {
 		d.d3dCtx = 0
 		d.d3dDev = 0
-	}
-	d.unlockCtx()
-	if core != nil {
+		core.UnlockContext()
 		core.Release()
 	}
 

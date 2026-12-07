@@ -473,6 +473,20 @@ func TestEmbeddedHLSLShaderEntryPoints(t *testing.T) {
 			t.Errorf("shaders.hlsl missing required L0.4 hardening feature %q", feat)
 		}
 	}
+
+	// Guard against duplicate top-level HLSL function definitions (caught by D3DCompile on Windows).
+	funcDefRe := regexp.MustCompile(`^(?:static\s+)?(?:inline\s+)?[A-Za-z0-9_]+\s+([A-Za-z0-9_]+)\s*\(`)
+	seenFuncs := make(map[string]int)
+	for i, line := range strings.Split(shaderSource, "\n") {
+		if m := funcDefRe.FindStringSubmatch(line); len(m) == 2 {
+			name := m[1]
+			if prev, dup := seenFuncs[name]; dup {
+				t.Errorf("shaders.hlsl duplicate function %q at line %d (previously line %d)", name, i+1, prev)
+			} else {
+				seenFuncs[name] = i + 1
+			}
+		}
+	}
 }
 
 type hlslField struct {
