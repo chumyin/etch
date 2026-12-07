@@ -24,22 +24,22 @@ func TestWaveD3NilStateHandlesContainerAndRowHooks(t *testing.T) {
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		ui.Col(c).Size(ui.Fill, ui.Fill).Gap(6).Body(func() {
 			// Single-root controls with nil states and returned ui.Handle chaining.
-			control.ToggleButton(c.KeyStr("tb"), nil, func(c *ui.Ctx, h ui.Handle, on bool) {
+			control.ToggleButton(c, nil, func(c *ui.Ctx, h ui.Handle, on bool) {
 				h.Size(ui.Px(80), ui.Px(24)).Body(func() { ui.Text(c, "TB", text.Style{Size: 12}) })
 			}).TestID("nil-tb")
-			control.Checkbox(c.KeyStr("cb"), nil, func(c *ui.Ctx, h ui.Handle, st control.CheckState) {
+			control.Checkbox(c, nil, func(c *ui.Ctx, h ui.Handle, st control.CheckState) {
 				h.Size(ui.Px(80), ui.Px(24)).Body(func() { ui.Text(c, "CB", text.Style{Size: 12}) })
 			}).TestID("nil-cb")
-			control.Switch(c.KeyStr("sw"), nil, func(c *ui.Ctx, h ui.Handle, on bool) {
+			control.Switch(c, nil, func(c *ui.Ctx, h ui.Handle, on bool) {
 				h.Size(ui.Px(80), ui.Px(24)).Body(func() { ui.Text(c, "SW", text.Style{Size: 12}) })
 			}).TestID("nil-sw")
-			control.Slider(c.KeyStr("sl"), nil, func(c *ui.Ctx, p control.SliderParts) {
+			control.Slider(c, nil, func(c *ui.Ctx, p control.SliderParts) {
 				p.Root.Size(ui.Px(100), ui.Px(20))
 			}).TestID("nil-sl")
-			control.RangeSlider(c.KeyStr("rs"), nil, nil, func(c *ui.Ctx, p control.RangeSliderParts) {
+			control.RangeSlider(c, nil, nil, func(c *ui.Ctx, p control.RangeSliderParts) {
 				p.Root.Size(ui.Px(100), ui.Px(20))
 			}).TestID("nil-rs")
-			control.Disclosure(c.KeyStr("disc"), nil,
+			control.Disclosure(c, nil,
 				func(c *ui.Ctx, h ui.Handle, open bool) {
 					h.Size(ui.Px(100), ui.Px(24)).Body(func() { ui.Text(c, "Disc", text.Style{Size: 12}) })
 				},
@@ -49,7 +49,7 @@ func TestWaveD3NilStateHandlesContainerAndRowHooks(t *testing.T) {
 			).TestID("nil-disc")
 
 			// Select with RenderContainer + ItemTestID
-			collection.Select(c.KeyStr("sel"), selectVal, []string{"One", "Two"},
+			collection.Select(c, selectVal, []string{"One", "Two"},
 				func(c *ui.Ctx, h ui.Handle, cur string, _ bool, _ bool) {
 					h.TestID("sel-trig").Size(ui.Px(100), ui.Px(24)).Body(func() {
 						ui.Text(c, cur, text.Style{Size: 12})
@@ -71,7 +71,7 @@ func TestWaveD3NilStateHandlesContainerAndRowHooks(t *testing.T) {
 
 			// Table with RenderRow using TableRowParts[T]
 			type rowT struct{ Name string }
-			collection.Table(c.KeyStr("tbl"), []rowT{{Name: "Alice"}}, []collection.TableColumn[rowT]{{ID: "n", Label: "Name", Width: 100}}, nil,
+			collection.Table(c, []rowT{{Name: "Alice"}}, []collection.TableColumn[rowT]{{ID: "n", Label: "Name", Width: 100}}, nil,
 				func(c *ui.Ctx, p collection.TableHeaderCellParts[rowT]) {
 					p.Handle.Size(ui.Px(p.Width), ui.Px(24))
 				},
@@ -89,15 +89,14 @@ func TestWaveD3NilStateHandlesContainerAndRowHooks(t *testing.T) {
 			)
 
 			// Popover Escape focus restore when child inside popover is focused
-			overlay.Popover(c.KeyStr("pop"), popOpen,
+			overlay.Popover(c, popOpen,
 				func(c *ui.Ctx, h ui.Handle, _ bool) {
 					h.TestID("pop-trig").Size(ui.Px(80), ui.Px(24))
 				},
 				func(c *ui.Ctx, p overlay.PopoverContent) {
 					popContainerSeen = true
 					p.Handle.Size(ui.Px(120), ui.Px(60)).Body(func() {
-						inBtn := c.KeyStrID("pop-inner")
-						ui.Box(c.KeyStr("pop-inner")).TestID("pop-inner").Focusable().Size(ui.Px(60), ui.Px(24))
+						inBtn := ui.Box(c).TestID("pop-inner").Focusable().Size(ui.Px(60), ui.Px(24)).Key()
 						c.Focus(inBtn)
 					})
 				},

@@ -18,26 +18,28 @@ func TestTextInputUTF16IMEClipboardUndoWordNavAndZeroParentRebuild(t *testing.T)
 	var submitted, clipBuf string
 	var canceled int
 	var changes []string
-	var fieldKey, expectedKey ui.NodeKey
+	var fieldKey ui.NodeKey
 	builds := 0
 
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		builds++
 		ui.Box(c).Size(ui.Fill, ui.Fill).Body(func() {
-			expectedKey = c.KeyStrID("search")
-			h := edit.TextInput(c.KeyStr("search"), val, edit.TextInputOpts{
-				Purpose:        input.TextPurposeSearch,
-				Placeholder:    "Search...",
-				Style:          text.Style{Size: 14},
-				Label:          "Search",
-				Description:    "Filter items",
-				TestID:         "search-input",
-				OnChange:       func(s string) { changes = append(changes, s) },
-				OnSubmit:       func(s string) { submitted = s },
-				OnCancel:       func() { canceled++ },
-				ReadClipboard:  func() string { return clipBuf },
-				WriteClipboard: func(s string) { clipBuf = s },
-			}).Size(ui.Px(260), ui.Px(36)).PadXY(10, 8)
+			var h ui.Handle
+			ui.Key(c, "search", func() {
+				h = edit.TextInput(c, val, edit.TextInputOpts{
+					Purpose:        input.TextPurposeSearch,
+					Placeholder:    "Search...",
+					Style:          text.Style{Size: 14},
+					Label:          "Search",
+					Description:    "Filter items",
+					TestID:         "search-input",
+					OnChange:       func(s string) { changes = append(changes, s) },
+					OnSubmit:       func(s string) { submitted = s },
+					OnCancel:       func() { canceled++ },
+					ReadClipboard:  func() string { return clipBuf },
+					WriteClipboard: func(s string) { clipBuf = s },
+				}).Size(ui.Px(260), ui.Px(36)).PadXY(10, 8)
+			})
 			fieldKey = h.Key()
 		})
 	}, uitest.TestViewOptions{Width: 320, Height: 80, Scale: 1, Backend: "software"})
@@ -47,8 +49,8 @@ func TestTextInputUTF16IMEClipboardUndoWordNavAndZeroParentRebuild(t *testing.T)
 	defer tv.Close()
 	tv.StepFrame(0)
 
-	if fieldKey == 0 || fieldKey != expectedKey {
-		t.Fatalf("returned Handle key = %d, want KeyStrID(\"search\") = %d", fieldKey, expectedKey)
+	if fieldKey == 0 {
+		t.Fatal("returned Handle key = 0, want non-zero")
 	}
 
 	tv.Harness.SetAccessibility(true)
@@ -150,7 +152,7 @@ func TestTextInputBackspaceDoesNotSwallowNextTextInput(t *testing.T) {
 	val := ui.NewState("")
 	var fieldKey ui.NodeKey
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
-		fieldKey = edit.TextInput(c.KeyStr("field"), val, edit.TextInputOpts{}).
+		fieldKey = edit.TextInput(c, val, edit.TextInputOpts{}).
 			Size(ui.Px(200), ui.Px(30)).
 			Key()
 	}, uitest.TestViewOptions{Width: 240, Height: 60, Scale: 1, Backend: "software"})
@@ -186,7 +188,7 @@ func TestTextInputPointerClickDoubleTripleAndDragSelect(t *testing.T) {
 	var lastRender edit.TextInputRenderState
 
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
-		fieldKey = edit.TextInput(c.KeyStr("field"), val, edit.TextInputOpts{
+		fieldKey = edit.TextInput(c, val, edit.TextInputOpts{
 			Style: text.Style{Size: 14},
 			Render: func(c *ui.Ctx, st edit.TextInputRenderState) {
 				lastRender = st
@@ -260,7 +262,7 @@ func TestTextInputPasswordAndAccessActions(t *testing.T) {
 	var fieldKey ui.NodeKey
 
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
-		fieldKey = edit.TextInput(c.KeyStr("pw"), val, edit.TextInputOpts{
+		fieldKey = edit.TextInput(c, val, edit.TextInputOpts{
 			Password:       true,
 			Label:          "Password",
 			Invalid:        true,
@@ -325,7 +327,7 @@ func TestTextInputOnKeyDownInterceptAndCustomTextLayout(t *testing.T) {
 	var fieldKey ui.NodeKey
 
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
-		fieldKey = edit.TextInput(c.KeyStr("q"), val, edit.TextInputOpts{
+		fieldKey = edit.TextInput(c, val, edit.TextInputOpts{
 			Buffer: buf,
 			Style:  text.Style{Size: 14},
 			OnKeyDown: func(ev *ui.InputEvent) {
@@ -381,7 +383,7 @@ func TestTextInputClipsVerticallyCentersAndExposesScrollX(t *testing.T) {
 	var textBounds geom.RectF
 
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
-		fieldKey = edit.TextInput(c.KeyStr("clipped"), val, edit.TextInputOpts{
+		fieldKey = edit.TextInput(c, val, edit.TextInputOpts{
 			Style: text.Style{Size: 14},
 			Render: func(c *ui.Ctx, st edit.TextInputRenderState) {
 				lastScrollX = st.ScrollX

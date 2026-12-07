@@ -21,7 +21,7 @@ func TestScrollAreaThumbSizingDragTrackClickAndARIA(t *testing.T) {
 	// Viewport 200x200, Content 200x1000 -> MaxOffset = 800, ThumbSize = 200*(200/1000) = 40, Travel = 160.
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		rootBuilds++
-		h := pane.ScrollArea(c.KeyStr("sa"), scroll, func(c *ui.Ctx) {
+		h := pane.ScrollArea(c, scroll, func(c *ui.Ctx) {
 			contentBuilds++
 			ui.Box(c).Size(ui.Px(200), ui.Px(1000)).Bg(ui.Hex(0x1E293B))
 		}, pane.ScrollAreaOpts{
@@ -161,7 +161,7 @@ func TestScrollAreaMinThumbSizeAndHiddenWhenContentFits(t *testing.T) {
 
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		h := contentH.Get(c)
-		pane.ScrollArea(c.KeyStr("sa-fit"), scroll, func(c *ui.Ctx) {
+		pane.ScrollArea(c, scroll, func(c *ui.Ctx) {
 			ui.Box(c).Size(ui.Px(200), ui.Px(h)).Bg(ui.Hex(0x0F172A))
 		}, pane.ScrollAreaOpts{
 			MinThumbSize:  28,
@@ -203,7 +203,7 @@ func TestScrollAreaBothAxesHorizontalThumbDrag(t *testing.T) {
 	// Because both bars are visible, track lengths = 200 - 10 = 190.
 	// ThumbSize = 190 * (200/600) = 63.333, Travel = 190 - 63.333 = 126.667, MaxOffset = 400.
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
-		pane.ScrollArea(c.KeyStr("sa-both"), scroll, func(c *ui.Ctx) {
+		pane.ScrollArea(c, scroll, func(c *ui.Ctx) {
 			ui.Box(c).Size(ui.Px(600), ui.Px(600)).Bg(ui.Hex(0x1E293B))
 		}, pane.ScrollAreaOpts{
 			Axes:          ui.ScrollBoth,
@@ -251,7 +251,7 @@ func TestScrollAreaRTLSidePlacement(t *testing.T) {
 	scroll := ui.NewScrollState()
 
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
-		pane.ScrollArea(c.KeyStr("sa-rtl"), scroll, func(c *ui.Ctx) {
+		pane.ScrollArea(c, scroll, func(c *ui.Ctx) {
 			ui.Box(c).Size(ui.Px(600), ui.Px(600)).Bg(ui.Hex(0x1E293B))
 		}, pane.ScrollAreaOpts{
 			Axes:          ui.ScrollBoth,

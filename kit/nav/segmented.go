@@ -232,9 +232,9 @@ func Segmented[T comparable](
 		indH := ui.AnimateFloatSnap(c, targetH, snap, dipSpring)
 
 		if o.Orientation == focus.Vertical {
-			root = ui.Col(c.KeyStr("root"))
+			root = ui.Col(c)
 		} else {
-			root = ui.Row(c.KeyStr("root"))
+			root = ui.Row(c)
 		}
 
 		var groupStates input.AccessStates
@@ -267,7 +267,7 @@ func Segmented[T comparable](
 			})
 
 		root.Body(func() {
-			ind := ui.Box(c.KeyStr("indicator")).
+			ind := ui.Box(c).
 				Float().
 				PassThrough()
 			if hasTarget {
@@ -322,9 +322,10 @@ func Segmented[T comparable](
 						states |= input.AccessChecked
 					}
 
-					h := ui.Row(c.KeyInt(idx))
-					key := h.Key()
-					roving.Register(idx, key, dis)
+					ui.Key(c, idx, func() {
+						h := ui.Row(c)
+						key := h.Key()
+						roving.Register(idx, key, dis)
 
 					h = h.
 						Focusable().
@@ -395,6 +396,7 @@ func Segmented[T comparable](
 						Disabled: dis,
 						Index:    idx,
 						Count:    count,
+					})
 					})
 				}
 			}

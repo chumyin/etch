@@ -31,12 +31,11 @@ func TestButtonKeyBindingKeyboardDisabledBusyAndPreserveFocus(t *testing.T) {
 	var customActions []input.AccessActionKind
 	disabled := ui.NewState(false)
 	busy := ui.NewState(true)
-	var btnKey, expectedBtnKey, fieldKey, toolbarKey ui.NodeKey
+	var btnKey, fieldKey, toolbarKey ui.NodeKey
 
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		ui.Col(c).Size(ui.Fill, ui.Fill).Body(func() {
-			expectedBtnKey = c.KeyStrID("saveBtn")
-			btn := control.Button(c.KeyStr("saveBtn"), func() { clicks++ }, control.ButtonOpts{
+			btn := control.Button(c, func() { clicks++ }, control.ButtonOpts{
 				Label:        "Save",
 				Description:  "Persist changes",
 				TestID:       "save-btn",
@@ -49,10 +48,10 @@ func TestButtonKeyBindingKeyboardDisabledBusyAndPreserveFocus(t *testing.T) {
 			}).Size(ui.Px(100), ui.Px(32)).Pos(0, 0)
 			btnKey = btn.Key()
 
-			field := ui.Box(c.KeyStr("editor")).Size(ui.Px(100), ui.Px(32)).Pos(0, 40).Focusable()
+			field := ui.Box(c).Size(ui.Px(100), ui.Px(32)).Pos(0, 40).Focusable()
 			fieldKey = field.Key()
 
-			tb := control.Button(c.KeyStr("bold"), func() { clicks++ }, control.ButtonOpts{
+			tb := control.Button(c, func() { clicks++ }, control.ButtonOpts{
 				Label:         "Bold",
 				PreserveFocus: true,
 			}).Size(ui.Px(80), ui.Px(32)).Pos(0, 80)
@@ -66,8 +65,8 @@ func TestButtonKeyBindingKeyboardDisabledBusyAndPreserveFocus(t *testing.T) {
 	tv.Harness.SetAccessibility(true)
 	tv.StepFrame(0)
 
-	if btnKey == 0 || btnKey != expectedBtnKey {
-		t.Fatalf("c.KeyStr did not bind to returned Button handle: got %v, want %v", btnKey, expectedBtnKey)
+	if btnKey == 0 {
+		t.Fatal("expected non-zero Button key")
 	}
 
 	tree, _ := tv.Harness.AccessTree()
@@ -138,7 +137,7 @@ func TestToggleButtonZeroParentRebuildAndARIA(t *testing.T) {
 
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		rootBuilds++
-		control.ToggleButton(c.KeyStr("mute"), pressed, func(c *ui.Ctx, h ui.Handle, on bool) {
+		control.ToggleButton(c, pressed, func(c *ui.Ctx, h ui.Handle, on bool) {
 			tbKey = h.Key()
 			h.Size(ui.Px(80), ui.Px(30))
 		}, control.ToggleButtonOpts{
@@ -179,11 +178,10 @@ func TestToggleButtonZeroParentRebuildAndARIA(t *testing.T) {
 func TestLinkEnterOnlyAndCurrent(t *testing.T) {
 	t.Parallel()
 	navs := 0
-	var linkKey, wantKey ui.NodeKey
+	var linkKey ui.NodeKey
 
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
-		wantKey = c.KeyStrID("docs")
-		h := control.Link(c.KeyStr("docs"), func() { navs++ }, control.LinkOpts{
+		h := control.Link(c, func() { navs++ }, control.LinkOpts{
 			Label:   "Docs",
 			Current: input.CurrentPage,
 		}).Size(ui.Px(100), ui.Px(28))
@@ -196,8 +194,8 @@ func TestLinkEnterOnlyAndCurrent(t *testing.T) {
 	tv.Harness.SetAccessibility(true)
 	tv.StepFrame(0)
 
-	if linkKey != wantKey {
-		t.Fatalf("c.KeyStr did not bind to Link Handle: %v vs %v", linkKey, wantKey)
+	if linkKey == 0 {
+		t.Fatal("expected non-zero Link key")
 	}
 
 	tree, _ := tv.Harness.AccessTree()
@@ -235,10 +233,9 @@ func TestCheckboxTriStateReadOnlyInvalidAndSwitch(t *testing.T) {
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		rootBuilds++
 		ui.Col(c).Size(ui.Fill, ui.Fill).Body(func() {
-			errKey := c.KeyStrID("errMsg")
-			ui.Text(c.KeyStr("errMsg"), "Required", ui.TextStyle{}).Pos(0, 80)
+			errKey := ui.Text(c, "Required", ui.TextStyle{}).Pos(0, 80).Key()
 
-			control.Checkbox(c.KeyStr("agree"), cbState, func(c *ui.Ctx, h ui.Handle, st control.CheckState) {
+			control.Checkbox(c, cbState, func(c *ui.Ctx, h ui.Handle, st control.CheckState) {
 				cbKey = h.Key()
 				h.Size(ui.Px(24), ui.Px(24)).Pos(0, 0)
 			}, control.CheckboxOpts{
@@ -249,7 +246,7 @@ func TestCheckboxTriStateReadOnlyInvalidAndSwitch(t *testing.T) {
 				AllowMixedCycle: true,
 			})
 
-			control.Switch(c.KeyStr("notif"), swState, func(c *ui.Ctx, h ui.Handle, on bool) {
+			control.Switch(c, swState, func(c *ui.Ctx, h ui.Handle, on bool) {
 				swKey = h.Key()
 				h.Size(ui.Px(40), ui.Px(22)).Pos(0, 40)
 			}, control.SwitchOpts{
@@ -338,12 +335,11 @@ func TestCheckboxGroupAndGroupCheckState(t *testing.T) {
 	}
 
 	rootBuilds := 0
-	var wantGrpKey, grpKey ui.NodeKey
+	var grpKey ui.NodeKey
 	var itemKeys [3]ui.NodeKey
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		rootBuilds++
-		wantGrpKey = c.KeyStrID("perms")
-		h := control.CheckboxGroup(c.KeyStr("perms"), sel, items, func(c *ui.Ctx, ih ui.Handle, item string, checked bool) {
+		h := control.CheckboxGroup(c, sel, items, func(c *ui.Ctx, ih ui.Handle, item string, checked bool) {
 			for i, s := range items {
 				if s == item {
 					itemKeys[i] = ih.Key()
@@ -363,8 +359,8 @@ func TestCheckboxGroupAndGroupCheckState(t *testing.T) {
 	defer tv.Close()
 	tv.StepFrame(0)
 
-	if grpKey != wantGrpKey {
-		t.Fatalf("CheckboxGroup key mismatch: %v vs %v", grpKey, wantGrpKey)
+	if grpKey == 0 {
+		t.Fatal("expected non-zero CheckboxGroup key")
 	}
 	tv.View.Focus(itemKeys[0])
 	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeySpace})
@@ -390,12 +386,11 @@ func TestRadioGroupRovingSkipDisabledReadOnlyAndSegmented(t *testing.T) {
 	var itemKeys [4]ui.NodeKey
 	var changes []string
 	var states [4]control.RadioItemState
-	var wantSegKey, segKey ui.NodeKey
+	var segKey ui.NodeKey
 
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		rootBuilds++
-		wantSegKey = c.KeyStrID("rangeSeg")
-		h := control.RadioGroup(c.KeyStr("rangeSeg"), active, items, func(c *ui.Ctx, ih ui.Handle, item string, st control.RadioItemState) {
+		h := control.RadioGroup(c, active, items, func(c *ui.Ctx, ih ui.Handle, item string, st control.RadioItemState) {
 			itemKeys[st.Index] = ih.Key()
 			states[st.Index] = st
 			ih.Size(ui.Px(60), ui.Px(28))
@@ -415,8 +410,8 @@ func TestRadioGroupRovingSkipDisabledReadOnlyAndSegmented(t *testing.T) {
 	tv.Harness.SetAccessibility(true)
 	tv.StepFrame(0)
 
-	if segKey != wantSegKey {
-		t.Fatalf("Segmented key mismatch: %v vs %v", segKey, wantSegKey)
+	if segKey == 0 {
+		t.Fatal("expected non-zero Segmented key")
 	}
 
 	tree, _ := tv.Harness.AccessTree()
@@ -528,11 +523,10 @@ func TestProgressAndMeterAndClassifyMeter(t *testing.T) {
 		t.Fatal("expected MeterSuboptimum outside [low, high] when optimum in mid")
 	}
 
-	var pKey, wantPKey, mKey, wantMKey ui.NodeKey
+	var pKey, mKey ui.NodeKey
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		ui.Col(c).Body(func() {
-			wantPKey = c.KeyStrID("prog")
-			pKey = control.Progress(c.KeyStr("prog"), 42, control.ProgressOpts{
+			pKey = control.Progress(c, 42, control.ProgressOpts{
 				Min:       10,
 				Max:       90,
 				Label:     "Upload",
@@ -540,15 +534,14 @@ func TestProgressAndMeterAndClassifyMeter(t *testing.T) {
 				TestID:    "upload-prog",
 			}).Size(ui.Px(120), ui.Px(8)).Key()
 
-			control.Progress(c.KeyStr("indet"), 0, control.ProgressOpts{
+			control.Progress(c, 0, control.ProgressOpts{
 				Min:           5,
 				Max:           50,
 				Indeterminate: true,
 				Label:         "Syncing",
 			}).Size(ui.Px(120), ui.Px(8))
 
-			wantMKey = c.KeyStrID("disk")
-			mKey = control.Meter(c.KeyStr("disk"), 150, control.MeterOpts{
+			mKey = control.Meter(c, 150, control.MeterOpts{
 				Min:       0,
 				Max:       100,
 				Label:     "Disk",
@@ -563,8 +556,8 @@ func TestProgressAndMeterAndClassifyMeter(t *testing.T) {
 	tv.Harness.SetAccessibility(true)
 	tv.StepFrame(0)
 
-	if pKey != wantPKey || mKey != wantMKey {
-		t.Fatalf("Progress/Meter KeyStr mismatch")
+	if pKey == 0 || mKey == 0 {
+		t.Fatalf("expected non-zero Progress/Meter keys, got %d / %d", pKey, mKey)
 	}
 
 	tree, _ := tv.Harness.AccessTree()
@@ -604,7 +597,7 @@ func TestFlexGroupControlsLayoutSpacingAndPreservedStyles(t *testing.T) {
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		parentBuilds++
 		ui.Col(c).Size(ui.Px(400), ui.Px(500)).Body(func() {
-			control.RadioGroup(c.KeyStr("nav"), activeNav, []int{0, 1, 2}, func(_ *ui.Ctx, h ui.Handle, idx int, st control.RadioItemState) {
+			control.RadioGroup(c, activeNav, []int{0, 1, 2}, func(_ *ui.Ctx, h ui.Handle, idx int, st control.RadioItemState) {
 				i := idx
 				h.Size(ui.Px(120), ui.Px(20)).OnLayout(func(b, _ geom.RectF) {
 					navBounds[i] = b
@@ -612,7 +605,7 @@ func TestFlexGroupControlsLayoutSpacingAndPreservedStyles(t *testing.T) {
 				})
 			}, control.RadioGroupOpts[int]{Orientation: focus.Vertical}).Gap(6)
 
-			control.RadioGroup(c.KeyStr("seg"), activeSeg, []int{0, 1, 2}, func(_ *ui.Ctx, h ui.Handle, idx int, _ control.RadioItemState) {
+			control.RadioGroup(c, activeSeg, []int{0, 1, 2}, func(_ *ui.Ctx, h ui.Handle, idx int, _ control.RadioItemState) {
 				i := idx
 				h.Size(ui.Px(40), ui.Px(24)).OnLayout(func(b, _ geom.RectF) {
 					segBounds[i] = b
@@ -620,7 +613,7 @@ func TestFlexGroupControlsLayoutSpacingAndPreservedStyles(t *testing.T) {
 				})
 			}, control.RadioGroupOpts[int]{Segment: true}).Gap(8)
 
-			control.CheckboxGroup(c.KeyStr("chk"), chkSel, []string{"A", "B", "C"}, func(_ *ui.Ctx, h ui.Handle, item string, _ bool) {
+			control.CheckboxGroup(c, chkSel, []string{"A", "B", "C"}, func(_ *ui.Ctx, h ui.Handle, item string, _ bool) {
 				var idx int
 				switch item {
 				case "A":
@@ -636,7 +629,7 @@ func TestFlexGroupControlsLayoutSpacingAndPreservedStyles(t *testing.T) {
 				})
 			}, control.CheckboxGroupOpts[string]{Orientation: focus.Vertical}).Gap(4)
 
-			control.Accordion(c.KeyStr("acc"), openAcc, []string{"S1", "S2", "S3"}, func(c *ui.Ctx, item string, p control.AccordionItemParts) {
+			control.Accordion(c, openAcc, []string{"S1", "S2", "S3"}, func(c *ui.Ctx, item string, p control.AccordionItemParts) {
 				var idx int
 				switch item {
 				case "S1":

@@ -67,7 +67,8 @@ func Breadcrumb[T any](
 				itemTestID = o.ItemTestID(item)
 			}
 
-			h := ui.Row(c.KeyInt(idx))
+			ui.Key(c, idx, func() {
+				h := ui.Row(c)
 			if isCurrent {
 				var states input.AccessStates
 				if disabled {
@@ -140,6 +141,7 @@ func Breadcrumb[T any](
 			if !isCurrent && o.RenderSeparator != nil {
 				o.RenderSeparator(c, idx)
 			}
+			})
 		}
 	})
 }

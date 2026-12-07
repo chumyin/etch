@@ -38,7 +38,7 @@ func TestSplitPaneHorizontalDragClampAndDoubleClickReset(t *testing.T) {
 	// Initial ratio 0.5 -> first=200, sash=[200..206], second=200.
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		rootBuilds++
-		h := pane.SplitPane(c.KeyStr("hsplit"), ratio,
+		h := pane.SplitPane(c, ratio,
 			func(c *ui.Ctx, h ui.Handle) {
 				h.Bg(ui.Hex(0xEF4444)).OnLayout(func(b, _ geom.RectF) { firstBounds = b })
 			},
@@ -145,7 +145,7 @@ func TestSplitPaneVerticalDragAndRatioBounds(t *testing.T) {
 
 	// Height = 310, SashSize = 10 -> avail = 300.
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
-		pane.SplitPane(c.KeyStr("vsplit"), ratio,
+		pane.SplitPane(c, ratio,
 			func(c *ui.Ctx, h ui.Handle) {
 				h.OnLayout(func(b, _ geom.RectF) { firstBounds = b })
 			},
@@ -201,7 +201,7 @@ func TestSplitPaneKeyboardCollapsibleAndARIA(t *testing.T) {
 
 	// Width = 206, SashSize = 6 -> avail = 200.
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
-		pane.SplitPane(c.KeyStr("ksplit"), ratio,
+		pane.SplitPane(c, ratio,
 			func(c *ui.Ctx, h ui.Handle) {
 				h.OnLayout(func(b, _ geom.RectF) { firstBounds = b })
 			},
@@ -324,7 +324,7 @@ func TestSplitPaneDisabledIgnoresInput(t *testing.T) {
 	var sashKey ui.NodeKey
 
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
-		pane.SplitPane(c.KeyStr("dsplit"), ratio,
+		pane.SplitPane(c, ratio,
 			func(c *ui.Ctx, h ui.Handle) {},
 			func(c *ui.Ctx, h ui.Handle) {},
 			func(c *ui.Ctx, h ui.Handle, _ pane.SashState) {
@@ -383,7 +383,7 @@ func TestSplitPaneDevStateKeyHandoverRatioAndCollapsed(t *testing.T) {
 	editorRatio := ui.NewState[float32](0.5)
 	var firstBounds geom.RectF
 	tv1, err := uitest.NewTestView(func(c *ui.Ctx) {
-		pane.SplitPane(c.KeyStr("esplit"), editorRatio,
+		pane.SplitPane(c, editorRatio,
 			func(c *ui.Ctx, h ui.Handle) { h.OnLayout(func(b, _ geom.RectF) { firstBounds = b }) },
 			func(c *ui.Ctx, h ui.Handle) {},
 			func(c *ui.Ctx, h ui.Handle, _ pane.SashState) {},
@@ -409,7 +409,7 @@ func TestSplitPaneDevStateKeyHandoverRatioAndCollapsed(t *testing.T) {
 	showSidebar := ui.NewState(true)
 	tv2, err := uitest.NewTestView(func(c *ui.Ctx) {
 		if showSidebar.Get(c) {
-			pane.SplitPane(c.KeyStr("ssplit"), sidebarRatio,
+			pane.SplitPane(c, sidebarRatio,
 				func(c *ui.Ctx, h ui.Handle) {},
 				func(c *ui.Ctx, h ui.Handle) {},
 				func(c *ui.Ctx, h ui.Handle, st pane.SashState) {
@@ -454,7 +454,7 @@ func TestSplitPaneDevStateKeyHandoverRatioAndCollapsed(t *testing.T) {
 	t.Setenv("ETCH_DEV_STATE", "")
 	inactiveRatio := ui.NewState[float32](0.5)
 	tv3, err := uitest.NewTestView(func(c *ui.Ctx) {
-		pane.SplitPane(c.KeyStr("isplit"), inactiveRatio,
+		pane.SplitPane(c, inactiveRatio,
 			func(c *ui.Ctx, h ui.Handle) {},
 			func(c *ui.Ctx, h ui.Handle) {},
 			func(c *ui.Ctx, h ui.Handle, _ pane.SashState) {},

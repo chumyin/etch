@@ -93,6 +93,14 @@ func (r *RovingController) Count() int {
 	return len(r.items)
 }
 
+// KeyAt returns the registered NodeKey at index i, or 0 if out of range.
+func (r *RovingController) KeyAt(i int) ui.NodeKey {
+	if r == nil || i < 0 || i >= len(r.items) {
+		return 0
+	}
+	return r.items[i].key
+}
+
 // ActiveIndex returns the currently active item index without subscribing to rebuilds.
 func (r *RovingController) ActiveIndex() int {
 	if r == nil {

@@ -68,7 +68,7 @@ func TestColorPickerPointerDragClickStabilityAndExternalSync(t *testing.T) {
 
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		rootBuilds++
-		control.ColorPicker(c.KeyStr("picker"), colState, func(c *ui.Ctx, parts control.ColorPickerParts) {
+		control.ColorPicker(c, colState, func(c *ui.Ctx, parts control.ColorPickerParts) {
 			lastParts = parts
 			parts.Root.Gap(8).Pos(10, 10)
 			parts.SVPlane.Size(ui.Px(200), ui.Px(100))
@@ -234,7 +234,7 @@ func TestColorPickerWithoutAlpha(t *testing.T) {
 	var partsOut control.ColorPickerParts
 
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
-		control.ColorPicker(c.KeyStr("noalpha"), colState, func(c *ui.Ctx, parts control.ColorPickerParts) {
+		control.ColorPicker(c, colState, func(c *ui.Ctx, parts control.ColorPickerParts) {
 			partsOut = parts
 			parts.Root.Gap(6)
 			parts.SVPlane.Size(ui.Px(120), ui.Px(80))

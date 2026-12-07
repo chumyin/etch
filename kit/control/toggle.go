@@ -103,7 +103,7 @@ func Checkbox(
 			errMsg = o.ErrorMessage
 		}
 
-		h := ui.Row(c.KeyStr("root")).
+		h := ui.Row(c).
 			Focusable().
 			Disabled(o.Disabled).
 			Access(ui.Access{
@@ -216,7 +216,7 @@ func Toggle(
 			errMsg = o.ErrorMessage
 		}
 
-		h := ui.Row(c.KeyStr("root")).
+		h := ui.Row(c).
 			Focusable().
 			Disabled(o.Disabled).
 			Access(ui.Access{
@@ -406,7 +406,8 @@ func CheckboxGroup[T comparable](
 			for i, itemVal := range items {
 				idx := i
 				v := itemVal
-				ui.ScopeWhen(c.KeyInt(idx), true, func(c *ui.Ctx) {
+				ui.Key(c, idx, func() {
+					ui.ScopeWhen(c, true, func(c *ui.Ctx) {
 					if sel != nil {
 						_ = sel.Version(c)
 					}
@@ -446,7 +447,7 @@ func CheckboxGroup[T comparable](
 						itemTestID = o.ItemTestID(v)
 					}
 
-					ih := ui.Row(c.KeyStr("item")).
+					ih := ui.Row(c).
 						Focusable().
 						Disabled(itemDis).
 						Access(ui.Access{
@@ -480,6 +481,7 @@ func CheckboxGroup[T comparable](
 						ih = ih.Cursor(input.CursorPointer)
 					}
 					render(c, ih, v, checked)
+				})
 				})
 			}
 		})

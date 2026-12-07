@@ -308,7 +308,7 @@ func TreeView[T comparable](
 
 		st.Roving.Begin(count)
 		for i := range count {
-			st.Roving.Register(i, c.KeyID(flat[i].item), flat[i].disabled)
+			st.Roving.Register(i, 0, flat[i].disabled)
 		}
 
 		labelAt := func(i int) string {
@@ -337,7 +337,7 @@ func TreeView[T comparable](
 			treeStates |= input.AccessDisabled
 		}
 
-		root = ui.Col(c.KeyStr("root")).
+		root = ui.Col(c).
 			Disabled(o.Disabled).
 			Access(ui.Access{
 				Role:        input.RoleTree,
@@ -354,9 +354,7 @@ func TreeView[T comparable](
 			for i := range flat {
 				idx := i
 				nd := flat[idx]
-				itemKey := c.KeyID(nd.item)
 				selected := selMode != focus.SelectionNone && sel.IsSelected(nd.item)
-				focused := focusedKey != 0 && focusedKey == itemKey
 				lbl := labelAt(idx)
 				var itemTestID string
 				if o.ItemTestID != nil {
@@ -405,10 +403,15 @@ func TreeView[T comparable](
 					}
 				}
 
-				h := ui.Row(c.Key(nd.item)).
-					Focusable().
-					TabIndex(st.Roving.TabIndex(c, idx)).
-					Disabled(nd.disabled).
+				ui.Key(c, nd.item, func() {
+					h := ui.Row(c)
+					itemKey := h.Key()
+					st.Roving.Register(idx, itemKey, nd.disabled)
+					focused := focusedKey != 0 && focusedKey == itemKey
+					h = h.
+						Focusable().
+						TabIndex(st.Roving.TabIndex(c, idx)).
+						Disabled(nd.disabled).
 					Access(ui.Access{
 						Role:     input.RoleTreeItem,
 						Label:    lbl,
@@ -514,7 +517,7 @@ func TreeView[T comparable](
 								for ci := idx + 1; ci < count; ci++ {
 									if flat[ci].parentFlat == idx && !flat[ci].disabled {
 										st.Roving.FocusItem(c, ci)
-										c.ScrollIntoView(c.KeyID(flat[ci].item), ui.ScrollIntoOpts{Margin: ui.PadAll(4)})
+										c.ScrollIntoView(st.Roving.KeyAt(ci), ui.ScrollIntoOpts{Margin: ui.PadAll(4)})
 										break
 									}
 									if flat[ci].level <= nd.level {
@@ -530,14 +533,14 @@ func TreeView[T comparable](
 								setExpanded(false)
 							} else if nd.parentFlat >= 0 && !flat[nd.parentFlat].disabled {
 								st.Roving.FocusItem(c, nd.parentFlat)
-								c.ScrollIntoView(c.KeyID(flat[nd.parentFlat].item), ui.ScrollIntoOpts{Margin: ui.PadAll(4)})
+								c.ScrollIntoView(st.Roving.KeyAt(nd.parentFlat), ui.ScrollIntoOpts{Margin: ui.PadAll(4)})
 							}
 							ev.StopPropagation()
 							return
 						}
 
 						if nxt, moved := st.Roving.HandleKey(c, idx, ev); moved {
-							c.ScrollIntoView(c.KeyID(flat[nxt].item), ui.ScrollIntoOpts{Margin: ui.PadAll(4)})
+							c.ScrollIntoView(st.Roving.KeyAt(nxt), ui.ScrollIntoOpts{Margin: ui.PadAll(4)})
 							if shift && selMode == focus.SelectionMultiple {
 								sel.SelectRange(ordered, flat[nxt].item, o.ItemDisabled)
 								notifySelection()
@@ -589,26 +592,27 @@ func TreeView[T comparable](
 						default:
 							if match, ok := st.Typeahead.MatchKey(ev, count, idx, labelAt, disabledAt); ok {
 								st.Roving.FocusItem(c, match)
-								c.ScrollIntoView(c.KeyID(flat[match].item), ui.ScrollIntoOpts{Margin: ui.PadAll(4)})
+								c.ScrollIntoView(st.Roving.KeyAt(match), ui.ScrollIntoOpts{Margin: ui.PadAll(4)})
 								ev.StopPropagation()
 							}
 						}
 					})
 
-				if !nd.disabled {
-					h = h.Cursor(input.CursorPointer)
-				}
+					if !nd.disabled {
+						h = h.Cursor(input.CursorPointer)
+					}
 
-				renderNode(c, h, nd.item, TreeNodeState[T]{
-					Level:       nd.level,
-					PosInSet:    nd.posInSet,
-					SetSize:     nd.setSize,
-					Expandable:  nd.expandable,
-					Expanded:    nd.expanded,
-					Selected:    selected,
-					Focused:     focused,
-					Disabled:    nd.disabled,
-					HasChildren: nd.hasKids,
+					renderNode(c, h, nd.item, TreeNodeState[T]{
+						Level:       nd.level,
+						PosInSet:    nd.posInSet,
+						SetSize:     nd.setSize,
+						Expandable:  nd.expandable,
+						Expanded:    nd.expanded,
+						Selected:    selected,
+						Focused:     focused,
+						Disabled:    nd.disabled,
+						HasChildren: nd.hasKids,
+					})
 				})
 			}
 		})

@@ -26,8 +26,8 @@ func TestTreeViewWAIARIAKeyboardExpandCollapseAndAccess(t *testing.T) {
 	itemKeys := make(map[string]ui.NodeKey)
 
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
-		ui.Box(c.KeyStr("root")).Size(ui.Fill, ui.Fill).Body(func() {
-			collection.TreeView(c.KeyStr("tree"), roots, treeSt,
+		ui.Box(c).Size(ui.Fill, ui.Fill).Body(func() {
+			collection.TreeView(c, roots, treeSt,
 				func(c *ui.Ctx, h ui.Handle, item string, st collection.TreeNodeState[string]) {
 					itemKeys[item] = h.Key()
 					h.Size(ui.Px(220), ui.Px(24)).Pad(ui.Edge{Left: float32(st.Level-1) * 16}).Body(func() {

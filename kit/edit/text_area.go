@@ -97,8 +97,8 @@ func ensureTextAreaCaretVisible(buf *TextBuffer, scroll *ui.ScrollState, vpH flo
 }
 
 // TextArea creates a pure headless, focusable, IME-aware multi-line text area
-// bound bidirectionally to value. The root ui.Box is allocated first so caller
-// c.KeyStr(...) binds directly to the returned ui.Handle, while value.Get(c) is
+// bound bidirectionally to value. The root ui.Box is allocated first so the
+// enclosing ui.Key binds directly to the returned ui.Handle, while value.Get(c) is
 // isolated inside an inner ui.Scope so steady typing never rebuilds parent scopes.
 func TextArea(c *ui.Ctx, value *ui.State[string], opts ...TextAreaOpts) ui.Handle {
 	h := ui.Box(c)
@@ -111,7 +111,7 @@ func TextArea(c *ui.Ctx, value *ui.State[string], opts ...TextAreaOpts) ui.Handl
 		h = h.Dir(o.Dir)
 	}
 
-	ctrl := ui.Use(c.KeyU64(uint64(h.Key())), func() *textFieldCtrl {
+	ctrl := ui.Use(c, func() *textFieldCtrl {
 		initStr := ""
 		if value != nil {
 			initStr = value.Peek()

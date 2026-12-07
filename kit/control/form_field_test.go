@@ -19,11 +19,11 @@ func TestFormFieldFocusForwardDescribedByErrorAndLiveAlert(t *testing.T) {
 
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		ui.Col(c).Size(ui.Fill, ui.Fill).PadAll(12).Body(func() {
-			control.FormField(c.KeyStr("ff"), func(c *ui.Ctx, p control.FormFieldParts) {
+			control.FormField(c, func(c *ui.Ctx, p control.FormFieldParts) {
 				p.Label.TestID("ff-label").Size(ui.Hug, ui.Px(20)).Body(func() {
 					ui.Text(c, "Email address", text.Style{Size: 13})
 				})
-				p.BindControl(edit.TextInput(c.KeyStr("email"), email, edit.TextInputOpts{
+				p.BindControl(edit.TextInput(c, email, edit.TextInputOpts{
 					Label:  "Email address",
 					TestID: "ff-input",
 				})).Size(ui.Px(220), ui.Px(28))

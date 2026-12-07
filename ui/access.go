@@ -70,6 +70,7 @@ type nodeAccess struct {
 	hasAccess         bool
 	provider          AccessProvider
 	hasProvider       bool
+	extraControls     []NodeKey
 	extraDescribedBy  []NodeKey
 	extraErrorMessage []NodeKey
 	extraTestID       string
@@ -150,26 +151,39 @@ func (v *View) setNodeInvalid(id NodeID, invalid bool) {
 	}
 }
 
-func (v *View) addNodeAccessErrorMessage(id NodeID, keys []NodeKey) {
-	if len(keys) == 0 {
-		return
-	}
-	na := v.allocNodeAccess(id)
+func appendUniqueNodeKeys(dst, keys []NodeKey) []NodeKey {
 	for _, k := range keys {
 		if k == 0 {
 			continue
 		}
 		dup := false
-		for _, prev := range na.extraErrorMessage {
+		for _, prev := range dst {
 			if prev == k {
 				dup = true
 				break
 			}
 		}
 		if !dup {
-			na.extraErrorMessage = append(na.extraErrorMessage, k)
+			dst = append(dst, k)
 		}
 	}
+	return dst
+}
+
+func (v *View) addNodeAccessControls(id NodeID, keys []NodeKey) {
+	if len(keys) == 0 {
+		return
+	}
+	na := v.allocNodeAccess(id)
+	na.extraControls = appendUniqueNodeKeys(na.extraControls, keys)
+}
+
+func (v *View) addNodeAccessErrorMessage(id NodeID, keys []NodeKey) {
+	if len(keys) == 0 {
+		return
+	}
+	na := v.allocNodeAccess(id)
+	na.extraErrorMessage = appendUniqueNodeKeys(na.extraErrorMessage, keys)
 }
 
 func (v *View) addNodeAccessDescribedBy(id NodeID, keys []NodeKey) {
@@ -177,21 +191,7 @@ func (v *View) addNodeAccessDescribedBy(id NodeID, keys []NodeKey) {
 		return
 	}
 	na := v.allocNodeAccess(id)
-	for _, k := range keys {
-		if k == 0 {
-			continue
-		}
-		dup := false
-		for _, prev := range na.extraDescribedBy {
-			if prev == k {
-				dup = true
-				break
-			}
-		}
-		if !dup {
-			na.extraDescribedBy = append(na.extraDescribedBy, k)
-		}
-	}
+	na.extraDescribedBy = appendUniqueNodeKeys(na.extraDescribedBy, keys)
 }
 
 func (v *View) setNodeAccessProvider(id NodeID, p AccessProvider) {
@@ -380,7 +380,7 @@ func (v *View) appendAccessSubtree(id NodeID, parentAXID uint64, depth int, gen 
 	hasClick := in != nil && (in.onClick != nil || in.input.OnClick != nil)
 	hasTextInput := in != nil && in.hasTextInput
 	hasTestID := na != nil && na.access.TestID != ""
-	hasExtraRel := na != nil && (len(na.extraDescribedBy) > 0 || len(na.extraErrorMessage) > 0 || na.hasExtraInvalid)
+	hasExtraRel := na != nil && (len(na.extraControls) > 0 || len(na.extraDescribedBy) > 0 || len(na.extraErrorMessage) > 0 || na.hasExtraInvalid)
 	emit := hasExplicit || hasProvider || hasFocusConfig || hasClick || hasTextInput || hasText || hasTestID || hasExtraRel
 
 	var tx, ty float32
@@ -447,13 +447,17 @@ func (v *View) appendAccessSubtree(id NodeID, parentAXID uint64, depth int, gen 
 				AutoComplete:    a.AutoComplete,
 				HasPopup:        a.HasPopup,
 			}
-			v.accessControlsBuf = v.resolveAccessKeys(a.Controls, v.accessControlsBuf)
+			v.accessControlsBuf = v.resolveMergedAccessKeys(a.Controls, na.extraControls, v.accessControlsBuf)
 			v.accessDescribedBuf = v.resolveMergedAccessKeys(a.DescribedBy, na.extraDescribedBy, v.accessDescribedBuf)
 			v.accessErrMsgBuf = v.resolveMergedAccessKeys(a.ErrorMessage, na.extraErrorMessage, v.accessErrMsgBuf)
 			an.Controls = v.accessControlsBuf
 			an.DescribedBy = v.accessDescribedBuf
 			an.ErrorMessage = v.accessErrMsgBuf
 		} else if na != nil {
+			if len(na.extraControls) > 0 {
+				v.accessControlsBuf = v.resolveAccessKeys(na.extraControls, v.accessControlsBuf)
+				an.Controls = v.accessControlsBuf
+			}
 			if len(na.extraDescribedBy) > 0 {
 				v.accessDescribedBuf = v.resolveAccessKeys(na.extraDescribedBy, v.accessDescribedBuf)
 				an.DescribedBy = v.accessDescribedBuf

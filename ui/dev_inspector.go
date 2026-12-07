@@ -153,6 +153,7 @@ func (v *View) buildDevNodeInfo(id NodeID) DevNodeInfo {
 
 func (v *View) buildDevNodeInfoWithTasks(id NodeID, taskCounts map[NodeID]int) DevNodeInfo {
 	n := &v.nodes[id]
+	v.ensureNodeKeyIndexed(id)
 	b, vis := v.nodeBoundsAndVisible(id)
 	sb, okSB := v.nodeScreenBounds(id)
 	if !okSB {

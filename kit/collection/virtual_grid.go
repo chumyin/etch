@@ -287,7 +287,7 @@ func VirtualGrid(c *ui.Ctx, opts VirtualGridOpts) ui.Handle {
 			totalH = float32(pool.rowCount)*opts.RowHeight + float32(pool.rowCount-1)*rowGap
 		}
 
-		root = ui.Box(c.KeyStr("root")).
+		root = ui.Box(c).
 			Size(ui.Fill, ui.Fill).
 			Clip(ui.ClipRect).
 			ScrollState(scroll, ui.ScrollOpts{
@@ -306,7 +306,7 @@ func VirtualGrid(c *ui.Ctx, opts VirtualGridOpts) ui.Handle {
 			})
 
 		root.Body(func() {
-			content := ui.Box(c.KeyStr("content")).Size(ui.Px(totalW), ui.Px(totalH))
+			content := ui.Box(c).Size(ui.Px(totalW), ui.Px(totalH))
 			if opts.ViewportW <= 0 || opts.ViewportH <= 0 {
 				content = content.OnLayout(func(_, visible geom.RectF) {
 					vw := float32(visible.W)
@@ -336,30 +336,32 @@ func VirtualGrid(c *ui.Ctx, opts VirtualGridOpts) ui.Handle {
 				totalSlots := pool.poolRows * pool.poolCols
 				for s := range totalSlots {
 					slot := s
-					slotOuter := ui.Box(c.KeyInt(slot)).
-						Float().
-						Pos(0, 0).
-						Size(ui.Px(opts.ColWidth), ui.Px(opts.RowHeight)).
-						Translate(ui.StateFloat(c, pool.xs[slot]), ui.StateFloat(c, pool.ys[slot])).
-						RelayoutBoundary()
+					ui.Key(c, slot, func() {
+						slotOuter := ui.Box(c).
+							Float().
+							Pos(0, 0).
+							Size(ui.Px(opts.ColWidth), ui.Px(opts.RowHeight)).
+							Translate(ui.StateFloat(c, pool.xs[slot]), ui.StateFloat(c, pool.ys[slot])).
+							RelayoutBoundary()
 
-					slotOuter.Body(func() {
-						dirty := pool.buildDirty[slot]
-						pool.buildDirty[slot] = false
-						ui.ScopeWhen(c, dirty, func(c *ui.Ctx) {
-							_ = pool.slots[slot].Get(c)
-							r := pool.curRow[slot]
-							col := pool.curCol[slot]
-							if r < 0 || r >= pool.rowCount || col < 0 || col >= pool.colCount {
-								return
-							}
-							bounds := geom.RectF{
-								X: float64(float32(col) * colPitch),
-								Y: float64(float32(r) * rowPitch),
-								W: float64(opts.ColWidth),
-								H: float64(opts.RowHeight),
-							}
-							opts.RenderCell(c, r, col, bounds)
+						slotOuter.Body(func() {
+							dirty := pool.buildDirty[slot]
+							pool.buildDirty[slot] = false
+							ui.ScopeWhen(c, dirty, func(c *ui.Ctx) {
+								_ = pool.slots[slot].Get(c)
+								r := pool.curRow[slot]
+								col := pool.curCol[slot]
+								if r < 0 || r >= pool.rowCount || col < 0 || col >= pool.colCount {
+									return
+								}
+								bounds := geom.RectF{
+									X: float64(float32(col) * colPitch),
+									Y: float64(float32(r) * rowPitch),
+									W: float64(opts.ColWidth),
+									H: float64(opts.RowHeight),
+								}
+								opts.RenderCell(c, r, col, bounds)
+							})
 						})
 					})
 				}

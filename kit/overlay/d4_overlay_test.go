@@ -38,7 +38,7 @@ func TestSubmenuHoverIntentAndContextMenuFlipControlled(t *testing.T) {
 		}
 
 		ui.Col(c).Size(ui.Fill, ui.Fill).Body(func() {
-			overlay.Menu(c.KeyStr("m"), menuOpen, menuItems,
+			overlay.Menu(c, menuOpen, menuItems,
 				func(c *ui.Ctx, h ui.Handle, _ bool) {
 					h.Pos(20, 20).Size(ui.Px(80), ui.Px(26))
 				},
@@ -55,7 +55,7 @@ func TestSubmenuHoverIntentAndContextMenuFlipControlled(t *testing.T) {
 				},
 			)
 
-			overlay.ContextMenu(c.KeyStr("ctx"), ctxItems,
+			overlay.ContextMenu(c, ctxItems,
 				func(c *ui.Ctx, h ui.Handle) {
 					h.TestID("ctx-target").Pos(20, 120).Size(ui.Px(300), ui.Px(120))
 				},
@@ -133,10 +133,10 @@ func TestDialogInitialFocusAndModalExemptToaster(t *testing.T) {
 
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		ui.Box(c).Size(ui.Fill, ui.Fill).Body(func() {
-			overlay.Dialog(c.KeyStr("dlg"), dlgOpen,
+			overlay.Dialog(c, dlgOpen,
 				func(c *ui.Ctx, d overlay.DialogParts) {
 					d.Panel.Size(ui.Px(220), ui.Px(120)).Body(func() {
-						fh := ui.Box(c.KeyStr("dlg-field")).TestID("dlg-field").Focusable().Size(ui.Px(120), ui.Px(28))
+						fh := ui.Box(c).TestID("dlg-field").Focusable().Size(ui.Px(120), ui.Px(28))
 						d.SetInitialFocus(fh.Key())
 					})
 				},
@@ -145,10 +145,10 @@ func TestDialogInitialFocusAndModalExemptToaster(t *testing.T) {
 				},
 			)
 
-			overlay.Toaster(c.KeyStr("toaster"), store,
+			overlay.Toaster(c, store,
 				func(c *ui.Ctx, h ui.Handle, item overlay.ToastItem, _ ui.PresenceState, dismiss func()) {
 					h.TestID("toast-card").Size(ui.Px(180), ui.Px(40)).Body(func() {
-						ui.Row(c.KeyStr("dismiss")).TestID("toast-dismiss").Focusable().Size(ui.Px(60), ui.Px(24)).OnClick(func(*ui.InputEvent) {
+						ui.Row(c).TestID("toast-dismiss").Focusable().Size(ui.Px(60), ui.Px(24)).OnClick(func(*ui.InputEvent) {
 							dismissClicks++
 							dismiss()
 						})

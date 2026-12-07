@@ -29,15 +29,17 @@ func TestRovingControllerArrowsLoopSkipDisabledAndTabIndex(t *testing.T) {
 			roving.Begin(len(items))
 			for i := range items {
 				idx := i
-				h := ui.Box(c.KeyInt(i)).Size(ui.Px(60), ui.Px(36)).
-					Focusable().
-					Disabled(disabled[i]).
-					TabIndex(roving.TabIndex(c, idx)).
-					OnKeyDown(func(ev *ui.InputEvent) {
-						roving.HandleKey(c, idx, ev)
-					})
-				keys[i] = h.Key()
-				roving.Register(i, keys[i], disabled[i])
+				ui.Key(c, idx, func() {
+					h := ui.Box(c).Size(ui.Px(60), ui.Px(36)).
+						Focusable().
+						Disabled(disabled[i]).
+						TabIndex(roving.TabIndex(c, idx)).
+						OnKeyDown(func(ev *ui.InputEvent) {
+							roving.HandleKey(c, idx, ev)
+						})
+					keys[i] = h.Key()
+					roving.Register(i, keys[i], disabled[i])
+				})
 			}
 		})
 	}, uitest.TestViewOptions{Width: 320, Height: 60, Scale: 1, Backend: "software"})
@@ -88,7 +90,7 @@ func TestTypeaheadPrefixAndRepeatedCharCycle(t *testing.T) {
 	got := -1
 
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
-		ui.Box(c.KeyStr("root")).Size(ui.Px(200), ui.Px(40)).Focusable().
+		ui.Box(c).Size(ui.Px(200), ui.Px(40)).Focusable().
 			OnKeyDown(func(ev *ui.InputEvent) {
 				if idx, ok := ta.MatchKey(ev, len(items), got,
 					func(i int) string { return items[i] },

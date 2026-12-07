@@ -160,7 +160,7 @@ func ToggleButton(
 			states |= input.AccessChecked
 		}
 
-		h := ui.Row(c.KeyStr("root"))
+		h := ui.Row(c)
 		if o.PreserveFocus {
 			h = h.PreserveFocus()
 			if o.Disabled {

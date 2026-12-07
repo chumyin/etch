@@ -35,8 +35,8 @@ func TestTableSortResizeSelectionAndVirtualization(t *testing.T) {
 	var clickedRows []int
 
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
-		ui.Box(c.KeyStr("root")).Size(ui.Fill, ui.Fill).Body(func() {
-			collection.Table(c.KeyStr("tbl"), rows, cols, st,
+		ui.Box(c).Size(ui.Fill, ui.Fill).Body(func() {
+			collection.Table(c, rows, cols, st,
 				func(c *ui.Ctx, p collection.TableHeaderCellParts[tableRow]) {
 					p.Handle.Size(ui.Fill, ui.Px(28)).Body(func() {
 						ui.Text(c, p.Column.Label, text.Style{Size: 13})
@@ -161,8 +161,8 @@ func TestTableGridMode2DCellKeyboardNavigation(t *testing.T) {
 	var cellKeys [2][3]ui.NodeKey
 
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
-		ui.Box(c.KeyStr("root")).Size(ui.Fill, ui.Fill).Body(func() {
-			collection.Table(c.KeyStr("grid"), rows, cols, nil,
+		ui.Box(c).Size(ui.Fill, ui.Fill).Body(func() {
+			collection.Table(c, rows, cols, nil,
 				func(c *ui.Ctx, p collection.TableHeaderCellParts[tableRow]) {
 					p.Handle.Size(ui.Fill, ui.Px(24)).Body(func() {
 						ui.Text(c, p.Column.Label, text.Style{Size: 12})

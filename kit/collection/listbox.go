@@ -172,7 +172,7 @@ func Listbox[T comparable](
 		}
 
 		for i := range count {
-			ctrl.roving.Register(i, c.KeyIntID(i), isItemDisabled(i))
+			ctrl.roving.Register(i, 0, isItemDisabled(i))
 		}
 
 		syncActiveFromSel := func() {
@@ -189,9 +189,9 @@ func Listbox[T comparable](
 		}
 
 		if orient == focus.Horizontal {
-			root = ui.Row(c.KeyStr("root"))
+			root = ui.Row(c)
 		} else {
-			root = ui.Col(c.KeyStr("root"))
+			root = ui.Col(c)
 		}
 
 		var listStates input.AccessStates
@@ -269,7 +269,8 @@ func Listbox[T comparable](
 				if o.ItemTestID != nil {
 					itemTestID = o.ItemTestID(item)
 				}
-				h := ui.Row(c.KeyInt(idx)).
+				ui.Key(c, idx, func() {
+					h := ui.Row(c).
 					Focusable().
 					TabIndex(ctrl.roving.TabIndex(c, idx)).
 					Disabled(dis).
@@ -331,7 +332,7 @@ func Listbox[T comparable](
 						cmd := ev.Mods&(input.ModCtrl|input.ModSuper) != 0
 
 						if nxt, moved := ctrl.roving.HandleKey(c, idx, ev); moved {
-							c.ScrollIntoView(c.KeyIntID(nxt), ui.ScrollIntoOpts{Margin: ui.PadAll(4)})
+							c.ScrollIntoView(ctrl.roving.KeyAt(nxt), ui.ScrollIntoOpts{Margin: ui.PadAll(4)})
 							if shift && selMode == focus.SelectionMultiple {
 								sel.SelectRange(items, items[nxt], o.ItemDisabled)
 								syncActiveFromSel()
@@ -387,22 +388,24 @@ func Listbox[T comparable](
 						default:
 							if match, ok := ctrl.ta.MatchKey(ev, count, idx, itemLabelAt, isItemDisabled); ok {
 								ctrl.roving.FocusItem(c, match)
-								c.ScrollIntoView(c.KeyIntID(match), ui.ScrollIntoOpts{Margin: ui.PadAll(4)})
+								c.ScrollIntoView(ctrl.roving.KeyAt(match), ui.ScrollIntoOpts{Margin: ui.PadAll(4)})
 								ev.StopPropagation()
 							}
 						}
 					})
 
-				if !dis {
-					h = h.Cursor(input.CursorPointer)
-				}
+					if !dis {
+						h = h.Cursor(input.CursorPointer)
+					}
+					ctrl.roving.Register(idx, h.Key(), dis)
 
-				render(c, h, item, ListboxItemState[T]{
-					Selected: selected,
-					Focused:  focused,
-					Disabled: dis,
-					Index:    idx,
-					Count:    count,
+					render(c, h, item, ListboxItemState[T]{
+						Selected: selected,
+						Focused:  focused,
+						Disabled: dis,
+						Index:    idx,
+						Count:    count,
+					})
 				})
 			}
 		})
@@ -484,6 +487,7 @@ func Select[T comparable](
 				pendingFocus: -1,
 			}
 		})
+		trigRef := ui.UseRef(c)
 		if o.TypeaheadReset > 0 {
 			ctrl.ta.ResetDelay = o.TypeaheadReset
 		}
@@ -538,8 +542,6 @@ func Select[T comparable](
 			return -1
 		}
 
-		trigKey := c.KeyStrID("trigger")
-
 		openPopup := func(preferLast bool) {
 			if o.Disabled || o.ReadOnly || count == 0 {
 				return
@@ -565,8 +567,8 @@ func Select[T comparable](
 			if wasOpen {
 				ctrl.open.Set(false)
 			}
-			if restoreFocus && trigKey != 0 {
-				c.Focus(trigKey)
+			if restoreFocus {
+				trigRef.Focus()
 			}
 			if wasOpen && len(reason) > 0 && o.OnDismiss != nil {
 				o.OnDismiss(reason[0])
@@ -611,7 +613,8 @@ func Select[T comparable](
 		if o.Invalid {
 			trigErrMsg = o.ErrorMessage
 		}
-		trigH = ui.Row(c.KeyStr("trigger")).
+		trigH = ui.Row(c).
+			Ref(trigRef).
 			Focusable().
 			Disabled(o.Disabled).
 			Access(ui.Access{
@@ -730,11 +733,11 @@ func Select[T comparable](
 		}
 
 		ui.Presence(c, isOpen, o.Transition, func(c *ui.Ctx, st ui.PresenceState) {
-			p := ui.Portal(c.KeyStr("popup"), ui.PortalOpts{
+			p := ui.Portal(c, ui.PortalOpts{
 				ZOrder:           o.ZOrder,
 				DismissOnOutside: true,
 				DismissOnEscape:  true,
-				AnchorKey:        trigKey,
+				AnchorRef:        trigRef,
 				Anchor:           anchor,
 				OnDismiss: func() {
 					ctrl.justDismissedOutside = true
@@ -762,17 +765,18 @@ func Select[T comparable](
 
 			if !st.Exiting && isOpen {
 				ctrl.controlsBuf[0] = p.Key()
+				trigH.AddControls(p.Key())
 			} else {
 				ctrl.controlsBuf[0] = 0
 			}
 
 			ctrl.roving.Begin(count)
 			for i := range count {
-				ctrl.roving.Register(i, c.KeyIntID(i), isItemDisabled(i))
+				ctrl.roving.Register(i, 0, isItemDisabled(i))
 			}
 
 			p.Body(func() {
-				col := ui.Col(c.KeyStr("options"))
+				col := ui.Col(c)
 				if o.RenderContainer != nil {
 					o.RenderContainer(c, col, st)
 				}
@@ -804,8 +808,9 @@ func Select[T comparable](
 							actions = input.ActionPress
 						}
 
-						optH := ui.Row(c.KeyInt(idx)).
-							Focusable().
+						ui.Key(c, idx, func() {
+							optH := ui.Row(c).
+								Focusable().
 							TabIndex(ctrl.roving.TabIndex(c, idx)).
 							Disabled(dis).
 							Access(ui.Access{
@@ -838,7 +843,7 @@ func Select[T comparable](
 							}).
 							OnKeyDown(func(ev *ui.InputEvent) {
 								if nxt, moved := ctrl.roving.HandleKey(c, idx, ev); moved {
-									c.ScrollIntoView(c.KeyIntID(nxt), ui.ScrollIntoOpts{Margin: ui.PadAll(4)})
+									c.ScrollIntoView(ctrl.roving.KeyAt(nxt), ui.ScrollIntoOpts{Margin: ui.PadAll(4)})
 									return
 								}
 								switch ev.Key {
@@ -851,24 +856,26 @@ func Select[T comparable](
 								default:
 									if match, ok := ctrl.ta.MatchKey(ev, count, idx, itemLabelAt, isItemDisabled); ok {
 										ctrl.roving.FocusItem(c, match)
-										c.ScrollIntoView(c.KeyIntID(match), ui.ScrollIntoOpts{Margin: ui.PadAll(4)})
+										c.ScrollIntoView(ctrl.roving.KeyAt(match), ui.ScrollIntoOpts{Margin: ui.PadAll(4)})
 										ev.StopPropagation()
 									}
 								}
 							})
 
-						if !dis {
-							optH = optH.Cursor(input.CursorPointer)
-						}
-						if renderOption != nil {
-							renderOption(c, optH, item, ListboxItemState[T]{
-								Selected: selected,
-								Focused:  focused,
-								Disabled: dis,
-								Index:    idx,
-								Count:    count,
-							})
-						}
+							if !dis {
+								optH = optH.Cursor(input.CursorPointer)
+							}
+							ctrl.roving.Register(idx, optH.Key(), dis)
+							if renderOption != nil {
+								renderOption(c, optH, item, ListboxItemState[T]{
+									Selected: selected,
+									Focused:  focused,
+									Disabled: dis,
+									Index:    idx,
+									Count:    count,
+								})
+							}
+						})
 					}
 				})
 

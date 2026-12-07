@@ -43,7 +43,7 @@ func TestMenuHeterogeneousItemsNavigationTypeaheadAndSubmenu(t *testing.T) {
 		}
 
 		ui.Box(c).Size(ui.Fill, ui.Fill).Body(func() {
-			overlay.Menu(c.KeyStr("viewMenu"), open, items,
+			overlay.Menu(c, open, items,
 				func(c *ui.Ctx, h ui.Handle, _ bool) {
 					trigKey = h.Key()
 					h.Pos(20, 10).Size(ui.Px(90), ui.Px(28)).Body(func() {
@@ -202,7 +202,7 @@ func TestContextMenuSecondaryClickAndKeyboard(t *testing.T) {
 			{ID: "paste", Kind: overlay.MenuAction, Label: "Paste"},
 		}
 		ui.Box(c).Size(ui.Fill, ui.Fill).Body(func() {
-			overlay.ContextMenu(c.KeyStr("ctx"), items,
+			overlay.ContextMenu(c, items,
 				func(c *ui.Ctx, h ui.Handle) {
 					targetKey = h.Key()
 					h.Pos(30, 30).Size(ui.Px(200), ui.Px(140))
@@ -304,7 +304,7 @@ func TestMenuBarRovingAndHoverSwitch(t *testing.T) {
 
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		ui.Box(c).Size(ui.Fill, ui.Fill).Body(func() {
-			overlay.MenuBar(c.KeyStr("bar"), sections,
+			overlay.MenuBar(c, sections,
 				func(c *ui.Ctx, h ui.Handle, sec overlay.MenuBarSection, _ bool, idx int) {
 					secKeys[idx] = h.Key()
 					h.Size(ui.Px(70), ui.Px(28)).Body(func() {
@@ -403,7 +403,7 @@ func TestMenuStationaryRepeatedToggleWithFrameBetweenDownAndUp(t *testing.T) {
 
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		ui.Box(c).Size(ui.Px(300), ui.Px(200)).Body(func() {
-			overlay.Menu(c.KeyStr("m"), open, items,
+			overlay.Menu(c, open, items,
 				func(c *ui.Ctx, h ui.Handle, isOpen bool) {
 					h.Pos(10, 10).Size(ui.Px(90), ui.Px(30)).Bg(ui.Hex(0x4f46e5))
 				},
@@ -487,7 +487,7 @@ func TestMenuBarStationaryRepeatedToggleWithFrameBetweenDownAndUp(t *testing.T) 
 
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		ui.Box(c).Size(ui.Px(320), ui.Px(220)).Body(func() {
-			overlay.MenuBar(c.KeyStr("bar"), sections,
+			overlay.MenuBar(c, sections,
 				func(c *ui.Ctx, h ui.Handle, sec overlay.MenuBarSection, isOpen bool, idx int) {
 					h.Size(ui.Px(60), ui.Px(28)).Bg(ui.Hex(0x1e293b))
 				},
@@ -569,8 +569,8 @@ func TestContextMenuNonFocusableAndItemID(t *testing.T) {
 
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		ui.Col(c).Size(ui.Fill, ui.Fill).Body(func() {
-			otherKey = ui.Box(c.KeyStr("other")).Size(ui.Px(120), ui.Px(30)).Focusable().Key()
-			overlay.ContextMenu(c.KeyStr("bg"),
+			otherKey = ui.Box(c).Size(ui.Px(120), ui.Px(30)).Focusable().Key()
+			overlay.ContextMenu(c,
 				[]overlay.MenuItem{{ID: "action-one", Kind: overlay.MenuAction, Label: "One"}},
 				func(c *ui.Ctx, h ui.Handle) {
 					targetKey = h.Key()
@@ -621,7 +621,7 @@ func TestContextMenuPreservedWhenTargetSetsInput(t *testing.T) {
 		{ID: "preserved-item", Label: "Preserved Item"},
 	}
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
-		ui.Col(c.KeyStr("root")).Size(ui.Fill, ui.Fill).Body(func() {
+		ui.Col(c).Size(ui.Fill, ui.Fill).Body(func() {
 			overlay.ContextMenu(c, items, func(c *ui.Ctx, h ui.Handle) {
 				h.Size(ui.Px(160), ui.Px(80)).
 					Input(ui.Input{
@@ -660,7 +660,7 @@ func TestContextMenuOnNativeOpenInterceptAndFallback(t *testing.T) {
 		{ID: "native-fallback", Label: "Fallback Item"},
 	}
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
-		ui.Col(c.KeyStr("root")).Size(ui.Fill, ui.Fill).Body(func() {
+		ui.Col(c).Size(ui.Fill, ui.Fill).Body(func() {
 			overlay.ContextMenu(c, items, func(c *ui.Ctx, h ui.Handle) {
 				h.Size(ui.Px(160), ui.Px(80)).Body(func() { ui.Text(c, "Target", text.Style{Size: 13}) })
 			}, func(c *ui.Ctx, h ui.Handle, it overlay.MenuItem, st overlay.MenuRenderItemState) {

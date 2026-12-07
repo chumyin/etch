@@ -14,11 +14,6 @@ import (
 	"github.com/ekesti/etch/ui"
 )
 
-const (
-	panelPresenceKeySalt uint64 = 0x50524500 << 32
-	panelScopeKeySalt    uint64 = 0x50534300 << 32
-)
-
 // TabActivationMode controls whether arrow/typeahead focus movement in a tab
 // list activates tabs immediately or requires explicit Enter/Space/Click.
 type TabActivationMode uint8
@@ -62,6 +57,7 @@ type tabsController[T comparable] struct {
 	ta            focus.Typeahead
 	focusedIdx    *ui.State[int]
 	fallbackState *ui.State[T]
+	tabHandles    []ui.Handle
 	panelControls [][]ui.NodeKey
 	prevActive    T
 	hasPrevActive bool
@@ -200,6 +196,12 @@ func Tabs[T comparable](
 
 		focusedIdx := ctrl.focusedIdx.Get(c)
 
+		if cap(ctrl.tabHandles) < len(items) {
+			ctrl.tabHandles = make([]ui.Handle, len(items))
+		} else {
+			ctrl.tabHandles = ctrl.tabHandles[:len(items)]
+			clear(ctrl.tabHandles)
+		}
 		if cap(ctrl.panelControls) < len(items) {
 			grown := make([][]ui.NodeKey, len(items))
 			copy(grown, ctrl.panelControls)
@@ -329,9 +331,13 @@ func (a TabsAPI[T]) TabList(
 					states |= input.AccessSelected | input.AccessChecked
 				}
 
-				h := ui.Row(c.KeyInt(idx))
-				key := h.Key()
-				roving.Register(idx, key, dis)
+				ui.Key(c, idx, func() {
+					h := ui.Row(c)
+					key := h.Key()
+					roving.Register(idx, key, dis)
+					if idx < len(ctrl.tabHandles) {
+						ctrl.tabHandles[idx] = h
+					}
 
 				h = h.
 					Focusable().
@@ -407,6 +413,7 @@ func (a TabsAPI[T]) TabList(
 					Index:    idx,
 					Count:    count,
 				})
+				})
 			}
 		}
 		body(renderTabItems)
@@ -427,32 +434,37 @@ func (a TabsAPI[T]) Panel(c *ui.Ctx, item T, body func(c *ui.Ctx, h ui.Handle, s
 	ctrl := a.ctrl
 
 	if a.opts.KeepMounted {
-		ui.ScopeWhen(c.KeyU64(panelScopeKeySalt|uint64(idx)), true, func(c *ui.Ctx) {
-			p := ui.Col(c.KeyStr("panel")).
-				Access(ui.Access{
-					Role:  input.RoleTabPanel,
-					Label: label,
-				})
-			if isSelected {
-				ctrl.panelControls[idx][0] = p.Key()
-			} else {
-				ctrl.panelControls[idx][0] = 0
-				p = p.Collapsed()
-			}
-			p.Body(func() {
-				if body != nil {
-					prog := ui.F(0)
-					if isSelected {
-						prog = ui.F(1)
-					}
-					body(c, p, ui.PresenceState{
-						Phase:    ui.PresencePresent,
-						Shown:    isSelected,
-						Progress: prog,
-						WaitFor:  func(ui.Float) {},
-						Done:     func() {},
+		ui.Key(c, idx, func() {
+			ui.ScopeWhen(c, true, func(c *ui.Ctx) {
+				p := ui.Col(c).
+					Access(ui.Access{
+						Role:  input.RoleTabPanel,
+						Label: label,
 					})
+				if isSelected {
+					ctrl.panelControls[idx][0] = p.Key()
+					if idx < len(ctrl.tabHandles) {
+						ctrl.tabHandles[idx].AddControls(p.Key())
+					}
+				} else {
+					ctrl.panelControls[idx][0] = 0
+					p = p.Collapsed()
 				}
+				p.Body(func() {
+					if body != nil {
+						prog := ui.F(0)
+						if isSelected {
+							prog = ui.F(1)
+						}
+						body(c, p, ui.PresenceState{
+							Phase:    ui.PresencePresent,
+							Shown:    isSelected,
+							Progress: prog,
+							WaitFor:  func(ui.Float) {},
+							Done:     func() {},
+						})
+					}
+				})
 			})
 		})
 		return
@@ -461,21 +473,26 @@ func (a TabsAPI[T]) Panel(c *ui.Ctx, item T, body func(c *ui.Ctx, h ui.Handle, s
 	if !isSelected {
 		ctrl.panelControls[idx][0] = 0
 	}
-	ui.Presence(c.KeyU64(panelPresenceKeySalt|uint64(idx)), isSelected, a.opts.Transition, func(c *ui.Ctx, st ui.PresenceState) {
-		p := ui.Col(c.KeyStr("panel")).
-			Access(ui.Access{
-				Role:  input.RoleTabPanel,
-				Label: label,
-			})
-		if isSelected {
-			ctrl.panelControls[idx][0] = p.Key()
-		} else {
-			ctrl.panelControls[idx][0] = 0
-		}
-		p.Body(func() {
-			if body != nil {
-				body(c, p, st)
+	ui.Key(c, idx, func() {
+		ui.Presence(c, isSelected, a.opts.Transition, func(c *ui.Ctx, st ui.PresenceState) {
+			p := ui.Col(c).
+				Access(ui.Access{
+					Role:  input.RoleTabPanel,
+					Label: label,
+				})
+			if isSelected {
+				ctrl.panelControls[idx][0] = p.Key()
+				if idx < len(ctrl.tabHandles) {
+					ctrl.tabHandles[idx].AddControls(p.Key())
+				}
+			} else {
+				ctrl.panelControls[idx][0] = 0
 			}
+			p.Body(func() {
+				if body != nil {
+					body(c, p, st)
+				}
+			})
 		})
 	})
 }

@@ -68,7 +68,7 @@ func TestTextInputAndAreaMarkedRectsAndRTLShaper(t *testing.T) {
 
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		ui.Col(c).Size(ui.Fill, ui.Fill).Body(func() {
-			inKey = edit.TextInput(c.KeyStr("in"), valIn, edit.TextInputOpts{
+			inKey = edit.TextInput(c, valIn, edit.TextInputOpts{
 				Dir:   ui.DirRTL,
 				Style: text.Style{Family: "system-ui", Size: 16},
 				Render: func(c *ui.Ctx, st edit.TextInputRenderState) {
@@ -77,7 +77,7 @@ func TestTextInputAndAreaMarkedRectsAndRTLShaper(t *testing.T) {
 				},
 			}).Size(ui.Px(240), ui.Px(32)).Key()
 
-			areaKey = edit.TextArea(c.KeyStr("area"), valArea, edit.TextAreaOpts{
+			areaKey = edit.TextArea(c, valArea, edit.TextAreaOpts{
 				Dir:   ui.DirRTL,
 				Style: text.Style{Family: "system-ui", Size: 16},
 				Render: func(c *ui.Ctx, st edit.TextAreaRenderState) {

@@ -30,14 +30,14 @@ func TestTabsHorizontalAutomaticSkipDisabledARIAAndZeroParentRebuild(t *testing.
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		rootBuilds++
 		ui.Col(c).Size(ui.Px(400), ui.Px(200)).Body(func() {
-			nav.Tabs(c.KeyStr("settingsTabs"), active, items, func(c *ui.Ctx, api nav.TabsAPI[string]) {
-				api.TabList(c.KeyStr("tablist"), func(renderTabs func(func(c *ui.Ctx, h ui.Handle, item string, st nav.TabState))) {
+			nav.Tabs(c, active, items, func(c *ui.Ctx, api nav.TabsAPI[string]) {
+				api.TabList(c, func(renderTabs func(func(c *ui.Ctx, h ui.Handle, item string, st nav.TabState))) {
 					renderTabs(func(c *ui.Ctx, h ui.Handle, item string, st nav.TabState) {
 						tabKeys[st.Index] = h.Key()
 						h.Size(ui.Px(90), ui.Px(32)).Body(func() {
 							ui.Text(c, item, text.Style{Size: 13})
 							if st.Selected {
-								ui.Box(c.KeyStr("ind")).Size(ui.Fill, ui.Px(2)).Shared("indicator")
+								ui.Box(c).Size(ui.Fill, ui.Px(2)).Shared("indicator")
 							}
 						})
 					})
@@ -369,31 +369,30 @@ func TestToolbarHeterogeneousRovingAndSeparatorARIA(t *testing.T) {
 	t.Parallel()
 	boldClicks := 0
 	customClicks := 0
-	var kBold, kItalic, kCustom, kRoot, kExpectedRoot, kSibling ui.NodeKey
+	var kBold, kItalic, kCustom, kRoot, kSibling ui.NodeKey
 
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		ui.Col(c).Size(ui.Px(360), ui.Px(120)).Body(func() {
-			kExpectedRoot = c.KeyStrID("mainToolbar")
-			tb := nav.Toolbar(c.KeyStr("mainToolbar"), nav.ToolbarOpts{
+			tb := nav.Toolbar(c, nav.ToolbarOpts{
 				Label: "Formatting",
 			}, func(tb *nav.ToolbarScope) {
-				b1 := tb.Item(c, control.Button(c.KeyStr("bold"), func() { boldClicks++ })).Size(ui.Px(60), ui.Px(30))
+				b1 := tb.Item(c, control.Button(c, func() { boldClicks++ })).Size(ui.Px(60), ui.Px(30))
 				kBold = b1.Key()
 
 				// Disabled button must be skipped by roving navigation.
-				tb.Item(c, control.Button(c.KeyStr("disabledBtn"), nil, control.ButtonOpts{Disabled: true}), true).Size(ui.Px(60), ui.Px(30))
+				tb.Item(c, control.Button(c, nil, control.ButtonOpts{Disabled: true}), true).Size(ui.Px(60), ui.Px(30))
 
-				b2 := tb.Item(c, control.Button(c.KeyStr("italic"), func() {})).Size(ui.Px(60), ui.Px(30))
+				b2 := tb.Item(c, control.Button(c, func() {})).Size(ui.Px(60), ui.Px(30))
 				kItalic = b2.Key()
 
 				tb.Separator(c).Size(ui.Px(1), ui.Px(20))
 
-				c1 := tb.Item(c, ui.Box(c.KeyStr("custom")).OnClick(func(*ui.InputEvent) { customClicks++ })).Size(ui.Px(60), ui.Px(30))
+				c1 := tb.Item(c, ui.Box(c).OnClick(func(*ui.InputEvent) { customClicks++ })).Size(ui.Px(60), ui.Px(30))
 				kCustom = c1.Key()
 			}).Gap(4).PadAll(4)
 			kRoot = tb.Key()
 
-			// Sibling after Toolbar must not inherit the "mainToolbar" key.
+			// Sibling after Toolbar must not inherit Toolbar's key.
 			sib := ui.Box(c).Size(ui.Px(40), ui.Px(20))
 			kSibling = sib.Key()
 		})
@@ -405,8 +404,8 @@ func TestToolbarHeterogeneousRovingAndSeparatorARIA(t *testing.T) {
 	tv.Harness.SetAccessibility(true)
 	tv.StepFrame(0)
 
-	if kRoot != kExpectedRoot || kRoot == 0 || kRoot == kSibling {
-		t.Fatalf("expected toolbar root key == %d and != sibling %d, got root=%d", kExpectedRoot, kSibling, kRoot)
+	if kRoot == 0 || kRoot == kSibling {
+		t.Fatalf("expected non-zero distinct toolbar root key, got root=%d sibling=%d", kRoot, kSibling)
 	}
 
 	// Verify RoleToolbar (AccessHorizontal) + RoleSeparator (AccessVertical).
@@ -481,9 +480,9 @@ func TestToolbarHeterogeneousRovingAndSeparatorARIA(t *testing.T) {
 	// Vertical toolbar + horizontal separator ARIA check.
 	tvV, err := uitest.NewTestView(func(c *ui.Ctx) {
 		nav.Toolbar(c, nav.ToolbarOpts{Orientation: focus.Vertical, Label: "Tools"}, func(tb *nav.ToolbarScope) {
-			tb.Item(c, ui.Box(c.KeyStr("v1"))).Size(ui.Px(30), ui.Px(30))
+			tb.Item(c, ui.Box(c)).Size(ui.Px(30), ui.Px(30))
 			tb.Separator(c).Size(ui.Px(20), ui.Px(1))
-			tb.Item(c, ui.Box(c.KeyStr("v2"))).Size(ui.Px(30), ui.Px(30))
+			tb.Item(c, ui.Box(c)).Size(ui.Px(30), ui.Px(30))
 		})
 	}, uitest.TestViewOptions{Width: 100, Height: 120, Scale: 1, Backend: "software"})
 	if err != nil {
@@ -515,13 +514,12 @@ func TestBreadcrumbCurrentPageSeparatorsNavigationAndZeroRootLeak(t *testing.T) 
 	sepCalls := 0
 	var navCalls []string
 	var itemKeys [3]ui.NodeKey
-	var bcKey, expectedBCKey, nextSibKey ui.NodeKey
+	var bcKey, nextSibKey ui.NodeKey
 
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		sepCalls = 0
 		ui.Col(c).Size(ui.Px(320), ui.Px(100)).Body(func() {
-			expectedBCKey = c.KeyStrID("bcRoot")
-			bc := nav.Breadcrumb(c.KeyStr("bcRoot"), crumbs, func(c *ui.Ctx, h ui.Handle, item string, st nav.BreadcrumbItemState) {
+			bc := nav.Breadcrumb(c, crumbs, func(c *ui.Ctx, h ui.Handle, item string, st nav.BreadcrumbItemState) {
 				itemKeys[st.Index] = h.Key()
 				h.Size(ui.Px(70), ui.Px(24)).Body(func() {
 					ui.Text(c, item, text.Style{Size: 12})
@@ -537,7 +535,7 @@ func TestBreadcrumbCurrentPageSeparatorsNavigationAndZeroRootLeak(t *testing.T) 
 			})
 			bcKey = bc.Key()
 
-			// Sibling after Breadcrumb must not leak the "bcRoot" key.
+			// Sibling after Breadcrumb must not leak Breadcrumb's key.
 			sib := ui.Box(c).Size(ui.Px(20), ui.Px(20))
 			nextSibKey = sib.Key()
 		})
@@ -552,8 +550,8 @@ func TestBreadcrumbCurrentPageSeparatorsNavigationAndZeroRootLeak(t *testing.T) 
 	if sepCalls != len(crumbs)-1 {
 		t.Fatalf("separator render count = %d, want %d", sepCalls, len(crumbs)-1)
 	}
-	if bcKey != expectedBCKey || bcKey == 0 || bcKey == nextSibKey {
-		t.Fatalf("unexpected bcKey=%d expected=%d nextSibKey=%d", bcKey, expectedBCKey, nextSibKey)
+	if bcKey == 0 || bcKey == nextSibKey {
+		t.Fatalf("unexpected bcKey=%d nextSibKey=%d", bcKey, nextSibKey)
 	}
 
 	// Verify ARIA: RoleNavigation("Breadcrumb"), RoleLink on items, CurrentPage on last item only.
@@ -668,7 +666,7 @@ func TestTabsDevStateKeyHandoverAndDeletedItemFallback(t *testing.T) {
 	var rendered1 string
 	tv1, err := uitest.NewTestView(func(c *ui.Ctx) {
 		if showTabs.Get(c) {
-			nav.Tabs(c.KeyStr("settingsTabs"), active1, items, func(c *ui.Ctx, api nav.TabsAPI[string]) {
+			nav.Tabs(c, active1, items, func(c *ui.Ctx, api nav.TabsAPI[string]) {
 				rendered1 = api.Active()
 				api.TabList(c, func(renderTabs func(func(c *ui.Ctx, h ui.Handle, item string, st nav.TabState))) {
 					renderTabs(func(c *ui.Ctx, h ui.Handle, item string, st nav.TabState) {
@@ -699,7 +697,7 @@ func TestTabsDevStateKeyHandoverAndDeletedItemFallback(t *testing.T) {
 	// Case 2: deleted tab name safely falls back to initial tab ("Overview").
 	var rendered2 string
 	tv2, err := uitest.NewTestView(func(c *ui.Ctx) {
-		nav.Tabs(c.KeyStr("settingsTabs2"), nil, items, func(c *ui.Ctx, api nav.TabsAPI[string]) {
+		nav.Tabs(c, nil, items, func(c *ui.Ctx, api nav.TabsAPI[string]) {
 			rendered2 = api.Active()
 			api.TabList(c, func(renderTabs func(func(c *ui.Ctx, h ui.Handle, item string, st nav.TabState))) {
 				renderTabs(func(c *ui.Ctx, h ui.Handle, item string, st nav.TabState) {
@@ -722,7 +720,7 @@ func TestTabsDevStateKeyHandoverAndDeletedItemFallback(t *testing.T) {
 	t.Setenv("ETCH_DEV_STATE", "")
 	active3 := ui.NewState("Overview")
 	tv3, err := uitest.NewTestView(func(c *ui.Ctx) {
-		nav.Tabs(c.KeyStr("inactiveTabs"), active3, items, func(c *ui.Ctx, api nav.TabsAPI[string]) {
+		nav.Tabs(c, active3, items, func(c *ui.Ctx, api nav.TabsAPI[string]) {
 			api.TabList(c, func(renderTabs func(func(c *ui.Ctx, h ui.Handle, item string, st nav.TabState))) {
 				renderTabs(func(c *ui.Ctx, h ui.Handle, item string, st nav.TabState) {
 					h.Size(ui.Px(80), ui.Px(28))

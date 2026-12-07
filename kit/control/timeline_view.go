@@ -91,7 +91,7 @@ func TimelineChart(
 		root := ui.Box(c)
 		var canvas ui.Handle
 		root.Body(func() {
-			canvas = ui.Box(c.KeyStr("canvas")).
+			canvas = ui.Box(c).
 				Size(ui.Fill, ui.Fill).
 				Focusable().
 				Access(ui.Access{

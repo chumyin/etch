@@ -127,7 +127,7 @@ func TestTimelineChartScrollZoomDragPanClickSelectAndMinimap(t *testing.T) {
 	// Minimap: y in [128, 150) (local [118, 140))
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		rootBuilds++
-		control.TimelineChart(c.KeyStr("tl"), samplesState.Get(c), vpState, func(c *ui.Ctx, parts control.TimelineChartParts) {
+		control.TimelineChart(c, samplesState.Get(c), vpState, func(c *ui.Ctx, parts control.TimelineChartParts) {
 			lastParts = parts
 			parts.Canvas.Size(ui.Px(400), ui.Px(140)).Pos(20, 10)
 		}, control.TimelineChartOpts{

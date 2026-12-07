@@ -2,7 +2,6 @@ package overlay
 
 import (
 	"runtime"
-	"sync/atomic"
 
 	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/kit/focus"
@@ -46,6 +45,7 @@ func ContextMenu(
 				posY: ui.NewState(float32(0)),
 			}
 		})
+		targetRef := ui.UseRef(c)
 		openState := slot.open
 		if o.Open != nil {
 			openState = o.Open
@@ -81,8 +81,7 @@ func ContextMenu(
 			}
 		}
 
-		targetKey := c.KeyStrID("target")
-		targetH := ui.Box(c.KeyStr("target"))
+		targetH := ui.Box(c).Ref(targetRef)
 		if boolDefault(o.Focusable, true) {
 			targetH = targetH.Focusable()
 		}
@@ -137,7 +136,7 @@ func ContextMenu(
 				items:           items,
 				zOrder:          o.ZOrder,
 				transition:      o.Transition,
-				anchorKey:       targetKey,
+				anchorRef:       targetRef,
 				anchor:          anchor,
 				closeOnSelect:   o.CloseOnSelect,
 				loop:            loop,
@@ -148,7 +147,7 @@ func ContextMenu(
 				onSelect:        o.OnSelect,
 				onCloseSelf: func(reason focus.DismissReason) {
 					if reason == focus.DismissEscape {
-						c.Focus(targetKey)
+						targetRef.Focus()
 					}
 					setOpen(false)
 					if o.OnDismiss != nil {
@@ -157,7 +156,7 @@ func ContextMenu(
 				},
 				onCloseAll: func(reason focus.DismissReason) {
 					if reason == focus.DismissEscape {
-						c.Focus(targetKey)
+						targetRef.Focus()
 					}
 					setOpen(false)
 					if o.OnDismiss != nil {
@@ -171,13 +170,10 @@ func ContextMenu(
 	})
 }
 
-var nextMenuBarID atomic.Uint64
-
 type menuBarSlot struct {
-	idBase               uint64
 	activeIdx            *ui.State[int]
 	roving               *focus.RovingController
-	triggerKeys          []ui.NodeKey
+	triggerRefs          []*ui.Ref
 	justDismissedOutside bool
 	dismissedIdx         int
 	suppressNextClick    bool
@@ -211,7 +207,6 @@ func MenuBar(
 
 	slot := ui.Use(c, func() *menuBarSlot {
 		return &menuBarSlot{
-			idBase:    nextMenuBarID.Add(1) << 24,
 			activeIdx: ui.NewState(-1),
 			roving: focus.NewRovingController(focus.RovingOpts{
 				Orientation: focus.Horizontal,
@@ -225,10 +220,17 @@ func MenuBar(
 		Loop:        loop,
 	})
 	slot.roving.Begin(len(sections))
-	if cap(slot.triggerKeys) < len(sections) {
-		slot.triggerKeys = make([]ui.NodeKey, len(sections))
+	if cap(slot.triggerRefs) < len(sections) {
+		grown := make([]*ui.Ref, len(sections))
+		copy(grown, slot.triggerRefs)
+		slot.triggerRefs = grown
 	} else {
-		slot.triggerKeys = slot.triggerKeys[:len(sections)]
+		slot.triggerRefs = slot.triggerRefs[:len(sections)]
+	}
+	for i := range sections {
+		if slot.triggerRefs[i] == nil {
+			slot.triggerRefs[i] = ui.NewRef()
+		}
 	}
 
 	barH.Body(func() {
@@ -264,11 +266,10 @@ func MenuBar(
 			idx := i
 			sec := sections[i]
 			secOpen := curOpen == idx && !sec.Disabled
-			keyU64 := slot.idBase | uint64(idx)
-			trigH := ui.Row(c.KeyU64(keyU64))
-			trigKey := trigH.Key()
-			slot.triggerKeys[idx] = trigKey
-			slot.roving.Register(idx, trigKey, sec.Disabled)
+			ui.Key(c, idx, func() {
+				trigH := ui.Row(c).Ref(slot.triggerRefs[idx])
+				trigKey := trigH.Key()
+				slot.roving.Register(idx, trigKey, sec.Disabled)
 
 			states := input.AccessFocusable
 			if sec.Disabled {
@@ -385,59 +386,62 @@ func MenuBar(
 			if renderTrigger != nil {
 				renderTrigger(c, trigH, sec, secOpen, idx)
 			}
+			})
 		}
 
-		ui.Box(c.KeyU64(slot.idBase | 0x800000)).Float().Body(func() {
+		ui.Box(c).Float().Body(func() {
 			ui.ScopeWhen(c, true, func(c *ui.Ctx) {
 				openIdx := slot.activeIdx.Get(c)
 				for i := range sections {
 					idx := i
 					sec := sections[i]
 					secOpen := openIdx == idx && !sec.Disabled
-					trigKey := slot.triggerKeys[idx]
+					trigRef := slot.triggerRefs[idx]
 
-					ui.Presence(c.KeyU64(uint64(idx)), secOpen, o.Transition, func(c *ui.Ctx, st ui.PresenceState) {
-						renderMenuPanel(c, st, menuPanelCfg{
-							items:           sec.Items,
-							zOrder:          o.ZOrder,
-							transition:      o.Transition,
-							anchorKey:       trigKey,
-							anchor:          menuAnchorOrDefault(ui.AnchorOpts{}),
-							closeOnSelect:   o.CloseOnSelect,
-							loop:            loop,
-							submenuSide:     subSide,
-							typeaheadReset:  o.TypeaheadReset,
-							label:           sec.Label,
-							initialFocusDir: &slot.pendingMenuFocus,
-							onSelect: func(it MenuItem) {
-								if o.OnSelect != nil {
-									o.OnSelect(sec, it)
-								}
-							},
-							onCloseSelf: func(reason focus.DismissReason) {
-								if reason == focus.DismissEscape || reason == focus.DismissSelection {
-									c.Focus(trigKey)
-								}
-								setActive(-1)
-							},
-							onCloseAll: func(reason focus.DismissReason) {
-								if reason == focus.DismissEscape || reason == focus.DismissSelection {
-									c.Focus(trigKey)
-								}
-								setActive(-1)
-							},
+					ui.Key(c, idx, func() {
+						ui.Presence(c, secOpen, o.Transition, func(c *ui.Ctx, st ui.PresenceState) {
+							renderMenuPanel(c, st, menuPanelCfg{
+								items:           sec.Items,
+								zOrder:          o.ZOrder,
+								transition:      o.Transition,
+								anchorRef:       trigRef,
+								anchor:          menuAnchorOrDefault(ui.AnchorOpts{}),
+								closeOnSelect:   o.CloseOnSelect,
+								loop:            loop,
+								submenuSide:     subSide,
+								typeaheadReset:  o.TypeaheadReset,
+								label:           sec.Label,
+								initialFocusDir: &slot.pendingMenuFocus,
+								onSelect: func(it MenuItem) {
+									if o.OnSelect != nil {
+										o.OnSelect(sec, it)
+									}
+								},
+								onCloseSelf: func(reason focus.DismissReason) {
+									if reason == focus.DismissEscape || reason == focus.DismissSelection {
+										trigRef.Focus()
+									}
+									setActive(-1)
+								},
+								onCloseAll: func(reason focus.DismissReason) {
+									if reason == focus.DismissEscape || reason == focus.DismissSelection {
+										trigRef.Focus()
+									}
+									setActive(-1)
+								},
 							onBarPrev: func() {
 								moveSection(idx, -1, true)
 							},
 							onBarNext: func() {
 								moveSection(idx, 1, true)
 							},
-							onOutsidePortal: func() {
-								slot.justDismissedOutside = true
-								slot.dismissedIdx = idx
-							},
-							renderItem:      renderItem,
-							renderContainer: o.RenderContainer,
+								onOutsidePortal: func() {
+									slot.justDismissedOutside = true
+									slot.dismissedIdx = idx
+								},
+								renderItem:      renderItem,
+								renderContainer: o.RenderContainer,
+							})
 						})
 					})
 				}

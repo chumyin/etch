@@ -364,7 +364,7 @@ func VirtualList(c *ui.Ctx, opts VirtualListOpts) ui.Handle {
 		if opts.Container != nil {
 			root = opts.Container(c)
 		} else {
-			root = ui.Col(c.KeyStr("root")).Size(ui.Fill, ui.Fill)
+			root = ui.Col(c).Size(ui.Fill, ui.Fill)
 		}
 		pool.containerKey = root.Key()
 
@@ -525,7 +525,7 @@ func VirtualList(c *ui.Ctx, opts VirtualListOpts) ui.Handle {
 		}
 
 		root.Body(func() {
-			content := ui.Box(c.KeyStr("content")).Size(ui.Fill, ui.Px(totalH))
+			content := ui.Box(c).Size(ui.Fill, ui.Px(totalH))
 			if opts.ViewportHeight <= 0 {
 				content = content.OnLayout(func(bounds, visible geom.RectF) {
 					vw := float32(visible.W)
@@ -549,43 +549,45 @@ func VirtualList(c *ui.Ctx, opts VirtualListOpts) ui.Handle {
 			content.Body(func() {
 				for s := range pool.poolSize {
 					slot := s
-					slotOuter := ui.Box(c.KeyInt(slot)).
-						Float().
-						Pos(0, 0).
-						Size(ui.Fill, ui.Px(opts.RowHeight)).
-						TranslateY(ui.StateFloat(c, pool.ys[slot])).
-						RelayoutBoundary()
+					ui.Key(c, slot, func() {
+						slotOuter := ui.Box(c).
+							Float().
+							Pos(0, 0).
+							Size(ui.Fill, ui.Px(opts.RowHeight)).
+							TranslateY(ui.StateFloat(c, pool.ys[slot])).
+							RelayoutBoundary()
 
-					slotOuter.Body(func() {
-						dirty := pool.buildDirty[slot]
-						pool.buildDirty[slot] = false
-						ui.ScopeWhen(c, dirty, func(c *ui.Ctx) {
-							_ = pool.slots[slot].Get(c)
-							idx := pool.curIdx[slot]
-							if idx < 0 || idx >= pool.count {
-								return
-							}
-							topY := float32(idx) * opts.RowHeight
-							if opts.Render != nil {
-								rowH := ui.Box(c.KeyStr("row")).Size(ui.Fill, ui.Fill)
-								if opts.Selection != nil || opts.OnActivate != nil || opts.OnReorder != nil {
-									rowH = wireVirtualListRowInteraction(c, rowH, idx, pool, opts)
+						slotOuter.Body(func() {
+							dirty := pool.buildDirty[slot]
+							pool.buildDirty[slot] = false
+							ui.ScopeWhen(c, dirty, func(c *ui.Ctx) {
+								_ = pool.slots[slot].Get(c)
+								idx := pool.curIdx[slot]
+								if idx < 0 || idx >= pool.count {
+									return
 								}
-								opts.Render(c, &rowH, idx, topY)
-								return
-							}
-							if opts.RenderRow != nil {
-								rowH := ui.Row(c.KeyStr("row")).Size(ui.Fill, ui.Fill)
-								if opts.Selection != nil || opts.OnActivate != nil || opts.OnReorder != nil {
-									rowH = wireVirtualListRowInteraction(c, rowH, idx, pool, opts)
+								topY := float32(idx) * opts.RowHeight
+								if opts.Render != nil {
+									rowH := ui.Box(c).Size(ui.Fill, ui.Fill)
+									if opts.Selection != nil || opts.OnActivate != nil || opts.OnReorder != nil {
+										rowH = wireVirtualListRowInteraction(c, rowH, idx, pool, opts)
+									}
+									opts.Render(c, &rowH, idx, topY)
+									return
 								}
-								opts.RenderRow(c, rowH, idx)
-							}
+								if opts.RenderRow != nil {
+									rowH := ui.Row(c).Size(ui.Fill, ui.Fill)
+									if opts.Selection != nil || opts.OnActivate != nil || opts.OnReorder != nil {
+										rowH = wireVirtualListRowInteraction(c, rowH, idx, pool, opts)
+									}
+									opts.RenderRow(c, rowH, idx)
+								}
+							})
 						})
 					})
 				}
 				if dropIdx := pool.dragDropIdx.Get(c); opts.OnReorder != nil && dropIdx >= 0 && dropIdx < pool.count {
-					ind := ui.Box(c.KeyStr("drop-indicator")).
+					ind := ui.Box(c).
 						Float().
 						Pos(0, float32(dropIdx)*opts.RowHeight).
 						Size(ui.Fill, ui.Px(2)).

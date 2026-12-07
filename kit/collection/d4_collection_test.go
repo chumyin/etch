@@ -30,7 +30,7 @@ func TestTableKeyboardResizeAndVirtualizedGrid2DNavigation(t *testing.T) {
 	var resizeEnds []float32
 
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
-		collection.Table(c.KeyStr("tbl"), rows, cols, tblState,
+		collection.Table(c, rows, cols, tblState,
 			func(c *ui.Ctx, p collection.TableHeaderCellParts[string]) {
 				p.Handle.Size(ui.Px(p.Width-6), ui.Px(24))
 				p.ResizeHandle.TestID("resize-" + p.Column.ID)
@@ -108,7 +108,7 @@ func TestVirtualListDragAndKeyboardReorderAndCommandPalette(t *testing.T) {
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		listItems := items.Get(c)
 		ui.Col(c).Size(ui.Fill, ui.Fill).Gap(8).Body(func() {
-			collection.VirtualList(c.KeyStr("vlist"), collection.VirtualListOpts{
+			collection.VirtualList(c, collection.VirtualListOpts{
 				Scroll:         scroll,
 				ItemCount:      len(listItems),
 				RowHeight:      30,
@@ -129,7 +129,7 @@ func TestVirtualListDragAndKeyboardReorderAndCommandPalette(t *testing.T) {
 				},
 			}).Size(ui.Px(200), ui.Px(120))
 
-			collection.Combobox(c.KeyStr("palette"), paletteVal, paletteQuery, []string{"Open File", "Format Document", "Toggle Sidebar"},
+			collection.Combobox(c, paletteVal, paletteQuery, []string{"Open File", "Format Document", "Toggle Sidebar"},
 				func(c *ui.Ctx, h ui.Handle, item string, st collection.ComboboxItemState) {
 					h.TestID("pal-" + item).Size(ui.Px(200), ui.Px(24)).Body(func() {
 						ui.Text(c, item, text.Style{Size: 12})

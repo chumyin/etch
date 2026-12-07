@@ -326,8 +326,10 @@ func Toaster(
 			}
 		}
 
-		ui.Every(c.KeyStr("ticker"), hasRunningTimer, toasterTickInterval, func() {
-			store.Step(toasterTickInterval)
+		ui.Key(c, "ticker", func() {
+			ui.Every(c, hasRunningTimer, toasterTickInterval, func() {
+				store.Step(toasterTickInterval)
+			})
 		})
 
 		if len(slot.entries) == 0 {
@@ -340,7 +342,7 @@ func Toaster(
 		if modalExempt && zOrder == 0 {
 			zOrder = 10000
 		}
-		p := ui.Portal(c.KeyStr("toaster"), ui.PortalOpts{
+		p := ui.Portal(c, ui.PortalOpts{
 			ZOrder:      zOrder,
 			ModalExempt: modalExempt,
 		}).PassThrough()
@@ -369,7 +371,8 @@ func Toaster(
 					shown := ent.shown
 					dismissible := boolDefault(it.Spec.Dismissible, true)
 
-					ui.Presence(c.KeyU64(id), shown, o.Transition, func(c *ui.Ctx, st ui.PresenceState) {
+					ui.Key(c, id, func() {
+						ui.Presence(c, shown, o.Transition, func(c *ui.Ctx, st ui.PresenceState) {
 						ent.seenInBuild = true
 
 						if _, done := slot.announced[id]; !done && shown {
@@ -397,7 +400,7 @@ func Toaster(
 							store.Dismiss(id)
 						}
 
-						box := ui.Box(c.KeyStr("toast")).
+						box := ui.Box(c).
 							Opaque().
 							Focusable().
 							Access(ui.Access{
@@ -438,6 +441,7 @@ func Toaster(
 								renderToast(c, box, it, st, dismiss)
 							})
 						}
+					})
 					})
 				}
 			})

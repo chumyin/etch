@@ -74,16 +74,13 @@ func FormField(
 			}
 		}
 
-		root = ui.Col(c.KeyStr("root")).Disabled(o.Disabled)
+		root = ui.Col(c).Disabled(o.Disabled)
 		if o.TestID != "" {
 			root = root.TestID(o.TestID)
 		}
 
-		descKey := c.KeyStrID("desc")
-		errKey := c.KeyStrID("error")
-
 		root.Body(func() {
-			lblH := ui.Row(c.KeyStr("label")).
+			lblH := ui.Row(c).
 				OnClick(func(*ui.InputEvent) {
 					if !o.Disabled && ctrl.controlKey != 0 {
 						c.Focus(ctrl.controlKey)
@@ -94,17 +91,25 @@ func FormField(
 			}
 
 			var descH ui.Handle
+			var descKey ui.NodeKey
 			if o.Description != "" {
-				descH = ui.Row(c.KeyStr("desc"))
+				ui.Key(c, "desc", func() {
+					descH = ui.Row(c)
+					descKey = descH.Key()
+				})
 			}
 
 			var errH ui.Handle
+			var errKey ui.NodeKey
 			if hasErr {
-				errH = ui.Row(c.KeyStr("error")).
-					Access(ui.Access{
-						Role:  input.RoleAlert,
-						Label: o.Error,
-					})
+				ui.Key(c, "error", func() {
+					errH = ui.Row(c).
+						Access(ui.Access{
+							Role:  input.RoleAlert,
+							Label: o.Error,
+						})
+					errKey = errH.Key()
+				})
 			}
 
 			parts := FormFieldParts{

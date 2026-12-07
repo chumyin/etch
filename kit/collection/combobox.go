@@ -114,6 +114,7 @@ func Combobox[T comparable](
 				controlsBuf:   make([]ui.NodeKey, 1),
 			}
 		})
+		inputRef := ui.UseRef(c)
 
 		valState := value
 		if valState == nil {
@@ -302,19 +303,17 @@ func Combobox[T comparable](
 		}
 
 		if o.Inline {
-			root = ui.Col(c.KeyStr("root")).Disabled(o.Disabled)
+			root = ui.Col(c).Disabled(o.Disabled)
 		} else {
-			root = ui.Row(c.KeyStr("root")).Disabled(o.Disabled)
+			root = ui.Row(c).Disabled(o.Disabled)
 		}
 
-		var inputKey ui.NodeKey
 		root.Body(func() {
-			inputKey = c.KeyStrID("input")
 			inpErrMsg := []ui.NodeKey(nil)
 			if o.Invalid {
 				inpErrMsg = o.ErrorMessage
 			}
-			inputH := edit.TextInput(c.KeyStr("input"), qState, edit.TextInputOpts{
+			inputH := edit.TextInput(c, qState, edit.TextInputOpts{
 				Placeholder:  o.Placeholder,
 				Style:        o.Style,
 				Disabled:     o.Disabled,
@@ -460,8 +459,7 @@ func Combobox[T comparable](
 							ev.StopPropagation()
 						}
 					}
-				})
-			_ = inputH
+				}).Ref(inputRef)
 
 			renderOptionsList := func(optCol ui.Handle, st ui.PresenceState) {
 				if o.RenderContainer != nil {
@@ -500,7 +498,8 @@ func Combobox[T comparable](
 							actions = input.ActionPress
 						}
 
-						optH := ui.Row(c.KeyInt(origIdx)).
+						ui.Key(c, origIdx, func() {
+							optH := ui.Row(c).
 							PreserveFocus().
 							Disabled(dis).
 							Access(ui.Access{
@@ -540,18 +539,20 @@ func Combobox[T comparable](
 							Index:       fIdx,
 							Count:       len(filtered),
 						})
+						})
 					}
 				})
 			}
 
 			if o.Inline {
-				optCol := ui.Col(c.KeyStr("options")).
+				optCol := ui.Col(c).
 					Access(ui.Access{
 						Role:   input.RoleList,
 						Label:  o.Label,
 						States: input.AccessVertical,
 					})
 				ctrl.controlsBuf[0] = optCol.Key()
+				inputH.AddControls(optCol.Key())
 				renderOptionsList(optCol, ui.PresenceState{
 					Phase:    ui.PresencePresent,
 					Shown:    true,
@@ -561,11 +562,11 @@ func Combobox[T comparable](
 			}
 
 			ui.Presence(c, isOpen, o.Transition, func(c *ui.Ctx, st ui.PresenceState) {
-				p := ui.Portal(c.KeyStr("popup"), ui.PortalOpts{
+				p := ui.Portal(c, ui.PortalOpts{
 					ZOrder:           o.ZOrder,
 					DismissOnOutside: true,
 					DismissOnEscape:  true,
-					AnchorKey:        inputKey,
+					AnchorRef:        inputRef,
 					Anchor:           anchor,
 					OnDismiss: func() {
 						if ctrl.open.Peek() {
@@ -585,12 +586,13 @@ func Combobox[T comparable](
 
 				if !st.Exiting && isOpen {
 					ctrl.controlsBuf[0] = p.Key()
+					inputH.AddControls(p.Key())
 				} else {
 					ctrl.controlsBuf[0] = 0
 				}
 
 				p.Body(func() {
-					renderOptionsList(ui.Col(c.KeyStr("options")), st)
+					renderOptionsList(ui.Col(c), st)
 				})
 			})
 		})

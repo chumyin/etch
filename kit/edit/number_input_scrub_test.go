@@ -20,7 +20,7 @@ func TestNumberInputScrubUpDownShiftAltClampAndLiveSync(t *testing.T) {
 
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		builds++
-		edit.NumberInput(c.KeyStr("scrubNum"), val, func(c *ui.Ctx, parts edit.NumberInputParts) {
+		edit.NumberInput(c, val, func(c *ui.Ctx, parts edit.NumberInputParts) {
 			partsSnap = parts
 			parts.Root.Size(ui.Px(260), ui.Px(36)).Gap(4)
 			parts.DecrementBtn.Size(ui.Px(28), ui.Px(32)).Body(func() {
@@ -153,7 +153,7 @@ func TestNumberInputScrubDisabledReadOnlyAndAllowScrubFalse(t *testing.T) {
 	var partsSnap edit.NumberInputParts
 
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
-		edit.NumberInput(c.KeyStr("roNum"), val, func(c *ui.Ctx, parts edit.NumberInputParts) {
+		edit.NumberInput(c, val, func(c *ui.Ctx, parts edit.NumberInputParts) {
 			partsSnap = parts
 			parts.Root.Size(ui.Px(220), ui.Px(36)).Gap(4)
 			parts.DecrementBtn.Size(ui.Px(28), ui.Px(32))
@@ -200,7 +200,7 @@ func TestNumberInputScrubDisabledReadOnlyAndAllowScrubFalse(t *testing.T) {
 	val2 := ui.NewState(5.0)
 	var parts2 edit.NumberInputParts
 	tv2, err := uitest.NewTestView(func(c *ui.Ctx) {
-		edit.NumberInput(c.KeyStr("noScrub"), val2, func(c *ui.Ctx, parts edit.NumberInputParts) {
+		edit.NumberInput(c, val2, func(c *ui.Ctx, parts edit.NumberInputParts) {
 			parts2 = parts
 			parts.Root.Size(ui.Px(220), ui.Px(36)).Gap(4)
 			parts.DecrementBtn.Size(ui.Px(28), ui.Px(32))

@@ -103,6 +103,7 @@ func Tooltip(
 				pendingClose: ui.NewState(false),
 			}
 		})
+		trigRef := ui.UseRef(c)
 		if slot.groupBound != grp {
 			if slot.groupBound != nil && slot.groupID != 0 {
 				slot.groupBound.Deactivate(slot.groupID, slot.lastTS)
@@ -271,36 +272,40 @@ func Tooltip(
 			scheduleLeave(ts)
 		}
 
-		ui.After(c.KeyStr("open-timer"), pendingOpen && !isOpen && wantOpen && !o.Disabled, slot.openDelay, func() {
-			slot.pendingOpen.Set(false)
-			if slot.wantOpen.Peek() && !o.Disabled {
-				if grp != nil {
-					grp.Activate(slot.groupID)
+		ui.Key(c, "open-timer", func() {
+			ui.After(c, pendingOpen && !isOpen && wantOpen && !o.Disabled, slot.openDelay, func() {
+				slot.pendingOpen.Set(false)
+				if slot.wantOpen.Peek() && !o.Disabled {
+					if grp != nil {
+						grp.Activate(slot.groupID)
+					}
+					slot.open.Set(true)
 				}
-				slot.open.Set(true)
-			}
+			})
 		})
 
 		closeTimerDelay := slot.closeDelay
 		if closeTimerDelay <= 0 {
 			closeTimerDelay = leaveDelay
 		}
-		ui.After(c.KeyStr("close-timer"), pendingClose && isOpen && !wantOpen, closeTimerDelay, func() {
-			slot.pendingClose.Set(false)
-			if !slot.wantOpen.Peek() && slot.open.Peek() {
-				slot.open.Set(false)
-				if grp != nil {
-					ts := slot.lastTS
-					if ts > 0 {
-						ts += closeTimerDelay
+		ui.Key(c, "close-timer", func() {
+			ui.After(c, pendingClose && isOpen && !wantOpen, closeTimerDelay, func() {
+				slot.pendingClose.Set(false)
+				if !slot.wantOpen.Peek() && slot.open.Peek() {
+					slot.open.Set(false)
+					if grp != nil {
+						ts := slot.lastTS
+						if ts > 0 {
+							ts += closeTimerDelay
+						}
+						grp.Deactivate(slot.groupID, ts)
 					}
-					grp.Deactivate(slot.groupID, ts)
 				}
-			}
+			})
 		})
 
-		trigKey := c.KeyStrID("trigger")
-		trigH := ui.Box(c.KeyStr("trigger")).
+		trigH := ui.Box(c).
+			Ref(trigRef).
 			Focusable().
 			Disabled(o.Disabled).
 			Input(ui.Input{
@@ -341,9 +346,9 @@ func Tooltip(
 		}
 
 		ui.Presence(c, isOpen && !o.Disabled, o.Transition, func(c *ui.Ctx, st ui.PresenceState) {
-			p := ui.Portal(c.KeyStr("tooltip"), ui.PortalOpts{
+			p := ui.Portal(c, ui.PortalOpts{
 				ZOrder:          o.ZOrder,
-				AnchorKey:       trigKey,
+				AnchorRef:       trigRef,
 				Anchor:          anchor,
 				DismissOnEscape: isOpen && !o.Disabled && !st.Exiting,
 				OnDismiss: func() {

@@ -139,7 +139,7 @@ func renderDialog(
 
 		ui.Presence(c, isOpen, o.Transition, func(c *ui.Ctx, st ui.PresenceState) {
 			portalDismissOutside := !modal && dismissOutside
-			root := ui.Portal(c.KeyStr("portal"), ui.PortalOpts{
+			root := ui.Portal(c, ui.PortalOpts{
 				ZOrder:           o.ZOrder,
 				Modal:            modal,
 				DismissOnOutside: portalDismissOutside,
@@ -162,7 +162,7 @@ func renderDialog(
 			}
 
 			root.Body(func() {
-				backdrop := ui.Box(c.KeyStr("backdrop")).
+				backdrop := ui.Box(c).
 					Float().
 					InsetAll(0)
 				if modal {
@@ -180,8 +180,7 @@ func renderDialog(
 					backdrop = backdrop.PassThrough()
 				}
 
-				panelKey := c.KeyStrID("panel")
-				panel := ui.Box(c.KeyStr("panel")).
+				panel := ui.Box(c).
 					Opaque().
 					Focusable().
 					TabIndex(-1).
@@ -231,7 +230,7 @@ func renderDialog(
 					if initialFocus != 0 {
 						c.Focus(initialFocus)
 					} else {
-						c.Focus(panelKey)
+						c.Focus(panel.Key())
 					}
 				}
 			})

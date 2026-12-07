@@ -23,20 +23,17 @@ func TestDialogModalFocusTrapRestoreAndDismissReasons(t *testing.T) {
 
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		ui.Box(c).Size(ui.Fill, ui.Fill).Body(func() {
-			trigKey = c.KeyStrID("openBtn")
-			ui.Box(c.KeyStr("openBtn")).Pos(10, 10).Size(ui.Px(80), ui.Px(28)).Focusable().OnClick(func(*ui.InputEvent) {
+			trigKey = ui.Box(c).Pos(10, 10).Size(ui.Px(80), ui.Px(28)).Focusable().OnClick(func(*ui.InputEvent) {
 				bgClicks++
 				open.Set(true)
-			})
-			overlay.Dialog(c.KeyStr("dlg"), open, func(c *ui.Ctx, d overlay.DialogParts) {
+			}).Key()
+			overlay.Dialog(c, open, func(c *ui.Ctx, d overlay.DialogParts) {
 				d.Backdrop.Opacity(d.Presence.Progress)
 				d.Panel.Size(ui.Px(180), ui.Px(100)).Opacity(d.Presence.Progress).Body(func() {
-					btn1Key = c.KeyStrID("ok")
-					btn2Key = c.KeyStrID("cancel")
-					ui.Box(c.KeyStr("ok")).Size(ui.Px(60), ui.Px(24)).Focusable()
-					ui.Box(c.KeyStr("cancel")).Size(ui.Px(60), ui.Px(24)).Focusable().OnClick(func(*ui.InputEvent) {
+					btn1Key = ui.Box(c).Size(ui.Px(60), ui.Px(24)).Focusable().Key()
+					btn2Key = ui.Box(c).Size(ui.Px(60), ui.Px(24)).Focusable().OnClick(func(*ui.InputEvent) {
 						d.Close()
-					})
+					}).Key()
 				})
 			}, overlay.DialogOpts{
 				Label:       "Confirm",
@@ -132,10 +129,10 @@ func TestAlertDialogIgnoresOutsideClick(t *testing.T) {
 
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		ui.Box(c).Size(ui.Fill, ui.Fill).Body(func() {
-			overlay.AlertDialog(c.KeyStr("alert"), open, func(c *ui.Ctx, d overlay.DialogParts) {
+			overlay.AlertDialog(c, open, func(c *ui.Ctx, d overlay.DialogParts) {
 				d.Panel.Size(ui.Px(160), ui.Px(80)).Body(func() {
 					ui.Text(c, "Delete?", text.Style{Size: 14})
-					ui.Box(c.KeyStr("confirm")).Pos(20, 40).Size(ui.Px(60), ui.Px(24)).Focusable().OnClick(func(*ui.InputEvent) {
+					ui.Box(c).Pos(20, 40).Size(ui.Px(60), ui.Px(24)).Focusable().OnClick(func(*ui.InputEvent) {
 						closedByProgram = true
 						d.Close()
 					})
@@ -212,7 +209,7 @@ func TestSheetDockingEdges(t *testing.T) {
 			open := ui.NewState(true)
 			tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 				ui.Box(c).Size(ui.Fill, ui.Fill).Body(func() {
-					overlay.Sheet(c.KeyStr("sheet"), open, tc.side, func(c *ui.Ctx, d overlay.DialogParts) {
+					overlay.Sheet(c, open, tc.side, func(c *ui.Ctx, d overlay.DialogParts) {
 						if tc.w > 0 {
 							d.Panel.W(ui.Px(tc.w))
 						}

@@ -38,7 +38,7 @@ func TestStackedBarChart120BarsHoverSelectAndThreshold(t *testing.T) {
 
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		rootBuilds++
-		control.StackedBarChart(c.KeyStr("fps"), samplesState.Get(c), func(c *ui.Ctx, parts control.StackedBarChartParts) {
+		control.StackedBarChart(c, samplesState.Get(c), func(c *ui.Ctx, parts control.StackedBarChartParts) {
 			lastParts = parts
 			parts.Canvas.Size(ui.Px(480), ui.Px(100)).Pos(10, 10)
 		}, control.StackedBarChartOpts{

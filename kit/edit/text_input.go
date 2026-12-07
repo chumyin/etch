@@ -484,8 +484,8 @@ func buildTextAccess(cfg textAccessConfig) ui.Access {
 }
 
 // TextInput creates a pure headless, focusable, IME-aware single-line text input
-// bound bidirectionally to value. The root ui.Row is allocated first so caller
-// c.KeyStr(...) binds directly to the returned ui.Handle, while value.Get(c) is
+// bound bidirectionally to value. The root ui.Row is allocated first so the
+// enclosing ui.Key binds directly to the returned ui.Handle, while value.Get(c) is
 // isolated inside an inner ui.Scope so steady typing never rebuilds parent scopes.
 func TextInput(c *ui.Ctx, value *ui.State[string], opts ...TextInputOpts) ui.Handle {
 	h := ui.Row(c).Align(ui.AlignStart, ui.AlignCenter).Clip(ui.ClipRect)
@@ -511,7 +511,7 @@ func TextInput(c *ui.Ctx, value *ui.State[string], opts ...TextInputOpts) ui.Han
 		maskChar = '•'
 	}
 
-	ctrl := ui.Use(c.KeyU64(uint64(h.Key())), func() *textFieldCtrl {
+	ctrl := ui.Use(c, func() *textFieldCtrl {
 		initStr := ""
 		if value != nil {
 			initStr = value.Peek()

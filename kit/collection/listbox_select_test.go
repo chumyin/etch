@@ -26,8 +26,8 @@ func TestListboxSingleMultiShiftCtrlTypeaheadAndAccess(t *testing.T) {
 
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		rootBuilds++
-		ui.Row(c.KeyStr("root")).Size(ui.Fill, ui.Fill).Gap(12).Body(func() {
-			collection.Listbox(c.KeyStr("single"), active, items,
+		ui.Row(c).Size(ui.Fill, ui.Fill).Gap(12).Body(func() {
+			collection.Listbox(c, active, items,
 				func(c *ui.Ctx, h ui.Handle, item string, st collection.ListboxItemState[string]) {
 					itemKeys[st.Index] = h.Key()
 					h.Size(ui.Px(140), ui.Px(28)).Body(func() {
@@ -42,7 +42,7 @@ func TestListboxSingleMultiShiftCtrlTypeaheadAndAccess(t *testing.T) {
 				},
 			).Size(ui.Px(150), ui.Hug)
 
-			collection.Listbox(c.KeyStr("multi"), nil, items,
+			collection.Listbox(c, nil, items,
 				func(c *ui.Ctx, h ui.Handle, item string, st collection.ListboxItemState[string]) {
 					h.Size(ui.Px(140), ui.Px(28)).Body(func() {
 						ui.Text(c, item, text.Style{Size: 13})
@@ -167,7 +167,7 @@ func TestSelectTriggerTypeaheadPopupAndFocusRestore(t *testing.T) {
 
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		ui.Box(c).Size(ui.Fill, ui.Fill).Body(func() {
-			h := collection.Select(c.KeyStr("sel"), val, items,
+			h := collection.Select(c, val, items,
 				func(c *ui.Ctx, h ui.Handle, cur string, hasVal bool, open bool) {
 					h.Pos(20, 20).Size(ui.Px(140), ui.Px(32)).Body(func() {
 						lbl := "Pick..."
@@ -280,7 +280,7 @@ func TestSelectStationaryRepeatedToggleWithFrameBetweenDownAndUp(t *testing.T) {
 
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		ui.Box(c).Size(ui.Px(300), ui.Px(220)).Body(func() {
-			collection.Select(c.KeyStr("sel"), val, items,
+			collection.Select(c, val, items,
 				func(c *ui.Ctx, h ui.Handle, cur string, _ bool, isOpen bool) {
 					h.Pos(10, 10).Size(ui.Px(140), ui.Px(30)).Bg(ui.Hex(0xe2e8f0))
 				},

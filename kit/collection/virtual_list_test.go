@@ -29,8 +29,8 @@ func TestVirtualList1MRecyclingSelectionAndAccessProvider(t *testing.T) {
 
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		v := ver.Get(c)
-		ui.Col(c.KeyStr("root")).Size(ui.Fill, ui.Fill).Bg(ui.Hex(0xFFFFFF)).Body(func() {
-			h := collection.VirtualList(c.KeyStr("vlist"), collection.VirtualListOpts{
+		ui.Col(c).Size(ui.Fill, ui.Fill).Bg(ui.Hex(0xFFFFFF)).Body(func() {
+			h := collection.VirtualList(c, collection.VirtualListOpts{
 				Scroll:         &scroll,
 				ItemCount:      count,
 				RowHeight:      itemH,
@@ -145,7 +145,7 @@ func TestVirtualListAccessProvider10KAndAccessAction(t *testing.T) {
 
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		ui.Box(c).Size(ui.Fill, ui.Fill).Body(func() {
-			collection.VirtualList(c.KeyStr("vlist-ax"), collection.VirtualListOpts{
+			collection.VirtualList(c, collection.VirtualListOpts{
 				Scroll:    scroll,
 				ItemCount: count,
 				RowHeight: 24,
@@ -220,8 +220,8 @@ func TestVirtualListRenderSlotAndSteadyHoverZeroRebuild(t *testing.T) {
 	var lastTopYs []float32
 
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
-		ui.Col(c.KeyStr("root")).Size(ui.Fill, ui.Fill).Body(func() {
-			collection.VirtualList(c.KeyStr("vl"), collection.VirtualListOpts{
+		ui.Col(c).Size(ui.Fill, ui.Fill).Body(func() {
+			collection.VirtualList(c, collection.VirtualListOpts{
 				Scroll:         &scroll,
 				ItemCount:      200,
 				RowHeight:      32,
@@ -268,8 +268,8 @@ func TestVirtualGrid2DRecyclingAndAccess(t *testing.T) {
 	rendered := make(map[[2]int]geom.RectF)
 
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
-		ui.Box(c.KeyStr("root")).Size(ui.Fill, ui.Fill).Body(func() {
-			collection.VirtualGrid(c.KeyStr("vgrid"), collection.VirtualGridOpts{
+		ui.Box(c).Size(ui.Fill, ui.Fill).Body(func() {
+			collection.VirtualGrid(c, collection.VirtualGridOpts{
 				Scroll:       &scroll,
 				RowCount:     1000,
 				ColCount:     500,
@@ -341,8 +341,8 @@ func TestVirtualListAccessOffscreenState(t *testing.T) {
 	t.Parallel()
 	var scroll ui.ScrollState
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
-		ui.Box(c.KeyStr("root")).Size(ui.Fill, ui.Fill).Body(func() {
-			collection.VirtualList(c.KeyStr("vlist"), collection.VirtualListOpts{
+		ui.Box(c).Size(ui.Fill, ui.Fill).Body(func() {
+			collection.VirtualList(c, collection.VirtualListOpts{
 				Scroll:         &scroll,
 				ItemCount:      50,
 				RowHeight:      40,

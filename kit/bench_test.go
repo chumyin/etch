@@ -21,13 +21,15 @@ func BenchmarkControlButtonHoverZeroAlloc(b *testing.B) {
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		ui.Row(c).Size(ui.Fill, ui.Fill).Body(func() {
 			for i := range 200 {
-				control.Button(c.KeyInt(i), nil, control.ButtonOpts{Label: "Btn"}).
-					Size(ui.Px(60), ui.Px(30)).
-					Bg(ui.Hex(0xE5E7EB)).
-					HoverBg(ui.Hex(0xC7D2FE))
+				ui.Key(c, i, func() {
+					control.Button(c, nil, control.ButtonOpts{Label: "Btn"}).
+						Size(ui.Px(60), ui.Px(30)).
+						Bg(ui.Hex(0xE5E7EB)).
+						HoverBg(ui.Hex(0xC7D2FE))
+				})
 			}
 		})
-	}, uitest.TestViewOptions{Width: 1200, Height: 40, Scale: 1, Backend: "software"})
+	}, uitest.TestViewOptions{Width: 1200, Height: 40, Scale: 1, Backend: "software", DisableDiagnostics: true})
 	if err != nil {
 		b.Fatalf("NewTestView: %v", err)
 	}
@@ -64,7 +66,7 @@ func BenchmarkControlToggleClick(b *testing.B) {
 	on := ui.NewState(false)
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		ui.Box(c).Size(ui.Fill, ui.Fill).Body(func() {
-			control.Toggle(c.KeyStr("sw"), on, func(c *ui.Ctx, h ui.Handle, state bool) {
+			control.Toggle(c, on, func(c *ui.Ctx, h ui.Handle, state bool) {
 				bg := ui.Hex(0xD1D5DB)
 				if state {
 					bg = ui.Hex(0x4F46E5)
@@ -72,7 +74,7 @@ func BenchmarkControlToggleClick(b *testing.B) {
 				h.Size(ui.Px(40), ui.Px(22)).Radius(11).Bg(bg)
 			}, control.ToggleOpts{Role: input.RoleSwitch})
 		})
-	}, uitest.TestViewOptions{Width: 80, Height: 40, Scale: 1, Backend: "software"})
+	}, uitest.TestViewOptions{Width: 80, Height: 40, Scale: 1, Backend: "software", DisableDiagnostics: true})
 	if err != nil {
 		b.Fatalf("NewTestView: %v", err)
 	}
@@ -94,7 +96,7 @@ func BenchmarkControlSegmentedSwitch(b *testing.B) {
 	items := []int{0, 1, 2, 3}
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		ui.Scope(c, func(c *ui.Ctx) {
-			nav.Segmented(c.KeyStr("seg"), sel, items, func(c *ui.Ctx, parts nav.SegmentedParts[int]) {
+			nav.Segmented(c, sel, items, func(c *ui.Ctx, parts nav.SegmentedParts[int]) {
 				parts.RenderItems(func(c *ui.Ctx, item ui.Handle, _ int, st nav.SegmentedItemState) {
 					bg := ui.Hex(0xF3F4F6)
 					if st.Selected {
@@ -104,7 +106,7 @@ func BenchmarkControlSegmentedSwitch(b *testing.B) {
 				})
 			})
 		})
-	}, uitest.TestViewOptions{Width: 260, Height: 40, Scale: 1, Backend: "software"})
+	}, uitest.TestViewOptions{Width: 260, Height: 40, Scale: 1, Backend: "software", DisableDiagnostics: true})
 	if err != nil {
 		b.Fatalf("NewTestView: %v", err)
 	}
@@ -127,7 +129,7 @@ func BenchmarkNavTabsSwitch(b *testing.B) {
 	tabs := []string{"Overview", "Orders", "Customers", "Settings"}
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		ui.Col(c).Size(ui.Fill, ui.Fill).Body(func() {
-			nav.Tabs(c.KeyStr("tabs"), active, tabs, func(c *ui.Ctx, api nav.TabsAPI[string]) {
+			nav.Tabs(c, active, tabs, func(c *ui.Ctx, api nav.TabsAPI[string]) {
 				api.TabList(c, func(renderTabs func(func(*ui.Ctx, ui.Handle, string, nav.TabState))) {
 					renderTabs(func(c *ui.Ctx, h ui.Handle, item string, st nav.TabState) {
 						bg := ui.Hex(0xF3F4F6)
@@ -144,7 +146,7 @@ func BenchmarkNavTabsSwitch(b *testing.B) {
 				}
 			})
 		})
-	}, uitest.TestViewOptions{Width: 400, Height: 120, Scale: 1, Backend: "software"})
+	}, uitest.TestViewOptions{Width: 400, Height: 120, Scale: 1, Backend: "software", DisableDiagnostics: true})
 	if err != nil {
 		b.Fatalf("NewTestView: %v", err)
 	}
@@ -169,14 +171,14 @@ func BenchmarkEditTextInputTyping(b *testing.B) {
 
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		ui.Box(c).Size(ui.Fill, ui.Fill).Body(func() {
-			h := edit.TextInput(c.KeyStr("input"), val, edit.TextInputOpts{
+			h := edit.TextInput(c, val, edit.TextInputOpts{
 				Placeholder: "Search...",
 				Style:       text.Style{Size: 14},
 				TextColor:   &tc,
 			}).Size(ui.Px(240), ui.Px(34))
 			fieldKey = h.Key()
 		})
-	}, uitest.TestViewOptions{Width: 280, Height: 60, Scale: 1, Backend: "software"})
+	}, uitest.TestViewOptions{Width: 280, Height: 60, Scale: 1, Backend: "software", DisableDiagnostics: true})
 	if err != nil {
 		b.Fatalf("NewTestView: %v", err)
 	}
@@ -223,7 +225,7 @@ func BenchmarkOverlayMenuToggle(b *testing.B) {
 				},
 			)
 		})
-	}, uitest.TestViewOptions{Width: 200, Height: 200, Scale: 1, Backend: "software"})
+	}, uitest.TestViewOptions{Width: 200, Height: 200, Scale: 1, Backend: "software", DisableDiagnostics: true})
 	if err != nil {
 		b.Fatalf("NewTestView: %v", err)
 	}
@@ -247,7 +249,7 @@ func BenchmarkCollectionVirtualListHover(b *testing.B) {
 	}
 
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
-		collection.VirtualList(c.KeyStr("list"), collection.VirtualListOpts{
+		collection.VirtualList(c, collection.VirtualListOpts{
 			Scroll:         &scroll,
 			ItemCount:      totalRows,
 			RowHeight:      32,
@@ -259,7 +261,7 @@ func BenchmarkCollectionVirtualListHover(b *testing.B) {
 				})
 			},
 		}).Size(ui.Fill, ui.Fill)
-	}, uitest.TestViewOptions{Width: 400, Height: 320, Scale: 1, Backend: "software"})
+	}, uitest.TestViewOptions{Width: 400, Height: 320, Scale: 1, Backend: "software", DisableDiagnostics: true})
 	if err != nil {
 		b.Fatalf("NewTestView: %v", err)
 	}
@@ -285,7 +287,7 @@ func BenchmarkCollectionVirtualListHover(b *testing.B) {
 func BenchmarkPaneSplitPaneDrag(b *testing.B) {
 	ratio := ui.NewState(float32(0.5))
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
-		pane.SplitPane(c.KeyStr("split"), ratio,
+		pane.SplitPane(c, ratio,
 			func(_ *ui.Ctx, h ui.Handle) {
 				h.Bg(ui.Hex(0xF9FAFB))
 			},
@@ -297,7 +299,7 @@ func BenchmarkPaneSplitPaneDrag(b *testing.B) {
 			},
 			pane.SplitPaneOpts{SashSize: 6},
 		).Size(ui.Fill, ui.Fill)
-	}, uitest.TestViewOptions{Width: 800, Height: 400, Scale: 1, Backend: "software"})
+	}, uitest.TestViewOptions{Width: 800, Height: 400, Scale: 1, Backend: "software", DisableDiagnostics: true})
 	if err != nil {
 		b.Fatalf("NewTestView: %v", err)
 	}

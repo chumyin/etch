@@ -193,10 +193,10 @@ func ColorPicker(
 				States: rootStates,
 			}).
 			Body(func() {
-				parts.SVPlane = ui.Box(c.KeyStr("sv"))
-				parts.HueBar = ui.Box(c.KeyStr("hue"))
+				parts.SVPlane = ui.Box(c)
+				parts.HueBar = ui.Box(c)
 				if o.ShowAlpha {
-					parts.AlphaBar = ui.Box(c.KeyStr("alpha"))
+					parts.AlphaBar = ui.Box(c)
 				}
 			})
 

@@ -16,14 +16,13 @@ func TestTextAreaMultilineEnterUpDownTabAndZeroParentRebuild(t *testing.T) {
 	t.Parallel()
 	val := ui.NewState("alpha beta\nhi\nalpha gamma")
 	var submitted string
-	var editorKey, expectedKey ui.NodeKey
+	var editorKey ui.NodeKey
 	var lastRender edit.TextAreaRenderState
 	builds := 0
 
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		builds++
-		expectedKey = c.KeyStrID("editor")
-		h := edit.TextArea(c.KeyStr("editor"), val, edit.TextAreaOpts{
+		h := edit.TextArea(c, val, edit.TextAreaOpts{
 			Style:     text.Style{Size: 14},
 			AcceptTab: true,
 			Label:     "Notes",
@@ -42,8 +41,8 @@ func TestTextAreaMultilineEnterUpDownTabAndZeroParentRebuild(t *testing.T) {
 	tv.Harness.SetAccessibility(true)
 	tv.StepFrame(0)
 
-	if editorKey == 0 || editorKey != expectedKey {
-		t.Fatalf("returned Handle key = %d, want KeyStrID(\"editor\") = %d", editorKey, expectedKey)
+	if editorKey == 0 {
+		t.Fatal("returned Handle key = 0, want non-zero")
 	}
 
 	if tree, _ := tv.Harness.AccessTree(); tree != nil {
@@ -116,7 +115,7 @@ func TestTextAreaPointerTripleClickLineSelectAndScroll(t *testing.T) {
 	var lastRender edit.TextAreaRenderState
 
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
-		editorKey = edit.TextArea(c.KeyStr("editor"), val, edit.TextAreaOpts{
+		editorKey = edit.TextArea(c, val, edit.TextAreaOpts{
 			Style:  text.Style{Size: 14},
 			Scroll: sc,
 			Render: func(c *ui.Ctx, st edit.TextAreaRenderState) {
@@ -182,7 +181,7 @@ func TestTextAreaTextScaleAndAccessToggleSync(t *testing.T) {
 	var lastRender edit.TextAreaRenderState
 
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
-		edit.TextArea(c.KeyStr("ta-scale"), val, edit.TextAreaOpts{
+		edit.TextArea(c, val, edit.TextAreaOpts{
 			Style: text.Style{Size: 14},
 			Label: "ScaledNotes",
 			Render: func(c *ui.Ctx, st edit.TextAreaRenderState) {

@@ -48,7 +48,7 @@ func TestTooltipHoverDelayCancelCloseDelayAndKeyboard(t *testing.T) {
 
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		ui.Box(c).Size(ui.Fill, ui.Fill).Body(func() {
-			overlay.Tooltip(c.KeyStr("tip"),
+			overlay.Tooltip(c,
 				func(c *ui.Ctx, h ui.Handle) {
 					trigKey = h.Key()
 					h.Pos(20, 20).Size(ui.Px(80), ui.Px(28)).Body(func() {
@@ -68,7 +68,7 @@ func TestTooltipHoverDelayCancelCloseDelayAndKeyboard(t *testing.T) {
 				},
 			)
 			// Sibling button directly beneath where tooltip appears (y=54..82) to verify PassThrough.
-			ui.Box(c.KeyStr("under")).Pos(20, 56).Size(ui.Px(80), ui.Px(24)).OnClick(func(*ui.InputEvent) {
+			ui.Box(c).Pos(20, 56).Size(ui.Px(80), ui.Px(24)).OnClick(func(*ui.InputEvent) {
 				bgClicks++
 			})
 		})
@@ -177,12 +177,12 @@ func TestTooltipGroupWarmupCooldownAndDisabled(t *testing.T) {
 				OpenDelay: 160 * time.Millisecond,
 				SkipDelay: 200 * time.Millisecond,
 			}, func() {
-				overlay.Tooltip(c.KeyStr("t1"),
+				overlay.Tooltip(c,
 					func(c *ui.Ctx, h ui.Handle) { h.Pos(10, 10).Size(ui.Px(60), ui.Px(25)) },
 					func(c *ui.Ctx, _ ui.PresenceState) { ui.Box(c).Size(ui.Px(60), ui.Px(20)) },
 					overlay.TooltipOpts{Label: "First", Disabled: disabled.Get(c)},
 				)
-				overlay.Tooltip(c.KeyStr("t2"),
+				overlay.Tooltip(c,
 					func(c *ui.Ctx, h ui.Handle) { h.Pos(100, 10).Size(ui.Px(60), ui.Px(25)) },
 					func(c *ui.Ctx, _ ui.PresenceState) { ui.Box(c).Size(ui.Px(60), ui.Px(20)) },
 					overlay.TooltipOpts{Label: "Second"},
@@ -265,37 +265,39 @@ func TestTooltipEscapeWhileHoveredInteractiveBridgeAccessMergeAndUnmountCleanup(
 
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		ui.Box(c).Size(ui.Fill, ui.Fill).Body(func() {
-			hintKey := ui.Box(c.KeyStr("hint")).Pos(200, 10).Size(ui.Px(80), ui.Px(20)).
+			hintKey := ui.Box(c).Pos(200, 10).Size(ui.Px(80), ui.Px(20)).
 				AccessLabel(input.RoleText, "Extra hint").Key()
 
 			if showTip.Get(c) {
-				overlay.Tooltip(c.KeyStr("tip"),
-					func(c *ui.Ctx, h ui.Handle) {
-						h.Pos(20, 20).Size(ui.Px(80), ui.Px(24)).
-							Access(ui.Access{
-								Role:        input.RoleLink,
-								Label:       "Docs",
-								DescribedBy: []ui.NodeKey{hintKey},
-							})
-					},
-					func(c *ui.Ctx, _ ui.PresenceState) {
-						ui.Box(c).Size(ui.Px(120), ui.Px(36)).Body(func() {
-							ui.Text(c, "Interactive tip", text.Style{Size: 12})
-						})
-					},
-					overlay.TooltipOpts{
-						Group:       grp,
-						OpenDelay:   &openDelay,
-						Interactive: true,
-						BridgeGrace: 100 * time.Millisecond,
-						Anchor: ui.AnchorOpts{
-							Side:   ui.AnchorBottom,
-							Align:  ui.AnchorStart,
-							Offset: 4,
+				ui.Key(c, "tip", func() {
+					overlay.Tooltip(c,
+						func(c *ui.Ctx, h ui.Handle) {
+							h.Pos(20, 20).Size(ui.Px(80), ui.Px(24)).
+								Access(ui.Access{
+									Role:        input.RoleLink,
+									Label:       "Docs",
+									DescribedBy: []ui.NodeKey{hintKey},
+								})
 						},
-						Label: "Docs tooltip",
-					},
-				)
+						func(c *ui.Ctx, _ ui.PresenceState) {
+							ui.Box(c).Size(ui.Px(120), ui.Px(36)).Body(func() {
+								ui.Text(c, "Interactive tip", text.Style{Size: 12})
+							})
+						},
+						overlay.TooltipOpts{
+							Group:       grp,
+							OpenDelay:   &openDelay,
+							Interactive: true,
+							BridgeGrace: 100 * time.Millisecond,
+							Anchor: ui.AnchorOpts{
+								Side:   ui.AnchorBottom,
+								Align:  ui.AnchorStart,
+								Offset: 4,
+							},
+							Label: "Docs tooltip",
+						},
+					)
+				})
 			}
 		})
 	}, uitest.TestViewOptions{Width: 320, Height: 200, Scale: 1, Backend: "software"})
@@ -374,10 +376,10 @@ func TestTooltipParentRebuildDescribedByAndDialogZOrderEscape(t *testing.T) {
 
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		_ = rev.Get(c)
-		overlay.Dialog(c.KeyStr("dlg"), dlgOpen, func(c *ui.Ctx, d overlay.DialogParts) {
+		overlay.Dialog(c, dlgOpen, func(c *ui.Ctx, d overlay.DialogParts) {
 			d.Backdrop.Size(ui.Fill, ui.Fill)
 			d.Panel.Pos(10, 10).Size(ui.Px(260), ui.Px(150)).Body(func() {
-				overlay.Tooltip(c.KeyStr("dlg-tip"),
+				overlay.Tooltip(c,
 					func(c *ui.Ctx, h ui.Handle) {
 						h.Pos(20, 20).Size(ui.Px(90), ui.Px(26)).
 							Access(ui.Access{

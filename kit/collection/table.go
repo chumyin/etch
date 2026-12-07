@@ -162,16 +162,6 @@ func nextSortDir(curCol string, curDir SortDir, colID string) SortDir {
 	}
 }
 
-const (
-	gridCellSalt     uint64 = 0x4752494400000000
-	headerCellSalt   uint64 = 0x4844524300000000
-	resizeHandleSalt uint64 = 0x52535A4800000000
-)
-
-func gridCellKey(cellIdx int) uint64 {
-	return gridCellSalt | uint64(uint32(cellIdx)+1)
-}
-
 // Table renders a headless, WAI-ARIA compliant Table (or Grid when GridMode is
 // true) with sortable headers, pointer-capture resizable columns, single/multi
 // row selection, and optional VirtualList body virtualization when Scroll and
@@ -247,7 +237,7 @@ func Table[T any](
 			tableStates |= input.AccessMultiselectable
 		}
 
-		root = ui.Col(c.KeyStr("root")).
+		root = ui.Col(c).
 			Access(ui.Access{
 				Role:        role,
 				Label:       o.Label,
@@ -293,7 +283,7 @@ func Table[T any](
 
 		root.Body(func() {
 			// Header row (ARIA RowIndex 1)
-			ui.Row(c.KeyStr("header")).
+			ui.Row(c).
 				Access(ui.Access{
 					Role:     input.RoleRow,
 					RowIndex: 1,
@@ -308,22 +298,23 @@ func Table[T any](
 							colSortDir = sortDir
 						}
 
-						colSlot := ui.Row(c.KeyInt(colIdx)).Size(ui.Px(w), ui.Hug)
-						colSlot.Body(func() {
-							var hdrStates input.AccessStates
-							var hdrActions input.AccessActions
-							if col.Sortable {
-								hdrStates |= input.AccessFocusable
-								hdrActions |= input.ActionPress
-							}
-							switch colSortDir {
-							case SortAsc:
-								hdrStates |= input.AccessSortAscending
-							case SortDesc:
-								hdrStates |= input.AccessSortDescending
-							}
+						ui.Key(c, colIdx, func() {
+							colSlot := ui.Row(c).Size(ui.Px(w), ui.Hug)
+							colSlot.Body(func() {
+								var hdrStates input.AccessStates
+								var hdrActions input.AccessActions
+								if col.Sortable {
+									hdrStates |= input.AccessFocusable
+									hdrActions |= input.ActionPress
+								}
+								switch colSortDir {
+								case SortAsc:
+									hdrStates |= input.AccessSortAscending
+								case SortDesc:
+									hdrStates |= input.AccessSortDescending
+								}
 
-							hdrH := ui.Row(c.KeyU64(headerCellSalt|uint64(uint32(colIdx)+1))).
+								hdrH := ui.Row(c).
 								Size(ui.Fill, ui.Hug).
 								Access(ui.Access{
 									Role:     input.RoleColumnHeader,
@@ -356,7 +347,7 @@ func Table[T any](
 									})
 							}
 
-							resizeH := ui.Box(c.KeyU64(resizeHandleSalt | uint64(uint32(colIdx)+1)))
+							resizeH := ui.Box(c)
 							if col.Resizable {
 								applyColWidth := func(nw float32, ended bool) {
 									next := slices.Clone(widths)
@@ -444,6 +435,7 @@ func Table[T any](
 									ResizeHandle: resizeH,
 								})
 							}
+							})
 						})
 					}
 				})
@@ -549,25 +541,26 @@ func Table[T any](
 					for ci, colVal := range cols {
 						colIdx := ci
 						col := colVal
-						var cellH ui.Handle
-						if o.GridMode {
-							cellID := rowIdx*len(cols) + colIdx
-							if !virtualized {
-								cellH = ui.Row(c.KeyU64(gridCellKey(cellID))).
-									Size(ui.Px(widths[colIdx]), ui.Hug).
-									Focusable()
-								ctrl.cellKeys[cellID] = cellH.Key()
-							} else {
-								cellH = ui.Row(c.KeyInt(colIdx)).
-									Size(ui.Px(widths[colIdx]), ui.Fill).
-									Focusable()
-								ctrl.mountedCells[(uint64(uint32(rowIdx))<<32)|uint64(uint32(colIdx))] = cellH.Key()
-								if ctrl.pendingFocusRow == rowIdx && ctrl.pendingFocusCol == colIdx {
-									ctrl.pendingFocusRow = -1
-									ctrl.pendingFocusCol = -1
-									c.Focus(cellH.Key())
+						ui.Key(c, colIdx, func() {
+							var cellH ui.Handle
+							if o.GridMode {
+								cellID := rowIdx*len(cols) + colIdx
+								if !virtualized {
+									cellH = ui.Row(c).
+										Size(ui.Px(widths[colIdx]), ui.Hug).
+										Focusable()
+									ctrl.cellKeys[cellID] = cellH.Key()
+								} else {
+									cellH = ui.Row(c).
+										Size(ui.Px(widths[colIdx]), ui.Fill).
+										Focusable()
+									ctrl.mountedCells[(uint64(uint32(rowIdx))<<32)|uint64(uint32(colIdx))] = cellH.Key()
+									if ctrl.pendingFocusRow == rowIdx && ctrl.pendingFocusCol == colIdx {
+										ctrl.pendingFocusRow = -1
+										ctrl.pendingFocusCol = -1
+										c.Focus(cellH.Key())
+									}
 								}
-							}
 
 							var cellStates input.AccessStates = input.AccessFocusable
 							if selected {
@@ -646,7 +639,7 @@ func Table[T any](
 									}
 								})
 						} else {
-							cellH = ui.Row(c.KeyInt(colIdx)).
+							cellH = ui.Row(c).
 								Size(ui.Px(widths[colIdx]), ui.Fill).
 								Access(ui.Access{
 									Role:     input.RoleCell,
@@ -661,6 +654,7 @@ func Table[T any](
 						if renderCell != nil {
 							renderCell(c, cellH, row, rowIdx, col, colIdx)
 						}
+						})
 					}
 				}
 				if o.RenderRow != nil {
@@ -691,39 +685,45 @@ func Table[T any](
 						}
 					}
 				}
-				VirtualList(c.KeyStr("body"), VirtualListOpts{
-					Scroll:         o.Scroll,
-					ItemCount:      len(rows),
-					RowHeight:      o.RowHeight,
-					ViewportHeight: o.ViewportHeight,
-					Overscan:       o.Overscan,
-					Version:        ver,
-					Selection:      st.Selection,
-					OnActivate: func(idx int) {
-						if o.OnActivate != nil && idx >= 0 && idx < len(rows) {
-							o.OnActivate(idx, rows[idx])
-						}
-					},
-					AccessChild: axChild,
-					RenderRow: func(c *ui.Ctx, h ui.Handle, rowIndex int) {
-						renderBodyRow(c, h, rowIndex)
-					},
+				ui.Key(c, "virt-body", func() {
+					VirtualList(c, VirtualListOpts{
+						Scroll:         o.Scroll,
+						ItemCount:      len(rows),
+						RowHeight:      o.RowHeight,
+						ViewportHeight: o.ViewportHeight,
+						Overscan:       o.Overscan,
+						Version:        ver,
+						Selection:      st.Selection,
+						OnActivate: func(idx int) {
+							if o.OnActivate != nil && idx >= 0 && idx < len(rows) {
+								o.OnActivate(idx, rows[idx])
+							}
+						},
+						AccessChild: axChild,
+						RenderRow: func(c *ui.Ctx, h ui.Handle, rowIndex int) {
+							renderBodyRow(c, h, rowIndex)
+						},
+					})
 				})
 				return
 			}
 
-			bodyCol := ui.Col(c.KeyStr("body"))
-			if o.Scroll != nil {
-				bodyCol = bodyCol.Size(ui.Fill, ui.Fill).Clip(ui.ClipRect).ScrollState(o.Scroll, ui.ScrollOpts{Axes: ui.ScrollVertical})
-			} else {
-				bodyCol = bodyCol.Size(ui.Fill, ui.Hug)
-			}
-			bodyCol.Body(func() {
-				for ri := range rows {
-					rowIdx := ri
-					rowH := ui.Row(c.KeyInt(rowIdx)).Size(ui.Hug, ui.Hug)
-					renderBodyRow(c, rowH, rowIdx)
+			ui.Key(c, "static-body", func() {
+				bodyCol := ui.Col(c)
+				if o.Scroll != nil {
+					bodyCol = bodyCol.Size(ui.Fill, ui.Fill).Clip(ui.ClipRect).ScrollState(o.Scroll, ui.ScrollOpts{Axes: ui.ScrollVertical})
+				} else {
+					bodyCol = bodyCol.Size(ui.Fill, ui.Hug)
 				}
+				bodyCol.Body(func() {
+					for ri := range rows {
+						rowIdx := ri
+						ui.Key(c, rowIdx, func() {
+							rowH := ui.Row(c).Size(ui.Hug, ui.Hug)
+							renderBodyRow(c, rowH, rowIdx)
+						})
+					}
+				})
 			})
 		})
 	})

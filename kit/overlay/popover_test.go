@@ -24,7 +24,7 @@ func TestPopoverTriggerToggleScopeIsolationAndAccess(t *testing.T) {
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		rootBuilds++
 		ui.Box(c).Size(ui.Fill, ui.Fill).Body(func() {
-			overlay.Popover(c.KeyStr("pop"), open,
+			overlay.Popover(c, open,
 				func(c *ui.Ctx, h ui.Handle, isOpen bool) {
 					trigKey = h.Key()
 					h.Pos(20, 20).Size(ui.Px(100), ui.Px(30)).Body(func() {
@@ -37,7 +37,7 @@ func TestPopoverTriggerToggleScopeIsolationAndAccess(t *testing.T) {
 				},
 				func(c *ui.Ctx, p overlay.PopoverContent) {
 					p.Handle.Size(ui.Px(140), ui.Px(60)).Opacity(p.Presence.Progress).Body(func() {
-						ui.Box(c.KeyStr("closeBtn")).Size(ui.Px(60), ui.Px(24)).Focusable().OnClick(func(*ui.InputEvent) {
+						ui.Box(c).Size(ui.Px(60), ui.Px(24)).Focusable().OnClick(func(*ui.InputEvent) {
 							p.Close()
 						})
 					})
@@ -168,20 +168,18 @@ func TestPopoverAnchorFlipAndModalFocusTrap(t *testing.T) {
 
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		ui.Box(c).Size(ui.Fill, ui.Fill).Body(func() {
-			ui.Box(c.KeyStr("bg")).Pos(10, 10).Size(ui.Px(60), ui.Px(25)).OnClick(func(*ui.InputEvent) {
+			ui.Box(c).Pos(10, 10).Size(ui.Px(60), ui.Px(25)).OnClick(func(*ui.InputEvent) {
 				bgClicks++
 			})
-			overlay.Popover(c.KeyStr("flipPop"), open,
+			overlay.Popover(c, open,
 				func(c *ui.Ctx, h ui.Handle, _ bool) {
 					// Place trigger near bottom edge so AnchorBottom flips to AnchorTop.
 					h.Pos(100, 195).Size(ui.Px(80), ui.Px(25))
 				},
 				func(c *ui.Ctx, p overlay.PopoverContent) {
 					p.Handle.Size(ui.Px(120), ui.Px(60)).Body(func() {
-						b1 = c.KeyStrID("b1")
-						b2 = c.KeyStrID("b2")
-						ui.Box(c.KeyStr("b1")).Size(ui.Px(50), ui.Px(20)).Focusable()
-						ui.Box(c.KeyStr("b2")).Size(ui.Px(50), ui.Px(20)).Focusable()
+						b1 = ui.Box(c).Size(ui.Px(50), ui.Px(20)).Focusable().Key()
+						b2 = ui.Box(c).Size(ui.Px(50), ui.Px(20)).Focusable().Key()
 					})
 				},
 				overlay.PopoverOpts{
@@ -243,7 +241,7 @@ func TestPopoverStationaryRepeatedToggleWithFrameBetweenDownAndUp(t *testing.T) 
 
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		ui.Box(c).Size(ui.Px(300), ui.Px(200)).Body(func() {
-			overlay.Popover(c.KeyStr("pop"), open,
+			overlay.Popover(c, open,
 				func(c *ui.Ctx, h ui.Handle, isOpen bool) {
 					h.Pos(10, 10).Size(ui.Px(90), ui.Px(30)).Bg(ui.Hex(0x16a34a))
 				},

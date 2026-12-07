@@ -24,7 +24,7 @@ func TestSliderPointerDragCaptureKeyboardAndARIA(t *testing.T) {
 
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		rootBuilds++
-		control.Slider(c.KeyStr("vol"), val, func(c *ui.Ctx, parts control.SliderParts) {
+		control.Slider(c, val, func(c *ui.Ctx, parts control.SliderParts) {
 			thumbKey = parts.Thumb.Key()
 			lastDragging = parts.Dragging
 			parts.Root.Size(ui.Px(200), ui.Px(24)).Pos(20, 20)
@@ -263,7 +263,7 @@ func TestSliderRootEnlargedHitAreaOutsideThinTrack(t *testing.T) {
 	t.Parallel()
 	val := ui.NewState(20.0)
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
-		control.Slider(c.KeyStr("thin"), val, func(c *ui.Ctx, parts control.SliderParts) {
+		control.Slider(c, val, func(c *ui.Ctx, parts control.SliderParts) {
 			parts.Root.Size(ui.Px(200), ui.Px(28)).Pos(20, 20)
 			parts.Track.Size(ui.Px(200), ui.Px(6)).Pos(0, 11)
 			parts.Thumb.Size(ui.Px(14), ui.Px(14)).Pos(parts.Fraction*186, 7)

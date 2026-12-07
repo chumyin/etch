@@ -152,7 +152,7 @@ func StackedBarChart(
 		curHover := mem.hoveredIdx
 		curSelected := resolvedSelected
 
-		canvas := ui.Box(c.KeyStr("canvas")).
+		canvas := ui.Box(c).
 			Focusable().
 			Access(ui.Access{
 				Role:   input.RoleGroup,

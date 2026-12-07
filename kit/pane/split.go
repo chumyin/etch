@@ -310,7 +310,7 @@ func SplitPane(
 					renderFirst(c, first)
 				}
 
-				sash := ui.Box(c.KeyStr("sash"))
+				sash := ui.Box(c)
 				if ext > 0 {
 					if isVert {
 						sash = sash.Size(ui.Fill, ui.Px(sashPx))

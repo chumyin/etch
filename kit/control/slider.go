@@ -90,8 +90,8 @@ func Slider(
 			Disabled: o.Disabled,
 		}
 		parts.Root.Body(func() {
-			parts.Track = ui.Box(c.KeyStr("track"))
-			parts.Thumb = ui.Box(c.KeyStr("thumb"))
+			parts.Track = ui.Box(c)
+			parts.Thumb = ui.Box(c)
 		})
 		thumbKey := parts.Thumb.Key()
 
@@ -371,9 +371,9 @@ func RangeSlider(
 			Description: o.Description,
 			TestID:      o.TestID,
 		}).Body(func() {
-			parts.Track = ui.Box(c.KeyStr("track"))
-			parts.LowThumb = ui.Box(c.KeyStr("lowThumb"))
-			parts.HighThumb = ui.Box(c.KeyStr("highThumb"))
+			parts.Track = ui.Box(c)
+			parts.LowThumb = ui.Box(c)
+			parts.HighThumb = ui.Box(c)
 		})
 		lowKey := parts.LowThumb.Key()
 		highKey := parts.HighThumb.Key()

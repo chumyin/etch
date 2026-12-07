@@ -156,7 +156,7 @@ func TestAccordionSingleCollapsibleMultipleAndRovingHeaders(t *testing.T) {
 	var changes [][]string
 
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
-		control.Accordion(c.KeyStr("acc"), openSingle, sections, func(c *ui.Ctx, sec string, parts control.AccordionItemParts) {
+		control.Accordion(c, openSingle, sections, func(c *ui.Ctx, sec string, parts control.AccordionItemParts) {
 			headerKeys[parts.Index] = parts.Header.Key()
 			parts.Header.Size(ui.Px(200), ui.Px(30))
 			parts.RenderContent(c, func(c *ui.Ctx, _ ui.Handle, st ui.PresenceState) {

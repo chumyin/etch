@@ -97,6 +97,7 @@ func Popover(
 				controlsBuf: make([]ui.NodeKey, 1),
 			}
 		})
+		trigRef := ui.UseRef(c)
 
 		isOpen := false
 		if open != nil {
@@ -107,8 +108,6 @@ func Popover(
 			slot.justDismissedOutside = false
 		}
 
-		trigKey := c.KeyStrID("trigger")
-
 		dismissWith := func(reason focus.DismissReason) {
 			if open != nil {
 				if !open.Peek() {
@@ -116,8 +115,8 @@ func Popover(
 				}
 				open.Set(false)
 			}
-			if reason == focus.DismissEscape && trigKey != 0 {
-				c.Focus(trigKey)
+			if reason == focus.DismissEscape {
+				trigRef.Focus()
 			}
 			if o.OnDismiss != nil {
 				o.OnDismiss(reason)
@@ -139,7 +138,8 @@ func Popover(
 			trigStates |= input.AccessExpanded
 		}
 
-		trigH := ui.Box(c.KeyStr("trigger")).
+		trigH := ui.Box(c).
+			Ref(trigRef).
 			Focusable().
 			Cursor(input.CursorPointer).
 			Access(ui.Access{
@@ -201,16 +201,17 @@ func Popover(
 		if renderTrigger != nil {
 			renderTrigger(c, trigH, isOpen)
 		}
+		trigKey := trigH.Key()
 
 		contentRole := popoverContentRole(hasPopup)
 		ui.Presence(c, isOpen, o.Transition, func(c *ui.Ctx, st ui.PresenceState) {
-			p := ui.Portal(c.KeyStr("content"), ui.PortalOpts{
+			p := ui.Portal(c, ui.PortalOpts{
 				ZOrder:           o.ZOrder,
 				Modal:            o.Modal,
 				DismissOnOutside: dismissOutside,
 				DismissOnEscape:  dismissEscape,
 				FocusTrap:        o.FocusTrap,
-				AnchorKey:        trigKey,
+				AnchorRef:        trigRef,
 				Anchor:           anchor,
 				OnDismiss: func() {
 					slot.justDismissedOutside = true
@@ -231,6 +232,7 @@ func Popover(
 
 			if !st.Exiting && isOpen {
 				slot.controlsBuf[0] = p.Key()
+				trigH.AddControls(p.Key())
 			} else {
 				slot.controlsBuf[0] = 0
 			}

@@ -328,7 +328,7 @@ func NumberInput(
 			}
 		}
 
-		root = ui.Row(c.KeyStr("root"))
+		root = ui.Row(c)
 		rootKey := root.Key()
 		root = root.
 			Disabled(o.Disabled).
@@ -406,7 +406,7 @@ func NumberInput(
 					})
 				}
 
-				decBtn = ui.Row(c.KeyStr("dec")).
+				decBtn = ui.Row(c).
 					Focusable().
 					OnClick(func(*ui.InputEvent) {
 						if canDecNow(currentVal()) {
@@ -427,7 +427,7 @@ func NumberInput(
 				if o.Invalid {
 					inpErrMsg = o.ErrorMessage
 				}
-				inp = TextInput(c.KeyStr("input"), ctrl.text, TextInputOpts{
+				inp = TextInput(c, ctrl.text, TextInputOpts{
 					Buffer:       ctrl.buf,
 					Purpose:      input.TextPurposeNumber,
 					Placeholder:  o.Placeholder,
@@ -477,7 +477,7 @@ func NumberInput(
 				})
 				ctrl.inputKey = inp.Key()
 
-				incBtn = ui.Row(c.KeyStr("inc")).
+				incBtn = ui.Row(c).
 					Focusable().
 					OnClick(func(*ui.InputEvent) {
 						if canIncNow(currentVal()) {
@@ -494,7 +494,7 @@ func NumberInput(
 					incBtn = incBtn.Cursor(input.CursorPointer)
 				}
 
-				scrubHandle := ui.Box(c.KeyStr("scrub"))
+				scrubHandle := ui.Box(c)
 				if o.AllowScrub {
 					sensitivity := o.ScrubSensitivity
 					if sensitivity <= 0 {

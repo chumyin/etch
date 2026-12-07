@@ -22,7 +22,7 @@ func TestNumberInputSteppingClampingWheelARIAAndZeroParentRebuild(t *testing.T) 
 
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		builds++
-		h := edit.NumberInput(c.KeyStr("qty"), val, func(c *ui.Ctx, parts edit.NumberInputParts) {
+		h := edit.NumberInput(c, val, func(c *ui.Ctx, parts edit.NumberInputParts) {
 			partsSnap = parts
 			inpKey = parts.Input.Key()
 			incKey = parts.IncrementBtn.Key()
@@ -181,7 +181,7 @@ func TestNumberInputPrecisionAndNoFloatNoise(t *testing.T) {
 	var textState *ui.State[string]
 
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
-		edit.NumberInput(c.KeyStr("price"), val, func(c *ui.Ctx, parts edit.NumberInputParts) {
+		edit.NumberInput(c, val, func(c *ui.Ctx, parts edit.NumberInputParts) {
 			inpKey = parts.Input.Key()
 			textState = parts.Text
 			parts.Root.Size(ui.Px(160), ui.Px(32))

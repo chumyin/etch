@@ -43,7 +43,7 @@ func Disclosure(
 			openState = localOpen
 		}
 		isOpen := openState.Get(c)
-		controls := ui.Use(c, func() []ui.NodeKey { return make([]ui.NodeKey, 1) })
+		panelRef := ui.UseRef(c)
 
 		setOpen := func(next bool) {
 			if o.Disabled {
@@ -77,9 +77,9 @@ func Disclosure(
 			actions = input.ActionPress | input.ActionExpand | input.ActionCollapse
 		}
 
-		root = ui.Col(c.KeyStr("root"))
+		root = ui.Col(c)
 		root.Body(func() {
-			trigger := ui.Row(c.KeyStr("trigger")).
+			trigger := ui.Row(c).
 				Focusable().
 				Disabled(o.Disabled).
 				Access(ui.Access{
@@ -89,7 +89,6 @@ func Disclosure(
 					TestID:      o.TestID,
 					States:      states,
 					Actions:     actions,
-					Controls:    controls,
 					OnAction: func(kind input.AccessActionKind, _ input.SurfaceEvent) bool {
 						if o.Disabled {
 							return false
@@ -126,7 +125,10 @@ func Disclosure(
 			}
 
 			if renderContent != nil {
-				renderCollapsiblePanel(c, isOpen, o.Transition, o.KeepMounted, o.Label, controls, renderContent)
+				renderCollapsiblePanel(c, isOpen, o.Transition, o.KeepMounted, o.Label, panelRef, renderContent)
+				if k := panelRef.Key(); k != 0 {
+					trigger.AddControls(k)
+				}
 			}
 		})
 	})
@@ -164,9 +166,9 @@ type AccordionItemParts struct {
 }
 
 type accordionState struct {
-	roving       *focus.RovingController
-	focusedIdx   *ui.State[int]
-	controlsList [][]ui.NodeKey
+	roving     *focus.RovingController
+	focusedIdx *ui.State[int]
+	panelRefs  []*ui.Ref
 }
 
 // Accordion builds a keyboard-navigable (ArrowUp/ArrowDown/Home/End across headers)
@@ -216,23 +218,23 @@ func Accordion[T comparable](
 				Orientation: orient,
 				Loop:        loop,
 			}
-			st := ui.Use(c.KeyU64(uint64(container.Key())), func() *accordionState {
+			st := ui.Use(c, func() *accordionState {
 				return &accordionState{
 					roving:     focus.NewRovingController(rovingOpts),
 					focusedIdx: ui.NewState(-1),
 				}
 			})
 			st.roving.SetOpts(rovingOpts)
-			if cap(st.controlsList) < len(items) {
-				grown := make([][]ui.NodeKey, len(items))
-				copy(grown, st.controlsList)
-				st.controlsList = grown
+			if cap(st.panelRefs) < len(items) {
+				grown := make([]*ui.Ref, len(items))
+				copy(grown, st.panelRefs)
+				st.panelRefs = grown
 			} else {
-				st.controlsList = st.controlsList[:len(items)]
+				st.panelRefs = st.panelRefs[:len(items)]
 			}
 			for i := range items {
-				if len(st.controlsList[i]) == 0 {
-					st.controlsList[i] = make([]ui.NodeKey, 1)
+				if st.panelRefs[i] == nil {
+					st.panelRefs[i] = ui.NewRef()
 				}
 			}
 
@@ -298,59 +300,58 @@ func Accordion[T comparable](
 			for i, itemVal := range items {
 				idx := i
 				v := itemVal
-				ui.ScopeWhen(c.KeyInt(idx), true, func(c *ui.Ctx) {
-					var curOpen []T
-					if openItems != nil {
-						curOpen = openItems.Get(c)
-					}
-					curFocused := st.focusedIdx.Get(c)
-					itemDis := o.Disabled || (o.ItemDisabled != nil && o.ItemDisabled(v))
-					itemOpen := slices.Contains(curOpen, v)
-					var itemLabel, itemTestID string
-					if o.ItemLabel != nil {
-						itemLabel = o.ItemLabel(v)
-					}
-					if o.ItemTestID != nil {
-						itemTestID = o.ItemTestID(v)
-					}
-					ctrl := st.controlsList[idx]
-
-					ui.Col(c.KeyStr("item")).Body(func() {
-						var hStates input.AccessStates
-						if itemDis {
-							hStates |= input.AccessDisabled
-						} else {
-							hStates |= input.AccessFocusable
+				ui.Key(c, idx, func() {
+					ui.ScopeWhen(c, true, func(c *ui.Ctx) {
+						var curOpen []T
+						if openItems != nil {
+							curOpen = openItems.Get(c)
 						}
-						if itemOpen {
-							hStates |= input.AccessExpanded
+						curFocused := st.focusedIdx.Get(c)
+						itemDis := o.Disabled || (o.ItemDisabled != nil && o.ItemDisabled(v))
+						itemOpen := slices.Contains(curOpen, v)
+						var itemLabel, itemTestID string
+						if o.ItemLabel != nil {
+							itemLabel = o.ItemLabel(v)
 						}
-						var hActions input.AccessActions
-						if !itemDis {
-							hActions = input.ActionPress | input.ActionExpand | input.ActionCollapse
+						if o.ItemTestID != nil {
+							itemTestID = o.ItemTestID(v)
 						}
 
-						header := ui.Row(c.KeyStr("header")).
-							Focusable().
-							Disabled(itemDis).
-							TabIndex(st.roving.TabIndex(c, idx)).
-							OnFocus(func(bool) {
-								st.focusedIdx.Set(idx)
-							}).
-							OnBlur(func() {
-								if st.focusedIdx.Peek() == idx {
-									st.focusedIdx.Set(-1)
-								}
-							}).
-							Access(ui.Access{
-								Role:     input.RoleDisclosure,
-								Label:    itemLabel,
-								TestID:   itemTestID,
-								States:   hStates,
-								Actions:  hActions,
-								PosInSet: idx + 1,
-								SetSize:  len(items),
-								Controls: ctrl,
+						ui.Col(c).Body(func() {
+							var hStates input.AccessStates
+							if itemDis {
+								hStates |= input.AccessDisabled
+							} else {
+								hStates |= input.AccessFocusable
+							}
+							if itemOpen {
+								hStates |= input.AccessExpanded
+							}
+							var hActions input.AccessActions
+							if !itemDis {
+								hActions = input.ActionPress | input.ActionExpand | input.ActionCollapse
+							}
+
+							header := ui.Row(c).
+								Focusable().
+								Disabled(itemDis).
+								TabIndex(st.roving.TabIndex(c, idx)).
+								OnFocus(func(bool) {
+									st.focusedIdx.Set(idx)
+								}).
+								OnBlur(func() {
+									if st.focusedIdx.Peek() == idx {
+										st.focusedIdx.Set(-1)
+									}
+								}).
+								Access(ui.Access{
+									Role:     input.RoleDisclosure,
+									Label:    itemLabel,
+									TestID:   itemTestID,
+									States:   hStates,
+									Actions:  hActions,
+									PosInSet: idx + 1,
+									SetSize:  len(items),
 								OnAction: func(kind input.AccessActionKind, _ input.SurfaceEvent) bool {
 									if itemDis {
 										return false
@@ -396,11 +397,15 @@ func Accordion[T comparable](
 						}
 						st.roving.Register(idx, header.Key(), itemDis)
 
+						panelRef := st.panelRefs[idx]
 						renderContent := func(rc *ui.Ctx, body func(c *ui.Ctx, h ui.Handle, st ui.PresenceState)) {
 							if body == nil {
 								return
 							}
-							renderCollapsiblePanel(rc, itemOpen, o.Transition, o.KeepMounted, itemLabel, ctrl, body)
+							renderCollapsiblePanel(rc, itemOpen, o.Transition, o.KeepMounted, itemLabel, panelRef, body)
+							if k := panelRef.Key(); k != 0 {
+								header.AddControls(k)
+							}
 						}
 
 						renderItem(c, v, AccordionItemParts{
@@ -412,7 +417,11 @@ func Accordion[T comparable](
 							Count:         len(items),
 							RenderContent: renderContent,
 						})
+						if k := panelRef.Key(); k != 0 {
+							header.AddControls(k)
+						}
 					})
+				})
 				})
 			}
 		})
@@ -424,18 +433,15 @@ func renderCollapsiblePanel(
 	spec motion.TransitionSpec,
 	keepMounted bool,
 	label string,
-	controls []ui.NodeKey,
+	panelRef *ui.Ref,
 	body func(c *ui.Ctx, h ui.Handle, st ui.PresenceState),
 ) {
 	if !keepMounted {
 		ui.Presence(c, isOpen, spec, func(c *ui.Ctx, st ui.PresenceState) {
-			panel := ui.Col(c.KeyStr("panel")).Access(ui.Access{
+			panel := ui.Col(c).Ref(panelRef).Access(ui.Access{
 				Role:  input.RoleRegion,
 				Label: label,
 			})
-			if len(controls) > 0 {
-				controls[0] = panel.Key()
-			}
 			panel.Body(func() {
 				body(c, panel, st)
 			})
@@ -484,15 +490,12 @@ func renderCollapsiblePanel(
 			phase = ui.PresenceExiting
 		}
 
-		panel := ui.Col(c.KeyStr("panel")).Access(ui.Access{
+		panel := ui.Col(c).Ref(panelRef).Access(ui.Access{
 			Role:  input.RoleRegion,
 			Label: label,
 		})
 		if collapsed {
 			panel = panel.Collapsed()
-		}
-		if len(controls) > 0 {
-			controls[0] = panel.Key()
 		}
 		panel.Body(func() {
 			body(c, panel, ui.PresenceState{

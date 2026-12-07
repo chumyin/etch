@@ -903,6 +903,15 @@ func (h Handle) AccessLabel(role input.AccessRole, label string) Handle {
 	return h
 }
 
+// AddControls appends accessibility Controls targets onto this node without
+// overwriting existing Access metadata or inferred widget roles.
+func (h Handle) AddControls(keys ...NodeKey) Handle {
+	if h.id != 0 && len(keys) > 0 {
+		h.c.v.addNodeAccessControls(h.id, keys)
+	}
+	return h
+}
+
 // AddDescribedBy appends accessibility DescribedBy targets onto this node without
 // overwriting existing Access metadata or inferred widget roles.
 func (h Handle) AddDescribedBy(keys ...NodeKey) Handle {

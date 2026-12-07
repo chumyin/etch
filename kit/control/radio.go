@@ -108,7 +108,7 @@ func RadioGroup[T comparable](
 				Loop:        loop,
 				RTL:         o.RTL,
 			}
-			st := ui.Use(c.KeyU64(uint64(container.Key())), func() *radioGroupState[T] {
+			st := ui.Use(c, func() *radioGroupState[T] {
 				return &radioGroupState[T]{
 					roving:     focus.NewRovingController(rovingOpts),
 					focusedIdx: ui.NewState(-1),
@@ -145,13 +145,14 @@ func RadioGroup[T comparable](
 				}
 			}
 
-			// Each item gets a single-child ui.ScopeWhen so flex/Gap layout on
+			// Each item gets a keyed single-child ui.Scope so flex/Gap layout on
 			// container treats every item as a direct flex child while isolating
 			// state updates from container's parent scope.
 			for i, itemVal := range items {
 				idx := i
 				v := itemVal
-				ui.ScopeWhen(c.KeyInt(idx), true, func(c *ui.Ctx) {
+				ui.Key(c, idx, func() {
+					ui.ScopeWhen(c, true, func(c *ui.Ctx) {
 					var curVal T
 					if active != nil {
 						curVal = active.Get(c)
@@ -201,7 +202,7 @@ func RadioGroup[T comparable](
 						itemTestID = o.ItemTestID(v)
 					}
 
-					ih := ui.Row(c.KeyStr("item")).
+					ih := ui.Row(c).
 						Focusable().
 						Disabled(itemDis).
 						TabIndex(st.roving.TabIndex(c, idx)).
@@ -267,6 +268,7 @@ func RadioGroup[T comparable](
 						Index:    idx,
 						Count:    len(items),
 					})
+				})
 				})
 			}
 		})

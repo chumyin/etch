@@ -28,7 +28,7 @@ func TestSegmentedIndicatorSpringInterpolationARIAKeyboardAndZeroParentRebuild(t
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		rootBuilds++
 		ui.Col(c).Size(ui.Px(420), ui.Px(120)).Body(func() {
-			h := nav.Segmented(c.KeyStr("rangeSeg"), active, items, func(c *ui.Ctx, parts nav.SegmentedParts[string]) {
+			h := nav.Segmented(c, active, items, func(c *ui.Ctx, parts nav.SegmentedParts[string]) {
 				lastParts = parts
 				indKey = parts.Indicator.Key()
 				parts.Root.PadAll(4).Gap(6)
