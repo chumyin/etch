@@ -1,6 +1,8 @@
 package ui
 
 import (
+	"math"
+
 	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/gfx/paint"
 	"github.com/ekesti/etch/gfx/scene"
@@ -27,6 +29,8 @@ type nodeDraw struct {
 	lastH           float32
 	lastScale       float32
 	lastLayer       scene.LayerID
+	overLayer       scene.LayerID
+	lastOverLayer   scene.LayerID
 	dirty           bool
 }
 
@@ -57,11 +61,17 @@ func (v *View) freeNodeDraw(hk *nodeHook) {
 	idx := hk.drawIdx
 	nd := &v.drawNodes[idx]
 	canvas := nd.canvas
+	overLayer := nd.overLayer
 	*nd = nodeDraw{}
 	v.freeDraws = append(v.freeDraws, idx)
 	hk.drawIdx = 0
 	if v.liveDraws > 0 {
 		v.liveDraws--
+	}
+	if overLayer != 0 && v.surf != nil {
+		if sc := v.surf.Scene(); sc != nil {
+			sc.Layers().Free(overLayer)
+		}
 	}
 	if canvas != nil {
 		canvas.Free()
@@ -187,15 +197,41 @@ func (v *View) syncNodeDraw(id NodeID, effLayer scene.LayerID, ox, oy, w, h floa
 		nd.canvas = canvas.NewCanvas(v.surf, effLayer, drawZ)
 		nd.dirty = true
 	}
+	wantOverLayer := nd.overFn != nil && n.firstChild != 0 && effLayer != 0
+	if sc := v.surf.Scene(); sc != nil {
+		if wantOverLayer {
+			overDesc := scene.LayerDesc{
+				Parent:    effLayer,
+				Flags:     scene.LayerVisible | scene.LayerSnapOnSettle,
+				ZOrder:    math.MaxInt32,
+				Opacity:   1,
+				Transform: scene.IdentityTransform(),
+			}
+			if nd.overLayer == 0 {
+				nd.overLayer, _ = sc.Layers().Alloc(overDesc)
+				v.paintOrderDirty = true
+			} else if nd.lastLayer != effLayer {
+				sc.Layers().Set(nd.overLayer, overDesc)
+				v.paintOrderDirty = true
+			}
+		} else if nd.overLayer != 0 {
+			sc.Layers().Free(nd.overLayer)
+			nd.overLayer = 0
+			v.paintOrderDirty = true
+		}
+	}
 	if !nd.dirty && n.dirty&(nodeDirtyBuild|nodeDirtyLayout|nodeDirtyCommit) == 0 &&
-		nd.lastLayer == effLayer && nd.lastDrawZ == drawZ && nd.lastOverZ == overZ &&
+		nd.lastLayer == effLayer && nd.lastOverLayer == nd.overLayer &&
+		nd.lastDrawZ == drawZ && nd.lastOverZ == overZ &&
 		nd.lastOX == ox && nd.lastOY == oy && nd.lastW == w && nd.lastH == h &&
 		nd.lastScale == curScale && nd.lastRepackEpoch == repackEpoch {
 		return
 	}
 
 	nd.canvas.SetLayer(effLayer, drawZ, overZ)
+	nd.canvas.SetOverLayer(nd.overLayer)
 	nd.lastLayer = effLayer
+	nd.lastOverLayer = nd.overLayer
 	nd.lastDrawZ = drawZ
 	nd.lastOverZ = overZ
 	nd.lastOX = ox
@@ -258,7 +294,16 @@ func (v *View) clearNodeDrawOnHide(id NodeID) {
 		return
 	}
 	nd := &v.drawNodes[drawIdx]
+	if nd.overLayer != 0 && v.surf != nil {
+		if sc := v.surf.Scene(); sc != nil {
+			sc.Layers().Free(nd.overLayer)
+		}
+		nd.overLayer = 0
+		nd.lastOverLayer = 0
+		v.paintOrderDirty = true
+	}
 	if nd.canvas != nil {
+		nd.canvas.SetOverLayer(0)
 		nd.canvas.Clear()
 	}
 	nd.dirty = true

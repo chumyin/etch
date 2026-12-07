@@ -500,10 +500,13 @@ func (v *View) syncPaintOrderSubtree(id NodeID, sc *scene.Scene) {
 		v.paintOrderSync.Visit(sc, n.chunk)
 	}
 	var drawCanvas *canvas.Canvas
+	var overLayer scene.LayerID
 	if v.liveDraws > 0 && n.coldLayout != 0 {
 		if hkIdx := v.coldLayouts[n.coldLayout].hookIdx; hkIdx != 0 {
 			if drawIdx := v.nodeHooks[hkIdx].drawIdx; drawIdx != 0 {
-				drawCanvas = v.drawNodes[drawIdx].canvas
+				nd := &v.drawNodes[drawIdx]
+				drawCanvas = nd.canvas
+				overLayer = nd.overLayer
 			}
 		}
 	}
@@ -517,6 +520,9 @@ func (v *View) syncPaintOrderSubtree(id NodeID, sc *scene.Scene) {
 	}
 	for ch := n.firstChild; ch != 0; ch = v.nodes[ch].nextSibling {
 		v.syncPaintOrderSubtree(ch, sc)
+	}
+	if overLayer != 0 {
+		v.paintOrderSync.VisitLayer(sc, overLayer)
 	}
 	if drawCanvas != nil {
 		drawCanvas.SyncOverPaintOrder(&v.paintOrderSync)

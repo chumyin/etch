@@ -133,6 +133,64 @@ func TestDrawAndDrawOverOrderingIdleHideAndUnmount(t *testing.T) {
 	}
 }
 
+func TestDrawOverPaintsAboveLayeredClippedChild(t *testing.T) {
+	t.Parallel()
+	enableOver := NewState(true)
+
+	tv, err := NewTestView(func(c *Ctx) {
+		Box(c).Size(Px(120), Px(120)).Body(func() {
+			card := Box(c).Size(Px(100), Px(100)).Bg(Hex(0xFF0000)).Body(func() {
+				Box(c).Size(Px(80), Px(80)).Pos(10, 10).Radius(8).Clip(ClipRounded).Bg(Hex(0x00FF00))
+			})
+			if enableOver.Get(c) {
+				card.DrawOver(func(p *paint.Painter, b geom.RectF) {
+					p.FillRect(geom.RectF{X: 20, Y: 20, W: 50, H: 50}, paint.Hex(0x00FFFF))
+				})
+			}
+			// Trailing overlapping layered sibling must still paint above card's DrawOver.
+			Box(c).Size(Px(40), Px(40)).Pos(50, 50).Clip(ClipRect).Bg(Hex(0x0000FF))
+		})
+	}, TestViewOptions{Width: 120, Height: 120, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatalf("NewTestView: %v", err)
+	}
+	defer tv.Close()
+
+	sc := tv.Harness.Surface.Scene()
+	tv.StepFrame(0)
+
+	w, _, pix := tv.Readback()
+	pxAt := func(x, y int) [4]uint8 {
+		off := (y*w + x) * 4
+		return [4]uint8{pix[off], pix[off+1], pix[off+2], pix[off+3]}
+	}
+
+	if c := pxAt(5, 5); c != [4]uint8{255, 0, 0, 255} {
+		t.Fatalf("card bg (5,5) = %v, want red [255 0 0 255]", c)
+	}
+	if c := pxAt(15, 15); c != [4]uint8{0, 255, 0, 255} {
+		t.Fatalf("clipped child (15,15) = %v, want green [0 255 0 255]", c)
+	}
+	if c := pxAt(30, 30); c != [4]uint8{0, 255, 255, 255} {
+		t.Fatalf("drawOver over clipped child (30,30) = %v, want cyan [0 255 255 255]", c)
+	}
+	if c := pxAt(60, 60); c != [4]uint8{0, 0, 255, 255} {
+		t.Fatalf("trailing sibling (60,60) = %v, want blue [0 0 255 255]", c)
+	}
+
+	// Dropping DrawOver restores green clipped child and frees overLayer.
+	layersBefore := sc.Layers().LiveCount()
+	enableOver.Set(false)
+	tv.StepFrame(16 * time.Millisecond)
+	w, _, pix = tv.Readback()
+	if c := pxAt(30, 30); c != [4]uint8{0, 255, 0, 255} {
+		t.Fatalf("after dropping DrawOver (30,30) = %v, want green [0 255 0 255]", c)
+	}
+	if got := sc.Layers().LiveCount(); got >= layersBefore {
+		t.Fatalf("expected dropping DrawOver to free overLayer: before=%d after=%d", layersBefore, got)
+	}
+}
+
 func TestAnchorLifecycleClipScrollHideAndDetach(t *testing.T) {
 	t.Parallel()
 	showAnchor := NewState(true)

@@ -29,6 +29,7 @@ type Canvas struct {
 	hasPersistHits      bool
 	drawFn              func(c *Canvas)
 	overFn              func(c *Canvas)
+	overLayer           scene.LayerID
 	overZ               int32
 	overID              scene.ChunkID
 	overBuf             []scene.Primitive
@@ -93,6 +94,29 @@ func (c *Canvas) Scene() *scene.Scene {
 // Layer returns the owning scene.LayerID.
 func (c *Canvas) Layer() scene.LayerID { return c.layer }
 
+func (c *Canvas) effectiveOverLayer() scene.LayerID {
+	if c.overLayer != 0 {
+		return c.overLayer
+	}
+	return c.layer
+}
+
+// SetOverLayer assigns a dedicated scene layer for CommitOver / SetDrawOver
+// primitives so container overlays paint after layered children. Passing 0
+// falls back to the base Canvas layer.
+func (c *Canvas) SetOverLayer(layer scene.LayerID) {
+	if c == nil || c.overLayer == layer {
+		return
+	}
+	c.overLayer = layer
+	sc := c.Scene()
+	if sc == nil || c.overID == 0 {
+		return
+	}
+	sc.SetChunkLayer(c.overID, c.effectiveOverLayer(), c.overZ)
+	c.surf.MarkDirty(content.DirtyPaint)
+}
+
 // SetLayer updates the owning layer and z-orders for base, overlay, and sub-chunks.
 func (c *Canvas) SetLayer(layer scene.LayerID, zOrder, overZ int32) {
 	if c == nil {
@@ -111,7 +135,7 @@ func (c *Canvas) SetLayer(layer scene.LayerID, zOrder, overZ int32) {
 		sc.SetChunkLayer(c.chunk, layer, zOrder)
 	}
 	if c.overID != 0 {
-		sc.SetChunkLayer(c.overID, layer, overZ)
+		sc.SetChunkLayer(c.overID, c.effectiveOverLayer(), overZ)
 	}
 	if layerChanged {
 		for i := range c.subChunks {
@@ -475,7 +499,7 @@ func (c *Canvas) CommitOver() {
 		}
 		return
 	}
-	c.commitChunk(&c.overID, c.overZ, c.prims)
+	c.commitChunkOnLayer(&c.overID, c.effectiveOverLayer(), c.overZ, c.prims)
 	c.prims = c.prims[:0]
 	c.surf.MarkDirty(content.DirtyPaint)
 }
@@ -706,18 +730,25 @@ func (c *Canvas) Flush() {
 		c.overFn(c)
 		c.overBuf = c.prims
 		c.prims = saved
-		c.commitChunk(&c.overID, c.overZ, c.overBuf)
+		c.commitChunkOnLayer(&c.overID, c.effectiveOverLayer(), c.overZ, c.overBuf)
 	}
 }
 
 func (c *Canvas) commitChunk(id *scene.ChunkID, zOrder int32, prims []scene.Primitive) {
+	c.commitChunkOnLayer(id, c.layer, zOrder, prims)
+}
+
+func (c *Canvas) commitChunkOnLayer(id *scene.ChunkID, layer scene.LayerID, zOrder int32, prims []scene.Primitive) {
+	for i := range prims {
+		prims[i].LayerID = layer
+	}
 	sc := c.surf.Scene()
 	if *id == 0 {
-		*id = sc.AllocChunk(c.layer, zOrder, prims)
+		*id = sc.AllocChunk(layer, zOrder, prims)
 		return
 	}
 	if !sc.UpdateChunk(*id, prims) {
-		*id = sc.AllocChunk(c.layer, zOrder, prims)
+		*id = sc.AllocChunk(layer, zOrder, prims)
 	}
 }
 
