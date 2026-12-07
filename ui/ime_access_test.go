@@ -546,3 +546,53 @@ func TestAccessibilityBoundsReflectTranslations(t *testing.T) {
 		t.Fatalf("updated translated bounds = %+v, want X=27 Y=58", got.Bounds)
 	}
 }
+
+func TestAccessBoundsIncludeLayerScaleAndTransformOrigin(t *testing.T) {
+	t.Parallel()
+	scale := NewState(float32(0.5))
+
+	tv, err := NewTestView(func(c *Ctx) {
+		Box(c).Size(Px(400), Px(300)).Body(func() {
+			Box(c.KeyStr("scaled")).
+				Pos(0, 0).Size(Px(200), Px(100)).
+				TransformOrigin(0.5, 0.5).
+				Scale(StateFloat(c, scale)).
+				Translate(F(100), F(20)).
+				Access(Access{Role: input.RoleButton, Label: "ScaledBox"}).
+				Body(func() {
+					Box(c.KeyStr("inner")).
+						Pos(20, 10).Size(Px(40), Px(20)).
+						Access(Access{Role: input.RoleButton, Label: "ScaledInner"})
+				})
+		})
+	}, TestViewOptions{Width: 400, Height: 300, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatalf("NewTestView: %v", err)
+	}
+	defer tv.Close()
+	tv.Harness.SetAccessibility(true)
+	tv.StepFrame(0)
+
+	findNode := func(label string) input.AccessNode {
+		tree, _ := tv.Harness.AccessTree()
+		for _, n := range tree.Nodes {
+			if n.Label == label {
+				return n
+			}
+		}
+		t.Fatalf("%q not found in AccessTree", label)
+		return input.AccessNode{}
+	}
+
+	// Outer: rect(0,0,200,100), origin(100,50), scale 0.5, tx=100, ty=20
+	// => X = 100 + 100*(1-0.5) = 150, Y = 20 + 50*(1-0.5) = 45, W = 100, H = 50
+	// Inner: local(20,10,40,20) => X = 150 + 0.5*20 = 160, Y = 45 + 0.5*10 = 50, W = 20, H = 10
+	gotOuter := findNode("ScaledBox")
+	if gotOuter.Bounds != (geom.RectF{X: 150, Y: 45, W: 100, H: 50}) {
+		t.Fatalf("ScaledBox bounds = %+v, want {150 45 100 50}", gotOuter.Bounds)
+	}
+	gotInner := findNode("ScaledInner")
+	if gotInner.Bounds != (geom.RectF{X: 160, Y: 50, W: 20, H: 10}) {
+		t.Fatalf("ScaledInner bounds = %+v, want {160 50 20 10}", gotInner.Bounds)
+	}
+}

@@ -474,6 +474,43 @@ func (t *Table) LayerDynamicTranslation(id LayerBindingID, mot *motion.Manager) 
 	return dx, dy
 }
 
+// LayerDynamicScale returns the live dynamic scale multipliers (motion tracks, look press scale,
+// and Tier-2 scale links) applied on top of LayerBinding id's static BaseScaleX/BaseScaleY.
+func (t *Table) LayerDynamicScale(id LayerBindingID, mot *motion.Manager) (sx, sy float32) {
+	sx, sy = 1, 1
+	if t == nil || id == 0 || int(id) >= len(t.layers) || !t.layers[id].alive {
+		return sx, sy
+	}
+	lb := &t.layers[id]
+	if mot != nil && lb.hasMotionTracks {
+		if v, ok := mot.Value(lb.spec.ScaleX); ok {
+			sx *= v
+		}
+		if v, ok := mot.Value(lb.spec.ScaleY); ok {
+			sy *= v
+		}
+	}
+	if _, lookPtr := t.lookSlotFor(lb.spec.Look); lookPtr != nil && lb.spec.PressScale != 0 {
+		sDelta := (lb.spec.PressScale - 1) * lookPtr.weights[ChannelPress]
+		sx *= 1 + sDelta
+		sy *= 1 + sDelta
+	}
+	if int(id) < len(t.linkHasLayer) {
+		lmask := t.linkHasLayer[id]
+		if lmask&linkLayerBitScale != 0 {
+			sx *= t.linkScale[id]
+			sy *= t.linkScale[id]
+		}
+		if lmask&linkLayerBitScaleX != 0 {
+			sx *= t.linkScaleX[id]
+		}
+		if lmask&linkLayerBitScaleY != 0 {
+			sy *= t.linkScaleY[id]
+		}
+	}
+	return sx, sy
+}
+
 // FreeLayerBinding releases id, clears reverse dependencies, and queues clearing
 // LayerInMotion on the target layer if it was mid-motion.
 func (t *Table) FreeLayerBinding(id LayerBindingID) {

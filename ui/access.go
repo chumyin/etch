@@ -311,16 +311,16 @@ func (v *View) onAccess(s *engine.Surface) {
 		mw, mh := v.nodeWorldOrigin(topModal.id)
 		ox := mw - v.nodes[topModal.id].rect[0]
 		oy := mh - v.nodes[topModal.id].rect[1]
-		v.appendAccessSubtree(topModal.id, 0, 0, gen, ox, oy, false)
+		v.appendAccessSubtree(topModal.id, 0, 0, gen, ox, oy, 1, 1, false)
 		for i := range v.portalStack {
 			pe := v.portalStack[i]
 			if pe.id != topModal.id && pe.opts.ModalExempt && v.isNodeVisibleInTree(pe.id) && !v.isNodeInExitingPresence(pe.id) {
 				px, py := v.nodeWorldOrigin(pe.id)
-				v.appendAccessSubtree(pe.id, 0, 0, gen, px-v.nodes[pe.id].rect[0], py-v.nodes[pe.id].rect[1], false)
+				v.appendAccessSubtree(pe.id, 0, 0, gen, px-v.nodes[pe.id].rect[0], py-v.nodes[pe.id].rect[1], 1, 1, false)
 			}
 		}
 	} else if v.rootNode != 0 && int(v.rootNode) < len(v.nodes) && v.nodes[v.rootNode].isAlive() {
-		v.appendAccessSubtree(v.rootNode, 0, 0, gen, 0, 0, false)
+		v.appendAccessSubtree(v.rootNode, 0, 0, gen, 0, 0, 1, 1, false)
 	}
 	syncer.SetChildOrder(0, v.accessOrderBuf[0])
 
@@ -352,7 +352,7 @@ func (v *View) onAccess(s *engine.Surface) {
 	syncer.Flush(s)
 }
 
-func (v *View) appendAccessSubtree(id NodeID, parentAXID uint64, depth int, gen uint32, ox, oy float32, inScroll bool) {
+func (v *View) appendAccessSubtree(id NodeID, parentAXID uint64, depth int, gen uint32, ox, oy, accSX, accSY float32, inScroll bool) {
 	n := &v.nodes[id]
 	if !n.isAlive() || n.isCollapsed() || n.isHidden() || v.isNodeInExitingPresence(id) {
 		return
@@ -383,22 +383,32 @@ func (v *View) appendAccessSubtree(id NodeID, parentAXID uint64, depth int, gen 
 	hasExtraRel := na != nil && (len(na.extraDescribedBy) > 0 || len(na.extraErrorMessage) > 0 || na.hasExtraInvalid)
 	emit := hasExplicit || hasProvider || hasFocusConfig || hasClick || hasTextInput || hasText || hasTestID || hasExtraRel
 
-	wx := ox + n.rect[0]
-	wy := oy + n.rect[1]
-	if in != nil && in.hasPortal {
-		wx, wy = v.nodeWorldOrigin(id)
-	}
+	var tx, ty float32
+	lsx, lsy := float32(1), float32(1)
+	var origX, origY float32
 	if n.coldLayer != 0 {
-		tx, ty := v.nodeLayerTranslation(n)
-		wx += tx
-		wy += ty
+		tx, ty = v.nodeLayerTranslation(n)
+		lsx, lsy, origX, origY = v.nodeLayerScaleAndOrigin(n)
+	}
+	var wx, wy float32
+	var combSX, combSY float32
+	if in != nil && in.hasPortal {
+		px, py := v.nodeWorldOrigin(id)
+		wx = px + tx + origX*(1-lsx)
+		wy = py + ty + origY*(1-lsy)
+		combSX, combSY = lsx, lsy
+	} else {
+		wx = ox + accSX*(n.rect[0]+tx+origX*(1-lsx))
+		wy = oy + accSY*(n.rect[1]+ty+origY*(1-lsy))
+		combSX = accSX * lsx
+		combSY = accSY * lsy
 	}
 	sx, sy := float32(0), float32(0)
 	isScroll := n.layoutFlags&layoutFlagScroll != 0
 	if isScroll {
 		sx, sy = v.nodeScrollOffset(id)
 	}
-	childOX, childOY := wx-sx, wy-sy
+	childOX, childOY := wx-sx*combSX, wy-sy*combSY
 	childInScroll := inScroll || isScroll
 
 	if emit {
@@ -492,8 +502,8 @@ func (v *View) appendAccessSubtree(id NodeID, parentAXID uint64, depth int, gen 
 		an.Bounds = geom.RectF{
 			X: float64(wx),
 			Y: float64(wy),
-			W: float64(n.rect[2]),
-			H: float64(n.rect[3]),
+			W: float64(n.rect[2] * combSX),
+			H: float64(n.rect[3] * combSY),
 		}
 		v.accessSync.Upsert(an)
 		v.accessLiveGen[an.ID] = gen
@@ -511,8 +521,10 @@ func (v *View) appendAccessSubtree(id NodeID, parentAXID uint64, depth int, gen 
 				cn := na.provider.AccessChild(i)
 				cn.ID = virtualAccessID(id, i)
 				cn.ParentID = uint64(id)
-				cn.Bounds.X += float64(childOX)
-				cn.Bounds.Y += float64(childOY)
+				cn.Bounds.X = float64(childOX) + cn.Bounds.X*float64(combSX)
+				cn.Bounds.Y = float64(childOY) + cn.Bounds.Y*float64(combSY)
+				cn.Bounds.W *= float64(combSX)
+				cn.Bounds.H *= float64(combSY)
 				if childInScroll && (cn.Actions != 0 || cn.States&input.AccessFocusable != 0) {
 					cn.Actions |= input.ActionScrollIntoView
 				}
@@ -523,14 +535,14 @@ func (v *View) appendAccessSubtree(id NodeID, parentAXID uint64, depth int, gen 
 		}
 
 		for ch := n.firstChild; ch != 0; ch = v.nodes[ch].nextSibling {
-			v.appendAccessSubtree(ch, uint64(id), nextDepth, gen, childOX, childOY, childInScroll)
+			v.appendAccessSubtree(ch, uint64(id), nextDepth, gen, childOX, childOY, combSX, combSY, childInScroll)
 		}
 		v.accessSync.SetChildOrder(uint64(id), v.accessOrderBuf[nextDepth])
 		return
 	}
 
 	for ch := n.firstChild; ch != 0; ch = v.nodes[ch].nextSibling {
-		v.appendAccessSubtree(ch, parentAXID, depth, gen, childOX, childOY, childInScroll)
+		v.appendAccessSubtree(ch, parentAXID, depth, gen, childOX, childOY, combSX, combSY, childInScroll)
 	}
 }
 
@@ -568,6 +580,37 @@ func (v *View) nodeLayerTranslation(n *hotNode) (tx, ty float32) {
 		ty = cl.ty.val
 	}
 	return tx, ty
+}
+
+func (v *View) nodeLayerScaleAndOrigin(n *hotNode) (sx, sy, ox, oy float32) {
+	sx, sy = 1, 1
+	if n == nil || n.coldLayer == 0 {
+		return sx, sy, 0, 0
+	}
+	cl := &v.coldLayers[n.coldLayer]
+	ox = cl.originX * n.rect[2]
+	oy = cl.originY * n.rect[3]
+	if cl.sx.handle == 0 {
+		sx = cl.sx.val
+	}
+	if cl.sy.handle == 0 {
+		sy = cl.sy.val
+	}
+	if cl.layerBind != 0 && v.surf != nil {
+		if tbl := v.surf.Bindings(); tbl != nil {
+			dsx, dsy := tbl.LayerDynamicScale(cl.layerBind, v.surf.Motion())
+			sx *= dsx
+			sy *= dsy
+			return sx, sy, ox, oy
+		}
+	}
+	if cl.sx.handle != 0 {
+		sx = cl.sx.val
+	}
+	if cl.sy.handle != 0 {
+		sy = cl.sy.val
+	}
+	return sx, sy, ox, oy
 }
 
 func (v *View) handleAccessAction(ev input.SurfaceEvent) bool {
