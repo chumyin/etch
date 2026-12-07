@@ -1293,3 +1293,119 @@ func TestLivePopupMenuPaletteAndClickRoundTrip(t *testing.T) {
 		t.Fatal("timed out waiting for window MsgMenuClick on client")
 	}
 }
+
+func TestLiveHostEarlyAckPipelinesAcrossMainThreadStall(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	addr := filepath.Join(dir, "live.sock")
+	if len(addr) > 90 {
+		addr = "127.0.0.1:0"
+	}
+	h, err := New(Config{
+		Backend: mock.New(),
+		Addr:    addr,
+		SHMDir:  dir,
+		GPUPref: "software",
+		AppName: "EarlyAckPipeline",
+	})
+	if err != nil {
+		t.Fatalf("host.New: %v", err)
+	}
+	hostDone := make(chan error, 1)
+	go func() { hostDone <- h.Run() }()
+	defer func() {
+		h.Quit()
+		<-hostDone
+	}()
+
+	const initRGBA = 0xFF102030 // opaque (R=0x30, G=0x20, B=0x10) in little-endian RGBA8
+	st, _ := startMockClientSession(t, h.Addr(), 160, 120, initRGBA)
+	defer stopClientSession(st)
+
+	// Render initial full frame and verify host renders it.
+	waitForClientRequest(t, h)
+	initDone := make(chan error, 1)
+	clientOnMain(st.b, func() {
+		vp := image.Rect(0, 0, 160, 120)
+		plan := st.sc.Compile(vp, 1, 0)
+		_, rerr := st.r.Render(plan, st.res)
+		initDone <- rerr
+	})
+	if rerr := <-initDone; rerr != nil {
+		t.Fatalf("initial Render: %v", rerr)
+	}
+	waitForPixel(t, h, 40, 40, [4]byte{0x30, 0x20, 0x10, 0xFF})
+
+	// Stall Process A's main thread so posted frames queue up behind it.
+	enteredCh := make(chan struct{})
+	blockCh := make(chan struct{})
+	h.postMain(func() {
+		close(enteredCh)
+		<-blockCh
+	})
+	<-enteredCh
+
+	// Steady delta frame #1 must receive early SHM ACK promptly (< 50ms) even while main is blocked.
+	f1Done := make(chan time.Duration, 1)
+	f1Err := make(chan error, 1)
+	clientOnMain(st.b, func() {
+		t0 := time.Now()
+		st.sc.UpdateChunk(st.chunk, []scene.Primitive{
+			scene.InlineRectPrimitive(0, 0, 0, 160, 120, [4]float32{}, 0, scene.PackRGBA8(11, 22, 33, 255)),
+		})
+		plan := st.sc.Compile(image.Rect(0, 0, 160, 120), 1, st.r.BufferAge())
+		_, rerr := st.r.Render(plan, st.res)
+		f1Err <- rerr
+		f1Done <- time.Since(t0)
+	})
+	if rerr := <-f1Err; rerr != nil {
+		close(blockCh)
+		t.Fatalf("delta frame 1 Render: %v", rerr)
+	}
+	if dur := <-f1Done; dur >= 50*time.Millisecond {
+		close(blockCh)
+		t.Fatalf("delta frame 1 Render blocked %v during main-thread stall, expected < 50ms early ACK", dur)
+	}
+	if got := h.pendingFrames.Load(); got != 1 {
+		close(blockCh)
+		t.Fatalf("pendingFrames after delta 1 = %d, want 1", got)
+	}
+
+	// Steady delta frame #2 while frame #1 is still pending must hit backpressure (wait until stall clears).
+	f2Done := make(chan error, 1)
+	clientOnMain(st.b, func() {
+		st.sc.UpdateChunk(st.chunk, []scene.Primitive{
+			scene.InlineRectPrimitive(0, 0, 0, 160, 120, [4]float32{}, 0, scene.PackRGBA8(44, 55, 66, 255)),
+		})
+		plan := st.sc.Compile(image.Rect(0, 0, 160, 120), 1, st.r.BufferAge())
+		_, rerr := st.r.Render(plan, st.res)
+		f2Done <- rerr
+	})
+
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) && h.pendingFrames.Load() < 2 {
+		time.Sleep(time.Millisecond)
+	}
+	if got := h.pendingFrames.Load(); got != 2 {
+		close(blockCh)
+		t.Fatalf("pendingFrames with delta 2 queued = %d, want 2", got)
+	}
+	select {
+	case err := <-f2Done:
+		close(blockCh)
+		t.Fatalf("delta frame 2 completed unexpectedly while slot backpressured: err=%v", err)
+	case <-time.After(15 * time.Millisecond):
+	}
+
+	// Release Process A's main thread; delta 1 and delta 2 must apply in FIFO order and show final pixel.
+	close(blockCh)
+	select {
+	case rerr := <-f2Done:
+		if rerr != nil {
+			t.Fatalf("delta frame 2 Render: %v", rerr)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for delta frame 2 Render after stall released")
+	}
+	waitForPixel(t, h, 40, 40, [4]byte{44, 55, 66, 255})
+}

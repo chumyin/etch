@@ -44,25 +44,73 @@ func (h *Host) readPixelsOnMain() (pix []byte, stride, width, height int, ok boo
 	return pix, stride, width, height, ok
 }
 
+const maxPooledStageBytes = 2 * 1024 * 1024
+
+func (h *Host) acquireStageBuf(n int) *[]byte {
+	if bp, ok := h.stagePool.Get().(*[]byte); ok && bp != nil {
+		b := *bp
+		if cap(b) >= n {
+			*bp = b[:n]
+			return bp
+		}
+	}
+	b := make([]byte, n)
+	return &b
+}
+
+func (h *Host) releaseStageBuf(bp *[]byte) {
+	if bp == nil || cap(*bp) > maxPooledStageBytes {
+		return
+	}
+	*bp = (*bp)[:0]
+	h.stagePool.Put(bp)
+}
+
 func (h *Host) handleFrameReady(sess *clientSession, payload []byte) {
 	ready, decErr := proto.DecodeFrameReady(payload)
 	if decErr != nil {
 		return
 	}
-	var inline []byte
+	var stagedBuf *[]byte
+	var badSHM bool
 	if ready.Slot < 0 {
 		if len(ready.Payload) == 0 {
 			return
 		}
-		inline = append([]byte(nil), ready.Payload...)
+		stagedBuf = h.acquireStageBuf(len(ready.Payload))
+		copy(*stagedBuf, ready.Payload)
+	} else {
+		h.shmMu.RLock()
+		shm := h.shm
+		if shm != nil && ready.Slot < 2 && int(ready.ByteLen) <= shm.SlotSize() {
+			stagedBuf = h.acquireStageBuf(int(ready.ByteLen))
+			copy(*stagedBuf, shm.SlotBytes(int(ready.Slot))[:ready.ByteLen])
+		} else {
+			badSHM = true
+		}
+		h.shmMu.RUnlock()
 	}
+
+	inFlight := h.pendingFrames.Add(1)
+	earlyAck := !badSHM && !ready.Full && !h.needReset.Load() && h.hasAppFrame.Load() && inFlight == 1
+	if earlyAck {
+		_ = sess.writeFrameAck(proto.FrameAck{
+			WinID:     ready.WinID,
+			FrameSeq:  ready.FrameSeq,
+			BufferAge: h.lastBufferAge.Load(),
+			PresentNS: h.lastPresentNS.Load(),
+		})
+	}
+
 	enqT := driver.MonotonicNow()
 	h.postMain(func() {
+		defer h.pendingFrames.Add(-1)
+		defer h.releaseStageBuf(stagedBuf)
 		if h.getActiveSession() != sess || h.win == nil || h.renderer == nil {
 			return
 		}
 		queueWaitNS := max((driver.MonotonicNow() - enqT).Nanoseconds(), 0)
-		wasReset := h.needReset || ready.Full
+		wasReset := h.needReset.Load() || ready.Full
 		hotDiff := false
 		if !wasReset && h.pendingDiffUntilNS.Load() != 0 {
 			hotDiff = h.isHotPatchDiffPending(h.nowFn().UnixNano())
@@ -73,33 +121,29 @@ func (h *Host) handleFrameReady(sess *clientSession, payload []byte) {
 			prevSnap = snapshotFramePrimitives(&h.appPlan, h.appRes)
 		}
 		if wasReset {
-			h.needReset = false
+			h.needReset.Store(false)
 			h.pendingDiffUntilNS.Store(0)
+			h.lastBufferAge.Store(0)
 			h.resetAppStateForNewClient()
 		}
 
 		unrenderedPrev := h.appPlanFresh
 		var err error
 		decT := driver.MonotonicNow()
-		if ready.Slot >= 0 {
-			h.shmMu.RLock()
-			shm := h.shm
-			if shm != nil && ready.Slot < 2 && int(ready.ByteLen) <= shm.SlotSize() {
-				_, err = h.reader.DecodeFrame(shm.SlotBytes(int(ready.Slot))[:ready.ByteLen], &h.appPlan, h.appRes)
-			} else {
-				err = proto.ErrBadPayload
-			}
-			h.shmMu.RUnlock()
+		if badSHM || stagedBuf == nil {
+			err = proto.ErrBadPayload
 		} else {
-			_, err = h.reader.DecodeFrame(inline, &h.appPlan, h.appRes)
+			_, err = h.reader.DecodeFrame(*stagedBuf, &h.appPlan, h.appRes)
 		}
 		decodeNS := max((driver.MonotonicNow() - decT).Nanoseconds(), 0)
 		if err != nil {
-			_ = sess.writeFrameAck(proto.FrameAck{
-				WinID:     ready.WinID,
-				FrameSeq:  ready.FrameSeq,
-				PresentNS: h.lastPresentNS,
-			})
+			if !earlyAck {
+				_ = sess.writeFrameAck(proto.FrameAck{
+					WinID:     ready.WinID,
+					FrameSeq:  ready.FrameSeq,
+					PresentNS: h.lastPresentNS.Load(),
+				})
+			}
 			return
 		}
 
@@ -150,12 +194,15 @@ func (h *Host) handleFrameReady(sess *clientSession, payload []byte) {
 			h.xray.maybeCaptureOnMain(&h.appPlan, h.nowFn().UnixNano())
 		}
 		age := int32(h.renderer.BufferAge())
-		_ = sess.writeFrameAck(proto.FrameAck{
-			WinID:     ready.WinID,
-			FrameSeq:  ready.FrameSeq,
-			BufferAge: age,
-			PresentNS: h.lastPresentNS,
-		})
+		h.lastBufferAge.Store(age)
+		if !earlyAck {
+			_ = sess.writeFrameAck(proto.FrameAck{
+				WinID:     ready.WinID,
+				FrameSeq:  ready.FrameSeq,
+				BufferAge: age,
+				PresentNS: h.lastPresentNS.Load(),
+			})
+		}
 		frameID := ready.FrameSeq
 		if frameID == 0 {
 			frameID = seq
@@ -349,7 +396,7 @@ func (h *Host) renderCompositeOnMainWithTiming(ht ctl.HostFrameTiming) ctl.HostF
 			h.surf.FirstFrame()
 		}
 	}
-	h.lastPresentNS = (driver.MonotonicNow() - p0).Nanoseconds()
+	h.lastPresentNS.Store((driver.MonotonicNow() - p0).Nanoseconds())
 	if animateMore {
 		h.surf.RequestFrame(driver.FramePaced)
 	}

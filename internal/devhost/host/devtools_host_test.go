@@ -703,7 +703,7 @@ func TestEarlyFrameAckBeforePresentAndRefreshRate(t *testing.T) {
 		}
 		h.renderer.Destroy()
 		h.renderer = r
-		h.lastPresentNS = 123456
+		h.lastPresentNS.Store(123456)
 	})
 
 	cConn, err := proto.Dial(h.Addr())
@@ -1270,7 +1270,7 @@ func TestDevToolsAutoRefreshesTreeAfterLiveRebuild(t *testing.T) {
 
 	h.SetBuilding("rebuild")
 	h.onMainSync(func() {
-		h.needReset = true
+		h.needReset.Store(true)
 	})
 	h.handleFrameReady(sess, proto.EncodeFrameReady(proto.FrameReady{
 		WinID:    1,

@@ -297,7 +297,7 @@ func (h *Host) serveClient(conn net.Conn) {
 						return
 					}
 				default:
-					h.needReset = true
+					h.needReset.Store(true)
 					sess.reusedStartup = true
 					h.applyReusedWindowOptions(req)
 				}

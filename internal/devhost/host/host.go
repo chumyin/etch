@@ -213,10 +213,13 @@ type Host struct {
 	hasAppFrame         atomic.Bool
 	hostFrameSeq        atomic.Uint64
 	captureCache        *gpuBackend.CaptureCache
-	needReset           bool
+	needReset           atomic.Bool
 	firstSent           bool
 	needPresentOnShow   bool
-	lastPresentNS       int64
+	lastPresentNS       atomic.Int64
+	lastBufferAge       atomic.Int32
+	pendingFrames       atomic.Int32
+	stagePool           sync.Pool
 
 	hostTimingMu    sync.RWMutex
 	hostTimingRing  [256]ctl.HostFrameTiming
@@ -693,7 +696,7 @@ func (h *Host) recreateWindowOnMain(sess *clientSession, req proto.CreateWindow)
 		return err
 	}
 	h.overlay.ResetPrevRect()
-	h.needReset = true
+	h.needReset.Store(true)
 	h.firstSent = false
 	h.needPresentOnShow = false
 	h.hasAppFrame.Store(false)
