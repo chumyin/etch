@@ -1649,6 +1649,124 @@ func TestCurveFillNonMonotonicApexNoSpuriousBarParity(t *testing.T) {
 	assertParityMaxDiff(t, "CurveFillNonMonotonicApexNoSpuriousBar", "vulkan", "software", vkPix, swPix, pixVp, 4)
 }
 
+func TestCurveStrokeLongLineToSegmentsNoGapsParity(t *testing.T) {
+	vp := image.Rect(0, 0, 600, 300)
+	sc := scene.NewScene(nil)
+	lBg, _ := sc.Layers().Alloc(scene.LayerDesc{
+		Transform: scene.IdentityTransform(),
+		Opacity:   1,
+		Flags:     scene.LayerVisible,
+	})
+	lCurve, _ := sc.Layers().Alloc(scene.LayerDesc{
+		Transform: scene.IdentityTransform(),
+		Opacity:   1,
+		Flags:     scene.LayerVisible,
+	})
+	sc.AllocChunk(lBg, 0, []scene.Primitive{
+		scene.InlineRectPrimitive(lBg, 0, 0, 600, 300, [4]float32{}, 0, scene.PackRGBA8(16, 16, 18, 255)),
+	})
+
+	// Stroke a 128-segment LineTo superellipse at offset coordinates (200..550, 100..230),
+	// mirroring InkRing's midpoint quadratics whose float32 |b|^2 rounding error previously
+	// bypassed the linear fallback and caused Cardano to emit huge false distances.
+	const (
+		boxX   = 200.0
+		boxY   = 100.0
+		boxW   = 350.0
+		boxH   = 130.0
+		width  = 2.5
+		steps  = 128
+		nExp   = 6.0
+	)
+	ringID, ringBox, ok := sc.Curves().Intern(203, false, func(b *scene.CurveBuilder) {
+		cx, cy := boxX+boxW*0.5, boxY+boxH*0.5
+		rx, ry := boxW*0.5+width*3, boxH*0.5+width*3
+		for i := 0; i <= steps; i++ {
+			u := float64(i) / steps
+			a := -2.4 + u*1.08*2*math.Pi
+			c, s := math.Cos(a), math.Sin(a)
+			ex := math.Copysign(math.Pow(math.Abs(c), 2.0/nExp), c)
+			ey := math.Copysign(math.Pow(math.Abs(s), 2.0/nExp), s)
+			x := float32(cx + rx*(1+0.02*u)*ex)
+			y := float32(cy + ry*(1+0.02*u)*ey)
+			if i == 0 {
+				b.MoveTo(x, y)
+			} else {
+				b.LineTo(x, y)
+			}
+		}
+	})
+	if !ok {
+		t.Fatal("failed to intern superellipse stroke")
+	}
+
+	hs := float32(width * 0.5)
+	cRing := scene.CurvePrimitive(
+		lCurve, ringID, scene.CurveStroke,
+		[4]float32{ringBox[0] - hs, ringBox[1] - hs, ringBox[2] - ringBox[0] + 2*hs, ringBox[3] - ringBox[1] + 2*hs},
+		[4]float32{1, 0, 0, 1}, 0, 0, hs, 1,
+		0, 0, scene.PackRGBA8(190, 200, 245, 255),
+	)
+	sc.AllocChunk(lCurve, 10, []scene.Primitive{cRing})
+
+	scale := 1
+	pixVp := image.Rect(0, 0, vp.Dx()*scale, vp.Dy()*scale)
+	plan := sc.Compile(pixVp, float32(scale), 0)
+
+	renderBackend := func(pref string) []byte {
+		r, err := OpenOffscreen(pref, pixVp.Dx(), pixVp.Dy(), float32(scale))
+		if err != nil {
+			t.Fatalf("OpenOffscreen(%s): %v", pref, err)
+		}
+		defer r.Destroy()
+		if _, err := r.Render(plan, gpu.Resources{}); err != nil {
+			t.Fatalf("Render(%s): %v", pref, err)
+		}
+		pix := make([]byte, pixVp.Dx()*pixVp.Dy()*4)
+		if _, _, _, ok := r.(gpu.ReadbackRenderer).Readback(pix); !ok {
+			t.Fatalf("Readback(%s) failed", pref)
+		}
+		return pix
+	}
+
+	swPix := renderBackend("software")
+	mtlPix := renderBackend("metal")
+	vkPix := renderBackend("vulkan")
+
+	maxColR := func(pix []byte, x, y0, y1 int) byte {
+		var best byte
+		for y := y0; y <= y1; y++ {
+			if r := pix[(y*pixVp.Dx()+x)*4]; r > best {
+				best = r
+			}
+		}
+		return best
+	}
+
+	for _, b := range []struct {
+		name string
+		pix  []byte
+	}{
+		{"software", swPix},
+		{"metal", mtlPix},
+		{"vulkan", vkPix},
+	} {
+		// Every X column across the long top and bottom horizontal stretches must hit the stroke.
+		for x := 300; x <= 450; x += 2 {
+			if got := maxColR(b.pix, x, 85, 102); got < 160 {
+				t.Errorf("%s top edge gap at x=%d: max R=%d, want >=160", b.name, x, got)
+			}
+			if got := maxColR(b.pix, x, 228, 248); got < 160 {
+				t.Errorf("%s bottom edge gap at x=%d: max R=%d, want >=160", b.name, x, got)
+			}
+		}
+	}
+
+	assertParityMaxDiff(t, "CurveStrokeLongLineTo", "metal", "vulkan", mtlPix, vkPix, pixVp, 4)
+	assertParityMaxDiff(t, "CurveStrokeLongLineTo", "metal", "software", mtlPix, swPix, pixVp, 4)
+	assertParityMaxDiff(t, "CurveStrokeLongLineTo", "vulkan", "software", vkPix, swPix, pixVp, 4)
+}
+
 func TestBindlessMultiRunAndMultiPassParity(t *testing.T) {
 	vp := image.Rect(0, 0, 192, 128)
 	maskAt := atlas.NewPaged(atlas.Options{BPP: 1, InitialSize: 16, MaxPageSize: 16, MaxPages: 4})

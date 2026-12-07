@@ -196,14 +196,15 @@ vec4 eval_brush_id(uint bid, vec2 local_dip) {
 
 float sd_quad_bezier(vec2 pos, vec2 A, vec2 B, vec2 C) {
     vec2 a = B - A;
-    vec2 b = A - 2.0 * B + C;
+    vec2 b = (C - B) - a;
     vec2 c = a * 2.0;
     vec2 d = A - pos;
     float bb = dot(b, b);
-    if (bb < 1e-10) {
-        vec2 e = C - A;
-        float ee = dot(e, e);
-        float t = (ee > 1e-10) ? clamp(dot(pos - A, e) / ee, 0.0, 1.0) : 0.0;
+    vec2 e = C - A;
+    float ee = dot(e, e);
+    float coord2 = max(dot(A, A), dot(C, C));
+    if (bb <= max(ee * 1e-6, coord2 * 1e-11) || bb < 1e-12) {
+        float t = (ee > 1e-12) ? clamp(dot(pos - A, e) / ee, 0.0, 1.0) : 0.0;
         return length((A + e * t) - pos);
     }
     float kk = 1.0 / bb;

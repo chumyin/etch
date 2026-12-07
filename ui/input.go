@@ -441,7 +441,7 @@ func (in *nodeInteract) syncDerivedFlags(v *View) {
 }
 
 func (in *nodeInteract) wantsPointerHandler() bool {
-	if in.onHover != nil || in.onClick != nil || in.hasSpanClick || (in.focusable && !in.focus.Disabled) || in.hasDragSource || in.hasPortal || in.hasHoverStyle || in.hasPressStyle || in.isGroup || in.dragWindow {
+	if in.onHover != nil || in.onClick != nil || in.hasSpanClick || (in.focusable && !in.focus.Disabled) || in.hasDragSource || in.hasPortal || in.hasHoverStyle || in.hasPressStyle || in.isGroup {
 		return true
 	}
 	inp := &in.input
@@ -452,7 +452,7 @@ func (in *nodeInteract) wantsPointerHandler() bool {
 }
 
 func (in *nodeInteract) wantsHitRegion() bool {
-	return in.wantsPointerHandler() || in.hasCursor || in.hasHitSlop || in.opaque ||
+	return in.wantsPointerHandler() || in.dragWindow || in.hasCursor || in.hasHitSlop || in.opaque ||
 		in.passThrough || in.preserveFocus || in.focusable || in.hasDropTarget ||
 		in.input.CustomHit != nil ||
 		in.input.OnLayoutHover != nil || in.input.OnKeyDown != nil || in.onKeyDown != nil ||

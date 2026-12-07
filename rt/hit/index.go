@@ -37,6 +37,8 @@ const (
 	FlagDropTarget
 	// FlagScrollHandler marks a Region with explicit scroll/capture L2 JS/Go handlers (e.g. OnScroll).
 	FlagScrollHandler
+	// FlagDragWindow marks a frameless window drag background region (keeps region non-inert for PointerDown without PointerMove L2 wakeups).
+	FlagDragWindow
 )
 
 // Region describes one retained interactive hit region bound to a scene LayerID.

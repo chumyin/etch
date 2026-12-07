@@ -1234,14 +1234,15 @@ float4 ps_glyph_mask(QuadOut input) : SV_Target {
 
 float sd_quad_bezier(float2 pos, float2 A, float2 B, float2 C) {
     float2 a = B - A;
-    float2 b = A - 2.0 * B + C;
+    float2 b = (C - B) - a;
     float2 c = a * 2.0;
     float2 d = A - pos;
     float bb = dot(b, b);
-    if (bb < 1e-10) {
-        float2 e = C - A;
-        float ee = dot(e, e);
-        float t = (ee > 1e-10) ? clamp(dot(pos - A, e) / ee, 0.0, 1.0) : 0.0;
+    float2 e = C - A;
+    float ee = dot(e, e);
+    float coord2 = max(dot(A, A), dot(C, C));
+    if (bb <= max(ee * 1e-6, coord2 * 1e-11) || bb < 1e-12) {
+        float t = (ee > 1e-12) ? clamp(dot(pos - A, e) / ee, 0.0, 1.0) : 0.0;
         return length((A + e * t) - pos);
     }
     float kk = 1.0 / bb;
@@ -1739,14 +1740,15 @@ float4 ps_clip_mask(QuadOut input) : SV_Target {
 
 float sd_quad_bezier(float2 pos, float2 A, float2 B, float2 C) {
     float2 a = B - A;
-    float2 b = A - 2.0 * B + C;
+    float2 b = (C - B) - a;
     float2 c = a * 2.0;
     float2 d = A - pos;
     float bb = dot(b, b);
-    if (bb < 1e-10) {
-        float2 e = C - A;
-        float ee = dot(e, e);
-        float t = (ee > 1e-10) ? clamp(dot(pos - A, e) / ee, 0.0, 1.0) : 0.0;
+    float2 e = C - A;
+    float ee = dot(e, e);
+    float coord2 = max(dot(A, A), dot(C, C));
+    if (bb <= max(ee * 1e-6, coord2 * 1e-11) || bb < 1e-12) {
+        float t = (ee > 1e-12) ? clamp(dot(pos - A, e) / ee, 0.0, 1.0) : 0.0;
         return length((A + e * t) - pos);
     }
     float kk = 1.0 / bb;

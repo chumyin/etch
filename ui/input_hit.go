@@ -224,6 +224,9 @@ func (v *View) syncNodeHitRegion(id NodeID, layer scene.LayerID, lx, ly, w, h fl
 		if in.input.OnCapture != nil {
 			flags |= hit.FlagScrollHandler
 		}
+		if in.dragWindow {
+			flags |= hit.FlagDragWindow
+		}
 		if in.hasHitSlop {
 			slop = [4]float32{in.hitSlop.Top, in.hitSlop.Right, in.hitSlop.Bottom, in.hitSlop.Left}
 		}

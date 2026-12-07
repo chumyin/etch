@@ -631,7 +631,9 @@ func TestInputPointerLookUpAndSurfaceCommand(t *testing.T) {
 func TestHandleDragWindowStartsDragOrZoom(t *testing.T) {
 	t.Parallel()
 	btnClicks := 0
+	builds := 0
 	tv, err := NewTestView(func(c *Ctx) {
+		builds++
 		Row(c).Size(Px(300), Px(40)).DragWindow().Body(func() {
 			Box(c).Size(Px(60), Px(30)).OnClick(func(*InputEvent) {
 				btnClicks++
@@ -643,6 +645,21 @@ func TestHandleDragWindowStartsDragOrZoom(t *testing.T) {
 	}
 	defer tv.Close()
 	tv.StepFrame(0)
+
+	// Entering and moving across a DragWindow-only background must not schedule frames or L2 rebuilds.
+	buildsBeforeHover := builds
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 180, Y: 15, Pointer: input.PointerMouse})
+	if tv.Harness.FramePending() || builds != buildsBeforeHover {
+		t.Fatalf("enter DragWindow background: FramePending=%v builds=%d->%d, want (false, no rebuild)", tv.Harness.FramePending(), buildsBeforeHover, builds)
+	}
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 220, Y: 20, Pointer: input.PointerMouse})
+	if tv.Harness.FramePending() || builds != buildsBeforeHover {
+		t.Fatalf("move across DragWindow background: FramePending=%v builds=%d->%d, want (false, no rebuild)", tv.Harness.FramePending(), buildsBeforeHover, builds)
+	}
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerLeave, Pointer: input.PointerMouse})
+	if tv.Harness.FramePending() || builds != buildsBeforeHover {
+		t.Fatalf("leave DragWindow background: FramePending=%v builds=%d->%d, want (false, no rebuild)", tv.Harness.FramePending(), buildsBeforeHover, builds)
+	}
 
 	drags, dblClicks := 0, 0
 	tv.Harness.SetWindowDragHooks(func() { drags++ }, func() { dblClicks++ })

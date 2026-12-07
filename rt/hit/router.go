@@ -17,6 +17,7 @@ type RouterResult struct {
 	ScrollHandled  bool
 	DismissedModal uint64
 	HoverChanged   bool
+	LookChanged    bool
 	PressChanged   bool
 	FocusChanged   bool
 	Cursor         input.Cursor
@@ -321,8 +322,14 @@ func (r *Router) HandleEvent(ev input.SurfaceEvent, idx *Index, plan *scene.Fram
 		r.scrollNode = 0
 		r.momentumNode = 0
 		r.dragSlop = false
-		if !r.policy.NoAutoFocusClear && r.SetFocus(0, 0, tbl, mot) {
-			res.FocusChanged = true
+		if !r.policy.NoAutoFocusClear {
+			oldLook := r.focusedLook
+			if r.SetFocus(0, 0, tbl, mot) {
+				res.FocusChanged = true
+				if tbl != nil && oldLook != 0 {
+					res.LookChanged = true
+				}
+			}
 		}
 		r.setCursor(&res, input.CursorDefault)
 		res.NeedsL2 = true

@@ -10,19 +10,20 @@ import (
 func sdQuadBezierSoft(qx, qy, ax, ay, bx, by, cx, cy float32) float32 {
 	aX := bx - ax
 	aY := by - ay
-	bX := ax - 2*bx + cx
-	bY := ay - 2*by + cy
+	bX := (cx - bx) - aX
+	bY := (cy - by) - aY
 	cX := aX * 2
 	cY := aY * 2
 	dX := ax - qx
 	dY := ay - qy
 	bb := bX*bX + bY*bY
-	if bb < 1e-10 {
-		ex := cx - ax
-		ey := cy - ay
-		ee := ex*ex + ey*ey
+	ex := cx - ax
+	ey := cy - ay
+	ee := ex*ex + ey*ey
+	coord2 := max(ax*ax+ay*ay, cx*cx+cy*cy)
+	if bb <= max(ee*1e-6, coord2*1e-11) || bb < 1e-12 {
 		t := float32(0)
-		if ee > 1e-10 {
+		if ee > 1e-12 {
 			t = clamp01(((qx-ax)*ex + (qy-ay)*ey) / ee)
 		}
 		dpX := (ax + ex*t) - qx

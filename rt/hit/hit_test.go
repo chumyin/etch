@@ -1677,3 +1677,56 @@ func TestIndexRemoveWhereZeroAllocs(t *testing.T) {
 		t.Fatalf("expected 0 allocs on RemoveWhere no-op scan, got %v", allocs)
 	}
 }
+
+func TestRouterLookChangedOnlyWhenLookIDMutated(t *testing.T) {
+	sc := scene.NewScene(nil)
+	mot := motion.NewManager()
+	tbl := binding.NewTable()
+	look := tbl.AddLook(binding.DefaultLookSpec)
+	plan := sc.Compile(image.Rect(0, 0, 300, 200), 1, 0)
+	vp := geom.RectF{X: 0, Y: 0, W: 300, H: 200}
+
+	idx := NewIndex()
+	// Region 1: Look == 0, DragWindow background without Look bindings.
+	idx.Add(Region{
+		NodeID: 1,
+		Look:   0,
+		Bounds: geom.RectF{X: 0, Y: 0, W: 300, H: 200},
+		Flags:  FlagDragWindow,
+	})
+	// Region 2: non-zero LookID.
+	idx.Add(Region{
+		NodeID: 2,
+		Look:   look,
+		Bounds: geom.RectF{X: 40, Y: 40, W: 80, H: 40},
+		Flags:  FlagHoverable | FlagPressable | FlagFocusable,
+	})
+	idx.Prepare(plan, vp)
+
+	r := NewRouter()
+	// Entering region 1 (Look == 0): HoverChanged is true, LookChanged must be false.
+	res := r.HandleEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 10, Y: 10}, idx, plan, vp, tbl, mot)
+	if !res.HoverChanged || res.LookChanged {
+		t.Fatalf("enter Look==0 region: HoverChanged=%v LookChanged=%v, want (true, false)", res.HoverChanged, res.LookChanged)
+	}
+	// Moving within region 1: both false.
+	res = r.HandleEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 20, Y: 20}, idx, plan, vp, tbl, mot)
+	if res.HoverChanged || res.LookChanged {
+		t.Fatalf("move within Look==0 region: HoverChanged=%v LookChanged=%v, want (false, false)", res.HoverChanged, res.LookChanged)
+	}
+	// Leaving surface from region 1: LookChanged must remain false.
+	res = r.HandleEvent(input.SurfaceEvent{Kind: input.PointerLeave}, idx, plan, vp, tbl, mot)
+	if !res.HoverChanged || res.LookChanged {
+		t.Fatalf("leave Look==0 region: HoverChanged=%v LookChanged=%v, want (true, false)", res.HoverChanged, res.LookChanged)
+	}
+	// Entering region 2 (non-zero LookID): LookChanged must be true.
+	res = r.HandleEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 60, Y: 55}, idx, plan, vp, tbl, mot)
+	if !res.HoverChanged || !res.LookChanged {
+		t.Fatalf("enter Look!=0 region: HoverChanged=%v LookChanged=%v, want (true, true)", res.HoverChanged, res.LookChanged)
+	}
+	// Moving back onto region 1 (exiting region 2's LookID): LookChanged must be true.
+	res = r.HandleEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 10, Y: 10}, idx, plan, vp, tbl, mot)
+	if !res.HoverChanged || !res.LookChanged {
+		t.Fatalf("exit Look!=0 region: HoverChanged=%v LookChanged=%v, want (true, true)", res.HoverChanged, res.LookChanged)
+	}
+}

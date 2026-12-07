@@ -94,10 +94,7 @@ func (r *Router) handlePointerDown(ev input.SurfaceEvent, idx *Index, plan *scen
 				}
 			}
 			if r.focusedNode != 0 && !r.policy.NoAutoFocusClear {
-				if r.SetFocus(0, 0, tbl, mot) {
-					res.FocusChanged = true
-					res.NeedsL2 = true
-				}
+				r.setFocusWithRes(0, 0, tbl, mot, res)
 			}
 		}
 		return
@@ -121,13 +118,9 @@ func (r *Router) handlePointerDown(ev input.SurfaceEvent, idx *Index, plan *scen
 			r.capturedNode = 0
 		}
 		if reg.Flags&FlagFocusable != 0 && reg.Flags&FlagPreserveFocus == 0 {
-			if r.SetFocus(reg.NodeID, reg.Look, tbl, mot) {
-				res.FocusChanged = true
-			}
+			r.setFocusWithRes(reg.NodeID, reg.Look, tbl, mot, res)
 		} else if r.focusedNode != 0 && !r.policy.NoAutoFocusClear && reg.Flags&FlagPreserveFocus == 0 {
-			if r.SetFocus(0, 0, tbl, mot) {
-				res.FocusChanged = true
-			}
+			r.setFocusWithRes(0, 0, tbl, mot, res)
 		}
 	}
 	if hitsAnyHandler(hits) || res.FocusChanged {
@@ -397,6 +390,7 @@ func (r *Router) setHoverChain(hits []Region, tbl *binding.Table, mot *motion.Ma
 			}
 			if !keep {
 				tbl.SetLookFlag(mot, oldLook, binding.LookHovered, false)
+				res.LookChanged = true
 			}
 		}
 		for i := range nextLen {
@@ -413,6 +407,7 @@ func (r *Router) setHoverChain(hits []Region, tbl *binding.Table, mot *motion.Ma
 			}
 			if !wasActive {
 				tbl.SetLookFlag(mot, newLook, binding.LookHovered, true)
+				res.LookChanged = true
 			}
 		}
 	}
@@ -451,17 +446,31 @@ func (r *Router) removeHoverNode(nodeID uint64, tbl *binding.Table, mot *motion.
 	}
 }
 
+func (r *Router) setFocusWithRes(nodeID uint64, look binding.LookID, tbl *binding.Table, mot *motion.Manager, res *RouterResult) {
+	oldLook := r.focusedLook
+	if r.SetFocus(nodeID, look, tbl, mot) {
+		res.FocusChanged = true
+		res.NeedsL2 = true
+		newLook := r.focusedLook
+		if tbl != nil && oldLook != newLook && (oldLook != 0 || newLook != 0) {
+			res.LookChanged = true
+		}
+	}
+}
+
 func (r *Router) setPress(node uint64, look binding.LookID, tbl *binding.Table, mot *motion.Manager, res *RouterResult) {
 	if r.pressedNode == node && r.pressedLook == look {
 		return
 	}
 	if tbl != nil && r.pressedLook != 0 && r.pressedLook != look {
 		tbl.SetLookFlag(mot, r.pressedLook, binding.LookPressed, false)
+		res.LookChanged = true
 	}
 	r.pressedNode = node
 	r.pressedLook = look
 	if tbl != nil && node != 0 && look != 0 {
 		tbl.SetLookFlag(mot, look, binding.LookPressed, true)
+		res.LookChanged = true
 	}
 	res.PressChanged = true
 }
@@ -472,6 +481,7 @@ func (r *Router) clearPress(tbl *binding.Table, mot *motion.Manager, res *Router
 	}
 	if tbl != nil && r.pressedLook != 0 {
 		tbl.SetLookFlag(mot, r.pressedLook, binding.LookPressed, false)
+		res.LookChanged = true
 	}
 	r.pressedNode = 0
 	r.pressedLook = 0

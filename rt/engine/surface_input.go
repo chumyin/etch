@@ -508,11 +508,14 @@ func (s *Surface) handleNonFrameEvent(ev driver.SurfaceEvent, now time.Duration)
 		if res.CursorChanged {
 			s.SetCursor(res.Cursor)
 		}
-		if res.HoverChanged || res.PressChanged || res.FocusChanged || res.ScrollHandled {
-			dirtyMark := content.DirtyMotion
-			if res.FocusChanged && s.AccessibilityOn() {
-				dirtyMark |= content.DirtyAccess
-			}
+		var dirtyMark input.DirtyScope
+		if res.LookChanged || res.ScrollHandled {
+			dirtyMark |= content.DirtyMotion
+		}
+		if res.FocusChanged && s.AccessibilityOn() {
+			dirtyMark |= content.DirtyAccess
+		}
+		if dirtyMark != 0 {
 			s.markDirtyOnMain(dirtyMark, probe.WakeInput)
 		}
 		if ev.Kind == driver.PointerMove && hadRegions && !res.NeedsL2 {

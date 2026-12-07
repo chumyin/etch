@@ -1773,14 +1773,15 @@ fragment SubpixelOut fs_glyph_subpixel(
 
 inline float sd_quad_bezier(float2 pos, float2 A, float2 B, float2 C) {
     float2 a = B - A;
-    float2 b = A - 2.0f * B + C;
+    float2 b = (C - B) - a;
     float2 c = a * 2.0f;
     float2 d = A - pos;
     float bb = dot(b, b);
-    if (bb < 1e-10f) {
-        float2 e = C - A;
-        float ee = dot(e, e);
-        float t = (ee > 1e-10f) ? clamp(dot(pos - A, e) / ee, 0.0f, 1.0f) : 0.0f;
+    float2 e = C - A;
+    float ee = dot(e, e);
+    float coord2 = max(dot(A, A), dot(C, C));
+    if (bb <= max(ee * 1e-6f, coord2 * 1e-11f) || bb < 1e-12f) {
+        float t = (ee > 1e-12f) ? clamp(dot(pos - A, e) / ee, 0.0f, 1.0f) : 0.0f;
         return length((A + e * t) - pos);
     }
     float kk = 1.0f / bb;
