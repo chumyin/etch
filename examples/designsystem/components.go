@@ -61,7 +61,7 @@ func Switch(c *ui.Ctx, label string, checked *ui.State[bool], testID string, onC
 				thumbX := ui.Spring(c, thumbTarget, ui.SpringSnappy)
 				ui.Box(c).Size(ui.Px(16), ui.Px(16)).Radius(8).Bg(ui.Hex(0xFFFFFF)).BindTranslateX(thumbX)
 			})
-			ui.Text(c, label, ui.TextStyle{Size: 13}).NoWrap()
+			ui.Text(c, label, ui.TextStyle{Size: 13}).Fg(tok.Text).NoWrap()
 		})
 	}, control.SwitchOpts{
 		Label:    label,
@@ -76,7 +76,7 @@ func TextField(c *ui.Ctx, label, desc, errMsg string, val *ui.State[string], tes
 	return control.FormField(c, func(c *ui.Ctx, p control.FormFieldParts) {
 		p.Root.Gap(4)
 		p.Label.Body(func() {
-			ui.Text(c, label, ui.TextStyle{Size: 12, Weight: 600})
+			ui.Text(c, label, ui.TextStyle{Size: 12, Weight: 600}).Fg(tok.Text)
 		})
 		borderCol := tok.Border
 		if p.Invalid {
@@ -145,7 +145,7 @@ func CommandPalette(c *ui.Ctx, items []string, val, query *ui.State[string], onP
 				bg = tok.AccentDim
 			}
 			h.TestID(testID+"-opt-"+item).H(ui.Px(28)).PadXY(10, 4).Radius(4).Bg(bg).Body(func() {
-				ui.Text(c, item, ui.TextStyle{Size: 12}).NoWrap()
+				ui.Text(c, item, ui.TextStyle{Size: 12}).Fg(tok.Text).NoWrap()
 			})
 		},
 		collection.ComboboxOpts[string]{
@@ -184,7 +184,7 @@ func ToastHost(c *ui.Ctx, store *overlay.ToastStore) {
 				Border(ui.Stroke(1, accent)).
 				BindOpacity(st.Progress).
 				Body(func() {
-					ui.Text(c, item.Spec.Title, ui.TextStyle{Size: 13, Weight: 600})
+					ui.Text(c, item.Spec.Title, ui.TextStyle{Size: 13, Weight: 600}).Fg(tok.Text)
 					ui.Row(c).TestID("ds-toast-dismiss").Focusable().OnClick(dismiss).Body(func() {
 						ui.Text(c, "Dismiss", ui.TextStyle{Size: 11}).Fg(tok.Muted)
 					})

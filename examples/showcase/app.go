@@ -86,58 +86,60 @@ func BuildShowcase(c *ui.Ctx, st *ShowcaseState) {
 		tok := ds.TokensOf(c)
 		pages := []string{"Overview", "Forms", "Data", "Overlays"}
 
-		ui.Col(c).Fill().Bg(tok.Surface).PadAll(12).Gap(10).Body(func() {
-			// Header: Theme switch + Segmented control + Page tabs
-			ui.Row(c).Size(ui.Fill, ui.Hug).Align(ui.AlignSpaceBetween, ui.AlignCenter).Body(func() {
-				ui.Row(c).Gap(6).Cross(ui.AlignCenter).Body(func() {
-					icon.Icon(c, icon.Layers, icon.IconOpts{Size: 16})
-					ui.Text(c, "Etch Showcase", ui.TextStyle{Size: 15, Weight: 700}).NoWrap()
+		ui.Provide(c, ui.EnvFg, tok.Text, func() {
+			ui.Col(c).Fill().Bg(tok.Surface).PadAll(12).Gap(10).Body(func() {
+				// Header: Theme switch + Segmented control + Page tabs
+				ui.Row(c).Size(ui.Fill, ui.Hug).Align(ui.AlignSpaceBetween, ui.AlignCenter).Body(func() {
+					ui.Row(c).Gap(6).Cross(ui.AlignCenter).Body(func() {
+						icon.Icon(c, icon.Layers, icon.IconOpts{Size: 16})
+						ui.Text(c, "Etch Showcase", ui.TextStyle{Size: 15, Weight: 700}).NoWrap()
+					})
+					ds.SegmentedBar(c, st.Segment, []string{"Daily", "Weekly", "Monthly"}, func(s string) string { return s }, "seg")
+					ds.Switch(c, "Dark Mode", st.DarkMode, "theme-switch", func(on bool) {
+						if on {
+							st.Tokens.Set(ds.DarkTokens())
+						} else {
+							st.Tokens.Set(ds.LightTokens())
+						}
+					})
 				})
-				ds.SegmentedBar(c, st.Segment, []string{"Daily", "Weekly", "Monthly"}, func(s string) string { return s }, "seg")
-				ds.Switch(c, "Dark Mode", st.DarkMode, "theme-switch", func(on bool) {
-					if on {
-						st.Tokens.Set(ds.DarkTokens())
-					} else {
-						st.Tokens.Set(ds.LightTokens())
-					}
-				})
-			})
 
-			nav.Tabs(c, st.Page, pages, func(c *ui.Ctx, api nav.TabsAPI[string]) {
-				ui.Col(c).Fill().Gap(10).Body(func() {
-					api.TabList(c, func(renderTabs func(func(*ui.Ctx, ui.Handle, string, nav.TabState))) {
-						renderTabs(func(c *ui.Ctx, h ui.Handle, p string, ts nav.TabState) {
-							bg := tok.Elevated
-							fg := tok.Muted
-							if ts.Selected {
-								bg = tok.Accent
-								fg = ui.Hex(0xFFFFFF)
-							}
-							h.PadXY(12, 6).Radius(6).Bg(bg).Body(func() {
-								ui.Text(c, p, ui.TextStyle{Size: 12, Weight: 600}).Fg(fg).NoWrap()
+				nav.Tabs(c, st.Page, pages, func(c *ui.Ctx, api nav.TabsAPI[string]) {
+					ui.Col(c).Fill().Gap(10).Body(func() {
+						api.TabList(c, func(renderTabs func(func(*ui.Ctx, ui.Handle, string, nav.TabState))) {
+							renderTabs(func(c *ui.Ctx, h ui.Handle, p string, ts nav.TabState) {
+								bg := tok.Elevated
+								fg := tok.Muted
+								if ts.Selected {
+									bg = tok.Accent
+									fg = ui.Hex(0xFFFFFF)
+								}
+								h.PadXY(12, 6).Radius(6).Bg(bg).Body(func() {
+									ui.Text(c, p, ui.TextStyle{Size: 12, Weight: 600}).Fg(fg).NoWrap()
+								})
 							})
+						}).Gap(6)
+
+						api.Panel(c, "Overview", func(c *ui.Ctx, ph ui.Handle, _ ui.PresenceState) {
+							renderOverviewPage(c, ph, st, tok)
 						})
-					}).Gap(6)
-
-					api.Panel(c, "Overview", func(c *ui.Ctx, ph ui.Handle, _ ui.PresenceState) {
-						renderOverviewPage(c, ph, st, tok)
+						api.Panel(c, "Forms", func(c *ui.Ctx, ph ui.Handle, _ ui.PresenceState) {
+							renderFormsPage(c, ph, st, tok)
+						})
+						api.Panel(c, "Data", func(c *ui.Ctx, ph ui.Handle, _ ui.PresenceState) {
+							renderDataPage(c, ph, st, tok)
+						})
+						api.Panel(c, "Overlays", func(c *ui.Ctx, ph ui.Handle, _ ui.PresenceState) {
+							renderOverlaysPage(c, ph, st, tok)
+						})
 					})
-					api.Panel(c, "Forms", func(c *ui.Ctx, ph ui.Handle, _ ui.PresenceState) {
-						renderFormsPage(c, ph, st, tok)
-					})
-					api.Panel(c, "Data", func(c *ui.Ctx, ph ui.Handle, _ ui.PresenceState) {
-						renderDataPage(c, ph, st, tok)
-					})
-					api.Panel(c, "Overlays", func(c *ui.Ctx, ph ui.Handle, _ ui.PresenceState) {
-						renderOverlaysPage(c, ph, st, tok)
-					})
+				}, nav.TabsOpts[string]{
+					Label:      "Showcase Pages",
+					ItemTestID: func(p string) string { return "tab-" + p },
 				})
-			}, nav.TabsOpts[string]{
-				Label:      "Showcase Pages",
-				ItemTestID: func(p string) string { return "tab-" + p },
-			})
 
-			ds.ToastHost(c, st.Toasts)
+				ds.ToastHost(c, st.Toasts)
+			})
 		})
 	})
 }

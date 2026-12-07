@@ -62,18 +62,13 @@ func DarkTokens() Tokens {
 // ThemeCtx provides dependency-tracked design tokens across subtrees.
 var ThemeCtx = ui.NewContext(LightTokens())
 
-// ProvideTheme supplies reactive light or dark design tokens and default foreground color to body.
+// ProvideTheme supplies reactive light or dark design tokens to body.
 func ProvideTheme(c *ui.Ctx, tokens *ui.State[Tokens], body func()) {
 	if tokens == nil {
-		tok := LightTokens()
-		ui.Provide(c, ThemeCtx, tok, func() {
-			ui.Provide(c, ui.EnvFg, tok.Text, body)
-		})
+		ui.Provide(c, ThemeCtx, LightTokens(), body)
 		return
 	}
-	ui.ProvideState(c, ThemeCtx, tokens, func() {
-		ui.Provide(c, ui.EnvFg, tokens.Get(c).Text, body)
-	})
+	ui.ProvideState(c, ThemeCtx, tokens, body)
 }
 
 // TokensOf subscribes the active scope to design tokens from ThemeCtx.
