@@ -372,3 +372,47 @@ func TestTextInputOnKeyDownInterceptAndCustomTextLayout(t *testing.T) {
 		t.Fatalf("expected click at end of custom RichText to set caret=5, got %d (intercepted=%v)", got, intercepted)
 	}
 }
+
+func TestTextInputClipsVerticallyCentersAndExposesScrollX(t *testing.T) {
+	t.Parallel()
+	val := ui.NewState("")
+	var fieldKey ui.NodeKey
+	var lastScrollX float32
+	var textBounds geom.RectF
+
+	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+		fieldKey = edit.TextInput(c.KeyStr("clipped"), val, edit.TextInputOpts{
+			Style: text.Style{Size: 14},
+			Render: func(c *ui.Ctx, st edit.TextInputRenderState) {
+				lastScrollX = st.ScrollX
+				ui.Text(c, st.DisplayText, text.Style{Size: 14}).
+					NoWrap(true).
+					TranslateX(ui.F(-st.ScrollX)).
+					OnLayout(func(bounds, _ geom.RectF) {
+						textBounds = bounds
+						if st.OnTextLayout != nil {
+							st.OnTextLayout(bounds)
+						}
+					})
+			},
+		}).Size(ui.Px(100), ui.Px(40)).Key()
+	}, uitest.TestViewOptions{Width: 160, Height: 60, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatalf("NewTestView: %v", err)
+	}
+	defer tv.Close()
+	tv.StepFrame(0)
+
+	// Centered vertically inside 40px height: Y > 4 (not top-aligned at Y=0).
+	if textBounds.Y <= 4 || textBounds.Y+textBounds.H >= 36 {
+		t.Fatalf("expected vertically centered text inside 40px field, got %+v", textBounds)
+	}
+	tv.View.Focus(fieldKey)
+	for _, r := range "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ" {
+		tv.SendEvent(input.SurfaceEvent{Kind: input.TextInput, Text: string(r)})
+	}
+	tv.StepFrame(0)
+	if lastScrollX <= 0 {
+		t.Fatalf("expected overflowing single-line input to expose ScrollX > 0, got %v", lastScrollX)
+	}
+}

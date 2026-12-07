@@ -20,6 +20,7 @@ type TextInputRenderState struct {
 	Selection      input.TextRange
 	RuneSelection  [2]int
 	CaretRect      geom.RectF
+	ScrollX        float32
 	SelectionRects []geom.RectF
 	MarkedRange    input.TextRange
 	MarkedRects    []geom.RectF
@@ -487,7 +488,7 @@ func buildTextAccess(cfg textAccessConfig) ui.Access {
 // c.KeyStr(...) binds directly to the returned ui.Handle, while value.Get(c) is
 // isolated inside an inner ui.Scope so steady typing never rebuilds parent scopes.
 func TextInput(c *ui.Ctx, value *ui.State[string], opts ...TextInputOpts) ui.Handle {
-	h := ui.Row(c)
+	h := ui.Row(c).Align(ui.AlignStart, ui.AlignCenter).Clip(ui.ClipRect)
 	var o TextInputOpts
 	if len(opts) > 0 {
 		o = opts[0]
@@ -742,6 +743,7 @@ func TextInput(c *ui.Ctx, value *ui.State[string], opts ...TextInputOpts) ui.Han
 						Selection:      buf.Selection().Range,
 						RuneSelection:  buf.RuneSelection(),
 						CaretRect:      buf.CaretRect(),
+						ScrollX:        buf.scrollX,
 						SelectionRects: buf.SelectionRects(),
 						MarkedRange:    marked,
 						MarkedRects:    buf.MarkedRects(),
