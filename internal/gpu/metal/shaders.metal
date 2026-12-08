@@ -122,8 +122,10 @@ struct FrameUniforms {
 };
 
 struct SpanDescGPU      { uint firstItem, itemCount, chunkStart, chunkCount; };
+struct SpanChunkGPU     { uint firstItem, itemCount, spanIdx, pad; };
 struct IndirectDrawArgs { uint vertexCount, instanceCount, vertexStart, baseInstance; };
 struct TexMeta          { uint texIdx, uvTexIdx, flags, pad; float4 roiRect; };
+struct TexTable         { array<texture2d<half>, 8> maskPages; array<texture2d<half>, 8> colorPages; array<texture2d<half>, 48> boundTexs; };
 
 struct GroupOpUniforms {
     float4 rect, atlasRect, maskRect, colorFilter;
@@ -133,7 +135,7 @@ struct GroupOpUniforms {
 };
 
 struct ClearUniforms { float4 rectDIP, color; float vpW, vpH, pad0, pad1; };
-struct BlurParams    { int2 roiOriginPx, roiSizePx; float radiusPx; uint pad0, pad1, pad2; };
+struct BlurParams    { int2 roiOriginPx, srcSizePx, dstSizePx; float radiusPx; uint pad0; };
 
 constexpr sampler kLinSampler(coord::normalized, address::clamp_to_edge, filter::linear);
 constexpr sampler kNearSampler(coord::normalized, address::clamp_to_edge, filter::nearest);
@@ -185,7 +187,13 @@ static inline float sd_rounded_box4_ext(float2 p, float2 b, float4 r, bool isSqu
 }
 
 static inline float eval_rect_sdf(float2 p, float2 hs, float extra0, uint flags) {
-    if ((flags & (FLAG_RADII4_PACKED | FLAG_SQUIRCLE | FLAG_BEVEL)) == 0u) return sd_rounded_box(p, hs, extra0);
+    if ((flags & (FLAG_RADII4_PACKED | FLAG_SQUIRCLE | FLAG_BEVEL)) == 0u) {
+        if (extra0 <= 0.0f) {
+            float2 q = abs(p) - hs;
+            return max(q.x, q.y);
+        }
+        return sd_rounded_box(p, hs, extra0);
+    }
     return sd_rounded_box4_ext(p, hs, unpack_radii4(extra0, flags), (flags & FLAG_SQUIRCLE) != 0u, (flags & FLAG_BEVEL) != 0u);
 }
 
@@ -407,14 +415,14 @@ static inline half4 eval_brush_gpu(BrushGPU b, float2 px, const device GradientS
     return half4(mix(c0, c1, t));
 }
 
-static inline half4 sample_tex_item(TexMeta meta, float2 uv, bool nearest, array<texture2d<half>, 48> boundTexs) {
-    texture2d<half> t0 = boundTexs[min(meta.texIdx, 47u)];
+static inline half4 sample_tex_item(TexMeta meta, float2 uv, bool nearest, constant TexTable& texs) {
+    texture2d<half> t0 = texs.boundTexs[min(meta.texIdx, 47u)];
     sampler samp = nearest ? kNearSampler : kLinSampler;
     if ((meta.flags & TEX_FLAG_NV12) == 0u) {
         half4 c = t0.sample(samp, uv);
         return ((meta.flags & TEX_FLAG_A8) != 0u) ? half4(c.r) : c;
     }
-    texture2d<half> tUV = boundTexs[min(meta.uvTexIdx, 47u)];
+    texture2d<half> tUV = texs.boundTexs[min(meta.uvTexIdx, 47u)];
     float yVal = float(t0.sample(samp, uv).r);
     float2 uvSamp = float2(tUV.sample(samp, uv).rg);
     float y, cb, cr;
@@ -488,21 +496,37 @@ static inline bool cull_project_hit(CullBounds b, const device TransformGPU* xfo
     return false;
 }
 
+static inline bool is_earlyz_opaque(Item it, uint xfFlags) {
+    return (it.kind & 0xFFu) == KIND_RECT && ((xfFlags >> 16u) & FLAG_OPAQUE_RECT) != 0u && it.clipIdx < 0 && it.param.x == 0.0f;
+}
+
 kernel void cs_cull(const device CullBounds* bounds [[buffer(0)]], const device TransformGPU* xforms [[buffer(1)]],
                     const device float4* dirtyRects [[buffer(2)]], device uint* counts [[buffer(3)]],
-                    const device Item* items [[buffer(4)]], constant FrameUniforms& uni [[buffer(5)]],
-                    uint tid [[thread_position_in_grid]]) {
-    if (tid >= uni.chunkCount) return;
-    uint base = tid * 64u, end = min(base + 64u, uni.itemCount), cAll = 0u, cOpq = 0u;
-    for (uint i = base; i < end; i++) {
+                    const device Item* items [[buffer(4)]], const device SpanChunkGPU* chunks [[buffer(5)]],
+                    constant FrameUniforms& uni [[buffer(6)]],
+                    uint tgid [[threadgroup_position_in_grid]], uint lid [[thread_position_in_threadgroup]],
+                    uint lane [[thread_index_in_simdgroup]], uint sg [[simdgroup_index_in_threadgroup]],
+                    uint numSG [[simdgroups_per_threadgroup]]) {
+    threadgroup uint sgAll[8], sgOpq[8];
+    if (tgid >= uni.chunkCount) return;
+    SpanChunkGPU ck = chunks[tgid];
+    uint gAll = 0u, gOpq = 0u;
+    if (lid < ck.itemCount) {
+        uint i = ck.firstItem + lid;
         CullBounds b = bounds[i];
         if (cull_project_hit(b, xforms, dirtyRects, uni)) {
-            cAll += max(b.glyphCount, 1u);
-            if (((b.xfFlags >> 16u) & FLAG_OPAQUE_RECT) != 0u && items[i].clipIdx < 0) cOpq++;
+            gAll = max(b.glyphCount, 1u);
+            if (is_earlyz_opaque(items[i], b.xfFlags)) gOpq = 1u;
         }
     }
-    counts[tid * 2u] = cAll;
-    counts[tid * 2u + 1u] = cOpq;
+    uint sAll = simd_sum(gAll), sOpq = simd_sum(gOpq);
+    if (lane == 0u) { sgAll[sg] = sAll; sgOpq[sg] = sOpq; }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    if (lid == 0u) {
+        uint tAll = 0u, tOpq = 0u;
+        for (uint s = 0u; s < numSG; s++) { tAll += sgAll[s]; tOpq += sgOpq[s]; }
+        counts[tgid * 2u] = tAll; counts[tgid * 2u + 1u] = tOpq;
+    }
 }
 
 kernel void cs_cull_spans(const device uint* counts [[buffer(0)]], device uint* offsets [[buffer(1)]],
@@ -533,18 +557,34 @@ kernel void cs_cull_spans(const device uint* counts [[buffer(0)]], device uint* 
 kernel void cs_cull_scatter(const device CullBounds* bounds [[buffer(0)]], const device TransformGPU* xforms [[buffer(1)]],
                             const device float4* dirtyRects [[buffer(2)]], const device uint* offsets [[buffer(3)]],
                             device uint* visAllIds [[buffer(4)]], device uint* visOpqIds [[buffer(5)]],
-                            const device Item* items [[buffer(6)]], constant FrameUniforms& uni [[buffer(7)]],
-                            uint tid [[thread_position_in_grid]]) {
-    if (tid >= uni.chunkCount) return;
-    uint base = tid * 64u, end = min(base + 64u, uni.itemCount);
-    uint wAll = offsets[tid * 2u], wOpq = offsets[tid * 2u + 1u];
-    for (uint i = base; i < end; i++) {
-        CullBounds b = bounds[i];
+                            const device Item* items [[buffer(6)]], const device SpanChunkGPU* chunks [[buffer(7)]],
+                            constant FrameUniforms& uni [[buffer(8)]],
+                            uint tgid [[threadgroup_position_in_grid]], uint lid [[thread_position_in_threadgroup]],
+                            uint lane [[thread_index_in_simdgroup]], uint sg [[simdgroup_index_in_threadgroup]]) {
+    threadgroup uint sgAllBase[8], sgOpqBase[8];
+    if (tgid >= uni.chunkCount) return;
+    SpanChunkGPU ck = chunks[tgid];
+    uint gAll = 0u, gOpq = 0u, idx = ck.firstItem + lid;
+    if (lid < ck.itemCount) {
+        CullBounds b = bounds[idx];
         if (cull_project_hit(b, xforms, dirtyRects, uni)) {
-            uint gc = max(b.glyphCount, 1u);
-            for (uint g = 0u; g < gc; g++) visAllIds[wAll++] = i | (g << 20u);
-            if (((b.xfFlags >> 16u) & FLAG_OPAQUE_RECT) != 0u && items[i].clipIdx < 0) visOpqIds[wOpq++] = i;
+            gAll = max(b.glyphCount, 1u);
+            if (is_earlyz_opaque(items[idx], b.xfFlags)) gOpq = 1u;
         }
+    }
+    uint pAll = simd_prefix_exclusive_sum(gAll), pOpq = simd_prefix_exclusive_sum(gOpq);
+    uint sAll = simd_sum(gAll), sOpq = simd_sum(gOpq);
+    if (lane == 0u) { sgAllBase[sg] = sAll; sgOpqBase[sg] = sOpq; }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    if (gAll > 0u) {
+        uint wAll = offsets[tgid * 2u] + pAll;
+        for (uint s = 0u; s < sg; s++) wAll += sgAllBase[s];
+        for (uint g = 0u; g < gAll; g++) visAllIds[wAll + g] = idx | (g << 20u);
+    }
+    if (gOpq > 0u) {
+        uint wOpq = offsets[tgid * 2u + 1u] + pOpq;
+        for (uint s = 0u; s < sg; s++) wOpq += sgOpqBase[s];
+        visOpqIds[wOpq] = idx;
     }
 }
 
@@ -557,54 +597,39 @@ kernel void cs_roi_blur_fused(texture2d<half, access::sample> srcTex [[texture(0
     threadgroup half4 tile[24][24];
     threadgroup half4 tileH[24][16];
 
-    float sigma = max(bp.radiusPx * 0.5f, 0.5f);
+    float2 scaleXY = float2(bp.srcSizePx) / max(float2(bp.dstSizePx), float2(1.0f));
+    float sigma = max(bp.radiusPx * 0.5f / max(scaleXY.x, 1.0f), 0.5f);
     float weights[9], wsum = 0.0f;
-    float stepPx = (sigma <= 2.25f) ? 1.0f : (sigma / 2.0f);
-    float effSigma = sigma / stepPx;
     for (int k = -4; k <= 4; k++) {
-        float w = exp(-0.5f * float(k * k) / max(effSigma * effSigma, 0.25f));
+        float w = exp(-0.5f * float(k * k) / max(sigma * sigma, 0.25f));
         weights[k + 4] = w; wsum += w;
     }
     for (int k = 0; k < 9; k++) weights[k] /= wsum;
 
     float2 srcSz = float2(srcTex.get_width(), srcTex.get_height());
-    int2 roiMax = bp.roiOriginPx + bp.roiSizePx - int2(1);
-    if (stepPx <= 1.001f) {
-        int2 base = int2(tgid * uint(kTile)) - int2(kApron);
-        uint flat = lid.y * uint(kTile) + lid.x;
-        for (uint idx = flat; idx < uint(kShared * kShared); idx += uint(kTile * kTile)) {
-            int sy = int(idx / uint(kShared)), sx = int(idx % uint(kShared));
-            int2 sp = clamp(bp.roiOriginPx + base + int2(sx, sy), bp.roiOriginPx, roiMax);
-            tile[sy][sx] = srcTex.sample(kNearSampler, (float2(sp) + 0.5f) / srcSz);
-        }
-        threadgroup_barrier(mem_flags::mem_threadgroup);
-        for (uint row = lid.y; row < uint(kShared); row += uint(kTile)) {
-            half4 acc = half4(0.0h);
-            int cx = int(lid.x) + kApron;
-            for (int k = -4; k <= 4; k++) acc += tile[row][cx + k] * half(weights[k + 4]);
-            tileH[row][lid.x] = acc;
-        }
-        threadgroup_barrier(mem_flags::mem_threadgroup);
-        if (int(gid.x) < bp.roiSizePx.x && int(gid.y) < bp.roiSizePx.y) {
-            half4 acc = half4(0.0h);
-            int cy = int(lid.y) + kApron;
-            for (int k = -4; k <= 4; k++) acc += tileH[cy + k][lid.x] * half(weights[k + 4]);
-            dstTex.write(acc, gid);
-        }
-        return;
+    float2 minUV = (float2(bp.roiOriginPx) + 0.5f) / srcSz;
+    float2 maxUV = (float2(bp.roiOriginPx + bp.srcSizePx) - 0.5f) / srcSz;
+    int2 base = int2(tgid * uint(kTile)) - int2(kApron);
+    uint flat = lid.y * uint(kTile) + lid.x;
+    for (uint idx = flat; idx < uint(kShared * kShared); idx += uint(kTile * kTile)) {
+        int sy = int(idx / uint(kShared)), sx = int(idx % uint(kShared));
+        float2 uv = (float2(bp.roiOriginPx) + (float2(base + int2(sx, sy)) + 0.5f) * scaleXY) / srcSz;
+        tile[sy][sx] = srcTex.sample(kLinSampler, clamp(uv, minUV, maxUV));
     }
-    if (int(gid.x) >= bp.roiSizePx.x || int(gid.y) >= bp.roiSizePx.y) return;
-    float2 minUV = (float2(bp.roiOriginPx) + 0.5f) / srcSz, maxUV = (float2(roiMax) + 0.5f) / srcSz;
-    half4 acc = half4(0.0h);
-    for (int ky = -4; ky <= 4; ky++) {
-        half4 rowAcc = half4(0.0h);
-        for (int kx = -4; kx <= 4; kx++) {
-            float2 sp = float2(bp.roiOriginPx + int2(gid)) + float2(float(kx), float(ky)) * stepPx;
-            rowAcc += srcTex.sample(kLinSampler, clamp((sp + 0.5f) / srcSz, minUV, maxUV)) * half(weights[kx + 4]);
-        }
-        acc += rowAcc * half(weights[ky + 4]);
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    for (uint row = lid.y; row < uint(kShared); row += uint(kTile)) {
+        half4 acc = half4(0.0h);
+        int cx = int(lid.x) + kApron;
+        for (int k = -4; k <= 4; k++) acc += tile[row][cx + k] * half(weights[k + 4]);
+        tileH[row][lid.x] = acc;
     }
-    dstTex.write(acc, gid);
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    if (int(gid.x) < bp.dstSizePx.x && int(gid.y) < bp.dstSizePx.y) {
+        half4 acc = half4(0.0h);
+        int cy = int(lid.y) + kApron;
+        for (int k = -4; k <= 4; k++) acc += tileH[cy + k][lid.x] * half(weights[k + 4]);
+        dstTex.write(acc, gid);
+    }
 }
 
 // ---- Vertex & Fragment Shaders: EarlyZ, Unified, Custom, Clear, LayerPush/Pop ----
@@ -643,23 +668,28 @@ static inline float4 item_bbox(Item it, uint subIdx, const device GlyphInst* gly
     return float4(it.geom.x - padLocal, it.geom.y - padLocal, it.geom.z + 2.0f * padLocal, it.geom.w + 2.0f * padLocal);
 }
 
-vertex float4 vs_earlyz(uint vid [[vertex_id]], uint iid [[instance_id]],
-                        const device Item* items [[buffer(0)]], const device TransformGPU* xforms [[buffer(1)]],
-                        const device uint* drawIndices [[buffer(5)]], constant FrameUniforms& uni [[buffer(6)]]) {
+struct OpaqueVSOut { float4 pos [[position]]; half4 color [[flat]]; };
+
+vertex OpaqueVSOut vs_earlyz(uint vid [[vertex_id]], uint iid [[instance_id]],
+                            const device Item* items [[buffer(0)]], const device TransformGPU* xforms [[buffer(1)]],
+                            const device uint* drawIndices [[buffer(5)]], constant FrameUniforms& uni [[buffer(6)]],
+                            const device ParamEntry* params [[buffer(7)]]) {
     uint itemIdx = drawIndices[iid];
     Item it = items[itemIdx];
     TransformGPU xf = xforms[it.xfFlags & 0xFFFFu];
-    float4 r4 = unpack_radii4(it.extra0, it.xfFlags >> 16u);
+    uint flags = it.xfFlags >> 16u, paramID = (it.kind >> 8u) & 0xFFFFu;
+    float4 r4 = unpack_radii4(it.extra0, flags);
     float inset = ceil(max(max(r4.x, r4.y), max(r4.z, r4.w))) + 1.5f * xf.invScaleMax / max(uni.scale, 1e-4f);
     float4 bb = float4(it.geom.x + inset, it.geom.y + inset, max(0.0f, it.geom.z - 2.0f * inset), max(0.0f, it.geom.w - 2.0f * inset));
-    if (bb.z <= 0.0f || bb.w <= 0.0f) return float4(-2.0f, -2.0f, 1.0f, 1.0f);
+    if (bb.z <= 0.0f || bb.w <= 0.0f) return { float4(-2.0f, -2.0f, 1.0f, 1.0f), half4(0.0h) };
     float2 c = float2(float(vid & 1u), float(vid >> 1u));
     float3 w = xform_fwd(xf, bb.xy + c * bb.zw);
-    float zA = (1.0f - (float(itemIdx) + 0.75f) / float(uni.itemCount + 2u)) * w.z;
-    return float4(dip_to_ndc_xy(w.xy, w.z, uni), zA, w.z);
+    float zA = (1.0f - (float(itemIdx) + 1.25f) / float(uni.itemCount + 2u)) * w.z;
+    float4 baseColF = ((flags & FLAG_PARAM_COLOR) != 0u && paramID != 0u) ? params[paramID].color : it.color0;
+    return { float4(dip_to_ndc_xy(w.xy, w.z, uni), zA, w.z), half4(baseColF) };
 }
 
-fragment half4 fs_earlyz() { return half4(0.0h); }
+fragment half4 fs_earlyz(OpaqueVSOut in [[stage_in]]) { return in.color; }
 
 vertex VSOut vs_unified(uint vid [[vertex_id]], uint iid [[instance_id]],
                         const device Item* items [[buffer(0)]], const device TransformGPU* xforms [[buffer(1)]],
@@ -684,9 +714,7 @@ static inline half4 eval_unified_item(uint rawId, float2 fragPosPx,
                                       const device CurveBandGPU* curveBands, const device uint* curveIndices,
                                       const device BrushGPU* brushes, const device GradientStopGPU* gradStops,
                                       const device ushort* texSlotMap, const device TexMeta* texMetas,
-                                      constant FrameUniforms& uni,
-                                      array<texture2d<half>, 8> maskPages, array<texture2d<half>, 8> colorPages,
-                                      array<texture2d<half>, 48> boundTexs) {
+                                      constant FrameUniforms& uni, constant TexTable& texs) {
     uint itemIdx = rawId & 0xFFFFFu, subIdx = rawId >> 20u;
     Item it = items[itemIdx];
     float2 screenDIP = (fragPosPx / max(uni.scale, 1e-4f) - float2(uni.dstOffX, uni.dstOffY)) + float2(uni.originX, uni.originY);
@@ -755,8 +783,8 @@ static inline half4 eval_unified_item(uint rawId, float2 fragPosPx,
         if (rel.x >= 0.0f && rel.x <= 1.0f && rel.y >= 0.0f && rel.y <= 1.0f) {
             float2 uv = uvRect.xy + rel * uvRect.zw;
             uint pIdx = min(page, 7u);
-            col = isEmoji ? (colorPages[pIdx].sample(kLinSampler, uv) * half(baseColF.a))
-                          : (half4(baseColF) * pow(max(maskPages[pIdx].sample(kLinSampler, uv).r, half(0.0h)), half(0.84h)));
+            col = isEmoji ? (texs.colorPages[pIdx].sample(kLinSampler, uv) * half(baseColF.a))
+                          : (half4(baseColF) * pow(max(texs.maskPages[pIdx].sample(kLinSampler, uv).r, half(0.0h)), half(0.84h)));
         }
     } else if (kind == KIND_IMAGE) {
         float2 hs = it.geom.zw * 0.5f, p = (px - it.geom.xy) - hs;
@@ -764,7 +792,7 @@ static inline half4 eval_unified_item(uint rawId, float2 fragPosPx,
         float2 uv = it.param.xy + saturate((px - it.geom.xy) / max(it.geom.zw, float2(1e-4f))) * it.param.zw;
         ushort packedSlot = texSlotMap[paramID];
         uint slot = ((flags & FLAG_EXTERNAL_TEX) != 0u) ? uint(packedSlot >> 8u) : uint(packedSlot & 0xFFu);
-        if (slot > 0u) col = sample_tex_item(texMetas[min(slot, 63u)], uv, (flags & FLAG_FILTER_NEAREST) != 0u, boundTexs) * half4(baseColF) * cov;
+        if (slot > 0u) col = sample_tex_item(texMetas[min(slot, 63u)], uv, (flags & FLAG_FILTER_NEAREST) != 0u, texs) * half4(baseColF) * cov;
     } else if (kind == KIND_BACKDROP) {
         float2 hs = it.geom.zw * 0.5f, p = (px - it.geom.xy) - hs;
         half cov = saturate(half(0.5f - eval_rect_sdf(p, hs, it.extra0, flags) * pxPerDIP));
@@ -779,7 +807,7 @@ static inline half4 eval_unified_item(uint rawId, float2 fragPosPx,
         if (slot > 0u) {
             TexMeta tm = texMetas[slot];
             float2 buv = saturate((screenDIP - tm.roiRect.xy) / max(tm.roiRect.zw, float2(1e-4f)));
-            half4 bg = boundTexs[min(tm.texIdx, 47u)].sample(kLinSampler, buv);
+            half4 bg = texs.boundTexs[min(tm.texIdx, 47u)].sample(kLinSampler, buv);
             col = (bg * half(1.0h - half(baseColF.a)) + half4(baseColF)) * cov;
         }
     } else if (kind == KIND_BEZIER) {
@@ -800,32 +828,34 @@ fragment half4 fs_unified(VSOut in [[stage_in]],
                           const device CurveBandGPU* curveBands [[buffer(8)]], const device uint* curveIndices [[buffer(9)]],
                           const device BrushGPU* brushes [[buffer(10)]], const device GradientStopGPU* gradStops [[buffer(11)]],
                           const device ushort* texSlotMap [[buffer(12)]], const device TexMeta* texMetas [[buffer(13)]],
-                          constant FrameUniforms& uni [[buffer(14)]],
-                          array<texture2d<half>, 8> maskPages [[texture(0)]], array<texture2d<half>, 8> colorPages [[texture(8)]],
-                          array<texture2d<half>, 48> boundTexs [[texture(16)]]) {
+                          constant FrameUniforms& uni [[buffer(14)]], constant TexTable& texs [[buffer(16)]]) {
     return eval_unified_item(in.rawId, in.pos.xy, items, xforms, clips, params, glyphInsts, glyphMetrics,
                              curveShapes, curveSegs, curveBands, curveIndices, brushes, gradStops,
-                             texSlotMap, texMetas, uni, maskPages, colorPages, boundTexs);
+                             texSlotMap, texMetas, uni, texs);
 }
 
+struct TBDR2Out     { half4 c0 [[color(0)]]; half4 c1 [[color(1)]]; };
+struct TBDR3Out     { half4 c0 [[color(0)]]; half4 c1 [[color(1)]]; half4 c2 [[color(2)]]; };
 struct TBDRColorOut { half4 c0 [[color(0)]]; half4 c1 [[color(1)]]; half4 c2 [[color(2)]]; half4 c3 [[color(3)]]; half4 c4 [[color(4)]]; };
 
-fragment TBDRColorOut fs_unified_tbdr(VSOut in [[stage_in]],
-                                    const device Item* items [[buffer(0)]], const device TransformGPU* xforms [[buffer(1)]],
-                                    const device ClipNode* clips [[buffer(2)]], const device ParamEntry* params [[buffer(3)]],
-                                    const device GlyphInst* glyphInsts [[buffer(4)]], const device GlyphMetric* glyphMetrics [[buffer(5)]],
-                                    const device CurveShapeGPU* curveShapes [[buffer(6)]], const device CurveSegGPU* curveSegs [[buffer(7)]],
-                                    const device CurveBandGPU* curveBands [[buffer(8)]], const device uint* curveIndices [[buffer(9)]],
-                                    const device BrushGPU* brushes [[buffer(10)]], const device GradientStopGPU* gradStops [[buffer(11)]],
-                                    const device ushort* texSlotMap [[buffer(12)]], const device TexMeta* texMetas [[buffer(13)]],
-                                    constant FrameUniforms& uni [[buffer(14)]],
-                                    array<texture2d<half>, 8> maskPages [[texture(0)]], array<texture2d<half>, 8> colorPages [[texture(8)]],
-                                    array<texture2d<half>, 48> boundTexs [[texture(16)]]) {
-    half4 v = eval_unified_item(in.rawId, in.pos.xy, items, xforms, clips, params, glyphInsts, glyphMetrics,
-                                curveShapes, curveSegs, curveBands, curveIndices, brushes, gradStops,
-                                texSlotMap, texMetas, uni, maskPages, colorPages, boundTexs);
-    return { v, v, v, v, v };
-}
+fragment TBDR2Out fs_earlyz_tbdr2(OpaqueVSOut in [[stage_in]]) { return { in.color, in.color }; }
+fragment TBDR3Out fs_earlyz_tbdr3(OpaqueVSOut in [[stage_in]]) { return { in.color, in.color, in.color }; }
+fragment TBDRColorOut fs_earlyz_tbdr(OpaqueVSOut in [[stage_in]]) { return { in.color, in.color, in.color, in.color, in.color }; }
+
+#define UNIFIED_ARGS VSOut in [[stage_in]], \
+    const device Item* items [[buffer(0)]], const device TransformGPU* xforms [[buffer(1)]], \
+    const device ClipNode* clips [[buffer(2)]], const device ParamEntry* params [[buffer(3)]], \
+    const device GlyphInst* glyphInsts [[buffer(4)]], const device GlyphMetric* glyphMetrics [[buffer(5)]], \
+    const device CurveShapeGPU* curveShapes [[buffer(6)]], const device CurveSegGPU* curveSegs [[buffer(7)]], \
+    const device CurveBandGPU* curveBands [[buffer(8)]], const device uint* curveIndices [[buffer(9)]], \
+    const device BrushGPU* brushes [[buffer(10)]], const device GradientStopGPU* gradStops [[buffer(11)]], \
+    const device ushort* texSlotMap [[buffer(12)]], const device TexMeta* texMetas [[buffer(13)]], \
+    constant FrameUniforms& uni [[buffer(14)]], constant TexTable& texs [[buffer(16)]]
+#define EVAL_U eval_unified_item(in.rawId, in.pos.xy, items, xforms, clips, params, glyphInsts, glyphMetrics, curveShapes, curveSegs, curveBands, curveIndices, brushes, gradStops, texSlotMap, texMetas, uni, texs)
+
+fragment TBDR2Out     fs_unified_tbdr2(UNIFIED_ARGS) { half4 v = EVAL_U; return { v, v }; }
+fragment TBDR3Out     fs_unified_tbdr3(UNIFIED_ARGS) { half4 v = EVAL_U; return { v, v, v }; }
+fragment TBDRColorOut fs_unified_tbdr(UNIFIED_ARGS)  { half4 v = EVAL_U; return { v, v, v, v, v }; }
 
 // ---- 21 W3C BlendModes + ColorFilter + MaskLayer + LayerPush/Pop + Clear ----
 
@@ -905,22 +935,40 @@ vertex LayerVSOut vs_layer_op(uint vid [[vertex_id]], constant GroupOpUniforms& 
     return { float4(ndc, 0.0f, 1.0f), g.atlasRect.xy + c * g.atlasRect.zw, g.maskRect.xy + c * g.maskRect.zw };
 }
 
-fragment TBDRColorOut fs_layer_push() { return { half4(0.0h), half4(0.0h), half4(0.0h), half4(0.0h), half4(0.0h) }; }
-
-fragment TBDRColorOut fs_layer_pop(LayerVSOut in [[stage_in]], constant GroupOpUniforms& g [[buffer(15)]],
-                                   half4 c0 [[color(0)]], half4 c1 [[color(1)]], half4 c2 [[color(2)]], half4 c3 [[color(3)]], half4 c4 [[color(4)]]) {
+static inline half4 eval_layer_pop5(constant GroupOpUniforms& g, half4 c0, half4 c1, half4 c2, half4 c3, half4 c4) {
     half4 slots[5] = { c0, c1, c2, c3, c4 };
     half4 dst = slots[min(g.dstSlot, 4u)], grp = slots[min(g.srcSlot, 4u)];
     half mc = (g.maskMode != 0u) ? eval_mask_cov(slots[min(g.maskSlot, 4u)], g.maskMode) : half(1.0h);
-    half4 res = apply_blend_21(apply_color_filter(grp * half(g.alpha) * mc, g.colorFilter), dst, g.blendMode);
-    return { res, res, res, res, res };
+    return apply_blend_21(apply_color_filter(grp * half(g.alpha) * mc, g.colorFilter), dst, g.blendMode);
+}
+
+fragment TBDR2Out     fs_layer_push2() { return { half4(0.0h), half4(0.0h) }; }
+fragment TBDR3Out     fs_layer_push3() { return { half4(0.0h), half4(0.0h), half4(0.0h) }; }
+fragment TBDRColorOut fs_layer_push()  { return { half4(0.0h), half4(0.0h), half4(0.0h), half4(0.0h), half4(0.0h) }; }
+
+fragment TBDR2Out fs_layer_pop2(LayerVSOut in [[stage_in]], constant GroupOpUniforms& g [[buffer(15)]],
+                                half4 c0 [[color(0)]], half4 c1 [[color(1)]]) {
+    half4 r = eval_layer_pop5(g, c0, c1, half4(0.0h), half4(0.0h), half4(0.0h)); return { r, r };
+}
+fragment TBDR3Out fs_layer_pop3(LayerVSOut in [[stage_in]], constant GroupOpUniforms& g [[buffer(15)]],
+                                half4 c0 [[color(0)]], half4 c1 [[color(1)]], half4 c2 [[color(2)]]) {
+    half4 r = eval_layer_pop5(g, c0, c1, c2, half4(0.0h), half4(0.0h)); return { r, r, r };
+}
+fragment TBDRColorOut fs_layer_pop(LayerVSOut in [[stage_in]], constant GroupOpUniforms& g [[buffer(15)]],
+                                   half4 c0 [[color(0)]], half4 c1 [[color(1)]], half4 c2 [[color(2)]], half4 c3 [[color(3)]], half4 c4 [[color(4)]]) {
+    half4 r = eval_layer_pop5(g, c0, c1, c2, c3, c4); return { r, r, r, r, r };
 }
 
 fragment half4 fs_layer_pop_scratch(LayerVSOut in [[stage_in]], constant GroupOpUniforms& g [[buffer(15)]],
                                     texture2d<half, access::read> srcTex [[texture(0)]],
                                     texture2d<half, access::read> maskTex [[texture(1)]], half4 dst [[color(0)]]) {
-    uint2 ac = uint2(clamp(int2(in.atlasPx), int2(0), int2(srcTex.get_width() - 1, srcTex.get_height() - 1)));
-    half4 grp = srcTex.read(ac);
+    int2 mx = int2(srcTex.get_width() - 1, srcTex.get_height() - 1), p = clamp(int2(in.atlasPx), int2(0), mx);
+    half4 grp = srcTex.read(uint2(p));
+    if (g.effectPad > 0.0f && g.maskMode == 0u) {
+        int2 x0 = clamp(p - int2(2, 0), int2(0), mx), x1 = clamp(p + int2(2, 0), int2(0), mx);
+        int2 y0 = clamp(p - int2(0, 2), int2(0), mx), y1 = clamp(p + int2(0, 2), int2(0), mx);
+        grp = grp * half(0.4h) + (srcTex.read(uint2(x0)) + srcTex.read(uint2(x1)) + srcTex.read(uint2(y0)) + srcTex.read(uint2(y1))) * half(0.15h);
+    }
     half mc = half(1.0h);
     if (g.maskMode != 0u) {
         uint2 mcoord = uint2(clamp(int2(in.maskPx), int2(0), int2(maskTex.get_width() - 1, maskTex.get_height() - 1)));

@@ -25,7 +25,7 @@ func TestTextureIOSurfaceIDUniqueness(t *testing.T) {
 
 	t1 := createIOSurfaceTexture2D(dev.mtlDev, mtlPixelFormatBGRA8Unorm, 32, 32, s1, 0)
 	t2 := createIOSurfaceTexture2D(dev.mtlDev, mtlPixelFormatBGRA8Unorm, 32, 32, s2, 0)
-	priv := createPrivateTexture2D(dev.mtlDev, mtlPixelFormatBGRA8Unorm, 32, 32, mtlTextureUsageRenderTarget)
+	priv := createTexture2DWithSwizzle(dev.mtlDev, mtlPixelFormatBGRA8Unorm, 32, 32, mtlStorageModePrivate, mtlTextureUsageRenderTarget, 0)
 	defer releaseObj(t1)
 	defer releaseObj(t2)
 	defer releaseObj(priv)

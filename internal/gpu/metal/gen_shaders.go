@@ -31,29 +31,19 @@ func xcrunCommand(args ...string) *exec.Cmd {
 	return cmd
 }
 
+func must(err error, msg string) {
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "%s: %v\n", msg, err)
+		os.Exit(1)
+	}
+}
 func main() {
 	src, err := os.ReadFile("shaders.metal")
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "read shaders.metal: %v\n", err)
-		os.Exit(1)
-	}
-
+	must(err, "read shaders.metal")
 	airPath := "shaders.air"
 	defer os.Remove(airPath)
-
-	if err := xcrunCommand("-sdk", "macosx", "metal", "-c", "-O2", "-std=metal3.0", "-mmacosx-version-min=13.0", "shaders.metal", "-o", airPath).Run(); err != nil {
-		fmt.Fprintf(os.Stderr, "xcrun metal compile failed: %v\n", err)
-		os.Exit(1)
-	}
-
-	if err := xcrunCommand("-sdk", "macosx", "metallib", airPath, "-o", "shaders.metallib").Run(); err != nil {
-		fmt.Fprintf(os.Stderr, "xcrun metallib link failed: %v\n", err)
-		os.Exit(1)
-	}
-
+	must(xcrunCommand("-sdk", "macosx", "metal", "-c", "-O2", "-std=metal3.0", "-mmacosx-version-min=13.0", "shaders.metal", "-o", airPath).Run(), "xcrun metal compile failed")
+	must(xcrunCommand("-sdk", "macosx", "metallib", airPath, "-o", "shaders.metallib").Run(), "xcrun metallib link failed")
 	sum := sha256.Sum256(src)
-	if err := os.WriteFile("shaders.sha256", []byte(hex.EncodeToString(sum[:])+"\n"), 0644); err != nil {
-		fmt.Fprintf(os.Stderr, "write shaders.sha256: %v\n", err)
-		os.Exit(1)
-	}
+	must(os.WriteFile("shaders.sha256", []byte(hex.EncodeToString(sum[:])+"\n"), 0644), "write shaders.sha256")
 }

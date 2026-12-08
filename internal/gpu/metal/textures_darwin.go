@@ -79,13 +79,7 @@ func (s *stagedUploadStore) retireObj(obj id) {
 		s.retiredObjs[s.stageSlot] = append(s.retiredObjs[s.stageSlot], obj)
 	}
 }
-func (s *stagedUploadStore) retireExt(ext gpuExtTex, immediate bool) {
-	if immediate {
-		s.resSet.releaseTex(ext.tex)
-		s.resSet.releaseTex(ext.texUV)
-		ioSurfaceReleaseUse(uintptr(ext.iosurf))
-		return
-	}
+func (s *stagedUploadStore) retireExt(ext gpuExtTex) {
 	s.retireObj(ext.tex)
 	s.retireObj(ext.texUV)
 	if ext.iosurf != 0 {
@@ -107,6 +101,9 @@ func (s *stagedUploadStore) destroy() {
 	runtime.LockOSThread()
 	pool := poolPush()
 	defer func() { poolPop(pool); runtime.UnlockOSThread() }()
+	for _, ext := range s.extImages {
+		s.retireExt(ext)
+	}
 	for i := range s.stageBuf {
 		s.stageBuf[i].destroy(s.resSet)
 		s.drainSlot(i)
@@ -117,14 +114,11 @@ func (s *stagedUploadStore) destroy() {
 		}
 		s.atlasPages[k] = [maxTrackedAtlasPages]gpuAtlasPage{}
 	}
-	for k, img := range s.images {
+	for _, img := range s.images {
 		s.resSet.releaseTex(img.tex)
-		delete(s.images, k)
 	}
-	for k, ext := range s.extImages {
-		s.retireExt(ext, true)
-		delete(s.extImages, k)
-	}
+	clear(s.images)
+	clear(s.extImages)
 	s.resSet.releaseTex(s.whiteTex)
 	s.resSet.releaseTex(s.zeroTex)
 	s.whiteTex, s.zeroTex = 0, 0
@@ -133,19 +127,18 @@ func (s *stagedUploadStore) beginFrame(cmd id, slotIdx int) {
 	s.drainSlot(slotIdx)
 	s.activeCmd, s.activeBlit, s.stageSlot, s.stageOffset, s.frameUploaded, s.frameCopies, s.needResync = cmd, 0, slotIdx, 0, 0, 0, false
 }
-func (s *stagedUploadStore) ensureWhiteTex() id {
-	if s.whiteTex == 0 {
-		s.fallbackPx = [4]byte{0xFF}
-		s.whiteTex = s.uploadNewTex2D(mtlPixelFormatR8Unorm, 1, 1, s.fallbackPx[:], 4, 1, 0)
+func (s *stagedUploadStore) ensureFallbackTex(dst *id, pf uint64, val byte) id {
+	if *dst == 0 {
+		s.fallbackPx = [4]byte{val}
+		*dst = s.uploadNewTex2D(pf, 1, 1, s.fallbackPx[:], 4, 1, 0)
 	}
-	return s.whiteTex
+	return *dst
+}
+func (s *stagedUploadStore) ensureWhiteTex() id {
+	return s.ensureFallbackTex(&s.whiteTex, mtlPixelFormatR8Unorm, 0xFF)
 }
 func (s *stagedUploadStore) ensureZeroTex() id {
-	if s.zeroTex == 0 {
-		s.fallbackPx = [4]byte{}
-		s.zeroTex = s.uploadNewTex2D(mtlPixelFormatRGBA8Unorm, 1, 1, s.fallbackPx[:], 4, 1, 0)
-	}
-	return s.zeroTex
+	return s.ensureFallbackTex(&s.zeroTex, mtlPixelFormatRGBA8Unorm, 0)
 }
 func (s *stagedUploadStore) endBlitIfOpen() {
 	if s.activeBlit != 0 {
@@ -155,16 +148,14 @@ func (s *stagedUploadStore) endBlitIfOpen() {
 	}
 }
 func (s *stagedUploadStore) ensureBlit() id {
-	if s.activeBlit == 0 {
-		if s.activeCmd == 0 && s.queue != 0 {
-			if s.activeCmd = msg0(s.queue, selCommandBufferWithUnretainedRefs); s.activeCmd != 0 {
-				msg0(s.activeCmd, selRetain)
-			}
+	if s.activeBlit == 0 && s.activeCmd == 0 && s.queue != 0 {
+		if s.activeCmd = msg0(s.queue, selCommandBufferWithUnretainedRefs); s.activeCmd != 0 {
+			msg0(s.activeCmd, selRetain)
 		}
-		if s.activeCmd != 0 {
-			if s.activeBlit = msg0(s.activeCmd, selBlitCommandEncoder); s.activeBlit != 0 {
-				msg0(s.activeBlit, selRetain)
-			}
+	}
+	if s.activeBlit == 0 && s.activeCmd != 0 {
+		if s.activeBlit = msg0(s.activeCmd, selBlitCommandEncoder); s.activeBlit != 0 {
+			msg0(s.activeBlit, selRetain)
 		}
 	}
 	return s.activeBlit
@@ -198,7 +189,7 @@ func (s *stagedUploadStore) sweepEvicted(cache *gpu.ImageCache, reg *gpu.Texture
 		s.lastExtEvictEpoch = reg.EvictEpoch()
 		for k, ext := range s.extImages {
 			if _, ok := reg.Get(k); !ok {
-				s.retireExt(ext, false)
+				s.retireExt(ext)
 				delete(s.extImages, k)
 			}
 		}
@@ -208,13 +199,7 @@ func (s *stagedUploadStore) EnsurePage(kind scene.AtlasKind, page atlas.PageID, 
 	if int(kind) >= len(s.atlasPages) || int(page) >= maxTrackedAtlasPages || width <= 0 || height <= 0 {
 		return
 	}
-	pf, sm := mtlPixelFormatR8Unorm, mtlStorageModePrivate
-	if bpp == 4 {
-		pf = mtlPixelFormatRGBA8Unorm
-	}
-	if s.useSharedTextures {
-		sm = mtlStorageModeShared
-	}
+	pf, sm := [2]uint64{mtlPixelFormatR8Unorm, mtlPixelFormatRGBA8Unorm}[bool2Int(bpp == 4)], [2]uint64{mtlStorageModePrivate, mtlStorageModeShared}[bool2Int(s.useSharedTextures)]
 	slot := &s.atlasPages[kind][page]
 	if slot.tex != 0 && slot.w == width && slot.h == height && slot.pixelFmt == pf && (!s.useSharedTextures || slot.gen == gen) {
 		if !setVolatile(slot.tex, &slot.volatile, false) {
@@ -233,24 +218,19 @@ func (s *stagedUploadStore) uploadRegion(tex id, org mtlOrigin, rw, rh, stride, 
 	if s.useSharedTextures {
 		texReplaceRegion(tex, mtlRegion{org, mtlSize{uint64(rw), uint64(rh), 1}}, 0, unsafe.Pointer(&pix[0]), uint64(stride))
 		runtime.KeepAlive(pix)
-	} else {
-		blit := s.ensureBlit()
+	} else if blit := s.ensureBlit(); blit != 0 {
 		buf, ptr, off := s.allocStage(tot)
-		if blit == 0 || ptr == nil {
+		if ptr == nil {
 			return false
 		}
-		d := unsafe.Slice((*byte)(ptr), tot)
-		if stride == rowBytes {
-			copy(d, pix[:tot])
-		} else {
-			for y := range rh {
-				copy(d[y*rowBytes:(y+1)*rowBytes], pix[y*stride:y*stride+rowBytes])
-			}
+		for y, d := 0, unsafe.Slice((*byte)(ptr), tot); y < rh; y++ {
+			copy(d[y*rowBytes:(y+1)*rowBytes], pix[y*stride:y*stride+rowBytes])
 		}
 		blitCopyBufferToTexture(blit, buf, off, uint64(rowBytes), tot, mtlSize{uint64(rw), uint64(rh), 1}, tex, 0, 0, org)
+	} else {
+		return false
 	}
-	s.frameUploaded += tot
-	s.frameCopies++
+	s.frameUploaded, s.frameCopies = s.frameUploaded+tot, s.frameCopies+1
 	return true
 }
 func (s *stagedUploadStore) UploadRect(kind scene.AtlasKind, page atlas.PageID, rect image.Rectangle, pix []byte, stride int) {
@@ -258,32 +238,30 @@ func (s *stagedUploadStore) UploadRect(kind scene.AtlasKind, page atlas.PageID, 
 		return
 	}
 	slot, rw, rh := &s.atlasPages[kind][page], rect.Dx(), rect.Dy()
-	rb := rw * slot.bpp
-	if slot.tex == 0 || rb == 0 || stride < rb || len(pix) < (rh-1)*stride+rb {
-		return
-	}
-	if slot.volatile {
-		slot.volatile = false
-		msg1(slot.tex, selSetPurgeableState, uintptr(mtlPurgeableStateNonVolatile))
-	}
-	if s.useSharedTextures && slot.uploaded && s.beforeSharedOverwrite != nil {
-		s.beforeSharedOverwrite()
-	}
-	if s.uploadRegion(slot.tex, mtlOrigin{uint64(rect.Min.X), uint64(rect.Min.Y), 0}, rw, rh, stride, rb, pix) && s.useSharedTextures {
-		slot.uploaded = true
+	if rb := rw * slot.bpp; slot.tex != 0 && rb > 0 && stride >= rb && len(pix) >= (rh-1)*stride+rb {
+		if slot.volatile {
+			slot.volatile = false
+			msg1(slot.tex, selSetPurgeableState, uintptr(mtlPurgeableStateNonVolatile))
+		}
+		if s.useSharedTextures && slot.uploaded && s.beforeSharedOverwrite != nil {
+			s.beforeSharedOverwrite()
+		}
+		if s.uploadRegion(slot.tex, mtlOrigin{uint64(rect.Min.X), uint64(rect.Min.Y), 0}, rw, rh, stride, rb, pix) && s.useSharedTextures {
+			slot.uploaded = true
+		}
 	}
 }
 func (s *stagedUploadStore) ReleasePage(kind scene.AtlasKind, page atlas.PageID) {
-	if int(kind) < len(s.atlasPages) && int(page) < maxTrackedAtlasPages && s.atlasPages[kind][page].tex != 0 {
+	if int(kind) < len(s.atlasPages) && int(page) < maxTrackedAtlasPages {
 		s.retireObj(s.atlasPages[kind][page].tex)
 		s.atlasPages[kind][page] = gpuAtlasPage{}
 	}
 }
 func (s *stagedUploadStore) atlasTexture(kind scene.AtlasKind, page uint16) id {
-	if int(kind) >= len(s.atlasPages) || int(page) >= maxTrackedAtlasPages {
-		return 0
+	if int(kind) < len(s.atlasPages) && int(page) < maxTrackedAtlasPages {
+		return s.atlasPages[kind][page].tex
 	}
-	return s.atlasPages[kind][page].tex
+	return 0
 }
 func (s *stagedUploadStore) ensureImage(cache *gpu.ImageCache, imageID uint16, curFrame uint64) id {
 	if cache == nil || imageID == 0 {
@@ -294,29 +272,24 @@ func (s *stagedUploadStore) ensureImage(cache *gpu.ImageCache, imageID uint16, c
 		f = curFrame
 	}
 	entry, ok := cache.Get(imageID, f)
-	if !ok || entry.Width <= 0 || entry.Height <= 0 || len(entry.Pix) == 0 {
+	rb := entry.Width * entry.Format.BytesPerPixel()
+	if !ok || entry.Width <= 0 || entry.Height <= 0 || rb == 0 || entry.Stride < rb || len(entry.Pix) < (entry.Height-1)*entry.Stride+rb {
 		return 0
 	}
-	pf, swz := mtlPixelFormatRGBA8Unorm, uint32(0)
-	if entry.Format == gpu.FormatBGRA8Premul {
-		pf = mtlPixelFormatBGRA8Unorm
-	} else if entry.Format == gpu.FormatA8 {
-		pf, swz = mtlPixelFormatR8Unorm, mtlTextureSwizzleRRRR
+	pf, swz := [3]uint64{mtlPixelFormatRGBA8Unorm, mtlPixelFormatBGRA8Unorm, mtlPixelFormatR8Unorm}[min(int(entry.Format), 2)], uint32(0)
+	if entry.Format == gpu.FormatA8 {
+		swz = mtlTextureSwizzleRRRR
 	}
 	gt, exists := s.images[imageID]
-	reupload := !exists || gt.w != entry.Width || gt.h != entry.Height || gt.pixelFmt != pf || gt.fmt != entry.Format || gt.gen != entry.Generation
+	reup := !exists || gt.w != entry.Width || gt.h != entry.Height || gt.pixelFmt != pf || gt.fmt != entry.Format || gt.gen != entry.Generation
 	if exists && setVolatile(gt.tex, &gt.volatile, false) {
 		s.retireObj(gt.tex)
-		gt.tex, reupload = 0, true
+		gt.tex, reup = 0, true
 	}
-	if !reupload {
+	if !reup {
 		gt.lastUsed = curFrame
 		s.images[imageID] = gt
 		return gt.tex
-	}
-	rb := entry.Width * entry.Format.BytesPerPixel()
-	if rb == 0 || entry.Stride < rb || len(entry.Pix) < (entry.Height-1)*entry.Stride+rb {
-		return 0
 	}
 	if tex := s.uploadNewTex2D(pf, entry.Width, entry.Height, entry.Pix, entry.Stride, rb, swz); tex != 0 {
 		s.retireObj(gt.tex)
@@ -326,10 +299,7 @@ func (s *stagedUploadStore) ensureImage(cache *gpu.ImageCache, imageID uint16, c
 	return 0
 }
 func (s *stagedUploadStore) uploadNewTex2D(pf uint64, w, h int, pix []byte, stride, rowBytes int, swz uint32) id {
-	sm := mtlStorageModePrivate
-	if s.useSharedTextures {
-		sm = mtlStorageModeShared
-	}
+	sm := [2]uint64{mtlStorageModePrivate, mtlStorageModeShared}[bool2Int(s.useSharedTextures)]
 	tex := createTexture2DWithSwizzle(s.mtlDev, pf, w, h, sm, mtlTextureUsageShaderRead, swz)
 	if tex == 0 || !s.uploadRegion(tex, mtlOrigin{}, w, h, stride, rowBytes, pix) {
 		releaseObj(tex)
@@ -361,8 +331,7 @@ func (s *stagedUploadStore) ensureExternal(reg *gpu.TextureRegistry, texID uint1
 	case gpu.ExternalHandleIOSurface:
 		surf := d.Handle
 		sw, sh, ioFmt, planes := ioSurfaceDims(surf)
-		nxt.w, nxt.h = max(sw, d.Width), max(sh, d.Height)
-		if surf == 0 || nxt.w <= 0 || nxt.h <= 0 {
+		if nxt.w, nxt.h = max(sw, d.Width), max(sh, d.Height); surf == 0 || nxt.w <= 0 || nxt.h <= 0 {
 			return gpuExtTex{}, false
 		}
 		ioSurfaceRetainUse(surf)
@@ -376,22 +345,21 @@ func (s *stagedUploadStore) ensureExternal(reg *gpu.TextureRegistry, texID uint1
 			if ioFmt == 0x34323066 {
 				nxt.rng = gpu.YCbCrRangeFull
 			}
-		} else {
-			pf := mtlPixelFormatBGRA8Unorm
-			nxt.fmt = gpu.TexFormatBGRA8Premul
-			if ioFmt == 0x52474241 || (d.Format == gpu.TexFormatRGBA8Premul && ioFmt != 0x42475241) {
-				pf, nxt.fmt = mtlPixelFormatRGBA8Unorm, gpu.TexFormatRGBA8Premul
-			}
-			nxt.tex = createIOSurfaceTexture2D(s.mtlDev, pf, nxt.w, nxt.h, surf, 0)
+			break
 		}
+		pf := mtlPixelFormatBGRA8Unorm
+		nxt.fmt = gpu.TexFormatBGRA8Premul
+		if ioFmt == 0x52474241 || (d.Format == gpu.TexFormatRGBA8Premul && ioFmt != 0x42475241) {
+			pf, nxt.fmt = mtlPixelFormatRGBA8Unorm, gpu.TexFormatRGBA8Premul
+		}
+		nxt.tex = createIOSurfaceTexture2D(s.mtlDev, pf, nxt.w, nxt.h, surf, 0)
 	case gpu.ExternalHandleSoftwareBuffer:
 		if d.Width <= 0 || d.Height <= 0 || len(d.CPUPixels) == 0 {
 			break
 		}
 		if d.Format == gpu.TexFormatNV12 {
 			ys, uvw, uvh := max(d.CPUStride, d.Width), (d.Width+1)/2, (d.Height+1)/2
-			uvs := max(d.CPUChromaStride, uvw*2)
-			if len(d.CPUPixels) >= (d.Height-1)*ys+d.Width && len(d.CPUChroma) >= (uvh-1)*uvs+uvw*2 {
+			if uvs := max(d.CPUChromaStride, uvw*2); len(d.CPUPixels) >= (d.Height-1)*ys+d.Width && len(d.CPUChroma) >= (uvh-1)*uvs+uvw*2 {
 				nxt.tex, nxt.texUV = s.uploadNewTex2D(mtlPixelFormatR8Unorm, d.Width, d.Height, d.CPUPixels, ys, d.Width, 0), s.uploadNewTex2D(mtlPixelFormatRG8Unorm, uvw, uvh, d.CPUChroma, uvs, uvw*2, 0)
 			}
 		} else if pf, rb := mtlPixelFormatRGBA8Unorm, d.Width*4; len(d.CPUPixels) >= (d.Height-1)*max(d.CPUStride, rb)+rb {
@@ -410,7 +378,7 @@ func (s *stagedUploadStore) ensureExternal(reg *gpu.TextureRegistry, texID uint1
 	s.resSet.add(nxt.tex)
 	s.resSet.add(nxt.texUV)
 	if old, exists := s.extImages[texID]; exists {
-		s.retireExt(old, false)
+		s.retireExt(old)
 	}
 	s.extImages[texID] = nxt
 	return nxt, true
@@ -422,18 +390,13 @@ func createIOSurfaceTexture2D(mtlDev id, pf uint64, w, h int, surf uintptr, plan
 	if mtlDev == 0 || surf == 0 || w <= 0 || h <= 0 {
 		return 0
 	}
-	if desc := msg4(id(clsMTLTextureDescriptor), selTexture2DDescriptorWithPixelFormat, uintptr(pf), uintptr(w), uintptr(h), 0); desc != 0 {
-		msg1(desc, selSetStorageMode, uintptr(mtlStorageModeShared))
-		msg1(desc, selSetUsage, uintptr(mtlTextureUsageShaderRead|mtlTextureUsageRenderTarget))
-		return msg3(mtlDev, selNewTextureWithDescIOSurfacePlane, uintptr(desc), surf, uintptr(plane))
+	desc := msg4(id(clsMTLTextureDescriptor), selTexture2DDescriptorWithPixelFormat, uintptr(pf), uintptr(w), uintptr(h), 0)
+	if desc == 0 {
+		return 0
 	}
-	return 0
-}
-func createPrivateTexture2D(mtlDev id, pf uint64, w, h int, usage uint64) id {
-	return createTexture2DWithSwizzle(mtlDev, pf, w, h, mtlStorageModePrivate, usage, 0)
-}
-func createMemorylessTexture2D(mtlDev id, pf uint64, w, h int) id {
-	return createTexture2DWithSwizzle(mtlDev, pf, w, h, mtlStorageModeMemoryless, mtlTextureUsageRenderTarget, 0)
+	msg1(desc, selSetStorageMode, uintptr(mtlStorageModeShared))
+	msg1(desc, selSetUsage, uintptr(mtlTextureUsageShaderRead|mtlTextureUsageRenderTarget))
+	return msg3(mtlDev, selNewTextureWithDescIOSurfacePlane, uintptr(desc), surf, uintptr(plane))
 }
 func createTexture2DWithSwizzle(mtlDev id, pf uint64, w, h int, sm, usage uint64, swz uint32) id {
 	desc := msg4(id(clsMTLTextureDescriptor), selTexture2DDescriptorWithPixelFormat, uintptr(pf), uintptr(w), uintptr(h), 0)

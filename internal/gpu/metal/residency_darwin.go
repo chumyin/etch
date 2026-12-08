@@ -26,9 +26,8 @@ func newResidencySet(dev *Device) *residencySet {
 	if desc := msg0(msg0(id(clsMTLResidencySetDescriptor), selAlloc), selInit); desc != 0 {
 		msg1(desc, selSetInitialCapacity, 64)
 		var errObj id
-		if set := msg2(dev.mtlDev, selNewResidencySetWithDescError, uintptr(desc), uintptr(unsafe.Pointer(&errObj))); set != 0 {
-			msg1(dev.queue, selAddResidencySet, uintptr(set))
-			rs.set = set
+		if rs.set = msg2(dev.mtlDev, selNewResidencySetWithDescError, uintptr(desc), uintptr(unsafe.Pointer(&errObj))); rs.set != 0 {
+			msg1(dev.queue, selAddResidencySet, uintptr(rs.set))
 		}
 		releaseObj(desc)
 	}
@@ -43,17 +42,16 @@ func (rs *residencySet) add(alloc id) {
 	}
 }
 func (rs *residencySet) releaseTex(tex id) {
-	if tex == 0 {
-		return
-	}
-	if rs != nil && rs.set != 0 {
+	if tex != 0 && rs != nil && rs.set != 0 {
 		if _, ok := rs.tracked[tex]; ok {
 			delete(rs.tracked, tex)
 			msg1(rs.set, selRemoveAllocation, uintptr(tex))
 			rs.dirty = true
 		}
 	}
-	releaseObj(tex)
+	if tex != 0 {
+		releaseObj(tex)
+	}
 }
 func (rs *residencySet) commit() {
 	if rs != nil && rs.set != 0 && rs.dirty {
@@ -63,37 +61,36 @@ func (rs *residencySet) commit() {
 	}
 }
 func (rs *residencySet) destroy() {
-	if rs == nil || rs.set == 0 {
-		return
+	if rs != nil && rs.set != 0 {
+		if rs.dev != nil && rs.dev.queue != 0 {
+			msg1(rs.dev.queue, selRemoveResidencySet, uintptr(rs.set))
+		}
+		msg0(rs.set, selRemoveAllAllocations)
+		releaseObj(rs.set)
+		rs.set = 0
+		clear(rs.tracked)
 	}
-	if rs.dev != nil && rs.dev.queue != 0 {
-		msg1(rs.dev.queue, selRemoveResidencySet, uintptr(rs.set))
-	}
-	msg0(rs.set, selRemoveAllAllocations)
-	releaseObj(rs.set)
-	rs.set = 0
-	clear(rs.tracked)
 }
 func (rs *residencySet) useRenderResource(re, res id, usage uint64) {
-	if res == 0 {
-		return
-	}
-	if rs != nil && rs.set != 0 {
+	if res != 0 && rs != nil && rs.set != 0 {
 		rs.add(res)
-		return
+	} else if res != 0 {
+		msg3(re, selUseResourceUsageStages, uintptr(res), uintptr(usage), uintptr(mtlRenderStageVertex|mtlRenderStageFragment))
 	}
-	msg3(re, selUseResourceUsageStages, uintptr(res), uintptr(usage), uintptr(mtlRenderStageVertex|mtlRenderStageFragment))
 }
 func setVolatile(res id, vol *bool, want bool) bool {
 	if res == 0 || *vol == want {
 		return false
 	}
 	*vol = want
-	st := mtlPurgeableStateNonVolatile
-	if want {
-		st = mtlPurgeableStateVolatile
-	}
+	st := [2]uint64{mtlPurgeableStateNonVolatile, mtlPurgeableStateVolatile}[bool2Int(want)]
 	return uint64(msg1(res, selSetPurgeableState, uintptr(st))) == mtlPurgeableStateEmpty
+}
+func bool2Int(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
 }
 func applyResidency(tier driver.ResidencyTier, curFrame uint64, store *stagedUploadStore, atlasSync *gpu.AtlasSync) (purgeableBytes uint64, needResync bool) {
 	if store == nil {
@@ -108,8 +105,7 @@ func applyResidency(tier driver.ResidencyTier, curFrame uint64, store *stagedUpl
 			store.stageBuf[i].destroy(store.resSet)
 		}
 	}
-	if active || hidden {
-		store.hasVolatileAtlas = hidden
+	if store.hasVolatileAtlas = hidden; active || hidden {
 		for k := range store.atlasPages {
 			purged := false
 			for p := range store.atlasPages[k] {
@@ -127,23 +123,21 @@ func applyResidency(tier driver.ResidencyTier, curFrame uint64, store *stagedUpl
 		}
 	}
 	for k, img := range store.images {
-		if active {
-			if setVolatile(img.tex, &img.volatile, false) {
-				store.retireObj(img.tex)
-				delete(store.images, k)
-			} else {
-				store.images[k] = img
-			}
-		} else if img.tex != 0 && (hidden || (tier == driver.ResidencyTier1B && curFrame >= img.lastUsed && curFrame-img.lastUsed >= 60)) {
+		if active && setVolatile(img.tex, &img.volatile, false) {
+			store.retireObj(img.tex)
+			delete(store.images, k)
+		} else if !active && img.tex != 0 && (hidden || (tier == driver.ResidencyTier1B && curFrame >= img.lastUsed && curFrame-img.lastUsed >= 60)) {
+			purgeableBytes += img.byteSize
 			if tier == driver.ResidencyLowMemory {
 				msg1(img.tex, selSetPurgeableState, uintptr(mtlPurgeableStateEmpty))
 				store.resSet.releaseTex(img.tex)
 				delete(store.images, k)
-			} else {
-				setVolatile(img.tex, &img.volatile, true)
-				store.images[k] = img
+				continue
 			}
-			purgeableBytes += img.byteSize
+			setVolatile(img.tex, &img.volatile, true)
+			store.images[k] = img
+		} else {
+			store.images[k] = img
 		}
 	}
 	return purgeableBytes, needResync

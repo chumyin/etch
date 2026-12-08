@@ -19,10 +19,13 @@ var (
 )
 
 type (
+	tbdrTier struct {
+		ready                      bool
+		earlyZ, unified, push, pop [5]id
+	}
 	corePSOs struct {
-		earlyZ1, unified1, unifiedNoDepth, scratchPop, blitBGRA8, earlyZ5 id
-		tbdrReady                                                         bool
-		unified5, layerPush5, layerPop5                                   [5]id
+		earlyZ1, unified1, unifiedNoDepth, clear1, scratchPop, blitBGRA8 id
+		tiers                                                            [3]tbdrTier
 	}
 	customPSOKey struct {
 		regID     uint64
@@ -76,58 +79,54 @@ func NewDevice() (*Device, error) {
 	runtime.LockOSThread()
 	pool := poolPush()
 	defer func() { poolPop(pool); runtime.UnlockOSThread() }()
-	mtlDev := id(fnMTLCreateSystemDefaultDevice())
-	var queue id
-	if mtlDev != 0 {
-		queue = msg0(mtlDev, selNewCommandQueue)
-	}
-	if mtlDev == 0 || queue == 0 {
+	if mtlDev, queue := id(fnMTLCreateSystemDefaultDevice()), id(0); mtlDev == 0 {
+		return nil, fmt.Errorf("metal: failed to create MTLDevice/MTLCommandQueue")
+	} else if queue = msg0(mtlDev, selNewCommandQueue); queue == 0 {
 		releaseObj(mtlDev)
 		return nil, fmt.Errorf("metal: failed to create MTLDevice/MTLCommandQueue")
-	}
-	lib, mode, err := loadShaderLibrary(mtlDev)
-	if err != nil {
+	} else if lib, mode, err := loadShaderLibrary(mtlDev); err != nil {
 		releaseObj(queue)
 		releaseObj(mtlDev)
 		return nil, err
-	}
-	d := &Device{
-		mtlDev: mtlDev, queue: queue, library: lib, libMode: mode,
-		psoSets: make(map[uint64]*corePSOs, 2), funcs: make(map[string]id, 24), customPSOs: make(map[customPSOKey]customPSOEntry, 8),
-		hasUnifiedMemory:         msg0(mtlDev, selHasUnifiedMemory)&0xff != 0,
-		supportsFramebufferFetch: msg1(mtlDev, selSupportsFamily, uintptr(mtlGPUFamilyApple1))&0xff != 0,
-		hasResidencySet:          clsMTLResidencySetDescriptor != 0 && msg1(mtlDev, selRespondsToSelector, uintptr(selNewResidencySetWithDescError))&0xff != 0,
-	}
-	mkSamp := func(f uint64) id {
-		desc := msg0(msg0(id(clsMTLSamplerDescriptor), selAlloc), selInit)
-		defer releaseObj(desc)
-		for _, kv := range [4][2]uintptr{{uintptr(selSetMinFilter), uintptr(f)}, {uintptr(selSetMagFilter), uintptr(f)}, {uintptr(selSetSAddressMode), uintptr(mtlSamplerAddressModeClampToEdge)}, {uintptr(selSetTAddressMode), uintptr(mtlSamplerAddressModeClampToEdge)}} {
-			msg1(desc, sel(kv[0]), kv[1])
+	} else {
+		d := &Device{
+			mtlDev: mtlDev, queue: queue, library: lib, libMode: mode,
+			psoSets: make(map[uint64]*corePSOs, 2), funcs: make(map[string]id, 24), customPSOs: make(map[customPSOKey]customPSOEntry, 8),
+			hasUnifiedMemory:         msg0(mtlDev, selHasUnifiedMemory)&0xff != 0,
+			supportsFramebufferFetch: msg1(mtlDev, selSupportsFamily, uintptr(mtlGPUFamilyApple1))&0xff != 0,
+			hasResidencySet:          clsMTLResidencySetDescriptor != 0 && msg1(mtlDev, selRespondsToSelector, uintptr(selNewResidencySetWithDescError))&0xff != 0,
 		}
-		return msg1(d.mtlDev, selNewSamplerStateWithDesc, uintptr(desc))
-	}
-	mkDSS := func(cmp uint64, w uintptr) id {
-		desc := msg0(msg0(id(clsMTLDepthStencilDescriptor), selAlloc), selInit)
-		defer releaseObj(desc)
-		msg1(desc, selSetDepthCompareFunction, uintptr(cmp))
-		msg1(desc, selSetDepthWriteEnabled, w)
-		return msg1(d.mtlDev, selNewDepthStencilStateWithDesc, uintptr(desc))
-	}
-	d.samplerLinear, d.samplerNearest = mkSamp(mtlSamplerMinMagFilterLinear), mkSamp(mtlSamplerMinMagFilterNearest)
-	d.dssDisabled, d.dssPassAWriteLess, d.dssPassBTestLE = mkDSS(mtlCompareFunctionAlways, 0), mkDSS(mtlCompareFunctionLess, 1), mkDSS(mtlCompareFunctionLessEqual, 0)
-	compDsts := [5]*id{&d.psoScatter, &d.psoCull, &d.psoCullSpans, &d.psoCullScatter, &d.psoROIBlur}
-	for i, name := range [5]string{"cs_scatter_patch", "cs_cull", "cs_cull_spans", "cs_cull_scatter", "cs_roi_blur_fused"} {
-		fn, ferr := d.funcByName(name)
-		var errObj id
-		if ferr == nil {
-			*compDsts[i] = msg2(d.mtlDev, selNewComputePipelineStateWithFunctionErr, uintptr(fn), uintptr(unsafe.Pointer(&errObj)))
+		mkSamp := func(f uint64) id {
+			desc := msg0(msg0(id(clsMTLSamplerDescriptor), selAlloc), selInit)
+			defer releaseObj(desc)
+			for _, kv := range [4][2]uintptr{{uintptr(selSetMinFilter), uintptr(f)}, {uintptr(selSetMagFilter), uintptr(f)}, {uintptr(selSetSAddressMode), uintptr(mtlSamplerAddressModeClampToEdge)}, {uintptr(selSetTAddressMode), uintptr(mtlSamplerAddressModeClampToEdge)}} {
+				msg1(desc, sel(kv[0]), kv[1])
+			}
+			return msg1(mtlDev, selNewSamplerStateWithDesc, uintptr(desc))
 		}
-		if ferr != nil || *compDsts[i] == 0 {
-			d.Close()
-			return nil, fmt.Errorf("metal: compute PSO %q: %v %s", name, ferr, nsErrorMessage(errObj))
+		mkDSS := func(cmp uint64, w uintptr) id {
+			desc := msg0(msg0(id(clsMTLDepthStencilDescriptor), selAlloc), selInit)
+			defer releaseObj(desc)
+			msg1(desc, selSetDepthCompareFunction, uintptr(cmp))
+			msg1(desc, selSetDepthWriteEnabled, w)
+			return msg1(mtlDev, selNewDepthStencilStateWithDesc, uintptr(desc))
 		}
+		d.samplerLinear, d.samplerNearest = mkSamp(mtlSamplerMinMagFilterLinear), mkSamp(mtlSamplerMinMagFilterNearest)
+		d.dssDisabled, d.dssPassAWriteLess, d.dssPassBTestLE = mkDSS(mtlCompareFunctionAlways, 0), mkDSS(mtlCompareFunctionLess, 1), mkDSS(mtlCompareFunctionLess, 0)
+		for i, name := range [5]string{"cs_scatter_patch", "cs_cull", "cs_cull_spans", "cs_cull_scatter", "cs_roi_blur_fused"} {
+			fn, ferr := d.funcByName(name)
+			var errObj id
+			dst := [5]*id{&d.psoScatter, &d.psoCull, &d.psoCullSpans, &d.psoCullScatter, &d.psoROIBlur}[i]
+			if ferr == nil {
+				*dst = msg2(mtlDev, selNewComputePipelineStateWithFunctionErr, uintptr(fn), uintptr(unsafe.Pointer(&errObj)))
+			}
+			if ferr != nil || *dst == 0 {
+				d.Close()
+				return nil, fmt.Errorf("metal: compute PSO %q: %v %s", name, ferr, nsErrorMessage(errObj))
+			}
+		}
+		return d, nil
 	}
-	return d, nil
 }
 func (d *Device) funcByName(name string) (id, error) {
 	if d == nil || d.closed {
@@ -151,8 +150,7 @@ func (d *Device) buildPSO(vs, fs id, colorFmt uint64, numAtts, activeAtt int, bl
 	if useDepth {
 		msg1(desc, selSetDepthAttachmentPixelFormat, uintptr(mtlPixelFormatDepth32Float))
 	}
-	caArr := msg0(desc, selColorAttachments)
-	for c := range numAtts {
+	for c, caArr := 0, msg0(desc, selColorAttachments); c < numAtts; c++ {
 		ca := msg1(caArr, selObjectAtIndexedSubscript, uintptr(c))
 		msg1(ca, selSetPixelFormat, uintptr(colorFmt))
 		if c != activeAtt {
@@ -169,28 +167,33 @@ func (d *Device) buildPSO(vs, fs id, colorFmt uint64, numAtts, activeAtt int, bl
 		}
 	}
 	var errObj id
-	pso := msg2(d.mtlDev, selNewRenderPipelineStateWithDescError, uintptr(desc), uintptr(unsafe.Pointer(&errObj)))
-	if pso == 0 {
-		return 0, fmt.Errorf("metal: PSO (%s): %s", label, nsErrorMessage(errObj))
+	if pso := msg2(d.mtlDev, selNewRenderPipelineStateWithDescError, uintptr(desc), uintptr(unsafe.Pointer(&errObj))); pso != 0 {
+		return pso, nil
 	}
-	return pso, nil
+	return 0, fmt.Errorf("metal: PSO (%s): %s", label, nsErrorMessage(errObj))
 }
 func (d *Device) namedPSO(vsName, fsName string, colorFmt uint64, numAtts, activeAtt int, blend, useDepth bool) (id, error) {
 	vs, err := d.funcByName(vsName)
-	if err != nil {
-		return 0, err
+	if err == nil {
+		var fs id
+		if fs, err = d.funcByName(fsName); err == nil {
+			return d.buildPSO(vs, fs, colorFmt, numAtts, activeAtt, blend, mtlBlendFactorOneMinusSourceAlpha, useDepth, vsName+"/"+fsName)
+		}
 	}
-	fs, err := d.funcByName(fsName)
-	if err != nil {
-		return 0, err
-	}
-	return d.buildPSO(vs, fs, colorFmt, numAtts, activeAtt, blend, mtlBlendFactorOneMinusSourceAlpha, useDepth, vsName+"/"+fsName)
+	return 0, err
 }
-func (d *Device) ensurePSOSet(colorFmt uint64, needTBDR bool) (*corePSOs, error) {
+
+var tbdrSpec = [3]struct {
+	numAtts      int
+	ezSfx, opSfx string
+}{{2, "_tbdr2", "2"}, {3, "_tbdr3", "3"}, {5, "_tbdr", ""}}
+
+func (d *Device) ensurePSOSet(colorFmt uint64, tbdrAtts int) (*corePSOs, error) {
+	tier := [4]int{-1, 0, 1, 2}[min(tbdrAtts, 3)]
 	d.psoMu.Lock()
 	defer d.psoMu.Unlock()
 	s := d.psoSets[colorFmt]
-	if s == nil || (needTBDR && !s.tbdrReady) {
+	if s == nil || (tier >= 0 && !s.tiers[tier].ready) {
 		runtime.LockOSThread()
 		pool := poolPush()
 		defer func() { poolPop(pool); runtime.UnlockOSThread() }()
@@ -198,36 +201,40 @@ func (d *Device) ensurePSOSet(colorFmt uint64, needTBDR bool) (*corePSOs, error)
 	var err error
 	if s == nil {
 		s = &corePSOs{}
-		if s.earlyZ1, err = d.namedPSO("vs_earlyz", "fs_earlyz", colorFmt, 1, -1, false, true); err == nil {
-			if s.unified1, err = d.namedPSO("vs_unified", "fs_unified", colorFmt, 1, 0, true, true); err == nil {
-				if s.unifiedNoDepth, err = d.namedPSO("vs_unified", "fs_unified", colorFmt, 1, 0, true, false); err == nil {
-					if s.blitBGRA8, err = d.namedPSO("vs_layer_op", "fs_blit", mtlPixelFormatBGRA8Unorm, 1, 0, false, false); err == nil && d.supportsFramebufferFetch {
-						s.scratchPop, err = d.namedPSO("vs_layer_op", "fs_layer_pop_scratch", colorFmt, 1, 0, false, true)
-					}
-				}
+		for i, sp := range [6]struct {
+			dst          *id
+			vs, fs       string
+			pf           uint64
+			blend, depth bool
+		}{
+			{&s.earlyZ1, "vs_earlyz", "fs_earlyz", colorFmt, false, true}, {&s.unified1, "vs_unified", "fs_unified", colorFmt, true, true},
+			{&s.unifiedNoDepth, "vs_unified", "fs_unified", colorFmt, true, false}, {&s.clear1, "vs_clear", "fs_clear", colorFmt, false, true},
+			{&s.blitBGRA8, "vs_layer_op", "fs_blit", mtlPixelFormatBGRA8Unorm, false, false}, {&s.scratchPop, "vs_layer_op", "fs_layer_pop_scratch", colorFmt, false, true},
+		} {
+			if i == 5 && !d.supportsFramebufferFetch {
+				continue
 			}
-		}
-		if err != nil {
-			releasePSOSet(s)
-			return nil, err
-		}
-		d.psoSets[colorFmt] = s
-	}
-	if needTBDR && !s.tbdrReady {
-		if s.earlyZ5, err = d.namedPSO("vs_earlyz", "fs_earlyz", colorFmt, 5, -1, false, true); err != nil {
-			return nil, err
-		}
-		for i := range 5 {
-			if s.unified5[i], err = d.namedPSO("vs_unified", "fs_unified_tbdr", colorFmt, 5, i, true, true); err == nil {
-				if s.layerPush5[i], err = d.namedPSO("vs_layer_op", "fs_layer_push", colorFmt, 5, i, false, true); err == nil {
-					s.layerPop5[i], err = d.namedPSO("vs_layer_op", "fs_layer_pop", colorFmt, 5, i, false, true)
-				}
-			}
-			if err != nil {
+			if *sp.dst, err = d.namedPSO(sp.vs, sp.fs, sp.pf, 1, 0, sp.blend, sp.depth); err != nil {
+				releasePSOSet(s)
 				return nil, err
 			}
 		}
-		s.tbdrReady = true
+		d.psoSets[colorFmt] = s
+	}
+	if tier >= 0 && !s.tiers[tier].ready {
+		sp, tr := tbdrSpec[tier], &s.tiers[tier]
+		for i := range sp.numAtts {
+			for _, st := range [4]struct {
+				dst    *id
+				vs, fs string
+				blend  bool
+			}{{&tr.earlyZ[i], "vs_earlyz", "fs_earlyz" + sp.ezSfx, false}, {&tr.unified[i], "vs_unified", "fs_unified" + sp.ezSfx, true}, {&tr.push[i], "vs_layer_op", "fs_layer_push" + sp.opSfx, false}, {&tr.pop[i], "vs_layer_op", "fs_layer_pop" + sp.opSfx, false}} {
+				if *st.dst, err = d.namedPSO(st.vs, st.fs, colorFmt, sp.numAtts, i, st.blend, true); err != nil {
+					return nil, err
+				}
+			}
+		}
+		tr.ready = true
 	}
 	return s, nil
 }
@@ -235,13 +242,15 @@ func releasePSOSet(s *corePSOs) {
 	if s == nil {
 		return
 	}
-	for _, p := range [6]id{s.earlyZ1, s.unified1, s.unifiedNoDepth, s.scratchPop, s.blitBGRA8, s.earlyZ5} {
+	for _, p := range [6]id{s.earlyZ1, s.unified1, s.unifiedNoDepth, s.clear1, s.scratchPop, s.blitBGRA8} {
 		releaseObj(p)
 	}
-	for i := range 5 {
-		releaseObj(s.unified5[i])
-		releaseObj(s.layerPush5[i])
-		releaseObj(s.layerPop5[i])
+	for t := range s.tiers {
+		for i := range 5 {
+			for _, p := range [4]id{s.tiers[t].earlyZ[i], s.tiers[t].unified[i], s.tiers[t].push[i], s.tiers[t].pop[i]} {
+				releaseObj(p)
+			}
+		}
 	}
 }
 func (d *Device) Close() {
@@ -251,20 +260,20 @@ func (d *Device) Close() {
 	d.closed = true
 	d.customPSOMu.Lock()
 	for _, e := range d.customPSOs {
-		releaseCustomPSO(e)
+		e.release()
 	}
 	clear(d.customPSOs)
 	d.customPSOMu.Unlock()
 	d.psoMu.Lock()
-	for k, s := range d.psoSets {
+	for _, s := range d.psoSets {
 		releasePSOSet(s)
-		delete(d.psoSets, k)
 	}
+	clear(d.psoSets)
 	d.psoMu.Unlock()
-	for k, f := range d.funcs {
+	for _, f := range d.funcs {
 		releaseObj(f)
-		delete(d.funcs, k)
 	}
+	clear(d.funcs)
 	for _, p := range [13]*id{&d.psoScatter, &d.psoCull, &d.psoCullSpans, &d.psoCullScatter, &d.psoROIBlur, &d.dssDisabled, &d.dssPassAWriteLess, &d.dssPassBTestLE, &d.samplerLinear, &d.samplerNearest, &d.library, &d.queue, &d.mtlDev} {
 		releaseObj(*p)
 		*p = 0
@@ -293,7 +302,7 @@ func (d *Device) customPipeline(entry gpu.MaterialEntry, colorFmt uint64, useDep
 	}
 	for k, old := range d.customPSOs {
 		if k.regID == entry.RegistryID && k.matID == entry.ID && k.matGen != entry.Gen {
-			releaseCustomPSO(old)
+			old.release()
 			delete(d.customPSOs, k)
 		}
 	}
@@ -304,24 +313,24 @@ func (d *Device) customPipeline(entry gpu.MaterialEntry, colorFmt uint64, useDep
 	runtime.LockOSThread()
 	pool := poolPush()
 	defer func() { poolPop(pool); runtime.UnlockOSThread() }()
-	ep := entry.Desc.EntryPoint
+	ep, fnName := entry.Desc.EntryPoint, ""
 	if ep == "" {
 		ep = "etch_main"
 	}
-	var lib, fn id
+	var lib id
 	if len(entry.Desc.MTLLib) > 0 {
-		if lib, err = compileLibraryFromData(d.mtlDev, entry.Desc.MTLLib); err != nil {
-			return 0, err
-		}
-		fn = msg1(lib, selNewFunctionWithName, uintptr(nsString(ep)))
+		lib, err = compileLibraryFromData(d.mtlDev, entry.Desc.MTLLib)
+		fnName = ep
 	} else if entry.Desc.MSLSource != "" {
-		if lib, err = compileLibraryFromSource(d.mtlDev, buildCustomMetalSource(entry.Desc.MSLSource, ep)); err != nil {
-			return 0, err
-		}
-		fn = msg1(lib, selNewFunctionWithName, uintptr(nsString("_etch_custom_fs")))
+		lib, err = compileLibraryFromSource(d.mtlDev, buildCustomMetalSource(entry.Desc.MSLSource, ep))
+		fnName = "_etch_custom_fs"
 	} else {
 		return 0, nil
 	}
+	if err != nil {
+		return 0, err
+	}
+	fn := msg1(lib, selNewFunctionWithName, uintptr(nsString(fnName)))
 	if fn == 0 {
 		releaseObj(lib)
 		return 0, fmt.Errorf("metal: custom library missing entry %q", ep)
@@ -339,7 +348,7 @@ func (d *Device) customPipeline(entry gpu.MaterialEntry, colorFmt uint64, useDep
 	d.customPSOs[key] = customPSOEntry{lib, fn, pso}
 	return pso, nil
 }
-func releaseCustomPSO(e customPSOEntry) {
+func (e customPSOEntry) release() {
 	releaseObj(e.pso)
 	releaseObj(e.fn)
 	releaseObj(e.lib)

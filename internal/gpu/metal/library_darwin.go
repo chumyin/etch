@@ -56,17 +56,15 @@ func compileLibraryFromData(mtlDev id, data []byte) (id, error) {
 	}
 	defer fnDispatchRelease(dispData)
 	var errObj id
-	lib := msg2(mtlDev, selNewLibraryWithDataError, dispData, uintptr(unsafe.Pointer(&errObj)))
-	if lib == 0 {
-		return 0, fmt.Errorf("metal: newLibraryWithData failed: %s", nsErrorMessage(errObj))
+	if lib := msg2(mtlDev, selNewLibraryWithDataError, dispData, uintptr(unsafe.Pointer(&errObj))); lib != 0 {
+		return lib, nil
 	}
-	return lib, nil
+	return 0, fmt.Errorf("metal: newLibraryWithData failed: %s", nsErrorMessage(errObj))
 }
 func compileLibraryFromSource(mtlDev id, source string) (id, error) {
 	var errObj id
-	lib := msg3(mtlDev, selNewLibraryWithSourceOptionsError, uintptr(nsString(source)), 0, uintptr(unsafe.Pointer(&errObj)))
-	if lib == 0 {
-		return 0, fmt.Errorf("metal: newLibraryWithSource failed: %s", nsErrorMessage(errObj))
+	if lib := msg3(mtlDev, selNewLibraryWithSourceOptionsError, uintptr(nsString(source)), 0, uintptr(unsafe.Pointer(&errObj))); lib != 0 {
+		return lib, nil
 	}
-	return lib, nil
+	return 0, fmt.Errorf("metal: newLibraryWithSource failed: %s", nsErrorMessage(errObj))
 }

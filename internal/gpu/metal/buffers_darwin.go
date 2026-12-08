@@ -26,8 +26,9 @@ type (
 		OriginX, OriginY, TargetW, TargetH, DstOffX, DstOffY float32
 		BackdropCount, Pad1                                  uint32
 	}
-	spanDescGPU struct{ FirstItem, ItemCount, ChunkStart, ChunkCount uint32 }
-	texMetaGPU  struct {
+	spanDescGPU  struct{ FirstItem, ItemCount, ChunkStart, ChunkCount uint32 }
+	spanChunkGPU struct{ FirstItem, ItemCount, SpanIdx, Pad uint32 }
+	texMetaGPU   struct {
 		TexIdx, UVTexIdx, Flags, Pad uint32
 		ROIRect                      [4]float32
 	}
@@ -38,22 +39,25 @@ type (
 		DstSlot, SrcSlot, MaskSlot             uint32
 		ScratchW, ScratchH, EffectPad, Pad0    float32
 	}
+	clearUniformsGPU struct {
+		RectDIP, Color       [4]float32
+		VPW, VPH, Pad0, Pad1 float32
+	}
 	blurParamsGPU struct {
-		ROIOriginPx, ROISizePx [2]int32
-		RadiusPx               float32
-		Pad0, Pad1, Pad2       uint32
+		ROIOriginPx, SrcSizePx, DstSizePx [2]int32
+		RadiusPx                          float32
+		Pad0                              uint32
 	}
 	frameSlot struct {
-		cmd                                                                                                                 id
-		items, bounds, xforms, clips, params, glyphInsts, glyphMetrics, curveShapes, curveSegs, curveBands, curveIndices    umaBuffer
-		brushes, gradStops, patches, dirtyRects, spans, texSlotMap, texMetas, cullCounts, cullOffsets, visAllIds, visOpqIds umaBuffer
-		indArgs                                                                                                             umaBuffer
+		cmd                                                                                                              id
+		items, bounds, xforms, clips, params, glyphInsts, glyphMetrics, curveShapes, curveSegs, curveBands, curveIndices umaBuffer
+		brushes, gradStops, patches, dirtyRects, spans, chunks, texSlotMap, texMetas, cullCounts, cullOffsets, visAllIds umaBuffer
+		visOpqIds, indArgs, texTable                                                                                     umaBuffer
 	}
 )
 
 func (b *umaBuffer) ensure(mtlDev id, rs *residencySet, needBytes uint64) bool {
-	needBytes = max(needBytes, 64)
-	if b.buf != 0 && !b.volatile && b.capBytes >= needBytes {
+	if needBytes = max(needBytes, 64); b.buf != 0 && !b.volatile && b.capBytes >= needBytes {
 		return false
 	}
 	runtime.LockOSThread()
@@ -99,14 +103,12 @@ func uploadSlice[T any](mtlDev id, rs *residencySet, b *umaBuffer, s []T) uint64
 	}
 	return bytes
 }
-func (s *frameSlot) allBufs() [23]*umaBuffer {
-	return [23]*umaBuffer{&s.items, &s.bounds, &s.xforms, &s.clips, &s.params, &s.glyphInsts, &s.glyphMetrics, &s.curveShapes, &s.curveSegs, &s.curveBands, &s.curveIndices, &s.brushes, &s.gradStops, &s.patches, &s.dirtyRects, &s.spans, &s.texSlotMap, &s.texMetas, &s.cullCounts, &s.cullOffsets, &s.visAllIds, &s.visOpqIds, &s.indArgs}
+func (s *frameSlot) allBufs() [25]*umaBuffer {
+	return [25]*umaBuffer{&s.items, &s.bounds, &s.xforms, &s.clips, &s.params, &s.glyphInsts, &s.glyphMetrics, &s.curveShapes, &s.curveSegs, &s.curveBands, &s.curveIndices, &s.brushes, &s.gradStops, &s.patches, &s.dirtyRects, &s.spans, &s.chunks, &s.texSlotMap, &s.texMetas, &s.texTable, &s.cullCounts, &s.cullOffsets, &s.visAllIds, &s.visOpqIds, &s.indArgs}
 }
 func (s *frameSlot) initWriteCombined() {
 	for i, b := range s.allBufs() {
-		if i < 18 {
-			b.writeCombined = true
-		}
+		b.writeCombined = i < 20
 	}
 }
 func (s *frameSlot) ensureAllStatic(mtlDev id, rs *residencySet) {
@@ -123,6 +125,9 @@ func (s *frameSlot) ensureAllStatic(mtlDev id, rs *residencySet) {
 	}
 	if s.texMetas.capBytes < 64*32 {
 		s.texMetas.ensure(mtlDev, rs, 64*32)
+	}
+	if s.texTable.capBytes < 64*8 {
+		s.texTable.ensure(mtlDev, rs, 64*8)
 	}
 }
 func (s *frameSlot) destroy(rs *residencySet) {

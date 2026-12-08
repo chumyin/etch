@@ -523,7 +523,8 @@ func BenchmarkW1LavenderEncode(b *testing.B) {
 	for i := 0; i < b.N; i++ {
 		if r.slots[r.curSlot].cmd != 0 {
 			b.StopTimer()
-			r.waitSlot(r.curSlot)
+			r.finishCmd(r.slots[r.curSlot].cmd)
+			r.slots[r.curSlot].cmd = 0
 			b.StartTimer()
 		}
 		st, err := r.Render(sc, plan, gpu.Resources{})

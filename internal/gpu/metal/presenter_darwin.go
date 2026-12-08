@@ -23,7 +23,7 @@ type (
 		gen                        uint64
 		fetching, started, stopped bool
 		wake                       func()
-		nextFn, texFn              func(id) id
+		nextFn                     func(id) id
 		releaseFn                  func(id)
 	}
 )
@@ -38,8 +38,7 @@ func (f *drawableFetcher) fetchRetained(layer id) id {
 	if f.nextFn != nil {
 		return f.nextFn(layer)
 	}
-	pool := poolPush()
-	d := msg0(layer, selNextDrawable)
+	pool, d := poolPush(), msg0(layer, selNextDrawable)
 	if d != 0 {
 		msg0(d, selRetain)
 	}
@@ -118,9 +117,6 @@ func (f *drawableFetcher) peekTexture(layer id) id {
 	if f.stopped || f.fetching || f.drawable == 0 {
 		return 0
 	}
-	if f.texFn != nil {
-		return f.texFn(f.drawable)
-	}
 	return msg0(f.drawable, selTexture)
 }
 func (f *drawableFetcher) take(layer id) id {
@@ -162,12 +158,9 @@ func (f *drawableFetcher) stop() {
 		return
 	}
 	f.stopped = true
-	ch, done := f.fetchCh, f.doneCh
-	if !f.started {
-		ch, done = nil, nil
-	}
+	ch, done, started := f.fetchCh, f.doneCh, f.started
 	f.mu.Unlock()
-	if ch != nil {
+	if started && ch != nil {
 		close(ch)
 		<-done
 	}

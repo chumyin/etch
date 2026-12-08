@@ -26,7 +26,6 @@ var (
 	_c0_sel_blitCopyTextureToBuffer uintptr
 	_c0_sel_objcSetVertexBuffers    uintptr
 	_c0_sel_objcSetFragmentBuffers  uintptr
-	_c0_sel_objcSetFragmentTextures uintptr
 )
 
 func init() {
@@ -42,7 +41,6 @@ func init() {
 	_c0_sel_blitCopyTextureToBuffer = uintptr(objc.RegisterName("copyFromTexture:sourceSlice:sourceLevel:sourceOrigin:sourceSize:toBuffer:destinationOffset:destinationBytesPerRow:destinationBytesPerImage:"))
 	_c0_sel_objcSetVertexBuffers = uintptr(objc.RegisterName("setVertexBuffers:offsets:withRange:"))
 	_c0_sel_objcSetFragmentBuffers = uintptr(objc.RegisterName("setFragmentBuffers:offsets:withRange:"))
-	_c0_sel_objcSetFragmentTextures = uintptr(objc.RegisterName("setFragmentTextures:withRange:"))
 	objcSetDrawableSize = func(layer id, sz cgSize) {
 		if runtime.GOARCH == "arm64" {
 			f := c0rt.Frame{Fn: uintptr(msgSendAddr), GP: [8]uintptr{uintptr(layer), _c0_sel_objcSetDrawableSize}, FP: [8]uint64{c0rt.ReadU64(unsafe.Pointer(&sz), 0, 8), c0rt.ReadU64(unsafe.Pointer(&sz), 8, 8)}}
@@ -208,9 +206,5 @@ func init() {
 		c0rt.GP6(uintptr(msgSendAddr), uintptr(enc), _c0_sel_objcSetFragmentBuffers, uintptr(unsafe.Pointer(bufs)), uintptr(unsafe.Pointer(offs)), uintptr(start), uintptr(count))
 		runtime.KeepAlive(bufs)
 		runtime.KeepAlive(offs)
-	}
-	objcSetFragmentTextures = func(enc id, texs *uintptr, start uint64, count uint64) {
-		c0rt.GP5(uintptr(msgSendAddr), uintptr(enc), _c0_sel_objcSetFragmentTextures, uintptr(unsafe.Pointer(texs)), uintptr(start), uintptr(count))
-		runtime.KeepAlive(texs)
 	}
 }
