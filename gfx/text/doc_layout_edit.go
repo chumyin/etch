@@ -3,8 +3,6 @@ package text
 import (
 	"slices"
 	"unicode/utf8"
-
-	"github.com/ekesti/etch/gfx/scene"
 )
 
 // InvalidateParagraphs marks [startPara, endPara) dirty so those paragraphs re-shape
@@ -267,60 +265,6 @@ func (d *DocLayout) PositionAt(x, y float32) CaretPosition {
 	localPos := shim.PositionAt(x, y-paraY)
 	rStart, _ := d.src.ParagraphRuneRange(paraIdx)
 	return CaretPosition{Index: rStart + localPos.Index, Affinity: localPos.Affinity}
-}
-
-// AppendLinePrimitives appends retained glyph primitives for (paraIdx, lineIdx)
-// shifted by paraY in DIPs and using document rune offsets for ColorSpan resolution.
-func (d *DocLayout) AppendLinePrimitives(dst []scene.Primitive, paraIdx, lineIdx int, paraY float32, layerID scene.LayerID, defaultParam scene.ParamID, defaultRGBA uint32, spans []ColorSpan, scale float32, shade Shade, opaque bool) []scene.Primitive {
-	if d == nil || d.sys == nil || d.src == nil || paraIdx < 0 || paraIdx >= len(d.paras) {
-		return dst
-	}
-	pl := &d.paras[paraIdx]
-	if lineIdx < 0 || lineIdx >= len(pl.lines) {
-		return dst
-	}
-	runeOff := 0
-	if len(spans) > 0 {
-		runeOff, _ = d.src.ParagraphRuneRange(paraIdx)
-	}
-	return d.sys.appendLinePrimitivesSpanned(dst, &pl.lines[lineIdx], runeOff, 0, paraY, layerID, defaultParam, defaultRGBA, spans, scale, shade, opaque)
-}
-
-// AppendParagraphPrimitives ensures paraIdx is shaped and appends retained glyph
-// primitives for all lines in paraIdx at origin (ox, oy) using paragraph-local
-// rune offsets for localSpans.
-func (d *DocLayout) AppendParagraphPrimitives(dst []scene.Primitive, paraIdx int, ox, oy float32, layerID scene.LayerID, defaultParam scene.ParamID, defaultRGBA uint32, localSpans []ColorSpan, scale float32, shade Shade, opaque bool) []scene.Primitive {
-	if d == nil || d.sys == nil || d.src == nil || paraIdx < 0 || paraIdx >= len(d.paras) {
-		return dst
-	}
-	d.ensurePara(paraIdx)
-	d.maybeRealignPara(paraIdx)
-	pl := &d.paras[paraIdx]
-	for li := range pl.lines {
-		dst = d.sys.appendLinePrimitivesSpanned(dst, &pl.lines[li], 0, ox, oy, layerID, defaultParam, defaultRGBA, localSpans, scale, shade, opaque)
-	}
-	return dst
-}
-
-// AppendDecorations appends retained decoration primitives for glyph range [i, j)
-// of (paraIdx, lineIdx) shifted by paraY in DIPs.
-func (d *DocLayout) AppendDecorations(dst []scene.Primitive, paraIdx, lineIdx int, paraY float32, i, j int, layerID scene.LayerID, colorParam scene.ParamID, inlineRGBA uint32, scale float32, dec Decoration, ls LineStyle) []scene.Primitive {
-	if d == nil || d.sys == nil || d.src == nil || paraIdx < 0 || paraIdx >= len(d.paras) {
-		return dst
-	}
-	pl := &d.paras[paraIdx]
-	if lineIdx < 0 || lineIdx >= len(pl.lines) {
-		return dst
-	}
-	shim := d.paraShim(paraIdx)
-	prev := len(dst)
-	dst = d.sys.AppendDecorations(dst, shim, lineIdx, i, j, layerID, colorParam, inlineRGBA, scale, dec, ls)
-	if paraY != 0 {
-		for k := prev; k < len(dst); k++ {
-			dst[k].Bounds[1] += paraY
-		}
-	}
-	return dst
 }
 
 // AppendLineRangeRects appends visual highlight rectangles for document rune range

@@ -5,8 +5,6 @@ import (
 	"math"
 	"slices"
 	"unicode"
-
-	"github.com/ekesti/etch/gfx/scene"
 )
 
 // Decoration is a line drawn along text.
@@ -133,72 +131,6 @@ func (s *System) Decorate(l *Layout, li, i, j int, x, y, scale float32, d Decora
 		}
 	}
 	return strokes
-}
-
-// AppendDecorations appends retained scene.Primitive rect strokes for decoration
-// d on glyphs [i, j) of line li in layout-local DIPs (dividing pixel strokes by
-// scale). When colorParam is 0, inlineRGBA sets PrimFlagInlineColor.
-// Computed layout-relative strokes are cached per Layout so repeated emits
-// execute in zero allocations without hitting the native text stack.
-func (s *System) AppendDecorations(dst []scene.Primitive, l *Layout, li, i, j int, layerID scene.LayerID, colorParam scene.ParamID, inlineRGBA uint32, scale float32, d Decoration, ls LineStyle) []scene.Primitive {
-	if l == nil || !(scale > 0) || math.IsInf(float64(scale), 0) {
-		return dst
-	}
-	strokes := s.decoratedLocal(l, li, i, j, scale, d, ls)
-	if len(strokes) == 0 {
-		return dst
-	}
-	invScale := 1 / scale
-	for _, st := range strokes {
-		w := (st.X1 - st.X0) * invScale
-		h := (st.Bottom - st.Top) * invScale
-		if w <= 0 || h <= 0 {
-			continue
-		}
-		x := st.X0 * invScale
-		y := st.Top * invScale
-		if ls.Pattern == PatternSolid {
-			if colorParam != 0 {
-				dst = append(dst, scene.RectPrimitive(layerID, x, y, w, h, [4]float32{}, 0, colorParam, 0))
-			} else {
-				dst = append(dst, scene.InlineRectPrimitive(layerID, x, y, w, h, [4]float32{}, 0, inlineRGBA))
-			}
-			continue
-		}
-		thick := h
-		midY := y + h*0.5
-		period := ls.Period
-		var ampOrDash float32
-		decoH := thick + 2
-		switch ls.Pattern {
-		case PatternWavy:
-			if period <= 0 {
-				period = max(thick*4.0, 6.0)
-			}
-			ampOrDash = max(thick*0.9, 1.25)
-			decoH = ampOrDash*2 + thick + 2
-		case PatternDotted:
-			if period <= 0 {
-				period = max(thick*2.5, 3.5)
-			}
-		case PatternDashed:
-			if period <= 0 {
-				period = max(thick*5.0, 8.0)
-			}
-			ampOrDash = period * 0.55
-		case PatternDouble:
-			sep := max(thick, 1.0)
-			ampOrDash = sep
-			decoH = sep*2 + thick + 2
-		}
-		decoY := midY - decoH*0.5
-		dst = append(dst, scene.DecorationPrimitive(
-			layerID, x, decoY, w, decoH,
-			scene.DecorationPattern(ls.Pattern), thick, period, ampOrDash, ls.Phase,
-			colorParam, inlineRGBA,
-		))
-	}
-	return dst
 }
 
 func (s *System) decoratedLocal(l *Layout, li, i, j int, scale float32, d Decoration, ls LineStyle) []Stroke {

@@ -6,8 +6,6 @@ import (
 	"strings"
 	"testing"
 	"unicode/utf8"
-
-	"github.com/ekesti/etch/gfx/scene"
 )
 
 func TestSourceEditsASCIIAndUTF16Coalescing(t *testing.T) {
@@ -569,15 +567,6 @@ func TestDocLayoutParagraphStylerAndDelta(t *testing.T) {
 	})
 	if len(visParas) < 5 {
 		t.Fatalf("expected at least 5 visible paragraphs, got %d", len(visParas))
-	}
-	prims := dl.AppendParagraphPrimitives(nil, 5, 12, 100, scene.LayerID(1), 0, scene.PackRGBA8(240, 240, 240, 255), []ColorSpan{
-		{Start: 0, End: 6, InlineRGBA: scene.PackRGBA8(100, 200, 255, 255)},
-	}, 2, Shade(0), false)
-	if len(prims) == 0 {
-		t.Fatal("expected non-empty glyph primitives from AppendParagraphPrimitives")
-	}
-	if prims[0].Bounds[0] < 12+22 || prims[0].Bounds[1] < 100 {
-		t.Fatalf("expected shifted primitive bounds (ox=12+margin=24, oy=100+before=4), got %+v", prims[0].Bounds)
 	}
 
 	// Verify SyncSourceDelta & InvalidateParagraphs.

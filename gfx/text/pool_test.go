@@ -285,33 +285,10 @@ func TestMaskRetainedAndLineBridgePrimitives(t *testing.T) {
 	if !m.OK || calls != 1 || m.AtlasKind() != scene.AtlasShape {
 		t.Fatalf("MaskRetained = %+v calls=%d", m, calls)
 	}
-	ref := m.AtlasRef()
-	if ref.Kind != scene.AtlasShape || ref.Page != atlas.PageID(m.Page) || ref.Gen != m.Gen {
-		t.Fatalf("AtlasRef mismatch: %+v vs %+v", ref, m)
-	}
 	if m2 := s.MaskRetained(9001, square(14, 0xff, &calls)); m2 != m || calls != 1 {
 		t.Fatalf("MaskRetained did not hit lasting cache: m2=%+v calls=%d", m2, calls)
 	}
 	pool.EndFrame()
-
-	l := s.Layout(Params{Text: "Hello Etch", Style: Style{Size: 16}})
-	rgba := scene.PackRGBA8(10, 20, 30, 255)
-	prims := s.AppendLinePrimitives(nil, l, 0, 7, 0, rgba, 2, 0, false)
-	if len(prims) == 0 {
-		t.Fatal("AppendLinePrimitives returned 0 primitives")
-	}
-	for i, pr := range prims {
-		if pr.Kind != scene.PrimGlyph || pr.LayerID != 7 || pr.Flags&scene.PrimFlagSnapText == 0 || pr.Flags&scene.PrimFlagInlineColor == 0 || pr.InlineColor != rgba {
-			t.Fatalf("prim[%d] unexpected: %+v", i, pr)
-		}
-	}
-	decos := s.AppendDecorations(nil, l, 0, 0, len(l.Lines[0].Glyphs), 7, 0, rgba, 2, SolidUnderline, LineStyle{})
-	if len(decos) == 0 {
-		t.Fatal("AppendDecorations returned 0 primitives")
-	}
-	if decos[0].Kind != scene.PrimRect || decos[0].LayerID != 7 || decos[0].InlineColor != rgba {
-		t.Fatalf("unexpected decoration primitive: %+v", decos[0])
-	}
 }
 
 func TestLayoutConcurrentNavigationAndPositionAtBinarySearch(t *testing.T) {
@@ -399,11 +376,6 @@ func TestPinnedFullAtlasRecoversInSingleMakeRoomAndSkipsObjects(t *testing.T) {
 	})
 	if len(lo.Lines) == 0 {
 		t.Fatal("expected layout line with inline object")
-	}
-	var prims []scene.Primitive
-	prims = sys.AppendLinePrimitives(prims, lo, 0, 0, 0, 0xFFFFFFFF, 1, 0, false)
-	if len(prims) != 2 {
-		t.Fatalf("expected 2 glyph primitives (inline object skipped, no .notdef), got %d", len(prims))
 	}
 
 	// 2. Color fonts are excluded from GlyphRun / GlyphRunRetained.

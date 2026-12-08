@@ -22,9 +22,6 @@ import (
 	wlseat "github.com/ekesti/wlx/seat"
 	"golang.org/x/image/font/basicfont"
 
-	"github.com/ekesti/etch/gfx/gpu"
-	"github.com/ekesti/etch/gfx/scene"
-	internalgpu "github.com/ekesti/etch/internal/gpu"
 	"github.com/ekesti/etch/internal/os/driver"
 	"github.com/ekesti/etch/sys/transfer"
 )
@@ -431,32 +428,6 @@ func TestLiveFramePacingAndVulkanPresent(t *testing.T) {
 	}
 	if frameCount <= beforePaced {
 		t.Log("wl_surface.frame did not fire within 500ms (window may be occluded/off-workspace)")
-	}
-
-	// Real Vulkan Renderer open + rapid Resize coalescing + Render/Present.
-	r, err := internalgpu.Open(w.Surface())
-	if err != nil {
-		t.Fatalf("gpu.Open: %v", err)
-	}
-	defer r.Destroy()
-	for _, sz := range [][2]int{{280, 200}, {300, 220}, {320, 240}} {
-		if err := r.Resize(sz[0], sz[1], 1.5); err != nil {
-			t.Fatalf("Vulkan Resize(%d,%d): %v", sz[0], sz[1], err)
-		}
-	}
-	if age := r.BufferAge(); age != 0 {
-		t.Fatalf("Vulkan BufferAge after Resize = %d, want 0", age)
-	}
-	sc := scene.NewScene(nil)
-	for frameIdx := range 2 {
-		plan := sc.Compile(image.Rect(0, 0, 320, 240), 1.5, r.BufferAge())
-		if _, err := r.Render(plan, gpu.Resources{}); err != nil && !errors.Is(err, gpu.ErrFrameSkipped) {
-			t.Fatalf("Vulkan Render frame %d: %v", frameIdx, err)
-		} else if err == nil {
-			if err := r.Present(); err != nil && !errors.Is(err, gpu.ErrFrameSkipped) {
-				t.Fatalf("Vulkan Present frame %d: %v", frameIdx, err)
-			}
-		}
 	}
 	if rr := w.Surface().RefreshRate(); rr <= 0 {
 		t.Logf("RefreshRate() = %.1f Hz", rr)

@@ -126,27 +126,6 @@ func (g GlyphImage) AtlasKind() scene.AtlasKind {
 	return scene.AtlasMask
 }
 
-// AtlasRef returns a lightweight handle identifying g's atlas page and generation.
-func (g GlyphImage) AtlasRef() scene.AtlasRef {
-	return scene.AtlasRef{
-		Kind: g.AtlasKind(),
-		Page: atlas.PageID(g.Page),
-		Gen:  g.Gen,
-	}
-}
-
-// PrimitiveFlags returns the scene.PrimitiveFlags matching g's sampling mode.
-func (g GlyphImage) PrimitiveFlags() scene.PrimitiveFlags {
-	var flags scene.PrimitiveFlags
-	if g.Subpixel {
-		flags |= scene.PrimFlagSubpixel
-	}
-	if g.Colored {
-		flags |= scene.PrimFlagColored
-	}
-	return flags
-}
-
 // inColor reports whether the glyph is in the color atlas.
 func (g GlyphImage) inColor() bool { return g.Colored || g.Subpixel }
 

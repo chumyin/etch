@@ -4,26 +4,35 @@ import (
 	"image"
 	"time"
 
-	"github.com/ekesti/etch/gfx/gpu"
 	"github.com/ekesti/etch/sys/input"
 	"github.com/ekesti/etch/sys/transfer"
 )
 
+// ResidencyTier describes the host's current GPU/surface memory residency tier.
+type ResidencyTier uint8
+
 type (
-	FrameUrgency  = input.FrameUrgency
-	ResidencyTier = gpu.ResidencyTier
-	HostCaps      = input.HostCaps
+	FrameUrgency = input.FrameUrgency
+	HostCaps     = input.HostCaps
 )
 
 const (
 	FramePaced     = input.FramePaced
 	FrameImmediate = input.FrameImmediate
 
-	ResidencyActive    = gpu.ResidencyActive
-	ResidencyTier1A    = gpu.ResidencyTier1A
-	ResidencyTier1B    = gpu.ResidencyTier1B
-	ResidencyHidden    = gpu.ResidencyHidden
-	ResidencyLowMemory = gpu.ResidencyLowMemory
+	// ResidencyActive keeps full active swapchain and warm GPU scratch.
+	ResidencyActive ResidencyTier = iota
+	// ResidencyTier1A is short visible idle (~2–3s): drops transient/blur/staging
+	// scratch and prefetched drawables while keeping warm atlases and GPU pools.
+	ResidencyTier1A
+	// ResidencyTier1B is deep visible idle / unfocused (~15–30s): marks cold
+	// resources volatile and may release spare swapchain back-buffers.
+	ResidencyTier1B
+	// ResidencyHidden means the surface is hidden or occluded: stops display
+	// link ticks and lets GPU resources become purgeable/reclaimable.
+	ResidencyHidden
+	// ResidencyLowMemory requests immediate aggressive trimming under OS memory pressure.
+	ResidencyLowMemory
 
 	CapDisplayLink       = input.CapDisplayLink
 	CapRefreshWait       = input.CapRefreshWait
@@ -94,13 +103,6 @@ type IdleTimerHost interface {
 type PresentNotifier interface {
 	WillPresent()
 	DidPresent(committed bool)
-}
-
-// RendererProvider is an optional RenderHost extension implemented by hosts
-// that supply or decorate their own gpu.Renderer (e.g. tracing, recording,
-// or remote compositor hosts).
-type RendererProvider interface {
-	OpenRenderer(pref string) (gpu.Renderer, error)
 }
 
 // SurfaceInput is the user-input, IME, accessibility, and drag-and-drop half of

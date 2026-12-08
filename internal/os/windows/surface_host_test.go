@@ -89,42 +89,6 @@ func TestSurfaceSetOpaque(t *testing.T) {
 	}
 }
 
-func TestSurfaceSetResidency(t *testing.T) {
-	s := &surface{w: &window{}}
-
-	for _, tier := range []driver.ResidencyTier{
-		driver.ResidencyActive,
-		driver.ResidencyTier1A,
-	} {
-		comp := &compositor{px: make([]uint32, 16)}
-		s.comp = comp
-		s.SetResidency(tier)
-		if s.residency != tier {
-			t.Fatalf("residency = %v, want %v", s.residency, tier)
-		}
-		if s.comp != comp {
-			t.Fatalf("tier %v unexpectedly freed software DirectComposition scratch", tier)
-		}
-	}
-
-	for _, tier := range []driver.ResidencyTier{
-		driver.ResidencyTier1B,
-		driver.ResidencyHidden,
-		driver.ResidencyLowMemory,
-	} {
-		s.comp = &compositor{px: make([]uint32, 16)}
-		s.SetResidency(tier)
-		if s.residency != tier {
-			t.Fatalf("residency = %v, want %v", s.residency, tier)
-		}
-		if s.comp != nil {
-			t.Fatalf("tier %v did not release software DirectComposition scratch", tier)
-		}
-		// Calling again with s.comp == nil must remain safe.
-		s.SetResidency(tier)
-	}
-}
-
 func TestSurfaceFrameEvent(t *testing.T) {
 	s := &surface{w: &window{}}
 

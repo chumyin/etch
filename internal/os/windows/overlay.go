@@ -683,18 +683,11 @@ func uploadOverlaySurface(dev *composition, surf uintptr, scratch *[]uint32, w, 
 		}
 	}
 
-	var tex uintptr
-	var offset point
-	if failed(comCall(surf, dcompSurfaceBeginDraw, 0, uintptr(unsafe.Pointer(&iidID3D11Texture2D)),
-		uintptr(unsafe.Pointer(&tex)), uintptr(unsafe.Pointer(&offset)))) {
-		return false
-	}
-	box := [6]uint32{uint32(offset.X), uint32(offset.Y), 0, uint32(offset.X + w), uint32(offset.Y + h), 1}
-	dev.core.LockContext()
-	comCall(dev.core.D3DCtx(), d3dCtxUpdateSubresource, tex, 0, uintptr(unsafe.Pointer(&box)), uintptr(unsafe.Pointer(&px[0])), uintptr(w*4), 0)
-	dev.core.UnlockContext()
-	release(tex)
-	return !failed(comCall(surf, dcompSurfaceEndDraw))
+	var _ = px
+	var _ = surf
+	var _ = dev
+	// TODO(lavender-wave6): replace D3D11 UpdateSubresource upload with D3D12/DXGI overlay upload.
+	return false
 }
 
 func maxFloat32DComp(a, b float32) float32 {

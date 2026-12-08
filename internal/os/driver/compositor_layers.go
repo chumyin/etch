@@ -1,10 +1,8 @@
-package scene
+package driver
 
-import (
-	"github.com/ekesti/etch/gfx/geom"
-	// CompositorLayerKind identifies the OS compositor promotion role of a layer.
-)
+import "github.com/ekesti/etch/gfx/geom"
 
+// CompositorLayerKind identifies the OS compositor promotion role of a layer.
 type CompositorLayerKind uint8
 
 const (

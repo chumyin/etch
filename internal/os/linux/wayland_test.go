@@ -11,7 +11,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/ekesti/etch/internal/gpu"
 	"github.com/ekesti/etch/internal/os/driver"
 )
 
@@ -215,14 +214,6 @@ func TestLiveWaylandVulkanAndTray(t *testing.T) {
 		t.Fatalf("NewWindow: %v", err)
 	}
 	defer w.Close()
-
-	// Real Vulkan WSI open against our libwayland-client wl_display* + wl_surface*.
-	r, err := gpu.Open(w.Surface())
-	if err != nil {
-		t.Fatalf("gpu.Open on zero-GTK Wayland surface: %v", err)
-	}
-	t.Logf("Vulkan/GPU renderer opened on zero-GTK Wayland surface: %T", r)
-	r.Destroy()
 
 	// Real pure-Go D-Bus StatusNotifierItem + DBusMenu tray.
 	if os.Getenv("DBUS_SESSION_BUS_ADDRESS") != "" {

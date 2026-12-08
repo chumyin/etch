@@ -7,8 +7,6 @@ import (
 	"strings"
 	"testing"
 	"unsafe"
-
-	"github.com/ekesti/etch/gfx/scene"
 )
 
 func assertLayoutBitExact(t *testing.T, name string, got, want *Layout) {
@@ -217,27 +215,6 @@ func TestLayoutIncrementalZeroCopySuffixAndQueries(t *testing.T) {
 	}
 	if sGot, sWant := got.Selection(selStart, selEnd), want.Selection(selStart, selEnd); !reflect.DeepEqual(sGot, sWant) {
 		t.Fatalf("Selection mismatch on shifted suffix: got=%+v want=%+v", sGot, sWant)
-	}
-
-	spans := []ColorSpan{
-		{Start: gl.Start, End: gl.Start + 6, Param: 1},
-		{Start: gl.Start + 6, End: gl.End, InlineRGBA: 0xff112233},
-	}
-	primGot := sys.AppendLinePrimitivesSpanned(nil, got, newSuffixIdx, scene.LayerID(1), 2, 0xffffffff, spans, 2, Shade(0), true)
-	primWant := freshSys.AppendLinePrimitivesSpanned(nil, want, newSuffixIdx, scene.LayerID(1), 2, 0xffffffff, spans, 2, Shade(0), true)
-	if len(primGot) == 0 || len(primGot) != len(primWant) {
-		t.Fatalf("AppendLinePrimitivesSpanned len mismatch: got=%d want=%d", len(primGot), len(primWant))
-	}
-	for i := range primWant {
-		if primGot[i].Bounds != primWant[i].Bounds || primGot[i].ParamID != primWant[i].ParamID || primGot[i].InlineColor != primWant[i].InlineColor {
-			t.Fatalf("prim[%d] mismatch: got=%+v want=%+v", i, primGot[i], primWant[i])
-		}
-	}
-
-	decoGot := sys.AppendDecorations(nil, got, newSuffixIdx, 0, len(gl.Glyphs), scene.LayerID(1), 2, 0xffffffff, 2, Underline, LineStyle{})
-	decoWant := freshSys.AppendDecorations(nil, want, newSuffixIdx, 0, len(want.Lines[newSuffixIdx].Glyphs), scene.LayerID(1), 2, 0xffffffff, 2, Underline, LineStyle{})
-	if len(decoGot) == 0 || !reflect.DeepEqual(decoGot, decoWant) {
-		t.Fatalf("AppendDecorations mismatch on shifted suffix: got=%+v want=%+v", decoGot, decoWant)
 	}
 }
 

@@ -97,8 +97,6 @@ func (p *AtlasPool) AtlasUploadBytes() uint64 {
 	return p.atlasUploadBytes.Load()
 }
 
-var _ scene.AtlasPinner = (*AtlasPool)(nil)
-
 var nextAtlasPoolID atomic.Uint32
 
 // NewAtlasPool creates a new multi-page atlas pool with opts.
