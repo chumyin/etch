@@ -445,7 +445,7 @@ func TestPlainTextStyleFastInternAndForRebuildNoSlabGrow(t *testing.T) {
 			nodeCap0, cap(tv.View.nodes), scopeCap0, cap(tv.View.scopes))
 	}
 
-	// Verify plain internTextStyle hits consistently for identical parameters.
+	// Verify plain internTextStyle hits consistently for identical parameters and 2-way cache works.
 	stPlain := TextStyle{Size: 13, LineHeight: 1.35}
 	opPlain := TextOpts{MaxLines: 1}
 	idx1 := tv.View.internTextStyle(stPlain, opPlain)
@@ -453,10 +453,19 @@ func TestPlainTextStyleFastInternAndForRebuildNoSlabGrow(t *testing.T) {
 	if idx1 == 0 || idx1 != idx2 {
 		t.Fatalf("plain internTextStyle mismatch: %d vs %d", idx1, idx2)
 	}
+	stSys := TextStyle{Family: "system-ui", Size: 13, LineHeight: 1.35}
+	if s1, s2 := tv.View.internTextStyle(stSys, opPlain), tv.View.internTextStyle(stSys, opPlain); s1 == 0 || s1 != s2 || s1 == idx1 {
+		t.Fatalf("system-ui plain internTextStyle mismatch: %d vs %d (empty=%d)", s1, s2, idx1)
+	}
 
 	// Exercise positional single-child kind swap (Text <-> Box).
 	flip.Set(true)
 	tv.StepFrame(8 * time.Millisecond)
 	flip.Set(false)
 	tv.StepFrame(8 * time.Millisecond)
+
+	// Unmounting the For scope cleanly must NOT grow parent.forBoxFree.
+	if parentSS := &tv.View.scopes[1]; len(parentSS.forBoxFree) > 64 {
+		t.Fatalf("unexpected unbounded parent forBoxFree len=%d", len(parentSS.forBoxFree))
+	}
 }

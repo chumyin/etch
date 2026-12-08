@@ -6,14 +6,7 @@ import (
 )
 
 func growSlab[T any](s []T, minCap int) []T {
-	c := cap(s)
-	var next int
-	if c >= 4096 {
-		next = c + c/2
-	} else {
-		next = c * 2
-	}
-	newCap := max(next, max(minCap, 16))
+	newCap := max(cap(s)*2, max(minCap, 16))
 	grown := make([]T, len(s), newCap)
 	copy(grown, s)
 	return grown

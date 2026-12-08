@@ -686,6 +686,7 @@ type scopeSubSlot struct {
 type scopeSlot struct {
 	alive           bool
 	dirty           bool
+	unmounting      bool
 	exitingPresence bool
 	readsViewport   bool
 	readsScale      bool

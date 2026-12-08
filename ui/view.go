@@ -237,7 +237,8 @@ type View struct {
 	freeTextExtras        []uint32
 	textStyles            []textStyleEntry
 	textStyleIndex        map[textStyleEntry]uint32
-	textStyleCache        [64]textStyleCacheSlot
+	plainTextStyleIndex   map[[2]uint64]uint32
+	textStyleCache        [64][2]textStyleCacheSlot
 	windowedTexts         []uint32
 	deferredTexts         []uint32
 	deferredSubtrees           []deferredSubtreeEntry
@@ -396,7 +397,8 @@ type textStyleCacheSlot struct {
 }
 
 func packPlainTextStyleKey(s text.Style, o TextOpts) ([2]uint64, bool) {
-	if s.Family != "" || s.Features != "" || s.Lang != "" || o.Ellipsis != "" || o.Spans != "" ||
+	if (s.Family != "" && s.Family != "system-ui") ||
+		s.Features != "" || s.Lang != "" || o.Ellipsis != "" || o.Spans != "" ||
 		s.LetterSpacing != 0 || s.TabSize != 0 || o.Indent != 0 ||
 		uint(s.Weight) > 1023 || uint(o.MaxLines) > 255 {
 		return [2]uint64{}, false
@@ -421,6 +423,9 @@ func packPlainTextStyleKey(s text.Style, o TextOpts) ([2]uint64, bool) {
 	if o.Pretty {
 		flags |= 1 << 5
 	}
+	if s.Family == "system-ui" {
+		flags |= 1 << 6
+	}
 	k1 := uint64(uint16(s.Weight)) |
 		(uint64(uint8(o.MaxLines)) << 16) |
 		(uint64(uint8(o.Align)) << 24) |
@@ -435,22 +440,28 @@ func (v *View) internTextStyle(s text.Style, o TextOpts) uint32 {
 			return 0
 		}
 		h := uint32(pk[0]) ^ uint32(pk[0]>>32)*0x9e3779b1 ^ uint32(pk[1])*0x85ebca77 ^ uint32(pk[1]>>32)*0xc2b2ae3d
-		slot := &v.textStyleCache[(h^(h>>6))&63]
-		if slot.idx != 0 && slot.isPlain && slot.plainKey == pk {
-			return slot.idx
+		b := &v.textStyleCache[(h^(h>>6))&63]
+		if b[0].idx != 0 && b[0].isPlain && b[0].plainKey == pk {
+			return b[0].idx
 		}
-		e := textStyleEntry{style: s, opts: o}
-		if idx, found := v.textStyleIndex[e]; found {
-			*slot = textStyleCacheSlot{entry: e, plainKey: pk, idx: idx, isPlain: true}
+		if b[1].idx != 0 && b[1].isPlain && b[1].plainKey == pk {
+			b[0], b[1] = b[1], b[0]
+			return b[0].idx
+		}
+		if idx, found := v.plainTextStyleIndex[pk]; found {
+			b[1] = b[0]
+			b[0] = textStyleCacheSlot{plainKey: pk, idx: idx, isPlain: true}
 			return idx
 		}
+		e := textStyleEntry{style: s, opts: o}
 		idx := uint32(len(v.textStyles))
 		v.textStyles = append(v.textStyles, e)
-		if v.textStyleIndex == nil {
-			v.textStyleIndex = make(map[textStyleEntry]uint32, 32)
+		if v.plainTextStyleIndex == nil {
+			v.plainTextStyleIndex = make(map[[2]uint64]uint32, 32)
 		}
-		v.textStyleIndex[e] = idx
-		*slot = textStyleCacheSlot{entry: e, plainKey: pk, idx: idx, isPlain: true}
+		v.plainTextStyleIndex[pk] = idx
+		b[1] = b[0]
+		b[0] = textStyleCacheSlot{plainKey: pk, idx: idx, isPlain: true}
 		return idx
 	}
 	e := textStyleEntry{style: s, opts: o}
@@ -462,12 +473,17 @@ func (v *View) internTextStyle(s text.Style, o TextOpts) uint32 {
 	if o.NoWrap {
 		h ^= 0x20002
 	}
-	slot := &v.textStyleCache[(h^(h>>6))&63]
-	if slot.idx != 0 && !slot.isPlain && slot.entry == e {
-		return slot.idx
+	b := &v.textStyleCache[(h^(h>>6))&63]
+	if b[0].idx != 0 && !b[0].isPlain && b[0].entry == e {
+		return b[0].idx
+	}
+	if b[1].idx != 0 && !b[1].isPlain && b[1].entry == e {
+		b[0], b[1] = b[1], b[0]
+		return b[0].idx
 	}
 	if idx, ok := v.textStyleIndex[e]; ok {
-		*slot = textStyleCacheSlot{entry: e, idx: idx}
+		b[1] = b[0]
+		b[0] = textStyleCacheSlot{entry: e, idx: idx}
 		return idx
 	}
 	idx := uint32(len(v.textStyles))
@@ -476,7 +492,8 @@ func (v *View) internTextStyle(s text.Style, o TextOpts) uint32 {
 		v.textStyleIndex = make(map[textStyleEntry]uint32, 32)
 	}
 	v.textStyleIndex[e] = idx
-	*slot = textStyleCacheSlot{entry: e, idx: idx}
+	b[1] = b[0]
+	b[0] = textStyleCacheSlot{entry: e, idx: idx}
 	return idx
 }
 

@@ -199,6 +199,9 @@ func (v *View) freeSubtreeRec(id NodeID) {
 	if id == 0 || int(id) >= len(v.nodes) || !v.nodes[id].isAlive() {
 		return
 	}
+	if sc := v.nodes[id].ownedScope; sc != 0 && int(sc) < len(v.scopes) {
+		v.scopes[sc].unmounting = true
+	}
 	for ch := v.nodes[id].firstChild; ch != 0; {
 		nxt := v.nodes[ch].nextSibling
 		v.freeSubtreeRec(ch)
@@ -311,9 +314,9 @@ func (v *View) freeScope(scID ScopeID) {
 			}
 		}
 	}
-	if ss.forBox != nil && ss.parent != 0 && int(ss.parent) < len(v.scopes) && v.scopes[ss.parent].alive {
+	if ss.forBox != nil && ss.parent != 0 && int(ss.parent) < len(v.scopes) {
 		parent := &v.scopes[ss.parent]
-		if len(parent.forBoxFree) < 4096 {
+		if parent.alive && !parent.unmounting && len(parent.forBoxFree) < 4096 {
 			if cb, ok := ss.forBox.(forBoxClearer); ok {
 				cb.clearItem()
 			}
@@ -545,7 +548,12 @@ func (v *View) freeColdText(n *hotNode) {
 		v.freeColdTextExtra(ct)
 	}
 	if ct.block != nil {
-		ct.block.Free()
+		if len(v.textBlockPool) < maxTextBlockPool {
+			ct.block.Recycle()
+			v.textBlockPool = append(v.textBlockPool, ct.block)
+		} else {
+			ct.block.Free()
+		}
 	}
 	v.freeColorBind(&ct.colorRes)
 	gen := ct.gen

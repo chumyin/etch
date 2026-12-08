@@ -67,9 +67,16 @@ func (v *View) allocFlowIndex(id NodeID, cl *coldLayout) *nodeFlowIndex {
 		idx = uint32(len(v.flowIndices))
 		v.flowIndices = appendSlab(v.flowIndices, nodeFlowIndex{})
 	}
-	v.flowIndices[idx] = nodeFlowIndex{owner: id}
+	fi := &v.flowIndices[idx]
+	spans := fi.spans[:0]
+	live := fi.liveNodes[:0]
+	*fi = nodeFlowIndex{
+		owner:     id,
+		spans:     spans,
+		liveNodes: live,
+	}
 	cl.flowIdx = idx
-	return &v.flowIndices[idx]
+	return fi
 }
 
 func (v *View) freeFlowIndex(id NodeID, cl *coldLayout) {
@@ -78,7 +85,13 @@ func (v *View) freeFlowIndex(id NodeID, cl *coldLayout) {
 	}
 	idx := cl.flowIdx
 	v.removeFlowContainer(id)
-	v.flowIndices[idx] = nodeFlowIndex{}
+	fi := &v.flowIndices[idx]
+	spans := fi.spans[:0]
+	live := fi.liveNodes[:0]
+	*fi = nodeFlowIndex{
+		spans:     spans,
+		liveNodes: live,
+	}
 	v.freeFlowIdx = append(v.freeFlowIdx, idx)
 	cl.flowIdx = 0
 }
