@@ -11,6 +11,7 @@ import (
 const (
 	flowIndexMinChildren = 32
 	maxTextBlockPool     = 128
+	flowWindowLeadMargin = float32(64)
 )
 
 type flowSpan struct {
@@ -27,6 +28,9 @@ type nodeFlowIndex struct {
 	maxItemLen    float32
 	visStart      int
 	visEnd        int
+	winLo         float32
+	winHi         float32
+	winValid      bool
 	scrollAnc     NodeID
 	lastSX        float32
 	lastSY        float32
@@ -123,6 +127,9 @@ func (v *View) clearFlowWindowState(parent NodeID, fi *nodeFlowIndex) {
 	fi.windowed = false
 	fi.visStart = 0
 	fi.visEnd = 0
+	fi.winLo = 0
+	fi.winHi = 0
+	fi.winValid = false
 	fi.liveNodes = fi.liveNodes[:0]
 	fi.scrollAnc = 0
 	fi.effLayer = 0
@@ -765,6 +772,9 @@ func (v *View) tryCommitFlowWindow(parent NodeID, effLayer scene.LayerID, ox, oy
 	v.flowLiveScratch = v.flowLiveScratch[:0]
 	fi.visStart = visA
 	fi.visEnd = visB
+	fi.winLo = lo
+	fi.winHi = hi
+	fi.winValid = true
 	fi.scrollAnc = sctx.scrollNode
 	fi.lastSX = sx
 	fi.lastSY = sy
@@ -828,16 +838,31 @@ func (v *View) syncFlowWindows() {
 			relX:       fi.relX,
 			relY:       fi.relY,
 		}
-		var lo, hi float32
+		var vpLo, vpHi, lo, hi float32
 		if fi.horiz {
-			lo = sx - fi.relX - scrollDeferOverscan - fi.inkPad
-			hi = sx - fi.relX + sctx.vpW + scrollDeferOverscan + fi.inkPad
+			vpLo = sx - fi.relX
+			vpHi = vpLo + sctx.vpW
+			lo = vpLo - scrollDeferOverscan - fi.inkPad
+			hi = vpHi + scrollDeferOverscan + fi.inkPad
 		} else {
-			lo = sy - fi.relY - scrollDeferOverscan - fi.inkPad
-			hi = sy - fi.relY + sctx.vpH + scrollDeferOverscan + fi.inkPad
+			vpLo = sy - fi.relY
+			vpHi = vpLo + sctx.vpH
+			lo = vpLo - scrollDeferOverscan - fi.inkPad
+			hi = vpHi + scrollDeferOverscan + fi.inkPad
+		}
+		needLo := vpLo - flowWindowLeadMargin - fi.inkPad
+		needHi := vpHi + flowWindowLeadMargin + fi.inkPad
+		if fi.winValid && (needLo >= fi.winLo || fi.visStart == 0) && (needHi <= fi.winHi || fi.visEnd == len(fi.spans)) {
+			fi.lastSX = sx
+			fi.lastSY = sy
+			i++
+			continue
 		}
 		newA, newB := fi.searchWindow(lo, hi)
 		if newA == fi.visStart && newB == fi.visEnd && len(fi.liveNodes) == newB-newA {
+			fi.winLo = lo
+			fi.winHi = hi
+			fi.winValid = true
 			fi.lastSX = sx
 			fi.lastSY = sy
 			i++
@@ -908,6 +933,9 @@ func (v *View) syncFlowWindows() {
 		v.flowLiveScratch = v.flowLiveScratch[:0]
 		fi.visStart = newA
 		fi.visEnd = newB
+		fi.winLo = lo
+		fi.winHi = hi
+		fi.winValid = true
 		fi.lastSX = sx
 		fi.lastSY = sy
 		fi.hasChildLayer = seenChildLayer

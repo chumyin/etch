@@ -457,3 +457,54 @@ func TestFlowIndexTextBlockPoolRecyclingAndBlockerIsolation(t *testing.T) {
 		t.Fatalf("textBlockPool exceeded max %d: got %d", maxTextBlockPool, len(tv.View.textBlockPool))
 	}
 }
+
+func TestFlowIndexScrollHysteresisZeroChurn(t *testing.T) {
+	t.Parallel()
+	scroll := NewScrollState()
+	items := make([]int, 200)
+	for i := range items {
+		items[i] = i
+	}
+
+	tv, err := NewTestView(func(c *Ctx) {
+		Col(c).
+			Size(Fill, Fill).
+			Clip(ClipRect).
+			Scroll(ScrollOpts{State: scroll, Axes: ScrollVertical}).
+			Body(func() {
+				For(c, items, func(i int) int { return i }, func(c *Ctx, i int) {
+					Row(c).Size(Fill, Px(36)).Bg(Hex(0xFFFFFF)).Body(func() {
+						Text(c, fmt.Sprintf("Hyst Row %03d", i), text.Style{Size: 13}).Fg(Hex(0x111827))
+					})
+				})
+			})
+	}, TestViewOptions{Width: 400, Height: 360, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatalf("NewTestView: %v", err)
+	}
+	defer tv.Close()
+
+	tv.StepFrame(0)
+	fi := &tv.View.flowIndices[tv.View.coldLayouts.at(int(tv.View.nodes.at(int(tv.View.flowContainers[0])).coldLayout)).flowIdx]
+	initVisEnd := fi.visEnd
+	seqBefore := tv.Harness.Surface.Scene().Slab().AllocSeq()
+
+	// Scroll within the 192 DIP lead margin (scrollDeferOverscan 256 - flowWindowLeadMargin 64).
+	for _, sy := range []float32{24, 60, 120, 180} {
+		scroll.ScrollTo(0, sy)
+		tv.StepFrame(16 * time.Millisecond)
+		if gotSeq := tv.Harness.Surface.Scene().Slab().AllocSeq(); gotSeq != seqBefore {
+			t.Fatalf("scroll to %.0f within hysteresis margin churned slab chunks: AllocSeq %d -> %d", sy, seqBefore, gotSeq)
+		}
+		if fi.visEnd != initVisEnd {
+			t.Fatalf("scroll to %.0f within hysteresis margin unexpectedly re-windowed: visEnd %d -> %d", sy, initVisEnd, fi.visEnd)
+		}
+	}
+
+	// Cross the lead margin threshold so incoming rows materialize well before entering the viewport.
+	scroll.ScrollTo(0, 220)
+	tv.StepFrame(16 * time.Millisecond)
+	if fi.visEnd <= initVisEnd {
+		t.Fatalf("expected scroll past hysteresis threshold (220) to advance visEnd beyond %d, got %d", initVisEnd, fi.visEnd)
+	}
+}
