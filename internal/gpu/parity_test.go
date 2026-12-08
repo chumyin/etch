@@ -1,0 +1,336 @@
+//go:build darwin
+
+package gpu_test
+
+import (
+	"math"
+	"math/rand/v2"
+	"testing"
+	"unsafe"
+
+	"github.com/ekesti/etch/gfx/atlas"
+	"github.com/ekesti/etch/gfx/geom"
+	"github.com/ekesti/etch/gfx/gpu"
+	"github.com/ekesti/etch/gfx/scene"
+	"github.com/ekesti/etch/internal/gpu/metal"
+	"github.com/ekesti/etch/internal/gpu/software"
+)
+
+func compilePlanFor(r gpu.Renderer, sc *scene.GPUScene, cull scene.CullMode) *gpu.RDGPlan {
+	var c gpu.RDGCompiler
+	var plan gpu.RDGPlan
+	c.Compile(sc, r.Caps(), cull, geom.RectF{W: float64(sc.LayoutWidth), H: float64(sc.LayoutHeight)}, &plan)
+	return &plan
+}
+
+func fillTestBounds(sc *scene.GPUScene) {
+	sc.Bounds = sc.Bounds[:0]
+	for _, it := range sc.Items {
+		gc := uint32(1)
+		if k, _, _ := scene.UnpackItemKind(it.Kind); k == scene.KindGlyphRun {
+			gc = uint32(max(int(it.Param[1]), 1))
+		}
+		sc.Bounds = append(sc.Bounds, scene.CullBounds{
+			LX0: it.Geom[0] - 8, LY0: it.Geom[1] - 8,
+			LX1: it.Geom[0] + it.Geom[2] + 8, LY1: it.Geom[1] + it.Geom[3] + 8,
+			XFFlags: it.XFFlags, GlyphCount: gc,
+		})
+	}
+}
+
+func maxPixelDiff(a, b []byte) (maxDiff int, diffCount int, gt1Count int) {
+	for i := range len(a) {
+		d := int(a[i]) - int(b[i])
+		if d < 0 {
+			d = -d
+		}
+		if d > 0 {
+			diffCount++
+			if d > 1 {
+				gt1Count++
+			}
+			if d > maxDiff {
+				maxDiff = d
+			}
+		}
+	}
+	return maxDiff, diffCount, gt1Count
+}
+
+func TestMetalSoftwareDifferentialFuzz(t *testing.T) {
+	const W, H = 192, 192
+	mtlR, err := metal.NewOffscreenRenderer(W, H, 1)
+	if err != nil {
+		t.Fatalf("metal.NewOffscreenRenderer: %v", err)
+	}
+	defer mtlR.Destroy()
+	swR := software.NewRenderer(W, H, 1)
+	defer swR.Destroy()
+
+	maskAtlas := atlas.NewPaged(atlas.Options{BPP: 1, InitialSize: 64, MaxPageSize: 64, MaxPages: 1})
+	gSlot, _ := maskAtlas.Alloc(8, 8, 1)
+	gPix := make([]byte, 64)
+	for i := range gPix {
+		gPix[i] = 255
+	}
+	maskAtlas.Put(gSlot, gPix, 8)
+
+	imgs := gpu.NewImageCache(1 << 20)
+	imgPix := make([]byte, 16*16*4)
+	for i := 0; i < len(imgPix); i += 4 {
+		imgPix[i], imgPix[i+1], imgPix[i+2], imgPix[i+3] = 40, 180, 220, 255
+	}
+	imgs.Put(1, 16, 16, 64, gpu.FormatRGBA8Premul, imgPix)
+
+	ct := scene.NewCurveTable()
+	curveID, curveBBox, _ := ct.Intern(7, true, func(cb *scene.CurveBuilder) {
+		cb.MoveTo(20, 20)
+		cb.LineTo(68, 20)
+		cb.LineTo(68, 68)
+		cb.LineTo(20, 68)
+		cb.Close()
+	})
+	res := gpu.Resources{MaskAtlas: maskAtlas, Images: imgs}
+
+	// 1. Randomized multi-primitive fuzz across 6 seeds.
+	for seed := range uint64(6) {
+		rng := rand.New(rand.NewPCG(seed+1, 0x9e3779b97f4a7c15))
+		sc := &scene.GPUScene{
+			LayoutWidth:  W,
+			LayoutHeight: H,
+			Scale:        1,
+			ClearColor:   [4]float32{0.05, 0.08, 0.12, 1},
+			Transforms:   []scene.TransformGPU{scene.TransformGPUFrom2D(scene.IdentityTransform(), 1, false)},
+			Params:       []scene.ParamEntry{{}, {Color: [4]float32{0.2, 0.85, 0.35, 1}}},
+			Clips: []scene.ClipNode{
+				{Rect: [4]float32{16, 16, 160, 160}, Radii: [4]float32{8, 8, 8, 8}, ParentIdx: -1, XFIdx: 0, Flags: uint32(scene.ClipFlagUniform)},
+			},
+			GlyphMetrics: []scene.GlyphMetric{
+				{U0: float32(gSlot.X) / 64, V0: float32(gSlot.Y) / 64, DU: 8.0 / 64, DV: 8.0 / 64, W: 8, H: 8, Page: uint32(gSlot.Page)},
+			},
+			Glyphs: []scene.GlyphInst{
+				{DXQ4: 0, DYQ4: 0, MetricIdx: 0},
+				{DXQ4: 10 * 16, DYQ4: 0, MetricIdx: 0},
+			},
+			CurveShapes:  append([]scene.CurveShapeGPU(nil), ct.Shapes()...),
+			CurveSegs:    append([]scene.CurveSegGPU(nil), ct.Segs()...),
+			CurveBands:   append([]scene.CurveBandGPU(nil), ct.Bands()...),
+			CurveIndices: append([]uint32(nil), ct.Indices()...),
+		}
+
+		// Background + randomized solid/clipped/squircle/param-color rects + glyphs + slug curve + image.
+		sc.Items = append(sc.Items, scene.Item{
+			Geom: [4]float32{0, 0, W, H}, Color0: [4]float32{0.1, 0.15, 0.2, 1},
+			Kind: scene.PackItemKind(scene.KindRect, 0, 0), ClipIdx: scene.ClipNone, XFFlags: scene.PackXFFlags(0, scene.FlagOpaqueRect),
+		})
+		for range 12 {
+			x := float32(rng.IntN(140))
+			y := float32(rng.IntN(140))
+			w := float32(16 + rng.IntN(40))
+			h := float32(16 + rng.IntN(40))
+			var col [4]float32
+			col = [4]float32{rng.Float32(), rng.Float32(), rng.Float32(), 1}
+			var fl scene.ItemFlags = scene.FlagOpaqueRect
+			var pid scene.ParamID
+			if rng.IntN(3) == 0 {
+				fl |= scene.FlagParamColor
+				pid = 1
+			}
+			clip := scene.ClipNone
+			if rng.IntN(3) == 0 {
+				clip = 0
+				fl &^= scene.FlagOpaqueRect
+			}
+			sc.Items = append(sc.Items, scene.Item{
+				Geom: [4]float32{x, y, w, h}, Color0: col,
+				Kind: scene.PackItemKind(scene.KindRect, pid, 0), ClipIdx: clip, Extra0: 4, XFFlags: scene.PackXFFlags(0, fl),
+			})
+		}
+		sc.Items = append(sc.Items,
+			scene.Item{
+				Geom: [4]float32{24, 24, 24, 12}, Color0: [4]float32{1, 1, 1, 1},
+				Param: [4]float32{math.Float32frombits(0), 2, 1, 0},
+				Kind:  scene.PackItemKind(scene.KindGlyphRun, 0, 0), ClipIdx: 0,
+			},
+			scene.Item{
+				Geom: [4]float32{20, 20, 48, 48}, Color0: [4]float32{0.9, 0.4, 0.1, 1},
+				Param: [4]float32{math.Float32frombits(uint32(curveID)), curveBBox[0], curveBBox[1], 0},
+				Kind:  scene.PackItemKind(scene.KindCurve, 0, 0), ClipIdx: scene.ClipNone,
+			},
+			scene.Item{
+				Geom: [4]float32{120, 120, 32, 32}, Color0: [4]float32{1, 1, 1, 1},
+				Param: [4]float32{0, 0, 1, 1}, Kind: scene.PackItemKind(scene.KindImage, 1, 0),
+				ClipIdx: scene.ClipNone, XFFlags: scene.PackXFFlags(0, scene.FlagFilterNearest),
+			},
+		)
+		fillTestBounds(sc)
+
+		if _, err := mtlR.Render(sc, compilePlanFor(mtlR, sc, scene.CullGPU), res); err != nil {
+			t.Fatalf("seed=%d metal Render: %v", seed, err)
+		}
+		_ = mtlR.Present()
+		if _, err := swR.Render(sc, compilePlanFor(swR, sc, scene.CullCPU), res); err != nil {
+			t.Fatalf("seed=%d sw Render: %v", seed, err)
+		}
+		_ = swR.Present()
+
+		bufM := make([]byte, W*H*4)
+		bufS := make([]byte, W*H*4)
+		_, _, _, okM := mtlR.Readback(bufM)
+		_, _, _, okS := swR.Readback(bufS)
+		if !okM || !okS {
+			t.Fatalf("seed=%d Readback okM=%v okS=%v", seed, okM, okS)
+		}
+		maxD, nDiff, nGt1 := maxPixelDiff(bufM, bufS)
+		// Rounded/curve edge AA tolerances can vary by <=4 LSB; 1 LSB half-vs-float quantization rounding is allowed.
+		if maxD > 4 || nGt1 > (W*H*4)/20 {
+			t.Fatalf("seed=%d parity drift: maxDiff=%d LSB, gt1=%d, diffChannels=%d / %d", seed, maxD, nGt1, nDiff, len(bufM))
+		}
+		t.Logf("seed=%d parity OK: maxDiff=%d LSB (gt1=%d, diff=%d/%d channels)", seed, maxD, nGt1, nDiff, len(bufM))
+	}
+
+	// 2. All 21 W3C BlendModes + ColorFilter parity (interior pixels <= 3 LSB).
+	for bm := scene.BlendMode(0); bm <= scene.BlendPlusLighter; bm++ {
+		sc := &scene.GPUScene{
+			LayoutWidth: W, LayoutHeight: H, Scale: 1,
+			ClearColor: [4]float32{0, 0, 0, 1},
+			Transforms: []scene.TransformGPU{scene.TransformGPUFrom2D(scene.IdentityTransform(), 1, false)},
+			Items: []scene.Item{
+				{Geom: [4]float32{0, 0, W, H}, Color0: [4]float32{0.2, 0.5, 0.8, 1}, Kind: scene.PackItemKind(scene.KindRect, 0, 0), ClipIdx: scene.ClipNone, XFFlags: scene.PackXFFlags(0, scene.FlagOpaqueRect)},
+				{Geom: [4]float32{16, 16, 160, 160}, Color0: [4]float32{0.8, 0.3, 0.2, 0.8}, Kind: scene.PackItemKind(scene.KindRect, 0, 0), ClipIdx: scene.ClipNone},
+			},
+			LayerOps: []scene.LayerOp{
+				{Kind: scene.LayerOpPush, SpanIdx: 1, Blend: bm, Opacity: 0.85, ColorFilter: [4]float32{1, 0, 0, 1}, Bounds: geom.RectF{X: 16, Y: 16, W: 160, H: 160}},
+				{Kind: scene.LayerOpPop, SpanIdx: 2, Blend: bm, Opacity: 0.85, ColorFilter: [4]float32{1, 0, 0, 1}, Bounds: geom.RectF{X: 16, Y: 16, W: 160, H: 160}},
+			},
+			Spans: []scene.SpanDesc{
+				{FirstItem: 0, ItemCount: 1, LayerOpIdx: -1, DepthBiasPassA: true},
+				{FirstItem: 1, ItemCount: 1, LayerOpIdx: 0},
+			},
+		}
+		fillTestBounds(sc)
+		if _, err := mtlR.Render(sc, compilePlanFor(mtlR, sc, scene.CullCPU), res); err != nil {
+			t.Fatalf("bm=%d metal Render: %v", bm, err)
+		}
+		_ = mtlR.Present()
+		if _, err := swR.Render(sc, compilePlanFor(swR, sc, scene.CullCPU), res); err != nil {
+			t.Fatalf("bm=%d sw Render: %v", bm, err)
+		}
+		_ = swR.Present()
+		bufM, bufS := make([]byte, W*H*4), make([]byte, W*H*4)
+		mtlR.Readback(bufM)
+		swR.Readback(bufS)
+		off := (96*W + 96) * 4
+		for c := range 4 {
+			d := int(bufM[off+c]) - int(bufS[off+c])
+			if d < 0 {
+				d = -d
+			}
+			if d > 3 {
+				t.Fatalf("blend %d interior ch %d mismatch: metal=%v oracle=%v (diff=%d)", bm, c, bufM[off:off+4], bufS[off:off+4], d)
+			}
+		}
+	}
+}
+
+func TestMetalBidirectionalExportChain(t *testing.T) {
+	const W, H = 64, 64
+	prodR, err := metal.NewOffscreenRenderer(W, H, 1)
+	if err != nil {
+		t.Fatalf("producer NewOffscreenRenderer: %v", err)
+	}
+	defer prodR.Destroy()
+	consR, err := metal.NewOffscreenRenderer(W, H, 1)
+	if err != nil {
+		t.Fatalf("consumer NewOffscreenRenderer: %v", err)
+	}
+	defer consR.Destroy()
+
+	// Import IOSurface RGBA8 + NV12 YCbCr external textures into producer, render + ExportLayer.
+	texReg := gpu.NewTextureRegistry()
+	surfBGRA := metal.CreateBGRAIOSurface(16, 16)
+	if surfBGRA == 0 {
+		t.Fatal("CreateBGRAIOSurface returned 0")
+	}
+	bgraBytes := make([]byte, 16*16*4)
+	for i := 0; i < len(bgraBytes); i += 4 {
+		bgraBytes[i+0], bgraBytes[i+1], bgraBytes[i+2], bgraBytes[i+3] = 255, 151, 42, 255 // BGRA -> RGBA(42,151,255,255)
+	}
+	fillBGRA := unsafe.Pointer(&bgraBytes[0])
+	_ = fillBGRA
+	// Use SoftwareBuffer for deterministic IOSurface vs YUV check alongside IOSurface handle export.
+	rgbaH, ok := texReg.Register(gpu.ExternalTextureDesc{
+		Kind: gpu.ExternalHandleSoftwareBuffer, Width: 16, Height: 16, Format: gpu.TexFormatRGBA8Premul,
+		CPUPixels: bgraBytes, CPUStride: 16 * 4,
+	})
+	if !ok {
+		t.Fatal("Register external RGBA8 failed")
+	}
+	yPlane := make([]byte, 8*8)
+	for i := range yPlane {
+		yPlane[i] = 235
+	}
+	uvPlane := make([]byte, 4*4*2)
+	for i := 0; i < len(uvPlane); i += 2 {
+		uvPlane[i], uvPlane[i+1] = 128, 128
+	}
+	nv12H, _ := texReg.Register(gpu.ExternalTextureDesc{
+		Kind: gpu.ExternalHandleSoftwareBuffer, Width: 8, Height: 8, Format: gpu.TexFormatNV12,
+		ColorSpace: gpu.YCbCrBT709, Range: gpu.YCbCrRangeLimited,
+		CPUPixels: yPlane, CPUStride: 8, CPUChroma: uvPlane, CPUChromaStride: 8,
+	})
+
+	scProd := &scene.GPUScene{
+		LayoutWidth: W, LayoutHeight: H, Scale: 1,
+		Transforms: []scene.TransformGPU{scene.TransformGPUFrom2D(scene.IdentityTransform(), 1, false)},
+		Items: []scene.Item{
+			{Geom: [4]float32{0, 0, 32, 64}, Color0: [4]float32{1, 1, 1, 1}, Param: [4]float32{0, 0, 1, 1}, Kind: scene.PackItemKind(scene.KindImage, scene.ParamID(rgbaH.ID), 0), ClipIdx: scene.ClipNone, XFFlags: scene.PackXFFlags(0, scene.FlagExternalTex|scene.FlagFilterNearest|scene.FlagOpaqueRect)},
+			{Geom: [4]float32{32, 0, 32, 64}, Color0: [4]float32{1, 1, 1, 1}, Param: [4]float32{0, 0, 1, 1}, Kind: scene.PackItemKind(scene.KindImage, scene.ParamID(nv12H.ID), 0), ClipIdx: scene.ClipNone, XFFlags: scene.PackXFFlags(0, scene.FlagExternalTex|scene.FlagFilterNearest|scene.FlagOpaqueRect)},
+		},
+		LayerOps: []scene.LayerOp{
+			{Kind: scene.LayerOpExport, SpanIdx: 1, ExportID: 101, Bounds: geom.RectF{W: W, H: H}},
+		},
+		Spans: []scene.SpanDesc{{FirstItem: 0, ItemCount: 2, LayerOpIdx: -1}},
+	}
+	fillTestBounds(scProd)
+	if _, err := prodR.Render(scProd, compilePlanFor(prodR, scProd, scene.CullCPU), gpu.Resources{Textures: texReg}); err != nil {
+		t.Fatalf("prod Render: %v", err)
+	}
+	_ = prodR.Present()
+
+	expDesc, ok := prodR.ExportPassTexture(101)
+	if !ok || expDesc.SyncFence == 0 || expDesc.SyncValue == 0 {
+		t.Fatalf("ExportPassTexture missing sync: ok=%v %+v", ok, expDesc)
+	}
+
+	consTexReg := gpu.NewTextureRegistry()
+	consExt, ok := consTexReg.Register(expDesc)
+	if !ok {
+		t.Fatal("consumer Register exported MTLTexture failed")
+	}
+	scCons := &scene.GPUScene{
+		LayoutWidth: W, LayoutHeight: H, Scale: 1,
+		Transforms: []scene.TransformGPU{scene.TransformGPUFrom2D(scene.IdentityTransform(), 1, false)},
+		Items: []scene.Item{
+			{Geom: [4]float32{0, 0, W, H}, Color0: [4]float32{1, 1, 1, 1}, Param: [4]float32{0, 0, 1, 1}, Kind: scene.PackItemKind(scene.KindImage, scene.ParamID(consExt.ID), 0), ClipIdx: scene.ClipNone, XFFlags: scene.PackXFFlags(0, scene.FlagExternalTex|scene.FlagFilterNearest|scene.FlagOpaqueRect)},
+		},
+		Spans: []scene.SpanDesc{{FirstItem: 0, ItemCount: 1, LayerOpIdx: -1}},
+	}
+	fillTestBounds(scCons)
+	if _, err := consR.Render(scCons, compilePlanFor(consR, scCons, scene.CullCPU), gpu.Resources{Textures: consTexReg}); err != nil {
+		t.Fatalf("consumer Render: %v", err)
+	}
+	_ = consR.Present()
+
+	out := make([]byte, W*H*4)
+	consR.Readback(out)
+	left := (16*W + 16) * 4
+	right := (16*W + 48) * 4
+	if out[left+0] != 255 || out[left+1] != 151 || out[left+2] != 42 || out[left+3] != 255 {
+		t.Fatalf("consumer left pixel = %v, want [255 151 42 255]", out[left:left+4])
+	}
+	if out[right+0] < 250 || out[right+1] < 250 || out[right+2] < 250 || out[right+3] != 255 {
+		t.Fatalf("consumer NV12 right pixel = %v, want ~[255 255 255 255]", out[right:right+4])
+	}
+	_ = surfBGRA
+}

@@ -112,8 +112,10 @@ func (b *CPUDrawListBuilder) cullSpan(sc *GPUScene, start, end uint32, dirtyRect
 			x0, y0 := min(sb.X, sr.X), min(sb.Y, sr.Y)
 			sb = geom.RectF{X: x0, Y: y0, W: max(sb.X+sb.W, sr.X+sr.W) - x0, H: max(sb.Y+sb.H, sr.Y+sr.H) - y0}
 		}
-		if flags&FlagOpaqueRect != 0 && sc.Items[i].ClipIdx == ClipNone {
-			dst.OpaqueIndices = append(dst.OpaqueIndices, i)
+		if it := sc.Items[i]; flags&FlagOpaqueRect != 0 && it.ClipIdx == ClipNone && it.Param[0] == 0 {
+			if k, _, _ := UnpackItemKind(it.Kind); k == KindRect {
+				dst.OpaqueIndices = append(dst.OpaqueIndices, i)
+			}
 		}
 		drawFirst, instCount := uint32(len(dst.DrawIndices)), max(cb.GlyphCount, 1)
 		for g := uint32(0); g < instCount; g++ {

@@ -248,10 +248,10 @@ func TestOracle3DPerspectiveEarlyZAndBackfaceCull(t *testing.T) {
 			}
 		}
 	}
-	// Verify depth buffer recorded PassBDepth(1, 3) at center (80,60), strictly < PassADepth(1,3)
-	wantZB := scene.PassBDepth(1, 3)
-	if got := r.depthBuf[60*W+80]; math.Abs(float64(got-wantZB)) > 1e-6 {
-		t.Fatalf("depthBuf[center] = %v, want PassBDepth(1,3)=%v", got, wantZB)
+	// Verify depth buffer recorded PassADepth(1, 3) at center (80,60), rejecting Pass B on inset interior
+	wantZA := scene.PassADepth(1, 3)
+	if got := r.depthBuf[60*W+80]; math.Abs(float64(got-wantZA)) > 1e-6 {
+		t.Fatalf("depthBuf[center] = %v, want PassADepth(1,3)=%v", got, wantZA)
 	}
 	// Outer background remains blue
 	if p := rgbaAt(pix, W, 5, 5); p != [4]uint8{0, 0, 255, 255} {

@@ -71,7 +71,7 @@ func evalItemBoxSDF(it scene.Item, flags scene.ItemFlags, lx, ly float32) float3
 }
 
 func evalPixelClipAndLocal(sc *scene.GPUScene, tgt *renderTarget, xf scene.TransformGPU, clipIdx int32, zB float32, px, py int, invScale, scale float32) (lx, ly, clipCov float32, ok bool) {
-	if zB > tgt.depth[tgt.depthIndex(px, py)] {
+	if zB >= tgt.depth[tgt.depthIndex(px, py)] {
 		return 0, 0, 0, false
 	}
 	wx, wy := (float32(px)+0.5)*invScale, (float32(py)+0.5)*invScale

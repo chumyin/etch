@@ -91,6 +91,33 @@ func TestRDGTBDRMemorylessDepth4AndSpill(t *testing.T) {
 	}
 }
 
+func TestRDGCoalescedEffectPadScratchGroups(t *testing.T) {
+	t.Parallel()
+	sc := &scene.GPUScene{Scale: 1, LayoutWidth: 2560, LayoutHeight: 1600}
+	sc.Spans = append(sc.Spans, scene.SpanDesc{FirstItem: 0, ItemCount: 1, LayerOpIdx: -1})
+	for g := range 4 {
+		x := float64(100 + g*480)
+		sp := uint32(len(sc.Spans))
+		sc.LayerOps = append(sc.LayerOps,
+			scene.LayerOp{Kind: scene.LayerOpPush, SpanIdx: sp, EffectPad: 8, Opacity: 1, Bounds: geom.RectF{X: x, Y: 200, W: 380, H: 240}},
+			scene.LayerOp{Kind: scene.LayerOpPop, SpanIdx: sp + 1, EffectPad: 8, Opacity: 1, Bounds: geom.RectF{X: x, Y: 200, W: 380, H: 240}},
+		)
+		sc.Spans = append(sc.Spans, scene.SpanDesc{FirstItem: uint32(1 + g), ItemCount: 1})
+	}
+	var c RDGCompiler
+	var plan RDGPlan
+	c.Compile(sc, Caps{Backend: BackendMetal, UnifiedMemory: true, MaxMemorylessDepth: DefaultMaxMemorylessDepth}, scene.CullCPU, geom.RectF{W: 2560, H: 1600}, &plan)
+	want := []RDGPassKind{RDGPassMainRender, RDGPassMainRender, RDGPassMainRender, RDGPassMainRender, RDGPassMainRender, RDGPassScratchGroup, RDGPassScratchGroup, RDGPassScratchGroup, RDGPassScratchGroup}
+	if len(plan.Passes) != len(want) {
+		t.Fatalf("len(Passes)=%d, want %d", len(plan.Passes), len(want))
+	}
+	for i, wk := range want {
+		if plan.Passes[i].Kind != wk {
+			t.Fatalf("pass[%d].Kind=%v, want %v", i, plan.Passes[i].Kind, wk)
+		}
+	}
+}
+
 func TestRDGVulkanTBDRLocalReadAndAllBlendsMasks(t *testing.T) {
 	t.Parallel()
 	sc := &scene.GPUScene{Scale: 1, LayoutWidth: 1080, LayoutHeight: 2400}

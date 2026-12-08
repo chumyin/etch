@@ -77,10 +77,10 @@ func UnpackXFFlags(packed uint32) (uint16, ItemFlags) {
 	return uint16(packed & 0xffff), ItemFlags(packed >> 16)
 }
 
-// PassADepth returns the 0.25-step biased Early-Z depth for Pass A (opaque inset quad).
-// Prevents 1-ULP float32 w-interpolation self-occlusion across tilted 3D planes (ADR-006).
+// PassADepth returns the 0.25-step forward-biased Early-Z depth for Pass A (color+depth inset quad).
+// Prevents 1-ULP float32 w-interpolation leakage across tilted 3D planes while rejecting Pass B on inset interiors (ADR-007).
 func PassADepth(seq, total uint32) float32 {
-	return 1.0 - (float32(seq)+0.75)/float32(total+2)
+	return 1.0 - (float32(seq)+1.25)/float32(total+2)
 }
 
 // PassBDepth returns the painter's-order depth for Pass B (main draw).

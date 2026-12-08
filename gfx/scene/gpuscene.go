@@ -93,6 +93,7 @@ type GPUScene struct {
 	Patches        []PatchRec
 	Spans          []SpanDesc
 	LayerOps       []LayerOp
+	DirtyRects     []geom.RectF
 
 	CompositorLayers []driver.CompositorLayer
 	OverlayLayers    []OverlayLayer
@@ -118,6 +119,7 @@ func (s *GPUScene) Reset() {
 	s.Patches = s.Patches[:0]
 	s.Spans = s.Spans[:0]
 	s.LayerOps = s.LayerOps[:0]
+	s.DirtyRects = s.DirtyRects[:0]
 	s.CompositorLayers = s.CompositorLayers[:0]
 	s.OverlayLayers = s.OverlayLayers[:0]
 	s.Anchors = s.Anchors[:0]

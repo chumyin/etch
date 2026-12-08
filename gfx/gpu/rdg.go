@@ -87,6 +87,7 @@ type rdgLayerFrame struct {
 // RDGCompiler lowers a GPUScene into a backend-adapted RDGPlan with 0 allocs warm.
 type RDGCompiler struct {
 	stack                []rdgLayerFrame
+	tmpPasses            []RDGPass
 	atlasX, atlasY, rowH uint32
 }
 
@@ -103,12 +104,8 @@ func (c *RDGCompiler) Compile(sc *scene.GPUScene, caps Caps, cullMode scene.Cull
 	if sc == nil {
 		return
 	}
-	// ADR-006: local_read is strictly banned on desktop IMR (2.1x-2.5x DCC penalty).
 	allowLocalRead := dst.Mode == RDGLowerTBDRMemoryless && caps.Backend == BackendVulkan && caps.HasLazilyAllocated
-	scratchBudget := caps.IMRScratchBudgetBytes
-	if scratchBudget == 0 {
-		scratchBudget = DefaultIMRScratchBudgetBytes
-	}
+	scratchBudget := max(caps.IMRScratchBudgetBytes, DefaultIMRScratchBudgetBytes)
 	vp, scale := viewport, sc.Scale
 	if vp.W <= 0 || vp.H <= 0 {
 		vp = geom.RectF{W: float64(sc.LayoutWidth), H: float64(sc.LayoutHeight)}
@@ -126,17 +123,17 @@ func (c *RDGCompiler) Compile(sc *scene.GPUScene, caps Caps, cullMode scene.Cull
 	curSpan, numSpans := uint32(0), uint32(len(sc.Spans))
 	for opIdx, op := range sc.LayerOps {
 		if targetSpan := min(op.SpanIdx, numSpans); targetSpan > curSpan {
-			curTgt, curOpIdx, curLocal := int32(-1), int32(-1), false
+			curTgt, curOpIdx, curLocal, curROI := int32(-1), int32(-1), false, geom.RectF{}
 			if n := len(c.stack); n > 0 {
-				curTgt, curOpIdx, curLocal = c.stack[n-1].tgtIdx, c.stack[n-1].opIdx, c.stack[n-1].useLocal
+				curTgt, curOpIdx, curLocal, curROI = c.stack[n-1].tgtIdx, c.stack[n-1].opIdx, c.stack[n-1].useLocal, c.stack[n-1].roi
 			}
-			dst.Passes = append(dst.Passes, RDGPass{Kind: RDGPassMainRender, SpanStart: curSpan, SpanCount: targetSpan - curSpan, LayerOpIdx: curOpIdx, TargetIdx: curTgt, SecondaryTargetIdx: -1, UseLocalRead: curLocal})
+			dst.Passes = append(dst.Passes, RDGPass{Kind: RDGPassMainRender, SpanStart: curSpan, SpanCount: targetSpan - curSpan, LayerOpIdx: curOpIdx, TargetIdx: curTgt, SecondaryTargetIdx: -1, UseLocalRead: curLocal, CopyROI: curROI})
 			curSpan = targetSpan
 		}
 		switch op.Kind {
 		case scene.LayerOpPush, scene.LayerOpMaskBegin:
-			roi, w, h := clampAndPixels(op.Bounds, vp, scale)
-			memless := dst.Mode == RDGLowerTBDRMemoryless && len(c.stack)+1 <= int(caps.MaxMemorylessDepth)
+			memless := dst.Mode == RDGLowerTBDRMemoryless && len(c.stack)+1 <= int(caps.MaxMemorylessDepth) && op.EffectPad == 0
+			roi, w, h := clampAndPixels(padRectIf(!memless, op.Bounds, op.EffectPad), vp, scale)
 			frame := rdgLayerFrame{opIdx: int32(opIdx), op: op, tgtIdx: int32(len(dst.Targets)), maskTgtIdx: -1, spanStart: curSpan, memless: memless, useLocal: memless && allowLocalRead, roi: roi, slotRect: roi}
 			if !memless {
 				if bytes := uint64(w) * uint64(h) * 4; uint64(dst.ScratchBytesUsed)+bytes <= uint64(scratchBudget) {
@@ -144,8 +141,7 @@ func (c *RDGCompiler) Compile(sc *scene.GPUScene, caps Caps, cullMode scene.Cull
 					if c.atlasX > 0 && c.atlasX+w > 2048 {
 						c.atlasX, c.atlasY, c.rowH = 0, c.atlasY+c.rowH, 0
 					}
-					frame.slotRect = geom.RectF{X: float64(c.atlasX), Y: float64(c.atlasY), W: float64(w), H: float64(h)}
-					c.atlasX, c.rowH = c.atlasX+w, max(c.rowH, h)
+					frame.slotRect, c.atlasX, c.rowH = geom.RectF{X: float64(c.atlasX), Y: float64(c.atlasY), W: float64(w), H: float64(h)}, c.atlasX+w, max(c.rowH, h)
 				} else {
 					frame.scissored = true
 				}
@@ -156,38 +152,33 @@ func (c *RDGCompiler) Compile(sc *scene.GPUScene, caps Caps, cullMode scene.Cull
 				dst.Passes = append(dst.Passes, RDGPass{Kind: RDGPassLayerPush, Blend: op.Blend, Mask: op.Mask, UseLocalRead: frame.useLocal, SpanStart: curSpan, LayerOpIdx: frame.opIdx, TargetIdx: frame.tgtIdx, SecondaryTargetIdx: -1, CopyROI: frame.roi})
 			}
 		case scene.LayerOpPop, scene.LayerOpMaskEnd:
-			if len(c.stack) > 0 {
-				f := c.stack[len(c.stack)-1]
-				c.stack = c.stack[:len(c.stack)-1]
-				if op.Kind == scene.LayerOpMaskEnd && len(c.stack) > 0 {
-					p := &c.stack[len(c.stack)-1]
-					p.maskTgtIdx, p.maskMode, p.maskRect = f.tgtIdx, f.op.Mask, f.slotRect
-				}
-				pass := RDGPass{
-					Kind: RDGPassScratchGroup, Blend: f.op.Blend, Mask: f.op.Mask, SampleNearest: !f.memless, UseScissoredPerGroup: f.scissored, UseLocalRead: f.useLocal,
-					SpanStart: f.spanStart, SpanCount: curSpan - f.spanStart, LayerOpIdx: f.opIdx, TargetIdx: f.tgtIdx, SecondaryTargetIdx: f.maskTgtIdx, CopyROI: f.roi, AtlasSlotRect: f.slotRect, MaskSlotRect: f.maskRect,
-				}
-				if f.memless {
-					pass.Kind = RDGPassLayerPop
-				}
-				if f.op.Kind == scene.LayerOpMaskBegin {
-					pass.SecondaryTargetIdx, pass.MaskSlotRect = f.tgtIdx, f.slotRect
-				}
-				if f.maskMode != 0 {
-					pass.Mask = f.maskMode
-				}
-				dst.Passes = append(dst.Passes, pass)
+			if len(c.stack) == 0 {
+				continue
 			}
+			f := c.stack[len(c.stack)-1]
+			c.stack = c.stack[:len(c.stack)-1]
+			if op.Kind == scene.LayerOpMaskEnd && len(c.stack) > 0 {
+				p := &c.stack[len(c.stack)-1]
+				p.maskTgtIdx, p.maskMode, p.maskRect = f.tgtIdx, f.op.Mask, f.slotRect
+			}
+			pass := RDGPass{
+				Kind: RDGPassScratchGroup, Blend: f.op.Blend, Mask: f.op.Mask, EffectPad: f.op.EffectPad, SampleNearest: !f.memless, UseScissoredPerGroup: f.scissored, UseLocalRead: f.useLocal,
+				SpanStart: f.spanStart, SpanCount: curSpan - f.spanStart, LayerOpIdx: f.opIdx, TargetIdx: f.tgtIdx, SecondaryTargetIdx: f.maskTgtIdx, CopyROI: f.roi, AtlasSlotRect: f.slotRect, MaskSlotRect: f.maskRect,
+			}
+			if f.memless {
+				pass.Kind = RDGPassLayerPop
+			}
+			if f.op.Kind == scene.LayerOpMaskBegin {
+				pass.SecondaryTargetIdx, pass.MaskSlotRect = f.tgtIdx, f.slotRect
+			}
+			if f.maskMode != 0 {
+				pass.Mask = f.maskMode
+			}
+			dst.Passes = append(dst.Passes, pass)
 		case scene.LayerOpBackdrop, scene.LayerOpEffect, scene.LayerOpExport:
 			isExport := op.Kind == scene.LayerOpExport
-			bounds := op.Bounds
-			if !isExport && op.EffectPad > 0 {
-				pad := float64(op.EffectPad)
-				bounds = geom.RectF{X: bounds.X - pad, Y: bounds.Y - pad, W: bounds.W + 2*pad, H: bounds.H + 2*pad}
-			}
-			roi, w, h := clampAndPixels(bounds, vp, scale)
+			roi, w, h := clampAndPixels(padRectIf(!isExport, op.Bounds, op.EffectPad), vp, scale)
 			tgtIdx := int32(len(dst.Targets))
-			// ADR-006 VVL rule: compute storage blur targets strictly use RGBA8Unorm.
 			tgt := RDGTargetDesc{ID: uint16(tgtIdx + 1), Width: w, Height: h, Format: RDGFormatRGBA8Unorm, TempSlotRect: roi}
 			pass := RDGPass{Kind: RDGPassComputeROIBlur, EffectPad: op.EffectPad, SpanStart: curSpan, LayerOpIdx: int32(opIdx), TargetIdx: tgtIdx, SecondaryTargetIdx: -1, BlurRadius: op.BlurRadius, CopyROI: roi}
 			if isExport {
@@ -200,8 +191,42 @@ func (c *RDGCompiler) Compile(sc *scene.GPUScene, caps Caps, cullMode scene.Cull
 	if numSpans > curSpan || len(sc.LayerOps) == 0 {
 		dst.Passes = append(dst.Passes, RDGPass{Kind: RDGPassMainRender, SpanStart: curSpan, SpanCount: numSpans - curSpan, LayerOpIdx: -1, TargetIdx: -1, SecondaryTargetIdx: -1})
 	}
+	c.coalesceScratchPasses(dst)
 }
-
+func padRectIf(enable bool, r geom.RectF, pad uint16) geom.RectF {
+	if !enable || pad == 0 {
+		return r
+	}
+	p := float64(pad)
+	return geom.RectF{X: r.X - p, Y: r.Y - p, W: r.W + 2*p, H: r.H + 2*p}
+}
+func (c *RDGCompiler) coalesceScratchPasses(dst *RDGPlan) {
+	ps := dst.Passes
+	for i := 0; i+3 < len(ps); i++ {
+		j := i
+		for ; j+1 < len(ps) && ps[j].Kind == RDGPassMainRender && ps[j].TargetIdx >= 0 && ps[j].SecondaryTargetIdx < 0 && !dst.Targets[ps[j].TargetIdx].Memoryless && ps[j+1].Kind == RDGPassScratchGroup && ps[j+1].TargetIdx == ps[j].TargetIdx && ps[j+1].SecondaryTargetIdx < 0; j += 2 {
+			a, overlap := ps[j+1].CopyROI, false
+			for k := i + 1; k < j && !overlap; k += 2 {
+				b := ps[k].CopyROI
+				overlap = a.X < b.X+b.W && a.X+a.W > b.X && a.Y < b.Y+b.H && a.Y+a.H > b.Y
+			}
+			if overlap {
+				break
+			}
+		}
+		if j-i >= 4 {
+			c.tmpPasses = c.tmpPasses[:0]
+			for k := i; k < j; k += 2 {
+				c.tmpPasses = append(c.tmpPasses, ps[k])
+			}
+			for k := i + 1; k < j; k += 2 {
+				c.tmpPasses = append(c.tmpPasses, ps[k])
+			}
+			copy(ps[i:j], c.tmpPasses)
+			i = j - 1
+		}
+	}
+}
 func clampAndPixels(r, bounds geom.RectF, scale float32) (geom.RectF, uint32, uint32) {
 	if r.W <= 0 || r.H <= 0 {
 		return geom.RectF{}, 0, 0

@@ -65,13 +65,16 @@ func TestPassADepthBiasMonotonicity(t *testing.T) {
 	for _, seq := range []uint32{0, 1, 2, 1000, 50000, 99998, 99999} {
 		zA := PassADepth(seq, total)
 		zB := PassBDepth(seq, total)
-		if !(zA > zB) {
-			t.Fatalf("seq=%d: PassADepth(%v) must be strictly > PassBDepth(%v)", seq, zA, zB)
+		if !(zA < zB) {
+			t.Fatalf("seq=%d: PassADepth(%v) must be strictly < PassBDepth(%v)", seq, zA, zB)
+		}
+		if zA <= 0 {
+			t.Fatalf("seq=%d: PassADepth(%v) must remain > 0", seq, zA)
 		}
 		if seq+1 < total {
-			nextA := PassADepth(seq+1, total)
-			if !(zB > nextA) {
-				t.Fatalf("seq=%d: PassBDepth(%v) must be strictly > next PassADepth(%v)", seq, zB, nextA)
+			nextB := PassBDepth(seq+1, total)
+			if !(nextB < zA) {
+				t.Fatalf("seq=%d: next PassBDepth(%v) must be strictly < PassADepth(%v)", seq, nextB, zA)
 			}
 		}
 	}
