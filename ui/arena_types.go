@@ -646,6 +646,8 @@ type coldTextExtra struct {
 	encodedSpans string
 	hitSpans     []textHitSpan
 	st           *State[string]
+	src          *text.Source
+	srcVer       uint64
 	deferredLayer   scene.LayerID
 	scrollAnc       NodeID
 	deferredIdx     uint32

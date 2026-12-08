@@ -392,12 +392,13 @@ func handleCommonEditKeyDown(
 }
 
 type textAccessConfig struct {
-	buf          *TextBuffer
-	purpose      input.TextInputPurpose
-	disabled     bool
-	readOnly     bool
-	invalid      bool
-	multiline    bool
+	buf           *TextBuffer
+	purpose       input.TextInputPurpose
+	disabled      bool
+	readOnly      bool
+	invalid       bool
+	multiline     bool
+	accessEnabled bool
 	label        string
 	placeholder  string
 	description  string
@@ -434,11 +435,15 @@ func buildTextAccess(cfg textAccessConfig) ui.Access {
 	if !cfg.disabled && !cfg.readOnly {
 		actions |= input.ActionSetValue
 	}
-	val := cfg.buf.Text()
-	if states&input.AccessPassword != 0 {
-		val = cfg.buf.DisplayText()
+	var val string
+	var rs [2]int
+	if cfg.accessEnabled {
+		val = cfg.buf.Text()
+		if states&input.AccessPassword != 0 {
+			val = cfg.buf.DisplayText()
+		}
+		rs = cfg.buf.RuneSelection()
 	}
-	rs := cfg.buf.RuneSelection()
 	return ui.Access{
 		Role:         input.RoleTextField,
 		Label:        cfg.label,
@@ -595,12 +600,13 @@ func TextInput(c *ui.Ctx, value *ui.State[string], opts ...TextInputOpts) ui.Han
 
 	ctrl.accessOn = c.Env().AccessibilityOn
 	accessCfg := textAccessConfig{
-		buf:          buf,
-		purpose:      purpose,
-		disabled:     o.Disabled,
-		readOnly:     o.ReadOnly,
-		invalid:      o.Invalid,
-		multiline:    false,
+		buf:           buf,
+		purpose:       purpose,
+		disabled:      o.Disabled,
+		readOnly:      o.ReadOnly,
+		invalid:       o.Invalid,
+		multiline:     false,
+		accessEnabled: ctrl.accessOn,
 		label:        o.Label,
 		placeholder:  o.Placeholder,
 		description:  o.Description,
@@ -653,6 +659,7 @@ func TextInput(c *ui.Ctx, value *ui.State[string], opts ...TextInputOpts) ui.Han
 			ctrl.ensureSingleLineCaretVisible()
 			if o.Render == nil && ctrl.accessOn && (!prevHad || prevBounds != bounds) {
 				cfg := accessCfg
+				cfg.accessEnabled = ctrl.accessOn
 				cfg.lineBoxes = buf.LineBoxes(bounds.X, bounds.Y)
 				h.Access(buildTextAccess(cfg))
 			}
@@ -731,6 +738,7 @@ func TextInput(c *ui.Ctx, value *ui.State[string], opts ...TextInputOpts) ui.Han
 				ctrl.lastBuildScale = textScale
 				ctrl.lastBuildAccess = ctrl.accessOn
 				cfg := accessCfg
+				cfg.accessEnabled = ctrl.accessOn
 				if ctrl.accessOn && ctrl.hasRootBounds {
 					cfg.lineBoxes = buf.LineBoxes(ctrl.rootBounds.X, ctrl.rootBounds.Y)
 				}

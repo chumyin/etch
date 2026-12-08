@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"unicode/utf16"
+	"unicode/utf8"
 
 	"github.com/ekesti/etch/gfx/text"
 	"github.com/ekesti/etch/sys/input"
@@ -26,11 +27,17 @@ const (
 	editOther
 )
 
-type undoSnapshot struct {
-	units    []uint16
-	anchor   int
-	caret    int
-	affinity text.Affinity
+type undoDelta struct {
+	pos          int
+	oldUnits     []uint16
+	newUnits     []uint16
+	prevAnchor   int
+	prevCaret    int
+	prevAffinity text.Affinity
+	nextAnchor   int
+	nextCaret    int
+	nextAffinity text.Affinity
+	txGroup      uint64
 }
 
 // TextBuffer is a headless UTF-16/rune text editing controller implementing
@@ -53,27 +60,33 @@ type TextBuffer struct {
 
 	marked         input.TextRange
 	hasMarked      bool
-	preMarkSnap    undoSnapshot
-	hasPreMarkSnap bool
+	hasPreMark     bool
+	preMarkPos     int
+	preMarkCurLen  int
+	preMarkOld     []uint16
+	preMarkAnchor  int
+	preMarkCaret   int
+	preMarkAff     text.Affinity
 
 	preferredX    float32
 	hasPreferredX bool
 	preferredCol  int
 
-	undoStack     []undoSnapshot
-	redoStack     []undoSnapshot
+	undoStack     []undoDelta
+	redoStack     []undoDelta
+	txPending     []undoDelta
 	lastEditKind  editKind
 	lastEditCaret int
 	txDepth       int
-	txBase        undoSnapshot
-	txMutated     bool
+	txSeq         uint64
+	activeTxGroup uint64
 
 	layout          *text.Layout
 	layoutDirty     bool
 	shaper          func(displayText string) *text.Layout
 	doc             *text.DocLayout
+	docSrc          *text.Source
 	docDirty        bool
-	docText         string
 	docParams       text.Params
 	docSys          *text.System
 	docParamsFn     func() text.Params
@@ -87,12 +100,13 @@ type TextBuffer struct {
 	boundsValid     bool
 	cachedText      string
 	cachedTextValid bool
+	useSourceView   bool
 	bound           *ui.State[string]
-	displayState *ui.State[string]
-	rev          *ui.State[uint64]
-	placeholder  string
-	lastSynced   string
-	hasSynced    bool
+	displayState    *ui.State[string]
+	rev             *ui.State[uint64]
+	placeholder     string
+	lastSynced      string
+	hasSynced       bool
 }
 
 // NewTextBuffer constructs a detached TextBuffer initialized with text and caret at end.
@@ -234,10 +248,14 @@ func (b *TextBuffer) ensureBoundaries() *text.Boundaries {
 
 // UTF16ToRune converts a UTF-16 code unit offset in b to a rune index.
 func (b *TextBuffer) UTF16ToRune(utf16Idx int) int {
-	utf16Idx = snapUTF16Down(b.units, b.clamp(utf16Idx))
+	i := max(0, min(utf16Idx, len(b.units)))
+	if len(b.units) == len(b.runes) {
+		return i
+	}
+	i = snapUTF16Down(b.units, i)
 	r := 0
-	for i := 0; i < utf16Idx; r++ {
-		i = utf16NextRune(b.units, i)
+	for k := 0; k < i; r++ {
+		k = utf16NextRune(b.units, k)
 	}
 	return r
 }
@@ -249,6 +267,9 @@ func (b *TextBuffer) RuneToUTF16(runeIdx int) int {
 	}
 	if runeIdx >= len(b.runes) {
 		return len(b.units)
+	}
+	if len(b.units) == len(b.runes) {
+		return runeIdx
 	}
 	u := 0
 	for i := 0; i < runeIdx && i < len(b.runes); i++ {
@@ -357,65 +378,195 @@ func truncateRunes(s string, maxRunes int) string {
 	return s
 }
 
-func (b *TextBuffer) snapshot() undoSnapshot {
-	return undoSnapshot{
-		units:    slices.Clone(b.units),
-		anchor:   b.anchor,
-		caret:    b.caret,
-		affinity: b.affinity,
+func (b *TextBuffer) ensureDocSource() *text.Source {
+	if b.docSrc == nil {
+		b.docSrc = text.NewSource(b.Text())
 	}
+	return b.docSrc
 }
 
-func (b *TextBuffer) restoreSnapshot(s undoSnapshot) {
-	b.units = slices.Clone(s.units)
-	b.rebuildRunes()
-	b.anchor = b.clamp(s.anchor)
-	b.caret = b.clamp(s.caret)
-	b.affinity = s.affinity
-	b.hasMarked = false
-	b.marked = input.TextRange{}
-	b.hasPreMarkSnap = false
-	b.preMarkSnap = undoSnapshot{}
-	b.hasPreferredX = false
-	b.preferredCol = -1
-	b.lastEditKind = editNone
+func (b *TextBuffer) clearPreMark() {
+	b.hasPreMark = false
+	b.preMarkPos = 0
+	b.preMarkCurLen = 0
+	b.preMarkOld = nil
 }
 
-func (b *TextBuffer) pushUndo(snap undoSnapshot) {
-	maxU := b.effectiveMaxUndo()
-	if maxU <= 0 {
-		return
+func decodeUTF16RunesTo(dst []rune, u []uint16) []rune {
+	if len(u) == 0 {
+		return dst[:0]
 	}
-	b.undoStack = append(b.undoStack, snap)
-	if len(b.undoStack) > maxU {
-		drop := len(b.undoStack) - maxU
-		b.undoStack = append(b.undoStack[:0], b.undoStack[drop:]...)
+	bmp := true
+	for _, v := range u {
+		if v >= 0xD800 && v <= 0xDFFF {
+			bmp = false
+			break
+		}
 	}
-	b.redoStack = b.redoStack[:0]
+	if bmp {
+		if cap(dst) < len(u) {
+			dst = make([]rune, len(u))
+		} else {
+			dst = dst[:len(u)]
+		}
+		for i, v := range u {
+			dst[i] = rune(v)
+		}
+		return dst
+	}
+	return utf16.Decode(u)
 }
 
-func (b *TextBuffer) recordUndoBeforeEdit(kind editKind) {
-	if b.txDepth > 0 {
-		b.txMutated = true
-		return
+func (b *TextBuffer) applySplice(a, e int, ins []uint16, insRunes []rune, insStr string) {
+	var ra, re int
+	if len(b.units) == len(b.runes) {
+		ra, re = a, e
+	} else {
+		ra = countRunesUTF16(b.units[:a])
+		re = ra + countRunesUTF16(b.units[a:e])
 	}
+	var stackRunes [16]rune
+	if len(ins) > 0 && len(insRunes) == 0 {
+		insRunes = decodeUTF16RunesTo(stackRunes[:0], ins)
+	}
+	b.units = slices.Replace(b.units, a, e, ins...)
+	b.runes = slices.Replace(b.runes, ra, re, insRunes...)
+	if b.docSrc != nil || b.doc != nil {
+		if len(ins) > 0 && insStr == "" {
+			insStr = string(insRunes)
+		}
+		if b.docSrc != nil {
+			b.docSrc.EditUTF16(a, e-a, insStr)
+		}
+		if b.doc != nil {
+			b.doc.Source().EditUTF16(a, e-a, insStr)
+		}
+	}
+	b.boundsValid = false
+	b.cachedTextValid = false
+	b.invalidateLayout()
+}
+
+func encodeStringParts(txt string, rScratch *[4]rune, uScratch *[4]uint16) ([]rune, []uint16) {
+	if txt == "" {
+		return nil, nil
+	}
+	if len(txt) <= 4 {
+		r, sz := utf8.DecodeRuneInString(txt)
+		if sz == len(txt) {
+			rScratch[0] = r
+			if r <= 0xFFFF {
+				uScratch[0] = uint16(r)
+				return rScratch[:1], uScratch[:1]
+			}
+			r1, r2 := utf16.EncodeRune(r)
+			uScratch[0], uScratch[1] = uint16(r1), uint16(r2)
+			return rScratch[:1], uScratch[:2]
+		}
+	}
+	rs := []rune(txt)
+	return rs, utf16.Encode(rs)
+}
+
+func (b *TextBuffer) recordEditDelta(a, e int, ins []uint16, nextAnchor, nextCaret int, nextAff text.Affinity, kind editKind) {
 	if b.effectiveMaxUndo() <= 0 {
+		b.lastEditKind = editNone
 		return
 	}
-	coalesce := false
-	if (kind == editInsert || kind == editBackspace || kind == editDelete) &&
+	if b.txDepth == 0 &&
+		(kind == editInsert || kind == editBackspace || kind == editDelete) &&
 		b.lastEditKind == kind &&
 		b.anchor == b.caret &&
 		b.caret == b.lastEditCaret &&
 		len(b.undoStack) > 0 {
-		coalesce = true
+		top := &b.undoStack[len(b.undoStack)-1]
+		if top.txGroup == 0 {
+			switch kind {
+			case editInsert:
+				if a == e && len(top.oldUnits) == 0 && a == top.pos+len(top.newUnits) {
+					top.newUnits = append(top.newUnits, ins...)
+					top.nextAnchor = nextAnchor
+					top.nextCaret = nextCaret
+					top.nextAffinity = nextAff
+					b.redoStack = b.redoStack[:0]
+					b.lastEditKind = kind
+					return
+				}
+			case editBackspace:
+				if len(ins) == 0 && len(top.newUnits) == 0 && e == top.pos && a < e {
+					delLen := e - a
+					oldLen := len(top.oldUnits)
+					if cap(top.oldUnits) < oldLen+delLen {
+						grown := make([]uint16, oldLen+delLen, max(oldLen*2, oldLen+delLen, 16))
+						copy(grown[delLen:], top.oldUnits)
+						copy(grown[:delLen], b.units[a:e])
+						top.oldUnits = grown
+					} else {
+						top.oldUnits = top.oldUnits[:oldLen+delLen]
+						copy(top.oldUnits[delLen:], top.oldUnits[:oldLen])
+						copy(top.oldUnits[:delLen], b.units[a:e])
+					}
+					top.pos = a
+					top.nextAnchor = nextAnchor
+					top.nextCaret = nextCaret
+					top.nextAffinity = nextAff
+					b.redoStack = b.redoStack[:0]
+					b.lastEditKind = kind
+					return
+				}
+			case editDelete:
+				if len(ins) == 0 && len(top.newUnits) == 0 && a == top.pos && a < e {
+					top.oldUnits = append(top.oldUnits, b.units[a:e]...)
+					top.nextAnchor = nextAnchor
+					top.nextCaret = nextCaret
+					top.nextAffinity = nextAff
+					b.redoStack = b.redoStack[:0]
+					b.lastEditKind = kind
+					return
+				}
+			}
+		}
 	}
-	if !coalesce {
-		b.pushUndo(b.snapshot())
-	} else {
-		b.redoStack = b.redoStack[:0]
+	var oldU []uint16
+	if e > a {
+		oldU = slices.Clone(b.units[a:e])
 	}
+	var newU []uint16
+	if len(ins) > 0 {
+		newU = slices.Clone(ins)
+	}
+	b.pushUndo(undoDelta{
+		pos:          a,
+		oldUnits:     oldU,
+		newUnits:     newU,
+		prevAnchor:   b.anchor,
+		prevCaret:    b.caret,
+		prevAffinity: b.affinity,
+		nextAnchor:   nextAnchor,
+		nextCaret:    nextCaret,
+		nextAffinity: nextAff,
+		txGroup:      b.activeTxGroup,
+	})
 	b.lastEditKind = kind
+}
+
+func (b *TextBuffer) pushUndo(d undoDelta) {
+	maxU := b.effectiveMaxUndo()
+	if maxU <= 0 {
+		return
+	}
+	if b.txDepth > 0 {
+		b.txPending = append(b.txPending, d)
+		return
+	}
+	b.undoStack = append(b.undoStack, d)
+	if len(b.undoStack) > maxU {
+		drop := len(b.undoStack) - maxU
+		copy(b.undoStack, b.undoStack[drop:])
+		clear(b.undoStack[maxU:])
+		b.undoStack = b.undoStack[:maxU]
+	}
+	b.redoStack = b.redoStack[:0]
 }
 
 // BeginTransaction groups subsequent edits into a single undo entry until a
@@ -423,8 +574,13 @@ func (b *TextBuffer) recordUndoBeforeEdit(kind editKind) {
 func (b *TextBuffer) BeginTransaction() {
 	b.txDepth++
 	if b.txDepth == 1 {
-		b.txBase = b.snapshot()
-		b.txMutated = false
+		b.txSeq++
+		if b.txSeq == 0 {
+			b.txSeq = 1
+		}
+		b.activeTxGroup = b.txSeq
+		b.txPending = b.txPending[:0]
+		b.lastEditKind = editNone
 	}
 }
 
@@ -434,18 +590,27 @@ func (b *TextBuffer) breakCoalescing() {
 	}
 }
 
-// CommitHistory closes an active transaction (pushing one undo snapshot if text
-// changed) or, outside a transaction, breaks edit coalescing so the next edit
-// starts a fresh undo snapshot.
+// CommitHistory closes an active transaction (combining its deltas into one undo
+// step) or, outside a transaction, breaks edit coalescing so the next edit
+// starts a fresh undo delta.
 func (b *TextBuffer) CommitHistory() {
 	if b.txDepth > 0 {
 		b.txDepth--
 		if b.txDepth == 0 {
-			if b.txMutated && !slices.Equal(b.txBase.units, b.units) {
-				b.pushUndo(b.txBase)
+			maxU := b.effectiveMaxUndo()
+			if maxU > 0 && len(b.txPending) > 0 {
+				b.undoStack = append(b.undoStack, b.txPending...)
+				if len(b.undoStack) > maxU && len(b.txPending) < maxU {
+					drop := len(b.undoStack) - maxU
+					copy(b.undoStack, b.undoStack[drop:])
+					clear(b.undoStack[maxU:])
+					b.undoStack = b.undoStack[:maxU]
+				}
+				b.redoStack = b.redoStack[:0]
 			}
-			b.txBase = undoSnapshot{}
-			b.txMutated = false
+			clear(b.txPending)
+			b.txPending = b.txPending[:0]
+			b.activeTxGroup = 0
 			b.lastEditKind = editNone
 		}
 		return
@@ -453,10 +618,10 @@ func (b *TextBuffer) CommitHistory() {
 	b.lastEditKind = editNone
 }
 
-// CanUndo reports whether an undo snapshot is available.
+// CanUndo reports whether an undo delta is available.
 func (b *TextBuffer) CanUndo() bool { return len(b.undoStack) > 0 }
 
-// CanRedo reports whether a redo snapshot is available.
+// CanRedo reports whether a redo delta is available.
 func (b *TextBuffer) CanRedo() bool { return len(b.redoStack) > 0 }
 
 // Undo reverts the most recent edit or transaction.
@@ -465,15 +630,38 @@ func (b *TextBuffer) Undo() bool {
 		return false
 	}
 	if b.txDepth > 0 {
+		maxU := b.effectiveMaxUndo()
+		if maxU > 0 && len(b.txPending) > 0 {
+			b.undoStack = append(b.undoStack, b.txPending...)
+		}
+		clear(b.txPending)
+		b.txPending = b.txPending[:0]
 		b.txDepth = 0
-		b.txBase = undoSnapshot{}
-		b.txMutated = false
+		b.activeTxGroup = 0
 	}
-	b.redoStack = append(b.redoStack, b.snapshot())
-	top := b.undoStack[len(b.undoStack)-1]
-	b.undoStack[len(b.undoStack)-1] = undoSnapshot{}
-	b.undoStack = b.undoStack[:len(b.undoStack)-1]
-	b.restoreSnapshot(top)
+	grp := b.undoStack[len(b.undoStack)-1].txGroup
+	for len(b.undoStack) > 0 {
+		top := b.undoStack[len(b.undoStack)-1]
+		if grp != 0 && top.txGroup != grp {
+			break
+		}
+		b.undoStack[len(b.undoStack)-1] = undoDelta{}
+		b.undoStack = b.undoStack[:len(b.undoStack)-1]
+		b.redoStack = append(b.redoStack, top)
+		b.applySplice(top.pos, top.pos+len(top.newUnits), top.oldUnits, nil, "")
+		b.anchor = b.clamp(top.prevAnchor)
+		b.caret = b.clamp(top.prevCaret)
+		b.affinity = top.prevAffinity
+		if grp == 0 {
+			break
+		}
+	}
+	b.hasMarked = false
+	b.marked = input.TextRange{}
+	b.clearPreMark()
+	b.hasPreferredX = false
+	b.preferredCol = -1
+	b.lastEditKind = editNone
 	b.publish(true)
 	return true
 }
@@ -484,39 +672,70 @@ func (b *TextBuffer) Redo() bool {
 		return false
 	}
 	if b.txDepth > 0 {
+		maxU := b.effectiveMaxUndo()
+		if maxU > 0 && len(b.txPending) > 0 {
+			b.undoStack = append(b.undoStack, b.txPending...)
+		}
+		clear(b.txPending)
+		b.txPending = b.txPending[:0]
 		b.txDepth = 0
-		b.txBase = undoSnapshot{}
-		b.txMutated = false
+		b.activeTxGroup = 0
 	}
-	b.pushUndoRaw(b.snapshot())
-	top := b.redoStack[len(b.redoStack)-1]
-	b.redoStack[len(b.redoStack)-1] = undoSnapshot{}
-	b.redoStack = b.redoStack[:len(b.redoStack)-1]
-	b.restoreSnapshot(top)
+	grp := b.redoStack[len(b.redoStack)-1].txGroup
+	for len(b.redoStack) > 0 {
+		top := b.redoStack[len(b.redoStack)-1]
+		if grp != 0 && top.txGroup != grp {
+			break
+		}
+		b.redoStack[len(b.redoStack)-1] = undoDelta{}
+		b.redoStack = b.redoStack[:len(b.redoStack)-1]
+		b.pushUndoRaw(top)
+		b.applySplice(top.pos, top.pos+len(top.oldUnits), top.newUnits, nil, "")
+		b.anchor = b.clamp(top.nextAnchor)
+		b.caret = b.clamp(top.nextCaret)
+		b.affinity = top.nextAffinity
+		if grp == 0 {
+			break
+		}
+	}
+	b.hasMarked = false
+	b.marked = input.TextRange{}
+	b.clearPreMark()
+	b.hasPreferredX = false
+	b.preferredCol = -1
+	b.lastEditKind = editNone
 	b.publish(true)
 	return true
 }
 
-func (b *TextBuffer) pushUndoRaw(snap undoSnapshot) {
+func (b *TextBuffer) pushUndoRaw(d undoDelta) {
 	maxU := b.effectiveMaxUndo()
 	if maxU <= 0 {
 		return
 	}
-	b.undoStack = append(b.undoStack, snap)
+	b.undoStack = append(b.undoStack, d)
 	if len(b.undoStack) > maxU {
 		drop := len(b.undoStack) - maxU
-		b.undoStack = append(b.undoStack[:0], b.undoStack[drop:]...)
+		copy(b.undoStack, b.undoStack[drop:])
+		clear(b.undoStack[maxU:])
+		b.undoStack = b.undoStack[:maxU]
 	}
 }
 
 func (b *TextBuffer) publish(notify bool) {
+	if b.useSourceView && b.bound == nil && (!notify || b.OnChange == nil) {
+		b.bumpRev()
+		return
+	}
 	cur := b.Text()
 	b.lastSynced = cur
 	b.hasSynced = true
 	if b.bound != nil && b.bound.Peek() != cur {
 		b.bound.Set(cur)
 	}
-	b.syncDisplayState()
+	if !b.useSourceView {
+		b.syncDisplayState()
+	}
 	b.bumpRev()
 	if notify && b.OnChange != nil {
 		b.OnChange(cur)
@@ -546,23 +765,28 @@ func (b *TextBuffer) BindState(st *ui.State[string]) {
 // when external code changes the state value.
 func (b *TextBuffer) SyncFromState(placeholder string) {
 	b.placeholder = placeholder
+	changedExt := false
 	if b.bound != nil {
 		ext := b.bound.Peek()
 		if !b.hasSynced || ext != b.lastSynced {
+			changedExt = true
 			norm := b.normalizeInput(ext)
 			if b.MaxLength > 0 {
 				norm = truncateRunes(norm, b.MaxLength)
 			}
 			b.units = utf16.Encode([]rune(norm))
 			b.rebuildRunes()
+			if b.docSrc != nil {
+				b.docSrc.EditUTF16(0, b.docSrc.UTF16Len(), norm)
+			}
+			b.doc = nil
 			n := len(b.units)
 			b.anchor = n
 			b.caret = n
 			b.affinity = text.Downstream
 			b.hasMarked = false
 			b.marked = input.TextRange{}
-			b.hasPreMarkSnap = false
-			b.preMarkSnap = undoSnapshot{}
+			b.clearPreMark()
 			b.hasPreferredX = false
 			b.preferredCol = -1
 			b.lastEditKind = editNone
@@ -570,7 +794,9 @@ func (b *TextBuffer) SyncFromState(placeholder string) {
 			b.hasSynced = true
 		}
 	}
-	b.syncDisplayState()
+	if !b.useSourceView || changedExt {
+		b.syncDisplayState()
+	}
 }
 
 // SetText replaces the buffer contents programmatically and resets selection to end.
@@ -581,18 +807,27 @@ func (b *TextBuffer) SetText(v string) {
 	}
 	b.units = utf16.Encode([]rune(v))
 	b.rebuildRunes()
+	if b.docSrc != nil {
+		b.docSrc.EditUTF16(0, b.docSrc.UTF16Len(), v)
+	}
+	b.doc = nil
 	n := len(b.units)
 	b.anchor = n
 	b.caret = n
 	b.affinity = text.Downstream
 	b.hasMarked = false
 	b.marked = input.TextRange{}
-	b.hasPreMarkSnap = false
-	b.preMarkSnap = undoSnapshot{}
+	b.clearPreMark()
 	b.hasPreferredX = false
 	b.preferredCol = -1
+	clear(b.undoStack)
 	b.undoStack = b.undoStack[:0]
+	clear(b.redoStack)
 	b.redoStack = b.redoStack[:0]
+	clear(b.txPending)
+	b.txPending = b.txPending[:0]
+	b.txDepth = 0
+	b.activeTxGroup = 0
 	b.lastEditKind = editNone
 	b.publish(true)
 }
@@ -601,6 +836,10 @@ func (b *TextBuffer) SetText(v string) {
 func (b *TextBuffer) Clear() {
 	b.units = b.units[:0]
 	b.runes = b.runes[:0]
+	if b.docSrc != nil {
+		b.docSrc.EditUTF16(0, b.docSrc.UTF16Len(), "")
+	}
+	b.doc = nil
 	b.boundsValid = false
 	b.cachedText = ""
 	b.cachedTextValid = false
@@ -610,12 +849,17 @@ func (b *TextBuffer) Clear() {
 	b.affinity = text.Downstream
 	b.hasMarked = false
 	b.marked = input.TextRange{}
-	b.hasPreMarkSnap = false
-	b.preMarkSnap = undoSnapshot{}
+	b.clearPreMark()
 	b.hasPreferredX = false
 	b.preferredCol = -1
+	clear(b.undoStack)
 	b.undoStack = b.undoStack[:0]
+	clear(b.redoStack)
 	b.redoStack = b.redoStack[:0]
+	clear(b.txPending)
+	b.txPending = b.txPending[:0]
+	b.txDepth = 0
+	b.activeTxGroup = 0
 	b.lastEditKind = editNone
 	b.publish(true)
 }
@@ -671,25 +915,21 @@ func (b *TextBuffer) usableDocLayout() *text.DocLayout {
 	if !b.Multiline || b.MaskChar != 0 || b.docSys == nil || b.docParamsFn == nil {
 		return nil
 	}
-	disp := b.Text()
-	if len(disp) < docLayoutThresholdBytes || !strings.ContainsRune(disp, '\n') {
+	if len(b.units) < docLayoutThresholdBytes || !slices.Contains(b.runes, '\n') {
 		b.doc = nil
-		b.docText = ""
 		return nil
 	}
 	p := b.docParamsFn()
 	if b.doc == nil || b.docParams != p {
 		pInit := p
-		pInit.Text = disp
+		pInit.Text = b.Text()
 		b.doc = text.NewDocLayout(b.docSys, pInit, nil)
 		b.docParams = p
-		b.docText = disp
 		b.docDirty = false
 		return b.doc
 	}
-	if b.docDirty || b.docText != disp {
-		b.doc.ApplyStringDiff(b.docText, disp)
-		b.docText = disp
+	if b.docDirty {
+		b.doc.SyncSource()
 		b.docDirty = false
 	}
 	return b.doc

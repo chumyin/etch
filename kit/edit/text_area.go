@@ -211,12 +211,13 @@ func TextArea(c *ui.Ctx, value *ui.State[string], opts ...TextAreaOpts) ui.Handl
 
 	ctrl.accessOn = c.Env().AccessibilityOn
 	accessCfg := textAccessConfig{
-		buf:          buf,
-		purpose:      input.TextPurposeMultiline,
-		disabled:     o.Disabled,
-		readOnly:     o.ReadOnly,
-		invalid:      o.Invalid,
-		multiline:    true,
+		buf:           buf,
+		purpose:       input.TextPurposeMultiline,
+		disabled:      o.Disabled,
+		readOnly:      o.ReadOnly,
+		invalid:       o.Invalid,
+		multiline:     true,
+		accessEnabled: ctrl.accessOn,
 		label:        o.Label,
 		placeholder:  o.Placeholder,
 		description:  o.Description,
@@ -287,6 +288,7 @@ func TextArea(c *ui.Ctx, value *ui.State[string], opts ...TextAreaOpts) ui.Handl
 			}
 			if o.Render == nil && ctrl.accessOn && (!prevHad || prevBounds != bounds) {
 				cfg := accessCfg
+				cfg.accessEnabled = ctrl.accessOn
 				cfg.lineBoxes = buf.LineBoxes(bounds.X, bounds.Y)
 				h.Access(buildTextAccess(cfg))
 			}
@@ -399,16 +401,17 @@ func TextArea(c *ui.Ctx, value *ui.State[string], opts ...TextAreaOpts) ui.Handl
 				ctrl.lastBuildScale = textScale
 				ctrl.lastBuildAccess = ctrl.accessOn
 				cfg := accessCfg
+				cfg.accessEnabled = ctrl.accessOn
 				if ctrl.accessOn && ctrl.hasRootBounds {
 					cfg.lineBoxes = buf.LineBoxes(ctrl.rootBounds.X, ctrl.rootBounds.Y)
 				}
 				h.Access(buildTextAccess(cfg))
 
-				disp := buf.DisplayText()
 				empty := buf.RuneCount() == 0
 				focused := fieldRef.IsFocused()
 
 				if o.Render != nil {
+					disp := buf.DisplayText()
 					marked, hasMarked := buf.MarkedRange()
 					ox, oy := ctrl.rootBounds.X, ctrl.rootBounds.Y
 					o.Render(c, TextAreaRenderState{
@@ -435,12 +438,22 @@ func TextArea(c *ui.Ctx, value *ui.State[string], opts ...TextAreaOpts) ui.Handl
 					return
 				}
 
-				th := ui.TextState(c, buf.displayState, o.Style).
-					OnLayout(func(bounds, _ geom.RectF) {
-						ctrl.textBounds = bounds
-						ctrl.hasTextBounds = true
-						ctrl.updateOrigin()
-					})
+				var th ui.Handle
+				if buf.Multiline && buf.MaskChar == 0 && buf.Len() >= 4096 {
+					buf.useSourceView = true
+					th = ui.TextSource(c, buf.ensureDocSource(), o.Style)
+				} else {
+					if buf.useSourceView {
+						buf.useSourceView = false
+						buf.syncDisplayState()
+					}
+					th = ui.TextState(c, buf.displayState, o.Style)
+				}
+				th = th.OnLayout(func(bounds, _ geom.RectF) {
+					ctrl.textBounds = bounds
+					ctrl.hasTextBounds = true
+					ctrl.updateOrigin()
+				})
 				if o.NoWrap {
 					th = th.NoWrap()
 				}

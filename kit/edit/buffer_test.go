@@ -1,12 +1,14 @@
 package edit_test
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/ekesti/etch/gfx/text"
 	"github.com/ekesti/etch/kit/edit"
 	"github.com/ekesti/etch/sys/input"
 	"github.com/ekesti/etch/ui"
+	"github.com/ekesti/etch/ui/uitest"
 )
 
 func TestTextBufferUTF16AndEmojiEditing(t *testing.T) {
@@ -285,5 +287,113 @@ func TestTextBufferMultilineShapedLayoutAndLineBoxes(t *testing.T) {
 	bd.SetSelectionRunes(7, 2)
 	if a, k := bd.DirectedRuneSelection(); a != 7 || k != 2 {
 		t.Fatalf("reversed DirectedRuneSelection = (%d,%d), want (7,2)", a, k)
+	}
+}
+
+func TestTextBufferDeltaUndoCoalesceIMEAndLowAlloc64K(t *testing.T) {
+	// Delta undo/redo across coalesced inserts, backspaces, deletes, and IME.
+	b := edit.NewTextBuffer("hello world")
+	b.SetSelection(5, 5)
+	b.Insert("!")
+	b.Insert("?")
+	if b.Text() != "hello!? world" {
+		t.Fatalf("coalesced insert = %q", b.Text())
+	}
+	b.CommitHistory()
+	b.SetSelection(13, 13)
+	b.Backspace()
+	b.Backspace()
+	if b.Text() != "hello!? wor" {
+		t.Fatalf("coalesced backspace = %q", b.Text())
+	}
+	b.CommitHistory()
+	b.SetSelection(0, 0)
+	b.DeleteForward()
+	b.DeleteForward()
+	if b.Text() != "llo!? wor" {
+		t.Fatalf("coalesced delete = %q", b.Text())
+	}
+	if !b.Undo() || b.Text() != "hello!? wor" {
+		t.Fatalf("undo delete = %q", b.Text())
+	}
+	if !b.Undo() || b.Text() != "hello!? world" {
+		t.Fatalf("undo backspace = %q", b.Text())
+	}
+	if !b.Undo() || b.Text() != "hello world" {
+		t.Fatalf("undo insert = %q", b.Text())
+	}
+	if !b.Redo() || b.Text() != "hello!? world" {
+		t.Fatalf("redo insert = %q", b.Text())
+	}
+
+	// IME pre-mark composition over an existing selection.
+	b.SetSelection(8, 13) // "world"
+	b.SetMarkedText(nil, "ni", input.TextRange{Start: 2, End: 2})
+	b.SetMarkedText(nil, "nih", input.TextRange{Start: 3, End: 3})
+	b.ReplaceText(nil, "你")
+	if b.Text() != "hello!? 你" {
+		t.Fatalf("after IME commit = %q", b.Text())
+	}
+	if !b.Undo() || b.Text() != "hello!? world" {
+		t.Fatalf("after IME undo = %q", b.Text())
+	}
+	if !b.Redo() || b.Text() != "hello!? 你" {
+		t.Fatalf("after IME redo = %q", b.Text())
+	}
+
+	// 64 KiB buffer edit must allocate O(1) rather than cloning the whole buffer.
+	big := edit.NewTextBuffer(strings.Repeat("日本語テストabcd\n", 4096))
+	big.Multiline = true
+	mid := big.Len() / 2
+	big.SetSelection(mid, mid)
+	allocs := testing.AllocsPerRun(20, func() {
+		big.Insert("x")
+		big.Backspace()
+	})
+	if allocs > 6 {
+		t.Fatalf("64KiB edit+backspace allocs = %.1f, want <= 6 (O(1) delta undo)", allocs)
+	}
+}
+
+func TestTextSourceUIAndTextAreaLargeDoc(t *testing.T) {
+	t.Parallel()
+	src := text.NewSource("hello\nworld")
+	rev := ui.NewState[uint64](0)
+	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+		_ = rev.Get(c)
+		ui.TextSource(c, src)
+	}, uitest.TestViewOptions{Width: 300, Height: 120, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatalf("NewTestView(TextSource): %v", err)
+	}
+	defer tv.Close()
+	tv.StepFrame(0)
+
+	src.Edit(5, 0, " wide")
+	rev.Set(1)
+	tv.StepFrame(1)
+
+	large := strings.Repeat("alpha beta gamma delta\n", 300) // > 4096 bytes
+	buf := edit.NewTextBuffer(large)
+	buf.Multiline = true
+	tvArea, err := uitest.NewTestView(func(c *ui.Ctx) {
+		edit.TextArea(c, nil, edit.TextAreaOpts{
+			Buffer: buf,
+		}).Size(ui.Px(280), ui.Px(160))
+	}, uitest.TestViewOptions{Width: 320, Height: 200, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatalf("NewTestView(TextArea large): %v", err)
+	}
+	defer tvArea.Close()
+	tvArea.StepFrame(0)
+	buf.Insert("X")
+	tvArea.StepFrame(1)
+	if !strings.HasSuffix(buf.Text(), "X") {
+		t.Fatalf("TextArea large doc suffix mismatch after edit")
+	}
+	buf.SetText("small")
+	tvArea.StepFrame(2)
+	if buf.Text() != "small" {
+		t.Fatalf("TextArea shrink fallback = %q, want small", buf.Text())
 	}
 }

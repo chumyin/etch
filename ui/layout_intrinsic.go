@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/ekesti/etch/gfx/text"
+	"github.com/ekesti/etch/rt/canvas"
 )
 
 // measureNode resolves intrinsic/constrained dimensions of id using the 4-slot LRU
@@ -526,6 +527,74 @@ func (v *View) measureTextNodeBase(id NodeID, maxW float32, rtl bool) (w, h, bas
 	}
 	params := v.textParamsForRTL(ct, maxW, rtl)
 	singleLine := false
+	var src *text.Source
+	if ex := v.coldTextExtraOf(ct); ex != nil {
+		src = ex.src
+	}
+	if src != nil {
+		if ct.block == nil {
+			if v.rt == nil || v.rt.Text == nil {
+				return 0, 0, 0
+			}
+			v.subTextShapesCold++
+			ct.lastMaxW = maxW
+			var tShape time.Time
+			if v.surf != nil && v.surf.ProbeEnabled() {
+				tShape = time.Now()
+			}
+			spec := canvas.TextBlockSpec{
+				Params:     params,
+				Source:     src,
+				JoinedRuns: true,
+			}
+			if nPool := len(v.textBlockPool); nPool > 0 {
+				tb := v.textBlockPool[nPool-1]
+				v.textBlockPool[nPool-1] = nil
+				v.textBlockPool = v.textBlockPool[:nPool-1]
+				tb.Reinit(v.surf, spec)
+				ct.block = tb
+			} else {
+				ct.block = canvas.NewTextBlock(v.surf, spec)
+			}
+			if !tShape.IsZero() {
+				v.subTextShapeNS += time.Since(tShape).Nanoseconds()
+			}
+		} else {
+			if ct.block.Source() != src {
+				v.subTextShapesCold++
+				ct.block.SetSource(src)
+			}
+			if ct.lastMaxW != maxW || ct.block.Params() != params {
+				v.subTextShapesCold++
+				ct.lastMaxW = maxW
+				var tShape time.Time
+				if v.surf != nil && v.surf.ProbeEnabled() {
+					tShape = time.Now()
+				}
+				ct.block.SetParams(params)
+				if !tShape.IsZero() {
+					v.subTextShapeNS += time.Since(tShape).Nanoseconds()
+				}
+			}
+			if ct.dirty {
+				ct.block.NotifySourceEdit()
+			}
+		}
+		w, h = ct.block.Size()
+		if !ct.block.HasContent() && h == 0 && w == 0 {
+			return 0, 0, 0
+		}
+		baseline = ct.block.FirstBaseline()
+		ct.lastMaxW = maxW
+		ct.lastMeasAvailW = maxW
+		ct.lastMeasW = w
+		ct.lastMeasH = h
+		ct.lastMeasBase = baseline
+		ct.lastMeasRTL = rtl
+		ct.lastMeasSingleLine = false
+		ct.hasMeas = true
+		return w, h, baseline
+	}
 	if ct.block == nil {
 		if v.rt == nil || v.rt.Text == nil {
 			return 0, 0, 0

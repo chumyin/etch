@@ -328,6 +328,14 @@ func (b *TextBlock) HasContent() bool {
 	return b.spec.Params.Text != ""
 }
 
+// Source returns the mutable text.Source backing b, or nil when backed by Params.Text.
+func (b *TextBlock) Source() *text.Source {
+	if b == nil {
+		return nil
+	}
+	return b.spec.Source
+}
+
 // SetSource attaches or replaces a mutable text.Source backing b.
 func (b *TextBlock) SetSource(src *text.Source) {
 	if b == nil {

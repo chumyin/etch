@@ -6,6 +6,7 @@ import (
 	"unsafe"
 
 	"github.com/ekesti/etch/gfx/geom"
+	"github.com/ekesti/etch/gfx/text"
 )
 
 // Handle is a 16 B stack value identifying a reconciled node during synchronous
@@ -109,6 +110,11 @@ func Text(c *Ctx, s string, styles ...TextStyle) Handle {
 			ex.st = nil
 			ct.invalidate()
 		}
+		if ex.src != nil {
+			ex.src = nil
+			ex.srcVer = 0
+			ct.invalidate()
+		}
 		if len(ex.spans) > 0 || len(ex.bgSpans) > 0 || len(ex.decs) > 0 || ex.encodedSpans != "" || len(ex.hitSpans) > 0 {
 			layoutChanged := ex.encodedSpans != ""
 			ex.spans = ex.spans[:0]
@@ -193,6 +199,98 @@ func TextState(c *Ctx, st *State[string], styles ...TextStyle) Handle {
 		v.markNodeDirty(h.id, nodeDirtyLayout|nodeDirtyCommit)
 	} else if ct.str != txt {
 		ct.str = txt
+		ct.invalidate()
+		v.markNodeDirty(h.id, nodeDirtyLayout|nodeDirtyCommit)
+	}
+	if ex != nil && ex.src != nil {
+		ex.src = nil
+		ex.srcVer = 0
+		ct.invalidate()
+		v.markNodeDirty(h.id, nodeDirtyLayout|nodeDirtyCommit)
+	}
+	if ex != nil && (len(ex.spans) > 0 || len(ex.bgSpans) > 0 || len(ex.decs) > 0 || ex.encodedSpans != "" || len(ex.hitSpans) > 0) {
+		layoutChanged := ex.encodedSpans != ""
+		ex.spans = ex.spans[:0]
+		ex.bgSpans = ex.bgSpans[:0]
+		ex.decs = ex.decs[:0]
+		ex.encodedSpans = ""
+		ex.hitSpans = ex.hitSpans[:0]
+		ct.invalidate()
+		if layoutChanged {
+			v.markNodeDirty(h.id, nodeDirtyLayout|nodeDirtyCommit)
+		} else {
+			v.markNodeDirty(h.id, nodeDirtyCommit)
+		}
+	}
+	if v.setColdTextStyle(ct, style) {
+		ct.invalidate()
+		v.markNodeDirty(h.id, nodeDirtyLayout|nodeDirtyCommit)
+	}
+	if c != nil && (c.hasEnvFg || c.envFgState != nil) {
+		if fg, ok := c.effectiveEnvFg(true); ok {
+			h = h.Fg(fg)
+		}
+	}
+	return h
+}
+
+// TextSource creates a retained text leaf directly backed by a mutable *text.Source
+// without copying or allocating full document strings on edits.
+// When styles are omitted, TextSource inherits all fields from cascading EnvTextStyle and EnvFg.
+func TextSource(c *Ctx, src *text.Source, styles ...TextStyle) Handle {
+	var style TextStyle
+	for _, ts := range styles {
+		style = mergeTextStyleOver(style, ts)
+	}
+	h := newHandle(c, nodeText)
+	if h.id == 0 {
+		return h
+	}
+	v := h.c.v
+	if c != nil && (c.hasEnvTextStyle || c.envTextStyleState != nil) {
+		style = mergeTextStyleOver(c.effectiveEnvTextStyle(true), style)
+	}
+	n := &v.nodes[h.id]
+	ct := v.allocColdText(n)
+	ct.node = h.id
+	var ver uint64
+	if src != nil {
+		ver = src.Version()
+	}
+	var ex *coldTextExtra
+	if src != nil {
+		ex = v.allocColdTextExtra(ct)
+	} else {
+		ex = v.coldTextExtraOf(ct)
+	}
+	var curSrc *text.Source
+	var curVer uint64
+	if ex != nil {
+		curSrc = ex.src
+		curVer = ex.srcVer
+		if ex.st != nil {
+			ex.st.detachLeaf(v, packSlotGen(n.coldText, ct.gen))
+			ex.st = nil
+		}
+	}
+	if curSrc != src {
+		if ex != nil {
+			ex.src = src
+			ex.srcVer = ver
+			if ex.hasSel {
+				ex.hasSel = false
+				ex.selStart = 0
+				ex.selEnd = 0
+			}
+		}
+		ct.str = ""
+		ct.invalidate()
+		v.markNodeDirty(h.id, nodeDirtyLayout|nodeDirtyCommit)
+	} else if curVer != ver {
+		if ex != nil {
+			ex.srcVer = ver
+		}
+		ct.str = ""
 		ct.invalidate()
 		v.markNodeDirty(h.id, nodeDirtyLayout|nodeDirtyCommit)
 	}

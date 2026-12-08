@@ -74,7 +74,11 @@ func (v *View) syncTextNode(id NodeID, layer scene.LayerID, ox, oy float32, sctx
 		bgSpans = ex.bgSpans
 		decs = ex.decs
 	}
-	outlineCurves := sctx.hasZoomOrRotate && len(ct.str) <= 2048
+	var src *text.Source
+	if ex != nil {
+		src = ex.src
+	}
+	outlineCurves := sctx.hasZoomOrRotate && src == nil && len(ct.str) <= 2048
 	if sctx.scrollNode != 0 && !sctx.invalid && !winActive &&
 		(ct.block == nil || !ct.block.HasActiveOverlay()) &&
 		v.isScrollRectOffscreen(sctx.scrollNode, scrollRelX, scrollRelY, scrollW, scrollH, sctx.vpW, sctx.vpH) {
@@ -101,16 +105,40 @@ func (v *View) syncTextNode(id NodeID, layer scene.LayerID, ox, oy float32, sctx
 			ct.block.SetBgSpans(ex.bgSpans)
 			ct.block.SetDecorations(ex.decs)
 			params := v.textParamsForCommit(id, ct, maxW)
-			if ct.dirty || ct.lastMaxW != maxW || ct.block.Params() != params || (!ct.block.HasContent() && ct.str != "") {
-				v.subTextShapesCold++
-				ct.lastMaxW = maxW
-				var tShape time.Time
-				if v.surf != nil && v.surf.ProbeEnabled() {
-					tShape = time.Now()
+			if src != nil {
+				if ct.block.Source() != src {
+					ct.block.SetSource(src)
 				}
-				ct.block.SetParams(params)
-				if !tShape.IsZero() {
-					v.subTextShapeNS += time.Since(tShape).Nanoseconds()
+				if ct.lastMaxW != maxW || ct.block.Params() != params {
+					v.subTextShapesCold++
+					ct.lastMaxW = maxW
+					var tShape time.Time
+					if v.surf != nil && v.surf.ProbeEnabled() {
+						tShape = time.Now()
+					}
+					ct.block.SetParams(params)
+					if !tShape.IsZero() {
+						v.subTextShapeNS += time.Since(tShape).Nanoseconds()
+					}
+				}
+				if ct.dirty {
+					ct.block.NotifySourceEdit()
+				}
+			} else {
+				if ct.block.Source() != nil {
+					ct.block.SetSource(nil)
+				}
+				if ct.dirty || ct.lastMaxW != maxW || ct.block.Params() != params || (!ct.block.HasContent() && ct.str != "") {
+					v.subTextShapesCold++
+					ct.lastMaxW = maxW
+					var tShape time.Time
+					if v.surf != nil && v.surf.ProbeEnabled() {
+						tShape = time.Now()
+					}
+					ct.block.SetParams(params)
+					if !tShape.IsZero() {
+						v.subTextShapeNS += time.Since(tShape).Nanoseconds()
+					}
 				}
 			}
 			ct.dirty = false
@@ -147,16 +175,40 @@ func (v *View) syncTextNode(id NodeID, layer scene.LayerID, ox, oy float32, sctx
 		ct.block.SetBgSpans(bgSpans)
 		ct.block.SetDecorations(decs)
 		params := v.textParamsForCommit(id, ct, maxW)
-		if ct.dirty || ct.lastMaxW != maxW || ct.block.Params() != params || (!ct.block.HasContent() && ct.str != "") {
-			v.subTextShapesCold++
-			ct.lastMaxW = maxW
-			var tShape time.Time
-			if v.surf != nil && v.surf.ProbeEnabled() {
-				tShape = time.Now()
+		if src != nil {
+			if ct.block.Source() != src {
+				ct.block.SetSource(src)
 			}
-			ct.block.SetParams(params)
-			if !tShape.IsZero() {
-				v.subTextShapeNS += time.Since(tShape).Nanoseconds()
+			if ct.lastMaxW != maxW || ct.block.Params() != params {
+				v.subTextShapesCold++
+				ct.lastMaxW = maxW
+				var tShape time.Time
+				if v.surf != nil && v.surf.ProbeEnabled() {
+					tShape = time.Now()
+				}
+				ct.block.SetParams(params)
+				if !tShape.IsZero() {
+					v.subTextShapeNS += time.Since(tShape).Nanoseconds()
+				}
+			}
+			if ct.dirty {
+				ct.block.NotifySourceEdit()
+			}
+		} else {
+			if ct.block.Source() != nil {
+				ct.block.SetSource(nil)
+			}
+			if ct.dirty || ct.lastMaxW != maxW || ct.block.Params() != params || (!ct.block.HasContent() && ct.str != "") {
+				v.subTextShapesCold++
+				ct.lastMaxW = maxW
+				var tShape time.Time
+				if v.surf != nil && v.surf.ProbeEnabled() {
+					tShape = time.Now()
+				}
+				ct.block.SetParams(params)
+				if !tShape.IsZero() {
+					v.subTextShapeNS += time.Since(tShape).Nanoseconds()
+				}
 			}
 		}
 		ct.dirty = false
@@ -186,6 +238,10 @@ func (v *View) textParamsForCommit(id NodeID, ct *coldText, maxW float32) text.P
 func (v *View) materializeTextBlock(id NodeID, ct *coldText, layer scene.LayerID, zOrder int32, ox, oy, maxW float32, fgParam scene.ParamID, fgLit uint32, outlineCurves bool) {
 	params := v.textParamsForCommit(id, ct, maxW)
 	ex := v.coldTextExtraOf(ct)
+	var src *text.Source
+	if ex != nil {
+		src = ex.src
+	}
 	spec := canvas.TextBlockSpec{
 		Layer:         layer,
 		ZOrder:        zOrder,
@@ -194,6 +250,7 @@ func (v *View) materializeTextBlock(id NodeID, ct *coldText, layer scene.LayerID
 		FgParam:       fgParam,
 		InlineRGBA:    fgLit,
 		Params:        params,
+		Source:        src,
 		JoinedRuns:    true,
 		OutlineCurves: outlineCurves,
 	}
