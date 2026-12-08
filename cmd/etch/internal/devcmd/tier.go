@@ -85,6 +85,14 @@ func classifyReloadEvent(ev watchEvent, workDir string, t0 *tier0.Engine) reload
 		}
 	}
 
+	if ev.Kind&changeMaterial != 0 {
+		return reloadDecision{
+			Tier:       tier1ProcessSwap,
+			Reason:     "material · " + shortFileList(workDir, ev.MaterialFiles),
+			TokenFiles: ev.TokenFiles,
+		}
+	}
+
 	if ev.Kind&changeToken != 0 && ev.Kind&changeGo == 0 {
 		return reloadDecision{
 			Tier:       tier0ParamPatch,

@@ -8,8 +8,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"time"
 
+	"github.com/ekesti/etch/cmd/etch/internal/buildcmd"
 	"github.com/ekesti/etch/cmd/etch/internal/ctlcmd"
 	"github.com/ekesti/etch/cmd/etch/internal/i18ncmd"
 	"github.com/ekesti/etch/cmd/etch/internal/term"
@@ -588,6 +590,40 @@ func (s *devSupervisor) isSelfLocaleGenEvent(ev watchEvent) bool {
 		return false
 	}
 	return ev.Kind == changeGo && len(ev.GoFiles) == 1 && filepath.Base(ev.GoFiles[0]) == "catalog_gen.go"
+}
+
+func (s *devSupervisor) regenMaterials() error {
+	start := time.Now()
+	res, err := buildcmd.CompileMaterials(buildcmd.MaterialOptions{
+		WorkDir:  s.cfg.WorkDir,
+		TargetOS: runtime.GOOS,
+	})
+	if err != nil {
+		return err
+	}
+	if len(res.Generated) > 0 {
+		s.lastMaterialGenAt = time.Now()
+	}
+	if len(res.Materials) > 0 {
+		s.ui.logAction("materials", fmt.Sprintf("compiled %d shader(s) in %s",
+			len(res.Materials), s.ui.st.BoldCyan(term.FormatDuration(time.Since(start)))))
+	}
+	return nil
+}
+
+func (s *devSupervisor) isSelfMaterialGenEvent(ev watchEvent) bool {
+	if s.lastMaterialGenAt.IsZero() || time.Since(s.lastMaterialGenAt) > 2*time.Second {
+		return false
+	}
+	if ev.Kind != changeGo || len(ev.GoFiles) == 0 {
+		return false
+	}
+	for _, f := range ev.GoFiles {
+		if filepath.Base(f) != "materials_gen.go" {
+			return false
+		}
+	}
+	return true
 }
 
 func (s *devSupervisor) cycleLocale() {

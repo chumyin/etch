@@ -17,6 +17,7 @@ const (
 	changeToken
 	changeNative
 	changeLocale
+	changeMaterial
 )
 
 type fileSig struct {
@@ -25,11 +26,12 @@ type fileSig struct {
 }
 
 type watchEvent struct {
-	Kind        changeKind
-	GoFiles     []string
-	TokenFiles  []string
-	NativeFiles []string
-	LocaleFiles []string
+	Kind          changeKind
+	GoFiles       []string
+	TokenFiles    []string
+	NativeFiles   []string
+	LocaleFiles   []string
+	MaterialFiles []string
 }
 
 type watcherConfig struct {
@@ -81,6 +83,7 @@ func newWatcher(cfg watcherConfig) *watcher {
 
 	excl := map[string]struct{}{
 		".git":         {},
+		"vendor":       {},
 		"references":   {},
 		"node_modules": {},
 		"dist":         {},
@@ -112,6 +115,7 @@ func (w *watcher) run(ctx context.Context, out chan<- watchEvent) {
 	tokSeen := make(map[string]struct{})
 	natSeen := make(map[string]struct{})
 	locSeen := make(map[string]struct{})
+	matSeen := make(map[string]struct{})
 	var debounceTimer *time.Timer
 	var debounceC <-chan time.Time
 
@@ -146,11 +150,15 @@ func (w *watcher) run(ctx context.Context, out chan<- watchEvent) {
 		for p := range locSeen {
 			ev.LocaleFiles = append(ev.LocaleFiles, p)
 		}
+		for p := range matSeen {
+			ev.MaterialFiles = append(ev.MaterialFiles, p)
+		}
 		pendingKind = changeNone
 		clear(goSeen)
 		clear(tokSeen)
 		clear(natSeen)
 		clear(locSeen)
+		clear(matSeen)
 		debounceTimer = nil
 		debounceC = nil
 		select {
@@ -182,6 +190,9 @@ func (w *watcher) run(ctx context.Context, out chan<- watchEvent) {
 			}
 			for _, p := range ev.LocaleFiles {
 				locSeen[p] = struct{}{}
+			}
+			for _, p := range ev.MaterialFiles {
+				matSeen[p] = struct{}{}
 			}
 			if debounceTimer == nil {
 				debounceTimer = time.NewTimer(w.cfg.Debounce)
@@ -283,6 +294,10 @@ func (w *watcher) addEventFile(ev *watchEvent, path string) {
 		ev.Kind |= changeLocale
 		ev.LocaleFiles = append(ev.LocaleFiles, path)
 	}
+	if k&changeMaterial != 0 {
+		ev.Kind |= changeMaterial
+		ev.MaterialFiles = append(ev.MaterialFiles, path)
+	}
 }
 
 func (w *watcher) classify(cleanPath string) changeKind {
@@ -300,6 +315,9 @@ func (w *watcher) classify(cleanPath string) changeKind {
 	}
 	if strings.HasSuffix(base, ".go") && !strings.HasSuffix(base, "_test.go") {
 		return changeGo
+	}
+	if strings.HasSuffix(strings.ToLower(base), ".etch.mat") && !strings.HasPrefix(base, ".") {
+		return changeMaterial
 	}
 	switch strings.ToLower(filepath.Ext(base)) {
 	case ".m", ".mm", ".c", ".h", ".metal", ".wgsl", ".hlsl":

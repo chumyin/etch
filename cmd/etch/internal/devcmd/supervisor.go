@@ -122,9 +122,10 @@ type devSupervisor struct {
 	darkOverride    bool
 	rtlOverride     bool
 	motionMode      int // 0=1.0x, 1=0.25x, 2=paused
-	localeIx        int
-	lastLocaleGenAt time.Time
-	reloads         int
+	localeIx          int
+	lastLocaleGenAt   time.Time
+	lastMaterialGenAt time.Time
+	reloads           int
 	readyDur        time.Duration
 	buildErr        bool
 
@@ -443,7 +444,18 @@ func (s *devSupervisor) Run(ctx context.Context) error {
 		s.cfg.OnBuilding(s.cfg.Pkg)
 	}
 	buildStart := time.Now()
-	if errOut, err := s.compile(ctx, s.activeBin); err != nil {
+	if err := s.regenMaterials(); err != nil {
+		s.ui.stopSpinner()
+		s.ui.logError("initial material build failed", err.Error())
+		if !s.cfg.LiveMode {
+			return fmt.Errorf("initial material build failed: %w", err)
+		}
+		s.buildErr = true
+		if s.cfg.OnBuildError != nil {
+			s.cfg.OnBuildError("Material Compile Error", err.Error())
+		}
+		s.ui.printBanner(s.statusSnapshot(false))
+	} else if errOut, err := s.compile(ctx, s.activeBin); err != nil {
 		s.ui.stopSpinner()
 		s.ui.logError("initial build failed", errOut)
 		if !s.cfg.LiveMode {
@@ -581,12 +593,26 @@ func (s *devSupervisor) Run(ctx context.Context) error {
 				s.ui.printHelp()
 			}
 		case ev := <-watchCh:
-			if s.isSelfLocaleGenEvent(ev) {
+			if s.isSelfLocaleGenEvent(ev) || s.isSelfMaterialGenEvent(ev) {
 				continue
 			}
 			if len(ev.LocaleFiles) > 0 {
 				if err := s.regenLocales(ev.LocaleFiles); err != nil {
 					s.ui.logWarn("i18n gen failed: " + err.Error())
+				}
+			}
+			if len(ev.MaterialFiles) > 0 {
+				if err := s.regenMaterials(); err != nil {
+					s.ui.stopSpinner()
+					s.buildErr = true
+					s.ui.logError(fmt.Sprintf("material compile failed (keeping pid %d alive)", s.ChildPID()), err.Error())
+					if s.cfg.OnBuildError != nil {
+						s.cfg.OnBuildError("Material Compile Error", err.Error())
+					}
+					if s.cfg.OnBuildFailed != nil {
+						s.cfg.OnBuildFailed(err.Error())
+					}
+					continue
 				}
 			}
 			dec := classifyReloadEvent(ev, s.cfg.WorkDir, s.tier0)
