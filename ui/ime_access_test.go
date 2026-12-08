@@ -593,3 +593,52 @@ func TestAccessBoundsIncludeLayerScaleAndTransformOrigin(t *testing.T) {
 		t.Fatalf("ScaledInner bounds = %+v, want {160 50 20 10}", gotInner.Bounds)
 	}
 }
+
+func TestAccessibilityOffReleasesViewSyncState(t *testing.T) {
+	t.Parallel()
+	tv, err := NewTestView(func(c *Ctx) {
+		Col(c).Size(Px(240), Px(200)).Body(func() {
+			for i := range 20 {
+				Box(c).Size(Px(240), Px(24)).Access(Access{
+					Role:  input.RoleButton,
+					Label: fmt.Sprintf("Row %d", i),
+				})
+			}
+		})
+	}, TestViewOptions{Width: 240, Height: 200, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatalf("NewTestView: %v", err)
+	}
+	defer tv.Close()
+	tv.StepFrame(0)
+
+	tv.Harness.SetAccessibility(true)
+	tv.View.surf.MarkScopeDirty(1)
+	tv.StepFrame(16 * time.Millisecond)
+	if tv.View.accessSync == nil || tv.View.accessLiveGen == nil {
+		t.Fatal("expected View accessSync and accessLiveGen populated when AT is active")
+	}
+	tree, _ := tv.Harness.AccessTree()
+	if tree == nil || len(tree.Nodes) < 20 {
+		t.Fatalf("expected >= 20 AccessNodes, got %v", tree)
+	}
+
+	// Disabling AT must flush and release View.accessSync + accessLiveGen.
+	tv.Harness.SetAccessibility(false)
+	tv.StepFrame(32 * time.Millisecond)
+	if tv.View.accessSync != nil || tv.View.accessLiveGen != nil {
+		t.Fatal("expected View accessSync/accessLiveGen released on AccessibilityOff")
+	}
+
+	// Re-enabling AT must rebuild AccessTree cleanly.
+	tv.Harness.SetAccessibility(true)
+	tv.View.surf.MarkScopeDirty(1)
+	tv.StepFrame(48 * time.Millisecond)
+	if tv.View.accessSync == nil {
+		t.Fatal("expected View accessSync re-created after re-enabling AT")
+	}
+	tree2, _ := tv.Harness.AccessTree()
+	if tree2 == nil || len(tree2.Nodes) < 20 {
+		t.Fatalf("expected rebuilt >= 20 AccessNodes after reactivation, got %v", tree2)
+	}
+}

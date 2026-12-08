@@ -518,14 +518,30 @@ func (el *accessElement) apply(n driver.AccessNode, fresh bool) (valueChanged bo
 	obj := el.obj
 	r, sr := roleOf(n)
 	if or, osr := roleOf(o); fresh || r != or || sr != osr {
-		send(obj, "setAccessibilityRole:", uintptr(nsString(r)))
-		var sub id
-		if sr != "" {
-			sub = nsString(sr)
+		if fresh || r != or {
+			send(obj, "setAccessibilityRole:", uintptr(nsString(r)))
 		}
-		send(obj, "setAccessibilitySubrole:", uintptr(sub))
+		if fresh {
+			if sr != "" {
+				send(obj, "setAccessibilitySubrole:", uintptr(nsString(sr)))
+			}
+		} else if sr != osr {
+			var sub id
+			if sr != "" {
+				sub = nsString(sr)
+			}
+			send(obj, "setAccessibilitySubrole:", uintptr(sub))
+		}
 	}
-	if fresh || n.Label != o.Label || n.Role != o.Role {
+	if fresh {
+		if n.Label != "" {
+			if titled(n.Role) {
+				send(obj, "setAccessibilityTitle:", uintptr(nsString(n.Label)))
+			} else {
+				send(obj, "setAccessibilityLabel:", uintptr(nsString(n.Label)))
+			}
+		}
+	} else if n.Label != o.Label || n.Role != o.Role {
 		// Controls show their name, which AppKit's own give as their
 		// title; other elements are described by it.
 		if titled(n.Role) {
@@ -562,8 +578,10 @@ func (el *accessElement) apply(n driver.AccessNode, fresh bool) (valueChanged bo
 		n.Role == driver.RoleDisclosure && n.States&driver.AccessExpanded != o.States&driver.AccessExpanded
 	if fresh || n.Value != o.Value || n.Now != o.Now || toggled || n.Role == driver.RoleText && n.Label != o.Label ||
 		n.Role == driver.RoleHeading && n.Level != o.Level {
-		send(obj, "setAccessibilityValue:", uintptr(valueOf(n)))
-		valueChanged = !fresh
+		if val := valueOf(n); !fresh || val != 0 {
+			send(obj, "setAccessibilityValue:", uintptr(val))
+			valueChanged = !fresh
+		}
 	}
 	if n.Level > 0 && n.Role != driver.RoleHeading && (fresh || n.Level != o.Level) {
 		// How deep the row of an outline is, from 0.
@@ -582,14 +600,14 @@ func (el *accessElement) apply(n driver.AccessNode, fresh bool) (valueChanged bo
 	if chooses(n) && (fresh || !chooses(o) || nodeSelected(n) != nodeSelected(o)) {
 		send(obj, "setAccessibilitySelected:", boolArg(nodeSelected(n)))
 	}
-	if fresh || n.TestID != o.TestID {
+	if fresh && n.TestID != "" || !fresh && n.TestID != o.TestID {
 		var ident id
 		if n.TestID != "" {
 			ident = nsString(n.TestID)
 		}
 		send(obj, "setAccessibilityIdentifier:", uintptr(ident))
 	}
-	if fresh || n.Placeholder != o.Placeholder {
+	if fresh && n.Placeholder != "" || !fresh && n.Placeholder != o.Placeholder {
 		var p id
 		if n.Placeholder != "" {
 			p = nsString(n.Placeholder)
@@ -607,7 +625,7 @@ func (el *accessElement) apply(n driver.AccessNode, fresh bool) (valueChanged bo
 		}
 		send(obj, "setAccessibilitySortDirection:", uintptr(dir))
 	}
-	if fresh || n.Description != o.Description {
+	if fresh && n.Description != "" || !fresh && n.Description != o.Description {
 		// AppKit's help, which it gives tooltips as.
 		var d id
 		if n.Description != "" {

@@ -776,6 +776,8 @@ func (v *View) onEnvChanged(s *engine.Surface, env input.Env, mask input.EnvMask
 	if mask&input.EnvAccessibility != 0 && v.builtOnce {
 		if !env.AccessibilityOn && v.accessSync != nil && s != nil {
 			v.accessSync.Flush(s)
+			v.accessSync = nil
+			v.accessLiveGen = nil
 		} else if env.AccessibilityOn {
 			v.surf.MarkScopeDirty(1)
 		}
