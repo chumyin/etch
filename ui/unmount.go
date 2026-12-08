@@ -311,6 +311,18 @@ func (v *View) freeScope(scID ScopeID) {
 			}
 		}
 	}
+	if ss.forBox != nil && ss.parent != 0 && int(ss.parent) < len(v.scopes) && v.scopes[ss.parent].alive {
+		parent := &v.scopes[ss.parent]
+		if len(parent.forBoxFree) < 4096 {
+			if cb, ok := ss.forBox.(forBoxClearer); ok {
+				cb.clearItem()
+			}
+			parent.forBoxFree = append(parent.forBoxFree, ss.forBox)
+		}
+	}
+	if len(ss.forBoxFree) > 0 {
+		clear(ss.forBoxFree)
+	}
 	*ss = scopeSlot{}
 	if scID != 1 {
 		v.freeScopes = append(v.freeScopes, scID)

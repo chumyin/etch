@@ -395,3 +395,68 @@ func TestHandleFontFeatures(t *testing.T) {
 	tv.StepFrame(8 * time.Millisecond)
 	checkFeatures("tnum")
 }
+
+func TestPlainTextStyleFastInternAndForRebuildNoSlabGrow(t *testing.T) {
+	t.Parallel()
+	rev := NewState(0)
+	flip := NewState(false)
+	items := make([]int, 64)
+	for i := range items {
+		items[i] = i
+	}
+	tv, err := NewTestView(func(c *Ctx) {
+		r := rev.Get(c)
+		f := flip.Get(c)
+		Col(c).Size(Fill, Fill).Body(func() {
+			if f {
+				Box(c).Size(Px(40), Px(40))
+			} else {
+				Text(c, fmt.Sprintf("hdr-%d", r), TextStyle{Size: 15, Weight: 600, LineHeight: 1.43}).NoWrap()
+			}
+			Scope(c, func(c *Ctx) {
+				_ = rev.Get(c)
+				Col(c).Size(Fill, Fill).Body(func() {
+					slice := items
+					if r%2 == 1 {
+						slice = items[:32]
+					}
+					For(c, slice, func(v int) int { return v }, func(c *Ctx, v int) {
+						Text(c, fmt.Sprintf("row-%d", v), TextStyle{Size: 13, LineHeight: 1.35}).MaxLines(1)
+					})
+				})
+			})
+		})
+	}, TestViewOptions{Width: 400, Height: 600, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatalf("NewTestView: %v", err)
+	}
+	defer tv.Close()
+	tv.StepFrame(0)
+
+	// Reorder/rebuild with <= items must NOT grow nodes/scopes slabs.
+	nodeCap0 := cap(tv.View.nodes)
+	scopeCap0 := cap(tv.View.scopes)
+	rev.Set(1)
+	tv.StepFrame(8 * time.Millisecond)
+	rev.Set(2)
+	tv.StepFrame(8 * time.Millisecond)
+	if cap(tv.View.nodes) != nodeCap0 || cap(tv.View.scopes) != scopeCap0 {
+		t.Fatalf("For rebuild grew slabs: nodes %d->%d, scopes %d->%d",
+			nodeCap0, cap(tv.View.nodes), scopeCap0, cap(tv.View.scopes))
+	}
+
+	// Verify plain internTextStyle hits consistently for identical parameters.
+	stPlain := TextStyle{Size: 13, LineHeight: 1.35}
+	opPlain := TextOpts{MaxLines: 1}
+	idx1 := tv.View.internTextStyle(stPlain, opPlain)
+	idx2 := tv.View.internTextStyle(stPlain, opPlain)
+	if idx1 == 0 || idx1 != idx2 {
+		t.Fatalf("plain internTextStyle mismatch: %d vs %d", idx1, idx2)
+	}
+
+	// Exercise positional single-child kind swap (Text <-> Box).
+	flip.Set(true)
+	tv.StepFrame(8 * time.Millisecond)
+	flip.Set(false)
+	tv.StepFrame(8 * time.Millisecond)
+}

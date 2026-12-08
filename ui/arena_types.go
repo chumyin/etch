@@ -694,6 +694,7 @@ type scopeSlot struct {
 	fn              func(*Ctx)
 	forRun          func(*Ctx, any)
 	forBox          any
+	forBoxFree      []any
 	inheritedCtx    []contextEntry
 	ctxReads        []uint32
 	ctxSubtreeReads []uint32

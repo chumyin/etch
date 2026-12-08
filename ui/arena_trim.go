@@ -165,6 +165,14 @@ func (v *View) TrimMemory(tier gpu.ResidencyTier) int {
 			v.accessLiveGen = make(map[uint64]uint32)
 		}
 	}
+	for i := 1; i < len(v.scopes); i++ {
+		ss := &v.scopes[i]
+		if cap(ss.forBoxFree) > 0 {
+			reclaimed += cap(ss.forBoxFree) * int(unsafe.Sizeof(any(nil)))
+			clear(ss.forBoxFree)
+			ss.forBoxFree = nil
+		}
+	}
 	v.layoutScratchHint = 0
 	return reclaimed
 }

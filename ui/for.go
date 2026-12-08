@@ -1,7 +1,16 @@
 package ui
 
+type forBoxClearer interface {
+	clearItem()
+}
+
 type forItemBox[T any] struct {
 	item T
+}
+
+func (b *forItemBox[T]) clearItem() {
+	var zero T
+	b.item = zero
 }
 
 // For renders each item in items inside its own keyed retained Scope, preserving
@@ -27,6 +36,18 @@ func For[T any, K comparable](c *Ctx, items []T, keyFn func(T) K, render func(*C
 	}
 	var boxSlab []forItemBox[T]
 	allocBox := func(rem int, item T) *forItemBox[T] {
+		if parentScope != 0 && int(parentScope) < len(v.scopes) {
+			if pFree := v.scopes[parentScope].forBoxFree; len(pFree) > 0 {
+				last := len(pFree) - 1
+				raw := pFree[last]
+				pFree[last] = nil
+				v.scopes[parentScope].forBoxFree = pFree[:last]
+				if b, ok := raw.(*forItemBox[T]); ok {
+					b.item = item
+					return b
+				}
+			}
+		}
 		if len(boxSlab) == 0 {
 			n := min(rem, 256)
 			if n < 1 {
@@ -40,12 +61,15 @@ func For[T any, K comparable](c *Ctx, items []T, keyFn func(T) K, render func(*C
 		return b
 	}
 
-	if nItems := len(items); nItems >= 32 && parentNode != 0 && v.nodes[parentNode].firstChild == 0 {
-		if need := nItems - len(v.freeScopes); need > cap(v.scopes)-len(v.scopes) {
-			v.scopes = growSlab(v.scopes, len(v.scopes)+need)
-		}
-		if need := nItems - len(v.freeNodes); need > cap(v.nodes)-len(v.nodes) {
-			v.nodes = growSlab(v.nodes, len(v.nodes)+need)
+	if nItems := len(items); nItems >= 32 && parentNode != 0 && len(c.buildFrames) > 0 {
+		topFr := &c.buildFrames[len(c.buildFrames)-1]
+		if topFr.oldStart == topFr.oldEnd {
+			if need := nItems - len(v.freeScopes); need > cap(v.scopes)-len(v.scopes) {
+				v.scopes = growSlab(v.scopes, len(v.scopes)+need)
+			}
+			if need := nItems - len(v.freeNodes); need > cap(v.nodes)-len(v.nodes) {
+				v.nodes = growSlab(v.nodes, len(v.nodes)+need)
+			}
 		}
 	}
 

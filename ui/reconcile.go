@@ -650,6 +650,12 @@ func (v *View) reconcileChild(parent NodeID, key NodeKey, kind nodeKind) (NodeID
 			if reused != 0 {
 				fr.reordered = true
 			}
+		} else if fr.newLast == 0 && fr.oldEnd-fr.oldStart == 1 && !explicit && !curExplicit {
+			// Single positional child whose kind/key swapped: unmount before allocNode so its ID recycles immediately.
+			c.oldSibScratch[fr.oldCursor] = 0
+			fr.oldCursor++
+			v.freeSubtree(cur)
+			fr.listChanged = true
 		}
 	}
 
