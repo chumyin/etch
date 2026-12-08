@@ -245,15 +245,18 @@ func (d *Device) pipelineDepthClip(kind psoKind, colorFmt, depthFmt, stencilFmt 
 	defer poolPop(pool)
 
 	vsName, fsName, blendMode, colorMask := psoShaderSpec(kind)
-	vs := d.funcs[vsName]
+	vs, err := d.funcByName(vsName)
+	if err != nil {
+		return 0, err
+	}
 	var fs id
 	if usesClipSpecialization(kind) {
-		fs = d.funcsClip[clipIdx][fsName]
+		fs, err = d.clipFuncByName(clipIdx, fsName)
 	} else {
-		fs = d.funcs[fsName]
+		fs, err = d.funcByName(fsName)
 	}
-	if vs == 0 || fs == 0 {
-		return 0, fmt.Errorf("metal: missing shader pair (%s, %s clip=%v)", vsName, fsName, hasClip)
+	if err != nil {
+		return 0, err
 	}
 
 	desc := msg0(msg0(id(clsMTLRenderPipelineDescriptor), selAlloc), selInit)

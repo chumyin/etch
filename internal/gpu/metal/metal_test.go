@@ -2215,7 +2215,63 @@ func TestMetalSmallPartialDamageSkipsIndirectAndEarlyZParity(t *testing.T) {
 		t.Fatal("small partial frame (skipped early-Z/indirect) pixel mismatch vs full frame")
 	}
 
-	// Part 2: >=2048 prims uses indirect compute cull on full damage, but skips it on tiny partial damage.
+	// Part 2: <indirectCullMinPrims (e.g. 4200 prims) uses direct indexed draws with epoch=0 and exact pixel parity.
+	scMid := scene.NewScene(nil)
+	scMid.Layers().Set(0, scene.LayerDesc{Transform: scene.IdentityTransform(), Opacity: 1, Flags: scene.LayerVisible})
+	for ch := range 84 {
+		prims := make([]scene.Primitive, 0, 50)
+		y := float32((ch % 25) * 10)
+		for j := range 50 {
+			x := float32((j / 2) * 10)
+			if j%2 == 0 {
+				prims = append(prims, scene.InlineRectPrimitive(0, x, y, 8, 8, [4]float32{}, 0, scene.PackRGBA8(80, 140, 220, 255)))
+			} else {
+				prims = append(prims, scene.GlyphPrimitive(0, scene.AtlasMask, uint16(slot.Page), x, y, 8, 8, float32(slot.X), float32(slot.Y), 8, 8, 0, pInk))
+			}
+		}
+		scMid.AllocChunk(0, int32(ch), prims)
+	}
+	planMid := scMid.Compile(image.Rect(0, 0, w, h), 1, 0)
+	if len(planMid.PrimIndices) != 4200 || planMid.Flags&scene.PlanHasIndirect == 0 {
+		t.Fatalf("expected 4200 indirect prims, got %d flags=%v", len(planMid.PrimIndices), planMid.Flags)
+	}
+	rMidDirect, err := NewOffscreenRenderer(dev, w, h, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rMidDirect.Destroy()
+	if _, err := rMidDirect.Render(planMid, res); err != nil {
+		t.Fatal(err)
+	}
+	if rMidDirect.indirect.epoch != 0 {
+		t.Fatalf("expected 4200-prim scene (< %d) to use direct indexed without compute cull, got epoch=%d", indirectCullMinPrims, rMidDirect.indirect.epoch)
+	}
+	pixMidGot := make([]byte, w*h*4)
+	rMidDirect.Readback(pixMidGot)
+
+	// Lower threshold temporarily to verify compute cull path on 2500-prim scene and cross-check parity.
+	prevMin := indirectCullMinPrims
+	indirectCullMinPrims = 2048
+	defer func() { indirectCullMinPrims = prevMin }()
+
+	rMidRef, err := NewOffscreenRenderer(dev, w, h, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rMidRef.Destroy()
+	if _, err := rMidRef.Render(planMid, res); err != nil {
+		t.Fatal(err)
+	}
+	if rMidRef.indirect.epoch == 0 {
+		t.Fatalf("expected 4200-prim scene with indirectCullMinPrims=2048 to run compute cull")
+	}
+	pixMidWant := make([]byte, w*h*4)
+	rMidRef.Readback(pixMidWant)
+	if !bytes.Equal(pixMidGot, pixMidWant) {
+		t.Fatal("direct-indexed 4200-prim render mismatch vs compute-culled reference")
+	}
+
+	// Part 3: >=indirectCullMinPrims uses indirect compute cull on full damage, but skips it on tiny partial damage.
 	scLarge := scene.NewScene(nil)
 	scLarge.Layers().Set(0, scene.LayerDesc{Transform: scene.IdentityTransform(), Opacity: 1, Flags: scene.LayerVisible})
 	var largePatchTarget scene.ChunkID

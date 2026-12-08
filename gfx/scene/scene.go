@@ -92,6 +92,9 @@ type Scene struct {
 	layerContentHash     []uint64
 	prevContentHash      []uint64
 	layerStableCount     []uint16
+	tileCacheFrame       uint64
+	layerTileChurn       []uint16
+	layerTileLastMut     []uint64
 	tileCachedGridVer    []uint64
 	tileCachedGridValid  []bool
 	tileCachedFullPrims  []uint32

@@ -205,9 +205,9 @@ func (d *Device) ensureComputeCulling() error {
 		return nil
 	}
 	makeCPS := func(name string) (id, error) {
-		fn := d.funcs[name]
-		if fn == 0 {
-			return 0, fmt.Errorf("metal: missing compute kernel %q", name)
+		fn, err := d.funcByName(name)
+		if err != nil {
+			return 0, err
 		}
 		var errObj id
 		cps := msg2(d.mtlDev, selNewComputePipelineStateWithFunctionErr, uintptr(fn), uintptr(unsafe.Pointer(&errObj)))

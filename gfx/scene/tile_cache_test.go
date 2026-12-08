@@ -220,3 +220,48 @@ func TestTileCacheSnapTextTransitionAndLayerGrowth(t *testing.T) {
 			settledHash, pIntScroll.CachedLayers[0].ContentHash, pIntScroll.Flags)
 	}
 }
+
+func TestTileCacheThrashHysteresis(t *testing.T) {
+	t.Parallel()
+	sc := NewScene(nil)
+	sc.Layers().Set(0, LayerDesc{Transform: IdentityTransform(), Opacity: 1, Flags: LayerVisible})
+	lList, _ := sc.Layers().Alloc(LayerDesc{
+		Parent:     0,
+		Transform:  IdentityTransform(),
+		Opacity:    1,
+		Flags:      LayerVisible | LayerClipRect,
+		ClipBounds: geom.RectF{X: 0, Y: 0, W: 800, H: 600},
+	})
+	prims := make([]Primitive, 64)
+	for i := range prims {
+		prims[i] = InlineRectPrimitive(lList, 10, float32(i*8), 300, 6, [4]float32{}, 0, PackRGBA8(120, 140, 180, 255))
+	}
+	c0 := sc.AllocChunk(lList, 0, prims)
+	vp := image.Rect(0, 0, 800, 600)
+
+	// Simulate frequent content mutations (every 4 frames), which should raise minStable after 3 churn cycles.
+	for cycle := range 4 {
+		sc.PatchPrimitive(c0, 0, InlineRectPrimitive(lList, 10, 0, 300, 6, [4]float32{}, 0, PackRGBA8(uint8(100+cycle), 140, 180, 255)))
+		pMut := sc.Compile(vp, 1, 0)
+		if pMut.Flags&PlanHasTileCache != 0 {
+			t.Fatalf("cycle %d: did not expect immediate promotion on mutating frame", cycle)
+		}
+		p2 := sc.Compile(vp, 1, 0)
+		if cycle < 2 && p2.Flags&PlanHasTileCache == 0 {
+			t.Fatalf("cycle %d: expected early promotion on frame 2 before thrash hysteresis", cycle)
+		}
+		if cycle == 3 && p2.Flags&PlanHasTileCache != 0 {
+			t.Fatalf("cycle %d: expected thrash hysteresis to suppress 2-frame promotion", cycle)
+		}
+		_ = sc.Compile(vp, 1, 0)
+	}
+
+	// Once settled for 16 consecutive frames without mutation, promotion must resume cleanly.
+	var last *FramePlan
+	for range 16 {
+		last = sc.Compile(vp, 1, 0)
+	}
+	if last.Flags&PlanHasTileCache == 0 || len(last.CachedLayers) != 1 {
+		t.Fatalf("expected re-promotion after 16 stable frames, flags=%v cached=%d", last.Flags, len(last.CachedLayers))
+	}
+}

@@ -76,11 +76,14 @@ func (s *Scene) clearTileCache(nLayers int) {
 	s.tileCachePending = false
 	s.tileCacheHits = 0
 	s.tileCacheMisses = 0
+	s.tileCacheFrame = 0
 	if nLayers > 0 {
 		s.layerTileEligible = growClearSlice(s.layerTileEligible, nLayers)
 		s.layerStableCount = growClearSlice(s.layerStableCount, nLayers)
 		s.prevContentHash = growClearSlice(s.prevContentHash, nLayers)
 		s.tileCachedGridValid = growClearSlice(s.tileCachedGridValid, nLayers)
+		s.layerTileChurn = growClearSlice(s.layerTileChurn, nLayers)
+		s.layerTileLastMut = growClearSlice(s.layerTileLastMut, nLayers)
 	}
 }
 
@@ -94,6 +97,7 @@ func (s *Scene) prepareTileCacheLayers(nLayers int, dirtyParamMask [2]uint64, st
 	if nLayers <= 0 {
 		return
 	}
+	s.tileCacheFrame++
 	s.layerPrimCount = growClearSlice(s.layerPrimCount, nLayers)
 	s.layerTileEligible = growClearSlice(s.layerTileEligible, nLayers)
 	s.layerLocalBounds = growClearSlice(s.layerLocalBounds, nLayers)
@@ -101,6 +105,8 @@ func (s *Scene) prepareTileCacheLayers(nLayers int, dirtyParamMask [2]uint64, st
 	s.layerContentHash = growCopySlice(s.layerContentHash, nLayers)
 	s.prevContentHash = growCopySlice(s.prevContentHash, nLayers)
 	s.layerStableCount = growCopySlice(s.layerStableCount, nLayers)
+	s.layerTileChurn = growCopySlice(s.layerTileChurn, nLayers)
+	s.layerTileLastMut = growCopySlice(s.layerTileLastMut, nLayers)
 	s.tileCachedGridVer = growCopySlice(s.tileCachedGridVer, nLayers)
 	s.tileCachedGridValid = growCopySlice(s.tileCachedGridValid, nLayers)
 	s.tileCachedFullPrims = growCopySlice(s.tileCachedFullPrims, nLayers)
@@ -266,6 +272,16 @@ func (s *Scene) prepareTileCacheLayers(nLayers int, dirtyParamMask [2]uint64, st
 				s.layerStableCount[i]++
 			}
 		} else {
+			if s.prevContentHash[i] != 0 {
+				if s.tileCacheFrame-s.layerTileLastMut[i] <= 16 {
+					if s.layerTileChurn[i] < 16 {
+						s.layerTileChurn[i]++
+					}
+				} else {
+					s.layerTileChurn[i] = 1
+				}
+				s.layerTileLastMut[i] = s.tileCacheFrame
+			}
 			s.layerStableCount[i] = 1
 		}
 		s.prevContentHash[i] = h
@@ -325,10 +341,17 @@ func (s *Scene) finalizeTileCache(nLayers int) {
 			s.tileCacheMisses++
 			continue
 		}
-		if s.layerStableCount[lid] < 2 {
+		minStable := uint16(2)
+		if int(lid) < len(s.layerTileChurn) && s.layerTileChurn[lid] >= 3 {
+			minStable = 16
+		}
+		if s.layerStableCount[lid] < minStable {
 			s.tileCacheMisses++
 			s.tileCachePending = true
 			continue
+		}
+		if int(lid) < len(s.layerTileChurn) && s.layerTileChurn[lid] >= 3 {
+			s.layerTileChurn[lid] = 0
 		}
 		s.tileCacheHits++
 		s.cachedLayers = append(s.cachedLayers, CachedLayer{
@@ -349,6 +372,7 @@ func (s *Scene) advanceTileCacheFastPath() {
 	if nLayers <= 0 || !s.tileCachePending || !s.hasTileCandidates || s.hasPasses || len(s.transforms3D) > 0 {
 		return
 	}
+	s.tileCacheFrame++
 	for i := range nLayers {
 		if s.layerTileEligible[i] && s.layerStableCount[i] > 0 && s.layerStableCount[i] < 1000 {
 			s.layerStableCount[i]++

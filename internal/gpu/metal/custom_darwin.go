@@ -192,9 +192,9 @@ func (d *Device) customPipelineMode(entry gpu.MaterialEntry, colorFmt uint64, ha
 	if isPass {
 		vsName = "vs_custom_pass"
 	}
-	vs := d.funcs[vsName]
-	if vs == 0 {
-		return 0, fmt.Errorf("metal: missing %s vertex function", vsName)
+	vs, verr := d.funcByName(vsName)
+	if verr != nil {
+		return 0, verr
 	}
 
 	runtime.LockOSThread()

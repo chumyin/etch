@@ -17,6 +17,11 @@ import (
 	"github.com/ekesti/etch/internal/os/driver"
 )
 
+// indirectCullMinPrims gates GPU compute culling to genuinely large scenes so
+// moderate scenes (2k–16k primitives) draw via direct indexed batches with
+// zero compute pass overhead or indirect buffer allocations.
+var indirectCullMinPrims = 16384
+
 // Renderer executes scene.FramePlan command streams on Apple Silicon GPUs via
 // Metal, supporting both live CAMetalLayer presentation and headless offscreen
 // RGBA8 rendering with deterministic Readback.
@@ -909,7 +914,7 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 			r.tileCache.pruneStale(nil, math.Float32bits(scale), frame)
 		}
 		useIndirect := !useTileCache && plan.Flags&scene.PlanHasIndirect != 0 &&
-			len(plan.IndirectGroups) > 0 && len(plan.PrimIndices) >= 2048 &&
+			len(plan.IndirectGroups) > 0 && len(plan.PrimIndices) >= indirectCullMinPrims &&
 			(fullDamage || fullArea == 0 || dirtyArea*3 >= fullArea)
 		if useIndirect {
 			if err := r.encodeComputeCull(cmd, slotIdx, plan, scale); err != nil {

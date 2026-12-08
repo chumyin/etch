@@ -452,3 +452,37 @@ func TestMetalPrewarmSharedDevice(t *testing.T) {
 		}
 	}
 }
+
+func TestMetalDeviceLazyFunctionSpecialization(t *testing.T) {
+	dev, err := NewDevice()
+	if err != nil {
+		t.Fatalf("NewDevice failed: %v", err)
+	}
+	defer dev.Close()
+
+	dev.funcMu.Lock()
+	initFuncs := len(dev.funcs)
+	initClip0 := len(dev.funcsClip[0])
+	initClip1 := len(dev.funcsClip[1])
+	dev.funcMu.Unlock()
+	if initFuncs != 0 || initClip0 != 0 || initClip1 != 0 {
+		t.Fatalf("expected lazy shader function cache empty after NewDevice, got funcs=%d clip0=%d clip1=%d",
+			initFuncs, initClip0, initClip1)
+	}
+
+	fn, err := dev.funcByName("vs_sdf")
+	if err != nil || fn == 0 {
+		t.Fatalf("funcByName(vs_sdf) failed: fn=%v err=%v", fn, err)
+	}
+	clipFn, err := dev.clipFuncByName(1, "fs_sdf")
+	if err != nil || clipFn == 0 {
+		t.Fatalf("clipFuncByName(1, fs_sdf) failed: fn=%v err=%v", clipFn, err)
+	}
+	dev.funcMu.Lock()
+	afterFuncs := len(dev.funcs)
+	afterClip1 := len(dev.funcsClip[1])
+	dev.funcMu.Unlock()
+	if afterFuncs != 1 || afterClip1 != 1 {
+		t.Fatalf("expected 1 cached func and 1 cached clip1 func, got funcs=%d clip1=%d", afterFuncs, afterClip1)
+	}
+}

@@ -534,11 +534,11 @@ func unwrappedParams(p Params) Params {
 // A layout above maxLayoutBytes is kept, up to maxLargeLayoutBytes, only
 // within the live budget beside the layouts recent frames used.
 const (
-	liveLayoutFrames    = 8
-	maxLiveLayoutBytes  = 64 << 20
-	maxLayoutBytes      = 8 << 20
+	liveLayoutFrames    = 3
+	maxLiveLayoutBytes  = 32 << 20
+	maxLayoutBytes      = 4 << 20
 	maxLargeLayoutBytes = maxLiveLayoutBytes / 2
-	maxLayouts          = 8192
+	maxLayouts          = 4096
 )
 
 // roomBesideLive tells whether n more bytes fit within the live budget by

@@ -39,6 +39,7 @@ type Device struct {
 	cpsCullScan    id
 	cpsCullScatter id
 
+	funcMu    sync.Mutex
 	funcs     map[string]id
 	funcsClip [2]map[string]id
 
@@ -139,47 +140,6 @@ func NewDevice() (*Device, error) {
 		supportsFramebufferFetch: msg1(mtlDev, selSupportsFamily, uintptr(mtlGPUFamilyApple1))&0xff != 0,
 	}
 
-	funcNames := []string{
-		"vs_quad", "vs_quad_indexed", "vs_custom", "vs_custom_pass", "vs_sdf", "vs_sdf_indexed", "vs_sdf_fast", "vs_sdf_fast_indexed", "vs_ui_batch", "vs_ui_batch_indexed",
-		"vs_solid_opaque", "vs_solid_opaque_indexed", "vs_curve", "vs_curve_indexed", "vs_fullscreen",
-		"fs_sdf", "fs_sdf_rich", "fs_ui_batch", "fs_ui_batch_bindless", "fs_solid_opaque", "fs_glyph_mask", "fs_glyph_mask_bindless",
-		"fs_glyph_color", "fs_glyph_color_bindless",
-		"fs_glyph_subpixel", "fs_image", "fs_image_ycbcr", "fs_image_bindless", "fs_clip_mask", "fs_curve",
-		"fs_clear", "fs_blur_downsample", "fs_blur_upsample", "fs_copy_roi",
-		"fs_backdrop_composite", "fs_pass_composite", "fs_pass_blend", "fs_pass_blend_fbfetch", "fs_stencil_write",
-		"cs_cull_count", "cs_cull_scan", "cs_cull_scatter",
-	}
-	for _, name := range funcNames {
-		fn := msg1(lib, selNewFunctionWithName, uintptr(nsString(name)))
-		if fn == 0 {
-			d.Close()
-			return nil, fmt.Errorf("metal: missing shader function %q", name)
-		}
-		d.funcs[name] = fn
-	}
-
-	clipFuncs := []string{
-		"fs_sdf", "fs_sdf_rich", "fs_ui_batch", "fs_ui_batch_bindless", "fs_glyph_mask", "fs_glyph_mask_bindless",
-		"fs_glyph_color", "fs_glyph_color_bindless",
-		"fs_glyph_subpixel", "fs_image", "fs_image_ycbcr", "fs_image_bindless", "fs_clip_mask", "fs_curve",
-	}
-	for ci := range 2 {
-		cv := msg0(msg0(id(clsMTLFunctionConstantValues), selAlloc), selInit)
-		val := uint8(ci)
-		msg3(cv, selSetConstantValueTypeAtIndex, uintptr(unsafe.Pointer(&val)), uintptr(mtlDataTypeBool), 0)
-		for _, name := range clipFuncs {
-			var fnErr id
-			fn := msg3(lib, selNewFunctionWithNameConstantValues, uintptr(nsString(name)), uintptr(cv), uintptr(unsafe.Pointer(&fnErr)))
-			if fn == 0 {
-				releaseObj(cv)
-				d.Close()
-				return nil, fmt.Errorf("metal: missing specialized function %q (clip=%d): %s", name, ci, nsErrorMessage(fnErr))
-			}
-			d.funcsClip[ci][name] = fn
-		}
-		releaseObj(cv)
-	}
-
 	d.samplerLinear = d.createSampler(mtlSamplerMinMagFilterLinear, mtlSamplerMipFilterNotMipmapped)
 	d.samplerTrilinear = d.createSampler(mtlSamplerMinMagFilterLinear, mtlSamplerMipFilterLinear)
 	d.samplerNearest = d.createSampler(mtlSamplerMinMagFilterNearest, mtlSamplerMipFilterNotMipmapped)
@@ -190,9 +150,72 @@ func NewDevice() (*Device, error) {
 	d.dssTranslucentTest = d.createDepthStencilState(false, false, mtlCompareFunctionLess, false)
 	d.dssTranslucentStencilTest = d.createDepthStencilState(true, false, mtlCompareFunctionLess, false)
 
+	// Shader functions (d.funcs / d.funcsClip) are loaded and specialized lazily
+	// on first PSO or compute-pipeline demand via funcByName / clipFuncByName so
+	// unused shader variants avoid startup compilation and Metal heap cost.
 	// All PSOs compile lazily on first draw in pipeline(...) and cache atomically in
 	// psoFast/psos, avoiding unused RGBA8Unorm and specialized Metal shader heaps at launch.
 	return d, nil
+}
+
+func (d *Device) funcByName(name string) (id, error) {
+	if d == nil || d.closed {
+		return 0, fmt.Errorf("metal: device closed")
+	}
+	d.funcMu.Lock()
+	defer d.funcMu.Unlock()
+	if fn := d.funcs[name]; fn != 0 {
+		return fn, nil
+	}
+	if d.library == 0 {
+		return 0, fmt.Errorf("metal: missing shader function %q (no library)", name)
+	}
+	runtime.LockOSThread()
+	pool := poolPush()
+	fn := msg1(d.library, selNewFunctionWithName, uintptr(nsString(name)))
+	poolPop(pool)
+	runtime.UnlockOSThread()
+	if fn == 0 {
+		return 0, fmt.Errorf("metal: missing shader function %q", name)
+	}
+	d.funcs[name] = fn
+	return fn, nil
+}
+
+func (d *Device) clipFuncByName(clipIdx int, name string) (id, error) {
+	if d == nil || d.closed {
+		return 0, fmt.Errorf("metal: device closed")
+	}
+	if clipIdx < 0 || clipIdx > 1 {
+		clipIdx = 0
+	}
+	d.funcMu.Lock()
+	defer d.funcMu.Unlock()
+	if fn := d.funcsClip[clipIdx][name]; fn != 0 {
+		return fn, nil
+	}
+	if d.library == 0 {
+		return 0, fmt.Errorf("metal: missing specialized function %q (no library)", name)
+	}
+	runtime.LockOSThread()
+	pool := poolPush()
+	cv := msg0(msg0(id(clsMTLFunctionConstantValues), selAlloc), selInit)
+	val := uint8(clipIdx)
+	msg3(cv, selSetConstantValueTypeAtIndex, uintptr(unsafe.Pointer(&val)), uintptr(mtlDataTypeBool), 0)
+	var fnErr id
+	fn := msg3(d.library, selNewFunctionWithNameConstantValues, uintptr(nsString(name)), uintptr(cv), uintptr(unsafe.Pointer(&fnErr)))
+	releaseObj(cv)
+	var errMsg string
+	if fn == 0 {
+		errMsg = nsErrorMessage(fnErr)
+	}
+	poolPop(pool)
+	runtime.UnlockOSThread()
+	if fn == 0 {
+		return 0, fmt.Errorf("metal: missing specialized function %q (clip=%d): %s", name, clipIdx, errMsg)
+	}
+	d.funcsClip[clipIdx][name] = fn
+	return fn, nil
 }
 
 // Close releases all Metal objects held by Device.
@@ -223,6 +246,7 @@ func (d *Device) Close() {
 	d.psoMu.Unlock()
 	d.releaseCustomPSOs()
 
+	d.funcMu.Lock()
 	for ci := range d.funcsClip {
 		for _, fn := range d.funcsClip[ci] {
 			releaseObj(fn)
@@ -233,6 +257,7 @@ func (d *Device) Close() {
 		releaseObj(fn)
 	}
 	clear(d.funcs)
+	d.funcMu.Unlock()
 
 	releaseObj(d.dssDisabled)
 	releaseObj(d.dssStencilWrite)
