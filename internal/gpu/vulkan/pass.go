@@ -823,8 +823,8 @@ func (r *Renderer) encodeBatches(
 				((shader == scene.ShaderGlyphMask && batch.AtlasKind == scene.AtlasMask) ||
 					(shader == scene.ShaderGlyphColor && batch.AtlasKind == scene.AtlasColor) ||
 					(shader == scene.ShaderImage && !isExtImage && batch.AtlasKind == scene.ImageSourceCache && !hasMixedImageSampler && !r.store.imageIsA8(uint16(batch.AtlasPage)))) &&
-				batch.AtlasPage < 64 && batch.Clip != scene.ClipStencil &&
-				(batch.Clip == scene.ClipNone || (!layer.HasClipChain() && layer.ClipTier() == batch.Clip)) {
+				batch.AtlasPage < 64 && hasClipMask == 0 && batch.Clip != scene.ClipA8Mask &&
+				(batch.Clip == scene.ClipNone || layer.ClipTier() == batch.Clip) {
 				endIdx := i
 				multiPage := false
 				prevPage := batch.AtlasPage
@@ -1050,7 +1050,10 @@ func (r *Renderer) encodeBatches(
 				drawDepthMode = depthModeTranslucentTest
 			}
 		}
-		if !isOpaque && batch.Clip == scene.ClipStencil && t.stencilVW != 0 {
+		// Built-in shaders already evaluate the full ClipNodeGPU chain with AA in
+		// eval_layer_clip (SPEC_HAS_CLIP=1), so only custom shaders require the
+		// hardware stencil write + test pre-pass.
+		if !isOpaque && isCustom && batch.Clip == scene.ClipStencil && t.stencilVW != 0 {
 			if !st.hasActiveStencil || batch.LayerID != st.activeStencilLayer {
 				st.curStencilRef++
 				if st.curStencilRef > 255 {
