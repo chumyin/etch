@@ -1,0 +1,485 @@
+package ui
+
+import (
+	"math"
+	"slices"
+
+	"github.com/ekesti/etch/gfx/geom"
+	"github.com/ekesti/etch/gfx/scene"
+	"github.com/ekesti/etch/gfx/text"
+	"github.com/ekesti/etch/rt"
+	"github.com/ekesti/etch/rt/hit"
+)
+
+// emitSnapshot serializes View's laid-out 5-table retained UI tree into a
+// pointer-free FrameSnapshot via rt.Encoder and publishes it lock-free to L1.
+func (v *View) emitSnapshot() {
+	if v == nil || v.surf == nil || v.rootNode == 0 || int(v.rootNode) >= len(v.headers) {
+		return
+	}
+	snap := v.surf.AcquireSnapshot()
+	v.snapGen++
+	vp := v.surf.DIPViewport()
+	w, h, scale := float32(vp.W), float32(vp.H), v.surf.Scale()
+	if scale <= 0 {
+		scale = 1
+	}
+	var clearCol [4]float32
+	opaque := false
+	if v.visuals[v.rootNode].HasBg {
+		clearCol = v.visuals[v.rootNode].BgRGBA
+		opaque = clearCol[3] >= 0.999
+	}
+	v.enc.Begin(snap, v.snapGen, w, h, scale, clearCol, opaque)
+	clear(v.glyphMetricMap)
+
+	v.emitSubtree(v.rootNode, snap)
+
+	// Emit floating portal nodes after normal content flow.
+	for _, pe := range v.portalStack {
+		if pe.node != 0 && int(pe.node) < len(v.headers) && v.headers[pe.node].isAlive() {
+			v.emitSubtree(pe.node, snap)
+		}
+	}
+
+	v.surf.Publish(snap)
+}
+
+func (v *View) emitSubtree(id NodeID, snap *rt.FrameSnapshot) {
+	if id == 0 || int(id) >= len(v.headers) {
+		return
+	}
+	hdr := &v.headers[id]
+	if !hdr.isAlive() || hdr.Flags&(nodeFlagHidden|nodeFlagCollapsed) != 0 {
+		return
+	}
+	box := &v.boxes[id]
+	st := &v.styles[id]
+	vis := &v.visuals[id]
+
+	rect := geom.RectF{
+		X: float64(box.AbsX),
+		Y: float64(box.AbsY),
+		W: float64(box.Rect[2]),
+		H: float64(box.Rect[3]),
+	}
+
+	// 1. Optional Transform (static 2D/3D, animated Float channels, or FLIP).
+	pushedXF := false
+	var xfIdx uint16
+	tr := v.transforms[id]
+	if tr != nil || vis.HasFLIP {
+		pushedXF = true
+		if tr != nil && tr.hasMat4 {
+			xfIdx = v.enc.PushTransformMat4(tr.mat4, false)
+		} else {
+			t2 := scene.Transform2D{1, 0, 0, 1, 0, 0}
+			if tr != nil {
+				sx, sy := tr.sx, tr.sy
+				if sx == 0 && !tr.hasScale {
+					sx = 1
+				}
+				if sy == 0 && !tr.hasScale {
+					sy = 1
+				}
+				c, s := float32(1), float32(0)
+				if tr.hasRot && tr.rot != 0 {
+					c = float32(math.Cos(float64(tr.rot)))
+					s = float32(math.Sin(float64(tr.rot)))
+				}
+				t2 = scene.Transform2D{c * sx, s * sx, -s * sy, c * sy, tr.tx, tr.ty}
+				if tr.hasOrigin && (tr.hasScale || tr.hasRot) {
+					ox := box.AbsX + box.Rect[2]*tr.ox
+					oy := box.AbsY + box.Rect[3]*tr.oy
+					t2[4] += ox - (t2[0]*ox + t2[2]*oy)
+					t2[5] += oy - (t2[1]*ox + t2[3]*oy)
+				}
+			}
+			xfIdx = v.enc.PushTransform2D(t2, false)
+			if tr != nil {
+				v.bindTransformChannels(id, xfIdx, t2, rect, tr)
+			}
+			if vis.HasFLIP {
+				v.enc.BindChannel(rt.ChannelBind{
+					TargetKind:    rt.TargetTransform2D,
+					TargetSlot:    uint32(xfIdx),
+					BaseTransform: t2,
+					FLIPKey:       vis.FLIPKey,
+					Bounds:        rect,
+				})
+			}
+		}
+	}
+
+	// 2. Optional Layer Isolation / Blend / Mask / Effect / Backdrop / Export.
+	if vis.BackdropBlur > 0 {
+		v.enc.PushLayer(scene.LayerOp{
+			Kind:       scene.LayerOpBackdrop,
+			BlurRadius: vis.BackdropBlur,
+			EffectPad:  uint16(math.Ceil(float64(vis.BackdropBlur * 2))),
+			Bounds:     rect,
+		})
+		v.enc.PopLayer()
+	}
+	pushedLayer := vis.Isolate || vis.HasOpacity && vis.Opacity < 0.999 || vis.Mask != MaskNone || vis.BlurRadius > 0 || vis.HasColorFilter || vis.HasExport
+	if pushedLayer {
+		kind := scene.LayerOpPush
+		if vis.HasExport {
+			kind = scene.LayerOpExport
+		} else if vis.Mask != MaskNone {
+			kind = scene.LayerOpMaskBegin
+		} else if vis.BlurRadius > 0 || vis.HasColorFilter {
+			kind = scene.LayerOpEffect
+		}
+		op := scene.LayerOp{
+			Kind:        kind,
+			Blend:       vis.Blend,
+			Mask:        vis.Mask,
+			ExportOnly:  vis.ExportOnly,
+			ExportID:    vis.ExportID,
+			EffectPad:   uint16(math.Ceil(float64(vis.BlurRadius * 2))),
+			Opacity:     vis.Opacity,
+			BlurRadius:  vis.BlurRadius,
+			ColorFilter: vis.ColorFilter,
+			Bounds:      rect,
+		}
+		if !vis.HasOpacity {
+			op.Opacity = 1
+		}
+		v.enc.PushLayer(op)
+	}
+
+	// 3. Optional Clip (explicit ClipMode or Scroll container viewport clip).
+	pushedClip := false
+	if hdr.ClipMode != ClipNone || st.HasScroll {
+		pushedClip = true
+		var clipFlags uint32
+		radii := vis.Radii
+		if hdr.ClipMode == ClipRect || (hdr.ClipMode == ClipNone && st.HasScroll) {
+			radii = [4]float32{}
+		} else {
+			if hdr.CornerStyle == CornerContinuous {
+				clipFlags |= uint32(scene.ClipFlagSquircle)
+			} else if hdr.CornerStyle == CornerBevel {
+				clipFlags |= uint32(scene.ClipFlagBevel)
+			}
+			if radii[0] == radii[1] && radii[1] == radii[2] && radii[2] == radii[3] {
+				clipFlags |= uint32(scene.ClipFlagUniform)
+			}
+		}
+		v.enc.PushClipRect([4]float32{box.AbsX, box.AbsY, box.Rect[2], box.Rect[3]}, radii, clipFlags)
+	}
+
+	// 4. Shadows, Fill, Brush, Border, Custom Draw, SVG/Image, Text.
+	if vis.HasShadow {
+		for _, sh := range v.shadows[id] {
+			if !sh.active() {
+				continue
+			}
+			sr := geom.RectF{
+				X: rect.X + float64(sh.OffsetX) - float64(sh.Spread),
+				Y: rect.Y + float64(sh.OffsetY) - float64(sh.Spread),
+				W: rect.W + float64(sh.Spread*2),
+				H: rect.H + float64(sh.Spread*2),
+			}
+			var flags scene.ItemFlags = scene.FlagRadii4Packed
+			if sh.Inset {
+				flags |= scene.FlagInsetShadow
+			}
+			v.enc.EmitItem(scene.KindShadow, 0, 0, scene.PackXFFlags(v.enc.CurrentTransform(), flags),
+				[4]float32{float32(sr.X), float32(sr.Y), float32(sr.W), float32(sr.H)},
+				sh.Color.Premul(), vis.Radii, sh.Blur,
+				[4]float32{float32(sr.X) - sh.Blur*2, float32(sr.Y) - sh.Blur*2, float32(sr.X+sr.W) + sh.Blur*2, float32(sr.Y+sr.H) + sh.Blur*2},
+				scene.BucketUnified)
+		}
+	}
+
+	var bgItem rt.ItemHandle
+	if vis.HasBrush {
+		if br, ok := v.brushes[id]; ok && br.Active() {
+			bgItem = v.emitBrushRect(snap, rect, vis.Radii, br)
+		}
+	} else if vis.HasBg && rect.W > 0 && rect.H > 0 {
+		col := vis.BgRGBA
+		bgItem = v.enc.FillRect(rect, vis.Radii, col, 0, scene.KindRect, scene.BucketUnified)
+		if v.dev != nil && v.dev.enabled {
+			for uint32(len(snap.DevItemToNode)) <= bgItem.Slot {
+				snap.DevItemToNode = append(snap.DevItemToNode, 0)
+			}
+			snap.DevItemToNode[bgItem.Slot] = uint64(id)
+		}
+		if cb, ok := v.colorBinds[id]; ok && cb.bg.handle != 0 {
+			if ch, baseC, okCh := v.resolveColorChannel(cb.bg, &v.ctx); okCh {
+				v.enc.BindChannel(rt.ChannelBind{
+					TargetKind: rt.TargetParamColor,
+					Channel:    ch,
+					ItemSlot:   bgItem.Slot,
+					FromColor:  baseC,
+					ToColor:    col,
+					Bounds:     rect,
+				})
+			}
+		}
+	}
+
+	if in := v.interacts[id]; in != nil && in.hover != nil && bgItem.Slot != 0 {
+		hoverCol := vis.BgRGBA
+		if in.hover.Style.mask&styleBg != 0 {
+			hoverCol = in.hover.Style.bg.Premul()
+		}
+		v.enc.BindTransientHover(bgItem, uint64(id), hdr.Gen, 0, vis.BgRGBA, hoverCol, rect, float32(in.hover.Spring.Stiffness), float32(in.hover.Spring.Damping))
+	}
+
+	if vis.HasBorder {
+		if b, ok := v.borders[id]; ok && b.active() {
+			w0 := max(b.Width, max(b.Sides[0], max(b.Sides[1], max(b.Sides[2], b.Sides[3]))))
+			v.enc.EmitItem(scene.KindRect, 0, 1, scene.PackXFFlags(v.enc.CurrentTransform(), scene.FlagRadii4Packed),
+				[4]float32{box.AbsX, box.AbsY, box.Rect[2], box.Rect[3]},
+				b.Color.Premul(), vis.Radii, w0,
+				[4]float32{box.AbsX, box.AbsY, box.AbsX + box.Rect[2], box.AbsY + box.Rect[3]}, scene.BucketUnified)
+		}
+	}
+
+	if hdr.Kind == nodeText {
+		v.emitTextNode(id, snap, box, vis)
+	}
+	if fn := v.draws[id]; fn != nil {
+		fn(v.enc, rect)
+	}
+	if im := v.images[id]; im != nil {
+		v.emitImageNode(id, rect, im)
+	}
+
+	// 5. Spatial Hit, Scroll, Anchor, Viewport & Lazy Accessibility.
+	var scrollChX, scrollChY rt.ChannelID
+	pushedScrollXF := false
+	if st.HasScroll {
+		if sn := v.scrolls[id]; sn != nil {
+			scrollChX, scrollChY = ensureScrollChannels(v, id, sn)
+			v.enc.AddScrollHit(uint64(id), hdr.Gen, rect, scrollChX, scrollChY, hit.NodeFlags(hdr.HitFlags), hdr.ZOrder, v.interacts[id] != nil)
+			if scrollChX.Valid() || scrollChY.Valid() {
+				pushedScrollXF = true
+				sxf := v.enc.PushTransform2D(scene.Transform2D{1, 0, 0, 1, 0, 0}, true)
+				if scrollChY.Valid() {
+					v.enc.BindChannel(rt.ChannelBind{
+						TargetKind:    rt.TargetTransform2D,
+						Channel:       scrollChY,
+						TargetSlot:    uint32(sxf),
+						BaseTransform: scene.Transform2D{1, 0, 0, 1, 0, 0},
+						AxisY:         -1,
+						Bounds:        rect,
+					})
+				}
+				if scrollChX.Valid() {
+					v.enc.BindChannel(rt.ChannelBind{
+						TargetKind:    rt.TargetTransform2D,
+						Channel:       scrollChX,
+						TargetSlot:    uint32(sxf),
+						BaseTransform: scene.Transform2D{1, 0, 0, 1, 0, 0},
+						AxisX:         -1,
+						Bounds:        rect,
+					})
+				}
+			}
+		}
+	} else if hdr.HitFlags != 0 || v.interacts[id] != nil {
+		in := v.interacts[id]
+		hasHandler := in != nil && (in.hasInput || in.onClick != nil || in.onPointerDown != nil || in.onHover != nil || in.onKeyDown != nil || in.onFocus != nil || in.onBlur != nil || in.focusable)
+		v.enc.AddHit(uint64(id), hdr.Gen, rect, hit.NodeFlags(hdr.HitFlags), hdr.ZOrder, hdr.Cursor, hasHandler)
+	}
+
+	if hdr.Flags&nodeFlagAnchor != 0 {
+		v.enc.AddAnchor(uint64(id), rect, hdr.ZOrder, true)
+	}
+	if hdr.Flags&nodeFlagViewport != 0 {
+		if vpNode := v.viewports[id]; vpNode != nil {
+			v.enc.AddViewport(rt.ViewportWindow{
+				ViewportID:     vpNode.vpID,
+				ScrollChannelX: scrollChX,
+				ScrollChannelY: scrollChY,
+				ViewportW:      box.Rect[2],
+				ViewportH:      box.Rect[3],
+				OverscanPx:     vpNode.opts.Overscan,
+				ContentW:       box.ContentW,
+				ContentH:       vpNode.totalH,
+			})
+		}
+	}
+	if v.surf.AccessibilityOn() && hdr.Flags&nodeFlagAccess != 0 {
+		if an, ok := v.buildAccessNode(id); ok {
+			v.enc.AddAccessNode(an)
+		}
+	}
+
+	// 6. Emit children (preserving ZOrder / negZ ordering cleanly).
+	if hdr.FirstChild != 0 {
+		if _, hasNegZ := v.negZParents[id]; hasNegZ {
+			var kids []NodeID
+			for ch := hdr.FirstChild; ch != 0; ch = v.headers[ch].NextSibling {
+				if v.headers[ch].Flags&nodeFlagPortal == 0 {
+					kids = append(kids, ch)
+				}
+			}
+			slices.SortStableFunc(kids, func(a, b NodeID) int {
+				za, zb := v.headers[a].ZOrder, v.headers[b].ZOrder
+				if za < zb {
+					return -1
+				}
+				if za > zb {
+					return 1
+				}
+				return 0
+			})
+			for _, ch := range kids {
+				v.emitSubtree(ch, snap)
+			}
+		} else {
+			for ch := hdr.FirstChild; ch != 0; ch = v.headers[ch].NextSibling {
+				if v.headers[ch].Flags&nodeFlagPortal == 0 {
+					v.emitSubtree(ch, snap)
+				}
+			}
+		}
+	}
+
+	if pushedScrollXF {
+		v.enc.PopTransform()
+	}
+	if pushedClip {
+		v.enc.PopClip()
+	}
+	if pushedLayer {
+		v.enc.PopLayer()
+	}
+	if pushedXF {
+		v.enc.PopTransform()
+	}
+}
+
+func (v *View) bindTransformChannels(id NodeID, xfIdx uint16, base scene.Transform2D, rect geom.RectF, tr *transformNodeState) {
+	if tr.chX.handle != 0 {
+		if ch, _, ok := v.resolveFloatChannel(tr.chX, &v.ctx); ok {
+			v.enc.BindChannel(rt.ChannelBind{TargetKind: rt.TargetTransform2D, Channel: ch, TargetSlot: uint32(xfIdx), BaseTransform: base, AxisX: 1, Bounds: rect, NodeID: uint64(id)})
+		}
+	}
+	if tr.chY.handle != 0 {
+		if ch, _, ok := v.resolveFloatChannel(tr.chY, &v.ctx); ok {
+			v.enc.BindChannel(rt.ChannelBind{TargetKind: rt.TargetTransform2D, Channel: ch, TargetSlot: uint32(xfIdx), BaseTransform: base, AxisY: 1, Bounds: rect, NodeID: uint64(id)})
+		}
+	}
+	if tr.chSX.handle != 0 || tr.chSY.handle != 0 {
+		f := tr.chSX
+		if f.handle == 0 {
+			f = tr.chSY
+		}
+		if ch, _, ok := v.resolveFloatChannel(f, &v.ctx); ok {
+			v.enc.BindChannel(rt.ChannelBind{TargetKind: rt.TargetTransform2D, Channel: ch, TargetSlot: uint32(xfIdx), BaseTransform: base, HasScale: true, ScaleBase: 1, ScaleSpan: 1, SnapText: true, Bounds: rect, NodeID: uint64(id)})
+		}
+	}
+}
+
+func (v *View) emitBrushRect(snap *rt.FrameSnapshot, rect geom.RectF, radii [4]float32, br Brush) rt.ItemHandle {
+	stopStart := uint32(len(snap.Scene.GradStops))
+	stopCount := uint32(br.StopCount())
+	for i := range int(stopCount) {
+		st := br.StopAt(i)
+		snap.Scene.GradStops = append(snap.Scene.GradStops, scene.GradientStopGPU{
+			Color:  st.Color.Premul(),
+			Offset: st.Offset,
+		})
+	}
+	var c0, c1 [4]float32
+	var t0, t1 float32
+	if stopCount > 0 {
+		s0 := br.StopAt(0)
+		c0, t0 = s0.Color.Premul(), s0.Offset
+	}
+	if stopCount > 1 {
+		s1 := br.StopAt(int(stopCount - 1))
+		c1, t1 = s1.Color.Premul(), s1.Offset
+	}
+	spreadAndInterp := uint32(br.Spread)
+	var bKind scene.BrushKind = scene.BrushLinearGradient
+	var fl scene.ItemFlags = scene.FlagRadii4Packed | scene.FlagGradMultiStop
+	if br.Kind == BrushRadial {
+		bKind = scene.BrushRadialGradient
+		fl |= scene.FlagGradRadial
+	} else if br.Kind == BrushConic {
+		bKind = scene.BrushConicGradient
+		fl |= scene.FlagGradConic
+	}
+	if br.Space == MixOklab {
+		spreadAndInterp |= scene.BrushFlagInterpOKLab
+		fl |= scene.FlagGradOklab
+	} else {
+		spreadAndInterp |= scene.BrushFlagInterpLinear
+	}
+	bIdx := uint32(len(snap.Scene.Brushes))
+	snap.Scene.Brushes = append(snap.Scene.Brushes, scene.BrushGPU{
+		Kind:   bKind,
+		Flags:  scene.PackMultiStopBrushFlags(spreadAndInterp, uint16(stopStart), uint8(stopCount)),
+		P0:     br.P0,
+		P1:     br.P1,
+		Color0: c0,
+		Color1: c1,
+		Stops:  [2]float32{t0, t1},
+	})
+	return v.enc.EmitItem(scene.KindGradient, 0, uint8(bIdx&0xff), scene.PackXFFlags(v.enc.CurrentTransform(), fl),
+		[4]float32{float32(rect.X), float32(rect.Y), float32(rect.W), float32(rect.H)},
+		c0, radii, float32(bIdx),
+		[4]float32{float32(rect.X), float32(rect.Y), float32(rect.X + rect.W), float32(rect.Y + rect.H)},
+		scene.BucketUnified)
+}
+
+func (v *View) emitTextNode(id NodeID, snap *rt.FrameSnapshot, box *LayoutBox, vis *VisualFacet) {
+	tx := v.texts[id]
+	if tx == nil || tx.str == "" {
+		return
+	}
+	if tx.layout == nil && v.textSys != nil {
+		tx.layout = v.textSys.LayoutFrom(nil, text.Params{
+			Text:  tx.str,
+			Style: tx.style,
+			Width: box.Rect[2],
+			Align: tx.opts.Align,
+		})
+	}
+	if tx.layout == nil {
+		return
+	}
+	col := vis.FgRGBA
+	if !vis.HasFg {
+		col = [4]float32{1, 1, 1, 1}
+	}
+	var glyphInputs [64]scene.GlyphPosInput
+	buf := glyphInputs[:0]
+	for li := range tx.layout.Lines {
+		line := &tx.layout.Lines[li]
+		for gi := range line.Glyphs {
+			g := line.Glyphs[gi]
+			if g.Object {
+				continue
+			}
+			key := [2]float32{max(g.Advance, 1), max(g.Size, 1)}
+			mIdx, ok := v.glyphMetricMap[key]
+			if !ok {
+				if v.glyphMetricMap == nil {
+					v.glyphMetricMap = make(map[[2]float32]uint16, 64)
+				}
+				mIdx = uint16(len(snap.Scene.GlyphMetrics))
+				snap.Scene.GlyphMetrics = append(snap.Scene.GlyphMetrics, scene.GlyphMetric{W: key[0], H: key[1]})
+				v.glyphMetricMap[key] = mIdx
+			}
+			buf = append(buf, scene.GlyphPosInput{
+				X:         g.X,
+				Y:         line.GlyphY(g),
+				MetricIdx: mIdx,
+				Flags:     uint16(scene.FlagSnapText),
+				LineIdx:   uint32(li),
+			})
+		}
+	}
+	if len(buf) > 0 {
+		v.enc.EmitGlyphRun(buf, box.AbsX, box.AbsY, col, 0, scene.BucketUnified)
+	}
+}

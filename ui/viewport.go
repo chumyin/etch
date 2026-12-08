@@ -1,0 +1,218 @@
+package ui
+
+import (
+	"math"
+
+	"github.com/ekesti/etch/gfx/geom"
+	"github.com/ekesti/etch/rt"
+)
+
+// ViewportSource supplies item counts, estimated extents, and lazy builders for pull-based ui.Viewport.
+// Only currently visible items + overscan are realized as live ui nodes (O(visible) memory).
+type ViewportSource interface {
+	Count() int
+	EstimateExtent(index int) float32
+	Build(c *Ctx, index int)
+}
+
+type fixedViewportSource struct {
+	count  int
+	height float32
+	build  func(*Ctx, int)
+}
+
+func (f fixedViewportSource) Count() int                   { return f.count }
+func (f fixedViewportSource) EstimateExtent(_ int) float32 { return f.height }
+func (f fixedViewportSource) Build(c *Ctx, i int) {
+	if f.build != nil {
+		f.build(c, i)
+	}
+}
+
+// FixedViewportSource creates an O(1)-state ViewportSource for fixed-height lists of arbitrary length (e.g. 1M rows).
+func FixedViewportSource(count int, itemHeight float32, build func(*Ctx, int)) ViewportSource {
+	if itemHeight <= 0 {
+		itemHeight = 24
+	}
+	return fixedViewportSource{count: max(count, 0), height: itemHeight, build: build}
+}
+
+// ViewportOpts configures overscan padding and scroll axis on ui.Viewport.
+type ViewportOpts struct {
+	Overscan  float32
+	KeyPrefix NodeKey
+}
+
+type viewportNodeState struct {
+	scroll     *ScrollState
+	src        ViewportSource
+	opts       ViewportOpts
+	scopeID    ScopeID
+	vpID       uint64
+	start, end int
+	prefixH    float32
+	suffixH    float32
+	totalH     float32
+	avgH       float32
+	vpW, vpH   float32
+	scrollY    float32
+}
+
+// Viewport mounts a pull-based virtualized scroll container backed by src and optional scroll controller.
+// Scrolling inside realized overscan runs completely on L1/GPU (0 L2 rebuilds, 0 allocs/scroll);
+// crossing an overscan boundary re-runs only this Viewport's inner Scope for [start, end).
+func Viewport(c *Ctx, scroll *ScrollState, src ViewportSource, opts ...ViewportOpts) Handle {
+	if c == nil || c.v == nil {
+		return Handle{}
+	}
+	var o ViewportOpts
+	if len(opts) > 0 {
+		o = opts[0]
+	}
+	if o.Overscan <= 0 {
+		o.Overscan = 120
+	}
+	if scroll == nil {
+		scroll = UseScrollState(c)
+	}
+
+	h := Col(c).Size(Fill, Fill).Scroll(ScrollOpts{State: scroll, Axes: ScrollVertical})
+	if h.id == 0 || src == nil {
+		return h
+	}
+	v := c.v
+	v.headers[h.id].Flags |= nodeFlagViewport
+	if v.viewports == nil {
+		v.viewports = make(map[NodeID]*viewportNodeState, 4)
+	}
+	vp := v.viewports[h.id]
+	if vp == nil {
+		vp = &viewportNodeState{vpID: uint64(h.id)}
+		v.viewports[h.id] = vp
+	}
+	vp.scroll, vp.src, vp.opts = scroll, src, o
+
+	// Determine realized range from current scroll offset & viewport height.
+	count := src.Count()
+	vpH := max(v.boxes[h.id].Rect[3], float32(v.surf.DIPViewport().H))
+	if vpH <= 0 {
+		vpH = 600
+	}
+	vpW := max(v.boxes[h.id].Rect[2], float32(v.surf.DIPViewport().W))
+	if vpW <= 0 {
+		vpW = 800
+	}
+	vp.vpW, vp.vpH = vpW, vpH
+
+	_, sy := scroll.Offset()
+	vp.scrollY = sy
+	start, end, prefixH, suffixH, totalH, avgH := computeViewportWindow(src, count, sy, vpH, o.Overscan)
+	vp.start, vp.end = start, end
+	vp.prefixH, vp.suffixH, vp.totalH, vp.avgH = prefixH, suffixH, totalH, avgH
+
+	h.Body(func() {
+		ScopeWhen(c, true, func(sc *Ctx) {
+			vp.scopeID = sc.curScope
+			if vp.prefixH > 0 {
+				Box(sc).H(Px(vp.prefixH))
+			}
+			for i := vp.start; i < vp.end; i++ {
+				idx := i
+				Key(sc, o.KeyPrefix^NodeKey(uint64(idx+1)), func() {
+					src.Build(sc, idx)
+				})
+			}
+			if vp.suffixH > 0 {
+				Box(sc).H(Px(vp.suffixH))
+			}
+		})
+	})
+
+	// Expose total content height directly onto ScrollState bounds so initial render & scroll clamp match totalH.
+	if sn := v.scrolls[h.id]; sn != nil && sn.state != nil {
+		updateScrollBounds(v, h.id, vpW, vp.totalH, vpW, vpH)
+	}
+	return h
+}
+
+func computeViewportWindow(src ViewportSource, count int, scrollY, vpH, overscan float32) (start, end int, prefixH, suffixH, totalH, avgH float32) {
+	if count <= 0 || src == nil {
+		return 0, 0, 0, 0, 0, 24
+	}
+	// Sample uniform fast-path if EstimateExtent(0) == EstimateExtent(count-1) cleanly in O(1),
+	// preventing 1M-iteration linear scan on List1M!
+	h0 := max(src.EstimateExtent(0), 1)
+	if count > 256 && src.EstimateExtent(count/2) == h0 && src.EstimateExtent(count-1) == h0 {
+		totalH = h0 * float32(count)
+		minY := max(scrollY-overscan, 0)
+		maxY := min(scrollY+vpH+overscan, totalH)
+		start = min(max(int(math.Floor(float64(minY/h0))), 0), count)
+		end = min(max(int(math.Ceil(float64(maxY/h0))), start), count)
+		prefixH = float32(start) * h0
+		usedH := float32(end-start) * h0
+		suffixH = max(totalH-prefixH-usedH, 0)
+		return start, end, prefixH, suffixH, totalH, h0
+	}
+
+	y := float32(0)
+	minY := max(scrollY-overscan, 0)
+	maxY := scrollY + vpH + overscan
+	start, end = count, count
+	var foundStart, foundEnd bool
+	for i := range count {
+		eh := max(src.EstimateExtent(i), 1)
+		if !foundStart && y+eh > minY {
+			start, prefixH, foundStart = i, y, true
+		}
+		if foundStart && !foundEnd && y >= maxY {
+			end, foundEnd = i, true
+		}
+		y += eh
+	}
+	totalH = y
+	avgH = totalH / float32(count)
+	if !foundStart {
+		start = count
+	}
+	if !foundEnd {
+		end = count
+	}
+	var visH float32
+	for i := start; i < end; i++ {
+		visH += max(src.EstimateExtent(i), 1)
+	}
+	suffixH = max(totalH-prefixH-visH, 0)
+	return start, end, prefixH, suffixH, totalH, avgH
+}
+
+func (v *View) onViewportNeed(need rt.ViewportNeed) {
+	if v == nil || need.ViewportID == 0 || v.viewports == nil {
+		return
+	}
+	vp := v.viewports[NodeID(need.ViewportID)]
+	if vp == nil || vp.src == nil {
+		return
+	}
+	count := vp.src.Count()
+	// Check whether visible window [scrollY, scrollY+vpH] still sits safely inside realized [start, end) minus safety pad.
+	vp.scrollY = need.OffsetY
+	if need.ViewportH > 0 {
+		vp.vpH = need.ViewportH
+	}
+	if need.ViewportW > 0 {
+		vp.vpW = need.ViewportW
+	}
+	start, end, _, _, _, _ := computeViewportWindow(vp.src, count, need.OffsetY, vp.vpH, vp.opts.Overscan*0.25)
+	if start >= vp.start && end <= vp.end {
+		return
+	}
+	if vp.scopeID != 0 {
+		v.markScopeDirtyFlag(vp.scopeID)
+		v.markBuildDirty()
+	} else {
+		v.markScopeDirtyFlag(1)
+		v.markBuildDirty()
+	}
+}
+
+var _ = geom.RectF{}
