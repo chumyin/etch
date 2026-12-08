@@ -1,154 +1,83 @@
 package ui
 
 import (
+	"unicode/utf16"
+
 	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/sys/input"
-	"unicode/utf16"
 )
 
-// TextInputOpts configures native UTF-16 IME & text-editing integration for a focusable node.
 type TextInputOpts struct {
-	Client        input.TextInputClient
-	Purpose       input.TextInputPurpose
-	NoInputMethod bool
-	CaretInWindow bool
+	Client                       input.TextInputClient
+	Purpose                      input.TextInputPurpose
+	NoInputMethod, CaretInWindow bool
 }
 
 type viewTextInputClient struct {
+	input.TextInputClient
 	v         *View
 	id        NodeID
-	inner     input.TextInputClient
 	translate bool
 }
 
-func (c *viewTextInputClient) TextForRange(r input.TextRange) (string, input.TextRange) {
-	if c == nil || c.inner == nil {
-		return "", input.TextRange{}
-	}
-	return c.inner.TextForRange(r)
-}
-
-func (c *viewTextInputClient) Selection() input.TextSelection {
-	if c == nil || c.inner == nil {
-		return input.TextSelection{}
-	}
-	return c.inner.Selection()
-}
-
-func (c *viewTextInputClient) MarkedRange() (input.TextRange, bool) {
-	if c == nil || c.inner == nil {
-		return input.TextRange{}, false
-	}
-	return c.inner.MarkedRange()
-}
-
 func (c *viewTextInputClient) ReplaceText(r *input.TextRange, text string) {
-	if c == nil || c.inner == nil {
-		return
-	}
-	c.inner.ReplaceText(r, text)
-	if c.v != nil {
-		c.v.syncTextInput()
-	}
+	c.TextInputClient.ReplaceText(r, text)
+	c.v.SyncTextInput()
 }
-
 func (c *viewTextInputClient) SetMarkedText(r *input.TextRange, text string, sel input.TextRange) {
-	if c == nil || c.inner == nil {
-		return
-	}
-	c.inner.SetMarkedText(r, text, sel)
-	if c.v != nil {
-		c.v.syncTextInput()
-	}
+	c.TextInputClient.SetMarkedText(r, text, sel)
+	c.v.SyncTextInput()
 }
-
 func (c *viewTextInputClient) UnmarkText() {
-	if c == nil || c.inner == nil {
-		return
-	}
-	c.inner.UnmarkText()
-	if c.v != nil {
-		c.v.syncTextInput()
-	}
+	c.TextInputClient.UnmarkText()
+	c.v.SyncTextInput()
 }
-
-func (c *viewTextInputClient) BoundsForRange(r input.TextRange) (geom.RectF, input.TextRange, bool) {
-	if c == nil || c.inner == nil {
-		return geom.RectF{}, input.TextRange{}, false
-	}
-	rect, actual, ok := c.inner.BoundsForRange(r)
-	if ok && c.translate && c.v != nil && c.id != 0 {
+func (c *viewTextInputClient) worldOff() (float64, float64) {
+	if c.translate && c.v != nil && c.id != 0 {
 		wx, wy := c.v.nodeWorldOrigin(c.id)
-		rect.X += float64(wx)
-		rect.Y += float64(wy)
+		return float64(wx), float64(wy)
+	}
+	return 0, 0
+}
+func (c *viewTextInputClient) BoundsForRange(r input.TextRange) (geom.RectF, input.TextRange, bool) {
+	rect, actual, ok := c.TextInputClient.BoundsForRange(r)
+	if ok {
+		ox, oy := c.worldOff()
+		rect.X, rect.Y = rect.X+ox, rect.Y+oy
 	}
 	return rect, actual, ok
 }
-
 func (c *viewTextInputClient) IndexForPoint(x, y float64) (int, bool) {
-	if c == nil || c.inner == nil {
-		return 0, false
-	}
-	if c.translate && c.v != nil && c.id != 0 {
-		wx, wy := c.v.nodeWorldOrigin(c.id)
-		x -= float64(wx)
-		y -= float64(wy)
-	}
-	return c.inner.IndexForPoint(x, y)
+	ox, oy := c.worldOff()
+	return c.TextInputClient.IndexForPoint(x-ox, y-oy)
 }
 
-func (v *View) setNodeTextInput(id NodeID, opts TextInputOpts) {
-	v.imeClientGen++
-	in := v.allocNodeInteract(id)
-	v.allocTextInputSlot(in, opts)
-	in.textInputGen = v.imeClientGen
-	in.hasTextInput = opts.Client != nil
-	if in.hasTextInput {
-		in.wantFocusable = true
-		if !in.focus.Disabled {
-			in.focusable = true
-		}
-	}
-	if v.focusedNode == id && in.hasTextInput {
-	}
-}
-
-// SyncTextInput pushes the focused text client's UTF-16 state and caret rectangle
-// to Surface.SetTextInput immediately when its content or geometry changes.
 func (c *Ctx) SyncTextInput() {
-	if c != nil && c.v != nil {
+	if c != nil {
 		c.v.SyncTextInput()
 	}
 }
-
-// SyncTextInput pushes the focused text client's UTF-16 state and caret rectangle
-// to Surface.SetTextInput immediately when its content or geometry changes.
 func (v *View) SyncTextInput() {
-	if v == nil || v.detached.Load() {
-		return
+	if v != nil && !v.detached.Load() {
+		v.syncTextInput()
 	}
-	v.syncTextInput()
+}
+
+func (v *View) pushSurfaceTextInput(st input.TextInputState) {
+	v.eachSurface(func(s any) {
+		if ti, ok := s.(interface{ SetTextInput(input.TextInputState) }); ok {
+			ti.SetTextInput(st)
+		}
+	})
 }
 
 func (v *View) clearTextInputState() {
 	if !v.imeActive {
 		return
 	}
-	v.imeActive = false
-	v.imeNode = 0
-	v.imeLastPurpose = 0
-	v.imeLastCaret = geom.RectF{}
-	v.imeLastText = ""
-	v.imeLastStart = 0
-	v.imeLastEnd = 0
-	v.imeLastNoIM = false
-	v.imeLastClientGen = 0
-	v.imeLastCaretInWin = false
+	v.imeActive, v.imeNode = false, 0
 	v.imeComp.Reset()
-	v.imeAdapter = viewTextInputClient{}
-	if v.surf != nil {
-		v.surf.SetTextInput(input.TextInputState{Active: false})
-	}
+	v.pushSurfaceTextInput(input.TextInputState{Active: false})
 }
 
 func (v *View) syncTextInput() {
@@ -156,119 +85,58 @@ func (v *View) syncTextInput() {
 		return
 	}
 	id := v.focusedNode
-	if id == 0 || !v.isNodeFocusable(id) {
+	opts, ok := v.textInputs[id]
+	if id == 0 || !v.isNodeFocusable(id) || !ok || opts.Client == nil {
 		v.clearTextInputState()
 		return
 	}
-	in := v.nodeInteractIf(id)
-	if in == nil || !in.hasTextInput {
-		v.clearTextInputState()
-		return
-	}
-	ti := in.textInputAt(v)
-	if ti == nil || ti.Client == nil {
-		v.clearTextInputState()
-		return
-	}
-	opts := *ti
-	client := opts.Client
 	if v.imeNode != id {
 		v.imeComp.Reset()
 	}
+	client := opts.Client
 	tc := input.ClientTextContext(client)
-	sel := client.Selection()
-	caretIdx := max(0, sel.Caret())
-	caretRect, _, ok := client.BoundsForRange(input.TextRange{Start: caretIdx, End: caretIdx})
-	if !ok {
-		caretRect = geom.RectF{
-			X: 0,
-			Y: 0,
-			W: 1,
-			H: max(14, float64(v.nodes.at(int(id)).rect[3])),
-		}
+	caretIdx := max(0, client.Selection().Caret())
+	caretRect, _, okBounds := client.BoundsForRange(input.TextRange{Start: caretIdx, End: caretIdx})
+	if !okBounds {
+		caretRect = geom.RectF{W: 1, H: max(14, float64(v.boxes[id].Rect[3]))}
 	}
 	if !opts.CaretInWindow {
 		wx, wy := v.nodeWorldOrigin(id)
-		caretRect.X += float64(wx)
-		caretRect.Y += float64(wy)
+		caretRect.X, caretRect.Y = caretRect.X+float64(wx), caretRect.Y+float64(wy)
 	}
-	v.imeAdapter = viewTextInputClient{
-		v:         v,
-		id:        id,
-		inner:     client,
-		translate: !opts.CaretInWindow,
-	}
-
-	if !v.imeActive ||
-		v.imeNode != id ||
-		v.imeLastPurpose != opts.Purpose ||
-		v.imeLastCaret != caretRect ||
-		v.imeLastText != tc.Text ||
-		v.imeLastStart != tc.Start ||
-		v.imeLastEnd != tc.End ||
-		v.imeLastNoIM != opts.NoInputMethod ||
-		v.imeLastClientGen != in.textInputGen ||
-		v.imeLastCaretInWin != opts.CaretInWindow {
-		v.imeActive = true
-		v.imeNode = id
-		v.imeLastPurpose = opts.Purpose
-		v.imeLastCaret = caretRect
-		v.imeLastText = tc.Text
-		v.imeLastStart = tc.Start
-		v.imeLastEnd = tc.End
-		v.imeLastNoIM = opts.NoInputMethod
-		v.imeLastClientGen = in.textInputGen
-		v.imeLastCaretInWin = opts.CaretInWindow
-		v.surf.SetTextInput(input.TextInputState{
-			Active:        true,
-			Purpose:       opts.Purpose,
-			Caret:         caretRect,
-			Text:          tc.Text,
-			Start:         tc.Start,
-			End:           tc.End,
-			Client:        &v.imeAdapter,
-			NoInputMethod: opts.NoInputMethod,
-		})
-	}
+	v.imeActive, v.imeNode = true, id
+	adapter := &viewTextInputClient{TextInputClient: client, v: v, id: id, translate: !opts.CaretInWindow}
+	v.pushSurfaceTextInput(input.TextInputState{Active: true, Purpose: opts.Purpose, Caret: caretRect, Text: tc.Text, Start: tc.Start, End: tc.End, Client: adapter, NoInputMethod: opts.NoInputMethod})
 }
 
-func (v *View) focusedTextClient() (NodeID, input.TextInputClient, bool) {
-	id := v.focusedNode
-	if id == 0 || !v.isNodeFocusable(id) {
-		return 0, nil, false
+func (v *View) focusedTextClient() (input.TextInputClient, bool) {
+	if v.focusedNode == 0 || !v.isNodeFocusable(v.focusedNode) {
+		return nil, false
 	}
-	in := v.nodeInteractIf(id)
-	if in == nil || !in.hasTextInput {
-		return 0, nil, false
+	opts, ok := v.textInputs[v.focusedNode]
+	return opts.Client, ok && opts.Client != nil
+}
+
+func surfaceReplaceRange(ev input.SurfaceEvent) *input.TextRange {
+	if !ev.Replace {
+		return nil
 	}
-	ti := in.textInputAt(v)
-	if ti == nil || ti.Client == nil {
-		return 0, nil, false
-	}
-	return id, ti.Client, true
+	r := input.TextRange{Start: ev.From, End: ev.To}
+	return &r
 }
 
 func (v *View) handleTextInputIME(ev input.SurfaceEvent) bool {
-	_, client, ok := v.focusedTextClient()
+	client, ok := v.focusedTextClient()
 	if !ok {
 		return false
 	}
-	var rr *input.TextRange
-	if ev.Replace {
-		r := input.TextRange{Start: ev.From, End: ev.To}
-		rr = &r
-	}
-	v.imeComp.Replace(client, rr, ev.Text)
+	v.imeComp.Replace(client, surfaceReplaceRange(ev), ev.Text)
 	v.syncTextInput()
 	return true
 }
 
 func runeOffsetToUTF16(s string, runeOff int) int {
-	if runeOff <= 0 {
-		return 0
-	}
-	u := 0
-	i := 0
+	u, i := 0, 0
 	for _, r := range s {
 		if i >= runeOff {
 			break
@@ -280,31 +148,22 @@ func runeOffsetToUTF16(s string, runeOff int) int {
 }
 
 func (v *View) handleTextCompositionIME(ev input.SurfaceEvent) bool {
-	_, client, ok := v.focusedTextClient()
+	client, ok := v.focusedTextClient()
 	if !ok {
 		return false
 	}
 	if ev.Canceled {
 		v.imeComp.Cancel(client)
-		v.syncTextInput()
-		return true
-	}
-	var rr *input.TextRange
-	if ev.Replace {
-		r := input.TextRange{Start: ev.From, End: ev.To}
-		rr = &r
-	}
-	if ev.Text == "" {
+	} else if ev.Text == "" {
 		v.imeComp.End(client)
 	} else {
 		v.imeComp.Reset()
-		s16 := runeOffsetToUTF16(ev.Text, ev.CompositionSelStart)
-		e16 := runeOffsetToUTF16(ev.Text, ev.CompositionSelEnd)
+		s16, e16 := runeOffsetToUTF16(ev.Text, ev.CompositionSelStart), runeOffsetToUTF16(ev.Text, ev.CompositionSelEnd)
 		if s16 == 0 && e16 == 0 && ev.Caret > 0 {
 			c16 := runeOffsetToUTF16(ev.Text, ev.Caret)
 			s16, e16 = c16, c16
 		}
-		client.SetMarkedText(rr, ev.Text, input.TextRange{Start: s16, End: e16})
+		client.SetMarkedText(surfaceReplaceRange(ev), ev.Text, input.TextRange{Start: s16, End: e16})
 	}
 	v.syncTextInput()
 	return true

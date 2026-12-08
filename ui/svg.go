@@ -1,71 +1,57 @@
 package ui
 
 import (
-	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/gfx/svg"
 	"github.com/ekesti/etch/sys/input"
 )
 
-// SVGOpts configures sizing, color resolution, fit mode, and accessibility for ui.SVG.
-// When Tint is non-zero, it overrides all vector fills/strokes (no separate flag needed).
 type SVGOpts struct {
-	Width        float32
-	Height       float32
-	CurrentColor Color
-	Tint         Color
-	Dark         bool
-	Fit          svg.FitMode
-	Alt          string
-	TestID       string
+	Width, Height      float32
+	CurrentColor, Tint Color
+	Dark               bool
+	Fit                svg.FitMode
+	Alt, TestID        string
 }
 
-// SVG renders a compiled *svg.Doc directly onto the GPU/software vector pipeline
-// through *paint.Painter -> rt/canvas.CanvasSink -> scene.PrimCurve.
+type svgNodeState struct {
+	doc  *svg.Doc
+	opts SVGOpts
+}
+
 func SVG(c *Ctx, doc *svg.Doc, opts ...SVGOpts) Handle {
 	var o SVGOpts
 	if len(opts) > 0 {
 		o = opts[0]
 	}
-
-	natW, natH := float32(0), float32(0)
+	var natW, natH float32
 	if doc != nil {
 		natW, natH = doc.Size()
 	}
 	w, h := o.Width, o.Height
-	switch {
-	case w > 0 && h > 0:
-	case w > 0 && natW > 0 && natH > 0:
-		h = w * natH / natW
-	case h > 0 && natW > 0 && natH > 0:
-		w = h * natW / natH
-	case w <= 0 && h <= 0:
-		w, h = natW, natH
-	case w > 0:
+	if w > 0 && h <= 0 {
 		h = w
-	case h > 0:
+		if natW > 0 && natH > 0 {
+			h = w * natH / natW
+		}
+	} else if h > 0 && w <= 0 {
 		w = h
+		if natW > 0 && natH > 0 {
+			w = h * natW / natH
+		}
+	} else if w <= 0 && h <= 0 {
+		w, h = natW, natH
 	}
-	if w < 0 {
-		w = 0
-	}
-	if h < 0 {
-		h = 0
-	}
-
-	handle := Box(c).Size(Px(w), Px(h))
+	handle := Box(c).Size(Px(max(w, 0)), Px(max(h, 0)))
 	if o.Alt != "" || o.TestID != "" {
-		handle = handle.Access(Access{
-			Role:   input.RoleImage,
-			Label:  o.Alt,
-			TestID: o.TestID,
-		})
+		handle = handle.Access(Access{Role: input.RoleImage, Label: o.Alt, TestID: o.TestID})
 	}
-	if doc == nil || w <= 0 || h <= 0 {
-		return handle
+	if handle.id != 0 && c != nil && c.v != nil && doc != nil {
+		v := c.v
+		if v.svgs == nil {
+			v.svgs = make(map[NodeID]*svgNodeState, 8)
+		}
+		v.svgs[handle.id] = &svgNodeState{doc: doc, opts: o}
+		v.markNodeDirty(handle.id, nodeDirtySubtreeEmit)
 	}
-
-	var shaper svg.TextShaper
-	if doc.HasText() && c != nil && c.v != nil && c.v.rt != nil && c.v.rt.Text != nil {
-		shaper = svg.NewTextSystemShaper(c.v.rt.Text)
-	}
+	return handle
 }

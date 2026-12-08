@@ -1,676 +1,325 @@
 package ui
 
 import (
+	"cmp"
+	"sync"
+
+	"github.com/ekesti/etch/rt"
 	"github.com/ekesti/etch/rt/motion"
 	"github.com/ekesti/etch/sys/input"
-	"sync"
 )
 
+type pendingScrollIntoReq struct {
 	key  NodeKey
 	ref  *Ref
 	opts ScrollIntoOpts
 }
 
-// ScrollState is an imperative controller and observable handle for a Scroll container.
-// Mutations mark only DirtyMotion on the host Surface so scrolling runs at 120 Hz on GPU
-// with zero Go tree rebuilds and zero Go layout passes.
 type ScrollState struct {
-	mu            sync.Mutex
-	v             *View
-	trackX        motion.TrackID
-	trackY        motion.TrackID
-	axes          ScrollAxes
-	offsetX       float32
-	offsetY       float32
-	maxX          float32
-	maxY          float32
-	contentW      float32
-	contentH      float32
-	viewportW     float32
-	viewportH     float32
-	pendHasPos    bool
-	pendAnim      bool
-	pendX         float32
-	pendY         float32
-	pendHasDelta  bool
-	pendDX        float32
-	pendDY        float32
+	mu                   sync.Mutex
+	v                    *View
+	ch, normCh, progCh   [2]rt.ChannelID
+	axes                 ScrollAxes
+	offset, max          [2]float32
+	contentW, contentH   float32
+	viewportW, viewportH float32
+	pendPos, pendDelta   bool
+	pendP, pendD         [2]float32
 }
 
-// NewScrollState creates a detached ScrollState bound cleanly via ScrollOpts{State: s}.
-func NewScrollState() *ScrollState {
-	return &ScrollState{}
-}
+func NewScrollState() *ScrollState       { return &ScrollState{} }
+func UseScrollState(c *Ctx) *ScrollState { return Use(c, NewScrollState) }
 
-// UseScrollState pins a ScrollState to the active build position via Use.
-func UseScrollState(c *Ctx) *ScrollState {
-	return Use(c, NewScrollState)
-}
-
-func (s *ScrollState) detach(v *View) {
-	if s == nil {
+func (s *ScrollState) ensureChannels(v *View, withProgress bool) {
+	if s == nil || v == nil || v.surf == nil {
 		return
 	}
 	s.mu.Lock()
-	if s.v == v {
-		s.v = nil
-		s.trackX = motion.TrackID{}
-		s.trackY = motion.TrackID{}
-		s.offsetXExpr = 0
-		s.progressXExpr = 0
-		s.offsetYExpr = 0
-		s.progressYExpr = 0
-		s.maxX = 0
-		s.maxY = 0
+	defer s.mu.Unlock()
+	if s.v != nil && s.v != v {
+		s.releaseLocked()
 	}
-	s.mu.Unlock()
+	s.v = v
+	for a := range 2 {
+		if !s.ch[a].Valid() {
+			s.ch[a] = v.surf.CreateChannel(rt.ChanScroll, s.offset[a])
+		}
+		if withProgress && s.ch[a].Valid() {
+			if !s.normCh[a].Valid() {
+				s.normCh[a] = v.surf.CreateChannel(rt.ChanExpr, 0)
+			}
+			if !s.progCh[a].Valid() {
+				s.progCh[a] = v.surf.CreateChannel(rt.ChanExpr, 0)
+			}
+			inv := float32(0)
+			if s.max[a] > 0 {
+				inv = 1 / s.max[a]
+			}
+			v.surf.SetExpr(s.normCh[a], rt.ExprMul, s.ch[a], 0, 0, 0, inv)
+			v.surf.SetExpr(s.progCh[a], rt.ExprClamp, 0, 0, s.normCh[a], 0, 1)
+		}
+	}
 }
 
-// OffsetX returns a reactive Float tracking the horizontal scroll offset in DIPs
-// directly in L1 rt/binding without triggering L2 scope rebuilds.
-func (s *ScrollState) OffsetX(c *Ctx) Float {
+func (s *ScrollState) releaseLocked() {
+	if s.v != nil && s.v.surf != nil {
+		for _, arr := range [3][2]rt.ChannelID{s.ch, s.normCh, s.progCh} {
+			for _, ch := range arr {
+				if ch.Valid() {
+					s.v.surf.ReleaseChannel(ch)
+				}
+			}
+		}
+	}
+	s.v, s.ch, s.normCh, s.progCh, s.max = nil, [2]rt.ChannelID{}, [2]rt.ChannelID{}, [2]rt.ChannelID{}, [2]float32{}
+}
+
+func (s *ScrollState) detach(v *View) {
+	if s != nil {
+		s.mu.Lock()
+		if s.v == v {
+			s.releaseLocked()
+		}
+		s.mu.Unlock()
+	}
+}
+
+func (s *ScrollState) axisFloat(c *Ctx, ax int, isProg bool) Float {
 	if s == nil {
 		return Float{}
 	}
-	x, _ := s.Offset()
-	if c == nil {
-		return Float{val: x}
+	var xy [2]float32
+	xy[0], xy[1] = s.Offset()
+	val, kind := xy[ax], floatExprScrollX+floatExprKind(ax*2)
+	if isProg {
+		s.mu.Lock()
+		m := s.max[ax]
+		s.mu.Unlock()
+		val, kind = 0, floatExprScrollProgressX+floatExprKind(ax*2)
+		if m > 0 {
+			val = clamp01(xy[ax] / m)
+		}
 	}
-	id := c.allocFloatExpr(floatExpr{
-		kind:   floatExprScrollX,
-		scroll: s,
-		val:    x,
-	})
-	return Float{val: x, handle: id}
+	if c == nil || c.v == nil {
+		return Float{val: val}
+	}
+	s.ensureChannels(c.v, isProg)
+	return Float{val: val, handle: c.allocFloatExpr(floatExpr{kind: kind, scroll: s, val: val})}
 }
 
-// ProgressX returns a normalized [0..1] reactive Float tracking horizontal scroll
-// progress directly in L1 rt/binding without triggering L2 scope rebuilds.
-func (s *ScrollState) ProgressX(c *Ctx) Float {
-	if s == nil {
-		return Float{}
-	}
-	x, _ := s.Offset()
-	s.mu.Lock()
-	maxX := s.maxX
-	s.mu.Unlock()
-	var p float32
-	if maxX > 0 {
-		p = clamp01(x / maxX)
-	}
-	if c == nil {
-		return Float{val: p}
-	}
-	id := c.allocFloatExpr(floatExpr{
-		kind:   floatExprScrollProgressX,
-		scroll: s,
-		val:    p,
-	})
-	return Float{val: p, handle: id}
-}
+func (s *ScrollState) OffsetX(c *Ctx) Float   { return s.axisFloat(c, 0, false) }
+func (s *ScrollState) ProgressX(c *Ctx) Float { return s.axisFloat(c, 0, true) }
+func (s *ScrollState) OffsetY(c *Ctx) Float   { return s.axisFloat(c, 1, false) }
+func (s *ScrollState) ProgressY(c *Ctx) Float { return s.axisFloat(c, 1, true) }
 
-// OffsetY returns a reactive Float tracking the vertical scroll offset in DIPs
-// directly in L1 rt/binding without triggering L2 scope rebuilds.
-func (s *ScrollState) OffsetY(c *Ctx) Float {
-	if s == nil {
-		return Float{}
-	}
-	_, y := s.Offset()
-	if c == nil {
-		return Float{val: y}
-	}
-	id := c.allocFloatExpr(floatExpr{
-		kind:   floatExprScrollY,
-		scroll: s,
-		val:    y,
-	})
-	return Float{val: y, handle: id}
-}
-
-// ProgressY returns a normalized [0..1] reactive Float tracking vertical scroll
-// progress directly in L1 rt/binding without triggering L2 scope rebuilds.
-func (s *ScrollState) ProgressY(c *Ctx) Float {
-	if s == nil {
-		return Float{}
-	}
-	_, y := s.Offset()
-	s.mu.Lock()
-	maxY := s.maxY
-	s.mu.Unlock()
-	var p float32
-	if maxY > 0 {
-		p = clamp01(y / maxY)
-	}
-	if c == nil {
-		return Float{val: p}
-	}
-	id := c.allocFloatExpr(floatExpr{
-		kind:   floatExprScrollProgressY,
-		scroll: s,
-		val:    p,
-	})
-	return Float{val: p, handle: id}
-}
-
-// Offset returns the current (x, y) scroll offset in DIPs.
 func (s *ScrollState) Offset() (x, y float32) {
 	if s == nil {
 		return 0, 0
 	}
 	s.mu.Lock()
-	v, tx, ty := s.v, s.trackX, s.trackY
-	x, y = s.offsetX, s.offsetY
-	s.mu.Unlock()
-	if v != nil && v.surf != nil && !v.detached.Load() {
-			if tx.IsValid() {
-				if val, ok := mot.Value(tx); ok {
-					x = val
-				}
-			}
-			if ty.IsValid() {
-				if val, ok := mot.Value(ty); ok {
-					y = val
-				}
+	defer s.mu.Unlock()
+	out := s.offset
+	if s.v != nil && s.v.surf != nil && !s.v.detached.Load() {
+		for a := range 2 {
+			if val, ok := s.v.surf.ChannelBank().Value(s.ch[a]); s.ch[a].Valid() && ok {
+				out[a] = val
 			}
 		}
 	}
-	return x, y
+	return out[0], out[1]
 }
-
-// ContentSize returns the resolved scrollable content width and height in DIPs.
-func (s *ScrollState) ContentSize() (w, h float32) {
+func (s *ScrollState) ContentSize() (float32, float32) {
 	if s == nil {
 		return 0, 0
 	}
 	s.mu.Lock()
-	w, h = s.contentW, s.contentH
-	s.mu.Unlock()
-	return w, h
+	defer s.mu.Unlock()
+	return s.contentW, s.contentH
 }
-
-// ViewportSize returns the container viewport width and height in DIPs.
-func (s *ScrollState) ViewportSize() (w, h float32) {
+func (s *ScrollState) ViewportSize() (float32, float32) {
 	if s == nil {
 		return 0, 0
 	}
 	s.mu.Lock()
-	w, h = s.viewportW, s.viewportH
-	s.mu.Unlock()
-	return w, h
+	defer s.mu.Unlock()
+	return s.viewportW, s.viewportH
 }
 
-// ScrollTo jumps immediately (clamped to content bounds) to (x, y) with zero rebuild/relayout.
-func (s *ScrollState) ScrollTo(x, y float32) {
+func (s *ScrollState) move(x, y float32, delta bool) {
 	if s == nil {
 		return
 	}
 	s.mu.Lock()
-	v := s.v
-	tx, ty := s.trackX, s.trackY
-	axes := s.axes
-	maxX := max(s.contentW-s.viewportW, 0)
-	maxY := max(s.contentH-s.viewportH, 0)
-	if v == nil || (!tx.IsValid() && !ty.IsValid()) {
-		s.pendHasPos = true
-		s.pendAnim = false
-		s.pendX, s.pendY = max(x, 0), max(y, 0)
-		s.mu.Unlock()
-		return
-	}
-	cx := min(max(x, 0), maxX)
-	cy := min(max(y, 0), maxY)
-	if axes&ScrollHorizontal != 0 {
-		s.offsetX = cx
-	}
-	if axes&ScrollVertical != 0 {
-		s.offsetY = cy
-	}
-	s.mu.Unlock()
-
-	if v.surf != nil && !v.detached.Load() {
-		changed := false
-			if tx.IsValid() && axes&ScrollHorizontal != 0 {
-				changed = mot.SetScrollOffset(tx, cx) || changed
-			}
-			if ty.IsValid() && axes&ScrollVertical != 0 {
-				changed = mot.SetScrollOffset(ty, cy) || changed
-			}
-		}
-		if changed {
-			v.surf.MarkDirty(input.DirtyMotion)
-		}
-	}
-}
-
-// AnimateTo smoothly animates scroll offset to (x, y) via L1 scroll physics.
-func (s *ScrollState) AnimateTo(x, y float32) {
-	if s == nil {
-		return
-	}
-	s.mu.Lock()
-	v := s.v
-	tx, ty := s.trackX, s.trackY
-	axes := s.axes
-	maxX := max(s.contentW-s.viewportW, 0)
-	maxY := max(s.contentH-s.viewportH, 0)
-	if v == nil || (!tx.IsValid() && !ty.IsValid()) {
-		s.pendHasPos = true
-		s.pendAnim = true
-		s.pendX, s.pendY = max(x, 0), max(y, 0)
-		s.mu.Unlock()
-		return
-	}
-	cx := min(max(x, 0), maxX)
-	cy := min(max(y, 0), maxY)
-	s.mu.Unlock()
-
-	if v.surf != nil && !v.detached.Load() {
-		changed := false
-			if tx.IsValid() && axes&ScrollHorizontal != 0 {
-				changed = mot.AnimateScrollTo(tx, cx, nil) || changed
-			}
-			if ty.IsValid() && axes&ScrollVertical != 0 {
-				changed = mot.AnimateScrollTo(ty, cy, nil) || changed
-			}
-		}
-		if changed {
-			v.surf.MarkDirty(input.DirtyMotion)
-		}
-	}
-}
-
-// ScrollBy shifts the scroll offset by (dx, dy) DIPs with zero rebuild/relayout.
-func (s *ScrollState) ScrollBy(dx, dy float32) {
-	if s == nil {
-		return
-	}
-	x, y := s.Offset()
-	s.ScrollTo(x+dx, y+dy)
-}
-
-// ApplyScroll feeds a trackpad/wheel delta with rubber-band overscroll & momentum coasting.
-func (s *ScrollState) ApplyScroll(dx, dy float32, phase input.ScrollPhase, precise bool, dtSec float64) {
-	if s == nil {
-		return
-	}
-	s.mu.Lock()
-	v, tx, ty, axes := s.v, s.trackX, s.trackY, s.axes
-	if v == nil || (!tx.IsValid() && !ty.IsValid()) {
-		s.pendHasDelta = true
-		s.pendDX += dx
-		s.pendDY += dy
-		s.mu.Unlock()
-		return
-	}
-	s.mu.Unlock()
-
-	if v.surf != nil && !v.detached.Load() {
-		changed := false
-			if tx.IsValid() && axes&ScrollHorizontal != 0 {
-				changed = mot.ApplyScroll(tx, dx, phase, precise, dtSec, nil) || changed
-			}
-			if ty.IsValid() && axes&ScrollVertical != 0 {
-				changed = mot.ApplyScroll(ty, dy, phase, precise, dtSec, nil) || changed
-			}
-		}
-		if changed {
-			v.surf.MarkDirty(input.DirtyMotion)
-		}
-	}
-}
-
-func (v *View) pruneDroppedScroll(id NodeID) {
-	n := v.nodes.at(int(id))
-}
-
-func floatSlicesEqual(a, b []float32) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for i := range a {
-		if a[i] != b[i] {
-			return false
-		}
-	}
-	return true
-}
-
-func (v *View) attachScrollFacet(id NodeID, st *ScrollState, opts ScrollOpts) {
-	n := v.nodes.at(int(id))
-	axes := opts.Axes
-	if axes == ScrollNone {
-		axes = ScrollVertical
-	}
-	n.layoutFlags |= layoutFlagScroll
-
-	needTrackReset := cs.axes != axes ||
-		cs.snapIntX != opts.SnapIntervalX || cs.snapIntY != opts.SnapIntervalY ||
-		cs.friction != opts.Friction || cs.bounceStiff != opts.BounceStiffness || cs.bounceDamp != opts.BounceDamping
-
-	cs.axes = axes
-	cs.snapIntX = opts.SnapIntervalX
-	cs.snapIntY = opts.SnapIntervalY
-	cs.friction = opts.Friction
-	cs.bounceStiff = opts.BounceStiffness
-	cs.bounceDamp = opts.BounceDamping
-
-	if st != nil || opts.OnOffset != nil || len(opts.SnapPointsX) > 0 || len(opts.SnapPointsY) > 0 || cl.hookIdx != 0 {
-		hk := v.allocNodeHook(id, cl)
-		if !floatSlicesEqual(hk.snapPointsX, opts.SnapPointsX) || !floatSlicesEqual(hk.snapPointsY, opts.SnapPointsY) {
-			needTrackReset = true
-			if len(opts.SnapPointsX) > 0 {
-				hk.snapPointsX = append(hk.snapPointsX[:0], opts.SnapPointsX...)
-			} else {
-				hk.snapPointsX = nil
-			}
-			if len(opts.SnapPointsY) > 0 {
-				hk.snapPointsY = append(hk.snapPointsY[:0], opts.SnapPointsY...)
-			} else {
-				hk.snapPointsY = nil
-			}
-		}
-		if hk.scrollState != nil && hk.scrollState != st {
-			hk.scrollState.detach(v)
-		}
-		hk.scrollState = st
-		if opts.OnOffset == nil {
-			if hk.onScrollOffset != nil {
-				removeNodeIDFromSlice(&v.scrollOffsetNodes, id)
-				hk.onScrollOffset = nil
-				hk.scrollOffsetInit = false
-			}
+	defer s.mu.Unlock()
+	if s.v == nil || (!s.ch[0].Valid() && !s.ch[1].Valid()) {
+		if delta {
+			s.pendDelta, s.pendD[0], s.pendD[1] = true, s.pendD[0]+x, s.pendD[1]+y
 		} else {
-			if hk.onScrollOffset == nil {
-				v.scrollOffsetNodes = append(v.scrollOffsetNodes, id)
-				if !hk.scrollOffsetInit {
-					hk.scrollOffsetInit = true
-					hk.lastScrollX, hk.lastScrollY = v.nodeScrollOffset(id)
-				}
-			}
-			hk.onScrollOffset = opts.OnOffset
+			s.pendPos, s.pendP = true, [2]float32{max(x, 0), max(y, 0)}
 		}
-	}
-
-	if needTrackReset && v.surf != nil {
-		oldX, oldY := v.nodeScrollOffset(id)
-			if cs.trackX.IsValid() && (axes&ScrollHorizontal == 0 || needTrackReset) {
-				mot.ReleaseScroll(cs.trackX)
-				cs.trackX = motion.TrackID{}
-			}
-			if cs.trackY.IsValid() && (axes&ScrollVertical == 0 || needTrackReset) {
-				mot.ReleaseScroll(cs.trackY)
-				cs.trackY = motion.TrackID{}
-			}
-		}
-		if st != nil && (oldX != 0 || oldY != 0) {
-			st.mu.Lock()
-			if !st.pendHasPos {
-				st.pendHasPos = true
-				st.pendAnim = false
-				st.pendX, st.pendY = oldX, oldY
-			}
-			st.mu.Unlock()
-		} else if st == nil && (oldX != 0 || oldY != 0) {
-			cs.pendHasOffset = true
-			cs.pendX, cs.pendY = oldX, oldY
-		}
-	}
-}
-
-func (v *View) syncScrollLayoutState(id NodeID, contentW, contentH, vpW, vpH float32) {
-	n := v.nodes.at(int(id))
-	}
-
-	maxX := max(contentW-vpW, 0)
-	maxY := max(contentH-vpH, 0)
-
-	var st *ScrollState
-	var snapX, snapY []float32
-	if cl.hookIdx != 0 {
-		hk := v.nodeHooks.at(int(cl.hookIdx))
-		st = hk.scrollState
-		snapX = hk.snapPointsX
-		snapY = hk.snapPointsY
-	}
-
-	if v.surf != nil {
-			if cs.axes&ScrollHorizontal != 0 {
-				if !cs.trackX.IsValid() {
-					var initX float32
-					if st == nil && cs.pendHasOffset {
-						initX = min(max(cs.pendX, 0), maxX)
-					}
-					cs.trackX = mot.AddScroll(motion.ScrollSpec{
-						MinOffset:       0,
-						MaxOffset:       maxX,
-						ViewportSize:    vpW,
-						Friction:        cs.friction,
-						BounceStiffness: cs.bounceStiff,
-						BounceDamping:   cs.bounceDamp,
-						SnapInterval:    cs.snapIntX,
-						SnapPoints:      snapX,
-					}, initX)
-				} else {
-					mot.SetScrollBounds(cs.trackX, 0, maxX, vpW)
-				}
-			}
-			if cs.axes&ScrollVertical != 0 {
-				if !cs.trackY.IsValid() {
-					var initY float32
-					if st == nil && cs.pendHasOffset {
-						initY = min(max(cs.pendY, 0), maxY)
-					}
-					cs.trackY = mot.AddScroll(motion.ScrollSpec{
-						MinOffset:       0,
-						MaxOffset:       maxY,
-						ViewportSize:    vpH,
-						Friction:        cs.friction,
-						BounceStiffness: cs.bounceStiff,
-						BounceDamping:   cs.bounceDamp,
-						SnapInterval:    cs.snapIntY,
-						SnapPoints:      snapY,
-					}, initY)
-				} else {
-					mot.SetScrollBounds(cs.trackY, 0, maxY, vpH)
-				}
-			}
-			cs.pendHasOffset = false
-			cs.pendX, cs.pendY = 0, 0
-		}
-	}
-
-	if v.surf != nil {
-		}
-	}
-
-	if st != nil {
-		st.mu.Lock()
-		st.v = v
-		st.trackX = cs.trackX
-		st.trackY = cs.trackY
-		st.offsetXExpr = cs.offsetXExpr
-		st.progressXExpr = cs.progressXExpr
-		st.offsetYExpr = cs.offsetYExpr
-		st.progressYExpr = cs.progressYExpr
-		st.axes = cs.axes
-		st.maxX = maxX
-		st.maxY = maxY
-		st.contentW = contentW
-		st.contentH = contentH
-		st.viewportW = vpW
-		st.viewportH = vpH
-		hasPendPos := st.pendHasPos
-		pendAnim := st.pendAnim
-		px, py := st.pendX, st.pendY
-		hasPendDelta := st.pendHasDelta
-		pdx, pdy := st.pendDX, st.pendDY
-		st.pendHasPos = false
-		st.pendHasDelta = false
-		st.mu.Unlock()
-
-		if hasPendPos {
-			if pendAnim {
-				st.AnimateTo(px, py)
-			} else {
-				st.ScrollTo(px, py)
-			}
-		}
-		if hasPendDelta {
-			st.ScrollBy(pdx, pdy)
-		}
-	}
-}
-
-func (v *View) dispatchScrollOffsetHooks() {
-	if len(v.scrollOffsetNodes) == 0 || v.surf == nil {
 		return
 	}
-	v.scrollOffsetScratch = v.scrollOffsetScratch[:0]
-	for _, id := range v.scrollOffsetNodes {
-		if id != 0 && int(id) < v.nodes.len() {
-			n := v.nodes.at(int(id))
-					v.scrollOffsetScratch = append(v.scrollOffsetScratch, id)
-				}
+	if delta {
+		for a := range 2 {
+			if val, ok := s.v.surf.ChannelBank().Value(s.ch[a]); s.ch[a].Valid() && ok {
+				s.offset[a] = val
+			}
+		}
+		x, y = s.offset[0]+x, s.offset[1]+y
+	}
+	cXY := [2]float32{min(max(x, 0), max(s.contentW-s.viewportW, 0)), min(max(y, 0), max(s.contentH-s.viewportH, 0))}
+	masks := [2]ScrollAxes{ScrollHorizontal, ScrollVertical}
+	for a := range 2 {
+		if s.axes == 0 || s.axes&masks[a] != 0 {
+			s.offset[a] = cXY[a]
+			if s.v.surf != nil && !s.v.detached.Load() && s.ch[a].Valid() {
+				s.v.surf.SetChannel(s.ch[a], cXY[a])
 			}
 		}
 	}
-	for _, id := range v.scrollOffsetScratch {
-		if int(id) >= v.nodes.len() || !v.nodes.at(int(id)).isAlive() {
-			continue
+}
+func (s *ScrollState) ScrollTo(x, y float32)   { s.move(x, y, false) }
+func (s *ScrollState) AnimateTo(x, y float32)  { s.move(x, y, false) }
+func (s *ScrollState) ScrollBy(dx, dy float32) { s.move(dx, dy, true) }
+func (s *ScrollState) ApplyScroll(dx, dy float32, phase input.ScrollPhase, precise bool, _ float64) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.v == nil || s.v.surf == nil || s.v.detached.Load() {
+		return
+	}
+	bank := s.v.surf.ChannelBank()
+	if (s.ch[0].Valid() && s.axes&ScrollHorizontal != 0 && bank.ApplyWheel(s.ch[0], dx, precise, phase)) ||
+		(s.ch[1].Valid() && s.axes&ScrollVertical != 0 && bank.ApplyWheel(s.ch[1], dy, precise, phase)) {
+		s.v.surf.RequestWake()
+	}
+}
+
+func ensureScrollChannels(v *View, id NodeID, sn *scrollNodeState) (rt.ChannelID, rt.ChannelID) {
+	if v == nil || v.surf == nil || sn == nil {
+		return 0, 0
+	}
+	axes := cmp.Or(sn.opts.Axes, ScrollVertical)
+	if st := sn.state; st != nil {
+		st.ensureChannels(v, false)
+		st.mu.Lock()
+		st.axes = axes
+		if !sn.chX.Valid() {
+			sn.chX = st.ch[0]
 		}
-		if hkIdx == 0 || int(hkIdx) >= v.nodeHooks.len() {
-			continue
+		if !sn.chY.Valid() {
+			sn.chY = st.ch[1]
 		}
-		hk := v.nodeHooks.at(int(hkIdx))
-		fn := hk.onScrollOffset
-		if fn == nil {
-			continue
-		}
-		sx, sy := v.nodeScrollOffset(id)
-		if !hk.scrollOffsetInit || sx != hk.lastScrollX || sy != hk.lastScrollY {
-			hk.scrollOffsetInit = true
-			hk.lastScrollX = sx
-			hk.lastScrollY = sy
-			fn(sx, sy)
+		st.mu.Unlock()
+	}
+	if axes&ScrollHorizontal != 0 && !sn.chX.Valid() {
+		sn.chX = v.surf.CreateChannel(rt.ChanScroll, 0)
+	}
+	if axes&ScrollVertical != 0 && !sn.chY.Valid() {
+		sn.chY = v.surf.CreateChannel(rt.ChanScroll, 0)
+	}
+	if int(id) < len(v.boxes) {
+		b := &v.boxes[id]
+		updateScrollBounds(v, id, max(b.ContentW, b.Rect[2]), max(b.ContentH, b.Rect[3]), b.Rect[2], b.Rect[3])
+	}
+	return sn.chX, sn.chY
+}
+
+func updateScrollBounds(v *View, id NodeID, contentW, contentH, vpW, vpH float32) {
+	if v == nil || v.surf == nil || v.scrolls == nil || v.scrolls[id] == nil {
+		return
+	}
+	sn := v.scrolls[id]
+	axes := cmp.Or(sn.opts.Axes, ScrollVertical)
+	maxXY, vpXY := [2]float32{max(contentW-vpW, 0), max(contentH-vpH, 0)}, [2]float32{vpW, vpH}
+	snaps, pts := [2]float32{sn.opts.SnapIntervalX, sn.opts.SnapIntervalY}, [2][]float32{sn.opts.SnapPointsX, sn.opts.SnapPointsY}
+	chs := [2]rt.ChannelID{sn.chX, sn.chY}
+	for a := range 2 {
+		if chs[a].Valid() {
+			v.surf.ConfigureScroll(chs[a], motion.ScrollSpec{MaxOffset: maxXY[a], ViewportSize: vpXY[a], Friction: sn.opts.Friction, BounceStiffness: sn.opts.BounceStiffness, BounceDamping: sn.opts.BounceDamping, SnapInterval: snaps[a], SnapPoints: pts[a]})
 		}
 	}
-	v.scrollOffsetScratch = v.scrollOffsetScratch[:0]
+	st := sn.state
+	if st == nil {
+		return
+	}
+	st.mu.Lock()
+	st.v, st.axes, st.max = v, axes, maxXY
+	for a := range 2 {
+		if chs[a].Valid() {
+			st.ch[a] = chs[a]
+		}
+	}
+	st.contentW, st.contentH, st.viewportW, st.viewportH = contentW, contentH, vpW, vpH
+	hasPos, p, hasDlt, d := st.pendPos, st.pendP, st.pendDelta, st.pendD
+	st.pendPos, st.pendDelta, st.pendD = false, false, [2]float32{}
+	hasProg := st.progCh[0].Valid() || st.progCh[1].Valid()
+	st.mu.Unlock()
+	if hasProg {
+		st.ensureChannels(v, true)
+	}
+	if hasPos {
+		st.ScrollTo(p[0], p[1])
+	}
+	if hasDlt {
+		st.ScrollBy(d[0], d[1])
+	}
 }
 
 func (v *View) nodeScrollOffset(id NodeID) (sx, sy float32) {
-	return v.nodeScrollOffsetLocked(id)
-}
-
-func (v *View) nodeScrollOffsetLocked(id NodeID) (sx, sy float32) {
-	if id == 0 || int(id) >= v.nodes.len() {
-		return 0, 0
-	}
-	n := v.nodes.at(int(id))
-	if cs.trackX.IsValid() {
-		if val, ok := mot.Value(cs.trackX); ok {
-			sx = val
-		}
-	}
-	if cs.trackY.IsValid() {
-		if val, ok := mot.Value(cs.trackY); ok {
-			sy = val
+	if v != nil && v.surf != nil && v.scrolls != nil {
+		if sn := v.scrolls[id]; sn != nil {
+			bank := v.surf.ChannelBank()
+			sx, _ = bank.Value(sn.chX)
+			sy, _ = bank.Value(sn.chY)
 		}
 	}
 	return sx, sy
 }
 
-// ScrollIntoView reveals the retained node identified by key + opts.Margin through
-// ancestor Scroll containers immediately.
 func (v *View) ScrollIntoView(key NodeKey, opts ScrollIntoOpts) {
-	if v == nil || v.detached.Load() || key == 0 {
-		return
+	if v != nil && !v.detached.Load() && key != 0 {
+		v.execScrollIntoViewID(v.resolveNodeKey(key), opts)
 	}
-	v.execScrollIntoView(key, opts)
-}
-
-func (v *View) flushScrollIntoView() {
-		if req.ref != nil {
-			if id := req.ref.nodeID(); id != 0 {
-				v.execScrollIntoViewID(id, req.opts)
-			}
-			continue
-		}
-		v.execScrollIntoView(req.key, req.opts)
-	}
-}
-
-func (v *View) execScrollIntoView(key NodeKey, opts ScrollIntoOpts) {
-	if v.surf == nil {
-		return
-	}
-	tid := v.resolveNodeKey(key)
-	if tid == 0 {
-		return
-	}
-	v.execScrollIntoViewID(tid, opts)
 }
 
 func (v *View) execScrollIntoViewID(tid NodeID, opts ScrollIntoOpts) {
-	if tid == 0 || int(tid) >= v.nodes.len() || !v.nodes.at(int(tid)).isAlive() || v.surf == nil {
+	if v == nil || v.surf == nil || !v.nodeAlive(tid) {
 		return
 	}
-	tn := v.nodes.at(int(tid))
-	tx0 := -opts.Margin.Left
-	ty0 := -opts.Margin.Top
-	tx1 := tn.rect[2] + opts.Margin.Right
-	ty1 := tn.rect[3] + opts.Margin.Bottom
-
-	for cur := tid; cur != 0 && int(cur) < v.nodes.len(); {
-		cn := v.nodes.at(int(cur))
-		tx0 += cn.rect[0]
-		tx1 += cn.rect[0]
-		ty0 += cn.rect[1]
-		ty1 += cn.rect[1]
-
-		p := cn.parent
-		if v.isPortalNode(cur) {
+	tb := &v.boxes[tid]
+	r0 := [2]float32{-opts.Margin.Left, -opts.Margin.Top}
+	r1 := [2]float32{tb.Rect[2] + opts.Margin.Right, tb.Rect[3] + opts.Margin.Bottom}
+	for cur := tid; cur != 0 && int(cur) < len(v.headers); cur = v.headers[cur].Parent {
+		cb := &v.boxes[cur]
+		for a := range 2 {
+			r0[a], r1[a] = r0[a]+cb.Rect[a], r1[a]+cb.Rect[a]
+		}
+		if v.headers[cur].Flags&nodeFlagPortal != 0 {
 			break
 		}
-		if p != 0 && int(p) < v.nodes.len() {
-			pn := v.nodes.at(int(p))
-				sx, sy := v.nodeScrollOffsetLocked(p)
-				vpW, vpH := cs.viewportW, cs.viewportH
-				if cs.axes&ScrollHorizontal != 0 && cs.trackX.IsValid() && vpW > 0 {
-					maxX := max(cs.contentW-vpW, 0)
-					newX := sx
-					if tx0 < sx {
-						newX = tx0
-					} else if tx1 > sx+vpW {
-						newX = tx1 - vpW
+		if p := v.headers[cur].Parent; p != 0 && int(p) < len(v.styles) && v.styles[p].HasScroll && v.scrolls[p] != nil {
+			chX, chY := ensureScrollChannels(v, p, v.scrolls[p])
+			sx, sy := v.nodeScrollOffset(p)
+			pb := &v.boxes[p]
+			chs, offs, vp, cw := [2]rt.ChannelID{chX, chY}, [2]float32{sx, sy}, [2]float32{pb.Rect[2], pb.Rect[3]}, [2]float32{max(pb.ContentW, pb.Rect[2]), max(pb.ContentH, pb.Rect[3])}
+			for a := range 2 {
+				if chs[a].Valid() && vp[a] > 0 {
+					nxt := offs[a]
+					if r0[a] < offs[a] {
+						nxt = r0[a]
+					} else if r1[a] > offs[a]+vp[a] {
+						nxt = r1[a] - vp[a]
 					}
-					newX = min(max(newX, 0), maxX)
-					if newX != sx {
-						mot.SetScrollOffset(cs.trackX, newX)
-						v.surf.MarkDirty(input.DirtyMotion)
-						sx = newX
-					}
-				}
-				if cs.axes&ScrollVertical != 0 && cs.trackY.IsValid() && vpH > 0 {
-					maxY := max(cs.contentH-vpH, 0)
-					newY := sy
-					if ty0 < sy {
-						newY = ty0
-					} else if ty1 > sy+vpH {
-						newY = ty1 - vpH
-					}
-					newY = min(max(newY, 0), maxY)
-					if newY != sy {
-						mot.SetScrollOffset(cs.trackY, newY)
-						v.surf.MarkDirty(input.DirtyMotion)
-						sy = newY
+					if nxt = min(max(nxt, 0), max(cw[a]-vp[a], 0)); nxt != offs[a] {
+						v.surf.SetChannel(chs[a], nxt)
+						offs[a] = nxt
 					}
 				}
-				tx0 -= sx
-				tx1 -= sx
-				ty0 -= sy
-				ty1 -= sy
+				r0[a], r1[a] = r0[a]-offs[a], r1[a]-offs[a]
 			}
 		}
-		cur = p
 	}
 }

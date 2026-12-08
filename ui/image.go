@@ -8,153 +8,151 @@ import (
 
 	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/gfx/gpu"
+	"github.com/ekesti/etch/gfx/scene"
 	"github.com/ekesti/etch/sys/input"
 )
 
-// ImageFit controls how an image fits within its layout bounds.
 type ImageFit uint8
 
 const (
-	// ImageFitContain scales uniformly to fit inside bounds while preserving aspect ratio.
 	ImageFitContain ImageFit = iota
-	// ImageFitCover scales uniformly to cover bounds completely, cropping overflow via UV.
 	ImageFitCover
-	// ImageFitFill stretches both axes to match bounds.
 	ImageFitFill
-	// ImageFitNone draws at intrinsic pixel dimensions centered inside bounds.
 	ImageFitNone
-	// ImageFitScaleDown behaves like ImageFitContain when larger than bounds and ImageFitNone otherwise.
 	ImageFitScaleDown
 )
 
-// ImageOpts configures an Image node.
 type ImageOpts struct {
-	Fit    ImageFit
-	Tint   Color
-	Radius float32
-	Alt    string
-	Width  float32
-	Height float32
+	Fit                   ImageFit
+	Tint                  Color
+	Radius, Width, Height float32
+	Alt                   string
 }
 
-// AsyncImageOpts configures an AsyncImage loader node.
+type TextureOpts struct {
+	Fit                   ImageFit
+	Tint                  Color
+	Radius, Width, Height float32
+	FilterNearest         bool
+	Alt                   string
+}
+
 type AsyncImageOpts struct {
-	Fit         ImageFit
-	Tint        Color
-	Radius      float32
-	Alt         string
-	Width       float32
-	Height      float32
-	Placeholder func(*Ctx) Handle
-	Error       func(*Ctx, error) Handle
+	Fit                   ImageFit
+	Tint                  Color
+	Radius, Width, Height float32
+	Alt                   string
+	Placeholder           func(*Ctx) Handle
+	Error                 func(*Ctx, error) Handle
 }
 
-// Image renders a retained gpu.ImageHandle inside a declarative UI node with
-// aspect-ratio fitting, corner radius, tint, and optional accessibility label.
+type imageNodeState struct {
+	img                  gpu.ImageHandle
+	tex                  gpu.TextureHandle
+	fit                  ImageFit
+	tint                 Color
+	srcW, srcH           float64
+	filterNearest, isTex bool
+}
+
+func sizeBox(c *Ctx, w, h float32) Handle {
+	b := Box(c)
+	if w > 0 {
+		b = b.W(Px(w))
+	}
+	if h > 0 {
+		b = b.H(Px(h))
+	}
+	return b
+}
+
+func buildMediaNode(c *Ctx, w, hSize, radius float32, alt string, st imageNodeState) Handle {
+	h := sizeBox(c, w, hSize)
+	if radius > 0 {
+		h = h.Radius(radius)
+	}
+	if alt != "" {
+		h = h.Access(Access{Role: input.RoleImage, Label: alt})
+	}
+	if h.id != 0 && c != nil && c.v != nil {
+		if c.v.images == nil {
+			c.v.images = make(map[NodeID]*imageNodeState, 8)
+		}
+		cp := st
+		c.v.images[h.id] = &cp
+		c.v.markNodeDirty(h.id, nodeDirtySubtreeEmit)
+	}
+	return h
+}
+
 func Image(c *Ctx, img gpu.ImageHandle, opts ...ImageOpts) Handle {
 	var o ImageOpts
 	if len(opts) > 0 {
 		o = opts[0]
 	}
-	var srcW, srcH float64
-	if c != nil && c.v != nil && c.v.surf != nil && c.v.surf.Runtime() != nil && c.v.surf.Runtime().Images != nil && img.ID != 0 {
-		if entry, ok := c.v.surf.Runtime().Images.Get(img.ID, 0); ok && entry.Generation == img.Generation {
-			srcW = float64(entry.Width)
-			srcH = float64(entry.Height)
-		}
-	}
-	h := Box(c)
-	if o.Width > 0 {
-		h = h.W(Px(o.Width))
-	} else if srcW > 0 {
-		h = h.W(Px(float32(srcW)))
-	}
-	if o.Height > 0 {
-		h = h.H(Px(o.Height))
-	} else if srcH > 0 {
-		h = h.H(Px(float32(srcH)))
-	}
-	radii := [4]float32{o.Radius, o.Radius, o.Radius, o.Radius}
-	if o.Radius > 0 {
-		h = h.Radius(o.Radius)
-	}
-	if o.Alt != "" {
-		h = h.Access(Access{
-			Role:  input.RoleImage,
-			Label: o.Alt,
-		})
-	}
-	v := (*View)(nil)
-	if c != nil {
-		v = c.v
-	}
-	nodeID := h.id
+	return buildMediaNode(c, o.Width, o.Height, o.Radius, o.Alt, imageNodeState{img: img, fit: o.Fit, tint: o.Tint, srcW: float64(o.Width), srcH: float64(o.Height)})
 }
 
-func computeImageFitRects(bounds geom.RectF, srcW, srcH float64, fit ImageFit) (dst geom.RectF, uv geom.RectF) {
-	uv = geom.RectF{X: 0, Y: 0, W: 1, H: 1}
-	if bounds.W <= 0 || bounds.H <= 0 || srcW <= 0 || srcH <= 0 || fit == ImageFitFill {
-		return bounds, uv
+func Texture(c *Ctx, tex gpu.TextureHandle, opts ...TextureOpts) Handle {
+	var o TextureOpts
+	if len(opts) > 0 {
+		o = opts[0]
 	}
-	effFit := fit
-	if effFit == ImageFitScaleDown {
-		if srcW <= bounds.W && srcH <= bounds.H {
-			effFit = ImageFitNone
-		} else {
-			effFit = ImageFitContain
+	return buildMediaNode(c, o.Width, o.Height, o.Radius, o.Alt, imageNodeState{tex: tex, fit: o.Fit, tint: o.Tint, srcW: float64(o.Width), srcH: float64(o.Height), filterNearest: o.FilterNearest, isTex: true})
+}
+
+func (v *View) emitImageNode(_ NodeID, rect geom.RectF, im *imageNodeState) {
+	if im == nil || rect.W <= 0 || rect.H <= 0 || (im.isTex && !im.tex.Valid()) || (!im.isTex && im.img.ID == 0) {
+		return
+	}
+	itemID, flags, tint := im.img.ID, scene.ItemFlags(0), [4]float32{1, 1, 1, 1}
+	if im.isTex {
+		itemID, flags = im.tex.ID, scene.FlagExternalTex
+	}
+	if im.filterNearest {
+		flags |= scene.FlagFilterNearest
+	}
+	if im.tint != (Color{}) {
+		tint = im.tint.Premul()
+	}
+	dst, uv := computeImageFitRects(rect, im.srcW, im.srcH, im.fit)
+	v.enc.EmitItem(scene.KindImage, scene.ParamID(itemID), 0, scene.PackXFFlags(v.enc.CurrentTransform(), flags),
+		[4]float32{float32(dst.X), float32(dst.Y), float32(dst.W), float32(dst.H)}, tint,
+		[4]float32{float32(uv.X), float32(uv.Y), float32(uv.W), float32(uv.H)}, 0,
+		[4]float32{float32(dst.X), float32(dst.Y), float32(dst.X + dst.W), float32(dst.Y + dst.H)}, scene.BucketUnified)
+}
+
+func computeImageFitRects(b geom.RectF, srcW, srcH float64, fit ImageFit) (dst, uv geom.RectF) {
+	uv = geom.RectF{W: 1, H: 1}
+	if b.W <= 0 || b.H <= 0 || srcW <= 0 || srcH <= 0 || fit == ImageFitFill {
+		return b, uv
+	}
+	if fit == ImageFitScaleDown {
+		fit = ImageFitContain
+		if srcW <= b.W && srcH <= b.H {
+			fit = ImageFitNone
 		}
 	}
-	switch effFit {
+	switch fit {
 	case ImageFitContain:
-		scale := bounds.W / srcW
-		if sy := bounds.H / srcH; sy < scale {
-			scale = sy
-		}
-		w := srcW * scale
-		h := srcH * scale
-		return geom.RectF{
-			X: bounds.X + (bounds.W-w)*0.5,
-			Y: bounds.Y + (bounds.H-h)*0.5,
-			W: w,
-			H: h,
-		}, uv
+		sc := min(b.W/srcW, b.H/srcH)
+		w, h := srcW*sc, srcH*sc
+		return geom.RectF{X: b.X + (b.W-w)*0.5, Y: b.Y + (b.H-h)*0.5, W: w, H: h}, uv
 	case ImageFitCover:
-		scale := bounds.W / srcW
-		if sy := bounds.H / srcH; sy > scale {
-			scale = sy
-		}
-		visW := bounds.W / (srcW * scale)
-		visH := bounds.H / (srcH * scale)
-		return bounds, geom.RectF{
-			X: (1 - visW) * 0.5,
-			Y: (1 - visH) * 0.5,
-			W: visW,
-			H: visH,
-		}
+		sc := max(b.W/srcW, b.H/srcH)
+		vw, vh := b.W/(srcW*sc), b.H/(srcH*sc)
+		return b, geom.RectF{X: (1 - vw) * 0.5, Y: (1 - vh) * 0.5, W: vw, H: vh}
 	case ImageFitNone:
-		w := srcW
-		h := srcH
-		if w > bounds.W {
-			visW := bounds.W / w
-			uv.X = (1 - visW) * 0.5
-			uv.W = visW
-			w = bounds.W
+		w, h := min(srcW, b.W), min(srcH, b.H)
+		if srcW > b.W {
+			uv.X, uv.W = (1-b.W/srcW)*0.5, b.W/srcW
 		}
-		if h > bounds.H {
-			visH := bounds.H / h
-			uv.Y = (1 - visH) * 0.5
-			uv.H = visH
-			h = bounds.H
+		if srcH > b.H {
+			uv.Y, uv.H = (1-b.H/srcH)*0.5, b.H/srcH
 		}
-		return geom.RectF{
-			X: bounds.X + (bounds.W-w)*0.5,
-			Y: bounds.Y + (bounds.H-h)*0.5,
-			W: w,
-			H: h,
-		}, uv
-	default:
-		return bounds, uv
+		return geom.RectF{X: b.X + (b.W-w)*0.5, Y: b.Y + (b.H-h)*0.5, W: w, H: h}, uv
 	}
+	return b, uv
 }
 
 type asyncImageResult struct {
@@ -171,42 +169,16 @@ type asyncImageSlot struct {
 	img   gpu.ImageHandle
 }
 
-func (s *asyncImageSlot) release() {
-	if s == nil {
-		return
-	}
+func (s *asyncImageSlot) Dispose() {
 	s.mu.Lock()
-	cache := s.cache
-	img := s.img
+	c, i := s.cache, s.img
 	s.img = gpu.ImageHandle{}
 	s.mu.Unlock()
-	if cache != nil && img.ID != 0 {
-		cache.UnpinAndRemove(img)
+	if c != nil && i.ID != 0 {
+		c.UnpinAndRemove(i)
 	}
 }
 
-func (s *asyncImageSlot) setLoaded(cache *gpu.ImageCache, next gpu.ImageHandle) {
-	if s == nil {
-		return
-	}
-	s.mu.Lock()
-	oldCache := s.cache
-	oldImg := s.img
-	s.cache = cache
-	s.img = next
-	s.mu.Unlock()
-	if oldCache != nil && oldImg.ID != 0 && oldImg != next {
-		oldCache.UnpinAndRemove(oldImg)
-	}
-}
-
-func (s *asyncImageSlot) Dispose() {
-	s.release()
-}
-
-// AsyncImage decodes an image asynchronously keyed by key, uploads premultiplied RGBA8
-// pixels to the Runtime ImageCache (pinned while mounted), and deterministically
-// unpins/removes old or unmounted handles on key change or scope unmount.
 func AsyncImage(c *Ctx, key string, load func(context.Context) (image.Image, error), opts ...AsyncImageOpts) Handle {
 	var o AsyncImageOpts
 	if len(opts) > 0 {
@@ -214,100 +186,56 @@ func AsyncImage(c *Ctx, key string, load func(context.Context) (image.Image, err
 	}
 	resSt := Use(c, func() *State[asyncImageResult] { return NewState(asyncImageResult{}) })
 	slot := Use(c, func() *asyncImageSlot { return &asyncImageSlot{} })
-	var cache *gpu.ImageCache
-	if c != nil && c.v != nil && c.v.surf != nil && c.v.surf.Runtime() != nil {
-		cache = c.v.surf.Runtime().Images
-	}
 	slot.mu.Lock()
-	slot.cache = cache
-	changed := slot.key != key
-	if changed {
-		slot.key = key
+	if c != nil && c.v != nil && c.v.surf != nil && slot.cache == nil {
+		if ic, ok := any(c.v.surf).(interface{ ImageCache() *gpu.ImageCache }); ok {
+			slot.cache = ic.ImageCache()
+		}
 	}
+	changed := slot.key != key
+	slot.key = key
 	slot.mu.Unlock()
 	if changed {
-		slot.release()
+		slot.Dispose()
 		resSt.Set(asyncImageResult{key: key})
 	}
 	Task(c, key, func(ctx context.Context) {
-		if load == nil || cache == nil {
-			return
+		res := asyncImageResult{key: key, loaded: true}
+		if load != nil && slot.cache != nil {
+			dec, err := load(ctx)
+			if ctx.Err() != nil {
+				return
+			}
+			if res.err = err; err == nil && dec != nil && !dec.Bounds().Empty() {
+				b := dec.Bounds()
+				dst := image.NewRGBA(image.Rect(0, 0, b.Dx(), b.Dy()))
+				draw.Draw(dst, dst.Bounds(), dec, b.Min, draw.Src)
+				if imgH, ok := slot.cache.AllocPinned(b.Dx(), b.Dy(), b.Dx()*4, gpu.FormatRGBA8Premul, dst.Pix); ok && ctx.Err() == nil {
+					slot.mu.Lock()
+					old := slot.img
+					slot.img = imgH
+					slot.mu.Unlock()
+					if old.ID != 0 && old != imgH {
+						slot.cache.UnpinAndRemove(old)
+					}
+					res.img = imgH
+				} else if ok {
+					slot.cache.UnpinAndRemove(imgH)
+					return
+				}
+			}
 		}
-		decoded, err := load(ctx)
-		if ctx.Err() != nil {
-			return
-		}
-		if err != nil {
-			resSt.Set(asyncImageResult{key: key, err: err, loaded: true})
-			return
-		}
-		if decoded == nil {
-			resSt.Set(asyncImageResult{key: key, loaded: true})
-			return
-		}
-		w, h, pix := imageToPremulRGBA(decoded)
-		if w <= 0 || h <= 0 || len(pix) == 0 || ctx.Err() != nil {
-			resSt.Set(asyncImageResult{key: key, loaded: true})
-			return
-		}
-		imgH, ok := cache.AllocPinned(w, h, w*4, gpu.FormatRGBA8Premul, pix)
-		if !ok {
-			resSt.Set(asyncImageResult{key: key, loaded: true})
-			return
-		}
-		if ctx.Err() != nil {
-			cache.UnpinAndRemove(imgH)
-			return
-		}
-		slot.setLoaded(cache, imgH)
-		resSt.Set(asyncImageResult{key: key, img: imgH, loaded: true})
+		resSt.Set(res)
 	})
-
 	cur := resSt.Get(c)
-	if cur.key != key || !cur.loaded {
-		if o.Placeholder != nil {
-			return o.Placeholder(c)
-		}
-		ph := Box(c)
-		if o.Width > 0 {
-			ph = ph.W(Px(o.Width))
-		}
-		if o.Height > 0 {
-			ph = ph.H(Px(o.Height))
-		}
-		return ph
+	if (cur.key != key || !cur.loaded) && o.Placeholder != nil {
+		return o.Placeholder(c)
 	}
-	if cur.err != nil {
-		if o.Error != nil {
-			return o.Error(c, cur.err)
-		}
-		eh := Box(c)
-		if o.Width > 0 {
-			eh = eh.W(Px(o.Width))
-		}
-		if o.Height > 0 {
-			eh = eh.H(Px(o.Height))
-		}
-		return eh
+	if cur.err != nil && o.Error != nil {
+		return o.Error(c, cur.err)
 	}
-	return Image(c, cur.img, ImageOpts{
-		Fit:    o.Fit,
-		Tint:   o.Tint,
-		Radius: o.Radius,
-		Alt:    o.Alt,
-		Width:  o.Width,
-		Height: o.Height,
-	})
-}
-
-func imageToPremulRGBA(src image.Image) (w, h int, pix []byte) {
-	b := src.Bounds()
-	w, h = b.Dx(), b.Dy()
-	if w <= 0 || h <= 0 {
-		return 0, 0, nil
+	if cur.key != key || !cur.loaded || cur.err != nil {
+		return sizeBox(c, o.Width, o.Height)
 	}
-	dst := image.NewRGBA(image.Rect(0, 0, w, h))
-	draw.Draw(dst, dst.Bounds(), src, b.Min, draw.Src)
-	// draw.Draw converts any source image into premultiplied *image.RGBA pixels.
-	return w, h, dst.Pix
+	return Image(c, cur.img, ImageOpts{o.Fit, o.Tint, o.Radius, o.Width, o.Height, o.Alt})
 }

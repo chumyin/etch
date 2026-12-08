@@ -1,331 +1,241 @@
 package ui
 
 import (
+	"cmp"
+	"math"
+	"slices"
+
 	"github.com/ekesti/etch"
-	"github.com/ekesti/etch/rt/engine"
+	"github.com/ekesti/etch/rt"
 	"github.com/ekesti/etch/rt/hit"
 	"github.com/ekesti/etch/sys/input"
-	"math"
-	"sort"
 )
 
-// PortalOpts configures an out-of-clip top-level overlay portal subtree.
 type PortalOpts struct {
-	ZOrder           int32
-	Modal            bool
-	ModalExempt      bool // Remain interactive and AT-visible even while a modal portal is active underneath.
-	DismissOnOutside bool
-	DismissOnEscape  bool
-	FocusTrap        bool
-	AnchorRef        *Ref
-	Anchor           AnchorOpts
-	OnDismiss        func()
+	ZOrder                                       int32
+	Modal, ModalExempt                           bool
+	DismissOnOutside, DismissOnEscape, FocusTrap bool
+	AnchorRef                                    *Ref
+	Anchor                                       AnchorOpts
+	OnDismiss                                    func()
 }
 
 type portalEntry struct {
-	id          NodeID
+	node        NodeID
 	seq         uint32
 	zOrder      int32
 	opts        PortalOpts
 	modalActive bool
-	modalScope  hit.ModalScope
 }
 
-// Portal creates an out-of-flow floating Box overlay promoted to a root-parented
-// portal layer with optional modal input barrier, anchoring, focus trap, and dismissal.
+var portalSeqCounter uint32
+
 func Portal(c *Ctx, opts PortalOpts) Handle {
-	return Box(c).Float().Portal(opts)
-}
-
-func (v *View) setNodePortal(id NodeID, opts PortalOpts) {
-	v.nodes.at(int(id)).flags |= nodeFlagFloat
-	in := v.allocNodeInteract(id)
-	v.allocPortalSlot(in, opts)
-	in.hasPortal = true
-	in.opaque = true
+	h := Box(c).Float().Portal(opts)
+	if h.id == 0 || c == nil || c.v == nil {
+		return h
+	}
+	c.v.headers[h.id].HitFlags |= uint16(hit.FlagOpaque)
 	if opts.FocusTrap {
-		in.focusTrap = true
-		in.focus.Trap = true
-		in.focus.RestoreFocus = true
-		v.ensureTrapEntry(id, true)
+		h = h.FocusTrap()
 	}
 	if opts.AnchorRef != nil {
-		Handle{c: &v.ctx, id: id}.AnchorTo(opts.AnchorRef, opts.Anchor)
+		h = h.AnchorTo(opts.AnchorRef, opts.Anchor)
 	}
-	v.upsertPortalStack(id, opts)
-}
-
-func (v *View) sortPortalStack() {
-	if len(v.portalStack) <= 1 {
-		return
-	}
-	sort.Slice(v.portalStack, func(i, j int) bool {
-		a, b := &v.portalStack[i], &v.portalStack[j]
-		if a.zOrder != b.zOrder {
-			return a.zOrder < b.zOrder
-		}
-		return a.seq < b.seq
-	})
+	c.v.upsertPortalStack(h.id, opts)
+	c.v.syncPortalStack()
+	return h
 }
 
 func (v *View) upsertPortalStack(id NodeID, opts PortalOpts) {
 	for i := range v.portalStack {
-		if v.portalStack[i].id == id {
+		if v.portalStack[i].node == id {
 			v.portalStack[i].opts = opts
-			if opts.ZOrder != 0 {
-				v.portalStack[i].zOrder = opts.ZOrder
-			} else if v.portalStack[i].zOrder == 0 {
-				v.portalStack[i].zOrder = 1000 + int32(v.portalStack[i].seq)
-			}
-			v.sortPortalStack()
+			v.portalStack[i].zOrder = cmp.Or(opts.ZOrder, v.portalStack[i].zOrder, 1000+int32(v.portalStack[i].seq))
 			return
 		}
 	}
-	v.portalSeq++
-	z := opts.ZOrder
-	if z == 0 {
-		z = 1000 + int32(v.portalSeq)
-	}
-	v.portalStack = append(v.portalStack, portalEntry{
-		id:     id,
-		seq:    v.portalSeq,
-		zOrder: z,
-		opts:   opts,
-	})
-	v.sortPortalStack()
+	portalSeqCounter++
+	v.portalStack = append(v.portalStack, portalEntry{node: id, seq: portalSeqCounter, zOrder: cmp.Or(opts.ZOrder, 1000+int32(portalSeqCounter)), opts: opts})
 }
 
-func (v *View) removePortalEntry(id NodeID) {
-	kept := v.portalStack[:0]
-	for i := range v.portalStack {
-		if v.portalStack[i].id != id {
-			kept = append(kept, v.portalStack[i])
+func (v *View) syncPortalStack() {
+	if v == nil {
+		return
+	}
+	var router *hit.Router
+	if v.surf != nil {
+		router = v.surf.Router()
+	}
+	for id, opts := range v.portals {
+		if v.isPortalNode(id) {
+			v.upsertPortalStack(id, opts)
 		}
 	}
-	if len(kept) < len(v.portalStack) {
-		clear(v.portalStack[len(kept):])
-		v.portalStack = kept
+	kept := v.portalStack[:0]
+	for _, pe := range v.portalStack {
+		opts, ok := v.portals[pe.node]
+		if !ok || !v.isPortalNode(pe.node) {
+			if pe.modalActive && router != nil {
+				router.PopModal(uint64(pe.node))
+			}
+			continue
+		}
+		pe.opts = opts
+		if want := opts.Modal && v.isNodeVisibleInTree(pe.node); want != pe.modalActive {
+			if router != nil && want {
+				router.PushModal(hit.ModalScope{ID: uint64(pe.node), MinZOrder: pe.zOrder, DismissOnOut: opts.DismissOnOutside})
+			} else if router != nil {
+				router.PopModal(uint64(pe.node))
+			}
+			pe.modalActive = want
+		}
+		kept = append(kept, pe)
 	}
-	if v.surf != nil && v.surf.Router() != nil {
-		v.surf.Router().PopModal(uint64(id))
-	}
+	v.portalStack = kept
+	slices.SortFunc(v.portalStack, func(a, b portalEntry) int {
+		if a.zOrder != b.zOrder {
+			return int(a.zOrder - b.zOrder)
+		}
+		return int(a.seq) - int(b.seq)
+	})
 }
 
 func (v *View) isPortalNode(id NodeID) bool {
-	if len(v.portalStack) == 0 {
-		return false
-	}
-	in := v.nodeInteractIf(id)
-	return in != nil && in.hasPortal
+	return id != 0 && v.nodeAlive(id) && v.headers[id].Flags&nodeFlagPortal != 0
 }
-
-func (v *View) portalEffectiveZ(id NodeID) int32 {
-	for i := range v.portalStack {
-		if v.portalStack[i].id == id {
-			return v.portalStack[i].zOrder
-		}
-	}
-	if in := v.nodeInteractIf(id); in != nil && in.hasPortal {
-		if po := in.portalAt(v); po != nil && po.ZOrder != 0 {
-			return po.ZOrder
-		}
-	}
-	return 1000
-}
-
-func (v *View) topVisiblePortal() *portalEntry {
-	for i := len(v.portalStack) - 1; i >= 0; i-- {
-		p := &v.portalStack[i]
-			in := v.nodeInteractIf(p.id)
-			if in != nil && in.hasPortal {
-				return p
-			}
-		}
-	}
-	return nil
+func (v *View) isModalPortalNode(id NodeID) bool { return v.isPortalNode(id) && v.portals[id].Modal }
+func (v *View) isVisiblePortal(p *portalEntry) bool {
+	return v.isPortalNode(p.node) && v.isNodeVisibleInTree(p.node)
 }
 
 func (v *View) topModalPortal() *portalEntry {
+	v.syncPortalStack()
 	for i := len(v.portalStack) - 1; i >= 0; i-- {
-		p := &v.portalStack[i]
-			in := v.nodeInteractIf(p.id)
-			if in != nil && in.hasPortal {
-				return p
-			}
+		if p := &v.portalStack[i]; p.opts.Modal && v.isVisiblePortal(p) {
+			return p
 		}
 	}
 	return nil
 }
 
 func (v *View) isInModalExemptPortal(id NodeID) bool {
-	if id == 0 {
-		return false
-	}
-	for i := range v.portalStack {
-		p := &v.portalStack[i]
-			continue
-		}
-		if v.isDescendantOrEqual(id, p.id) {
-			return true
-		}
-	}
-	return false
+	v.syncPortalStack()
+	return slices.ContainsFunc(v.portalStack, func(p portalEntry) bool {
+		return p.opts.ModalExempt && v.isVisiblePortal(&p) && v.isDescendantOrEqual(id, p.node)
+	})
 }
 
-func (v *View) maybeDismissTopPortalOutside(ev input.SurfaceEvent, lh hit.RouterResult, target NodeID) bool {
-	if ev.Button != 0 || len(v.portalStack) == 0 {
-		return false
-	}
+func (v *View) dismissModalByID(id NodeID) {
+	v.syncPortalStack()
 	for i := len(v.portalStack) - 1; i >= 0; i-- {
-		p := v.portalStack[i]
-		in := v.nodeInteractIf(p.id)
-			continue
+		if p := v.portalStack[i]; p.node == id && p.opts.DismissOnOutside && p.opts.OnDismiss != nil {
+			p.opts.OnDismiss()
+			return
 		}
-		inside := target != 0 && v.isDescendantOrEqual(target, p.id)
-		if inside {
-			if p.opts.Modal || p.opts.ModalExempt {
-				return false
+	}
+}
+
+func (v *View) maybeDismissTopPortalOutside(ev input.SurfaceEvent, _ hit.RouterResult, target NodeID) bool {
+	v.syncPortalStack()
+	for i := len(v.portalStack) - 1; ev.Button == 0 && i >= 0; i-- {
+		if p := &v.portalStack[i]; v.isVisiblePortal(p) {
+			if target != 0 && v.isDescendantOrEqual(target, p.node) {
+				if p.opts.Modal || p.opts.ModalExempt {
+					return false
+				}
+				continue
 			}
-			continue
-		}
-		if p.opts.DismissOnOutside {
-			if p.opts.OnDismiss != nil {
+			if p.opts.DismissOnOutside && p.opts.OnDismiss != nil {
 				p.opts.OnDismiss()
 			}
 			if p.opts.Modal {
 				return true
 			}
-			continue
-		}
-		if p.opts.Modal {
-			return true
 		}
 	}
 	return false
 }
 
-func (v *View) dismissTopPortalOnEscape() bool {
-	return v.dismissTopPortalAboveTargetOnEscape(0)
-}
-
+func (v *View) dismissTopPortalOnEscape() bool { return v.dismissTopPortalAboveTargetOnEscape(0) }
 func (v *View) dismissTopPortalAboveTargetOnEscape(target NodeID) bool {
+	v.syncPortalStack()
 	for i := len(v.portalStack) - 1; i >= 0; i-- {
-		p := v.portalStack[i]
-		in := v.nodeInteractIf(p.id)
-			continue
-		}
-		isAnchor := p.opts.AnchorRef != nil && p.opts.AnchorRef.nodeID() == target
-		if target != 0 && (v.isDescendantOrEqual(target, p.id) || isAnchor) {
-			return false
-		}
-		if p.opts.DismissOnEscape {
-			if p.opts.OnDismiss != nil {
-				p.opts.OnDismiss()
+		if p := &v.portalStack[i]; v.isVisiblePortal(p) {
+			if target != 0 && (v.isDescendantOrEqual(target, p.node) || (p.opts.AnchorRef != nil && p.opts.AnchorRef.nodeID() == target)) {
+				return false
 			}
-			return true
-		}
-		if p.opts.Modal {
-			return false
+			if p.opts.DismissOnEscape && p.opts.OnDismiss != nil {
+				p.opts.OnDismiss()
+				return true
+			}
+			if p.opts.Modal {
+				return false
+			}
 		}
 	}
 	return false
 }
 
-// MeasureFitContent measures the retained root tree's preferred DIP width & height
-// constrained within optional maxW/maxH bounds (0 means unbounded / viewport default).
 func (v *View) MeasureFitContent(maxW, maxH float32) (w, h float32) {
 	if v == nil || v.detached.Load() {
 		return 0, 0
 	}
 	if !v.builtOnce && v.surf != nil {
-		v.onBuild(v.surf, input.DirtyTree)
+		v.RebuildFrame()
 	}
-	if v.rootNode == 0 || !v.nodes.at(int(v.rootNode)).isAlive() {
+	if !v.nodeAlive(v.rootNode) {
 		return 0, 0
 	}
-	if v.layoutGen == 0 {
-		v.layoutGen = 1
+	v.layoutGen = max(v.layoutGen, 1)
+	if maxW <= 0 {
+		maxW = math.MaxFloat32 / 4
 	}
-	availW := float32(math.MaxFloat32 / 4)
-	if maxW > 0 {
-		availW = maxW
+	if maxH <= 0 {
+		maxH = math.MaxFloat32 / 4
 	}
-	availH := float32(math.MaxFloat32 / 4)
-	if maxH > 0 {
-		availH = maxH
-	}
-	rootRTL := v.surf != nil && v.surf.Env().RightToLeft
-	// Measure single child if root scope wraps the content container; fall back to rootNode otherwise.
 	target := v.rootNode
-	if fc := v.nodes.at(int(v.rootNode)).firstChild; fc != 0 && v.nodes.at(int(fc)).nextSibling == 0 {
+	if fc := v.headers[v.rootNode].FirstChild; fc != 0 && v.headers[fc].NextSibling == 0 {
 		target = fc
 	}
-	w, h, _ = v.measureNode(target, availW, availH, false, false, rootRTL)
+	w, h, _ = v.measureNode(target, maxW, maxH, false, false, v.surf != nil && v.surf.Env().RightToLeft)
 	return w, h
 }
 
-func (v *View) onFit(s *engine.Surface) bool {
-	if v == nil || v.detached.Load() || s == nil {
-		return false
-	}
-	_, maxW := s.FitWidths()
-	w, h := v.MeasureFitContent(float32(maxW), 0)
-	if w <= 0 && h <= 0 {
-		return false
-	}
-	s.ReportContentSize(float64(w), float64(h))
-	return true
-}
-
-// Flyout hosts an independent secondary ui.View inside an OS-native etch.Window flyout
-// with automatic FitContent measurement wired through engine.Callbacks.OnFit.
 type Flyout struct {
 	Window *etch.Window
 	View   *View
 }
 
-// NewFlyout creates an OS flyout hosting a retained ui.View and wires View as opts.Content.
-func NewFlyout(rt *engine.Runtime, opts etch.FlyoutOptions, root func(*Ctx), viewOpts ...ViewOptions) *Flyout {
+func NewFlyout(surf *rt.Surface, opts etch.FlyoutOptions, root func(*Ctx), viewOpts ...ViewOptions) *Flyout {
 	var vo ViewOptions
 	if len(viewOpts) > 0 {
 		vo = viewOpts[0]
 	}
-	v := NewView(rt, root, vo)
+	v := NewView(surf, root, vo)
 	opts.Content = v.Content()
-	w := etch.NewFlyout(opts)
-	return &Flyout{Window: w, View: v}
+	return &Flyout{Window: etch.NewFlyout(opts), View: v}
 }
-
-// Show displays the flyout window (triggering OnFit sizing when FitContent is enabled).
 func (f *Flyout) Show() {
 	if f != nil && f.Window != nil {
 		f.Window.Show()
 	}
 }
-
-// Hide hides the flyout window without unmounting its View.
 func (f *Flyout) Hide() {
 	if f != nil && f.Window != nil {
 		f.Window.Hide()
 	}
 }
-
-// SetAnchor repositions the flyout relative to a new parent DIP anchor rectangle.
-func (f *Flyout) SetAnchor(anchor etch.Rectangle) {
+func (f *Flyout) SetAnchor(r etch.Rectangle) {
 	if f != nil && f.Window != nil {
-		f.Window.SetAnchor(anchor)
+		f.Window.SetAnchor(r)
 	}
 }
-
-// Close detaches the View and closes the underlying flyout window.
 func (f *Flyout) Close() {
-	if f == nil {
-		return
-	}
-	if f.View != nil {
+	if f != nil {
 		f.View.Detach()
-	}
-	if f.Window != nil {
-		f.Window.Close()
+		if f.Window != nil {
+			f.Window.Close()
+		}
 	}
 }

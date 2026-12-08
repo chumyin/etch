@@ -1,18 +1,16 @@
 package ui
 
 import (
+	"cmp"
+	"slices"
 	"sync"
 	"time"
 	"unsafe"
 
-	"github.com/ekesti/etch/rt/engine"
+	"github.com/ekesti/etch/rt"
 	"github.com/ekesti/etch/rt/motion"
-	"github.com/ekesti/etch/sys/input"
 )
 
-// Float is an 8 B pointer-free scalar value holding either a literal float32
-// (handle == 0) or a build-scratch handle to a reactive State[float32], Spring,
-// Transition, ScrollState offset/progress, or L1 expression DAG combinator.
 type Float struct {
 	val    float32
 	handle uint32
@@ -20,186 +18,266 @@ type Float struct {
 
 var _ = [1]struct{}{}[unsafe.Sizeof(Float{})-8]
 
-// ConstFloat creates a constant literal Float with zero allocations and no *Ctx.
 func ConstFloat(v float32) Float { return Float{val: v} }
-
-// Value returns the scalar's latest known value at build time.
-func (f Float) Value() float32 { return f.val }
+func (f Float) Value() float32   { return f.val }
 
 type floatExprKind uint8
 
 const (
 	floatExprConst floatExprKind = iota
 	floatExprState
-	floatExprTrack
-	floatExprLerp
+	floatExprChannel
+	floatExprExpr
 	floatExprScrollX
 	floatExprScrollProgressX
 	floatExprScrollY
 	floatExprScrollProgressY
-	floatExprLook
-	floatExprOp
 )
 
 type floatExpr struct {
-	kind           floatExprKind
-	state          *State[float32]
-	track          motion.TrackID
-	scroll         *ScrollState
-	a, b           float32
-	tKind          floatExprKind
-	tSt            *State[float32]
-	tTrk           motion.TrackID
-	argA           uint32
-	argB           uint32
-	argC           uint32
-	c0, c1, c2, c3 float32
-	val            float32
+	kind             floatExprKind
+	state            *State[float32]
+	ch               rt.ChannelID
+	scroll           *ScrollState
+	exprOp           rt.ExprOp
+	argA, argB, argT uint32
+	valA, valB, val  float32
 }
 
-// StateFloat binds st directly into L1 ScalarID / LayerBinding / ColorBinding
-// channels so updating st drives GPU frames with zero rebuilds.
+func (c *Ctx) acquireMotionSlot(kind rt.ChannelKind, initial float32) (*motionSlot, bool) {
+	if c == nil || c.v == nil || c.curScope == 0 || int(c.curScope) >= len(c.v.scopes) {
+		return nil, false
+	}
+	v, ss := c.v, &c.v.scopes[c.curScope]
+	nk := derivePathSlotKey(uint64(c.curScope), 0x02, uint32(ss.motionCursor+1), false)
+	if n := len(c.buildFrames); n > 0 {
+		fr := &c.buildFrames[n-1]
+		fr.motionOrd++
+		nk = derivePathSlotKey(fr.pathHash, 0x02, fr.motionOrd, fr.keyDepth > 0)
+	}
+	idx := -1
+	if cur := ss.motionCursor; cur < len(ss.motions) && ss.motions[cur].key == nk {
+		idx = cur
+	} else if m, ok := ss.motionIndex[nk]; ok && m < len(ss.motions) && ss.motions[m].key == nk {
+		idx = m
+	} else if ss.motionIndex == nil {
+		idx = slices.IndexFunc(ss.motions, func(m motionSlot) bool { return m.key == nk })
+	}
+	isNew := idx < 0
+	if isNew {
+		idx = len(ss.motions)
+		ss.motions = append(ss.motions, motionSlot{key: nk, kind: kind, curVal: initial})
+		if ss.motionIndex != nil {
+			ss.motionIndex[nk] = idx
+		} else if len(ss.motions) > 8 {
+			ss.motionIndex = make(map[NodeKey]int, len(ss.motions))
+			for i := range ss.motions {
+				ss.motionIndex[ss.motions[i].key] = i
+			}
+		}
+	}
+	ss.motionCursor = idx + 1
+	sl := &ss.motions[idx]
+	sl.used = true
+	if !sl.ch.Valid() {
+		if v.surf != nil {
+			sl.ch = v.surf.CreateChannel(kind, initial)
+		}
+		sl.kind, sl.curVal, isNew = kind, initial, true
+	} else if v.surf != nil {
+		if val, ok := v.surf.ChannelBank().Value(sl.ch); ok {
+			sl.curVal = val
+		}
+	}
+	return sl, isNew
+}
+
+func notifyFloatChannelLeaf(v *View, target uint64, val float32) {
+	if v != nil && v.surf != nil && !v.detached.Load() {
+		v.surf.SetChannel(rt.ChannelID(target), val)
+	}
+}
+
 func StateFloat(c *Ctx, st *State[float32]) Float {
 	if st == nil {
 		return Float{}
 	}
-	v := st.Peek()
-	if c == nil {
-		return Float{val: v}
+	val := st.Peek()
+	if c == nil || c.v == nil {
+		return Float{val: val}
 	}
-	id := c.allocFloatExpr(floatExpr{
-		kind:  floatExprState,
-		state: st,
-		val:   v,
-	})
-	return Float{val: v, handle: id}
+	var ch rt.ChannelID
+	if sl, _ := c.acquireMotionSlot(rt.ChanConst, val); sl != nil && sl.ch.Valid() {
+		ch = sl.ch
+		if !almostEqual32(sl.curVal, val) {
+			c.v.surf.SetChannel(ch, val)
+			sl.curVal = val
+		}
+		st.attachLeaf(c.v, uint64(ch), notifyFloatChannelLeaf)
+	}
+	return Float{val: val, handle: c.allocFloatExpr(floatExpr{kind: floatExprState, state: st, ch: ch, val: val})}
 }
 
-// Spring creates or retargets a motion.Spring track seeded at initial target.
-func Spring(c *Ctx, target float32, spec SpringSpec) Float {
-	return SpringFrom(c, target, target, spec)
-}
-
-// SpringFrom creates a motion.Spring track starting at initial and animating to target.
-func SpringFrom(c *Ctx, initial, target float32, spec SpringSpec) Float {
+func animateMotionFloat(c *Ctx, kind rt.ChannelKind, initial, target float32, instant bool, spec rt.AnimSpec, drivesScope bool) Float {
 	if c == nil || c.v == nil || c.v.surf == nil {
 		return Float{val: target}
 	}
-	slot := c.acquireSpring(initial, target, spec)
-	id := c.allocFloatExpr(floatExpr{
-		kind:  floatExprTrack,
-		track: slot.track,
-		val:   slot.curVal,
-	})
-	return Float{val: slot.curVal, handle: id}
-}
-
-// SpringState is an imperative reactive spring handle that can be driven
-// outside Go rebuilds (for example from OnPan gesture callbacks) while staying
-// bound directly to L1 Float expressions.
-type SpringState struct {
-	mu      sync.Mutex
-	surf    *engine.Surface
-	track   motion.TrackID
-	spec    SpringSpec
-	target  float32
-	current float32
-	owned   bool
-}
-
-// NewSpringState creates a detached SpringState seeded at initial.
-func NewSpringState(initial float32, spec SpringSpec) *SpringState {
-	return &SpringState{
-		spec:    spec,
-		target:  initial,
-		current: initial,
+	if instant {
+		initial = target
 	}
+	sl, isNew := c.acquireMotionSlot(kind, initial)
+	if sl == nil {
+		return Float{val: target}
+	}
+	sl.drivesScope = sl.drivesScope || drivesScope
+	if instant {
+		if !almostEqual32(sl.curVal, target) || !almostEqual32(sl.target, target) {
+			c.v.surf.SetChannel(sl.ch, target)
+		}
+		sl.curVal, sl.snapped = target, true
+	} else if (isNew && !almostEqual32(initial, target)) || (!isNew && !almostEqual32(sl.target, target)) {
+		c.v.surf.AnimateChannel(sl.ch, target, spec)
+	}
+	sl.target = target
+	if drivesScope && !almostEqual32(sl.curVal, target) {
+		c.v.enqueueDirtyScope(c.curScope)
+	}
+	return Float{val: sl.curVal, handle: c.allocFloatExpr(floatExpr{kind: floatExprChannel, ch: sl.ch, val: sl.curVal})}
 }
 
-// UseSpringState returns a scope-persistent SpringState disposed automatically
-// when the owning scope unmounts (via its Dispose method on ui.Use).
+func Spring(c *Ctx, target float32, spec SpringSpec) Float {
+	return SpringFrom(c, target, target, spec)
+}
+func SpringFrom(c *Ctx, initial, target float32, spec SpringSpec) Float {
+	return animateMotionFloat(c, rt.ChanSpring, initial, target, spec.Instant, rt.AnimSpec{Kind: rt.ChanSpring, Spring: spec}, false)
+}
+func Transition(c *Ctx, target float32, spec TransitionSpec) Float {
+	return TransitionFrom(c, target, target, spec)
+}
+func TransitionFrom(c *Ctx, initial, target float32, spec TransitionSpec) Float {
+	return animateMotionFloat(c, rt.ChanTransition, initial, target, spec.Instant, rt.AnimSpec{Kind: rt.ChanTransition, Transition: spec}, false)
+}
+func AnimateFloat(c *Ctx, target float32, spec SpringSpec) float32 {
+	return AnimateFloatFrom(c, target, target, spec)
+}
+func AnimateFloatFrom(c *Ctx, initial, target float32, spec SpringSpec) float32 {
+	return animateMotionFloat(c, rt.ChanSpring, initial, target, spec.Instant, rt.AnimSpec{Kind: rt.ChanSpring, Spring: spec}, true).val
+}
+
+func Tween(c *Ctx, active bool, from, to float32, spec motion.TweenSpec, resetKey uint64) Float {
+	if c == nil || c.v == nil || c.v.surf == nil {
+		return Float{val: from}
+	}
+	sl, isNew := c.acquireMotionSlot(rt.ChanTween, from)
+	if sl == nil {
+		return Float{val: from}
+	}
+	if !active || spec.Instant {
+		rest := from
+		if active && spec.Instant {
+			rest = to
+		}
+		if isNew || !almostEqual32(sl.curVal, rest) || !almostEqual32(sl.target, rest) {
+			c.v.surf.SetChannel(sl.ch, rest)
+			sl.curVal = rest
+		}
+		sl.target, sl.tweenReset, sl.tweenDur, sl.tweenDelay, sl.tweenBezier = rest, resetKey, spec.Duration, spec.Delay, spec.Bezier
+	} else if isNew || sl.tweenReset != resetKey || sl.tweenDur != spec.Duration || sl.tweenDelay != spec.Delay || sl.tweenBezier != spec.Bezier || !almostEqual32(sl.target, to) {
+		sl.target, sl.tweenReset, sl.tweenDur, sl.tweenDelay, sl.tweenBezier, sl.curVal = to, resetKey, spec.Duration, spec.Delay, spec.Bezier, from
+		c.v.surf.SetChannel(sl.ch, from)
+		c.v.surf.AnimateChannel(sl.ch, to, rt.AnimSpec{Kind: rt.ChanTween, Tween: spec})
+	}
+	return Float{val: sl.curVal, handle: c.allocFloatExpr(floatExpr{kind: floatExprChannel, ch: sl.ch, val: sl.curVal})}
+}
+
+type PulseOpts struct {
+	From, To      float32
+	Period, Delay time.Duration
+	Cadence       motion.Cadence
+	MaxFPS        float32
+	Active        bool
+	ResetKey      uint64
+}
+
+func Pulse(c *Ctx, opts PulseOpts) Float {
+	if opts.From == 0 && opts.To == 0 {
+		opts.From = 1
+	}
+	if opts.Cadence == 0 && opts.MaxFPS == 0 {
+		opts.Cadence = motion.CadenceAmbient
+	}
+	return Tween(c, opts.Active, opts.From, opts.To, motion.TweenSpec{Duration: cmp.Or(max(opts.Period, 0), 1200*time.Millisecond), Delay: opts.Delay, Repeat: -1, Cadence: opts.Cadence, MaxFPS: opts.MaxFPS, CurveKind: motion.CurveCosine}, opts.ResetKey)
+}
+
+type SpringState struct {
+	mu              sync.Mutex
+	surf            *rt.Surface
+	ch              rt.ChannelID
+	spec            SpringSpec
+	target, current float32
+	owned           bool
+}
+
+func NewSpringState(initial float32, spec SpringSpec) *SpringState {
+	return &SpringState{spec: spec, target: initial, current: initial}
+}
 func UseSpringState(c *Ctx, initial float32, spec SpringSpec) *SpringState {
 	if c == nil || c.v == nil {
 		return NewSpringState(initial, spec)
 	}
-	st := Use(c, func() *SpringState {
-		return NewSpringState(initial, spec)
-	})
-	st.mu.Lock()
-	st.spec = spec
-	st.mu.Unlock()
-	if st.surf == nil && c.v.surf != nil {
-		st.attachSurface(c.v.surf)
-	}
+	st := Use(c, func() *SpringState { return NewSpringState(initial, spec) })
+	st.attachSurface(c.v.surf, &spec)
 	return st
 }
-
-func (s *SpringState) attachSurface(surf *engine.Surface) {
+func (s *SpringState) attachSurface(surf *rt.Surface, newSpec *SpringSpec) (rt.ChannelID, float32) {
 	if s == nil || surf == nil {
-		return
+		return 0, 0
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.surf == surf && s.track != (motion.TrackID{}) {
-		return
+	if newSpec != nil {
+		s.spec = *newSpec
 	}
-	if mot == nil {
-		s.surf = surf
-		return
-	}
-	if s.track != (motion.TrackID{}) && s.owned && s.surf != nil && s.surf != surf {
-			oldMot.Release(s.track)
+	if !(s.surf == surf && s.ch.Valid()) {
+		if s.owned && s.surf != nil && s.surf != surf && s.ch.Valid() {
+			s.surf.ReleaseChannel(s.ch)
+		}
+		s.surf, s.ch, s.owned = surf, surf.CreateChannel(rt.ChanSpring, s.current), true
+		if !almostEqual32(s.current, s.target) && s.ch.Valid() {
+			surf.AnimateChannel(s.ch, s.target, rt.AnimSpec{Kind: rt.ChanSpring, Spring: s.spec})
 		}
 	}
-	s.surf = surf
-	spec := s.spec
-	spec.InitialVelocity = 0
-	s.track = mot.AddSpring(spec, s.current, s.target, nil)
-	s.owned = true
-	if !almostEqual32(s.current, s.target) {
-		surf.MarkDirty(input.DirtyMotion)
+	cur := s.current
+	if s.ch.Valid() {
+		if v, ok := surf.ChannelBank().Value(s.ch); ok {
+			cur = v
+		}
 	}
+	return s.ch, cur
 }
-
-// Dispose releases the underlying motion track if still bound.
 func (s *SpringState) Dispose() {
-	if s == nil {
-		return
-	}
-	s.mu.Lock()
-	surf := s.surf
-	trk := s.track
-	owned := s.owned
-	s.track = motion.TrackID{}
-	s.owned = false
-	s.surf = nil
-	s.mu.Unlock()
-	if surf != nil && trk != (motion.TrackID{}) && owned {
-			mot.Release(trk)
+	if s != nil {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if s.owned && s.surf != nil && s.ch.Valid() {
+			s.surf.ReleaseChannel(s.ch)
 		}
+		s.surf, s.ch, s.owned = nil, 0, false
 	}
 }
-
-// Value returns the spring's current value (snapped or live from L1).
 func (s *SpringState) Value() float32 {
 	if s == nil {
 		return 0
 	}
 	s.mu.Lock()
-	surf := s.surf
-	trk := s.track
-	cur := s.current
-	s.mu.Unlock()
-	if surf != nil && trk != (motion.TrackID{}) {
-			if v, ok := mot.Value(trk); ok {
-				return v
-			}
+	defer s.mu.Unlock()
+	if s.surf != nil && s.ch.Valid() {
+		if v, ok := s.surf.ChannelBank().Value(s.ch); ok {
+			return v
 		}
 	}
-	return cur
+	return s.current
 }
-
-// Target returns the latest target assigned to s.
 func (s *SpringState) Target() float32 {
 	if s == nil {
 		return 0
@@ -208,228 +286,171 @@ func (s *SpringState) Target() float32 {
 	defer s.mu.Unlock()
 	return s.target
 }
-
-// Set immediately snaps the spring to v with zero velocity and wakes motion.
-func (s *SpringState) Set(v float32) {
+func (s *SpringState) applyTarget(target float32, snap bool, opts []SpringSpec) {
 	if s == nil {
 		return
 	}
 	s.mu.Lock()
-	s.current = v
-	s.target = v
-	surf := s.surf
-	trk := s.track
-	s.mu.Unlock()
-	if surf != nil && trk != (motion.TrackID{}) {
-			mot.SetSpringValue(trk, v)
-			surf.MarkDirty(input.DirtyMotion)
+	defer s.mu.Unlock()
+	if len(opts) > 0 {
+		s.spec = opts[0]
+	}
+	s.target = target
+	if snap {
+		s.current = target
+	}
+	if s.surf != nil && s.ch.Valid() {
+		if snap || s.spec.Instant {
+			s.surf.SetChannel(s.ch, target)
+		} else {
+			s.surf.AnimateChannel(s.ch, target, rt.AnimSpec{Kind: rt.ChanSpring, Spring: s.spec})
 		}
 	}
 }
-
-// AnimateTo updates the spring target (and optional spec/InitialVelocity) without
-// triggering a Go tree rebuild.
+func (s *SpringState) Set(v float32) { s.applyTarget(v, true, nil) }
 func (s *SpringState) AnimateTo(target float32, opts ...SpringSpec) {
-	if s == nil {
-		return
-	}
-	s.mu.Lock()
-	spec := s.spec
-	if len(opts) > 0 {
-		spec = opts[0]
-		s.spec = spec
-	}
-	s.target = target
-	surf := s.surf
-	trk := s.track
-	if surf == nil || trk == (motion.TrackID{}) {
-		s.mu.Unlock()
-		return
-	}
-	s.mu.Unlock()
-	if mot == nil {
-		return
-	}
-	if val, ok := mot.Value(trk); ok {
-		s.mu.Lock()
-		s.current = val
-		s.mu.Unlock()
-	}
-	if spec.InitialVelocity != 0 {
-		mot.SetSpringVelocity(trk, float32(spec.InitialVelocity))
-	}
-	mot.SetSpringTarget(trk, target, &spec, nil)
-	surf.MarkDirty(input.DirtyMotion)
+	s.applyTarget(target, false, opts)
 }
-
-// Float binds s to the current build context and returns a reactive Float handle
-// that drives styles, transforms, or opacity at L1 rates with zero Go rebuilds.
 func (s *SpringState) Float(c *Ctx) Float {
-	if s == nil {
-		return Float{}
-	}
 	if c == nil || c.v == nil || c.v.surf == nil {
 		return Float{val: s.Value()}
 	}
-	s.attachSurface(c.v.surf)
-	s.mu.Lock()
-	trk := s.track
-	cur := s.current
-	s.mu.Unlock()
-		if v, ok := mot.Value(trk); ok {
-			cur = v
-		}
-	}
-	if trk == (motion.TrackID{}) {
+	ch, cur := s.attachSurface(c.v.surf, nil)
+	if !ch.Valid() {
 		return Float{val: cur}
 	}
-	id := c.allocFloatExpr(floatExpr{
-		kind:  floatExprTrack,
-		track: trk,
-		val:   cur,
-	})
-	return Float{val: cur, handle: id}
+	return Float{val: cur, handle: c.allocFloatExpr(floatExpr{kind: floatExprChannel, ch: ch, val: cur})}
 }
 
-// AnimateFloat smoothly drives a reactive Go-side float32 across target changes using a
-// persistent spring slot in the current scope, automatically scheduling layout/paint updates
-// until settled (zero active frames and zero rebuilds at rest). Set spec.Instant = true to snap.
-func AnimateFloat(c *Ctx, target float32, spec SpringSpec) float32 {
-	if c == nil || c.v == nil || c.v.surf == nil {
-		return target
-	}
-	return c.acquireScopeSpring(target, target, spec.Instant, spec)
+type settleObserver struct {
+	ch           rt.ChannelID
+	target       float32
+	armed, fired bool
 }
 
-// AnimateFloatFrom creates a scope-bound spring seeded at initial when first mounted
-// and animates smoothly to target.
-func AnimateFloatFrom(c *Ctx, initial, target float32, spec SpringSpec) float32 {
-	if c == nil || c.v == nil || c.v.surf == nil {
-		return target
-	}
-	return c.acquireScopeSpring(initial, target, spec.Instant, spec)
-}
-
-// Transition creates or smoothly retargets a master-clock motion.Transition track seeded at initial target.
-func Transition(c *Ctx, target float32, spec TransitionSpec) Float {
-	return TransitionFrom(c, target, target, spec)
-}
-
-// TransitionFrom creates or smoothly retargets a master-clock motion.Transition track starting at initial and animating toward target.
-func TransitionFrom(c *Ctx, initial, target float32, spec TransitionSpec) Float {
-	if c == nil || c.v == nil || c.v.surf == nil {
-		return Float{val: target}
-	}
-	slot := c.acquireTransition(initial, target, spec)
-	id := c.allocFloatExpr(floatExpr{
-		kind:  floatExprTrack,
-		track: slot.track,
-		val:   slot.curVal,
-	})
-	return Float{val: slot.curVal, handle: id}
-}
-
-// Tween creates or updates a declarative L1 motion.Tween track bound into Float
-// expressions. When active is false (or ReduceMotion is enabled), the track stops at
-// its resting value with zero background wakeups. Changing resetKey restarts the tween.
-func Tween(c *Ctx, active bool, from, to float32, spec motion.TweenSpec, resetKey uint64) Float {
-	if c == nil || c.v == nil || c.v.surf == nil {
-		return Float{val: from}
-	}
-	slot := c.acquireTween(active, from, to, spec, resetKey)
-	id := c.allocFloatExpr(floatExpr{
-		kind:  floatExprTrack,
-		track: slot.track,
-		val:   slot.curVal,
-	})
-	return Float{val: slot.curVal, handle: id}
-}
-
-// PulseOpts configures a declarative looping cosine pulse track for ambient UI
-// animations such as breathing carets, status pulse dots, and shimmers.
-type PulseOpts struct {
-	From     float32        // resting start value (defaults to 1 when both From and To are 0)
-	To       float32        // peak/trough target value (defaults to 0)
-	Period   time.Duration  // full cosine cycle period (defaults to 1200ms)
-	Delay    time.Duration  // optional hold duration at From before pulsing begins
-	Cadence  motion.Cadence // defaults to motion.CadenceAmbient (30 Hz) when MaxFPS == 0
-	MaxFPS   float32        // > 0 overrides Cadence target FPS
-	Active   bool           // false rests at From with zero wakeups
-	ResetKey uint64         // change to restart Delay and phase cleanly
-}
-
-// Pulse returns a declarative L1 cosine-oscillating Float suitable for BindOpacity,
-// BindScale, BindTranslate, or BindRotate.
-func Pulse(c *Ctx, opts PulseOpts) Float {
-	from, to := opts.From, opts.To
-	if from == 0 && to == 0 {
-		from = 1
-	}
-	period := opts.Period
-	if period <= 0 {
-		period = 1200 * time.Millisecond
-	}
-	cadence := opts.Cadence
-	if cadence == 0 && opts.MaxFPS == 0 {
-		cadence = motion.CadenceAmbient
-	}
-	return Tween(c, opts.Active, from, to, motion.TweenSpec{
-		Duration:  period,
-		Delay:     opts.Delay,
-		Repeat:    -1,
-		Cadence:   cadence,
-		MaxFPS:    opts.MaxFPS,
-		CurveKind: motion.CurveCosine,
-	}, opts.ResetKey)
-}
-
-// OnSettle attaches a one-shot callback invoked on the main thread when the
-// underlying motion.TrackID of f settles (if f is already settled, fires on the
-// next Motion.Step tick). No-op for constant or StateFloat values.
 func OnSettle(c *Ctx, f Float, fn func()) {
-	if c == nil || c.v == nil || c.v.surf == nil || fn == nil || f.handle == 0 {
+	if c == nil || fn == nil {
 		return
 	}
-	if mot == nil {
+	ch, _, ok := c.v.resolveFloatChannel(f, c)
+	if !ok || !ch.Valid() {
 		return
 	}
-	if trk, ok := c.resolveTrackID(f); ok && trk.IsValid() {
-		mot.SetObserverOnSettle(trk, fn)
+	obs := Use(c, func() *settleObserver { return &settleObserver{ch: ch} })
+	if obs.ch != ch {
+		obs.ch, obs.fired, obs.armed = ch, false, false
+	}
+	if obs.fired {
+		return
+	}
+	if i := slices.IndexFunc(c.v.scopes[c.curScope].motions, func(m motionSlot) bool { return m.ch == ch }); i >= 0 {
+		obs.target = c.v.scopes[c.curScope].motions[i].target
+	}
+	if val, valid := c.v.surf.ChannelBank().Value(ch); valid {
+		if obs.armed && almostEqual32(val, obs.target) {
+			obs.fired = true
+			fn()
+			return
+		}
+		obs.armed = true
+		c.v.enqueueDirtyScope(c.curScope)
 	}
 }
 
-func (c *Ctx) resolveTrackID(f Float) (motion.TrackID, bool) {
-	return c.resolveTrackIDHandle(f.handle, 0)
+func makeExprFloat(c *Ctx, op rt.ExprOp, argA, argB, argT Float, valA, valB, cur float32) Float {
+	if c == nil || c.v == nil || c.v.surf == nil || (argA.handle == 0 && argB.handle == 0 && argT.handle == 0) {
+		return Float{val: cur}
+	}
+	res := func(f Float, fb float32) (rt.ChannelID, float32) {
+		if ch, v, ok := c.v.resolveFloatChannel(f, c); ok {
+			return ch, v
+		}
+		return 0, fb
+	}
+	chA, va := res(argA, valA)
+	chB, vb := res(argB, valB)
+	chT, _ := res(argT, 0)
+	sl, _ := c.acquireMotionSlot(rt.ChanExpr, cur)
+	if (!chA.Valid() && !chB.Valid() && !chT.Valid()) || sl == nil || !sl.ch.Valid() {
+		return Float{val: cur}
+	}
+	c.v.surf.SetExpr(sl.ch, op, chA, chB, chT, va, vb)
+	sl.curVal = cur
+	return Float{val: cur, handle: c.allocFloatExpr(floatExpr{kind: floatExprExpr, ch: sl.ch, exprOp: op, argA: argA.handle, argB: argB.handle, argT: argT.handle, valA: va, valB: vb, val: cur})}
 }
 
-func (c *Ctx) resolveTrackIDHandle(handle uint32, depth int) (motion.TrackID, bool) {
-	if c == nil || handle == 0 || depth > 16 {
-		return motion.TrackID{}, false
+func Lerp(c *Ctx, a, b float32, t Float) Float {
+	return makeExprFloat(c, rt.ExprLerp, Float{}, Float{}, t, a, b, a+(b-a)*t.val)
+}
+func Clamp(c *Ctx, f Float, lo, hi float32) Float { return f.Clamp(c, lo, hi) }
+func (f Float) Clamp(c *Ctx, lo, hi float32) Float {
+	if lo > hi {
+		lo, hi = hi, lo
 	}
-	fe, ok := c.floatExprAt(handle)
+	return makeExprFloat(c, rt.ExprClamp, Float{}, Float{}, f, lo, hi, min(max(f.val, lo), hi))
+}
+func Smoothstep(c *Ctx, edge0, edge1 float32, f Float) Float { return f.Smoothstep(c, edge0, edge1) }
+func (f Float) Smoothstep(c *Ctx, edge0, edge1 float32) Float {
+	var u float32
+	if edge1 != edge0 {
+		u = clamp01((f.val - edge0) / (edge1 - edge0))
+	}
+	return makeExprFloat(c, rt.ExprSmoothstep, Float{}, Float{}, f, edge0, edge1, u*u*(3-2*u))
+}
+func (f Float) Mul(c *Ctx, k float32) Float {
+	return makeExprFloat(c, rt.ExprMul, f, Float{}, Float{}, f.val, k, f.val*k)
+}
+func Mul(c *Ctx, a, b Float) Float {
+	return makeExprFloat(c, rt.ExprMul, a, b, Float{}, a.val, b.val, a.val*b.val)
+}
+func (f Float) Add(c *Ctx, d float32) Float {
+	return makeExprFloat(c, rt.ExprAdd, f, Float{}, Float{}, f.val, d, f.val+d)
+}
+func Add(c *Ctx, a, b Float) Float {
+	return makeExprFloat(c, rt.ExprAdd, a, b, Float{}, a.val, b.val, a.val+b.val)
+}
+func (f Float) Remap(c *Ctx, inMin, inMax, outMin, outMax float32) Float {
+	if inMax == inMin {
+		return Float{val: outMin}
+	}
+	return f.Add(c, -inMin).Mul(c, (outMax-outMin)/(inMax-inMin)).Add(c, outMin)
+}
+
+func (v *View) resolveFloatChannel(f Float, ctx *Ctx) (rt.ChannelID, float32, bool) {
+	if f.handle == 0 || ctx == nil || v == nil || v.surf == nil {
+		return 0, f.val, false
+	}
+	fe, ok := ctx.floatExprAt(f.handle)
 	if !ok {
-		return motion.TrackID{}, false
+		return 0, f.val, false
 	}
-	switch fe.kind {
-	case floatExprTrack:
-		return fe.track, fe.track.IsValid()
-	case floatExprLerp:
-		return fe.tTrk, fe.tKind == floatExprTrack && fe.tTrk.IsValid()
-	case floatExprOp:
-		if trk, ok := c.resolveTrackIDHandle(fe.argA, depth+1); ok {
-			return trk, true
-		}
-		if trk, ok := c.resolveTrackIDHandle(fe.argB, depth+1); ok {
-			return trk, true
-		}
-		if trk, ok := c.resolveTrackIDHandle(fe.argC, depth+1); ok {
-			return trk, true
-		}
-		return motion.TrackID{}, false
-	default:
-		return motion.TrackID{}, false
+	ch := fe.ch
+	if fe.scroll != nil && (fe.kind == floatExprScrollX || fe.kind == floatExprScrollY) {
+		fe.scroll.ensureChannels(v, false)
+		ch = fe.scroll.ch[int(fe.kind-floatExprScrollX)/2]
+	} else if fe.scroll != nil && (fe.kind == floatExprScrollProgressX || fe.kind == floatExprScrollProgressY) {
+		fe.scroll.ensureChannels(v, true)
+		ch = fe.scroll.progCh[int(fe.kind-floatExprScrollProgressX)/2]
 	}
+	return ch, fe.val, ch.Valid()
 }
 
-// Lerp linearly interpolates a -> b by normalized reactive t (mapped via rt/binding.LinkSpec
-// on GPU bindings, or constant-folded immediately when t is constant).
+func (v *View) resolveColorChannel(col Color, ctx *Ctx) (rt.ChannelID, [4]float32, bool) {
+	if col.handle == 0 || ctx == nil || v == nil || v.surf == nil {
+		return 0, col.Premul(), false
+	}
+	ce, ok := ctx.colorExprAt(col.handle)
+	if !ok {
+		return 0, col.Premul(), false
+	}
+	if ce.kind == colorExprMix {
+		if ch, _, okCh := v.resolveFloatChannel(ce.mixFloat, ctx); okCh {
+			return ch, ce.baseLit, true
+		}
+	} else if ce.kind == colorExprAlpha {
+		if ch, _, okCh := v.resolveFloatChannel(ce.alphaFloat, ctx); okCh {
+			return ch, [4]float32{}, true
+		}
+	}
+	return 0, ce.baseLit, false
+}

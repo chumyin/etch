@@ -1,719 +1,391 @@
 package ui
 
 import (
-	"github.com/ekesti/etch/rt/engine"
+	"cmp"
+	"github.com/ekesti/etch/rt"
 	"github.com/ekesti/etch/rt/hit"
 	"github.com/ekesti/etch/sys/input"
 )
 
-func (v *View) pushEventPath(target NodeID) (base int, path []NodeID) {
-	base = len(v.eventPathBuf)
-	for cur := target; cur != 0 && int(cur) < v.nodes.len() && v.nodes.at(int(cur)).isAlive(); cur = v.nodes.at(int(cur)).parent {
-		v.eventPathBuf = append(v.eventPathBuf, cur)
+func (v *View) dispatchInputPath(target NodeID, ev input.SurfaceEvent, isClick bool) (handled, prevented bool) {
+	if target == 0 {
+		return false, false
 	}
-	path = v.eventPathBuf[base:]
-	for i, j := 0, len(path)-1; i < j; i, j = i+1, j-1 {
-		path[i], path[j] = path[j], path[i]
+	var pathBuf [32]NodeID
+	path := pathBuf[:0]
+	for cur := target; cur != 0 && v.nodeAlive(cur); cur = v.headers[cur].Parent {
+		path = append(path, cur)
 	}
-	return base, path
+	if len(path) == 0 {
+		return false, false
+	}
+	ie, slot := v.borrowInputEvent()
+	defer v.releaseInputEvent(slot)
+	v.fillInputEventBase(ie, ev, target)
+	needLocal := ev.Kind <= input.PointerLookUp || ev.Kind == input.PointerScroll
+	setCur := func(nid NodeID) {
+		ie.currentID, ie.Current = nid, nodeKeySafe(v, nid)
+		if needLocal {
+			ie.LocalX, ie.LocalY = v.nodeLocalCoords(nid, ie.WindowX, ie.WindowY)
+		}
+	}
+	ie.Phase = PhaseCapture
+	for i := len(path) - 1; i >= 0; i-- {
+		if in := v.nodeInteractIf(path[i]); in != nil && in.hasInput && in.input.OnCapture != nil {
+			setCur(path[i])
+			in.input.OnCapture(ie)
+			if ie.stopProp {
+				return ie.handled, ie.prevent
+			}
+		}
+	}
+	for i := range path {
+		ie.Phase = PhaseBubble
+		if i == 0 {
+			ie.Phase = PhaseTarget
+		}
+		setCur(path[i])
+		if v.invokeBubbleHandler(path[i], ev.Kind, isClick, ie) && ie.stopProp {
+			return ie.handled, ie.prevent
+		}
+	}
+	return ie.handled, ie.prevent
 }
 
-func (v *View) borrowInputEvent() (*InputEvent, int) {
-	d := v.eventDepth
-	v.eventDepth = d + 1
-	if d >= len(v.eventScratch) {
-		v.eventScratch = append(v.eventScratch, InputEvent{})
+func (v *View) invokeBubbleHandler(nid NodeID, kind input.SurfaceEventKind, isClick bool, ie *InputEvent) bool {
+	in := v.nodeInteractIf(nid)
+	var f1, f2 func(*InputEvent)
+	switch {
+	case isClick:
+		hasSpan := v.headers[nid].Kind == nodeText && v.texts[nid] != nil && len(v.texts[nid].spans) > 0
+		if v.isNodeDisabled(nid) || (!hasSpan && (in == nil || (in.onClick == nil && (!in.hasInput || in.input.OnClick == nil)))) {
+			return false
+		}
+		if hasSpan {
+			v.dispatchRichTextSpanClick(nid, ie)
+		}
+		if in != nil {
+			f1 = in.onClick
+			if in.hasInput {
+				f2 = in.input.OnClick
+			}
+		}
+	case in == nil:
+		return false
+	case kind == input.PointerDown:
+		if v.isNodeDisabled(nid) {
+			return false
+		}
+		if in.hasInput {
+			f1 = in.input.OnPointerDown
+		}
+		f2 = in.onPointerDown
+	case kind == input.KeyPressed:
+		f1 = in.onKeyDown
+		if in.hasInput {
+			f2 = in.input.OnKeyDown
+		}
+	case !in.hasInput:
+		return false
+	case kind == input.PointerMove:
+		f1 = in.input.OnPointerMove
+	case kind == input.PointerUp:
+		f1 = in.input.OnPointerUp
+	case kind == input.PointerCancel:
+		f1 = in.input.OnPointerCancel
+	case kind == input.PointerScroll:
+		f1 = in.input.OnScroll
+	case kind == input.PointerLookUp:
+		f1 = in.input.OnPointerLookUp
+	case kind == input.KeyReleased:
+		f1 = in.input.OnKeyUp
+	case kind == input.TextInput:
+		f1 = in.input.OnTextInput
+	case kind == input.SurfaceCommand:
+		f1 = in.input.OnCommand
+	case kind == input.SurfaceCommandEnabled:
+		f1 = in.input.OnCommandEnabled
 	}
-	return &v.eventScratch[d], d
-}
-
-func (v *View) releaseInputEvent(d int) {
-	v.eventScratch[d] = InputEvent{}
-	v.eventDepth = d
+	if f1 == nil && f2 == nil {
+		return isClick
+	}
+	if f1 != nil && !ie.stopProp {
+		f1(ie)
+	}
+	if f2 != nil && !ie.stopProp {
+		f2(ie)
+	}
+	return true
 }
 
 func (v *View) fillInputEventBase(ie *InputEvent, ev input.SurfaceEvent, target NodeID) {
 	*ie = InputEvent{
-		Target:      nodeKeySafe(v, target),
-		Kind:        ev.Kind,
-		WindowX:     float32(ev.X),
-		WindowY:     float32(ev.Y),
-		DX:          float32(ev.DX),
-		DY:          float32(ev.DY),
-		Button:      ev.Button,
-		Buttons:     ev.Buttons,
-		Clicks:      ev.Clicks,
-		Pointer:     ev.Pointer,
-		Key:         ev.Key,
-		PhysicalKey: ev.PhysicalKey,
-		Code:        ev.Code,
-		Mods:        ev.Mods,
-		Repeat:      ev.Repeat,
-		Text:        ev.Text,
-		ScrollPhase: ev.ScrollPhase,
-		Precise:     ev.Precise,
-		Momentum:    ev.Momentum,
-		Timestamp:   ev.Timestamp,
-		HoverSource: HoverPointer,
-		v:           v,
-		targetID:    target,
+		Target: nodeKeySafe(v, target), Kind: ev.Kind, WindowX: float32(ev.X), WindowY: float32(ev.Y),
+		DX: float32(ev.DX), DY: float32(ev.DY), Button: ev.Button, Buttons: ev.Buttons, Clicks: ev.Clicks,
+		Pointer: ev.Pointer, Key: ev.Key, PhysicalKey: ev.PhysicalKey, Code: ev.Code, Mods: ev.Mods, Repeat: ev.Repeat,
+		Text: ev.Text, ScrollPhase: ev.ScrollPhase, Precise: ev.Precise, Momentum: ev.Momentum,
+		Timestamp: ev.Timestamp, HoverSource: HoverPointer, v: v, targetID: target,
 	}
 }
 
-func (in *nodeInteract) hasBubbleHandlerFor(kind input.SurfaceEventKind) bool {
-	switch kind {
+func (v *View) resolveEventTarget(raw uint64, gen uint32, lh hit.RouterResult) NodeID {
+	if id := v.resolveLiveNode(raw, gen); id != 0 {
+		return id
+	}
+	if lh.HasHit {
+		return v.hitTargetNode(lh.Hit)
+	}
+	return 0
+}
+
+func (v *View) handleL1Event(e rt.Event) {
+	if v == nil || v.detached.Load() {
+		return
+	}
+	v.syncPortalStack()
+	ev, lh := e.Input, e.RouterRes
+	switch e.Kind {
+	case rt.EventKindModalDismiss:
+		v.dismissModalByID(NodeID(e.NodeID))
+		return
+	case rt.EventKindClick:
+		v.handlePointerUpEvent(ev, lh, v.resolveLiveNode(e.NodeID, e.NodeGen))
+		return
+	case rt.EventKindScroll:
+		v.handleScrollEvent(ev, lh, v.resolveLiveNode(e.NodeID, e.NodeGen))
+		return
+	case rt.EventKindHover:
+		v.updatePointerHover(v.resolveEventTarget(e.NodeID, e.NodeGen, lh), ev)
+		return
+	case rt.EventKindFocus:
+		if target := v.resolveLiveNode(e.NodeID, e.NodeGen); target != 0 {
+			v.setFocusedNode(target, FocusOpts{Quiet: true, PreventScroll: true}, false)
+		}
+		return
+	}
+	suppress := v.suppressNextTextInput
+	v.suppressNextTextInput = false
+	switch ev.Kind {
 	case input.PointerMove:
-		return in.input.OnPointerMove != nil
+		v.lastPointerX, v.lastPointerY, v.hasPointerPos = float32(ev.X), float32(ev.Y), true
+		if v.maybeStartDragOnMove(ev) || v.activeDrag.state.Active {
+			v.stepInternalDrag(ev, false)
+			return
+		}
+		var routerCap NodeID
+		if v.surf != nil && v.surf.Router() != nil {
+			routerCap = v.resolveLiveNode(v.surf.Router().Captured(), 0)
+		}
+		target := cmp.Or(v.capturedNodeID(), routerCap)
+		if target == 0 {
+			target = v.resolveEventTarget(e.NodeID, e.NodeGen, lh)
+			v.updatePointerHover(target, ev)
+		}
+		v.dispatchInputPath(target, ev, false)
+	case input.PointerLeave:
+		v.hasPointerPos = false
+		v.updatePointerHover(0, ev)
 	case input.PointerDown:
-		return in.input.OnPointerDown != nil || in.onPointerDown != nil
-	case input.PointerUp, input.AccessAction:
-		return in.input.OnPointerUp != nil || in.onClick != nil || in.hasSpanClick || in.input.OnClick != nil
-	case input.PointerCancel:
-		return in.input.OnPointerCancel != nil
+		v.lastPointerX, v.lastPointerY, v.hasPointerPos = float32(ev.X), float32(ev.Y), true
+		target := v.resolveEventTarget(e.NodeID, e.NodeGen, lh)
+		if ev.Button == 0 && v.maybeDismissTopPortalOutside(ev, lh, target) {
+			return
+		}
+		v.pressedChain = v.pressedChain[:0]
+		for cur := target; ev.Button == 0 && cur != 0 && v.nodeAlive(cur); cur = v.headers[cur].Parent {
+			v.pressedChain = append(v.pressedChain, cur)
+		}
+		handled, prevented := v.dispatchInputPath(target, ev, false)
+		if ev.Button == 0 && !prevented {
+			v.handlePointerDownFocus(target)
+			if !handled && v.tryWindowDragOnPointerDown(target, ev.Clicks) {
+				return
+			}
+			v.armPendingDrag(target, ev)
+		}
+	case input.PointerUp:
+		v.handlePointerUpEvent(ev, lh, 0)
+	case input.PointerCancel, input.SurfaceBlur:
+		v.pressedChain = v.pressedChain[:0]
+		capTarget := v.capturedNodeID()
+		v.setCapturedNode(0)
+		if ev.Kind == input.PointerCancel || !v.activeDrag.state.Payload.Native {
+			v.cancelActiveDrag(false)
+		}
+		if ev.Kind == input.PointerCancel {
+			v.dispatchInputPath(cmp.Or(capTarget, v.resolveEventTarget(0, 0, lh)), ev, false)
+			return
+		}
+		v.hasPointerPos = false
+		v.clearPendingDrag()
+		v.updatePointerHover(0, input.SurfaceEvent{Kind: input.PointerLeave, Timestamp: ev.Timestamp})
+	case input.SurfaceFocus:
+		if v.focusedNode != 0 && v.isNodeFocusable(v.focusedNode) {
+			v.syncTextInput()
+		}
 	case input.PointerScroll:
-		return in.input.OnScroll != nil
+		v.handleScrollEvent(ev, lh, v.resolveLiveNode(e.NodeID, e.NodeGen))
 	case input.PointerLookUp:
-		return in.input.OnPointerLookUp != nil
+		v.dispatchInputPath(v.resolveEventTarget(e.NodeID, e.NodeGen, lh), ev, false)
 	case input.KeyPressed:
-		return in.onKeyDown != nil || in.input.OnKeyDown != nil
-	case input.KeyReleased:
-		return in.input.OnKeyUp != nil
-	case input.TextInput:
-		return in.input.OnTextInput != nil
-	case input.SurfaceCommand:
-		return in.input.OnCommand != nil
-	case input.SurfaceCommandEnabled:
-		return in.input.OnCommandEnabled != nil
-	default:
-		return true
-	}
-}
-
-func (v *View) dispatchInputPath(target NodeID, ev input.SurfaceEvent, invoke func(*nodeInteract, *InputEvent)) (handled, prevented bool) {
-	base, path := v.pushEventPath(target)
-	if len(path) == 0 {
-		v.eventPathBuf = v.eventPathBuf[:base]
-		return false, false
-	}
-	pathLen := len(path)
-	ie, slot := v.borrowInputEvent()
-	v.fillInputEventBase(ie, ev, target)
-	needLocal := ev.Kind == input.PointerMove || ev.Kind == input.PointerDown ||
-		ev.Kind == input.PointerUp || ev.Kind == input.PointerScroll || ev.Kind == input.PointerLookUp || ev.Kind == input.PointerCancel
-
-	// Capture phase: root -> target.
-	ie.Phase = PhaseCapture
-	for i := 0; i < pathLen; i++ {
-		nid := v.eventPathBuf[base+i]
-		if in := v.nodeInteractIf(nid); in != nil && in.input.OnCapture != nil {
-			ie.currentID = nid
-			ie.Current = v.nodes.at(int(nid)).key
-			if needLocal {
-				ie.LocalX, ie.LocalY = v.nodeLocalCoords(nid, ie.WindowX, ie.WindowY)
+		target := v.defaultKeyTarget()
+		if ev.Key == input.KeyEscape {
+			if v.activeDrag.state.Active {
+				v.cancelActiveDrag(true)
+				return
 			}
-			in.input.OnCapture(ie)
-			if ie.stopProp {
-				h, p := ie.handled, ie.prevent
-				v.releaseInputEvent(slot)
-				v.eventPathBuf = v.eventPathBuf[:base]
-				return h, p
+			if v.dismissTopPortalAboveTargetOnEscape(target) {
+				return
 			}
 		}
-	}
-
-	// Target -> Bubble phase: target -> root.
-	for i := pathLen - 1; i >= 0; i-- {
-		nid := v.eventPathBuf[base+i]
-		ie.Phase = PhaseBubble
-		if i == pathLen-1 {
-			ie.Phase = PhaseTarget
+		if handled, _ := v.dispatchInputPath(target, ev, false); handled {
+			v.suppressNextTextInput = keyMayProduceTextInput(ev)
+		} else if ev.Key == input.KeyTab && v.handleTabNavigation(ev.Mods&input.ModShift != 0) {
+			return
+		} else if ev.Key == input.KeyEscape {
+			v.dismissTopPortalOnEscape()
 		}
-		if in := v.nodeInteractIf(nid); in != nil && in.hasBubbleHandlerFor(ev.Kind) {
-			ie.currentID = nid
-			ie.Current = v.nodes.at(int(nid)).key
-			if needLocal {
-				ie.LocalX, ie.LocalY = v.nodeLocalCoords(nid, ie.WindowX, ie.WindowY)
-			}
-			invoke(in, ie)
-			if ie.stopProp {
-				h, p := ie.handled, ie.prevent
-				v.releaseInputEvent(slot)
-				v.eventPathBuf = v.eventPathBuf[:base]
-				return h, p
+	case input.KeyReleased, input.SurfaceCommand, input.SurfaceCommandEnabled, input.TextInput:
+		if !(ev.Kind == input.TextInput && suppress && !ev.Replace) {
+			if _, prevented := v.dispatchInputPath(v.defaultKeyTarget(), ev, false); ev.Kind == input.TextInput && !prevented {
+				v.handleTextInputIME(ev)
 			}
 		}
+	case input.TextComposition:
+		v.handleTextCompositionIME(ev)
+	case input.AccessAction:
+		v.handleAccessAction(ev)
+	case input.DataDragOver, input.DataDragLeave, input.DataDrop, input.FileDragOver, input.FileDragLeave, input.FileDrop:
+		v.handleExternalDragEvent(ev)
 	}
-	h, p := ie.handled, ie.prevent
-	v.releaseInputEvent(slot)
-	v.eventPathBuf = v.eventPathBuf[:base]
-	return h, p
 }
 
 func (v *View) tryWindowDragOnPointerDown(target NodeID, clicks int) bool {
 	if v == nil || v.surf == nil || target == 0 {
 		return false
 	}
-	for cur := target; cur != 0 && int(cur) < v.nodes.len(); cur = v.nodes.at(int(cur)).parent {
-		if !v.nodes.at(int(cur)).isAlive() {
-			break
-		}
-		if in := v.nodeInteractIf(cur); in != nil {
-			if in.dragWindow {
-				if clicks >= 2 {
-					v.surf.TitleBarDoubleClicked()
-				} else {
-					v.surf.StartDrag()
+	for cur := target; cur != 0 && v.nodeAlive(cur); cur = v.headers[cur].Parent {
+		in := v.interacts[cur]
+		if v.headers[cur].HitFlags&uint16(hit.FlagDragWindow) != 0 || (in != nil && in.dragWindow) {
+			if conn := v.surf.Conn(); conn != nil {
+				if clicks >= 2 && conn.TitleBarDoubleClicked != nil {
+					conn.TitleBarDoubleClicked()
+				} else if conn.StartDrag != nil {
+					conn.StartDrag()
 				}
-				return true
 			}
-			if in.onClick != nil || in.hasSpanClick || in.input.OnClick != nil ||
-				in.input.OnPointerDown != nil || in.onPointerDown != nil || in.input.OnPointerUp != nil ||
-				in.hasDragSource || (in.focusable && !in.focus.Disabled) {
-				return false
-			}
+			return true
 		}
-	}
-	return false
-}
-
-func (v *View) isNodeVisibleInTree(id NodeID) bool {
-	for cur := id; cur != 0 && int(cur) < v.nodes.len(); cur = v.nodes.at(int(cur)).parent {
-		n := v.nodes.at(int(cur))
-		if !n.isAlive() || !n.isVisible() {
+		if _, ok := v.dragSources[cur]; ok || v.isNodeFocusable(cur) || (in != nil && (in.onClick != nil || in.onPointerDown != nil ||
+			(in.hasInput && (in.input.OnClick != nil || in.input.OnPointerDown != nil || in.input.OnPointerUp != nil)))) {
 			return false
 		}
 	}
-	return true
-}
-
-func nodeKeySafe(v *View, id NodeID) NodeKey {
-	if id == 0 || int(id) >= v.nodes.len() || !v.nodes.at(int(id)).isAlive() {
-		return 0
-	}
-	return v.nodes.at(int(id)).key
-}
-
-func containsNodeID(list []NodeID, id NodeID) bool {
-	for _, x := range list {
-		if x == id {
-			return true
-		}
-	}
 	return false
 }
 
-func (v *View) hitTargetNode(reg hit.Region) NodeID {
-	if v == nil || reg.Owner != v.hitOwner || reg.NodeID == 0 || int(reg.NodeID) >= v.nodes.len() {
-		return 0
+func (v *View) handlePointerUpEvent(ev input.SurfaceEvent, lh hit.RouterResult, explicitClick NodeID) {
+	var downTarget NodeID
+	if ev.Button == 0 {
+		if len(v.pressedChain) > 0 {
+			downTarget = v.pressedChain[0]
+		}
+		v.pressedChain = v.pressedChain[:0]
+		if v.activeDrag.state.Active {
+			v.stepInternalDrag(ev, true)
+			return
+		}
 	}
-	id := NodeID(reg.NodeID)
-	if !v.nodes.at(int(id)).isAlive() {
-		return 0
+	target := cmp.Or(v.capturedNodeID(), v.resolveEventTarget(0, 0, lh), explicitClick)
+	if ev.Button == 0 {
+		v.setCapturedNode(0)
+		v.clearPendingDrag()
 	}
-	return id
+	if _, upPrevented := v.dispatchInputPath(target, ev, false); !upPrevented && ev.Button == 0 && !ev.Canceled {
+		clickTarget := cmp.Or(explicitClick, v.resolveLiveNode(lh.ClickedNode, lh.ClickedGen))
+		if clickTarget == 0 && downTarget != 0 && lh.HasHit {
+			if upHit := v.hitTargetNode(lh.Hit); upHit != 0 && upHit != downTarget {
+				clickTarget = v.resolveClickAncestor(downTarget, upHit, ev, lh)
+			}
+		}
+		v.dispatchInputPath(clickTarget, ev, true)
+	}
+	if ev.Button == 0 {
+		v.updatePointerHover(v.resolveEventTarget(0, 0, lh), ev)
+	}
 }
 
-func (v *View) clickedTargetNode(s *engine.Surface, lh hit.RouterResult) NodeID {
-	if v == nil || lh.ClickedNode == 0 || int(lh.ClickedNode) >= v.nodes.len() {
-		return 0
-	}
-	id := NodeID(lh.ClickedNode)
-	if !v.nodes.at(int(id)).isAlive() {
-		return 0
-	}
-	if lh.HasHit && lh.Hit.NodeID == lh.ClickedNode {
-		if lh.Hit.Owner == v.hitOwner {
-			return id
-		}
-		return 0
-	}
-	if s != nil {
-		if idx := s.Hit(); idx != nil {
-			if reg, ok := idx.Find(lh.ClickedNode); ok && reg.Owner == v.hitOwner {
-				return id
+func (v *View) handleScrollEvent(ev input.SurfaceEvent, lh hit.RouterResult, target NodeID) {
+	if !lh.ScrollHandled {
+		if target = cmp.Or(target, v.resolveEventTarget(0, 0, lh)); target != 0 {
+			if _, prevented := v.dispatchInputPath(target, ev, false); !prevented {
+				v.applyScrollFallback(cmp.Or(v.resolveLiveNode(lh.ScrollTarget, lh.ScrollGen), target), ev)
 			}
+		}
+	}
+}
+
+func (v *View) resolveClickAncestor(down, up NodeID, ev input.SurfaceEvent, lh hit.RouterResult) NodeID {
+	if !v.nodeAlive(down) || !v.nodeAlive(up) || (ev.Pointer == input.PointerTouch && lh.DragExceeded) {
+		return 0
+	}
+	for a := down; a != 0 && v.nodeAlive(a); a = v.headers[a].Parent {
+		for b := up; b != 0 && v.nodeAlive(b); b = v.headers[b].Parent {
+			if b == a {
+				if _, ok := v.dragSources[a]; ok && lh.DragExceeded {
+					return 0
+				}
+				return a
+			}
+			if v.isModalPortalNode(b) {
+				break
+			}
+		}
+		if _, ok := v.dragSources[a]; ok || v.isModalPortalNode(a) {
+			return 0
+		}
+		if in := v.interacts[a]; in != nil && (in.onClick != nil || in.onPointerDown != nil ||
+			(in.hasInput && (in.input.OnClick != nil || in.input.OnPointerDown != nil || in.input.OnPointerUp != nil || in.input.OnPointerMove != nil))) {
+			return 0
 		}
 	}
 	return 0
 }
 
-func (v *View) isModalPortalNode(id NodeID) bool {
-	if !v.isPortalNode(id) {
-		return false
-	}
-	if in := v.nodeInteractIf(id); in != nil {
-		if po := in.portalAt(v); po != nil {
-			return po.Modal
-		}
-	}
-	return false
-}
-
-func (v *View) resolveClickAncestor(downTarget, upHit NodeID, ev input.SurfaceEvent, lh hit.RouterResult) NodeID {
-	if v == nil || downTarget == 0 || upHit == 0 ||
-		int(downTarget) >= v.nodes.len() || int(upHit) >= v.nodes.len() ||
-		!v.nodes.at(int(downTarget)).isAlive() || !v.nodes.at(int(upHit)).isAlive() {
-		return 0
-	}
-	if ev.Pointer == input.PointerTouch && lh.DragExceeded {
-		return 0
-	}
-	var lca NodeID
-	for a := downTarget; a != 0 && int(a) < v.nodes.len() && v.nodes.at(int(a)).isAlive(); {
-		for b := upHit; b != 0 && int(b) < v.nodes.len() && v.nodes.at(int(b)).isAlive(); {
-			if b == a {
-				lca = a
-				break
-			}
-			if v.isModalPortalNode(b) {
-				break
-			}
-			b = v.nodes.at(int(b)).parent
-		}
-		if lca != 0 || v.isModalPortalNode(a) {
-			break
-		}
-		a = v.nodes.at(int(a)).parent
-	}
-	if lca == 0 {
-		return 0
-	}
-	for cur := downTarget; cur != 0 && cur != lca; cur = v.nodes.at(int(cur)).parent {
-		if in := v.nodeInteractIf(cur); in != nil {
-			if in.onClick != nil || in.hasSpanClick || in.input.OnClick != nil ||
-				in.input.OnPointerDown != nil || in.onPointerDown != nil || in.input.OnPointerUp != nil ||
-				in.input.OnPointerMove != nil || in.hasDragSource {
-				return 0
-			}
-		}
-	}
-	if in := v.nodeInteractIf(lca); in != nil && in.hasDragSource && lh.DragExceeded {
-		return 0
-	}
-	return lca
-}
-
-func (v *View) onEvent(s *engine.Surface, ev input.SurfaceEvent) input.EventOutcome {
-	if v == nil || v.detached.Load() || s == nil {
-		return input.OutcomeIgnored
-	}
-	lh := s.LastHit()
-
-	switch ev.Kind {
-	case input.PointerMove:
-		v.lastPointerX = float32(ev.X)
-		v.lastPointerY = float32(ev.Y)
-		v.hasPointerPos = true
-		if v.maybeStartDragOnMove(ev) {
-			return input.OutcomeHandled
-		}
-		if v.activeDrag.state.Active {
-			v.updateInternalDragOver(ev)
-			return input.OutcomeHandled
-		}
-		var hoverHandled bool
-		isCaptured := v.capturedNode != 0 || (s.Router() != nil && s.Router().Captured() != 0)
-		if !isCaptured {
-			var hitID NodeID
-			if lh.HasHit {
-				hitID = v.hitTargetNode(lh.Hit)
-			}
-			hoverHandled = v.updatePointerHover(hitID, ev)
-		}
-		var target NodeID
-		if v.capturedNode != 0 {
-			target = v.capturedNode
-		} else if s.Router() != nil && s.Router().Captured() != 0 {
-			capID := s.Router().Captured()
-			if capID < uint64(v.nodes.len()) && v.nodes.at(int(capID)).isAlive() && (!lh.HasHit || lh.Hit.Owner == v.hitOwner) {
-				target = NodeID(capID)
-			}
-		} else if lh.HasHit {
-			target = v.hitTargetNode(lh.Hit)
-		}
-		if target != 0 {
-			handled, _ := v.dispatchInputPath(target, ev, func(in *nodeInteract, ie *InputEvent) {
-				if in.input.OnPointerMove != nil {
-					in.input.OnPointerMove(ie)
-				}
-			})
-			if handled || hoverHandled {
-				return input.OutcomeHandled
-			}
-		} else if hoverHandled {
-			return input.OutcomeHandled
-		}
-
-	case input.PointerLeave:
-		v.hasPointerPos = false
-		if v.updatePointerHover(0, ev) {
-			return input.OutcomeHandled
-		}
-
-	case input.PointerDown:
-		v.lastPointerX = float32(ev.X)
-		v.lastPointerY = float32(ev.Y)
-		v.hasPointerPos = true
-		v.suppressNextTextInput = false
-		var target NodeID
-		if lh.HasHit && lh.Hit.NodeID != 0 {
-			target = v.hitTargetNode(lh.Hit)
-		}
-		if ev.Button == 0 && v.maybeDismissTopPortalOutside(ev, lh, target) {
-			return input.OutcomeHandled
-		}
-		var handled, prevented bool
-		if target != 0 {
-			if ev.Button == 0 {
-				v.beginPointerPress(target)
-			}
-			handled, prevented = v.dispatchInputPath(target, ev, func(in *nodeInteract, ie *InputEvent) {
-				if in.focus.Disabled {
-					return
-				}
-				if in.input.OnPointerDown != nil {
-					in.input.OnPointerDown(ie)
-				}
-				if !ie.stopProp && in.onPointerDown != nil {
-					in.onPointerDown(ie)
-				}
-			})
-		}
-		focusChanged := false
-		if ev.Button == 0 && !prevented {
-			focusChanged = v.handlePointerDownFocus(target)
-			if !handled && v.tryWindowDragOnPointerDown(target, ev.Clicks) {
-				return input.OutcomeHandled
-			}
-			v.armPendingDrag(target, ev)
-		}
-		if handled || focusChanged {
-			return input.OutcomeHandled
-		}
-
-	case input.PointerUp:
-		var downTarget NodeID
-		if ev.Button == 0 {
-			if len(v.pressedChain) > 0 {
-				downTarget = v.pressedChain[0]
-			}
-			v.clearPointerPress()
-		}
-		if ev.Button == 0 && v.activeDrag.state.Active {
-			v.dropInternalDrag(ev)
-			return input.OutcomeHandled
-		}
-		var upHandled, upPrevented bool
-		var target NodeID
-		if v.capturedNode != 0 {
-			target = v.capturedNode
-		} else if lh.HasHit && lh.Hit.NodeID != 0 {
-			target = v.hitTargetNode(lh.Hit)
-		}
-		if ev.Button == 0 {
-			v.capturedNode = 0
-			v.clearPendingDrag()
-		}
-		if target != 0 {
-			upHandled, upPrevented = v.dispatchInputPath(target, ev, func(in *nodeInteract, ie *InputEvent) {
-				if in.input.OnPointerUp != nil {
-					in.input.OnPointerUp(ie)
-				}
-			})
-		}
-		var clickTarget NodeID
-		if !upPrevented && ev.Button == 0 && !ev.Canceled {
-			if lh.ClickedNode != 0 {
-				clickTarget = v.clickedTargetNode(s, lh)
-			} else if downTarget != 0 && lh.HasHit {
-				if upHit := v.hitTargetNode(lh.Hit); upHit != 0 && upHit != downTarget {
-					clickTarget = v.resolveClickAncestor(downTarget, upHit, ev, lh)
-				}
-			}
-		}
-		var clickHandled bool
-		if clickTarget != 0 {
-			clickHandled, _ = v.dispatchInputPath(clickTarget, ev, func(in *nodeInteract, ie *InputEvent) {
-				if in.focus.Disabled {
-					return
-				}
-				if in.hasSpanClick {
-					v.dispatchRichTextSpanClick(in.node, ie)
-				}
-				if !ie.stopProp && in.onClick != nil {
-					in.onClick(ie)
-				}
-				if !ie.stopProp && in.input.OnClick != nil {
-					in.input.OnClick(ie)
-				}
-			})
-		}
-		if ev.Button == 0 {
-			var hoverHit NodeID
-			if lh.HasHit {
-				hoverHit = v.hitTargetNode(lh.Hit)
-			}
-			v.updatePointerHover(hoverHit, ev)
-		}
-		if upHandled || clickHandled {
-			return input.OutcomeHandled
-		}
-
-	case input.PointerCancel, input.SurfaceBlur:
-		v.clearPointerPress()
-		capTarget := v.capturedNode
-		v.capturedNode = 0
-		v.suppressNextTextInput = false
-		if ev.Kind == input.PointerCancel {
-			v.cancelActiveDrag(false)
-			target := capTarget
-			if target == 0 && lh.HasHit && lh.Hit.NodeID != 0 {
-				target = v.hitTargetNode(lh.Hit)
-			}
-			if target != 0 {
-				handled, _ := v.dispatchInputPath(target, ev, func(in *nodeInteract, ie *InputEvent) {
-					if in.input.OnPointerCancel != nil {
-						in.input.OnPointerCancel(ie)
-					}
-				})
-				if handled {
-					return input.OutcomeHandled
-				}
-			}
-		}
-		if ev.Kind == input.SurfaceBlur {
-			v.hasPointerPos = false
-			v.clearPendingDrag()
-			if v.activeDrag.state.Active && !v.activeDrag.state.Payload.Native {
-				v.cancelActiveDrag(false)
-			}
-			v.updatePointerHover(0, input.SurfaceEvent{Kind: input.PointerLeave, Timestamp: ev.Timestamp})
-		}
-
-	case input.SurfaceFocus:
-		if v.surf != nil && v.surf.Router() != nil && v.focusedNode != 0 && v.isNodeFocusable(v.focusedNode) {
-			v.syncTextInput()
-		}
-
-	case input.AccessibilityOff:
-		if v.accessSync != nil {
-			v.accessSync.Flush(s)
-		}
-
-	case input.PointerScroll:
-		if lh.ScrollHandled {
-			return input.OutcomeHandled
-		}
-		target := v.hitTargetNode(lh.Hit)
-		if !lh.HasHit || target == 0 {
-			return input.OutcomeIgnored
-		}
-		handled, prevented := v.dispatchInputPath(target, ev, func(in *nodeInteract, ie *InputEvent) {
-			if in.input.OnScroll != nil {
-				in.input.OnScroll(ie)
-			}
-		})
-		if !prevented {
-			fallbackStart := target
-			if lh.ScrollTarget != 0 && int(lh.ScrollTarget) < v.nodes.len() && v.nodes.at(int(lh.ScrollTarget)).isAlive() {
-				fallbackStart = NodeID(lh.ScrollTarget)
-			}
-			if v.applyScrollFallback(fallbackStart, ev) {
-				return input.OutcomeHandled
-			}
-		}
-		if handled {
-			return input.OutcomeHandled
-		}
-
-	case input.PointerLookUp:
-		if !lh.HasHit {
-			return input.OutcomeIgnored
-		}
-		target := v.hitTargetNode(lh.Hit)
-		if target == 0 {
-			return input.OutcomeIgnored
-		}
-		handled, _ := v.dispatchInputPath(target, ev, func(in *nodeInteract, ie *InputEvent) {
-			if in.input.OnPointerLookUp != nil {
-				in.input.OnPointerLookUp(ie)
-			}
-		})
-		if handled {
-			return input.OutcomeHandled
-		}
-
-	case input.KeyPressed:
-		v.suppressNextTextInput = false
-		target := v.defaultKeyTarget(s)
-		if ev.Key == input.KeyEscape {
-			if v.activeDrag.state.Active {
-				v.cancelActiveDrag(true)
-				return input.OutcomeHandled
-			}
-			if v.dismissTopPortalAboveTargetOnEscape(target) {
-				return input.OutcomeHandled
-			}
-		}
-		if target != 0 {
-			handled, _ := v.dispatchInputPath(target, ev, func(in *nodeInteract, ie *InputEvent) {
-				if in.onKeyDown != nil {
-					in.onKeyDown(ie)
-				}
-				if !ie.stopProp && in.input.OnKeyDown != nil {
-					in.input.OnKeyDown(ie)
-				}
-			})
-			if handled {
-				if keyMayProduceTextInput(ev) {
-					v.suppressNextTextInput = true
-				}
-				return input.OutcomeHandled
-			}
-		}
-		if ev.Key == input.KeyTab {
-			if v.handleTabNavigation(ev.Mods&input.ModShift != 0) {
-				return input.OutcomeHandled
-			}
-		}
-		if ev.Key == input.KeyEscape {
-			if v.activeDrag.state.Active {
-				v.cancelActiveDrag(true)
-				return input.OutcomeHandled
-			}
-			if v.dismissTopPortalOnEscape() {
-				return input.OutcomeHandled
-			}
-		}
-
-	case input.KeyReleased:
-		v.suppressNextTextInput = false
-		target := v.defaultKeyTarget(s)
-		if target != 0 {
-			handled, _ := v.dispatchInputPath(target, ev, func(in *nodeInteract, ie *InputEvent) {
-				if in.input.OnKeyUp != nil {
-					in.input.OnKeyUp(ie)
-				}
-			})
-			if handled {
-				return input.OutcomeHandled
-			}
-		}
-
-	case input.TextInput:
-		if v.suppressNextTextInput && !ev.Replace {
-			v.suppressNextTextInput = false
-			return input.OutcomeHandled
-		}
-		v.suppressNextTextInput = false
-		target := v.defaultKeyTarget(s)
-		if target != 0 {
-			handled, prevented := v.dispatchInputPath(target, ev, func(in *nodeInteract, ie *InputEvent) {
-				if in.input.OnTextInput != nil {
-					in.input.OnTextInput(ie)
-				}
-			})
-			if prevented {
-				return input.OutcomeHandled
-			}
-			if v.handleTextInputIME(ev) || handled {
-				return input.OutcomeTextInput
-			}
-		} else if v.handleTextInputIME(ev) {
-			return input.OutcomeTextInput
-		}
-
-	case input.TextComposition:
-		v.suppressNextTextInput = false
-		if v.handleTextCompositionIME(ev) {
-			return input.OutcomeTextInput
-		}
-
-	case input.SurfaceCommand:
-		target := v.defaultKeyTarget(s)
-		if target != 0 {
-			handled, _ := v.dispatchInputPath(target, ev, func(in *nodeInteract, ie *InputEvent) {
-				if in.input.OnCommand != nil {
-					in.input.OnCommand(ie)
-				}
-			})
-			if handled {
-				return input.OutcomeHandled
-			}
-		}
-
-	case input.SurfaceCommandEnabled:
-		target := v.defaultKeyTarget(s)
-		if target != 0 {
-			handled, _ := v.dispatchInputPath(target, ev, func(in *nodeInteract, ie *InputEvent) {
-				if in.input.OnCommandEnabled != nil {
-					in.input.OnCommandEnabled(ie)
-				}
-			})
-			if handled {
-				return input.OutcomeHandled
-			}
-		}
-
-	case input.AccessAction:
-		if v.handleAccessAction(ev) {
-			return input.OutcomeHandled
-		}
-
-	case input.DataDragOver, input.DataDragLeave, input.DataDrop,
-		input.FileDragOver, input.FileDragLeave, input.FileDrop:
-		return v.handleExternalDragEvent(ev)
-	}
-
-	return input.OutcomeIgnored
-}
-
-func (v *View) defaultKeyTarget(s *engine.Surface) NodeID {
+func (v *View) defaultKeyTarget() NodeID {
 	topModal := v.topModalPortal()
-	if v.focusedNode != 0 && int(v.focusedNode) < v.nodes.len() && v.nodes.at(int(v.focusedNode)).isAlive() && v.isNodeVisibleInTree(v.focusedNode) {
-		if topModal == nil || v.isDescendantOrEqual(v.focusedNode, topModal.id) || v.isInModalExemptPortal(v.focusedNode) {
-			return v.focusedNode
-		}
+	allowed := func(id NodeID) bool {
+		return v.nodeAlive(id) && v.isNodeVisibleInTree(id) && (topModal == nil || v.isDescendantOrEqual(id, topModal.node) || v.isInModalExemptPortal(id))
 	}
-	if s != nil && s.Router() != nil && s.Router().Focused() != 0 {
-		fid := NodeID(s.Router().Focused())
-		if int(fid) < v.nodes.len() && v.nodes.at(int(fid)).isAlive() && v.isNodeVisibleInTree(fid) {
-			if topModal == nil || v.isDescendantOrEqual(fid, topModal.id) || v.isInModalExemptPortal(fid) {
-				return fid
-			}
+	if allowed(v.focusedNode) {
+		return v.focusedNode
+	}
+	if v.surf != nil && v.surf.Router() != nil {
+		if fid := v.resolveLiveNode(v.surf.Router().Focused(), 0); allowed(fid) {
+			return fid
 		}
 	}
 	if topModal != nil {
-		return topModal.id
+		return topModal.node
 	}
-	if v.rootNode != 0 && int(v.rootNode) < v.nodes.len() {
-		fc := v.nodes.at(int(v.rootNode)).firstChild
-		if fc != 0 && v.nodes.at(int(fc)).nextSibling == 0 {
-			return fc
-		}
+	if fc := v.headers[v.rootNode].FirstChild; v.nodeAlive(v.rootNode) && fc != 0 && v.headers[fc].NextSibling == 0 {
+		return fc
 	}
 	return v.rootNode
 }
 
 func (v *View) applyScrollFallback(start NodeID, ev input.SurfaceEvent) bool {
-	if mot == nil {
+	if v.surf == nil || v.surf.ChannelBank() == nil {
 		return false
 	}
-	for cur := start; cur != 0 && int(cur) < v.nodes.len() && v.nodes.at(int(cur)).isAlive(); cur = v.nodes.at(int(cur)).parent {
-		n := v.nodes.at(int(cur))
-				applied := false
-				if cs.trackX.IsValid() && (ev.DX != 0 || ev.ScrollPhase != input.ScrollPhaseNone) {
-					if mot.ApplyScrollMomentum(cs.trackX, float32(ev.DX), ev.ScrollPhase, ev.Precise, ev.Momentum, 0, nil) {
-						applied = true
-					}
-				}
-				if cs.trackY.IsValid() && (ev.DY != 0 || ev.ScrollPhase != input.ScrollPhaseNone) {
-					if mot.ApplyScrollMomentum(cs.trackY, float32(ev.DY), ev.ScrollPhase, ev.Precise, ev.Momentum, 0, nil) {
-						applied = true
-					}
-				}
-				if applied {
-					v.surf.MarkDirty(input.DirtyMotion)
+	bank := v.surf.ChannelBank()
+	for cur := start; cur != 0 && v.nodeAlive(cur); cur = v.headers[cur].Parent {
+		if sn := v.scrolls[cur]; sn != nil {
+			chX, chY := ensureScrollChannels(v, cur, sn)
+			deltas := [2]float32{float32(ev.DX), float32(ev.DY)}
+			for a, ch := range [2]rt.ChannelID{chX, chY} {
+				if ch.Valid() && (deltas[a] != 0 || ev.ScrollPhase != input.ScrollPhaseNone) && bank.ApplyWheel(ch, deltas[a], ev.Precise, ev.ScrollPhase) {
+					v.surf.RequestWake()
 					return true
 				}
 			}
@@ -725,10 +397,6 @@ func (v *View) applyScrollFallback(start NodeID, ev input.SurfaceEvent) bool {
 	return false
 }
 
-// keyMayProduceTextInput reports whether a KeyPressed event might be followed by
-// a companion TextInput event for the same keystroke. Non-printable keys
-// (Backspace, Delete, arrows, Enter, Escape, shortcuts) never emit TextInput,
-// so marking them as suppressing would swallow a subsequent unrelated TextInput.
 func keyMayProduceTextInput(ev input.SurfaceEvent) bool {
 	if ev.Text != "" {
 		return true
@@ -737,15 +405,9 @@ func keyMayProduceTextInput(ev input.SurfaceEvent) bool {
 		return false
 	}
 	switch ev.Key {
-	case input.KeyUnknown,
-		input.KeySpace,
-		input.KeyMinus, input.KeyEqual,
-		input.KeyComma, input.KeyPeriod, input.KeySlash,
-		input.KeySemicolon, input.KeyQuote,
-		input.KeyBracketLeft, input.KeyBracketRight,
-		input.KeyBackslash, input.KeyBackquote:
+	case input.KeyUnknown, input.KeySpace, input.KeyMinus, input.KeyEqual, input.KeyComma, input.KeyPeriod,
+		input.KeySlash, input.KeySemicolon, input.KeyQuote, input.KeyBracketLeft, input.KeyBracketRight, input.KeyBackslash, input.KeyBackquote:
 		return true
 	}
-	return (ev.Key >= input.Key0 && ev.Key <= input.Key9) ||
-		(ev.Key >= input.KeyA && ev.Key <= input.KeyZ)
+	return (ev.Key >= input.Key0 && ev.Key <= input.Key9) || (ev.Key >= input.KeyA && ev.Key <= input.KeyZ)
 }
