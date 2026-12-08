@@ -1,0 +1,475 @@
+//go:build windows && (amd64 || arm64)
+
+package d3d12
+
+import (
+	"image"
+	"runtime"
+	"unsafe"
+
+	"github.com/ekesti/etch/gfx/atlas"
+	"github.com/ekesti/etch/gfx/gpu"
+	"github.com/ekesti/etch/gfx/scene"
+)
+
+type gpuTex struct {
+	res, sharedHandle uintptr
+	srvIdx, uavIdx    uint32
+	rtvIdx            uint32
+	w, h              int
+	fmt               uint32
+	curState          uint32
+	curLayout         uint32
+}
+
+type gpuAtlasPage struct {
+	tex    gpuTex
+	bpp    int
+	gen    uint64
+	byteSz uint64
+}
+
+type gpuImageTex struct {
+	tex           gpuTex
+	fmt           gpu.ImageFormat
+	gen, lastUsed uint64
+}
+
+type gpuExtTex struct {
+	tex, texUV gpuTex
+	w, h       int
+	fmt        gpu.TextureFormat
+	cs         gpu.YCbCrColorSpace
+	rng        gpu.YCbCrRange
+	gen        uint32
+	lastUsed   uint64
+	ownedRes   bool
+}
+
+type exportRT struct {
+	tex       gpuTex
+	signalVal uint64
+}
+
+type stagedUploadStore struct {
+	dev, cl           uintptr
+	srvPool, rtvPool  *descPool
+	whiteTex, zeroTex gpuTex
+	stageBuf          [maxInFlight]gpuBuf
+	retiredRes        [maxInFlight][]uintptr
+	retiredHandles    [maxInFlight][]uintptr
+	stageOffset       uint64
+	stageSlot         int
+	lastEvictEpoch    uint64
+	lastExtEvictEpoch uint64
+	atlasPages        [3][maxTrackedAtlasPages]gpuAtlasPage
+	images            map[uint16]gpuImageTex
+	extImages         map[uint16]gpuExtTex
+	frameUploaded     uint64
+	frameCopies       uint32
+	fallbackPx        [4]byte
+}
+
+func newStagedUploadStore(dev uintptr, srvPool, rtvPool *descPool) *stagedUploadStore {
+	return &stagedUploadStore{
+		dev:       dev,
+		srvPool:   srvPool,
+		rtvPool:   rtvPool,
+		images:    make(map[uint16]gpuImageTex, 32),
+		extImages: make(map[uint16]gpuExtTex, 16),
+	}
+}
+
+func (s *stagedUploadStore) retireRes(r uintptr) {
+	if r != 0 {
+		s.retiredRes[s.stageSlot] = append(s.retiredRes[s.stageSlot], r)
+	}
+}
+
+func (s *stagedUploadStore) retireHandle(h uintptr) {
+	if h != 0 {
+		s.retiredHandles[s.stageSlot] = append(s.retiredHandles[s.stageSlot], h)
+	}
+}
+
+func (s *stagedUploadStore) drainSlot(slotIdx int) {
+	for _, r := range s.retiredRes[slotIdx] {
+		releaseCOM(r)
+	}
+	for _, h := range s.retiredHandles[slotIdx] {
+		procCloseHandle.Call(h)
+	}
+	s.retiredRes[slotIdx] = s.retiredRes[slotIdx][:0]
+	s.retiredHandles[slotIdx] = s.retiredHandles[slotIdx][:0]
+}
+
+func (s *stagedUploadStore) beginFrame(cl uintptr, slotIdx int) {
+	s.drainSlot(slotIdx)
+	s.cl, s.stageSlot, s.stageOffset, s.frameUploaded, s.frameCopies = cl, slotIdx, 0, 0, 0
+}
+
+func (s *stagedUploadStore) allocStage(size uint64) (uintptr, unsafe.Pointer, uint64) {
+	sb := &s.stageBuf[s.stageSlot]
+	aligned := (s.stageOffset + 511) &^ 511 // D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT = 512
+	if sb.res == 0 || sb.capBytes < aligned+size {
+		if sb.res != 0 && aligned > 0 {
+			s.retireRes(sb.res)
+			*sb = gpuBuf{}
+			aligned = 0
+		}
+		sb.ensure(s.dev, max(aligned+size, defaultStagingBytes), 256)
+	}
+	if sb.ptr == nil {
+		return 0, nil, 0
+	}
+	s.stageOffset = aligned + size
+	return sb.res, unsafe.Add(sb.ptr, aligned), aligned
+}
+
+func createTex2D(dev uintptr, srvPool, rtvPool *descPool, pf uint32, w, h int, flags, initState, initLayout uint32, shared bool, compMap uint32) gpuTex {
+	if dev == 0 || w <= 0 || h <= 0 {
+		return gpuTex{}
+	}
+	heapFlags := uint32(d3d12HeapFlagNone)
+	if shared {
+		heapFlags = d3d12HeapFlagShared
+	}
+	hp := d3d12HeapProperties{Type: d3d12HeapTypeDefault}
+	desc := d3d12ResourceDesc{
+		Dimension: d3d12ResDimTexture2D, Width: uint64(w), Height: uint32(h),
+		DepthOrArraySize: 1, MipLevels: 1, Format: pf, SampleCount: 1,
+		Layout: d3d12TexLayoutUnknown, Flags: flags,
+	}
+	var clearPtr uintptr
+	var cv d3d12ClearValue
+	if flags&d3d12ResFlagAllowRenderTarget != 0 {
+		cv.Format = pf
+		clearPtr = uintptr(unsafe.Pointer(&cv))
+	} else if flags&d3d12ResFlagAllowDepthStencil != 0 {
+		cv.Format = pf
+		cv.Color[0] = 1.0
+		clearPtr = uintptr(unsafe.Pointer(&cv))
+	}
+	var res uintptr
+	if hr := com8(dev, slotDevCreateCommittedResource,
+		uintptr(unsafe.Pointer(&hp)), uintptr(heapFlags),
+		uintptr(unsafe.Pointer(&desc)), uintptr(initState), clearPtr,
+		uintptr(unsafe.Pointer(&iidID3D12Resource)), uintptr(unsafe.Pointer(&res)),
+	); failed(hr) || res == 0 {
+		return gpuTex{}
+	}
+	t := gpuTex{res: res, w: w, h: h, fmt: pf, curState: initState, curLayout: initLayout}
+	if shared {
+		var sh uintptr
+		const genericAll = 0x10000000
+		if !failed(com6(dev, slotDevCreateSharedHandle, res, 0, genericAll, 0, uintptr(unsafe.Pointer(&sh)))) {
+			t.sharedHandle = sh
+		}
+	}
+	if srvPool != nil && flags&d3d12ResFlagDenyShaderResource == 0 {
+		t.srvIdx = srvPool.allocStatic()
+		createTexSRV(dev, res, pf, 0, compMap, srvPool.cpuAt(t.srvIdx))
+	}
+	if srvPool != nil && flags&d3d12ResFlagAllowUnorderedAccess != 0 {
+		t.uavIdx = srvPool.allocStatic()
+		createTexUAV(dev, res, pf, srvPool.cpuAt(t.uavIdx))
+	}
+	if rtvPool != nil && flags&d3d12ResFlagAllowRenderTarget != 0 {
+		t.rtvIdx = rtvPool.allocStatic()
+		createTexRTV(dev, res, pf, rtvPool.cpuAt(t.rtvIdx))
+	}
+	return t
+}
+
+func createTexSRV(dev, res uintptr, pf, plane, compMap uint32, cpuHandle uintptr) {
+	if compMap == 0 {
+		compMap = d3d12DefaultCompMap4
+	}
+	desc := d3d12SRVDesc{
+		Format: pf, ViewDimension: d3d12SRVDimTexture2D, Shader4ComponentMapping: compMap,
+	}
+	desc.Data[0] = uint64(1) << 32 // MostDetailedMip=0, MipLevels=1
+	desc.Data[1] = uint64(plane)
+	com4(dev, slotDevCreateShaderResourceView, res, uintptr(unsafe.Pointer(&desc)), cpuHandle)
+}
+
+func createTexUAV(dev, res uintptr, pf uint32, cpuHandle uintptr) {
+	desc := d3d12UAVDesc{Format: pf, ViewDimension: d3d12UAVDimTexture2D}
+	com5(dev, slotDevCreateUnorderedAccessView, res, 0, uintptr(unsafe.Pointer(&desc)), cpuHandle)
+}
+
+func createTexRTV(dev, res uintptr, pf uint32, cpuHandle uintptr) {
+	desc := d3d12RTVDesc{Format: pf, ViewDimension: d3d12RTVDimTexture2D}
+	com4(dev, slotDevCreateRenderTargetView, res, uintptr(unsafe.Pointer(&desc)), cpuHandle)
+}
+
+func (s *stagedUploadStore) ensureFallbackTex(dst *gpuTex, pf uint32, val byte) gpuTex {
+	if dst.res == 0 {
+		s.fallbackPx = [4]byte{val, val, val, val}
+		*dst = s.uploadNewTex2D(pf, 1, 1, s.fallbackPx[:], 4, 1, d3d12DefaultCompMap4)
+	}
+	return *dst
+}
+func (s *stagedUploadStore) ensureWhiteTex() gpuTex {
+	return s.ensureFallbackTex(&s.whiteTex, dxgiFormatR8Unorm, 0xFF)
+}
+func (s *stagedUploadStore) ensureZeroTex() gpuTex {
+	return s.ensureFallbackTex(&s.zeroTex, dxgiFormatR8G8B8A8Unorm, 0)
+}
+
+func (s *stagedUploadStore) uploadRegion(t *gpuTex, dstX, dstY, rw, rh, stride, rowBytes int, pix []byte) bool {
+	if s.cl == 0 || t.res == 0 || rw <= 0 || rh <= 0 || len(pix) == 0 {
+		return false
+	}
+	rowPitch := (rowBytes + 255) &^ 255
+	tot := uint64(rowPitch * rh)
+	buf, ptr, off := s.allocStage(tot)
+	if ptr == nil {
+		return false
+	}
+	d := unsafe.Slice((*byte)(ptr), tot)
+	for y := range rh {
+		copy(d[y*rowPitch:y*rowPitch+rowBytes], pix[y*stride:y*stride+rowBytes])
+	}
+	transitionLegacy(s.cl, t.res, &t.curState, d3d12ResStateCopyDest)
+	dstLoc := d3d12TextureCopyLocation{Resource: t.res, Type: 0}
+	srcLoc := d3d12TextureCopyLocation{
+		Resource: buf, Type: 1,
+		Placed: d3d12PlacedSubresourceFootprint{Offset: off, Format: t.fmt, Width: uint32(rw), Height: uint32(rh), Depth: 1, RowPitch: uint32(rowPitch)},
+	}
+	com7(s.cl, slotCLCopyTextureRegion, uintptr(unsafe.Pointer(&dstLoc)), uintptr(dstX), uintptr(dstY), 0, uintptr(unsafe.Pointer(&srcLoc)), 0)
+	transitionLegacy(s.cl, t.res, &t.curState, d3d12ResStateAllShaderRes)
+	t.curLayout = d3d12BarrierLayoutShaderResource
+	s.frameUploaded += tot
+	s.frameCopies++
+	return true
+}
+
+func (s *stagedUploadStore) uploadNewTex2D(pf uint32, w, h int, pix []byte, stride, rowBytes int, compMap uint32) gpuTex {
+	t := createTex2D(s.dev, s.srvPool, nil, pf, w, h, d3d12ResFlagNone, d3d12ResStateCopyDest, d3d12BarrierLayoutCopyDest, false, compMap)
+	if t.res == 0 || !s.uploadRegion(&t, 0, 0, w, h, stride, rowBytes, pix) {
+		releaseCOM(t.res)
+		return gpuTex{}
+	}
+	return t
+}
+
+func (s *stagedUploadStore) EnsurePage(kind scene.AtlasKind, page atlas.PageID, width, height, bpp int, gen uint64) {
+	if int(kind) >= len(s.atlasPages) || int(page) >= maxTrackedAtlasPages || width <= 0 || height <= 0 {
+		return
+	}
+	pf := uint32(dxgiFormatR8Unorm)
+	if bpp == 4 {
+		pf = dxgiFormatR8G8B8A8Unorm
+	}
+	slot := &s.atlasPages[kind][page]
+	if slot.tex.res != 0 && slot.tex.w == width && slot.tex.h == height && slot.tex.fmt == pf {
+		slot.gen = gen
+		return
+	}
+	s.retireRes(slot.tex.res)
+	t := createTex2D(s.dev, s.srvPool, nil, pf, width, height, d3d12ResFlagNone, d3d12ResStateCopyDest, d3d12BarrierLayoutCopyDest, false, d3d12DefaultCompMap4)
+	*slot = gpuAtlasPage{tex: t, bpp: bpp, gen: gen, byteSz: uint64(width * height * bpp)}
+}
+
+func (s *stagedUploadStore) UploadRect(kind scene.AtlasKind, page atlas.PageID, rect image.Rectangle, pix []byte, stride int) {
+	if int(kind) >= len(s.atlasPages) || int(page) >= maxTrackedAtlasPages || rect.Empty() || len(pix) == 0 {
+		return
+	}
+	slot := &s.atlasPages[kind][page]
+	rw, rh := rect.Dx(), rect.Dy()
+	rb := rw * slot.bpp
+	if slot.tex.res != 0 && rb > 0 && stride >= rb && len(pix) >= (rh-1)*stride+rb {
+		s.uploadRegion(&slot.tex, rect.Min.X, rect.Min.Y, rw, rh, stride, rb, pix)
+	}
+}
+
+func (s *stagedUploadStore) ReleasePage(kind scene.AtlasKind, page atlas.PageID) {
+	if int(kind) < len(s.atlasPages) && int(page) < maxTrackedAtlasPages {
+		s.retireRes(s.atlasPages[kind][page].tex.res)
+		s.atlasPages[kind][page] = gpuAtlasPage{}
+	}
+}
+
+func (s *stagedUploadStore) atlasSRV(kind scene.AtlasKind, page uint16) uint32 {
+	if int(kind) < len(s.atlasPages) && int(page) < maxTrackedAtlasPages && s.atlasPages[kind][page].tex.res != 0 {
+		return s.atlasPages[kind][page].tex.srvIdx
+	}
+	return 0
+}
+
+func (s *stagedUploadStore) ensureImage(cache *gpu.ImageCache, imageID uint16, curFrame uint64) gpuTex {
+	if cache == nil || imageID == 0 {
+		return gpuTex{}
+	}
+	f := cache.Frame()
+	if f == 0 {
+		f = curFrame
+	}
+	entry, ok := cache.Get(imageID, f)
+	rb := entry.Width * entry.Format.BytesPerPixel()
+	if !ok || entry.Width <= 0 || entry.Height <= 0 || rb == 0 || entry.Stride < rb || len(entry.Pix) < (entry.Height-1)*entry.Stride+rb {
+		return gpuTex{}
+	}
+	pf, compMap := [3]uint32{dxgiFormatR8G8B8A8Unorm, dxgiFormatB8G8R8A8Unorm, dxgiFormatR8Unorm}[min(int(entry.Format), 2)], uint32(d3d12DefaultCompMap4)
+	if entry.Format == gpu.FormatA8 {
+		compMap = d3d12R8ToA4CompMap
+	}
+	gt, exists := s.images[imageID]
+	if exists && gt.tex.w == entry.Width && gt.tex.h == entry.Height && gt.tex.fmt == pf && gt.fmt == entry.Format && gt.gen == entry.Generation && gt.tex.res != 0 {
+		gt.lastUsed = curFrame
+		s.images[imageID] = gt
+		return gt.tex
+	}
+	if t := s.uploadNewTex2D(pf, entry.Width, entry.Height, entry.Pix, entry.Stride, rb, compMap); t.res != 0 {
+		s.retireRes(gt.tex.res)
+		s.images[imageID] = gpuImageTex{tex: t, fmt: entry.Format, gen: entry.Generation, lastUsed: curFrame}
+		return t
+	}
+	return gpuTex{}
+}
+
+func (s *stagedUploadStore) ensureExternal(reg *gpu.TextureRegistry, texID uint16, curFrame uint64) (gpuExtTex, bool) {
+	if reg == nil || texID == 0 {
+		return gpuExtTex{}, false
+	}
+	entry, ok := reg.Get(texID)
+	if !ok || !entry.HasCur {
+		return gpuExtTex{}, false
+	}
+	if ext, exists := s.extImages[texID]; exists && ext.gen == entry.Gen && ext.tex.res != 0 {
+		ext.lastUsed = curFrame
+		s.extImages[texID] = ext
+		return ext, true
+	}
+	d := entry.Desc
+	nxt := gpuExtTex{w: d.Width, h: d.Height, fmt: d.Format, cs: d.ColorSpace, rng: d.Range, gen: entry.Gen, lastUsed: curFrame}
+	switch d.Kind {
+	case gpu.ExternalHandleDXGIShared:
+		if d.Handle == 0 {
+			return gpuExtTex{}, false
+		}
+		var res uintptr
+		if hr := com4(s.dev, slotDevOpenSharedHandle, d.Handle, uintptr(unsafe.Pointer(&iidID3D12Resource)), uintptr(unsafe.Pointer(&res))); failed(hr) || res == 0 {
+			return gpuExtTex{}, false
+		}
+		rd := comGetResDesc(res)
+		nxt.w, nxt.h, nxt.ownedRes = max(int(rd.Width), d.Width), max(int(rd.Height), d.Height), true
+		if d.Format == gpu.TexFormatNV12 {
+			ySRV, uvSRV := s.srvPool.allocStatic(), s.srvPool.allocStatic()
+			createTexSRV(s.dev, res, dxgiFormatR8Unorm, 0, d3d12DefaultCompMap4, s.srvPool.cpuAt(ySRV))
+			createTexSRV(s.dev, res, dxgiFormatR8G8Unorm, 1, d3d12DefaultCompMap4, s.srvPool.cpuAt(uvSRV))
+			nxt.tex = gpuTex{res: res, srvIdx: ySRV, w: nxt.w, h: nxt.h, fmt: dxgiFormatR8Unorm}
+			nxt.texUV = gpuTex{res: res, srvIdx: uvSRV, w: (nxt.w + 1) / 2, h: (nxt.h + 1) / 2, fmt: dxgiFormatR8G8Unorm}
+		} else {
+			pf := uint32(dxgiFormatB8G8R8A8Unorm)
+			if d.Format == gpu.TexFormatRGBA8Premul {
+				pf = dxgiFormatR8G8B8A8Unorm
+			}
+			srv := s.srvPool.allocStatic()
+			createTexSRV(s.dev, res, pf, 0, d3d12DefaultCompMap4, s.srvPool.cpuAt(srv))
+			nxt.tex = gpuTex{res: res, srvIdx: srv, w: nxt.w, h: nxt.h, fmt: pf}
+		}
+	case gpu.ExternalHandleSoftwareBuffer:
+		if d.Width <= 0 || d.Height <= 0 || len(d.CPUPixels) == 0 {
+			return gpuExtTex{}, false
+		}
+		nxt.ownedRes = true
+		if d.Format == gpu.TexFormatNV12 {
+			ys, uvw, uvh := max(d.CPUStride, d.Width), (d.Width+1)/2, (d.Height+1)/2
+			if uvs := max(d.CPUChromaStride, uvw*2); len(d.CPUPixels) >= (d.Height-1)*ys+d.Width && len(d.CPUChroma) >= (uvh-1)*uvs+uvw*2 {
+				nxt.tex = s.uploadNewTex2D(dxgiFormatR8Unorm, d.Width, d.Height, d.CPUPixels, ys, d.Width, d3d12DefaultCompMap4)
+				nxt.texUV = s.uploadNewTex2D(dxgiFormatR8G8Unorm, uvw, uvh, d.CPUChroma, uvs, uvw*2, d3d12DefaultCompMap4)
+			}
+		} else if pf, rb := uint32(dxgiFormatR8G8B8A8Unorm), d.Width*4; len(d.CPUPixels) >= (d.Height-1)*max(d.CPUStride, rb)+rb {
+			if d.Format == gpu.TexFormatBGRA8Premul {
+				pf = dxgiFormatB8G8R8A8Unorm
+			}
+			nxt.tex = s.uploadNewTex2D(pf, d.Width, d.Height, d.CPUPixels, max(d.CPUStride, rb), rb, d3d12DefaultCompMap4)
+		}
+	}
+	if nxt.tex.res == 0 || (nxt.fmt == gpu.TexFormatNV12 && nxt.texUV.res == 0) {
+		releaseCOM(nxt.tex.res)
+		if nxt.texUV.res != nxt.tex.res {
+			releaseCOM(nxt.texUV.res)
+		}
+		return gpuExtTex{}, false
+	}
+	if old, exists := s.extImages[texID]; exists && old.ownedRes {
+		s.retireRes(old.tex.res)
+		if old.texUV.res != old.tex.res {
+			s.retireRes(old.texUV.res)
+		}
+	}
+	s.extImages[texID] = nxt
+	return nxt, true
+}
+
+func (s *stagedUploadStore) sweepEvicted(cache *gpu.ImageCache, reg *gpu.TextureRegistry) {
+	if cache != nil && len(s.images) > 0 && cache.EvictEpoch() != s.lastEvictEpoch {
+		s.lastEvictEpoch = cache.EvictEpoch()
+		for k, gt := range s.images {
+			if !cache.Has(k, gt.gen) {
+				s.retireRes(gt.tex.res)
+				delete(s.images, k)
+			}
+		}
+	}
+	if reg != nil && len(s.extImages) > 0 && reg.EvictEpoch() != s.lastExtEvictEpoch {
+		s.lastExtEvictEpoch = reg.EvictEpoch()
+		for k, ext := range s.extImages {
+			if _, ok := reg.Get(k); !ok {
+				if ext.ownedRes {
+					s.retireRes(ext.tex.res)
+					if ext.texUV.res != ext.tex.res {
+						s.retireRes(ext.texUV.res)
+					}
+				}
+				delete(s.extImages, k)
+			}
+		}
+	}
+}
+
+func (s *stagedUploadStore) destroy() {
+	for _, ext := range s.extImages {
+		if ext.ownedRes {
+			s.retireRes(ext.tex.res)
+			if ext.texUV.res != ext.tex.res {
+				s.retireRes(ext.texUV.res)
+			}
+		}
+	}
+	for i := range s.stageBuf {
+		s.stageBuf[i].destroy()
+		s.drainSlot(i)
+	}
+	for k := range s.atlasPages {
+		for p := range s.atlasPages[k] {
+			releaseCOM(s.atlasPages[k][p].tex.res)
+		}
+		s.atlasPages[k] = [maxTrackedAtlasPages]gpuAtlasPage{}
+	}
+	for _, img := range s.images {
+		releaseCOM(img.tex.res)
+	}
+	clear(s.images)
+	clear(s.extImages)
+	releaseCOM(s.whiteTex.res)
+	releaseCOM(s.zeroTex.res)
+	s.whiteTex, s.zeroTex = gpuTex{}, gpuTex{}
+	runtime.KeepAlive(s)
+}
+
+func transitionLegacy(cl, res uintptr, curState *uint32, wantState uint32) {
+	if cl == 0 || res == 0 || *curState == wantState {
+		return
+	}
+	bar := d3d12ResourceBarrier{
+		Transition: d3d12ResourceTransitionBarrier{
+			Resource: res, Subresource: 0xFFFFFFFF, StateBefore: *curState, StateAfter: wantState,
+		},
+	}
+	com3(cl, slotCLResourceBarrier, 1, uintptr(unsafe.Pointer(&bar)))
+	*curState = wantState
+}

@@ -1,0 +1,545 @@
+//go:build windows && (amd64 || arm64)
+
+package d3d12
+
+import (
+	"fmt"
+	"os"
+	"runtime"
+	"sync"
+	"sync/atomic"
+	"unsafe"
+
+	"github.com/ekesti/etch/gfx/gpu"
+)
+
+var (
+	sharedMu     sync.Mutex
+	sharedDevice *Device
+	prewarmOnce  sync.Once
+)
+
+type customPSOKey struct {
+	regID     uint64
+	matID     uint16
+	matGen    uint32
+	colorFmt  uint32
+	blendMode gpu.MaterialBlendMode
+	useDepth  bool
+}
+
+type corePSOSet struct {
+	earlyZ, unified, unifiedNoDepth, clear, layerScratch, blitBGRA8 uintptr
+}
+
+// Device owns the shared ID3D12Device, direct ID3D12CommandQueue, IDXGIFactory4,
+// SM 6.6 bindless root signature, DXIL shaders, and PSO cache.
+type Device struct {
+	factory, adapter, dev, queue uintptr
+	rootSig                      uintptr
+	cmdSig                       uintptr
+	dxc                          *dxcCompiler
+
+	psoScatter, psoCull, psoCullSpans, psoCullScatter, psoROIBlur uintptr
+	dxil                                                          map[string][]byte
+
+	psoMu, customPSOMu sync.Mutex
+	psoSets            map[uint32]*corePSOSet
+	customPSOs         map[customPSOKey]uintptr
+
+	uploadMu    sync.Mutex
+	uploadAlloc uintptr
+	uploadCL    uintptr
+	uploadFence uintptr
+	uploadVal   uint64
+
+	cal               CalConfig
+	isUMA, isSoftware bool
+	enhancedBarriers  bool
+	allowTearing      bool
+	srvDescInc        uint32
+	rtvDescInc        uint32
+	dsvDescInc        uint32
+	lost              atomic.Bool
+	closed            atomic.Bool
+}
+
+func PrewarmSharedDevice() { prewarmOnce.Do(func() { go func() { _, _ = SharedDevice() }() }) }
+
+func SharedDevice() (*Device, error) {
+	sharedMu.Lock()
+	defer sharedMu.Unlock()
+	if sharedDevice != nil && !sharedDevice.closed.Load() && !sharedDevice.lost.Load() {
+		return sharedDevice, nil
+	}
+	dev, err := NewDevice()
+	if err != nil {
+		return nil, err
+	}
+	sharedDevice = dev
+	return dev, nil
+}
+
+func NewDevice() (*Device, error) {
+	if err := loadD3D12(); err != nil {
+		return nil, err
+	}
+	if os.Getenv("ETCH_D3D12_DEBUG") == "1" && procD3D12GetDebugInterface != nil && procD3D12GetDebugInterface.Find() == nil {
+		var dbg uintptr
+		iidDbg := parseGUID("344488b7-6846-474b-b989-f027448245e0")
+		if hr, _, _ := procD3D12GetDebugInterface.Call(uintptr(unsafe.Pointer(&iidDbg)), uintptr(unsafe.Pointer(&dbg))); !failed(hr) && dbg != 0 {
+			com1(dbg, 3) // EnableDebugLayer
+			releaseCOM(dbg)
+		}
+	}
+	var factory uintptr
+	hr, _, _ := procCreateDXGIFactory1.Call(uintptr(unsafe.Pointer(&iidIDXGIFactory4)), uintptr(unsafe.Pointer(&factory)))
+	if failed(hr) || factory == 0 {
+		return nil, hrErr("CreateDXGIFactory1(IDXGIFactory4)", hr)
+	}
+	adapter, isSoft := pickAdapter(factory)
+	var dev uintptr
+	hr, _, _ = procD3D12CreateDevice.Call(adapter, d3dFeatureLevel12_0, uintptr(unsafe.Pointer(&iidID3D12Device)), uintptr(unsafe.Pointer(&dev)))
+	if failed(hr) || dev == 0 {
+		hr, _, _ = procD3D12CreateDevice.Call(adapter, d3dFeatureLevel11_0, uintptr(unsafe.Pointer(&iidID3D12Device)), uintptr(unsafe.Pointer(&dev)))
+	}
+	if failed(hr) || dev == 0 {
+		releaseCOM(adapter)
+		releaseCOM(factory)
+		return nil, hrErr("D3D12CreateDevice", hr)
+	}
+
+	qDesc := d3d12CommandQueueDesc{Type: d3d12CmdListTypeDirect}
+	var queue uintptr
+	if hr := com4(dev, slotDevCreateCommandQueue, uintptr(unsafe.Pointer(&qDesc)), uintptr(unsafe.Pointer(&iidID3D12CommandQueue)), uintptr(unsafe.Pointer(&queue))); failed(hr) || queue == 0 {
+		releaseCOM(dev)
+		releaseCOM(adapter)
+		releaseCOM(factory)
+		return nil, hrErr("CreateCommandQueue", hr)
+	}
+
+	d := &Device{
+		factory:    factory,
+		adapter:    adapter,
+		dev:        dev,
+		queue:      queue,
+		cal:        DefaultCalConfig(),
+		isSoftware: isSoft,
+		dxil:       make(map[string][]byte, 16),
+		psoSets:    make(map[uint32]*corePSOSet, 2),
+		customPSOs: make(map[customPSOKey]uintptr, 8),
+	}
+	d.queryCapabilities()
+	if err := d.initRootSigAndShaders(); err != nil {
+		d.Close()
+		return nil, err
+	}
+	return d, nil
+}
+
+func pickAdapter(factory uintptr) (uintptr, bool) {
+	var best uintptr
+	for i := uint32(0); ; i++ {
+		var adp uintptr
+		if failed(com3(factory, slotFactoryEnumAdapters1, uintptr(i), uintptr(unsafe.Pointer(&adp)))) || adp == 0 {
+			break
+		}
+		var desc dxgiAdapterDesc1
+		if !failed(com2(adp, slotAdapterGetDesc1, uintptr(unsafe.Pointer(&desc)))) && (desc.Flags&2) == 0 {
+			var probe uintptr
+			if hr, _, _ := procD3D12CreateDevice.Call(adp, d3dFeatureLevel11_0, uintptr(unsafe.Pointer(&iidID3D12Device)), 0); !failed(hr) {
+				_ = probe
+				return adp, false
+			}
+			if best == 0 {
+				best = adp
+				continue
+			}
+		}
+		releaseCOM(adp)
+	}
+	if best != 0 {
+		return best, false
+	}
+	var warp uintptr
+	if !failed(com3(factory, slotFactoryEnumWarpAdapter, uintptr(unsafe.Pointer(&iidIDXGIAdapter1)), uintptr(unsafe.Pointer(&warp)))) && warp != 0 {
+		return warp, true
+	}
+	return 0, false
+}
+
+func (d *Device) queryCapabilities() {
+	d.srvDescInc = uint32(com2(d.dev, slotDevGetDescHandleIncrementSize, d3d12DescHeapTypeCBVSRVUAV))
+	d.rtvDescInc = uint32(com2(d.dev, slotDevGetDescHandleIncrementSize, d3d12DescHeapTypeRTV))
+	d.dsvDescInc = uint32(com2(d.dev, slotDevGetDescHandleIncrementSize, d3d12DescHeapTypeDSV))
+
+	var arch [12]uint32 // D3D12_FEATURE_DATA_ARCHITECTURE1: NodeIndex, TileBasedRenderer, UMA, CacheCoherentUMA, IsolatedMMU
+	if !failed(com4(d.dev, slotDevCheckFeatureSupport, d3d12FeatureArchitecture1, uintptr(unsafe.Pointer(&arch[0])), 20)) {
+		d.isUMA = arch[2] != 0
+	}
+	var opt12 [4]uint32 // D3D12_FEATURE_DATA_D3D12_OPTIONS12: MSPrimitivesPipelineStatisticIncludesCulledPrimitives, EnhancedBarriersSupported, RelaxedFormatCastingSupported
+	if !failed(com4(d.dev, slotDevCheckFeatureSupport, d3d12FeatureD3D12Options12, uintptr(unsafe.Pointer(&opt12[0])), 12)) {
+		d.enhancedBarriers = opt12[1] != 0
+	}
+	if f5 := queryCOM(d.factory, &iidIDXGIFactory5); f5 != 0 {
+		var allow int32
+		if !failed(com4(f5, slotFactoryCheckFeatureSupport, dxgiFeaturePresentAllowTearing, uintptr(unsafe.Pointer(&allow)), 4)) {
+			d.allowTearing = allow != 0
+		}
+		releaseCOM(f5)
+	}
+}
+
+func (d *Device) initRootSigAndShaders() error {
+	var sm uint32 = d3dShaderModel6_6
+	if hr := com4(d.dev, slotDevCheckFeatureSupport, d3d12FeatureShaderModel, uintptr(unsafe.Pointer(&sm)), 4); failed(hr) || sm < d3dShaderModel6_6 {
+		return fmt.Errorf("d3d12: device does not support Shader Model 6.6 (got %#x)", sm)
+	}
+
+	// Root signature:
+	// [0] Root CBV b0, space0 (FrameUniforms / GroupOpUniforms / ClearUniforms / BlurParams)
+	// [1] 8x 32-bit Root Constants b1, space0 (baseInstance, slotHeapBase, visIdsOffset, aux0..aux2)
+	// [2] DescriptorTable t0..t3, space1 (CustomMaterial external textures)
+	// Static samplers: s0..s1, space0 + s0..s1, space1
+	rng := d3d12DescriptorRange1{
+		RangeType: d3d12DescRangeTypeSRV, NumDescriptors: 4,
+		BaseShaderRegister: 0, RegisterSpace: 1, OffsetInDescriptorsFromStart: 0,
+	}
+	var params [3]d3d12RootParam1
+	params[0] = d3d12RootParam1{ParameterType: d3d12RootParamTypeCBV, ShaderVisibility: d3d12ShaderVisAll}
+	*(*d3d12RootDescriptor1)(unsafe.Pointer(&params[0].Data[0])) = d3d12RootDescriptor1{ShaderRegister: 0, RegisterSpace: 0}
+
+	params[1] = d3d12RootParam1{ParameterType: d3d12RootParamType32BitConstants, ShaderVisibility: d3d12ShaderVisAll}
+	*(*d3d12RootConstants)(unsafe.Pointer(&params[1].Data[0])) = d3d12RootConstants{ShaderRegister: 1, RegisterSpace: 0, Num32BitValues: 8}
+
+	params[2] = d3d12RootParam1{ParameterType: d3d12RootParamTypeDescTable, ShaderVisibility: d3d12ShaderVisPixel}
+	*(*d3d12RootDescriptorTable1)(unsafe.Pointer(&params[2].Data[0])) = d3d12RootDescriptorTable1{NumRanges: 1, PRanges: uintptr(unsafe.Pointer(&rng))}
+
+	mkSamp := func(filter, reg, space uint32) d3d12StaticSamplerDesc {
+		return d3d12StaticSamplerDesc{
+			Filter: filter, AddrU: d3d12TexAddrClamp, AddrV: d3d12TexAddrClamp, AddrW: d3d12TexAddrClamp,
+			MaxAnisotropy: 1, ComparisonFunc: d3d12ComparisonAlways, BorderColor: d3d12StaticBorderTransparent,
+			MaxLOD: 3.4e38, ShaderRegister: reg, RegisterSpace: space, ShaderVisibility: d3d12ShaderVisAll,
+		}
+	}
+	samps := [4]d3d12StaticSamplerDesc{
+		mkSamp(d3d12FilterMinMagMipLinear, 0, 0),
+		mkSamp(d3d12FilterMinMagMipPoint, 1, 0),
+		mkSamp(d3d12FilterMinMagMipLinear, 0, 1),
+		mkSamp(d3d12FilterMinMagMipPoint, 1, 1),
+	}
+	rsDesc := d3d12VersionedRootSigDesc{
+		Version: d3d12RootSigVersion1_1,
+		Desc1_1: d3d12RootSigDesc1{
+			NumParameters:     uint32(len(params)),
+			PParameters:       uintptr(unsafe.Pointer(&params[0])),
+			NumStaticSamplers: uint32(len(samps)),
+			PStaticSamplers:   uintptr(unsafe.Pointer(&samps[0])),
+			Flags:             d3d12RootSigFlagDirectHeapIdx | d3d12RootSigFlagSamplerHeapIdx,
+		},
+	}
+	var blob, errBlob uintptr
+	hr, _, _ := procD3D12SerializeVersionedRootSig.Call(
+		uintptr(unsafe.Pointer(&rsDesc)),
+		uintptr(unsafe.Pointer(&blob)),
+		uintptr(unsafe.Pointer(&errBlob)),
+	)
+	runtime.KeepAlive(rng)
+	runtime.KeepAlive(params)
+	runtime.KeepAlive(samps)
+	if errBlob != 0 {
+		releaseCOM(errBlob)
+	}
+	if failed(hr) || blob == 0 {
+		return hrErr("D3D12SerializeVersionedRootSignature", hr)
+	}
+	defer releaseCOM(blob)
+	bPtr := com1(blob, slotBlobGetPtr)
+	bSz := com1(blob, slotBlobGetSize)
+	if hr := com6(d.dev, slotDevCreateRootSignature, 0, bPtr, bSz, uintptr(unsafe.Pointer(&iidID3D12RootSignature)), uintptr(unsafe.Pointer(&d.rootSig))); failed(hr) || d.rootSig == 0 {
+		return hrErr("CreateRootSignature", hr)
+	}
+
+	// Command signature for ExecuteIndirect: 1x RootConstant (b1.x = baseInstance) + Draw(4, instanceCount, 0, 0).
+	argDescs := [2]d3d12IndirectArgDesc{
+		{Type: d3d12IndirectArgTypeConstant, Data: [3]uint32{1, 0, 1}},
+		{Type: d3d12IndirectArgTypeDraw},
+	}
+	csDesc := d3d12CommandSignatureDesc{
+		ByteStride: uint32(unsafe.Sizeof(indirectCmdArgsGPU{})),
+		NumArgs:    2,
+		PArgDescs:  uintptr(unsafe.Pointer(&argDescs[0])),
+	}
+	if hr := com5(d.dev, slotDevCreateCommandSignature, uintptr(unsafe.Pointer(&csDesc)), d.rootSig, uintptr(unsafe.Pointer(&iidID3D12CommandSignature)), uintptr(unsafe.Pointer(&d.cmdSig))); failed(hr) || d.cmdSig == 0 {
+		return hrErr("CreateCommandSignature", hr)
+	}
+	runtime.KeepAlive(argDescs)
+
+	dxc, err := newDXCCompiler()
+	if err != nil {
+		return err
+	}
+	d.dxc = dxc
+
+	specs := []struct{ name, prof string }{
+		{"cs_scatter_patch", "cs_6_6"}, {"cs_cull", "cs_6_6"}, {"cs_cull_spans", "cs_6_6"},
+		{"cs_cull_scatter", "cs_6_6"}, {"cs_roi_blur", "cs_6_6"},
+		{"vs_earlyz", "vs_6_6"}, {"ps_earlyz", "ps_6_6"},
+		{"vs_unified", "vs_6_6"}, {"ps_unified", "ps_6_6"},
+		{"vs_layer", "vs_6_6"}, {"ps_layer_scratch", "ps_6_6"}, {"ps_blit", "ps_6_6"},
+		{"vs_clear", "vs_6_6"}, {"ps_clear", "ps_6_6"},
+		{"vs_custom", "vs_6_6"},
+	}
+	for _, sp := range specs {
+		bc, cerr := d.dxc.compile(embeddedHLSL, sp.name, sp.prof)
+		if cerr != nil {
+			return cerr
+		}
+		d.dxil[sp.name] = bc
+	}
+	for i, name := range [5]string{"cs_scatter_patch", "cs_cull", "cs_cull_spans", "cs_cull_scatter", "cs_roi_blur"} {
+		pso, perr := d.createComputePSO(d.dxil[name])
+		if perr != nil {
+			return perr
+		}
+		*[5]*uintptr{&d.psoScatter, &d.psoCull, &d.psoCullSpans, &d.psoCullScatter, &d.psoROIBlur}[i] = pso
+	}
+	return nil
+}
+
+func (d *Device) createComputePSO(cs []byte) (uintptr, error) {
+	desc := d3d12ComputePipelineStateDesc{
+		RootSignature: d.rootSig,
+		CS:            d3d12ShaderBytecode{Ptr: uintptr(unsafe.Pointer(&cs[0])), ByteLen: uintptr(len(cs))},
+	}
+	var pso uintptr
+	hr := com4(d.dev, slotDevCreateComputePipelineState, uintptr(unsafe.Pointer(&desc)), uintptr(unsafe.Pointer(&iidID3D12PipelineState)), uintptr(unsafe.Pointer(&pso)))
+	runtime.KeepAlive(cs)
+	if failed(hr) || pso == 0 {
+		return 0, hrErr("CreateComputePipelineState", hr)
+	}
+	return pso, nil
+}
+
+func (d *Device) buildGraphicsPSO(vs, ps []byte, colorFmt uint32, blendMode gpu.MaterialBlendMode, blendEnable, depthEnable, depthWrite bool) (uintptr, error) {
+	rtBlend := d3d12RenderTargetBlendDesc{
+		LogicOp:               d3d12LogicOpNoop,
+		RenderTargetWriteMask: d3d12ColorWriteAll,
+	}
+	if blendEnable {
+		rtBlend.BlendEnable = 1
+		rtBlend.SrcBlend, rtBlend.SrcBlendAlpha = d3d12BlendOne, d3d12BlendOne
+		rtBlend.BlendOp, rtBlend.BlendOpAlpha = d3d12BlendOpAdd, d3d12BlendOpAdd
+		if blendMode == gpu.MaterialBlendAdd {
+			rtBlend.DestBlend, rtBlend.DestBlendAlpha = d3d12BlendOne, d3d12BlendOne
+		} else {
+			rtBlend.DestBlend, rtBlend.DestBlendAlpha = d3d12BlendInvSrcAlpha, d3d12BlendInvSrcAlpha
+		}
+	}
+	var desc d3d12GraphicsPipelineStateDesc
+	desc.RootSignature = d.rootSig
+	desc.VS = d3d12ShaderBytecode{Ptr: uintptr(unsafe.Pointer(&vs[0])), ByteLen: uintptr(len(vs))}
+	desc.PS = d3d12ShaderBytecode{Ptr: uintptr(unsafe.Pointer(&ps[0])), ByteLen: uintptr(len(ps))}
+	desc.BlendState.RenderTarget[0] = rtBlend
+	desc.SampleMask = 0xFFFFFFFF
+	desc.RasterizerState = d3d12RasterizerDesc{FillMode: d3d12FillModeSolid, CullMode: d3d12CullModeNone, DepthClipEnable: 1}
+	if depthEnable {
+		desc.DepthStencilState.DepthEnable = 1
+		desc.DepthStencilState.DepthFunc = d3d12ComparisonLess
+		if depthWrite {
+			desc.DepthStencilState.DepthWriteMask = d3d12DepthWriteMaskAll
+		}
+		desc.DSVFormat = dxgiFormatD32Float
+	} else {
+		desc.DepthStencilState.DepthFunc = d3d12ComparisonAlways
+	}
+	desc.PrimitiveTopologyType = d3d12PrimTopoTypeTriangle
+	desc.NumRenderTargets = 1
+	desc.RTVFormats[0] = colorFmt
+	desc.SampleCount = 1
+	var pso uintptr
+	hr := com4(d.dev, slotDevCreateGraphicsPipelineState, uintptr(unsafe.Pointer(&desc)), uintptr(unsafe.Pointer(&iidID3D12PipelineState)), uintptr(unsafe.Pointer(&pso)))
+	runtime.KeepAlive(vs)
+	runtime.KeepAlive(ps)
+	if failed(hr) || pso == 0 {
+		return 0, hrErr("CreateGraphicsPipelineState", hr)
+	}
+	return pso, nil
+}
+
+func (d *Device) ensurePSOSet(colorFmt uint32) (*corePSOSet, error) {
+	d.psoMu.Lock()
+	defer d.psoMu.Unlock()
+	if s := d.psoSets[colorFmt]; s != nil {
+		return s, nil
+	}
+	s := &corePSOSet{}
+	specs := [6]struct {
+		dst                            *uintptr
+		vs, ps                         string
+		fmt                            uint32
+		blend, depthEnable, depthWrite bool
+	}{
+		{&s.earlyZ, "vs_earlyz", "ps_earlyz", colorFmt, false, true, true},
+		{&s.unified, "vs_unified", "ps_unified", colorFmt, true, true, false},
+		{&s.unifiedNoDepth, "vs_unified", "ps_unified", colorFmt, true, false, false},
+		{&s.clear, "vs_clear", "ps_clear", colorFmt, false, false, false},
+		{&s.layerScratch, "vs_layer", "ps_layer_scratch", colorFmt, false, false, false},
+		{&s.blitBGRA8, "vs_layer", "ps_blit", dxgiFormatB8G8R8A8Unorm, false, false, false},
+	}
+	var err error
+	for _, sp := range specs {
+		if *sp.dst, err = d.buildGraphicsPSO(d.dxil[sp.vs], d.dxil[sp.ps], sp.fmt, gpu.MaterialBlendPremul, sp.blend, sp.depthEnable, sp.depthWrite); err != nil {
+			releasePSOSet(s)
+			return nil, err
+		}
+	}
+	d.psoSets[colorFmt] = s
+	return s, nil
+}
+
+func releasePSOSet(s *corePSOSet) {
+	if s == nil {
+		return
+	}
+	for _, p := range [6]uintptr{s.earlyZ, s.unified, s.unifiedNoDepth, s.clear, s.layerScratch, s.blitBGRA8} {
+		releaseCOM(p)
+	}
+}
+
+func (d *Device) customPipeline(entry gpu.MaterialEntry, colorFmt uint32, useDepth bool) (uintptr, error) {
+	if d == nil || d.closed.Load() || entry.ID == 0 {
+		return 0, fmt.Errorf("d3d12: invalid custom pipeline device/material")
+	}
+	key := customPSOKey{entry.RegistryID, entry.ID, entry.Gen, colorFmt, entry.Desc.BlendMode, useDepth}
+	d.customPSOMu.Lock()
+	defer d.customPSOMu.Unlock()
+	if p := d.customPSOs[key]; p != 0 {
+		return p, nil
+	}
+	for k, old := range d.customPSOs {
+		if k.regID == entry.RegistryID && k.matID == entry.ID && k.matGen != entry.Gen {
+			releaseCOM(old)
+			delete(d.customPSOs, k)
+		}
+	}
+	psBC := entry.Desc.DXIL
+	if len(psBC) == 0 {
+		if entry.Desc.HLSLSource != "" || entry.Desc.PortableSource != "" {
+			hlsl := gpu.BuildPortableCustomHLSL(entry.Desc)
+			var err error
+			if psBC, err = d.dxc.compile(hlsl, "_etch_custom_ps", "ps_6_6"); err != nil {
+				return 0, err
+			}
+		} else {
+			return 0, nil
+		}
+	}
+	pso, err := d.buildGraphicsPSO(d.dxil["vs_custom"], psBC, colorFmt, entry.Desc.BlendMode, entry.Desc.BlendMode != gpu.MaterialBlendOpaque, useDepth, false)
+	if err != nil {
+		return 0, err
+	}
+	d.customPSOs[key] = pso
+	return pso, nil
+}
+
+func (d *Device) D3D12Device() uintptr  { return d.dev }
+func (d *Device) CommandQueue() uintptr { return d.queue }
+func (d *Device) Software() bool        { return d.isSoftware }
+func (d *Device) IsLost() bool {
+	return d == nil || d.closed.Load() || d.lost.Load() || d.DeviceRemovedReason() != 0
+}
+func (d *Device) MarkLost() {
+	if d != nil {
+		d.lost.Store(true)
+	}
+	sharedMu.Lock()
+	if sharedDevice == d {
+		sharedDevice = nil
+	}
+	sharedMu.Unlock()
+}
+func (d *Device) DeviceRemovedReason() uintptr {
+	if d == nil || d.dev == 0 {
+		return 1
+	}
+	return com1(d.dev, slotDevGetDeviceRemovedReason)
+}
+func (d *Device) Release() {} // Shared device lifecycle is managed by Close/process lifetime.
+
+// UploadToTexture2D uploads top-down BGRA8 pixels to a D3D12 Texture2D resource synchronously.
+func (d *Device) UploadToTexture2D(dstTex uintptr, pix []byte, stride, w, h int) error {
+	if d == nil || d.IsLost() || dstTex == 0 || w <= 0 || h <= 0 || len(pix) == 0 {
+		return fmt.Errorf("d3d12: invalid texture upload")
+	}
+	d.uploadMu.Lock()
+	defer d.uploadMu.Unlock()
+	if d.uploadAlloc == 0 {
+		if hr := com4(d.dev, slotDevCreateCommandAllocator, d3d12CmdListTypeDirect, uintptr(unsafe.Pointer(&iidID3D12CommandAllocator)), uintptr(unsafe.Pointer(&d.uploadAlloc))); failed(hr) {
+			return hrErr("CreateCommandAllocator(upload)", hr)
+		}
+		if hr := com7(d.dev, slotDevCreateCommandList, 0, d3d12CmdListTypeDirect, d.uploadAlloc, 0, uintptr(unsafe.Pointer(&iidID3D12GraphicsCommandList)), uintptr(unsafe.Pointer(&d.uploadCL))); failed(hr) {
+			return hrErr("CreateCommandList(upload)", hr)
+		}
+		_ = com1(d.uploadCL, slotCLClose)
+		if hr := com5(d.dev, slotDevCreateFence, 0, d3d12FenceFlagNone, uintptr(unsafe.Pointer(&iidID3D12Fence)), uintptr(unsafe.Pointer(&d.uploadFence))); failed(hr) {
+			return hrErr("CreateFence(upload)", hr)
+		}
+	}
+	rowBytes := w * 4
+	rowPitch := (rowBytes + 255) &^ 255
+	totBytes := uint64(rowPitch * h)
+	stg, mapped, err := createBufferResource(d.dev, d3d12HeapTypeUpload, d3d12ResFlagNone, d3d12ResStateGenericRead, totBytes)
+	if err != nil {
+		return err
+	}
+	defer releaseCOM(stg)
+	dstSlice := unsafe.Slice((*byte)(mapped), totBytes)
+	for y := range h {
+		copy(dstSlice[y*rowPitch:y*rowPitch+rowBytes], pix[y*stride:y*stride+rowBytes])
+	}
+	_ = com1(d.uploadAlloc, slotAllocReset)
+	_ = com3(d.uploadCL, slotCLReset, d.uploadAlloc, 0)
+	bar := d3d12ResourceBarrier{Transition: d3d12ResourceTransitionBarrier{Resource: dstTex, Subresource: 0xFFFFFFFF, StateBefore: d3d12ResStateCommon, StateAfter: d3d12ResStateCopyDest}}
+	com3(d.uploadCL, slotCLResourceBarrier, 1, uintptr(unsafe.Pointer(&bar)))
+	dstLoc := d3d12TextureCopyLocation{Resource: dstTex, Type: 0}
+	srcLoc := d3d12TextureCopyLocation{Resource: stg, Type: 1, Placed: d3d12PlacedSubresourceFootprint{Format: dxgiFormatB8G8R8A8Unorm, Width: uint32(w), Height: uint32(h), Depth: 1, RowPitch: uint32(rowPitch)}}
+	com7(d.uploadCL, slotCLCopyTextureRegion, uintptr(unsafe.Pointer(&dstLoc)), 0, 0, 0, uintptr(unsafe.Pointer(&srcLoc)), 0)
+	bar.Transition.StateBefore, bar.Transition.StateAfter = d3d12ResStateCopyDest, d3d12ResStateCommon
+	com3(d.uploadCL, slotCLResourceBarrier, 1, uintptr(unsafe.Pointer(&bar)))
+	_ = com1(d.uploadCL, slotCLClose)
+	com3(d.queue, slotQueueExecuteCommandLists, 1, uintptr(unsafe.Pointer(&d.uploadCL)))
+	d.uploadVal++
+	_ = com3(d.queue, slotQueueSignal, d.uploadFence, uintptr(d.uploadVal))
+	waitFence(d.uploadFence, d.uploadVal)
+	return nil
+}
+
+func (d *Device) Close() {
+	if d == nil || !d.closed.CompareAndSwap(false, true) {
+		return
+	}
+	d.customPSOMu.Lock()
+	for _, p := range d.customPSOs {
+		releaseCOM(p)
+	}
+	clear(d.customPSOs)
+	d.customPSOMu.Unlock()
+	d.psoMu.Lock()
+	for _, s := range d.psoSets {
+		releasePSOSet(s)
+	}
+	clear(d.psoSets)
+	d.psoMu.Unlock()
+	for _, p := range [12]*uintptr{&d.psoScatter, &d.psoCull, &d.psoCullSpans, &d.psoCullScatter, &d.psoROIBlur, &d.cmdSig, &d.rootSig, &d.uploadFence, &d.uploadCL, &d.uploadAlloc, &d.queue, &d.dev} {
+		releaseCOM(*p)
+		*p = 0
+	}
+	if d.dxc != nil {
+		d.dxc.close()
+		d.dxc = nil
+	}
+	releaseCOM(d.adapter)
+	releaseCOM(d.factory)
+	d.adapter, d.factory = 0, 0
+}

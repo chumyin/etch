@@ -1,0 +1,113 @@
+package d3d12
+
+import "structs"
+
+const (
+	maxInFlight          = 3
+	maxTrackedAtlasPages = 8
+	maxBoundTextures     = 48
+	maxTexTableSlots     = 64
+	maxTrackedSwapBufs   = 4
+	defaultStagingBytes  = 64 << 10
+	cbvAlignBytes        = 256
+)
+
+// Frame-slot contiguous descriptor offsets inside the shader-visible CBV_SRV_UAV heap.
+const (
+	heapOffItemsSRV = iota
+	heapOffBoundsSRV
+	heapOffXformsSRV
+	heapOffClipsSRV
+	heapOffParamsSRV
+	heapOffGlyphInstsSRV
+	heapOffGlyphMetricsSRV
+	heapOffCurveShapesSRV
+	heapOffCurveSegsSRV
+	heapOffCurveBandsSRV
+	heapOffCurveIndicesSRV
+	heapOffBrushesSRV
+	heapOffGradStopsSRV
+	heapOffTexSlotMapSRV
+	heapOffTexMetasSRV
+	heapOffTexTableSRV
+	heapOffVisAllSRV
+	heapOffVisOpqSRV
+	heapOffDirtyRectsSRV
+	heapOffSpansSRV
+	heapOffChunksSRV
+	heapOffPatchesSRV
+	heapOffCullCountsUAV
+	heapOffCullOffsetsUAV
+	heapOffVisAllUAV
+	heapOffVisOpqUAV
+	heapOffIndArgsUAV
+	heapOffItemsUAV
+	heapOffBoundsUAV
+	heapOffCountPerSlot
+)
+
+type frameUniformsGPU struct {
+	_                                                    structs.HostLayout
+	ItemCount, SpanCount                                 uint32
+	VPW, VPH, Scale                                      float32
+	DirtyRectCount, PatchCount, ChunkCount               uint32
+	OriginX, OriginY, TargetW, TargetH, DstOffX, DstOffY float32
+	BackdropCount, Pad1                                  uint32
+}
+
+type spanDescGPU struct {
+	_                                       structs.HostLayout
+	FirstItem, ItemCount, ChunkStart, Count uint32
+}
+
+type spanChunkGPU struct {
+	_                                  structs.HostLayout
+	FirstItem, ItemCount, SpanIdx, Pad uint32
+}
+
+type texMetaGPU struct {
+	_                            structs.HostLayout
+	TexIdx, UVTexIdx, Flags, Pad uint32
+	ROIRect                      [4]float32
+}
+
+type groupOpUniformsGPU struct {
+	_                                   structs.HostLayout
+	Rect, AtlasRect, MaskRect           [4]float32
+	ColorFilter                         [4]float32
+	VPW, VPH, Alpha                     float32
+	BlendMode, MaskMode                 uint32
+	DstSlot, SrcSlot, MaskSlot          uint32
+	ScratchW, ScratchH, EffectPad, Pad0 float32
+}
+
+type clearUniformsGPU struct {
+	_                    structs.HostLayout
+	RectDIP, Color       [4]float32
+	VPW, VPH, Pad0, Pad1 float32
+}
+
+type blurParamsGPU struct {
+	_                                 structs.HostLayout
+	ROIOriginPx, SrcSizePx, DstSizePx [2]int32
+	RadiusPx                          float32
+	Pad0                              uint32
+}
+
+// indirectCmdArgsGPU matches the ExecuteIndirect command signature:
+// 1x 32-bit root constant (baseInstance) + D3D12_DRAW_ARGUMENTS (4x uint32).
+type indirectCmdArgsGPU struct {
+	_                     structs.HostLayout
+	BaseInstance          uint32
+	VertexCountPerInst    uint32
+	InstanceCount         uint32
+	StartVertexLocation   uint32
+	StartInstanceLocation uint32
+}
+
+func bool2Int(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
+}
