@@ -1,11 +1,14 @@
 package software
 
 import (
+	"testing"
+
+	"github.com/ekesti/etch/gfx/scene"
 )
 
-
 func TestSoftwareAllBlendModesAndZeroSrcAlphaEdge(t *testing.T) {
-	// Verify every W3C/Porter-Duff BlendMode produces finite, valid premultiplied colors and matches reference formulas.
+	t.Parallel()
+	// Verify every W3C/Porter-Duff BlendMode produces finite, valid premultiplied colors.
 	sr, sg, sb, sa := float32(0.4), float32(0.2), float32(0.1), float32(0.5)
 	dr, dg, db, da := float32(0.2), float32(0.4), float32(0.6), float32(0.8)
 
@@ -15,4 +18,4 @@ func TestSoftwareAllBlendModesAndZeroSrcAlphaEdge(t *testing.T) {
 			t.Fatalf("mode %d produced invalid premul (%v,%v,%v,%v)", mode, or, og, ob, oa)
 		}
 	}
-
+}

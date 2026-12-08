@@ -4,389 +4,143 @@ import (
 	"image"
 	"math"
 
-	"github.com/ekesti/etch/gfx/gpu"
+	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/gfx/scene"
 )
 
-func clampRadius(r, maxR float32) float32 {
-	if r < 0 || maxR <= 0 {
-		return 0
+func unpackItemRadii4(it scene.Item, flags scene.ItemFlags) [4]float32 {
+	if flags&scene.FlagRadii4Packed != 0 {
+		rp := math.Float32bits(it.Extra0)
+		return [4]float32{float32(rp & 0xFF), float32((rp >> 8) & 0xFF), float32((rp >> 16) & 0xFF), float32((rp >> 24) & 0xFF)}
 	}
-	return min(r, maxR)
+	r := max(it.Extra0, 0)
+	return [4]float32{r, r, r, r}
 }
 
-// clampedCornerBands clamps per-corner radii to min(hx, hy) and returns the
-// maximum radius along each box edge (left, right, top, bottom).
-func clampedCornerBands(hx, hy float32, radii [4]float32) (leftR, rightR, topR, botR float32) {
-	maxR := min(hx, hy)
-	rTL := clampRadius(radii[0], maxR)
-	rTR := clampRadius(radii[1], maxR)
-	rBR := clampRadius(radii[2], maxR)
-	rBL := clampRadius(radii[3], maxR)
-	return max(rTL, rBL), max(rTR, rBR), max(rTL, rTR), max(rBL, rBR)
+func itemMaxRadius(it scene.Item, flags scene.ItemFlags) float32 {
+	if flags&scene.FlagRadii4Packed != 0 {
+		r4 := unpackItemRadii4(it, flags)
+		return max(max(r4[0], r4[1]), max(r4[2], r4[3]))
+	}
+	return max(it.Extra0, 0)
 }
 
-func resolveRectColorsAndBorder(p *scene.Primitive, params []scene.ParamEntry, scale float32) (fill, border gpu.ColorF, borderW float32) {
-	fill = gpu.ResolvePrimitiveColor(*p, params)
-	border = gpu.ResolveExtraColor(*p, params)
-	borderW = resolveBorderWidth(p.Extra[0], scale, p.Flags&scene.PrimFlagHairline != 0)
-	if borderW <= 0 {
-		borderW = 0
-		border = gpu.ColorF{}
+func sdRoundedBoxUniform(px, py, hx, hy, r float32) float32 {
+	rr := min(max(r, 0), min(hx, hy))
+	qx, qy := abs32(px)-hx+rr, abs32(py)-hy+rr
+	if qx > 0 && qy > 0 {
+		return float32(math.Sqrt(float64(qx*qx+qy*qy))) - rr
 	}
-	return fill, border, borderW
+	return max(qx, qy) - rr
 }
 
-func (r *Renderer) drawRect(p *scene.Primitive, pl *preparedLayer, params []scene.ParamEntry, brushes []scene.BrushGPU, stops []scene.GradientStopGPU, scale float32) {
-	isGradient := p.Flags&scene.PrimFlagGradient != 0
-	cornerStyle := cornerStyleFromPrimFlags(p.Flags)
-	isPerSide := p.Flags&scene.PrimFlagPerSideBorder != 0
-	isBorderGrad := p.Flags&scene.PrimFlagBorderGradient != 0
-	subStyle := scene.BorderSubStyle(p.AtlasKind)
-	if !isGradient && cornerStyle == cornerCircular && !isPerSide && !isBorderGrad && subStyle == scene.BorderSolid &&
-		pl.axisAligned && pl.clipTier <= scene.ClipScissor && !pl.hasClipChain {
-		r.drawRectAxisAligned(p, pl, params, scale)
-		return
-	}
-	bounds := primitivePixelBounds(p, pl, scale, 1)
-	if bounds.Empty() || bounds.Intersect(r.damageUnion).Empty() {
-		return
-	}
-
-	var fill, border gpu.ColorF
-	var brush, borderBrush scene.BrushGPU
-	hasBrush := false
-	hasBorderBrush := false
-
-	var bt, br, bb, bl, borderW float32
-	isHairline := p.Flags&scene.PrimFlagHairline != 0
-	if isPerSide {
-		bt = resolveBorderWidth(p.Extra[0], scale, isHairline)
-		br = resolveBorderWidth(p.Extra[1], scale, isHairline)
-		bb = resolveBorderWidth(p.Extra[2], scale, isHairline)
-		bl = resolveBorderWidth(p.Extra[3], scale, isHairline)
-	} else {
-		borderW = resolveBorderWidth(p.Extra[0], scale, isHairline)
-	}
-	hasBorder := (isPerSide && (bt+br+bb+bl) > 0) || (!isPerSide && borderW > 0)
-	if !hasBorder {
-		border = gpu.ColorF{}
-	} else if isBorderGrad {
-		if int(p.ExtraParamID) > 0 && int(p.ExtraParamID) < len(brushes) {
-			borderBrush = brushes[p.ExtraParamID]
-			hasBorderBrush = true
+func sdBoxExt(px, py, hx, hy float32, r [4]float32, isSquircle, isBevel bool) float32 {
+	rad := r[0]
+	if px >= 0 {
+		rad = r[2]
+		if py < 0 {
+			rad = r[1]
 		}
-	} else {
-		border = gpu.ResolveExtraColor(*p, params)
-		if border[3] <= 0 {
-			hasBorder = false
-		}
+	} else if py >= 0 {
+		rad = r[3]
 	}
-	if isGradient {
-		if int(p.AuxID) < len(brushes) {
-			brush = brushes[p.AuxID]
-			hasBrush = true
-		}
-		if (!hasBrush || (brush.Flags&scene.BrushFlagMultiStop == 0 && brush.Color0[3] <= 0 && brush.Color1[3] <= 0)) && !hasBorder {
-			return
-		}
-	} else {
-		fill = gpu.ResolvePrimitiveColor(*p, params)
-		if fill[3] <= 0 && !hasBorder {
-			return
-		}
+	rad = min(max(rad, 0), min(hx, hy))
+	qx, qy := abs32(px)-hx+rad, abs32(py)-hy+rad
+	mx, my := max(qx, 0), max(qy, 0)
+	if rad <= 1e-3 {
+		return float32(math.Sqrt(float64(mx*mx+my*my))) + min(max(qx, qy), 0)
 	}
-
-	hx := p.Bounds[2] * 0.5 * scale
-	hy := p.Bounds[3] * 0.5 * scale
-	cxLocal := p.Bounds[0]*scale + hx
-	cyLocal := p.Bounds[1]*scale + hy
-	radii := scaleArr4(p.UVOrRadii, scale)
-
-	inHX := max(hx-(bl+br)*0.5, 0)
-	inHY := max(hy-(bt+bb)*0.5, 0)
-	inCX := cxLocal + (bl-br)*0.5
-	inCY := cyLocal + (bt-bb)*0.5
-
-	invScale := pl.invScale
-	opacity := pl.layer.Opacity
-	ox := r.target.originX
-	is3D := pl.is3D
-	for _, dr := range r.dirtyRects {
-		area := bounds.Intersect(dr)
-		if area.Empty() {
-			continue
-		}
-		for py := area.Min.Y; py < area.Max.Y; py++ {
-			fpy := float32(py) + 0.5
-			row := r.target.rowAt(py)
-			for px := area.Min.X; px < area.Max.X; px++ {
-				fpx := float32(px) + 0.5
-				clipCov := evalPreparedLayerClip(pl, px, py, fpx, fpy) * opacity
-				if clipCov <= 0 {
-					continue
-				}
-				lx, ly, okU := pl.unprojectPx(fpx, fpy)
-				if !okU {
-					continue
-				}
-				dist, aa := pl.sdfBoxAA(lx, ly, fpx, fpy, cxLocal, cyLocal, hx, hy, radii, cornerStyle)
-				covOut := clamp01(0.5 - dist/aa)
-				if covOut <= 0 {
-					continue
-				}
-
-				if isGradient {
-					if hasBrush {
-						fill = evalBrushGradient(brush, stops, lx*invScale, ly*invScale)
-						if fill[3] > 0 {
-							fill[0], fill[1], fill[2] = applyDitherPremulRGBA(fill[0], fill[1], fill[2], fill[3], px, py)
-						}
-					} else {
-						fill = gpu.ColorF{}
-					}
-				}
-
-				var sr, sg, sb, sa float32
-				if hasBorder {
-					if isBorderGrad {
-						if hasBorderBrush {
-							border = evalBrushGradient(borderBrush, stops, lx*invScale, ly*invScale)
-							if border[3] > 0 {
-								border[0], border[1], border[2] = applyDitherPremulRGBA(border[0], border[1], border[2], border[3], px, py)
-							}
-						} else {
-							border = gpu.ColorF{}
-						}
-					}
-					var covIn, wBorder float32
-					if isPerSide {
-						if inHX > 0 && inHY > 0 {
-							dIn := sdPerSideInnerBox(lx-inCX, ly-inCY, inHX, inHY, hx, hy, radii, bt, br, bb, bl, cornerStyle)
-							covIn = clamp01(0.5 - dIn/aa)
-						}
-						wBorder = max(covOut-covIn, 0)
-					} else {
-						if is3D {
-							covIn = clamp01(0.5 - (dist+borderW)/aa)
-						} else {
-							covIn = clamp01(0.5 - (dist + borderW))
-						}
-						wBorder = max(covOut-covIn, 0)
-						switch subStyle {
-						case scene.BorderDouble:
-							bw3 := borderW * (1.0 / 3.0)
-							covOut1 := clamp01(0.5 - (dist+bw3)/aa)
-							covIn2 := clamp01(0.5 - (dist+2.0*bw3)/aa)
-							wBorder = max(covOut-covOut1, 0) + max(covIn2-covIn, 0)
-						case scene.BorderDashed, scene.BorderDotted:
-							sArc := rectPerimeterArc(lx-cxLocal, ly-cyLocal, hx, hy)
-							period := max(p.Extra[1]*scale, borderW*2.0)
-							u := sArc + p.Extra[3]*scale
-							cellC := (float32(math.Floor(float64(u/period))) + 0.5) * period
-							dx := u - cellC
-							if subStyle == scene.BorderDashed {
-								dashW := period * 0.55
-								if p.Extra[2] > 0 {
-									dashW = min(p.Extra[2]*scale, period)
-								}
-								wBorder *= clamp01(0.5 - (abs32(dx)-dashW*0.5)/aa)
-							} else {
-								rDot := borderW * 0.5
-								dy := dist + rDot
-								dotCov := clamp01(0.5 - (float32(math.Hypot(float64(dx), float64(dy)))-rDot)/aa)
-								wBorder = min(covOut, dotCov)
-							}
-						}
-					}
-					bR := border[0] * wBorder
-					bG := border[1] * wBorder
-					bB := border[2] * wBorder
-					bA := border[3] * wBorder
-					fW := max(covOut-bA, 0)
-					sr = bR + fill[0]*fW
-					sg = bG + fill[1]*fW
-					sb = bB + fill[2]*fW
-					sa = bA + fill[3]*fW
-				} else {
-					sr = fill[0] * covOut
-					sg = fill[1] * covOut
-					sb = fill[2] * covOut
-					sa = fill[3] * covOut
-				}
-				blendOverPremul(row[(px-ox)*4:], sr*clipCov, sg*clipCov, sb*clipCov, sa*clipCov)
-			}
-		}
+	boxD := min(max(qx, qy), 0)
+	if isBevel && qx > 0 && qy > 0 {
+		return (mx + my - rad) * 0.70710678
 	}
-}
-
-func (r *Renderer) drawRectAxisAligned(p *scene.Primitive, pl *preparedLayer, params []scene.ParamEntry, scale float32) {
-	if p.Bounds[2] <= 0 || p.Bounds[3] <= 0 {
-		return
-	}
-	wx0 := (p.Bounds[0] + pl.layer.Transform[4]) * scale
-	wy0 := (p.Bounds[1] + pl.layer.Transform[5]) * scale
-	wx1 := wx0 + p.Bounds[2]*scale
-	wy1 := wy0 + p.Bounds[3]*scale
-
-	bounds := image.Rect(
-		int(math.Floor(float64(wx0))),
-		int(math.Floor(float64(wy0))),
-		int(math.Ceil(float64(wx1))),
-		int(math.Ceil(float64(wy1))),
-	).Intersect(pl.scissorRect)
-	if bounds.Empty() || bounds.Intersect(r.damageUnion).Empty() {
-		return
-	}
-
-	fill, border, borderW := resolveRectColorsAndBorder(p, params, scale)
-	if fill[3] <= 0 && border[3] <= 0 {
-		return
-	}
-
-	hx := p.Bounds[2] * 0.5 * scale
-	hy := p.Bounds[3] * 0.5 * scale
-	cxWorld := wx0 + hx
-	cyWorld := wy0 + hy
-	radii := scaleArr4(p.UVOrRadii, scale)
-	leftR, rightR, topR, botR := clampedCornerBands(hx, hy, radii)
-
-	opacity := pl.layer.Opacity
-	hasFill := fill[3] > 0
-	sr := fill[0] * opacity
-	sg := fill[1] * opacity
-	sb := fill[2] * opacity
-	sa := fill[3] * opacity
-	opaque := hasFill && sa >= 1
-	uR, uG, uB := toUint8(sr), toUint8(sg), toUint8(sb)
-
-	intY0 := int(math.Ceil(float64(wy0 + borderW)))
-	intY1 := int(math.Floor(float64(wy1 - borderW)))
-	ox := r.target.originX
-
-	for _, dr := range r.dirtyRects {
-		area := bounds.Intersect(dr)
-		if area.Empty() {
-			continue
-		}
-		spanClipMinY := max(area.Min.Y, intY0)
-		spanClipMaxY := min(area.Max.Y, intY1)
-		var firstRow []byte
-
-		for py := area.Min.Y; py < area.Max.Y; py++ {
-			fpy := float32(py) + 0.5
-			row := r.target.rowAt(py)
-
-			innerX0, innerX1 := area.Max.X, area.Min.X
-			if py >= spanClipMinY && py < spanClipMaxY {
-				ix0, ix1 := aaInteriorSpanX(area, fpy, wx0, wx1, wy0, wy1, leftR, rightR, topR, botR, borderW)
-				if ix0 < ix1 {
-					innerX0, innerX1 = ix0, ix1
-					if hasFill {
-						dstSpan := row[(ix0-ox)*4 : (ix1-ox)*4]
-						if opaque {
-							if len(firstRow) >= len(dstSpan) {
-								copy(dstSpan, firstRow[:len(dstSpan)])
-							} else {
-								fillSpanOpaqueRGBA(dstSpan, uR, uG, uB)
-								firstRow = dstSpan
-							}
-						} else {
-							blendSpanPremulRGBA(dstSpan, sr, sg, sb, sa)
-						}
-					}
-				}
-			}
-
-			// Exact analytical edges outside the pure-interior span.
-			if innerX0 >= innerX1 {
-				drawRectEdgesRange(row, ox, area.Min.X, area.Max.X, fpy, cxWorld, cyWorld, hx, hy, radii, fill, border, borderW, opacity)
-			} else {
-				if area.Min.X < innerX0 {
-					drawRectEdgesRange(row, ox, area.Min.X, innerX0, fpy, cxWorld, cyWorld, hx, hy, radii, fill, border, borderW, opacity)
-				}
-				if innerX1 < area.Max.X {
-					drawRectEdgesRange(row, ox, innerX1, area.Max.X, fpy, cxWorld, cyWorld, hx, hy, radii, fill, border, borderW, opacity)
-				}
-			}
-		}
-	}
-}
-
-func drawRectEdgesRange(
-	row []byte,
-	originX, xStart, xEnd int,
-	fpy, cxWorld, cyWorld, hx, hy float32,
-	radii [4]float32,
-	fill, border gpu.ColorF,
-	borderW, opacity float32,
-) {
-	hasBorder := borderW > 0
-	dy := fpy - cyWorld
-	absDy := abs32(dy)
-	maxRad := min(hx, hy)
-	var radL, radR float32
-	if dy < 0 {
-		radL = min(max(radii[0], 0), maxRad)
-		radR = min(max(radii[1], 0), maxRad)
-	} else {
-		radL = min(max(radii[3], 0), maxRad)
-		radR = min(max(radii[2], 0), maxRad)
-	}
-	fR := fill[0] * opacity
-	fG := fill[1] * opacity
-	fB := fill[2] * opacity
-	fA := fill[3] * opacity
-	opaqueFill := !hasBorder && fA >= 1
-	uR, uG, uB := toUint8(fR), toUint8(fG), toUint8(fB)
-
-	for px := xStart; px < xEnd; px++ {
-		dx := float32(px) + 0.5 - cxWorld
-		rad := radL
-		if dx >= 0 {
-			rad = radR
-		}
-		qx := abs32(dx) - hx + rad
-		qy := absDy - hy + rad
-		var dist float32
+	if isSquircle {
 		if qx > 0 && qy > 0 {
-			dist = float32(math.Sqrt(float64(qx*qx+qy*qy))) - rad
-		} else {
-			dist = max(qx, qy) - rad
+			ux, uy := float64(mx/rad), float64(my/rad)
+			return float32(math.Pow(ux*ux*ux*ux+uy*uy*uy*uy, 0.25))*rad + boxD - rad
 		}
-		if dist >= 0.5 {
-			continue
+		return boxD - rad
+	}
+	return float32(math.Sqrt(float64(mx*mx+my*my))) + boxD - rad
+}
+
+func evalItemBoxSDF(it scene.Item, flags scene.ItemFlags, lx, ly float32) float32 {
+	hsX, hsY := it.Geom[2]*0.5, it.Geom[3]*0.5
+	px, py := (lx-it.Geom[0])-hsX, (ly-it.Geom[1])-hsY
+	if flags&(scene.FlagRadii4Packed|scene.FlagSquircle|scene.FlagBevel) == 0 {
+		return sdRoundedBoxUniform(px, py, hsX, hsY, it.Extra0)
+	}
+	return sdBoxExt(px, py, hsX, hsY, unpackItemRadii4(it, flags), flags&scene.FlagSquircle != 0, flags&scene.FlagBevel != 0)
+}
+
+func evalPixelClipAndLocal(sc *scene.GPUScene, tgt *renderTarget, xf scene.TransformGPU, clipIdx int32, zB float32, px, py int, invScale, scale float32) (lx, ly, clipCov float32, ok bool) {
+	if zB > tgt.depth[tgt.depthIndex(px, py)] {
+		return 0, 0, 0, false
+	}
+	wx, wy := (float32(px)+0.5)*invScale, (float32(py)+0.5)*invScale
+	clipCov = 1.0
+	if clipIdx >= 0 {
+		clipCov = evalClipChain(wx, wy, clipIdx, sc.Clips, sc.Transforms, scale)
+		if clipCov <= 0 {
+			return 0, 0, 0, false
 		}
-		dst := row[(px-originX)*4:]
-		if !hasBorder {
-			if dist <= -0.5 {
-				if opaqueFill {
-					_ = dst[3]
-					dst[0] = uR
-					dst[1] = uG
-					dst[2] = uB
-					dst[3] = 255
-				} else {
-					blendOverPremul(dst, fR, fG, fB, fA)
-				}
+	}
+	lx, ly, okU := unprojectDIP(xf, wx, wy)
+	return lx, ly, clipCov, okU
+}
+
+func itemPixelBounds(it scene.Item, xf scene.TransformGPU, padLocal, scale float32, tRect image.Rectangle) image.Rectangle {
+	if it.Geom[2] <= 0 || it.Geom[3] <= 0 {
+		return image.Rectangle{}
+	}
+	return projectLocalToPixelRect(xf, geom.RectF{
+		X: float64(it.Geom[0] - padLocal), Y: float64(it.Geom[1] - padLocal),
+		W: float64(it.Geom[2] + 2*padLocal), H: float64(it.Geom[3] + 2*padLocal),
+	}, scale, tRect)
+}
+
+func (r *Renderer) drawRect(sc *scene.GPUScene, tgt *renderTarget, it scene.Item, xf scene.TransformGPU, flags scene.ItemFlags, paramID scene.ParamID, zB, scale float32) {
+	bounds := itemPixelBounds(it, xf, 1.5*xf.InvScaleMax, scale, tgt.rect())
+	fill, bw := resolveItemColor(it, flags, paramID, sc.Params), max(it.Param[0], 0)
+	if bounds.Empty() || (fill[3] <= 0 && bw <= 0) {
+		return
+	}
+	var border [4]float32
+	if bw > 0 {
+		ba := fill[3]
+		if ba <= 0 {
+			ba = clamp01(max(it.Param[1], max(it.Param[2], it.Param[3])))
+		}
+		border = [4]float32{it.Param[1], it.Param[2], it.Param[3], ba}
+	}
+	dashed, pxScale, invScale, ox := flags&scene.FlagBorderDashed != 0, scale/max(xf.InvScaleMax, 1e-4), 1.0/scale, tgt.originX
+	cx, cy := it.Geom[0]+it.Geom[2]*0.5, it.Geom[1]+it.Geom[3]*0.5
+	for py := bounds.Min.Y; py < bounds.Max.Y; py++ {
+		row := tgt.rowAt(py)
+		for px := bounds.Min.X; px < bounds.Max.X; px++ {
+			lx, ly, clipCov, ok := evalPixelClipAndLocal(sc, tgt, xf, it.ClipIdx, zB, px, py, invScale, scale)
+			if !ok {
 				continue
 			}
-			covOut := 0.5 - dist
-			blendOverPremul(dst, fR*covOut, fG*covOut, fB*covOut, fA*covOut)
-			continue
+			d := evalItemBoxSDF(it, flags, lx, ly)
+			outerCov := clamp01(0.5 - d*pxScale)
+			if outerCov <= 0 {
+				continue
+			}
+			sr, sg, sb, sa := fill[0]*outerCov, fill[1]*outerCov, fill[2]*outerCov, fill[3]*outerCov
+			if bw > 0 {
+				innerCov := clamp01(0.5 - (d+bw)*pxScale)
+				bc := border
+				if dashed && math.Sin(float64(((lx-cx)+(ly-cy))*0.45)) < 0 {
+					bc = [4]float32{}
+				}
+				invIn := 1.0 - innerCov
+				sr, sg, sb, sa = (bc[0]*invIn+fill[0]*innerCov)*outerCov, (bc[1]*invIn+fill[1]*innerCov)*outerCov, (bc[2]*invIn+fill[2]*innerCov)*outerCov, (bc[3]*invIn+fill[3]*innerCov)*outerCov
+			}
+			if sr, sg, sb, sa = sr*clipCov, sg*clipCov, sb*clipCov, sa*clipCov; sa > 0 || sr > 0 || sg > 0 || sb > 0 {
+				blendOverPremul(row[(px-ox)*4:], sr, sg, sb, sa)
+				tgt.depth[tgt.depthIndex(px, py)] = zB
+			}
 		}
-		covOut := min(0.5-dist, 1)
-		covIn := clamp01(0.5 - (dist + borderW))
-		wBorder := max(covOut-covIn, 0)
-		bR := border[0] * wBorder
-		bG := border[1] * wBorder
-		bB := border[2] * wBorder
-		bA := border[3] * wBorder
-		fW := max(covOut-bA, 0)
-		sr := (bR + fill[0]*fW) * opacity
-		sg := (bG + fill[1]*fW) * opacity
-		sb := (bB + fill[2]*fW) * opacity
-		sa := (bA + fill[3]*fW) * opacity
-		blendOverPremul(dst, sr, sg, sb, sa)
 	}
 }

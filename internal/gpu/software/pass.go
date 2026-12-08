@@ -4,27 +4,337 @@ import (
 	"image"
 	"math"
 
+	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/gfx/gpu"
 	"github.com/ekesti/etch/gfx/scene"
 )
 
+func (r *Renderer) prepareSceneWorkingSlices(sc *scene.GPUScene, hasScatter bool) []scene.Item {
+	if !hasScatter && len(sc.Patches) == 0 {
+		return sc.Items
+	}
+	if cap(r.itemsBuf) < len(sc.Items) {
+		r.itemsBuf = make([]scene.Item, len(sc.Items))
+	} else {
+		r.itemsBuf = r.itemsBuf[:len(sc.Items)]
+	}
+	copy(r.itemsBuf, sc.Items)
+	for _, p := range sc.Patches {
+		if slot := int(p.Slot); slot < len(r.itemsBuf) && p.Flags&uint32(scene.PatchClear) != 0 {
+			r.itemsBuf[slot] = scene.Item{}
+		} else if slot < len(r.itemsBuf) && p.Flags&uint32(scene.PatchItem) != 0 {
+			r.itemsBuf[slot] = p.Item
+		}
+	}
+	return r.itemsBuf
+}
+
+func (r *Renderer) executePlan(sc *scene.GPUScene, plan *gpu.RDGPlan, res gpu.Resources, scale float32, stats *gpu.FrameStats) {
+	if cap(r.targets) < len(plan.Targets) {
+		r.targets = make([]renderTarget, len(plan.Targets))
+	} else {
+		r.targets = r.targets[:len(plan.Targets)]
+	}
+	for i := range r.targets {
+		r.targets[i].active = false
+	}
+	r.layerStack, r.roiTargets = r.layerStack[:0], r.roiTargets[:0]
+
+	hasScatter := false
+	for i := range plan.Passes {
+		if plan.Passes[i].Kind == gpu.RDGPassScatterPatch {
+			hasScatter = true
+			break
+		}
+	}
+	items := r.prepareSceneWorkingSlices(sc, hasScatter)
+	for i := range plan.Passes {
+		pass := plan.Passes[i]
+		switch pass.Kind {
+		case gpu.RDGPassLayerPush:
+			r.resolvePassTarget(sc, plan, pass, scale)
+		case gpu.RDGPassMainRender:
+			if tgt := r.resolvePassTarget(sc, plan, pass, scale); tgt != nil && tgt.width > 0 && tgt.height > 0 {
+				r.execMainRender(sc, items, pass, tgt, res, scale, stats)
+			}
+		case gpu.RDGPassLayerPop, gpu.RDGPassScratchGroup:
+			r.execLayerPop(sc, pass)
+		case gpu.RDGPassComputeROIBlur:
+			r.execComputeROIBlur(plan, pass, scale)
+			stats.BlurPasses++
+		case gpu.RDGPassExport:
+			r.execExport(sc, plan, pass, scale)
+		}
+	}
+}
+
+func (r *Renderer) activeTarget() *renderTarget {
+	for i := len(r.layerStack) - 1; i >= 0; i-- {
+		if idx := int(r.layerStack[i]); idx >= 0 && idx < len(r.targets) && r.targets[idx].active {
+			return &r.targets[idx]
+		}
+	}
+	return &r.mainTarget
+}
+
+func (r *Renderer) passROI(sc *scene.GPUScene, plan *gpu.RDGPlan, pass gpu.RDGPass) geom.RectF {
+	if pass.CopyROI.W > 0 && pass.CopyROI.H > 0 {
+		return pass.CopyROI
+	}
+	if pass.LayerOpIdx >= 0 && int(pass.LayerOpIdx) < len(sc.LayerOps) {
+		b, vp := sc.LayerOps[pass.LayerOpIdx].Bounds, r.mainTarget.roi
+		if x0, y0, x1, y1 := max(b.X, vp.X), max(b.Y, vp.Y), min(b.X+b.W, vp.X+vp.W), min(b.Y+b.H, vp.Y+vp.H); x1 > x0 && y1 > y0 {
+			return geom.RectF{X: x0, Y: y0, W: x1 - x0, H: y1 - y0}
+		}
+	}
+	if pass.TargetIdx >= 0 && int(pass.TargetIdx) < len(plan.Targets) {
+		return plan.Targets[pass.TargetIdx].TempSlotRect
+	}
+	return geom.RectF{}
+}
+
+func (r *Renderer) resolvePassTarget(sc *scene.GPUScene, plan *gpu.RDGPlan, pass gpu.RDGPass, scale float32) *renderTarget {
+	if pass.TargetIdx < 0 {
+		return &r.mainTarget
+	}
+	if int(pass.TargetIdx) >= len(r.targets) {
+		return nil
+	}
+	rt := &r.targets[pass.TargetIdx]
+	if !rt.active {
+		desc, roi := plan.Targets[pass.TargetIdx], r.passROI(sc, plan, pass)
+		ox, oy := resolveROIPixelOrigin(roi, scale)
+		rt.ensure(int(desc.Width), int(desc.Height), ox, oy, roi, true)
+		rt.clear([4]float32{}, true)
+	}
+	if len(r.layerStack) == 0 || r.layerStack[len(r.layerStack)-1] != pass.TargetIdx {
+		r.layerStack = append(r.layerStack, pass.TargetIdx)
+	}
+	return rt
+}
+
+func (r *Renderer) execMainRender(sc *scene.GPUScene, items []scene.Item, pass gpu.RDGPass, tgt *renderTarget, res gpu.Resources, scale float32, stats *gpu.FrameStats) {
+	total := uint32(len(items))
+	if total == 0 {
+		return
+	}
+	if len(sc.Spans) == 0 {
+		if pass.SpanStart == 0 {
+			r.execSpan(sc, items, tgt, res, 0, total, total, scale, stats)
+		}
+		return
+	}
+	endSpan := min(pass.SpanStart+pass.SpanCount, uint32(len(sc.Spans)))
+	for sIdx := pass.SpanStart; sIdx < endSpan; sIdx++ {
+		sp := sc.Spans[sIdx]
+		first := min(sp.FirstItem, total)
+		if count := min(sp.ItemCount, total-first); count > 0 {
+			r.execSpan(sc, items, tgt, res, first, count, total, scale, stats)
+		}
+	}
+}
+
+func (r *Renderer) execSpan(sc *scene.GPUScene, items []scene.Item, tgt *renderTarget, res gpu.Resources, first, count, total uint32, scale float32, stats *gpu.FrameStats) {
+	tRect, invScale := tgt.rect(), 1.0/scale
+	// Pass A: Early-Z opaque inset pre-depth using 0.25-step bias (ADR-006).
+	for seq := first; seq < first+count; seq++ {
+		it := items[seq]
+		xfIdx, flags := scene.UnpackXFFlags(it.XFFlags)
+		if flags&scene.FlagOpaqueRect == 0 || it.ClipIdx != scene.ClipNone {
+			continue
+		}
+		xf, ok := resolveTransform(sc.Transforms, xfIdx)
+		if !ok {
+			continue
+		}
+		inset := float32(math.Ceil(float64(itemMaxRadius(it, flags)))) + 1.5*xf.InvScaleMax
+		ix0, iy0, ix1, iy1 := it.Geom[0]+inset, it.Geom[1]+inset, it.Geom[0]+it.Geom[2]-inset, it.Geom[1]+it.Geom[3]-inset
+		if ix1 <= ix0 || iy1 <= iy0 {
+			continue
+		}
+		bounds := projectLocalToPixelRect(xf, geom.RectF{X: float64(ix0), Y: float64(iy0), W: float64(ix1 - ix0), H: float64(iy1 - iy0)}, scale, tRect)
+		zA := scene.PassADepth(seq, total)
+		for py := bounds.Min.Y; py < bounds.Max.Y; py++ {
+			wy := (float32(py) + 0.5) * invScale
+			for px := bounds.Min.X; px < bounds.Max.X; px++ {
+				if lx, ly, okU := unprojectDIP(xf, (float32(px)+0.5)*invScale, wy); okU && lx >= ix0 && lx <= ix1 && ly >= iy0 && ly <= iy1 {
+					if idx := tgt.depthIndex(px, py); zA < tgt.depth[idx] {
+						tgt.depth[idx] = zA
+					}
+				}
+			}
+		}
+	}
+	// Pass B: painter's-order fragment evaluation testing z_B <= depthBuf.
+	for seq := first; seq < first+count; seq++ {
+		it := items[seq]
+		kind, paramID, aux := scene.UnpackItemKind(it.Kind)
+		xfIdx, flags := scene.UnpackXFFlags(it.XFFlags)
+		xf, ok := resolveTransform(sc.Transforms, xfIdx)
+		if !ok {
+			continue
+		}
+		zB := scene.PassBDepth(seq, total)
+		stats.Draws++
+		if kind != scene.KindGlyphRun {
+			stats.Instances++
+		}
+		switch kind {
+		case scene.KindRect:
+			r.drawRect(sc, tgt, it, xf, flags, paramID, zB, scale)
+		case scene.KindGradient:
+			r.drawGradient(sc, tgt, it, xf, flags, paramID, zB, scale)
+		case scene.KindShadow:
+			r.drawShadow(sc, tgt, it, xf, flags, paramID, zB, scale)
+		case scene.KindGlyph:
+			r.drawGlyph(sc, tgt, it, xf, flags, paramID, aux, zB, res, scale)
+		case scene.KindGlyphRun:
+			r.drawGlyphRun(sc, tgt, it, xf, flags, paramID, zB, res, scale, stats)
+		case scene.KindBezier:
+			r.drawBezier(sc, tgt, it, xf, flags, paramID, zB, scale)
+		case scene.KindCurve:
+			r.drawCurve(sc, tgt, it, xf, flags, paramID, zB, scale)
+		case scene.KindImage:
+			r.drawImage(sc, tgt, it, xf, flags, paramID, aux, zB, res, scale)
+		case scene.KindBackdrop:
+			r.drawBackdrop(sc, tgt, it, xf, flags, paramID, aux, zB, scale)
+		case scene.KindCustom:
+			stats.CustomDraws++
+			r.drawCustom(sc, tgt, it, xf, flags, paramID, aux, zB, res, scale)
+		}
+	}
+}
+
+func (r *Renderer) execLayerPop(sc *scene.GPUScene, pass gpu.RDGPass) {
+	if n := len(r.layerStack); n > 0 && r.layerStack[n-1] == pass.TargetIdx {
+		r.layerStack = r.layerStack[:n-1]
+	}
+	if pass.TargetIdx < 0 || int(pass.TargetIdx) >= len(r.targets) {
+		return
+	}
+	op := scene.LayerOp{Opacity: 1}
+	if pass.LayerOpIdx >= 0 && int(pass.LayerOpIdx) < len(sc.LayerOps) {
+		op = sc.LayerOps[pass.LayerOpIdx]
+		if op.Kind == scene.LayerOpMaskBegin {
+			return
+		}
+	}
+	src, dst := &r.targets[pass.TargetIdx], r.activeTarget()
+	if !src.active {
+		return
+	}
+	area := src.rect().Intersect(dst.rect())
+	var maskTgt *renderTarget
+	var mRect image.Rectangle
+	if pass.Mask != scene.MaskNone && pass.SecondaryTargetIdx >= 0 && int(pass.SecondaryTargetIdx) < len(r.targets) && r.targets[pass.SecondaryTargetIdx].active {
+		maskTgt = &r.targets[pass.SecondaryTargetIdx]
+		mRect = maskTgt.rect()
+	}
+	alpha := clamp01(op.Opacity)
+	for py := area.Min.Y; py < area.Max.Y; py++ {
+		sRow, dRow := src.rowAt(py), dst.rowAt(py)
+		var mRow []byte
+		if maskTgt != nil && py >= mRect.Min.Y && py < mRect.Max.Y {
+			mRow = maskTgt.rowAt(py)
+		}
+		for px := area.Min.X; px < area.Max.X; px++ {
+			so := (px - src.originX) * 4
+			sr, sg, sb, sa := float32(sRow[so+0])*inv255*alpha, float32(sRow[so+1])*inv255*alpha, float32(sRow[so+2])*inv255*alpha, float32(sRow[so+3])*inv255*alpha
+			if pass.Mask != scene.MaskNone {
+				mc := float32(0)
+				if mRow != nil && px >= mRect.Min.X && px < mRect.Max.X {
+					mo := (px - maskTgt.originX) * 4
+					switch pass.Mask {
+					case scene.MaskAlpha:
+						mc = float32(mRow[mo+3]) * inv255
+					case scene.MaskLuminance:
+						mc = (0.2126*float32(mRow[mo+0]) + 0.7152*float32(mRow[mo+1]) + 0.0722*float32(mRow[mo+2])) * inv255
+					case scene.MaskInvertedAlpha:
+						mc = 1.0 - float32(mRow[mo+3])*inv255
+					}
+				} else if pass.Mask == scene.MaskInvertedAlpha {
+					mc = 1.0
+				}
+				sr, sg, sb, sa = sr*mc, sg*mc, sb*mc, sa*mc
+			}
+			sr, sg, sb = applyColorFilterPremul(sr, sg, sb, sa, op.ColorFilter)
+			if pass.Blend == scene.BlendNormal && sa <= 0 && sr <= 0 && sg <= 0 && sb <= 0 {
+				continue
+			}
+			do := (px - dst.originX) * 4
+			or, og, ob, oa := evalBlendMode(pass.Blend, sr, sg, sb, sa,
+				float32(dRow[do+0])*inv255, float32(dRow[do+1])*inv255, float32(dRow[do+2])*inv255, float32(dRow[do+3])*inv255)
+			dRow[do+0], dRow[do+1], dRow[do+2], dRow[do+3] = toUint8(or), toUint8(og), toUint8(ob), toUint8(oa)
+		}
+	}
+}
+
+func (r *Renderer) execExport(sc *scene.GPUScene, plan *gpu.RDGPlan, pass gpu.RDGPass, scale float32) {
+	if pass.TargetIdx < 0 || int(pass.TargetIdx) >= len(plan.Targets) {
+		return
+	}
+	desc := plan.Targets[pass.TargetIdx]
+	if desc.ExportID == 0 {
+		return
+	}
+	expRT := r.exportRTs[desc.ExportID]
+	if expRT == nil {
+		expRT = &renderTarget{}
+		r.exportRTs[desc.ExportID] = expRT
+	}
+	roi := r.passROI(sc, plan, pass)
+	ox, oy := resolveROIPixelOrigin(roi, scale)
+	expRT.ensure(int(desc.Width), int(desc.Height), ox, oy, roi, false)
+	src := r.activeTarget()
+	copyTargetRectClampedRGBA(expRT.buf, expRT.stride, src, ox, oy, expRT.width, expRT.height)
+	if pass.LayerOpIdx >= 0 && int(pass.LayerOpIdx) < len(sc.LayerOps) && sc.LayerOps[pass.LayerOpIdx].ExportOnly {
+		cr := expRT.rect().Intersect(src.rect())
+		for py := cr.Min.Y; py < cr.Max.Y; py++ {
+			clear(src.rowAt(py)[(cr.Min.X-src.originX)*4 : (cr.Max.X-src.originX)*4])
+		}
+	}
+}
+
+func evalClipChain(wx, wy float32, clipIdx int32, clips []scene.ClipNode, xforms []scene.TransformGPU, scale float32) float32 {
+	if clipIdx < 0 {
+		return 1.0
+	}
+	cov, idx := float32(1.0), clipIdx
+	for depth := 0; depth < 32 && idx >= 0 && int(idx) < len(clips); depth++ {
+		cn := clips[idx]
+		xf, ok := resolveTransform(xforms, uint16(cn.XFIdx))
+		if !ok {
+			return 0
+		}
+		lx, ly, okU := unprojectDIP(xf, wx, wy)
+		if !okU {
+			return 0
+		}
+		pxScale, hsX, hsY := scale/max(xf.InvScaleMax, 1e-4), cn.Rect[2]*0.5, cn.Rect[3]*0.5
+		px, py := (lx-cn.Rect[0])-hsX, (ly-cn.Rect[1])-hsY
+		d := sdBoxExt(px, py, hsX, hsY, cn.Radii, cn.Flags&uint32(scene.ClipFlagSquircle) != 0, cn.Flags&uint32(scene.ClipFlagBevel) != 0)
+		if cn.Flags&uint32(scene.ClipFlagSquircle|scene.ClipFlagBevel) == 0 && cn.Flags&uint32(scene.ClipFlagUniform) != 0 {
+			d = sdRoundedBoxUniform(px, py, hsX, hsY, cn.Radii[0])
+		}
+		cov *= clamp01(0.5 - d*pxScale)
+		if cov <= 0.001 {
+			return 0
+		}
+		idx = cn.ParentIdx
+	}
+	return cov
+}
 
 func applyColorFilterPremul(r, g, b, a float32, cf [4]float32) (float32, float32, float32) {
 	if cf[3] == 0 || a <= 1e-6 {
 		return r, g, b
 	}
 	invA := 1.0 / a
-	rr := r * invA
-	gg := g * invA
-	bb := b * invA
+	rr, gg, bb := r*invA, g*invA, b*invA
 	lum := 0.2126*rr + 0.7152*gg + 0.0722*bb
 	aF, beta, gamma := cf[0], cf[1], cf[2]
-	outR := clamp01(rr*aF+lum*beta+gamma) * a
-	outG := clamp01(gg*aF+lum*beta+gamma) * a
-	outB := clamp01(bb*aF+lum*beta+gamma) * a
-	return outR, outG, outB
+	return clamp01(rr*aF+lum*beta+gamma) * a, clamp01(gg*aF+lum*beta+gamma) * a, clamp01(bb*aF+lum*beta+gamma) * a
 }
-
 
 func evalBlendMode(mode scene.BlendMode, sr, sg, sb, sa, dr, dg, db, da float32) (or, og, ob, oa float32) {
 	switch mode {
@@ -41,62 +351,40 @@ func evalBlendMode(mode scene.BlendMode, sr, sg, sb, sa, dr, dg, db, da float32)
 		invDA := 1.0 - da
 		return sr * invDA, sg * invDA, sb * invDA, sa * invDA
 	}
-
-	var csr, csg, csb float32
+	var csr, csg, csb, cbr, cbg, cbb float32
 	if sa > 1e-6 {
 		invS := 1.0 / sa
-		csr = clamp01(sr * invS)
-		csg = clamp01(sg * invS)
-		csb = clamp01(sb * invS)
+		csr, csg, csb = clamp01(sr*invS), clamp01(sg*invS), clamp01(sb*invS)
 	}
-	var cbr, cbg, cbb float32
 	if da > 1e-6 {
 		invD := 1.0 / da
-		cbr = clamp01(dr * invD)
-		cbg = clamp01(dg * invD)
-		cbb = clamp01(db * invD)
+		cbr, cbg, cbb = clamp01(dr*invD), clamp01(dg*invD), clamp01(db*invD)
 	}
-
 	var br, bg, bb float32
+	setSat := func(r, g, b, s float32) (float32, float32, float32) {
+		c := [3]float32{r, g, b}
+		i0, i1, i2 := 0, 1, 2
+		if c[i0] > c[i1] {
+			i0, i1 = i1, i0
+		}
+		if c[i1] > c[i2] {
+			i1, i2 = i2, i1
+		}
+		if c[i0] > c[i1] {
+			i0, i1 = i1, i0
+		}
+		if c[i2] > c[i0] {
+			c[i1], c[i2] = ((c[i1]-c[i0])*s)/(c[i2]-c[i0]), s
+		} else {
+			c[i1], c[i2] = 0, 0
+		}
+		c[i0] = 0
+		return c[0], c[1], c[2]
+	}
 	switch mode {
-	case scene.BlendMultiply:
-		br, bg, bb = cbr*csr, cbg*csg, cbb*csb
-	case scene.BlendScreen:
-		br = cbr + csr - cbr*csr
-		bg = cbg + csg - cbg*csg
-		bb = cbb + csb - cbb*csb
-	case scene.BlendOverlay:
-		br = blendHardLightCh(csr, cbr)
-		bg = blendHardLightCh(csg, cbg)
-		bb = blendHardLightCh(csb, cbb)
-	case scene.BlendDarken:
-		br, bg, bb = min(cbr, csr), min(cbg, csg), min(cbb, csb)
-	case scene.BlendLighten:
-		br, bg, bb = max(cbr, csr), max(cbg, csg), max(cbb, csb)
-	case scene.BlendColorDodge:
-		br = blendColorDodgeCh(cbr, csr)
-		bg = blendColorDodgeCh(cbg, csg)
-		bb = blendColorDodgeCh(cbb, csb)
-	case scene.BlendColorBurn:
-		br = blendColorBurnCh(cbr, csr)
-		bg = blendColorBurnCh(cbg, csg)
-		bb = blendColorBurnCh(cbb, csb)
-	case scene.BlendHardLight:
-		br = blendHardLightCh(cbr, csr)
-		bg = blendHardLightCh(cbg, csg)
-		bb = blendHardLightCh(cbb, csb)
-	case scene.BlendSoftLight:
-		br = blendSoftLightCh(cbr, csr)
-		bg = blendSoftLightCh(cbg, csg)
-		bb = blendSoftLightCh(cbb, csb)
-	case scene.BlendDifference:
-		br = abs32(cbr - csr)
-		bg = abs32(cbg - csg)
-		bb = abs32(cbb - csb)
-	case scene.BlendExclusion:
-		br = cbr + csr - 2*cbr*csr
-		bg = cbg + csg - 2*cbg*csg
-		bb = cbb + csb - 2*cbb*csb
+	case scene.BlendMultiply, scene.BlendScreen, scene.BlendOverlay, scene.BlendDarken, scene.BlendLighten,
+		scene.BlendColorDodge, scene.BlendColorBurn, scene.BlendHardLight, scene.BlendSoftLight, scene.BlendDifference, scene.BlendExclusion:
+		br, bg, bb = blendSepCh(mode, cbr, csr), blendSepCh(mode, cbg, csg), blendSepCh(mode, cbb, csb)
 	case scene.BlendHue:
 		sr0, sg0, sb0 := setSat(csr, csg, csb, sat(cbr, cbg, cbb))
 		br, bg, bb = setLum(sr0, sg0, sb0, lum(cbr, cbg, cbb))
@@ -110,109 +398,74 @@ func evalBlendMode(mode scene.BlendMode, sr, sg, sb, sa, dr, dg, db, da float32)
 	default:
 		br, bg, bb = csr, csg, csb
 	}
-
-	sada := sa * da
-	invSA := 1.0 - sa
-	invDA := 1.0 - da
-	or = invSA*dr + invDA*sr + sada*br
-	og = invSA*dg + invDA*sg + sada*bg
-	ob = invSA*db + invDA*sb + sada*bb
-	oa = sa + da - sada
-	return or, og, ob, oa
+	sada, invSA, invDA := sa*da, 1.0-sa, 1.0-da
+	return invSA*dr + invDA*sr + sada*br, invSA*dg + invDA*sg + sada*bg, invSA*db + invDA*sb + sada*bb, sa + da - sada
 }
 
-func blendHardLightCh(cb, cs float32) float32 {
-	if cs <= 0.5 {
-		return 2 * cb * cs
+func blendSepCh(mode scene.BlendMode, cb, cs float32) float32 {
+	switch mode {
+	case scene.BlendMultiply:
+		return cb * cs
+	case scene.BlendScreen:
+		return cb + cs - cb*cs
+	case scene.BlendOverlay:
+		return blendSepCh(scene.BlendHardLight, cs, cb)
+	case scene.BlendDarken:
+		return min(cb, cs)
+	case scene.BlendLighten:
+		return max(cb, cs)
+	case scene.BlendColorDodge:
+		if cb <= 0 {
+			return 0
+		}
+		if cs >= 1 {
+			return 1
+		}
+		return min(1, cb/(1-cs))
+	case scene.BlendColorBurn:
+		if cb >= 1 {
+			return 1
+		}
+		if cs <= 0 {
+			return 0
+		}
+		return 1 - min(1, (1-cb)/cs)
+	case scene.BlendHardLight:
+		if cs <= 0.5 {
+			return 2 * cb * cs
+		}
+		return 1 - 2*(1-cb)*(1-cs)
+	case scene.BlendSoftLight:
+		if cs <= 0.5 {
+			return cb - (1-2*cs)*cb*(1-cb)
+		}
+		d := float32(math.Sqrt(float64(cb)))
+		if cb <= 0.25 {
+			d = ((16*cb-12)*cb + 4) * cb
+		}
+		return cb + (2*cs-1)*(d-cb)
+	case scene.BlendDifference:
+		return abs32(cb - cs)
+	case scene.BlendExclusion:
+		return cb + cs - 2*cb*cs
 	}
-	return 1 - 2*(1-cb)*(1-cs)
+	return cs
 }
 
-func blendColorDodgeCh(cb, cs float32) float32 {
-	if cb <= 0 {
-		return 0
-	}
-	if cs >= 1 {
-		return 1
-	}
-	return min(1, cb/(1-cs))
-}
-
-func blendColorBurnCh(cb, cs float32) float32 {
-	if cb >= 1 {
-		return 1
-	}
-	if cs <= 0 {
-		return 0
-	}
-	return 1 - min(1, (1-cb)/cs)
-}
-
-func blendSoftLightCh(cb, cs float32) float32 {
-	if cs <= 0.5 {
-		return cb - (1-2*cs)*cb*(1-cb)
-	}
-	var d float32
-	if cb <= 0.25 {
-		d = ((16*cb-12)*cb + 4) * cb
-	} else {
-		d = float32(math.Sqrt(float64(cb)))
-	}
-	return cb + (2*cs-1)*(d-cb)
-}
-
-func lum(r, g, b float32) float32 {
-	return 0.3*r + 0.59*g + 0.11*b
-}
-
-func sat(r, g, b float32) float32 {
-	return max(r, max(g, b)) - min(r, min(g, b))
-}
+func lum(r, g, b float32) float32 { return 0.3*r + 0.59*g + 0.11*b }
+func sat(r, g, b float32) float32 { return max(r, max(g, b)) - min(r, min(g, b)) }
 
 func setLum(r, g, b, l float32) (float32, float32, float32) {
 	d := l - lum(r, g, b)
-	return clipColor(r+d, g+d, b+d)
-}
-
-func clipColor(r, g, b float32) (float32, float32, float32) {
-	l := lum(r, g, b)
-	n := min(r, min(g, b))
-	x := max(r, max(g, b))
+	r, g, b = r+d, g+d, b+d
+	lc, n, x := lum(r, g, b), min(r, min(g, b)), max(r, max(g, b))
 	if n < 0 {
-		inv := 1.0 / max(l-n, 1e-6)
-		r = l + ((r-l)*l)*inv
-		g = l + ((g-l)*l)*inv
-		b = l + ((b-l)*l)*inv
+		inv := 1.0 / max(lc-n, 1e-6)
+		r, g, b = lc+((r-lc)*lc)*inv, lc+((g-lc)*lc)*inv, lc+((b-lc)*lc)*inv
 	}
 	if x > 1 {
-		inv := 1.0 / max(x-l, 1e-6)
-		r = l + ((r-l)*(1-l))*inv
-		g = l + ((g-l)*(1-l))*inv
-		b = l + ((b-l)*(1-l))*inv
+		inv := 1.0 / max(x-lc, 1e-6)
+		r, g, b = lc+((r-lc)*(1-lc))*inv, lc+((g-lc)*(1-lc))*inv, lc+((b-lc)*(1-lc))*inv
 	}
 	return r, g, b
-}
-
-func setSat(r, g, b, s float32) (float32, float32, float32) {
-	// Identify min, mid, max channels matching W3C SetSat verbatim.
-	c := [3]float32{r, g, b}
-	iMin, iMid, iMax := 0, 1, 2
-	if c[iMin] > c[iMid] {
-		iMin, iMid = iMid, iMin
-	}
-	if c[iMid] > c[iMax] {
-		iMid, iMax = iMax, iMid
-	}
-	if c[iMin] > c[iMid] {
-		iMin, iMid = iMid, iMin
-	}
-	if c[iMax] > c[iMin] {
-		c[iMid] = ((c[iMid] - c[iMin]) * s) / (c[iMax] - c[iMin])
-		c[iMax] = s
-	} else {
-		c[iMid] = 0
-		c[iMax] = 0
-	}
-	c[iMin] = 0
-	return c[0], c[1], c[2]
 }

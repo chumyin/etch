@@ -3,24 +3,20 @@ package software
 import (
 	"image"
 	"math"
-	"sync/atomic"
 	"time"
 
+	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/gfx/gpu"
 	"github.com/ekesti/etch/gfx/scene"
 )
 
-// Renderer is the deterministic CPU golden reference backend implementing
-// gpu.Renderer and gpu.ReadbackRenderer. Its framebuffer is canonical
-// premultiplied RGBA8, converted to BGRA8 only inside damaged regions for
-// platform.RenderHost / platform.DamageHost presentation.
 type renderTarget struct {
-	buf     []byte
-	width   int
-	height  int
-	stride  int
-	originX int
-	originY int
+	buf                   []byte
+	depth                 []float32
+	width, height, stride int
+	originX, originY      int
+	roi                   geom.RectF
+	active                bool
 }
 
 func (t *renderTarget) rect() image.Rectangle {
@@ -32,53 +28,101 @@ func (t *renderTarget) rowAt(py int) []byte {
 	return t.buf[off : off+t.stride]
 }
 
-type transientRT struct {
-	target  renderTarget
-	backing []byte
-	inUse   bool
+func (t *renderTarget) depthIndex(px, py int) int {
+	return (py-t.originY)*t.width + (px - t.originX)
 }
 
+func (t *renderTarget) ensure(w, h, ox, oy int, roi geom.RectF, needDepth bool) {
+	t.width, t.height, t.stride, t.originX, t.originY, t.roi, t.active = w, h, w*4, ox, oy, roi, true
+	pixLen := t.stride * h
+	if pixLen <= 0 {
+		t.buf, t.depth = t.buf[:0], t.depth[:0]
+		return
+	}
+	t.buf = growBytes(t.buf, pixLen)
+	if needDepth {
+		if dLen := w * h; cap(t.depth) < dLen {
+			t.depth = make([]float32, dLen)
+		} else {
+			t.depth = t.depth[:dLen]
+		}
+	}
+}
+
+func growBytes(b []byte, n int) []byte {
+	if cap(b) >= n {
+		return b[:n]
+	}
+	return make([]byte, n)
+}
+
+func (t *renderTarget) clear(clearCol [4]float32, clearDepth bool) {
+	if len(t.buf) > 0 {
+		if clearCol == [4]float32{} {
+			clear(t.buf)
+		} else {
+			r, g, b, a := toUint8(clearCol[0]), toUint8(clearCol[1]), toUint8(clearCol[2]), toUint8(clearCol[3])
+			for i := 0; i < len(t.buf); i += 4 {
+				t.buf[i+0], t.buf[i+1], t.buf[i+2], t.buf[i+3] = r, g, b, a
+			}
+		}
+	}
+	if clearDepth {
+		for i := range t.depth {
+			t.depth[i] = 1.0
+		}
+	}
+}
+
+// Renderer is the deterministic CPU Reference Oracle implementing gpu.Renderer,
+// gpu.ReadbackRenderer, gpu.OffscreenTargetExporter, and gpu.ExportPassReader.
 type Renderer struct {
-	width  int
-	height int
-	scale  float32
+	width, height int
+	scale         float32
+	hasRendered   bool
 
-	buf              []byte // premultiplied RGBA8 (width * height * 4)
-	target            renderTarget
-	blurSrc           []byte                           // packed RGBA8 snapshot for backdrop blur
-	customBackdropBuf []byte                           // packed RGBA8 snapshot for ReadsBackdrop custom shaders
-	blurMips          [gpu.MaxProgressiveLevels][]byte // pooled Dual-Kawase blur pyramid buffers
-	blurProgTmp      []byte                           // pooled scratch for progressive mip tent filter
-	blurFullTmp      []byte                           // pooled scratch for full-res element blur upsample
-	rtPool           []transientRT
-	exportRTs        map[uint16]*transientRT
-	passRTIdx        []int
-	passExportIDs    []uint16
-	passDirtyScratch [1]image.Rectangle
-	shadowCovScratch []float32 // reusable 1D coverage cache for axis-aligned shadow bands
-
-	damageScratch [32]image.Rectangle
-	dirtyRects    []image.Rectangle
-	damageUnion   image.Rectangle
-
+	buf, customBack []byte
+	depthBuf        []float32
+	mainTarget      renderTarget
+	targets         []renderTarget
+	layerStack      []int32
+	roiTargets      []int32
+	exportRTs       map[uint16]*renderTarget
+	itemsBuf        []scene.Item
+	blurTmp         []float32
+	blurKernel      []float32
+	compiler        gpu.RDGCompiler
+	fallbackPlan    gpu.RDGPlan
 }
 
-// NewRenderer creates an offscreen CPU software Renderer sized to width x height physical pixels.
+var (
+	_ gpu.Renderer                = (*Renderer)(nil)
+	_ gpu.ReadbackRenderer        = (*Renderer)(nil)
+	_ gpu.OffscreenTargetExporter = (*Renderer)(nil)
+	_ gpu.ExportPassReader        = (*Renderer)(nil)
+)
+
+// NewRenderer creates an offscreen CPU Reference Oracle sized to width x height physical pixels.
 func NewRenderer(width, height int, scale float32) *Renderer {
-	r := &Renderer{}
-	r.Resize(width, height, scale)
+	r := &Renderer{exportRTs: make(map[uint16]*renderTarget, 4)}
+	_ = r.Resize(width, height, scale)
 	return r
 }
 
+// Caps returns the software Reference Oracle's capabilities.
+func (r *Renderer) Caps() gpu.Caps {
+	return gpu.Caps{
+		Backend: gpu.BackendSoftware, UnifiedMemory: true,
+		BackdropBlur: true, ExternalTexture: true, ExternalYCbCr: true,
+		SubtreeExport: true, CustomShaders: true, SupportsComputeROIBlur: true,
+		MaxMemorylessDepth: gpu.DefaultMaxMemorylessDepth, IMRScratchBudgetBytes: gpu.DefaultIMRScratchBudgetBytes,
+		MaxTextureSize: 8192, MaxInFlight: 1,
+	}
+}
 
-// Resize resizes the internal RGBA8 framebuffer when dimensions change.
+// Resize resizes the internal RGBA8 framebuffer and float32 depth buffer when dimensions change.
 func (r *Renderer) Resize(width, height int, scale float32) error {
-	if width < 0 {
-		width = 0
-	}
-	if height < 0 {
-		height = 0
-	}
+	width, height = max(width, 0), max(height, 0)
 	if scale <= 0 {
 		scale = 1
 	}
@@ -87,59 +131,135 @@ func (r *Renderer) Resize(width, height int, scale float32) error {
 	if width == r.width && height == r.height && !scaleChanged {
 		return nil
 	}
-	r.width = width
-	r.height = height
-	r.hasRendered = false
-	r.dirtyRects = r.dirtyRects[:0]
-	r.damageUnion = image.Rectangle{}
-	size := width * height * 4
-	if size == 0 {
-		r.buf = nil
+	r.width, r.height, r.hasRendered = width, height, false
+	pixLen, depLen := width*height*4, width*height
+	if pixLen == 0 {
+		r.buf, r.depthBuf, r.mainTarget = nil, nil, renderTarget{}
 		return nil
 	}
-	if cap(r.buf) >= size && cap(r.buf) <= size*2 {
-		r.buf = r.buf[:size]
-		clear(r.buf)
+	r.buf = growBytes(r.buf, pixLen)
+	clear(r.buf)
+	if cap(r.depthBuf) >= depLen {
+		r.depthBuf = r.depthBuf[:depLen]
 	} else {
-		r.buf = make([]byte, size)
+		r.depthBuf = make([]float32, depLen)
+	}
+	r.mainTarget = renderTarget{
+		buf: r.buf, depth: r.depthBuf, width: width, height: height, stride: width * 4,
+		roi: geom.RectF{W: float64(width) / float64(scale), H: float64(height) / float64(scale)}, active: true,
 	}
 	return nil
 }
 
-func (r *Renderer) releaseBlurAndPassScratch() {
-	r.blurSrc = nil
-	r.blurMips = [gpu.MaxProgressiveLevels][]byte{}
-	r.blurProgTmp = nil
-	r.blurFullTmp = nil
-	r.shadowCovScratch = nil
-	r.rtPool = nil
-	r.passRTIdx = nil
-	r.passExportIDs = nil
-	clear(r.exportRTs)
-}
-
-
-// Destroy releases internal framebuffers.
-func (r *Renderer) Destroy() {
-	r.buf = nil
-	r.target = renderTarget{}
-	r.releaseBlurAndPassScratch()
-	r.dirtyRects = nil
-	r.width = 0
-	r.height = 0
-}
-
-
-
-func rectSliceUnion(rects []image.Rectangle) image.Rectangle {
-	var u image.Rectangle
-	for _, r := range rects {
-		if u.Empty() {
-			u = r
-		} else {
-			u = u.Union(r)
-		}
+// BufferAge reports 0 before first render or after resize, and 1 once rendered.
+func (r *Renderer) BufferAge() uint32 {
+	if r.hasRendered {
+		return 1
 	}
-	return u
+	return 0
 }
 
+// Present completes the frame (no-op for offscreen Reference Oracle).
+func (r *Renderer) Present() error { return nil }
+
+// SetResidency releases transient scratch allocations under hidden or low-memory pressure.
+func (r *Renderer) SetResidency(tier gpu.ResidencyTier) {
+	if tier == gpu.ResidencyHidden || tier == gpu.ResidencyLowMemory {
+		r.blurTmp, r.blurKernel, r.customBack, r.targets, r.itemsBuf = nil, nil, nil, nil, nil
+	}
+}
+
+// Destroy releases all internal framebuffers and export targets.
+func (r *Renderer) Destroy() {
+	r.buf, r.depthBuf, r.mainTarget, r.layerStack, r.roiTargets = nil, nil, renderTarget{}, nil, nil
+	clear(r.exportRTs)
+	r.SetResidency(gpu.ResidencyLowMemory)
+	r.width, r.height, r.hasRendered = 0, 0, false
+}
+
+// Pixels returns a direct view of the internal canonical premultiplied RGBA8 framebuffer.
+func (r *Renderer) Pixels() []byte { return r.buf }
+
+// Readback copies the canonical premultiplied RGBA8 framebuffer into dst.
+func (r *Renderer) Readback(dst []byte) (stride, width, height int, ok bool) { return copyTargetReadback(&r.mainTarget, dst) }
+// ExportOffscreenTexture exposes the rendered main target as a SoftwareBuffer ExternalTextureDesc.
+func (r *Renderer) ExportOffscreenTexture() (gpu.ExternalTextureDesc, bool) { return exportTargetDesc(&r.mainTarget) }
+// ExportPassTexture exposes a persistent exported RDGPassExport target by exportID.
+func (r *Renderer) ExportPassTexture(exportID uint16) (gpu.ExternalTextureDesc, bool) {
+	if r == nil || exportID == 0 {
+		return gpu.ExternalTextureDesc{}, false
+	}
+	return exportTargetDesc(r.exportRTs[exportID])
+}
+// ReadbackExportPass copies a persistent exported RDGPassExport target into dst as premultiplied RGBA8.
+func (r *Renderer) ReadbackExportPass(exportID uint16, dst []byte) (stride, width, height int, ok bool) {
+	if r == nil || exportID == 0 {
+		return 0, 0, 0, false
+	}
+	return copyTargetReadback(r.exportRTs[exportID], dst)
+}
+
+func copyTargetReadback(rt *renderTarget, dst []byte) (stride, width, height int, ok bool) {
+	if rt == nil || !rt.active || rt.width <= 0 || rt.height <= 0 || len(rt.buf) < rt.stride*rt.height {
+		return 0, 0, 0, false
+	}
+	need := rt.stride * rt.height
+	if len(dst) < need {
+		return rt.stride, rt.width, rt.height, false
+	}
+	copy(dst[:need], rt.buf[:need])
+	return rt.stride, rt.width, rt.height, true
+}
+
+func exportTargetDesc(rt *renderTarget) (gpu.ExternalTextureDesc, bool) {
+	if rt == nil || !rt.active || rt.width <= 0 || rt.height <= 0 || len(rt.buf) < rt.stride*rt.height {
+		return gpu.ExternalTextureDesc{}, false
+	}
+	return gpu.ExternalTextureDesc{
+		Kind: gpu.ExternalHandleSoftwareBuffer, Width: rt.width, Height: rt.height,
+		Format: gpu.TexFormatRGBA8Premul, Premultiplied: true, BackendHint: gpu.BackendSoftware,
+		CPUPixels: rt.buf, CPUStride: rt.stride,
+	}, true
+}
+
+// Render executes sc according to plan (compiling an RDGPlan automatically if plan is nil).
+func (r *Renderer) Render(sc *scene.GPUScene, plan *gpu.RDGPlan, res gpu.Resources) (gpu.FrameStats, error) {
+	var stats gpu.FrameStats
+	if r.width <= 0 || r.height <= 0 {
+		return stats, gpu.ErrFrameSkipped
+	}
+	t0 := time.Now()
+	scale := r.scale
+	if sc != nil && sc.Scale > 0 {
+		scale = sc.Scale
+	}
+	if scale <= 0 {
+		scale = 1
+	}
+	r.mainTarget = renderTarget{
+		buf: r.buf, depth: r.depthBuf, width: r.width, height: r.height, stride: r.width * 4,
+		roi: geom.RectF{W: float64(r.width) / float64(scale), H: float64(r.height) / float64(scale)}, active: true,
+	}
+	var clearCol [4]float32
+	if sc != nil {
+		clearCol = sc.ClearColor
+	}
+	r.mainTarget.clear(clearCol, true)
+	if sc == nil {
+		r.hasRendered = true
+		stats.EncodeNS = time.Since(t0).Nanoseconds()
+		return stats, nil
+	}
+	if plan == nil {
+		r.compiler.Compile(sc, r.Caps(), scene.CullCPU, r.mainTarget.roi, &r.fallbackPlan)
+		plan = &r.fallbackPlan
+	}
+	r.executePlan(sc, plan, res, scale, &stats)
+	r.hasRendered, stats.FullDamage, stats.DamageRects = true, true, 1
+	stats.EncodeNS = time.Since(t0).Nanoseconds()
+	return stats, nil
+}
+
+func resolveROIPixelOrigin(roi geom.RectF, scale float32) (int, int) {
+	return int(math.Floor(roi.X * float64(scale))), int(math.Floor(roi.Y * float64(scale)))
+}

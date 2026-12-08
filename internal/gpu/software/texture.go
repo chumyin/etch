@@ -1,936 +1,375 @@
 package software
 
 import (
-	"image"
 	"math"
 
 	"github.com/ekesti/etch/gfx/atlas"
+	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/gfx/gpu"
 	"github.com/ekesti/etch/gfx/scene"
 )
 
-func resolveAtlasPage(pa *atlas.PagedAtlas, pageID uint16) (*atlas.Page, []byte, bool) {
-	if pa == nil {
-		return nil, nil, false
-	}
-	pg := pa.Page(atlas.PageID(pageID))
-	if pg == nil || !pg.Active() {
-		return nil, nil, false
-	}
-	pix := pg.Pixels()
-	if pix == nil || pg.W <= 0 || pg.H <= 0 {
-		return nil, nil, false
-	}
-	return pg, pix, true
-}
+type sampleBox struct{ minX, minY, maxX, maxY int }
 
-func isIntAligned1to1(wx, wy, w, h, u0, v0, uw, vh float32, texW, texH int) (dstX, dstY, srcX, srcY, spanW, spanH int, ok bool) {
-	if w != uw || h != vh || w <= 0 || h <= 0 {
-		return 0, 0, 0, 0, 0, 0, false
-	}
-	dstX = int(wx)
-	dstY = int(wy)
-	spanW = int(w)
-	spanH = int(h)
-	srcX = int(u0)
-	srcY = int(v0)
-	if float32(dstX) != wx || float32(dstY) != wy || float32(spanW) != w || float32(spanH) != h ||
-		float32(srcX) != u0 || float32(srcY) != v0 {
-		return 0, 0, 0, 0, 0, 0, false
-	}
-	if srcX < 0 || srcY < 0 || srcX+spanW > texW || srcY+spanH > texH {
-		return 0, 0, 0, 0, 0, 0, false
-	}
-	return dstX, dstY, srcX, srcY, spanW, spanH, true
-}
-
-func resolveGlyphPlacement(p *scene.Primitive, pl *preparedLayer, scale float32) (bounds image.Rectangle, wx, wy, gx, gy float32) {
-	gx = p.Bounds[0] * scale
-	gy = p.Bounds[1] * scale
-	if !pl.is3D {
-		t := pl.layer.Transform
-		if p.Flags&scene.PrimFlagSnapText != 0 && pl.layer.SnapText() && scene.IsUnitTranslation(t) {
-			rawWX := (t[0]*p.Bounds[0] + t[4]) * scale
-			rawWY := (t[3]*p.Bounds[1] + t[5]) * scale
-			wx = float32(math.Round(float64(rawWX)))
-			wy = float32(math.Round(float64(rawWY)))
-			gwPx := p.Bounds[2] * t[0] * scale
-			ghPx := p.Bounds[3] * t[3] * scale
-			if gwPx > 0 && ghPx > 0 {
-				bounds = image.Rect(
-					int(math.Floor(float64(wx))),
-					int(math.Floor(float64(wy))),
-					int(math.Ceil(float64(wx+gwPx))),
-					int(math.Ceil(float64(wy+ghPx))),
-				)
-				if pl.hasClip {
-					bounds = bounds.Intersect(pl.clipPixRect)
-				}
-			}
-			if t[0] > 0 {
-				gx += (wx - rawWX) / t[0]
-			}
-			if t[3] > 0 {
-				gy += (wy - rawWY) / t[3]
-			}
-			return bounds, wx, wy, gx, gy
-		}
-		wx = (p.Bounds[0] + t[4]) * scale
-		wy = (p.Bounds[1] + t[5]) * scale
-	}
-	bounds = primitivePixelBounds(p, pl, scale, 0)
-	return bounds, wx, wy, gx, gy
-}
-
-func (r *Renderer) drawGlyph(p *scene.Primitive, pl *preparedLayer, params []scene.ParamEntry, res gpu.Resources, scale float32) {
-	bounds, wx, wy, gx, gy := resolveGlyphPlacement(p, pl, scale)
-	if bounds.Empty() || bounds.Intersect(r.damageUnion).Empty() {
-		return
-	}
-	u0, v0, uw, vh := p.UVOrRadii[0], p.UVOrRadii[1], p.UVOrRadii[2], p.UVOrRadii[3]
-	if uw <= 0 || vh <= 0 {
-		return
-	}
-	pg, pix, ok := resolveAtlasPage(res.AtlasFor(p.AtlasKind), p.AuxID)
-	if !ok {
-		return
-	}
-	gw := p.Bounds[2] * scale
-	gh := p.Bounds[3] * scale
-	if gw <= 0 || gh <= 0 {
-		return
-	}
-
-	ink := gpu.ResolvePrimitiveColor(*p, params)
-	isColored := p.Flags&scene.PrimFlagColored != 0 || p.AtlasKind == scene.AtlasColor
-
-	pStride := pg.W * pg.BPP
-	if pl.axisAligned {
-		if dstX, dstY, srcX, srcY, _, _, ok := isIntAligned1to1(wx, wy, gw, gh, u0, v0, uw, vh, pg.W, pg.H); ok {
-			return
-		}
-	}
-
-	sb, sbOK := makeSampleBox(pg.W, pg.H, u0, v0, uw, vh)
-	if !sbOK {
-		return
-	}
-
-	inv := pl.inv
-	invGW := 1.0 / gw
-	invGH := 1.0 / gh
-	opacity := pl.layer.Opacity
-	ox := r.target.originX
-	tintColored := ink[3] > 0 && (p.Flags&scene.PrimFlagInlineColor != 0 || p.ParamID != 0)
-
-	for _, dr := range r.dirtyRects {
-		area := bounds.Intersect(dr).Intersect(pl.scissorRect)
-		if area.Empty() {
-			continue
-		}
-		for py := area.Min.Y; py < area.Max.Y; py++ {
-			fpy := float32(py) + 0.5
-			row := r.target.rowAt(py)
-			lxBase := inv[2]*fpy + inv[4]
-			lyBase := inv[3]*fpy + inv[5]
-			for px := area.Min.X; px < area.Max.X; px++ {
-				fpx := float32(px) + 0.5
-				clipCov := evalPreparedLayerClip(pl, px, py, fpx, fpy) * opacity
-				if clipCov <= 0 {
-					continue
-				}
-				lx, ly, okU := pl.localPxFromRow(fpx, fpy, lxBase, lyBase)
-				if !okU {
-					continue
-				}
-				tx := (lx - gx) * invGW
-				ty := (ly - gy) * invGH
-				if tx < 0 || tx >= 1 || ty < 0 || ty >= 1 {
-					continue
-				}
-				su := u0 + tx*uw
-				sv := v0 + ty*vh
-
-					sr, sg, sbC, sa := sampleRGBA8Box(pix, pStride, sb, su, sv)
-					if sa <= 0 {
-						continue
-					}
-					if tintColored {
-						sr *= ink[0]
-						sg *= ink[1]
-						sbC *= ink[2]
-						sa *= ink[3]
-					}
-					blendOverPremul(row[(px-ox)*4:], sr*clipCov, sg*clipCov, sbC*clipCov, sa*clipCov)
-				}
-			}
-		}
-	}
-}
-
-func (r *Renderer) drawColorGlyph1to1(
-	p *scene.Primitive,
-	pl *preparedLayer,
-	bounds image.Rectangle,
-	pix []byte,
-	pStride, dstX, dstY, srcX, srcY int,
-	ink gpu.ColorF,
-) {
-	opacity := pl.layer.Opacity
-	ox := r.target.originX
-	tintColored := ink[3] > 0 && (p.Flags&scene.PrimFlagInlineColor != 0 || p.ParamID != 0)
-
-	for _, dr := range r.dirtyRects {
-		area := bounds.Intersect(dr).Intersect(pl.scissorRect)
-		if area.Empty() {
-			continue
-		}
-		for py := area.Min.Y; py < area.Max.Y; py++ {
-			fpy := float32(py) + 0.5
-			row := r.target.rowAt(py)
-			srcRow := (srcY + (py - dstY)) * pStride
-			for px := area.Min.X; px < area.Max.X; px++ {
-				clipCov := opacity
-				if !noComplexClip {
-					fpx := float32(px) + 0.5
-					clipCov *= evalPreparedLayerClip(pl, px, py, fpx, fpy)
-					if clipCov <= 0 {
-						continue
-					}
-				}
-				off := srcRow + (srcX+(px-dstX))*4
-					sa := float32(pix[off+3]) * inv255
-					if sa <= 0 {
-						continue
-					}
-					sr := float32(pix[off+0]) * inv255
-					sg := float32(pix[off+1]) * inv255
-					sb := float32(pix[off+2]) * inv255
-					if tintColored {
-						sr *= ink[0]
-						sg *= ink[1]
-						sb *= ink[2]
-						sa *= ink[3]
-					}
-					blendOverPremul(row[(px-ox)*4:], sr*clipCov, sg*clipCov, sb*clipCov, sa*clipCov)
-				}
-			}
-		}
-	}
-}
-
-
-// drawMaskPage rasterizes an A8 (or alpha-channel) atlas mask primitive for glyphs,
-// taking a 1:1 fast path when axis-aligned.
-func (r *Renderer) drawMaskPage(
-	p *scene.Primitive,
-	pl *preparedLayer,
-	pg *atlas.Page,
-	pix []byte,
-	bounds image.Rectangle,
-	wx, wy, mx, my float32,
-	ink gpu.ColorF,
-	scale float32,
-) {
-	u0, v0, uw, vh := p.UVOrRadii[0], p.UVOrRadii[1], p.UVOrRadii[2], p.UVOrRadii[3]
-	mw := p.Bounds[2] * scale
-	mh := p.Bounds[3] * scale
-	if mw <= 0 || mh <= 0 || uw <= 0 || vh <= 0 {
-		return
-	}
-
-	pStride := pg.W * pg.BPP
-	ch := 0
-	if pg.BPP == 4 {
-		ch = 3
-	}
-
-	if pl.axisAligned {
-		if dstX, dstY, srcX, srcY, _, _, ok := isIntAligned1to1(wx, wy, mw, mh, u0, v0, uw, vh, pg.W, pg.H); ok {
-			r.drawMaskPage1to1(pl, bounds, pix, pStride, pg.BPP, ch, dstX, dstY, srcX, srcY, ink)
-			return
-		}
-	}
-
-	sb, sbOK := makeSampleBox(pg.W, pg.H, u0, v0, uw, vh)
-	if !sbOK {
-		return
-	}
-
-	inv := pl.inv
-	invMW := 1.0 / mw
-	invMH := 1.0 / mh
-	opacity := pl.layer.Opacity
-	ox := r.target.originX
-
-	for _, dr := range r.dirtyRects {
-		area := bounds.Intersect(dr).Intersect(pl.scissorRect)
-		if area.Empty() {
-			continue
-		}
-		for py := area.Min.Y; py < area.Max.Y; py++ {
-			fpy := float32(py) + 0.5
-			row := r.target.rowAt(py)
-			lxBase := inv[2]*fpy + inv[4]
-			lyBase := inv[3]*fpy + inv[5]
-			for px := area.Min.X; px < area.Max.X; px++ {
-				fpx := float32(px) + 0.5
-				clipCov := evalPreparedLayerClip(pl, px, py, fpx, fpy) * opacity
-				if clipCov <= 0 {
-					continue
-				}
-				lx, ly, okU := pl.localPxFromRow(fpx, fpy, lxBase, lyBase)
-				if !okU {
-					continue
-				}
-				tx := (lx - mx) * invMW
-				ty := (ly - my) * invMH
-				if tx < 0 || tx >= 1 || ty < 0 || ty >= 1 {
-					continue
-				}
-				su := u0 + tx*uw
-				sv := v0 + ty*vh
-				cov := sampleA8Box(pix, pStride, pg.BPP, ch, sb, su, sv)
-				if cov <= 0 {
-					continue
-				}
-				m := cov * clipCov
-				blendOverPremul(row[(px-ox)*4:], ink[0]*m, ink[1]*m, ink[2]*m, ink[3]*m)
-			}
-		}
-	}
-}
-
-func (r *Renderer) drawMaskPage1to1(
-	pl *preparedLayer,
-	bounds image.Rectangle,
-	pix []byte,
-	pStride, bpp, ch, dstX, dstY, srcX, srcY int,
-	ink gpu.ColorF,
-) {
-	opacity := pl.layer.Opacity
-	ox := r.target.originX
-
-	if noComplexClip {
-		inkR := clamp01(ink[0] * opacity)
-		inkG := clamp01(ink[1] * opacity)
-		inkB := clamp01(ink[2] * opacity)
-		inkA := clamp01(ink[3] * opacity)
-		if inkA <= 0 && inkR <= 0 && inkG <= 0 && inkB <= 0 {
-			return
-		}
-		// Pre-scaled by 65536 so multiplying by covByte (0..255) directly gives
-		// fixed-point 0..(255<<16) with zero float conversions in the inner loop.
-		sRFix := uint32(inkR*65536.0 + 0.5)
-		sGFix := uint32(inkG*65536.0 + 0.5)
-		sBFix := uint32(inkB*65536.0 + 0.5)
-		sAFix := uint32(inkA*65536.0 + 0.5)
-		opaqueInk := inkA >= 1
-		uR, uG, uB := toUint8(inkR), toUint8(inkG), toUint8(inkB)
-
-		for _, dr := range r.dirtyRects {
-			area := bounds.Intersect(dr).Intersect(pl.scissorRect)
-			if area.Empty() {
-				continue
-			}
-			for py := area.Min.Y; py < area.Max.Y; py++ {
-				row := r.target.rowAt(py)
-				srcRow := (srcY + (py - dstY)) * pStride
-				srcOff := srcRow + (srcX+(area.Min.X-dstX))*bpp + ch
-				dstOff := (area.Min.X - ox) * 4
-				for px := area.Min.X; px < area.Max.X; px++ {
-					covByte := pix[srcOff]
-					srcOff += bpp
-					if covByte == 0 {
-						dstOff += 4
-						continue
-					}
-					dst := row[dstOff : dstOff+4 : dstOff+4]
-					dstOff += 4
-					if covByte == 255 && opaqueInk {
-						dst[0] = uR
-						dst[1] = uG
-						dst[2] = uB
-						dst[3] = 255
-						continue
-					}
-					cov := uint32(covByte)
-					// Exact /255 for sAFix*cov <= 65536*255 via (x + 128 + ((x + 128) >> 8)) >> 8.
-					saScaled := sAFix * cov
-					sa16 := (saScaled + 128 + ((saScaled + 128) >> 8)) >> 8
-					invAFix := uint32(65536) - sa16
-					rVal := (uint32(dst[0])*invAFix + sRFix*cov + 32768) >> 16
-					gVal := (uint32(dst[1])*invAFix + sGFix*cov + 32768) >> 16
-					bVal := (uint32(dst[2])*invAFix + sBFix*cov + 32768) >> 16
-					aVal := (uint32(dst[3])*invAFix + saScaled + 32768) >> 16
-					dst[0] = uint8(min(rVal, 255))
-					dst[1] = uint8(min(gVal, 255))
-					dst[2] = uint8(min(bVal, 255))
-					dst[3] = uint8(min(aVal, 255))
-				}
-			}
-		}
-		return
-	}
-
-	for _, dr := range r.dirtyRects {
-		area := bounds.Intersect(dr).Intersect(pl.scissorRect)
-		if area.Empty() {
-			continue
-		}
-		for py := area.Min.Y; py < area.Max.Y; py++ {
-			fpy := float32(py) + 0.5
-			row := r.target.rowAt(py)
-			srcRow := (srcY + (py - dstY)) * pStride
-			for px := area.Min.X; px < area.Max.X; px++ {
-				fpx := float32(px) + 0.5
-				clipCov := opacity * evalPreparedLayerClip(pl, px, py, fpx, fpy)
-				if clipCov <= 0 {
-					continue
-				}
-				covByte := pix[srcRow+(srcX+(px-dstX))*bpp+ch]
-				if covByte == 0 {
-					continue
-				}
-				m := float32(covByte) * inv255 * clipCov
-				blendOverPremul(row[(px-ox)*4:], ink[0]*m, ink[1]*m, ink[2]*m, ink[3]*m)
-			}
-		}
-	}
-}
-
-func (r *Renderer) drawImage(p *scene.Primitive, pl *preparedLayer, params []scene.ParamEntry, res gpu.Resources, scale float32, frame uint64) {
-	radii := [4]float32{
-		max(p.Extra[0]*scale, 0),
-		max(p.Extra[1]*scale, 0),
-		max(p.Extra[2]*scale, 0),
-		max(p.Extra[3]*scale, 0),
-	}
-	hasRadius := radii[0] > 0 || radii[1] > 0 || radii[2] > 0 || radii[3] > 0
-	var expandPx float32
-	if hasRadius {
-		expandPx = 1
-	}
-	bounds := primitivePixelBounds(p, pl, scale, expandPx)
-	if bounds.Empty() || bounds.Intersect(r.damageUnion).Empty() {
-		return
-	}
-	if p.AtlasKind == scene.ImageSourceExternal {
-		r.drawExternalImage(p, pl, params, res, scale, radii, hasRadius, bounds)
-		return
-	}
-	if res.Images == nil {
-		return
-	}
-	imgFrame := res.Images.Frame()
-	if imgFrame == 0 {
-		imgFrame = frame
-	}
-	img, ok := res.Images.Get(p.AuxID, imgFrame)
-	if !ok || img.Width <= 0 || img.Height <= 0 || len(img.Pix) == 0 {
-		return
-	}
-
-	ix := p.Bounds[0] * scale
-	iy := p.Bounds[1] * scale
-	iw := p.Bounds[2] * scale
-	ih := p.Bounds[3] * scale
-	if iw <= 0 || ih <= 0 {
-		return
-	}
-
-	tint := gpu.ColorF{1, 1, 1, 1}
-	if p.ParamID != 0 || p.Flags&scene.PrimFlagInlineColor != 0 {
-		tint = gpu.ResolvePrimitiveColor(*p, params)
-	}
-	if tint[3] <= 0 {
-		return
-	}
-
-	// Normalize pixel-rect UVs vs normalized [0..1] UVs uniformly.
-	u0, v0, uw, vh := p.UVOrRadii[0], p.UVOrRadii[1], p.UVOrRadii[2], p.UVOrRadii[3]
-	if uw <= 0 || vh <= 0 {
-		u0, v0, uw, vh = 0, 0, float32(img.Width), float32(img.Height)
-	} else if p.Flags&scene.PrimFlagNormalizedUV != 0 ||
-		(u0 >= 0 && v0 >= 0 && u0+uw <= 1.0001 && v0+vh <= 1.0001 && (img.Width > 1 || img.Height > 1)) {
-		u0 *= float32(img.Width)
-		uw *= float32(img.Width)
-		v0 *= float32(img.Height)
-		vh *= float32(img.Height)
-	}
-
-	if !hasRadius && pl.axisAligned {
-		wx := (p.Bounds[0] + pl.layer.Transform[4]) * scale
-		wy := (p.Bounds[1] + pl.layer.Transform[5]) * scale
-		if dstX, dstY, srcX, srcY, _, _, ok := isIntAligned1to1(wx, wy, iw, ih, u0, v0, uw, vh, img.Width, img.Height); ok {
-			r.drawImage1to1(pl, bounds, img, dstX, dstY, srcX, srcY, tint)
-			return
-		}
-	}
-
-	sb, sbOK := makeSampleBox(img.Width, img.Height, u0, v0, uw, vh)
-	if !sbOK {
-		return
-	}
-
-	hx := iw * 0.5
-	hy := ih * 0.5
-	cxLocal := ix + hx
-	cyLocal := iy + hy
-	inv := pl.inv
-	invIW := 1.0 / iw
-	invIH := 1.0 / ih
-	opacity := pl.layer.Opacity
-	ox := r.target.originX
-	isNearest := p.Flags&scene.PrimFlagFilterNearest != 0
-	cornerStyle := cornerStyleFromPrimFlags(p.Flags)
-
-	for _, dr := range r.dirtyRects {
-		area := bounds.Intersect(dr).Intersect(pl.scissorRect)
-		if area.Empty() {
-			continue
-		}
-		for py := area.Min.Y; py < area.Max.Y; py++ {
-			fpy := float32(py) + 0.5
-			row := r.target.rowAt(py)
-			lxBase := inv[2]*fpy + inv[4]
-			lyBase := inv[3]*fpy + inv[5]
-			for px := area.Min.X; px < area.Max.X; px++ {
-				fpx := float32(px) + 0.5
-				clipCov := evalPreparedLayerClip(pl, px, py, fpx, fpy) * opacity
-				if clipCov <= 0 {
-					continue
-				}
-				lx, ly, okU := pl.localPxFromRow(fpx, fpy, lxBase, lyBase)
-				if !okU {
-					continue
-				}
-				var edgeCov float32 = 1
-				if hasRadius {
-					dist, aa := pl.sdfBoxAA(lx, ly, fpx, fpy, cxLocal, cyLocal, hx, hy, radii, cornerStyle)
-					edgeCov = clamp01(0.5 - dist/aa)
-				} else if lx < ix || lx >= ix+iw || ly < iy || ly >= iy+ih {
-					edgeCov = 0
-				}
-				if edgeCov <= 0 {
-					continue
-				}
-				tx := (lx - ix) * invIW
-				ty := (ly - iy) * invIH
-				su := u0 + tx*uw
-				sv := v0 + ty*vh
-
-				var sr, sg, sbC, sa float32
-				if isNearest {
-					sr, sg, sbC, sa = sampleImageNearest(img, sb, su, sv)
-				} else {
-					sr, sg, sbC, sa = sampleImageBox(img, sb, su, sv)
-				}
-				m := edgeCov * clipCov
-				blendOverPremul(
-					row[(px-ox)*4:],
-					sr*tint[0]*m,
-					sg*tint[1]*m,
-					sbC*tint[2]*m,
-					sa*tint[3]*m,
-				)
-			}
-		}
-	}
-}
-
-func (r *Renderer) drawImage1to1(
-	pl *preparedLayer,
-	bounds image.Rectangle,
-	img gpu.ImageEntry,
-	dstX, dstY, srcX, srcY int,
-	tint gpu.ColorF,
-) {
-	opacity := pl.layer.Opacity
-	ox := r.target.originX
-	identityTint := tint[0] == 1 && tint[1] == 1 && tint[2] == 1 && tint[3] == 1
-	isA8 := img.Format == gpu.FormatA8
-	isBGRA := img.Format == gpu.FormatBGRA8Premul
-
-	for _, dr := range r.dirtyRects {
-		area := bounds.Intersect(dr).Intersect(pl.scissorRect)
-		if area.Empty() {
-			continue
-		}
-		for py := area.Min.Y; py < area.Max.Y; py++ {
-			fpy := float32(py) + 0.5
-			row := r.target.rowAt(py)
-			srcRow := (srcY + (py - dstY)) * img.Stride
-			for px := area.Min.X; px < area.Max.X; px++ {
-				clipCov := opacity
-				if !noComplexClip {
-					fpx := float32(px) + 0.5
-					clipCov *= evalPreparedLayerClip(pl, px, py, fpx, fpy)
-					if clipCov <= 0 {
-						continue
-					}
-				}
-				sx := srcX + (px - dstX)
-				if isA8 {
-					covByte := img.Pix[srcRow+sx]
-					if covByte == 0 {
-						continue
-					}
-					m := float32(covByte) * inv255 * clipCov
-					blendOverPremul(row[(px-ox)*4:], tint[0]*m, tint[1]*m, tint[2]*m, tint[3]*m)
-					continue
-				}
-				off := srcRow + sx*4
-				s0, s1, s2, s3 := img.Pix[off+0], img.Pix[off+1], img.Pix[off+2], img.Pix[off+3]
-				if isBGRA {
-					s0, s2 = s2, s0
-				}
-				if s3 == 255 && identityTint && clipCov >= 1 {
-					dst := row[(px-ox)*4:]
-					dst[0] = s0
-					dst[1] = s1
-					dst[2] = s2
-					dst[3] = 255
-					continue
-				}
-				if s3 == 0 && s0 == 0 && s1 == 0 && s2 == 0 {
-					continue
-				}
-				sr := float32(s0) * inv255 * tint[0] * clipCov
-				sg := float32(s1) * inv255 * tint[1] * clipCov
-				sb := float32(s2) * inv255 * tint[2] * clipCov
-				sa := float32(s3) * inv255 * tint[3] * clipCov
-				blendOverPremul(row[(px-ox)*4:], sr, sg, sb, sa)
-			}
-		}
-	}
-}
-
-type sampleBox struct {
-	minX, minY, maxX, maxY int
+type texSampler struct {
+	ready              bool
+	desc               gpu.ExternalTextureDesc
+	img                gpu.ImageEntry
+	sb, uvSB           sampleBox
+	u0, v0, uw, vh     float32
+	yStride, uvStride  int
+	uvScaleX, uvScaleY float32
+	isNV12, nearest    bool
 }
 
 func makeSampleBox(w, h int, u0, v0, uw, vh float32) (sampleBox, bool) {
-	if w <= 0 || h <= 0 {
-		return sampleBox{}, false
-	}
-	minX := max(int(math.Floor(float64(u0))), 0)
-	minY := max(int(math.Floor(float64(v0))), 0)
-	maxX := min(int(math.Ceil(float64(u0+uw)))-1, w-1)
-	maxY := min(int(math.Ceil(float64(v0+vh)))-1, h-1)
-	if minX > maxX || minY > maxY {
+	minX, minY := max(int(math.Floor(float64(u0))), 0), max(int(math.Floor(float64(v0))), 0)
+	maxX, maxY := min(int(math.Ceil(float64(u0+uw)))-1, w-1), min(int(math.Ceil(float64(v0+vh)))-1, h-1)
+	if w <= 0 || h <= 0 || minX > maxX || minY > maxY {
 		return sampleBox{}, false
 	}
 	return sampleBox{minX: minX, minY: minY, maxX: maxX, maxY: maxY}, true
 }
 
+func normalizeUVRect(u0, v0, du, dv float32, w, h int, forceNorm bool) (float32, float32, float32, float32) {
+	if du <= 0 || dv <= 0 {
+		return 0, 0, float32(w), float32(h)
+	}
+	if forceNorm || (u0 >= 0 && v0 >= 0 && u0+du <= 1.0001 && v0+dv <= 1.0001 && (w > 1 || h > 1)) {
+		return u0 * float32(w), v0 * float32(h), du * float32(w), dv * float32(h)
+	}
+	return u0, v0, du, dv
+}
+
+func makeImageSampler(img gpu.ImageEntry, uv [4]float32, forceNorm, nearest bool) texSampler {
+	u0, v0, uw, vh := normalizeUVRect(uv[0], uv[1], uv[2], uv[3], img.Width, img.Height, forceNorm)
+	sb, ok := makeSampleBox(img.Width, img.Height, u0, v0, uw, vh)
+	if !ok {
+		return texSampler{}
+	}
+	return texSampler{ready: true, img: img, sb: sb, u0: u0, v0: v0, uw: uw, vh: vh, nearest: nearest}
+}
+
+func makeExternalTexSampler(reg *gpu.TextureRegistry, texID uint16, uv [4]float32, nearest bool) texSampler {
+	if reg == nil || texID == 0 {
+		return texSampler{}
+	}
+	entry, ok := reg.Get(texID)
+	d := entry.Desc
+	if !ok || !entry.HasCur || d.Width <= 0 || d.Height <= 0 || len(d.CPUPixels) == 0 {
+		return texSampler{}
+	}
+	u0, v0, uw, vh := normalizeUVRect(uv[0], uv[1], uv[2], uv[3], d.Width, d.Height, false)
+	sb, sbOK := makeSampleBox(d.Width, d.Height, u0, v0, uw, vh)
+	if !sbOK {
+		return texSampler{}
+	}
+	s := texSampler{ready: true, desc: d, sb: sb, u0: u0, v0: v0, uw: uw, vh: vh, nearest: nearest}
+	if d.Format == gpu.TexFormatNV12 {
+		ys, uvw, uvh := d.CPUStride, (d.Width+1)/2, (d.Height+1)/2
+		if ys <= 0 {
+			ys = d.Width
+		}
+		uvs := d.CPUChromaStride
+		if uvs <= 0 {
+			uvs = uvw * 2
+		}
+		if len(d.CPUPixels) < (d.Height-1)*ys+d.Width || len(d.CPUChroma) < (uvh-1)*uvs+uvw*2 {
+			return texSampler{}
+		}
+		s.isNV12, s.yStride, s.uvStride = true, ys, uvs
+		s.uvSB = sampleBox{minX: 0, minY: 0, maxX: uvw - 1, maxY: uvh - 1}
+		s.uvScaleX, s.uvScaleY = float32(uvw)/float32(d.Width), float32(uvh)/float32(d.Height)
+		return s
+	}
+	ys := d.CPUStride
+	if ys <= 0 {
+		ys = d.Width * 4
+	}
+	if len(d.CPUPixels) < (d.Height-1)*ys+d.Width*4 {
+		return texSampler{}
+	}
+	fmt := gpu.FormatRGBA8Premul
+	if d.Format == gpu.TexFormatBGRA8Premul {
+		fmt = gpu.FormatBGRA8Premul
+	}
+	s.img = gpu.ImageEntry{Pix: d.CPUPixels, Width: d.Width, Height: d.Height, Stride: ys, Format: fmt}
+	return s
+}
+
+func (s *texSampler) sampleNormalized(u, v float32) [4]float32 {
+	if !s.ready {
+		return [4]float32{}
+	}
+	su, sv := s.u0+clamp01(u)*s.uw, s.v0+clamp01(v)*s.vh
+	if s.isNV12 {
+		r, g, b, a := sampleNV12(s.desc.CPUPixels, s.yStride, s.desc.CPUChroma, s.uvStride, s.sb, s.uvSB, su, sv, s.uvScaleX, s.uvScaleY, s.nearest, s.desc.ColorSpace, s.desc.Range)
+		return [4]float32{r, g, b, a}
+	}
+	r, g, b, a := sampleImage(s.img, s.sb, su, sv, s.nearest)
+	return [4]float32{r, g, b, a}
+}
+
 func bilinearTapCoords(sb sampleBox, su, sv float32) (x0, y0, x1, y1 int, fx, fy float32) {
 	su = min(max(su, float32(sb.minX)+0.5), float32(sb.maxX)+0.5)
 	sv = min(max(sv, float32(sb.minY)+0.5), float32(sb.maxY)+0.5)
-	x := su - 0.5
-	y := sv - 0.5
-	fxInt := fastFloor32(x)
-	fyInt := fastFloor32(y)
-	fx = clamp01(x - float32(fxInt))
-	fy = clamp01(y - float32(fyInt))
-
-	x0 = min(max(fxInt, sb.minX), sb.maxX)
-	y0 = min(max(fyInt, sb.minY), sb.maxY)
-	x1 = min(x0+1, sb.maxX)
-	y1 = min(y0+1, sb.maxY)
-	return x0, y0, x1, y1, fx, fy
+	x, y := su-0.5, sv-0.5
+	fxInt, fyInt := fastFloor32(x), fastFloor32(y)
+	x0, y0 = min(max(fxInt, sb.minX), sb.maxX), min(max(fyInt, sb.minY), sb.maxY)
+	return x0, y0, min(x0+1, sb.maxX), min(y0+1, sb.maxY), clamp01(x - float32(fxInt)), clamp01(y - float32(fyInt))
 }
 
-func sampleA8Box(pix []byte, stride, bpp, ch int, sb sampleBox, su, sv float32) float32 {
-	x0, y0, x1, y1, fx, fy := bilinearTapCoords(sb, su, sv)
+func bilerpU8(c00, c10, c01, c11 uint8, fx, fy float32) float32 {
+	top := float32(c00) + (float32(c10)-float32(c00))*fx
+	bot := float32(c01) + (float32(c11)-float32(c01))*fx
+	return (top + (bot-top)*fy) * inv255
+}
 
-	y0Off := y0*stride + ch
-	y1Off := y1*stride + ch
-	x0Off := x0 * bpp
-	x1Off := x1 * bpp
-	return bilerpU8(pix[y0Off+x0Off], pix[y0Off+x1Off], pix[y1Off+x0Off], pix[y1Off+x1Off], fx, fy)
+func sampleChannelBox(pix []byte, stride, bpp, ch int, sb sampleBox, su, sv float32, nearest bool) float32 {
+	if nearest {
+		return float32(pix[min(max(fastFloor32(sv), sb.minY), sb.maxY)*stride+min(max(fastFloor32(su), sb.minX), sb.maxX)*bpp+ch]) * inv255
+	}
+	x0, y0, x1, y1, fx, fy := bilinearTapCoords(sb, su, sv)
+	y0Off, y1Off := y0*stride+ch, y1*stride+ch
+	return bilerpU8(pix[y0Off+x0*bpp], pix[y0Off+x1*bpp], pix[y1Off+x0*bpp], pix[y1Off+x1*bpp], fx, fy)
 }
 
 func sampleRGBA8Box(pix []byte, stride int, sb sampleBox, su, sv float32) (r, g, b, a float32) {
 	x0, y0, x1, y1, fx, fy := bilinearTapCoords(sb, su, sv)
-
-	row0 := y0 * stride
-	row1 := y1 * stride
-	x0Off := x0 * 4
-	x1Off := x1 * 4
-	p00 := pix[row0+x0Off:]
-	p10 := pix[row0+x1Off:]
-	p01 := pix[row1+x0Off:]
-	p11 := pix[row1+x1Off:]
-
-	r = bilerpU8(p00[0], p10[0], p01[0], p11[0], fx, fy)
-	g = bilerpU8(p00[1], p10[1], p01[1], p11[1], fx, fy)
-	b = bilerpU8(p00[2], p10[2], p01[2], p11[2], fx, fy)
-	a = bilerpU8(p00[3], p10[3], p01[3], p11[3], fx, fy)
-	return r, g, b, a
+	row0, row1, x0Off, x1Off := y0*stride, y1*stride, x0*4, x1*4
+	p00, p10, p01, p11 := pix[row0+x0Off:], pix[row0+x1Off:], pix[row1+x0Off:], pix[row1+x1Off:]
+	return bilerpU8(p00[0], p10[0], p01[0], p11[0], fx, fy), bilerpU8(p00[1], p10[1], p01[1], p11[1], fx, fy),
+		bilerpU8(p00[2], p10[2], p01[2], p11[2], fx, fy), bilerpU8(p00[3], p10[3], p01[3], p11[3], fx, fy)
 }
 
-func sampleImageBox(img gpu.ImageEntry, sb sampleBox, su, sv float32) (r, g, b, a float32) {
+func sampleRGBA8Nearest(pix []byte, stride int, sb sampleBox, su, sv float32) (r, g, b, a float32) {
+	off := min(max(fastFloor32(sv), sb.minY), sb.maxY)*stride + min(max(fastFloor32(su), sb.minX), sb.maxX)*4
+	return float32(pix[off+0]) * inv255, float32(pix[off+1]) * inv255, float32(pix[off+2]) * inv255, float32(pix[off+3]) * inv255
+}
+
+func sampleImage(img gpu.ImageEntry, sb sampleBox, su, sv float32, nearest bool) (r, g, b, a float32) {
 	if img.Format == gpu.FormatA8 {
-		cov := sampleA8Box(img.Pix, img.Stride, 1, 0, sb, su, sv)
+		cov := sampleChannelBox(img.Pix, img.Stride, 1, 0, sb, su, sv, nearest)
 		return cov, cov, cov, cov
 	}
-	r, g, b, a = sampleRGBA8Box(img.Pix, img.Stride, sb, su, sv)
+	if nearest {
+		r, g, b, a = sampleRGBA8Nearest(img.Pix, img.Stride, sb, su, sv)
+	} else {
+		r, g, b, a = sampleRGBA8Box(img.Pix, img.Stride, sb, su, sv)
+	}
 	if img.Format == gpu.FormatBGRA8Premul {
 		r, b = b, r
 	}
 	return r, g, b, a
 }
 
-func sampleImageNearest(img gpu.ImageEntry, sb sampleBox, su, sv float32) (r, g, b, a float32) {
-	x := min(max(fastFloor32(su), sb.minX), sb.maxX)
-	y := min(max(fastFloor32(sv), sb.minY), sb.maxY)
-	if img.Format == gpu.FormatA8 {
-		cov := float32(img.Pix[y*img.Stride+x]) * inv255
-		return cov, cov, cov, cov
+func sampleNV12(
+	yPix []byte, yStride int, uvPix []byte, uvStride int,
+	ySB, uvSB sampleBox, su, sv, uvScaleX, uvScaleY float32,
+	nearest bool, cs gpu.YCbCrColorSpace, rng gpu.YCbCrRange,
+) (r, g, b, a float32) {
+	yVal := sampleChannelBox(yPix, yStride, 1, 0, ySB, su, sv, nearest)
+	cbVal := sampleChannelBox(uvPix, uvStride, 2, 0, uvSB, su*uvScaleX, sv*uvScaleY, nearest)
+	crVal := sampleChannelBox(uvPix, uvStride, 2, 1, uvSB, su*uvScaleX, sv*uvScaleY, nearest)
+	y, cb, cr := yVal, cbVal-0.5, crVal-0.5
+	if rng != gpu.YCbCrRangeFull {
+		y = clamp01((yVal - 16.0/255.0) * (255.0 / 219.0))
+		cb, cr = (cbVal-128.0/255.0)*(255.0/224.0), (crVal-128.0/255.0)*(255.0/224.0)
 	}
-	off := y*img.Stride + x*4
-	s0, s1, s2, s3 := img.Pix[off+0], img.Pix[off+1], img.Pix[off+2], img.Pix[off+3]
-	if img.Format == gpu.FormatBGRA8Premul {
-		s0, s2 = s2, s0
+	switch cs {
+	case gpu.YCbCrBT601:
+		r, g, b = y+1.402*cr, y-0.34413629*cb-0.71413629*cr, y+1.772*cb
+	case gpu.YCbCrBT2020:
+		r, g, b = y+1.4746*cr, y-0.16455313*cb-0.57135313*cr, y+1.8814*cb
+	default:
+		r, g, b = y+1.5748*cr, y-0.18732427*cb-0.46812427*cr, y+1.8556*cb
 	}
-	return float32(s0) * inv255, float32(s1) * inv255, float32(s2) * inv255, float32(s3) * inv255
+	return clamp01(r), clamp01(g), clamp01(b), 1
 }
 
-func bilerpU8(c00, c10, c01, c11 uint8, fx, fy float32) float32 {
-	v00 := float32(c00)
-	v10 := float32(c10)
-	v01 := float32(c01)
-	v11 := float32(c11)
-	top := v00 + (v10-v00)*fx
-	bot := v01 + (v11-v01)*fx
-	return (top + (bot-top)*fy) * inv255
+func resolveAtlasPage(pa *atlas.PagedAtlas, pageID uint16) (*atlas.Page, []byte, bool) {
+	if pa == nil {
+		return nil, nil, false
+	}
+	pg := pa.Page(atlas.PageID(pageID))
+	if pg == nil || !pg.Active() || pg.W <= 0 || pg.H <= 0 || pg.Pixels() == nil {
+		return nil, nil, false
+	}
+	return pg, pg.Pixels(), true
 }
 
-func (r *Renderer) drawExternalImage(
-	p *scene.Primitive,
-	pl *preparedLayer,
-	params []scene.ParamEntry,
-	res gpu.Resources,
-	scale float32,
-	radii [4]float32,
-	hasRadius bool,
-	bounds image.Rectangle,
+func (r *Renderer) rasterizeGlyphRect(
+	sc *scene.GPUScene, tgt *renderTarget, res gpu.Resources,
+	xf scene.TransformGPU, clipIdx int32, zB, scale float32,
+	gx, gy, gw, gh float32, uvRect [4]float32,
+	page uint16, atlasKind scene.AtlasKind, ink [4]float32, isEmoji, snapText, nearest bool,
 ) {
-	if res.Textures == nil {
+	if gw <= 0 || gh <= 0 || uvRect[2] <= 0 || uvRect[3] <= 0 {
 		return
 	}
-	entry, ok := res.Textures.Get(p.AuxID)
-	desc := entry.Desc
-	if !ok || !entry.HasCur || desc.Width <= 0 || desc.Height <= 0 || len(desc.CPUPixels) == 0 {
+	if snapText && xf.IsAxisAligned != 0 && xf.IsPersp == 0 {
+		gx, gy = float32(math.Round(float64(gx*scale)))/scale, float32(math.Round(float64(gy*scale)))/scale
+	}
+	if res.AtlasLocker != nil {
+		res.AtlasLocker.Lock()
+		defer res.AtlasLocker.Unlock()
+	}
+	pa := res.AtlasFor(atlasKind)
+	if pa == nil && isEmoji {
+		pa = res.ColorAtlas
+	}
+	pg, pix, ok := resolveAtlasPage(pa, page)
+	if !ok {
 		return
 	}
-
-	ix := p.Bounds[0] * scale
-	iy := p.Bounds[1] * scale
-	iw := p.Bounds[2] * scale
-	ih := p.Bounds[3] * scale
-	if iw <= 0 || ih <= 0 {
-		return
-	}
-
-	tint := gpu.ColorF{1, 1, 1, 1}
-	if p.ParamID != 0 || p.Flags&scene.PrimFlagInlineColor != 0 {
-		tint = gpu.ResolvePrimitiveColor(*p, params)
-	}
-	if tint[3] <= 0 {
-		return
-	}
-
-	u0, v0, uw, vh := p.UVOrRadii[0], p.UVOrRadii[1], p.UVOrRadii[2], p.UVOrRadii[3]
-	if uw <= 0 || vh <= 0 {
-		u0, v0, uw, vh = 0, 0, float32(desc.Width), float32(desc.Height)
-	} else if p.Flags&scene.PrimFlagNormalizedUV != 0 ||
-		(u0 >= 0 && v0 >= 0 && u0+uw <= 1.0001 && v0+vh <= 1.0001 && (desc.Width > 1 || desc.Height > 1)) {
-		u0 *= float32(desc.Width)
-		uw *= float32(desc.Width)
-		v0 *= float32(desc.Height)
-		vh *= float32(desc.Height)
-	}
-
-	sb, sbOK := makeSampleBox(desc.Width, desc.Height, u0, v0, uw, vh)
+	u0, v0, uw, vh := normalizeUVRect(uvRect[0], uvRect[1], uvRect[2], uvRect[3], pg.W, pg.H, true)
+	sb, sbOK := makeSampleBox(pg.W, pg.H, u0, v0, uw, vh)
 	if !sbOK {
 		return
 	}
-
-	var uvW, uvH, yStride, uvStride int
-	var uvSB sampleBox
-	isNV12 := desc.Format == gpu.TexFormatNV12
-	if isNV12 {
-		yStride = desc.CPUStride
-		if yStride <= 0 {
-			yStride = desc.Width
-		}
-		if len(desc.CPUPixels) < (desc.Height-1)*yStride+desc.Width || len(desc.CPUChroma) == 0 {
-			return
-		}
-		uvW = (desc.Width + 1) / 2
-		uvH = (desc.Height + 1) / 2
-		uvStride = desc.CPUChromaStride
-		if uvStride <= 0 {
-			uvStride = uvW * 2
-		}
-		if len(desc.CPUChroma) < (uvH-1)*uvStride+uvW*2 {
-			return
-		}
-		uvSB = sampleBox{minX: 0, minY: 0, maxX: uvW - 1, maxY: uvH - 1}
-	} else {
-		yStride = desc.CPUStride
-		if yStride <= 0 {
-			yStride = desc.Width * 4
-		}
-		if len(desc.CPUPixels) < (desc.Height-1)*yStride+desc.Width*4 {
-			return
-		}
+	bounds := projectLocalToPixelRect(xf, geom.RectF{X: float64(gx - xf.InvScaleMax), Y: float64(gy - xf.InvScaleMax), W: float64(gw + 2*xf.InvScaleMax), H: float64(gh + 2*xf.InvScaleMax)}, scale, tgt.rect())
+	pStride, ch := pg.W*pg.BPP, 0
+	if pg.BPP == 4 {
+		ch = 3
 	}
-
-	hx := iw * 0.5
-	hy := ih * 0.5
-	cxLocal := ix + hx
-	cyLocal := iy + hy
-	inv := pl.inv
-	invIW := 1.0 / iw
-	invIH := 1.0 / ih
-	opacity := pl.layer.Opacity
-	ox := r.target.originX
-	isNearest := p.Flags&scene.PrimFlagFilterNearest != 0
-	cornerStyle := cornerStyleFromPrimFlags(p.Flags)
-	imgEntry := gpu.ImageEntry{
-		Pix:    desc.CPUPixels,
-		Width:  desc.Width,
-		Height: desc.Height,
-		Stride: yStride,
-		Format: gpu.FormatRGBA8Premul,
-	}
-	if desc.Format == gpu.TexFormatBGRA8Premul {
-		imgEntry.Format = gpu.FormatBGRA8Premul
-	}
-	uvScaleX := float32(uvW) / float32(desc.Width)
-	uvScaleY := float32(uvH) / float32(desc.Height)
-
-	for _, dr := range r.dirtyRects {
-		area := bounds.Intersect(dr).Intersect(pl.scissorRect)
-		if area.Empty() {
-			continue
-		}
-		for py := area.Min.Y; py < area.Max.Y; py++ {
-			fpy := float32(py) + 0.5
-			row := r.target.rowAt(py)
-			lxBase := inv[2]*fpy + inv[4]
-			lyBase := inv[3]*fpy + inv[5]
-			for px := area.Min.X; px < area.Max.X; px++ {
-				fpx := float32(px) + 0.5
-				clipCov := evalPreparedLayerClip(pl, px, py, fpx, fpy) * opacity
-				if clipCov <= 0 {
-					continue
-				}
-				lx, ly, okU := pl.localPxFromRow(fpx, fpy, lxBase, lyBase)
-				if !okU {
-					continue
-				}
-				var edgeCov float32 = 1
-				if hasRadius {
-					dist, aa := pl.sdfBoxAA(lx, ly, fpx, fpy, cxLocal, cyLocal, hx, hy, radii, cornerStyle)
-					edgeCov = clamp01(0.5 - dist/aa)
-				} else if lx < ix || lx >= ix+iw || ly < iy || ly >= iy+ih {
-					edgeCov = 0
-				}
-				if edgeCov <= 0 {
-					continue
-				}
-				tx := (lx - ix) * invIW
-				ty := (ly - iy) * invIH
-				su := u0 + tx*uw
-				sv := v0 + ty*vh
-
-				var sr, sg, sbC, sa float32
-				if isNV12 {
-					sr, sg, sbC, sa = sampleNV12(
-						desc.CPUPixels, yStride,
-						desc.CPUChroma, uvStride,
-						sb, uvSB, su, sv, uvScaleX, uvScaleY,
-						isNearest, desc.ColorSpace, desc.Range,
-					)
-				} else if isNearest {
-					sr, sg, sbC, sa = sampleImageNearest(imgEntry, sb, su, sv)
+	invScale, invGW, invGH, ox := 1.0/scale, 1.0/gw, 1.0/gh, tgt.originX
+	for py := bounds.Min.Y; py < bounds.Max.Y; py++ {
+		row := tgt.rowAt(py)
+		for px := bounds.Min.X; px < bounds.Max.X; px++ {
+			lx, ly, clipCov, okU := evalPixelClipAndLocal(sc, tgt, xf, clipIdx, zB, px, py, invScale, scale)
+			if !okU {
+				continue
+			}
+			rx, ry := (lx-gx)*invGW, (ly-gy)*invGH
+			if rx < 0 || rx > 1 || ry < 0 || ry > 1 {
+				continue
+			}
+			su, sv := u0+rx*uw, v0+ry*vh
+			var sr, sg, sbC, sa float32
+			if isEmoji && pg.BPP == 4 {
+				if nearest {
+					sr, sg, sbC, sa = sampleRGBA8Nearest(pix, pStride, sb, su, sv)
 				} else {
-					sr, sg, sbC, sa = sampleImageBox(imgEntry, sb, su, sv)
+					sr, sg, sbC, sa = sampleRGBA8Box(pix, pStride, sb, su, sv)
 				}
-				m := edgeCov * clipCov
-				blendOverPremul(
-					row[(px-ox)*4:],
-					sr*tint[0]*m,
-					sg*tint[1]*m,
-					sbC*tint[2]*m,
-					sa*tint[3]*m,
-				)
+				a := ink[3] * clipCov
+				sr, sg, sbC, sa = sr*a, sg*a, sbC*a, sa*a
+			} else {
+				cov := sampleChannelBox(pix, pStride, pg.BPP, ch, sb, su, sv, nearest)
+				if cov <= 0 {
+					continue
+				}
+				// Unified stem-darkening grayscale curve (ADR-006 / Exp E2 / VK-5).
+				m := float32(math.Pow(float64(cov), 0.84)) * clipCov
+				sr, sg, sbC, sa = ink[0]*m, ink[1]*m, ink[2]*m, ink[3]*m
+			}
+			if sa > 0 || sr > 0 || sg > 0 || sbC > 0 {
+				blendOverPremul(row[(px-ox)*4:], sr, sg, sbC, sa)
+				tgt.depth[tgt.depthIndex(px, py)] = zB
 			}
 		}
 	}
 }
 
-func sampleNV12(
-	yPix []byte, yStride int,
-	uvPix []byte, uvStride int,
-	ySB, uvSB sampleBox,
-	su, sv, uvScaleX, uvScaleY float32,
-	nearest bool,
-	cs gpu.YCbCrColorSpace,
-	rng gpu.YCbCrRange,
-) (r, g, b, a float32) {
-	var yVal, cbVal, crVal float32
-	if nearest {
-		yx := min(max(fastFloor32(su), ySB.minX), ySB.maxX)
-		yy := min(max(fastFloor32(sv), ySB.minY), ySB.maxY)
-		yVal = float32(yPix[yy*yStride+yx]) * inv255
-
-		cx := min(max(fastFloor32(su*uvScaleX), uvSB.minX), uvSB.maxX)
-		cy := min(max(fastFloor32(sv*uvScaleY), uvSB.minY), uvSB.maxY)
-		cOff := cy*uvStride + cx*2
-		cbVal = float32(uvPix[cOff]) * inv255
-		crVal = float32(uvPix[cOff+1]) * inv255
-	} else {
-		yVal = sampleA8Box(yPix, yStride, 1, 0, ySB, su, sv)
-		x0, y0, x1, y1, fx, fy := bilinearTapCoords(uvSB, su*uvScaleX, sv*uvScaleY)
-		row0 := y0 * uvStride
-		row1 := y1 * uvStride
-		c00 := uvPix[row0+x0*2:]
-		c10 := uvPix[row0+x1*2:]
-		c01 := uvPix[row1+x0*2:]
-		c11 := uvPix[row1+x1*2:]
-		cbVal = bilerpU8(c00[0], c10[0], c01[0], c11[0], fx, fy)
-		crVal = bilerpU8(c00[1], c10[1], c01[1], c11[1], fx, fy)
+func (r *Renderer) drawGlyph(sc *scene.GPUScene, tgt *renderTarget, it scene.Item, xf scene.TransformGPU, flags scene.ItemFlags, paramID scene.ParamID, aux uint8, zB float32, res gpu.Resources, scale float32) {
+	ink := resolveItemColor(it, flags, paramID, sc.Params)
+	isEmoji, ak := flags&scene.FlagColorEmoji != 0, scene.AtlasKind(aux)
+	if isEmoji && ak == scene.AtlasMask {
+		ak = scene.AtlasColor
 	}
+	r.rasterizeGlyphRect(sc, tgt, res, xf, it.ClipIdx, zB, scale,
+		it.Geom[0], it.Geom[1], it.Geom[2], it.Geom[3], it.Param,
+		uint16(max(it.Extra0, 0)), ak, ink, isEmoji, flags&scene.FlagSnapText != 0, flags&scene.FlagFilterNearest != 0)
+}
 
-	var y, cb, cr float32
-	if rng == gpu.YCbCrRangeFull {
-		y = yVal
-		cb = cbVal - 0.5
-		cr = crVal - 0.5
-	} else {
-		y = clamp01((yVal - 16.0/255.0) * (255.0 / 219.0))
-		cb = (cbVal - 128.0/255.0) * (255.0 / 224.0)
-		cr = (crVal - 128.0/255.0) * (255.0 / 224.0)
+func (r *Renderer) drawGlyphRun(sc *scene.GPUScene, tgt *renderTarget, it scene.Item, xf scene.TransformGPU, flags scene.ItemFlags, paramID scene.ParamID, zB float32, res gpu.Resources, scale float32, stats *gpu.FrameStats) {
+	glyphStart, chunkLen, gScale := int(math.Float32bits(it.Param[0])), int(it.Param[1]), it.Param[2]
+	if chunkLen <= 0 {
+		chunkLen = int(it.Geom[3])
 	}
+	if glyphStart < 0 || chunkLen <= 0 || glyphStart+chunkLen > len(sc.Glyphs) {
+		return
+	}
+	if gScale <= 0 {
+		gScale = 1
+	}
+	ink, snapText, nearest := resolveItemColor(it, flags, paramID, sc.Params), flags&scene.FlagSnapText != 0, flags&scene.FlagFilterNearest != 0
+	for sub := range chunkLen {
+		gi := sc.Glyphs[glyphStart+sub]
+		if int(gi.MetricIdx) >= len(sc.GlyphMetrics) {
+			continue
+		}
+		stats.Instances++
+		gm := sc.GlyphMetrics[gi.MetricIdx]
+		page := uint16(gm.Page)
+		if page == 0 && it.Extra0 > 0 {
+			page = uint16(it.Extra0)
+		}
+		ak := scene.AtlasKind(gm.AtlasKind)
+		isEmoji := (flags&scene.FlagColorEmoji != 0) || (scene.ItemFlags(gi.Flags)&scene.FlagColorEmoji != 0) || ak == scene.AtlasColor
+		if isEmoji && ak == scene.AtlasMask {
+			ak = scene.AtlasColor
+		}
+		r.rasterizeGlyphRect(sc, tgt, res, xf, it.ClipIdx, zB, scale,
+			it.Geom[0]+float32(gi.DXQ4)*0.0625*gScale, it.Geom[1]+float32(gi.DYQ4)*0.0625*gScale,
+			gm.W*gScale, gm.H*gScale, [4]float32{gm.U0, gm.V0, gm.DU, gm.DV}, page, ak, ink, isEmoji, snapText, nearest)
+	}
+}
 
-	switch cs {
-	case gpu.YCbCrBT601:
-		r = y + 1.402*cr
-		g = y - 0.34413629*cb - 0.71413629*cr
-		b = y + 1.772*cb
-	case gpu.YCbCrBT2020:
-		r = y + 1.4746*cr
-		g = y - 0.16455313*cb - 0.57135313*cr
-		b = y + 1.8814*cb
-	default: // BT.709
-		r = y + 1.5748*cr
-		g = y - 0.18732427*cb - 0.46812427*cr
-		b = y + 1.8556*cb
+func (r *Renderer) drawImage(sc *scene.GPUScene, tgt *renderTarget, it scene.Item, xf scene.TransformGPU, flags scene.ItemFlags, paramID scene.ParamID, aux uint8, zB float32, res gpu.Resources, scale float32) {
+	bounds := itemPixelBounds(it, xf, 1.5*xf.InvScaleMax, scale, tgt.rect())
+	tint := resolveItemColor(it, flags, paramID, sc.Params)
+	if bounds.Empty() || (tint[3] <= 0 && tint[0] <= 0 && tint[1] <= 0 && tint[2] <= 0) {
+		return
 	}
-	return clamp01(r), clamp01(g), clamp01(b), 1
+	assetID := uint16(paramID)
+	if flags&scene.FlagParamColor != 0 || assetID == 0 {
+		assetID = uint16(aux)
+	}
+	nearest := flags&scene.FlagFilterNearest != 0
+	var samp texSampler
+	if flags&scene.FlagExternalTex != 0 {
+		samp = makeExternalTexSampler(res.Textures, assetID, it.Param, nearest)
+	} else if res.Images != nil {
+		if entry, ok := res.Images.Get(assetID, res.Images.Frame()); ok {
+			samp = makeImageSampler(entry, it.Param, false, nearest)
+		}
+	} else if res.ColorAtlas != nil {
+		if res.AtlasLocker != nil {
+			res.AtlasLocker.Lock()
+			defer res.AtlasLocker.Unlock()
+		}
+		if pg, pix, ok := resolveAtlasPage(res.ColorAtlas, uint16(aux)); ok && pg.BPP == 4 {
+			samp = makeImageSampler(gpu.ImageEntry{Pix: pix, Width: pg.W, Height: pg.H, Stride: pg.W * 4, Format: gpu.FormatRGBA8Premul}, it.Param, true, nearest)
+		}
+	}
+	if !samp.ready {
+		return
+	}
+	hasSDF := it.Extra0 != 0 || flags&(scene.FlagRadii4Packed|scene.FlagSquircle|scene.FlagBevel) != 0
+	pxScale, invScale, invW, invH, ox := scale/max(xf.InvScaleMax, 1e-4), 1.0/scale, 1.0/max(it.Geom[2], 1e-6), 1.0/max(it.Geom[3], 1e-6), tgt.originX
+	for py := bounds.Min.Y; py < bounds.Max.Y; py++ {
+		row := tgt.rowAt(py)
+		for px := bounds.Min.X; px < bounds.Max.X; px++ {
+			lx, ly, clipCov, okU := evalPixelClipAndLocal(sc, tgt, xf, it.ClipIdx, zB, px, py, invScale, scale)
+			if !okU {
+				continue
+			}
+			edgeCov := float32(1)
+			if hasSDF {
+				edgeCov = clamp01(0.5 - evalItemBoxSDF(it, flags, lx, ly)*pxScale)
+			} else if lx < it.Geom[0] || lx >= it.Geom[0]+it.Geom[2] || ly < it.Geom[1] || ly >= it.Geom[1]+it.Geom[3] {
+				edgeCov = 0
+			}
+			if edgeCov <= 0 {
+				continue
+			}
+			c := samp.sampleNormalized((lx-it.Geom[0])*invW, (ly-it.Geom[1])*invH)
+			m := edgeCov * clipCov
+			if sr, sg, sbC, sa := c[0]*tint[0]*m, c[1]*tint[1]*m, c[2]*tint[2]*m, c[3]*tint[3]*m; sa > 0 || sr > 0 || sg > 0 || sbC > 0 {
+				blendOverPremul(row[(px-ox)*4:], sr, sg, sbC, sa)
+				tgt.depth[tgt.depthIndex(px, py)] = zB
+			}
+		}
+	}
 }
