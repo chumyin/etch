@@ -940,9 +940,9 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 			depthStep = 0.5 / float32(plan.EarlyZTotalPrims+2)
 		}
 		useDirectIndexed := !useTileCache && !useIndirect && plan.Flags&scene.PlanHasIndirect != 0 &&
-			len(plan.IndirectGroups) > 0 && len(plan.PrimIndices) >= 8 &&
+			len(plan.IndirectGroups) > 0 && len(plan.PrimIndices) >= 64 &&
 			len(plan.IndirectGroups) < len(batches) &&
-			(fullDamage || fullArea == 0 || dirtyArea*3 >= fullArea) &&
+			(fullDamage || fullArea == 0 || dirtyArea*5 >= fullArea*4) &&
 			(plan.Flags&scene.PlanHasOpaqueEarlyZ == 0 || needDepth)
 		if useDirectIndexed {
 			r.uploadDirectIndexed(slotIdx, plan)

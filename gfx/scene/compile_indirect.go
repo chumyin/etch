@@ -86,10 +86,12 @@ func (s *Scene) rebuildIndirectRoot() {
 
 	useEarlyZ := s.planFlags&PlanHasOpaqueEarlyZ != 0 && len(s.earlyZBatches) > 0 && s.earlyZTotalPrims > 0
 	src := s.batches
+	bBounds := s.batchBounds
 	var orders []uint32
 	var depthStep float32
 	if useEarlyZ {
 		src = s.earlyZBatches
+		bBounds = s.earlyZBatchBounds
 		orders = s.earlyZOrders
 		depthStep = 0.5 / float32(s.earlyZTotalPrims+2)
 	}
@@ -136,6 +138,13 @@ func (s *Scene) rebuildIndirectRoot() {
 	layerNeedsInlineClip := func(b DrawBatch, l LayerGPU) bool {
 		return b.Clip != ClipNone || l.ClipTier() != ClipNone || l.HasClipChain()
 	}
+	isLargeSDFBatch := func(i int, b DrawBatch) bool {
+		if b.Shader != ShaderSDF || i >= len(bBounds) {
+			return false
+		}
+		bb := bBounds[i]
+		return bb.W > 0 && bb.H > 0 && bb.W*bb.H >= 256*256
+	}
 
 	appendBatchIndices := func(b DrawBatch, order uint32, opaque bool) {
 		start := b.Range.Start
@@ -170,6 +179,7 @@ func (s *Scene) rebuildIndirectRoot() {
 		s.indirectGroups = s.indirectGroups[:0]
 		s.primIndices = s.primIndices[:0]
 		s.primDepths = s.primDepths[:0]
+		prevLargeSDF := false
 		for i := 0; i < len(src); i++ {
 			b := src[i]
 			if b.Range.Count == 0 || int(b.LayerID) >= len(layers) {
@@ -187,6 +197,7 @@ func (s *Scene) rebuildIndirectRoot() {
 			_ = prims
 
 			isOpq := useEarlyZ && b.Flags&BatchFlagOpaque != 0
+			largeSDF := !isOpq && isLargeSDFBatch(i, b)
 			var bOrd uint32
 			if useEarlyZ && i < len(orders) {
 				bOrd = orders[i]
@@ -195,16 +206,16 @@ func (s *Scene) rebuildIndirectRoot() {
 				prev := &s.indirectGroups[len(s.indirectGroups)-1]
 				prevOpq := prev.Flags&BatchFlagOpaque != 0
 				curInlineClip := layerNeedsInlineClip(b, l)
+				prevInlineClip := prev.CrossLayerClip || prev.Clip != ClipNone ||
+					(int(prev.LayerID) < len(layers) && (layers[prev.LayerID].ClipTier() != ClipNone || layers[prev.LayerID].HasClipChain()))
 				sameClipOwner := false
 				becomesCrossClip := false
 				if isOpq || prevOpq {
 					sameClipOwner = (b.Clip == ClipNone && prev.Clip == ClipNone && !l.HasClipChain() && l.ClipTier() == ClipNone && !prev.HasClipOwnerMismatch(layers)) ||
 						(b.Clip == prev.Clip && b.LayerID == prev.LayerID)
-				} else if canInlineLayer(prev.LayerID) && canInlineLayer(b.LayerID) {
+				} else if curInlineClip == prevInlineClip && canInlineLayer(prev.LayerID) && canInlineLayer(b.LayerID) {
 					sameClipOwner = true
-					prevInlineClip := prev.CrossLayerClip || prev.Clip != ClipNone ||
-						(int(prev.LayerID) < len(layers) && (layers[prev.LayerID].ClipTier() != ClipNone || layers[prev.LayerID].HasClipChain()))
-					if prev.LayerID != b.LayerID && (curInlineClip || prevInlineClip) {
+					if curInlineClip && prev.LayerID != b.LayerID {
 						becomesCrossClip = true
 					}
 				}
@@ -216,7 +227,8 @@ func (s *Scene) rebuildIndirectRoot() {
 					isOpq == prevOpq &&
 					b.AtlasKind == prev.AtlasKind &&
 					sameClipOwner &&
-					compatiblePage {
+					compatiblePage &&
+					largeSDF == prevLargeSDF {
 					if becomesCrossClip {
 						prev.CrossLayerClip = true
 						if prev.Clip == ClipNone {
@@ -232,7 +244,7 @@ func (s *Scene) rebuildIndirectRoot() {
 					continue
 				}
 
-				if mergeUIBatch && !isOpq && !prevOpq && sameClipOwner &&
+				if mergeUIBatch && !isOpq && !prevOpq && !largeSDF && !prevLargeSDF && sameClipOwner &&
 					(b.Shader == ShaderSDF || (b.Shader == ShaderGlyphMask && b.AtlasKind == AtlasMask && b.AtlasPage < 64)) &&
 					(prev.Shader == ShaderSDF || (prev.Shader == ShaderGlyphMask && prev.AtlasKind == AtlasMask && prev.AtlasPage < 64)) {
 					if becomesCrossClip {
@@ -264,6 +276,7 @@ func (s *Scene) rebuildIndirectRoot() {
 			gStart := uint32(len(s.primIndices))
 			appendBatchIndices(b, bOrd, isOpq)
 			gFlags := b.Flags & BatchFlagOpaque
+			prevLargeSDF = largeSDF
 			s.indirectGroups = append(s.indirectGroups, IndirectGroup{
 				LayerID:   b.LayerID,
 				AtlasPage: b.AtlasPage,

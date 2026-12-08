@@ -12,6 +12,20 @@ import (
 	"github.com/ekesti/etch/gfx/scene"
 )
 
+func dirtyRectsDisjoint(rects []image.Rectangle) bool {
+	if len(rects) <= 1 || len(rects) > 64 {
+		return false
+	}
+	for i := 0; i < len(rects); i++ {
+		for j := i + 1; j < len(rects); j++ {
+			if rects[i].Overlaps(rects[j]) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
 func (r *Renderer) encodeDirtyIndexedBatches(
 	cmd, enc id,
 	t mtlTargetInfo,
@@ -34,6 +48,12 @@ func (r *Renderer) encodeDirtyIndexedBatches(
 	depths := ind.dirtyDepthsCPU[:0]
 	steps := ind.dirtySteps[:0]
 
+	perDisjointDR := len(r.dirtyRects) > 1 && plan.Flags&scene.PlanHasBlur == 0 && dirtyRectsDisjoint(r.dirtyRects)
+	largeSDFPxThreshold := int(256 * 256)
+	if scale > 1 {
+		largeSDFPxThreshold = int(256.0 * 256.0 * scale * scale)
+	}
+
 	var cur dirtyBatchStep
 	hasCur := false
 
@@ -45,8 +65,10 @@ func (r *Renderer) encodeDirtyIndexedBatches(
 			indices = indices[:cur.start]
 			depths = depths[:cur.start]
 			steps = append(steps, dirtyBatchStep{
-				isRaw:  true,
-				rawIdx: cur.firstBatch,
+				isRaw:    true,
+				rawIdx:   cur.firstBatch,
+				singleDR: cur.singleDR,
+				drIdx:    cur.drIdx,
 			})
 		} else {
 			steps = append(steps, cur)
@@ -87,186 +109,237 @@ func (r *Renderer) encodeDirtyIndexedBatches(
 		return cnt
 	}
 
-	for i := 0; i < len(batches); i++ {
-		batch := batches[i]
-		if batch.Range.Count == 0 || int(batch.LayerID) >= len(plan.Layers) {
-			continue
+	gatherPass := func(singleDR bool, singleDRIdx int) {
+		var onlyDR image.Rectangle
+		if singleDR {
+			onlyDR = r.dirtyRects[singleDRIdx]
 		}
-		layer := plan.Layers[batch.LayerID]
-		if !layer.Visible() || layer.Opacity <= 0 {
-			continue
-		}
-		if hasDamageUnion && batch.Shader != scene.ShaderBackdropBlur &&
-			batch.Flags&scene.BatchFlagUnbounded == 0 && i < len(t.batchBounds) && !layer.IsTransform3D() {
-			if sr, ok := batchScreenRect(t.batchBounds[i], false, layer, scale, targetRect); !ok || !sr.Overlaps(damageUnion) {
+		for i := 0; i < len(batches); i++ {
+			batch := batches[i]
+			if batch.Range.Count == 0 || int(batch.LayerID) >= len(plan.Layers) {
 				continue
 			}
-		}
-
-		var hasClipMask uint32
-		if hasA8Clips {
-			_, hasClipMask = r.resolveClipMaskTex(true, layer, plan.Clips)
-		}
-
-		batchClip := targetRect
-		if batch.Clip != scene.ClipNone && !t.skipClip {
-			if *hasClipCache && batch.LayerID == *lastClipLayerID {
-				batchClip = *lastBatchClip
-			} else {
-				cb := layer.ClipBounds
-				if cb[2] <= 0 || cb[3] <= 0 {
-					if !layer.HasClipChain() && layer.ClipTier() == scene.ClipA8Mask && hasClipMask == 0 {
-						batchClip = targetRect
-					} else {
+			layer := plan.Layers[batch.LayerID]
+			if !layer.Visible() || layer.Opacity <= 0 {
+				continue
+			}
+			if batch.Shader != scene.ShaderBackdropBlur && batch.Flags&scene.BatchFlagUnbounded == 0 &&
+				i < len(t.batchBounds) && !layer.IsTransform3D() {
+				if singleDR {
+					if sr, ok := batchScreenRect(t.batchBounds[i], false, layer, scale, targetRect); !ok || !sr.Overlaps(onlyDR) {
 						continue
 					}
-				} else {
-					batchClip = image.Rect(
-						int(math.Floor(float64(cb[0]*scale))),
-						int(math.Floor(float64(cb[1]*scale))),
-						int(math.Ceil(float64((cb[0]+cb[2])*scale))),
-						int(math.Ceil(float64((cb[1]+cb[3])*scale))),
-					).Intersect(targetRect)
+				} else if hasDamageUnion {
+					if sr, ok := batchScreenRect(t.batchBounds[i], false, layer, scale, targetRect); !ok || !sr.Overlaps(damageUnion) {
+						continue
+					}
 				}
-				*lastClipLayerID = batch.LayerID
-				*lastBatchClip = batchClip
-				*hasClipCache = true
 			}
-			if batchClip.Empty() {
+
+			var hasClipMask uint32
+			if hasA8Clips {
+				_, hasClipMask = r.resolveClipMaskTex(true, layer, plan.Clips)
+			}
+
+			batchClip := targetRect
+			if batch.Clip != scene.ClipNone && !t.skipClip {
+				if *hasClipCache && batch.LayerID == *lastClipLayerID {
+					batchClip = *lastBatchClip
+				} else {
+					cb := layer.ClipBounds
+					if cb[2] <= 0 || cb[3] <= 0 {
+						if !layer.HasClipChain() && layer.ClipTier() == scene.ClipA8Mask && hasClipMask == 0 {
+							batchClip = targetRect
+						} else {
+							continue
+						}
+					} else {
+						batchClip = image.Rect(
+							int(math.Floor(float64(cb[0]*scale))),
+							int(math.Floor(float64(cb[1]*scale))),
+							int(math.Ceil(float64((cb[0]+cb[2])*scale))),
+							int(math.Ceil(float64((cb[1]+cb[3])*scale))),
+						).Intersect(targetRect)
+					}
+					*lastClipLayerID = batch.LayerID
+					*lastBatchClip = batchClip
+					*hasClipCache = true
+				}
+				if batchClip.Empty() {
+					continue
+				}
+			}
+
+			if batch.Shader == scene.ShaderBackdropBlur ||
+				batch.Shader == scene.ShaderCustom ||
+				batch.Shader == scene.ShaderClipMask ||
+				batch.Shader == scene.ShaderGlyphSubpixel ||
+				(batch.Shader == scene.ShaderImage && batch.AtlasKind != scene.ImageSourceCache) ||
+				(t.needDepth && t.orders == nil) {
+				flushCur()
+				steps = append(steps, dirtyBatchStep{
+					isRaw:    true,
+					rawIdx:   i,
+					singleDR: singleDR,
+					drIdx:    uint16(singleDRIdx),
+				})
 				continue
 			}
-		}
 
-		if batch.Shader == scene.ShaderBackdropBlur ||
-			batch.Shader == scene.ShaderCustom ||
-			batch.Shader == scene.ShaderClipMask ||
-			batch.Shader == scene.ShaderGlyphSubpixel ||
-			(batch.Shader == scene.ShaderImage && batch.AtlasKind != scene.ImageSourceCache) ||
-			(t.needDepth && t.orders == nil) {
-			flushCur()
-			steps = append(steps, dirtyBatchStep{isRaw: true, rawIdx: i})
-			continue
-		}
+			var tex id
+			switch batch.Shader {
+			case scene.ShaderGlyphMask, scene.ShaderGlyphColor:
+				tex = r.store.atlasTexture(batch.AtlasKind, uint16(batch.AtlasPage))
+				if tex == 0 {
+					continue
+				}
+			case scene.ShaderImage:
+				tex = r.store.imageTexture(uint16(batch.AtlasPage))
+				if tex == 0 {
+					continue
+				}
+			}
 
-		var tex id
-		switch batch.Shader {
-		case scene.ShaderGlyphMask, scene.ShaderGlyphColor:
-			tex = r.store.atlasTexture(batch.AtlasKind, uint16(batch.AtlasPage))
-			if tex == 0 {
+			runUnbounded := batch.Flags&scene.BatchFlagUnbounded != 0 || i >= len(t.batchBounds)
+			var runBounds geom.RectF
+			if !runUnbounded {
+				runBounds = t.batchBounds[i]
+			}
+			cullClip, ok := batchScreenRect(runBounds, runUnbounded, layer, scale, batchClip)
+			if !ok {
 				continue
 			}
-		case scene.ShaderImage:
-			tex = r.store.imageTexture(uint16(batch.AtlasPage))
-			if tex == 0 {
+
+			var drMask uint64
+			if singleDR {
+				if cullClip.Intersect(onlyDR).Empty() {
+					continue
+				}
+				drMask = 1 << singleDRIdx
+			} else {
+				for di, dr := range r.dirtyRects {
+					if !cullClip.Intersect(dr).Empty() {
+						if di < 63 {
+							drMask |= 1 << di
+						} else {
+							drMask |= 1 << 63
+						}
+					}
+				}
+				if drMask == 0 {
+					continue
+				}
+			}
+
+			isOpaque := t.needDepth && batch.Flags&scene.BatchFlagOpaque != 0
+			if batch.Flags&scene.BatchFlag3D != 0 ||
+				hasClipMask != 0 ||
+				batch.Clip == scene.ClipStencil ||
+				batch.Clip == scene.ClipA8Mask ||
+				((batch.Shader == scene.ShaderGlyphMask || batch.Shader == scene.ShaderGlyphColor || batch.Shader == scene.ShaderImage) && batch.AtlasPage >= 64) ||
+				(batch.Shader == scene.ShaderGlyphMask && batch.AtlasKind != scene.AtlasMask) ||
+				(!t.skipClip && !isOpaque && !scene.LayerClipSupportsInlineEval(layer, plan.Clips)) ||
+				(isOpaque && !t.skipClip && batch.Clip != scene.ClipNone && batch.Clip != scene.ClipScissor) {
+				flushCur()
+				steps = append(steps, dirtyBatchStep{
+					isRaw:    true,
+					rawIdx:   i,
+					singleDR: singleDR,
+					drIdx:    uint16(singleDRIdx),
+				})
 				continue
 			}
-		}
 
-		runUnbounded := batch.Flags&scene.BatchFlagUnbounded != 0 || i >= len(t.batchBounds)
-		var runBounds geom.RectF
-		if !runUnbounded {
-			runBounds = t.batchBounds[i]
-		}
-		cullClip, ok := batchScreenRect(runBounds, runUnbounded, layer, scale, batchClip)
-		if !ok {
-			continue
-		}
-		hasBatchArea := false
-		for _, dr := range r.dirtyRects {
-			if !cullClip.Intersect(dr).Empty() {
-				hasBatchArea = true
-				break
+			var gKind dirtyGroupKind
+			switch {
+			case isOpaque:
+				gKind = dirtyGroupOpaque
+			case batch.Shader == scene.ShaderSDF:
+				areaPx := int64(cullClip.Dx()) * int64(cullClip.Dy())
+				if singleDR {
+					inter := cullClip.Intersect(onlyDR)
+					areaPx = int64(inter.Dx()) * int64(inter.Dy())
+				} else if areaPx == 0 || runUnbounded || areaPx >= int64(largeSDFPxThreshold) {
+					areaPx = int64(largeSDFPxThreshold)
+				}
+				if areaPx >= int64(largeSDFPxThreshold) || runUnbounded {
+					gKind = dirtyGroupSDFOnly
+				} else {
+					gKind = dirtyGroupUI
+				}
+			case batch.Shader == scene.ShaderGlyphMask:
+				gKind = dirtyGroupUI
+			default:
+				gKind = dirtyGroupSameShader
 			}
-		}
-		if !hasBatchArea {
-			continue
-		}
 
-		isOpaque := t.needDepth && batch.Flags&scene.BatchFlagOpaque != 0
-		if batch.Flags&scene.BatchFlag3D != 0 ||
-			hasClipMask != 0 ||
-			batch.Clip == scene.ClipStencil ||
-			batch.Clip == scene.ClipA8Mask ||
-			((batch.Shader == scene.ShaderGlyphMask || batch.Shader == scene.ShaderGlyphColor || batch.Shader == scene.ShaderImage) && batch.AtlasPage >= 64) ||
-			(batch.Shader == scene.ShaderGlyphMask && batch.AtlasKind != scene.AtlasMask) ||
-			(!t.skipClip && !isOpaque && !scene.LayerClipSupportsInlineEval(layer, plan.Clips)) ||
-			(isOpaque && !t.skipClip && batch.Clip != scene.ClipNone && batch.Clip != scene.ClipScissor) {
-			flushCur()
-			steps = append(steps, dirtyBatchStep{isRaw: true, rawIdx: i})
-			continue
-		}
+			inlineClip := !t.skipClip && !isOpaque && (batch.Clip != scene.ClipNone || layer.ClipTier() != scene.ClipNone || layer.HasClipChain())
 
-		var gKind dirtyGroupKind
-		switch {
-		case isOpaque:
-			gKind = dirtyGroupOpaque
-		case batch.Shader == scene.ShaderSDF || batch.Shader == scene.ShaderGlyphMask:
-			gKind = dirtyGroupUI
-		default:
-			gKind = dirtyGroupSameShader
-		}
+			canMerge := false
+			if hasCur && cur.groupKind == gKind && cur.drMask == drMask && cur.hasClip == inlineClip {
+				switch gKind {
+				case dirtyGroupOpaque:
+					canMerge = (batch.Clip == scene.ClipNone && cur.clip == scene.ClipNone && !layer.HasClipChain() && layer.ClipTier() == scene.ClipNone) ||
+						(batch.Clip == scene.ClipScissor && cur.clip == scene.ClipScissor && batch.LayerID == cur.layerID)
+				case dirtyGroupSDFOnly, dirtyGroupUI:
+					canMerge = true
+				case dirtyGroupSameShader:
+					canMerge = cur.shader == batch.Shader && cur.atlasKind == batch.AtlasKind
+				}
+			}
+			if !canMerge {
+				flushCur()
+				cur = dirtyBatchStep{
+					firstBatch: i,
+					groupKind:  gKind,
+					shader:     batch.Shader,
+					atlasKind:  batch.AtlasKind,
+					clip:       batch.Clip,
+					layerID:    batch.LayerID,
+					hasClip:    inlineClip,
+					singleDR:   singleDR,
+					drIdx:      uint16(singleDRIdx),
+					drMask:     drMask,
+					clipRect:   batchClip,
+					cullRect:   cullClip,
+					start:      uint32(len(indices)),
+				}
+				hasCur = true
+			} else {
+				cur.clipRect = cur.clipRect.Union(batchClip)
+				cur.cullRect = cur.cullRect.Union(cullClip)
+			}
 
-		inlineClip := !t.skipClip && (batch.Clip != scene.ClipNone || layer.ClipTier() != scene.ClipNone || layer.HasClipChain())
-
-		canMerge := false
-		if hasCur && cur.groupKind == gKind {
-			switch gKind {
-			case dirtyGroupOpaque:
-				canMerge = (batch.Clip == scene.ClipNone && cur.clip == scene.ClipNone && !layer.HasClipChain() && layer.ClipTier() == scene.ClipNone) ||
-					(batch.Clip == scene.ClipScissor && cur.clip == scene.ClipScissor && batch.LayerID == cur.layerID)
-			case dirtyGroupUI:
-				canMerge = true
-			case dirtyGroupSameShader:
-				canMerge = cur.shader == batch.Shader && cur.atlasKind == batch.AtlasKind
+			cur.batchCount++
+			cur.count += appendBatchPrims(batch, i, isOpaque)
+			switch batch.Shader {
+			case scene.ShaderSDF:
+				cur.hasSDF = true
+			case scene.ShaderGlyphMask, scene.ShaderGlyphColor, scene.ShaderImage:
+				page := uint16(batch.AtlasPage)
+				hadPage := cur.hasGlyph || (cur.groupKind == dirtyGroupSameShader && cur.batchCount > 1)
+				if batch.Shader == scene.ShaderGlyphMask {
+					hadPage = cur.hasGlyph
+					cur.hasGlyph = true
+				}
+				if !hadPage {
+					cur.firstPage = page
+				} else if page != cur.firstPage {
+					cur.multiPage = true
+				}
+				cur.pages |= uint64(1) << page
 			}
 		}
-		if !canMerge {
-			flushCur()
-			cur = dirtyBatchStep{
-				firstBatch: i,
-				groupKind:  gKind,
-				shader:     batch.Shader,
-				atlasKind:  batch.AtlasKind,
-				clip:       batch.Clip,
-				layerID:    batch.LayerID,
-				hasClip:    inlineClip,
-				clipRect:   batchClip,
-				cullRect:   cullClip,
-				start:      uint32(len(indices)),
-			}
-			if gKind == dirtyGroupOpaque {
-				cur.hasClip = false
-			}
-			hasCur = true
-		} else {
-			cur.clipRect = cur.clipRect.Union(batchClip)
-			cur.cullRect = cur.cullRect.Union(cullClip)
-			if inlineClip && gKind != dirtyGroupOpaque {
-				cur.hasClip = true
-			}
-		}
-
-		cur.batchCount++
-		cur.count += appendBatchPrims(batch, i, isOpaque)
-		switch batch.Shader {
-		case scene.ShaderSDF:
-			cur.hasSDF = true
-		case scene.ShaderGlyphMask, scene.ShaderGlyphColor, scene.ShaderImage:
-			page := uint16(batch.AtlasPage)
-			hadPage := cur.hasGlyph || (cur.groupKind == dirtyGroupSameShader && cur.batchCount > 1)
-			if batch.Shader == scene.ShaderGlyphMask {
-				hadPage = cur.hasGlyph
-				cur.hasGlyph = true
-			}
-			if !hadPage {
-				cur.firstPage = page
-			} else if page != cur.firstPage {
-				cur.multiPage = true
-			}
-			cur.pages |= uint64(1) << page
-		}
+		flushCur()
 	}
-	flushCur()
+
+	if perDisjointDR {
+		for di := range r.dirtyRects {
+			gatherPass(true, di)
+		}
+	} else {
+		gatherPass(false, 0)
+	}
 
 	ind.dirtyIndicesCPU = indices
 	ind.dirtyDepthsCPU = depths
@@ -291,15 +364,20 @@ func (r *Renderer) encodeDirtyIndexedBatches(
 		slabs = &r.slabs
 	}
 
+	savedDirtyRects := r.dirtyRects
 	for si := range steps {
 		step := steps[si]
 		if step.isRaw {
+			if step.singleDR {
+				r.dirtyRects = savedDirtyRects[step.drIdx : step.drIdx+1]
+			}
 			var err error
 			enc, _, err = r.encodeSingleBatch(
 				cmd, enc, t, st, step.rawIdx, batches, plan, res, scale, frame, stats,
 				targetRect, damageUnion, fullScissor, hasDamageUnion, hasA8Clips,
 				lastClipLayerID, lastBatchClip, hasClipCache, false,
 			)
+			r.dirtyRects = savedDirtyRects
 			if err != nil {
 				return enc, err
 			}
@@ -314,6 +392,8 @@ func (r *Renderer) encodeDirtyIndexedBatches(
 		switch step.groupKind {
 		case dirtyGroupOpaque:
 			kind = psoSolidOpaqueIndexed
+		case dirtyGroupSDFOnly:
+			kind = psoRectShadowIndexed
 		case dirtyGroupUI:
 			if step.hasSDF && step.hasGlyph {
 				if step.multiPage {
@@ -459,8 +539,31 @@ func (r *Renderer) encodeDirtyIndexedBatches(
 			st.boundTex = tex
 		}
 
-		for _, dr := range r.dirtyRects {
-			if step.cullRect.Intersect(dr).Empty() {
+		if step.singleDR {
+			dr := savedDirtyRects[step.drIdx]
+			if !step.cullRect.Intersect(dr).Empty() {
+				area := step.clipRect.Intersect(dr).Sub(image.Pt(t.origX, t.origY))
+				if !area.Empty() {
+					st.setScissorRect(enc, area)
+					msg5(enc, selDrawPrimitivesInstanced,
+						uintptr(mtlPrimitiveTypeTriangleStrip),
+						0, 4,
+						uintptr(step.count),
+						uintptr(step.start),
+					)
+					stats.Draws++
+					stats.Instances += step.count
+				}
+			}
+			continue
+		}
+
+		for di, dr := range savedDirtyRects {
+			bit := di
+			if bit >= 63 {
+				bit = 63
+			}
+			if step.drMask&(uint64(1)<<bit) == 0 || step.cullRect.Intersect(dr).Empty() {
 				continue
 			}
 			area := step.clipRect.Intersect(dr).Sub(image.Pt(t.origX, t.origY))

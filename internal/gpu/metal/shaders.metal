@@ -287,6 +287,7 @@ struct UIBatchOut {
     float4   radii       [[flat]];
     float2   extra_px    [[flat]];
     uint     prim_id     [[flat]];
+    uint16_t aux_id      [[flat]];
     uint8_t  kind        [[flat]];
 };
 
@@ -995,6 +996,7 @@ inline UIBatchOut emit_ui_batch_ex(
         out.radii = float4(0.0f);
         out.extra_px = float2(0.0f);
         out.prim_id = q.prim_id;
+        out.aux_id = p.aux_id;
         out.kind = PRIM_KIND_GLYPH;
         return out;
     }
@@ -1009,6 +1011,7 @@ inline UIBatchOut emit_ui_batch_ex(
     out.radii = s.radii;
     out.extra_px = s.extra_px;
     out.prim_id = s.prim_id;
+    out.aux_id = p.aux_id;
     out.kind = s.kind;
     return out;
 }
@@ -1605,7 +1608,6 @@ fragment half4 fs_ui_batch(
     sampler samp [[sampler(0)]]
 ) {
     (void)params;
-    float2 foot = fwidth(in.uv_rect.xy + in.norm_uv * in.uv_rect.zw);
     if (in.kind == PRIM_KIND_GLYPH && (any(in.norm_uv < 0.0f) || any(in.norm_uv >= 1.0f))) {
         discard_fragment();
     }
@@ -1620,6 +1622,7 @@ fragment half4 fs_ui_batch(
         }
     }
     if (in.kind == PRIM_KIND_GLYPH) {
+        float2 foot = fwidth(in.uv_rect.xy + in.norm_uv * in.uv_rect.zw);
         half cov = sample_glyph_mask(atlasTex, samp, in.uv_rect, in.norm_uv, foot);
         if (cov <= 0.0h) {
             discard_fragment();
@@ -1641,13 +1644,12 @@ fragment half4 fs_ui_batch_bindless(
     sampler samp [[sampler(0)]]
 ) {
     (void)params;
-    float2 foot = fwidth(in.uv_rect.xy + in.norm_uv * in.uv_rect.zw);
     if (in.kind == PRIM_KIND_GLYPH && (any(in.norm_uv < 0.0f) || any(in.norm_uv >= 1.0f))) {
         discard_fragment();
     }
-    device const PrimitiveGPU &p = prims[in.prim_id];
     float clip_cov = 1.0f;
     if (kHasClip) {
+        device const PrimitiveGPU &p = prims[in.prim_id];
         device const LayerGPU &layer = layers[p.layer_id];
         float2 px = in.position.xy + float2(u.pass_origin_x, u.pass_origin_y);
         clip_cov = eval_layer_clip(layer, clips, u.clip_count, u.scale, px, clipMaskTex, samp, u.flags);
@@ -1656,7 +1658,8 @@ fragment half4 fs_ui_batch_bindless(
         }
     }
     if (in.kind == PRIM_KIND_GLYPH) {
-        texture2d<half> atlasTex = bindlessTex[min(uint(p.aux_id), 63u)];
+        texture2d<half> atlasTex = bindlessTex[min(uint(in.aux_id), 63u)];
+        float2 foot = fwidth(in.uv_rect.xy + in.norm_uv * in.uv_rect.zw);
         half cov = sample_glyph_mask(atlasTex, samp, in.uv_rect, in.norm_uv, foot);
         if (cov <= 0.0h) {
             discard_fragment();

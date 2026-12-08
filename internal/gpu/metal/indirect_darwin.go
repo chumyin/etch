@@ -78,6 +78,7 @@ type dirtyGroupKind uint8
 const (
 	dirtyGroupNone dirtyGroupKind = iota
 	dirtyGroupOpaque
+	dirtyGroupSDFOnly
 	dirtyGroupUI
 	dirtyGroupSameShader
 )
@@ -98,6 +99,9 @@ type dirtyBatchStep struct {
 	firstPage  uint16
 	multiPage  bool
 	hasClip    bool
+	singleDR   bool
+	drIdx      uint16
+	drMask     uint64
 	clipRect   image.Rectangle
 	cullRect   image.Rectangle
 	start      uint32
