@@ -41,19 +41,19 @@ func BuildInfoPlist(opts Options, cfg *appconfig.Config, name, iconFile, iconNam
 	}
 
 	d := map[string]any{
-		"CFBundleDevelopmentRegion":             "en",
-		"CFBundleExecutable":                    name,
-		"CFBundleIdentifier":                    bundleID,
-		"CFBundleInfoDictionaryVersion":         "6.0",
-		"CFBundleName":                          name,
-		"CFBundleDisplayName":                   name,
-		"CFBundlePackageType":                   "APPL",
-		"CFBundleShortVersionString":            version,
-		"CFBundleVersion":                       version,
-		"LSMinimumSystemVersion":                minVer,
-		"NSHighResolutionCapable":               true,
-		"NSPrincipalClass":                      "NSApplication",
-		"NSSupportsAutomaticGraphicsSwitching":  true,
+		"CFBundleDevelopmentRegion":            "en",
+		"CFBundleExecutable":                   name,
+		"CFBundleIdentifier":                   bundleID,
+		"CFBundleInfoDictionaryVersion":        "6.0",
+		"CFBundleName":                         name,
+		"CFBundleDisplayName":                  name,
+		"CFBundlePackageType":                  "APPL",
+		"CFBundleShortVersionString":           version,
+		"CFBundleVersion":                      version,
+		"LSMinimumSystemVersion":               minVer,
+		"NSHighResolutionCapable":              true,
+		"NSPrincipalClass":                     "NSApplication",
+		"NSSupportsAutomaticGraphicsSwitching": true,
 	}
 	if len(langs) > 0 {
 		d["CFBundleDevelopmentRegion"] = LProjName(langs[0])

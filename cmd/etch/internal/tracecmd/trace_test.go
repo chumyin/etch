@@ -11,7 +11,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ekesti/etch/rt/engine"
 	"github.com/ekesti/etch/rt/probe"
 	"github.com/ekesti/etch/sys/input"
 )
@@ -23,7 +22,7 @@ func TestTraceExportPerfettoAndGenUITest(t *testing.T) {
 	payload := map[string]any{
 		"recording": false,
 		"count":     5,
-		"events": []engine.TraceEvent{
+		"events": []probe.TraceEvent{
 			{OffsetNS: 0, Event: input.SurfaceEvent{Kind: input.PointerMove, X: 25, Y: 40}},
 			{OffsetNS: 8_000_000, Event: input.SurfaceEvent{Kind: input.PointerDown, X: 25, Y: 40, Button: 0, Clicks: 1}},
 			{OffsetNS: 12_000_000, Event: input.SurfaceEvent{Kind: input.PointerUp, X: 25, Y: 40, Button: 0, Clicks: 1}},
@@ -92,7 +91,7 @@ func TestTraceExportPerfettoAndGenUITest(t *testing.T) {
 	}
 
 	// Events that use only high-level helpers must omit unused sys/input import.
-	simpleCode, err := GenerateUITest([]engine.TraceEvent{
+	simpleCode, err := GenerateUITest([]probe.TraceEvent{
 		{OffsetNS: 0, Event: input.SurfaceEvent{Kind: input.PointerDown, X: 10, Y: 20}},
 		{OffsetNS: 10, Event: input.SurfaceEvent{Kind: input.PointerUp, X: 10, Y: 20}},
 	}, "demo_test", "")

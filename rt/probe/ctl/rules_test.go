@@ -28,10 +28,10 @@ func TestRuleEngineJankPostFramesDebounceCooldownAndMaxFires(t *testing.T) {
 				n := shotN.Add(1)
 				captures = append(captures, req.Out)
 				return ScreenshotResult{
-					Path:  req.Out,
-					Width: 100,
+					Path:   req.Out,
+					Width:  100,
 					Height: 80,
-					Bytes: int(100 + n),
+					Bytes:  int(100 + n),
 				}, nil
 			},
 		},

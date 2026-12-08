@@ -31,9 +31,9 @@ type registeredHook struct {
 }
 
 var (
-	regMu       sync.RWMutex
-	regNextID   uint64
-	regCommands map[string][]registeredCmd
+	regMu        sync.RWMutex
+	regNextID    uint64
+	regCommands  map[string][]registeredCmd
 	regHooks     []registeredHook
 	regBounds    []registeredBoundsLookup
 	regTargets   []registeredTargetLookup
@@ -52,8 +52,10 @@ var builtinCommandNames = []string{
 	CmdComplete,
 	"frames",
 	CmdJank,
+	CmdL1,
 	"memory",
 	"ping",
+	CmdPixel,
 	CmdProbe,
 	"quit",
 	CmdRule,
@@ -62,6 +64,7 @@ var builtinCommandNames = []string{
 	"status",
 	"stream",
 	"summary",
+	CmdXray,
 }
 
 // SubSpec describes a subcommand verb and its expected argument hints.
@@ -140,6 +143,9 @@ var canonicalCommandCatalog = []CommandSpec{
 		Summary: "Inspect live ui.View node tree & bounds",
 		Flags:   []string{"filter", "depth", "max-children", "interactive", "flat"},
 	},
+	{Name: CmdL1, Group: "ui", Summary: "Inspect L1 Surface, ChannelBank, RDG, and probe snapshot"},
+	{Name: CmdXray, Group: "ui", Summary: "Inspect live GPU scene pools, ChannelBank, and RDG telemetry"},
+	{Name: CmdPixel, Group: "ui", Summary: "Explain pixel RGBA, GPUScene primitive stack, and node hit", Usage: "<x> <y>"},
 	{Name: CmdFocus, Group: "ui", Summary: "Inspect active text/keyboard focus & IME state"},
 	{Name: "pick", Group: "ui", Summary: "Hit-pick UI element at (x, y) and highlight", Usage: "<x> <y>"},
 	{Name: "highlight", Group: "ui", Summary: "Highlight node bounds in live overlay", Usage: "<node-id>"},
@@ -246,6 +252,7 @@ var canonicalCommandCatalog = []CommandSpec{
 		Usage:   "<mask|overlay|trigger|capture|reset|release>",
 		Subcommands: []SubSpec{
 			{Name: "mask", Summary: "Set telemetry category mask", Args: []string{"off", "default", "all"}},
+			{Name: "overlay", Summary: "Toggle visual debug overlay", Args: []string{"off", "damage", "rebuilds", "layout", "hits", "all"}},
 			{Name: "trigger", Summary: "Configure probe capture trigger"},
 			{Name: "capture", Summary: "Start manual probe capture"},
 			{Name: "reset", Summary: "Reset probe ring buffers"},

@@ -5,10 +5,13 @@ import (
 	"sync"
 	"time"
 
+	"github.com/ekesti/etch/gfx/gpu"
 	"github.com/ekesti/etch/internal/devhost/proto"
 	"github.com/ekesti/etch/internal/os/driver"
 	"github.com/ekesti/etch/sys/transfer"
 )
+
+func (w *remoteWindow) NewGPURenderer() gpu.Renderer { return NewWindowRenderer(w.b, w.id) }
 
 type remoteWindow struct {
 	b       *Backend
@@ -96,6 +99,7 @@ func (b *Backend) NewWindow(opts *driver.WindowOptions, h driver.WindowHandler) 
 	if b.single == nil {
 		b.single = w
 	}
+	b.activeWinID.Store(w.id)
 	b.winMu.Unlock()
 	return w, nil
 }
@@ -287,7 +291,7 @@ func (w *remoteWindow) SetMenu(m *driver.Menu) {
 	}
 	_ = w.b.writeJSON(proto.MsgSetWindowMenu, proto.SetWindowMenuReq{WinID: w.id, Menu: m})
 }
-func (w *remoteWindow) SetAutoHideMenu(bool)           {}
+func (w *remoteWindow) SetAutoHideMenu(bool) {}
 func (w *remoteWindow) TitleBar() driver.TitleBar {
 	w.mu.RLock()
 	defer w.mu.RUnlock()
@@ -428,7 +432,6 @@ func (w *remoteWindow) StartDataDrag(req driver.DragRequest) {
 func (w *remoteWindow) CancelDataDrag() {
 	w.sendSurfOp(proto.SurfaceOp{Kind: proto.SurfOpCancelDataDrag})
 }
-
 
 // --- Event dispatch (on Process B main goroutine) ---
 

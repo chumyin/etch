@@ -99,9 +99,9 @@ func utf16Bytes(s string) []byte {
 func TestBuildBundleWindowsEmbedsResourcesAndGUI(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
-		arch      string
-		console   bool
-		wantSub   uint16
+		arch    string
+		console bool
+		wantSub uint16
 	}{
 		{"amd64", false, 2}, // IMAGE_SUBSYSTEM_WINDOWS_GUI
 		{"arm64", true, 3},  // IMAGE_SUBSYSTEM_WINDOWS_CUI
@@ -410,4 +410,3 @@ func TestBuildFromEtchJSONAndFeatures(t *testing.T) {
 		t.Fatalf("expected LegalCopyright in Windows .rsrc")
 	}
 }
-

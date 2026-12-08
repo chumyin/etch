@@ -397,13 +397,15 @@ func main() {
 					}
 				}
 			}
-			mockB.Post(func() {
-				for _, mw := range mockB.Windows() {
-					if mw.H != nil {
-						mw.H.SurfaceEvent(driver.SurfaceEvent{Kind: driver.SurfaceFrame})
+			if len(mockB.Windows()) > 0 {
+				mockB.Post(func() {
+					for _, mw := range mockB.Windows() {
+						if mw.H != nil {
+							mw.H.SurfaceEvent(driver.SurfaceEvent{Kind: driver.SurfaceFrame})
+						}
 					}
-				}
-			})
+				})
+			}
 			time.Sleep(25 * time.Millisecond)
 		}
 		t.Fatalf("%s: timed out waiting for pixel %v, last=%v (connected=%v wins=%d)\nlog:\n%s",

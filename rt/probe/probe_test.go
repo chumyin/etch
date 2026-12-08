@@ -191,6 +191,7 @@ func TestA2TimelineBucketsDashcamTriggerAndDeepCapture(t *testing.T) {
 	// 1) 5-minute 1s timeline rollups across multiple seconds, keeping ColdResume out of TotalMax.
 	r.Record(FrameRecord{Timestamp: 100 * time.Millisecond, Total: 50 * time.Millisecond, Flags: FrameFlagColdResume})
 	r.Record(FrameRecord{Timestamp: 500 * time.Millisecond, Total: 400 * time.Microsecond, UploadedBytes: 128})
+	r.Record(FrameRecord{Timestamp: 1500 * time.Millisecond, Total: 8 * time.Millisecond, Draws: 7})
 
 	buckets := r.RecentBuckets(nil, -1)
 	if len(buckets) != 2 {
@@ -290,9 +291,15 @@ func TestMaskParsingLazyStorageJankAndDeltas(t *testing.T) {
 
 	// Cold-resume spike must NOT enter jankRing or inflate steady Summary P95/Max.
 	r.Record(FrameRecord{
-		Total:       45 * time.Millisecond,
-		Flags:       FrameFlagColdResume,
-		DirtyMask:   0x01,
+		Total:     45 * time.Millisecond,
+		Flags:     FrameFlagColdResume,
+		DirtyMask: 0x01,
+	})
+	if len(r.RecentJank(nil, 0)) != 0 {
+		t.Fatal("cold-resume frame should not enter jankRing")
+	}
+	r.RecordInput(InputRecord{HitNodeID: 1})
+	r.RecordMemory(MemSample{}, true)
 	r.RecordSpan(tag, 5, 4*time.Millisecond)
 
 	if len(r.RecentInputs(nil, 0)) != 1 {

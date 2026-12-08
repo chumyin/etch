@@ -19,10 +19,10 @@ import (
 )
 
 var debArch = map[string]string{
-	"amd64": "amd64",
-	"arm64": "arm64",
-	"386":   "i386",
-	"arm":   "armhf",
+	"amd64":   "amd64",
+	"arm64":   "arm64",
+	"386":     "i386",
+	"arm":     "armhf",
 	"riscv64": "riscv64",
 }
 

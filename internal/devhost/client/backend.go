@@ -32,7 +32,6 @@ type rpcResult struct {
 	err     error
 }
 
-
 // Backend implements driver.Backend over Process A's Scene Host socket + SHM ring.
 type Backend struct {
 	stub.Backend
@@ -61,6 +60,13 @@ type Backend struct {
 	nextStateReq uint64
 	stateWait    map[uint64]chan proto.StateReply
 
+	frameMu      sync.Mutex
+	frameScratch []byte
+	nextFrameSeq atomic.Uint64
+	frameAckMu   sync.Mutex
+	frameAckWait map[uint64]chan proto.FrameAck
+	activeWinID  atomic.Uint32
+
 	signalCh chan struct{}
 	wakeCh   chan struct{}
 	evCh     chan incomingMsg
@@ -80,14 +86,15 @@ type incomingMsg struct {
 // NewBackend constructs a remote client backend dialing addr on Init.
 func NewBackend(addr string) *Backend {
 	return &Backend{
-		addr:        addr,
-		wins:        make(map[uint32]*remoteWindow),
-		pendingWait: make(map[proto.MsgKind]chan rpcResult),
-		stateWait:   make(map[uint64]chan proto.StateReply),
-		signalCh:    make(chan struct{}, 1),
-		wakeCh:      make(chan struct{}, 1),
-		evCh:        make(chan incomingMsg, 256),
-		quitCh:      make(chan struct{}),
+		addr:         addr,
+		wins:         make(map[uint32]*remoteWindow),
+		pendingWait:  make(map[proto.MsgKind]chan rpcResult),
+		stateWait:    make(map[uint64]chan proto.StateReply),
+		frameAckWait: make(map[uint64]chan proto.FrameAck),
+		signalCh:     make(chan struct{}, 1),
+		wakeCh:       make(chan struct{}, 1),
+		evCh:         make(chan incomingMsg, 256),
+		quitCh:       make(chan struct{}),
 	}
 }
 
@@ -279,7 +286,6 @@ func (b *Backend) writeMsg(kind proto.MsgKind, payload []byte) error {
 	return proto.WriteMsg(b.conn, kind, payload)
 }
 
-
 func (b *Backend) writeSyncReply(sr proto.SyncReply) error {
 	if b.closed.Load() {
 		return errClosed
@@ -423,7 +429,6 @@ func (b *Backend) writeJSON(kind proto.MsgKind, v any) error {
 	return b.writeMsg(kind, raw)
 }
 
-
 func (b *Backend) readLoop() {
 	defer func() {
 		b.initMu.Lock()
@@ -433,13 +438,19 @@ func (b *Backend) readLoop() {
 		}
 		b.initMu.Unlock()
 
-
 		b.stateMu.Lock()
 		for id, ch := range b.stateWait {
 			delete(b.stateWait, id)
 			close(ch)
 		}
 		b.stateMu.Unlock()
+
+		b.frameAckMu.Lock()
+		for id, ch := range b.frameAckWait {
+			delete(b.frameAckWait, id)
+			close(ch)
+		}
+		b.frameAckMu.Unlock()
 
 		b.quitOnce.Do(func() {
 			close(b.quitCh)
@@ -478,6 +489,16 @@ func (b *Backend) readLoop() {
 				b.stateMu.Unlock()
 				if ch != nil {
 					ch <- rep
+				}
+			}
+		case proto.MsgFrameAck:
+			if ack, err := proto.DecodeFrameAck(payload); err == nil {
+				b.frameAckMu.Lock()
+				ch := b.frameAckWait[ack.FrameSeq]
+				delete(b.frameAckWait, ack.FrameSeq)
+				b.frameAckMu.Unlock()
+				if ch != nil {
+					ch <- ack
 				}
 			}
 		case proto.MsgQuit:

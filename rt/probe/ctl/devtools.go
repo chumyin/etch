@@ -9,7 +9,9 @@ const (
 	CmdAudit        = "audit"
 	CmdInput        = "input"
 	CmdNode         = "node"
+	CmdL1           = "l1"
 	CmdXray         = "xray"
+	CmdPixel        = "pixel"
 	CmdJank         = "jank"
 	CmdVault        = "vault"
 	CmdMount        = "mount"
@@ -119,11 +121,13 @@ type IdleBlocker struct {
 
 // AuditIdleResult is returned by CmdAudit idle.
 type AuditIdleResult struct {
-	Idle          bool          `json:"idle"`
-	PendingScopes int           `json:"pending_scopes"`
-	ActiveTasks   int           `json:"active_tasks,omitempty"`
-	ActiveTimers  int           `json:"active_timers,omitempty"`
-	Blockers      []IdleBlocker `json:"blockers,omitempty"`
+	Idle              bool          `json:"idle"`
+	ActiveChannels    int           `json:"active_channels,omitempty"`
+	ActiveHoverLeases int           `json:"active_hover_leases,omitempty"`
+	PendingScopes     int           `json:"pending_scopes"`
+	ActiveTasks       int           `json:"active_tasks,omitempty"`
+	ActiveTimers      int           `json:"active_timers,omitempty"`
+	Blockers          []IdleBlocker `json:"blockers,omitempty"`
 }
 
 // ScopeMeta describes human-readable identity and source attribution for a UI scope.
@@ -277,7 +281,6 @@ type NodeOverrideResult struct {
 	GoSnippet string              `json:"go_snippet,omitempty"`
 }
 
-
 // HostFrameTiming breaks down Process A compositor, decode, overlay, present, and DevTools timings.
 type HostFrameTiming struct {
 	FrameSeq            uint64 `json:"frame_seq"`
@@ -294,32 +297,32 @@ type HostFrameTiming struct {
 
 // JankFrameEntry summarizes one captured slow frame for Tier 0 triage and Tier 0.5 replay.
 type JankFrameEntry struct {
-	Seq           uint64    `json:"seq"`
-	Frame         uint64    `json:"frame,omitempty"`
-	TimestampNS   int64     `json:"ts_ns"`
-	TotalNS       int64     `json:"total_ns"`
-	InputNS       int64     `json:"input_ns,omitempty"`
-	AnimateNS     int64     `json:"animate_ns,omitempty"`
-	BuildNS       int64     `json:"build_ns"`
-	LayoutNS      int64     `json:"layout_ns"`
-	CompileNS     int64     `json:"compile_ns"`
-	RenderNS      int64     `json:"render_ns"`
-	AccessNS      int64     `json:"access_ns,omitempty"`
-	WakeReason    string    `json:"wake_reason,omitempty"`
-	WakeSource    string    `json:"wake_source,omitempty"`
-	DirtyMask     []string  `json:"dirty_mask,omitempty"`
-	RebuiltScopes uint32    `json:"rebuilt_scopes,omitempty"`
-	RootRebuild   bool      `json:"root_rebuild,omitempty"`
-	ResidencyTier string    `json:"residency_tier,omitempty"`
-	UploadedBytes uint64    `json:"uploaded_bytes,omitempty"`
-	DamageRects   uint32    `json:"damage_rects,omitempty"`
-	BlurPasses    uint32    `json:"blur_passes,omitempty"`
-	FullDamage    bool      `json:"full_damage,omitempty"`
-	DirtyScopes   []string  `json:"dirty_scopes,omitempty"`
-	ScopeIDs      []uint32  `json:"scope_ids,omitempty"`
-	PrimCount     int       `json:"prim_count,omitempty"`
-	BatchCount    int       `json:"batch_count,omitempty"`
-	CaptureID     uint64    `json:"capture_id,omitempty"`
+	Seq           uint64           `json:"seq"`
+	Frame         uint64           `json:"frame,omitempty"`
+	TimestampNS   int64            `json:"ts_ns"`
+	TotalNS       int64            `json:"total_ns"`
+	InputNS       int64            `json:"input_ns,omitempty"`
+	AnimateNS     int64            `json:"animate_ns,omitempty"`
+	BuildNS       int64            `json:"build_ns"`
+	LayoutNS      int64            `json:"layout_ns"`
+	CompileNS     int64            `json:"compile_ns"`
+	RenderNS      int64            `json:"render_ns"`
+	AccessNS      int64            `json:"access_ns,omitempty"`
+	WakeReason    string           `json:"wake_reason,omitempty"`
+	WakeSource    string           `json:"wake_source,omitempty"`
+	DirtyMask     []string         `json:"dirty_mask,omitempty"`
+	RebuiltScopes uint32           `json:"rebuilt_scopes,omitempty"`
+	RootRebuild   bool             `json:"root_rebuild,omitempty"`
+	ResidencyTier string           `json:"residency_tier,omitempty"`
+	UploadedBytes uint64           `json:"uploaded_bytes,omitempty"`
+	DamageRects   uint32           `json:"damage_rects,omitempty"`
+	BlurPasses    uint32           `json:"blur_passes,omitempty"`
+	FullDamage    bool             `json:"full_damage,omitempty"`
+	DirtyScopes   []string         `json:"dirty_scopes,omitempty"`
+	ScopeIDs      []uint32         `json:"scope_ids,omitempty"`
+	PrimCount     int              `json:"prim_count,omitempty"`
+	BatchCount    int              `json:"batch_count,omitempty"`
+	CaptureID     uint64           `json:"capture_id,omitempty"`
 	GCCycles      uint32           `json:"gc_cycles,omitempty"`
 	GCPauseNS     uint64           `json:"gc_pause_ns,omitempty"`
 	Host          *HostFrameTiming `json:"host,omitempty"`
@@ -387,7 +390,6 @@ type L1MotionTrack struct {
 	Bouncing bool    `json:"bouncing,omitempty"`
 }
 
-
 // L1HitInfo reports L1 hit index size, router state, pointer coordinates, and recent inputs.
 type L1HitInfo struct {
 	RegionCount   int                `json:"region_count"`
@@ -433,6 +435,81 @@ type L1ProbeInfo struct {
 	Attributions []L1ScopeAttribution `json:"attributions,omitempty"`
 }
 
+// LavenderTelemetry carries the 12 Lavender GPUScene, ChannelBank, and RDG metrics.
+type LavenderTelemetry struct {
+	ItemCount         uint32 `json:"item_count"`
+	ParamCount        uint32 `json:"param_count"`
+	TransformCount    uint32 `json:"transform_count"`
+	ClipCount         uint32 `json:"clip_count"`
+	GlyphRunCount     uint32 `json:"glyph_run_count"`
+	ActiveChannels    uint32 `json:"active_channels"`
+	ActiveHoverLeases uint32 `json:"active_hover_leases"`
+	BufferAgeHits     uint32 `json:"buffer_age_hits"`
+	CullMode          uint8  `json:"cull_mode"`
+	MemorylessDepth   uint8  `json:"memoryless_depth"`
+	ScratchRTBytes    uint64 `json:"scratch_rt_bytes"`
+	SnapshotBuildNS   int64  `json:"snapshot_build_ns"`
+}
+
+// LavenderTelemetryFromFrame extracts the 12 Lavender telemetry fields from a FrameRecord.
+func LavenderTelemetryFromFrame(f probe.FrameRecord) LavenderTelemetry {
+	return LavenderTelemetry{
+		ItemCount:         f.ItemCount,
+		ParamCount:        f.ParamCount,
+		TransformCount:    f.TransformCount,
+		ClipCount:         f.ClipCount,
+		GlyphRunCount:     f.GlyphRunCount,
+		ActiveChannels:    f.ActiveChannels,
+		ActiveHoverLeases: f.ActiveHoverLeases,
+		BufferAgeHits:     f.BufferAgeHits,
+		CullMode:          f.CullMode,
+		MemorylessDepth:   f.MemorylessDepth,
+		ScratchRTBytes:    f.ScratchRTBytes,
+		SnapshotBuildNS:   f.SnapshotBuildNS,
+	}
+}
+
+// L1Bundle summarizes live L1 Surface, Pacer, ChannelBank, Hit, Probe, and GPU telemetry.
+type L1Bundle struct {
+	Surface   L1SurfaceInfo      `json:"surface"`
+	Pacer     L1PacerInfo        `json:"pacer"`
+	Channels  []L1MotionTrack    `json:"channels,omitempty"`
+	Hit       L1HitInfo          `json:"hit"`
+	Probe     L1ProbeInfo        `json:"probe"`
+	Telemetry *LavenderTelemetry `json:"telemetry,omitempty"`
+}
+
+// XrayBundle summarizes live compositor/RDG/ChannelBank pipeline telemetry for `etch ctl xray`.
+type XrayBundle struct {
+	Backend      string                `json:"backend,omitempty"`
+	Surfaces     int                   `json:"surfaces"`
+	Telemetry    LavenderTelemetry     `json:"telemetry"`
+	Channels     []L1MotionTrack       `json:"channels,omitempty"`
+	RecentInputs []InputEventRecord    `json:"recent_inputs,omitempty"`
+	RecentScopes []ScopeAttributionOut `json:"recent_scopes,omitempty"`
+}
+
+// PixelPrimHit describes one GPUScene primitive covering the queried pixel under CmdPixel.
+type PixelPrimHit struct {
+	Index     int     `json:"index"`
+	Kind      string  `json:"kind"`
+	LayerID   uint32  `json:"layer_id,omitempty"`
+	NodeID    uint64  `json:"node_id,omitempty"`
+	Transform uint16  `json:"transform,omitempty"`
+	Bounds    Rect    `json:"bounds"`
+	Opacity   float32 `json:"opacity,omitempty"`
+}
+
+// ExplainPixelResult is returned by CmdPixel (`etch ctl pixel <x> <y>`).
+type ExplainPixelResult struct {
+	X           float32        `json:"x"`
+	Y           float32        `json:"y"`
+	RGBA        [4]uint8       `json:"rgba"`
+	Hex         string         `json:"hex"`
+	Primitives  []PixelPrimHit `json:"primitives,omitempty"`
+	L2HitIDs    []uint64       `json:"l2_hit_ids,omitempty"`
+	L2TopTestID string         `json:"l2_top_testid,omitempty"`
+}
 
 // AuditParityResult is returned by CmdAuditParity to report FramePlan integrity,
 // host GPU sync health counters, and offscreen cross-backend pixel parity.

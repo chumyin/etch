@@ -51,6 +51,7 @@ func TestServerOptionsAggregatorProxyAndGlobalIsolation(t *testing.T) {
 			}
 		},
 		Commands: map[string]RawCommandHandler{
+			CmdPixel: func(args []string, _ string) (any, error) {
 				return ExplainPixelResult{
 					X:    120,
 					Y:    240,
@@ -82,6 +83,7 @@ func TestServerOptionsAggregatorProxyAndGlobalIsolation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("host Capabilities: %v", err)
 	}
+	if !caps.LiveHost || !caps.ExplainPixel || !caps.StateVault {
 		t.Fatalf("unexpected host capabilities: %+v", caps)
 	}
 
@@ -125,6 +127,10 @@ func TestDevToolsPayloadJSONRoundTrip(t *testing.T) {
 	hidden := false
 	samples := []any{
 		MountConfig{Mode: MountAttachedPanel, Edge: "right", Open: true, Width: 360, Height: 640},
+		ExplainInputResult{
+			Events: []InputEventRecord{{
+				Seq:          1,
+				TimestampNS:  1000,
 				Kind:         "PointerDown",
 				X:            100,
 				Y:            200,
@@ -146,6 +152,12 @@ func TestDevToolsPayloadJSONRoundTrip(t *testing.T) {
 			L2HitIDs:    []uint64{1, 7},
 			L2TopTestID: "card",
 		},
+		JankBundleResult{
+			ThresholdMS: 16.6,
+			Frames: []JankFrameEntry{{
+				Seq:         5,
+				TimestampNS: 2000,
+				TotalNS:     21_000_000,
 				DirtyScopes: []string{"dashboard.root"},
 				CaptureID:   3,
 			}},

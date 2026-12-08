@@ -1,14 +1,11 @@
 package proto
 
 import (
-	"os"
 	"path/filepath"
-	"runtime"
 	"testing"
 
 	"github.com/ekesti/etch/internal/os/driver"
 )
-
 
 func BenchmarkProtoSurfaceEventRoundTrip(b *testing.B) {
 	ev := SurfaceEventMsg{
@@ -36,7 +33,6 @@ func BenchmarkProtoSurfaceEventRoundTrip(b *testing.B) {
 		}
 	}
 }
-
 
 func benchmarkProtoSHMRingCopy(b *testing.B, size int) {
 	ring, err := CreateSHM(filepath.Join(b.TempDir(), "ring.shm"), max(size*2, 4096))

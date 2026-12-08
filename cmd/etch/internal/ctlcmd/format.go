@@ -119,6 +119,14 @@ func formatCtlResponse(sub string, data json.RawMessage, st term.Styler, opts ct
 		if out := formatExplainPixelHuman(trimmed, st); out != "" {
 			return out
 		}
+	case ctl.CmdL1:
+		if out := formatL1Human(trimmed, st); out != "" {
+			return out
+		}
+	case ctl.CmdXray:
+		if out := formatXrayHuman(trimmed, st); out != "" {
+			return out
+		}
 	case ctl.CmdNode:
 		if hasJSONKey(trimmed, "active", "go_snippet") {
 			if out := formatNodeOverrideHuman(trimmed, st); out != "" {
@@ -173,7 +181,7 @@ func formatCtlResponse(sub string, data json.RawMessage, st term.Styler, opts ct
 }
 
 func formatAuditAllOrSubHuman(data json.RawMessage, st term.Styler, limit int) string {
-	if !hasJSONKey(data, "node_count", "issues", "active_motions", "backend", "pixel_checked") && hasJSONKey(data, "layout", "idle", "parity") {
+	if !hasJSONKey(data, "node_count", "issues", "active_channels", "backend", "pixel_checked") && hasJSONKey(data, "layout", "idle", "parity") {
 		var all ctl.AuditAllResult
 		if err := json.Unmarshal(data, &all); err != nil {
 			return ""
@@ -202,7 +210,7 @@ func formatAuditAllOrSubHuman(data json.RawMessage, st term.Styler, limit int) s
 	if hasJSONKey(data, "node_count", "issues") {
 		return formatAuditLayoutHuman(data, st, limit)
 	}
-	if hasJSONKey(data, "idle", "active_motions") {
+	if hasJSONKey(data, "idle", "pending_scopes") {
 		return formatAuditIdleHuman(data, st)
 	}
 	if hasJSONKey(data, "backend", "pixel_checked") {
@@ -253,6 +261,7 @@ type ctlStatusPayload struct {
 		Backend  string `json:"backend"`
 		Surfaces int    `json:"surfaces"`
 	} `json:"runtime,omitempty"`
+	Telemetry *ctl.LavenderTelemetry `json:"telemetry,omitempty"`
 }
 
 func formatStatusHuman(data json.RawMessage, st term.Styler) string {
@@ -333,25 +342,26 @@ func formatStatusHuman(data json.RawMessage, st term.Styler) string {
 		s.Capture.Count, s.Capture.Capacity,
 		st.Dim("wrap:"), s.Capture.Wrap,
 	)
+	formatLavenderTelemetryLines(&b, st, s.Telemetry)
 	return b.String()
 }
 
 type ctlSummaryPayload struct {
-	Epoch          uint64          `json:"Epoch"`
-	TotalFrames    uint64          `json:"TotalFrames"`
-	Wakeups        uint64          `json:"Wakeups"`
-	RootRebuilds   uint64          `json:"RootRebuilds"`
-	JankCount      uint64          `json:"JankCount"`
-	Buffered       int             `json:"Buffered"`
-	ColdResumeCnt  int             `json:"ColdResumeCnt"`
-	OverlayFrames  int             `json:"OverlayFrames"`
-	TotalP50       time.Duration   `json:"TotalP50"`
-	TotalP95       time.Duration   `json:"TotalP95"`
-	TotalMax       time.Duration   `json:"TotalMax"`
-	PhaseP95       []time.Duration `json:"PhaseP95"`
-	PhaseMax       []time.Duration `json:"PhaseMax"`
-	AvgUploadBytes uint64          `json:"AvgUploadBytes"`
-	FullDamageCnt  int             `json:"FullDamageCnt"`
+	Epoch           uint64          `json:"Epoch"`
+	TotalFrames     uint64          `json:"TotalFrames"`
+	Wakeups         uint64          `json:"Wakeups"`
+	RootRebuilds    uint64          `json:"RootRebuilds"`
+	JankCount       uint64          `json:"JankCount"`
+	Buffered        int             `json:"Buffered"`
+	ColdResumeCnt   int             `json:"ColdResumeCnt"`
+	OverlayFrames   int             `json:"OverlayFrames"`
+	TotalP50        time.Duration   `json:"TotalP50"`
+	TotalP95        time.Duration   `json:"TotalP95"`
+	TotalMax        time.Duration   `json:"TotalMax"`
+	PhaseP95        []time.Duration `json:"PhaseP95"`
+	PhaseMax        []time.Duration `json:"PhaseMax"`
+	AvgUploadBytes  uint64          `json:"AvgUploadBytes"`
+	FullDamageCnt   int             `json:"FullDamageCnt"`
 	ClipTierMax     []uint16        `json:"ClipTierMax"`
 	WakeHist        []uint64        `json:"WakeHist"`
 	ActiveIntervals int             `json:"ActiveIntervals"`
@@ -459,12 +469,12 @@ func FormatSummaryHuman(data json.RawMessage, st term.Styler) string {
 }
 
 type ctlMemSample struct {
-	Frame           uint64 `json:"Frame"`
-	AtlasMaskBytes  uint64 `json:"AtlasMaskBytes"`
-	AtlasShapeBytes uint64 `json:"AtlasShapeBytes"`
-	AtlasColorBytes uint64 `json:"AtlasColorBytes"`
-	ImageCacheBytes uint64 `json:"ImageCacheBytes"`
-	PurgeableBytes  uint64 `json:"PurgeableBytes"`
+	Frame           uint64  `json:"Frame"`
+	AtlasMaskBytes  uint64  `json:"AtlasMaskBytes"`
+	AtlasShapeBytes uint64  `json:"AtlasShapeBytes"`
+	AtlasColorBytes uint64  `json:"AtlasColorBytes"`
+	ImageCacheBytes uint64  `json:"ImageCacheBytes"`
+	PurgeableBytes  uint64  `json:"PurgeableBytes"`
 	HeapAlloc       uint64  `json:"HeapAlloc"`
 	HeapSys         uint64  `json:"HeapSys"`
 	TotalAlloc      uint64  `json:"TotalAlloc"`
@@ -536,26 +546,38 @@ func FormatMemoryHuman(data json.RawMessage, st term.Styler) string {
 }
 
 type ctlFramePayload struct {
-	Seq           uint64        `json:"Seq"`
-	Frame         uint64        `json:"Frame"`
-	Total         time.Duration `json:"Total"`
-	FrameBudget   time.Duration `json:"FrameBudget"`
-	Wake          uint8         `json:"Wake"`
-	WakeSource    string        `json:"wake_source"`
-	Flags         uint8         `json:"Flags"`
-	RebuiltScopes uint32        `json:"RebuiltScopes"`
-	RootRebuild   bool          `json:"RootRebuild"`
-	Skipped       bool          `json:"Skipped"`
-	Draws         uint32        `json:"Draws"`
-	Instances     uint32        `json:"Instances"`
-	UploadedBytes uint64        `json:"UploadedBytes"`
-	DamageRects   uint32        `json:"DamageRects"`
-	FullDamage         bool          `json:"FullDamage"`
-	GCCycles           uint32        `json:"gc_cycles"`
-	GCPauseNS          uint64        `json:"gc_pause_ns"`
+	Seq                uint64               `json:"Seq"`
+	Frame              uint64               `json:"Frame"`
+	Total              time.Duration        `json:"Total"`
+	FrameBudget        time.Duration        `json:"FrameBudget"`
+	Wake               uint8                `json:"Wake"`
+	WakeSource         string               `json:"wake_source"`
+	Flags              uint8                `json:"Flags"`
+	RebuiltScopes      uint32               `json:"RebuiltScopes"`
+	RootRebuild        bool                 `json:"RootRebuild"`
+	Skipped            bool                 `json:"Skipped"`
+	Draws              uint32               `json:"Draws"`
+	Instances          uint32               `json:"Instances"`
+	UploadedBytes      uint64               `json:"UploadedBytes"`
+	DamageRects        uint32               `json:"DamageRects"`
+	FullDamage         bool                 `json:"FullDamage"`
+	GCCycles           uint32               `json:"gc_cycles"`
+	GCPauseNS          uint64               `json:"gc_pause_ns"`
 	TextShapesCold     uint32               `json:"text_shapes_cold"`
 	GlyphsRasterized   uint32               `json:"glyphs_rasterized"`
 	LayoutNodesVisited uint32               `json:"layout_nodes_visited"`
+	ItemCount          uint32               `json:"item_count,omitempty"`
+	ParamCount         uint32               `json:"param_count,omitempty"`
+	TransformCount     uint32               `json:"transform_count,omitempty"`
+	ClipCount          uint32               `json:"clip_count,omitempty"`
+	GlyphRunCount      uint32               `json:"glyph_run_count,omitempty"`
+	ActiveChannels     uint32               `json:"active_channels,omitempty"`
+	ActiveHoverLeases  uint32               `json:"active_hover_leases,omitempty"`
+	BufferAgeHits      uint32               `json:"buffer_age_hits,omitempty"`
+	CullMode           uint8                `json:"cull_mode,omitempty"`
+	MemorylessDepth    uint8                `json:"memoryless_depth,omitempty"`
+	ScratchRTBytes     uint64               `json:"scratch_rt_bytes,omitempty"`
+	SnapshotBuildNS    int64                `json:"snapshot_build_ns,omitempty"`
 	Host               *ctl.HostFrameTiming `json:"host"`
 }
 
@@ -609,6 +631,13 @@ func formatFramesHuman(data json.RawMessage, st term.Styler, limit int) string {
 		}
 		if f.TextShapesCold > 0 || f.GlyphsRasterized > 0 {
 			flags = append(flags, st.Dim(fmt.Sprintf("txt=%d/gly=%d", f.TextShapesCold, f.GlyphsRasterized)))
+		}
+		if f.ItemCount > 0 || f.ActiveChannels > 0 || f.ScratchRTBytes > 0 || f.BufferAgeHits > 0 {
+			cull := "cpu"
+			if f.CullMode != 0 {
+				cull = "gpu"
+			}
+			flags = append(flags, st.Cyan(fmt.Sprintf("items=%d,ch=%d,cull=%s,age=%d", f.ItemCount, f.ActiveChannels, cull, f.BufferAgeHits)))
 		}
 		if f.Host != nil {
 			timing := fmt.Sprintf("%s/%s/%s",
@@ -809,7 +838,6 @@ func formatI18nHuman(data json.RawMessage, st term.Styler) string {
 func formatMotionHuman(data json.RawMessage, st term.Styler) string {
 	return formatKVTitle("Motion Clock", data, st)
 }
-
 
 func formatPickHuman(data json.RawMessage, st term.Styler) string {
 	return formatKVTitle("Hit Pick", data, st)

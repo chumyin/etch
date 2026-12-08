@@ -487,7 +487,7 @@ func (c *Config) isExcluded(rel string) bool {
 }
 
 func validExcludePattern(pat string) bool {
-	if strings.TrimSpace(pat) == "" || strings.HasPrefix(pat, "/") || strings.HasSuffix(pat, "/") || strings.Contains(pat, `\` ) || strings.Contains(pat, "//") {
+	if strings.TrimSpace(pat) == "" || strings.HasPrefix(pat, "/") || strings.HasSuffix(pat, "/") || strings.Contains(pat, `\`) || strings.Contains(pat, "//") {
 		return false
 	}
 	for _, seg := range strings.Split(pat, "/") {

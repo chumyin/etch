@@ -15,12 +15,12 @@ import (
 )
 
 const (
-	ruleHistoryCap      = 64
-	ruleJobQueueCap     = 32
-	defaultRuleWaitMS   = 10000
-	maxRuleWaitMS       = 120000
-	defaultRulePollMS   = 250
-	minRulePollMS       = 50
+	ruleHistoryCap    = 64
+	ruleJobQueueCap   = 32
+	defaultRuleWaitMS = 10000
+	maxRuleWaitMS     = 120000
+	defaultRulePollMS = 250
+	minRulePollMS     = 50
 )
 
 type activeRule struct {

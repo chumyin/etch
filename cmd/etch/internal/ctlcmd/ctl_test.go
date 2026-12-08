@@ -9,8 +9,6 @@ import (
 	"time"
 
 	"github.com/ekesti/etch/cmd/etch/internal/term"
-	"github.com/ekesti/etch/rt/probe"
-	"github.com/ekesti/etch/rt/probe/ctl"
 )
 
 func TestParseCtlArgsPostSubcommand(t *testing.T) {
@@ -117,7 +115,10 @@ func TestCtlHumanFormatters(t *testing.T) {
 			"ArenaBytes": 32768
 		}
 	}`)
-
+	memOut := FormatMemoryHuman(memRaw, plainSt)
+	if !strings.Contains(memOut, "Memory & Scene Residency") || !strings.Contains(memOut, "32.0 KiB") {
+		t.Fatalf("unexpected FormatMemoryHuman output: %s", memOut)
+	}
 
 	scopesRaw := json.RawMessage(`[{"Seq":1,"Frame":5,"ScopeID":7,"Reason":2,"label":"header-bar","via":"State.Set","trigger":"State.Set","callsite":"ui/header.go:42"},{"Seq":2,"Frame":6,"ScopeID":8,"Reason":4}]`)
 	scopesOut := formatScopesHuman(scopesRaw, plainSt, 0)
@@ -264,4 +265,3 @@ func TestCtlSummaryCadenceAndAliasNormalization(t *testing.T) {
 		t.Fatalf("expected cadence summary line in formatted output, got:\n%s", out)
 	}
 }
-

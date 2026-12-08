@@ -92,7 +92,7 @@ func formatAuditLayoutHuman(data json.RawMessage, st term.Styler, limit int) str
 }
 
 func formatAuditIdleHuman(data json.RawMessage, st term.Styler) string {
-	if !hasJSONKey(data, "idle", "active_motions", "pending_scopes", "blockers") {
+	if !hasJSONKey(data, "idle", "pending_scopes", "blockers") {
 		return ""
 	}
 	var res ctl.AuditIdleResult
@@ -112,8 +112,8 @@ func formatAuditIdleHuman(data json.RawMessage, st term.Styler) string {
 	if res.ActiveTimers > 0 {
 		tasksSeg += fmt.Sprintf("  active_timers=%d", res.ActiveTimers)
 	}
-	fmt.Fprintf(&b, "  %-12s active_motions=%d  pending_scopes=%d%s  blockers=%d",
-		st.Gray("counters:"), res.ActiveMotions, res.PendingScopes, tasksSeg, len(res.Blockers),
+	fmt.Fprintf(&b, "  %-12s active_channels=%d  active_hover=%d  pending_scopes=%d%s  blockers=%d",
+		st.Gray("counters:"), res.ActiveChannels, res.ActiveHoverLeases, res.PendingScopes, tasksSeg, len(res.Blockers),
 	)
 	if len(res.Blockers) > 0 {
 		fmt.Fprintf(&b, "\n  %s\n", st.Gray("blockers:"))
@@ -128,6 +128,137 @@ func formatAuditIdleHuman(data json.RawMessage, st term.Styler) string {
 	return strings.TrimRight(b.String(), "\n")
 }
 
+func formatAuditParityHuman(data json.RawMessage, st term.Styler) string {
+	if !hasJSONKey(data, "backend", "pixel_checked") {
+		return ""
+	}
+	var res ctl.AuditParityResult
+	if err := json.Unmarshal(data, &res); err != nil {
+		return ""
+	}
+	var b strings.Builder
+	badge := st.BoldRed("FAIL")
+	if res.OK {
+		badge = st.BoldGreen("PASS")
+	}
+	fmt.Fprintf(&b, "%s  %s  %s\n", st.BoldCyan("Parity Audit"), badge, st.Dim(fmt.Sprintf("backend=%s %dx%d@%.2gx", res.Backend, res.Viewport[0], res.Viewport[1], res.Scale)))
+	fmt.Fprintf(&b, "  %-12s checked=%v  max_delta=%d  mismatch=%d/%d (%.2f%%)",
+		st.Gray("pixels:"), res.PixelChecked, res.MaxDelta, res.MismatchPixels, res.TotalPixels, res.MismatchPct,
+	)
+	if res.UnrenderedOverwrites > 0 || res.DrawableDeferrals > 0 || res.RenderErrors > 0 {
+		fmt.Fprintf(&b, "\n  %-12s overwrites=%d  deferrals=%d  render_errs=%d",
+			st.Gray("sync:"), res.UnrenderedOverwrites, res.DrawableDeferrals, res.RenderErrors,
+		)
+	}
+	return strings.TrimRight(b.String(), "\n")
+}
+
+func formatExplainPixelHuman(data json.RawMessage, st term.Styler) string {
+	if !hasJSONKey(data, "rgba", "hex") {
+		return ""
+	}
+	var res ctl.ExplainPixelResult
+	if err := json.Unmarshal(data, &res); err != nil {
+		return ""
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "%s @(%s,%s)  %s  rgba=[%d %d %d %d]",
+		st.BoldCyan("Explain Pixel"), fmtCoord(res.X), fmtCoord(res.Y),
+		st.Bold(res.Hex), res.RGBA[0], res.RGBA[1], res.RGBA[2], res.RGBA[3],
+	)
+	if res.L2TopTestID != "" || len(res.L2HitIDs) > 0 {
+		fmt.Fprintf(&b, "\n  %-12s top=%s  hits=%v", st.Gray("l2_hit:"), st.Cyan(res.L2TopTestID), res.L2HitIDs)
+	}
+	for _, p := range res.Primitives {
+		fmt.Fprintf(&b, "\n  %-12s #%d %s node=#%d xf=%d bounds=%s",
+			st.Gray("prim:"), p.Index, st.Cyan(p.Kind), p.NodeID, p.Transform, formatRect(p.Bounds),
+		)
+	}
+	return strings.TrimRight(b.String(), "\n")
+}
+
+func formatJankBundleHuman(data json.RawMessage, st term.Styler, limit int) string {
+	var res ctl.JankBundleResult
+	if err := json.Unmarshal(data, &res); err != nil {
+		return ""
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "%s  %s\n", st.BoldCyan("Jank Bundle"), st.Dim(fmt.Sprintf("(threshold %.1fms, %d frames)", res.ThresholdMS, len(res.Frames))))
+	if len(res.Frames) == 0 {
+		fmt.Fprintf(&b, "  %s", st.BoldGreen("no jank frames recorded"))
+		return b.String()
+	}
+	shown, total := sliceTrailing(res.Frames, limit)
+	for _, f := range shown {
+		fmt.Fprintf(&b, "  seq=%-4d  total=%s  build=%s  render=%s  prims=%d  batches=%d",
+			f.Seq,
+			colorDuration(st, time.Duration(f.TotalNS), 8*time.Millisecond, 16*time.Millisecond),
+			term.FormatDuration(time.Duration(f.BuildNS)),
+			term.FormatDuration(time.Duration(f.RenderNS)),
+			f.PrimCount, f.BatchCount,
+		)
+		if len(f.DirtyScopes) > 0 {
+			fmt.Fprintf(&b, "  scopes=%s", st.Cyan(strings.Join(f.DirtyScopes, ",")))
+		}
+		b.WriteByte('\n')
+	}
+	if len(shown) < total {
+		fmt.Fprintf(&b, "  %s", st.Dim(fmt.Sprintf("… showing latest %d of %d", len(shown), total)))
+	}
+	return strings.TrimRight(b.String(), "\n")
+}
+
+func formatLavenderTelemetryLines(b *strings.Builder, st term.Styler, t *ctl.LavenderTelemetry) {
+	if t == nil {
+		return
+	}
+	cull := "cpu"
+	if t.CullMode != 0 {
+		cull = "gpu"
+	}
+	fmt.Fprintf(b, "\n  %-12s items=%d  params=%d  transforms=%d  clips=%d  glyph_runs=%d",
+		st.Gray("scene pools:"), t.ItemCount, t.ParamCount, t.TransformCount, t.ClipCount, t.GlyphRunCount,
+	)
+	fmt.Fprintf(b, "\n  %-12s active_ch=%d  hover_leases=%d  buf_age_hits=%d",
+		st.Gray("channels:"), t.ActiveChannels, t.ActiveHoverLeases, t.BufferAgeHits,
+	)
+	fmt.Fprintf(b, "\n  %-12s cull=%s  memless_depth=%d  scratch=%s  snap_build=%s",
+		st.Gray("rdg/gpu:"), st.Cyan(cull), t.MemorylessDepth, term.FormatBytes(t.ScratchRTBytes), term.FormatDuration(time.Duration(t.SnapshotBuildNS)),
+	)
+}
+
+func formatL1Human(data json.RawMessage, st term.Styler) string {
+	if !hasJSONKey(data, "surface", "pacer", "probe") {
+		return ""
+	}
+	var res ctl.L1Bundle
+	if err := json.Unmarshal(data, &res); err != nil {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString(st.BoldCyan("L1 Surface & Pipeline"))
+	fmt.Fprintf(&b, "\n  %-12s frame=%d  frames=%d  wakeups=%d  jank=%d  p95=%s",
+		st.Gray("probe:"), res.Surface.FrameSeq, res.Probe.TotalFrames, res.Probe.Wakeups, res.Probe.JankCount,
+		term.FormatDuration(time.Duration(res.Probe.TotalP95NS)),
+	)
+	formatLavenderTelemetryLines(&b, st, res.Telemetry)
+	return strings.TrimRight(b.String(), "\n")
+}
+
+func formatXrayHuman(data json.RawMessage, st term.Styler) string {
+	if !hasJSONKey(data, "telemetry") {
+		return ""
+	}
+	var res ctl.XrayBundle
+	if err := json.Unmarshal(data, &res); err != nil {
+		return ""
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "%s  %s", st.BoldCyan("Scene X-Ray"), st.Dim(fmt.Sprintf("backend=%s surfaces=%d", res.Backend, res.Surfaces)))
+	t := res.Telemetry
+	formatLavenderTelemetryLines(&b, st, &t)
+	return strings.TrimRight(b.String(), "\n")
+}
 
 func formatExplainInputHuman(data json.RawMessage, st term.Styler, limit int) string {
 	var events []ctl.InputEventRecord
@@ -207,7 +338,6 @@ func formatExplainInputHuman(data json.RawMessage, st term.Styler, limit int) st
 	}
 	return strings.TrimRight(b.String(), "\n")
 }
-
 
 func formatNodeOverrideHuman(data json.RawMessage, st term.Styler) string {
 	if !hasJSONKey(data, "active", "go_snippet") {

@@ -62,6 +62,10 @@ const (
 	MsgSetWindowMenu
 	MsgUpdateMenuItem
 	MsgMenuClick
+	MsgFrame
+	MsgFrameAck
+	MsgDevCmd
+	MsgDevReply
 )
 
 // Listen opens a local IPC listener for addr (Unix socket path on Unix, TCP on Windows or tcp://).

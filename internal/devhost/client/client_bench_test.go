@@ -2,13 +2,11 @@ package client
 
 import (
 	"encoding/json"
-	"image"
 	"testing"
 
 	"github.com/ekesti/etch/internal/devhost/proto"
 	"github.com/ekesti/etch/internal/os/driver"
 )
-
 
 func BenchmarkClientSurfaceEventRoundTrip(b *testing.B) {
 	ln, addr, _ := testListenIPC(b)
@@ -26,6 +24,7 @@ func BenchmarkClientSurfaceEventRoundTrip(b *testing.B) {
 		fr := proto.NewFrameReader(conn)
 		fw := proto.NewFrameWriter(conn)
 		_, _, _ = fr.ReadFrame() // Hello
+		rawAck, _ := json.Marshal(proto.HelloAck{Scale: 2})
 		_ = fw.WriteFrame(proto.MsgHelloAck, rawAck)
 		_, _, _ = fr.ReadFrame() // CreateWindow
 		rawWC, _ := json.Marshal(proto.WindowCreated{WinID: 1, Metrics: proto.WindowMetrics{SurfWidth: 800, SurfHeight: 600, Scale: 2, Visible: true}})

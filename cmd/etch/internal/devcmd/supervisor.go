@@ -108,12 +108,12 @@ func (b *tailBuffer) String() string {
 }
 
 type devSupervisor struct {
-	cfg       supervisorConfig
-	ui        *devTerminalUI
-	tmpDir    string
-	activeBin string
-	nextBin   string
-	stateSeq  int
+	cfg        supervisorConfig
+	ui         *devTerminalUI
+	tmpDir     string
+	activeBin  string
+	nextBin    string
+	stateSeq   int
 	overlayIx  int
 	tier0      *tier0.Engine
 	replayJSON string
@@ -125,8 +125,8 @@ type devSupervisor struct {
 	localeIx        int
 	lastLocaleGenAt time.Time
 	reloads         int
-	readyDur     time.Duration
-	buildErr     bool
+	readyDur        time.Duration
+	buildErr        bool
 
 	mu    sync.Mutex
 	child *childProc

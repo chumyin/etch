@@ -10,7 +10,6 @@ import (
 	"github.com/ekesti/etch/sys/transfer"
 )
 
-
 type SurfaceEventMsg struct {
 	WinID     uint32
 	ReqID     uint64 // nonzero when Process A waits for SyncReply

@@ -81,7 +81,6 @@ func TestProtoMessageCodecs(t *testing.T) {
 		t.Fatalf("decoded SurfaceEvent mismatch: %+v text=%q", outEv, gotDragText)
 	}
 
-
 	kind, raw, err = ReadMsg(c2)
 	if err != nil || kind != MsgSyncReply {
 		t.Fatalf("ReadMsg SyncReply: kind=%v err=%v", kind, err)
@@ -142,7 +141,8 @@ func TestFrameReaderZeroCopyAndErrors(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	k, p, err = fr.ReadFrame()
+	fr := NewFrameReader(&wire)
+	k, p, err := fr.ReadFrame()
 	if err != nil || k != MsgSurfaceEvent {
 		t.Fatalf("SurfaceEvent read failed: k=%v err=%v", k, err)
 	}
@@ -164,7 +164,6 @@ func TestFrameReaderZeroCopyAndErrors(t *testing.T) {
 	if err != nil || k != MsgQuit || len(p) != 0 {
 		t.Fatalf("MsgQuit read failed: k=%v len=%d err=%v", k, len(p), err)
 	}
-
 
 	// Bad magic check.
 	bad := bytes.NewReader([]byte{0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0})
@@ -247,6 +246,7 @@ func TestProtoStateVaultCodecs(t *testing.T) {
 
 func TestProtoHelloAckHostMonoAndSurfaceTiming(t *testing.T) {
 	t.Parallel()
+	ack := HelloAck{HostMonoNS: 987654321}
 	raw, err := json.Marshal(ack)
 	if err != nil {
 		t.Fatalf("marshal HelloAck: %v", err)

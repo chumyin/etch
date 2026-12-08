@@ -2,7 +2,6 @@ package client
 
 import (
 	"encoding/json"
-	"image"
 	"net"
 	"os"
 	"path/filepath"
@@ -125,14 +124,9 @@ func startMockHost(tb testing.TB, shmSlotSize int) *mockHost {
 	}
 
 	h := &mockHost{
-		ln:   ln,
-		addr: addr,
-		shm:  shm,
-		dstRes: gpu.Resources{
-			MaskAtlas:  atlas.NewPaged(atlas.Options{BPP: 1, InitialSize: 64, MaxPageSize: 256, MaxPages: 8, LazyFirstPage: true}),
-			ShapeAtlas: atlas.NewPaged(atlas.Options{BPP: 1, InitialSize: 64, MaxPageSize: 256, MaxPages: 8, LazyFirstPage: true}),
-			ColorAtlas: atlas.NewPaged(atlas.Options{BPP: 4, InitialSize: 64, MaxPageSize: 256, MaxPages: 8, LazyFirstPage: true}),
-		},
+		ln:    ln,
+		addr:  addr,
+		shm:   shm,
 		vault: make(map[string][]byte),
 		errCh: make(chan error, 1),
 	}
@@ -156,7 +150,6 @@ func (h *mockHost) serve() {
 	h.connMu.Unlock()
 
 	fr := proto.NewFrameReader(conn)
-	var ackBuf [32]byte
 	for {
 		kind, payload, err := fr.ReadFrame()
 		if err != nil {
@@ -265,7 +258,6 @@ func (h *mockHost) close() {
 		h.shm = nil
 	}
 }
-
 
 func TestClientSurfaceEventSyncReplyAndConcurrentQuit(t *testing.T) {
 	t.Parallel()
@@ -861,4 +853,3 @@ func TestRemoteWindowSuppressesNoOpAccessibilityOn(t *testing.T) {
 		t.Fatalf("delivered SurfaceEvents = %v, want [AccessibilityOff SurfaceFrame] (suppressing AccessibilityOn)", got)
 	}
 }
-

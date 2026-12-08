@@ -25,18 +25,18 @@ type ctlTreeNode struct {
 	Kind         string  `json:"kind"`
 	Bounds       ctlRect `json:"bounds"`
 	ScreenBounds ctlRect `json:"screen_bounds,omitempty"`
-	VisibleRect ctlRect `json:"visible_rect,omitempty"`
-	ScopeID     uint32  `json:"scope_id,omitempty"`
-	Focused     bool    `json:"focused,omitempty"`
-	Hovered     bool    `json:"hovered,omitempty"`
-	Pressed     bool    `json:"pressed,omitempty"`
-	Visible     bool    `json:"visible"`
-	Text        string  `json:"text,omitempty"`
-	Role        string  `json:"role,omitempty"`
-	TestID      string  `json:"test_id,omitempty"`
-	Label       string  `json:"label,omitempty"`
-	ActiveTasks int     `json:"active_tasks,omitempty"`
-	Callsite    string  `json:"callsite,omitempty"`
+	VisibleRect  ctlRect `json:"visible_rect,omitempty"`
+	ScopeID      uint32  `json:"scope_id,omitempty"`
+	Focused      bool    `json:"focused,omitempty"`
+	Hovered      bool    `json:"hovered,omitempty"`
+	Pressed      bool    `json:"pressed,omitempty"`
+	Visible      bool    `json:"visible"`
+	Text         string  `json:"text,omitempty"`
+	Role         string  `json:"role,omitempty"`
+	TestID       string  `json:"test_id,omitempty"`
+	Label        string  `json:"label,omitempty"`
+	ActiveTasks  int     `json:"active_tasks,omitempty"`
+	Callsite     string  `json:"callsite,omitempty"`
 }
 
 type treeModel struct {

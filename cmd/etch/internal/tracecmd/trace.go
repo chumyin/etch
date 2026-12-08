@@ -13,7 +13,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/ekesti/etch/rt/engine"
 	"github.com/ekesti/etch/rt/probe"
 	"github.com/ekesti/etch/sys/input"
 )
@@ -52,28 +51,28 @@ Commands:
 `)
 }
 
-// ParseTraceEvents reads either a JSON array of engine.TraceEvent or a
+// ParseTraceEvents reads either a JSON array of probe.TraceEvent or a
 // {"events":[...]} envelope as produced by `etch ctl trace stop`.
-func ParseTraceEvents(data []byte) ([]engine.TraceEvent, error) {
+func ParseTraceEvents(data []byte) ([]probe.TraceEvent, error) {
 	ev, _, err := ParseTraceFile(data)
 	return ev, err
 }
 
 // ParseTraceFile decodes recorded TraceEvents and optional FrameRecords from a trace JSON payload.
-func ParseTraceFile(data []byte) ([]engine.TraceEvent, []probe.FrameRecord, error) {
+func ParseTraceFile(data []byte) ([]probe.TraceEvent, []probe.FrameRecord, error) {
 	data = bytes.TrimSpace(data)
 	if len(data) == 0 {
 		return nil, nil, errors.New("empty trace input")
 	}
 	if data[0] == '[' {
-		var out []engine.TraceEvent
+		var out []probe.TraceEvent
 		if err := json.Unmarshal(data, &out); err != nil {
 			return nil, nil, err
 		}
 		return out, nil, nil
 	}
 	var env struct {
-		Events []engine.TraceEvent `json:"events"`
+		Events []probe.TraceEvent  `json:"events"`
 		Frames []probe.FrameRecord `json:"frames"`
 	}
 	if err := json.Unmarshal(data, &env); err != nil {
@@ -98,7 +97,7 @@ type perfettoEvent struct {
 }
 
 // ExportPerfettoJSON converts recorded TraceEvents into Chrome/Perfetto Trace Event Format.
-func ExportPerfettoJSON(events []engine.TraceEvent, frames ...[]probe.FrameRecord) ([]byte, error) {
+func ExportPerfettoJSON(events []probe.TraceEvent, frames ...[]probe.FrameRecord) ([]byte, error) {
 	var frameList []probe.FrameRecord
 	if len(frames) > 0 {
 		frameList = frames[0]
@@ -158,7 +157,7 @@ func ExportPerfettoJSON(events []engine.TraceEvent, frames ...[]probe.FrameRecor
 }
 
 // GenerateUITest formats a runnable Go helper targeting github.com/ekesti/etch/ui/uitest.
-func GenerateUITest(events []engine.TraceEvent, pkgName, funcName string) ([]byte, error) {
+func GenerateUITest(events []probe.TraceEvent, pkgName, funcName string) ([]byte, error) {
 	if pkgName == "" {
 		pkgName = "app_test"
 	}

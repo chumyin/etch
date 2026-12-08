@@ -80,24 +80,24 @@ func newDevToolsTestHarness(t *testing.T) *devtoolsTestHarness {
 					},
 				}
 				idleRes := ctl.AuditIdleResult{
-					Idle:          false,
-					ActiveMotions: 1,
-					PendingScopes: 2,
+					Idle:              false,
+					ActiveChannels:    1,
+					ActiveHoverLeases: 1,
+					PendingScopes:     2,
 					Blockers: []ctl.IdleBlocker{
 						{Kind: "motion", ID: "dock-x", Detail: "v=12.4"},
 						{Kind: "scope", ID: "sidebar.list"},
 					},
 				}
 				parityRes := ctl.AuditParityResult{
-					OK:                 true,
-					Backend:            "metal",
-					Viewport:           [2]int{800, 600},
-					Scale:              2,
-					PixelChecked:       true,
-					MaxDelta:           0,
-					TotalPixels:        800 * 600,
-					DrawableDeferrals:  2,
-					SlabSyncRecoveries: 1,
+					OK:                true,
+					Backend:           "metal",
+					Viewport:          [2]int{800, 600},
+					Scale:             2,
+					PixelChecked:      true,
+					MaxDelta:          0,
+					TotalPixels:       800 * 600,
+					DrawableDeferrals: 2,
 				}
 				switch sub {
 				case "layout":
@@ -117,10 +117,10 @@ func newDevToolsTestHarness(t *testing.T) *devtoolsTestHarness {
 					return ctl.TasksResult{ActiveCount: 1, TotalStarted: 2}, nil
 				}
 				return ctl.TasksResult{
-					ActiveCount:    1,
-					TotalStarted:   2,
-					TotalCanceled:  1,
-					TotalRestarts:  1,
+					ActiveCount:   1,
+					TotalStarted:  2,
+					TotalCanceled: 1,
+					TotalRestarts: 1,
 					Active: []ctl.TaskInfo{
 						{
 							ID:      2,
@@ -321,6 +321,19 @@ func newDevToolsTestHarness(t *testing.T) *devtoolsTestHarness {
 			}
 		},
 		Commands: map[string]ctl.RawCommandHandler{
+			ctl.CmdPixel: func(args []string, _ string) (any, error) {
+				return ctl.ExplainPixelResult{
+					X:    120,
+					Y:    240,
+					RGBA: [4]uint8{22, 22, 26, 242},
+					Hex:  "#16161AF2",
+					Primitives: []ctl.PixelPrimHit{
+						{Index: 0, Kind: "rect", NodeID: 7, Transform: 1, Bounds: ctl.Rect{X: 100, Y: 200, W: 80, H: 60}},
+					},
+					L2HitIDs:    []uint64{1, 7},
+					L2TopTestID: "Summary Card",
+				}, nil
+			},
 			ctl.CmdVault: func(args []string, _ string) (any, error) {
 				h.mu.Lock()
 				defer h.mu.Unlock()
@@ -435,7 +448,7 @@ func TestDevToolsCLIJSONAndFormattedOutput(t *testing.T) {
 		OK   bool                `json:"ok"`
 		Data ctl.AuditIdleResult `json:"data"`
 	}
-	if err := json.Unmarshal([]byte(out), &idleResp); err != nil || idleResp.Data.Idle || idleResp.Data.ActiveMotions != 1 {
+	if err := json.Unmarshal([]byte(out), &idleResp); err != nil || idleResp.Data.Idle || idleResp.Data.ActiveChannels != 1 {
 		t.Fatalf("unexpected audit idle JSON: %s", out)
 	}
 	code, humanIdle, _ := runCLIForTest(addr, "audit", "idle")
@@ -480,7 +493,6 @@ func TestDevToolsCLIJSONAndFormattedOutput(t *testing.T) {
 	if code != 0 || !strings.Contains(humanPx, "#16161AF2") || !strings.Contains(humanPx, "Summary Card") {
 		t.Fatalf("unexpected pixel human output: %s", humanPx)
 	}
-
 
 	// 8. node override [get|set <json>|clear [id]]
 	code, humanOverride, _ := runCLIForTest(addr, "node", "override", "get")
@@ -628,8 +640,14 @@ func TestDevToolsFormattersEdgeCases(t *testing.T) {
 	if out := formatAuditLayoutHuman(json.RawMessage(`{"node_count":15,"issues":[]}`), plain, 20); !strings.Contains(out, "no layout issues detected") {
 		t.Fatalf("unexpected empty audit-layout output: %s", out)
 	}
-	if out := formatAuditIdleHuman(json.RawMessage(`{"idle":true,"active_motions":0,"pending_scopes":0}`), plain); !strings.Contains(out, "IDLE") {
+	if out := formatAuditIdleHuman(json.RawMessage(`{"idle":true,"active_channels":0,"pending_scopes":0}`), plain); !strings.Contains(out, "IDLE") {
 		t.Fatalf("unexpected idle audit-idle output: %s", out)
+	}
+	if out := formatL1Human(json.RawMessage(`{"surface":{"frame_seq":7},"pacer":{"frames":7},"probe":{"total_frames":7},"telemetry":{"item_count":10,"param_count":4,"transform_count":2,"clip_count":1,"glyph_run_count":3,"active_channels":5,"active_hover_leases":2,"buffer_age_hits":6,"cull_mode":1,"memoryless_depth":2,"scratch_rt_bytes":4096,"snapshot_build_ns":250000}}`), plain); !strings.Contains(out, "items=10") || !strings.Contains(out, "cull=gpu") || !strings.Contains(out, "active_ch=5") {
+		t.Fatalf("unexpected L1 Lavender output: %s", out)
+	}
+	if out := formatXrayHuman(json.RawMessage(`{"backend":"metal","surfaces":1,"telemetry":{"item_count":8,"param_count":3,"transform_count":2,"clip_count":1,"glyph_run_count":1,"active_channels":2,"active_hover_leases":1,"buffer_age_hits":3,"cull_mode":0,"memoryless_depth":1,"scratch_rt_bytes":2048,"snapshot_build_ns":120000}}`), plain); !strings.Contains(out, "Scene X-Ray") || !strings.Contains(out, "items=8") {
+		t.Fatalf("unexpected Xray Lavender output: %s", out)
 	}
 	if out := formatTasksHuman(json.RawMessage(`{"active_count":1,"canceling_count":1,"leak_suspects":1,"total_started":3,"total_completed":1,"total_canceled":1,"total_restarts":1,"active":[{"id":3,"scope_id":4,"node_id":9,"test_id":"feed","key":"page=2","status":"canceling","cancel_reason":"unmount","age_ms":900,"drain_ms":650,"leak_suspect":true}]}`), plain, 20); !strings.Contains(out, "LEAK SUSPECTS") || !strings.Contains(out, "page=2") {
 		t.Fatalf("unexpected tasks human output: %s", out)
@@ -818,7 +836,6 @@ func TestCtlV2SessionsDiagAndDidYouMean(t *testing.T) {
 		}
 	}
 
-
 	hostFrameOut := formatFramesHuman(json.RawMessage(`[{"Seq":1,"Frame":9,"Total":4000000,"Wake":1,"Draws":3,"Instances":10,"DamageRects":1,"host":{"frame_seq":9,"host_decode_ns":150000,"host_render_app_ns":900000,"host_present_ns":400000,"devtools_contended":true}}]`), term.NewStyler(io.Discard, true), 10)
 	if !strings.Contains(hostFrameOut, "host=") || !strings.Contains(hostFrameOut, "+dt") || strings.Contains(hostFrameOut, "host=q:") {
 		t.Fatalf("expected compact host timing split in frames output without q: when queue wait <500us:\n%s", hostFrameOut)
@@ -828,5 +845,58 @@ func TestCtlV2SessionsDiagAndDidYouMean(t *testing.T) {
 	if !strings.Contains(queuedFrameOut, "host=q:") {
 		t.Fatalf("expected host=q: queue wait tag when host_queue_wait_ns >= 500us:\n%s", queuedFrameOut)
 	}
+}
 
+func TestLavenderTelemetryEndToEndCtlCommands(t *testing.T) {
+	t.Parallel()
+	rec := probe.NewRecorderMask(probe.MaskAll)
+	rec.SetJankBudget(5 * 1000 * 1000)
+	rec.Record(probe.FrameRecord{
+		Frame:             12,
+		Total:             9_000_000,
+		Draws:             4,
+		Instances:         18,
+		ItemCount:         18,
+		ParamCount:        6,
+		TransformCount:    3,
+		ClipCount:         2,
+		GlyphRunCount:     5,
+		ActiveChannels:    7,
+		ActiveHoverLeases: 1,
+		BufferAgeHits:     11,
+		CullMode:          1,
+		MemorylessDepth:   2,
+		ScratchRTBytes:    8192,
+		SnapshotBuildNS:   320000,
+	})
+	srv, err := ctl.Listen("127.0.0.1:0", rec, ctl.Hooks{
+		Info: func() ctl.RuntimeInfo { return ctl.RuntimeInfo{Backend: "metal", Surfaces: 1} },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+
+	for _, args := range [][]string{
+		{"status"},
+		{"frames"},
+		{"l1"},
+		{"xray"},
+		{"jank"},
+	} {
+		code, out, errOut := runCLIForTest(srv.Addr(), args...)
+		if code != 0 || errOut != "" || strings.TrimSpace(out) == "" {
+			t.Fatalf("ctl %v failed: code=%d out=%q err=%q", args, code, out, errOut)
+		}
+		if args[0] == "status" || args[0] == "l1" || args[0] == "xray" {
+			for _, want := range []string{"items=18", "params=6", "transforms=3", "clips=2", "glyph_runs=5", "active_ch=7", "hover_leases=1", "buf_age_hits=11", "cull=gpu", "memless_depth=2", "8.0 KiB"} {
+				if !strings.Contains(out, want) {
+					t.Fatalf("ctl %v missing %q in:\n%s", args, want, out)
+				}
+			}
+		}
+		if args[0] == "frames" && (!strings.Contains(out, "items=18") || !strings.Contains(out, "ch=7") || !strings.Contains(out, "cull=gpu") || !strings.Contains(out, "age=11")) {
+			t.Fatalf("ctl frames missing Lavender tags:\n%s", out)
+		}
+	}
 }

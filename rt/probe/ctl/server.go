@@ -48,18 +48,19 @@ type Response struct {
 }
 
 type statusView struct {
-	Mask        uint32       `json:"mask"`
-	MaskNames   string       `json:"mask_names"`
-	Overlay     string       `json:"overlay"`
-	HasStorage  bool         `json:"has_storage"`
-	Epoch       uint64       `json:"epoch"`
-	Frames      uint64       `json:"frames"`
-	Wakeups     uint64       `json:"wakeups"`
-	RootRebuild uint64       `json:"root_rebuilds"`
-	JankCount   uint64       `json:"jank_count"`
-	Trigger     triggerView  `json:"trigger"`
-	Capture     captureView  `json:"capture"`
-	Runtime     *RuntimeInfo `json:"runtime,omitempty"`
+	Mask        uint32             `json:"mask"`
+	MaskNames   string             `json:"mask_names"`
+	Overlay     string             `json:"overlay"`
+	HasStorage  bool               `json:"has_storage"`
+	Epoch       uint64             `json:"epoch"`
+	Frames      uint64             `json:"frames"`
+	Wakeups     uint64             `json:"wakeups"`
+	RootRebuild uint64             `json:"root_rebuilds"`
+	JankCount   uint64             `json:"jank_count"`
+	Trigger     triggerView        `json:"trigger"`
+	Capture     captureView        `json:"capture"`
+	Runtime     *RuntimeInfo       `json:"runtime,omitempty"`
+	Telemetry   *LavenderTelemetry `json:"telemetry,omitempty"`
 }
 
 type triggerView struct {
@@ -503,6 +504,12 @@ func (s *Server) execLine(rawLine string, depth int) Response {
 		switch cmd {
 		case "status":
 			return responseOK(s.buildStatus())
+
+		case CmdL1:
+			return responseOK(s.buildL1Bundle())
+
+		case CmdXray:
+			return responseOK(s.buildXrayBundle())
 
 		case "summary":
 			sum := s.rec.Summary()
@@ -978,6 +985,11 @@ func (s *Server) buildStatus() statusView {
 		ri := s.hooks.Info()
 		rtPtr = &ri
 	}
+	var telPtr *LavenderTelemetry
+	if recs := s.rec.Recent(nil); len(recs) > 0 {
+		t := LavenderTelemetryFromFrame(recs[len(recs)-1])
+		telPtr = &t
+	}
 	return statusView{
 		Mask:        uint32(m),
 		MaskNames:   formatMask(m),
@@ -1002,8 +1014,55 @@ func (s *Server) buildStatus() statusView {
 			Capacity: cCap,
 			Wrap:     cWrap,
 		},
-		Runtime: rtPtr,
+		Runtime:   rtPtr,
+		Telemetry: telPtr,
 	}
+}
+
+func (s *Server) buildL1Bundle() L1Bundle {
+	var telPtr *LavenderTelemetry
+	var lastFrame uint64
+	if recs := s.rec.Recent(nil); len(recs) > 0 {
+		last := recs[len(recs)-1]
+		t := LavenderTelemetryFromFrame(last)
+		telPtr = &t
+		lastFrame = last.Seq
+	}
+	sum := s.rec.Summary()
+	return L1Bundle{
+		Surface: L1SurfaceInfo{
+			FrameSeq: lastFrame,
+		},
+		Pacer: L1PacerInfo{
+			Frames: sum.TotalFrames,
+			P95NS:  sum.TotalP95.Nanoseconds(),
+		},
+		Probe: L1ProbeInfo{
+			Enabled:      s.rec.Enabled(),
+			Mask:         uint32(s.rec.Mask()),
+			TotalFrames:  sum.TotalFrames,
+			Wakeups:      sum.Wakeups,
+			RootRebuilds: sum.RootRebuilds,
+			JankCount:    sum.JankCount,
+			TotalP50NS:   sum.TotalP50.Nanoseconds(),
+			TotalP95NS:   sum.TotalP95.Nanoseconds(),
+			TotalMaxNS:   sum.TotalMax.Nanoseconds(),
+		},
+		Telemetry: telPtr,
+	}
+}
+
+func (s *Server) buildXrayBundle() XrayBundle {
+	var xb XrayBundle
+	if s.hooks.Info != nil {
+		ri := s.hooks.Info()
+		xb.Backend = ri.Backend
+		xb.Surfaces = ri.Surfaces
+	}
+	if recs := s.rec.Recent(nil); len(recs) > 0 {
+		xb.Telemetry = LavenderTelemetryFromFrame(recs[len(recs)-1])
+	}
+	return xb
 }
 
 func parseSeqLimitArgs(args []string) (sinceSeq uint64, limit int, err error) {

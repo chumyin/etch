@@ -452,6 +452,18 @@ const (
 	rfFrameResidencyTier
 	rfFrameWake
 	rfFrameEvery
+	rfFrameItemCount
+	rfFrameParamCount
+	rfFrameTransformCount
+	rfFrameClipCount
+	rfFrameGlyphRunCount
+	rfFrameActiveChannels
+	rfFrameActiveHoverLeases
+	rfFrameBufferAgeHits
+	rfFrameCullMode
+	rfFrameMemorylessDepth
+	rfFrameScratchRTBytes
+	rfFrameSnapshotBuildNS
 	rfPhaseInputMS
 	rfPhaseAnimateMS
 	rfPhaseBuildMS
@@ -761,6 +773,30 @@ func resolveRuleField(raw string) (rf ruleFieldID, ev string, mask probe.Mask, e
 		return rfFrameResidencyTier, "frame", probe.MaskFrame, nil
 	case "wake", "frame.wake":
 		return rfFrameWake, "frame", probe.MaskFrame, nil
+	case "item_count", "frame.item_count":
+		return rfFrameItemCount, "frame", probe.MaskGPU, nil
+	case "param_count", "frame.param_count":
+		return rfFrameParamCount, "frame", probe.MaskGPU, nil
+	case "transform_count", "frame.transform_count":
+		return rfFrameTransformCount, "frame", probe.MaskGPU, nil
+	case "clip_count", "frame.clip_count":
+		return rfFrameClipCount, "frame", probe.MaskGPU, nil
+	case "glyph_run_count", "frame.glyph_run_count":
+		return rfFrameGlyphRunCount, "frame", probe.MaskGPU, nil
+	case "active_channels", "frame.active_channels":
+		return rfFrameActiveChannels, "frame", probe.MaskGPU, nil
+	case "active_hover_leases", "frame.active_hover_leases":
+		return rfFrameActiveHoverLeases, "frame", probe.MaskGPU, nil
+	case "buffer_age_hits", "frame.buffer_age_hits":
+		return rfFrameBufferAgeHits, "frame", probe.MaskGPU, nil
+	case "cull_mode", "frame.cull_mode":
+		return rfFrameCullMode, "frame", probe.MaskGPU, nil
+	case "memoryless_depth", "frame.memoryless_depth":
+		return rfFrameMemorylessDepth, "frame", probe.MaskGPU, nil
+	case "scratch_rt_bytes", "frame.scratch_rt_bytes":
+		return rfFrameScratchRTBytes, "frame", probe.MaskGPU, nil
+	case "snapshot_build_ns", "frame.snapshot_build_ns":
+		return rfFrameSnapshotBuildNS, "frame", probe.MaskGPU, nil
 
 	// Phases
 	case "phase.input_ms", "frame.phase.input_ms":
@@ -983,6 +1019,30 @@ func frameFieldNumber(rf ruleFieldID, rec *probe.FrameRecord) (float64, bool) {
 		return float64(rec.ResidencyTier), true
 	case rfFrameWake:
 		return float64(rec.Wake), true
+	case rfFrameItemCount:
+		return float64(rec.ItemCount), true
+	case rfFrameParamCount:
+		return float64(rec.ParamCount), true
+	case rfFrameTransformCount:
+		return float64(rec.TransformCount), true
+	case rfFrameClipCount:
+		return float64(rec.ClipCount), true
+	case rfFrameGlyphRunCount:
+		return float64(rec.GlyphRunCount), true
+	case rfFrameActiveChannels:
+		return float64(rec.ActiveChannels), true
+	case rfFrameActiveHoverLeases:
+		return float64(rec.ActiveHoverLeases), true
+	case rfFrameBufferAgeHits:
+		return float64(rec.BufferAgeHits), true
+	case rfFrameCullMode:
+		return float64(rec.CullMode), true
+	case rfFrameMemorylessDepth:
+		return float64(rec.MemorylessDepth), true
+	case rfFrameScratchRTBytes:
+		return float64(rec.ScratchRTBytes), true
+	case rfFrameSnapshotBuildNS:
+		return float64(rec.SnapshotBuildNS), true
 	case rfPhaseInputMS:
 		return float64(rec.Phases[probe.PhaseInput]) / 1e6, true
 	case rfPhaseAnimateMS:

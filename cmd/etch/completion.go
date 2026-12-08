@@ -24,7 +24,7 @@ func newCompletionCmd(root *cobra.Command) *cobra.Command {
 		DisableFlagsInUseLine: true,
 		ValidArgs:             []string{"bash", "zsh", "fish", "powershell"},
 		Args:                  cobra.MatchAll(cobra.ExactArgs(1), cobra.OnlyValidArgs),
-		Long: "Generates shell autocompletion scripts powered by Etch's live __complete server (completing subcommands, flags, ctl protocol verbs, platforms, icons, and project locales from etch.json).",
+		Long:                  "Generates shell autocompletion scripts powered by Etch's live __complete server (completing subcommands, flags, ctl protocol verbs, platforms, icons, and project locales from etch.json).",
 		Example: strings.TrimSpace(`
   # Zsh (current session):
   $ source <(etch completion zsh)
