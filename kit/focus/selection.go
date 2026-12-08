@@ -3,9 +3,21 @@ package focus
 import (
 	"slices"
 
+	"github.com/ekesti/etch/internal/selrange"
 	"github.com/ekesti/etch/sys/input"
 	"github.com/ekesti/etch/ui"
 )
+
+func init() {
+	selrange.SelectIntRangeFn = func(sel any, from, to int) bool {
+		m, ok := sel.(*SelectionModel[int])
+		if !ok || m == nil {
+			return false
+		}
+		m.selectIntRange(from, to)
+		return true
+	}
+}
 
 // SelectionMode configures how SelectionModel responds to selection mutations.
 type SelectionMode uint8
@@ -19,13 +31,17 @@ const (
 // SelectionModel manages reactive single- or multi-item selection with range
 // anchor tracking for listboxes, tables, virtual lists, checkbox groups, and trees.
 type SelectionModel[T comparable] struct {
-	mode      SelectionMode
-	selected  map[T]struct{}
-	order     []T
-	anchor    T
-	hasAnchor bool
-	ver       *ui.State[uint64]
-	onChange  func([]T)
+	mode          SelectionMode
+	selected      map[T]struct{}
+	order         []T
+	anchor        T
+	hasAnchor     bool
+	ver           *ui.State[uint64]
+	onChange      func([]T)
+	hasIntRange   bool
+	intRangeStart int
+	intRangeEnd   int
+	intRangeExcl  map[int]struct{}
 }
 
 // NewSelectionModel creates a reactive SelectionModel seeded with initial items.
@@ -79,21 +95,27 @@ func (m *SelectionModel[T]) SetMode(mode SelectionMode) {
 	m.mode = mode
 	switch mode {
 	case SelectionNone:
-		if len(m.order) > 0 {
+		if len(m.order) > 0 || m.hasIntRange {
+			m.clearIntRange()
 			clear(m.selected)
 			m.order = m.order[:0]
 			m.hasAnchor = false
 			m.bump()
 		}
 	case SelectionSingle:
-		if len(m.order) > 1 {
-			first := m.order[0]
+		if m.Count() > 1 {
+			first, ok := m.First()
+			m.clearIntRange()
 			clear(m.selected)
-			m.selected[first] = struct{}{}
-			m.order = m.order[:1]
-			m.order[0] = first
-			m.anchor = first
-			m.hasAnchor = true
+			m.order = m.order[:0]
+			if ok {
+				m.selected[first] = struct{}{}
+				m.order = append(m.order, first)
+				m.anchor = first
+				m.hasAnchor = true
+			} else {
+				m.hasAnchor = false
+			}
 			m.bump()
 		}
 	}
@@ -116,6 +138,11 @@ func (m *SelectionModel[T]) IsSelected(item T) bool {
 	if m == nil {
 		return false
 	}
+	if m.inIntRange(item) {
+		idx := any(item).(int)
+		_, excl := m.intRangeExcl[idx]
+		return !excl
+	}
 	_, ok := m.selected[item]
 	return ok
 }
@@ -125,12 +152,30 @@ func (m *SelectionModel[T]) Count() int {
 	if m == nil {
 		return 0
 	}
-	return len(m.order)
+	n := len(m.order)
+	if m.hasIntRange && m.intRangeEnd >= m.intRangeStart {
+		n += (m.intRangeEnd - m.intRangeStart + 1) - len(m.intRangeExcl)
+	}
+	return n
 }
 
 // First returns the first selected item, if any.
 func (m *SelectionModel[T]) First() (T, bool) {
-	if m == nil || len(m.order) == 0 {
+	if m == nil {
+		var zero T
+		return zero, false
+	}
+	if m.hasIntRange && m.intRangeEnd >= m.intRangeStart {
+		for idx := m.intRangeStart; idx <= m.intRangeEnd; idx++ {
+			if _, excl := m.intRangeExcl[idx]; !excl {
+				if v, ok := any(idx).(T); ok {
+					return v, true
+				}
+				break
+			}
+		}
+	}
+	if len(m.order) == 0 {
 		var zero T
 		return zero, false
 	}
@@ -139,10 +184,26 @@ func (m *SelectionModel[T]) First() (T, bool) {
 
 // Items returns a defensive copy of selected items in selection order.
 func (m *SelectionModel[T]) Items() []T {
-	if m == nil || len(m.order) == 0 {
+	if m == nil {
 		return nil
 	}
-	return slices.Clone(m.order)
+	cnt := m.Count()
+	if cnt == 0 {
+		return nil
+	}
+	if !m.hasIntRange {
+		return slices.Clone(m.order)
+	}
+	out := make([]T, 0, cnt)
+	for idx := m.intRangeStart; idx <= m.intRangeEnd; idx++ {
+		if _, excl := m.intRangeExcl[idx]; !excl {
+			if v, ok := any(idx).(T); ok {
+				out = append(out, v)
+			}
+		}
+	}
+	out = append(out, m.order...)
+	return out
 }
 
 // Select replaces the selection with item alone and moves the range anchor to item.
@@ -150,11 +211,12 @@ func (m *SelectionModel[T]) Select(item T) {
 	if m == nil || m.mode == SelectionNone {
 		return
 	}
-	if len(m.order) == 1 && m.order[0] == item {
+	if !m.hasIntRange && len(m.order) == 1 && m.order[0] == item {
 		m.anchor = item
 		m.hasAnchor = true
 		return
 	}
+	m.clearIntRange()
 	clear(m.selected)
 	m.selected[item] = struct{}{}
 	m.order = append(m.order[:0], item)
@@ -166,6 +228,27 @@ func (m *SelectionModel[T]) Select(item T) {
 // Deselect removes item from the selection if present.
 func (m *SelectionModel[T]) Deselect(item T) {
 	if m == nil || m.mode == SelectionNone {
+		return
+	}
+	if m.inIntRange(item) {
+		idx := any(item).(int)
+		if _, excl := m.intRangeExcl[idx]; excl {
+			return
+		}
+		if m.intRangeExcl == nil {
+			m.intRangeExcl = make(map[int]struct{})
+		}
+		m.intRangeExcl[idx] = struct{}{}
+		if m.hasAnchor && m.anchor == item {
+			if len(m.order) > 0 {
+				m.anchor = m.order[len(m.order)-1]
+			} else if first, ok := m.First(); ok {
+				m.anchor = first
+			} else {
+				m.hasAnchor = false
+			}
+		}
+		m.bump()
 		return
 	}
 	if _, ok := m.selected[item]; !ok {
@@ -181,6 +264,8 @@ func (m *SelectionModel[T]) Deselect(item T) {
 	if m.hasAnchor && m.anchor == item {
 		if len(m.order) > 0 {
 			m.anchor = m.order[len(m.order)-1]
+		} else if first, ok := m.First(); ok {
+			m.anchor = first
 		} else {
 			m.hasAnchor = false
 		}
@@ -191,6 +276,18 @@ func (m *SelectionModel[T]) Deselect(item T) {
 // Toggle adds or removes item. In SelectionSingle, toggles between selected and empty.
 func (m *SelectionModel[T]) Toggle(item T) {
 	if m == nil || m.mode == SelectionNone {
+		return
+	}
+	if m.inIntRange(item) {
+		idx := any(item).(int)
+		if _, excl := m.intRangeExcl[idx]; excl {
+			delete(m.intRangeExcl, idx)
+			m.anchor = item
+			m.hasAnchor = true
+			m.bump()
+			return
+		}
+		m.Deselect(item)
 		return
 	}
 	if _, ok := m.selected[item]; ok {
@@ -221,6 +318,7 @@ func (m *SelectionModel[T]) SetSelected(items ...T) {
 		}
 		return
 	}
+	m.clearIntRange()
 	clear(m.selected)
 	m.order = m.order[:0]
 	for _, it := range items {
@@ -243,6 +341,7 @@ func (m *SelectionModel[T]) SelectAll(ordered []T, disabled func(T) bool) {
 	if m == nil || m.mode != SelectionMultiple {
 		return
 	}
+	m.clearIntRange()
 	clear(m.selected)
 	m.order = m.order[:0]
 	for _, it := range ordered {
@@ -287,6 +386,7 @@ func (m *SelectionModel[T]) SelectRange(ordered []T, target T, disabled func(T) 
 	if aIdx > bIdx {
 		aIdx, bIdx = bIdx, aIdx
 	}
+	m.clearIntRange()
 	clear(m.selected)
 	m.order = m.order[:0]
 	for i := aIdx; i <= bIdx; i++ {
@@ -304,12 +404,59 @@ func (m *SelectionModel[T]) SelectRange(ordered []T, target T, disabled func(T) 
 
 // Clear removes all selected items.
 func (m *SelectionModel[T]) Clear() {
-	if m == nil || len(m.order) == 0 {
+	if m == nil || (len(m.order) == 0 && !m.hasIntRange) {
+		return
+	}
+	m.clearIntRange()
+	clear(m.selected)
+	m.order = m.order[:0]
+	m.hasAnchor = false
+	m.bump()
+}
+
+func (m *SelectionModel[T]) clearIntRange() {
+	m.hasIntRange = false
+	m.intRangeStart = 0
+	m.intRangeEnd = 0
+	if len(m.intRangeExcl) > 0 {
+		clear(m.intRangeExcl)
+	}
+}
+
+func (m *SelectionModel[T]) inIntRange(item T) bool {
+	if !m.hasIntRange || m.intRangeEnd < m.intRangeStart {
+		return false
+	}
+	idx, ok := any(item).(int)
+	return ok && idx >= m.intRangeStart && idx <= m.intRangeEnd
+}
+
+func (m *SelectionModel[T]) selectIntRange(from, to int) {
+	if m == nil || m.mode != SelectionMultiple {
+		return
+	}
+	if from > to {
+		from, to = to, from
+	}
+	if from < 0 {
+		from = 0
+	}
+	if to < from {
+		m.Clear()
 		return
 	}
 	clear(m.selected)
 	m.order = m.order[:0]
-	m.hasAnchor = false
+	m.hasIntRange = true
+	m.intRangeStart = from
+	m.intRangeEnd = to
+	if len(m.intRangeExcl) > 0 {
+		clear(m.intRangeExcl)
+	}
+	if anc, ok := any(from).(T); ok {
+		m.anchor = anc
+		m.hasAnchor = true
+	}
 	m.bump()
 }
 

@@ -395,3 +395,62 @@ func TestVirtualListAccessOffscreenState(t *testing.T) {
 		t.Fatalf("Item 10 after scroll unexpectedly offscreen: %v", n.States)
 	}
 }
+
+func TestVirtualListMillionRowSelectAllAndRangeO1(t *testing.T) {
+	t.Parallel()
+	var scroll ui.ScrollState
+	sel := focus.NewSelectionModel[int](focus.SelectionMultiple)
+	var listKey ui.NodeKey
+
+	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+		ui.Box(c).Size(ui.Fill, ui.Fill).Body(func() {
+			h := collection.VirtualList(c, collection.VirtualListOpts{
+				Scroll:         &scroll,
+				ItemCount:      1_000_000,
+				RowHeight:      40,
+				ViewportHeight: 160,
+				Selection:      sel,
+				RenderRow: func(c *ui.Ctx, h ui.Handle, index int) {
+					h.Body(func() {
+						ui.Text(c, fmt.Sprintf("Row %d", index), text.Style{Size: 12})
+					})
+				},
+			})
+			listKey = h.Key()
+		})
+	}, uitest.TestViewOptions{Width: 240, Height: 160, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatalf("NewTestView: %v", err)
+	}
+	defer tv.Close()
+	tv.StepFrame(0)
+
+	tv.View.Focus(listKey)
+	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyDown})
+	tv.StepFrame(16 * time.Millisecond)
+	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyEnd, Mods: input.ModShift})
+	tv.StepFrame(16 * time.Millisecond)
+	if sel.Count() != 1_000_000 {
+		t.Fatalf("Shift+End on 1M VirtualList Count = %d, want 1000000", sel.Count())
+	}
+
+	sel.Clear()
+	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyA, Mods: input.ModSuper})
+	tv.StepFrame(16 * time.Millisecond)
+
+	if sel.Count() != 1_000_000 {
+		t.Fatalf("Cmd+A on 1M VirtualList Count = %d, want 1000000", sel.Count())
+	}
+	if !sel.IsSelected(0) || !sel.IsSelected(500_000) || !sel.IsSelected(999_999) {
+		t.Fatalf("expected 1M range selected after Cmd+A")
+	}
+
+	sel.Toggle(500_000)
+	if sel.Count() != 999_999 || sel.IsSelected(500_000) {
+		t.Fatalf("after Toggle(500000): Count=%d IsSelected=%v", sel.Count(), sel.IsSelected(500_000))
+	}
+	sel.Clear()
+	if sel.Count() != 0 {
+		t.Fatalf("after Clear(): Count=%d", sel.Count())
+	}
+}

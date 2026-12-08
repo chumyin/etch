@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ekesti/etch/internal/selrange"
 	"github.com/ekesti/etch/kit/focus"
 	"github.com/ekesti/etch/sys/input"
 	"github.com/ekesti/etch/ui"
@@ -226,5 +227,41 @@ func TestHoverDelayGroupWarmupAndCooldown(t *testing.T) {
 	grp.Deactivate(id2, 700*time.Millisecond)
 	if grp.EffectiveOpenDelay(1100*time.Millisecond) != 400*time.Millisecond {
 		t.Fatal("after SkipDelay expires must reset to full OpenDelay")
+	}
+}
+
+func TestSelectionModelDenseIntRangeZeroAlloc(t *testing.T) {
+	sel := focus.NewSelectionModel[int](focus.SelectionMultiple)
+
+	allocs := testing.AllocsPerRun(5, func() {
+		if !selrange.SelectIntRange(sel, 0, 999_999) {
+			t.Fatal("SelectIntRange returned false")
+		}
+	})
+	if allocs > 1 {
+		t.Fatalf("expected O(1) SelectIntRange allocations, got %.1f allocs/run", allocs)
+	}
+	if sel.Count() != 1_000_000 {
+		t.Fatalf("Count = %d, want 1000000", sel.Count())
+	}
+	if !sel.IsSelected(0) || !sel.IsSelected(500_000) || !sel.IsSelected(999_999) || sel.IsSelected(1_000_000) {
+		t.Fatalf("unexpected IsSelected state across 1M range")
+	}
+	if first, ok := sel.First(); !ok || first != 0 {
+		t.Fatalf("First = (%d,%v), want (0,true)", first, ok)
+	}
+
+	sel.Toggle(500_000)
+	if sel.Count() != 999_999 || sel.IsSelected(500_000) {
+		t.Fatalf("after Toggle(500000): Count=%d IsSelected=%v", sel.Count(), sel.IsSelected(500_000))
+	}
+	sel.Toggle(500_000)
+	if sel.Count() != 1_000_000 || !sel.IsSelected(500_000) {
+		t.Fatalf("after second Toggle(500000): Count=%d IsSelected=%v", sel.Count(), sel.IsSelected(500_000))
+	}
+
+	sel.Clear()
+	if sel.Count() != 0 || sel.IsSelected(0) {
+		t.Fatalf("after Clear: Count=%d IsSelected(0)=%v", sel.Count(), sel.IsSelected(0))
 	}
 }

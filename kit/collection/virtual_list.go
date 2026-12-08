@@ -5,6 +5,7 @@ import (
 	"math"
 
 	"github.com/ekesti/etch/gfx/geom"
+	"github.com/ekesti/etch/internal/selrange"
 	"github.com/ekesti/etch/kit/focus"
 	"github.com/ekesti/etch/sys/input"
 	"github.com/ekesti/etch/ui"
@@ -180,19 +181,12 @@ func (p *virtualListPool) selectRangeIndices(from, to int) {
 	}
 	from = max(0, from)
 	to = min(p.count-1, to)
-	span := to - from + 1
-	if span <= 0 {
+	if to < from {
 		return
 	}
-	if p.selection.Mode() != focus.SelectionMultiple || span > 10000 {
+	if p.selection.Mode() != focus.SelectionMultiple || !selrange.SelectIntRange(p.selection, from, to) {
 		p.selection.Select(to)
-		return
 	}
-	batch := make([]int, span)
-	for i := range span {
-		batch[i] = from + i
-	}
-	p.selection.SetSelected(batch...)
 }
 
 type virtualListAccessProvider struct {
@@ -496,12 +490,8 @@ func VirtualList(c *ui.Ctx, opts VirtualListOpts) ui.Handle {
 					case input.KeyPageDown:
 						moveTo(cur + pageStep)
 					case input.KeyA:
-						if cmd && opts.Selection.Mode() == focus.SelectionMultiple && pool.count <= 100000 {
-							batch := make([]int, pool.count)
-							for i := range pool.count {
-								batch[i] = i
-							}
-							opts.Selection.SetSelected(batch...)
+						if cmd && opts.Selection.Mode() == focus.SelectionMultiple && pool.count > 0 {
+							selrange.SelectIntRange(opts.Selection, 0, pool.count-1)
 							ev.StopPropagation()
 						}
 					case input.KeyEnter:
