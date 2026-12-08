@@ -143,6 +143,17 @@ func (r *Router) Cursor() input.Cursor {
 	return r.cursor
 }
 
+// SyncCursor updates the router's cached cursor when the currently hovered or
+// captured region's cursor changes during a UI commit, returning true if the
+// cursor shape changed.
+func (r *Router) SyncCursor(c input.Cursor) bool {
+	if r == nil || r.cursor == c {
+		return false
+	}
+	r.cursor = c
+	return true
+}
+
 // ModalDepth returns the number of active modal barriers on r.
 func (r *Router) ModalDepth() int {
 	if r == nil {
