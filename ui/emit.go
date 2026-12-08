@@ -32,20 +32,62 @@ func (v *View) emitSnapshot() {
 	}
 	v.enc.Begin(snap, v.snapGen, w, h, scale, clearCol, opaque)
 	clear(v.glyphMetricMap)
+	v.svgItemSlots = v.svgItemSlots[:0]
+	if v.surf.AccessibilityOn() && v.focusedNode != 0 {
+		v.enc.SetAccessFocus(uint64(v.focusedNode))
+	}
 
-	v.emitSubtree(v.rootNode, snap)
+	v.emitSubtreeZ(v.rootNode, snap, 0)
 
 	// Emit floating portal nodes after normal content flow.
+	v.syncPortalStack()
 	for _, pe := range v.portalStack {
 		if pe.node != 0 && int(pe.node) < len(v.headers) && v.headers[pe.node].isAlive() {
-			v.emitSubtree(pe.node, snap)
+			v.emitSubtreeZ(pe.node, snap, pe.zOrder)
 		}
 	}
 
+	v.mergeSVGCurveTable(snap)
 	v.surf.Publish(snap)
 }
 
-func (v *View) emitSubtree(id NodeID, snap *rt.FrameSnapshot) {
+func (v *View) mergeSVGCurveTable(snap *rt.FrameSnapshot) {
+	if v.svgCurveTbl == nil || len(v.svgCurveTbl.Shapes()) <= 1 {
+		return
+	}
+	sc := &snap.Scene
+	if len(sc.CurveShapes) == 0 {
+		sc.CurveShapes = append(sc.CurveShapes, v.svgCurveTbl.Shapes()...)
+		sc.CurveSegs = append(sc.CurveSegs, v.svgCurveTbl.Segs()...)
+		sc.CurveBands = append(sc.CurveBands, v.svgCurveTbl.Bands()...)
+		sc.CurveIndices = append(sc.CurveIndices, v.svgCurveTbl.Indices()...)
+		return
+	}
+	shapeOff := uint16(len(sc.CurveShapes) - 1)
+	segOff := uint32(len(sc.CurveSegs))
+	bandOff := uint32(len(sc.CurveBands))
+	idxOff := uint32(len(sc.CurveIndices))
+	for _, sh := range v.svgCurveTbl.Shapes()[1:] {
+		sh.SegStart += segOff
+		sh.HBandStart += bandOff
+		sh.VBandStart += bandOff
+		sc.CurveShapes = append(sc.CurveShapes, sh)
+	}
+	sc.CurveSegs = append(sc.CurveSegs, v.svgCurveTbl.Segs()...)
+	for _, b := range v.svgCurveTbl.Bands() {
+		b.Start += idxOff
+		sc.CurveBands = append(sc.CurveBands, b)
+	}
+	sc.CurveIndices = append(sc.CurveIndices, v.svgCurveTbl.Indices()...)
+	for _, slot := range v.svgItemSlots {
+		if int(slot) < len(sc.Items) && shapeOff > 0 {
+			curID := math.Float32bits(sc.Items[slot].Param[0])
+			sc.Items[slot].Param[0] = math.Float32frombits(curID + uint32(shapeOff))
+		}
+	}
+}
+
+func (v *View) emitSubtreeZ(id NodeID, snap *rt.FrameSnapshot, minZ int32) {
 	if id == 0 || int(id) >= len(v.headers) {
 		return
 	}
@@ -53,6 +95,7 @@ func (v *View) emitSubtree(id NodeID, snap *rt.FrameSnapshot) {
 	if !hdr.isAlive() || hdr.Flags&(nodeFlagHidden|nodeFlagCollapsed) != 0 {
 		return
 	}
+	effZ := max(hdr.ZOrder, minZ)
 	box := &v.boxes[id]
 	st := &v.styles[id]
 	vis := &v.visuals[id]
@@ -128,8 +171,6 @@ func (v *View) emitSubtree(id NodeID, snap *rt.FrameSnapshot) {
 			kind = scene.LayerOpExport
 		} else if vis.Mask != MaskNone {
 			kind = scene.LayerOpMaskBegin
-		} else if vis.BlurRadius > 0 || vis.HasColorFilter {
-			kind = scene.LayerOpEffect
 		}
 		op := scene.LayerOp{
 			Kind:        kind,
@@ -249,14 +290,22 @@ func (v *View) emitSubtree(id NodeID, snap *rt.FrameSnapshot) {
 	if im := v.images[id]; im != nil {
 		v.emitImageNode(id, rect, im)
 	}
+	if sv := v.svgs[id]; sv != nil {
+		v.emitSVGNode(snap, rect, sv)
+	}
 
 	// 5. Spatial Hit, Scroll, Anchor, Viewport & Lazy Accessibility.
 	var scrollChX, scrollChY rt.ChannelID
 	pushedScrollXF := false
+	in := v.interacts[id]
+	hitFlags := hit.NodeFlags(hdr.HitFlags)
+	if in != nil && in.hasInput && in.input.OnScroll != nil {
+		hitFlags |= hit.FlagScrollHandler
+	}
 	if st.HasScroll {
 		if sn := v.scrolls[id]; sn != nil {
 			scrollChX, scrollChY = ensureScrollChannels(v, id, sn)
-			v.enc.AddScrollHit(uint64(id), hdr.Gen, rect, scrollChX, scrollChY, hit.NodeFlags(hdr.HitFlags), hdr.ZOrder, v.interacts[id] != nil)
+			v.enc.AddScrollHit(uint64(id), hdr.Gen, rect, scrollChX, scrollChY, hitFlags, effZ, in != nil)
 			if scrollChX.Valid() || scrollChY.Valid() {
 				pushedScrollXF = true
 				sxf := v.enc.PushTransform2D(scene.Transform2D{1, 0, 0, 1, 0, 0}, true)
@@ -282,14 +331,13 @@ func (v *View) emitSubtree(id NodeID, snap *rt.FrameSnapshot) {
 				}
 			}
 		}
-	} else if hdr.HitFlags != 0 || v.interacts[id] != nil {
-		in := v.interacts[id]
+	} else if hitFlags != 0 || in != nil {
 		hasHandler := in != nil && (in.hasInput || in.onClick != nil || in.onPointerDown != nil || in.onHover != nil || in.onKeyDown != nil || in.onFocus != nil || in.onBlur != nil || in.focusable)
-		v.enc.AddHit(uint64(id), hdr.Gen, rect, hit.NodeFlags(hdr.HitFlags), hdr.ZOrder, hdr.Cursor, hasHandler)
+		v.enc.AddHit(uint64(id), hdr.Gen, rect, hitFlags, effZ, hdr.Cursor, hasHandler)
 	}
 
 	if hdr.Flags&nodeFlagAnchor != 0 {
-		v.enc.AddAnchor(uint64(id), rect, hdr.ZOrder, true)
+		v.enc.AddAnchor(uint64(id), rect, effZ, true)
 	}
 	if hdr.Flags&nodeFlagViewport != 0 {
 		if vpNode := v.viewports[id]; vpNode != nil {
@@ -331,12 +379,12 @@ func (v *View) emitSubtree(id NodeID, snap *rt.FrameSnapshot) {
 				return 0
 			})
 			for _, ch := range kids {
-				v.emitSubtree(ch, snap)
+				v.emitSubtreeZ(ch, snap, effZ)
 			}
 		} else {
 			for ch := hdr.FirstChild; ch != 0; ch = v.headers[ch].NextSibling {
 				if v.headers[ch].Flags&nodeFlagPortal == 0 {
-					v.emitSubtree(ch, snap)
+					v.emitSubtreeZ(ch, snap, effZ)
 				}
 			}
 		}
@@ -444,17 +492,21 @@ func (v *View) emitTextNode(id NodeID, snap *rt.FrameSnapshot, box *LayoutBox, v
 			Align: tx.opts.Align,
 		})
 	}
-	if tx.layout == nil {
-		return
-	}
 	col := vis.FgRGBA
 	if !vis.HasFg {
 		col = [4]float32{1, 1, 1, 1}
 	}
+	v.emitShapedTextLayout(snap, tx.layout, box.AbsX, box.AbsY, col)
+}
+
+func (v *View) emitShapedTextLayout(snap *rt.FrameSnapshot, layout *text.Layout, ox, oy float32, col [4]float32) {
+	if layout == nil {
+		return
+	}
 	var glyphInputs [64]scene.GlyphPosInput
 	buf := glyphInputs[:0]
-	for li := range tx.layout.Lines {
-		line := &tx.layout.Lines[li]
+	for li := range layout.Lines {
+		line := &layout.Lines[li]
 		for gi := range line.Glyphs {
 			g := line.Glyphs[gi]
 			if g.Object {
@@ -480,6 +532,6 @@ func (v *View) emitTextNode(id NodeID, snap *rt.FrameSnapshot, box *LayoutBox, v
 		}
 	}
 	if len(buf) > 0 {
-		v.enc.EmitGlyphRun(buf, box.AbsX, box.AbsY, col, 0, scene.BucketUnified)
+		v.enc.EmitGlyphRun(buf, ox, oy, col, 0, scene.BucketUnified)
 	}
 }

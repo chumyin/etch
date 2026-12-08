@@ -63,10 +63,18 @@ func (v *View) notifyViewportAndScaleScopes() {
 	if vp := v.surf.DIPViewport(); vp != v.lastResizeVP {
 		v.lastResizeVP, v.viewportResized = vp, true
 		v.viewportScopes = v.filterDirtyScopes(v.viewportScopes, func(s *scopeSlot) bool { return s.readsViewport })
+		v.markLayoutDirty()
+		if len(v.dirtyScopes) > 0 {
+			v.markBuildDirty()
+		}
 	}
 	if sc := v.surf.Scale(); sc != v.lastResizeScale {
 		v.lastResizeScale = sc
 		v.scaleScopes = v.filterDirtyScopes(v.scaleScopes, func(s *scopeSlot) bool { return s.readsScale })
+		v.markLayoutDirty()
+		if len(v.dirtyScopes) > 0 {
+			v.markBuildDirty()
+		}
 	}
 }
 

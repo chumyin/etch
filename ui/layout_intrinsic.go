@@ -20,8 +20,12 @@ func (v *View) measureNodeIndep(id NodeID, availW, availH float32, forceW, force
 	hasInsets := st.Pad != (Edge{}) || v.visuals[id].HasBorder
 	hasLimits := hasSizeLimits(st)
 	if hdr.FirstChild == 0 && !hasInsets && !hasLimits && !st.HasCustom && hdr.Kind != nodeText && hdr.Kind != nodeScope {
-		w = resolveFixedSize(st.W, availW, forceW)
-		h = resolveFixedSize(st.H, availH, forceH)
+		if forceW || st.W.Kind != SizeFill {
+			w = resolveFixedSize(st.W, availW, forceW)
+		}
+		if forceH || st.H.Kind != SizeFill {
+			h = resolveFixedSize(st.H, availH, forceH)
+		}
 		return w, h, 0, !forceW && st.W.Kind != SizePercent && st.W.Kind != SizeFill, !forceH && st.H.Kind != SizePercent && st.H.Kind != SizeFill
 	}
 

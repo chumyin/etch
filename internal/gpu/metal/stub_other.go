@@ -5,6 +5,8 @@ package metal
 import (
 	"errors"
 
+	"github.com/ekesti/etch/gfx/gpu"
+	"github.com/ekesti/etch/gfx/scene"
 	"github.com/ekesti/etch/internal/os/driver"
 )
 
@@ -16,6 +18,18 @@ type Device struct{}
 
 // Renderer is a placeholder Metal renderer type on non-Darwin targets.
 type Renderer struct{}
+
+var _ gpu.Renderer = (*Renderer)(nil)
+
+func (*Renderer) Caps() gpu.Caps                   { return gpu.Caps{} }
+func (*Renderer) Resize(_, _ int, _ float32) error { return ErrUnsupported }
+func (*Renderer) BufferAge() uint32                { return 0 }
+func (*Renderer) Present() error                   { return ErrUnsupported }
+func (*Renderer) SetResidency(_ gpu.ResidencyTier) {}
+func (*Renderer) Destroy()                         {}
+func (*Renderer) Render(_ *scene.GPUScene, _ *gpu.RDGPlan, _ gpu.Resources) (gpu.FrameStats, error) {
+	return gpu.FrameStats{}, ErrUnsupported
+}
 
 func PrewarmSharedDevice()                                          {}
 func SharedDevice() (*Device, error)                                { return nil, ErrUnsupported }

@@ -177,13 +177,22 @@ func (c *RDGCompiler) Compile(sc *scene.GPUScene, caps Caps, cullMode scene.Cull
 			dst.Passes = append(dst.Passes, pass)
 		case scene.LayerOpBackdrop, scene.LayerOpEffect, scene.LayerOpExport:
 			isExport := op.Kind == scene.LayerOpExport
-			roi, w, h := clampAndPixels(padRectIf(!isExport, op.Bounds, op.EffectPad), vp, scale)
+			roi, w, h := op.Bounds, uint32(0), uint32(0)
+			if isExport && op.ExportOnly && roi.W > 0 && roi.H > 0 {
+				w, h = max(uint32(math.Ceil(roi.W*float64(scale))), 1), max(uint32(math.Ceil(roi.H*float64(scale))), 1)
+			} else {
+				roi, w, h = clampAndPixels(padRectIf(!isExport, op.Bounds, op.EffectPad), vp, scale)
+			}
 			tgtIdx := int32(len(dst.Targets))
 			tgt := RDGTargetDesc{ID: uint16(tgtIdx + 1), Width: w, Height: h, Format: RDGFormatRGBA8Unorm, TempSlotRect: roi}
 			pass := RDGPass{Kind: RDGPassComputeROIBlur, EffectPad: op.EffectPad, SpanStart: curSpan, LayerOpIdx: int32(opIdx), TargetIdx: tgtIdx, SecondaryTargetIdx: -1, BlurRadius: op.BlurRadius, CopyROI: roi}
 			if isExport {
 				tgt.Format, tgt.ExportID, tgt.Persistent, tgt.Exportable = RDGFormatBGRA8Unorm, op.ExportID, true, true
 				pass.Kind, pass.EffectPad, pass.BlurRadius, pass.EmitExportBarrier = RDGPassExport, 0, 0, true
+				if op.ExportOnly && op.SpanIdx < numSpans {
+					pass.SpanStart, pass.SpanCount = op.SpanIdx, 1
+					curSpan = max(curSpan, op.SpanIdx+1)
+				}
 			}
 			dst.Targets, dst.Passes = append(dst.Targets, tgt), append(dst.Passes, pass)
 		}

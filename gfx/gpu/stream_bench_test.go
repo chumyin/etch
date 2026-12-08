@@ -2,7 +2,6 @@ package gpu
 
 import (
 	"testing"
-
 )
 
 func BenchmarkImageCacheGet(b *testing.B) {
@@ -31,4 +30,3 @@ func BenchmarkImageCachePut(b *testing.B) {
 		c.Put(id, 16, 16, 64, FormatRGBA8Premul, pix)
 	}
 }
-

@@ -59,8 +59,10 @@ func resolveSpringSpec(s SpringSpec) SpringSpec {
 
 	if s.Stiffness <= 0 {
 		s.Stiffness = 300
-	}
-	if s.Damping < 0 {
+		if s.Damping <= 0 {
+			s.Damping = 34
+		}
+	} else if s.Damping < 0 {
 		s.Damping = 0
 	}
 	if s.Mass <= 0.001 {

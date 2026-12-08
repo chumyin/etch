@@ -218,6 +218,12 @@ func (h Handle) Portal(opts PortalOpts) Handle {
 		v.portals[h.id] = opts
 		v.headers[h.id].Flags |= nodeFlagPortal | nodeFlagFloat
 		v.markNodeDirty(h.id, nodeDirtyLayout)
+		if opts.FocusTrap {
+			h = h.FocusTrap()
+		}
+		if opts.AnchorRef != nil {
+			h = h.AnchorTo(opts.AnchorRef, opts.Anchor)
+		}
 	}
 	return h
 }
@@ -488,6 +494,12 @@ func (h Handle) Access(a Access) Handle {
 		}
 		v.accesses[h.id] = a
 		v.headers[h.id].Flags |= nodeFlagAccess
+		if a.TestID != "" {
+			if v.testIDs == nil {
+				v.testIDs = make(map[NodeID]string, 8)
+			}
+			v.testIDs[h.id] = a.TestID
+		}
 	}
 	return h
 }
@@ -516,6 +528,7 @@ func (h Handle) SetInvalid(inv bool) Handle {
 		r := v.accessRels[h.id]
 		r.invalid = inv
 		v.accessRels[h.id] = r
+		v.headers[h.id].Flags |= nodeFlagAccess
 	}
 	return h
 }
@@ -535,6 +548,7 @@ func (h Handle) addAccessRel(kind int, refs []*Ref) Handle {
 			r.errorMessage = append(r.errorMessage, refs...)
 		}
 		v.accessRels[h.id] = r
+		v.headers[h.id].Flags |= nodeFlagAccess
 	}
 	return h
 }

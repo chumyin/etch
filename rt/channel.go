@@ -260,6 +260,11 @@ func (b *ChannelBank) Set(id ChannelID, v float32) bool {
 		return false
 	}
 	s.active, s.spring.Active, s.tween.Active, s.trans.Active = false, false, false, false
+	if s.kind == ChanScroll && s.scrollIdx > 0 {
+		sc := &b.scrolls[s.scrollIdx]
+		sc.Offset, sc.Target, sc.Velocity = v, v, 0
+		sc.WheelSmoothing, sc.Bouncing, sc.Flinging = false, false, false
+	}
 	if s.value != v {
 		s.prevValue, s.value, s.dirty = s.value, v, true
 		b.markChanged(slot)

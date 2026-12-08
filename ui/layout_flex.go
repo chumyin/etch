@@ -214,7 +214,11 @@ func (v *View) layoutLinear(parent NodeID, horizontal, rtl bool, insets Edge, in
 			needPass3 = true
 		}
 		prevRect := v.boxes[it.id].Rect
-		v.layoutAxisChild(it.id, horizontal, pos, startCross, it.mainSize, availCross, true, !hugCross && wantCrossStretch, !needPass3, rtl)
+		pass1CrossAvail := availCross
+		if hugCross && crossAxis.Kind == SizeFill {
+			pass1CrossAvail = 0
+		}
+		v.layoutAxisChild(it.id, horizontal, pos, startCross, it.mainSize, pass1CrossAvail, true, !hugCross && wantCrossStretch, !needPass3, rtl)
 
 		cr := v.boxes[it.id].Rect
 		var rawBase float32
@@ -406,7 +410,11 @@ func (v *View) layoutLinearHugMain(parent NodeID, horizontal, rtl bool, insets E
 			}
 			fillMain = true
 		}
-		v.layoutAxisChild(ch, horizontal, pos, startCross, mainSz, availCross, fillMain, crossFill, !needFixup, rtl)
+		pass1CrossAvail := availCross
+		if hugCross && crossAxis.Kind == SizeFill {
+			pass1CrossAvail = 0
+		}
+		v.layoutAxisChild(ch, horizontal, pos, startCross, mainSz, pass1CrossAvail, fillMain, crossFill, !needFixup, rtl)
 
 		cr := v.boxes[ch].Rect
 		cMain, cCross := cr[3], cr[2]

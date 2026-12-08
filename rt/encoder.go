@@ -13,6 +13,8 @@ type encoderSpanFrame struct {
 	prevSpan  uint32
 	hasBounds bool
 	bounds    geom.RectF
+	opKind    scene.LayerOpKind
+	exportOp  scene.LayerOp
 }
 
 // Encoder populates a reusable FrameSnapshot with GPUScene primitives, transforms,
@@ -177,27 +179,25 @@ func (e *Encoder) PushLayer(op scene.LayerOp) uint32 {
 		return 0
 	}
 	sc := &e.snap.Scene
-	spanIdx := uint32(len(sc.Spans))
-	opIdx := int32(len(sc.LayerOps))
-	op.SpanIdx = spanIdx
-	sc.LayerOps = append(sc.LayerOps, op)
-	sc.Spans = append(sc.Spans, scene.SpanDesc{
-		FirstItem:  uint32(len(sc.Items)),
-		ItemCount:  0,
-		LayerOpIdx: opIdx,
-		Bounds:     op.Bounds,
-	})
-	e.spanStack = append(e.spanStack, encoderSpanFrame{
-		spanIdx:   int32(spanIdx),
-		prevSpan:  e.curSpan,
-		hasBounds: op.Bounds.W > 0 && op.Bounds.H > 0,
-		bounds:    op.Bounds,
-	})
+	if int(e.curSpan) < len(sc.Spans) {
+		prev := &sc.Spans[e.curSpan]
+		if uint32(len(sc.Items)) >= prev.FirstItem {
+			prev.ItemCount = uint32(len(sc.Items)) - prev.FirstItem
+		}
+	}
+	spanIdx, opIdx := uint32(len(sc.Spans)), int32(-1)
+	if op.Kind != scene.LayerOpExport {
+		opIdx = int32(len(sc.LayerOps))
+		op.SpanIdx = spanIdx
+		sc.LayerOps = append(sc.LayerOps, op)
+	}
+	sc.Spans = append(sc.Spans, scene.SpanDesc{FirstItem: uint32(len(sc.Items)), LayerOpIdx: opIdx, DepthBiasPassA: true, Bounds: op.Bounds})
+	e.spanStack = append(e.spanStack, encoderSpanFrame{spanIdx: int32(spanIdx), prevSpan: e.curSpan, hasBounds: op.Bounds.W > 0 && op.Bounds.H > 0, bounds: op.Bounds, opKind: op.Kind, exportOp: op})
 	e.curSpan = spanIdx
 	return spanIdx
 }
 
-// PopLayer seals the current child span bounds and restores the parent span.
+// PopLayer seals the child span, appends the closing LayerOp, and opens a continuation span.
 func (e *Encoder) PopLayer() {
 	if e.snap == nil || len(e.spanStack) == 0 {
 		return
@@ -216,8 +216,27 @@ func (e *Encoder) PopLayer() {
 		if sp.LayerOpIdx >= 0 && int(sp.LayerOpIdx) < len(sc.LayerOps) && sc.LayerOps[sp.LayerOpIdx].Bounds.W <= 0 {
 			sc.LayerOps[sp.LayerOpIdx].Bounds = sp.Bounds
 		}
+		if top.opKind == scene.LayerOpExport {
+			if top.exportOp.Bounds.W <= 0 {
+				top.exportOp.Bounds = sp.Bounds
+			}
+			if top.exportOp.ExportOnly {
+				top.exportOp.SpanIdx = uint32(top.spanIdx)
+			} else {
+				top.exportOp.SpanIdx = uint32(len(sc.Spans))
+			}
+			sp.LayerOpIdx = int32(len(sc.LayerOps))
+			sc.LayerOps = append(sc.LayerOps, top.exportOp)
+		}
 	}
-	e.curSpan = top.prevSpan
+	nextSpan := uint32(len(sc.Spans))
+	if top.opKind == scene.LayerOpPush || top.opKind == scene.LayerOpEffect {
+		sc.LayerOps = append(sc.LayerOps, scene.LayerOp{Kind: scene.LayerOpPop, SpanIdx: nextSpan})
+	} else if top.opKind == scene.LayerOpMaskBegin {
+		sc.LayerOps = append(sc.LayerOps, scene.LayerOp{Kind: scene.LayerOpMaskEnd, SpanIdx: nextSpan})
+	}
+	sc.Spans = append(sc.Spans, scene.SpanDesc{FirstItem: uint32(len(sc.Items)), LayerOpIdx: -1, DepthBiasPassA: true})
+	e.curSpan = nextSpan
 }
 
 // EmitItem appends a GPU primitive item and its matching CullBounds in lockstep.
@@ -230,24 +249,8 @@ func (e *Encoder) EmitItem(kind scene.ItemKind, paramID scene.ParamID, aux uint8
 	if xfFlags == 0 {
 		xfFlags = scene.PackXFFlags(e.curTransform, 0)
 	}
-	sc.Items = append(sc.Items, scene.Item{
-		Geom:    geom4,
-		Color0:  color0,
-		Param:   param,
-		Kind:    scene.PackItemKind(kind, paramID, aux),
-		ClipIdx: e.curClip,
-		Extra0:  extra0,
-		XFFlags: xfFlags,
-	})
-	sc.Bounds = append(sc.Bounds, scene.CullBounds{
-		LX0:       localBounds[0],
-		LY0:       localBounds[1],
-		LX1:       localBounds[2],
-		LY1:       localBounds[3],
-		XFFlags:   xfFlags,
-		SpanID:    e.curSpan,
-		PSOBucket: psoBucket,
-	})
+	sc.Items = append(sc.Items, scene.Item{Geom: geom4, Color0: color0, Param: param, Kind: scene.PackItemKind(kind, paramID, aux), ClipIdx: e.curClip, Extra0: extra0, XFFlags: xfFlags})
+	sc.Bounds = append(sc.Bounds, scene.CullBounds{LX0: localBounds[0], LY0: localBounds[1], LX1: localBounds[2], LY1: localBounds[3], XFFlags: xfFlags, SpanID: e.curSpan, PSOBucket: psoBucket})
 	e.expandActiveSpanBounds(localBounds)
 	if len(sc.Spans) > 0 && e.curSpan == 0 {
 		sc.Spans[0].ItemCount = uint32(len(sc.Items))
@@ -291,17 +294,7 @@ func (e *Encoder) AddHit(nodeID uint64, nodeGen uint32, bounds geom.RectF, flags
 	if e.snap == nil || nodeID == 0 {
 		return
 	}
-	e.snap.Hits = append(e.snap.Hits, hit.Region{
-		NodeID:     nodeID,
-		Gen:        nodeGen,
-		XFIdx:      e.curTransform,
-		ClipIdx:    e.curClip,
-		Bounds:     bounds,
-		ZOrder:     zOrder,
-		Flags:      flags,
-		Cursor:     cursor,
-		HasHandler: hasHandler,
-	})
+	e.snap.Hits = append(e.snap.Hits, hit.Region{NodeID: nodeID, Gen: nodeGen, XFIdx: e.curTransform, ClipIdx: e.curClip, Bounds: bounds, ZOrder: zOrder, Flags: flags, Cursor: cursor, HasHandler: hasHandler})
 }
 
 // AddScrollHit appends a scrollable hit region wired to L1 horizontal/vertical scroll channels.
@@ -309,18 +302,7 @@ func (e *Encoder) AddScrollHit(nodeID uint64, nodeGen uint32, bounds geom.RectF,
 	if e.snap == nil || nodeID == 0 {
 		return
 	}
-	e.snap.Hits = append(e.snap.Hits, hit.Region{
-		NodeID:     nodeID,
-		Gen:        nodeGen,
-		XFIdx:      e.curTransform,
-		ClipIdx:    e.curClip,
-		Bounds:     bounds,
-		ZOrder:     zOrder,
-		Flags:      flags | hit.FlagScrollable,
-		ScrollChX:  uint32(chX),
-		ScrollChY:  uint32(chY),
-		HasHandler: hasHandler,
-	})
+	e.snap.Hits = append(e.snap.Hits, hit.Region{NodeID: nodeID, Gen: nodeGen, XFIdx: e.curTransform, ClipIdx: e.curClip, Bounds: bounds, ZOrder: zOrder, Flags: flags | hit.FlagScrollable, ScrollChX: uint32(chX), ScrollChY: uint32(chY), HasHandler: hasHandler})
 }
 
 // BindChannel appends a pointer-free L2->L1 ChannelBind edge.
@@ -344,75 +326,60 @@ func (e *Encoder) BindTransientHover(item ItemHandle, nodeID uint64, nodeGen uin
 		damping = 34
 	}
 	e.snap.ChannelBinds = append(e.snap.ChannelBinds, ChannelBind{
-		TargetKind:      TargetParamColor,
-		EventMask:       EventHover,
-		Channel:         0, // Transient: zero steady-state slot allocation when idle
-		ItemSlot:        item.Slot,
-		BaseParamID:     baseParam,
-		NodeID:          nodeID,
-		NodeGen:         nodeGen,
-		FromColor:       baseColor,
-		ToColor:         hoverColor,
-		SpringStiffness: stiffness,
-		SpringDamping:   damping,
-		SpringMass:      1,
-		Bounds:          bounds,
+		TargetKind: TargetParamColor, EventMask: EventHover, ItemSlot: item.Slot,
+		BaseParamID: baseParam, NodeID: nodeID, NodeGen: nodeGen,
+		FromColor: baseColor, ToColor: hoverColor,
+		SpringStiffness: stiffness, SpringDamping: damping, SpringMass: 1, Bounds: bounds,
 	})
 }
 
 // AddAnchor records a layout-resolved anchor descriptor for OS flyout/overlay placement.
 func (e *Encoder) AddAnchor(nodeID uint64, localRect geom.RectF, zOrder int32, visible bool) {
-	if e.snap == nil || nodeID == 0 {
-		return
+	if e.snap != nil && nodeID != 0 {
+		e.snap.Scene.Anchors = append(e.snap.Scene.Anchors, scene.AnchorDesc{NodeID: nodeID, XFIdx: e.curTransform, ClipIdx: e.curClip, LocalRect: localRect, ZOrder: zOrder, Visible: visible})
 	}
-	e.snap.Scene.Anchors = append(e.snap.Scene.Anchors, scene.AnchorDesc{
-		NodeID:    nodeID,
-		XFIdx:     e.curTransform,
-		ClipIdx:   e.curClip,
-		LocalRect: localRect,
-		ZOrder:    zOrder,
-		Visible:   visible,
-	})
 }
 
 // AddAccessNode appends an accessibility tree node snapshot.
 func (e *Encoder) AddAccessNode(n driver.AccessNode) {
-	if e.snap == nil {
-		return
+	if e.snap != nil {
+		e.snap.AccessNodes = append(e.snap.AccessNodes, n)
 	}
-	e.snap.AccessNodes = append(e.snap.AccessNodes, n)
+}
+
+// SetAccessFocus records the focused accessibility node ID on the active snapshot.
+func (e *Encoder) SetAccessFocus(id uint64) {
+	if e.snap != nil {
+		e.snap.AccessFocus = id
+	}
 }
 
 // AddViewport registers a virtualized scroll window for L1->L2 pull paging.
 func (e *Encoder) AddViewport(vp ViewportWindow) {
-	if e.snap == nil {
-		return
+	if e.snap != nil {
+		e.snap.Viewports = append(e.snap.Viewports, vp)
 	}
-	e.snap.Viewports = append(e.snap.Viewports, vp)
 }
 
 // AddCompositorLayer appends a hardware OS compositor promotion candidate.
 func (e *Encoder) AddCompositorLayer(layer driver.CompositorLayer) {
-	if e.snap == nil {
-		return
+	if e.snap != nil {
+		e.snap.Scene.CompositorLayers = append(e.snap.Scene.CompositorLayers, layer)
 	}
-	e.snap.Scene.CompositorLayers = append(e.snap.Scene.CompositorLayers, layer)
 }
 
 // AddOverlayLayer appends a scene overlay layer descriptor.
 func (e *Encoder) AddOverlayLayer(layer scene.OverlayLayer) {
-	if e.snap == nil {
-		return
+	if e.snap != nil {
+		e.snap.Scene.OverlayLayers = append(e.snap.Scene.OverlayLayers, layer)
 	}
-	e.snap.Scene.OverlayLayers = append(e.snap.Scene.OverlayLayers, layer)
 }
 
 // AddDriverOverlay appends an OS compositor-lowered overlay layer candidate.
 func (e *Encoder) AddDriverOverlay(layer driver.OverlayLayer) {
-	if e.snap == nil {
-		return
+	if e.snap != nil {
+		e.snap.DriverOverlays = append(e.snap.DriverOverlays, layer)
 	}
-	e.snap.DriverOverlays = append(e.snap.DriverOverlays, layer)
 }
 
 func (e *Encoder) expandActiveSpanBounds(localBounds [4]float32) {

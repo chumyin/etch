@@ -210,9 +210,9 @@ type Font struct {
 	// and their thickness. DirectWrite and Pango fill these in fontOf;
 	// Core Text computes them lazily per font under decoCached.
 	underlineTop, underlineThick, strikeTop, strikeThick float32
-	face      glyphFaceKey
-	faceCache uint64 // high 32 bits: AtlasPool.id, low 32 bits: interned faceID (atomic)
-	lastUsed  uint64
+	face                                                 glyphFaceKey
+	faceCache                                            uint64 // high 32 bits: AtlasPool.id, low 32 bits: interned faceID (atomic)
+	lastUsed                                             uint64
 }
 
 // Color reports whether f draws multi-channel color glyphs (e.g. color emoji).

@@ -662,8 +662,19 @@ func (v *View) reconcileChild(parent NodeID, key NodeKey, kind nodeKind) (NodeID
 	if wasReused {
 		id = reused
 		n := &v.headers[id]
-		if kind != nodeScope && v.dev != nil && v.dev.callsitesEnabled.Load() && !v.hasNodeCallsite(id) {
-			v.captureNodeCallsite(id)
+		if kind != nodeScope {
+			prevFlags := n.Flags
+			n.Flags &^= nodeFlagCollapsed | nodeFlagHidden | nodeFlagDisabled | nodeFlagFloat |
+				nodeFlagExplicitPos | nodeFlagPortal | nodeFlagAnchor | nodeFlagInteractive |
+				nodeFlagAccess | nodeFlagTextInput | nodeFlagFocusTrap | nodeFlagHasBg
+			n.HitFlags, n.ZOrder, n.ClipMode, n.CornerStyle, n.Cursor, n.Dir = 0, 0, ClipNone, CornerCircular, 0, DirAuto
+			v.visuals[id] = VisualFacet{Opacity: 1}
+			if prevFlags&(nodeFlagCollapsed|nodeFlagFloat) != 0 {
+				v.markNodeDirty(id, nodeDirtyLayout)
+			}
+			if v.dev != nil && v.dev.callsitesEnabled.Load() && !v.hasNodeCallsite(id) {
+				v.captureNodeCallsite(id)
+			}
 		}
 		n.NextSibling = 0
 		n.Scope = c.curScope

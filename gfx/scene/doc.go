@@ -5,5 +5,6 @@
 //
 // Package scene is a low-level engine SPI consumed primarily by rt/*, ui, and
 // internal/gpu backends rather than everyday application code:
-//     active backend buffer ABI and may evolve cleanly with renderer revisions.
+//
+//	active backend buffer ABI and may evolve cleanly with renderer revisions.
 package scene

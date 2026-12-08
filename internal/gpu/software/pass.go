@@ -61,7 +61,7 @@ func (r *Renderer) executePlan(sc *scene.GPUScene, plan *gpu.RDGPlan, res gpu.Re
 			r.execComputeROIBlur(plan, pass, scale)
 			stats.BlurPasses++
 		case gpu.RDGPassExport:
-			r.execExport(sc, plan, pass, scale)
+			r.execExport(sc, items, plan, pass, res, scale, stats)
 		}
 	}
 }
@@ -304,7 +304,7 @@ func (r *Renderer) execLayerPop(sc *scene.GPUScene, pass gpu.RDGPass) {
 	}
 }
 
-func (r *Renderer) execExport(sc *scene.GPUScene, plan *gpu.RDGPlan, pass gpu.RDGPass, scale float32) {
+func (r *Renderer) execExport(sc *scene.GPUScene, items []scene.Item, plan *gpu.RDGPlan, pass gpu.RDGPass, res gpu.Resources, scale float32, stats *gpu.FrameStats) {
 	if pass.TargetIdx < 0 || int(pass.TargetIdx) >= len(plan.Targets) {
 		return
 	}
@@ -319,10 +319,16 @@ func (r *Renderer) execExport(sc *scene.GPUScene, plan *gpu.RDGPlan, pass gpu.RD
 	}
 	roi := r.passROI(sc, plan, pass)
 	ox, oy := resolveROIPixelOrigin(roi, scale)
-	expRT.ensure(int(desc.Width), int(desc.Height), ox, oy, roi, false)
+	exportOnly := pass.LayerOpIdx >= 0 && int(pass.LayerOpIdx) < len(sc.LayerOps) && sc.LayerOps[pass.LayerOpIdx].ExportOnly
+	expRT.ensure(int(desc.Width), int(desc.Height), ox, oy, roi, exportOnly && pass.SpanCount > 0)
+	if exportOnly && pass.SpanCount > 0 {
+		expRT.clear([4]float32{}, true)
+		r.execMainRender(sc, items, pass, expRT, res, scale, stats)
+		return
+	}
 	src := r.activeTarget()
 	copyTargetRectClampedRGBA(expRT.buf, expRT.stride, src, ox, oy, expRT.width, expRT.height)
-	if pass.LayerOpIdx >= 0 && int(pass.LayerOpIdx) < len(sc.LayerOps) && sc.LayerOps[pass.LayerOpIdx].ExportOnly {
+	if exportOnly {
 		cr := expRT.rect().Intersect(src.rect())
 		for py := cr.Min.Y; py < cr.Max.Y; py++ {
 			clear(src.rowAt(py)[(cr.Min.X-src.originX)*4 : (cr.Max.X-src.originX)*4])

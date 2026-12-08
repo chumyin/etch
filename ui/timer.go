@@ -1,18 +1,22 @@
 package ui
 
 import (
+	"slices"
 	"sync"
 	"time"
 )
 
 type scheduledTimerSlot struct {
 	mu       sync.Mutex
+	view     *View
 	timer    *time.Timer
 	stopCh   chan struct{}
 	gen      uint64
 	delay    time.Duration
 	interval time.Duration
+	deadline time.Duration
 	fn       func()
+	oneShot  bool
 	fired    bool
 	disposed bool
 }
@@ -21,6 +25,7 @@ func (s *scheduledTimerSlot) Dispose() {
 	s.mu.Lock()
 	s.disposed = true
 	s.gen++
+	v := s.view
 	if s.timer != nil {
 		s.timer.Stop()
 		s.timer = nil
@@ -31,55 +36,71 @@ func (s *scheduledTimerSlot) Dispose() {
 	}
 	s.fn = nil
 	s.mu.Unlock()
+	if v != nil {
+		v.unregisterTimer(s)
+	}
 }
 
 func (s *scheduledTimerSlot) sync(active bool, v *View, delay, repeat time.Duration, oneShot bool, fn func()) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	if !active || fn == nil || v == nil || v.detached.Load() {
 		return
 	}
+	v.registerTimer(s)
+	now := v.virtualNow()
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.view = v
 	s.disposed = false
+	s.oneShot = oneShot
 	s.fn = fn
 	if oneShot && s.fired && s.delay == delay {
 		return
 	}
-	if s.timer == nil && s.stopCh == nil || s.delay != delay || s.interval != repeat || (oneShot && s.fired) {
-		if s.timer != nil {
-			s.timer.Stop()
-			s.timer = nil
-		}
-		if s.stopCh != nil {
-			close(s.stopCh)
-			s.stopCh = nil
-		}
-		s.gen++
-		gen := s.gen
-		s.delay = delay
-		s.interval = repeat
-		s.fired = false
-		stopCh := make(chan struct{})
-		s.stopCh = stopCh
-		if oneShot {
-			s.timer = time.AfterFunc(delay, func() {
-				s.fire(v, gen, true)
-			})
-		} else {
-			go func() {
-				tk := time.NewTicker(repeat)
-				defer tk.Stop()
-				for {
-					select {
-					case <-stopCh:
+	needArm := s.delay != delay || s.interval != repeat || (oneShot && s.fired) || (s.deadline == 0 && s.timer == nil && s.stopCh == nil)
+	if !needArm {
+		return
+	}
+	if s.timer != nil {
+		s.timer.Stop()
+		s.timer = nil
+	}
+	if s.stopCh != nil {
+		close(s.stopCh)
+		s.stopCh = nil
+	}
+	s.gen++
+	gen := s.gen
+	s.delay = delay
+	s.interval = repeat
+	s.deadline = now + delay
+	s.fired = false
+
+	// Live OS windows wake on wall-clock timers; headless/virtual Views advance deterministically in StepFrame.
+	if v.surf != nil && !v.surf.HasConn() {
+		return
+	}
+	stopCh := make(chan struct{})
+	s.stopCh = stopCh
+	if oneShot {
+		s.timer = time.AfterFunc(delay, func() {
+			s.fire(v, gen, true)
+		})
+	} else {
+		go func() {
+			tk := time.NewTicker(repeat)
+			defer tk.Stop()
+			for {
+				select {
+				case <-stopCh:
+					return
+				case <-tk.C:
+					if !s.fire(v, gen, false) {
 						return
-					case <-tk.C:
-						if !s.fire(v, gen, false) {
-							return
-						}
 					}
 				}
-			}()
-		}
+			}
+		}()
 	}
 }
 
@@ -99,6 +120,62 @@ func (s *scheduledTimerSlot) fire(v *View, gen uint64, oneShot bool) bool {
 		v.Post(cb)
 	}
 	return true
+}
+
+func (v *View) registerTimer(s *scheduledTimerSlot) {
+	v.timersMu.Lock()
+	if !slices.Contains(v.timers, s) {
+		v.timers = append(v.timers, s)
+	}
+	v.timersMu.Unlock()
+}
+
+func (v *View) unregisterTimer(s *scheduledTimerSlot) {
+	v.timersMu.Lock()
+	if idx := slices.Index(v.timers, s); idx >= 0 {
+		v.timers = slices.Delete(v.timers, idx, idx+1)
+	}
+	v.timersMu.Unlock()
+}
+
+func (v *View) virtualNow() time.Duration {
+	v.timersMu.Lock()
+	now := v.vNow
+	v.timersMu.Unlock()
+	return now
+}
+
+func (v *View) advanceTimers(now time.Duration) {
+	v.timersMu.Lock()
+	if now > v.vNow {
+		v.vNow = now
+	} else {
+		now = v.vNow
+	}
+	list := append([]*scheduledTimerSlot(nil), v.timers...)
+	v.timersMu.Unlock()
+
+	for _, s := range list {
+		var cbs []func()
+		s.mu.Lock()
+		if !s.disposed {
+			if s.oneShot {
+				if !s.fired && now >= s.deadline && s.fn != nil {
+					s.fired = true
+					cbs = append(cbs, s.fn)
+				}
+			} else if s.interval > 0 && s.fn != nil {
+				for now >= s.deadline {
+					s.deadline += s.interval
+					cbs = append(cbs, s.fn)
+				}
+			}
+		}
+		s.mu.Unlock()
+		for _, cb := range cbs {
+			v.Post(cb)
+		}
+	}
 }
 
 // Every invokes onTick repeatedly via View.Post while active is true.

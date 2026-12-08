@@ -122,14 +122,12 @@ func (v *View) buildAccessNode(id NodeID) (input.AccessNode, bool) {
 			an.Role = input.RoleText
 		}
 	}
-	if an.Role == 0 {
+	if !hasAccess && an.Role == 0 {
 		switch {
 		case hasTI:
 			an.Role = input.RoleTextField
 		case hasClick:
 			an.Role = input.RoleButton
-		case focusable:
-			an.Role = input.RoleGroup
 		default:
 			an.Role = input.RoleGroup
 		}

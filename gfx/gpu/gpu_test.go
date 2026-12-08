@@ -246,7 +246,6 @@ func TestImageCacheHandlesAndGenerationGuard(t *testing.T) {
 	}
 }
 
-
 func TestAtlasSyncWithAtlasLockerConcurrentRace(t *testing.T) {
 	t.Parallel()
 	pa := atlas.NewPaged(atlas.Options{BPP: 1, InitialSize: 64, MaxPageSize: 128, MaxPages: 4})

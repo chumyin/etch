@@ -113,18 +113,20 @@ func Viewport(c *Ctx, scroll *ScrollState, src ViewportSource, opts ...ViewportO
 	h.Body(func() {
 		ScopeWhen(c, true, func(sc *Ctx) {
 			vp.scopeID = sc.curScope
-			if vp.prefixH > 0 {
-				Box(sc).H(Px(vp.prefixH))
-			}
-			for i := vp.start; i < vp.end; i++ {
-				idx := i
-				Key(sc, o.KeyPrefix^NodeKey(uint64(idx+1)), func() {
-					src.Build(sc, idx)
-				})
-			}
-			if vp.suffixH > 0 {
-				Box(sc).H(Px(vp.suffixH))
-			}
+			Col(sc).Size(Fill, Hug).Body(func() {
+				if vp.prefixH > 0 {
+					Box(sc).H(Px(vp.prefixH))
+				}
+				for i := vp.start; i < vp.end; i++ {
+					idx := i
+					Key(sc, o.KeyPrefix^NodeKey(uint64(idx+1)), func() {
+						src.Build(sc, idx)
+					})
+				}
+				if vp.suffixH > 0 {
+					Box(sc).H(Px(vp.suffixH))
+				}
+			})
 		})
 	})
 

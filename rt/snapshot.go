@@ -179,6 +179,7 @@ type FrameSnapshot struct {
 	Hits           []hit.Region
 	ChannelBinds   []ChannelBind
 	AccessNodes    []driver.AccessNode
+	AccessFocus    uint64
 	DriverOverlays []driver.OverlayLayer
 	Viewports      []ViewportWindow
 	Resources      gpu.Resources
@@ -198,6 +199,7 @@ func (s *FrameSnapshot) Reset() {
 	s.Hits = s.Hits[:0]
 	s.ChannelBinds = s.ChannelBinds[:0]
 	s.AccessNodes = s.AccessNodes[:0]
+	s.AccessFocus = 0
 	s.DriverOverlays = s.DriverOverlays[:0]
 	s.Viewports = s.Viewports[:0]
 	s.Resources = gpu.Resources{}

@@ -50,13 +50,13 @@ func (m MaterialBlendMode) String() string {
 // CustomFragInput carries per-pixel inputs passed to MaterialDesc.SoftwareFrag
 // and mirrors the portable GPU shader ABI across Metal, Vulkan, and D3D11.
 type CustomFragInput struct {
-	UV         [2]float32                  // normalized [0,1] across primitive bounds
-	LocalPx    [2]float32                  // pixel offset from primitive top-left
-	SizePx     [2]float32                  // primitive size in physical pixels
-	Color      [4]float32                  // premultiplied tint * layer opacity
-	U0         [4]float32                  // inline uniform vec4 (prim.Extra)
-	U1         [4]float32                  // secondary uniform vec4 (ParamEntry.Color)
-	U2         [4]float32                  // tertiary uniform vec4 (ParamEntry.Scalars)
+	UV         [2]float32                    // normalized [0,1] across primitive bounds
+	LocalPx    [2]float32                    // pixel offset from primitive top-left
+	SizePx     [2]float32                    // primitive size in physical pixels
+	Color      [4]float32                    // premultiplied tint * layer opacity
+	U0         [4]float32                    // inline uniform vec4 (prim.Extra)
+	U1         [4]float32                    // secondary uniform vec4 (ParamEntry.Color)
+	U2         [4]float32                    // tertiary uniform vec4 (ParamEntry.Scalars)
 	SampleTex0 func(u, v float32) [4]float32 // samples bound Tex0 in premultiplied linear-sRGB RGBA (or zero)
 	SampleTex1 func(u, v float32) [4]float32 // samples bound Tex1 in premultiplied linear-sRGB RGBA (or zero)
 	SampleTex2 func(u, v float32) [4]float32 // samples bound Tex2 in premultiplied linear-sRGB RGBA (or zero)
@@ -504,4 +504,3 @@ func (r *MaterialRegistry) Snapshot() MaterialRegistrySnapshot {
 		Entries:        entries,
 	}
 }
-

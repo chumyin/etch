@@ -6,7 +6,6 @@ import (
 	"github.com/ekesti/etch/gfx/geom"
 )
 
-
 // DecorationPattern selects the analytic SDF stroke pattern for PrimDecoration.
 type DecorationPattern uint16
 
@@ -27,19 +26,16 @@ const (
 	AtlasColor
 )
 
-
 // LayerID indexes a LayerTable entry (root layer is 0).
 type LayerID uint16
 
 // ParamID indexes a ParamTable entry (0 means none / unset).
 type ParamID uint16
 
-
 // PackRGBA8 packs premultiplied 8-bit RGBA channels into a uint32.
 func PackRGBA8(r, g, b, a uint8) uint32 {
 	return uint32(r) | uint32(g)<<8 | uint32(b)<<16 | uint32(a)<<24
 }
-
 
 // Transform2D stores a row-vector 2D affine matrix [a, b, c, d, tx, ty] mapping
 // (x, y) -> (a*x + c*y + tx, b*x + d*y + ty).

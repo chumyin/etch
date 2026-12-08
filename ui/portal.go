@@ -28,8 +28,6 @@ type portalEntry struct {
 	modalActive bool
 }
 
-var portalSeqCounter uint32
-
 func Portal(c *Ctx, opts PortalOpts) Handle {
 	h := Box(c).Float().Portal(opts)
 	if h.id == 0 || c == nil || c.v == nil {
@@ -55,8 +53,8 @@ func (v *View) upsertPortalStack(id NodeID, opts PortalOpts) {
 			return
 		}
 	}
-	portalSeqCounter++
-	v.portalStack = append(v.portalStack, portalEntry{node: id, seq: portalSeqCounter, zOrder: cmp.Or(opts.ZOrder, 1000+int32(portalSeqCounter)), opts: opts})
+	v.portalSeq++
+	v.portalStack = append(v.portalStack, portalEntry{node: id, seq: v.portalSeq, zOrder: cmp.Or(opts.ZOrder, 1000+int32(v.portalSeq)), opts: opts})
 }
 
 func (v *View) syncPortalStack() {
@@ -82,6 +80,9 @@ func (v *View) syncPortalStack() {
 			continue
 		}
 		pe.opts = opts
+		if pe.opts.ZOrder == 0 && v.headers[pe.node].ZOrder < pe.zOrder {
+			v.headers[pe.node].ZOrder = pe.zOrder
+		}
 		if want := opts.Modal && v.isNodeVisibleInTree(pe.node); want != pe.modalActive {
 			if router != nil && want {
 				router.PushModal(hit.ModalScope{ID: uint64(pe.node), MinZOrder: pe.zOrder, DismissOnOut: opts.DismissOnOutside})

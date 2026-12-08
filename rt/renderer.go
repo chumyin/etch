@@ -6,7 +6,23 @@ import (
 	"github.com/ekesti/etch/gfx/gpu"
 	"github.com/ekesti/etch/internal/gpu/metal"
 	"github.com/ekesti/etch/internal/gpu/software"
+	"github.com/ekesti/etch/internal/os/driver"
 )
+
+func attachDefaultHostRenderer(surf driver.Surface) gpu.Renderer {
+	if surf == nil {
+		return nil
+	}
+	if p, ok := any(surf).(interface{ NewGPURenderer() gpu.Renderer }); ok {
+		return p.NewGPURenderer()
+	}
+	if rh, ok := any(surf).(driver.RenderHost); ok {
+		if r, err := metal.NewHostRenderer(rh); err == nil {
+			return r
+		}
+	}
+	return nil
+}
 
 // NewOffscreenRenderer constructs an offscreen Lavender gpu.Renderer for tests
 // and ui/offscreen without exposing internal/gpu/* types across tier boundaries.

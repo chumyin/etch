@@ -151,6 +151,10 @@ type Surface struct {
 
 	width, height, scale                     float32
 	env                                      input.Env
+	res                                      gpu.Resources
+	cursor                                   input.Cursor
+	textInput                                input.TextInputState
+	announces, alerts                        []string
 	reducedMotion, accessActive              bool
 	dirtyRender, forceRender, firstPresented bool
 	motionActive                             atomic.Bool
@@ -187,18 +191,56 @@ func NewSurface(r gpu.Renderer, w, h, scale float32) *Surface {
 	return s
 }
 
-func (s *Surface) ChannelBank() *ChannelBank  { return s.bank }
-func (s *Surface) HitIndex() *hit.Index       { return s.hitIdx }
-func (s *Surface) Router() *hit.Router        { return s.router }
-func (s *Surface) WorkScene() *scene.GPUScene { return &s.workScene }
-func (s *Surface) Env() input.Env             { return s.env }
-func (s *Surface) Scale() float32             { return s.scale }
-func (s *Surface) AccessibilityOn() bool      { return s.accessActive }
-func (s *Surface) Conn() *content.Conn        { return s.conn }
+func (s *Surface) ChannelBank() *ChannelBank            { return s.bank }
+func (s *Surface) HitIndex() *hit.Index                 { return s.hitIdx }
+func (s *Surface) Router() *hit.Router                  { return s.router }
+func (s *Surface) WorkScene() *scene.GPUScene           { return &s.workScene }
+func (s *Surface) Env() input.Env                       { return s.env }
+func (s *Surface) Scale() float32                       { return s.scale }
+func (s *Surface) AccessibilityOn() bool                { return s.accessActive }
+func (s *Surface) Conn() *content.Conn                  { return s.conn }
+func (s *Surface) SetResources(r gpu.Resources)         { s.res = r }
+func (s *Surface) TextInputState() input.TextInputState { return s.textInput }
+func (s *Surface) Cursor() input.Cursor                 { return s.cursor }
+func (s *Surface) SetTextInput(t input.TextInputState) {
+	s.textInput = t
+	if s.conn != nil && s.conn.Surface != nil {
+		s.conn.Surface.SetTextInput(t)
+	}
+}
+func (s *Surface) SetCursor(c input.Cursor) {
+	s.cursor = c
+	if s.conn != nil && s.conn.Surface != nil {
+		s.conn.Surface.SetCursor(c)
+	}
+}
+func (s *Surface) AccessTree() *input.AccessTree {
+	if s == nil || !s.accessActive {
+		return nil
+	}
+	return s.access.SnapshotTree()
+}
+func (s *Surface) Announce(msg string) {
+	if msg != "" {
+		s.announces = append(s.announces, msg)
+		s.access.Announce(msg)
+	}
+}
+func (s *Surface) Alert(msg string) {
+	if msg != "" {
+		s.alerts = append(s.alerts, msg)
+		s.access.Alert(msg)
+	}
+}
+func (s *Surface) TakeNotices() (announces, alerts []string) {
+	announces, alerts = append([]string(nil), s.announces...), append([]string(nil), s.alerts...)
+	s.announces, s.alerts = s.announces[:0], s.alerts[:0]
+	return announces, alerts
+}
 func (s *Surface) DIPViewport() geom.RectF {
 	return geom.RectF{W: float64(s.width), H: float64(s.height)}
 }
-func (s *Surface) SetEnv(env input.Env, _ input.EnvMask) {
+func (s *Surface) SetEnv(env input.Env, mask input.EnvMask) {
 	s.env = env
 	if env.AccessibilityOn != s.accessActive {
 		s.accessActive = env.AccessibilityOn
@@ -208,6 +250,9 @@ func (s *Surface) SetEnv(env input.Env, _ input.EnvMask) {
 	}
 	if env.Preferences.ReduceMotion != s.reducedMotion {
 		s.reducedMotion = env.Preferences.ReduceMotion
+	}
+	if s.onEnvHook != nil {
+		s.onEnvHook(env, mask)
 	}
 }
 func (s *Surface) Post(fn func()) {
@@ -261,12 +306,17 @@ func (s *Surface) AttachContent(conn *content.Conn) {
 	}
 	s.AttachConn(conn)
 	if conn.Surface != nil {
+		if s.renderer == nil {
+			if r := attachDefaultHostRenderer(conn.Surface); r != nil {
+				s.SetRenderer(r)
+			}
+		}
 		if w, h, sc := conn.Surface.Size(); w > 0 && h > 0 {
 			s.Resize(float32(w), float32(h), float32(sc))
 		}
 	}
 	if s.onEnvHook != nil {
-		conn.EnvChanged = s.onEnvHook
+		conn.EnvChanged = s.SetEnv
 	}
 	if s.onEventHook != nil {
 		conn.Event = s.onEventHook
@@ -392,10 +442,19 @@ func (s *Surface) HandleEvent(ev input.SurfaceEvent, now time.Duration) input.Ev
 	case input.SurfaceLowMemory:
 		s.residency.SetLowMemory(true, now)
 		s.applyResidency(now)
-	case input.AccessibilityOn:
-		s.accessActive = true
-	case input.AccessibilityOff:
-		s.accessActive = false
+	case input.AccessibilityOn, input.AccessibilityOff:
+		s.accessActive = ev.Kind == input.AccessibilityOn
+		s.env.AccessibilityOn = s.accessActive
+		if s.onEnvHook != nil {
+			s.onEnvHook(s.env, input.EnvAccessibility)
+		}
+		return input.OutcomeHandled
+	case input.KeyPressed, input.KeyReleased, input.ModifiersChanged, input.RawKeyPressed, input.RawKeyReleased,
+		input.TextInput, input.TextComposition, input.AccessAction, input.SurfaceCommand, input.SurfaceCommandEnabled,
+		input.FileDragOver, input.FileDragLeave, input.FileDrop, input.DataDragOver, input.DataDragLeave, input.DataDrop,
+		input.PointerZoom, input.TouchDown, input.TouchMove, input.TouchUp, input.TouchCancel:
+		s.pushEvent(Event{Kind: EventKindInput, Input: ev})
+		return input.OutcomeHandled
 	case input.PointerScroll:
 		vp := geom.RectF{W: float64(s.width), H: float64(s.height)}
 		res := s.router.Handle(ev, s.hitIdx, s.workScene.Transforms, s.workScene.Clips, vp)
@@ -433,7 +492,10 @@ func (s *Surface) HandleEvent(ev input.SurfaceEvent, now time.Duration) input.Ev
 				s.wake()
 			}
 		}
-		if res.ClickedNode != 0 || res.PressChanged || res.DismissedModal != 0 || res.NeedsL2 {
+		if res.CursorChanged {
+			s.SetCursor(res.Cursor)
+		}
+		if res.ClickedNode != 0 || res.PressChanged || res.DismissedModal != 0 || res.NeedsL2 || ev.Kind == input.PointerDown || ev.Kind == input.PointerUp {
 			kind, nid, ngen := EventKindInput, res.Hit.NodeID, res.Hit.Gen
 			if res.ClickedNode != 0 {
 				kind, nid, ngen = EventKindClick, res.ClickedNode, res.ClickedGen
@@ -456,7 +518,7 @@ func (s *Surface) StepFrame(dt, now time.Duration) (rendered bool, err error) {
 	animating := s.bank.StepAll(dt, s.reducedMotion)
 	mutated, damage := s.bank.ApplyToScene(s.curSnap, &s.workScene, &s.dirty)
 
-	if !s.dirtyRender && !cmdChanged && mutated == 0 && damage.W <= 0 && !s.forceRender {
+	if !s.dirtyRender && !cmdChanged && !animating && mutated == 0 && damage.W <= 0 && !s.forceRender {
 		s.IdleSkips++
 		s.motionActive.Store(false)
 		s.pacer.SetMotionActive(false)
@@ -513,11 +575,8 @@ func (s *Surface) consumeSnapshot() {
 	if pending == nil {
 		return
 	}
-	// Copy snapshot slices into L1-private storage so L2 can safely recycle pending.
 	dst := &s.activeSnap
-	dst.SnapGen = pending.SnapGen
-	dst.Resources = pending.Resources
-	dst.Opaque = pending.Opaque
+	dst.SnapGen, dst.Resources, dst.Opaque = pending.SnapGen, pending.Resources, pending.Opaque
 	dst.ChannelBinds = append(dst.ChannelBinds[:0], pending.ChannelBinds...)
 	dst.DriverOverlays = append(dst.DriverOverlays[:0], pending.DriverOverlays...)
 	dst.Viewports = append(dst.Viewports[:0], pending.Viewports...)
@@ -528,8 +587,10 @@ func (s *Surface) consumeSnapshot() {
 	for _, an := range pending.AccessNodes {
 		s.access.Upsert(an)
 	}
+	if pending.AccessFocus != 0 || len(pending.AccessNodes) > 0 {
+		s.access.SetFocus(pending.AccessFocus)
+	}
 	s.recycleSnap(pending)
-
 	s.curSnap = dst
 	s.bank.InstallSnapshot(dst)
 	s.dirty.MarkFull()
@@ -576,7 +637,11 @@ func (s *Surface) renderCurrent() error {
 	vp := geom.RectF{W: float64(s.width), H: float64(s.height)}
 	s.rdg.Compile(&s.workScene, s.renderer.Caps(), cull, vp, &s.plan)
 
-	stats, err := s.renderer.Render(&s.workScene, &s.plan, s.curSnap.Resources)
+	res := s.curSnap.Resources
+	if res == (gpu.Resources{}) {
+		res = s.res
+	}
+	stats, err := s.renderer.Render(&s.workScene, &s.plan, res)
 	if err != nil {
 		if errors.Is(err, ErrDeviceLost) {
 			s.DeviceLostCount++
@@ -629,24 +694,20 @@ func (s *Surface) applyResidency(now time.Duration) {
 		s.renderer.SetResidency(tier)
 	}
 }
-
 func (s *Surface) pushEvent(ev Event) {
 	if s.onEvent != nil {
 		s.onEvent(ev)
 	}
-	head := s.evHead.Load()
-	if head-s.evTail.Load() < eventRingSize {
+	if head := s.evHead.Load(); head-s.evTail.Load() < eventRingSize {
 		s.events[head&eventRingMask] = ev
 		s.evHead.Store(head + 1)
 	}
 }
-
 func (s *Surface) pushViewportNeed(vp ViewportNeed) {
 	if s.onViewportNeed != nil {
 		s.onViewportNeed(vp)
 	}
-	head := s.vpHead.Load()
-	if head-s.vpTail.Load() < viewportRingSize {
+	if head := s.vpHead.Load(); head-s.vpTail.Load() < viewportRingSize {
 		s.vpRing[head&viewportRingMask] = vp
 		s.vpHead.Store(head + 1)
 	}
@@ -693,25 +754,14 @@ func (s *Surface) wake() {
 
 func copyGPUScene(dst, src *scene.GPUScene) {
 	dst.SnapGen, dst.LayoutWidth, dst.LayoutHeight, dst.Scale, dst.ClearColor = src.SnapGen, src.LayoutWidth, src.LayoutHeight, src.Scale, src.ClearColor
-	dst.Items = append(dst.Items[:0], src.Items...)
-	dst.Bounds = append(dst.Bounds[:0], src.Bounds...)
-	dst.Params = append(dst.Params[:0], src.Params...)
-	dst.Transforms = append(dst.Transforms[:0], src.Transforms...)
-	dst.Clips = append(dst.Clips[:0], src.Clips...)
-	dst.Glyphs = append(dst.Glyphs[:0], src.Glyphs...)
-	dst.GlyphMetrics = append(dst.GlyphMetrics[:0], src.GlyphMetrics...)
-	dst.CurveShapes = append(dst.CurveShapes[:0], src.CurveShapes...)
-	dst.CurveBands = append(dst.CurveBands[:0], src.CurveBands...)
-	dst.CurveIndices = append(dst.CurveIndices[:0], src.CurveIndices...)
-	dst.CurveSegs = append(dst.CurveSegs[:0], src.CurveSegs...)
-	dst.Brushes = append(dst.Brushes[:0], src.Brushes...)
-	dst.GradStops = append(dst.GradStops[:0], src.GradStops...)
-	dst.CustomBindings = append(dst.CustomBindings[:0], src.CustomBindings...)
-	dst.Patches = append(dst.Patches[:0], src.Patches...)
-	dst.Spans = append(dst.Spans[:0], src.Spans...)
-	dst.LayerOps = append(dst.LayerOps[:0], src.LayerOps...)
-	dst.DirtyRects = append(dst.DirtyRects[:0], src.DirtyRects...)
-	dst.CompositorLayers = append(dst.CompositorLayers[:0], src.CompositorLayers...)
-	dst.OverlayLayers = append(dst.OverlayLayers[:0], src.OverlayLayers...)
+	dst.Items, dst.Bounds, dst.Params = append(dst.Items[:0], src.Items...), append(dst.Bounds[:0], src.Bounds...), append(dst.Params[:0], src.Params...)
+	dst.Transforms, dst.Clips = append(dst.Transforms[:0], src.Transforms...), append(dst.Clips[:0], src.Clips...)
+	dst.Glyphs, dst.GlyphMetrics = append(dst.Glyphs[:0], src.Glyphs...), append(dst.GlyphMetrics[:0], src.GlyphMetrics...)
+	dst.CurveShapes, dst.CurveBands = append(dst.CurveShapes[:0], src.CurveShapes...), append(dst.CurveBands[:0], src.CurveBands...)
+	dst.CurveIndices, dst.CurveSegs = append(dst.CurveIndices[:0], src.CurveIndices...), append(dst.CurveSegs[:0], src.CurveSegs...)
+	dst.Brushes, dst.GradStops = append(dst.Brushes[:0], src.Brushes...), append(dst.GradStops[:0], src.GradStops...)
+	dst.CustomBindings, dst.Patches, dst.Spans = append(dst.CustomBindings[:0], src.CustomBindings...), append(dst.Patches[:0], src.Patches...), append(dst.Spans[:0], src.Spans...)
+	dst.LayerOps, dst.DirtyRects = append(dst.LayerOps[:0], src.LayerOps...), append(dst.DirtyRects[:0], src.DirtyRects...)
+	dst.CompositorLayers, dst.OverlayLayers = append(dst.CompositorLayers[:0], src.CompositorLayers...), append(dst.OverlayLayers[:0], src.OverlayLayers...)
 	dst.Anchors = append(dst.Anchors[:0], src.Anchors...)
 }

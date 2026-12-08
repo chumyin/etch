@@ -328,3 +328,20 @@ func (a *AccessSync) Flush(active bool, input driver.SurfaceInput) (emitted bool
 	}
 	return true, len(a.committed)
 }
+
+// SnapshotTree returns a point-in-time AccessTree copy from desired accessibility nodes.
+func (a *AccessSync) SnapshotTree() *sysinput.AccessTree {
+	if a == nil {
+		return nil
+	}
+	if len(a.desired) == 0 {
+		return &sysinput.AccessTree{Focus: a.focus}
+	}
+	t := &sysinput.AccessTree{Focus: a.focus, Nodes: make([]driver.AccessNode, 0, len(a.desiredOrder))}
+	for _, id := range a.desiredOrder {
+		if n, ok := a.desired[id]; ok {
+			t.Nodes = append(t.Nodes, cloneAccessNode(n))
+		}
+	}
+	return t
+}

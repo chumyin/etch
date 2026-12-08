@@ -7,6 +7,8 @@ import (
 	"sync/atomic"
 
 	"github.com/ekesti/etch/gfx/geom"
+	"github.com/ekesti/etch/gfx/scene"
+	"github.com/ekesti/etch/sys/input"
 )
 
 // DevView exposes Lavender dev-mode tree inspection and diagnostics for ui.View.
@@ -19,19 +21,24 @@ func (v *View) Dev() DevView { return DevView{v: v} }
 
 // DevNodeInfo describes a retained UI node in inspector snapshots and uitest queries.
 type DevNodeInfo struct {
-	ID          NodeID     `json:"id"`
-	Parent      NodeID     `json:"parent,omitempty"`
-	Key         uint64     `json:"key,omitempty"`
-	Kind        string     `json:"kind"`
-	Bounds      geom.RectF `json:"bounds"`
-	VisibleRect geom.RectF `json:"visible_rect,omitempty"`
-	Portal      bool       `json:"portal,omitempty"`
-	ScopeID     uint32     `json:"scope_id,omitempty"`
-	Focused     bool       `json:"focused,omitempty"`
-	Disabled    bool       `json:"disabled,omitempty"`
-	Text        string     `json:"text,omitempty"`
-	TestID      string     `json:"test_id,omitempty"`
-	BgColor     Color      `json:"-"`
+	ID          NodeID              `json:"id"`
+	Parent      NodeID              `json:"parent,omitempty"`
+	Key         uint64              `json:"key,omitempty"`
+	Kind        string              `json:"kind"`
+	Bounds      geom.RectF          `json:"bounds"`
+	VisibleRect geom.RectF          `json:"visible_rect,omitempty"`
+	Portal      bool                `json:"portal,omitempty"`
+	ScopeID     uint32              `json:"scope_id,omitempty"`
+	Focused     bool                `json:"focused,omitempty"`
+	Disabled    bool                `json:"disabled,omitempty"`
+	Text        string              `json:"text,omitempty"`
+	TestID      string              `json:"test_id,omitempty"`
+	Role        input.AccessRole    `json:"role,omitempty"`
+	Label       string              `json:"label,omitempty"`
+	Value       string              `json:"value,omitempty"`
+	States      input.AccessStates  `json:"states,omitempty"`
+	Actions     input.AccessActions `json:"actions,omitempty"`
+	BgColor     Color               `json:"-"`
 }
 
 // DevWarning records a non-fatal runtime invariant warning captured in dev/uitest builds.
@@ -121,6 +128,26 @@ func (dv DevView) Diagnostics() DevDiagnostics {
 	return out
 }
 
+// Pick returns the topmost alive UI NodeID at surface coordinates (x, y).
+func (dv DevView) Pick(x, y float32) (NodeID, bool) {
+	v := dv.v
+	if v == nil || v.surf == nil || v.surf.HitIndex() == nil {
+		return 0, false
+	}
+	var xforms []scene.TransformGPU
+	var clips []scene.ClipNode
+	if ws := v.surf.WorkScene(); ws != nil {
+		xforms, clips = ws.Transforms, ws.Clips
+	}
+	hits := v.surf.HitIndex().HitTest(float64(x), float64(y), xforms, clips, v.surf.DIPViewport(), nil)
+	for i := range hits {
+		if id := v.hitTargetNode(hits[i]); id != 0 {
+			return id, true
+		}
+	}
+	return 0, false
+}
+
 // TreeSnapshot returns a depth-first inspector snapshot of all live UI nodes.
 func (dv DevView) TreeSnapshot() []DevNodeInfo {
 	v := dv.v
@@ -150,6 +177,26 @@ func (v *View) appendDevTreeDFS(id NodeID, out *[]DevNodeInfo) {
 		c := v.visuals[id].BgRGBA
 		bg = PremulRGBA(c[0], c[1], c[2], c[3])
 	}
+	testID := v.testIDs[id]
+	var role input.AccessRole
+	var label, val string
+	var states input.AccessStates
+	var actions input.AccessActions
+	if a, ok := v.accesses[id]; ok {
+		role, label, val, states, actions = a.Role, a.Label, a.Value, a.States, a.Actions
+		if testID == "" {
+			testID = a.TestID
+		}
+	}
+	if label == "" && txt != "" {
+		label = txt
+	}
+	if an, ok := v.buildAccessNode(id); ok {
+		role, label, val, states, actions = an.Role, an.Label, an.Value, an.States, an.Actions
+		if testID == "" {
+			testID = an.TestID
+		}
+	}
 	*out = append(*out, DevNodeInfo{
 		ID:          id,
 		Parent:      h.Parent,
@@ -160,11 +207,37 @@ func (v *View) appendDevTreeDFS(id NodeID, out *[]DevNodeInfo) {
 		Portal:      h.Flags&nodeFlagPortal != 0,
 		ScopeID:     uint32(h.Scope),
 		Focused:     v.focusedNode == id,
-		Disabled:    h.Flags&nodeFlagDisabled != 0,
+		Disabled:    v.isNodeDisabled(id),
 		Text:        txt,
-		TestID:      v.testIDs[id],
+		TestID:      testID,
+		Role:        role,
+		Label:       label,
+		Value:       val,
+		States:      states,
+		Actions:     actions,
 		BgColor:     bg,
 	})
+	if prov := v.accessProviders[id]; prov != nil {
+		for i, cnt := 0, prov.AccessChildCount(); i < cnt; i++ {
+			cn := prov.AccessChild(i)
+			cb := cn.Bounds
+			cb.X += b.X
+			cb.Y += b.Y
+			*out = append(*out, DevNodeInfo{
+				ID:      NodeID(virtualAccessID(id, i)),
+				Parent:  id,
+				Kind:    "Virtual",
+				Bounds:  cb,
+				Text:    cn.Label,
+				TestID:  cn.TestID,
+				Role:    cn.Role,
+				Label:   cn.Label,
+				Value:   cn.Value,
+				States:  cn.States,
+				Actions: cn.Actions,
+			})
+		}
+	}
 	for ch := h.FirstChild; ch != 0; ch = v.headers[ch].NextSibling {
 		v.appendDevTreeDFS(ch, out)
 	}

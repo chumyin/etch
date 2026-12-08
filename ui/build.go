@@ -40,6 +40,7 @@ func (v *View) buildDirty() {
 		v.dirtyScopes = v.dirtyScopes[:0]
 		v.runScopeBuild(&v.ctx, 1, false)
 		v.builtOnce = true
+		v.syncPortalStack()
 		if v.surf != nil {
 			v.lastResizeVP = v.surf.DIPViewport()
 			v.lastResizeScale = v.surf.Scale()
@@ -96,6 +97,7 @@ func (v *View) buildDirty() {
 			}
 		}
 	}
+	v.syncPortalStack()
 }
 
 func (v *View) runScopeBuild(c *Ctx, scID ScopeID, force bool) {

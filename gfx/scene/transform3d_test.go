@@ -59,4 +59,3 @@ func TestTransform3DProjectRectNearPlaneClipping(t *testing.T) {
 		t.Fatal("expected behind-camera quad to be rejected")
 	}
 }
-

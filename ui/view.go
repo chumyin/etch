@@ -9,9 +9,11 @@ import (
 	"github.com/ekesti/etch"
 	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/gfx/gpu"
+	"github.com/ekesti/etch/gfx/scene"
 	"github.com/ekesti/etch/gfx/text"
 	"github.com/ekesti/etch/rt"
 	"github.com/ekesti/etch/rt/hit"
+	"github.com/ekesti/etch/rt/probe/ctl"
 	"github.com/ekesti/etch/sys/input"
 	"github.com/ekesti/etch/sys/transfer"
 )
@@ -139,6 +141,10 @@ type View struct {
 	pendingDrag           pendingDragReq
 	activeDrag            activeDragSession
 	dragSeq               uint64
+	portalSeq             uint32
+	vNow                  time.Duration
+	timersMu              sync.Mutex
+	timers                []*scheduledTimerSlot
 
 	// Async ui.Task supervisor.
 	taskMu          sync.Mutex
@@ -155,6 +161,10 @@ type View struct {
 	postQueue []func()
 
 	glyphMetricMap map[[2]float32]uint16
+	onLayoutMemos  map[NodeID]onLayoutMemo
+	svgCurveTbl    *scene.CurveTable
+	svgItemSlots   []uint32
+	devParamUnsub  func()
 	dev            *viewDevState
 }
 
@@ -226,6 +236,19 @@ func BindSurface(root func(*Ctx), opts ViewOptions, makeSurf func() (*rt.Surface
 	v.surf.SetContentHooks(v.RebuildFrame, v.onEnvChanged, v.DispatchEvent, v.Detach)
 	v.needsBuild.Store(true)
 	v.needsLayout.Store(true)
+	v.devParamUnsub = ctl.OnDevParamChange(func() {
+		v.Post(func() {
+			if v.detached.Load() {
+				return
+			}
+			for i := 1; i < len(v.scopes); i++ {
+				if v.scopes[i].alive {
+					v.markScopeDirtyFlag(ScopeID(i))
+				}
+			}
+			v.markBuildDirty()
+		})
+	})
 	v.attachDev()
 	return v, nil
 }
@@ -269,6 +292,7 @@ func (v *View) RebuildFrame() {
 		v.buildDirty()
 	}
 	v.layoutPass()
+	v.syncTrapStack(true)
 	v.resolvePendingFocusAndScroll()
 	v.emitSnapshot()
 }
@@ -278,6 +302,8 @@ func (v *View) StepFrame(dt, now time.Duration) (bool, error) {
 	if v == nil || v.detached.Load() {
 		return false, nil
 	}
+	v.notifyViewportAndScaleScopes()
+	v.advanceTimers(now)
 	v.drainPosts()
 	if !v.builtOnce || v.needsBuild.Load() || v.needsLayout.Load() {
 		v.RebuildFrame()
@@ -367,6 +393,10 @@ func (v *View) Detach() {
 	if v == nil || v.detached.Swap(true) {
 		return
 	}
+	if v.devParamUnsub != nil {
+		v.devParamUnsub()
+		v.devParamUnsub = nil
+	}
 	v.taskMu.Lock()
 	taskCancel := v.taskCancel
 	v.taskCancel = nil
@@ -378,6 +408,7 @@ func (v *View) Detach() {
 		v.freeSubtree(v.rootNode)
 		v.rootNode = 0
 	}
+	clear(v.onLayoutMemos)
 }
 
 // WaitTasks blocks until all ui.Task goroutines exit or ctx ends.
@@ -457,7 +488,6 @@ func (v *View) onEnvChanged(env input.Env, mask input.EnvMask) {
 	if v == nil || v.detached.Load() {
 		return
 	}
-	v.surf.SetEnv(env, mask)
 	if v.builtOnce && mask&(input.EnvDark|input.EnvPreferences|input.EnvUIFont|input.EnvRightToLeft|input.EnvAccessibility|input.EnvScale) != 0 {
 		v.markScopeDirtyFlag(1)
 		v.markBuildDirty()
@@ -527,9 +557,11 @@ func (v *View) resolvePendingFocusAndScroll() {
 	v.pendingScrolls = v.pendingScrolls[:0]
 }
 func (v *View) rebuildDirtyScopesInPlace() bool {
-	if len(v.dirtyScopes) == 0 {
+	v.drainAsyncDirtyScopes()
+	if len(v.dirtyScopes) == 0 && !v.needsBuild.Load() {
 		return false
 	}
+	v.needsBuild.Store(false)
 	v.buildDirty()
 	return true
 }

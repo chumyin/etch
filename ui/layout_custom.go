@@ -2,8 +2,6 @@ package ui
 
 import (
 	"math"
-	"runtime"
-	"sync"
 
 	"github.com/ekesti/etch/gfx/geom"
 )
@@ -145,27 +143,6 @@ type onLayoutMemo struct {
 	firedOnce   bool
 }
 
-var (
-	onLayoutMemoMu sync.Mutex
-	onLayoutMemos  = make(map[*View]map[NodeID]onLayoutMemo, 8)
-)
-
-func getOnLayoutViewMap(v *View) map[NodeID]onLayoutMemo {
-	onLayoutMemoMu.Lock()
-	m := onLayoutMemos[v]
-	if m == nil {
-		m = make(map[NodeID]onLayoutMemo, 4)
-		onLayoutMemos[v] = m
-		runtime.AddCleanup(v, func(ptr *View) {
-			onLayoutMemoMu.Lock()
-			delete(onLayoutMemos, ptr)
-			onLayoutMemoMu.Unlock()
-		}, v)
-	}
-	onLayoutMemoMu.Unlock()
-	return m
-}
-
 func (v *View) refreshOnLayoutNodes() {
 	v.onLayoutNodes = v.onLayoutNodes[:0]
 	if len(v.onLayouts) == 0 {
@@ -201,7 +178,9 @@ func (v *View) dispatchOnLayoutHooks() bool {
 	if len(v.onLayoutScratch) == 0 {
 		return false
 	}
-	memos := getOnLayoutViewMap(v)
+	if v.onLayoutMemos == nil {
+		v.onLayoutMemos = make(map[NodeID]onLayoutMemo, 4)
+	}
 	firedAny := false
 	for _, id := range v.onLayoutScratch {
 		if int(id) >= len(v.headers) || !v.headers[id].isAlive() {
@@ -213,17 +192,15 @@ func (v *View) dispatchOnLayoutHooks() bool {
 		}
 		bounds, vis := v.nodeBoundsAndVisible(id)
 		ng := v.headers[id].Gen
-		onLayoutMemoMu.Lock()
-		m, ok := memos[id]
+		m, ok := v.onLayoutMemos[id]
 		if !ok || m.nodeGen != ng {
 			m = onLayoutMemo{nodeGen: ng}
 		}
 		shouldFire := m.lastGen != v.onLayoutGen && (!m.firedOnce || bounds != m.lastBounds || vis != m.lastVisible)
 		if shouldFire {
 			m = onLayoutMemo{lastGen: v.onLayoutGen, nodeGen: ng, lastBounds: bounds, lastVisible: vis, firedOnce: true}
-			memos[id] = m
+			v.onLayoutMemos[id] = m
 		}
-		onLayoutMemoMu.Unlock()
 		if shouldFire {
 			fn(bounds, vis)
 			firedAny = true

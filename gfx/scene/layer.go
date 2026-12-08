@@ -1,6 +1,5 @@
 package scene
 
-
 // BlendMode selects the Porter-Duff / W3C compositing blend mode for an isolated layer pass.
 type BlendMode uint8
 
@@ -37,4 +36,3 @@ const (
 	MaskLuminance
 	MaskInvertedAlpha
 )
-
