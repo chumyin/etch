@@ -4,180 +4,147 @@ package metal
 
 import (
 	"runtime"
+	"unsafe"
 
 	"github.com/ekesti/etch/gfx/gpu"
 	"github.com/ekesti/etch/gfx/scene"
 	"github.com/ekesti/etch/internal/os/driver"
 )
 
-
-// applyResidencyTransitions manages 3-tier MTLPurgeableState transitions across
-// shared slabs, staging buffers, private atlas pages, and cached image textures.
-// Returns the total byte footprint currently marked volatile/reclaimable and
-// whether any backed resource returned MTLPurgeableStateEmpty requiring resync.
-func applyResidency(
-	tier driver.ResidencyTier,
-	curFrame uint64,
-	activeSlot int,
-	slabs *umaSlabRing,
-	store *stagedUploadStore,
-	atlasSync *gpu.AtlasSync,
-) (purgeableBytes uint64, needResync bool) {
-	runtime.LockOSThread()
-	pool := poolPush()
-	defer runtime.UnlockOSThread()
-	defer poolPop(pool)
-
-	switch tier {
-	case driver.ResidencyActive:
-		// Restore NonVolatile on all active resources and check for Empty eviction.
-		for i := range maxInFlight {
-			if store != nil {
-				sb := &store.stageBuf[i]
-				if sb.buf != 0 && sb.volatile {
-					sb.volatile = false
-					prev := msg1(sb.buf, selSetPurgeableState, uintptr(mtlPurgeableStateNonVolatile))
-					if uint64(prev) == mtlPurgeableStateEmpty {
-						sb.destroy()
-					}
-				}
-			}
-		}
-		if store != nil {
-			for k := range store.atlasPages {
-				kindPurged := false
-				for p := range store.atlasPages[k] {
-					ap := &store.atlasPages[k][p]
-					if ap.tex == 0 || !ap.volatile {
-						continue
-					}
-					ap.volatile = false
-					prev := msg1(ap.tex, selSetPurgeableState, uintptr(mtlPurgeableStateNonVolatile))
-					if uint64(prev) == mtlPurgeableStateEmpty {
-						store.retireObj(ap.tex)
-						*ap = gpuAtlasPage{}
-						kindPurged = true
-						needResync = true
-					}
-				}
-				if kindPurged && atlasSync != nil {
-					atlasSync.ResetKind(scene.AtlasKind(k))
-				}
-			}
-			store.hasVolatileAtlas = false
-			for idKey, img := range store.images {
-				if img.tex == 0 || !img.volatile {
-					continue
-				}
-				img.volatile = false
-				prev := msg1(img.tex, selSetPurgeableState, uintptr(mtlPurgeableStateNonVolatile))
-				if uint64(prev) == mtlPurgeableStateEmpty {
-					store.retireObj(img.tex)
-					delete(store.images, idKey)
-					continue
-				}
-				store.images[idKey] = img
-			}
-		}
-		return 0, needResync
-
-	case driver.ResidencyTier1A:
-		// Trim oversized staging ring buffers above 256 KiB and mark spare slots volatile.
-		if store != nil {
-			for i := range store.stageBuf {
-				if store.stageBuf[i].capBytes > maxIdleStagingBytes {
-					store.stageBuf[i].destroy()
-				}
-			}
-		}
-		return purgeableBytes, false
-
-	case driver.ResidencyTier1B:
-		// Mark spare ring slots and cold (> 60 frames) image textures volatile.
-		if store != nil {
-			for idKey, img := range store.images {
-				if img.tex != 0 && curFrame >= img.lastUsed && curFrame-img.lastUsed >= 60 {
-					if !img.volatile {
-						msg1(img.tex, selSetPurgeableState, uintptr(mtlPurgeableStateVolatile))
-						img.volatile = true
-						store.images[idKey] = img
-					}
-					purgeableBytes += img.byteSize
-				}
-			}
-		}
-		return purgeableBytes, false
-
-	case driver.ResidencyHidden:
-		// Surface occluded/hidden: destroy staging buffers (after GPU idle) and mark atlases, images, and slabs volatile.
-		for i := range maxInFlight {
-			if store != nil {
-				store.stageBuf[i].destroy()
-			}
-		}
-		if store != nil {
-			for k := range store.atlasPages {
-				for p := range store.atlasPages[k] {
-					ap := &store.atlasPages[k][p]
-					if ap.tex == 0 {
-						continue
-					}
-					if !ap.volatile {
-						msg1(ap.tex, selSetPurgeableState, uintptr(mtlPurgeableStateVolatile))
-						ap.volatile = true
-						store.hasVolatileAtlas = true
-					}
-					purgeableBytes += ap.byteSize
-				}
-			}
-			for idKey, img := range store.images {
-				if img.tex == 0 {
-					continue
-				}
-				if !img.volatile {
-					msg1(img.tex, selSetPurgeableState, uintptr(mtlPurgeableStateVolatile))
-					img.volatile = true
-					store.images[idKey] = img
-				}
-				purgeableBytes += img.byteSize
-			}
-		}
-		return purgeableBytes, false
-
-	case driver.ResidencyLowMemory:
-		// Aggressive trim: release staging buffers and oversized slabs (>256 KiB), mark smaller slabs/atlases volatile, drop images.
-		for i := range maxInFlight {
-			if store != nil {
-				store.stageBuf[i].destroy()
-			}
-		}
-		if store != nil {
-			for k := range store.atlasPages {
-				for p := range store.atlasPages[k] {
-					ap := &store.atlasPages[k][p]
-					if ap.tex == 0 {
-						continue
-					}
-					if !ap.volatile {
-						msg1(ap.tex, selSetPurgeableState, uintptr(mtlPurgeableStateVolatile))
-						ap.volatile = true
-						store.hasVolatileAtlas = true
-					}
-					purgeableBytes += ap.byteSize
-				}
-			}
-			for idKey, img := range store.images {
-				if img.tex == 0 {
-					continue
-				}
-				msg1(img.tex, selSetPurgeableState, uintptr(mtlPurgeableStateEmpty))
-				releaseObj(img.tex)
-				delete(store.images, idKey)
-				purgeableBytes += img.byteSize
-			}
-		}
-		return purgeableBytes, false
-	}
-	return 0, false
+type residencySet struct {
+	dev     *Device
+	set     id
+	tracked map[id]struct{}
+	dirty   bool
 }
 
+func newResidencySet(dev *Device) *residencySet {
+	rs := &residencySet{dev: dev, tracked: make(map[id]struct{}, 64)}
+	if dev == nil || !dev.hasResidencySet {
+		return rs
+	}
+	if desc := msg0(msg0(id(clsMTLResidencySetDescriptor), selAlloc), selInit); desc != 0 {
+		msg1(desc, selSetInitialCapacity, 64)
+		var errObj id
+		if set := msg2(dev.mtlDev, selNewResidencySetWithDescError, uintptr(desc), uintptr(unsafe.Pointer(&errObj))); set != 0 {
+			msg1(dev.queue, selAddResidencySet, uintptr(set))
+			rs.set = set
+		}
+		releaseObj(desc)
+	}
+	return rs
+}
+func (rs *residencySet) add(alloc id) {
+	if rs != nil && rs.set != 0 && alloc != 0 {
+		if _, ok := rs.tracked[alloc]; !ok {
+			rs.tracked[alloc], rs.dirty = struct{}{}, true
+			msg1(rs.set, selAddAllocation, uintptr(alloc))
+		}
+	}
+}
+func (rs *residencySet) releaseTex(tex id) {
+	if tex == 0 {
+		return
+	}
+	if rs != nil && rs.set != 0 {
+		if _, ok := rs.tracked[tex]; ok {
+			delete(rs.tracked, tex)
+			msg1(rs.set, selRemoveAllocation, uintptr(tex))
+			rs.dirty = true
+		}
+	}
+	releaseObj(tex)
+}
+func (rs *residencySet) commit() {
+	if rs != nil && rs.set != 0 && rs.dirty {
+		msg0(rs.set, selCommit)
+		msg0(rs.set, selRequestResidency)
+		rs.dirty = false
+	}
+}
+func (rs *residencySet) destroy() {
+	if rs == nil || rs.set == 0 {
+		return
+	}
+	if rs.dev != nil && rs.dev.queue != 0 {
+		msg1(rs.dev.queue, selRemoveResidencySet, uintptr(rs.set))
+	}
+	msg0(rs.set, selRemoveAllAllocations)
+	releaseObj(rs.set)
+	rs.set = 0
+	clear(rs.tracked)
+}
+func (rs *residencySet) useRenderResource(re, res id, usage uint64) {
+	if res == 0 {
+		return
+	}
+	if rs != nil && rs.set != 0 {
+		rs.add(res)
+		return
+	}
+	msg3(re, selUseResourceUsageStages, uintptr(res), uintptr(usage), uintptr(mtlRenderStageVertex|mtlRenderStageFragment))
+}
+func setVolatile(res id, vol *bool, want bool) bool {
+	if res == 0 || *vol == want {
+		return false
+	}
+	*vol = want
+	st := mtlPurgeableStateNonVolatile
+	if want {
+		st = mtlPurgeableStateVolatile
+	}
+	return uint64(msg1(res, selSetPurgeableState, uintptr(st))) == mtlPurgeableStateEmpty
+}
+func applyResidency(tier driver.ResidencyTier, curFrame uint64, store *stagedUploadStore, atlasSync *gpu.AtlasSync) (purgeableBytes uint64, needResync bool) {
+	if store == nil {
+		return 0, false
+	}
+	runtime.LockOSThread()
+	pool := poolPush()
+	defer func() { poolPop(pool); runtime.UnlockOSThread() }()
+	active, hidden := tier == driver.ResidencyActive, tier >= driver.ResidencyHidden
+	for i := range maxInFlight {
+		if (active && setVolatile(store.stageBuf[i].buf, &store.stageBuf[i].volatile, false)) || hidden || (tier == driver.ResidencyTier1A && store.stageBuf[i].capBytes > maxIdleStagingBytes) {
+			store.stageBuf[i].destroy(store.resSet)
+		}
+	}
+	if active || hidden {
+		store.hasVolatileAtlas = hidden
+		for k := range store.atlasPages {
+			purged := false
+			for p := range store.atlasPages[k] {
+				if ap := &store.atlasPages[k][p]; active && setVolatile(ap.tex, &ap.volatile, false) {
+					store.retireObj(ap.tex)
+					*ap, purged, needResync = gpuAtlasPage{}, true, true
+				} else if hidden && ap.tex != 0 {
+					setVolatile(ap.tex, &ap.volatile, true)
+					purgeableBytes += ap.byteSz
+				}
+			}
+			if purged && atlasSync != nil {
+				atlasSync.ResetKind(scene.AtlasKind(k))
+			}
+		}
+	}
+	for k, img := range store.images {
+		if active {
+			if setVolatile(img.tex, &img.volatile, false) {
+				store.retireObj(img.tex)
+				delete(store.images, k)
+			} else {
+				store.images[k] = img
+			}
+		} else if img.tex != 0 && (hidden || (tier == driver.ResidencyTier1B && curFrame >= img.lastUsed && curFrame-img.lastUsed >= 60)) {
+			if tier == driver.ResidencyLowMemory {
+				msg1(img.tex, selSetPurgeableState, uintptr(mtlPurgeableStateEmpty))
+				store.resSet.releaseTex(img.tex)
+				delete(store.images, k)
+			} else {
+				setVolatile(img.tex, &img.volatile, true)
+				store.images[k] = img
+			}
+			purgeableBytes += img.byteSize
+		}
+	}
+	return purgeableBytes, needResync
+}

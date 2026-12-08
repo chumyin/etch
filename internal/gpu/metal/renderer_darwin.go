@@ -4,7 +4,6 @@ package metal
 
 import (
 	"fmt"
-	"image"
 	"math"
 	"os"
 	"runtime"
@@ -17,280 +16,155 @@ import (
 	"github.com/ekesti/etch/internal/os/driver"
 )
 
+const maxTrackedDrawables, maxTrackedBufferAge = 4, 4
 
-// Renderer executes scene.FramePlan command streams on Apple Silicon GPUs via
-// Metal, supporting both live CAMetalLayer presentation and headless offscreen
-// RGBA8 rendering with deterministic Readback.
+// Renderer executes GPUScene + RDGPlan on Metal 3.0/3.2 using c0-only FFI.
 type Renderer struct {
-	dev   *Device
-	binds bindScratch
-
-	isOffscreen       bool
-	host              driver.RenderHost
-	metalLayer        id // CAMetalLayer when presenting to a host view
-	pixelFmt          uint64
-	wideGamut         bool
-	seenDrawableIDs   [maxTrackedDrawables]uint32
-	seenDrawableSeq   [maxTrackedDrawables]uint64
-	seenNext          int
-	texSurfIDFn       func(id) uint32
-	needFullFrame     bool
-	layerChanged      bool
-	synced            bool
-	curSync           bool
-	offscreenRendered bool
-
-	width  int
-	height int
-	scale  float32
-
-	store     *stagedUploadStore
-	atlasSync gpu.AtlasSync
-
-
-	// Retained render pass descriptors to avoid per-pass ObjC allocations.
-	mainRPD        id
-	mainColorAtt   id
-	mainDepthAtt   id
-	mainStencilAtt id
-	mainColorTex   id
-	mainColorLoad  uint64
-	mainDepthTex   id
-	mainStencilTex id
-
-
-	// Persistent offscreen color target, optional IOSurface, & readback buffer.
-	offscreenTex    id
-	offscreenIOSurf uintptr
-	isIOSurface     bool
-	readbackBuf     umaBuffer
-
-	// Lazy on-chip Memoryless stencil and depth+stencil attachments.
-	stencilTex      id
-	depthStencilTex id
-
-
-	// Triple-buffered in-flight synchronization + off-main-thread drawable prefetch.
-	inflightCmds  [maxInFlight]id
-	fetcher       drawableFetcher
-	motionActive  bool
-	lastPresentNS int64
-	frameIdx      uint64
-	frameSeq     atomic.Uint64
-	residency    driver.ResidencyTier
-
-	// Per-frame transient encoding state (heap-owned inside Renderer -> 0 allocs).
-	dirtyScratch [32]image.Rectangle
-	dirtyRects   []image.Rectangle
-	curCmd       id
-	curEnc       id
-	curTarget    id
-	curDrawable  id
-	curSlot      int
-	firstSent    bool
-	purgeableAmt uint64
+	dev                                                                                                                                                              *Device
+	binds                                                                                                                                                            bindScratch
+	isOffscreen, isIOSurface, wideGamut, needFullFrame, layerChanged, offscreenRendered, firstSent, hasCustomItems, motionActive, curSync                            bool
+	mainOpened, waitCompute, waitRenderFence, scratchCleared                                                                                                         bool
+	host                                                                                                                                                             driver.RenderHost
+	metalLayer, fence, sharedEvent, mainRE, mainRPD, mainColorAtt, mainDepthAtt, mainColorTex, mainDepthTex, simpleRPD, simpleColorAtt, simpleColorTex, offscreenTex id
+	depthTex, curCmd, curDrawable                                                                                                                                    id
+	resSet                                                                                                                                                           *residencySet
+	pixelFmt, mainColorLoad, mainDepthLoad, simpleLoad                                                                                                               uint64
+	width, height, seenNext, curSlot, curLayerDepth, nextTexIdx, nextMetaIdx                                                                                         int
+	backdropCount                                                                                                                                                    uint32
+	scale                                                                                                                                                            float32
+	lastCPUEncodeUS, lastGPUDurationUS                                                                                                                               float64
+	seenDrawableIDs                                                                                                                                                  [maxTrackedDrawables]uint32
+	seenDrawableSeq                                                                                                                                                  [maxTrackedDrawables]uint64
+	texSurfIDFn                                                                                                                                                      func(id) uint32
+	eventVal, frameSeq                                                                                                                                               atomic.Uint64
+	store                                                                                                                                                            *stagedUploadStore
+	atlasSync                                                                                                                                                        gpu.AtlasSync
+	cpuCull                                                                                                                                                          scene.CPUDrawListBuilder
+	drawList                                                                                                                                                         scene.CPUDrawList
+	memColorTex, memColorAtt, boundMemTex                                                                                                                            [4]id
+	offscreenIOSurf                                                                                                                                                  uintptr
+	readbackBuf                                                                                                                                                      umaBuffer
+	scratchTex                                                                                                                                                       transientTex
+	blurTargets                                                                                                                                                      map[int32]*transientTex
+	exportRTs                                                                                                                                                        map[uint16]*exportRT
+	texSlotClear                                                                                                                                                     []uint16
+	boundTexs                                                                                                                                                        [maxBoundTextures]id
+	texMetasHost                                                                                                                                                     [64]texMetaGPU
+	spansHost                                                                                                                                                        []spanDescGPU
+	targetSlots                                                                                                                                                      [32]uint8
+	slots                                                                                                                                                            [maxInFlight]frameSlot
+	fetcher                                                                                                                                                          drawableFetcher
+	lastPresentNS                                                                                                                                                    int64
+	residency                                                                                                                                                        driver.ResidencyTier
 }
 
-// NewRenderer creates a Metal Renderer bound to host's CAMetalLayer.
+func resolveDevice(dev *Device) (*Device, error) {
+	if dev != nil {
+		return dev, nil
+	}
+	return SharedDevice()
+}
+func NewHostRenderer(host driver.RenderHost) (*Renderer, error) { return NewRenderer(nil, host) }
 func NewRenderer(dev *Device, host driver.RenderHost) (*Renderer, error) {
 	runtime.LockOSThread()
 	pool := poolPush()
-	defer func() {
-		poolPop(pool)
-		runtime.UnlockOSThread()
-	}()
-
-	if dev == nil {
-		var err error
-		dev, err = SharedDevice()
-		if err != nil {
-			return nil, err
-		}
+	defer func() { poolPop(pool); runtime.UnlockOSThread() }()
+	var err error
+	if dev, err = resolveDevice(dev); err != nil {
+		return nil, err
 	}
-	if host == nil {
-		return nil, fmt.Errorf("metal: RenderHost is nil")
+	if host == nil || host.Native().MetalLayer == 0 {
+		return nil, fmt.Errorf("metal: RenderHost or CAMetalLayer is nil")
 	}
-
-	nat := host.Native()
-	layerPtr := nat.MetalLayer
-	if layerPtr == 0 {
-		return nil, fmt.Errorf("metal: RenderHost does not expose a CAMetalLayer")
-	}
-
 	w, h, scale := host.Size()
-	if scale <= 0 {
-		scale = 1
-	}
-	physW := max(int(math.Round(w*scale)), 1)
-	physH := max(int(math.Round(h*scale)), 1)
-
-	pixelFmt := mtlPixelFormatBGRA8Unorm
-	displaySync := uintptr(1)
+	scale = max(scale, 1)
+	physW, physH, sync := max(int(math.Round(w*scale)), 1), max(int(math.Round(h*scale)), 1), uintptr(1)
 	if os.Getenv("ETCH_UNCAPPED") == "1" {
-		displaySync = 0
+		sync = 0
 	}
-
-	layer := id(layerPtr)
-	msg1(layer, selSetDevice, uintptr(dev.mtlDev))
-	msg1(layer, selSetPixelFormat, uintptr(pixelFmt))
-	msg1(layer, selSetMaximumDrawableCount, 3)
-	msg1(layer, selSetDisplaySyncEnabled, displaySync)
-	msg1(layer, selSetAllowsNextDrawableTimeout, 1)
-	msg1(layer, selSetPresentsWithTransaction, 1)
+	layer := id(host.Native().MetalLayer)
+	for _, kv := range [7][2]uintptr{{uintptr(selSetDevice), uintptr(dev.mtlDev)}, {uintptr(selSetPixelFormat), uintptr(mtlPixelFormatBGRA8Unorm)}, {uintptr(selSetMaximumDrawableCount), 3}, {uintptr(selSetDisplaySyncEnabled), sync}, {uintptr(selSetFramebufferOnly), 0}, {uintptr(selSetAllowsNextDrawableTimeout), 1}, {uintptr(selSetPresentsWithTransaction), 1}} {
+		msg1(layer, sel(kv[0]), kv[1])
+	}
 	setLayerDrawableSizeAtomic(layer, float64(physW), float64(physH))
-
-	r := &Renderer{
-		dev:               dev,
-		isOffscreen:       false,
-		host:              host,
-		metalLayer:        layer,
-		pixelFmt:          pixelFmt,
-		wideGamut:         false,
-		needFullFrame:     true,
-		layerChanged:      true,
-		synced:            true,
-		width:             physW,
-		height:            physH,
-		scale:             float32(scale),
-	}
-	r.store.queue = dev.queue
-	r.store.beforeSharedOverwrite = r.waitAllInFlight
-	r.dirtyRects = r.dirtyScratch[:0]
+	r := newRendererBase(dev, false, false, mtlPixelFormatBGRA8Unorm, physW, physH, float32(scale))
+	r.host, r.metalLayer, r.layerChanged = host, layer, true
 	return r, nil
 }
-
-// NewOffscreenRenderer creates a headless Metal Renderer backed by a persistent
-// MTLStorageModePrivate RGBA8Unorm render target with Readback parity support.
-func NewOffscreenRenderer(dev *Device, width, height int, scale float32) (*Renderer, error) {
-	if dev == nil {
-		var err error
-		dev, err = SharedDevice()
-		if err != nil {
-			return nil, err
-		}
-	}
-	if width <= 0 {
-		width = 1
-	}
-	if height <= 0 {
-		height = 1
+func NewOffscreenRenderer(w, h int, scale float32) (*Renderer, error) {
+	return newOffscreenMode(nil, w, h, scale, false)
+}
+func NewIOSurfaceOffscreenRenderer(dev *Device, w, h int, scale float32) (*Renderer, error) {
+	return newOffscreenMode(dev, w, h, scale, true)
+}
+func newOffscreenMode(dev *Device, w, h int, scale float32, ioSurf bool) (*Renderer, error) {
+	var err error
+	if dev, err = resolveDevice(dev); err != nil {
+		return nil, err
 	}
 	if scale <= 0 {
 		scale = 1
 	}
-	r := &Renderer{
-		dev:               dev,
-		isOffscreen:       true,
-		pixelFmt:          mtlPixelFormatRGBA8Unorm,
-		needFullFrame:     true,
-		width:             width,
-		height:            height,
-		scale:             scale,
-	}
-	r.store.queue = dev.queue
-	r.store.beforeSharedOverwrite = r.waitAllInFlight
-	r.dirtyRects = r.dirtyScratch[:0]
-	r.Resize(width, height, scale)
-	return r, nil
-}
-
-// NewIOSurfaceOffscreenRenderer creates a headless Metal Renderer backed by a
-// zero-copy IOSurface-shared RGBA8Unorm render target for cross-process or
-// compositor interop.
-func NewIOSurfaceOffscreenRenderer(dev *Device, width, height int, scale float32) (*Renderer, error) {
-	if dev == nil {
-		var err error
-		dev, err = SharedDevice()
-		if err != nil {
-			return nil, err
-		}
-	}
-	if width <= 0 {
-		width = 1
-	}
-	if height <= 0 {
-		height = 1
-	}
-	if scale <= 0 {
-		scale = 1
-	}
-	r := &Renderer{
-		dev:               dev,
-		isOffscreen:       true,
-		isIOSurface:       true,
-		pixelFmt:          mtlPixelFormatRGBA8Unorm,
-		needFullFrame:     true,
-		width:             width,
-		height:            height,
-		scale:             scale,
-	}
-	r.store.queue = dev.queue
-	r.store.beforeSharedOverwrite = r.waitAllInFlight
-	r.dirtyRects = r.dirtyScratch[:0]
-	if err := r.Resize(width, height, scale); err != nil {
+	r := newRendererBase(dev, true, ioSurf, mtlPixelFormatRGBA8Unorm, max(w, 1), max(h, 1), scale)
+	if err = r.Resize(max(w, 1), max(h, 1), scale); err != nil {
 		r.Destroy()
 		return nil, err
 	}
 	return r, nil
 }
-
-// OffscreenIOSurface returns the backing IOSurfaceRef when created via NewIOSurfaceOffscreenRenderer.
-func (r *Renderer) OffscreenIOSurface() uintptr {
-	if r == nil {
-		return 0
+func newRendererBase(dev *Device, offscreen, ioSurf bool, pf uint64, w, h int, scale float32) *Renderer {
+	rs := newResidencySet(dev)
+	store := newStagedUploadStoreWithMode(dev.mtlDev, useSharedMode(dev.mtlDev))
+	store.resSet, store.queue = rs, dev.queue
+	r := &Renderer{
+		dev: dev, isOffscreen: offscreen, isIOSurface: ioSurf, pixelFmt: pf, width: w, height: h, scale: scale,
+		needFullFrame: true, resSet: rs, fence: msg0(dev.mtlDev, selNewFence), sharedEvent: msg0(dev.mtlDev, selNewSharedEvent),
+		store: store, blurTargets: make(map[int32]*transientTex, 4), exportRTs: make(map[uint16]*exportRT, 4),
 	}
-	return r.offscreenIOSurf
-}
-
-func newRendererUploadStore(dev *Device) *stagedUploadStore {
-	useShared := dev != nil && dev.hasUnifiedMemory && os.Getenv("ETCH_METAL_STAGED_BLIT") != "1"
-	var mtlDev id
-	if dev != nil {
-		mtlDev = dev.mtlDev
+	store.beforeSharedOverwrite = r.waitAllInFlight
+	for i := range r.slots {
+		r.slots[i].initWriteCombined()
 	}
-	return newStagedUploadStoreWithMode(mtlDev, useShared)
+	return r
 }
-
-// Caps reports capabilities of the Metal backend.
 func (r *Renderer) Caps() gpu.Caps {
 	return gpu.Caps{
-		Backend:           gpu.BackendMetal,
-		UnifiedMemory:     r.dev != nil && r.dev.hasUnifiedMemory,
-		PartialDamage:     true,
-		MemorylessStencil: true,
-		BackdropBlur:      true,
-		NativeCompositor:  true,
-		WideGamut:         r.wideGamut,
-		ExternalTexture:   true,
-		ExternalYCbCr:     true,
-		SubtreeExport:     true,
-		CustomShaders:     true,
-		MaxTextureSize:    16384,
-		MaxInFlight:       maxInFlight,
-		HardwareMSAA:      1,
+		Backend: gpu.BackendMetal, UnifiedMemory: r.dev != nil && r.dev.hasUnifiedMemory, PartialDamage: true, MemorylessStencil: true,
+		BackdropBlur: true, NativeCompositor: true, WideGamut: r.wideGamut, ExternalTexture: true, ExternalYCbCr: true, SubtreeExport: true,
+		CustomShaders: true, HasResidencySet: r.dev != nil && r.dev.hasResidencySet, SupportsComputeROIBlur: true,
+		MaxMemorylessDepth: gpu.DefaultMaxMemorylessDepth, IMRScratchBudgetBytes: gpu.DefaultIMRScratchBudgetBytes,
+		MaxTextureSize: 16384, MaxInFlight: maxInFlight, HardwareMSAA: 1,
 	}
 }
-
-const (
-	maxTrackedBufferAge = 4
-	maxTrackedDrawables = 4
-)
-
+func (r *Renderer) LastGPUDurationUS() float64 { return r.lastGPUDurationUS }
+func (r *Renderer) LastCPUEncodeUS() float64   { return r.lastCPUEncodeUS }
+func (r *Renderer) SetMotionActive(a bool) {
+	if r != nil {
+		r.motionActive = a
+	}
+}
+func (r *Renderer) Ready(wake func()) bool {
+	return r == nil || r.isOffscreen || r.metalLayer == 0 || r.residency != driver.ResidencyActive || r.layerChanged || r.fetcher.ready(r.metalLayer, wake)
+}
 func (r *Renderer) drawableSurfaceID(tex id) uint32 {
 	if r.texSurfIDFn != nil {
 		return r.texSurfIDFn(tex)
 	}
 	return textureIOSurfaceID(tex)
 }
-
-func (r *Renderer) clearSeenDrawables() {
-	r.seenDrawableIDs = [maxTrackedDrawables]uint32{}
-	r.seenDrawableSeq = [maxTrackedDrawables]uint64{}
-	r.seenNext = 0
+func (r *Renderer) recordDrawableSurface(surfID uint32, seq uint64) {
+	if surfID == 0 {
+		return
+	}
+	for i := range r.seenDrawableIDs {
+		if r.seenDrawableIDs[i] == surfID {
+			r.seenDrawableSeq[i] = seq
+			return
+		}
+	}
+	r.seenDrawableIDs[r.seenNext], r.seenDrawableSeq[r.seenNext], r.seenNext = surfID, seq, (r.seenNext+1)%maxTrackedDrawables
 }
-
-// BufferAge reports the age of the next swapchain drawable or offscreen target.
-func (r *Renderer) BufferAge() int {
+func (r *Renderer) BufferAge() uint32 {
 	if r.needFullFrame {
 		return 0
 	}
@@ -300,56 +174,21 @@ func (r *Renderer) BufferAge() int {
 		}
 		return 0
 	}
-	curSeq := r.frameSeq.Load()
-	if r.metalLayer != 0 {
-		if tex := r.fetcher.peekTexture(r.metalLayer); tex != 0 {
-			surfID := r.drawableSurfaceID(tex)
-			if surfID == 0 {
-				return 0
+	curSeq, tex := r.frameSeq.Load(), r.fetcher.peekTexture(r.metalLayer)
+	if surfID := r.drawableSurfaceID(tex); tex != 0 && surfID != 0 {
+		for i, id := range r.seenDrawableIDs {
+			if id == surfID && r.seenDrawableSeq[i] != 0 && r.seenDrawableSeq[i] <= curSeq && curSeq-r.seenDrawableSeq[i]+1 <= maxTrackedBufferAge {
+				return uint32(curSeq-r.seenDrawableSeq[i]) + 1
 			}
-			for i := range r.seenDrawableIDs {
-				if r.seenDrawableIDs[i] == surfID {
-					seq := r.seenDrawableSeq[i]
-					if seq == 0 || seq > curSeq || curSeq-seq+1 > maxTrackedBufferAge {
-						return 0
-					}
-					return int(curSeq-seq) + 1
-				}
-			}
-			return 0
 		}
 	}
-	var minSeq uint64
-	for i := range r.seenDrawableIDs {
-		if r.seenDrawableIDs[i] == 0 || r.seenDrawableSeq[i] == 0 {
-			continue
-		}
-		seq := r.seenDrawableSeq[i]
-		if seq > curSeq || curSeq-seq+1 > maxTrackedBufferAge {
-			continue
-		}
-		if minSeq == 0 || seq < minSeq {
-			minSeq = seq
-		}
-	}
-	if minSeq == 0 {
-		return 0
-	}
-	return int(curSeq-minSeq) + 1
+	return 0
 }
-
-// Resize updates render target dimensions and recreates size-dependent attachments.
 func (r *Renderer) Resize(width, height int, scale float32) error {
 	runtime.LockOSThread()
 	pool := poolPush()
-	defer r.endPool(pool)
-
-	if width <= 0 {
-		width = 1
-	}
-	if height <= 0 {
-		height = 1
-	}
+	defer func() { poolPop(pool); runtime.UnlockOSThread() }()
+	width, height = max(width, 1), max(height, 1)
 	scaleChanged := scale > 0 && scale != r.scale
 	if scale > 0 {
 		r.scale = scale
@@ -366,59 +205,43 @@ func (r *Renderer) Resize(width, height int, scale float32) error {
 		r.fetcher.drain()
 	}
 	r.waitAllInFlight()
-	r.width = width
-	r.height = height
-	r.clearSeenDrawables()
-	r.needFullFrame = true
-	r.offscreenRendered = false
-
+	r.width, r.height, r.seenDrawableIDs, r.seenDrawableSeq, r.seenNext = width, height, [maxTrackedDrawables]uint32{}, [maxTrackedDrawables]uint64{}, 0
+	r.needFullFrame, r.offscreenRendered = true, false
 	r.clearPassDescriptorTextures()
-	releaseObj(r.stencilTex)
-	r.stencilTex = 0
-	releaseObj(r.depthStencilTex)
-	r.depthStencilTex = 0
-
-	if r.isOffscreen {
-		releaseObj(r.offscreenTex)
-		r.offscreenTex = 0
-		if r.offscreenIOSurf != 0 {
-			cfRelease(r.offscreenIOSurf)
-			r.offscreenIOSurf = 0
+	r.releaseSizeTargets()
+	if !r.isOffscreen {
+		if r.metalLayer != 0 {
+			setLayerDrawableSizeAtomic(r.metalLayer, float64(width), float64(height))
+			r.layerChanged = true
 		}
-		if r.isIOSurface {
-			surf := CreateRGBAIOSurface(width, height)
-			if surf == 0 {
-				return fmt.Errorf("metal: CreateRGBAIOSurface(%dx%d) failed", width, height)
-			}
-			tex := createIOSurfaceTexture2D(r.dev.mtlDev, r.pixelFmt, width, height, surf, 0)
-			if tex == 0 {
-				cfRelease(surf)
-				return fmt.Errorf("metal: newTextureWithDescriptor:iosurface failed")
-			}
-			r.offscreenIOSurf = surf
-			r.offscreenTex = tex
-		} else {
-			r.offscreenTex = createPrivateTexture2D(
-				r.dev.mtlDev,
-				r.pixelFmt,
-				width,
-				height,
-				mtlTextureUsageRenderTarget|mtlTextureUsageShaderRead,
-			)
-		}
-	} else if r.metalLayer != 0 {
-		setLayerDrawableSizeAtomic(r.metalLayer, float64(width), float64(height))
-		r.layerChanged = true
+		return nil
 	}
+	if r.isIOSurface {
+		surf := CreateRGBAIOSurface(width, height)
+		tex := createIOSurfaceTexture2D(r.dev.mtlDev, r.pixelFmt, width, height, surf, 0)
+		if surf == 0 || tex == 0 {
+			cfRelease(surf)
+			return fmt.Errorf("metal: IOSurface offscreen %dx%d failed", width, height)
+		}
+		r.offscreenIOSurf, r.offscreenTex = surf, tex
+	} else {
+		r.offscreenTex = createPrivateTexture2D(r.dev.mtlDev, r.pixelFmt, width, height, mtlTextureUsageRenderTarget|mtlTextureUsageShaderRead)
+	}
+	r.resSet.add(r.offscreenTex)
 	return nil
 }
-
-// SetResidency applies tiered MTLPurgeableState transitions across Metal buffers and textures.
-func (r *Renderer) SetResidency(tier driver.ResidencyTier) {
+func (r *Renderer) releaseSizeTargets() {
+	for _, p := range [6]*id{&r.depthTex, &r.offscreenTex, &r.memColorTex[0], &r.memColorTex[1], &r.memColorTex[2], &r.memColorTex[3]} {
+		r.resSet.releaseTex(*p)
+		*p = 0
+	}
+	cfRelease(r.offscreenIOSurf)
+	r.offscreenIOSurf = 0
+}
+func (r *Renderer) SetResidency(tier gpu.ResidencyTier) {
 	runtime.LockOSThread()
 	pool := poolPush()
-	defer r.endPool(pool)
-
+	defer func() { poolPop(pool); runtime.UnlockOSThread() }()
 	r.residency = tier
 	if tier != driver.ResidencyActive {
 		if !r.isOffscreen {
@@ -426,129 +249,80 @@ func (r *Renderer) SetResidency(tier driver.ResidencyTier) {
 		}
 		r.waitAllInFlight()
 	}
+	applyResidency(tier, r.frameSeq.Load(), r.store, &r.atlasSync)
 }
-
-// Destroy waits for idle GPU execution and releases all Renderer-owned Metal resources.
 func (r *Renderer) Destroy() {
 	runtime.LockOSThread()
 	pool := poolPush()
-	defer r.endPool(pool)
-
-	r.abortFrame()
-	if !r.isOffscreen {
-		r.fetcher.stop()
-	}
-	r.waitAllInFlight()
-	r.clearSeenDrawables()
-	r.needFullFrame = true
-	r.offscreenRendered = false
-	releaseObj(r.offscreenTex)
-	r.offscreenTex = 0
-	if r.offscreenIOSurf != 0 {
-		cfRelease(r.offscreenIOSurf)
-		r.offscreenIOSurf = 0
-	}
-	releaseObj(r.stencilTex)
-	r.stencilTex = 0
-	releaseObj(r.depthStencilTex)
-	r.depthStencilTex = 0
-	releaseObj(r.mainRPD)
-	r.mainRPD = 0
-	r.mainColorAtt = 0
-	r.mainDepthAtt = 0
-	r.mainStencilAtt = 0
-	r.mainColorTex = 0
-	r.mainDepthTex = 0
-	r.mainStencilTex = 0
-}
-
-func (r *Renderer) endPool(pool uintptr) {
-	poolPop(pool)
-	runtime.UnlockOSThread()
-}
-
-func (r *Renderer) abortFrame() {
-	if r.curEnc != 0 {
-		msg0(r.curEnc, selEndEncoding)
-		r.curEnc = 0
-	}
+	defer func() { poolPop(pool); runtime.UnlockOSThread() }()
 	if r.store != nil {
 		r.store.endBlitIfOpen()
 		r.store.activeCmd = 0
 	}
-	releaseObj(r.curDrawable)
-	r.curDrawable = 0
-	r.curSync = false
-	r.curTarget = 0
-	r.clearPassDescriptorTextures()
-	releaseObj(r.curCmd)
-	r.curCmd = 0
-}
-
-func (r *Renderer) promoteFullDamage(fullRect image.Rectangle, stats *gpu.FrameStats) {
-	r.dirtyRects = r.dirtyScratch[:0]
-	r.dirtyRects = append(r.dirtyRects, fullRect)
-	stats.FullDamage = true
-	stats.DamageRects = 1
-}
-
-
-// Ready implements gpu.FrameWaiter so paced Engine frames defer without
-// stalling the main thread when WindowServer has not released a drawable yet.
-func (r *Renderer) Ready(wake func()) bool {
-	if r == nil || r.isOffscreen || r.metalLayer == 0 || r.residency != driver.ResidencyActive || r.layerChanged {
-		return true
+	if !r.isOffscreen {
+		r.fetcher.stop()
 	}
-	return r.fetcher.ready(r.metalLayer, wake)
+	r.waitAllInFlight()
+	r.clearPassDescriptorTextures()
+	r.releaseSizeTargets()
+	r.resSet.releaseTex(r.scratchTex.tex)
+	r.scratchTex = transientTex{}
+	for _, bt := range r.blurTargets {
+		r.resSet.releaseTex(bt.tex)
+	}
+	for _, ert := range r.exportRTs {
+		r.resSet.releaseTex(ert.tex)
+		cfRelease(ert.iosurf)
+	}
+	clear(r.blurTargets)
+	clear(r.exportRTs)
+	for i := range r.slots {
+		r.slots[i].destroy(r.resSet)
+	}
+	r.readbackBuf.destroy(r.resSet)
+	r.store.destroy()
+	r.resSet.destroy()
+	for _, p := range [6]*id{&r.curDrawable, &r.curCmd, &r.fence, &r.sharedEvent, &r.mainRPD, &r.simpleRPD} {
+		releaseObj(*p)
+		*p = 0
+	}
+	r.curSync = false
 }
-
-// Present commits the encoded frame (presenting CAMetalLayer drawable on live
-// hosts or executing the offscreen command buffer cleanly).
 func (r *Renderer) Present() error {
 	if r.curCmd == 0 {
 		return nil
 	}
-
 	runtime.LockOSThread()
 	pool := poolPush()
-	defer r.endPool(pool)
-
-	cmd := r.curCmd
-	r.curCmd = 0
-	drawable := r.curDrawable
-	r.curDrawable = 0
-	sync := r.curSync
-	r.curSync = false
-
+	defer func() { poolPop(pool); runtime.UnlockOSThread() }()
+	cmd, drawable, sync := r.curCmd, r.curDrawable, r.curSync
+	r.curCmd, r.curDrawable, r.curSync = 0, 0, false
 	if r.isOffscreen {
 		msg0(cmd, selCommit)
 		msg0(cmd, selWaitUntilCompleted)
+		r.recordGPUDuration(cmd)
 		releaseObj(cmd)
-		if drawable != 0 {
-			releaseObj(drawable)
-		}
+		releaseObj(drawable)
 	} else {
-		if drawable != 0 {
+		if drawable != 0 && sync {
 			r.layerChanged = false
-			if sync {
-				msg0(cmd, selCommit)
-				msg0(cmd, selWaitUntilScheduled)
-				msg0(drawable, selPresent)
-			} else {
-				msg1(cmd, selPresentDrawable, uintptr(drawable))
-				msg0(cmd, selCommit)
-			}
-			releaseObj(drawable)
+			msg0(cmd, selCommit)
+			msg0(cmd, selWaitUntilScheduled)
+			msg0(drawable, selPresent)
 		} else {
+			if drawable != 0 {
+				r.layerChanged = false
+				msg1(cmd, selPresentDrawable, uintptr(drawable))
+			}
 			msg0(cmd, selCommit)
 		}
-		r.inflightCmds[r.curSlot] = cmd
+		releaseObj(drawable)
+		r.slots[r.curSlot].cmd, r.curSlot = cmd, (r.curSlot+1)%maxInFlight
 		nowNS := time.Now().UnixNano()
-		activeBurst := r.motionActive || (r.lastPresentNS != 0 && nowNS-r.lastPresentNS <= int64(250*time.Millisecond))
-		r.lastPresentNS = nowNS
-		if !sync && r.metalLayer != 0 && activeBurst {
+		if !sync && r.metalLayer != 0 && (r.motionActive || (r.lastPresentNS != 0 && nowNS-r.lastPresentNS <= int64(250*time.Millisecond))) {
 			r.fetcher.start(r.metalLayer)
 		}
+		r.lastPresentNS = nowNS
 	}
 	r.clearPassDescriptorTextures()
 	if r.host != nil && !r.firstSent {
@@ -557,153 +331,162 @@ func (r *Renderer) Present() error {
 	}
 	return nil
 }
-
-// SetMotionActive hints whether continuous animation or scrolling is active so
-// idle single-frame updates avoid background drawable prefetching.
-func (r *Renderer) SetMotionActive(active bool) {
-	if r == nil {
-		return
+func (r *Renderer) recordGPUDuration(cmd id) {
+	if cmd != 0 {
+		if t0, t1 := msgF64(cmd, selGPUStartTime), msgF64(cmd, selGPUEndTime); t1 > t0 {
+			r.lastGPUDurationUS = (t1 - t0) * 1e6
+		}
 	}
-	r.motionActive = active
 }
-
-// ExportOffscreenTexture exposes the rendered offscreen target (IOSurface when
-// IOSurface-backed, or zero-copy id<MTLTexture> otherwise) without CPU readback.
+func (r *Renderer) waitSlot(slotIdx int) {
+	if c := r.slots[slotIdx].cmd; c != 0 {
+		msg0(c, selWaitUntilCompleted)
+		r.recordGPUDuration(c)
+		releaseObj(c)
+		r.slots[slotIdx].cmd = 0
+	}
+}
+func (r *Renderer) waitAllInFlight() {
+	for i := range maxInFlight {
+		r.waitSlot(i)
+	}
+}
+func makeExtDesc(tex id, iosurf uintptr, w, h int, f gpu.TextureFormat, evt id, syncVal uint64) (gpu.ExternalTextureDesc, bool) {
+	if tex == 0 || w <= 0 || h <= 0 {
+		return gpu.ExternalTextureDesc{}, false
+	}
+	kind, handle := gpu.ExternalHandleMTLTexture, uintptr(tex)
+	if iosurf != 0 {
+		kind, handle = gpu.ExternalHandleIOSurface, iosurf
+	}
+	return gpu.ExternalTextureDesc{Kind: kind, Width: w, Height: h, Format: f, Premultiplied: true, BackendHint: gpu.BackendMetal, Handle: handle, SyncFence: uintptr(evt), SyncValue: syncVal}, true
+}
 func (r *Renderer) ExportOffscreenTexture() (gpu.ExternalTextureDesc, bool) {
-	if r == nil || !r.isOffscreen || r.offscreenTex == 0 || r.width <= 0 || r.height <= 0 {
+	if r == nil || !r.isOffscreen {
 		return gpu.ExternalTextureDesc{}, false
 	}
-	fmtOut := gpu.TexFormatRGBA8Premul
+	f := gpu.TexFormatRGBA8Premul
 	if r.pixelFmt == mtlPixelFormatBGRA8Unorm {
-		fmtOut = gpu.TexFormatBGRA8Premul
+		f = gpu.TexFormatBGRA8Premul
 	}
-	if r.offscreenIOSurf != 0 {
-		return gpu.ExternalTextureDesc{
-			Kind:          gpu.ExternalHandleIOSurface,
-			Width:         r.width,
-			Height:        r.height,
-			Format:        fmtOut,
-			Premultiplied: true,
-			BackendHint:   gpu.BackendMetal,
-			Handle:        r.offscreenIOSurf,
-		}, true
-	}
-	return gpu.ExternalTextureDesc{
-		Kind:          gpu.ExternalHandleMTLTexture,
-		Width:         r.width,
-		Height:        r.height,
-		Format:        fmtOut,
-		Premultiplied: true,
-		BackendHint:   gpu.BackendMetal,
-		Handle:        uintptr(r.offscreenTex),
-	}, true
+	return makeExtDesc(r.offscreenTex, r.offscreenIOSurf, r.width, r.height, f, 0, 0)
 }
-
-// ExportPassTexture returns a zero-copy ExternalTextureDesc wrapping the
-// persistent Metal texture of an exported PassExport target.
 func (r *Renderer) ExportPassTexture(exportID uint16) (gpu.ExternalTextureDesc, bool) {
-	if r == nil || exportID == 0 || r.exportRTs == nil {
+	if r == nil || exportID == 0 || r.exportRTs[exportID] == nil {
 		return gpu.ExternalTextureDesc{}, false
 	}
 	rt := r.exportRTs[exportID]
-	if rt == nil || rt.tex == 0 || rt.w <= 0 || rt.h <= 0 {
-		return gpu.ExternalTextureDesc{}, false
-	}
-	fmtOut := gpu.TexFormatRGBA8Premul
-	if r.pixelFmt == mtlPixelFormatBGRA8Unorm {
-		fmtOut = gpu.TexFormatBGRA8Premul
-	}
-	return gpu.ExternalTextureDesc{
-		Kind:          gpu.ExternalHandleMTLTexture,
-		Width:         rt.w,
-		Height:        rt.h,
-		Format:        fmtOut,
-		Premultiplied: true,
-		BackendHint:   gpu.BackendMetal,
-		Handle:        uintptr(rt.tex),
-	}, true
+	return makeExtDesc(rt.tex, rt.iosurf, rt.w, rt.h, gpu.TexFormatBGRA8Premul, r.sharedEvent, rt.signalVal)
 }
-
-// ReadbackExportPass copies the exported PassExport framebuffer into dst as premultiplied RGBA8.
-func (r *Renderer) ReadbackExportPass(exportID uint16, dst []byte) (stride, width, height int, ok bool) {
-	if r == nil || exportID == 0 || r.exportRTs == nil {
+func (r *Renderer) ReadbackExportPass(exportID uint16, dst []byte) (int, int, int, bool) {
+	if r == nil || exportID == 0 || r.exportRTs[exportID] == nil || r.exportRTs[exportID].tex == 0 {
 		return 0, 0, 0, false
 	}
 	rt := r.exportRTs[exportID]
-	if rt == nil || rt.tex == 0 || rt.w <= 0 || rt.h <= 0 {
+	return r.readbackTexture(rt.tex, rt.w, rt.h, true, dst)
+}
+func (r *Renderer) Readback(dst []byte) (int, int, int, bool) {
+	if !r.isOffscreen || r.offscreenTex == 0 {
 		return 0, 0, 0, false
 	}
-	return r.readbackTexture(rt.tex, rt.w, rt.h, dst)
+	return r.readbackTexture(r.offscreenTex, r.width, r.height, r.pixelFmt == mtlPixelFormatBGRA8Unorm, dst)
 }
-
-// Readback copies the offscreen RGBA8 framebuffer into dst, waiting for any
-// pending offscreen command buffer first if Present was not called yet.
-func (r *Renderer) Readback(dst []byte) (stride, width, height int, ok bool) {
-	if !r.isOffscreen || r.offscreenTex == 0 || r.width <= 0 || r.height <= 0 {
-		return 0, 0, 0, false
-	}
-	return r.readbackTexture(r.offscreenTex, r.width, r.height, dst)
-}
-
-func (r *Renderer) readbackTexture(tex id, w, h int, dst []byte) (stride, width, height int, ok bool) {
-	stride = w * 4
-	need := stride * h
-	if len(dst) < need {
+func (r *Renderer) readbackTexture(tex id, w, h int, swapRB bool, dst []byte) (int, int, int, bool) {
+	stride, need := w*4, w*4*h
+	if w <= 0 || h <= 0 || len(dst) < need {
 		return stride, w, h, false
 	}
-
 	if r.curCmd != 0 {
 		_ = r.Present()
 	} else {
 		r.waitAllInFlight()
 	}
-
 	runtime.LockOSThread()
 	pool := poolPush()
-	defer r.endPool(pool)
-
-	r.readbackBuf.ensure(r.dev.mtlDev, uint64(need))
+	defer func() { poolPop(pool); runtime.UnlockOSThread() }()
+	r.readbackBuf.ensure(r.dev.mtlDev, r.resSet, uint64(need))
 	cmd := msg0(r.dev.queue, selCommandBuffer)
 	blit := msg0(cmd, selBlitCommandEncoder)
-	blitCopyTextureToBuffer(
-		blit,
-		tex, 0, 0,
-		mtlOrigin{0, 0, 0},
-		mtlSize{uint64(w), uint64(h), 1},
-		r.readbackBuf.buf, 0, uint64(stride), uint64(need),
-	)
+	blitCopyTextureToBuffer(blit, tex, 0, 0, mtlOrigin{}, mtlSize{uint64(w), uint64(h), 1}, r.readbackBuf.buf, 0, uint64(stride), uint64(need))
 	msg0(blit, selEndEncoding)
 	msg0(cmd, selCommit)
 	msg0(cmd, selWaitUntilCompleted)
-
-	src := unsafe.Slice((*byte)(r.readbackBuf.ptr), need)
-	copy(dst[:need], src)
-	if r.pixelFmt == mtlPixelFormatBGRA8Unorm {
+	copy(dst[:need], unsafe.Slice((*byte)(r.readbackBuf.ptr), need))
+	if swapRB {
 		for i := 0; i+3 < need; i += 4 {
 			dst[i], dst[i+2] = dst[i+2], dst[i]
 		}
 	}
 	return stride, w, h, true
 }
-
-
-func (r *Renderer) pixelFormatBPP() uint64 {
-	switch r.pixelFmt {
-	case mtlPixelFormatR8Unorm:
-		return 1
-	case mtlPixelFormatRGBA16Float:
-		return 8
-	default:
-		return 4
-	}
-}
-
-func (r *Renderer) waitAllInFlight() {
-	for i := range maxInFlight {
-		if r.inflightCmds[i] != 0 {
-			msg0(r.inflightCmds[i], selWaitUntilCompleted)
-			releaseObj(r.inflightCmds[i])
-			r.inflightCmds[i] = 0
+func (r *Renderer) clearPassDescriptorTextures() {
+	for _, a := range [7]id{r.mainColorAtt, r.mainDepthAtt, r.simpleColorAtt, r.memColorAtt[0], r.memColorAtt[1], r.memColorAtt[2], r.memColorAtt[3]} {
+		if a != 0 {
+			msg1(a, selSetTexture, 0)
 		}
 	}
+	r.boundMemTex, r.mainColorTex, r.mainDepthTex, r.simpleColorTex, r.mainColorLoad, r.mainDepthLoad, r.simpleLoad = [4]id{}, 0, 0, 0, 0, 0, 0
+}
+func setPassAtt(att id, curTex *id, wantTex id, curLoad *uint64, wantLoad uint64) {
+	if *curTex != wantTex {
+		msg1(att, selSetTexture, uintptr(wantTex))
+		*curTex = wantTex
+	}
+	if *curLoad != wantLoad {
+		msg1(att, selSetLoadAction, uintptr(wantLoad))
+		*curLoad = wantLoad
+	}
+}
+func (r *Renderer) beginMainRenderPass(cmd, targetTex id, w, h int, cLoad uint64, cc [4]float32, dLoad uint64, tbdr bool) id {
+	if r.mainRPD == 0 {
+		r.mainRPD = msg0(msg0(id(clsMTLRenderPassDescriptor), selAlloc), selInit)
+		ca := msg0(r.mainRPD, selColorAttachments)
+		r.mainColorAtt, r.mainDepthAtt = msg1(ca, selObjectAtIndexedSubscript, 0), msg0(r.mainRPD, selDepthAttachment)
+		msg1(r.mainColorAtt, selSetStoreAction, uintptr(mtlStoreActionStore))
+		msg1(r.mainDepthAtt, selSetStoreAction, uintptr(mtlStoreActionDontCare))
+		for i := range 4 {
+			r.memColorAtt[i] = msg1(ca, selObjectAtIndexedSubscript, uintptr(i+1))
+			msg1(r.memColorAtt[i], selSetLoadAction, uintptr(mtlLoadActionDontCare))
+			msg1(r.memColorAtt[i], selSetStoreAction, uintptr(mtlStoreActionDontCare))
+		}
+	}
+	if r.depthTex == 0 {
+		r.depthTex = createMemorylessTexture2D(r.dev.mtlDev, mtlPixelFormatDepth32Float, w, h)
+	}
+	setPassAtt(r.mainColorAtt, &r.mainColorTex, targetTex, &r.mainColorLoad, cLoad)
+	if cLoad == mtlLoadActionClear {
+		setClearColor(r.mainColorAtt, float64(cc[0]), float64(cc[1]), float64(cc[2]), float64(cc[3]))
+	}
+	setPassAtt(r.mainDepthAtt, &r.mainDepthTex, r.depthTex, &r.mainDepthLoad, dLoad)
+	if dLoad == mtlLoadActionClear {
+		setClearDepth(r.mainDepthAtt, 1.0)
+	}
+	for i := range 4 {
+		var want id
+		if tbdr {
+			if r.memColorTex[i] == 0 {
+				r.memColorTex[i] = createMemorylessTexture2D(r.dev.mtlDev, r.pixelFmt, w, h)
+			}
+			want = r.memColorTex[i]
+		}
+		if r.boundMemTex[i] != want {
+			msg1(r.memColorAtt[i], selSetTexture, uintptr(want))
+			r.boundMemTex[i] = want
+		}
+	}
+	re := msg1(cmd, selRenderCommandEncoderWithDesc, uintptr(r.mainRPD))
+	setViewport(re, mtlViewport{Width: float64(w), Height: float64(h), ZFar: 1.0})
+	return re
+}
+func (r *Renderer) beginSimplePass(cmd, tex id, w, h int, loadAct uint64) id {
+	if r.simpleRPD == 0 {
+		r.simpleRPD = msg0(msg0(id(clsMTLRenderPassDescriptor), selAlloc), selInit)
+		r.simpleColorAtt = msg1(msg0(r.simpleRPD, selColorAttachments), selObjectAtIndexedSubscript, 0)
+		msg1(r.simpleColorAtt, selSetStoreAction, uintptr(mtlStoreActionStore))
+		setClearColor(r.simpleColorAtt, 0, 0, 0, 0)
+	}
+	setPassAtt(r.simpleColorAtt, &r.simpleColorTex, tex, &r.simpleLoad, loadAct)
+	re := msg1(cmd, selRenderCommandEncoderWithDesc, uintptr(r.simpleRPD))
+	setViewport(re, mtlViewport{Width: float64(w), Height: float64(h), ZFar: 1.0})
+	return re
 }

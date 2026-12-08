@@ -5,8 +5,6 @@ package metal
 import (
 	"errors"
 
-	"github.com/ekesti/etch/gfx/gpu"
-	"github.com/ekesti/etch/gfx/scene"
 	"github.com/ekesti/etch/internal/os/driver"
 )
 
@@ -19,22 +17,19 @@ type Device struct{}
 // Renderer is a placeholder Metal renderer type on non-Darwin targets.
 type Renderer struct{}
 
-// PrewarmSharedDevice is a no-op on non-Darwin platforms.
-func PrewarmSharedDevice() {}
-
-// SharedDevice returns ErrUnsupported on non-Darwin platforms.
-func SharedDevice() (*Device, error) { return nil, ErrUnsupported }
-
-// NewDevice returns ErrUnsupported on non-Darwin platforms.
-func NewDevice() (*Device, error) { return nil, ErrUnsupported }
-
-// NewRenderer returns ErrUnsupported on non-Darwin platforms.
+func PrewarmSharedDevice()                                          {}
+func SharedDevice() (*Device, error)                                { return nil, ErrUnsupported }
+func NewDevice() (*Device, error)                                   { return nil, ErrUnsupported }
+func NewHostRenderer(_ driver.RenderHost) (*Renderer, error)        { return nil, ErrUnsupported }
 func NewRenderer(_ *Device, _ driver.RenderHost) (*Renderer, error) { return nil, ErrUnsupported }
-
-// NewOffscreenRenderer returns ErrUnsupported on non-Darwin platforms.
-func NewOffscreenRenderer(_ *Device, _, _ int, _ float32) (*Renderer, error) {
+func NewOffscreenRenderer(_, _ int, _ float32) (*Renderer, error)   { return nil, ErrUnsupported }
+func NewIOSurfaceOffscreenRenderer(_ *Device, _, _ int, _ float32) (*Renderer, error) {
 	return nil, ErrUnsupported
 }
-
-func (*Device) Close() {}
-
+func (*Device) Close()                     {}
+func (*Device) MTLDevice() uintptr         { return 0 }
+func (*Device) MTLCommandQueue() uintptr   { return 0 }
+func CreateBGRAIOSurface(_, _ int) uintptr { return 0 }
+func CreateRGBAIOSurface(_, _ int) uintptr { return 0 }
+func ReleaseIOSurface(_ uintptr)           {}
+func IOSurfaceInUse(_ uintptr) bool        { return false }

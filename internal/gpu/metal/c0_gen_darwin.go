@@ -14,21 +14,19 @@ import (
 )
 
 var (
-	_c0_sel_objcSetDrawableSize          uintptr
-	_c0_sel_objcSetClearColor            uintptr
-	_c0_sel_setClearDepth                uintptr
-	_c0_sel_setViewport                  uintptr
-	_c0_sel_setScissor                   uintptr
-	_c0_sel_dispatchThreadgroups         uintptr
-	_c0_sel_texReplaceRegion             uintptr
-	_c0_sel_texGetBytes                  uintptr
-	_c0_sel_blitCopyBufferToTexture      uintptr
-	_c0_sel_blitCopyTextureToBuffer      uintptr
-	_c0_sel_objcBlitCopyTextureToTexture uintptr
-	_c0_sel_objcNewTextureView           uintptr
-	_c0_sel_objcSetVertexBuffers         uintptr
-	_c0_sel_objcSetFragmentBuffers       uintptr
-	_c0_sel_objcSetFragmentTextures      uintptr
+	_c0_sel_objcSetDrawableSize     uintptr
+	_c0_sel_objcSetClearColor       uintptr
+	_c0_sel_setClearDepth           uintptr
+	_c0_sel_setViewport             uintptr
+	_c0_sel_setScissor              uintptr
+	_c0_sel_dispatchThreadgroups    uintptr
+	_c0_sel_texReplaceRegion        uintptr
+	_c0_sel_texGetBytes             uintptr
+	_c0_sel_blitCopyBufferToTexture uintptr
+	_c0_sel_blitCopyTextureToBuffer uintptr
+	_c0_sel_objcSetVertexBuffers    uintptr
+	_c0_sel_objcSetFragmentBuffers  uintptr
+	_c0_sel_objcSetFragmentTextures uintptr
 )
 
 func init() {
@@ -42,8 +40,6 @@ func init() {
 	_c0_sel_texGetBytes = uintptr(objc.RegisterName("getBytes:bytesPerRow:fromRegion:mipmapLevel:"))
 	_c0_sel_blitCopyBufferToTexture = uintptr(objc.RegisterName("copyFromBuffer:sourceOffset:sourceBytesPerRow:sourceBytesPerImage:sourceSize:toTexture:destinationSlice:destinationLevel:destinationOrigin:"))
 	_c0_sel_blitCopyTextureToBuffer = uintptr(objc.RegisterName("copyFromTexture:sourceSlice:sourceLevel:sourceOrigin:sourceSize:toBuffer:destinationOffset:destinationBytesPerRow:destinationBytesPerImage:"))
-	_c0_sel_objcBlitCopyTextureToTexture = uintptr(objc.RegisterName("copyFromTexture:sourceSlice:sourceLevel:sourceOrigin:sourceSize:toTexture:destinationSlice:destinationLevel:destinationOrigin:"))
-	_c0_sel_objcNewTextureView = uintptr(objc.RegisterName("newTextureViewWithPixelFormat:textureType:levels:slices:"))
 	_c0_sel_objcSetVertexBuffers = uintptr(objc.RegisterName("setVertexBuffers:offsets:withRange:"))
 	_c0_sel_objcSetFragmentBuffers = uintptr(objc.RegisterName("setFragmentBuffers:offsets:withRange:"))
 	_c0_sel_objcSetFragmentTextures = uintptr(objc.RegisterName("setFragmentTextures:withRange:"))
@@ -202,33 +198,6 @@ func init() {
 			f := c0rt.Frame{Fn: uintptr(msgSendAddr), GP: [8]uintptr{uintptr(blit), _c0_sel_blitCopyTextureToBuffer, uintptr(srcTex), uintptr(srcSlice), uintptr(srcLevel), uintptr(dstBuf)}, Stack: bp, StackSz: 72}
 			f.Exec()
 		}
-	}
-	objcBlitCopyTextureToTexture = func(blit id, srcTex id, srcSlice uint64, srcLevel uint64, srcOrigin mtlOrigin, sz mtlSize, dstTex id, dstSlice uint64, dstLevel uint64, dstOrigin mtlOrigin) {
-		if runtime.GOARCH == "arm64" {
-			var buf [96]byte
-			bp := unsafe.Pointer(&buf[0])
-			c0rt.Copy(bp, 24, unsafe.Pointer(&srcOrigin), 0, 24)
-			c0rt.Copy(bp, 48, unsafe.Pointer(&sz), 0, 24)
-			c0rt.WriteU64(bp, 0, 8, uint64(uintptr(dstSlice)))
-			c0rt.WriteU64(bp, 8, 8, uint64(uintptr(dstLevel)))
-			c0rt.Copy(bp, 72, unsafe.Pointer(&dstOrigin), 0, 24)
-			c0rt.WriteU64(bp, 16, 8, uint64(uintptr(unsafe.Add(bp, 72))))
-			f := c0rt.Frame{Fn: uintptr(msgSendAddr), GP: [8]uintptr{uintptr(blit), _c0_sel_objcBlitCopyTextureToTexture, uintptr(srcTex), uintptr(srcSlice), uintptr(srcLevel), uintptr(unsafe.Add(bp, 24)), uintptr(unsafe.Add(bp, 48)), uintptr(dstTex)}, Stack: bp, StackSz: 24}
-			f.Exec()
-		} else {
-			var buf [88]byte
-			bp := unsafe.Pointer(&buf[0])
-			c0rt.Copy(bp, 0, unsafe.Pointer(&srcOrigin), 0, 24)
-			c0rt.Copy(bp, 24, unsafe.Pointer(&sz), 0, 24)
-			c0rt.WriteU64(bp, 48, 8, uint64(uintptr(dstSlice)))
-			c0rt.WriteU64(bp, 56, 8, uint64(uintptr(dstLevel)))
-			c0rt.Copy(bp, 64, unsafe.Pointer(&dstOrigin), 0, 24)
-			f := c0rt.Frame{Fn: uintptr(msgSendAddr), GP: [8]uintptr{uintptr(blit), _c0_sel_objcBlitCopyTextureToTexture, uintptr(srcTex), uintptr(srcSlice), uintptr(srcLevel), uintptr(dstTex)}, Stack: bp, StackSz: 88}
-			f.Exec()
-		}
-	}
-	objcNewTextureView = func(tex id, pixelFmt uint64, texType uint64, level uint64, levelCount uint64, slice uint64, sliceCount uint64) id {
-		return id(c0rt.GP8(uintptr(msgSendAddr), uintptr(tex), _c0_sel_objcNewTextureView, uintptr(pixelFmt), uintptr(texType), uintptr(level), uintptr(levelCount), uintptr(slice), uintptr(sliceCount)))
 	}
 	objcSetVertexBuffers = func(enc id, bufs *uintptr, offs *uintptr, start uint64, count uint64) {
 		c0rt.GP6(uintptr(msgSendAddr), uintptr(enc), _c0_sel_objcSetVertexBuffers, uintptr(unsafe.Pointer(bufs)), uintptr(unsafe.Pointer(offs)), uintptr(start), uintptr(count))

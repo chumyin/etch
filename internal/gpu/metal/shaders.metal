@@ -490,14 +490,15 @@ static inline bool cull_project_hit(CullBounds b, const device TransformGPU* xfo
 
 kernel void cs_cull(const device CullBounds* bounds [[buffer(0)]], const device TransformGPU* xforms [[buffer(1)]],
                     const device float4* dirtyRects [[buffer(2)]], device uint* counts [[buffer(3)]],
-                    constant FrameUniforms& uni [[buffer(4)]], uint tid [[thread_position_in_grid]]) {
+                    const device Item* items [[buffer(4)]], constant FrameUniforms& uni [[buffer(5)]],
+                    uint tid [[thread_position_in_grid]]) {
     if (tid >= uni.chunkCount) return;
     uint base = tid * 64u, end = min(base + 64u, uni.itemCount), cAll = 0u, cOpq = 0u;
     for (uint i = base; i < end; i++) {
         CullBounds b = bounds[i];
         if (cull_project_hit(b, xforms, dirtyRects, uni)) {
             cAll += max(b.glyphCount, 1u);
-            if (((b.xfFlags >> 16u) & FLAG_OPAQUE_RECT) != 0u) cOpq++;
+            if (((b.xfFlags >> 16u) & FLAG_OPAQUE_RECT) != 0u && items[i].clipIdx < 0) cOpq++;
         }
     }
     counts[tid * 2u] = cAll;
