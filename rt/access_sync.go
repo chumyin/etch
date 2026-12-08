@@ -1,18 +1,19 @@
-package engine
+package rt
 
 import (
+	"slices"
+
 	"github.com/ekesti/etch/internal/os/driver"
 	sysinput "github.com/ekesti/etch/sys/input"
-	"slices"
 )
 
 // AccessSync incrementally synchronizes retained accessibility nodes with OS assistive
-// technology via platform.DeltaAccessSurface (or UpdateAccessibility fallback).
-// When Surface.AccessibilityOn() is false, Flush is a zero-cost no-op.
+// technology via driver.DeltaAccessSurface (or UpdateAccessibility fallback).
+// When active is false, Flush is a zero-allocation no-op.
 type AccessSync struct {
 	desired      map[uint64]driver.AccessNode
 	childCounts  map[uint64]int
-	desiredOrder []uint64 // stable desired emission order
+	desiredOrder []uint64
 	orders       map[uint64][]uint64
 	dirtyOrders  map[uint64]bool
 	focus        uint64
@@ -58,6 +59,8 @@ func (a *AccessSync) Reset() {
 		a.dirtyOrders[k] = true
 	}
 	a.dirty = true
+	clear(a.announces)
+	clear(a.alerts)
 	a.announces = a.announces[:0]
 	a.alerts = a.alerts[:0]
 }
@@ -104,7 +107,7 @@ func (a *AccessSync) Upsert(n sysinput.AccessNode) {
 	a.dirty = true
 }
 
-func (a *AccessSync) deleteNodeOnly(id uint64, parentID uint64) {
+func (a *AccessSync) deleteNodeOnly(id, parentID uint64) {
 	delete(a.desired, id)
 	delete(a.orders, id)
 	a.dirtyOrders[id] = true
@@ -121,7 +124,7 @@ func (a *AccessSync) deleteNodeOnly(id uint64, parentID uint64) {
 	}
 }
 
-// Remove deletes nodeID (and cascades to any descendants in desired) for incremental removal.
+// Remove deletes nodeID (and cascades to any descendants in desired).
 func (a *AccessSync) Remove(nodeID uint64) {
 	if a == nil || nodeID == 0 {
 		return
@@ -133,19 +136,16 @@ func (a *AccessSync) Remove(nodeID uint64) {
 	hadChildren := a.childCounts[nodeID] > 0
 	delete(a.childCounts, nodeID)
 	a.deleteNodeOnly(nodeID, n.ParentID)
-	if hadChildren {
-		// Cascade deletion only when removed nodes actually had children in desired.
-		for changed := true; changed; {
-			changed = false
-			for id, cur := range a.desired {
-				if cur.ParentID != 0 {
-					if _, parentExists := a.desired[cur.ParentID]; !parentExists {
-						if a.childCounts[id] > 0 {
-							changed = true
-						}
-						delete(a.childCounts, id)
-						a.deleteNodeOnly(id, 0)
+	for changed := hadChildren; changed; {
+		changed = false
+		for id, cur := range a.desired {
+			if cur.ParentID != 0 {
+				if _, parentExists := a.desired[cur.ParentID]; !parentExists {
+					if a.childCounts[id] > 0 {
+						changed = true
 					}
+					delete(a.childCounts, id)
+					a.deleteNodeOnly(id, 0)
 				}
 			}
 		}
@@ -185,22 +185,17 @@ func (a *AccessSync) SetChildOrder(parentID uint64, children []uint64) {
 
 // SetFocus updates the focused accessibility node ID.
 func (a *AccessSync) SetFocus(nodeID uint64) {
-	if a == nil {
+	if a == nil || a.focus == nodeID {
 		return
 	}
-	if a.focus != nodeID {
-		a.focus = nodeID
-		a.hasFocusSet = true
-		a.dirty = true
-	}
+	a.focus = nodeID
+	a.hasFocusSet = true
+	a.dirty = true
 }
 
 // Announce queues a polite announcement for AT if enabled.
 func (a *AccessSync) Announce(msg string) {
-	if a == nil {
-		return
-	}
-	if msg != "" {
+	if a != nil && msg != "" {
 		a.announces = append(a.announces, msg)
 		a.dirty = true
 	}
@@ -208,38 +203,33 @@ func (a *AccessSync) Announce(msg string) {
 
 // Alert queues an assertive alert for AT if enabled.
 func (a *AccessSync) Alert(msg string) {
-	if a == nil {
-		return
-	}
-	if msg != "" {
+	if a != nil && msg != "" {
 		a.alerts = append(a.alerts, msg)
 		a.dirty = true
 	}
 }
 
 // Flush diffs desired vs committed state and pushes an incremental AccessDelta (or
-// full AccessTree fallback) ONLY when s.AccessibilityOn() is true. Returns true if emitted.
-func (a *AccessSync) Flush(s *Surface) bool {
-	if a == nil || s == nil {
-		return false
+// full AccessTree fallback) ONLY when active is true.
+func (a *AccessSync) Flush(active bool, input driver.SurfaceInput) (emitted bool, nodeCount int) {
+	if a == nil {
+		return false, 0
 	}
-	if !s.AccessibilityOn() {
+	if !active {
 		a.wasActive = false
+		clear(a.announces)
+		clear(a.alerts)
 		a.announces = a.announces[:0]
 		a.alerts = a.alerts[:0]
-		return false
+		return false, 0
 	}
 	if !a.wasActive {
 		a.wasActive = true
 		a.needReset = true
 		a.dirty = true
 	}
-	if !a.dirty {
-		return false
-	}
-	input := s.input()
-	if input == nil {
-		return false
+	if !a.dirty || input == nil {
+		return false, len(a.committed)
 	}
 	a.dirty = false
 
@@ -257,7 +247,6 @@ func (a *AccessSync) Flush(s *Surface) bool {
 	}
 	a.needReset = false
 
-	// Removed nodes.
 	if !delta.Reset {
 		for id := range a.committed {
 			if _, ok := a.desired[id]; !ok {
@@ -269,7 +258,6 @@ func (a *AccessSync) Flush(s *Surface) bool {
 		clear(a.committed)
 	}
 
-	// Compact desiredOrder in place and flush new/modified nodes.
 	compacted := a.desiredOrder[:0]
 	for _, id := range a.desiredOrder {
 		cur, ok := a.desired[id]
@@ -326,14 +314,10 @@ func (a *AccessSync) Flush(s *Surface) bool {
 		a.alerts = a.alerts[:0]
 	}
 
-	// Save backing capacities cleanly for next Flush.
-	a.upsertsBuf = delta.Upserts
-	a.removesBuf = delta.Removes
-	a.ordersBuf = delta.Orders
-
+	a.upsertsBuf, a.removesBuf, a.ordersBuf = delta.Upserts, delta.Removes, delta.Orders
 	if len(delta.Upserts) == 0 && len(delta.Removes) == 0 && len(delta.Orders) == 0 &&
 		!delta.SetFocus && len(delta.Announcements) == 0 && len(delta.Alerts) == 0 && !delta.Reset {
-		return false
+		return false, len(a.committed)
 	}
 
 	if ds, ok := input.(driver.DeltaAccessSurface); ok {
@@ -342,16 +326,5 @@ func (a *AccessSync) Flush(s *Surface) bool {
 		a.committedTree = delta.Apply(a.committedTree)
 		input.UpdateAccessibility(a.committedTree)
 	}
-	why := s.consumeAccessReason()
-	syncReason := "delta"
-	switch {
-	case delta.Reset && why != "":
-		syncReason = "reset:" + why
-	case delta.Reset:
-		syncReason = "reset"
-	case why != "":
-		syncReason = why
-	}
-	s.NoteAccessSync(len(a.committed), syncReason)
-	return true
+	return true, len(a.committed)
 }
