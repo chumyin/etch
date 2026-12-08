@@ -1,66 +1,101 @@
 package ui
 
+import (
+	"github.com/ekesti/etch/gfx/geom"
+	"github.com/ekesti/etch/rt"
+	"github.com/ekesti/etch/rt/motion"
+)
+
 func (v *View) layoutAll() {
-	if v == nil || v.rootNode == 0 || !v.nodes.at(int(v.rootNode)).isAlive() {
+	if v == nil || v.rootNode == 0 || int(v.rootNode) >= len(v.headers) || !v.headers[v.rootNode].isAlive() {
 		return
 	}
-	vp := v.surf.DIPViewport()
-	w, h := float32(vp.W), float32(vp.H)
-	if w <= 0 {
-		w = 1
+	var w, h float32 = 800, 600
+	if v.surf != nil {
+		vp := v.surf.DIPViewport()
+		w, h = float32(vp.W), float32(vp.H)
+	} else if v.lastResizeVP.W > 0 && v.lastResizeVP.H > 0 {
+		w, h = float32(v.lastResizeVP.W), float32(v.lastResizeVP.H)
 	}
-	if h <= 0 {
-		h = 1
-	}
-	root := v.nodes.at(int(v.rootNode))
+	w, h = max(w, 1), max(h, 1)
 	rootRTL := v.surf != nil && v.surf.Env().RightToLeft
 
+	v.layoutGen++
 	if v.layoutGen == 0 {
 		v.layoutGen = 1
 	}
 
-		if v.scopeLocalDirty && len(v.rebuiltScopes) > 0 && v.tryScopeLocalRelayout() {
-			if len(v.dirtyBoundaries) == 0 || (root.dirty&nodeDirtySubtreeLayout == 0 && v.tryDirtyBoundariesRelayout()) {
-				v.clearDirtyBoundaries()
-				if v.liveAnchors > 0 {
-					v.resolveAnchors(w, h)
+	vpChanged := v.lastResizeVP.W != float64(w) || v.lastResizeVP.H != float64(h)
+	ts := v.textScale()
+	tsChanged := ts != v.lastTextScale
+
+	if !vpChanged && !tsChanged && v.headers[v.rootNode].Dirty&nodeDirtyAnyLayout == 0 &&
+		len(v.dirtyBoundaries) > 0 && v.tryDirtyBoundariesRelayout(w, h) {
+		if len(v.anchors) > 0 {
+			v.resolveAnchors(w, h)
+			for aid := range v.anchors {
+				if aid != 0 && int(aid) < len(v.headers) && v.headers[aid].isAlive() {
+					v.updateNodeSubtreeAbsAndVisible(aid, w, h)
 				}
-				v.flushPendingFocus()
-				v.flushScrollIntoView()
-				return
 			}
 		}
-		if root.dirty&nodeDirtySubtreeLayout == 0 && len(v.dirtyBoundaries) > 0 && v.tryDirtyBoundariesRelayout() {
-			if v.liveAnchors > 0 {
-				v.resolveAnchors(w, h)
-			}
-			v.flushPendingFocus()
-			v.flushScrollIntoView()
-			return
-		}
+		v.applyStickyOffsets()
+		v.refreshOnLayoutNodes()
+		v.needsLayout.Store(false)
+		return
 	}
 
 	v.propagateDirtyBoundariesUp()
 	v.clearDirtyBoundaries()
+	if vpChanged {
+		v.lastResizeVP = geom.RectF{W: float64(w), H: float64(h)}
 		v.viewportResized = true
 	}
-	v.lastLayoutW = w
-	v.lastLayoutH = h
+	if tsChanged {
+		v.lastTextScale = ts
+		v.invalidateTextCaches()
+	}
+
+	v.clearDirtyCaches(v.rootNode)
 	if v.layoutScratchHint > cap(v.layoutChildScratch) {
 		v.layoutChildScratch = make([]layoutChildItem, 0, v.layoutScratchHint)
 	}
 	v.layoutNodeAt(v.rootNode, 0, 0, w, h, true, true, true, rootRTL)
-	if v.liveAnchors > 0 {
+	if len(v.anchors) > 0 {
 		v.resolveAnchors(w, h)
 	}
-	v.flushPendingFocus()
-	v.flushScrollIntoView()
+	v.walkAbsAndVisible(v.rootNode, 0, 0, 0, 0, 0, 0, w, h, w, h)
+	v.applyStickyOffsets()
+	v.refreshOnLayoutNodes()
+	v.needsLayout.Store(false)
+}
+
+func (v *View) clearDirtyCaches(id NodeID) {
+	if id == 0 || int(id) >= len(v.headers) || v.headers[id].Dirty&nodeDirtyAnyLayout == 0 {
+		return
+	}
+	v.caches[id].flags = 0
+	v.headers[id].Dirty |= nodeDirtyCacheCleared
+	for ch := v.headers[id].FirstChild; ch != 0; ch = v.headers[ch].NextSibling {
+		v.clearDirtyCaches(ch)
+	}
+}
+
+func (v *View) invalidateTextCaches() {
+	for id, tx := range v.texts {
+		if tx != nil {
+			tx.dirty = true
+		}
+		if int(id) < len(v.headers) && v.headers[id].isAlive() {
+			v.markNodeDirty(id, nodeDirtyLayout)
+		}
+	}
 }
 
 func (v *View) clearDirtyBoundaries() {
 	for _, bid := range v.dirtyBoundaries {
-		if int(bid) < v.nodes.len() {
-			v.nodes.at(int(bid)).dirty &^= nodeDirtyBoundary
+		if int(bid) < len(v.headers) {
+			v.headers[bid].Dirty &^= nodeDirtyBoundary
 		}
 	}
 	v.dirtyBoundaries = v.dirtyBoundaries[:0]
@@ -68,84 +103,31 @@ func (v *View) clearDirtyBoundaries() {
 
 func (v *View) propagateDirtyBoundariesUp() {
 	for _, bid := range v.dirtyBoundaries {
-		if bid == 0 || int(bid) >= v.nodes.len() || !v.nodes.at(int(bid)).isAlive() {
+		if bid == 0 || int(bid) >= len(v.headers) || !v.headers[bid].isAlive() || v.headers[bid].Dirty&nodeDirtyAnyLayout == 0 {
 			continue
 		}
-		if v.nodes.at(int(bid)).dirty&(nodeDirtyBuild|nodeDirtyLayout|nodeDirtySubtreeLayout) == 0 {
-			continue
-		}
-		for p := v.nodes.at(int(bid)).parent; p != 0 && int(p) < v.nodes.len(); p = v.nodes.at(int(p)).parent {
-			pn := v.nodes.at(int(p))
-			if !pn.isAlive() || pn.dirty&nodeDirtySubtreeLayout != 0 {
+		for p := v.headers[bid].Parent; p != 0 && int(p) < len(v.headers); p = v.headers[p].Parent {
+			ph := &v.headers[p]
+			if !ph.isAlive() || ph.Dirty&nodeDirtySubtreeLayout != 0 {
 				break
 			}
-			pn.dirty |= nodeDirtySubtreeLayout
+			ph.Dirty |= nodeDirtySubtreeLayout
 		}
 	}
 }
 
 func (v *View) nodeDepth(id NodeID) int {
 	d := 0
-	for p := v.nodes.at(int(id)).parent; p != 0 && int(p) < v.nodes.len(); p = v.nodes.at(int(p)).parent {
+	for p := v.headers[id].Parent; p != 0 && int(p) < len(v.headers); p = v.headers[p].Parent {
 		d++
 	}
 	return d
 }
 
-func (v *View) tryScopeLocalRelayout() bool {
-	for _, scID := range v.rebuiltScopes {
-		if int(scID) >= v.scopes.len() || !v.scopes.at(int(scID)).alive {
-			return false
-		}
-		node := v.scopes.at(int(scID)).node
-		if node == 0 || int(node) >= v.nodes.len() || !v.nodes.at(int(node)).isAlive() {
-			return false
-		}
-		if clIdx == 0 {
-			return false
-		}
-			return false
-		}
-	}
-	for _, scID := range v.rebuiltScopes {
-		node := v.scopes.at(int(scID)).node
-		n := v.nodes.at(int(node))
-		if n.dirty&(nodeDirtyBuild|nodeDirtyLayout|nodeDirtySubtreeLayout) == 0 {
-			continue
-		}
-		oldRect := n.rect
-		v.layoutNodeAt(node, oldRect[0], oldRect[1], cl.memoAvailW, cl.memoAvailH, cl.memoFlags&memoForceW != 0, cl.memoFlags&memoForceH != 0, false, v.parentRTL(node))
-		if pushed {
-		}
-		n = v.nodes.at(int(node))
-		newRect := n.rect
-		n.rect[0] = oldRect[0]
-		n.rect[1] = oldRect[1]
-		if newRect[2] != oldRect[2] || newRect[3] != oldRect[3] {
-			if n.parent != 0 {
-			} else {
-			}
-			return false
-		}
-	}
-	for _, scID := range v.rebuiltScopes {
-		node := v.scopes.at(int(scID)).node
-		for p := v.nodes.at(int(node)).parent; p != 0 && int(p) < v.nodes.len(); p = v.nodes.at(int(p)).parent {
-			pn := v.nodes.at(int(p))
-			pn.dirty &^= nodeDirtySubtreeLayout
-			if pn.isRelayoutBoundary() {
-				break
-			}
-		}
-	}
-	return true
-}
-
-func (v *View) tryDirtyBoundariesRelayout() bool {
+func (v *View) tryDirtyBoundariesRelayout(vpW, vpH float32) bool {
 	nB := len(v.dirtyBoundaries)
 	for i := 1; i < nB; i++ {
-		cur := v.dirtyBoundaries[i]
-		curD := v.nodeDepth(cur)
+		cur, curD := v.dirtyBoundaries[i], v.nodeDepth(v.dirtyBoundaries[i])
 		j := i - 1
 		for j >= 0 && v.nodeDepth(v.dirtyBoundaries[j]) > curD {
 			v.dirtyBoundaries[j+1] = v.dirtyBoundaries[j]
@@ -155,108 +137,231 @@ func (v *View) tryDirtyBoundariesRelayout() bool {
 	}
 	for i := 0; i < nB; i++ {
 		bid := v.dirtyBoundaries[i]
-		if bid == 0 || int(bid) >= v.nodes.len() {
+		if bid == 0 || int(bid) >= len(v.headers) {
 			continue
 		}
-		b := v.nodes.at(int(bid))
-		b.dirty &^= nodeDirtyBoundary
-		if !b.isAlive() || b.dirty&(nodeDirtyBuild|nodeDirtyLayout|nodeDirtySubtreeLayout) == 0 {
+		bh := &v.headers[bid]
+		bh.Dirty &^= nodeDirtyBoundary
+		if !bh.isAlive() || bh.Dirty&nodeDirtyAnyLayout == 0 {
 			continue
 		}
-		oldRect := b.rect
-			if b.sizeKind(0) == SizeFixed && b.sizeKind(1) == SizeFixed && b.flags&nodeFlagRelayoutBound == 0 &&
-				(b.sizeVal[0] == 0 || b.rect[2] > 0) && (b.sizeVal[1] == 0 || b.rect[3] > 0) {
-				v.layoutNodeAt(bid, oldRect[0], oldRect[1], oldRect[2], oldRect[3], true, true, false, v.parentRTL(bid))
-			} else {
-				if pushed {
-				}
-				v.clearDirtyBoundaries()
-				return false
-			}
+		oldRect := v.boxes[bid].Rect
+		c, st := &v.caches[bid], &v.styles[bid]
+		var availW, availH float32
+		var fw, fh, rtl bool
+		if c.flags&memoValid != 0 {
+			availW, availH, fw, fh, rtl = c.availW, c.availH, c.flags&memoForceW != 0, c.flags&memoForceH != 0, c.flags&memoRTL != 0
+		} else if st.W.Kind == SizeFixed && st.H.Kind == SizeFixed && st.Aspect == 0 &&
+			(st.W.Val == 0 || oldRect[2] > 0) && (st.H.Val == 0 || oldRect[3] > 0) {
+			availW, availH, fw, fh, rtl = oldRect[2], oldRect[3], true, true, v.parentRTL(bid)
 		} else {
-			if cl.memoFlags&memoValid == 0 {
-				if pushed {
-				}
-				v.clearDirtyBoundaries()
-				return false
-			}
-			v.layoutNodeAt(bid, oldRect[0], oldRect[1], cl.memoAvailW, cl.memoAvailH, cl.memoFlags&memoForceW != 0, cl.memoFlags&memoForceH != 0, false, v.parentRTL(bid))
+			v.clearDirtyBoundaries()
+			return false
 		}
-		if pushed {
-		}
-		b = v.nodes.at(int(bid))
-		newRect := b.rect
-		b.rect[0] = oldRect[0]
-		b.rect[1] = oldRect[1]
+
+		v.clearDirtyCaches(bid)
+		v.layoutNodeAt(bid, oldRect[0], oldRect[1], availW, availH, fw, fh, false, rtl)
+		newRect := v.boxes[bid].Rect
+		v.boxes[bid].Rect[0], v.boxes[bid].Rect[1] = oldRect[0], oldRect[1]
 		if newRect[2] != oldRect[2] || newRect[3] != oldRect[3] {
-			// Boundary grew/shrank (e.g., manual RelayoutBoundary on Hug container): bubble once to root.
-			for p := b.parent; p != 0 && int(p) < v.nodes.len(); p = v.nodes.at(int(p)).parent {
-				v.nodes.at(int(p)).dirty |= nodeDirtySubtreeLayout
+			for p := v.headers[bid].Parent; p != 0 && int(p) < len(v.headers); p = v.headers[p].Parent {
+				v.headers[p].Dirty |= nodeDirtySubtreeLayout
 			}
 			v.clearDirtyBoundaries()
 			return false
 		}
+		v.updateNodeSubtreeAbsAndVisible(bid, vpW, vpH)
 	}
 	v.dirtyBoundaries = v.dirtyBoundaries[:0]
 	return true
 }
 
 func (v *View) storeMeasureCache(id NodeID, availW, availH, outW, outH, baseline float32, flags uint8) {
-	n := v.nodes.at(int(id))
+	v.caches[id] = measureCacheSlot{availW: availW, availH: availH, outW: outW, outH: outH, baseline: baseline, flags: flags}
+}
+
+func (v *View) setNodeRectLayout(id NodeID, x, y, w, h float32, _ bool) {
+	v.boxes[id].Rect = [4]float32{x, y, w, h}
+}
+
+func (v *View) configureScrollChannel(ch rt.ChannelID, maxOff, vp, snapInt float32, snapPts []float32, opts ScrollOpts) {
+	if ch.Valid() {
+		v.surf.ConfigureScroll(ch, motion.ScrollSpec{
+			MinOffset: 0, MaxOffset: maxOff, ViewportSize: vp,
+			Friction: opts.Friction, BounceStiffness: opts.BounceStiffness, BounceDamping: opts.BounceDamping,
+			SnapInterval: snapInt, SnapPoints: snapPts,
+		})
+	}
+}
+
+func (v *View) syncScrollLayoutExtents(id NodeID, contentW, contentH, vpW, vpH float32) {
+	sn := v.scrolls[id]
+	if sn == nil {
 		return
 	}
-	v.storeMeasureCacheSlot(cl, availW, availH, outW, outH, baseline, flags)
-}
-
-	if cl.cacheGen != v.layoutGen {
-		cl.cacheGen = v.layoutGen
-		mc.cacheLen = 0
-		mc.cacheNext = 0
+	axes := sn.opts.Axes
+	if axes == ScrollNone {
+		axes = ScrollVertical
 	}
-	modeMask := flags & (memoForceW | memoForceH | memoRTL)
-	for si := range int(mc.cacheLen) {
-		sl := &mc.cache[si]
-		if sl.availW == availW && sl.availH == availH && (sl.flags&(memoForceW|memoForceH|memoRTL)) == modeMask {
-			*sl = measureCacheSlot{
-				availW:   availW,
-				availH:   availH,
-				outW:     outW,
-				outH:     outH,
-				baseline: baseline,
-				flags:    flags,
-			}
-			return
+	maxX, maxY := max(contentW-vpW, 0), max(contentH-vpH, 0)
+	if sn.state != nil {
+		st := sn.state
+		st.mu.Lock()
+		st.v, st.axes = v, axes
+		st.max[0], st.max[1] = maxX, maxY
+		st.contentW, st.contentH = contentW, contentH
+		st.viewportW, st.viewportH = vpW, vpH
+		st.mu.Unlock()
+	}
+	if v.surf != nil {
+		if axes&ScrollHorizontal != 0 {
+			v.configureScrollChannel(sn.chX, maxX, vpW, sn.opts.SnapIntervalX, sn.opts.SnapPointsX, sn.opts)
+		}
+		if axes&ScrollVertical != 0 {
+			v.configureScrollChannel(sn.chY, maxY, vpH, sn.opts.SnapIntervalY, sn.opts.SnapPointsY, sn.opts)
 		}
 	}
-	var slot int
-	if mc.cacheLen < uint8(len(mc.cache)) {
-		slot = int(mc.cacheLen)
-		mc.cacheLen++
+}
+
+func (v *View) scrollOffsetForLayout(id NodeID) (sx, sy float32) {
+	sn := v.scrolls[id]
+	if id == 0 || sn == nil {
+		return 0, 0
+	}
+	if v.surf != nil && v.surf.ChannelBank() != nil && (sn.chX.Valid() || sn.chY.Valid()) {
+		bank := v.surf.ChannelBank()
+		if sn.chX.Valid() {
+			sx, _ = bank.Value(sn.chX)
+		}
+		if sn.chY.Valid() {
+			sy, _ = bank.Value(sn.chY)
+		}
+		return sx, sy
+	}
+	if sn.state != nil {
+		sn.state.mu.Lock()
+		sx, sy = sn.state.offset[0], sn.state.offset[1]
+		sn.state.mu.Unlock()
+	}
+	return sx, sy
+}
+
+func (v *View) updateNodeSubtreeAbsAndVisible(id NodeID, vpW, vpH float32) {
+	p := v.headers[id].Parent
+	if p == 0 {
+		v.walkAbsAndVisible(id, 0, 0, 0, 0, 0, 0, vpW, vpH, vpW, vpH)
+		return
+	}
+	var pAbsX, pAbsY, pWorldX, pWorldY float32
+	clipX0, clipY0, clipX1, clipY1 := float32(0), float32(0), vpW, vpH
+	var chainBuf [32]NodeID
+	chain := chainBuf[:0]
+	for cur := p; cur != 0 && int(cur) < len(v.headers); cur = v.headers[cur].Parent {
+		chain = append(chain, cur)
+	}
+	for i := len(chain) - 1; i >= 0; i-- {
+		anc := chain[i]
+		hdr, r := &v.headers[anc], v.boxes[anc].Rect
+		if hdr.Flags&nodeFlagPortal != 0 {
+			pAbsX, pAbsY = pWorldX+r[0], pWorldY+r[1]
+			pWorldX, pWorldY = pAbsX, pAbsY
+			clipX0, clipY0, clipX1, clipY1 = 0, 0, vpW, vpH
+		} else {
+			pAbsX, pAbsY = pAbsX+r[0], pAbsY+r[1]
+			pWorldX, pWorldY = pWorldX+r[0], pWorldY+r[1]
+		}
+		if hdr.ClipMode != ClipNone || v.styles[anc].HasScroll {
+			clipX0, clipY0 = max(clipX0, pWorldX), max(clipY0, pWorldY)
+			clipX1, clipY1 = min(clipX1, pWorldX+r[2]), min(clipY1, pWorldY+r[3])
+		}
+		if v.styles[anc].HasScroll {
+			sx, sy := v.scrollOffsetForLayout(anc)
+			pWorldX, pWorldY = pWorldX-sx, pWorldY-sy
+		}
+	}
+	v.walkAbsAndVisible(id, pAbsX, pAbsY, pWorldX, pWorldY, clipX0, clipY0, clipX1, clipY1, vpW, vpH)
+}
+
+func (v *View) walkAbsAndVisible(id NodeID, pAbsX, pAbsY, pWorldX, pWorldY, clipX0, clipY0, clipX1, clipY1, vpW, vpH float32) {
+	if id == 0 || int(id) >= len(v.headers) || !v.headers[id].isAlive() {
+		return
+	}
+	hdr, box := &v.headers[id], &v.boxes[id]
+	r := box.Rect
+	if hdr.Flags&nodeFlagCollapsed != 0 {
+		box.AbsX, box.AbsY, box.Visible = pAbsX+r[0], pAbsY+r[1], geom.RectF{}
+		return
+	}
+	absX, absY, worldX, worldY := pAbsX+r[0], pAbsY+r[1], pWorldX+r[0], pWorldY+r[1]
+	if hdr.Flags&nodeFlagPortal != 0 {
+		absX, absY = worldX, worldY
+		clipX0, clipY0, clipX1, clipY1 = 0, 0, vpW, vpH
+	}
+	box.AbsX, box.AbsY = absX, absY
+
+	vx0, vy0 := max(worldX, clipX0), max(worldY, clipY0)
+	vx1, vy1 := min(worldX+r[2], clipX1), min(worldY+r[3], clipY1)
+	if vx1 <= vx0 || vy1 <= vy0 {
+		box.Visible = geom.RectF{}
 	} else {
-		slot = int(mc.cacheNext)
-		mc.cacheNext = (mc.cacheNext + 1) % uint8(len(mc.cache))
+		box.Visible = geom.RectF{X: float64(vx0 - worldX), Y: float64(vy0 - worldY), W: float64(vx1 - vx0), H: float64(vy1 - vy0)}
 	}
-	mc.cache[slot] = measureCacheSlot{
-		availW:   availW,
-		availH:   availH,
-		outW:     outW,
-		outH:     outH,
-		baseline: baseline,
-		flags:    flags,
+	if hdr.FirstChild == 0 {
+		return
+	}
+	if hdr.ClipMode != ClipNone || v.styles[id].HasScroll {
+		clipX0, clipY0, clipX1, clipY1 = vx0, vy0, vx1, vy1
+	}
+	if v.styles[id].HasScroll {
+		sx, sy := v.scrollOffsetForLayout(id)
+		worldX, worldY = worldX-sx, worldY-sy
+	}
+	for ch := hdr.FirstChild; ch != 0; ch = v.headers[ch].NextSibling {
+		v.walkAbsAndVisible(ch, absX, absY, worldX, worldY, clipX0, clipY0, clipX1, clipY1, vpW, vpH)
 	}
 }
 
-func (v *View) setNodeRect(id NodeID, x, y, w, h float32) {
-	v.setNodeRectLayout(id, x, y, w, h, true)
-}
-
-func (v *View) setNodeRectLayout(id NodeID, x, y, w, h float32, markPosDirty bool) {
-	n := v.nodes.at(int(id))
-	r := [4]float32{x, y, w, h}
-	if n.rect != r {
-		posOnly := n.rect[2] == r[2] && n.rect[3] == r[3]
-		n.rect = r
-		if !posOnly || markPosDirty {
+func (v *View) computeNodeVisibleRect(id NodeID) geom.RectF {
+	if id == 0 || int(id) >= len(v.headers) || !v.headers[id].isAlive() {
+		return geom.RectF{}
+	}
+	r := v.boxes[id].Rect
+	visX0, visY0, visX1, visY1 := float32(0), float32(0), r[2], r[3]
+	var accX, accY float32
+	for cur := id; cur != 0 && int(cur) < len(v.headers); {
+		cr := v.boxes[cur].Rect
+		visX0, visX1, accX = visX0+cr[0], visX1+cr[0], accX+cr[0]
+		visY0, visY1, accY = visY0+cr[1], visY1+cr[1], accY+cr[1]
+		p := v.headers[cur].Parent
+		if v.headers[cur].Flags&nodeFlagPortal != 0 {
+			break
 		}
+		if p != 0 && int(p) < len(v.headers) {
+			if v.styles[p].HasScroll {
+				sx, sy := v.scrollOffsetForLayout(p)
+				visX0, visX1, accX = visX0-sx, visX1-sx, accX-sx
+				visY0, visY1, accY = visY0-sy, visY1-sy, accY-sy
+			}
+			if v.headers[p].ClipMode != ClipNone || v.styles[p].HasScroll {
+				pr := v.boxes[p].Rect
+				visX0, visY0, visX1, visY1 = max(visX0, 0), max(visY0, 0), min(visX1, pr[2]), min(visY1, pr[3])
+			}
+		}
+		cur = p
 	}
+	vpW, vpH := float32(v.lastResizeVP.W), float32(v.lastResizeVP.H)
+	if vpW <= 0 && v.surf != nil {
+		vp := v.surf.DIPViewport()
+		vpW, vpH = float32(vp.W), float32(vp.H)
+	}
+	if vpW > 0 {
+		visX0, visX1 = max(visX0, 0), min(visX1, vpW)
+	}
+	if vpH > 0 {
+		visY0, visY1 = max(visY0, 0), min(visY1, vpH)
+	}
+	if visX1 <= visX0 || visY1 <= visY0 {
+		return geom.RectF{}
+	}
+	return geom.RectF{X: float64(visX0 - accX), Y: float64(visY0 - accY), W: float64(visX1 - visX0), H: float64(visY1 - visY0)}
 }

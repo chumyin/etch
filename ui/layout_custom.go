@@ -2,6 +2,8 @@ package ui
 
 import (
 	"math"
+	"runtime"
+	"sync"
 
 	"github.com/ekesti/etch/gfx/geom"
 )
@@ -14,17 +16,11 @@ type Size2D struct {
 
 // Constraints specifies inclusive min/max bounds in DIPs for CustomLayout measurement.
 type Constraints struct {
-	MinW float32
-	MaxW float32
-	MinH float32
-	MaxH float32
+	MinW, MaxW float32
+	MinH, MaxH float32
 }
 
 // CustomLayout allows custom 2-pass Measure + Arrange containers inside ui without heap churn.
-//
-// In v1.x, CustomLayout keeps its 2-method contract stable; new layout queries
-// and capabilities are added as methods on *LayoutCtx and fields on Constraints
-// rather than adding required methods to CustomLayout.
 type CustomLayout interface {
 	Measure(lc *LayoutCtx, avail Constraints) Size2D
 	Arrange(lc *LayoutCtx, final Size2D)
@@ -54,34 +50,24 @@ func (lc *LayoutCtx) MeasureChild(i int, c Constraints) Size2D {
 		return Size2D{}
 	}
 	ch := lc.v.customChildScratch[lc.childBase+i]
-	maxW := c.MaxW
+	maxW, maxH := c.MaxW, c.MaxH
 	if maxW <= 0 && c.MinW <= 0 && c.MaxW == 0 {
 		maxW = math.MaxFloat32
 	}
-	maxH := c.MaxH
 	if maxH <= 0 && c.MinH <= 0 && c.MaxH == 0 {
 		maxH = math.MaxFloat32
 	}
-	if maxW < c.MinW {
-		maxW = c.MinW
-	}
-	if maxH < c.MinH {
-		maxH = c.MinH
-	}
-	fw := c.MinW == maxW && maxW < math.MaxFloat32*0.5
-	fh := c.MinH == maxH && maxH < math.MaxFloat32*0.5
-	availW := maxW
+	maxW, maxH = max(maxW, c.MinW), max(maxH, c.MinH)
+	fw, fh := c.MinW == maxW && maxW < math.MaxFloat32*0.5, c.MinH == maxH && maxH < math.MaxFloat32*0.5
+	availW, availH := maxW, maxH
 	if fw {
 		availW = c.MinW
 	}
-	availH := maxH
 	if fh {
 		availH = c.MinH
 	}
 	mw, mh, _ := lc.v.measureNode(ch, availW, availH, fw, fh, lc.rtl)
-	mw = min(max(mw, c.MinW), maxW)
-	mh = min(max(mh, c.MinH), maxH)
-	return Size2D{W: mw, H: mh}
+	return Size2D{W: min(max(mw, c.MinW), maxW), H: min(max(mh, c.MinH), maxH)}
 }
 
 // PlaceChild positions and sizes flow child i in content-relative DIPs.
@@ -99,17 +85,14 @@ func (lc *LayoutCtx) VisibleRect() geom.RectF {
 	if lc == nil || lc.v == nil || lc.parent == 0 {
 		return geom.RectF{}
 	}
-	_, vis := lc.v.nodeBoundsAndVisible(lc.parent)
-	return vis
+	return lc.v.computeNodeVisibleRect(lc.parent)
 }
 
 func (v *View) layoutCustom(id NodeID, custom CustomLayout, rtl bool, insets Edge, innerW, innerH float32, hugW, hugH, measureOnly bool) (usedW, usedH, outBaseline float32, hasFloat bool) {
-	n := v.nodes.at(int(id))
 	base := len(v.customChildScratch)
-
-	for ch := n.firstChild; ch != 0; ch = v.nodes.at(int(ch)).nextSibling {
-		cn := v.nodes.at(int(ch))
-		if !measureOnly && (cn.isCollapsed() || v.isTransparentEmptyScope(ch)) {
+	for ch := v.headers[id].FirstChild; ch != 0; ch = v.headers[ch].NextSibling {
+		collapsed := v.headers[ch].Flags&nodeFlagCollapsed != 0 || v.isTransparentEmptyScope(ch)
+		if !measureOnly && collapsed {
 			v.layoutNodeAt(ch, 0, 0, 0, 0, true, true, true, rtl)
 			continue
 		}
@@ -117,39 +100,21 @@ func (v *View) layoutCustom(id NodeID, custom CustomLayout, rtl bool, insets Edg
 			hasFloat = true
 			continue
 		}
-		if cn.isCollapsed() || v.isTransparentEmptyScope(ch) {
-			continue
+		if !collapsed {
+			v.customChildScratch = append(v.customChildScratch, ch)
 		}
-		v.customChildScratch = append(v.customChildScratch, ch)
 	}
 	cnt := len(v.customChildScratch) - base
-	lc := LayoutCtx{
-		v:          v,
-		parent:     id,
-		insets:     insets,
-		childBase:  base,
-		childCount: cnt,
-		rtl:        rtl,
-	}
-
-	cMinW, cMaxW := innerW, innerW
+	lc := LayoutCtx{v: v, parent: id, insets: insets, childBase: base, childCount: cnt, rtl: rtl}
+	cMinW, cMinH := innerW, innerH
 	if hugW {
 		cMinW = 0
-		cMaxW = innerW
 	}
-	cMinH, cMaxH := innerH, innerH
 	if hugH {
 		cMinH = 0
-		cMaxH = innerH
 	}
-	measured := custom.Measure(&lc, Constraints{
-		MinW: cMinW,
-		MaxW: cMaxW,
-		MinH: cMinH,
-		MaxH: cMaxH,
-	})
-	usedW = max(measured.W, 0)
-	usedH = max(measured.H, 0)
+	measured := custom.Measure(&lc, Constraints{MinW: cMinW, MaxW: innerW, MinH: cMinH, MaxH: innerH})
+	usedW, usedH = max(measured.W, 0), max(measured.H, 0)
 	if !measureOnly {
 		finW, finH := innerW, innerH
 		if hugW {
@@ -158,195 +123,112 @@ func (v *View) layoutCustom(id NodeID, custom CustomLayout, rtl bool, insets Edg
 		if hugH {
 			finH = usedH
 		}
+		v.boxes[id].Rect[2] = usedW + insets.Left + insets.Right
+		v.boxes[id].Rect[3] = usedH + insets.Top + insets.Bottom
 		custom.Arrange(&lc, Size2D{W: finW, H: finH})
 	}
 	if cnt > 0 {
 		ch0 := v.customChildScratch[base]
 		if b := v.nodeBaseline(ch0); b > 0 {
-			outBaseline = v.nodes.at(int(ch0)).rect[1] + b
+			outBaseline = v.boxes[ch0].Rect[1] + b
 		}
 	}
 	v.customChildScratch = v.customChildScratch[:base]
 	return usedW, usedH, outBaseline, hasFloat
 }
 
-func (v *View) nodeBoundsAndVisible(id NodeID) (bounds, visible geom.RectF) {
-	if id == 0 || int(id) >= v.nodes.len() || !v.nodes.at(int(id)).isAlive() {
-		return geom.RectF{}, geom.RectF{}
+type onLayoutMemo struct {
+	lastGen     uint64
+	nodeGen     uint32
+	lastBounds  geom.RectF
+	lastVisible geom.RectF
+	firedOnce   bool
+}
+
+var (
+	onLayoutMemoMu sync.Mutex
+	onLayoutMemos  = make(map[*View]map[NodeID]onLayoutMemo, 8)
+)
+
+func getOnLayoutViewMap(v *View) map[NodeID]onLayoutMemo {
+	onLayoutMemoMu.Lock()
+	m := onLayoutMemos[v]
+	if m == nil {
+		m = make(map[NodeID]onLayoutMemo, 4)
+		onLayoutMemos[v] = m
+		runtime.AddCleanup(v, func(ptr *View) {
+			onLayoutMemoMu.Lock()
+			delete(onLayoutMemos, ptr)
+			onLayoutMemoMu.Unlock()
+		}, v)
 	}
-	n := v.nodes.at(int(id))
-	w, h := n.rect[2], n.rect[3]
-	visX0, visY0 := float32(0), float32(0)
-	visX1, visY1 := w, h
-	var accX, accY float32
+	onLayoutMemoMu.Unlock()
+	return m
+}
 
-	for cur := id; cur != 0 && int(cur) < v.nodes.len(); {
-		cn := v.nodes.at(int(cur))
-		dx, dy := cn.rect[0], cn.rect[1]
-		visX0 += dx
-		visX1 += dx
-		visY0 += dy
-		visY1 += dy
-		accX += dx
-		accY += dy
-
-		p := cn.parent
-		if p != 0 && int(p) < v.nodes.len() && !v.isPortalNode(cur) {
-			pn := v.nodes.at(int(p))
-			if pn.layoutFlags&layoutFlagScroll != 0 {
-				sx, sy := v.nodeScrollOffset(p)
-				visX0 -= sx
-				visX1 -= sx
-				visY0 -= sy
-				visY1 -= sy
-				accX -= sx
-				accY -= sy
-			}
-				visX0 = max(visX0, 0)
-				visY0 = max(visY0, 0)
-				visX1 = min(visX1, pn.rect[2])
-				visY1 = min(visY1, pn.rect[3])
-			}
+func (v *View) refreshOnLayoutNodes() {
+	v.onLayoutNodes = v.onLayoutNodes[:0]
+	if len(v.onLayouts) == 0 {
+		return
+	}
+	for id := range v.onLayouts {
+		if id != 0 && int(id) < len(v.headers) && v.headers[id].isAlive() &&
+			v.headers[id].Flags&nodeFlagCollapsed == 0 && v.styles[id].HasOnLayout {
+			v.onLayoutNodes = append(v.onLayoutNodes, id)
 		}
-		cur = p
 	}
-
-	vpW, vpH := v.lastLayoutW, v.lastLayoutH
-	if vpW <= 0 && v.surf != nil {
-		vp := v.surf.DIPViewport()
-		vpW, vpH = float32(vp.W), float32(vp.H)
-	}
-	if vpW > 0 {
-		visX0 = max(visX0, 0)
-		visX1 = min(visX1, vpW)
-	}
-	if vpH > 0 {
-		visY0 = max(visY0, 0)
-		visY1 = min(visY1, vpH)
-	}
-
-	bounds = geom.RectF{X: float64(accX), Y: float64(accY), W: float64(w), H: float64(h)}
-	if visX1 <= visX0 || visY1 <= visY0 {
-		return bounds, geom.RectF{}
-	}
-	return bounds, geom.RectF{
-		X: float64(visX0 - accX),
-		Y: float64(visY0 - accY),
-		W: float64(visX1 - visX0),
-		H: float64(visY1 - visY0),
+	for i := 1; i < len(v.onLayoutNodes); i++ {
+		cur, j := v.onLayoutNodes[i], i-1
+		for j >= 0 && v.onLayoutNodes[j] > cur {
+			v.onLayoutNodes[j+1] = v.onLayoutNodes[j]
+			j--
+		}
+		v.onLayoutNodes[j+1] = cur
 	}
 }
 
 func (v *View) dispatchOnLayoutHooks() bool {
-	if len(v.onLayoutNodes) == 0 {
+	if len(v.onLayoutNodes) == 0 || len(v.onLayouts) == 0 {
 		return false
 	}
 	v.onLayoutScratch = v.onLayoutScratch[:0]
 	for _, id := range v.onLayoutNodes {
-		if id != 0 && int(id) < v.nodes.len() && v.nodes.at(int(id)).isAlive() && !v.nodes.at(int(id)).isCollapsed() {
-					v.onLayoutScratch = append(v.onLayoutScratch, id)
-				}
-			}
+		if id != 0 && int(id) < len(v.headers) && v.headers[id].isAlive() &&
+			v.headers[id].Flags&nodeFlagCollapsed == 0 && v.styles[id].HasOnLayout && v.onLayouts[id] != nil {
+			v.onLayoutScratch = append(v.onLayoutScratch, id)
 		}
 	}
 	if len(v.onLayoutScratch) == 0 {
 		return false
 	}
+	memos := getOnLayoutViewMap(v)
 	firedAny := false
 	for _, id := range v.onLayoutScratch {
-		if int(id) >= v.nodes.len() || !v.nodes.at(int(id)).isAlive() {
+		if int(id) >= len(v.headers) || !v.headers[id].isAlive() {
 			continue
 		}
-		if clIdx == 0 {
-			continue
-		}
-		if hIdx == 0 || int(hIdx) >= v.nodeHooks.len() {
-			continue
-		}
-		hk := v.nodeHooks.at(int(hIdx))
-		if hk.onLayout == nil {
+		fn := v.onLayouts[id]
+		if fn == nil {
 			continue
 		}
 		bounds, vis := v.nodeBoundsAndVisible(id)
-		if hk.lastOnLayoutGen != v.onLayoutGen && (!hk.firedOnce || bounds != hk.lastBounds || vis != hk.lastVisible) {
-			hk.lastOnLayoutGen = v.onLayoutGen
-			hk.lastBounds = bounds
-			hk.lastVisible = vis
-			hk.firedOnce = true
-			fn := hk.onLayout
+		ng := v.headers[id].Gen
+		onLayoutMemoMu.Lock()
+		m, ok := memos[id]
+		if !ok || m.nodeGen != ng {
+			m = onLayoutMemo{nodeGen: ng}
+		}
+		shouldFire := m.lastGen != v.onLayoutGen && (!m.firedOnce || bounds != m.lastBounds || vis != m.lastVisible)
+		if shouldFire {
+			m = onLayoutMemo{lastGen: v.onLayoutGen, nodeGen: ng, lastBounds: bounds, lastVisible: vis, firedOnce: true}
+			memos[id] = m
+		}
+		onLayoutMemoMu.Unlock()
+		if shouldFire {
 			fn(bounds, vis)
 			firedAny = true
 		}
 	}
 	v.onLayoutScratch = v.onLayoutScratch[:0]
 	return firedAny
-}
-
-func (v *View) rebuildDirtyScopesInPlace() bool {
-	if v.surf == nil {
-		return false
-	}
-	v.scopeDrainBuf = v.surf.DrainDirtyScopes(v.scopeDrainBuf[:0])
-	if len(v.scopeDrainBuf) == 0 {
-		return false
-	}
-	anyMarked := false
-	for _, rawID := range v.scopeDrainBuf {
-		scID := ScopeID(rawID)
-		if int(scID) < v.scopes.len() && v.scopes.at(int(scID)).alive {
-			v.markScopeDirtyFlag(scID)
-			anyMarked = true
-		}
-	}
-	if !anyMarked {
-		return false
-	}
-
-	if v.scopes.at(1).dirty {
-		v.runScopeBuild(&v.ctx, 1, false)
-	}
-	for len(v.dirtyScopes) > 0 {
-		v.scopeRunBuf = v.scopeRunBuf[:0]
-		for _, scID := range v.dirtyScopes {
-			if scID < 2 || int(scID) >= v.scopes.len() {
-				continue
-			}
-			ss := v.scopes.at(int(scID))
-			if ss.alive && ss.dirty && ss.hasBuilder() && ss.node != 0 {
-				v.scopeRunBuf = append(v.scopeRunBuf, scID)
-			}
-		}
-		v.dirtyScopes = v.dirtyScopes[:0]
-		if len(v.scopeRunBuf) == 0 {
-			break
-		}
-		for i := 1; i < len(v.scopeRunBuf); i++ {
-			cur := v.scopeRunBuf[i]
-			curD := v.scopes.at(int(cur)).depth
-			j := i - 1
-			for j >= 0 && v.scopes.at(int(v.scopeRunBuf[j])).depth > curD {
-				v.scopeRunBuf[j+1] = v.scopeRunBuf[j]
-				j--
-			}
-			v.scopeRunBuf[j+1] = cur
-		}
-		for _, scID := range v.scopeRunBuf {
-			ss := v.scopes.at(int(scID))
-			if !ss.alive || !ss.dirty || !ss.hasBuilder() || ss.node == 0 {
-				continue
-			}
-			baseDepth := len(v.ctx.ctxStack)
-			v.ctx.ctxStack = append(v.ctx.ctxStack, ss.inheritedCtx...)
-			if len(ss.inheritedCtx) > 0 {
-				v.ctx.syncEnvCache()
-			}
-			v.runScopeBuild(&v.ctx, scID, false)
-			clear(v.ctx.ctxStack[baseDepth:])
-			v.ctx.ctxStack = v.ctx.ctxStack[:baseDepth]
-			if len(ss.inheritedCtx) > 0 {
-				v.ctx.syncEnvCache()
-			}
-		}
-	}
-	return true
 }

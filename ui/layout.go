@@ -5,60 +5,80 @@ import (
 	"math"
 )
 
+type layoutChildItem struct {
+	id       NodeID
+	mainSize float32
+	crossSz  float32
+	mainMin  float32
+	mainMax  float32
+	crossMin float32
+	crossMax float32
+	flexW    float32
+	shrinkW  float32
+	baseline float32
+	x, y     float32
+	frozen   bool
+}
+
+const (
+	// nodeDirtyCacheCleared marks dirty nodes whose stale measureCacheSlot was
+	// cleared in the current layoutAll pass so repeated measures stay O(N).
+	nodeDirtyCacheCleared uint8 = 1 << 7
+	nodeDirtyAnyLayout    uint8 = nodeDirtyBuild | nodeDirtyLayout | nodeDirtySubtreeLayout
+)
+
 func (v *View) layoutNode(id NodeID, x, y, availW, availH float32, forceW, forceH bool) {
 	v.layoutNodeAt(id, x, y, availW, availH, forceW, forceH, true, v.parentRTL(id))
 }
 
 func (v *View) resolveRTL(id NodeID, parentRTL bool) bool {
-	switch v.nodes.at(int(id)).dir() {
-	case DirLTR:
+	if d := v.headers[id].Dir; d == DirLTR {
 		return false
-	case DirRTL:
+	} else if d == DirRTL {
 		return true
-	default:
-		return parentRTL
 	}
+	return parentRTL
 }
 
 func (v *View) parentRTL(id NodeID) bool {
-	p := v.nodes.at(int(id)).parent
-	if p != 0 && int(p) < v.nodes.len() {
+	if p := v.headers[id].Parent; p != 0 && int(p) < len(v.headers) {
 		return v.effectiveDir(p) == DirRTL
 	}
 	return v.surf != nil && v.surf.Env().RightToLeft
 }
 
-func borderInwardFactor(pos BorderPosition) float32 {
-	switch pos {
-	case BorderCenter:
-		return 0.5
-	case BorderOutside:
-		return 0
-	default:
-		return 1
-	}
-}
-
-func (v *View) nodeContentInsets(id NodeID, rtl bool) Edge {
-	n := v.nodes.at(int(id))
-	var e Edge
-		e = cl.pad
-			e.Left, e.Right = e.Right, e.Left
+func (v *View) effectiveDir(id NodeID) Dir {
+	for cur := id; cur != 0 && int(cur) < len(v.headers); cur = v.headers[cur].Parent {
+		if d := v.headers[cur].Dir; d != DirAuto {
+			return d
 		}
 	}
-		if cp.borderIdx != 0 {
-			if inFactor := borderInwardFactor(b.Position); inFactor > 0 {
+	if v.surf != nil && v.surf.Env().RightToLeft {
+		return DirRTL
+	}
+	return DirLTR
+}
+
+func borderInwardFactor(pos BorderPosition) float32 {
+	if pos == BorderCenter {
+		return 0.5
+	}
+	if pos == BorderOutside {
+		return 0
+	}
+	return 1
+}
+
+func (v *View) nodeContentInsets(id NodeID, _ bool) Edge {
+	e := v.styles[id].Pad
+	if v.visuals[id].HasBorder {
+		if b, ok := v.borders[id]; ok && b.active() {
+			if f := borderInwardFactor(b.Position); f > 0 {
 				if b.Sides != [4]float32{} {
-					e.Top += max(b.Sides[0], 0) * inFactor
-					e.Right += max(b.Sides[1], 0) * inFactor
-					e.Bottom += max(b.Sides[2], 0) * inFactor
-					e.Left += max(b.Sides[3], 0) * inFactor
+					e.Top, e.Right, e.Bottom, e.Left = e.Top+max(b.Sides[0], 0)*f, e.Right+max(b.Sides[1], 0)*f, e.Bottom+max(b.Sides[2], 0)*f, e.Left+max(b.Sides[3], 0)*f
 				} else if b.Width > 0 {
-					w := b.Width * inFactor
-					e.Top += w
-					e.Right += w
-					e.Bottom += w
-					e.Left += w
+					w := b.Width * f
+					e.Top, e.Right, e.Bottom, e.Left = e.Top+w, e.Right+w, e.Bottom+w, e.Left+w
 				}
 			}
 		}
@@ -66,58 +86,41 @@ func (v *View) nodeContentInsets(id NodeID, rtl bool) Edge {
 	return e
 }
 
+func hasSizeLimits(st *LayoutStyle) bool {
+	return st.MinW.Kind != SizeAuto || st.MaxW.Kind != SizeAuto ||
+		st.MinH.Kind != SizeAuto || st.MaxH.Kind != SizeAuto || st.Aspect > 0
+}
+
+func resolveLimitBound(sz Size, avail, defVal float32) float32 {
+	if sz.Kind == SizeFixed {
+		return max(sz.Val, 0)
+	}
+	if sz.Kind == SizePercent {
+		return max(avail*sz.Val, 0)
+	}
+	return defVal
+}
+
 func (v *View) sizeLimits(id NodeID, availW, availH float32) (minW, maxW, minH, maxH, aspect float32) {
-	maxW = math.MaxFloat32
-	maxH = math.MaxFloat32
-	n := v.nodes.at(int(id))
-		return 0, maxW, 0, maxH, 0
-	}
-	if exIdx == 0 {
-		return 0, maxW, 0, maxH, 0
-	}
-	switch ex.minW.Kind {
-	case SizeFixed:
-		minW = max(ex.minW.Val, 0)
-	case SizePercent:
-		minW = max(availW*ex.minW.Val, 0)
-	}
-	switch ex.minH.Kind {
-	case SizeFixed:
-		minH = max(ex.minH.Val, 0)
-	case SizePercent:
-		minH = max(availH*ex.minH.Val, 0)
-	}
-	switch ex.maxW.Kind {
-	case SizeFixed:
-		maxW = max(ex.maxW.Val, 0)
-	case SizePercent:
-		maxW = max(availW*ex.maxW.Val, 0)
-	}
-	switch ex.maxH.Kind {
-	case SizeFixed:
-		maxH = max(ex.maxH.Val, 0)
-	case SizePercent:
-		maxH = max(availH*ex.maxH.Val, 0)
-	}
+	st := &v.styles[id]
+	minW = resolveLimitBound(st.MinW, availW, 0)
+	minH = resolveLimitBound(st.MinH, availH, 0)
+	maxW = resolveLimitBound(st.MaxW, availW, math.MaxFloat32)
+	maxH = resolveLimitBound(st.MaxH, availH, math.MaxFloat32)
 	if v.dev != nil {
-		badMinMax := (ex.maxW.Kind != SizeAuto && maxW < minW) || (ex.maxH.Kind != SizeAuto && maxH < minH)
-		badFloat := math.IsNaN(float64(minW)) || math.IsNaN(float64(maxW)) || math.IsNaN(float64(minH)) || math.IsNaN(float64(maxH)) ||
+		badMinMax := (st.MaxW.Kind != SizeAuto && maxW < minW) || (st.MaxH.Kind != SizeAuto && maxH < minH)
+		badFloat := math.IsNaN(float64(minW)) || math.IsNaN(float64(maxW)) ||
+			math.IsNaN(float64(minH)) || math.IsNaN(float64(maxH)) ||
 			math.IsInf(float64(minW), 0) || math.IsInf(float64(minH), 0)
 		if badMinMax || badFloat {
 			v.emitDevWarning("constraint_conflict", "warning",
 				fmt.Sprintf("lim=%d", id),
 				fmt.Sprintf("conflicting or non-finite size limits on node #%d (min=%.1fx%.1f max=%.1fx%.1f)", id, minW, minH, maxW, maxH),
 				"ensure MinW <= MaxW, MinH <= MaxH, and finite constraint values",
-				id, 0, v.nodeCallsite(id))
+				id, 0, "")
 		}
 	}
-	if maxW < minW {
-		maxW = minW
-	}
-	if maxH < minH {
-		maxH = minH
-	}
-	return minW, maxW, minH, maxH, ex.aspect
+	return minW, max(maxW, minW), minH, max(maxH, minH), st.Aspect
 }
 
 func clampConstraintSize(w, h, minW, maxW, minH, maxH, aspect float32, wFixed, hFixed bool) (float32, float32) {
@@ -130,17 +133,15 @@ func clampConstraintSize(w, h, minW, maxW, minH, maxH, aspect float32, wFixed, h
 			w = h * aspect
 		}
 	}
-	w = min(max(w, minW), maxW)
-	h = min(max(h, minH), maxH)
-	return w, h
+	return min(max(w, minW), maxW), min(max(h, minH), maxH)
 }
 
 func flipRTLAlign(a Align, flip bool) Align {
 	if flip {
-		switch a {
-		case AlignStart:
+		if a == AlignStart {
 			return AlignEnd
-		case AlignEnd:
+		}
+		if a == AlignEnd {
 			return AlignStart
 		}
 	}
@@ -160,14 +161,12 @@ func justifyDistribution(align Align, extra float32, count int) (lead, step floa
 	case AlignSpaceAround:
 		if count > 0 {
 			s := extra / float32(count)
-			lead = s * 0.5
-			step = s
+			lead, step = s*0.5, s
 		}
 	case AlignSpaceEvenly:
 		if count > 0 {
 			s := extra / float32(count+1)
-			lead = s
-			step = s
+			lead, step = s, s
 		}
 	}
 	return lead, step
@@ -177,94 +176,74 @@ func crossAlignOffset(align Align, childSize, availSize float32) float32 {
 	if childSize >= availSize {
 		return 0
 	}
-	switch align {
-	case AlignCenter:
+	if align == AlignCenter {
 		return (availSize - childSize) * 0.5
-	case AlignEnd:
-		return availSize - childSize
-	default:
-		return 0
 	}
+	if align == AlignEnd {
+		return availSize - childSize
+	}
+	return 0
+}
+
+func resolveFixedSize(sz Size, avail float32, force bool) float32 {
+	if force {
+		return max(avail, 0)
+	}
+	return resolveAxis(sz, avail, false)
 }
 
 func (v *View) layoutNodeAt(id NodeID, x, y, availW, availH float32, forceW, forceH, markPosDirty, parentRTL bool) {
-	v.subLayoutNodes++
-	n := v.nodes.at(int(id))
+	hdr := &v.headers[id]
+	st := &v.styles[id]
 
-	if n.isCollapsed() {
+	if hdr.Flags&nodeFlagCollapsed != 0 {
 		v.setNodeRectLayout(id, x, y, 0, 0, markPosDirty)
-		v.nodes.at(int(id)).dirty &^= nodeDirtyLayout | nodeDirtySubtreeLayout
+		v.boxes[id].ContentW, v.boxes[id].ContentH, v.boxes[id].Baseline = 0, 0, 0
+		hdr.Dirty &^= nodeDirtyLayout | nodeDirtySubtreeLayout | nodeDirtyCacheCleared
 		return
 	}
-
-		n.kind != nodeText && n.kind != nodeScope {
-		var w, h float32
-		if forceW {
-			w = max(availW, 0)
-		} else {
-			w = resolveAxis(n.sizeAt(0), availW, false)
-		}
-		if forceH {
-			h = max(availH, 0)
-		} else {
-			h = resolveAxis(n.sizeAt(1), availH, false)
-		}
-		v.setNodeRectLayout(id, x, y, w, h, markPosDirty)
-		v.nodes.at(int(id)).dirty &^= nodeDirtyLayout | nodeDirtySubtreeLayout
-		return
+	if hdr.Flags&nodeFlagExplicitPos != 0 {
+		x, y = st.PosX, st.PosY
 	}
 
 	rtl := v.resolveRTL(id, parentRTL)
-	wasClean := n.dirty&(nodeDirtyBuild|nodeDirtyLayout|nodeDirtySubtreeLayout) == 0
+	hasInsets := st.Pad != (Edge{}) || v.visuals[id].HasBorder
+	hasLimits := hasSizeLimits(st)
 
-		if n.flags&nodeFlagExplicitPos != 0 {
-			x, y = cl.posX, cl.posY
-		}
-		if n.dirty&(nodeDirtyBuild|nodeDirtyLayout|nodeDirtySubtreeLayout) == 0 &&
-			cl.memoFlags&memoValid != 0 &&
-			cl.memoAvailW == availW && cl.memoAvailH == availH &&
-			(cl.memoFlags&memoForceW != 0) == forceW &&
-			(cl.memoFlags&memoForceH != 0) == forceH &&
-			(cl.memoFlags&memoRTL != 0) == rtl {
-			canHit := true
-					canHit = false
-				} else {
-					if top.invalid || !v.isScrollRectOffscreenFrom(top, top.relX+x, top.relY+y, n.rect[2], n.rect[3]) {
-						canHit = false
-					}
-				}
-			}
-			if canHit {
-				v.setNodeRectLayout(id, x, y, n.rect[2], n.rect[3], markPosDirty)
-				return
-			}
+	if hdr.Kind != nodeText && hdr.Kind != nodeScope && hdr.FirstChild == 0 &&
+		!hasInsets && !hasLimits && !st.HasScroll && !st.HasCustom {
+		w := resolveFixedSize(st.W, availW, forceW)
+		h := resolveFixedSize(st.H, availH, forceH)
+		v.setNodeRectLayout(id, x, y, w, h, markPosDirty)
+		v.boxes[id].ContentW, v.boxes[id].ContentH, v.boxes[id].Baseline = w, h, 0
+		hdr.Dirty &^= nodeDirtyLayout | nodeDirtySubtreeLayout | nodeDirtyCacheCleared
+		return
+	}
+
+	if hdr.Dirty&nodeDirtyAnyLayout == 0 {
+		c := &v.caches[id]
+		if c.flags&memoValid != 0 && c.availW == availW && c.availH == availH &&
+			(c.flags&memoForceW != 0) == forceW && (c.flags&memoForceH != 0) == forceH &&
+			(c.flags&memoRTL != 0) == rtl {
+			v.setNodeRectLayout(id, x, y, v.boxes[id].Rect[2], v.boxes[id].Rect[3], markPosDirty)
+			return
 		}
 	}
 
 	var insets Edge
+	if hasInsets {
 		insets = v.nodeContentInsets(id, rtl)
 	}
 	var minW, minH, aspect float32
 	maxW, maxH := float32(math.MaxFloat32), float32(math.MaxFloat32)
+	if hasLimits {
 		minW, maxW, minH, maxH, aspect = v.sizeLimits(id, availW, availH)
 	}
 
-	szW := n.sizeAt(0)
-	szH := n.sizeAt(1)
+	szW, szH := st.W, st.H
 	wFixed := forceW || szW.Kind == SizeFixed || szW.Kind == SizePercent || szW.Kind == SizeFill
 	hFixed := forceH || szH.Kind == SizeFixed || szH.Kind == SizePercent || szH.Kind == SizeFill
-
-	var w, h float32
-	if forceW {
-		w = max(availW, 0)
-	} else {
-		w = resolveAxis(szW, availW, false)
-	}
-	if forceH {
-		h = max(availH, 0)
-	} else {
-		h = resolveAxis(szH, availH, false)
-	}
+	w, h := resolveFixedSize(szW, availW, forceW), resolveFixedSize(szH, availH, forceH)
 	if wFixed {
 		w = min(max(w, minW), maxW)
 	}
@@ -273,119 +252,54 @@ func (v *View) layoutNodeAt(id NodeID, x, y, availW, availH float32, forceW, for
 	}
 	if aspect > 0 {
 		if wFixed && !hFixed {
-			h = min(max(w/aspect, minH), maxH)
-			hFixed = true
+			h, hFixed = min(max(w/aspect, minH), maxH), true
 		} else if hFixed && !wFixed {
-			w = min(max(h*aspect, minW), maxW)
-			wFixed = true
+			w, wFixed = min(max(h*aspect, minW), maxW), true
 		}
 	}
 
-	var baseline float32
-	hasFloat := false
+	var baseline, contentW, contentH float32
+	var hasFloat bool
 	var scrollAxes ScrollAxes
+	if st.HasScroll {
+		if sn := v.scrolls[id]; sn != nil {
+			scrollAxes = sn.opts.Axes
+			if scrollAxes == ScrollNone {
+				scrollAxes = ScrollVertical
+			}
+		}
 	}
-	scrollH := scrollAxes&ScrollHorizontal != 0
-	scrollV := scrollAxes&ScrollVertical != 0
+	scrollH, scrollV := scrollAxes&ScrollHorizontal != 0, scrollAxes&ScrollVertical != 0
 	const scrollUnbounded = float32(1e6)
-	var contentW, contentH float32
 
-	if n.kind == nodeText {
+	if hdr.Kind == nodeText {
 		textAvailW := max(availW, 0)
 		if wFixed {
 			textAvailW = w
-		} else if maxW < textAvailW {
-			textAvailW = maxW
-		}
-		innerTW := max(textAvailW-insets.Left-insets.Right, 0)
-		wFixedOnly := wFixed && hFixed && (n.parent == 0 || v.nodes.at(int(n.parent)).crossAlign() != AlignBaseline)
-		if !wFixedOnly {
-			mw, mh, tBase := v.measureTextNodeBase(id, innerTW, rtl)
-			if !wFixed {
-				w = mw + insets.Left + insets.Right
-			}
-			if !hFixed {
-				h = mh + insets.Top + insets.Bottom
-			}
-			w, h = clampConstraintSize(w, h, minW, maxW, minH, maxH, aspect, wFixed, hFixed)
-			baseline = insets.Top + tBase
 		} else {
-			w, h = clampConstraintSize(w, h, minW, maxW, minH, maxH, aspect, wFixed, hFixed)
-			innerTW = max(w-insets.Left-insets.Right, 0)
-			}
+			textAvailW = min(textAvailW, maxW)
+		}
+		mw, mh, tBase := v.measureTextNodeBase(id, max(textAvailW-insets.Left-insets.Right, 0), rtl)
+		if !wFixed {
+			w = mw + insets.Left + insets.Right
+		}
+		if !hFixed {
+			h = mh + insets.Top + insets.Bottom
+		}
+		w, h = clampConstraintSize(w, h, minW, maxW, minH, maxH, aspect, wFixed, hFixed)
+		if tBase > 0 {
+			baseline = insets.Top + tBase
 		}
 		contentW, contentH = w, h
 		v.setNodeRectLayout(id, x, y, w, h, markPosDirty)
 	} else {
-			wFixed && hFixed && scrollAxes == 0 && n.firstChild != 0 &&
-			!v.nodeNeedsLayer(id, n) && !v.isPortalNode(id) && n.layoutFlags&(layoutFlagOnLayout|layoutFlagCustom) == 0 &&
-			if !top.invalid && !v.subtreeHasDeferBlocker(id) &&
-				v.isScrollRectOffscreenFrom(top, top.relX+x, top.relY+y, w, h) {
-				v.setNodeRectLayout(id, x, y, w, h, markPosDirty)
-				n = v.nodes.at(int(id))
-				n.dirty &^= nodeDirtyLayout | nodeDirtySubtreeLayout
-				mf := memoValid
-				if forceW {
-					mf |= memoForceW
-				}
-				if forceH {
-					mf |= memoForceH
-				}
-				if rtl {
-					mf |= memoRTL
-				}
-				cl.memoAvailW = availW
-				cl.memoAvailH = availH
-				cl.memoFlags = mf
-				cl.baseline = 0
-				if cl.measIdx != 0 {
-					v.storeMeasureCacheSlot(cl, availW, availH, n.rect[2], n.rect[3], 0, mf)
-				} else {
-					cl.cacheGen = v.layoutGen
-				}
-				return
-			}
-		}
-
-		pushedScroll := false
-			sx, sy := v.nodeScrollOffset(id)
-			vpW, vpH := w, h
-			if !wFixed && scrollH {
-				vpW = 0
-			}
-			if !hFixed && scrollV {
-				vpH = 0
-			}
-				scrollNode: id,
-				axes:       scrollAxes,
-				sx:         sx,
-				sy:         sy,
-				vpW:        vpW,
-				vpH:        vpH,
-			})
-			pushedScroll = true
-			if !top.invalid {
-				if v.isPortalNode(id) || v.nodeInvalidatesScrollWindow(n) {
-					top.invalid = true
-				} else {
-					top.relX += x
-					top.relY += y
-				}
-			}
-			pushedScroll = true
-		}
-
-		hugW := !wFixed
-		hugH := !hFixed
-		availInnerW := max(min(availW, maxW)-insets.Left-insets.Right, 0)
-		availInnerH := max(min(availH, maxH)-insets.Top-insets.Bottom, 0)
-		innerW := max(w-insets.Left-insets.Right, 0)
-		innerH := max(h-insets.Top-insets.Bottom, 0)
+		hugW, hugH := !wFixed, !hFixed
+		innerW, innerH := max(w-insets.Left-insets.Right, 0), max(h-insets.Top-insets.Bottom, 0)
 		if hugW {
-			innerW = availInnerW
+			innerW = max(min(availW, maxW)-insets.Left-insets.Right, 0)
 		}
 		if hugH {
-			innerH = availInnerH
+			innerH = max(min(availH, maxH)-insets.Top-insets.Bottom, 0)
 		}
 		childInnerW, childInnerH := innerW, innerH
 		if scrollH {
@@ -395,48 +309,32 @@ func (v *View) layoutNodeAt(id NodeID, x, y, availW, availH float32, forceW, for
 			childInnerH = scrollUnbounded
 		}
 
-		switch n.kind {
+		var usedW, usedH, childBase float32
+		solved := true
+		switch hdr.Kind {
 		case nodeRow, nodeCol:
-			horizontal := n.kind == nodeRow
-			var usedMain, maxCross, childBase float32
-			usedMain, maxCross, childBase, hasFloat = v.layoutLinear(id, horizontal, rtl, insets, childInnerW, childInnerH, hugW || scrollH, hugH || scrollV)
+			horizontal := hdr.Kind == nodeRow
+			usedMain, maxCross, cb, hf := v.layoutLinear(id, horizontal, rtl, insets, childInnerW, childInnerH, hugW || scrollH, hugH || scrollV)
+			hasFloat, childBase = hf, cb
 			if horizontal {
-				contentW = usedMain + insets.Left + insets.Right
-				contentH = maxCross + insets.Top + insets.Bottom
+				usedW, usedH = usedMain, maxCross
 			} else {
-				contentW = maxCross + insets.Left + insets.Right
-				contentH = usedMain + insets.Top + insets.Bottom
+				usedW, usedH = maxCross, usedMain
 			}
-			if hugW {
-				w = contentW
-			}
-			if hugH {
-				h = contentH
-			}
-			w, h = clampConstraintSize(w, h, minW, maxW, minH, maxH, aspect, wFixed, hFixed)
-			baseline = childBase
-			v.setNodeRectLayout(id, x, y, w, h, markPosDirty)
-
 		case nodeWrap:
-			var usedW, usedH, childBase float32
 			usedW, usedH, childBase, hasFloat = v.layoutWrap(id, rtl, insets, childInnerW, childInnerH, hugW || scrollH, hugH || scrollV)
-			contentW = usedW + insets.Left + insets.Right
-			contentH = usedH + insets.Top + insets.Bottom
-			if hugW {
-				w = contentW
-			}
-			if hugH {
-				h = contentH
-			}
-			w, h = clampConstraintSize(w, h, minW, maxW, minH, maxH, aspect, wFixed, hFixed)
-			baseline = childBase
-			v.setNodeRectLayout(id, x, y, w, h, markPosDirty)
-
 		case nodeGrid:
-			var usedW, usedH, childBase float32
 			usedW, usedH, childBase, hasFloat = v.layoutGrid(id, rtl, insets, childInnerW, childInnerH, hugW || scrollH, hugH || scrollV)
-			contentW = usedW + insets.Left + insets.Right
-			contentH = usedH + insets.Top + insets.Bottom
+		default:
+			if custom := v.customs[id]; st.HasCustom && custom != nil {
+				usedW, usedH, childBase, hasFloat = v.layoutCustom(id, custom, rtl, insets, childInnerW, childInnerH, hugW || scrollH, hugH || scrollV, false)
+			} else {
+				solved = false
+				contentW, contentH, baseline, hasFloat = v.layoutBoxOrStack(id, x, y, &w, &h, minW, maxW, minH, maxH, aspect, wFixed, hFixed, forceW, forceH, scrollH, scrollV, rtl, insets, childInnerW, childInnerH, markPosDirty)
+			}
+		}
+		if solved {
+			contentW, contentH = usedW+insets.Left+insets.Right, usedH+insets.Top+insets.Bottom
 			if hugW {
 				w = contentW
 			}
@@ -446,183 +344,136 @@ func (v *View) layoutNodeAt(id NodeID, x, y, availW, availH float32, forceW, for
 			w, h = clampConstraintSize(w, h, minW, maxW, minH, maxH, aspect, wFixed, hFixed)
 			baseline = childBase
 			v.setNodeRectLayout(id, x, y, w, h, markPosDirty)
-
-		default: // nodeBox, nodeZStack, nodeScope, nodeSpacer
-					var usedW, usedH, childBase float32
-					usedW, usedH, childBase, hasFloat = v.layoutCustom(id, custom, rtl, insets, childInnerW, childInnerH, hugW || scrollH, hugH || scrollV, false)
-					contentW = usedW + insets.Left + insets.Right
-					contentH = usedH + insets.Top + insets.Bottom
-					if hugW {
-						w = contentW
-					}
-					if hugH {
-						h = contentH
-					}
-					w, h = clampConstraintSize(w, h, minW, maxW, minH, maxH, aspect, wFixed, hFixed)
-					baseline = childBase
-					v.setNodeRectLayout(id, x, y, w, h, markPosDirty)
-					break
-				}
-			}
-			maxR, maxB := insets.Left, insets.Top
-			isScope := n.kind == nodeScope
-			alignBox := n.kind == nodeZStack || n.kind == nodeBox
-			crossAl := n.crossAlign()
-			mainAl := n.mainAlign()
-			firstBase := float32(-1)
-			scratchBase := len(v.layoutChildScratch)
-			for ch := n.firstChild; ch != 0; ch = v.nodes.at(int(ch)).nextSibling {
-				cn := v.nodes.at(int(ch))
-				if cn.isCollapsed() || v.isTransparentEmptyScope(ch) {
-					v.layoutNodeAt(ch, insets.Left, insets.Top, 0, 0, true, true, true, rtl)
-					continue
-				}
-				if v.isEffectiveFloat(ch) {
-					hasFloat = true
-					continue
-				}
-				effW := v.effectiveAxis(ch, 0)
-				effH := v.effectiveAxis(ch, 1)
-				cfw := (!scrollH && effW.Kind == SizeFill) || (isScope && forceW && (effW.Kind == SizeAuto || effW.Kind == SizeFill))
-				cfh := (!scrollV && effH.Kind == SizeFill) || (isScope && forceH && (effH.Kind == SizeAuto || effH.Kind == SizeFill))
-				markPos := !alignBox || cn.flags&nodeFlagExplicitPos != 0
-				px, py := cn.rect[0], cn.rect[1]
-				v.layoutNodeAt(ch, insets.Left, insets.Top, childInnerW, childInnerH, cfw, cfh, markPos, rtl)
-				if alignBox && !markPos {
-					v.layoutChildScratch = append(v.layoutChildScratch, layoutChildItem{id: ch, x: px, y: py})
-				}
-				cr := v.nodes.at(int(ch)).rect
-				if cr[0]+cr[2] > maxR {
-					maxR = cr[0] + cr[2]
-				}
-				if cr[1]+cr[3] > maxB {
-					maxB = cr[1] + cr[3]
-				}
-				if firstBase < 0 {
-					if cb := v.nodeBaseline(ch); cb > 0 {
-						firstBase = cr[1] + cb
-					}
-				}
-			}
-			contentW = maxR + insets.Right
-			contentH = maxB + insets.Bottom
-			if hugW {
-				w = contentW
-			}
-			if hugH {
-				h = contentH
-			}
-			w, h = clampConstraintSize(w, h, minW, maxW, minH, maxH, aspect, wFixed, hFixed)
-
-			// Align non-float children within final inner bounds for Box/ZStack when Align/AlignSelf is set.
-			finInnerW := max(w-insets.Left-insets.Right, 0)
-			finInnerH := max(h-insets.Top-insets.Bottom, 0)
-			if alignBox {
-				boxItems := v.layoutChildScratch[scratchBase:]
-				firstBase = -1
-				for i := range boxItems {
-					it := &boxItems[i]
-					ch := it.id
-					cn := v.nodes.at(int(ch))
-					axH := mainAl
-					axV := crossAl
-					if sa, ok := cn.alignSelf(); ok {
-						axH = sa
-						axV = sa
-					}
-					axH = flipRTLAlign(axH, rtl)
-					nx := insets.Left + crossAlignOffset(axH, cn.rect[2], finInnerW)
-					ny := insets.Top + crossAlignOffset(axV, cn.rect[3], finInnerH)
-					cn.rect[0] = nx
-					cn.rect[1] = ny
-					if firstBase < 0 {
-						if cb := v.nodeBaseline(ch); cb > 0 {
-							firstBase = ny + cb
-						}
-					}
-					if markPosDirty || nx != it.x || ny != it.y {
-					}
-				}
-				v.layoutChildScratch = v.layoutChildScratch[:scratchBase]
-			}
-			if firstBase >= 0 {
-				baseline = firstBase
-			}
-			v.setNodeRectLayout(id, x, y, w, h, markPosDirty)
-		}
-		if pushedScroll {
 		}
 	}
 
 	if hasFloat {
-		v.layoutFloats(id, n.rect[2], n.rect[3], rtl)
+		v.layoutFloats(id, v.boxes[id].Rect[2], v.boxes[id].Rect[3], rtl)
 	}
+	box := &v.boxes[id]
+	box.ContentW, box.ContentH, box.Baseline = max(contentW, box.Rect[2]), max(contentH, box.Rect[3]), baseline
 	if scrollAxes != 0 {
-		v.syncScrollLayoutState(id, max(contentW, n.rect[2]), max(contentH, n.rect[3]), n.rect[2], n.rect[3])
+		v.syncScrollLayoutExtents(id, box.ContentW, box.ContentH, box.Rect[2], box.Rect[3])
 	}
 
-	n = v.nodes.at(int(id))
-	n.dirty &^= nodeDirtyLayout | nodeDirtySubtreeLayout
-		n.flags&nodeFlagRelayoutBound != 0 || (n.kind != nodeText && baseline > 0) ||
-		(wasClean && v.layoutGen > 1 && n.firstChild != 0)
-	if needMemo {
-		mf := memoValid
-		if forceW {
-			mf |= memoForceW
+	v.headers[id].Dirty &^= nodeDirtyLayout | nodeDirtySubtreeLayout | nodeDirtyCacheCleared
+	var mf uint8 = memoValid
+	if forceW {
+		mf |= memoForceW
+	}
+	if forceH {
+		mf |= memoForceH
+	}
+	if rtl {
+		mf |= memoRTL
+	}
+	v.caches[id] = measureCacheSlot{availW: availW, availH: availH, outW: box.Rect[2], outH: box.Rect[3], baseline: baseline, flags: mf}
+}
+
+func (v *View) layoutBoxOrStack(
+	id NodeID, x, y float32, w, h *float32,
+	minW, maxW, minH, maxH, aspect float32,
+	wFixed, hFixed, forceW, forceH, scrollH, scrollV, rtl bool,
+	insets Edge, childInnerW, childInnerH float32, markPosDirty bool,
+) (contentW, contentH, baseline float32, hasFloat bool) {
+	hdr := &v.headers[id]
+	st := &v.styles[id]
+	maxR, maxB := insets.Left, insets.Top
+	isScope := hdr.Kind == nodeScope
+	alignBox := hdr.Kind == nodeZStack || hdr.Kind == nodeBox
+	crossAl, mainAl := st.CrossAlign, st.MainAlign
+	firstBase := float32(-1)
+	scratchBase := len(v.layoutChildScratch)
+
+	for ch := hdr.FirstChild; ch != 0; ch = v.headers[ch].NextSibling {
+		chHdr := &v.headers[ch]
+		if chHdr.Flags&nodeFlagCollapsed != 0 || v.isTransparentEmptyScope(ch) {
+			v.layoutNodeAt(ch, insets.Left, insets.Top, 0, 0, true, true, true, rtl)
+			continue
 		}
-		if forceH {
-			mf |= memoForceH
+		if v.isEffectiveFloat(ch) {
+			hasFloat = true
+			continue
 		}
-		if rtl {
-			mf |= memoRTL
+		effW, effH := v.effectiveAxis(ch, 0), v.effectiveAxis(ch, 1)
+		cfw := (!scrollH && effW.Kind == SizeFill) || (isScope && forceW && (effW.Kind == SizeAuto || effW.Kind == SizeFill))
+		cfh := (!scrollV && effH.Kind == SizeFill) || (isScope && forceH && (effH.Kind == SizeAuto || effH.Kind == SizeFill))
+		markPos := !alignBox || chHdr.Flags&nodeFlagExplicitPos != 0
+		v.layoutNodeAt(ch, insets.Left, insets.Top, childInnerW, childInnerH, cfw, cfh, markPos, rtl)
+		cr := v.boxes[ch].Rect
+		if alignBox && !markPos {
+			v.layoutChildScratch = append(v.layoutChildScratch, layoutChildItem{id: ch, x: cr[0], y: cr[1]})
 		}
-		cl.memoAvailW = availW
-		cl.memoAvailH = availH
-		cl.memoFlags = mf
-		cl.baseline = baseline
-		if wFixed && hFixed && scrollAxes == 0 && n.kind != nodeText && n.firstChild != 0 {
-		}
-		if cl.measIdx != 0 {
-			v.storeMeasureCacheSlot(cl, availW, availH, n.rect[2], n.rect[3], baseline, mf)
-		} else {
-			cl.cacheGen = v.layoutGen
+		maxR, maxB = max(maxR, cr[0]+cr[2]), max(maxB, cr[1]+cr[3])
+		if firstBase < 0 {
+			if cb := v.nodeBaseline(ch); cb > 0 {
+				firstBase = cr[1] + cb
+			}
 		}
 	}
+
+	contentW, contentH = maxR+insets.Right, maxB+insets.Bottom
+	if !wFixed {
+		*w = contentW
+	}
+	if !hFixed {
+		*h = contentH
+	}
+	*w, *h = clampConstraintSize(*w, *h, minW, maxW, minH, maxH, aspect, wFixed, hFixed)
+
+	if alignBox {
+		finInnerW := max(*w-insets.Left-insets.Right, 0)
+		finInnerH := max(*h-insets.Top-insets.Bottom, 0)
+		boxItems := v.layoutChildScratch[scratchBase:]
+		firstBase = -1
+		for i := range boxItems {
+			ch := boxItems[i].id
+			cst := &v.styles[ch]
+			axH, axV := mainAl, crossAl
+			if cst.HasAlignSelf {
+				axH, axV = cst.AlignSelf, cst.AlignSelf
+			}
+			axH = flipRTLAlign(axH, rtl)
+			cr := &v.boxes[ch].Rect
+			cr[0] = insets.Left + crossAlignOffset(axH, cr[2], finInnerW)
+			cr[1] = insets.Top + crossAlignOffset(axV, cr[3], finInnerH)
+			if firstBase < 0 {
+				if cb := v.nodeBaseline(ch); cb > 0 {
+					firstBase = cr[1] + cb
+				}
+			}
+		}
+		v.layoutChildScratch = v.layoutChildScratch[:scratchBase]
+	}
+	if firstBase >= 0 {
+		baseline = firstBase
+	}
+	v.setNodeRectLayout(id, x, y, *w, *h, markPosDirty)
+	return contentW, contentH, baseline, hasFloat
 }
 
 func (v *View) nodeBaseline(id NodeID) float32 {
-	n := v.nodes.at(int(id))
-		if b > 0 {
-				b += v.nodeContentInsets(id, v.effectiveDir(id) == DirRTL).Top
-			}
-			return b
-		}
+	if id == 0 || int(id) >= len(v.boxes) {
 		return 0
 	}
-			return b
-		}
-	}
-	return 0
+	return v.boxes[id].Baseline
 }
 
 func (v *View) isEffectiveFloat(id NodeID) bool {
-	if id == 0 || int(id) >= v.nodes.len() {
+	if id == 0 || int(id) >= len(v.headers) {
 		return false
 	}
-	n := v.nodes.at(int(id))
-	if n.isFloat() {
+	hdr := &v.headers[id]
+	if hdr.Flags&nodeFlagFloat != 0 {
 		return true
 	}
-	if n.kind != nodeScope || n.firstChild == 0 {
-		return false
-	}
-	return v.isScopeAllFloat(id)
+	return hdr.Kind == nodeScope && hdr.FirstChild != 0 && v.isScopeAllFloat(id)
 }
 
 func (v *View) isScopeAllFloat(id NodeID) bool {
 	hasFloatChild := false
-	for ch := v.nodes.at(int(id)).firstChild; ch != 0; ch = v.nodes.at(int(ch)).nextSibling {
-		if v.nodes.at(int(ch)).isCollapsed() {
+	for ch := v.headers[id].FirstChild; ch != 0; ch = v.headers[ch].NextSibling {
+		if v.headers[ch].Flags&nodeFlagCollapsed != 0 {
 			continue
 		}
 		if !v.isEffectiveFloat(ch) {
@@ -634,24 +485,19 @@ func (v *View) isScopeAllFloat(id NodeID) bool {
 }
 
 func (v *View) isTransparentEmptyScope(id NodeID) bool {
-	if id == 0 || int(id) >= v.nodes.len() {
+	if id == 0 || int(id) >= len(v.headers) {
 		return false
 	}
-	n := v.nodes.at(int(id))
-	if n.kind != nodeScope || n.isCollapsed() {
+	hdr, st := &v.headers[id], &v.styles[id]
+	if hdr.Kind != nodeScope || hdr.Flags&nodeFlagCollapsed != 0 ||
+		st.W.Kind != SizeAuto || st.H.Kind != SizeAuto ||
+		st.Pad != (Edge{}) || v.visuals[id].HasBorder || hasSizeLimits(st) ||
+		st.HasScroll || st.HasCustom || st.HasOnLayout ||
+		hdr.Flags&(nodeFlagPortal|nodeFlagAnchor|nodeFlagFloat) != 0 {
 		return false
 	}
-	if n.sizeAt(0).Kind != SizeAuto || n.sizeAt(1).Kind != SizeAuto {
-		return false
-	}
-		return false
-	}
-		if cl.pad != (Edge{}) || cl.extraIdx != 0 || cl.scrollIdx != 0 || cl.gridIdx != 0 || cl.anchorIdx != 0 || cl.hookIdx != 0 {
-			return false
-		}
-	}
-	for ch := n.firstChild; ch != 0; ch = v.nodes.at(int(ch)).nextSibling {
-		if !v.nodes.at(int(ch)).isCollapsed() && !v.isTransparentEmptyScope(ch) {
+	for ch := hdr.FirstChild; ch != 0; ch = v.headers[ch].NextSibling {
+		if v.headers[ch].Flags&nodeFlagCollapsed == 0 && !v.isTransparentEmptyScope(ch) {
 			return false
 		}
 	}
@@ -659,9 +505,12 @@ func (v *View) isTransparentEmptyScope(id NodeID) bool {
 }
 
 func (v *View) effectiveAxis(id NodeID, axis int) Size {
-	n := v.nodes.at(int(id))
-	sz := n.sizeAt(axis)
-	if sz.Kind != SizeAuto || n.kind != nodeScope {
+	st := &v.styles[id]
+	sz := st.W
+	if axis == 1 {
+		sz = st.H
+	}
+	if sz.Kind != SizeAuto || v.headers[id].Kind != nodeScope {
 		return sz
 	}
 	return v.effectiveAxisSlow(id, axis)
@@ -669,43 +518,28 @@ func (v *View) effectiveAxis(id NodeID, axis int) Size {
 
 func (v *View) effectiveAxisSlow(cur NodeID, axis int) Size {
 	for cur != 0 {
-		n := v.nodes.at(int(cur))
-		sz := n.sizeAt(axis)
-		if sz.Kind != SizeAuto || n.kind != nodeScope || n.firstChild == 0 || v.nodes.at(int(n.firstChild)).nextSibling != 0 {
+		st, hdr := &v.styles[cur], &v.headers[cur]
+		sz := st.W
+		if axis == 1 {
+			sz = st.H
+		}
+		if sz.Kind != SizeAuto || hdr.Kind != nodeScope || hdr.FirstChild == 0 || v.headers[hdr.FirstChild].NextSibling != 0 {
 			return sz
 		}
-		cur = n.firstChild
+		cur = hdr.FirstChild
 	}
 	return Size{}
 }
 
-func (v *View) nodeShrinkWeight(id NodeID) float32 {
-	n := v.nodes.at(int(id))
-	if s, ok := n.shrinkInline(); ok {
-		return s
+func (v *View) effectiveShrinkWeight(id NodeID, horizontal bool) float32 {
+	st := &v.styles[id]
+	if st.HasShrink {
+		return max(st.Shrink, 0)
 	}
-			if ex.flags&extraFlagShrink != 0 {
-				return ex.shrink
-			}
+	if horizontal && v.headers[id].Kind == nodeText {
+		if tx := v.texts[id]; tx != nil && (tx.opts.Truncate != TruncateNone || (tx.opts.MaxLines > 0 && tx.opts.Ellipsis != "")) {
+			return 1
 		}
-	}
-	return 0
-}
-
-// effectiveShrinkWeight returns the flex shrink weight of ch along the parent's main axis.
-// Truncating text nodes default to shrink weight 1 in horizontal rows unless the caller
-// explicitly set Shrink(0) (sizeFlagShrinkExplicit0) or another shrink weight.
-	bits := cn.sizeKinds & sizeFlagShrinkExplicit0
-	switch bits {
-	case sizeFlagShrink1:
-		return 1
-	case sizeFlagShrinkExplicit0:
-		return 0
-	case sizeFlagHasExtraShrink:
-		return v.nodeShrinkWeight(id)
-	}
-	if horizontal && cn.textTruncates() {
-		return 1
 	}
 	return 0
 }
@@ -722,8 +556,6 @@ func resolveAxis(sz Size, avail float32, forceFill bool) float32 {
 		if forceFill {
 			return max(avail, 0)
 		}
-		return 0
-	default:
-		return 0
 	}
+	return 0
 }

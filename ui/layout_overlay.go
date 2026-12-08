@@ -1,12 +1,14 @@
 package ui
 
-import "fmt"
-
 func (v *View) layoutFloats(parent NodeID, parentW, parentH float32, rtl bool) {
-	mainAl := v.nodes.at(int(parent)).mainAlign()
-	crossAl := v.nodes.at(int(parent)).crossAlign()
+	pSt := &v.styles[parent]
+	mainAl, crossAl := pSt.MainAlign, pSt.CrossAlign
 
-	vpW, vpH := v.lastLayoutW, v.lastLayoutH
+	vpW, vpH := float32(v.lastResizeVP.W), float32(v.lastResizeVP.H)
+	if vpW <= 0 && v.surf != nil {
+		vp := v.surf.DIPViewport()
+		vpW, vpH = float32(vp.W), float32(vp.H)
+	}
 	if vpW <= 0 {
 		vpW = parentW
 	}
@@ -14,113 +16,77 @@ func (v *View) layoutFloats(parent NodeID, parentW, parentH float32, rtl bool) {
 		vpH = parentH
 	}
 
-	for ch := v.nodes.at(int(parent)).firstChild; ch != 0; ch = v.nodes.at(int(ch)).nextSibling {
-		cn := v.nodes.at(int(ch))
-		if !cn.isFloat() {
-			if cn.kind == nodeScope && !cn.isCollapsed() && v.isEffectiveFloat(ch) {
-				prevRect := cn.rect
+	for ch := v.headers[parent].FirstChild; ch != 0; ch = v.headers[ch].NextSibling {
+		chHdr := &v.headers[ch]
+		if chHdr.Flags&nodeFlagFloat == 0 {
+			if chHdr.Kind == nodeScope && chHdr.Flags&nodeFlagCollapsed == 0 && v.isEffectiveFloat(ch) {
 				v.layoutNodeAt(ch, 0, 0, parentW, parentH, true, true, false, rtl)
-				cn = v.nodes.at(int(ch))
-				if cn.rect != prevRect {
-				}
 			}
 			continue
 		}
-		if cn.isCollapsed() {
+		if chHdr.Flags&nodeFlagCollapsed != 0 {
 			v.layoutNodeAt(ch, 0, 0, 0, 0, true, true, true, rtl)
 			continue
 		}
-
-			// Anchor-positioned float measures against viewport bounds; resolveAnchors places it.
-			prevX, prevY := cn.rect[0], cn.rect[1]
-			v.layoutNodeAt(ch, prevX, prevY, vpW, vpH, false, false, false, rtl)
+		if chHdr.Flags&nodeFlagAnchor != 0 {
+			v.layoutNodeAt(ch, v.boxes[ch].Rect[0], v.boxes[ch].Rect[1], vpW, vpH, false, false, false, rtl)
 			continue
 		}
 
-		var hasT, hasR, hasB, hasL bool
-		var inT, inR, inB, inL float32
-		if clIdx != 0 {
-				hasT = ex.flags&extraFlagInsetTop != 0
-				hasR = ex.flags&extraFlagInsetRight != 0
-				hasB = ex.flags&extraFlagInsetBottom != 0
-				hasL = ex.flags&extraFlagInsetLeft != 0
-				inT, inR, inB, inL = ex.inset.Top, ex.inset.Right, ex.inset.Bottom, ex.inset.Left
-			}
-		}
+		chSt := &v.styles[ch]
+		m := chSt.InsetMask
+		hasT, hasR, hasB, hasL := m&1 != 0, m&2 != 0, m&4 != 0, m&8 != 0
+		inT, inR, inB, inL := chSt.Inset.Top, chSt.Inset.Right, chSt.Inset.Bottom, chSt.Inset.Left
 
-		availW := max(parentW-inL-inR, 0)
-		availH := max(parentH-inT-inB, 0)
-		stretchW := hasL && hasR
-		stretchH := hasT && hasB
 		boxW, boxH := parentW, parentH
-		offX, offY := float32(0), float32(0)
-		isPortalFloat := len(v.portalStack) > 0 && v.isPortalNode(ch) && (hasT || hasR || hasB || hasL)
-		if isPortalFloat {
+		var offX, offY float32
+		if chHdr.Flags&nodeFlagPortal != 0 && (hasT || hasR || hasB || hasL) {
 			boxW, boxH = vpW, vpH
 			pwx, pwy := v.nodeWorldOrigin(parent)
 			offX, offY = -pwx, -pwy
-			availW = max(vpW-inL-inR, 0)
-			availH = max(vpH-inT-inB, 0)
 		}
-		if !hasL && !hasR {
-			availW = boxW
+		availW, availH := boxW, boxH
+		if hasL || hasR {
+			availW = max(boxW-inL-inR, 0)
 		}
-		if !hasT && !hasB {
-			availH = boxH
+		if hasT || hasB {
+			availH = max(boxH-inT-inB, 0)
 		}
 
-		prevRect := cn.rect
-		v.layoutNodeAt(ch, 0, 0, availW, availH, stretchW, stretchH, false, rtl)
-		cn = v.nodes.at(int(ch))
-		cw, chSz := cn.rect[2], cn.rect[3]
+		v.layoutNodeAt(ch, 0, 0, availW, availH, hasL && hasR, hasT && hasB, false, rtl)
+		chSt = &v.styles[ch]
+		cw, chSz := v.boxes[ch].Rect[2], v.boxes[ch].Rect[3]
 
 		var fx, fy float32
 		if hasL {
 			fx = offX + inL
 		} else if hasR {
 			fx = offX + boxW - inR - cw
+		} else if v.headers[ch].Flags&nodeFlagExplicitPos != 0 {
+			fx = v.boxes[ch].Rect[0]
 		} else {
 			axH := mainAl
-			if sa, ok := cn.alignSelf(); ok {
-				axH = sa
+			if chSt.HasAlignSelf {
+				axH = chSt.AlignSelf
 			}
-			if rtl {
-				switch axH {
-				case AlignStart:
-					axH = AlignEnd
-				case AlignEnd:
-					axH = AlignStart
-				}
-			}
-			switch axH {
-			case AlignCenter:
-				fx = (parentW - cw) * 0.5
-			case AlignEnd:
-				fx = parentW - cw
-			}
+			fx = crossAlignOffset(flipRTLAlign(axH, rtl), cw, parentW)
 		}
 
 		if hasT {
 			fy = offY + inT
 		} else if hasB {
 			fy = offY + boxH - inB - chSz
+		} else if v.headers[ch].Flags&nodeFlagExplicitPos != 0 {
+			fy = v.boxes[ch].Rect[1]
 		} else {
 			axV := crossAl
-			if sa, ok := cn.alignSelf(); ok {
-				axV = sa
+			if chSt.HasAlignSelf {
+				axV = chSt.AlignSelf
 			}
-			switch axV {
-			case AlignCenter:
-				fy = (parentH - chSz) * 0.5
-			case AlignEnd:
-				fy = parentH - chSz
-			}
+			fy = crossAlignOffset(axV, chSz, parentH)
 		}
 
-		cn.rect[0] = fx
-		cn.rect[1] = fy
-		if cn.rect != prevRect {
-		}
+		v.boxes[ch].Rect[0], v.boxes[ch].Rect[1] = fx, fy
 	}
 }
 
@@ -132,10 +98,9 @@ func computeAnchorWorldPos(side AnchorSide, align AnchorAlign, tx, ty, tw, th, a
 		wx = tx - aw - off
 	case AnchorRight:
 		wx = tx + tw + off
-	default: // AnchorBottom
+	default:
 		wy = ty + th + off
 	}
-
 	if side == AnchorLeft || side == AnchorRight {
 		switch align {
 		case AnchorCenter:
@@ -145,26 +110,24 @@ func computeAnchorWorldPos(side AnchorSide, align AnchorAlign, tx, ty, tw, th, a
 		default:
 			wy = ty + crossOff
 		}
-	} else {
-		effAlign := align
-		effCross := crossOff
-		if rtl {
-			effCross = -crossOff
-			switch align {
-			case AnchorStart:
-				effAlign = AnchorEnd
-			case AnchorEnd:
-				effAlign = AnchorStart
-			}
+		return wx, wy
+	}
+	effAlign, effCross := align, crossOff
+	if rtl {
+		effCross = -crossOff
+		if align == AnchorStart {
+			effAlign = AnchorEnd
+		} else if align == AnchorEnd {
+			effAlign = AnchorStart
 		}
-		switch effAlign {
-		case AnchorCenter:
-			wx = tx + (tw-aw)*0.5 + effCross
-		case AnchorEnd:
-			wx = tx + tw - aw + effCross
-		default:
-			wx = tx + effCross
-		}
+	}
+	switch effAlign {
+	case AnchorCenter:
+		wx = tx + (tw-aw)*0.5 + effCross
+	case AnchorEnd:
+		wx = tx + tw - aw + effCross
+	default:
+		wx = tx + effCross
 	}
 	return wx, wy
 }
@@ -177,71 +140,70 @@ func anchorAxisOverflow(side AnchorSide, wx, wy, aw, ah, m, vpW, vpH float32) fl
 }
 
 func oppositeAnchorSide(side AnchorSide) AnchorSide {
-	switch side {
-	case AnchorBottom:
-		return AnchorTop
-	case AnchorTop:
-		return AnchorBottom
-	case AnchorLeft:
-		return AnchorRight
-	case AnchorRight:
-		return AnchorLeft
-	default:
+	if side == AnchorBottom {
 		return AnchorTop
 	}
+	if side == AnchorTop {
+		return AnchorBottom
+	}
+	if side == AnchorLeft {
+		return AnchorRight
+	}
+	if side == AnchorRight {
+		return AnchorLeft
+	}
+	return AnchorTop
 }
 
 func (v *View) nodeWorldOrigin(id NodeID) (wx, wy float32) {
-	for cur := id; cur != 0 && int(cur) < v.nodes.len(); cur = v.nodes.at(int(cur)).parent {
-		wx += v.nodes.at(int(cur)).rect[0]
-		wy += v.nodes.at(int(cur)).rect[1]
-		if p := v.nodes.at(int(cur)).parent; p != 0 && !v.isPortalNode(cur) && v.nodes.at(int(p)).layoutFlags&layoutFlagScroll != 0 {
-			sx, sy := v.nodeScrollOffset(p)
-			wx -= sx
-			wy -= sy
+	for cur := id; cur != 0 && int(cur) < len(v.headers); cur = v.headers[cur].Parent {
+		wx += v.boxes[cur].Rect[0]
+		wy += v.boxes[cur].Rect[1]
+		if p := v.headers[cur].Parent; p != 0 && int(p) < len(v.headers) &&
+			v.headers[cur].Flags&nodeFlagPortal == 0 && v.styles[p].HasScroll {
+			sx, sy := v.scrollOffsetForLayout(p)
+			wx, wy = wx-sx, wy-sy
 		}
 	}
 	return wx, wy
 }
 
-
+func (v *View) resolveAnchors(vpW, vpH float32) {
+	for aid, anc := range v.anchors {
+		if aid == 0 || int(aid) >= len(v.headers) || !v.headers[aid].isAlive() ||
+			v.headers[aid].Flags&nodeFlagCollapsed != 0 || anc.target == nil {
+			continue
+		}
+		tid := anc.target.nodeID()
+		if tid == 0 || int(tid) >= len(v.headers) || !v.headers[tid].isAlive() || v.headers[tid].Flags&nodeFlagCollapsed != 0 {
+			continue
+		}
 		tx, ty := v.nodeWorldOrigin(tid)
-		tw, th := v.nodes.at(int(tid)).rect[2], v.nodes.at(int(tid)).rect[3]
-		aw, ah := v.nodes.at(int(aid)).rect[2], v.nodes.at(int(aid)).rect[3]
-
+		tw, th := v.boxes[tid].Rect[2], v.boxes[tid].Rect[3]
+		aw, ah := v.boxes[aid].Rect[2], v.boxes[aid].Rect[3]
 		rtl := v.effectiveDir(aid) == DirRTL
-		if !rtl && v.nodes.at(int(aid)).dir() == DirAuto && v.isPortalNode(aid) {
+		if !rtl && v.headers[aid].Dir == DirAuto && v.headers[aid].Flags&nodeFlagPortal != 0 {
 			rtl = v.effectiveDir(tid) == DirRTL
 		}
-		wx, wy := computeAnchorWorldPos(anc.side, anc.align, tx, ty, tw, th, aw, ah, anc.offset, anc.crossOffset, rtl)
-		m := max(anc.margin, 0)
-		if anc.flags&anchorFlagNoFlip == 0 {
-			over := anchorAxisOverflow(anc.side, wx, wy, aw, ah, m, vpW, vpH)
-			if over > 0 {
-				opp := oppositeAnchorSide(anc.side)
-				ox, oy := computeAnchorWorldPos(opp, anc.align, tx, ty, tw, th, aw, ah, anc.offset, anc.crossOffset, rtl)
+		wx, wy := computeAnchorWorldPos(anc.opts.Side, anc.opts.Align, tx, ty, tw, th, aw, ah, anc.opts.Offset, anc.opts.CrossOffset, rtl)
+		m := max(anc.opts.Margin, 0)
+		if !anc.opts.NoFlip {
+			if over := anchorAxisOverflow(anc.opts.Side, wx, wy, aw, ah, m, vpW, vpH); over > 0 {
+				opp := oppositeAnchorSide(anc.opts.Side)
+				ox, oy := computeAnchorWorldPos(opp, anc.opts.Align, tx, ty, tw, th, aw, ah, anc.opts.Offset, anc.opts.CrossOffset, rtl)
 				if anchorAxisOverflow(opp, ox, oy, aw, ah, m, vpW, vpH) < over {
 					wx, wy = ox, oy
 				}
 			}
 		}
-		if anc.flags&anchorFlagNoClamp == 0 {
-			maxX := max(vpW-m-aw, m)
-			maxY := max(vpH-m-ah, m)
-			wx = min(max(wx, m), maxX)
-			wy = min(max(wy, m), maxY)
+		if !anc.opts.NoClamp {
+			wx = min(max(wx, m), max(vpW-m-aw, m))
+			wy = min(max(wy, m), max(vpH-m-ah, m))
 		}
-
 		var px0, py0 float32
-		if p := v.nodes.at(int(aid)).parent; p != 0 {
+		if p := v.headers[aid].Parent; p != 0 {
 			px0, py0 = v.nodeWorldOrigin(p)
 		}
-		nx := wx - px0
-		ny := wy - py0
-		an := v.nodes.at(int(aid))
-		if an.rect[0] != nx || an.rect[1] != ny {
-			an.rect[0] = nx
-			an.rect[1] = ny
-		}
+		v.boxes[aid].Rect[0], v.boxes[aid].Rect[1] = wx-px0, wy-py0
 	}
 }

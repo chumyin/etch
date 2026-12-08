@@ -29,37 +29,16 @@ type gridItemState struct {
 	sizeChanged bool
 }
 
-	if g == nil {
-		return nil
-	}
-	if isRow {
-		if g.rowLen == 0 {
-			return nil
-		}
-		return v.gridTracks[g.rowOff : g.rowOff+uint32(g.rowLen)]
-	}
-	if g.colLen == 0 {
-		return nil
-	}
-	return v.gridTracks[g.colOff : g.colOff+uint32(g.colLen)]
-}
-
 func (v *View) gridCellPlacement(ch NodeID) (colStart, rowStart, colSpan, rowSpan uint16) {
-	colSpan = 1
-	rowSpan = 1
-	if clIdx == 0 {
-		return 0, 0, 1, 1
+	st := &v.styles[ch]
+	colSpan, rowSpan = max(st.GridColSpan, 1), max(st.GridRowSpan, 1)
+	if st.GridColStart > 0 {
+		colStart = uint16(st.GridColStart)
 	}
-	if exIdx == 0 {
-		return 0, 0, 1, 1
+	if st.GridRowStart > 0 {
+		rowStart = uint16(st.GridRowStart)
 	}
-	if ex.gridColSpan > 1 {
-		colSpan = ex.gridColSpan
-	}
-	if ex.gridRowSpan > 1 {
-		rowSpan = ex.gridRowSpan
-	}
-	return ex.gridColStart, ex.gridRowStart, colSpan, rowSpan
+	return colStart, rowStart, colSpan, rowSpan
 }
 
 func gridOccBitIdx(col, row, fixedDim int, colMajor bool) int {
@@ -71,10 +50,8 @@ func gridOccBitIdx(col, row, fixedDim int, colMajor bool) int {
 
 func (v *View) ensureGridOccBits(occBase, maxBit int) {
 	needWords := (maxBit + 64) / 64
-	haveWords := len(v.gridOccScratch) - occBase
-	for haveWords < needWords {
+	for len(v.gridOccScratch)-occBase < needWords {
 		v.gridOccScratch = append(v.gridOccScratch, 0)
-		haveWords++
 	}
 }
 
@@ -92,11 +69,9 @@ func (v *View) gridOccFree(occBase, col, row, colSpan, rowSpan, fixedDim int, co
 }
 
 func (v *View) gridOccMark(occBase, col, row, colSpan, rowSpan, fixedDim int, colMajor bool) {
-	var maxBit int
+	maxBit := (row+rowSpan-1)*fixedDim + (col + colSpan - 1)
 	if colMajor {
 		maxBit = (col+colSpan-1)*fixedDim + (row + rowSpan - 1)
-	} else {
-		maxBit = (row+rowSpan-1)*fixedDim + (col + colSpan - 1)
 	}
 	v.ensureGridOccBits(occBase, maxBit)
 	for dr := range rowSpan {
@@ -113,15 +88,12 @@ func makeGridTrackState(t Track) gridTrackState {
 		fv := max(t.Min, 0)
 		return gridTrackState{kind: TrackKindFixed, minVal: fv, maxVal: fv, size: fv}
 	case TrackKindFr:
-		fr := max(t.Min, 0)
-		return gridTrackState{kind: TrackKindFr, maxVal: math.MaxFloat32, fr: fr}
+		return gridTrackState{kind: TrackKindFr, maxVal: math.MaxFloat32, fr: max(t.Min, 0)}
 	case TrackKindFitContent:
-		lim := max(t.Max, 0)
-		return gridTrackState{kind: TrackKindFitContent, maxVal: 0, fitLimit: lim}
+		return gridTrackState{kind: TrackKindFitContent, fitLimit: max(t.Max, 0)}
 	case TrackKindMinMax:
 		mn := max(t.Min, 0)
-		mx := max(t.Max, mn)
-		return gridTrackState{kind: TrackKindMinMax, minVal: mn, maxVal: mx}
+		return gridTrackState{kind: TrackKindMinMax, minVal: mn, maxVal: max(t.Max, mn)}
 	default:
 		return gridTrackState{kind: t.Kind}
 	}
@@ -159,49 +131,38 @@ func distributeSpanDeficit(tracks []gridTrackState, start, span int, gap, want f
 	share := rem / float32(flexCount)
 	for i := start; i < start+span; i++ {
 		tr := &tracks[i]
-		if tr.kind == TrackKindFixed {
+		switch tr.kind {
+		case TrackKindFixed:
 			continue
-		}
-		if tr.kind == TrackKindMinMax {
-			add := min(share, max(tr.maxVal-tr.minVal, 0))
-			tr.minVal += add
-			continue
-		}
-		if tr.kind == TrackKindFitContent {
-			add := min(share, max(tr.fitLimit-tr.minVal, 0))
-			tr.minVal += add
-			if tr.minVal > tr.maxVal {
-				tr.maxVal = tr.minVal
+		case TrackKindMinMax:
+			tr.minVal += min(share, max(tr.maxVal-tr.minVal, 0))
+		case TrackKindFitContent:
+			tr.minVal += min(share, max(tr.fitLimit-tr.minVal, 0))
+			tr.maxVal = max(tr.maxVal, tr.minVal)
+		default:
+			tr.minVal += share
+			if tr.kind != TrackKindFr {
+				tr.maxVal = max(tr.maxVal, tr.minVal)
 			}
-			continue
-		}
-		tr.minVal += share
-		if tr.minVal > tr.maxVal && tr.kind != TrackKindFr {
-			tr.maxVal = tr.minVal
 		}
 	}
 }
 
-func resolveGridTracks(tracks []gridTrackState, avail float32, gap float32, hug bool, hasFr bool) float32 {
+func resolveGridTracks(tracks []gridTrackState, avail, gap float32, hug, hasFr bool) float32 {
 	n := len(tracks)
 	if n == 0 {
 		return 0
 	}
-	totalGaps := float32(0)
+	var totalGaps float32
 	if n > 1 && gap > 0 {
 		totalGaps = gap * float32(n-1)
 	}
 
-	// 1. Assign base sizes for Fixed, intrinsic, and MinMax tracks.
-	var nonFrBase, totalDesiredAuto float32
-	var totalFr float32
+	var nonFrBase, totalDesiredAuto, totalFr float32
 	for i := range tracks {
 		tr := &tracks[i]
 		switch tr.kind {
-		case TrackKindFixed:
-			tr.size = tr.minVal
-			nonFrBase += tr.size
-		case TrackKindMinContent:
+		case TrackKindFixed, TrackKindMinContent:
 			tr.size = tr.minVal
 			nonFrBase += tr.size
 		case TrackKindMaxContent:
@@ -215,11 +176,7 @@ func resolveGridTracks(tracks []gridTrackState, avail float32, gap float32, hug 
 			nonFrBase += tr.size
 			totalDesiredAuto += max(tr.maxVal-tr.minVal, 0)
 		case TrackKindAuto:
-			if hug {
-				tr.size = tr.maxVal
-			} else {
-				tr.size = tr.maxVal
-			}
+			tr.size = tr.maxVal
 			nonFrBase += tr.minVal
 			totalDesiredAuto += max(tr.maxVal-tr.minVal, 0)
 		case TrackKindFr:
@@ -228,48 +185,21 @@ func resolveGridTracks(tracks []gridTrackState, avail float32, gap float32, hug 
 		}
 	}
 
-	// Adjust Auto tracks when constrained (!hug): shrink cleanly down to minVal if non-Fr overflows avail,
-	// and if !hasFr allow MinMax tracks to grow toward maxVal within remaining free space.
-	if !hug {
-		remForAuto := max(avail-totalGaps-nonFrBase, 0)
-		if hasFr {
-			for i := range tracks {
-				tr := &tracks[i]
-				if tr.kind == TrackKindAuto {
-					des := max(tr.maxVal-tr.minVal, 0)
-					if totalDesiredAuto > remForAuto && totalDesiredAuto > 1e-4 {
-						tr.size = tr.minVal + des*(remForAuto/totalDesiredAuto)
-					} else {
-						tr.size = tr.maxVal
-					}
-				} else if tr.kind == TrackKindMinMax {
-					// Keep intrinsic content within [minVal, maxVal] while reserving remaining free space for Fr.
-					tr.size = min(max(tr.minVal, min(tr.fitLimit, tr.maxVal)), tr.maxVal)
-				}
+	remForAuto := max(avail-totalGaps-nonFrBase, 0)
+	for i := range tracks {
+		tr := &tracks[i]
+		if !hug && (tr.kind == TrackKindAuto || (!hasFr && tr.kind == TrackKindMinMax)) {
+			des := max(tr.maxVal-tr.minVal, 0)
+			if totalDesiredAuto > remForAuto && totalDesiredAuto > 1e-4 {
+				tr.size = tr.minVal + des*(remForAuto/totalDesiredAuto)
+			} else {
+				tr.size = tr.maxVal
 			}
-		} else {
-			for i := range tracks {
-				tr := &tracks[i]
-				if tr.kind == TrackKindAuto || tr.kind == TrackKindMinMax {
-					des := max(tr.maxVal-tr.minVal, 0)
-					if totalDesiredAuto > remForAuto && totalDesiredAuto > 1e-4 {
-						tr.size = tr.minVal + des*(remForAuto/totalDesiredAuto)
-					} else {
-						tr.size = tr.maxVal
-					}
-				}
-			}
-		}
-	} else {
-		for i := range tracks {
-			tr := &tracks[i]
-			if tr.kind == TrackKindMinMax {
-				tr.size = min(max(tr.minVal, tr.fitLimit), tr.maxVal)
-			}
+		} else if tr.kind == TrackKindMinMax {
+			tr.size = min(max(tr.minVal, tr.fitLimit), tr.maxVal)
 		}
 	}
 
-	// 2. Resolve Fr tracks.
 	var nonFrSum float32
 	for i := range tracks {
 		if tracks[i].kind != TrackKindFr {
@@ -280,47 +210,24 @@ func resolveGridTracks(tracks []gridTrackState, avail float32, gap float32, hug 
 		if hug {
 			var frUnit float32
 			for i := range tracks {
-				tr := &tracks[i]
-				if tr.kind == TrackKindFr && tr.fr > 0 {
-					u := tr.maxVal
-					if u == math.MaxFloat32 {
-						u = 0
-					}
-					if tr.minVal/tr.fr > frUnit {
-						frUnit = tr.minVal / tr.fr
-					}
-					if tr.fitLimit/tr.fr > frUnit {
-						frUnit = tr.fitLimit / tr.fr
-					}
+				if tr := &tracks[i]; tr.kind == TrackKindFr && tr.fr > 0 {
+					frUnit = max(frUnit, max(tr.minVal, tr.fitLimit)/tr.fr)
 				}
 			}
 			for i := range tracks {
-				tr := &tracks[i]
-				if tr.kind == TrackKindFr {
+				if tr := &tracks[i]; tr.kind == TrackKindFr {
 					tr.size = max(tr.minVal, tr.fr*frUnit)
 				}
 			}
 		} else {
-			rem := avail - totalGaps - nonFrSum
-			if rem < 0 {
-				rem = 0
-			}
-			// Freeze-and-redistribute for Fr tracks whose minimum size already exceeds proportional share.
-			remFr := totalFr
-			for iter := 0; iter < n; iter++ {
-				if remFr <= 1e-4 {
-					break
-				}
-				froze := false
-				unit := rem / remFr
+			rem, remFr := max(avail-totalGaps-nonFrSum, 0), totalFr
+			for iter := 0; iter < n && remFr > 1e-4; iter++ {
+				froze, unit := false, rem/remFr
 				for i := range tracks {
-					tr := &tracks[i]
-					if tr.kind == TrackKindFr && !tr.frozen && tr.fr*unit < tr.minVal {
-						tr.frozen = true
-						tr.size = tr.minVal
+					if tr := &tracks[i]; tr.kind == TrackKindFr && !tr.frozen && tr.fr*unit < tr.minVal {
+						tr.frozen, tr.size, froze = true, tr.minVal, true
 						rem = max(rem-tr.minVal, 0)
 						remFr -= tr.fr
-						froze = true
 					}
 				}
 				if !froze {
@@ -329,8 +236,7 @@ func resolveGridTracks(tracks []gridTrackState, avail float32, gap float32, hug 
 						unit = rem / remFr
 					}
 					for i := range tracks {
-						tr := &tracks[i]
-						if tr.kind == TrackKindFr && !tr.frozen {
+						if tr := &tracks[i]; tr.kind == TrackKindFr && !tr.frozen {
 							tr.size = tr.fr * unit
 						}
 					}
@@ -351,200 +257,97 @@ func resolveGridTracks(tracks []gridTrackState, avail float32, gap float32, hug 
 	return pos
 }
 
-	itemBase = len(v.gridItemScratch)
-	occBase := len(v.gridOccScratch)
-
-	flow := GridFlowRow
-	if g != nil {
-		flow = g.flow
-	}
+func (v *View) buildGridPlacement(parent NodeID, g gridTracksState, hasGrid bool) (itemBase, numCols, numRows int, colMajor bool) {
+	itemBase, occBase := len(v.gridItemScratch), len(v.gridOccScratch)
+	flow := v.styles[parent].GridFlow
 	colMajor = flow == GridFlowColumn || flow == GridFlowColumnDense
 	dense := flow == GridFlowRowDense || flow == GridFlowColumnDense
-
-	expCols := 1
-	expRows := 1
-	if g != nil {
-		if g.colLen > 0 {
-			expCols = int(g.colLen)
-		}
-		if g.rowLen > 0 {
-			expRows = int(g.rowLen)
-		}
+	expCols, expRows := 1, 1
+	if hasGrid {
+		expCols, expRows = max(len(g.cols), 1), max(len(g.rows), 1)
 	}
-
-	n := v.nodes.at(int(parent))
-	for ch := n.firstChild; ch != 0; ch = v.nodes.at(int(ch)).nextSibling {
-		cn := v.nodes.at(int(ch))
-		if cn.isCollapsed() || v.isTransparentEmptyScope(ch) || v.isEffectiveFloat(ch) {
+	for ch := v.headers[parent].FirstChild; ch != 0; ch = v.headers[ch].NextSibling {
+		if v.headers[ch].Flags&nodeFlagCollapsed != 0 || v.isTransparentEmptyScope(ch) || v.isEffectiveFloat(ch) {
 			continue
 		}
 		cs, rs, cw, rh := v.gridCellPlacement(ch)
-		it := gridItemState{
-			id:      ch,
-			colSpan: cw,
-			rowSpan: rh,
-			hasCol:  cs > 0,
-			hasRow:  rs > 0,
-		}
+		it := gridItemState{id: ch, colSpan: cw, rowSpan: rh, hasCol: cs > 0, hasRow: rs > 0}
 		if cs > 0 {
 			it.col = cs - 1
 		}
 		if rs > 0 {
 			it.row = rs - 1
 		}
-		if int(it.col+it.colSpan) > expCols {
-			expCols = int(it.col + it.colSpan)
-		}
-		if int(it.row+it.rowSpan) > expRows {
-			expRows = int(it.row + it.rowSpan)
-		}
-		if !colMajor && int(it.colSpan) > expCols {
-			expCols = int(it.colSpan)
-		}
-		if colMajor && int(it.rowSpan) > expRows {
-			expRows = int(it.rowSpan)
-		}
+		expCols, expRows = max(expCols, int(it.col+it.colSpan)), max(expRows, int(it.row+it.rowSpan))
 		v.gridItemScratch = append(v.gridItemScratch, it)
 	}
-
 	items := v.gridItemScratch[itemBase:]
 	if len(items) == 0 {
 		v.gridOccScratch = v.gridOccScratch[:occBase]
 		return itemBase, 0, 0, colMajor
 	}
-
-	numCols = expCols
-	numRows = expRows
+	numCols, numRows = expCols, expRows
 	fixedDim := numCols
 	if colMajor {
 		fixedDim = numRows
 	}
-
-	// Pass 1: Definite 2D placements (both col & row explicit).
 	for i := range items {
-		it := &items[i]
-		if it.hasCol && it.hasRow {
-			c, r := int(it.col), int(it.row)
-			cw, rh := int(it.colSpan), int(it.rowSpan)
+		if it := &items[i]; it.hasCol && it.hasRow {
+			c, r, cw, rh := int(it.col), int(it.row), int(it.colSpan), int(it.rowSpan)
 			v.gridOccMark(occBase, c, r, cw, rh, fixedDim, colMajor)
-			if c+cw > numCols {
-				numCols = c + cw
-			}
-			if r+rh > numRows {
-				numRows = r + rh
-			}
+			numCols, numRows = max(numCols, c+cw), max(numRows, r+rh)
 		}
 	}
-
-	// Pass 2: Sparse or dense placement for remaining items.
-	curCol, curRow := 0, 0
+	curPrim, curSec := 0, 0
 	for i := range items {
 		it := &items[i]
 		if it.hasCol && it.hasRow {
 			continue
 		}
-		cw, rh := int(it.colSpan), int(it.rowSpan)
-		if !colMajor {
-			r := curRow
-			c := curCol
-			if dense {
-				r, c = 0, 0
+		primSpan, secSpan, hasPrim, hasSec, expPrim, expSec := int(it.colSpan), int(it.rowSpan), it.hasCol, it.hasRow, int(it.col), int(it.row)
+		if colMajor {
+			primSpan, secSpan, hasPrim, hasSec, expPrim, expSec = secSpan, primSpan, hasSec, hasPrim, expSec, expPrim
+		}
+		p, s := curPrim, curSec
+		if dense {
+			p, s = 0, 0
+		}
+		if hasSec {
+			s, p = expSec, 0
+		}
+		if hasPrim {
+			p = expPrim
+			if p < curPrim && !dense && !hasSec {
+				s++
 			}
-			if it.hasRow {
-				r = int(it.row)
-				c = 0
+		}
+		for {
+			col, row, cw, rh := p, s, primSpan, secSpan
+			if colMajor {
+				col, row, cw, rh = s, p, secSpan, primSpan
 			}
-			if it.hasCol {
-				c = int(it.col)
-				if c < curCol && !dense && !it.hasRow {
-					r++
-				}
+			if !hasPrim && p+primSpan > fixedDim {
+				p = 0
+				s++
+				continue
 			}
-			for {
-				if it.hasCol {
-					c = int(it.col)
-					if c+cw <= numCols && v.gridOccFree(occBase, c, r, cw, rh, fixedDim, false) {
-						break
-					}
-					r++
-				} else {
-					if c+cw > numCols {
-						c = 0
-						r++
-						continue
-					}
-					if v.gridOccFree(occBase, c, r, cw, rh, fixedDim, false) {
-						break
-					}
-					c++
-				}
+			if v.gridOccFree(occBase, col, row, cw, rh, fixedDim, colMajor) {
+				it.col, it.row = uint16(col), uint16(row)
+				v.gridOccMark(occBase, col, row, cw, rh, fixedDim, colMajor)
+				numCols, numRows = max(numCols, col+cw), max(numRows, row+rh)
+				break
 			}
-			it.col, it.row = uint16(c), uint16(r)
-			v.gridOccMark(occBase, c, r, cw, rh, fixedDim, false)
-			if c+cw > numCols {
-				numCols = c + cw
+			if hasPrim {
+				s++
+			} else {
+				p++
 			}
-			if r+rh > numRows {
-				numRows = r + rh
-			}
-			if !dense {
-				curRow = r
-				curCol = c + cw
-				if curCol >= numCols {
-					curCol = 0
-					curRow++
-				}
-			}
-		} else {
-			c := curCol
-			r := curRow
-			if dense {
-				c, r = 0, 0
-			}
-			if it.hasCol {
-				c = int(it.col)
-				r = 0
-			}
-			if it.hasRow {
-				r = int(it.row)
-				if r < curRow && !dense && !it.hasCol {
-					c++
-				}
-			}
-			for {
-				if it.hasRow {
-					r = int(it.row)
-					if r+rh <= numRows && v.gridOccFree(occBase, c, r, cw, rh, fixedDim, true) {
-						break
-					}
-					c++
-				} else {
-					if r+rh > numRows {
-						r = 0
-						c++
-						continue
-					}
-					if v.gridOccFree(occBase, c, r, cw, rh, fixedDim, true) {
-						break
-					}
-					r++
-				}
-			}
-			it.col, it.row = uint16(c), uint16(r)
-			v.gridOccMark(occBase, c, r, cw, rh, fixedDim, true)
-			if c+cw > numCols {
-				numCols = c + cw
-			}
-			if r+rh > numRows {
-				numRows = r + rh
-			}
-			if !dense {
-				curCol = c
-				curRow = r + rh
-				if curRow >= numRows {
-					curRow = 0
-					curCol++
-				}
+		}
+		if !dense {
+			curSec, curPrim = s, p+primSpan
+			if curPrim >= fixedDim {
+				curPrim = 0
+				curSec++
 			}
 		}
 	}
@@ -561,34 +364,39 @@ func (v *View) measureGrid(parent NodeID, rtl bool, insets Edge, innerW, innerH 
 	return w, h, base
 }
 
-func (v *View) solveGrid(parent NodeID, rtl bool, insets Edge, innerW, innerH float32, hugW, hugH, measureOnly bool) (usedW, usedH, outBaseline float32, hasFloat bool) {
-	n := v.nodes.at(int(parent))
-	var colGap, rowGap float32
-		colGap = cl.gap[0]
-		rowGap = cl.gap[1]
-		if cl.gridIdx != 0 {
+func gridSpanExtent(tracks []gridTrackState, start, span int, gap float32) float32 {
+	var total float32
+	for i := start; i < start+span; i++ {
+		if i > start {
+			total += gap
 		}
+		total += tracks[i].size
 	}
-	mainAl := AlignStretch
-	crossAl := AlignStretch
-	if g != nil && g.flags&gridFlagAlignMain != 0 {
-		mainAl = n.mainAlign()
+	return total
+}
+
+func (v *View) solveGrid(parent NodeID, rtl bool, insets Edge, innerW, innerH float32, hugW, hugH, measureOnly bool) (usedW, usedH, outBaseline float32, hasFloat bool) {
+	hdr, st := &v.headers[parent], &v.styles[parent]
+	g, hasGrid := v.grids[parent]
+	colGap, rowGap := st.GapCol, st.GapRow
+
+	mainAl, crossAl := AlignStretch, AlignStretch
+	if st.MainAlign != AlignStart {
+		mainAl = st.MainAlign
 	}
-	if g != nil && g.flags&gridFlagAlignCross != 0 {
-		crossAl = n.crossAlign()
+	if st.CrossAlign != AlignStart {
+		crossAl = st.CrossAlign
 	}
 
-	// Collapse hidden children with SizeCollapsed and track whether floats exist.
-	for ch := n.firstChild; ch != 0; ch = v.nodes.at(int(ch)).nextSibling {
-		cn := v.nodes.at(int(ch))
-		if !measureOnly && (cn.isCollapsed() || v.isTransparentEmptyScope(ch)) {
+	for ch := hdr.FirstChild; ch != 0; ch = v.headers[ch].NextSibling {
+		if !measureOnly && (v.headers[ch].Flags&nodeFlagCollapsed != 0 || v.isTransparentEmptyScope(ch)) {
 			v.layoutNodeAt(ch, 0, 0, 0, 0, true, true, true, rtl)
 		} else if v.isEffectiveFloat(ch) {
 			hasFloat = true
 		}
 	}
 
-	itemBase, numCols, numRows, _ := v.buildGridPlacement(parent, g)
+	itemBase, numCols, numRows, _ := v.buildGridPlacement(parent, g, hasGrid)
 	numItems := len(v.gridItemScratch) - itemBase
 	if numItems == 0 {
 		v.gridItemScratch = v.gridItemScratch[:itemBase]
@@ -596,86 +404,51 @@ func (v *View) solveGrid(parent NodeID, rtl bool, insets Edge, innerW, innerH fl
 	}
 
 	trackBase := len(v.gridTrackScratch)
+	var colTmpls, rowTmpls []Track
+	autoCol, autoRow := TrackAuto(), TrackAuto()
+	if hasGrid {
+		colTmpls, rowTmpls, autoCol, autoRow = g.cols, g.rows, g.autoCol, g.autoRow
+	}
 
-	// Populate column & row track descriptors on scratch.
-	colTmpls := v.gridTemplates(g, false)
-	rowTmpls := v.gridTemplates(g, true)
-	autoCol := TrackAuto()
-	autoRow := TrackAuto()
-	if g != nil {
-		autoCol = g.autoCol
-		autoRow = g.autoRow
-	}
-	hasColFr := false
-	for c := range numCols {
-		t := autoCol
-		if c < len(colTmpls) {
-			t = colTmpls[c]
+	appendTracks := func(count int, tmpls []Track, auto Track) bool {
+		hasFr := false
+		for i := range count {
+			t := auto
+			if i < len(tmpls) {
+				t = tmpls[i]
+			}
+			if t.Kind == TrackKindFr {
+				hasFr = true
+			}
+			v.gridTrackScratch = append(v.gridTrackScratch, makeGridTrackState(t))
 		}
-		if t.Kind == TrackKindFr {
-			hasColFr = true
-		}
-		v.gridTrackScratch = append(v.gridTrackScratch, makeGridTrackState(t))
+		return hasFr
 	}
+	hasColFr := appendTracks(numCols, colTmpls, autoCol)
 	rowTrackOff := len(v.gridTrackScratch)
-	hasRowFr := false
-	for r := range numRows {
-		t := autoRow
-		if r < len(rowTmpls) {
-			t = rowTmpls[r]
-		}
-		if t.Kind == TrackKindFr {
-			hasRowFr = true
-		}
-		v.gridTrackScratch = append(v.gridTrackScratch, makeGridTrackState(t))
-	}
+	hasRowFr := appendTracks(numRows, rowTmpls, autoRow)
 
-	// Pass 1: Intrinsic column sizing (index into gridTrackScratch safely across recursive child calls).
 	maxColSpan := 1
 	for i := range numItems {
 		it := v.gridItemScratch[itemBase+i]
-		if int(it.colSpan) > maxColSpan {
-			maxColSpan = int(it.colSpan)
-		}
-		trCol := v.gridTrackScratch[trackBase+int(it.col)]
-		if it.colSpan == 1 && trCol.kind != TrackKindFixed && (hugW || trCol.kind != TrackKindFr) {
+		maxColSpan = max(maxColSpan, int(it.colSpan))
+		if trCol := v.gridTrackScratch[trackBase+int(it.col)]; it.colSpan == 1 && trCol.kind != TrackKindFixed && (hugW || trCol.kind != TrackKindFr) {
 			minW, maxW := v.intrinsicWidths(it.id, innerH, rtl)
-			szW := v.nodes.at(int(it.id)).sizeAt(0)
-			if szW.Kind == SizePercent && !hugW {
+			if szW := v.styles[it.id].W; szW.Kind == SizePercent && !hugW {
 				pw := resolveAxis(szW, innerW, false)
 				minW, maxW = pw, pw
 			}
-			// Re-slice safely after recursive child call.
 			tr := &v.gridTrackScratch[trackBase+int(it.col)]
 			switch tr.kind {
 			case TrackKindFr:
-				if minW > tr.fitLimit {
-					tr.fitLimit = minW
-				}
-				if maxW > tr.maxVal {
-					tr.maxVal = maxW
-				}
+				tr.fitLimit = max(tr.fitLimit, minW)
+				tr.maxVal = max(tr.maxVal, maxW)
 			case TrackKindMinMax:
-				if minW > tr.minVal {
-					tr.minVal = min(minW, tr.maxVal)
-				}
-				if maxW > tr.fitLimit {
-					tr.fitLimit = min(maxW, tr.maxVal)
-				}
-			case TrackKindFitContent:
-				if minW > tr.minVal {
-					tr.minVal = minW
-				}
-				if maxW > tr.maxVal {
-					tr.maxVal = maxW
-				}
-			default: // Auto, MinContent, MaxContent
-				if minW > tr.minVal {
-					tr.minVal = minW
-				}
-				if maxW > tr.maxVal {
-					tr.maxVal = maxW
-				}
+				tr.minVal = max(tr.minVal, min(minW, tr.maxVal))
+				tr.fitLimit = max(tr.fitLimit, min(maxW, tr.maxVal))
+			default:
+				tr.minVal = max(tr.minVal, minW)
+				tr.maxVal = max(tr.maxVal, maxW)
 			}
 		}
 	}
@@ -688,7 +461,6 @@ func (v *View) solveGrid(parent NodeID, rtl bool, insets Edge, innerW, innerH fl
 			minW, maxW := v.intrinsicWidths(it.id, innerH, rtl)
 			cols := v.gridTrackScratch[trackBase : trackBase+numCols]
 			distributeSpanDeficit(cols, int(it.col), span, colGap, minW, false)
-			// Also ensure Auto tracks can fit maxW when unconstrained.
 			var curMax float32
 			for c := int(it.col); c < int(it.col)+span; c++ {
 				if c > int(it.col) {
@@ -722,28 +494,17 @@ func (v *View) solveGrid(parent NodeID, rtl bool, insets Edge, innerW, innerH fl
 		targetW = usedW
 	}
 
-	// Pass 2: Lay out / measure each item in its resolved column span width, collecting row sizes.
 	maxRowSpan := 1
 	for i := range numItems {
 		it := v.gridItemScratch[itemBase+i]
-		if int(it.rowSpan) > maxRowSpan {
-			maxRowSpan = int(it.rowSpan)
-		}
-		cols = v.gridTrackScratch[trackBase : trackBase+numCols]
-		var spanW float32
-		for c := int(it.col); c < int(it.col+it.colSpan); c++ {
-			if c > int(it.col) {
-				spanW += colGap
-			}
-			spanW += cols[c].size
-		}
-		cn := v.nodes.at(int(it.id))
-		prevRect := cn.rect
-		szW := v.effectiveAxis(it.id, 0)
-		szH := v.effectiveAxis(it.id, 1)
+		maxRowSpan = max(maxRowSpan, int(it.rowSpan))
+		spanW := gridSpanExtent(v.gridTrackScratch[trackBase:trackBase+numCols], int(it.col), int(it.colSpan), colGap)
+		chSt := &v.styles[it.id]
+		prevRect := v.boxes[it.id].Rect
+		szW, szH := v.effectiveAxis(it.id, 0), v.effectiveAxis(it.id, 1)
 		caH := mainAl
-		if sa, ok := cn.alignSelf(); ok {
-			caH = sa
+		if chSt.HasAlignSelf {
+			caH = chSt.AlignSelf
 		}
 		fillW := szW.Kind == SizeFill || (caH == AlignStretch && szW.Kind == SizeAuto)
 
@@ -752,48 +513,39 @@ func (v *View) solveGrid(parent NodeID, rtl bool, insets Edge, innerW, innerH fl
 			cw, chSz, cBase = v.measureNode(it.id, spanW, innerH, fillW, false, rtl)
 		} else {
 			caV := crossAl
-			if sa, ok := cn.alignSelf(); ok {
-				caV = sa
+			if chSt.HasAlignSelf {
+				caV = chSt.AlignSelf
 			}
 			fillH := szH.Kind == SizeFill || (caV == AlignStretch && szH.Kind == SizeAuto)
-			// Only force fillH when row height is deterministic (`Fixed`), or keep unconstrained here and stretch on final placement?
-			// Wait: measure/layout with `availH = rowH` if row is fixed, else `innerH`!
-			rowHAvail := innerH
-			forceRowH := false
+			rowHAvail, forceRowH := innerH, false
 			if it.rowSpan == 1 && v.gridTrackScratch[rowTrackOff+int(it.row)].kind == TrackKindFixed {
 				rowHAvail = v.gridTrackScratch[rowTrackOff+int(it.row)].size
 				forceRowH = fillH
 			}
 			v.layoutNodeAt(it.id, 0, 0, spanW, rowHAvail, fillW, forceRowH, false, rtl)
-			cr := v.nodes.at(int(it.id)).rect
+			cr := v.boxes[it.id].Rect
 			cw, chSz = cr[2], cr[3]
 			cBase = v.nodeBaseline(it.id)
 			if cBase <= 0 {
 				cBase = cr[3]
 			}
 		}
-		_ = cw
 		it.prevX, it.prevY, it.prevW, it.prevH = prevRect[0], prevRect[1], prevRect[2], prevRect[3]
-		it.baseline = cBase
-		it.sizeChanged = prevRect[2] != cw || prevRect[3] != chSz
+		it.baseline, it.sizeChanged = cBase, prevRect[2] != cw || prevRect[3] != chSz
 		v.gridItemScratch[itemBase+i] = it
 
 		if it.rowSpan == 1 {
-			tr := &v.gridTrackScratch[rowTrackOff+int(it.row)]
-			if tr.kind != TrackKindFixed {
+			if tr := &v.gridTrackScratch[rowTrackOff+int(it.row)]; tr.kind != TrackKindFixed {
 				if chSz > tr.minVal {
 					if tr.kind == TrackKindMinMax {
 						tr.minVal = min(chSz, tr.maxVal)
-						if chSz > tr.fitLimit {
-							tr.fitLimit = min(chSz, tr.maxVal)
-						}
+						tr.fitLimit = max(tr.fitLimit, min(chSz, tr.maxVal))
 					} else {
-						tr.minVal = chSz
-						tr.fitLimit = chSz
+						tr.minVal, tr.fitLimit = chSz, chSz
 					}
 				}
-				if chSz > tr.maxVal && tr.kind != TrackKindMinMax && tr.kind != TrackKindFr {
-					tr.maxVal = chSz
+				if tr.kind != TrackKindMinMax && tr.kind != TrackKindFr {
+					tr.maxVal = max(tr.maxVal, chSz)
 				}
 			}
 		}
@@ -802,44 +554,36 @@ func (v *View) solveGrid(parent NodeID, rtl bool, insets Edge, innerW, innerH fl
 	rows := v.gridTrackScratch[rowTrackOff : rowTrackOff+numRows]
 	for span := 2; span <= maxRowSpan; span++ {
 		for i := range numItems {
-			it := v.gridItemScratch[itemBase+i]
-			if int(it.rowSpan) != span {
-				continue
+			if it := v.gridItemScratch[itemBase+i]; int(it.rowSpan) == span {
+				chSz := it.prevH
+				if !measureOnly {
+					chSz = v.boxes[it.id].Rect[3]
+				}
+				distributeSpanDeficit(rows, int(it.row), span, rowGap, chSz, false)
 			}
-			chSz := it.prevH
-			if !measureOnly {
-				chSz = v.nodes.at(int(it.id)).rect[3]
-			}
-			distributeSpanDeficit(rows, int(it.row), span, rowGap, chSz, false)
 		}
 	}
 	usedH = resolveGridTracks(rows, innerH, rowGap, hugH, hasRowFr)
 
-	// Re-measure first baseline across row 0 when AlignBaseline is active or measuring.
-	firstRowBase := float32(0)
-	var maxAscent, maxDescent float32
+	var firstRowBase, maxAscent, maxDescent float32
 	hasRow0Base := false
 	for i := range numItems {
 		it := v.gridItemScratch[itemBase+i]
-		if it.row == 0 {
-			cn := v.nodes.at(int(it.id))
-			ca := crossAl
-			if sa, ok := cn.alignSelf(); ok {
-				ca = sa
+		if it.row != 0 {
+			continue
+		}
+		ca := crossAl
+		if v.styles[it.id].HasAlignSelf {
+			ca = v.styles[it.id].AlignSelf
+		}
+		if ca == AlignBaseline {
+			hasRow0Base = true
+			maxAscent = max(maxAscent, it.baseline)
+			chSz := v.boxes[it.id].Rect[3]
+			if measureOnly {
+				chSz = it.prevH
 			}
-			if ca == AlignBaseline {
-				hasRow0Base = true
-				if it.baseline > maxAscent {
-					maxAscent = it.baseline
-				}
-				chSz := v.nodes.at(int(it.id)).rect[3]
-				if measureOnly {
-					chSz = it.prevH
-				}
-				if d := chSz - it.baseline; d > maxDescent {
-					maxDescent = d
-				}
-			}
+			maxDescent = max(maxDescent, chSz-it.baseline)
 		}
 	}
 	if hasRow0Base {
@@ -862,85 +606,44 @@ func (v *View) solveGrid(parent NodeID, rtl bool, insets Edge, innerW, innerH fl
 		return usedW, usedH, firstRowBase, hasFloat
 	}
 
-	// Pass 3: Final child placement within cell bounds + RTL mirroring.
 	for i := range numItems {
 		it := v.gridItemScratch[itemBase+i]
 		cols = v.gridTrackScratch[trackBase : trackBase+numCols]
 		rows = v.gridTrackScratch[rowTrackOff : rowTrackOff+numRows]
 
 		cellX := cols[it.col].pos
-		var spanW float32
-		for c := int(it.col); c < int(it.col+it.colSpan); c++ {
-			if c > int(it.col) {
-				spanW += colGap
-			}
-			spanW += cols[c].size
-		}
+		spanW := gridSpanExtent(cols, int(it.col), int(it.colSpan), colGap)
 		if rtl {
 			cellX = targetW - (cellX + spanW)
 		}
 		cellX += insets.Left
-
 		cellY := insets.Top + rows[it.row].pos
-		var spanH float32
-		for r := int(it.row); r < int(it.row+it.rowSpan); r++ {
-			if r > int(it.row) {
-				spanH += rowGap
-			}
-			spanH += rows[r].size
+		spanH := gridSpanExtent(rows, int(it.row), int(it.rowSpan), rowGap)
+
+		chSt := &v.styles[it.id]
+		axH, axV := mainAl, crossAl
+		if chSt.HasAlignSelf {
+			axH, axV = chSt.AlignSelf, chSt.AlignSelf
+		}
+		axH = flipRTLAlign(axH, rtl)
+
+		szW, szH := v.effectiveAxis(it.id, 0), v.effectiveAxis(it.id, 1)
+		fillW := szW.Kind == SizeFill || (axH == AlignStretch && szW.Kind == SizeAuto)
+		fillH := szH.Kind == SizeFill || (axV == AlignStretch && szH.Kind == SizeAuto)
+		cr := v.boxes[it.id].Rect
+		if (fillH && cr[3] != spanH) || (fillW && cr[2] != spanW) {
+			v.layoutNodeAt(it.id, cellX, cellY, spanW, spanH, fillW, fillH, false, rtl)
+			cr = v.boxes[it.id].Rect
 		}
 
-		cn := v.nodes.at(int(it.id))
-		axH := mainAl
-		axV := crossAl
-		if sa, ok := cn.alignSelf(); ok {
-			axH = sa
-			axV = sa
-		}
-		if rtl {
-			switch axH {
-			case AlignStart:
-				axH = AlignEnd
-			case AlignEnd:
-				axH = AlignStart
-			}
-		}
-
-		// Re-layout child if vertical stretch/Fill needs exact final cell height (e.g. Fr row or AlignStretch).
-		szH := v.effectiveAxis(it.id, 1)
-		szW := v.effectiveAxis(it.id, 0)
-		needReH := (szH.Kind == SizeFill || (axV == AlignStretch && szH.Kind == SizeAuto)) && cn.rect[3] != spanH
-		needReW := (szW.Kind == SizeFill || (axH == AlignStretch && szW.Kind == SizeAuto)) && cn.rect[2] != spanW
-		if needReH || needReW {
-			v.layoutNodeAt(it.id, cellX, cellY, spanW, spanH, szW.Kind == SizeFill || (axH == AlignStretch && szW.Kind == SizeAuto), szH.Kind == SizeFill || (axV == AlignStretch && szH.Kind == SizeAuto), false, rtl)
-			cn = v.nodes.at(int(it.id))
-		}
-
-		offX := float32(0)
-		if cn.rect[2] < spanW {
-			switch axH {
-			case AlignCenter:
-				offX = (spanW - cn.rect[2]) * 0.5
-			case AlignEnd:
-				offX = spanW - cn.rect[2]
-			}
-		}
-		offY := float32(0)
+		offX := crossAlignOffset(axH, cr[2], spanW)
+		offY := crossAlignOffset(axV, cr[3], spanH)
 		if axV == AlignBaseline && it.row == 0 && hasRow0Base {
 			offY = maxAscent - it.baseline
-		} else if cn.rect[3] < spanH {
-			switch axV {
-			case AlignCenter:
-				offY = (spanH - cn.rect[3]) * 0.5
-			case AlignEnd:
-				offY = spanH - cn.rect[3]
-			}
 		}
-		cn.rect[0] = cellX + offX
-		cn.rect[1] = cellY + offY
-		if it.sizeChanged || cn.rect[0] != it.prevX || cn.rect[1] != it.prevY {
-		}
+		v.boxes[it.id].Rect[0], v.boxes[it.id].Rect[1] = cellX+offX, cellY+offY
 	}
+
 	v.gridTrackScratch = v.gridTrackScratch[:trackBase]
 	v.gridItemScratch = v.gridItemScratch[:itemBase]
 	return usedW, usedH, firstRowBase, hasFloat

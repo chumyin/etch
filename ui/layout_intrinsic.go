@@ -2,40 +2,29 @@ package ui
 
 import (
 	"math"
-	"time"
 
 	"github.com/ekesti/etch/gfx/text"
 )
 
-// measureNode resolves intrinsic/constrained dimensions of id using the 4-slot LRU
-// measure cache so nested containers stay O(N) instead of O(2^D).
 func (v *View) measureNode(id NodeID, availW, availH float32, forceW, forceH, parentRTL bool) (w, h, baseline float32) {
 	w, h, baseline, _, _ = v.measureNodeIndep(id, availW, availH, forceW, forceH, parentRTL)
 	return w, h, baseline
 }
 
 func (v *View) measureNodeIndep(id NodeID, availW, availH float32, forceW, forceH, parentRTL bool) (w, h, baseline float32, indepW, indepH bool) {
-	n := v.nodes.at(int(id))
-	if n.isCollapsed() {
+	hdr, st := &v.headers[id], &v.styles[id]
+	if hdr.Flags&nodeFlagCollapsed != 0 {
 		return 0, 0, 0, true, true
 	}
-		n.kind != nodeText && n.kind != nodeScope {
-		szW := n.sizeAt(0)
-		szH := n.sizeAt(1)
-		if forceW {
-			w = max(availW, 0)
-		} else {
-			w = resolveAxis(szW, availW, false)
-		}
-		if forceH {
-			h = max(availH, 0)
-		} else {
-			h = resolveAxis(szH, availH, false)
-		}
-		indepW = !forceW && szW.Kind != SizePercent && szW.Kind != SizeFill
-		indepH = !forceH && szH.Kind != SizePercent && szH.Kind != SizeFill
-		return w, h, 0, indepW, indepH
+
+	hasInsets := st.Pad != (Edge{}) || v.visuals[id].HasBorder
+	hasLimits := hasSizeLimits(st)
+	if hdr.FirstChild == 0 && !hasInsets && !hasLimits && !st.HasCustom && hdr.Kind != nodeText && hdr.Kind != nodeScope {
+		w = resolveFixedSize(st.W, availW, forceW)
+		h = resolveFixedSize(st.H, availH, forceH)
+		return w, h, 0, !forceW && st.W.Kind != SizePercent && st.W.Kind != SizeFill, !forceH && st.H.Kind != SizePercent && st.H.Kind != SizeFill
 	}
+
 	rtl := v.resolveRTL(id, parentRTL)
 	var cacheFlags uint8 = memoValid
 	if forceW {
@@ -47,126 +36,91 @@ func (v *View) measureNodeIndep(id NodeID, availW, availH float32, forceW, force
 	if rtl {
 		cacheFlags |= memoRTL
 	}
-		if cl.cacheGen == v.layoutGen {
-			modeMask := cacheFlags & (memoForceW | memoForceH | memoRTL)
-			if cl.measIdx != 0 {
-				for si := range int(mc.cacheLen) {
-					sl := &mc.cache[si]
-					if (sl.flags&(memoForceW|memoForceH|memoRTL)) != modeMask || sl.flags&memoValid == 0 {
-						continue
-					}
-					wOK := sl.availW == availW || (!forceW && (sl.flags&memoIndepW != 0 || (sl.flags&memoFitW != 0 && availW >= sl.outW-1e-4 && availW <= sl.availW+1e-4)))
-					if !wOK {
-						continue
-					}
-					hOK := sl.availH == availH || (!forceH && sl.flags&memoIndepH != 0)
-					if !hOK {
-						continue
-					}
-					return sl.outW, sl.outH, sl.baseline, sl.flags&memoIndepW != 0, sl.flags&memoIndepH != 0
-				}
-			} else if cl.memoFlags&memoValid != 0 && (cl.memoFlags&(memoForceW|memoForceH|memoRTL)) == modeMask &&
-				cl.memoAvailW == availW && cl.memoAvailH == availH {
-				return n.rect[2], n.rect[3], cl.baseline, false, false
+
+	if hdr.Dirty&nodeDirtyAnyLayout == 0 || hdr.Dirty&nodeDirtyCacheCleared != 0 {
+		sl := &v.caches[id]
+		modeMask := cacheFlags & (memoForceW | memoForceH | memoRTL)
+		if sl.flags&memoValid != 0 && (sl.flags&(memoForceW|memoForceH|memoRTL)) == modeMask {
+			wOK := sl.availW == availW || (!forceW && (sl.flags&memoIndepW != 0 || (sl.flags&memoFitW != 0 && availW >= sl.outW-1e-4 && availW <= sl.availW+1e-4)))
+			hOK := sl.availH == availH || (!forceH && sl.flags&memoIndepH != 0)
+			if wOK && hOK {
+				return sl.outW, sl.outH, sl.baseline, sl.flags&memoIndepW != 0, sl.flags&memoIndepH != 0
 			}
 		}
 	}
 
 	var insets Edge
+	if hasInsets {
 		insets = v.nodeContentInsets(id, rtl)
 	}
 	var minW, minH, aspect float32
 	maxW, maxH := float32(math.MaxFloat32), float32(math.MaxFloat32)
-	hasPctLimitW := false
-	hasPctLimitH := false
-		hasPctLimitW = ex.minW.Kind == SizePercent || ex.maxW.Kind == SizePercent
-		hasPctLimitH = ex.minH.Kind == SizePercent || ex.maxH.Kind == SizePercent
+	var hasPctLimitW, hasPctLimitH bool
+	if hasLimits {
+		hasPctLimitW = st.MinW.Kind == SizePercent || st.MaxW.Kind == SizePercent
+		hasPctLimitH = st.MinH.Kind == SizePercent || st.MaxH.Kind == SizePercent
 		minW, maxW, minH, maxH, aspect = v.sizeLimits(id, availW, availH)
 	}
-	szW := n.sizeAt(0)
-	szH := n.sizeAt(1)
+
+	szW, szH := st.W, st.H
 	indepW = !forceW && szW.Kind != SizePercent && szW.Kind != SizeFill && !hasPctLimitW
 	indepH = !forceH && szH.Kind != SizePercent && szH.Kind != SizeFill && !hasPctLimitH
 	fitW := false
 
-	if n.kind == nodeText {
+	if hdr.Kind == nodeText {
 		wFixed := forceW || szW.Kind == SizeFixed || szW.Kind == SizePercent
 		hFixed := forceH || szH.Kind == SizeFixed || szH.Kind == SizePercent
 		textAvailW := max(availW, 0)
-		if forceW {
-			textAvailW = min(max(max(availW, 0), minW), maxW)
-		} else if wFixed {
-			textAvailW = min(max(resolveAxis(szW, availW, false), minW), maxW)
+		if wFixed {
+			textAvailW = min(max(resolveFixedSize(szW, availW, forceW), minW), maxW)
 		} else if maxW < textAvailW {
 			textAvailW = maxW
 		}
 		mw, mh, tBase := v.measureTextNodeBase(id, max(textAvailW-insets.Left-insets.Right, 0), rtl)
-		w = mw + insets.Left + insets.Right
-		h = mh + insets.Top + insets.Bottom
-		if forceW {
-			w = max(availW, 0)
-		} else if wFixed {
-			w = resolveAxis(szW, availW, false)
+		w, h = mw+insets.Left+insets.Right, mh+insets.Top+insets.Bottom
+		if wFixed {
+			w = resolveFixedSize(szW, availW, forceW)
 		}
-		if forceH {
-			h = max(availH, 0)
-		} else if hFixed {
-			h = resolveAxis(szH, availH, false)
+		if hFixed {
+			h = resolveFixedSize(szH, availH, forceH)
 		}
 		w, h = clampConstraintSize(w, h, minW, maxW, minH, maxH, aspect, wFixed, hFixed)
-		baseline = insets.Top + tBase
-
+		if tBase > 0 {
+			baseline = insets.Top + tBase
+		}
+		noWrap := false
+		if tx := v.texts[id]; tx != nil {
+			noWrap = tx.opts.NoWrap
+		}
 		if !wFixed && !noWrap && aspect == 0 {
-			if w < availW-0.5 && w < maxW-0.5 {
-				fitW = true
-			}
+			fitW = w < availW-0.5 && w < maxW-0.5
 			indepW = false
 			if !hFixed && !fitW {
 				indepH = false
 			}
 		}
-		if indepW {
-			cacheFlags |= memoIndepW
-		}
-		if indepH {
-			cacheFlags |= memoIndepH
-		}
-		if fitW {
-			cacheFlags |= memoFitW
-		}
+		cacheFlags |= memoFlagBits(indepW, indepH, fitW)
 		v.storeMeasureCache(id, availW, availH, w, h, baseline, cacheFlags)
 		return w, h, baseline, indepW, indepH
 	}
 
 	wKnown := forceW || szW.Kind == SizeFixed || szW.Kind == SizePercent
 	hKnown := forceH || szH.Kind == SizeFixed || szH.Kind == SizePercent
-	w = -1
-	h = -1
-	if forceW {
-		w = min(max(max(availW, 0), minW), maxW)
-	} else if wKnown {
-		w = min(max(resolveAxis(szW, availW, false), minW), maxW)
+	w, h = -1, -1
+	if wKnown {
+		w = min(max(resolveFixedSize(szW, availW, forceW), minW), maxW)
 	}
-	if forceH {
-		h = min(max(max(availH, 0), minH), maxH)
-	} else if hKnown {
-		h = min(max(resolveAxis(szH, availH, false), minH), maxH)
+	if hKnown {
+		h = min(max(resolveFixedSize(szH, availH, forceH), minH), maxH)
 	}
 	if w >= 0 && h >= 0 {
 		w, h = clampConstraintSize(w, h, minW, maxW, minH, maxH, aspect, true, true)
-		if indepW {
-			cacheFlags |= memoIndepW
-		}
-		if indepH {
-			cacheFlags |= memoIndepH
-		}
+		cacheFlags |= memoFlagBits(indepW, indepH, false)
 		v.storeMeasureCache(id, availW, availH, w, h, 0, cacheFlags)
 		return w, h, 0, indepW, indepH
 	}
 
-	var gap [2]float32
-	}
-
+	gapCol, gapRow := st.GapCol, st.GapRow
 	innerAvailW := max(min(availW, maxW)-insets.Left-insets.Right, 0)
 	innerAvailH := max(min(availH, maxH)-insets.Top-insets.Bottom, 0)
 	if w >= 0 {
@@ -176,49 +130,41 @@ func (v *View) measureNodeIndep(id NodeID, availW, availH float32, forceW, force
 		innerAvailH = max(h-insets.Top-insets.Bottom, 0)
 	}
 
-	var cwSum, chSum, cwMax, chMax, firstBase float32
-	firstBase = -1
+	var cwSum, chSum, cwMax, chMax float32
+	firstBase := float32(-1)
 	cnt := 0
 	wFixedOwn := szW.Kind == SizeFixed && !forceW && !hasPctLimitW
 	hFixedOwn := szH.Kind == SizeFixed && !forceH && !hasPctLimitH
-	switch n.kind {
+
+	switch hdr.Kind {
 	case nodeWrap:
 		var lineW, lineH, wrapMaxW, wrapTotH float32
-		lineCnt := 0
-		lineCount := 0
-		allChildrenIndepW := true
-		allChildrenIndepH := true
-		for ch := n.firstChild; ch != 0; ch = v.nodes.at(int(ch)).nextSibling {
-			if v.nodes.at(int(ch)).isCollapsed() || v.isEffectiveFloat(ch) || v.isTransparentEmptyScope(ch) {
+		lineCnt, lineCount := 0, 0
+		allIndepW, allIndepH := true, true
+		for ch := hdr.FirstChild; ch != 0; ch = v.headers[ch].NextSibling {
+			if v.headers[ch].Flags&nodeFlagCollapsed != 0 || v.isEffectiveFloat(ch) || v.isTransparentEmptyScope(ch) {
 				continue
 			}
 			cw, chSz, cb, ciW, ciH := v.measureNodeIndep(ch, innerAvailW, innerAvailH, false, false, rtl)
-			allChildrenIndepW = allChildrenIndepW && ciW
-			allChildrenIndepH = allChildrenIndepH && ciH
+			allIndepW, allIndepH = allIndepW && ciW, allIndepH && ciH
 			if firstBase < 0 && cb > 0 {
 				firstBase = insets.Top + cb
 			}
 			addW := cw
 			if lineCnt > 0 {
-				addW += gap[0]
+				addW += gapCol
 			}
 			if lineCnt > 0 && lineW+addW > innerAvailW+1e-4 {
-				if lineW > wrapMaxW {
-					wrapMaxW = lineW
-				}
+				wrapMaxW = max(wrapMaxW, lineW)
 				if wrapTotH > 0 {
-					wrapTotH += gap[1]
+					wrapTotH += gapRow
 				}
 				wrapTotH += lineH
-				lineW = cw
-				lineH = chSz
-				lineCnt = 1
+				lineW, lineH, lineCnt = cw, chSz, 1
 				lineCount++
 			} else {
 				lineW += addW
-				if chSz > lineH {
-					lineH = chSz
-				}
+				lineH = max(lineH, chSz)
 				lineCnt++
 				if lineCount == 0 {
 					lineCount = 1
@@ -226,11 +172,9 @@ func (v *View) measureNodeIndep(id NodeID, availW, availH float32, forceW, force
 			}
 		}
 		if lineCnt > 0 {
-			if lineW > wrapMaxW {
-				wrapMaxW = lineW
-			}
+			wrapMaxW = max(wrapMaxW, lineW)
 			if wrapTotH > 0 {
-				wrapTotH += gap[1]
+				wrapTotH += gapRow
 			}
 			wrapTotH += lineH
 		}
@@ -241,13 +185,11 @@ func (v *View) measureNodeIndep(id NodeID, availW, availH float32, forceW, force
 			h = wrapTotH + insets.Top + insets.Bottom
 		}
 		if !wFixedOwn {
-			if lineCount <= 1 && allChildrenIndepW && wrapMaxW < innerAvailW-0.5 && w < maxW-0.5 {
-				fitW = true
-			}
+			fitW = lineCount <= 1 && allIndepW && wrapMaxW < innerAvailW-0.5 && w < maxW-0.5
 			indepW = false
 		}
 		if !hFixedOwn {
-			indepH = indepH && allChildrenIndepH && (lineCount <= 1 && allChildrenIndepW)
+			indepH = indepH && allIndepH && lineCount <= 1 && allIndepW
 		}
 
 	case nodeGrid:
@@ -261,14 +203,11 @@ func (v *View) measureNodeIndep(id NodeID, availW, availH float32, forceW, force
 		if gb > 0 {
 			firstBase = gb
 		}
-		if !wFixedOwn {
-			indepW = false
-		}
-		if !hFixedOwn {
-			indepH = false
-		}
+		indepW, indepH = indepW && wFixedOwn, indepH && hFixedOwn
 
 	default:
+		if st.HasCustom {
+			if custom := v.customs[id]; custom != nil {
 				cw, ch, cb, _ := v.layoutCustom(id, custom, rtl, insets, innerAvailW, innerAvailH, w < 0, h < 0, true)
 				if w < 0 {
 					w = cw + insets.Left + insets.Right
@@ -279,50 +218,35 @@ func (v *View) measureNodeIndep(id NodeID, availW, availH float32, forceW, force
 				if cb > 0 {
 					firstBase = cb
 				}
-				if !wFixedOwn {
-					indepW = false
-				}
-				if !hFixedOwn {
-					indepH = false
-				}
+				indepW, indepH = indepW && wFixedOwn, indepH && hFixedOwn
 				break
 			}
 		}
-		allChildrenIndepW := true
-		allChildrenIndepH := true
-		for ch := n.firstChild; ch != 0; ch = v.nodes.at(int(ch)).nextSibling {
-			if v.nodes.at(int(ch)).isCollapsed() || v.isEffectiveFloat(ch) || v.isTransparentEmptyScope(ch) {
+		allIndepW, allIndepH := true, true
+		for ch := hdr.FirstChild; ch != 0; ch = v.headers[ch].NextSibling {
+			if v.headers[ch].Flags&nodeFlagCollapsed != 0 || v.isEffectiveFloat(ch) || v.isTransparentEmptyScope(ch) {
 				continue
 			}
 			cw, chSz, cb, ciW, ciH := v.measureNodeIndep(ch, innerAvailW, innerAvailH, false, false, rtl)
-			allChildrenIndepW = allChildrenIndepW && ciW
-			allChildrenIndepH = allChildrenIndepH && ciH
+			allIndepW, allIndepH = allIndepW && ciW, allIndepH && ciH
 			if firstBase < 0 && cb > 0 {
 				firstBase = insets.Top + cb
 			}
 			cwSum += cw
 			chSum += chSz
-			if cw > cwMax {
-				cwMax = cw
-			}
-			if chSz > chMax {
-				chMax = chSz
-			}
+			cwMax, chMax = max(cwMax, cw), max(chMax, chSz)
 			cnt++
 		}
 		if !wFixedOwn {
-			indepW = indepW && allChildrenIndepW
-			if aspect > 0 && !allChildrenIndepH {
-				indepW = false
-			}
+			indepW = indepW && allIndepW && (aspect <= 0 || allIndepH)
 		}
 		if !hFixedOwn {
-			indepH = indepH && allChildrenIndepH && allChildrenIndepW
+			indepH = indepH && allIndepH && allIndepW
 		}
-		switch n.kind {
+		switch hdr.Kind {
 		case nodeRow:
-			if cnt > 1 && gap[0] > 0 {
-				cwSum += gap[0] * float32(cnt-1)
+			if cnt > 1 && gapCol > 0 {
+				cwSum += gapCol * float32(cnt-1)
 			}
 			if w < 0 {
 				w = cwSum + insets.Left + insets.Right
@@ -331,8 +255,8 @@ func (v *View) measureNodeIndep(id NodeID, availW, availH float32, forceW, force
 				h = chMax + insets.Top + insets.Bottom
 			}
 		case nodeCol:
-			if cnt > 1 && gap[1] > 0 {
-				chSum += gap[1] * float32(cnt-1)
+			if cnt > 1 && gapRow > 0 {
+				chSum += gapRow * float32(cnt-1)
 			}
 			if w < 0 {
 				w = cwMax + insets.Left + insets.Right
@@ -361,48 +285,55 @@ func (v *View) measureNodeIndep(id NodeID, availW, availH float32, forceW, force
 	if firstBase > 0 {
 		baseline = firstBase
 	}
-	if indepW {
-		cacheFlags |= memoIndepW
-	}
-	if indepH {
-		cacheFlags |= memoIndepH
-	}
-	if fitW {
-		cacheFlags |= memoFitW
-	}
+	cacheFlags |= memoFlagBits(indepW, indepH, fitW)
 	v.storeMeasureCache(id, availW, availH, w, h, baseline, cacheFlags)
 	return w, h, baseline, indepW, indepH
 }
 
+func memoFlagBits(indepW, indepH, fitW bool) uint8 {
+	var f uint8
+	if indepW {
+		f |= memoIndepW
+	}
+	if indepH {
+		f |= memoIndepH
+	}
+	if fitW {
+		f |= memoFitW
+	}
+	return f
+}
+
 func (v *View) intrinsicWidths(id NodeID, availH float32, parentRTL bool) (minW, maxW float32) {
-	n := v.nodes.at(int(id))
-	if n.isCollapsed() {
+	hdr := &v.headers[id]
+	if hdr.Flags&nodeFlagCollapsed != 0 {
 		return 0, 0
 	}
 	rtl := v.resolveRTL(id, parentRTL)
 	var insets Edge
+	if v.styles[id].Pad != (Edge{}) || v.visuals[id].HasBorder {
 		insets = v.nodeContentInsets(id, rtl)
 	}
 	var cMinW float32
 	cMaxW := float32(math.MaxFloat32)
+	if hasSizeLimits(&v.styles[id]) {
 		cMinW, cMaxW, _, _, _ = v.sizeLimits(id, math.MaxFloat32, availH)
 	}
 
-				if mc.intrGen == v.layoutGen {
-					return mc.intrMinW, mc.intrMaxW
+	if hdr.Kind == nodeText {
+		if tx := v.texts[id]; tx != nil && v.textSys != nil {
+			if tx.src != nil {
+				if ver := tx.src.Version(); ver != tx.srcVer {
+					tx.str, tx.srcVer, tx.dirty = tx.src.String(), ver, true
 				}
 			}
-		}
-		if v.rt != nil && v.rt.Text != nil {
-			p := v.textParamsForRTL(ct, 0, rtl)
-			minTW, maxTW := v.rt.Text.IntrinsicWidths(p)
+			minTW, maxTW := v.textSys.IntrinsicWidths(v.textParamsForRTL(tx, 0, rtl))
 			minW = min(max(minTW+insets.Left+insets.Right, cMinW), cMaxW)
 			maxW = min(max(maxTW+insets.Left+insets.Right, cMinW), cMaxW)
-			if szW := n.sizeAt(0); szW.Kind == SizeFixed {
+			if szW := v.styles[id].W; szW.Kind == SizeFixed {
 				fw := min(max(szW.Val, cMinW), cMaxW)
-				minW, maxW = fw, fw
+				return fw, fw
 			}
-			mc.intrMinW, mc.intrMaxW, mc.intrGen = minW, maxW, v.layoutGen
 			return minW, maxW
 		}
 	}
@@ -411,37 +342,16 @@ func (v *View) intrinsicWidths(id NodeID, availH float32, parentRTL bool) (minW,
 	return mw, mw
 }
 
-func (v *View) effectiveDir(id NodeID) Dir {
-	for cur := id; cur != 0 && int(cur) < v.nodes.len(); cur = v.nodes.at(int(cur)).parent {
-		if d := v.nodes.at(int(cur)).dir(); d != DirAuto {
-			return d
-		}
-	}
-	if v.surf != nil && v.surf.Env().RightToLeft {
-		return DirRTL
-	}
-	return DirLTR
-}
-
-	return v.textParamsForRTL(ct, maxW, v.effectiveDir(id) == DirRTL)
-}
-
-	str := ct.str
-	se := v.textStyleEntry(ct)
-	spansStr := se.opts.Spans
-		if ex.encodedSpans != "" {
-			spansStr = ex.encodedSpans
-		}
-	}
-	maxLines := se.opts.MaxLines
-	if maxLines <= 0 && se.opts.NoWrap && se.opts.Truncate != TruncateNone {
+func (v *View) textParamsForRTL(tx *textNodeState, maxW float32, rtl bool) text.Params {
+	maxLines := tx.opts.MaxLines
+	if maxLines <= 0 && tx.opts.NoWrap && tx.opts.Truncate != TruncateNone {
 		maxLines = 1
 	}
-	if se.opts.NoWrap && se.opts.Truncate == TruncateNone &&
-		((!rtl && se.opts.Align == text.Start) || se.opts.Align == text.Left) {
+	if tx.opts.NoWrap && tx.opts.Truncate == TruncateNone &&
+		((!rtl && tx.opts.Align == text.Start) || tx.opts.Align == text.Left) {
 		maxW = 0
 	}
-	style := se.style
+	style, spansStr := tx.style, tx.opts.Spans
 	if ts := v.textScale(); ts != 1 {
 		base := style.Size
 		if base <= 0 {
@@ -464,22 +374,12 @@ func (v *View) effectiveDir(id NodeID) Dir {
 		}
 	}
 	return text.Params{
-		Text:           str,
-		Style:          style,
-		Width:          maxW,
-		MaxLines:       maxLines,
-		Ellipsis:       se.opts.Ellipsis,
-		TruncateMiddle: se.opts.Truncate == TruncateMiddle,
-		TruncateStart:  se.opts.Truncate == TruncateStart,
-		NoWrap:         se.opts.NoWrap,
-		NoBreakWords:   se.opts.NoBreakWords,
-		Align:          se.opts.Align,
-		Justify:        se.opts.Justify,
-		Balance:        se.opts.Balance,
-		Pretty:         se.opts.Pretty,
-		Indent:         se.opts.Indent,
-		RTL:            rtl,
-		Spans:          spansStr,
+		Text: tx.str, Style: style, Width: maxW, MaxLines: maxLines,
+		Ellipsis: tx.opts.Ellipsis, TruncateMiddle: tx.opts.Truncate == TruncateMiddle,
+		TruncateStart: tx.opts.Truncate == TruncateStart, NoWrap: tx.opts.NoWrap,
+		NoBreakWords: tx.opts.NoBreakWords, Align: tx.opts.Align, Justify: tx.opts.Justify,
+		Balance: tx.opts.Balance, Pretty: tx.opts.Pretty, Indent: tx.opts.Indent,
+		RTL: rtl, Spans: spansStr,
 	}
 }
 
@@ -489,18 +389,32 @@ func (v *View) measureTextNode(id NodeID, maxW float32) (w, h float32) {
 }
 
 func (v *View) measureTextNodeBase(id NodeID, maxW float32, rtl bool) (w, h, baseline float32) {
-	n := v.nodes.at(int(id))
+	tx := v.texts[id]
+	if tx == nil {
 		return 0, 0, 0
 	}
-	noWrap := v.textStyleEntry(ct).opts.NoWrap
-	if ct.hasMeas && ct.lastMeasRTL == rtl &&
-		(noWrap || ct.lastMeasAvailW == maxW || (ct.lastMeasAvailW > 0 && ct.lastMeasSingleLine && maxW >= ct.lastMeasW)) {
-		ct.lastMaxW = maxW
-		return ct.lastMeasW, ct.lastMeasH, ct.lastMeasBase
+	if tx.src != nil {
+		if ver := tx.src.Version(); ver != tx.srcVer {
+			tx.str, tx.srcVer, tx.dirty = tx.src.String(), ver, true
+		}
 	}
-	params := v.textParamsForRTL(ct, maxW, rtl)
-	singleLine := false
-	var src *text.Source
-		src = ex.src
+	if v.textSys == nil {
+		return 0, 0, 0
 	}
+	params := v.textParamsForRTL(tx, maxW, rtl)
+	if tx.layout == nil || tx.dirty || tx.layout.Params != params {
+		prev := tx.layout
+		if tx.dirty {
+			prev = nil
+		}
+		tx.layout = v.textSys.LayoutFrom(prev, params)
+		tx.dirty = false
+	}
+	if tx.layout == nil {
+		return 0, 0, 0
+	}
+	if len(tx.layout.Lines) > 0 {
+		baseline = tx.layout.Lines[0].Baseline
+	}
+	return tx.layout.Width, tx.layout.Height, baseline
 }
