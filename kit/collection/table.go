@@ -162,8 +162,32 @@ func nextSortDir(curCol string, curDir SortDir, colID string) SortDir {
 	}
 }
 
+func cellCoordKey(rowIdx, colIdx int) uint64 {
+	return (uint64(uint32(rowIdx)) << 32) | uint64(uint32(colIdx))
+}
+
+func scrollRowIntoView(scroll *ui.ScrollState, rowIdx int, rowHeight, viewportHeight float32) {
+	if scroll == nil || rowHeight <= 0 {
+		return
+	}
+	sx, sy := scroll.Offset()
+	vpH := viewportHeight
+	if vpH <= 0 {
+		_, vpH = scroll.ViewportSize()
+	}
+	rowTop := float32(rowIdx) * rowHeight
+	rowBot := rowTop + rowHeight
+	if rowTop < sy {
+		scroll.ScrollTo(sx, rowTop)
+	} else if vpH > 0 && rowBot > sy+vpH {
+		scroll.ScrollTo(sx, rowBot-vpH)
+	}
+}
+
 // Table renders a headless, WAI-ARIA compliant Table (or Grid when GridMode is
-// true) with sortable headers, pointer-capture resizable columns, single/multi
+// true) with sticky headers, sortable columns, pointer-capture resizable columns,
+// single/multi row selection, and pull-based ui.Viewport virtualization when
+// Scroll and RowHeight are provided.
 func Table[T any](
 	c *ui.Ctx,
 	rows []T,
@@ -209,9 +233,8 @@ func Table[T any](
 		if st.ColWidths != nil {
 			colWidths = st.ColWidths.Get(c)
 		}
-		var ver uint64
 		if st.Version != nil {
-			ver = st.Version.Get(c)
+			_ = st.Version.Get(c)
 		}
 		if st.Selection != nil {
 			_ = st.Selection.Version(c)
@@ -280,8 +303,9 @@ func Table[T any](
 		}
 
 		root.Body(func() {
-			// Header row (ARIA RowIndex 1)
+			// Sticky header row (ARIA RowIndex 1)
 			ui.Row(c).
+				Sticky(ui.StickyTop(0)).
 				Access(ui.Access{
 					Role:     input.RoleRow,
 					RowIndex: 1,
@@ -454,13 +478,7 @@ func Table[T any](
 						if lo > hi {
 							lo, hi = hi, lo
 						}
-						if hi-lo <= 10000 {
-							batch := make([]int, hi-lo+1)
-							for k := range batch {
-								batch[k] = lo + k
-							}
-							st.Selection.SetSelected(batch...)
-						} else {
+						if !st.Selection.SelectIntRange(lo, hi) {
 							st.Selection.Select(rowIdx)
 						}
 					case mods&(input.ModCtrl|input.ModSuper) != 0 && st.Selection.Mode() == focus.SelectionMultiple:
@@ -481,7 +499,7 @@ func Table[T any](
 				}
 			}
 
-			renderBodyRow := func(c *ui.Ctx, rowH ui.Handle, rowIdx int) {
+			renderBodyRow := func(rc *ui.Ctx, rowH ui.Handle, rowIdx int) {
 				row := rows[rowIdx]
 				selected := st.Selection != nil && st.Selection.IsSelected(rowIdx)
 				var rowStates input.AccessStates
@@ -539,25 +557,21 @@ func Table[T any](
 					for ci, colVal := range cols {
 						colIdx := ci
 						col := colVal
-						ui.Key(c, colIdx, func() {
+						ui.Key(rc, colIdx, func() {
 							var cellH ui.Handle
 							if o.GridMode {
-								cellID := rowIdx*len(cols) + colIdx
+								cellRef := ui.UseRef(rc)
 								if !virtualized {
-									cellRef := ui.UseRef(c)
-									cellH = ui.Row(c).
+									cellID := rowIdx*len(cols) + colIdx
+									cellH = ui.Row(rc).
 										Ref(cellRef).
 										Size(ui.Px(widths[colIdx]), ui.Hug).
 										Focusable()
 									ctrl.cellRefs[cellID] = cellRef
 								} else {
-									coord := (uint64(uint32(rowIdx)) << 32) | uint64(uint32(colIdx))
-									cellRef := ctrl.mountedCells[coord]
-									if cellRef == nil {
-										cellRef = ui.NewRef()
-										ctrl.mountedCells[coord] = cellRef
-									}
-									cellH = ui.Row(c).
+									coord := cellCoordKey(rowIdx, colIdx)
+									ctrl.mountedCells[coord] = cellRef
+									cellH = ui.Row(rc).
 										Ref(cellRef).
 										Size(ui.Px(widths[colIdx]), ui.Fill).
 										Focusable()
@@ -612,40 +626,30 @@ func Table[T any](
 												moved = true
 											}
 										}
-										if moved {
-											if !virtualized {
-												tid := nextR*len(cols) + nextC
-												if tid >= 0 && tid < len(ctrl.cellRefs) && ctrl.cellRefs[tid] != nil {
-													ctrl.cellRefs[tid].Focus()
-													ev.StopPropagation()
-												}
-												return
-											}
-											if nextR != rowIdx && o.Scroll != nil && o.RowHeight > 0 {
-												_, sy := o.Scroll.Offset()
-												vpH := o.ViewportHeight
-												if vpH <= 0 {
-													_, vpH = o.Scroll.ViewportSize()
-												}
-												rowTop := float32(nextR) * o.RowHeight
-												rowBot := rowTop + o.RowHeight
-												if rowTop < sy {
-													o.Scroll.ScrollTo(0, rowTop)
-												} else if vpH > 0 && rowBot > sy+vpH {
-													o.Scroll.ScrollTo(0, rowBot-vpH)
-												}
-											}
-											if fref, ok := ctrl.mountedCells[(uint64(uint32(nextR))<<32)|uint64(uint32(nextC))]; ok && fref != nil {
-												fref.Focus()
-											} else {
-												ctrl.pendingFocusRow = nextR
-												ctrl.pendingFocusCol = nextC
-											}
-											ev.StopPropagation()
+										if !moved {
+											return
 										}
+										if !virtualized {
+											tid := nextR*len(cols) + nextC
+											if tid >= 0 && tid < len(ctrl.cellRefs) && ctrl.cellRefs[tid] != nil {
+												ctrl.cellRefs[tid].Focus()
+												ev.StopPropagation()
+											}
+											return
+										}
+										if nextR != rowIdx {
+											scrollRowIntoView(o.Scroll, nextR, o.RowHeight, o.ViewportHeight)
+										}
+										if fref, ok := ctrl.mountedCells[cellCoordKey(nextR, nextC)]; ok && fref != nil && fref.Key() != 0 {
+											fref.Focus()
+										} else {
+											ctrl.pendingFocusRow = nextR
+											ctrl.pendingFocusCol = nextC
+										}
+										ev.StopPropagation()
 									})
 							} else {
-								cellH = ui.Row(c).
+								cellH = ui.Row(rc).
 									Size(ui.Px(widths[colIdx]), ui.Fill).
 									Access(ui.Access{
 										Role:     input.RoleCell,
@@ -658,13 +662,13 @@ func Table[T any](
 							}
 
 							if renderCell != nil {
-								renderCell(c, cellH, row, rowIdx, col, colIdx)
+								renderCell(rc, cellH, row, rowIdx, col, colIdx)
 							}
 						})
 					}
 				}
 				if o.RenderRow != nil {
-					o.RenderRow(c, TableRowParts[T]{
+					o.RenderRow(rc, TableRowParts[T]{
 						Handle:    rowH,
 						Row:       row,
 						RowIndex:  rowIdx,
@@ -676,23 +680,36 @@ func Table[T any](
 				rowH.Body(renderCells)
 			}
 
-
-			ui.Key(c, "static-body", func() {
-				bodyCol := ui.Col(c)
-				if o.Scroll != nil {
-					bodyCol = bodyCol.Fill().Clip(ui.ClipRect).Scroll(ui.ScrollOpts{State: o.Scroll, Axes: ui.ScrollVertical})
-				} else {
-					bodyCol = bodyCol.Size(ui.Fill, ui.Hug)
+			if virtualized {
+				var vpOpts ui.ViewportOpts
+				if o.Overscan > 0 {
+					vpOpts.Overscan = float32(o.Overscan) * o.RowHeight
 				}
-				bodyCol.Body(func() {
-					for ri := range rows {
-						rowIdx := ri
-						ui.Key(c, rowIdx, func() {
-							rowH := ui.Row(c).Size(ui.Hug, ui.Hug)
-							renderBodyRow(c, rowH, rowIdx)
-						})
-					}
+				src := ui.FixedViewportSource(len(rows), o.RowHeight, func(vc *ui.Ctx, rowIdx int) {
+					rowH := ui.Row(vc).Size(ui.Hug, ui.Px(o.RowHeight))
+					renderBodyRow(vc, rowH, rowIdx)
 				})
+				vpH := ui.Viewport(c, o.Scroll, src, vpOpts)
+				if o.ViewportHeight > 0 {
+					vpH = vpH.MinH(ui.Px(o.ViewportHeight))
+				}
+				return
+			}
+
+			bodyCol := ui.Col(c)
+			if o.Scroll != nil {
+				bodyCol = bodyCol.Fill().Clip(ui.ClipRect).Scroll(ui.ScrollOpts{State: o.Scroll, Axes: ui.ScrollVertical})
+			} else {
+				bodyCol = bodyCol.Size(ui.Fill, ui.Hug)
+			}
+			bodyCol.Body(func() {
+				for ri := range rows {
+					rowIdx := ri
+					ui.Key(c, rowIdx, func() {
+						rowH := ui.Row(c).Size(ui.Hug, ui.Hug)
+						renderBodyRow(c, rowH, rowIdx)
+					})
+				}
 			})
 		})
 	})

@@ -21,12 +21,17 @@ type ComboboxItemState struct {
 }
 
 // ComboboxOpts configures a headless filterable Combobox composing
-// edit.TextInput and an anchored option popup with RoleComboBox semantics.
+// edit.TextInput and an anchored option popup with RoleComboBox semantics and
+// optional pull-based ui.Viewport virtualization.
 type ComboboxOpts[T any] struct {
 	Placeholder      string
 	AutoComplete     input.AccessAutoComplete
 	Anchor           ui.AnchorOpts
 	ZOrder           int32
+	Scroll           *ui.ScrollState
+	ItemHeight       float32
+	MaxHeight        float32
+	Overscan         int
 	Style            text.Style
 	TextColor        ui.Color
 	PlaceholderColor ui.Color
@@ -69,9 +74,10 @@ func defaultComboboxFilter[T any](query string, item T, itemLabel func(T) string
 }
 
 // Combobox renders a headless filterable combobox composing edit.TextInput and
-// an anchored listbox popup portal. The input keeps keyboard focus while typing
-// filters options, ArrowUp/ArrowDown navigate highlighted options, Enter commits,
-// and Escape dismisses.
+// an anchored listbox popup portal (optionally virtualized via ui.Viewport when
+// Scroll and ItemHeight are provided). The input keeps keyboard focus while
+// typing filters options, ArrowUp/ArrowDown navigate highlighted options,
+// Enter commits, and Escape dismisses.
 func Combobox[T comparable](
 	c *ui.Ctx,
 	value *ui.State[T],
@@ -127,15 +133,16 @@ func Combobox[T comparable](
 		curHilite := ctrl.hilite.Get(c)
 		hasVal := indexOfItem(items, curVal) >= 0
 
+		matchesQuery := func(q string, item T) bool {
+			if o.Filter != nil {
+				return o.Filter(q, item)
+			}
+			return defaultComboboxFilter(q, item, o.ItemLabel)
+		}
+
 		filtered := ctrl.filteredIdxBuf[:0]
 		for i, it := range items {
-			match := false
-			if o.Filter != nil {
-				match = o.Filter(curQuery, it)
-			} else {
-				match = defaultComboboxFilter(curQuery, it, o.ItemLabel)
-			}
-			if match {
+			if matchesQuery(curQuery, it) {
 				filtered = append(filtered, i)
 			}
 		}
@@ -148,16 +155,13 @@ func Combobox[T comparable](
 			return o.Disabled || (o.ItemDisabled != nil && o.ItemDisabled(items[origIdx]))
 		}
 
-		firstEnabledInFiltered := func(indices []int) int {
-			for fi, origIdx := range indices {
+		firstEnabledFiltered := func() int {
+			for fi, origIdx := range filtered {
 				if !isItemDisabled(origIdx) {
 					return fi
 				}
 			}
 			return -1
-		}
-		firstEnabledFiltered := func() int {
-			return firstEnabledInFiltered(filtered)
 		}
 		if curHilite >= 0 && curHilite < len(filtered) && isItemDisabled(filtered[curHilite]) {
 			curHilite = firstEnabledFiltered()
@@ -299,8 +303,16 @@ func Combobox[T comparable](
 			root = ui.Row(c).Disabled(o.Disabled)
 		}
 
+		virtualized := o.Scroll != nil && o.ItemHeight > 0
+		setHighlight := func(fi int) {
+			ctrl.hilite.Set(fi)
+			if virtualized && fi >= 0 {
+				scrollRowIntoView(o.Scroll, fi, o.ItemHeight, o.MaxHeight)
+			}
+		}
+
 		root.Body(func() {
-			inpErrMsg := []*ui.Ref(nil)
+			var inpErrMsg []*ui.Ref
 			if o.Invalid {
 				inpErrMsg = o.ErrorMessage
 			}
@@ -319,19 +331,9 @@ func Combobox[T comparable](
 					if !ctrl.committing && !o.Disabled && !o.ReadOnly {
 						ctrl.open.Set(true)
 						best := -1
-						for fi, it := range items {
-							_ = fi
-							_ = it
-						}
 						idxMatch := 0
 						for i, it := range items {
-							match := false
-							if o.Filter != nil {
-								match = o.Filter(s, it)
-							} else {
-								match = defaultComboboxFilter(s, it, o.ItemLabel)
-							}
-							if match {
+							if matchesQuery(s, it) {
 								if !isItemDisabled(i) {
 									best = idxMatch
 									break
@@ -339,7 +341,7 @@ func Combobox[T comparable](
 								idxMatch++
 							}
 						}
-						ctrl.hilite.Set(best)
+						setHighlight(best)
 					}
 					if o.OnInputChange != nil {
 						o.OnInputChange(s)
@@ -349,7 +351,7 @@ func Combobox[T comparable](
 					if o.OpenOnFocus && !o.Disabled && !o.ReadOnly {
 						ctrl.open.Set(true)
 						if ctrl.hilite.Peek() < 0 {
-							ctrl.hilite.Set(firstEnabledFiltered())
+							setHighlight(firstEnabledFiltered())
 						}
 					}
 				},
@@ -387,13 +389,13 @@ func Combobox[T comparable](
 						}
 						if !(o.Inline || ctrl.open.Peek()) {
 							ctrl.open.Set(true)
-							ctrl.hilite.Set(firstEnabledFiltered())
+							setHighlight(firstEnabledFiltered())
 						} else {
 							cur := ctrl.hilite.Peek()
 							if o.Inline && cur < 0 {
 								cur = firstEnabledFiltered()
 							}
-							ctrl.hilite.Set(stepFiltered(cur, 1))
+							setHighlight(stepFiltered(cur, 1))
 						}
 						ev.StopPropagation()
 					case input.KeyUp:
@@ -402,13 +404,13 @@ func Combobox[T comparable](
 						}
 						if !(o.Inline || ctrl.open.Peek()) {
 							ctrl.open.Set(true)
-							ctrl.hilite.Set(lastEnabledFiltered())
+							setHighlight(lastEnabledFiltered())
 						} else {
 							cur := ctrl.hilite.Peek()
 							if o.Inline && cur < 0 {
 								cur = lastEnabledFiltered()
 							}
-							ctrl.hilite.Set(stepFiltered(cur, -1))
+							setHighlight(stepFiltered(cur, -1))
 						}
 						ev.StopPropagation()
 					case input.KeyEnter:
@@ -452,97 +454,141 @@ func Combobox[T comparable](
 					}
 				}).Ref(inputRef)
 
-				optCol.Body(func() {
-					if renderOption == nil {
-						return
-					}
-					effHilite := curHilite
-					if o.Inline && (effHilite < 0 || effHilite >= len(filtered)) {
-						effHilite = firstEnabledFiltered()
-					}
-					for fi, origIdx := range filtered {
-						fIdx := fi
-						item := items[origIdx]
-						dis := isItemDisabled(origIdx)
-						selected := hasVal && item == curVal
-						highlighted := !dis && fIdx == effHilite
-						lbl := resolveItemLabel(item, o.ItemLabel)
-						var itemTestID string
-						if o.ItemTestID != nil {
-							itemTestID = o.ItemTestID(item)
-						}
-
-						var states input.AccessStates
-						if dis {
-							states |= input.AccessDisabled
-						}
-						states |= input.AccessSelectable
-						if selected {
-							states |= input.AccessSelected | input.AccessChecked
-						}
-						var actions input.AccessActions
-						if !dis {
-							actions = input.ActionPress
-						}
-
-						ui.Key(c, origIdx, func() {
-							optH := ui.Row(c).
-								PreserveFocus().
-								Disabled(dis).
-								Access(ui.Access{
-									Role:     input.RoleListItem,
-									Label:    lbl,
-									TestID:   itemTestID,
-									PosInSet: fIdx + 1,
-									SetSize:  len(filtered),
-									States:   states,
-									Actions:  actions,
-									OnAction: func(kind input.AccessActionKind, _ input.SurfaceEvent) bool {
-										if dis || kind != input.AccessPress {
-											return false
-										}
-										commitFiltered(fIdx)
-										return true
-									},
-								}).
-								OnClick(func(*ui.InputEvent) {
-									if !dis {
-										commitFiltered(fIdx)
-									}
-								}).
-								OnHover(func(entered bool) {
-									if entered && !dis {
-										ctrl.hilite.Set(fIdx)
-									}
-								})
-
-							if !dis {
-								optH = optH.Cursor(input.CursorPointer)
-							}
-							renderOption(c, optH, item, ComboboxItemState{
-								Highlighted: highlighted,
-								Selected:    selected,
-								Disabled:    dis,
-								Index:       fIdx,
-								Count:       len(filtered),
-							})
-						})
-					}
-				})
-			}
-
-			if o.Inline {
-				optCol := ui.Col(c).
+			renderOptionsList := func(lc *ui.Ctx) {
+				optCol := ui.Col(lc).
 					Ref(listRef).
 					Access(ui.Access{
 						Role:   input.RoleList,
 						Label:  o.Label,
 						States: input.AccessVertical,
 					})
+
+				effHilite := curHilite
+				if o.Inline && (effHilite < 0 || effHilite >= len(filtered)) {
+					effHilite = firstEnabledFiltered()
+				}
+
+				buildOption := func(oc *ui.Ctx, fIdx int) {
+					if renderOption == nil || fIdx < 0 || fIdx >= len(filtered) {
+						return
+					}
+					origIdx := filtered[fIdx]
+					item := items[origIdx]
+					dis := isItemDisabled(origIdx)
+					selected := hasVal && item == curVal
+					highlighted := !dis && fIdx == effHilite
+					lbl := resolveItemLabel(item, o.ItemLabel)
+					var itemTestID string
+					if o.ItemTestID != nil {
+						itemTestID = o.ItemTestID(item)
+					}
+
+					var states input.AccessStates
+					if dis {
+						states |= input.AccessDisabled
+					}
+					states |= input.AccessSelectable
+					if selected {
+						states |= input.AccessSelected | input.AccessChecked
+					}
+					var actions input.AccessActions
+					if !dis {
+						actions = input.ActionPress
+					}
+
+					buildRow := func() {
+						optH := ui.Row(oc).
+							PreserveFocus().
+							Disabled(dis).
+							Access(ui.Access{
+								Role:     input.RoleListItem,
+								Label:    lbl,
+								TestID:   itemTestID,
+								PosInSet: fIdx + 1,
+								SetSize:  len(filtered),
+								States:   states,
+								Actions:  actions,
+								OnAction: func(kind input.AccessActionKind, _ input.SurfaceEvent) bool {
+									if dis || kind != input.AccessPress {
+										return false
+									}
+									commitFiltered(fIdx)
+									return true
+								},
+							}).
+							OnClick(func(*ui.InputEvent) {
+								if !dis {
+									commitFiltered(fIdx)
+								}
+							}).
+							OnHover(func(entered bool) {
+								if entered && !dis {
+									ctrl.hilite.Set(fIdx)
+								}
+							})
+
+						if !dis {
+							optH = optH.Cursor(input.CursorPointer)
+						}
+						renderOption(oc, optH, item, ComboboxItemState{
+							Highlighted: highlighted,
+							Selected:    selected,
+							Disabled:    dis,
+							Index:       fIdx,
+							Count:       len(filtered),
+						})
+					}
+					ui.Key(oc, origIdx, buildRow)
+				}
+
+				optCol.Body(func() {
+					if renderOption == nil {
+						return
+					}
+					if virtualized {
+						var vpOpts ui.ViewportOpts
+						if o.Overscan > 0 {
+							vpOpts.Overscan = float32(o.Overscan) * o.ItemHeight
+						}
+						src := ui.FixedViewportSource(len(filtered), o.ItemHeight, buildOption)
+						vpH := ui.Viewport(lc, o.Scroll, src, vpOpts)
+						if o.MaxHeight > 0 {
+							vpH = vpH.MinH(ui.Px(o.MaxHeight))
+						}
+						return
+					}
+					for fi := range filtered {
+						buildOption(lc, fi)
+					}
+				})
+			}
+
+			if o.Inline {
 				inputH.AddControls(listRef)
+				renderOptionsList(c)
 				return
 			}
 
+			if isOpen {
+				inputH.AddControls(listRef)
+				ui.Portal(c, ui.PortalOpts{
+					ZOrder:           o.ZOrder,
+					AnchorRef:        inputRef,
+					Anchor:           anchor,
+					DismissOnOutside: true,
+					DismissOnEscape:  true,
+					OnDismiss: func() {
+						if ctrl.open.Peek() {
+							ctrl.open.Set(false)
+							if o.OnDismiss != nil {
+								o.OnDismiss(focus.DismissOutside)
+							}
+						}
+					},
+				}).Body(func() {
+					renderOptionsList(c)
+				})
+			}
 		})
 	})
 

@@ -42,45 +42,39 @@ type ScrollAreaOpts struct {
 	RenderHBar    func(c *ui.Ctx, bar ScrollbarParts)
 }
 
+type scrollAxisState struct {
+	dragState    *ui.State[bool]
+	hover        *ui.State[bool]
+	trackLen     *ui.State[float32]
+	trackLenVal  float32
+	trackForVP   float32
+	trackForGap  float32
+	dragging     bool
+	dragStartPos float32
+	dragStartOff float32
+	trackHovered bool
+	thumbHovered bool
+}
+
+func newScrollAxisState() scrollAxisState {
+	return scrollAxisState{
+		dragState: ui.NewState(false),
+		hover:     ui.NewState(false),
+		trackLen:  ui.NewState[float32](0),
+	}
+}
+
 type scrollAreaState struct {
 	fallbackScroll *ui.ScrollState
 	layoutTick     *ui.State[int]
-	hOffset        *ui.State[float32]
-
-	vDragState *ui.State[bool]
-	hDragState *ui.State[bool]
-	vHover     *ui.State[bool]
-	hHover     *ui.State[bool]
-	vTrackLen  *ui.State[float32]
-	hTrackLen  *ui.State[float32]
-
-	vpW, vpH float32
-	cw, ch   float32
-	lastX    float32
-
-	vTrackLenVal       float32
-	vTrackForVPH       float32
-	vTrackForBottomGap float32
-
-	hTrackLenVal      float32
-	hTrackForVPW      float32
-	hTrackForRightGap float32
-
-	vDragging        bool
-	vDragStartPos    float32
-	vDragStartScroll float32
-	vTrackHovered    bool
-	vThumbHovered    bool
-
-	hDragging        bool
-	hDragStartPos    float32
-	hDragStartScroll float32
-	hTrackHovered    bool
-	hThumbHovered    bool
+	vpW, vpH       float32
+	cw, ch         float32
+	vAxis, hAxis   scrollAxisState
 }
 
 // ScrollArea builds a clipped GPU-scrollable viewport overlaid with headless
-// vertical and/or horizontal scrollbar tracks and draggable thumbs.
+// vertical and/or horizontal scrollbar tracks and draggable thumbs driven
+// directly by ui.ScrollState / rt.ChannelBank progress expressions.
 func ScrollArea(
 	c *ui.Ctx,
 	scroll *ui.ScrollState,
@@ -119,13 +113,8 @@ func ScrollArea(
 			return &scrollAreaState{
 				fallbackScroll: ui.NewScrollState(),
 				layoutTick:     ui.NewState(0),
-				hOffset:        ui.NewState[float32](0),
-				vDragState:     ui.NewState(false),
-				hDragState:     ui.NewState(false),
-				vHover:         ui.NewState(false),
-				hHover:         ui.NewState(false),
-				vTrackLen:      ui.NewState[float32](0),
-				hTrackLen:      ui.NewState[float32](0),
+				vAxis:          newScrollAxisState(),
+				hAxis:          newScrollAxisState(),
 			}
 		})
 
@@ -134,18 +123,18 @@ func ScrollArea(
 			sc = st.fallbackScroll
 		}
 
+		syncBounds := func(vw, vh, cw, ch float32) {
+			if vw != st.vpW || vh != st.vpH || cw != st.cw || ch != st.ch {
+				st.vpW, st.vpH = vw, vh
+				st.cw, st.ch = cw, ch
+				st.layoutTick.Set(st.layoutTick.Peek() + 1)
+			}
+		}
+
 		viewport := ui.Box(c).
 			Fill().
 			Clip(ui.ClipRect).
-			Scroll(ui.ScrollOpts{
-				State: sc, Axes: axes,
-				OnOffset: func(x, _ float32) {
-					if o.RenderHBar != nil && axes&ui.ScrollHorizontal != 0 && x != st.lastX {
-						st.lastX = x
-						st.hOffset.Set(x)
-					}
-				},
-			}).
+			Scroll(ui.ScrollOpts{State: sc, Axes: axes}).
 			Access(ui.Access{
 				Role:        input.RoleScroll,
 				Label:       o.Label,
@@ -153,13 +142,14 @@ func ScrollArea(
 				TestID:      o.TestID,
 			}).
 			OnLayout(func(bounds, _ geom.RectF) {
-				vw, vh := float32(bounds.W), float32(bounds.H)
 				cw, ch := sc.ContentSize()
-				if vw != st.vpW || vh != st.vpH || cw != st.cw || ch != st.ch {
-					st.vpW, st.vpH = vw, vh
-					st.cw, st.ch = cw, ch
-					st.layoutTick.Set(st.layoutTick.Peek() + 1)
+				if cw <= 0 {
+					cw = st.cw
 				}
+				if ch <= 0 {
+					ch = st.ch
+				}
+				syncBounds(float32(bounds.W), float32(bounds.H), cw, ch)
 			})
 
 		viewport.Body(func() {
@@ -174,7 +164,6 @@ func ScrollArea(
 				cwBox = cwBox.H(ui.Fill)
 			}
 			cwBox.OnLayout(func(bounds, _ geom.RectF) {
-				cw, ch := float32(bounds.W), float32(bounds.H)
 				vw, vh := sc.ViewportSize()
 				if vw <= 0 {
 					vw = st.vpW
@@ -182,11 +171,7 @@ func ScrollArea(
 				if vh <= 0 {
 					vh = st.vpH
 				}
-				if cw != st.cw || ch != st.ch || vw != st.vpW || vh != st.vpH {
-					st.cw, st.ch = cw, ch
-					st.vpW, st.vpH = vw, vh
-					st.layoutTick.Set(st.layoutTick.Peek() + 1)
-				}
+				syncBounds(vw, vh, float32(bounds.W), float32(bounds.H))
 			}).Body(func() {
 				renderContent(c)
 			})
@@ -198,15 +183,12 @@ func ScrollArea(
 
 		ui.Boundary(c, func(c *ui.Ctx) {
 			_ = st.layoutTick.Get(c)
-			if o.RenderHBar != nil && axes&ui.ScrollHorizontal != 0 {
-				_ = st.hOffset.Get(c)
-			}
-			vDragging := st.vDragState.Get(c)
-			hDragging := st.hDragState.Get(c)
-			vHovered := st.vHover.Get(c)
-			hHovered := st.hHover.Get(c)
-			measuredVTrack := st.vTrackLen.Get(c)
-			measuredHTrack := st.hTrackLen.Get(c)
+			vDragging := st.vAxis.dragState.Get(c)
+			hDragging := st.hAxis.dragState.Get(c)
+			vHovered := st.vAxis.hover.Get(c)
+			hHovered := st.hAxis.hover.Get(c)
+			measuredVTrack := st.vAxis.trackLen.Get(c)
+			measuredHTrack := st.hAxis.trackLen.Get(c)
 
 			vpW, vpH := sc.ViewportSize()
 			if vpW <= 0 {
@@ -228,15 +210,15 @@ func ScrollArea(
 			vVisible := o.RenderVBar != nil && axes&ui.ScrollVertical != 0 && vpH > 0 && ch > vpH+0.01
 			hVisible := o.RenderHBar != nil && axes&ui.ScrollHorizontal != 0 && vpW > 0 && cw > vpW+0.01
 
-			if !vVisible && st.vDragging {
-				st.vDragging = false
+			if !vVisible && st.vAxis.dragging {
+				st.vAxis.dragging = false
 				vDragging = false
-				st.vDragState.Set(false)
+				st.vAxis.dragState.Set(false)
 			}
-			if !hVisible && st.hDragging {
-				st.hDragging = false
+			if !hVisible && st.hAxis.dragging {
+				st.hAxis.dragging = false
 				hDragging = false
-				st.hDragState.Set(false)
+				st.hAxis.dragState.Set(false)
 			}
 
 			bottomGap := float32(0)
@@ -252,270 +234,43 @@ func ScrollArea(
 
 			ui.Box(c).Fill().PassThrough().Clip(ui.ClipRect).Body(func() {
 				if o.RenderVBar != nil {
-					vTrackLen := max(vpH-bottomGap, 0)
-					if measuredVTrack > 0 && st.vTrackForVPH == vpH && st.vTrackForBottomGap == bottomGap {
-						vTrackLen = measuredVTrack
-					}
-
-					var vThumbSize, vTravel, vThumbOffset float32
-					if vVisible && vTrackLen > 0 && ch > 0 {
-						minT := min(minThumbSize, vTrackLen)
-						vThumbSize = clampRange(vTrackLen*(vpH/ch), minT, vTrackLen)
-						vTravel = max(vTrackLen-vThumbSize, 0)
-						if maxY > 0 {
-							vThumbOffset = clamp01(curY/maxY) * vTravel
-						}
-					}
-
-					progY := sc.ProgressY(c)
-
-					vTrack := ui.Box(c).
-						Float().
-						InsetTop(0).
-						InsetBottom(bottomGap).
-						W(ui.Px(barSize)).
-						PreserveFocus().
-						Cursor(input.CursorDefault)
-					if isRTL {
-						vTrack = vTrack.InsetLeft(0)
-					} else {
-						vTrack = vTrack.InsetRight(0)
-					}
-					if !vVisible {
-						vTrack = vTrack.Collapsed()
-					} else {
-						vTrack = vTrack.
-							OnLayout(func(bounds, _ geom.RectF) {
-								tl := float32(bounds.H)
-								if tl != st.vTrackLenVal || st.vTrackForVPH != vpH || st.vTrackForBottomGap != bottomGap {
-									st.vTrackLenVal = tl
-									st.vTrackForVPH = vpH
-									st.vTrackForBottomGap = bottomGap
-									st.vTrackLen.Set(tl)
-								}
-							}).
-							Input(ui.Input{
-								Opaque:        true,
-								PreserveFocus: true,
-								OnPointerHover: func(entered bool, _ *ui.InputEvent) {
-									st.vTrackHovered = entered
-									st.vHover.Set(st.vTrackHovered || st.vThumbHovered)
-								},
-								OnPointerDown: func(ev *ui.InputEvent) {
-									if ev.Button != 0 || !vVisible || vTravel <= 0 || maxY <= 0 {
-										return
-									}
-									targetTop := clampRange(ev.LocalY-vThumbSize*0.5, 0, vTravel)
-									targetY := (targetTop / vTravel) * maxY
-									cx, _ := sc.Offset()
-									sc.ScrollTo(cx, targetY)
-									ev.StopPropagation()
-								},
-							})
-					}
-
-					var vThumb ui.Handle
-					vTrack.Body(func() {
-						vThumb = ui.Box(c).
-							Size(ui.Fill, ui.Px(vThumbSize)).
-							Pos(0, 0).
-							BindTranslateY(progY.Mul(c, vTravel)).
-							PreserveFocus().
-							Cursor(input.CursorDefault).
-							Input(ui.Input{
-								Opaque:        true,
-								PreserveFocus: true,
-								OnPointerHover: func(entered bool, _ *ui.InputEvent) {
-									st.vThumbHovered = entered
-									st.vHover.Set(st.vTrackHovered || st.vThumbHovered)
-								},
-								OnPointerDown: func(ev *ui.InputEvent) {
-									if ev.Button != 0 || !vVisible {
-										return
-									}
-									ev.SetCapture()
-									st.vDragging = true
-									st.vDragState.Set(true)
-									st.vDragStartPos = ev.WindowY
-									_, sy := sc.Offset()
-									st.vDragStartScroll = sy
-									ev.StopPropagation()
-								},
-								OnPointerMove: func(ev *ui.InputEvent) {
-									if !st.vDragging || vTravel <= 0 || maxY <= 0 {
-										return
-									}
-									deltaPx := ev.WindowY - st.vDragStartPos
-									targetY := clampRange(st.vDragStartScroll+deltaPx*(maxY/vTravel), 0, maxY)
-									cx, _ := sc.Offset()
-									sc.ScrollTo(cx, targetY)
-									ev.StopPropagation()
-								},
-								OnPointerUp: func(ev *ui.InputEvent) {
-									if !st.vDragging {
-										return
-									}
-									st.vDragging = false
-									st.vDragState.Set(false)
-									ev.ReleaseCapture()
-									ev.StopPropagation()
-								},
-								OnPointerCancel: func(ev *ui.InputEvent) {
-									if !st.vDragging {
-										return
-									}
-									st.vDragging = false
-									st.vDragState.Set(false)
-									ev.ReleaseCapture()
-									ev.StopPropagation()
-								},
-							})
-					})
-
-					o.RenderVBar(c, ScrollbarParts{
-						Orientation: ScrollVertical,
-						Track:       vTrack,
-						Thumb:       vThumb,
-						Progress:    progY,
-						ThumbSize:   vThumbSize,
-						ThumbOffset: vThumbOffset,
-						MaxOffset:   maxY,
-						Visible:     vVisible,
-						Dragging:    vDragging,
-						Hovered:     vHovered,
+					buildScrollbar(c, scrollbarConfig{
+						orient:        ScrollVertical,
+						sc:            sc,
+						ax:            &st.vAxis,
+						isRTL:         isRTL,
+						vpExtent:      vpH,
+						contentExtent: ch,
+						curOffset:     curY,
+						maxOffset:     maxY,
+						otherGap:      bottomGap,
+						barSize:       barSize,
+						minThumbSize:  minThumbSize,
+						measuredTrack: measuredVTrack,
+						visible:       vVisible,
+						dragging:      vDragging,
+						hovered:       vHovered,
+						render:        o.RenderVBar,
 					})
 				}
-
 				if o.RenderHBar != nil {
-					hTrackLen := max(vpW-rightGap, 0)
-					if measuredHTrack > 0 && st.hTrackForVPW == vpW && st.hTrackForRightGap == rightGap {
-						hTrackLen = measuredHTrack
-					}
-
-					var hThumbSize, hTravel, hThumbOffset, progXVal float32
-					if hVisible && hTrackLen > 0 && cw > 0 {
-						minT := min(minThumbSize, hTrackLen)
-						hThumbSize = clampRange(hTrackLen*(vpW/cw), minT, hTrackLen)
-						hTravel = max(hTrackLen-hThumbSize, 0)
-						if maxX > 0 {
-							progXVal = clamp01(curX / maxX)
-							hThumbOffset = progXVal * hTravel
-						}
-					}
-
-					hTrack := ui.Box(c).
-						Float().
-						InsetBottom(0).
-						H(ui.Px(barSize)).
-						PreserveFocus().
-						Cursor(input.CursorDefault)
-					if isRTL {
-						hTrack = hTrack.InsetLeft(rightGap).InsetRight(0)
-					} else {
-						hTrack = hTrack.InsetLeft(0).InsetRight(rightGap)
-					}
-					if !hVisible {
-						hTrack = hTrack.Collapsed()
-					} else {
-						hTrack = hTrack.
-							OnLayout(func(bounds, _ geom.RectF) {
-								tl := float32(bounds.W)
-								if tl != st.hTrackLenVal || st.hTrackForVPW != vpW || st.hTrackForRightGap != rightGap {
-									st.hTrackLenVal = tl
-									st.hTrackForVPW = vpW
-									st.hTrackForRightGap = rightGap
-									st.hTrackLen.Set(tl)
-								}
-							}).
-							Input(ui.Input{
-								Opaque:        true,
-								PreserveFocus: true,
-								OnPointerHover: func(entered bool, _ *ui.InputEvent) {
-									st.hTrackHovered = entered
-									st.hHover.Set(st.hTrackHovered || st.hThumbHovered)
-								},
-								OnPointerDown: func(ev *ui.InputEvent) {
-									if ev.Button != 0 || !hVisible || hTravel <= 0 || maxX <= 0 {
-										return
-									}
-									targetLeft := clampRange(ev.LocalX-hThumbSize*0.5, 0, hTravel)
-									targetX := (targetLeft / hTravel) * maxX
-									_, cy := sc.Offset()
-									sc.ScrollTo(targetX, cy)
-									ev.StopPropagation()
-								},
-							})
-					}
-
-					var hThumb ui.Handle
-					hTrack.Body(func() {
-						hThumb = ui.Box(c).
-							Size(ui.Px(hThumbSize), ui.Fill).
-							Pos(0, 0).
-							TranslateX(hThumbOffset).
-							PreserveFocus().
-							Cursor(input.CursorDefault).
-							Input(ui.Input{
-								Opaque:        true,
-								PreserveFocus: true,
-								OnPointerHover: func(entered bool, _ *ui.InputEvent) {
-									st.hThumbHovered = entered
-									st.hHover.Set(st.hTrackHovered || st.hThumbHovered)
-								},
-								OnPointerDown: func(ev *ui.InputEvent) {
-									if ev.Button != 0 || !hVisible {
-										return
-									}
-									ev.SetCapture()
-									st.hDragging = true
-									st.hDragState.Set(true)
-									st.hDragStartPos = ev.WindowX
-									sx, _ := sc.Offset()
-									st.hDragStartScroll = sx
-									ev.StopPropagation()
-								},
-								OnPointerMove: func(ev *ui.InputEvent) {
-									if !st.hDragging || hTravel <= 0 || maxX <= 0 {
-										return
-									}
-									deltaPx := ev.WindowX - st.hDragStartPos
-									targetX := clampRange(st.hDragStartScroll+deltaPx*(maxX/hTravel), 0, maxX)
-									_, cy := sc.Offset()
-									sc.ScrollTo(targetX, cy)
-									ev.StopPropagation()
-								},
-								OnPointerUp: func(ev *ui.InputEvent) {
-									if !st.hDragging {
-										return
-									}
-									st.hDragging = false
-									st.hDragState.Set(false)
-									ev.ReleaseCapture()
-									ev.StopPropagation()
-								},
-								OnPointerCancel: func(ev *ui.InputEvent) {
-									if !st.hDragging {
-										return
-									}
-									st.hDragging = false
-									st.hDragState.Set(false)
-									ev.ReleaseCapture()
-									ev.StopPropagation()
-								},
-							})
-					})
-
-					o.RenderHBar(c, ScrollbarParts{
-						Orientation: ScrollHorizontal,
-						Track:       hTrack,
-						Thumb:       hThumb,
-						Progress:    ui.ConstFloat(progXVal),
-						ThumbSize:   hThumbSize,
-						ThumbOffset: hThumbOffset,
-						MaxOffset:   maxX,
-						Visible:     hVisible,
-						Dragging:    hDragging,
-						Hovered:     hHovered,
+					buildScrollbar(c, scrollbarConfig{
+						orient:        ScrollHorizontal,
+						sc:            sc,
+						ax:            &st.hAxis,
+						isRTL:         isRTL,
+						vpExtent:      vpW,
+						contentExtent: cw,
+						curOffset:     curX,
+						maxOffset:     maxX,
+						otherGap:      rightGap,
+						barSize:       barSize,
+						minThumbSize:  minThumbSize,
+						measuredTrack: measuredHTrack,
+						visible:       hVisible,
+						dragging:      hDragging,
+						hovered:       hHovered,
+						render:        o.RenderHBar,
 					})
 				}
 			})
@@ -523,4 +278,206 @@ func ScrollArea(
 	})
 
 	return root
+}
+
+type scrollbarConfig struct {
+	orient        ScrollbarOrientation
+	sc            *ui.ScrollState
+	ax            *scrollAxisState
+	isRTL         bool
+	vpExtent      float32
+	contentExtent float32
+	curOffset     float32
+	maxOffset     float32
+	otherGap      float32
+	barSize       float32
+	minThumbSize  float32
+	measuredTrack float32
+	visible       bool
+	dragging      bool
+	hovered       bool
+	render        func(c *ui.Ctx, bar ScrollbarParts)
+}
+
+func buildScrollbar(c *ui.Ctx, cfg scrollbarConfig) {
+	isVert := cfg.orient == ScrollVertical
+	trackLen := max(cfg.vpExtent-cfg.otherGap, 0)
+	if cfg.measuredTrack > 0 && cfg.ax.trackForVP == cfg.vpExtent && cfg.ax.trackForGap == cfg.otherGap {
+		trackLen = cfg.measuredTrack
+	}
+
+	var thumbSize, travel, thumbOffset float32
+	if cfg.visible && trackLen > 0 && cfg.contentExtent > 0 {
+		minT := min(cfg.minThumbSize, trackLen)
+		thumbSize = clampRange(trackLen*(cfg.vpExtent/cfg.contentExtent), minT, trackLen)
+		travel = max(trackLen-thumbSize, 0)
+		if cfg.maxOffset > 0 {
+			thumbOffset = clamp01(cfg.curOffset/cfg.maxOffset) * travel
+		}
+	}
+
+	var prog ui.Float
+	if isVert {
+		prog = cfg.sc.ProgressY(c)
+	} else {
+		prog = cfg.sc.ProgressX(c)
+	}
+
+	track := ui.Box(c).
+		Float().
+		PreserveFocus().
+		Cursor(input.CursorDefault)
+	if isVert {
+		track = track.
+			InsetTop(0).
+			InsetBottom(cfg.otherGap).
+			W(ui.Px(cfg.barSize))
+		if cfg.isRTL {
+			track = track.InsetLeft(0)
+		} else {
+			track = track.InsetRight(0)
+		}
+	} else {
+		track = track.
+			InsetBottom(0).
+			H(ui.Px(cfg.barSize))
+		if cfg.isRTL {
+			track = track.InsetLeft(cfg.otherGap).InsetRight(0)
+		} else {
+			track = track.InsetLeft(0).InsetRight(cfg.otherGap)
+		}
+	}
+
+	scrollToAxis := func(target float32) {
+		cx, cy := cfg.sc.Offset()
+		if isVert {
+			cfg.sc.ScrollTo(cx, target)
+		} else {
+			cfg.sc.ScrollTo(target, cy)
+		}
+	}
+
+	pointerPos := func(ev *ui.InputEvent) float32 {
+		if isVert {
+			return ev.WindowY
+		}
+		return ev.WindowX
+	}
+
+	localPos := func(ev *ui.InputEvent) float32 {
+		if isVert {
+			return ev.LocalY
+		}
+		return ev.LocalX
+	}
+
+	if !cfg.visible {
+		track = track.Collapsed()
+	} else {
+		track = track.
+			OnLayout(func(bounds, _ geom.RectF) {
+				tl := float32(bounds.W)
+				if isVert {
+					tl = float32(bounds.H)
+				}
+				if tl != cfg.ax.trackLenVal || cfg.ax.trackForVP != cfg.vpExtent || cfg.ax.trackForGap != cfg.otherGap {
+					cfg.ax.trackLenVal = tl
+					cfg.ax.trackForVP = cfg.vpExtent
+					cfg.ax.trackForGap = cfg.otherGap
+					cfg.ax.trackLen.Set(tl)
+				}
+			}).
+			Input(ui.Input{
+				Opaque:        true,
+				PreserveFocus: true,
+				OnPointerHover: func(entered bool, _ *ui.InputEvent) {
+					cfg.ax.trackHovered = entered
+					cfg.ax.hover.Set(cfg.ax.trackHovered || cfg.ax.thumbHovered)
+				},
+				OnPointerDown: func(ev *ui.InputEvent) {
+					if ev.Button != 0 || !cfg.visible || travel <= 0 || cfg.maxOffset <= 0 {
+						return
+					}
+					targetPos := clampRange(localPos(ev)-thumbSize*0.5, 0, travel)
+					scrollToAxis((targetPos / travel) * cfg.maxOffset)
+					ev.StopPropagation()
+				},
+			})
+	}
+
+	var thumb ui.Handle
+	track.Body(func() {
+		thumb = ui.Box(c).
+			Pos(0, 0).
+			PreserveFocus().
+			Cursor(input.CursorDefault)
+		if isVert {
+			thumb = thumb.
+				Size(ui.Fill, ui.Px(thumbSize)).
+				BindTranslateY(prog.Mul(c, travel))
+		} else {
+			thumb = thumb.
+				Size(ui.Px(thumbSize), ui.Fill).
+				BindTranslateX(prog.Mul(c, travel))
+		}
+
+		endDrag := func(ev *ui.InputEvent) {
+			if !cfg.ax.dragging {
+				return
+			}
+			cfg.ax.dragging = false
+			cfg.ax.dragState.Set(false)
+			ev.ReleaseCapture()
+			ev.StopPropagation()
+		}
+
+		thumb = thumb.Input(ui.Input{
+			Opaque:        true,
+			PreserveFocus: true,
+			OnPointerHover: func(entered bool, _ *ui.InputEvent) {
+				cfg.ax.thumbHovered = entered
+				cfg.ax.hover.Set(cfg.ax.trackHovered || cfg.ax.thumbHovered)
+			},
+			OnPointerDown: func(ev *ui.InputEvent) {
+				if ev.Button != 0 || !cfg.visible {
+					return
+				}
+				ev.SetCapture()
+				cfg.ax.dragging = true
+				cfg.ax.dragState.Set(true)
+				cfg.ax.dragStartPos = pointerPos(ev)
+				sx, sy := cfg.sc.Offset()
+				if isVert {
+					cfg.ax.dragStartOff = sy
+				} else {
+					cfg.ax.dragStartOff = sx
+				}
+				ev.StopPropagation()
+			},
+			OnPointerMove: func(ev *ui.InputEvent) {
+				if !cfg.ax.dragging || travel <= 0 || cfg.maxOffset <= 0 {
+					return
+				}
+				deltaPx := pointerPos(ev) - cfg.ax.dragStartPos
+				target := clampRange(cfg.ax.dragStartOff+deltaPx*(cfg.maxOffset/travel), 0, cfg.maxOffset)
+				scrollToAxis(target)
+				ev.StopPropagation()
+			},
+			OnPointerUp:     endDrag,
+			OnPointerCancel: endDrag,
+		})
+	})
+
+	cfg.render(c, ScrollbarParts{
+		Orientation: cfg.orient,
+		Track:       track,
+		Thumb:       thumb,
+		Progress:    prog,
+		ThumbSize:   thumbSize,
+		ThumbOffset: thumbOffset,
+		MaxOffset:   cfg.maxOffset,
+		Visible:     cfg.visible,
+		Dragging:    cfg.dragging,
+		Hovered:     cfg.hovered,
+	})
 }

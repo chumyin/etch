@@ -2,9 +2,7 @@ package collection_test
 
 import (
 	"fmt"
-	"slices"
 	"testing"
-	"time"
 
 	"github.com/ekesti/etch/gfx/text"
 	"github.com/ekesti/etch/kit/collection"
@@ -95,4 +93,3 @@ func TestTableKeyboardResizeAndVirtualizedGrid2DNavigation(t *testing.T) {
 		t.Fatalf("expected focused cell (8,1)=%v after scrolling down in virtual grid, got %v", c81.Key, fk)
 	}
 }
-

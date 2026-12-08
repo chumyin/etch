@@ -5,7 +5,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ekesti/etch/internal/selrange"
 	"github.com/ekesti/etch/kit/focus"
 	"github.com/ekesti/etch/sys/input"
 	"github.com/ekesti/etch/ui"
@@ -234,7 +233,7 @@ func TestSelectionModelDenseIntRangeZeroAlloc(t *testing.T) {
 	sel := focus.NewSelectionModel[int](focus.SelectionMultiple)
 
 	allocs := testing.AllocsPerRun(5, func() {
-		if !selrange.SelectIntRange(sel, 0, 999_999) {
+		if !sel.SelectIntRange(0, 999_999) {
 			t.Fatal("SelectIntRange returned false")
 		}
 	})

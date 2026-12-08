@@ -153,13 +153,18 @@ func (s *TreeState[T]) CollapseAll() {
 	s.bump()
 }
 
-// TreeOpts configures a headless WAI-ARIA TreeView.
+// TreeOpts configures a headless WAI-ARIA TreeView with optional pull-based
+// ui.Viewport virtualization when Scroll and RowHeight are provided.
 type TreeOpts[T comparable] struct {
 	GetChildren    func(T) []T
 	IsExpandable   func(T) bool
 	ItemLabel      func(T) string
 	ItemDisabled   func(T) bool
 	ItemTestID     func(T) string
+	Scroll         *ui.ScrollState
+	RowHeight      float32
+	ViewportHeight float32
+	Overscan       int
 	Disabled       bool
 	SelectionMode  focus.SelectionMode
 	Loop           bool
@@ -185,10 +190,12 @@ type flatTreeNode[T comparable] struct {
 }
 
 type treeController[T comparable] struct {
-	fallbackState *TreeState[T]
-	focusedRef    *ui.State[*ui.Ref]
-	flatBuf       []flatTreeNode[T]
-	orderedBuf    []T
+	fallbackState   *TreeState[T]
+	focusedRef      *ui.State[*ui.Ref]
+	flatBuf         []flatTreeNode[T]
+	orderedBuf      []T
+	mountedRefs     map[int]*ui.Ref
+	pendingFocusIdx int
 }
 
 func flattenVisibleTree[T comparable](
@@ -240,8 +247,9 @@ func flattenVisibleTree[T comparable](
 }
 
 // TreeView renders a headless WAI-ARIA TreeView with flattened visible-node
-// projection, roving focus, typeahead search, and full keyboard navigation
-// (ArrowUp/Down/Left/Right, Home/End, PageUp/PageDown, *, Enter/Space).
+// projection, roving focus, typeahead search, full keyboard navigation
+// (ArrowUp/Down/Left/Right, Home/End, PageUp/PageDown, *, Enter/Space), and
+// pull-based ui.Viewport virtualization when Scroll and RowHeight are provided.
 func TreeView[T comparable](
 	c *ui.Ctx,
 	roots []T,
@@ -253,13 +261,14 @@ func TreeView[T comparable](
 	if len(opts) > 0 {
 		o = opts[0]
 	}
-	loop := o.Loop
 
 	var root ui.Handle
 	ui.Boundary(c, func(c *ui.Ctx) {
 		ctrl := ui.Use(c, func() *treeController[T] {
 			return &treeController[T]{
-				focusedRef: ui.NewState[*ui.Ref](nil),
+				focusedRef:      ui.NewState[*ui.Ref](nil),
+				mountedRefs:     make(map[int]*ui.Ref, 32),
+				pendingFocusIdx: -1,
 			}
 		})
 
@@ -282,7 +291,7 @@ func TreeView[T comparable](
 
 		rovingOpts := focus.RovingOpts{
 			Orientation: focus.Vertical,
-			Loop:        loop,
+			Loop:        o.Loop,
 		}
 		st.Roving.SetOpts(rovingOpts)
 
@@ -326,7 +335,7 @@ func TreeView[T comparable](
 			}
 		}
 
-		var treeStates input.AccessStates = input.AccessVertical
+		treeStates := input.AccessVertical
 		if selMode == focus.SelectionMultiple {
 			treeStates |= input.AccessMultiselectable
 		}
@@ -344,71 +353,96 @@ func TreeView[T comparable](
 				States:      treeStates,
 			})
 
-		root.Body(func() {
+		virtualized := o.Scroll != nil && o.RowHeight > 0
+		if !virtualized && o.Scroll != nil {
+			root = root.Clip(ui.ClipRect).Scroll(ui.ScrollOpts{State: o.Scroll, Axes: ui.ScrollVertical})
+		}
+
+		focusAndScrollNode := func(targetIdx int) {
+			if !virtualized {
+				st.Roving.FocusItem(targetIdx)
+				st.Roving.RefAt(targetIdx).ScrollIntoView(ui.ScrollIntoOpts{Margin: ui.PadAll(4)})
+				return
+			}
+			scrollRowIntoView(o.Scroll, targetIdx, o.RowHeight, o.ViewportHeight)
+			st.Roving.SetActive(targetIdx)
+			if ref := ctrl.mountedRefs[targetIdx]; ref != nil && ref.Key() != 0 {
+				ref.Focus()
+			} else {
+				ctrl.pendingFocusIdx = targetIdx
+			}
+		}
+
+		buildTreeRow := func(tc *ui.Ctx, idx int) {
 			if renderNode == nil {
 				return
 			}
-			for i := range flat {
-				idx := i
-				nd := flat[idx]
-				selected := selMode != focus.SelectionNone && sel.IsSelected(nd.item)
-				lbl := labelAt(idx)
-				var itemTestID string
-				if o.ItemTestID != nil {
-					itemTestID = o.ItemTestID(nd.item)
-				}
+			nd := flat[idx]
+			selected := selMode != focus.SelectionNone && sel.IsSelected(nd.item)
+			lbl := labelAt(idx)
+			var itemTestID string
+			if o.ItemTestID != nil {
+				itemTestID = o.ItemTestID(nd.item)
+			}
 
-				var states input.AccessStates
-				if nd.disabled {
-					states |= input.AccessDisabled
-				} else {
-					states |= input.AccessFocusable
+			var states input.AccessStates
+			if nd.disabled {
+				states |= input.AccessDisabled
+			} else {
+				states |= input.AccessFocusable
+			}
+			if selMode != focus.SelectionNone && !nd.disabled {
+				states |= input.AccessSelectable
+			}
+			if selected {
+				states |= input.AccessSelected | input.AccessChecked
+			}
+			if nd.expandable {
+				states |= input.AccessExpandable
+				if nd.expanded {
+					states |= input.AccessExpanded
 				}
-				if selMode != focus.SelectionNone && !nd.disabled {
-					states |= input.AccessSelectable
-				}
-				if selected {
-					states |= input.AccessSelected | input.AccessChecked
-				}
+			}
+
+			var actions input.AccessActions
+			if !nd.disabled {
+				actions = input.ActionPress
 				if nd.expandable {
-					states |= input.AccessExpandable
-					if nd.expanded {
-						states |= input.AccessExpanded
+					actions |= input.ActionExpand | input.ActionCollapse
+				}
+			}
+
+			setExpanded := func(want bool) {
+				if nd.disabled || !nd.expandable {
+					return
+				}
+				var changed bool
+				if want {
+					changed = st.Expand(nd.item)
+				} else {
+					changed = st.Collapse(nd.item)
+				}
+				if changed && o.OnExpandChange != nil {
+					o.OnExpandChange(nd.item, want)
+				}
+			}
+
+			ui.Key(tc, nd.item, func() {
+				itemRef := ui.UseRef(tc)
+				h := ui.Row(tc).Ref(itemRef)
+				st.Roving.Register(idx, itemRef, nd.disabled)
+				if virtualized {
+					ctrl.mountedRefs[idx] = itemRef
+					if ctrl.pendingFocusIdx == idx {
+						ctrl.pendingFocusIdx = -1
+						itemRef.Focus()
 					}
 				}
-
-				var actions input.AccessActions
-				if !nd.disabled {
-					actions = input.ActionPress
-					if nd.expandable {
-						actions |= input.ActionExpand | input.ActionCollapse
-					}
-				}
-
-				setExpanded := func(want bool) {
-					if nd.disabled || !nd.expandable {
-						return
-					}
-					var changed bool
-					if want {
-						changed = st.Expand(nd.item)
-					} else {
-						changed = st.Collapse(nd.item)
-					}
-					if changed && o.OnExpandChange != nil {
-						o.OnExpandChange(nd.item, want)
-					}
-				}
-
-				ui.Key(c, nd.item, func() {
-					itemRef := ui.UseRef(c)
-					h := ui.Row(c).Ref(itemRef)
-					st.Roving.Register(idx, itemRef, nd.disabled)
-					focused := focusedRef != nil && focusedRef == itemRef
-					h = h.
-						Focusable().
-						TabIndex(st.Roving.TabIndex(c, idx)).
-						Disabled(nd.disabled).
+				focused := focusedRef != nil && focusedRef == itemRef
+				h = h.
+					Focusable().
+					TabIndex(st.Roving.TabIndex(tc, idx)).
+					Disabled(nd.disabled).
 					Access(ui.Access{
 						Role:     input.RoleTreeItem,
 						Label:    lbl,
@@ -424,7 +458,7 @@ func TreeView[T comparable](
 							}
 							switch kind {
 							case input.AccessPress:
-								st.Roving.FocusItem(idx)
+								focusAndScrollNode(idx)
 								if selMode != focus.SelectionNone {
 									sel.Select(nd.item)
 									notifySelection()
@@ -468,7 +502,7 @@ func TreeView[T comparable](
 								if nd.disabled {
 									return
 								}
-								st.Roving.FocusItem(idx)
+								focusAndScrollNode(idx)
 								if selMode != focus.SelectionNone {
 									if sel.HandleClick(ordered, nd.item, mods, o.ItemDisabled) {
 										notifySelection()
@@ -513,8 +547,7 @@ func TreeView[T comparable](
 								// Move focus to first enabled direct child.
 								for ci := idx + 1; ci < count; ci++ {
 									if flat[ci].parentFlat == idx && !flat[ci].disabled {
-										st.Roving.FocusItem(ci)
-										st.Roving.RefAt(ci).ScrollIntoView(ui.ScrollIntoOpts{Margin: ui.PadAll(4)})
+										focusAndScrollNode(ci)
 										break
 									}
 									if flat[ci].level <= nd.level {
@@ -529,15 +562,14 @@ func TreeView[T comparable](
 							if nd.expandable && nd.expanded {
 								setExpanded(false)
 							} else if nd.parentFlat >= 0 && !flat[nd.parentFlat].disabled {
-								st.Roving.FocusItem(nd.parentFlat)
-								st.Roving.RefAt(nd.parentFlat).ScrollIntoView(ui.ScrollIntoOpts{Margin: ui.PadAll(4)})
+								focusAndScrollNode(nd.parentFlat)
 							}
 							ev.StopPropagation()
 							return
 						}
 
-						if nxt, moved := st.Roving.HandleKey(c, idx, ev); moved {
-							st.Roving.RefAt(nxt).ScrollIntoView(ui.ScrollIntoOpts{Margin: ui.PadAll(4)})
+						if nxt, moved := st.Roving.HandleKey(tc, idx, ev); moved {
+							focusAndScrollNode(nxt)
 							if shift && selMode == focus.SelectionMultiple {
 								sel.SelectRange(ordered, flat[nxt].item, o.ItemDisabled)
 								notifySelection()
@@ -588,29 +620,48 @@ func TreeView[T comparable](
 							ev.StopPropagation()
 						default:
 							if match, ok := st.Typeahead.MatchKey(ev, count, idx, labelAt, disabledAt); ok {
-								st.Roving.FocusItem(match)
-								st.Roving.RefAt(match).ScrollIntoView(ui.ScrollIntoOpts{Margin: ui.PadAll(4)})
+								focusAndScrollNode(match)
 								ev.StopPropagation()
 							}
 						}
 					})
 
-					if !nd.disabled {
-						h = h.Cursor(input.CursorPointer)
-					}
+				if !nd.disabled {
+					h = h.Cursor(input.CursorPointer)
+				}
 
-					renderNode(c, h, nd.item, TreeNodeState[T]{
-						Level:       nd.level,
-						PosInSet:    nd.posInSet,
-						SetSize:     nd.setSize,
-						Expandable:  nd.expandable,
-						Expanded:    nd.expanded,
-						Selected:    selected,
-						Focused:     focused,
-						Disabled:    nd.disabled,
-						HasChildren: nd.hasKids,
-					})
+				renderNode(tc, h, nd.item, TreeNodeState[T]{
+					Level:       nd.level,
+					PosInSet:    nd.posInSet,
+					SetSize:     nd.setSize,
+					Expandable:  nd.expandable,
+					Expanded:    nd.expanded,
+					Selected:    selected,
+					Focused:     focused,
+					Disabled:    nd.disabled,
+					HasChildren: nd.hasKids,
 				})
+			})
+		}
+
+		root.Body(func() {
+			if renderNode == nil {
+				return
+			}
+			if virtualized {
+				var vpOpts ui.ViewportOpts
+				if o.Overscan > 0 {
+					vpOpts.Overscan = float32(o.Overscan) * o.RowHeight
+				}
+				src := ui.FixedViewportSource(count, o.RowHeight, buildTreeRow)
+				vpH := ui.Viewport(c, o.Scroll, src, vpOpts)
+				if o.ViewportHeight > 0 {
+					vpH = vpH.MinH(ui.Px(o.ViewportHeight))
+				}
+				return
+			}
+			for i := range flat {
+				buildTreeRow(c, i)
 			}
 		})
 	})

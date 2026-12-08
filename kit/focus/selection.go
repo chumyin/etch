@@ -3,21 +3,9 @@ package focus
 import (
 	"slices"
 
-	"github.com/ekesti/etch/internal/selrange"
 	"github.com/ekesti/etch/sys/input"
 	"github.com/ekesti/etch/ui"
 )
-
-func init() {
-	selrange.SelectIntRangeFn = func(sel any, from, to int) bool {
-		m, ok := sel.(*SelectionModel[int])
-		if !ok || m == nil {
-			return false
-		}
-		m.selectIntRange(from, to)
-		return true
-	}
-}
 
 // SelectionMode configures how SelectionModel responds to selection mutations.
 type SelectionMode uint8
@@ -429,6 +417,20 @@ func (m *SelectionModel[T]) inIntRange(item T) bool {
 	}
 	idx, ok := any(item).(int)
 	return ok && idx >= m.intRangeStart && idx <= m.intRangeEnd
+}
+
+// SelectIntRange selects the dense integer range [from, to] in O(1) memory when
+// m is a SelectionModel[int] in SelectionMultiple mode.
+func (m *SelectionModel[T]) SelectIntRange(from, to int) bool {
+	if m == nil || m.mode != SelectionMultiple {
+		return false
+	}
+	var zero T
+	if _, isInt := any(zero).(int); !isInt {
+		return false
+	}
+	m.selectIntRange(from, to)
+	return true
 }
 
 func (m *SelectionModel[T]) selectIntRange(from, to int) {

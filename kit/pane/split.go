@@ -146,12 +146,11 @@ func SplitPane(
 	}
 	isVert := o.Orientation == focus.Vertical
 
-	var root ui.Handle
+	axisContainer := ui.Row
 	if isVert {
-		root = ui.Col(c)
-	} else {
-		root = ui.Row(c)
+		axisContainer = ui.Col
 	}
+	root := axisContainer(c)
 	if c == nil {
 		return root
 	}
@@ -272,12 +271,7 @@ func SplitPane(
 				return true
 			}
 
-			var inner ui.Handle
-			if isVert {
-				inner = ui.Col(c)
-			} else {
-				inner = ui.Row(c)
-			}
+			inner := axisContainer(c)
 			inner.Fill().OnLayout(func(bounds, _ geom.RectF) {
 				m := float32(bounds.W)
 				if isVert {
@@ -348,6 +342,21 @@ func SplitPane(
 					if o.Collapsible {
 						actions |= input.ActionExpand | input.ActionCollapse
 					}
+				}
+
+				endDrag := func(ev *ui.InputEvent) {
+					if !st.dragging {
+						return
+					}
+					st.dragging = false
+					st.dragState.Set(false)
+					ev.ReleaseCapture()
+					if o.OnDragEnd != nil {
+						curAvail := max(st.extentVal-sashSize, 0)
+						cLo, cHi := splitRatioBounds(curAvail, o)
+						o.OnDragEnd(clampRange(ratioState.Peek(), cLo, cHi))
+					}
+					ev.StopPropagation()
 				}
 
 				sash = sash.
@@ -458,34 +467,8 @@ func SplitPane(
 							applyRatio(next)
 							ev.StopPropagation()
 						},
-						OnPointerUp: func(ev *ui.InputEvent) {
-							if !st.dragging {
-								return
-							}
-							st.dragging = false
-							st.dragState.Set(false)
-							ev.ReleaseCapture()
-							if o.OnDragEnd != nil {
-								curAvail := max(st.extentVal-sashSize, 0)
-								cLo, cHi := splitRatioBounds(curAvail, o)
-								o.OnDragEnd(clampRange(ratioState.Peek(), cLo, cHi))
-							}
-							ev.StopPropagation()
-						},
-						OnPointerCancel: func(ev *ui.InputEvent) {
-							if !st.dragging {
-								return
-							}
-							st.dragging = false
-							st.dragState.Set(false)
-							ev.ReleaseCapture()
-							if o.OnDragEnd != nil {
-								curAvail := max(st.extentVal-sashSize, 0)
-								cLo, cHi := splitRatioBounds(curAvail, o)
-								o.OnDragEnd(clampRange(ratioState.Peek(), cLo, cHi))
-							}
-							ev.StopPropagation()
-						},
+						OnPointerUp:     endDrag,
+						OnPointerCancel: endDrag,
 						OnKeyDown: func(ev *ui.InputEvent) {
 							if o.Disabled {
 								return

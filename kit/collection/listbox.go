@@ -19,12 +19,16 @@ type ListboxItemState[T any] struct {
 	Count    int
 }
 
-// ListboxOpts configures a headless Listbox with roving focus, typeahead, and
-// single or multi-item selection.
+// ListboxOpts configures a headless Listbox with roving focus, typeahead,
+// single or multi-item selection, and optional pull-based ui.Viewport virtualization.
 type ListboxOpts[T comparable] struct {
 	Orientation    focus.Orientation
 	SelectionMode  focus.SelectionMode
 	Selection      *focus.SelectionModel[T]
+	Scroll         *ui.ScrollState
+	ItemHeight     float32
+	ViewportHeight float32
+	Overscan       int
 	Loop           bool
 	Disabled       bool
 	Invalid        bool
@@ -42,12 +46,14 @@ type ListboxOpts[T comparable] struct {
 }
 
 type listboxController[T comparable] struct {
-	roving     *focus.RovingController
-	ta         focus.Typeahead
-	focusedIdx *ui.State[int]
-	ownSel     *focus.SelectionModel[T]
-	prevActive T
-	hasActive  bool
+	roving          *focus.RovingController
+	ta              focus.Typeahead
+	focusedIdx      *ui.State[int]
+	ownSel          *focus.SelectionModel[T]
+	mountedRefs     map[int]*ui.Ref
+	pendingFocusIdx int
+	prevActive      T
+	hasActive       bool
 }
 
 func resolveItemLabel[T any](item T, fn func(T) string) string {
@@ -70,8 +76,9 @@ func indexOfItem[T comparable](items []T, target T) int {
 }
 
 // Listbox renders a headless, WAI-ARIA compliant single- or multi-select list
-// inside an isolated ui.Scope with roving focus, typeahead search, Shift-range,
-// Ctrl/Cmd-toggle, and Arrow/Home/End/PageUp/PageDown/Enter/Space keyboarding.
+// inside an isolated ui.Boundary with roving focus, typeahead search, Shift-range,
+// Ctrl/Cmd-toggle, Arrow/Home/End/PageUp/PageDown/Enter/Space keyboarding, and
+// pull-based ui.Viewport virtualization when Scroll and ItemHeight are provided.
 func Listbox[T comparable](
 	c *ui.Ctx,
 	active *ui.State[T],
@@ -87,13 +94,12 @@ func Listbox[T comparable](
 	if orient == 0 {
 		orient = focus.Vertical
 	}
-	loop := o.Loop
 
 	var root ui.Handle
 	ui.Boundary(c, func(c *ui.Ctx) {
 		rovingOpts := focus.RovingOpts{
 			Orientation: orient,
-			Loop:        loop,
+			Loop:        o.Loop,
 		}
 
 		ctrl := ui.Use(c, func() *listboxController[T] {
@@ -116,9 +122,11 @@ func Listbox[T comparable](
 				}
 			}
 			return &listboxController[T]{
-				roving:     focus.NewRovingController(rovingOpts, initIdx),
-				focusedIdx: ui.NewState(-1),
-				ownSel:     own,
+				roving:          focus.NewRovingController(rovingOpts, initIdx),
+				focusedIdx:      ui.NewState(-1),
+				ownSel:          own,
+				mountedRefs:     make(map[int]*ui.Ref, 32),
+				pendingFocusIdx: -1,
 			}
 		})
 		ctrl.roving.SetOpts(rovingOpts)
@@ -202,208 +210,271 @@ func Listbox[T comparable](
 		if o.Disabled {
 			listStates |= input.AccessDisabled
 		}
+		if o.Invalid {
+			listStates |= input.AccessInvalid
+		}
 		if selMode == focus.SelectionMultiple {
 			listStates |= input.AccessMultiselectable
+		}
+
+		var errMsg []*ui.Ref
+		if o.Invalid {
+			errMsg = o.ErrorMessage
 		}
 
 		root = root.
 			Disabled(o.Disabled).
 			Access(ui.Access{
-				Role:        input.RoleList,
-				Label:       o.Label,
-				Description: o.Description,
-				TestID:      o.TestID,
-				States:      listStates,
+				Role:         input.RoleList,
+				Label:        o.Label,
+				Description:  o.Description,
+				TestID:       o.TestID,
+				States:       listStates,
+				DescribedBy:  o.DescribedBy,
+				ErrorMessage: errMsg,
 			})
+
+		virtualized := o.Scroll != nil && o.ItemHeight > 0 && orient != focus.Horizontal
+		if !virtualized && o.Scroll != nil {
+			axes := ui.ScrollVertical
+			if orient == focus.Horizontal {
+				axes = ui.ScrollHorizontal
+			} else if orient == focus.Both {
+				axes = ui.ScrollBoth
+			}
+			root = root.Clip(ui.ClipRect).Scroll(ui.ScrollOpts{State: o.Scroll, Axes: axes})
+		}
+
+		focusAndScrollItem := func(targetIdx int) {
+			if !virtualized {
+				ctrl.roving.FocusItem(targetIdx)
+				ctrl.roving.RefAt(targetIdx).ScrollIntoView(ui.ScrollIntoOpts{Margin: ui.PadAll(4)})
+				return
+			}
+			scrollRowIntoView(o.Scroll, targetIdx, o.ItemHeight, o.ViewportHeight)
+			ctrl.roving.SetActive(targetIdx)
+			if ref := ctrl.mountedRefs[targetIdx]; ref != nil && ref.Key() != 0 {
+				ref.Focus()
+			} else {
+				ctrl.pendingFocusIdx = targetIdx
+			}
+		}
+
+		buildItem := func(ic *ui.Ctx, idx int) {
+			if render == nil {
+				return
+			}
+			item := items[idx]
+			dis := isItemDisabled(idx)
+			selected := selMode != focus.SelectionNone && sel.IsSelected(item)
+			focused := focusedIdx == idx
+			lbl := itemLabelAt(idx)
+
+			var itemStates input.AccessStates
+			if dis {
+				itemStates |= input.AccessDisabled
+			} else {
+				itemStates |= input.AccessFocusable
+			}
+			if selMode != focus.SelectionNone {
+				itemStates |= input.AccessSelectable
+			}
+			if selected {
+				itemStates |= input.AccessSelected | input.AccessChecked
+			}
+
+			var actions input.AccessActions
+			if !dis {
+				actions = input.ActionPress
+			}
+
+			commitPress := func() {
+				if dis {
+					return
+				}
+				if selMode == focus.SelectionMultiple {
+					sel.Toggle(item)
+				} else if selMode == focus.SelectionSingle {
+					sel.Select(item)
+				}
+				syncActiveFromSel()
+				if o.OnActivate != nil {
+					o.OnActivate(item)
+				}
+			}
+
+			var itemTestID string
+			if o.ItemTestID != nil {
+				itemTestID = o.ItemTestID(item)
+			}
+
+			itemRef := ui.UseRef(ic)
+			ctrl.roving.Register(idx, itemRef, dis)
+			if virtualized {
+				ctrl.mountedRefs[idx] = itemRef
+				if ctrl.pendingFocusIdx == idx {
+					ctrl.pendingFocusIdx = -1
+					itemRef.Focus()
+				}
+			}
+
+			h := ui.Row(ic).
+				Ref(itemRef).
+				Focusable().
+				TabIndex(ctrl.roving.TabIndex(ic, idx)).
+				Disabled(dis).
+				Access(ui.Access{
+					Role:     input.RoleListItem,
+					Label:    lbl,
+					TestID:   itemTestID,
+					PosInSet: idx + 1,
+					SetSize:  count,
+					States:   itemStates,
+					Actions:  actions,
+					OnAction: func(kind input.AccessActionKind, _ input.SurfaceEvent) bool {
+						if dis || kind != input.AccessPress {
+							return false
+						}
+						focusAndScrollItem(idx)
+						commitPress()
+						return true
+					},
+				}).
+				OnFocus(func(bool) {
+					ctrl.roving.SetActive(idx)
+					ctrl.focusedIdx.Set(idx)
+				}).
+				OnBlur(func() {
+					if ctrl.focusedIdx.Peek() == idx {
+						ctrl.focusedIdx.Set(-1)
+					}
+				}).
+				Input(func() ui.Input {
+					var downMods input.Modifiers
+					return ui.Input{
+						OnPointerDown: func(ev *ui.InputEvent) {
+							downMods = ev.Mods
+						},
+						OnClick: func(ev *ui.InputEvent) {
+							mods := ev.Mods | downMods
+							downMods = 0
+							if dis {
+								return
+							}
+							focusAndScrollItem(idx)
+							if selMode != focus.SelectionNone {
+								if sel.HandleClick(items, item, mods, o.ItemDisabled) {
+									syncActiveFromSel()
+								}
+							}
+							if o.OnActivate != nil && (selMode == focus.SelectionNone || ev.Clicks >= 2) {
+								o.OnActivate(item)
+							}
+						},
+					}
+				}()).
+				OnKeyDown(func(ev *ui.InputEvent) {
+					if o.Disabled {
+						return
+					}
+					shift := ev.Mods&input.ModShift != 0
+					cmd := ev.Mods&(input.ModCtrl|input.ModSuper) != 0
+
+					if nxt, moved := ctrl.roving.HandleKey(ic, idx, ev); moved {
+						focusAndScrollItem(nxt)
+						if shift && selMode == focus.SelectionMultiple {
+							sel.SelectRange(items, items[nxt], o.ItemDisabled)
+							syncActiveFromSel()
+						}
+						return
+					}
+
+					switch ev.Key {
+					case input.KeyA:
+						if cmd && selMode == focus.SelectionMultiple {
+							sel.SelectAll(items, o.ItemDisabled)
+							syncActiveFromSel()
+							ev.StopPropagation()
+						}
+					case input.KeySpace:
+						if !dis {
+							if selMode == focus.SelectionMultiple {
+								if shift {
+									sel.SelectRange(items, item, o.ItemDisabled)
+								} else {
+									sel.Toggle(item)
+								}
+								syncActiveFromSel()
+							} else if selMode == focus.SelectionSingle {
+								sel.Select(item)
+								syncActiveFromSel()
+							}
+							if o.OnActivate != nil && selMode != focus.SelectionMultiple {
+								o.OnActivate(item)
+							}
+							ev.StopPropagation()
+						}
+					case input.KeyEnter:
+						if !dis {
+							if selMode == focus.SelectionMultiple {
+								if shift {
+									sel.SelectRange(items, item, o.ItemDisabled)
+								} else if cmd {
+									sel.Toggle(item)
+								} else {
+									sel.Select(item)
+								}
+								syncActiveFromSel()
+							} else if selMode == focus.SelectionSingle {
+								sel.Select(item)
+								syncActiveFromSel()
+							}
+							if o.OnActivate != nil {
+								o.OnActivate(item)
+							}
+							ev.StopPropagation()
+						}
+					default:
+						if match, ok := ctrl.ta.MatchKey(ev, count, idx, itemLabelAt, isItemDisabled); ok {
+							focusAndScrollItem(match)
+							ev.StopPropagation()
+						}
+					}
+				})
+
+			if !dis {
+				h = h.Cursor(input.CursorPointer)
+			}
+
+			render(ic, h, item, ListboxItemState[T]{
+				Selected: selected,
+				Focused:  focused,
+				Disabled: dis,
+				Index:    idx,
+				Count:    count,
+			})
+		}
 
 		root.Body(func() {
 			if render == nil {
 				return
 			}
-			for i, itemVal := range items {
+			if virtualized {
+				var vpOpts ui.ViewportOpts
+				if o.Overscan > 0 {
+					vpOpts.Overscan = float32(o.Overscan) * o.ItemHeight
+				}
+				src := ui.FixedViewportSource(count, o.ItemHeight, buildItem)
+				vpH := ui.Viewport(c, o.Scroll, src, vpOpts)
+				if o.ViewportHeight > 0 {
+					vpH = vpH.MinH(ui.Px(o.ViewportHeight))
+				}
+				return
+			}
+			for i := range count {
 				idx := i
-				item := itemVal
-				dis := isItemDisabled(idx)
-				selected := selMode != focus.SelectionNone && sel.IsSelected(item)
-				focused := focusedIdx == idx
-				lbl := itemLabelAt(idx)
-
-				var itemStates input.AccessStates
-				if dis {
-					itemStates |= input.AccessDisabled
-				} else {
-					itemStates |= input.AccessFocusable
-				}
-				if selMode != focus.SelectionNone {
-					itemStates |= input.AccessSelectable
-				}
-				if selected {
-					itemStates |= input.AccessSelected | input.AccessChecked
-				}
-
-				var actions input.AccessActions
-				if !dis {
-					actions = input.ActionPress
-				}
-
-				commitPress := func() {
-					if dis {
-						return
-					}
-					if selMode == focus.SelectionMultiple {
-						sel.Toggle(item)
-					} else if selMode == focus.SelectionSingle {
-						sel.Select(item)
-					}
-					syncActiveFromSel()
-					if o.OnActivate != nil {
-						o.OnActivate(item)
-					}
-				}
-
-				var itemTestID string
-				if o.ItemTestID != nil {
-					itemTestID = o.ItemTestID(item)
-				}
 				ui.Key(c, idx, func() {
-					itemRef := ui.UseRef(c)
-					h := ui.Row(c).
-						Ref(itemRef).
-						Focusable().
-						TabIndex(ctrl.roving.TabIndex(c, idx)).
-						Disabled(dis).
-						Access(ui.Access{
-							Role:     input.RoleListItem,
-							Label:    lbl,
-							TestID:   itemTestID,
-							PosInSet: idx + 1,
-							SetSize:  count,
-							States:   itemStates,
-							Actions:  actions,
-							OnAction: func(kind input.AccessActionKind, _ input.SurfaceEvent) bool {
-								if dis || kind != input.AccessPress {
-									return false
-								}
-								ctrl.roving.FocusItem(idx)
-								commitPress()
-								return true
-							},
-						}).
-						OnFocus(func(bool) {
-							ctrl.roving.SetActive(idx)
-							ctrl.focusedIdx.Set(idx)
-						}).
-						OnBlur(func() {
-							if ctrl.focusedIdx.Peek() == idx {
-								ctrl.focusedIdx.Set(-1)
-							}
-						}).
-						Input(func() ui.Input {
-							var downMods input.Modifiers
-							return ui.Input{
-								OnPointerDown: func(ev *ui.InputEvent) {
-									downMods = ev.Mods
-								},
-								OnClick: func(ev *ui.InputEvent) {
-									mods := ev.Mods | downMods
-									downMods = 0
-									if dis {
-										return
-									}
-									ctrl.roving.FocusItem(idx)
-									if selMode != focus.SelectionNone {
-										if sel.HandleClick(items, item, mods, o.ItemDisabled) {
-											syncActiveFromSel()
-										}
-									}
-									if o.OnActivate != nil && (selMode == focus.SelectionNone || ev.Clicks >= 2) {
-										o.OnActivate(item)
-									}
-								},
-							}
-						}()).
-						OnKeyDown(func(ev *ui.InputEvent) {
-							if o.Disabled {
-								return
-							}
-							shift := ev.Mods&input.ModShift != 0
-							cmd := ev.Mods&(input.ModCtrl|input.ModSuper) != 0
-
-							if nxt, moved := ctrl.roving.HandleKey(c, idx, ev); moved {
-								ctrl.roving.RefAt(nxt).ScrollIntoView(ui.ScrollIntoOpts{Margin: ui.PadAll(4)})
-								if shift && selMode == focus.SelectionMultiple {
-									sel.SelectRange(items, items[nxt], o.ItemDisabled)
-									syncActiveFromSel()
-								}
-								return
-							}
-
-							switch ev.Key {
-							case input.KeyA:
-								if cmd && selMode == focus.SelectionMultiple {
-									sel.SelectAll(items, o.ItemDisabled)
-									syncActiveFromSel()
-									ev.StopPropagation()
-								}
-							case input.KeySpace:
-								if !dis {
-									if selMode == focus.SelectionMultiple {
-										if shift {
-											sel.SelectRange(items, item, o.ItemDisabled)
-										} else {
-											sel.Toggle(item)
-										}
-										syncActiveFromSel()
-									} else if selMode == focus.SelectionSingle {
-										sel.Select(item)
-										syncActiveFromSel()
-									}
-									if o.OnActivate != nil && selMode != focus.SelectionMultiple {
-										o.OnActivate(item)
-									}
-									ev.StopPropagation()
-								}
-							case input.KeyEnter:
-								if !dis {
-									if selMode == focus.SelectionMultiple {
-										if shift {
-											sel.SelectRange(items, item, o.ItemDisabled)
-										} else if cmd {
-											sel.Toggle(item)
-										} else {
-											sel.Select(item)
-										}
-										syncActiveFromSel()
-									} else if selMode == focus.SelectionSingle {
-										sel.Select(item)
-										syncActiveFromSel()
-									}
-									if o.OnActivate != nil {
-										o.OnActivate(item)
-									}
-									ev.StopPropagation()
-								}
-							default:
-								if match, ok := ctrl.ta.MatchKey(ev, count, idx, itemLabelAt, isItemDisabled); ok {
-									ctrl.roving.FocusItem(match)
-									ctrl.roving.RefAt(match).ScrollIntoView(ui.ScrollIntoOpts{Margin: ui.PadAll(4)})
-									ev.StopPropagation()
-								}
-							}
-						})
-
-					if !dis {
-						h = h.Cursor(input.CursorPointer)
-					}
-					ctrl.roving.Register(idx, itemRef, dis)
-
-					render(c, h, item, ListboxItemState[T]{
-						Selected: selected,
-						Focused:  focused,
-						Disabled: dis,
-						Index:    idx,
-						Count:    count,
-					})
+					buildItem(c, idx)
 				})
 			}
 		})
@@ -414,23 +485,27 @@ func Listbox[T comparable](
 
 // SelectOpts configures a headless dropdown Select trigger + listbox popup.
 type SelectOpts[T any] struct {
-	Placeholder     string
-	Anchor          ui.AnchorOpts
-	ZOrder          int32
-	Disabled        bool
-	ReadOnly        bool
-	Invalid         bool
-	ItemDisabled    func(T) bool
-	ItemLabel       func(T) string
-	ItemTestID      func(T) string
-	Label           string
-	Description     string
-	TestID          string
-	DescribedBy     []*ui.Ref
-	ErrorMessage    []*ui.Ref
-	TypeaheadReset  time.Duration
-	OnChange        func(T)
-	OnDismiss       func(focus.DismissReason)
+	Placeholder    string
+	Anchor         ui.AnchorOpts
+	ZOrder         int32
+	Scroll         *ui.ScrollState
+	ItemHeight     float32
+	MaxHeight      float32
+	Overscan       int
+	Disabled       bool
+	ReadOnly       bool
+	Invalid        bool
+	ItemDisabled   func(T) bool
+	ItemLabel      func(T) string
+	ItemTestID     func(T) string
+	Label          string
+	Description    string
+	TestID         string
+	DescribedBy    []*ui.Ref
+	ErrorMessage   []*ui.Ref
+	TypeaheadReset time.Duration
+	OnChange       func(T)
+	OnDismiss      func(focus.DismissReason)
 }
 
 type selectController[T comparable] struct {
@@ -439,13 +514,15 @@ type selectController[T comparable] struct {
 	roving               *focus.RovingController
 	ta                   focus.Typeahead
 	focusedIdx           *ui.State[int]
+	mountedRefs          map[int]*ui.Ref
 	justDismissedOutside bool
 	suppressNextClick    bool
 	pendingFocus         int
 }
 
 // Select renders an accessible RolePopUpButton trigger paired with an anchored
-// Listbox popup portal. Supports closed-trigger typeahead, Up/Down/Enter/Space
+// Listbox popup portal (optionally virtualized via ui.Viewport when Scroll and
+// ItemHeight are provided). Supports closed-trigger typeahead, Up/Down/Enter/Space
 // opening, option selection, Escape dismissal, and trigger focus restoration.
 func Select[T comparable](
 	c *ui.Ctx,
@@ -478,6 +555,7 @@ func Select[T comparable](
 				fallbackVal:  ui.NewState(zero),
 				roving:       focus.NewRovingController(focus.RovingOpts{Orientation: focus.Vertical, Loop: true}),
 				focusedIdx:   ui.NewState(-1),
+				mountedRefs:  make(map[int]*ui.Ref, 32),
 				pendingFocus: -1,
 			}
 		})
@@ -725,6 +803,186 @@ func Select[T comparable](
 			renderTrigger(c, trigH, curVal, hasVal, isOpen)
 		}
 
+		if !isOpen {
+			return
+		}
+
+		trigH = trigH.AddControls(listRef)
+		ctrl.roving.Begin(count)
+		for i := range count {
+			ctrl.roving.Register(i, nil, isItemDisabled(i))
+		}
+
+		virtualized := o.Scroll != nil && o.ItemHeight > 0
+		focusAndScrollOption := func(targetIdx int) {
+			if !virtualized {
+				ctrl.roving.FocusItem(targetIdx)
+				ctrl.roving.RefAt(targetIdx).ScrollIntoView(ui.ScrollIntoOpts{Margin: ui.PadAll(4)})
+				return
+			}
+			scrollRowIntoView(o.Scroll, targetIdx, o.ItemHeight, o.MaxHeight)
+			ctrl.roving.SetActive(targetIdx)
+			if ref := ctrl.mountedRefs[targetIdx]; ref != nil && ref.Key() != 0 {
+				ref.Focus()
+			} else {
+				ctrl.pendingFocus = targetIdx
+			}
+		}
+
+		buildOption := func(oc *ui.Ctx, idx int) {
+			if renderOption == nil {
+				return
+			}
+			item := items[idx]
+			dis := isItemDisabled(idx)
+			selected := hasVal && item == curVal
+			focused := focusedIdx == idx
+			lbl := itemLabelAt(idx)
+			var itemTestID string
+			if o.ItemTestID != nil {
+				itemTestID = o.ItemTestID(item)
+			}
+
+			var optStates input.AccessStates
+			if dis {
+				optStates |= input.AccessDisabled
+			} else {
+				optStates |= input.AccessFocusable
+			}
+			optStates |= input.AccessSelectable
+			if selected {
+				optStates |= input.AccessSelected | input.AccessChecked
+			}
+			var optActions input.AccessActions
+			if !dis {
+				optActions = input.ActionPress
+			}
+
+			optRef := ui.UseRef(oc)
+			ctrl.roving.Register(idx, optRef, dis)
+			if virtualized {
+				ctrl.mountedRefs[idx] = optRef
+			}
+			if ctrl.pendingFocus == idx && !dis {
+				ctrl.pendingFocus = -1
+				optRef.Focus()
+			}
+
+			h := ui.Row(oc).
+				Ref(optRef).
+				Focusable().
+				TabIndex(ctrl.roving.TabIndex(oc, idx)).
+				Disabled(dis).
+				Access(ui.Access{
+					Role:     input.RoleListItem,
+					Label:    lbl,
+					TestID:   itemTestID,
+					PosInSet: idx + 1,
+					SetSize:  count,
+					States:   optStates,
+					Actions:  optActions,
+					OnAction: func(kind input.AccessActionKind, _ input.SurfaceEvent) bool {
+						if dis || kind != input.AccessPress {
+							return false
+						}
+						commitIndex(idx)
+						return true
+					},
+				}).
+				OnFocus(func(bool) {
+					ctrl.roving.SetActive(idx)
+					ctrl.focusedIdx.Set(idx)
+				}).
+				OnBlur(func() {
+					if ctrl.focusedIdx.Peek() == idx {
+						ctrl.focusedIdx.Set(-1)
+					}
+				}).
+				OnClick(func(*ui.InputEvent) {
+					if !dis {
+						commitIndex(idx)
+					}
+				}).
+				OnKeyDown(func(ev *ui.InputEvent) {
+					if o.Disabled || o.ReadOnly {
+						return
+					}
+					if nxt, moved := ctrl.roving.HandleKey(oc, idx, ev); moved {
+						focusAndScrollOption(nxt)
+						return
+					}
+					switch ev.Key {
+					case input.KeyEnter, input.KeySpace:
+						if !dis {
+							commitIndex(idx)
+							ev.StopPropagation()
+						}
+					case input.KeyEscape:
+						closePopup(true, focus.DismissEscape)
+						ev.StopPropagation()
+					default:
+						if match, ok := ctrl.ta.MatchKey(ev, count, idx, itemLabelAt, isItemDisabled); ok {
+							focusAndScrollOption(match)
+							ev.StopPropagation()
+						}
+					}
+				})
+
+			if !dis {
+				h = h.Cursor(input.CursorPointer)
+			}
+
+			renderOption(oc, h, item, ListboxItemState[T]{
+				Selected: selected,
+				Focused:  focused,
+				Disabled: dis,
+				Index:    idx,
+				Count:    count,
+			})
+		}
+
+		ui.Portal(c, ui.PortalOpts{
+			ZOrder:           o.ZOrder,
+			AnchorRef:        trigRef,
+			Anchor:           anchor,
+			DismissOnOutside: true,
+			DismissOnEscape:  true,
+			OnDismiss: func() {
+				ctrl.justDismissedOutside = true
+				closePopup(false, focus.DismissOutside)
+			},
+		}).Body(func() {
+			optCol := ui.Col(c).
+				Ref(listRef).
+				Access(ui.Access{
+					Role:   input.RoleList,
+					Label:  o.Label,
+					States: input.AccessVertical,
+				})
+			optCol.Body(func() {
+				if renderOption == nil {
+					return
+				}
+				if virtualized {
+					var vpOpts ui.ViewportOpts
+					if o.Overscan > 0 {
+						vpOpts.Overscan = float32(o.Overscan) * o.ItemHeight
+					}
+					src := ui.FixedViewportSource(count, o.ItemHeight, buildOption)
+					vpH := ui.Viewport(c, o.Scroll, src, vpOpts)
+					if o.MaxHeight > 0 {
+						vpH = vpH.MinH(ui.Px(o.MaxHeight))
+					}
+					return
+				}
+				for i := range count {
+					idx := i
+					ui.Key(c, idx, func() {
+						buildOption(c, idx)
+					})
+				}
+			})
+		})
 	})
 
 	return trigH
