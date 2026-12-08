@@ -19,7 +19,6 @@ func (r *Renderer) Render(sc *scene.GPUScene, plan *gpu.RDGPlan, res gpu.Resourc
 	if r == nil || r.dev == nil || r.dev.closed || sc == nil || plan == nil {
 		return stats, nil
 	}
-	tStart := time.Now()
 	runtime.LockOSThread()
 	pool := poolPush()
 	defer func() { poolPop(pool); runtime.UnlockOSThread() }()
@@ -44,6 +43,7 @@ func (r *Renderer) Render(sc *scene.GPUScene, plan *gpu.RDGPlan, res gpu.Resourc
 		targetTex = msg0(drawable, selTexture)
 		r.recordDrawableSurface(r.drawableSurfaceID(targetTex), seq)
 	}
+	tStart := time.Now()
 	cmd := msg0(r.dev.queue, selCommandBufferWithUnretainedRefs)
 	if cmd == 0 {
 		releaseObj(drawable)
@@ -57,27 +57,15 @@ func (r *Renderer) Render(sc *scene.GPUScene, plan *gpu.RDGPlan, res gpu.Resourc
 		stats.UploadedBytes, stats.StagedCopies = stats.UploadedBytes+ss.UploadedBytes, stats.StagedCopies+ss.PartialRects+ss.FullPages
 	}
 	r.store.sweepEvicted(res.Images, res.Textures)
-	scale := sc.Scale
-	if scale <= 0 {
-		scale = max(r.scale, 1)
-	}
-	vpW, vpH := sc.LayoutWidth, sc.LayoutHeight
-	if vpW <= 0 {
-		vpW = float32(r.width) / max(r.scale, 1)
-	}
-	if vpH <= 0 {
-		vpH = float32(r.height) / max(r.scale, 1)
-	}
+	baseScale := max(r.scale, 1)
+	scale, vpW, vpH := posOr(sc.Scale, baseScale), posOr(sc.LayoutWidth, float32(r.width)/baseScale), posOr(sc.LayoutHeight, float32(r.height)/baseScale)
 	if slot.texSlotMap.ptr != nil && len(r.texSlotClear) > 0 {
-		sm := unsafe.Slice((*uint16)(slot.texSlotMap.ptr), 65536)
-		for _, k := range r.texSlotClear {
-			sm[k] = 0
+		for sm, kIdx := unsafe.Slice((*uint16)(slot.texSlotMap.ptr), 65536), 0; kIdx < len(r.texSlotClear); kIdx++ {
+			sm[r.texSlotClear[kIdx]] = 0
 		}
 		r.texSlotClear = r.texSlotClear[:0]
 	}
-	for i := range r.boundTexs {
-		r.boundTexs[i] = zeroTex
-	}
+	clear(r.boundTexs[:])
 	r.nextTexIdx, r.nextMetaIdx, r.backdropCount, r.curLayerDepth = 0, 8, 0, 0
 	r.hasCustomItems, r.mainRE, r.mainOpened, r.waitCompute, r.waitRenderFence, r.scratchCleared = false, 0, false, false, false, false
 	r.resolveSceneTextures(sc, res, seq, slot)
@@ -117,36 +105,25 @@ func (r *Renderer) Render(sc *scene.GPUScene, plan *gpu.RDGPlan, res gpu.Resourc
 			}
 		case gpu.RDGPassExport:
 			if hasTgt && plan.Targets[p.TargetIdx].Width > 0 && plan.Targets[p.TargetIdx].Height > 0 && plan.Targets[p.TargetIdx].ExportID != 0 {
-				r.closeMainRE(false)
-				td := plan.Targets[p.TargetIdx]
-				if ert := r.ensureExportRT(td.ExportID, int(td.Width), int(td.Height)); ert != nil && ert.tex != 0 {
-					r.renderSimpleTarget(cmd, ert.tex, ert.w, ert.h, mtlLoadActionClear, geom.RectF{}, sc, useCPU, p, slot, psos.unifiedNoDepth, vpW, vpH, scale, false, &stats, res)
-					ert.signalVal = r.eventVal.Add(1)
-					msg2(cmd, selEncodeSignalEventValue, uintptr(r.sharedEvent), uintptr(ert.signalVal))
-				}
+				r.encodeExportPass(cmd, targetTex, needTBDR, p, plan.Targets[p.TargetIdx], sc.ClearColor, slot, psos.blitBGRA8, scale, &stats)
 			}
 		case gpu.RDGPassLayerPush, gpu.RDGPassLayerPop, gpu.RDGPassScratchGroup:
 			r.encodeLayerOp(cmd, targetTex, needTBDR, p, sc, slot, psos, vpW, vpH, &stats)
 		case gpu.RDGPassMainRender:
 			if hasTgt && !needTBDR {
 				r.closeMainRE(false)
-				td := plan.Targets[p.TargetIdx]
+				td, loadAct := plan.Targets[p.TargetIdx], uint64(mtlLoadActionLoad)
 				sTex := r.ensureTransientTex(&r.scratchTex, max(int(math.Ceil(td.TempSlotRect.X+td.TempSlotRect.W)), 2048), max(int(math.Ceil(td.TempSlotRect.Y+td.TempSlotRect.H)), 1024), r.pixelFmt, mtlTextureUsageRenderTarget|mtlTextureUsageShaderRead)
-				loadAct := uint64(mtlLoadActionLoad)
 				if !r.scratchCleared {
 					loadAct, r.scratchCleared = mtlLoadActionClear, true
 				}
-				r.renderSimpleTarget(cmd, sTex, r.scratchTex.w, r.scratchTex.h, loadAct, td.TempSlotRect, sc, useCPU, p, slot, psos.unifiedNoDepth, vpW, vpH, scale, true, &stats, res)
+				r.renderScratchTarget(cmd, sTex, r.scratchTex.w, r.scratchTex.h, loadAct, td.TempSlotRect, sc, useCPU, p, slot, psos.unifiedNoDepth, vpW, vpH, scale, &stats, res)
 				continue
 			}
 			re := r.ensureMainRE(cmd, targetTex, slot, needTBDR, sc.ClearColor)
 			ezPSO, uniPSO := psos.earlyZ1, psos.unified1
 			if needTBDR {
-				var si uint8
-				if p.TargetIdx >= 0 && int(p.TargetIdx) < len(r.targetSlots) {
-					si = r.targetSlots[p.TargetIdx]
-				}
-				ezPSO, uniPSO = psos.earlyZ5, psos.unified5[min(si, 4)]
+				ezPSO, uniPSO = psos.earlyZ5, psos.unified5[min(r.slotAt(p.TargetIdx, 0), 4)]
 			}
 			r.binds.uni = frameUniformsGPU{ItemCount: nItems, SpanCount: nSpans, VPW: vpW, VPH: vpH, Scale: scale, TargetW: vpW, TargetH: vpH, BackdropCount: r.backdropCount}
 			r.encodeSpanRange(re, sc, useCPU, p, slot, uniPSO, ezPSO, &stats, res)
@@ -157,10 +134,7 @@ func (r *Renderer) Render(sc *scene.GPUScene, plan *gpu.RDGPlan, res gpu.Resourc
 	}
 	r.closeMainRE(false)
 	r.curCmd, r.curDrawable, r.curSync = cmd, drawable, !r.isOffscreen && (r.layerChanged || r.needFullFrame)
-	if r.isOffscreen {
-		r.offscreenRendered = true
-	}
-	r.needFullFrame = false
+	r.offscreenRendered, r.needFullFrame = r.offscreenRendered || r.isOffscreen, false
 	stats.EncodeNS = time.Since(tStart).Nanoseconds()
 	r.lastCPUEncodeUS = float64(stats.EncodeNS) / 1000.0
 	return stats, nil
@@ -180,11 +154,11 @@ func (r *Renderer) ensureMainRE(cmd, targetTex id, slot *frameSlot, needTBDR boo
 	if r.mainRE != 0 {
 		return r.mainRE
 	}
-	cLoad, dLoad := uint64(mtlLoadActionLoad), uint64(mtlLoadActionLoad)
+	cLoad := uint64(mtlLoadActionLoad)
 	if !r.mainOpened {
-		cLoad, dLoad, r.mainOpened = mtlLoadActionClear, mtlLoadActionClear, true
+		cLoad, r.mainOpened = mtlLoadActionClear, true
 	}
-	r.mainRE = r.beginMainRenderPass(cmd, targetTex, r.width, r.height, cLoad, cc, dLoad, needTBDR)
+	r.mainRE = r.beginMainRenderPass(cmd, targetTex, r.width, r.height, cLoad, cc, mtlLoadActionClear, needTBDR)
 	if r.waitCompute || r.waitRenderFence {
 		msg2(r.mainRE, selWaitForFenceBeforeStages, uintptr(r.fence), uintptr(mtlRenderStageVertex|mtlRenderStageFragment))
 		r.waitCompute, r.waitRenderFence = false, false
@@ -192,7 +166,7 @@ func (r *Renderer) ensureMainRE(cmd, targetTex id, slot *frameSlot, needTBDR boo
 	r.bindAllMainResources(r.mainRE, slot)
 	return r.mainRE
 }
-func (r *Renderer) renderSimpleTarget(cmd, tex id, w, h int, loadAct uint64, scissorRect geom.RectF, sc *scene.GPUScene, useCPU bool, p *gpu.RDGPass, slot *frameSlot, uniPSO id, vpW, vpH, scale float32, signalFence bool, stats *gpu.FrameStats, res gpu.Resources) {
+func (r *Renderer) renderScratchTarget(cmd, tex id, w, h int, loadAct uint64, scissorRect geom.RectF, sc *scene.GPUScene, useCPU bool, p *gpu.RDGPass, slot *frameSlot, uniPSO id, vpW, vpH, scale float32, stats *gpu.FrameStats, res gpu.Resources) {
 	sre := r.beginSimplePass(cmd, tex, w, h, loadAct)
 	if r.waitCompute {
 		msg2(sre, selWaitForFenceBeforeStages, uintptr(r.fence), uintptr(mtlRenderStageVertex|mtlRenderStageFragment))
@@ -208,11 +182,31 @@ func (r *Renderer) renderSimpleTarget(cmd, tex id, w, h int, loadAct uint64, sci
 	r.bindAllMainResources(sre, slot)
 	r.binds.uni = frameUniformsGPU{ItemCount: uint32(len(sc.Items)), SpanCount: uint32(len(sc.Spans)), VPW: vpW, VPH: vpH, Scale: scale, OriginX: float32(p.CopyROI.X), OriginY: float32(p.CopyROI.Y), TargetW: float32(w) / scale, TargetH: float32(h) / scale, DstOffX: float32(scissorRect.X) / scale, DstOffY: float32(scissorRect.Y) / scale, BackdropCount: r.backdropCount}
 	r.encodeSpanRange(sre, sc, useCPU, p, slot, uniPSO, 0, stats, res)
-	if signalFence {
-		msg2(sre, selUpdateFenceAfterStages, uintptr(r.fence), uintptr(mtlRenderStageFragment))
-		r.waitRenderFence = true
-	}
+	msg2(sre, selUpdateFenceAfterStages, uintptr(r.fence), uintptr(mtlRenderStageFragment))
+	r.waitRenderFence = true
 	msg0(sre, selEndEncoding)
+}
+func (r *Renderer) encodeExportPass(cmd, targetTex id, needTBDR bool, p *gpu.RDGPass, td gpu.RDGTargetDesc, cc [4]float32, slot *frameSlot, blitPSO id, scale float32, stats *gpu.FrameStats) {
+	r.ensureMainRE(cmd, targetTex, slot, needTBDR, cc)
+	r.closeMainRE(true)
+	ert := r.ensureExportRT(td.ExportID, int(td.Width), int(td.Height))
+	if ert == nil || ert.tex == 0 {
+		return
+	}
+	sre := r.beginSimplePass(cmd, ert.tex, ert.w, ert.h, mtlLoadActionClear)
+	if r.waitRenderFence {
+		msg2(sre, selWaitForFenceBeforeStages, uintptr(r.fence), uintptr(mtlRenderStageFragment))
+		r.waitRenderFence = false
+	}
+	if !r.dev.hasResidencySet {
+		r.resSet.useRenderResource(sre, targetTex, mtlResourceUsageRead)
+	}
+	msg2(sre, selSetFragmentTextureAtIndex, uintptr(targetTex), 0)
+	r.binds.gop = groupOpUniformsGPU{Rect: [4]float32{0, 0, float32(ert.w), float32(ert.h)}, AtlasRect: [4]float32{float32(math.Floor(p.CopyROI.X * float64(scale))), float32(math.Floor(p.CopyROI.Y * float64(scale))), float32(ert.w), float32(ert.h)}, VPW: float32(ert.w), VPH: float32(ert.h), Alpha: 1}
+	r.drawLayerQuad(sre, blitPSO, false, stats)
+	msg0(sre, selEndEncoding)
+	ert.signalVal = r.eventVal.Add(1)
+	msg2(cmd, selEncodeSignalEventValue, uintptr(r.sharedEvent), uintptr(ert.signalVal))
 }
 func (r *Renderer) encodeLayerOp(cmd, targetTex id, needTBDR bool, p *gpu.RDGPass, sc *scene.GPUScene, slot *frameSlot, psos *corePSOs, vpW, vpH float32, stats *gpu.FrameStats) {
 	isMask := p.LayerOpIdx >= 0 && int(p.LayerOpIdx) < len(sc.LayerOps) && sc.LayerOps[p.LayerOpIdx].Kind == scene.LayerOpMaskBegin
@@ -233,8 +227,7 @@ func (r *Renderer) encodeLayerOp(cmd, targetTex id, needTBDR bool, p *gpu.RDGPas
 	if isMask {
 		return
 	}
-	var alpha float32 = 1
-	var cf [4]float32
+	alpha, cf := float32(1), [4]float32{}
 	if p.LayerOpIdx >= 0 && int(p.LayerOpIdx) < len(sc.LayerOps) {
 		alpha, cf = sc.LayerOps[p.LayerOpIdx].Opacity, sc.LayerOps[p.LayerOpIdx].ColorFilter
 	}
@@ -251,22 +244,32 @@ func (r *Renderer) encodeLayerOp(cmd, targetTex id, needTBDR bool, p *gpu.RDGPas
 		return
 	}
 	re := r.ensureMainRE(cmd, targetTex, slot, needTBDR, sc.ClearColor)
-	ss, ds, ms := uint32(min(r.curLayerDepth+1, 4)), uint32(min(r.curLayerDepth, 4)), uint32(0)
-	if p.TargetIdx >= 0 && int(p.TargetIdx) < len(r.targetSlots) && r.targetSlots[p.TargetIdx] != 0 {
-		ss = uint32(r.targetSlots[p.TargetIdx])
-	}
-	if p.SecondaryTargetIdx >= 0 && p.Mask != scene.MaskNone && int(p.SecondaryTargetIdx) < len(r.targetSlots) {
-		ms = uint32(r.targetSlots[p.SecondaryTargetIdx])
+	ds := uint32(min(r.curLayerDepth, 4))
+	ss, ms := r.slotAt(p.TargetIdx, uint32(min(r.curLayerDepth+1, 4))), uint32(0)
+	if p.Mask != scene.MaskNone {
+		ms = r.slotAt(p.SecondaryTargetIdx, 0)
 	}
 	r.setGroupOp(p, cf, vpW, vpH, alpha, ds, ss, ms, 0, 0)
 	r.drawLayerQuad(re, psos.layerPop5[ds], true, stats)
 }
+func posOr(v, fb float32) float32 {
+	if v > 0 {
+		return v
+	}
+	return fb
+}
+func (r *Renderer) slotAt(idx int32, fb uint32) uint32 {
+	if idx >= 0 && int(idx) < len(r.targetSlots) && r.targetSlots[idx] != 0 {
+		return uint32(r.targetSlots[idx])
+	}
+	return fb
+}
 func (r *Renderer) drawLayerQuad(re, pso id, fragBytes bool, stats *gpu.FrameStats) {
 	msg1(re, selSetDepthStencilState, uintptr(r.dev.dssDisabled))
 	msg1(re, selSetRenderPipelineState, uintptr(pso))
-	msg3(re, selSetVertexBytesLengthAtIndex, uintptr(unsafe.Pointer(&r.binds.gop)), unsafe.Sizeof(r.binds.gop), 0)
+	msg3(re, selSetVertexBytesLengthAtIndex, uintptr(unsafe.Pointer(&r.binds.gop)), unsafe.Sizeof(r.binds.gop), 15)
 	if fragBytes {
-		msg3(re, selSetFragmentBytesLengthAtIndex, uintptr(unsafe.Pointer(&r.binds.gop)), unsafe.Sizeof(r.binds.gop), 0)
+		msg3(re, selSetFragmentBytesLengthAtIndex, uintptr(unsafe.Pointer(&r.binds.gop)), unsafe.Sizeof(r.binds.gop), 15)
 	}
 	msg5(re, selDrawPrimitivesInstanced, uintptr(mtlPrimitiveTypeTriangleStrip), 0, 4, 1, 0)
 	stats.Draws++
@@ -442,22 +445,19 @@ func (r *Renderer) resolveSceneTextures(sc *scene.GPUScene, res gpu.Resources, s
 		copy(unsafe.Slice((*texMetaGPU)(slot.texMetas.ptr), 64), r.texMetasHost[:])
 	}
 }
-func nonZero3(a, b, c id) id {
+func nonZero(a, b id) id {
 	if a != 0 {
 		return a
 	}
-	if b != 0 {
-		return b
-	}
-	return c
+	return b
 }
 func (r *Renderer) prepareAtlasBindings(whiteTex, zeroTex id) {
 	for i := range maxTrackedAtlasPages {
-		r.binds.ftexs[i] = uintptr(nonZero3(r.store.atlasTexture(scene.AtlasMask, uint16(i)), r.store.atlasTexture(scene.AtlasShape, uint16(i)), whiteTex))
-		r.binds.ftexs[8+i] = uintptr(nonZero3(r.store.atlasTexture(scene.AtlasColor, uint16(i)), zeroTex, 0))
+		r.binds.ftexs[i] = uintptr(nonZero(r.store.atlasTexture(scene.AtlasMask, uint16(i)), nonZero(r.store.atlasTexture(scene.AtlasShape, uint16(i)), whiteTex)))
+		r.binds.ftexs[8+i] = uintptr(nonZero(r.store.atlasTexture(scene.AtlasColor, uint16(i)), zeroTex))
 	}
 	for i, t := range r.boundTexs {
-		r.binds.ftexs[16+i] = uintptr(nonZero3(t, zeroTex, 0))
+		r.binds.ftexs[16+i] = uintptr(nonZero(t, zeroTex))
 	}
 }
 func (r *Renderer) bindAllMainResources(enc id, slot *frameSlot) {
@@ -535,33 +535,27 @@ func (r *Renderer) drawCustomInSpan(enc id, sc *scene.GPUScene, drawStart, drawC
 		if int(itemIdx) >= len(sc.Items) {
 			continue
 		}
-		kind, matID, _ := scene.UnpackItemKind(sc.Items[itemIdx].Kind)
-		if kind != scene.KindCustom || matID == 0 {
-			continue
-		}
-		entry, ok := res.Materials.Get(uint16(matID))
-		if !ok {
-			continue
-		}
-		pso, err := r.dev.customPipeline(entry, r.pixelFmt, useDepth)
-		if err != nil || pso == 0 {
-			continue
-		}
-		msg1(enc, selSetRenderPipelineState, uintptr(pso))
-		r.binds.vbufs = [8]uintptr{uintptr(slot.items.buf), uintptr(slot.xforms.buf), uintptr(slot.params.buf), uintptr(slot.visAllIds.buf)}
-		r.binds.setVertexBuffers(enc, 0, 4)
-		msg3(enc, selSetVertexBytesLengthAtIndex, uintptr(unsafe.Pointer(&r.binds.uni)), unsafe.Sizeof(r.binds.uni), 4)
-		for t := range 4 {
-			tex := zeroTex
-			if bid := int(sc.Items[itemIdx].Extra0); bid > 0 && bid < len(sc.CustomBindings) && res.Textures != nil && sc.CustomBindings[bid].Tex[t] != 0 {
-				if ext, ok := r.store.ensureExternal(res.Textures, sc.CustomBindings[bid].Tex[t], r.frameSeq.Load()); ok && ext.tex != 0 {
-					tex = ext.tex
+		if kind, matID, _ := scene.UnpackItemKind(sc.Items[itemIdx].Kind); kind == scene.KindCustom && matID != 0 {
+			if entry, ok := res.Materials.Get(uint16(matID)); ok {
+				if pso, err := r.dev.customPipeline(entry, r.pixelFmt, useDepth); err == nil && pso != 0 {
+					msg1(enc, selSetRenderPipelineState, uintptr(pso))
+					r.binds.vbufs = [8]uintptr{uintptr(slot.items.buf), uintptr(slot.xforms.buf), uintptr(slot.params.buf), uintptr(slot.visAllIds.buf)}
+					r.binds.setVertexBuffers(enc, 0, 4)
+					msg3(enc, selSetVertexBytesLengthAtIndex, uintptr(unsafe.Pointer(&r.binds.uni)), unsafe.Sizeof(r.binds.uni), 4)
+					for t := range 4 {
+						tex := zeroTex
+						if bid := int(sc.Items[itemIdx].Extra0); bid > 0 && bid < len(sc.CustomBindings) && res.Textures != nil && sc.CustomBindings[bid].Tex[t] != 0 {
+							if ext, ok := r.store.ensureExternal(res.Textures, sc.CustomBindings[bid].Tex[t], r.frameSeq.Load()); ok && ext.tex != 0 {
+								tex = ext.tex
+							}
+						}
+						msg2(enc, selSetFragmentTextureAtIndex, uintptr(tex), uintptr(t))
+					}
+					msg5(enc, selDrawPrimitivesInstanced, uintptr(mtlPrimitiveTypeTriangleStrip), 0, 4, 1, uintptr(idx))
+					stats.CustomDraws++
 				}
 			}
-			msg2(enc, selSetFragmentTextureAtIndex, uintptr(tex), uintptr(t))
 		}
-		msg5(enc, selDrawPrimitivesInstanced, uintptr(mtlPrimitiveTypeTriangleStrip), 0, 4, 1, uintptr(idx))
-		stats.CustomDraws++
 	}
 }
 func (r *Renderer) ensureTransientTex(t *transientTex, minW, minH int, pf, usage uint64) id {
@@ -571,6 +565,7 @@ func (r *Renderer) ensureTransientTex(t *transientTex, minW, minH int, pf, usage
 	r.resSet.releaseTex(t.tex)
 	tex := createPrivateTexture2D(r.dev.mtlDev, pf, minW, minH, usage)
 	r.resSet.add(tex)
+	r.resSet.commit()
 	*t = transientTex{tex, minW, minH, pf}
 	return tex
 }
@@ -588,6 +583,7 @@ func (r *Renderer) ensureExportRT(exportID uint16, w, h int) *exportRT {
 		surf, tex = 0, createPrivateTexture2D(r.dev.mtlDev, mtlPixelFormatBGRA8Unorm, w, h, mtlTextureUsageRenderTarget|mtlTextureUsageShaderRead)
 	}
 	r.resSet.add(tex)
+	r.resSet.commit()
 	ert := &exportRT{tex, surf, w, h, 0}
 	r.exportRTs[exportID] = ert
 	return ert

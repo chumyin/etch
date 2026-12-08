@@ -696,7 +696,7 @@ static inline half4 eval_unified_item(uint rawId, float2 fragPosPx,
     TransformGPU xf = xforms[it.xfFlags & 0xFFFFu];
     float2 px = xform_inv(xf, screenDIP);
     float pxPerDIP = uni.scale / max(xf.invScaleMax, 1e-4f);
-    uint flags = it.xfFlags >> 16u, kind = it.kind & 0xFFu, paramID = (it.kind >> 8u) & 0xFFFFu, aux = it.kind >> 24u;
+    uint flags = it.xfFlags >> 16u, kind = it.kind & 0xFFu, paramID = (it.kind >> 8u) & 0xFFFFu;
     float4 baseColF = ((flags & FLAG_PARAM_COLOR) != 0u && paramID != 0u) ? params[paramID].color : it.color0;
     half4 col = half4(0.0h);
 
@@ -716,7 +716,7 @@ static inline half4 eval_unified_item(uint rawId, float2 fragPosPx,
         float2 hs = it.geom.zw * 0.5f, p = (px - it.geom.xy) - hs;
         half cov = saturate(half(0.5f - eval_rect_sdf(p, hs, it.extra0, flags) * pxPerDIP));
         half4 gcol;
-        if (paramID != 0u && (flags & FLAG_PARAM_COLOR) == 0u && (aux == 1u || ((flags & FLAG_GRAD_MULTISTOP) == 0u && it.color0.w == 0.0f && it.param.w == 0.0f))) {
+        if (paramID != 0u && (flags & FLAG_PARAM_COLOR) == 0u) {
             gcol = eval_brush_gpu(brushes[paramID], px, gradStops);
         } else {
             float2 rel = (px - it.geom.xy) / max(it.geom.zw, float2(1.0f));
@@ -809,7 +809,6 @@ fragment half4 fs_unified(VSOut in [[stage_in]],
 }
 
 struct TBDRColorOut { half4 c0 [[color(0)]]; half4 c1 [[color(1)]]; half4 c2 [[color(2)]]; half4 c3 [[color(3)]]; half4 c4 [[color(4)]]; };
-struct TBDRColorIn  { half4 c0 [[color(0)]]; half4 c1 [[color(1)]]; half4 c2 [[color(2)]]; half4 c3 [[color(3)]]; half4 c4 [[color(4)]]; };
 
 fragment TBDRColorOut fs_unified_tbdr(VSOut in [[stage_in]],
                                     const device Item* items [[buffer(0)]], const device TransformGPU* xforms [[buffer(1)]],
@@ -899,7 +898,7 @@ static inline half eval_mask_cov(half4 m, uint maskMode) {
 
 struct LayerVSOut { float4 pos [[position]]; float2 atlasPx, maskPx; };
 
-vertex LayerVSOut vs_layer_op(uint vid [[vertex_id]], constant GroupOpUniforms& g [[buffer(0)]]) {
+vertex LayerVSOut vs_layer_op(uint vid [[vertex_id]], constant GroupOpUniforms& g [[buffer(15)]]) {
     float2 c = float2(float(vid & 1u), float(vid >> 1u));
     float2 px = g.rect.xy + c * g.rect.zw;
     float2 ndc = (px / max(float2(g.vpW, g.vpH), 1.0f)) * float2(2.0f, -2.0f) + float2(-1.0f, 1.0f);
@@ -908,15 +907,16 @@ vertex LayerVSOut vs_layer_op(uint vid [[vertex_id]], constant GroupOpUniforms& 
 
 fragment TBDRColorOut fs_layer_push() { return { half4(0.0h), half4(0.0h), half4(0.0h), half4(0.0h), half4(0.0h) }; }
 
-fragment TBDRColorOut fs_layer_pop(LayerVSOut in [[stage_in]], constant GroupOpUniforms& g [[buffer(0)]], TBDRColorIn cur) {
-    half4 slots[5] = { cur.c0, cur.c1, cur.c2, cur.c3, cur.c4 };
+fragment TBDRColorOut fs_layer_pop(LayerVSOut in [[stage_in]], constant GroupOpUniforms& g [[buffer(15)]],
+                                   half4 c0 [[color(0)]], half4 c1 [[color(1)]], half4 c2 [[color(2)]], half4 c3 [[color(3)]], half4 c4 [[color(4)]]) {
+    half4 slots[5] = { c0, c1, c2, c3, c4 };
     half4 dst = slots[min(g.dstSlot, 4u)], grp = slots[min(g.srcSlot, 4u)];
     half mc = (g.maskMode != 0u) ? eval_mask_cov(slots[min(g.maskSlot, 4u)], g.maskMode) : half(1.0h);
     half4 res = apply_blend_21(apply_color_filter(grp * half(g.alpha) * mc, g.colorFilter), dst, g.blendMode);
     return { res, res, res, res, res };
 }
 
-fragment half4 fs_layer_pop_scratch(LayerVSOut in [[stage_in]], constant GroupOpUniforms& g [[buffer(0)]],
+fragment half4 fs_layer_pop_scratch(LayerVSOut in [[stage_in]], constant GroupOpUniforms& g [[buffer(15)]],
                                     texture2d<half, access::read> srcTex [[texture(0)]],
                                     texture2d<half, access::read> maskTex [[texture(1)]], half4 dst [[color(0)]]) {
     uint2 ac = uint2(clamp(int2(in.atlasPx), int2(0), int2(srcTex.get_width() - 1, srcTex.get_height() - 1)));
@@ -929,13 +929,18 @@ fragment half4 fs_layer_pop_scratch(LayerVSOut in [[stage_in]], constant GroupOp
     return apply_blend_21(apply_color_filter(grp * half(g.alpha) * mc, g.colorFilter), dst, g.blendMode);
 }
 
-vertex float4 vs_clear(uint vid [[vertex_id]], constant ClearUniforms& cu [[buffer(0)]]) {
+fragment half4 fs_blit(LayerVSOut in [[stage_in]], texture2d<half, access::read> srcTex [[texture(0)]]) {
+    uint2 ac = uint2(clamp(int2(in.atlasPx), int2(0), int2(srcTex.get_width() - 1, srcTex.get_height() - 1)));
+    return srcTex.read(ac);
+}
+
+vertex float4 vs_clear(uint vid [[vertex_id]], constant ClearUniforms& cu [[buffer(15)]]) {
     float2 c = float2(float(vid & 1u), float(vid >> 1u));
     float2 px = cu.rectDIP.xy + c * cu.rectDIP.zw;
     return float4((px / max(float2(cu.vpW, cu.vpH), 1.0f)) * float2(2.0f, -2.0f) + float2(-1.0f, 1.0f), 1.0f, 1.0f);
 }
 
-fragment half4 fs_clear(constant ClearUniforms& cu [[buffer(0)]]) { return half4(cu.color); }
+fragment half4 fs_clear(constant ClearUniforms& cu [[buffer(15)]]) { return half4(cu.color); }
 
 struct CustomOut {
     float4 position [[position]];

@@ -20,9 +20,9 @@ var (
 
 type (
 	corePSOs struct {
-		earlyZ1, unified1, unifiedNoDepth, scratchPop, earlyZ5 id
-		tbdrReady                                              bool
-		unified5, layerPush5, layerPop5                        [5]id
+		earlyZ1, unified1, unifiedNoDepth, scratchPop, blitBGRA8, earlyZ5 id
+		tbdrReady                                                         bool
+		unified5, layerPush5, layerPop5                                   [5]id
 	}
 	customPSOKey struct {
 		regID     uint64
@@ -200,8 +200,10 @@ func (d *Device) ensurePSOSet(colorFmt uint64, needTBDR bool) (*corePSOs, error)
 		s = &corePSOs{}
 		if s.earlyZ1, err = d.namedPSO("vs_earlyz", "fs_earlyz", colorFmt, 1, -1, false, true); err == nil {
 			if s.unified1, err = d.namedPSO("vs_unified", "fs_unified", colorFmt, 1, 0, true, true); err == nil {
-				if s.unifiedNoDepth, err = d.namedPSO("vs_unified", "fs_unified", colorFmt, 1, 0, true, false); err == nil && d.supportsFramebufferFetch {
-					s.scratchPop, err = d.namedPSO("vs_layer_op", "fs_layer_pop_scratch", colorFmt, 1, 0, false, true)
+				if s.unifiedNoDepth, err = d.namedPSO("vs_unified", "fs_unified", colorFmt, 1, 0, true, false); err == nil {
+					if s.blitBGRA8, err = d.namedPSO("vs_layer_op", "fs_blit", mtlPixelFormatBGRA8Unorm, 1, 0, false, false); err == nil && d.supportsFramebufferFetch {
+						s.scratchPop, err = d.namedPSO("vs_layer_op", "fs_layer_pop_scratch", colorFmt, 1, 0, false, true)
+					}
 				}
 			}
 		}
@@ -233,7 +235,7 @@ func releasePSOSet(s *corePSOs) {
 	if s == nil {
 		return
 	}
-	for _, p := range [5]id{s.earlyZ1, s.unified1, s.unifiedNoDepth, s.scratchPop, s.earlyZ5} {
+	for _, p := range [6]id{s.earlyZ1, s.unified1, s.unifiedNoDepth, s.scratchPop, s.blitBGRA8, s.earlyZ5} {
 		releaseObj(p)
 	}
 	for i := range 5 {
@@ -249,9 +251,7 @@ func (d *Device) Close() {
 	d.closed = true
 	d.customPSOMu.Lock()
 	for _, e := range d.customPSOs {
-		releaseObj(e.pso)
-		releaseObj(e.fn)
-		releaseObj(e.lib)
+		releaseCustomPSO(e)
 	}
 	clear(d.customPSOs)
 	d.customPSOMu.Unlock()
@@ -293,9 +293,7 @@ func (d *Device) customPipeline(entry gpu.MaterialEntry, colorFmt uint64, useDep
 	}
 	for k, old := range d.customPSOs {
 		if k.regID == entry.RegistryID && k.matID == entry.ID && k.matGen != entry.Gen {
-			releaseObj(old.pso)
-			releaseObj(old.fn)
-			releaseObj(old.lib)
+			releaseCustomPSO(old)
 			delete(d.customPSOs, k)
 		}
 	}
@@ -340,4 +338,9 @@ func (d *Device) customPipeline(entry gpu.MaterialEntry, colorFmt uint64, useDep
 	}
 	d.customPSOs[key] = customPSOEntry{lib, fn, pso}
 	return pso, nil
+}
+func releaseCustomPSO(e customPSOEntry) {
+	releaseObj(e.pso)
+	releaseObj(e.fn)
+	releaseObj(e.lib)
 }

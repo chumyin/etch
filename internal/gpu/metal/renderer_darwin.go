@@ -118,7 +118,7 @@ func newRendererBase(dev *Device, offscreen, ioSurf bool, pf uint64, w, h int, s
 	store.resSet, store.queue = rs, dev.queue
 	r := &Renderer{
 		dev: dev, isOffscreen: offscreen, isIOSurface: ioSurf, pixelFmt: pf, width: w, height: h, scale: scale,
-		needFullFrame: true, resSet: rs, fence: msg0(dev.mtlDev, selNewFence), sharedEvent: msg0(dev.mtlDev, selNewSharedEvent),
+		needFullFrame: true, residency: driver.ResidencyActive, resSet: rs, fence: msg0(dev.mtlDev, selNewFence), sharedEvent: msg0(dev.mtlDev, selNewSharedEvent),
 		store: store, blurTargets: make(map[int32]*transientTex, 4), exportRTs: make(map[uint16]*exportRT, 4),
 	}
 	store.beforeSharedOverwrite = r.waitAllInFlight
@@ -207,7 +207,7 @@ func (r *Renderer) Resize(width, height int, scale float32) error {
 	r.waitAllInFlight()
 	r.width, r.height, r.seenDrawableIDs, r.seenDrawableSeq, r.seenNext = width, height, [maxTrackedDrawables]uint32{}, [maxTrackedDrawables]uint64{}, 0
 	r.needFullFrame, r.offscreenRendered = true, false
-	r.clearPassDescriptorTextures()
+	r.clearPassDescriptorTextures(true)
 	r.releaseSizeTargets()
 	if !r.isOffscreen {
 		if r.metalLayer != 0 {
@@ -263,7 +263,7 @@ func (r *Renderer) Destroy() {
 		r.fetcher.stop()
 	}
 	r.waitAllInFlight()
-	r.clearPassDescriptorTextures()
+	r.clearPassDescriptorTextures(true)
 	r.releaseSizeTargets()
 	r.resSet.releaseTex(r.scratchTex.tex)
 	r.scratchTex = transientTex{}
@@ -324,7 +324,7 @@ func (r *Renderer) Present() error {
 		}
 		r.lastPresentNS = nowNS
 	}
-	r.clearPassDescriptorTextures()
+	r.clearPassDescriptorTextures(false)
 	if r.host != nil && !r.firstSent {
 		r.firstSent = true
 		r.host.FirstFrame()
@@ -419,13 +419,19 @@ func (r *Renderer) readbackTexture(tex id, w, h int, swapRB bool, dst []byte) (i
 	}
 	return stride, w, h, true
 }
-func (r *Renderer) clearPassDescriptorTextures() {
-	for _, a := range [7]id{r.mainColorAtt, r.mainDepthAtt, r.simpleColorAtt, r.memColorAtt[0], r.memColorAtt[1], r.memColorAtt[2], r.memColorAtt[3]} {
+func (r *Renderer) clearPassDescriptorTextures(all bool) {
+	for i, a := range [7]id{r.mainColorAtt, r.simpleColorAtt, r.mainDepthAtt, r.memColorAtt[0], r.memColorAtt[1], r.memColorAtt[2], r.memColorAtt[3]} {
+		if i >= 2 && !all {
+			break
+		}
 		if a != 0 {
 			msg1(a, selSetTexture, 0)
 		}
 	}
-	r.boundMemTex, r.mainColorTex, r.mainDepthTex, r.simpleColorTex, r.mainColorLoad, r.mainDepthLoad, r.simpleLoad = [4]id{}, 0, 0, 0, 0, 0, 0
+	r.mainColorTex, r.simpleColorTex, r.mainColorLoad, r.simpleLoad = 0, 0, 0, 0
+	if all {
+		r.boundMemTex, r.mainDepthTex, r.mainDepthLoad = [4]id{}, 0, 0
+	}
 }
 func setPassAtt(att id, curTex *id, wantTex id, curLoad *uint64, wantLoad uint64) {
 	if *curTex != wantTex {
