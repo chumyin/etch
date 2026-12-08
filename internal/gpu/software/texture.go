@@ -306,7 +306,7 @@ func (r *Renderer) drawGlyphRun(sc *scene.GPUScene, tgt *renderTarget, it scene.
 			page = uint16(it.Extra0)
 		}
 		ak := scene.AtlasKind(gm.AtlasKind)
-		isEmoji := (flags&scene.FlagColorEmoji != 0) || (scene.ItemFlags(gi.Flags)&scene.FlagColorEmoji != 0) || ak == scene.AtlasColor
+		isEmoji := (scene.ItemFlags(gi.Flags)&scene.FlagColorEmoji != 0) || ak == scene.AtlasColor
 		if isEmoji && ak == scene.AtlasMask {
 			ak = scene.AtlasColor
 		}

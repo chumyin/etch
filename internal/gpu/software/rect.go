@@ -54,12 +54,9 @@ func sdBoxExt(px, py, hx, hy float32, r [4]float32, isSquircle, isBevel bool) fl
 	if isBevel && qx > 0 && qy > 0 {
 		return (mx + my - rad) * 0.70710678
 	}
-	if isSquircle {
-		if qx > 0 && qy > 0 {
-			ux, uy := float64(mx/rad), float64(my/rad)
-			return float32(math.Pow(ux*ux*ux*ux+uy*uy*uy*uy, 0.25))*rad + boxD - rad
-		}
-		return boxD - rad
+	if isSquircle && qx > 0 && qy > 0 {
+		ux, uy := float64(mx/rad), float64(my/rad)
+		return float32(math.Pow(ux*ux*ux*ux+uy*uy*uy*uy, 0.25))*rad + boxD - rad
 	}
 	return float32(math.Sqrt(float64(mx*mx+my*my))) + boxD - rad
 }
