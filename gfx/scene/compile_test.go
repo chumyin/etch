@@ -2020,3 +2020,58 @@ func TestCompileSnapOnSettleRequiresUnitScale(t *testing.T) {
 		t.Fatalf("0.99x scaled layer must NOT set SnapText")
 	}
 }
+
+func TestSceneSpatialGridUnclippedPanZoomViewportCulling(t *testing.T) {
+	t.Parallel()
+	sc := NewScene(nil)
+	sc.Layers().Set(0, LayerDesc{Transform: IdentityTransform(), Opacity: 1, Flags: LayerVisible})
+	panL, _ := sc.Layers().Alloc(LayerDesc{
+		Parent:    0,
+		Flags:     LayerVisible,
+		Opacity:   1,
+		Transform: IdentityTransform(),
+	})
+
+	// 40x25 = 1,000 chunks spread across 8000x3000 DIP space (well past 256 threshold).
+	for r := range 25 {
+		for c := range 40 {
+			x := float32(c * 200)
+			y := float32(r * 120)
+			sc.AllocChunk(panL, int32(r*40+c), []Primitive{
+				InlineRectPrimitive(panL, x, y, 160, 80, [4]float32{4, 4, 4, 4}, 0, PackRGBA8(80, 140, 220, 255)),
+			})
+		}
+	}
+
+	vp := image.Rect(0, 0, 800, 600)
+	p0 := sc.Compile(vp, 1, 0)
+	p0Vis := p0.Stats.VisibleChunks
+	if p0Vis == 0 || p0Vis >= 120 {
+		t.Fatalf("expected initial viewport culling on unclipped 1000-chunk layer, got visible=%d", p0Vis)
+	}
+
+	// Pan and zoom out (0.5x -> reveals wider area without shifting every chunk equally).
+	sc.Layers().SetTransform(panL, Transform2D{1, 0, 0, 1, -2000, -1200})
+	pPan := sc.Compile(vp, 1, 1)
+	pPanVis := pPan.Stats.VisibleChunks
+	if pPanVis == 0 || pPanVis >= 120 {
+		t.Fatalf("expected panned spatial-grid query to cull offscreen chunks, got visible=%d", pPanVis)
+	}
+
+	// Zoom out to 0.5x so ~4x as many chunks fit inside 800x600 viewport.
+	sc.Layers().SetTransform(panL, Transform2D{0.5, 0, 0, 0.5, -1000, -600})
+	pZoom := sc.Compile(vp, 1, 1)
+	pZoomVis := pZoom.Stats.VisibleChunks
+	if pZoomVis <= pPanVis {
+		t.Fatalf("expected 0.5x zoom to reveal more visible chunks (%d vs %d)", pZoomVis, pPanVis)
+	}
+	if pZoomVis >= 400 {
+		t.Fatalf("expected 0.5x zoom to still cull far-off chunks (<400), got %d", pZoomVis)
+	}
+
+	// Resizing the viewport with unchanged layer transform must immediately re-cull.
+	pResize := sc.Compile(image.Rect(0, 0, 1600, 1200), 1, 1)
+	if pResize.Stats.VisibleChunks <= pZoomVis {
+		t.Fatalf("expected larger viewport to reveal more chunks (%d vs %d)", pResize.Stats.VisibleChunks, pZoomVis)
+	}
+}

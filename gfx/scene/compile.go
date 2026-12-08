@@ -250,7 +250,7 @@ func (s *Scene) Compile(viewport image.Rectangle, scale float32, bufferAge int) 
 		s.clearTileCache(nLayers)
 	}
 
-	fullVisRebuild := !s.hasCompiled || structDirty
+	fullVisRebuild := !s.hasCompiled || structDirty || vpOrScaleChanged
 	orderDirty := s.slab.orderDirty
 	visibilityChanged := s.gatherChunkDamageAndOrder(scale, dirtyParamMask, fullVisRebuild, orderDirty, needResolveLayers)
 	if !promotedDirty && s.layers.HasPromoted() {

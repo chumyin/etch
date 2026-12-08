@@ -158,6 +158,27 @@ func (s *Scene) setChunkVisible(idx uint32, layer LayerID, visible bool) {
 	}
 }
 
+func (s *Scene) viewportCullRect(scale float32) (geom.RectF, bool) {
+	if s.hasPasses || s.layers.HasPromoted() || s.prevViewport.Dx() <= 0 || s.prevViewport.Dy() <= 0 {
+		return geom.RectF{}, false
+	}
+	effScale := float64(scale)
+	if effScale <= 0 {
+		effScale = 1
+	}
+	inv := 1.0 / effScale
+	pad := 64.0
+	if s.slab.blurChunkCount > 0 {
+		pad = 128.0
+	}
+	return geom.RectF{
+		X: float64(s.prevViewport.Min.X)*inv - pad,
+		Y: float64(s.prevViewport.Min.Y)*inv - pad,
+		W: float64(s.prevViewport.Dx())*inv + 2*pad,
+		H: float64(s.prevViewport.Dy())*inv + 2*pad,
+	}, true
+}
+
 func (s *Scene) processChunkSlot(idx uint32, sl *chunkSlot, scale float32, dirtyParamMask [2]uint64, hasAnyDirtyParam, hasAnyDirtyBrush, fullVisRebuild, appendOrder, layersResolved, hasPromoted, fullScan bool) (visibilityChanged bool) {
 	if !sl.isAlive() {
 		if !fullScan && int(idx) < len(s.visListIdx) && s.visListIdx[idx] != 0 {
@@ -225,19 +246,35 @@ func (s *Scene) processChunkSlot(idx uint32, sl *chunkSlot, scale float32, dirty
 			}
 			worldBounds = rawWorld
 			chunkInView = hasBounds
+			var vpRect geom.RectF
+			var hasVP bool
+			if int(sl.layer) < len(s.slab.layerChunks) && len(s.slab.layerChunks[sl.layer]) >= spatialGridMinChunks {
+				vpRect, hasVP = s.viewportCullRect(scale)
+			}
 			if hasBounds && layer.ClipTier() != ClipNone {
 				clipRect := arrToRect(layer.ClipBounds)
 				worldBounds = intersectRectF(rawWorld, clipRect)
+				if hasVP {
+					worldBounds = intersectRectF(worldBounds, vpRect)
+				}
 				hasBounds = worldBounds.W > 0 && worldBounds.H > 0
 				if !hasBounds {
-					cullRect := s.layerCullClipRect(sl.layer, layer, scale, clipRect)
-					if cullRect != clipRect {
+					cullBase := clipRect
+					if hasVP {
+						cullBase = intersectRectF(clipRect, vpRect)
+					}
+					cullRect := s.layerCullClipRect(sl.layer, layer, scale, cullBase)
+					if cullRect != cullBase {
 						cullWorld := intersectRectF(rawWorld, cullRect)
 						chunkInView = cullWorld.W > 0 && cullWorld.H > 0
 					} else {
 						chunkInView = false
 					}
 				}
+			} else if hasBounds && hasVP {
+				worldBounds = intersectRectF(rawWorld, vpRect)
+				hasBounds = worldBounds.W > 0 && worldBounds.H > 0
+				chunkInView = hasBounds
 			}
 		}
 		chunkVisible = visible && clipOK && sl.count > 0 && (chunkInView || sl.localBounds.W <= 0 || sl.localBounds.H <= 0)
@@ -339,8 +376,9 @@ func (s *Scene) processDirtyLayerChunks(lid LayerID, scale float32, dirtyParamMa
 		return s.visitLayerPrevVisible(lid, scale, dirtyParamMask, hasAnyDirtyParam, hasAnyDirtyBrush)
 	}
 
+	vpRect, hasVP := s.viewportCullRect(scale)
 	t := layer.Transform
-	if layer.ClipTier() != ClipNone && !layer.IsTransform3D() && IsAxisAligned(t) && t[0] > 1e-6 && t[3] > 1e-6 {
+	if (layer.ClipTier() != ClipNone || hasVP) && !layer.IsTransform3D() && IsAxisAligned(t) && t[0] > 1e-6 && t[3] > 1e-6 {
 		s.ensureLayerGrids(len(s.resolvedLayers))
 		grid := &s.layerGrids[lid]
 		grid.ensureBuilt(s.slab, lid)
@@ -359,13 +397,23 @@ func (s *Scene) processDirtyLayerChunks(lid LayerID, scale float32, dirtyParamMa
 			return visibilityChanged
 		}
 
-		clipRect := s.layerCullClipRect(lid, layer, scale, arrToRect(layer.ClipBounds))
+		queryRect := vpRect
+		if layer.ClipTier() != ClipNone {
+			queryRect = arrToRect(layer.ClipBounds)
+			if hasVP {
+				queryRect = intersectRectF(queryRect, vpRect)
+			}
+			queryRect = s.layerCullClipRect(lid, layer, scale, queryRect)
+		}
+		if queryRect.W <= 0 || queryRect.H <= 0 {
+			return visibilityChanged
+		}
 		invSx := 1.0 / float64(t[0])
 		invSy := 1.0 / float64(t[3])
-		localMinX := (clipRect.X - float64(t[4])) * invSx
-		localMinY := (clipRect.Y - float64(t[5])) * invSy
-		localMaxX := (clipRect.X + clipRect.W - float64(t[4])) * invSx
-		localMaxY := (clipRect.Y + clipRect.H - float64(t[5])) * invSy
+		localMinX := (queryRect.X - float64(t[4])) * invSx
+		localMinY := (queryRect.Y - float64(t[5])) * invSy
+		localMaxX := (queryRect.X + queryRect.W - float64(t[4])) * invSx
+		localMaxY := (queryRect.Y + queryRect.H - float64(t[5])) * invSy
 		epsX := 1e-4 * max(1.0, max(math.Abs(localMinX), math.Abs(localMaxX)))
 		epsY := 1e-4 * max(1.0, max(math.Abs(localMinY), math.Abs(localMaxY)))
 		localMinX -= epsX
