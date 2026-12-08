@@ -44,6 +44,107 @@ func NeedsStrokeExpansion(st StrokeStyle) bool {
 	return st.Cap != CapRound || st.Join != JoinRound
 }
 
+// ExpandStroke expands a stroked vector path into filled contour PathCmds
+// supporting butt/round/square caps, miter/round/bevel joins, and dashed strokes.
+func ExpandStroke(cmds []PathCmd, st StrokeStyle) []PathCmd {
+	if st.Width <= 0 || len(cmds) == 0 {
+		return nil
+	}
+	hw := float64(st.Width) * 0.5
+	miterLimit := float64(st.MiterLimit)
+	if miterLimit < 1 {
+		miterLimit = 4
+	}
+	tol := min(max(hw*0.15, 0.05), 0.35)
+
+	var subs []flatSubpath
+	var cur flatSubpath
+	var curPt, startPt vec2
+	hasCur := false
+
+	flushSub := func() {
+		if len(cur.pts) == 1 {
+			cur.degenerate = true
+		}
+		if len(cur.pts) > 0 {
+			subs = append(subs, cur)
+		}
+		cur = flatSubpath{}
+		hasCur = false
+	}
+
+	addPt := func(p vec2) {
+		if len(cur.pts) == 0 || p.sub(cur.pts[len(cur.pts)-1]).len() >= 1e-6 {
+			cur.pts = append(cur.pts, p)
+		}
+		curPt = p
+	}
+
+	for _, c := range cmds {
+		switch c.Op {
+		case PathMove:
+			flushSub()
+			startPt = vec2{float64(c.X0), float64(c.Y0)}
+			curPt = startPt
+			cur.pts = []vec2{startPt}
+			hasCur = true
+		case PathLine:
+			if !hasCur {
+				startPt = vec2{float64(c.X0), float64(c.Y0)}
+				curPt = startPt
+				cur.pts = []vec2{startPt}
+				hasCur = true
+				continue
+			}
+			addPt(vec2{float64(c.X0), float64(c.Y0)})
+		case PathQuad:
+			if !hasCur {
+				startPt = vec2{float64(c.X0), float64(c.Y0)}
+				curPt = startPt
+				cur.pts = []vec2{startPt}
+				hasCur = true
+			}
+			p1 := vec2{float64(c.X0), float64(c.Y0)}
+			p2 := vec2{float64(c.X1), float64(c.Y1)}
+			flattenQuad(curPt, p1, p2, tol, 0, addPt)
+		case PathCubic:
+			if !hasCur {
+				startPt = vec2{float64(c.X0), float64(c.Y0)}
+				curPt = startPt
+				cur.pts = []vec2{startPt}
+				hasCur = true
+			}
+			p1 := vec2{float64(c.X0), float64(c.Y0)}
+			p2 := vec2{float64(c.X1), float64(c.Y1)}
+			p3 := vec2{float64(c.X2), float64(c.Y2)}
+			flattenCubic(curPt, p1, p2, p3, tol, 0, addPt)
+		case PathClose:
+			if hasCur {
+				if len(cur.pts) > 1 && cur.pts[len(cur.pts)-1].sub(startPt).len() < 1e-6 {
+					cur.pts = cur.pts[:len(cur.pts)-1]
+				}
+				cur.closed = true
+				flushSub()
+			}
+		}
+	}
+	flushSub()
+
+	if len(subs) == 0 {
+		return nil
+	}
+
+	if dashes := normalizeDashArray(st.DashArray); len(dashes) > 0 {
+		subs = applyDashing(subs, dashes, float64(st.DashOffset))
+	}
+
+	var pb PathBuilder
+	for _, sub := range subs {
+		expandSubpath(&pb, sub, hw, miterLimit, st.Cap, st.Join)
+	}
+	return pb.Commands()
+}
+
 type vec2 struct {
 	x, y float64
 }
@@ -247,4 +348,217 @@ func applyDashing(subs []flatSubpath, dashes []float64, offset float64) []flatSu
 		out = append(out, subDashes...)
 	}
 	return out
+}
+
+func expandSubpath(pb *PathBuilder, sub flatSubpath, hw, miterLimit float64, capStyle LineCap, joinStyle LineJoin) {
+	if len(sub.pts) == 0 {
+		return
+	}
+	if len(sub.pts) == 1 {
+		emitDegenerateCap(pb, sub.pts[0], hw, capStyle)
+		return
+	}
+
+	n := len(sub.pts)
+	segCount := n - 1
+	if sub.closed {
+		segCount = n
+	}
+
+	type segInfo struct {
+		a, b vec2
+		dir  vec2
+		norm vec2 // outward-left in Y-down: (dir.y, -dir.x)
+	}
+	segs := make([]segInfo, 0, segCount)
+	for i := range segCount {
+		a := sub.pts[i]
+		b := sub.pts[(i+1)%n]
+		d := b.sub(a)
+		l := d.len()
+		if l < 1e-9 {
+			continue
+		}
+		dir := d.mul(1.0 / l)
+		norm := vec2{dir.y, -dir.x}
+		segs = append(segs, segInfo{a: a, b: b, dir: dir, norm: norm})
+	}
+	if len(segs) == 0 {
+		emitDegenerateCap(pb, sub.pts[0], hw, capStyle)
+		return
+	}
+
+	// Emit one clockwise quad per straight segment.
+	for _, sg := range segs {
+		l0 := sg.a.add(sg.norm.mul(hw))
+		l1 := sg.b.add(sg.norm.mul(hw))
+		r1 := sg.b.sub(sg.norm.mul(hw))
+		r0 := sg.a.sub(sg.norm.mul(hw))
+		emitQuadCCWNormalized(pb, l0, l1, r1, r0)
+	}
+
+	// Emit joins at interior corners (and closing corner when closed).
+	joinCount := len(segs) - 1
+	if sub.closed && len(segs) > 1 {
+		joinCount = len(segs)
+	}
+	for i := range joinCount {
+		s0 := segs[i]
+		s1 := segs[(i+1)%len(segs)]
+		emitJoin(pb, s0.b, s0.dir, s1.dir, s0.norm, s1.norm, hw, miterLimit, joinStyle)
+	}
+
+	// Emit caps at start and end of open subpaths.
+	if !sub.closed {
+		first := segs[0]
+		last := segs[len(segs)-1]
+		emitCap(pb, first.a, first.dir.mul(-1), first.norm.mul(-1), hw, capStyle)
+		emitCap(pb, last.b, last.dir, last.norm, hw, capStyle)
+	}
+}
+
+func emitDegenerateCap(pb *PathBuilder, p vec2, hw float64, capStyle LineCap) {
+	switch capStyle {
+	case CapSquare:
+		pb.Rect(float32(p.x-hw), float32(p.y-hw), float32(2*hw), float32(2*hw))
+	case CapRound:
+		pb.Circle(float32(p.x), float32(p.y), float32(hw))
+	}
+}
+
+func emitCap(pb *PathBuilder, p, outDir, sideNorm vec2, hw float64, capStyle LineCap) {
+	switch capStyle {
+	case CapButt:
+		return
+	case CapSquare:
+		p0 := p.add(sideNorm.mul(hw))
+		p1 := p0.add(outDir.mul(hw))
+		p3 := p.sub(sideNorm.mul(hw))
+		p2 := p3.add(outDir.mul(hw))
+		emitQuadCCWNormalized(pb, p0, p1, p2, p3)
+	case CapRound:
+		const k = 0.5522847498
+		a := p.add(sideNorm.mul(hw))
+		m := p.add(outDir.mul(hw))
+		b := p.sub(sideNorm.mul(hw))
+		c1 := a.add(outDir.mul(hw * k))
+		c2 := m.add(sideNorm.mul(hw * k))
+		c3 := m.sub(sideNorm.mul(hw * k))
+		c4 := b.add(outDir.mul(hw * k))
+		pb.MoveTo(float32(p.x), float32(p.y))
+		pb.LineTo(float32(a.x), float32(a.y))
+		pb.CubicTo(float32(c1.x), float32(c1.y), float32(c2.x), float32(c2.y), float32(m.x), float32(m.y))
+		pb.CubicTo(float32(c3.x), float32(c3.y), float32(c4.x), float32(c4.y), float32(b.x), float32(b.y))
+		pb.Close()
+	}
+}
+
+func emitJoin(pb *PathBuilder, pivot, u0, u1, n0, n1 vec2, hw, miterLimit float64, joinStyle LineJoin) {
+	cross := u0.cross(u1)
+	if math.Abs(cross) < 1e-6 && u0.dot(u1) > 0 {
+		return // collinear forward
+	}
+
+	var nA, nB vec2
+	var p1, p2 vec2
+	if cross >= 0 {
+		nA, nB = n0, n1
+		p1 = pivot.add(nA.mul(hw))
+		p2 = pivot.add(nB.mul(hw))
+	} else {
+		nA, nB = n1.mul(-1), n0.mul(-1)
+		p1 = pivot.add(nA.mul(hw))
+		p2 = pivot.add(nB.mul(hw))
+	}
+
+	switch joinStyle {
+	case JoinBevel:
+		emitTri(pb, pivot, p1, p2)
+	case JoinRound:
+		theta := math.Acos(min(max(nA.dot(nB), -1.0), 1.0))
+		if theta < 1e-4 {
+			return
+		}
+		pb.MoveTo(float32(pivot.x), float32(pivot.y))
+		pb.LineTo(float32(p1.x), float32(p1.y))
+		appendArcCubics(pb, pivot, nA, nB, hw, true)
+		pb.Close()
+	case JoinMiter:
+		sinHalf := math.Sqrt(max(0, 0.5*(1.0+u0.dot(u1))))
+		if sinHalf < 1e-6 || (1.0/sinHalf) > miterLimit {
+			emitTri(pb, pivot, p1, p2)
+			return
+		}
+		sum := nA.add(nB)
+		denom := sum.dot(nA)
+		if math.Abs(denom) < 1e-9 {
+			emitTri(pb, pivot, p1, p2)
+			return
+		}
+		apex := pivot.add(sum.mul(hw / denom))
+		emitQuadCCWNormalized(pb, pivot, p1, apex, p2)
+	}
+}
+
+func appendArcCubics(pb *PathBuilder, center, nA, nB vec2, r float64, cw bool) {
+	a0 := math.Atan2(nA.y, nA.x)
+	a1 := math.Atan2(nB.y, nB.x)
+	da := a1 - a0
+	if cw {
+		for da < 0 {
+			da += 2 * math.Pi
+		}
+		for da > 2*math.Pi {
+			da -= 2 * math.Pi
+		}
+	} else {
+		for da > 0 {
+			da -= 2 * math.Pi
+		}
+		for da < -2*math.Pi {
+			da += 2 * math.Pi
+		}
+	}
+	if math.Abs(da) < 1e-4 {
+		pEnd := center.add(nB.mul(r))
+		pb.LineTo(float32(pEnd.x), float32(pEnd.y))
+		return
+	}
+	segs := int(math.Ceil(math.Abs(da) / (math.Pi * 0.5)))
+	if segs < 1 {
+		segs = 1
+	}
+	step := da / float64(segs)
+	alpha := (4.0 / 3.0) * math.Tan(step*0.25)
+	for i := range segs {
+		t1 := a0 + float64(i)*step
+		t2 := t1 + step
+		s1, c1 := math.Sincos(t1)
+		s2, c2 := math.Sincos(t2)
+		cp1 := vec2{center.x + r*(c1-alpha*s1), center.y + r*(s1+alpha*c1)}
+		cp2 := vec2{center.x + r*(c2+alpha*s2), center.y + r*(s2-alpha*c2)}
+		end := center.add(nB.mul(r))
+		if i < segs-1 {
+			end = vec2{center.x + r*c2, center.y + r*s2}
+		}
+		pb.CubicTo(float32(cp1.x), float32(cp1.y), float32(cp2.x), float32(cp2.y), float32(end.x), float32(end.y))
+	}
+}
+
+func emitTri(pb *PathBuilder, a, b, c vec2) {
+	if math.Abs(b.sub(a).cross(c.sub(a))) < 1e-6 {
+		return
+	}
+	pb.MoveTo(float32(a.x), float32(a.y))
+	pb.LineTo(float32(b.x), float32(b.y))
+	pb.LineTo(float32(c.x), float32(c.y))
+	pb.Close()
+}
+
+func emitQuadCCWNormalized(pb *PathBuilder, a, b, c, d vec2) {
+	pb.MoveTo(float32(a.x), float32(a.y))
+	pb.LineTo(float32(b.x), float32(b.y))
+	pb.LineTo(float32(c.x), float32(c.y))
+	pb.LineTo(float32(d.x), float32(d.y))
+	pb.Close()
 }

@@ -209,9 +209,8 @@ func TestTextAreaTextScaleAndAccessToggleSync(t *testing.T) {
 	}
 
 	// Changing TextScale to 1.5x updates CaretRect height and triggers LineBoxes when AT turns ON.
-	ts15 := 1.5
-	tv.Harness.SetAccessibility(true)
-	tv.StepFrame(16 * time.Millisecond)
+	tv.SetTextScale(1.5)
+	tv.SetAccessibility(true)
 	if lastRender.CaretRect.H <= baseCaretH*1.3 {
 		t.Fatalf("expected CaretRect.H to scale with TextScale=1.5: base=%.2f scaled=%.2f", baseCaretH, lastRender.CaretRect.H)
 	}

@@ -151,8 +151,8 @@ func TextArea(c *ui.Ctx, value *ui.State[string], opts ...TextAreaOpts) ui.Handl
 	buf.charAdvance = max(effSize*0.55, 6)
 
 	var ts *text.System
-	if c != nil && c.Runtime() != nil {
-		ts = c.Runtime().Text
+	if c != nil {
+		ts = c.TextSystem()
 	}
 	docParamsFn := func() text.Params {
 		w := float32(0)
@@ -218,13 +218,13 @@ func TextArea(c *ui.Ctx, value *ui.State[string], opts ...TextAreaOpts) ui.Handl
 		invalid:       o.Invalid,
 		multiline:     true,
 		accessEnabled: ctrl.accessOn,
-		label:        o.Label,
-		placeholder:  o.Placeholder,
-		description:  o.Description,
-		testID:       o.TestID,
-		describedBy:  o.DescribedBy,
-		errorMessage: o.ErrorMessage,
-		syncIME:      syncIME,
+		label:         o.Label,
+		placeholder:   o.Placeholder,
+		description:   o.Description,
+		testID:        o.TestID,
+		describedBy:   o.DescribedBy,
+		errorMessage:  o.ErrorMessage,
+		syncIME:       syncIME,
 	}
 	if ctrl.accessOn && ctrl.hasRootBounds {
 		accessCfg.lineBoxes = buf.LineBoxes(ctrl.rootBounds.X, ctrl.rootBounds.Y)

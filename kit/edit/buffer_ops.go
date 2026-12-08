@@ -729,8 +729,9 @@ func (b *TextBuffer) SetMarkedText(r *input.TextRange, txt string, sel input.Tex
 
 	var rScratch [4]rune
 	var uScratch [4]uint16
+	hadMarked := b.hasMarked
 	insRunes, ins := encodeStringParts(txt, &rScratch, &uScratch)
-	if !b.hasMarked {
+	if !hadMarked {
 		b.hasPreMark = true
 		b.preMarkPos = a
 		if e > a {
@@ -764,7 +765,7 @@ func (b *TextBuffer) SetMarkedText(r *input.TextRange, txt string, sel input.Tex
 	b.affinity = text.Downstream
 	b.hasPreferredX = false
 	b.preferredCol = -1
-	b.publish(true)
+	b.publish(hadMarked || a != e || len(ins) > 0)
 }
 
 // UnmarkText implements input.TextInputClient.

@@ -399,14 +399,14 @@ type textAccessConfig struct {
 	invalid       bool
 	multiline     bool
 	accessEnabled bool
-	label        string
-	placeholder  string
-	description  string
-	testID       string
-	describedBy  []*ui.Ref
-	errorMessage []*ui.Ref
-	lineBoxes    []input.AccessLineBox
-	syncIME      func()
+	label         string
+	placeholder   string
+	description   string
+	testID        string
+	describedBy   []*ui.Ref
+	errorMessage  []*ui.Ref
+	lineBoxes     []input.AccessLineBox
+	syncIME       func()
 }
 
 func buildTextAccess(cfg textAccessConfig) ui.Access {
@@ -561,8 +561,7 @@ func TextInput(c *ui.Ctx, value *ui.State[string], opts ...TextInputOpts) ui.Han
 	buf.charAdvance = max(effSize*0.55, 6)
 
 	var shaper func(string) *text.Layout
-	if c != nil && c.Runtime() != nil && c.Runtime().Text != nil {
-		ts := c.Runtime().Text
+	if ts := c.TextSystem(); ts != nil {
 		shaper = func(disp string) *text.Layout {
 			return ts.Layout(text.Params{
 				Text:       disp,
@@ -607,13 +606,13 @@ func TextInput(c *ui.Ctx, value *ui.State[string], opts ...TextInputOpts) ui.Han
 		invalid:       o.Invalid,
 		multiline:     false,
 		accessEnabled: ctrl.accessOn,
-		label:        o.Label,
-		placeholder:  o.Placeholder,
-		description:  o.Description,
-		testID:       o.TestID,
-		describedBy:  o.DescribedBy,
-		errorMessage: o.ErrorMessage,
-		syncIME:      syncIME,
+		label:         o.Label,
+		placeholder:   o.Placeholder,
+		description:   o.Description,
+		testID:        o.TestID,
+		describedBy:   o.DescribedBy,
+		errorMessage:  o.ErrorMessage,
+		syncIME:       syncIME,
 	}
 	if ctrl.accessOn && ctrl.hasRootBounds {
 		accessCfg.lineBoxes = buf.LineBoxes(ctrl.rootBounds.X, ctrl.rootBounds.Y)

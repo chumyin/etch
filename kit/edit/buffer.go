@@ -58,15 +58,15 @@ type TextBuffer struct {
 	caret    int
 	affinity text.Affinity
 
-	marked         input.TextRange
-	hasMarked      bool
-	hasPreMark     bool
-	preMarkPos     int
-	preMarkCurLen  int
-	preMarkOld     []uint16
-	preMarkAnchor  int
-	preMarkCaret   int
-	preMarkAff     text.Affinity
+	marked        input.TextRange
+	hasMarked     bool
+	hasPreMark    bool
+	preMarkPos    int
+	preMarkCurLen int
+	preMarkOld    []uint16
+	preMarkAnchor int
+	preMarkCaret  int
+	preMarkAff    text.Affinity
 
 	preferredX    float32
 	hasPreferredX bool
@@ -115,18 +115,18 @@ func NewTextBuffer(initial string) *TextBuffer {
 	u := utf16.Encode(r)
 	n := len(u)
 	return &TextBuffer{
-		MaxUndo:         defaultMaxUndo,
-		units:           u,
-		runes:           r,
-		anchor:          n,
-		caret:           n,
-		preferredCol:    -1,
-		lineHeight:      18,
-		charAdvance:     8,
-		displayState:    ui.NewState(initial),
-		rev:             ui.NewState[uint64](0),
-		lastSynced:      initial,
-		hasSynced:       true,
+		MaxUndo:      defaultMaxUndo,
+		units:        u,
+		runes:        r,
+		anchor:       n,
+		caret:        n,
+		preferredCol: -1,
+		lineHeight:   18,
+		charAdvance:  8,
+		displayState: ui.NewState(initial),
+		rev:          ui.NewState[uint64](0),
+		lastSynced:   initial,
+		hasSynced:    true,
 	}
 }
 

@@ -6,6 +6,230 @@ import (
 	"strings"
 )
 
+// rgbaColor holds straight-alpha RGBA channels in [0, 1].
+type rgbaColor struct {
+	R, G, B, A float32
+}
+
+func rgbaFloat(r, g, b, a float32) rgbaColor {
+	return rgbaColor{R: clampUnit(r), G: clampUnit(g), B: clampUnit(b), A: clampUnit(a)}
+}
+
+func rgba8(r, g, b, a uint8) rgbaColor {
+	return rgbaColor{
+		R: float32(r) / 255.0,
+		G: float32(g) / 255.0,
+		B: float32(b) / 255.0,
+		A: float32(a) / 255.0,
+	}
+}
+
+func hexRGB(rgb uint32) rgbaColor {
+	return rgbaColor{
+		R: float32((rgb>>16)&0xff) / 255.0,
+		G: float32((rgb>>8)&0xff) / 255.0,
+		B: float32(rgb&0xff) / 255.0,
+		A: 1,
+	}
+}
+
+func hexRGBA(rgba uint32) rgbaColor {
+	return rgbaColor{
+		R: float32((rgba>>24)&0xff) / 255.0,
+		G: float32((rgba>>16)&0xff) / 255.0,
+		B: float32((rgba>>8)&0xff) / 255.0,
+		A: float32(rgba&0xff) / 255.0,
+	}
+}
+
+func (c rgbaColor) premul(alpha float32) [4]float32 {
+	a := clampUnit(c.A * alpha)
+	return [4]float32{c.R * a, c.G * a, c.B * a, a}
+}
+
+func mulPremulAlpha(c [4]float32, alpha float32) [4]float32 {
+	a := clampUnit(alpha)
+	return [4]float32{c[0] * a, c[1] * a, c[2] * a, c[3] * a}
+}
+
+// parseCSSColor parses a CSS/SVG color string, returning the parsed straight-alpha
+// color, whether it is currentColor, whether it is "none", and whether parsing succeeded.
+func parseCSSColor(s string) (col rgbaColor, isCurrent bool, isNone bool, ok bool) {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return rgbaColor{}, false, false, false
+	}
+	lower := strings.ToLower(s)
+	if lower == "none" {
+		return rgbaColor{}, false, true, true
+	}
+	if lower == "currentcolor" {
+		return rgbaColor{}, true, false, true
+	}
+	if lower == "transparent" {
+		return rgbaColor{}, false, false, true
+	}
+	if lower[0] == '#' {
+		c, errOK := parseHexColor(lower[1:])
+		return c, false, false, errOK
+	}
+	if strings.HasPrefix(lower, "rgb(") || strings.HasPrefix(lower, "rgba(") {
+		c, errOK := parseRGBFunc(lower)
+		return c, false, false, errOK
+	}
+	if strings.HasPrefix(lower, "hsl(") || strings.HasPrefix(lower, "hsla(") {
+		c, errOK := parseHSLFunc(lower)
+		return c, false, false, errOK
+	}
+	if hex, exists := namedColors[lower]; exists {
+		return hexRGB(hex), false, false, true
+	}
+	return rgbaColor{}, false, false, false
+}
+
+func parseHexColor(hex string) (rgbaColor, bool) {
+	hexVal := func(b byte) (uint8, bool) {
+		switch {
+		case b >= '0' && b <= '9':
+			return b - '0', true
+		case b >= 'a' && b <= 'f':
+			return b - 'a' + 10, true
+		default:
+			return 0, false
+		}
+	}
+	switch len(hex) {
+	case 3, 4:
+		r, ok1 := hexVal(hex[0])
+		g, ok2 := hexVal(hex[1])
+		b, ok3 := hexVal(hex[2])
+		if !ok1 || !ok2 || !ok3 {
+			return rgbaColor{}, false
+		}
+		a := uint8(255)
+		if len(hex) == 4 {
+			av, ok4 := hexVal(hex[3])
+			if !ok4 {
+				return rgbaColor{}, false
+			}
+			a = av * 17
+		}
+		return rgba8(r*17, g*17, b*17, a), true
+	case 6, 8:
+		v, err := strconv.ParseUint(hex, 16, 32)
+		if err != nil {
+			return rgbaColor{}, false
+		}
+		if len(hex) == 6 {
+			return hexRGB(uint32(v)), true
+		}
+		return hexRGBA(uint32(v)), true
+	default:
+		return rgbaColor{}, false
+	}
+}
+
+func extractFuncArgs(lower string) (string, bool) {
+	open := strings.IndexByte(lower, '(')
+	if open < 0 || !strings.HasSuffix(lower, ")") {
+		return "", false
+	}
+	return strings.TrimSpace(lower[open+1 : len(lower)-1]), true
+}
+
+func splitColorArgs(body string) ([]string, string) {
+	alpha := ""
+	if slash := strings.IndexByte(body, '/'); slash >= 0 {
+		alpha = strings.TrimSpace(body[slash+1:])
+		body = strings.TrimSpace(body[:slash])
+	}
+	if strings.ContainsRune(body, ',') {
+		raw := strings.Split(body, ",")
+		out := make([]string, 0, len(raw))
+		for _, r := range raw {
+			out = append(out, strings.TrimSpace(r))
+		}
+		if alpha == "" && len(out) == 4 {
+			alpha = out[3]
+			out = out[:3]
+		}
+		return out, alpha
+	}
+	return strings.Fields(body), alpha
+}
+
+func parseRGBComponent(s string) (float32, bool) {
+	if strings.HasSuffix(s, "%") {
+		v, err := strconv.ParseFloat(strings.TrimSuffix(s, "%"), 64)
+		if err != nil || math.IsNaN(v) {
+			return 0, false
+		}
+		return clampUnit(float32(v / 100.0)), true
+	}
+	v, err := strconv.ParseFloat(s, 64)
+	if err != nil || math.IsNaN(v) {
+		return 0, false
+	}
+	return clampUnit(float32(v / 255.0)), true
+}
+
+func parseAlphaValue(s string) (float32, bool) {
+	if s == "" {
+		return 1, true
+	}
+	if strings.HasSuffix(s, "%") {
+		v, err := strconv.ParseFloat(strings.TrimSuffix(s, "%"), 64)
+		if err != nil || math.IsNaN(v) {
+			return 0, false
+		}
+		return clampUnit(float32(v / 100.0)), true
+	}
+	v, err := strconv.ParseFloat(s, 64)
+	if err != nil || math.IsNaN(v) {
+		return 0, false
+	}
+	return clampUnit(float32(v)), true
+}
+
+func parseRGBFunc(lower string) (rgbaColor, bool) {
+	body, ok := extractFuncArgs(lower)
+	if !ok {
+		return rgbaColor{}, false
+	}
+	parts, alphaStr := splitColorArgs(body)
+	if len(parts) != 3 {
+		return rgbaColor{}, false
+	}
+	r, ok1 := parseRGBComponent(parts[0])
+	g, ok2 := parseRGBComponent(parts[1])
+	b, ok3 := parseRGBComponent(parts[2])
+	a, ok4 := parseAlphaValue(alphaStr)
+	if !ok1 || !ok2 || !ok3 || !ok4 {
+		return rgbaColor{}, false
+	}
+	return rgbaFloat(r, g, b, a), true
+}
+
+func parseHSLFunc(lower string) (rgbaColor, bool) {
+	body, ok := extractFuncArgs(lower)
+	if !ok {
+		return rgbaColor{}, false
+	}
+	parts, alphaStr := splitColorArgs(body)
+	if len(parts) != 3 {
+		return rgbaColor{}, false
+	}
+	hDeg, okH := parseAngleDeg(parts[0])
+	sPct, okS := parsePercent(parts[1])
+	lPct, okL := parsePercent(parts[2])
+	a, okA := parseAlphaValue(alphaStr)
+	if !okH || !okS || !okL || !okA {
+		return rgbaColor{}, false
+	}
+	r, g, b := hslToRGB(hDeg, sPct, lPct)
+	return rgbaFloat(float32(r), float32(g), float32(b), a), true
+}
+
 func parseAngleDeg(s string) (float64, bool) {
 	mult := 1.0
 	switch {

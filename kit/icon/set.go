@@ -1,6 +1,5 @@
 package icon
 
-
 const defaultStrokeWidth float32 = 1.85
 
 // Hand-crafted 24x24 Lucide-style DevTools and UI vector icon definitions.
@@ -94,8 +93,8 @@ var (
 				Stroke: true,
 			},
 			{
-				Cmds:     MustParsePath("M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0Z"),
-				Fill:     true,
+				Cmds: MustParsePath("M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0Z"),
+				Fill: true,
 			},
 		},
 	})

@@ -4,7 +4,6 @@ import (
 	"math"
 	"testing"
 
-	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/gfx/svg"
 	"github.com/ekesti/etch/kit/icon"
 	"github.com/ekesti/etch/sys/input"
@@ -15,7 +14,6 @@ import (
 func approxEq(a, b, tol float32) bool {
 	return math.Abs(float64(a-b)) <= float64(tol)
 }
-
 
 func countNonZeroPixels(pix []byte, x0, y0, x1, y1, strideW int) int {
 	n := 0
@@ -207,7 +205,6 @@ func TestAllCatalogIconsAndImageRender(t *testing.T) {
 		t.Fatalf("AuditParity failed: %v", err)
 	}
 }
-
 
 func TestSVGAndIconFromSVG(t *testing.T) {
 	t.Parallel()
