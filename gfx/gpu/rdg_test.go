@@ -123,7 +123,7 @@ func TestRDGVulkanTBDRLocalReadAndAllBlendsMasks(t *testing.T) {
 		if p.Mask == scene.MaskInvertedAlpha && p.SecondaryTargetIdx >= 0 {
 			sawMask = true
 		}
-		if p.Blend == scene.BlendHue {
+		if p.Kind == RDGPassLayerPop && p.Blend == scene.BlendHue {
 			sawHue = true
 		}
 	}

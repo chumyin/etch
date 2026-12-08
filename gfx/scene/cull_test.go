@@ -118,23 +118,25 @@ func TestCPUDrawListBuilder(t *testing.T) {
 			t.Fatalf("DrawIndices[%d] = %d, want %d", i, dl.DrawIndices[i], w)
 		}
 	}
-	// Buckets: [BucketUnified: 0..3, BucketCurve: 3..4]
-	if len(dl.Buckets) != 2 ||
-		dl.Buckets[0] != (DrawBucket{PSOBucket: BucketUnified, FirstIdx: 0, Count: 3}) ||
-		dl.Buckets[1] != (DrawBucket{PSOBucket: BucketCurve, FirstIdx: 3, Count: 1}) {
+	// Buckets must stay scoped per-span so LayerOp barriers cannot merge Span 0 & Span 2:
+	// Span 0 -> BucketUnified[0..2), Span 1 -> empty, Span 2 -> BucketUnified[2..3) + BucketCurve[3..4)
+	if len(dl.Buckets) != 3 ||
+		dl.Buckets[0] != (DrawBucket{PSOBucket: BucketUnified, FirstIdx: 0, Count: 2}) ||
+		dl.Buckets[1] != (DrawBucket{PSOBucket: BucketUnified, FirstIdx: 2, Count: 1}) ||
+		dl.Buckets[2] != (DrawBucket{PSOBucket: BucketCurve, FirstIdx: 3, Count: 1}) {
 		t.Fatalf("Buckets = %+v", dl.Buckets)
 	}
 	// Spans: 3 spans matching sc.Spans
 	if len(dl.Spans) != 3 {
 		t.Fatalf("len(Spans) = %d, want 3", len(dl.Spans))
 	}
-	if dl.Spans[0].OpaqueStart != 0 || dl.Spans[0].OpaqueCount != 1 || dl.Spans[0].DrawStart != 0 || dl.Spans[0].DrawCount != 2 {
+	if dl.Spans[0].OpaqueStart != 0 || dl.Spans[0].OpaqueCount != 1 || dl.Spans[0].DrawStart != 0 || dl.Spans[0].DrawCount != 2 || dl.Spans[0].BucketStart != 0 || dl.Spans[0].BucketCount != 1 {
 		t.Fatalf("Span[0] = %+v", dl.Spans[0])
 	}
-	if dl.Spans[1].OpaqueCount != 0 || dl.Spans[1].DrawCount != 0 {
+	if dl.Spans[1].OpaqueCount != 0 || dl.Spans[1].DrawCount != 0 || dl.Spans[1].BucketCount != 0 {
 		t.Fatalf("Span[1] should be empty, got %+v", dl.Spans[1])
 	}
-	if dl.Spans[2].OpaqueStart != 1 || dl.Spans[2].OpaqueCount != 1 || dl.Spans[2].DrawStart != 2 || dl.Spans[2].DrawCount != 2 {
+	if dl.Spans[2].OpaqueStart != 1 || dl.Spans[2].OpaqueCount != 1 || dl.Spans[2].DrawStart != 2 || dl.Spans[2].DrawCount != 2 || dl.Spans[2].BucketStart != 1 || dl.Spans[2].BucketCount != 2 {
 		t.Fatalf("Span[2] = %+v", dl.Spans[2])
 	}
 	if dl.Spans[0].ScreenBounds != (geom.RectF{X: 10, Y: 10, W: 60, H: 60}) {

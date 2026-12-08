@@ -22,6 +22,8 @@ const (
 	RDGPassScatterPatch RDGPassKind = iota
 	RDGPassGPUCull
 	RDGPassMainRender
+	RDGPassLayerPush
+	RDGPassLayerPop
 	RDGPassScratchGroup
 	RDGPassComputeROIBlur
 	RDGPassExport
@@ -150,6 +152,9 @@ func (c *RDGCompiler) Compile(sc *scene.GPUScene, caps Caps, cullMode scene.Cull
 			}
 			dst.Targets = append(dst.Targets, RDGTargetDesc{ID: uint16(frame.tgtIdx + 1), Width: w, Height: h, Format: RDGFormatBGRA8Unorm, Memoryless: memless, TempSlotRect: frame.slotRect})
 			c.stack = append(c.stack, frame)
+			if memless {
+				dst.Passes = append(dst.Passes, RDGPass{Kind: RDGPassLayerPush, Blend: op.Blend, Mask: op.Mask, UseLocalRead: frame.useLocal, SpanStart: curSpan, LayerOpIdx: frame.opIdx, TargetIdx: frame.tgtIdx, SecondaryTargetIdx: -1, CopyROI: frame.roi})
+			}
 		case scene.LayerOpPop, scene.LayerOpMaskEnd:
 			if len(c.stack) > 0 {
 				f := c.stack[len(c.stack)-1]
@@ -163,7 +168,7 @@ func (c *RDGCompiler) Compile(sc *scene.GPUScene, caps Caps, cullMode scene.Cull
 					SpanStart: f.spanStart, SpanCount: curSpan - f.spanStart, LayerOpIdx: f.opIdx, TargetIdx: f.tgtIdx, SecondaryTargetIdx: f.maskTgtIdx, CopyROI: f.roi, AtlasSlotRect: f.slotRect, MaskSlotRect: f.maskRect,
 				}
 				if f.memless {
-					pass.Kind = RDGPassMainRender
+					pass.Kind = RDGPassLayerPop
 				}
 				if f.op.Kind == scene.LayerOpMaskBegin {
 					pass.SecondaryTargetIdx, pass.MaskSlotRect = f.tgtIdx, f.slotRect

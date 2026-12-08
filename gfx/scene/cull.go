@@ -39,6 +39,7 @@ func SelectCullMode(totalItems, estVisible int, dirtyAreaFrac float32, hasActive
 type SpanDrawRange struct {
 	OpaqueStart, OpaqueCount uint32
 	DrawStart, DrawCount     uint32
+	BucketStart, BucketCount uint32
 	ScreenBounds             geom.RectF
 }
 
@@ -80,7 +81,7 @@ func (b *CPUDrawListBuilder) Build(sc *GPUScene, dirtyRects []geom.RectF, viewpo
 }
 
 func (b *CPUDrawListBuilder) cullSpan(sc *GPUScene, start, end uint32, dirtyRects []geom.RectF, viewport geom.RectF, dst *CPUDrawList) {
-	opqStart, drawStart := uint32(len(dst.OpaqueIndices)), uint32(len(dst.DrawIndices))
+	opqStart, drawStart, bucketStart := uint32(len(dst.OpaqueIndices)), uint32(len(dst.DrawIndices)), uint32(len(dst.Buckets))
 	var sb geom.RectF
 	for i := start; i < end; i++ {
 		cb := sc.Bounds[i]
@@ -118,7 +119,7 @@ func (b *CPUDrawListBuilder) cullSpan(sc *GPUScene, start, end uint32, dirtyRect
 		for g := uint32(0); g < instCount; g++ {
 			dst.DrawIndices = append(dst.DrawIndices, i|(g<<20))
 		}
-		if nb := len(dst.Buckets); nb > 0 && dst.Buckets[nb-1].PSOBucket == cb.PSOBucket {
+		if nb := len(dst.Buckets); nb > int(bucketStart) && dst.Buckets[nb-1].PSOBucket == cb.PSOBucket {
 			dst.Buckets[nb-1].Count += instCount
 		} else {
 			dst.Buckets = append(dst.Buckets, DrawBucket{PSOBucket: cb.PSOBucket, FirstIdx: drawFirst, Count: instCount})
@@ -126,7 +127,9 @@ func (b *CPUDrawListBuilder) cullSpan(sc *GPUScene, start, end uint32, dirtyRect
 	}
 	dst.Spans = append(dst.Spans, SpanDrawRange{
 		OpaqueStart: opqStart, OpaqueCount: uint32(len(dst.OpaqueIndices)) - opqStart,
-		DrawStart: drawStart, DrawCount: uint32(len(dst.DrawIndices)) - drawStart, ScreenBounds: sb,
+		DrawStart: drawStart, DrawCount: uint32(len(dst.DrawIndices)) - drawStart,
+		BucketStart: bucketStart, BucketCount: uint32(len(dst.Buckets)) - bucketStart,
+		ScreenBounds: sb,
 	})
 }
 
