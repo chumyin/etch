@@ -3,14 +3,12 @@
 package metal
 
 import (
-	"image"
 	"runtime"
 	"sync/atomic"
 	"testing"
 	"time"
 
-	"github.com/ekesti/etch/gfx/gpu"
-	"github.com/ekesti/etch/gfx/scene"
+	"github.com/ekesti/etch/internal/os/driver"
 )
 
 func TestDrawableFetcherPrefetchDrainStopAndZero(t *testing.T) {
@@ -187,6 +185,7 @@ func TestRendererResizeSyncAndAbortState(t *testing.T) {
 		metalLayer:   id(0x1234),
 		layerChanged: false,
 		curSync:      true,
+		residency:    driver.ResidencyActive,
 		fetcher: drawableFetcher{
 			nextFn: func(layer id) id {
 				entered <- struct{}{}
@@ -214,14 +213,9 @@ func TestRendererResizeSyncAndAbortState(t *testing.T) {
 		t.Fatal("expected Ready()=true when layerChanged=true")
 	}
 
-	// abortFrame clears curSync for the aborted frame while preserving layerChanged
-	// so the next retry still presents synchronously with Core Animation.
-	r.abortFrame()
-	if r.curSync {
-		t.Fatal("expected curSync=false after abortFrame")
-	}
+	// Failed/skipped drawable acquisition does not clear layerChanged so the next
+	// valid frame still presents synchronously with Core Animation.
 	if !r.layerChanged {
-		t.Fatal("expected layerChanged=true to persist across abortFrame")
+		t.Fatal("expected layerChanged=true to persist")
 	}
 }
-

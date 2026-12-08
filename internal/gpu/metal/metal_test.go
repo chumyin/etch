@@ -5,9 +5,7 @@ package metal
 import (
 	"testing"
 	"time"
-
 )
-
 
 func TestDrawableFetcherDiscardAsyncNonBlocking(t *testing.T) {
 	entered := make(chan struct{}, 1)
@@ -101,4 +99,3 @@ func TestDrawableFetcherDiscardAsyncNonBlocking(t *testing.T) {
 		t.Fatalf("f.drawable = %#x after cached discardAsync, want 0", gotDrawable)
 	}
 }
-

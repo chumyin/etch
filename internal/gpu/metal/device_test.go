@@ -3,7 +3,6 @@
 package metal
 
 import (
-	"image"
 	"sync"
 	"testing"
 	"unsafe"
@@ -11,9 +10,7 @@ import (
 	"github.com/ekesti/etch/gfx/atlas"
 	"github.com/ekesti/etch/gfx/gpu"
 	"github.com/ekesti/etch/gfx/scene"
-	"github.com/ekesti/etch/internal/os/driver"
 )
-
 
 func TestB1StagedPrivateAtlasAndResidencyPurge(t *testing.T) {
 	dev, err := NewDevice()
@@ -72,7 +69,6 @@ func TestB1StagedPrivateAtlasAndResidencyPurge(t *testing.T) {
 	}
 
 }
-
 
 func TestUMASharedAtlasAndImageZeroBlitAndResidency(t *testing.T) {
 	dev, err := NewDevice()
@@ -155,8 +151,8 @@ func TestUMASharedAtlasAndImageZeroBlitAndResidency(t *testing.T) {
 	if imgTex2 == 0 || imgTex2 == imgTex1 || len(store.retiredObjs[0]) == 0 {
 		t.Fatalf("image re-upload should retire old shared texture cleanly: t1=%v t2=%v retired=%d", imgTex1, imgTex2, len(store.retiredObjs[0]))
 	}
-	store.drainAllRetired()
-
+	store.drainSlot(0)
+}
 
 func TestStagedImageEnsureNoBlitAndRecovery(t *testing.T) {
 	dev, err := NewDevice()
@@ -220,4 +216,3 @@ func TestMetalPrewarmSharedDevice(t *testing.T) {
 		}
 	}
 }
-

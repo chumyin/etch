@@ -24,7 +24,6 @@ func TestMetalDeviceAndShaderLibraries(t *testing.T) {
 	}
 	defer releaseObj(libPre)
 
-
 	// 2. ETCH_SHADER_SOURCE=1 source compile fallback.
 	t.Setenv("ETCH_SHADER_SOURCE", "1")
 	libSrc, modeSrc, err := loadShaderLibrary(mtlDev)

@@ -3,15 +3,10 @@
 package metal
 
 import (
-	"image"
 	"testing"
-	"unsafe"
 
-	"github.com/ekesti/etch/gfx/gpu"
-	"github.com/ekesti/etch/gfx/scene"
 	c0rt "github.com/ekesti/c0/rt"
 )
-
 
 func TestTextureIOSurfaceIDUniqueness(t *testing.T) {
 	t.Parallel()
@@ -49,4 +44,3 @@ func TestTextureIOSurfaceIDUniqueness(t *testing.T) {
 		t.Fatalf("expected private texture IOSurfaceID=0, got %d", gotPriv)
 	}
 }
-
