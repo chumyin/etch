@@ -1,7 +1,7 @@
 package text
 
-func (e *coreText) shapeSimpleRun(text []rune, style Style, spans []Span, width float32, rtl, wholeWords bool) []shapedLine {
-	if !mayBeSimpleCandidate(text, style, spans, width, rtl, wholeWords) {
+func (e *coreText) shapeSimpleRun(text []rune, style Style, spans []Span, width float32, rtl bool) []shapedLine {
+	if !mayBeSimpleRun(text, style, spans, rtl) {
 		return nil
 	}
 	font := e.ctFont(style)

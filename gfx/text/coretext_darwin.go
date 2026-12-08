@@ -497,6 +497,7 @@ type coreText struct {
 	shapePlainFn shapePlain
 	// wrapFonts holds what wrapping keeps for fonts (wrapKept).
 	wrapFonts map[uintptr]*wrapFont
+	segCache  segmentShapeCache
 	frame     uint64
 	// seg and breaks find where lines may break (lineBreaks).
 	seg    segmenter.Segmenter

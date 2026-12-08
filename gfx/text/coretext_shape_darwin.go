@@ -84,7 +84,10 @@ func (e *coreText) shape(text []rune, style Style, spans []Span, width float32, 
 	if lines := e.shapeNumber(text, style, spans, width, rtl); lines != nil {
 		return lines
 	}
-	if lines := e.shapeSimpleRun(text, style, spans, width, rtl, wholeWords); lines != nil {
+	if lines := e.shapeSimpleRun(text, style, spans, width, rtl); lines != nil {
+		return lines
+	}
+	if lines := e.shapeCachedSegments(text, style, spans, width, rtl, wholeWords); lines != nil {
 		return lines
 	}
 	return e.shapeText(text, style, spans, width, rtl, wholeWords)
@@ -468,6 +471,7 @@ func (e *coreText) releaseShaping() {
 	for k, t := range e.typesetters {
 		e.dropTypesetter(k, t)
 	}
+	e.segCache.release()
 }
 
 func (e *coreText) dropTypesetter(k typesetterKey, t *keptTypesetter) {
