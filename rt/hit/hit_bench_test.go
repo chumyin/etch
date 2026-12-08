@@ -1,116 +1,86 @@
 package hit
 
 import (
-	"image"
 	"testing"
 
 	"github.com/ekesti/etch/gfx/geom"
+	"github.com/ekesti/etch/gfx/scene"
+	"github.com/ekesti/etch/sys/input"
 )
 
-func BenchmarkHitRemove3000Sequential(b *testing.B) {
-	const n = 3000
-	vp := geom.RectF{X: 0, Y: 0, W: 1440, H: 900}
-	regs := make([]Region, n)
-	for i := range regs {
-		regs[i] = Region{
-			NodeID:     uint64(i + 1),
-			Layer:      layer,
-			Owner:      1,
-			Bounds:     geom.RectF{X: 0, Y: float64(i * 24), W: 300, H: 24},
-			Flags:      FlagHoverable | FlagPressable,
-			HasHandler: true,
+func makeBench50K() (*Index, []scene.TransformGPU, []scene.ClipNode, geom.RectF) {
+	idx := NewIndex()
+	vp := geom.RectF{X: 0, Y: 0, W: 1920, H: 1080}
+	regions := make([]Region, 50_000)
+	for i := range regions {
+		col, row := i%250, i/250
+		regions[i] = Region{
+			NodeID: uint64(i + 1), Gen: 1, XFIdx: 0, ClipIdx: 0,
+			Bounds:    geom.RectF{X: float64(col * 32), Y: float64(row * 24), W: 28, H: 20},
+			Flags:     FlagHoverable | FlagOpaque,
+			ZOrder:    int32(i),
+			ScrollChY: 1,
 		}
 	}
+	idx.Load(regions)
+	xforms := []scene.TransformGPU{scene.TransformGPUFrom2D(scene.Transform2D{1, 0, 0, 1, 0, 0}, 1, false)}
+	clips := []scene.ClipNode{{Rect: [4]float32{0, 0, 1920, 1080}, ParentIdx: -1, XFIdx: 0}}
+	// Warm up lazy spatial grid before pan benchmark.
+	idx.TopHit(500, 500, xforms, clips, vp)
+	return idx, xforms, clips, vp
+}
 
+func BenchmarkHitTestPan50K(b *testing.B) {
+	idx, xforms, clips, vp := makeBench50K()
+	var dst [8]Region
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := range b.N {
+		tx := -float32((i * 13) % 4000)
+		ty := -float32((i * 7) % 2000)
+		xforms[0] = scene.TransformGPUFrom2D(scene.Transform2D{1, 0, 0, 1, tx, ty}, 1, false)
+		_ = idx.HitTest(640, 480, xforms, clips, vp, dst[:0])
+	}
+}
+
+func BenchmarkTopHitPan50K(b *testing.B) {
+	idx, xforms, clips, vp := makeBench50K()
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := range b.N {
+		tx := -float32((i * 13) % 4000)
+		ty := -float32((i * 7) % 2000)
+		xforms[0] = scene.TransformGPUFrom2D(scene.Transform2D{1, 0, 0, 1, tx, ty}, 1, false)
+		_, _ = idx.TopHit(640, 480, xforms, clips, vp)
+	}
+}
+
+func BenchmarkRouterHoverPan50K(b *testing.B) {
+	idx, xforms, clips, vp := makeBench50K()
+	router := NewRouter()
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := range b.N {
+		x := float64(100 + (i*17)%1600)
+		y := float64(100 + (i*11)%800)
+		_ = router.Handle(input.SurfaceEvent{Kind: input.PointerMove, X: x, Y: y}, idx, xforms, clips, vp)
+	}
+}
+
+func BenchmarkLoad1K(b *testing.B) {
 	idx := NewIndex()
+	regions := make([]Region, 1000)
+	for i := range regions {
+		regions[i] = Region{
+			NodeID: uint64(i + 1), Gen: 1, ClipIdx: -1,
+			Bounds: geom.RectF{X: float64((i % 50) * 20), Y: float64((i / 50) * 20), W: 18, H: 18},
+			Flags:  FlagHoverable | FlagPressable, ZOrder: int32(i),
+		}
+	}
+	idx.Load(regions)
 	b.ReportAllocs()
 	b.ResetTimer()
 	for range b.N {
-		b.StopTimer()
-		idx.Reset()
-		for i := range regs {
-			idx.Add(regs[i])
-		}
-		idx.Prepare(plan, vp)
-		b.StartTimer()
-
-		for i := range regs {
-			idx.Remove(regs[i].NodeID)
-		}
-
-		b.StopTimer()
-		if idx.Len() != 0 {
-			b.Fatalf("expected 0 remaining regions after Remove loop, got %d", idx.Len())
-		}
-	}
-}
-
-func BenchmarkHitScrollPrepare3000(b *testing.B) {
-	const n = 3000
-	vpRect := image.Rect(0, 0, 1440, 900)
-	vp := geom.RectF{X: 0, Y: 0, W: 1440, H: 900}
-
-	idx := NewIndex()
-	for i := range n {
-		idx.Add(Region{
-			NodeID:     uint64(i + 1),
-			Layer:      scrollLayer,
-			Owner:      1,
-			Bounds:     geom.RectF{X: 0, Y: float64(i * 24), W: 300, H: 24},
-			Flags:      FlagHoverable | FlagPressable,
-			HasHandler: true,
-		})
-	}
-	idx.Prepare(&plan, vp)
-
-	b.ReportAllocs()
-	b.ResetTimer()
-	for i := range b.N {
-		if !ok || r.NodeID == 0 {
-			b.Fatalf("expected valid hit at (150, 200) on iter %d (scrollY=%v)", i, scrollY)
-		}
-	}
-}
-
-func BenchmarkHitPanAndSweep5000Regions(b *testing.B) {
-	const n = 5000
-	vpRect := image.Rect(0, 0, 1440, 900)
-	vp := geom.RectF{X: 0, Y: 0, W: 1440, H: 900}
-
-	idx := NewIndex()
-	for i := range n {
-		col := i % 5
-		row := i / 5
-		idx.Add(Region{
-			NodeID:     uint64(i + 1),
-			Layer:      scrollLayer,
-			Owner:      1,
-			Bounds:     geom.RectF{X: float64(col * 220), Y: float64(row * 24), W: 200, H: 24},
-			Flags:      FlagHoverable | FlagPressable | FlagOpaque,
-			HasHandler: true,
-		})
-	}
-	for i := range 8 {
-		idx.Add(Region{
-			NodeID: uint64(10000 + i),
-			Layer:  overlayLayer,
-			Owner:  2,
-			Bounds: geom.RectF{X: 1140, Y: float64(20 + i*40), W: 260, H: 32},
-			Flags:  FlagHoverable | FlagOpaque,
-		})
-	}
-
-	// Warm up Prepare + lazy spatial grid build + mergeStreams capacity.
-	idx.Prepare(&plan, vp)
-	_, _ = idx.HitTest(&plan, vp, 100, 100)
-
-	b.ReportAllocs()
-	b.ResetTimer()
-	for i := range b.N {
-		py := float32(10 + (i%30)*24)
-		r, ok := idx.HitTest(&plan, vp, px, py)
-		if !ok || r.NodeID == 0 {
-			b.Fatalf("expected valid hit at (%v, %v) on iter %d (scrollY=%v)", px, py, i, scrollY)
-		}
+		idx.Load(regions)
 	}
 }

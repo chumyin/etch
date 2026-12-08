@@ -8,351 +8,96 @@ const (
 	hitGridMaxSpanCells = 64
 )
 
-// hitLayerGrid is a lazy, layer-local 2D uniform spatial grid backed by flat,
-// pointer-free (noscan) uint32 CSR slices in layer-local DIPs. Pure layer
-// translations/scrolls never invalidate or rebuild it.
-type hitLayerGrid struct {
-	minX     float32
-	minY     float32
-	maxX     float32
-	maxY     float32
-	invCellW float64
-	invCellH float64
-	cols     int
-	rows     int
-	built    bool
-
-	cellOffsets []uint32
-	cellCursors []uint32
-	entries     []uint32
-	unbounded   []uint32
+type gridEntry struct {
+	idx, prev uint32
 }
-
+type hitXFGrid struct {
+	minX, minY, maxX, maxY, invCellW, invCellH float64
+	cols, rows                                 int
+	built                                      bool
+	heads                                      []uint32
+	nodes                                      []gridEntry
+}
 type hitIndexStream struct {
-	items     []uint32
-	pos       int
-	li        int
-	isNonGrid bool
+	nodes   []gridEntry
+	cur, xf uint32
 }
 
-func (g *hitLayerGrid) buildForLayer(prepared []preparedRegion, preparedLayerIdx []uint16, layerCount, targetLayer int) {
-	g.unbounded = g.unbounded[:0]
-	g.cols = 0
-	g.rows = 0
-	g.built = true
-
-	validCount := 0
-	var minX, minY, maxX, maxY float32
-	var sumW, sumH float64
+func (g *hitXFGrid) buildForXF(prepared []preparedRegion, targetXF uint16) {
+	g.nodes, g.cols, g.rows, g.minX, g.maxX, g.built = g.nodes[:0], 0, 0, 0, 0, true
+	infP, infN := float32(math.Inf(1)), float32(math.Inf(-1))
+	count, minX, minY, maxX, maxY := 0, infP, infP, infN, infN
 	for i := range prepared {
-		if clampedLayerIdx(preparedLayerIdx[i], layerCount) != targetLayer {
-			continue
+		if p := &prepared[i]; !p.culled && p.xfIdx == targetXF {
+			minX, minY, maxX, maxY, count = min(minX, p.minX), min(minY, p.minY), max(maxX, p.maxX), max(maxY, p.maxY), count+1
 		}
-		p := prepared[i]
-		if p == culledAABB {
-			continue
-		}
-		w := float64(p.maxX) - float64(p.minX)
-		h := float64(p.maxY) - float64(p.minY)
-		if !(w > 0 && h > 0) || math.IsInf(w, 0) || math.IsInf(h, 0) {
-			g.unbounded = append(g.unbounded, uint32(i))
-			continue
-		}
-		if validCount == 0 {
-			minX, minY, maxX, maxY = p.minX, p.minY, p.maxX, p.maxY
-		} else {
-			if p.minX < minX {
-				minX = p.minX
-			}
-			if p.minY < minY {
-				minY = p.minY
-			}
-			if p.maxX > maxX {
-				maxX = p.maxX
-			}
-			if p.maxY > maxY {
-				maxY = p.maxY
-			}
-		}
-		sumW += w
-		sumH += h
-		validCount++
 	}
-	if validCount == 0 {
+	if count == 0 {
 		return
 	}
-
-	spanW := float64(maxX) - float64(minX)
-	spanH := float64(maxY) - float64(minY)
-	if spanW <= 0 {
-		spanW = 1
+	spanW, spanH := max(float64(maxX-minX), 1.0), max(float64(maxY-minY), 1.0)
+	tc := min(max(count, 16), hitGridMaxCells)
+	g.cols = min(max(int(math.Ceil(math.Sqrt(float64(tc)*(spanW/spanH)))), 1), tc)
+	g.rows = min(max(tc/g.cols, 1), tc)
+	g.minX, g.minY, g.maxX, g.maxY, g.invCellW, g.invCellH = float64(minX), float64(minY), float64(maxX), float64(maxY), float64(g.cols)/spanW, float64(g.rows)/spanH
+	cells := g.cols * g.rows
+	if cap(g.heads) < cells+1 {
+		g.heads = make([]uint32, cells+1)
 	}
-	if spanH <= 0 {
-		spanH = 1
-	}
-
-	meanW := max(sumW/float64(validCount), 1.0)
-	meanH := max(sumH/float64(validCount), 1.0)
-	targetCells := min(max(validCount, 128), hitGridMaxCells)
-
-	nx := max(spanW/(meanW*2.0), 1.0)
-	ny := max(spanH/(meanH*2.0), 1.0)
-	if nx*ny > float64(targetCells) {
-		scale := math.Sqrt(float64(targetCells) / (nx * ny))
-		nx *= scale
-		ny *= scale
-	}
-	cols := clampInt(int(math.Ceil(nx)), 1, targetCells)
-	rows := clampInt(int(math.Ceil(ny)), 1, targetCells)
-	if cols*rows > targetCells {
-		rows = max(targetCells/cols, 1)
-	}
-
-	cellW := spanW / float64(cols)
-	cellH := spanH / float64(rows)
-	if cellW <= 0 {
-		cellW = 1
-	}
-	if cellH <= 0 {
-		cellH = 1
-	}
-
-	g.minX = minX
-	g.minY = minY
-	g.maxX = maxX
-	g.maxY = maxY
-	g.invCellW = 1.0 / cellW
-	g.invCellH = 1.0 / cellH
-	g.cols = cols
-	g.rows = rows
-
-	totalCells := cols * rows
-	g.cellOffsets = growClearUint32(g.cellOffsets, totalCells+1)
-	g.cellCursors = growClearUint32(g.cellCursors, totalCells)
-
-	// Pass 1: count cell entries in cellCursors (iterating ascending index order).
+	g.heads = g.heads[:cells+1]
+	clear(g.heads)
 	for i := range prepared {
-		if clampedLayerIdx(preparedLayerIdx[i], layerCount) != targetLayer {
+		p := &prepared[i]
+		if p.culled || p.xfIdx != targetXF {
 			continue
 		}
-		p := prepared[i]
-		if p == culledAABB {
-			continue
-		}
-		w := float64(p.maxX) - float64(p.minX)
-		h := float64(p.maxY) - float64(p.minY)
-		if !(w > 0 && h > 0) || math.IsInf(w, 0) || math.IsInf(h, 0) {
-			continue
-		}
-		cx0, cx1, cy0, cy1 := g.cellSpan(p.minX, p.minY, p.maxX, p.maxY)
+		cx0, cx1 := gridCell(p.minX, g.minX, g.invCellW, g.cols), gridCell(p.maxX, g.minX, g.invCellW, g.cols)
+		cy0, cy1 := gridCell(p.minY, g.minY, g.invCellH, g.rows), gridCell(p.maxY, g.minY, g.invCellH, g.rows)
 		if (cx1-cx0+1)*(cy1-cy0+1) > hitGridMaxSpanCells {
-			g.unbounded = append(g.unbounded, uint32(i))
-			continue
+			cx0, cx1, cy0, cy1 = cells, cells, 0, 0
 		}
 		for cy := cy0; cy <= cy1; cy++ {
-			rowOff := cy * cols
 			for cx := cx0; cx <= cx1; cx++ {
-				g.cellCursors[rowOff+cx]++
-			}
-		}
-	}
-
-	var totalEntries uint32
-	for c := range totalCells {
-		g.cellOffsets[c] = totalEntries
-		cnt := g.cellCursors[c]
-		g.cellCursors[c] = totalEntries
-		totalEntries += cnt
-	}
-	g.cellOffsets[totalCells] = totalEntries
-	if cap(g.entries) < int(totalEntries) {
-		g.entries = make([]uint32, totalEntries)
-	} else {
-		g.entries = g.entries[:totalEntries]
-	}
-
-	// Pass 2: scatter ascending region indices into flat CSR entries.
-	for i := range prepared {
-		if clampedLayerIdx(preparedLayerIdx[i], layerCount) != targetLayer {
-			continue
-		}
-		p := prepared[i]
-		if p == culledAABB {
-			continue
-		}
-		w := float64(p.maxX) - float64(p.minX)
-		h := float64(p.maxY) - float64(p.minY)
-		if !(w > 0 && h > 0) || math.IsInf(w, 0) || math.IsInf(h, 0) {
-			continue
-		}
-		cx0, cx1, cy0, cy1 := g.cellSpan(p.minX, p.minY, p.maxX, p.maxY)
-		if (cx1-cx0+1)*(cy1-cy0+1) > hitGridMaxSpanCells {
-			continue
-		}
-		for cy := cy0; cy <= cy1; cy++ {
-			rowOff := cy * cols
-			for cx := cx0; cx <= cx1; cx++ {
-				cell := rowOff + cx
-				pos := g.cellCursors[cell]
-				g.entries[pos] = uint32(i)
-				g.cellCursors[cell] = pos + 1
+				cell := cy*g.cols + cx
+				g.nodes = append(g.nodes, gridEntry{uint32(i), g.heads[cell]})
+				g.heads[cell] = uint32(len(g.nodes))
 			}
 		}
 	}
 }
-
-func (g *hitLayerGrid) cellSpan(minX, minY, maxX, maxY float32) (cx0, cx1, cy0, cy1 int) {
-	cx0 = clampInt(int(math.Floor((float64(minX)-float64(g.minX))*g.invCellW)), 0, g.cols-1)
-	cx1 = clampInt(int(math.Floor((float64(maxX)-float64(g.minX))*g.invCellW)), 0, g.cols-1)
-	cy0 = clampInt(int(math.Floor((float64(minY)-float64(g.minY))*g.invCellH)), 0, g.rows-1)
-	cy1 = clampInt(int(math.Floor((float64(maxY)-float64(g.minY))*g.invCellH)), 0, g.rows-1)
-	return cx0, cx1, cy0, cy1
+func gridCell(v float32, minV, inv float64, n int) int {
+	return min(max(int(math.Floor((float64(v)-minV)*inv)), 0), n-1)
 }
-
-func (g *hitLayerGrid) query(lx, ly float32) (cellEntries, unbounded []uint32) {
-	if g.cols == 0 || g.rows == 0 {
-		return nil, g.unbounded
+func (x *Index) gatherQueryStreams() ([]hitIndexStream, bool) {
+	if len(x.prepared) < hitGridMinRegions {
+		return nil, false
 	}
-	if lx < g.minX || lx >= g.maxX || ly < g.minY || ly >= g.maxY {
-		return nil, nil
-	}
-	cx := clampInt(int(math.Floor((float64(lx)-float64(g.minX))*g.invCellW)), 0, g.cols-1)
-	cy := clampInt(int(math.Floor((float64(ly)-float64(g.minY))*g.invCellH)), 0, g.rows-1)
-	cell := cy*g.cols + cx
-	return g.entries[g.cellOffsets[cell]:g.cellOffsets[cell+1]], g.unbounded
-}
-
-func clampInt(v, lo, hi int) int {
-	if v < lo {
-		return lo
-	}
-	if v > hi {
-		return hi
-	}
-	return v
-}
-
-func growClearUint32(s []uint32, n int) []uint32 {
-	if cap(s) < n {
-		return make([]uint32, n)
-	}
-	s = s[:n]
-	clear(s)
-	return s
-}
-
-func (x *Index) ensureGridMeta(layerCount int) {
-	numBuckets := layerCount + 1
-	if x.gridMetaValid && len(x.layerGrids) == numBuckets {
-		return
-	}
-	x.layerRegionCounts = growClearUint32(x.layerRegionCounts, numBuckets)
-	if cap(x.layerGridActive) < numBuckets {
-		x.layerGridActive = make([]bool, numBuckets)
-	} else {
-		x.layerGridActive = x.layerGridActive[:numBuckets]
-		clear(x.layerGridActive)
-	}
-	if cap(x.layerGrids) < numBuckets {
-		grown := make([]hitLayerGrid, numBuckets)
-		copy(grown, x.layerGrids)
-		x.layerGrids = grown
-	} else {
-		oldLen := len(x.layerGrids)
-		x.layerGrids = x.layerGrids[:numBuckets]
-		if oldLen < numBuckets {
-			clear(x.layerGrids[oldLen:])
+	if n := int(x.maxXFIdx) + 1; len(x.xfGrids) != n {
+		if cap(x.xfGrids) < n {
+			x.xfGrids = make([]hitXFGrid, n)
+		}
+		x.xfGrids = x.xfGrids[:n]
+		for xi := range n {
+			x.xfGrids[xi].built = false
 		}
 	}
-	for li := range numBuckets {
-		x.layerGrids[li].built = false
-	}
-
-	layerIdx := x.preparedLayerIdx
-	for i := range x.prepared {
-		li := clampedLayerIdx(layerIdx[i], layerCount)
-		x.layerRegionCounts[li]++
-	}
-
-	x.hasAnyGrid = false
-	for li := range numBuckets {
-		if x.layerRegionCounts[li] >= hitGridMinRegions {
-			x.layerGridActive[li] = true
-			x.hasAnyGrid = true
-		}
-	}
-
-	x.nonGridIndices = x.nonGridIndices[:0]
-	if x.hasAnyGrid {
-		for i := range x.prepared {
-			if x.prepared[i] == culledAABB {
-				continue
-			}
-			li := clampedLayerIdx(layerIdx[i], layerCount)
-			if !x.layerGridActive[li] {
-				x.nonGridIndices = append(x.nonGridIndices, uint32(i))
-			}
-		}
-	}
-	x.gridMetaValid = true
-}
-
-func (x *Index) gatherQueryStreams(layerCount int) []hitIndexStream {
 	streams := x.mergeStreams[:0]
-	if len(x.nonGridIndices) > 0 {
-		streams = append(streams, hitIndexStream{
-			items:     x.nonGridIndices,
-			pos:       len(x.nonGridIndices) - 1,
-			isNonGrid: true,
-		})
-	}
-	numBuckets := layerCount + 1
-	layerPts := x.layerPts
-	for li := range numBuckets {
-		if !x.layerGridActive[li] || !layerPts[li].ok {
+	for xi := range min(len(x.xfPts), len(x.xfGrids)) {
+		if !x.xfPts[xi].ok {
 			continue
 		}
-		g := &x.layerGrids[li]
+		g := &x.xfGrids[xi]
 		if !g.built {
-			g.buildForLayer(x.prepared, x.preparedLayerIdx, layerCount, li)
+			g.buildForXF(x.prepared, uint16(xi))
 		}
-		lp := layerPts[li]
-		cellSlice, unbSlice := g.query(lp.lx, lp.ly)
-		if len(cellSlice) > 0 {
-			streams = append(streams, hitIndexStream{
-				items: cellSlice,
-				pos:   len(cellSlice) - 1,
-				li:    li,
-			})
-		}
-		if len(unbSlice) > 0 {
-			streams = append(streams, hitIndexStream{
-				items: unbSlice,
-				pos:   len(unbSlice) - 1,
-				li:    li,
-			})
+		if lx, ly := x.xfPts[xi].lx, x.xfPts[xi].ly; float64(lx) >= g.minX && float64(lx) < g.maxX && float64(ly) >= g.minY && float64(ly) < g.maxY {
+			c := gridCell(ly, g.minY, g.invCellH, g.rows)*g.cols + gridCell(lx, g.minX, g.invCellW, g.cols)
+			for _, h := range [2]uint32{g.heads[c], g.heads[g.cols*g.rows]} {
+				if h != 0 {
+					streams = append(streams, hitIndexStream{g.nodes, h, uint32(xi)})
+				}
+			}
 		}
 	}
-	return streams
-}
-
-func popTopStreamIndex(streams []hitIndexStream) ([]hitIndexStream, uint32, int, bool) {
-	best := 0
-	bestIdx := streams[0].items[streams[0].pos]
-	for s := 1; s < len(streams); s++ {
-		if v := streams[s].items[streams[s].pos]; v > bestIdx {
-			bestIdx = v
-			best = s
-		}
-	}
-	st := &streams[best]
-	st.pos--
-	stLayer := st.li
-	stIsNonGrid := st.isNonGrid
-	if st.pos < 0 {
-		last := len(streams) - 1
-		streams[best] = streams[last]
-		streams = streams[:last]
-	}
-	return streams, bestIdx, stLayer, stIsNonGrid
+	return streams, true
 }

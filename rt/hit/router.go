@@ -1,27 +1,21 @@
 package hit
 
 import (
+	"slices"
+
 	"github.com/ekesti/etch/gfx/geom"
+	"github.com/ekesti/etch/gfx/scene"
 	"github.com/ekesti/etch/sys/input"
 )
 
-// RouterResult summarizes L1 state changes produced by handling one SurfaceEvent.
 type RouterResult struct {
-	Hit            Region
-	HasHit         bool
-	ClickedNode    uint64
-	ScrollTarget   uint64
-	ScrollHandled  bool
-	DismissedModal uint64
-	HoverChanged   bool
-	LookChanged    bool
-	PressChanged   bool
-	FocusChanged   bool
-	Cursor         input.Cursor
-	CursorChanged  bool
-	DragExceeded   bool
-	// NeedsL2 reports whether any affected node declared HasHandler or triggered a click/focus/dismiss/fallback-scroll event.
-	NeedsL2 bool
+	Hit                                                Region
+	HasHit                                             bool
+	ClickedNode, ScrollTarget, DismissedModal          uint64
+	ClickedGen, ScrollGen, ScrollChX, ScrollChY        uint32
+	ScrollHandled, HoverChanged, PressChanged          bool
+	FocusChanged, CursorChanged, DragExceeded, NeedsL2 bool
+	Cursor                                             input.Cursor
 }
 
 const (
@@ -29,183 +23,116 @@ const (
 	maxModalStack = 8
 )
 
-// ModalScope defines an active modal barrier on Router. Regions below the
-// modal's (LayerPaintRank, MinZOrder) threshold are blocked from hover, clicks,
-// and scroll.
 type ModalScope struct {
 	ID           uint64
 	MinZOrder    int32
 	DismissOnOut bool
 }
-
-// RouterPolicy configures optional delegation of Router-owned behavioral defaults.
-// Zero value preserves built-in focus clearing, modal auto-dismissal, press capture,
-// and geom.TouchSlop drag thresholds.
 type RouterPolicy struct {
-	NoAutoFocusClear   bool
-	NoAutoModalDismiss bool
-	NoPressCapture     bool
-	DragSlop           float64 // <= 0 defaults to geom.TouchSlop
+	NoAutoFocusClear, NoAutoModalDismiss, NoPressCapture bool
+	DragSlop                                             float64
 }
-
-// Router manages Hover, Press, Pointer Capture, Drag Slop, Cursor, Focus, and
+type nodeGen struct {
+	node uint64
+	gen  uint32
+}
 type Router struct {
-	hoverChain   [maxHoverChain]hoverEntry
-	hoverLen     int
-	modals       [maxModalStack]ModalScope
-	modalLen     int
-	pressedNode  uint64
-	capturedNode uint64
-	scrollNode   uint64
-	momentumNode uint64
-	focusedNode  uint64
-	downX, downY float64
-	dragSlop     bool
-	cursor       input.Cursor
-	policy       RouterPolicy
-	hitsBuf      []Region
+	hoverChain                                   [maxHoverChain]nodeGen
+	hoverHandlers                                uint8
+	hoverLen, modalLen                           int
+	modals                                       [maxModalStack]ModalScope
+	pressed, captured, scroll, momentum, focused nodeGen
+	downX, downY                                 float64
+	dragSlop                                     bool
+	cursor                                       input.Cursor
+	policy                                       RouterPolicy
+	hitsBuf                                      []Region
 }
 
-// NewRouter constructs a clean pointer/focus Router.
-func NewRouter() *Router { return &Router{} }
-
-// SetPolicy configures behavioral delegation overrides on r.
-func (r *Router) SetPolicy(p RouterPolicy) {
-	if r != nil {
-		r.policy = p
-	}
+func NewRouter() *Router                   { return &Router{} }
+func (r *Router) SetPolicy(p RouterPolicy) { r.policy = p }
+func (r *Router) Policy() RouterPolicy     { return r.policy }
+func (r *Router) Hovered() uint64          { return r.hoverChain[0].node }
+func (r *Router) Pressed() uint64          { return r.pressed.node }
+func (r *Router) PressedGen() uint32       { return r.pressed.gen }
+func (r *Router) Captured() uint64         { return r.captured.node }
+func (r *Router) Focused() uint64          { return r.focused.node }
+func (r *Router) ClearModals()             { r.modalLen = 0 }
+func (r *Router) SetFocused(nodeID uint64, gen uint32) {
+	r.focused = pickNG(nodeID != 0, nodeGen{nodeID, gen})
 }
-
-// Policy returns the active behavioral policy on r.
-func (r *Router) Policy() RouterPolicy {
-	if r == nil {
-		return RouterPolicy{}
-	}
-	return r.policy
-}
-
-// Hovered returns the topmost hovered NodeID (0 if none).
-func (r *Router) Hovered() uint64 {
-	if r == nil || r.hoverLen == 0 {
-		return 0
-	}
-	return r.hoverChain[0].node
-}
-
-// HoveredChain appends the active hovered NodeIDs (front-to-back) into dst[:0].
 func (r *Router) HoveredChain(dst []uint64) []uint64 {
 	out := dst[:0]
-	if r == nil {
-		return out
-	}
 	for i := range r.hoverLen {
 		out = append(out, r.hoverChain[i].node)
 	}
 	return out
 }
-
-// Pressed returns the currently pressed NodeID (0 if none).
-func (r *Router) Pressed() uint64 {
-	if r == nil {
-		return 0
-	}
-	return r.pressedNode
-}
-
-// Captured returns the currently pointer-captured NodeID (0 if none).
-func (r *Router) Captured() uint64 {
-	if r == nil {
-		return 0
-	}
-	return r.capturedNode
-}
-
-// Focused returns the currently keyboard-focused NodeID (0 if none).
-func (r *Router) Focused() uint64 {
-	if r == nil {
-		return 0
-	}
-	return r.focusedNode
-}
-
-// Cursor returns the active cursor shape resolved by the router.
-func (r *Router) Cursor() input.Cursor {
-	if r == nil {
-		return input.CursorDefault
-	}
-	return r.cursor
-}
-
-// SyncCursor updates the router's cached cursor when the currently hovered or
-// captured region's cursor changes during a UI commit, returning true if the
-// cursor shape changed.
-func (r *Router) SyncCursor(c input.Cursor) bool {
-	if r == nil || r.cursor == c {
+func (r *Router) PushModal(scope ModalScope) bool {
+	if r == nil || scope.ID == 0 {
 		return false
 	}
-	r.cursor = c
+	for i := range r.modalLen {
+		if r.modals[i].ID == scope.ID {
+			r.modals[i] = scope
+			return true
+		}
+	}
+	if r.modalLen >= maxModalStack {
+		return false
+	}
+	r.modals[r.modalLen], r.modalLen = scope, r.modalLen+1
+	var dummy RouterResult
+	r.clearLive(&dummy, !r.policy.NoAutoFocusClear)
+	r.cursor = input.CursorDefault
 	return true
 }
-
-// ModalDepth returns the number of active modal barriers on r.
-func (r *Router) ModalDepth() int {
-	if r == nil {
-		return 0
-	}
-	return r.modalLen
-}
-
-// ActiveModal returns the topmost active ModalScope, if any.
-func (r *Router) ActiveModal() (ModalScope, bool) {
-	if r == nil || r.modalLen == 0 {
-		return ModalScope{}, false
-	}
-	return r.modals[r.modalLen-1], true
-}
-
-// PushModal activates a modal barrier scope (or updates an existing scope matching
-// scope.ID in place without reordering the stack or clearing live pointer state).
-// PopModal removes the modal barrier matching id (preserving outer scopes).
 func (r *Router) PopModal(id uint64) bool {
-	if r == nil || id == 0 || r.modalLen == 0 {
-		return false
-	}
-	for i := r.modalLen - 1; i >= 0; i-- {
+	for i := r.modalLen - 1; i >= 0 && id != 0; i-- {
 		if r.modals[i].ID == id {
 			copy(r.modals[i:r.modalLen-1], r.modals[i+1:r.modalLen])
 			r.modalLen--
-			r.modals[r.modalLen] = ModalScope{}
 			return true
 		}
 	}
 	return false
 }
-
-// SetCapture sets explicit pointer capture to nodeID (0 releases).
-func (r *Router) SetCapture(nodeID uint64) {
-	if r != nil {
-		r.capturedNode = nodeID
-		if nodeID == 0 {
-			r.dragSlop = false
-		}
-	}
+func (r *Router) Reset() {
+	var dummy RouterResult
+	r.modalLen, r.downX, r.downY, r.cursor, r.hitsBuf = 0, 0, 0, input.CursorDefault, r.hitsBuf[:0]
+	r.clearLive(&dummy, true)
 }
-
-// ReleaseCapture clears any active pointer capture.
-func (r *Router) ReleaseCapture() {
-	if r != nil {
-		r.capturedNode = 0
-		r.dragSlop = false
+func (r *Router) Handle(ev input.SurfaceEvent, idx *Index, xforms []scene.TransformGPU, clips []scene.ClipNode, viewport geom.RectF) RouterResult {
+	var res RouterResult
+	if r == nil {
+		return res
 	}
-}
-
-// InvalidateNode clears capture, scroll-lock, press, focus, and hover references
-// to a removed or unmounted nodeID without perturbing unrelated ancestor hovers.
-func hitsAnyHandler(hits []Region) bool {
-	for i := range hits {
-		if hits[i].HasHandler {
-			return true
+	switch ev.Kind {
+	case input.PointerMove:
+		r.handleMove(ev, idx, xforms, clips, viewport, &res)
+	case input.PointerDown:
+		r.handleDown(ev, idx, xforms, clips, viewport, &res)
+	case input.PointerUp:
+		r.handleUp(ev, idx, xforms, clips, viewport, &res)
+	case input.PointerLeave:
+		res.NeedsL2 = r.captured.node != 0
+		r.setHoverChain(nil, &res)
+		if r.captured.node == 0 {
+			r.setCursor(&res, input.CursorDefault)
 		}
+	case input.PointerCancel:
+		r.clearPress(&res)
+		r.scroll, r.momentum, res.NeedsL2 = nodeGen{}, nodeGen{}, true
+	case input.PointerScroll:
+		r.handleScroll(ev, idx, xforms, clips, viewport, &res)
+	case input.PointerLookUp:
+		if hits := r.queryHits(idx, xforms, clips, viewport, ev.X, ev.Y, true); len(hits) > 0 {
+			res.Hit, res.HasHit, res.NeedsL2 = hits[0], true, slices.ContainsFunc(hits, func(h Region) bool { return h.HasHandler })
+		}
+	case input.SurfaceBlur:
+		r.clearLive(&res, !r.policy.NoAutoFocusClear)
+		r.setCursor(&res, input.CursorDefault)
+		res.NeedsL2 = true
 	}
-	return false
+	return res
 }
