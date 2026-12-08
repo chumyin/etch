@@ -1,6 +1,7 @@
 package canvas
 
 import (
+	"slices"
 	"sort"
 	"unicode/utf8"
 
@@ -315,6 +316,13 @@ func (b *TextBlock) commitGlyphPrims(prims []scene.Primitive) (needOverlay bool)
 func (b *TextBlock) syncGlyphChunk(l *text.Layout, firstLine, lastLine int, scale float32) (needOverlay bool) {
 	prims := b.primScratch[:0]
 	if l != nil && len(l.Lines) > 0 {
+		totalGlyphs := 0
+		for li := firstLine; li < lastLine; li++ {
+			totalGlyphs += len(l.Lines[li].Glyphs)
+		}
+		if cap(prims) < totalGlyphs {
+			prims = slices.Grow(prims, totalGlyphs)
+		}
 		decIdx := 0
 		for li := firstLine; li < lastLine; li++ {
 			prims = b.appendLine(prims, l, li, scale)

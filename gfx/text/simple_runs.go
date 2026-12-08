@@ -18,6 +18,7 @@ const (
 	simpleASCIIEnd     = 0x7E
 	simpleASCIICount   = simpleASCIIEnd - simpleASCIIStart + 1 // 95
 	maxSimpleRun       = 96
+	maxSimpleWrapRun   = 4096
 	simpleCheckedFirst = 32
 	simpleCheckedEvery = 256
 	simpleTolerance    = 1e-3
@@ -55,10 +56,27 @@ func isSimpleCJKRune(r rune) bool {
 }
 
 func mayBeSimpleRun(text []rune, style Style, spans []Span, rtl bool) bool {
+	return mayBeSimpleCandidate(text, style, spans, 0, rtl, false)
+}
+
+func mayBeSimpleCandidate(text []rune, style Style, spans []Span, width float32, rtl, wholeWords bool) bool {
 	n := len(text)
-	if n == 0 || n > maxSimpleRun || rtl || len(spans) > 0 ||
+	if n == 0 || rtl || len(spans) > 0 ||
 		style.LetterSpacing != 0 || style.Features != "" || style.tabStop > 0 {
 		return false
+	}
+	allowCJK := true
+	if width <= 0 {
+		if n > maxSimpleRun {
+			return false
+		}
+	} else {
+		if wholeWords || n > maxSimpleWrapRun {
+			return false
+		}
+		if n > maxSimpleRun {
+			allowCJK = false
+		}
 	}
 	for i, r := range text {
 		if isSimpleASCIIRune(r) {
@@ -68,7 +86,7 @@ func mayBeSimpleRun(text []rune, style Style, spans []Span, rtl bool) bool {
 			}
 			continue
 		}
-		if isSimpleCJKRune(r) {
+		if allowCJK && isSimpleCJKRune(r) {
 			continue
 		}
 		return false
@@ -77,14 +95,158 @@ func mayBeSimpleRun(text []rune, style Style, spans []Span, rtl bool) bool {
 }
 
 func (f *simpleRunFont) shape(s *shapeScratch, text []rune, style Style, width float32, shape shapePlain) []shapedLine {
-	if !f.measure(text, style, width, shape) {
+	if f.disagreed {
 		return nil
 	}
 	n := len(text)
-	glyphs := s.glyphRoom(n)
-	runs := f.put(s, text, glyphs)
-	line := shapedLine{end: n, runs: runs}
-	lines := s.addLine(len(s.lines), line)
+	if n <= maxSimpleRun && f.measure(text, style, width, shape) {
+		glyphs := s.glyphRoom(n)
+		runs := f.put(s, text, glyphs)
+		line := shapedLine{end: n, runs: runs}
+		lines := s.addLine(len(s.lines), line)
+		if shaped := f.check(lines, text, style, width, shape); shaped != nil {
+			return shaped
+		}
+		return lines
+	}
+	if width > 0 {
+		return f.shapeWrapped(s, text, style, width, shape)
+	}
+	return nil
+}
+
+func (f *simpleRunFont) shapeWrapped(s *shapeScratch, text []rune, style Style, width float32, shape shapePlain) []shapedLine {
+	n := len(text)
+	spG, spOk := f.lookupGlyph(' ', style, shape)
+	if !spOk || spG.font == nil {
+		return nil
+	}
+	lineFont := spG.font
+	var warmPrevR rune
+	var warmPrevG simpleGlyph
+	for i, r := range text {
+		if !isSimpleASCIIRune(r) {
+			return nil
+		}
+		curG, ok := f.lookupGlyph(r, style, shape)
+		if !ok || curG.font != lineFont {
+			return nil
+		}
+		if i > 0 {
+			if _, pOk := f.asciiPairAdvance(warmPrevR, r, warmPrevG, curG, style, shape); !pOk {
+				return nil
+			}
+		}
+		if r != ' ' {
+			if _, pOk := f.asciiPairAdvance(r, ' ', curG, spG, style, shape); !pOk {
+				return nil
+			}
+		}
+		warmPrevR = r
+		warmPrevG = curG
+	}
+
+	gMark, rMark, lMark := len(s.glyphs), len(s.runs), len(s.lines)
+	abort := func() []shapedLine {
+		s.glyphs = s.glyphs[:gMark]
+		s.runs = s.runs[:rMark]
+		s.lines = s.lines[:lMark]
+		return nil
+	}
+	allGlyphs := s.glyphRoom(n)
+	limit := float64(width) + 1.0/1024
+
+	for start := 0; start < n; {
+		end := start
+		hasWord := false
+		curPen := 0.0
+		var prevR rune
+		var prevG simpleGlyph
+
+		i := start
+		for i < n {
+			word := i
+			for i < n && text[i] != ' ' {
+				i++
+			}
+			wEnd := i
+
+			// Tentatively place [end, wEnd) to measure exact pen against limit.
+			candPen := curPen
+			candPrevR := prevR
+			candPrevG := prevG
+			for k := end; k < wEnd; k++ {
+				r := text[k]
+				curG := f.ascii[r-simpleASCIIStart]
+				if k > start {
+					adv := f.pairs[candPrevR-simpleASCIIStart][r-simpleASCIIStart].advance
+					candPen += float64(adv)
+					allGlyphs[k-1].Advance = adv
+				}
+				allGlyphs[k] = Glyph{Font: lineFont, ID: curG.id, X: float32(candPen), Cluster: k}
+				candPrevR = r
+				candPrevG = curG
+			}
+
+			var wordEndPen float64
+			if wEnd == word {
+				wordEndPen = candPen
+			} else if wEnd < n {
+				lastAdv := f.pairs[candPrevR-simpleASCIIStart][' '-simpleASCIIStart].advance
+				wordEndPen = candPen + float64(lastAdv)
+			} else {
+				wordEndPen = candPen + float64(candPrevG.advance)
+			}
+
+			fits := wordEndPen <= limit
+			if !fits {
+				if !hasWord || !plainWord(text[word:wEnd]) {
+					return abort()
+				}
+				break
+			}
+
+			// Word fits on this line: consume trailing spaces after [word, wEnd).
+			curPen = candPen
+			prevR = candPrevR
+			prevG = candPrevG
+			if wEnd > word {
+				hasWord = true
+			}
+			for i < n && text[i] == ' ' {
+				k := i
+				if k > start {
+					adv := f.pairs[prevR-simpleASCIIStart][' '-simpleASCIIStart].advance
+					curPen += float64(adv)
+					allGlyphs[k-1].Advance = adv
+				}
+				allGlyphs[k] = Glyph{Font: lineFont, ID: spG.id, X: float32(curPen), Cluster: k}
+				prevR = ' '
+				prevG = spG
+				i++
+			}
+			end = i
+		}
+
+		if end == start {
+			return abort()
+		}
+		if end < n {
+			allGlyphs[end-1].Advance = spG.advance
+		} else {
+			allGlyphs[end-1].Advance = prevG.advance
+		}
+		runs := s.addRun(len(s.runs), shapedRun{
+			font:   lineFont,
+			start:  start,
+			end:    end,
+			glyphs: allGlyphs[start:end],
+		})
+		s.addLine(lMark, shapedLine{start: start, end: end, runs: runs})
+		start = end
+	}
+
+	lines := s.lines[lMark:len(s.lines):len(s.lines)]
 	if shaped := f.check(lines, text, style, width, shape); shaped != nil {
 		return shaped
 	}
@@ -247,23 +409,25 @@ func (f *simpleRunFont) check(lines []shapedLine, text []rune, style Style, widt
 }
 
 func sameSimpleLines(a, b []shapedLine) bool {
-	if len(a) != 1 || len(b) != 1 {
+	if len(a) != len(b) || len(a) == 0 {
 		return false
 	}
-	la, lb := &a[0], &b[0]
-	if la.start != lb.start || la.end != lb.end || len(la.runs) != len(lb.runs) {
-		return false
-	}
-	for ri := range la.runs {
-		ra, rb := &la.runs[ri], &lb.runs[ri]
-		if ra.font != rb.font || ra.start != rb.start || ra.end != rb.end || len(ra.glyphs) != len(rb.glyphs) {
+	for li := range a {
+		la, lb := &a[li], &b[li]
+		if la.start != lb.start || la.end != lb.end || len(la.runs) != len(lb.runs) {
 			return false
 		}
-		for i := range ra.glyphs {
-			g, h := &ra.glyphs[i], &rb.glyphs[i]
-			if g.ID != h.ID || g.Font != h.Font || g.Cluster != h.Cluster || g.RTL != h.RTL || g.Y != h.Y ||
-				math.Abs(float64(g.X-h.X)) > simpleTolerance || math.Abs(float64(g.Advance-h.Advance)) > simpleTolerance {
+		for ri := range la.runs {
+			ra, rb := &la.runs[ri], &lb.runs[ri]
+			if ra.font != rb.font || ra.start != rb.start || ra.end != rb.end || len(ra.glyphs) != len(rb.glyphs) {
 				return false
+			}
+			for i := range ra.glyphs {
+				g, h := &ra.glyphs[i], &rb.glyphs[i]
+				if g.ID != h.ID || g.Font != h.Font || g.Cluster != h.Cluster || g.RTL != h.RTL || g.Y != h.Y ||
+					math.Abs(float64(g.X-h.X)) > simpleTolerance || math.Abs(float64(g.Advance-h.Advance)) > simpleTolerance {
+					return false
+				}
 			}
 		}
 	}

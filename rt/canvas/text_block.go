@@ -857,6 +857,11 @@ func (b *TextBlock) Recycle() {
 	b.selStart = 0
 	b.selEnd = 0
 	b.caret = text.CaretPosition{}
+	if cap(b.primScratch) > 512 {
+		b.primScratch = nil
+	} else {
+		b.primScratch = b.primScratch[:0]
+	}
 	b.caretWidth = 1.5
 	b.caretShow = false
 	b.clipY0 = 0
@@ -900,6 +905,11 @@ func (b *TextBlock) Reinit(s *engine.Surface, spec TextBlockSpec) {
 	b.selStart = 0
 	b.selEnd = 0
 	b.caret = text.CaretPosition{}
+	if cap(b.primScratch) > 512 {
+		b.primScratch = nil
+	} else {
+		b.primScratch = b.primScratch[:0]
+	}
 	b.caretWidth = 1.5
 	b.caretShow = false
 	b.clipY0 = 0
