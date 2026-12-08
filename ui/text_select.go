@@ -37,8 +37,8 @@ func (h Handle) Selectable(opts ...SelectableOpts) Handle {
 		selColor = o.SelectionColor.Paint()
 	}
 
-	n := &v.nodes[textID]
-	ct := &v.coldTexts[n.coldText]
+	n := v.nodes.at(int(textID))
+	ct := v.coldTexts.at(int(n.coldText))
 	ex := v.allocColdTextExtra(ct)
 	ensureSelectionParam(v, ex, selColor)
 
@@ -161,13 +161,13 @@ func (h Handle) Selectable(opts ...SelectableOpts) Handle {
 
 func (h Handle) findSelectableTextNode(root NodeID) NodeID {
 	v := h.c.v
-	if root == 0 || int(root) >= len(v.nodes) {
+	if root == 0 || int(root) >= v.nodes.len() {
 		return 0
 	}
-	if v.nodes[root].coldText != 0 {
+	if v.nodes.at(int(root)).coldText != 0 {
 		return root
 	}
-	for c := v.nodes[root].firstChild; c != 0; c = v.nodes[c].nextSibling {
+	for c := v.nodes.at(int(root)).firstChild; c != 0; c = v.nodes.at(int(c)).nextSibling {
 		if found := h.findSelectableTextNode(c); found != 0 {
 			return found
 		}
@@ -196,14 +196,14 @@ func ensureSelectionParam(v *View, ex *coldTextExtra, col paint.Color) {
 }
 
 func setNodeSelectionRange(v *View, textID NodeID, start, end int, col paint.Color) {
-	if v == nil || textID == 0 || int(textID) >= len(v.nodes) {
+	if v == nil || textID == 0 || int(textID) >= v.nodes.len() {
 		return
 	}
-	n := &v.nodes[textID]
+	n := v.nodes.at(int(textID))
 	if n.coldText == 0 {
 		return
 	}
-	ct := &v.coldTexts[n.coldText]
+	ct := v.coldTexts.at(int(n.coldText))
 	ex := v.allocColdTextExtra(ct)
 	ensureSelectionParam(v, ex, col)
 	if start > end {
@@ -230,11 +230,11 @@ func setNodeSelectionRange(v *View, textID NodeID, start, end int, col paint.Col
 }
 
 func textStringOf(v *View, textID NodeID) string {
-	n := &v.nodes[textID]
+	n := v.nodes.at(int(textID))
 	if n.coldText == 0 {
 		return ""
 	}
-	ct := &v.coldTexts[n.coldText]
+	ct := v.coldTexts.at(int(n.coldText))
 	if ex := v.coldTextExtraOf(ct); ex != nil && ex.st != nil {
 		return ex.st.Peek()
 	}
@@ -242,11 +242,11 @@ func textStringOf(v *View, textID NodeID) string {
 }
 
 func selectedTextString(v *View, textID NodeID) string {
-	n := &v.nodes[textID]
+	n := v.nodes.at(int(textID))
 	if n.coldText == 0 {
 		return ""
 	}
-	ct := &v.coldTexts[n.coldText]
+	ct := v.coldTexts.at(int(n.coldText))
 	ex := v.coldTextExtraOf(ct)
 	if ex == nil || !ex.hasSel || ex.selEnd <= ex.selStart {
 		return ""
@@ -261,14 +261,14 @@ func selectedTextString(v *View, textID NodeID) string {
 }
 
 func textRuneAtLocalPoint(v *View, textID, eventNodeID NodeID, localX, localY float32) (int, bool) {
-	if v == nil || textID == 0 || int(textID) >= len(v.nodes) {
+	if v == nil || textID == 0 || int(textID) >= v.nodes.len() {
 		return 0, false
 	}
-	n := &v.nodes[textID]
+	n := v.nodes.at(int(textID))
 	if n.coldText == 0 {
 		return 0, false
 	}
-	ct := &v.coldTexts[n.coldText]
+	ct := v.coldTexts.at(int(n.coldText))
 	if ct.block == nil {
 		return 0, false
 	}
@@ -278,9 +278,9 @@ func textRuneAtLocalPoint(v *View, textID, eventNodeID NodeID, localX, localY fl
 		var offX, offY float32
 		cur := textID
 		for cur != 0 && cur != eventNodeID {
-			offX += v.nodes[cur].rect[0]
-			offY += v.nodes[cur].rect[1]
-			cur = v.nodes[cur].parent
+			offX += v.nodes.at(int(cur)).rect[0]
+			offY += v.nodes.at(int(cur)).rect[1]
+			cur = v.nodes.at(int(cur)).parent
 		}
 		lx -= offX
 		ly -= offY

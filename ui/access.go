@@ -309,17 +309,17 @@ func (v *View) onAccess(s *engine.Surface) {
 
 	if topModal := v.topModalPortal(); topModal != nil {
 		mw, mh := v.nodeWorldOrigin(topModal.id)
-		ox := mw - v.nodes[topModal.id].rect[0]
-		oy := mh - v.nodes[topModal.id].rect[1]
+		ox := mw - v.nodes.at(int(topModal.id)).rect[0]
+		oy := mh - v.nodes.at(int(topModal.id)).rect[1]
 		v.appendAccessSubtree(topModal.id, 0, 0, gen, ox, oy, 1, 1, false)
 		for i := range v.portalStack {
 			pe := v.portalStack[i]
 			if pe.id != topModal.id && pe.opts.ModalExempt && v.isNodeVisibleInTree(pe.id) && !v.isNodeInExitingPresence(pe.id) {
 				px, py := v.nodeWorldOrigin(pe.id)
-				v.appendAccessSubtree(pe.id, 0, 0, gen, px-v.nodes[pe.id].rect[0], py-v.nodes[pe.id].rect[1], 1, 1, false)
+				v.appendAccessSubtree(pe.id, 0, 0, gen, px-v.nodes.at(int(pe.id)).rect[0], py-v.nodes.at(int(pe.id)).rect[1], 1, 1, false)
 			}
 		}
-	} else if v.rootNode != 0 && int(v.rootNode) < len(v.nodes) && v.nodes[v.rootNode].isAlive() {
+	} else if v.rootNode != 0 && int(v.rootNode) < v.nodes.len() && v.nodes.at(int(v.rootNode)).isAlive() {
 		v.appendAccessSubtree(v.rootNode, 0, 0, gen, 0, 0, 1, 1, false)
 	}
 	syncer.SetChildOrder(0, v.accessOrderBuf[0])
@@ -332,7 +332,7 @@ func (v *View) onAccess(s *engine.Surface) {
 	}
 
 	focusAX := uint64(0)
-	for cur := v.focusedNode; cur != 0 && int(cur) < len(v.nodes) && v.nodes[cur].isAlive(); cur = v.nodes[cur].parent {
+	for cur := v.focusedNode; cur != 0 && int(cur) < v.nodes.len() && v.nodes.at(int(cur)).isAlive(); cur = v.nodes.at(int(cur)).parent {
 		if v.accessLiveGen[uint64(cur)] == gen {
 			focusAX = uint64(cur)
 			if na := v.nodeAccessIf(cur); na != nil && na.hasProvider && na.provider != nil {
@@ -353,7 +353,7 @@ func (v *View) onAccess(s *engine.Surface) {
 }
 
 func (v *View) appendAccessSubtree(id NodeID, parentAXID uint64, depth int, gen uint32, ox, oy, accSX, accSY float32, inScroll bool) {
-	n := &v.nodes[id]
+	n := v.nodes.at(int(id))
 	if !n.isAlive() || n.isCollapsed() || n.isHidden() || v.isNodeInExitingPresence(id) {
 		return
 	}
@@ -365,8 +365,8 @@ func (v *View) appendAccessSubtree(id NodeID, parentAXID uint64, depth int, gen 
 
 	var textLabel string
 	hasText := false
-	if n.coldText != 0 && int(n.coldText) < len(v.coldTexts) {
-		ct := &v.coldTexts[n.coldText]
+	if n.coldText != 0 && int(n.coldText) < v.coldTexts.len() {
+		ct := v.coldTexts.at(int(n.coldText))
 		textLabel = ct.str
 		if ex := v.coldTextExtraOf(ct); ex != nil && ex.st != nil {
 			textLabel = ex.st.Peek()
@@ -538,14 +538,14 @@ func (v *View) appendAccessSubtree(id NodeID, parentAXID uint64, depth int, gen 
 			}
 		}
 
-		for ch := n.firstChild; ch != 0; ch = v.nodes[ch].nextSibling {
+		for ch := n.firstChild; ch != 0; ch = v.nodes.at(int(ch)).nextSibling {
 			v.appendAccessSubtree(ch, uint64(id), nextDepth, gen, childOX, childOY, combSX, combSY, childInScroll)
 		}
 		v.accessSync.SetChildOrder(uint64(id), v.accessOrderBuf[nextDepth])
 		return
 	}
 
-	for ch := n.firstChild; ch != 0; ch = v.nodes[ch].nextSibling {
+	for ch := n.firstChild; ch != 0; ch = v.nodes.at(int(ch)).nextSibling {
 		v.appendAccessSubtree(ch, parentAXID, depth, gen, childOX, childOY, combSX, combSY, childInScroll)
 	}
 }
@@ -554,7 +554,7 @@ func (v *View) nodeLayerTranslation(n *hotNode) (tx, ty float32) {
 	if n == nil || n.coldLayer == 0 {
 		return 0, 0
 	}
-	cl := &v.coldLayers[n.coldLayer]
+	cl := v.coldLayers.at(int(n.coldLayer))
 	if cl.tx.handle == 0 {
 		tx = cl.tx.val
 	}
@@ -591,7 +591,7 @@ func (v *View) nodeLayerScaleAndOrigin(n *hotNode) (sx, sy, ox, oy float32) {
 	if n == nil || n.coldLayer == 0 {
 		return sx, sy, 0, 0
 	}
-	cl := &v.coldLayers[n.coldLayer]
+	cl := v.coldLayers.at(int(n.coldLayer))
 	ox = cl.originX * n.rect[2]
 	oy = cl.originY * n.rect[3]
 	if cl.sx.handle == 0 {
@@ -620,7 +620,7 @@ func (v *View) nodeLayerScaleAndOrigin(n *hotNode) (sx, sy, ox, oy float32) {
 func (v *View) handleAccessAction(ev input.SurfaceEvent) bool {
 	topModal := v.topModalPortal()
 	if hostID, idx, isVirt := decodeVirtualAccessID(ev.ID); isVirt {
-		if int(hostID) >= len(v.nodes) || !v.nodes[hostID].isAlive() || !v.isNodeVisibleInTree(hostID) {
+		if int(hostID) >= v.nodes.len() || !v.nodes.at(int(hostID)).isAlive() || !v.isNodeVisibleInTree(hostID) {
 			return false
 		}
 		if topModal != nil && !v.isDescendantOrEqual(hostID, topModal.id) {
@@ -637,7 +637,7 @@ func (v *View) handleAccessAction(ev input.SurfaceEvent) bool {
 	}
 
 	id := NodeID(ev.ID)
-	if id == 0 || int(id) >= len(v.nodes) || !v.nodes[id].isAlive() || !v.isNodeVisibleInTree(id) {
+	if id == 0 || int(id) >= v.nodes.len() || !v.nodes.at(int(id)).isAlive() || !v.isNodeVisibleInTree(id) {
 		return false
 	}
 	if topModal != nil && !v.isDescendantOrEqual(id, topModal.id) {

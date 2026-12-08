@@ -42,10 +42,10 @@ func (v *View) cleanupStickyStructLinks(st *coldSticky) {
 }
 
 func (v *View) cleanupStickyLinks(clIdx uint32) {
-	if clIdx == 0 || int(clIdx) >= len(v.coldLayouts) {
+	if clIdx == 0 || int(clIdx) >= v.coldLayouts.len() {
 		return
 	}
-	cl := &v.coldLayouts[clIdx]
+	cl := v.coldLayouts.at(int(clIdx))
 	if cl.stickyIdx == 0 {
 		return
 	}
@@ -66,7 +66,7 @@ func (v *View) freeColdSticky(cl *coldLayout) {
 
 func (v *View) attachStickyFacet(id NodeID, opts StickyOpts) {
 	v.markDeferBlockerSubtree(id)
-	n := &v.nodes[id]
+	n := v.nodes.at(int(id))
 	var flags uint8 = stickyActive
 	if opts.PinTop {
 		flags |= stickyPinTop
@@ -92,11 +92,11 @@ func (v *View) attachStickyFacet(id NodeID, opts StickyOpts) {
 }
 
 func (v *View) syncStickyLinks(id NodeID, sx, sy float32) {
-	n := &v.nodes[id]
+	n := v.nodes.at(int(id))
 	if n.coldLayout == 0 || n.layer == 0 || v.surf == nil {
 		return
 	}
-	cl := &v.coldLayouts[n.coldLayout]
+	cl := v.coldLayouts.at(int(n.coldLayout))
 	if cl.stickyIdx == 0 {
 		return
 	}
@@ -115,8 +115,8 @@ func (v *View) syncStickyLinks(id NodeID, sx, sy float32) {
 	var scrollID NodeID
 	nodeX, nodeY := float32(0), float32(0)
 	parentX, parentY := float32(0), float32(0)
-	for cur := id; cur != 0 && int(cur) < len(v.nodes); {
-		cn := &v.nodes[cur]
+	for cur := id; cur != 0 && int(cur) < v.nodes.len(); {
+		cn := v.nodes.at(int(cur))
 		p := cn.parent
 		if p == 0 {
 			break
@@ -130,22 +130,22 @@ func (v *View) syncStickyLinks(id NodeID, sx, sy float32) {
 			parentX += cn.rect[0]
 			parentY += cn.rect[1]
 		}
-		if v.nodes[p].layoutFlags&layoutFlagScroll != 0 {
+		if v.nodes.at(int(p)).layoutFlags&layoutFlagScroll != 0 {
 			scrollID = p
 			break
 		}
 		cur = p
 	}
-	if scrollID == 0 || v.nodes[scrollID].coldLayout == 0 || v.coldLayouts[v.nodes[scrollID].coldLayout].scrollIdx == 0 {
+	if scrollID == 0 || v.nodes.at(int(scrollID)).coldLayout == 0 || v.coldLayouts.at(int(v.nodes.at(int(scrollID)).coldLayout)).scrollIdx == 0 {
 		v.cleanupStickyLinks(n.coldLayout)
 		return
 	}
-	cs := &v.coldScrolls[v.coldLayouts[v.nodes[scrollID].coldLayout].scrollIdx]
+	cs := &v.coldScrolls[v.coldLayouts.at(int(v.nodes.at(int(scrollID)).coldLayout)).scrollIdx]
 
 	// Determine target LayerBindingID (reuse coldLayer.layerBind if present, otherwise own st.layerBind).
 	var targetBind binding.LayerBindingID
-	if n.coldLayer != 0 && v.coldLayers[n.coldLayer].layerBind != 0 {
-		targetBind = v.coldLayers[n.coldLayer].layerBind
+	if n.coldLayer != 0 && v.coldLayers.at(int(n.coldLayer)).layerBind != 0 {
+		targetBind = v.coldLayers.at(int(n.coldLayer)).layerBind
 		if st.layerBind != 0 {
 			tbl.FreeLayerBinding(st.layerBind)
 			st.layerBind = 0
@@ -161,7 +161,7 @@ func (v *View) syncStickyLinks(id NodeID, sx, sy float32) {
 			BaseOpacity:       1,
 		}
 		if n.coldLayer != 0 {
-			cly := &v.coldLayers[n.coldLayer]
+			cly := v.coldLayers.at(int(n.coldLayer))
 			spec.BaseScaleX = cly.sx.val
 			spec.BaseScaleY = cly.sy.val
 			spec.BaseRot = cly.rot.val
@@ -179,7 +179,7 @@ func (v *View) syncStickyLinks(id NodeID, sx, sy float32) {
 	if parent == 0 {
 		parent = scrollID
 	}
-	parentW, parentH := v.nodes[parent].rect[2], v.nodes[parent].rect[3]
+	parentW, parentH := v.nodes.at(int(parent)).rect[2], v.nodes.at(int(parent)).rect[3]
 	if parent == scrollID {
 		if cs.contentW > parentW {
 			parentW = cs.contentW
@@ -189,7 +189,7 @@ func (v *View) syncStickyLinks(id NodeID, sx, sy float32) {
 		}
 	}
 	var pInsets Edge
-	if v.nodes[parent].coldLayout != 0 || v.nodes[parent].coldPaint != 0 {
+	if v.nodes.at(int(parent)).coldLayout != 0 || v.nodes.at(int(parent)).coldPaint != 0 {
 		pInsets = v.nodeContentInsets(parent, v.effectiveDir(parent) == DirRTL)
 	}
 
@@ -294,21 +294,21 @@ func (v *View) syncStickyLinks(id NodeID, sx, sy float32) {
 }
 
 func (v *View) markDescendantStickiesDirty(scrollID NodeID) {
-	if scrollID == 0 || int(scrollID) >= len(v.nodes) || len(v.coldStickies) <= 1 {
+	if scrollID == 0 || int(scrollID) >= v.nodes.len() || len(v.coldStickies) <= 1 {
 		return
 	}
-	for ch := v.nodes[scrollID].firstChild; ch != 0; ch = v.nodes[ch].nextSibling {
+	for ch := v.nodes.at(int(scrollID)).firstChild; ch != 0; ch = v.nodes.at(int(ch)).nextSibling {
 		v.markDescendantStickiesDirtyWalk(ch)
 	}
 }
 
 func (v *View) markDescendantStickiesDirtyWalk(id NodeID) {
-	n := &v.nodes[id]
+	n := v.nodes.at(int(id))
 	if !n.isAlive() {
 		return
 	}
 	if n.coldLayout != 0 {
-		cl := &v.coldLayouts[n.coldLayout]
+		cl := v.coldLayouts.at(int(n.coldLayout))
 		if cl.stickyIdx != 0 && v.coldStickies[cl.stickyIdx].flags&stickyActive != 0 {
 			v.markNodeDirty(id, nodeDirtyCommit)
 		}
@@ -316,7 +316,7 @@ func (v *View) markDescendantStickiesDirtyWalk(id NodeID) {
 	if n.layoutFlags&layoutFlagScroll != 0 {
 		return
 	}
-	for ch := n.firstChild; ch != 0; ch = v.nodes[ch].nextSibling {
+	for ch := n.firstChild; ch != 0; ch = v.nodes.at(int(ch)).nextSibling {
 		v.markDescendantStickiesDirtyWalk(ch)
 	}
 }

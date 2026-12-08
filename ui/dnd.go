@@ -149,7 +149,7 @@ func (v *View) armPendingDrag(hitID NodeID, ev input.SurfaceEvent) {
 	if ev.Button != 0 || hitID == 0 {
 		return
 	}
-	for cur := hitID; cur != 0 && int(cur) < len(v.nodes) && v.nodes[cur].isAlive(); cur = v.nodes[cur].parent {
+	for cur := hitID; cur != 0 && int(cur) < v.nodes.len() && v.nodes.at(int(cur)).isAlive(); cur = v.nodes.at(int(cur)).parent {
 		if in := v.nodeInteractIf(cur); in != nil && in.hasDragSource {
 			if ds := in.dragSourceAt(v); ds != nil && ds.OnDragStart != nil {
 				routerCaptured := false
@@ -214,7 +214,7 @@ func (v *View) maybeStartDragOnMove(ev input.SurfaceEvent) bool {
 	v.fillInputEventBase(ie, v.pendingDrag.downEv, srcID)
 	ie.Phase = PhaseTarget
 	ie.currentID = srcID
-	ie.Current = v.nodes[srcID].key
+	ie.Current = v.nodes.at(int(srcID)).key
 	ie.LocalX, ie.LocalY = v.nodeLocalCoords(srcID, float32(v.pendingDrag.startX), float32(v.pendingDrag.startY))
 
 	v.pendingDrag = pendingDragReq{}
@@ -319,7 +319,7 @@ func (v *View) findMatchingDropTarget(wx, wy float32, formats []transfer.Format,
 }
 
 func (v *View) matchDropChain(start NodeID, offered []transfer.Format, isLocal bool) NodeID {
-	for cur := start; cur != 0 && int(cur) < len(v.nodes) && v.nodes[cur].isAlive(); cur = v.nodes[cur].parent {
+	for cur := start; cur != 0 && int(cur) < v.nodes.len() && v.nodes.at(int(cur)).isAlive(); cur = v.nodes.at(int(cur)).parent {
 		if v.isNodeInExitingPresence(cur) {
 			continue
 		}

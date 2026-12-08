@@ -129,9 +129,9 @@ func TestScrollNestedVisibleRectAnd2DScroll(t *testing.T) {
 	tv.StepFrame(16 * time.Millisecond)
 
 	v := tv.View
-	outer := v.nodes[v.rootNode].firstChild
-	inner := v.nodes[outer].firstChild
-	leaf := v.nodes[inner].firstChild
+	outer := v.nodes.at(int(v.rootNode)).firstChild
+	inner := v.nodes.at(int(outer)).firstChild
+	leaf := v.nodes.at(int(inner)).firstChild
 	_, visAfter := v.nodeBoundsAndVisible(leaf)
 	// Outer scrolled X=40 -> inner is at world x=10..100 (clip [0..100] shows leaf X=[0..90));
 	// inner scrolled Y=30 -> leaf Y=[0..100] starts at outer Y=-30 -> clipped to Y=[30..100) (H=70).

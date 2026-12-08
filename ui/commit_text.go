@@ -9,7 +9,7 @@ import (
 )
 
 func (v *View) syncTextNode(id NodeID, layer scene.LayerID, ox, oy float32, sctx commitScrollCtx) {
-	n := &v.nodes[id]
+	n := v.nodes.at(int(id))
 	if n.coldText == 0 {
 		return
 	}
@@ -22,7 +22,7 @@ func (v *View) syncTextNode(id NodeID, layer scene.LayerID, ox, oy float32, sctx
 	sc := v.commitScale()
 	ox = snapEdgeDIP(ox, sc)
 	oy = snapEdgeDIP(oy, sc)
-	ct := &v.coldTexts[n.coldText]
+	ct := v.coldTexts.at(int(n.coldText))
 	ex := v.coldTextExtraOf(ct)
 	scrollRelX := sctx.relX + n.rect[0] + insets.Left
 	scrollRelY := sctx.relY + n.rect[1] + insets.Top
@@ -298,7 +298,7 @@ func (v *View) materializeTextBlock(id NodeID, ct *coldText, layer scene.LayerID
 
 func (v *View) nodeInvalidatesScrollWindow(n *hotNode) bool {
 	if n.coldLayer != 0 {
-		cl := &v.coldLayers[n.coldLayer]
+		cl := v.coldLayers.at(int(n.coldLayer))
 		if cl.has3D ||
 			cl.tx.handle != 0 || cl.tx.val != 0 ||
 			cl.ty.handle != 0 || cl.ty.val != 0 ||
@@ -308,8 +308,8 @@ func (v *View) nodeInvalidatesScrollWindow(n *hotNode) bool {
 			return true
 		}
 	}
-	if n.coldLayout != 0 && v.coldLayouts[n.coldLayout].stickyIdx != 0 &&
-		v.coldStickies[v.coldLayouts[n.coldLayout].stickyIdx].flags&stickyActive != 0 {
+	if n.coldLayout != 0 && v.coldLayouts.at(int(n.coldLayout)).stickyIdx != 0 &&
+		v.coldStickies[v.coldLayouts.at(int(n.coldLayout)).stickyIdx].flags&stickyActive != 0 {
 		return true
 	}
 	return false
@@ -326,8 +326,8 @@ func (v *View) resolveScrollCtxForContainer(id NodeID) commitScrollCtx {
 		zoomRot    bool
 	)
 	cur := id
-	for cur != 0 && int(cur) < len(v.nodes) {
-		n := &v.nodes[cur]
+	for cur != 0 && int(cur) < v.nodes.len() {
+		n := v.nodes.at(int(cur))
 		if !zoomRot && v.nodeHasZoomOrRotate(n) {
 			zoomRot = true
 		}
@@ -335,7 +335,7 @@ func (v *View) resolveScrollCtxForContainer(id NodeID) commitScrollCtx {
 			break
 		}
 		if scrollNode == 0 {
-			if n.layoutFlags&layoutFlagScroll != 0 && n.coldLayout != 0 && v.coldLayouts[n.coldLayout].scrollIdx != 0 {
+			if n.layoutFlags&layoutFlagScroll != 0 && n.coldLayout != 0 && v.coldLayouts.at(int(n.coldLayout)).scrollIdx != 0 {
 				scrollNode = cur
 				vpW = n.rect[2]
 				vpH = n.rect[3]
@@ -412,7 +412,7 @@ func (v *View) nodeHasZoomOrRotate(n *hotNode) bool {
 	if n == nil || n.coldLayer == 0 {
 		return false
 	}
-	cl := &v.coldLayers[n.coldLayer]
+	cl := v.coldLayers.at(int(n.coldLayer))
 	if cl.has3D || v.floatNonZero(cl.rot) {
 		return true
 	}
@@ -420,10 +420,10 @@ func (v *View) nodeHasZoomOrRotate(n *hotNode) bool {
 }
 
 func (v *View) addWindowedText(idx uint32) {
-	if idx == 0 || int(idx) >= len(v.coldTexts) {
+	if idx == 0 || int(idx) >= v.coldTexts.len() {
 		return
 	}
-	ex := v.allocColdTextExtra(&v.coldTexts[idx])
+	ex := v.allocColdTextExtra(v.coldTexts.at(int(idx)))
 	if ex.inWindowList {
 		return
 	}
@@ -434,14 +434,14 @@ func (v *View) addWindowedText(idx uint32) {
 const scrollDeferOverscan = float32(256)
 
 func (v *View) isScrollRectOffscreen(scrollNode NodeID, relX, relY, w, h, vpW, vpH float32) bool {
-	if scrollNode == 0 || int(scrollNode) >= len(v.nodes) {
+	if scrollNode == 0 || int(scrollNode) >= v.nodes.len() {
 		return false
 	}
-	sn := &v.nodes[scrollNode]
+	sn := v.nodes.at(int(scrollNode))
 	if sn.coldLayout == 0 {
 		return false
 	}
-	scIdx := v.coldLayouts[sn.coldLayout].scrollIdx
+	scIdx := v.coldLayouts.at(int(sn.coldLayout)).scrollIdx
 	if scIdx == 0 {
 		return false
 	}
@@ -461,13 +461,13 @@ func (v *View) isScrollRectOffscreen(scrollNode NodeID, relX, relY, w, h, vpW, v
 }
 
 func (v *View) addDeferredText(idx uint32) {
-	if idx == 0 || int(idx) >= len(v.coldTexts) {
+	if idx == 0 || int(idx) >= v.coldTexts.len() {
 		return
 	}
-	ct := &v.coldTexts[idx]
+	ct := v.coldTexts.at(int(idx))
 	ex := v.allocColdTextExtra(ct)
-	if sn := ex.scrollAnc; sn != 0 && int(sn) < len(v.nodes) && v.nodes[sn].coldLayout != 0 {
-		if scIdx := v.coldLayouts[v.nodes[sn].coldLayout].scrollIdx; scIdx != 0 {
+	if sn := ex.scrollAnc; sn != 0 && int(sn) < v.nodes.len() && v.nodes.at(int(sn)).coldLayout != 0 {
+		if scIdx := v.coldLayouts.at(int(v.nodes.at(int(sn)).coldLayout)).scrollIdx; scIdx != 0 {
 			v.coldScrolls[scIdx].deferredSyncPosValid = false
 		}
 	}
@@ -484,25 +484,25 @@ func (v *View) removeDeferredTextAt(i int) {
 	if i != last {
 		moved := v.deferredTexts[last]
 		v.deferredTexts[i] = moved
-		if int(moved) < len(v.coldTexts) {
-			if mex := v.coldTextExtraOf(&v.coldTexts[moved]); mex != nil {
+		if int(moved) < v.coldTexts.len() {
+			if mex := v.coldTextExtraOf(v.coldTexts.at(int(moved))); mex != nil {
 				mex.deferredIdx = uint32(i + 1)
 			}
 		}
 	}
 	v.deferredTexts = v.deferredTexts[:last]
-	if int(idx) < len(v.coldTexts) {
-		if ex := v.coldTextExtraOf(&v.coldTexts[idx]); ex != nil {
+	if int(idx) < v.coldTexts.len() {
+		if ex := v.coldTextExtraOf(v.coldTexts.at(int(idx))); ex != nil {
 			ex.deferredIdx = 0
 		}
 	}
 }
 
 func (v *View) removeDeferredText(idx uint32) {
-	if idx == 0 || int(idx) >= len(v.coldTexts) {
+	if idx == 0 || int(idx) >= v.coldTexts.len() {
 		return
 	}
-	ex := v.coldTextExtraOf(&v.coldTexts[idx])
+	ex := v.coldTextExtraOf(v.coldTexts.at(int(idx)))
 	if ex == nil {
 		return
 	}
@@ -524,13 +524,13 @@ func (v *View) syncDeferredTexts() {
 
 	for i := 0; i < len(v.deferredTexts); {
 		idx := v.deferredTexts[i]
-		if int(idx) >= len(v.coldTexts) {
+		if int(idx) >= v.coldTexts.len() {
 			v.removeDeferredTextAt(i)
 			continue
 		}
-		ct := &v.coldTexts[idx]
+		ct := v.coldTexts.at(int(idx))
 		ex := v.coldTextExtraOf(ct)
-		if ct.node == 0 || int(ct.node) >= len(v.nodes) || !v.nodes[ct.node].isAlive() || v.nodes[ct.node].coldText != idx || ex == nil || !ex.deferredSync {
+		if ct.node == 0 || int(ct.node) >= v.nodes.len() || !v.nodes.at(int(ct.node)).isAlive() || v.nodes.at(int(ct.node)).coldText != idx || ex == nil || !ex.deferredSync {
 			if ex != nil {
 				ex.deferredSync = false
 			}
@@ -542,14 +542,14 @@ func (v *View) syncDeferredTexts() {
 			i++
 			continue
 		}
-		aliveAnc := anc != 0 && int(anc) < len(v.nodes) && v.nodes[anc].isAlive() && v.nodes[anc].coldLayout != 0 && v.coldLayouts[v.nodes[anc].coldLayout].scrollIdx != 0
+		aliveAnc := anc != 0 && int(anc) < v.nodes.len() && v.nodes.at(int(anc)).isAlive() && v.nodes.at(int(anc)).coldLayout != 0 && v.coldLayouts.at(int(v.nodes.at(int(anc)).coldLayout)).scrollIdx != 0
 		if !aliveAnc || ex.scrollInvalid {
 			ex.deferredSync = false
 			v.removeDeferredTextAt(i)
 			v.ensureDeferredTextSynced(idx, ct)
 			continue
 		}
-		scIdx := v.coldLayouts[v.nodes[anc].coldLayout].scrollIdx
+		scIdx := v.coldLayouts.at(int(v.nodes.at(int(anc)).coldLayout)).scrollIdx
 		cs := &v.coldScrolls[scIdx]
 		var sx, sy float32
 		if anc == lastAnc {
@@ -577,7 +577,7 @@ func (v *View) syncDeferredTexts() {
 				movedCount++
 			}
 		}
-		vpW, vpH := v.nodes[anc].rect[2], v.nodes[anc].rect[3]
+		vpW, vpH := v.nodes.at(int(anc)).rect[2], v.nodes.at(int(anc)).rect[3]
 		off := (cs.axes&ScrollVertical != 0 && vpH > 0 && (ex.scrollRelY+ex.scrollH < sy-scrollDeferOverscan || ex.scrollRelY > sy+vpH+scrollDeferOverscan)) ||
 			(cs.axes&ScrollHorizontal != 0 && vpW > 0 && (ex.scrollRelX+ex.scrollW < sx-scrollDeferOverscan || ex.scrollRelX > sx+vpW+scrollDeferOverscan))
 		if off {
@@ -590,8 +590,8 @@ func (v *View) syncDeferredTexts() {
 	}
 	for m := range movedCount {
 		anc := moved[m]
-		if int(anc) < len(v.nodes) && v.nodes[anc].coldLayout != 0 {
-			if scIdx := v.coldLayouts[v.nodes[anc].coldLayout].scrollIdx; scIdx != 0 {
+		if int(anc) < v.nodes.len() && v.nodes.at(int(anc)).coldLayout != 0 {
+			if scIdx := v.coldLayouts.at(int(v.nodes.at(int(anc)).coldLayout)).scrollIdx; scIdx != 0 {
 				v.coldScrolls[scIdx].deferredSyncSX = movedSX[m]
 				v.coldScrolls[scIdx].deferredSyncSY = movedSY[m]
 				v.coldScrolls[scIdx].deferredSyncPosValid = true
@@ -606,7 +606,7 @@ func (v *View) ensureDeferredTextSynced(idx uint32, ct *coldText) {
 		if ex == nil {
 			return
 		}
-		v.materializeTextBlock(ct.node, ct, ex.deferredLayer, v.nodes[ct.node].zOrder, ex.deferredOX, ex.deferredOY, ct.lastMaxW, ct.lastFgParam, ct.lastInlineRGBA, ex.deferredOutline)
+		v.materializeTextBlock(ct.node, ct, ex.deferredLayer, v.nodes.at(int(ct.node)).zOrder, ex.deferredOX, ex.deferredOY, ct.lastMaxW, ct.lastFgParam, ct.lastInlineRGBA, ex.deferredOutline)
 	} else {
 		var spans []canvas.TextColorSpan
 		var bgSpans []canvas.TextBgSpan
@@ -629,10 +629,10 @@ func (v *View) ensureDeferredTextSynced(idx uint32, ct *coldText) {
 }
 
 func (v *View) removeWindowedText(idx uint32) {
-	if idx == 0 || int(idx) >= len(v.coldTexts) {
+	if idx == 0 || int(idx) >= v.coldTexts.len() {
 		return
 	}
-	ex := v.coldTextExtraOf(&v.coldTexts[idx])
+	ex := v.coldTextExtraOf(v.coldTexts.at(int(idx)))
 	if ex == nil || !ex.inWindowList {
 		return
 	}
@@ -650,15 +650,15 @@ func (v *View) removeWindowedText(idx uint32) {
 func (v *View) syncWindowedTexts(syncBlock bool) {
 	for i := 0; i < len(v.windowedTexts); {
 		idx := v.windowedTexts[i]
-		if int(idx) >= len(v.coldTexts) {
+		if int(idx) >= v.coldTexts.len() {
 			last := len(v.windowedTexts) - 1
 			v.windowedTexts[i] = v.windowedTexts[last]
 			v.windowedTexts = v.windowedTexts[:last]
 			continue
 		}
-		ct := &v.coldTexts[idx]
+		ct := v.coldTexts.at(int(idx))
 		ex := v.coldTextExtraOf(ct)
-		if ct.node == 0 || int(ct.node) >= len(v.nodes) || !v.nodes[ct.node].isAlive() || v.nodes[ct.node].coldText != idx || ct.block == nil || ex == nil {
+		if ct.node == 0 || int(ct.node) >= v.nodes.len() || !v.nodes.at(int(ct.node)).isAlive() || v.nodes.at(int(ct.node)).coldText != idx || ct.block == nil || ex == nil {
 			if ex != nil {
 				ex.winActive = false
 				ex.inWindowList = false
@@ -704,11 +704,11 @@ func (v *View) updateTextVisibleWindowAt(idx uint32, ct *coldText, scrollAnc Nod
 			v.removeWindowedText(idx)
 		}
 	}
-	if scrollAnc == 0 || scrollInvalid || int(scrollAnc) >= len(v.nodes) || !v.nodes[scrollAnc].isAlive() {
+	if scrollAnc == 0 || scrollInvalid || int(scrollAnc) >= v.nodes.len() || !v.nodes.at(int(scrollAnc)).isAlive() {
 		disable()
 		return
 	}
-	vpH := v.nodes[scrollAnc].rect[3]
+	vpH := v.nodes.at(int(scrollAnc)).rect[3]
 	if vpH <= 0 {
 		disable()
 		return

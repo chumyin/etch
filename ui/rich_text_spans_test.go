@@ -45,8 +45,8 @@ func TestRichTextExtendedSpansBgDecorationAndTypography(t *testing.T) {
 
 	tv.StepFrame(0)
 	v := tv.View
-	richCT := &v.coldTexts[v.nodes[richID].coldText]
-	baseCT := &v.coldTexts[v.nodes[baseID].coldText]
+	richCT := v.coldTexts.at(int(v.nodes.at(int(richID)).coldText))
+	baseCT := v.coldTexts.at(int(v.nodes.at(int(baseID)).coldText))
 	ex := v.coldTextExtraOf(richCT)
 	if ex == nil {
 		t.Fatal("expected coldTextExtra on RichText node")
@@ -85,8 +85,8 @@ func TestRichTextExtendedSpansBgDecorationAndTypography(t *testing.T) {
 	if len(rects) == 0 {
 		t.Fatal("expected non-empty selection rect for span 0")
 	}
-	nx := int(v.nodes[richID].rect[0] + rects[0].X + rects[0].W*0.5)
-	ny := int(v.nodes[richID].rect[1] + 2)
+	nx := int(v.nodes.at(int(richID)).rect[0] + rects[0].X + rects[0].W*0.5)
+	ny := int(v.nodes.at(int(richID)).rect[1] + 2)
 	off := (ny*rw + nx) * 4
 	rPix, bPix := pix[off], pix[off+2]
 	if bPix <= rPix {
@@ -137,14 +137,14 @@ func TestRichTextSpanClickHitTestingAndReuseReset(t *testing.T) {
 	tv.StepFrame(0)
 
 	v := tv.View
-	ct := &v.coldTexts[v.nodes[rtID].coldText]
+	ct := v.coldTexts.at(int(v.nodes.at(int(rtID)).coldText))
 	lay := ct.block.Layout()
 	if lay == nil {
 		t.Fatal("expected shaped RichText layout")
 	}
 	insets := v.nodeContentInsets(rtID, false)
-	wx := v.nodes[rtID].rect[0] + insets.Left
-	wy := v.nodes[rtID].rect[1] + insets.Top
+	wx := v.nodes.at(int(rtID)).rect[0] + insets.Left
+	wy := v.nodes.at(int(rtID)).rect[1] + insets.Top
 
 	clickRectCenter := func(start, end int) {
 		rects := lay.SelectionVisual(start, end, false)

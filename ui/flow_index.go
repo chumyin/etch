@@ -139,7 +139,7 @@ func (v *View) markDeferBlockerSubtree(id NodeID) {
 	if id == 0 {
 		return
 	}
-	if need := int(len(v.nodes)>>6) + 1; len(v.deferBlockerBits) < need {
+	if need := int(v.nodes.len()>>6) + 1; len(v.deferBlockerBits) < need {
 		if need <= cap(v.deferBlockerBits) {
 			oldLen := len(v.deferBlockerBits)
 			v.deferBlockerBits = v.deferBlockerBits[:need]
@@ -151,7 +151,7 @@ func (v *View) markDeferBlockerSubtree(id NodeID) {
 			v.deferBlockerBits = grown
 		}
 	}
-	for cur := id; cur != 0 && int(cur) < len(v.nodes); cur = v.nodes[cur].parent {
+	for cur := id; cur != 0 && int(cur) < v.nodes.len(); cur = v.nodes.at(int(cur)).parent {
 		w := int(cur >> 6)
 		mask := uint64(1) << (cur & 63)
 		if v.deferBlockerBits[w]&mask != 0 {
@@ -182,29 +182,29 @@ func (v *View) subtreeHasDeferBlocker(id NodeID) bool {
 }
 
 func (v *View) scanSubtreeDeferBlocker(id NodeID) bool {
-	n := &v.nodes[id]
+	n := v.nodes.at(int(id))
 	if n.layoutFlags&layoutFlagOnLayout != 0 {
 		return true
 	}
 	if n.coldLayout != 0 {
-		cl := &v.coldLayouts[n.coldLayout]
+		cl := v.coldLayouts.at(int(n.coldLayout))
 		if cl.anchorIdx != 0 || cl.stickyIdx != 0 {
 			return true
 		}
 		if cl.hookIdx != 0 {
-			hk := &v.nodeHooks[cl.hookIdx]
+			hk := v.nodeHooks.at(int(cl.hookIdx))
 			if hk.rtAnchorIdx != 0 || hk.onLayout != nil {
 				return true
 			}
 			if hk.interactIdx != 0 {
-				in := &v.interacts[hk.interactIdx]
+				in := v.interacts.at(int(hk.interactIdx))
 				if in.hasPortal || in.textInputIdx != 0 {
 					return true
 				}
 			}
 		}
 	}
-	for ch := n.firstChild; ch != 0; ch = v.nodes[ch].nextSibling {
+	for ch := n.firstChild; ch != 0; ch = v.nodes.at(int(ch)).nextSibling {
 		if v.scanSubtreeDeferBlocker(ch) {
 			return true
 		}
@@ -215,12 +215,12 @@ func (v *View) scanSubtreeDeferBlocker(id NodeID) bool {
 func (v *View) itemInkPad(id NodeID, horiz bool) float32 {
 	var pad float32
 	cur := id
-	for depth := 0; depth < 2 && cur != 0 && int(cur) < len(v.nodes); depth++ {
-		n := &v.nodes[cur]
+	for depth := 0; depth < 2 && cur != 0 && int(cur) < v.nodes.len(); depth++ {
+		n := v.nodes.at(int(cur))
 		if n.coldPaint != 0 {
-			cp := &v.coldPaints[n.coldPaint]
-			for sIdx := cp.shadowIdx; sIdx != 0; sIdx = v.coldShadows[sIdx].next {
-				sh := v.coldShadows[sIdx].shadow
+			cp := v.coldPaints.at(int(n.coldPaint))
+			for sIdx := cp.shadowIdx; sIdx != 0; sIdx = v.coldShadows.at(int(sIdx)).next {
+				sh := v.coldShadows.at(int(sIdx)).shadow
 				if !sh.active() || sh.Inset {
 					continue
 				}
@@ -237,7 +237,7 @@ func (v *View) itemInkPad(id NodeID, horiz bool) float32 {
 				}
 			}
 			if cp.borderIdx != 0 {
-				cb := v.coldBorders[cp.borderIdx].border
+				cb := v.coldBorders.at(int(cp.borderIdx)).border
 				if cb.active() && cb.Position != BorderInside {
 					bw := cb.Width
 					if cb.Sides != ([4]float32{}) {
@@ -256,7 +256,7 @@ func (v *View) itemInkPad(id NodeID, horiz bool) float32 {
 				}
 			}
 		}
-		if n.kind == nodeScope && n.firstChild != 0 && v.nodes[n.firstChild].nextSibling == 0 {
+		if n.kind == nodeScope && n.firstChild != 0 && v.nodes.at(int(n.firstChild)).nextSibling == 0 {
 			cur = n.firstChild
 			continue
 		}
@@ -266,24 +266,24 @@ func (v *View) itemInkPad(id NodeID, horiz bool) float32 {
 }
 
 func (v *View) flowChildDisqualified(ch NodeID) bool {
-	cn := &v.nodes[ch]
+	cn := v.nodes.at(int(ch))
 	if cn.zOrder != 0 || v.isEffectiveFloat(ch) || v.isPortalNode(ch) {
 		return true
 	}
 	if cn.coldLayout != 0 {
-		cl := &v.coldLayouts[cn.coldLayout]
+		cl := v.coldLayouts.at(int(cn.coldLayout))
 		if cl.stickyIdx != 0 && v.coldStickies[cl.stickyIdx].flags&stickyActive != 0 {
 			return true
 		}
 	}
-	if cn.kind == nodeScope && cn.firstChild != 0 && v.nodes[cn.firstChild].nextSibling == 0 {
+	if cn.kind == nodeScope && cn.firstChild != 0 && v.nodes.at(int(cn.firstChild)).nextSibling == 0 {
 		inner := cn.firstChild
-		in := &v.nodes[inner]
+		in := v.nodes.at(int(inner))
 		if in.zOrder != 0 || v.isEffectiveFloat(inner) || v.isPortalNode(inner) {
 			return true
 		}
 		if in.coldLayout != 0 {
-			cl := &v.coldLayouts[in.coldLayout]
+			cl := v.coldLayouts.at(int(in.coldLayout))
 			if cl.stickyIdx != 0 && v.coldStickies[cl.stickyIdx].flags&stickyActive != 0 {
 				return true
 			}
@@ -293,10 +293,10 @@ func (v *View) flowChildDisqualified(ch NodeID) bool {
 }
 
 func (v *View) updateNodeFlowIndex(parent NodeID, horizontal, rtl, hasFloat bool) {
-	n := &v.nodes[parent]
+	n := v.nodes.at(int(parent))
 	invalidate := func() {
-		if n.coldLayout != 0 && v.coldLayouts[n.coldLayout].flowIdx != 0 {
-			fi := &v.flowIndices[v.coldLayouts[n.coldLayout].flowIdx]
+		if n.coldLayout != 0 && v.coldLayouts.at(int(n.coldLayout)).flowIdx != 0 {
+			fi := &v.flowIndices[v.coldLayouts.at(int(n.coldLayout)).flowIdx]
 			fi.valid = false
 			fi.spans = fi.spans[:0]
 			v.clearFlowWindowState(parent, fi)
@@ -308,8 +308,8 @@ func (v *View) updateNodeFlowIndex(parent NodeID, horizontal, rtl, hasFloat bool
 	}
 	// Quick lower-bound check without touching coldLayout until we know child count >= flowIndexMinChildren.
 	visCount := 0
-	for ch := n.firstChild; ch != 0; ch = v.nodes[ch].nextSibling {
-		cn := &v.nodes[ch]
+	for ch := n.firstChild; ch != 0; ch = v.nodes.at(int(ch)).nextSibling {
+		cn := v.nodes.at(int(ch))
 		if cn.isCollapsed() || v.isTransparentEmptyScope(ch) {
 			continue
 		}
@@ -323,7 +323,7 @@ func (v *View) updateNodeFlowIndex(parent NodeID, horizontal, rtl, hasFloat bool
 		return
 	}
 
-	cl := v.allocColdLayout(&v.nodes[parent])
+	cl := v.allocColdLayout(v.nodes.at(int(parent)))
 	fi := v.allocFlowIndex(parent, cl)
 	fi.spans = fi.spans[:0]
 	fi.horiz = horizontal
@@ -331,8 +331,8 @@ func (v *View) updateNodeFlowIndex(parent NodeID, horizontal, rtl, hasFloat bool
 	fi.maxItemLen = 0
 	prevStart := float32(-math.MaxFloat32)
 
-	for ch := v.nodes[parent].firstChild; ch != 0; ch = v.nodes[ch].nextSibling {
-		cn := &v.nodes[ch]
+	for ch := v.nodes.at(int(parent)).firstChild; ch != 0; ch = v.nodes.at(int(ch)).nextSibling {
+		cn := v.nodes.at(int(ch))
 		if cn.isCollapsed() || v.isTransparentEmptyScope(ch) {
 			continue
 		}
@@ -445,20 +445,20 @@ func (v *View) nextFlowMarkPair(maxNode int) (uint32, uint32) {
 }
 
 func (v *View) clearEvictedDirtyBits(id NodeID) {
-	v.nodes[id].dirty &^= nodeDirtyBuild | nodeDirtyCommit | nodeDirtySubtreeCommit | nodeDirtyStatePaint
-	for p := v.nodes[id].parent; p != 0 && int(p) < len(v.nodes); p = v.nodes[p].parent {
-		v.nodes[p].dirty &^= nodeDirtySubtreeCommit
+	v.nodes.at(int(id)).dirty &^= nodeDirtyBuild | nodeDirtyCommit | nodeDirtySubtreeCommit | nodeDirtyStatePaint
+	for p := v.nodes.at(int(id)).parent; p != 0 && int(p) < v.nodes.len(); p = v.nodes.at(int(p)).parent {
+		v.nodes.at(int(p)).dirty &^= nodeDirtySubtreeCommit
 	}
 }
 
 func (v *View) isProtectedFromEviction(id NodeID) bool {
-	if id == 0 || int(id) >= len(v.nodes) || !v.nodes[id].isAlive() {
+	if id == 0 || int(id) >= v.nodes.len() || !v.nodes.at(int(id)).isAlive() {
 		return false
 	}
 	if id == v.focusedNode || id == v.capturedNode || (v.imeActive && id == v.imeNode) {
 		return true
 	}
-	n := &v.nodes[id]
+	n := v.nodes.at(int(id))
 	if n.layer != 0 {
 		if v.isPortalNode(id) || v.isTransitionPromoted(id) {
 			return true
@@ -473,7 +473,7 @@ func (v *View) isProtectedFromEviction(id NodeID) bool {
 		return true
 	}
 	if n.coldLayout != 0 {
-		cl := &v.coldLayouts[n.coldLayout]
+		cl := v.coldLayouts.at(int(n.coldLayout))
 		if cl.anchorIdx != 0 {
 			return true
 		}
@@ -481,19 +481,19 @@ func (v *View) isProtectedFromEviction(id NodeID) bool {
 			return true
 		}
 		if cl.hookIdx != 0 {
-			hk := &v.nodeHooks[cl.hookIdx]
+			hk := v.nodeHooks.at(int(cl.hookIdx))
 			if hk.rtAnchorIdx != 0 {
 				return true
 			}
 			if hk.interactIdx != 0 {
-				in := &v.interacts[hk.interactIdx]
+				in := v.interacts.at(int(hk.interactIdx))
 				if in.hasPortal || in.textInputIdx != 0 {
 					return true
 				}
 			}
 		}
 	}
-	for ch := n.firstChild; ch != 0; ch = v.nodes[ch].nextSibling {
+	for ch := n.firstChild; ch != 0; ch = v.nodes.at(int(ch)).nextSibling {
 		if v.isProtectedFromEviction(ch) {
 			return true
 		}
@@ -504,10 +504,10 @@ func (v *View) isProtectedFromEviction(id NodeID) bool {
 // evictSubtreeL1 releases L1 scene/text/hit/layer resources for an offscreen item subtree
 // while preserving L2 nodes, scopes, signals, and computed layout geometry.
 func (v *View) evictSubtreeL1(id NodeID) bool {
-	if id == 0 || int(id) >= len(v.nodes) || !v.nodes[id].isAlive() {
+	if id == 0 || int(id) >= v.nodes.len() || !v.nodes.at(int(id)).isAlive() {
 		return false
 	}
-	n := &v.nodes[id]
+	n := v.nodes.at(int(id))
 	_, hasMemo := v.getChunkMemo(id)
 	if !hasMemo && n.chunk == 0 && n.layer == 0 && n.coldLayer == 0 && n.coldText == 0 && n.coldLayout == 0 && n.firstChild == 0 {
 		n.dirty &^= nodeDirtyCommit | nodeDirtySubtreeCommit | nodeDirtyStatePaint
@@ -530,9 +530,9 @@ func (v *View) evictSubtreeL1(id NodeID) bool {
 		if len(v.deferredSubtrees) > 0 {
 			v.removeDeferredSubtree(id)
 		}
-		cl := &v.coldLayouts[n.coldLayout]
+		cl := v.coldLayouts.at(int(n.coldLayout))
 		cl.layoutState &^= coldLayoutMaterialized
-		if cl.hookIdx != 0 && v.nodeHooks[cl.hookIdx].hasHitRegion {
+		if cl.hookIdx != 0 && v.nodeHooks.at(int(cl.hookIdx)).hasHitRegion {
 			v.removeNodeHitRegion(id)
 			freed = true
 		}
@@ -546,7 +546,7 @@ func (v *View) evictSubtreeL1(id NodeID) bool {
 		if cl.stickyIdx != 0 {
 			v.cleanupStickyLinks(n.coldLayout)
 		}
-		if cl.hookIdx != 0 && v.nodeHooks[cl.hookIdx].drawIdx != 0 {
+		if cl.hookIdx != 0 && v.nodeHooks.at(int(cl.hookIdx)).drawIdx != 0 {
 			v.clearNodeDrawOnHide(id)
 			freed = true
 		}
@@ -555,7 +555,7 @@ func (v *View) evictSubtreeL1(id NodeID) bool {
 		}
 	}
 	if n.coldText != 0 {
-		ct := &v.coldTexts[n.coldText]
+		ct := v.coldTexts.at(int(n.coldText))
 		if ex := v.coldTextExtraOf(ct); ex != nil {
 			if ex.inWindowList {
 				v.removeWindowedText(n.coldText)
@@ -577,7 +577,7 @@ func (v *View) evictSubtreeL1(id NodeID) bool {
 			freed = true
 		}
 	}
-	for ch := n.firstChild; ch != 0; ch = v.nodes[ch].nextSibling {
+	for ch := n.firstChild; ch != 0; ch = v.nodes.at(int(ch)).nextSibling {
 		if v.evictSubtreeL1(ch) {
 			freed = true
 		}
@@ -591,17 +591,17 @@ func (v *View) evictSubtreeL1(id NodeID) bool {
 }
 
 func (v *View) subtreeHasDeferredLayout(id NodeID) bool {
-	if id == 0 || int(id) >= len(v.nodes) || !v.nodes[id].isAlive() {
+	if id == 0 || int(id) >= v.nodes.len() || !v.nodes.at(int(id)).isAlive() {
 		return false
 	}
-	n := &v.nodes[id]
-	if n.coldLayout != 0 && v.coldLayouts[n.coldLayout].layoutState&coldLayoutDeferred != 0 {
+	n := v.nodes.at(int(id))
+	if n.coldLayout != 0 && v.coldLayouts.at(int(n.coldLayout)).layoutState&coldLayoutDeferred != 0 {
 		return true
 	}
-	if n.kind == nodeScope && n.firstChild != 0 && v.nodes[n.firstChild].nextSibling == 0 {
+	if n.kind == nodeScope && n.firstChild != 0 && v.nodes.at(int(n.firstChild)).nextSibling == 0 {
 		ch := n.firstChild
-		cn := &v.nodes[ch]
-		if cn.coldLayout != 0 && v.coldLayouts[cn.coldLayout].layoutState&coldLayoutDeferred != 0 {
+		cn := v.nodes.at(int(ch))
+		if cn.coldLayout != 0 && v.coldLayouts.at(int(cn.coldLayout)).layoutState&coldLayoutDeferred != 0 {
 			return true
 		}
 	}
@@ -612,13 +612,13 @@ func (v *View) materializeFlowItemLayout(id NodeID) {
 	if !v.subtreeHasDeferredLayout(id) {
 		return
 	}
-	n := &v.nodes[id]
+	n := v.nodes.at(int(id))
 	parent := n.parent
 	rtl := v.resolveRTL(id, parent != 0 && v.effectiveDir(parent) == DirRTL)
 	var availW, availH float32
 	var forceW, forceH bool
 	if n.coldLayout != 0 {
-		cl := v.coldLayouts[n.coldLayout]
+		cl := *v.coldLayouts.at(int(n.coldLayout))
 		availW = cl.memoAvailW
 		availH = cl.memoAvailH
 		forceW = cl.memoFlags&memoForceW != 0
@@ -632,11 +632,11 @@ func (v *View) materializeFlowItemLayout(id NodeID) {
 	n.dirty |= nodeDirtyLayout | nodeDirtyCommit
 	v.layoutNodeAt(id, n.rect[0], n.rect[1], availW, availH, forceW, forceH, false, rtl)
 	v.layoutDeferBypass = prevBypass
-	v.nodes[id].dirty |= nodeDirtyCommit
+	v.nodes.at(int(id)).dirty |= nodeDirtyCommit
 }
 
 func (v *View) commitFlowItem(ch NodeID, effLayer scene.LayerID, ox, oy float32, sctx commitScrollCtx) bool {
-	cn := &v.nodes[ch]
+	cn := v.nodes.at(int(ch))
 	if !cn.isVisible() {
 		v.hideSubtreeResources(ch)
 		return false
@@ -648,7 +648,7 @@ func (v *View) commitFlowItem(ch NodeID, effLayer scene.LayerID, ox, oy float32,
 		v.pruneDroppedScroll(ch)
 	}
 	v.materializeFlowItemLayout(ch)
-	cn = &v.nodes[ch]
+	cn = v.nodes.at(int(ch))
 	chNeedsLayer := v.nodeNeedsLayer(ch, cn)
 	chHasDraw := v.nodeHasDraw(cn)
 	if !chNeedsLayer && cn.kind != nodeText && !chHasDraw && cn.firstChild != 0 {
@@ -658,20 +658,20 @@ func (v *View) commitFlowItem(ch NodeID, effLayer scene.LayerID, ox, oy float32,
 }
 
 func (v *View) tryCommitFlowWindow(parent NodeID, effLayer scene.LayerID, ox, oy float32, sctx commitScrollCtx) (hasLayer bool, handled bool) {
-	pn := &v.nodes[parent]
+	pn := v.nodes.at(int(parent))
 	if pn.coldLayout == 0 {
 		return false, false
 	}
-	fIdx := v.coldLayouts[pn.coldLayout].flowIdx
+	fIdx := v.coldLayouts.at(int(pn.coldLayout)).flowIdx
 	if fIdx == 0 {
 		return false, false
 	}
 	fi := &v.flowIndices[fIdx]
 	canWindow := fi.valid && sctx.scrollNode != 0 && !sctx.invalid && !sctx.hasZoomOrRotate &&
-		int(sctx.scrollNode) < len(v.nodes) && v.nodes[sctx.scrollNode].coldLayout != 0
+		int(sctx.scrollNode) < v.nodes.len() && v.nodes.at(int(sctx.scrollNode)).coldLayout != 0
 	var scAxes ScrollAxes
 	if canWindow {
-		if scIdx := v.coldLayouts[v.nodes[sctx.scrollNode].coldLayout].scrollIdx; scIdx != 0 {
+		if scIdx := v.coldLayouts.at(int(v.nodes.at(int(sctx.scrollNode)).coldLayout)).scrollIdx; scIdx != 0 {
 			scAxes = v.coldScrolls[scIdx].axes
 		}
 		if fi.horiz {
@@ -700,7 +700,7 @@ func (v *View) tryCommitFlowWindow(parent NodeID, effLayer scene.LayerID, ox, oy
 	}
 
 	visA, visB := fi.searchWindow(lo, hi)
-	gen := v.nextFlowMarkGen(len(v.nodes))
+	gen := v.nextFlowMarkGen(v.nodes.len())
 	for i := visA; i < visB; i++ {
 		id := fi.spans[i].id
 		if int(id) < len(v.flowMarks) {
@@ -712,13 +712,13 @@ func (v *View) tryCommitFlowWindow(parent NodeID, effLayer scene.LayerID, ox, oy
 	evictBatch := false
 	anyFreed := false
 	for _, prevID := range fi.liveNodes {
-		if prevID == 0 || int(prevID) >= len(v.nodes) || !v.nodes[prevID].isAlive() || v.nodes[prevID].parent != parent {
+		if prevID == 0 || int(prevID) >= v.nodes.len() || !v.nodes.at(int(prevID)).isAlive() || v.nodes.at(int(prevID)).parent != parent {
 			continue
 		}
 		if int(prevID) < len(v.flowMarks) && v.flowMarks[prevID] == gen {
 			continue
 		}
-		if !v.nodes[prevID].isVisible() {
+		if !v.nodes.at(int(prevID)).isVisible() {
 			if !evictBatch {
 				evictBatch = v.beginUnmountHitBatch()
 			}
@@ -791,20 +791,20 @@ func (v *View) syncFlowWindows() {
 	var anyHitDirty bool
 	for i := 0; i < len(v.flowContainers); {
 		parent := v.flowContainers[i]
-		if parent == 0 || int(parent) >= len(v.nodes) || !v.nodes[parent].isAlive() || !v.nodes[parent].isVisible() {
+		if parent == 0 || int(parent) >= v.nodes.len() || !v.nodes.at(int(parent)).isAlive() || !v.nodes.at(int(parent)).isVisible() {
 			last := len(v.flowContainers) - 1
 			v.flowContainers[i] = v.flowContainers[last]
 			v.flowContainers = v.flowContainers[:last]
 			continue
 		}
-		pn := &v.nodes[parent]
+		pn := v.nodes.at(int(parent))
 		if pn.coldLayout == 0 {
 			last := len(v.flowContainers) - 1
 			v.flowContainers[i] = v.flowContainers[last]
 			v.flowContainers = v.flowContainers[:last]
 			continue
 		}
-		fIdx := v.coldLayouts[pn.coldLayout].flowIdx
+		fIdx := v.coldLayouts.at(int(pn.coldLayout)).flowIdx
 		if fIdx == 0 {
 			last := len(v.flowContainers) - 1
 			v.flowContainers[i] = v.flowContainers[last]
@@ -812,7 +812,7 @@ func (v *View) syncFlowWindows() {
 			continue
 		}
 		fi := &v.flowIndices[fIdx]
-		if !fi.valid || !fi.windowed || fi.scrollAnc == 0 || int(fi.scrollAnc) >= len(v.nodes) || !v.nodes[fi.scrollAnc].isAlive() {
+		if !fi.valid || !fi.windowed || fi.scrollAnc == 0 || int(fi.scrollAnc) >= v.nodes.len() || !v.nodes.at(int(fi.scrollAnc)).isAlive() {
 			v.clearFlowWindowState(parent, fi)
 			continue
 		}
@@ -823,8 +823,8 @@ func (v *View) syncFlowWindows() {
 		}
 		sctx := commitScrollCtx{
 			scrollNode: fi.scrollAnc,
-			vpW:        v.nodes[fi.scrollAnc].rect[2],
-			vpH:        v.nodes[fi.scrollAnc].rect[3],
+			vpW:        v.nodes.at(int(fi.scrollAnc)).rect[2],
+			vpH:        v.nodes.at(int(fi.scrollAnc)).rect[3],
 			relX:       fi.relX,
 			relY:       fi.relY,
 		}
@@ -844,7 +844,7 @@ func (v *View) syncFlowWindows() {
 			continue
 		}
 
-		gen, prevGen := v.nextFlowMarkPair(len(v.nodes))
+		gen, prevGen := v.nextFlowMarkPair(v.nodes.len())
 		for k := newA; k < newB; k++ {
 			id := fi.spans[k].id
 			if int(id) < len(v.flowMarks) {
@@ -855,14 +855,14 @@ func (v *View) syncFlowWindows() {
 		v.flowProtScratch = v.flowProtScratch[:0]
 		evictBatch := false
 		for _, prevID := range fi.liveNodes {
-			if prevID == 0 || int(prevID) >= len(v.nodes) || !v.nodes[prevID].isAlive() || v.nodes[prevID].parent != parent {
+			if prevID == 0 || int(prevID) >= v.nodes.len() || !v.nodes.at(int(prevID)).isAlive() || v.nodes.at(int(prevID)).parent != parent {
 				continue
 			}
 			if int(prevID) < len(v.flowMarks) && v.flowMarks[prevID] == gen {
 				v.flowMarks[prevID] = prevGen
 				continue
 			}
-			if !v.nodes[prevID].isVisible() {
+			if !v.nodes.at(int(prevID)).isVisible() {
 				if !evictBatch {
 					evictBatch = v.beginUnmountHitBatch()
 				}
@@ -938,14 +938,14 @@ func (v *View) isInsideEvictedFlowItem(id NodeID) (evicted bool, container NodeI
 		return false, 0
 	}
 	cur := id
-	for cur != 0 && int(cur) < len(v.nodes) {
-		p := v.nodes[cur].parent
-		if p == 0 || int(p) >= len(v.nodes) {
+	for cur != 0 && int(cur) < v.nodes.len() {
+		p := v.nodes.at(int(cur)).parent
+		if p == 0 || int(p) >= v.nodes.len() {
 			break
 		}
-		pn := &v.nodes[p]
+		pn := v.nodes.at(int(p))
 		if pn.coldLayout != 0 {
-			if fIdx := v.coldLayouts[pn.coldLayout].flowIdx; fIdx != 0 {
+			if fIdx := v.coldLayouts.at(int(pn.coldLayout)).flowIdx; fIdx != 0 {
 				fi := &v.flowIndices[fIdx]
 				if fi.windowed && !fi.containsLive(cur) {
 					return true, p

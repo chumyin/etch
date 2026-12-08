@@ -48,210 +48,210 @@ type View struct {
 	builtOnce bool
 	detached  atomic.Bool
 
-	nodes                 []hotNode
-	nodeGen               []uint32
-	freeNodes             []NodeID
-	liveNodes             int
-	scopes                []scopeSlot
-	freeScopes            []ScopeID
-	liveScopes            int
-	liveTexts             int
-	coldLayouts           []coldLayout
-	freeLayouts           []uint32
-	coldMeasureCaches     []coldMeasureCache
-	freeMeasureCaches     []uint32
-	coldLayoutExtras      []coldLayoutExtra
-	freeLayoutExtras      []uint32
-	coldGrids             []coldGrid
-	freeGrids             []uint32
-	gridTracks            []Track
-	liveGrids             int
-	coldAnchors           []coldAnchor
-	coldAnchorRefs        []*Ref
-	freeAnchors           []uint32
-	liveAnchors           int
-	coldScrolls           []coldScroll
-	freeScrolls           []uint32
-	pendingScrolls        []pendingScrollIntoReq
-	coldStickies          []coldSticky
-	freeStickies          []uint32
-	nodeHooks             []nodeHook
-	freeHooks             []uint32
-	drawNodes             []nodeDraw
-	freeDraws             []uint32
-	liveDraws             int
-	rtAnchors             []nodeSurfaceAnchor
-	freeRtAnchors         []uint32
-	liveRtAnchors         int
-	drawScratch           *viewDrawScratch
-	lastDrawRepackEpoch   uint64
-	lastAnchorRepackEpoch uint64
-	interacts             []nodeInteract
-	freeInteracts         []uint32
-	accessNodes           []nodeAccess
-	freeAccesses          []uint32
-	dragSources           []DragSource
-	freeDragSources       []uint32
-	dropTargets           []DropTarget
-	freeDropTargets       []uint32
-	portalConfigs         []PortalOpts
-	freePortalConfigs     []uint32
-	textInputs            []TextInputOpts
-	freeTextInputs        []uint32
-	accessSync            *engine.AccessSync
-	accessLiveGen         map[uint64]uint32
-	accessWalkGen         uint32
-	accessControlsBuf     []uint64
-	accessDescribedBuf    []uint64
-	accessErrMsgBuf       []uint64
-	accessOrderBuf        [][]uint64
-	onLayoutNodes         []NodeID
-	scrollOffsetNodes     []NodeID
-	layoutHoverCount      int
-	layoutHoverNodes      []NodeID
-	shortcutCaptureNodes  []NodeID
-	dropTargetNodes       []NodeID
-	flowIndices           []nodeFlowIndex
-	freeFlowIdx           []uint32
-	flowContainers        []NodeID
-	flowMarks             []uint32
-	flowMarkGen           uint32
-	flowLiveScratch       []NodeID
-	flowProtScratch       []NodeID
-	hitOwner              uint32
-	hitRegionOrder        uint32
-	hitOrderDirty         bool
-	hitOrderFullDFS       bool
-	paintOrderDirty       bool
-	lastPaintAllocSeq     uint64
-	lastLayerAllocSeq     uint64
-	paintOrderSync        scene.ChunkOrderSync
-	hitSubtreeBits        []uint64
-	deferBlockerBits      []uint64
-	textBlockPool         []*canvas.TextBlock
-	capturedNode          NodeID
-	eventPathBuf          []NodeID
-	eventScratch          []InputEvent
-	eventDepth            int
-	hoverChain            []NodeID
-	hoverChainDirty       bool
-	nextHoverBuf          []NodeID
-	prevHoverScratch      []NodeID
-	pressedChain          []NodeID
-	activeStateLookNodes  []NodeID
-	layoutHoverChain      []NodeID
-	layoutHitScratch      []hit.Region
-	lastPointerX          float32
-	lastPointerY          float32
-	hasPointerPos         bool
-	suppressNextTextInput bool
-	imeActive             bool
-	imeNode               NodeID
-	imeLastPurpose        input.TextInputPurpose
-	imeLastCaret          geom.RectF
-	imeLastText           string
-	imeLastStart          int
-	imeLastEnd            int
-	imeLastNoIM           bool
-	imeLastClientGen      uint32
-	imeLastCaretInWin     bool
-	imeClientGen          uint32
-	imeComp               input.InputComposition
-	imeAdapter            viewTextInputClient
-	focusedNode           NodeID
-	focusVisible          bool
-	focusOrderScratch     []focusCandidate
-	trapStack             []focusTrapEntry
-	portalStack           []portalEntry
-	portalSeq             uint32
-	exitingPresenceCount  int
-	pendingFocus          pendingFocusReq
-	dev                   *viewDevState
-	pendingDrag           pendingDragReq
-	activeDrag            activeDragSession
-	dragSeq               uint64
-	dragEventScratch      DragEvent
-	osDropTarget          NodeID
-	dropFormatsDirty      bool
-	dropFormatsScratch []transfer.Format
-	lastDropFormats    []transfer.Format
-	negZParents        map[NodeID]uint32
-	viewportScopes          []ScopeID
-	scaleScopes             []ScopeID
-	lastResizeVP            geom.RectF
-	lastResizeScale         float32
-	viewportResized         bool
-	coldPaints            []coldPaint
-	freePaints            []uint32
-	brushSlots            []nodeBrushSlot
-	freeBrushSlots        []uint32
-	coldStatePaints       []coldStatePaint
-	freeStatePaints       []uint32
-	coldStateExtras       []coldStateExtra
-	freeStateExtras       []uint32
-	coldBorders           []coldBorder
-	freeBorders           []uint32
-	coldShadows           []coldShadow
-	freeShadows           []uint32
-	coldBlurs             []coldBlur
-	freeBlurs             []uint32
-	coldFilters           []coldFilter
-	freeFilters           []uint32
-	coldCustomEffects     []coldCustomEffect
-	freeCustomEffects     []uint32
-	effectWatches         map[uint64]*effectTexWatch
-	coldLayers            []coldLayer
-	freeLayers            []uint32
-	coldLayerLinks        []coldLayerLinks
-	freeLayerLinks        []uint32
-	coldTransforms3D      []coldTransform3D
-	freeTransforms3D      []uint32
-	coldTransitions       []coldTransition
-	freeTransitions       []uint32
-	transitionNodes       []NodeID
-	activeTransitionNodes []NodeID
-	scopeSpringScopes     []ScopeID
-	goMotionFrameSeq      uint64
-	goMotionPrevMoved     map[scene.LayerID]uint64
-	goMotionLayers        map[scene.LayerID]struct{}
-	goMotionSettleID      engine.TimerID
-	goMotionMovedSinceArm bool
-	sharedSlots           []sharedElementSlot
-	freeSharedSlots       []uint32
-	sharedMap             map[uint64]uint32
-	sharedPending         []uint64
-	frameSeq              uint64
-	baseTime              time.Time
-	frameNow              time.Duration
-	frameReqMu            sync.Mutex
-	inFramePass           bool
-	nextFrameReq          bool
-	frameReqScopes        []ScopeID
-	drawReqKeys           []NodeKey
-	asyncDrawReqKeys      []NodeKey
-	drawReqRefs           []drawReqRef
-	asyncDrawReqRefs      []drawReqRef
-	coldTexts             []coldText
-	freeTexts             []uint32
-	coldTextExtras        []coldTextExtra
-	freeTextExtras        []uint32
-	textStyles            []textStyleEntry
-	textStyleIndex        map[textStyleEntry]uint32
-	plainTextStyleIndex   map[[2]uint64]uint32
-	textStyleCache        [64][2]textStyleCacheSlot
-	windowedTexts         []uint32
-	deferredTexts         []uint32
-	deferredSubtrees           []deferredSubtreeEntry
-	deferredSubtreeIdx         []uint32
-	deferredSubtreeScrollAncs  []NodeID
-	deferredSubtreesDirty      bool
-	deferredSubtreeScans       uint64
-	preLayoutScratch      []text.Params
-	colorBinds            []colorBindingRes
-	freeColorBinds        []uint32
+	nodes                     pagedSlab[hotNode]
+	nodeGen                   pagedSlab[uint32]
+	freeNodes                 []NodeID
+	liveNodes                 int
+	scopes                    pagedSlab[scopeSlot]
+	freeScopes                []ScopeID
+	liveScopes                int
+	liveTexts                 int
+	coldLayouts               pagedSlab[coldLayout]
+	freeLayouts               []uint32
+	coldMeasureCaches         pagedSlab[coldMeasureCache]
+	freeMeasureCaches         []uint32
+	coldLayoutExtras          pagedSlab[coldLayoutExtra]
+	freeLayoutExtras          []uint32
+	coldGrids                 []coldGrid
+	freeGrids                 []uint32
+	gridTracks                []Track
+	liveGrids                 int
+	coldAnchors               []coldAnchor
+	coldAnchorRefs            []*Ref
+	freeAnchors               []uint32
+	liveAnchors               int
+	coldScrolls               []coldScroll
+	freeScrolls               []uint32
+	pendingScrolls            []pendingScrollIntoReq
+	coldStickies              []coldSticky
+	freeStickies              []uint32
+	nodeHooks                 pagedSlab[nodeHook]
+	freeHooks                 []uint32
+	drawNodes                 []nodeDraw
+	freeDraws                 []uint32
+	liveDraws                 int
+	rtAnchors                 []nodeSurfaceAnchor
+	freeRtAnchors             []uint32
+	liveRtAnchors             int
+	drawScratch               *viewDrawScratch
+	lastDrawRepackEpoch       uint64
+	lastAnchorRepackEpoch     uint64
+	interacts                 pagedSlab[nodeInteract]
+	freeInteracts             []uint32
+	accessNodes               []nodeAccess
+	freeAccesses              []uint32
+	dragSources               []DragSource
+	freeDragSources           []uint32
+	dropTargets               []DropTarget
+	freeDropTargets           []uint32
+	portalConfigs             []PortalOpts
+	freePortalConfigs         []uint32
+	textInputs                []TextInputOpts
+	freeTextInputs            []uint32
+	accessSync                *engine.AccessSync
+	accessLiveGen             map[uint64]uint32
+	accessWalkGen             uint32
+	accessControlsBuf         []uint64
+	accessDescribedBuf        []uint64
+	accessErrMsgBuf           []uint64
+	accessOrderBuf            [][]uint64
+	onLayoutNodes             []NodeID
+	scrollOffsetNodes         []NodeID
+	layoutHoverCount          int
+	layoutHoverNodes          []NodeID
+	shortcutCaptureNodes      []NodeID
+	dropTargetNodes           []NodeID
+	flowIndices               []nodeFlowIndex
+	freeFlowIdx               []uint32
+	flowContainers            []NodeID
+	flowMarks                 []uint32
+	flowMarkGen               uint32
+	flowLiveScratch           []NodeID
+	flowProtScratch           []NodeID
+	hitOwner                  uint32
+	hitRegionOrder            uint32
+	hitOrderDirty             bool
+	hitOrderFullDFS           bool
+	paintOrderDirty           bool
+	lastPaintAllocSeq         uint64
+	lastLayerAllocSeq         uint64
+	paintOrderSync            scene.ChunkOrderSync
+	hitSubtreeBits            []uint64
+	deferBlockerBits          []uint64
+	textBlockPool             []*canvas.TextBlock
+	capturedNode              NodeID
+	eventPathBuf              []NodeID
+	eventScratch              []InputEvent
+	eventDepth                int
+	hoverChain                []NodeID
+	hoverChainDirty           bool
+	nextHoverBuf              []NodeID
+	prevHoverScratch          []NodeID
+	pressedChain              []NodeID
+	activeStateLookNodes      []NodeID
+	layoutHoverChain          []NodeID
+	layoutHitScratch          []hit.Region
+	lastPointerX              float32
+	lastPointerY              float32
+	hasPointerPos             bool
+	suppressNextTextInput     bool
+	imeActive                 bool
+	imeNode                   NodeID
+	imeLastPurpose            input.TextInputPurpose
+	imeLastCaret              geom.RectF
+	imeLastText               string
+	imeLastStart              int
+	imeLastEnd                int
+	imeLastNoIM               bool
+	imeLastClientGen          uint32
+	imeLastCaretInWin         bool
+	imeClientGen              uint32
+	imeComp                   input.InputComposition
+	imeAdapter                viewTextInputClient
+	focusedNode               NodeID
+	focusVisible              bool
+	focusOrderScratch         []focusCandidate
+	trapStack                 []focusTrapEntry
+	portalStack               []portalEntry
+	portalSeq                 uint32
+	exitingPresenceCount      int
+	pendingFocus              pendingFocusReq
+	dev                       *viewDevState
+	pendingDrag               pendingDragReq
+	activeDrag                activeDragSession
+	dragSeq                   uint64
+	dragEventScratch          DragEvent
+	osDropTarget              NodeID
+	dropFormatsDirty          bool
+	dropFormatsScratch        []transfer.Format
+	lastDropFormats           []transfer.Format
+	negZParents               map[NodeID]uint32
+	viewportScopes            []ScopeID
+	scaleScopes               []ScopeID
+	lastResizeVP              geom.RectF
+	lastResizeScale           float32
+	viewportResized           bool
+	coldPaints                pagedSlab[coldPaint]
+	freePaints                []uint32
+	brushSlots                []nodeBrushSlot
+	freeBrushSlots            []uint32
+	coldStatePaints           pagedSlab[coldStatePaint]
+	freeStatePaints           []uint32
+	coldStateExtras           []coldStateExtra
+	freeStateExtras           []uint32
+	coldBorders               pagedSlab[coldBorder]
+	freeBorders               []uint32
+	coldShadows               pagedSlab[coldShadow]
+	freeShadows               []uint32
+	coldBlurs                 []coldBlur
+	freeBlurs                 []uint32
+	coldFilters               []coldFilter
+	freeFilters               []uint32
+	coldCustomEffects         []coldCustomEffect
+	freeCustomEffects         []uint32
+	effectWatches             map[uint64]*effectTexWatch
+	coldLayers                pagedSlab[coldLayer]
+	freeLayers                []uint32
+	coldLayerLinks            []coldLayerLinks
+	freeLayerLinks            []uint32
+	coldTransforms3D          []coldTransform3D
+	freeTransforms3D          []uint32
+	coldTransitions           []coldTransition
+	freeTransitions           []uint32
+	transitionNodes           []NodeID
+	activeTransitionNodes     []NodeID
+	scopeSpringScopes         []ScopeID
+	goMotionFrameSeq          uint64
+	goMotionPrevMoved         map[scene.LayerID]uint64
+	goMotionLayers            map[scene.LayerID]struct{}
+	goMotionSettleID          engine.TimerID
+	goMotionMovedSinceArm     bool
+	sharedSlots               []sharedElementSlot
+	freeSharedSlots           []uint32
+	sharedMap                 map[uint64]uint32
+	sharedPending             []uint64
+	frameSeq                  uint64
+	baseTime                  time.Time
+	frameNow                  time.Duration
+	frameReqMu                sync.Mutex
+	inFramePass               bool
+	nextFrameReq              bool
+	frameReqScopes            []ScopeID
+	drawReqKeys               []NodeKey
+	asyncDrawReqKeys          []NodeKey
+	drawReqRefs               []drawReqRef
+	asyncDrawReqRefs          []drawReqRef
+	coldTexts                 pagedSlab[coldText]
+	freeTexts                 []uint32
+	coldTextExtras            pagedSlab[coldTextExtra]
+	freeTextExtras            []uint32
+	textStyles                []textStyleEntry
+	textStyleIndex            map[textStyleEntry]uint32
+	plainTextStyleIndex       map[[2]uint64]uint32
+	textStyleCache            [64][2]textStyleCacheSlot
+	windowedTexts             []uint32
+	deferredTexts             []uint32
+	deferredSubtrees          []deferredSubtreeEntry
+	deferredSubtreeIdx        []uint32
+	deferredSubtreeScrollAncs []NodeID
+	deferredSubtreesDirty     bool
+	deferredSubtreeScans      uint64
+	preLayoutScratch          []text.Params
+	colorBinds                []colorBindingRes
+	freeColorBinds            []uint32
 
 	chunkMemoIdx   []uint32
-	chunkMemos     []chunkCommitMemo
+	chunkMemos     pagedSlab[chunkCommitMemo]
 	freeChunkMemos []uint32
 
 	tokenMap      map[*State[Color]]uint32
@@ -263,22 +263,22 @@ type View struct {
 
 	primBuf []scene.Primitive
 
-	scopeDrainBuf       []uint32
-	scopeRunBuf         []ScopeID
-	dirtyScopes         []ScopeID
-	rebuiltScopes       []ScopeID
-	dirtyBoundaries     []NodeID
-	dirtyCommitNodes    []NodeID
-	layoutChildScratch  []layoutChildItem
-	unmountHitBatch     bool
-	unmountHitIDs       []NodeID
-	unmountHitBits      []uint64
-	layoutScratchHint   int
+	scopeDrainBuf      []uint32
+	scopeRunBuf        []ScopeID
+	dirtyScopes        []ScopeID
+	rebuiltScopes      []ScopeID
+	dirtyBoundaries    []NodeID
+	dirtyCommitNodes   []NodeID
+	layoutChildScratch []layoutChildItem
+	unmountHitBatch    bool
+	unmountHitIDs      []NodeID
+	unmountHitBits     []uint64
+	layoutScratchHint  int
 
-	subLayoutNodes    uint32
-	subCommitNodes    uint32
-	subTextShapesCold uint32
-	subTextShapeNS    int64
+	subLayoutNodes      uint32
+	subCommitNodes      uint32
+	subTextShapesCold   uint32
+	subTextShapeNS      int64
 	layoutLineScratch   []wrapLineItem
 	layoutScrollStack   []layoutScrollCtx
 	layoutDeferBypass   bool
@@ -542,7 +542,7 @@ func (v *View) setColdTextOpts(n *hotNode, ct *coldText, o TextOpts) bool {
 func (v *View) getChunkMemo(id NodeID) (chunkCommitMemo, bool) {
 	if int(id) < len(v.chunkMemoIdx) {
 		if slot := v.chunkMemoIdx[id]; slot != 0 {
-			return v.chunkMemos[slot], true
+			return *v.chunkMemos.at(int(slot)), true
 		}
 	}
 	return chunkCommitMemo{}, false
@@ -563,7 +563,7 @@ func (v *View) setChunkMemo(id NodeID, m chunkCommitMemo) {
 		}
 	}
 	if slot := v.chunkMemoIdx[id]; slot != 0 {
-		v.chunkMemos[slot] = m
+		*v.chunkMemos.at(int(slot)) = m
 		return
 	}
 	var slot uint32
@@ -571,18 +571,18 @@ func (v *View) setChunkMemo(id NodeID, m chunkCommitMemo) {
 		slot = v.freeChunkMemos[n-1]
 		v.freeChunkMemos = v.freeChunkMemos[:n-1]
 	} else {
-		slot = uint32(len(v.chunkMemos))
-		v.chunkMemos = appendSlab(v.chunkMemos, chunkCommitMemo{})
+		slot = uint32(v.chunkMemos.len())
+		v.chunkMemos.push(chunkCommitMemo{})
 	}
 	v.chunkMemoIdx[id] = slot
-	v.chunkMemos[slot] = m
+	*v.chunkMemos.at(int(slot)) = m
 }
 
 func (v *View) delChunkMemo(id NodeID) {
 	if int(id) < len(v.chunkMemoIdx) {
 		if slot := v.chunkMemoIdx[id]; slot != 0 {
 			v.chunkMemoIdx[id] = 0
-			v.chunkMemos[slot] = chunkCommitMemo{}
+			*v.chunkMemos.at(int(slot)) = chunkCommitMemo{}
 			v.freeChunkMemos = append(v.freeChunkMemos, slot)
 		}
 	}
@@ -652,48 +652,48 @@ func newViewCore(rt *engine.Runtime, root func(*Ctx), opts ViewOptions) *View {
 		rootFn:             root,
 		opts:               opts,
 		baseTime:           time.Now(),
-		nodes:              make([]hotNode, 1, 64),
-		nodeGen:            make([]uint32, 1, 64),
-		scopes:             make([]scopeSlot, 2, 16),
-		coldLayouts:        make([]coldLayout, 1, 16),
-		coldMeasureCaches:  make([]coldMeasureCache, 1, 8),
-		coldLayoutExtras:   make([]coldLayoutExtra, 1, 8),
+		nodes:              newPagedSlab[hotNode](1, 64),
+		nodeGen:            newPagedSlab[uint32](1, 64),
+		scopes:             newPagedSlab[scopeSlot](2, 16),
+		coldLayouts:        newPagedSlab[coldLayout](1, 16),
+		coldMeasureCaches:  newPagedSlab[coldMeasureCache](1, 8),
+		coldLayoutExtras:   newPagedSlab[coldLayoutExtra](1, 8),
 		coldGrids:          make([]coldGrid, 1, 4),
 		coldAnchors:        make([]coldAnchor, 1, 4),
 		coldAnchorRefs:     make([]*Ref, 1, 4),
 		coldScrolls:        make([]coldScroll, 1, 4),
 		coldStickies:       make([]coldSticky, 1, 4),
 		flowIndices:        make([]nodeFlowIndex, 1, 4),
-		nodeHooks:          make([]nodeHook, 1, 4),
+		nodeHooks:          newPagedSlab[nodeHook](1, 4),
 		drawNodes:          make([]nodeDraw, 1),
 		rtAnchors:          make([]nodeSurfaceAnchor, 1),
-		interacts:          make([]nodeInteract, 1, 8),
+		interacts:          newPagedSlab[nodeInteract](1, 8),
 		accessNodes:        make([]nodeAccess, 1, 4),
 		dragSources:        make([]DragSource, 1, 2),
 		dropTargets:        make([]DropTarget, 1, 2),
 		portalConfigs:      make([]PortalOpts, 1, 2),
 		textInputs:         make([]TextInputOpts, 1, 2),
-		coldPaints:         make([]coldPaint, 1, 16),
+		coldPaints:         newPagedSlab[coldPaint](1, 16),
 		brushSlots:         make([]nodeBrushSlot, 1, 8),
-		coldStatePaints:    make([]coldStatePaint, 1, 8),
+		coldStatePaints:    newPagedSlab[coldStatePaint](1, 8),
 		coldStateExtras:    make([]coldStateExtra, 1, 4),
-		coldBorders:        make([]coldBorder, 1, 8),
-		coldShadows:        make([]coldShadow, 1, 8),
+		coldBorders:        newPagedSlab[coldBorder](1, 8),
+		coldShadows:        newPagedSlab[coldShadow](1, 8),
 		coldBlurs:          make([]coldBlur, 1, 4),
 		coldFilters:        make([]coldFilter, 1, 8),
 		coldCustomEffects:  make([]coldCustomEffect, 1, 4),
-		coldLayers:         make([]coldLayer, 1, 16),
+		coldLayers:         newPagedSlab[coldLayer](1, 16),
 		coldLayerLinks:     make([]coldLayerLinks, 1, 8),
 		coldTransforms3D:   make([]coldTransform3D, 1, 4),
 		coldTransitions:    make([]coldTransition, 1, 8),
 		sharedSlots:        make([]sharedElementSlot, 1, 8),
-		coldTexts:          make([]coldText, 1, 16),
-		coldTextExtras:     make([]coldTextExtra, 1, 8),
+		coldTexts:          newPagedSlab[coldText](1, 16),
+		coldTextExtras:     newPagedSlab[coldTextExtra](1, 8),
 		textStyles:         make([]textStyleEntry, 1, 16),
 		textStyleIndex:     make(map[textStyleEntry]uint32, 16),
 		colorBinds:         make([]colorBindingRes, 1, 16),
 		chunkMemoIdx:       make([]uint32, 1, 64),
-		chunkMemos:         make([]chunkCommitMemo, 1, 16),
+		chunkMemos:         newPagedSlab[chunkCommitMemo](1, 16),
 		tokenMap:           make(map[*State[Color]]uint32, 8),
 		sharedTokens:       make([]sharedTokenSlot, 1, 8),
 		scalarMap:          make(map[*State[float32]]uint32, 8),
@@ -731,10 +731,10 @@ func (v *View) notifyResizeScopes(s *engine.Surface, scopes *[]ScopeID, check fu
 	}
 	write := 0
 	for _, scID := range *scopes {
-		if scID == 0 || int(scID) >= len(v.scopes) {
+		if scID == 0 || int(scID) >= v.scopes.len() {
 			continue
 		}
-		ss := &v.scopes[scID]
+		ss := v.scopes.at(int(scID))
 		if !ss.alive || !check(ss) {
 			continue
 		}
@@ -786,8 +786,8 @@ func (v *View) onEnvChanged(s *engine.Surface, env input.Env, mask input.EnvMask
 	if ts := v.textScale(); ts != v.lastTextScale {
 		v.lastTextScale = ts
 		v.fullLayoutNeeded = true
-		for i := 1; i < len(v.coldTexts); i++ {
-			if ct := &v.coldTexts[i]; ct.gen != 0 && ct.node != 0 {
+		for i := 1; i < v.coldTexts.len(); i++ {
+			if ct := v.coldTexts.at(int(i)); ct.gen != 0 && ct.node != 0 {
 				ct.invalidate()
 			}
 		}
@@ -1044,7 +1044,7 @@ func (v *View) onSurfaceDetach(_ *engine.Surface) {
 		v.freeSubtree(v.rootNode)
 		v.rootNode = 0
 	}
-	if len(v.scopes) > 1 && v.scopes[1].alive {
+	if v.scopes.len() > 1 && v.scopes.at(1).alive {
 		v.freeScope(1)
 	}
 	if v.surf != nil && v.hitOwner != 0 {
@@ -1121,8 +1121,7 @@ func (v *View) onSurfaceDetach(_ *engine.Surface) {
 	clear(v.textStyleIndex)
 	clear(v.chunkMemoIdx)
 	v.chunkMemoIdx = v.chunkMemoIdx[:1]
-	clear(v.chunkMemos)
-	v.chunkMemos = v.chunkMemos[:1]
+	v.chunkMemos.trim(1, 16, true)
 	v.freeChunkMemos = v.freeChunkMemos[:0]
 	v.hitRegionOrder = 0
 	v.hitOrderDirty = false
@@ -1164,8 +1163,8 @@ func (c *Ctx) Viewport() geom.RectF {
 	if c == nil || c.v == nil || c.v.surf == nil {
 		return geom.RectF{}
 	}
-	if c.curScope != 0 && int(c.curScope) < len(c.v.scopes) {
-		ss := &c.v.scopes[c.curScope]
+	if c.curScope != 0 && int(c.curScope) < c.v.scopes.len() {
+		ss := c.v.scopes.at(int(c.curScope))
 		if ss.alive && !ss.readsViewport {
 			ss.readsViewport = true
 			c.v.viewportScopes = appendUniqueScopeID(c.v.viewportScopes, c.curScope)
@@ -1180,8 +1179,8 @@ func (c *Ctx) Scale() float32 {
 	if c == nil || c.v == nil || c.v.surf == nil {
 		return 1
 	}
-	if c.curScope != 0 && int(c.curScope) < len(c.v.scopes) {
-		ss := &c.v.scopes[c.curScope]
+	if c.curScope != 0 && int(c.curScope) < c.v.scopes.len() {
+		ss := c.v.scopes.at(int(c.curScope))
 		if ss.alive && !ss.readsScale {
 			ss.readsScale = true
 			c.v.scaleScopes = appendUniqueScopeID(c.v.scaleScopes, c.curScope)
@@ -1400,15 +1399,15 @@ func (c *Ctx) lookupContextEntry(keyID uint32) (contextEntry, bool) {
 }
 
 func (c *Ctx) recordContextRead(keyID uint32) {
-	if c == nil || c.v == nil || keyID == 0 || c.curScope == 0 || int(c.curScope) >= len(c.v.scopes) {
+	if c == nil || c.v == nil || keyID == 0 || c.curScope == 0 || int(c.curScope) >= c.v.scopes.len() {
 		return
 	}
-	ss := &c.v.scopes[c.curScope]
+	ss := c.v.scopes.at(int(c.curScope))
 	if !containsUint32(ss.ctxReads, keyID) {
 		ss.ctxReads = append(ss.ctxReads, keyID)
 	}
-	for pid := ss.parent; pid != 0 && int(pid) < len(c.v.scopes); {
-		pss := &c.v.scopes[pid]
+	for pid := ss.parent; pid != 0 && int(pid) < c.v.scopes.len(); {
+		pss := c.v.scopes.at(int(pid))
 		if !containsUint32(pss.ctxSubtreeReads, keyID) {
 			pss.ctxSubtreeReads = append(pss.ctxSubtreeReads, keyID)
 		}
@@ -1490,7 +1489,7 @@ func resolveMotionSlot(c *Ctx, ss *scopeSlot, nk NodeKey, kind motion.TrackKind,
 }
 
 func (c *Ctx) acquireSpring(initial, target float32, spec motion.SpringSpec) *motionSlot {
-	ss := &c.v.scopes[c.curScope]
+	ss := c.v.scopes.at(int(c.curScope))
 	nk, idx := resolveMotionSlot(c, ss, c.consumeSlotKey(2), motion.TrackSpring, false, 3)
 	mot := c.v.surf.Motion()
 	l1 := c.v.surf.LockL1()
@@ -1523,7 +1522,7 @@ func (c *Ctx) acquireScopeSpring(initial, target float32, snap bool, spec motion
 	if spec.Instant {
 		snap = true
 	}
-	ss := &c.v.scopes[c.curScope]
+	ss := c.v.scopes.at(int(c.curScope))
 	nk := c.consumeSlotKey(2)
 	existing := findMotionSlot(ss, nk, motion.TrackSpring)
 	allowReuse := existing >= 0 && (snap || ss.motions[existing].snapped)
@@ -1593,7 +1592,7 @@ func appendUniqueScopeID(dst []ScopeID, id ScopeID) []ScopeID {
 }
 
 func (c *Ctx) acquireTransition(initial, target float32, spec motion.TransitionSpec) *motionSlot {
-	ss := &c.v.scopes[c.curScope]
+	ss := c.v.scopes.at(int(c.curScope))
 	nk, idx := resolveMotionSlot(c, ss, c.consumeSlotKey(2), motion.TrackTransition, false, 3)
 	mot := c.v.surf.Motion()
 	l1 := c.v.surf.LockL1()
@@ -1623,7 +1622,7 @@ func (c *Ctx) acquireTransition(initial, target float32, spec motion.TransitionS
 }
 
 func (c *Ctx) acquireTween(active bool, from, to float32, spec motion.TweenSpec, resetKey uint64) *motionSlot {
-	ss := &c.v.scopes[c.curScope]
+	ss := c.v.scopes.at(int(c.curScope))
 	nk, idx := resolveMotionSlot(c, ss, c.consumeSlotKey(2), motion.TrackTween, false, 3)
 	mot := c.v.surf.Motion()
 	l1 := c.v.surf.LockL1()

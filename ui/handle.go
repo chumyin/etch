@@ -67,7 +67,7 @@ func Custom(c *Ctx, l CustomLayout) Handle { return Box(c).customLayout(l) }
 func Spacer(c *Ctx) Handle {
 	h := newHandle(c, nodeSpacer)
 	if h.id != 0 {
-		n := &h.c.v.nodes[h.id]
+		n := h.c.v.nodes.at(int(h.id))
 		n.setSizeAt(0, Fill)
 		n.setSizeAt(1, Fill)
 	}
@@ -90,7 +90,7 @@ func Text(c *Ctx, s string, styles ...TextStyle) Handle {
 	if c != nil && (c.hasEnvTextStyle || c.envTextStyleState != nil) {
 		style = mergeTextStyleOver(c.effectiveEnvTextStyle(true), style)
 	}
-	n := &v.nodes[h.id]
+	n := v.nodes.at(int(h.id))
 	ct := v.allocColdText(n)
 	ct.node = h.id
 	if !reused {
@@ -170,7 +170,7 @@ func TextState(c *Ctx, st *State[string], styles ...TextStyle) Handle {
 	if c != nil && (c.hasEnvTextStyle || c.envTextStyleState != nil) {
 		style = mergeTextStyleOver(c.effectiveEnvTextStyle(true), style)
 	}
-	n := &v.nodes[h.id]
+	n := v.nodes.at(int(h.id))
 	ct := v.allocColdText(n)
 	ct.node = h.id
 	txt := st.Peek()
@@ -250,7 +250,7 @@ func TextSource(c *Ctx, src *text.Source, styles ...TextStyle) Handle {
 	if c != nil && (c.hasEnvTextStyle || c.envTextStyleState != nil) {
 		style = mergeTextStyleOver(c.effectiveEnvTextStyle(true), style)
 	}
-	n := &v.nodes[h.id]
+	n := v.nodes.at(int(h.id))
 	ct := v.allocColdText(n)
 	ct.node = h.id
 	var ver uint64
@@ -322,7 +322,7 @@ func TextSource(c *Ctx, src *text.Source, styles ...TextStyle) Handle {
 
 func (h Handle) Size(w, hSize Size) Handle {
 	if h.id != 0 {
-		n := &h.c.v.nodes[h.id]
+		n := h.c.v.nodes.at(int(h.id))
 		n.setSizeAt(0, w)
 		n.setSizeAt(1, hSize)
 	}
@@ -336,14 +336,14 @@ func (h Handle) Fill() Handle {
 
 func (h Handle) W(w Size) Handle {
 	if h.id != 0 {
-		h.c.v.nodes[h.id].setSizeAt(0, w)
+		h.c.v.nodes.at(int(h.id)).setSizeAt(0, w)
 	}
 	return h
 }
 
 func (h Handle) H(hSize Size) Handle {
 	if h.id != 0 {
-		h.c.v.nodes[h.id].setSizeAt(1, hSize)
+		h.c.v.nodes.at(int(h.id)).setSizeAt(1, hSize)
 	}
 	return h
 }
@@ -351,14 +351,14 @@ func (h Handle) H(hSize Size) Handle {
 func (h Handle) Pad(edge Edge) Handle {
 	if h.id != 0 {
 		v := h.c.v
-		n := &v.nodes[h.id]
+		n := v.nodes.at(int(h.id))
 		if edge == (Edge{}) && n.coldLayout == 0 {
 			return h
 		}
 		cl := v.allocColdLayout(n)
 		cl.pad = edge
 		if cl.extraIdx != 0 {
-			v.coldLayoutExtras[cl.extraIdx].flags &^= extraFlagLogicalPad
+			v.coldLayoutExtras.at(int(cl.extraIdx)).flags &^= extraFlagLogicalPad
 		}
 	}
 	return h
@@ -369,7 +369,7 @@ func (h Handle) Pad(edge Edge) Handle {
 func (h Handle) PadLogical(edge Edge) Handle {
 	if h.id != 0 {
 		v := h.c.v
-		cl := v.allocColdLayout(&v.nodes[h.id])
+		cl := v.allocColdLayout(v.nodes.at(int(h.id)))
 		cl.pad = edge
 		v.allocColdLayoutExtra(cl).flags |= extraFlagLogicalPad
 	}
@@ -380,7 +380,7 @@ func (h Handle) PadLogical(edge Edge) Handle {
 func (h Handle) PadStart(dp float32) Handle {
 	if h.id != 0 {
 		v := h.c.v
-		cl := v.allocColdLayout(&v.nodes[h.id])
+		cl := v.allocColdLayout(v.nodes.at(int(h.id)))
 		cl.pad.Left = dp
 		v.allocColdLayoutExtra(cl).flags |= extraFlagLogicalPad
 	}
@@ -391,7 +391,7 @@ func (h Handle) PadStart(dp float32) Handle {
 func (h Handle) PadEnd(dp float32) Handle {
 	if h.id != 0 {
 		v := h.c.v
-		cl := v.allocColdLayout(&v.nodes[h.id])
+		cl := v.allocColdLayout(v.nodes.at(int(h.id)))
 		cl.pad.Right = dp
 		v.allocColdLayoutExtra(cl).flags |= extraFlagLogicalPad
 	}
@@ -407,7 +407,7 @@ func (h Handle) PadTRBL(t, r, b, l float32) Handle { return h.Pad(PadTRBL(t, r, 
 func (h Handle) Gap(dp float32) Handle {
 	if h.id != 0 {
 		v := h.c.v
-		n := &v.nodes[h.id]
+		n := v.nodes.at(int(h.id))
 		if dp == 0 && n.coldLayout == 0 {
 			return h
 		}
@@ -419,7 +419,7 @@ func (h Handle) Gap(dp float32) Handle {
 func (h Handle) RowColGap(rowGap, colGap float32) Handle {
 	if h.id != 0 {
 		v := h.c.v
-		n := &v.nodes[h.id]
+		n := v.nodes.at(int(h.id))
 		if rowGap == 0 && colGap == 0 && n.coldLayout == 0 {
 			return h
 		}
@@ -431,7 +431,7 @@ func (h Handle) RowColGap(rowGap, colGap float32) Handle {
 func (h Handle) Align(main, cross Align) Handle {
 	if h.id != 0 {
 		v := h.c.v
-		n := &v.nodes[h.id]
+		n := v.nodes.at(int(h.id))
 		n.setAlign(main, cross)
 		if n.kind == nodeGrid {
 			g := v.allocColdGrid(v.allocColdLayout(n))
@@ -450,7 +450,7 @@ func (h Handle) Center() Handle {
 func (h Handle) Cross(cross Align) Handle {
 	if h.id != 0 {
 		v := h.c.v
-		n := &v.nodes[h.id]
+		n := v.nodes.at(int(h.id))
 		n.setAlign(n.mainAlign(), cross)
 		if n.kind == nodeGrid {
 			g := v.allocColdGrid(v.allocColdLayout(n))
@@ -467,8 +467,8 @@ func isZeroMinSize(s Size) bool {
 func (h Handle) MinSize(w, hSize Size) Handle {
 	if h.id != 0 {
 		v := h.c.v
-		n := &v.nodes[h.id]
-		if isZeroMinSize(w) && isZeroMinSize(hSize) && (n.coldLayout == 0 || v.coldLayouts[n.coldLayout].extraIdx == 0) {
+		n := v.nodes.at(int(h.id))
+		if isZeroMinSize(w) && isZeroMinSize(hSize) && (n.coldLayout == 0 || v.coldLayouts.at(int(n.coldLayout)).extraIdx == 0) {
 			return h
 		}
 		ex := v.allocColdLayoutExtra(v.allocColdLayout(n))
@@ -480,8 +480,8 @@ func (h Handle) MinSize(w, hSize Size) Handle {
 func (h Handle) MinW(w Size) Handle {
 	if h.id != 0 {
 		v := h.c.v
-		n := &v.nodes[h.id]
-		if isZeroMinSize(w) && (n.coldLayout == 0 || v.coldLayouts[n.coldLayout].extraIdx == 0) {
+		n := v.nodes.at(int(h.id))
+		if isZeroMinSize(w) && (n.coldLayout == 0 || v.coldLayouts.at(int(n.coldLayout)).extraIdx == 0) {
 			return h
 		}
 		v.allocColdLayoutExtra(v.allocColdLayout(n)).minW = w
@@ -492,8 +492,8 @@ func (h Handle) MinW(w Size) Handle {
 func (h Handle) MinH(hSize Size) Handle {
 	if h.id != 0 {
 		v := h.c.v
-		n := &v.nodes[h.id]
-		if isZeroMinSize(hSize) && (n.coldLayout == 0 || v.coldLayouts[n.coldLayout].extraIdx == 0) {
+		n := v.nodes.at(int(h.id))
+		if isZeroMinSize(hSize) && (n.coldLayout == 0 || v.coldLayouts.at(int(n.coldLayout)).extraIdx == 0) {
 			return h
 		}
 		v.allocColdLayoutExtra(v.allocColdLayout(n)).minH = hSize
@@ -504,8 +504,8 @@ func (h Handle) MinH(hSize Size) Handle {
 func (h Handle) MaxSize(w, hSize Size) Handle {
 	if h.id != 0 {
 		v := h.c.v
-		n := &v.nodes[h.id]
-		if w.Kind == SizeAuto && hSize.Kind == SizeAuto && (n.coldLayout == 0 || v.coldLayouts[n.coldLayout].extraIdx == 0) {
+		n := v.nodes.at(int(h.id))
+		if w.Kind == SizeAuto && hSize.Kind == SizeAuto && (n.coldLayout == 0 || v.coldLayouts.at(int(n.coldLayout)).extraIdx == 0) {
 			return h
 		}
 		ex := v.allocColdLayoutExtra(v.allocColdLayout(n))
@@ -517,8 +517,8 @@ func (h Handle) MaxSize(w, hSize Size) Handle {
 func (h Handle) MaxW(w Size) Handle {
 	if h.id != 0 {
 		v := h.c.v
-		n := &v.nodes[h.id]
-		if w.Kind == SizeAuto && (n.coldLayout == 0 || v.coldLayouts[n.coldLayout].extraIdx == 0) {
+		n := v.nodes.at(int(h.id))
+		if w.Kind == SizeAuto && (n.coldLayout == 0 || v.coldLayouts.at(int(n.coldLayout)).extraIdx == 0) {
 			return h
 		}
 		v.allocColdLayoutExtra(v.allocColdLayout(n)).maxW = w
@@ -529,8 +529,8 @@ func (h Handle) MaxW(w Size) Handle {
 func (h Handle) MaxH(hSize Size) Handle {
 	if h.id != 0 {
 		v := h.c.v
-		n := &v.nodes[h.id]
-		if hSize.Kind == SizeAuto && (n.coldLayout == 0 || v.coldLayouts[n.coldLayout].extraIdx == 0) {
+		n := v.nodes.at(int(h.id))
+		if hSize.Kind == SizeAuto && (n.coldLayout == 0 || v.coldLayouts.at(int(n.coldLayout)).extraIdx == 0) {
 			return h
 		}
 		v.allocColdLayoutExtra(v.allocColdLayout(n)).maxH = hSize
@@ -541,7 +541,7 @@ func (h Handle) MaxH(hSize Size) Handle {
 func (h Handle) Aspect(ratio float32) Handle {
 	if h.id != 0 {
 		v := h.c.v
-		v.allocColdLayoutExtra(v.allocColdLayout(&v.nodes[h.id])).aspect = ratio
+		v.allocColdLayoutExtra(v.allocColdLayout(v.nodes.at(int(h.id)))).aspect = ratio
 	}
 	return h
 }
@@ -549,12 +549,12 @@ func (h Handle) Aspect(ratio float32) Handle {
 func (h Handle) Shrink(weight float32) Handle {
 	if h.id != 0 {
 		v := h.c.v
-		n := &v.nodes[h.id]
+		n := v.nodes.at(int(h.id))
 		w := max(weight, 0)
 		if w == 1 {
 			n.sizeKinds = (n.sizeKinds | sizeFlagShrink1) &^ sizeFlagHasExtraShrink
-			if n.coldLayout != 0 && v.coldLayouts[n.coldLayout].extraIdx != 0 {
-				ex := &v.coldLayoutExtras[v.coldLayouts[n.coldLayout].extraIdx]
+			if n.coldLayout != 0 && v.coldLayouts.at(int(n.coldLayout)).extraIdx != 0 {
+				ex := v.coldLayoutExtras.at(int(v.coldLayouts.at(int(n.coldLayout)).extraIdx))
 				ex.flags &^= extraFlagShrink
 				ex.shrink = 0
 			}
@@ -562,8 +562,8 @@ func (h Handle) Shrink(weight float32) Handle {
 		}
 		if w == 0 {
 			n.sizeKinds |= sizeFlagShrinkExplicit0
-			if n.coldLayout != 0 && v.coldLayouts[n.coldLayout].extraIdx != 0 {
-				ex := &v.coldLayoutExtras[v.coldLayouts[n.coldLayout].extraIdx]
+			if n.coldLayout != 0 && v.coldLayouts.at(int(n.coldLayout)).extraIdx != 0 {
+				ex := v.coldLayoutExtras.at(int(v.coldLayouts.at(int(n.coldLayout)).extraIdx))
 				ex.flags &^= extraFlagShrink
 				ex.shrink = 0
 			}
@@ -580,7 +580,7 @@ func (h Handle) Shrink(weight float32) Handle {
 func (h Handle) Justify(main Align) Handle {
 	if h.id != 0 {
 		v := h.c.v
-		n := &v.nodes[h.id]
+		n := v.nodes.at(int(h.id))
 		n.setAlign(main, n.crossAlign())
 		if n.kind == nodeGrid {
 			g := v.allocColdGrid(v.allocColdLayout(n))
@@ -592,7 +592,7 @@ func (h Handle) Justify(main Align) Handle {
 
 func (h Handle) AlignSelf(a Align) Handle {
 	if h.id != 0 {
-		h.c.v.nodes[h.id].setAlignSelf(a)
+		h.c.v.nodes.at(int(h.id)).setAlignSelf(a)
 	}
 	return h
 }
@@ -600,7 +600,7 @@ func (h Handle) AlignSelf(a Align) Handle {
 func (h Handle) AlignContent(a Align) Handle {
 	if h.id != 0 {
 		v := h.c.v
-		v.allocColdLayoutExtra(v.allocColdLayout(&v.nodes[h.id])).alignContent = a
+		v.allocColdLayoutExtra(v.allocColdLayout(v.nodes.at(int(h.id)))).alignContent = a
 	}
 	return h
 }
@@ -608,7 +608,7 @@ func (h Handle) AlignContent(a Align) Handle {
 func (h Handle) GridCols(tracks ...Track) Handle {
 	if h.id != 0 {
 		v := h.c.v
-		n := &v.nodes[h.id]
+		n := v.nodes.at(int(h.id))
 		g := v.allocColdGrid(v.allocColdLayout(n))
 		if v.setGridTracks(&g.colOff, &g.colLen, &g.colCap, tracks) {
 			v.markNodeDirty(h.id, nodeDirtyLayout|nodeDirtyCommit)
@@ -620,7 +620,7 @@ func (h Handle) GridCols(tracks ...Track) Handle {
 func (h Handle) GridRows(tracks ...Track) Handle {
 	if h.id != 0 {
 		v := h.c.v
-		n := &v.nodes[h.id]
+		n := v.nodes.at(int(h.id))
 		g := v.allocColdGrid(v.allocColdLayout(n))
 		if v.setGridTracks(&g.rowOff, &g.rowLen, &g.rowCap, tracks) {
 			v.markNodeDirty(h.id, nodeDirtyLayout|nodeDirtyCommit)
@@ -632,7 +632,7 @@ func (h Handle) GridRows(tracks ...Track) Handle {
 func (h Handle) GridAutoRows(t Track) Handle {
 	if h.id != 0 {
 		v := h.c.v
-		g := v.allocColdGrid(v.allocColdLayout(&v.nodes[h.id]))
+		g := v.allocColdGrid(v.allocColdLayout(v.nodes.at(int(h.id))))
 		if g.autoRow != t {
 			g.autoRow = t
 			v.markNodeDirty(h.id, nodeDirtyLayout|nodeDirtyCommit)
@@ -644,7 +644,7 @@ func (h Handle) GridAutoRows(t Track) Handle {
 func (h Handle) GridAutoCols(t Track) Handle {
 	if h.id != 0 {
 		v := h.c.v
-		g := v.allocColdGrid(v.allocColdLayout(&v.nodes[h.id]))
+		g := v.allocColdGrid(v.allocColdLayout(v.nodes.at(int(h.id))))
 		if g.autoCol != t {
 			g.autoCol = t
 			v.markNodeDirty(h.id, nodeDirtyLayout|nodeDirtyCommit)
@@ -656,7 +656,7 @@ func (h Handle) GridAutoCols(t Track) Handle {
 func (h Handle) GridAutoFlow(f GridAutoFlow) Handle {
 	if h.id != 0 {
 		v := h.c.v
-		g := v.allocColdGrid(v.allocColdLayout(&v.nodes[h.id]))
+		g := v.allocColdGrid(v.allocColdLayout(v.nodes.at(int(h.id))))
 		if g.flow != f {
 			g.flow = f
 			v.markNodeDirty(h.id, nodeDirtyLayout|nodeDirtyCommit)
@@ -670,7 +670,7 @@ func (h Handle) GridAutoFlow(f GridAutoFlow) Handle {
 func (h Handle) GridPlacement(colStart, rowStart, colSpan, rowSpan int) Handle {
 	if h.id != 0 {
 		v := h.c.v
-		ex := v.allocColdLayoutExtra(v.allocColdLayout(&v.nodes[h.id]))
+		ex := v.allocColdLayoutExtra(v.allocColdLayout(v.nodes.at(int(h.id))))
 		var cs, rs, cw, rh uint16
 		if colStart > 0 {
 			cs = uint16(min(colStart, math.MaxUint16))
@@ -699,7 +699,7 @@ func (h Handle) GridPlacement(colStart, rowStart, colSpan, rowSpan int) Handle {
 func (h Handle) Span(cols, rows int) Handle {
 	if h.id != 0 {
 		v := h.c.v
-		ex := v.allocColdLayoutExtra(v.allocColdLayout(&v.nodes[h.id]))
+		ex := v.allocColdLayoutExtra(v.allocColdLayout(v.nodes.at(int(h.id))))
 		cw := uint16(1)
 		if cols > 0 {
 			cw = uint16(min(cols, math.MaxUint16))
@@ -718,7 +718,7 @@ func (h Handle) Span(cols, rows int) Handle {
 
 func (h Handle) hidden() Handle {
 	if h.id != 0 {
-		h.c.v.nodes[h.id].flags |= nodeFlagHidden
+		h.c.v.nodes.at(int(h.id)).flags |= nodeFlagHidden
 	}
 	return h
 }
@@ -726,21 +726,21 @@ func (h Handle) hidden() Handle {
 // Collapsed collapses this node so it occupies no layout space and does not paint.
 func (h Handle) Collapsed() Handle {
 	if h.id != 0 {
-		h.c.v.nodes[h.id].flags |= nodeFlagCollapsed
+		h.c.v.nodes.at(int(h.id)).flags |= nodeFlagCollapsed
 	}
 	return h
 }
 
 func (h Handle) Dir(d Dir) Handle {
 	if h.id != 0 {
-		h.c.v.nodes[h.id].setDir(d)
+		h.c.v.nodes.at(int(h.id)).setDir(d)
 	}
 	return h
 }
 
 func (h Handle) RelayoutBoundary() Handle {
 	if h.id != 0 {
-		h.c.v.nodes[h.id].flags |= nodeFlagRelayoutBound
+		h.c.v.nodes.at(int(h.id)).flags |= nodeFlagRelayoutBound
 	}
 	return h
 }
@@ -748,7 +748,7 @@ func (h Handle) RelayoutBoundary() Handle {
 func (h Handle) TextOpts(o TextOpts) Handle {
 	if h.id != 0 {
 		v := h.c.v
-		n := &v.nodes[h.id]
+		n := v.nodes.at(int(h.id))
 		if n.kind == nodeText {
 			ct := v.allocColdText(n)
 			if v.setColdTextOpts(n, ct, o) {
@@ -763,7 +763,7 @@ func (h Handle) TextOpts(o TextOpts) Handle {
 func (h Handle) MaxLines(n int) Handle {
 	if h.id != 0 {
 		v := h.c.v
-		nd := &v.nodes[h.id]
+		nd := v.nodes.at(int(h.id))
 		if nd.kind == nodeText {
 			ct := v.allocColdText(nd)
 			opts := v.textStyleEntry(ct).opts
@@ -781,7 +781,7 @@ func (h Handle) MaxLines(n int) Handle {
 func (h Handle) Truncate(mode TruncateMode) Handle {
 	if h.id != 0 {
 		v := h.c.v
-		nd := &v.nodes[h.id]
+		nd := v.nodes.at(int(h.id))
 		if nd.kind == nodeText {
 			ct := v.allocColdText(nd)
 			opts := v.textStyleEntry(ct).opts
@@ -800,7 +800,7 @@ func (h Handle) Truncate(mode TruncateMode) Handle {
 func (h Handle) NoWrap() Handle {
 	if h.id != 0 {
 		v := h.c.v
-		nd := &v.nodes[h.id]
+		nd := v.nodes.at(int(h.id))
 		if nd.kind == nodeText {
 			ct := v.allocColdText(nd)
 			opts := v.textStyleEntry(ct).opts
@@ -821,7 +821,7 @@ func (h Handle) NoWrap() Handle {
 func (h Handle) Ellipsis() Handle {
 	if h.id != 0 {
 		v := h.c.v
-		nd := &v.nodes[h.id]
+		nd := v.nodes.at(int(h.id))
 		if nd.kind == nodeText {
 			ct := v.allocColdText(nd)
 			opts := v.textStyleEntry(ct).opts
@@ -841,7 +841,7 @@ func (h Handle) Ellipsis() Handle {
 func (h Handle) TextAlign(a TextAlign) Handle {
 	if h.id != 0 {
 		v := h.c.v
-		nd := &v.nodes[h.id]
+		nd := v.nodes.at(int(h.id))
 		if nd.kind == nodeText {
 			ct := v.allocColdText(nd)
 			opts := v.textStyleEntry(ct).opts
@@ -859,7 +859,7 @@ func (h Handle) TextAlign(a TextAlign) Handle {
 func (h Handle) Pos(x, y float32) Handle {
 	if h.id != 0 {
 		v := h.c.v
-		n := &v.nodes[h.id]
+		n := v.nodes.at(int(h.id))
 		n.flags |= nodeFlagExplicitPos
 		cl := v.allocColdLayout(n)
 		cl.posX, cl.posY = x, y
@@ -870,7 +870,7 @@ func (h Handle) Pos(x, y float32) Handle {
 // Float removes the node from its parent's normal flow and gap calculation.
 func (h Handle) Float() Handle {
 	if h.id != 0 {
-		h.c.v.nodes[h.id].flags |= nodeFlagFloat
+		h.c.v.nodes.at(int(h.id)).flags |= nodeFlagFloat
 	}
 	return h
 }
@@ -879,7 +879,7 @@ func (h Handle) Float() Handle {
 func (h Handle) Inset(e Edge) Handle {
 	if h.id != 0 {
 		v := h.c.v
-		ex := v.allocColdLayoutExtra(v.allocColdLayout(&v.nodes[h.id]))
+		ex := v.allocColdLayoutExtra(v.allocColdLayout(v.nodes.at(int(h.id))))
 		ex.inset = e
 		ex.flags |= extraFlagInsetTop | extraFlagInsetRight | extraFlagInsetBottom | extraFlagInsetLeft
 	}
@@ -889,7 +889,7 @@ func (h Handle) Inset(e Edge) Handle {
 func (h Handle) InsetTop(dp float32) Handle {
 	if h.id != 0 {
 		v := h.c.v
-		ex := v.allocColdLayoutExtra(v.allocColdLayout(&v.nodes[h.id]))
+		ex := v.allocColdLayoutExtra(v.allocColdLayout(v.nodes.at(int(h.id))))
 		ex.inset.Top = dp
 		ex.flags |= extraFlagInsetTop
 	}
@@ -899,7 +899,7 @@ func (h Handle) InsetTop(dp float32) Handle {
 func (h Handle) InsetRight(dp float32) Handle {
 	if h.id != 0 {
 		v := h.c.v
-		ex := v.allocColdLayoutExtra(v.allocColdLayout(&v.nodes[h.id]))
+		ex := v.allocColdLayoutExtra(v.allocColdLayout(v.nodes.at(int(h.id))))
 		ex.inset.Right = dp
 		ex.flags |= extraFlagInsetRight
 	}
@@ -909,7 +909,7 @@ func (h Handle) InsetRight(dp float32) Handle {
 func (h Handle) InsetBottom(dp float32) Handle {
 	if h.id != 0 {
 		v := h.c.v
-		ex := v.allocColdLayoutExtra(v.allocColdLayout(&v.nodes[h.id]))
+		ex := v.allocColdLayoutExtra(v.allocColdLayout(v.nodes.at(int(h.id))))
 		ex.inset.Bottom = dp
 		ex.flags |= extraFlagInsetBottom
 	}
@@ -919,7 +919,7 @@ func (h Handle) InsetBottom(dp float32) Handle {
 func (h Handle) InsetLeft(dp float32) Handle {
 	if h.id != 0 {
 		v := h.c.v
-		ex := v.allocColdLayoutExtra(v.allocColdLayout(&v.nodes[h.id]))
+		ex := v.allocColdLayoutExtra(v.allocColdLayout(v.nodes.at(int(h.id))))
 		ex.inset.Left = dp
 		ex.flags |= extraFlagInsetLeft
 	}
@@ -936,7 +936,7 @@ func (h Handle) AnchorTo(target *Ref, opts ...AnchorOpts) Handle {
 			o = opts[0]
 		}
 		v := h.c.v
-		n := &v.nodes[h.id]
+		n := v.nodes.at(int(h.id))
 		n.flags |= nodeFlagFloat
 		cl := v.allocColdLayout(n)
 		anc := v.allocColdAnchor(cl)
@@ -962,11 +962,11 @@ func (h Handle) AnchorTo(target *Ref, opts ...AnchorOpts) Handle {
 func (h Handle) customLayout(l CustomLayout) Handle {
 	if h.id != 0 {
 		v := h.c.v
-		n := &v.nodes[h.id]
+		n := v.nodes.at(int(h.id))
 		if l == nil {
 			n.layoutFlags &^= layoutFlagCustom
-			if n.coldLayout != 0 && v.coldLayouts[n.coldLayout].hookIdx != 0 {
-				v.nodeHooks[v.coldLayouts[n.coldLayout].hookIdx].custom = nil
+			if n.coldLayout != 0 && v.coldLayouts.at(int(n.coldLayout)).hookIdx != 0 {
+				v.nodeHooks.at(int(v.coldLayouts.at(int(n.coldLayout)).hookIdx)).custom = nil
 			}
 			return h
 		}
@@ -986,11 +986,11 @@ func (h Handle) customLayout(l CustomLayout) Handle {
 func (h Handle) OnLayout(fn func(bounds, visible geom.RectF)) Handle {
 	if h.id != 0 {
 		v := h.c.v
-		n := &v.nodes[h.id]
+		n := v.nodes.at(int(h.id))
 		if fn == nil {
 			n.layoutFlags &^= layoutFlagOnLayout
-			if n.coldLayout != 0 && v.coldLayouts[n.coldLayout].hookIdx != 0 {
-				hk := &v.nodeHooks[v.coldLayouts[n.coldLayout].hookIdx]
+			if n.coldLayout != 0 && v.coldLayouts.at(int(n.coldLayout)).hookIdx != 0 {
+				hk := v.nodeHooks.at(int(v.coldLayouts.at(int(n.coldLayout)).hookIdx))
 				if hk.onLayout != nil {
 					removeNodeIDFromSlice(&v.onLayoutNodes, h.id)
 				}

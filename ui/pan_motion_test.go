@@ -166,7 +166,7 @@ func TestLayoutTransitionOptsSharedPosition(t *testing.T) {
 		t.Fatalf("expected 1 active LayoutTransitionOpts node, got %d", len(tv.View.activeTransitionNodes))
 	}
 	id := tv.View.activeTransitionNodes[0]
-	ct := &tv.View.coldTransitions[tv.View.coldLayouts[tv.View.nodes[id].coldLayout].transIdx]
+	ct := &tv.View.coldTransitions[tv.View.coldLayouts.at(int(tv.View.nodes.at(int(id)).coldLayout)).transIdx]
 	if !ct.trDX.IsValid() || ct.trSX.IsValid() || ct.trSY.IsValid() {
 		t.Fatalf("SharedPosition must translate without scale tracks: dx=%v sx=%v sy=%v", ct.trDX.IsValid(), ct.trSX.IsValid(), ct.trSY.IsValid())
 	}

@@ -187,7 +187,7 @@ func (v *View) syncTextInput() {
 			X: 0,
 			Y: 0,
 			W: 1,
-			H: max(14, float64(v.nodes[id].rect[3])),
+			H: max(14, float64(v.nodes.at(int(id)).rect[3])),
 		}
 	}
 	if !opts.CaretInWindow {

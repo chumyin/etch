@@ -292,11 +292,11 @@ func (v *View) releaseInteractRareSlabs(in *nodeInteract) {
 }
 
 func (v *View) allocNodeInteract(id NodeID) *nodeInteract {
-	n := &v.nodes[id]
+	n := v.nodes.at(int(id))
 	cl := v.allocColdLayout(n)
 	hk := v.allocNodeHook(id, cl)
 	if hk.interactIdx != 0 {
-		in := &v.interacts[hk.interactIdx]
+		in := v.interacts.at(int(hk.interactIdx))
 		in.node = id
 		return in
 	}
@@ -305,31 +305,31 @@ func (v *View) allocNodeInteract(id NodeID) *nodeInteract {
 		idx = v.freeInteracts[c-1]
 		v.freeInteracts = v.freeInteracts[:c-1]
 	} else {
-		idx = uint32(len(v.interacts))
-		v.interacts = appendSlab(v.interacts, nodeInteract{})
+		idx = uint32(v.interacts.len())
+		v.interacts.push(nodeInteract{})
 	}
-	v.interacts[idx] = nodeInteract{node: id}
+	*v.interacts.at(int(idx)) = nodeInteract{node: id}
 	hk.interactIdx = idx
-	return &v.interacts[idx]
+	return v.interacts.at(int(idx))
 }
 
 func (v *View) nodeInteractIf(id NodeID) *nodeInteract {
-	if id == 0 || int(id) >= len(v.nodes) {
+	if id == 0 || int(id) >= v.nodes.len() {
 		return nil
 	}
-	n := &v.nodes[id]
+	n := v.nodes.at(int(id))
 	if n.coldLayout == 0 {
 		return nil
 	}
-	hkIdx := v.coldLayouts[n.coldLayout].hookIdx
+	hkIdx := v.coldLayouts.at(int(n.coldLayout)).hookIdx
 	if hkIdx == 0 {
 		return nil
 	}
-	iIdx := v.nodeHooks[hkIdx].interactIdx
+	iIdx := v.nodeHooks.at(int(hkIdx)).interactIdx
 	if iIdx == 0 {
 		return nil
 	}
-	return &v.interacts[iIdx]
+	return v.interacts.at(int(iIdx))
 }
 
 func removeNodeIDFromSlice(dst *[]NodeID, id NodeID) {
@@ -352,7 +352,7 @@ func (v *View) resetNodeInteractOnReuse(hk *nodeHook) {
 	if hk.interactIdx == 0 {
 		return
 	}
-	in := &v.interacts[hk.interactIdx]
+	in := v.interacts.at(int(hk.interactIdx))
 	v.freeNodeAccess(in)
 	v.releaseInteractRareSlabs(in)
 	if in.hasDropTarget {
@@ -388,7 +388,7 @@ func (v *View) freeNodeInteract(hk *nodeHook) {
 		}
 	}
 	idx := hk.interactIdx
-	in := &v.interacts[idx]
+	in := v.interacts.at(int(idx))
 	v.onNodeFreedFocus(hk.node, in.focusTrap)
 	v.onNodeRemovedDrag(hk.node)
 	v.removeFromHoverChains(hk.node, false)

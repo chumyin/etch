@@ -34,7 +34,7 @@ func RichText(c *Ctx, spans ...TextSpan) Handle {
 		return h
 	}
 	v := h.c.v
-	n := &v.nodes[h.id]
+	n := v.nodes.at(int(h.id))
 	ct := v.allocColdText(n)
 	ct.node = h.id
 
@@ -262,14 +262,14 @@ func buildRichTextSpans(spans []TextSpan) (
 }
 
 func (v *View) dispatchRichTextSpanClick(id NodeID, ie *InputEvent) {
-	if id == 0 || int(id) >= len(v.nodes) {
+	if id == 0 || int(id) >= v.nodes.len() {
 		return
 	}
-	n := &v.nodes[id]
+	n := v.nodes.at(int(id))
 	if n.coldText == 0 {
 		return
 	}
-	ct := &v.coldTexts[n.coldText]
+	ct := v.coldTexts.at(int(n.coldText))
 	if ct.block == nil {
 		return
 	}
@@ -308,7 +308,7 @@ func (v *View) dispatchRichTextSpanClick(id NodeID, ie *InputEvent) {
 func (h Handle) TextStyle(s TextStyle) Handle {
 	if h.id != 0 {
 		v := h.c.v
-		nd := &v.nodes[h.id]
+		nd := v.nodes.at(int(h.id))
 		if nd.kind == nodeText {
 			if h.c != nil && (h.c.hasEnvTextStyle || h.c.envTextStyleState != nil) {
 				s = mergeTextStyleOver(h.c.effectiveEnvTextStyle(true), s)
@@ -330,7 +330,7 @@ func (h Handle) TextStyle(s TextStyle) Handle {
 func (h Handle) UpdateTextStyle(fn func(*TextStyle)) Handle {
 	if h.id != 0 && fn != nil {
 		v := h.c.v
-		nd := &v.nodes[h.id]
+		nd := v.nodes.at(int(h.id))
 		if nd.kind == nodeText {
 			ct := v.allocColdText(nd)
 			st := v.textStyleEntry(ct).style
@@ -348,7 +348,7 @@ func (h Handle) UpdateTextStyle(fn func(*TextStyle)) Handle {
 func (h Handle) FontSize(dp float32) Handle {
 	if h.id != 0 {
 		v := h.c.v
-		nd := &v.nodes[h.id]
+		nd := v.nodes.at(int(h.id))
 		if nd.kind == nodeText {
 			ct := v.allocColdText(nd)
 			st := v.textStyleEntry(ct).style
@@ -367,7 +367,7 @@ func (h Handle) FontSize(dp float32) Handle {
 func (h Handle) Weight(weight int) Handle {
 	if h.id != 0 {
 		v := h.c.v
-		nd := &v.nodes[h.id]
+		nd := v.nodes.at(int(h.id))
 		if nd.kind == nodeText {
 			ct := v.allocColdText(nd)
 			st := v.textStyleEntry(ct).style

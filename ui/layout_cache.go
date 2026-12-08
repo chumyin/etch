@@ -1,7 +1,7 @@
 package ui
 
 func (v *View) layoutAll() {
-	if v == nil || v.rootNode == 0 || !v.nodes[v.rootNode].isAlive() {
+	if v == nil || v.rootNode == 0 || !v.nodes.at(int(v.rootNode)).isAlive() {
 		return
 	}
 	vp := v.surf.DIPViewport()
@@ -17,7 +17,7 @@ func (v *View) layoutAll() {
 		v.layoutGen = 1
 	}
 
-	root := &v.nodes[v.rootNode]
+	root := v.nodes.at(int(v.rootNode))
 	rootRTL := v.surf != nil && v.surf.Env().RightToLeft
 	sameViewport := v.lastLayoutW == w && v.lastLayoutH == h
 	if sameViewport && !v.fullLayoutNeeded && root.dirty&(nodeDirtyBuild|nodeDirtyLayout) == 0 {
@@ -62,8 +62,8 @@ func (v *View) layoutAll() {
 
 func (v *View) clearDirtyBoundaries() {
 	for _, bid := range v.dirtyBoundaries {
-		if int(bid) < len(v.nodes) {
-			v.nodes[bid].dirty &^= nodeDirtyBoundary
+		if int(bid) < v.nodes.len() {
+			v.nodes.at(int(bid)).dirty &^= nodeDirtyBoundary
 		}
 	}
 	v.dirtyBoundaries = v.dirtyBoundaries[:0]
@@ -71,14 +71,14 @@ func (v *View) clearDirtyBoundaries() {
 
 func (v *View) propagateDirtyBoundariesUp() {
 	for _, bid := range v.dirtyBoundaries {
-		if bid == 0 || int(bid) >= len(v.nodes) || !v.nodes[bid].isAlive() {
+		if bid == 0 || int(bid) >= v.nodes.len() || !v.nodes.at(int(bid)).isAlive() {
 			continue
 		}
-		if v.nodes[bid].dirty&(nodeDirtyBuild|nodeDirtyLayout|nodeDirtySubtreeLayout) == 0 {
+		if v.nodes.at(int(bid)).dirty&(nodeDirtyBuild|nodeDirtyLayout|nodeDirtySubtreeLayout) == 0 {
 			continue
 		}
-		for p := v.nodes[bid].parent; p != 0 && int(p) < len(v.nodes); p = v.nodes[p].parent {
-			pn := &v.nodes[p]
+		for p := v.nodes.at(int(bid)).parent; p != 0 && int(p) < v.nodes.len(); p = v.nodes.at(int(p)).parent {
+			pn := v.nodes.at(int(p))
 			if !pn.isAlive() || pn.dirty&nodeDirtySubtreeLayout != 0 {
 				break
 			}
@@ -89,7 +89,7 @@ func (v *View) propagateDirtyBoundariesUp() {
 
 func (v *View) nodeDepth(id NodeID) int {
 	d := 0
-	for p := v.nodes[id].parent; p != 0 && int(p) < len(v.nodes); p = v.nodes[p].parent {
+	for p := v.nodes.at(int(id)).parent; p != 0 && int(p) < v.nodes.len(); p = v.nodes.at(int(p)).parent {
 		d++
 	}
 	return d
@@ -98,18 +98,18 @@ func (v *View) nodeDepth(id NodeID) int {
 func (v *View) pushAncestorLayoutScrollCtx(parent NodeID) bool {
 	var accX, accY float32
 	invalid := false
-	for p := parent; p != 0 && int(p) < len(v.nodes); p = v.nodes[p].parent {
-		pn := &v.nodes[p]
+	for p := parent; p != 0 && int(p) < v.nodes.len(); p = v.nodes.at(int(p)).parent {
+		pn := v.nodes.at(int(p))
 		if !pn.isAlive() || v.isPortalNode(p) {
 			return false
 		}
-		if pn.layoutFlags&layoutFlagScroll != 0 && pn.coldLayout != 0 && v.coldLayouts[pn.coldLayout].scrollIdx != 0 {
-			axes := v.coldScrolls[v.coldLayouts[pn.coldLayout].scrollIdx].axes
+		if pn.layoutFlags&layoutFlagScroll != 0 && pn.coldLayout != 0 && v.coldLayouts.at(int(pn.coldLayout)).scrollIdx != 0 {
+			axes := v.coldScrolls[v.coldLayouts.at(int(pn.coldLayout)).scrollIdx].axes
 			if axes == 0 {
 				return false
 			}
 			sx, sy := v.nodeScrollOffset(p)
-			cl := &v.coldLayouts[pn.coldLayout]
+			cl := v.coldLayouts.at(int(pn.coldLayout))
 			vpW, vpH := pn.rect[2], pn.rect[3]
 			if axes&ScrollHorizontal != 0 && cl.memoFlags&memoForceW == 0 {
 				k := pn.sizeKind(0)
@@ -148,35 +148,35 @@ func (v *View) pushAncestorLayoutScrollCtx(parent NodeID) bool {
 
 func (v *View) tryScopeLocalRelayout() bool {
 	for _, scID := range v.rebuiltScopes {
-		if int(scID) >= len(v.scopes) || !v.scopes[scID].alive {
+		if int(scID) >= v.scopes.len() || !v.scopes.at(int(scID)).alive {
 			return false
 		}
-		node := v.scopes[scID].node
-		if node == 0 || int(node) >= len(v.nodes) || !v.nodes[node].isAlive() {
+		node := v.scopes.at(int(scID)).node
+		if node == 0 || int(node) >= v.nodes.len() || !v.nodes.at(int(node)).isAlive() {
 			return false
 		}
-		clIdx := v.nodes[node].coldLayout
+		clIdx := v.nodes.at(int(node)).coldLayout
 		if clIdx == 0 {
 			return false
 		}
-		if v.coldLayouts[clIdx].memoFlags&memoValid == 0 {
+		if v.coldLayouts.at(int(clIdx)).memoFlags&memoValid == 0 {
 			return false
 		}
 	}
 	for _, scID := range v.rebuiltScopes {
-		node := v.scopes[scID].node
-		n := &v.nodes[node]
+		node := v.scopes.at(int(scID)).node
+		n := v.nodes.at(int(node))
 		if n.dirty&(nodeDirtyBuild|nodeDirtyLayout|nodeDirtySubtreeLayout) == 0 {
 			continue
 		}
-		cl := v.coldLayouts[n.coldLayout]
+		cl := *v.coldLayouts.at(int(n.coldLayout))
 		oldRect := n.rect
 		pushed := v.pushAncestorLayoutScrollCtx(n.parent)
 		v.layoutNodeAt(node, oldRect[0], oldRect[1], cl.memoAvailW, cl.memoAvailH, cl.memoFlags&memoForceW != 0, cl.memoFlags&memoForceH != 0, false, v.parentRTL(node))
 		if pushed {
 			v.layoutScrollStack = v.layoutScrollStack[:len(v.layoutScrollStack)-1]
 		}
-		n = &v.nodes[node]
+		n = v.nodes.at(int(node))
 		newRect := n.rect
 		n.rect[0] = oldRect[0]
 		n.rect[1] = oldRect[1]
@@ -191,9 +191,9 @@ func (v *View) tryScopeLocalRelayout() bool {
 		}
 	}
 	for _, scID := range v.rebuiltScopes {
-		node := v.scopes[scID].node
-		for p := v.nodes[node].parent; p != 0 && int(p) < len(v.nodes); p = v.nodes[p].parent {
-			pn := &v.nodes[p]
+		node := v.scopes.at(int(scID)).node
+		for p := v.nodes.at(int(node)).parent; p != 0 && int(p) < v.nodes.len(); p = v.nodes.at(int(p)).parent {
+			pn := v.nodes.at(int(p))
 			pn.dirty &^= nodeDirtySubtreeLayout
 			if pn.isRelayoutBoundary() {
 				break
@@ -217,10 +217,10 @@ func (v *View) tryDirtyBoundariesRelayout() bool {
 	}
 	for i := 0; i < nB; i++ {
 		bid := v.dirtyBoundaries[i]
-		if bid == 0 || int(bid) >= len(v.nodes) {
+		if bid == 0 || int(bid) >= v.nodes.len() {
 			continue
 		}
-		b := &v.nodes[bid]
+		b := v.nodes.at(int(bid))
 		b.dirty &^= nodeDirtyBoundary
 		if !b.isAlive() || b.dirty&(nodeDirtyBuild|nodeDirtyLayout|nodeDirtySubtreeLayout) == 0 {
 			continue
@@ -240,7 +240,7 @@ func (v *View) tryDirtyBoundariesRelayout() bool {
 				return false
 			}
 		} else {
-			cl := v.coldLayouts[b.coldLayout]
+			cl := *v.coldLayouts.at(int(b.coldLayout))
 			if cl.memoFlags&memoValid == 0 {
 				if pushed {
 					v.layoutScrollStack = v.layoutScrollStack[:len(v.layoutScrollStack)-1]
@@ -253,15 +253,15 @@ func (v *View) tryDirtyBoundariesRelayout() bool {
 		if pushed {
 			v.layoutScrollStack = v.layoutScrollStack[:len(v.layoutScrollStack)-1]
 		}
-		b = &v.nodes[bid]
+		b = v.nodes.at(int(bid))
 		newRect := b.rect
 		b.rect[0] = oldRect[0]
 		b.rect[1] = oldRect[1]
 		if newRect[2] != oldRect[2] || newRect[3] != oldRect[3] {
 			// Boundary grew/shrank (e.g., manual RelayoutBoundary on Hug container): bubble once to root.
 			v.markNodeDirty(bid, nodeDirtyLayout|nodeDirtyCommit)
-			for p := b.parent; p != 0 && int(p) < len(v.nodes); p = v.nodes[p].parent {
-				v.nodes[p].dirty |= nodeDirtySubtreeLayout
+			for p := b.parent; p != 0 && int(p) < v.nodes.len(); p = v.nodes.at(int(p)).parent {
+				v.nodes.at(int(p)).dirty |= nodeDirtySubtreeLayout
 			}
 			v.clearDirtyBoundaries()
 			return false
@@ -272,7 +272,7 @@ func (v *View) tryDirtyBoundariesRelayout() bool {
 }
 
 func (v *View) storeMeasureCache(id NodeID, availW, availH, outW, outH, baseline float32, flags uint8) {
-	n := &v.nodes[id]
+	n := v.nodes.at(int(id))
 	if n.coldLayout == 0 && n.firstChild == 0 && n.kind != nodeScope {
 		return
 	}
@@ -325,11 +325,11 @@ func (v *View) setNodeRect(id NodeID, x, y, w, h float32) {
 }
 
 func (v *View) markLayoutCommitDirty(id NodeID) {
-	n := &v.nodes[id]
+	n := v.nodes.at(int(id))
 	n.dirty = (n.dirty | nodeDirtyCommit) &^ nodeDirtyStatePaint
 	v.noteCommitDirty(id)
-	for p := n.parent; p != 0 && int(p) < len(v.nodes); p = v.nodes[p].parent {
-		pn := &v.nodes[p]
+	for p := n.parent; p != 0 && int(p) < v.nodes.len(); p = v.nodes.at(int(p)).parent {
+		pn := v.nodes.at(int(p))
 		if !pn.isAlive() || pn.dirty&nodeDirtySubtreeCommit != 0 {
 			break
 		}
@@ -338,7 +338,7 @@ func (v *View) markLayoutCommitDirty(id NodeID) {
 }
 
 func (v *View) setNodeRectLayout(id NodeID, x, y, w, h float32, markPosDirty bool) {
-	n := &v.nodes[id]
+	n := v.nodes.at(int(id))
 	r := [4]float32{x, y, w, h}
 	if n.rect != r {
 		posOnly := n.rect[2] == r[2] && n.rect[3] == r[3]

@@ -356,8 +356,8 @@ func absDiffByte(a, b byte) byte {
 func TestProgressiveBackdropBlurFadeGradientNoDarkBand(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
-		name   string
-		ground Color
+		name    string
+		ground  Color
 		r, g, b byte
 	}{
 		{name: "dark", ground: Hex(0x171716), r: 23, g: 23, b: 22},

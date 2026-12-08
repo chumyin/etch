@@ -221,9 +221,9 @@ func TestFiltersAndBackdropFiltersSemanticsAndChurnZeroLeak(t *testing.T) {
 
 	// Verify both FilterSaturate(0) (element) and FilterBlur+FilterSaturate (backdrop) coexist cleanly in arena.
 	glassID := NodeID(0)
-	for i := 1; i < len(tv.View.nodes); i++ {
-		n := &tv.View.nodes[i]
-		if n.isAlive() && n.coldPaint != 0 && tv.View.coldPaints[n.coldPaint].filterIdx != 0 {
+	for i := 1; i < tv.View.nodes.len(); i++ {
+		n := tv.View.nodes.at(int(i))
+		if n.isAlive() && n.coldPaint != 0 && tv.View.coldPaints.at(int(n.coldPaint)).filterIdx != 0 {
 			glassID = NodeID(i)
 			break
 		}
@@ -232,7 +232,7 @@ func TestFiltersAndBackdropFiltersSemanticsAndChurnZeroLeak(t *testing.T) {
 		t.Fatal("expected glass node to hold coldFilters")
 	}
 	elemCount, backdropCount := 0, 0
-	for idx := tv.View.coldPaints[tv.View.nodes[glassID].coldPaint].filterIdx; idx != 0; idx = tv.View.coldFilters[idx].next {
+	for idx := tv.View.coldPaints.at(int(tv.View.nodes.at(int(glassID)).coldPaint)).filterIdx; idx != 0; idx = tv.View.coldFilters[idx].next {
 		cf := tv.View.coldFilters[idx]
 		if cf.backdrop {
 			backdropCount++
@@ -273,7 +273,7 @@ func TestFiltersAndBackdropFiltersSemanticsAndChurnZeroLeak(t *testing.T) {
 	mode.Set(4)
 	tv.StepFrame(16 * time.Millisecond)
 	interElem, interBackdrop := 0, 0
-	for idx := tv.View.coldPaints[tv.View.nodes[glassID].coldPaint].filterIdx; idx != 0; idx = tv.View.coldFilters[idx].next {
+	for idx := tv.View.coldPaints.at(int(tv.View.nodes.at(int(glassID)).coldPaint)).filterIdx; idx != 0; idx = tv.View.coldFilters[idx].next {
 		cf := tv.View.coldFilters[idx]
 		if cf.backdrop {
 			interBackdrop++

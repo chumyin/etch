@@ -113,17 +113,17 @@ type viewDevState struct {
 	scopeMetaMu       sync.RWMutex
 	scopeMeta         map[ScopeID]ctl.ScopeMeta
 	scopeTriggers     map[ScopeID]string
-	callsitesEnabled atomic.Bool
-	hasCallsites     atomic.Bool
-	callsitesMu      sync.RWMutex
-	callsites        map[NodeID]string
-	diagMu           sync.Mutex
-	diags            []ctl.DevDiagnostic
-	diagIndex        map[string]int
-	diagTotal        uint64
-	logWarnings      bool
-	seenKeyPool      []map[NodeKey]NodeID
-	bodyCalled       map[NodeID]uint64
+	callsitesEnabled  atomic.Bool
+	hasCallsites      atomic.Bool
+	callsitesMu       sync.RWMutex
+	callsites         map[NodeID]string
+	diagMu            sync.Mutex
+	diags             []ctl.DevDiagnostic
+	diagIndex         map[string]int
+	diagTotal         uint64
+	logWarnings       bool
+	seenKeyPool       []map[NodeKey]NodeID
+	bodyCalled        map[NodeID]uint64
 }
 
 // SetCallsites toggles opt-in node creation callsite attribution on v.Dev().
@@ -496,7 +496,7 @@ func (v *View) attachDev() {
 				}
 				out, err := v.runOnViewThread(func() (any, error) {
 					nid := NodeID(id)
-					if nid == 0 || int(nid) >= len(v.nodes) || !v.nodes[nid].isAlive() {
+					if nid == 0 || int(nid) >= v.nodes.len() || !v.nodes.at(int(nid)).isAlive() {
 						return boundsRes{}, nil
 					}
 					sb, ok := v.nodeScreenBounds(nid)
@@ -532,7 +532,7 @@ func (v *View) attachDev() {
 					}
 					if q.NodeID != 0 {
 						nid := NodeID(q.NodeID)
-						if int(nid) < len(v.nodes) && v.nodes[nid].isAlive() {
+						if int(nid) < v.nodes.len() && v.nodes.at(int(nid)).isAlive() {
 							return targetRes{match: toMatch(v.buildDevNodeInfo(nid)), ok: true}, nil
 						}
 						return targetRes{}, nil
@@ -583,20 +583,20 @@ func (v *View) attachDev() {
 					ok                         bool
 				}
 				out, err := v.runOnViewThread(func() (any, error) {
-					bytes := uint64(cap(v.nodes))*uint64(unsafe.Sizeof(hotNode{})) +
-						uint64(cap(v.scopes))*uint64(unsafe.Sizeof(scopeSlot{})) +
-						uint64(cap(v.coldTexts))*uint64(unsafe.Sizeof(coldText{})) +
-						uint64(cap(v.coldLayouts))*uint64(unsafe.Sizeof(coldLayout{})) +
+					bytes := uint64(v.nodes.cap())*uint64(unsafe.Sizeof(hotNode{})) +
+						uint64(v.scopes.cap())*uint64(unsafe.Sizeof(scopeSlot{})) +
+						uint64(v.coldTexts.cap())*uint64(unsafe.Sizeof(coldText{})) +
+						uint64(v.coldLayouts.cap())*uint64(unsafe.Sizeof(coldLayout{})) +
 						uint64(cap(v.coldGrids))*uint64(unsafe.Sizeof(coldGrid{})) +
 						uint64(cap(v.coldAnchors))*uint64(unsafe.Sizeof(coldAnchor{})) +
 						uint64(cap(v.coldScrolls))*uint64(unsafe.Sizeof(coldScroll{})) +
 						uint64(cap(v.drawNodes))*uint64(unsafe.Sizeof(nodeDraw{})) +
-						uint64(cap(v.interacts))*uint64(unsafe.Sizeof(nodeInteract{})) +
+						uint64(v.interacts.cap())*uint64(unsafe.Sizeof(nodeInteract{})) +
 						uint64(cap(v.accessNodes))*uint64(unsafe.Sizeof(nodeAccess{}))
 					return arenaRes{
-						nodeCap:  uint32(cap(v.nodes)),
+						nodeCap:  uint32(v.nodes.cap()),
 						nodeLive: uint32(max(v.liveNodes, 0)),
-						textCap:  uint32(cap(v.coldTexts)),
+						textCap:  uint32(v.coldTexts.cap()),
 						bytes:    bytes,
 						ok:       true,
 					}, nil
@@ -683,8 +683,8 @@ func (v *View) findNodeByKey(k NodeKey) NodeID {
 	if k == 0 {
 		return 0
 	}
-	for i := 1; i < len(v.nodes); i++ {
-		if v.nodes[i].isAlive() && v.nodes[i].key == k {
+	for i := 1; i < v.nodes.len(); i++ {
+		if v.nodes.at(int(i)).isAlive() && v.nodes.at(int(i)).key == k {
 			return NodeID(i)
 		}
 	}
@@ -696,12 +696,12 @@ func (v *View) captureDevViewSnapshot() devViewSnapshot {
 		return devViewSnapshot{}
 	}
 	var snap devViewSnapshot
-	if v.focusedNode != 0 && int(v.focusedNode) < len(v.nodes) && v.nodes[v.focusedNode].isAlive() {
-		snap.FocusedKey = uint64(v.nodes[v.focusedNode].key)
+	if v.focusedNode != 0 && int(v.focusedNode) < v.nodes.len() && v.nodes.at(int(v.focusedNode)).isAlive() {
+		snap.FocusedKey = uint64(v.nodes.at(int(v.focusedNode)).key)
 		snap.FocusVisible = v.focusVisible
 	}
-	for i := 1; i < len(v.nodes); i++ {
-		n := &v.nodes[i]
+	for i := 1; i < v.nodes.len(); i++ {
+		n := v.nodes.at(int(i))
 		if !n.isAlive() || n.layoutFlags&layoutFlagScroll == 0 || n.coldLayout == 0 {
 			continue
 		}
@@ -781,12 +781,12 @@ func (v *View) applyDevRestorePass(rest *devViewSnapshot, finalPass bool) {
 				unclaimed = append(unclaimed, sc)
 				continue
 			}
-			clIdx := v.nodes[id].coldLayout
-			if clIdx == 0 || int(clIdx) >= len(v.coldLayouts) {
+			clIdx := v.nodes.at(int(id)).coldLayout
+			if clIdx == 0 || int(clIdx) >= v.coldLayouts.len() {
 				unclaimed = append(unclaimed, sc)
 				continue
 			}
-			cl := &v.coldLayouts[clIdx]
+			cl := v.coldLayouts.at(int(clIdx))
 			if cl.scrollIdx == 0 || int(cl.scrollIdx) >= len(v.coldScrolls) {
 				unclaimed = append(unclaimed, sc)
 				continue
@@ -812,8 +812,8 @@ func (v *View) applyDevRestorePass(rest *devViewSnapshot, finalPass bool) {
 			if cs.trackY.IsValid() && cs.axes&ScrollVertical != 0 {
 				changed = mot.SetScrollOffset(cs.trackY, cy) || changed
 			}
-			if cl.hookIdx != 0 && int(cl.hookIdx) < len(v.nodeHooks) {
-				if st := v.nodeHooks[cl.hookIdx].scrollState; st != nil {
+			if cl.hookIdx != 0 && int(cl.hookIdx) < v.nodeHooks.len() {
+				if st := v.nodeHooks.at(int(cl.hookIdx)).scrollState; st != nil {
 					st.mu.Lock()
 					st.offsetX, st.offsetY = cx, cy
 					st.mu.Unlock()

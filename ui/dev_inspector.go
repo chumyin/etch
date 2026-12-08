@@ -32,15 +32,15 @@ func (dv DevView) TreeSnapshot() []DevNodeInfo {
 }
 
 func (v *View) appendDevTreeDFS(id NodeID, taskCounts map[NodeID]int, out *[]DevNodeInfo) {
-	if id == 0 || int(id) >= len(v.nodes) {
+	if id == 0 || int(id) >= v.nodes.len() {
 		return
 	}
-	n := &v.nodes[id]
+	n := v.nodes.at(int(id))
 	if !n.isAlive() {
 		return
 	}
 	*out = append(*out, v.buildDevNodeInfoWithTasks(id, taskCounts))
-	for ch := n.firstChild; ch != 0; ch = v.nodes[ch].nextSibling {
+	for ch := n.firstChild; ch != 0; ch = v.nodes.at(int(ch)).nextSibling {
 		v.appendDevTreeDFS(ch, taskCounts, out)
 	}
 }
@@ -61,11 +61,11 @@ func (v *View) devScopeLabelLocked(scID ScopeID) (label, callsite string) {
 	if scID == 1 {
 		label = "root"
 	}
-	if int(scID) >= len(v.scopes) || !v.scopes[scID].alive {
+	if int(scID) >= v.scopes.len() || !v.scopes.at(int(scID)).alive {
 		return label, ""
 	}
-	root := v.scopes[scID].node
-	if root == 0 || int(root) >= len(v.nodes) || !v.nodes[root].isAlive() {
+	root := v.scopes.at(int(scID)).node
+	if root == 0 || int(root) >= v.nodes.len() || !v.nodes.at(int(root)).isAlive() {
 		return label, ""
 	}
 	callsite = v.nodeCallsite(root)
@@ -76,8 +76,8 @@ func (v *View) devScopeLabelLocked(scID ScopeID) (label, callsite string) {
 			label = lbl
 		}
 	}
-	for ch := v.nodes[root].firstChild; ch != 0 && int(ch) < len(v.nodes); ch = v.nodes[ch].nextSibling {
-		if !v.nodes[ch].isAlive() {
+	for ch := v.nodes.at(int(root)).firstChild; ch != 0 && int(ch) < v.nodes.len(); ch = v.nodes.at(int(ch)).nextSibling {
+		if !v.nodes.at(int(ch)).isAlive() {
 			continue
 		}
 		if callsite == "" {
@@ -88,14 +88,14 @@ func (v *View) devScopeLabelLocked(scID ScopeID) (label, callsite string) {
 				label = tid
 			} else if lbl != "" {
 				label = lbl
-			} else if v.nodes[ch].coldText != 0 && int(v.nodes[ch].coldText) < len(v.coldTexts) && v.coldTexts[v.nodes[ch].coldText].str != "" {
-				s := v.coldTexts[v.nodes[ch].coldText].str
+			} else if v.nodes.at(int(ch)).coldText != 0 && int(v.nodes.at(int(ch)).coldText) < v.coldTexts.len() && v.coldTexts.at(int(v.nodes.at(int(ch)).coldText)).str != "" {
+				s := v.coldTexts.at(int(v.nodes.at(int(ch)).coldText)).str
 				if len(s) > 24 {
 					s = s[:24]
 				}
 				label = s
-			} else if v.nodes[ch].kind != nodeScope {
-				label = devNodeKindName(v.nodes[ch].kind)
+			} else if v.nodes.at(int(ch)).kind != nodeScope {
+				label = devNodeKindName(v.nodes.at(int(ch)).kind)
 			}
 		}
 		if label != "" && callsite != "" {
@@ -148,7 +148,7 @@ func (v *View) buildDevNodeInfo(id NodeID) DevNodeInfo {
 }
 
 func (v *View) buildDevNodeInfoWithTasks(id NodeID, taskCounts map[NodeID]int) DevNodeInfo {
-	n := &v.nodes[id]
+	n := v.nodes.at(int(id))
 	b, vis := v.nodeBoundsAndVisible(id)
 	sb, okSB := v.nodeScreenBounds(id)
 	if !okSB {
@@ -162,15 +162,15 @@ func (v *View) buildDevNodeInfoWithTasks(id NodeID, taskCounts map[NodeID]int) D
 		Bounds:       b,
 		ScreenBounds: sb,
 		VisibleRect:  vis,
-		LayerID:     uint32(n.layer),
-		Portal:      v.isPortalNode(id),
-		ChunkID:     uint32(n.chunk),
-		ScopeID:     uint32(n.scope),
-		Focused:     v.focusedNode == id,
-		Hovered:     slices.Contains(v.hoverChain, id),
-		Pressed:     slices.Contains(v.pressedChain, id),
-		Visible:     v.isNodeVisibleInTree(id) && !n.isCollapsed(),
-		Radius:      v.nodeRadii(n),
+		LayerID:      uint32(n.layer),
+		Portal:       v.isPortalNode(id),
+		ChunkID:      uint32(n.chunk),
+		ScopeID:      uint32(n.scope),
+		Focused:      v.focusedNode == id,
+		Hovered:      slices.Contains(v.hoverChain, id),
+		Pressed:      slices.Contains(v.pressedChain, id),
+		Visible:      v.isNodeVisibleInTree(id) && !n.isCollapsed(),
+		Radius:       v.nodeRadii(n),
 	}
 	switch n.kind {
 	case nodeRow:
@@ -194,8 +194,8 @@ func (v *View) buildDevNodeInfoWithTasks(id NodeID, taskCounts map[NodeID]int) D
 			info.CrossAlign = devAlignName(n.crossAlign())
 		}
 	}
-	if n.coldLayout != 0 && int(n.coldLayout) < len(v.coldLayouts) {
-		cl := &v.coldLayouts[n.coldLayout]
+	if n.coldLayout != 0 && int(n.coldLayout) < v.coldLayouts.len() {
+		cl := v.coldLayouts.at(int(n.coldLayout))
 		info.Pad = [4]float32{cl.pad.Top, cl.pad.Right, cl.pad.Bottom, cl.pad.Left}
 		if n.kind == nodeRow {
 			info.Gap = cl.gap[0]
@@ -216,14 +216,14 @@ func (v *View) buildDevNodeInfoWithTasks(id NodeID, taskCounts map[NodeID]int) D
 			info.ContentH = cs.contentH
 		}
 	}
-	if n.coldLayer != 0 && int(n.coldLayer) < len(v.coldLayers) {
-		clay := &v.coldLayers[n.coldLayer]
+	if n.coldLayer != 0 && int(n.coldLayer) < v.coldLayers.len() {
+		clay := v.coldLayers.at(int(n.coldLayer))
 		switch clay.clip {
 		case ClipRect:
 			info.Clip = "rect"
 		case ClipRounded:
 			info.Clip = "rounded"
-			if n.coldPaint != 0 && int(n.coldPaint) < len(v.coldPaints) && v.coldPaints[n.coldPaint].cornerStyle() == CornerContinuous {
+			if n.coldPaint != 0 && int(n.coldPaint) < v.coldPaints.len() && v.coldPaints.at(int(n.coldPaint)).cornerStyle() == CornerContinuous {
 				info.Clip = "squircle"
 			}
 		}
@@ -240,8 +240,8 @@ func (v *View) buildDevNodeInfoWithTasks(id NodeID, taskCounts map[NodeID]int) D
 	if n.flags&nodeFlagHasBg != 0 {
 		var premul [4]float32
 		gotLive := false
-		if n.coldPaint != 0 && int(n.coldPaint) < len(v.coldPaints) {
-			bgRes := v.coldPaints[n.coldPaint].bgRes
+		if n.coldPaint != 0 && int(n.coldPaint) < v.coldPaints.len() {
+			bgRes := v.coldPaints.at(int(n.coldPaint)).bgRes
 			if bgRes != 0 && int(bgRes) < len(v.colorBinds) {
 				if param := v.colorBinds[bgRes].param; param != 0 && v.surf != nil && v.surf.Scene() != nil {
 					if entry, ok := v.surf.Scene().Params().Get(param); ok {
@@ -256,8 +256,8 @@ func (v *View) buildDevNodeInfoWithTasks(id NodeID, taskCounts map[NodeID]int) D
 		}
 		info.BgHex = formatPremulHexRGBA(premul)
 	}
-	for ch := n.firstChild; ch != 0; ch = v.nodes[ch].nextSibling {
-		if int(ch) < len(v.nodes) && v.nodes[ch].isAlive() {
+	for ch := n.firstChild; ch != 0; ch = v.nodes.at(int(ch)).nextSibling {
+		if int(ch) < v.nodes.len() && v.nodes.at(int(ch)).isAlive() {
 			info.ChildCount++
 		}
 	}
@@ -268,8 +268,8 @@ func (v *View) buildDevNodeInfoWithTasks(id NodeID, taskCounts map[NodeID]int) D
 		}
 		info.RebuildCount = v.dev.scopeRebuilds[sc]
 	}
-	if n.coldText != 0 && int(n.coldText) < len(v.coldTexts) {
-		ct := &v.coldTexts[n.coldText]
+	if n.coldText != 0 && int(n.coldText) < v.coldTexts.len() {
+		ct := v.coldTexts.at(int(n.coldText))
 		if ex := v.coldTextExtraOf(ct); ex != nil && ex.st != nil {
 			info.Text = ex.st.Peek()
 		} else {
@@ -303,8 +303,8 @@ func (v *View) snapshotActiveTaskNodeCounts() map[NodeID]int {
 	counts := make(map[NodeID]int, len(v.taskActiveRecs))
 	for _, rec := range v.taskActiveRecs {
 		nid := rec.nodeID
-		if nid == 0 && rec.scopeID != 0 && int(rec.scopeID) < len(v.scopes) && v.scopes[rec.scopeID].alive {
-			nid = v.scopes[rec.scopeID].node
+		if nid == 0 && rec.scopeID != 0 && int(rec.scopeID) < v.scopes.len() && v.scopes.at(int(rec.scopeID)).alive {
+			nid = v.scopes.at(int(rec.scopeID)).node
 		}
 		if nid != 0 {
 			counts[nid]++
@@ -420,11 +420,11 @@ func buildDevTaskInfo(rec *devTaskRecord, nowNS, leakNS int64) ctl.TaskInfo {
 func (v *View) enrichTaskInfos(items []ctl.TaskInfo) {
 	for i := range items {
 		nid := NodeID(items[i].NodeID)
-		if nid == 0 && items[i].ScopeID != 0 && int(items[i].ScopeID) < len(v.scopes) && v.scopes[items[i].ScopeID].alive {
-			nid = v.scopes[items[i].ScopeID].node
+		if nid == 0 && items[i].ScopeID != 0 && int(items[i].ScopeID) < v.scopes.len() && v.scopes.at(int(items[i].ScopeID)).alive {
+			nid = v.scopes.at(int(items[i].ScopeID)).node
 			items[i].NodeID = uint64(nid)
 		}
-		if nid == 0 || int(nid) >= len(v.nodes) || !v.nodes[nid].isAlive() {
+		if nid == 0 || int(nid) >= v.nodes.len() || !v.nodes.at(int(nid)).isAlive() {
 			continue
 		}
 		if in := v.nodeInteractIf(nid); in != nil && in.accessIdx != 0 && int(in.accessIdx) < len(v.accessNodes) {
@@ -583,7 +583,7 @@ func (dv DevView) FocusState() ctl.FocusStateResult {
 			res.ModalStack = []uint64{m.ID}
 		}
 	}
-	if v.focusedNode != 0 && int(v.focusedNode) < len(v.nodes) && v.nodes[v.focusedNode].isAlive() {
+	if v.focusedNode != 0 && int(v.focusedNode) < v.nodes.len() && v.nodes.at(int(v.focusedNode)).isAlive() {
 		info := v.buildDevNodeInfo(v.focusedNode)
 		res.TestID = info.TestID
 		res.Label = info.Label
@@ -610,7 +610,7 @@ func (dv DevView) Highlight(id NodeID) {
 	if v.dev == nil {
 		v.dev = &viewDevState{}
 	}
-	if id == 0 || int(id) >= len(v.nodes) || !v.nodes[id].isAlive() {
+	if id == 0 || int(id) >= v.nodes.len() || !v.nodes.at(int(id)).isAlive() {
 		dv.ClearHighlight()
 		return
 	}
@@ -636,8 +636,8 @@ func (v *View) syncDevDebugOverlay(includeLayout bool) {
 	}
 	var rects []engine.DebugRect
 	if includeLayout && v.rootNode != 0 {
-		for i := 1; i < len(v.nodes); i++ {
-			n := &v.nodes[i]
+		for i := 1; i < v.nodes.len(); i++ {
+			n := v.nodes.at(int(i))
 			if !n.isAlive() || n.kind == nodeScope || !v.isNodeVisibleInTree(NodeID(i)) || n.isCollapsed() {
 				continue
 			}
@@ -655,7 +655,7 @@ func (v *View) syncDevDebugOverlay(includeLayout bool) {
 	}
 	if v.dev != nil && v.dev.highlightID != 0 {
 		id := v.dev.highlightID
-		if int(id) < len(v.nodes) && v.nodes[id].isAlive() {
+		if int(id) < v.nodes.len() && v.nodes.at(int(id)).isAlive() {
 			b, _ := v.nodeBoundsAndVisible(id)
 			if b.W > 0 && b.H > 0 {
 				rects = append(rects, engine.DebugRect{

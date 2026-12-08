@@ -8,7 +8,7 @@ import (
 
 func (v *View) pushEventPath(target NodeID) (base int, path []NodeID) {
 	base = len(v.eventPathBuf)
-	for cur := target; cur != 0 && int(cur) < len(v.nodes) && v.nodes[cur].isAlive(); cur = v.nodes[cur].parent {
+	for cur := target; cur != 0 && int(cur) < v.nodes.len() && v.nodes.at(int(cur)).isAlive(); cur = v.nodes.at(int(cur)).parent {
 		v.eventPathBuf = append(v.eventPathBuf, cur)
 	}
 	path = v.eventPathBuf[base:]
@@ -107,7 +107,7 @@ func (v *View) dispatchInputPath(target NodeID, ev input.SurfaceEvent, invoke fu
 		nid := v.eventPathBuf[base+i]
 		if in := v.nodeInteractIf(nid); in != nil && in.input.OnCapture != nil {
 			ie.currentID = nid
-			ie.Current = v.nodes[nid].key
+			ie.Current = v.nodes.at(int(nid)).key
 			if needLocal {
 				ie.LocalX, ie.LocalY = v.nodeLocalCoords(nid, ie.WindowX, ie.WindowY)
 			}
@@ -130,7 +130,7 @@ func (v *View) dispatchInputPath(target NodeID, ev input.SurfaceEvent, invoke fu
 		}
 		if in := v.nodeInteractIf(nid); in != nil && in.hasBubbleHandlerFor(ev.Kind) {
 			ie.currentID = nid
-			ie.Current = v.nodes[nid].key
+			ie.Current = v.nodes.at(int(nid)).key
 			if needLocal {
 				ie.LocalX, ie.LocalY = v.nodeLocalCoords(nid, ie.WindowX, ie.WindowY)
 			}
@@ -153,8 +153,8 @@ func (v *View) tryWindowDragOnPointerDown(target NodeID, clicks int) bool {
 	if v == nil || v.surf == nil || target == 0 {
 		return false
 	}
-	for cur := target; cur != 0 && int(cur) < len(v.nodes); cur = v.nodes[cur].parent {
-		if !v.nodes[cur].isAlive() {
+	for cur := target; cur != 0 && int(cur) < v.nodes.len(); cur = v.nodes.at(int(cur)).parent {
+		if !v.nodes.at(int(cur)).isAlive() {
 			break
 		}
 		if in := v.nodeInteractIf(cur); in != nil {
@@ -177,8 +177,8 @@ func (v *View) tryWindowDragOnPointerDown(target NodeID, clicks int) bool {
 }
 
 func (v *View) isNodeVisibleInTree(id NodeID) bool {
-	for cur := id; cur != 0 && int(cur) < len(v.nodes); cur = v.nodes[cur].parent {
-		n := &v.nodes[cur]
+	for cur := id; cur != 0 && int(cur) < v.nodes.len(); cur = v.nodes.at(int(cur)).parent {
+		n := v.nodes.at(int(cur))
 		if !n.isAlive() || !n.isVisible() {
 			return false
 		}
@@ -187,10 +187,10 @@ func (v *View) isNodeVisibleInTree(id NodeID) bool {
 }
 
 func nodeKeySafe(v *View, id NodeID) NodeKey {
-	if id == 0 || int(id) >= len(v.nodes) || !v.nodes[id].isAlive() {
+	if id == 0 || int(id) >= v.nodes.len() || !v.nodes.at(int(id)).isAlive() {
 		return 0
 	}
-	return v.nodes[id].key
+	return v.nodes.at(int(id)).key
 }
 
 func containsNodeID(list []NodeID, id NodeID) bool {
@@ -203,22 +203,22 @@ func containsNodeID(list []NodeID, id NodeID) bool {
 }
 
 func (v *View) hitTargetNode(reg hit.Region) NodeID {
-	if v == nil || reg.Owner != v.hitOwner || reg.NodeID == 0 || int(reg.NodeID) >= len(v.nodes) {
+	if v == nil || reg.Owner != v.hitOwner || reg.NodeID == 0 || int(reg.NodeID) >= v.nodes.len() {
 		return 0
 	}
 	id := NodeID(reg.NodeID)
-	if !v.nodes[id].isAlive() {
+	if !v.nodes.at(int(id)).isAlive() {
 		return 0
 	}
 	return id
 }
 
 func (v *View) clickedTargetNode(s *engine.Surface, lh hit.RouterResult) NodeID {
-	if v == nil || lh.ClickedNode == 0 || int(lh.ClickedNode) >= len(v.nodes) {
+	if v == nil || lh.ClickedNode == 0 || int(lh.ClickedNode) >= v.nodes.len() {
 		return 0
 	}
 	id := NodeID(lh.ClickedNode)
-	if !v.nodes[id].isAlive() {
+	if !v.nodes.at(int(id)).isAlive() {
 		return 0
 	}
 	if lh.HasHit && lh.Hit.NodeID == lh.ClickedNode {
@@ -251,16 +251,16 @@ func (v *View) isModalPortalNode(id NodeID) bool {
 
 func (v *View) resolveClickAncestor(downTarget, upHit NodeID, ev input.SurfaceEvent, lh hit.RouterResult) NodeID {
 	if v == nil || downTarget == 0 || upHit == 0 ||
-		int(downTarget) >= len(v.nodes) || int(upHit) >= len(v.nodes) ||
-		!v.nodes[downTarget].isAlive() || !v.nodes[upHit].isAlive() {
+		int(downTarget) >= v.nodes.len() || int(upHit) >= v.nodes.len() ||
+		!v.nodes.at(int(downTarget)).isAlive() || !v.nodes.at(int(upHit)).isAlive() {
 		return 0
 	}
 	if ev.Pointer == input.PointerTouch && lh.DragExceeded {
 		return 0
 	}
 	var lca NodeID
-	for a := downTarget; a != 0 && int(a) < len(v.nodes) && v.nodes[a].isAlive(); {
-		for b := upHit; b != 0 && int(b) < len(v.nodes) && v.nodes[b].isAlive(); {
+	for a := downTarget; a != 0 && int(a) < v.nodes.len() && v.nodes.at(int(a)).isAlive(); {
+		for b := upHit; b != 0 && int(b) < v.nodes.len() && v.nodes.at(int(b)).isAlive(); {
 			if b == a {
 				lca = a
 				break
@@ -268,17 +268,17 @@ func (v *View) resolveClickAncestor(downTarget, upHit NodeID, ev input.SurfaceEv
 			if v.isModalPortalNode(b) {
 				break
 			}
-			b = v.nodes[b].parent
+			b = v.nodes.at(int(b)).parent
 		}
 		if lca != 0 || v.isModalPortalNode(a) {
 			break
 		}
-		a = v.nodes[a].parent
+		a = v.nodes.at(int(a)).parent
 	}
 	if lca == 0 {
 		return 0
 	}
-	for cur := downTarget; cur != 0 && cur != lca; cur = v.nodes[cur].parent {
+	for cur := downTarget; cur != 0 && cur != lca; cur = v.nodes.at(int(cur)).parent {
 		if in := v.nodeInteractIf(cur); in != nil {
 			if in.onClick != nil || in.hasSpanClick || in.input.OnClick != nil ||
 				in.input.OnPointerDown != nil || in.onPointerDown != nil || in.input.OnPointerUp != nil ||
@@ -325,7 +325,7 @@ func (v *View) onEvent(s *engine.Surface, ev input.SurfaceEvent) input.EventOutc
 			target = v.capturedNode
 		} else if s.Router() != nil && s.Router().Captured() != 0 {
 			capID := s.Router().Captured()
-			if capID < uint64(len(v.nodes)) && v.nodes[capID].isAlive() && (!lh.HasHit || lh.Hit.Owner == v.hitOwner) {
+			if capID < uint64(v.nodes.len()) && v.nodes.at(int(capID)).isAlive() && (!lh.HasHit || lh.Hit.Owner == v.hitOwner) {
 				target = NodeID(capID)
 			}
 		} else if lh.HasHit {
@@ -516,7 +516,7 @@ func (v *View) onEvent(s *engine.Surface, ev input.SurfaceEvent) input.EventOutc
 		})
 		if !prevented {
 			fallbackStart := target
-			if lh.ScrollTarget != 0 && int(lh.ScrollTarget) < len(v.nodes) && v.nodes[lh.ScrollTarget].isAlive() {
+			if lh.ScrollTarget != 0 && int(lh.ScrollTarget) < v.nodes.len() && v.nodes.at(int(lh.ScrollTarget)).isAlive() {
 				fallbackStart = NodeID(lh.ScrollTarget)
 			}
 			if v.applyScrollFallback(fallbackStart, ev) {
@@ -671,14 +671,14 @@ func (v *View) onEvent(s *engine.Surface, ev input.SurfaceEvent) input.EventOutc
 
 func (v *View) defaultKeyTarget(s *engine.Surface) NodeID {
 	topModal := v.topModalPortal()
-	if v.focusedNode != 0 && int(v.focusedNode) < len(v.nodes) && v.nodes[v.focusedNode].isAlive() && v.isNodeVisibleInTree(v.focusedNode) {
+	if v.focusedNode != 0 && int(v.focusedNode) < v.nodes.len() && v.nodes.at(int(v.focusedNode)).isAlive() && v.isNodeVisibleInTree(v.focusedNode) {
 		if topModal == nil || v.isDescendantOrEqual(v.focusedNode, topModal.id) || v.isInModalExemptPortal(v.focusedNode) {
 			return v.focusedNode
 		}
 	}
 	if s != nil && s.Router() != nil && s.Router().Focused() != 0 {
 		fid := NodeID(s.Router().Focused())
-		if int(fid) < len(v.nodes) && v.nodes[fid].isAlive() && v.isNodeVisibleInTree(fid) {
+		if int(fid) < v.nodes.len() && v.nodes.at(int(fid)).isAlive() && v.isNodeVisibleInTree(fid) {
 			if topModal == nil || v.isDescendantOrEqual(fid, topModal.id) || v.isInModalExemptPortal(fid) {
 				return fid
 			}
@@ -687,9 +687,9 @@ func (v *View) defaultKeyTarget(s *engine.Surface) NodeID {
 	if topModal != nil {
 		return topModal.id
 	}
-	if v.rootNode != 0 && int(v.rootNode) < len(v.nodes) {
-		fc := v.nodes[v.rootNode].firstChild
-		if fc != 0 && v.nodes[fc].nextSibling == 0 {
+	if v.rootNode != 0 && int(v.rootNode) < v.nodes.len() {
+		fc := v.nodes.at(int(v.rootNode)).firstChild
+		if fc != 0 && v.nodes.at(int(fc)).nextSibling == 0 {
 			return fc
 		}
 	}
@@ -701,10 +701,10 @@ func (v *View) applyScrollFallback(start NodeID, ev input.SurfaceEvent) bool {
 	if mot == nil {
 		return false
 	}
-	for cur := start; cur != 0 && int(cur) < len(v.nodes) && v.nodes[cur].isAlive(); cur = v.nodes[cur].parent {
-		n := &v.nodes[cur]
+	for cur := start; cur != 0 && int(cur) < v.nodes.len() && v.nodes.at(int(cur)).isAlive(); cur = v.nodes.at(int(cur)).parent {
+		n := v.nodes.at(int(cur))
 		if n.layoutFlags&layoutFlagScroll != 0 && n.coldLayout != 0 {
-			if scIdx := v.coldLayouts[n.coldLayout].scrollIdx; scIdx != 0 {
+			if scIdx := v.coldLayouts.at(int(n.coldLayout)).scrollIdx; scIdx != 0 {
 				cs := &v.coldScrolls[scIdx]
 				applied := false
 				if cs.trackX.IsValid() && (ev.DX != 0 || ev.ScrollPhase != input.ScrollPhaseNone) {

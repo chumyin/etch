@@ -105,11 +105,11 @@ func (lc *LayoutCtx) VisibleRect() geom.RectF {
 }
 
 func (v *View) layoutCustom(id NodeID, custom CustomLayout, rtl bool, insets Edge, innerW, innerH float32, hugW, hugH, measureOnly bool) (usedW, usedH, outBaseline float32, hasFloat bool) {
-	n := &v.nodes[id]
+	n := v.nodes.at(int(id))
 	base := len(v.customChildScratch)
 
-	for ch := n.firstChild; ch != 0; ch = v.nodes[ch].nextSibling {
-		cn := &v.nodes[ch]
+	for ch := n.firstChild; ch != 0; ch = v.nodes.at(int(ch)).nextSibling {
+		cn := v.nodes.at(int(ch))
 		if !measureOnly && (cn.isCollapsed() || v.isTransparentEmptyScope(ch)) {
 			v.layoutNodeAt(ch, 0, 0, 0, 0, true, true, true, rtl)
 			continue
@@ -164,7 +164,7 @@ func (v *View) layoutCustom(id NodeID, custom CustomLayout, rtl bool, insets Edg
 	if cnt > 0 {
 		ch0 := v.customChildScratch[base]
 		if b := v.nodeBaseline(ch0); b > 0 {
-			outBaseline = v.nodes[ch0].rect[1] + b
+			outBaseline = v.nodes.at(int(ch0)).rect[1] + b
 		}
 	}
 	v.customChildScratch = v.customChildScratch[:base]
@@ -172,17 +172,17 @@ func (v *View) layoutCustom(id NodeID, custom CustomLayout, rtl bool, insets Edg
 }
 
 func (v *View) nodeBoundsAndVisible(id NodeID) (bounds, visible geom.RectF) {
-	if id == 0 || int(id) >= len(v.nodes) || !v.nodes[id].isAlive() {
+	if id == 0 || int(id) >= v.nodes.len() || !v.nodes.at(int(id)).isAlive() {
 		return geom.RectF{}, geom.RectF{}
 	}
-	n := &v.nodes[id]
+	n := v.nodes.at(int(id))
 	w, h := n.rect[2], n.rect[3]
 	visX0, visY0 := float32(0), float32(0)
 	visX1, visY1 := w, h
 	var accX, accY float32
 
-	for cur := id; cur != 0 && int(cur) < len(v.nodes); {
-		cn := &v.nodes[cur]
+	for cur := id; cur != 0 && int(cur) < v.nodes.len(); {
+		cn := v.nodes.at(int(cur))
 		dx, dy := cn.rect[0], cn.rect[1]
 		visX0 += dx
 		visX1 += dx
@@ -192,8 +192,8 @@ func (v *View) nodeBoundsAndVisible(id NodeID) (bounds, visible geom.RectF) {
 		accY += dy
 
 		p := cn.parent
-		if p != 0 && int(p) < len(v.nodes) && !v.isPortalNode(cur) {
-			pn := &v.nodes[p]
+		if p != 0 && int(p) < v.nodes.len() && !v.isPortalNode(cur) {
+			pn := v.nodes.at(int(p))
 			if pn.layoutFlags&layoutFlagScroll != 0 {
 				sx, sy := v.nodeScrollOffset(p)
 				visX0 -= sx
@@ -203,7 +203,7 @@ func (v *View) nodeBoundsAndVisible(id NodeID) (bounds, visible geom.RectF) {
 				accX -= sx
 				accY -= sy
 			}
-			if pn.layoutFlags&layoutFlagScroll != 0 || (pn.coldLayer != 0 && v.coldLayers[pn.coldLayer].clip != ClipNone) {
+			if pn.layoutFlags&layoutFlagScroll != 0 || (pn.coldLayer != 0 && v.coldLayers.at(int(pn.coldLayer)).clip != ClipNone) {
 				visX0 = max(visX0, 0)
 				visY0 = max(visY0, 0)
 				visX1 = min(visX1, pn.rect[2])
@@ -272,17 +272,17 @@ func (v *View) layerWorldTransform(lid scene.LayerID) (scene.Transform2D, bool) 
 
 // nodeScreenBounds returns id's post-transform axis-aligned bounding box in DIP viewport space.
 func (v *View) nodeScreenBounds(id NodeID) (geom.RectF, bool) {
-	if id == 0 || int(id) >= len(v.nodes) || !v.nodes[id].isAlive() {
+	if id == 0 || int(id) >= v.nodes.len() || !v.nodes.at(int(id)).isAlive() {
 		return geom.RectF{}, false
 	}
-	n := &v.nodes[id]
+	n := v.nodes.at(int(id))
 	w, h := n.rect[2], n.rect[3]
 	lx, ly := float32(0), float32(0)
 	ownerLayer := scene.LayerID(0)
 	hasOwnerLayer := false
 
-	for cur := id; cur != 0 && int(cur) < len(v.nodes); {
-		cn := &v.nodes[cur]
+	for cur := id; cur != 0 && int(cur) < v.nodes.len(); {
+		cn := v.nodes.at(int(cur))
 		if cn.layer != 0 {
 			ownerLayer = scene.LayerID(cn.layer)
 			hasOwnerLayer = true
@@ -294,10 +294,10 @@ func (v *View) nodeScreenBounds(id NodeID) (geom.RectF, bool) {
 			break
 		}
 		p := cn.parent
-		if p != 0 && int(p) < len(v.nodes) {
-			pn := &v.nodes[p]
-			if pn.layoutFlags&layoutFlagScroll != 0 && pn.coldLayout != 0 && int(pn.coldLayout) < len(v.coldLayouts) {
-				cs := &v.coldScrolls[v.coldLayouts[pn.coldLayout].scrollIdx]
+		if p != 0 && int(p) < v.nodes.len() {
+			pn := v.nodes.at(int(p))
+			if pn.layoutFlags&layoutFlagScroll != 0 && pn.coldLayout != 0 && int(pn.coldLayout) < v.coldLayouts.len() {
+				cs := &v.coldScrolls[v.coldLayouts.at(int(pn.coldLayout)).scrollIdx]
 				if cs.contentLayer != 0 {
 					ownerLayer = cs.contentLayer
 					hasOwnerLayer = true
@@ -331,9 +331,9 @@ func (v *View) dispatchOnLayoutHooks() bool {
 	}
 	v.onLayoutScratch = v.onLayoutScratch[:0]
 	for _, id := range v.onLayoutNodes {
-		if id != 0 && int(id) < len(v.nodes) && v.nodes[id].isAlive() && !v.nodes[id].isCollapsed() {
-			if clIdx := v.nodes[id].coldLayout; clIdx != 0 {
-				if hkIdx := v.coldLayouts[clIdx].hookIdx; hkIdx != 0 && v.nodeHooks[hkIdx].onLayout != nil {
+		if id != 0 && int(id) < v.nodes.len() && v.nodes.at(int(id)).isAlive() && !v.nodes.at(int(id)).isCollapsed() {
+			if clIdx := v.nodes.at(int(id)).coldLayout; clIdx != 0 {
+				if hkIdx := v.coldLayouts.at(int(clIdx)).hookIdx; hkIdx != 0 && v.nodeHooks.at(int(hkIdx)).onLayout != nil {
 					v.onLayoutScratch = append(v.onLayoutScratch, id)
 				}
 			}
@@ -344,18 +344,18 @@ func (v *View) dispatchOnLayoutHooks() bool {
 	}
 	firedAny := false
 	for _, id := range v.onLayoutScratch {
-		if int(id) >= len(v.nodes) || !v.nodes[id].isAlive() {
+		if int(id) >= v.nodes.len() || !v.nodes.at(int(id)).isAlive() {
 			continue
 		}
-		clIdx := v.nodes[id].coldLayout
+		clIdx := v.nodes.at(int(id)).coldLayout
 		if clIdx == 0 {
 			continue
 		}
-		hIdx := v.coldLayouts[clIdx].hookIdx
-		if hIdx == 0 || int(hIdx) >= len(v.nodeHooks) {
+		hIdx := v.coldLayouts.at(int(clIdx)).hookIdx
+		if hIdx == 0 || int(hIdx) >= v.nodeHooks.len() {
 			continue
 		}
-		hk := &v.nodeHooks[hIdx]
+		hk := v.nodeHooks.at(int(hIdx))
 		if hk.onLayout == nil {
 			continue
 		}
@@ -385,7 +385,7 @@ func (v *View) rebuildDirtyScopesInPlace() bool {
 	anyMarked := false
 	for _, rawID := range v.scopeDrainBuf {
 		scID := ScopeID(rawID)
-		if int(scID) < len(v.scopes) && v.scopes[scID].alive {
+		if int(scID) < v.scopes.len() && v.scopes.at(int(scID)).alive {
 			v.markScopeDirtyFlag(scID)
 			anyMarked = true
 		}
@@ -395,16 +395,16 @@ func (v *View) rebuildDirtyScopesInPlace() bool {
 	}
 
 	prevFull := v.fullLayoutNeeded
-	if v.scopes[1].dirty {
+	if v.scopes.at(1).dirty {
 		v.runScopeBuild(&v.ctx, 1, false)
 	}
 	for len(v.dirtyScopes) > 0 {
 		v.scopeRunBuf = v.scopeRunBuf[:0]
 		for _, scID := range v.dirtyScopes {
-			if scID < 2 || int(scID) >= len(v.scopes) {
+			if scID < 2 || int(scID) >= v.scopes.len() {
 				continue
 			}
-			ss := &v.scopes[scID]
+			ss := v.scopes.at(int(scID))
 			if ss.alive && ss.dirty && ss.hasBuilder() && ss.node != 0 {
 				v.scopeRunBuf = append(v.scopeRunBuf, scID)
 			}
@@ -415,16 +415,16 @@ func (v *View) rebuildDirtyScopesInPlace() bool {
 		}
 		for i := 1; i < len(v.scopeRunBuf); i++ {
 			cur := v.scopeRunBuf[i]
-			curD := v.scopes[cur].depth
+			curD := v.scopes.at(int(cur)).depth
 			j := i - 1
-			for j >= 0 && v.scopes[v.scopeRunBuf[j]].depth > curD {
+			for j >= 0 && v.scopes.at(int(v.scopeRunBuf[j])).depth > curD {
 				v.scopeRunBuf[j+1] = v.scopeRunBuf[j]
 				j--
 			}
 			v.scopeRunBuf[j+1] = cur
 		}
 		for _, scID := range v.scopeRunBuf {
-			ss := &v.scopes[scID]
+			ss := v.scopes.at(int(scID))
 			if !ss.alive || !ss.dirty || !ss.hasBuilder() || ss.node == 0 {
 				continue
 			}

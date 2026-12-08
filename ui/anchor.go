@@ -91,11 +91,11 @@ func (v *View) nodeHasAnchor(n *hotNode) bool {
 	if v.liveRtAnchors == 0 || n == nil || n.coldLayout == 0 {
 		return false
 	}
-	hkIdx := v.coldLayouts[n.coldLayout].hookIdx
-	if hkIdx == 0 || v.nodeHooks[hkIdx].rtAnchorIdx == 0 {
+	hkIdx := v.coldLayouts.at(int(n.coldLayout)).hookIdx
+	if hkIdx == 0 || v.nodeHooks.at(int(hkIdx)).rtAnchorIdx == 0 {
 		return false
 	}
-	return v.rtAnchors[v.nodeHooks[hkIdx].rtAnchorIdx].fn != nil
+	return v.rtAnchors[v.nodeHooks.at(int(hkIdx)).rtAnchorIdx].fn != nil
 }
 
 func (v *View) invalidateAnchorNodes() {
@@ -115,15 +115,15 @@ func (v *View) pruneDroppedDrawAndAnchor(id NodeID) {
 	if v.liveDraws == 0 && v.liveRtAnchors == 0 {
 		return
 	}
-	n := &v.nodes[id]
+	n := v.nodes.at(int(id))
 	if n.coldLayout == 0 {
 		return
 	}
-	hkIdx := v.coldLayouts[n.coldLayout].hookIdx
+	hkIdx := v.coldLayouts.at(int(n.coldLayout)).hookIdx
 	if hkIdx == 0 {
 		return
 	}
-	hk := &v.nodeHooks[hkIdx]
+	hk := v.nodeHooks.at(int(hkIdx))
 	if hk.drawIdx != 0 {
 		nd := &v.drawNodes[hk.drawIdx]
 		if nd.drawFn == nil && nd.overFn == nil {
@@ -146,10 +146,10 @@ func (h Handle) Anchor(fn func(a *NodeAnchor)) Handle {
 		return h
 	}
 	v := h.c.v
-	n := &v.nodes[h.id]
+	n := v.nodes.at(int(h.id))
 	if fn == nil {
-		if n.coldLayout != 0 && v.coldLayouts[n.coldLayout].hookIdx != 0 {
-			hk := &v.nodeHooks[v.coldLayouts[n.coldLayout].hookIdx]
+		if n.coldLayout != 0 && v.coldLayouts.at(int(n.coldLayout)).hookIdx != 0 {
+			hk := v.nodeHooks.at(int(v.coldLayouts.at(int(n.coldLayout)).hookIdx))
 			if hk.rtAnchorIdx != 0 {
 				v.freeNodeAnchor(hk)
 				v.markNodeDirty(h.id, nodeDirtyCommit)
@@ -169,15 +169,15 @@ func (v *View) syncNodeAnchor(id NodeID, layer scene.LayerID, w, h float32) {
 	if v.liveRtAnchors == 0 {
 		return
 	}
-	n := &v.nodes[id]
+	n := v.nodes.at(int(id))
 	if n.coldLayout == 0 {
 		return
 	}
-	hkIdx := v.coldLayouts[n.coldLayout].hookIdx
+	hkIdx := v.coldLayouts.at(int(n.coldLayout)).hookIdx
 	if hkIdx == 0 {
 		return
 	}
-	hk := &v.nodeHooks[hkIdx]
+	hk := v.nodeHooks.at(int(hkIdx))
 	if hk.rtAnchorIdx == 0 {
 		return
 	}
@@ -236,7 +236,7 @@ func (v *View) refreshAnchorsOnMotion() {
 		if sa.node == 0 || !sa.mounted || sa.unmounted || !sa.lastVisible || sa.fn == nil {
 			continue
 		}
-		if int(sa.node) >= len(v.nodes) || !v.nodes[sa.node].isAlive() || !v.isNodeVisibleInTree(sa.node) {
+		if int(sa.node) >= v.nodes.len() || !v.nodes.at(int(sa.node)).isAlive() || !v.isNodeVisibleInTree(sa.node) {
 			continue
 		}
 		bounds, visRect := v.nodeBoundsAndVisible(sa.node)
@@ -260,15 +260,15 @@ func (v *View) hideNodeAnchor(id NodeID) {
 	if v.liveRtAnchors == 0 {
 		return
 	}
-	n := &v.nodes[id]
+	n := v.nodes.at(int(id))
 	if n.coldLayout == 0 {
 		return
 	}
-	hkIdx := v.coldLayouts[n.coldLayout].hookIdx
+	hkIdx := v.coldLayouts.at(int(n.coldLayout)).hookIdx
 	if hkIdx == 0 {
 		return
 	}
-	idx := v.nodeHooks[hkIdx].rtAnchorIdx
+	idx := v.nodeHooks.at(int(hkIdx)).rtAnchorIdx
 	if idx == 0 {
 		return
 	}

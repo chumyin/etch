@@ -305,8 +305,8 @@ func TestRichTextStyleResetEnvMergeTabSizeAndUpdateTextStyle(t *testing.T) {
 	tv.StepFrame(0)
 
 	styleOf := func(r *Ref) TextStyle {
-		n := &tv.View.nodes[r.nodeID()]
-		return tv.View.textStyleEntry(&tv.View.coldTexts[n.coldText]).style
+		n := tv.View.nodes.at(int(r.nodeID()))
+		return tv.View.textStyleEntry(tv.View.coldTexts.at(int(n.coldText))).style
 	}
 
 	if st := styleOf(rMerged); st.Family != "Mono" || st.Size != 15 || st.Weight != 600 || st.TabSize != 4 {
@@ -442,9 +442,9 @@ func TestInstantSnapSameTargetAndLookTransitionPartialSpec(t *testing.T) {
 	}
 
 	// LookTransition with zero HoverIn must preserve custom PressIn and fill default HoverIn.
-	n := &tv.View.nodes[rLook.nodeID()]
-	cp := &tv.View.coldPaints[n.coldPaint]
-	csp := &tv.View.coldStatePaints[cp.stateIdx]
+	n := tv.View.nodes.at(int(rLook.nodeID()))
+	cp := tv.View.coldPaints.at(int(n.coldPaint))
+	csp := tv.View.coldStatePaints.at(int(cp.stateIdx))
 	cse := &tv.View.coldStateExtras[csp.extraIdx]
 	if cse.spec.PressIn.Stiffness != 999 {
 		t.Fatalf("LookTransition discarded custom PressIn when HoverIn was zero: %+v", cse.spec.PressIn)

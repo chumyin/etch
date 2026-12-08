@@ -169,20 +169,20 @@ func newTaffyBenchView(boxes []*taffyBenchBox, w, h float64) (*engine.Runtime, *
 
 func forgetEtchLayout(v *View) {
 	v.fullLayoutNeeded = true
-	for i := 1; i < len(v.nodes); i++ {
-		if v.nodes[i].isAlive() {
-			v.nodes[i].dirty |= nodeDirtyLayout | nodeDirtySubtreeLayout
-			v.nodes[i].rect = [4]float32{}
+	for i := 1; i < v.nodes.len(); i++ {
+		if v.nodes.at(int(i)).isAlive() {
+			v.nodes.at(int(i)).dirty |= nodeDirtyLayout | nodeDirtySubtreeLayout
+			v.nodes.at(int(i)).rect = [4]float32{}
 		}
 	}
-	for i := 1; i < len(v.coldLayouts); i++ {
-		cl := &v.coldLayouts[i]
+	for i := 1; i < v.coldLayouts.len(); i++ {
+		cl := v.coldLayouts.at(int(i))
 		cl.memoFlags = 0
 		cl.memoAvailW, cl.memoAvailH = 0, 0
 		cl.baseline = 0
 		cl.cacheGen = 0
 		if cl.measIdx != 0 {
-			mc := &v.coldMeasureCaches[cl.measIdx]
+			mc := v.coldMeasureCaches.at(int(cl.measIdx))
 			mc.intrGen = 0
 			mc.cacheLen = 0
 			mc.cacheNext = 0

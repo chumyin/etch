@@ -88,7 +88,7 @@ func TestPortalEscapesClipModalBlocksAndDismissesNested(t *testing.T) {
 
 	// Verify p1 & p2 layers are parented under RootLayerID (0).
 	if p1ID := p1Ref.nodeID(); p1ID != 0 {
-		if l, ok := v.surf.Scene().Layers().Get(v.nodes[p1ID].layer); !ok || l.Parent != 0 {
+		if l, ok := v.surf.Scene().Layers().Get(v.nodes.at(int(p1ID)).layer); !ok || l.Parent != 0 {
 			t.Fatalf("expected portal layer parented under RootLayerID(0), got %+v ok=%v", l, ok)
 		}
 	}

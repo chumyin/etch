@@ -10,7 +10,7 @@ func (v *View) layoutNode(id NodeID, x, y, availW, availH float32, forceW, force
 }
 
 func (v *View) resolveRTL(id NodeID, parentRTL bool) bool {
-	switch v.nodes[id].dir() {
+	switch v.nodes.at(int(id)).dir() {
 	case DirLTR:
 		return false
 	case DirRTL:
@@ -21,8 +21,8 @@ func (v *View) resolveRTL(id NodeID, parentRTL bool) bool {
 }
 
 func (v *View) parentRTL(id NodeID) bool {
-	p := v.nodes[id].parent
-	if p != 0 && int(p) < len(v.nodes) {
+	p := v.nodes.at(int(id)).parent
+	if p != 0 && int(p) < v.nodes.len() {
 		return v.effectiveDir(p) == DirRTL
 	}
 	return v.surf != nil && v.surf.Env().RightToLeft
@@ -40,19 +40,19 @@ func borderInwardFactor(pos BorderPosition) float32 {
 }
 
 func (v *View) nodeContentInsets(id NodeID, rtl bool) Edge {
-	n := &v.nodes[id]
+	n := v.nodes.at(int(id))
 	var e Edge
 	if n.coldLayout != 0 {
-		cl := &v.coldLayouts[n.coldLayout]
+		cl := v.coldLayouts.at(int(n.coldLayout))
 		e = cl.pad
-		if cl.extraIdx != 0 && v.coldLayoutExtras[cl.extraIdx].flags&extraFlagLogicalPad != 0 && rtl {
+		if cl.extraIdx != 0 && v.coldLayoutExtras.at(int(cl.extraIdx)).flags&extraFlagLogicalPad != 0 && rtl {
 			e.Left, e.Right = e.Right, e.Left
 		}
 	}
 	if n.coldPaint != 0 {
-		cp := &v.coldPaints[n.coldPaint]
+		cp := v.coldPaints.at(int(n.coldPaint))
 		if cp.borderIdx != 0 {
-			b := &v.coldBorders[cp.borderIdx].border
+			b := &v.coldBorders.at(int(cp.borderIdx)).border
 			if inFactor := borderInwardFactor(b.Position); inFactor > 0 {
 				if b.Sides != [4]float32{} {
 					e.Top += max(b.Sides[0], 0) * inFactor
@@ -75,15 +75,15 @@ func (v *View) nodeContentInsets(id NodeID, rtl bool) Edge {
 func (v *View) sizeLimits(id NodeID, availW, availH float32) (minW, maxW, minH, maxH, aspect float32) {
 	maxW = math.MaxFloat32
 	maxH = math.MaxFloat32
-	n := &v.nodes[id]
+	n := v.nodes.at(int(id))
 	if n.coldLayout == 0 {
 		return 0, maxW, 0, maxH, 0
 	}
-	exIdx := v.coldLayouts[n.coldLayout].extraIdx
+	exIdx := v.coldLayouts.at(int(n.coldLayout)).extraIdx
 	if exIdx == 0 {
 		return 0, maxW, 0, maxH, 0
 	}
-	ex := &v.coldLayoutExtras[exIdx]
+	ex := v.coldLayoutExtras.at(int(exIdx))
 	switch ex.minW.Kind {
 	case SizeFixed:
 		minW = max(ex.minW.Val, 0)
@@ -198,11 +198,11 @@ func crossAlignOffset(align Align, childSize, availSize float32) float32 {
 
 func (v *View) layoutNodeAt(id NodeID, x, y, availW, availH float32, forceW, forceH, markPosDirty, parentRTL bool) {
 	v.subLayoutNodes++
-	n := &v.nodes[id]
+	n := v.nodes.at(int(id))
 
 	if n.isCollapsed() {
 		v.setNodeRectLayout(id, x, y, 0, 0, markPosDirty)
-		v.nodes[id].dirty &^= nodeDirtyLayout | nodeDirtySubtreeLayout
+		v.nodes.at(int(id)).dirty &^= nodeDirtyLayout | nodeDirtySubtreeLayout
 		return
 	}
 
@@ -220,7 +220,7 @@ func (v *View) layoutNodeAt(id NodeID, x, y, availW, availH float32, forceW, for
 			h = resolveAxis(n.sizeAt(1), availH, false)
 		}
 		v.setNodeRectLayout(id, x, y, w, h, markPosDirty)
-		v.nodes[id].dirty &^= nodeDirtyLayout | nodeDirtySubtreeLayout
+		v.nodes.at(int(id)).dirty &^= nodeDirtyLayout | nodeDirtySubtreeLayout
 		return
 	}
 
@@ -228,7 +228,7 @@ func (v *View) layoutNodeAt(id NodeID, x, y, availW, availH float32, forceW, for
 	wasClean := n.dirty&(nodeDirtyBuild|nodeDirtyLayout|nodeDirtySubtreeLayout) == 0
 
 	if n.coldLayout != 0 {
-		cl := &v.coldLayouts[n.coldLayout]
+		cl := v.coldLayouts.at(int(n.coldLayout))
 		if n.flags&nodeFlagExplicitPos != 0 {
 			x, y = cl.posX, cl.posY
 		}
@@ -301,8 +301,8 @@ func (v *View) layoutNodeAt(id NodeID, x, y, availW, availH float32, forceW, for
 	var baseline float32
 	hasFloat := false
 	var scrollAxes ScrollAxes
-	if n.layoutFlags&layoutFlagScroll != 0 && n.coldLayout != 0 && v.coldLayouts[n.coldLayout].scrollIdx != 0 {
-		scrollAxes = v.coldScrolls[v.coldLayouts[n.coldLayout].scrollIdx].axes
+	if n.layoutFlags&layoutFlagScroll != 0 && n.coldLayout != 0 && v.coldLayouts.at(int(n.coldLayout)).scrollIdx != 0 {
+		scrollAxes = v.coldScrolls[v.coldLayouts.at(int(n.coldLayout)).scrollIdx].axes
 	}
 	scrollH := scrollAxes&ScrollHorizontal != 0
 	scrollV := scrollAxes&ScrollVertical != 0
@@ -317,7 +317,7 @@ func (v *View) layoutNodeAt(id NodeID, x, y, availW, availH float32, forceW, for
 			textAvailW = maxW
 		}
 		innerTW := max(textAvailW-insets.Left-insets.Right, 0)
-		wFixedOnly := wFixed && hFixed && (n.parent == 0 || v.nodes[n.parent].crossAlign() != AlignBaseline)
+		wFixedOnly := wFixed && hFixed && (n.parent == 0 || v.nodes.at(int(n.parent)).crossAlign() != AlignBaseline)
 		if !wFixedOnly {
 			mw, mh, tBase := v.measureTextNodeBase(id, innerTW, rtl)
 			if !wFixed {
@@ -332,7 +332,7 @@ func (v *View) layoutNodeAt(id NodeID, x, y, availW, availH float32, forceW, for
 			w, h = clampConstraintSize(w, h, minW, maxW, minH, maxH, aspect, wFixed, hFixed)
 			innerTW = max(w-insets.Left-insets.Right, 0)
 			if n.coldText != 0 {
-				v.coldTexts[n.coldText].lastMaxW = innerTW
+				v.coldTexts.at(int(n.coldText)).lastMaxW = innerTW
 			}
 		}
 		contentW, contentH = w, h
@@ -341,12 +341,12 @@ func (v *View) layoutNodeAt(id NodeID, x, y, availW, availH float32, forceW, for
 		if !v.layoutDeferBypass && len(v.layoutScrollStack) > 0 &&
 			wFixed && hFixed && scrollAxes == 0 && n.firstChild != 0 &&
 			!v.nodeNeedsLayer(id, n) && !v.isPortalNode(id) && n.layoutFlags&(layoutFlagOnLayout|layoutFlagCustom) == 0 &&
-			(n.coldLayout == 0 || v.coldLayouts[n.coldLayout].layoutState&coldLayoutMaterialized == 0) {
+			(n.coldLayout == 0 || v.coldLayouts.at(int(n.coldLayout)).layoutState&coldLayoutMaterialized == 0) {
 			top := v.layoutScrollStack[len(v.layoutScrollStack)-1]
 			if !top.invalid && !v.subtreeHasDeferBlocker(id) &&
 				v.isScrollRectOffscreenFrom(top, top.relX+x, top.relY+y, w, h) {
 				v.setNodeRectLayout(id, x, y, w, h, markPosDirty)
-				n = &v.nodes[id]
+				n = v.nodes.at(int(id))
 				n.dirty &^= nodeDirtyLayout | nodeDirtySubtreeLayout
 				cl := v.allocColdLayout(n)
 				mf := memoValid
@@ -374,7 +374,7 @@ func (v *View) layoutNodeAt(id NodeID, x, y, availW, availH float32, forceW, for
 		}
 
 		pushedScroll := false
-		if scrollAxes != 0 && n.coldLayout != 0 && v.coldLayouts[n.coldLayout].scrollIdx != 0 {
+		if scrollAxes != 0 && n.coldLayout != 0 && v.coldLayouts.at(int(n.coldLayout)).scrollIdx != 0 {
 			sx, sy := v.nodeScrollOffset(id)
 			vpW, vpH := w, h
 			if !wFixed && scrollH {
@@ -480,8 +480,8 @@ func (v *View) layoutNodeAt(id NodeID, x, y, availW, availH float32, forceW, for
 			v.setNodeRectLayout(id, x, y, w, h, markPosDirty)
 
 		default: // nodeBox, nodeZStack, nodeScope, nodeSpacer
-			if n.layoutFlags&layoutFlagCustom != 0 && n.coldLayout != 0 && v.coldLayouts[n.coldLayout].hookIdx != 0 {
-				if custom := v.nodeHooks[v.coldLayouts[n.coldLayout].hookIdx].custom; custom != nil {
+			if n.layoutFlags&layoutFlagCustom != 0 && n.coldLayout != 0 && v.coldLayouts.at(int(n.coldLayout)).hookIdx != 0 {
+				if custom := v.nodeHooks.at(int(v.coldLayouts.at(int(n.coldLayout)).hookIdx)).custom; custom != nil {
 					var usedW, usedH, childBase float32
 					usedW, usedH, childBase, hasFloat = v.layoutCustom(id, custom, rtl, insets, childInnerW, childInnerH, hugW || scrollH, hugH || scrollV, false)
 					contentW = usedW + insets.Left + insets.Right
@@ -505,8 +505,8 @@ func (v *View) layoutNodeAt(id NodeID, x, y, availW, availH float32, forceW, for
 			mainAl := n.mainAlign()
 			firstBase := float32(-1)
 			scratchBase := len(v.layoutChildScratch)
-			for ch := n.firstChild; ch != 0; ch = v.nodes[ch].nextSibling {
-				cn := &v.nodes[ch]
+			for ch := n.firstChild; ch != 0; ch = v.nodes.at(int(ch)).nextSibling {
+				cn := v.nodes.at(int(ch))
 				if cn.isCollapsed() || v.isTransparentEmptyScope(ch) {
 					v.layoutNodeAt(ch, insets.Left, insets.Top, 0, 0, true, true, true, rtl)
 					continue
@@ -525,7 +525,7 @@ func (v *View) layoutNodeAt(id NodeID, x, y, availW, availH float32, forceW, for
 				if alignBox && !markPos {
 					v.layoutChildScratch = append(v.layoutChildScratch, layoutChildItem{id: ch, x: px, y: py})
 				}
-				cr := v.nodes[ch].rect
+				cr := v.nodes.at(int(ch)).rect
 				if cr[0]+cr[2] > maxR {
 					maxR = cr[0] + cr[2]
 				}
@@ -557,7 +557,7 @@ func (v *View) layoutNodeAt(id NodeID, x, y, availW, availH float32, forceW, for
 				for i := range boxItems {
 					it := &boxItems[i]
 					ch := it.id
-					cn := &v.nodes[ch]
+					cn := v.nodes.at(int(ch))
 					axH := mainAl
 					axV := crossAl
 					if sa, ok := cn.alignSelf(); ok {
@@ -597,7 +597,7 @@ func (v *View) layoutNodeAt(id NodeID, x, y, availW, availH float32, forceW, for
 		v.syncScrollLayoutState(id, max(contentW, n.rect[2]), max(contentH, n.rect[3]), n.rect[2], n.rect[3])
 	}
 
-	n = &v.nodes[id]
+	n = v.nodes.at(int(id))
 	n.dirty &^= nodeDirtyLayout | nodeDirtySubtreeLayout
 	needMemo := n.coldLayout != 0 || n.kind == nodeScope ||
 		n.flags&nodeFlagRelayoutBound != 0 || (n.kind != nodeText && baseline > 0) ||
@@ -630,9 +630,9 @@ func (v *View) layoutNodeAt(id NodeID, x, y, availW, availH float32, forceW, for
 }
 
 func (v *View) nodeBaseline(id NodeID) float32 {
-	n := &v.nodes[id]
+	n := v.nodes.at(int(id))
 	if n.kind == nodeText && n.coldText != 0 {
-		b := v.coldTexts[n.coldText].lastMeasBase
+		b := v.coldTexts.at(int(n.coldText)).lastMeasBase
 		if b > 0 {
 			if n.coldLayout != 0 || n.coldPaint != 0 {
 				b += v.nodeContentInsets(id, v.effectiveDir(id) == DirRTL).Top
@@ -642,7 +642,7 @@ func (v *View) nodeBaseline(id NodeID) float32 {
 		return 0
 	}
 	if n.coldLayout != 0 {
-		if b := v.coldLayouts[n.coldLayout].baseline; b > 0 {
+		if b := v.coldLayouts.at(int(n.coldLayout)).baseline; b > 0 {
 			return b
 		}
 	}
@@ -650,10 +650,10 @@ func (v *View) nodeBaseline(id NodeID) float32 {
 }
 
 func (v *View) isEffectiveFloat(id NodeID) bool {
-	if id == 0 || int(id) >= len(v.nodes) {
+	if id == 0 || int(id) >= v.nodes.len() {
 		return false
 	}
-	n := &v.nodes[id]
+	n := v.nodes.at(int(id))
 	if n.isFloat() {
 		return true
 	}
@@ -665,8 +665,8 @@ func (v *View) isEffectiveFloat(id NodeID) bool {
 
 func (v *View) isScopeAllFloat(id NodeID) bool {
 	hasFloatChild := false
-	for ch := v.nodes[id].firstChild; ch != 0; ch = v.nodes[ch].nextSibling {
-		if v.nodes[ch].isCollapsed() {
+	for ch := v.nodes.at(int(id)).firstChild; ch != 0; ch = v.nodes.at(int(ch)).nextSibling {
+		if v.nodes.at(int(ch)).isCollapsed() {
 			continue
 		}
 		if !v.isEffectiveFloat(ch) {
@@ -678,10 +678,10 @@ func (v *View) isScopeAllFloat(id NodeID) bool {
 }
 
 func (v *View) isTransparentEmptyScope(id NodeID) bool {
-	if id == 0 || int(id) >= len(v.nodes) {
+	if id == 0 || int(id) >= v.nodes.len() {
 		return false
 	}
-	n := &v.nodes[id]
+	n := v.nodes.at(int(id))
 	if n.kind != nodeScope || n.isCollapsed() {
 		return false
 	}
@@ -692,13 +692,13 @@ func (v *View) isTransparentEmptyScope(id NodeID) bool {
 		return false
 	}
 	if n.coldLayout != 0 {
-		cl := &v.coldLayouts[n.coldLayout]
+		cl := v.coldLayouts.at(int(n.coldLayout))
 		if cl.pad != (Edge{}) || cl.extraIdx != 0 || cl.scrollIdx != 0 || cl.gridIdx != 0 || cl.anchorIdx != 0 || cl.hookIdx != 0 {
 			return false
 		}
 	}
-	for ch := n.firstChild; ch != 0; ch = v.nodes[ch].nextSibling {
-		if !v.nodes[ch].isCollapsed() && !v.isTransparentEmptyScope(ch) {
+	for ch := n.firstChild; ch != 0; ch = v.nodes.at(int(ch)).nextSibling {
+		if !v.nodes.at(int(ch)).isCollapsed() && !v.isTransparentEmptyScope(ch) {
 			return false
 		}
 	}
@@ -706,7 +706,7 @@ func (v *View) isTransparentEmptyScope(id NodeID) bool {
 }
 
 func (v *View) effectiveAxis(id NodeID, axis int) Size {
-	n := &v.nodes[id]
+	n := v.nodes.at(int(id))
 	sz := n.sizeAt(axis)
 	if sz.Kind != SizeAuto || n.kind != nodeScope {
 		return sz
@@ -716,9 +716,9 @@ func (v *View) effectiveAxis(id NodeID, axis int) Size {
 
 func (v *View) effectiveAxisSlow(cur NodeID, axis int) Size {
 	for cur != 0 {
-		n := &v.nodes[cur]
+		n := v.nodes.at(int(cur))
 		sz := n.sizeAt(axis)
-		if sz.Kind != SizeAuto || n.kind != nodeScope || n.firstChild == 0 || v.nodes[n.firstChild].nextSibling != 0 {
+		if sz.Kind != SizeAuto || n.kind != nodeScope || n.firstChild == 0 || v.nodes.at(int(n.firstChild)).nextSibling != 0 {
 			return sz
 		}
 		cur = n.firstChild
@@ -727,13 +727,13 @@ func (v *View) effectiveAxisSlow(cur NodeID, axis int) Size {
 }
 
 func (v *View) nodeShrinkWeight(id NodeID) float32 {
-	n := &v.nodes[id]
+	n := v.nodes.at(int(id))
 	if s, ok := n.shrinkInline(); ok {
 		return s
 	}
 	if n.coldLayout != 0 {
-		if exIdx := v.coldLayouts[n.coldLayout].extraIdx; exIdx != 0 {
-			ex := &v.coldLayoutExtras[exIdx]
+		if exIdx := v.coldLayouts.at(int(n.coldLayout)).extraIdx; exIdx != 0 {
+			ex := v.coldLayoutExtras.at(int(exIdx))
 			if ex.flags&extraFlagShrink != 0 {
 				return ex.shrink
 			}

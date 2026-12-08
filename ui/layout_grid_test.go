@@ -53,52 +53,52 @@ func TestGridTracksMinMaxSpanDenseRTLAndNested(t *testing.T) {
 	tv.StepFrame(0)
 
 	v := tv.View
-	rootCol := v.nodes[v.rootNode].firstChild
+	rootCol := v.nodes.at(int(v.rootNode)).firstChild
 
 	// Verify Grid 1
-	g1 := v.nodes[rootCol].firstChild
-	g1c0 := v.nodes[g1].firstChild
-	g1c1 := v.nodes[g1c0].nextSibling
-	g1c2 := v.nodes[g1c1].nextSibling
-	g1c3 := v.nodes[g1c2].nextSibling
+	g1 := v.nodes.at(int(rootCol)).firstChild
+	g1c0 := v.nodes.at(int(g1)).firstChild
+	g1c1 := v.nodes.at(int(g1c0)).nextSibling
+	g1c2 := v.nodes.at(int(g1c1)).nextSibling
+	g1c3 := v.nodes.at(int(g1c2)).nextSibling
 
 	// cols: col0=50, col1=40 (50+10+40=100 >= 60), gaps=30 -> remaining for Fr = 320 - (50+40+30) = 200 -> 1fr=66.67, 2fr=133.33
-	assertNear(t, "g1 span item W", v.nodes[g1c0].rect[2], 60)
-	assertNear(t, "g1 span col1+gap", v.nodes[g1c1].rect[0], 50+10+40+10)
-	assertNear(t, "g1 1fr W", v.nodes[g1c1].rect[2], 200.0/3.0)
-	assertNear(t, "g1 2fr W", v.nodes[g1c2].rect[2], 400.0/3.0)
+	assertNear(t, "g1 span item W", v.nodes.at(int(g1c0)).rect[2], 60)
+	assertNear(t, "g1 span col1+gap", v.nodes.at(int(g1c1)).rect[0], 50+10+40+10)
+	assertNear(t, "g1 1fr W", v.nodes.at(int(g1c1)).rect[2], 200.0/3.0)
+	assertNear(t, "g1 2fr W", v.nodes.at(int(g1c2)).rect[2], 400.0/3.0)
 	// row 0 = 30, rowGap = 10, grid H = 110 -> row 1 = 70 at y = 40.
-	assertNear(t, "g1 row1 Y", v.nodes[g1c3].rect[1], 40)
-	assertNear(t, "g1 row1 H", v.nodes[g1c3].rect[3], 70)
+	assertNear(t, "g1 row1 Y", v.nodes.at(int(g1c3)).rect[1], 40)
+	assertNear(t, "g1 row1 H", v.nodes.at(int(g1c3)).rect[3], 70)
 
 	// Verify Grid 2 (Dense auto-flow)
-	g2 := v.nodes[g1].nextSibling
-	g2c0 := v.nodes[g2].firstChild
-	g2c1 := v.nodes[g2c0].nextSibling
-	g2c2 := v.nodes[g2c1].nextSibling
-	assertNear(t, "g2 explicit (1,0) X", v.nodes[g2c0].rect[0], 50)
-	assertNear(t, "g2 dense backfill (0,0) X", v.nodes[g2c1].rect[0], 0)
-	assertNear(t, "g2 dense backfill (0,0) Y", v.nodes[g2c1].rect[1], 0)
-	assertNear(t, "g2 next item (0,1) Y", v.nodes[g2c2].rect[1], 20)
+	g2 := v.nodes.at(int(g1)).nextSibling
+	g2c0 := v.nodes.at(int(g2)).firstChild
+	g2c1 := v.nodes.at(int(g2c0)).nextSibling
+	g2c2 := v.nodes.at(int(g2c1)).nextSibling
+	assertNear(t, "g2 explicit (1,0) X", v.nodes.at(int(g2c0)).rect[0], 50)
+	assertNear(t, "g2 dense backfill (0,0) X", v.nodes.at(int(g2c1)).rect[0], 0)
+	assertNear(t, "g2 dense backfill (0,0) Y", v.nodes.at(int(g2c1)).rect[1], 0)
+	assertNear(t, "g2 next item (0,1) Y", v.nodes.at(int(g2c2)).rect[1], 20)
 
 	// Verify Grid 3 (MinContent < MaxContent & FitContent(60))
-	g3 := v.nodes[g2].nextSibling
-	g3c0 := v.nodes[g3].firstChild
-	g3c1 := v.nodes[g3c0].nextSibling
-	g3c2 := v.nodes[g3c1].nextSibling
-	if v.nodes[g3c0].rect[2] >= v.nodes[g3c1].rect[2] {
-		t.Fatalf("expected MinContent 'hello world' (%v) narrower than MaxContent 'two words' (%v) wait/intrinsic", v.nodes[g3c0].rect[2], v.nodes[g3c1].rect[2])
+	g3 := v.nodes.at(int(g2)).nextSibling
+	g3c0 := v.nodes.at(int(g3)).firstChild
+	g3c1 := v.nodes.at(int(g3c0)).nextSibling
+	g3c2 := v.nodes.at(int(g3c1)).nextSibling
+	if v.nodes.at(int(g3c0)).rect[2] >= v.nodes.at(int(g3c1)).rect[2] {
+		t.Fatalf("expected MinContent 'hello world' (%v) narrower than MaxContent 'two words' (%v) wait/intrinsic", v.nodes.at(int(g3c0)).rect[2], v.nodes.at(int(g3c1)).rect[2])
 	}
-	if v.nodes[g3c2].rect[2] > 60.5 {
-		t.Fatalf("FitContent(60) exceeded 60: got %v", v.nodes[g3c2].rect[2])
+	if v.nodes.at(int(g3c2)).rect[2] > 60.5 {
+		t.Fatalf("FitContent(60) exceeded 60: got %v", v.nodes.at(int(g3c2)).rect[2])
 	}
 
 	// Verify Grid 4 (RTL mirroring)
-	g4 := v.nodes[g3].nextSibling
-	g4c0 := v.nodes[g4].firstChild
-	g4c1 := v.nodes[g4c0].nextSibling
-	assertNear(t, "g4 RTL col 0 X (200-40)", v.nodes[g4c0].rect[0], 160)
-	assertNear(t, "g4 RTL col 1 X (200-40-60)", v.nodes[g4c1].rect[0], 100)
+	g4 := v.nodes.at(int(g3)).nextSibling
+	g4c0 := v.nodes.at(int(g4)).firstChild
+	g4c1 := v.nodes.at(int(g4c0)).nextSibling
+	assertNear(t, "g4 RTL col 0 X (200-40)", v.nodes.at(int(g4c0)).rect[0], 160)
+	assertNear(t, "g4 RTL col 1 X (200-40-60)", v.nodes.at(int(g4c1)).rect[0], 100)
 
 	if err := tv.AuditParity(0); err != nil {
 		t.Fatalf("AuditParity: %v", err)

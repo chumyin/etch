@@ -18,7 +18,7 @@ func (v *View) markHitSubtree(id NodeID) {
 	if id == 0 {
 		return
 	}
-	if need := int(len(v.nodes)>>6) + 1; len(v.hitSubtreeBits) < need {
+	if need := int(v.nodes.len()>>6) + 1; len(v.hitSubtreeBits) < need {
 		if need <= cap(v.hitSubtreeBits) {
 			oldLen := len(v.hitSubtreeBits)
 			v.hitSubtreeBits = v.hitSubtreeBits[:need]
@@ -30,7 +30,7 @@ func (v *View) markHitSubtree(id NodeID) {
 			v.hitSubtreeBits = grown
 		}
 	}
-	for cur := id; cur != 0 && int(cur) < len(v.nodes); cur = v.nodes[cur].parent {
+	for cur := id; cur != 0 && int(cur) < v.nodes.len(); cur = v.nodes.at(int(cur)).parent {
 		w := int(cur >> 6)
 		mask := uint64(1) << (cur & 63)
 		if v.hitSubtreeBits[w]&mask != 0 {
@@ -48,13 +48,13 @@ func (v *View) clearHitSubtreeBit(id NodeID) {
 }
 
 func (v *View) hasFollowingHitSibling(id NodeID) bool {
-	for ch := v.nodes[id].firstChild; ch != 0; ch = v.nodes[ch].nextSibling {
+	for ch := v.nodes.at(int(id)).firstChild; ch != 0; ch = v.nodes.at(int(ch)).nextSibling {
 		if v.hasHitSubtree(ch) {
 			return true
 		}
 	}
-	for cur := id; cur != 0 && int(cur) < len(v.nodes); cur = v.nodes[cur].parent {
-		for sib, steps := v.nodes[cur].nextSibling, 0; sib != 0; sib = v.nodes[sib].nextSibling {
+	for cur := id; cur != 0 && int(cur) < v.nodes.len(); cur = v.nodes.at(int(cur)).parent {
+		for sib, steps := v.nodes.at(int(cur)).nextSibling, 0; sib != 0; sib = v.nodes.at(int(sib)).nextSibling {
 			if v.hasHitSubtree(sib) {
 				return true
 			}
@@ -84,13 +84,13 @@ func (v *View) removeNodeHitRegion(id NodeID) {
 	if r := v.surf.Router(); r != nil {
 		r.InvalidateNode(uint64(id), v.surf.Bindings(), v.surf.Motion())
 	}
-	if int(id) < len(v.nodes) && v.nodes[id].coldLayout != 0 {
-		cl := &v.coldLayouts[v.nodes[id].coldLayout]
+	if int(id) < v.nodes.len() && v.nodes.at(int(id)).coldLayout != 0 {
+		cl := v.coldLayouts.at(int(v.nodes.at(int(id)).coldLayout))
 		if cl.scrollIdx != 0 {
 			v.coldScrolls[cl.scrollIdx].hitSynced = false
 		}
 		if cl.hookIdx != 0 {
-			v.nodeHooks[cl.hookIdx].hasHitRegion = false
+			v.nodeHooks.at(int(cl.hookIdx)).hasHitRegion = false
 		}
 	}
 }
@@ -154,11 +154,11 @@ func (v *View) syncNodeHitRegion(id NodeID, layer scene.LayerID, lx, ly, w, h fl
 	if v.surf == nil {
 		return
 	}
-	n := &v.nodes[id]
+	n := v.nodes.at(int(id))
 	if n.coldLayout == 0 {
 		return
 	}
-	cl := &v.coldLayouts[n.coldLayout]
+	cl := v.coldLayouts.at(int(n.coldLayout))
 	if cl.hookIdx == 0 && cl.scrollIdx == 0 {
 		return
 	}
@@ -166,9 +166,9 @@ func (v *View) syncNodeHitRegion(id NodeID, layer scene.LayerID, lx, ly, w, h fl
 	var in *nodeInteract
 	var hk *nodeHook
 	if cl.hookIdx != 0 {
-		hk = &v.nodeHooks[cl.hookIdx]
+		hk = v.nodeHooks.at(int(cl.hookIdx))
 		if hk.interactIdx != 0 {
-			in = &v.interacts[hk.interactIdx]
+			in = v.interacts.at(int(hk.interactIdx))
 		}
 	}
 
@@ -269,8 +269,8 @@ func (v *View) syncNodeHitRegion(id NodeID, layer scene.LayerID, lx, ly, w, h fl
 	var radii [4]float32
 	if n.radius > 0 {
 		radii = [4]float32{n.radius, n.radius, n.radius, n.radius}
-	} else if n.coldPaint != 0 && v.coldPaints[n.coldPaint].flags&paintFlagCorners != 0 {
-		radii = v.coldPaints[n.coldPaint].radii
+	} else if n.coldPaint != 0 && v.coldPaints.at(int(n.coldPaint)).flags&paintFlagCorners != 0 {
+		radii = v.coldPaints.at(int(n.coldPaint)).radii
 	}
 
 	reg := hit.Region{
@@ -318,10 +318,10 @@ func (v *View) syncNodeHitRegion(id NodeID, layer scene.LayerID, lx, ly, w, h fl
 }
 
 func (v *View) nodeWindowBounds(id NodeID) geom.RectF {
-	if id == 0 || int(id) >= len(v.nodes) || !v.nodes[id].isAlive() {
+	if id == 0 || int(id) >= v.nodes.len() || !v.nodes.at(int(id)).isAlive() {
 		return geom.RectF{}
 	}
-	n := &v.nodes[id]
+	n := v.nodes.at(int(id))
 	w, h := float64(n.rect[2]), float64(n.rect[3])
 	if v.surf != nil {
 		if idx := v.surf.Hit(); idx != nil {
@@ -437,7 +437,7 @@ func (v *View) updatePointerHover(hitID NodeID, ev input.SurfaceEvent) (consumed
 	}
 	v.hoverChainDirty = false
 	nextBase := len(v.nextHoverBuf)
-	for cur := hitID; cur != 0 && int(cur) < len(v.nodes) && v.nodes[cur].isAlive(); cur = v.nodes[cur].parent {
+	for cur := hitID; cur != 0 && int(cur) < v.nodes.len() && v.nodes.at(int(cur)).isAlive(); cur = v.nodes.at(int(cur)).parent {
 		v.nextHoverBuf = append(v.nextHoverBuf, cur)
 	}
 	nextLen := len(v.nextHoverBuf) - nextBase
@@ -471,7 +471,7 @@ func (v *View) updatePointerHover(hitID NodeID, ev input.SurfaceEvent) (consumed
 			}
 			if in.input.OnPointerHover != nil {
 				ie.currentID = oldID
-				ie.Current = v.nodes[oldID].key
+				ie.Current = v.nodes.at(int(oldID)).key
 				ie.LocalX, ie.LocalY = v.nodeLocalCoords(oldID, ie.WindowX, ie.WindowY)
 				in.input.OnPointerHover(false, ie)
 			}
@@ -492,7 +492,7 @@ func (v *View) updatePointerHover(hitID NodeID, ev input.SurfaceEvent) (consumed
 			}
 			if in.input.OnPointerHover != nil {
 				ie.currentID = newID
-				ie.Current = v.nodes[newID].key
+				ie.Current = v.nodes.at(int(newID)).key
 				ie.LocalX, ie.LocalY = v.nodeLocalCoords(newID, ie.WindowX, ie.WindowY)
 				in.input.OnPointerHover(true, ie)
 			}
@@ -513,7 +513,7 @@ func (v *View) refreshLayoutHover(wx, wy float32) {
 	nextBase := len(v.nextHoverBuf)
 	topModal := v.topModalPortal()
 	for _, id := range v.layoutHoverNodes {
-		if id == 0 || int(id) >= len(v.nodes) || !v.nodes[id].isAlive() {
+		if id == 0 || int(id) >= v.nodes.len() || !v.nodes.at(int(id)).isAlive() {
 			continue
 		}
 		if topModal != nil && !v.isDescendantOrEqual(id, topModal.id) {
@@ -567,7 +567,7 @@ func (v *View) refreshLayoutHover(wx, wy float32) {
 		if in := v.nodeInteractIf(oldID); in != nil && in.input.OnLayoutHover != nil {
 			bounds, _ := v.nodeBoundsAndVisible(oldID)
 			ie.currentID = oldID
-			ie.Current = v.nodes[oldID].key
+			ie.Current = v.nodes.at(int(oldID)).key
 			ie.LocalX = wx - float32(bounds.X)
 			ie.LocalY = wy - float32(bounds.Y)
 			in.input.OnLayoutHover(false, ie)
@@ -582,7 +582,7 @@ func (v *View) refreshLayoutHover(wx, wy float32) {
 		if in := v.nodeInteractIf(newID); in != nil && in.input.OnLayoutHover != nil {
 			bounds, _ := v.nodeBoundsAndVisible(newID)
 			ie.currentID = newID
-			ie.Current = v.nodes[newID].key
+			ie.Current = v.nodes.at(int(newID)).key
 			ie.LocalX = wx - float32(bounds.X)
 			ie.LocalY = wy - float32(bounds.Y)
 			in.input.OnLayoutHover(true, ie)

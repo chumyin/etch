@@ -201,7 +201,7 @@ func (v *View) popTrapEntry(id NodeID, tryRestore bool) {
 }
 
 func (v *View) isDescendantOrEqual(child, ancestor NodeID) bool {
-	for cur := child; cur != 0 && int(cur) < len(v.nodes); cur = v.nodes[cur].parent {
+	for cur := child; cur != 0 && int(cur) < v.nodes.len(); cur = v.nodes.at(int(cur)).parent {
 		if cur == ancestor {
 			return true
 		}
@@ -210,7 +210,7 @@ func (v *View) isDescendantOrEqual(child, ancestor NodeID) bool {
 }
 
 func (v *View) isNodeFocusable(id NodeID) bool {
-	if id == 0 || int(id) >= len(v.nodes) || !v.nodes[id].isAlive() || !v.isNodeVisibleInTree(id) || v.isNodeInExitingPresence(id) {
+	if id == 0 || int(id) >= v.nodes.len() || !v.nodes.at(int(id)).isAlive() || !v.isNodeVisibleInTree(id) || v.isNodeInExitingPresence(id) {
 		return false
 	}
 	in := v.nodeInteractIf(id)
@@ -233,8 +233,8 @@ func (v *View) resolveNodeKey(key NodeKey) NodeID {
 	if v == nil || key == 0 {
 		return 0
 	}
-	for i := 1; i < len(v.nodes); i++ {
-		if v.nodes[i].isAlive() && v.nodes[i].key == key {
+	for i := 1; i < v.nodes.len(); i++ {
+		if v.nodes.at(int(i)).isAlive() && v.nodes.at(int(i)).key == key {
 			return NodeID(i)
 		}
 	}
@@ -277,7 +277,7 @@ func (v *View) FocusedKey() (NodeKey, bool) {
 	if v == nil || !v.isNodeFocusable(v.focusedNode) {
 		return 0, false
 	}
-	return v.nodes[v.focusedNode].key, true
+	return v.nodes.at(int(v.focusedNode)).key, true
 }
 
 // IsFocused reports whether the node registered with key currently holds focus.
@@ -387,7 +387,7 @@ func (v *View) setFocusedNode(next NodeID, opts FocusOpts, visible bool) bool {
 }
 
 func (v *View) handlePointerDownFocus(target NodeID) bool {
-	for cur := target; cur != 0 && int(cur) < len(v.nodes) && v.nodes[cur].isAlive(); cur = v.nodes[cur].parent {
+	for cur := target; cur != 0 && int(cur) < v.nodes.len() && v.nodes.at(int(cur)).isAlive(); cur = v.nodes.at(int(cur)).parent {
 		in := v.nodeInteractIf(cur)
 		if in != nil {
 			if in.preserveFocus {
@@ -413,7 +413,7 @@ func (v *View) activeTrapRoot() NodeID {
 	var trapRoot NodeID
 	for i := len(v.trapStack) - 1; i >= 0; i-- {
 		tid := v.trapStack[i].trapID
-		if tid != 0 && int(tid) < len(v.nodes) && v.nodes[tid].isAlive() && v.isNodeVisibleInTree(tid) {
+		if tid != 0 && int(tid) < v.nodes.len() && v.nodes.at(int(tid)).isAlive() && v.isNodeVisibleInTree(tid) {
 			in := v.nodeInteractIf(tid)
 			if in != nil && in.focusTrap {
 				trapRoot = tid
@@ -438,10 +438,10 @@ func (v *View) collectFocusCandidates(root NodeID) []focusCandidate {
 	order := 0
 	var walk func(id NodeID)
 	walk = func(id NodeID) {
-		if id == 0 || int(id) >= len(v.nodes) {
+		if id == 0 || int(id) >= v.nodes.len() {
 			return
 		}
-		n := &v.nodes[id]
+		n := v.nodes.at(int(id))
 		if !n.isAlive() || !n.isVisible() || v.isNodeInExitingPresence(id) {
 			return
 		}
@@ -449,7 +449,7 @@ func (v *View) collectFocusCandidates(root NodeID) []focusCandidate {
 			dst = append(dst, focusCandidate{id: id, tabIndex: in.focus.TabIndex, order: order})
 			order++
 		}
-		for ch := n.firstChild; ch != 0; ch = v.nodes[ch].nextSibling {
+		for ch := n.firstChild; ch != 0; ch = v.nodes.at(int(ch)).nextSibling {
 			walk(ch)
 		}
 	}
@@ -515,7 +515,7 @@ func (v *View) reconcileFocusState() {
 	for i := len(v.trapStack) - 1; i >= 0; i-- {
 		tid := v.trapStack[i].trapID
 		in := v.nodeInteractIf(tid)
-		if tid == 0 || int(tid) >= len(v.nodes) || !v.nodes[tid].isAlive() || !v.isNodeVisibleInTree(tid) || v.isNodeInExitingPresence(tid) || in == nil || !in.focusTrap {
+		if tid == 0 || int(tid) >= v.nodes.len() || !v.nodes.at(int(tid)).isAlive() || !v.isNodeVisibleInTree(tid) || v.isNodeInExitingPresence(tid) || in == nil || !in.focusTrap {
 			v.popTrapEntry(tid, true)
 		}
 	}
@@ -536,7 +536,7 @@ func (v *View) syncShortcutCapture() {
 	}
 	active := false
 	// Active if focused node (or any alive ancestor) enables CaptureShortcuts.
-	for cur := v.focusedNode; cur != 0 && int(cur) < len(v.nodes) && v.nodes[cur].isAlive(); cur = v.nodes[cur].parent {
+	for cur := v.focusedNode; cur != 0 && int(cur) < v.nodes.len() && v.nodes.at(int(cur)).isAlive(); cur = v.nodes.at(int(cur)).parent {
 		if v.isNodeInExitingPresence(cur) {
 			continue
 		}

@@ -126,7 +126,7 @@ func TestLayoutTransitionForReorderAndMidFlightRetarget(t *testing.T) {
 	tv.StepFrame(16 * time.Millisecond)
 	tv.StepFrame(16 * time.Millisecond)
 
-	ct1 := tv.View.activeColdTransition(&tv.View.nodes[rowID1])
+	ct1 := tv.View.activeColdTransition(tv.View.nodes.at(int(rowID1)))
 	if ct1 == nil {
 		t.Fatalf("expected active transition on reordered item rowID1=%d", rowID1)
 	}
@@ -140,7 +140,7 @@ func TestLayoutTransitionForReorderAndMidFlightRetarget(t *testing.T) {
 	visBeforeRev, _, _, _ := tv.View.currentTransitionVisualRect(ct1, ct1.lastRect, ct1.lastRadius, mot)
 	order.Set(false)
 	tv.StepFrame(0)
-	ct1After := tv.View.activeColdTransition(&tv.View.nodes[rowID1])
+	ct1After := tv.View.activeColdTransition(tv.View.nodes.at(int(rowID1)))
 	if ct1After == nil {
 		t.Fatal("expected item 1 to remain active after mid-flight reversal")
 	}

@@ -48,7 +48,7 @@ type presenceSlot struct {
 }
 
 func (v *View) clearExitingSubtreeInteraction(id NodeID) {
-	if id == 0 || int(id) >= len(v.nodes) || !v.nodes[id].isAlive() {
+	if id == 0 || int(id) >= v.nodes.len() || !v.nodes.at(int(id)).isAlive() {
 		return
 	}
 	v.removeNodeHitRegion(id)
@@ -57,17 +57,17 @@ func (v *View) clearExitingSubtreeInteraction(id NodeID) {
 	if in := v.nodeInteractIf(id); in != nil && in.hasDropTarget {
 		v.dropFormatsDirty = true
 	}
-	for ch := v.nodes[id].firstChild; ch != 0; ch = v.nodes[ch].nextSibling {
+	for ch := v.nodes.at(int(id)).firstChild; ch != 0; ch = v.nodes.at(int(ch)).nextSibling {
 		v.clearExitingSubtreeInteraction(ch)
 	}
 }
 
 func (v *View) restoreExitingSubtreeCommit(id NodeID) {
-	if id == 0 || int(id) >= len(v.nodes) || !v.nodes[id].isAlive() {
+	if id == 0 || int(id) >= v.nodes.len() || !v.nodes.at(int(id)).isAlive() {
 		return
 	}
-	if clIdx := v.nodes[id].coldLayout; clIdx != 0 {
-		cl := &v.coldLayouts[clIdx]
+	if clIdx := v.nodes.at(int(id)).coldLayout; clIdx != 0 {
+		cl := v.coldLayouts.at(int(clIdx))
 		if cl.hookIdx != 0 || cl.scrollIdx != 0 {
 			v.markNodeDirty(id, nodeDirtyCommit)
 		}
@@ -75,16 +75,16 @@ func (v *View) restoreExitingSubtreeCommit(id NodeID) {
 	if in := v.nodeInteractIf(id); in != nil && in.hasDropTarget {
 		v.dropFormatsDirty = true
 	}
-	for ch := v.nodes[id].firstChild; ch != 0; ch = v.nodes[ch].nextSibling {
+	for ch := v.nodes.at(int(id)).firstChild; ch != 0; ch = v.nodes.at(int(ch)).nextSibling {
 		v.restoreExitingSubtreeCommit(ch)
 	}
 }
 
 func (v *View) setScopeExitingPresence(scID ScopeID, exiting bool) {
-	if v == nil || scID == 0 || int(scID) >= len(v.scopes) || !v.scopes[scID].alive {
+	if v == nil || scID == 0 || int(scID) >= v.scopes.len() || !v.scopes.at(int(scID)).alive {
 		return
 	}
-	ss := &v.scopes[scID]
+	ss := v.scopes.at(int(scID))
 	if ss.exitingPresence == exiting {
 		return
 	}
@@ -106,11 +106,11 @@ func (v *View) setScopeExitingPresence(scID ScopeID, exiting bool) {
 }
 
 func (v *View) isNodeInExitingPresence(id NodeID) bool {
-	if v == nil || v.exitingPresenceCount == 0 || id == 0 || int(id) >= len(v.nodes) {
+	if v == nil || v.exitingPresenceCount == 0 || id == 0 || int(id) >= v.nodes.len() {
 		return false
 	}
-	for sc := v.nodes[id].scope; sc != 0 && int(sc) < len(v.scopes); sc = v.scopes[sc].parent {
-		if v.scopes[sc].exitingPresence {
+	for sc := v.nodes.at(int(id)).scope; sc != 0 && int(sc) < v.scopes.len(); sc = v.scopes.at(int(sc)).parent {
+		if v.scopes.at(int(sc)).exitingPresence {
 			return true
 		}
 	}
@@ -139,10 +139,10 @@ func findPresenceSlot(ss *scopeSlot, nk NodeKey) int {
 }
 
 func (v *View) lookupPresenceSlotLive(scID ScopeID, nk NodeKey) *presenceSlot {
-	if v == nil || v.detached.Load() || scID == 0 || int(scID) >= len(v.scopes) {
+	if v == nil || v.detached.Load() || scID == 0 || int(scID) >= v.scopes.len() {
 		return nil
 	}
-	ss := &v.scopes[scID]
+	ss := v.scopes.at(int(scID))
 	if !ss.alive {
 		return nil
 	}
@@ -156,7 +156,7 @@ func (v *View) lookupPresenceSlotLive(scID ScopeID, nk NodeKey) *presenceSlot {
 
 func acquirePresenceSlot(c *Ctx) (ScopeID, NodeKey, *presenceSlot) {
 	parentScope := c.curScope
-	ss := &c.v.scopes[parentScope]
+	ss := c.v.scopes.at(int(parentScope))
 	nk := c.consumeSlotKey(3)
 	idx := findPresenceSlot(ss, nk)
 	if idx >= 0 && ss.presences[idx].used {
@@ -213,7 +213,7 @@ func makePresenceEnterSettle(v *View, parentScope ScopeID, nk NodeKey, expectedG
 			return
 		}
 		p.status = presencePresent
-		if p.childScope != 0 && int(p.childScope) < len(v.scopes) && v.scopes[p.childScope].alive {
+		if p.childScope != 0 && int(p.childScope) < v.scopes.len() && v.scopes.at(int(p.childScope)).alive {
 			v.enqueueDirtyScope(p.childScope)
 		}
 	}
@@ -437,7 +437,7 @@ func PresenceWith(c *Ctx, shown bool, opts PresenceOpts, body func(c *Ctx, st Pr
 	if ps.scopeFn == nil {
 		ps.scopeFn = makePresenceScopeFn(v, parentScope, nk)
 	}
-	if needChildRebuild && ps.childScope != 0 && int(ps.childScope) < len(v.scopes) && v.scopes[ps.childScope].alive {
+	if needChildRebuild && ps.childScope != 0 && int(ps.childScope) < v.scopes.len() && v.scopes.at(int(ps.childScope)).alive {
 		v.markScopeDirtyFlag(ps.childScope)
 	}
 

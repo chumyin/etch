@@ -50,12 +50,12 @@ func TestPadLogicalStartEndAndStyleComposition(t *testing.T) {
 	tv.StepFrame(0)
 
 	v := tv.View
-	col := v.nodes[v.rootNode].firstChild
-	nStartEnd := v.nodes[col].firstChild
-	nLogEdge := v.nodes[nStartEnd].nextSibling
-	nStyleMix := v.nodes[nLogEdge].nextSibling
-	nMerged := v.nodes[nStyleMix].nextSibling
-	nToggle := v.nodes[nMerged].nextSibling
+	col := v.nodes.at(int(v.rootNode)).firstChild
+	nStartEnd := v.nodes.at(int(col)).firstChild
+	nLogEdge := v.nodes.at(int(nStartEnd)).nextSibling
+	nStyleMix := v.nodes.at(int(nLogEdge)).nextSibling
+	nMerged := v.nodes.at(int(nStyleMix)).nextSibling
+	nToggle := v.nodes.at(int(nMerged)).nextSibling
 
 	// Notice in RTL a Box still flows its child at insets.Left in LTR child-pos (Box lays out content at insets.Left),
 	//Wait: verify via nodeContentInsets directly AND child rect!
@@ -80,13 +80,13 @@ func TestPadLogicalStartEndAndStyleComposition(t *testing.T) {
 	assertNear(t, "Toggle RTL initial logical Left (end=5)", insTog1.Left, 5)
 	assertNear(t, "Toggle RTL initial logical Right (start=20)", insTog1.Right, 20)
 	// Box inside DirRTL aligns child to start (right edge): 100 - Right(20) - 30 = 50.
-	assertNear(t, "Toggle RTL initial logical child X", v.nodes[v.nodes[nToggle].firstChild].rect[0], 50)
+	assertNear(t, "Toggle RTL initial logical child X", v.nodes.at(int(v.nodes.at(int(nToggle)).firstChild)).rect[0], 50)
 	useLogical.Set(false)
 	tv.StepFrame(16 * time.Millisecond)
 	insTog2 := v.nodeContentInsets(nToggle, true)
 	assertNear(t, "Toggle RTL switched physical Left", insTog2.Left, 20)
 	assertNear(t, "Toggle RTL switched physical Right", insTog2.Right, 5)
-	assertNear(t, "Toggle RTL switched physical child X", v.nodes[v.nodes[nToggle].firstChild].rect[0], 65)
+	assertNear(t, "Toggle RTL switched physical child X", v.nodes.at(int(v.nodes.at(int(nToggle)).firstChild)).rect[0], 65)
 }
 
 func TestAnchorToRTLMirroring(t *testing.T) {
@@ -123,13 +123,13 @@ func TestAnchorToRTLMirroring(t *testing.T) {
 	tv.StepFrame(0)
 
 	v := tv.View
-	zroot := v.nodes[v.rootNode].firstChild
-	tgt := v.nodes[zroot].firstChild
-	ancStart := v.nodes[tgt].nextSibling
-	ancEnd := v.nodes[ancStart].nextSibling
+	zroot := v.nodes.at(int(v.rootNode)).firstChild
+	tgt := v.nodes.at(int(zroot)).firstChild
+	ancStart := v.nodes.at(int(tgt)).nextSibling
+	ancEnd := v.nodes.at(int(ancStart)).nextSibling
 
-	assertNear(t, "AnchorStart RTL X", v.nodes[ancStart].rect[0], 144)
-	assertNear(t, "AnchorStart RTL Y", v.nodes[ancStart].rect[1], 64)
-	assertNear(t, "AnchorEnd RTL X", v.nodes[ancEnd].rect[0], 94)
-	assertNear(t, "AnchorEnd RTL Y", v.nodes[ancEnd].rect[1], 64)
+	assertNear(t, "AnchorStart RTL X", v.nodes.at(int(ancStart)).rect[0], 144)
+	assertNear(t, "AnchorStart RTL Y", v.nodes.at(int(ancStart)).rect[1], 64)
+	assertNear(t, "AnchorEnd RTL X", v.nodes.at(int(ancEnd)).rect[0], 94)
+	assertNear(t, "AnchorEnd RTL Y", v.nodes.at(int(ancEnd)).rect[1], 64)
 }

@@ -315,10 +315,10 @@ func (h Handle) LayerEffect(mat gpu.MaterialHandle, opts ...LayerEffectOpts) Han
 		return h
 	}
 	v := h.c.v
-	n := &v.nodes[h.id]
+	n := v.nodes.at(int(h.id))
 	if !mat.Valid() {
-		if n.coldLayer != 0 && v.coldLayers[n.coldLayer].effectIdx != 0 {
-			ce := &v.coldCustomEffects[v.coldLayers[n.coldLayer].effectIdx]
+		if n.coldLayer != 0 && v.coldLayers.at(int(n.coldLayer)).effectIdx != 0 {
+			ce := &v.coldCustomEffects[v.coldLayers.at(int(n.coldLayer)).effectIdx]
 			ce.matID = 0
 			ce.matGen = 0
 		}
@@ -369,10 +369,10 @@ func (h Handle) BackdropEffect(mat gpu.MaterialHandle, opts ...BackdropEffectOpt
 		return h
 	}
 	v := h.c.v
-	n := &v.nodes[h.id]
+	n := v.nodes.at(int(h.id))
 	if !mat.Valid() {
-		if n.coldPaint != 0 && v.coldPaints[n.coldPaint].backdropEffectIdx != 0 {
-			ce := &v.coldCustomEffects[v.coldPaints[n.coldPaint].backdropEffectIdx]
+		if n.coldPaint != 0 && v.coldPaints.at(int(n.coldPaint)).backdropEffectIdx != 0 {
+			ce := &v.coldCustomEffects[v.coldPaints.at(int(n.coldPaint)).backdropEffectIdx]
 			ce.matID = 0
 			ce.matGen = 0
 		}

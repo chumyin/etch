@@ -40,7 +40,7 @@ func Portal(c *Ctx, opts PortalOpts) Handle {
 }
 
 func (v *View) setNodePortal(id NodeID, opts PortalOpts) {
-	v.nodes[id].flags |= nodeFlagFloat
+	v.nodes.at(int(id)).flags |= nodeFlagFloat
 	in := v.allocNodeInteract(id)
 	v.allocPortalSlot(in, opts)
 	in.hasPortal = true
@@ -204,7 +204,7 @@ func (v *View) syncPortalModals() {
 	for i := range v.portalStack {
 		p := v.portalStack[i]
 		in := v.nodeInteractIf(p.id)
-		if p.id == 0 || int(p.id) >= len(v.nodes) || !v.nodes[p.id].isAlive() || in == nil || !in.hasPortal {
+		if p.id == 0 || int(p.id) >= v.nodes.len() || !v.nodes.at(int(p.id)).isAlive() || in == nil || !in.hasPortal {
 			if r != nil {
 				r.PopModal(uint64(p.id))
 			}
@@ -336,7 +336,7 @@ func (v *View) MeasureFitContent(maxW, maxH float32) (w, h float32) {
 	if !v.builtOnce && v.surf != nil {
 		v.onBuild(v.surf, input.DirtyTree)
 	}
-	if v.rootNode == 0 || !v.nodes[v.rootNode].isAlive() {
+	if v.rootNode == 0 || !v.nodes.at(int(v.rootNode)).isAlive() {
 		return 0, 0
 	}
 	v.layoutGen++
@@ -354,7 +354,7 @@ func (v *View) MeasureFitContent(maxW, maxH float32) (w, h float32) {
 	rootRTL := v.surf != nil && v.surf.Env().RightToLeft
 	// Measure single child if root scope wraps the content container; fall back to rootNode otherwise.
 	target := v.rootNode
-	if fc := v.nodes[v.rootNode].firstChild; fc != 0 && v.nodes[fc].nextSibling == 0 {
+	if fc := v.nodes.at(int(v.rootNode)).firstChild; fc != 0 && v.nodes.at(int(fc)).nextSibling == 0 {
 		target = fc
 	}
 	w, h, _ = v.measureNode(target, availW, availH, false, false, rootRTL)

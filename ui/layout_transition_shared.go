@@ -83,14 +83,14 @@ func (v *View) releaseSharedSlotIfEmpty(idx uint32) {
 }
 
 func (v *View) unhideSharedSource(srcID NodeID) {
-	if srcID == 0 || int(srcID) >= len(v.nodes) || !v.nodes[srcID].isAlive() {
+	if srcID == 0 || int(srcID) >= v.nodes.len() || !v.nodes.at(int(srcID)).isAlive() {
 		return
 	}
-	n := &v.nodes[srcID]
-	if n.coldLayout == 0 || v.coldLayouts[n.coldLayout].transIdx == 0 {
+	n := v.nodes.at(int(srcID))
+	if n.coldLayout == 0 || v.coldLayouts.at(int(n.coldLayout)).transIdx == 0 {
 		return
 	}
-	ct := &v.coldTransitions[v.coldLayouts[n.coldLayout].transIdx]
+	ct := &v.coldTransitions[v.coldLayouts.at(int(n.coldLayout)).transIdx]
 	if ct.flags&transFlagHiddenSource != 0 {
 		ct.flags &^= transFlagHiddenSource
 		v.markTransitionNodeAndParentDirty(srcID)
@@ -125,10 +125,10 @@ func (v *View) detachNodeFromSharedSlot(id NodeID, key uint64) {
 }
 
 func (v *View) nodeIsUnderScope(id NodeID, targetScope ScopeID) bool {
-	if id == 0 || targetScope == 0 || int(id) >= len(v.nodes) {
+	if id == 0 || targetScope == 0 || int(id) >= v.nodes.len() {
 		return false
 	}
-	for sc := v.nodes[id].scope; sc != 0 && int(sc) < len(v.scopes); sc = v.scopes[sc].parent {
+	for sc := v.nodes.at(int(id)).scope; sc != 0 && int(sc) < v.scopes.len(); sc = v.scopes.at(int(sc)).parent {
 		if sc == targetScope {
 			return true
 		}
@@ -144,11 +144,11 @@ func (v *View) onScopeExitingPresenceChanged(scID ScopeID, exiting bool) {
 		if !v.nodeIsUnderScope(id, scID) {
 			continue
 		}
-		n := &v.nodes[id]
+		n := v.nodes.at(int(id))
 		if !n.isAlive() || n.coldLayout == 0 {
 			continue
 		}
-		idx := v.coldLayouts[n.coldLayout].transIdx
+		idx := v.coldLayouts.at(int(n.coldLayout)).transIdx
 		if idx == 0 {
 			continue
 		}
@@ -174,12 +174,12 @@ func (v *View) findLiveSharedSource(id NodeID, key uint64) NodeID {
 	if sl == nil {
 		return 0
 	}
-	if src := sl.hiddenSource; src != 0 && src != id && int(src) < len(v.nodes) && v.nodes[src].isAlive() && !v.nodes[src].isCollapsed() && !v.isNodeInExitingPresence(src) {
+	if src := sl.hiddenSource; src != 0 && src != id && int(src) < v.nodes.len() && v.nodes.at(int(src)).isAlive() && !v.nodes.at(int(src)).isCollapsed() && !v.isNodeInExitingPresence(src) {
 		return src
 	}
 	for i := 0; i < int(sl.nodeCount); i++ {
 		nid := sl.nodes[i]
-		if nid != 0 && nid != id && int(nid) < len(v.nodes) && v.nodes[nid].isAlive() && !v.nodes[nid].isCollapsed() && !v.isNodeInExitingPresence(nid) {
+		if nid != 0 && nid != id && int(nid) < v.nodes.len() && v.nodes.at(int(nid)).isAlive() && !v.nodes.at(int(nid)).isCollapsed() && !v.isNodeInExitingPresence(nid) {
 			return nid
 		}
 	}
@@ -187,7 +187,7 @@ func (v *View) findLiveSharedSource(id NodeID, key uint64) NodeID {
 }
 
 func (v *View) startExitingSharedFlight(id NodeID, ct *coldTransition, mot *motion.Manager) {
-	n := &v.nodes[id]
+	n := v.nodes.at(int(id))
 	wx, wy := v.nodeWorldOrigin(id)
 	anchorRect := [4]float32{wx, wy, n.rect[2], n.rect[3]}
 	anchorR := v.nodeUniformRadius(n)
@@ -203,7 +203,7 @@ func (v *View) startExitingSharedFlight(id NodeID, ct *coldTransition, mot *moti
 	if srcID == 0 {
 		return
 	}
-	srcNode := &v.nodes[srcID]
+	srcNode := v.nodes.at(int(srcID))
 	swx, swy := v.nodeWorldOrigin(srcID)
 	destRect := [4]float32{swx, swy, srcNode.rect[2], srcNode.rect[3]}
 	destR := v.nodeUniformRadius(srcNode)
@@ -221,7 +221,7 @@ func (v *View) snapshotSharedDepart(id NodeID, ct *coldTransition, mot *motion.M
 	}
 	_, sl := v.acquireSharedSlot(ct.sharedKey)
 	baseRect := v.worldRectForNode(id, ct)
-	baseR := v.nodeUniformRadius(&v.nodes[id])
+	baseR := v.nodeUniformRadius(v.nodes.at(int(id)))
 	rect, r, vx, vy := v.currentTransitionVisualRect(ct, baseRect, baseR, mot)
 	if rect[2] <= 0 && ct.lastRect[2] > 0 {
 		rect = ct.lastRect
@@ -386,14 +386,14 @@ func (v *View) matchSharedSlot(key uint64, mot *motion.Manager) {
 	var newID, srcID NodeID
 	for i := 0; i < int(sl.nodeCount); i++ {
 		id := sl.nodes[i]
-		if id == 0 || int(id) >= len(v.nodes) || !v.nodes[id].isAlive() || v.nodes[id].isCollapsed() {
+		if id == 0 || int(id) >= v.nodes.len() || !v.nodes.at(int(id)).isAlive() || v.nodes.at(int(id)).isCollapsed() {
 			continue
 		}
-		n := &v.nodes[id]
-		if n.coldLayout == 0 || v.coldLayouts[n.coldLayout].transIdx == 0 {
+		n := v.nodes.at(int(id))
+		if n.coldLayout == 0 || v.coldLayouts.at(int(n.coldLayout)).transIdx == 0 {
 			continue
 		}
-		ct := &v.coldTransitions[v.coldLayouts[n.coldLayout].transIdx]
+		ct := &v.coldTransitions[v.coldLayouts.at(int(n.coldLayout)).transIdx]
 		if ct.flags&transFlagHasPrev == 0 {
 			newID = id
 		} else if srcID == 0 && ct.flags&transFlagExiting == 0 && !v.isNodeInExitingPresence(id) {
@@ -404,16 +404,16 @@ func (v *View) matchSharedSlot(key uint64, mot *motion.Manager) {
 		return
 	}
 
-	dstNode := &v.nodes[newID]
-	dstCT := &v.coldTransitions[v.coldLayouts[dstNode.coldLayout].transIdx]
+	dstNode := v.nodes.at(int(newID))
+	dstCT := &v.coldTransitions[v.coldLayouts.at(int(dstNode.coldLayout)).transIdx]
 	wx, wy := v.nodeWorldOrigin(newID)
 	toRect := [4]float32{wx, wy, dstNode.rect[2], dstNode.rect[3]}
 	toR := v.nodeUniformRadius(dstNode)
 
 	if srcID != 0 {
 		// Dual-mount hero morph: fly dstID from live srcID geometry while hiding srcID.
-		srcNode := &v.nodes[srcID]
-		srcCT := &v.coldTransitions[v.coldLayouts[srcNode.coldLayout].transIdx]
+		srcNode := v.nodes.at(int(srcID))
+		srcCT := &v.coldTransitions[v.coldLayouts.at(int(srcNode.coldLayout)).transIdx]
 		srcWX, srcWY := v.nodeWorldOrigin(srcID)
 		srcBase := [4]float32{srcWX, srcWY, srcNode.rect[2], srcNode.rect[3]}
 		srcR := v.nodeUniformRadius(srcNode)

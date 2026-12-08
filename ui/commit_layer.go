@@ -19,12 +19,12 @@ func (n *hotNode) isVisible() bool {
 
 func (v *View) cleanupLayerSidecars(n *hotNode) {
 	if n.coldLayer != 0 {
-		v.freeColdLayerBindingsOnly(&v.coldLayers[n.coldLayer])
+		v.freeColdLayerBindingsOnly(v.coldLayers.at(int(n.coldLayer)))
 	}
 	if n.coldPaint != 0 {
-		cp := &v.coldPaints[n.coldPaint]
+		cp := v.coldPaints.at(int(n.coldPaint))
 		if cp.shadowIdx != 0 {
-			cs := &v.coldShadows[cp.shadowIdx]
+			cs := v.coldShadows.at(int(cp.shadowIdx))
 			if cs.shadowChunk != 0 {
 				v.surf.Scene().FreeChunk(cs.shadowChunk)
 				cs.shadowChunk = 0
@@ -35,7 +35,7 @@ func (v *View) cleanupLayerSidecars(n *hotNode) {
 			}
 		}
 		if cp.borderIdx != 0 {
-			cb := &v.coldBorders[cp.borderIdx]
+			cb := v.coldBorders.at(int(cp.borderIdx))
 			if cb.clipLayer != 0 {
 				v.surf.Scene().Layers().Free(cb.clipLayer)
 				cb.clipLayer = 0
@@ -53,19 +53,19 @@ func (v *View) cleanupLayerSidecars(n *hotNode) {
 }
 
 func (v *View) cleanupUnlayered(id NodeID) {
-	n := &v.nodes[id]
+	n := v.nodes.at(int(id))
 	if n.layer != 0 {
 		v.surf.Scene().Layers().Free(n.layer)
 		n.layer = 0
 	}
 	if n.coldLayer != 0 {
-		cl := &v.coldLayers[n.coldLayer]
+		cl := v.coldLayers.at(int(n.coldLayer))
 		if cl.effectIdx != 0 && v.coldCustomEffects[cl.effectIdx].matID == 0 {
 			v.freeCustomEffectSlot(&cl.effectIdx)
 		}
 	}
 	if n.coldPaint != 0 {
-		cp := &v.coldPaints[n.coldPaint]
+		cp := v.coldPaints.at(int(n.coldPaint))
 		if cp.backdropEffectIdx != 0 && v.coldCustomEffects[cp.backdropEffectIdx].matID == 0 {
 			v.freeCustomEffectSlot(&cp.backdropEffectIdx)
 		}
@@ -74,7 +74,7 @@ func (v *View) cleanupUnlayered(id NodeID) {
 }
 
 func (v *View) hideLayerInPlace(id NodeID) {
-	n := &v.nodes[id]
+	n := v.nodes.at(int(id))
 	if n.layer != 0 {
 		sc := v.surf.Scene()
 		if cur, ok := sc.Layers().Get(n.layer); ok && cur.Flags&scene.LayerVisible != 0 {
@@ -89,8 +89,8 @@ func (v *View) nodeHasOuterShadow(n *hotNode) bool {
 	if n.coldPaint == 0 {
 		return false
 	}
-	for sIdx := v.coldPaints[n.coldPaint].shadowIdx; sIdx != 0; sIdx = v.coldShadows[sIdx].next {
-		sh := v.coldShadows[sIdx].shadow
+	for sIdx := v.coldPaints.at(int(n.coldPaint)).shadowIdx; sIdx != 0; sIdx = v.coldShadows.at(int(sIdx)).next {
+		sh := v.coldShadows.at(int(sIdx)).shadow
 		if sh.active() && !sh.Inset {
 			return true
 		}
@@ -99,12 +99,12 @@ func (v *View) nodeHasOuterShadow(n *hotNode) bool {
 }
 
 func (v *View) syncClippedOuterShadow(id NodeID, outerLayer scene.LayerID, sw, sh float32, clipFlags scene.LayerFlags, radii [4]float32, active bool) scene.LayerID {
-	n := &v.nodes[id]
-	if n.coldPaint == 0 || v.coldPaints[n.coldPaint].shadowIdx == 0 {
+	n := v.nodes.at(int(id))
+	if n.coldPaint == 0 || v.coldPaints.at(int(n.coldPaint)).shadowIdx == 0 {
 		return outerLayer
 	}
-	headIdx := v.coldPaints[n.coldPaint].shadowIdx
-	cs := &v.coldShadows[headIdx]
+	headIdx := v.coldPaints.at(int(n.coldPaint)).shadowIdx
+	cs := v.coldShadows.at(int(headIdx))
 	sc := v.surf.Scene()
 	if !active || sw <= 0 || sh <= 0 {
 		if cs.shadowChunk != 0 {
@@ -118,10 +118,10 @@ func (v *View) syncClippedOuterShadow(id NodeID, outerLayer scene.LayerID, sw, s
 		return outerLayer
 	}
 	v.primBuf = v.primBuf[:0]
-	corner := v.coldPaints[n.coldPaint].cornerStyle()
+	corner := v.coldPaints.at(int(n.coldPaint)).cornerStyle()
 	wasBuilt := n.dirty&nodeDirtyBuild != 0
 	for sIdx := headIdx; sIdx != 0; {
-		item := &v.coldShadows[sIdx]
+		item := v.coldShadows.at(int(sIdx))
 		if item.shadow.active() && !item.shadow.Inset {
 			v.appendOuterShadowPrimitive(item, radii, corner, outerLayer, 0, 0, sw, sh, wasBuilt)
 		}
@@ -165,7 +165,7 @@ func (v *View) applyLayerCustomEffect(n *hotNode, desc *scene.LayerDesc) bool {
 	if n.coldLayer == 0 {
 		return false
 	}
-	cl := &v.coldLayers[n.coldLayer]
+	cl := v.coldLayers.at(int(n.coldLayer))
 	if cl.effectIdx == 0 {
 		return false
 	}
@@ -189,14 +189,14 @@ func (v *View) applyLayerCustomEffect(n *hotNode, desc *scene.LayerDesc) bool {
 
 func (v *View) nodeHasPassIsolation(n *hotNode) bool {
 	if n.coldLayer != 0 {
-		cl := &v.coldLayers[n.coldLayer]
+		cl := v.coldLayers.at(int(n.coldLayer))
 		if cl.isolate || cl.blend != scene.BlendNormal ||
 			(cl.effectIdx != 0 && v.coldCustomEffects[cl.effectIdx].matID != 0) {
 			return true
 		}
 	}
 	if n.coldPaint != 0 {
-		cp := &v.coldPaints[n.coldPaint]
+		cp := v.coldPaints.at(int(n.coldPaint))
 		if cp.blurIdx != 0 {
 			bl := v.coldBlurs[cp.blurIdx].blur
 			if !bl.Backdrop && bl.Radius > 0 {
@@ -214,11 +214,11 @@ func (v *View) nodeHasPassIsolation(n *hotNode) bool {
 }
 
 func (v *View) syncBackdropIsolateSplit(id NodeID, preIsolateLayer scene.LayerID, sw, sh float32, active bool) scene.LayerID {
-	n := &v.nodes[id]
+	n := v.nodes.at(int(id))
 	if n.coldPaint == 0 {
 		return preIsolateLayer
 	}
-	cp := &v.coldPaints[n.coldPaint]
+	cp := v.coldPaints.at(int(n.coldPaint))
 	sc := v.surf.Scene()
 	if !active || sw <= 0 || sh <= 0 {
 		if cp.backdropChunk != 0 {
@@ -255,7 +255,7 @@ func (v *View) syncBackdropIsolateSplit(id NodeID, preIsolateLayer scene.LayerID
 	elemFlags := scene.LayerVisible | scene.LayerSnapOnSettle
 	var blend scene.BlendMode
 	if n.coldLayer != 0 {
-		cl := &v.coldLayers[n.coldLayer]
+		cl := v.coldLayers.at(int(n.coldLayer))
 		blend = cl.blend
 		if cl.isolate {
 			elemFlags |= scene.LayerIsolate
@@ -302,16 +302,16 @@ func (v *View) nodeHasActiveBorder(n *hotNode) bool {
 	if n.coldPaint == 0 {
 		return false
 	}
-	bIdx := v.coldPaints[n.coldPaint].borderIdx
-	return bIdx != 0 && v.coldBorders[bIdx].border.active()
+	bIdx := v.coldPaints.at(int(n.coldPaint)).borderIdx
+	return bIdx != 0 && v.coldBorders.at(int(bIdx)).border.active()
 }
 
 func (v *View) syncClippedBorderChildren(id NodeID, parentLayer scene.LayerID, sw, sh float32, clipFlags scene.LayerFlags, radii [4]float32, active bool) scene.LayerID {
-	n := &v.nodes[id]
-	if n.coldPaint == 0 || v.coldPaints[n.coldPaint].borderIdx == 0 {
+	n := v.nodes.at(int(id))
+	if n.coldPaint == 0 || v.coldPaints.at(int(n.coldPaint)).borderIdx == 0 {
 		return parentLayer
 	}
-	cb := &v.coldBorders[v.coldPaints[n.coldPaint].borderIdx]
+	cb := v.coldBorders.at(int(v.coldPaints.at(int(n.coldPaint)).borderIdx))
 	sc := v.surf.Scene()
 	if !active || sw <= 0 || sh <= 0 || !cb.border.active() {
 		if cb.clipLayer != 0 {
@@ -364,8 +364,8 @@ func (v *View) syncClippedBorderChildren(id NodeID, parentLayer scene.LayerID, s
 
 func (v *View) minBgZForContainer(n *hotNode) int32 {
 	bgZ := int32(-1)
-	for ch := n.firstChild; ch != 0; ch = v.nodes[ch].nextSibling {
-		if z := v.nodes[ch].zOrder; z <= bgZ {
+	for ch := n.firstChild; ch != 0; ch = v.nodes.at(int(ch)).nextSibling {
+		if z := v.nodes.at(int(ch)).zOrder; z <= bgZ {
 			bgZ = z - 1
 		}
 	}
@@ -374,8 +374,8 @@ func (v *View) minBgZForContainer(n *hotNode) int32 {
 
 func (v *View) maxOverZForContainer(n *hotNode) int32 {
 	overZ := int32(1)
-	for ch := n.firstChild; ch != 0; ch = v.nodes[ch].nextSibling {
-		if z := v.nodes[ch].zOrder; z >= overZ {
+	for ch := n.firstChild; ch != 0; ch = v.nodes.at(int(ch)).nextSibling {
+		if z := v.nodes.at(int(ch)).zOrder; z >= overZ {
 			overZ = z + 1
 		}
 	}
@@ -383,7 +383,7 @@ func (v *View) maxOverZForContainer(n *hotNode) int32 {
 }
 
 func (v *View) hideSubtreeResources(id NodeID) {
-	n := &v.nodes[id]
+	n := v.nodes.at(int(id))
 	if n.dirty == 0 && n.chunk == 0 && n.layer == 0 && n.coldLayer == 0 && n.coldText == 0 && n.coldLayout == 0 {
 		if memo, ok := v.getChunkMemo(id); ok && memo.zOrder == hiddenMemoZ {
 			return
@@ -401,18 +401,18 @@ func (v *View) hideSubtreeResources(id NodeID) {
 	}
 	if n.coldLayout != 0 {
 		v.removeDeferredSubtree(id)
-		v.coldLayouts[n.coldLayout].layoutState &^= coldLayoutDeferred
+		v.coldLayouts.at(int(n.coldLayout)).layoutState &^= coldLayoutDeferred
 		v.removeNodeHitRegion(id)
 		v.cleanupScrollLayer(n.coldLayout)
 		v.cleanupStickyLinks(n.coldLayout)
 		v.clearNodeDrawOnHide(id)
 		v.hideNodeAnchor(id)
-		if flowIdx := v.coldLayouts[n.coldLayout].flowIdx; flowIdx != 0 {
+		if flowIdx := v.coldLayouts.at(int(n.coldLayout)).flowIdx; flowIdx != 0 {
 			v.clearFlowWindowState(id, &v.flowIndices[flowIdx])
 		}
 	}
 	if n.coldText != 0 {
-		ct := &v.coldTexts[n.coldText]
+		ct := v.coldTexts.at(int(n.coldText))
 		if ex := v.coldTextExtraOf(ct); ex != nil {
 			if ex.inWindowList {
 				v.removeWindowedText(n.coldText)
@@ -428,7 +428,7 @@ func (v *View) hideSubtreeResources(id NodeID) {
 			ct.block = nil
 		}
 	}
-	for ch := n.firstChild; ch != 0; ch = v.nodes[ch].nextSibling {
+	for ch := n.firstChild; ch != 0; ch = v.nodes.at(int(ch)).nextSibling {
 		v.hideSubtreeResources(ch)
 	}
 	v.removeFromHoverChains(id, true)
@@ -449,7 +449,7 @@ func (v *View) hideSubtreeResources(id NodeID) {
 }
 
 func (v *View) restoreUnhiddenResources(id NodeID) {
-	if v.nodes[id].coldLayout == 0 {
+	if v.nodes.at(int(id)).coldLayout == 0 {
 		return
 	}
 	in := v.nodeInteractIf(id)
@@ -492,7 +492,7 @@ func (v *View) syncPaintOrdersIfNeeded() {
 }
 
 func (v *View) syncPaintOrderSubtree(id NodeID, sc *scene.Scene) {
-	n := &v.nodes[id]
+	n := v.nodes.at(int(id))
 	if !n.isAlive() || !n.isVisible() {
 		return
 	}
@@ -505,8 +505,8 @@ func (v *View) syncPaintOrderSubtree(id NodeID, sc *scene.Scene) {
 	var drawCanvas *canvas.Canvas
 	var overLayer scene.LayerID
 	if v.liveDraws > 0 && n.coldLayout != 0 {
-		if hkIdx := v.coldLayouts[n.coldLayout].hookIdx; hkIdx != 0 {
-			if drawIdx := v.nodeHooks[hkIdx].drawIdx; drawIdx != 0 {
+		if hkIdx := v.coldLayouts.at(int(n.coldLayout)).hookIdx; hkIdx != 0 {
+			if drawIdx := v.nodeHooks.at(int(hkIdx)).drawIdx; drawIdx != 0 {
 				nd := &v.drawNodes[drawIdx]
 				drawCanvas = nd.canvas
 				overLayer = nd.overLayer
@@ -517,19 +517,19 @@ func (v *View) syncPaintOrderSubtree(id NodeID, sc *scene.Scene) {
 		drawCanvas.SyncBasePaintOrder(&v.paintOrderSync)
 	}
 	if n.coldText != 0 {
-		if tb := v.coldTexts[n.coldText].block; tb != nil {
+		if tb := v.coldTexts.at(int(n.coldText)).block; tb != nil {
 			tb.SyncPaintOrder(&v.paintOrderSync)
 		}
 	}
 	if n.coldLayout != 0 {
-		if flowIdx := v.coldLayouts[n.coldLayout].flowIdx; flowIdx != 0 && v.flowIndices[flowIdx].windowed {
+		if flowIdx := v.coldLayouts.at(int(n.coldLayout)).flowIdx; flowIdx != 0 && v.flowIndices[flowIdx].windowed {
 			for _, ch := range v.flowIndices[flowIdx].liveNodes {
 				v.syncPaintOrderSubtree(ch, sc)
 			}
 			goto afterPaintChildren
 		}
 	}
-	for ch := n.firstChild; ch != 0; ch = v.nodes[ch].nextSibling {
+	for ch := n.firstChild; ch != 0; ch = v.nodes.at(int(ch)).nextSibling {
 		v.syncPaintOrderSubtree(ch, sc)
 	}
 afterPaintChildren:
@@ -559,27 +559,27 @@ func (v *View) syncHitOrderSubtree(id NodeID, idx *hit.Index, order *uint32) boo
 	if !v.hasHitSubtree(id) {
 		return false
 	}
-	n := &v.nodes[id]
+	n := v.nodes.at(int(id))
 	if !n.isAlive() || !n.isVisible() {
 		return false
 	}
 	found := false
 	if n.coldLayout != 0 {
-		cl := &v.coldLayouts[n.coldLayout]
-		if (cl.hookIdx != 0 && v.nodeHooks[cl.hookIdx].hasHitRegion) || (cl.scrollIdx != 0 && v.coldScrolls[cl.scrollIdx].hitSynced) {
+		cl := v.coldLayouts.at(int(n.coldLayout))
+		if (cl.hookIdx != 0 && v.nodeHooks.at(int(cl.hookIdx)).hasHitRegion) || (cl.scrollIdx != 0 && v.coldScrolls[cl.scrollIdx].hitSynced) {
 			*order++
 			idx.SetOrder(uint64(id), *order)
 			found = true
 		}
 	}
-	if n.coldLayout != 0 && v.coldLayouts[n.coldLayout].flowIdx != 0 && v.flowIndices[v.coldLayouts[n.coldLayout].flowIdx].windowed {
-		for _, ch := range v.flowIndices[v.coldLayouts[n.coldLayout].flowIdx].liveNodes {
+	if n.coldLayout != 0 && v.coldLayouts.at(int(n.coldLayout)).flowIdx != 0 && v.flowIndices[v.coldLayouts.at(int(n.coldLayout)).flowIdx].windowed {
+		for _, ch := range v.flowIndices[v.coldLayouts.at(int(n.coldLayout)).flowIdx].liveNodes {
 			if v.syncHitOrderSubtree(ch, idx, order) {
 				found = true
 			}
 		}
 	} else {
-		for ch := n.firstChild; ch != 0; ch = v.nodes[ch].nextSibling {
+		for ch := n.firstChild; ch != 0; ch = v.nodes.at(int(ch)).nextSibling {
 			if v.syncHitOrderSubtree(ch, idx, order) {
 				found = true
 			}
@@ -592,10 +592,10 @@ func (v *View) syncHitOrderSubtree(id NodeID, idx *hit.Index, order *uint32) boo
 }
 
 func (v *View) setNodeZOrder(id NodeID, z int32) {
-	if id == 0 || int(id) >= len(v.nodes) {
+	if id == 0 || int(id) >= v.nodes.len() {
 		return
 	}
-	n := &v.nodes[id]
+	n := v.nodes.at(int(id))
 	old := n.zOrder
 	if old == z {
 		return
@@ -607,7 +607,7 @@ func (v *View) setNodeZOrder(id NodeID, z int32) {
 }
 
 func (v *View) adjustNegZParent(parent NodeID, add bool) {
-	if parent == 0 || int(parent) >= len(v.nodes) {
+	if parent == 0 || int(parent) >= v.nodes.len() {
 		return
 	}
 	if add {
@@ -616,7 +616,7 @@ func (v *View) adjustNegZParent(parent NodeID, add bool) {
 		}
 		prev := v.negZParents[parent]
 		v.negZParents[parent] = prev + 1
-		if prev == 0 && v.nodes[parent].isAlive() {
+		if prev == 0 && v.nodes.at(int(parent)).isAlive() {
 			v.markNodeDirty(parent, nodeDirtyCommit)
 		}
 		return
@@ -630,7 +630,7 @@ func (v *View) adjustNegZParent(parent NodeID, add bool) {
 	}
 	if cur <= 1 {
 		delete(v.negZParents, parent)
-		if v.nodes[parent].isAlive() {
+		if v.nodes.at(int(parent)).isAlive() {
 			v.markNodeDirty(parent, nodeDirtyCommit)
 		}
 	} else {
@@ -646,7 +646,7 @@ func (v *View) nodeNeedsLayer(id NodeID, n *hotNode) bool {
 		return true
 	}
 	if n.coldLayout != 0 {
-		cl := &v.coldLayouts[n.coldLayout]
+		cl := v.coldLayouts.at(int(n.coldLayout))
 		if cl.stickyIdx != 0 && v.coldStickies[cl.stickyIdx].flags&stickyActive != 0 {
 			return true
 		}
@@ -654,8 +654,8 @@ func (v *View) nodeNeedsLayer(id NodeID, n *hotNode) bool {
 			return true
 		}
 		if cl.hookIdx != 0 {
-			hk := &v.nodeHooks[cl.hookIdx]
-			if hk.interactIdx != 0 && v.interacts[hk.interactIdx].hasPortal {
+			hk := v.nodeHooks.at(int(cl.hookIdx))
+			if hk.interactIdx != 0 && v.interacts.at(int(hk.interactIdx)).hasPortal {
 				return true
 			}
 			if v.liveRtAnchors > 0 && hk.rtAnchorIdx != 0 && v.rtAnchors[hk.rtAnchorIdx].fn != nil {
@@ -670,7 +670,7 @@ func (v *View) nodeNeedsLayer(id NodeID, n *hotNode) bool {
 		}
 	}
 	if n.coldLayer != 0 {
-		cl := &v.coldLayers[n.coldLayer]
+		cl := v.coldLayers.at(int(n.coldLayer))
 		if cl.opacity < 1 || cl.clip != ClipNone || cl.isolate || cl.has3D || cl.exportID != 0 || cl.exportOnly ||
 			(cl.effectIdx != 0 && v.coldCustomEffects[cl.effectIdx].matID != 0) ||
 			cl.tx.handle != 0 || cl.tx.val != 0 ||
@@ -683,7 +683,7 @@ func (v *View) nodeNeedsLayer(id NodeID, n *hotNode) bool {
 		}
 	}
 	if n.coldPaint != 0 {
-		cp := &v.coldPaints[n.coldPaint]
+		cp := v.coldPaints.at(int(n.coldPaint))
 		if cp.blurIdx != 0 {
 			bl := v.coldBlurs[cp.blurIdx].blur
 			if bl.Radius > 0 {
@@ -701,7 +701,7 @@ func (v *View) nodeNeedsLayer(id NodeID, n *hotNode) bool {
 				return true
 			}
 		}
-		if cp.stateIdx != 0 && cspHasMask(&v.coldStatePaints[cp.stateIdx], stateMaskOpacity) {
+		if cp.stateIdx != 0 && cspHasMask(v.coldStatePaints.at(int(cp.stateIdx)), stateMaskOpacity) {
 			return true
 		}
 		if cp.backdropEffectIdx != 0 && v.coldCustomEffects[cp.backdropEffectIdx].matID != 0 {
@@ -714,9 +714,9 @@ func (v *View) nodeNeedsLayer(id NodeID, n *hotNode) bool {
 func (v *View) syncNodeLayer(id NodeID, parentLayer scene.LayerID, x, y float32, splitOuterShadowClip, splitBackdropIsolate bool) (sx, sy, sw, sh float32, clipFlags scene.LayerFlags) {
 	sc := v.surf.Scene()
 	tbl := v.surf.Bindings()
-	n := &v.nodes[id]
+	n := v.nodes.at(int(id))
 	sx, sy, sw, sh = v.snapRectDIP(x, y, n.rect[2], n.rect[3])
-	hasSticky := n.coldLayout != 0 && v.coldLayouts[n.coldLayout].stickyIdx != 0 && v.coldStickies[v.coldLayouts[n.coldLayout].stickyIdx].flags&stickyActive != 0
+	hasSticky := n.coldLayout != 0 && v.coldLayouts.at(int(n.coldLayout)).stickyIdx != 0 && v.coldStickies[v.coldLayouts.at(int(n.coldLayout)).stickyIdx].flags&stickyActive != 0
 	layerZ := n.zOrder
 	if hasSticky && layerZ == 0 {
 		layerZ = 1
@@ -739,7 +739,7 @@ func (v *View) syncNodeLayer(id NodeID, parentLayer scene.LayerID, x, y float32,
 	}
 	radii := v.nodeRadii(n)
 	if n.coldPaint != 0 {
-		switch v.coldPaints[n.coldPaint].cornerStyle() {
+		switch v.coldPaints.at(int(n.coldPaint)).cornerStyle() {
 		case CornerContinuous:
 			flags |= scene.LayerClipSquircle
 		case CornerBevel:
@@ -748,7 +748,7 @@ func (v *View) syncNodeLayer(id NodeID, parentLayer scene.LayerID, x, y float32,
 	}
 	var cl *coldLayer
 	if n.coldLayer != 0 {
-		cl = &v.coldLayers[n.coldLayer]
+		cl = v.coldLayers.at(int(n.coldLayer))
 		switch cl.clip {
 		case ClipRect:
 			flags |= scene.LayerClipRect
@@ -877,7 +877,7 @@ func (v *View) syncNodeLayer(id NodeID, parentLayer scene.LayerID, x, y float32,
 		}
 	}
 	if n.coldPaint != 0 && !splitBackdropIsolate {
-		cp := &v.coldPaints[n.coldPaint]
+		cp := v.coldPaints.at(int(n.coldPaint))
 		if cp.blurIdx != 0 {
 			bl := v.coldBlurs[cp.blurIdx].blur
 			if !bl.Backdrop {
@@ -899,7 +899,7 @@ func (v *View) syncNodeLayer(id NodeID, parentLayer scene.LayerID, x, y float32,
 	if hasBindings && cl == nil {
 		cl = v.allocColdLayer(n)
 	}
-	hasStickyBind := hasSticky && v.coldStickies[v.coldLayouts[n.coldLayout].stickyIdx].layerBind != 0
+	hasStickyBind := hasSticky && v.coldStickies[v.coldLayouts.at(int(n.coldLayout)).stickyIdx].layerBind != 0
 	if n.layer == 0 {
 		initialMoving := desc.Flags&scene.LayerInMotion == 0 && v.builtOnce &&
 			desc.Transform != scene.IdentityTransform() && v.hasActiveGoMotion()

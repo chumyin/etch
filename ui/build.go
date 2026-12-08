@@ -34,20 +34,20 @@ func (v *View) onBuild(s *engine.Surface, dirty input.DirtyScope) {
 		}
 	}
 
-	if !v.builtOnce || v.rootNode == 0 || !v.nodes[v.rootNode].isAlive() {
+	if !v.builtOnce || v.rootNode == 0 || !v.nodes.at(int(v.rootNode)).isAlive() {
 		if v.rootNode == 0 {
 			v.rootNode = v.allocNode(1, derivePathComparableKey(fnvOffset64, "root"), nodeScope)
 		}
-		v.scopes[1] = scopeSlot{
+		*v.scopes.at(1) = scopeSlot{
 			alive: true,
 			dirty: true,
 			depth: 0,
 			node:  v.rootNode,
 			fn:    v.rootFn,
-			key:   v.nodes[v.rootNode].key,
+			key:   v.nodes.at(int(v.rootNode)).key,
 		}
 		v.liveScopes = max(v.liveScopes, 1)
-		v.nodes[v.rootNode].ownedScope = 1
+		v.nodes.at(int(v.rootNode)).ownedScope = 1
 		v.dirtyScopes = v.dirtyScopes[:0]
 		v.runScopeBuild(&v.ctx, 1, false)
 		v.builtOnce = true
@@ -59,7 +59,7 @@ func (v *View) onBuild(s *engine.Surface, dirty input.DirtyScope) {
 	}
 
 	forceAll := v.dev != nil && v.dev.forceFullRebuild.Swap(false)
-	if forceAll || v.scopes[1].dirty {
+	if forceAll || v.scopes.at(1).dirty {
 		v.runScopeBuild(&v.ctx, 1, forceAll)
 	}
 
@@ -68,10 +68,10 @@ func (v *View) onBuild(s *engine.Surface, dirty input.DirtyScope) {
 	for len(v.dirtyScopes) > 0 {
 		v.scopeRunBuf = v.scopeRunBuf[:0]
 		for _, scID := range v.dirtyScopes {
-			if scID < 2 || int(scID) >= len(v.scopes) {
+			if scID < 2 || int(scID) >= v.scopes.len() {
 				continue
 			}
-			ss := &v.scopes[scID]
+			ss := v.scopes.at(int(scID))
 			if ss.alive && ss.dirty && ss.hasBuilder() && ss.node != 0 {
 				v.scopeRunBuf = append(v.scopeRunBuf, scID)
 			}
@@ -82,9 +82,9 @@ func (v *View) onBuild(s *engine.Surface, dirty input.DirtyScope) {
 		}
 		for i := 1; i < len(v.scopeRunBuf); i++ {
 			cur := v.scopeRunBuf[i]
-			curD := v.scopes[cur].depth
+			curD := v.scopes.at(int(cur)).depth
 			j := i - 1
-			for j >= 0 && v.scopes[v.scopeRunBuf[j]].depth > curD {
+			for j >= 0 && v.scopes.at(int(v.scopeRunBuf[j])).depth > curD {
 				v.scopeRunBuf[j+1] = v.scopeRunBuf[j]
 				j--
 			}
@@ -92,7 +92,7 @@ func (v *View) onBuild(s *engine.Surface, dirty input.DirtyScope) {
 		}
 
 		for _, scID := range v.scopeRunBuf {
-			ss := &v.scopes[scID]
+			ss := v.scopes.at(int(scID))
 			if !ss.alive || !ss.dirty || !ss.hasBuilder() || ss.node == 0 {
 				continue
 			}
@@ -112,7 +112,7 @@ func (v *View) onBuild(s *engine.Surface, dirty input.DirtyScope) {
 }
 
 func (v *View) runScopeBuild(c *Ctx, scID ScopeID, force bool) {
-	ss := &v.scopes[scID]
+	ss := v.scopes.at(int(scID))
 	ss.dirty = false
 	ss.readsViewport = false
 	ss.readsScale = false
@@ -359,10 +359,10 @@ func (v *View) enqueueDirtyScopeWithTrigger(scope ScopeID, trigger string) {
 }
 
 func (v *View) touchScopeSub(scope ScopeID, ptr uintptr) bool {
-	if int(scope) >= len(v.scopes) || !v.scopes[scope].alive {
+	if int(scope) >= v.scopes.len() || !v.scopes.at(int(scope)).alive {
 		return false
 	}
-	subs := v.scopes[scope].unsubs
+	subs := v.scopes.at(int(scope)).unsubs
 	for i := range subs {
 		if subs[i].ptr == ptr {
 			subs[i].used = true
@@ -373,8 +373,8 @@ func (v *View) touchScopeSub(scope ScopeID, ptr uintptr) bool {
 }
 
 func (v *View) registerScopeUnsub(scope ScopeID, ptr uintptr, fn func(*View, ScopeID)) {
-	if int(scope) < len(v.scopes) && v.scopes[scope].alive {
-		v.scopes[scope].unsubs = append(v.scopes[scope].unsubs, scopeSubSlot{
+	if int(scope) < v.scopes.len() && v.scopes.at(int(scope)).alive {
+		v.scopes.at(int(scope)).unsubs = append(v.scopes.at(int(scope)).unsubs, scopeSubSlot{
 			ptr:   ptr,
 			unsub: fn,
 			used:  true,

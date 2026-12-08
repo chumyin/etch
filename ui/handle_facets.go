@@ -122,10 +122,10 @@ func (h Handle) Focusable() Handle {
 
 // Key returns the deterministic NodeKey bound to this node (0 if invalid).
 func (h Handle) Key() NodeKey {
-	if h.id == 0 || h.c == nil || h.c.v == nil || int(h.id) >= len(h.c.v.nodes) || !h.c.v.nodes[h.id].isAlive() {
+	if h.id == 0 || h.c == nil || h.c.v == nil || int(h.id) >= h.c.v.nodes.len() || !h.c.v.nodes.at(int(h.id)).isAlive() {
 		return 0
 	}
-	return h.c.v.nodes[h.id].key
+	return h.c.v.nodes.at(int(h.id)).key
 }
 
 // DragWindow marks this node as a frameless window title-bar drag region.
@@ -232,10 +232,10 @@ func (h Handle) BgBrush(b Brush) Handle {
 		return h
 	}
 	v := h.c.v
-	n := &v.nodes[h.id]
+	n := v.nodes.at(int(h.id))
 	if !b.Active() {
-		if n.coldPaint != 0 && v.coldPaints[n.coldPaint].brushIdx != 0 {
-			v.brushSlots[v.coldPaints[n.coldPaint].brushIdx].active = false
+		if n.coldPaint != 0 && v.coldPaints.at(int(n.coldPaint)).brushIdx != 0 {
+			v.brushSlots[v.coldPaints.at(int(n.coldPaint)).brushIdx].active = false
 		}
 		return h
 	}
@@ -255,12 +255,12 @@ func (h Handle) Bg(col Color) Handle {
 		return h
 	}
 	v := h.c.v
-	n := &v.nodes[h.id]
+	n := v.nodes.at(int(h.id))
 	n.flags |= nodeFlagHasBg
 	n.bgRGBA = col.PackRGBA8()
 	if col.handle == 0 {
 		if n.coldPaint != 0 {
-			v.coldPaints[n.coldPaint].bgHandle = 0
+			v.coldPaints.at(int(n.coldPaint)).bgHandle = 0
 		}
 		return h
 	}
@@ -274,7 +274,7 @@ func (h Handle) Fg(col Color) Handle {
 		return h
 	}
 	v := h.c.v
-	n := &v.nodes[h.id]
+	n := v.nodes.at(int(h.id))
 	if n.kind != nodeText {
 		return h
 	}
@@ -298,11 +298,11 @@ func (h Handle) BindOpacity(alpha Float) Handle {
 		return h
 	}
 	v := h.c.v
-	n := &v.nodes[h.id]
+	n := v.nodes.at(int(h.id))
 	a := clamp01(alpha.val)
 	if alpha.handle == 0 && a >= 1 {
 		if n.coldLayer != 0 {
-			cl := &v.coldLayers[n.coldLayer]
+			cl := v.coldLayers.at(int(n.coldLayer))
 			cl.opacity = 1
 			cl.op = Float{val: 1}
 		}
@@ -316,10 +316,10 @@ func (h Handle) BindOpacity(alpha Float) Handle {
 
 func (h Handle) Radius(r float32) Handle {
 	if h.id != 0 {
-		n := &h.c.v.nodes[h.id]
+		n := h.c.v.nodes.at(int(h.id))
 		n.radius = r
 		if n.coldPaint != 0 {
-			h.c.v.coldPaints[n.coldPaint].flags &^= paintFlagCorners
+			h.c.v.coldPaints.at(int(n.coldPaint)).flags &^= paintFlagCorners
 		}
 	}
 	return h
@@ -331,7 +331,7 @@ func (h Handle) Corners(tl, tr, br, bl float32) Handle {
 			return h.Radius(tl)
 		}
 		v := h.c.v
-		cp := v.allocColdPaint(&v.nodes[h.id])
+		cp := v.allocColdPaint(v.nodes.at(int(h.id)))
 		cp.radii = [4]float32{tl, tr, br, bl}
 		cp.flags |= paintFlagCorners
 	}
@@ -343,11 +343,11 @@ func (h Handle) Corners(tl, tr, br, bl float32) Handle {
 func (h Handle) CornerStyle(cs CornerStyle) Handle {
 	if h.id != 0 {
 		v := h.c.v
-		n := &v.nodes[h.id]
+		n := v.nodes.at(int(h.id))
 		if cs != CornerCircular {
 			v.allocColdPaint(n).setCornerStyle(cs)
 		} else if n.coldPaint != 0 {
-			v.coldPaints[n.coldPaint].setCornerStyle(CornerCircular)
+			v.coldPaints.at(int(n.coldPaint)).setCornerStyle(CornerCircular)
 		}
 	}
 	return h
@@ -356,7 +356,7 @@ func (h Handle) CornerStyle(cs CornerStyle) Handle {
 func (h Handle) Border(b Border) Handle {
 	if h.id != 0 {
 		v := h.c.v
-		n := &v.nodes[h.id]
+		n := v.nodes.at(int(h.id))
 		if b.active() {
 			cp := v.allocColdPaint(n)
 			cb := v.allocColdBorder(cp)
@@ -371,8 +371,8 @@ func (h Handle) Border(b Border) Handle {
 			} else if cb.brushIdx != 0 {
 				v.brushSlots[cb.brushIdx].active = false
 			}
-		} else if n.coldPaint != 0 && v.coldPaints[n.coldPaint].borderIdx != 0 {
-			cb := &v.coldBorders[v.coldPaints[n.coldPaint].borderIdx]
+		} else if n.coldPaint != 0 && v.coldPaints.at(int(n.coldPaint)).borderIdx != 0 {
+			cb := v.coldBorders.at(int(v.coldPaints.at(int(n.coldPaint)).borderIdx))
 			cb.border = borderSpec{}
 			if cb.brushIdx != 0 {
 				v.brushSlots[cb.brushIdx].active = false
@@ -391,7 +391,7 @@ func (h Handle) Shadow(shadows ...Shadow) Handle {
 }
 
 func (v *View) setNodeShadows(id NodeID, shadows []Shadow) {
-	n := &v.nodes[id]
+	n := v.nodes.at(int(id))
 	var cp *coldPaint
 	var curIdx, prevIdx uint32
 	anyActive := false
@@ -410,11 +410,11 @@ func (v *View) setNodeShadows(id NodeID, shadows []Shadow) {
 		}
 		if curIdx == 0 {
 			curIdx = v.allocColdShadowSlot()
-			v.coldShadows[prevIdx].next = curIdx
+			v.coldShadows.at(int(prevIdx)).next = curIdx
 		}
-		v.coldShadows[curIdx].shadow = sh
+		v.coldShadows.at(int(curIdx)).shadow = sh
 		prevIdx = curIdx
-		curIdx = v.coldShadows[curIdx].next
+		curIdx = v.coldShadows.at(int(curIdx)).next
 	}
 
 	for _, sh := range shadows {
@@ -422,29 +422,29 @@ func (v *View) setNodeShadows(id NodeID, shadows []Shadow) {
 	}
 
 	if !anyActive {
-		if n.coldPaint != 0 && v.coldPaints[n.coldPaint].shadowIdx != 0 {
-			hIdx := v.coldPaints[n.coldPaint].shadowIdx
-			v.coldShadows[hIdx].shadow = Shadow{}
-			v.freeColdShadowChain(v.coldShadows[hIdx].next)
-			v.coldShadows[hIdx].next = 0
+		if n.coldPaint != 0 && v.coldPaints.at(int(n.coldPaint)).shadowIdx != 0 {
+			hIdx := v.coldPaints.at(int(n.coldPaint)).shadowIdx
+			v.coldShadows.at(int(hIdx)).shadow = Shadow{}
+			v.freeColdShadowChain(v.coldShadows.at(int(hIdx)).next)
+			v.coldShadows.at(int(hIdx)).next = 0
 		}
 		return
 	}
 	if curIdx != 0 {
 		v.freeColdShadowChain(curIdx)
-		v.coldShadows[prevIdx].next = 0
+		v.coldShadows.at(int(prevIdx)).next = 0
 	}
 }
 
 func (h Handle) Blur(b Blur) Handle {
 	if h.id != 0 {
 		v := h.c.v
-		n := &v.nodes[h.id]
+		n := v.nodes.at(int(h.id))
 		if b.Radius > 0 {
 			cp := v.allocColdPaint(n)
 			v.allocColdBlur(cp).blur = b
-		} else if n.coldPaint != 0 && v.coldPaints[n.coldPaint].blurIdx != 0 {
-			v.freeColdBlur(&v.coldPaints[n.coldPaint])
+		} else if n.coldPaint != 0 && v.coldPaints.at(int(n.coldPaint)).blurIdx != 0 {
+			v.freeColdBlur(v.coldPaints.at(int(n.coldPaint)))
 		}
 	}
 	return h
@@ -467,11 +467,11 @@ func (h Handle) BackdropFilters(filters ...Filter) Handle {
 }
 
 func (v *View) setNodeFilters(id NodeID, head Filter, hasHead bool, tail []Filter, backdrop bool) {
-	n := &v.nodes[id]
+	n := v.nodes.at(int(id))
 	var cp *coldPaint
 	var curIdx, prevIdx, tailIdx uint32
 	if n.coldPaint != 0 {
-		cp = &v.coldPaints[n.coldPaint]
+		cp = v.coldPaints.at(int(n.coldPaint))
 		curIdx = cp.filterIdx
 	}
 
@@ -551,7 +551,7 @@ func (v *View) setNodeFilters(id NodeID, head Filter, hasHead bool, tail []Filte
 func (h Handle) Clip(mode ClipMode) Handle {
 	if h.id != 0 {
 		v := h.c.v
-		n := &v.nodes[h.id]
+		n := v.nodes.at(int(h.id))
 		if mode == ClipNone && n.coldLayer == 0 {
 			return h
 		}
@@ -563,7 +563,7 @@ func (h Handle) Clip(mode ClipMode) Handle {
 func (h Handle) Isolate(blend BlendMode) Handle {
 	if h.id != 0 {
 		v := h.c.v
-		cl := v.allocColdLayer(&v.nodes[h.id])
+		cl := v.allocColdLayer(v.nodes.at(int(h.id)))
 		cl.isolate = true
 		cl.blend = blend
 	}
@@ -577,7 +577,7 @@ func (h Handle) Translate(x, y float32) Handle {
 func (h Handle) BindTranslate(x, y Float) Handle {
 	if h.id != 0 {
 		v := h.c.v
-		n := &v.nodes[h.id]
+		n := v.nodes.at(int(h.id))
 		if x.handle == 0 && y.handle == 0 && x.val == 0 && y.val == 0 && n.coldLayer == 0 {
 			return h
 		}
@@ -594,7 +594,7 @@ func (h Handle) TranslateX(x float32) Handle {
 func (h Handle) BindTranslateX(x Float) Handle {
 	if h.id != 0 {
 		v := h.c.v
-		n := &v.nodes[h.id]
+		n := v.nodes.at(int(h.id))
 		if x.handle == 0 && x.val == 0 && n.coldLayer == 0 {
 			return h
 		}
@@ -610,7 +610,7 @@ func (h Handle) TranslateY(y float32) Handle {
 func (h Handle) BindTranslateY(y Float) Handle {
 	if h.id != 0 {
 		v := h.c.v
-		n := &v.nodes[h.id]
+		n := v.nodes.at(int(h.id))
 		if y.handle == 0 && y.val == 0 && n.coldLayer == 0 {
 			return h
 		}
@@ -634,7 +634,7 @@ func (h Handle) ScaleXY(sx, sy float32) Handle {
 func (h Handle) BindScaleXY(sx, sy Float) Handle {
 	if h.id != 0 {
 		v := h.c.v
-		n := &v.nodes[h.id]
+		n := v.nodes.at(int(h.id))
 		if sx.handle == 0 && sy.handle == 0 && sx.val == 1 && sy.val == 1 && n.coldLayer == 0 {
 			return h
 		}
@@ -647,7 +647,7 @@ func (h Handle) BindScaleXY(sx, sy Float) Handle {
 func (h Handle) BindScaleX(sx Float) Handle {
 	if h.id != 0 {
 		v := h.c.v
-		n := &v.nodes[h.id]
+		n := v.nodes.at(int(h.id))
 		if sx.handle == 0 && sx.val == 1 && n.coldLayer == 0 {
 			return h
 		}
@@ -659,7 +659,7 @@ func (h Handle) BindScaleX(sx Float) Handle {
 func (h Handle) BindScaleY(sy Float) Handle {
 	if h.id != 0 {
 		v := h.c.v
-		n := &v.nodes[h.id]
+		n := v.nodes.at(int(h.id))
 		if sy.handle == 0 && sy.val == 1 && n.coldLayer == 0 {
 			return h
 		}
@@ -675,7 +675,7 @@ func (h Handle) Rotate(rad float32) Handle {
 func (h Handle) BindRotate(rad Float) Handle {
 	if h.id != 0 {
 		v := h.c.v
-		n := &v.nodes[h.id]
+		n := v.nodes.at(int(h.id))
 		if rad.handle == 0 && rad.val == 0 && n.coldLayer == 0 {
 			return h
 		}
@@ -689,7 +689,7 @@ func (h Handle) BindRotate(rad Float) Handle {
 func (h Handle) TransformOrigin(ox, oy float32) Handle {
 	if h.id != 0 {
 		v := h.c.v
-		cl := v.allocColdLayer(&v.nodes[h.id])
+		cl := v.allocColdLayer(v.nodes.at(int(h.id)))
 		cl.originX, cl.originY = ox, oy
 	}
 	return h
@@ -698,7 +698,7 @@ func (h Handle) TransformOrigin(ox, oy float32) Handle {
 func (h Handle) Transform3D(m [16]float32) Handle {
 	if h.id != 0 {
 		v := h.c.v
-		cl := v.allocColdLayer(&v.nodes[h.id])
+		cl := v.allocColdLayer(v.nodes.at(int(h.id)))
 		cl.has3D = true
 		v.allocColdTransform3D(cl).m3d = m
 	}

@@ -3,13 +3,13 @@ package ui
 import "math"
 
 func (v *View) layoutLinear(parent NodeID, horizontal, rtl bool, insets Edge, innerW, innerH float32, hugW, hugH bool) (usedMain, maxCross, outBaseline float32, hasFloat bool) {
-	n := &v.nodes[parent]
+	n := v.nodes.at(int(parent))
 	var gap float32
 	if n.coldLayout != 0 {
 		if horizontal {
-			gap = v.coldLayouts[n.coldLayout].gap[0]
+			gap = v.coldLayouts.at(int(n.coldLayout)).gap[0]
 		} else {
-			gap = v.coldLayouts[n.coldLayout].gap[1]
+			gap = v.coldLayouts.at(int(n.coldLayout)).gap[1]
 		}
 	}
 	mainAl := n.mainAlign()
@@ -46,8 +46,8 @@ func (v *View) layoutLinear(parent NodeID, horizontal, rtl bool, insets Edge, in
 
 	// Single-pass fast path: LTR, AlignStart main, AlignStart (or fixed-cross AlignStretch), no flex/extra/shrink/non-leaf-hug.
 	if !rtl && mainAl == AlignStart && (crossAl == AlignStart || (!hugCross && crossAl == AlignStretch)) {
-		for ch := n.firstChild; ch != 0; ch = v.nodes[ch].nextSibling {
-			cn := &v.nodes[ch]
+		for ch := n.firstChild; ch != 0; ch = v.nodes.at(int(ch)).nextSibling {
+			cn := v.nodes.at(int(ch))
 			if cn.isCollapsed() || v.isTransparentEmptyScope(ch) {
 				v.layoutNodeAt(ch, 0, 0, 0, 0, true, true, true, false)
 				continue
@@ -63,7 +63,7 @@ func (v *View) layoutLinear(parent NodeID, horizontal, rtl bool, insets Edge, in
 				}
 				ca = sa
 			}
-			if cn.coldLayout != 0 && v.coldLayouts[cn.coldLayout].extraIdx != 0 {
+			if cn.coldLayout != 0 && v.coldLayouts.at(int(cn.coldLayout)).extraIdx != 0 {
 				break
 			}
 			if v.effectiveShrinkWeight(ch, cn, horizontal) > 0 {
@@ -106,14 +106,14 @@ func (v *View) layoutLinear(parent NodeID, horizontal, rtl bool, insets Edge, in
 					v.layoutNodeAt(ch, startCross, prefixPos, innerW, innerH, crossFill, false, true, false)
 				}
 			}
-			if cn := &v.nodes[ch]; cn.kind == nodeText && cn.coldText != 0 && (horizontal || crossFill) {
+			if cn := v.nodes.at(int(ch)); cn.kind == nodeText && cn.coldText != 0 && (horizontal || crossFill) {
 				var cInsets Edge
 				if cn.coldLayout != 0 || cn.coldPaint != 0 {
 					cInsets = v.nodeContentInsets(ch, v.resolveRTL(ch, false))
 				}
-				v.coldTexts[cn.coldText].lastMaxW = max(cn.rect[2]-cInsets.Left-cInsets.Right, 0)
+				v.coldTexts.at(int(cn.coldText)).lastMaxW = max(cn.rect[2]-cInsets.Left-cInsets.Right, 0)
 			}
-			cr := v.nodes[ch].rect
+			cr := v.nodes.at(int(ch)).rect
 			var cMain, cCross float32
 			if horizontal {
 				cMain, cCross = cr[2], cr[3]
@@ -130,7 +130,7 @@ func (v *View) layoutLinear(parent NodeID, horizontal, rtl bool, insets Edge, in
 			}
 			prefixPos += cMain
 			prefixVis++
-			startCh = v.nodes[ch].nextSibling
+			startCh = v.nodes.at(int(ch)).nextSibling
 			continue
 		}
 		if startCh == 0 {
@@ -149,8 +149,8 @@ func (v *View) layoutLinear(parent NodeID, horizontal, rtl bool, insets Edge, in
 
 	var fixedSum, totalFlex float32
 	hasShrink := false
-	for ch := startCh; ch != 0; ch = v.nodes[ch].nextSibling {
-		cn := &v.nodes[ch]
+	for ch := startCh; ch != 0; ch = v.nodes.at(int(ch)).nextSibling {
+		cn := v.nodes.at(int(ch))
 		if cn.isCollapsed() || v.isTransparentEmptyScope(ch) {
 			v.layoutNodeAt(ch, 0, 0, 0, 0, true, true, true, rtl)
 			continue
@@ -167,7 +167,7 @@ func (v *View) layoutLinear(parent NodeID, horizontal, rtl bool, insets Edge, in
 		var cMinW, cMinH, cAspect float32
 		cMaxW, cMaxH := float32(math.MaxFloat32), float32(math.MaxFloat32)
 		shrinkW := v.effectiveShrinkWeight(ch, cn, horizontal)
-		if cn.coldLayout != 0 && v.coldLayouts[cn.coldLayout].extraIdx != 0 {
+		if cn.coldLayout != 0 && v.coldLayouts.at(int(cn.coldLayout)).extraIdx != 0 {
 			cMinW, cMaxW, cMinH, cMaxH, cAspect = v.sizeLimits(ch, innerW, innerH)
 		}
 		mMin, mMax := cMinW, cMaxW
@@ -323,7 +323,7 @@ func (v *View) layoutLinear(parent NodeID, horizontal, rtl bool, insets Edge, in
 		if i > 0 {
 			pos += gap
 		}
-		cn := &v.nodes[it.id]
+		cn := v.nodes.at(int(it.id))
 		ca := crossAl
 		if sa, ok := cn.alignSelf(); ok {
 			ca = sa
@@ -347,15 +347,15 @@ func (v *View) layoutLinear(parent NodeID, horizontal, rtl bool, insets Edge, in
 		} else {
 			v.layoutNodeAt(it.id, startCross, pos, innerW, it.mainSize, crossFill, true, !needPass3, rtl)
 		}
-		if cn := &v.nodes[it.id]; cn.kind == nodeText && cn.coldText != 0 && (horizontal || crossFill) {
+		if cn := v.nodes.at(int(it.id)); cn.kind == nodeText && cn.coldText != 0 && (horizontal || crossFill) {
 			var cInsets Edge
 			if cn.coldLayout != 0 || cn.coldPaint != 0 {
 				cInsets = v.nodeContentInsets(it.id, v.resolveRTL(it.id, rtl))
 			}
-			v.coldTexts[cn.coldText].lastMaxW = max(cn.rect[2]-cInsets.Left-cInsets.Right, 0)
+			v.coldTexts.at(int(cn.coldText)).lastMaxW = max(cn.rect[2]-cInsets.Left-cInsets.Right, 0)
 		}
 
-		cr := v.nodes[it.id].rect
+		cr := v.nodes.at(int(it.id)).rect
 		var rawBase float32
 		if (horizontal && ca == AlignBaseline) || (prefixVis == 0 && i == 0) {
 			rawBase = v.nodeBaseline(it.id)
@@ -437,7 +437,7 @@ func (v *View) finalizeLinearFixup(
 		if i > 0 {
 			curMain += gap + stepExtra
 		}
-		cn := &v.nodes[it.id]
+		cn := v.nodes.at(int(it.id))
 		ca := crossAl
 		if sa, ok := cn.alignSelf(); ok {
 			ca = sa
@@ -477,7 +477,7 @@ func (v *View) finalizeLinearFixup(
 				v.layoutNodeAt(it.id, px, py, finalCrossAvail, it.mainSize, true, true, true, rtl)
 			}
 			it.frozen = true
-			cn = &v.nodes[it.id]
+			cn = v.nodes.at(int(it.id))
 		}
 		cn.rect[0] = px
 		cn.rect[1] = py
@@ -497,7 +497,7 @@ func (v *View) finalizeLinearFixup(
 // layoutLinearHugMain lays out wrap-content linear containers in one direct pass
 // without a speculative pre-measure walk (neither fill-grow nor shrink can fire when hugMain is true).
 func (v *View) layoutLinearHugMain(parent NodeID, horizontal, rtl bool, insets Edge, innerW, innerH, availMain, availCross float32, hugCross bool, gap float32, crossAl Align) (usedMain, maxCross, outBaseline float32, hasFloat bool) {
-	n := &v.nodes[parent]
+	n := v.nodes.at(int(parent))
 	startMain := insets.Left
 	startCross := insets.Top
 	if !horizontal {
@@ -516,8 +516,8 @@ func (v *View) layoutLinearHugMain(parent NodeID, horizontal, rtl bool, insets E
 		v.preLayoutWrapOrColChildren(parent, innerW, rtl)
 	}
 
-	for ch := n.firstChild; ch != 0; ch = v.nodes[ch].nextSibling {
-		cn := &v.nodes[ch]
+	for ch := n.firstChild; ch != 0; ch = v.nodes.at(int(ch)).nextSibling {
+		cn := v.nodes.at(int(ch))
 		if cn.isCollapsed() || v.isTransparentEmptyScope(ch) {
 			v.layoutNodeAt(ch, 0, 0, 0, 0, true, true, true, rtl)
 			continue
@@ -542,8 +542,8 @@ func (v *View) layoutLinearHugMain(parent NodeID, horizontal, rtl bool, insets E
 		wantCrossStretch := crossAxis.Kind == SizeFill || (ca == AlignStretch && crossAxis.Kind == SizeAuto)
 		if !needFixup && ((ca != AlignStart && (hugCross || ca != AlignStretch)) || (hugCross && wantCrossStretch)) {
 			needFixup = true
-			for prev := n.firstChild; prev != ch; prev = v.nodes[prev].nextSibling {
-				pn := &v.nodes[prev]
+			for prev := n.firstChild; prev != ch; prev = v.nodes.at(int(prev)).nextSibling {
+				pn := v.nodes.at(int(prev))
 				if pn.isCollapsed() || v.isTransparentEmptyScope(prev) || v.isEffectiveFloat(prev) {
 					continue
 				}
@@ -570,7 +570,7 @@ func (v *View) layoutLinearHugMain(parent NodeID, horizontal, rtl bool, insets E
 
 		var cMinW, cMinH, cAspect float32
 		cMaxW, cMaxH := float32(math.MaxFloat32), float32(math.MaxFloat32)
-		hasExtra := cn.coldLayout != 0 && v.coldLayouts[cn.coldLayout].extraIdx != 0
+		hasExtra := cn.coldLayout != 0 && v.coldLayouts.at(int(cn.coldLayout)).extraIdx != 0
 		if hasExtra {
 			cMinW, cMaxW, cMinH, cMaxH, cAspect = v.sizeLimits(ch, innerW, innerH)
 		}
@@ -629,15 +629,15 @@ func (v *View) layoutLinearHugMain(parent NodeID, horizontal, rtl bool, insets E
 				v.layoutNodeAt(ch, childX, childY, innerW, innerH, crossFill, false, !needFixup, rtl)
 			}
 		}
-		if cn := &v.nodes[ch]; cn.kind == nodeText && cn.coldText != 0 && ((horizontal && (mainAxis.Kind != SizeAuto || hasExtra)) || (!horizontal && crossFill)) {
+		if cn := v.nodes.at(int(ch)); cn.kind == nodeText && cn.coldText != 0 && ((horizontal && (mainAxis.Kind != SizeAuto || hasExtra)) || (!horizontal && crossFill)) {
 			var cInsets Edge
 			if cn.coldLayout != 0 || cn.coldPaint != 0 {
 				cInsets = v.nodeContentInsets(ch, v.resolveRTL(ch, rtl))
 			}
-			v.coldTexts[cn.coldText].lastMaxW = max(cn.rect[2]-cInsets.Left-cInsets.Right, 0)
+			v.coldTexts.at(int(cn.coldText)).lastMaxW = max(cn.rect[2]-cInsets.Left-cInsets.Right, 0)
 		}
 
-		cr := v.nodes[ch].rect
+		cr := v.nodes.at(int(ch)).rect
 		var cMain, cCross float32
 		if horizontal {
 			cMain, cCross = cr[2], cr[3]

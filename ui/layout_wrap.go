@@ -3,15 +3,15 @@ package ui
 import "math"
 
 func (v *View) layoutWrap(parent NodeID, rtl bool, insets Edge, innerW, innerH float32, hugW, hugH bool) (usedW, usedH, outBaseline float32, hasFloat bool) {
-	n := &v.nodes[parent]
+	n := v.nodes.at(int(parent))
 	var colGap, rowGap float32
 	var alignContent Align
 	if n.coldLayout != 0 {
-		cl := &v.coldLayouts[n.coldLayout]
+		cl := v.coldLayouts.at(int(n.coldLayout))
 		colGap = cl.gap[0]
 		rowGap = cl.gap[1]
 		if cl.extraIdx != 0 {
-			alignContent = v.coldLayoutExtras[cl.extraIdx].alignContent
+			alignContent = v.coldLayoutExtras.at(int(cl.extraIdx)).alignContent
 		}
 	}
 	mainAl := n.mainAlign()
@@ -22,8 +22,8 @@ func (v *View) layoutWrap(parent NodeID, rtl bool, insets Edge, innerW, innerH f
 
 	v.preLayoutWrapOrColChildren(parent, innerW, rtl)
 
-	for ch := n.firstChild; ch != 0; ch = v.nodes[ch].nextSibling {
-		cn := &v.nodes[ch]
+	for ch := n.firstChild; ch != 0; ch = v.nodes.at(int(ch)).nextSibling {
+		cn := v.nodes.at(int(ch))
 		if cn.isCollapsed() || v.isTransparentEmptyScope(ch) {
 			v.layoutNodeAt(ch, 0, 0, 0, 0, true, true, true, rtl)
 			continue
@@ -55,7 +55,7 @@ func (v *View) layoutWrap(parent NodeID, rtl bool, insets Edge, innerW, innerH f
 
 	// Break items into horizontal lines against innerW (unless hugW is unconstrained without limit).
 	wrapLimit := innerW
-	if hugW && v.nodes[parent].sizeKind(0) != SizePercent {
+	if hugW && v.nodes.at(int(parent)).sizeKind(0) != SizePercent {
 		if _, mW, _, _, _ := v.sizeLimits(parent, innerW+insets.Left+insets.Right, innerH+insets.Top+insets.Bottom); mW < math.MaxFloat32 {
 			wrapLimit = max(mW-insets.Left-insets.Right, 0)
 		}
@@ -98,11 +98,11 @@ func (v *View) layoutWrap(parent NodeID, rtl bool, insets Edge, innerW, innerH f
 		hasBase := false
 		for i := ln.start; i < ln.end; i++ {
 			it := &items[i]
-			cn := &v.nodes[it.id]
+			cn := v.nodes.at(int(it.id))
 			prevRect := cn.rect
 			it.x, it.y = prevRect[0], prevRect[1]
 			v.layoutNodeAt(it.id, 0, 0, it.mainSize, innerH, true, false, false, rtl)
-			cr := v.nodes[it.id].rect
+			cr := v.nodes.at(int(it.id)).rect
 			it.mainSize = cr[2]
 			it.crossSz = cr[3]
 			it.baseline = v.nodeBaseline(it.id)
@@ -163,7 +163,7 @@ func (v *View) layoutWrap(parent NodeID, rtl bool, insets Edge, innerW, innerH f
 			if i > ln.start {
 				curX += colGap + stepX
 			}
-			cn := &v.nodes[it.id]
+			cn := v.nodes.at(int(it.id))
 			ca := crossAl
 			if sa, ok := cn.alignSelf(); ok {
 				ca = sa

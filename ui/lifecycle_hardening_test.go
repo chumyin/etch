@@ -105,7 +105,7 @@ func TestScopePruningKeySwapOver8Slots(t *testing.T) {
 			t.Fatalf("expected %s initialized once after index rebuild, got %d", key, got)
 		}
 	}
-	rootScope := tv.View.scopes[1]
+	rootScope := *tv.View.scopes.at(1)
 	if len(rootScope.uses) != 11 || len(rootScope.motions) != 11 {
 		t.Fatalf("expected 11 live uses and motions after swap, got uses=%d motions=%d", len(rootScope.uses), len(rootScope.motions))
 	}
@@ -140,8 +140,8 @@ func TestRichTextToPlainTextReuseClearsSpans(t *testing.T) {
 
 	tv.StepFrame(0)
 	textID := NodeID(0)
-	for i := 1; i < len(tv.View.nodes); i++ {
-		if tv.View.nodes[i].isAlive() && tv.View.nodes[i].kind == nodeText {
+	for i := 1; i < tv.View.nodes.len(); i++ {
+		if tv.View.nodes.at(int(i)).isAlive() && tv.View.nodes.at(int(i)).kind == nodeText {
 			textID = NodeID(i)
 			break
 		}
@@ -149,7 +149,7 @@ func TestRichTextToPlainTextReuseClearsSpans(t *testing.T) {
 	if textID == 0 {
 		t.Fatal("expected label NodeID")
 	}
-	ct := &tv.View.coldTexts[tv.View.nodes[textID].coldText]
+	ct := tv.View.coldTexts.at(int(tv.View.nodes.at(int(textID)).coldText))
 	if ex := tv.View.coldTextExtraOf(ct); ex == nil || len(ex.spans) != 2 {
 		t.Fatalf("expected 2 RichText spans initially")
 	}
@@ -226,7 +226,7 @@ func TestScrollCleanupZeroesExprIDs(t *testing.T) {
 	defer tv.Close()
 
 	tv.StepFrame(0)
-	cl := &tv.View.coldLayouts[tv.View.nodes[scrollNodeID].coldLayout]
+	cl := tv.View.coldLayouts.at(int(tv.View.nodes.at(int(scrollNodeID)).coldLayout))
 	cs := &tv.View.coldScrolls[cl.scrollIdx]
 	if cs.offsetYExpr == 0 || cs.progressYRawExpr == 0 || cs.progressYExpr == 0 {
 		t.Fatalf("expected scroll Y ExprIDs allocated initially")
@@ -493,7 +493,7 @@ func TestLongSessionChurnZeroLeaks(t *testing.T) {
 	if liveBrushes != 0 {
 		t.Fatalf("expected 0 live brushSlots, got %d", liveBrushes)
 	}
-	liveShadows := len(v.coldShadows) - 1 - len(v.freeShadows)
+	liveShadows := v.coldShadows.len() - 1 - len(v.freeShadows)
 	if liveShadows != 0 {
 		t.Fatalf("expected 0 live coldShadows, got %d", liveShadows)
 	}

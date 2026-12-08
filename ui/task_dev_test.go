@@ -32,24 +32,24 @@ func TestTaskDevXRayTelemetryLifecycleAndCtlCommand(t *testing.T) {
 			if enabled.Get(c) {
 				ui.Key(c, "worker", func() {
 					ui.Scope(c, func(c *ui.Ctx) {
-					q := query.Get(c)
-					ui.Task(c, q, func(ctx context.Context) {
-						switch q {
-						case "alpha":
-							close(startedAlpha)
-							<-ctx.Done()
-						case "beta":
-							close(startedBeta)
-							<-ctx.Done()
-						default:
-							<-ctx.Done()
-						}
+						q := query.Get(c)
+						ui.Task(c, q, func(ctx context.Context) {
+							switch q {
+							case "alpha":
+								close(startedAlpha)
+								<-ctx.Done()
+							case "beta":
+								close(startedBeta)
+								<-ctx.Done()
+							default:
+								<-ctx.Done()
+							}
+						})
+						ui.Box(c).Size(ui.Fill, ui.Px(32)).Access(ui.Access{
+							TestID: "task-owner",
+							Label:  "Worker Card",
+						})
 					})
-					ui.Box(c).Size(ui.Fill, ui.Px(32)).Access(ui.Access{
-						TestID: "task-owner",
-						Label:  "Worker Card",
-					})
-				})
 				})
 			}
 		})

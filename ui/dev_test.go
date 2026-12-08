@@ -169,9 +169,9 @@ func TestUIDevScrollAndFocusHandover(t *testing.T) {
 	scState1.ScrollTo(0, 75)
 	tv1.StepFrame(16 * time.Millisecond)
 	var btn2Key NodeKey
-	for i := 1; i < len(tv1.View.nodes); i++ {
-		if tv1.View.nodes[i].flags&nodeFlagExplicitKey != 0 && tv1.View.nodes[i].isAlive() {
-			k := tv1.View.nodes[i].key
+	for i := 1; i < tv1.View.nodes.len(); i++ {
+		if tv1.View.nodes.at(int(i)).flags&nodeFlagExplicitKey != 0 && tv1.View.nodes.at(int(i)).isAlive() {
+			k := tv1.View.nodes.at(int(i)).key
 			if tv1.View.isNodeFocusable(NodeID(i)) {
 				btn2Key = k
 			}

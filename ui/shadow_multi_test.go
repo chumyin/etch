@@ -123,8 +123,8 @@ func TestMultiShadowGrowthShrinkChurnZeroLeak(t *testing.T) {
 	defer tv.Close()
 
 	tv.StepFrame(0)
-	if len(tv.View.coldShadows) < 4 {
-		t.Fatalf("expected at least 3 live shadow slots + 0 sentinel, got len=%d", len(tv.View.coldShadows))
+	if tv.View.coldShadows.len() < 4 {
+		t.Fatalf("expected at least 3 live shadow slots + 0 sentinel, got len=%d", tv.View.coldShadows.len())
 	}
 
 	// Cycle 3 -> 1 -> 0 -> 2 repeatedly and verify free + live slots never leak.
@@ -138,9 +138,9 @@ func TestMultiShadowGrowthShrinkChurnZeroLeak(t *testing.T) {
 	mode.Set(0)
 	tv.StepFrame(16 * time.Millisecond)
 
-	liveSlots := len(tv.View.coldShadows) - 1 - len(tv.View.freeShadows)
-	if len(tv.View.coldShadows) > 8 || liveSlots > 1 {
-		t.Fatalf("shadow slot leak detected after churn: capLen=%d free=%d live=%d", len(tv.View.coldShadows), len(tv.View.freeShadows), liveSlots)
+	liveSlots := tv.View.coldShadows.len() - 1 - len(tv.View.freeShadows)
+	if tv.View.coldShadows.len() > 8 || liveSlots > 1 {
+		t.Fatalf("shadow slot leak detected after churn: capLen=%d free=%d live=%d", tv.View.coldShadows.len(), len(tv.View.freeShadows), liveSlots)
 	}
 	liveColorBinds := len(tv.View.colorBinds) - 1 - len(tv.View.freeColorBinds)
 	if liveColorBinds != 0 {
@@ -177,8 +177,8 @@ func TestStyleShadowsCornerCursorZOrderAndMerge(t *testing.T) {
 	tv.StepFrame(0)
 
 	var targetID NodeID
-	for i := 1; i < len(tv.View.nodes); i++ {
-		if tv.View.nodes[i].zOrder == 12 {
+	for i := 1; i < tv.View.nodes.len(); i++ {
+		if tv.View.nodes.at(int(i)).zOrder == 12 {
 			targetID = NodeID(i)
 			break
 		}
@@ -186,16 +186,16 @@ func TestStyleShadowsCornerCursorZOrderAndMerge(t *testing.T) {
 	if targetID == 0 {
 		t.Fatal("expected Style.Merge(ZOrder(12)) to apply zOrder=12")
 	}
-	n := &tv.View.nodes[targetID]
-	if n.coldPaint == 0 || tv.View.coldPaints[n.coldPaint].cornerStyle() != CornerContinuous {
+	n := tv.View.nodes.at(int(targetID))
+	if n.coldPaint == 0 || tv.View.coldPaints.at(int(n.coldPaint)).cornerStyle() != CornerContinuous {
 		t.Fatal("expected merged Style CornerStyle(CornerContinuous) to apply")
 	}
 	if in := tv.View.nodeInteractIf(targetID); in == nil || in.cursor != input.CursorPointer {
 		t.Fatal("expected Style.Cursor(CursorPointer) to apply")
 	}
 	count := 0
-	for idx := tv.View.coldPaints[n.coldPaint].shadowIdx; idx != 0; idx = tv.View.coldShadows[idx].next {
-		if tv.View.coldShadows[idx].shadow.active() {
+	for idx := tv.View.coldPaints.at(int(n.coldPaint)).shadowIdx; idx != 0; idx = tv.View.coldShadows.at(int(idx)).next {
+		if tv.View.coldShadows.at(int(idx)).shadow.active() {
 			count++
 		}
 	}

@@ -157,7 +157,7 @@ func groupChannel(c *Ctx, ch binding.LookChannel) Float {
 		return Float{}
 	}
 	v := c.v
-	for cur := c.curParent; cur != 0 && int(cur) < len(v.nodes) && v.nodes[cur].isAlive(); cur = v.nodes[cur].parent {
+	for cur := c.curParent; cur != 0 && int(cur) < v.nodes.len() && v.nodes.at(int(cur)).isAlive(); cur = v.nodes.at(int(cur)).parent {
 		in := v.nodeInteractIf(cur)
 		if in == nil || !in.isGroup {
 			continue
@@ -185,14 +185,14 @@ func groupChannel(c *Ctx, ch binding.LookChannel) Float {
 }
 
 func (v *View) setNodeStateStyle(id NodeID, ch binding.LookChannel, s Style) {
-	if id == 0 || int(id) >= len(v.nodes) || !v.nodes[id].isAlive() || int(ch) >= 4 {
+	if id == 0 || int(id) >= v.nodes.len() || !v.nodes.at(int(id)).isAlive() || int(ch) >= 4 {
 		return
 	}
 	if s.mask == 0 {
 		return
 	}
 
-	n := &v.nodes[id]
+	n := v.nodes.at(int(id))
 	cp := v.allocColdPaint(n)
 	csp := v.allocColdStatePaint(cp)
 
@@ -241,7 +241,7 @@ func (v *View) setNodeStateStyle(id NodeID, ch binding.LookChannel, s Style) {
 }
 
 func (v *View) setNodeLookTransition(id NodeID, spec binding.LookSpec) {
-	if id == 0 || int(id) >= len(v.nodes) || !v.nodes[id].isAlive() {
+	if id == 0 || int(id) >= v.nodes.len() || !v.nodes.at(int(id)).isAlive() {
 		return
 	}
 	if spec == (binding.LookSpec{}) {
@@ -269,7 +269,7 @@ func (v *View) setNodeLookTransition(id NodeID, spec binding.LookSpec) {
 			spec.Disable = binding.DefaultLookSpec.Disable
 		}
 	}
-	n := &v.nodes[id]
+	n := v.nodes.at(int(id))
 	cp := v.allocColdPaint(n)
 	csp := v.allocColdStatePaint(cp)
 	cse := v.allocColdStateExtra(csp)
@@ -304,7 +304,7 @@ func (v *View) currentInteractiveFlags(id NodeID) binding.LookFlags {
 }
 
 func (v *View) setNodeGroup(id NodeID) {
-	if id == 0 || int(id) >= len(v.nodes) || !v.nodes[id].isAlive() {
+	if id == 0 || int(id) >= v.nodes.len() || !v.nodes.at(int(id)).isAlive() {
 		return
 	}
 	in := v.allocNodeInteract(id)
@@ -330,22 +330,22 @@ func (v *View) setNodeGroup(id NodeID) {
 }
 
 func (v *View) nodeHasStatePaint(n *hotNode) bool {
-	return n.coldPaint != 0 && v.coldPaints[n.coldPaint].stateIdx != 0
+	return n.coldPaint != 0 && v.coldPaints.at(int(n.coldPaint)).stateIdx != 0
 }
 
 func (v *View) nodeStatePaint(id NodeID) (*coldStatePaint, *coldStateExtra) {
-	if id == 0 || int(id) >= len(v.nodes) {
+	if id == 0 || int(id) >= v.nodes.len() {
 		return nil, nil
 	}
-	n := &v.nodes[id]
+	n := v.nodes.at(int(id))
 	if n.coldPaint == 0 {
 		return nil, nil
 	}
-	sIdx := v.coldPaints[n.coldPaint].stateIdx
+	sIdx := v.coldPaints.at(int(n.coldPaint)).stateIdx
 	if sIdx == 0 {
 		return nil, nil
 	}
-	csp := &v.coldStatePaints[sIdx]
+	csp := v.coldStatePaints.at(int(sIdx))
 	var cse *coldStateExtra
 	if csp.extraIdx != 0 {
 		cse = &v.coldStateExtras[csp.extraIdx]
@@ -358,7 +358,7 @@ func (v *View) syncNodeDisabledFlag(id NodeID, disabled bool) {
 }
 
 func (v *View) setNodeInteractiveFlag(id NodeID, flag binding.LookFlags, on bool) {
-	if id == 0 || int(id) >= len(v.nodes) || !v.nodes[id].isAlive() {
+	if id == 0 || int(id) >= v.nodes.len() || !v.nodes.at(int(id)).isAlive() {
 		return
 	}
 	v.syncNodeSelfStateFlag(id, flag, on)
@@ -366,15 +366,15 @@ func (v *View) setNodeInteractiveFlag(id NodeID, flag binding.LookFlags, on bool
 }
 
 func (v *View) syncNodeSelfStateFlag(id NodeID, flag binding.LookFlags, on bool) {
-	n := &v.nodes[id]
+	n := v.nodes.at(int(id))
 	if n.coldPaint == 0 {
 		return
 	}
-	sIdx := v.coldPaints[n.coldPaint].stateIdx
+	sIdx := v.coldPaints.at(int(n.coldPaint)).stateIdx
 	if sIdx == 0 {
 		return
 	}
-	csp := &v.coldStatePaints[sIdx]
+	csp := v.coldStatePaints.at(int(sIdx))
 
 	var nextFlags binding.LookFlags
 	if on {
@@ -488,7 +488,7 @@ func (v *View) beginPointerPress(target NodeID) {
 	if len(v.pressedChain) > 0 {
 		v.clearPointerPress()
 	}
-	for cur := target; cur != 0 && int(cur) < len(v.nodes) && v.nodes[cur].isAlive(); cur = v.nodes[cur].parent {
+	for cur := target; cur != 0 && int(cur) < v.nodes.len() && v.nodes.at(int(cur)).isAlive(); cur = v.nodes.at(int(cur)).parent {
 		v.pressedChain = append(v.pressedChain, cur)
 		v.setNodeInteractiveFlag(cur, binding.LookPressed, true)
 	}

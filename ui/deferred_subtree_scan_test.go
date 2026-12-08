@@ -43,7 +43,7 @@ func TestDeferredSubtreeSkipScanOnPaintOnlyCommit(t *testing.T) {
 	if len(v.flowContainers) != 1 {
 		t.Fatalf("expected 1 windowed flow container, got %d", len(v.flowContainers))
 	}
-	fi := &v.flowIndices[v.coldLayouts[v.nodes[v.flowContainers[0]].coldLayout].flowIdx]
+	fi := &v.flowIndices[v.coldLayouts.at(int(v.nodes.at(int(v.flowContainers[0])).coldLayout)).flowIdx]
 	if !fi.windowed || fi.visEnd >= 300 {
 		t.Fatalf("expected bounded flow window, got windowed=%v vis=[%d,%d)", fi.windowed, fi.visStart, fi.visEnd)
 	}

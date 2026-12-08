@@ -179,7 +179,7 @@ func (v *View) activeColdTransition(n *hotNode) *coldTransition {
 	if n == nil || n.coldLayout == 0 {
 		return nil
 	}
-	idx := v.coldLayouts[n.coldLayout].transIdx
+	idx := v.coldLayouts.at(int(n.coldLayout)).transIdx
 	if idx == 0 || int(idx) >= len(v.coldTransitions) {
 		return nil
 	}
@@ -194,7 +194,7 @@ func (v *View) isTransitionHiddenSource(n *hotNode) bool {
 	if n == nil || n.coldLayout == 0 {
 		return false
 	}
-	idx := v.coldLayouts[n.coldLayout].transIdx
+	idx := v.coldLayouts.at(int(n.coldLayout)).transIdx
 	if idx == 0 || int(idx) >= len(v.coldTransitions) {
 		return false
 	}
@@ -202,10 +202,10 @@ func (v *View) isTransitionHiddenSource(n *hotNode) bool {
 }
 
 func (v *View) isTransitionPromoted(id NodeID) bool {
-	if id == 0 || int(id) >= len(v.nodes) {
+	if id == 0 || int(id) >= v.nodes.len() {
 		return false
 	}
-	ct := v.activeColdTransition(&v.nodes[id])
+	ct := v.activeColdTransition(v.nodes.at(int(id)))
 	return ct != nil && ct.flags&transFlagPromoted != 0
 }
 
@@ -283,7 +283,7 @@ func (v *View) nodeUniformRadius(n *hotNode) float32 {
 }
 
 func (v *View) worldRectForNode(id NodeID, ct *coldTransition) [4]float32 {
-	n := &v.nodes[id]
+	n := v.nodes.at(int(id))
 	if ct != nil && ct.flags&transFlagPromoted != 0 && ct.flags&transFlagHasPrev != 0 {
 		return ct.lastRect
 	}
@@ -298,13 +298,13 @@ func (v *View) nodeTransitionOrigin(id NodeID, worldSpace bool) (ox, oy float32)
 	if worldSpace {
 		return v.nodeWorldOrigin(id)
 	}
-	for cur := id; cur != 0 && int(cur) < len(v.nodes); cur = v.nodes[cur].parent {
+	for cur := id; cur != 0 && int(cur) < v.nodes.len(); cur = v.nodes.at(int(cur)).parent {
 		if v.isPortalNode(cur) {
 			wx, wy := v.nodeWorldOrigin(cur)
 			return ox + wx, oy + wy
 		}
-		ox += v.nodes[cur].rect[0]
-		oy += v.nodes[cur].rect[1]
+		ox += v.nodes.at(int(cur)).rect[0]
+		oy += v.nodes.at(int(cur)).rect[1]
 	}
 	return ox, oy
 }
@@ -396,18 +396,18 @@ func (v *View) effectiveTransitionMode(id NodeID, ct *coldTransition) SharedMode
 	if ct.mode != SharedAuto {
 		return ct.mode
 	}
-	if v.nodes[id].firstChild != 0 || ct.flags&transFlagCrossfade != 0 {
+	if v.nodes.at(int(id)).firstChild != 0 || ct.flags&transFlagCrossfade != 0 {
 		return SharedEnvelope
 	}
 	return SharedStretch
 }
 
 func (v *View) markTransitionNodeAndParentDirty(id NodeID) {
-	if id == 0 || int(id) >= len(v.nodes) || !v.nodes[id].isAlive() {
+	if id == 0 || int(id) >= v.nodes.len() || !v.nodes.at(int(id)).isAlive() {
 		return
 	}
 	v.markNodeDirty(id, nodeDirtyCommit)
-	if p := v.nodes[id].parent; p != 0 && int(p) < len(v.nodes) && v.nodes[p].isAlive() {
+	if p := v.nodes.at(int(id)).parent; p != 0 && int(p) < v.nodes.len() && v.nodes.at(int(p)).isAlive() {
 		v.markNodeDirty(p, nodeDirtyCommit)
 	}
 	if v.surf != nil {
@@ -433,14 +433,14 @@ func (v *View) syncLayoutTransitions() {
 	// Pass 1: prune dropped transitions and detect layout changes on existing nodes.
 	write := 0
 	for _, id := range v.transitionNodes {
-		if id == 0 || int(id) >= len(v.nodes) || !v.nodes[id].isAlive() {
+		if id == 0 || int(id) >= v.nodes.len() || !v.nodes.at(int(id)).isAlive() {
 			continue
 		}
-		n := &v.nodes[id]
-		if n.coldLayout == 0 || v.coldLayouts[n.coldLayout].transIdx == 0 {
+		n := v.nodes.at(int(id))
+		if n.coldLayout == 0 || v.coldLayouts.at(int(n.coldLayout)).transIdx == 0 {
 			continue
 		}
-		cl := &v.coldLayouts[n.coldLayout]
+		cl := v.coldLayouts.at(int(n.coldLayout))
 		ct := &v.coldTransitions[cl.transIdx]
 		if ct.flags&(transFlagLayout|transFlagShared) == 0 {
 			// Node dropped transition modifiers during last rebuild: snapshot if it had .Shared before cleanup.
@@ -504,7 +504,7 @@ func (v *View) syncLayoutTransitions() {
 			if ct.flags&transFlagActive != 0 {
 				fromRect, fromR, vx, vy = v.currentTransitionVisualRect(ct, ct.lastRect, ct.lastRadius, mot)
 			} else if srcID != 0 {
-				srcNode := &v.nodes[srcID]
+				srcNode := v.nodes.at(int(srcID))
 				swx, swy := v.nodeWorldOrigin(srcID)
 				fromRect = [4]float32{swx, swy, srcNode.rect[2], srcNode.rect[3]}
 				fromR = v.nodeUniformRadius(srcNode)
@@ -513,8 +513,8 @@ func (v *View) syncLayoutTransitions() {
 				if _, sl := v.sharedSlotFor(ct.sharedKey); sl != nil {
 					sl.hiddenSource = srcID
 				}
-				if srcCL := v.nodes[srcID].coldLayout; srcCL != 0 && v.coldLayouts[srcCL].transIdx != 0 {
-					srcCT := &v.coldTransitions[v.coldLayouts[srcCL].transIdx]
+				if srcCL := v.nodes.at(int(srcID)).coldLayout; srcCL != 0 && v.coldLayouts.at(int(srcCL)).transIdx != 0 {
+					srcCT := &v.coldTransitions[v.coldLayouts.at(int(srcCL)).transIdx]
 					if srcCT.flags&transFlagHiddenSource == 0 {
 						srcCT.flags |= transFlagHiddenSource
 						v.markTransitionNodeAndParentDirty(srcID)
@@ -586,14 +586,14 @@ func (v *View) reclaimSettledTransitions() bool {
 	anyReclaimed := false
 	write := 0
 	for _, id := range v.activeTransitionNodes {
-		if id == 0 || int(id) >= len(v.nodes) || !v.nodes[id].isAlive() {
+		if id == 0 || int(id) >= v.nodes.len() || !v.nodes.at(int(id)).isAlive() {
 			continue
 		}
-		n := &v.nodes[id]
-		if n.coldLayout == 0 || v.coldLayouts[n.coldLayout].transIdx == 0 {
+		n := v.nodes.at(int(id))
+		if n.coldLayout == 0 || v.coldLayouts.at(int(n.coldLayout)).transIdx == 0 {
 			continue
 		}
-		ct := &v.coldTransitions[v.coldLayouts[n.coldLayout].transIdx]
+		ct := &v.coldTransitions[v.coldLayouts.at(int(n.coldLayout)).transIdx]
 		if ct.flags&transFlagActive == 0 {
 			continue
 		}

@@ -520,18 +520,18 @@ type coldLayerLinks struct {
 }
 
 type coldLayer struct {
-	tx, ty    Float
-	sx, sy    Float
-	rot, op   Float
-	opacity   float32
-	originX   float32
-	originY   float32
-	layerBind binding.LayerBindingID
-	blurParam scene.ParamID
-	linksIdx  uint32
-	tr3dIdx   uint32
-	effectIdx uint32
-	lastSig   layerBindSig
+	tx, ty     Float
+	sx, sy     Float
+	rot, op    Float
+	opacity    float32
+	originX    float32
+	originY    float32
+	layerBind  binding.LayerBindingID
+	blurParam  scene.ParamID
+	linksIdx   uint32
+	tr3dIdx    uint32
+	effectIdx  uint32
+	lastSig    layerBindSig
 	clip       ClipMode
 	blend      scene.BlendMode
 	exportID   uint16
@@ -640,14 +640,14 @@ type textHitSpan struct {
 }
 
 type coldTextExtra struct {
-	spans        []canvas.TextColorSpan
-	bgSpans      []canvas.TextBgSpan
-	decs         []canvas.TextDecorationSpan
-	encodedSpans string
-	hitSpans     []textHitSpan
-	st           *State[string]
-	src          *text.Source
-	srcVer       uint64
+	spans           []canvas.TextColorSpan
+	bgSpans         []canvas.TextBgSpan
+	decs            []canvas.TextDecorationSpan
+	encodedSpans    string
+	hitSpans        []textHitSpan
+	st              *State[string]
+	src             *text.Source
+	srcVer          uint64
 	deferredLayer   scene.LayerID
 	scrollAnc       NodeID
 	deferredIdx     uint32
@@ -702,15 +702,15 @@ type scopeSlot struct {
 	ctxReads        []uint32
 	ctxSubtreeReads []uint32
 	unsubs          []scopeSubSlot
-	uses           []useSlot
-	useIndex       map[NodeKey]int
-	useCursor      int
-	motions        []motionSlot
-	motionIndex    map[NodeKey]int
-	motionCursor   int
-	presences      []presenceSlot
-	presenceIndex  map[NodeKey]int
-	presenceCursor int
+	uses            []useSlot
+	useIndex        map[NodeKey]int
+	useCursor       int
+	motions         []motionSlot
+	motionIndex     map[NodeKey]int
+	motionCursor    int
+	presences       []presenceSlot
+	presenceIndex   map[NodeKey]int
+	presenceCursor  int
 }
 
 func (ss *scopeSlot) hasBuilder() bool {

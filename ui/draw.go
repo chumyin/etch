@@ -82,11 +82,11 @@ func (v *View) nodeHasDraw(n *hotNode) bool {
 	if v.liveDraws == 0 || n == nil || n.coldLayout == 0 {
 		return false
 	}
-	hkIdx := v.coldLayouts[n.coldLayout].hookIdx
-	if hkIdx == 0 || v.nodeHooks[hkIdx].drawIdx == 0 {
+	hkIdx := v.coldLayouts.at(int(n.coldLayout)).hookIdx
+	if hkIdx == 0 || v.nodeHooks.at(int(hkIdx)).drawIdx == 0 {
 		return false
 	}
-	nd := &v.drawNodes[v.nodeHooks[hkIdx].drawIdx]
+	nd := &v.drawNodes[v.nodeHooks.at(int(hkIdx)).drawIdx]
 	return nd.drawFn != nil || nd.overFn != nil
 }
 
@@ -117,10 +117,10 @@ func (h Handle) Draw(fn func(p *paint.Painter, bounds geom.RectF)) Handle {
 		return h
 	}
 	v := h.c.v
-	n := &v.nodes[h.id]
+	n := v.nodes.at(int(h.id))
 	if fn == nil {
-		if n.coldLayout != 0 && v.coldLayouts[n.coldLayout].hookIdx != 0 {
-			hk := &v.nodeHooks[v.coldLayouts[n.coldLayout].hookIdx]
+		if n.coldLayout != 0 && v.coldLayouts.at(int(n.coldLayout)).hookIdx != 0 {
+			hk := v.nodeHooks.at(int(v.coldLayouts.at(int(n.coldLayout)).hookIdx))
 			if hk.drawIdx != 0 {
 				nd := &v.drawNodes[hk.drawIdx]
 				nd.drawFn = nil
@@ -148,10 +148,10 @@ func (h Handle) DrawOver(fn func(p *paint.Painter, bounds geom.RectF)) Handle {
 		return h
 	}
 	v := h.c.v
-	n := &v.nodes[h.id]
+	n := v.nodes.at(int(h.id))
 	if fn == nil {
-		if n.coldLayout != 0 && v.coldLayouts[n.coldLayout].hookIdx != 0 {
-			hk := &v.nodeHooks[v.coldLayouts[n.coldLayout].hookIdx]
+		if n.coldLayout != 0 && v.coldLayouts.at(int(n.coldLayout)).hookIdx != 0 {
+			hk := v.nodeHooks.at(int(v.coldLayouts.at(int(n.coldLayout)).hookIdx))
 			if hk.drawIdx != 0 {
 				nd := &v.drawNodes[hk.drawIdx]
 				nd.overFn = nil
@@ -173,15 +173,15 @@ func (h Handle) DrawOver(fn func(p *paint.Painter, bounds geom.RectF)) Handle {
 }
 
 func (v *View) syncNodeDraw(id NodeID, effLayer scene.LayerID, ox, oy, w, h float32, drawZ, overZ int32) {
-	n := &v.nodes[id]
+	n := v.nodes.at(int(id))
 	if v.liveDraws == 0 || n.coldLayout == 0 {
 		return
 	}
-	hkIdx := v.coldLayouts[n.coldLayout].hookIdx
+	hkIdx := v.coldLayouts.at(int(n.coldLayout)).hookIdx
 	if hkIdx == 0 {
 		return
 	}
-	hk := &v.nodeHooks[hkIdx]
+	hk := v.nodeHooks.at(int(hkIdx))
 	if hk.drawIdx == 0 {
 		return
 	}
@@ -281,15 +281,15 @@ func (v *View) clearNodeDrawOnHide(id NodeID) {
 	if v.liveDraws == 0 {
 		return
 	}
-	n := &v.nodes[id]
+	n := v.nodes.at(int(id))
 	if n.coldLayout == 0 {
 		return
 	}
-	hkIdx := v.coldLayouts[n.coldLayout].hookIdx
+	hkIdx := v.coldLayouts.at(int(n.coldLayout)).hookIdx
 	if hkIdx == 0 {
 		return
 	}
-	drawIdx := v.nodeHooks[hkIdx].drawIdx
+	drawIdx := v.nodeHooks.at(int(hkIdx)).drawIdx
 	if drawIdx == 0 {
 		return
 	}
@@ -370,18 +370,18 @@ func (v *View) requestDrawRef(id NodeID, gen uint32) {
 }
 
 func (v *View) markNodeDrawDirty(id NodeID, nextFrame bool) {
-	if v == nil || id == 0 || int(id) >= len(v.nodes) || !v.nodes[id].isAlive() {
+	if v == nil || id == 0 || int(id) >= v.nodes.len() || !v.nodes.at(int(id)).isAlive() {
 		return
 	}
-	n := &v.nodes[id]
+	n := v.nodes.at(int(id))
 	if n.coldLayout == 0 {
 		return
 	}
-	hkIdx := v.coldLayouts[n.coldLayout].hookIdx
-	if hkIdx == 0 || v.nodeHooks[hkIdx].drawIdx == 0 {
+	hkIdx := v.coldLayouts.at(int(n.coldLayout)).hookIdx
+	if hkIdx == 0 || v.nodeHooks.at(int(hkIdx)).drawIdx == 0 {
 		return
 	}
-	v.drawNodes[v.nodeHooks[hkIdx].drawIdx].dirty = true
+	v.drawNodes[v.nodeHooks.at(int(hkIdx)).drawIdx].dirty = true
 	v.markNodeDirty(id, nodeDirtyCommit)
 	if v.surf != nil {
 		if nextFrame {
@@ -393,10 +393,10 @@ func (v *View) markNodeDrawDirty(id NodeID, nextFrame bool) {
 }
 
 func (v *View) markRefDrawDirty(req drawReqRef, nextFrame bool) {
-	if v == nil || req.id == 0 || int(req.id) >= len(v.nodes) || !v.nodes[req.id].isAlive() {
+	if v == nil || req.id == 0 || int(req.id) >= v.nodes.len() || !v.nodes.at(int(req.id)).isAlive() {
 		return
 	}
-	if int(req.id) >= len(v.nodeGen) || v.nodeGen[req.id] != req.gen {
+	if int(req.id) >= v.nodeGen.len() || *v.nodeGen.at(int(req.id)) != req.gen {
 		return
 	}
 	v.markNodeDrawDirty(req.id, nextFrame)

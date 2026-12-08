@@ -11,10 +11,10 @@ import (
 
 func testAbsRect(v *View, id NodeID) [4]float32 {
 	var ax, ay float32
-	w, h := v.nodes[id].rect[2], v.nodes[id].rect[3]
-	for cur := id; cur != 0; cur = v.nodes[cur].parent {
-		ax += v.nodes[cur].rect[0]
-		ay += v.nodes[cur].rect[1]
+	w, h := v.nodes.at(int(id)).rect[2], v.nodes.at(int(id)).rect[3]
+	for cur := id; cur != 0; cur = v.nodes.at(int(cur)).parent {
+		ax += v.nodes.at(int(cur)).rect[0]
+		ay += v.nodes.at(int(cur)).rect[1]
 	}
 	return [4]float32{ax, ay, w, h}
 }
@@ -61,40 +61,40 @@ func TestSolverBorderBoxPctAspectAndFreezeLoop(t *testing.T) {
 	tv.StepFrame(0)
 
 	v := tv.View
-	rootCol := v.nodes[v.rootNode].firstChild
-	r1 := v.nodes[rootCol].firstChild
-	r1Child := v.nodes[r1].firstChild
-	assertNear(t, "borderBox parent W", v.nodes[r1].rect[2], 200)
-	assertNear(t, "borderBox child X (16+8)", v.nodes[r1Child].rect[0], 24)
-	assertNear(t, "borderBox child Y (4+2)", v.nodes[r1Child].rect[1], 6)
-	assertNear(t, "borderBox child W (200-24-12)", v.nodes[r1Child].rect[2], 164)
-	assertNear(t, "borderBox child H (80-6-18)", v.nodes[r1Child].rect[3], 56)
+	rootCol := v.nodes.at(int(v.rootNode)).firstChild
+	r1 := v.nodes.at(int(rootCol)).firstChild
+	r1Child := v.nodes.at(int(r1)).firstChild
+	assertNear(t, "borderBox parent W", v.nodes.at(int(r1)).rect[2], 200)
+	assertNear(t, "borderBox child X (16+8)", v.nodes.at(int(r1Child)).rect[0], 24)
+	assertNear(t, "borderBox child Y (4+2)", v.nodes.at(int(r1Child)).rect[1], 6)
+	assertNear(t, "borderBox child W (200-24-12)", v.nodes.at(int(r1Child)).rect[2], 164)
+	assertNear(t, "borderBox child H (80-6-18)", v.nodes.at(int(r1Child)).rect[3], 56)
 
-	wrapRow := v.nodes[r1].nextSibling
-	w1 := v.nodes[wrapRow].firstChild
-	w2 := v.nodes[w1].nextSibling
-	assertNear(t, "wrap Pct(0.5) W1", v.nodes[w1].rect[2], 200)
-	assertNear(t, "wrap Pct(0.5) X2", v.nodes[w2].rect[0], 200)
-	assertNear(t, "wrap Pct(0.5) W2", v.nodes[w2].rect[2], 200)
-	assertNear(t, "wrap 1-line H", v.nodes[wrapRow].rect[3], 20)
+	wrapRow := v.nodes.at(int(r1)).nextSibling
+	w1 := v.nodes.at(int(wrapRow)).firstChild
+	w2 := v.nodes.at(int(w1)).nextSibling
+	assertNear(t, "wrap Pct(0.5) W1", v.nodes.at(int(w1)).rect[2], 200)
+	assertNear(t, "wrap Pct(0.5) X2", v.nodes.at(int(w2)).rect[0], 200)
+	assertNear(t, "wrap Pct(0.5) W2", v.nodes.at(int(w2)).rect[2], 200)
+	assertNear(t, "wrap 1-line H", v.nodes.at(int(wrapRow)).rect[3], 20)
 
-	surplusRow := v.nodes[wrapRow].nextSibling
-	sA := v.nodes[surplusRow].firstChild
-	sB := v.nodes[sA].nextSibling
-	sC := v.nodes[sB].nextSibling
-	assertNear(t, "surplus frozen MaxW", v.nodes[sA].rect[2], 60)
-	assertNear(t, "surplus redistributed B", v.nodes[sB].rect[2], 120)
-	assertNear(t, "surplus redistributed C", v.nodes[sC].rect[2], 120)
+	surplusRow := v.nodes.at(int(wrapRow)).nextSibling
+	sA := v.nodes.at(int(surplusRow)).firstChild
+	sB := v.nodes.at(int(sA)).nextSibling
+	sC := v.nodes.at(int(sB)).nextSibling
+	assertNear(t, "surplus frozen MaxW", v.nodes.at(int(sA)).rect[2], 60)
+	assertNear(t, "surplus redistributed B", v.nodes.at(int(sB)).rect[2], 120)
+	assertNear(t, "surplus redistributed C", v.nodes.at(int(sC)).rect[2], 120)
 
-	shrinkRow := v.nodes[surplusRow].nextSibling
-	shA := v.nodes[shrinkRow].firstChild
-	shB := v.nodes[shA].nextSibling
-	assertNear(t, "shrink frozen MinW", v.nodes[shA].rect[2], 70)
-	assertNear(t, "shrink redistributed B", v.nodes[shB].rect[2], 30)
+	shrinkRow := v.nodes.at(int(surplusRow)).nextSibling
+	shA := v.nodes.at(int(shrinkRow)).firstChild
+	shB := v.nodes.at(int(shA)).nextSibling
+	assertNear(t, "shrink frozen MinW", v.nodes.at(int(shA)).rect[2], 70)
+	assertNear(t, "shrink redistributed B", v.nodes.at(int(shB)).rect[2], 30)
 
-	aspectBox := v.nodes[shrinkRow].nextSibling
-	assertNear(t, "aspect W", v.nodes[aspectBox].rect[2], 90)
-	assertNear(t, "aspect H (90/1.5)", v.nodes[aspectBox].rect[3], 60)
+	aspectBox := v.nodes.at(int(shrinkRow)).nextSibling
+	assertNear(t, "aspect W", v.nodes.at(int(aspectBox)).rect[2], 90)
+	assertNear(t, "aspect H (90/1.5)", v.nodes.at(int(aspectBox)).rect[3], 60)
 }
 
 func TestSolverBaselineNestedAndMeasureCacheDepth20(t *testing.T) {
@@ -142,15 +142,15 @@ func TestSolverBaselineNestedAndMeasureCacheDepth20(t *testing.T) {
 	tvBase.StepFrame(0)
 
 	vb := tvBase.View
-	row := vb.nodes[vb.rootNode].firstChild
-	tSmall := vb.nodes[row].firstChild
-	tLarge := vb.nodes[tSmall].nextSibling
-	boxNode := vb.nodes[tLarge].nextSibling
-	tBoxed := vb.nodes[boxNode].firstChild
+	row := vb.nodes.at(int(vb.rootNode)).firstChild
+	tSmall := vb.nodes.at(int(row)).firstChild
+	tLarge := vb.nodes.at(int(tSmall)).nextSibling
+	boxNode := vb.nodes.at(int(tLarge)).nextSibling
+	tBoxed := vb.nodes.at(int(boxNode)).firstChild
 
-	bSmall := vb.nodes[tSmall].rect[1] + vb.nodeBaseline(tSmall)
-	bLarge := vb.nodes[tLarge].rect[1] + vb.nodeBaseline(tLarge)
-	bBoxed := vb.nodes[boxNode].rect[1] + vb.nodes[tBoxed].rect[1] + vb.nodeBaseline(tBoxed)
+	bSmall := vb.nodes.at(int(tSmall)).rect[1] + vb.nodeBaseline(tSmall)
+	bLarge := vb.nodes.at(int(tLarge)).rect[1] + vb.nodeBaseline(tLarge)
+	bBoxed := vb.nodes.at(int(boxNode)).rect[1] + vb.nodes.at(int(tBoxed)).rect[1] + vb.nodeBaseline(tBoxed)
 	assertNear(t, "baseline small vs large", bSmall, bLarge)
 	assertNear(t, "baseline boxed vs large", bBoxed, bLarge)
 }
@@ -180,12 +180,12 @@ func TestSolverRelayoutBoundaryIsolationAndRTLFlip(t *testing.T) {
 	tv.StepFrame(0)
 
 	v := tv.View
-	rootRow := v.nodes[v.rootNode].firstChild
-	sibCol := v.nodes[rootRow].nextSibling
+	rootRow := v.nodes.at(int(v.rootNode)).firstChild
+	sibCol := v.nodes.at(int(rootRow)).nextSibling
 	_ = sibCol
 	genBefore := v.layoutGen
-	firstSib := v.nodes[v.nodes[v.nodes[rootRow].firstChild].nextSibling].firstChild
-	sibGenBefore := v.coldLayouts[v.nodes[firstSib].coldLayout].cacheGen
+	firstSib := v.nodes.at(int(v.nodes.at(int(v.nodes.at(int(rootRow)).firstChild)).nextSibling)).firstChild
+	sibGenBefore := v.coldLayouts.at(int(v.nodes.at(int(firstSib)).coldLayout)).cacheGen
 
 	label.Set("updated-text")
 	tv.StepFrame(16 * time.Millisecond)
@@ -194,7 +194,7 @@ func TestSolverRelayoutBoundaryIsolationAndRTLFlip(t *testing.T) {
 		t.Fatalf("expected layoutGen to advance")
 	}
 	// Sibling list must NOT have been re-laid-out during boundary-isolated relayout!
-	sibGenAfter := v.coldLayouts[v.nodes[firstSib].coldLayout].cacheGen
+	sibGenAfter := v.coldLayouts.at(int(v.nodes.at(int(firstSib)).coldLayout)).cacheGen
 	if sibGenAfter != sibGenBefore {
 		t.Fatalf("relayout leaked past boundary: sib cache gen changed from %d to %d", sibGenBefore, sibGenAfter)
 	}
@@ -217,28 +217,28 @@ func TestSolverRelayoutBoundaryIsolationAndRTLFlip(t *testing.T) {
 	tvRTL.StepFrame(0)
 
 	vr := tvRTL.View
-	r := vr.nodes[vr.rootNode].firstChild
-	a := vr.nodes[r].firstChild
-	b := vr.nodes[a].nextSibling
-	assertNear(t, "LTR child A x", vr.nodes[a].rect[0], 0)
-	assertNear(t, "LTR child B x", vr.nodes[b].rect[0], 40)
+	r := vr.nodes.at(int(vr.rootNode)).firstChild
+	a := vr.nodes.at(int(r)).firstChild
+	b := vr.nodes.at(int(a)).nextSibling
+	assertNear(t, "LTR child A x", vr.nodes.at(int(a)).rect[0], 0)
+	assertNear(t, "LTR child B x", vr.nodes.at(int(b)).rect[0], 40)
 
 	tvRTL.SetEnv(input.Env{RightToLeft: true}, input.EnvRightToLeft)
 	tvRTL.StepFrame(16 * time.Millisecond)
-	r = vr.nodes[vr.rootNode].firstChild
-	a = vr.nodes[r].firstChild
-	b = vr.nodes[a].nextSibling
-	forcedLTR := vr.nodes[b].nextSibling
-	la := vr.nodes[forcedLTR].firstChild
-	lb := vr.nodes[la].nextSibling
-	assertNear(t, "RTL child A x (200-40)", vr.nodes[a].rect[0], 160)
-	assertNear(t, "RTL child B x (200-40-60)", vr.nodes[b].rect[0], 100)
-	assertNear(t, fmt.Sprintf("forced DirLTR inside RTL child 0"), vr.nodes[la].rect[0], 0)
-	assertNear(t, fmt.Sprintf("forced DirLTR inside RTL child 1"), vr.nodes[lb].rect[0], 20)
+	r = vr.nodes.at(int(vr.rootNode)).firstChild
+	a = vr.nodes.at(int(r)).firstChild
+	b = vr.nodes.at(int(a)).nextSibling
+	forcedLTR := vr.nodes.at(int(b)).nextSibling
+	la := vr.nodes.at(int(forcedLTR)).firstChild
+	lb := vr.nodes.at(int(la)).nextSibling
+	assertNear(t, "RTL child A x (200-40)", vr.nodes.at(int(a)).rect[0], 160)
+	assertNear(t, "RTL child B x (200-40-60)", vr.nodes.at(int(b)).rect[0], 100)
+	assertNear(t, fmt.Sprintf("forced DirLTR inside RTL child 0"), vr.nodes.at(int(la)).rect[0], 0)
+	assertNear(t, fmt.Sprintf("forced DirLTR inside RTL child 1"), vr.nodes.at(int(lb)).rect[0], 20)
 
 	tvRTL.SetEnv(input.Env{RightToLeft: false}, input.EnvRightToLeft)
 	tvRTL.StepFrame(16 * time.Millisecond)
-	assertNear(t, "restored LTR child A x", vr.nodes[a].rect[0], 0)
+	assertNear(t, "restored LTR child A x", vr.nodes.at(int(a)).rect[0], 0)
 }
 
 func TestSolverInlineShrinkZeroColdAllocAndWeights(t *testing.T) {
@@ -260,25 +260,25 @@ func TestSolverInlineShrinkZeroColdAllocAndWeights(t *testing.T) {
 	tv.StepFrame(0)
 
 	v := tv.View
-	rootRow := v.nodes[v.rootNode].firstChild
-	s1 := v.nodes[rootRow].firstChild
-	s0 := v.nodes[s1].nextSibling
-	sCustom := v.nodes[s0].nextSibling
-	if v.nodes[s1].coldLayout != 0 {
-		t.Fatalf("Shrink(1) empty leaf allocated coldLayout=%d, want 0", v.nodes[s1].coldLayout)
+	rootRow := v.nodes.at(int(v.rootNode)).firstChild
+	s1 := v.nodes.at(int(rootRow)).firstChild
+	s0 := v.nodes.at(int(s1)).nextSibling
+	sCustom := v.nodes.at(int(s0)).nextSibling
+	if v.nodes.at(int(s1)).coldLayout != 0 {
+		t.Fatalf("Shrink(1) empty leaf allocated coldLayout=%d, want 0", v.nodes.at(int(s1)).coldLayout)
 	}
-	if v.nodes[s0].coldLayout != 0 {
-		t.Fatalf("Shrink(0) empty leaf allocated coldLayout=%d, want 0", v.nodes[s0].coldLayout)
+	if v.nodes.at(int(s0)).coldLayout != 0 {
+		t.Fatalf("Shrink(0) empty leaf allocated coldLayout=%d, want 0", v.nodes.at(int(s0)).coldLayout)
 	}
-	if v.nodes[sCustom].coldLayout == 0 {
+	if v.nodes.at(int(sCustom)).coldLayout == 0 {
 		t.Fatalf("Shrink(2.5) failed to allocate coldLayout")
 	}
 
 	// Row width=100, 3 items x 60 = 180 -> deficit=80.
 	// Shrink weights: 1 + 0 + 2.5 = 3.5 -> s1 loses 80/3.5=22.86 -> 37.14; s0 stays 60; sCustom loses 80*2.5/3.5=57.14 -> 2.86.
-	assertNear(t, "Shrink(1) width", v.nodes[s1].rect[2], 60-80/3.5)
-	assertNear(t, "Shrink(0) width", v.nodes[s0].rect[2], 60)
-	assertNear(t, "Shrink(2.5) width", v.nodes[sCustom].rect[2], 60-80*2.5/3.5)
+	assertNear(t, "Shrink(1) width", v.nodes.at(int(s1)).rect[2], 60-80/3.5)
+	assertNear(t, "Shrink(0) width", v.nodes.at(int(s0)).rect[2], 60)
+	assertNear(t, "Shrink(2.5) width", v.nodes.at(int(sCustom)).rect[2], 60-80*2.5/3.5)
 	if err := v.Dev().AuditParity(0); err != nil {
 		t.Fatalf("AuditParity: %v", err)
 	}
@@ -311,12 +311,12 @@ func TestSolverMeasureCacheIndependenceLRUGuards(t *testing.T) {
 	tv.StepFrame(0)
 
 	v := tv.View
-	rootCol := v.nodes[v.rootNode].firstChild
-	txtNode := v.nodes[rootCol].firstChild
-	wrapNode := v.nodes[txtNode].nextSibling
-	pctNode := v.nodes[wrapNode].nextSibling
-	fillNode := v.nodes[pctNode].nextSibling
-	aspectNode := v.nodes[fillNode].nextSibling
+	rootCol := v.nodes.at(int(v.rootNode)).firstChild
+	txtNode := v.nodes.at(int(rootCol)).firstChild
+	wrapNode := v.nodes.at(int(txtNode)).nextSibling
+	pctNode := v.nodes.at(int(wrapNode)).nextSibling
+	fillNode := v.nodes.at(int(pctNode)).nextSibling
+	aspectNode := v.nodes.at(int(fillNode)).nextSibling
 
 	// Measure at wide availW=260, then narrow availW=100, then wide again, checking 4-slot LRU returns exact dims.
 	wWideT, hWideT, _ := v.measureNode(txtNode, 260, 400, false, false, false)
@@ -388,40 +388,40 @@ func TestSolverHugLinearFastPathAndPass3SkipParity(t *testing.T) {
 	tv.StepFrame(0)
 
 	v := tv.View
-	rootCol := v.nodes[v.rootNode].firstChild
+	rootCol := v.nodes.at(int(v.rootNode)).firstChild
 
-	rHug := v.nodes[rootCol].firstChild
-	assertNear(t, "hugRow W (30+5+40+5+40)", v.nodes[rHug].rect[2], 120)
-	assertNear(t, "hugRow H", v.nodes[rHug].rect[3], 50)
-	h3 := v.nodes[v.nodes[v.nodes[rHug].firstChild].nextSibling].nextSibling
-	assertNear(t, "hugRow aspect child H", v.nodes[h3].rect[3], 20)
+	rHug := v.nodes.at(int(rootCol)).firstChild
+	assertNear(t, "hugRow W (30+5+40+5+40)", v.nodes.at(int(rHug)).rect[2], 120)
+	assertNear(t, "hugRow H", v.nodes.at(int(rHug)).rect[3], 50)
+	h3 := v.nodes.at(int(v.nodes.at(int(v.nodes.at(int(rHug)).firstChild)).nextSibling)).nextSibling
+	assertNear(t, "hugRow aspect child H", v.nodes.at(int(h3)).rect[3], 20)
 
-	rBackfill := v.nodes[rHug].nextSibling
-	b0 := v.nodes[rBackfill].firstChild
-	b1 := v.nodes[b0].nextSibling
-	b2 := v.nodes[b1].nextSibling
-	b3 := v.nodes[b2].nextSibling
-	assertNear(t, "backfill start Y", v.nodes[b0].rect[1], 0)
-	assertNear(t, "backfill tall H", v.nodes[b1].rect[3], 60)
-	assertNear(t, "backfill AlignSelf Center Y", v.nodes[b2].rect[1], 20)
-	assertNear(t, "backfill AlignSelf End Y", v.nodes[b3].rect[1], 40)
+	rBackfill := v.nodes.at(int(rHug)).nextSibling
+	b0 := v.nodes.at(int(rBackfill)).firstChild
+	b1 := v.nodes.at(int(b0)).nextSibling
+	b2 := v.nodes.at(int(b1)).nextSibling
+	b3 := v.nodes.at(int(b2)).nextSibling
+	assertNear(t, "backfill start Y", v.nodes.at(int(b0)).rect[1], 0)
+	assertNear(t, "backfill tall H", v.nodes.at(int(b1)).rect[3], 60)
+	assertNear(t, "backfill AlignSelf Center Y", v.nodes.at(int(b2)).rect[1], 20)
+	assertNear(t, "backfill AlignSelf End Y", v.nodes.at(int(b3)).rect[1], 40)
 
-	rRTL := v.nodes[rBackfill].nextSibling
-	tA := v.nodes[rRTL].firstChild
-	tB := v.nodes[tA].nextSibling
-	if !(v.nodes[tA].rect[0] > v.nodes[tB].rect[0]) {
-		t.Fatalf("RTL hug row did not mirror: A.x=%.1f B.x=%.1f", v.nodes[tA].rect[0], v.nodes[tB].rect[0])
+	rRTL := v.nodes.at(int(rBackfill)).nextSibling
+	tA := v.nodes.at(int(rRTL)).firstChild
+	tB := v.nodes.at(int(tA)).nextSibling
+	if !(v.nodes.at(int(tA)).rect[0] > v.nodes.at(int(tB)).rect[0]) {
+		t.Fatalf("RTL hug row did not mirror: A.x=%.1f B.x=%.1f", v.nodes.at(int(tA)).rect[0], v.nodes.at(int(tB)).rect[0])
 	}
-	assertNear(t, "RTL hug baseline match", v.nodes[tA].rect[1]+v.nodeBaseline(tA), v.nodes[tB].rect[1]+v.nodeBaseline(tB))
+	assertNear(t, "RTL hug baseline match", v.nodes.at(int(tA)).rect[1]+v.nodeBaseline(tA), v.nodes.at(int(tB)).rect[1]+v.nodeBaseline(tB))
 
-	rFixed := v.nodes[rRTL].nextSibling
-	f0 := v.nodes[rFixed].firstChild
-	f1 := v.nodes[f0].nextSibling
-	f2 := v.nodes[f1].nextSibling
-	assertNear(t, "pass3-skip f0 X", v.nodes[f0].rect[0], 0)
-	assertNear(t, "pass3-skip f1 X", v.nodes[f1].rect[0], 50)
-	assertNear(t, "pass3-skip f1 W", v.nodes[f1].rect[2], 110)
-	assertNear(t, "pass3-skip f2 X", v.nodes[f2].rect[0], 170)
+	rFixed := v.nodes.at(int(rRTL)).nextSibling
+	f0 := v.nodes.at(int(rFixed)).firstChild
+	f1 := v.nodes.at(int(f0)).nextSibling
+	f2 := v.nodes.at(int(f1)).nextSibling
+	assertNear(t, "pass3-skip f0 X", v.nodes.at(int(f0)).rect[0], 0)
+	assertNear(t, "pass3-skip f1 X", v.nodes.at(int(f1)).rect[0], 50)
+	assertNear(t, "pass3-skip f1 W", v.nodes.at(int(f1)).rect[2], 110)
+	assertNear(t, "pass3-skip f2 X", v.nodes.at(int(f2)).rect[0], 170)
 
 	if err := v.Dev().AuditParity(0); err != nil {
 		t.Fatalf("AuditParity: %v", err)
@@ -531,36 +531,36 @@ func TestSolverFirstFrameLazyColdMemoAndImplicitBoundary(t *testing.T) {
 	tv.StepFrame(0)
 
 	v := tv.View
-	if v.nodes[v.rootNode].coldLayout == 0 {
+	if v.nodes.at(int(v.rootNode)).coldLayout == 0 {
 		t.Fatalf("root nodeScope should allocate coldLayout")
 	}
-	rootRow := v.nodes[v.rootNode].firstChild
-	plainFixed := v.nodes[rootRow].firstChild
-	plainBoxAuto := v.nodes[plainFixed].firstChild
-	measuredAuto := v.nodes[plainFixed].nextSibling
-	explicitBound := v.nodes[measuredAuto].nextSibling
-	baselineRow := v.nodes[explicitBound].nextSibling
-	txtChild := v.nodes[baselineRow].firstChild
+	rootRow := v.nodes.at(int(v.rootNode)).firstChild
+	plainFixed := v.nodes.at(int(rootRow)).firstChild
+	plainBoxAuto := v.nodes.at(int(plainFixed)).firstChild
+	measuredAuto := v.nodes.at(int(plainFixed)).nextSibling
+	explicitBound := v.nodes.at(int(measuredAuto)).nextSibling
+	baselineRow := v.nodes.at(int(explicitBound)).nextSibling
+	txtChild := v.nodes.at(int(baselineRow)).firstChild
 
-	if v.nodes[rootRow].coldLayout != 0 {
-		t.Fatalf("plain fixed rootRow allocated coldLayout=%d on Frame 1", v.nodes[rootRow].coldLayout)
+	if v.nodes.at(int(rootRow)).coldLayout != 0 {
+		t.Fatalf("plain fixed rootRow allocated coldLayout=%d on Frame 1", v.nodes.at(int(rootRow)).coldLayout)
 	}
-	if v.nodes[plainFixed].coldLayout != 0 {
-		t.Fatalf("plainFixed container allocated coldLayout=%d on Frame 1", v.nodes[plainFixed].coldLayout)
+	if v.nodes.at(int(plainFixed)).coldLayout != 0 {
+		t.Fatalf("plainFixed container allocated coldLayout=%d on Frame 1", v.nodes.at(int(plainFixed)).coldLayout)
 	}
-	if v.nodes[plainBoxAuto].coldLayout != 0 {
-		t.Fatalf("plain Auto child inside Box allocated coldLayout=%d on Frame 1", v.nodes[plainBoxAuto].coldLayout)
+	if v.nodes.at(int(plainBoxAuto)).coldLayout != 0 {
+		t.Fatalf("plain Auto child inside Box allocated coldLayout=%d on Frame 1", v.nodes.at(int(plainBoxAuto)).coldLayout)
 	}
-	if v.nodes[measuredAuto].coldLayout == 0 {
+	if v.nodes.at(int(measuredAuto)).coldLayout == 0 {
 		t.Fatalf("Auto container measured via measureNode should cache in coldLayout")
 	}
-	if v.nodes[explicitBound].coldLayout == 0 {
+	if v.nodes.at(int(explicitBound)).coldLayout == 0 {
 		t.Fatalf("explicit RelayoutBoundary should allocate coldLayout on Frame 1")
 	}
-	if v.nodes[txtChild].coldLayout != 0 {
-		t.Fatalf("nodeText should cache metrics on coldText without allocating coldLayout on Frame 1 (got %d)", v.nodes[txtChild].coldLayout)
+	if v.nodes.at(int(txtChild)).coldLayout != 0 {
+		t.Fatalf("nodeText should cache metrics on coldText without allocating coldLayout on Frame 1 (got %d)", v.nodes.at(int(txtChild)).coldLayout)
 	}
-	if v.nodes[baselineRow].coldLayout == 0 {
+	if v.nodes.at(int(baselineRow)).coldLayout == 0 {
 		t.Fatalf("baseline-bearing Row should allocate coldLayout on Frame 1")
 	}
 
@@ -595,19 +595,19 @@ func TestSolverFirstFrameLazyColdMemoAndImplicitBoundary(t *testing.T) {
 	tvDyn.StepFrame(0)
 
 	vd := tvDyn.View
-	r0 := vd.nodes[vd.rootNode].firstChild
-	implBox := vd.nodes[r0].firstChild
+	r0 := vd.nodes.at(int(vd.rootNode)).firstChild
+	implBox := vd.nodes.at(int(r0)).firstChild
 	plainA := vSibling(vd, implBox)
-	implScope := vd.nodes[implBox].firstChild
-	implChild := vd.nodes[implScope].firstChild
+	implScope := vd.nodes.at(int(implBox)).firstChild
+	implChild := vd.nodes.at(int(implScope)).firstChild
 
-	if vd.nodes[implBox].coldLayout != 0 {
-		t.Fatalf("implicit FixedxFixed box should start with coldLayout=0, got %d", vd.nodes[implBox].coldLayout)
+	if vd.nodes.at(int(implBox)).coldLayout != 0 {
+		t.Fatalf("implicit FixedxFixed box should start with coldLayout=0, got %d", vd.nodes.at(int(implBox)).coldLayout)
 	}
-	if vd.nodes[plainA].coldLayout != 0 {
-		t.Fatalf("plainA should start with coldLayout=0, got %d", vd.nodes[plainA].coldLayout)
+	if vd.nodes.at(int(plainA)).coldLayout != 0 {
+		t.Fatalf("plainA should start with coldLayout=0, got %d", vd.nodes.at(int(plainA)).coldLayout)
 	}
-	assertNear(t, "implicit boundary initial child W", vd.nodes[implChild].rect[2], 30)
+	assertNear(t, "implicit boundary initial child W", vd.nodes.at(int(implChild)).rect[2], 30)
 
 	// Mutate inside implicit FixedxFixed boundary -> Scope grows, bubbles to implBox, tryDirtyBoundariesRelayout handles it directly!
 	gen1 := vd.layoutGen
@@ -617,9 +617,9 @@ func TestSolverFirstFrameLazyColdMemoAndImplicitBoundary(t *testing.T) {
 	if vd.layoutGen != gen1+1 {
 		t.Fatalf("expected layoutGen=%d, got %d", gen1+1, vd.layoutGen)
 	}
-	assertNear(t, "implicit boundary resized child W", vd.nodes[implChild].rect[2], 95)
-	if vd.nodes[plainA].coldLayout != 0 {
-		t.Fatalf("implicit boundary leaked to full relayout: plainA promoted coldLayout=%d", vd.nodes[plainA].coldLayout)
+	assertNear(t, "implicit boundary resized child W", vd.nodes.at(int(implChild)).rect[2], 95)
+	if vd.nodes.at(int(plainA)).coldLayout != 0 {
+		t.Fatalf("implicit boundary leaked to full relayout: plainA promoted coldLayout=%d", vd.nodes.at(int(plainA)).coldLayout)
 	}
 	if sibColLayouts != 1 {
 		t.Fatalf("unexpected rebuild count %d", sibColLayouts)
@@ -628,16 +628,16 @@ func TestSolverFirstFrameLazyColdMemoAndImplicitBoundary(t *testing.T) {
 	// Mutate Hug sibling B -> triggers full layout on Frame 3 (v.layoutGen > 1), promoting clean plainA's coldLayout memo!
 	msgSibling.Set("longer sibling state")
 	tvDyn.StepFrame(32 * time.Millisecond)
-	if vd.nodes[plainA].coldLayout == 0 {
+	if vd.nodes.at(int(plainA)).coldLayout == 0 {
 		t.Fatalf("expected clean plainA container to promote coldLayout memo during sibling relayout")
 	}
 
 	// Subsequent Hug sibling change hits plainA's subtree-skip memo cleanly.
-	memoGen := vd.coldLayouts[vd.nodes[plainA].coldLayout].cacheGen
+	memoGen := vd.coldLayouts.at(int(vd.nodes.at(int(plainA)).coldLayout)).cacheGen
 	msgSibling.Set("even longer sibling state!")
 	tvDyn.StepFrame(48 * time.Millisecond)
-	if vd.coldLayouts[vd.nodes[plainA].coldLayout].cacheGen != memoGen {
-		t.Fatalf("plainA cacheGen changed (%d -> %d); expected Frame 3+ subtree memo skip", memoGen, vd.coldLayouts[vd.nodes[plainA].coldLayout].cacheGen)
+	if vd.coldLayouts.at(int(vd.nodes.at(int(plainA)).coldLayout)).cacheGen != memoGen {
+		t.Fatalf("plainA cacheGen changed (%d -> %d); expected Frame 3+ subtree memo skip", memoGen, vd.coldLayouts.at(int(vd.nodes.at(int(plainA)).coldLayout)).cacheGen)
 	}
 	if err := vd.Dev().AuditParity(0); err != nil {
 		t.Fatalf("AuditParity: %v", err)
@@ -645,7 +645,7 @@ func TestSolverFirstFrameLazyColdMemoAndImplicitBoundary(t *testing.T) {
 }
 
 func vSibling(v *View, id NodeID) NodeID {
-	return v.nodes[id].nextSibling
+	return v.nodes.at(int(id)).nextSibling
 }
 
 func TestLayoutLinearSinglePassParityWithFallback(t *testing.T) {
@@ -656,7 +656,7 @@ func TestLayoutLinearSinglePassParityWithFallback(t *testing.T) {
 		"rft0": NewRef(), "rft1": NewRef(), "rft2": NewRef(),
 		"rst0": NewRef(), "rst1": NewRef(),
 		"rat0": NewRef(), "rat1": NewRef(),
-		"ct1":  NewRef(), "ct2":  NewRef(),
+		"ct1": NewRef(), "ct2": NewRef(),
 	}
 	tv, err := NewTestView(func(c *Ctx) {
 		Col(c).Size(Px(320), Px(400)).Gap(6).PadAll(8).Body(func() {
@@ -698,7 +698,7 @@ func TestLayoutLinearSinglePassParityWithFallback(t *testing.T) {
 	tv.StepFrame(0)
 
 	v := tv.View
-	nodeOf := func(name string) *hotNode { return &v.nodes[refs[name].nodeID()] }
+	nodeOf := func(name string) *hotNode { return v.nodes.at(int(refs[name].nodeID())) }
 	// row-fixed innerW = 320 - 16 = 304: pct(0.5) = 152
 	assertNear(t, "rf0 x", nodeOf("rf0").rect[0], 0)
 	assertNear(t, "rf1 x", nodeOf("rf1").rect[0], 44)

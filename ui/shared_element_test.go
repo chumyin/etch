@@ -58,7 +58,7 @@ func TestSharedTabPillCrossTreeFlightAndZeroLayerAtRest(t *testing.T) {
 		t.Fatalf("mid-flight expected lazy layer and active springs, layers=%d mot=%d", sc.Layers().LiveCount(), mot.ActiveCount())
 	}
 	pillNode := tv.View.activeTransitionNodes[0]
-	pillCT := tv.View.activeColdTransition(&tv.View.nodes[pillNode])
+	pillCT := tv.View.activeColdTransition(tv.View.nodes.at(int(pillNode)))
 	visMid, _, velBefore, _ := tv.View.currentTransitionVisualRect(pillCT, pillCT.lastRect, pillCT.lastRadius, mot)
 	if visMid[0] <= 10 || visMid[0] >= 210 {
 		t.Fatalf("expected mid-flight visual X between 10 and 210, got %v", visMid[0])
@@ -71,7 +71,7 @@ func TestSharedTabPillCrossTreeFlightAndZeroLayerAtRest(t *testing.T) {
 		t.Fatal("expected active transition after rapid cross-tree retarget")
 	}
 	newPillNode := tv.View.activeTransitionNodes[0]
-	newCT := tv.View.activeColdTransition(&tv.View.nodes[newPillNode])
+	newCT := tv.View.activeColdTransition(tv.View.nodes.at(int(newPillNode)))
 	visAfter, _, velAfter, _ := tv.View.currentTransitionVisualRect(newCT, newCT.lastRect, newCT.lastRadius, mot)
 	if math.Abs(float64(visAfter[0]-visMid[0])) > 1 {
 		t.Fatalf("rapid cross-tree handoff popped X: before=%v after=%v", visMid[0], visAfter[0])
@@ -143,7 +143,7 @@ func TestSharedDualMountPortalHeroMorph(t *testing.T) {
 	tv.StepFrame(16 * time.Millisecond)
 	tv.StepFrame(16 * time.Millisecond)
 
-	heroLayer := tv.View.nodes[heroID].layer
+	heroLayer := tv.View.nodes.at(int(heroID)).layer
 	if heroLayer == 0 {
 		t.Fatal("expected hero node to allocate lazy GPU layer during morph")
 	}
@@ -159,7 +159,7 @@ func TestSharedDualMountPortalHeroMorph(t *testing.T) {
 	}
 
 	// Source card must be hidden (opacity == 0) while hero is mounted so no double card appears.
-	srcLayer := tv.View.nodes[srcID].layer
+	srcLayer := tv.View.nodes.at(int(srcID)).layer
 	if srcLayer == 0 {
 		t.Fatal("expected paired source card to hide via opacity=0 layer while hero open")
 	}
@@ -226,7 +226,7 @@ func TestSharedGestureVelocityHandoff(t *testing.T) {
 		t.Fatal("expected active shared transition after VelocityX handoff")
 	}
 	nid := tv.View.activeTransitionNodes[0]
-	ct := tv.View.activeColdTransition(&tv.View.nodes[nid])
+	ct := tv.View.activeColdTransition(tv.View.nodes.at(int(nid)))
 	vel, ok := mot.SpringVelocity(ct.trDX)
 	if !ok || math.Abs(float64(vel-800)) > 1 {
 		t.Fatalf("expected inherited initial velocity 800 on trDX, got vel=%v ok=%v", vel, ok)
@@ -291,7 +291,7 @@ func TestSharedPresenceHeroOpenCloseAndMidExitReopen(t *testing.T) {
 	for range 4 {
 		tv.StepFrame(16 * time.Millisecond)
 	}
-	heroCT := tv.View.activeColdTransition(&tv.View.nodes[heroID])
+	heroCT := tv.View.activeColdTransition(tv.View.nodes.at(int(heroID)))
 	if heroCT == nil || heroCT.flags&transFlagExiting == 0 {
 		t.Fatal("expected hero node to be actively reverse-flying during PresenceExiting")
 	}
@@ -307,7 +307,7 @@ func TestSharedPresenceHeroOpenCloseAndMidExitReopen(t *testing.T) {
 	// Velocity & visual position must stay continuous and smoothly return to (80, 40, 200, 140).
 	openHero.Set(true)
 	tv.StepFrame(0)
-	heroCTAfter := tv.View.activeColdTransition(&tv.View.nodes[heroID])
+	heroCTAfter := tv.View.activeColdTransition(tv.View.nodes.at(int(heroID)))
 	if heroCTAfter == nil || heroCTAfter.flags&transFlagExiting != 0 {
 		t.Fatal("expected hero node to exit exiting state cleanly on mid-exit reopen")
 	}
@@ -326,7 +326,7 @@ func TestSharedPresenceHeroOpenCloseAndMidExitReopen(t *testing.T) {
 		t.Fatalf("after Presence hero close expected 1 root layer / 0 tracks / 0 bindings, got layers=%d mot=%d bind=%d",
 			sc.Layers().LiveCount(), mot.ActiveCount(), tv.Harness.Surface.Bindings().LiveBindings())
 	}
-	if tv.View.isTransitionHiddenSource(&tv.View.nodes[srcID]) {
+	if tv.View.isTransitionHiddenSource(tv.View.nodes.at(int(srcID))) {
 		t.Fatal("source card remained hidden after hero close")
 	}
 	_, _, b, _ := readbackPixelAt(tv, 50, 175)

@@ -19,12 +19,12 @@ func (v *View) preLayoutWrapOrColChildren(parent NodeID, childAvailW float32, rt
 	if !v.canPreLayoutText() {
 		return
 	}
-	n := &v.nodes[parent]
-	hasScroll := n.coldLayout != 0 && v.coldLayouts[n.coldLayout].scrollIdx != 0
+	n := v.nodes.at(int(parent))
+	hasScroll := n.coldLayout != 0 && v.coldLayouts.at(int(n.coldLayout)).scrollIdx != 0
 	isRoot := parent == v.rootNode
 	count := 0
-	for ch := n.firstChild; ch != 0; ch = v.nodes[ch].nextSibling {
-		cn := &v.nodes[ch]
+	for ch := n.firstChild; ch != 0; ch = v.nodes.at(int(ch)).nextSibling {
+		cn := v.nodes.at(int(ch))
 		if !cn.isCollapsed() && !v.isEffectiveFloat(ch) && !v.isTransparentEmptyScope(ch) {
 			count++
 			if hasScroll || isRoot || count >= uiPreLayoutMinChildren {
@@ -44,8 +44,8 @@ func (v *View) preLayoutWrapOrColChildren(parent NodeID, childAvailW float32, rt
 		if !scrollTop.invalid && scrollTop.axes&ScrollVertical != 0 && scrollTop.vpH > 0 {
 			trackY = true
 			if n.coldLayout != 0 {
-				gap = v.coldLayouts[n.coldLayout].gap[1]
-				estY = scrollTop.relY + v.coldLayouts[n.coldLayout].pad.Top
+				gap = v.coldLayouts.at(int(n.coldLayout)).gap[1]
+				estY = scrollTop.relY + v.coldLayouts.at(int(n.coldLayout)).pad.Top
 			} else {
 				estY = scrollTop.relY
 			}
@@ -53,8 +53,8 @@ func (v *View) preLayoutWrapOrColChildren(parent NodeID, childAvailW float32, rt
 	}
 	inScrollCol := n.kind == nodeCol && len(v.layoutScrollStack) > 0 && !scrollTop.invalid && scrollTop.axes&ScrollVertical != 0 && scrollTop.vpH > 0
 	const maxScrollHugCollect = 64
-	for ch := n.firstChild; ch != 0; ch = v.nodes[ch].nextSibling {
-		cn := &v.nodes[ch]
+	for ch := n.firstChild; ch != 0; ch = v.nodes.at(int(ch)).nextSibling {
+		cn := v.nodes.at(int(ch))
 		if cn.isCollapsed() || v.isEffectiveFloat(ch) || v.isTransparentEmptyScope(ch) {
 			continue
 		}
@@ -106,19 +106,19 @@ func (v *View) collectNodeTexts(id NodeID, availW float32, parentRTL bool, depth
 	if depth > uiPreLayoutMaxDepth || len(v.preLayoutScratch) >= uiPreLayoutMaxCollect {
 		return
 	}
-	n := &v.nodes[id]
+	n := v.nodes.at(int(id))
 	if n.isCollapsed() || n.dirty&(nodeDirtyBuild|nodeDirtyLayout|nodeDirtySubtreeLayout) == 0 {
 		return
 	}
-	if depth > 0 && n.coldLayout != 0 && v.coldLayouts[n.coldLayout].scrollIdx != 0 {
+	if depth > 0 && n.coldLayout != 0 && v.coldLayouts.at(int(n.coldLayout)).scrollIdx != 0 {
 		// Let nested scroll containers collect only their visible viewport slice.
 		return
 	}
 	if depth > 0 && n.kind == nodeCol {
 		// Large child columns run their own scroll-aware preLayoutWrapOrColChildren pass.
 		subCnt := 0
-		for ch := n.firstChild; ch != 0; ch = v.nodes[ch].nextSibling {
-			cn := &v.nodes[ch]
+		for ch := n.firstChild; ch != 0; ch = v.nodes.at(int(ch)).nextSibling {
+			cn := v.nodes.at(int(ch))
 			if !cn.isCollapsed() && !v.isEffectiveFloat(ch) && !v.isTransparentEmptyScope(ch) {
 				subCnt++
 				if subCnt >= uiPreLayoutMinChildren {
@@ -134,7 +134,7 @@ func (v *View) collectNodeTexts(id NodeID, availW float32, parentRTL bool, depth
 	}
 	maxW := float32(math.MaxFloat32)
 	var minW float32
-	if n.coldLayout != 0 && v.coldLayouts[n.coldLayout].extraIdx != 0 {
+	if n.coldLayout != 0 && v.coldLayouts.at(int(n.coldLayout)).extraIdx != 0 {
 		limitAvailW := max(availW, 0)
 		minW, maxW, _, _, _ = v.sizeLimits(id, limitAvailW, math.MaxFloat32)
 	}
@@ -143,7 +143,7 @@ func (v *View) collectNodeTexts(id NodeID, availW float32, parentRTL bool, depth
 		if n.coldText == 0 {
 			return
 		}
-		ct := &v.coldTexts[n.coldText]
+		ct := v.coldTexts.at(int(n.coldText))
 		noWrap := v.textStyleEntry(ct).opts.NoWrap
 		var w float32
 		if !noWrap {
@@ -203,7 +203,7 @@ func (v *View) collectNodeTexts(id NodeID, availW float32, parentRTL bool, depth
 		v.collectGridChildTexts(n, innerW, rtl, depth)
 		return
 	}
-	for ch := n.firstChild; ch != 0; ch = v.nodes[ch].nextSibling {
+	for ch := n.firstChild; ch != 0; ch = v.nodes.at(int(ch)).nextSibling {
 		if v.isEffectiveFloat(ch) || v.isTransparentEmptyScope(ch) {
 			continue
 		}
@@ -213,8 +213,8 @@ func (v *View) collectNodeTexts(id NodeID, availW float32, parentRTL bool, depth
 
 func (v *View) collectRowChildTexts(n *hotNode, innerW float32, rtl bool, depth int) {
 	if innerW <= 0 {
-		for ch := n.firstChild; ch != 0; ch = v.nodes[ch].nextSibling {
-			cn := &v.nodes[ch]
+		for ch := n.firstChild; ch != 0; ch = v.nodes.at(int(ch)).nextSibling {
+			cn := v.nodes.at(int(ch))
 			if cn.isCollapsed() || v.isEffectiveFloat(ch) || v.isTransparentEmptyScope(ch) {
 				continue
 			}
@@ -231,15 +231,15 @@ func (v *View) collectRowChildTexts(n *hotNode, innerW float32, rtl bool, depth 
 	hasHug := false
 	hasShrink := false
 	hasMaxClamp := false
-	for ch := n.firstChild; ch != 0; ch = v.nodes[ch].nextSibling {
-		cn := &v.nodes[ch]
+	for ch := n.firstChild; ch != 0; ch = v.nodes.at(int(ch)).nextSibling {
+		cn := v.nodes.at(int(ch))
 		if cn.isCollapsed() || v.isEffectiveFloat(ch) || v.isTransparentEmptyScope(ch) {
 			continue
 		}
 		flowCnt++
 		var cMinW float32
 		cMaxW := float32(math.MaxFloat32)
-		if cn.coldLayout != 0 && v.coldLayouts[cn.coldLayout].extraIdx != 0 {
+		if cn.coldLayout != 0 && v.coldLayouts.at(int(cn.coldLayout)).extraIdx != 0 {
 			cMinW, cMaxW, _, _, _ = v.sizeLimits(ch, innerW, math.MaxFloat32)
 		}
 		shrinkW := v.effectiveShrinkWeight(ch, cn, true)
@@ -266,21 +266,21 @@ func (v *View) collectRowChildTexts(n *hotNode, innerW float32, rtl bool, depth 
 	}
 	var rowGap float32
 	if n.coldLayout != 0 {
-		rowGap = v.coldLayouts[n.coldLayout].gap[0]
+		rowGap = v.coldLayouts.at(int(n.coldLayout)).gap[0]
 	}
 	totalGaps := float32(0)
 	if flowCnt > 1 && rowGap > 0 {
 		totalGaps = rowGap * float32(flowCnt-1)
 	}
 	remW := innerW - fixedW - totalGaps
-	for ch := n.firstChild; ch != 0; ch = v.nodes[ch].nextSibling {
-		cn := &v.nodes[ch]
+	for ch := n.firstChild; ch != 0; ch = v.nodes.at(int(ch)).nextSibling {
+		cn := v.nodes.at(int(ch))
 		if cn.isCollapsed() || v.isEffectiveFloat(ch) || v.isTransparentEmptyScope(ch) {
 			continue
 		}
 		var cMinW float32
 		cMaxW := float32(math.MaxFloat32)
-		if cn.coldLayout != 0 && v.coldLayouts[cn.coldLayout].extraIdx != 0 {
+		if cn.coldLayout != 0 && v.coldLayouts.at(int(cn.coldLayout)).extraIdx != 0 {
 			cMinW, cMaxW, _, _, _ = v.sizeLimits(ch, innerW, math.MaxFloat32)
 		}
 		cSz := v.effectiveAxis(ch, 0)
@@ -317,7 +317,7 @@ func (v *View) collectGridChildTexts(n *hotNode, innerW float32, rtl bool, depth
 	var widths [16]float32
 	ncols := 0
 	if innerW > 0 && n.coldLayout != 0 {
-		if gIdx := v.coldLayouts[n.coldLayout].gridIdx; gIdx != 0 {
+		if gIdx := v.coldLayouts.at(int(n.coldLayout)).gridIdx; gIdx != 0 {
 			cg := &v.coldGrids[gIdx]
 			colTracks := v.gridTemplates(cg, false)
 			if len(colTracks) > 0 && len(colTracks) <= len(widths) && cg.flow == GridFlowRow {
@@ -338,7 +338,7 @@ func (v *View) collectGridChildTexts(n *hotNode, innerW float32, rtl bool, depth
 				}
 				if allPredictable {
 					ncols = len(colTracks)
-					colGap := v.coldLayouts[n.coldLayout].gap[0]
+					colGap := v.coldLayouts.at(int(n.coldLayout)).gap[0]
 					totalGaps := float32(0)
 					if ncols > 1 && colGap > 0 {
 						totalGaps = colGap * float32(ncols-1)
@@ -359,15 +359,15 @@ func (v *View) collectGridChildTexts(n *hotNode, innerW float32, rtl bool, depth
 	}
 	col := 0
 	uncertain := ncols == 0
-	for ch := n.firstChild; ch != 0; ch = v.nodes[ch].nextSibling {
-		cn := &v.nodes[ch]
+	for ch := n.firstChild; ch != 0; ch = v.nodes.at(int(ch)).nextSibling {
+		cn := v.nodes.at(int(ch))
 		if cn.isCollapsed() || v.isEffectiveFloat(ch) || v.isTransparentEmptyScope(ch) {
 			continue
 		}
 		cw := float32(-1)
 		if !uncertain {
-			if cn.coldLayout != 0 && v.coldLayouts[cn.coldLayout].extraIdx != 0 {
-				ex := &v.coldLayoutExtras[v.coldLayouts[cn.coldLayout].extraIdx]
+			if cn.coldLayout != 0 && v.coldLayouts.at(int(cn.coldLayout)).extraIdx != 0 {
+				ex := v.coldLayoutExtras.at(int(v.coldLayouts.at(int(cn.coldLayout)).extraIdx))
 				if ex.gridColStart > 0 || ex.gridRowStart > 0 || ex.gridColSpan > 1 || ex.gridRowSpan > 1 {
 					uncertain = true
 				}

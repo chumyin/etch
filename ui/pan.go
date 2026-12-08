@@ -115,124 +115,105 @@ func (h Handle) OnPan(opts PanOpts) Handle {
 		}
 	}
 	in.input.OnPointerDown = func(ev *InputEvent) {
-			o := st.opts
-			if o.Disabled || ev == nil || ev.Button != o.Button {
-				return
-			}
-			ev.SetCapture()
-			st.down = true
-			st.dragging = false
-			st.startX = ev.WindowX
-			st.startY = ev.WindowY
-			st.lastX = ev.WindowX
-			st.lastY = ev.WindowY
-			st.lastTS = ev.Timestamp
-			st.velX = 0
-			st.velY = 0
-			ev.StopPropagation()
+		o := st.opts
+		if o.Disabled || ev == nil || ev.Button != o.Button {
+			return
+		}
+		ev.SetCapture()
+		st.down = true
+		st.dragging = false
+		st.startX = ev.WindowX
+		st.startY = ev.WindowY
+		st.lastX = ev.WindowX
+		st.lastY = ev.WindowY
+		st.lastTS = ev.Timestamp
+		st.velX = 0
+		st.velY = 0
+		ev.StopPropagation()
 	}
 	in.input.OnPointerMove = func(ev *InputEvent) {
-			o := st.opts
-			if !st.down || ev == nil {
-				return
-			}
-			if o.Disabled {
-				st.down = false
-				if st.dragging {
-					st.dragging = false
-					if ev.v != nil {
-						ev.v.setNodeCursor(ev.currentID, st.idleCur)
-						if ev.v.surf != nil {
-							ev.v.surf.SetCursor(st.idleCur)
-						}
-					}
-					if o.OnPan != nil {
-						o.OnPan(&PanEvent{
-							Phase:     PanCancel,
-							WindowX:   ev.WindowX,
-							WindowY:   ev.WindowY,
-							StartX:    st.startX,
-							StartY:    st.startY,
-							DX:        ev.WindowX - st.startX,
-							DY:        ev.WindowY - st.startY,
-							Button:    ev.Button,
-							Mods:      ev.Mods,
-							Timestamp: ev.Timestamp,
-						})
-					}
-				}
-				ev.ReleaseCapture()
-				return
-			}
-
-			dx := ev.WindowX - st.startX
-			dy := ev.WindowY - st.startY
-			stepX := ev.WindowX - st.lastX
-			stepY := ev.WindowY - st.lastY
-			if dt := ev.Timestamp - st.lastTS; dt > 0 && dt < 250*time.Millisecond {
-				dtSec := float32(dt.Seconds())
-				if dtSec > 0.0005 {
-					instVX := stepX / dtSec
-					instVY := stepY / dtSec
-					if st.velX == 0 && st.velY == 0 {
-						st.velX = instVX
-						st.velY = instVY
-					} else {
-						st.velX = st.velX*0.55 + instVX*0.45
-						st.velY = st.velY*0.55 + instVY*0.45
-					}
-				}
-			}
-			st.lastX = ev.WindowX
-			st.lastY = ev.WindowY
-			st.lastTS = ev.Timestamp
-
-			if !st.dragging {
-				slop := o.Slop
-				if slop == 0 {
-					slop = 4
-				}
-				if slop >= 0 && float32(math.Hypot(float64(dx), float64(dy))) < slop {
-					ev.StopPropagation()
-					return
-				}
-				st.dragging = true
-				if ev.v != nil && !st.opts.Disabled {
-					ev.v.setNodeCursor(ev.currentID, st.dragCur)
+		o := st.opts
+		if !st.down || ev == nil {
+			return
+		}
+		if o.Disabled {
+			st.down = false
+			if st.dragging {
+				st.dragging = false
+				if ev.v != nil {
+					ev.v.setNodeCursor(ev.currentID, st.idleCur)
 					if ev.v.surf != nil {
-						ev.v.surf.SetCursor(st.dragCur)
+						ev.v.surf.SetCursor(st.idleCur)
 					}
 				}
 				if o.OnPan != nil {
 					o.OnPan(&PanEvent{
-						Phase:     PanStart,
+						Phase:     PanCancel,
 						WindowX:   ev.WindowX,
 						WindowY:   ev.WindowY,
 						StartX:    st.startX,
 						StartY:    st.startY,
-						DX:        dx,
-						DY:        dy,
-						StepX:     dx,
-						StepY:     dy,
-						VelX:      st.velX,
-						VelY:      st.velY,
+						DX:        ev.WindowX - st.startX,
+						DY:        ev.WindowY - st.startY,
 						Button:    ev.Button,
 						Mods:      ev.Mods,
 						Timestamp: ev.Timestamp,
 					})
 				}
 			}
+			ev.ReleaseCapture()
+			return
+		}
+
+		dx := ev.WindowX - st.startX
+		dy := ev.WindowY - st.startY
+		stepX := ev.WindowX - st.lastX
+		stepY := ev.WindowY - st.lastY
+		if dt := ev.Timestamp - st.lastTS; dt > 0 && dt < 250*time.Millisecond {
+			dtSec := float32(dt.Seconds())
+			if dtSec > 0.0005 {
+				instVX := stepX / dtSec
+				instVY := stepY / dtSec
+				if st.velX == 0 && st.velY == 0 {
+					st.velX = instVX
+					st.velY = instVY
+				} else {
+					st.velX = st.velX*0.55 + instVX*0.45
+					st.velY = st.velY*0.55 + instVY*0.45
+				}
+			}
+		}
+		st.lastX = ev.WindowX
+		st.lastY = ev.WindowY
+		st.lastTS = ev.Timestamp
+
+		if !st.dragging {
+			slop := o.Slop
+			if slop == 0 {
+				slop = 4
+			}
+			if slop >= 0 && float32(math.Hypot(float64(dx), float64(dy))) < slop {
+				ev.StopPropagation()
+				return
+			}
+			st.dragging = true
+			if ev.v != nil && !st.opts.Disabled {
+				ev.v.setNodeCursor(ev.currentID, st.dragCur)
+				if ev.v.surf != nil {
+					ev.v.surf.SetCursor(st.dragCur)
+				}
+			}
 			if o.OnPan != nil {
 				o.OnPan(&PanEvent{
-					Phase:     PanMove,
+					Phase:     PanStart,
 					WindowX:   ev.WindowX,
 					WindowY:   ev.WindowY,
 					StartX:    st.startX,
 					StartY:    st.startY,
 					DX:        dx,
 					DY:        dy,
-					StepX:     stepX,
-					StepY:     stepY,
+					StepX:     dx,
+					StepY:     dy,
 					VelX:      st.velX,
 					VelY:      st.velY,
 					Button:    ev.Button,
@@ -240,7 +221,26 @@ func (h Handle) OnPan(opts PanOpts) Handle {
 					Timestamp: ev.Timestamp,
 				})
 			}
-			ev.StopPropagation()
+		}
+		if o.OnPan != nil {
+			o.OnPan(&PanEvent{
+				Phase:     PanMove,
+				WindowX:   ev.WindowX,
+				WindowY:   ev.WindowY,
+				StartX:    st.startX,
+				StartY:    st.startY,
+				DX:        dx,
+				DY:        dy,
+				StepX:     stepX,
+				StepY:     stepY,
+				VelX:      st.velX,
+				VelY:      st.velY,
+				Button:    ev.Button,
+				Mods:      ev.Mods,
+				Timestamp: ev.Timestamp,
+			})
+		}
+		ev.StopPropagation()
 	}
 	in.input.OnPointerUp = func(ev *InputEvent) {
 		o := st.opts

@@ -74,8 +74,8 @@ func TestRichTextSpansAndTruncateEnd(t *testing.T) {
 
 	tv.StepFrame(0)
 	v := tv.View
-	n := &v.nodes[rtNode]
-	ct := &v.coldTexts[n.coldText]
+	n := v.nodes.at(int(rtNode))
+	ct := v.coldTexts.at(int(n.coldText))
 
 	if want := "αβ mid tail-with-many-words-overflowing"; ct.str != want {
 		t.Fatalf("ct.str = %q, want %q", ct.str, want)
@@ -287,8 +287,8 @@ func TestFlexRowShrinkTruncatedTextNextToBadge(t *testing.T) {
 	// Frame 0: wide layout (400px).
 	tv.StepFrame(0)
 	v := tv.View
-	if v.nodes[richID].rect[2]+v.nodes[badge1ID].rect[2] > 400+1e-3 {
-		t.Fatalf("wide row overflow: rich=%v badge=%v", v.nodes[richID].rect[2], v.nodes[badge1ID].rect[2])
+	if v.nodes.at(int(richID)).rect[2]+v.nodes.at(int(badge1ID)).rect[2] > 400+1e-3 {
+		t.Fatalf("wide row overflow: rich=%v badge=%v", v.nodes.at(int(richID)).rect[2], v.nodes.at(int(badge1ID)).rect[2])
 	}
 
 	// Frame 1: resize row from 400px -> 160px.
@@ -304,15 +304,15 @@ func TestFlexRowShrinkTruncatedTextNextToBadge(t *testing.T) {
 		{"RichText+MinW(0)", richID, badge1ID},
 		{"Text+defaultMinW", textID, badge2ID},
 	} {
-		tr := v.nodes[pair.txt].rect
-		br := v.nodes[pair.badge].rect
+		tr := v.nodes.at(int(pair.txt)).rect
+		br := v.nodes.at(int(pair.badge)).rect
 		if tr[2] > 120+1e-3 || tr[2] < 119 {
 			t.Fatalf("%s rect width = %v, want 120", pair.name, tr[2])
 		}
 		if br[0] < 120-1e-3 || br[2] != 40 {
 			t.Fatalf("%s badge rect = %v, want x=120 w=40", pair.name, br)
 		}
-		ct := &v.coldTexts[v.nodes[pair.txt].coldText]
+		ct := v.coldTexts.at(int(v.nodes.at(int(pair.txt)).coldText))
 		if ct.lastMaxW != 120 {
 			t.Fatalf("%s ct.lastMaxW = %v, want 120", pair.name, ct.lastMaxW)
 		}
@@ -351,7 +351,7 @@ func TestFlexRowShrinkTruncatedTextNextToBadge(t *testing.T) {
 	// verify maxW remains 120 (not overwritten by measureNode's 160px availW).
 	bump.Set(1)
 	tv.StepFrame(16 * time.Millisecond)
-	ctRich := &v.coldTexts[v.nodes[richID].coldText]
+	ctRich := v.coldTexts.at(int(v.nodes.at(int(richID)).coldText))
 	if ctRich.block.Params().Width != 120 {
 		t.Fatalf("after memoized relayout at 160px: block Params.Width = %v, want 120", ctRich.block.Params().Width)
 	}

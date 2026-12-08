@@ -98,11 +98,11 @@ func TestSparseChunkMemoReuseAndDensity(t *testing.T) {
 			count:  uint32(i + 1),
 		})
 	}
-	if got, want := len(v.chunkMemos), 1+len(ids); got != want {
+	if got, want := v.chunkMemos.len(), 1+len(ids); got != want {
 		t.Fatalf("len(v.chunkMemos) = %d, want %d (sparse slab)", got, want)
 	}
-	if len(v.chunkMemos) >= len(v.chunkMemoIdx)/10 {
-		t.Fatalf("expected sparse chunkMemos (%d) << chunkMemoIdx (%d)", len(v.chunkMemos), len(v.chunkMemoIdx))
+	if v.chunkMemos.len() >= len(v.chunkMemoIdx)/10 {
+		t.Fatalf("expected sparse chunkMemos (%d) << chunkMemoIdx (%d)", v.chunkMemos.len(), len(v.chunkMemoIdx))
 	}
 
 	// Deleting entries pushes their slab slots onto freeChunkMemos; re-inserting reuses them without growth.
@@ -117,7 +117,7 @@ func TestSparseChunkMemoReuseAndDensity(t *testing.T) {
 
 	v.setChunkMemo(1200, chunkCommitMemo{zOrder: 77, count: 9})
 	v.setChunkMemo(1500, chunkCommitMemo{zOrder: 88, count: 12})
-	if got, want := len(v.chunkMemos), 1+len(ids); got != want {
+	if got, want := v.chunkMemos.len(), 1+len(ids); got != want {
 		t.Fatalf("expected freelist reuse without growing chunkMemos: got len=%d, want %d", got, want)
 	}
 
@@ -137,16 +137,16 @@ func TestTrimMemoryReclaimsTrailingCaps(t *testing.T) {
 
 	for i := 1; i <= 1024; i++ {
 		id := v.allocNode(1, NodeKey(i), nodeBox)
-		v.allocColdLayout(&v.nodes[id])
-		ct := v.allocColdText(&v.nodes[id])
+		v.allocColdLayout(v.nodes.at(int(id)))
+		ct := v.allocColdText(v.nodes.at(int(id)))
 		ct.node = id
 		if i%4 == 0 {
 			v.setChunkMemo(id, chunkCommitMemo{count: 1})
 		}
 	}
-	highNodesCap := cap(v.nodes)
-	highLayoutsCap := cap(v.coldLayouts)
-	highTextsCap := cap(v.coldTexts)
+	highNodesCap := v.nodes.cap()
+	highLayoutsCap := v.coldLayouts.cap()
+	highTextsCap := v.coldTexts.cap()
 	highMemoIdxCap := cap(v.chunkMemoIdx)
 
 	// Keep only the first 4 nodes; free the trailing 1020 nodes.
@@ -157,14 +157,14 @@ func TestTrimMemoryReclaimsTrailingCaps(t *testing.T) {
 	if reclaimed <= 0 {
 		t.Fatalf("expected positive reclaimed bytes, got %d", reclaimed)
 	}
-	if cap(v.nodes) >= highNodesCap/2 {
-		t.Fatalf("expected cap(v.nodes) to shrink below %d, got %d", highNodesCap/2, cap(v.nodes))
+	if v.nodes.cap() >= highNodesCap/2 {
+		t.Fatalf("expected cap(v.nodes) to shrink below %d, got %d", highNodesCap/2, v.nodes.cap())
 	}
-	if cap(v.coldLayouts) >= highLayoutsCap/2 {
-		t.Fatalf("expected cap(v.coldLayouts) to shrink below %d, got %d", highLayoutsCap/2, cap(v.coldLayouts))
+	if v.coldLayouts.cap() >= highLayoutsCap/2 {
+		t.Fatalf("expected cap(v.coldLayouts) to shrink below %d, got %d", highLayoutsCap/2, v.coldLayouts.cap())
 	}
-	if cap(v.coldTexts) >= highTextsCap/2 {
-		t.Fatalf("expected cap(v.coldTexts) to shrink below %d, got %d", highTextsCap/2, cap(v.coldTexts))
+	if v.coldTexts.cap() >= highTextsCap/2 {
+		t.Fatalf("expected cap(v.coldTexts) to shrink below %d, got %d", highTextsCap/2, v.coldTexts.cap())
 	}
 	if cap(v.chunkMemoIdx) >= highMemoIdxCap/2 {
 		t.Fatalf("expected cap(v.chunkMemoIdx) to shrink below %d, got %d", highMemoIdxCap/2, cap(v.chunkMemoIdx))
@@ -221,7 +221,7 @@ func TestStylePointerFreeAndZeroValueColdSlabGuards(t *testing.T) {
 	tv.StepFrame(0)
 
 	// Node 2 is the first Box under root scope: all no-op defaults must keep cold slots unallocated.
-	n := &tv.View.nodes[2]
+	n := tv.View.nodes.at(2)
 	if n.coldLayout != 0 || n.coldLayer != 0 || n.coldPaint != 0 {
 		t.Fatalf("expected 0 cold slabs for default-valued Box, got coldLayout=%d coldLayer=%d coldPaint=%d",
 			n.coldLayout, n.coldLayer, n.coldPaint)

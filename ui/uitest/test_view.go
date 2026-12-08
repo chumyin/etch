@@ -13,13 +13,13 @@ import (
 
 // TestViewOptions configures an isolated virtual-clock L2 test/benchmark harness.
 type TestViewOptions struct {
-	Width         int
-	Height        int
-	Scale         float64
-	RefreshHz     float64
-	Backend       string
-	Runtime       *engine.Runtime
-	Probe            *probe.Recorder
+	Width              int
+	Height             int
+	Scale              float64
+	RefreshHz          float64
+	Backend            string
+	Runtime            *engine.Runtime
+	Probe              *probe.Recorder
 	ReducedMotion      *bool
 	RespectTextScale   *bool
 	Context            context.Context
@@ -132,14 +132,14 @@ func (tv *TestView) AuditParity(maxDelta int) error {
 	dipW := max(int(float64(w)/sc+0.5), 1)
 	dipH := max(int(float64(hPx)/sc+0.5), 1)
 	fresh, err := NewTestView(tv.rootFn, TestViewOptions{
-		Width:            dipW,
-		Height:           dipH,
-		Scale:            sc,
-		RefreshHz:        tv.opts.RefreshHz,
-		Backend:          tv.backend,
-		ReducedMotion:    tv.opts.ReducedMotion,
-		RespectTextScale: tv.opts.RespectTextScale,
-		DisableTasks:     true,
+		Width:              dipW,
+		Height:             dipH,
+		Scale:              sc,
+		RefreshHz:          tv.opts.RefreshHz,
+		Backend:            tv.backend,
+		ReducedMotion:      tv.opts.ReducedMotion,
+		RespectTextScale:   tv.opts.RespectTextScale,
+		DisableTasks:       true,
 		DisableDiagnostics: true,
 	})
 	if err != nil {

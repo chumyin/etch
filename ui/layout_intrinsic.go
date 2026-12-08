@@ -16,7 +16,7 @@ func (v *View) measureNode(id NodeID, availW, availH float32, forceW, forceH, pa
 }
 
 func (v *View) measureNodeIndep(id NodeID, availW, availH float32, forceW, forceH, parentRTL bool) (w, h, baseline float32, indepW, indepH bool) {
-	n := &v.nodes[id]
+	n := v.nodes.at(int(id))
 	if n.isCollapsed() {
 		return 0, 0, 0, true, true
 	}
@@ -50,11 +50,11 @@ func (v *View) measureNodeIndep(id NodeID, availW, availH float32, forceW, force
 		cacheFlags |= memoRTL
 	}
 	if n.coldLayout != 0 {
-		cl := &v.coldLayouts[n.coldLayout]
+		cl := v.coldLayouts.at(int(n.coldLayout))
 		if cl.cacheGen == v.layoutGen {
 			modeMask := cacheFlags & (memoForceW | memoForceH | memoRTL)
 			if cl.measIdx != 0 {
-				mc := &v.coldMeasureCaches[cl.measIdx]
+				mc := v.coldMeasureCaches.at(int(cl.measIdx))
 				for si := range int(mc.cacheLen) {
 					sl := &mc.cache[si]
 					if (sl.flags&(memoForceW|memoForceH|memoRTL)) != modeMask || sl.flags&memoValid == 0 {
@@ -85,8 +85,8 @@ func (v *View) measureNodeIndep(id NodeID, availW, availH float32, forceW, force
 	maxW, maxH := float32(math.MaxFloat32), float32(math.MaxFloat32)
 	hasPctLimitW := false
 	hasPctLimitH := false
-	if n.coldLayout != 0 && v.coldLayouts[n.coldLayout].extraIdx != 0 {
-		ex := &v.coldLayoutExtras[v.coldLayouts[n.coldLayout].extraIdx]
+	if n.coldLayout != 0 && v.coldLayouts.at(int(n.coldLayout)).extraIdx != 0 {
+		ex := v.coldLayoutExtras.at(int(v.coldLayouts.at(int(n.coldLayout)).extraIdx))
 		hasPctLimitW = ex.minW.Kind == SizePercent || ex.maxW.Kind == SizePercent
 		hasPctLimitH = ex.minH.Kind == SizePercent || ex.maxH.Kind == SizePercent
 		minW, maxW, minH, maxH, aspect = v.sizeLimits(id, availW, availH)
@@ -124,7 +124,7 @@ func (v *View) measureNodeIndep(id NodeID, availW, availH float32, forceW, force
 		w, h = clampConstraintSize(w, h, minW, maxW, minH, maxH, aspect, wFixed, hFixed)
 		baseline = insets.Top + tBase
 
-		noWrap := n.coldText != 0 && v.textStyleEntry(&v.coldTexts[n.coldText]).opts.NoWrap
+		noWrap := n.coldText != 0 && v.textStyleEntry(v.coldTexts.at(int(n.coldText))).opts.NoWrap
 		if !wFixed && !noWrap && aspect == 0 {
 			if w < availW-0.5 && w < maxW-0.5 {
 				fitW = true
@@ -175,7 +175,7 @@ func (v *View) measureNodeIndep(id NodeID, availW, availH float32, forceW, force
 
 	var gap [2]float32
 	if n.coldLayout != 0 {
-		gap = v.coldLayouts[n.coldLayout].gap
+		gap = v.coldLayouts.at(int(n.coldLayout)).gap
 	}
 
 	innerAvailW := max(min(availW, maxW)-insets.Left-insets.Right, 0)
@@ -199,8 +199,8 @@ func (v *View) measureNodeIndep(id NodeID, availW, availH float32, forceW, force
 		lineCount := 0
 		allChildrenIndepW := true
 		allChildrenIndepH := true
-		for ch := n.firstChild; ch != 0; ch = v.nodes[ch].nextSibling {
-			if v.nodes[ch].isCollapsed() || v.isEffectiveFloat(ch) || v.isTransparentEmptyScope(ch) {
+		for ch := n.firstChild; ch != 0; ch = v.nodes.at(int(ch)).nextSibling {
+			if v.nodes.at(int(ch)).isCollapsed() || v.isEffectiveFloat(ch) || v.isTransparentEmptyScope(ch) {
 				continue
 			}
 			cw, chSz, cb, ciW, ciH := v.measureNodeIndep(ch, innerAvailW, innerAvailH, false, false, rtl)
@@ -280,8 +280,8 @@ func (v *View) measureNodeIndep(id NodeID, availW, availH float32, forceW, force
 		}
 
 	default:
-		if n.layoutFlags&layoutFlagCustom != 0 && n.coldLayout != 0 && v.coldLayouts[n.coldLayout].hookIdx != 0 {
-			if custom := v.nodeHooks[v.coldLayouts[n.coldLayout].hookIdx].custom; custom != nil {
+		if n.layoutFlags&layoutFlagCustom != 0 && n.coldLayout != 0 && v.coldLayouts.at(int(n.coldLayout)).hookIdx != 0 {
+			if custom := v.nodeHooks.at(int(v.coldLayouts.at(int(n.coldLayout)).hookIdx)).custom; custom != nil {
 				cw, ch, cb, _ := v.layoutCustom(id, custom, rtl, insets, innerAvailW, innerAvailH, w < 0, h < 0, true)
 				if w < 0 {
 					w = cw + insets.Left + insets.Right
@@ -303,8 +303,8 @@ func (v *View) measureNodeIndep(id NodeID, availW, availH float32, forceW, force
 		}
 		allChildrenIndepW := true
 		allChildrenIndepH := true
-		for ch := n.firstChild; ch != 0; ch = v.nodes[ch].nextSibling {
-			if v.nodes[ch].isCollapsed() || v.isEffectiveFloat(ch) || v.isTransparentEmptyScope(ch) {
+		for ch := n.firstChild; ch != 0; ch = v.nodes.at(int(ch)).nextSibling {
+			if v.nodes.at(int(ch)).isCollapsed() || v.isEffectiveFloat(ch) || v.isTransparentEmptyScope(ch) {
 				continue
 			}
 			cw, chSz, cb, ciW, ciH := v.measureNodeIndep(ch, innerAvailW, innerAvailH, false, false, rtl)
@@ -388,7 +388,7 @@ func (v *View) measureNodeIndep(id NodeID, availW, availH float32, forceW, force
 }
 
 func (v *View) intrinsicWidths(id NodeID, availH float32, parentRTL bool) (minW, maxW float32) {
-	n := &v.nodes[id]
+	n := v.nodes.at(int(id))
 	if n.isCollapsed() {
 		return 0, 0
 	}
@@ -404,10 +404,10 @@ func (v *View) intrinsicWidths(id NodeID, availH float32, parentRTL bool) (minW,
 	}
 
 	if n.kind == nodeText && n.coldText != 0 {
-		ct := &v.coldTexts[n.coldText]
+		ct := v.coldTexts.at(int(n.coldText))
 		if n.coldLayout != 0 && !ct.dirty && v.layoutGen != 0 {
-			if mIdx := v.coldLayouts[n.coldLayout].measIdx; mIdx != 0 {
-				mc := &v.coldMeasureCaches[mIdx]
+			if mIdx := v.coldLayouts.at(int(n.coldLayout)).measIdx; mIdx != 0 {
+				mc := v.coldMeasureCaches.at(int(mIdx))
 				if mc.intrGen == v.layoutGen {
 					return mc.intrMinW, mc.intrMaxW
 				}
@@ -434,8 +434,8 @@ func (v *View) intrinsicWidths(id NodeID, availH float32, parentRTL bool) (minW,
 }
 
 func (v *View) effectiveDir(id NodeID) Dir {
-	for cur := id; cur != 0 && int(cur) < len(v.nodes); cur = v.nodes[cur].parent {
-		if d := v.nodes[cur].dir(); d != DirAuto {
+	for cur := id; cur != 0 && int(cur) < v.nodes.len(); cur = v.nodes.at(int(cur)).parent {
+		if d := v.nodes.at(int(cur)).dir(); d != DirAuto {
 			return d
 		}
 	}
@@ -514,11 +514,11 @@ func (v *View) measureTextNode(id NodeID, maxW float32) (w, h float32) {
 }
 
 func (v *View) measureTextNodeBase(id NodeID, maxW float32, rtl bool) (w, h, baseline float32) {
-	n := &v.nodes[id]
+	n := v.nodes.at(int(id))
 	if n.coldText == 0 {
 		return 0, 0, 0
 	}
-	ct := &v.coldTexts[n.coldText]
+	ct := v.coldTexts.at(int(n.coldText))
 	noWrap := v.textStyleEntry(ct).opts.NoWrap
 	if ct.hasMeas && ct.lastMeasRTL == rtl &&
 		(noWrap || ct.lastMeasAvailW == maxW || (ct.lastMeasAvailW > 0 && ct.lastMeasSingleLine && maxW >= ct.lastMeasW)) {

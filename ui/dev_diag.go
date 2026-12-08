@@ -85,7 +85,7 @@ func (dv DevView) AuditLayout() ctl.AuditLayoutResult {
 	res := ctl.AuditLayoutResult{
 		Issues: []ctl.LayoutIssue{},
 	}
-	if v == nil || v.detached.Load() || v.rootNode == 0 || int(v.rootNode) >= len(v.nodes) || !v.nodes[v.rootNode].isAlive() {
+	if v == nil || v.detached.Load() || v.rootNode == 0 || int(v.rootNode) >= v.nodes.len() || !v.nodes.at(int(v.rootNode)).isAlive() {
 		return res
 	}
 	var vp geom.RectF
@@ -98,14 +98,14 @@ func (dv DevView) AuditLayout() ctl.AuditLayoutResult {
 }
 
 func (v *View) auditLayoutDFS(id NodeID, vp geom.RectF, clipStack []devClipAncestor, res *ctl.AuditLayoutResult) {
-	if id == 0 || int(id) >= len(v.nodes) {
+	if id == 0 || int(id) >= v.nodes.len() {
 		return
 	}
-	n := &v.nodes[id]
+	n := v.nodes.at(int(id))
 	if !n.isAlive() {
 		return
 	}
-	if (n.coldLayout != 0 && v.coldLayouts[n.coldLayout].layoutState&coldLayoutDeferred != 0) ||
+	if (n.coldLayout != 0 && v.coldLayouts.at(int(n.coldLayout)).layoutState&coldLayoutDeferred != 0) ||
 		(int(id) < len(v.deferredSubtreeIdx) && v.deferredSubtreeIdx[id] != 0) {
 		// Offscreen deferred subtrees have not been laid out yet;
 		// descending into them emits false zero_size warnings.
@@ -192,10 +192,10 @@ func (v *View) auditLayoutDFS(id NodeID, vp geom.RectF, clipStack []devClipAnces
 	if v.dev != nil && v.dev.onLayoutTracks != nil {
 		if tr, ok := v.dev.onLayoutTracks[id]; ok && tr.streak >= 3 {
 			res.Issues = append(res.Issues, ctl.LayoutIssue{
-				Kind:     "layout_oscillation",
-				NodeID:   uint64(id),
-				TestID:   testID,
-				Label:    label,
+				Kind:   "layout_oscillation",
+				NodeID: uint64(id),
+				TestID: testID,
+				Label:  label,
 				Detail: fmt.Sprintf("OnLayout fired across %d consecutive layout frames", tr.streak),
 				Bounds: toCtlRect(b),
 			})
@@ -205,11 +205,11 @@ func (v *View) auditLayoutDFS(id NodeID, vp geom.RectF, clipStack []devClipAnces
 	nextClip := clipStack
 	if vis {
 		isScroll := n.layoutFlags&layoutFlagScroll != 0
-		isClip := isScroll || (n.coldLayer != 0 && v.coldLayers[n.coldLayer].clip != ClipNone)
+		isClip := isScroll || (n.coldLayer != 0 && v.coldLayers.at(int(n.coldLayer)).clip != ClipNone)
 		if isClip {
 			var axes ScrollAxes
-			if isScroll && n.coldLayout != 0 && v.coldLayouts[n.coldLayout].scrollIdx != 0 {
-				axes = v.coldScrolls[v.coldLayouts[n.coldLayout].scrollIdx].axes
+			if isScroll && n.coldLayout != 0 && v.coldLayouts.at(int(n.coldLayout)).scrollIdx != 0 {
+				axes = v.coldScrolls[v.coldLayouts.at(int(n.coldLayout)).scrollIdx].axes
 			}
 			nextClip = append(clipStack, devClipAncestor{
 				id:         id,
@@ -219,7 +219,7 @@ func (v *View) auditLayoutDFS(id NodeID, vp geom.RectF, clipStack []devClipAnces
 		}
 	}
 
-	for ch := n.firstChild; ch != 0; ch = v.nodes[ch].nextSibling {
+	for ch := n.firstChild; ch != 0; ch = v.nodes.at(int(ch)).nextSibling {
 		v.auditLayoutDFS(ch, vp, nextClip, res)
 	}
 }
@@ -242,18 +242,18 @@ func (v *View) trackDevOnLayoutOscillation() {
 	}
 	motionActive := v.surf != nil && v.surf.Motion() != nil && v.surf.Motion().ActiveCount() > 0
 	for _, id := range v.onLayoutNodes {
-		if id == 0 || int(id) >= len(v.nodes) || !v.nodes[id].isAlive() {
+		if id == 0 || int(id) >= v.nodes.len() || !v.nodes.at(int(id)).isAlive() {
 			continue
 		}
-		clIdx := v.nodes[id].coldLayout
-		if clIdx == 0 || int(clIdx) >= len(v.coldLayouts) {
+		clIdx := v.nodes.at(int(id)).coldLayout
+		if clIdx == 0 || int(clIdx) >= v.coldLayouts.len() {
 			continue
 		}
-		hkIdx := v.coldLayouts[clIdx].hookIdx
-		if hkIdx == 0 || int(hkIdx) >= len(v.nodeHooks) {
+		hkIdx := v.coldLayouts.at(int(clIdx)).hookIdx
+		if hkIdx == 0 || int(hkIdx) >= v.nodeHooks.len() {
 			continue
 		}
-		hk := &v.nodeHooks[hkIdx]
+		hk := v.nodeHooks.at(int(hkIdx))
 		if hk.onLayout == nil || !hk.firedOnce {
 			continue
 		}
@@ -316,8 +316,8 @@ func (dv DevView) AuditIdle() ctl.AuditIdleResult {
 		res.ActiveMotions = mot.ActiveCount()
 		pendingSettles = mot.PendingSettleCount()
 
-		for scID := 1; scID < len(v.scopes); scID++ {
-			ss := &v.scopes[scID]
+		for scID := 1; scID < v.scopes.len(); scID++ {
+			ss := v.scopes.at(int(scID))
 			if !ss.alive {
 				continue
 			}
@@ -347,12 +347,12 @@ func (dv DevView) AuditIdle() ctl.AuditIdleResult {
 			}
 		}
 
-		for i := 1; i < len(v.nodes); i++ {
-			n := &v.nodes[i]
+		for i := 1; i < v.nodes.len(); i++ {
+			n := v.nodes.at(int(i))
 			if !n.isAlive() || n.coldLayout == 0 {
 				continue
 			}
-			cl := &v.coldLayouts[n.coldLayout]
+			cl := v.coldLayouts.at(int(n.coldLayout))
 			if cl.scrollIdx != 0 && int(cl.scrollIdx) < len(v.coldScrolls) {
 				cs := &v.coldScrolls[cl.scrollIdx]
 				if cs.trackX.IsValid() && mot.IsActive(cs.trackX) {
@@ -500,7 +500,7 @@ func (dv DevView) SetNodeOverride(patch ctl.NodeOverridePatch) (ctl.NodeOverride
 	if id == 0 && patch.TestID != "" {
 		id = v.findNodeByTestID(patch.TestID)
 	}
-	if id == 0 || int(id) >= len(v.nodes) || !v.nodes[id].isAlive() {
+	if id == 0 || int(id) >= v.nodes.len() || !v.nodes.at(int(id)).isAlive() {
 		return ctl.NodeOverrideResult{}, fmt.Errorf("node %d not found or not alive", patch.NodeID)
 	}
 	patch.NodeID = uint64(id)
@@ -564,8 +564,8 @@ func (dv DevView) ClearNodeOverride(nodeID uint64) (ctl.NodeOverrideResult, erro
 }
 
 func (v *View) findNodeByTestID(testID string) NodeID {
-	for i := 1; i < len(v.nodes); i++ {
-		if !v.nodes[i].isAlive() {
+	for i := 1; i < v.nodes.len(); i++ {
+		if !v.nodes.at(int(i)).isAlive() {
 			continue
 		}
 		if tid, _ := v.devNodeAccessMeta(NodeID(i)); tid == testID {
@@ -576,7 +576,7 @@ func (v *View) findNodeByTestID(testID string) NodeID {
 }
 
 func (v *View) captureNodeOrig(id NodeID) devNodeOrig {
-	n := &v.nodes[id]
+	n := v.nodes.at(int(id))
 	orig := devNodeOrig{
 		sizeW:         n.sizeAt(0),
 		sizeH:         n.sizeAt(1),
@@ -591,19 +591,19 @@ func (v *View) captureNodeOrig(id NodeID) devNodeOrig {
 		hadColdPaint:  n.coldPaint != 0,
 	}
 	if n.coldLayout != 0 {
-		cl := &v.coldLayouts[n.coldLayout]
+		cl := v.coldLayouts.at(int(n.coldLayout))
 		orig.pad = cl.pad
 		orig.gap = cl.gap
 	}
 	if n.coldPaint != 0 {
-		cp := &v.coldPaints[n.coldPaint]
+		cp := v.coldPaints.at(int(n.coldPaint))
 		orig.bgHandle = cp.bgHandle
 		orig.hadBgRes = cp.bgRes != 0
 		orig.radii = cp.radii
 		orig.hadCorners = cp.flags&paintFlagCorners != 0
 	}
 	if n.coldLayer != 0 {
-		clay := &v.coldLayers[n.coldLayer]
+		clay := v.coldLayers.at(int(n.coldLayer))
 		orig.opacity = clay.opacity
 		orig.op = clay.op
 	}
@@ -611,10 +611,10 @@ func (v *View) captureNodeOrig(id NodeID) devNodeOrig {
 }
 
 func (v *View) applySingleNodeOverride(id NodeID, ov *devNodeOverride) {
-	if id == 0 || int(id) >= len(v.nodes) || !v.nodes[id].isAlive() {
+	if id == 0 || int(id) >= v.nodes.len() || !v.nodes.at(int(id)).isAlive() {
 		return
 	}
-	n := &v.nodes[id]
+	n := v.nodes.at(int(id))
 	p := ov.patch
 	if p.W != nil {
 		n.setSizeAt(0, Px(max(*p.W, 0)))
@@ -636,7 +636,7 @@ func (v *View) applySingleNodeOverride(id NodeID, ov *devNodeOverride) {
 			n.flags |= nodeFlagHasBg
 			n.bgRGBA = col.PackRGBA8()
 			if n.coldPaint != 0 {
-				cp := &v.coldPaints[n.coldPaint]
+				cp := v.coldPaints.at(int(n.coldPaint))
 				cp.bgHandle = 0
 				if cp.bgRes != 0 {
 					v.freeColorBind(&cp.bgRes)
@@ -647,7 +647,7 @@ func (v *View) applySingleNodeOverride(id NodeID, ov *devNodeOverride) {
 	if p.Radius != nil {
 		n.radius = max(*p.Radius, 0)
 		if n.coldPaint != 0 {
-			v.coldPaints[n.coldPaint].flags &^= paintFlagCorners
+			v.coldPaints.at(int(n.coldPaint)).flags &^= paintFlagCorners
 		}
 	}
 	if p.Opacity != nil {
@@ -666,10 +666,10 @@ func (v *View) applySingleNodeOverride(id NodeID, ov *devNodeOverride) {
 }
 
 func (v *View) restoreNodeOrig(id NodeID, ov *devNodeOverride) {
-	if id == 0 || int(id) >= len(v.nodes) || !v.nodes[id].isAlive() {
+	if id == 0 || int(id) >= v.nodes.len() || !v.nodes.at(int(id)).isAlive() {
 		return
 	}
-	n := &v.nodes[id]
+	n := v.nodes.at(int(id))
 	orig := ov.orig
 	p := ov.patch
 	if p.W != nil {
@@ -679,7 +679,7 @@ func (v *View) restoreNodeOrig(id NodeID, ov *devNodeOverride) {
 		n.setSizeAt(1, orig.sizeH)
 	}
 	if (p.Pad != nil || p.Gap != nil) && n.coldLayout != 0 {
-		cl := &v.coldLayouts[n.coldLayout]
+		cl := v.coldLayouts.at(int(n.coldLayout))
 		if p.Pad != nil {
 			cl.pad = orig.pad
 		}
@@ -695,7 +695,7 @@ func (v *View) restoreNodeOrig(id NodeID, ov *devNodeOverride) {
 		}
 		n.bgRGBA = orig.bgRGBA
 		if n.coldPaint != 0 {
-			v.coldPaints[n.coldPaint].bgHandle = orig.bgHandle
+			v.coldPaints.at(int(n.coldPaint)).bgHandle = orig.bgHandle
 		}
 		if orig.hadBgRes && n.scope != 0 && v.surf != nil {
 			v.surf.MarkScopeDirty(uint32(n.scope))
@@ -704,7 +704,7 @@ func (v *View) restoreNodeOrig(id NodeID, ov *devNodeOverride) {
 	if p.Radius != nil {
 		n.radius = orig.radius
 		if n.coldPaint != 0 {
-			cp := &v.coldPaints[n.coldPaint]
+			cp := v.coldPaints.at(int(n.coldPaint))
 			cp.radii = orig.radii
 			if orig.hadCorners {
 				cp.flags |= paintFlagCorners
@@ -714,7 +714,7 @@ func (v *View) restoreNodeOrig(id NodeID, ov *devNodeOverride) {
 		}
 	}
 	if p.Opacity != nil && n.coldLayer != 0 {
-		clay := &v.coldLayers[n.coldLayer]
+		clay := v.coldLayers.at(int(n.coldLayer))
 		clay.opacity = orig.opacity
 		clay.op = orig.op
 		if orig.op.handle != 0 && n.scope != 0 && v.surf != nil {
@@ -727,7 +727,7 @@ func (v *View) restoreNodeOrig(id NodeID, ov *devNodeOverride) {
 }
 
 func (v *View) markOverrideDirty(id NodeID, p ctl.NodeOverridePatch) {
-	if id == 0 || int(id) >= len(v.nodes) || !v.nodes[id].isAlive() {
+	if id == 0 || int(id) >= v.nodes.len() || !v.nodes.at(int(id)).isAlive() {
 		return
 	}
 	affectsLayout := p.W != nil || p.H != nil || p.Pad != nil || p.Gap != nil || p.Hidden != nil
@@ -751,11 +751,11 @@ func (v *View) reapplyDevOverridesPostLayout() {
 	}
 	needRelayout := false
 	for id, ov := range d.overrides {
-		if id == 0 || int(id) >= len(v.nodes) || !v.nodes[id].isAlive() {
+		if id == 0 || int(id) >= v.nodes.len() || !v.nodes.at(int(id)).isAlive() {
 			delete(d.overrides, id)
 			continue
 		}
-		n := &v.nodes[id]
+		n := v.nodes.at(int(id))
 		if n.dirty&nodeDirtyBuild != 0 && ov.lastBuildFrameSeq != v.frameSeq {
 			ov.orig = v.captureNodeOrig(id)
 			ov.lastBuildFrameSeq = v.frameSeq
@@ -779,11 +779,11 @@ func (v *View) applyDevCommitOverrides() {
 		return
 	}
 	for id, ov := range d.overrides {
-		if id == 0 || int(id) >= len(v.nodes) || !v.nodes[id].isAlive() {
+		if id == 0 || int(id) >= v.nodes.len() || !v.nodes.at(int(id)).isAlive() {
 			delete(d.overrides, id)
 			continue
 		}
-		n := &v.nodes[id]
+		n := v.nodes.at(int(id))
 		if n.dirty&nodeDirtyBuild != 0 && ov.lastBuildFrameSeq != v.frameSeq {
 			ov.orig = v.captureNodeOrig(id)
 			ov.lastBuildFrameSeq = v.frameSeq
@@ -845,7 +845,7 @@ func (v *View) buildNodeOverrideResultLocked() ctl.NodeOverrideResult {
 	}
 	active := make([]ctl.NodeOverridePatch, 0, len(d.overrides))
 	for id, ov := range d.overrides {
-		if id == 0 || int(id) >= len(v.nodes) || !v.nodes[id].isAlive() {
+		if id == 0 || int(id) >= v.nodes.len() || !v.nodes.at(int(id)).isAlive() {
 			delete(d.overrides, id)
 			continue
 		}
@@ -971,7 +971,7 @@ func (v *View) handleCtlNode(args []string, rawArgs string) (any, error) {
 		}
 		return v.runOnViewThread(func() (any, error) {
 			nid := NodeID(id)
-			if int(nid) >= len(v.nodes) || !v.nodes[nid].isAlive() {
+			if int(nid) >= v.nodes.len() || !v.nodes.at(int(nid)).isAlive() {
 				return nil, fmt.Errorf("node %d not found", id)
 			}
 			return v.buildDevNodeInfo(nid), nil

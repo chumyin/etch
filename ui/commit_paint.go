@@ -14,7 +14,7 @@ func (n *hotNode) hasVisualPaint() bool {
 
 func (v *View) nodeRadii(n *hotNode) [4]float32 {
 	if n.coldPaint != 0 {
-		cp := &v.coldPaints[n.coldPaint]
+		cp := v.coldPaints.at(int(n.coldPaint))
 		if cp.flags&paintFlagCorners != 0 {
 			return cp.radii
 		}
@@ -430,7 +430,7 @@ func (v *View) nodeHasBackdropEffect(n *hotNode) bool {
 	if n.coldPaint == 0 {
 		return false
 	}
-	cp := &v.coldPaints[n.coldPaint]
+	cp := v.coldPaints.at(int(n.coldPaint))
 	if cp.blurIdx != 0 {
 		bl := v.coldBlurs[cp.blurIdx].blur
 		if bl.Backdrop && bl.Radius > 0 {
@@ -451,11 +451,11 @@ func (v *View) appendNodeBackdropPrimitives(id NodeID, layer scene.LayerID, x, y
 	if w <= 0 || h <= 0 {
 		return
 	}
-	n := &v.nodes[id]
+	n := v.nodes.at(int(id))
 	if n.coldPaint == 0 {
 		return
 	}
-	cp := &v.coldPaints[n.coldPaint]
+	cp := v.coldPaints.at(int(n.coldPaint))
 	radii := v.nodeRadii(n)
 	corner := cp.cornerStyle()
 	var bl *Blur
@@ -589,13 +589,13 @@ func (v *View) appendNodeBackdropPrimitives(id NodeID, layer scene.LayerID, x, y
 }
 
 func (v *View) appendNodePrimitives(id NodeID, layer scene.LayerID, x, y float32, skipOuterShadow, skipBackdrop bool) {
-	n := &v.nodes[id]
+	n := v.nodes.at(int(id))
 	sx, sy, sw, sh := v.snapRectDIP(x, y, n.rect[2], n.rect[3])
 	v.appendNodePrimitivesBox(id, layer, sx, sy, sw, sh, skipOuterShadow, skipBackdrop)
 }
 
 func (v *View) appendNodePrimitivesBox(id NodeID, layer scene.LayerID, x, y, w, h float32, skipOuterShadow, skipBackdrop bool) {
-	n := &v.nodes[id]
+	n := v.nodes.at(int(id))
 	if w <= 0 || h <= 0 {
 		return
 	}
@@ -606,10 +606,10 @@ func (v *View) appendNodePrimitivesBox(id NodeID, layer scene.LayerID, x, y, w, 
 	var shadowHeadIdx uint32
 	var cb *coldBorder
 	if n.coldPaint != 0 {
-		cp = &v.coldPaints[n.coldPaint]
+		cp = v.coldPaints.at(int(n.coldPaint))
 		shadowHeadIdx = cp.shadowIdx
 		if cp.borderIdx != 0 {
-			cb = &v.coldBorders[cp.borderIdx]
+			cb = v.coldBorders.at(int(cp.borderIdx))
 		}
 	}
 
@@ -625,7 +625,7 @@ func (v *View) appendNodePrimitivesBox(id NodeID, layer scene.LayerID, x, y, w, 
 	if shadowHeadIdx != 0 {
 		anyShadowActive := false
 		for sIdx := shadowHeadIdx; sIdx != 0; {
-			cs := &v.coldShadows[sIdx]
+			cs := v.coldShadows.at(int(sIdx))
 			if !cs.shadow.active() {
 				if cs.colorRes != 0 {
 					v.freeColorBind(&cs.colorRes)
@@ -636,9 +636,9 @@ func (v *View) appendNodePrimitivesBox(id NodeID, layer scene.LayerID, x, y, w, 
 			sIdx = cs.next
 		}
 		if !anyShadowActive {
-			if next := v.coldShadows[shadowHeadIdx].next; next != 0 {
+			if next := v.coldShadows.at(int(shadowHeadIdx)).next; next != 0 {
 				v.freeColdShadowChain(next)
-				v.coldShadows[shadowHeadIdx].next = 0
+				v.coldShadows.at(int(shadowHeadIdx)).next = 0
 			}
 			shadowHeadIdx = 0
 		}
@@ -647,7 +647,7 @@ func (v *View) appendNodePrimitivesBox(id NodeID, layer scene.LayerID, x, y, w, 
 	// 1. Outer shadows (drawn in order before backdrop blur and fill, unless already placed outside clip layer).
 	if !skipOuterShadow && shadowHeadIdx != 0 {
 		for sIdx := shadowHeadIdx; sIdx != 0; {
-			cs := &v.coldShadows[sIdx]
+			cs := v.coldShadows.at(int(sIdx))
 			if cs.shadow.active() && !cs.shadow.Inset {
 				v.appendOuterShadowPrimitive(cs, radii, corner, layer, x, y, w, h, wasBuilt)
 			}
@@ -864,7 +864,7 @@ func (v *View) appendNodePrimitivesBox(id NodeID, layer scene.LayerID, x, y, w, 
 
 	// 4. Inset shadows (drawn in order after fill/border).
 	for sIdx := shadowHeadIdx; sIdx != 0; {
-		cs := &v.coldShadows[sIdx]
+		cs := v.coldShadows.at(int(sIdx))
 		if cs.shadow.active() && cs.shadow.Inset {
 			sp, spRGBA, isLit := v.materializeColorSlot(&cs.colorRes, cs.shadow.Color, wasBuilt)
 			if !isLit && sp == 0 {

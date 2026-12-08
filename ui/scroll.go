@@ -414,10 +414,10 @@ func syncScrollAxisExprs(tbl *binding.Table, enabled bool, track motion.TrackID,
 }
 
 func (v *View) cleanupScrollLayer(clIdx uint32) {
-	if clIdx == 0 || int(clIdx) >= len(v.coldLayouts) {
+	if clIdx == 0 || int(clIdx) >= v.coldLayouts.len() {
 		return
 	}
-	cl := &v.coldLayouts[clIdx]
+	cl := v.coldLayouts.at(int(clIdx))
 	if cl.scrollIdx == 0 {
 		return
 	}
@@ -464,8 +464,8 @@ func (v *View) freeColdScroll(cl *coldLayout) {
 			}
 		}
 	}
-	if cl.hookIdx != 0 && int(cl.hookIdx) < len(v.nodeHooks) {
-		hk := &v.nodeHooks[cl.hookIdx]
+	if cl.hookIdx != 0 && int(cl.hookIdx) < v.nodeHooks.len() {
+		hk := v.nodeHooks.at(int(cl.hookIdx))
 		if hk.scrollState != nil {
 			hk.scrollState.detach(v)
 			hk.scrollState = nil
@@ -484,11 +484,11 @@ func (v *View) freeColdScroll(cl *coldLayout) {
 }
 
 func (v *View) pruneDroppedScroll(id NodeID) {
-	n := &v.nodes[id]
+	n := v.nodes.at(int(id))
 	if n.layoutFlags&layoutFlagScroll != 0 || n.coldLayout == 0 {
 		return
 	}
-	cl := &v.coldLayouts[n.coldLayout]
+	cl := v.coldLayouts.at(int(n.coldLayout))
 	if cl.scrollIdx == 0 {
 		return
 	}
@@ -511,7 +511,7 @@ func floatSlicesEqual(a, b []float32) bool {
 }
 
 func (v *View) attachScrollFacet(id NodeID, st *ScrollState, opts ScrollOpts) {
-	n := &v.nodes[id]
+	n := v.nodes.at(int(id))
 	axes := opts.Axes
 	if axes == ScrollNone {
 		axes = ScrollVertical
@@ -599,11 +599,11 @@ func (v *View) attachScrollFacet(id NodeID, st *ScrollState, opts ScrollOpts) {
 }
 
 func (v *View) syncScrollLayoutState(id NodeID, contentW, contentH, vpW, vpH float32) {
-	n := &v.nodes[id]
+	n := v.nodes.at(int(id))
 	if n.coldLayout == 0 {
 		return
 	}
-	cl := &v.coldLayouts[n.coldLayout]
+	cl := v.coldLayouts.at(int(n.coldLayout))
 	if cl.scrollIdx == 0 {
 		return
 	}
@@ -623,7 +623,7 @@ func (v *View) syncScrollLayoutState(id NodeID, contentW, contentH, vpW, vpH flo
 	var st *ScrollState
 	var snapX, snapY []float32
 	if cl.hookIdx != 0 {
-		hk := &v.nodeHooks[cl.hookIdx]
+		hk := v.nodeHooks.at(int(cl.hookIdx))
 		st = hk.scrollState
 		snapX = hk.snapPointsX
 		snapY = hk.snapPointsY
@@ -724,7 +724,7 @@ func (v *View) syncScrollLayoutState(id NodeID, contentW, contentH, vpW, vpH flo
 }
 
 func (v *View) syncScrollContentLayer(id NodeID, parentLayer scene.LayerID, clIdx uint32) scene.LayerID {
-	cl := &v.coldLayouts[clIdx]
+	cl := v.coldLayouts.at(int(clIdx))
 	cs := &v.coldScrolls[cl.scrollIdx]
 	sc := v.surf.Scene()
 	tbl := v.surf.Bindings()
@@ -767,28 +767,28 @@ func (v *View) dispatchScrollOffsetHooks() {
 	}
 	v.scrollOffsetScratch = v.scrollOffsetScratch[:0]
 	for _, id := range v.scrollOffsetNodes {
-		if id != 0 && int(id) < len(v.nodes) {
-			n := &v.nodes[id]
+		if id != 0 && int(id) < v.nodes.len() {
+			n := v.nodes.at(int(id))
 			if n.isAlive() && n.layoutFlags&layoutFlagScroll != 0 && n.coldLayout != 0 {
-				if hkIdx := v.coldLayouts[n.coldLayout].hookIdx; hkIdx != 0 && v.nodeHooks[hkIdx].onScrollOffset != nil {
+				if hkIdx := v.coldLayouts.at(int(n.coldLayout)).hookIdx; hkIdx != 0 && v.nodeHooks.at(int(hkIdx)).onScrollOffset != nil {
 					v.scrollOffsetScratch = append(v.scrollOffsetScratch, id)
 				}
 			}
 		}
 	}
 	for _, id := range v.scrollOffsetScratch {
-		if int(id) >= len(v.nodes) || !v.nodes[id].isAlive() {
+		if int(id) >= v.nodes.len() || !v.nodes.at(int(id)).isAlive() {
 			continue
 		}
-		clIdx := v.nodes[id].coldLayout
-		if clIdx == 0 || int(clIdx) >= len(v.coldLayouts) {
+		clIdx := v.nodes.at(int(id)).coldLayout
+		if clIdx == 0 || int(clIdx) >= v.coldLayouts.len() {
 			continue
 		}
-		hkIdx := v.coldLayouts[clIdx].hookIdx
-		if hkIdx == 0 || int(hkIdx) >= len(v.nodeHooks) {
+		hkIdx := v.coldLayouts.at(int(clIdx)).hookIdx
+		if hkIdx == 0 || int(hkIdx) >= v.nodeHooks.len() {
 			continue
 		}
-		hk := &v.nodeHooks[hkIdx]
+		hk := v.nodeHooks.at(int(hkIdx))
 		fn := hk.onScrollOffset
 		if fn == nil {
 			continue
@@ -811,14 +811,14 @@ func (v *View) nodeScrollOffset(id NodeID) (sx, sy float32) {
 }
 
 func (v *View) nodeScrollOffsetLocked(id NodeID) (sx, sy float32) {
-	if id == 0 || int(id) >= len(v.nodes) {
+	if id == 0 || int(id) >= v.nodes.len() {
 		return 0, 0
 	}
-	n := &v.nodes[id]
+	n := v.nodes.at(int(id))
 	if n.layoutFlags&layoutFlagScroll == 0 || n.coldLayout == 0 {
 		return 0, 0
 	}
-	scIdx := v.coldLayouts[n.coldLayout].scrollIdx
+	scIdx := v.coldLayouts.at(int(n.coldLayout)).scrollIdx
 	if scIdx == 0 || v.surf == nil {
 		return 0, 0
 	}
@@ -877,7 +877,7 @@ func (v *View) execScrollIntoView(key NodeKey, opts ScrollIntoOpts) {
 }
 
 func (v *View) execScrollIntoViewID(tid NodeID, opts ScrollIntoOpts) {
-	if tid == 0 || int(tid) >= len(v.nodes) || !v.nodes[tid].isAlive() || v.surf == nil {
+	if tid == 0 || int(tid) >= v.nodes.len() || !v.nodes.at(int(tid)).isAlive() || v.surf == nil {
 		return
 	}
 	mot := v.surf.Motion()
@@ -886,14 +886,14 @@ func (v *View) execScrollIntoViewID(tid NodeID, opts ScrollIntoOpts) {
 	}
 	l1 := v.surf.LockL1()
 	defer v.surf.UnlockL1(l1)
-	tn := &v.nodes[tid]
+	tn := v.nodes.at(int(tid))
 	tx0 := -opts.Margin.Left
 	ty0 := -opts.Margin.Top
 	tx1 := tn.rect[2] + opts.Margin.Right
 	ty1 := tn.rect[3] + opts.Margin.Bottom
 
-	for cur := tid; cur != 0 && int(cur) < len(v.nodes); {
-		cn := &v.nodes[cur]
+	for cur := tid; cur != 0 && int(cur) < v.nodes.len(); {
+		cn := v.nodes.at(int(cur))
 		tx0 += cn.rect[0]
 		tx1 += cn.rect[0]
 		ty0 += cn.rect[1]
@@ -903,10 +903,10 @@ func (v *View) execScrollIntoViewID(tid NodeID, opts ScrollIntoOpts) {
 		if v.isPortalNode(cur) {
 			break
 		}
-		if p != 0 && int(p) < len(v.nodes) {
-			pn := &v.nodes[p]
-			if pn.layoutFlags&layoutFlagScroll != 0 && pn.coldLayout != 0 && v.coldLayouts[pn.coldLayout].scrollIdx != 0 {
-				cs := &v.coldScrolls[v.coldLayouts[pn.coldLayout].scrollIdx]
+		if p != 0 && int(p) < v.nodes.len() {
+			pn := v.nodes.at(int(p))
+			if pn.layoutFlags&layoutFlagScroll != 0 && pn.coldLayout != 0 && v.coldLayouts.at(int(pn.coldLayout)).scrollIdx != 0 {
+				cs := &v.coldScrolls[v.coldLayouts.at(int(pn.coldLayout)).scrollIdx]
 				sx, sy := v.nodeScrollOffsetLocked(p)
 				vpW, vpH := cs.viewportW, cs.viewportH
 				if cs.axes&ScrollHorizontal != 0 && cs.trackX.IsValid() && vpW > 0 {

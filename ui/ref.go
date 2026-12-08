@@ -53,10 +53,10 @@ func (r *Ref) nodeID() NodeID {
 	if id == 0 {
 		return 0
 	}
-	if int(id) >= len(v.nodes) || !v.nodes[id].isAlive() {
+	if int(id) >= v.nodes.len() || !v.nodes.at(int(id)).isAlive() {
 		return 0
 	}
-	if int(id) >= len(v.nodeGen) || v.nodeGen[id] != gen {
+	if int(id) >= v.nodeGen.len() || *v.nodeGen.at(int(id)) != gen {
 		return 0
 	}
 	return id
@@ -80,8 +80,8 @@ func (h Handle) Ref(r *Ref) Handle {
 	}
 	r.v.Store(v)
 	var gen uint32
-	if int(h.id) < len(v.nodeGen) {
-		gen = v.nodeGen[h.id]
+	if int(h.id) < v.nodeGen.len() {
+		gen = *v.nodeGen.at(int(h.id))
 	}
 	r.bound.Store(packRefBound(h.id, gen))
 	r.lastBindSeq = v.frameSeq
@@ -95,7 +95,7 @@ func (r *Ref) Key() NodeKey {
 		return 0
 	}
 	v := r.v.Load()
-	return v.nodes[id].key
+	return v.nodes.at(int(id)).key
 }
 
 // Focus moves keyboard focus to the node bound to r. Calling Focus during build

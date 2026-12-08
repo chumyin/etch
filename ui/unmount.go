@@ -11,7 +11,7 @@ func (v *View) freeColdBorder(cp *coldPaint) {
 		return
 	}
 	idx := cp.borderIdx
-	cb := &v.coldBorders[idx]
+	cb := v.coldBorders.at(int(idx))
 	v.freeBrushSlot(&cb.brushIdx)
 	v.freeColorBind(&cb.colorRes)
 	if cb.internedParam != 0 && v.surf != nil && v.surf.Scene() != nil {
@@ -27,7 +27,7 @@ func (v *View) freeColdBorder(cp *coldPaint) {
 
 func (v *View) freeColdShadowChain(idx uint32) {
 	for idx != 0 {
-		cs := &v.coldShadows[idx]
+		cs := v.coldShadows.at(int(idx))
 		next := cs.next
 		v.freeColorBind(&cs.colorRes)
 		if cs.shadowChunk != 0 && v.surf != nil && v.surf.Scene() != nil {
@@ -109,7 +109,7 @@ func (v *View) freeColdLayoutExtra(cl *coldLayout) {
 		return
 	}
 	idx := cl.extraIdx
-	v.coldLayoutExtras[idx] = coldLayoutExtra{}
+	*v.coldLayoutExtras.at(int(idx)) = coldLayoutExtra{}
 	v.freeLayoutExtras = append(v.freeLayoutExtras, idx)
 	cl.extraIdx = 0
 }
@@ -151,7 +151,7 @@ func (v *View) freeNodeHook(cl *coldLayout) {
 		return
 	}
 	idx := cl.hookIdx
-	hk := &v.nodeHooks[idx]
+	hk := v.nodeHooks.at(int(idx))
 	if hk.onLayout != nil {
 		removeNodeIDFromSlice(&v.onLayoutNodes, hk.node)
 	}
@@ -176,7 +176,7 @@ func (v *View) freeNodeHook(cl *coldLayout) {
 }
 
 func (v *View) freeSubtree(id NodeID) {
-	if id == 0 || int(id) >= len(v.nodes) || !v.nodes[id].isAlive() {
+	if id == 0 || int(id) >= v.nodes.len() || !v.nodes.at(int(id)).isAlive() {
 		return
 	}
 	batch := v.beginUnmountHitBatch()
@@ -196,20 +196,20 @@ func (v *View) freeSubtree(id NodeID) {
 }
 
 func (v *View) freeSubtreeRec(id NodeID) {
-	if id == 0 || int(id) >= len(v.nodes) || !v.nodes[id].isAlive() {
+	if id == 0 || int(id) >= v.nodes.len() || !v.nodes.at(int(id)).isAlive() {
 		return
 	}
-	if sc := v.nodes[id].ownedScope; sc != 0 && int(sc) < len(v.scopes) {
-		v.scopes[sc].unmounting = true
+	if sc := v.nodes.at(int(id)).ownedScope; sc != 0 && int(sc) < v.scopes.len() {
+		v.scopes.at(int(sc)).unmounting = true
 	}
-	for ch := v.nodes[id].firstChild; ch != 0; {
-		nxt := v.nodes[ch].nextSibling
+	for ch := v.nodes.at(int(id)).firstChild; ch != 0; {
+		nxt := v.nodes.at(int(ch)).nextSibling
 		v.freeSubtreeRec(ch)
 		ch = nxt
 	}
-	n := &v.nodes[id]
+	n := v.nodes.at(int(id))
 
-	if (uint64(n.ownedScope)|uint64(n.chunk)|uint64(n.coldText)|uint64(n.coldPaint)|uint64(n.coldLayer)|uint64(n.coldLayout)|uint64(n.layer)) != 0 {
+	if (uint64(n.ownedScope) | uint64(n.chunk) | uint64(n.coldText) | uint64(n.coldPaint) | uint64(n.coldLayer) | uint64(n.coldLayout) | uint64(n.layer)) != 0 {
 		if n.ownedScope != 0 {
 			v.freeScope(n.ownedScope)
 			n.ownedScope = 0
@@ -232,7 +232,7 @@ func (v *View) freeSubtreeRec(id NodeID) {
 			if len(v.deferredSubtrees) > 0 {
 				v.removeDeferredSubtree(id)
 			}
-			cl := &v.coldLayouts[n.coldLayout]
+			cl := v.coldLayouts.at(int(n.coldLayout))
 			if cl.transIdx|cl.measIdx|cl.extraIdx|cl.gridIdx|cl.anchorIdx|cl.scrollIdx|cl.stickyIdx|cl.hookIdx|cl.flowIdx != 0 {
 				if cl.scrollIdx != 0 && v.coldScrolls[cl.scrollIdx].hitSynced {
 					v.removeNodeHitRegion(id)
@@ -258,12 +258,12 @@ func (v *View) freeSubtreeRec(id NodeID) {
 		}
 	}
 	v.delChunkMemo(id)
-	if int(id) < len(v.nodeGen) {
-		gen := v.nodeGen[id] + 1
+	if int(id) < v.nodeGen.len() {
+		gen := *v.nodeGen.at(int(id)) + 1
 		if gen == 0 {
 			gen = 1
 		}
-		v.nodeGen[id] = gen
+		*v.nodeGen.at(int(id)) = gen
 	}
 
 	if n.zOrder < 0 && n.parent != 0 {
@@ -284,10 +284,10 @@ func (v *View) freeSubtreeRec(id NodeID) {
 }
 
 func (v *View) freeScope(scID ScopeID) {
-	if scID == 0 || int(scID) >= len(v.scopes) || !v.scopes[scID].alive {
+	if scID == 0 || int(scID) >= v.scopes.len() || !v.scopes.at(int(scID)).alive {
 		return
 	}
-	ss := &v.scopes[scID]
+	ss := v.scopes.at(int(scID))
 	for _, sub := range ss.unsubs {
 		if sub.unsub != nil {
 			sub.unsub(v, scID)
@@ -314,8 +314,8 @@ func (v *View) freeScope(scID ScopeID) {
 			}
 		}
 	}
-	if ss.forBox != nil && ss.parent != 0 && int(ss.parent) < len(v.scopes) {
-		parent := &v.scopes[ss.parent]
+	if ss.forBox != nil && ss.parent != 0 && int(ss.parent) < v.scopes.len() {
+		parent := v.scopes.at(int(ss.parent))
 		if parent.alive && !parent.unmounting && len(parent.forBoxFree) < 4096 {
 			if cb, ok := ss.forBox.(forBoxClearer); ok {
 				cb.clearItem()
@@ -461,7 +461,7 @@ func (v *View) freeColdStatePaint(id NodeID, cp *coldPaint) {
 		return
 	}
 	idx := cp.stateIdx
-	csp := &v.coldStatePaints[idx]
+	csp := v.coldStatePaints.at(int(idx))
 	if csp.extraIdx != 0 {
 		eIdx := csp.extraIdx
 		cse := &v.coldStateExtras[eIdx]
@@ -482,7 +482,7 @@ func (v *View) freeColdStatePaint(id NodeID, cp *coldPaint) {
 
 func (v *View) freeColdPaint(id NodeID, n *hotNode) {
 	idx := n.coldPaint
-	cp := &v.coldPaints[idx]
+	cp := v.coldPaints.at(int(idx))
 	v.freeBrushSlot(&cp.brushIdx)
 	v.freeColorBind(&cp.bgRes)
 	v.freeColdBorder(cp)
@@ -508,7 +508,7 @@ func (v *View) freeColdPaint(id NodeID, n *hotNode) {
 
 func (v *View) freeColdLayer(n *hotNode) {
 	idx := n.coldLayer
-	cl := &v.coldLayers[idx]
+	cl := v.coldLayers.at(int(idx))
 	v.freeColdLayerBindingsOnly(cl)
 	if cl.effectIdx != 0 {
 		v.freeCustomEffectSlot(&cl.effectIdx)
@@ -530,7 +530,7 @@ func (v *View) freeColdLayer(n *hotNode) {
 
 func (v *View) freeColdText(n *hotNode) {
 	idx := n.coldText
-	ct := &v.coldTexts[idx]
+	ct := v.coldTexts.at(int(idx))
 	if ex := v.coldTextExtraOf(ct); ex != nil {
 		if ex.inWindowList {
 			v.removeWindowedText(idx)
@@ -566,7 +566,7 @@ func (v *View) freeColdText(n *hotNode) {
 }
 
 func (v *View) resetNodePaintOnReuse(id NodeID) {
-	n := &v.nodes[id]
+	n := v.nodes.at(int(id))
 	n.bgRGBA = 0
 	n.radius = 0
 	n.flags &^= nodeFlagHasBg | nodeFlagExplicitPos | nodeFlagHidden | nodeFlagCollapsed | nodeFlagFloat | nodeFlagRelayoutBound
@@ -576,7 +576,7 @@ func (v *View) resetNodePaintOnReuse(id NodeID) {
 	n.layoutFlags = 0
 	v.setNodeZOrder(id, 0)
 	if n.coldPaint != 0 {
-		cp := &v.coldPaints[n.coldPaint]
+		cp := v.coldPaints.at(int(n.coldPaint))
 		cp.bgHandle = 0
 		if cp.brushIdx != 0 {
 			v.brushSlots[cp.brushIdx].active = false
@@ -584,7 +584,7 @@ func (v *View) resetNodePaintOnReuse(id NodeID) {
 		cp.radii = [4]float32{}
 		cp.flags = 0
 		if cp.borderIdx != 0 {
-			cb := &v.coldBorders[cp.borderIdx]
+			cb := v.coldBorders.at(int(cp.borderIdx))
 			cb.border = borderSpec{}
 			if cb.brushIdx != 0 {
 				v.brushSlots[cb.brushIdx].active = false
@@ -592,7 +592,7 @@ func (v *View) resetNodePaintOnReuse(id NodeID) {
 		}
 		if cp.shadowIdx != 0 {
 			for sIdx := cp.shadowIdx; sIdx != 0; {
-				cs := &v.coldShadows[sIdx]
+				cs := v.coldShadows.at(int(sIdx))
 				cs.shadow = Shadow{}
 				sIdx = cs.next
 			}
@@ -612,7 +612,7 @@ func (v *View) resetNodePaintOnReuse(id NodeID) {
 		}
 		v.clearEffectWatch(id, false)
 		if cp.stateIdx != 0 {
-			csp := &v.coldStatePaints[cp.stateIdx]
+			csp := v.coldStatePaints.at(int(cp.stateIdx))
 			csp.bgRGBA = [4]uint32{}
 			csp.fgRGBA = [4]uint32{}
 			csp.opacity = [4]float32{}
@@ -628,7 +628,7 @@ func (v *View) resetNodePaintOnReuse(id NodeID) {
 	}
 	if n.coldLayer != 0 {
 		v.clearEffectWatch(id, true)
-		cl := &v.coldLayers[n.coldLayer]
+		cl := v.coldLayers.at(int(n.coldLayer))
 		cl.clip = ClipNone
 		cl.blend = scene.BlendNormal
 		cl.exportID = 0
@@ -653,7 +653,7 @@ func (v *View) resetNodePaintOnReuse(id NodeID) {
 	}
 	if n.coldLayout != 0 {
 		v.removeDeferredSubtree(id)
-		cl := &v.coldLayouts[n.coldLayout]
+		cl := v.coldLayouts.at(int(n.coldLayout))
 		cl.pad = Edge{}
 		cl.gap = [2]float32{}
 		cl.posX = 0
@@ -661,13 +661,13 @@ func (v *View) resetNodePaintOnReuse(id NodeID) {
 		cl.baseline = 0
 		cl.cacheGen = 0
 		if cl.measIdx != 0 {
-			mc := &v.coldMeasureCaches[cl.measIdx]
+			mc := v.coldMeasureCaches.at(int(cl.measIdx))
 			mc.intrGen = 0
 			mc.cacheLen = 0
 			mc.cacheNext = 0
 		}
 		if cl.extraIdx != 0 {
-			v.coldLayoutExtras[cl.extraIdx] = coldLayoutExtra{}
+			*v.coldLayoutExtras.at(int(cl.extraIdx)) = coldLayoutExtra{}
 		}
 		if cl.gridIdx != 0 {
 			g := &v.coldGrids[cl.gridIdx]
@@ -688,7 +688,7 @@ func (v *View) resetNodePaintOnReuse(id NodeID) {
 			v.resetColdTransitionOnReuse(cl.transIdx)
 		}
 		if cl.hookIdx != 0 {
-			hk := &v.nodeHooks[cl.hookIdx]
+			hk := v.nodeHooks.at(int(cl.hookIdx))
 			hk.custom = nil
 			if hk.onLayout != nil {
 				hk.onLayout = nil
@@ -716,7 +716,7 @@ func (v *View) resetNodePaintOnReuse(id NodeID) {
 		}
 	}
 	if n.coldText != 0 {
-		ct := &v.coldTexts[n.coldText]
+		ct := v.coldTexts.at(int(n.coldText))
 		changedOpts := v.setColdTextOpts(n, ct, TextOpts{})
 		if ct.color != (Color{}) || changedOpts {
 			ct.color = Color{}

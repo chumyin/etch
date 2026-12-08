@@ -48,15 +48,15 @@ func (v *View) gridTemplates(g *coldGrid, isRow bool) []Track {
 func (v *View) gridCellPlacement(ch NodeID) (colStart, rowStart, colSpan, rowSpan uint16) {
 	colSpan = 1
 	rowSpan = 1
-	clIdx := v.nodes[ch].coldLayout
+	clIdx := v.nodes.at(int(ch)).coldLayout
 	if clIdx == 0 {
 		return 0, 0, 1, 1
 	}
-	exIdx := v.coldLayouts[clIdx].extraIdx
+	exIdx := v.coldLayouts.at(int(clIdx)).extraIdx
 	if exIdx == 0 {
 		return 0, 0, 1, 1
 	}
-	ex := &v.coldLayoutExtras[exIdx]
+	ex := v.coldLayoutExtras.at(int(exIdx))
 	if ex.gridColSpan > 1 {
 		colSpan = ex.gridColSpan
 	}
@@ -377,9 +377,9 @@ func (v *View) buildGridPlacement(parent NodeID, g *coldGrid) (itemBase, numCols
 		}
 	}
 
-	n := &v.nodes[parent]
-	for ch := n.firstChild; ch != 0; ch = v.nodes[ch].nextSibling {
-		cn := &v.nodes[ch]
+	n := v.nodes.at(int(parent))
+	for ch := n.firstChild; ch != 0; ch = v.nodes.at(int(ch)).nextSibling {
+		cn := v.nodes.at(int(ch))
 		if cn.isCollapsed() || v.isTransparentEmptyScope(ch) || v.isEffectiveFloat(ch) {
 			continue
 		}
@@ -567,11 +567,11 @@ func (v *View) measureGrid(parent NodeID, rtl bool, insets Edge, innerW, innerH 
 }
 
 func (v *View) solveGrid(parent NodeID, rtl bool, insets Edge, innerW, innerH float32, hugW, hugH, measureOnly bool) (usedW, usedH, outBaseline float32, hasFloat bool) {
-	n := &v.nodes[parent]
+	n := v.nodes.at(int(parent))
 	var g *coldGrid
 	var colGap, rowGap float32
 	if n.coldLayout != 0 {
-		cl := &v.coldLayouts[n.coldLayout]
+		cl := v.coldLayouts.at(int(n.coldLayout))
 		colGap = cl.gap[0]
 		rowGap = cl.gap[1]
 		if cl.gridIdx != 0 {
@@ -588,8 +588,8 @@ func (v *View) solveGrid(parent NodeID, rtl bool, insets Edge, innerW, innerH fl
 	}
 
 	// Collapse hidden children with SizeCollapsed and track whether floats exist.
-	for ch := n.firstChild; ch != 0; ch = v.nodes[ch].nextSibling {
-		cn := &v.nodes[ch]
+	for ch := n.firstChild; ch != 0; ch = v.nodes.at(int(ch)).nextSibling {
+		cn := v.nodes.at(int(ch))
 		if !measureOnly && (cn.isCollapsed() || v.isTransparentEmptyScope(ch)) {
 			v.layoutNodeAt(ch, 0, 0, 0, 0, true, true, true, rtl)
 		} else if v.isEffectiveFloat(ch) {
@@ -649,7 +649,7 @@ func (v *View) solveGrid(parent NodeID, rtl bool, insets Edge, innerW, innerH fl
 		trCol := v.gridTrackScratch[trackBase+int(it.col)]
 		if it.colSpan == 1 && trCol.kind != TrackKindFixed && (hugW || trCol.kind != TrackKindFr) {
 			minW, maxW := v.intrinsicWidths(it.id, innerH, rtl)
-			szW := v.nodes[it.id].sizeAt(0)
+			szW := v.nodes.at(int(it.id)).sizeAt(0)
 			if szW.Kind == SizePercent && !hugW {
 				pw := resolveAxis(szW, innerW, false)
 				minW, maxW = pw, pw
@@ -747,7 +747,7 @@ func (v *View) solveGrid(parent NodeID, rtl bool, insets Edge, innerW, innerH fl
 			}
 			spanW += cols[c].size
 		}
-		cn := &v.nodes[it.id]
+		cn := v.nodes.at(int(it.id))
 		prevRect := cn.rect
 		szW := v.effectiveAxis(it.id, 0)
 		szH := v.effectiveAxis(it.id, 1)
@@ -775,7 +775,7 @@ func (v *View) solveGrid(parent NodeID, rtl bool, insets Edge, innerW, innerH fl
 				forceRowH = fillH
 			}
 			v.layoutNodeAt(it.id, 0, 0, spanW, rowHAvail, fillW, forceRowH, false, rtl)
-			cr := v.nodes[it.id].rect
+			cr := v.nodes.at(int(it.id)).rect
 			cw, chSz = cr[2], cr[3]
 			cBase = v.nodeBaseline(it.id)
 			if cBase <= 0 {
@@ -818,7 +818,7 @@ func (v *View) solveGrid(parent NodeID, rtl bool, insets Edge, innerW, innerH fl
 			}
 			chSz := it.prevH
 			if !measureOnly {
-				chSz = v.nodes[it.id].rect[3]
+				chSz = v.nodes.at(int(it.id)).rect[3]
 			}
 			distributeSpanDeficit(rows, int(it.row), span, rowGap, chSz, false)
 		}
@@ -832,7 +832,7 @@ func (v *View) solveGrid(parent NodeID, rtl bool, insets Edge, innerW, innerH fl
 	for i := range numItems {
 		it := v.gridItemScratch[itemBase+i]
 		if it.row == 0 {
-			cn := &v.nodes[it.id]
+			cn := v.nodes.at(int(it.id))
 			ca := crossAl
 			if sa, ok := cn.alignSelf(); ok {
 				ca = sa
@@ -842,7 +842,7 @@ func (v *View) solveGrid(parent NodeID, rtl bool, insets Edge, innerW, innerH fl
 				if it.baseline > maxAscent {
 					maxAscent = it.baseline
 				}
-				chSz := v.nodes[it.id].rect[3]
+				chSz := v.nodes.at(int(it.id)).rect[3]
 				if measureOnly {
 					chSz = it.prevH
 				}
@@ -900,7 +900,7 @@ func (v *View) solveGrid(parent NodeID, rtl bool, insets Edge, innerW, innerH fl
 			spanH += rows[r].size
 		}
 
-		cn := &v.nodes[it.id]
+		cn := v.nodes.at(int(it.id))
 		axH := mainAl
 		axV := crossAl
 		if sa, ok := cn.alignSelf(); ok {
@@ -923,7 +923,7 @@ func (v *View) solveGrid(parent NodeID, rtl bool, insets Edge, innerW, innerH fl
 		needReW := (szW.Kind == SizeFill || (axH == AlignStretch && szW.Kind == SizeAuto)) && cn.rect[2] != spanW
 		if needReH || needReW {
 			v.layoutNodeAt(it.id, cellX, cellY, spanW, spanH, szW.Kind == SizeFill || (axH == AlignStretch && szW.Kind == SizeAuto), szH.Kind == SizeFill || (axV == AlignStretch && szH.Kind == SizeAuto), false, rtl)
-			cn = &v.nodes[it.id]
+			cn = v.nodes.at(int(it.id))
 		}
 
 		offX := float32(0)

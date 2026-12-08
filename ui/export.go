@@ -6,7 +6,7 @@ package ui
 func (h Handle) ExportTexture(id uint16, offscreenOnly ...bool) Handle {
 	if h.id != 0 && h.c != nil && h.c.v != nil && id != 0 {
 		v := h.c.v
-		cl := v.allocColdLayer(&v.nodes[h.id])
+		cl := v.allocColdLayer(v.nodes.at(int(h.id)))
 		cl.exportID = id
 		cl.exportOnly = len(offscreenOnly) > 0 && offscreenOnly[0]
 		v.markNodeDirty(h.id, nodeDirtyCommit)

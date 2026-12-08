@@ -40,7 +40,7 @@ func TestTextStyleInterningDeduplicationAndInvalidation(t *testing.T) {
 	defer tv.Close()
 	tv.StepFrame(0)
 
-	if got := len(tv.View.coldTextExtras); got != 1 {
+	if got := tv.View.coldTextExtras.len(); got != 1 {
 		t.Fatalf("expected 0 coldTextExtras allocated for static text leaves (len=%d, want 1 sentinel)", got)
 	}
 
@@ -97,13 +97,13 @@ func TestTextLayoutCommitParamsParityAndCacheReuse(t *testing.T) {
 	}
 
 	var seenLeft, seenTrunc, seenRight bool
-	for idx := range tv.View.nodes {
+	for idx := range tv.View.nodes.len() {
 		id := NodeID(idx)
-		n := &tv.View.nodes[id]
+		n := tv.View.nodes.at(int(id))
 		if !n.isAlive() || n.coldText == 0 {
 			continue
 		}
-		ct := &tv.View.coldTexts[n.coldText]
+		ct := tv.View.coldTexts.at(int(n.coldText))
 		if ct.block == nil {
 			t.Fatalf("node %d (%q) missing materialized text block", id, ct.str)
 		}
@@ -310,9 +310,9 @@ func TestBuildForSharedBuilderReactiveAndReorder(t *testing.T) {
 	if rootBuilds != 1 || itemBuilds[1] != 1 || itemBuilds[2] != 2 || itemBuilds[3] != 1 {
 		t.Fatalf("after item2 State update builds unexpected: root=%d items=%+v", rootBuilds, itemBuilds)
 	}
-	colID := tv.View.nodes[tv.View.rootNode].firstChild
-	item2ID := tv.View.nodes[tv.View.nodes[colID].firstChild].nextSibling
-	if nid := tv.View.nodes[item2ID].firstChild; nid == 0 || tv.View.coldTexts[tv.View.nodes[nid].coldText].str != "beta:42" {
+	colID := tv.View.nodes.at(int(tv.View.rootNode)).firstChild
+	item2ID := tv.View.nodes.at(int(tv.View.nodes.at(int(colID)).firstChild)).nextSibling
+	if nid := tv.View.nodes.at(int(item2ID)).firstChild; nid == 0 || tv.View.coldTexts.at(int(tv.View.nodes.at(int(nid)).coldText)).str != "beta:42" {
 		t.Fatalf("item2 label text did not update via forRun: nid=%d", nid)
 	}
 
@@ -384,7 +384,7 @@ func TestHandleFontFeatures(t *testing.T) {
 		if id == 0 {
 			t.Fatalf("node %v not found", lblKey)
 		}
-		ct := tv.View.allocColdText(&tv.View.nodes[id])
+		ct := tv.View.allocColdText(tv.View.nodes.at(int(id)))
 		if got := tv.View.textStyleEntry(ct).style.Features; got != want {
 			t.Fatalf("text style Features = %q, want %q", got, want)
 		}
@@ -434,15 +434,15 @@ func TestPlainTextStyleFastInternAndForRebuildNoSlabGrow(t *testing.T) {
 	tv.StepFrame(0)
 
 	// Reorder/rebuild with <= items must NOT grow nodes/scopes slabs.
-	nodeCap0 := cap(tv.View.nodes)
-	scopeCap0 := cap(tv.View.scopes)
+	nodeCap0 := tv.View.nodes.cap()
+	scopeCap0 := tv.View.scopes.cap()
 	rev.Set(1)
 	tv.StepFrame(8 * time.Millisecond)
 	rev.Set(2)
 	tv.StepFrame(8 * time.Millisecond)
-	if cap(tv.View.nodes) != nodeCap0 || cap(tv.View.scopes) != scopeCap0 {
+	if tv.View.nodes.cap() != nodeCap0 || tv.View.scopes.cap() != scopeCap0 {
 		t.Fatalf("For rebuild grew slabs: nodes %d->%d, scopes %d->%d",
-			nodeCap0, cap(tv.View.nodes), scopeCap0, cap(tv.View.scopes))
+			nodeCap0, tv.View.nodes.cap(), scopeCap0, tv.View.scopes.cap())
 	}
 
 	// Verify plain internTextStyle hits consistently for identical parameters and 2-way cache works.
@@ -465,7 +465,7 @@ func TestPlainTextStyleFastInternAndForRebuildNoSlabGrow(t *testing.T) {
 	tv.StepFrame(8 * time.Millisecond)
 
 	// Unmounting the For scope cleanly must NOT grow parent.forBoxFree.
-	if parentSS := &tv.View.scopes[1]; len(parentSS.forBoxFree) > 64 {
+	if parentSS := tv.View.scopes.at(1); len(parentSS.forBoxFree) > 64 {
 		t.Fatalf("unexpected unbounded parent forBoxFree len=%d", len(parentSS.forBoxFree))
 	}
 }

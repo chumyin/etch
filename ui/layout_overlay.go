@@ -3,8 +3,8 @@ package ui
 import "fmt"
 
 func (v *View) layoutFloats(parent NodeID, parentW, parentH float32, rtl bool) {
-	mainAl := v.nodes[parent].mainAlign()
-	crossAl := v.nodes[parent].crossAlign()
+	mainAl := v.nodes.at(int(parent)).mainAlign()
+	crossAl := v.nodes.at(int(parent)).crossAlign()
 
 	vpW, vpH := v.lastLayoutW, v.lastLayoutH
 	if vpW <= 0 {
@@ -14,13 +14,13 @@ func (v *View) layoutFloats(parent NodeID, parentW, parentH float32, rtl bool) {
 		vpH = parentH
 	}
 
-	for ch := v.nodes[parent].firstChild; ch != 0; ch = v.nodes[ch].nextSibling {
-		cn := &v.nodes[ch]
+	for ch := v.nodes.at(int(parent)).firstChild; ch != 0; ch = v.nodes.at(int(ch)).nextSibling {
+		cn := v.nodes.at(int(ch))
 		if !cn.isFloat() {
 			if cn.kind == nodeScope && !cn.isCollapsed() && v.isEffectiveFloat(ch) {
 				prevRect := cn.rect
 				v.layoutNodeAt(ch, 0, 0, parentW, parentH, true, true, false, rtl)
-				cn = &v.nodes[ch]
+				cn = v.nodes.at(int(ch))
 				if cn.rect != prevRect {
 					v.markNodeDirty(ch, nodeDirtyCommit)
 				}
@@ -33,7 +33,7 @@ func (v *View) layoutFloats(parent NodeID, parentW, parentH float32, rtl bool) {
 		}
 
 		clIdx := cn.coldLayout
-		if clIdx != 0 && v.coldLayouts[clIdx].anchorIdx != 0 {
+		if clIdx != 0 && v.coldLayouts.at(int(clIdx)).anchorIdx != 0 {
 			// Anchor-positioned float measures against viewport bounds; resolveAnchors places it.
 			prevX, prevY := cn.rect[0], cn.rect[1]
 			v.layoutNodeAt(ch, prevX, prevY, vpW, vpH, false, false, false, rtl)
@@ -43,8 +43,8 @@ func (v *View) layoutFloats(parent NodeID, parentW, parentH float32, rtl bool) {
 		var hasT, hasR, hasB, hasL bool
 		var inT, inR, inB, inL float32
 		if clIdx != 0 {
-			if exIdx := v.coldLayouts[clIdx].extraIdx; exIdx != 0 {
-				ex := &v.coldLayoutExtras[exIdx]
+			if exIdx := v.coldLayouts.at(int(clIdx)).extraIdx; exIdx != 0 {
+				ex := v.coldLayoutExtras.at(int(exIdx))
 				hasT = ex.flags&extraFlagInsetTop != 0
 				hasR = ex.flags&extraFlagInsetRight != 0
 				hasB = ex.flags&extraFlagInsetBottom != 0
@@ -76,7 +76,7 @@ func (v *View) layoutFloats(parent NodeID, parentW, parentH float32, rtl bool) {
 
 		prevRect := cn.rect
 		v.layoutNodeAt(ch, 0, 0, availW, availH, stretchW, stretchH, false, rtl)
-		cn = &v.nodes[ch]
+		cn = v.nodes.at(int(ch))
 		cw, chSz := cn.rect[2], cn.rect[3]
 
 		var fx, fy float32
@@ -85,7 +85,7 @@ func (v *View) layoutFloats(parent NodeID, parentW, parentH float32, rtl bool) {
 		} else if hasR {
 			fx = offX + boxW - inR - cw
 		} else if cn.flags&nodeFlagExplicitPos != 0 && cn.coldLayout != 0 {
-			fx = v.coldLayouts[cn.coldLayout].posX
+			fx = v.coldLayouts.at(int(cn.coldLayout)).posX
 		} else {
 			axH := mainAl
 			if sa, ok := cn.alignSelf(); ok {
@@ -112,7 +112,7 @@ func (v *View) layoutFloats(parent NodeID, parentW, parentH float32, rtl bool) {
 		} else if hasB {
 			fy = offY + boxH - inB - chSz
 		} else if cn.flags&nodeFlagExplicitPos != 0 && cn.coldLayout != 0 {
-			fy = v.coldLayouts[cn.coldLayout].posY
+			fy = v.coldLayouts.at(int(cn.coldLayout)).posY
 		} else {
 			axV := crossAl
 			if sa, ok := cn.alignSelf(); ok {
@@ -202,10 +202,10 @@ func oppositeAnchorSide(side AnchorSide) AnchorSide {
 }
 
 func (v *View) nodeWorldOrigin(id NodeID) (wx, wy float32) {
-	for cur := id; cur != 0 && int(cur) < len(v.nodes); cur = v.nodes[cur].parent {
-		wx += v.nodes[cur].rect[0]
-		wy += v.nodes[cur].rect[1]
-		if p := v.nodes[cur].parent; p != 0 && !v.isPortalNode(cur) && v.nodes[p].layoutFlags&layoutFlagScroll != 0 {
+	for cur := id; cur != 0 && int(cur) < v.nodes.len(); cur = v.nodes.at(int(cur)).parent {
+		wx += v.nodes.at(int(cur)).rect[0]
+		wy += v.nodes.at(int(cur)).rect[1]
+		if p := v.nodes.at(int(cur)).parent; p != 0 && !v.isPortalNode(cur) && v.nodes.at(int(p)).layoutFlags&layoutFlagScroll != 0 {
 			sx, sy := v.nodeScrollOffset(p)
 			wx -= sx
 			wy -= sy
@@ -228,11 +228,11 @@ func (v *View) resolveAnchors(vpW, vpH float32) {
 	for i := 1; i < len(v.coldAnchors); i++ {
 		anc := &v.coldAnchors[i]
 		aid := anc.node
-		if aid == 0 || int(aid) >= len(v.nodes) || !v.nodes[aid].isAlive() || v.nodes[aid].isCollapsed() {
+		if aid == 0 || int(aid) >= v.nodes.len() || !v.nodes.at(int(aid)).isAlive() || v.nodes.at(int(aid)).isCollapsed() {
 			continue
 		}
 		tid := v.resolveAnchorTargetID(i)
-		if tid == 0 || int(tid) >= len(v.nodes) || !v.nodes[tid].isAlive() {
+		if tid == 0 || int(tid) >= v.nodes.len() || !v.nodes.at(int(tid)).isAlive() {
 			if v.dev != nil {
 				var targetRef *Ref
 				if i < len(v.coldAnchorRefs) {
@@ -255,8 +255,8 @@ func (v *View) resolveAnchors(vpW, vpH float32) {
 					aid, 0, v.nodeCallsite(aid))
 				continue
 			}
-			if tcl := v.nodes[tid].coldLayout; tcl != 0 {
-				if ta := v.coldLayouts[tcl].anchorIdx; ta != 0 && int(ta) < len(v.coldAnchors) {
+			if tcl := v.nodes.at(int(tid)).coldLayout; tcl != 0 {
+				if ta := v.coldLayouts.at(int(tcl)).anchorIdx; ta != 0 && int(ta) < len(v.coldAnchors) {
 					if v.resolveAnchorTargetID(int(ta)) == aid {
 						lo, hi := min(aid, tid), max(aid, tid)
 						v.emitDevWarning("anchor_cycle", "warning",
@@ -271,11 +271,11 @@ func (v *View) resolveAnchors(vpW, vpH float32) {
 		}
 
 		tx, ty := v.nodeWorldOrigin(tid)
-		tw, th := v.nodes[tid].rect[2], v.nodes[tid].rect[3]
-		aw, ah := v.nodes[aid].rect[2], v.nodes[aid].rect[3]
+		tw, th := v.nodes.at(int(tid)).rect[2], v.nodes.at(int(tid)).rect[3]
+		aw, ah := v.nodes.at(int(aid)).rect[2], v.nodes.at(int(aid)).rect[3]
 
 		rtl := v.effectiveDir(aid) == DirRTL
-		if !rtl && v.nodes[aid].dir() == DirAuto && v.isPortalNode(aid) {
+		if !rtl && v.nodes.at(int(aid)).dir() == DirAuto && v.isPortalNode(aid) {
 			rtl = v.effectiveDir(tid) == DirRTL
 		}
 		wx, wy := computeAnchorWorldPos(anc.side, anc.align, tx, ty, tw, th, aw, ah, anc.offset, anc.crossOffset, rtl)
@@ -298,12 +298,12 @@ func (v *View) resolveAnchors(vpW, vpH float32) {
 		}
 
 		var px0, py0 float32
-		if p := v.nodes[aid].parent; p != 0 {
+		if p := v.nodes.at(int(aid)).parent; p != 0 {
 			px0, py0 = v.nodeWorldOrigin(p)
 		}
 		nx := wx - px0
 		ny := wy - py0
-		an := &v.nodes[aid]
+		an := v.nodes.at(int(aid))
 		if an.rect[0] != nx || an.rect[1] != ny {
 			an.rect[0] = nx
 			an.rect[1] = ny

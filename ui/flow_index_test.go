@@ -118,7 +118,7 @@ func TestFlowIndexHugCardsWithShadowTwoWayEviction(t *testing.T) {
 	if len(tv.View.flowContainers) != 1 {
 		t.Fatalf("expected 1 flowContainer, got %d", len(tv.View.flowContainers))
 	}
-	fi := &tv.View.flowIndices[tv.View.coldLayouts[tv.View.nodes[tv.View.flowContainers[0]].coldLayout].flowIdx]
+	fi := &tv.View.flowIndices[tv.View.coldLayouts.at(int(tv.View.nodes.at(int(tv.View.flowContainers[0])).coldLayout)).flowIdx]
 	if fi.inkPad <= 0 {
 		t.Fatalf("expected positive inkPad for shadow cards, got %v", fi.inkPad)
 	}
@@ -435,7 +435,7 @@ func TestFlowIndexTextBlockPoolRecyclingAndBlockerIsolation(t *testing.T) {
 	if len(tv.View.flowContainers) != 1 {
 		t.Fatalf("expected 1 flowContainer, got %d", len(tv.View.flowContainers))
 	}
-	fi := &tv.View.flowIndices[tv.View.coldLayouts[tv.View.nodes[tv.View.flowContainers[0]].coldLayout].flowIdx]
+	fi := &tv.View.flowIndices[tv.View.coldLayouts.at(int(tv.View.nodes.at(int(tv.View.flowContainers[0])).coldLayout)).flowIdx]
 	for _, sp := range fi.spans {
 		if tv.View.hasDeferBlockerSubtree(sp.id) {
 			t.Fatalf("offscreen/list row %d unexpectedly flagged with deferBlockerBit", sp.id)

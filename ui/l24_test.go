@@ -372,8 +372,8 @@ func TestTransitionMasterClockLockstep50Cards(t *testing.T) {
 	sc := tv.Harness.Surface.Scene()
 	n0 := cardRef0.nodeID()
 	n49 := cardRef49.nodeID()
-	d0, _ := sc.Layers().Get(tv.View.nodes[n0].layer)
-	d49, _ := sc.Layers().Get(tv.View.nodes[n49].layer)
+	d0, _ := sc.Layers().Get(tv.View.nodes.at(int(n0)).layer)
+	d49, _ := sc.Layers().Get(tv.View.nodes.at(int(n49)).layer)
 	p0 := d0.Transform[4] / 10.0
 	p49 := d49.Transform[4] / float32(10+49*2)
 	if p0 <= 0.05 || p0 >= 0.99 || math.Abs(float64(p0-p49)) > 1e-4 {
@@ -384,7 +384,7 @@ func TestTransitionMasterClockLockstep50Cards(t *testing.T) {
 	if mot.ActiveCount() != 0 {
 		t.Fatalf("expected ActiveCount=0 after settle, got %d", mot.ActiveCount())
 	}
-	d49, _ = sc.Layers().Get(tv.View.nodes[n49].layer)
+	d49, _ = sc.Layers().Get(tv.View.nodes.at(int(n49)).layer)
 	if math.Abs(float64(d49.Transform[4]-108)) > 0.1 || math.Abs(float64(d49.Opacity-1.0)) > 0.01 {
 		t.Fatalf("card 49 settled transform=%v opacity=%v, want tx=108 op=1", d49.Transform[4], d49.Opacity)
 	}

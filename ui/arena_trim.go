@@ -29,15 +29,16 @@ func (v *View) TrimMemory(tier gpu.ResidencyTier) int {
 	reclaimed := 0
 
 	var r int
-	v.nodes, v.freeNodes, freeBits, r = trimTrailingFree(v.nodes, v.freeNodes, freeBits, 1, 64, aggressive)
+	v.freeNodes, freeBits, r = trimTrailingFreePaged(&v.nodes, v.freeNodes, freeBits, 1, 64, aggressive)
 	reclaimed += r
-	v.scopes, v.freeScopes, freeBits, r = trimTrailingFree(v.scopes, v.freeScopes, freeBits, 2, 16, aggressive)
+	reclaimed += v.nodeGen.trim(v.nodes.len(), 64, aggressive) * int(unsafe.Sizeof(uint32(0)))
+	v.freeScopes, freeBits, r = trimTrailingFreePaged(&v.scopes, v.freeScopes, freeBits, 2, 16, aggressive)
 	reclaimed += r
-	v.coldLayouts, v.freeLayouts, freeBits, r = trimTrailingFree(v.coldLayouts, v.freeLayouts, freeBits, 1, 16, aggressive)
+	v.freeLayouts, freeBits, r = trimTrailingFreePaged(&v.coldLayouts, v.freeLayouts, freeBits, 1, 16, aggressive)
 	reclaimed += r
-	v.coldMeasureCaches, v.freeMeasureCaches, freeBits, r = trimTrailingFree(v.coldMeasureCaches, v.freeMeasureCaches, freeBits, 1, 8, aggressive)
+	v.freeMeasureCaches, freeBits, r = trimTrailingFreePaged(&v.coldMeasureCaches, v.freeMeasureCaches, freeBits, 1, 8, aggressive)
 	reclaimed += r
-	v.coldLayoutExtras, v.freeLayoutExtras, freeBits, r = trimTrailingFree(v.coldLayoutExtras, v.freeLayoutExtras, freeBits, 1, 8, aggressive)
+	v.freeLayoutExtras, freeBits, r = trimTrailingFreePaged(&v.coldLayoutExtras, v.freeLayoutExtras, freeBits, 1, 8, aggressive)
 	reclaimed += r
 	v.coldGrids, v.freeGrids, freeBits, r = trimTrailingFree(v.coldGrids, v.freeGrids, freeBits, 1, 4, aggressive)
 	reclaimed += r
@@ -52,17 +53,17 @@ func (v *View) TrimMemory(tier gpu.ResidencyTier) int {
 	reclaimed += r
 	v.coldStickies, v.freeStickies, freeBits, r = trimTrailingFree(v.coldStickies, v.freeStickies, freeBits, 1, 4, aggressive)
 	reclaimed += r
-	v.coldPaints, v.freePaints, freeBits, r = trimTrailingFree(v.coldPaints, v.freePaints, freeBits, 1, 16, aggressive)
+	v.freePaints, freeBits, r = trimTrailingFreePaged(&v.coldPaints, v.freePaints, freeBits, 1, 16, aggressive)
 	reclaimed += r
 	v.brushSlots, v.freeBrushSlots, freeBits, r = trimTrailingFree(v.brushSlots, v.freeBrushSlots, freeBits, 1, 8, aggressive)
 	reclaimed += r
-	v.coldStatePaints, v.freeStatePaints, freeBits, r = trimTrailingFree(v.coldStatePaints, v.freeStatePaints, freeBits, 1, 8, aggressive)
+	v.freeStatePaints, freeBits, r = trimTrailingFreePaged(&v.coldStatePaints, v.freeStatePaints, freeBits, 1, 8, aggressive)
 	reclaimed += r
 	v.coldStateExtras, v.freeStateExtras, freeBits, r = trimTrailingFree(v.coldStateExtras, v.freeStateExtras, freeBits, 1, 4, aggressive)
 	reclaimed += r
-	v.coldBorders, v.freeBorders, freeBits, r = trimTrailingFree(v.coldBorders, v.freeBorders, freeBits, 1, 8, aggressive)
+	v.freeBorders, freeBits, r = trimTrailingFreePaged(&v.coldBorders, v.freeBorders, freeBits, 1, 8, aggressive)
 	reclaimed += r
-	v.coldShadows, v.freeShadows, freeBits, r = trimTrailingFree(v.coldShadows, v.freeShadows, freeBits, 1, 8, aggressive)
+	v.freeShadows, freeBits, r = trimTrailingFreePaged(&v.coldShadows, v.freeShadows, freeBits, 1, 8, aggressive)
 	reclaimed += r
 	v.coldBlurs, v.freeBlurs, freeBits, r = trimTrailingFree(v.coldBlurs, v.freeBlurs, freeBits, 1, 4, aggressive)
 	reclaimed += r
@@ -70,7 +71,7 @@ func (v *View) TrimMemory(tier gpu.ResidencyTier) int {
 	reclaimed += r
 	v.coldCustomEffects, v.freeCustomEffects, freeBits, r = trimTrailingFree(v.coldCustomEffects, v.freeCustomEffects, freeBits, 1, 4, aggressive)
 	reclaimed += r
-	v.coldLayers, v.freeLayers, freeBits, r = trimTrailingFree(v.coldLayers, v.freeLayers, freeBits, 1, 16, aggressive)
+	v.freeLayers, freeBits, r = trimTrailingFreePaged(&v.coldLayers, v.freeLayers, freeBits, 1, 16, aggressive)
 	reclaimed += r
 	v.coldLayerLinks, v.freeLayerLinks, freeBits, r = trimTrailingFree(v.coldLayerLinks, v.freeLayerLinks, freeBits, 1, 8, aggressive)
 	reclaimed += r
@@ -78,15 +79,15 @@ func (v *View) TrimMemory(tier gpu.ResidencyTier) int {
 	reclaimed += r
 	v.coldTransitions, v.freeTransitions, freeBits, r = trimTrailingFree(v.coldTransitions, v.freeTransitions, freeBits, 1, 8, aggressive)
 	reclaimed += r
-	v.coldTextExtras, v.freeTextExtras, freeBits, r = trimTrailingFree(v.coldTextExtras, v.freeTextExtras, freeBits, 1, 8, aggressive)
+	v.freeTextExtras, freeBits, r = trimTrailingFreePaged(&v.coldTextExtras, v.freeTextExtras, freeBits, 1, 8, aggressive)
 	reclaimed += r
-	v.nodeHooks, v.freeHooks, freeBits, r = trimTrailingFree(v.nodeHooks, v.freeHooks, freeBits, 1, 4, aggressive)
+	v.freeHooks, freeBits, r = trimTrailingFreePaged(&v.nodeHooks, v.freeHooks, freeBits, 1, 4, aggressive)
 	reclaimed += r
 	v.drawNodes, v.freeDraws, freeBits, r = trimTrailingFree(v.drawNodes, v.freeDraws, freeBits, 1, 2, aggressive)
 	reclaimed += r
 	v.rtAnchors, v.freeRtAnchors, freeBits, r = trimTrailingFree(v.rtAnchors, v.freeRtAnchors, freeBits, 1, 2, aggressive)
 	reclaimed += r
-	v.interacts, v.freeInteracts, freeBits, r = trimTrailingFree(v.interacts, v.freeInteracts, freeBits, 1, 8, aggressive)
+	v.freeInteracts, freeBits, r = trimTrailingFreePaged(&v.interacts, v.freeInteracts, freeBits, 1, 8, aggressive)
 	reclaimed += r
 	v.accessNodes, v.freeAccesses, freeBits, r = trimTrailingFree(v.accessNodes, v.freeAccesses, freeBits, 1, 4, aggressive)
 	reclaimed += r
@@ -102,17 +103,17 @@ func (v *View) TrimMemory(tier gpu.ResidencyTier) int {
 	reclaimed += r
 	v.colorBinds, v.freeColorBinds, freeBits, r = trimTrailingFree(v.colorBinds, v.freeColorBinds, freeBits, 1, 16, aggressive)
 	reclaimed += r
-	v.chunkMemos, v.freeChunkMemos, freeBits, r = trimTrailingFree(v.chunkMemos, v.freeChunkMemos, freeBits, 1, 16, aggressive)
+	v.freeChunkMemos, freeBits, r = trimTrailingFreePaged(&v.chunkMemos, v.freeChunkMemos, freeBits, 1, 16, aggressive)
 	reclaimed += r
 
 	v.pendingMu.Lock()
 	if len(v.pendingTxtSlots) == 0 {
-		v.coldTexts, v.freeTexts, freeBits, r = trimTrailingFree(v.coldTexts, v.freeTexts, freeBits, 1, 16, aggressive)
+		v.freeTexts, freeBits, r = trimTrailingFreePaged(&v.coldTexts, v.freeTexts, freeBits, 1, 16, aggressive)
 		reclaimed += r
-		if len(v.pendingTxtQueued) > len(v.coldTexts) {
-			v.pendingTxtQueued = v.pendingTxtQueued[:len(v.coldTexts)]
+		if len(v.pendingTxtQueued) > v.coldTexts.len() {
+			v.pendingTxtQueued = v.pendingTxtQueued[:v.coldTexts.len()]
 		}
-		v.pendingTxtQueued, r = trimBoolCap(v.pendingTxtQueued, max(len(v.coldTexts), 16), aggressive)
+		v.pendingTxtQueued, r = trimBoolCap(v.pendingTxtQueued, max(v.coldTexts.len(), 16), aggressive)
 		reclaimed += r
 	}
 	v.pendingMu.Unlock()
@@ -127,9 +128,9 @@ func (v *View) TrimMemory(tier gpu.ResidencyTier) int {
 	reclaimed += r
 	reclaimed += trimEmptyScratch(&v.flowLiveScratch, 64, aggressive)
 	reclaimed += trimEmptyScratch(&v.flowProtScratch, 16, aggressive)
-	v.hitSubtreeBits, r = trimHitBits(v.hitSubtreeBits, len(v.nodes), aggressive)
+	v.hitSubtreeBits, r = trimHitBits(v.hitSubtreeBits, v.nodes.len(), aggressive)
 	reclaimed += r
-	v.deferBlockerBits, r = trimHitBits(v.deferBlockerBits, len(v.nodes), aggressive)
+	v.deferBlockerBits, r = trimHitBits(v.deferBlockerBits, v.nodes.len(), aggressive)
 	reclaimed += r
 	if len(v.textBlockPool) > 0 {
 		for i, tb := range v.textBlockPool {
@@ -165,8 +166,8 @@ func (v *View) TrimMemory(tier gpu.ResidencyTier) int {
 			v.accessLiveGen = make(map[uint64]uint32)
 		}
 	}
-	for i := 1; i < len(v.scopes); i++ {
-		ss := &v.scopes[i]
+	for i := 1; i < v.scopes.len(); i++ {
+		ss := v.scopes.at(int(i))
 		if cap(ss.forBoxFree) > 0 {
 			reclaimed += cap(ss.forBoxFree) * int(unsafe.Sizeof(any(nil)))
 			clear(ss.forBoxFree)

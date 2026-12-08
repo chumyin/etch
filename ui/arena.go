@@ -20,10 +20,10 @@ func appendSlab[T any](s []T, elem T) []T {
 }
 
 func (v *View) markScopeDirtyFlag(scID ScopeID) {
-	if int(scID) >= len(v.scopes) || !v.scopes[scID].alive {
+	if int(scID) >= v.scopes.len() || !v.scopes.at(int(scID)).alive {
 		return
 	}
-	ss := &v.scopes[scID]
+	ss := v.scopes.at(int(scID))
 	if !ss.dirty {
 		ss.dirty = true
 		v.dirtyScopes = append(v.dirtyScopes, scID)
@@ -48,19 +48,19 @@ func (v *View) noteCommitDirty(id NodeID) {
 }
 
 func (v *View) markNodeDirty(id NodeID, bits uint8) {
-	if id == 0 || int(id) >= len(v.nodes) || !v.nodes[id].isAlive() {
+	if id == 0 || int(id) >= v.nodes.len() || !v.nodes.at(int(id)).isAlive() {
 		return
 	}
-	v.nodes[id].dirty |= bits
+	v.nodes.at(int(id)).dirty |= bits
 	if bits&nodeDirtyCommit != 0 {
 		v.noteCommitDirty(id)
 	}
-	stopLayout := v.nodes[id].isRelayoutBoundary() && bits&nodeDirtyBuild == 0
+	stopLayout := v.nodes.at(int(id)).isRelayoutBoundary() && bits&nodeDirtyBuild == 0
 	var prop uint8
 	if bits&nodeDirtyLayout != 0 {
 		if stopLayout {
-			if v.nodes[id].dirty&nodeDirtyBoundary == 0 {
-				v.nodes[id].dirty |= nodeDirtyBoundary
+			if v.nodes.at(int(id)).dirty&nodeDirtyBoundary == 0 {
+				v.nodes.at(int(id)).dirty |= nodeDirtyBoundary
 				v.dirtyBoundaries = append(v.dirtyBoundaries, id)
 			}
 		} else {
@@ -73,8 +73,8 @@ func (v *View) markNodeDirty(id NodeID, bits uint8) {
 	if prop == 0 {
 		return
 	}
-	for p := v.nodes[id].parent; p != 0 && int(p) < len(v.nodes); p = v.nodes[p].parent {
-		pn := &v.nodes[p]
+	for p := v.nodes.at(int(id)).parent; p != 0 && int(p) < v.nodes.len(); p = v.nodes.at(int(p)).parent {
+		pn := v.nodes.at(int(p))
 		if !pn.isAlive() || pn.dirty&prop == prop {
 			break
 		}
@@ -98,19 +98,19 @@ func (v *View) allocNode(scope ScopeID, key NodeKey, kind nodeKind) NodeID {
 		id = v.freeNodes[n-1]
 		v.freeNodes = v.freeNodes[:n-1]
 	} else {
-		id = NodeID(len(v.nodes))
-		v.nodes = appendSlab(v.nodes, hotNode{})
-		v.nodeGen = appendSlab(v.nodeGen, uint32(0))
+		id = NodeID(v.nodes.len())
+		v.nodes.push(hotNode{})
+		v.nodeGen.push(0)
 	}
-	for len(v.nodeGen) <= int(id) {
-		v.nodeGen = appendSlab(v.nodeGen, uint32(0))
+	for v.nodeGen.len() <= int(id) {
+		v.nodeGen.push(0)
 	}
-	gen := v.nodeGen[id] + 1
+	gen := *v.nodeGen.at(int(id)) + 1
 	if gen == 0 {
 		gen = 1
 	}
-	v.nodeGen[id] = gen
-	v.nodes[id] = hotNode{
+	*v.nodeGen.at(int(id)) = gen
+	*v.nodes.at(int(id)) = hotNode{
 		key:   key,
 		scope: scope,
 		kind:  kind,
@@ -130,46 +130,46 @@ func (v *View) allocScope() ScopeID {
 		id = v.freeScopes[n-1]
 		v.freeScopes = v.freeScopes[:n-1]
 	} else {
-		id = ScopeID(len(v.scopes))
-		v.scopes = appendSlab(v.scopes, scopeSlot{})
+		id = ScopeID(v.scopes.len())
+		v.scopes.push(scopeSlot{})
 	}
-	v.scopes[id] = scopeSlot{alive: true, dirty: true}
+	*v.scopes.at(int(id)) = scopeSlot{alive: true, dirty: true}
 	v.liveScopes++
 	return id
 }
 
 func (v *View) allocColdPaint(n *hotNode) *coldPaint {
 	if n.coldPaint != 0 {
-		return &v.coldPaints[n.coldPaint]
+		return v.coldPaints.at(int(n.coldPaint))
 	}
 	var idx uint32
 	if c := len(v.freePaints); c > 0 {
 		idx = v.freePaints[c-1]
 		v.freePaints = v.freePaints[:c-1]
 	} else {
-		idx = uint32(len(v.coldPaints))
-		v.coldPaints = appendSlab(v.coldPaints, coldPaint{})
+		idx = uint32(v.coldPaints.len())
+		v.coldPaints.push(coldPaint{})
 	}
-	v.coldPaints[idx] = coldPaint{}
+	*v.coldPaints.at(int(idx)) = coldPaint{}
 	n.coldPaint = idx
-	return &v.coldPaints[idx]
+	return v.coldPaints.at(int(idx))
 }
 
 func (v *View) allocColdStatePaint(cp *coldPaint) *coldStatePaint {
 	if cp.stateIdx != 0 {
-		return &v.coldStatePaints[cp.stateIdx]
+		return v.coldStatePaints.at(int(cp.stateIdx))
 	}
 	var idx uint32
 	if c := len(v.freeStatePaints); c > 0 {
 		idx = v.freeStatePaints[c-1]
 		v.freeStatePaints = v.freeStatePaints[:c-1]
 	} else {
-		idx = uint32(len(v.coldStatePaints))
-		v.coldStatePaints = appendSlab(v.coldStatePaints, coldStatePaint{})
+		idx = uint32(v.coldStatePaints.len())
+		v.coldStatePaints.push(coldStatePaint{})
 	}
-	v.coldStatePaints[idx] = coldStatePaint{}
+	*v.coldStatePaints.at(int(idx)) = coldStatePaint{}
 	cp.stateIdx = idx
-	return &v.coldStatePaints[idx]
+	return v.coldStatePaints.at(int(idx))
 }
 
 func (v *View) allocColdStateExtra(csp *coldStatePaint) *coldStateExtra {
@@ -222,19 +222,19 @@ func (v *View) freeBrushSlot(slot *uint32) {
 
 func (v *View) allocColdBorder(cp *coldPaint) *coldBorder {
 	if cp.borderIdx != 0 {
-		return &v.coldBorders[cp.borderIdx]
+		return v.coldBorders.at(int(cp.borderIdx))
 	}
 	var idx uint32
 	if c := len(v.freeBorders); c > 0 {
 		idx = v.freeBorders[c-1]
 		v.freeBorders = v.freeBorders[:c-1]
 	} else {
-		idx = uint32(len(v.coldBorders))
-		v.coldBorders = append(v.coldBorders, coldBorder{})
+		idx = uint32(v.coldBorders.len())
+		v.coldBorders.push(coldBorder{})
 	}
-	v.coldBorders[idx] = coldBorder{}
+	*v.coldBorders.at(int(idx)) = coldBorder{}
 	cp.borderIdx = idx
-	return &v.coldBorders[idx]
+	return v.coldBorders.at(int(idx))
 }
 
 func (v *View) allocColdShadowSlot() uint32 {
@@ -243,20 +243,20 @@ func (v *View) allocColdShadowSlot() uint32 {
 		idx = v.freeShadows[c-1]
 		v.freeShadows = v.freeShadows[:c-1]
 	} else {
-		idx = uint32(len(v.coldShadows))
-		v.coldShadows = append(v.coldShadows, coldShadow{})
+		idx = uint32(v.coldShadows.len())
+		v.coldShadows.push(coldShadow{})
 	}
-	v.coldShadows[idx] = coldShadow{}
+	*v.coldShadows.at(int(idx)) = coldShadow{}
 	return idx
 }
 
 func (v *View) allocColdShadow(cp *coldPaint) *coldShadow {
 	if cp.shadowIdx != 0 {
-		return &v.coldShadows[cp.shadowIdx]
+		return v.coldShadows.at(int(cp.shadowIdx))
 	}
 	idx := v.allocColdShadowSlot()
 	cp.shadowIdx = idx
-	return &v.coldShadows[idx]
+	return v.coldShadows.at(int(idx))
 }
 
 func (v *View) allocColdBlur(cp *coldPaint) *coldBlur {
@@ -356,23 +356,23 @@ func (v *View) allocColdLayerLinks(cl *coldLayer) *coldLayerLinks {
 
 func (v *View) allocColdLayer(n *hotNode) *coldLayer {
 	if n.coldLayer != 0 {
-		return &v.coldLayers[n.coldLayer]
+		return v.coldLayers.at(int(n.coldLayer))
 	}
 	var idx uint32
 	if c := len(v.freeLayers); c > 0 {
 		idx = v.freeLayers[c-1]
 		v.freeLayers = v.freeLayers[:c-1]
 	} else {
-		idx = uint32(len(v.coldLayers))
-		v.coldLayers = appendSlab(v.coldLayers, coldLayer{})
+		idx = uint32(v.coldLayers.len())
+		v.coldLayers.push(coldLayer{})
 	}
-	v.coldLayers[idx] = coldLayer{sx: Float{val: 1}, sy: Float{val: 1}, op: Float{val: 1}, opacity: 1}
+	*v.coldLayers.at(int(idx)) = coldLayer{sx: Float{val: 1}, sy: Float{val: 1}, op: Float{val: 1}, opacity: 1}
 	n.coldLayer = idx
-	return &v.coldLayers[idx]
+	return v.coldLayers.at(int(idx))
 }
 
 func (v *View) allocColdTransition(id NodeID) *coldTransition {
-	cl := v.allocColdLayout(&v.nodes[id])
+	cl := v.allocColdLayout(v.nodes.at(int(id)))
 	if cl.transIdx != 0 {
 		return &v.coldTransitions[cl.transIdx]
 	}
@@ -392,51 +392,51 @@ func (v *View) allocColdTransition(id NodeID) *coldTransition {
 
 func (v *View) allocColdText(n *hotNode) *coldText {
 	if n.coldText != 0 {
-		return &v.coldTexts[n.coldText]
+		return v.coldTexts.at(int(n.coldText))
 	}
 	var idx uint32
 	if c := len(v.freeTexts); c > 0 {
 		idx = v.freeTexts[c-1]
 		v.freeTexts = v.freeTexts[:c-1]
 	} else {
-		idx = uint32(len(v.coldTexts))
-		v.coldTexts = appendSlab(v.coldTexts, coldText{})
+		idx = uint32(v.coldTexts.len())
+		v.coldTexts.push(coldText{})
 		v.pendingMu.Lock()
 		v.pendingTxtQueued = appendSlab(v.pendingTxtQueued, false)
 		v.pendingMu.Unlock()
 	}
-	gen := v.coldTexts[idx].gen + 1
+	gen := v.coldTexts.at(int(idx)).gen + 1
 	if gen == 0 {
 		gen = 1
 	}
-	v.coldTexts[idx] = coldText{gen: gen}
+	*v.coldTexts.at(int(idx)) = coldText{gen: gen}
 	n.coldText = idx
 	v.liveTexts++
-	return &v.coldTexts[idx]
+	return v.coldTexts.at(int(idx))
 }
 
 func (v *View) coldTextExtraOf(ct *coldText) *coldTextExtra {
 	if ct == nil || ct.extraIdx == 0 {
 		return nil
 	}
-	return &v.coldTextExtras[ct.extraIdx]
+	return v.coldTextExtras.at(int(ct.extraIdx))
 }
 
 func (v *View) allocColdTextExtra(ct *coldText) *coldTextExtra {
 	if ct.extraIdx != 0 {
-		return &v.coldTextExtras[ct.extraIdx]
+		return v.coldTextExtras.at(int(ct.extraIdx))
 	}
 	var idx uint32
 	if c := len(v.freeTextExtras); c > 0 {
 		idx = v.freeTextExtras[c-1]
 		v.freeTextExtras = v.freeTextExtras[:c-1]
 	} else {
-		idx = uint32(len(v.coldTextExtras))
-		v.coldTextExtras = appendSlab(v.coldTextExtras, coldTextExtra{})
+		idx = uint32(v.coldTextExtras.len())
+		v.coldTextExtras.push(coldTextExtra{})
 	}
-	v.coldTextExtras[idx] = coldTextExtra{}
+	*v.coldTextExtras.at(int(idx)) = coldTextExtra{}
 	ct.extraIdx = idx
-	return &v.coldTextExtras[idx]
+	return v.coldTextExtras.at(int(idx))
 }
 
 func (v *View) freeColdTextExtra(ct *coldText) {
@@ -444,43 +444,43 @@ func (v *View) freeColdTextExtra(ct *coldText) {
 		return
 	}
 	idx := ct.extraIdx
-	v.coldTextExtras[idx] = coldTextExtra{}
+	*v.coldTextExtras.at(int(idx)) = coldTextExtra{}
 	v.freeTextExtras = append(v.freeTextExtras, idx)
 	ct.extraIdx = 0
 }
 
 func (v *View) allocColdLayout(n *hotNode) *coldLayout {
 	if n.coldLayout != 0 {
-		return &v.coldLayouts[n.coldLayout]
+		return v.coldLayouts.at(int(n.coldLayout))
 	}
 	var idx uint32
 	if c := len(v.freeLayouts); c > 0 {
 		idx = v.freeLayouts[c-1]
 		v.freeLayouts = v.freeLayouts[:c-1]
 	} else {
-		idx = uint32(len(v.coldLayouts))
-		v.coldLayouts = appendSlab(v.coldLayouts, coldLayout{})
+		idx = uint32(v.coldLayouts.len())
+		v.coldLayouts.push(coldLayout{})
 	}
-	v.coldLayouts[idx] = coldLayout{}
+	*v.coldLayouts.at(int(idx)) = coldLayout{}
 	n.coldLayout = idx
-	return &v.coldLayouts[idx]
+	return v.coldLayouts.at(int(idx))
 }
 
 func (v *View) allocColdMeasureCache(cl *coldLayout) *coldMeasureCache {
 	if cl.measIdx != 0 {
-		return &v.coldMeasureCaches[cl.measIdx]
+		return v.coldMeasureCaches.at(int(cl.measIdx))
 	}
 	var idx uint32
 	if c := len(v.freeMeasureCaches); c > 0 {
 		idx = v.freeMeasureCaches[c-1]
 		v.freeMeasureCaches = v.freeMeasureCaches[:c-1]
 	} else {
-		idx = uint32(len(v.coldMeasureCaches))
-		v.coldMeasureCaches = appendSlab(v.coldMeasureCaches, coldMeasureCache{})
+		idx = uint32(v.coldMeasureCaches.len())
+		v.coldMeasureCaches.push(coldMeasureCache{})
 	}
-	v.coldMeasureCaches[idx] = coldMeasureCache{}
+	*v.coldMeasureCaches.at(int(idx)) = coldMeasureCache{}
 	cl.measIdx = idx
-	return &v.coldMeasureCaches[idx]
+	return v.coldMeasureCaches.at(int(idx))
 }
 
 func (v *View) freeColdMeasureCache(cl *coldLayout) {
@@ -488,26 +488,26 @@ func (v *View) freeColdMeasureCache(cl *coldLayout) {
 		return
 	}
 	idx := cl.measIdx
-	v.coldMeasureCaches[idx] = coldMeasureCache{}
+	*v.coldMeasureCaches.at(int(idx)) = coldMeasureCache{}
 	v.freeMeasureCaches = append(v.freeMeasureCaches, idx)
 	cl.measIdx = 0
 }
 
 func (v *View) allocColdLayoutExtra(cl *coldLayout) *coldLayoutExtra {
 	if cl.extraIdx != 0 {
-		return &v.coldLayoutExtras[cl.extraIdx]
+		return v.coldLayoutExtras.at(int(cl.extraIdx))
 	}
 	var idx uint32
 	if c := len(v.freeLayoutExtras); c > 0 {
 		idx = v.freeLayoutExtras[c-1]
 		v.freeLayoutExtras = v.freeLayoutExtras[:c-1]
 	} else {
-		idx = uint32(len(v.coldLayoutExtras))
-		v.coldLayoutExtras = appendSlab(v.coldLayoutExtras, coldLayoutExtra{})
+		idx = uint32(v.coldLayoutExtras.len())
+		v.coldLayoutExtras.push(coldLayoutExtra{})
 	}
-	v.coldLayoutExtras[idx] = coldLayoutExtra{}
+	*v.coldLayoutExtras.at(int(idx)) = coldLayoutExtra{}
 	cl.extraIdx = idx
-	return &v.coldLayoutExtras[idx]
+	return v.coldLayoutExtras.at(int(idx))
 }
 
 func (v *View) allocColdGrid(cl *coldLayout) *coldGrid {
@@ -595,7 +595,7 @@ func (v *View) setColdAnchorRef(idx uint32, target *Ref) {
 
 func (v *View) allocNodeHook(id NodeID, cl *coldLayout) *nodeHook {
 	if cl.hookIdx != 0 {
-		hk := &v.nodeHooks[cl.hookIdx]
+		hk := v.nodeHooks.at(int(cl.hookIdx))
 		hk.node = id
 		return hk
 	}
@@ -604,12 +604,12 @@ func (v *View) allocNodeHook(id NodeID, cl *coldLayout) *nodeHook {
 		idx = v.freeHooks[c-1]
 		v.freeHooks = v.freeHooks[:c-1]
 	} else {
-		idx = uint32(len(v.nodeHooks))
-		v.nodeHooks = appendSlab(v.nodeHooks, nodeHook{})
+		idx = uint32(v.nodeHooks.len())
+		v.nodeHooks.push(nodeHook{})
 	}
-	v.nodeHooks[idx] = nodeHook{node: id}
+	*v.nodeHooks.at(int(idx)) = nodeHook{node: id}
 	cl.hookIdx = idx
-	return &v.nodeHooks[idx]
+	return v.nodeHooks.at(int(idx))
 }
 
 func (v *View) allocColorBind(slot *uint32) *colorBindingRes {
@@ -635,44 +635,44 @@ func (dv DevView) ArenaStats() DevArenaStats {
 	if v == nil {
 		return DevArenaStats{}
 	}
-	hotB := len(v.nodes) * int(unsafe.Sizeof(hotNode{}))
-	coldB := len(v.coldLayouts)*int(unsafe.Sizeof(coldLayout{})) +
-		len(v.coldMeasureCaches)*int(unsafe.Sizeof(coldMeasureCache{})) +
-		len(v.coldLayoutExtras)*int(unsafe.Sizeof(coldLayoutExtra{})) +
+	hotB := v.nodes.len() * int(unsafe.Sizeof(hotNode{}))
+	coldB := v.coldLayouts.len()*int(unsafe.Sizeof(coldLayout{})) +
+		v.coldMeasureCaches.len()*int(unsafe.Sizeof(coldMeasureCache{})) +
+		v.coldLayoutExtras.len()*int(unsafe.Sizeof(coldLayoutExtra{})) +
 		len(v.coldGrids)*int(unsafe.Sizeof(coldGrid{})) +
 		len(v.gridTracks)*int(unsafe.Sizeof(Track{})) +
 		len(v.coldAnchors)*int(unsafe.Sizeof(coldAnchor{})) +
 		len(v.coldScrolls)*int(unsafe.Sizeof(coldScroll{})) +
 		len(v.coldStickies)*int(unsafe.Sizeof(coldSticky{})) +
 		len(v.flowIndices)*int(unsafe.Sizeof(nodeFlowIndex{})) +
-		len(v.coldPaints)*int(unsafe.Sizeof(coldPaint{})) +
+		v.coldPaints.len()*int(unsafe.Sizeof(coldPaint{})) +
 		len(v.brushSlots)*int(unsafe.Sizeof(nodeBrushSlot{})) +
-		len(v.coldStatePaints)*int(unsafe.Sizeof(coldStatePaint{})) +
+		v.coldStatePaints.len()*int(unsafe.Sizeof(coldStatePaint{})) +
 		len(v.coldStateExtras)*int(unsafe.Sizeof(coldStateExtra{})) +
-		len(v.coldBorders)*int(unsafe.Sizeof(coldBorder{})) +
-		len(v.coldShadows)*int(unsafe.Sizeof(coldShadow{})) +
+		v.coldBorders.len()*int(unsafe.Sizeof(coldBorder{})) +
+		v.coldShadows.len()*int(unsafe.Sizeof(coldShadow{})) +
 		len(v.coldBlurs)*int(unsafe.Sizeof(coldBlur{})) +
 		len(v.coldFilters)*int(unsafe.Sizeof(coldFilter{})) +
 		len(v.coldCustomEffects)*int(unsafe.Sizeof(coldCustomEffect{})) +
-		len(v.coldLayers)*int(unsafe.Sizeof(coldLayer{})) +
+		v.coldLayers.len()*int(unsafe.Sizeof(coldLayer{})) +
 		len(v.coldLayerLinks)*int(unsafe.Sizeof(coldLayerLinks{})) +
 		len(v.coldTransforms3D)*int(unsafe.Sizeof(coldTransform3D{})) +
 		len(v.coldTransitions)*int(unsafe.Sizeof(coldTransition{})) +
-		len(v.coldTexts)*int(unsafe.Sizeof(coldText{})) +
-		len(v.coldTextExtras)*int(unsafe.Sizeof(coldTextExtra{})) +
+		v.coldTexts.len()*int(unsafe.Sizeof(coldText{})) +
+		v.coldTextExtras.len()*int(unsafe.Sizeof(coldTextExtra{})) +
 		len(v.colorBinds)*int(unsafe.Sizeof(colorBindingRes{})) +
 		len(v.chunkMemoIdx)*int(unsafe.Sizeof(uint32(0))) +
-		len(v.chunkMemos)*int(unsafe.Sizeof(chunkCommitMemo{})) +
-		len(v.nodeHooks)*int(unsafe.Sizeof(nodeHook{})) +
+		v.chunkMemos.len()*int(unsafe.Sizeof(chunkCommitMemo{})) +
+		v.nodeHooks.len()*int(unsafe.Sizeof(nodeHook{})) +
 		len(v.drawNodes)*int(unsafe.Sizeof(nodeDraw{})) +
 		len(v.rtAnchors)*int(unsafe.Sizeof(nodeSurfaceAnchor{})) +
-		len(v.interacts)*int(unsafe.Sizeof(nodeInteract{})) +
+		v.interacts.len()*int(unsafe.Sizeof(nodeInteract{})) +
 		len(v.accessNodes)*int(unsafe.Sizeof(nodeAccess{})) +
 		len(v.dragSources)*int(unsafe.Sizeof(DragSource{})) +
 		len(v.dropTargets)*int(unsafe.Sizeof(DropTarget{})) +
 		len(v.portalConfigs)*int(unsafe.Sizeof(PortalOpts{})) +
 		len(v.textInputs)*int(unsafe.Sizeof(TextInputOpts{})) +
-		len(v.scopes)*int(unsafe.Sizeof(scopeSlot{}))
+		v.scopes.len()*int(unsafe.Sizeof(scopeSlot{}))
 	tot := hotB + coldB
 	per := 0.0
 	if v.liveNodes > 0 {

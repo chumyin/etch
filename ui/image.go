@@ -99,8 +99,8 @@ func Image(c *Ctx, img gpu.ImageHandle, opts ...ImageOpts) Handle {
 			return
 		}
 		r := radii
-		if v != nil && nodeID != 0 && int(nodeID) < len(v.nodes) && v.nodes[nodeID].isAlive() {
-			r = v.nodeRadii(&v.nodes[nodeID])
+		if v != nil && nodeID != 0 && int(nodeID) < v.nodes.len() && v.nodes.at(int(nodeID)).isAlive() {
+			r = v.nodeRadii(v.nodes.at(int(nodeID)))
 		}
 		dst, uv := computeImageFitRects(bounds, srcW, srcH, o.Fit)
 		p.Image(dst, r, img, uv, tint)

@@ -54,23 +54,23 @@ func (v *View) subtreeHasPortalOrAnchor(id NodeID) bool {
 }
 
 func (v *View) scanSubtreePortalOrAnchor(id NodeID) bool {
-	n := &v.nodes[id]
+	n := v.nodes.at(int(id))
 	if n.coldLayout != 0 {
-		cl := &v.coldLayouts[n.coldLayout]
+		cl := v.coldLayouts.at(int(n.coldLayout))
 		if cl.anchorIdx != 0 {
 			return true
 		}
 		if cl.hookIdx != 0 {
-			hk := &v.nodeHooks[cl.hookIdx]
+			hk := v.nodeHooks.at(int(cl.hookIdx))
 			if hk.rtAnchorIdx != 0 {
 				return true
 			}
-			if hk.interactIdx != 0 && v.interacts[hk.interactIdx].hasPortal {
+			if hk.interactIdx != 0 && v.interacts.at(int(hk.interactIdx)).hasPortal {
 				return true
 			}
 		}
 	}
-	for ch := n.firstChild; ch != 0; ch = v.nodes[ch].nextSibling {
+	for ch := n.firstChild; ch != 0; ch = v.nodes.at(int(ch)).nextSibling {
 		if v.scanSubtreePortalOrAnchor(ch) {
 			return true
 		}
@@ -80,11 +80,11 @@ func (v *View) scanSubtreePortalOrAnchor(id NodeID) bool {
 
 func (v *View) fixedBoundaryHeight(id NodeID) (float32, bool) {
 	cur := id
-	for cur != 0 && int(cur) < len(v.nodes) {
-		n := &v.nodes[cur]
+	for cur != 0 && int(cur) < v.nodes.len() {
+		n := v.nodes.at(int(cur))
 		if n.kind == nodeScope {
 			ch := n.firstChild
-			if ch != 0 && v.nodes[ch].nextSibling == 0 {
+			if ch != 0 && v.nodes.at(int(ch)).nextSibling == 0 {
 				cur = ch
 				continue
 			}
@@ -99,7 +99,7 @@ func (v *View) fixedBoundaryHeight(id NodeID) (float32, bool) {
 			return 0, false
 		}
 		h := max(szH.Val, 0)
-		if n.coldLayout != 0 && v.coldLayouts[n.coldLayout].extraIdx != 0 {
+		if n.coldLayout != 0 && v.coldLayouts.at(int(n.coldLayout)).extraIdx != 0 {
 			_, _, minH, maxH, _ := v.sizeLimits(cur, 0, math.MaxFloat32)
 			h = min(max(h, minH), maxH)
 		}
@@ -125,8 +125,8 @@ func (v *View) ensureDeferredSubtreeIdx(id NodeID) {
 }
 
 func (v *View) upsertDeferredSubtree(e deferredSubtreeEntry) {
-	if sn := e.scrollAnc; sn != 0 && int(sn) < len(v.nodes) && v.nodes[sn].coldLayout != 0 {
-		if scIdx := v.coldLayouts[v.nodes[sn].coldLayout].scrollIdx; scIdx != 0 {
+	if sn := e.scrollAnc; sn != 0 && int(sn) < v.nodes.len() && v.nodes.at(int(sn)).coldLayout != 0 {
+		if scIdx := v.coldLayouts.at(int(v.nodes.at(int(sn)).coldLayout)).scrollIdx; scIdx != 0 {
 			v.coldScrolls[scIdx].deferredSubtreePosValid = false
 		}
 	}
@@ -190,11 +190,11 @@ func (v *View) syncDeferredSubtrees() {
 	if !v.deferredSubtreesDirty {
 		anyChanged := len(v.deferredSubtreeScrollAncs) == 0
 		for _, anc := range v.deferredSubtreeScrollAncs {
-			if anc == 0 || int(anc) >= len(v.nodes) || !v.nodes[anc].isAlive() || v.nodes[anc].coldLayout == 0 {
+			if anc == 0 || int(anc) >= v.nodes.len() || !v.nodes.at(int(anc)).isAlive() || v.nodes.at(int(anc)).coldLayout == 0 {
 				anyChanged = true
 				break
 			}
-			scIdx := v.coldLayouts[v.nodes[anc].coldLayout].scrollIdx
+			scIdx := v.coldLayouts.at(int(v.nodes.at(int(anc)).coldLayout)).scrollIdx
 			if scIdx == 0 {
 				anyChanged = true
 				break
@@ -229,12 +229,12 @@ func (v *View) syncDeferredSubtrees() {
 	for i := 0; i < len(v.deferredSubtrees); {
 		e := v.deferredSubtrees[i]
 		id := e.node
-		if id == 0 || int(id) >= len(v.nodes) || !v.nodes[id].isAlive() || !v.nodes[id].isVisible() {
+		if id == 0 || int(id) >= v.nodes.len() || !v.nodes.at(int(id)).isAlive() || !v.nodes.at(int(id)).isVisible() {
 			v.removeDeferredSubtreeAt(i)
 			continue
 		}
-		clIdx := v.nodes[id].coldLayout
-		if clIdx == 0 || v.coldLayouts[clIdx].layoutState&coldLayoutDeferred == 0 {
+		clIdx := v.nodes.at(int(id)).coldLayout
+		if clIdx == 0 || v.coldLayouts.at(int(clIdx)).layoutState&coldLayoutDeferred == 0 {
 			v.removeDeferredSubtreeAt(i)
 			continue
 		}
@@ -243,14 +243,14 @@ func (v *View) syncDeferredSubtrees() {
 			i++
 			continue
 		}
-		aliveAnc := anc != 0 && int(anc) < len(v.nodes) && v.nodes[anc].isAlive() &&
-			v.nodes[anc].coldLayout != 0 && v.coldLayouts[v.nodes[anc].coldLayout].scrollIdx != 0
+		aliveAnc := anc != 0 && int(anc) < v.nodes.len() && v.nodes.at(int(anc)).isAlive() &&
+			v.nodes.at(int(anc)).coldLayout != 0 && v.coldLayouts.at(int(v.nodes.at(int(anc)).coldLayout)).scrollIdx != 0
 		if !aliveAnc || e.invalid {
 			v.removeDeferredSubtreeAt(i)
 			v.materializeDeferredSubtree(e)
 			continue
 		}
-		scIdx := v.coldLayouts[v.nodes[anc].coldLayout].scrollIdx
+		scIdx := v.coldLayouts.at(int(v.nodes.at(int(anc)).coldLayout)).scrollIdx
 		cs := &v.coldScrolls[scIdx]
 		var sx, sy float32
 		if anc == lastAnc {
@@ -278,7 +278,7 @@ func (v *View) syncDeferredSubtrees() {
 				movedCount++
 			}
 		}
-		vpW, vpH := v.nodes[anc].rect[2], v.nodes[anc].rect[3]
+		vpW, vpH := v.nodes.at(int(anc)).rect[2], v.nodes.at(int(anc)).rect[3]
 		off := (cs.axes&ScrollVertical != 0 && vpH > 0 && (e.relY+e.h < sy-scrollDeferOverscan || e.relY > sy+vpH+scrollDeferOverscan)) ||
 			(cs.axes&ScrollHorizontal != 0 && vpW > 0 && (e.relX+e.w < sx-scrollDeferOverscan || e.relX > sx+vpW+scrollDeferOverscan))
 		if off {
@@ -300,8 +300,8 @@ func (v *View) syncDeferredSubtrees() {
 	}
 	for m := range movedCount {
 		anc := moved[m]
-		if int(anc) < len(v.nodes) && v.nodes[anc].coldLayout != 0 {
-			if scIdx := v.coldLayouts[v.nodes[anc].coldLayout].scrollIdx; scIdx != 0 {
+		if int(anc) < v.nodes.len() && v.nodes.at(int(anc)).coldLayout != 0 {
+			if scIdx := v.coldLayouts.at(int(v.nodes.at(int(anc)).coldLayout)).scrollIdx; scIdx != 0 {
 				v.coldScrolls[scIdx].deferredSubtreeSX = movedSX[m]
 				v.coldScrolls[scIdx].deferredSubtreeSY = movedSY[m]
 				v.coldScrolls[scIdx].deferredSubtreePosValid = true
@@ -315,23 +315,23 @@ func (v *View) syncDeferredSubtrees() {
 
 func (v *View) materializeDeferredSubtree(e deferredSubtreeEntry) {
 	id := e.node
-	n := &v.nodes[id]
+	n := v.nodes.at(int(id))
 	clIdx := n.coldLayout
 	if clIdx == 0 {
 		return
 	}
-	cl := v.coldLayouts[clIdx]
-	v.coldLayouts[clIdx].layoutState = (cl.layoutState &^ coldLayoutDeferred) | coldLayoutMaterialized
+	cl := *v.coldLayouts.at(int(clIdx))
+	v.coldLayouts.at(int(clIdx)).layoutState = (cl.layoutState &^ coldLayoutDeferred) | coldLayoutMaterialized
 
 	prevBypass := v.layoutDeferBypass
 	v.layoutDeferBypass = true
-	v.nodes[id].dirty |= nodeDirtyLayout | nodeDirtyCommit
+	v.nodes.at(int(id)).dirty |= nodeDirtyLayout | nodeDirtyCommit
 	v.layoutNodeAt(id, n.rect[0], n.rect[1], cl.memoAvailW, cl.memoAvailH,
 		cl.memoFlags&memoForceW != 0, cl.memoFlags&memoForceH != 0, false, cl.memoFlags&memoRTL != 0)
 	v.layoutDeferBypass = prevBypass
 
-	v.nodes[id].dirty |= nodeDirtyCommit
-	sctx := v.resolveScrollCtxForContainer(v.nodes[id].parent)
+	v.nodes.at(int(id)).dirty |= nodeDirtyCommit
+	sctx := v.resolveScrollCtxForContainer(v.nodes.at(int(id)).parent)
 	v.commitUnlayeredContainer(id, e.layer, e.ox, e.oy, sctx)
 	if v.hasHitSubtree(id) {
 		v.hitOrderDirty = true
