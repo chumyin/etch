@@ -2,12 +2,15 @@
 
 package text
 
-import "math"
+import (
+	"math"
+	"slices"
+)
 
 // shapeCachedSegments wraps plain LTR paragraphs across arbitrary scripts by
-// caching individually shaped Unicode line-break segments cleanly.
+// caching individually shaped Unicode line-break segments and paragraph plans cleanly.
 func (e *coreText) shapeCachedSegments(text []rune, style Style, spans []Span, width float32, rtl, wholeWords bool) []shapedLine {
-	if !canSegmentShapeCache(text, style, spans, width, rtl, wholeWords) {
+	if !canSegmentShapeCacheHeader(text, style, spans, width, rtl, wholeWords) {
 		return nil
 	}
 	font := e.ctFont(style)
@@ -26,48 +29,71 @@ func (e *coreText) shapeCachedSegments(text []rune, style Style, spans []Span, w
 	}
 	f := e.segCache.fonts[fk]
 	if f == nil {
-		f = &shapeCacheFont{}
+		e.segCache.nextFontID++
+		f = &shapeCacheFont{id: e.segCache.nextFontID}
 		e.segCache.fonts[fk] = f
+	} else if f.id == 0 {
+		e.segCache.nextFontID++
+		f.id = e.segCache.nextFontID
 	}
 	if f.disagreed {
 		return nil
 	}
 	e.segCache.frame = e.frame
 
-	// Collect breakable Unicode segments using UAX #14.
-	spansBuf := appendBreakSegments(e.segCache.spansIdx[:0], text, func(yield func(start, end int)) {
-		e.seg.Init(text)
-		it := e.seg.LineIterator()
-		for it.Next() {
-			l := it.Line()
-			yield(l.Offset, l.Offset+len(l.Text))
-		}
-	})
-	e.segCache.spansIdx = spansBuf
-	if len(spansBuf) <= 1 {
-		return nil
+	var spansBuf []segSpan
+	var segs []*shapeSegEntry
+	pk := shapeSegKey{
+		fontID: f.id,
+		hash:   hashRunes(e.textSeed, text),
 	}
-
-	// Phase 1: Look up or shape missing segments before emitting into shapeScratch.
-	segs := e.segCache.spansScratch[:0]
-	for _, sp := range spansBuf {
-		segRunes := text[sp.start:sp.end]
-		sk := shapeSegKey{
-			shapeCacheFontKey: fk,
-			hash:              hashRunes(e.textSeed, segRunes),
+	if pe := e.segCache.lookupPara(pk, text); pe != nil {
+		spansBuf = pe.spans
+		segs = pe.segs
+	} else {
+		if !canSegmentShapeCacheRunes(text) {
+			return nil
 		}
-		ent := e.segCache.lookup(sk, segRunes)
-		if ent == nil {
-			ent = e.buildCachedSegment(segRunes, style)
-			if ent == nil {
-				e.segCache.spansScratch = segs[:0]
-				return nil
+		// Collect breakable Unicode segments using UAX #14.
+		spansBuf = appendBreakSegments(e.segCache.spansIdx[:0], text, func(yield func(start, end int)) {
+			e.seg.Init(text)
+			it := e.seg.LineIterator()
+			for it.Next() {
+				l := it.Line()
+				yield(l.Offset, l.Offset+len(l.Text))
 			}
-			e.segCache.insert(sk, ent)
+		})
+		e.segCache.spansIdx = spansBuf
+		if len(spansBuf) <= 1 {
+			return nil
 		}
-		segs = append(segs, ent)
+
+		// Phase 1: Look up or shape missing segments before emitting into shapeScratch.
+		segs = e.segCache.spansScratch[:0]
+		for _, sp := range spansBuf {
+			segRunes := text[sp.start:sp.end]
+			sk := shapeSegKey{
+				fontID: f.id,
+				hash:   hashRunes(e.textSeed, segRunes),
+			}
+			ent := e.segCache.lookup(sk, segRunes)
+			if ent == nil {
+				ent = e.buildCachedSegment(segRunes, style)
+				if ent == nil {
+					e.segCache.spansScratch = segs[:0]
+					return nil
+				}
+				e.segCache.insert(sk, ent)
+			}
+			segs = append(segs, ent)
+		}
+		e.segCache.spansScratch = segs
+		e.segCache.insertPara(pk, &shapeParaEntry{
+			runes: slices.Clone(text),
+			segs:  slices.Clone(segs),
+			spans: slices.Clone(spansBuf),
+		})
 	}
-	e.segCache.spansScratch = segs
 
 	// Phase 2: Decide line wraps greedily without touching shapeScratch yet.
 	limit := float64(width) + 1.0/1024
@@ -117,7 +143,8 @@ func (e *coreText) shapeCachedSegments(text []rune, style Style, spans []Span, w
 		lineEnd := spansBuf[lp.endSeg-1].end
 		pen := 0.0
 		runMark := len(e.shapeScratch.runs)
-		var curRun *shapedRun
+		var curRun shapedRun
+		hasRun := false
 		curRunOff := 0
 		curRunLen := 0
 
@@ -136,20 +163,21 @@ func (e *coreText) shapeCachedSegments(text []rune, style Style, spans []Span, w
 					dst[gi].X += xOff
 					dst[gi].Cluster += segStart
 				}
-				if curRun != nil && curRun.font == srun.font {
+				if hasRun && curRun.font == srun.font {
 					curRun.end = segStart + srun.end
 					curRunLen += gCount
 					curRun.glyphs = allGlyphs[curRunOff : curRunOff+curRunLen]
 				} else {
-					if curRun != nil {
-						e.addRun(runMark, *curRun)
+					if hasRun {
+						e.addRun(runMark, curRun)
 					}
-					curRun = &shapedRun{
+					curRun = shapedRun{
 						font:   srun.font,
 						start:  segStart + srun.start,
 						end:    segStart + srun.end,
 						glyphs: allGlyphs[gOff : gOff+gCount],
 					}
+					hasRun = true
 					curRunOff = gOff
 					curRunLen = gCount
 				}
@@ -158,8 +186,8 @@ func (e *coreText) shapeCachedSegments(text []rune, style Style, spans []Span, w
 			pen += seg.fullWidth
 		}
 		var runs []shapedRun
-		if curRun != nil {
-			runs = e.addRun(runMark, *curRun)
+		if hasRun {
+			runs = e.addRun(runMark, curRun)
 		}
 		e.addLine(lMark, shapedLine{
 			start: lineStart,

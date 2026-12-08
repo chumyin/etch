@@ -15,6 +15,7 @@ func TestShapeCacheMultiScriptParityAndReflow(t *testing.T) {
 	refSys := New()
 	defer refSys.CloseEngine()
 	style := Style{Size: 14}
+	_ = refSys.Layout(Params{Text: "warmup", Style: style})
 	if ct, ok := refSys.eng.(*coreText); ok {
 		font := ct.ctFont(style)
 		ct.simpleRuns[numberKey{font, false}] = &simpleRunFont{disagreed: true}
@@ -74,6 +75,57 @@ func TestShapeCacheMultiScriptParityAndReflow(t *testing.T) {
 		fk := shapeCacheFontKey{font: font}
 		if f := ct.segCache.fonts[fk]; f == nil || f.disagreed {
 			t.Fatalf("expected ShapeCache to pass all multi-script parity checks without disagreement, f=%+v", f)
+		}
+	}
+}
+
+func TestShapeCacheZeroAllocSteadyReflow(t *testing.T) {
+	s := New()
+	defer s.CloseEngine()
+
+	style := Style{Size: 14}
+	_ = s.Layout(Params{Text: "warmup", Style: style})
+	ct, ok := s.eng.(*coreText)
+	if !ok {
+		t.Fatal("coreText engine not active after warmup Layout")
+	}
+	cases := []struct {
+		name   string
+		runes  []rune
+		widths [2]float32
+	}{
+		{
+			name:   "latin_ligatures",
+			runes:  []rune("Efficient offline workflows fulfill different office filtering features across all profiles and documents."),
+			widths: [2]float32{165, 225},
+		},
+		{
+			name:   "cjk_mixed",
+			runes:  []rune("Order 1042 汉字排版测试与混排顺序文本测试案例 Deploy 🚀✨ cleanly across profiles"),
+			widths: [2]float32{150, 210},
+		},
+	}
+
+	for _, tc := range cases {
+		// Warm beyond wrapCheckedFirst and ensure scratch capacity settles cleanly.
+		for i := range wrapCheckedFirst + 4 {
+			ct.resetScratch()
+			lines := ct.shapeCachedSegments(tc.runes, style, nil, tc.widths[i&1], false, false)
+			if len(lines) < 2 {
+				t.Fatalf("%s warmup: expected wrapped lines, got %d", tc.name, len(lines))
+			}
+		}
+		i := 0
+		allocs := testing.AllocsPerRun(20, func() {
+			i++
+			ct.resetScratch()
+			lines := ct.shapeCachedSegments(tc.runes, style, nil, tc.widths[i&1], false, false)
+			if len(lines) < 2 {
+				t.Fatalf("%s steady: expected wrapped lines, got %d", tc.name, len(lines))
+			}
+		})
+		if allocs != 0 {
+			t.Fatalf("%s steady reflow allocs = %.1f, want 0", tc.name, allocs)
 		}
 	}
 }

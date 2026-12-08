@@ -10,6 +10,7 @@ import (
 const (
 	maxShapeCachePara    = 4096
 	maxShapeCacheEntries = 4096
+	maxShapeCacheParas   = 512
 )
 
 type shapeCacheFontKey struct {
@@ -21,8 +22,8 @@ type shapeCacheFontKey struct {
 }
 
 type shapeSegKey struct {
-	shapeCacheFontKey
-	hash uint64
+	fontID uint32
+	hash   uint64
 }
 
 type shapeSegRun struct {
@@ -42,7 +43,15 @@ type shapeSegEntry struct {
 	used        uint64
 }
 
+type shapeParaEntry struct {
+	runes []rune
+	segs  []*shapeSegEntry
+	spans []segSpan
+	used  uint64
+}
+
 type shapeCacheFont struct {
+	id             uint32
 	lines, checked uint64
 	disagreed      bool
 }
@@ -59,10 +68,13 @@ type segLinePlan struct {
 }
 
 type segmentShapeCache struct {
-	fonts   map[shapeCacheFontKey]*shapeCacheFont
-	entries map[shapeSegKey][]*shapeSegEntry
-	count   int
-	frame   uint64
+	fonts      map[shapeCacheFontKey]*shapeCacheFont
+	nextFontID uint32
+	entries    map[shapeSegKey][]*shapeSegEntry
+	paras      map[shapeSegKey][]*shapeParaEntry
+	count      int
+	paraCount  int
+	frame      uint64
 
 	spansScratch []*shapeSegEntry
 	spansIdx     []segSpan
@@ -112,19 +124,30 @@ func isCJKPunct(r rune) bool {
 	return (r >= 0x3000 && r <= 0x303F) || (r >= 0xFF01 && r <= 0xFF60) || (r >= 0xFE10 && r <= 0xFE6F)
 }
 
-func canSegmentShapeCache(text []rune, style Style, spans []Span, width float32, rtl, wholeWords bool) bool {
-	if width <= 0 || len(text) == 0 || len(text) > maxShapeCachePara || len(spans) > 0 ||
-		rtl || wholeWords || style.tabStop > 0 || keepsAnyWords(style.Lang, nil) {
-		return false
-	}
+func canSegmentShapeCacheHeader(text []rune, style Style, spans []Span, width float32, rtl, wholeWords bool) bool {
+	return width > 0 && len(text) > 0 && len(text) <= maxShapeCachePara && len(spans) == 0 &&
+		!rtl && !wholeWords && style.tabStop <= 0 && !keepsAnyWords(style.Lang, nil)
+}
+
+func canSegmentShapeCacheRunes(text []rune) bool {
 	for _, r := range text {
 		// Delegate control chars, tabs, combining/Bidi formatting, and contextual CJK punctuation
 		// squeezing (palt/chws) to the full system shaper.
-		if r < 0x20 || r == '\t' || isCJKPunct(r) || unicode.In(r, unicode.Cf, unicode.Bidi_Control) {
+		if r < 0x80 {
+			if r < 0x20 {
+				return false
+			}
+			continue
+		}
+		if isCJKPunct(r) || unicode.In(r, unicode.Cf, unicode.Bidi_Control) {
 			return false
 		}
 	}
 	return true
+}
+
+func canSegmentShapeCache(text []rune, style Style, spans []Span, width float32, rtl, wholeWords bool) bool {
+	return canSegmentShapeCacheHeader(text, style, spans, width, rtl, wholeWords) && canSegmentShapeCacheRunes(text)
 }
 
 func (c *segmentShapeCache) lookup(key shapeSegKey, runes []rune) *shapeSegEntry {
@@ -150,9 +173,53 @@ func (c *segmentShapeCache) insert(key shapeSegKey, ent *shapeSegEntry) {
 	c.count++
 }
 
+func (c *segmentShapeCache) lookupPara(key shapeSegKey, runes []rune) *shapeParaEntry {
+	for _, pe := range c.paras[key] {
+		if slices.Equal(pe.runes, runes) {
+			pe.used = c.frame
+			return pe
+		}
+	}
+	return nil
+}
+
+func (c *segmentShapeCache) insertPara(key shapeSegKey, ent *shapeParaEntry) {
+	if c.paras == nil {
+		c.paras = make(map[shapeSegKey][]*shapeParaEntry, 64)
+	}
+	if c.paraCount >= maxShapeCacheParas {
+		for k, list := range c.paras {
+			kept := list[:0]
+			for _, pe := range list {
+				if c.frame-pe.used <= 8 {
+					kept = append(kept, pe)
+				} else {
+					c.paraCount--
+				}
+			}
+			if len(kept) == 0 {
+				delete(c.paras, k)
+			} else {
+				c.paras[k] = kept
+			}
+		}
+		if c.paraCount >= maxShapeCacheParas {
+			clear(c.paras)
+			c.paraCount = 0
+		}
+	}
+	ent.used = c.frame
+	c.paras[key] = append(c.paras[key], ent)
+	c.paraCount++
+}
+
 func (c *segmentShapeCache) release() {
 	if c.entries != nil {
 		clear(c.entries)
 		c.count = 0
+	}
+	if c.paras != nil {
+		clear(c.paras)
+		c.paraCount = 0
 	}
 }
