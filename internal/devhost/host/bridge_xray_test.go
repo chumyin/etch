@@ -6,6 +6,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -558,29 +559,33 @@ func TestBridgeEndToEndCommandsProxyAndRestartResilience(t *testing.T) {
 		t.Fatalf("proxied tree B2 after SetUpstreamCtlAddr: err=%v resp=%+v", err, treeResp)
 	}
 
-	// Simulate B2 restart on Unix socket at the exact same address without calling SetUpstreamCtlAddr.
-	sockDir, err := os.MkdirTemp("/tmp", "ebx-")
-	if err != nil {
-		t.Fatalf("MkdirTemp /tmp: %v", err)
+	// Simulate B2 restart at the exact same address without calling SetUpstreamCtlAddr.
+	sameAddr := "127.0.0.1:0"
+	if runtime.GOOS != "windows" {
+		sockDir, err := os.MkdirTemp("/tmp", "ebx-")
+		if err != nil {
+			t.Fatalf("MkdirTemp /tmp: %v", err)
+		}
+		t.Cleanup(func() { _ = os.RemoveAll(sockDir) })
+		sameAddr = filepath.Join(sockDir, "b.sock")
 	}
-	t.Cleanup(func() { _ = os.RemoveAll(sockDir) })
-	sameSock := filepath.Join(sockDir, "b.sock")
-	srvUnix1, err := ctl.ListenWithOptions(sameSock, nil, ctl.ServerOptions{
+	srvUnix1, err := ctl.ListenWithOptions(sameAddr, nil, ctl.ServerOptions{
 		DisableGlobals: true,
 		Commands: map[string]ctl.RawCommandHandler{
 			"tree": func(_ []string, _ string) (any, error) { return map[string]string{"gen": "U1"}, nil },
 		},
 	})
 	if err != nil {
-		t.Fatalf("listen sameSock U1: %v", err)
+		t.Fatalf("listen sameAddr U1: %v", err)
 	}
-	h.SetUpstreamCtlAddr(sameSock)
+	sameAddr = srvUnix1.Addr()
+	h.SetUpstreamCtlAddr(sameAddr)
 	if err := cli.DoJSON("tree", &treeResp); err != nil || treeResp["gen"] != "U1" {
 		t.Fatalf("proxied tree U1: err=%v resp=%+v", err, treeResp)
 	}
 	_ = srvUnix1.Close()
 
-	srvUnix2, err := ctl.ListenWithOptions(sameSock, nil, ctl.ServerOptions{
+	srvUnix2, err := ctl.ListenWithOptions(sameAddr, nil, ctl.ServerOptions{
 		DisableGlobals: true,
 		Commands: map[string]ctl.RawCommandHandler{
 			"tree": func(_ []string, _ string) (any, error) { return map[string]string{"gen": "U2"}, nil },

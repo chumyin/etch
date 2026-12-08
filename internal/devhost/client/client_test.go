@@ -6,6 +6,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -94,20 +95,34 @@ type mockHost struct {
 	errCh    chan error
 }
 
-func startMockHost(tb testing.TB, shmSlotSize int) *mockHost {
+func testListenIPC(tb testing.TB) (net.Listener, string, string) {
 	tb.Helper()
+	if runtime.GOOS == "windows" {
+		dir := tb.TempDir()
+		ln, addr, err := proto.Listen("127.0.0.1:0")
+		if err != nil {
+			tb.Fatal(err)
+		}
+		return ln, addr, dir
+	}
 	dir, err := os.MkdirTemp("/tmp", "edc-")
 	if err != nil {
 		tb.Fatal(err)
 	}
 	tb.Cleanup(func() { _ = os.RemoveAll(dir) })
-
 	ln, addr, err := proto.Listen(filepath.Join(dir, "s.sock"))
 	if err != nil {
 		tb.Fatal(err)
 	}
+	return ln, addr, dir
+}
+
+func startMockHost(tb testing.TB, shmSlotSize int) *mockHost {
+	tb.Helper()
+	ln, addr, dir := testListenIPC(tb)
 	var shm *proto.SHMRing
 	if shmSlotSize > 0 {
+		var err error
 		shm, err = proto.CreateSHM(filepath.Join(dir, "ring.shm"), shmSlotSize)
 		if err != nil {
 			_ = ln.Close()
@@ -378,16 +393,7 @@ func TestClientDirectSHMAndInlineFallback(t *testing.T) {
 
 func TestClientSurfaceEventSyncReplyAndConcurrentQuit(t *testing.T) {
 	t.Parallel()
-	dir, err := os.MkdirTemp("/tmp", "edc-")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer os.RemoveAll(dir)
-
-	ln, addr, err := proto.Listen(filepath.Join(dir, "s.sock"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	ln, addr, _ := testListenIPC(t)
 	defer ln.Close()
 
 	srvDone := make(chan error, 1)
@@ -538,16 +544,7 @@ func TestClientClockRebaseAndRefreshPeriod(t *testing.T) {
 		t.Helper()
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			dir, err := os.MkdirTemp("/tmp", "edc-")
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer os.RemoveAll(dir)
-
-			ln, addr, err := proto.Listen(filepath.Join(dir, "s.sock"))
-			if err != nil {
-				t.Fatal(err)
-			}
+			ln, addr, _ := testListenIPC(t)
 			defer ln.Close()
 
 			srvErr := make(chan error, 1)
@@ -877,16 +874,7 @@ func TestClientScrollBurstCoalescing(t *testing.T) {
 
 func TestClientRequestFrameNeverLatched(t *testing.T) {
 	t.Parallel()
-	dir, err := os.MkdirTemp("/tmp", "edc-")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer os.RemoveAll(dir)
-
-	ln, addr, err := proto.Listen(filepath.Join(dir, "s.sock"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	ln, addr, _ := testListenIPC(t)
 	defer ln.Close()
 
 	opsCh := make(chan proto.SurfaceOp, 4)

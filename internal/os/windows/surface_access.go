@@ -325,6 +325,7 @@ type uiaTree struct {
 	spareOrder     []*uiaElement
 	prev           []driver.AccessNode
 	fresh          []bool
+	savedTree      driver.AccessTree
 	withAnnouncer  []driver.AccessNode
 	announcerTree  driver.AccessTree
 	added, removed []*uiaElement
@@ -396,8 +397,8 @@ func (e *uiaElement) supports(i int) bool {
 		}
 		return false
 	case ifaceSelection:
-		// A list, table or grid choosing its rows.
-		return (n.Role == driver.RoleList || n.Role == driver.RoleTree || n.Role.Tabular()) && n.States&driver.AccessSelectable != 0
+		// A list, table or grid choosing its rows or cells.
+		return n.Role == driver.RoleList || n.Role == driver.RoleTree || n.Role.Tabular()
 	case ifaceGrid, ifaceTable:
 		return n.Role.Tabular()
 	case ifaceGridItem, ifaceTableItem:
@@ -703,10 +704,13 @@ func (t *uiaTree) update(tree *driver.AccessTree) {
 		hwnd                            uintptr
 	)
 	uiaMu.Lock()
-	t.tree = &driver.AccessTree{
-		Nodes: slices.Clone(tree.Nodes),
-		Focus: tree.Focus,
+	if tree != &t.savedTree {
+		t.savedTree.Nodes = append(t.savedTree.Nodes[:0], tree.Nodes...)
+		t.savedTree.Focus = tree.Focus
+		t.savedTree.Announcements = nil
+		t.savedTree.Alerts = nil
 	}
+	t.tree = &t.savedTree
 	// Announcements go into a polite live region at the end of the tree,
 	// whose LiveRegionChanged screen readers read, as Flutter's alerts:
 	// notification events (UiaRaiseNotificationEvent), which a provider of

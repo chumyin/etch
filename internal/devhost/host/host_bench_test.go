@@ -4,6 +4,7 @@ import (
 	"image"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/ekesti/etch/gfx/atlas"
@@ -51,15 +52,23 @@ func buildHostBenchScene1000() (*scene.Scene, gpu.Resources) {
 
 func startBenchHost(b *testing.B, backend driver.Backend, gpuPref string) *Host {
 	b.Helper()
-	dir, err := os.MkdirTemp("/tmp", "edh-")
-	if err != nil {
-		b.Fatal(err)
+	var dir, addr string
+	if runtime.GOOS == "windows" {
+		dir = b.TempDir()
+		addr = "127.0.0.1:0"
+	} else {
+		var err error
+		dir, err = os.MkdirTemp("/tmp", "edh-")
+		if err != nil {
+			b.Fatal(err)
+		}
+		b.Cleanup(func() { _ = os.RemoveAll(dir) })
+		addr = filepath.Join(dir, "s.sock")
 	}
-	b.Cleanup(func() { _ = os.RemoveAll(dir) })
 
 	h, err := New(Config{
 		Backend: backend,
-		Addr:    filepath.Join(dir, "s.sock"),
+		Addr:    addr,
 		SHMDir:  dir,
 		GPUPref: gpuPref,
 		AppName: "HostBench",

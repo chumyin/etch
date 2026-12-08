@@ -2,6 +2,7 @@ package engine_test
 
 import (
 	"math"
+	"runtime"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -342,7 +343,7 @@ func BenchmarkPathCacheEmitCached(b *testing.B) {
 }
 
 func TestCurveGlyphOutlineZoomRotateParity(t *testing.T) {
-	renderBackend := func(bk string) []byte {
+	renderBackend := func(bk string, required bool) ([]byte, bool) {
 		var tb *canvas.TextBlock
 		var lRot scene.LayerID
 		h, err := enginetest.NewHarness(enginetest.HarnessOptions{
@@ -381,6 +382,10 @@ func TestCurveGlyphOutlineZoomRotateParity(t *testing.T) {
 			},
 		})
 		if err != nil {
+			if !required {
+				t.Logf("skipping %s backend: %v", bk, err)
+				return nil, false
+			}
 			t.Fatalf("NewHarness(%s): %v", bk, err)
 		}
 		defer h.Close()
@@ -390,21 +395,19 @@ func TestCurveGlyphOutlineZoomRotateParity(t *testing.T) {
 		if len(pix) == 0 {
 			t.Fatalf("empty Capture on %s", bk)
 		}
-		return append([]byte(nil), pix...)
+		return append([]byte(nil), pix...), true
 	}
 
-	swPix := renderBackend("software")
-	mtlPix := renderBackend("metal")
-	vkPix := renderBackend("vulkan")
+	swPix, _ := renderBackend("software", true)
 
-	var nonBg int
-	for i := 0; i < len(mtlPix); i += 4 {
-		if mtlPix[i] > 50 || mtlPix[i+1] > 50 || mtlPix[i+2] > 60 {
-			nonBg++
-		}
-	}
-	if nonBg < 100 {
-		t.Fatalf("expected non-blank glyph outline coverage, got nonBg=%d", nonBg)
+	var candidates []string
+	switch runtime.GOOS {
+	case "darwin":
+		candidates = []string{"metal", "vulkan"}
+	case "linux":
+		candidates = []string{"vulkan"}
+	case "windows":
+		candidates = []string{"d3d11"}
 	}
 
 	checkDiff := func(aName, bName string, a, b []byte, maxTol int) {
@@ -430,9 +433,32 @@ func TestCurveGlyphOutlineZoomRotateParity(t *testing.T) {
 		}
 	}
 
-	checkDiff("metal", "vulkan", mtlPix, vkPix, 4)
-	checkDiff("metal", "software", mtlPix, swPix, 8)
-	checkDiff("vulkan", "software", vkPix, swPix, 8)
+	tested := make(map[string][]byte, len(candidates))
+	for _, bk := range candidates {
+		pix, ok := renderBackend(bk, false)
+		if !ok {
+			continue
+		}
+		var nonBg int
+		for i := 0; i < len(pix); i += 4 {
+			if pix[i] > 50 || pix[i+1] > 50 || pix[i+2] > 60 {
+				nonBg++
+			}
+		}
+		if nonBg < 100 {
+			t.Fatalf("%s: expected non-blank glyph outline coverage, got nonBg=%d", bk, nonBg)
+		}
+		checkDiff(bk, "software", pix, swPix, 8)
+		tested[bk] = pix
+	}
+	if len(tested) == 0 {
+		t.Skip("no hardware GPU backend available")
+	}
+	if mtl, okM := tested["metal"]; okM {
+		if vk, okV := tested["vulkan"]; okV {
+			checkDiff("metal", "vulkan", mtl, vk, 4)
+		}
+	}
 }
 
 func TestP6AsyncPipelineStallIsolation(t *testing.T) {

@@ -264,3 +264,34 @@ func (f scrollTestHandler) SurfaceEvent(ev driver.SurfaceEvent) driver.EventOutc
 	f.fn(ev)
 	return driver.OutcomeHandled
 }
+
+func TestSurfacePointerUpEchoesClickCount(t *testing.T) {
+	var got []driver.SurfaceEvent
+	s := &surface{
+		w: &window{
+			h:    scrollTestHandler{fn: func(ev driver.SurfaceEvent) { got = append(got, ev) }},
+			opts: &driver.WindowOptions{},
+		},
+	}
+	lp := uintptr(40<<16 | 20)
+	s.pointer(driver.PointerDown, lp, 0, 0)
+	s.pointer(driver.PointerUp, lp, 0, 0)
+	s.pointer(driver.PointerDown, lp, 0, 0)
+	s.pointer(driver.PointerUp, lp, 0, 0)
+	if len(got) != 4 {
+		t.Fatalf("events = %d, want 4", len(got))
+	}
+	if got[0].Clicks != 1 || got[1].Clicks != 1 {
+		t.Fatalf("first click down/up = (%d,%d), want (1,1)", got[0].Clicks, got[1].Clicks)
+	}
+	if got[2].Clicks != 2 || got[3].Clicks != 2 {
+		t.Fatalf("double click down/up = (%d,%d), want (2,2)", got[2].Clicks, got[3].Clicks)
+	}
+	// Cancel clears pending pressClicks so a stray release reports 0.
+	s.pointer(driver.PointerDown, lp, 0, 0)
+	s.cancelPress()
+	s.pointer(driver.PointerUp, lp, 0, 0)
+	if last := got[len(got)-1]; last.Clicks != 0 {
+		t.Fatalf("post-cancel release Clicks = %d, want 0", last.Clicks)
+	}
+}
