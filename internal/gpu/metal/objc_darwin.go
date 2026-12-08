@@ -41,6 +41,7 @@ var (
 	symCFStringCreateWithCString uintptr
 
 	symIOSurfaceCreate                  uintptr
+	symIOSurfaceGetID                   uintptr
 	symIOSurfaceGetWidth                uintptr
 	symIOSurfaceGetHeight               uintptr
 	symIOSurfaceGetPixelFormat          uintptr
@@ -89,6 +90,17 @@ func ioSurfaceReleaseUse(surf uintptr) {
 		c0rt.GP1(symIOSurfaceDecrementUseCount, surf)
 	}
 	cfRelease(surf)
+}
+
+func textureIOSurfaceID(tex id) uint32 {
+	if tex == 0 || selIOSurface == 0 || symIOSurfaceGetID == 0 {
+		return 0
+	}
+	surf := msg0(tex, selIOSurface)
+	if surf == 0 {
+		return 0
+	}
+	return uint32(c0rt.GP1(symIOSurfaceGetID, uintptr(surf)))
 }
 
 func ioSurfaceDims(surf uintptr) (w, h int, pixelFmt uint32, planes int) {
@@ -555,6 +567,7 @@ func init() {
 	symCFTypeDictValCB = mustDlsym(libCF, "kCFTypeDictionaryValueCallBacks")
 
 	symIOSurfaceCreate = mustDlsym(libIOSurface, "IOSurfaceCreate")
+	symIOSurfaceGetID = mustDlsym(libIOSurface, "IOSurfaceGetID")
 	symIOSurfaceGetWidth = mustDlsym(libIOSurface, "IOSurfaceGetWidth")
 	symIOSurfaceGetHeight = mustDlsym(libIOSurface, "IOSurfaceGetHeight")
 	symIOSurfaceGetPixelFormat = mustDlsym(libIOSurface, "IOSurfaceGetPixelFormat")

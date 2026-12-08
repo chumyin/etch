@@ -14,7 +14,7 @@ import (
 
 const (
 	tileCacheSize         = 512
-	tileCacheMaxTiles     = 64
+	tileCacheMaxTiles     = 24
 	tileCacheMaxPerLyr    = 16
 	tileCacheMaxActiveLyr = 16
 	tileCacheByteSize     = uint64(tileCacheSize * tileCacheSize * 4)
@@ -33,6 +33,7 @@ type mtlCachedTile struct {
 	tex      id
 	lastUsed uint64
 	byteSize uint64
+	volatile bool
 }
 
 type mtlActiveCachedLayer struct {
@@ -69,6 +70,7 @@ func (tc *metalTileCache) purge() uint64 {
 			freed += tc.entries[i].byteSize
 			tc.entries[i].tex = 0
 		}
+		tc.entries[i].volatile = false
 	}
 	tc.entries = tc.entries[:0]
 	tc.active = tc.active[:0]
@@ -76,9 +78,45 @@ func (tc *metalTileCache) purge() uint64 {
 	return freed
 }
 
+func (tc *metalTileCache) markVolatile() uint64 {
+	var bytes uint64
+	for i := range tc.entries {
+		e := &tc.entries[i]
+		if e.tex == 0 {
+			continue
+		}
+		if !e.volatile {
+			msg1(e.tex, selSetPurgeableState, uintptr(mtlPurgeableStateVolatile))
+			e.volatile = true
+		}
+		bytes += e.byteSize
+	}
+	return bytes
+}
+
+func (tc *metalTileCache) ensureNonVolatile(e *mtlCachedTile) bool {
+	if e.tex == 0 {
+		return false
+	}
+	if !e.volatile {
+		return true
+	}
+	e.volatile = false
+	prev := msg1(e.tex, selSetPurgeableState, uintptr(mtlPurgeableStateNonVolatile))
+	if uint64(prev) == mtlPurgeableStateEmpty {
+		releaseObj(e.tex)
+		e.tex = 0
+		return false
+	}
+	return true
+}
+
 func (tc *metalTileCache) findTile(key tileKey, frame uint64) (id, bool) {
 	for i := range tc.entries {
 		if tc.entries[i].key == key && tc.entries[i].tex != 0 {
+			if !tc.ensureNonVolatile(&tc.entries[i]) {
+				return 0, false
+			}
 			tc.entries[i].lastUsed = frame
 			tc.hits++
 			return tc.entries[i].tex, true
@@ -88,13 +126,52 @@ func (tc *metalTileCache) findTile(key tileKey, frame uint64) (id, bool) {
 }
 
 func (tc *metalTileCache) acquireTile(mtlDev id, pixelFmt uint64, key tileKey, frame uint64) (id, bool) {
-	if len(tc.entries) < tileCacheMaxTiles {
-		tex := createPrivateTexture2D(
+	allocTex := func() id {
+		return createPrivateTexture2D(
 			mtlDev,
 			pixelFmt,
 			tileCacheSize, tileCacheSize,
 			mtlTextureUsageRenderTarget|mtlTextureUsageShaderRead,
 		)
+	}
+
+	// Priority 1: reuse an empty slot or stale-hash/stale-scale tile on the same layer.
+	staleIdx := -1
+	var staleFrame uint64 = ^uint64(0)
+	for i := range tc.entries {
+		e := &tc.entries[i]
+		if e.tex == 0 {
+			staleIdx = i
+			break
+		}
+		if e.key.layerID == key.layerID &&
+			(e.key.contentHash != key.contentHash || e.key.scaleBits != key.scaleBits) &&
+			frame >= e.lastUsed && frame-e.lastUsed >= maxInFlight &&
+			e.lastUsed < staleFrame {
+			staleFrame = e.lastUsed
+			staleIdx = i
+		}
+	}
+	if staleIdx >= 0 {
+		e := &tc.entries[staleIdx]
+		if !tc.ensureNonVolatile(e) {
+			tex := allocTex()
+			if tex == 0 {
+				return 0, false
+			}
+			e.tex = tex
+			e.byteSize = tileCacheByteSize
+			e.volatile = false
+		}
+		e.key = key
+		e.lastUsed = frame
+		tc.misses++
+		return e.tex, true
+	}
+
+	// Priority 2: grow up to tileCacheMaxTiles.
+	if len(tc.entries) < tileCacheMaxTiles {
+		tex := allocTex()
 		if tex == 0 {
 			return 0, false
 		}
@@ -111,11 +188,12 @@ func (tc *metalTileCache) acquireTile(mtlDev id, pixelFmt uint64, key tileKey, f
 		return tex, true
 	}
 
+	// Priority 3: LRU eviction across all tiles safe to reuse.
 	oldestIdx := -1
 	var oldestFrame uint64 = ^uint64(0)
 	for i := range tc.entries {
 		e := &tc.entries[i]
-		if e.lastUsed < oldestFrame && frame-e.lastUsed >= maxInFlight {
+		if e.lastUsed < oldestFrame && frame >= e.lastUsed && frame-e.lastUsed >= maxInFlight {
 			oldestFrame = e.lastUsed
 			oldestIdx = i
 		}
@@ -124,10 +202,58 @@ func (tc *metalTileCache) acquireTile(mtlDev id, pixelFmt uint64, key tileKey, f
 		return 0, false
 	}
 	e := &tc.entries[oldestIdx]
+	if !tc.ensureNonVolatile(e) {
+		tex := allocTex()
+		if tex == 0 {
+			return 0, false
+		}
+		e.tex = tex
+		e.byteSize = tileCacheByteSize
+		e.volatile = false
+	}
 	e.key = key
 	e.lastUsed = frame
 	tc.misses++
 	return e.tex, true
+}
+
+func (tc *metalTileCache) pruneStale(cached []scene.CachedLayer, scaleBits uint32, frame uint64) {
+	if len(tc.entries) == 0 {
+		return
+	}
+	dst := 0
+	for i := range tc.entries {
+		e := tc.entries[i]
+		if e.tex == 0 {
+			continue
+		}
+		drop := false
+		matched := false
+		for ci := range cached {
+			cl := &cached[ci]
+			if uint16(cl.LayerID) == e.key.layerID {
+				matched = true
+				if (e.key.contentHash != cl.ContentHash || e.key.scaleBits != scaleBits) &&
+					frame >= e.lastUsed && frame-e.lastUsed >= maxInFlight+4 {
+					drop = true
+				}
+				break
+			}
+		}
+		if !matched && frame >= e.lastUsed && frame-e.lastUsed >= maxInFlight+8 {
+			drop = true
+		}
+		if drop {
+			releaseObj(e.tex)
+			continue
+		}
+		tc.entries[dst] = e
+		dst++
+	}
+	for i := dst; i < len(tc.entries); i++ {
+		tc.entries[i] = mtlCachedTile{}
+	}
+	tc.entries = tc.entries[:dst]
 }
 
 func (r *Renderer) prepareTileCache(
@@ -141,12 +267,13 @@ func (r *Renderer) prepareTileCache(
 	tc := &r.tileCache
 	tc.active = tc.activeBuf[:0]
 	tc.activeTexs = tc.activeTexBuf[:0]
+	scaleBits := math.Float32bits(scale)
 	if plan.Flags&scene.PlanHasTileCache == 0 || len(plan.CachedLayers) == 0 {
+		tc.pruneStale(nil, scaleBits, frame)
 		return false, nil
 	}
 
 	fullRect := image.Rect(0, 0, r.width, r.height)
-	scaleBits := math.Float32bits(scale)
 	anyActive := false
 
 	for ci := range plan.CachedLayers {
@@ -271,6 +398,7 @@ func (r *Renderer) prepareTileCache(
 		}
 		tc.active = append(tc.active, al)
 	}
+	tc.pruneStale(plan.CachedLayers, scaleBits, frame)
 	return anyActive, nil
 }
 

@@ -1125,18 +1125,19 @@ func TestMetalZeroDamageUploadPersistenceAndBufferAge(t *testing.T) {
 	swap := &Renderer{
 		isOffscreen:   false,
 		needFullFrame: true,
+		texSurfIDFn:   func(tex id) uint32 { return uint32(tex) },
 	}
 	if age := swap.BufferAge(); age != 0 {
 		t.Fatalf("unseen swapchain BufferAge() = %d, want 0", age)
 	}
 	swap.needFullFrame = false
 	swap.frameSeq.Store(2)
-	swap.seenDrawables = [maxTrackedDrawables]id{101, 102}
+	swap.seenDrawableIDs = [maxTrackedDrawables]uint32{101, 102}
 	swap.seenDrawableSeq = [maxTrackedDrawables]uint64{1, 2}
 	if age := swap.BufferAge(); age != 2 {
 		t.Fatalf("double-buffered swapchain BufferAge() = %d, want 2", age)
 	}
-	swap.seenDrawables[0] = 0
+	swap.seenDrawableIDs[0] = 0
 	swap.seenDrawableSeq[0] = 0
 	if age := swap.BufferAge(); age != 1 {
 		t.Fatalf("1-drawable swapchain BufferAge() = %d, want 1", age)
@@ -1149,7 +1150,7 @@ func TestMetalZeroDamageUploadPersistenceAndBufferAge(t *testing.T) {
 	// Dormant 3rd swapchain slot (> maxTrackedBufferAge) must not poison active 2-drawable BufferAge().
 	swap.needFullFrame = false
 	swap.frameSeq.Store(100)
-	swap.seenDrawables = [maxTrackedDrawables]id{101, 102, 103}
+	swap.seenDrawableIDs = [maxTrackedDrawables]uint32{101, 102, 103}
 	swap.seenDrawableSeq = [maxTrackedDrawables]uint64{100, 99, 3}
 	if age := swap.BufferAge(); age != 2 {
 		t.Fatalf("2-active + 1-dormant swapchain BufferAge() = %d, want 2", age)

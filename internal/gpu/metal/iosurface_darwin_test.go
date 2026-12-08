@@ -134,3 +134,82 @@ func TestMetalIOSurfaceZeroCopyRoundtripAndRetire(t *testing.T) {
 		t.Fatal("expected IOSurfaceInUse == false after texture deleted and GPU frames retired")
 	}
 }
+
+func TestTextureIOSurfaceIDUniqueness(t *testing.T) {
+	t.Parallel()
+	dev, err := SharedDevice()
+	if err != nil {
+		t.Fatalf("SharedDevice: %v", err)
+	}
+
+	s1 := CreateBGRAIOSurface(32, 32)
+	s2 := CreateBGRAIOSurface(32, 32)
+	if s1 == 0 || s2 == 0 {
+		t.Fatal("CreateBGRAIOSurface failed")
+	}
+	defer ReleaseIOSurface(s1)
+	defer ReleaseIOSurface(s2)
+
+	t1 := createIOSurfaceTexture2D(dev.mtlDev, mtlPixelFormatBGRA8Unorm, 32, 32, s1, 0)
+	t2 := createIOSurfaceTexture2D(dev.mtlDev, mtlPixelFormatBGRA8Unorm, 32, 32, s2, 0)
+	priv := createPrivateTexture2D(dev.mtlDev, mtlPixelFormatBGRA8Unorm, 32, 32, mtlTextureUsageRenderTarget)
+	defer releaseObj(t1)
+	defer releaseObj(t2)
+	defer releaseObj(priv)
+
+	id1 := textureIOSurfaceID(t1)
+	id2 := textureIOSurfaceID(t2)
+	want1 := uint32(c0rt.GP1(symIOSurfaceGetID, s1))
+	want2 := uint32(c0rt.GP1(symIOSurfaceGetID, s2))
+	if id1 == 0 || id2 == 0 || id1 == id2 {
+		t.Fatalf("expected distinct non-zero IOSurfaceIDs, got id1=%d id2=%d", id1, id2)
+	}
+	if id1 != want1 || id2 != want2 {
+		t.Fatalf("textureIOSurfaceID mismatch: got=(%d,%d) want=(%d,%d)", id1, id2, want1, want2)
+	}
+	if gotPriv := textureIOSurfaceID(priv); gotPriv != 0 {
+		t.Fatalf("expected private texture IOSurfaceID=0, got %d", gotPriv)
+	}
+}
+
+func TestMetalTileCacheDeadHashReuseAndVolatility(t *testing.T) {
+	t.Parallel()
+	dev, err := SharedDevice()
+	if err != nil {
+		t.Fatalf("SharedDevice: %v", err)
+	}
+
+	var tc metalTileCache
+	defer tc.purge()
+
+	var frame uint64 = 10
+	scaleBits := uint32(0x3f800000)
+	for h := uint64(1); h <= 6; h++ {
+		frame += maxInFlight
+		k := tileKey{layerID: 3, tx: 0, ty: 0, scaleBits: scaleBits, contentHash: h}
+		tex, ok := tc.acquireTile(dev.mtlDev, mtlPixelFormatBGRA8Unorm, k, frame)
+		if !ok || tex == 0 {
+			t.Fatalf("acquireTile hash=%d failed", h)
+		}
+	}
+	if len(tc.entries) > 2 {
+		t.Fatalf("expected dead-hash same-layer tile reuse (len <= 2), got %d", len(tc.entries))
+	}
+
+	lastKey := tc.entries[len(tc.entries)-1].key
+	if gotBytes := tc.markVolatile(); gotBytes == 0 {
+		t.Fatal("expected markVolatile to report non-zero purgeable bytes")
+	}
+	// Simulate kernel reclaiming the volatile tile texture.
+	msg1(tc.entries[len(tc.entries)-1].tex, selSetPurgeableState, uintptr(mtlPurgeableStateEmpty))
+	if tex, hit := tc.findTile(lastKey, frame+1); hit || tex != 0 {
+		t.Fatalf("expected findTile miss after purgeable Empty, got hit=%v tex=%v", hit, tex)
+	}
+	recreated, ok := tc.acquireTile(dev.mtlDev, mtlPixelFormatBGRA8Unorm, lastKey, frame+maxInFlight+1)
+	if !ok || recreated == 0 {
+		t.Fatal("expected acquireTile to cleanly recreate reclaimed tile")
+	}
+	if freed := tc.purge(); freed == 0 || len(tc.entries) != 0 {
+		t.Fatalf("expected purge to free all tiles, freed=%d len=%d", freed, len(tc.entries))
+	}
+}

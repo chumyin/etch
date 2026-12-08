@@ -32,9 +32,10 @@ type Renderer struct {
 	fbOnly            bool
 	fbOnlyInit        bool
 	fbOnlyHold        int
-	seenDrawables     [maxTrackedDrawables]id
+	seenDrawableIDs   [maxTrackedDrawables]uint32
 	seenDrawableSeq   [maxTrackedDrawables]uint64
 	seenNext          int
+	texSurfIDFn       func(id) uint32
 	needFullFrame     bool
 	layerChanged      bool
 	synced            bool
@@ -317,15 +318,15 @@ const (
 	maxTrackedDrawables = 4
 )
 
-func (r *Renderer) clearSeenDrawables() {
-	if r.metalLayer != 0 {
-		for i := range r.seenDrawables {
-			if r.seenDrawables[i] != 0 {
-				releaseObj(r.seenDrawables[i])
-			}
-		}
+func (r *Renderer) drawableSurfaceID(tex id) uint32 {
+	if r.texSurfIDFn != nil {
+		return r.texSurfIDFn(tex)
 	}
-	r.seenDrawables = [maxTrackedDrawables]id{}
+	return textureIOSurfaceID(tex)
+}
+
+func (r *Renderer) clearSeenDrawables() {
+	r.seenDrawableIDs = [maxTrackedDrawables]uint32{}
 	r.seenDrawableSeq = [maxTrackedDrawables]uint64{}
 	r.seenNext = 0
 }
@@ -344,8 +345,12 @@ func (r *Renderer) BufferAge() int {
 	curSeq := r.frameSeq.Load()
 	if r.metalLayer != 0 {
 		if tex := r.fetcher.peekTexture(r.metalLayer); tex != 0 {
-			for i := range r.seenDrawables {
-				if r.seenDrawables[i] == tex {
+			surfID := r.drawableSurfaceID(tex)
+			if surfID == 0 {
+				return 0
+			}
+			for i := range r.seenDrawableIDs {
+				if r.seenDrawableIDs[i] == surfID {
 					seq := r.seenDrawableSeq[i]
 					if seq == 0 || seq > curSeq || curSeq-seq+1 > maxTrackedBufferAge {
 						return 0
@@ -357,8 +362,8 @@ func (r *Renderer) BufferAge() int {
 		}
 	}
 	var minSeq uint64
-	for i := range r.seenDrawables {
-		if r.seenDrawables[i] == 0 || r.seenDrawableSeq[i] == 0 {
+	for i := range r.seenDrawableIDs {
+		if r.seenDrawableIDs[i] == 0 || r.seenDrawableSeq[i] == 0 {
 			continue
 		}
 		seq := r.seenDrawableSeq[i]
@@ -468,9 +473,10 @@ func (r *Renderer) SetResidency(tier driver.ResidencyTier) {
 	var blurPurgeBytes uint64
 	switch tier {
 	case driver.ResidencyTier1A:
-		blurPurgeBytes = r.markBlurMipsVolatile() + r.markPassRTsVolatile()
+		blurPurgeBytes = r.markBlurMipsVolatile() + r.markPassRTsVolatile() + r.tileCache.markVolatile()
+		r.clearPassDescriptorTextures()
 	case driver.ResidencyTier1B:
-		blurPurgeBytes = r.markBlurMipsVolatile() + r.markPassRTsVolatile()
+		blurPurgeBytes = r.markBlurMipsVolatile() + r.markPassRTsVolatile() + r.tileCache.purge()
 		r.clearPassDescriptorTextures()
 		if !r.isOffscreen {
 			r.clearSeenDrawables()
@@ -796,43 +802,45 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 		r.curDrawable = drawable
 		r.curSync = sync
 
-		seenIdx := -1
-		for i := range r.seenDrawables {
-			if r.seenDrawables[i] == targetTex {
-				seenIdx = i
-				break
-			}
-		}
-		if seenIdx < 0 {
-			evict := 0
-			for i := range r.seenDrawables {
-				if r.seenDrawables[i] == 0 {
-					evict = i
-					break
-				}
-				if r.seenDrawableSeq[i] < r.seenDrawableSeq[evict] {
-					evict = i
-				}
-			}
-			if r.metalLayer != 0 {
-				if r.seenDrawables[evict] != 0 {
-					releaseObj(r.seenDrawables[evict])
-				}
-				msg0(targetTex, selRetain)
-			}
-			r.seenDrawables[evict] = targetTex
-			r.seenDrawableSeq[evict] = frame
+		surfID := r.drawableSurfaceID(targetTex)
+		if surfID == 0 {
 			if !fullDamage {
 				fullDamage = true
 				r.promoteFullDamage(fullRect, &stats)
 			}
 		} else {
-			prevSeq := r.seenDrawableSeq[seenIdx]
-			r.seenDrawableSeq[seenIdx] = frame
-			if prevSeq == 0 || plan.BufferAge <= 0 || frame-prevSeq > uint64(plan.BufferAge) {
+			seenIdx := -1
+			for i := range r.seenDrawableIDs {
+				if r.seenDrawableIDs[i] == surfID {
+					seenIdx = i
+					break
+				}
+			}
+			if seenIdx < 0 {
+				evict := 0
+				for i := range r.seenDrawableIDs {
+					if r.seenDrawableIDs[i] == 0 {
+						evict = i
+						break
+					}
+					if r.seenDrawableSeq[i] < r.seenDrawableSeq[evict] {
+						evict = i
+					}
+				}
+				r.seenDrawableIDs[evict] = surfID
+				r.seenDrawableSeq[evict] = frame
 				if !fullDamage {
 					fullDamage = true
 					r.promoteFullDamage(fullRect, &stats)
+				}
+			} else {
+				prevSeq := r.seenDrawableSeq[seenIdx]
+				r.seenDrawableSeq[seenIdx] = frame
+				if prevSeq == 0 || plan.BufferAge <= 0 || frame-prevSeq > uint64(plan.BufferAge) {
+					if !fullDamage {
+						fullDamage = true
+						r.promoteFullDamage(fullRect, &stats)
+					}
 				}
 			}
 		}
@@ -897,6 +905,8 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 			if useTileCache {
 				needDepth = false
 			}
+		} else if len(r.tileCache.entries) > 0 {
+			r.tileCache.pruneStale(nil, math.Float32bits(scale), frame)
 		}
 		useIndirect := !useTileCache && plan.Flags&scene.PlanHasIndirect != 0 &&
 			len(plan.IndirectGroups) > 0 && len(plan.PrimIndices) >= 2048 &&
@@ -1045,6 +1055,7 @@ func (r *Renderer) Present() error {
 			r.fetcher.start(r.metalLayer)
 		}
 	}
+	r.clearPassDescriptorTextures()
 	if r.host != nil && !r.firstSent {
 		r.firstSent = true
 		r.host.FirstFrame()
