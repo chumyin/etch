@@ -1,9 +1,6 @@
 package scene
 
-import (
-	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/internal/os/driver"
-)
+import "github.com/ekesti/etch/gfx/geom"
 
 // LayerOpKind identifies a compositing, mask, effect, or export operation wrapping a span.
 type LayerOpKind uint8
@@ -95,7 +92,7 @@ type GPUScene struct {
 	LayerOps       []LayerOp
 	DirtyRects     []geom.RectF
 
-	CompositorLayers []driver.CompositorLayer
+	CompositorLayers []CompositorLayer
 	OverlayLayers    []OverlayLayer
 	Anchors          []AnchorDesc
 }

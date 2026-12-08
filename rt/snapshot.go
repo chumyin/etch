@@ -4,7 +4,6 @@ import (
 	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/gfx/gpu"
 	"github.com/ekesti/etch/gfx/scene"
-	"github.com/ekesti/etch/internal/os/driver"
 	"github.com/ekesti/etch/rt/hit"
 	"github.com/ekesti/etch/rt/motion"
 	"github.com/ekesti/etch/sys/input"
@@ -178,9 +177,9 @@ type FrameSnapshot struct {
 	Scene          scene.GPUScene
 	Hits           []hit.Region
 	ChannelBinds   []ChannelBind
-	AccessNodes    []driver.AccessNode
+	AccessNodes    []input.AccessNode
 	AccessFocus    uint64
-	DriverOverlays []driver.OverlayLayer
+	DriverOverlays []scene.DriverOverlayLayer
 	Viewports      []ViewportWindow
 	Resources      gpu.Resources
 	Opaque         bool

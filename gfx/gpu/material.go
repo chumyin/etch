@@ -66,14 +66,17 @@ type CustomFragInput struct {
 // MaterialDesc defines a cross-backend custom shader material.
 //
 // Each GPU backend uses its native shader representation (MSLSource or MTLLib
-// on Metal, SPIRV on Vulkan, HLSLSource or DXBC on D3D11) and Software uses
-// SoftwareFrag as the deterministic CPU fallback and parity oracle.
+// on Metal, SPIRV on Vulkan, HLSLSource or DXIL on D3D12), compiled AOT from
+// PortableSource via gfx/gpu AOT wrappers, while Software uses SoftwareFrag.
 type MaterialDesc struct {
 	Name            string
 	EntryPoint      string // defaults to "etch_main"
 	BlendMode       MaterialBlendMode
 	ExpectsTextures int  // advisory count (0..4) for DevTools telemetry
 	ReadsBackdrop   bool // samples the rendered backdrop as tex0 (MyGo backdropSample parity)
+
+	// Portable fragment body wrapped AOT into MSL 3, GLSL 460 (SPIR-V 1.6), and HLSL SM 6.6.
+	PortableSource string
 
 	// Metal (darwin): snippet defining
 	//   `float4 etch_main(EtchFrag in, texture2d<float> tex0, texture2d<float> tex1, texture2d<float> tex2, texture2d<float> tex3, sampler samp)`
@@ -86,11 +89,11 @@ type MaterialDesc struct {
 	// set=1/binding=0..3 tex0..tex3.
 	SPIRV []byte
 
-	// D3D11 (windows): HLSL snippet defining
+	// D3D12 (windows): HLSL SM 6.6 snippet defining
 	//   `float4 etch_main(EtchFrag in)` (reading tex0, tex1, tex2, tex3, samp)
-	// OR precompiled DXBC pixel shader bytecode.
+	// OR precompiled DXIL shader bytecode.
 	HLSLSource string
-	DXBC       []byte
+	DXIL       []byte
 
 	// Software: deterministic Go per-pixel reference implementation.
 	SoftwareFrag func(in CustomFragInput) [4]float32
@@ -199,10 +202,10 @@ func cloneMaterialDesc(desc MaterialDesc) MaterialDesc {
 		copy(b, desc.SPIRV)
 		desc.SPIRV = b
 	}
-	if len(desc.DXBC) > 0 {
-		b := make([]byte, len(desc.DXBC))
-		copy(b, desc.DXBC)
-		desc.DXBC = b
+	if len(desc.DXIL) > 0 {
+		b := make([]byte, len(desc.DXIL))
+		copy(b, desc.DXIL)
+		desc.DXIL = b
 	}
 	if desc.EntryPoint == "" {
 		desc.EntryPoint = "etch_main"
@@ -465,8 +468,8 @@ func (r *MaterialRegistry) Snapshot() MaterialRegistrySnapshot {
 		if len(sl.desc.SPIRV) > 0 {
 			backends = append(backends, "vulkan")
 		}
-		if sl.desc.HLSLSource != "" || len(sl.desc.DXBC) > 0 {
-			backends = append(backends, "d3d11")
+		if sl.desc.HLSLSource != "" || len(sl.desc.DXIL) > 0 || sl.desc.PortableSource != "" {
+			backends = append(backends, "d3d12")
 		}
 		if sl.desc.SoftwareFrag != nil {
 			backends = append(backends, "software")

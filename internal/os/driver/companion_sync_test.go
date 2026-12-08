@@ -10,14 +10,14 @@ import (
 )
 
 type testWinHandler struct {
-	mu       sync.Mutex
-	onSync   func()
-	focused  atomic.Int32
-	blurred  atomic.Int32
-	resized  atomic.Int32
-	moved    atomic.Int32
-	closed   atomic.Int32
-	inFS     atomic.Bool
+	mu      sync.Mutex
+	onSync  func()
+	focused atomic.Int32
+	blurred atomic.Int32
+	resized atomic.Int32
+	moved   atomic.Int32
+	closed  atomic.Int32
+	inFS    atomic.Bool
 }
 
 func (h *testWinHandler) ShouldClose() bool { return true }
@@ -44,10 +44,10 @@ func (h *testWinHandler) Moved() {
 		fn()
 	}
 }
-func (h *testWinHandler) Minimized()        {}
-func (h *testWinHandler) Restored()         {}
-func (h *testWinHandler) Maximized()        {}
-func (h *testWinHandler) Unmaximized()      {}
+func (h *testWinHandler) Minimized()   {}
+func (h *testWinHandler) Restored()    {}
+func (h *testWinHandler) Maximized()   {}
+func (h *testWinHandler) Unmaximized() {}
 func (h *testWinHandler) EnteredFullScreen() {
 	h.inFS.Store(true)
 }

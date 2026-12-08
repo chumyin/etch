@@ -114,8 +114,8 @@ func (v *View) eachSurface(fn func(any)) {
 		return
 	}
 	fn(v.surf)
-	if conn := v.surf.Conn(); conn != nil && conn.Surface != nil {
-		fn(conn.Surface)
+	if hs := v.surf.HostSurface(); hs != nil {
+		fn(hs)
 	}
 }
 func (v *View) nodeInteractIf(id NodeID) *interactNodeState {

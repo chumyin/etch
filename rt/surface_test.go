@@ -162,8 +162,8 @@ func TestSurfaceAccessSyncCompositorAnchorsAndIdleZeroWakeups(t *testing.T) {
 	conn := &content.Conn{
 		Surface:        ms,
 		Ready:          func() { readyCalled = true },
-		SyncCompositor: func(l []driver.CompositorLayer) bool { compositorCalls++; return true },
-		SyncOverlays:   func(l []driver.OverlayLayer) bool { overlayCalls++; return true },
+		SyncCompositor: func(l []scene.CompositorLayer) bool { compositorCalls++; return true },
+		SyncOverlays:   func(l []scene.DriverOverlayLayer) bool { overlayCalls++; return true },
 	}
 	surf.AttachConn(conn)
 
@@ -173,9 +173,9 @@ func TestSurfaceAccessSyncCompositorAnchorsAndIdleZeroWakeups(t *testing.T) {
 	enc.PushTransform2D(scene.Transform2D{1, 0, 0, 1, 50, 75}, false)
 	enc.AddAnchor(77, geom.RectF{X: 10, Y: 20, W: 100, H: 30}, 1, true)
 	enc.PopTransform()
-	enc.AddAccessNode(driver.AccessNode{ID: 1, Role: input.RoleButton, Label: "OK"})
-	enc.AddCompositorLayer(driver.CompositorLayer{ID: 1, Rect: geom.RectF{W: 100, H: 100}})
-	enc.AddDriverOverlay(driver.OverlayLayer{ID: 2, Rect: geom.RectF{W: 50, H: 50}})
+	enc.AddAccessNode(input.AccessNode{ID: 1, Role: input.RoleButton, Label: "OK"})
+	enc.AddCompositorLayer(scene.CompositorLayer{ID: 1, Rect: geom.RectF{W: 100, H: 100}})
+	enc.AddDriverOverlay(scene.DriverOverlayLayer{ID: 2, Rect: geom.RectF{W: 50, H: 50}})
 	vpCh := surf.CreateChannel(ChanScroll, 0)
 	enc.AddViewport(ViewportWindow{ViewportID: 9, ScrollChannelY: vpCh, ViewportW: 800, ViewportH: 600})
 

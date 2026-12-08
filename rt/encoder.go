@@ -3,7 +3,6 @@ package rt
 import (
 	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/gfx/scene"
-	"github.com/ekesti/etch/internal/os/driver"
 	"github.com/ekesti/etch/rt/hit"
 	"github.com/ekesti/etch/sys/input"
 )
@@ -340,43 +339,32 @@ func (e *Encoder) AddAnchor(nodeID uint64, localRect geom.RectF, zOrder int32, v
 	}
 }
 
-// AddAccessNode appends an accessibility tree node snapshot.
-func (e *Encoder) AddAccessNode(n driver.AccessNode) {
+func (e *Encoder) AddAccessNode(n input.AccessNode) {
 	if e.snap != nil {
 		e.snap.AccessNodes = append(e.snap.AccessNodes, n)
 	}
 }
-
-// SetAccessFocus records the focused accessibility node ID on the active snapshot.
 func (e *Encoder) SetAccessFocus(id uint64) {
 	if e.snap != nil {
 		e.snap.AccessFocus = id
 	}
 }
-
-// AddViewport registers a virtualized scroll window for L1->L2 pull paging.
 func (e *Encoder) AddViewport(vp ViewportWindow) {
 	if e.snap != nil {
 		e.snap.Viewports = append(e.snap.Viewports, vp)
 	}
 }
-
-// AddCompositorLayer appends a hardware OS compositor promotion candidate.
-func (e *Encoder) AddCompositorLayer(layer driver.CompositorLayer) {
+func (e *Encoder) AddCompositorLayer(layer scene.CompositorLayer) {
 	if e.snap != nil {
 		e.snap.Scene.CompositorLayers = append(e.snap.Scene.CompositorLayers, layer)
 	}
 }
-
-// AddOverlayLayer appends a scene overlay layer descriptor.
 func (e *Encoder) AddOverlayLayer(layer scene.OverlayLayer) {
 	if e.snap != nil {
 		e.snap.Scene.OverlayLayers = append(e.snap.Scene.OverlayLayers, layer)
 	}
 }
-
-// AddDriverOverlay appends an OS compositor-lowered overlay layer candidate.
-func (e *Encoder) AddDriverOverlay(layer driver.OverlayLayer) {
+func (e *Encoder) AddDriverOverlay(layer scene.DriverOverlayLayer) {
 	if e.snap != nil {
 		e.snap.DriverOverlays = append(e.snap.DriverOverlays, layer)
 	}

@@ -9,9 +9,9 @@ import (
 
 // AccessSync incrementally synchronizes retained accessibility nodes with OS assistive
 // technology via driver.DeltaAccessSurface (or UpdateAccessibility fallback).
-// When active is false, Flush is a zero-allocation no-op.
+// When active is false, flush is a zero-allocation no-op.
 type AccessSync struct {
-	desired      map[uint64]driver.AccessNode
+	desired      map[uint64]sysinput.AccessNode
 	childCounts  map[uint64]int
 	desiredOrder []uint64
 	orders       map[uint64][]uint64
@@ -21,14 +21,14 @@ type AccessSync struct {
 	announces    []string
 	alerts       []string
 
-	upsertsBuf   []driver.AccessNode
+	upsertsBuf   []sysinput.AccessNode
 	removesBuf   []uint64
-	ordersBuf    []driver.AccessChildOrder
+	ordersBuf    []sysinput.AccessChildOrder
 	announcesBuf []string
 	alertsBuf    []string
 
-	committed     map[uint64]driver.AccessNode
-	committedTree *driver.AccessTree
+	committed     map[uint64]sysinput.AccessNode
+	committedTree *sysinput.AccessTree
 	dirty         bool
 	needReset     bool
 	wasActive     bool
@@ -37,11 +37,11 @@ type AccessSync struct {
 // NewAccessSync constructs an empty incremental accessibility synchronizer.
 func NewAccessSync() *AccessSync {
 	return &AccessSync{
-		desired:     make(map[uint64]driver.AccessNode, 32),
+		desired:     make(map[uint64]sysinput.AccessNode, 32),
 		childCounts: make(map[uint64]int, 16),
 		orders:      make(map[uint64][]uint64, 8),
 		dirtyOrders: make(map[uint64]bool, 8),
-		committed:   make(map[uint64]driver.AccessNode, 32),
+		committed:   make(map[uint64]sysinput.AccessNode, 32),
 		needReset:   true,
 	}
 }
@@ -209,9 +209,9 @@ func (a *AccessSync) Alert(msg string) {
 	}
 }
 
-// Flush diffs desired vs committed state and pushes an incremental AccessDelta (or
+// flush diffs desired vs committed state and pushes an incremental AccessDelta (or
 // full AccessTree fallback) ONLY when active is true.
-func (a *AccessSync) Flush(active bool, input driver.SurfaceInput) (emitted bool, nodeCount int) {
+func (a *AccessSync) flush(active bool, input driver.SurfaceInput) (emitted bool, nodeCount int) {
 	if a == nil {
 		return false, 0
 	}
@@ -239,7 +239,7 @@ func (a *AccessSync) Flush(active bool, input driver.SurfaceInput) (emitted bool
 	a.announcesBuf = a.announcesBuf[:0]
 	a.alertsBuf = a.alertsBuf[:0]
 
-	delta := driver.AccessDelta{
+	delta := sysinput.AccessDelta{
 		Reset:   a.needReset,
 		Upserts: a.upsertsBuf,
 		Removes: a.removesBuf,
@@ -276,7 +276,7 @@ func (a *AccessSync) Flush(active bool, input driver.SurfaceInput) (emitted bool
 	if delta.Reset {
 		for parentID, children := range a.orders {
 			if len(children) > 0 {
-				delta.Orders = append(delta.Orders, driver.AccessChildOrder{
+				delta.Orders = append(delta.Orders, sysinput.AccessChildOrder{
 					ParentID: parentID,
 					Children: slices.Clone(children),
 				})
@@ -285,7 +285,7 @@ func (a *AccessSync) Flush(active bool, input driver.SurfaceInput) (emitted bool
 	} else {
 		for parentID := range a.dirtyOrders {
 			children := a.orders[parentID]
-			delta.Orders = append(delta.Orders, driver.AccessChildOrder{
+			delta.Orders = append(delta.Orders, sysinput.AccessChildOrder{
 				ParentID: parentID,
 				Children: slices.Clone(children),
 			})
@@ -337,7 +337,7 @@ func (a *AccessSync) SnapshotTree() *sysinput.AccessTree {
 	if len(a.desired) == 0 {
 		return &sysinput.AccessTree{Focus: a.focus}
 	}
-	t := &sysinput.AccessTree{Focus: a.focus, Nodes: make([]driver.AccessNode, 0, len(a.desiredOrder))}
+	t := &sysinput.AccessTree{Focus: a.focus, Nodes: make([]sysinput.AccessNode, 0, len(a.desiredOrder))}
 	for _, id := range a.desiredOrder {
 		if n, ok := a.desired[id]; ok {
 			t.Nodes = append(t.Nodes, cloneAccessNode(n))

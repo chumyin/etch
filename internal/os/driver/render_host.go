@@ -4,12 +4,13 @@ import (
 	"image"
 	"time"
 
+	"github.com/ekesti/etch/gfx/gpu"
 	"github.com/ekesti/etch/sys/input"
 	"github.com/ekesti/etch/sys/transfer"
 )
 
-// ResidencyTier describes the host's current GPU/surface memory residency tier.
-type ResidencyTier uint8
+// ResidencyTier aliases gfx/gpu.ResidencyTier so OS drivers and L0/L1 share one tier type.
+type ResidencyTier = gpu.ResidencyTier
 
 type (
 	FrameUrgency = input.FrameUrgency
@@ -20,19 +21,11 @@ const (
 	FramePaced     = input.FramePaced
 	FrameImmediate = input.FrameImmediate
 
-	// ResidencyActive keeps full active swapchain and warm GPU scratch.
-	ResidencyActive ResidencyTier = iota
-	// ResidencyTier1A is short visible idle (~2–3s): drops transient/blur/staging
-	// scratch and prefetched drawables while keeping warm atlases and GPU pools.
-	ResidencyTier1A
-	// ResidencyTier1B is deep visible idle / unfocused (~15–30s): marks cold
-	// resources volatile and may release spare swapchain back-buffers.
-	ResidencyTier1B
-	// ResidencyHidden means the surface is hidden or occluded: stops display
-	// link ticks and lets GPU resources become purgeable/reclaimable.
-	ResidencyHidden
-	// ResidencyLowMemory requests immediate aggressive trimming under OS memory pressure.
-	ResidencyLowMemory
+	ResidencyActive    = gpu.ResidencyActive
+	ResidencyTier1A    = gpu.ResidencyTier1A
+	ResidencyTier1B    = gpu.ResidencyTier1B
+	ResidencyHidden    = gpu.ResidencyHidden
+	ResidencyLowMemory = gpu.ResidencyLowMemory
 
 	CapDisplayLink       = input.CapDisplayLink
 	CapRefreshWait       = input.CapRefreshWait

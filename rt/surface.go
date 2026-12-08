@@ -191,14 +191,33 @@ func NewSurface(r gpu.Renderer, w, h, scale float32) *Surface {
 	return s
 }
 
-func (s *Surface) ChannelBank() *ChannelBank            { return s.bank }
-func (s *Surface) HitIndex() *hit.Index                 { return s.hitIdx }
-func (s *Surface) Router() *hit.Router                  { return s.router }
-func (s *Surface) WorkScene() *scene.GPUScene           { return &s.workScene }
-func (s *Surface) Env() input.Env                       { return s.env }
-func (s *Surface) Scale() float32                       { return s.scale }
-func (s *Surface) AccessibilityOn() bool                { return s.accessActive }
-func (s *Surface) Conn() *content.Conn                  { return s.conn }
+func (s *Surface) ChannelBank() *ChannelBank  { return s.bank }
+func (s *Surface) HitIndex() *hit.Index       { return s.hitIdx }
+func (s *Surface) Router() *hit.Router        { return s.router }
+func (s *Surface) WorkScene() *scene.GPUScene { return &s.workScene }
+func (s *Surface) Env() input.Env             { return s.env }
+func (s *Surface) Scale() float32             { return s.scale }
+func (s *Surface) AccessibilityOn() bool      { return s.accessActive }
+func (s *Surface) HostSurface() any {
+	if s.conn == nil {
+		return nil
+	}
+	return s.conn.Surface
+}
+func (s *Surface) StartWindowDrag() bool {
+	if s.conn == nil || s.conn.StartDrag == nil {
+		return false
+	}
+	s.conn.StartDrag()
+	return true
+}
+func (s *Surface) TitleBarDoubleClick() bool {
+	if s.conn == nil || s.conn.TitleBarDoubleClicked == nil {
+		return false
+	}
+	s.conn.TitleBarDoubleClicked()
+	return true
+}
 func (s *Surface) SetResources(r gpu.Resources)         { s.res = r }
 func (s *Surface) TextInputState() input.TextInputState { return s.textInput }
 func (s *Surface) Cursor() input.Cursor                 { return s.cursor }
@@ -682,7 +701,7 @@ func (s *Surface) syncPlatformAndViewports() {
 		s.conn.SyncOverlays(s.curSnap.DriverOverlays)
 	}
 	if s.conn.Surface != nil {
-		s.access.Flush(s.accessActive, s.conn.Surface)
+		s.access.flush(s.accessActive, s.conn.Surface)
 	}
 }
 

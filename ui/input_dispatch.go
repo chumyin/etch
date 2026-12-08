@@ -267,12 +267,10 @@ func (v *View) tryWindowDragOnPointerDown(target NodeID, clicks int) bool {
 	for cur := target; cur != 0 && v.nodeAlive(cur); cur = v.headers[cur].Parent {
 		in := v.interacts[cur]
 		if v.headers[cur].HitFlags&uint16(hit.FlagDragWindow) != 0 || (in != nil && in.dragWindow) {
-			if conn := v.surf.Conn(); conn != nil {
-				if clicks >= 2 && conn.TitleBarDoubleClicked != nil {
-					conn.TitleBarDoubleClicked()
-				} else if conn.StartDrag != nil {
-					conn.StartDrag()
-				}
+			if clicks >= 2 {
+				v.surf.TitleBarDoubleClick()
+			} else {
+				v.surf.StartWindowDrag()
 			}
 			return true
 		}
