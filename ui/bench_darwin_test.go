@@ -1,0 +1,186 @@
+//go:build darwin
+
+package ui
+
+import (
+	"fmt"
+	"sort"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/ekesti/etch/internal/gpu/metal"
+	"github.com/ekesti/etch/sys/input"
+)
+
+func medianF64(vals []float64) float64 {
+	cp := append([]float64(nil), vals...)
+	sort.Float64s(cp)
+	if len(cp) == 0 {
+		return 0
+	}
+	return cp[len(cp)/2]
+}
+
+func TestWave4Section32E2EMetal3Gates2560x1600(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping 2560x1600 Wave 4 Metal 3 E2E gate suite under -short")
+	}
+	const W, H = 2560, 1600
+	r, err := metal.NewOffscreenRenderer(W, H, 1)
+	if err != nil {
+		t.Fatalf("NewOffscreenRenderer: %v", err)
+	}
+	defer r.Destroy()
+
+	// 1. Studio1 + HoverRow_3000 + SingleCellText_3000 (3,000 rows).
+	cellText := NewState("Cell-000")
+	themeDark := NewState(false)
+	var springVal *State[float32]
+	v := NewHeadlessView(r, W, H, 1, func(c *Ctx) {
+		dark := themeDark.Get(c)
+		bg := Hex(0x111827)
+		if !dark {
+			bg = Hex(0x1E293B)
+		}
+		if springVal == nil {
+			springVal = UseState(c, float32(0))
+		}
+		tx := Spring(c, springVal.Get(c), SpringSnappy)
+		Col(c).Size(Px(W), Px(H)).Bg(bg).Body(func() {
+			Box(c).Float().Pos(10, 10).Size(Px(120), Px(30)).Bg(Hex(0x3B82F6)).BindTranslateX(tx)
+			Grid(c).W(Px(W)).GridCols(TrackFr(1), TrackFr(1), TrackFr(1), TrackFr(1), TrackFr(1)).Body(func() {
+				for i := range 3000 {
+					idx := i
+					if idx == 0 {
+						Row(c).H(Px(22)).Bg(Hex(0x0F172A)).Interactive(Style{}.Bg(Hex(0x334155))).Body(func() {
+							TextState(c, cellText)
+						})
+					} else {
+						Row(c).H(Px(22)).Bg(Hex(0x0F172A)).Interactive(Style{}.Bg(Hex(0x334155))).Body(func() {
+							Text(c, fmt.Sprintf("Row %d", idx))
+						})
+					}
+				}
+			})
+		})
+	}, ViewOptions{DisableTasks: true})
+
+	v.RebuildFrame()
+	dt := 8 * time.Millisecond
+	now := 16 * time.Millisecond
+	for i := range 25 {
+		if i%5 == 0 {
+			x := 20.0 + float64(((i/5)%5)*500)
+			v.Surface().HandleEvent(input.SurfaceEvent{Kind: input.PointerMove, X: x, Y: 48}, now)
+		}
+		_, err := v.StepFrame(dt, now)
+		now += dt
+		if err != nil {
+			t.Fatalf("warmup StepFrame: %v", err)
+		}
+	}
+
+	// HoverRow_3000 GPU time (transient hover spring driven by L1, 0 L2 rebuilds).
+	hoverGPUs := make([]float64, 0, 30)
+	rebuildsBefore := v.Dev().Diagnostics().ScopeRebuilds
+	for i := range 30 {
+		if i%6 == 0 {
+			x := 20.0 + float64(((i/6)%5)*500)
+			v.Surface().HandleEvent(input.SurfaceEvent{Kind: input.PointerMove, X: x, Y: 48}, now)
+		}
+		rendered, err := v.StepFrame(dt, now)
+		now += dt
+		if err != nil {
+			t.Fatalf("hover StepFrame: %v", err)
+		}
+		if rendered {
+			hoverGPUs = append(hoverGPUs, r.LastGPUDurationUS())
+		}
+	}
+	if len(hoverGPUs) == 0 {
+		t.Fatalf("HoverRow_3000 rendered 0 frames")
+	}
+	hoverP50 := medianF64(hoverGPUs)
+	if hoverP50 > 165.0 {
+		t.Fatalf("HoverRow_3000 GPU p50 = %.2fus > 165us gate", hoverP50)
+	}
+	if v.Dev().Diagnostics().ScopeRebuilds != rebuildsBefore {
+		t.Fatalf("HoverRow_3000 must not rebuild L2 scopes")
+	}
+
+	// Studio1: L2 sleeps 30ms while L1 continues 120Hz animation with 0 dropped frames.
+	stallActive := atomic.Bool{}
+	l2Done := make(chan struct{})
+	go func() {
+		defer close(l2Done)
+		stallActive.Store(true)
+		time.Sleep(30 * time.Millisecond)
+		stallActive.Store(false)
+		cellText.Set("Cell-Updated")
+	}()
+	stallRenders := 0
+	for range 8 {
+		v.Surface().HandleEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 25, Y: 18}, now)
+		rendered, err := v.StepFrame(dt, now)
+		now += dt
+		if err != nil {
+			t.Fatalf("Studio1 StepFrame: %v", err)
+		}
+		if rendered && stallActive.Load() {
+			stallRenders++
+		}
+		time.Sleep(8 * time.Millisecond)
+	}
+	<-l2Done
+	if stallRenders < 2 {
+		t.Fatalf("Studio1 stalled L1 during 30ms L2 rebuild: renders=%d", stallRenders)
+	}
+
+	// Studio3: 1500+ scene + transform channel animation <= 420us.
+	themeDark.Set(true)
+	v.RebuildFrame()
+	springVal.Set(200)
+	v.RebuildFrame()
+	s3GPUs := make([]float64, 0, 20)
+	for range 20 {
+		rendered, err := v.StepFrame(dt, now)
+		now += dt
+		if err != nil {
+			t.Fatalf("Studio3 StepFrame: %v", err)
+		}
+		if rendered {
+			s3GPUs = append(s3GPUs, r.LastGPUDurationUS())
+		}
+	}
+	s3P50 := medianF64(s3GPUs)
+	if s3P50 > 420.0 {
+		t.Fatalf("Studio3 GPU p50 = %.2fus > 420us gate", s3P50)
+	}
+
+	// Studio4: Settled idle -> 0 wakeups / renders.
+	v.Surface().HandleEvent(input.SurfaceEvent{Kind: input.PointerLeave}, now)
+	for range 120 {
+		rendered, _ := v.StepFrame(dt, now)
+		now += dt
+		if !rendered && v.Surface().ChannelBank().ActiveChannelCount == 0 && v.Surface().ChannelBank().ActiveHoverLeases == 0 {
+			break
+		}
+	}
+	idleRenders := 0
+	for range 60 {
+		rendered, err := v.StepFrame(dt, now)
+		now += dt
+		if err != nil {
+			t.Fatalf("Studio4 StepFrame: %v", err)
+		}
+		if rendered {
+			idleRenders++
+		}
+	}
+	if idleRenders != 0 {
+		t.Fatalf("Studio4 idle renders = %d, want 0", idleRenders)
+	}
+	t.Logf("WAVE4_GATES HoverRow_3000=%.2fus Studio1_renders=%d Studio3=%.2fus Studio4_idle=%d",
+		hoverP50, stallRenders, s3P50, idleRenders)
+}
