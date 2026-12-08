@@ -94,6 +94,7 @@ type TextBlock struct {
 	sys        *text.System
 	spec       TextBlockSpec
 	layout            *text.Layout
+	prevLayout        *text.Layout
 	doc               *text.DocLayout
 	selChunk          scene.ChunkID
 	chunk             scene.ChunkID
@@ -122,6 +123,10 @@ type TextBlock struct {
 	lastScale       float32
 	lastRepackEpoch uint64
 	lastTextGen     uint64
+	simpleW         float32
+	simpleH         float32
+	simpleBaseline  float32
+	simpleFast      bool
 	hasClipWin      bool
 	layoutDirty     bool
 	chunkDirty      bool
@@ -248,6 +253,9 @@ func (b *TextBlock) FirstBaseline() float32 {
 		})
 		return baseline
 	}
+	if b.simpleFast && !b.layoutDirty {
+		return b.simpleBaseline
+	}
 	l := b.Layout()
 	if l == nil || len(l.Lines) == 0 {
 		return 0
@@ -271,7 +279,7 @@ func (b *TextBlock) Layout() *text.Layout {
 		}
 		return b.layout
 	}
-	if b.layoutDirty {
+	if b.layoutDirty || (b.simpleFast && b.layout == nil) {
 		b.rebuildLayout()
 	}
 	return b.layout
@@ -285,6 +293,9 @@ func (b *TextBlock) CachedSize() (w, h float32) {
 	}
 	if b.doc != nil {
 		return b.doc.CachedSize()
+	}
+	if b.simpleFast && !b.layoutDirty {
+		return b.simpleW, b.simpleH
 	}
 	if b.layout != nil && !b.layoutDirty {
 		return b.layout.Width, b.layout.Height
@@ -306,6 +317,9 @@ func (b *TextBlock) Size() (w, h float32) {
 		y0, y1 := b.activeWindow()
 		doc.EnsureWindow(y0, y1)
 		return doc.Width(), doc.TotalHeight()
+	}
+	if b.simpleFast && !b.layoutDirty {
+		return b.simpleW, b.simpleH
 	}
 	l := b.Layout()
 	if l == nil {
@@ -343,6 +357,9 @@ func (b *TextBlock) SetSource(src *text.Source) {
 	}
 	b.spec.Source = src
 	b.layout = nil
+	b.prevLayout = nil
+	b.simpleFast = false
+	b.simpleW, b.simpleH, b.simpleBaseline = 0, 0, 0
 	if src != nil {
 		if b.doc != nil {
 			b.doc.SetSource(src)
@@ -374,6 +391,9 @@ func (b *TextBlock) NotifySourceEdit() {
 		b.doc.SyncSource()
 	}
 	b.layout = nil
+	b.prevLayout = nil
+	b.simpleFast = false
+	b.simpleW, b.simpleH, b.simpleBaseline = 0, 0, 0
 	b.chunkDirty = true
 	b.overlayDirty = true
 	b.markPaintDirty()
@@ -480,14 +500,18 @@ func (b *TextBlock) SyncPaintOrder(sync *scene.ChunkOrderSync) {
 
 // SetText updates the block text (preserving layout params), dirtying only this block.
 func (b *TextBlock) SetText(s string) bool {
-	if b.spec.Source == nil && b.spec.Params.Text == s && !b.layoutDirty && (b.layout != nil || b.doc != nil) {
+	if b.spec.Source == nil && b.spec.Params.Text == s && !b.layoutDirty && (b.layout != nil || b.doc != nil || b.simpleFast) {
 		return false
 	}
 	oldText := b.spec.Params.Text
 	hadSource := b.spec.Source != nil
 	b.spec.Source = nil
 	b.spec.Params.Text = s
+	if b.layout != nil {
+		b.prevLayout = b.layout
+	}
 	b.layout = nil
+	b.simpleFast = false
 	if !hadSource && b.doc != nil && shouldUseDocLayout(b.spec) {
 		b.doc.ApplyStringDiff(oldText, s)
 		b.layoutDirty = false
@@ -504,7 +528,7 @@ func (b *TextBlock) SetText(s string) bool {
 
 // SetParams replaces the full text.Params (font/width/wrap/spans) and marks dirty.
 func (b *TextBlock) SetParams(p text.Params) {
-	if b.spec.Source == nil && b.spec.Params == p && !b.layoutDirty && (b.layout != nil || b.doc != nil) {
+	if b.spec.Source == nil && b.spec.Params == p && !b.layoutDirty && (b.layout != nil || b.doc != nil || b.simpleFast) {
 		return
 	}
 	oldParams := b.spec.Params
@@ -517,7 +541,11 @@ func (b *TextBlock) SetParams(p text.Params) {
 	newNoText.Text = ""
 	nonTextChanged := oldNoText != newNoText
 	b.spec.Params = p
+	if b.layout != nil {
+		b.prevLayout = b.layout
+	}
 	b.layout = nil
+	b.simpleFast = false
 	if shouldUseDocLayout(b.spec) {
 		if b.doc != nil {
 			if textChanged && !hadSource && b.spec.Source == nil {
@@ -801,10 +829,18 @@ func (b *TextBlock) SetVisibleWindow(y0, y1 float32) {
 func (b *TextBlock) rebuildLayout() {
 	if b.sys == nil {
 		b.layout = nil
+		b.prevLayout = nil
+		b.simpleFast = false
 		b.layoutDirty = false
 		return
 	}
-	b.layout = b.sys.LayoutFrom(b.layout, b.spec.Params)
+	prev := b.prevLayout
+	if prev == nil {
+		prev = b.layout
+	}
+	b.prevLayout = nil
+	b.simpleFast = false
+	b.layout = b.sys.LayoutFrom(prev, b.spec.Params)
 	b.layoutDirty = false
 	b.chunkDirty = true
 	b.overlayDirty = true
@@ -846,7 +882,10 @@ func (b *TextBlock) Recycle() {
 	b.Free()
 	b.spec = TextBlockSpec{}
 	b.layout = nil
+	b.prevLayout = nil
 	b.doc = nil
+	b.simpleFast = false
+	b.simpleW, b.simpleH, b.simpleBaseline = 0, 0, 0
 	b.docSynced = false
 	b.docChunksForceAll = false
 	clear(b.glyphCurves)
@@ -896,7 +935,10 @@ func (b *TextBlock) Reinit(s *engine.Surface, spec TextBlockSpec) {
 	b.sys = sys
 	b.spec = spec
 	b.layout = nil
+	b.prevLayout = nil
 	b.doc = nil
+	b.simpleFast = false
+	b.simpleW, b.simpleH, b.simpleBaseline = 0, 0, 0
 	b.docSynced = false
 	b.docChunksForceAll = false
 	b.fgSpans = b.fgSpans[:0]

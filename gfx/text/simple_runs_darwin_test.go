@@ -1,8 +1,11 @@
 package text
 
 import (
+	"fmt"
 	"math"
 	"testing"
+
+	"github.com/ekesti/etch/gfx/scene"
 )
 
 func TestSimpleRunParityAndDisagreementFallback(t *testing.T) {
@@ -149,5 +152,91 @@ func TestSystemMeasureParityAndAllocs(t *testing.T) {
 	})
 	if allocsNoWrap != 0 {
 		t.Fatalf("warm NoWrap Measure allocs = %v, want 0", allocsNoWrap)
+	}
+}
+
+func TestAppendSimpleLinePrimitivesParity(t *testing.T) {
+	t.Parallel()
+	s := New()
+	defer s.CloseEngine()
+
+	style := Style{Size: 14}
+	// Warm simpleRunFont glyph & pair caches and exceed simpleCheckedFirst.
+	warmWords := []string{
+		"AVATAR", "To", "42.8%", "Order #0042", "Pending", "Shipped", "Delivered",
+		"性能测试", "Hello 性能", "0123456789.", "Abcdefg", "xyz", "Mix 01",
+	}
+	for i := range simpleCheckedFirst + 8 {
+		txt := fmt.Sprintf("%s %d", warmWords[i%len(warmWords)], i)
+		l := s.Layout(Params{Text: txt, Style: style})
+		for li := range l.Lines {
+			_ = s.AppendLinePrimitives(nil, l, li, 1, 7, 0, 1, Flat, false)
+			_ = s.AppendLinePrimitives(nil, l, li, 1, 0, 0x11223344, 2, Flat, false)
+		}
+	}
+
+	parityCases := []struct {
+		name       string
+		params     Params
+		layerID    scene.LayerID
+		colorParam scene.ParamID
+		inlineRGBA uint32
+		scale      float32
+	}{
+		{name: "left", params: Params{Text: "42.8%", Style: style, Align: Left}, layerID: 1, colorParam: 7, scale: 1},
+		{name: "start", params: Params{Text: "AVATAR To", Style: style, Align: Start, Width: 200}, layerID: 2, colorParam: 7, scale: 1},
+		{name: "center_width", params: Params{Text: "Order #0042", Style: style, Align: Center, Width: 220}, layerID: 1, colorParam: 0, inlineRGBA: 0xAABBCCFF, scale: 1},
+		{name: "end_width_scale2", params: Params{Text: "Shipped", Style: style, Align: End, Width: 220}, layerID: 3, colorParam: 5, scale: 2},
+		{name: "right_width", params: Params{Text: "Pending", Style: style, Align: Right, Width: 180}, layerID: 1, colorParam: 0, inlineRGBA: 0xFF00AAFF, scale: 1},
+		{name: "cjk_ascii", params: Params{Text: "性能测试 42", Style: style}, layerID: 1, colorParam: 7, scale: 1},
+		{name: "empty", params: Params{Text: "", Style: style, Width: 120}, layerID: 1, colorParam: 7, scale: 1},
+	}
+
+	for _, tc := range parityCases {
+		wantLayout := s.Layout(tc.params)
+		var wantPrims []scene.Primitive
+		for li := range wantLayout.Lines {
+			wantPrims = s.AppendLinePrimitives(wantPrims, wantLayout, li, tc.layerID, tc.colorParam, tc.inlineRGBA, tc.scale, Flat, false)
+		}
+		var wantBase float32
+		if len(wantLayout.Lines) > 0 {
+			wantBase = wantLayout.Lines[0].Baseline
+		}
+
+		gotPrims, gotW, gotH, gotBase, ok := s.AppendSimpleLinePrimitives(nil, tc.params, tc.layerID, tc.colorParam, tc.inlineRGBA, tc.scale, Flat, false)
+		if !ok {
+			t.Fatalf("%s: expected AppendSimpleLinePrimitives ok=true", tc.name)
+		}
+		if gotW != wantLayout.Width || gotH != wantLayout.Height || gotBase != wantBase {
+			t.Fatalf("%s: metrics mismatch got=(%v,%v,%v) want=(%v,%v,%v)",
+				tc.name, gotW, gotH, gotBase, wantLayout.Width, wantLayout.Height, wantBase)
+		}
+		if len(gotPrims) != len(wantPrims) {
+			t.Fatalf("%s: prim count got=%d want=%d", tc.name, len(gotPrims), len(wantPrims))
+		}
+		for i := range wantPrims {
+			if gotPrims[i] != wantPrims[i] {
+				t.Fatalf("%s: prim[%d] mismatch:\n got=%+v\nwant=%+v", tc.name, i, gotPrims[i], wantPrims[i])
+			}
+		}
+	}
+
+	// Fallback checks.
+	sp := EncodeSpans([]Span{{End: 3, Weight: 700}})
+	fallbackCases := []struct {
+		name   string
+		params Params
+	}{
+		{name: "ligature_fi", params: Params{Text: "figure", Style: style}},
+		{name: "newline", params: Params{Text: "a\nb", Style: style}},
+		{name: "rtl", params: Params{Text: "42", Style: style, RTL: true}},
+		{name: "spans", params: Params{Text: "Order", Style: style, Spans: sp}},
+		{name: "trailing_space", params: Params{Text: "abc ", Style: style}},
+		{name: "wrap_overflow", params: Params{Text: "Order #0042", Style: style, Width: 20}},
+	}
+	for _, tc := range fallbackCases {
+		if _, _, _, _, ok := s.AppendSimpleLinePrimitives(nil, tc.params, 1, 7, 0, 1, Flat, false); ok {
+			t.Fatalf("%s: expected fallback ok=false", tc.name)
+		}
 	}
 }

@@ -71,15 +71,57 @@ func (s *System) AppendLinePrimitivesSpanned(dst []scene.Primitive, l *Layout, l
 	return s.appendLinePrimitivesSpanned(dst, &l.Lines[li], 0, 0, 0, layerID, defaultParam, defaultRGBA, spans, scale, shade, opaque)
 }
 
+// AppendSimpleLinePrimitives shapes a single simple line directly from warmed
+// font caches and appends retained glyph scene.Primitives to dst without
+// allocating a Layout or touching the layout LRU cache.
+func (s *System) AppendSimpleLinePrimitives(dst []scene.Primitive, p Params, layerID scene.LayerID, colorParam scene.ParamID, inlineRGBA uint32, scale float32, shade Shade, opaque bool) (out []scene.Primitive, width, height, baseline float32, ok bool) {
+	if s == nil || scale <= 0 || s.closed.Load() {
+		return dst, 0, 0, 0, false
+	}
+	s.mu.Lock()
+	s.takeAppFonts()
+	fs, hasFast := s.engine().(fastSimpleShaper)
+	if !hasFast {
+		s.mu.Unlock()
+		return dst, 0, 0, 0, false
+	}
+	style := p.Style
+	if style.Lang == "" {
+		style.Lang = s.lang
+	}
+	if !canFastSimpleLineParams(p, style) {
+		s.mu.Unlock()
+		return dst, 0, 0, 0, false
+	}
+	m := metricsOf(s.font(p.Style), p.Style)
+	if p.Text == "" {
+		s.mu.Unlock()
+		lineH := max(m.lineHeight, m.ascent+m.descent)
+		base := (lineH-m.ascent-m.descent)/2 + m.ascent
+		return dst, 0, lineH, base, true
+	}
+	f, okFont := fs.simpleRunCache(style)
+	if !okFont || f == nil {
+		s.mu.Unlock()
+		return dst, 0, 0, 0, false
+	}
+	var glyphBuf [maxSimpleRun]Glyph
+	glyphs, w, h, base, fastOK := f.shapeSimpleLine(p, m, glyphBuf[:])
+	s.mu.Unlock()
+	if !fastOK {
+		return dst, 0, 0, 0, false
+	}
+	if len(glyphs) == 0 {
+		return dst, w, h, base, true
+	}
+	dst = s.appendGlyphSlicePrimitives(dst, glyphs, nil, 0, 0, base, layerID, colorParam, inlineRGBA, nil, scale, shade, opaque)
+	return dst, w, h, base, true
+}
+
 func (s *System) appendLinePrimitivesSpanned(dst []scene.Primitive, line *Line, runeOffset int, xOffset, yOffset float32, layerID scene.LayerID, defaultParam scene.ParamID, defaultRGBA uint32, spans []ColorSpan, scale float32, shade Shade, opaque bool) []scene.Primitive {
 	if line == nil || len(line.Glyphs) == 0 || scale <= 0 || s.closed.Load() {
 		return dst
 	}
-	invScale := 1 / scale
-	scaledQ := uint32(scale*256 + 0.5)
-	p := s.pool
-	subpixelAllowed := opaque && p.subpixel.Load()
-
 	// Pre-narrow sorted spans to [lineStart, lineEnd).
 	lineStart := line.Start + runeOffset
 	lineEnd := line.End + runeOffset
@@ -105,6 +147,14 @@ func (s *System) appendLinePrimitivesSpanned(dst []scene.Primitive, line *Line, 
 		}
 		spans = spans[:lo]
 	}
+	return s.appendGlyphSlicePrimitives(dst, line.Glyphs, line, runeOffset, xOffset, yOffset, layerID, defaultParam, defaultRGBA, spans, scale, shade, opaque)
+}
+
+func (s *System) appendGlyphSlicePrimitives(dst []scene.Primitive, glyphs []Glyph, line *Line, runeOffset int, xOffset, yOffset float32, layerID scene.LayerID, defaultParam scene.ParamID, defaultRGBA uint32, spans []ColorSpan, scale float32, shade Shade, opaque bool) []scene.Primitive {
+	invScale := 1 / scale
+	scaledQ := uint32(scale*256 + 0.5)
+	p := s.pool
+	subpixelAllowed := opaque && p.subpixel.Load()
 	spanCursor := 0
 
 	var (
@@ -119,8 +169,8 @@ func (s *System) appendLinePrimitivesSpanned(dst []scene.Primitive, line *Line, 
 	p.mu.RLock()
 	rlocked := true
 	frame := p.frame.Load()
-	for i := range line.Glyphs {
-		gl := &line.Glyphs[i]
+	for i := range glyphs {
+		gl := &glyphs[i]
 		f := gl.Font
 		if f == nil || gl.Object {
 			continue
@@ -149,10 +199,16 @@ func (s *System) appendLinePrimitivesSpanned(dst []scene.Primitive, line *Line, 
 			continue
 		}
 		cParam, cRGBA := defaultParam, defaultRGBA
-		if len(spans) > 0 {
+		if len(spans) > 0 && line != nil {
 			cParam, cRGBA = ResolveColorAt(spans, line.GlyphCluster(*gl)+runeOffset, defaultParam, defaultRGBA, &spanCursor)
 		}
-		dst = appendRetainedGlyphPrimitive(dst, img, gl.X+xOffset, line.GlyphY(*gl)+yOffset, invScale, layerID, cParam, cRGBA)
+		gy := yOffset
+		if line != nil {
+			gy += line.GlyphY(*gl)
+		} else {
+			gy += gl.Y
+		}
+		dst = appendRetainedGlyphPrimitive(dst, img, gl.X+xOffset, gy, invScale, layerID, cParam, cRGBA)
 	}
 	if rlocked {
 		p.mu.RUnlock()

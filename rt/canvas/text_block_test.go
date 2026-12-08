@@ -1,6 +1,7 @@
 package canvas_test
 
 import (
+	"fmt"
 	"image"
 	"testing"
 	"time"
@@ -456,5 +457,104 @@ func TestTextBlockEditAuditParityRecolorAndIME(t *testing.T) {
 	glyphPrimsAfter := h.Surface.Scene().Slab().ChunkPrimitives(tb.ChunkID())
 	if len(glyphPrimsAfter) != len(glyphPrimsBefore) || glyphPrimsAfter[0] != glyphPrimsBefore[0] {
 		t.Fatal("expected selection/caret update not to rewrite glyph ChunkID")
+	}
+}
+
+func TestTextBlockSimpleFastPathParityAndZeroAlloc(t *testing.T) {
+	h, err := enginetest.NewHarness(enginetest.HarnessOptions{Width: 320, Height: 200})
+	if err != nil {
+		t.Fatalf("NewHarness: %v", err)
+	}
+	defer h.Close()
+
+	fg, _ := h.Surface.Scene().Params().Alloc(scene.ParamEntry{Color: binding.PremulRGBA(0.95, 0.95, 0.98, 1)})
+	sel, _ := h.Surface.Scene().Params().Alloc(scene.ParamEntry{Color: binding.PremulRGBA(0.2, 0.45, 0.85, 0.45)})
+	style := text.Style{Size: 14}
+
+	scale := h.Surface.Scale()
+	if scale <= 0 {
+		scale = 1
+	}
+
+	// Warm simpleRunFont glyph & pair caches and raster atlas for digits and labels.
+	warmVals := []string{"12.3%", "45.6%", "78.9%", "90.4%", "0123456789.%"}
+	for i := range 40 {
+		txt := fmt.Sprintf("%s %d", warmVals[i%len(warmVals)], i)
+		l := h.Runtime.Text.Layout(text.Params{Text: txt, Style: style})
+		for li := range l.Lines {
+			_ = h.Runtime.Text.AppendLinePrimitives(nil, l, li, 0, fg, 0, scale, text.Flat, false)
+		}
+	}
+
+	tb := canvas.NewTextBlock(h.Surface, canvas.TextBlockSpec{
+		Layer:    0,
+		ZOrder:   2,
+		OriginX:  12,
+		OriginY:  20,
+		FgParam:  fg,
+		SelParam: sel,
+		Shade:    text.Flat,
+		Params:   text.Params{Text: "12.3%", Style: style, Align: text.Center, Width: 100},
+	})
+	defer tb.Free()
+
+	if !tb.Sync() {
+		t.Fatal("expected initial Sync to emit primitives")
+	}
+	if tb.Sync() {
+		t.Fatal("expected clean repeat Sync to be a no-op")
+	}
+
+	gotPrims := append([]scene.Primitive(nil), h.Surface.Scene().Slab().ChunkPrimitives(tb.ChunkID())...)
+	wFast, hFast := tb.Size()
+	cwFast, chFast := tb.CachedSize()
+	baseFast := tb.FirstBaseline()
+
+	// Lazy Layout() must materialize full layout cleanly with identical metrics/primitives.
+	l := tb.Layout()
+	if l == nil || len(l.Lines) != 1 {
+		t.Fatalf("expected materialized single-line layout, got %v", l)
+	}
+	if wFast != l.Width || hFast != l.Height || cwFast != l.Width || chFast != l.Height || baseFast != l.Lines[0].Baseline {
+		t.Fatalf("size/baseline mismatch fast=(%v,%v,%v,%v,%v) layout=(%v,%v,%v)",
+			wFast, hFast, cwFast, chFast, baseFast, l.Width, l.Height, l.Lines[0].Baseline)
+	}
+	wantPrims := h.Runtime.Text.AppendLinePrimitives(nil, l, 0, 0, fg, 0, scale, text.Flat, false)
+	for i := range wantPrims {
+		wantPrims[i].Bounds[0] += 12
+		wantPrims[i].Bounds[1] += 20
+	}
+	if len(gotPrims) != len(wantPrims) {
+		t.Fatalf("prim count got=%d want=%d", len(gotPrims), len(wantPrims))
+	}
+	for i := range wantPrims {
+		if gotPrims[i] != wantPrims[i] {
+			t.Fatalf("prim[%d] mismatch:\n got=%+v\nwant=%+v", i, gotPrims[i], wantPrims[i])
+		}
+	}
+
+	// Verify steady-state SetText + Sync allocates 0 bytes on simple fast path.
+	cycle := []string{"12.3%", "45.6%", "78.9%", "90.4%"}
+	for _, s := range cycle {
+		tb.SetText(s)
+		tb.Sync()
+	}
+	idx := 0
+	allocs := testing.AllocsPerRun(50, func() {
+		idx++
+		tb.SetText(cycle[idx%len(cycle)])
+		tb.Sync()
+	})
+	if allocs != 0 {
+		t.Fatalf("expected 0 allocs/op on steady TextBlock SetText+Sync, got %v", allocs)
+	}
+
+	// Transitioning to selection overlay must materialize layout and emit selChunk cleanly.
+	tb.SetSelection(0, 2, 2, true)
+	if !tb.Sync() {
+		t.Fatal("expected Sync after SetSelection to update chunks")
+	}
+	if !tb.HasActiveOverlay() || tb.Layout() == nil {
+		t.Fatal("expected active overlay and materialized layout after SetSelection")
 	}
 }

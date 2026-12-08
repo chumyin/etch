@@ -275,6 +275,10 @@ type fastMeasurer interface {
 	measureFast(p Params, style Style, m lineMetrics) (width, height, baseline float32, singleLine, ok bool)
 }
 
+type fastSimpleShaper interface {
+	simpleRunCache(style Style) (*simpleRunFont, bool)
+}
+
 // Measure returns p's outer width, height, first-line baseline, and whether it
 // fits on at most one line, using a zero-alloc fast path when possible and
 // falling back to Layout when full shaping is required.

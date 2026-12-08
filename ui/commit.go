@@ -633,16 +633,22 @@ func (v *View) flushTextLeaves() {
 			}
 			continue
 		}
-		oldW, oldH := ct.block.Size()
+		needsSizeCheck := n.sizeKind(0) == SizeAuto || n.sizeKind(0) == SizeHug || n.sizeKind(1) == SizeAuto || n.sizeKind(1) == SizeHug
+		var oldW, oldH float32
+		if needsSizeCheck {
+			oldW, oldH = ct.block.Size()
+		}
 		ct.str = next
 		ct.hasMeas = false
 		ct.block.SetText(next)
-		v.updateTextVisibleWindow(idx, ct, false)
+		if ex.scrollAnc != 0 {
+			v.updateTextVisibleWindow(idx, ct, false)
+		}
 		ct.block.Sync()
 		v.scopeLocalDirty = false
-		newW, newH := ct.block.Size()
-		if newW != oldW || newH != oldH {
-			if n.sizeKind(0) == SizeAuto || n.sizeKind(0) == SizeHug || n.sizeKind(1) == SizeAuto || n.sizeKind(1) == SizeHug {
+		if needsSizeCheck {
+			newW, newH := ct.block.Size()
+			if newW != oldW || newH != oldH {
 				v.markNodeDirty(ct.node, nodeDirtyLayout|nodeDirtyCommit)
 			}
 		}

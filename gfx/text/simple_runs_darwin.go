@@ -44,3 +44,15 @@ func (e *coreText) measureFast(p Params, style Style, m lineMetrics) (width, hei
 	}
 	return f.measureText(p, style, m, e.shapePlainFn)
 }
+
+func (e *coreText) simpleRunCache(style Style) (*simpleRunFont, bool) {
+	font := e.ctFont(style)
+	if font == 0 {
+		return nil, false
+	}
+	f := e.simpleRuns[numberKey{font, style.Italic}]
+	if f == nil {
+		return nil, false
+	}
+	return f, true
+}

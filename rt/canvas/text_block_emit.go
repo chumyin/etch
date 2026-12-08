@@ -24,6 +24,8 @@ func (b *TextBlock) Sync() bool {
 		b.chunkDirty = true
 		b.docChunksForceAll = true
 		b.overlayDirty = true
+		b.prevLayout = nil
+		b.simpleFast = false
 		b.lastTextGen = textGen
 	}
 	scale := float32(1)
@@ -47,6 +49,39 @@ func (b *TextBlock) Sync() bool {
 	}
 	if len(b.docChunks) > 0 || b.docSynced {
 		b.freeDocChunks()
+	}
+
+	canSimpleDirect := !b.spec.OutlineCurves &&
+		!(b.spec.JoinedRuns && b.spec.Opaque) &&
+		len(b.fgSpans) == 0 && len(b.bgSpans) == 0 && len(b.decs) == 0 &&
+		!b.caretShow && b.selEnd <= b.selStart &&
+		!b.hasClipWin && !b.selChunk.Valid() && !b.caretChunk.Valid()
+	if b.simpleFast && !b.layoutDirty && !b.chunkDirty && !b.overlayDirty && b.chunk.Valid() && canSimpleDirect {
+		return false
+	}
+	if canSimpleDirect && (b.layoutDirty || b.chunkDirty || !b.chunk.Valid()) && (b.layout == nil || b.layoutDirty) {
+		if prims, w, h, base, ok := b.sys.AppendSimpleLinePrimitives(
+			b.primScratch[:0],
+			b.spec.Params,
+			b.spec.Layer,
+			b.spec.FgParam,
+			b.spec.InlineRGBA,
+			scale,
+			b.spec.Shade,
+			b.spec.Opaque,
+		); ok {
+			b.layout = nil
+			b.prevLayout = nil
+			b.simpleFast = true
+			b.simpleW, b.simpleH, b.simpleBaseline = w, h, base
+			b.layoutDirty = false
+			b.chunkDirty = false
+			b.overlayDirty = false
+			b.lastScale = scale
+			b.lastRepackEpoch = repackEpoch
+			b.commitGlyphPrims(prims)
+			return true
+		}
 	}
 
 	if b.layoutDirty || b.layout == nil {

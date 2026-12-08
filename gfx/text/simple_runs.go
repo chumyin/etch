@@ -674,3 +674,137 @@ func nextSimpleRune(s string) (r rune, sz int, ok bool) {
 	}
 	return r, sz, true
 }
+
+func canFastSimpleLineParams(p Params, style Style) bool {
+	if p.Spans != "" || p.RTL || p.Justify || p.KeepSpaces || p.Balance || p.Pretty ||
+		p.Indent > 0 || p.TruncateStart || p.TruncateMiddle ||
+		style.LetterSpacing != 0 || style.Features != "" || style.tabStop > 0 {
+		return false
+	}
+	if style.TabSize > 0 && strings.IndexByte(p.Text, '\t') >= 0 {
+		return false
+	}
+	if len(p.Text) > maxSimpleRun*3 {
+		return false
+	}
+	if p.Text != "" {
+		if p.Text[len(p.Text)-1] == ' ' {
+			return false
+		}
+		if strings.IndexByte(p.Text, '\n') >= 0 || strings.IndexByte(p.Text, '\r') >= 0 ||
+			strings.ContainsRune(p.Text, '\u2028') || languageShapesUTF8(p.Text, style.Lang) {
+			return false
+		}
+	}
+	return true
+}
+
+// shapeSimpleLine shapes a single-line simple string strictly from warmed
+// glyph/pair caches with zero allocations or shaper FFI calls.
+func (f *simpleRunFont) shapeSimpleLine(p Params, m lineMetrics, dst []Glyph) (glyphs []Glyph, width, height, baseline float32, ok bool) {
+	if f.disagreed || f.checked < simpleCheckedFirst || (f.lines+1)%simpleCheckedEvery == 0 {
+		return nil, 0, 0, 0, false
+	}
+	s := p.Text
+	if s == "" || len(dst) == 0 {
+		return nil, 0, 0, 0, false
+	}
+
+	n := 0
+	pen := 0.0
+	var prevR rune
+	var prevG simpleGlyph
+	lineAsc := m.ascent
+	lineDesc := m.descent
+
+	for i := 0; i < len(s); {
+		if n >= maxSimpleRun || n >= len(dst) {
+			return nil, 0, 0, 0, false
+		}
+		r, sz, rOk := nextSimpleRune(s[i:])
+		if !rOk {
+			return nil, 0, 0, 0, false
+		}
+		if r == 'f' && i+1 < len(s) && (s[i+1] == 'f' || s[i+1] == 'i' || s[i+1] == 'l') {
+			return nil, 0, 0, 0, false
+		}
+		var curG simpleGlyph
+		if isSimpleASCIIRune(r) {
+			curG = f.ascii[r-simpleASCIIStart]
+		} else {
+			curG = f.cjk[r]
+		}
+		if !curG.known || !curG.usable || curG.font == nil {
+			return nil, 0, 0, 0, false
+		}
+		if curG.font.Ascent > lineAsc {
+			lineAsc = curG.font.Ascent
+		}
+		if curG.font.Descent > lineDesc {
+			lineDesc = curG.font.Descent
+		}
+		if n > 0 {
+			adv := prevG.advance
+			if isSimpleASCIIRune(prevR) && isSimpleASCIIRune(r) && prevG.font == curG.font {
+				pair := f.pairs[prevR-simpleASCIIStart][r-simpleASCIIStart]
+				if !pair.known || !pair.usable {
+					return nil, 0, 0, 0, false
+				}
+				adv = pair.advance
+			}
+			pen += float64(adv)
+		}
+		dst[n] = Glyph{
+			Font:    curG.font,
+			ID:      curG.id,
+			X:       float32(pen),
+			Cluster: n,
+		}
+		prevR = r
+		prevG = curG
+		n++
+		i += sz
+	}
+
+	totalPen := pen + float64(prevG.advance)
+	if (!p.NoWrap || p.Ellipsis != "") && p.Width > 0 && totalPen > float64(p.Width)+1.0/1024 {
+		return nil, 0, 0, 0, false
+	}
+
+	var lineW float32
+	for i := 0; i < n-1; i++ {
+		dst[i].Advance = dst[i+1].X - dst[i].X
+		lineW += dst[i].Advance
+	}
+	dst[n-1].Advance = prevG.advance
+	lineW += prevG.advance
+	if lineW < 0 {
+		lineW = 0
+	}
+
+	var alignX float32
+	if p.Width > 0 {
+		switch p.Align {
+		case Center:
+			if lineW > p.Width {
+				return nil, 0, 0, 0, false
+			}
+			alignX = (p.Width - lineW) / 2
+		case End, Right:
+			if lineW > p.Width {
+				return nil, 0, 0, 0, false
+			}
+			alignX = p.Width - lineW
+		}
+	}
+	if alignX != 0 {
+		for i := range n {
+			dst[i].X += alignX
+		}
+	}
+
+	lineH := max(m.lineHeight, lineAsc+lineDesc)
+	base := (lineH-lineAsc-lineDesc)/2 + lineAsc
+	f.lines++
+	return dst[:n], lineW, lineH, base, true
+}
