@@ -15,6 +15,16 @@ import (
 	"github.com/ekesti/etch/internal/os/driver"
 )
 
+// Prewarm warms the default platform hardware backend asynchronously when
+// permitted by ETCH_GPU so device/shader setup overlaps with app boot.
+func Prewarm() {
+	mode, ok := normalizePreference(os.Getenv("ETCH_GPU"))
+	if !ok || mode == "software" {
+		return
+	}
+	prewarmPlatform(mode)
+}
+
 // Open returns the best available gpu.Renderer for host, honoring ETCH_GPU
 // ("auto", "software"/"0", "metal", "vulkan", "d3d11"). When preference is
 // empty or "auto", hardware init failures fall back cleanly to software.Renderer.

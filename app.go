@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/ekesti/etch/internal/os/bootstrap"
+	internalgpu "github.com/ekesti/etch/internal/gpu"
 	"github.com/ekesti/etch/internal/os/driver"
 	"github.com/ekesti/etch/internal/os/host"
 )
@@ -77,6 +78,8 @@ func (a *Application) Run() error {
 	}
 	a.running = true
 	a.mu.Unlock()
+
+	internalgpu.Prewarm()
 
 	b := backend()
 	if err := b.Init(appHandler{}, driver.AppOptions{

@@ -19,6 +19,9 @@ type Device struct{}
 // Renderer is a placeholder Metal renderer type on non-Darwin targets.
 type Renderer struct{}
 
+// PrewarmSharedDevice is a no-op on non-Darwin platforms.
+func PrewarmSharedDevice() {}
+
 // SharedDevice returns ErrUnsupported on non-Darwin platforms.
 func SharedDevice() (*Device, error) { return nil, ErrUnsupported }
 

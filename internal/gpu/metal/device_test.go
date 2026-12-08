@@ -4,6 +4,7 @@ package metal
 
 import (
 	"image"
+	"sync"
 	"testing"
 	"unsafe"
 
@@ -426,5 +427,28 @@ func TestStagedImageEnsureNoBlitAndRecovery(t *testing.T) {
 
 	if tex == 0 || len(store.images) != 1 || store.frameCopies != 1 {
 		t.Fatalf("expected clean staged upload recovery, tex=%v images=%d copies=%d", tex, len(store.images), store.frameCopies)
+	}
+}
+
+func TestMetalPrewarmSharedDevice(t *testing.T) {
+	PrewarmSharedDevice()
+	var wg sync.WaitGroup
+	devs := make([]*Device, 4)
+	errs := make([]error, 4)
+	for i := range devs {
+		wg.Add(1)
+		go func(idx int) {
+			defer wg.Done()
+			devs[idx], errs[idx] = SharedDevice()
+		}(i)
+	}
+	wg.Wait()
+	for i := range devs {
+		if errs[i] != nil {
+			t.Fatalf("SharedDevice[%d] failed: %v", i, errs[i])
+		}
+		if devs[i] == nil || devs[i] != devs[0] {
+			t.Fatalf("expected identical non-nil shared device, got[%d]=%p want=%p", i, devs[i], devs[0])
+		}
 	}
 }

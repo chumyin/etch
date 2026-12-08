@@ -13,6 +13,7 @@ import (
 var (
 	sharedMu     sync.Mutex
 	sharedDevice *Device
+	prewarmOnce  sync.Once
 )
 
 // Device owns the shared Metal GPU device, command queue, precompiled shader
@@ -52,6 +53,16 @@ type Device struct {
 	hasUnifiedMemory         bool
 	supportsFramebufferFetch bool
 	closed                   bool
+}
+
+// PrewarmSharedDevice starts SharedDevice initialization asynchronously so
+// Metal device creation and shader library loading overlap with AppKit boot.
+func PrewarmSharedDevice() {
+	prewarmOnce.Do(func() {
+		go func() {
+			_, _ = SharedDevice()
+		}()
+	})
 }
 
 // SharedDevice returns a process-wide shared Metal Device initialized once on

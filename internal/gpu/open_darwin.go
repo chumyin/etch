@@ -11,6 +11,12 @@ import (
 	"github.com/ekesti/etch/internal/os/driver"
 )
 
+func prewarmPlatform(mode string) {
+	if mode == "auto" || mode == "metal" {
+		metal.PrewarmSharedDevice()
+	}
+}
+
 func openPlatform(host driver.RenderHost, mode string) (gpu.Renderer, error) {
 	switch mode {
 	case "metal":

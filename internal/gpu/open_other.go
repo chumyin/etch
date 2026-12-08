@@ -11,6 +11,8 @@ import (
 	"github.com/ekesti/etch/internal/os/driver"
 )
 
+func prewarmPlatform(string) {}
+
 func openPlatform(host driver.RenderHost, mode string) (gpu.Renderer, error) {
 	if mode == "auto" {
 		return openSoftware(host), nil
