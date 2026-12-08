@@ -53,7 +53,6 @@ type Device struct {
 	hasMetalWSI           bool
 	hasSwapchain          bool
 	hasIncrementalPresent bool
-	hasDualSrcBlend       bool
 	hasBindless           bool
 	hasDynSampledIdx      bool
 	hasExtMemoryFD        bool
@@ -77,24 +76,10 @@ type Device struct {
 	setLayoutSampler     vkDescriptorSetLayout
 	setLayoutCustomTex   vkDescriptorSetLayout
 	setLayoutBindless    vkDescriptorSetLayout
-	setLayoutIndirect    vkDescriptorSetLayout
-	setLayoutComputeCull vkDescriptorSetLayout
-	plQuad               vkPipelineLayout
-	plBindless           vkPipelineLayout
-	plQuadIndexed        vkPipelineLayout
-	plBindlessIndexed    vkPipelineLayout
-	plComputeCull        vkPipelineLayout
-	plBlur               vkPipelineLayout
-	plBackdrop           vkPipelineLayout
-	plPassComposite      vkPipelineLayout
-	plPassBlend          vkPipelineLayout
 	plImageYCbCr         vkPipelineLayout
 	plCustom             vkPipelineLayout
 	plCustomPass         vkPipelineLayout
 
-	cpsCullCount   vkPipeline
-	cpsCullScan    vkPipeline
-	cpsCullScatter vkPipeline
 
 	pipelineCache vkPipelineCache
 	dummySSBO     vkBufferMem
@@ -102,10 +87,6 @@ type Device struct {
 
 	imgPool vkImageMemPool
 
-	// Lock-free fast-path PSO lookup: [colorFmtSlot][clipSpec][stencilMode][depthMode][psoKind].
-	psoFast [3][2][3][4][psoKindCount]atomic.Uintptr
-	psoMu           sync.RWMutex
-	psos            map[psoKey]vkPipeline
 	customPSOMu     sync.Mutex
 	customPSOs      map[customPSOKey]vkPipeline
 	vsCustomMod     vkShaderModule
@@ -414,7 +395,6 @@ func (d *Device) pickPhysicalDevice() error {
 	if d.ip.getPhysicalDeviceFeatures != 0 {
 		var feats vkPhysicalDeviceFeatures
 		vkCall2(d.ip.getPhysicalDeviceFeatures, d.pd, uintptr(unsafe.Pointer(&feats)))
-		d.hasDualSrcBlend = feats.DualSrcBlend != 0
 		d.hasDynSampledIdx = feats.ShaderSampledImageArrayDynamicIndexing != 0
 	}
 	if d.ip.getPhysicalDeviceFeatures2 != 0 {
@@ -522,10 +502,6 @@ func (d *Device) createLogicalDevice() error {
 	}
 	var enabledFeats vkPhysicalDeviceFeatures
 	hasCoreFeats := false
-	if d.hasDualSrcBlend {
-		enabledFeats.DualSrcBlend = vkTrue
-		hasCoreFeats = true
-	}
 	if d.hasBindless && d.hasDynSampledIdx {
 		enabledFeats.ShaderSampledImageArrayDynamicIndexing = vkTrue
 		hasCoreFeats = true
@@ -609,31 +585,6 @@ func (d *Device) closeInternal(detachShared bool) {
 		d.queueMu.Unlock()
 	}
 
-	d.psoMu.Lock()
-	for _, cp := range []*vkPipeline{&d.cpsCullCount, &d.cpsCullScan, &d.cpsCullScatter} {
-		if *cp != 0 {
-			vkCall3(d.dp.destroyPipeline, d.dev, uintptr(*cp), 0)
-			*cp = 0
-		}
-	}
-	for _, pso := range d.psos {
-		if pso != 0 {
-			vkCall3(d.dp.destroyPipeline, d.dev, uintptr(pso), 0)
-		}
-	}
-	clear(d.psos)
-	for f := range d.psoFast {
-		for c := range d.psoFast[f] {
-			for s := range d.psoFast[f][c] {
-				for dm := range d.psoFast[f][c][s] {
-					for k := range d.psoFast[f][c][s][dm] {
-						d.psoFast[f][c][s][dm][k].Store(0)
-					}
-				}
-			}
-		}
-	}
-	d.psoMu.Unlock()
 	d.releaseCustomPSOs()
 
 	for _, mod := range d.shaders {
@@ -653,15 +604,6 @@ func (d *Device) closeInternal(detachShared bool) {
 			*pl = 0
 		}
 	}
-	destroyPL(&d.plQuad)
-	destroyPL(&d.plBindless)
-	destroyPL(&d.plQuadIndexed)
-	destroyPL(&d.plBindlessIndexed)
-	destroyPL(&d.plComputeCull)
-	destroyPL(&d.plBlur)
-	destroyPL(&d.plBackdrop)
-	destroyPL(&d.plPassComposite)
-	destroyPL(&d.plPassBlend)
 	destroyPL(&d.plImageYCbCr)
 	destroyPL(&d.plCustom)
 	destroyPL(&d.plCustomPass)
@@ -676,8 +618,6 @@ func (d *Device) closeInternal(detachShared bool) {
 	destroyDSL(&d.setLayoutSampler)
 	destroyDSL(&d.setLayoutCustomTex)
 	destroyDSL(&d.setLayoutBindless)
-	destroyDSL(&d.setLayoutIndirect)
-	destroyDSL(&d.setLayoutComputeCull)
 
 	if d.samplerLinear != 0 {
 		vkCall3(d.dp.destroySampler, d.dev, uintptr(d.samplerLinear), 0)

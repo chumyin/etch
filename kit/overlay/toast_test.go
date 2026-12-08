@@ -6,7 +6,6 @@ import (
 
 	"github.com/ekesti/etch/gfx/text"
 	"github.com/ekesti/etch/kit/overlay"
-	"github.com/ekesti/etch/rt/motion"
 	"github.com/ekesti/etch/sys/input"
 	"github.com/ekesti/etch/ui"
 	"github.com/ekesti/etch/ui/uitest"
@@ -16,19 +15,15 @@ func TestToasterVirtualClockPauseOnHoverFocusAndPresence(t *testing.T) {
 	t.Parallel()
 	store := overlay.NewToastStore()
 	dismissedCount := 0
-	spec := motion.TransitionSpec{Duration: 60 * time.Millisecond}
 
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		ui.Box(c).Size(ui.Fill, ui.Fill).Body(func() {
 			overlay.Toaster(c, store,
-				func(c *ui.Ctx, _ ui.Handle, item overlay.ToastItem, st ui.PresenceState, dismiss func()) {
-					ui.Box(c).Size(ui.Px(180), ui.Px(40)).BindOpacity(st.Progress).Body(func() {
 						ui.Text(c, item.Spec.Title, text.Style{Size: 13})
 					})
 					_ = dismiss
 				},
 				overlay.ToasterOpts{
-					Transition: spec,
 					Position:   overlay.ToastBottomRight,
 					Margin:     ui.PadAll(10),
 				},
@@ -43,9 +38,6 @@ func TestToasterVirtualClockPauseOnHoverFocusAndPresence(t *testing.T) {
 	tv.StepFrame(0)
 
 	// Idle Toaster holds zero active motion tracks.
-	if got := tv.Harness.Surface.Motion().ActiveCount(); got != 0 {
-		t.Fatalf("idle Toaster ActiveCount = %d, want 0", got)
-	}
 
 	// Push an info toast with 100ms duration.
 	store.Push(overlay.ToastSpec{
@@ -94,10 +86,6 @@ func TestToasterVirtualClockPauseOnHoverFocusAndPresence(t *testing.T) {
 	if store.Len() != 0 || dismissedCount != 1 {
 		t.Fatalf("expected toast dismissed after unhover: len=%d dismissed=%d", store.Len(), dismissedCount)
 	}
-	if layers := tv.Harness.Surface.Scene().Layers().LiveCount(); layers != 1 || tv.Harness.Surface.Motion().ActiveCount() != 0 {
-		t.Fatalf("after Toaster empty expected 1 layer / 0 tracks, got layers=%d mot=%d",
-			layers, tv.Harness.Surface.Motion().ActiveCount())
-	}
 }
 
 func TestToasterAlertPersistentMaxVisibleAndPauseOnFocus(t *testing.T) {
@@ -109,7 +97,6 @@ func TestToasterAlertPersistentMaxVisibleAndPauseOnFocus(t *testing.T) {
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		ui.Box(c).Size(ui.Fill, ui.Fill).Body(func() {
 			overlay.Toaster(c, store,
-				func(c *ui.Ctx, _ ui.Handle, item overlay.ToastItem, _ ui.PresenceState, dismiss func()) {
 					if item.ID == firstToastID {
 						dismissFn = dismiss
 					}
@@ -197,8 +184,4 @@ func TestToasterAlertPersistentMaxVisibleAndPauseOnFocus(t *testing.T) {
 	}
 	store.DismissAll()
 	tv.Settle(10)
-	if store.Len() != 0 || tv.Harness.Surface.Motion().ActiveCount() != 0 {
-		t.Fatalf("expected empty store & 0 active tracks, len=%d mot=%d",
-			store.Len(), tv.Harness.Surface.Motion().ActiveCount())
-	}
 }

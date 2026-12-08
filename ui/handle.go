@@ -37,7 +37,6 @@ func newHandleFlag(c *Ctx, kind nodeKind) (Handle, bool) {
 		delete(c.v.dev.bodyCalled, id)
 	}
 	if reused {
-		c.v.resetNodePaintOnReuse(id)
 	}
 	return Handle{c: c, id: id}, reused
 }
@@ -91,7 +90,6 @@ func Text(c *Ctx, s string, styles ...TextStyle) Handle {
 		style = mergeTextStyleOver(c.effectiveEnvTextStyle(true), style)
 	}
 	n := v.nodes.at(int(h.id))
-	ct := v.allocColdText(n)
 	ct.node = h.id
 	if !reused {
 		ct.str = s
@@ -104,9 +102,6 @@ func Text(c *Ctx, s string, styles ...TextStyle) Handle {
 		}
 		return h
 	}
-	if ex := v.coldTextExtraOf(ct); ex != nil {
-		if ex.st != nil {
-			ex.st.detachLeaf(v, packSlotGen(n.coldText, ct.gen))
 			ex.st = nil
 			ct.invalidate()
 		}
@@ -124,16 +119,12 @@ func Text(c *Ctx, s string, styles ...TextStyle) Handle {
 			ex.hitSpans = ex.hitSpans[:0]
 			ct.invalidate()
 			if layoutChanged {
-				v.markNodeDirty(h.id, nodeDirtyLayout|nodeDirtyCommit)
-			} else {
-				v.markNodeDirty(h.id, nodeDirtyCommit)
 			}
 		}
 	}
 	if ct.str != s {
 		ct.str = s
 		ct.invalidate()
-		if ex := v.coldTextExtraOf(ct); ex != nil && ex.hasSel {
 			ex.hasSel = false
 			ex.selStart = 0
 			ex.selEnd = 0
@@ -143,7 +134,6 @@ func Text(c *Ctx, s string, styles ...TextStyle) Handle {
 		ct.invalidate()
 	}
 	if ct.dirty {
-		v.markNodeDirty(h.id, nodeDirtyLayout|nodeDirtyCommit)
 	}
 	if c != nil && (c.hasEnvFg || c.envFgState != nil) {
 		if fg, ok := c.effectiveEnvFg(true); ok {
@@ -171,14 +161,6 @@ func TextState(c *Ctx, st *State[string], styles ...TextStyle) Handle {
 		style = mergeTextStyleOver(c.effectiveEnvTextStyle(true), style)
 	}
 	n := v.nodes.at(int(h.id))
-	ct := v.allocColdText(n)
-	ct.node = h.id
-	txt := st.Peek()
-	var ex *coldTextExtra
-	if st != nil {
-		ex = v.allocColdTextExtra(ct)
-	} else {
-		ex = v.coldTextExtraOf(ct)
 	}
 	var curSt *State[string]
 	if ex != nil {
@@ -186,27 +168,6 @@ func TextState(c *Ctx, st *State[string], styles ...TextStyle) Handle {
 	}
 	if curSt != st {
 		if curSt != nil {
-			curSt.detachLeaf(v, packSlotGen(n.coldText, ct.gen))
-		}
-		if ex != nil {
-			ex.st = st
-		}
-		if st != nil {
-			st.attachLeaf(v, packSlotGen(n.coldText, ct.gen), notifyTextLeaf)
-		}
-		ct.str = txt
-		ct.invalidate()
-		v.markNodeDirty(h.id, nodeDirtyLayout|nodeDirtyCommit)
-	} else if ct.str != txt {
-		ct.str = txt
-		ct.invalidate()
-		v.markNodeDirty(h.id, nodeDirtyLayout|nodeDirtyCommit)
-	}
-	if ex != nil && ex.src != nil {
-		ex.src = nil
-		ex.srcVer = 0
-		ct.invalidate()
-		v.markNodeDirty(h.id, nodeDirtyLayout|nodeDirtyCommit)
 	}
 	if ex != nil && (len(ex.spans) > 0 || len(ex.bgSpans) > 0 || len(ex.decs) > 0 || ex.encodedSpans != "" || len(ex.hitSpans) > 0) {
 		layoutChanged := ex.encodedSpans != ""
@@ -217,14 +178,6 @@ func TextState(c *Ctx, st *State[string], styles ...TextStyle) Handle {
 		ex.hitSpans = ex.hitSpans[:0]
 		ct.invalidate()
 		if layoutChanged {
-			v.markNodeDirty(h.id, nodeDirtyLayout|nodeDirtyCommit)
-		} else {
-			v.markNodeDirty(h.id, nodeDirtyCommit)
-		}
-	}
-	if v.setColdTextStyle(ct, style) {
-		ct.invalidate()
-		v.markNodeDirty(h.id, nodeDirtyLayout|nodeDirtyCommit)
 	}
 	if c != nil && (c.hasEnvFg || c.envFgState != nil) {
 		if fg, ok := c.effectiveEnvFg(true); ok {
@@ -251,17 +204,6 @@ func TextSource(c *Ctx, src *text.Source, styles ...TextStyle) Handle {
 		style = mergeTextStyleOver(c.effectiveEnvTextStyle(true), style)
 	}
 	n := v.nodes.at(int(h.id))
-	ct := v.allocColdText(n)
-	ct.node = h.id
-	var ver uint64
-	if src != nil {
-		ver = src.Version()
-	}
-	var ex *coldTextExtra
-	if src != nil {
-		ex = v.allocColdTextExtra(ct)
-	} else {
-		ex = v.coldTextExtraOf(ct)
 	}
 	var curSrc *text.Source
 	var curVer uint64
@@ -269,7 +211,6 @@ func TextSource(c *Ctx, src *text.Source, styles ...TextStyle) Handle {
 		curSrc = ex.src
 		curVer = ex.srcVer
 		if ex.st != nil {
-			ex.st.detachLeaf(v, packSlotGen(n.coldText, ct.gen))
 			ex.st = nil
 		}
 	}
@@ -285,14 +226,12 @@ func TextSource(c *Ctx, src *text.Source, styles ...TextStyle) Handle {
 		}
 		ct.str = ""
 		ct.invalidate()
-		v.markNodeDirty(h.id, nodeDirtyLayout|nodeDirtyCommit)
 	} else if curVer != ver {
 		if ex != nil {
 			ex.srcVer = ver
 		}
 		ct.str = ""
 		ct.invalidate()
-		v.markNodeDirty(h.id, nodeDirtyLayout|nodeDirtyCommit)
 	}
 	if ex != nil && (len(ex.spans) > 0 || len(ex.bgSpans) > 0 || len(ex.decs) > 0 || ex.encodedSpans != "" || len(ex.hitSpans) > 0) {
 		layoutChanged := ex.encodedSpans != ""
@@ -303,14 +242,6 @@ func TextSource(c *Ctx, src *text.Source, styles ...TextStyle) Handle {
 		ex.hitSpans = ex.hitSpans[:0]
 		ct.invalidate()
 		if layoutChanged {
-			v.markNodeDirty(h.id, nodeDirtyLayout|nodeDirtyCommit)
-		} else {
-			v.markNodeDirty(h.id, nodeDirtyCommit)
-		}
-	}
-	if v.setColdTextStyle(ct, style) {
-		ct.invalidate()
-		v.markNodeDirty(h.id, nodeDirtyLayout|nodeDirtyCommit)
 	}
 	if c != nil && (c.hasEnvFg || c.envFgState != nil) {
 		if fg, ok := c.effectiveEnvFg(true); ok {
@@ -352,13 +283,6 @@ func (h Handle) Pad(edge Edge) Handle {
 	if h.id != 0 {
 		v := h.c.v
 		n := v.nodes.at(int(h.id))
-		if edge == (Edge{}) && n.coldLayout == 0 {
-			return h
-		}
-		cl := v.allocColdLayout(n)
-		cl.pad = edge
-		if cl.extraIdx != 0 {
-			v.coldLayoutExtras.at(int(cl.extraIdx)).flags &^= extraFlagLogicalPad
 		}
 	}
 	return h
@@ -369,9 +293,6 @@ func (h Handle) Pad(edge Edge) Handle {
 func (h Handle) PadLogical(edge Edge) Handle {
 	if h.id != 0 {
 		v := h.c.v
-		cl := v.allocColdLayout(v.nodes.at(int(h.id)))
-		cl.pad = edge
-		v.allocColdLayoutExtra(cl).flags |= extraFlagLogicalPad
 	}
 	return h
 }
@@ -380,9 +301,6 @@ func (h Handle) PadLogical(edge Edge) Handle {
 func (h Handle) PadStart(dp float32) Handle {
 	if h.id != 0 {
 		v := h.c.v
-		cl := v.allocColdLayout(v.nodes.at(int(h.id)))
-		cl.pad.Left = dp
-		v.allocColdLayoutExtra(cl).flags |= extraFlagLogicalPad
 	}
 	return h
 }
@@ -391,9 +309,6 @@ func (h Handle) PadStart(dp float32) Handle {
 func (h Handle) PadEnd(dp float32) Handle {
 	if h.id != 0 {
 		v := h.c.v
-		cl := v.allocColdLayout(v.nodes.at(int(h.id)))
-		cl.pad.Right = dp
-		v.allocColdLayoutExtra(cl).flags |= extraFlagLogicalPad
 	}
 	return h
 }
@@ -408,10 +323,6 @@ func (h Handle) Gap(dp float32) Handle {
 	if h.id != 0 {
 		v := h.c.v
 		n := v.nodes.at(int(h.id))
-		if dp == 0 && n.coldLayout == 0 {
-			return h
-		}
-		v.allocColdLayout(n).gap = [2]float32{dp, dp}
 	}
 	return h
 }
@@ -420,10 +331,6 @@ func (h Handle) RowColGap(rowGap, colGap float32) Handle {
 	if h.id != 0 {
 		v := h.c.v
 		n := v.nodes.at(int(h.id))
-		if rowGap == 0 && colGap == 0 && n.coldLayout == 0 {
-			return h
-		}
-		v.allocColdLayout(n).gap = [2]float32{colGap, rowGap}
 	}
 	return h
 }
@@ -434,7 +341,6 @@ func (h Handle) Align(main, cross Align) Handle {
 		n := v.nodes.at(int(h.id))
 		n.setAlign(main, cross)
 		if n.kind == nodeGrid {
-			g := v.allocColdGrid(v.allocColdLayout(n))
 			g.flags |= gridFlagAlignMain | gridFlagAlignCross
 		}
 	}
@@ -453,7 +359,6 @@ func (h Handle) Cross(cross Align) Handle {
 		n := v.nodes.at(int(h.id))
 		n.setAlign(n.mainAlign(), cross)
 		if n.kind == nodeGrid {
-			g := v.allocColdGrid(v.allocColdLayout(n))
 			g.flags |= gridFlagAlignCross
 		}
 	}
@@ -468,10 +373,6 @@ func (h Handle) MinSize(w, hSize Size) Handle {
 	if h.id != 0 {
 		v := h.c.v
 		n := v.nodes.at(int(h.id))
-		if isZeroMinSize(w) && isZeroMinSize(hSize) && (n.coldLayout == 0 || v.coldLayouts.at(int(n.coldLayout)).extraIdx == 0) {
-			return h
-		}
-		ex := v.allocColdLayoutExtra(v.allocColdLayout(n))
 		ex.minW, ex.minH = w, hSize
 	}
 	return h
@@ -481,10 +382,6 @@ func (h Handle) MinW(w Size) Handle {
 	if h.id != 0 {
 		v := h.c.v
 		n := v.nodes.at(int(h.id))
-		if isZeroMinSize(w) && (n.coldLayout == 0 || v.coldLayouts.at(int(n.coldLayout)).extraIdx == 0) {
-			return h
-		}
-		v.allocColdLayoutExtra(v.allocColdLayout(n)).minW = w
 	}
 	return h
 }
@@ -493,10 +390,6 @@ func (h Handle) MinH(hSize Size) Handle {
 	if h.id != 0 {
 		v := h.c.v
 		n := v.nodes.at(int(h.id))
-		if isZeroMinSize(hSize) && (n.coldLayout == 0 || v.coldLayouts.at(int(n.coldLayout)).extraIdx == 0) {
-			return h
-		}
-		v.allocColdLayoutExtra(v.allocColdLayout(n)).minH = hSize
 	}
 	return h
 }
@@ -505,10 +398,6 @@ func (h Handle) MaxSize(w, hSize Size) Handle {
 	if h.id != 0 {
 		v := h.c.v
 		n := v.nodes.at(int(h.id))
-		if w.Kind == SizeAuto && hSize.Kind == SizeAuto && (n.coldLayout == 0 || v.coldLayouts.at(int(n.coldLayout)).extraIdx == 0) {
-			return h
-		}
-		ex := v.allocColdLayoutExtra(v.allocColdLayout(n))
 		ex.maxW, ex.maxH = w, hSize
 	}
 	return h
@@ -518,10 +407,6 @@ func (h Handle) MaxW(w Size) Handle {
 	if h.id != 0 {
 		v := h.c.v
 		n := v.nodes.at(int(h.id))
-		if w.Kind == SizeAuto && (n.coldLayout == 0 || v.coldLayouts.at(int(n.coldLayout)).extraIdx == 0) {
-			return h
-		}
-		v.allocColdLayoutExtra(v.allocColdLayout(n)).maxW = w
 	}
 	return h
 }
@@ -530,10 +415,6 @@ func (h Handle) MaxH(hSize Size) Handle {
 	if h.id != 0 {
 		v := h.c.v
 		n := v.nodes.at(int(h.id))
-		if hSize.Kind == SizeAuto && (n.coldLayout == 0 || v.coldLayouts.at(int(n.coldLayout)).extraIdx == 0) {
-			return h
-		}
-		v.allocColdLayoutExtra(v.allocColdLayout(n)).maxH = hSize
 	}
 	return h
 }
@@ -541,7 +422,6 @@ func (h Handle) MaxH(hSize Size) Handle {
 func (h Handle) Aspect(ratio float32) Handle {
 	if h.id != 0 {
 		v := h.c.v
-		v.allocColdLayoutExtra(v.allocColdLayout(v.nodes.at(int(h.id)))).aspect = ratio
 	}
 	return h
 }
@@ -553,8 +433,6 @@ func (h Handle) Shrink(weight float32) Handle {
 		w := max(weight, 0)
 		if w == 1 {
 			n.sizeKinds = (n.sizeKinds | sizeFlagShrink1) &^ sizeFlagHasExtraShrink
-			if n.coldLayout != 0 && v.coldLayouts.at(int(n.coldLayout)).extraIdx != 0 {
-				ex := v.coldLayoutExtras.at(int(v.coldLayouts.at(int(n.coldLayout)).extraIdx))
 				ex.flags &^= extraFlagShrink
 				ex.shrink = 0
 			}
@@ -562,15 +440,12 @@ func (h Handle) Shrink(weight float32) Handle {
 		}
 		if w == 0 {
 			n.sizeKinds |= sizeFlagShrinkExplicit0
-			if n.coldLayout != 0 && v.coldLayouts.at(int(n.coldLayout)).extraIdx != 0 {
-				ex := v.coldLayoutExtras.at(int(v.coldLayouts.at(int(n.coldLayout)).extraIdx))
 				ex.flags &^= extraFlagShrink
 				ex.shrink = 0
 			}
 			return h
 		}
 		n.sizeKinds = (n.sizeKinds &^ sizeFlagShrink1) | sizeFlagHasExtraShrink
-		ex := v.allocColdLayoutExtra(v.allocColdLayout(n))
 		ex.shrink = w
 		ex.flags |= extraFlagShrink
 	}
@@ -583,7 +458,6 @@ func (h Handle) Justify(main Align) Handle {
 		n := v.nodes.at(int(h.id))
 		n.setAlign(main, n.crossAlign())
 		if n.kind == nodeGrid {
-			g := v.allocColdGrid(v.allocColdLayout(n))
 			g.flags |= gridFlagAlignMain
 		}
 	}
@@ -600,7 +474,6 @@ func (h Handle) AlignSelf(a Align) Handle {
 func (h Handle) AlignContent(a Align) Handle {
 	if h.id != 0 {
 		v := h.c.v
-		v.allocColdLayoutExtra(v.allocColdLayout(v.nodes.at(int(h.id)))).alignContent = a
 	}
 	return h
 }
@@ -609,9 +482,6 @@ func (h Handle) GridCols(tracks ...Track) Handle {
 	if h.id != 0 {
 		v := h.c.v
 		n := v.nodes.at(int(h.id))
-		g := v.allocColdGrid(v.allocColdLayout(n))
-		if v.setGridTracks(&g.colOff, &g.colLen, &g.colCap, tracks) {
-			v.markNodeDirty(h.id, nodeDirtyLayout|nodeDirtyCommit)
 		}
 	}
 	return h
@@ -621,9 +491,6 @@ func (h Handle) GridRows(tracks ...Track) Handle {
 	if h.id != 0 {
 		v := h.c.v
 		n := v.nodes.at(int(h.id))
-		g := v.allocColdGrid(v.allocColdLayout(n))
-		if v.setGridTracks(&g.rowOff, &g.rowLen, &g.rowCap, tracks) {
-			v.markNodeDirty(h.id, nodeDirtyLayout|nodeDirtyCommit)
 		}
 	}
 	return h
@@ -632,10 +499,6 @@ func (h Handle) GridRows(tracks ...Track) Handle {
 func (h Handle) GridAutoRows(t Track) Handle {
 	if h.id != 0 {
 		v := h.c.v
-		g := v.allocColdGrid(v.allocColdLayout(v.nodes.at(int(h.id))))
-		if g.autoRow != t {
-			g.autoRow = t
-			v.markNodeDirty(h.id, nodeDirtyLayout|nodeDirtyCommit)
 		}
 	}
 	return h
@@ -644,10 +507,6 @@ func (h Handle) GridAutoRows(t Track) Handle {
 func (h Handle) GridAutoCols(t Track) Handle {
 	if h.id != 0 {
 		v := h.c.v
-		g := v.allocColdGrid(v.allocColdLayout(v.nodes.at(int(h.id))))
-		if g.autoCol != t {
-			g.autoCol = t
-			v.markNodeDirty(h.id, nodeDirtyLayout|nodeDirtyCommit)
 		}
 	}
 	return h
@@ -656,10 +515,6 @@ func (h Handle) GridAutoCols(t Track) Handle {
 func (h Handle) GridAutoFlow(f GridAutoFlow) Handle {
 	if h.id != 0 {
 		v := h.c.v
-		g := v.allocColdGrid(v.allocColdLayout(v.nodes.at(int(h.id))))
-		if g.flow != f {
-			g.flow = f
-			v.markNodeDirty(h.id, nodeDirtyLayout|nodeDirtyCommit)
 		}
 	}
 	return h
@@ -670,7 +525,6 @@ func (h Handle) GridAutoFlow(f GridAutoFlow) Handle {
 func (h Handle) GridPlacement(colStart, rowStart, colSpan, rowSpan int) Handle {
 	if h.id != 0 {
 		v := h.c.v
-		ex := v.allocColdLayoutExtra(v.allocColdLayout(v.nodes.at(int(h.id))))
 		var cs, rs, cw, rh uint16
 		if colStart > 0 {
 			cs = uint16(min(colStart, math.MaxUint16))
@@ -689,7 +543,6 @@ func (h Handle) GridPlacement(colStart, rowStart, colSpan, rowSpan int) Handle {
 		if ex.gridColStart != cs || ex.gridRowStart != rs || ex.gridColSpan != cw || ex.gridRowSpan != rh {
 			ex.gridColStart, ex.gridRowStart = cs, rs
 			ex.gridColSpan, ex.gridRowSpan = cw, rh
-			v.markNodeDirty(h.id, nodeDirtyLayout|nodeDirtyCommit)
 		}
 	}
 	return h
@@ -699,7 +552,6 @@ func (h Handle) GridPlacement(colStart, rowStart, colSpan, rowSpan int) Handle {
 func (h Handle) Span(cols, rows int) Handle {
 	if h.id != 0 {
 		v := h.c.v
-		ex := v.allocColdLayoutExtra(v.allocColdLayout(v.nodes.at(int(h.id))))
 		cw := uint16(1)
 		if cols > 0 {
 			cw = uint16(min(cols, math.MaxUint16))
@@ -710,7 +562,6 @@ func (h Handle) Span(cols, rows int) Handle {
 		}
 		if ex.gridColSpan != cw || ex.gridRowSpan != rh {
 			ex.gridColSpan, ex.gridRowSpan = cw, rh
-			v.markNodeDirty(h.id, nodeDirtyLayout|nodeDirtyCommit)
 		}
 	}
 	return h
@@ -750,10 +601,6 @@ func (h Handle) TextOpts(o TextOpts) Handle {
 		v := h.c.v
 		n := v.nodes.at(int(h.id))
 		if n.kind == nodeText {
-			ct := v.allocColdText(n)
-			if v.setColdTextOpts(n, ct, o) {
-				ct.invalidate()
-				v.markNodeDirty(h.id, nodeDirtyLayout|nodeDirtyCommit)
 			}
 		}
 	}
@@ -765,13 +612,6 @@ func (h Handle) MaxLines(n int) Handle {
 		v := h.c.v
 		nd := v.nodes.at(int(h.id))
 		if nd.kind == nodeText {
-			ct := v.allocColdText(nd)
-			opts := v.textStyleEntry(ct).opts
-			if opts.MaxLines != n {
-				opts.MaxLines = n
-				v.setColdTextOpts(nd, ct, opts)
-				ct.invalidate()
-				v.markNodeDirty(h.id, nodeDirtyLayout|nodeDirtyCommit)
 			}
 		}
 	}
@@ -783,13 +623,6 @@ func (h Handle) Truncate(mode TruncateMode) Handle {
 		v := h.c.v
 		nd := v.nodes.at(int(h.id))
 		if nd.kind == nodeText {
-			ct := v.allocColdText(nd)
-			opts := v.textStyleEntry(ct).opts
-			if opts.Truncate != mode {
-				opts.Truncate = mode
-				v.setColdTextOpts(nd, ct, opts)
-				ct.invalidate()
-				v.markNodeDirty(h.id, nodeDirtyLayout|nodeDirtyCommit)
 			}
 		}
 	}
@@ -802,13 +635,6 @@ func (h Handle) NoWrap() Handle {
 		v := h.c.v
 		nd := v.nodes.at(int(h.id))
 		if nd.kind == nodeText {
-			ct := v.allocColdText(nd)
-			opts := v.textStyleEntry(ct).opts
-			if !opts.NoWrap {
-				opts.NoWrap = true
-				v.setColdTextOpts(nd, ct, opts)
-				ct.invalidate()
-				v.markNodeDirty(h.id, nodeDirtyLayout|nodeDirtyCommit)
 			}
 		}
 	}
@@ -823,7 +649,6 @@ func (h Handle) Ellipsis() Handle {
 		v := h.c.v
 		nd := v.nodes.at(int(h.id))
 		if nd.kind == nodeText {
-			ct := v.allocColdText(nd)
 			opts := v.textStyleEntry(ct).opts
 			if !opts.NoWrap || opts.Truncate != TruncateEnd || opts.MaxLines != 1 {
 				opts.NoWrap = true
@@ -831,7 +656,6 @@ func (h Handle) Ellipsis() Handle {
 				opts.MaxLines = 1
 				v.setColdTextOpts(nd, ct, opts)
 				ct.invalidate()
-				v.markNodeDirty(h.id, nodeDirtyLayout|nodeDirtyCommit)
 			}
 		}
 	}
@@ -843,13 +667,6 @@ func (h Handle) TextAlign(a TextAlign) Handle {
 		v := h.c.v
 		nd := v.nodes.at(int(h.id))
 		if nd.kind == nodeText {
-			ct := v.allocColdText(nd)
-			opts := v.textStyleEntry(ct).opts
-			if opts.Align != a {
-				opts.Align = a
-				v.setColdTextOpts(nd, ct, opts)
-				ct.invalidate()
-				v.markNodeDirty(h.id, nodeDirtyCommit)
 			}
 		}
 	}
@@ -861,7 +678,6 @@ func (h Handle) Pos(x, y float32) Handle {
 		v := h.c.v
 		n := v.nodes.at(int(h.id))
 		n.flags |= nodeFlagExplicitPos
-		cl := v.allocColdLayout(n)
 		cl.posX, cl.posY = x, y
 	}
 	return h
@@ -879,7 +695,6 @@ func (h Handle) Float() Handle {
 func (h Handle) Inset(e Edge) Handle {
 	if h.id != 0 {
 		v := h.c.v
-		ex := v.allocColdLayoutExtra(v.allocColdLayout(v.nodes.at(int(h.id))))
 		ex.inset = e
 		ex.flags |= extraFlagInsetTop | extraFlagInsetRight | extraFlagInsetBottom | extraFlagInsetLeft
 	}
@@ -889,7 +704,6 @@ func (h Handle) Inset(e Edge) Handle {
 func (h Handle) InsetTop(dp float32) Handle {
 	if h.id != 0 {
 		v := h.c.v
-		ex := v.allocColdLayoutExtra(v.allocColdLayout(v.nodes.at(int(h.id))))
 		ex.inset.Top = dp
 		ex.flags |= extraFlagInsetTop
 	}
@@ -899,7 +713,6 @@ func (h Handle) InsetTop(dp float32) Handle {
 func (h Handle) InsetRight(dp float32) Handle {
 	if h.id != 0 {
 		v := h.c.v
-		ex := v.allocColdLayoutExtra(v.allocColdLayout(v.nodes.at(int(h.id))))
 		ex.inset.Right = dp
 		ex.flags |= extraFlagInsetRight
 	}
@@ -909,7 +722,6 @@ func (h Handle) InsetRight(dp float32) Handle {
 func (h Handle) InsetBottom(dp float32) Handle {
 	if h.id != 0 {
 		v := h.c.v
-		ex := v.allocColdLayoutExtra(v.allocColdLayout(v.nodes.at(int(h.id))))
 		ex.inset.Bottom = dp
 		ex.flags |= extraFlagInsetBottom
 	}
@@ -919,7 +731,6 @@ func (h Handle) InsetBottom(dp float32) Handle {
 func (h Handle) InsetLeft(dp float32) Handle {
 	if h.id != 0 {
 		v := h.c.v
-		ex := v.allocColdLayoutExtra(v.allocColdLayout(v.nodes.at(int(h.id))))
 		ex.inset.Left = dp
 		ex.flags |= extraFlagInsetLeft
 	}
@@ -938,8 +749,6 @@ func (h Handle) AnchorTo(target *Ref, opts ...AnchorOpts) Handle {
 		v := h.c.v
 		n := v.nodes.at(int(h.id))
 		n.flags |= nodeFlagFloat
-		cl := v.allocColdLayout(n)
-		anc := v.allocColdAnchor(cl)
 		anc.node = h.id
 		anc.side = o.Side
 		anc.align = o.Align
@@ -954,7 +763,6 @@ func (h Handle) AnchorTo(target *Ref, opts ...AnchorOpts) Handle {
 			anc.flags |= anchorFlagNoClamp
 		}
 		v.setColdAnchorRef(cl.anchorIdx, target)
-		v.markDeferBlockerSubtree(h.id)
 	}
 	return h
 }
@@ -965,15 +773,6 @@ func (h Handle) customLayout(l CustomLayout) Handle {
 		n := v.nodes.at(int(h.id))
 		if l == nil {
 			n.layoutFlags &^= layoutFlagCustom
-			if n.coldLayout != 0 && v.coldLayouts.at(int(n.coldLayout)).hookIdx != 0 {
-				v.nodeHooks.at(int(v.coldLayouts.at(int(n.coldLayout)).hookIdx)).custom = nil
-			}
-			return h
-		}
-		hk := v.allocNodeHook(h.id, v.allocColdLayout(n))
-		if hk.custom != l {
-			hk.custom = l
-			v.markNodeDirty(h.id, nodeDirtyLayout|nodeDirtyCommit)
 		}
 		n.layoutFlags |= layoutFlagCustom
 	}
@@ -989,8 +788,6 @@ func (h Handle) OnLayout(fn func(bounds, visible geom.RectF)) Handle {
 		n := v.nodes.at(int(h.id))
 		if fn == nil {
 			n.layoutFlags &^= layoutFlagOnLayout
-			if n.coldLayout != 0 && v.coldLayouts.at(int(n.coldLayout)).hookIdx != 0 {
-				hk := v.nodeHooks.at(int(v.coldLayouts.at(int(n.coldLayout)).hookIdx))
 				if hk.onLayout != nil {
 					removeNodeIDFromSlice(&v.onLayoutNodes, h.id)
 				}
@@ -998,13 +795,6 @@ func (h Handle) OnLayout(fn func(bounds, visible geom.RectF)) Handle {
 			}
 			return h
 		}
-		hk := v.allocNodeHook(h.id, v.allocColdLayout(n))
-		if hk.onLayout == nil {
-			v.onLayoutNodes = append(v.onLayoutNodes, h.id)
-		}
-		hk.onLayout = fn
-		n.layoutFlags |= layoutFlagOnLayout
-		v.markDeferBlockerSubtree(h.id)
 	}
 	return h
 }

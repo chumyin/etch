@@ -92,7 +92,6 @@ func TestAnimateFloatSpringRebuildAndSnap(t *testing.T) {
 	if lastW != 60 {
 		t.Fatalf("initial animated width = %v, want 60", lastW)
 	}
-	if tv.Harness.Surface.Motion().ActiveCount() != 0 {
 		t.Fatal("expected 0 active tracks at initial rest")
 	}
 
@@ -105,17 +104,13 @@ func TestAnimateFloatSpringRebuildAndSnap(t *testing.T) {
 	if !(midW > 60 && midW < 180) {
 		t.Fatalf("expected intermediate AnimateFloat width in (60, 180), got %v", midW)
 	}
-	if len(tv.View.scopeSpringScopes) == 0 {
-		t.Fatal("expected scopeSpringScopes active mid-flight")
 	}
 
 	tv.Settle(180)
 	if lastW != 180 {
 		t.Fatalf("settled width = %v, want 180", lastW)
 	}
-	if tv.Harness.Surface.Motion().ActiveCount() != 0 || len(tv.View.scopeSpringScopes) != 0 {
 		t.Fatalf("expected clean settle with 0 active tracks/scopes, got mot=%d scopes=%d",
-			tv.Harness.Surface.Motion().ActiveCount(), len(tv.View.scopeSpringScopes))
 	}
 
 	// Idle frames trigger zero extra builds.
@@ -130,52 +125,8 @@ func TestAnimateFloatSpringRebuildAndSnap(t *testing.T) {
 	snapMode.Set(true)
 	targetW.Set(95)
 	tv.StepFrame(16 * time.Millisecond)
-	if lastW != 95 || tv.Harness.Surface.Motion().ActiveCount() != 0 {
-		t.Fatalf("snap=true did not jump cleanly: lastW=%v active=%d", lastW, tv.Harness.Surface.Motion().ActiveCount())
-	}
 }
 
-func TestLayoutTransitionOptsSharedPosition(t *testing.T) {
-	t.Parallel()
-	posX := NewState[float32](10)
-	sizeW := NewState[float32](40)
-
-	tv, err := NewTestView(func(c *Ctx) {
-		Box(c).Size(Fill, Fill).Bg(RGBA(0, 0, 0, 1)).Body(func() {
-			Box(c).
-				Pos(posX.Get(c), 20).
-				Size(Px(sizeW.Get(c)), Px(30)).
-				Bg(RGBA(1, 0, 0, 1)).
-				LayoutTransition(LayoutTransitionOpts{
-					Spring: motion.SpringSnappy.ForDIP(),
-					Mode:   SharedPosition,
-				})
-		})
-	}, TestViewOptions{Width: 240, Height: 100, Scale: 1, Backend: "software"})
-	if err != nil {
-		t.Fatalf("NewTestView: %v", err)
-	}
-	defer tv.Close()
-	tv.StepFrame(0)
-
-	posX.Set(100)
-	sizeW.Set(80)
-	tv.StepFrame(16 * time.Millisecond)
-	tv.StepFrame(16 * time.Millisecond)
-	if len(tv.View.activeTransitionNodes) != 1 {
-		t.Fatalf("expected 1 active LayoutTransitionOpts node, got %d", len(tv.View.activeTransitionNodes))
-	}
-	id := tv.View.activeTransitionNodes[0]
-	ct := &tv.View.coldTransitions[tv.View.coldLayouts.at(int(tv.View.nodes.at(int(id)).coldLayout)).transIdx]
-	if !ct.trDX.IsValid() || ct.trSX.IsValid() || ct.trSY.IsValid() {
-		t.Fatalf("SharedPosition must translate without scale tracks: dx=%v sx=%v sy=%v", ct.trDX.IsValid(), ct.trSX.IsValid(), ct.trSY.IsValid())
-	}
-
-	tv.Settle(180)
-	if len(tv.View.activeTransitionNodes) != 0 {
-		t.Fatalf("expected settled activeTransitionNodes=0, got %d", len(tv.View.activeTransitionNodes))
-	}
-}
 
 func TestReconcileContainerDroppingBodyPrunesStaleChildren(t *testing.T) {
 	t.Parallel()

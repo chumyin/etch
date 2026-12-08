@@ -6,7 +6,6 @@ import (
 
 	"github.com/ekesti/etch/rt/engine"
 	"github.com/ekesti/etch/rt/enginetest"
-	"github.com/ekesti/etch/rt/probe"
 	"github.com/ekesti/etch/sys/input"
 )
 
@@ -18,7 +17,6 @@ type TestViewOptions struct {
 	RefreshHz     float64
 	Backend       string
 	Runtime       *engine.Runtime
-	Probe         *probe.Recorder
 	ReducedMotion *bool
 	Context       context.Context
 	DisableTasks  bool
@@ -48,7 +46,6 @@ func NewTestView(root func(*Ctx), opts TestViewOptions) (*TestView, error) {
 			RefreshHz: opts.RefreshHz,
 			Backend:   opts.Backend,
 			Runtime:   opts.Runtime,
-			Probe:     opts.Probe,
 			Callbacks: cb,
 		})
 		if herr != nil {
@@ -83,11 +80,6 @@ func (tv *TestView) Settle(maxFrames int) int {
 	for frames < maxFrames {
 		tv.StepFrame(16 * time.Millisecond)
 		frames++
-		mot := tv.Harness.Surface.Motion()
-		tbl := tv.Harness.Surface.Bindings()
-		pendingScopes := tbl != nil && tbl.Scopes.Count() > 0
-		if mot.ActiveCount() == 0 && mot.PendingSettleCount() == 0 && !pendingScopes {
-			break
 		}
 	}
 	return frames

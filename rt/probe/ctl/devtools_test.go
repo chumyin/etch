@@ -51,7 +51,6 @@ func TestServerOptionsAggregatorProxyAndGlobalIsolation(t *testing.T) {
 			}
 		},
 		Commands: map[string]RawCommandHandler{
-			CmdPixel: func(args []string, _ string) (any, error) {
 				return ExplainPixelResult{
 					X:    120,
 					Y:    240,
@@ -83,7 +82,6 @@ func TestServerOptionsAggregatorProxyAndGlobalIsolation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("host Capabilities: %v", err)
 	}
-	if !caps.LiveHost || !caps.AttachedPanel || !caps.ExplainPixel || !slices.Contains(caps.Commands, CmdPixel) {
 		t.Fatalf("unexpected host capabilities: %+v", caps)
 	}
 
@@ -127,26 +125,6 @@ func TestDevToolsPayloadJSONRoundTrip(t *testing.T) {
 	hidden := false
 	samples := []any{
 		MountConfig{Mode: MountAttachedPanel, Edge: "right", Open: true, Width: 360, Height: 640},
-		Capabilities{LiveHost: true, AttachedPanel: true, Commands: []string{CmdCapabilities, CmdPixel}},
-		AuditLayoutResult{
-			NodeCount: 42,
-			Issues: []LayoutIssue{{
-				Kind:   "zero_size",
-				NodeID: 9,
-				TestID: "empty-pill",
-				Detail: "visible node laid out at 0x20",
-				Bounds: Rect{X: 10, Y: 20, W: 0, H: 20},
-			}},
-		},
-		AuditIdleResult{
-			Idle:          false,
-			ActiveMotions: 1,
-			Blockers:      []IdleBlocker{{Kind: "motion", ID: "dock-x", Detail: "v=12.4"}},
-		},
-		ExplainInputResult{
-			Events: []InputEventRecord{{
-				Seq:          4,
-				TimestampNS:  1000,
 				Kind:         "PointerDown",
 				X:            100,
 				Y:            200,
@@ -168,25 +146,6 @@ func TestDevToolsPayloadJSONRoundTrip(t *testing.T) {
 			L2HitIDs:    []uint64{1, 7},
 			L2TopTestID: "card",
 		},
-		FrameCaptureSummary{
-			CaptureID:   3,
-			Viewport:    [2]int{960, 640},
-			Scale:       2,
-			PrimCount:   180,
-			BatchCount:  6,
-			LayerCount:  3,
-			EarlyZPrims: 90,
-			DamageRects: []Rect{{X: 0, Y: 0, W: 960, H: 640}},
-			Layers:      []LayerSummary{{ID: 0, Opacity: 1, PrimCount: 150, Visible: true}},
-			Batches:     []BatchSummary{{Index: 0, Kind: "rect", LayerID: 0, PrimCount: 90, BreakReason: "layer_change"}},
-		},
-		JankBundleResult{
-			ThresholdMS: 16.6,
-			Frames: []JankFrameEntry{{
-				Seq:         12,
-				TotalNS:     24_000_000,
-				BuildNS:     4_000_000,
-				LayoutNS:    8_000_000,
 				DirtyScopes: []string{"dashboard.root"},
 				CaptureID:   3,
 			}},

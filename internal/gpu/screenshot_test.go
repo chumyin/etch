@@ -5,12 +5,8 @@ import (
 	"image"
 	"image/color"
 	"image/png"
-	"os"
-	"path/filepath"
 	"testing"
 
-	"github.com/ekesti/etch/gfx/gpu"
-	"github.com/ekesti/etch/gfx/scene"
 )
 
 func TestEncodeScreenshotPNGUnpremulAndCrop(t *testing.T) {
@@ -70,67 +66,3 @@ func TestResolveCropRectModes(t *testing.T) {
 	}
 }
 
-func TestCaptureCacheReuseResizeAndWriteFile(t *testing.T) {
-	sc := scene.NewScene(nil)
-	sc.AllocChunk(0, 0, []scene.Primitive{
-		scene.InlineRectPrimitive(0, 0, 0, 64, 48, [4]float32{}, 0, scene.PackRGBA8(255, 255, 255, 255)),
-		scene.InlineRectPrimitive(0, 4, 4, 20, 12, [4]float32{}, 0, scene.PackRGBA8(255, 0, 0, 255)),
-	})
-
-	var cache CaptureCache
-	defer cache.Close()
-
-	plan := sc.Compile(image.Rect(0, 0, 64, 48), 1, 0)
-	MarkFullSyncPlan(plan)
-
-	rgba1, stride1, be1, _, err := cache.CapturePlan("software", plan, gpu.Resources{}, 64, 48, 1)
-	if err != nil {
-		t.Fatalf("CapturePlan 1: %v", err)
-	}
-	if be1 != "software" || stride1 != 64*4 || len(rgba1) != 64*48*4 {
-		t.Fatalf("unexpected capture 1 metadata: be=%q stride=%d len=%d", be1, stride1, len(rgba1))
-	}
-	firstRenderer := cache.r
-
-	// Same backend & size should reuse the exact renderer instance.
-	_, _, _, _, err = cache.CapturePlan("software", plan, gpu.Resources{}, 64, 48, 1)
-	if err != nil {
-		t.Fatalf("CapturePlan 2: %v", err)
-	}
-	if cache.r != firstRenderer {
-		t.Fatal("expected CaptureCache to reuse renderer for same backend & size")
-	}
-
-	// Resize should call Resize cleanly without reallocating renderer on software.
-	plan2 := sc.Compile(image.Rect(0, 0, 80, 60), 1, 0)
-	MarkFullSyncPlan(plan2)
-	rgba3, _, _, _, err := cache.CapturePlan("software", plan2, gpu.Resources{}, 80, 60, 1)
-	if err != nil {
-		t.Fatalf("CapturePlan 3 resize: %v", err)
-	}
-	pngBytes, _, _, err := EncodeScreenshotPNG(rgba3, 80*4, 80, 60, image.Rect(0, 0, 80, 60))
-	if err != nil {
-		t.Fatalf("EncodeScreenshotPNG: %v", err)
-	}
-
-	outPath := filepath.Join(t.TempDir(), "sub", "shot.png")
-	if err := WriteScreenshotFile(outPath, pngBytes); err != nil {
-		t.Fatalf("WriteScreenshotFile: %v", err)
-	}
-	diskBytes, err := os.ReadFile(outPath)
-	if err != nil {
-		t.Fatalf("ReadFile: %v", err)
-	}
-	if !bytes.Equal(diskBytes, pngBytes) {
-		t.Fatal("written PNG differs from encoded bytes")
-	}
-
-	decoded, err := png.Decode(bytes.NewReader(diskBytes))
-	if err != nil {
-		t.Fatalf("png.Decode disk: %v", err)
-	}
-	px := color.NRGBAModel.Convert(decoded.At(10, 10)).(color.NRGBA)
-	if px.R != 255 || px.G != 0 || px.B != 0 || px.A != 255 {
-		t.Fatalf("pixel (10,10) = %+v, want opaque red", px)
-	}
-}

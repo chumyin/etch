@@ -2,16 +2,10 @@ package engine
 
 import (
 	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/gfx/gpu"
-	"github.com/ekesti/etch/gfx/scene"
-	backend "github.com/ekesti/etch/internal/gpu"
-	"github.com/ekesti/etch/internal/gpu/software"
 	"github.com/ekesti/etch/internal/os/content"
 	platform "github.com/ekesti/etch/internal/os/driver"
 	"github.com/ekesti/etch/internal/os/host"
-	"github.com/ekesti/etch/rt/binding"
 	"github.com/ekesti/etch/rt/hit"
-	"github.com/ekesti/etch/rt/motion"
 	"github.com/ekesti/etch/rt/pacing"
 	"github.com/ekesti/etch/rt/probe"
 	sysinput "github.com/ekesti/etch/sys/input"
@@ -23,33 +17,6 @@ import (
 	"time"
 )
 
-// Callbacks connects upper layers (or direct L1 callers) to Surface events,
-// animation ticks, scoped build/layout/commit hooks, and accessibility sync.
-type Callbacks struct {
-	OnEvent      func(s *Surface, ev sysinput.SurfaceEvent) sysinput.EventOutcome
-	OnEnvChanged func(s *Surface, env sysinput.Env, mask sysinput.EnvMask)
-	OnResize     func(s *Surface)
-	OnAnimate    func(s *Surface, now time.Duration) (motionActive bool)
-	OnBuild      func(s *Surface, dirty sysinput.DirtyScope)
-	OnLayout     func(s *Surface, dirty sysinput.DirtyScope)
-	OnCommit     func(s *Surface, dirty sysinput.DirtyScope)
-	OnAccess     func(s *Surface)
-	OnFit        func(s *Surface) bool
-	OnResidency  func(s *Surface, tier gpu.ResidencyTier)
-	OnDetach     func(s *Surface)
-}
-
-// SurfaceOptions configures a retained L1 Surface.
-type SurfaceOptions struct {
-	Runtime          *Runtime
-	Callbacks        Callbacks
-	Scene            *scene.Scene
-	Renderer         gpu.Renderer
-	Factory          gpu.RendererFactory
-	Now              func() time.Duration
-	NoResidencyTimer bool
-	AsyncPipeline    bool
-}
 
 // SurfaceTarget binds Surface rendering, input, and frame pacing without requiring OS window chrome.
 type SurfaceTarget struct {
@@ -62,8 +29,6 @@ type SurfaceTarget struct {
 	OnTextInput       func(sysinput.TextInputState)
 	OnAccessDelta     func(*sysinput.AccessDelta)
 	OnAccessTree      func(*sysinput.AccessTree)
-	SyncCompositor    func([]scene.CompositorLayer) bool
-	syncOverlays      func([]platform.OverlayLayer) bool
 	OnShortcutCapture func(bool)
 	InitialEnv        sysinput.Env
 	InitialWidth      float64 // DIPs; used when host == nil
@@ -76,9 +41,6 @@ type SurfaceTarget struct {
 type OffscreenSurfaceOptions struct {
 	Runtime          *Runtime
 	Callbacks        Callbacks
-	Scene            *scene.Scene
-	Renderer         gpu.Renderer
-	Factory          gpu.RendererFactory
 	Backend          string
 	Width            float64
 	Height           float64
@@ -93,7 +55,6 @@ type OffscreenSurfaceOptions struct {
 	OnAccessTree     func(*sysinput.AccessTree)
 	Now              func() time.Duration
 	NoResidencyTimer bool
-	AsyncPipeline    bool
 }
 
 // Surface implements content.Content (and standalone SurfaceTarget driving) for
@@ -104,20 +65,11 @@ type Surface struct {
 	cb                 Callbacks
 	conn               atomic.Pointer[content.Conn]
 	target             atomic.Pointer[SurfaceTarget]
-	sc                 *scene.Scene
-	driver             *gpu.SurfaceDriver
-	initR              gpu.Renderer
-	factory            gpu.RendererFactory
 	pacer              pacing.Pacer
 	residency          pacing.Residency
-	motion             *motion.Manager
-	bindings           *binding.Table
 	hitIndex           *hit.Index
 	router             *hit.Router
 	lastHit            hit.RouterResult
-	overlay            probeOverlay
-	overlayUnsub       func()
-	dev                *surfaceDevState
 	nowFn              func() time.Duration
 	noResTimer         bool
 	pendingInputNS     time.Duration
@@ -151,16 +103,6 @@ type Surface struct {
 	presentedFirst  bool
 	hadCompLayers   bool
 
-	asyncPipeline    atomic.Bool
-	uiMu             sync.Mutex
-	l1Mu             sync.Mutex
-	pipeMu           sync.Mutex
-	pipeCond         *sync.Cond
-	pipeWg           sync.WaitGroup
-	pipePendingDirty content.DirtyScope
-	pipeWorking      bool
-	pipeStopping     bool
-	pipeRunning      bool
 
 	frameRequested     atomic.Bool
 	framePosted        atomic.Bool
@@ -198,12 +140,9 @@ type Surface struct {
 	ambientTimerID  atomic.Uint64
 	ambientSleeping atomic.Bool
 	overlaysActive  atomic.Bool
-	loweredLayers   []scene.LayerID
 
 	captureBuf []byte
 
-	scopeMu       sync.Mutex
-	pendingScopes binding.ScopeSet
 
 	headlessInput    offscreenSurfaceInput
 	curCursor        sysinput.Cursor
@@ -251,36 +190,6 @@ func NewOffscreenSurface(opts OffscreenSurfaceOptions) *Surface {
 	initH := max(int(math.Round(h*sc)), 1)
 	initS := float32(sc)
 
-	r := opts.Renderer
-	if r == nil {
-		if opened, err := backend.OpenOffscreen(prefBackend, initW, initH, initS); err == nil {
-			r = opened
-		} else {
-			r = software.NewRenderer(initW, initH, initS)
-		}
-	}
-	factory := opts.Factory
-	if factory == nil {
-		factory = func(width, height int, scale float32) (gpu.Renderer, error) {
-			next, err := backend.OpenOffscreen(prefBackend, width, height, scale)
-			if err != nil {
-				return nil, err
-			}
-			_ = next.Resize(width, height, scale)
-			return next, nil
-		}
-	}
-
-	s := NewSurface(SurfaceOptions{
-		Runtime:          rt,
-		Callbacks:        opts.Callbacks,
-		Scene:            opts.Scene,
-		Renderer:         r,
-		Factory:          factory,
-		Now:              opts.Now,
-		NoResidencyTimer: opts.NoResidencyTimer,
-		AsyncPipeline:    opts.AsyncPipeline,
-	})
 	s.ownsRT = ownsRT
 	s.AttachTarget(SurfaceTarget{
 		Post:           opts.Post,
@@ -307,10 +216,6 @@ func NewSurface(opts SurfaceOptions) *Surface {
 		rt = NewRuntime(RuntimeOptions{})
 		ownsRT = true
 	}
-	sc := opts.Scene
-	if sc == nil {
-		sc = scene.NewScene(rt.AtlasPool)
-	}
 	nowFn := opts.Now
 	if nowFn == nil {
 		nowFn = platform.MonotonicNow
@@ -319,12 +224,6 @@ func NewSurface(opts SurfaceOptions) *Surface {
 		rt:             rt,
 		ownsRT:         ownsRT,
 		cb:             opts.Callbacks,
-		sc:             sc,
-		initR:          opts.Renderer,
-		factory:        opts.Factory,
-		residency:      pacing.NewResidency(rt.ResidencyCfg),
-		motion:         motion.NewManager(),
-		bindings:       binding.NewTable(),
 		hitIndex:       hit.NewIndex(),
 		router:         hit.NewRouter(),
 		nowFn:          nowFn,
@@ -337,11 +236,6 @@ func NewSurface(opts SurfaceOptions) *Surface {
 	}
 	if rt != nil && rt.AtlasPool != nil {
 		s.lastRepackEpoch = rt.AtlasPool.RepackEpoch()
-	}
-	s.pipeCond = sync.NewCond(&s.pipeMu)
-	s.headlessInput = offscreenSurfaceInput{s: s}
-	if opts.AsyncPipeline {
-		s.SetAsyncPipeline(true)
 	}
 	s.postFrameFn = s.postRequestFrame
 	s.postDrawableFn = s.callFrameNow
@@ -362,24 +256,6 @@ func (s *Surface) attachedConn() *content.Conn {
 	}
 	return s.conn.Load()
 }
-
-// Scene returns the Surface's retained scene.Scene.
-func (s *Surface) Scene() *scene.Scene { return s.sc }
-
-// Driver returns the active gpu.SurfaceDriver.
-func (s *Surface) Driver() *gpu.SurfaceDriver { return s.driver }
-
-// Pacer returns s's latency-first frame Pacer.
-func (s *Surface) Pacer() *pacing.Pacer { return &s.pacer }
-
-// Residency returns s's monotonic residency state machine.
-func (s *Surface) Residency() *pacing.Residency { return &s.residency }
-
-// Motion returns s's Tier-1/Tier-3 animation & scroll physics manager.
-func (s *Surface) Motion() *motion.Manager { return s.motion }
-
-// Bindings returns s's Oklab/palette/look/link GPU binding table.
-func (s *Surface) Bindings() *binding.Table { return s.bindings }
 
 // Hit returns s's retained spatial HitIndex.
 func (s *Surface) Hit() *hit.Index { return s.hitIndex }
@@ -536,18 +412,6 @@ func (s *Surface) syncCompositorFn() func([]platform.CompositorLayer) bool {
 	return nil
 }
 
-func (s *Surface) syncOverlaysFn() func([]platform.OverlayLayer) bool {
-	if s == nil {
-		return nil
-	}
-	if t := s.target.Load(); t != nil && t.syncOverlays != nil {
-		return t.syncOverlays
-	}
-	if c := s.conn.Load(); c != nil {
-		return c.SyncOverlays
-	}
-	return nil
-}
 
 func (s *Surface) onReadyFn() func() {
 	if s == nil {
@@ -600,10 +464,6 @@ func (s *Surface) AttachContent(conn *content.Conn) {
 		conn.Capture = s.Capture
 		if s.cb.OnFit != nil {
 			conn.Fit = func() bool {
-				s.FlushPipeline()
-				uiLocked := s.lockUI()
-				ok := s.cb.OnFit(s)
-				s.unlockUI(uiLocked)
 				return ok
 			}
 		}
@@ -632,9 +492,6 @@ func (s *Surface) AttachTarget(target SurfaceTarget) {
 	s.env = tCopy.InitialEnv
 	s.accessOn = tCopy.InitialEnv.AccessibilityOn
 	s.syncTextEnv(tCopy.InitialEnv, content.EnvAll)
-	if s.motion != nil {
-		s.motion.SetReducedMotion(tCopy.InitialEnv.Preferences.ReduceMotion)
-	}
 
 	refreshPeriod := time.Second / 60
 	if tCopy.InitialEnv.RefreshPeriod > 0 {
@@ -675,7 +532,8 @@ func (s *Surface) AttachTarget(target SurfaceTarget) {
 		if host != nil {
 			r, err = backend.OpenWithPreference(host, s.rt.Backend)
 		} else {
-			r, err = backend.OpenOffscreen(s.rt.Backend, initW, initH, initS)
+			// TODO(lavender-wave3): route offscreen renderer via Etch 1.0 SPI.
+			err = gpu.ErrDeviceLost
 		}
 		if err != nil {
 			if host != nil {
@@ -685,31 +543,6 @@ func (s *Surface) AttachTarget(target SurfaceTarget) {
 			}
 		}
 	}
-	factory := s.factory
-	if factory == nil {
-		pref := s.rt.Backend
-		factory = func(width, height int, scale float32) (gpu.Renderer, error) {
-			var next gpu.Renderer
-			var err error
-			if host != nil {
-				next, err = backend.OpenWithPreference(host, pref)
-			} else {
-				next, err = backend.OpenOffscreen(pref, width, height, scale)
-			}
-			if err != nil {
-				return nil, err
-			}
-			_ = next.Resize(width, height, scale)
-			return next, nil
-		}
-	}
-	if s.driver != nil {
-		s.driver.Destroy()
-		s.driver = nil
-	}
-	s.driverW, s.driverH, s.driverScale = 0, 0, 0
-	s.driver = gpu.NewSurfaceDriver(s.sc, s.rt.Resources(), r, factory)
-	s.resizeDriverIfNeeded(initW, initH, initS)
 
 	s.visible = !tCopy.InitialEnv.Occluded
 	s.focused = tCopy.InitialEnv.Focused
@@ -734,7 +567,6 @@ func (s *Surface) AttachTarget(target SurfaceTarget) {
 			s.MarkDirty(sysinput.DirtyPaint)
 		})
 	}
-	s.attachDevControl()
 }
 
 // Resize updates a standalone Surface's logical size and DPI scale cleanly.
@@ -857,16 +689,6 @@ func (s *Surface) handleEnvChanged(env content.Env, mask content.EnvMask) {
 		s.applyAccessibility(env.AccessibilityOn, probe.WakeEnv, false)
 	}
 	s.syncTextEnv(env, mask)
-	if mask&content.EnvPreferences != 0 && s.motion != nil {
-		l1Locked := s.LockL1()
-		s.motion.SetReducedMotion(env.Preferences.ReduceMotion)
-		s.UnlockL1(l1Locked)
-	}
-	if s.cb.OnEnvChanged != nil {
-		uiLocked := s.lockUI()
-		s.cb.OnEnvChanged(s, env, mask)
-		s.unlockUI(uiLocked)
-		if s.detached.Load() {
 			return
 		}
 	}
@@ -900,45 +722,8 @@ func (s *Surface) syncTextEnv(env content.Env, mask content.EnvMask) {
 }
 
 // ExportTexture exports a zero-copy GPU or software descriptor for the rendered offscreen surface.
-func (s *Surface) ExportTexture() (gpu.ExternalTextureDesc, bool) {
-	if s == nil || s.detached.Load() || s.driver == nil {
-		return gpu.ExternalTextureDesc{}, false
-	}
-	l1Locked := s.LockL1()
-	defer s.UnlockL1(l1Locked)
-	if exp, ok := s.driver.Renderer().(gpu.OffscreenTargetExporter); ok {
-		return exp.ExportOffscreenTexture()
-	}
-	return gpu.ExternalTextureDesc{}, false
-}
 
-// ExportPassTexture returns a zero-copy descriptor for a LayerExportTexture subtree pass.
-func (s *Surface) ExportPassTexture(exportID uint16) (gpu.ExternalTextureDesc, bool) {
-	if s == nil || s.detached.Load() || s.driver == nil {
-		return gpu.ExternalTextureDesc{}, false
-	}
-	l1Locked := s.LockL1()
-	defer s.UnlockL1(l1Locked)
-	if pr, ok := s.driver.Renderer().(gpu.ExportPassReader); ok {
-		return pr.ExportPassTexture(exportID)
-	}
-	return gpu.ExternalTextureDesc{}, false
-}
-
-// ReadbackExportPass copies a LayerExportTexture subtree pass into dst as RGBA8 pixels.
-func (s *Surface) ReadbackExportPass(exportID uint16, dst []byte) (stride, width, height int, ok bool) {
-	if s == nil || s.detached.Load() || s.driver == nil {
-		return 0, 0, 0, false
-	}
-	l1Locked := s.LockL1()
-	defer s.UnlockL1(l1Locked)
-	if pr, ok := s.driver.Renderer().(gpu.ExportPassReader); ok {
-		return pr.ReadbackExportPass(exportID, dst)
-	}
-	return 0, 0, 0, false
-}
-
-// Detach releases the SurfaceDriver, cancels any residency timer, unregisters from
+// Detach releases the surface renderer, cancels any residency timer, unregisters from
 // Runtime, and closes owned Runtime resources if NewSurface allocated it.
 func (s *Surface) Detach() {
 	if s == nil || s.detached.Swap(true) {
@@ -965,42 +750,6 @@ func (s *Surface) Detach() {
 	if ith, ok := s.host().(platform.IdleTimerHost); ok {
 		ith.CancelIdleTimer()
 	}
-	s.demoteOverlays(false)
-	s.syncHostFrameRate(0)
-
-	s.frameRequested.Store(false)
-	s.framePosted.Store(false)
-	s.drawableWaitPosted.Store(false)
-	s.stopPipeline()
-
-	onDetach := s.cb.OnDetach
-	s.cb = Callbacks{}
-	if onDetach != nil {
-		onDetach(s)
-	}
-	if s.driver != nil {
-		s.driver.Destroy()
-		s.driver = nil
-	}
-	s.driverW, s.driverH, s.driverScale = 0, 0, 0
-	s.overlay.free(s.sc)
-	if s.overlayUnsub != nil {
-		s.overlayUnsub()
-		s.overlayUnsub = nil
-	}
-	s.detachDev()
-	if s.hitIndex != nil {
-		s.hitIndex.Reset()
-	}
-	if s.motion != nil {
-		s.motion.Reset()
-	}
-	if s.bindings != nil {
-		s.bindings.Reset()
-	}
-	s.scopeMu.Lock()
-	s.pendingScopes.Drain(nil)
-	s.scopeMu.Unlock()
 	s.lastHit = hit.RouterResult{}
 	s.hasPointerPos = false
 	s.lastPointerX = 0

@@ -1,7 +1,6 @@
 package ui
 
 import (
-	"github.com/ekesti/etch/rt/binding"
 	sysinput "github.com/ekesti/etch/sys/input"
 	"time"
 )
@@ -168,8 +167,6 @@ type nodeInteract struct {
 	hasSpanClick     bool
 	isGroup          bool
 	dragWindow       bool
-	groupFlags       binding.LookFlags
-	groupLook        binding.LookID
 }
 
 func (v *View) allocDragSourceSlot(in *nodeInteract, ds DragSource) {
@@ -293,7 +290,6 @@ func (v *View) releaseInteractRareSlabs(in *nodeInteract) {
 
 func (v *View) allocNodeInteract(id NodeID) *nodeInteract {
 	n := v.nodes.at(int(id))
-	cl := v.allocColdLayout(n)
 	hk := v.allocNodeHook(id, cl)
 	if hk.interactIdx != 0 {
 		in := v.interacts.at(int(hk.interactIdx))
@@ -318,10 +314,6 @@ func (v *View) nodeInteractIf(id NodeID) *nodeInteract {
 		return nil
 	}
 	n := v.nodes.at(int(id))
-	if n.coldLayout == 0 {
-		return nil
-	}
-	hkIdx := v.coldLayouts.at(int(n.coldLayout)).hookIdx
 	if hkIdx == 0 {
 		return nil
 	}
@@ -348,7 +340,6 @@ func (v *View) removeLayoutHoverNode(id NodeID) {
 	removeNodeIDFromSlice(&v.layoutHoverNodes, id)
 }
 
-func (v *View) resetNodeInteractOnReuse(hk *nodeHook) {
 	if hk.interactIdx == 0 {
 		return
 	}
@@ -368,16 +359,11 @@ func (v *View) resetNodeInteractOnReuse(hk *nodeHook) {
 	if in.captureShortcuts {
 		removeNodeIDFromSlice(&v.shortcutCaptureNodes, hk.node)
 	}
-	prevGroupLook := in.groupLook
-	prevGroupFlags := in.groupFlags &^ binding.LookDisabled
 	*in = nodeInteract{
 		node:       hk.node,
-		groupLook:  prevGroupLook,
-		groupFlags: prevGroupFlags,
 	}
 }
 
-func (v *View) freeNodeInteract(hk *nodeHook) {
 	if hk.interactIdx == 0 {
 		return
 	}
@@ -393,10 +379,6 @@ func (v *View) freeNodeInteract(hk *nodeHook) {
 	v.onNodeRemovedDrag(hk.node)
 	v.removeFromHoverChains(hk.node, false)
 	v.removeFromPressedChain(hk.node)
-	if in.groupLook != 0 && v.surf != nil && v.surf.Bindings() != nil {
-		v.surf.Bindings().FreeLook(v.surf.Motion(), in.groupLook)
-		in.groupLook = 0
-		in.groupFlags = 0
 	}
 	v.freeNodeAccess(in)
 	v.releaseInteractRareSlabs(in)

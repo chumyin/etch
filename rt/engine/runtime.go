@@ -34,10 +34,6 @@ type Runtime struct {
 	Probe        *probe.Recorder
 	ResidencyCfg pacing.ResidencyConfig
 
-	pathMu         sync.Mutex
-	pathCache      atomic.Pointer[any]
-	residencyHooks []func(gpu.ResidencyTier)
-	closeHooks     []func()
 
 	mu       sync.Mutex
 	surfaces map[*Surface]struct{}
@@ -65,75 +61,6 @@ func NewRuntime(opts RuntimeOptions) *Runtime {
 	}
 }
 
-// PathCache returns the attached retained PathCache (as any) lock-free, or nil
-// before the first canvas attaches one.
-func (r *Runtime) PathCache() any {
-	if r == nil {
-		return nil
-	}
-	p := r.pathCache.Load()
-	if p == nil {
-		return nil
-	}
-	return *p
-}
-
-// EnsurePathCache lazily initializes and attaches a single retained PathCache per Runtime.
-func (r *Runtime) EnsurePathCache(build func() (cache any, onResidency func(gpu.ResidencyTier), onClose func())) any {
-	if r == nil || build == nil {
-		return nil
-	}
-	if p := r.pathCache.Load(); p != nil {
-		return *p
-	}
-	r.pathMu.Lock()
-	defer r.pathMu.Unlock()
-	if p := r.pathCache.Load(); p != nil {
-		return *p
-	}
-	cache, onRes, onClose := build()
-	r.pathCache.Store(&cache)
-	if onRes != nil {
-		r.residencyHooks = append(r.residencyHooks, onRes)
-	}
-	if onClose != nil {
-		r.closeHooks = append(r.closeHooks, onClose)
-	}
-	return cache
-}
-
-// RegisterResidencyHook registers a callback invoked on SetResidency(tier).
-func (r *Runtime) RegisterResidencyHook(fn func(gpu.ResidencyTier)) {
-	if r == nil || fn == nil {
-		return
-	}
-	r.pathMu.Lock()
-	r.residencyHooks = append(r.residencyHooks, fn)
-	r.pathMu.Unlock()
-}
-
-// Resources snapshots the GPU-visible AtlasPool pages and ImageCache for FramePlan execution.
-func (r *Runtime) Resources() gpu.Resources {
-	if r == nil {
-		return gpu.Resources{}
-	}
-	if r.AtlasPool == nil {
-		return gpu.Resources{
-			Images:    r.Images,
-			Textures:  r.Textures,
-			Materials: r.Materials,
-		}
-	}
-	return gpu.Resources{
-		MaskAtlas:   r.AtlasPool.Mask,
-		ShapeAtlas:  r.AtlasPool.Shape,
-		ColorAtlas:  r.AtlasPool.Color,
-		Images:      r.Images,
-		Textures:    r.Textures,
-		Materials:   r.Materials,
-		AtlasLocker: r.AtlasPool.RLocker(),
-	}
-}
 
 // RegisterSurface attaches s to r for shared memory-pressure fan-out and
 // reports whether the Runtime is still open.
@@ -221,12 +148,6 @@ func (r *Runtime) SetResidency(tier gpu.ResidencyTier) {
 	if r.Images != nil {
 		r.Images.SetResidency(tier, r.Images.Frame())
 	}
-	r.pathMu.Lock()
-	hooks := r.residencyHooks
-	r.pathMu.Unlock()
-	for _, fn := range hooks {
-		fn(tier)
-	}
 }
 
 // SyncResidency aggregates residency tiers across all registered Surfaces,
@@ -294,12 +215,6 @@ func (r *Runtime) Close() {
 	r.mu.Unlock()
 	for _, s := range snap {
 		s.Detach()
-	}
-	r.pathMu.Lock()
-	chooks := r.closeHooks
-	r.pathMu.Unlock()
-	for _, fn := range chooks {
-		fn()
 	}
 	if r.Text != nil {
 		r.Text.CloseEngine()

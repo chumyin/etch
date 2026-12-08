@@ -2,7 +2,6 @@ package ui
 
 import (
 	"github.com/ekesti/etch"
-	"github.com/ekesti/etch/gfx/scene"
 	"github.com/ekesti/etch/rt/engine"
 	"github.com/ekesti/etch/rt/hit"
 	"github.com/ekesti/etch/sys/input"
@@ -26,7 +25,6 @@ type PortalOpts struct {
 type portalEntry struct {
 	id          NodeID
 	seq         uint32
-	layer       scene.LayerID
 	zOrder      int32
 	opts        PortalOpts
 	modalActive bool
@@ -45,7 +43,6 @@ func (v *View) setNodePortal(id NodeID, opts PortalOpts) {
 	v.allocPortalSlot(in, opts)
 	in.hasPortal = true
 	in.opaque = true
-	v.markDeferBlockerSubtree(id)
 	if opts.FocusTrap {
 		in.focusTrap = true
 		in.focus.Trap = true
@@ -136,20 +133,9 @@ func (v *View) portalEffectiveZ(id NodeID) int32 {
 	return 1000
 }
 
-func (v *View) setPortalLayer(id NodeID, layer scene.LayerID, z int32) {
-	for i := range v.portalStack {
-		if v.portalStack[i].id == id {
-			v.portalStack[i].layer = layer
-			v.portalStack[i].zOrder = z
-			return
-		}
-	}
-}
-
 func (v *View) topVisiblePortal() *portalEntry {
 	for i := len(v.portalStack) - 1; i >= 0; i-- {
 		p := &v.portalStack[i]
-		if v.isNodeVisibleInTree(p.id) && !v.isNodeInExitingPresence(p.id) {
 			in := v.nodeInteractIf(p.id)
 			if in != nil && in.hasPortal {
 				return p
@@ -162,7 +148,6 @@ func (v *View) topVisiblePortal() *portalEntry {
 func (v *View) topModalPortal() *portalEntry {
 	for i := len(v.portalStack) - 1; i >= 0; i-- {
 		p := &v.portalStack[i]
-		if p.opts.Modal && v.isNodeVisibleInTree(p.id) && !v.isNodeInExitingPresence(p.id) {
 			in := v.nodeInteractIf(p.id)
 			if in != nil && in.hasPortal {
 				return p
@@ -178,7 +163,6 @@ func (v *View) isInModalExemptPortal(id NodeID) bool {
 	}
 	for i := range v.portalStack {
 		p := &v.portalStack[i]
-		if !p.opts.ModalExempt || !v.isNodeVisibleInTree(p.id) || v.isNodeInExitingPresence(p.id) {
 			continue
 		}
 		if v.isDescendantOrEqual(id, p.id) {
@@ -188,84 +172,6 @@ func (v *View) isInModalExemptPortal(id NodeID) bool {
 	return false
 }
 
-func (v *View) syncPortalModals() {
-	if len(v.portalStack) == 0 || v.surf == nil {
-		return
-	}
-	r := v.surf.Router()
-	tbl := v.surf.Bindings()
-	mot := v.surf.Motion()
-	v.sortPortalStack()
-
-	// Prune unmounted or rebuilt-without-Portal entries, and ensure router modals match sorted live portals.
-	kept := v.portalStack[:0]
-	needReorder := false
-	seenModal := false
-	for i := range v.portalStack {
-		p := v.portalStack[i]
-		in := v.nodeInteractIf(p.id)
-		if p.id == 0 || int(p.id) >= v.nodes.len() || !v.nodes.at(int(p.id)).isAlive() || in == nil || !in.hasPortal {
-			if r != nil {
-				r.PopModal(uint64(p.id))
-			}
-			continue
-		}
-		if r != nil {
-			wantActive := p.opts.Modal && v.isNodeVisibleInTree(p.id) && !v.isNodeInExitingPresence(p.id) && p.layer != 0
-			wantScope := hit.ModalScope{
-				ID:           uint64(p.id),
-				Layer:        p.layer,
-				MinZOrder:    math.MinInt32,
-				DismissOnOut: p.opts.DismissOnOutside,
-			}
-			if !wantActive {
-				if p.modalActive {
-					r.PopModal(uint64(p.id))
-					p.modalActive = false
-					p.modalScope = hit.ModalScope{}
-				}
-			} else if !p.modalActive {
-				// Inserting a newly-active lower modal beneath an already-active higher modal
-				// requires rebuilding router modal order cleanly from bottom to top.
-				if seenModal {
-					needReorder = true
-				}
-				p.modalActive = r.PushModal(wantScope, tbl, mot)
-				if p.modalActive {
-					p.modalScope = wantScope
-					seenModal = true
-				}
-			} else {
-				seenModal = true
-				if p.modalScope != wantScope {
-					if r.PushModal(wantScope, tbl, mot) {
-						p.modalScope = wantScope
-					}
-				}
-			}
-		}
-		kept = append(kept, p)
-	}
-	if len(kept) < len(v.portalStack) {
-		clear(v.portalStack[len(kept):])
-	}
-	v.portalStack = kept
-
-	if needReorder && r != nil {
-		for i := range v.portalStack {
-			if v.portalStack[i].modalActive {
-				r.PopModal(uint64(v.portalStack[i].id))
-			}
-		}
-		for i := range v.portalStack {
-			p := &v.portalStack[i]
-			if p.modalActive {
-				p.modalActive = r.PushModal(p.modalScope, tbl, mot)
-			}
-		}
-	}
-}
-
 func (v *View) maybeDismissTopPortalOutside(ev input.SurfaceEvent, lh hit.RouterResult, target NodeID) bool {
 	if ev.Button != 0 || len(v.portalStack) == 0 {
 		return false
@@ -273,7 +179,6 @@ func (v *View) maybeDismissTopPortalOutside(ev input.SurfaceEvent, lh hit.Router
 	for i := len(v.portalStack) - 1; i >= 0; i-- {
 		p := v.portalStack[i]
 		in := v.nodeInteractIf(p.id)
-		if in == nil || !in.hasPortal || !v.isNodeVisibleInTree(p.id) || v.isNodeInExitingPresence(p.id) {
 			continue
 		}
 		inside := target != 0 && v.isDescendantOrEqual(target, p.id)
@@ -307,7 +212,6 @@ func (v *View) dismissTopPortalAboveTargetOnEscape(target NodeID) bool {
 	for i := len(v.portalStack) - 1; i >= 0; i-- {
 		p := v.portalStack[i]
 		in := v.nodeInteractIf(p.id)
-		if in == nil || !in.hasPortal || !v.isNodeVisibleInTree(p.id) || v.isNodeInExitingPresence(p.id) {
 			continue
 		}
 		isAnchor := p.opts.AnchorRef != nil && p.opts.AnchorRef.nodeID() == target
@@ -339,7 +243,6 @@ func (v *View) MeasureFitContent(maxW, maxH float32) (w, h float32) {
 	if v.rootNode == 0 || !v.nodes.at(int(v.rootNode)).isAlive() {
 		return 0, 0
 	}
-	v.layoutGen++
 	if v.layoutGen == 0 {
 		v.layoutGen = 1
 	}

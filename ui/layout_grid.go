@@ -29,7 +29,6 @@ type gridItemState struct {
 	sizeChanged bool
 }
 
-func (v *View) gridTemplates(g *coldGrid, isRow bool) []Track {
 	if g == nil {
 		return nil
 	}
@@ -48,15 +47,12 @@ func (v *View) gridTemplates(g *coldGrid, isRow bool) []Track {
 func (v *View) gridCellPlacement(ch NodeID) (colStart, rowStart, colSpan, rowSpan uint16) {
 	colSpan = 1
 	rowSpan = 1
-	clIdx := v.nodes.at(int(ch)).coldLayout
 	if clIdx == 0 {
 		return 0, 0, 1, 1
 	}
-	exIdx := v.coldLayouts.at(int(clIdx)).extraIdx
 	if exIdx == 0 {
 		return 0, 0, 1, 1
 	}
-	ex := v.coldLayoutExtras.at(int(exIdx))
 	if ex.gridColSpan > 1 {
 		colSpan = ex.gridColSpan
 	}
@@ -355,7 +351,6 @@ func resolveGridTracks(tracks []gridTrackState, avail float32, gap float32, hug 
 	return pos
 }
 
-func (v *View) buildGridPlacement(parent NodeID, g *coldGrid) (itemBase, numCols, numRows int, colMajor bool) {
 	itemBase = len(v.gridItemScratch)
 	occBase := len(v.gridOccScratch)
 
@@ -568,14 +563,10 @@ func (v *View) measureGrid(parent NodeID, rtl bool, insets Edge, innerW, innerH 
 
 func (v *View) solveGrid(parent NodeID, rtl bool, insets Edge, innerW, innerH float32, hugW, hugH, measureOnly bool) (usedW, usedH, outBaseline float32, hasFloat bool) {
 	n := v.nodes.at(int(parent))
-	var g *coldGrid
 	var colGap, rowGap float32
-	if n.coldLayout != 0 {
-		cl := v.coldLayouts.at(int(n.coldLayout))
 		colGap = cl.gap[0]
 		rowGap = cl.gap[1]
 		if cl.gridIdx != 0 {
-			g = &v.coldGrids[cl.gridIdx]
 		}
 	}
 	mainAl := AlignStretch
@@ -732,7 +723,6 @@ func (v *View) solveGrid(parent NodeID, rtl bool, insets Edge, innerW, innerH fl
 	}
 
 	// Pass 2: Lay out / measure each item in its resolved column span width, collecting row sizes.
-	v.preLayoutGridItems(v.gridItemScratch[itemBase:itemBase+numItems], v.gridTrackScratch[trackBase:trackBase+numCols], colGap, rtl)
 	maxRowSpan := 1
 	for i := range numItems {
 		it := v.gridItemScratch[itemBase+i]
@@ -949,7 +939,6 @@ func (v *View) solveGrid(parent NodeID, rtl bool, insets Edge, innerW, innerH fl
 		cn.rect[0] = cellX + offX
 		cn.rect[1] = cellY + offY
 		if it.sizeChanged || cn.rect[0] != it.prevX || cn.rect[1] != it.prevY {
-			v.markLayoutCommitDirty(it.id)
 		}
 	}
 	v.gridTrackScratch = v.gridTrackScratch[:trackBase]

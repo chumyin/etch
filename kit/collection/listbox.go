@@ -5,7 +5,6 @@ import (
 	"time"
 
 	"github.com/ekesti/etch/kit/focus"
-	"github.com/ekesti/etch/rt/motion"
 	"github.com/ekesti/etch/sys/input"
 	"github.com/ekesti/etch/ui"
 )
@@ -418,7 +417,6 @@ type SelectOpts[T any] struct {
 	Placeholder     string
 	Anchor          ui.AnchorOpts
 	ZOrder          int32
-	Transition      motion.TransitionSpec
 	Disabled        bool
 	ReadOnly        bool
 	Invalid         bool
@@ -433,7 +431,6 @@ type SelectOpts[T any] struct {
 	TypeaheadReset  time.Duration
 	OnChange        func(T)
 	OnDismiss       func(focus.DismissReason)
-	RenderContainer func(c *ui.Ctx, h ui.Handle, st ui.PresenceState)
 }
 
 type selectController[T comparable] struct {
@@ -728,162 +725,6 @@ func Select[T comparable](
 			renderTrigger(c, trigH, curVal, hasVal, isOpen)
 		}
 
-		ui.Presence(c, isOpen, o.Transition, func(c *ui.Ctx, st ui.PresenceState) {
-			p := ui.Portal(c, ui.PortalOpts{
-				ZOrder:           o.ZOrder,
-				DismissOnOutside: true,
-				DismissOnEscape:  true,
-				AnchorRef:        trigRef,
-				Anchor:           anchor,
-				OnDismiss: func() {
-					ctrl.justDismissedOutside = true
-					ctrl.pendingFocus = -1
-					if ctrl.open.Peek() {
-						ctrl.open.Set(false)
-						if o.OnDismiss != nil {
-							o.OnDismiss(focus.DismissOutside)
-						}
-					}
-				},
-			}).
-				Ref(listRef).
-				BindOpacity(st.Progress).
-				Access(ui.Access{
-					Role:   input.RoleList,
-					Label:  o.Label,
-					States: input.AccessVertical,
-				}).
-				OnKeyDown(func(ev *ui.InputEvent) {
-					if ev.Key == input.KeyEscape {
-						closePopup(true, focus.DismissEscape)
-						ev.StopPropagation()
-					}
-				})
-
-			if !st.Exiting && isOpen {
-				trigH.AddControls(listRef)
-			}
-
-			ctrl.roving.Begin(count)
-			for i := range count {
-				ctrl.roving.Register(i, nil, isItemDisabled(i))
-			}
-
-			p.Body(func() {
-				col := ui.Col(c)
-				if o.RenderContainer != nil {
-					o.RenderContainer(c, col, st)
-				}
-				col.Body(func() {
-					for i, itemVal := range items {
-						idx := i
-						item := itemVal
-						dis := isItemDisabled(idx)
-						selected := hasVal && item == curVal
-						focused := focusedIdx == idx
-						lbl := itemLabelAt(idx)
-						var itemTestID string
-						if o.ItemTestID != nil {
-							itemTestID = o.ItemTestID(item)
-						}
-
-						var states input.AccessStates
-						if dis {
-							states |= input.AccessDisabled
-						} else {
-							states |= input.AccessFocusable
-						}
-						states |= input.AccessSelectable
-						if selected {
-							states |= input.AccessSelected | input.AccessChecked
-						}
-						var actions input.AccessActions
-						if !dis {
-							actions = input.ActionPress
-						}
-
-						ui.Key(c, idx, func() {
-							optRef := ui.UseRef(c)
-							optH := ui.Row(c).
-								Ref(optRef).
-								Focusable().
-								TabIndex(ctrl.roving.TabIndex(c, idx)).
-								Disabled(dis).
-								Access(ui.Access{
-									Role:     input.RoleListItem,
-									Label:    lbl,
-									TestID:   itemTestID,
-									PosInSet: idx + 1,
-									SetSize:  count,
-									States:   states,
-									Actions:  actions,
-									OnAction: func(kind input.AccessActionKind, _ input.SurfaceEvent) bool {
-										if dis || kind != input.AccessPress {
-											return false
-										}
-										commitIndex(idx)
-										return true
-									},
-								}).
-								OnFocus(func(bool) {
-									ctrl.roving.SetActive(idx)
-									ctrl.focusedIdx.Set(idx)
-								}).
-								OnBlur(func() {
-									if ctrl.focusedIdx.Peek() == idx {
-										ctrl.focusedIdx.Set(-1)
-									}
-								}).
-								OnClick(func(*ui.InputEvent) {
-									commitIndex(idx)
-								}).
-								OnKeyDown(func(ev *ui.InputEvent) {
-									if nxt, moved := ctrl.roving.HandleKey(c, idx, ev); moved {
-										ctrl.roving.RefAt(nxt).ScrollIntoView(ui.ScrollIntoOpts{Margin: ui.PadAll(4)})
-										return
-									}
-									switch ev.Key {
-									case input.KeyEnter, input.KeySpace:
-										commitIndex(idx)
-										ev.StopPropagation()
-									case input.KeyEscape:
-										closePopup(true, focus.DismissEscape)
-										ev.StopPropagation()
-									default:
-										if match, ok := ctrl.ta.MatchKey(ev, count, idx, itemLabelAt, isItemDisabled); ok {
-											ctrl.roving.FocusItem(match)
-											ctrl.roving.RefAt(match).ScrollIntoView(ui.ScrollIntoOpts{Margin: ui.PadAll(4)})
-											ev.StopPropagation()
-										}
-									}
-								})
-
-							if !dis {
-								optH = optH.Cursor(input.CursorPointer)
-							}
-							ctrl.roving.Register(idx, optRef, dis)
-							if renderOption != nil {
-								renderOption(c, optH, item, ListboxItemState[T]{
-									Selected: selected,
-									Focused:  focused,
-									Disabled: dis,
-									Index:    idx,
-									Count:    count,
-								})
-							}
-						})
-					}
-				})
-
-				if ctrl.pendingFocus >= 0 && !st.Exiting && isOpen {
-					target := ctrl.pendingFocus
-					ctrl.pendingFocus = -1
-					if target < count && !isItemDisabled(target) {
-						ctrl.roving.FocusItem(target)
-					}
-				}
-			})
-		})
 	})
 
 	return trigH

@@ -62,21 +62,6 @@ func TestPositionalKeyIdentityAndExplicitPrefixDisjoint(t *testing.T) {
 				ui.Box(c).Size(ui.Px(10), ui.Px(10)).Bg(ui.Hex(0x10B981))
 			})
 
-			ui.Presence(c, showPres.Get(c), motion.TransitionSpec{Instant: true}, func(c *ui.Ctx, st ui.PresenceState) {
-				_ = ui.Use(c, func() *posDispose {
-					presMounts++
-					return &posDispose{id: 3, disposed: &disposed}
-				})
-				ui.Box(c).Size(ui.Px(12), ui.Px(12)).BindOpacity(st.Progress).Bg(ui.Hex(0xF59E0B))
-			})
-
-			ui.PresenceWith(c, showCust.Get(c), ui.PresenceOpts{Enter: motion.TransitionSpec{Instant: true}}, func(c *ui.Ctx, st ui.PresenceState) {
-				_ = ui.Use(c, func() *posDispose {
-					custMounts++
-					return &posDispose{id: 4, disposed: &disposed}
-				})
-				ui.Box(c).Size(ui.Px(12), ui.Px(12)).Bg(ui.Hex(0xEF4444))
-			})
 		})
 	}, uitest.TestViewOptions{Width: 240, Height: 200, Scale: 1, Backend: "software"})
 	if err != nil {
@@ -90,7 +75,7 @@ func TestPositionalKeyIdentityAndExplicitPrefixDisjoint(t *testing.T) {
 			seenA, seenB, whenBuilds, presMounts, custMounts)
 	}
 
-	// Rebuild root + toggle conditional keyed branch: positional Use/ScopeWhen/Presence keep identity.
+	// Rebuild root + toggle conditional keyed branch: positional Use/ScopeWhen keep identity.
 	cond.Set(true)
 	tick.Set(1)
 	tv.StepFrame(16 * time.Millisecond)
@@ -107,14 +92,6 @@ func TestPositionalKeyIdentityAndExplicitPrefixDisjoint(t *testing.T) {
 		t.Fatalf("dirty ScopeWhen builds = %d, want 2", whenBuilds)
 	}
 
-	// Unmount Presence and PresenceCustom: positional Use slots inside dispose cleanly.
-	showPres.Set(false)
-	showCust.Set(false)
-	tv.StepFrame(16 * time.Millisecond)
-	tv.Settle(8)
-	if disposed.Load() != 2 {
-		t.Fatalf("expected 2 disposes from Presence unmounts, got %d", disposed.Load())
-	}
 }
 
 func TestPositionalScopeUseSpringZeroAllocs(t *testing.T) {
@@ -159,7 +136,7 @@ func TestExplicitSlotKeysScopedByParentAndDisambiguatedOnCollision(t *testing.T)
 	t.Parallel()
 	tick := ui.NewState(0)
 
-	// 1. Two sibling keyed containers in the SAME scope calling Use/AnimateFloat/Presence with identical keys.
+	// 1. Two sibling keyed containers in the SAME scope calling Use/AnimateFloat with identical keys.
 	var ptrA, ptrB *int
 	var animA, animB float32
 	var presPtrA, presPtrB *posDispose
@@ -180,36 +157,6 @@ func TestExplicitSlotKeysScopedByParentAndDisambiguatedOnCollision(t *testing.T)
 					ui.Key(c, "anim", func() {
 						animA = ui.AnimateFloat(c, target, ui.SpringSpec{Stiffness: 400, Damping: 35, Mass: 1})
 					})
-					ui.Key(c, "pres", func() {
-						ui.Presence(c, true, motion.TransitionSpec{Instant: true}, func(c *ui.Ctx, _ ui.PresenceState) {
-							ui.Key(c, "pstate", func() {
-								presPtrA = ui.Use(c, func() *posDispose {
-									return &posDispose{id: 1, disposed: &presDisposed}
-								})
-							})
-							ui.Box(c).Size(ui.Px(10), ui.Px(10))
-						})
-					})
-				})
-			})
-			ui.Key(c, "card-b", func() {
-				ui.Box(c).Size(ui.Px(80), ui.Px(40)).Body(func() {
-					ui.Key(c, "hover", func() {
-						ptrB = ui.Use(c, func() *int { x := 2; return &x })
-					})
-					ui.Key(c, "anim", func() {
-						animB = ui.AnimateFloat(c, 0, ui.SpringSpec{Stiffness: 400, Damping: 35, Mass: 1})
-					})
-					ui.Key(c, "pres", func() {
-						ui.Presence(c, true, motion.TransitionSpec{Instant: true}, func(c *ui.Ctx, _ ui.PresenceState) {
-							ui.Key(c, "pstate", func() {
-								presPtrB = ui.Use(c, func() *posDispose {
-									return &posDispose{id: 2, disposed: &presDisposed}
-								})
-							})
-							ui.Box(c).Size(ui.Px(10), ui.Px(10))
-						})
-					})
 				})
 			})
 		})
@@ -223,9 +170,6 @@ func TestExplicitSlotKeysScopedByParentAndDisambiguatedOnCollision(t *testing.T)
 	tv1.StepFrame(0)
 	if ptrA == nil || ptrB == nil || ptrA == ptrB || *ptrA != 1 || *ptrB != 2 {
 		t.Fatalf("Use slots aliased across distinct parents: ptrA=%p(%v) ptrB=%p(%v)", ptrA, ptrA, ptrB, ptrB)
-	}
-	if presPtrA == nil || presPtrB == nil || presPtrA == presPtrB || presPtrA.id != 1 || presPtrB.id != 2 {
-		t.Fatalf("Presence slots aliased across distinct parents: A=%v B=%v", presPtrA, presPtrB)
 	}
 	tick.Set(1)
 	tv1.StepFrame(16 * time.Millisecond)
@@ -265,22 +209,6 @@ func TestExplicitSlotKeysScopedByParentAndDisambiguatedOnCollision(t *testing.T)
 				dupAnim2 = ui.AnimateFloat(c, 0, ui.SpringSpec{Stiffness: 400, Damping: 35, Mass: 1})
 			})
 
-			ui.Key(c, "dup-pres", func() {
-				ui.Presence(c, true, motion.TransitionSpec{Instant: true}, func(c *ui.Ctx, _ ui.PresenceState) {
-					dupPres1 = ui.Use(c, func() *posDispose {
-						return &posDispose{id: 11, disposed: &dupDisposed}
-					})
-					ui.Box(c).Size(ui.Px(10), ui.Px(10))
-				})
-			})
-			ui.Key(c, "dup-pres", func() {
-				ui.Presence(c, true, motion.TransitionSpec{Instant: true}, func(c *ui.Ctx, _ ui.PresenceState) {
-					dupPres2 = ui.Use(c, func() *posDispose {
-						return &posDispose{id: 22, disposed: &dupDisposed}
-					})
-					ui.Box(c).Size(ui.Px(10), ui.Px(10))
-				})
-			})
 
 			// Initial Snap immediately followed by non-snap Follow reuses cleanly without duplicate warning.
 			if step == 0 {
@@ -303,9 +231,6 @@ func TestExplicitSlotKeysScopedByParentAndDisambiguatedOnCollision(t *testing.T)
 	if dupPtr1 == dupPtr2 || *dupPtr1 != 10 || *dupPtr2 != 20 {
 		t.Fatalf("same-parent duplicate Use aliased: %p(%d) vs %p(%d)", dupPtr1, *dupPtr1, dupPtr2, *dupPtr2)
 	}
-	if dupPres1 == dupPres2 || dupPres1.id != 11 || dupPres2.id != 22 {
-		t.Fatalf("same-parent duplicate Presence aliased: %v vs %v", dupPres1, dupPres2)
-	}
 
 	dupTick.Set(1)
 	tv2.StepFrame(16 * time.Millisecond)
@@ -321,11 +246,6 @@ func TestExplicitSlotKeysScopedByParentAndDisambiguatedOnCollision(t *testing.T)
 	counts := map[string]int{}
 	for _, w := range tv2.DevWarnings() {
 		counts[w.Code]++
-	}
-	for _, code := range []string{"duplicate_use_key", "duplicate_motion_key", "duplicate_presence_key"} {
-		if counts[code] != 1 {
-			t.Fatalf("expected 1 %q warning, got %d (all=%+v)", code, counts[code], tv2.DevWarnings())
-		}
 	}
 }
 

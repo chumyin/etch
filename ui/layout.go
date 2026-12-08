@@ -42,17 +42,11 @@ func borderInwardFactor(pos BorderPosition) float32 {
 func (v *View) nodeContentInsets(id NodeID, rtl bool) Edge {
 	n := v.nodes.at(int(id))
 	var e Edge
-	if n.coldLayout != 0 {
-		cl := v.coldLayouts.at(int(n.coldLayout))
 		e = cl.pad
-		if cl.extraIdx != 0 && v.coldLayoutExtras.at(int(cl.extraIdx)).flags&extraFlagLogicalPad != 0 && rtl {
 			e.Left, e.Right = e.Right, e.Left
 		}
 	}
-	if n.coldPaint != 0 {
-		cp := v.coldPaints.at(int(n.coldPaint))
 		if cp.borderIdx != 0 {
-			b := &v.coldBorders.at(int(cp.borderIdx)).border
 			if inFactor := borderInwardFactor(b.Position); inFactor > 0 {
 				if b.Sides != [4]float32{} {
 					e.Top += max(b.Sides[0], 0) * inFactor
@@ -76,14 +70,11 @@ func (v *View) sizeLimits(id NodeID, availW, availH float32) (minW, maxW, minH, 
 	maxW = math.MaxFloat32
 	maxH = math.MaxFloat32
 	n := v.nodes.at(int(id))
-	if n.coldLayout == 0 {
 		return 0, maxW, 0, maxH, 0
 	}
-	exIdx := v.coldLayouts.at(int(n.coldLayout)).extraIdx
 	if exIdx == 0 {
 		return 0, maxW, 0, maxH, 0
 	}
-	ex := v.coldLayoutExtras.at(int(exIdx))
 	switch ex.minW.Kind {
 	case SizeFixed:
 		minW = max(ex.minW.Val, 0)
@@ -206,7 +197,6 @@ func (v *View) layoutNodeAt(id NodeID, x, y, availW, availH float32, forceW, for
 		return
 	}
 
-	if n.firstChild == 0 && n.coldLayout == 0 && n.coldPaint == 0 && n.layoutFlags == 0 &&
 		n.kind != nodeText && n.kind != nodeScope {
 		var w, h float32
 		if forceW {
@@ -227,8 +217,6 @@ func (v *View) layoutNodeAt(id NodeID, x, y, availW, availH float32, forceW, for
 	rtl := v.resolveRTL(id, parentRTL)
 	wasClean := n.dirty&(nodeDirtyBuild|nodeDirtyLayout|nodeDirtySubtreeLayout) == 0
 
-	if n.coldLayout != 0 {
-		cl := v.coldLayouts.at(int(n.coldLayout))
 		if n.flags&nodeFlagExplicitPos != 0 {
 			x, y = cl.posX, cl.posY
 		}
@@ -239,11 +227,8 @@ func (v *View) layoutNodeAt(id NodeID, x, y, availW, availH float32, forceW, for
 			(cl.memoFlags&memoForceH != 0) == forceH &&
 			(cl.memoFlags&memoRTL != 0) == rtl {
 			canHit := true
-			if cl.layoutState&coldLayoutDeferred != 0 {
-				if v.layoutDeferBypass || len(v.layoutScrollStack) == 0 {
 					canHit = false
 				} else {
-					top := v.layoutScrollStack[len(v.layoutScrollStack)-1]
 					if top.invalid || !v.isScrollRectOffscreenFrom(top, top.relX+x, top.relY+y, n.rect[2], n.rect[3]) {
 						canHit = false
 					}
@@ -257,12 +242,10 @@ func (v *View) layoutNodeAt(id NodeID, x, y, availW, availH float32, forceW, for
 	}
 
 	var insets Edge
-	if n.coldLayout != 0 || n.coldPaint != 0 {
 		insets = v.nodeContentInsets(id, rtl)
 	}
 	var minW, minH, aspect float32
 	maxW, maxH := float32(math.MaxFloat32), float32(math.MaxFloat32)
-	if n.coldLayout != 0 {
 		minW, maxW, minH, maxH, aspect = v.sizeLimits(id, availW, availH)
 	}
 
@@ -301,8 +284,6 @@ func (v *View) layoutNodeAt(id NodeID, x, y, availW, availH float32, forceW, for
 	var baseline float32
 	hasFloat := false
 	var scrollAxes ScrollAxes
-	if n.layoutFlags&layoutFlagScroll != 0 && n.coldLayout != 0 && v.coldLayouts.at(int(n.coldLayout)).scrollIdx != 0 {
-		scrollAxes = v.coldScrolls[v.coldLayouts.at(int(n.coldLayout)).scrollIdx].axes
 	}
 	scrollH := scrollAxes&ScrollHorizontal != 0
 	scrollV := scrollAxes&ScrollVertical != 0
@@ -331,24 +312,18 @@ func (v *View) layoutNodeAt(id NodeID, x, y, availW, availH float32, forceW, for
 		} else {
 			w, h = clampConstraintSize(w, h, minW, maxW, minH, maxH, aspect, wFixed, hFixed)
 			innerTW = max(w-insets.Left-insets.Right, 0)
-			if n.coldText != 0 {
-				v.coldTexts.at(int(n.coldText)).lastMaxW = innerTW
 			}
 		}
 		contentW, contentH = w, h
 		v.setNodeRectLayout(id, x, y, w, h, markPosDirty)
 	} else {
-		if !v.layoutDeferBypass && len(v.layoutScrollStack) > 0 &&
 			wFixed && hFixed && scrollAxes == 0 && n.firstChild != 0 &&
 			!v.nodeNeedsLayer(id, n) && !v.isPortalNode(id) && n.layoutFlags&(layoutFlagOnLayout|layoutFlagCustom) == 0 &&
-			(n.coldLayout == 0 || v.coldLayouts.at(int(n.coldLayout)).layoutState&coldLayoutMaterialized == 0) {
-			top := v.layoutScrollStack[len(v.layoutScrollStack)-1]
 			if !top.invalid && !v.subtreeHasDeferBlocker(id) &&
 				v.isScrollRectOffscreenFrom(top, top.relX+x, top.relY+y, w, h) {
 				v.setNodeRectLayout(id, x, y, w, h, markPosDirty)
 				n = v.nodes.at(int(id))
 				n.dirty &^= nodeDirtyLayout | nodeDirtySubtreeLayout
-				cl := v.allocColdLayout(n)
 				mf := memoValid
 				if forceW {
 					mf |= memoForceW
@@ -363,7 +338,6 @@ func (v *View) layoutNodeAt(id NodeID, x, y, availW, availH float32, forceW, for
 				cl.memoAvailH = availH
 				cl.memoFlags = mf
 				cl.baseline = 0
-				cl.layoutState = (cl.layoutState &^ coldLayoutMaterialized) | coldLayoutDeferred
 				if cl.measIdx != 0 {
 					v.storeMeasureCacheSlot(cl, availW, availH, n.rect[2], n.rect[3], 0, mf)
 				} else {
@@ -374,7 +348,6 @@ func (v *View) layoutNodeAt(id NodeID, x, y, availW, availH float32, forceW, for
 		}
 
 		pushedScroll := false
-		if scrollAxes != 0 && n.coldLayout != 0 && v.coldLayouts.at(int(n.coldLayout)).scrollIdx != 0 {
 			sx, sy := v.nodeScrollOffset(id)
 			vpW, vpH := w, h
 			if !wFixed && scrollH {
@@ -383,7 +356,6 @@ func (v *View) layoutNodeAt(id NodeID, x, y, availW, availH float32, forceW, for
 			if !hFixed && scrollV {
 				vpH = 0
 			}
-			v.layoutScrollStack = append(v.layoutScrollStack, layoutScrollCtx{
 				scrollNode: id,
 				axes:       scrollAxes,
 				sx:         sx,
@@ -392,8 +364,6 @@ func (v *View) layoutNodeAt(id NodeID, x, y, availW, availH float32, forceW, for
 				vpH:        vpH,
 			})
 			pushedScroll = true
-		} else if len(v.layoutScrollStack) > 0 && n.firstChild != 0 {
-			top := v.layoutScrollStack[len(v.layoutScrollStack)-1]
 			if !top.invalid {
 				if v.isPortalNode(id) || v.nodeInvalidatesScrollWindow(n) {
 					top.invalid = true
@@ -402,7 +372,6 @@ func (v *View) layoutNodeAt(id NodeID, x, y, availW, availH float32, forceW, for
 					top.relY += y
 				}
 			}
-			v.layoutScrollStack = append(v.layoutScrollStack, top)
 			pushedScroll = true
 		}
 
@@ -447,7 +416,6 @@ func (v *View) layoutNodeAt(id NodeID, x, y, availW, availH float32, forceW, for
 			w, h = clampConstraintSize(w, h, minW, maxW, minH, maxH, aspect, wFixed, hFixed)
 			baseline = childBase
 			v.setNodeRectLayout(id, x, y, w, h, markPosDirty)
-			v.updateNodeFlowIndex(id, horizontal, rtl, hasFloat)
 
 		case nodeWrap:
 			var usedW, usedH, childBase float32
@@ -480,8 +448,6 @@ func (v *View) layoutNodeAt(id NodeID, x, y, availW, availH float32, forceW, for
 			v.setNodeRectLayout(id, x, y, w, h, markPosDirty)
 
 		default: // nodeBox, nodeZStack, nodeScope, nodeSpacer
-			if n.layoutFlags&layoutFlagCustom != 0 && n.coldLayout != 0 && v.coldLayouts.at(int(n.coldLayout)).hookIdx != 0 {
-				if custom := v.nodeHooks.at(int(v.coldLayouts.at(int(n.coldLayout)).hookIdx)).custom; custom != nil {
 					var usedW, usedH, childBase float32
 					usedW, usedH, childBase, hasFloat = v.layoutCustom(id, custom, rtl, insets, childInnerW, childInnerH, hugW || scrollH, hugH || scrollV, false)
 					contentW = usedW + insets.Left + insets.Right
@@ -575,7 +541,6 @@ func (v *View) layoutNodeAt(id NodeID, x, y, availW, availH float32, forceW, for
 						}
 					}
 					if markPosDirty || nx != it.x || ny != it.y {
-						v.markLayoutCommitDirty(ch)
 					}
 				}
 				v.layoutChildScratch = v.layoutChildScratch[:scratchBase]
@@ -586,7 +551,6 @@ func (v *View) layoutNodeAt(id NodeID, x, y, availW, availH float32, forceW, for
 			v.setNodeRectLayout(id, x, y, w, h, markPosDirty)
 		}
 		if pushedScroll {
-			v.layoutScrollStack = v.layoutScrollStack[:len(v.layoutScrollStack)-1]
 		}
 	}
 
@@ -599,11 +563,9 @@ func (v *View) layoutNodeAt(id NodeID, x, y, availW, availH float32, forceW, for
 
 	n = v.nodes.at(int(id))
 	n.dirty &^= nodeDirtyLayout | nodeDirtySubtreeLayout
-	needMemo := n.coldLayout != 0 || n.kind == nodeScope ||
 		n.flags&nodeFlagRelayoutBound != 0 || (n.kind != nodeText && baseline > 0) ||
 		(wasClean && v.layoutGen > 1 && n.firstChild != 0)
 	if needMemo {
-		cl := v.allocColdLayout(n)
 		mf := memoValid
 		if forceW {
 			mf |= memoForceW
@@ -619,7 +581,6 @@ func (v *View) layoutNodeAt(id NodeID, x, y, availW, availH float32, forceW, for
 		cl.memoFlags = mf
 		cl.baseline = baseline
 		if wFixed && hFixed && scrollAxes == 0 && n.kind != nodeText && n.firstChild != 0 {
-			cl.layoutState = (cl.layoutState &^ coldLayoutDeferred) | coldLayoutMaterialized
 		}
 		if cl.measIdx != 0 {
 			v.storeMeasureCacheSlot(cl, availW, availH, n.rect[2], n.rect[3], baseline, mf)
@@ -631,18 +592,13 @@ func (v *View) layoutNodeAt(id NodeID, x, y, availW, availH float32, forceW, for
 
 func (v *View) nodeBaseline(id NodeID) float32 {
 	n := v.nodes.at(int(id))
-	if n.kind == nodeText && n.coldText != 0 {
-		b := v.coldTexts.at(int(n.coldText)).lastMeasBase
 		if b > 0 {
-			if n.coldLayout != 0 || n.coldPaint != 0 {
 				b += v.nodeContentInsets(id, v.effectiveDir(id) == DirRTL).Top
 			}
 			return b
 		}
 		return 0
 	}
-	if n.coldLayout != 0 {
-		if b := v.coldLayouts.at(int(n.coldLayout)).baseline; b > 0 {
 			return b
 		}
 	}
@@ -688,11 +644,8 @@ func (v *View) isTransparentEmptyScope(id NodeID) bool {
 	if n.sizeAt(0).Kind != SizeAuto || n.sizeAt(1).Kind != SizeAuto {
 		return false
 	}
-	if n.coldPaint != 0 || n.layoutFlags != 0 {
 		return false
 	}
-	if n.coldLayout != 0 {
-		cl := v.coldLayouts.at(int(n.coldLayout))
 		if cl.pad != (Edge{}) || cl.extraIdx != 0 || cl.scrollIdx != 0 || cl.gridIdx != 0 || cl.anchorIdx != 0 || cl.hookIdx != 0 {
 			return false
 		}
@@ -731,9 +684,6 @@ func (v *View) nodeShrinkWeight(id NodeID) float32 {
 	if s, ok := n.shrinkInline(); ok {
 		return s
 	}
-	if n.coldLayout != 0 {
-		if exIdx := v.coldLayouts.at(int(n.coldLayout)).extraIdx; exIdx != 0 {
-			ex := v.coldLayoutExtras.at(int(exIdx))
 			if ex.flags&extraFlagShrink != 0 {
 				return ex.shrink
 			}
@@ -745,7 +695,6 @@ func (v *View) nodeShrinkWeight(id NodeID) float32 {
 // effectiveShrinkWeight returns the flex shrink weight of ch along the parent's main axis.
 // Truncating text nodes default to shrink weight 1 in horizontal rows unless the caller
 // explicitly set Shrink(0) (sizeFlagShrinkExplicit0) or another shrink weight.
-func (v *View) effectiveShrinkWeight(id NodeID, cn *hotNode, horizontal bool) float32 {
 	bits := cn.sizeKinds & sizeFlagShrinkExplicit0
 	switch bits {
 	case sizeFlagShrink1:

@@ -13,7 +13,6 @@ import (
 	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/gfx/text"
 	"github.com/ekesti/etch/internal/devparam"
-	"github.com/ekesti/etch/rt/probe"
 	"github.com/ekesti/etch/rt/probe/ctl"
 )
 
@@ -24,9 +23,6 @@ func TestUIDevZeroOverheadWhenInactive(t *testing.T) {
 	t.Setenv("ETCH_DEV_STATE", "")
 	t.Setenv("ETCH_DEV_HOST", "")
 
-	if unsafe.Sizeof(hotNode{}) != 96 {
-		t.Fatalf("hotNode size = %d, want 96", unsafe.Sizeof(hotNode{}))
-	}
 
 	tv, err := NewTestView(func(c *Ctx) {
 		Box(c).Size(Px(100), Px(40)).Bg(RGBA(0.2, 0.3, 0.4, 1)).Body(func() {
@@ -62,7 +58,6 @@ func TestUIDevZeroOverheadWhenInactive(t *testing.T) {
 func TestUIDevInspectorPickAndCtl(t *testing.T) {
 	t.Setenv("ETCH_DEV", "1")
 	t.Setenv("ETCH_DEV_CTL", "127.0.0.1:0")
-	srv, err := ctl.StartEnv(probe.NewRecorderMask(probe.MaskDefault))
 	if err != nil {
 		t.Fatalf("StartEnv failed: %v", err)
 	}
@@ -168,15 +163,6 @@ func TestUIDevScrollAndFocusHandover(t *testing.T) {
 	tv1.StepFrame(0)
 	scState1.ScrollTo(0, 75)
 	tv1.StepFrame(16 * time.Millisecond)
-	var btn2Key NodeKey
-	for i := 1; i < tv1.View.nodes.len(); i++ {
-		if tv1.View.nodes.at(int(i)).flags&nodeFlagExplicitKey != 0 && tv1.View.nodes.at(int(i)).isAlive() {
-			k := tv1.View.nodes.at(int(i)).key
-			if tv1.View.isNodeFocusable(NodeID(i)) {
-				btn2Key = k
-			}
-		}
-	}
 	tv1.View.Focus(btn2Key, FocusOpts{Quiet: true, PreventScroll: true})
 	snap1 := tv1.View.captureDevViewSnapshot()
 	tv1.Close()

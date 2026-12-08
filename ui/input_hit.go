@@ -2,8 +2,6 @@ package ui
 
 import (
 	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/gfx/scene"
-	"github.com/ekesti/etch/rt/binding"
 	"github.com/ekesti/etch/rt/hit"
 	"github.com/ekesti/etch/rt/motion"
 	"github.com/ekesti/etch/sys/input"
@@ -82,12 +80,6 @@ func (v *View) removeNodeHitRegion(id NodeID) {
 		idx.Remove(uint64(id))
 	}
 	if r := v.surf.Router(); r != nil {
-		r.InvalidateNode(uint64(id), v.surf.Bindings(), v.surf.Motion())
-	}
-	if int(id) < v.nodes.len() && v.nodes.at(int(id)).coldLayout != 0 {
-		cl := v.coldLayouts.at(int(v.nodes.at(int(id)).coldLayout))
-		if cl.scrollIdx != 0 {
-			v.coldScrolls[cl.scrollIdx].hitSynced = false
 		}
 		if cl.hookIdx != 0 {
 			v.nodeHooks.at(int(cl.hookIdx)).hasHitRegion = false
@@ -150,15 +142,6 @@ func (v *View) flushUnmountHitBatch() {
 	v.unmountHitIDs = v.unmountHitIDs[:0]
 }
 
-func (v *View) syncNodeHitRegion(id NodeID, layer scene.LayerID, lx, ly, w, h float32, regZ int32) {
-	if v.surf == nil {
-		return
-	}
-	n := v.nodes.at(int(id))
-	if n.coldLayout == 0 {
-		return
-	}
-	cl := v.coldLayouts.at(int(n.coldLayout))
 	if cl.hookIdx == 0 && cl.scrollIdx == 0 {
 		return
 	}
@@ -172,18 +155,9 @@ func (v *View) syncNodeHitRegion(id NodeID, layer scene.LayerID, lx, ly, w, h fl
 		}
 	}
 
-	if in != nil && !in.isGroup && in.groupLook != 0 {
-		if tbl := v.surf.Bindings(); tbl != nil {
-			tbl.FreeLook(v.surf.Motion(), in.groupLook)
-		}
-		in.groupLook = 0
-		in.groupFlags = 0
 	}
 
 	hasScroll := cl.scrollIdx != 0
-	wantsHit := !v.isNodeInExitingPresence(id) && (hasScroll || (in != nil && in.wantsHitRegion()))
-	if !wantsHit {
-		if (hk != nil && hk.hasHitRegion) || (hasScroll && v.coldScrolls[cl.scrollIdx].hitSynced) {
 			v.removeNodeHitRegion(id)
 		}
 		return
@@ -255,7 +229,6 @@ func (v *View) syncNodeHitRegion(id NodeID, layer scene.LayerID, lx, ly, w, h fl
 
 	var scrollX, scrollY motion.TrackID
 	if hasScroll {
-		cs := &v.coldScrolls[cl.scrollIdx]
 		scrollX, scrollY = cs.trackX, cs.trackY
 		flags |= hit.FlagScrollable
 	}
@@ -264,13 +237,10 @@ func (v *View) syncNodeHitRegion(id NodeID, layer scene.LayerID, lx, ly, w, h fl
 	if idx == nil {
 		return
 	}
-	alreadySynced := (hk != nil && hk.hasHitRegion) || (hasScroll && v.coldScrolls[cl.scrollIdx].hitSynced)
 
 	var radii [4]float32
 	if n.radius > 0 {
 		radii = [4]float32{n.radius, n.radius, n.radius, n.radius}
-	} else if n.coldPaint != 0 && v.coldPaints.at(int(n.coldPaint)).flags&paintFlagCorners != 0 {
-		radii = v.coldPaints.at(int(n.coldPaint)).radii
 	}
 
 	reg := hit.Region{
@@ -295,7 +265,6 @@ func (v *View) syncNodeHitRegion(id NodeID, layer scene.LayerID, lx, ly, w, h fl
 			hk.hasHitRegion = true
 		}
 		if hasScroll {
-			v.coldScrolls[cl.scrollIdx].hitSynced = true
 		}
 		if r := v.surf.Router(); r != nil {
 			nid := uint64(id)
@@ -321,7 +290,6 @@ func (v *View) syncNodeHitRegion(id NodeID, layer scene.LayerID, lx, ly, w, h fl
 		hk.hasHitRegion = true
 	}
 	if hasScroll {
-		v.coldScrolls[cl.scrollIdx].hitSynced = true
 	}
 }
 
@@ -334,13 +302,6 @@ func (v *View) nodeWindowBounds(id NodeID) geom.RectF {
 	if v.surf != nil {
 		if idx := v.surf.Hit(); idx != nil {
 			if reg, ok := idx.Find(uint64(id)); ok {
-				if plan := v.surf.Scene().LastPlan(); plan != nil && int(reg.Layer) < len(plan.Layers) {
-					lg := plan.Layers[reg.Layer]
-					if lg.IsTransform3D() {
-						xi := int(lg.Transform[0])
-						if xi >= 0 && xi < len(plan.Transforms3D) {
-							m := plan.Transforms3D[xi].M
-							px, py, _, okP := scene.ProjectPoint(m, float32(reg.Bounds.X), float32(reg.Bounds.Y))
 							if okP {
 								return geom.RectF{X: float64(px), Y: float64(py), W: reg.Bounds.W, H: reg.Bounds.H}
 							}
@@ -362,7 +323,6 @@ func (v *View) nodeWindowBounds(id NodeID) geom.RectF {
 func (v *View) nodeLocalCoords(id NodeID, wx, wy float32) (float32, float32) {
 	if v.surf != nil {
 		if idx := v.surf.Hit(); idx != nil {
-			if lx, ly, ok := idx.WorldToLocal(uint64(id), v.surf.Scene().LastPlan(), v.surf.DIPViewport(), wx, wy); ok {
 				return lx, ly
 			}
 		}
@@ -383,7 +343,6 @@ func filterOutNodeID(dst *[]NodeID, id NodeID) {
 
 func (v *View) removeFromHoverChains(id NodeID, fireExit bool) {
 	if containsNodeID(v.hoverChain, id) {
-		v.setNodeInteractiveFlag(id, binding.LookHovered, false)
 	}
 	if fireExit {
 		if containsNodeID(v.hoverChain, id) {
@@ -472,7 +431,6 @@ func (v *View) updatePointerHover(hitID NodeID, ev input.SurfaceEvent) (consumed
 		if containsNodeID(next, oldID) {
 			continue
 		}
-		v.setNodeInteractiveFlag(oldID, binding.LookHovered, false)
 		if in := v.nodeInteractIf(oldID); in != nil && (in.input.OnPointerHover != nil || in.onHover != nil) {
 			if in.onHover != nil {
 				in.onHover(false)
@@ -493,7 +451,6 @@ func (v *View) updatePointerHover(hitID NodeID, ev input.SurfaceEvent) (consumed
 		if containsNodeID(prev, newID) {
 			continue
 		}
-		v.setNodeInteractiveFlag(newID, binding.LookHovered, true)
 		if in := v.nodeInteractIf(newID); in != nil && (in.input.OnPointerHover != nil || in.onHover != nil) {
 			if in.onHover != nil {
 				in.onHover(true)
@@ -528,7 +485,6 @@ func (v *View) refreshLayoutHover(wx, wy float32) {
 			continue
 		}
 		in := v.nodeInteractIf(id)
-		if in == nil || !in.hasLayoutHover || in.passThrough || !v.isNodeVisibleInTree(id) || v.isNodeInExitingPresence(id) {
 			continue
 		}
 		bounds, vis := v.nodeBoundsAndVisible(id)

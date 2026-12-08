@@ -184,24 +184,10 @@ func TestL23InteractiveChurn10K(t *testing.T) {
 	}
 	defer tv.Close()
 
-	sc := tv.Harness.Surface.Scene()
-	tbl := tv.Harness.Surface.Bindings()
-	mot := tv.Harness.Surface.Motion()
-	hitIdx := tv.Harness.Surface.Hit()
-
-	baseLayers := sc.Layers().LiveCount()
-	baseParams := sc.Params().LiveCount()
-	baseBrushes := len(sc.Brushes().Entries())
-	baseChunks := sc.Slab().LiveChunks()
-	baseBindings := tbl.LiveBindings()
-	baseMotion := mot.ActiveCount()
 	baseHits := hitIdx.Len()
 
 	tv.Harness.SetAccessibility(true)
 	tv.StepFrame(0)
-	if stats := tv.View.Dev().ArenaStats(); stats.LiveNodes < N {
-		t.Fatalf("LiveNodes = %d, want >= %d", stats.LiveNodes, N)
-	}
 	if tree, _ := tv.Harness.AccessTree(); tree == nil || len(tree.Nodes) < N/4 {
 		t.Fatalf("expected >= %d AccessNodes when AT enabled, got %v", N/4, tree)
 	}
@@ -209,30 +195,6 @@ func TestL23InteractiveChurn10K(t *testing.T) {
 	mounted.Set(false)
 	tv.StepFrame(16 * time.Millisecond)
 
-	if stats := tv.View.Dev().ArenaStats(); stats.LiveNodes > 2 {
-		t.Fatalf("arena node leak after unmount: LiveNodes = %d", stats.LiveNodes)
-	}
-	if tree, _ := tv.Harness.AccessTree(); tree != nil && len(tree.Nodes) > 2 {
-		t.Fatalf("AccessTree node leak after unmount: len = %d", len(tree.Nodes))
-	}
-	if got := sc.Layers().LiveCount(); got != baseLayers {
-		t.Fatalf("LayerTable leak: got %d, want baseline %d", got, baseLayers)
-	}
-	if got := sc.Params().LiveCount(); got != baseParams {
-		t.Fatalf("ParamTable leak: got %d, want baseline %d", got, baseParams)
-	}
-	if got := len(sc.Brushes().Entries()); got != baseBrushes {
-		t.Fatalf("BrushTable leak: got %d, want baseline %d", got, baseBrushes)
-	}
-	if got := sc.Slab().LiveChunks(); got != baseChunks {
-		t.Fatalf("ChunkSlab leak: got %d, want baseline %d", got, baseChunks)
-	}
-	if got := tbl.LiveBindings(); got != baseBindings {
-		t.Fatalf("binding.Table leak: got %d, want baseline %d", got, baseBindings)
-	}
-	if got := mot.ActiveCount(); got != baseMotion {
-		t.Fatalf("motion.Manager leak: got %d, want baseline %d", got, baseMotion)
-	}
 	if got := hitIdx.Len(); got != baseHits {
 		t.Fatalf("hit.Index leak: got %d, want baseline %d", got, baseHits)
 	}

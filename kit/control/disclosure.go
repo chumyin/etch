@@ -4,7 +4,6 @@ import (
 	"slices"
 
 	"github.com/ekesti/etch/kit/focus"
-	"github.com/ekesti/etch/rt/motion"
 	"github.com/ekesti/etch/sys/input"
 	"github.com/ekesti/etch/ui"
 )
@@ -15,20 +14,16 @@ type DisclosureOpts struct {
 	Description  string
 	TestID       string
 	Disabled     bool
-	Transition   motion.TransitionSpec
 	KeepMounted  bool
 	OnOpenChange func(bool)
 }
 
 // Disclosure binds an expandable/collapsible section to open inside an isolated
-// ui.Scope, attaching RoleDisclosure, AccessExpanded, Controls, and ui.Presence
-// enter/exit choreography (or collapsed retention when KeepMounted is true),
 // and returning the container root ui.Handle.
 func Disclosure(
 	c *ui.Ctx,
 	open *ui.State[bool],
 	renderTrigger func(c *ui.Ctx, h ui.Handle, open bool),
-	renderContent func(c *ui.Ctx, h ui.Handle, st ui.PresenceState),
 	opts ...DisclosureOpts,
 ) ui.Handle {
 	var o DisclosureOpts
@@ -146,7 +141,6 @@ type AccordionOpts[T any] struct {
 	ItemDisabled func(T) bool
 	ItemLabel    func(T) string
 	ItemTestID   func(T) string
-	Transition   motion.TransitionSpec
 	KeepMounted  bool
 	OnOpenChange func([]T)
 }
@@ -160,7 +154,6 @@ type AccordionItemParts struct {
 	Disabled      bool
 	Index         int
 	Count         int
-	RenderContent func(c *ui.Ctx, body func(c *ui.Ctx, h ui.Handle, st ui.PresenceState))
 }
 
 type accordionState struct {
@@ -395,13 +388,6 @@ func Accordion[T comparable](
 							st.roving.Register(idx, headerRef, itemDis)
 
 							panelRef := st.panelRefs[idx]
-							renderContent := func(rc *ui.Ctx, body func(c *ui.Ctx, h ui.Handle, st ui.PresenceState)) {
-								if body == nil {
-									return
-								}
-								renderCollapsiblePanel(rc, itemOpen, o.Transition, o.KeepMounted, itemLabel, panelRef, body)
-								header.AddControls(panelRef)
-							}
 
 							renderItem(c, v, AccordionItemParts{
 								Header:        header,
@@ -419,84 +405,3 @@ func Accordion[T comparable](
 		})
 }
 
-func renderCollapsiblePanel(
-	c *ui.Ctx,
-	isOpen bool,
-	spec motion.TransitionSpec,
-	keepMounted bool,
-	label string,
-	panelRef *ui.Ref,
-	body func(c *ui.Ctx, h ui.Handle, st ui.PresenceState),
-) {
-	if !keepMounted {
-		ui.Presence(c, isOpen, spec, func(c *ui.Ctx, st ui.PresenceState) {
-			panel := ui.Col(c).Ref(panelRef).Access(ui.Access{
-				Role:  input.RoleRegion,
-				Label: label,
-			})
-			panel.Body(func() {
-				body(c, panel, st)
-			})
-		})
-		return
-	}
-
-	ui.Boundary(c, func(c *ui.Ctx) {
-		settledClosed := ui.Use(c, func() *ui.State[bool] { return ui.NewState(!isOpen) })
-		prevOpen := ui.Use(c, func() *bool { b := isOpen; return &b })
-		curOpenRef := ui.Use(c, func() *bool { return new(bool) })
-		wasOpen := *prevOpen
-		*prevOpen = isOpen
-		*curOpenRef = isOpen
-
-		instant := spec.Instant || (spec.Duration <= 0 && spec.Delay <= 0)
-		if isOpen {
-			if settledClosed.Peek() {
-				settledClosed.Set(false)
-			}
-		} else if wasOpen && instant {
-			settledClosed.Set(true)
-		}
-
-		initProg := float32(0)
-		target := float32(0)
-		if isOpen {
-			initProg = 1
-			target = 1
-		}
-		prog := ui.TransitionFrom(c, initProg, target, spec)
-
-		if !isOpen && !instant {
-			ui.OnSettle(c, prog, func() {
-				if !*curOpenRef {
-					settledClosed.Set(true)
-				}
-			})
-		}
-
-		collapsed := !isOpen && settledClosed.Get(c)
-		phase := ui.PresencePresent
-		if isOpen && prog.Value() < 1 {
-			phase = ui.PresenceEntering
-		} else if !isOpen && !collapsed {
-			phase = ui.PresenceExiting
-		}
-
-		panel := ui.Col(c).Ref(panelRef).Access(ui.Access{
-			Role:  input.RoleRegion,
-			Label: label,
-		})
-		if collapsed {
-			panel = panel.Collapsed()
-		}
-		panel.Body(func() {
-			body(c, panel, ui.PresenceState{
-				Phase:    phase,
-				Shown:    isOpen,
-				Entering: phase == ui.PresenceEntering,
-				Exiting:  phase == ui.PresenceExiting,
-				Progress: prog,
-			})
-		})
-	})
-}

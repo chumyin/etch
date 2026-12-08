@@ -185,17 +185,6 @@ func TestSolverRelayoutBoundaryIsolationAndRTLFlip(t *testing.T) {
 	_ = sibCol
 	genBefore := v.layoutGen
 	firstSib := v.nodes.at(int(v.nodes.at(int(v.nodes.at(int(rootRow)).firstChild)).nextSibling)).firstChild
-	sibGenBefore := v.coldLayouts.at(int(v.nodes.at(int(firstSib)).coldLayout)).cacheGen
-
-	label.Set("updated-text")
-	tv.StepFrame(16 * time.Millisecond)
-
-	if v.layoutGen <= genBefore {
-		t.Fatalf("expected layoutGen to advance")
-	}
-	// Sibling list must NOT have been re-laid-out during boundary-isolated relayout!
-	sibGenAfter := v.coldLayouts.at(int(v.nodes.at(int(firstSib)).coldLayout)).cacheGen
-	if sibGenAfter != sibGenBefore {
 		t.Fatalf("relayout leaked past boundary: sib cache gen changed from %d to %d", sibGenBefore, sibGenAfter)
 	}
 
@@ -249,30 +238,6 @@ func TestSolverInlineShrinkZeroColdAllocAndWeights(t *testing.T) {
 			Box(c).Size(Px(60), Px(20)).Shrink(0)
 			Box(c).Size(Px(60), Px(20)).Shrink(2.5)
 		})
-		// Empty leaf with Shrink(1) and Shrink(0) inside fixed container must not allocate coldLayout.
-		Box(c).Size(Px(50), Px(10)).Shrink(1)
-		Box(c).Size(Px(50), Px(10)).Shrink(0)
-	}, TestViewOptions{Width: 200, Height: 100, Scale: 1, Backend: "software"})
-	if err != nil {
-		t.Fatalf("NewTestView: %v", err)
-	}
-	defer tv.Close()
-	tv.StepFrame(0)
-
-	v := tv.View
-	rootRow := v.nodes.at(int(v.rootNode)).firstChild
-	s1 := v.nodes.at(int(rootRow)).firstChild
-	s0 := v.nodes.at(int(s1)).nextSibling
-	sCustom := v.nodes.at(int(s0)).nextSibling
-	if v.nodes.at(int(s1)).coldLayout != 0 {
-		t.Fatalf("Shrink(1) empty leaf allocated coldLayout=%d, want 0", v.nodes.at(int(s1)).coldLayout)
-	}
-	if v.nodes.at(int(s0)).coldLayout != 0 {
-		t.Fatalf("Shrink(0) empty leaf allocated coldLayout=%d, want 0", v.nodes.at(int(s0)).coldLayout)
-	}
-	if v.nodes.at(int(sCustom)).coldLayout == 0 {
-		t.Fatalf("Shrink(2.5) failed to allocate coldLayout")
-	}
 
 	// Row width=100, 3 items x 60 = 180 -> deficit=80.
 	// Shrink weights: 1 + 0 + 2.5 = 3.5 -> s1 loses 80/3.5=22.86 -> 37.14; s0 stays 60; sCustom loses 80*2.5/3.5=57.14 -> 2.86.
@@ -503,147 +468,6 @@ func TestSolverTaffyArchetypesParity(t *testing.T) {
 	}
 }
 
-func TestSolverFirstFrameLazyColdMemoAndImplicitBoundary(t *testing.T) {
-	t.Parallel()
-	// 1. Frame-1 plain containers omit coldLayout, while Scope/Text/RelayoutBoundary/Baseline allocate it.
-	tv, err := NewTestView(func(c *Ctx) {
-		Row(c).Size(Px(400), Px(200)).Body(func() {
-			Box(c).Size(Px(80), Px(40)).Body(func() {
-				Row(c).Size(Auto, Auto).Body(func() {
-					Box(c).Size(Px(15), Px(15))
-				})
-			})
-			Row(c).Size(Auto, Auto).Body(func() {
-				Box(c).Size(Px(15), Px(15))
-			})
-			Box(c).Size(Px(80), Px(40)).RelayoutBoundary().Body(func() {
-				Box(c).Size(Px(10), Px(10))
-			})
-			Row(c).Size(Auto, Auto).Body(func() {
-				Text(c, "base", text.Style{Size: 16}).Fg(RGBA(1, 1, 1, 1))
-			})
-		})
-	}, TestViewOptions{Width: 400, Height: 200, Scale: 1, Backend: "software"})
-	if err != nil {
-		t.Fatalf("NewTestView: %v", err)
-	}
-	defer tv.Close()
-	tv.StepFrame(0)
-
-	v := tv.View
-	if v.nodes.at(int(v.rootNode)).coldLayout == 0 {
-		t.Fatalf("root nodeScope should allocate coldLayout")
-	}
-	rootRow := v.nodes.at(int(v.rootNode)).firstChild
-	plainFixed := v.nodes.at(int(rootRow)).firstChild
-	plainBoxAuto := v.nodes.at(int(plainFixed)).firstChild
-	measuredAuto := v.nodes.at(int(plainFixed)).nextSibling
-	explicitBound := v.nodes.at(int(measuredAuto)).nextSibling
-	baselineRow := v.nodes.at(int(explicitBound)).nextSibling
-	txtChild := v.nodes.at(int(baselineRow)).firstChild
-
-	if v.nodes.at(int(rootRow)).coldLayout != 0 {
-		t.Fatalf("plain fixed rootRow allocated coldLayout=%d on Frame 1", v.nodes.at(int(rootRow)).coldLayout)
-	}
-	if v.nodes.at(int(plainFixed)).coldLayout != 0 {
-		t.Fatalf("plainFixed container allocated coldLayout=%d on Frame 1", v.nodes.at(int(plainFixed)).coldLayout)
-	}
-	if v.nodes.at(int(plainBoxAuto)).coldLayout != 0 {
-		t.Fatalf("plain Auto child inside Box allocated coldLayout=%d on Frame 1", v.nodes.at(int(plainBoxAuto)).coldLayout)
-	}
-	if v.nodes.at(int(measuredAuto)).coldLayout == 0 {
-		t.Fatalf("Auto container measured via measureNode should cache in coldLayout")
-	}
-	if v.nodes.at(int(explicitBound)).coldLayout == 0 {
-		t.Fatalf("explicit RelayoutBoundary should allocate coldLayout on Frame 1")
-	}
-	if v.nodes.at(int(txtChild)).coldLayout != 0 {
-		t.Fatalf("nodeText should cache metrics on coldText without allocating coldLayout on Frame 1 (got %d)", v.nodes.at(int(txtChild)).coldLayout)
-	}
-	if v.nodes.at(int(baselineRow)).coldLayout == 0 {
-		t.Fatalf("baseline-bearing Row should allocate coldLayout on Frame 1")
-	}
-
-	// 2. Implicit SizeFixed x SizeFixed relayout boundary isolates an inner Scope resize on Frame 2 without coldLayout.
-	// 3. Also test Frame-2 promotion of clean plain container A during a sibling relayout, hitting memo on Frame 3.
-	boxW := NewState(float32(30))
-	msgSibling := NewState("s0")
-	var sibColLayouts int
-	tvDyn, err := NewTestView(func(c *Ctx) {
-		Row(c).Size(Px(500), Px(100)).Body(func() {
-			// Implicit SizeFixed x SizeFixed boundary without .RelayoutBoundary(), baseline, or Pad/Gap.
-			Box(c).Size(Px(160), Px(40)).Body(func() {
-				Scope(c, func(c *Ctx) {
-					Box(c).Size(Px(boxW.Get(c)), Px(20))
-				})
-			})
-			// Plain clean container A whose memo should stay 0 on Frame 1 and promote on Frame 2 full layout.
-			Row(c).Size(Px(100), Px(40)).Body(func() {
-				Box(c).Size(Px(25), Px(20))
-				sibColLayouts++
-			})
-			// Hug sibling B with TextState that bubbles relayout to root Row on Frame 3 & 4.
-			Col(c).Size(Hug, Hug).Body(func() {
-				TextState(c, msgSibling, text.Style{Size: 14}).Fg(RGBA(1, 1, 1, 1))
-			})
-		})
-	}, TestViewOptions{Width: 500, Height: 100, Scale: 1, Backend: "software"})
-	if err != nil {
-		t.Fatalf("NewTestView dyn: %v", err)
-	}
-	defer tvDyn.Close()
-	tvDyn.StepFrame(0)
-
-	vd := tvDyn.View
-	r0 := vd.nodes.at(int(vd.rootNode)).firstChild
-	implBox := vd.nodes.at(int(r0)).firstChild
-	plainA := vSibling(vd, implBox)
-	implScope := vd.nodes.at(int(implBox)).firstChild
-	implChild := vd.nodes.at(int(implScope)).firstChild
-
-	if vd.nodes.at(int(implBox)).coldLayout != 0 {
-		t.Fatalf("implicit FixedxFixed box should start with coldLayout=0, got %d", vd.nodes.at(int(implBox)).coldLayout)
-	}
-	if vd.nodes.at(int(plainA)).coldLayout != 0 {
-		t.Fatalf("plainA should start with coldLayout=0, got %d", vd.nodes.at(int(plainA)).coldLayout)
-	}
-	assertNear(t, "implicit boundary initial child W", vd.nodes.at(int(implChild)).rect[2], 30)
-
-	// Mutate inside implicit FixedxFixed boundary -> Scope grows, bubbles to implBox, tryDirtyBoundariesRelayout handles it directly!
-	gen1 := vd.layoutGen
-	boxW.Set(95)
-	tvDyn.StepFrame(16 * time.Millisecond)
-
-	if vd.layoutGen != gen1+1 {
-		t.Fatalf("expected layoutGen=%d, got %d", gen1+1, vd.layoutGen)
-	}
-	assertNear(t, "implicit boundary resized child W", vd.nodes.at(int(implChild)).rect[2], 95)
-	if vd.nodes.at(int(plainA)).coldLayout != 0 {
-		t.Fatalf("implicit boundary leaked to full relayout: plainA promoted coldLayout=%d", vd.nodes.at(int(plainA)).coldLayout)
-	}
-	if sibColLayouts != 1 {
-		t.Fatalf("unexpected rebuild count %d", sibColLayouts)
-	}
-
-	// Mutate Hug sibling B -> triggers full layout on Frame 3 (v.layoutGen > 1), promoting clean plainA's coldLayout memo!
-	msgSibling.Set("longer sibling state")
-	tvDyn.StepFrame(32 * time.Millisecond)
-	if vd.nodes.at(int(plainA)).coldLayout == 0 {
-		t.Fatalf("expected clean plainA container to promote coldLayout memo during sibling relayout")
-	}
-
-	// Subsequent Hug sibling change hits plainA's subtree-skip memo cleanly.
-	memoGen := vd.coldLayouts.at(int(vd.nodes.at(int(plainA)).coldLayout)).cacheGen
-	msgSibling.Set("even longer sibling state!")
-	tvDyn.StepFrame(48 * time.Millisecond)
-	if vd.coldLayouts.at(int(vd.nodes.at(int(plainA)).coldLayout)).cacheGen != memoGen {
-		t.Fatalf("plainA cacheGen changed (%d -> %d); expected Frame 3+ subtree memo skip", memoGen, vd.coldLayouts.at(int(vd.nodes.at(int(plainA)).coldLayout)).cacheGen)
-	}
-	if err := vd.Dev().AuditParity(0); err != nil {
-		t.Fatalf("AuditParity: %v", err)
-	}
-}
-
 func vSibling(v *View, id NodeID) NodeID {
 	return v.nodes.at(int(id)).nextSibling
 }
@@ -698,7 +522,6 @@ func TestLayoutLinearSinglePassParityWithFallback(t *testing.T) {
 	tv.StepFrame(0)
 
 	v := tv.View
-	nodeOf := func(name string) *hotNode { return v.nodes.at(int(refs[name].nodeID())) }
 	// row-fixed innerW = 320 - 16 = 304: pct(0.5) = 152
 	assertNear(t, "rf0 x", nodeOf("rf0").rect[0], 0)
 	assertNear(t, "rf1 x", nodeOf("rf1").rect[0], 44)

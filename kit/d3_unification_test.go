@@ -43,7 +43,6 @@ func TestWaveD3NilStateHandlesContainerAndRowHooks(t *testing.T) {
 				func(c *ui.Ctx, h ui.Handle, open bool) {
 					h.Size(ui.Px(100), ui.Px(24)).Body(func() { ui.Text(c, "Disc", text.Style{Size: 12}) })
 				},
-				func(c *ui.Ctx, h ui.Handle, st ui.PresenceState) {
 					h.Bg(ui.Hex(0xEEEEEE)).Body(func() { ui.Text(c, "Body", text.Style{Size: 12}) })
 				},
 			).TestID("nil-disc")
@@ -61,7 +60,6 @@ func TestWaveD3NilStateHandlesContainerAndRowHooks(t *testing.T) {
 					})
 				},
 				collection.SelectOpts[string]{
-					RenderContainer: func(_ *ui.Ctx, h ui.Handle, _ ui.PresenceState) {
 						selContainerSeen = true
 						h.TestID("sel-container")
 					},

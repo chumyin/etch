@@ -105,8 +105,6 @@ func (v *View) auditLayoutDFS(id NodeID, vp geom.RectF, clipStack []devClipAnces
 	if !n.isAlive() {
 		return
 	}
-	if (n.coldLayout != 0 && v.coldLayouts.at(int(n.coldLayout)).layoutState&coldLayoutDeferred != 0) ||
-		(int(id) < len(v.deferredSubtreeIdx) && v.deferredSubtreeIdx[id] != 0) {
 		// Offscreen deferred subtrees have not been laid out yet;
 		// descending into them emits false zero_size warnings.
 		return
@@ -205,11 +203,8 @@ func (v *View) auditLayoutDFS(id NodeID, vp geom.RectF, clipStack []devClipAnces
 	nextClip := clipStack
 	if vis {
 		isScroll := n.layoutFlags&layoutFlagScroll != 0
-		isClip := isScroll || (n.coldLayer != 0 && v.coldLayers.at(int(n.coldLayer)).clip != ClipNone)
 		if isClip {
 			var axes ScrollAxes
-			if isScroll && n.coldLayout != 0 && v.coldLayouts.at(int(n.coldLayout)).scrollIdx != 0 {
-				axes = v.coldScrolls[v.coldLayouts.at(int(n.coldLayout)).scrollIdx].axes
 			}
 			nextClip = append(clipStack, devClipAncestor{
 				id:         id,
@@ -240,16 +235,12 @@ func (v *View) trackDevOnLayoutOscillation() {
 	if d.onLayoutTracks == nil {
 		d.onLayoutTracks = make(map[NodeID]devOnLayoutTrack, len(v.onLayoutNodes))
 	}
-	motionActive := v.surf != nil && v.surf.Motion() != nil && v.surf.Motion().ActiveCount() > 0
 	for _, id := range v.onLayoutNodes {
 		if id == 0 || int(id) >= v.nodes.len() || !v.nodes.at(int(id)).isAlive() {
 			continue
 		}
-		clIdx := v.nodes.at(int(id)).coldLayout
-		if clIdx == 0 || int(clIdx) >= v.coldLayouts.len() {
 			continue
 		}
-		hkIdx := v.coldLayouts.at(int(clIdx)).hookIdx
 		if hkIdx == 0 || int(hkIdx) >= v.nodeHooks.len() {
 			continue
 		}
@@ -307,117 +298,6 @@ func (dv DevView) AuditIdle() ctl.AuditIdleResult {
 		return ctl.AuditIdleResult{Idle: true}
 	}
 	var res ctl.AuditIdleResult
-	mot := v.surf.Motion()
-	pendingSettles := 0
-	motionBlockers := 0
-
-	if mot != nil {
-		l1 := v.surf.LockL1()
-		res.ActiveMotions = mot.ActiveCount()
-		pendingSettles = mot.PendingSettleCount()
-
-		for scID := 1; scID < v.scopes.len(); scID++ {
-			ss := v.scopes.at(int(scID))
-			if !ss.alive {
-				continue
-			}
-			for i := range ss.motions {
-				ms := &ss.motions[i]
-				if ms.track.IsValid() && mot.IsActive(ms.track) {
-					motionBlockers++
-					cur, _ := mot.Value(ms.track)
-					res.Blockers = append(res.Blockers, ctl.IdleBlocker{
-						Kind:   "motion",
-						ID:     fmt.Sprintf("scope:%d/key:%x", scID, uint64(ms.key)),
-						Detail: fmt.Sprintf("kind=%s cur=%.2f target=%.2f", motionTrackKindName(ms.kind), cur, ms.target),
-					})
-				}
-			}
-			for i := range ss.presences {
-				ps := &ss.presences[i]
-				if ps.track.IsValid() && mot.IsActive(ps.track) {
-					motionBlockers++
-					cur, _ := mot.Value(ps.track)
-					res.Blockers = append(res.Blockers, ctl.IdleBlocker{
-						Kind:   "presence",
-						ID:     fmt.Sprintf("scope:%d/key:%x", scID, uint64(ps.key)),
-						Detail: fmt.Sprintf("val=%.2f", cur),
-					})
-				}
-			}
-		}
-
-		for i := 1; i < v.nodes.len(); i++ {
-			n := v.nodes.at(int(i))
-			if !n.isAlive() || n.coldLayout == 0 {
-				continue
-			}
-			cl := v.coldLayouts.at(int(n.coldLayout))
-			if cl.scrollIdx != 0 && int(cl.scrollIdx) < len(v.coldScrolls) {
-				cs := &v.coldScrolls[cl.scrollIdx]
-				if cs.trackX.IsValid() && mot.IsActive(cs.trackX) {
-					motionBlockers++
-					cur, _ := mot.Value(cs.trackX)
-					res.Blockers = append(res.Blockers, ctl.IdleBlocker{
-						Kind:   "scroll",
-						ID:     fmt.Sprintf("node:%d/x", i),
-						Detail: fmt.Sprintf("offset=%.2f", cur),
-					})
-				}
-				if cs.trackY.IsValid() && mot.IsActive(cs.trackY) {
-					motionBlockers++
-					cur, _ := mot.Value(cs.trackY)
-					res.Blockers = append(res.Blockers, ctl.IdleBlocker{
-						Kind:   "scroll",
-						ID:     fmt.Sprintf("node:%d/y", i),
-						Detail: fmt.Sprintf("offset=%.2f", cur),
-					})
-				}
-			}
-			if cl.transIdx != 0 && int(cl.transIdx) < len(v.coldTransitions) {
-				ct := &v.coldTransitions[cl.transIdx]
-				tracks := [8]motion.TrackID{ct.trDX, ct.trDY, ct.trSX, ct.trSY, ct.trClipW, ct.trClipH, ct.trClipR, ct.trAlpha}
-				for _, trk := range tracks {
-					if trk.IsValid() && mot.IsActive(trk) {
-						motionBlockers++
-						res.Blockers = append(res.Blockers, ctl.IdleBlocker{
-							Kind:   "transition",
-							ID:     fmt.Sprintf("node:%d", ct.node),
-							Detail: "layout transition active",
-						})
-					}
-				}
-			}
-		}
-		v.surf.UnlockL1(l1)
-
-		if res.ActiveMotions > motionBlockers {
-			rem := res.ActiveMotions - motionBlockers
-			res.Blockers = append(res.Blockers, ctl.IdleBlocker{
-				Kind:   "motion",
-				ID:     "surface-motion",
-				Detail: fmt.Sprintf("%d active track(s)/stepper(s)", rem),
-			})
-		}
-		if pendingSettles > 0 {
-			res.Blockers = append(res.Blockers, ctl.IdleBlocker{
-				Kind:   "pending_settle",
-				ID:     "motion-settle",
-				Detail: fmt.Sprintf("%d pending settle callback(s)", pendingSettles),
-			})
-		}
-	}
-
-	if tbl := v.surf.Bindings(); tbl != nil {
-		res.PendingScopes = int(tbl.Scopes.Count())
-		if res.PendingScopes > 0 {
-			res.Blockers = append(res.Blockers, ctl.IdleBlocker{
-				Kind:   "scope",
-				ID:     "binding.Scopes",
-				Detail: fmt.Sprintf("%d pending dirty scope(s)", res.PendingScopes),
-			})
-		}
-	}
 	if len(v.dirtyScopes) > 0 {
 		res.PendingScopes += len(v.dirtyScopes)
 		for _, scID := range v.dirtyScopes {
@@ -575,175 +455,6 @@ func (v *View) findNodeByTestID(testID string) NodeID {
 	return 0
 }
 
-func (v *View) captureNodeOrig(id NodeID) devNodeOrig {
-	n := v.nodes.at(int(id))
-	orig := devNodeOrig{
-		sizeW:         n.sizeAt(0),
-		sizeH:         n.sizeAt(1),
-		hasBg:         n.flags&nodeFlagHasBg != 0,
-		bgRGBA:        n.bgRGBA,
-		radius:        n.radius,
-		opacity:       1,
-		op:            Float{val: 1},
-		hiddenFlags:   n.flags & (nodeFlagHidden | nodeFlagCollapsed),
-		hadColdLayout: n.coldLayout != 0,
-		hadColdLayer:  n.coldLayer != 0,
-		hadColdPaint:  n.coldPaint != 0,
-	}
-	if n.coldLayout != 0 {
-		cl := v.coldLayouts.at(int(n.coldLayout))
-		orig.pad = cl.pad
-		orig.gap = cl.gap
-	}
-	if n.coldPaint != 0 {
-		cp := v.coldPaints.at(int(n.coldPaint))
-		orig.bgHandle = cp.bgHandle
-		orig.hadBgRes = cp.bgRes != 0
-		orig.radii = cp.radii
-		orig.hadCorners = cp.flags&paintFlagCorners != 0
-	}
-	if n.coldLayer != 0 {
-		clay := v.coldLayers.at(int(n.coldLayer))
-		orig.opacity = clay.opacity
-		orig.op = clay.op
-	}
-	return orig
-}
-
-func (v *View) applySingleNodeOverride(id NodeID, ov *devNodeOverride) {
-	if id == 0 || int(id) >= v.nodes.len() || !v.nodes.at(int(id)).isAlive() {
-		return
-	}
-	n := v.nodes.at(int(id))
-	p := ov.patch
-	if p.W != nil {
-		n.setSizeAt(0, Px(max(*p.W, 0)))
-	}
-	if p.H != nil {
-		n.setSizeAt(1, Px(max(*p.H, 0)))
-	}
-	if p.Pad != nil {
-		cl := v.allocColdLayout(n)
-		cl.pad = Edge{Top: p.Pad[0], Right: p.Pad[1], Bottom: p.Pad[2], Left: p.Pad[3]}
-	}
-	if p.Gap != nil {
-		g := max(*p.Gap, 0)
-		cl := v.allocColdLayout(n)
-		cl.gap = [2]float32{g, g}
-	}
-	if p.Bg != nil {
-		if col, ok := ParseHexColor(*p.Bg); ok {
-			n.flags |= nodeFlagHasBg
-			n.bgRGBA = col.PackRGBA8()
-			if n.coldPaint != 0 {
-				cp := v.coldPaints.at(int(n.coldPaint))
-				cp.bgHandle = 0
-				if cp.bgRes != 0 {
-					v.freeColorBind(&cp.bgRes)
-				}
-			}
-		}
-	}
-	if p.Radius != nil {
-		n.radius = max(*p.Radius, 0)
-		if n.coldPaint != 0 {
-			v.coldPaints.at(int(n.coldPaint)).flags &^= paintFlagCorners
-		}
-	}
-	if p.Opacity != nil {
-		a := clamp01(*p.Opacity)
-		clay := v.allocColdLayer(n)
-		clay.opacity = a
-		clay.op = Float{val: a}
-	}
-	if p.Hidden != nil {
-		if *p.Hidden {
-			n.flags |= nodeFlagHidden
-		} else {
-			n.flags &^= nodeFlagHidden | nodeFlagCollapsed
-		}
-	}
-}
-
-func (v *View) restoreNodeOrig(id NodeID, ov *devNodeOverride) {
-	if id == 0 || int(id) >= v.nodes.len() || !v.nodes.at(int(id)).isAlive() {
-		return
-	}
-	n := v.nodes.at(int(id))
-	orig := ov.orig
-	p := ov.patch
-	if p.W != nil {
-		n.setSizeAt(0, orig.sizeW)
-	}
-	if p.H != nil {
-		n.setSizeAt(1, orig.sizeH)
-	}
-	if (p.Pad != nil || p.Gap != nil) && n.coldLayout != 0 {
-		cl := v.coldLayouts.at(int(n.coldLayout))
-		if p.Pad != nil {
-			cl.pad = orig.pad
-		}
-		if p.Gap != nil {
-			cl.gap = orig.gap
-		}
-	}
-	if p.Bg != nil {
-		if orig.hasBg {
-			n.flags |= nodeFlagHasBg
-		} else {
-			n.flags &^= nodeFlagHasBg
-		}
-		n.bgRGBA = orig.bgRGBA
-		if n.coldPaint != 0 {
-			v.coldPaints.at(int(n.coldPaint)).bgHandle = orig.bgHandle
-		}
-		if orig.hadBgRes && n.scope != 0 && v.surf != nil {
-			v.surf.MarkScopeDirty(uint32(n.scope))
-		}
-	}
-	if p.Radius != nil {
-		n.radius = orig.radius
-		if n.coldPaint != 0 {
-			cp := v.coldPaints.at(int(n.coldPaint))
-			cp.radii = orig.radii
-			if orig.hadCorners {
-				cp.flags |= paintFlagCorners
-			} else {
-				cp.flags &^= paintFlagCorners
-			}
-		}
-	}
-	if p.Opacity != nil && n.coldLayer != 0 {
-		clay := v.coldLayers.at(int(n.coldLayer))
-		clay.opacity = orig.opacity
-		clay.op = orig.op
-		if orig.op.handle != 0 && n.scope != 0 && v.surf != nil {
-			v.surf.MarkScopeDirty(uint32(n.scope))
-		}
-	}
-	if p.Hidden != nil {
-		n.flags = (n.flags &^ (nodeFlagHidden | nodeFlagCollapsed)) | orig.hiddenFlags
-	}
-}
-
-func (v *View) markOverrideDirty(id NodeID, p ctl.NodeOverridePatch) {
-	if id == 0 || int(id) >= v.nodes.len() || !v.nodes.at(int(id)).isAlive() {
-		return
-	}
-	affectsLayout := p.W != nil || p.H != nil || p.Pad != nil || p.Gap != nil || p.Hidden != nil
-	bits := uint8(nodeDirtyCommit)
-	surfDirty := input.DirtyPaint
-	if affectsLayout {
-		bits |= nodeDirtyLayout
-		surfDirty |= input.DirtyLayout
-		v.fullLayoutNeeded = true
-	}
-	v.markNodeDirty(id, bits)
-	if v.surf != nil {
-		v.surf.MarkDirty(surfDirty)
-	}
-}
-
 func (v *View) reapplyDevOverridesPostLayout() {
 	d := v.dev
 	if d == nil || !d.hasOverrides {
@@ -761,14 +472,12 @@ func (v *View) reapplyDevOverridesPostLayout() {
 			ov.lastBuildFrameSeq = v.frameSeq
 			v.applySingleNodeOverride(id, ov)
 			if ov.patch.W != nil || ov.patch.H != nil || ov.patch.Pad != nil || ov.patch.Gap != nil || ov.patch.Hidden != nil {
-				v.markNodeDirty(id, nodeDirtyLayout|nodeDirtyCommit)
 				needRelayout = true
 			}
 		}
 	}
 	d.hasOverrides = len(d.overrides) > 0
 	if needRelayout {
-		v.fullLayoutNeeded = true
 		v.layoutAll()
 	}
 }

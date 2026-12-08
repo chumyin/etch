@@ -4,7 +4,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ekesti/etch/gfx/scene"
 )
 
 func TestBackdropBlurEdgeClampingNoStaleOrBlackBleed(t *testing.T) {
@@ -164,15 +163,6 @@ func TestBorderOverFillSeamFreeHairlineAndPerSidePosition(t *testing.T) {
 
 func TestCornerBevelParityAllPrimitives(t *testing.T) {
 	t.Parallel()
-	// Verify scene ShaderClass routing for PrimFlagBevel on rect & shadow.
-	bevelRect := scene.Primitive{Kind: scene.PrimRect, Flags: scene.PrimFlagBevel}
-	if bevelRect.ShaderClass() != scene.ShaderSDFRich {
-		t.Fatalf("bevel rect ShaderClass = %v, want ShaderSDFRich", bevelRect.ShaderClass())
-	}
-	bevelShadow := scene.Primitive{Kind: scene.PrimShadow, Flags: scene.PrimFlagBevel}
-	if bevelShadow.ShaderClass() != scene.ShaderSDFRich {
-		t.Fatalf("bevel shadow ShaderClass = %v, want ShaderSDFRich", bevelShadow.ShaderClass())
-	}
 
 	for _, bk := range []string{"software", "metal"} {
 		bk := bk

@@ -52,20 +52,6 @@ func TestProtoMessageCodecs(t *testing.T) {
 			errCh <- err
 			return
 		}
-		if err := WriteMsg(c1, MsgFrameReady, EncodeFrameReady(FrameReady{
-			WinID:    7,
-			FrameSeq: 12,
-			Slot:     -1,
-			ByteLen:  3,
-			Width:    800,
-			Height:   600,
-			Scale:    2,
-			Full:     true,
-			Payload:  []byte{1, 2, 3},
-		})); err != nil {
-			errCh <- err
-			return
-		}
 		errCh <- WriteMsg(c1, MsgSyncReply, EncodeSyncReply(SyncReply{
 			ReqID:   99,
 			Outcome: driver.OutcomeHandled,
@@ -95,14 +81,6 @@ func TestProtoMessageCodecs(t *testing.T) {
 		t.Fatalf("decoded SurfaceEvent mismatch: %+v text=%q", outEv, gotDragText)
 	}
 
-	kind, raw, err = ReadMsg(c2)
-	if err != nil || kind != MsgFrameReady {
-		t.Fatalf("ReadMsg FrameReady: kind=%v err=%v", kind, err)
-	}
-	fr, err := DecodeFrameReady(raw)
-	if err != nil || fr.FrameSeq != 12 || !fr.Full || !bytes.Equal(fr.Payload, []byte{1, 2, 3}) {
-		t.Fatalf("DecodeFrameReady mismatch: %+v err=%v", fr, err)
-	}
 
 	kind, raw, err = ReadMsg(c2)
 	if err != nil || kind != MsgSyncReply {
@@ -144,8 +122,6 @@ func TestFrameReaderZeroCopyAndErrors(t *testing.T) {
 	t.Parallel()
 	var wire bytes.Buffer
 
-	ack := FrameAck{WinID: 3, FrameSeq: 41, BufferAge: 1, PresentNS: 123456}
-	frReady := FrameReady{WinID: 3, FrameSeq: 41, Slot: 0, ByteLen: 4096, Width: 1280, Height: 720, Scale: 2, Full: false}
 	ev := SurfaceEventMsg{
 		WinID: 3,
 		ReqID: 7,
@@ -156,12 +132,6 @@ func TestFrameReaderZeroCopyAndErrors(t *testing.T) {
 	big[0] = 0xAA
 	big[len(big)-1] = 0x55
 
-	if err := WriteMsg(&wire, MsgFrameReady, EncodeFrameReady(frReady)); err != nil {
-		t.Fatal(err)
-	}
-	if err := WriteMsg(&wire, MsgFrameAck, EncodeFrameAck(ack)); err != nil {
-		t.Fatal(err)
-	}
 	if err := WriteMsg(&wire, MsgSurfaceEvent, EncodeSurfaceEvent(ev)); err != nil {
 		t.Fatal(err)
 	}
@@ -170,49 +140,6 @@ func TestFrameReaderZeroCopyAndErrors(t *testing.T) {
 	}
 	if err := WriteMsg(&wire, MsgQuit, nil); err != nil {
 		t.Fatal(err)
-	}
-	if err := WriteMsg(&wire, MsgFrameReady, AppendFrameReady(nil, FrameReady{
-		WinID:   3,
-		Slot:    -1,
-		ByteLen: uint32(len(big)),
-		Payload: big,
-	})); err != nil {
-		t.Fatal(err)
-	}
-	fw := NewFrameWriter(&wire)
-	if err := fw.WriteFrame(MsgFrameAck, AppendFrameAck(nil, ack)); err != nil {
-		t.Fatal(err)
-	}
-	if err := fw.WriteFrame(MsgFrameReady, AppendFrameReady(nil, FrameReady{
-		WinID:   3,
-		Slot:    -1,
-		ByteLen: uint32(len(big)),
-		Payload: big,
-	})); err != nil {
-		t.Fatal(err)
-	}
-
-	fr := NewFrameReader(&wire)
-
-	k, p, err := fr.ReadFrame()
-	if err != nil || k != MsgFrameReady {
-		t.Fatalf("FrameReady read failed: k=%v err=%v", k, err)
-	}
-	gotFR, err := DecodeFrameReady(p)
-	if err != nil || gotFR.WinID != frReady.WinID || gotFR.FrameSeq != frReady.FrameSeq ||
-		gotFR.Slot != frReady.Slot || gotFR.ByteLen != frReady.ByteLen ||
-		gotFR.Width != frReady.Width || gotFR.Height != frReady.Height ||
-		gotFR.Scale != frReady.Scale || gotFR.Full != frReady.Full {
-		t.Fatalf("DecodeFrameReady mismatch: %+v err=%v", gotFR, err)
-	}
-
-	k, p, err = fr.ReadFrame()
-	if err != nil || k != MsgFrameAck {
-		t.Fatalf("FrameAck read failed: k=%v err=%v", k, err)
-	}
-	gotAck, err := DecodeFrameAck(p)
-	if err != nil || gotAck != ack {
-		t.Fatalf("DecodeFrameAck mismatch: %+v err=%v", gotAck, err)
 	}
 
 	k, p, err = fr.ReadFrame()
@@ -238,30 +165,6 @@ func TestFrameReaderZeroCopyAndErrors(t *testing.T) {
 		t.Fatalf("MsgQuit read failed: k=%v len=%d err=%v", k, len(p), err)
 	}
 
-	k, p, err = fr.ReadFrame()
-	if err != nil || k != MsgFrameReady {
-		t.Fatalf("Large FrameReady read failed: k=%v err=%v", k, err)
-	}
-	gotBig, err := DecodeFrameReady(p)
-	if err != nil || !bytes.Equal(gotBig.Payload, big) {
-		t.Fatalf("Large FrameReady payload mismatch: len=%d err=%v", len(gotBig.Payload), err)
-	}
-
-	k, p, err = fr.ReadFrame()
-	if err != nil || k != MsgFrameAck {
-		t.Fatalf("FrameWriter small read failed: k=%v err=%v", k, err)
-	}
-	if gotSmall, err := DecodeFrameAck(p); err != nil || gotSmall != ack {
-		t.Fatalf("FrameWriter small ack mismatch: %+v err=%v", gotSmall, err)
-	}
-
-	k, p, err = fr.ReadFrame()
-	if err != nil || k != MsgFrameReady {
-		t.Fatalf("FrameWriter large read failed: k=%v err=%v", k, err)
-	}
-	if gotLarge, err := DecodeFrameReady(p); err != nil || !bytes.Equal(gotLarge.Payload, big) {
-		t.Fatalf("FrameWriter large payload mismatch: len=%d err=%v", len(gotLarge.Payload), err)
-	}
 
 	// Bad magic check.
 	bad := bytes.NewReader([]byte{0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0})
@@ -272,14 +175,6 @@ func TestFrameReaderZeroCopyAndErrors(t *testing.T) {
 
 func TestAppendEncodersParity(t *testing.T) {
 	t.Parallel()
-	fr := FrameReady{WinID: 9, FrameSeq: 123, Slot: 1, ByteLen: 1024, Width: 800, Height: 600, Scale: 1.5, Full: true}
-	if !bytes.Equal(AppendFrameReady(nil, fr), EncodeFrameReady(fr)) {
-		t.Fatal("AppendFrameReady != EncodeFrameReady")
-	}
-	ack := FrameAck{WinID: 9, FrameSeq: 123, BufferAge: 2, PresentNS: 987654}
-	if !bytes.Equal(AppendFrameAck(nil, ack), EncodeFrameAck(ack)) {
-		t.Fatal("AppendFrameAck != EncodeFrameAck")
-	}
 	sr := SyncReply{ReqID: 55, Outcome: driver.OutcomeHandled, DragOp: transfer.Copy, Bool: true}
 	if !bytes.Equal(AppendSyncReply(nil, sr), EncodeSyncReply(sr)) {
 		t.Fatal("AppendSyncReply != EncodeSyncReply")
@@ -352,11 +247,6 @@ func TestProtoStateVaultCodecs(t *testing.T) {
 
 func TestProtoHelloAckHostMonoAndSurfaceTiming(t *testing.T) {
 	t.Parallel()
-	ack := HelloAck{
-		Version:    ProtocolVersion,
-		Scale:      2,
-		HostMonoNS: 9876543210,
-	}
 	raw, err := json.Marshal(ack)
 	if err != nil {
 		t.Fatalf("marshal HelloAck: %v", err)

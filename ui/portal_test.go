@@ -86,12 +86,6 @@ func TestPortalEscapesClipModalBlocksAndDismissesNested(t *testing.T) {
 		t.Fatalf("portal p2 at (150,120) was clipped by narrow ancestor! pixel=%v", rgba[idx:idx+4])
 	}
 
-	// Verify p1 & p2 layers are parented under RootLayerID (0).
-	if p1ID := p1Ref.nodeID(); p1ID != 0 {
-		if l, ok := v.surf.Scene().Layers().Get(v.nodes.at(int(p1ID)).layer); !ok || l.Parent != 0 {
-			t.Fatalf("expected portal layer parented under RootLayerID(0), got %+v ok=%v", l, ok)
-		}
-	}
 
 	// Modal blocks background button click AND background scroll!
 	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerScroll, X: 50, Y: 50, DY: 40, Precise: true})

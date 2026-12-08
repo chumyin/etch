@@ -314,7 +314,6 @@ func (v *View) onAccess(s *engine.Surface) {
 		v.appendAccessSubtree(topModal.id, 0, 0, gen, ox, oy, 1, 1, false)
 		for i := range v.portalStack {
 			pe := v.portalStack[i]
-			if pe.id != topModal.id && pe.opts.ModalExempt && v.isNodeVisibleInTree(pe.id) && !v.isNodeInExitingPresence(pe.id) {
 				px, py := v.nodeWorldOrigin(pe.id)
 				v.appendAccessSubtree(pe.id, 0, 0, gen, px-v.nodes.at(int(pe.id)).rect[0], py-v.nodes.at(int(pe.id)).rect[1], 1, 1, false)
 			}
@@ -354,7 +353,6 @@ func (v *View) onAccess(s *engine.Surface) {
 
 func (v *View) appendAccessSubtree(id NodeID, parentAXID uint64, depth int, gen uint32, ox, oy, accSX, accSY float32, inScroll bool) {
 	n := v.nodes.at(int(id))
-	if !n.isAlive() || n.isCollapsed() || n.isHidden() || v.isNodeInExitingPresence(id) {
 		return
 	}
 	in := v.nodeInteractIf(id)
@@ -365,10 +363,7 @@ func (v *View) appendAccessSubtree(id NodeID, parentAXID uint64, depth int, gen 
 
 	var textLabel string
 	hasText := false
-	if n.coldText != 0 && int(n.coldText) < v.coldTexts.len() {
-		ct := v.coldTexts.at(int(n.coldText))
 		textLabel = ct.str
-		if ex := v.coldTextExtraOf(ct); ex != nil && ex.st != nil {
 			textLabel = ex.st.Peek()
 		}
 		hasText = textLabel != ""
@@ -386,9 +381,6 @@ func (v *View) appendAccessSubtree(id NodeID, parentAXID uint64, depth int, gen 
 	var tx, ty float32
 	lsx, lsy := float32(1), float32(1)
 	var origX, origY float32
-	if n.coldLayer != 0 {
-		tx, ty = v.nodeLayerTranslation(n)
-		lsx, lsy, origX, origY = v.nodeLayerScaleAndOrigin(n)
 	}
 	var wx, wy float32
 	var combSX, combSY float32
@@ -550,11 +542,6 @@ func (v *View) appendAccessSubtree(id NodeID, parentAXID uint64, depth int, gen 
 	}
 }
 
-func (v *View) nodeLayerTranslation(n *hotNode) (tx, ty float32) {
-	if n == nil || n.coldLayer == 0 {
-		return 0, 0
-	}
-	cl := v.coldLayers.at(int(n.coldLayer))
 	if cl.tx.handle == 0 {
 		tx = cl.tx.val
 	}
@@ -562,8 +549,6 @@ func (v *View) nodeLayerTranslation(n *hotNode) (tx, ty float32) {
 		ty = cl.ty.val
 	}
 	if cl.layerBind != 0 && v.surf != nil {
-		if tbl := v.surf.Bindings(); tbl != nil {
-			dx, dy := tbl.LayerDynamicTranslation(cl.layerBind, v.surf.Motion())
 			if cl.tx.handle != 0 {
 				tx = dx
 			} else {
@@ -586,12 +571,7 @@ func (v *View) nodeLayerTranslation(n *hotNode) (tx, ty float32) {
 	return tx, ty
 }
 
-func (v *View) nodeLayerScaleAndOrigin(n *hotNode) (sx, sy, ox, oy float32) {
 	sx, sy = 1, 1
-	if n == nil || n.coldLayer == 0 {
-		return sx, sy, 0, 0
-	}
-	cl := v.coldLayers.at(int(n.coldLayer))
 	ox = cl.originX * n.rect[2]
 	oy = cl.originY * n.rect[3]
 	if cl.sx.handle == 0 {
@@ -601,8 +581,6 @@ func (v *View) nodeLayerScaleAndOrigin(n *hotNode) (sx, sy, ox, oy float32) {
 		sy = cl.sy.val
 	}
 	if cl.layerBind != 0 && v.surf != nil {
-		if tbl := v.surf.Bindings(); tbl != nil {
-			dsx, dsy := tbl.LayerDynamicScale(cl.layerBind, v.surf.Motion())
 			sx *= dsx
 			sy *= dsy
 			return sx, sy, ox, oy

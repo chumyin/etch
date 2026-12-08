@@ -225,26 +225,3 @@ func TestRendererResizeSyncAndAbortState(t *testing.T) {
 	}
 }
 
-func TestOffscreenResizeRenderPresent(t *testing.T) {
-	dev, err := SharedDevice()
-	if err != nil {
-		t.Skipf("SharedDevice unavailable: %v", err)
-	}
-	r, err := NewOffscreenRenderer(dev, 64, 48, 1)
-	if err != nil {
-		t.Fatalf("NewOffscreenRenderer: %v", err)
-	}
-	defer r.Destroy()
-
-	if err := r.Resize(96, 72, 2); err != nil {
-		t.Fatalf("Resize: %v", err)
-	}
-	sc := scene.NewScene(nil)
-	plan := sc.Compile(image.Rect(0, 0, 96, 72), 2, 0)
-	if _, err := r.Render(plan, gpu.Resources{}); err != nil {
-		t.Fatalf("Render after Resize: %v", err)
-	}
-	if err := r.Present(); err != nil {
-		t.Fatalf("Present after Resize: %v", err)
-	}
-}

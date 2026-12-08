@@ -154,7 +154,6 @@ var canonicalCommandCatalog = []CommandSpec{
 			{Name: "clear", Summary: "Clear node overrides"},
 		},
 	},
-	{Name: CmdPixel, Group: "ui", Summary: "Inspect L0 primitives, color, and L2 hits at pixel (x, y)", Usage: "<x> <y>"},
 	{
 		Name:    CmdCallsites,
 		Group:   "ui",
@@ -240,8 +239,6 @@ var canonicalCommandCatalog = []CommandSpec{
 	{Name: "spans", Group: "perf", Summary: "Dump probe span stats and records", Flags: []string{"limit"}},
 	{Name: "buckets", Group: "perf", Summary: "Dump per-second aggregated buckets", Flags: []string{"limit"}},
 	{Name: "memory", Group: "perf", Summary: "Snapshot atlas, image, GPU, arena, and Go heap memory"},
-	{Name: CmdL1, Group: "perf", Summary: "Inspect live L1 Surface, Pacer, Motion, Bindings, and Scene state"},
-	{Name: CmdXray, Group: "perf", Summary: "Capture or inspect L0 FramePlan layers, batches, and tiles"},
 	{
 		Name:    CmdProbe,
 		Group:   "perf",
@@ -249,7 +246,6 @@ var canonicalCommandCatalog = []CommandSpec{
 		Usage:   "<mask|overlay|trigger|capture|reset|release>",
 		Subcommands: []SubSpec{
 			{Name: "mask", Summary: "Set telemetry category mask", Args: []string{"off", "default", "all"}},
-			{Name: "overlay", Summary: "Toggle visual debug overlay", Args: []string{"off", "damage", "clips", "rebuilds", "layout", "hits", "all"}},
 			{Name: "trigger", Summary: "Configure probe capture trigger"},
 			{Name: "capture", Summary: "Start manual probe capture"},
 			{Name: "reset", Summary: "Reset probe ring buffers"},

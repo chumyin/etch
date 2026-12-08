@@ -1,10 +1,8 @@
 package engine
 
 import (
-	"github.com/ekesti/etch/gfx/gpu"
 	"github.com/ekesti/etch/internal/os/content"
 	"github.com/ekesti/etch/internal/os/driver"
-	"github.com/ekesti/etch/rt/binding"
 	"github.com/ekesti/etch/rt/probe"
 	"github.com/ekesti/etch/sys/input"
 	"time"
@@ -248,11 +246,6 @@ func (s *Surface) armAmbientTimer(name string, delay, animNow time.Duration) {
 	if s == nil || s.detached.Load() || s.timerStopped.Load() {
 		return
 	}
-	if s.motion != nil {
-		locked := s.LockL1()
-		s.motion.AnchorSleep(animNow)
-		s.UnlockL1(locked)
-	}
 	if delay < time.Millisecond {
 		delay = time.Millisecond
 	}
@@ -404,62 +397,6 @@ func (s *Surface) AddCommitSubCounters(nodesVisited, textShapesCold uint32, text
 	}
 }
 
-// MarkScopeDirty marks scopeID dirty from any goroutine and schedules a DirtyTree frame.
-func (s *Surface) MarkScopeDirty(scopeID uint32) {
-	if s == nil || s.detached.Load() || scopeID == 0 {
-		return
-	}
-	s.scopeMu.Lock()
-	s.pendingScopes.Mark(scopeID)
-	s.scopeMu.Unlock()
-	s.pendingWakeScope.CompareAndSwap(0, scopeID)
-	s.MarkDirty(input.DirtyTree)
-}
-
-// TakeScopeDirty clears and reports whether scopeID has a pending dirty bit.
-func (s *Surface) TakeScopeDirty(scopeID uint32) bool {
-	if s == nil || s.detached.Load() || scopeID == 0 {
-		return false
-	}
-	s.scopeMu.Lock()
-	taken := s.pendingScopes.Take(scopeID)
-	s.scopeMu.Unlock()
-	if !taken && s.bindings != nil {
-		taken = s.bindings.Scopes.Take(scopeID)
-	}
-	return taken
-}
-
-// DrainDirtyScopes merges goroutine-pending dirty scopes and L1 Watch*-dirtied
-// binding scopes into dst[:0] in ascending order with zero steady-state allocations.
-func (s *Surface) DrainDirtyScopes(dst []uint32) []uint32 {
-	if s == nil {
-		return dst[:0]
-	}
-	var merged *binding.ScopeSet
-	if s.bindings != nil {
-		merged = &s.bindings.Scopes
-	}
-	s.scopeMu.Lock()
-	if s.pendingScopes.HasDirty() {
-		if merged != nil {
-			out := s.pendingScopes.Drain(dst)
-			s.scopeMu.Unlock()
-			for _, id := range out {
-				merged.Mark(id)
-			}
-			return merged.Drain(out[:0])
-		}
-		out := s.pendingScopes.Drain(dst)
-		s.scopeMu.Unlock()
-		return out
-	}
-	s.scopeMu.Unlock()
-	if merged != nil {
-		return merged.Drain(dst)
-	}
-	return dst[:0]
-}
 
 // ResidencyTier returns s's latest observed ResidencyTier safely from any goroutine.
 func (s *Surface) ResidencyTier() gpu.ResidencyTier {
@@ -482,21 +419,6 @@ func (s *Surface) applyResidency(tier driver.ResidencyTier, syncRuntime bool) {
 	if host := s.host(); host != nil {
 		host.SetResidency(tier)
 	}
-	if s.driver != nil {
-		s.driver.SetResidency(tier)
-	}
-	if syncRuntime && s.rt != nil {
-		s.rt.SyncResidency()
-	}
-	if tier >= gpu.ResidencyTier1B {
-		if cb := s.cb.OnResidency; cb != nil && !s.detached.Load() {
-			if !s.inRenderFrame.Load() && s.uiMu.TryLock() {
-				cb(s, tier)
-				s.uiMu.Unlock()
-			} else {
-				s.storePendingResidencyTrim(tier)
-			}
-		}
 	}
 }
 

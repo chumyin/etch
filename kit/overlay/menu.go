@@ -6,7 +6,6 @@ import (
 
 	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/kit/focus"
-	"github.com/ekesti/etch/rt/motion"
 	"github.com/ekesti/etch/sys/input"
 	"github.com/ekesti/etch/ui"
 )
@@ -76,7 +75,6 @@ const (
 type MenuOpts struct {
 	Anchor          ui.AnchorOpts
 	ZOrder          int32
-	Transition      motion.TransitionSpec
 	CloseOnSelect   MenuCloseMode
 	NoLoop          bool
 	SubmenuSide     ui.AnchorSide
@@ -87,7 +85,6 @@ type MenuOpts struct {
 	OnSelect        func(MenuItem)
 	OnOpenChange    func(bool)
 	OnDismiss       func(focus.DismissReason)
-	RenderContainer func(c *ui.Ctx, h ui.Handle, st ui.PresenceState)
 }
 
 // ContextMenuOpts configures a headless ContextMenu attached to a target region.
@@ -95,7 +92,6 @@ type ContextMenuOpts struct {
 	Open           *ui.State[bool]
 	NonFocusable   bool
 	ZOrder         int32
-	Transition     motion.TransitionSpec
 	CloseOnSelect  MenuCloseMode
 	NoLoop         bool
 	SubmenuSide    ui.AnchorSide
@@ -111,7 +107,6 @@ type ContextMenuOpts struct {
 	OnSelect        func(MenuItem)
 	OnOpenChange    func(bool)
 	OnDismiss       func(focus.DismissReason)
-	RenderContainer func(c *ui.Ctx, h ui.Handle, st ui.PresenceState)
 }
 
 // MenuBarSection describes one top-level menu trigger and its items inside MenuBar.
@@ -125,7 +120,6 @@ type MenuBarSection struct {
 // MenuBarOpts configures a horizontal MenuBar with roving focus and hover-switch.
 type MenuBarOpts struct {
 	ZOrder          int32
-	Transition      motion.TransitionSpec
 	CloseOnSelect   MenuCloseMode
 	NoLoop          bool
 	SubmenuSide     ui.AnchorSide
@@ -135,7 +129,6 @@ type MenuBarOpts struct {
 	TestID          string
 	OnSelect        func(section MenuBarSection, item MenuItem)
 	OnOpenChange    func(activeIndex int)
-	RenderContainer func(c *ui.Ctx, h ui.Handle, st ui.PresenceState)
 }
 
 type menuTriggerSlot struct {
@@ -163,7 +156,6 @@ type menuPanelSlot struct {
 type menuPanelCfg struct {
 	items           []MenuItem
 	zOrder          int32
-	transition      motion.TransitionSpec
 	anchorRef       *ui.Ref
 	anchor          ui.AnchorOpts
 	closeOnSelect   MenuCloseMode
@@ -183,7 +175,6 @@ type menuPanelCfg struct {
 	onLayoutBounds  func(geom.RectF)
 	onPanelHover    func(bool)
 	renderItem      func(c *ui.Ctx, h ui.Handle, item MenuItem, st MenuRenderItemState)
-	renderContainer func(c *ui.Ctx, h ui.Handle, st ui.PresenceState)
 	onMountedRef    func(*ui.Ref)
 }
 
@@ -371,48 +362,9 @@ func Menu(
 			renderTrigger(c, trigH, isOpen)
 		}
 
-		ui.Presence(c, isOpen, o.Transition, func(c *ui.Ctx, st ui.PresenceState) {
-			renderMenuPanel(c, st, menuPanelCfg{
-				items:           items,
-				zOrder:          o.ZOrder,
-				transition:      o.Transition,
-				anchorRef:       trigRef,
-				anchor:          anchor,
-				closeOnSelect:   o.CloseOnSelect,
-				loop:            loop,
-				submenuSide:     subSide,
-				typeaheadReset:  o.TypeaheadReset,
-				label:           o.Label,
-				initialFocusDir: &slot.pendingFocus,
-				onSelect:        o.OnSelect,
-				onCloseSelf: func(reason focus.DismissReason) {
-					if reason == focus.DismissEscape || reason == focus.DismissSelection {
-						trigRef.Focus()
-					}
-					setOpen(false, reason)
-				},
-				onCloseAll: func(reason focus.DismissReason) {
-					if reason == focus.DismissEscape || reason == focus.DismissSelection {
-						trigRef.Focus()
-					}
-					setOpen(false, reason)
-				},
-				onOutsidePortal: func() {
-					slot.justDismissedOutside = true
-				},
-				renderItem:      renderItem,
-				renderContainer: o.RenderContainer,
-				onMountedRef: func(r *ui.Ref) {
-					if !st.Exiting && isOpen {
-						trigH.AddControls(r)
-					}
-				},
-			})
-		})
 	})
 }
 
-func renderMenuPanel(c *ui.Ctx, st ui.PresenceState, cfg menuPanelCfg) {
 	items := flattenMenuItems(cfg.items)
 	slot := ui.Use(c, func() *menuPanelSlot {
 		return &menuPanelSlot{
@@ -460,7 +412,6 @@ func renderMenuPanel(c *ui.Ctx, st ui.PresenceState, cfg menuPanelCfg) {
 	}
 
 	initFocusDir := 0
-	if cfg.initialFocusDir != nil && *cfg.initialFocusDir != 0 && !st.Exiting {
 		initFocusDir = *cfg.initialFocusDir
 		*cfg.initialFocusDir = 0
 	}
@@ -670,9 +621,6 @@ func renderMenuPanel(c *ui.Ctx, st ui.PresenceState, cfg menuPanelCfg) {
 	if cfg.onMountedRef != nil {
 		cfg.onMountedRef(portalRef)
 	}
-	if cfg.renderContainer != nil {
-		cfg.renderContainer(c, portal, st)
-	}
 
 	portal.Body(func() {
 		hi := slot.hilite.Get(c)
@@ -853,54 +801,6 @@ func renderMenuPanel(c *ui.Ctx, st ui.PresenceState, cfg menuPanelCfg) {
 					if subZ != 0 {
 						subZ++
 					}
-					ui.Presence(c, subOpen, cfg.transition, func(c *ui.Ctx, subSt ui.PresenceState) {
-						renderMenuPanel(c, subSt, menuPanelCfg{
-							items:     it.Children,
-							zOrder:    subZ,
-							anchorRef: slot.itemRefs[idx],
-							anchor: ui.AnchorOpts{
-								Side:   cfg.submenuSide,
-								Align:  ui.AnchorStart,
-								Offset: 2,
-								Margin: 8,
-							},
-							transition:      cfg.transition,
-							closeOnSelect:   cfg.closeOnSelect,
-							loop:            cfg.loop,
-							submenuSide:     cfg.submenuSide,
-							typeaheadReset:  cfg.typeaheadReset,
-							label:           it.Label,
-							isSubmenu:       true,
-							parentItemRef:   itemRef,
-							initialFocusDir: &slot.subInitialFocus,
-							onSelect:        cfg.onSelect,
-							onCloseSelf: func(focus.DismissReason) {
-								slot.hoverSubPanel = false
-								slot.pendingSubClose.Set(false)
-								slot.openSub.Set(-1)
-							},
-							onCloseAll: func(reason focus.DismissReason) {
-								slot.hoverSubPanel = false
-								slot.pendingSubClose.Set(false)
-								slot.openSub.Set(-1)
-								if cfg.onCloseAll != nil {
-									cfg.onCloseAll(reason)
-								}
-							},
-							onLayoutBounds: func(b geom.RectF) {
-								slot.subRect = b
-								slot.hasSubRect = b.W > 0 && b.H > 0
-							},
-							onPanelHover: func(entered bool) {
-								slot.hoverSubPanel = entered
-								if entered {
-									slot.pendingSubClose.Set(false)
-								}
-							},
-							renderItem:      cfg.renderItem,
-							renderContainer: cfg.renderContainer,
-						})
-					})
 				}
 			})
 		}

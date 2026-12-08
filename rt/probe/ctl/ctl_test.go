@@ -30,7 +30,6 @@ func TestControlServerLoopbackLifecycleAndStream(t *testing.T) {
 			return RuntimeInfo{Backend: "metal", Surfaces: 2}
 		},
 		SnapshotMemory: func(includeGC bool) probe.MemSample {
-			s := probe.MemSample{AtlasMaskBytes: 65536, LiveChunks: 4}
 			if includeGC {
 				probe.FillGoMemStats(&s)
 			}

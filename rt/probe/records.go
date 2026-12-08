@@ -44,9 +44,6 @@ type MemSample struct {
 	Seq             uint64
 	Frame           uint64
 	Timestamp       time.Duration
-	AtlasMaskBytes  uint64
-	AtlasShapeBytes uint64
-	AtlasColorBytes uint64
 	ImageCacheBytes uint64
 	PurgeableBytes  uint64
 	HeapAlloc       uint64
@@ -57,12 +54,6 @@ type MemSample struct {
 	GCCPUFraction   float64
 	ResidencyTier   uint8
 	HasGoMemStats   bool
-	LiveChunks      uint32
-	LivePrims       uint32
-	LiveLayers      uint32
-	LiveParams      uint32
-	LiveBindings    uint32
-	ActiveMotions   uint32
 	HitRegions      uint32
 	ArenaNodeCap    uint32
 	ArenaNodeLive   uint32

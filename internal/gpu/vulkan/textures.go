@@ -5,7 +5,6 @@ package vulkan
 import (
 	"unsafe"
 
-	"github.com/ekesti/etch/gfx/gpu"
 )
 
 type vkTex struct {
@@ -34,16 +33,6 @@ func vkFormatForBPP(bpp int) uint32 {
 	return vkFormatR8G8B8A8Unorm
 }
 
-func vkFormatForImage(format gpu.ImageFormat) uint32 {
-	switch format {
-	case gpu.FormatBGRA8Premul:
-		return vkFormatB8G8R8A8Unorm
-	case gpu.FormatA8:
-		return vkFormatR8Unorm
-	default:
-		return vkFormatR8G8B8A8Unorm
-	}
-}
 
 func (d *Device) createTexture2D(w, h uint32, vkFmt uint32, usage uint32) (vkTex, bool) {
 	return d.createTexture2DSwizzled(w, h, vkFmt, usage, vkComponentMapping{})

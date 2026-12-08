@@ -6,7 +6,6 @@ import (
 
 	"github.com/ekesti/etch/gfx/text"
 	"github.com/ekesti/etch/kit/edit"
-	"github.com/ekesti/etch/rt/engine"
 	"github.com/ekesti/etch/sys/input"
 	"github.com/ekesti/etch/ui"
 	"github.com/ekesti/etch/ui/uitest"
@@ -211,7 +210,6 @@ func TestTextAreaTextScaleAndAccessToggleSync(t *testing.T) {
 
 	// Changing TextScale to 1.5x updates CaretRect height and triggers LineBoxes when AT turns ON.
 	ts15 := 1.5
-	tv.View.Surface().SetEnvOverride(engine.EnvOverride{TextScale: &ts15})
 	tv.Harness.SetAccessibility(true)
 	tv.StepFrame(16 * time.Millisecond)
 	if lastRender.CaretRect.H <= baseCaretH*1.3 {

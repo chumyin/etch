@@ -12,9 +12,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ekesti/etch/gfx/atlas"
-	"github.com/ekesti/etch/gfx/gpu"
-	"github.com/ekesti/etch/gfx/scene"
 	"github.com/ekesti/etch/internal/devhost/proto"
 	"github.com/ekesti/etch/internal/os/driver"
 )
@@ -84,9 +81,6 @@ type mockHost struct {
 	connMu   sync.Mutex
 	fw       *proto.FrameWriter
 	fwMu     sync.Mutex
-	sr       gpu.StreamReader
-	dstPlan  scene.FramePlan
-	dstRes   gpu.Resources
 	lastSlot int32
 	lastFull bool
 	ackDelay atomic.Int64
@@ -172,7 +166,6 @@ func (h *mockHost) serve() {
 		switch kind {
 		case proto.MsgHello:
 			ack := proto.HelloAck{
-				Version:     proto.ProtocolVersion,
 				Dark:        true,
 				RefreshRate: 120,
 				Scale:       2,
@@ -208,41 +201,6 @@ func (h *mockHost) serve() {
 			raw, _ := json.Marshal(reply)
 			h.fwMu.Lock()
 			werr := h.fw.WriteFrame(proto.MsgWindowCreated, raw)
-			h.fwMu.Unlock()
-			if werr != nil {
-				h.errCh <- werr
-				return
-			}
-		case proto.MsgFrameReady:
-			ready, err := proto.DecodeFrameReady(payload)
-			if err != nil {
-				h.errCh <- err
-				return
-			}
-			var pkt []byte
-			if ready.Slot >= 0 {
-				pkt = h.shm.SlotBytes(int(ready.Slot))[:ready.ByteLen]
-			} else {
-				pkt = ready.Payload
-			}
-			full, err := h.sr.DecodeFrame(pkt, &h.dstPlan, h.dstRes)
-			if err != nil {
-				h.errCh <- err
-				return
-			}
-			h.lastSlot = ready.Slot
-			h.lastFull = full
-			if d := time.Duration(h.ackDelay.Load()); d > 0 {
-				time.Sleep(d)
-			}
-			ack := proto.AppendFrameAck(ackBuf[:0], proto.FrameAck{
-				WinID:     ready.WinID,
-				FrameSeq:  ready.FrameSeq,
-				BufferAge: 1,
-				PresentNS: 12345,
-			})
-			h.fwMu.Lock()
-			werr := h.fw.WriteFrame(proto.MsgFrameAck, ack)
 			h.fwMu.Unlock()
 			if werr != nil {
 				h.errCh <- werr
@@ -308,88 +266,6 @@ func (h *mockHost) close() {
 	}
 }
 
-func TestClientDirectSHMAndInlineFallback(t *testing.T) {
-	t.Parallel()
-	// 1. Direct SHM path.
-	h := startMockHost(t, 64*1024)
-	b := NewBackend(h.addr)
-	if err := b.Init(&testAppHandler{}, driver.AppOptions{Name: "test"}); err != nil {
-		t.Fatalf("Init: %v", err)
-	}
-	win, err := b.NewWindow(&driver.WindowOptions{Width: 800, Height: 600, Surface: true}, &testWinHandler{})
-	if err != nil {
-		t.Fatalf("NewWindow: %v", err)
-	}
-	if win.Surface().Caps()&(driver.CapMetalLayer|driver.CapEmbeddedViews) != 0 {
-		t.Fatalf("remote window must strip host-only surface caps, got %v", win.Surface().Caps())
-	}
-	rr, err := win.(driver.RendererProvider).OpenRenderer("")
-	if err != nil {
-		t.Fatalf("OpenRenderer: %v", err)
-	}
-
-	sc := scene.NewScene(nil)
-	sc.Layers().Set(0, scene.LayerDesc{Transform: scene.IdentityTransform(), Opacity: 1, Flags: scene.LayerVisible})
-	ch := sc.AllocChunk(0, 0, []scene.Primitive{
-		scene.InlineRectPrimitive(0, 10, 10, 100, 40, [4]float32{4, 4, 4, 4}, 0, scene.PackRGBA8(20, 30, 40, 255)),
-		scene.InlineRectPrimitive(0, 20, 60, 120, 30, [4]float32{}, 0, scene.PackRGBA8(200, 210, 220, 255)),
-	})
-
-	vp := image.Rect(0, 0, 800, 600)
-	plan := sc.Compile(vp, 2, rr.BufferAge())
-	stats, err := rr.Render(plan, gpu.Resources{})
-	if err != nil {
-		t.Fatalf("Render full: %v", err)
-	}
-	if stats.PresentNS != 12345 || rr.BufferAge() != 1 || h.lastSlot < 0 || !h.lastFull {
-		t.Fatalf("unexpected initial SHM render state: stats=%+v age=%d slot=%d full=%v", stats, rr.BufferAge(), h.lastSlot, h.lastFull)
-	}
-
-	// Steady delta frame on SHM.
-	sc.UpdateChunk(ch, []scene.Primitive{
-		scene.InlineRectPrimitive(0, 12, 12, 100, 40, [4]float32{4, 4, 4, 4}, 0, scene.PackRGBA8(25, 35, 45, 255)),
-		scene.InlineRectPrimitive(0, 20, 60, 120, 30, [4]float32{}, 0, scene.PackRGBA8(200, 210, 220, 255)),
-	})
-	plan2 := sc.Compile(vp, 2, rr.BufferAge())
-	if _, err := rr.Render(plan2, gpu.Resources{}); err != nil {
-		t.Fatalf("Render delta: %v", err)
-	}
-	if h.lastSlot < 0 || h.lastFull || len(h.dstPlan.Primitives) != len(plan2.Primitives) {
-		t.Fatalf("unexpected steady SHM state: slot=%d full=%v gotPrims=%d wantPrims=%d", h.lastSlot, h.lastFull, len(h.dstPlan.Primitives), len(plan2.Primitives))
-	}
-	b.Quit()
-	if err := <-h.errCh; err != nil {
-		t.Fatalf("mock host error: %v", err)
-	}
-
-	// 2. Inline fallback when frame exceeds SHM slot size (256 B).
-	hSmall := startMockHost(t, 256)
-	bSmall := NewBackend(hSmall.addr)
-	if err := bSmall.Init(&testAppHandler{}, driver.AppOptions{Name: "fallback"}); err != nil {
-		t.Fatalf("Init small SHM: %v", err)
-	}
-	winSmall, err := bSmall.NewWindow(&driver.WindowOptions{Width: 800, Height: 600, Surface: true}, &testWinHandler{})
-	if err != nil {
-		t.Fatalf("NewWindow small SHM: %v", err)
-	}
-	rrSmall, _ := winSmall.(driver.RendererProvider).OpenRenderer("")
-
-	bigScene := scene.NewScene(nil)
-	bigScene.Layers().Set(0, scene.LayerDesc{Transform: scene.IdentityTransform(), Opacity: 1, Flags: scene.LayerVisible})
-	prims := make([]scene.Primitive, 20)
-	for i := range prims {
-		prims[i] = scene.InlineRectPrimitive(0, float32(i*10), 10, 8, 8, [4]float32{}, 0, scene.PackRGBA8(byte(i), 100, 200, 255))
-	}
-	bigScene.AllocChunk(0, 0, prims)
-	bigPlan := bigScene.Compile(vp, 2, 0)
-	if _, err := rrSmall.Render(bigPlan, gpu.Resources{}); err != nil {
-		t.Fatalf("Render inline fallback: %v", err)
-	}
-	if hSmall.lastSlot != -1 || len(hSmall.dstPlan.Primitives) != len(bigPlan.Primitives) {
-		t.Fatalf("expected inline fallback (slot=-1, %d prims), got slot=%d prims=%d", len(bigPlan.Primitives), hSmall.lastSlot, len(hSmall.dstPlan.Primitives))
-	}
-	bSmall.Quit()
-}
 
 func TestClientSurfaceEventSyncReplyAndConcurrentQuit(t *testing.T) {
 	t.Parallel()
@@ -413,7 +289,7 @@ func TestClientSurfaceEventSyncReplyAndConcurrentQuit(t *testing.T) {
 			srvDone <- err
 			return
 		}
-		rawAck, _ := json.Marshal(proto.HelloAck{Version: proto.ProtocolVersion, Scale: 2})
+		rawAck, _ := json.Marshal(proto.HelloAck{Version: 2, Scale: 2})
 		_ = fw.WriteFrame(proto.MsgHelloAck, rawAck)
 
 		// CreateWindow
@@ -641,7 +517,7 @@ func TestClientClockRebaseAndRefreshPeriod(t *testing.T) {
 	runCase(t, "host_ahead_10s_and_clamp",
 		func(localNow time.Duration) proto.HelloAck {
 			return proto.HelloAck{
-				Version:    proto.ProtocolVersion,
+				Version:    2,
 				Scale:      2,
 				HostMonoNS: (localNow + 10*time.Second).Nanoseconds(),
 			}
@@ -692,7 +568,7 @@ func TestClientClockRebaseAndRefreshPeriod(t *testing.T) {
 		func(localNow time.Duration) proto.HelloAck {
 			// Ensure positive HostMonoNS well behind local clock.
 			return proto.HelloAck{
-				Version:    proto.ProtocolVersion,
+				Version:    2,
 				Scale:      2,
 				HostMonoNS: 1,
 			}
@@ -893,7 +769,7 @@ func TestClientRequestFrameNeverLatched(t *testing.T) {
 			srvErr <- err
 			return
 		}
-		rawAck, _ := json.Marshal(proto.HelloAck{Version: proto.ProtocolVersion, Scale: 2})
+		rawAck, _ := json.Marshal(proto.HelloAck{Version: 2, Scale: 2})
 		if err := fw.WriteFrame(proto.MsgHelloAck, rawAck); err != nil {
 			srvErr <- err
 			return
@@ -986,40 +862,3 @@ func TestRemoteWindowSuppressesNoOpAccessibilityOn(t *testing.T) {
 	}
 }
 
-func TestRemoteRendererSplitsHostWaitFromEncodeNS(t *testing.T) {
-	t.Parallel()
-	h := startMockHost(t, 64*1024)
-	h.ackDelay.Store(int64(20 * time.Millisecond))
-
-	b := NewBackend(h.addr)
-	if err := b.Init(&testAppHandler{}, driver.AppOptions{Name: "wait-split"}); err != nil {
-		t.Fatalf("Init: %v", err)
-	}
-	defer b.Quit()
-
-	win, err := b.NewWindow(&driver.WindowOptions{Width: 320, Height: 240, Surface: true}, &testWinHandler{})
-	if err != nil {
-		t.Fatalf("NewWindow: %v", err)
-	}
-	rr, err := win.(driver.RendererProvider).OpenRenderer("")
-	if err != nil {
-		t.Fatalf("OpenRenderer: %v", err)
-	}
-
-	sc := scene.NewScene(nil)
-	sc.Layers().Set(0, scene.LayerDesc{Transform: scene.IdentityTransform(), Opacity: 1, Flags: scene.LayerVisible})
-	sc.AllocChunk(0, 0, []scene.Primitive{
-		scene.InlineRectPrimitive(0, 0, 0, 100, 100, [4]float32{}, 0, scene.PackRGBA8(10, 20, 30, 255)),
-	})
-	plan := sc.Compile(image.Rect(0, 0, 320, 240), 2, 0)
-	stats, err := rr.Render(plan, gpu.Resources{})
-	if err != nil {
-		t.Fatalf("Render: %v", err)
-	}
-	if time.Duration(stats.HostWaitNS) < 15*time.Millisecond {
-		t.Fatalf("HostWaitNS = %v, want >= 15ms", time.Duration(stats.HostWaitNS))
-	}
-	if time.Duration(stats.EncodeNS) >= 10*time.Millisecond {
-		t.Fatalf("EncodeNS = %v, want < 10ms (IPC wait must not pollute EncodeNS)", time.Duration(stats.EncodeNS))
-	}
-}

@@ -6,7 +6,6 @@ import (
 
 	"github.com/ekesti/etch/gfx/text"
 	"github.com/ekesti/etch/kit/overlay"
-	"github.com/ekesti/etch/rt/motion"
 	"github.com/ekesti/etch/sys/input"
 	"github.com/ekesti/etch/ui"
 	"github.com/ekesti/etch/ui/uitest"
@@ -67,9 +66,6 @@ func TestMenuHeterogeneousItemsNavigationTypeaheadAndSubmenu(t *testing.T) {
 				},
 				overlay.MenuOpts{
 					Label: "View Menu",
-					RenderContainer: func(c *ui.Ctx, h ui.Handle, st ui.PresenceState) {
-						h.Size(ui.Px(160), ui.Hug).BindOpacity(st.Progress)
-					},
 					OnSelect: func(it overlay.MenuItem) {
 						picked = append(picked, it.ID)
 					},
@@ -194,7 +190,6 @@ func TestContextMenuSecondaryClickAndKeyboard(t *testing.T) {
 	t.Parallel()
 	var picked string
 	var targetKey ui.NodeKey
-	spec := motion.TransitionSpec{Duration: 60 * time.Millisecond}
 
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		items := []overlay.MenuItem{
@@ -214,10 +209,6 @@ func TestContextMenuSecondaryClickAndKeyboard(t *testing.T) {
 				},
 				overlay.ContextMenuOpts{
 					Label:      "Canvas context",
-					Transition: spec,
-					RenderContainer: func(c *ui.Ctx, h ui.Handle, st ui.PresenceState) {
-						h.Size(ui.Px(110), ui.Hug).BindOpacity(st.Progress)
-					},
 					OnSelect: func(it overlay.MenuItem) { picked = it.ID },
 				},
 			)
@@ -259,9 +250,6 @@ func TestContextMenuSecondaryClickAndKeyboard(t *testing.T) {
 	tv.Settle(30)
 	if picked != "paste" {
 		t.Fatalf("picked=%q, want paste", picked)
-	}
-	if tv.Harness.Surface.Scene().Layers().LiveCount() != 1 {
-		t.Fatalf("expected ContextMenu closed back to 1 layer, got %d", tv.Harness.Surface.Scene().Layers().LiveCount())
 	}
 
 	// Shift+F10 on focused target opens ContextMenu via keyboard.
@@ -318,9 +306,6 @@ func TestMenuBarRovingAndHoverSwitch(t *testing.T) {
 				},
 				overlay.MenuBarOpts{
 					Label: "App menu",
-					RenderContainer: func(c *ui.Ctx, h ui.Handle, _ ui.PresenceState) {
-						h.Size(ui.Px(120), ui.Hug)
-					},
 					OnOpenChange: func(idx int) { openSec = idx },
 					OnSelect:     func(sec overlay.MenuBarSection, it overlay.MenuItem) { selected = sec.ID + ":" + it.ID },
 				},
@@ -582,9 +567,6 @@ func TestContextMenuNonFocusableAndItemID(t *testing.T) {
 				},
 				overlay.ContextMenuOpts{
 					NonFocusable: true,
-					RenderContainer: func(c *ui.Ctx, h ui.Handle, _ ui.PresenceState) {
-						h.Size(ui.Px(100), ui.Hug)
-					},
 				},
 			)
 		})

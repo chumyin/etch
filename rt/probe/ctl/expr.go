@@ -456,7 +456,6 @@ const (
 	rfPhaseAnimateMS
 	rfPhaseBuildMS
 	rfPhaseLayoutMS
-	rfPhaseCommitMS
 	rfPhaseCompileMS
 	rfPhaseGPUEncodeMS
 	rfPhaseGPUPresentMS
@@ -772,8 +771,6 @@ func resolveRuleField(raw string) (rf ruleFieldID, ev string, mask probe.Mask, e
 		return rfPhaseBuildMS, "frame", probe.MaskPhases, nil
 	case "phase.layout_ms", "frame.phase.layout_ms":
 		return rfPhaseLayoutMS, "frame", probe.MaskPhases, nil
-	case "phase.commit_ms", "frame.phase.commit_ms":
-		return rfPhaseCommitMS, "frame", probe.MaskPhases, nil
 	case "phase.compile_ms", "frame.phase.compile_ms":
 		return rfPhaseCompileMS, "frame", probe.MaskPhases, nil
 	case "phase.gpu_encode_ms", "frame.phase.gpu_encode_ms":
@@ -994,8 +991,6 @@ func frameFieldNumber(rf ruleFieldID, rec *probe.FrameRecord) (float64, bool) {
 		return float64(rec.Phases[probe.PhaseBuild]) / 1e6, true
 	case rfPhaseLayoutMS:
 		return float64(rec.Phases[probe.PhaseLayout]) / 1e6, true
-	case rfPhaseCommitMS:
-		return float64(rec.Phases[probe.PhaseCommit]) / 1e6, true
 	case rfPhaseCompileMS:
 		return float64(rec.Phases[probe.PhaseCompile]) / 1e6, true
 	case rfPhaseGPUEncodeMS:

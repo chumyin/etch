@@ -32,9 +32,6 @@ type rpcResult struct {
 	err     error
 }
 
-type frameAckWaiter struct {
-	ch chan proto.FrameAck
-}
 
 // Backend implements driver.Backend over Process A's Scene Host socket + SHM ring.
 type Backend struct {
@@ -60,10 +57,6 @@ type Backend struct {
 
 	initMu       sync.Mutex
 	pendingWait  map[proto.MsgKind]chan rpcResult
-	ackWaitMu    sync.Mutex
-	fastAckSeq   uint64
-	fastAckCh    chan proto.FrameAck
-	frameWait    map[uint64]chan proto.FrameAck
 	stateMu      sync.Mutex
 	nextStateReq uint64
 	stateWait    map[uint64]chan proto.StateReply
@@ -90,7 +83,6 @@ func NewBackend(addr string) *Backend {
 		addr:        addr,
 		wins:        make(map[uint32]*remoteWindow),
 		pendingWait: make(map[proto.MsgKind]chan rpcResult),
-		frameWait:   make(map[uint64]chan proto.FrameAck),
 		stateWait:   make(map[uint64]chan proto.StateReply),
 		signalCh:    make(chan struct{}, 1),
 		wakeCh:      make(chan struct{}, 1),
@@ -119,7 +111,6 @@ func (b *Backend) Init(h driver.AppHandler, opts driver.AppOptions) error {
 
 	t0 := driver.MonotonicNow()
 	if err := b.writeJSON(proto.MsgHello, proto.Hello{
-		Version: proto.ProtocolVersion,
 		PID:     os.Getpid(),
 		AppName: opts.Name,
 	}); err != nil {
@@ -288,18 +279,6 @@ func (b *Backend) writeMsg(kind proto.MsgKind, payload []byte) error {
 	return proto.WriteMsg(b.conn, kind, payload)
 }
 
-func (b *Backend) writeFrameReady(fr proto.FrameReady) error {
-	if b.closed.Load() {
-		return errClosed
-	}
-	b.sendMu.Lock()
-	defer b.sendMu.Unlock()
-	if b.writer == nil {
-		return errClosed
-	}
-	b.writeScratch = proto.AppendFrameReady(b.writeScratch[:0], fr)
-	return b.writer.WriteFrame(proto.MsgFrameReady, b.writeScratch)
-}
 
 func (b *Backend) writeSyncReply(sr proto.SyncReply) error {
 	if b.closed.Load() {
@@ -444,27 +423,6 @@ func (b *Backend) writeJSON(kind proto.MsgKind, v any) error {
 	return b.writeMsg(kind, raw)
 }
 
-func (b *Backend) registerFrameWait(seq uint64, ch chan proto.FrameAck) {
-	b.ackWaitMu.Lock()
-	if b.fastAckCh == nil {
-		b.fastAckSeq = seq
-		b.fastAckCh = ch
-	} else {
-		b.frameWait[seq] = ch
-	}
-	b.ackWaitMu.Unlock()
-}
-
-func (b *Backend) dropFrameWait(seq uint64) {
-	b.ackWaitMu.Lock()
-	if seq == b.fastAckSeq {
-		b.fastAckSeq = 0
-		b.fastAckCh = nil
-	} else {
-		delete(b.frameWait, seq)
-	}
-	b.ackWaitMu.Unlock()
-}
 
 func (b *Backend) readLoop() {
 	defer func() {
@@ -475,11 +433,6 @@ func (b *Backend) readLoop() {
 		}
 		b.initMu.Unlock()
 
-		b.ackWaitMu.Lock()
-		b.fastAckSeq = 0
-		b.fastAckCh = nil
-		clear(b.frameWait)
-		b.ackWaitMu.Unlock()
 
 		b.stateMu.Lock()
 		for id, ch := range b.stateWait {
@@ -508,26 +461,6 @@ func (b *Backend) readLoop() {
 			if ch != nil {
 				cp := append([]byte(nil), payload...)
 				ch <- rpcResult{kind: kind, payload: cp}
-			}
-		case proto.MsgFrameAck:
-			if ack, err := proto.DecodeFrameAck(payload); err == nil {
-				b.ackWaitMu.Lock()
-				var ch chan proto.FrameAck
-				if ack.FrameSeq == b.fastAckSeq && b.fastAckCh != nil {
-					ch = b.fastAckCh
-					b.fastAckSeq = 0
-					b.fastAckCh = nil
-				} else {
-					ch = b.frameWait[ack.FrameSeq]
-					delete(b.frameWait, ack.FrameSeq)
-				}
-				b.ackWaitMu.Unlock()
-				if ch != nil {
-					select {
-					case ch <- ack:
-					default:
-					}
-				}
 			}
 		case proto.MsgSurfaceEvent:
 			if ev, err := proto.DecodeSurfaceEvent(payload); err == nil {

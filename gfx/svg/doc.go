@@ -5,7 +5,6 @@ import (
 	"slices"
 
 	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/gfx/paint"
 	"github.com/ekesti/etch/gfx/text"
 )
 
@@ -35,24 +34,6 @@ type TextShaper interface {
 	Layout(content string, style TextStyle) *text.Layout
 }
 
-// DrawOptions configures runtime SVG rendering parameters on Doc.Draw.
-type DrawOptions struct {
-	// CurrentColor resolves SVG `currentColor` values (defaults to black when zero-alpha).
-	CurrentColor paint.Color
-	// OverrideColor replaces all drawn paints with a monochrome tint (preserving relative alpha) when HasOverride is true.
-	OverrideColor paint.Color
-	HasOverride   bool
-	// Dark selects the @media (prefers-color-scheme: dark) variant when available.
-	Dark bool
-	// Fit controls aspect-ratio fitting inside bounds (defaults to FitContain).
-	Fit FitMode
-	// AlignX and AlignY control placement in [0, 1] when HasAlign is true (defaults to 0.5 centered).
-	AlignX   float32
-	AlignY   float32
-	HasAlign bool
-	// TextShaper shapes SVG <text> elements.
-	TextShaper TextShaper
-}
 
 // Doc is a compiled, immutable, goroutine-safe SVG document ready for zero-allocation
 // emission onto any paint.Painter.
@@ -85,58 +66,6 @@ const (
 	opText
 )
 
-type gradStop struct {
-	offset    float32
-	color     paint.Color
-	opacity   float32
-	isCurrent bool
-}
-
-type compiledPaint struct {
-	hasColor  bool
-	isCurrent bool
-	color     paint.Color
-
-	hasGrad        bool
-	gradKind       paint.BrushKind
-	spread         paint.SpreadMethod
-	interp         paint.ColorInterp
-	userSpace      bool
-	p0             paint.PtF
-	p1             paint.PtF
-	center         paint.PtF
-	innerR         float32
-	radius         float32
-	gradMat        paint.Mat2D
-	stops          []gradStop
-	staticStops    []paint.GradientStop
-	hasCurrentStop bool
-}
-
-type textAnchor uint8
-
-const (
-	anchorStart textAnchor = iota
-	anchorMiddle
-	anchorEnd
-)
-
-type drawOp struct {
-	kind       opKind
-	mat        paint.Mat2D
-	rect       geom.RectF
-	radii      [4]float32
-	opacity    float32
-	path       paint.Path
-	fillRule   paint.FillRule
-	strokeW    float32
-	nonScaling bool
-	paint      compiledPaint
-	textStr    string
-	textPos    paint.PtF
-	textStyle  TextStyle
-	textAnchor textAnchor
-}
 
 // Parse parses and compiles a full SVG document (including <style>, <text>, and <marker>).
 func Parse(data []byte) (*Doc, error) {

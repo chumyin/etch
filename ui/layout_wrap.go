@@ -6,12 +6,9 @@ func (v *View) layoutWrap(parent NodeID, rtl bool, insets Edge, innerW, innerH f
 	n := v.nodes.at(int(parent))
 	var colGap, rowGap float32
 	var alignContent Align
-	if n.coldLayout != 0 {
-		cl := v.coldLayouts.at(int(n.coldLayout))
 		colGap = cl.gap[0]
 		rowGap = cl.gap[1]
 		if cl.extraIdx != 0 {
-			alignContent = v.coldLayoutExtras.at(int(cl.extraIdx)).alignContent
 		}
 	}
 	mainAl := n.mainAlign()
@@ -20,7 +17,6 @@ func (v *View) layoutWrap(parent NodeID, rtl bool, insets Edge, innerW, innerH f
 	childBase := len(v.layoutChildScratch)
 	lineBase := len(v.layoutLineScratch)
 
-	v.preLayoutWrapOrColChildren(parent, innerW, rtl)
 
 	for ch := n.firstChild; ch != 0; ch = v.nodes.at(int(ch)).nextSibling {
 		cn := v.nodes.at(int(ch))
@@ -34,7 +30,6 @@ func (v *View) layoutWrap(parent NodeID, rtl bool, insets Edge, innerW, innerH f
 		}
 		var cMinW, cMinH float32
 		cMaxW, cMaxH := float32(math.MaxFloat32), float32(math.MaxFloat32)
-		if cn.coldLayout != 0 {
 			cMinW, cMaxW, cMinH, cMaxH, _ = v.sizeLimits(ch, innerW, innerH)
 		}
 		mw, mh, _ := v.measureNode(ch, innerW, innerH, false, false, rtl)
@@ -181,7 +176,6 @@ func (v *View) layoutWrap(parent NodeID, rtl bool, insets Edge, innerW, innerH f
 			cn.rect[0] = px
 			cn.rect[1] = curY + offY
 			if it.frozen || cn.rect[0] != it.x || cn.rect[1] != it.y {
-				v.markLayoutCommitDirty(it.id)
 			}
 			curX += it.mainSize
 		}

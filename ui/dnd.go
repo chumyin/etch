@@ -192,7 +192,6 @@ func (v *View) maybeStartDragOnMove(ev input.SurfaceEvent) bool {
 		return false
 	}
 	srcID := v.pendingDrag.sourceID
-	if !v.isNodeVisibleInTree(srcID) || v.isNodeInExitingPresence(srcID) {
 		v.clearPendingDrag()
 		return false
 	}
@@ -301,7 +300,6 @@ func (v *View) findMatchingDropTarget(wx, wy float32, formats []transfer.Format,
 	if idx == nil {
 		return 0
 	}
-	plan := v.surf.Scene().LastPlan()
 	hits := idx.HitTestAll(v.layoutHitScratch[:0], plan, v.surf.DIPViewport(), wx, wy)
 	if r := v.surf.Router(); r != nil && r.ModalDepth() > 0 {
 		hits = r.FilterHits(hits, plan)
@@ -320,7 +318,6 @@ func (v *View) findMatchingDropTarget(wx, wy float32, formats []transfer.Format,
 
 func (v *View) matchDropChain(start NodeID, offered []transfer.Format, isLocal bool) NodeID {
 	for cur := start; cur != 0 && int(cur) < v.nodes.len() && v.nodes.at(int(cur)).isAlive(); cur = v.nodes.at(int(cur)).parent {
-		if v.isNodeInExitingPresence(cur) {
 			continue
 		}
 		in := v.nodeInteractIf(cur)
@@ -665,7 +662,6 @@ func (v *View) syncDropFormats() {
 	if len(v.dropTargetNodes) > 0 {
 		for _, id := range v.dropTargetNodes {
 			in := v.nodeInteractIf(id)
-			if in == nil || !in.hasDropTarget || !v.isNodeVisibleInTree(id) || v.isNodeInExitingPresence(id) {
 				continue
 			}
 			if dt := in.dropTargetAt(v); dt != nil {

@@ -1,6 +1,5 @@
 package icon
 
-import "github.com/ekesti/etch/gfx/paint"
 
 const defaultStrokeWidth float32 = 1.85
 
@@ -97,7 +96,6 @@ var (
 			{
 				Cmds:     MustParsePath("M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0Z"),
 				Fill:     true,
-				FillRule: paint.FillNonZero,
 			},
 		},
 	})

@@ -5,7 +5,6 @@ import (
 	"time"
 	"unsafe"
 
-	"github.com/ekesti/etch/rt/binding"
 	"github.com/ekesti/etch/rt/engine"
 	"github.com/ekesti/etch/rt/motion"
 	"github.com/ekesti/etch/sys/input"
@@ -47,13 +46,10 @@ type floatExpr struct {
 	state          *State[float32]
 	track          motion.TrackID
 	scroll         *ScrollState
-	look           binding.LookID
-	lookCh         binding.LookChannel
 	a, b           float32
 	tKind          floatExprKind
 	tSt            *State[float32]
 	tTrk           motion.TrackID
-	op             binding.ExprOp
 	argA           uint32
 	argB           uint32
 	argC           uint32
@@ -147,15 +143,11 @@ func (s *SpringState) attachSurface(surf *engine.Surface) {
 	if s.surf == surf && s.track != (motion.TrackID{}) {
 		return
 	}
-	mot := surf.Motion()
 	if mot == nil {
 		s.surf = surf
 		return
 	}
-	l1 := surf.LockL1()
-	defer surf.UnlockL1(l1)
 	if s.track != (motion.TrackID{}) && s.owned && s.surf != nil && s.surf != surf {
-		if oldMot := s.surf.Motion(); oldMot != nil {
 			oldMot.Release(s.track)
 		}
 	}
@@ -183,10 +175,7 @@ func (s *SpringState) Dispose() {
 	s.surf = nil
 	s.mu.Unlock()
 	if surf != nil && trk != (motion.TrackID{}) && owned {
-		if mot := surf.Motion(); mot != nil {
-			l1 := surf.LockL1()
 			mot.Release(trk)
-			surf.UnlockL1(l1)
 		}
 	}
 }
@@ -202,7 +191,6 @@ func (s *SpringState) Value() float32 {
 	cur := s.current
 	s.mu.Unlock()
 	if surf != nil && trk != (motion.TrackID{}) {
-		if mot := surf.Motion(); mot != nil {
 			if v, ok := mot.Value(trk); ok {
 				return v
 			}
@@ -233,10 +221,7 @@ func (s *SpringState) Set(v float32) {
 	trk := s.track
 	s.mu.Unlock()
 	if surf != nil && trk != (motion.TrackID{}) {
-		if mot := surf.Motion(); mot != nil {
-			l1 := surf.LockL1()
 			mot.SetSpringValue(trk, v)
-			surf.UnlockL1(l1)
 			surf.MarkDirty(input.DirtyMotion)
 		}
 	}
@@ -261,12 +246,10 @@ func (s *SpringState) AnimateTo(target float32, opts ...SpringSpec) {
 		s.mu.Unlock()
 		return
 	}
-	mot := surf.Motion()
 	s.mu.Unlock()
 	if mot == nil {
 		return
 	}
-	l1 := surf.LockL1()
 	if val, ok := mot.Value(trk); ok {
 		s.mu.Lock()
 		s.current = val
@@ -276,7 +259,6 @@ func (s *SpringState) AnimateTo(target float32, opts ...SpringSpec) {
 		mot.SetSpringVelocity(trk, float32(spec.InitialVelocity))
 	}
 	mot.SetSpringTarget(trk, target, &spec, nil)
-	surf.UnlockL1(l1)
 	surf.MarkDirty(input.DirtyMotion)
 }
 
@@ -294,7 +276,6 @@ func (s *SpringState) Float(c *Ctx) Float {
 	trk := s.track
 	cur := s.current
 	s.mu.Unlock()
-	if mot := c.v.surf.Motion(); mot != nil && trk != (motion.TrackID{}) {
 		if v, ok := mot.Value(trk); ok {
 			cur = v
 		}
@@ -409,14 +390,11 @@ func OnSettle(c *Ctx, f Float, fn func()) {
 	if c == nil || c.v == nil || c.v.surf == nil || fn == nil || f.handle == 0 {
 		return
 	}
-	mot := c.v.surf.Motion()
 	if mot == nil {
 		return
 	}
 	if trk, ok := c.resolveTrackID(f); ok && trk.IsValid() {
-		l1 := c.v.surf.LockL1()
 		mot.SetObserverOnSettle(trk, fn)
-		c.v.surf.UnlockL1(l1)
 	}
 }
 
@@ -455,142 +433,3 @@ func (c *Ctx) resolveTrackIDHandle(handle uint32, depth int) (motion.TrackID, bo
 
 // Lerp linearly interpolates a -> b by normalized reactive t (mapped via rt/binding.LinkSpec
 // on GPU bindings, or constant-folded immediately when t is constant).
-func Lerp(c *Ctx, a, b float32, t Float) Float {
-	cur := a + (b-a)*t.val
-	if t.handle == 0 || c == nil {
-		return Float{val: cur}
-	}
-	te, ok := c.floatExprAt(t.handle)
-	if !ok {
-		return Float{val: cur}
-	}
-	switch te.kind {
-	case floatExprState:
-		id := c.allocFloatExpr(floatExpr{
-			kind:  floatExprLerp,
-			a:     a,
-			b:     b,
-			tKind: floatExprState,
-			tSt:   te.state,
-			val:   cur,
-		})
-		return Float{val: cur, handle: id}
-	case floatExprTrack:
-		id := c.allocFloatExpr(floatExpr{
-			kind:  floatExprLerp,
-			a:     a,
-			b:     b,
-			tKind: floatExprTrack,
-			tTrk:  te.track,
-			val:   cur,
-		})
-		return Float{val: cur, handle: id}
-	case floatExprLerp:
-		// Fold affine composition: a + (b-a)*(te.a + (te.b-te.a)*u)
-		id := c.allocFloatExpr(floatExpr{
-			kind:  floatExprLerp,
-			a:     a + (b-a)*te.a,
-			b:     a + (b-a)*te.b,
-			tKind: te.tKind,
-			tSt:   te.tSt,
-			tTrk:  te.tTrk,
-			val:   cur,
-		})
-		return Float{val: cur, handle: id}
-	case floatExprScrollX, floatExprScrollProgressX, floatExprScrollY, floatExprScrollProgressY, floatExprLook, floatExprOp:
-		id := c.allocFloatExpr(floatExpr{
-			kind: floatExprOp,
-			op:   binding.ExprLerp,
-			argC: t.handle,
-			c0:   a,
-			c1:   b,
-			val:  cur,
-		})
-		return Float{val: cur, handle: id}
-	default:
-		return Float{val: cur}
-	}
-}
-
-// Remap linearly maps f from [inMin..inMax] to [outMin..outMax], constant-folding
-// when f is constant or building an L1 rt/binding.ExprRemap node when reactive.
-func (f Float) Remap(c *Ctx, inMin, inMax, outMin, outMax float32) Float {
-	cur := outMin
-	if span := inMax - inMin; span != 0 {
-		cur = outMin + (outMax-outMin)*((f.val-inMin)/span)
-	}
-	if f.handle == 0 || c == nil {
-		return Float{val: cur}
-	}
-	id := c.allocFloatExpr(floatExpr{
-		kind: floatExprOp,
-		op:   binding.ExprRemap,
-		argA: f.handle,
-		c0:   inMin,
-		c1:   inMax,
-		c2:   outMin,
-		c3:   outMax,
-		val:  cur,
-	})
-	return Float{val: cur, handle: id}
-}
-
-// Clamp constrains f to [lo..hi] (swapping bounds if lo > hi), constant-folding
-// when f is constant or building an L1 rt/binding.ExprClamp node when reactive.
-func (f Float) Clamp(c *Ctx, lo, hi float32) Float {
-	if lo > hi {
-		lo, hi = hi, lo
-	}
-	cur := f.val
-	if !(cur >= lo) {
-		cur = lo
-	} else if cur > hi {
-		cur = hi
-	}
-	if f.handle == 0 || c == nil {
-		return Float{val: cur}
-	}
-	id := c.allocFloatExpr(floatExpr{
-		kind: floatExprOp,
-		op:   binding.ExprClamp,
-		argA: f.handle,
-		c0:   lo,
-		c1:   hi,
-		val:  cur,
-	})
-	return Float{val: cur, handle: id}
-}
-
-// Mul multiplies f by k, constant-folding when f is constant or building an
-// L1 rt/binding.ExprMul node when reactive.
-func (f Float) Mul(c *Ctx, k float32) Float {
-	cur := f.val * k
-	if f.handle == 0 || c == nil {
-		return Float{val: cur}
-	}
-	id := c.allocFloatExpr(floatExpr{
-		kind: floatExprOp,
-		op:   binding.ExprMul,
-		argA: f.handle,
-		c0:   k,
-		val:  cur,
-	})
-	return Float{val: cur, handle: id}
-}
-
-// Add offsets f by d, constant-folding when f is constant or building an
-// L1 rt/binding.ExprAdd node when reactive.
-func (f Float) Add(c *Ctx, d float32) Float {
-	cur := f.val + d
-	if f.handle == 0 || c == nil {
-		return Float{val: cur}
-	}
-	id := c.allocFloatExpr(floatExpr{
-		kind: floatExprOp,
-		op:   binding.ExprAdd,
-		argA: f.handle,
-		c0:   d,
-		val:  cur,
-	})
-	return Float{val: cur, handle: id}
-}

@@ -4,9 +4,6 @@ import (
 	"math"
 	"unsafe"
 
-	"github.com/ekesti/etch/gfx/paint"
-	"github.com/ekesti/etch/gfx/scene"
-	"github.com/ekesti/etch/rt/binding"
 	"github.com/ekesti/etch/rt/motion"
 )
 
@@ -22,25 +19,6 @@ var _ = [1]struct{}{}[unsafe.Sizeof(Color{})-20]
 // Transparent is a zero-alpha literal Color.
 var Transparent Color
 
-// FromPaint converts a straight-alpha Tier-0 paint.Color into a premultiplied ui.Color.
-func FromPaint(c paint.Color) Color {
-	return RGBA(c.R, c.G, c.B, c.A)
-}
-
-// Paint converts premultiplied ui.Color into straight-alpha paint.Color for .Draw/.DrawOver.
-func (c Color) Paint() paint.Color {
-	a := clamp01(c.A)
-	if a <= 0 {
-		return paint.Color{}
-	}
-	if a >= 1 {
-		return paint.RGBA(clamp01(c.R), clamp01(c.G), clamp01(c.B), 1)
-	}
-	invA := 1.0 / a
-	return paint.RGBA(clamp01(c.R*invA), clamp01(c.G*invA), clamp01(c.B*invA), a)
-}
-
-// RGBA constructs a literal premultiplied Color from straight [0..1] RGBA channels.
 func RGBA(r, g, b, a float32) Color {
 	a = clamp01(a)
 	return Color{
@@ -100,7 +78,6 @@ func (c Color) PackRGBA8() uint32 {
 	if c.A <= 0 && c.R <= 0 && c.G <= 0 && c.B <= 0 {
 		return 0
 	}
-	return scene.PackRGBA8(
 		uint8(math.Round(float64(clamp01(c.R)*255))),
 		uint8(math.Round(float64(clamp01(c.G)*255))),
 		uint8(math.Round(float64(clamp01(c.B)*255))),
@@ -119,7 +96,6 @@ const (
 
 type colorExpr struct {
 	kind       colorExprKind
-	space      binding.MixSpace
 	baseLit    [4]float32
 	baseState  *State[Color]
 	mixLit     [4]float32
@@ -145,20 +121,14 @@ func StateColor(c *Ctx, st *State[Color]) Color {
 }
 
 // Mix blends c -> other in perceptual Oklab by t [0..1] as a pure value operation.
-func (c Color) Mix(other Color, t float32) Color {
-	m := binding.MixPremul(binding.MixOklab, c.Premul(), other.Premul(), clamp01(t))
 	return Color{R: m[0], G: m[1], B: m[2], A: m[3]}
 }
 
 // Mix blends a -> b in perceptual Oklab by reactive t, constant-folding when inputs are literals.
-func Mix(c *Ctx, a, b Color, t Float) Color {
-	const space = binding.MixOklab
 	if a.handle == 0 && b.handle == 0 && t.handle == 0 {
-		m := binding.MixPremul(space, a.Premul(), b.Premul(), clamp01(t.val))
 		return Color{R: m[0], G: m[1], B: m[2], A: m[3]}
 	}
 	if c == nil {
-		m := binding.MixPremul(space, a.Premul(), b.Premul(), clamp01(t.val))
 		return Color{R: m[0], G: m[1], B: m[2], A: m[3]}
 	}
 	expr := colorExpr{
@@ -186,8 +156,6 @@ func Mix(c *Ctx, a, b Color, t Float) Color {
 	if t.handle != 0 && expr.baseState == nil && expr.mixState == nil {
 		if fe, ok := c.floatExprAt(t.handle); ok && fe.kind == floatExprLerp {
 			lo, hi := clamp01(fe.a), clamp01(fe.b)
-			expr.baseLit = binding.MixPremul(space, expr.baseLit, expr.mixLit, lo)
-			expr.mixLit = binding.MixPremul(space, a.Premul(), b.Premul(), hi)
 			switch fe.tKind {
 			case floatExprState:
 				if fe.tSt != nil {
@@ -200,67 +168,12 @@ func Mix(c *Ctx, a, b Color, t Float) Color {
 			}
 		}
 	}
-	cur := binding.MixPremul(space, expr.baseLit, expr.mixLit, clamp01(t.val))
 	if t.handle != 0 && expr.baseState == nil && expr.mixState == nil {
 		if fe, ok := c.floatExprAt(t.handle); ok && fe.kind == floatExprLerp {
-			cur = binding.MixPremul(space, a.Premul(), b.Premul(), clamp01(t.val))
 		}
 	}
 	id := c.allocColorExpr(expr)
 	return Color{R: cur[0], G: cur[1], B: cur[2], A: cur[3], handle: id}
-}
-
-// colorSig captures structural identity of a reactive Color binding so steady
-// scope rebuilds reuse existing ParamID + ColorBindingID without re-allocating.
-type colorSig struct {
-	kind     colorExprKind
-	baseTok  binding.TokenID
-	mixTok   binding.TokenID
-	litHash  uint64
-	exprHash uint64
-	space    binding.MixSpace
-	scalar   binding.ScalarID
-	opScalar binding.ScalarID
-	opMotion motion.TrackID
-	mixMot   motion.TrackID
-	hasMix   bool
-	linkKind floatExprKind
-	linkA    float32
-	linkB    float32
-}
-
-func hashColorPair(a, b [4]float32) uint64 {
-	h := fnvOffset64
-	for i := range 4 {
-		h = fnvMixU32(h, math.Float32bits(a[i]))
-	}
-	for i := range 4 {
-		h = fnvMixU32(h, math.Float32bits(b[i]))
-	}
-	return h
-}
-
-// colorBindingRes owns materialized L0 ParamID and L1 ColorBinding/Token resources
-// for one reactive/interned color slot (0 GC pointers; State refs stored via slot indices).
-type colorBindingRes struct {
-	param            scene.ParamID
-	isSharedParam    bool
-	isInterned       bool
-	bind             binding.ColorBindingID
-	link             binding.LinkID
-	ownTok           binding.TokenID
-	mixTok           binding.TokenID
-	baseTokSlot      uint32
-	mixTokSlot       uint32
-	scalar           binding.ScalarID
-	scSlot           uint32
-	opSc             binding.ScalarID
-	opSlot           uint32
-	exprs            [8]binding.ExprID
-	extraScalarSlots [4]uint32
-	exprCount        uint8
-	extraScalarCount uint8
-	sig              colorSig
 }
 
 func clamp01(v float32) float32 {

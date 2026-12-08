@@ -7,7 +7,6 @@ import (
 	"github.com/ekesti/etch/gfx/text"
 	"github.com/ekesti/etch/kit/focus"
 	"github.com/ekesti/etch/kit/overlay"
-	"github.com/ekesti/etch/rt/motion"
 	"github.com/ekesti/etch/sys/input"
 	"github.com/ekesti/etch/ui"
 	"github.com/ekesti/etch/ui/uitest"
@@ -19,7 +18,6 @@ func TestPopoverTriggerToggleScopeIsolationAndAccess(t *testing.T) {
 	rootBuilds := 0
 	var reasons []focus.DismissReason
 	var trigKey ui.NodeKey
-	spec := motion.TransitionSpec{Duration: 80 * time.Millisecond}
 
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		rootBuilds++
@@ -36,7 +34,6 @@ func TestPopoverTriggerToggleScopeIsolationAndAccess(t *testing.T) {
 					})
 				},
 				func(c *ui.Ctx, p overlay.PopoverContent) {
-					p.Handle.Size(ui.Px(140), ui.Px(60)).BindOpacity(p.Presence.Progress).Body(func() {
 						ui.Box(c).Size(ui.Px(60), ui.Px(24)).Focusable().OnClick(func(*ui.InputEvent) {
 							p.Close()
 						})
@@ -44,7 +41,6 @@ func TestPopoverTriggerToggleScopeIsolationAndAccess(t *testing.T) {
 				},
 				overlay.PopoverOpts{
 					Label:      "Options",
-					Transition: spec,
 					OnDismiss: func(r focus.DismissReason) {
 						reasons = append(reasons, r)
 					},
@@ -123,10 +119,6 @@ func TestPopoverTriggerToggleScopeIsolationAndAccess(t *testing.T) {
 	tv.Settle(60)
 	if open.Peek() {
 		t.Fatal("clicking trigger while open should close Popover without immediately re-opening")
-	}
-	if tv.Harness.Surface.Scene().Layers().LiveCount() != 1 || tv.Harness.Surface.Motion().ActiveCount() != 0 {
-		t.Fatalf("expected settled close with 1 layer & 0 tracks, got layers=%d mot=%d",
-			tv.Harness.Surface.Scene().Layers().LiveCount(), tv.Harness.Surface.Motion().ActiveCount())
 	}
 
 	// Open via keyboard Enter on trigger, then close via Escape.

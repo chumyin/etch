@@ -9,15 +9,6 @@ import (
 
 func TestGPUStructSizes(t *testing.T) {
 	t.Parallel()
-	if got := unsafe.Sizeof(Primitive{}); got != 64 {
-		t.Fatalf("sizeof(Primitive) = %d, want exact 64", got)
-	}
-	if got := unsafe.Sizeof(LayerGPU{}); got != 64 {
-		t.Fatalf("sizeof(LayerGPU) = %d, want exact 64", got)
-	}
-	if got := unsafe.Sizeof(ClipNodeGPU{}); got != 64 {
-		t.Fatalf("sizeof(ClipNodeGPU) = %d, want exact 64", got)
-	}
 	if got := unsafe.Sizeof(BrushGPU{}); got != 64 {
 		t.Fatalf("sizeof(BrushGPU) = %d, want exact 64", got)
 	}
@@ -26,9 +17,6 @@ func TestGPUStructSizes(t *testing.T) {
 	}
 	if got := unsafe.Sizeof(ParamEntry{}); got != 32 {
 		t.Fatalf("sizeof(ParamEntry) = %d, want exact 32", got)
-	}
-	if got := unsafe.Sizeof(DrawBatch{}); got != 16 {
-		t.Fatalf("sizeof(DrawBatch) = %d, want exact 16", got)
 	}
 	if got := unsafe.Sizeof(Transform3DGPU{}); got != 128 {
 		t.Fatalf("sizeof(Transform3DGPU) = %d, want exact 128", got)
@@ -57,47 +45,9 @@ func TestTransformAndBounds(t *testing.T) {
 		t.Fatalf("rotated TransformRect = %+v, want {90 10 10 20}", rr)
 	}
 
-	sh := ShadowPrimitive(0, 10, 20, 40, 30, [4]float32{4, 4, 4, 4}, 2, 1, 1)
-	if sh.ShaderClass() != ShaderSDF {
-		t.Fatalf("ShaderClass = %v, want ShaderSDF", sh.ShaderClass())
-	}
-	if b := sh.LocalBounds(); b != (geom.RectF{X: 3, Y: 13, W: 54, H: 44}) {
-		t.Fatalf("Shadow LocalBounds = %+v, want {3 13 54 44}", b)
-	}
-	negBlurShadow := ShadowPrimitive(0, 10, 20, 40, 30, [4]float32{}, -5, 2, 1)
-	if b := negBlurShadow.LocalBounds(); b != (geom.RectF{X: 8, Y: 18, W: 44, H: 34}) {
-		t.Fatalf("Negative-blur Shadow LocalBounds = %+v, want {8 18 44 34}", b)
-	}
-	insetSh := InsetShadowPrimitive(0, 10, 20, 40, 30, [4]float32{6, 6, 6, 6}, 8, 2, 3, 4, 1, PrimFlagSquircle)
-	if b := insetSh.LocalBounds(); b != (geom.RectF{X: 10, Y: 20, W: 40, H: 30}) {
-		t.Fatalf("InsetShadow LocalBounds = %+v, want unpadded {10 20 40 30}", b)
-	}
 }
 
 func TestLayerAndParamTablesZeroAlloc(t *testing.T) {
-	lt := NewLayerTable()
-	if lt.Free(0) {
-		t.Fatal("Free(0) on root layer must fail")
-	}
-	id, ok := lt.Alloc(LayerDesc{
-		Flags:     LayerVisible | LayerSnapOnSettle,
-		Opacity:   1,
-		Transform: TranslateTransform(5, 6),
-	})
-	if !ok || id == 0 {
-		t.Fatalf("LayerTable.Alloc = (%d, %v)", id, ok)
-	}
-	lt.ClearDirty()
-	allocs := testing.AllocsPerRun(100, func() {
-		lt.SetTransform(id, TranslateTransform(12, 18))
-		lt.SetOpacity(id, 0.75)
-		lt.SetVisible(id, true)
-		lt.ClearDirty()
-	})
-	if allocs != 0 {
-		t.Fatalf("LayerTable steady update allocs = %.1f, want 0", allocs)
-	}
-
 	pt := NewParamTable()
 	p0 := ParamEntry{Color: [4]float32{1, 0, 0, 1}}
 	pid1, ok := pt.Alloc(p0)
@@ -123,7 +73,7 @@ func TestLayerAndParamTablesZeroAlloc(t *testing.T) {
 		t.Fatalf("DrainDirtyRanges = %+v, want [{1 2}]", ranges)
 	}
 
-	allocs = testing.AllocsPerRun(100, func() {
+	allocs := testing.AllocsPerRun(100, func() {
 		pt.SetColor(pid1, [4]float32{0.3, 0.4, 0.5, 1})
 		pt.SetScalars(pid3, [4]float32{0.9})
 		_ = pt.DrainDirtyRanges()
@@ -149,22 +99,6 @@ func TestLayerAndParamTablesZeroAlloc(t *testing.T) {
 
 func TestLayerFIFOAndBrushAndInvertTransform(t *testing.T) {
 	t.Parallel()
-	lt := NewLayerTable()
-	a, _ := lt.Alloc(LayerDesc{Flags: LayerVisible, Opacity: 1})
-	b, _ := lt.Alloc(LayerDesc{Flags: LayerVisible, Opacity: 1})
-	c, _ := lt.Alloc(LayerDesc{Flags: LayerVisible, Opacity: 1})
-	lt.Free(a)
-	lt.Free(b)
-	_ = c
-	next, ok := lt.Alloc(LayerDesc{Flags: LayerVisible, Opacity: 1})
-	if !ok || next != a {
-		t.Fatalf("LayerTable FIFO alloc = %d, want %d (first freed)", next, a)
-	}
-	next2, ok2 := lt.Alloc(LayerDesc{Flags: LayerVisible, Opacity: 1})
-	if !ok2 || next2 != b {
-		t.Fatalf("LayerTable second FIFO alloc = %d, want %d", next2, b)
-	}
-
 	bt := NewBrushTable()
 	bid, ok := bt.Alloc(BrushGPU{
 		Kind:   BrushLinearGradient,
@@ -243,13 +177,8 @@ func TestBrushTableMultiStopConicStripesAndCompaction(t *testing.T) {
 	}
 }
 
-func TestWithInlineColorInternColorAndExplicitZeroTransform(t *testing.T) {
+func TestInternColor(t *testing.T) {
 	t.Parallel()
-	rgba := PackRGBA8(10, 20, 30, 255)
-	sh := ShadowPrimitive(0, 1, 2, 3, 4, [4]float32{2, 2, 2, 2}, 4, 0, 9).WithInlineColor(rgba)
-	if sh.Flags&PrimFlagInlineColor == 0 || sh.ParamID != 0 || sh.InlineColor != rgba {
-		t.Fatalf("WithInlineColor mismatch: %+v", sh)
-	}
 
 	pt := NewParamTable()
 	c1 := [4]float32{0.2, 0.4, 0.6, 1}
@@ -271,13 +200,4 @@ func TestWithInlineColorInternColorAndExplicitZeroTransform(t *testing.T) {
 		t.Fatalf("re-intern failed: p1c=%d live=%d", p1c, pt.LiveCount())
 	}
 
-	lt := NewLayerTable()
-	lidDefault, _ := lt.Alloc(LayerDesc{Flags: LayerVisible})
-	if desc, _ := lt.Get(lidDefault); desc.Transform != IdentityTransform() {
-		t.Fatalf("default zero transform should coerce to identity, got %+v", desc.Transform)
-	}
-	lidZero, _ := lt.Alloc(LayerDesc{Flags: LayerVisible | LayerExplicitTransform, Transform: Transform2D{}})
-	if desc, _ := lt.Get(lidZero); desc.Transform != (Transform2D{}) {
-		t.Fatalf("LayerExplicitTransform should preserve zero transform, got %+v", desc.Transform)
-	}
 }

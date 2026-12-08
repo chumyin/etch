@@ -7,7 +7,6 @@ import (
 	"github.com/ekesti/etch/gfx/text"
 	"github.com/ekesti/etch/kit/focus"
 	"github.com/ekesti/etch/kit/overlay"
-	"github.com/ekesti/etch/rt/motion"
 	"github.com/ekesti/etch/sys/input"
 	"github.com/ekesti/etch/ui"
 	"github.com/ekesti/etch/ui/uitest"
@@ -19,7 +18,6 @@ func TestDialogModalFocusTrapRestoreAndDismissReasons(t *testing.T) {
 	bgClicks := 0
 	var reasons []focus.DismissReason
 	var trigKey, btn1Key, btn2Key ui.NodeKey
-	spec := motion.TransitionSpec{Duration: 80 * time.Millisecond}
 
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		ui.Box(c).Size(ui.Fill, ui.Fill).Body(func() {
@@ -28,8 +26,6 @@ func TestDialogModalFocusTrapRestoreAndDismissReasons(t *testing.T) {
 				open.Set(true)
 			}).Key()
 			overlay.Dialog(c, open, func(c *ui.Ctx, d overlay.DialogParts) {
-				d.Backdrop.BindOpacity(d.Presence.Progress)
-				d.Panel.Size(ui.Px(180), ui.Px(100)).BindOpacity(d.Presence.Progress).Body(func() {
 					btn1Key = ui.Box(c).Size(ui.Px(60), ui.Px(24)).Focusable().Key()
 					btn2Key = ui.Box(c).Size(ui.Px(60), ui.Px(24)).Focusable().OnClick(func(*ui.InputEvent) {
 						d.Close()
@@ -38,7 +34,6 @@ func TestDialogModalFocusTrapRestoreAndDismissReasons(t *testing.T) {
 			}, overlay.DialogOpts{
 				Label:       "Confirm",
 				Description: "Proceed with action?",
-				Transition:  spec,
 				OnDismiss: func(r focus.DismissReason) {
 					reasons = append(reasons, r)
 				},
@@ -106,10 +101,6 @@ func TestDialogModalFocusTrapRestoreAndDismissReasons(t *testing.T) {
 	// Focus restored to trigKey and Presence settled to 1 layer / 0 tracks.
 	if !tv.View.IsFocused(trigKey) {
 		t.Fatal("expected FocusTrap to restore focus to trigger on Dialog close")
-	}
-	if tv.Harness.Surface.Scene().Layers().LiveCount() != 1 || tv.Harness.Surface.Motion().ActiveCount() != 0 {
-		t.Fatalf("expected 1 layer / 0 tracks, got layers=%d mot=%d",
-			tv.Harness.Surface.Scene().Layers().LiveCount(), tv.Harness.Surface.Motion().ActiveCount())
 	}
 
 	// Re-open and dismiss with Escape.

@@ -2,7 +2,6 @@ package control
 
 import (
 	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/gfx/paint"
 	"github.com/ekesti/etch/sys/input"
 	"github.com/ekesti/etch/ui"
 )
@@ -65,7 +64,6 @@ type stackedBarMem struct {
 }
 
 // StackedBarChart renders a high-density interactive stacked bar histogram
-// inside a single ui.Handle.Draw canvas (zero per-bar ui.Box nodes).
 func StackedBarChart(
 	c *ui.Ctx,
 	samples []BarSample,
@@ -216,21 +214,6 @@ func StackedBarChart(
 					ev.StopPropagation()
 				}
 			}).
-			Draw(func(p *paint.Painter, bounds geom.RectF) {
-				drawStackedBarChart(
-					p,
-					bounds,
-					samples,
-					maxVal,
-					o.BarGap,
-					o.Radius,
-					curHover,
-					curSelected,
-					o.HoverColor,
-					o.SelectedColor,
-					o.Thresholds,
-				)
-			})
 		if n > 0 {
 			canvas = canvas.Cursor(input.CursorPointer)
 		}
@@ -314,97 +297,3 @@ func hitTestBar(bounds geom.RectF, wx, wy float32, count int, barGap float32) in
 	return idx
 }
 
-func drawStackedBarChart(
-	p *paint.Painter,
-	bounds geom.RectF,
-	samples []BarSample,
-	maxVal, barGap, radius float32,
-	hoveredIdx, selectedIdx int,
-	hoverCol, selCol ui.Color,
-	thresholds []ThresholdLine,
-) {
-	if p == nil || bounds.W <= 0 || bounds.H <= 0 {
-		return
-	}
-	w := float32(bounds.W)
-	h := float32(bounds.H)
-	n := len(samples)
-
-	if n > 0 {
-		barW, gap := computeBarGeometry(w, n, barGap)
-		stride := barW + gap
-
-		hoverPaint := hoverCol.Paint()
-		if hoverCol.A <= 0 {
-			hoverPaint = paint.RGBA(1, 1, 1, 0.12)
-		}
-		selPaint := selCol.Paint()
-
-		for i := range samples {
-			x0 := float32(i) * stride
-			colRect := geom.RectF{X: float64(x0), Y: 0, W: float64(barW), H: float64(h)}
-			if i == selectedIdx && selCol.A > 0 {
-				p.FillRect(colRect, selPaint)
-			}
-			if i == hoveredIdx {
-				p.FillRect(colRect, hoverPaint)
-			}
-
-			segs := samples[i].Segments
-			if len(segs) == 0 {
-				continue
-			}
-
-			topSegIdx := -1
-			for j := len(segs) - 1; j >= 0; j-- {
-				if segs[j].Value > 0 && segs[j].Color.A > 0 {
-					topSegIdx = j
-					break
-				}
-			}
-
-			curY := h
-			for j := range segs {
-				seg := segs[j]
-				if seg.Value <= 0 {
-					continue
-				}
-				segH := (seg.Value / maxVal) * h
-				segTop := max(curY-segH, 0)
-				drawH := curY - segTop
-				if drawH > 0 && seg.Color.A > 0 {
-					r := geom.RectF{
-						X: float64(x0),
-						Y: float64(segTop),
-						W: float64(barW),
-						H: float64(drawH),
-					}
-					if radius > 0 && j == topSegIdx {
-						cr := min(radius, min(barW*0.5, drawH*0.5))
-						p.RoundedRect(r, [4]float32{cr, cr, 0, 0}, seg.Color.Paint())
-					} else {
-						p.FillRect(r, seg.Color.Paint())
-					}
-				}
-				curY = segTop
-				if curY <= 0 {
-					break
-				}
-			}
-		}
-	}
-
-	for i := range thresholds {
-		th := thresholds[i]
-		if th.Value < 0 || th.Color.A <= 0 {
-			continue
-		}
-		ty := h - (th.Value/maxVal)*h
-		if ty < 0 {
-			ty = 0
-		} else if ty > h-1 {
-			ty = max(h-1, 0)
-		}
-		p.FillRect(geom.RectF{X: 0, Y: float64(ty), W: float64(w), H: 1}, th.Color.Paint())
-	}
-}

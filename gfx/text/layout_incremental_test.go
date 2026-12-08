@@ -201,7 +201,7 @@ func TestLayoutIncrementalZeroCopySuffixAndQueries(t *testing.T) {
 		t.Fatalf("expected non-zero suffix offsets, got YOff=%v ClusterOff=%d", gl.GlyphYOffset, gl.GlyphClusterOffset)
 	}
 
-	// Verify Caret, PositionAt, Selection, AppendLinePrimitivesSpanned, and AppendDecorations match fresh Layout on shifted suffix line.
+	// Verify Caret, PositionAt, and Selection match fresh Layout on shifted suffix line.
 	selStart := gl.Start + 2
 	selEnd := gl.End - 1
 	cxGot, cyGot, chGot := got.Caret(selStart)

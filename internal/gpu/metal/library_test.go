@@ -24,21 +24,6 @@ func TestMetalDeviceAndShaderLibraries(t *testing.T) {
 	}
 	defer releaseObj(libPre)
 
-	// Verify all required shader entry points exist in the metallib.
-	requiredFuncs := []string{
-		"vs_quad", "vs_sdf", "vs_fullscreen",
-		"fs_sdf", "fs_sdf_rich", "fs_glyph_mask", "fs_glyph_color",
-		"fs_glyph_subpixel", "fs_image", "fs_image_ycbcr", "fs_clip_mask",
-		"fs_clear", "fs_blur_downsample", "fs_blur_upsample", "fs_copy_roi",
-		"fs_backdrop_composite", "fs_pass_composite", "fs_pass_blend", "fs_stencil_write",
-	}
-	for _, fnName := range requiredFuncs {
-		fn := msg1(libPre, selNewFunctionWithName, uintptr(nsString(fnName)))
-		if fn == 0 {
-			t.Fatalf("missing shader function %q in precompiled metallib", fnName)
-		}
-		releaseObj(fn)
-	}
 
 	// 2. ETCH_SHADER_SOURCE=1 source compile fallback.
 	t.Setenv("ETCH_SHADER_SOURCE", "1")

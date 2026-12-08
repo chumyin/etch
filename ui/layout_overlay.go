@@ -22,7 +22,6 @@ func (v *View) layoutFloats(parent NodeID, parentW, parentH float32, rtl bool) {
 				v.layoutNodeAt(ch, 0, 0, parentW, parentH, true, true, false, rtl)
 				cn = v.nodes.at(int(ch))
 				if cn.rect != prevRect {
-					v.markNodeDirty(ch, nodeDirtyCommit)
 				}
 			}
 			continue
@@ -32,8 +31,6 @@ func (v *View) layoutFloats(parent NodeID, parentW, parentH float32, rtl bool) {
 			continue
 		}
 
-		clIdx := cn.coldLayout
-		if clIdx != 0 && v.coldLayouts.at(int(clIdx)).anchorIdx != 0 {
 			// Anchor-positioned float measures against viewport bounds; resolveAnchors places it.
 			prevX, prevY := cn.rect[0], cn.rect[1]
 			v.layoutNodeAt(ch, prevX, prevY, vpW, vpH, false, false, false, rtl)
@@ -43,8 +40,6 @@ func (v *View) layoutFloats(parent NodeID, parentW, parentH float32, rtl bool) {
 		var hasT, hasR, hasB, hasL bool
 		var inT, inR, inB, inL float32
 		if clIdx != 0 {
-			if exIdx := v.coldLayouts.at(int(clIdx)).extraIdx; exIdx != 0 {
-				ex := v.coldLayoutExtras.at(int(exIdx))
 				hasT = ex.flags&extraFlagInsetTop != 0
 				hasR = ex.flags&extraFlagInsetRight != 0
 				hasB = ex.flags&extraFlagInsetBottom != 0
@@ -84,8 +79,6 @@ func (v *View) layoutFloats(parent NodeID, parentW, parentH float32, rtl bool) {
 			fx = offX + inL
 		} else if hasR {
 			fx = offX + boxW - inR - cw
-		} else if cn.flags&nodeFlagExplicitPos != 0 && cn.coldLayout != 0 {
-			fx = v.coldLayouts.at(int(cn.coldLayout)).posX
 		} else {
 			axH := mainAl
 			if sa, ok := cn.alignSelf(); ok {
@@ -111,8 +104,6 @@ func (v *View) layoutFloats(parent NodeID, parentW, parentH float32, rtl bool) {
 			fy = offY + inT
 		} else if hasB {
 			fy = offY + boxH - inB - chSz
-		} else if cn.flags&nodeFlagExplicitPos != 0 && cn.coldLayout != 0 {
-			fy = v.coldLayouts.at(int(cn.coldLayout)).posY
 		} else {
 			axV := crossAl
 			if sa, ok := cn.alignSelf(); ok {
@@ -129,7 +120,6 @@ func (v *View) layoutFloats(parent NodeID, parentW, parentH float32, rtl bool) {
 		cn.rect[0] = fx
 		cn.rect[1] = fy
 		if cn.rect != prevRect {
-			v.markNodeDirty(ch, nodeDirtyCommit)
 		}
 	}
 }
@@ -214,61 +204,6 @@ func (v *View) nodeWorldOrigin(id NodeID) (wx, wy float32) {
 	return wx, wy
 }
 
-func (v *View) resolveAnchorTargetID(idx int) NodeID {
-	if idx <= 0 || idx >= len(v.coldAnchorRefs) || v.coldAnchorRefs[idx] == nil {
-		return 0
-	}
-	return v.coldAnchorRefs[idx].nodeID()
-}
-
-func (v *View) resolveAnchors(vpW, vpH float32) {
-	if len(v.coldAnchors) <= 1 {
-		return
-	}
-	for i := 1; i < len(v.coldAnchors); i++ {
-		anc := &v.coldAnchors[i]
-		aid := anc.node
-		if aid == 0 || int(aid) >= v.nodes.len() || !v.nodes.at(int(aid)).isAlive() || v.nodes.at(int(aid)).isCollapsed() {
-			continue
-		}
-		tid := v.resolveAnchorTargetID(i)
-		if tid == 0 || int(tid) >= v.nodes.len() || !v.nodes.at(int(tid)).isAlive() {
-			if v.dev != nil {
-				var targetRef *Ref
-				if i < len(v.coldAnchorRefs) {
-					targetRef = v.coldAnchorRefs[i]
-				}
-				v.emitDevWarning("anchor_missing", "warning",
-					fmt.Sprintf("aid=%d:ref=%p", aid, targetRef),
-					fmt.Sprintf("AnchorTo on node #%d targets missing or unmounted ui.Ref", aid),
-					"ensure the anchor target stays mounted while this anchored node/portal is visible",
-					aid, 0, v.nodeCallsite(aid))
-			}
-			continue
-		}
-		if v.dev != nil {
-			if tid == aid {
-				v.emitDevWarning("anchor_cycle", "warning",
-					fmt.Sprintf("self=%d", aid),
-					fmt.Sprintf("AnchorTo self-cycle on node #%d", aid),
-					"do not anchor a node to itself",
-					aid, 0, v.nodeCallsite(aid))
-				continue
-			}
-			if tcl := v.nodes.at(int(tid)).coldLayout; tcl != 0 {
-				if ta := v.coldLayouts.at(int(tcl)).anchorIdx; ta != 0 && int(ta) < len(v.coldAnchors) {
-					if v.resolveAnchorTargetID(int(ta)) == aid {
-						lo, hi := min(aid, tid), max(aid, tid)
-						v.emitDevWarning("anchor_cycle", "warning",
-							fmt.Sprintf("pair=%d:%d", lo, hi),
-							fmt.Sprintf("mutual AnchorTo cycle between nodes #%d and #%d", aid, tid),
-							"break the mutual AnchorTo cycle between paired elements",
-							aid, 0, v.nodeCallsite(aid))
-						continue
-					}
-				}
-			}
-		}
 
 		tx, ty := v.nodeWorldOrigin(tid)
 		tw, th := v.nodes.at(int(tid)).rect[2], v.nodes.at(int(tid)).rect[3]
@@ -307,7 +242,6 @@ func (v *View) resolveAnchors(vpW, vpH float32) {
 		if an.rect[0] != nx || an.rect[1] != ny {
 			an.rect[0] = nx
 			an.rect[1] = ny
-			v.markNodeDirty(aid, nodeDirtyCommit)
 		}
 	}
 }

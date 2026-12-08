@@ -7,7 +7,6 @@ import (
 	"github.com/ekesti/etch/gfx/text"
 	"github.com/ekesti/etch/kit/collection"
 	"github.com/ekesti/etch/kit/focus"
-	"github.com/ekesti/etch/rt/motion"
 	"github.com/ekesti/etch/sys/input"
 	"github.com/ekesti/etch/ui"
 	"github.com/ekesti/etch/ui/uitest"
@@ -185,7 +184,6 @@ func TestSelectTriggerTypeaheadPopupAndFocusRestore(t *testing.T) {
 				collection.SelectOpts[string]{
 					Label:       "Greek",
 					Placeholder: "Pick...",
-					Transition:  motion.TransitionSpec{Duration: 60 * time.Millisecond},
 					OnChange:    func(v string) { changes = append(changes, v) },
 				},
 			)

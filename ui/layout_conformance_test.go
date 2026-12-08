@@ -170,7 +170,6 @@ func TestEmptyScopeSkipsGapAndAddOnHoverChains(t *testing.T) {
 				OnHover(func(e bool) { hoverB = append(hoverB, e) })
 			ui.ScopeWhen(c, true, func(*ui.Ctx) {})
 			ui.After(c, false, time.Second, func() {})
-			ui.Presence(c, false, ui.TransitionSpec{Instant: true}, func(*ui.Ctx, ui.PresenceState) {})
 			ui.Box(c).Size(ui.Px(40), ui.Px(20)).
 				OnLayout(func(b, _ geom.RectF) { afterSiblingBounds = b })
 		})

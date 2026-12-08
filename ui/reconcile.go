@@ -212,14 +212,12 @@ func Key[K comparable](c *Ctx, k K, fn func()) {
 	prevKeyOrd := fr.keyOrd
 	prevUseOrd := fr.useOrd
 	prevMotionOrd := fr.motionOrd
-	prevPresOrd := fr.presOrd
 
 	fr.pathHash = mixComparableHash(prevHash, k)
 	fr.keyDepth = prevDepth + 1
 	fr.keyOrd = 0
 	fr.useOrd = 0
 	fr.motionOrd = 0
-	fr.presOrd = 0
 
 	fn()
 
@@ -229,7 +227,6 @@ func Key[K comparable](c *Ctx, k K, fn func()) {
 	fr.keyOrd = prevKeyOrd
 	fr.useOrd = prevUseOrd
 	fr.motionOrd = prevMotionOrd
-	fr.presOrd = prevPresOrd
 }
 
 // Use pins a stateful value created by init across rebuilds of the active scope
@@ -484,7 +481,6 @@ type buildFrame struct {
 	keyOrd               uint32
 	useOrd               uint32
 	motionOrd            uint32
-	presOrd              uint32
 	listChanged          bool
 	reordered            bool
 	hasPendingChildPrune bool
@@ -538,7 +534,6 @@ func (v *View) popParent(c *Ctx) {
 		var l1 bool
 		hasSurf := v.surf != nil
 		if hasSurf {
-			l1 = v.surf.LockL1()
 		}
 		for i := fr.oldStart; i < fr.oldEnd; i++ {
 			if id := c.oldSibScratch[i]; id != 0 {
@@ -559,7 +554,6 @@ func (v *View) popParent(c *Ctx) {
 					g = nxt
 				}
 				v.nodes.at(int(ch)).firstChild = 0
-				v.markNodeDirty(ch, nodeDirtyLayout|nodeDirtyCommit)
 				removed = true
 			}
 		}
@@ -567,17 +561,14 @@ func (v *View) popParent(c *Ctx) {
 			v.flushUnmountHitBatch()
 		}
 		if hasSurf {
-			v.surf.UnlockL1(l1)
 		}
 	}
 	if fr.reordered {
-		v.paintOrderDirty = true
 		if v.hasHitSubtree(fr.parent) {
 			v.hitOrderDirty = true
 		}
 	}
 	if removed || fr.listChanged {
-		v.markNodeDirty(fr.parent, nodeDirtyLayout|nodeDirtyCommit)
 	}
 	if fr.oldKeyCache != nil {
 		clear(fr.oldKeyCache)
@@ -670,7 +661,6 @@ func (v *View) reconcileChild(parent NodeID, key NodeKey, kind nodeKind) (NodeID
 		n.nextSibling = 0
 		n.scope = c.curScope
 		if kind != nodeScope {
-			n.dirty |= nodeDirtyBuild | nodeDirtyCommit
 			if n.firstChild != 0 {
 				n.dirty |= nodeDirtyPendingChildren
 				fr.hasPendingChildPrune = true

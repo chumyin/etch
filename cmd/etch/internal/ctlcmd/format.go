@@ -25,8 +25,6 @@ var probePhaseNames = [...]string{
 	"animate",
 	"build",
 	"layout",
-	"commit",
-	"compile",
 	"gpu-encode",
 	"gpu-present",
 	"access",
@@ -121,10 +119,6 @@ func formatCtlResponse(sub string, data json.RawMessage, st term.Styler, opts ct
 		if out := formatExplainPixelHuman(trimmed, st); out != "" {
 			return out
 		}
-	case ctl.CmdXray:
-		if out := formatFrameCaptureHuman(trimmed, st, opts.Limit); out != "" {
-			return out
-		}
 	case ctl.CmdNode:
 		if hasJSONKey(trimmed, "active", "go_snippet") {
 			if out := formatNodeOverrideHuman(trimmed, st); out != "" {
@@ -137,10 +131,6 @@ func formatCtlResponse(sub string, data json.RawMessage, st term.Styler, opts ct
 		}
 	case ctl.CmdMount:
 		if out := formatDevMountHuman(trimmed, st); out != "" {
-			return out
-		}
-	case ctl.CmdL1:
-		if out := formatL1StateHuman(trimmed, st, opts.Limit); out != "" {
 			return out
 		}
 	case ctl.CmdFocus:
@@ -487,7 +477,6 @@ type ctlMemSample struct {
 	LivePrims       uint32  `json:"LivePrims"`
 	LiveLayers      uint32  `json:"LiveLayers"`
 	LiveParams      uint32  `json:"LiveParams"`
-	LiveBindings    uint32  `json:"LiveBindings"`
 	ActiveMotions   uint32  `json:"ActiveMotions"`
 	HitRegions      uint32  `json:"HitRegions"`
 	ArenaNodeCap    uint32  `json:"ArenaNodeCap"`
@@ -517,10 +506,6 @@ func FormatMemoryHuman(data json.RawMessage, st term.Styler) string {
 		st.Bold(term.FormatBytes(s.AtlasColorBytes)),
 		term.FormatBytes(s.ImageCacheBytes),
 		term.FormatBytes(s.PurgeableBytes),
-	)
-	fmt.Fprintf(&b, "  %-12s chunks=%d  prims=%d  layers=%d  params=%d  bindings=%d  motions=%d  hits=%d",
-		st.Gray("retained:"),
-		s.LiveChunks, s.LivePrims, s.LiveLayers, s.LiveParams, s.LiveBindings, s.ActiveMotions, s.HitRegions,
 	)
 	if s.ArenaNodeCap > 0 || s.ArenaTextCap > 0 || s.ArenaBytes > 0 {
 		fmt.Fprintf(&b, "\n  %-12s nodes=%d/%d  texts_cap=%d  bytes=%s",
@@ -571,7 +556,6 @@ type ctlFramePayload struct {
 	TextShapesCold     uint32               `json:"text_shapes_cold"`
 	GlyphsRasterized   uint32               `json:"glyphs_rasterized"`
 	LayoutNodesVisited uint32               `json:"layout_nodes_visited"`
-	CommitNodesVisited uint32               `json:"commit_nodes_visited"`
 	Host               *ctl.HostFrameTiming `json:"host"`
 }
 
@@ -622,9 +606,6 @@ func formatFramesHuman(data json.RawMessage, st term.Styler, limit int) string {
 		}
 		if f.GCCycles > 0 || f.GCPauseNS > 0 {
 			flags = append(flags, st.Red(fmt.Sprintf("gc=%d/%s", f.GCCycles, term.FormatDuration(time.Duration(f.GCPauseNS)))))
-		}
-		if f.LayoutNodesVisited > 0 || f.CommitNodesVisited > 0 {
-			flags = append(flags, st.Dim(fmt.Sprintf("lay=%d/com=%d", f.LayoutNodesVisited, f.CommitNodesVisited)))
 		}
 		if f.TextShapesCold > 0 || f.GlyphsRasterized > 0 {
 			flags = append(flags, st.Dim(fmt.Sprintf("txt=%d/gly=%d", f.TextShapesCold, f.GlyphsRasterized)))
@@ -829,122 +810,6 @@ func formatMotionHuman(data json.RawMessage, st term.Styler) string {
 	return formatKVTitle("Motion Clock", data, st)
 }
 
-func formatL1StateHuman(data json.RawMessage, st term.Styler, limit int) string {
-	var res ctl.L1StateResult
-	if err := json.Unmarshal(data, &res); err != nil {
-		return ""
-	}
-	var b strings.Builder
-	b.WriteString(st.BoldCyan("L1 Runtime State"))
-	fmt.Fprintf(&b, " %s\n", st.Dim(fmt.Sprintf("(frame #%d)", res.Surface.FrameSeq)))
-	axStr := formatBoolFlag(st, res.Surface.AccessOn)
-	if res.Surface.AccessOn || res.Surface.AXNodeCount > 0 || res.Surface.AXLastSyncReason != "" {
-		axDetail := fmt.Sprintf("%s(%d", axStr, res.Surface.AXNodeCount)
-		if res.Surface.AXLastSyncReason != "" {
-			axDetail += ":" + res.Surface.AXLastSyncReason
-		}
-		axDetail += ")"
-		axStr = axDetail
-	}
-	fmt.Fprintf(&b, "  %-12s %dx%d@%.2gx  residency=%s  wake=%s  focused=%s  access=%s\n",
-		st.Gray("surface:"),
-		res.Surface.Viewport[0], res.Surface.Viewport[1], max(res.Surface.Scale, 1),
-		st.Cyan(res.Surface.ResidencyTier),
-		res.Surface.LastWakeReason,
-		formatBoolFlag(st, res.Surface.Focused),
-		axStr,
-	)
-	if len(res.Surface.ActiveTimers) > 0 {
-		parts := make([]string, 0, len(res.Surface.ActiveTimers))
-		for _, tm := range res.Surface.ActiveTimers {
-			name := tm.Name
-			if name == "" {
-				name = fmt.Sprintf("#%d", tm.ID)
-			}
-			if tm.RepeatMS > 0 {
-				parts = append(parts, fmt.Sprintf("%s(rep=%.0fms,next=%.0fms)", name, tm.RepeatMS, tm.NextFireMS))
-			} else {
-				parts = append(parts, fmt.Sprintf("%s(next=%.0fms)", name, tm.NextFireMS))
-			}
-		}
-		fmt.Fprintf(&b, "  %-12s %d  %s\n",
-			st.Gray("timers:"),
-			len(res.Surface.ActiveTimers),
-			st.Dim(strings.Join(parts, ", ")),
-		)
-	}
-	fmt.Fprintf(&b, "  %-12s target=%.0fHz  p95=%.2fms  frames=%d  cold_wakes=%d  motion_active=%s\n",
-		st.Gray("pacer:"),
-		res.Pacer.TargetHz, float64(res.Pacer.P95NS)/1e6, res.Pacer.Frames, res.Pacer.ColdWakes,
-		formatBoolFlag(st, res.Pacer.MotionActive),
-	)
-	fmt.Fprintf(&b, "  %-12s active=%d  springs=%d  tweens=%d  scrolls=%d  bindings=%dtok/%dcol\n",
-		st.Gray("l1:"),
-		res.Motion.ActiveCount, res.Motion.Springs, res.Motion.Tweens, res.Motion.Scrolls,
-		res.Bindings.Tokens, res.Bindings.Colors,
-	)
-	sceneLine := fmt.Sprintf("  %-12s layers=%d  prims=%d  batches=%d  early_z=%d",
-		st.Gray("scene:"),
-		res.Scene.Layers, res.Scene.Primitives, res.Scene.Batches, res.Scene.EarlyZPrims,
-	)
-	if res.Scene.EarlyZPrims == 0 && res.Scene.EarlyZSkipReason != "" {
-		sceneLine += fmt.Sprintf("(%s)", res.Scene.EarlyZSkipReason)
-	}
-	if res.Scene.TileCacheHits > 0 || res.Scene.TileCacheMisses > 0 {
-		sceneLine += fmt.Sprintf("  tile_cache=%d/%d", res.Scene.TileCacheHits, res.Scene.TileCacheMisses)
-	}
-	fmt.Fprintf(&b, "%s  custom_draws=%d  exports=%d\n", sceneLine, res.Scene.CustomDraws, res.Scene.ExportPasses)
-	g := res.GPUIO
-	if g.Caps.Backend != "" || len(g.ExternalTextures) > 0 || len(g.Materials) > 0 || len(g.ExportPasses) > 0 {
-		fmt.Fprintf(&b, "  %-12s backend=%s  ext_tex=%s  ycbcr=%s  export=%s  custom=%s  layer_effects=%d\n",
-			st.Gray("gpu_io:"),
-			st.Bold(g.Caps.Backend),
-			formatBoolFlag(st, g.Caps.ExternalTexture),
-			formatBoolFlag(st, g.Caps.ExternalYCbCr),
-			formatBoolFlag(st, g.Caps.SubtreeExport),
-			formatBoolFlag(st, g.Caps.CustomShaders),
-			g.LayerEffectPasses,
-		)
-		if len(g.ExternalTextures) > 0 {
-			shown, total := sliceLeading(g.ExternalTextures, limit)
-			for _, et := range shown {
-				fmt.Fprintf(&b, "    tex #%d g%d  %dx%d  %s  %s  watchers=%d\n",
-					et.ID, et.Gen, et.Width, et.Height, et.Kind, et.Format, et.WatcherCount,
-				)
-			}
-			if len(shown) < total {
-				fmt.Fprintf(&b, "    %s\n", st.Dim(fmt.Sprintf("… %d more textures", total-len(shown))))
-			}
-		}
-		if len(g.Materials) > 0 {
-			shown, total := sliceLeading(g.Materials, limit)
-			for _, m := range shown {
-				bdTag := ""
-				if m.ReadsBackdrop {
-					bdTag = "  [backdrop]"
-				}
-				fmt.Fprintf(&b, "    mat #%d g%d  %s  blend=%s%s  backends=[%s]\n",
-					m.ID, m.Gen, st.Cyan(m.Name), m.BlendMode, bdTag, strings.Join(m.Backends, ","),
-				)
-			}
-			if len(shown) < total {
-				fmt.Fprintf(&b, "    %s\n", st.Dim(fmt.Sprintf("… %d more materials", total-len(shown))))
-			}
-		}
-		if len(g.ExportPasses) > 0 {
-			shown, total := sliceLeading(g.ExportPasses, limit)
-			for _, ep := range shown {
-				fmt.Fprintf(&b, "    export #%d  layer=%d  %dx%d  export_only=%v\n",
-					ep.ExportID, ep.LayerID, ep.Width, ep.Height, ep.ExportOnly,
-				)
-			}
-			if len(shown) < total {
-				fmt.Fprintf(&b, "    %s\n", st.Dim(fmt.Sprintf("… %d more export passes", total-len(shown))))
-			}
-		}
-	}
-	return strings.TrimRight(b.String(), "\n")
-}
 
 func formatPickHuman(data json.RawMessage, st term.Styler) string {
 	return formatKVTitle("Hit Pick", data, st)

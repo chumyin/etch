@@ -6,7 +6,6 @@ import (
 
 	"github.com/ekesti/etch/rt/engine"
 	"github.com/ekesti/etch/rt/enginetest"
-	"github.com/ekesti/etch/rt/probe"
 	"github.com/ekesti/etch/sys/input"
 	"github.com/ekesti/etch/ui"
 )
@@ -19,7 +18,6 @@ type TestViewOptions struct {
 	RefreshHz          float64
 	Backend            string
 	Runtime            *engine.Runtime
-	Probe              *probe.Recorder
 	ReducedMotion      *bool
 	RespectTextScale   *bool
 	Context            context.Context
@@ -53,7 +51,6 @@ func NewTestView(root func(*ui.Ctx), opts TestViewOptions) (*TestView, error) {
 			RefreshHz: opts.RefreshHz,
 			Backend:   opts.Backend,
 			Runtime:   opts.Runtime,
-			Probe:     opts.Probe,
 			Callbacks: cb,
 		})
 		if herr != nil {
@@ -84,22 +81,6 @@ func (tv *TestView) Resize(w, h int, scale float64) { tv.Harness.Resize(w, h, sc
 func (tv *TestView) SetEnv(env input.Env, mask input.EnvMask) {
 	tv.Harness.Surface.SetEnv(env, mask)
 }
-func (tv *TestView) Settle(maxFrames int) int {
-	if maxFrames <= 0 {
-		maxFrames = 180
-	}
-	frames := 0
-	for frames < maxFrames {
-		tv.StepFrame(16 * time.Millisecond)
-		frames++
-		mot := tv.Harness.Surface.Motion()
-		tbl := tv.Harness.Surface.Bindings()
-		pendingScopes := tbl != nil && tbl.Scopes.Count() > 0
-		if mot.ActiveCount() == 0 && mot.PendingSettleCount() == 0 && !pendingScopes {
-			break
-		}
-	}
-	return frames
 }
 func (tv *TestView) SendEvent(ev input.SurfaceEvent) input.EventOutcome {
 	return tv.Harness.SendEvent(ev)

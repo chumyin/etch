@@ -2,10 +2,6 @@ package enginetest
 
 import (
 	"fmt"
-	"github.com/ekesti/etch/gfx/gpu"
-	"github.com/ekesti/etch/gfx/scene"
-	backend "github.com/ekesti/etch/internal/gpu"
-	"github.com/ekesti/etch/internal/gpu/software"
 	"github.com/ekesti/etch/internal/os/content"
 	"github.com/ekesti/etch/internal/os/driver"
 	"github.com/ekesti/etch/internal/os/mock"
@@ -26,9 +22,6 @@ type HarnessOptions struct {
 	Runtime       *engine.Runtime
 	Callbacks     engine.Callbacks
 	Probe         *probe.Recorder
-	Renderer      gpu.Renderer
-	Factory       gpu.RendererFactory
-	AsyncPipeline bool
 }
 
 // Harness binds a fake.Backend/Window/Surface to an L1 engine.Surface using
@@ -105,14 +98,8 @@ func (h *harnessWindowHandler) SurfaceEvent(ev driver.SurfaceEvent) driver.Event
 // AvailableBackends returns the offscreen/rendering backends available on this host
 // in capability order, always including "software".
 func AvailableBackends() []string {
-	out := []string{"software"}
-	for _, cand := range []string{"metal", "vulkan", "d3d11"} {
-		if r, err := backend.OpenOffscreen(cand, 64, 64, 1); err == nil {
-			r.Destroy()
-			out = append(out, cand)
-		}
-	}
-	return out
+	// TODO(lavender-wave3): enumerate Etch 1.0 backends once rt/surface lands.
+	return []string{"software"}
 }
 
 // NewHarness creates an isolated virtual-clock L1 harness backed by fake.Surface
@@ -167,49 +154,6 @@ func NewHarness(opts HarnessOptions) (*Harness, error) {
 	physW := max(int(float64(opts.Width)*opts.Scale+0.5), 1)
 	physH := max(int(float64(opts.Height)*opts.Scale+0.5), 1)
 	scaleF := float32(opts.Scale)
-
-	r := opts.Renderer
-	if r == nil {
-		switch pref {
-		case "software":
-			r = software.NewHostRenderer(fs)
-		case "noop":
-			r = noopRenderer{}
-		default:
-			r, err = backend.OpenOffscreen(pref, physW, physH, scaleF)
-			if err != nil {
-				if ownsRT {
-					rt.Close()
-				}
-				return nil, fmt.Errorf("engine harness open %q: %w", pref, err)
-			}
-		}
-	}
-	factory := opts.Factory
-	if factory == nil {
-		factory = func(w, h int, sc float32) (gpu.Renderer, error) {
-			switch pref {
-			case "software":
-				nr := software.NewHostRenderer(fs)
-				_ = nr.Resize(w, h, sc)
-				return nr, nil
-			case "noop":
-				return noopRenderer{}, nil
-			default:
-				return backend.OpenOffscreen(pref, w, h, sc)
-			}
-		}
-	}
-
-	surf := engine.NewSurface(engine.SurfaceOptions{
-		Runtime:          rt,
-		Callbacks:        opts.Callbacks,
-		Renderer:         r,
-		Factory:          factory,
-		Now:              fs.Clock,
-		NoResidencyTimer: true,
-		AsyncPipeline:    opts.AsyncPipeline,
-	})
 
 	conn := &content.Conn{
 		Surface: fs,
@@ -309,61 +253,6 @@ func (h *Harness) SetReady(fn func()) {
 	}
 }
 
-// SetSyncCompositor registers the SyncCompositor callback on the harness content connection.
-func (h *Harness) SetSyncCompositor(fn func([]scene.CompositorLayer) bool) {
-	if h != nil && h.conn != nil {
-		h.conn.SyncCompositor = fn
-	}
-}
-
-// OverlayLayerInfo describes one mock OS-lowered compositor overlay installed on the harness.
-type OverlayLayerInfo struct {
-	ID        uint64
-	AnimCount int
-}
-
-// EnableMockOverlays wires mock overlay lowering onto the harness content connection.
-func (h *Harness) EnableMockOverlays(accept bool) {
-	if h == nil || h.fake == nil {
-		return
-	}
-	h.fake.SetOverlayAccept(accept)
-	if h.conn != nil {
-		h.conn.SyncOverlays = h.fake.SyncOverlays
-	}
-}
-
-// FrameRate returns the latest preferred frame rate configured on the mock surface.
-func (h *Harness) FrameRate() float64 {
-	if h == nil || h.fake == nil {
-		return 0
-	}
-	return h.fake.FrameRate()
-}
-
-// Frames returns the number of frames rendered on the mock surface.
-func (h *Harness) Frames() int {
-	if h == nil || h.fake == nil {
-		return 0
-	}
-	return h.fake.Frames()
-}
-
-// OverlayLayers returns snapshots of the currently lowered mock overlay layers.
-func (h *Harness) OverlayLayers() []OverlayLayerInfo {
-	if h == nil || h.fake == nil {
-		return nil
-	}
-	raw := h.fake.OverlayLayers()
-	if len(raw) == 0 {
-		return nil
-	}
-	out := make([]OverlayLayerInfo, len(raw))
-	for i, l := range raw {
-		out[i] = OverlayLayerInfo{ID: l.ID, AnimCount: len(l.Anims)}
-	}
-	return out
-}
 
 // MarkConnDirty marks dirty scope directly on the harness content connection.
 func (h *Harness) MarkConnDirty(scope input.DirtyScope) bool {
@@ -402,44 +291,6 @@ func (h *Harness) CallConnFit() bool {
 }
 
 // Readback returns the current frame pixels in premultiplied RGBA8.
-func (h *Harness) Readback() (w, hPx int, rgba []byte) {
-	if h != nil && h.backendStr == "noop" && h.Surface != nil {
-		h.Surface.FlushPipeline()
-		px, err := engine.RenderSceneOffscreen("software", h.Surface.Scene(), h.Runtime.Resources(), h.width, h.height, h.scale)
-		if err != nil {
-			return 0, 0, nil
-		}
-		return h.width, h.height, px
-	}
-	return h.Surface.Capture()
-}
-
-type noopRenderer struct{}
-
-func (noopRenderer) Caps() gpu.Caps {
-	return gpu.Caps{
-		Backend:         gpu.BackendSoftware,
-		UnifiedMemory:   true,
-		PartialDamage:   true,
-		SubpixelText:    true,
-		BackdropBlur:    true,
-		ExternalTexture: true,
-		ExternalYCbCr:   true,
-		SubtreeExport:   true,
-		CustomShaders:   true,
-		MaxTextureSize:  16384,
-		MaxInFlight:     1,
-	}
-}
-
-func (noopRenderer) BufferAge() int { return 0 }
-func (noopRenderer) Render(*scene.FramePlan, gpu.Resources) (gpu.FrameStats, error) {
-	return gpu.FrameStats{}, nil
-}
-func (noopRenderer) Present() error                  { return nil }
-func (noopRenderer) Resize(int, int, float32) error  { return nil }
-func (noopRenderer) SetResidency(gpu.ResidencyTier)  {}
-func (noopRenderer) Destroy()                        {}
 
 // Cursor returns the latest cursor shape pushed to the fake surface.
 func (h *Harness) Cursor() input.Cursor {
@@ -587,32 +438,6 @@ func (h *Harness) SetAccessibility(on bool) {
 	h.SendEvent(input.SurfaceEvent{Kind: kind})
 }
 
-// CompareAuditParity renders rebuildFull cleanly and returns any mismatch error.
-func (h *Harness) CompareAuditParity(rebuildFull func(*scene.Scene), maxDelta int) error {
-	w, hPx, got := h.Readback()
-	if w <= 0 || hPx <= 0 || len(got) == 0 {
-		return fmt.Errorf("audit: failed to read back incremental surface")
-	}
-	fullSc := scene.NewScene(nil)
-	rebuildFull(fullSc)
-	want, err := engine.RenderSceneOffscreen(h.backendStr, fullSc, h.Runtime.Resources(), w, hPx, h.scale)
-	if err != nil {
-		return err
-	}
-	return engine.ComparePixels("incremental-vs-full", got, want, w, hPx, maxDelta)
-}
-
-// AssertAuditParity compares the Harness's live incremental frame against a fresh
-// clean full scene built via rebuildFull and rendered with the same backend.
-func (h *Harness) AssertAuditParity(t interface {
-	Helper()
-	Fatal(...any)
-}, rebuildFull func(*scene.Scene), maxDelta int) {
-	t.Helper()
-	if err := h.CompareAuditParity(rebuildFull, maxDelta); err != nil {
-		t.Fatal(err)
-	}
-}
 
 // SetWindowDragHooks installs callbacks for Surface.StartDrag and TitleBarDoubleClicked in tests.
 func (h *Harness) SetWindowDragHooks(onStartDrag, onDoubleClick func()) {

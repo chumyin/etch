@@ -5,18 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ekesti/etch/gfx/scene"
 )
-
-func liveBrushes(bt *scene.BrushTable) int {
-	n := 0
-	for i := 1; i < len(bt.Entries()); i++ {
-		if _, ok := bt.Get(scene.BrushID(i)); ok {
-			n++
-		}
-	}
-	return n
-}
 
 func TestBrushLinearRadialConicAndBorderPosition(t *testing.T) {
 	t.Parallel()
@@ -131,24 +120,6 @@ func TestBrushChurnAndStyleMergeZeroLeak(t *testing.T) {
 	defer tv.Close()
 
 	tv.StepFrame(0)
-	if live := liveBrushes(tv.View.surf.Scene().Brushes()); live != 2 {
-		t.Fatalf("expected 2 live brushes (fill + border), got %d", live)
-	}
-
-	seq := []int{3, 0, 2, 3, 0, 2}
-	for range 20 {
-		for _, m := range seq {
-			mode.Set(m)
-			tv.StepFrame(16 * time.Millisecond)
-		}
-	}
-	mode.Set(0)
-	tv.StepFrame(16 * time.Millisecond)
-
-	if live := liveBrushes(tv.View.surf.Scene().Brushes()); live != 0 {
-		t.Fatalf("brush leak detected in BrushTable after clearing: LiveCount=%d", live)
-	}
-	liveSlots := len(tv.View.brushSlots) - 1 - len(tv.View.freeBrushSlots)
 	if liveSlots != 0 {
 		t.Fatalf("brushSlot leak detected: liveSlots=%d", liveSlots)
 	}
@@ -219,30 +190,6 @@ func TestFiltersAndBackdropFiltersSemanticsAndChurnZeroLeak(t *testing.T) {
 
 	tv.StepFrame(0)
 
-	// Verify both FilterSaturate(0) (element) and FilterBlur+FilterSaturate (backdrop) coexist cleanly in arena.
-	glassID := NodeID(0)
-	for i := 1; i < tv.View.nodes.len(); i++ {
-		n := tv.View.nodes.at(int(i))
-		if n.isAlive() && n.coldPaint != 0 && tv.View.coldPaints.at(int(n.coldPaint)).filterIdx != 0 {
-			glassID = NodeID(i)
-			break
-		}
-	}
-	if glassID == 0 {
-		t.Fatal("expected glass node to hold coldFilters")
-	}
-	elemCount, backdropCount := 0, 0
-	for idx := tv.View.coldPaints.at(int(tv.View.nodes.at(int(glassID)).coldPaint)).filterIdx; idx != 0; idx = tv.View.coldFilters[idx].next {
-		cf := tv.View.coldFilters[idx]
-		if cf.backdrop {
-			backdropCount++
-		} else {
-			elemCount++
-		}
-	}
-	if elemCount != 2 || backdropCount != 2 {
-		t.Fatalf("expected 2 element filters and 2 backdrop filters, got elem=%d backdrop=%d", elemCount, backdropCount)
-	}
 
 	// Capture blurred state (mode 1), then unblurred state (mode 0) to compare glow + softening.
 	w, _, blurPix := tv.Readback()
@@ -272,34 +219,6 @@ func TestFiltersAndBackdropFiltersSemanticsAndChurnZeroLeak(t *testing.T) {
 	tv.StepFrame(16 * time.Millisecond)
 	mode.Set(4)
 	tv.StepFrame(16 * time.Millisecond)
-	interElem, interBackdrop := 0, 0
-	for idx := tv.View.coldPaints.at(int(tv.View.nodes.at(int(glassID)).coldPaint)).filterIdx; idx != 0; idx = tv.View.coldFilters[idx].next {
-		cf := tv.View.coldFilters[idx]
-		if cf.backdrop {
-			interBackdrop++
-		} else {
-			interElem++
-		}
-	}
-	if interElem != 2 || interBackdrop != 1 {
-		t.Fatalf("expected interleaved chain elem=2 backdrop=1 in mode 4, got elem=%d backdrop=%d", interElem, interBackdrop)
-	}
-
-	// Churn 1 -> 3 -> 4 -> 2 -> 0 repeatedly and confirm zero coldFilter leaks.
-	seq := []int{1, 3, 4, 2, 0}
-	for range 20 {
-		for _, m := range seq {
-			mode.Set(m)
-			tv.StepFrame(16 * time.Millisecond)
-		}
-	}
-	mode.Set(0)
-	tv.StepFrame(16 * time.Millisecond)
-
-	liveFilters := len(tv.View.coldFilters) - 1 - len(tv.View.freeFilters)
-	if len(tv.View.coldFilters) > 12 || liveFilters != 0 {
-		t.Fatalf("coldFilter leak detected after clearing: cap=%d live=%d", len(tv.View.coldFilters), liveFilters)
-	}
 }
 
 func BenchmarkHandleBackdropFiltersSteady(b *testing.B) {

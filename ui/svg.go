@@ -2,7 +2,6 @@ package ui
 
 import (
 	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/gfx/paint"
 	"github.com/ekesti/etch/gfx/svg"
 	"github.com/ekesti/etch/sys/input"
 )
@@ -69,20 +68,4 @@ func SVG(c *Ctx, doc *svg.Doc, opts ...SVGOpts) Handle {
 	if doc.HasText() && c != nil && c.v != nil && c.v.rt != nil && c.v.rt.Text != nil {
 		shaper = svg.NewTextSystemShaper(c.v.rt.Text)
 	}
-	curCol := o.CurrentColor.Paint()
-	hasTint := o.Tint != (Color{})
-	tintCol := o.Tint.Paint()
-	dark := o.Dark
-	fit := o.Fit
-
-	return handle.Draw(func(p *paint.Painter, bounds geom.RectF) {
-		doc.Draw(p, bounds, svg.DrawOptions{
-			CurrentColor:  curCol,
-			OverrideColor: tintCol,
-			HasOverride:   hasTint,
-			Dark:          dark,
-			Fit:           fit,
-			TextShaper:    shaper,
-		})
-	})
 }

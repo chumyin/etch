@@ -1,7 +1,6 @@
 package ui
 
 import (
-	"github.com/ekesti/etch/rt/binding"
 	"github.com/ekesti/etch/sys/input"
 	"slices"
 )
@@ -210,7 +209,6 @@ func (v *View) isDescendantOrEqual(child, ancestor NodeID) bool {
 }
 
 func (v *View) isNodeFocusable(id NodeID) bool {
-	if id == 0 || int(id) >= v.nodes.len() || !v.nodes.at(int(id)).isAlive() || !v.isNodeVisibleInTree(id) || v.isNodeInExitingPresence(id) {
 		return false
 	}
 	in := v.nodeInteractIf(id)
@@ -351,14 +349,11 @@ func (v *View) setFocusedNode(next NodeID, opts FocusOpts, visible bool) bool {
 	v.focusVisible = next != 0 && visible
 
 	if prev != 0 && prev != next {
-		v.setNodeInteractiveFlag(prev, binding.LookFocused, false)
 	}
 	if next != 0 {
-		v.setNodeInteractiveFlag(next, binding.LookFocused, v.nodeShowsFocus(next))
 	}
 
 	if v.surf != nil && v.surf.Router() != nil {
-		v.surf.Router().SetFocus(uint64(next), 0, v.surf.Bindings(), v.surf.Motion())
 	}
 
 	if prev != 0 && prev != next {
@@ -442,7 +437,6 @@ func (v *View) collectFocusCandidates(root NodeID) []focusCandidate {
 			return
 		}
 		n := v.nodes.at(int(id))
-		if !n.isAlive() || !n.isVisible() || v.isNodeInExitingPresence(id) {
 			return
 		}
 		if in := v.nodeInteractIf(id); in != nil && in.focusable && !in.focus.Disabled && in.focus.TabIndex >= 0 {
@@ -515,7 +509,6 @@ func (v *View) reconcileFocusState() {
 	for i := len(v.trapStack) - 1; i >= 0; i-- {
 		tid := v.trapStack[i].trapID
 		in := v.nodeInteractIf(tid)
-		if tid == 0 || int(tid) >= v.nodes.len() || !v.nodes.at(int(tid)).isAlive() || !v.isNodeVisibleInTree(tid) || v.isNodeInExitingPresence(tid) || in == nil || !in.focusTrap {
 			v.popTrapEntry(tid, true)
 		}
 	}
@@ -537,7 +530,6 @@ func (v *View) syncShortcutCapture() {
 	active := false
 	// Active if focused node (or any alive ancestor) enables CaptureShortcuts.
 	for cur := v.focusedNode; cur != 0 && int(cur) < v.nodes.len() && v.nodes.at(int(cur)).isAlive(); cur = v.nodes.at(int(cur)).parent {
-		if v.isNodeInExitingPresence(cur) {
 			continue
 		}
 		if in := v.nodeInteractIf(cur); in != nil && in.captureShortcuts {
@@ -549,7 +541,6 @@ func (v *View) syncShortcutCapture() {
 	if !active {
 		for _, id := range v.shortcutCaptureNodes {
 			in := v.nodeInteractIf(id)
-			if in != nil && in.captureShortcuts && !in.hasFocus && v.isNodeVisibleInTree(id) && !v.isNodeInExitingPresence(id) {
 				active = true
 				break
 			}

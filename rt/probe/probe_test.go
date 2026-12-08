@@ -106,7 +106,6 @@ func TestParseOverlayMode(t *testing.T) {
 		{"", OverlayOff},
 		{"off", OverlayOff},
 		{"damage", OverlayDamage},
-		{"clips", OverlayClipTiers},
 		{"rebuilds", OverlayRebuildHotspots},
 		{"layout", OverlayLayout},
 		{"boxes", OverlayLayout},
@@ -192,7 +191,6 @@ func TestA2TimelineBucketsDashcamTriggerAndDeepCapture(t *testing.T) {
 	// 1) 5-minute 1s timeline rollups across multiple seconds, keeping ColdResume out of TotalMax.
 	r.Record(FrameRecord{Timestamp: 100 * time.Millisecond, Total: 50 * time.Millisecond, Flags: FrameFlagColdResume})
 	r.Record(FrameRecord{Timestamp: 500 * time.Millisecond, Total: 400 * time.Microsecond, UploadedBytes: 128})
-	r.Record(FrameRecord{Timestamp: 1500 * time.Millisecond, Total: 8 * time.Millisecond, Draws: 7, Instances: 40, AtlasMaskBytes: 4096})
 
 	buckets := r.RecentBuckets(nil, -1)
 	if len(buckets) != 2 {
@@ -278,7 +276,6 @@ func TestMaskParsingLazyStorageJankAndDeltas(t *testing.T) {
 	}
 	r.NoteWakeupReason(WakeInput)
 	r.RecordInput(InputRecord{HitNodeID: 1})
-	r.RecordMemory(MemSample{AtlasMaskBytes: 123}, false)
 	tag := RegisterSpanTag("probe.unit.span")
 	if tag == 0 || SpanTagName(tag) != "probe.unit.span" {
 		t.Fatalf("RegisterSpanTag failed: tag=%d name=%q", tag, SpanTagName(tag))
@@ -296,55 +293,6 @@ func TestMaskParsingLazyStorageJankAndDeltas(t *testing.T) {
 		Total:       45 * time.Millisecond,
 		Flags:       FrameFlagColdResume,
 		DirtyMask:   0x01,
-		ClipTiers:   [4]uint16{2, 1, 0, 0},
-		FrameBudget: 8 * time.Millisecond,
-	})
-	if r.JankCount() != 0 || len(r.RecentJank(nil, 0)) != 0 {
-		t.Fatalf("cold-resume frame polluted jank ring: count=%d", r.JankCount())
-	}
-	r.Record(FrameRecord{Total: 1 * time.Millisecond, FrameBudget: 8 * time.Millisecond})
-	if sum0 := r.Summary(); sum0.ColdResumeCnt != 1 || sum0.TotalMax != 1*time.Millisecond {
-		t.Fatalf("cold-resume polluted Summary while steady frame present: %+v", sum0)
-	}
-
-	// Steady outlier > budget MUST stay preserved even after 300 fast frames overwrite ringCap.
-	r.Record(FrameRecord{
-		Total:       22 * time.Millisecond,
-		DirtyMask:   0x02,
-		ClipTiers:   [4]uint16{3, 2, 1, 0},
-		FrameBudget: 8 * time.Millisecond,
-	})
-	for range 300 {
-		r.Record(FrameRecord{
-			Total:       200 * time.Microsecond,
-			DirtyMask:   0x01,
-			ClipTiers:   [4]uint16{1, 1, 0, 0},
-			FrameBudget: 8 * time.Millisecond,
-		})
-	}
-	janks := r.RecentJank(nil, 0)
-	if r.JankCount() != 1 || len(janks) != 1 || janks[0].Total != 22*time.Millisecond {
-		t.Fatalf("sticky jank outlier lost: count=%d janks=%+v", r.JankCount(), janks)
-	}
-
-	sum := r.Summary()
-	if sum.ColdResumeCnt != 0 || sum.TotalMax != 200*time.Microsecond || sum.ClipTierMax[2] != 0 {
-		// Note: frame 0+1 scrolled out of 256-frame ring after 300 frames, proving Summary reflects steady ring.
-		t.Fatalf("unexpected post-300 summary: %+v", sum)
-	}
-
-	// SinceSeq cursor returns strictly newer records.
-	all := r.Recent(nil)
-	lastSeq := all[len(all)-1].Seq
-	r.Record(FrameRecord{Total: 250 * time.Microsecond, Flags: FrameFlagOverlayActive})
-	delta := r.RecentSince(nil, lastSeq)
-	if len(delta) != 1 || delta[0].Total != 250*time.Microsecond {
-		t.Fatalf("RecentSince mismatch: %+v", delta)
-	}
-
-	r.NoteWakeupReason(WakeMotion)
-	r.RecordInput(InputRecord{Kind: 2, X: 10, Y: 20, HitNodeID: 99, Flags: InputFlagHasHit})
-	r.RecordMemory(MemSample{Frame: 5, AtlasMaskBytes: 4096}, true)
 	r.RecordSpan(tag, 5, 4*time.Millisecond)
 
 	if len(r.RecentInputs(nil, 0)) != 1 {

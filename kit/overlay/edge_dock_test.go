@@ -70,9 +70,6 @@ func TestEdgeDockSnapMorphSizeAnimationAndClick(t *testing.T) {
 	if lastVertical {
 		t.Fatal("expected horizontal initial orientation")
 	}
-	if tv.Harness.Surface.Motion().ActiveCount() != 0 {
-		t.Fatalf("expected 0 active tracks at initial rest, got %d", tv.Harness.Surface.Motion().ActiveCount())
-	}
 
 	// 1. Click below slop fires OnClick without changing dock state.
 	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 200, Y: 267, Button: 0, Timestamp: 10 * time.Millisecond})
@@ -139,8 +136,5 @@ func TestEdgeDockSnapMorphSizeAnimationAndClick(t *testing.T) {
 	}
 	if b := pillBounds(); b.Y != 18 || b.W != 80 || b.H != 30 {
 		t.Fatalf("settled DockTop bounds = %+v, want Y=18 W=80 H=30", b)
-	}
-	if tv.Harness.Surface.Motion().ActiveCount() != 0 {
-		t.Fatalf("expected 0 active tracks after final settle, got %d", tv.Harness.Surface.Motion().ActiveCount())
 	}
 }

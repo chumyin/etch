@@ -172,10 +172,6 @@ func foldBucketLocked(st *probeStore, rec *FrameRecord, isJank bool) {
 	if rec.Instances > b.MaxInstances {
 		b.MaxInstances = rec.Instances
 	}
-	atlasTot := rec.AtlasMaskBytes + rec.AtlasShapeBytes + rec.AtlasColorBytes
-	if atlasTot > b.MaxAtlasBytes {
-		b.MaxAtlasBytes = atlasTot
-	}
 	if rec.ImageCacheBytes > b.MaxImageBytes {
 		b.MaxImageBytes = rec.ImageCacheBytes
 	}

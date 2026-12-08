@@ -433,7 +433,7 @@ func (p *AtlasPool) PageGen(kind scene.AtlasKind, page atlas.PageID) uint64 {
 	return a.PageGenLockFree(page)
 }
 
-// PinPage implements scene.AtlasPinner, pinning page at matching generation.
+// PinPage pins page at matching generation.
 func (p *AtlasPool) PinPage(kind scene.AtlasKind, page atlas.PageID, gen uint64) bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -444,7 +444,7 @@ func (p *AtlasPool) PinPage(kind scene.AtlasKind, page atlas.PageID, gen uint64)
 	return a.PinGen(page, gen)
 }
 
-// UnpinPage implements scene.AtlasPinner, releasing a page pin at matching generation.
+// UnpinPage releases a page pin at matching generation.
 func (p *AtlasPool) UnpinPage(kind scene.AtlasKind, page atlas.PageID, gen uint64) bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()

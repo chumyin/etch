@@ -8,7 +8,6 @@ import (
 	"github.com/ekesti/etch/gfx/text"
 	"github.com/ekesti/etch/kit/focus"
 	"github.com/ekesti/etch/kit/nav"
-	"github.com/ekesti/etch/rt/motion"
 	"github.com/ekesti/etch/sys/input"
 	"github.com/ekesti/etch/ui"
 	"github.com/ekesti/etch/ui/uitest"
@@ -65,9 +64,6 @@ func TestSegmentedIndicatorSpringInterpolationARIAKeyboardAndZeroParentRebuild(t
 	}
 
 	// 1. Initial frame must snap cleanly with ZERO active spring tracks.
-	if got := tv.Harness.Surface.Motion().ActiveCount(); got != 0 {
-		t.Fatalf("expected 0 initial active tracks, got %d", got)
-	}
 	if !lastParts.HasIndicator {
 		t.Fatal("expected HasIndicator=true after initial layout")
 	}
@@ -131,9 +127,6 @@ func TestSegmentedIndicatorSpringInterpolationARIAKeyboardAndZeroParentRebuild(t
 	if !itemRefs[2].IsFocused() {
 		t.Fatal("expected focus on Month (index 2)")
 	}
-	if tv.Harness.Surface.Motion().ActiveCount() == 0 {
-		t.Fatal("expected active spring tracks mid-flight")
-	}
 	if !(lastParts.IndicatorX > 4 && lastParts.IndicatorX < 151) {
 		t.Fatalf("expected mid-flight IndicatorX in (4, 151), got %v", lastParts.IndicatorX)
 	}
@@ -143,9 +136,6 @@ func TestSegmentedIndicatorSpringInterpolationARIAKeyboardAndZeroParentRebuild(t
 
 	// 4. Settle cleanly to Month(2) bounds (151, 4, 90, 32) with ActiveCount == 0.
 	tv.Settle(120)
-	if got := tv.Harness.Surface.Motion().ActiveCount(); got != 0 {
-		t.Fatalf("expected ActiveCount == 0 after settle, got %d", got)
-	}
 	if lastParts.IndicatorX != 151 || lastParts.IndicatorY != 4 || lastParts.IndicatorW != 90 || lastParts.IndicatorH != 32 {
 		t.Fatalf("settled Month indicator = (%.2f, %.2f, %.2f, %.2f), want (151, 4, 90, 32)",
 			lastParts.IndicatorX, lastParts.IndicatorY, lastParts.IndicatorW, lastParts.IndicatorH)
@@ -176,9 +166,6 @@ func TestSegmentedIndicatorSpringInterpolationARIAKeyboardAndZeroParentRebuild(t
 	tv.Settle(120)
 	if lastParts.IndicatorX != 247 || lastParts.IndicatorW != 105 {
 		t.Fatalf("settled Year indicator = (%.2f, %.2f), want (247, 105)", lastParts.IndicatorX, lastParts.IndicatorW)
-	}
-	if got := tv.Harness.Surface.Motion().ActiveCount(); got != 0 {
-		t.Fatalf("expected ActiveCount == 0 after Year settle, got %d", got)
 	}
 
 	// 7. Wrap ArrowRight -> Day(0), End -> Year(3), ArrowLeft -> Month(2), Home -> Day(0).
@@ -233,7 +220,6 @@ func TestSegmentedVerticalDisabledAndInstantSpring(t *testing.T) {
 		}, nav.SegmentedOpts[string]{
 			Orientation: focus.Vertical,
 			Disabled:    disabled.Get(c),
-			Spring:      motion.SpringSpec{Instant: true},
 			Label:       "VerticalSeg",
 		})
 	}, uitest.TestViewOptions{Width: 120, Height: 140, Scale: 1, Backend: "software"})
@@ -268,9 +254,6 @@ func TestSegmentedVerticalDisabledAndInstantSpring(t *testing.T) {
 	}
 	if lastParts.IndicatorY != 34 || lastParts.IndicatorX != 2 {
 		t.Fatalf("instant vertical Indicator = (%.2f, %.2f), want (2, 34)", lastParts.IndicatorX, lastParts.IndicatorY)
-	}
-	if got := tv.Harness.Surface.Motion().ActiveCount(); got != 0 {
-		t.Fatalf("expected 0 active tracks with Instant spring, got %d", got)
 	}
 
 	// Disabling control blocks click and keyboard changes.

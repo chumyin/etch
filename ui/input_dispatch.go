@@ -492,7 +492,6 @@ func (v *View) onEvent(s *engine.Surface, ev input.SurfaceEvent) input.EventOutc
 
 	case input.SurfaceFocus:
 		if v.surf != nil && v.surf.Router() != nil && v.focusedNode != 0 && v.isNodeFocusable(v.focusedNode) {
-			v.surf.Router().SetFocus(uint64(v.focusedNode), 0, v.surf.Bindings(), v.surf.Motion())
 			v.syncTextInput()
 		}
 
@@ -697,15 +696,11 @@ func (v *View) defaultKeyTarget(s *engine.Surface) NodeID {
 }
 
 func (v *View) applyScrollFallback(start NodeID, ev input.SurfaceEvent) bool {
-	mot := v.surf.Motion()
 	if mot == nil {
 		return false
 	}
 	for cur := start; cur != 0 && int(cur) < v.nodes.len() && v.nodes.at(int(cur)).isAlive(); cur = v.nodes.at(int(cur)).parent {
 		n := v.nodes.at(int(cur))
-		if n.layoutFlags&layoutFlagScroll != 0 && n.coldLayout != 0 {
-			if scIdx := v.coldLayouts.at(int(n.coldLayout)).scrollIdx; scIdx != 0 {
-				cs := &v.coldScrolls[scIdx]
 				applied := false
 				if cs.trackX.IsValid() && (ev.DX != 0 || ev.ScrollPhase != input.ScrollPhaseNone) {
 					if mot.ApplyScrollMomentum(cs.trackX, float32(ev.DX), ev.ScrollPhase, ev.Precise, ev.Momentum, 0, nil) {

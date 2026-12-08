@@ -6,7 +6,6 @@ import (
 
 	"github.com/ekesti/etch/gfx/text"
 	"github.com/ekesti/etch/kit/overlay"
-	"github.com/ekesti/etch/rt/motion"
 	"github.com/ekesti/etch/sys/input"
 	"github.com/ekesti/etch/ui"
 	"github.com/ekesti/etch/ui/uitest"
@@ -17,7 +16,6 @@ func TestSubmenuHoverIntentAndContextMenuFlipControlled(t *testing.T) {
 	menuOpen := ui.NewState(true)
 	ctxOpen := ui.NewState(false)
 	var picked string
-	spec := motion.TransitionSpec{Duration: 40 * time.Millisecond}
 
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		menuItems := []overlay.MenuItem{
@@ -48,8 +46,6 @@ func TestSubmenuHoverIntentAndContextMenuFlipControlled(t *testing.T) {
 					})
 				},
 				overlay.MenuOpts{
-					Transition: spec,
-					RenderContainer: func(c *ui.Ctx, h ui.Handle, _ ui.PresenceState) {
 						h.Size(ui.Px(110), ui.Hug)
 					},
 				},
@@ -67,8 +63,6 @@ func TestSubmenuHoverIntentAndContextMenuFlipControlled(t *testing.T) {
 				overlay.ContextMenuOpts{
 					Open:       ctxOpen,
 					Label:      "Ctx",
-					Transition: spec,
-					RenderContainer: func(c *ui.Ctx, h ui.Handle, _ ui.PresenceState) {
 						h.Size(ui.Px(110), ui.Hug)
 					},
 					OnSelect: func(it overlay.MenuItem) { picked = it.ID },
@@ -147,7 +141,6 @@ func TestDialogInitialFocusAndModalExemptToaster(t *testing.T) {
 			)
 
 			overlay.Toaster(c, store,
-				func(c *ui.Ctx, h ui.Handle, item overlay.ToastItem, _ ui.PresenceState, dismiss func()) {
 					h.TestID("toast-card").Size(ui.Px(180), ui.Px(40))
 					ui.Row(c).TestID("toast-dismiss").Focusable().Size(ui.Px(60), ui.Px(24)).OnClick(func(*ui.InputEvent) {
 						dismissClicks++

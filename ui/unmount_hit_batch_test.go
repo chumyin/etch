@@ -26,7 +26,6 @@ func TestBulkUnmountBatchHitRemoval(t *testing.T) {
 						for i := range 240 {
 							Key(c, i, func() {
 								Row(c).Size(Px(200), Px(24)).Bg(Hex(0xF1F5F9)).
-									HoverBg(Hex(0xE2E8F0)).
 									OnClick(func(*InputEvent) { goneClicks++ }).
 									Body(func() { Text(c, fmt.Sprintf("Item %d", i), text.Style{Size: 12}).Fg(Hex(0x0F172A)) })
 							})

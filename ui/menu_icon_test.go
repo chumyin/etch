@@ -8,7 +8,6 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/ekesti/etch/gfx/paint"
 	"github.com/ekesti/etch/gfx/svg"
 	"github.com/ekesti/etch/internal/os/host"
 	"github.com/ekesti/etch/sys/menu"
@@ -44,7 +43,6 @@ func decodeMenuIconPNG(t *testing.T, ic *menu.MenuIcon) (*image.NRGBA, bool) {
 
 func TestNewMenuIconSVG(t *testing.T) {
 	t.Parallel()
-	nilIc, err := ui.NewMenuIconSVG(nil, paint.Color{}, true)
 	if err != nil || nilIc != nil {
 		t.Fatalf("NewMenuIconSVG(nil) = (%v, %v), want (nil, nil)", nilIc, err)
 	}
@@ -52,7 +50,6 @@ func TestNewMenuIconSVG(t *testing.T) {
 	leftBox := svg.MustParse([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><rect x="1" y="1" width="5" height="5" fill="currentColor"/></svg>`))
 	rightBox := svg.MustParse([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><rect x="10" y="10" width="5" height="5" fill="currentColor"/></svg>`))
 
-	ic1, err := ui.NewMenuIconSVG(leftBox, paint.Color{}, true)
 	if err != nil {
 		t.Fatalf("NewMenuIconSVG(leftBox): %v", err)
 	}
@@ -68,7 +65,6 @@ func TestNewMenuIconSVG(t *testing.T) {
 	}
 
 	// Render a second distinct tinted icon back-to-back on the shared rasterizer and verify zero bleed.
-	tint := paint.RGBA8(220, 60, 80, 255)
 	ic2, err := ui.NewMenuIconSVG(rightBox, tint, false)
 	if err != nil {
 		t.Fatalf("NewMenuIconSVG(rightBox): %v", err)

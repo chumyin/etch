@@ -1105,8 +1105,6 @@ func overlayName(o probe.OverlayMode) string {
 	switch o {
 	case probe.OverlayDamage:
 		return "damage"
-	case probe.OverlayClipTiers:
-		return "clips"
 	case probe.OverlayRebuildHotspots:
 		return "rebuilds"
 	case probe.OverlayLayout:

@@ -229,10 +229,6 @@ const (
 	vkBlendFactorZero              = 0
 	vkBlendFactorOne               = 1
 	vkBlendFactorOneMinusSrcAlpha  = 7
-	vkBlendFactorSrc1Color         = 15
-	vkBlendFactorOneMinusSrc1Color = 16
-	vkBlendFactorSrc1Alpha         = 17
-	vkBlendFactorOneMinusSrc1Alpha = 18
 	vkBlendOpAdd                   = 0
 	vkColorComponentRBit           = 0x1
 	vkColorComponentGBit           = 0x2

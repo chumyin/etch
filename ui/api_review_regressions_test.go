@@ -8,8 +8,6 @@ import (
 
 	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/gfx/gpu"
-	"github.com/ekesti/etch/gfx/paint"
-	"github.com/ekesti/etch/rt/binding"
 	"github.com/ekesti/etch/rt/motion"
 	"github.com/ekesti/etch/sys/input"
 )
@@ -82,7 +80,6 @@ func TestFocusablePreservesDisabledAndPointerDownEnvDisabled(t *testing.T) {
 	tv, err := NewTestView(func(c *Ctx) {
 		Col(c).Fill().Body(func() {
 			Box(c).Ref(rBtn).Pos(10, 10).Size(Px(80), Px(30)).
-				DisabledStyle(Style{}.Opacity(0.4)).
 				Disabled(true).
 				Focusable().
 				OnPointerDown(func(*InputEvent) { downCount++ })
@@ -229,51 +226,6 @@ func TestEllipsisMaxLinesAndAutoRowShrink(t *testing.T) {
 	}
 }
 
-func TestPresenceOnSettleDoesNotClobberUnmountAndDerivedFloatWorks(t *testing.T) {
-	t.Parallel()
-	shown := NewState(true)
-	var userSettled atomic.Int32
-	unmounted := false
-	spec := TransitionSpec{Duration: 48 * time.Millisecond}
-
-	tv, err := NewTestView(func(c *Ctx) {
-		Presence(c, shown.Get(c), spec, func(c *Ctx, st PresenceState) {
-			// Attach user OnSettle on a derived Float expression of st.Progress!
-			OnSettle(c, st.Progress.Mul(c, 2), func() {
-				userSettled.Add(1)
-			})
-			Box(c).Size(Px(40), Px(40)).BindOpacity(st.Progress).Anchor(func(a *NodeAnchor) {
-				if a.Visible && a.OnUnmount == nil {
-					a.OnUnmount = func() { unmounted = true }
-				}
-			})
-		})
-	}, TestViewOptions{Width: 100, Height: 100, Scale: 1, Backend: "software"})
-	if err != nil {
-		t.Fatalf("NewTestView: %v", err)
-	}
-	defer tv.Close()
-
-	tv.StepFrame(0)
-	tv.Settle(30)
-	if userSettled.Load() == 0 {
-		t.Fatal("expected user OnSettle on derived Presence Progress to fire on enter")
-	}
-
-	userSettled.Store(0)
-	shown.Set(false)
-	tv.StepFrame(16 * time.Millisecond)
-	tv.Settle(40)
-	if !unmounted {
-		t.Fatal("OnSettle(st.Progress) clobbered Presence exit unmount!")
-	}
-	if userSettled.Load() == 0 {
-		t.Fatal("expected user OnSettle on derived Presence Progress to fire on exit")
-	}
-	if got := tv.Harness.Surface.Motion().ActiveCount(); got != 0 {
-		t.Fatalf("expected 0 leaked motion tracks after Presence exit, got %d", got)
-	}
-}
 
 func TestRichTextStyleResetEnvMergeTabSizeAndUpdateTextStyle(t *testing.T) {
 	t.Parallel()
@@ -304,10 +256,6 @@ func TestRichTextStyleResetEnvMergeTabSizeAndUpdateTextStyle(t *testing.T) {
 	tv.View.dev = &viewDevState{}
 	tv.StepFrame(0)
 
-	styleOf := func(r *Ref) TextStyle {
-		n := tv.View.nodes.at(int(r.nodeID()))
-		return tv.View.textStyleEntry(tv.View.coldTexts.at(int(n.coldText))).style
-	}
 
 	if st := styleOf(rMerged); st.Family != "Mono" || st.Size != 15 || st.Weight != 600 || st.TabSize != 4 {
 		t.Fatalf("Handle.TextStyle must merge over EnvTextStyle & preserve TabSize, got %+v", st)
@@ -355,104 +303,6 @@ func TestContextAnyNonComparableDoesNotPanic(t *testing.T) {
 	}
 }
 
-func TestRefRequestDrawGoroutineSafeAndFocusedKeyLazyResolve(t *testing.T) {
-	t.Parallel()
-	rDraw := NewRef()
-	rFocus := NewRef()
-	var draws atomic.Int32
-	tick := NewState(0)
-
-	tv, err := NewTestView(func(c *Ctx) {
-		_ = tick.Get(c)
-		Col(c).Fill().Body(func() {
-			Box(c).Ref(rDraw).Size(Px(40), Px(40)).Draw(func(p *paint.Painter, b geom.RectF) {
-				draws.Add(1)
-			})
-			Box(c).Ref(rFocus).Size(Px(40), Px(20)).Focusable()
-		})
-	}, TestViewOptions{Width: 100, Height: 100, Scale: 1, Backend: "software"})
-	if err != nil {
-		t.Fatalf("NewTestView: %v", err)
-	}
-	defer tv.Close()
-	tv.View.dev = &viewDevState{}
-	tv.StepFrame(0)
-
-	// Focus via Ref without ever calling h.Key(); FocusedKey() must still work with View.IsFocused.
-	rFocus.Focus()
-	fk, ok := tv.View.FocusedKey()
-	if !ok || fk == 0 || !tv.View.IsFocused(fk) {
-		t.Fatalf("FocusedKey()=%v ok=%v failed View.IsFocused", fk, ok)
-	}
-
-	// Background goroutine calling Ref.RequestDraw concurrently with rebuilds must be race-free.
-	before := draws.Load()
-	var wg sync.WaitGroup
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
-		for range 8 {
-			rDraw.RequestDraw()
-		}
-	}()
-	tick.Set(1)
-	tv.StepFrame(16 * time.Millisecond)
-	wg.Wait()
-	tv.StepFrame(32 * time.Millisecond)
-	if draws.Load() <= before {
-		t.Fatalf("expected Ref.RequestDraw to schedule redraw, draws=%d before=%d", draws.Load(), before)
-	}
-}
-
-func TestInstantSnapSameTargetAndLookTransitionPartialSpec(t *testing.T) {
-	t.Parallel()
-	target := NewState[float32](0)
-	snap := NewState(false)
-	var spVal, trVal float32
-	rLook := NewRef()
-
-	tv, err := NewTestView(func(c *Ctx) {
-		sp := SpringGentle
-		tr := TransitionSpec{Duration: 200 * time.Millisecond}
-		if snap.Get(c) {
-			sp.Instant = true
-			tr.Instant = true
-		}
-		spVal = Spring(c, target.Get(c), sp).Value()
-		trVal = Transition(c, target.Get(c), tr).Value()
-		Box(c).Ref(rLook).Size(Px(40), Px(20)).
-			HoverBg(Hex(0x222222)).
-			LookTransition(LookSpec{PressIn: SpringSpec{Stiffness: 999, Damping: 50, Mass: 1}})
-	}, TestViewOptions{Width: 80, Height: 60, Scale: 1, Backend: "software"})
-	if err != nil {
-		t.Fatalf("NewTestView: %v", err)
-	}
-	defer tv.Close()
-	tv.View.dev = &viewDevState{}
-	tv.StepFrame(0)
-
-	// Start animating 0 -> 100.
-	target.Set(100)
-	tv.StepFrame(16 * time.Millisecond)
-	// Mid-flight snap with Instant=true at SAME target=100 must immediately reach 100.
-	snap.Set(true)
-	tv.StepFrame(32 * time.Millisecond)
-	if spVal != 100 || trVal != 100 {
-		t.Fatalf("mid-flight Instant=true snap at same target failed: sp=%.2f tr=%.2f", spVal, trVal)
-	}
-
-	// LookTransition with zero HoverIn must preserve custom PressIn and fill default HoverIn.
-	n := tv.View.nodes.at(int(rLook.nodeID()))
-	cp := tv.View.coldPaints.at(int(n.coldPaint))
-	csp := tv.View.coldStatePaints.at(int(cp.stateIdx))
-	cse := &tv.View.coldStateExtras[csp.extraIdx]
-	if cse.spec.PressIn.Stiffness != 999 {
-		t.Fatalf("LookTransition discarded custom PressIn when HoverIn was zero: %+v", cse.spec.PressIn)
-	}
-	if cse.spec.HoverIn != binding.DefaultLookSpec.HoverIn {
-		t.Fatalf("LookTransition did not fill default HoverIn: %+v", cse.spec.HoverIn)
-	}
-}
 
 func TestHandleValidDuplicateBodyWarningAndP2Ergonomics(t *testing.T) {
 	t.Parallel()

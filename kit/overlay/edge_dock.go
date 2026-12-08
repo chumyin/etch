@@ -4,7 +4,6 @@ import (
 	"math"
 
 	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/rt/motion"
 	"github.com/ekesti/etch/sys/input"
 	"github.com/ekesti/etch/ui"
 )
@@ -34,8 +33,6 @@ type DockState struct {
 // EdgeDockOpts configures a headless draggable EdgeDock container.
 type EdgeDockOpts struct {
 	Margin         float32           // Boundary inset in DIPs (default 14).
-	Spring         motion.SpringSpec // Snap/glide spring (default SpringSnappy.ForDIP()).
-	SizeSpring     motion.SpringSpec // Morph width/height spring (default SpringSnappy.ForDIP()).
 	ThrowLookahead float32           // Velocity lookahead seconds on release (default 0.14).
 	DragSlop       float32           // Pointer drag threshold DIPs (default 4; <0 disables).
 	NoSideMorph    bool              // Disables DockLeft/DockRight reporting Vertical=true.
@@ -107,14 +104,6 @@ func EdgeDock(
 	if margin <= 0 {
 		margin = 14
 	}
-	posSpring := o.Spring
-	if posSpring == (motion.SpringSpec{}) {
-		posSpring = motion.SpringSnappy.ForDIP()
-	}
-	sizeSpring := o.SizeSpring
-	if sizeSpring == (motion.SpringSpec{}) {
-		sizeSpring = motion.SpringSnappy.ForDIP()
-	}
 	lookahead := o.ThrowLookahead
 	if lookahead <= 0 {
 		lookahead = 0.14
@@ -176,12 +165,6 @@ func EdgeDock(
 
 			var curW, curH float32
 			if measured {
-				szSp := sizeSpring
-				if !ctrl.posInitialized {
-					szSp.Instant = true
-				}
-				curW = ui.AnimateFloat(c, natW, szSp)
-				curH = ui.AnimateFloat(c, natH, szSp)
 				ctrl.lastShellW = curW
 				ctrl.lastShellH = curH
 			}
@@ -201,23 +184,6 @@ func EdgeDock(
 				liveEdge = nearestDockEdge(vpW, vpH, cx, cy, allowMorph)
 			}
 
-			xSpec := posSpring
-			ySpec := posSpring
-			if !isDragging && ctrl.hasThrow {
-				xSpec.InitialVelocity = float64(ctrl.relVelX)
-				ySpec.InitialVelocity = float64(ctrl.relVelY)
-				ctrl.relVelX = 0
-				ctrl.relVelY = 0
-				ctrl.hasThrow = false
-			}
-
-			snapPos := isDragging || !ctrl.posInitialized || resized
-			if snapPos {
-				xSpec.Instant = true
-				ySpec.Instant = true
-			}
-			animX := ui.AnimateFloat(c, targetX, xSpec)
-			animY := ui.AnimateFloat(c, targetY, ySpec)
 			ctrl.curX = animX
 			ctrl.curY = animY
 			if measured && !ctrl.posInitialized {

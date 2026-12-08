@@ -4,7 +4,6 @@ import (
 	"math"
 
 	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/gfx/scene"
 )
 
 // Size2D holds resolved 2D dimensions in DIPs for CustomLayout.
@@ -203,7 +202,6 @@ func (v *View) nodeBoundsAndVisible(id NodeID) (bounds, visible geom.RectF) {
 				accX -= sx
 				accY -= sy
 			}
-			if pn.layoutFlags&layoutFlagScroll != 0 || (pn.coldLayer != 0 && v.coldLayers.at(int(pn.coldLayer)).clip != ClipNone) {
 				visX0 = max(visX0, 0)
 				visY0 = max(visY0, 0)
 				visX1 = min(visX1, pn.rect[2])
@@ -239,92 +237,6 @@ func (v *View) nodeBoundsAndVisible(id NodeID) (bounds, visible geom.RectF) {
 	}
 }
 
-func (v *View) layerWorldTransform(lid scene.LayerID) (scene.Transform2D, bool) {
-	if v == nil || v.surf == nil {
-		return scene.IdentityTransform(), false
-	}
-	sc := v.surf.Scene()
-	if sc == nil {
-		return scene.IdentityTransform(), false
-	}
-	if plan := sc.LastPlan(); plan != nil && int(lid) < len(plan.Layers) {
-		return plan.Layers[lid].Transform, true
-	}
-	var chain [16]scene.LayerID
-	depth := 0
-	cur := lid
-	for cur != 0 && depth < len(chain) {
-		desc, ok := sc.Layers().Get(cur)
-		if !ok {
-			return scene.IdentityTransform(), false
-		}
-		chain[depth] = cur
-		depth++
-		cur = desc.Parent
-	}
-	tr := scene.IdentityTransform()
-	for i := depth - 1; i >= 0; i-- {
-		desc, _ := sc.Layers().Get(chain[i])
-		tr = scene.MulTransform(tr, desc.Transform)
-	}
-	return tr, true
-}
-
-// nodeScreenBounds returns id's post-transform axis-aligned bounding box in DIP viewport space.
-func (v *View) nodeScreenBounds(id NodeID) (geom.RectF, bool) {
-	if id == 0 || int(id) >= v.nodes.len() || !v.nodes.at(int(id)).isAlive() {
-		return geom.RectF{}, false
-	}
-	n := v.nodes.at(int(id))
-	w, h := n.rect[2], n.rect[3]
-	lx, ly := float32(0), float32(0)
-	ownerLayer := scene.LayerID(0)
-	hasOwnerLayer := false
-
-	for cur := id; cur != 0 && int(cur) < v.nodes.len(); {
-		cn := v.nodes.at(int(cur))
-		if cn.layer != 0 {
-			ownerLayer = scene.LayerID(cn.layer)
-			hasOwnerLayer = true
-			break
-		}
-		lx += cn.rect[0]
-		ly += cn.rect[1]
-		if v.isPortalNode(cur) {
-			break
-		}
-		p := cn.parent
-		if p != 0 && int(p) < v.nodes.len() {
-			pn := v.nodes.at(int(p))
-			if pn.layoutFlags&layoutFlagScroll != 0 && pn.coldLayout != 0 && int(pn.coldLayout) < v.coldLayouts.len() {
-				cs := &v.coldScrolls[v.coldLayouts.at(int(pn.coldLayout)).scrollIdx]
-				if cs.contentLayer != 0 {
-					ownerLayer = cs.contentLayer
-					hasOwnerLayer = true
-					break
-				}
-				sx, sy := v.nodeScrollOffset(p)
-				lx -= sx
-				ly -= sy
-			}
-		}
-		cur = p
-	}
-
-	if hasOwnerLayer {
-		if worldTr, ok := v.layerWorldTransform(ownerLayer); ok {
-			if w > 0 && h > 0 {
-				return scene.TransformRect(worldTr, geom.RectF{X: float64(lx), Y: float64(ly), W: float64(w), H: float64(h)}), true
-			}
-			wx := lx*worldTr[0] + ly*worldTr[2] + worldTr[4]
-			wy := lx*worldTr[1] + ly*worldTr[3] + worldTr[5]
-			return geom.RectF{X: float64(wx), Y: float64(wy), W: float64(w), H: float64(h)}, true
-		}
-	}
-	b, _ := v.nodeBoundsAndVisible(id)
-	return b, true
-}
-
 func (v *View) dispatchOnLayoutHooks() bool {
 	if len(v.onLayoutNodes) == 0 {
 		return false
@@ -332,8 +244,6 @@ func (v *View) dispatchOnLayoutHooks() bool {
 	v.onLayoutScratch = v.onLayoutScratch[:0]
 	for _, id := range v.onLayoutNodes {
 		if id != 0 && int(id) < v.nodes.len() && v.nodes.at(int(id)).isAlive() && !v.nodes.at(int(id)).isCollapsed() {
-			if clIdx := v.nodes.at(int(id)).coldLayout; clIdx != 0 {
-				if hkIdx := v.coldLayouts.at(int(clIdx)).hookIdx; hkIdx != 0 && v.nodeHooks.at(int(hkIdx)).onLayout != nil {
 					v.onLayoutScratch = append(v.onLayoutScratch, id)
 				}
 			}
@@ -347,11 +257,9 @@ func (v *View) dispatchOnLayoutHooks() bool {
 		if int(id) >= v.nodes.len() || !v.nodes.at(int(id)).isAlive() {
 			continue
 		}
-		clIdx := v.nodes.at(int(id)).coldLayout
 		if clIdx == 0 {
 			continue
 		}
-		hIdx := v.coldLayouts.at(int(clIdx)).hookIdx
 		if hIdx == 0 || int(hIdx) >= v.nodeHooks.len() {
 			continue
 		}
@@ -394,7 +302,6 @@ func (v *View) rebuildDirtyScopesInPlace() bool {
 		return false
 	}
 
-	prevFull := v.fullLayoutNeeded
 	if v.scopes.at(1).dirty {
 		v.runScopeBuild(&v.ctx, 1, false)
 	}
@@ -441,6 +348,5 @@ func (v *View) rebuildDirtyScopesInPlace() bool {
 			}
 		}
 	}
-	v.fullLayoutNeeded = v.fullLayoutNeeded || prevFull
 	return true
 }

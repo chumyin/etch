@@ -164,8 +164,6 @@ func nextSortDir(curCol string, curDir SortDir, colID string) SortDir {
 
 // Table renders a headless, WAI-ARIA compliant Table (or Grid when GridMode is
 // true) with sortable headers, pointer-capture resizable columns, single/multi
-// row selection, and optional VirtualList body virtualization when Scroll and
-// RowHeight > 0 are provided.
 func Table[T any](
 	c *ui.Ctx,
 	rows []T,
@@ -678,43 +676,6 @@ func Table[T any](
 				rowH.Body(renderCells)
 			}
 
-			if virtualized {
-				var axChild func(int) input.AccessNode
-				if o.AccessRow != nil {
-					axChild = func(idx int) input.AccessNode {
-						lbl := ""
-						if idx >= 0 && idx < len(rows) {
-							lbl = o.AccessRow(idx, rows[idx])
-						}
-						return input.AccessNode{
-							Role:     input.RoleRow,
-							Label:    lbl,
-							RowIndex: idx + 2,
-						}
-					}
-				}
-				ui.Key(c, "virt-body", func() {
-					VirtualList(c, VirtualListOpts{
-						Scroll:         o.Scroll,
-						ItemCount:      len(rows),
-						RowHeight:      o.RowHeight,
-						ViewportHeight: o.ViewportHeight,
-						Overscan:       o.Overscan,
-						Version:        ver,
-						Selection:      st.Selection,
-						OnActivate: func(idx int) {
-							if o.OnActivate != nil && idx >= 0 && idx < len(rows) {
-								o.OnActivate(idx, rows[idx])
-							}
-						},
-						AccessChild: axChild,
-						RenderRow: func(c *ui.Ctx, h ui.Handle, rowIndex int) {
-							renderBodyRow(c, h, rowIndex)
-						},
-					})
-				})
-				return
-			}
 
 			ui.Key(c, "static-body", func() {
 				bodyCol := ui.Col(c)

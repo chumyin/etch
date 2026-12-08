@@ -206,9 +206,6 @@ func BenchmarkPaintedTextRow3000ColorTick120Hz(b *testing.B) {
 	if builds != 1 || layouts != 1 {
 		b.Fatalf("initial builds=%d layouts=%d, want 1,1", builds, layouts)
 	}
-	if chunks := v.Surface().Scene().Slab().LiveChunks(); chunks < n {
-		b.Fatalf("expected >= %d live chunks for painted+text rows, got %d", n, chunks)
-	}
 	if hits := v.Surface().Hit().Len(); hits < n {
 		b.Fatalf("expected >= %d hit regions, got %d", n, hits)
 	}
@@ -270,9 +267,6 @@ func BenchmarkPaintedRow3000ScrollPointer120Hz(b *testing.B) {
 
 	if builds != 1 || layouts != 1 {
 		b.Fatalf("initial builds=%d layouts=%d, want 1,1", builds, layouts)
-	}
-	if chunks := tv.Harness.Surface.Scene().Slab().LiveChunks(); chunks < n {
-		b.Fatalf("expected >= %d live chunks, got %d", n, chunks)
 	}
 	if hits := tv.Harness.Surface.Hit().Len(); hits < n {
 		b.Fatalf("expected >= %d hit regions, got %d", n, hits)

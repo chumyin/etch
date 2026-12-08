@@ -18,41 +18,6 @@ import (
 	"strings"
 )
 
-var shaderSources = []string{
-	"custom.vert",
-	"custom_pass.vert",
-	"quad.vert",
-	"quad_indexed.vert",
-	"sdf.vert",
-	"sdf_indexed.vert",
-	"solid_opaque.vert",
-	"solid_opaque_indexed.vert",
-	"fullscreen.vert",
-	"sdf.frag",
-	"sdf_rich.frag",
-	"solid_opaque.frag",
-	"glyph_mask.frag",
-	"glyph_mask_bindless.frag",
-	"glyph_color.frag",
-	"glyph_color_bindless.frag",
-	"glyph_subpixel.frag",
-	"glyph_subpixel_fallback.frag",
-	"image.frag",
-	"image_bindless.frag",
-	"image_ycbcr.frag",
-	"clip_mask.frag",
-	"blur_downsample.frag",
-	"blur_upsample.frag",
-	"backdrop_composite.frag",
-	"backdrop_composite_fallback.frag",
-	"pass_composite.frag",
-	"pass_blend.frag",
-	"stencil_write.frag",
-	"curve.frag",
-	"cull_count.comp",
-	"cull_scan.comp",
-	"cull_scatter.comp",
-}
 
 func main() {
 	glslc, err := exec.LookPath("glslc")
@@ -66,7 +31,6 @@ func main() {
 	for _, src := range shaderSources {
 		inPath := filepath.Join("shaders", src)
 		outPath := filepath.Join("shaders", src+".spv")
-		cmd := exec.Command(glslc, "-O", "--target-env=vulkan1.2", "-I", "shaders", inPath, "-o", outPath)
 		if out, err := cmd.CombinedOutput(); err != nil {
 			fmt.Fprintf(os.Stderr, "glslc %s failed: %v\n%s\n", src, err, out)
 			os.Exit(1)

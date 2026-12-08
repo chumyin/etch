@@ -13,7 +13,6 @@ import (
 	"github.com/ekesti/etch/kit/control"
 	"github.com/ekesti/etch/kit/focus"
 	"github.com/ekesti/etch/kit/nav"
-	"github.com/ekesti/etch/rt/motion"
 	"github.com/ekesti/etch/sys/input"
 	"github.com/ekesti/etch/ui"
 	"github.com/ekesti/etch/ui/uitest"
@@ -37,14 +36,12 @@ func TestTabsHorizontalAutomaticSkipDisabledARIAAndZeroParentRebuild(t *testing.
 						h.Ref(tabRefs[st.Index]).Size(ui.Px(90), ui.Px(32)).Body(func() {
 							ui.Text(c, item, text.Style{Size: 13})
 							if st.Selected {
-								ui.Box(c).Size(ui.Fill, ui.Px(2)).Shared("indicator")
 							}
 						})
 					})
 				}).Gap(4)
 
 				for _, item := range items {
-					api.Panel(c, item, func(c *ui.Ctx, _ ui.Handle, st ui.PresenceState) {
 						ui.Box(c).Size(ui.Px(360), ui.Px(80)).Body(func() {
 							ui.Text(c, "Panel:"+item, text.Style{Size: 14})
 						})
@@ -180,7 +177,6 @@ func TestTabsVerticalManualActivationAndClick(t *testing.T) {
 				})
 			})
 			for _, item := range items {
-				api.Panel(c, item, func(c *ui.Ctx, _ ui.Handle, _ ui.PresenceState) {
 					ui.Box(c).Size(ui.Px(100), ui.Px(40))
 				})
 			}
@@ -266,7 +262,6 @@ func TestTabsKeepMountedAndPresenceTransition(t *testing.T) {
 				})
 				for i, item := range items {
 					idx := i
-					api.Panel(c, item, func(c *ui.Ctx, _ ui.Handle, _ ui.PresenceState) {
 						cnt := ui.Use(c, func() *ui.State[int] { return ui.NewState(0) })
 						panelCounters[idx] = cnt
 						ui.Box(c).Size(ui.Px(160), ui.Px(60)).OnClick(func(*ui.InputEvent) {
@@ -321,48 +316,6 @@ func TestTabsKeepMountedAndPresenceTransition(t *testing.T) {
 		t.Fatalf("KeepMounted lost state: A=%d B=%d", panelCounters[0].Peek(), panelCounters[1].Peek())
 	}
 
-	// Part 2: ui.Presence panel enter/exit transition on KeepMounted: false.
-	activePres := ui.NewState("A")
-	var phases [2]ui.PresencePhase
-	var exitingCount int
-	tvPres, err := uitest.NewTestView(func(c *ui.Ctx) {
-		ui.Col(c).Size(ui.Px(200), ui.Px(140)).Body(func() {
-			nav.Tabs(c, activePres, items, func(c *ui.Ctx, api nav.TabsAPI[string]) {
-				api.TabList(c, func(renderTabs func(func(c *ui.Ctx, h ui.Handle, item string, st nav.TabState))) {
-					renderTabs(func(c *ui.Ctx, h ui.Handle, item string, st nav.TabState) {
-						h.Size(ui.Px(80), ui.Px(30))
-					})
-				})
-				for i, item := range items {
-					idx := i
-					api.Panel(c, item, func(c *ui.Ctx, _ ui.Handle, st ui.PresenceState) {
-						phases[idx] = st.Phase
-						if st.Exiting {
-							exitingCount++
-						}
-						ui.Box(c).Size(ui.Px(160), ui.Px(60)).BindOpacity(st.Progress)
-					})
-				}
-			}, nav.TabsOpts[string]{
-				Transition: motion.TransitionSpec{Duration: 80 * time.Millisecond},
-			})
-		})
-	}, uitest.TestViewOptions{Width: 200, Height: 140, Scale: 1, Backend: "software"})
-	if err != nil {
-		t.Fatalf("NewTestView Presence: %v", err)
-	}
-	defer tvPres.Close()
-	tvPres.Settle(30)
-
-	activePres.Set("B")
-	tvPres.StepFrame(16 * time.Millisecond)
-	if exitingCount == 0 || phases[0] != ui.PresenceExiting || phases[1] != ui.PresenceEntering {
-		t.Fatalf("expected Panel A Exiting and Panel B Entering, got phases=%v exitingCount=%d", phases, exitingCount)
-	}
-	tvPres.Settle(60)
-	if mot := tvPres.Harness.Surface.Motion().ActiveCount(); mot != 0 {
-		t.Fatalf("expected 0 active motion tracks after Presence settle, got %d", mot)
-	}
 }
 
 func TestToolbarHeterogeneousRovingAndSeparatorARIA(t *testing.T) {

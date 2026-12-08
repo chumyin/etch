@@ -117,26 +117,7 @@ func TestCtlHumanFormatters(t *testing.T) {
 			"ArenaBytes": 32768
 		}
 	}`)
-	memOut := FormatMemoryHuman(memRaw, plainSt)
-	for _, want := range []string{"2.0 MiB", "8.0 MiB", "chunks=12", "heap_sys=16.0 MiB", "last_pause=", "gc_cpu=1.20%", "ui arena:", "nodes=18/64", "texts_cap=16"} {
-		if !strings.Contains(memOut, want) {
-			t.Fatalf("expected %q in memory output:\n%s", want, memOut)
-		}
-	}
 
-	framesRaw := json.RawMessage(`[
-		{"Seq":1,"Frame":1,"Total":1000000,"Wake":1,"wake_source":"timer:blink","Flags":0,"Draws":3,"Instances":10,"DamageRects":1,"layout_nodes_visited":14,"commit_nodes_visited":9,"text_shapes_cold":2,"glyphs_rasterized":5},
-		{"Seq":2,"Frame":2,"Total":18000000,"Wake":3,"Flags":4,"Draws":9,"Instances":42,"FullDamage":true,"gc_cycles":1,"gc_pause_ns":650000},
-		{"Seq":3,"Frame":3,"Total":1500000,"Wake":2,"Flags":2,"Draws":4,"Instances":12,"DamageRects":2}
-	]`)
-	framesOut := formatFramesHuman(framesRaw, plainSt, 0)
-	if !strings.Contains(framesOut, "src:timer:blink") || !strings.Contains(framesOut, "gc=1/") || !strings.Contains(framesOut, "lay=14/com=9") || !strings.Contains(framesOut, "txt=2/gly=5") {
-		t.Fatalf("expected wake_source, gc, and sub-counters in frames output, got: %s", framesOut)
-	}
-	framesOut = formatFramesHuman(framesRaw, plainSt, 2)
-	if !strings.Contains(framesOut, "showing latest 2 of 3") || !strings.Contains(framesOut, "JANK") || !strings.Contains(framesOut, "FULL") {
-		t.Fatalf("unexpected frames output: %s", framesOut)
-	}
 
 	scopesRaw := json.RawMessage(`[{"Seq":1,"Frame":5,"ScopeID":7,"Reason":2,"label":"header-bar","via":"State.Set","trigger":"State.Set","callsite":"ui/header.go:42"},{"Seq":2,"Frame":6,"ScopeID":8,"Reason":4}]`)
 	scopesOut := formatScopesHuman(scopesRaw, plainSt, 0)
@@ -277,10 +258,6 @@ func TestInteractiveTreeBrowserNavigation(t *testing.T) {
 
 func TestCtlSummaryCadenceAndAliasNormalization(t *testing.T) {
 	t.Parallel()
-	cmd, err := buildCtlCommand("l1-state", []string{"l1-state"}, defaultCtlCLIOpts())
-	if err != nil || cmd != "l1-state" {
-		t.Fatalf("buildCtlCommand l1-state = (%q, %v)", cmd, err)
-	}
 	raw := []byte(`{"TotalFrames":120,"Wakeups":120,"RootRebuilds":1,"JankCount":0,"Buffered":120,"TotalP50":600000,"TotalP95":900000,"TotalMax":1200000,"ActiveIntervals":100,"DtP50":8333333,"DtP90":8400000,"DtP95":16666667,"DtMax":16700000,"MissedVSyncCnt":10,"EffectiveFPS":110.2}`)
 	out := FormatSummaryHuman(raw, term.NewStyler(io.Discard, true))
 	if !strings.Contains(out, "cadence:") || !strings.Contains(out, "fps=110.2") || !strings.Contains(out, "missed_vsync=10/100") {
@@ -288,68 +265,3 @@ func TestCtlSummaryCadenceAndAliasNormalization(t *testing.T) {
 	}
 }
 
-func TestCtlL1AliasEndToEnd(t *testing.T) {
-	t.Parallel()
-	rec := probe.NewRecorderMask(probe.MaskFrame)
-	srv, err := ctl.ListenWithOptions("127.0.0.1:0", rec, ctl.ServerOptions{
-		Commands: map[string]ctl.RawCommandHandler{
-			ctl.CmdL1: func(_ []string, _ string) (any, error) {
-				return ctl.L1StateResult{
-					TimestampNS: 42,
-					Surface: ctl.L1SurfaceInfo{
-						FrameSeq: 99,
-						AccessOn: true,
-					},
-				}, nil
-			},
-		},
-	})
-	if err != nil {
-		t.Fatalf("ListenWithOptions: %v", err)
-	}
-	defer func() { _ = srv.Close() }()
-
-	var out, errBuf bytes.Buffer
-	code := runWithIO([]string{"--addr", srv.Addr(), "--json", "l1"}, strings.NewReader(""), &out, &errBuf)
-	if code != 0 {
-		t.Fatalf("runWithIO l1 exited %d, stderr=%s", code, errBuf.String())
-	}
-	if !strings.Contains(out.String(), `"frame_seq":99`) || !strings.Contains(out.String(), `"access_on":true`) {
-		t.Fatalf("unexpected l1 output: %s", out.String())
-	}
-
-	// Verify human-formatted `etch ctl l1` includes GPU IO & custom material summary cleanly.
-	l1WithGPU := ctl.L1StateResult{
-		Surface: ctl.L1SurfaceInfo{
-			Viewport:         [2]int{800, 600},
-			Scale:            2,
-			AccessOn:         true,
-			AXNodeCount:      17,
-			AXLastSyncReason: "reset:tree",
-			ResidencyTier:    "active",
-			FrameSeq:         12,
-			ActiveTimers:     []ctl.L1TimerInfo{{ID: 1, Name: "blink", RepeatMS: 500, NextFireMS: 210}},
-		},
-		Scene:   ctl.L1SceneInfo{Layers: 2, Primitives: 5, Batches: 2, ExportPasses: 1, CustomDraws: 1},
-		GPUIO: ctl.L1GPUIOInfo{
-			Caps: ctl.L1GPUCapsInfo{Backend: "metal", ExternalTexture: true, ExternalYCbCr: true, SubtreeExport: true, CustomShaders: true},
-			ExternalTextures: []ctl.L1ExternalTextureInfo{
-				{ID: 1, Gen: 1, Kind: "iosurface", Width: 640, Height: 480, Format: "rgba8", WatcherCount: 1},
-			},
-			Materials: []ctl.L1MaterialInfo{
-				{ID: 2, Gen: 1, Name: "fx-bloom", BlendMode: "add", ReadsBackdrop: true, Backends: []string{"metal", "software"}},
-			},
-			ExportPasses: []ctl.L1ExportPassInfo{
-				{ExportID: 9, LayerID: 3, Width: 200, Height: 100, ExportOnly: true},
-			},
-			LayerEffectPasses: 2,
-		},
-	}
-	raw, _ := json.Marshal(l1WithGPU)
-	human := formatCtlResponse(ctl.CmdL1, raw, term.NewStyler(io.Discard, true), ctlFormatOpts{Limit: 10})
-	for _, want := range []string{"L1 Runtime State", "17:reset:tree", "timers:", "blink(rep=500ms,next=210ms)", "gpu_io:", "backend=metal", "layer_effects=2", "iosurface", "fx-bloom", "[backdrop]", "export #9"} {
-		if !strings.Contains(human, want) {
-			t.Fatalf("expected %q in human l1 output, got:\n%s", want, human)
-		}
-	}
-}

@@ -134,42 +134,6 @@ func ContextMenu(
 			NoFlip:      false,
 		}
 
-		ui.Presence(c, isOpen, o.Transition, func(c *ui.Ctx, st ui.PresenceState) {
-			renderMenuPanel(c, st, menuPanelCfg{
-				items:           items,
-				zOrder:          o.ZOrder,
-				transition:      o.Transition,
-				anchorRef:       targetRef,
-				anchor:          anchor,
-				closeOnSelect:   o.CloseOnSelect,
-				loop:            loop,
-				submenuSide:     subSide,
-				typeaheadReset:  o.TypeaheadReset,
-				label:           o.Label,
-				initialFocusDir: &slot.pendingFocus,
-				onSelect:        o.OnSelect,
-				onCloseSelf: func(reason focus.DismissReason) {
-					if reason == focus.DismissEscape {
-						targetRef.Focus()
-					}
-					setOpen(false)
-					if o.OnDismiss != nil {
-						o.OnDismiss(reason)
-					}
-				},
-				onCloseAll: func(reason focus.DismissReason) {
-					if reason == focus.DismissEscape {
-						targetRef.Focus()
-					}
-					setOpen(false)
-					if o.OnDismiss != nil {
-						o.OnDismiss(reason)
-					}
-				},
-				renderItem:      renderItem,
-				renderContainer: o.RenderContainer,
-			})
-		})
 	})
 }
 
@@ -401,50 +365,6 @@ func MenuBar(
 					trigRef := slot.triggerRefs[idx]
 
 					ui.Key(c, idx, func() {
-						ui.Presence(c, secOpen, o.Transition, func(c *ui.Ctx, st ui.PresenceState) {
-							renderMenuPanel(c, st, menuPanelCfg{
-								items:           sec.Items,
-								zOrder:          o.ZOrder,
-								transition:      o.Transition,
-								anchorRef:       trigRef,
-								anchor:          menuAnchorOrDefault(ui.AnchorOpts{}),
-								closeOnSelect:   o.CloseOnSelect,
-								loop:            loop,
-								submenuSide:     subSide,
-								typeaheadReset:  o.TypeaheadReset,
-								label:           sec.Label,
-								initialFocusDir: &slot.pendingMenuFocus,
-								onSelect: func(it MenuItem) {
-									if o.OnSelect != nil {
-										o.OnSelect(sec, it)
-									}
-								},
-								onCloseSelf: func(reason focus.DismissReason) {
-									if reason == focus.DismissEscape || reason == focus.DismissSelection {
-										trigRef.Focus()
-									}
-									setActive(-1)
-								},
-								onCloseAll: func(reason focus.DismissReason) {
-									if reason == focus.DismissEscape || reason == focus.DismissSelection {
-										trigRef.Focus()
-									}
-									setActive(-1)
-								},
-								onBarPrev: func() {
-									moveSection(idx, -1, true)
-								},
-								onBarNext: func() {
-									moveSection(idx, 1, true)
-								},
-								onOutsidePortal: func() {
-									slot.justDismissedOutside = true
-									slot.dismissedIdx = idx
-								},
-								renderItem:      renderItem,
-								renderContainer: o.RenderContainer,
-							})
-						})
 					})
 				}
 			})

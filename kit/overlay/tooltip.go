@@ -4,7 +4,6 @@ import (
 	"time"
 
 	"github.com/ekesti/etch/kit/focus"
-	"github.com/ekesti/etch/rt/motion"
 	"github.com/ekesti/etch/sys/input"
 	"github.com/ekesti/etch/ui"
 )
@@ -34,7 +33,6 @@ type TooltipOpts struct {
 	BridgeGrace time.Duration
 	ZOrder      int32
 	Anchor      ui.AnchorOpts
-	Transition  motion.TransitionSpec
 	Disabled    bool
 	Label       string
 	Description string
@@ -71,7 +69,6 @@ func (s *tooltipSlot) Dispose() {
 func Tooltip(
 	c *ui.Ctx,
 	renderTrigger func(c *ui.Ctx, h ui.Handle),
-	renderContent func(c *ui.Ctx, st ui.PresenceState),
 	opts ...TooltipOpts,
 ) {
 	var o TooltipOpts
@@ -345,40 +342,5 @@ func Tooltip(
 			trigH.AddDescribedBy(tipRef)
 		}
 
-		ui.Presence(c, isOpen && !o.Disabled, o.Transition, func(c *ui.Ctx, st ui.PresenceState) {
-			p := ui.Portal(c, ui.PortalOpts{
-				ZOrder:          o.ZOrder,
-				AnchorRef:       trigRef,
-				Anchor:          anchor,
-				DismissOnEscape: isOpen && !o.Disabled && !st.Exiting,
-				OnDismiss: func() {
-					closeImmediate(slot.lastTS)
-				},
-			}).
-				Ref(tipRef).
-				Access(ui.Access{
-					Role:        input.RoleTooltip,
-					Label:       o.Label,
-					Description: o.Description,
-					TestID:      o.TestID,
-				})
-			if o.Interactive {
-				p = p.Input(ui.Input{
-					OnPointerHover: onTipHover,
-				})
-			} else {
-				p = p.PassThrough()
-			}
-
-			if !st.Exiting && isOpen && !o.Disabled {
-				trigH.AddDescribedBy(tipRef)
-			}
-
-			if renderContent != nil {
-				p.Body(func() {
-					renderContent(c, st)
-				})
-			}
-		})
 	})
 }

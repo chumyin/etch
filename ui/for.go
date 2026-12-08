@@ -61,18 +61,6 @@ func For[T any, K comparable](c *Ctx, items []T, keyFn func(T) K, render func(*C
 		return b
 	}
 
-	if nItems := len(items); nItems >= 32 && parentNode != 0 && len(c.buildFrames) > 0 {
-		topFr := &c.buildFrames[len(c.buildFrames)-1]
-		if topFr.oldStart == topFr.oldEnd {
-			if need := nItems - len(v.freeScopes); need > v.scopes.cap()-v.scopes.len() {
-				v.scopes.reserve(v.scopes.len() + need)
-			}
-			if need := nItems - len(v.freeNodes); need > v.nodes.cap()-v.nodes.len() {
-				v.nodes.reserve(v.nodes.len() + need)
-				v.nodeGen.reserve(v.nodes.cap())
-			}
-		}
-	}
 
 	var pathHash uint64
 	if len(c.buildFrames) > 0 {

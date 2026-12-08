@@ -1,12 +1,10 @@
 package gpu
 
 import (
-	"image"
 	"sync"
 	"sync/atomic"
 	"testing"
 
-	"github.com/ekesti/etch/gfx/scene"
 )
 
 func TestTextureRegistryLifecycleRetireRingAndWatch(t *testing.T) {
@@ -139,43 +137,3 @@ func TestTextureRegistryConcurrentRace(t *testing.T) {
 	}
 }
 
-func TestStreamRoundtripPassExportFields(t *testing.T) {
-	t.Parallel()
-	plan := &scene.FramePlan{
-		Viewport: image.Rect(0, 0, 100, 100),
-		Scale:    1,
-		Passes: []scene.PassNode{
-			{
-				Kind:       scene.PassExport,
-				LayerID:    1,
-				ParentPass: 1,
-				MaskPass:   scene.PassNone,
-				Opacity:    0.75,
-				ExportID:   42,
-				ExportOnly: true,
-				BoundsPx:   image.Rect(10, 20, 90, 80),
-			},
-			{
-				Kind:       scene.PassRoot,
-				LayerID:    0,
-				ParentPass: scene.PassNone,
-				MaskPass:   scene.PassNone,
-				Opacity:    1,
-				BoundsPx:   image.Rect(0, 0, 100, 100),
-			},
-		},
-	}
-	var sw StreamWriter
-	pkt, err := sw.EncodeFrame(nil, plan, Resources{}, true)
-	if err != nil {
-		t.Fatalf("EncodeFrame: %v", err)
-	}
-	var sr StreamReader
-	var dec scene.FramePlan
-	if _, err := sr.DecodeFrame(pkt, &dec, Resources{}); err != nil {
-		t.Fatalf("DecodeFrame: %v", err)
-	}
-	if len(dec.Passes) != 2 || dec.Passes[0].Kind != scene.PassExport || dec.Passes[0].ExportID != 42 || !dec.Passes[0].ExportOnly {
-		t.Fatalf("roundtrip PassExport mismatch: %+v", dec.Passes)
-	}
-}

@@ -2,14 +2,9 @@ package gpu
 
 import (
 	"fmt"
-	"image"
-	"math"
 	"sort"
 	"sync"
 	"sync/atomic"
-
-	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/gfx/scene"
 )
 
 // MaxCustomTextures is the maximum number of external textures bound to a single custom shader draw.
@@ -510,70 +505,3 @@ func (r *MaterialRegistry) Snapshot() MaterialRegistrySnapshot {
 	}
 }
 
-// CustomBackdropBoxPx computes the integer physical-pixel bounding box of p and
-// layer scale factor for BackdropEffect / CustomMaterial backdrop capture.
-func CustomBackdropBoxPx(p scene.Primitive, layer scene.LayerGPU, xforms3D []scene.Transform3DGPU, scale float32) (boxPx image.Rectangle, rScale float32, ok bool) {
-	if p.Bounds[2] <= 0 || p.Bounds[3] <= 0 {
-		return image.Rectangle{}, 1, false
-	}
-	if scale <= 0 {
-		scale = 1
-	}
-	rScale = 1
-	if layer.IsTransform3D() {
-		idx := int(layer.Transform[0])
-		if idx < 0 || idx >= len(xforms3D) {
-			return image.Rectangle{}, 1, false
-		}
-		wb, projOK := scene.ProjectRect(xforms3D[idx].M, geom.RectF{
-			X: float64(p.Bounds[0]),
-			Y: float64(p.Bounds[1]),
-			W: float64(p.Bounds[2]),
-			H: float64(p.Bounds[3]),
-		})
-		if !projOK || wb.W <= 0 || wb.H <= 0 {
-			return image.Rectangle{}, 1, false
-		}
-		boxPx = image.Rect(
-			int(math.Floor(wb.X*float64(scale))),
-			int(math.Floor(wb.Y*float64(scale))),
-			int(math.Ceil((wb.X+wb.W)*float64(scale))),
-			int(math.Ceil((wb.Y+wb.H)*float64(scale))),
-		)
-		return boxPx, rScale, !boxPx.Empty()
-	}
-
-	t := layer.Transform
-	_, _, rScale = TransformScale(t)
-	var minX, minY, maxX, maxY float32
-	if scene.IsAxisAligned(t) {
-		wx0 := (t[0]*p.Bounds[0] + t[4]) * scale
-		wy0 := (t[3]*p.Bounds[1] + t[5]) * scale
-		wx1 := (t[0]*(p.Bounds[0]+p.Bounds[2]) + t[4]) * scale
-		wy1 := (t[3]*(p.Bounds[1]+p.Bounds[3]) + t[5]) * scale
-		minX, maxX = min(wx0, wx1), max(wx0, wx1)
-		minY, maxY = min(wy0, wy1), max(wy0, wy1)
-	} else {
-		lx0, ly0 := p.Bounds[0], p.Bounds[1]
-		lx1, ly1 := p.Bounds[0]+p.Bounds[2], p.Bounds[1]+p.Bounds[3]
-		x0 := t[0]*lx0 + t[2]*ly0 + t[4]
-		y0 := t[1]*lx0 + t[3]*ly0 + t[5]
-		x1 := t[0]*lx1 + t[2]*ly0 + t[4]
-		y1 := t[1]*lx1 + t[3]*ly0 + t[5]
-		x2 := t[0]*lx1 + t[2]*ly1 + t[4]
-		y2 := t[1]*lx1 + t[3]*ly1 + t[5]
-		x3 := t[0]*lx0 + t[2]*ly1 + t[4]
-		y3 := t[1]*lx0 + t[3]*ly1 + t[5]
-		minX = min(min(x0, x1), min(x2, x3)) * scale
-		minY = min(min(y0, y1), min(y2, y3)) * scale
-		maxX = max(max(x0, x1), max(x2, x3)) * scale
-		maxY = max(max(y0, y1), max(y2, y3)) * scale
-	}
-	boxPx = image.Rect(
-		int(math.Floor(float64(minX))),
-		int(math.Floor(float64(minY))),
-		int(math.Ceil(float64(maxX))),
-		int(math.Ceil(float64(maxY))),
-	)
-	return boxPx, rScale, !boxPx.Empty()
-}

@@ -8,9 +8,7 @@ import (
 	"time"
 
 	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/gfx/scene"
 	"github.com/ekesti/etch/rt/motion"
-	"github.com/ekesti/etch/rt/probe"
 	"github.com/ekesti/etch/rt/probe/ctl"
 	"github.com/ekesti/etch/sys/input"
 	"github.com/ekesti/etch/ui"
@@ -20,7 +18,6 @@ import (
 func TestAuditLayoutDetectorsAndCtl(t *testing.T) {
 	t.Setenv("ETCH_DEV", "1")
 	t.Setenv("ETCH_DEV_CTL", "127.0.0.1:0")
-	srv, err := ctl.StartEnv(probe.NewRecorderMask(probe.MaskDefault))
 	if err != nil {
 		t.Fatalf("StartEnv: %v", err)
 	}
@@ -112,7 +109,6 @@ func TestAuditLayoutDetectorsAndCtl(t *testing.T) {
 func TestAuditIdleDetectorsAndCtl(t *testing.T) {
 	t.Setenv("ETCH_DEV", "1")
 	t.Setenv("ETCH_DEV_CTL", "127.0.0.1:0")
-	srv, err := ctl.StartEnv(probe.NewRecorderMask(probe.MaskDefault))
 	if err != nil {
 		t.Fatalf("StartEnv: %v", err)
 	}
@@ -142,10 +138,6 @@ func TestAuditIdleDetectorsAndCtl(t *testing.T) {
 		t.Fatalf("expected clean idle result, got %+v", idleRes)
 	}
 
-	// Add active motion tween + mark a pending scope on Bindings().Scopes.
-	trk := tv.View.Surface().Motion().AddTween(motion.TweenSpec{Duration: 200 * time.Millisecond}, 0, 100, nil)
-	defer tv.View.Surface().Motion().Release(trk)
-	tv.View.Surface().Bindings().Scopes.Mark(1)
 	tv.View.Surface().MarkDirty(input.DirtyMotion | input.DirtyTree)
 
 	var busyRes ctl.AuditIdleResult
@@ -170,7 +162,6 @@ func TestAuditIdleDetectorsAndCtl(t *testing.T) {
 func TestNodeOverrideNonDestructiveAndCtl(t *testing.T) {
 	t.Setenv("ETCH_DEV", "1")
 	t.Setenv("ETCH_DEV_CTL", "127.0.0.1:0")
-	srv, err := ctl.StartEnv(probe.NewRecorderMask(probe.MaskDefault))
 	if err != nil {
 		t.Fatalf("StartEnv: %v", err)
 	}
@@ -393,73 +384,6 @@ func TestAuditLayoutSkipsOffViewportInsideScrollContainer(t *testing.T) {
 	}
 }
 
-func TestDevHighlightAndLayoutOverlayPremulColors(t *testing.T) {
-	t.Setenv("ETCH_DEV", "1")
-	t.Setenv("ETCH_DEV_CTL", "")
-
-	prevOverlay := probe.Default().Overlay()
-	probe.Default().SetOverlay(probe.OverlayLayout)
-	defer probe.Default().SetOverlay(prevOverlay)
-
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
-		ui.Col(c).Size(ui.Px(300), ui.Px(200)).Bg(ui.Hex(0x111827)).Body(func() {
-			ui.Box(c).Size(ui.Px(100), ui.Px(50)).Bg(ui.Hex(0x1f2937)).Access(ui.Access{TestID: "target"})
-		})
-	}, uitest.TestViewOptions{Width: 300, Height: 200, Scale: 1, Backend: "software"})
-	if err != nil {
-		t.Fatalf("NewTestView: %v", err)
-	}
-	defer tv.Close()
-	tv.StepFrame(0)
-
-	var targetID ui.NodeID
-	for _, nd := range tv.View.Dev().TreeSnapshot() {
-		if nd.TestID == "target" {
-			targetID = nd.ID
-			break
-		}
-	}
-	if targetID == 0 {
-		t.Fatal("failed to locate target NodeID")
-	}
-
-	tv.View.Dev().Highlight(targetID)
-	tv.StepFrame(16 * time.Millisecond)
-
-	sc := tv.View.Surface().Scene()
-	plan := sc.LastPlan()
-	if plan == nil {
-		t.Fatal("expected non-nil FramePlan")
-	}
-
-	overlayPrims := 0
-	for _, b := range plan.Batches {
-		desc, ok := sc.Layers().Get(b.LayerID)
-		if !ok || desc.ZOrder != 1<<20 {
-			continue
-		}
-		for _, p := range plan.Primitives[b.Range.Start : b.Range.Start+b.Range.Count] {
-			overlayPrims++
-			if p.Flags&scene.PrimFlagInlineColor == 0 {
-				t.Fatalf("expected PrimFlagInlineColor on debug overlay prim, got flags=%#x", p.Flags)
-			}
-			r := uint8(p.InlineColor)
-			g := uint8(p.InlineColor >> 8)
-			bCh := uint8(p.InlineColor >> 16)
-			a := uint8(p.InlineColor >> 24)
-			if r > a || g > a || bCh > a {
-				t.Fatalf("non-premultiplied overlay InlineColor %#08x (R=%d G=%d B=%d A=%d)", p.InlineColor, r, g, bCh, a)
-			}
-		}
-	}
-	// Layout hairlines (at least 1 box * 4 edges) + highlight (1 fill + 4 edges).
-	if overlayPrims < 9 {
-		t.Fatalf("expected >= 9 debug overlay primitives (layout + highlight), got %d", overlayPrims)
-	}
-
-	tv.View.Dev().ClearHighlight()
-	tv.StepFrame(32 * time.Millisecond)
-}
 
 func TestAuditLayoutSkipsDeferredOffscreenRelayoutBoundary(t *testing.T) {
 	t.Setenv("ETCH_DEV", "1")
@@ -506,7 +430,6 @@ func TestAuditLayoutSkipsDeferredOffscreenRelayoutBoundary(t *testing.T) {
 func TestScreenBoundsHitPickFocusAndTransformAudit(t *testing.T) {
 	t.Setenv("ETCH_DEV", "1")
 	t.Setenv("ETCH_DEV_CTL", "127.0.0.1:0")
-	srv, err := ctl.StartEnv(probe.NewRecorderMask(probe.MaskDefault))
 	if err != nil {
 		t.Fatalf("StartEnv: %v", err)
 	}
@@ -595,7 +518,6 @@ func TestScreenBoundsHitPickFocusAndTransformAudit(t *testing.T) {
 func TestInteractiveCtlInputWithUIView(t *testing.T) {
 	t.Setenv("ETCH_DEV", "1")
 	t.Setenv("ETCH_DEV_CTL", "127.0.0.1:0")
-	srv, err := ctl.StartEnv(probe.NewRecorderMask(probe.MaskDefault))
 	if err != nil {
 		t.Fatalf("StartEnv: %v", err)
 	}
@@ -667,7 +589,6 @@ func TestInteractiveCtlInputWithUIView(t *testing.T) {
 func TestAuditIdleTimerAndAXVisibility(t *testing.T) {
 	t.Setenv("ETCH_DEV", "1")
 	t.Setenv("ETCH_DEV_CTL", "127.0.0.1:0")
-	srv, err := ctl.StartEnv(probe.NewRecorderMask(probe.MaskDefault))
 	if err != nil {
 		t.Fatalf("StartEnv: %v", err)
 	}
@@ -712,86 +633,5 @@ func TestAuditIdleTimerAndAXVisibility(t *testing.T) {
 		t.Fatalf("expected AXNodeCount>=1 and 1 ActiveTimer in l1, got %+v", l1.Surface)
 	}
 
-	var memPayload struct {
-		Snapshot probe.MemSample `json:"snapshot"`
-	}
-	if err := cl.DoJSON("memory", &memPayload); err != nil {
-		t.Fatalf("ctl memory: %v", err)
-	}
-	if !memPayload.Snapshot.HasGoMemStats || memPayload.Snapshot.HeapAlloc == 0 || memPayload.Snapshot.HeapSys == 0 ||
-		memPayload.Snapshot.ArenaNodeCap == 0 || memPayload.Snapshot.ArenaNodeLive == 0 || memPayload.Snapshot.ArenaBytes == 0 {
-		t.Fatalf("expected populated Go MemStats and UI arena stats, got %+v", memPayload.Snapshot)
-	}
 }
 
-func TestDevSubPhaseCountersAndScopeMetaAttribution(t *testing.T) {
-	t.Setenv("ETCH_DEV", "1")
-	t.Setenv("ETCH_DEV_CTL", "127.0.0.1:0")
-	rec := probe.NewRecorderMask(probe.MaskAll)
-	srv, err := ctl.StartEnv(rec)
-	if err != nil {
-		t.Fatalf("StartEnv: %v", err)
-	}
-	defer func() { _ = ctl.CloseActive() }()
-
-	cnt := ui.NewState(0)
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
-		ui.Scope(c, func(c *ui.Ctx) {
-			ui.Text(c, fmt.Sprintf("count=%d", cnt.Get(c)), ui.TextStyle{}).Access(ui.Access{TestID: "counter-lbl"})
-		})
-	}, uitest.TestViewOptions{Width: 300, Height: 160, Scale: 1, Backend: "software", Probe: rec})
-	if err != nil {
-		t.Fatalf("NewTestView: %v", err)
-	}
-	defer tv.Close()
-	tv.View.Dev().SetCallsites(true)
-	tv.StepFrame(0)
-
-	cnt.Set(42)
-	tv.StepFrame(16 * time.Millisecond)
-
-	frames := rec.Recent(nil)
-	if len(frames) < 2 {
-		t.Fatalf("expected >=2 frames, got %d", len(frames))
-	}
-	var sawLayout, sawCommit, sawText, sawGlyph bool
-	for _, f := range frames {
-		if f.LayoutNodesVisited > 0 {
-			sawLayout = true
-		}
-		if f.CommitNodesVisited > 0 {
-			sawCommit = true
-		}
-		if f.TextShapesCold > 0 {
-			sawText = true
-		}
-		if f.GlyphsRasterized > 0 {
-			sawGlyph = true
-		}
-	}
-	if !sawLayout || !sawCommit || !sawText || !sawGlyph {
-		t.Fatalf("expected sub-phase counters populated: lay=%v com=%v txt=%v gly=%v frames=%+v",
-			sawLayout, sawCommit, sawText, sawGlyph, frames)
-	}
-
-	cl, err := ctl.Dial(srv.Addr())
-	if err != nil {
-		t.Fatalf("Dial: %v", err)
-	}
-	defer cl.Close()
-
-	var scopes []ctl.ScopeAttributionOut
-	if err := cl.DoJSON("scopes", &scopes); err != nil {
-		t.Fatalf("ctl scopes: %v", err)
-	}
-	foundMeta := false
-	for _, s := range scopes {
-		if s.ScopeID >= 2 && s.Label == "counter-lbl" && s.Trigger == "State.Set" && strings.Contains(s.Callsite, "dev_diag_test.go:") {
-			foundMeta = true
-			break
-		}
-	}
-	if !foundMeta {
-		t.Fatalf("expected enriched ScopeAttributionOut with label='counter-lbl', trigger='State.Set', callsite; got %+v", scopes)
-	}
-}

@@ -10,26 +10,6 @@ import (
 	"github.com/ekesti/etch/internal/os/driver"
 )
 
-func markSpareSlotsVolatile(slabs *umaSlabRing, activeSlot int) uint64 {
-	var purgeableBytes uint64
-	for i := range maxInFlight {
-		if i == activeSlot {
-			continue
-		}
-		purgeableBytes += markBufVolatile(&slabs.prims[i])
-		purgeableBytes += markBufVolatile(&slabs.layers[i])
-		purgeableBytes += markBufVolatile(&slabs.clips[i])
-		purgeableBytes += markBufVolatile(&slabs.params[i])
-		purgeableBytes += markBufVolatile(&slabs.brushes[i])
-		purgeableBytes += markBufVolatile(&slabs.gradStops[i])
-		purgeableBytes += markBufVolatile(&slabs.xforms3D[i])
-		purgeableBytes += markBufVolatile(&slabs.curveShapes[i])
-		purgeableBytes += markBufVolatile(&slabs.curveSegs[i])
-		purgeableBytes += markBufVolatile(&slabs.curveBands[i])
-		purgeableBytes += markBufVolatile(&slabs.curveIndices[i])
-	}
-	return purgeableBytes
-}
 
 // applyResidencyTransitions manages 3-tier MTLPurgeableState transitions across
 // shared slabs, staging buffers, private atlas pages, and cached image textures.
@@ -52,17 +32,6 @@ func applyResidency(
 	case driver.ResidencyActive:
 		// Restore NonVolatile on all active resources and check for Empty eviction.
 		for i := range maxInFlight {
-			restoreSlabBuf(&slabs.prims[i], slabs, i)
-			restoreSlabBuf(&slabs.layers[i], slabs, i)
-			restoreSlabBuf(&slabs.clips[i], slabs, i)
-			restoreSlabBuf(&slabs.params[i], slabs, i)
-			restoreSlabBuf(&slabs.brushes[i], slabs, i)
-			restoreSlabBuf(&slabs.gradStops[i], slabs, i)
-			restoreSlabBuf(&slabs.xforms3D[i], slabs, i)
-			restoreSlabBuf(&slabs.curveShapes[i], slabs, i)
-			restoreSlabBuf(&slabs.curveSegs[i], slabs, i)
-			restoreSlabBuf(&slabs.curveBands[i], slabs, i)
-			restoreSlabBuf(&slabs.curveIndices[i], slabs, i)
 			if store != nil {
 				sb := &store.stageBuf[i]
 				if sb.buf != 0 && sb.volatile {
@@ -121,12 +90,10 @@ func applyResidency(
 				}
 			}
 		}
-		purgeableBytes += markSpareSlotsVolatile(slabs, activeSlot)
 		return purgeableBytes, false
 
 	case driver.ResidencyTier1B:
 		// Mark spare ring slots and cold (> 60 frames) image textures volatile.
-		purgeableBytes += markSpareSlotsVolatile(slabs, activeSlot)
 		if store != nil {
 			for idKey, img := range store.images {
 				if img.tex != 0 && curFrame >= img.lastUsed && curFrame-img.lastUsed >= 60 {
@@ -147,17 +114,6 @@ func applyResidency(
 			if store != nil {
 				store.stageBuf[i].destroy()
 			}
-			purgeableBytes += markBufVolatile(&slabs.prims[i])
-			purgeableBytes += markBufVolatile(&slabs.layers[i])
-			purgeableBytes += markBufVolatile(&slabs.clips[i])
-			purgeableBytes += markBufVolatile(&slabs.params[i])
-			purgeableBytes += markBufVolatile(&slabs.brushes[i])
-			purgeableBytes += markBufVolatile(&slabs.gradStops[i])
-			purgeableBytes += markBufVolatile(&slabs.xforms3D[i])
-			purgeableBytes += markBufVolatile(&slabs.curveShapes[i])
-			purgeableBytes += markBufVolatile(&slabs.curveSegs[i])
-			purgeableBytes += markBufVolatile(&slabs.curveBands[i])
-			purgeableBytes += markBufVolatile(&slabs.curveIndices[i])
 		}
 		if store != nil {
 			for k := range store.atlasPages {
@@ -194,17 +150,6 @@ func applyResidency(
 			if store != nil {
 				store.stageBuf[i].destroy()
 			}
-			purgeableBytes += trimOrMarkVolatile(&slabs.prims[i], slabs, i)
-			purgeableBytes += trimOrMarkVolatile(&slabs.layers[i], slabs, i)
-			purgeableBytes += trimOrMarkVolatile(&slabs.clips[i], slabs, i)
-			purgeableBytes += trimOrMarkVolatile(&slabs.params[i], slabs, i)
-			purgeableBytes += trimOrMarkVolatile(&slabs.brushes[i], slabs, i)
-			purgeableBytes += trimOrMarkVolatile(&slabs.gradStops[i], slabs, i)
-			purgeableBytes += trimOrMarkVolatile(&slabs.xforms3D[i], slabs, i)
-			purgeableBytes += trimOrMarkVolatile(&slabs.curveShapes[i], slabs, i)
-			purgeableBytes += trimOrMarkVolatile(&slabs.curveSegs[i], slabs, i)
-			purgeableBytes += trimOrMarkVolatile(&slabs.curveBands[i], slabs, i)
-			purgeableBytes += trimOrMarkVolatile(&slabs.curveIndices[i], slabs, i)
 		}
 		if store != nil {
 			for k := range store.atlasPages {
@@ -236,37 +181,3 @@ func applyResidency(
 	return 0, false
 }
 
-func trimOrMarkVolatile(b *umaBuffer, slabs *umaSlabRing, slot int) uint64 {
-	if b.buf == 0 {
-		return 0
-	}
-	if b.capBytes > maxIdleStagingBytes {
-		b.destroy()
-		slabs.invalidateSlot(slot)
-		return 0
-	}
-	return markBufVolatile(b)
-}
-
-func markBufVolatile(b *umaBuffer) uint64 {
-	if b.buf == 0 {
-		return 0
-	}
-	if !b.volatile {
-		msg1(b.buf, selSetPurgeableState, uintptr(mtlPurgeableStateVolatile))
-		b.volatile = true
-	}
-	return b.capBytes
-}
-
-func restoreSlabBuf(b *umaBuffer, slabs *umaSlabRing, slot int) {
-	if b.buf == 0 || !b.volatile {
-		return
-	}
-	b.volatile = false
-	prev := msg1(b.buf, selSetPurgeableState, uintptr(mtlPurgeableStateNonVolatile))
-	if uint64(prev) == mtlPurgeableStateEmpty {
-		b.destroy()
-		slabs.invalidateSlot(slot)
-	}
-}

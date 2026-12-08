@@ -7,7 +7,6 @@ import (
 	"github.com/ekesti/etch/gfx/text"
 	"github.com/ekesti/etch/kit/focus"
 	"github.com/ekesti/etch/kit/overlay"
-	"github.com/ekesti/etch/rt/motion"
 	"github.com/ekesti/etch/sys/input"
 	"github.com/ekesti/etch/ui"
 	"github.com/ekesti/etch/ui/uitest"
@@ -44,7 +43,6 @@ func TestTooltipHoverDelayCancelCloseDelayAndKeyboard(t *testing.T) {
 	closeDelay := 80 * time.Millisecond
 	bgClicks := 0
 	var trigKey ui.NodeKey
-	spec := motion.TransitionSpec{Duration: 60 * time.Millisecond}
 
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		ui.Box(c).Size(ui.Fill, ui.Fill).Body(func() {
@@ -55,15 +53,12 @@ func TestTooltipHoverDelayCancelCloseDelayAndKeyboard(t *testing.T) {
 						ui.Text(c, "Save", text.Style{Size: 13})
 					})
 				},
-				func(c *ui.Ctx, st ui.PresenceState) {
-					ui.Box(c).Size(ui.Px(100), ui.Px(28)).BindOpacity(st.Progress).Body(func() {
 						ui.Text(c, "Save changes", text.Style{Size: 12})
 					})
 				},
 				overlay.TooltipOpts{
 					OpenDelay:  &openDelay,
 					CloseDelay: closeDelay,
-					Transition: spec,
 					Label:      "Save changes",
 				},
 			)
@@ -92,10 +87,6 @@ func TestTooltipHoverDelayCancelCloseDelayAndKeyboard(t *testing.T) {
 	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 250, Y: 180, Timestamp: 80 * time.Millisecond})
 	stepDuration(tv, 120*time.Millisecond)
 	tree, _ = tv.Harness.AccessTree()
-	if countTooltipNodes(tree) != 0 || tv.Harness.Surface.Motion().ActiveCount() != 0 {
-		t.Fatalf("cancelled tooltip opened or leaked tracks: count=%d mot=%d",
-			countTooltipNodes(tree), tv.Harness.Surface.Motion().ActiveCount())
-	}
 
 	// Hover again and let OpenDelay complete -> tooltip opens with DescribedBy link.
 	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 40, Y: 30, Timestamp: 200 * time.Millisecond})
@@ -179,12 +170,10 @@ func TestTooltipGroupWarmupCooldownAndDisabled(t *testing.T) {
 			}, func() {
 				overlay.Tooltip(c,
 					func(c *ui.Ctx, h ui.Handle) { h.Pos(10, 10).Size(ui.Px(60), ui.Px(25)) },
-					func(c *ui.Ctx, _ ui.PresenceState) { ui.Box(c).Size(ui.Px(60), ui.Px(20)) },
 					overlay.TooltipOpts{Label: "First", Disabled: disabled.Get(c)},
 				)
 				overlay.Tooltip(c,
 					func(c *ui.Ctx, h ui.Handle) { h.Pos(100, 10).Size(ui.Px(60), ui.Px(25)) },
-					func(c *ui.Ctx, _ ui.PresenceState) { ui.Box(c).Size(ui.Px(60), ui.Px(20)) },
 					overlay.TooltipOpts{Label: "Second"},
 				)
 			})
@@ -280,7 +269,6 @@ func TestTooltipEscapeWhileHoveredInteractiveBridgeAccessMergeAndUnmountCleanup(
 									DescribedBy: []*ui.Ref{hintRef},
 								})
 						},
-						func(c *ui.Ctx, _ ui.PresenceState) {
 							ui.Box(c).Size(ui.Px(120), ui.Px(36)).Body(func() {
 								ui.Text(c, "Interactive tip", text.Style{Size: 12})
 							})
@@ -388,7 +376,6 @@ func TestTooltipParentRebuildDescribedByAndDialogZOrderEscape(t *testing.T) {
 								Label: "InfoBtn",
 							})
 					},
-					func(c *ui.Ctx, _ ui.PresenceState) {
 						tipBuilt++
 						ui.Box(c).Size(ui.Px(110), ui.Px(28)).Body(func() {
 							ui.Text(c, "Dialog hint", text.Style{Size: 12})

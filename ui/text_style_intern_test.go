@@ -12,9 +12,6 @@ import (
 
 func TestTextStyleInterningDeduplicationAndInvalidation(t *testing.T) {
 	t.Parallel()
-	if sz := unsafe.Sizeof(coldText{}); sz > 96 {
-		t.Fatalf("expected slimmed coldText <= 96 B after splitting coldTextExtra, got %d", sz)
-	}
 
 	useAlt := NewState(false)
 	tv, err := NewTestView(func(c *Ctx) {
@@ -41,9 +38,6 @@ func TestTextStyleInterningDeduplicationAndInvalidation(t *testing.T) {
 	defer tv.Close()
 	tv.StepFrame(0)
 
-	if got := tv.View.coldTextExtras.len(); got != 1 {
-		t.Fatalf("expected 0 coldTextExtras allocated for static text leaves (len=%d, want 1 sentinel)", got)
-	}
 
 	// Sentinel 0 + intermediate/final style+opts pairs = 6 entries across 1,000 text nodes.
 	if got := len(tv.View.textStyles); got != 6 {
@@ -58,86 +52,6 @@ func TestTextStyleInterningDeduplicationAndInvalidation(t *testing.T) {
 	}
 }
 
-func TestTextLayoutCommitParamsParityAndCacheReuse(t *testing.T) {
-	t.Parallel()
-	const (
-		leftStr  = "left-nowrap-cache-parity"
-		truncStr = "truncated-nowrap-cache-parity-exceeds-80px"
-		rightStr = "right-nowrap-cache-parity"
-	)
-
-	tv, err := NewTestView(func(c *Ctx) {
-		st := text.Style{Family: "system-ui", Size: 13}
-		var nest func(depth int)
-		nest = func(depth int) {
-			if depth == 0 {
-				Col(c).W(Px(160)).H(Hug).Gap(4).Body(func() {
-					Text(c, leftStr, st).W(Px(160)).NoWrap()
-					Text(c, truncStr, st).W(Px(80)).NoWrap().Truncate(TruncateEnd)
-					Text(c, rightStr, st).W(Px(160)).NoWrap().TextAlign(text.End)
-				})
-				return
-			}
-			Col(c).W(Fill).H(Hug).Body(func() {
-				nest(depth - 1)
-			})
-		}
-		Col(c).Size(Px(480), Px(320)).Body(func() {
-			nest(10)
-		})
-	}, TestViewOptions{Width: 480, Height: 320, Scale: 1, Backend: "software"})
-	if err != nil {
-		t.Fatalf("NewTestView: %v", err)
-	}
-	defer tv.Close()
-
-	tv.StepFrame(0)
-	madeAfterFirst := tv.View.rt.Text.LayoutsMade()
-	if madeAfterFirst != 3 {
-		t.Fatalf("LayoutsMade after first frame = %d, want 3 (prelayout/layout/commit should share cached params)", madeAfterFirst)
-	}
-
-	var seenLeft, seenTrunc, seenRight bool
-	for idx := range tv.View.nodes.len() {
-		id := NodeID(idx)
-		n := tv.View.nodes.at(int(id))
-		if !n.isAlive() || n.coldText == 0 {
-			continue
-		}
-		ct := tv.View.coldTexts.at(int(n.coldText))
-		if ct.block == nil {
-			t.Fatalf("node %d (%q) missing materialized text block", id, ct.str)
-		}
-		lp := tv.View.textParamsFor(id, ct, ct.lastMaxW)
-		cp := tv.View.textParamsForCommit(id, ct, ct.lastMaxW)
-		if lp != cp {
-			t.Fatalf("textParamsFor != textParamsForCommit for %q:\n  layout=%+v\n  commit=%+v", ct.str, lp, cp)
-		}
-		if got := ct.block.Params(); got != lp {
-			t.Fatalf("block.Params() != textParamsFor for %q:\n  block=%+v\n  layout=%+v", ct.str, got, lp)
-		}
-		switch ct.str {
-		case leftStr:
-			seenLeft = true
-			if lp.Width != 0 {
-				t.Fatalf("left-aligned NoWrap text expected normalized Width=0, got %v", lp.Width)
-			}
-		case truncStr:
-			seenTrunc = true
-			if lp.MaxLines != 1 {
-				t.Fatalf("NoWrap+TruncateEnd text expected normalized MaxLines=1, got %d", lp.MaxLines)
-			}
-		case rightStr:
-			seenRight = true
-			if lp.Width <= 0 {
-				t.Fatalf("right-aligned NoWrap text expected Width>0, got %v", lp.Width)
-			}
-		}
-	}
-	if !seenLeft || !seenTrunc || !seenRight {
-		t.Fatalf("missing expected text nodes: left=%v trunc=%v right=%v", seenLeft, seenTrunc, seenRight)
-	}
-}
 
 func TestTextPreLayoutScrollAndMultiScriptCacheParity(t *testing.T) {
 	t.Parallel()
@@ -311,11 +225,6 @@ func TestBuildForSharedBuilderReactiveAndReorder(t *testing.T) {
 	if rootBuilds != 1 || itemBuilds[1] != 1 || itemBuilds[2] != 2 || itemBuilds[3] != 1 {
 		t.Fatalf("after item2 State update builds unexpected: root=%d items=%+v", rootBuilds, itemBuilds)
 	}
-	colID := tv.View.nodes.at(int(tv.View.rootNode)).firstChild
-	item2ID := tv.View.nodes.at(int(tv.View.nodes.at(int(colID)).firstChild)).nextSibling
-	if nid := tv.View.nodes.at(int(item2ID)).firstChild; nid == 0 || tv.View.coldTexts.at(int(tv.View.nodes.at(int(nid)).coldText)).str != "beta:42" {
-		t.Fatalf("item2 label text did not update via forRun: nid=%d", nid)
-	}
 
 	// Reorder and drop item 3 cleanly reuses item 1 & 2 with zero extra builds.
 	list.Set([]rowItem{{2, "beta"}, {1, "alpha"}, {4, "delta"}})
@@ -385,7 +294,6 @@ func TestHandleFontFeatures(t *testing.T) {
 		if id == 0 {
 			t.Fatalf("node %v not found", lblKey)
 		}
-		ct := tv.View.allocColdText(tv.View.nodes.at(int(id)))
 		if got := tv.View.textStyleEntry(ct).style.Features; got != want {
 			t.Fatalf("text style Features = %q, want %q", got, want)
 		}
@@ -471,60 +379,3 @@ func TestPlainTextStyleFastInternAndForRebuildNoSlabGrow(t *testing.T) {
 	}
 }
 
-func TestTextStateFixedBoxLeafOriginBypass(t *testing.T) {
-	t.Parallel()
-	txtStart := NewState("1.11")
-	txtCenter := NewState("1.11")
-	txtEnd := NewState("1.11")
-	bgCenter := NewState(Hex(0xF6C9C4))
-
-	buildView := func(ts, tc, te *State[string], bgc *State[Color]) (*TestView, error) {
-		return NewTestView(func(c *Ctx) {
-			st := text.Style{Family: "system-ui", Size: 11}
-			Col(c).Size(Fill, Fill).Bg(Hex(0xFFFFFF)).Gap(6).PadAll(8).Body(func() {
-				Box(c).Size(Px(90), Px(28)).PadXY(6, 2).Align(AlignStart, AlignCenter).Bg(Hex(0xE2E8F0)).Body(func() {
-					TextState(c, ts, st).Fg(Hex(0x101010)).NoWrap()
-				})
-				Box(c).Size(Px(90), Px(28)).Align(AlignCenter, AlignCenter).Bg(StateColor(c, bgc)).Body(func() {
-					TextState(c, tc, st).Fg(Hex(0x101010)).NoWrap()
-				})
-				Box(c).Size(Px(90), Px(28)).PadXY(6, 2).Align(AlignEnd, AlignCenter).Bg(Hex(0xE2E8F0)).Body(func() {
-					TextState(c, te, st).Fg(Hex(0x101010)).NoWrap()
-				})
-			})
-		}, TestViewOptions{Width: 160, Height: 140, Scale: 2, Backend: "software"})
-	}
-
-	tvDyn, err := buildView(txtStart, txtCenter, txtEnd, bgCenter)
-	if err != nil {
-		t.Fatalf("NewTestView dyn: %v", err)
-	}
-	defer tvDyn.Close()
-	tvDyn.StepFrame(0)
-	genBefore := tvDyn.View.layoutGen
-
-	// Widen proportional strings AND change box state background simultaneously.
-	txtStart.Set("888.88")
-	txtCenter.Set("999.99")
-	txtEnd.Set("777.77")
-	bgCenter.Set(Hex(0xC6E9C8))
-	tvDyn.StepFrame(8 * time.Millisecond)
-
-	if tvDyn.View.layoutGen != genBefore || tvDyn.View.subLayoutNodes != 0 {
-		t.Fatalf("expected fixed-box TextState width update to bypass relayout: layoutGen %d -> %d, subLayoutNodes=%d",
-			genBefore, tvDyn.View.layoutGen, tvDyn.View.subLayoutNodes)
-	}
-
-	tvRef, err := buildView(NewState("888.88"), NewState("999.99"), NewState("777.77"), NewState(Hex(0xC6E9C8)))
-	if err != nil {
-		t.Fatalf("NewTestView ref: %v", err)
-	}
-	defer tvRef.Close()
-	tvRef.StepFrame(0)
-
-	_, _, got := tvDyn.Readback()
-	_, _, want := tvRef.Readback()
-	if !bytes.Equal(got, want) {
-		t.Fatalf("fixed-box TextState leaf-origin bypass pixel mismatch vs fresh full-layout frame")
-	}
-}

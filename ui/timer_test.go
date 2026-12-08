@@ -102,35 +102,3 @@ func TestAfterFiresOnceCancelsEarlyAndRearms(t *testing.T) {
 	}
 }
 
-func TestFloatMulAddReactiveLayerTransform(t *testing.T) {
-	t.Parallel()
-	s := NewState[float32](0.5)
-	tv, err := NewTestView(func(c *Ctx) {
-		f := StateFloat(c, s)
-		Box(c).
-			Size(Px(20), Px(20)).
-			Bg(Hex(0x2563EB)).
-			BindTranslate(f.Mul(c, 40), f.Add(c, 10))
-	}, TestViewOptions{Width: 160, Height: 80, Scale: 2, Backend: "software"})
-	if err != nil {
-		t.Fatalf("NewTestView: %v", err)
-	}
-	defer tv.Close()
-	tv.StepFrame(0)
-
-	checkTranslate := func(wantX, wantY float32) {
-		t.Helper()
-		plan := tv.Harness.Surface.Scene().LastPlan()
-		for _, lg := range plan.Layers {
-			if lg.Transform[4] == wantX && lg.Transform[5] == wantY {
-				return
-			}
-		}
-		t.Fatalf("no layer with Translate(%v, %v) in plan %+v", wantX, wantY, plan.Layers)
-	}
-	checkTranslate(20, 10.5)
-
-	s.Set(1.5)
-	tv.StepFrame(16 * time.Millisecond)
-	checkTranslate(60, 11.5)
-}

@@ -140,7 +140,6 @@ func BenchmarkNavTabsSwitch(b *testing.B) {
 					})
 				}).Size(ui.Fill, ui.Px(32))
 				for _, tab := range tabs {
-					api.Panel(c, tab, func(c *ui.Ctx, _ ui.Handle, _ ui.PresenceState) {
 						ui.Text(c, tab, text.Style{Size: 13})
 					})
 				}
@@ -218,7 +217,6 @@ func BenchmarkOverlayMenuToggle(b *testing.B) {
 					})
 				},
 				overlay.MenuOpts{
-					RenderContainer: func(_ *ui.Ctx, p ui.Handle, _ ui.PresenceState) {
 						p.Size(ui.Px(140), ui.Hug).Bg(ui.Hex(0xFFFFFF))
 					},
 				},
@@ -239,49 +237,6 @@ func BenchmarkOverlayMenuToggle(b *testing.B) {
 	}
 }
 
-func BenchmarkCollectionVirtualListHover(b *testing.B) {
-	const totalRows = 100_000
-	scroll := ui.ScrollState{}
-	labels := make([]string, 64)
-	for i := range labels {
-		labels[i] = fmt.Sprintf("Row %d", i)
-	}
-
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
-		collection.VirtualList(c, collection.VirtualListOpts{
-			Scroll:         &scroll,
-			ItemCount:      totalRows,
-			RowHeight:      32,
-			ViewportHeight: 320,
-			Overscan:       2,
-			RenderRow: func(c *ui.Ctx, h ui.Handle, rowIdx int) {
-				h.Bg(ui.Hex(0xFFFFFF)).HoverBg(ui.Hex(0xF3F4F6)).Body(func() {
-					ui.Text(c, labels[rowIdx%len(labels)], text.Style{Size: 13})
-				})
-			},
-		}).Size(ui.Fill, ui.Fill)
-	}, uitest.TestViewOptions{Width: 400, Height: 320, Scale: 1, Backend: "software", DisableDiagnostics: true})
-	if err != nil {
-		b.Fatalf("NewTestView: %v", err)
-	}
-	defer tv.Close()
-	tv.StepFrame(0)
-
-	ev := input.SurfaceEvent{Kind: input.PointerMove, X: 120}
-	for i := range 4 {
-		ev.Y = float64((i%8)*32 + 16)
-		tv.SendEvent(ev)
-		tv.StepFrame(16 * time.Millisecond)
-	}
-
-	b.ReportAllocs()
-	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
-		ev.Y = float64((i%8)*32 + 16)
-		tv.SendEvent(ev)
-		tv.StepFrame(16 * time.Millisecond)
-	}
-}
 
 func BenchmarkPaneSplitPaneDrag(b *testing.B) {
 	ratio := ui.NewState(float32(0.5))

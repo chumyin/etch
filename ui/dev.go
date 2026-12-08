@@ -16,7 +16,6 @@ import (
 	"github.com/ekesti/etch"
 	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/rt/engine"
-	"github.com/ekesti/etch/rt/probe"
 	"github.com/ekesti/etch/rt/probe/ctl"
 	"github.com/ekesti/etch/sys/input"
 )
@@ -41,10 +40,7 @@ type DevNodeInfo struct {
 	Bounds        geom.RectF `json:"bounds"`
 	ScreenBounds  geom.RectF `json:"screen_bounds,omitempty"`
 	VisibleRect   geom.RectF `json:"visible_rect,omitempty"`
-	LayerID       uint32     `json:"layer_id,omitempty"`
-	ScrollLayerID uint32     `json:"scroll_layer_id,omitempty"`
 	Portal        bool       `json:"portal,omitempty"`
-	ChunkID       uint32     `json:"chunk_id,omitempty"`
 	ScopeID       uint32     `json:"scope_id,omitempty"`
 	Focused       bool       `json:"focused,omitempty"`
 	Hovered       bool       `json:"hovered,omitempty"`
@@ -346,7 +342,6 @@ func (v *View) attachDev() {
 
 	if hasCtl {
 		d.unsubs = append(d.unsubs,
-			probe.Default().OnOverlayChange(func(mode probe.OverlayMode) {
 				if v.surf != nil && !v.detached.Load() {
 					v.surf.Post(func() {
 						if !v.detached.Load() {
@@ -576,37 +571,6 @@ func (v *View) attachDev() {
 				res, _ := out.(targetRes)
 				return res.match, res.ok, nil
 			}),
-			ctl.RegisterArenaStatsLookup(func() (uint32, uint32, uint32, uint64, bool) {
-				type arenaRes struct {
-					nodeCap, nodeLive, textCap uint32
-					bytes                      uint64
-					ok                         bool
-				}
-				out, err := v.runOnViewThread(func() (any, error) {
-					bytes := uint64(v.nodes.cap())*uint64(unsafe.Sizeof(hotNode{})) +
-						uint64(v.scopes.cap())*uint64(unsafe.Sizeof(scopeSlot{})) +
-						uint64(v.coldTexts.cap())*uint64(unsafe.Sizeof(coldText{})) +
-						uint64(v.coldLayouts.cap())*uint64(unsafe.Sizeof(coldLayout{})) +
-						uint64(cap(v.coldGrids))*uint64(unsafe.Sizeof(coldGrid{})) +
-						uint64(cap(v.coldAnchors))*uint64(unsafe.Sizeof(coldAnchor{})) +
-						uint64(cap(v.coldScrolls))*uint64(unsafe.Sizeof(coldScroll{})) +
-						uint64(cap(v.drawNodes))*uint64(unsafe.Sizeof(nodeDraw{})) +
-						uint64(v.interacts.cap())*uint64(unsafe.Sizeof(nodeInteract{})) +
-						uint64(cap(v.accessNodes))*uint64(unsafe.Sizeof(nodeAccess{}))
-					return arenaRes{
-						nodeCap:  uint32(v.nodes.cap()),
-						nodeLive: uint32(max(v.liveNodes, 0)),
-						textCap:  uint32(v.coldTexts.cap()),
-						bytes:    bytes,
-						ok:       true,
-					}, nil
-				})
-				if err != nil {
-					return 0, 0, 0, 0, false
-				}
-				res, _ := out.(arenaRes)
-				return res.nodeCap, res.nodeLive, res.textCap, res.bytes, res.ok
-			}),
 			ctl.RegisterScopeMetaLookup(func(scopeID uint32) (ctl.ScopeMeta, bool) {
 				if d == nil || scopeID == 0 {
 					return ctl.ScopeMeta{}, false
@@ -702,7 +666,6 @@ func (v *View) captureDevViewSnapshot() devViewSnapshot {
 	}
 	for i := 1; i < v.nodes.len(); i++ {
 		n := v.nodes.at(int(i))
-		if !n.isAlive() || n.layoutFlags&layoutFlagScroll == 0 || n.coldLayout == 0 {
 			continue
 		}
 		sx, sy := v.nodeScrollOffset(NodeID(i))
@@ -742,8 +705,6 @@ func (v *View) applyDevPostLayout() {
 		}
 	}
 
-	mode := probe.Default().Overlay()
-	layoutActive := mode == probe.OverlayLayout || mode == probe.OverlayAll
 	if layoutActive {
 		v.syncDevDebugOverlay(true)
 		d.layoutOverlayPrev = true
@@ -757,8 +718,6 @@ func (v *View) syncDevOverlayIfActive(force bool) {
 	if v == nil || v.dev == nil || v.detached.Load() {
 		return
 	}
-	mode := probe.Default().Overlay()
-	layoutActive := mode == probe.OverlayLayout || mode == probe.OverlayAll
 	if layoutActive || v.dev.layoutOverlayPrev || v.dev.highlightID != 0 || force {
 		if layoutActive {
 			v.syncDevDebugOverlay(true)
@@ -770,61 +729,6 @@ func (v *View) syncDevOverlayIfActive(force bool) {
 	}
 }
 
-func (v *View) applyDevRestorePass(rest *devViewSnapshot, finalPass bool) {
-	if len(rest.Scrolls) > 0 && v.surf != nil && v.surf.Motion() != nil {
-		mot := v.surf.Motion()
-		changed := false
-		unclaimed := rest.Scrolls[:0]
-		for _, sc := range rest.Scrolls {
-			id := v.findNodeByKey(NodeKey(sc.Key))
-			if id == 0 {
-				unclaimed = append(unclaimed, sc)
-				continue
-			}
-			clIdx := v.nodes.at(int(id)).coldLayout
-			if clIdx == 0 || int(clIdx) >= v.coldLayouts.len() {
-				unclaimed = append(unclaimed, sc)
-				continue
-			}
-			cl := v.coldLayouts.at(int(clIdx))
-			if cl.scrollIdx == 0 || int(cl.scrollIdx) >= len(v.coldScrolls) {
-				unclaimed = append(unclaimed, sc)
-				continue
-			}
-			// Never overwrite if the user already scrolled this container.
-			if curX, curY := v.nodeScrollOffset(id); curX != 0 || curY != 0 {
-				continue
-			}
-			cs := &v.coldScrolls[cl.scrollIdx]
-			maxX := max(cs.contentW-cs.viewportW, 0)
-			maxY := max(cs.contentH-cs.viewportH, 0)
-			readyX := sc.X <= 0 || cs.axes&ScrollHorizontal == 0 || maxX > 0
-			readyY := sc.Y <= 0 || cs.axes&ScrollVertical == 0 || maxY > 0
-			if !(readyX && readyY) && !finalPass {
-				unclaimed = append(unclaimed, sc)
-				continue
-			}
-			cx := min(max(sc.X, 0), maxX)
-			cy := min(max(sc.Y, 0), maxY)
-			if cs.trackX.IsValid() && cs.axes&ScrollHorizontal != 0 {
-				changed = mot.SetScrollOffset(cs.trackX, cx) || changed
-			}
-			if cs.trackY.IsValid() && cs.axes&ScrollVertical != 0 {
-				changed = mot.SetScrollOffset(cs.trackY, cy) || changed
-			}
-			if cl.hookIdx != 0 && int(cl.hookIdx) < v.nodeHooks.len() {
-				if st := v.nodeHooks.at(int(cl.hookIdx)).scrollState; st != nil {
-					st.mu.Lock()
-					st.offsetX, st.offsetY = cx, cy
-					st.mu.Unlock()
-				}
-			}
-		}
-		rest.Scrolls = unclaimed
-		if changed {
-			v.surf.MarkDirty(input.DirtyMotion)
-		}
-	}
 	if rest.FocusedKey != 0 {
 		if v.focusedNode != 0 {
 			// Preserve user focus if another node became focused first.

@@ -103,17 +103,10 @@ func (r *Renderer) drawGlyph(p *scene.Primitive, pl *preparedLayer, params []sce
 
 	ink := gpu.ResolvePrimitiveColor(*p, params)
 	isColored := p.Flags&scene.PrimFlagColored != 0 || p.AtlasKind == scene.AtlasColor
-	isSubpixel := p.Flags&scene.PrimFlagSubpixel != 0
-
-	if pg.BPP != 4 || (!isSubpixel && !isColored) {
-		r.drawMaskPage(p, pl, pg, pix, bounds, wx, wy, gx, gy, ink, scale)
-		return
-	}
 
 	pStride := pg.W * pg.BPP
 	if pl.axisAligned {
 		if dstX, dstY, srcX, srcY, _, _, ok := isIntAligned1to1(wx, wy, gw, gh, u0, v0, uw, vh, pg.W, pg.H); ok {
-			r.drawColorGlyph1to1(p, pl, bounds, pix, pStride, dstX, dstY, srcX, srcY, ink, isSubpixel)
 			return
 		}
 	}
@@ -158,10 +151,6 @@ func (r *Renderer) drawGlyph(p *scene.Primitive, pl *preparedLayer, params []sce
 				su := u0 + tx*uw
 				sv := v0 + ty*vh
 
-				if isSubpixel {
-					mr, mg, mb, _ := sampleRGBA8Box(pix, pStride, sb, su, sv)
-					blendSubpixelOverPremul(row[(px-ox)*4:], ink, mr, mg, mb, clipCov)
-				} else {
 					sr, sg, sbC, sa := sampleRGBA8Box(pix, pStride, sb, su, sv)
 					if sa <= 0 {
 						continue
@@ -186,12 +175,10 @@ func (r *Renderer) drawColorGlyph1to1(
 	pix []byte,
 	pStride, dstX, dstY, srcX, srcY int,
 	ink gpu.ColorF,
-	isSubpixel bool,
 ) {
 	opacity := pl.layer.Opacity
 	ox := r.target.originX
 	tintColored := ink[3] > 0 && (p.Flags&scene.PrimFlagInlineColor != 0 || p.ParamID != 0)
-	noComplexClip := !pl.hasRoundedClip && !pl.hasClipChain && pl.clipTier != scene.ClipA8Mask
 
 	for _, dr := range r.dirtyRects {
 		area := bounds.Intersect(dr).Intersect(pl.scissorRect)
@@ -212,12 +199,6 @@ func (r *Renderer) drawColorGlyph1to1(
 					}
 				}
 				off := srcRow + (srcX+(px-dstX))*4
-				if isSubpixel {
-					mr := float32(pix[off+0]) * inv255
-					mg := float32(pix[off+1]) * inv255
-					mb := float32(pix[off+2]) * inv255
-					blendSubpixelOverPremul(row[(px-ox)*4:], ink, mr, mg, mb, clipCov)
-				} else {
 					sa := float32(pix[off+3]) * inv255
 					if sa <= 0 {
 						continue
@@ -238,26 +219,9 @@ func (r *Renderer) drawColorGlyph1to1(
 	}
 }
 
-func (r *Renderer) drawClipMask(p *scene.Primitive, pl *preparedLayer, params []scene.ParamEntry, res gpu.Resources, scale float32) {
-	bounds := primitivePixelBounds(p, pl, scale, 0)
-	if bounds.Empty() || bounds.Intersect(r.damageUnion).Empty() {
-		return
-	}
-	pg, pix, ok := resolveAtlasPage(res.ShapeAtlas, p.AuxID)
-	if !ok {
-		return
-	}
-	ink := gpu.ColorF{1, 1, 1, 1}
-	if p.ParamID != 0 || p.Flags&scene.PrimFlagInlineColor != 0 {
-		ink = gpu.ResolvePrimitiveColor(*p, params)
-	}
-	wx := (p.Bounds[0] + pl.layer.Transform[4]) * scale
-	wy := (p.Bounds[1] + pl.layer.Transform[5]) * scale
-	r.drawMaskPage(p, pl, pg, pix, bounds, wx, wy, p.Bounds[0]*scale, p.Bounds[1]*scale, ink, scale)
-}
 
-// drawMaskPage rasterizes an A8 (or alpha-channel) atlas mask primitive for both
-// drawGlyph (mask glyphs) and drawClipMask, taking a 1:1 fast path when axis-aligned.
+// drawMaskPage rasterizes an A8 (or alpha-channel) atlas mask primitive for glyphs,
+// taking a 1:1 fast path when axis-aligned.
 func (r *Renderer) drawMaskPage(
 	p *scene.Primitive,
 	pl *preparedLayer,
@@ -346,7 +310,6 @@ func (r *Renderer) drawMaskPage1to1(
 ) {
 	opacity := pl.layer.Opacity
 	ox := r.target.originX
-	noComplexClip := !pl.hasRoundedClip && !pl.hasClipChain && pl.clipTier != scene.ClipA8Mask
 
 	if noComplexClip {
 		inkR := clamp01(ink[0] * opacity)
@@ -585,7 +548,6 @@ func (r *Renderer) drawImage1to1(
 ) {
 	opacity := pl.layer.Opacity
 	ox := r.target.originX
-	noComplexClip := !pl.hasRoundedClip && !pl.hasClipChain && pl.clipTier != scene.ClipA8Mask
 	identityTint := tint[0] == 1 && tint[1] == 1 && tint[2] == 1 && tint[3] == 1
 	isA8 := img.Format == gpu.FormatA8
 	isBGRA := img.Format == gpu.FormatBGRA8Premul

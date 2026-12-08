@@ -26,8 +26,6 @@ type ctlTreeNode struct {
 	Bounds       ctlRect `json:"bounds"`
 	ScreenBounds ctlRect `json:"screen_bounds,omitempty"`
 	VisibleRect ctlRect `json:"visible_rect,omitempty"`
-	LayerID     uint32  `json:"layer_id,omitempty"`
-	ChunkID     uint32  `json:"chunk_id,omitempty"`
 	ScopeID     uint32  `json:"scope_id,omitempty"`
 	Focused     bool    `json:"focused,omitempty"`
 	Hovered     bool    `json:"hovered,omitempty"`
@@ -727,10 +725,6 @@ func (tb *treeBrowser) render() {
 	b.WriteString(s.Gray(strings.Repeat("─", minInt(tb.width, 100))) + "\n")
 	if len(rows) > 0 {
 		sel := tb.model.byID[rows[tb.cursor].id]
-		fmt.Fprintf(&b, "  %s #%d (parent #%d, key 0x%x)  %s layer=%d chunk=%d scope=%d\n",
-			s.BoldCyan(sel.Kind), sel.ID, sel.Parent, sel.Key,
-			s.Dim("ids:"), sel.LayerID, sel.ChunkID, sel.ScopeID,
-		)
 		fmt.Fprintf(&b, "  %s (%.1f, %.1f, %.1fx%.1f)  %s (%.1f, %.1f, %.1fx%.1f)\n",
 			s.Gray("bounds:"), sel.Bounds.X, sel.Bounds.Y, sel.Bounds.W, sel.Bounds.H,
 			s.Gray("visible:"), sel.VisibleRect.X, sel.VisibleRect.Y, sel.VisibleRect.W, sel.VisibleRect.H,

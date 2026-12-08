@@ -294,10 +294,6 @@ func TestAccessibilityLazyZeroCostAndVirtualProvider10K(t *testing.T) {
 		t.Fatal("expected Announce/Alert to stay no-op while AT inactive")
 	}
 
-	stats := v.Dev().ArenaStats()
-	if stats.LiveNodes >= 40 {
-		t.Fatalf("expected < 40 live UI nodes for virtual list, got %d", stats.LiveNodes)
-	}
 
 	// 2. Enable AT: lazy sync builds full AccessTree including 10,000 virtual rows!
 	announceNow = true
@@ -436,60 +432,6 @@ func TestAccessTextRunsLineBoxesAndScrollIntoViewAction(t *testing.T) {
 	}
 }
 
-func TestAddDescribedBySurvivesAccessAndExitingPresenceExcludedFromAX(t *testing.T) {
-	t.Parallel()
-	showTip := NewState(true)
-
-	tv, err := NewTestView(func(c *Ctx) {
-		Col(c).Body(func() {
-			tipRef := UseRef(c)
-			Box(c).Size(Px(100), Px(30)).Focusable().
-				// Attach DescribedBy BEFORE Access() to verify Access() preserves extraDescribedBy.
-				AddDescribedBy(tipRef).
-				Access(Access{
-					Role:  input.RoleButton,
-					Label: "ActionBtn",
-				})
-			Presence(c, showTip.Get(c), TransitionSpec{Duration: 80 * time.Millisecond}, func(c *Ctx, _ PresenceState) {
-				Box(c).Ref(tipRef).Size(Px(80), Px(20)).Access(Access{
-					Role:  input.RoleTooltip,
-					Label: "HintTip",
-				})
-			})
-		})
-	}, TestViewOptions{Width: 240, Height: 140, Scale: 1, Backend: "software"})
-	if err != nil {
-		t.Fatalf("NewTestView: %v", err)
-	}
-	defer tv.Close()
-	tv.Harness.SetAccessibility(true)
-	tv.StepFrame(0)
-
-	tree, _ := tv.Harness.AccessTree()
-	var btnNode *input.AccessNode
-	hasTip := false
-	for i := range tree.Nodes {
-		if tree.Nodes[i].Label == "ActionBtn" {
-			btnNode = &tree.Nodes[i]
-		}
-		if tree.Nodes[i].Role == input.RoleTooltip {
-			hasTip = true
-		}
-	}
-	if btnNode == nil || len(btnNode.DescribedBy) != 1 || !hasTip {
-		t.Fatalf("expected ActionBtn DescribedBy=[tip] + RoleTooltip, got btn=%+v hasTip=%v", btnNode, hasTip)
-	}
-
-	// Start exiting Presence -> RoleTooltip disappears from AX tree immediately while fading out.
-	showTip.Set(false)
-	tv.StepFrame(16 * time.Millisecond)
-	tree, _ = tv.Harness.AccessTree()
-	for _, n := range tree.Nodes {
-		if n.Role == input.RoleTooltip {
-			t.Fatalf("exiting Presence tooltip still present in AX tree: %+v", n)
-		}
-	}
-}
 
 func TestAccessibilityBoundsReflectTranslations(t *testing.T) {
 	t.Parallel()

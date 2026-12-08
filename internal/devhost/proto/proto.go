@@ -19,8 +19,6 @@ import (
 )
 
 const (
-	// ProtocolVersion identifies the compatible host/client IPC wire version.
-	ProtocolVersion uint32 = 1
 
 	// DefaultSHMSlotBytes is the size of each half of the double-buffered SHM ring.
 	DefaultSHMSlotBytes = 8 * 1024 * 1024
@@ -50,8 +48,6 @@ const (
 	MsgWindowCreated
 	MsgWindowOp
 	MsgSurfaceOp
-	MsgFrameReady
-	MsgFrameAck
 	MsgWindowEvent
 	MsgSurfaceEvent
 	MsgSyncReply

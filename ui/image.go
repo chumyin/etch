@@ -8,7 +8,6 @@ import (
 
 	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/gfx/gpu"
-	"github.com/ekesti/etch/gfx/paint"
 	"github.com/ekesti/etch/sys/input"
 )
 
@@ -57,10 +56,6 @@ func Image(c *Ctx, img gpu.ImageHandle, opts ...ImageOpts) Handle {
 	if len(opts) > 0 {
 		o = opts[0]
 	}
-	tint := paint.White
-	if o.Tint != (Color{}) {
-		tint = o.Tint.Paint()
-	}
 	var srcW, srcH float64
 	if c != nil && c.v != nil && c.v.surf != nil && c.v.surf.Runtime() != nil && c.v.surf.Runtime().Images != nil && img.ID != 0 {
 		if entry, ok := c.v.surf.Runtime().Images.Get(img.ID, 0); ok && entry.Generation == img.Generation {
@@ -94,18 +89,6 @@ func Image(c *Ctx, img gpu.ImageHandle, opts ...ImageOpts) Handle {
 		v = c.v
 	}
 	nodeID := h.id
-	h = h.Draw(func(p *paint.Painter, bounds geom.RectF) {
-		if img.ID == 0 || bounds.W <= 0 || bounds.H <= 0 {
-			return
-		}
-		r := radii
-		if v != nil && nodeID != 0 && int(nodeID) < v.nodes.len() && v.nodes.at(int(nodeID)).isAlive() {
-			r = v.nodeRadii(v.nodes.at(int(nodeID)))
-		}
-		dst, uv := computeImageFitRects(bounds, srcW, srcH, o.Fit)
-		p.Image(dst, r, img, uv, tint)
-	})
-	return h
 }
 
 func computeImageFitRects(bounds geom.RectF, srcW, srcH float64, fit ImageFit) (dst geom.RectF, uv geom.RectF) {

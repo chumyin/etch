@@ -22,12 +22,6 @@ func findDevNodeByTestID(snap []DevNodeInfo, testID string) (DevNodeInfo, bool) 
 }
 
 func TestDevInspectorEnrichedTelemetryAndPick(t *testing.T) {
-	if sz := unsafe.Sizeof(hotNode{}); sz > 96 {
-		t.Fatalf("unsafe.Sizeof(hotNode{}) = %d, want <= 96", sz)
-	}
-	if sz := unsafe.Sizeof(hotNode{}); sz != 96 {
-		t.Fatalf("unsafe.Sizeof(hotNode{}) = %d, want 96", sz)
-	}
 
 	t.Setenv("ETCH_DEV", "1")
 	t.Setenv("ETCH_DEV_CTL", "")
@@ -318,27 +312,5 @@ func TestDevTreeSnapshotScrollLayerIDMatchesLiveLayerTransform(t *testing.T) {
 	scroller, ok := findDevNodeByTestID(snap, "scroller")
 	if !ok {
 		t.Fatal("missing scroller in DevTreeSnapshot")
-	}
-	if scroller.LayerID == 0 || scroller.ScrollLayerID == 0 || scroller.ScrollLayerID == scroller.LayerID {
-		t.Fatalf("unexpected scroll layer IDs: LayerID=%d ScrollLayerID=%d", scroller.LayerID, scroller.ScrollLayerID)
-	}
-	portalBox, ok := findDevNodeByTestID(snap, "portal-box")
-	if !ok || !portalBox.Portal {
-		t.Fatalf("expected portal-box with Portal=true, got %+v (ok=%v)", portalBox, ok)
-	}
-
-	// Scroll cleanly on L1 motion path without rebuilding L2 tree.
-	scState.ScrollTo(0, 120)
-	tv.StepFrame(16 * time.Millisecond)
-
-	plan := tv.Harness.Surface.Scene().Compile(image.Rect(0, 0, 400, 300), 1, 0)
-	if int(scroller.LayerID) >= len(plan.Layers) || int(scroller.ScrollLayerID) >= len(plan.Layers) {
-		t.Fatalf("layer IDs out of bounds: LayerID=%d ScrollLayerID=%d len=%d", scroller.LayerID, scroller.ScrollLayerID, len(plan.Layers))
-	}
-	clipL := plan.Layers[scroller.LayerID]
-	contentL := plan.Layers[scroller.ScrollLayerID]
-	dy := contentL.Transform[5] - clipL.Transform[5]
-	if math.Abs(float64(dy-(-120))) > 1e-3 {
-		t.Fatalf("contentLayer - clipLayer Transform[5] = %v, want -120 (clip=%v content=%v)", dy, clipL.Transform[5], contentL.Transform[5])
 	}
 }

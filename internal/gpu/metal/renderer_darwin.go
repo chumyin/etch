@@ -17,10 +17,6 @@ import (
 	"github.com/ekesti/etch/internal/os/driver"
 )
 
-// indirectCullMinPrims gates GPU compute culling to genuinely large scenes so
-// moderate scenes (2k–16k primitives) draw via direct indexed batches with
-// zero compute pass overhead or indirect buffer allocations.
-var indirectCullMinPrims = 16384
 
 // Renderer executes scene.FramePlan command streams on Apple Silicon GPUs via
 // Metal, supporting both live CAMetalLayer presentation and headless offscreen
@@ -34,9 +30,6 @@ type Renderer struct {
 	metalLayer        id // CAMetalLayer when presenting to a host view
 	pixelFmt          uint64
 	wideGamut         bool
-	fbOnly            bool
-	fbOnlyInit        bool
-	fbOnlyHold        int
 	seenDrawableIDs   [maxTrackedDrawables]uint32
 	seenDrawableSeq   [maxTrackedDrawables]uint64
 	seenNext          int
@@ -51,14 +44,9 @@ type Renderer struct {
 	height int
 	scale  float32
 
-	slabs     umaSlabRing
-	indirect  metalIndirectState
-	tileCache metalTileCache
 	store     *stagedUploadStore
 	atlasSync gpu.AtlasSync
 
-	// Non-atomic per-Renderer PSO cache for r.pixelFmt indexed by [dsIdx][hasClip][psoKind].
-	localPSOs [4][2][psoKindCount]id
 
 	// Retained render pass descriptors to avoid per-pass ObjC allocations.
 	mainRPD        id
@@ -70,9 +58,6 @@ type Renderer struct {
 	mainDepthTex   id
 	mainStencilTex id
 
-	blurRPD      id
-	blurColorAtt id
-	blurColorTex id
 
 	// Persistent offscreen color target, optional IOSurface, & readback buffer.
 	offscreenTex    id
@@ -84,18 +69,6 @@ type Renderer struct {
 	stencilTex      id
 	depthStencilTex id
 
-	// Transient B5 Dual-Kawase backdrop blur mip pyramid textures (released on Hidden+).
-	blurMips         [blurPyramidLevels]id
-	blurMipsVolatile [blurPyramidLevels]bool
-
-	// Pooled transient render targets & persistent PassExport targets for PassGraph execution.
-	passRTs           []mtlPassRT
-	progTmpRTs        []mtlPassRT
-	exportRTs         map[uint16]*mtlPassRT
-	passRTIdx         []int
-	passExportIDs     []uint16
-	passDirtyBuf      [1]image.Rectangle
-	transientSharpIdx int
 
 	// Triple-buffered in-flight synchronization + off-main-thread drawable prefetch.
 	inflightCmds  [maxInFlight]id
@@ -109,17 +82,13 @@ type Renderer struct {
 	// Per-frame transient encoding state (heap-owned inside Renderer -> 0 allocs).
 	dirtyScratch [32]image.Rectangle
 	dirtyRects   []image.Rectangle
-	fu           frameUniforms
-	bu           blurUniforms
 	curCmd       id
 	curEnc       id
 	curTarget    id
 	curDrawable  id
 	curSlot      int
-	curNeedBlur  bool
 	firstSent    bool
 	purgeableAmt uint64
-	overlay      *metalOverlayState
 }
 
 // NewRenderer creates a Metal Renderer bound to host's CAMetalLayer.
@@ -167,7 +136,6 @@ func NewRenderer(dev *Device, host driver.RenderHost) (*Renderer, error) {
 	msg1(layer, selSetMaximumDrawableCount, 3)
 	msg1(layer, selSetDisplaySyncEnabled, displaySync)
 	msg1(layer, selSetAllowsNextDrawableTimeout, 1)
-	msg1(layer, selSetFramebufferOnly, 1)
 	msg1(layer, selSetPresentsWithTransaction, 1)
 	setLayerDrawableSizeAtomic(layer, float64(physW), float64(physH))
 
@@ -178,18 +146,12 @@ func NewRenderer(dev *Device, host driver.RenderHost) (*Renderer, error) {
 		metalLayer:        layer,
 		pixelFmt:          pixelFmt,
 		wideGamut:         false,
-		fbOnly:            true,
-		fbOnlyInit:        true,
 		needFullFrame:     true,
 		layerChanged:      true,
 		synced:            true,
 		width:             physW,
 		height:            physH,
 		scale:             float32(scale),
-		slabs:             newUMASlabRing(dev.mtlDev),
-		store:             newRendererUploadStore(dev),
-		mainColorLoad:     ^uint64(0),
-		transientSharpIdx: -1,
 	}
 	r.store.queue = dev.queue
 	r.store.beforeSharedOverwrite = r.waitAllInFlight
@@ -224,10 +186,6 @@ func NewOffscreenRenderer(dev *Device, width, height int, scale float32) (*Rende
 		width:             width,
 		height:            height,
 		scale:             scale,
-		slabs:             newUMASlabRing(dev.mtlDev),
-		store:             newRendererUploadStore(dev),
-		mainColorLoad:     ^uint64(0),
-		transientSharpIdx: -1,
 	}
 	r.store.queue = dev.queue
 	r.store.beforeSharedOverwrite = r.waitAllInFlight
@@ -265,10 +223,6 @@ func NewIOSurfaceOffscreenRenderer(dev *Device, width, height int, scale float32
 		width:             width,
 		height:            height,
 		scale:             scale,
-		slabs:             newUMASlabRing(dev.mtlDev),
-		store:             newRendererUploadStore(dev),
-		mainColorLoad:     ^uint64(0),
-		transientSharpIdx: -1,
 	}
 	r.store.queue = dev.queue
 	r.store.beforeSharedOverwrite = r.waitAllInFlight
@@ -303,7 +257,6 @@ func (r *Renderer) Caps() gpu.Caps {
 		Backend:           gpu.BackendMetal,
 		UnifiedMemory:     r.dev != nil && r.dev.hasUnifiedMemory,
 		PartialDamage:     true,
-		SubpixelText:      true,
 		MemorylessStencil: true,
 		BackdropBlur:      true,
 		NativeCompositor:  true,
@@ -419,8 +372,6 @@ func (r *Renderer) Resize(width, height int, scale float32) error {
 	r.needFullFrame = true
 	r.offscreenRendered = false
 
-	r.releaseBlurPyramid()
-	r.releaseAllPassRTs()
 	r.clearPassDescriptorTextures()
 	releaseObj(r.stencilTex)
 	r.stencilTex = 0
@@ -475,44 +426,6 @@ func (r *Renderer) SetResidency(tier driver.ResidencyTier) {
 		}
 		r.waitAllInFlight()
 	}
-	var blurPurgeBytes uint64
-	switch tier {
-	case driver.ResidencyTier1A:
-		blurPurgeBytes = r.markBlurMipsVolatile() + r.markPassRTsVolatile() + r.tileCache.markVolatile()
-		r.clearPassDescriptorTextures()
-	case driver.ResidencyTier1B:
-		blurPurgeBytes = r.markBlurMipsVolatile() + r.markPassRTsVolatile() + r.tileCache.purge()
-		r.clearPassDescriptorTextures()
-		if !r.isOffscreen {
-			r.clearSeenDrawables()
-			r.needFullFrame = true
-		}
-	case driver.ResidencyHidden, driver.ResidencyLowMemory:
-		r.releaseBlurPyramid()
-		r.releaseAllPassRTs()
-		blurPurgeBytes += r.tileCache.purge()
-		r.clearPassDescriptorTextures()
-		if !r.isOffscreen {
-			r.clearSeenDrawables()
-			r.needFullFrame = true
-		}
-	}
-	if tier == driver.ResidencyLowMemory {
-		releaseObj(r.stencilTex)
-		r.stencilTex = 0
-		releaseObj(r.depthStencilTex)
-		r.depthStencilTex = 0
-		r.indirect.destroy()
-		r.readbackBuf.destroy()
-		if r.store != nil {
-			r.store.drainAllRetired()
-		}
-	}
-	pBytes, needResync := applyResidency(tier, r.frameSeq.Load(), r.curSlot, &r.slabs, r.store, &r.atlasSync)
-	if needResync {
-		r.needFullFrame = true
-	}
-	r.purgeableAmt = pBytes + blurPurgeBytes
 }
 
 // Destroy waits for idle GPU execution and releases all Renderer-owned Metal resources.
@@ -547,23 +460,6 @@ func (r *Renderer) Destroy() {
 	r.mainColorTex = 0
 	r.mainDepthTex = 0
 	r.mainStencilTex = 0
-	releaseObj(r.blurRPD)
-	r.blurRPD = 0
-	r.blurColorAtt = 0
-	r.blurColorTex = 0
-	r.readbackBuf.destroy()
-	r.releaseBlurPyramid()
-	r.releaseAllPassRTs()
-	r.tileCache.purge()
-	r.indirect.destroy()
-	r.slabs.destroy()
-	if r.store != nil {
-		r.store.destroy()
-	}
-	if r.overlay != nil {
-		r.overlay.destroy()
-		r.overlay = nil
-	}
 }
 
 func (r *Renderer) endPool(pool uintptr) {
@@ -587,8 +483,6 @@ func (r *Renderer) abortFrame() {
 	r.clearPassDescriptorTextures()
 	releaseObj(r.curCmd)
 	r.curCmd = 0
-	r.indirect.slots[r.curSlot].releaseRetired()
-	r.indirect.slots[r.curSlot].dirtyCursor = 0
 }
 
 func (r *Renderer) promoteFullDamage(fullRect image.Rectangle, stats *gpu.FrameStats) {
@@ -598,410 +492,6 @@ func (r *Renderer) promoteFullDamage(fullRect image.Rectangle, stats *gpu.FrameS
 	stats.DamageRects = 1
 }
 
-// Render encodes atlas sync (B1), UMA buffer updates, backdrop blur (B5),
-// partial damage (B3), and draw batches onto a Metal command buffer.
-func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameStats, error) {
-	start := time.Now()
-	var stats gpu.FrameStats
-	if plan == nil {
-		return stats, nil
-	}
-
-	runtime.LockOSThread()
-	pool := poolPush()
-	defer r.endPool(pool)
-
-	if r.curCmd != 0 {
-		r.abortFrame()
-	}
-
-	var stallNS int64
-	if !plan.Viewport.Empty() && (plan.Viewport.Dx() != r.width || plan.Viewport.Dy() != r.height) {
-		t0 := time.Now()
-		r.Resize(plan.Viewport.Dx(), plan.Viewport.Dy(), plan.Scale)
-		stallNS += time.Since(t0).Nanoseconds()
-	}
-	scale := plan.Scale
-	if scale <= 0 {
-		scale = r.scale
-	}
-	if scale <= 0 {
-		scale = 1
-	}
-
-	if r.residency != driver.ResidencyActive {
-		applyResidency(driver.ResidencyActive, r.frameSeq.Load(), r.curSlot, &r.slabs, r.store, &r.atlasSync)
-		r.residency = driver.ResidencyActive
-		r.purgeableAmt = 0
-	}
-
-	slotIdx := int(r.frameIdx % maxInFlight)
-	r.frameIdx++
-	frame := r.frameSeq.Add(1)
-	r.curSlot = slotIdx
-
-	// Wait on the 3-frames-old command buffer before reusing UMA memory.
-	if prevCmd := r.inflightCmds[slotIdx]; prevCmd != 0 {
-		t0 := time.Now()
-		msg0(prevCmd, selWaitUntilCompleted)
-		stallNS += time.Since(t0).Nanoseconds()
-		releaseObj(prevCmd)
-		r.inflightCmds[slotIdx] = 0
-	}
-	r.indirect.slots[slotIdx].releaseRetired()
-	r.indirect.slots[slotIdx].dirtyCursor = 0
-
-	needBlur := plan.Flags&scene.PlanHasBlur != 0
-	needStencil := plan.Flags&scene.PlanHasStencil != 0
-	needDepth := plan.Flags&scene.PlanHasOpaqueEarlyZ != 0
-	needRWTarget := needBlur || (!r.dev.supportsFramebufferFetch && planNeedsPassDstCopy(plan))
-	r.curNeedBlur = needBlur
-
-	// Clamp damage rects (B3) and promote full-viewport damage to MTLLoadActionClear.
-	fullRect := image.Rect(0, 0, r.width, r.height)
-	r.dirtyRects = r.dirtyScratch[:0]
-	fullDamage := plan.FullDamage || plan.BufferAge == 0 || r.needFullFrame
-	if !fullDamage {
-		for _, dr := range plan.DamageRects {
-			clamped := dr.Intersect(fullRect)
-			if !clamped.Empty() {
-				if clamped == fullRect {
-					fullDamage = true
-					break
-				}
-				r.dirtyRects = append(r.dirtyRects, clamped)
-			}
-		}
-	}
-	if fullDamage {
-		r.promoteFullDamage(fullRect, &stats)
-	}
-	stats.DamageRects = uint32(len(r.dirtyRects))
-
-	// Always flush pending UMA slabs (Primitives/Layers/Clips/Params/Brushes) and
-	// staged atlas/image texture updates even when DamageRects is empty so zero mutations are lost.
-	r.slabs.syncSlot(slotIdx, plan)
-	if plan.IndirectDirty {
-		// Advance active index-buffer epochs even on partial-damage frames that take encodeBatches,
-		// so subsequent full-damage indirect/direct-indexed draws never read stale indices.
-		if r.indirect.epoch > 0 {
-			r.indirect.epoch++
-		}
-		if r.indirect.directEpoch > 0 {
-			r.indirect.directEpoch++
-		}
-	}
-
-	if !fullDamage && len(r.dirtyRects) == 0 {
-		r.syncTextures(0, plan, res, frame)
-		r.store.endBlitIfOpen()
-		if blitCmd := r.store.activeCmd; blitCmd != 0 {
-			r.store.activeCmd = 0
-			msg0(blitCmd, selCommit)
-			if r.isOffscreen {
-				msg0(blitCmd, selWaitUntilCompleted)
-				releaseObj(blitCmd)
-			} else {
-				r.inflightCmds[slotIdx] = blitCmd
-			}
-		}
-		stats.UploadedBytes = r.store.frameUploaded
-		stats.StagedCopies = r.store.frameCopies
-		stats.PurgeableBytes = r.purgeableAmt
-		encodeNS := time.Since(start).Nanoseconds() - stallNS
-		if encodeNS < 0 {
-			encodeNS = 0
-		}
-		stats.EncodeNS = encodeNS
-		return stats, nil
-	}
-
-	// B2: toggle CAMetalLayer framebufferOnly with 60-frame blur hysteresis before nextDrawable.
-	if !r.isOffscreen && r.metalLayer != 0 {
-		var wantFBOnly bool
-		if needRWTarget {
-			r.fbOnlyHold = 60
-			wantFBOnly = false
-		} else if r.fbOnlyHold > 0 {
-			r.fbOnlyHold--
-			wantFBOnly = false
-		} else {
-			wantFBOnly = true
-		}
-		if !r.fbOnlyInit || r.fbOnly != wantFBOnly {
-			r.fetcher.drain()
-			var v uintptr
-			if wantFBOnly {
-				v = 1
-			}
-			msg1(r.metalLayer, selSetFramebufferOnly, v)
-			r.fbOnly = wantFBOnly
-			r.fbOnlyInit = true
-			r.layerChanged = true
-			r.clearSeenDrawables()
-			if !fullDamage {
-				fullDamage = true
-				r.promoteFullDamage(fullRect, &stats)
-			}
-		}
-	}
-
-	// Acquire unretained command buffer and retain it directly across Render -> Present.
-	cmd := msg0(r.dev.queue, selCommandBufferWithUnretainedRefs)
-	if cmd == 0 {
-		return stats, fmt.Errorf("metal: failed to allocate command buffer")
-	}
-	msg0(cmd, selRetain)
-	r.curCmd = cmd
-
-	// Sync B1 staged private atlas + image textures onto cmd.
-	r.syncTextures(cmd, plan, res, frame)
-	r.store.endBlitIfOpen()
-
-	// Resolve frame color attachment texture.
-	var targetTex id
-	r.curDrawable = 0
-	if r.isOffscreen {
-		targetTex = r.offscreenTex
-	} else {
-		t0 := time.Now()
-		sync := r.layerChanged
-		if r.metalLayer != 0 {
-			if sync {
-				r.fetcher.drain()
-			}
-			if sync != r.synced {
-				var on uintptr
-				if sync {
-					on = 1
-				}
-				msg1(r.metalLayer, selSetPresentsWithTransaction, on)
-				r.synced = sync
-			}
-		}
-		var drawable id
-		if sync {
-			drawable = r.fetcher.fetchRetained(r.metalLayer)
-		} else {
-			drawable = r.fetcher.take(r.metalLayer)
-			if drawable != 0 {
-				targetTex = msg0(drawable, selTexture)
-				if targetTex == 0 || int(msg0(targetTex, selWidth)) != r.width || int(msg0(targetTex, selHeight)) != r.height {
-					r.fetcher.releaseDrawable(drawable)
-					drawable = r.fetcher.fetchRetained(r.metalLayer)
-				}
-			}
-		}
-		stallNS += time.Since(t0).Nanoseconds()
-		if drawable == 0 {
-			r.abortFrame()
-			return stats, gpu.ErrFrameSkipped
-		}
-		targetTex = msg0(drawable, selTexture)
-		if targetTex == 0 || int(msg0(targetTex, selWidth)) <= 0 || int(msg0(targetTex, selHeight)) <= 0 {
-			r.fetcher.releaseDrawable(drawable)
-			r.abortFrame()
-			return stats, gpu.ErrFrameSkipped
-		}
-		// fetcher returns an already-retained CAMetalDrawable; Present releases it after commit.
-		r.curDrawable = drawable
-		r.curSync = sync
-
-		surfID := r.drawableSurfaceID(targetTex)
-		if surfID == 0 {
-			if !fullDamage {
-				fullDamage = true
-				r.promoteFullDamage(fullRect, &stats)
-			}
-		} else {
-			seenIdx := -1
-			for i := range r.seenDrawableIDs {
-				if r.seenDrawableIDs[i] == surfID {
-					seenIdx = i
-					break
-				}
-			}
-			if seenIdx < 0 {
-				evict := 0
-				for i := range r.seenDrawableIDs {
-					if r.seenDrawableIDs[i] == 0 {
-						evict = i
-						break
-					}
-					if r.seenDrawableSeq[i] < r.seenDrawableSeq[evict] {
-						evict = i
-					}
-				}
-				r.seenDrawableIDs[evict] = surfID
-				r.seenDrawableSeq[evict] = frame
-				if !fullDamage {
-					fullDamage = true
-					r.promoteFullDamage(fullRect, &stats)
-				}
-			} else {
-				prevSeq := r.seenDrawableSeq[seenIdx]
-				r.seenDrawableSeq[seenIdx] = frame
-				if prevSeq == 0 || plan.BufferAge <= 0 || frame-prevSeq > uint64(plan.BufferAge) {
-					if !fullDamage {
-						fullDamage = true
-						r.promoteFullDamage(fullRect, &stats)
-					}
-				}
-			}
-		}
-	}
-	r.curTarget = targetTex
-
-	loadAction := mtlLoadActionClear
-	if !fullDamage {
-		loadAction = mtlLoadActionLoad
-	}
-	fullArea := r.width * r.height
-	dirtyArea := fullArea
-	if !fullDamage {
-		dirtyArea = 0
-		for _, dr := range r.dirtyRects {
-			dirtyArea += dr.Dx() * dr.Dy()
-		}
-	}
-	if plan.Flags&scene.PlanHasPasses == 0 && !fullDamage && !needStencil && fullArea > 0 && dirtyArea*4 < fullArea {
-		needDepth = false
-	}
-	if needDepth {
-		r.ensureDepthStencilAttachment()
-	} else if needStencil {
-		r.ensureStencilAttachment()
-	}
-	r.needFullFrame = false
-	if r.isOffscreen {
-		r.offscreenRendered = true
-	}
-
-	r.fu = frameUniforms{
-		viewportW:    float32(r.width),
-		viewportH:    float32(r.height),
-		scale:        scale,
-		paramCount:   uint32(len(plan.Params)),
-		clipCount:    uint32(len(plan.Clips)),
-		brushCount:   uint32(len(plan.Brushes)),
-		stopCount:    uint32(len(plan.GradientStops)),
-		xform3DCount: uint32(len(plan.Transforms3D)),
-	}
-
-	defer func() {
-		if len(r.passRTs) > 0 {
-			r.releaseFramePassRTs(frame)
-		}
-	}()
-	if plan.Flags&scene.PlanHasPasses != 0 && len(plan.Passes) > 0 {
-		if err := r.encodePassGraph(cmd, targetTex, loadAction, needStencil, needDepth, plan, res, scale, frame, &stats); err != nil {
-			r.abortFrame()
-			return stats, err
-		}
-	} else {
-		useTileCache := false
-		if plan.Flags&scene.PlanHasTileCache != 0 && len(plan.CachedLayers) > 0 {
-			var err error
-			useTileCache, err = r.prepareTileCache(cmd, plan, res, scale, frame, &stats)
-			if err != nil {
-				r.abortFrame()
-				return stats, err
-			}
-			if useTileCache {
-				needDepth = false
-			}
-		} else if len(r.tileCache.entries) > 0 {
-			r.tileCache.pruneStale(nil, math.Float32bits(scale), frame)
-		}
-		useIndirect := !useTileCache && plan.Flags&scene.PlanHasIndirect != 0 &&
-			len(plan.IndirectGroups) > 0 && len(plan.PrimIndices) >= indirectCullMinPrims &&
-			(fullDamage || fullArea == 0 || dirtyArea*3 >= fullArea)
-		if useIndirect {
-			if err := r.encodeComputeCull(cmd, slotIdx, plan, scale); err != nil {
-				r.abortFrame()
-				return stats, err
-			}
-		}
-		var depthTex, stencilTex id
-		if needDepth {
-			depthTex = r.depthStencilTex
-			if needStencil {
-				stencilTex = r.depthStencilTex
-			}
-		} else if needStencil {
-			stencilTex = r.stencilTex
-		}
-		enc := r.beginRenderPass(cmd, targetTex, r.width, r.height, loadAction, stencilTex, depthTex)
-		if enc == 0 {
-			r.abortFrame()
-			return stats, fmt.Errorf("metal: failed to begin render encoder")
-		}
-		r.curEnc = enc
-		st := metalBatchState{encHasStencil: needStencil, encHasDepth: needDepth, boundDSS: r.dev.dssDisabled}
-		if loadAction == mtlLoadActionLoad {
-			if err := r.clearDirtyRects(enc, r.width, r.height, &st); err != nil {
-				r.abortFrame()
-				return stats, err
-			}
-		}
-		batches := plan.Batches
-		batchBounds := plan.BatchBounds
-		var orders []uint32
-		var depthStep float32
-		if needDepth && len(plan.EarlyZBatches) > 0 && plan.EarlyZTotalPrims > 0 {
-			batches = plan.EarlyZBatches
-			batchBounds = plan.EarlyZBatchBounds
-			orders = plan.EarlyZOrders
-			depthStep = 0.5 / float32(plan.EarlyZTotalPrims+2)
-		}
-		useDirectIndexed := !useTileCache && !useIndirect && plan.Flags&scene.PlanHasIndirect != 0 &&
-			len(plan.IndirectGroups) > 0 && len(plan.PrimIndices) >= 64 &&
-			len(plan.IndirectGroups) < len(batches) &&
-			(fullDamage || fullArea == 0 || dirtyArea*5 >= fullArea*4) &&
-			(plan.Flags&scene.PlanHasOpaqueEarlyZ == 0 || needDepth)
-		if useDirectIndexed {
-			r.uploadDirectIndexed(slotIdx, plan)
-		}
-		t := mtlTargetInfo{
-			tex:         targetTex,
-			stencilTex:  stencilTex,
-			depthTex:    depthTex,
-			w:           r.width,
-			h:           r.height,
-			needStencil: needStencil,
-			needDepth:   needDepth,
-			depthStep:   depthStep,
-			orders:      orders,
-			batchBounds: batchBounds,
-		}
-		var err error
-		if useTileCache {
-			enc, err = r.encodeMainWithTileCache(cmd, enc, t, &st, plan, res, scale, frame, &stats)
-		} else if useIndirect || useDirectIndexed {
-			err = r.encodeIndirectGroups(enc, t, &st, plan, res, scale, &stats, useDirectIndexed)
-		} else {
-			enc, err = r.encodeBatches(cmd, enc, t, &st, batches, plan, res, scale, frame, &stats)
-		}
-		if err != nil {
-			r.abortFrame()
-			return stats, err
-		}
-		if enc != 0 {
-			msg0(enc, selEndEncoding)
-			r.curEnc = 0
-		}
-	}
-
-	stats.UploadedBytes = r.store.frameUploaded
-	stats.StagedCopies = r.store.frameCopies
-	stats.PurgeableBytes = r.purgeableAmt
-	encodeNS := time.Since(start).Nanoseconds() - stallNS
-	if encodeNS < 0 {
-		encodeNS = 0
-	}
-	stats.EncodeNS = encodeNS
-	return stats, nil
-}
 
 // Ready implements gpu.FrameWaiter so paced Engine frames defer without
 // stalling the main thread when WindowServer has not released a drawable yet.
@@ -1196,90 +686,6 @@ func (r *Renderer) readbackTexture(tex id, w, h int, dst []byte) (stride, width,
 	return stride, w, h, true
 }
 
-var (
-	_ gpu.Renderer                = (*Renderer)(nil)
-	_ gpu.ReadbackRenderer        = (*Renderer)(nil)
-	_ gpu.FrameWaiter             = (*Renderer)(nil)
-	_ gpu.SessionResetter         = (*Renderer)(nil)
-	_ gpu.OverlayRenderer         = (*Renderer)(nil)
-	_ gpu.OffscreenTargetExporter = (*Renderer)(nil)
-	_ gpu.ExportPassReader        = (*Renderer)(nil)
-)
-
-func (r *Renderer) syncTextures(cmd id, plan *scene.FramePlan, res gpu.Resources, frame uint64) {
-	r.syncTexturesWith(cmd, plan, res, frame, r.store, &r.atlasSync)
-}
-
-func (r *Renderer) syncTexturesWith(cmd id, plan *scene.FramePlan, res gpu.Resources, frame uint64, store *stagedUploadStore, atlasSync *gpu.AtlasSync) {
-	store.beginFrame(cmd, r.curSlot)
-	store.ensureWhiteTex()
-	store.ensureZeroTex()
-	store.checkPurgedAtlases(atlasSync, frame)
-	atlasSync.Sync(res, store)
-	if store.needResync {
-		atlasSync.Reset()
-		atlasSync.Sync(res, store)
-	}
-	store.sweepEvictedImages(res.Images)
-	store.sweepEvictedExtImages(res.Textures)
-	if plan.Flags&scene.PlanHasImages != 0 {
-		var prevID uint16
-		var prevKind scene.AtlasKind
-		for i := range plan.Batches {
-			b := plan.Batches[i]
-			if b.Shader != scene.ShaderImage {
-				continue
-			}
-			imgID := uint16(b.AtlasPage)
-			if imgID == prevID && b.AtlasKind == prevKind {
-				continue
-			}
-			prevID = imgID
-			prevKind = b.AtlasKind
-			if b.AtlasKind == scene.ImageSourceExternal {
-				store.ensureExternal(res.Textures, imgID, frame)
-			} else {
-				store.ensureImage(res.Images, imgID, frame)
-			}
-		}
-	}
-	if plan.Flags&scene.PlanHasCustom != 0 && res.Textures != nil {
-		for i := range plan.Batches {
-			b := plan.Batches[i]
-			if b.Shader != scene.ShaderCustom {
-				continue
-			}
-			end := min(int(b.Range.Start+b.Range.Count), len(plan.Primitives))
-			for idx := int(b.Range.Start); idx < end; idx++ {
-				pr := plan.Primitives[idx]
-				if pr.Flags&scene.PrimFlagCustomBinding != 0 {
-					bid := int(pr.ExtraParamID)
-					if bid > 0 && bid < len(plan.CustomBindings) {
-						cb := plan.CustomBindings[bid]
-						for _, tid := range cb.Tex {
-							if tid != 0 {
-								store.ensureExternal(res.Textures, tid, frame)
-							}
-						}
-					}
-				} else if pr.ExtraParamID != 0 {
-					store.ensureExternal(res.Textures, uint16(pr.ExtraParamID), frame)
-				}
-			}
-		}
-		for i := range plan.Passes {
-			pn := &plan.Passes[i]
-			if pn.EffectMaterial == 0 {
-				continue
-			}
-			for _, tid := range pn.EffectTex {
-				if tid != 0 {
-					store.ensureExternal(res.Textures, tid, frame)
-				}
-			}
-		}
-	}
-}
 
 func (r *Renderer) pixelFormatBPP() uint64 {
 	switch r.pixelFmt {

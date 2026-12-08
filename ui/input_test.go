@@ -302,8 +302,6 @@ func TestStationaryRepeatedClicksSpatialGridAndScrolledScope(t *testing.T) {
 						Size(Px(160), Px(36)).
 						Focusable().
 						Bg(bg).
-						HoverBg(Hex(0x335599)).
-						PressBg(Hex(0x112244)).
 						OnClick(func(*InputEvent) {
 							topClicks.Set(topClicks.Peek() + 1)
 						})
@@ -311,7 +309,6 @@ func TestStationaryRepeatedClicksSpatialGridAndScrolledScope(t *testing.T) {
 				// Register >= 150 visible interactive regions on one layer so rt/hit spatial grid is active.
 				Wrap(c).Size(Px(220), Px(36)).Body(func() {
 					for range 150 {
-						Box(c).Size(Px(4), Px(4)).HoverBg(Hex(0xdddddd))
 					}
 				})
 			})
@@ -336,13 +333,11 @@ func TestStationaryRepeatedClicksSpatialGridAndScrolledScope(t *testing.T) {
 										Size(Px(200), Px(30)).
 										Focusable().
 										Bg(bg).
-										HoverBg(Hex(0x22c55e)).
 										OnClick(func(*InputEvent) {
 											scrolledClicks.Set(scrolledClicks.Peek() + 1)
 										})
 									return
 								}
-								Box(c).Size(Px(200), Px(30)).HoverBg(Hex(0xdddddd))
 							})
 						})
 					}
@@ -424,13 +419,12 @@ func TestClickReliabilityMovementChildrenAndDropTarget(t *testing.T) {
 				}).
 				OnClick(func(*InputEvent) { dropTgtClicks++ })
 
-			// 4. Non-clickable HoverBg child inside clickable parent button at (10,112)..(170,152)
+			// 4. Non-clickable child inside clickable parent button at (10,112)..(170,152)
 			Row(c).
 				Size(Px(160), Px(40)).
 				Bg(Hex(0xe2e8f0)).
 				OnClick(func(*InputEvent) { hoverCardClicks++ }).
 				Body(func() {
-					Box(c).Size(Px(60), Px(40)).HoverBg(Hex(0xcbd5e1))
 				})
 
 			// 5. Clickable child + pointer-interactive child inside clickable card at (10,160)..(210,200)
@@ -518,7 +512,7 @@ func TestClickReliabilityMovementChildrenAndDropTarget(t *testing.T) {
 		t.Fatalf("dropTgt moved >= TouchSlop: dropTgtClicks=%d, want 1", dropTgtClicks)
 	}
 
-	// Non-clickable HoverBg child (10..70) -> release on parent hoverCard (120) -> fires hoverCard OnClick.
+	// Non-clickable child (10..70) -> release on parent hoverCard (120) -> fires hoverCard OnClick.
 	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 30, Y: 132, Button: 0, Buttons: 1, Pointer: input.PointerMouse})
 	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 120, Y: 132, Buttons: 1, Pointer: input.PointerMouse})
 	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 120, Y: 132, Button: 0, Buttons: 0, Pointer: input.PointerMouse})
@@ -759,46 +753,6 @@ func TestUpdatePointerHoverEarlyExitAndInvalidation(t *testing.T) {
 	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerLeave})
 }
 
-func TestPulseAmbientAndOverlayLoweringEndToEnd(t *testing.T) {
-	t.Parallel()
-	active := NewState(true)
-	tv, err := NewTestView(func(c *Ctx) {
-		isActive := active.Get(c)
-		pulse := Pulse(c, PulseOpts{
-			From:   1,
-			To:     0,
-			Period: 1200 * time.Millisecond,
-			Active: isActive,
-		})
-		ZStack(c).Fill().Bg(Hex(0x10141C)).Body(func() {
-			Box(c).Float().Pos(24, 24).Size(Px(2), Px(18)).Radius(1).Bg(Hex(0xFFFFFF)).BindOpacity(pulse)
-		})
-	}, TestViewOptions{Width: 160, Height: 120, Scale: 1, RefreshHz: 120, Backend: "software"})
-	if err != nil {
-		t.Fatalf("NewTestView: %v", err)
-	}
-	defer tv.Close()
-
-	tv.Harness.EnableMockOverlays(true)
-
-	tv.StepFrame(0)
-	if overlays := tv.Harness.OverlayLayers(); len(overlays) != 1 || overlays[0].AnimCount != 1 {
-		t.Fatalf("expected 1 lowered overlay with 1 anim from ui.Pulse, got %+v", overlays)
-	}
-	if tv.Harness.FramePending() {
-		t.Fatal("expected FramePending() == false while ui.Pulse is lowered to OS compositor")
-	}
-
-	// Deactivating stops the track and demotes overlays cleanly.
-	active.Set(false)
-	tv.StepFrame(16 * time.Millisecond)
-	if overlays := tv.Harness.OverlayLayers(); len(overlays) != 0 {
-		t.Fatalf("expected overlays cleared when Pulse Active=false, got %+v", overlays)
-	}
-	if tv.Harness.FramePending() {
-		t.Fatalf("expected FramePending() == false when Pulse is inactive (motionActive=%d dirty=%v)", tv.View.Surface().Motion().ActiveCount(), tv.Harness.ConnDirty())
-	}
-}
 
 func equalStringSlices(a, b []string) bool {
 	if len(a) != len(b) {

@@ -3,7 +3,6 @@ package ui
 import (
 	"unicode"
 
-	"github.com/ekesti/etch/gfx/paint"
 	"github.com/ekesti/etch/sys/clipboard"
 	"github.com/ekesti/etch/sys/input"
 )
@@ -15,7 +14,6 @@ type SelectableOpts struct {
 	WriteClipboard func(string) // Optional override; defaults to sys/clipboard.WriteText.
 }
 
-var defaultSelectionColor = paint.RGBA(0.23, 0.51, 0.96, 0.35)
 
 // Selectable enables drag-to-select, double-click word selection, triple-click
 // line/all selection, Cmd/Ctrl+A select-all, and Cmd/Ctrl+C copy on a Text node.
@@ -34,13 +32,9 @@ func (h Handle) Selectable(opts ...SelectableOpts) Handle {
 	}
 	selColor := defaultSelectionColor
 	if o.SelectionColor != (Color{}) {
-		selColor = o.SelectionColor.Paint()
 	}
 
 	n := v.nodes.at(int(textID))
-	ct := v.coldTexts.at(int(n.coldText))
-	ex := v.allocColdTextExtra(ct)
-	ensureSelectionParam(v, ex, selColor)
 
 	h = h.Cursor(input.CursorText).Focusable()
 	in := v.allocNodeInteract(h.id)
@@ -164,7 +158,6 @@ func (h Handle) findSelectableTextNode(root NodeID) NodeID {
 	if root == 0 || int(root) >= v.nodes.len() {
 		return 0
 	}
-	if v.nodes.at(int(root)).coldText != 0 {
 		return root
 	}
 	for c := v.nodes.at(int(root)).firstChild; c != 0; c = v.nodes.at(int(c)).nextSibling {
@@ -175,37 +168,6 @@ func (h Handle) findSelectableTextNode(root NodeID) NodeID {
 	return 0
 }
 
-func ensureSelectionParam(v *View, ex *coldTextExtra, col paint.Color) {
-	if v == nil || ex == nil || v.surf == nil || v.surf.Scene() == nil {
-		return
-	}
-	packed := col.PremulRGBA8()
-	if ex.selParam != 0 && ex.selColorRGBA == packed {
-		return
-	}
-	params := v.surf.Scene().Params()
-	if ex.selParam != 0 {
-		params.ReleaseColor(ex.selParam)
-		ex.selParam = 0
-	}
-	p, ok := params.InternColor(col.PremulArray())
-	if ok {
-		ex.selParam = p
-		ex.selColorRGBA = packed
-	}
-}
-
-func setNodeSelectionRange(v *View, textID NodeID, start, end int, col paint.Color) {
-	if v == nil || textID == 0 || int(textID) >= v.nodes.len() {
-		return
-	}
-	n := v.nodes.at(int(textID))
-	if n.coldText == 0 {
-		return
-	}
-	ct := v.coldTexts.at(int(n.coldText))
-	ex := v.allocColdTextExtra(ct)
-	ensureSelectionParam(v, ex, col)
 	if start > end {
 		start, end = end, start
 	}
@@ -225,17 +187,11 @@ func setNodeSelectionRange(v *View, textID NodeID, start, end int, col paint.Col
 			ct.block.SetSelection(0, 0, 0, false)
 			ex.selApplied = false
 		}
-		v.markNodeDirty(textID, nodeDirtyCommit)
 	}
 }
 
 func textStringOf(v *View, textID NodeID) string {
 	n := v.nodes.at(int(textID))
-	if n.coldText == 0 {
-		return ""
-	}
-	ct := v.coldTexts.at(int(n.coldText))
-	if ex := v.coldTextExtraOf(ct); ex != nil && ex.st != nil {
 		return ex.st.Peek()
 	}
 	return ct.str
@@ -243,11 +199,6 @@ func textStringOf(v *View, textID NodeID) string {
 
 func selectedTextString(v *View, textID NodeID) string {
 	n := v.nodes.at(int(textID))
-	if n.coldText == 0 {
-		return ""
-	}
-	ct := v.coldTexts.at(int(n.coldText))
-	ex := v.coldTextExtraOf(ct)
 	if ex == nil || !ex.hasSel || ex.selEnd <= ex.selStart {
 		return ""
 	}
@@ -265,10 +216,6 @@ func textRuneAtLocalPoint(v *View, textID, eventNodeID NodeID, localX, localY fl
 		return 0, false
 	}
 	n := v.nodes.at(int(textID))
-	if n.coldText == 0 {
-		return 0, false
-	}
-	ct := v.coldTexts.at(int(n.coldText))
 	if ct.block == nil {
 		return 0, false
 	}

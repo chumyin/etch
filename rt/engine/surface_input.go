@@ -1,7 +1,6 @@
 package engine
 
 import (
-	"github.com/ekesti/etch/gfx/scene"
 	"github.com/ekesti/etch/gfx/text"
 	"github.com/ekesti/etch/internal/os/content"
 	"github.com/ekesti/etch/internal/os/driver"
@@ -382,13 +381,6 @@ func (s *Surface) handleEvent(ev driver.SurfaceEvent) driver.EventOutcome {
 		return s.renderFrame(ev)
 	}
 	now := pacing.EventTime(ev, s.nowFn)
-	if s.dev != nil && s.dev.tracing.Load() {
-		s.dev.recordTraceEvent(ev, now)
-	}
-	var preCap uint64
-	if s.dev != nil && s.router != nil {
-		preCap = s.router.Captured()
-	}
 	pm := s.probeMask()
 	var out driver.EventOutcome
 	if pm&(probe.MaskPhases|probe.MaskInput) != 0 {
@@ -403,9 +395,6 @@ func (s *Surface) handleEvent(ev driver.SurfaceEvent) driver.EventOutcome {
 		}
 	} else {
 		out = s.handleNonFrameEvent(ev, now)
-	}
-	if s.dev != nil {
-		s.dev.recordDiagInput(s, ev, now, out, preCap)
 	}
 	return out
 }
@@ -423,7 +412,6 @@ func (s *Surface) recordInputProbe(ev driver.SurfaceEvent, now, dur time.Duratio
 		if s.lastHit.HasHit {
 			ir.Flags |= probe.InputFlagHasHit
 			ir.HitNodeID = s.lastHit.Hit.NodeID
-			ir.LayerID = uint32(s.lastHit.Hit.Layer)
 			ir.ZOrder = s.lastHit.Hit.ZOrder
 		}
 		if s.lastHit.NeedsL2 {
@@ -456,9 +444,6 @@ func (s *Surface) handleNonFrameEvent(ev driver.SurfaceEvent, now time.Duration)
 		s.coldResumeNext = true
 		s.markDirtyOnMain(content.DirtyLayout, probe.WakeResize)
 		if s.cb.OnResize != nil && !s.detached.Load() && (s.DIPViewport() != prevVP || s.scale != prevScale) {
-			uiLocked := s.lockUI()
-			s.cb.OnResize(s)
-			s.unlockUI(uiLocked)
 		}
 	case driver.SurfaceRenew:
 		if s.driver != nil {
@@ -500,14 +485,6 @@ func (s *Surface) handleNonFrameEvent(ev driver.SurfaceEvent, now time.Duration)
 
 	out := driver.OutcomeIgnored
 	if s.router != nil && s.hitIndex != nil && isPointerOrBlurEvent(ev.Kind) {
-		l1Locked := s.LockL1()
-		hadRegions := s.hitIndex.Len() > 0
-		var planPtr *scene.FramePlan
-		if s.sc != nil {
-			planPtr = s.sc.LastPlan()
-		}
-		res := s.router.HandleEvent(ev, s.hitIndex, planPtr, s.DIPViewport(), s.bindings, s.motion)
-		s.UnlockL1(l1Locked)
 		s.lastHit = res
 		if res.CursorChanged {
 			s.SetCursor(res.Cursor)
@@ -534,9 +511,6 @@ func (s *Surface) handleNonFrameEvent(ev driver.SurfaceEvent, now time.Duration)
 	}
 
 	if s.cb.OnEvent != nil && !s.detached.Load() {
-		uiLocked := s.lockUI()
-		out = s.cb.OnEvent(s, ev)
-		s.unlockUI(uiLocked)
 		if s.detached.Load() {
 			return out
 		}

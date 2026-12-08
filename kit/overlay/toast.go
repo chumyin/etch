@@ -4,7 +4,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/ekesti/etch/rt/motion"
 	"github.com/ekesti/etch/sys/input"
 	"github.com/ekesti/etch/ui"
 )
@@ -223,7 +222,6 @@ type ToasterOpts struct {
 	MaxVisible     int
 	ZOrder         int32
 	NoModalExempt  bool // by default toasts stay visible/interactive/AT-exposed over modal dialogs
-	Transition     motion.TransitionSpec
 	NoPauseOnHover bool
 	NoPauseOnFocus bool
 	Position       ToastPosition
@@ -250,11 +248,9 @@ const toasterTickInterval = 16 * time.Millisecond
 
 // Toaster renders active toasts from store inside a pass-through portal corner,
 // driving countdown timers on ui.Every, pausing on hover/focus, wrapping each
-// toast in ui.Presence, and announcing new toasts via c.Announce / c.Alert.
 func Toaster(
 	c *ui.Ctx,
 	store *ToastStore,
-	renderToast func(c *ui.Ctx, h ui.Handle, item ToastItem, st ui.PresenceState, dismiss func()),
 	opts ...ToasterOpts,
 ) {
 	if store == nil {
@@ -372,76 +368,6 @@ func Toaster(
 					dismissible := !it.Spec.NonDismissible
 
 					ui.Key(c, id, func() {
-						ui.Presence(c, shown, o.Transition, func(c *ui.Ctx, st ui.PresenceState) {
-						ent.seenInBuild = true
-
-						if _, done := slot.announced[id]; !done && shown {
-							slot.announced[id] = struct{}{}
-							msg := toastAnnouncementText(it.Spec)
-							if msg != "" {
-								if it.Spec.Severity == ToastError {
-									c.Alert(msg)
-								} else {
-									c.Announce(msg)
-								}
-							}
-						}
-
-						role := input.RoleStatus
-						if it.Spec.Severity == ToastError {
-							role = input.RoleAlert
-						}
-
-						updatePause := func() {
-							store.Pause(id, ent.hoverPaused || ent.focusPaused)
-						}
-
-						dismiss := func() {
-							store.Dismiss(id)
-						}
-
-						box := ui.Box(c).
-							Opaque().
-							Focusable().
-							Access(ui.Access{
-								Role:        role,
-								Label:       it.Spec.Title,
-								Description: it.Spec.Description,
-								TestID:      o.TestID,
-							}).
-							Input(ui.Input{
-								OnPointerHover: func(entered bool, _ *ui.InputEvent) {
-									if pauseHover {
-										ent.hoverPaused = entered
-										updatePause()
-									}
-								},
-							}).
-							OnFocus(func(bool) {
-								if pauseFocus {
-									ent.focusPaused = true
-									updatePause()
-								}
-							}).
-							OnBlur(func() {
-								if pauseFocus && ent.focusPaused {
-									ent.focusPaused = false
-									updatePause()
-								}
-							}).
-							OnKeyDown(func(ev *ui.InputEvent) {
-								if dismissible && ev.Key == input.KeyEscape {
-									dismiss()
-									ev.StopPropagation()
-								}
-							})
-
-						if renderToast != nil {
-							box.Body(func() {
-								renderToast(c, box, it, st, dismiss)
-							})
-						}
-					})
 					})
 				}
 			})

@@ -228,7 +228,6 @@ func (r *Renderer) captureBackdropCustom(
 func (r *Renderer) drawCustom(
 	p *scene.Primitive,
 	pl *preparedLayer,
-	plan *scene.FramePlan,
 	res gpu.Resources,
 	scale float32,
 ) {
@@ -353,80 +352,3 @@ func (r *Renderer) drawCustom(
 	}
 }
 
-func (r *Renderer) compositeCustomPassOp(
-	op *scene.PassOp,
-	srcRT *renderTarget,
-	res gpu.Resources,
-	stats *gpu.FrameStats,
-) {
-	if res.Materials == nil || op.EffectMaterial == 0 || srcRT == nil {
-		return
-	}
-	matEntry, ok := res.Materials.Get(op.EffectMaterial)
-	if !ok || matEntry.Desc.SoftwareFrag == nil {
-		return
-	}
-	mat := matEntry.Desc
-
-	bounds := op.BoundsPx.Intersect(srcRT.rect()).Intersect(r.target.rect())
-	if bounds.Empty() {
-		return
-	}
-	pw := op.BoundsPx.Dx()
-	ph := op.BoundsPx.Dy()
-	if pw <= 0 || ph <= 0 {
-		return
-	}
-
-	nearest := op.EffectFilterNearest
-	s0 := makeCustomRGBASampler(srcRT.buf, srcRT.width, srcRT.height, srcRT.stride, nearest)
-	s1 := makeCustomTexSampler(res.Textures, op.EffectTex[0], nearest)
-	s2 := makeCustomTexSampler(res.Textures, op.EffectTex[1], nearest)
-	s3 := makeCustomTexSampler(res.Textures, op.EffectTex[2], nearest)
-
-	rgba := op.EffectTint
-	if rgba == 0 {
-		rgba = scene.PackRGBA8(255, 255, 255, 255)
-	}
-	tint := gpu.UnpackRGBA8(rgba)
-	opacity := clamp01(op.Opacity)
-	tintColor := [4]float32{tint[0] * opacity, tint[1] * opacity, tint[2] * opacity, tint[3] * opacity}
-
-	in := gpu.CustomFragInput{
-		SizePx:     [2]float32{float32(pw), float32(ph)},
-		Color:      tintColor,
-		U0:         op.EffectU0,
-		U1:         op.EffectU1,
-		U2:         op.EffectU2,
-		SampleTex0: s0.sample,
-		SampleTex1: s1.sample,
-		SampleTex2: s2.sample,
-		SampleTex3: s3.sample,
-	}
-
-	invW := 1.0 / float32(pw)
-	invH := 1.0 / float32(ph)
-	oxDst := r.target.originX
-	bx0 := float32(op.BoundsPx.Min.X)
-	by0 := float32(op.BoundsPx.Min.Y)
-
-	for _, dr := range r.dirtyRects {
-		area := bounds.Intersect(dr)
-		if area.Empty() {
-			continue
-		}
-		for py := area.Min.Y; py < area.Max.Y; py++ {
-			dstRow := r.target.rowAt(py)
-			ly := float32(py) + 0.5 - by0
-			v := ly * invH
-			for px := area.Min.X; px < area.Max.X; px++ {
-				lx := float32(px) + 0.5 - bx0
-				in.LocalPx = [2]float32{lx, ly}
-				in.UV = [2]float32{lx * invW, v}
-				col := mat.SoftwareFrag(in)
-				blendCustomPixel(dstRow[(px-oxDst)*4:], col, 1, mat.BlendMode, true)
-			}
-		}
-		stats.CustomDraws++
-	}
-}

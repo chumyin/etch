@@ -138,34 +138,6 @@ func TestStickyHeaderStaysSnappedWithoutJitterDuringScroll(t *testing.T) {
 		ScrollPhase: input.ScrollPhaseEnded,
 	})
 
-	vp := image.Rect(0, 0, 180, 150)
-	for frame := 1; frame <= 8; frame++ {
-		tv.StepFrame(16 * time.Millisecond)
-		plan := tv.Harness.Surface.Scene().Compile(vp, 1.5, frame)
-
-		stickyCount := 0
-		for _, p := range plan.Primitives {
-			if p.LayerID == 0 || int(p.LayerID) >= len(plan.Layers) {
-				continue
-			}
-			l := plan.Layers[p.LayerID]
-			if !l.Visible() {
-				continue
-			}
-			// Check the blue sticky layer primitives once pinned near screen Y=0.
-			if p.Bounds == [4]float32{0, 0, 120, 20} {
-				stickyCount++
-				if !l.SnapText() {
-					t.Fatalf("frame %d: expected sticky layer SnapText=true during scroll, flags=%v", frame, l.Flags)
-				}
-				if math.Abs(float64(l.Transform[5])) > 1e-4 {
-					t.Fatalf("frame %d: sticky header jittered off y=0 while pinned, got ty=%.6f", frame, l.Transform[5])
-				}
-			}
-		}
-		if stickyCount == 0 {
-			t.Fatalf("frame %d: failed to locate blue sticky header primitives", frame)
-		}
 		if got := pxAt(tv, 20, 10); got[2] < 240 {
 			t.Fatalf("frame %d: expected pinned blue sticky header at y=10, got %v", frame, got)
 		}

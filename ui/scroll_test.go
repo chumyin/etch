@@ -3,7 +3,6 @@ package ui
 import (
 	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/rt/hit"
-	"github.com/ekesti/etch/rt/probe"
 	"github.com/ekesti/etch/sys/input"
 	"math"
 	"testing"
@@ -143,7 +142,6 @@ func TestScrollNestedVisibleRectAnd2DScroll(t *testing.T) {
 
 func TestScrollBottomReversalSteadyFramesWithProbe(t *testing.T) {
 	st := NewScrollState()
-	rec := probe.NewRecorder(true)
 	tv, err := NewTestView(func(c *Ctx) {
 		Col(c).Size(Px(240), Px(160)).Scroll(ScrollOpts{
 			State: st, Axes: ScrollVertical,
@@ -158,7 +156,6 @@ func TestScrollBottomReversalSteadyFramesWithProbe(t *testing.T) {
 		Scale:     2,
 		RefreshHz: 120,
 		Backend:   "software",
-		Probe:     rec,
 	})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
@@ -215,13 +212,6 @@ func TestScrollBottomReversalSteadyFramesWithProbe(t *testing.T) {
 		t.Fatalf("expected 0 Go relayouts across bottom turnaround, layoutGen %d -> %d", genBeforeReversal, tv.View.layoutGen)
 	}
 
-	sum := rec.Summary()
-	if sum.RootRebuilds > 1 {
-		t.Fatalf("expected <=1 root rebuilds (initial only), got %d", sum.RootRebuilds)
-	}
-	if sum.JankCount != 0 {
-		t.Fatalf("expected 0 jank frames in probe across scroll reversal, got %d (max=%v)", sum.JankCount, sum.TotalMax)
-	}
 }
 
 func TestScrollDropOnRebuildCleansFacetAndHitRegion(t *testing.T) {

@@ -7,9 +7,7 @@ import (
 	"syscall"
 	"unsafe"
 
-	"github.com/ekesti/etch/gfx/atlas"
 	"github.com/ekesti/etch/gfx/gpu"
-	"github.com/ekesti/etch/gfx/scene"
 )
 
 const descPoolBatchSize = 512
@@ -22,12 +20,9 @@ type vkUploadStore struct {
 	descPools           []vkDescriptorPool
 	freeDescSets        []vkDescriptorSet
 	deferredDescSets    [maxInFlight][]vkDescriptorSet
-	atlasPages          [3][maxTrackedAtlasPages]vkTex
-	images              map[uint16]*vkTex
 	extImages           map[uint16]*vkExtTex
 	whiteTex            vkTex
 	zeroTex             vkTex
-	lastImageEvictEpoch uint64
 	lastExtEvictEpoch   uint64
 	deferred            [maxInFlight][]vkTex
 	deferredBufs        [maxInFlight][]vkBufferMem
@@ -55,8 +50,6 @@ type vkUploadStore struct {
 	bindlessSets         [maxInFlight][3]vkDescriptorSet
 	bindlessCachedViews  [maxInFlight][3][64]vkImageView
 	bindlessCachedSamps  [maxInFlight][3][64]vkSampler
-	bindlessAtlasGen     [maxInFlight][2]uint64
-	atlasGen             [3]uint64
 	bindlessInfoScratch  [64]vkDescriptorImageInfo
 	bindlessWantViews    [64]vkImageView
 	bindlessWantSamplers [64]vkSampler
@@ -91,7 +84,6 @@ func newVKUploadStore(d *Device) (*vkUploadStore, error) {
 		extImages:    make(map[uint16]*vkExtTex, 8),
 		freeDescSets: make([]vkDescriptorSet, 0, 16),
 	}
-	s.atlasGen = [3]uint64{1, 1, 1}
 	if err := s.addDescPool(); err != nil {
 		return nil, err
 	}
@@ -186,36 +178,6 @@ func (s *vkUploadStore) syncBindlessSet(slot, bucket int) vkDescriptorSet {
 	return ds
 }
 
-// syncBindlessAtlas populates all 64 slots of the atlas bindless descriptor set
-// for kind so multiple bindless runs in the same frame share one stable table
-// without overwriting pages needed by earlier draws in the command buffer.
-func (s *vkUploadStore) syncBindlessAtlas(slot int, kind scene.AtlasKind) vkDescriptorSet {
-	bucket := 0
-	if kind == scene.AtlasColor {
-		bucket = 1
-	}
-	ds := s.bindlessSets[slot][bucket]
-	if ds == 0 {
-		return 0
-	}
-	gen := s.atlasGen[kind]
-	if s.bindlessAtlasGen[slot][bucket] == gen {
-		return ds
-	}
-	for p := range 64 {
-		s.bindlessWantViews[p] = s.atlasView(kind, atlas.PageID(p))
-		s.bindlessWantSamplers[p] = s.d.samplerLinear
-	}
-	res := s.syncBindlessSet(slot, bucket)
-	s.bindlessAtlasGen[slot][bucket] = gen
-	return res
-}
-
-func (s *vkUploadStore) invalidateBindlessAtlas() {
-	s.atlasGen[0]++
-	s.atlasGen[1]++
-	s.atlasGen[2]++
-}
 
 // syncBindlessImages populates all live image slots (< 64) in the bindless image
 // descriptor set from s.bindlessImgScratch while preserving samplers already
@@ -413,7 +375,6 @@ func (s *vkUploadStore) flushDirtyBarriers() {
 			uintptr(vkPipelineStageTransferBit), uintptr(vkPipelineStageFragmentShaderBit),
 			0, 0, 0, 0, 0,
 			uintptr(n), uintptr(unsafe.Pointer(&s.dirtyBars[0])))
-		s.invalidateBindlessAtlas()
 	}
 }
 
@@ -681,289 +642,7 @@ func (s *vkUploadStore) ensureZeroTex() vkDescriptorSet {
 	return s.zeroTex.descSet
 }
 
-func (s *vkUploadStore) EnsurePage(kind scene.AtlasKind, page atlas.PageID, w, h, bpp int, gen uint64) {
-	k := int(kind)
-	p := int(page)
-	if k < 0 || k >= len(s.atlasPages) || p < 0 || p >= maxTrackedAtlasPages || w <= 0 || h <= 0 {
-		return
-	}
-	ap := &s.atlasPages[k][p]
-	if ap.img != 0 && ap.w == w && ap.h == h && ap.bpp == bpp && ap.gen == gen {
-		return
-	}
-	oldDS := ap.descSet
-	if ap.img != 0 {
-		if ap.img == s.copyImg {
-			s.flushCopyRegions()
-		}
-		s.deferDestroy(*ap)
-		*ap = vkTex{}
-	}
-	nt, ok := s.d.createTexture2D(uint32(w), uint32(h), vkFormatForBPP(bpp),
-		vkImageUsageSampledBit|vkImageUsageTransferDstBit)
-	if !ok {
-		s.freeTexDescriptor(oldDS)
-		return
-	}
-	nt.bpp = bpp
-	nt.gen = gen
-	nt.descSet = s.reuseTexDescriptor(oldDS, nt.view)
-	*ap = nt
-	s.atlasGen[k]++
-}
 
-func (s *vkUploadStore) UploadRect(kind scene.AtlasKind, page atlas.PageID, rect image.Rectangle, pix []byte, stride int) {
-	k := int(kind)
-	p := int(page)
-	if k < 0 || k >= len(s.atlasPages) || p < 0 || p >= maxTrackedAtlasPages || rect.Empty() {
-		return
-	}
-	ap := &s.atlasPages[k][p]
-	if ap.img == 0 {
-		return
-	}
-	rowBytes := rect.Dx() * ap.bpp
-	h := rect.Dy()
-	totalBytes := uint64(rowBytes * h)
-	if totalBytes == 0 || stride < rowBytes || len(pix) < (h-1)*stride+rowBytes {
-		return
-	}
-	cmd := s.ensureActiveCmd()
-	if cmd == 0 {
-		return
-	}
-	stBuf, stOff, stPtr, ok := s.allocStaging(totalBytes)
-	if !ok {
-		return
-	}
-	copyPixelsToStaging(stPtr, pix, rowBytes, h, stride)
-
-	if ap.layout != vkImageLayoutTransferDstOptimal {
-		if s.copyCount > 0 {
-			s.flushCopyRegions()
-		}
-		srcStage := uint32(vkPipelineStageTopOfPipeBit)
-		srcAcc := uint32(0)
-		if ap.layout == vkImageLayoutShaderReadOnlyOptimal {
-			srcStage = vkPipelineStageFragmentShaderBit
-			srcAcc = vkAccessShaderReadBit
-		}
-		cmdTransitionImage(s.d, cmd, &s.barScratch, ap.img, vkImageAspectColorBit,
-			ap.layout, vkImageLayoutTransferDstOptimal,
-			srcAcc, vkAccessTransferWriteBit,
-			srcStage, vkPipelineStageTransferBit)
-		ap.layout = vkImageLayoutTransferDstOptimal
-	}
-
-	s.queueCopyRegion(stBuf, ap, vkBufferImageCopy{
-		BufferOffset:      stOff,
-		BufferRowLength:   uint32(rect.Dx()),
-		BufferImageHeight: uint32(h),
-		ImageSubresource: vkImageSubresourceLayers{
-			AspectMask: vkImageAspectColorBit,
-			LayerCount: 1,
-		},
-		ImageOffset: vkOffset3D{X: int32(rect.Min.X), Y: int32(rect.Min.Y), Z: 0},
-		ImageExtent: vkExtent3D{Width: uint32(rect.Dx()), Height: uint32(h), Depth: 1},
-	})
-	s.uploadedBytes += totalBytes
-	s.stagedCopies++
-}
-
-func (s *vkUploadStore) ReleasePage(kind scene.AtlasKind, page atlas.PageID) {
-	k := int(kind)
-	p := int(page)
-	if k < 0 || k >= len(s.atlasPages) || p < 0 || p >= maxTrackedAtlasPages {
-		return
-	}
-	ap := &s.atlasPages[k][p]
-	if ap.img != 0 {
-		if ap.img == s.copyImg {
-			s.flushCopyRegions()
-		}
-		s.deferDestroy(*ap)
-		ds := ap.descSet
-		*ap = vkTex{descSet: ds}
-		s.atlasGen[k]++
-	}
-}
-
-func (s *vkUploadStore) atlasDescriptor(kind scene.AtlasKind, page atlas.PageID) vkDescriptorSet {
-	k := int(kind)
-	p := int(page)
-	if k < 0 || k >= len(s.atlasPages) || p < 0 || p >= maxTrackedAtlasPages {
-		return 0
-	}
-	return s.atlasPages[k][p].descSet
-}
-
-func (s *vkUploadStore) prepareImage(idKey uint16, cache *gpu.ImageCache, curFrame uint64) {
-	if cache == nil || idKey == 0 {
-		return
-	}
-	imgFrame := cache.Frame()
-	if imgFrame == 0 {
-		imgFrame = curFrame
-	}
-	ent, ok := cache.Get(idKey, imgFrame)
-	if !ok || ent.Width <= 0 || ent.Height <= 0 || len(ent.Pix) == 0 {
-		return
-	}
-	bpp := ent.Format.BytesPerPixel()
-	rowBytes := ent.Width * bpp
-	totalBytes := uint64(rowBytes * ent.Height)
-	if totalBytes == 0 || ent.Stride < rowBytes || len(ent.Pix) < (ent.Height-1)*ent.Stride+rowBytes {
-		return
-	}
-	vkFmt := vkFormatForImage(ent.Format)
-	cur := s.images[idKey]
-	if cur != nil && cur.img != 0 && cur.gen == ent.Generation && cur.w == ent.Width && cur.h == ent.Height && cur.fmt == vkFmt {
-		cur.lastUsed = curFrame
-		return
-	}
-
-	cmd := s.ensureActiveCmd()
-	if cmd == 0 {
-		return
-	}
-	stBuf, stOff, stPtr, ok := s.allocStaging(totalBytes)
-	if !ok {
-		return
-	}
-
-	var oldDS, oldNearestDS vkDescriptorSet
-	if cur != nil {
-		oldDS = cur.descSet
-		oldNearestDS = cur.descSetNearest
-		if cur.img != 0 {
-			if cur.img == s.copyImg {
-				s.flushCopyRegions()
-			}
-			s.deferDestroy(*cur)
-		}
-	}
-	nt, created := s.d.createTexture2D(uint32(ent.Width), uint32(ent.Height), vkFmt,
-		vkImageUsageSampledBit|vkImageUsageTransferDstBit)
-	if !created {
-		s.freeTexDescriptor(oldDS)
-		s.freeTexDescriptor(oldNearestDS)
-		if cur != nil {
-			*cur = vkTex{}
-			delete(s.images, idKey)
-		}
-		return
-	}
-	nt.bpp = bpp
-	nt.gen = ent.Generation
-	nt.lastUsed = curFrame
-	nt.descSet = s.reuseTexDescriptor(oldDS, nt.view)
-	if nt.descSet == 0 {
-		s.freeTexDescriptor(oldNearestDS)
-		s.d.destroyTexture(&nt)
-		if cur != nil {
-			*cur = vkTex{}
-			delete(s.images, idKey)
-		}
-		return
-	}
-	if oldNearestDS != 0 {
-		s.freeTexDescriptor(oldNearestDS)
-		nt.descSetNearest = s.allocTexDescriptorWithSampler(nt.view, s.d.samplerNearest)
-	}
-
-	if cur == nil {
-		cur = new(vkTex)
-		s.images[idKey] = cur
-	}
-	*cur = nt
-
-	copyPixelsToStaging(stPtr, ent.Pix, rowBytes, ent.Height, ent.Stride)
-	if s.copyCount > 0 {
-		s.flushCopyRegions()
-	}
-	cmdTransitionImage(s.d, cmd, &s.barScratch, cur.img, vkImageAspectColorBit,
-		vkImageLayoutUndefined, vkImageLayoutTransferDstOptimal,
-		0, vkAccessTransferWriteBit,
-		vkPipelineStageTopOfPipeBit, vkPipelineStageTransferBit)
-	cur.layout = vkImageLayoutTransferDstOptimal
-	s.queueCopyRegion(stBuf, cur, vkBufferImageCopy{
-		BufferOffset:      stOff,
-		BufferRowLength:   uint32(ent.Width),
-		BufferImageHeight: uint32(ent.Height),
-		ImageSubresource:  vkImageSubresourceLayers{AspectMask: vkImageAspectColorBit, LayerCount: 1},
-		ImageExtent:       vkExtent3D{Width: uint32(ent.Width), Height: uint32(ent.Height), Depth: 1},
-	})
-	s.uploadedBytes += totalBytes
-	s.stagedCopies++
-}
-
-func (s *vkUploadStore) sweepEvictedImages(cache *gpu.ImageCache) {
-	if cache == nil || len(s.images) == 0 {
-		return
-	}
-	epoch := cache.EvictEpoch()
-	if epoch == s.lastImageEvictEpoch {
-		return
-	}
-	s.lastImageEvictEpoch = epoch
-	for idKey, cur := range s.images {
-		if cur == nil {
-			delete(s.images, idKey)
-			continue
-		}
-		if !cache.Has(idKey, cur.gen) {
-			if cur.img != 0 {
-				if cur.img == s.copyImg {
-					s.flushCopyRegions()
-				}
-				s.deferDestroy(*cur)
-			}
-			s.freeTexDescriptor(cur.descSet)
-			s.freeTexDescriptor(cur.descSetNearest)
-			delete(s.images, idKey)
-		}
-	}
-}
-
-func (s *vkUploadStore) imageView(idKey uint16) vkImageView {
-	if cur := s.images[idKey]; cur != nil && cur.img != 0 && cur.layout == vkImageLayoutShaderReadOnlyOptimal {
-		return cur.view
-	}
-	return 0
-}
-
-func (s *vkUploadStore) atlasView(kind scene.AtlasKind, page atlas.PageID) vkImageView {
-	if int(kind) < len(s.atlasPages) && int(page) < maxTrackedAtlasPages {
-		ap := &s.atlasPages[kind][page]
-		if ap.img != 0 && ap.layout == vkImageLayoutShaderReadOnlyOptimal {
-			return ap.view
-		}
-	}
-	return 0
-}
-
-func (s *vkUploadStore) imageDescriptor(idKey uint16) vkDescriptorSet {
-	if cur := s.images[idKey]; cur != nil && cur.img != 0 {
-		return cur.descSet
-	}
-	return 0
-}
-
-func (s *vkUploadStore) imageIsA8(idKey uint16) bool {
-	cur := s.images[idKey]
-	return cur != nil && cur.fmt == vkFormatR8Unorm
-}
-
-func (s *vkUploadStore) imageDescriptorNearest(idKey uint16) vkDescriptorSet {
-	cur := s.images[idKey]
-	if cur == nil || cur.img == 0 || cur.view == 0 {
-		return 0
-	}
-	if cur.descSetNearest == 0 {
-		cur.descSetNearest = s.allocTexDescriptorWithSampler(cur.view, s.d.samplerNearest)
-	}
-	return cur.descSetNearest
-}
 
 func (s *vkUploadStore) extDescriptorNearest(idKey uint16) vkDescriptorSet {
 	ext := s.extImages[idKey]
@@ -1460,16 +1139,6 @@ func (s *vkUploadStore) destroy() {
 		s.gcSlot(slot)
 		s.stageBuf[slot].destroy(s.d)
 	}
-	for k := range s.atlasPages {
-		for p := range s.atlasPages[k] {
-			s.d.destroyTexture(&s.atlasPages[k][p])
-			s.atlasPages[k][p] = vkTex{}
-		}
-	}
-	for idKey, img := range s.images {
-		s.d.destroyTexture(img)
-		delete(s.images, idKey)
-	}
 	for idKey, ext := range s.extImages {
 		s.d.destroyTexture(&ext.tex)
 		s.d.destroyTexture(&ext.texUV)
@@ -1512,27 +1181,6 @@ func (s *vkUploadStore) resetSession() {
 	for slot := range maxInFlight {
 		s.gcSlot(slot)
 	}
-	for k := range s.atlasPages {
-		for p := range s.atlasPages[k] {
-			ap := &s.atlasPages[k][p]
-			if ap.descSet != 0 {
-				s.freeDescSets = append(s.freeDescSets, ap.descSet)
-				ap.descSet = 0
-			}
-			s.d.destroyTexture(ap)
-			s.atlasPages[k][p] = vkTex{}
-		}
-	}
-	for idKey, img := range s.images {
-		if img.descSet != 0 {
-			s.freeDescSets = append(s.freeDescSets, img.descSet)
-			img.descSet = 0
-		}
-		// descSetNearest uses samplerNearest rather than samplerLinear, so rewrite lazily or don't pool into linear freeDescSets;
-		// clearing cache fields is safe since descriptor pool lifetime is renderer-scoped.
-		s.d.destroyTexture(img)
-		delete(s.images, idKey)
-	}
 	for idKey, ext := range s.extImages {
 		if ext.tex.descSet != 0 {
 			s.freeDescSets = append(s.freeDescSets, ext.tex.descSet)
@@ -1549,9 +1197,5 @@ func (s *vkUploadStore) resetSession() {
 	s.lastExtEvictEpoch = 0
 	s.bindlessCachedViews = [maxInFlight][3][64]vkImageView{}
 	s.bindlessCachedSamps = [maxInFlight][3][64]vkSampler{}
-	s.bindlessAtlasGen = [maxInFlight][2]uint64{}
-	s.invalidateBindlessAtlas()
-	s.bindlessImgLocked = [64]vkSampler{}
-	s.lastImageEvictEpoch = 0
 	s.activeCmd = 0
 }

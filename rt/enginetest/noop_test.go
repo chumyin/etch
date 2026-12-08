@@ -4,7 +4,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ekesti/etch/gfx/paint"
 	"github.com/ekesti/etch/rt/enginetest"
 	"github.com/ekesti/etch/ui"
 	"github.com/ekesti/etch/ui/uitest"
@@ -14,7 +13,6 @@ func TestNoopBackendLayoutAndLazyReadback(t *testing.T) {
 	t.Parallel()
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		ui.Box(c).Fill().Bg(ui.Hex(0x112233)).Body(func() {
-			ui.Box(c).TestID("card").Pos(12, 16).Size(ui.Px(40), ui.Px(24)).Bg(ui.FromPaint(paint.RGBA8(200, 40, 20, 255)))
 		})
 	}, uitest.TestViewOptions{Width: 100, Height: 80, Scale: 1, Backend: "noop"})
 	if err != nil {

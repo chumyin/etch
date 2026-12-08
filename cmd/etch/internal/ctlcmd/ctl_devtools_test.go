@@ -263,9 +263,6 @@ func newDevToolsTestHarness(t *testing.T) *devtoolsTestHarness {
 						TimestampNS: 1000,
 						TotalNS:     19_500_000,
 						BuildNS:     3_000_000,
-						LayoutNS:    6_000_000,
-						CommitNS:    1_500_000,
-						CompileNS:   4_000_000,
 						RenderNS:    5_000_000,
 						DirtyScopes: []string{"sidebar.tree"},
 						PrimCount:   120,
@@ -277,9 +274,6 @@ func newDevToolsTestHarness(t *testing.T) *devtoolsTestHarness {
 						TimestampNS: 2000,
 						TotalNS:     24_000_000,
 						BuildNS:     4_000_000,
-						LayoutNS:    8_000_000,
-						CommitNS:    2_000_000,
-						CompileNS:   5_000_000,
 						RenderNS:    5_000_000,
 						DirtyScopes: []string{"dashboard.root", "chart.grid"},
 						PrimCount:   240,
@@ -327,70 +321,6 @@ func newDevToolsTestHarness(t *testing.T) *devtoolsTestHarness {
 			}
 		},
 		Commands: map[string]ctl.RawCommandHandler{
-			ctl.CmdPixel: func(args []string, _ string) (any, error) {
-				var x, y int
-				if len(args) >= 2 {
-					_, _ = fmt.Sscanf(args[0], "%d", &x)
-					_, _ = fmt.Sscanf(args[1], "%d", &y)
-				}
-				return ctl.ExplainPixelResult{
-					X:    x,
-					Y:    y,
-					RGBA: [4]uint8{22, 22, 26, 242},
-					Hex:  "#16161AF2",
-					Primitives: []ctl.PixelPrimHit{
-						{
-							Index:    2,
-							Kind:     "rect",
-							LayerID:  1,
-							Bounds:   ctl.Rect{X: 0, Y: 0, W: 100, H: 100},
-							Opacity:  1.0,
-							EarlyZ:   true,
-							ColorHex: "#16161AF2",
-						},
-					},
-					L2HitIDs:    []uint64{1, 7},
-					L2TopTestID: "card",
-					L2TopLabel:  "Summary Card",
-				}, nil
-			},
-			ctl.CmdXray: func(args []string, _ string) (any, error) {
-				h.mu.Lock()
-				defer h.mu.Unlock()
-				op := "now"
-				if len(args) > 0 {
-					op = strings.ToLower(args[0])
-				}
-				summary := ctl.FrameCaptureSummary{
-					CaptureID:   3,
-					TimestampNS: 5000,
-					Viewport:    [2]int{960, 640},
-					Scale:       2,
-					PrimCount:   180,
-					BatchCount:  6,
-					LayerCount:  3,
-					EarlyZPrims: 90,
-					DamageRects: []ctl.Rect{{X: 0, Y: 0, W: 960, H: 640}},
-					Layers:      []ctl.LayerSummary{{ID: 0, Opacity: 1, PrimCount: 150, Visible: true}},
-					Batches:     []ctl.BatchSummary{{Index: 0, Kind: "rect", LayerID: 0, PrimCount: 90, BreakReason: "layer_change"}},
-				}
-				switch op {
-				case "list":
-					if h.clearedCap {
-						return []ctl.FrameCaptureSummary{}, nil
-					}
-					return []ctl.FrameCaptureSummary{
-						{CaptureID: 2, Viewport: [2]int{960, 640}, Scale: 2, PrimCount: 120, BatchCount: 4, LayerCount: 2, EarlyZPrims: 40},
-						summary,
-					}, nil
-				case "clear":
-					h.clearedCap = true
-					return map[string]any{"cleared": true, "removed": 2}, nil
-				default:
-					h.clearedCap = false
-					return summary, nil
-				}
-			},
 			ctl.CmdVault: func(args []string, _ string) (any, error) {
 				h.mu.Lock()
 				defer h.mu.Unlock()
@@ -551,40 +481,6 @@ func TestDevToolsCLIJSONAndFormattedOutput(t *testing.T) {
 		t.Fatalf("unexpected pixel human output: %s", humanPx)
 	}
 
-	// 6. xray [now|last|list|clear]
-	for _, subOp := range []string{"now", "last", "list", "clear"} {
-		code, out, errOut = runCLIForTest(addr, "--json", "xray", subOp)
-		if code != 0 || errOut != "" {
-			t.Fatalf("xray %s --json failed (%d): %s", subOp, code, errOut)
-		}
-		code, humanCapOut, errOut := runCLIForTest(addr, "xray", subOp)
-		if code != 0 || errOut != "" || humanCapOut == "" {
-			t.Fatalf("xray %s human failed (%d): %s", subOp, code, errOut)
-		}
-	}
-	// Restore capture state and verify list & single summary formatting.
-	_, _, _ = runCLIForTest(addr, "xray", "now")
-	code, listHuman, _ := runCLIForTest(addr, "xray", "list")
-	if code != 0 || !strings.Contains(listHuman, "Frame Captures") || !strings.Contains(listHuman, "#3") {
-		t.Fatalf("unexpected xray list output: %s", listHuman)
-	}
-
-	// 7. jank bundle [limit]
-	code, out, _ = runCLIForTest(addr, "--json", "jank", "bundle", "1")
-	if code != 0 {
-		t.Fatalf("jank bundle 1 --json failed: %d", code)
-	}
-	var jankResp struct {
-		OK   bool                 `json:"ok"`
-		Data ctl.JankBundleResult `json:"data"`
-	}
-	if err := json.Unmarshal([]byte(out), &jankResp); err != nil || len(jankResp.Data.Frames) != 1 || jankResp.Data.Frames[0].Seq != 12 {
-		t.Fatalf("unexpected jank bundle JSON: %s", out)
-	}
-	code, humanJank, _ := runCLIForTest(addr, "jank", "bundle")
-	if code != 0 || !strings.Contains(humanJank, "dashboard.root") || !strings.Contains(humanJank, "24.00ms") {
-		t.Fatalf("unexpected jank bundle human output: %s", humanJank)
-	}
 
 	// 8. node override [get|set <json>|clear [id]]
 	code, humanOverride, _ := runCLIForTest(addr, "node", "override", "get")
@@ -658,9 +554,6 @@ func TestDevToolsCLIJSONAndFormattedOutput(t *testing.T) {
 		{"audit idle", ctl.CmdAudit, "Idle Audit"},
 		{"tasks", ctl.CmdTasks, "Tasks X-Ray"},
 		{"input log", ctl.CmdInput, "Input Attribution"},
-		{"pixel 120 240", ctl.CmdPixel, "Explain Pixel"},
-		{"xray now", ctl.CmdXray, "Frame Capture"},
-		{"jank bundle", ctl.CmdJank, "Jank Bundle"},
 		{"node override get", ctl.CmdNode, "Node Overrides"},
 		{"vault list", ctl.CmdVault, "State Vault"},
 		{"mount get", ctl.CmdMount, "DevTools Mount"},
@@ -693,9 +586,6 @@ func TestDevToolsCLIValidationAndHelp(t *testing.T) {
 		ctl.CmdCapabilities,
 		ctl.CmdAudit,
 		ctl.CmdInput,
-		ctl.CmdPixel,
-		ctl.CmdXray,
-		ctl.CmdJank,
 		ctl.CmdNode,
 		ctl.CmdVault,
 		ctl.CmdMount,
@@ -713,11 +603,6 @@ func TestDevToolsCLIValidationAndHelp(t *testing.T) {
 		{"tasks", "-1"},
 		{"input", "-1"},
 		{"input", "abc"},
-		{"pixel", "10"},
-		{"pixel", "x", "20"},
-		{"pixel", "NaN", "20"},
-		{"xray", "bogus"},
-		{"jank", "bundle", "-5"},
 		{"node", "override", "set"},
 		{"node", "override", "set", "{not-json"},
 		{"node", "override", "clear", "1", "2"},
@@ -752,20 +637,8 @@ func TestDevToolsFormattersEdgeCases(t *testing.T) {
 	if out := formatTasksHuman(json.RawMessage(`{"active_count":0,"total_started":0,"total_completed":0,"total_canceled":0,"total_restarts":0}`), plain, 20); !strings.Contains(out, "no active ui.Task goroutines") {
 		t.Fatalf("unexpected empty tasks output: %s", out)
 	}
-	if out := formatAuditParityHuman(json.RawMessage(`{"ok":true,"backend":"metal","viewport":[800,600],"scale":2,"pixel_checked":true,"max_delta":0,"mismatch_pixels":0,"total_pixels":480000,"unrendered_overwrites":1,"drawable_deferrals":2,"render_errors":0,"slab_sync_recoveries":1}`), plain); !strings.Contains(out, "OK") || !strings.Contains(out, "max_delta=0") {
-		t.Fatalf("unexpected audit-parity human output: %s", out)
-	}
-	if out := formatAuditParityHuman(json.RawMessage(`{"ok":false,"backend":"metal","viewport":[800,600],"scale":2,"pixel_checked":true,"max_delta":99,"mismatch_pixels":12,"total_pixels":480000,"first_mismatch_xy":[40,80],"got_rgba":[1,2,3,4],"want_rgba":[100,2,3,4],"unrendered_overwrites":1,"drawable_deferrals":0,"render_errors":0,"slab_sync_recoveries":0,"integrity_issues":["prim 1 OOB"]}`), plain); !strings.Contains(out, "FAIL") || !strings.Contains(out, "prim 1 OOB") {
-		t.Fatalf("unexpected failing audit-parity human output: %s", out)
-	}
 	if out := formatExplainInputHuman(json.RawMessage(`{"events":[]}`), plain, 20); !strings.Contains(out, "no input events recorded") {
 		t.Fatalf("unexpected empty explain-input output: %s", out)
-	}
-	if out := formatExplainPixelHuman(json.RawMessage(`{"x":1,"y":2,"rgba":[0,0,0,0],"hex":"#00000000","primitives":[]}`), plain); !strings.Contains(out, "(none)") {
-		t.Fatalf("unexpected empty explain-pixel output: %s", out)
-	}
-	if out := formatJankBundleHuman(json.RawMessage(`{"threshold_ms":16.6,"frames":[]}`), plain, 20); !strings.Contains(out, "no jank frames recorded") {
-		t.Fatalf("unexpected empty jank-bundle output: %s", out)
 	}
 	if out := formatVaultHuman(json.RawMessage(`["alpha","beta","gamma"]`), plain, 2); !strings.Contains(out, "showing 2 of 3") {
 		t.Fatalf("unexpected sliced vault string-list output: %s", out)
@@ -783,9 +656,6 @@ func TestDevToolsCLIConcurrentRace(t *testing.T) {
 		{"audit", "idle"},
 		{"audit", "parity"},
 		{"input", "log", "2"},
-		{"pixel", "40", "80"},
-		{"xray", "now"},
-		{"jank", "bundle", "1"},
 		{"node", "override", "get"},
 		{"vault", "list"},
 		{"mount", "get"},
@@ -948,12 +818,6 @@ func TestCtlV2SessionsDiagAndDidYouMean(t *testing.T) {
 		}
 	}
 
-	xrayOut := formatCtlResponse(ctl.CmdXray, json.RawMessage(`{"capture_id":7,"viewport":[800,600],"scale":2,"prim_count":20,"batch_count":4,"layer_count":2,"early_z_prims":0,"early_z_skip_reason":"below-coverage-threshold","tile_cache_hits":1,"tile_cache_misses":2,"indirect_skip_reason":"too_few_batches"}`), term.NewStyler(io.Discard, true), ctlFormatOpts{})
-	for _, want := range []string{"early_z=off(below-coverage-threshold)", "tile_cache=1/2", "indirect=off(too_few_batches)"} {
-		if !strings.Contains(xrayOut, want) {
-			t.Fatalf("expected %q in xray output:\n%s", want, xrayOut)
-		}
-	}
 
 	hostFrameOut := formatFramesHuman(json.RawMessage(`[{"Seq":1,"Frame":9,"Total":4000000,"Wake":1,"Draws":3,"Instances":10,"DamageRects":1,"host":{"frame_seq":9,"host_decode_ns":150000,"host_render_app_ns":900000,"host_present_ns":400000,"devtools_contended":true}}]`), term.NewStyler(io.Discard, true), 10)
 	if !strings.Contains(hostFrameOut, "host=") || !strings.Contains(hostFrameOut, "+dt") || strings.Contains(hostFrameOut, "host=q:") {
@@ -965,8 +829,4 @@ func TestCtlV2SessionsDiagAndDidYouMean(t *testing.T) {
 		t.Fatalf("expected host=q: queue wait tag when host_queue_wait_ns >= 500us:\n%s", queuedFrameOut)
 	}
 
-	jankBundleOut := formatCtlResponse(ctl.CmdJank, json.RawMessage(`{"threshold_ms":8.33,"frames":[{"seq":10,"frame":10,"total_ns":8900000,"build_ns":400000,"layout_ns":100000,"commit_ns":150000,"compile_ns":10000,"render_ns":8200000,"prim_count":100,"batch_count":10,"host":{"frame_seq":10,"host_queue_wait_ns":8200000,"host_decode_ns":4000,"host_render_app_ns":115000,"host_present_ns":13000}}]}`), term.NewStyler(io.Discard, true), ctlFormatOpts{})
-	if !strings.Contains(jankBundleOut, "host=q:") {
-		t.Fatalf("expected host=q: queue wait tag in jank bundle output:\n%s", jankBundleOut)
-	}
 }

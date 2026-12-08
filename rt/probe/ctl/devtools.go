@@ -9,12 +9,10 @@ const (
 	CmdAudit        = "audit"
 	CmdInput        = "input"
 	CmdNode         = "node"
-	CmdPixel        = "pixel"
 	CmdXray         = "xray"
 	CmdJank         = "jank"
 	CmdVault        = "vault"
 	CmdMount        = "mount"
-	CmdL1           = "l1"
 	CmdTasks        = "tasks"
 	CmdCallsites    = "callsites"
 	CmdWarnings     = "warnings"
@@ -53,7 +51,6 @@ type Capabilities struct {
 	FrameCapture  bool     `json:"frame_capture"`
 	ExplainPixel  bool     `json:"explain_pixel"`
 	StateVault    bool     `json:"state_vault"`
-	L1State       bool     `json:"l1_state,omitempty"`
 	Screenshot    bool     `json:"screenshot,omitempty"`
 	Chain         bool     `json:"chain,omitempty"`
 	Rules         bool     `json:"rules,omitempty"`
@@ -123,7 +120,6 @@ type IdleBlocker struct {
 // AuditIdleResult is returned by CmdAudit idle.
 type AuditIdleResult struct {
 	Idle          bool          `json:"idle"`
-	ActiveMotions int           `json:"active_motions"`
 	PendingScopes int           `json:"pending_scopes"`
 	ActiveTasks   int           `json:"active_tasks,omitempty"`
 	ActiveTimers  int           `json:"active_timers,omitempty"`
@@ -281,79 +277,6 @@ type NodeOverrideResult struct {
 	GoSnippet string              `json:"go_snippet,omitempty"`
 }
 
-// PixelPrimHit describes one L0 primitive covering a queried viewport pixel.
-type PixelPrimHit struct {
-	Index    int     `json:"index"`
-	Kind     string  `json:"kind"`
-	LayerID  uint32  `json:"layer_id"`
-	Bounds   Rect    `json:"bounds"`
-	Opacity  float32 `json:"opacity"`
-	EarlyZ   bool    `json:"early_z,omitempty"`
-	Clipped  bool    `json:"clipped,omitempty"`
-	ColorHex string  `json:"color_hex,omitempty"`
-}
-
-// ExplainPixelResult is returned by CmdExplainPixel.
-type ExplainPixelResult struct {
-	X           int            `json:"x"`
-	Y           int            `json:"y"`
-	RGBA        [4]uint8       `json:"rgba"`
-	Hex         string         `json:"hex"`
-	Primitives  []PixelPrimHit `json:"primitives"`
-	L2HitIDs    []uint64       `json:"l2_hit_ids,omitempty"`
-	L2TopTestID string         `json:"l2_top_test_id,omitempty"`
-	L2TopLabel  string         `json:"l2_top_label,omitempty"`
-}
-
-// LayerSummary describes one scene layer inside a captured L0 FramePlan.
-type LayerSummary struct {
-	ID        uint32  `json:"id"`
-	Parent    uint32  `json:"parent"`
-	Opacity   float32 `json:"opacity"`
-	Clip      string  `json:"clip,omitempty"`
-	PrimCount int     `json:"prim_count"`
-	Visible   bool    `json:"visible"`
-}
-
-// BatchSummary describes one GPU draw batch and why batching split before it.
-type BatchSummary struct {
-	Index       int    `json:"index"`
-	Kind        string `json:"kind"`
-	LayerID     uint32 `json:"layer_id"`
-	PrimCount   int    `json:"prim_count"`
-	BreakReason string `json:"break_reason,omitempty"`
-}
-
-// FrameCaptureSummary is returned by CmdFrameCapture.
-type FrameCaptureSummary struct {
-	CaptureID          uint64         `json:"capture_id"`
-	TimestampNS        int64          `json:"ts_ns"`
-	Viewport           [2]int         `json:"viewport"`
-	Scale              float32        `json:"scale"`
-	PrimCount          int            `json:"prim_count"`
-	BatchCount         int            `json:"batch_count"`
-	LayerCount         int            `json:"layer_count"`
-	EarlyZPrims        int            `json:"early_z_prims"`
-	EarlyZActive       bool           `json:"early_z_active,omitempty"`
-	EarlyZSkipReason   string         `json:"early_z_skip_reason,omitempty"`
-	TileCacheHits      uint32         `json:"tile_cache_hits,omitempty"`
-	TileCacheMisses    uint32         `json:"tile_cache_misses,omitempty"`
-	IndirectActive     bool           `json:"indirect_active,omitempty"`
-	IndirectGroups     int            `json:"indirect_groups,omitempty"`
-	IndirectSkipReason string         `json:"indirect_skip_reason,omitempty"`
-	DamageRects        []Rect         `json:"damage_rects,omitempty"`
-	Layers             []LayerSummary `json:"layers,omitempty"`
-	Batches            []BatchSummary `json:"batches,omitempty"`
-}
-
-// FrameCaptureDump exports detailed primitive, layer, batch, and damage state for one L0 capture.
-type FrameCaptureDump struct {
-	Summary     FrameCaptureSummary `json:"summary"`
-	Primitives  []PixelPrimHit      `json:"primitives"`
-	Layers      []LayerSummary      `json:"layers,omitempty"`
-	Batches     []BatchSummary      `json:"batches,omitempty"`
-	DamageRects []Rect              `json:"damage_rects,omitempty"`
-}
 
 // HostFrameTiming breaks down Process A compositor, decode, overlay, present, and DevTools timings.
 type HostFrameTiming struct {
@@ -379,7 +302,6 @@ type JankFrameEntry struct {
 	AnimateNS     int64     `json:"animate_ns,omitempty"`
 	BuildNS       int64     `json:"build_ns"`
 	LayoutNS      int64     `json:"layout_ns"`
-	CommitNS      int64     `json:"commit_ns"`
 	CompileNS     int64     `json:"compile_ns"`
 	RenderNS      int64     `json:"render_ns"`
 	AccessNS      int64     `json:"access_ns,omitempty"`
@@ -389,7 +311,6 @@ type JankFrameEntry struct {
 	RebuiltScopes uint32    `json:"rebuilt_scopes,omitempty"`
 	RootRebuild   bool      `json:"root_rebuild,omitempty"`
 	ResidencyTier string    `json:"residency_tier,omitempty"`
-	ClipTiers     [4]uint16 `json:"clip_tiers,omitempty"`
 	UploadedBytes uint64    `json:"uploaded_bytes,omitempty"`
 	DamageRects   uint32    `json:"damage_rects,omitempty"`
 	BlurPasses    uint32    `json:"blur_passes,omitempty"`
@@ -439,7 +360,6 @@ type L1SurfaceInfo struct {
 	PendingScopeIDs  []uint32      `json:"pending_scope_ids,omitempty"`
 	ActiveTimers     []L1TimerInfo `json:"active_timers,omitempty"`
 	FrameSeq         uint64        `json:"frame_seq"`
-	AsyncPipeline    bool          `json:"async_pipeline,omitempty"`
 }
 
 // L1PacerInfo reports per-surface frame pacer metrics.
@@ -467,39 +387,6 @@ type L1MotionTrack struct {
 	Bouncing bool    `json:"bouncing,omitempty"`
 }
 
-// L1MotionInfo reports L1 motion manager counts, dev virtual clock, and sampled tracks.
-type L1MotionInfo struct {
-	ActiveCount    int             `json:"active_count"`
-	Springs        int             `json:"springs"`
-	Tweens         int             `json:"tweens"`
-	Scrolls        int             `json:"scrolls"`
-	Transitions    int             `json:"transitions"`
-	Steppers       int             `json:"steppers"`
-	PendingSettles int             `json:"pending_settles"`
-	ReducedMotion  bool            `json:"reduced_motion"`
-	Paused         bool            `json:"paused,omitempty"`
-	TimeScale      float64         `json:"time_scale,omitempty"`
-	Tracks         []L1MotionTrack `json:"tracks,omitempty"`
-}
-
-// L1BindingsInfo reports live binding populations and pending dirty scopes.
-type L1BindingsInfo struct {
-	Epoch             uint64   `json:"epoch"`
-	Tokens            int      `json:"tokens"`
-	Looks             int      `json:"looks"`
-	ActiveLooks       int      `json:"active_looks"`
-	Scalars           int      `json:"scalars"`
-	ActiveScalars     int      `json:"active_scalars"`
-	Exprs             int      `json:"exprs"`
-	ActiveExprs       int      `json:"active_exprs"`
-	Colors            int      `json:"colors"`
-	Brushes           int      `json:"brushes"`
-	Layers            int      `json:"layers"`
-	Links             int      `json:"links"`
-	ActiveLinks       int      `json:"active_links"`
-	PendingScopeCount int      `json:"pending_scope_count"`
-	PendingScopeIDs   []uint32 `json:"pending_scope_ids,omitempty"`
-}
 
 // L1HitInfo reports L1 hit index size, router state, pointer coordinates, and recent inputs.
 type L1HitInfo struct {
@@ -546,97 +433,6 @@ type L1ProbeInfo struct {
 	Attributions []L1ScopeAttribution `json:"attributions,omitempty"`
 }
 
-// L1SceneInfo summarizes the latest compiled L0 FramePlan counts.
-type L1SceneInfo struct {
-	Layers           int    `json:"layers"`
-	Primitives       int    `json:"primitives"`
-	Batches          int    `json:"batches"`
-	EarlyZPrims      int    `json:"early_z_prims"`
-	EarlyZSkipReason string `json:"early_z_skip_reason,omitempty"`
-	TileCacheHits    uint32 `json:"tile_cache_hits,omitempty"`
-	TileCacheMisses  uint32 `json:"tile_cache_misses,omitempty"`
-	DamageRects      int    `json:"damage_rects"`
-	FullDamage       bool   `json:"full_damage"`
-	ExportPasses     int    `json:"export_passes,omitempty"`
-	CustomDraws      int    `json:"custom_draws,omitempty"`
-}
-
-// L1GPUCapsInfo reports GPU IO and custom shader capabilities of the active backend.
-type L1GPUCapsInfo struct {
-	Backend         string `json:"backend"`
-	UnifiedMemory   bool   `json:"unified_memory"`
-	ExternalTexture bool   `json:"external_texture"`
-	ExternalYCbCr   bool   `json:"external_ycbcr"`
-	SubtreeExport   bool   `json:"subtree_export"`
-	CustomShaders   bool   `json:"custom_shaders"`
-	MaxTextureSize  int    `json:"max_texture_size"`
-}
-
-// L1ExternalTextureInfo describes a registered ExternalTexture slot for GPU interop.
-type L1ExternalTextureInfo struct {
-	ID           uint16 `json:"id"`
-	Gen          uint32 `json:"gen"`
-	HasCur       bool   `json:"has_cur"`
-	Kind         string `json:"kind"`
-	Width        int    `json:"width"`
-	Height       int    `json:"height"`
-	Format       string `json:"format"`
-	ColorSpace   string `json:"color_space,omitempty"`
-	Range        string `json:"range,omitempty"`
-	BackendHint  string `json:"backend_hint,omitempty"`
-	WatcherCount int    `json:"watcher_count,omitempty"`
-	HasSyncFence bool   `json:"has_sync_fence,omitempty"`
-	KeyedMutex   bool   `json:"keyed_mutex,omitempty"`
-}
-
-// L1MaterialInfo describes a registered portable custom shader Material slot.
-type L1MaterialInfo struct {
-	ID              uint16   `json:"id"`
-	Gen             uint32   `json:"gen"`
-	Name            string   `json:"name"`
-	EntryPoint      string   `json:"entry_point"`
-	BlendMode       string   `json:"blend_mode"`
-	ExpectsTextures int      `json:"expects_textures,omitempty"`
-	ReadsBackdrop   bool     `json:"reads_backdrop,omitempty"`
-	Backends        []string `json:"backends,omitempty"`
-}
-
-// L1ExportPassInfo describes one active PassExport subtree-to-texture pass in the FramePlan.
-type L1ExportPassInfo struct {
-	ExportID   uint16 `json:"export_id"`
-	LayerID    uint16 `json:"layer_id"`
-	Width      int    `json:"width"`
-	Height     int    `json:"height"`
-	ExportOnly bool   `json:"export_only,omitempty"`
-}
-
-// L1GPUIOInfo captures bi-directional GPU interop and custom material state for DevTools.
-type L1GPUIOInfo struct {
-	Caps                 L1GPUCapsInfo           `json:"caps"`
-	ExternalTextures     []L1ExternalTextureInfo `json:"external_textures,omitempty"`
-	RetiredTextures      int                     `json:"retired_textures,omitempty"`
-	TotalTextureWatchers int                     `json:"total_texture_watchers,omitempty"`
-	Materials            []L1MaterialInfo        `json:"materials,omitempty"`
-	RetiredMaterials     int                     `json:"retired_materials,omitempty"`
-	ExportPasses         []L1ExportPassInfo      `json:"export_passes,omitempty"`
-	ExternalTexBatches   int                     `json:"external_tex_batches,omitempty"`
-	CustomBatchCount     int                     `json:"custom_batch_count,omitempty"`
-	CustomPrimCount      int                     `json:"custom_prim_count,omitempty"`
-	LayerEffectPasses    int                     `json:"layer_effect_passes,omitempty"`
-}
-
-// L1StateResult is returned by CmdL1State.
-type L1StateResult struct {
-	TimestampNS int64          `json:"ts_ns"`
-	Surface     L1SurfaceInfo  `json:"surface"`
-	Pacer       L1PacerInfo    `json:"pacer"`
-	Motion      L1MotionInfo   `json:"motion"`
-	Bindings    L1BindingsInfo `json:"bindings"`
-	Hit         L1HitInfo      `json:"hit"`
-	Probe       L1ProbeInfo    `json:"probe"`
-	Scene       L1SceneInfo    `json:"scene"`
-	GPUIO       L1GPUIOInfo    `json:"gpu_io,omitempty"`
-}
 
 // AuditParityResult is returned by CmdAuditParity to report FramePlan integrity,
 // host GPU sync health counters, and offscreen cross-backend pixel parity.
@@ -656,7 +452,6 @@ type AuditParityResult struct {
 	UnrenderedOverwrites uint64   `json:"unrendered_overwrites"`
 	DrawableDeferrals    uint64   `json:"drawable_deferrals"`
 	RenderErrors         uint64   `json:"render_errors"`
-	SlabSyncRecoveries   uint64   `json:"slab_sync_recoveries"`
 	IntegrityIssues      []string `json:"integrity_issues,omitempty"`
 	Note                 string   `json:"note,omitempty"`
 }

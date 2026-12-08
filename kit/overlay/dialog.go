@@ -2,7 +2,6 @@ package overlay
 
 import (
 	"github.com/ekesti/etch/kit/focus"
-	"github.com/ekesti/etch/rt/motion"
 	"github.com/ekesti/etch/sys/input"
 	"github.com/ekesti/etch/ui"
 )
@@ -12,7 +11,6 @@ import (
 type DialogParts struct {
 	Backdrop        ui.Handle
 	Panel           ui.Handle
-	Presence        ui.PresenceState
 	Close           func()
 	SetInitialFocus func(*ui.Ref)
 }
@@ -29,7 +27,6 @@ type DialogOpts struct {
 	NoFocusTrap        bool
 	InitialFocus       *ui.Ref
 	ZOrder           int32
-	Transition       motion.TransitionSpec
 	OnDismiss        func(focus.DismissReason)
 }
 
@@ -48,7 +45,6 @@ type dialogSlot struct {
 }
 
 // Dialog renders a centered modal/non-modal dialog overlay with backdrop,
-// focus trapping, Escape/outside dismissal, and ui.Presence transitions.
 func Dialog(
 	c *ui.Ctx,
 	open *ui.State[bool],
@@ -134,104 +130,5 @@ func renderDialog(
 			}
 		}
 
-		ui.Presence(c, isOpen, o.Transition, func(c *ui.Ctx, st ui.PresenceState) {
-			portalDismissOutside := !modal && dismissOutside
-			root := ui.Portal(c, ui.PortalOpts{
-				ZOrder:           o.ZOrder,
-				Modal:            modal,
-				DismissOnOutside: portalDismissOutside,
-				DismissOnEscape:  dismissEscape,
-				FocusTrap:        focusTrap,
-				OnDismiss: func() {
-					dismissWith(focus.DismissOutside)
-				},
-			}).
-				Inset(ui.PadAll(0)).
-				Center().
-				OnKeyDown(func(ev *ui.InputEvent) {
-					if dismissEscape && ev.Key == input.KeyEscape {
-						dismissWith(focus.DismissEscape)
-						ev.StopPropagation()
-					}
-				})
-			if !modal {
-				root = root.PassThrough()
-			}
-
-			root.Body(func() {
-				backdrop := ui.Box(c).
-					Float().
-					Inset(ui.PadAll(0))
-				if modal {
-					if dismissOutside {
-						backdrop = backdrop.Input(ui.Input{
-							OnPointerDown: func(ev *ui.InputEvent) {
-								if ev.Button == 0 {
-									dismissWith(focus.DismissOutside)
-									ev.StopPropagation()
-								}
-							},
-						})
-					}
-				} else {
-					backdrop = backdrop.PassThrough()
-				}
-
-				panel := ui.Box(c).
-					Ref(panelRef).
-					Opaque().
-					Focusable().
-					TabIndex(-1).
-					Access(ui.Access{
-						Role:        role,
-						Label:       o.Label,
-						Description: o.Description,
-						TestID:      o.TestID,
-					}).
-					OnKeyDown(func(ev *ui.InputEvent) {
-						if dismissEscape && ev.Key == input.KeyEscape {
-							dismissWith(focus.DismissEscape)
-							ev.StopPropagation()
-						}
-					})
-
-				if docked {
-					switch side {
-					case SheetLeft:
-						panel = panel.Float().InsetLeft(0).InsetTop(0).InsetBottom(0)
-					case SheetRight:
-						panel = panel.Float().InsetRight(0).InsetTop(0).InsetBottom(0)
-					case SheetTop:
-						panel = panel.Float().InsetTop(0).InsetLeft(0).InsetRight(0)
-					case SheetBottom:
-						panel = panel.Float().InsetBottom(0).InsetLeft(0).InsetRight(0)
-					}
-				}
-
-				initialFocus := o.InitialFocus
-				if render != nil {
-					render(c, DialogParts{
-						Backdrop: backdrop,
-						Panel:    panel,
-						Presence: st,
-						Close:    func() { dismissWith(focus.DismissProgrammatic) },
-						SetInitialFocus: func(r *ui.Ref) {
-							if r != nil {
-								initialFocus = r
-							}
-						},
-					})
-				}
-
-				if (modal || focusTrap || initialFocus != nil) && isOpen && !st.Exiting && !slot.wasOpen {
-					slot.wasOpen = true
-					if initialFocus != nil {
-						initialFocus.Focus()
-					} else {
-						panelRef.Focus()
-					}
-				}
-			})
-		})
 	})
 }

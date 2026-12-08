@@ -7,10 +7,8 @@ import (
 	"slices"
 	"time"
 
-	"github.com/ekesti/etch/gfx/scene"
 	"github.com/ekesti/etch/rt/engine"
 	"github.com/ekesti/etch/rt/hit"
-	"github.com/ekesti/etch/rt/probe"
 	"github.com/ekesti/etch/rt/probe/ctl"
 )
 
@@ -88,8 +86,6 @@ func (v *View) devScopeLabelLocked(scID ScopeID) (label, callsite string) {
 				label = tid
 			} else if lbl != "" {
 				label = lbl
-			} else if v.nodes.at(int(ch)).coldText != 0 && int(v.nodes.at(int(ch)).coldText) < v.coldTexts.len() && v.coldTexts.at(int(v.nodes.at(int(ch)).coldText)).str != "" {
-				s := v.coldTexts.at(int(v.nodes.at(int(ch)).coldText)).str
 				if len(s) > 24 {
 					s = s[:24]
 				}
@@ -162,128 +158,6 @@ func (v *View) buildDevNodeInfoWithTasks(id NodeID, taskCounts map[NodeID]int) D
 		Bounds:       b,
 		ScreenBounds: sb,
 		VisibleRect:  vis,
-		LayerID:      uint32(n.layer),
-		Portal:       v.isPortalNode(id),
-		ChunkID:      uint32(n.chunk),
-		ScopeID:      uint32(n.scope),
-		Focused:      v.focusedNode == id,
-		Hovered:      slices.Contains(v.hoverChain, id),
-		Pressed:      slices.Contains(v.pressedChain, id),
-		Visible:      v.isNodeVisibleInTree(id) && !n.isCollapsed(),
-		Radius:       v.nodeRadii(n),
-	}
-	switch n.kind {
-	case nodeRow:
-		info.FlexDir = "row"
-		info.MainAlign = devAlignName(n.mainAlign())
-		info.CrossAlign = devAlignName(n.crossAlign())
-	case nodeCol:
-		info.FlexDir = "col"
-		info.MainAlign = devAlignName(n.mainAlign())
-		info.CrossAlign = devAlignName(n.crossAlign())
-	case nodeZStack:
-		info.FlexDir = "stack"
-		info.MainAlign = devAlignName(n.mainAlign())
-		info.CrossAlign = devAlignName(n.crossAlign())
-	case nodeWrap, nodeGrid:
-		info.MainAlign = devAlignName(n.mainAlign())
-		info.CrossAlign = devAlignName(n.crossAlign())
-	case nodeBox:
-		if n.align != 0 {
-			info.MainAlign = devAlignName(n.mainAlign())
-			info.CrossAlign = devAlignName(n.crossAlign())
-		}
-	}
-	if n.coldLayout != 0 && int(n.coldLayout) < v.coldLayouts.len() {
-		cl := v.coldLayouts.at(int(n.coldLayout))
-		info.Pad = [4]float32{cl.pad.Top, cl.pad.Right, cl.pad.Bottom, cl.pad.Left}
-		if n.kind == nodeRow {
-			info.Gap = cl.gap[0]
-		} else if n.kind == nodeCol {
-			info.Gap = cl.gap[1]
-		} else if cl.gap[0] != 0 {
-			info.Gap = cl.gap[0]
-		} else {
-			info.Gap = cl.gap[1]
-		}
-		if n.layoutFlags&layoutFlagScroll != 0 && cl.scrollIdx != 0 && int(cl.scrollIdx) < len(v.coldScrolls) {
-			if v.surf != nil {
-				info.ScrollX, info.ScrollY = v.nodeScrollOffset(id)
-			}
-			cs := &v.coldScrolls[cl.scrollIdx]
-			info.ScrollLayerID = uint32(cs.contentLayer)
-			info.ContentW = cs.contentW
-			info.ContentH = cs.contentH
-		}
-	}
-	if n.coldLayer != 0 && int(n.coldLayer) < v.coldLayers.len() {
-		clay := v.coldLayers.at(int(n.coldLayer))
-		switch clay.clip {
-		case ClipRect:
-			info.Clip = "rect"
-		case ClipRounded:
-			info.Clip = "rounded"
-			if n.coldPaint != 0 && int(n.coldPaint) < v.coldPaints.len() && v.coldPaints.at(int(n.coldPaint)).cornerStyle() == CornerContinuous {
-				info.Clip = "squircle"
-			}
-		}
-		op := clay.opacity
-		if clay.op.handle != 0 && n.layer != 0 && v.surf != nil && v.surf.Scene() != nil {
-			if desc, ok := v.surf.Scene().Layers().Get(n.layer); ok {
-				op = desc.Opacity
-			}
-		}
-		if op < 1 {
-			info.Opacity = op
-		}
-	}
-	if n.flags&nodeFlagHasBg != 0 {
-		var premul [4]float32
-		gotLive := false
-		if n.coldPaint != 0 && int(n.coldPaint) < v.coldPaints.len() {
-			bgRes := v.coldPaints.at(int(n.coldPaint)).bgRes
-			if bgRes != 0 && int(bgRes) < len(v.colorBinds) {
-				if param := v.colorBinds[bgRes].param; param != 0 && v.surf != nil && v.surf.Scene() != nil {
-					if entry, ok := v.surf.Scene().Params().Get(param); ok {
-						premul = entry.Color
-						gotLive = true
-					}
-				}
-			}
-		}
-		if !gotLive {
-			premul = unpackRGBA8Premul(n.bgRGBA)
-		}
-		info.BgHex = formatPremulHexRGBA(premul)
-	}
-	for ch := n.firstChild; ch != 0; ch = v.nodes.at(int(ch)).nextSibling {
-		if int(ch) < v.nodes.len() && v.nodes.at(int(ch)).isAlive() {
-			info.ChildCount++
-		}
-	}
-	if v.dev != nil && v.dev.scopeRebuilds != nil {
-		sc := n.scope
-		if n.ownedScope != 0 {
-			sc = n.ownedScope
-		}
-		info.RebuildCount = v.dev.scopeRebuilds[sc]
-	}
-	if n.coldText != 0 && int(n.coldText) < v.coldTexts.len() {
-		ct := v.coldTexts.at(int(n.coldText))
-		if ex := v.coldTextExtraOf(ct); ex != nil && ex.st != nil {
-			info.Text = ex.st.Peek()
-		} else {
-			info.Text = ct.str
-		}
-	}
-	if in := v.nodeInteractIf(id); in != nil && in.accessIdx != 0 && int(in.accessIdx) < len(v.accessNodes) {
-		acc := &v.accessNodes[in.accessIdx].access
-		if acc.Role != 0 {
-			info.Role = fmt.Sprintf("role(%d)", acc.Role)
-		}
-		info.TestID = acc.TestID
-		info.Label = acc.Label
-	}
 	if len(taskCounts) > 0 {
 		info.ActiveTasks = taskCounts[id]
 	}
@@ -526,23 +400,6 @@ func (dv DevView) Pick(x, y float32) []DevNodeInfo {
 	var hits []DevNodeInfo
 	seen := make(map[NodeID]bool, 8)
 	if v.surf != nil && v.surf.Hit() != nil {
-		var planPtr *scene.FramePlan
-		if sc := v.surf.Scene(); sc != nil {
-			planPtr = sc.LastPlan()
-		}
-		var regions []hit.Region
-		hitRegions := v.surf.Hit().HitTestAll(regions, planPtr, v.surf.DIPViewport(), x, y)
-		for _, hr := range hitRegions {
-			nid := NodeID(hr.NodeID)
-			if nid == 0 || seen[nid] {
-				continue
-			}
-			if nd, ok := byID[hr.NodeID]; ok && nd.Visible {
-				hits = append(hits, nd)
-				seen[nid] = true
-			}
-		}
-	}
 
 	for i := len(all) - 1; i >= 0; i-- {
 		nd := all[i]
@@ -615,20 +472,6 @@ func (dv DevView) Highlight(id NodeID) {
 		return
 	}
 	v.dev.highlightID = id
-	mode := probe.Default().Overlay()
-	v.syncDevDebugOverlay(mode == probe.OverlayLayout || mode == probe.OverlayAll)
-}
-
-// ClearHighlight clears any dev highlight rectangle set via Highlight or Pick.
-func (dv DevView) ClearHighlight() {
-	v := dv.v
-	if v == nil || v.detached.Load() || v.surf == nil || v.dev == nil {
-		return
-	}
-	v.dev.highlightID = 0
-	mode := probe.Default().Overlay()
-	v.syncDevDebugOverlay(mode == probe.OverlayLayout || mode == probe.OverlayAll)
-}
 
 func (v *View) syncDevDebugOverlay(includeLayout bool) {
 	if v == nil || v.surf == nil {

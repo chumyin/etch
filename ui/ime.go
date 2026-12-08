@@ -2,7 +2,6 @@ package ui
 
 import (
 	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/rt/binding"
 	"github.com/ekesti/etch/sys/input"
 	"unicode/utf16"
 )
@@ -109,10 +108,8 @@ func (v *View) setNodeTextInput(id NodeID, opts TextInputOpts) {
 		if !in.focus.Disabled {
 			in.focusable = true
 		}
-		v.markDeferBlockerSubtree(id)
 	}
 	if v.focusedNode == id && in.hasTextInput {
-		v.setNodeInteractiveFlag(id, binding.LookFocused, true)
 	}
 }
 

@@ -6,7 +6,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ekesti/etch/rt/probe"
 	"github.com/ekesti/etch/rt/probe/ctl"
 	"github.com/ekesti/etch/ui"
 	"github.com/ekesti/etch/ui/uitest"
@@ -15,7 +14,6 @@ import (
 func TestTaskDevXRayTelemetryLifecycleAndCtlCommand(t *testing.T) {
 	t.Setenv("ETCH_DEV", "1")
 	t.Setenv("ETCH_DEV_CTL", "127.0.0.1:0")
-	srv, err := ctl.StartEnv(probe.Default())
 	if err != nil {
 		t.Fatalf("ctl.StartEnv: %v", err)
 	}

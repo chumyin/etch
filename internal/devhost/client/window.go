@@ -5,7 +5,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/ekesti/etch/gfx/gpu"
 	"github.com/ekesti/etch/internal/devhost/proto"
 	"github.com/ekesti/etch/internal/os/driver"
 	"github.com/ekesti/etch/sys/transfer"
@@ -430,10 +429,6 @@ func (w *remoteWindow) CancelDataDrag() {
 	w.sendSurfOp(proto.SurfaceOp{Kind: proto.SurfOpCancelDataDrag})
 }
 
-// OpenRenderer implements driver.RendererProvider.
-func (w *remoteWindow) OpenRenderer(string) (gpu.Renderer, error) {
-	return newRemoteRenderer(w), nil
-}
 
 // --- Event dispatch (on Process B main goroutine) ---
 

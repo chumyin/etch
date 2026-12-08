@@ -34,7 +34,6 @@ const (
 	MaskPhases                       // 9-phase timing breakdown
 	MaskJank                         // sticky [32] outlier ring
 	MaskAttribution                  // wake/dirty histograms + ScopeAttribution ring
-	MaskGPU                          // ClipTier counts + PurgeableBytes + ResidencyTier
 	MaskMemory                       // lock-free atlas/image/scene counts + MemSample ring
 	MaskInput                        // [128] pointer/key/focus/hit-test ring
 	MaskSpans                        // [128] TagStats + [256] SpanRecord custom spans
@@ -91,7 +90,6 @@ const (
 	PhaseAnimate
 	PhaseBuild
 	PhaseLayout
-	PhaseCommit
 	PhaseCompile
 	PhaseGPUEncode
 	PhaseGPUPresent
@@ -109,8 +107,6 @@ func (p Phase) String() string {
 		return "build"
 	case PhaseLayout:
 		return "layout"
-	case PhaseCommit:
-		return "commit"
 	case PhaseCompile:
 		return "compile"
 	case PhaseGPUEncode:
@@ -176,7 +172,6 @@ type OverlayMode uint8
 const (
 	OverlayOff OverlayMode = iota
 	OverlayDamage
-	OverlayClipTiers
 	OverlayRebuildHotspots
 	OverlayLayout
 	OverlayHits
@@ -190,8 +185,6 @@ func ParseOverlayMode(v string) OverlayMode {
 		return OverlayOff
 	case "damage":
 		return OverlayDamage
-	case "clips", "clip", "cliptiers":
-		return OverlayClipTiers
 	case "rebuilds", "rebuild", "hotspots":
 		return OverlayRebuildHotspots
 	case "layout", "boxes", "box":
@@ -232,14 +225,10 @@ type FrameRecord struct {
 	Skipped         bool
 	Draws           uint32
 	Instances       uint32
-	ClipTiers       [4]uint16 // [Scissor, RoundedSDF, Stencil, A8Mask]
 	UploadedBytes   uint64
 	DamageRects     uint32
 	BlurPasses      uint32
 	FullDamage      bool
-	AtlasMaskBytes  uint64
-	AtlasShapeBytes uint64
-	AtlasColorBytes    uint64
 	ImageCacheBytes    uint64
 	PurgeableBytes     uint64
 	GCCycles           uint32 `json:"gc_cycles,omitempty"`
@@ -248,7 +237,6 @@ type FrameRecord struct {
 	TextShapeNS        int64  `json:"text_shape_ns,omitempty"`
 	GlyphsRasterized   uint32 `json:"glyphs_rasterized,omitempty"`
 	LayoutNodesVisited uint32 `json:"layout_nodes_visited,omitempty"`
-	CommitNodesVisited uint32 `json:"commit_nodes_visited,omitempty"`
 	UploadBytesSlab    uint64        `json:"upload_bytes_slab,omitempty"`
 	UploadBytesAtlas   uint64        `json:"upload_bytes_atlas,omitempty"`
 	HostWait           time.Duration `json:"host_wait_ns,omitempty"`
@@ -279,7 +267,6 @@ type Summary struct {
 	PhaseMax       [PhaseCount]time.Duration
 	AvgUploadBytes uint64
 	FullDamageCnt   int
-	ClipTierMax     [4]uint16
 	WakeHist        [WakeCount]uint64
 	DirtyHist       [8]uint64
 	ActiveIntervals int
@@ -986,11 +973,6 @@ func (r *Recorder) Summary() Summary {
 		}
 		if rec.Flags&FrameFlagOverlayActive != 0 {
 			s.OverlayFrames++
-		}
-		for c := range 4 {
-			if rec.ClipTiers[c] > s.ClipTierMax[c] {
-				s.ClipTierMax[c] = rec.ClipTiers[c]
-			}
 		}
 		if rec.Flags&FrameFlagColdResume != 0 {
 			s.ColdResumeCnt++

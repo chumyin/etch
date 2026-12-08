@@ -553,7 +553,7 @@ func TestDocLayoutParagraphStylerAndDelta(t *testing.T) {
 		t.Fatalf("PositionAt round-trip missed quote para start %d: got %+v", rStart5, pos5)
 	}
 
-	// Verify ForEachVisibleParagraph & AppendParagraphPrimitives with ox/oy + ColorSpans.
+	// Verify ForEachVisibleParagraph with visible range queries.
 	var visParas []int
 	dl.ForEachVisibleParagraph(0, 480, func(paraIdx int, paraY, paraH float32) bool {
 		visParas = append(visParas, paraIdx)

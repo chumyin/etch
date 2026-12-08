@@ -8,9 +8,6 @@ package hit
 import (
 	"cmp"
 	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/gfx/scene"
-	"github.com/ekesti/etch/rt/binding"
-	"github.com/ekesti/etch/rt/motion"
 	"github.com/ekesti/etch/sys/input"
 )
 
@@ -44,12 +41,6 @@ const (
 // Region describes one retained interactive hit region bound to a scene LayerID.
 type Region struct {
 	NodeID     uint64
-	Layer      scene.LayerID
-	Look       binding.LookID
-	ScopeID    uint32
-	Owner      uint32
-	ScrollX    motion.TrackID
-	ScrollY    motion.TrackID
 	Bounds     geom.RectF // layer-local DIPs
 	HitSlop    [4]float32 // optional outward hit expansion [top, right, bottom, left] in local DIPs
 	Radii      [4]float32 // optional corner radii [tl, tr, br, bl] in local DIPs
@@ -67,12 +58,6 @@ type Region struct {
 // region slice has zero Go pointers (noscan) and never triggers GC scanning.
 type hitRegionCore struct {
 	NodeID      uint64
-	Layer       scene.LayerID
-	Look        binding.LookID
-	ScopeID     uint32
-	Owner       uint32
-	ScrollX     motion.TrackID
-	ScrollY     motion.TrackID
 	Bounds      geom.RectF // layer-local DIPs
 	HitSlop     [4]float32 // optional outward hit expansion [top, right, bottom, left] in local DIPs
 	Radii       [4]float32 // optional corner radii [tl, tr, br, bl] in local DIPs
@@ -236,85 +221,6 @@ func (x *Index) Len() int { return len(x.regions) }
 // AppendRegionBounds appends visible screen-space DIP bounds of registered
 // hit regions (excluding FlagPassThrough) to dst using plan's resolved layer
 // transforms when available.
-func (x *Index) AppendRegionBounds(dst []geom.RectF, plan *scene.FramePlan) []geom.RectF {
-	if x == nil || len(x.regions) == 0 {
-		return dst
-	}
-	for i := range x.regions {
-		r := &x.regions[i]
-		if r.Flags&FlagPassThrough != 0 {
-			continue
-		}
-		b := r.Bounds
-		if b.W <= 0 || b.H <= 0 {
-			continue
-		}
-		if plan != nil && int(r.Layer) < len(plan.Layers) {
-			lg := &plan.Layers[r.Layer]
-			if !lg.Visible() || lg.Opacity <= 0 {
-				continue
-			}
-			if !lg.IsTransform3D() {
-				b = scene.TransformRect(lg.Transform, b)
-			}
-			if !lg.HasClipChain() && lg.ClipTier() != scene.ClipNone && lg.ClipBounds[2] > 0 && lg.ClipBounds[3] > 0 {
-				x0 := max(b.X, float64(lg.ClipBounds[0]))
-				y0 := max(b.Y, float64(lg.ClipBounds[1]))
-				x1 := min(b.X+b.W, float64(lg.ClipBounds[0])+float64(lg.ClipBounds[2]))
-				y1 := min(b.Y+b.H, float64(lg.ClipBounds[1])+float64(lg.ClipBounds[3]))
-				b = geom.RectF{X: x0, Y: y0, W: x1 - x0, H: y1 - y0}
-			}
-		}
-		if b.W > 0 && b.H > 0 {
-			dst = append(dst, b)
-		}
-	}
-	return dst
-}
-
-// AppendLiveRegionBounds appends visible screen-space DIP bounds of registered
-// hit regions (excluding FlagPassThrough) using sc's live post-flush layer
-// transforms when available, avoiding 1-frame FramePlan scroll lag.
-func (x *Index) AppendLiveRegionBounds(dst []geom.RectF, sc *scene.Scene) []geom.RectF {
-	if x == nil || len(x.regions) == 0 {
-		return dst
-	}
-	var plan *scene.FramePlan
-	if sc != nil {
-		plan = sc.LastPlan()
-	}
-	for i := range x.regions {
-		r := &x.regions[i]
-		if r.Flags&FlagPassThrough != 0 {
-			continue
-		}
-		b := r.Bounds
-		if b.W <= 0 || b.H <= 0 {
-			continue
-		}
-		if sc != nil {
-			tr, vis := sc.ResolveLayerTransform(r.Layer)
-			if !vis {
-				continue
-			}
-			b = scene.TransformRect(tr, b)
-		}
-		if plan != nil && int(r.Layer) < len(plan.Layers) {
-			lg := &plan.Layers[r.Layer]
-			if !lg.HasClipChain() && lg.ClipTier() != scene.ClipNone && lg.ClipBounds[2] > 0 && lg.ClipBounds[3] > 0 {
-				x0 := max(b.X, float64(lg.ClipBounds[0]))
-				y0 := max(b.Y, float64(lg.ClipBounds[1]))
-				x1 := min(b.X+b.W, float64(lg.ClipBounds[0])+float64(lg.ClipBounds[2]))
-				y1 := min(b.Y+b.H, float64(lg.ClipBounds[1])+float64(lg.ClipBounds[3]))
-				b = geom.RectF{X: x0, Y: y0, W: x1 - x0, H: y1 - y0}
-			}
-		}
-		if b.W > 0 && b.H > 0 {
-			dst = append(dst, b)
-		}
-	}
-	return dst
-}
 
 func (x *Index) swapRemoveAt(i int) {
 	last := len(x.regions) - 1
@@ -583,36 +489,3 @@ func (x *Index) SetOrder(nodeID uint64, order uint32) bool {
 	return true
 }
 
-func regionSortKey(r *Region, plan *scene.FramePlan) (k0, k1 int64, k2 uint32) {
-	var rank int64
-	if plan != nil && int(r.Layer) < len(plan.LayerPaintRank) {
-		rank = int64(plan.LayerPaintRank[r.Layer])
-	}
-	if r.Flags&FlagExplicitZ != 0 {
-		return int64(r.ZOrder), rank, r.Order
-	}
-	return rank, int64(r.ZOrder), r.Order
-}
-
-func coreSortKey(r *hitRegionCore, plan *scene.FramePlan) (k0, k1 int64, k2 uint32) {
-	var rank int64
-	if plan != nil && int(r.Layer) < len(plan.LayerPaintRank) {
-		rank = int64(plan.LayerPaintRank[r.Layer])
-	}
-	if r.Flags&FlagExplicitZ != 0 {
-		return int64(r.ZOrder), rank, r.Order
-	}
-	return rank, int64(r.ZOrder), r.Order
-}
-
-func compareCoreKey(a, b *hitRegionCore, plan *scene.FramePlan) int {
-	a0, a1, a2 := coreSortKey(a, plan)
-	b0, b1, b2 := coreSortKey(b, plan)
-	if a0 != b0 {
-		return cmp.Compare(a0, b0)
-	}
-	if a1 != b1 {
-		return cmp.Compare(a1, b1)
-	}
-	return cmp.Compare(a2, b2)
-}

@@ -1,5 +1,4 @@
 // Package nav provides pure headless L3 navigation components (Tabs, Toolbar,
-// Breadcrumb) built strictly on Etch's public L2 (ui), kit/focus, motion, and
 // sys/input APIs with zero style lock-in and full WAI-ARIA accessibility.
 package nav
 
@@ -9,7 +8,6 @@ import (
 
 	"github.com/ekesti/etch"
 	"github.com/ekesti/etch/kit/focus"
-	"github.com/ekesti/etch/rt/motion"
 	"github.com/ekesti/etch/sys/input"
 	"github.com/ekesti/etch/ui"
 )
@@ -34,7 +32,6 @@ type TabsOpts[T any] struct {
 	ItemLabel    func(T) string
 	ItemTestID   func(T) string
 	KeepMounted  bool
-	Transition   motion.TransitionSpec
 	Label        string
 	Description  string
 	TestID       string
@@ -403,11 +400,6 @@ func (a TabsAPI[T]) TabList(
 	})
 }
 
-// Panel renders the tabpanel associated with item. When KeepMounted is false,
-// ui.Presence drives smooth enter/exit transitions and deterministic unmount.
-// When KeepMounted is true, inactive panels remain mounted and collapsed so
-// inner state is preserved without taking layout space or AT visibility.
-func (a TabsAPI[T]) Panel(c *ui.Ctx, item T, body func(c *ui.Ctx, h ui.Handle, st ui.PresenceState)) {
 	idx := indexOfTab(a.items, item)
 	if idx < 0 {
 		return
@@ -435,43 +427,12 @@ func (a TabsAPI[T]) Panel(c *ui.Ctx, item T, body func(c *ui.Ctx, h ui.Handle, s
 				}
 				p.Body(func() {
 					if body != nil {
-						var prog ui.Float
-						if isSelected {
-							prog = ui.ConstFloat(1)
-						}
-						body(c, p, ui.PresenceState{
-							Phase:    ui.PresencePresent,
-							Shown:    isSelected,
-							Progress: prog,
-						})
-					}
 				})
 			})
 		})
 		return
 	}
 
-	ui.Key(c, idx, func() {
-		ui.Presence(c, isSelected, a.opts.Transition, func(c *ui.Ctx, st ui.PresenceState) {
-			panelRef := ui.UseRef(c)
-			p := ui.Col(c).
-				Access(ui.Access{
-					Role:  input.RoleTabPanel,
-					Label: label,
-				})
-			if isSelected {
-				p = p.Ref(panelRef)
-				if idx < len(ctrl.tabHandles) {
-					ctrl.tabHandles[idx].AddControls(panelRef)
-				}
-			}
-			p.Body(func() {
-				if body != nil {
-					body(c, p, st)
-				}
-			})
-		})
-	})
 }
 
 func indexOfTab[T comparable](items []T, target T) int {

@@ -6,7 +6,6 @@ import (
 	"github.com/ekesti/etch/gfx/text"
 	"github.com/ekesti/etch/kit/edit"
 	"github.com/ekesti/etch/kit/focus"
-	"github.com/ekesti/etch/rt/motion"
 	"github.com/ekesti/etch/sys/input"
 	"github.com/ekesti/etch/ui"
 )
@@ -28,7 +27,6 @@ type ComboboxOpts[T any] struct {
 	AutoComplete     input.AccessAutoComplete
 	Anchor           ui.AnchorOpts
 	ZOrder           int32
-	Transition       motion.TransitionSpec
 	Style            text.Style
 	TextColor        ui.Color
 	PlaceholderColor ui.Color
@@ -51,7 +49,6 @@ type ComboboxOpts[T any] struct {
 	OnChange         func(T, bool)
 	OnInputChange    func(string)
 	OnDismiss        func(focus.DismissReason)
-	RenderContainer  func(c *ui.Ctx, h ui.Handle, st ui.PresenceState)
 }
 
 type comboboxController[T comparable] struct {
@@ -455,10 +452,6 @@ func Combobox[T comparable](
 					}
 				}).Ref(inputRef)
 
-			renderOptionsList := func(optCol ui.Handle, st ui.PresenceState) {
-				if o.RenderContainer != nil {
-					o.RenderContainer(c, optCol, st)
-				}
 				optCol.Body(func() {
 					if renderOption == nil {
 						return
@@ -547,46 +540,9 @@ func Combobox[T comparable](
 						States: input.AccessVertical,
 					})
 				inputH.AddControls(listRef)
-				renderOptionsList(optCol, ui.PresenceState{
-					Phase:    ui.PresencePresent,
-					Shown:    true,
-					Progress: ui.ConstFloat(1),
-				})
 				return
 			}
 
-			ui.Presence(c, isOpen, o.Transition, func(c *ui.Ctx, st ui.PresenceState) {
-				p := ui.Portal(c, ui.PortalOpts{
-					ZOrder:           o.ZOrder,
-					DismissOnOutside: true,
-					DismissOnEscape:  true,
-					AnchorRef:        inputRef,
-					Anchor:           anchor,
-					OnDismiss: func() {
-						if ctrl.open.Peek() {
-							ctrl.open.Set(false)
-							if o.OnDismiss != nil {
-								o.OnDismiss(focus.DismissOutside)
-							}
-						}
-					},
-				}).
-					Ref(listRef).
-					BindOpacity(st.Progress).
-					Access(ui.Access{
-						Role:   input.RoleList,
-						Label:  o.Label,
-						States: input.AccessVertical,
-					})
-
-				if !st.Exiting && isOpen {
-					inputH.AddControls(listRef)
-				}
-
-				p.Body(func() {
-					renderOptionsList(ui.Col(c), st)
-				})
-			})
 		})
 	})
 

@@ -5,7 +5,6 @@ import (
 
 	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/gfx/gpu"
-	"github.com/ekesti/etch/gfx/paint"
 	"github.com/ekesti/etch/rt/engine"
 	"github.com/ekesti/etch/sys/input"
 	"github.com/ekesti/etch/ui"
@@ -14,7 +13,6 @@ import (
 // TextureOpts configures a live external GPU or offscreen Texture node.
 type TextureOpts struct {
 	Fit           ui.ImageFit
-	Tint          paint.Color
 	Radius        float32
 	FilterNearest bool
 	Alt           string
@@ -89,8 +87,6 @@ func Texture(c *ui.Ctx, tex gpu.TextureHandle, opts ...TextureOpts) ui.Handle {
 		o = opts[0]
 	}
 	tint := o.Tint
-	if tint == (paint.Color{}) {
-		tint = paint.White
 	}
 	var srcW, srcH float64
 	if c != nil && c.Runtime() != nil && c.Runtime().Textures != nil && tex.Valid() {
@@ -125,7 +121,6 @@ func Texture(c *ui.Ctx, tex gpu.TextureHandle, opts ...TextureOpts) ui.Handle {
 			Label: o.Alt,
 		})
 	}
-	h = h.Draw(func(p *paint.Painter, bounds geom.RectF) {
 		if !tex.Valid() || bounds.W <= 0 || bounds.H <= 0 {
 			return
 		}

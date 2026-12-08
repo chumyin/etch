@@ -3,7 +3,6 @@ package nav
 import (
 	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/kit/focus"
-	"github.com/ekesti/etch/rt/motion"
 	"github.com/ekesti/etch/sys/input"
 	"github.com/ekesti/etch/ui"
 )
@@ -18,7 +17,6 @@ type SegmentedOpts[T any] struct {
 	ItemDisabled func(T) bool
 	ItemLabel    func(T) string
 	ItemTestID   func(T) string
-	Spring       motion.SpringSpec
 	Label        string
 	Description  string
 	TestID       string
@@ -132,13 +130,6 @@ func Segmented[T comparable](
 		o = opts[0]
 	}
 
-	spring := o.Spring
-	if spring.Stiffness <= 0 && spring.Damping <= 0 && spring.Mass <= 0 {
-		spring.Stiffness = 320
-		spring.Damping = 36
-		spring.Mass = 1
-	}
-	dipSpring := spring.ForDIP()
 
 	loop := !o.NoLoop
 	rovingOpts := focus.RovingOpts{
@@ -223,14 +214,6 @@ func Segmented[T comparable](
 			ctrl.hasMeasured = false
 		}
 
-		sp := dipSpring
-		if snap {
-			sp.Instant = true
-		}
-		indX := ui.AnimateFloat(c, targetX, sp)
-		indY := ui.AnimateFloat(c, targetY, sp)
-		indW := ui.AnimateFloat(c, targetW, sp)
-		indH := ui.AnimateFloat(c, targetH, sp)
 
 		if o.Orientation == focus.Vertical {
 			root = ui.Col(c)

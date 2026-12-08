@@ -1,10 +1,6 @@
 package gpu
 
-import (
-	"fmt"
-
-	"github.com/ekesti/etch/gfx/scene"
-)
+import "fmt"
 
 // BackendKind identifies an L0.4 rendering backend implementation.
 type BackendKind uint8
@@ -12,7 +8,6 @@ type BackendKind uint8
 const (
 	BackendSoftware BackendKind = iota
 	BackendMetal
-	BackendD3D11
 	BackendVulkan
 )
 
@@ -22,8 +17,6 @@ func (b BackendKind) String() string {
 		return "software"
 	case BackendMetal:
 		return "metal"
-	case BackendD3D11:
-		return "d3d11"
 	case BackendVulkan:
 		return "vulkan"
 	default:
@@ -36,7 +29,6 @@ type Caps struct {
 	Backend           BackendKind
 	UnifiedMemory     bool
 	PartialDamage     bool
-	SubpixelText      bool
 	MemorylessStencil bool
 	BackdropBlur      bool
 	NativeCompositor  bool
@@ -81,25 +73,3 @@ func UnpackRGBA8(rgba uint32) ColorF {
 	}
 }
 
-// ResolvePrimitiveColor resolves the primary premultiplied RGBA color of p from
-// either InlineColor or params[ParamID].
-func ResolvePrimitiveColor(p scene.Primitive, params []scene.ParamEntry) ColorF {
-	if p.Flags&scene.PrimFlagInlineColor != 0 {
-		return UnpackRGBA8(p.InlineColor)
-	}
-	idx := int(p.ParamID)
-	if idx > 0 && idx < len(params) {
-		return ColorF(params[idx].Color)
-	}
-	return ColorF{}
-}
-
-// ResolveExtraColor resolves the secondary color (e.g. rectangle border color)
-// stored at params[ExtraParamID].
-func ResolveExtraColor(p scene.Primitive, params []scene.ParamEntry) ColorF {
-	idx := int(p.ExtraParamID)
-	if idx > 0 && idx < len(params) {
-		return ColorF(params[idx].Color)
-	}
-	return ColorF{}
-}

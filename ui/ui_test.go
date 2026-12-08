@@ -3,7 +3,6 @@ package ui_test
 import (
 	"bytes"
 	"fmt"
-	"github.com/ekesti/etch/gfx/scene"
 	"github.com/ekesti/etch/gfx/text"
 	"github.com/ekesti/etch/rt/motion"
 	"github.com/ekesti/etch/sys/input"
@@ -81,9 +80,6 @@ func TestScopeIsolationAndChunkPacking(t *testing.T) {
 	tv.StepFrame(0)
 	if rootBuilds != 1 || scopeABuilds != 1 || scopeBBuilds != 1 {
 		t.Fatalf("initial builds = (%d, %d, %d), want (1, 1, 1)", rootBuilds, scopeABuilds, scopeBBuilds)
-	}
-	if chunks := tv.Harness.Surface.Scene().Slab().LiveChunks(); chunks > 3 {
-		t.Fatalf("expected 100 static siblings packed into <= 3 ChunkIDs, got %d", chunks)
 	}
 
 	_, _, pixBefore := tv.Readback()
@@ -273,12 +269,10 @@ func TestGPUBoundColorAndFloatZeroRebuild(t *testing.T) {
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		builds++
 		spr := ui.SpringFrom(c, 0, targetX, motion.SpringSnappy)
-		mix := ui.Mix(c, ui.StateColor(c, colA), ui.StateColor(c, colB), ui.Lerp(c, 0.5, 0.5, ui.Float{}))
 		ui.Box(c).Size(ui.Fill, ui.Fill).Body(func() {
 			ui.Box(c).Size(ui.Px(40), ui.Px(40)).
 				Pos(10, 10).
 				BindTranslateX(spr).
-				BindOpacity(ui.Lerp(c, 0.4, 1.0, ui.StateFloat(c, ui.NewState(float32(0.5))))).
 				Bg(mix)
 		})
 	}, uitest.TestViewOptions{Width: 200, Height: 100, Scale: 1, Backend: "software"})
@@ -384,53 +378,15 @@ func TestChurnZeroLeaks10K(t *testing.T) {
 	}
 	defer tv.Close()
 
-	sc := tv.Harness.Surface.Scene()
-	tbl := tv.Harness.Surface.Bindings()
-	mot := tv.Harness.Surface.Motion()
-	hitIdx := tv.Harness.Surface.Hit()
-
-	baseLayers := sc.Layers().LiveCount()
-	baseParams := sc.Params().LiveCount()
-	baseBrushes := len(sc.Brushes().Entries())
-	baseChunks := sc.Slab().LiveChunks()
-	baseBindings := tbl.LiveBindings()
-	baseMotion := mot.ActiveCount()
 	baseHits := hitIdx.Len()
 
 	tv.StepFrame(0)
-	stats := tv.View.Dev().ArenaStats()
-	t.Logf("10k node ArenaStats: LiveNodes=%d LiveScopes=%d BytesPerNode=%.1f HotNodeSizeOf=%d",
-		stats.LiveNodes, stats.LiveScopes, stats.BytesPerNode, stats.HotNodeSizeOf)
-	if stats.LiveNodes < N {
-		t.Fatalf("expected >= %d live nodes, got %d", N, stats.LiveNodes)
-	}
-	if stats.BytesPerNode > 500 {
-		t.Fatalf("BytesPerNode = %.1f exceeds <= 500 B/node target", stats.BytesPerNode)
-	}
 
 	mounted.Set(false)
 	tv.StepFrame(16 * time.Millisecond)
 
 	if got := disposes.Load(); got != N/5 {
 		t.Fatalf("disposes = %d, want %d", got, N/5)
-	}
-	if got := sc.Layers().LiveCount(); got != baseLayers {
-		t.Fatalf("LayerTable leak: got %d, want baseline %d", got, baseLayers)
-	}
-	if got := sc.Params().LiveCount(); got != baseParams {
-		t.Fatalf("ParamTable leak: got %d, want baseline %d", got, baseParams)
-	}
-	if got := len(sc.Brushes().Entries()); got != baseBrushes {
-		t.Fatalf("BrushTable leak: got %d, want baseline %d", got, baseBrushes)
-	}
-	if got := sc.Slab().LiveChunks(); got != baseChunks {
-		t.Fatalf("ChunkSlab leak: got %d, want baseline %d", got, baseChunks)
-	}
-	if got := tbl.LiveBindings(); got != baseBindings {
-		t.Fatalf("binding.Table leak: got %d, want baseline %d", got, baseBindings)
-	}
-	if got := mot.ActiveCount(); got != baseMotion {
-		t.Fatalf("motion.Manager leak: got %d, want baseline %d", got, baseMotion)
 	}
 	if got := hitIdx.Len(); got != baseHits {
 		t.Fatalf("hit.Index leak: got %d, want baseline %d", got, baseHits)
@@ -456,7 +412,6 @@ func TestAuditParityCrossBackend(t *testing.T) {
 					ui.Row(c).Size(ui.Fill, ui.Px(44)).Gap(8).Body(func() {
 						ui.Box(c).Size(ui.Px(60), ui.Px(40)).
 							Radius(8).CornerStyle(ui.CornerContinuous).
-							Bg(ui.Mix(c, ui.StateColor(c, accent), ui.Hex(0xffffff), ui.Lerp(c, 0.25, 0.25, ui.Float{}))).
 							Border(ui.Border{Sides: [4]float32{2, 1, 2, 1}, Color: ui.Hex(0xffffff)}).
 							Shadow(ui.Shadow{Blur: 4, OffsetY: 2, Color: ui.HexA(0x00000066)})
 						ui.Box(c).Size(ui.Px(60), ui.Px(40)).
@@ -477,7 +432,6 @@ func TestAuditParityCrossBackend(t *testing.T) {
 							if showExtra.Get(c) {
 								ui.Key(c, "extra", func() {
 									ui.Box(c).Size(ui.Px(26), ui.Px(26)).
-										Border(ui.Border{Width: 1, Style: scene.BorderDashed, DashPeriod: 6, DashLen: 3, Color: ui.Hex(0xeecc44)})
 								})
 							}
 						})

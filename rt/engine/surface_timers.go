@@ -4,7 +4,6 @@ import (
 	"slices"
 	"time"
 
-	"github.com/ekesti/etch/rt/probe/ctl"
 )
 
 // TimerID uniquely identifies a scheduled deadline callback registered on a Surface.
@@ -102,33 +101,6 @@ func (s *Surface) ActiveTimerCount() int {
 	return n
 }
 
-// SnapshotTimers returns a non-destructive snapshot of currently armed timers on s.
-func (s *Surface) SnapshotTimers() []ctl.L1TimerInfo {
-	if s == nil {
-		return nil
-	}
-	now := s.nowFn()
-	s.timerMu.Lock()
-	if len(s.timers.list) == 0 {
-		s.timerMu.Unlock()
-		return nil
-	}
-	out := make([]ctl.L1TimerInfo, len(s.timers.list))
-	for i, t := range s.timers.list {
-		var repMS float64
-		if t.repeat > 0 {
-			repMS = float64(t.repeat) / float64(time.Millisecond)
-		}
-		out[i] = ctl.L1TimerInfo{
-			ID:         uint64(t.id),
-			Name:       t.name,
-			RepeatMS:   repMS,
-			NextFireMS: float64(t.deadline-now) / float64(time.Millisecond),
-		}
-	}
-	s.timerMu.Unlock()
-	return out
-}
 
 type dueTimer struct {
 	name string

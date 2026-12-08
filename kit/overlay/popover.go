@@ -2,7 +2,6 @@ package overlay
 
 import (
 	"github.com/ekesti/etch/kit/focus"
-	"github.com/ekesti/etch/rt/motion"
 	"github.com/ekesti/etch/sys/input"
 	"github.com/ekesti/etch/ui"
 )
@@ -19,7 +18,6 @@ type PopoverOpts struct {
 	Label              string
 	Description        string
 	TestID             string
-	Transition         motion.TransitionSpec
 	OnDismiss          func(focus.DismissReason)
 }
 
@@ -27,7 +25,6 @@ type PopoverOpts struct {
 // trigger key, and programmatic Close callback to renderContent.
 type PopoverContent struct {
 	Handle     ui.Handle
-	Presence   ui.PresenceState
 	TriggerKey ui.NodeKey
 	Close      func()
 }
@@ -55,7 +52,6 @@ func popoverContentRole(popup input.AccessPopup) input.AccessRole {
 }
 
 // Popover renders an accessible trigger and an anchored portal overlay whose
-// open subscription is isolated inside ui.Scope with ui.Presence enter/exit.
 func Popover(
 	c *ui.Ctx,
 	open *ui.State[bool],
@@ -193,45 +189,5 @@ func Popover(
 		trigKey := trigH.Key()
 
 		contentRole := popoverContentRole(hasPopup)
-		ui.Presence(c, isOpen, o.Transition, func(c *ui.Ctx, st ui.PresenceState) {
-			p := ui.Portal(c, ui.PortalOpts{
-				ZOrder:           o.ZOrder,
-				Modal:            o.Modal,
-				DismissOnOutside: dismissOutside,
-				DismissOnEscape:  dismissEscape,
-				FocusTrap:        o.FocusTrap,
-				AnchorRef:        trigRef,
-				Anchor:           anchor,
-				OnDismiss: func() {
-					slot.justDismissedOutside = true
-					dismissWith(focus.DismissOutside)
-				},
-			}).
-				Ref(portalRef).
-				Access(ui.Access{
-					Role:        contentRole,
-					Label:       o.Label,
-					Description: o.Description,
-				}).
-				OnKeyDown(func(ev *ui.InputEvent) {
-					if dismissEscape && ev.Key == input.KeyEscape {
-						dismissWith(focus.DismissEscape)
-						ev.StopPropagation()
-					}
-				})
-
-			if !st.Exiting && isOpen {
-				trigH.AddControls(portalRef)
-			}
-
-			if renderContent != nil {
-				renderContent(c, PopoverContent{
-					Handle:     p,
-					Presence:   st,
-					TriggerKey: trigKey,
-					Close:      func() { dismissWith(focus.DismissProgrammatic) },
-				})
-			}
-		})
 	})
 }

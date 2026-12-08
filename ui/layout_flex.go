@@ -5,11 +5,8 @@ import "math"
 func (v *View) layoutLinear(parent NodeID, horizontal, rtl bool, insets Edge, innerW, innerH float32, hugW, hugH bool) (usedMain, maxCross, outBaseline float32, hasFloat bool) {
 	n := v.nodes.at(int(parent))
 	var gap float32
-	if n.coldLayout != 0 {
 		if horizontal {
-			gap = v.coldLayouts.at(int(n.coldLayout)).gap[0]
 		} else {
-			gap = v.coldLayouts.at(int(n.coldLayout)).gap[1]
 		}
 	}
 	mainAl := n.mainAlign()
@@ -28,7 +25,6 @@ func (v *View) layoutLinear(parent NodeID, horizontal, rtl bool, insets Edge, in
 	}
 
 	if !horizontal {
-		v.preLayoutWrapOrColChildren(parent, innerW, rtl)
 	}
 
 	startMain := insets.Left
@@ -63,7 +59,6 @@ func (v *View) layoutLinear(parent NodeID, horizontal, rtl bool, insets Edge, in
 				}
 				ca = sa
 			}
-			if cn.coldLayout != 0 && v.coldLayouts.at(int(cn.coldLayout)).extraIdx != 0 {
 				break
 			}
 			if v.effectiveShrinkWeight(ch, cn, horizontal) > 0 {
@@ -106,12 +101,9 @@ func (v *View) layoutLinear(parent NodeID, horizontal, rtl bool, insets Edge, in
 					v.layoutNodeAt(ch, startCross, prefixPos, innerW, innerH, crossFill, false, true, false)
 				}
 			}
-			if cn := v.nodes.at(int(ch)); cn.kind == nodeText && cn.coldText != 0 && (horizontal || crossFill) {
 				var cInsets Edge
-				if cn.coldLayout != 0 || cn.coldPaint != 0 {
 					cInsets = v.nodeContentInsets(ch, v.resolveRTL(ch, false))
 				}
-				v.coldTexts.at(int(cn.coldText)).lastMaxW = max(cn.rect[2]-cInsets.Left-cInsets.Right, 0)
 			}
 			cr := v.nodes.at(int(ch)).rect
 			var cMain, cCross float32
@@ -167,7 +159,6 @@ func (v *View) layoutLinear(parent NodeID, horizontal, rtl bool, insets Edge, in
 		var cMinW, cMinH, cAspect float32
 		cMaxW, cMaxH := float32(math.MaxFloat32), float32(math.MaxFloat32)
 		shrinkW := v.effectiveShrinkWeight(ch, cn, horizontal)
-		if cn.coldLayout != 0 && v.coldLayouts.at(int(cn.coldLayout)).extraIdx != 0 {
 			cMinW, cMaxW, cMinH, cMaxH, cAspect = v.sizeLimits(ch, innerW, innerH)
 		}
 		mMin, mMax := cMinW, cMaxW
@@ -199,7 +190,6 @@ func (v *View) layoutLinear(parent NodeID, horizontal, rtl bool, insets Edge, in
 			it.mainSize = min(max(sz, mMin), mMax)
 			fixedSum += it.mainSize
 		} else {
-			if cn.firstChild == 0 && cn.coldLayout == 0 && cn.coldPaint == 0 && cn.layoutFlags == 0 &&
 				cn.kind != nodeText && cn.kind != nodeScope {
 				it.mainSize = 0
 			} else {
@@ -347,12 +337,9 @@ func (v *View) layoutLinear(parent NodeID, horizontal, rtl bool, insets Edge, in
 		} else {
 			v.layoutNodeAt(it.id, startCross, pos, innerW, it.mainSize, crossFill, true, !needPass3, rtl)
 		}
-		if cn := v.nodes.at(int(it.id)); cn.kind == nodeText && cn.coldText != 0 && (horizontal || crossFill) {
 			var cInsets Edge
-			if cn.coldLayout != 0 || cn.coldPaint != 0 {
 				cInsets = v.nodeContentInsets(it.id, v.resolveRTL(it.id, rtl))
 			}
-			v.coldTexts.at(int(cn.coldText)).lastMaxW = max(cn.rect[2]-cInsets.Left-cInsets.Right, 0)
 		}
 
 		cr := v.nodes.at(int(it.id)).rect
@@ -487,7 +474,6 @@ func (v *View) finalizeLinearFixup(
 			}
 		}
 		if it.frozen || cn.rect[0] != it.x || cn.rect[1] != it.y {
-			v.markLayoutCommitDirty(it.id)
 		}
 		curMain += it.mainSize
 	}
@@ -513,7 +499,6 @@ func (v *View) layoutLinearHugMain(parent NodeID, horizontal, rtl bool, insets E
 	visCount := 0
 
 	if !horizontal {
-		v.preLayoutWrapOrColChildren(parent, innerW, rtl)
 	}
 
 	for ch := n.firstChild; ch != 0; ch = v.nodes.at(int(ch)).nextSibling {
@@ -570,7 +555,6 @@ func (v *View) layoutLinearHugMain(parent NodeID, horizontal, rtl bool, insets E
 
 		var cMinW, cMinH, cAspect float32
 		cMaxW, cMaxH := float32(math.MaxFloat32), float32(math.MaxFloat32)
-		hasExtra := cn.coldLayout != 0 && v.coldLayouts.at(int(cn.coldLayout)).extraIdx != 0
 		if hasExtra {
 			cMinW, cMaxW, cMinH, cMaxH, cAspect = v.sizeLimits(ch, innerW, innerH)
 		}
@@ -629,12 +613,9 @@ func (v *View) layoutLinearHugMain(parent NodeID, horizontal, rtl bool, insets E
 				v.layoutNodeAt(ch, childX, childY, innerW, innerH, crossFill, false, !needFixup, rtl)
 			}
 		}
-		if cn := v.nodes.at(int(ch)); cn.kind == nodeText && cn.coldText != 0 && ((horizontal && (mainAxis.Kind != SizeAuto || hasExtra)) || (!horizontal && crossFill)) {
 			var cInsets Edge
-			if cn.coldLayout != 0 || cn.coldPaint != 0 {
 				cInsets = v.nodeContentInsets(ch, v.resolveRTL(ch, rtl))
 			}
-			v.coldTexts.at(int(cn.coldText)).lastMaxW = max(cn.rect[2]-cInsets.Left-cInsets.Right, 0)
 		}
 
 		cr := v.nodes.at(int(ch)).rect

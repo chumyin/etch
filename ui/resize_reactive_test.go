@@ -108,39 +108,3 @@ func TestScaleReactiveResizeRebuildsSubscribedScope(t *testing.T) {
 	}
 }
 
-func TestLayoutTransitionSnapsOnViewportResize(t *testing.T) {
-	t.Parallel()
-	offset := ui.NewState[float32](0)
-	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
-		off := offset.Get(c)
-		ui.Box(c).Fill().Body(func() {
-			ui.Box(c).TestID("panel").
-				Float().InsetLeft(off).InsetRight(0).InsetTop(0).H(ui.Px(48)).
-				Bg(ui.Hex(0x2563EB)).
-				LayoutTransition(ui.LayoutTransitionOpts{Spring: ui.SpringGentle})
-		})
-	}, uitest.TestViewOptions{Width: 400, Height: 200, Scale: 1, Backend: "software"})
-	if err != nil {
-		t.Fatalf("NewTestView: %v", err)
-	}
-	defer tv.Close()
-	tv.StepFrame(0)
-
-	// Resizing the viewport must snap LayoutTransition nodes without starting a FLIP spring.
-	tv.Resize(280, 160, 1)
-	tv.StepFrame(16 * time.Millisecond)
-	if got := tv.Harness.Surface.Motion().ActiveCount(); got != 0 {
-		t.Fatalf("ActiveCount after viewport resize = %d, want 0", got)
-	}
-	panel := tv.MustFindByTestID(t, "panel")
-	if panel.Bounds.W != 280 {
-		t.Fatalf("panel width after resize = %v, want 280", panel.Bounds.W)
-	}
-
-	// Mutating layout at a steady viewport must still animate via FLIP.
-	offset.Set(40)
-	tv.StepFrame(32 * time.Millisecond)
-	if got := tv.Harness.Surface.Motion().ActiveCount(); got == 0 {
-		t.Fatal("expected active FLIP motion after steady-viewport state change")
-	}
-}

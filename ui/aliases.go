@@ -1,9 +1,6 @@
 package ui
 
 import (
-	"github.com/ekesti/etch/gfx/scene"
-	"github.com/ekesti/etch/gfx/text"
-	"github.com/ekesti/etch/rt/binding"
 	"github.com/ekesti/etch/rt/motion"
 )
 
@@ -13,11 +10,6 @@ type (
 	TextAlign      = text.Align
 	SpringSpec     = motion.SpringSpec
 	TransitionSpec = motion.TransitionSpec
-	BlendMode      = scene.BlendMode
-	BorderStyle    = scene.BorderSubStyle
-	MixSpace       = binding.MixSpace
-	LookSpec       = binding.LookSpec
-	LookChannel    = binding.LookChannel
 )
 
 var (
@@ -32,24 +24,6 @@ var (
 
 	TransitionDefault = motion.DefaultTransitionSpec
 	TransitionInstant = motion.TransitionSpec{Instant: true}
-	DefaultLookSpec   = binding.DefaultLookSpec
-)
-
-const (
-	MixOklab  = binding.MixOklab
-	MixSRGB   = binding.MixSRGB
-	MixLinear = binding.MixLinear
-
-	BlendNormal   = scene.BlendNormal
-	BlendMultiply = scene.BlendMultiply
-	BlendScreen   = scene.BlendScreen
-	BlendOverlay  = scene.BlendOverlay
-
-	BorderSolid  = scene.BorderSolid
-	BorderDashed = scene.BorderDashed
-	BorderDotted = scene.BorderDotted
-	BorderDouble = scene.BorderDouble
-
 	TextAlignStart  = text.Start
 	TextAlignCenter = text.Center
 	TextAlignEnd    = text.End

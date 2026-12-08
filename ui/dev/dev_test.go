@@ -9,7 +9,6 @@ import (
 
 	"github.com/ekesti/etch"
 	"github.com/ekesti/etch/gfx/text"
-	"github.com/ekesti/etch/rt/probe"
 	"github.com/ekesti/etch/rt/probe/ctl"
 	"github.com/ekesti/etch/ui"
 	"github.com/ekesti/etch/ui/dev"
@@ -57,7 +56,6 @@ func TestDevInactiveNoOpAndUseState(t *testing.T) {
 func TestDevTokensAndCtl(t *testing.T) {
 	t.Setenv("ETCH_DEV", "1")
 	t.Setenv("ETCH_DEV_CTL", "127.0.0.1:0")
-	srv, err := ctl.StartEnv(probe.NewRecorderMask(probe.MaskDefault))
 	if err != nil {
 		t.Fatalf("StartEnv failed: %v", err)
 	}

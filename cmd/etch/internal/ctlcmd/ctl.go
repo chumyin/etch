@@ -432,11 +432,6 @@ func buildCtlCommand(sub string, rest []string, opts ctlCLIOpts) (string, error)
 			return "", errors.New("usage: etch ctl capabilities")
 		}
 		return ctl.CmdCapabilities, nil
-	case ctl.CmdL1:
-		if len(rest) > 1 {
-			return "", errors.New("usage: etch ctl l1")
-		}
-		return ctl.CmdL1, nil
 	case ctl.CmdFocus:
 		if len(rest) > 1 {
 			return "", errors.New("usage: etch ctl focus")
@@ -516,31 +511,6 @@ func buildCtlCommand(sub string, rest []string, opts ctlCLIOpts) (string, error)
 			return "", fmt.Errorf("invalid coordinates %q %q (usage: etch ctl pixel <x> <y>)", rest[1], rest[2])
 		}
 		return fmt.Sprintf("%s %s %s", ctl.CmdPixel, rest[1], rest[2]), nil
-	case ctl.CmdXray:
-		if len(rest) == 1 {
-			return ctl.CmdXray, nil
-		}
-		op := strings.ToLower(rest[1])
-		switch op {
-		case "now", "last", "list", "clear", "arm":
-			if len(rest) > 2 {
-				return "", fmt.Errorf("usage: etch ctl xray %s", op)
-			}
-			return ctl.CmdXray + " " + op, nil
-		case "dump":
-			if len(rest) > 3 {
-				return "", errors.New("usage: etch ctl xray dump [capture_id]")
-			}
-			if len(rest) == 3 {
-				if _, err := strconv.ParseUint(rest[2], 10, 64); err != nil {
-					return "", fmt.Errorf("invalid capture_id %q", rest[2])
-				}
-				return ctl.CmdXray + " dump " + rest[2], nil
-			}
-			return ctl.CmdXray + " dump", nil
-		default:
-			return "", fmt.Errorf("unknown xray op %q (usage: etch ctl xray [now|last|list|dump [id]|clear|arm])", rest[1])
-		}
 	case ctl.CmdJank:
 		if len(rest) > 1 && strings.EqualFold(rest[1], "bundle") {
 			if len(rest) > 3 {
@@ -967,7 +937,6 @@ func runCtlDiag(cl *ctl.Client, jsonOut bool, st term.Styler, opts ctlFormatOpts
 
 	query("status", "status", &bundle.Status)
 	query("env", "env get", &bundle.Env)
-	query("l1", ctl.CmdL1, &bundle.L1)
 	query("audit", ctl.CmdAudit+" all", &bundle.Audit)
 	query("jank_bundle", ctl.CmdJank+" bundle --limit 5", &bundle.JankBundle)
 
@@ -983,9 +952,6 @@ func runCtlDiag(cl *ctl.Client, jsonOut bool, st term.Styler, opts ctlFormatOpts
 	}
 	if len(bundle.Env) > 0 {
 		sections = append(sections, formatCtlResponse("env", bundle.Env, st, opts))
-	}
-	if len(bundle.L1) > 0 {
-		sections = append(sections, formatCtlResponse(ctl.CmdL1, bundle.L1, st, opts))
 	}
 	if len(bundle.Audit) > 0 {
 		sections = append(sections, formatCtlResponse(ctl.CmdAudit, bundle.Audit, st, opts))
@@ -1105,8 +1071,6 @@ Flags:
   spans [sinceSeq]                  Dump probe span stats and records (--limit N)
   buckets [sinceSec]                Dump per-second aggregated buckets (--limit N)
   memory [--gc]                     Snapshot atlas/image/GPU/arena/Go heap memory
-  l1                                Inspect live L1 Surface/Pacer/Motion/Bindings/Scene state
-  xray [now|last|list|dump [id]|clear|arm]
   probe <status|mask|overlay|trigger|capture|inputs|reset|release>
   overlay <off|damage|clips|rebuilds|layout|hits|all>
   mask <get|set|add|clear> <spec>   Shorthand for 'probe mask'

@@ -78,7 +78,6 @@ func TestAuditStaticAndReactiveLayerTransforms(t *testing.T) {
 			// 2. Reactive Translate + ScaleXY + Opacity via StateFloat.
 			h := ui.Box(c).Pos(40, 10).Size(ui.Px(10), ui.Px(10)).
 				BindTranslate(ui.StateFloat(c, rx), ui.StateFloat(c, ry)).
-				BindScaleXY(ui.Lerp(c, 1, 1, ui.Float{}), ui.StateFloat(c, sy)).
 				BindOpacity(ui.StateFloat(c, op)).
 				Bg(ui.Hex(0xff0000))
 			if zeroScale.Get(c) {
@@ -351,47 +350,6 @@ func TestAuditNonComparableContextRootAndChildScopes(t *testing.T) {
 	_ = uncomparableSliceKey(nil)
 }
 
-func TestAuditColorCompositionFluentOrderAndBindings(t *testing.T) {
-	t.Parallel()
-	base := ui.NewState(ui.Hex(0xff0000))
-	mix := ui.NewState(ui.Hex(0x0000ff))
-	tSt := ui.NewState(float32(0.5))
-	aSt := ui.NewState(float32(1.0))
-
-	tv := mustTestView(t, 160, 80, uitest.TestViewOptions{}, func(c *ui.Ctx) {
-		ui.Box(c).Fill().Bg(ui.Hex(0x000000)).Body(func() {
-			// .Bg before .Squircle + .Border
-			ui.Box(c).Pos(4, 4).Size(ui.Px(30), ui.Px(30)).
-				Bg(ui.Hex(0x00ff00)).Radius(6).CornerStyle(ui.CornerContinuous).
-				Border(ui.Border{Width: 2, Color: ui.Hex(0xffffff)})
-
-			// StateColor + Opacity(0.5)
-			ui.Box(c).Pos(40, 4).Size(ui.Px(30), ui.Px(30)).
-				Bg(ui.StateColor(c, base)).Opacity(0.5)
-
-			// Nested Mix + Lerp + BindOpacity
-			nested := ui.Mix(c, ui.StateColor(c, base), ui.StateColor(c, mix), ui.Lerp(c, 0, 1, ui.StateFloat(c, tSt)))
-			ui.Box(c).Pos(80, 4).Size(ui.Px(30), ui.Px(30)).
-				Bg(nested).
-				BindOpacity(ui.Lerp(c, 0.2, 1.0, ui.StateFloat(c, aSt)))
-		})
-	})
-	tv.StepFrame(0)
-	if err := tv.AuditParity(2); err != nil {
-		t.Fatalf("initial AuditParity: %v", err)
-	}
-
-	if got := pxAt(tv, 55, 19); got[0] < 100 || got[0] > 160 {
-		t.Fatalf("StateColor + Opacity(0.5) unexpected pixel %v", got)
-	}
-	base.Set(ui.Hex(0x00ff00))
-	tSt.Set(1.0)
-	aSt.Set(0.5)
-	tv.StepFrame(16 * time.Millisecond)
-	if err := tv.AuditParity(2); err != nil {
-		t.Fatalf("mutated color composition AuditParity: %v", err)
-	}
-}
 
 func TestAuditShadowsLayersZOrderAndTextPaint(t *testing.T) {
 	t.Parallel()
@@ -458,22 +416,17 @@ func TestAuditShadowsLayersZOrderAndTextPaint(t *testing.T) {
 	if err := tv.AuditParity(2); err != nil {
 		t.Fatalf("post-unlayer + text growth AuditParity: %v", err)
 	}
-	if sc := tv.Harness.Surface.Scene(); sc.Layers().LiveCount() > 1 {
-		t.Fatalf("expected unlayered container to free its GPU Layer; LiveCount=%d", sc.Layers().LiveCount())
-	}
 }
 
 func TestAuditLayoutBasicStyleFluentAndTestViewHelpers(t *testing.T) {
 	t.Parallel()
 	rm := true
-	hover := ui.Style{}.Bg(ui.Hex(0x223344)).Merge(ui.Style{}.Bg(ui.Hex(0x336699)))
 
 	tv := mustTestView(t, 160, 80, uitest.TestViewOptions{ReducedMotion: &rm}, func(c *ui.Ctx) {
 		// Scope wrapping Fill child inside Col, plus empty Hug container and Center.
 		ui.Col(c).Fill().Center().Bg(ui.Hex(0x111111)).Body(func() {
 			ui.Box(c).Size(ui.Hug, ui.Hug).PadAll(4).Bg(ui.Hex(0x444444))
 			ui.Scope(c, func(c *ui.Ctx) {
-				ui.Box(c).W(ui.Px(40)).H(ui.Pct(0.5)).Radius(6).Bg(ui.Hex(0x336699)).Hover(hover)
 			})
 			// Ensure Spring respects SetReducedMotion via SetEnv/ViewOptions.
 			sp := ui.SpringFrom(c, 0, 20, ui.SpringSnappy)
@@ -486,9 +439,6 @@ func TestAuditLayoutBasicStyleFluentAndTestViewHelpers(t *testing.T) {
 	}
 	tv.SetEnv(input.Env{Dark: true, Preferences: input.Preferences{ReduceMotion: true}}, input.EnvDark|input.EnvPreferences)
 	tv.StepFrame(16 * time.Millisecond)
-	if active := tv.Harness.Surface.Motion().ActiveCount(); active != 0 {
-		t.Fatalf("expected ReducedMotion spring to settle immediately, ActiveCount=%d", active)
-	}
 	_ = math.NaN
 }
 
@@ -520,9 +470,6 @@ func TestClippedOuterShadowTracksTransformAndOpacity(t *testing.T) {
 	tv.StepFrame(0)
 	if err := tv.AuditParity(2); err != nil {
 		t.Fatalf("frame 1 AuditParity: %v", err)
-	}
-	if got := tv.Harness.Surface.Scene().Layers().LiveCount(); got != 3 {
-		t.Fatalf("frame 1: expected 3 live layers (root + transform wrapper + clipLayer), got LiveCount=%d", got)
 	}
 	bgPx := pxAt(tv, 5, 5)
 	if !anyPixelChanged(tv, 24, 62, 56, 72, bgPx) {
@@ -567,9 +514,6 @@ func TestClippedOuterShadowTracksTransformAndOpacity(t *testing.T) {
 	tv.StepFrame(16 * time.Millisecond)
 	if err := tv.AuditParity(2); err != nil {
 		t.Fatalf("frame 4 (clip removed) AuditParity: %v", err)
-	}
-	if got := tv.Harness.Surface.Scene().Layers().LiveCount(); got != 2 {
-		t.Fatalf("frame 4: expected 2 live layers (root + transform layer) after freeing clipLayer, got LiveCount=%d", got)
 	}
 }
 

@@ -96,7 +96,6 @@ const (
 	ExternalHandleDMABuf
 	ExternalHandleVkImage
 	ExternalHandleDXGIShared
-	ExternalHandleD3D11Texture
 	ExternalHandleSoftwareBuffer
 )
 
@@ -114,8 +113,6 @@ func (k ExternalHandleKind) String() string {
 		return "vk_image"
 	case ExternalHandleDXGIShared:
 		return "dxgi_shared"
-	case ExternalHandleD3D11Texture:
-		return "d3d11_texture"
 	case ExternalHandleSoftwareBuffer:
 		return "software_buffer"
 	default:
