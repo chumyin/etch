@@ -64,7 +64,6 @@ var (
 	EaseOutCubic = [4]float32{0.33, 1.0, 0.68, 1.0}
 )
 
-
 func evalTweenCurve(spec TweenSpec, u float64) float32 {
 	if u <= 0 {
 		u = 0

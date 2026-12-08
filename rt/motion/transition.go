@@ -28,7 +28,6 @@ var DefaultTransitionSpec = TransitionSpec{
 	Bezier:   EaseStandard,
 }
 
-
 func evalTransitionCurve(spec TransitionSpec, u float64) float32 {
 	if u <= 0 {
 		return 0

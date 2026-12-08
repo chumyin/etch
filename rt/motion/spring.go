@@ -78,6 +78,11 @@ func resolveSpringSpec(s SpringSpec) SpringSpec {
 	return s
 }
 
+type springSlot struct {
+	value, target, velocity float64
+	spec                    SpringSpec
+	active                  bool
+}
 
 func (s *springSlot) step(dt float64, reducedMotion bool) bool {
 	if reducedMotion {
