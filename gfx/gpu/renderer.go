@@ -58,6 +58,12 @@ type FrameWaiter interface {
 	Ready(wake func()) bool
 }
 
+// MotionHint is an optional interface implemented by renderers that prefetch
+// upcoming swapchain drawables while continuous motion or scrolling is active.
+type MotionHint interface {
+	SetMotionActive(active bool)
+}
+
 // SessionResetter is an optional interface implemented by renderers that can
 // discard session-scoped GPU caches (atlases, cached images, tile caches,
 // slab sync history, and buffer-age history) while keeping the underlying

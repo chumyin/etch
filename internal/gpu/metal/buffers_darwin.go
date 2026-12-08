@@ -116,6 +116,7 @@ type umaSlabRing struct {
 	curveSegs    [maxInFlight]umaBuffer
 	curveBands   [maxInFlight]umaBuffer
 	curveIndices [maxInFlight]umaBuffer
+	zeroBuf      umaBuffer
 
 	slotSynced        [maxInFlight]bool
 	slotFullPrim      [maxInFlight]bool
@@ -174,6 +175,16 @@ func (r *umaSlabRing) destroy() {
 		r.curveBands[i].destroy()
 		r.curveIndices[i].destroy()
 	}
+	r.zeroBuf.destroy()
+}
+
+func (r *umaSlabRing) ensureZeroBuf() id {
+	if r.zeroBuf.buf == 0 && r.mtlDev != 0 {
+		if r.zeroBuf.ensure(r.mtlDev, 256) && r.zeroBuf.ptr != nil {
+			clear(unsafe.Slice((*byte)(r.zeroBuf.ptr), r.zeroBuf.capBytes))
+		}
+	}
+	return r.zeroBuf.buf
 }
 
 func (r *umaSlabRing) invalidateSlot(slot int) {
@@ -316,40 +327,48 @@ func (r *umaSlabRing) syncSlot(slotIdx int, plan *scene.FramePlan) {
 	r.slotFullLayer[slotIdx] = false
 	r.slotLayerCount[slotIdx] = len(plan.Layers)
 
-	clipNeed := uint64(len(plan.Clips)) * clipStrideBytes
-	if r.clips[slotIdx].ensure(r.mtlDev, clipNeed) || r.slotClipsDirty[slotIdx] {
-		if len(plan.Clips) > 0 && r.clips[slotIdx].ptr != nil {
-			dst := unsafe.Slice((*scene.ClipNodeGPU)(r.clips[slotIdx].ptr), len(plan.Clips))
-			copy(dst, plan.Clips)
+	if len(plan.Clips) > 0 {
+		clipNeed := uint64(len(plan.Clips)) * clipStrideBytes
+		if r.clips[slotIdx].ensure(r.mtlDev, clipNeed) || r.slotClipsDirty[slotIdx] {
+			if r.clips[slotIdx].ptr != nil {
+				dst := unsafe.Slice((*scene.ClipNodeGPU)(r.clips[slotIdx].ptr), len(plan.Clips))
+				copy(dst, plan.Clips)
+			}
 		}
+		r.slotClipsDirty[slotIdx] = false
 	}
-	r.slotClipsDirty[slotIdx] = false
 
 	flushParamTable(&r.params[slotIdx], r.mtlDev, plan.Params, paramStrideBytes, r.paramDirty[slotIdx], r.slotFullParam[slotIdx])
 	r.paramDirty[slotIdx] = r.paramDirty[slotIdx][:0]
 	r.slotFullParam[slotIdx] = false
 
-	flushParamTable(&r.brushes[slotIdx], r.mtlDev, plan.Brushes, brushStrideBytes, r.brushDirty[slotIdx], r.slotFullBrush[slotIdx])
-	r.brushDirty[slotIdx] = r.brushDirty[slotIdx][:0]
-	r.slotFullBrush[slotIdx] = false
-
-	stopsNeed := uint64(len(plan.GradientStops)) * stopStrideBytes
-	if r.gradStops[slotIdx].ensure(r.mtlDev, stopsNeed) || r.slotStopsDirty[slotIdx] {
-		if len(plan.GradientStops) > 0 && r.gradStops[slotIdx].ptr != nil {
-			dst := unsafe.Slice((*scene.GradientStopGPU)(r.gradStops[slotIdx].ptr), len(plan.GradientStops))
-			copy(dst, plan.GradientStops)
-		}
+	if len(plan.Brushes) > 0 {
+		flushParamTable(&r.brushes[slotIdx], r.mtlDev, plan.Brushes, brushStrideBytes, r.brushDirty[slotIdx], r.slotFullBrush[slotIdx])
+		r.brushDirty[slotIdx] = r.brushDirty[slotIdx][:0]
+		r.slotFullBrush[slotIdx] = false
 	}
-	r.slotStopsDirty[slotIdx] = false
 
-	x3dNeed := max(uint64(len(plan.Transforms3D))*xform3DStrideBytes, xform3DStrideBytes)
-	if r.xforms3D[slotIdx].ensure(r.mtlDev, x3dNeed) || r.slotXforms3DDirty[slotIdx] {
-		if len(plan.Transforms3D) > 0 && r.xforms3D[slotIdx].ptr != nil {
-			dst := unsafe.Slice((*scene.Transform3DGPU)(r.xforms3D[slotIdx].ptr), len(plan.Transforms3D))
-			copy(dst, plan.Transforms3D)
+	if len(plan.GradientStops) > 0 {
+		stopsNeed := uint64(len(plan.GradientStops)) * stopStrideBytes
+		if r.gradStops[slotIdx].ensure(r.mtlDev, stopsNeed) || r.slotStopsDirty[slotIdx] {
+			if r.gradStops[slotIdx].ptr != nil {
+				dst := unsafe.Slice((*scene.GradientStopGPU)(r.gradStops[slotIdx].ptr), len(plan.GradientStops))
+				copy(dst, plan.GradientStops)
+			}
 		}
+		r.slotStopsDirty[slotIdx] = false
 	}
-	r.slotXforms3DDirty[slotIdx] = false
+
+	if len(plan.Transforms3D) > 0 {
+		x3dNeed := uint64(len(plan.Transforms3D)) * xform3DStrideBytes
+		if r.xforms3D[slotIdx].ensure(r.mtlDev, x3dNeed) || r.slotXforms3DDirty[slotIdx] {
+			if r.xforms3D[slotIdx].ptr != nil {
+				dst := unsafe.Slice((*scene.Transform3DGPU)(r.xforms3D[slotIdx].ptr), len(plan.Transforms3D))
+				copy(dst, plan.Transforms3D)
+			}
+		}
+		r.slotXforms3DDirty[slotIdx] = false
+	}
 
 	if len(plan.CurveShapes) > 0 {
 		if r.curveShapes[slotIdx].ensure(r.mtlDev, uint64(len(plan.CurveShapes))*curveShapeStrideBytes) || r.slotCurvesDirty[slotIdx] {

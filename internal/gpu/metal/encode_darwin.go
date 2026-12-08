@@ -838,7 +838,13 @@ func (r *Renderer) bindFrameBuffers(enc id, slotIdx int, slabs *umaSlabRing) {
 	msg3(enc, selSetFragmentBytesLengthAtIndex, uintptr(unsafe.Pointer(&r.fu)), unsafe.Sizeof(r.fu), 3)
 
 	r.binds.fbufs[0] = uintptr(cBuf)
+	if cBuf == 0 {
+		r.binds.fbufs[0] = uintptr(slabs.ensureZeroBuf())
+	}
 	r.binds.fbufs[1] = uintptr(bBuf)
+	if bBuf == 0 {
+		r.binds.fbufs[1] = uintptr(slabs.ensureZeroBuf())
+	}
 	r.binds.foffs[0], r.binds.foffs[1] = 0, 0
 	nfb := uint64(2)
 	if sBuf != 0 {

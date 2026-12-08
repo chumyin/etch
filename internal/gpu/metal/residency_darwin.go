@@ -10,6 +10,27 @@ import (
 	"github.com/ekesti/etch/internal/os/driver"
 )
 
+func markSpareSlotsVolatile(slabs *umaSlabRing, activeSlot int) uint64 {
+	var purgeableBytes uint64
+	for i := range maxInFlight {
+		if i == activeSlot {
+			continue
+		}
+		purgeableBytes += markBufVolatile(&slabs.prims[i])
+		purgeableBytes += markBufVolatile(&slabs.layers[i])
+		purgeableBytes += markBufVolatile(&slabs.clips[i])
+		purgeableBytes += markBufVolatile(&slabs.params[i])
+		purgeableBytes += markBufVolatile(&slabs.brushes[i])
+		purgeableBytes += markBufVolatile(&slabs.gradStops[i])
+		purgeableBytes += markBufVolatile(&slabs.xforms3D[i])
+		purgeableBytes += markBufVolatile(&slabs.curveShapes[i])
+		purgeableBytes += markBufVolatile(&slabs.curveSegs[i])
+		purgeableBytes += markBufVolatile(&slabs.curveBands[i])
+		purgeableBytes += markBufVolatile(&slabs.curveIndices[i])
+	}
+	return purgeableBytes
+}
+
 // applyResidencyTransitions manages 3-tier MTLPurgeableState transitions across
 // shared slabs, staging buffers, private atlas pages, and cached image textures.
 // Returns the total byte footprint currently marked volatile/reclaimable and
@@ -92,7 +113,7 @@ func applyResidency(
 		return 0, needResync
 
 	case driver.ResidencyTier1A:
-		// Trim oversized staging ring buffers above 4 MiB back to 0 so next frame allocates baseline 1 MiB.
+		// Trim oversized staging ring buffers above 256 KiB and mark spare slots volatile.
 		if store != nil {
 			for i := range store.stageBuf {
 				if store.stageBuf[i].capBytes > maxIdleStagingBytes {
@@ -100,26 +121,12 @@ func applyResidency(
 				}
 			}
 		}
-		return 0, false
+		purgeableBytes += markSpareSlotsVolatile(slabs, activeSlot)
+		return purgeableBytes, false
 
 	case driver.ResidencyTier1B:
 		// Mark spare ring slots and cold (> 60 frames) image textures volatile.
-		for i := range maxInFlight {
-			if i == activeSlot {
-				continue
-			}
-			purgeableBytes += markBufVolatile(&slabs.prims[i])
-			purgeableBytes += markBufVolatile(&slabs.layers[i])
-			purgeableBytes += markBufVolatile(&slabs.clips[i])
-			purgeableBytes += markBufVolatile(&slabs.params[i])
-			purgeableBytes += markBufVolatile(&slabs.brushes[i])
-			purgeableBytes += markBufVolatile(&slabs.gradStops[i])
-			purgeableBytes += markBufVolatile(&slabs.xforms3D[i])
-			purgeableBytes += markBufVolatile(&slabs.curveShapes[i])
-			purgeableBytes += markBufVolatile(&slabs.curveSegs[i])
-			purgeableBytes += markBufVolatile(&slabs.curveBands[i])
-			purgeableBytes += markBufVolatile(&slabs.curveIndices[i])
-		}
+		purgeableBytes += markSpareSlotsVolatile(slabs, activeSlot)
 		if store != nil {
 			for idKey, img := range store.images {
 				if img.tex != 0 && curFrame >= img.lastUsed && curFrame-img.lastUsed >= 60 {

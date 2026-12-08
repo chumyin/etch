@@ -89,6 +89,17 @@ func (d *SurfaceDriver) SetResidency(tier ResidencyTier) {
 	}
 }
 
+// SetMotionActive hints whether continuous animation or gesture motion is
+// expected so the renderer can avoid idle swapchain prefetch work.
+func (d *SurfaceDriver) SetMotionActive(active bool) {
+	if d == nil || d.renderer == nil {
+		return
+	}
+	if mh, ok := d.renderer.(MotionHint); ok {
+		mh.SetMotionActive(active)
+	}
+}
+
 // Frame queries buffer age, compiles sc for viewport at scale, renders, and presents.
 // Transient ErrFrameSkipped stops before Present without triggering recovery.
 // ErrDeviceLost rebuilds the Renderer via factory and retries once cleanly.

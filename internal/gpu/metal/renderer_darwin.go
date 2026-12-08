@@ -94,6 +94,7 @@ type Renderer struct {
 	// Triple-buffered in-flight synchronization + off-main-thread drawable prefetch.
 	inflightCmds [maxInFlight]id
 	fetcher      drawableFetcher
+	motionActive bool
 	frameIdx     uint64
 	frameSeq     atomic.Uint64
 	residency    driver.ResidencyTier
@@ -467,6 +468,11 @@ func (r *Renderer) SetResidency(tier driver.ResidencyTier) {
 	switch tier {
 	case driver.ResidencyTier1A, driver.ResidencyTier1B:
 		blurPurgeBytes = r.markBlurMipsVolatile() + r.markPassRTsVolatile()
+		r.clearPassDescriptorTextures()
+		if !r.isOffscreen {
+			r.clearSeenDrawables()
+			r.needFullFrame = true
+		}
 	case driver.ResidencyHidden, driver.ResidencyLowMemory:
 		r.releaseBlurPyramid()
 		r.releaseAllPassRTs()
@@ -1025,7 +1031,7 @@ func (r *Renderer) Present() error {
 			msg0(cmd, selCommit)
 		}
 		r.inflightCmds[r.curSlot] = cmd
-		if !sync && r.metalLayer != 0 {
+		if !sync && r.metalLayer != 0 && r.motionActive {
 			r.fetcher.start(r.metalLayer)
 		}
 	}
@@ -1034,6 +1040,15 @@ func (r *Renderer) Present() error {
 		r.host.FirstFrame()
 	}
 	return nil
+}
+
+// SetMotionActive hints whether continuous animation or scrolling is active so
+// idle single-frame updates avoid background drawable prefetching.
+func (r *Renderer) SetMotionActive(active bool) {
+	if r == nil {
+		return
+	}
+	r.motionActive = active
 }
 
 // ExportOffscreenTexture exposes the rendered offscreen target (IOSurface when
