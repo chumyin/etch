@@ -18,9 +18,6 @@ func TestGPUStructSizes(t *testing.T) {
 	if got := unsafe.Sizeof(ParamEntry{}); got != 32 {
 		t.Fatalf("sizeof(ParamEntry) = %d, want exact 32", got)
 	}
-	if got := unsafe.Sizeof(Transform3DGPU{}); got != 128 {
-		t.Fatalf("sizeof(Transform3DGPU) = %d, want exact 128", got)
-	}
 }
 
 func TestTransformAndBounds(t *testing.T) {
@@ -63,10 +60,8 @@ func TestLayerAndParamTablesZeroAlloc(t *testing.T) {
 
 	pt.SetColor(pid1, [4]float32{0.5, 0.5, 0.5, 1})
 	pt.SetColor(pid2, [4]float32{0.2, 0.2, 0.2, 1})
-	mask := pt.DirtyMask()
-	w1, b1 := paramBloomBit(pid1)
-	if mask[w1]&b1 == 0 {
-		t.Fatalf("DirtyMask missing bit for pid1")
+	if !pt.IsDirty(pid1) || !pt.IsDirty(pid2) {
+		t.Fatalf("IsDirty missing bits for pid1/pid2")
 	}
 	ranges := pt.DrainDirtyRanges()
 	if len(ranges) != 1 || ranges[0] != (ParamRange{Start: 1, Count: 2}) {
@@ -86,10 +81,8 @@ func TestLayerAndParamTablesZeroAlloc(t *testing.T) {
 	if !pt.Free(pid2) {
 		t.Fatal("ParamTable.Free(pid2) failed")
 	}
-	freeMask := pt.DirtyMask()
-	w2, b2 := paramBloomBit(pid2)
-	if freeMask[w2]&b2 == 0 {
-		t.Fatal("ParamTable.Free did not set DirtyMask bit")
+	if !pt.IsDirty(pid2) {
+		t.Fatal("ParamTable.Free did not mark pid2 dirty")
 	}
 	freeRanges := pt.DrainDirtyRanges()
 	if len(freeRanges) != 1 || freeRanges[0] != (ParamRange{Start: uint32(pid2), Count: 1}) {

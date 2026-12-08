@@ -554,7 +554,7 @@ func (t *CurveTable) Intern(callerKey uint64, autoClose bool, build func(*CurveB
 				bMax = maxY
 			}
 		}
-		pad := (bMax-bMin)*1e-3 + 1e-4
+		pad := max((bMax-bMin)*SlugBandBBoxEps, SlugBandBBoxEps)
 		bMin -= pad
 		bMax += pad
 		for i := range segs {
@@ -598,7 +598,7 @@ func (t *CurveTable) Intern(callerKey uint64, autoClose bool, build func(*CurveB
 				bMax = maxX
 			}
 		}
-		pad := (bMax-bMin)*1e-3 + 1e-4
+		pad := max((bMax-bMin)*SlugBandBBoxEps, SlugBandBBoxEps)
 		bMin -= pad
 		bMax += pad
 		for i := range segs {

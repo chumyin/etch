@@ -28,7 +28,6 @@ type ParamTable struct {
 	dirtyFlags []bool
 	dirtyBits  []uint64
 	dirtyIDs   []ParamID
-	dirtyMask  [2]uint64
 	rangesBuf  []ParamRange
 	version    uint64
 
@@ -195,9 +194,6 @@ func (p *ParamTable) Get(id ParamID) (ParamEntry, bool) {
 // Entries returns the flat slice of entries for direct GPU buffer upload.
 func (p *ParamTable) Entries() []ParamEntry { return p.entries }
 
-// DirtyMask returns the 128-bit bloom mask over mutated ParamIDs since ClearDirty.
-func (p *ParamTable) DirtyMask() [2]uint64 { return p.dirtyMask }
-
 // IsDirty reports exact dirtiness of id since the last DrainDirtyRanges.
 func (p *ParamTable) IsDirty(id ParamID) bool {
 	w := int(id) >> 6
@@ -210,15 +206,8 @@ func (p *ParamTable) IsDirty(id ParamID) bool {
 // Version increments on any mutation.
 func (p *ParamTable) Version() uint64 { return p.version }
 
-func paramBloomBit(id ParamID) (word int, bit uint64) {
-	idx := uint(id) & 127
-	return int(idx >> 6), uint64(1) << (idx & 63)
-}
-
 func (p *ParamTable) markDirty(id ParamID) {
 	p.version++
-	w, bit := paramBloomBit(id)
-	p.dirtyMask[w] |= bit
 	bw := int(id) >> 6
 	p.dirtyBits[bw] |= uint64(1) << (uint(id) & 63)
 	if !p.dirtyFlags[id] {
@@ -231,7 +220,6 @@ func (p *ParamTable) markDirty(id ParamID) {
 // ParamRange spans into internal scratch (0 allocs in steady state) and clears dirty state.
 func (p *ParamTable) DrainDirtyRanges() []ParamRange {
 	if len(p.dirtyIDs) == 0 {
-		p.dirtyMask = [2]uint64{}
 		return nil
 	}
 	slices.Sort(p.dirtyIDs)
@@ -251,7 +239,6 @@ func (p *ParamTable) DrainDirtyRanges() []ParamRange {
 	out = append(out, cur)
 	p.rangesBuf = out
 	p.dirtyIDs = p.dirtyIDs[:0]
-	p.dirtyMask = [2]uint64{}
 	clear(p.dirtyBits)
 	return out
 }
@@ -270,6 +257,5 @@ func (p *ParamTable) ClearDirty() {
 		p.dirtyFlags[id] = false
 	}
 	p.dirtyIDs = p.dirtyIDs[:0]
-	p.dirtyMask = [2]uint64{}
 	clear(p.dirtyBits)
 }

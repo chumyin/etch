@@ -2,6 +2,7 @@ package scene
 
 import (
 	"cmp"
+	"math"
 	"slices"
 	"structs"
 )
@@ -383,4 +384,24 @@ func (t *BrushTable) DrainDirtyRanges() []ParamRange {
 	t.dirtyIDs = t.dirtyIDs[:0]
 	clear(t.dirtyBits)
 	return out
+}
+
+// SRGBToOklabPremul converts straight sRGB [r, g, b, a] in [0, 1] into CPU-preconverted
+// Oklab color [L, a_lab, b_lab, alpha] for FlagGradOklab gradient stops.
+func SRGBToOklabPremul(r, g, b, a float32) [4]float32 {
+	lin := func(c float32) float64 {
+		v := float64(c)
+		if v <= 0.04045 {
+			return v / 12.92
+		}
+		return math.Pow((v+0.055)/1.055, 2.4)
+	}
+	lr, lg, lb := lin(r), lin(g), lin(b)
+	l := math.Cbrt(0.4122214708*lr + 0.5363325363*lg + 0.0514459929*lb)
+	m := math.Cbrt(0.2119034982*lr + 0.6806995451*lg + 0.1073969566*lb)
+	s := math.Cbrt(0.0883024619*lr + 0.2817188376*lg + 0.6299787005*lb)
+	L := 0.2104542553*l + 0.7936177850*m - 0.0040720468*s
+	A := 1.9779984951*l - 2.4285922050*m + 0.4505937099*s
+	B := 0.0259040371*l + 0.7827717662*m - 0.8086757660*s
+	return [4]float32{float32(L), float32(A), float32(B), a}
 }

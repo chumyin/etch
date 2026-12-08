@@ -16,15 +16,15 @@ func TestTransform3DProjectUnprojectRoundTrip(t *testing.T) {
 	m = MulMat4(m, RotateXMat4(-15*math.Pi/180))
 	m = MulMat4(m, Translate3DMat4(-50, -40, 0))
 
-	gpu := BuildTransform3DGPU(m)
-	if gpu.Meta[0] <= 0 || gpu.Meta[1] != 1 {
-		t.Fatalf("expected front-facing invertible homography, got Meta=%v", gpu.Meta)
+	gpu := TransformGPUFromMat4(m, 1, false)
+	if gpu.IsPersp == 0 || gpu.FrontFacing == 0 {
+		t.Fatalf("expected front-facing perspective homography, got IsPersp=%d FrontFacing=%d", gpu.IsPersp, gpu.FrontFacing)
 	}
 
 	for _, pt := range [][2]float32{{0, 0}, {50, 40}, {100, 80}, {12.5, 67.25}} {
-		wx, wy, w, ok := ProjectPoint(gpu.M, pt[0], pt[1])
+		wx, wy, w, ok := ProjectPointH(gpu, pt[0], pt[1])
 		if !ok || w <= nearWMin {
-			t.Fatalf("ProjectPoint(%v) failed: w=%v ok=%v", pt, w, ok)
+			t.Fatalf("ProjectPointH(%v) failed: w=%v ok=%v", pt, w, ok)
 		}
 		lx, ly, okU := UnprojectPoint(gpu, wx, wy)
 		if !okU {
