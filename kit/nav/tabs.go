@@ -32,11 +32,21 @@ type TabsOpts[T any] struct {
 	ItemLabel    func(T) string
 	ItemTestID   func(T) string
 	KeepMounted  bool
+	Transition   ui.TransitionSpec
 	Label        string
 	Description  string
 	TestID       string
 	DevStateKey  string
 	OnChange     func(T)
+}
+
+// TabPanelState describes the visibility and ChannelBank-driven transition
+// state of a tab panel.
+type TabPanelState struct {
+	Shown    bool
+	Entering bool
+	Exiting  bool
+	Progress ui.Float
 }
 
 // TabState describes the current state of an individual tab passed to the
@@ -400,6 +410,9 @@ func (a TabsAPI[T]) TabList(
 	})
 }
 
+// Panel renders the tab panel for item inside an isolated ui.Boundary with
+// optional ChannelBank-driven enter/exit transitions or KeepMounted collapsing.
+func (a TabsAPI[T]) Panel(c *ui.Ctx, item T, body func(c *ui.Ctx, h ui.Handle, st TabPanelState)) {
 	idx := indexOfTab(a.items, item)
 	if idx < 0 {
 		return
@@ -407,32 +420,86 @@ func (a TabsAPI[T]) TabList(
 	isSelected := idx == a.activeIdx
 	label := resolveTabLabel(item, a.opts.ItemLabel)
 	ctrl := a.ctrl
+	spec := a.opts.Transition
+	instant := spec.Instant || (spec.Duration <= 0 && spec.Delay <= 0)
 
-	if a.opts.KeepMounted {
-		ui.Key(c, idx, func() {
-			ui.Boundary(c, func(c *ui.Ctx) {
-				panelRef := ui.UseRef(c)
-				p := ui.Col(c).
-					Access(ui.Access{
-						Role:  input.RoleTabPanel,
-						Label: label,
-					})
-				if isSelected {
-					p = p.Ref(panelRef)
-					if idx < len(ctrl.tabHandles) {
-						ctrl.tabHandles[idx].AddControls(panelRef)
-					}
-				} else {
-					p = p.Collapsed()
+	ui.Key(c, idx, func() {
+		ui.Boundary(c, func(c *ui.Ctx) {
+			settledClosed := ui.Use(c, func() *ui.State[bool] { return ui.NewState(!isSelected) })
+			prevShown := ui.Use(c, func() *bool { b := isSelected; return &b })
+			curShownRef := ui.Use(c, func() *bool { return new(bool) })
+			wasShown := *prevShown
+			*prevShown = isSelected
+			*curShownRef = isSelected
+
+			if isSelected {
+				if settledClosed.Peek() {
+					settledClosed.Set(false)
 				}
-				p.Body(func() {
-					if body != nil {
+			} else if instant && !settledClosed.Peek() {
+				settledClosed.Set(true)
+			}
+
+			closed := !isSelected && (instant || settledClosed.Get(c))
+			if !a.opts.KeepMounted && closed {
+				return
+			}
+
+			initProg := float32(0)
+			target := float32(0)
+			if isSelected {
+				if !wasShown && !instant {
+					initProg = 0
+				} else {
+					initProg = 1
+				}
+				target = 1
+			} else if wasShown {
+				initProg = 1
+			}
+			prog := ui.TransitionFrom(c, initProg, target, spec)
+
+			if !isSelected && !instant && !closed {
+				ui.OnSettle(c, prog, func() {
+					if !*curShownRef {
+						settledClosed.Set(true)
+					}
 				})
+			}
+
+			entering := isSelected && !instant && prog.Value() < 1
+			exiting := !isSelected && !closed
+			if a.opts.KeepMounted && closed {
+				prog = ui.ConstFloat(0)
+				exiting = false
+			}
+
+			panelRef := ui.UseRef(c)
+			p := ui.Col(c).
+				Access(ui.Access{
+					Role:  input.RoleTabPanel,
+					Label: label,
+				})
+			if isSelected {
+				p = p.Ref(panelRef)
+				if idx < len(ctrl.tabHandles) {
+					ctrl.tabHandles[idx].AddControls(panelRef)
+				}
+			} else if a.opts.KeepMounted && closed {
+				p = p.Collapsed()
+			}
+			p.Body(func() {
+				if body != nil {
+					body(c, p, TabPanelState{
+						Shown:    isSelected,
+						Entering: entering,
+						Exiting:  exiting,
+						Progress: prog,
+					})
+				}
 			})
 		})
-		return
-	}
-
+	})
 }
 
 func indexOfTab[T comparable](items []T, target T) int {

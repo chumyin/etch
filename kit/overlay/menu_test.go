@@ -209,7 +209,11 @@ func TestContextMenuSecondaryClickAndKeyboard(t *testing.T) {
 				},
 				overlay.ContextMenuOpts{
 					Label:      "Canvas context",
-					OnSelect: func(it overlay.MenuItem) { picked = it.ID },
+					OnSelect:   func(it overlay.MenuItem) { picked = it.ID },
+					Transition: ui.TransitionSpec{Duration: 60 * time.Millisecond},
+					RenderContainer: func(c *ui.Ctx, h ui.Handle, st overlay.OverlayState) {
+						h.Size(ui.Px(110), ui.Hug).BindOpacity(st.Progress)
+					},
 				},
 			)
 		})
@@ -305,7 +309,7 @@ func TestMenuBarRovingAndHoverSwitch(t *testing.T) {
 					})
 				},
 				overlay.MenuBarOpts{
-					Label: "App menu",
+					Label:        "App menu",
 					OnOpenChange: func(idx int) { openSec = idx },
 					OnSelect:     func(sec overlay.MenuBarSection, it overlay.MenuItem) { selected = sec.ID + ":" + it.ID },
 				},

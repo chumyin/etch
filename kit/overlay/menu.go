@@ -82,6 +82,8 @@ type MenuOpts struct {
 	Label           string
 	Description     string
 	TestID          string
+	Transition      ui.TransitionSpec
+	RenderContainer func(c *ui.Ctx, h ui.Handle, st OverlayState)
 	OnSelect        func(MenuItem)
 	OnOpenChange    func(bool)
 	OnDismiss       func(focus.DismissReason)
@@ -89,24 +91,26 @@ type MenuOpts struct {
 
 // ContextMenuOpts configures a headless ContextMenu attached to a target region.
 type ContextMenuOpts struct {
-	Open           *ui.State[bool]
-	NonFocusable   bool
-	ZOrder         int32
-	CloseOnSelect  MenuCloseMode
-	NoLoop         bool
-	SubmenuSide    ui.AnchorSide
-	TypeaheadReset time.Duration
-	Label          string
-	Description    string
-	TestID         string
-	CtrlClick      CtrlClickMode
+	Open            *ui.State[bool]
+	NonFocusable    bool
+	ZOrder          int32
+	CloseOnSelect   MenuCloseMode
+	NoLoop          bool
+	SubmenuSide     ui.AnchorSide
+	TypeaheadReset  time.Duration
+	Label           string
+	Description     string
+	TestID          string
+	CtrlClick       CtrlClickMode
+	Transition      ui.TransitionSpec
+	RenderContainer func(c *ui.Ctx, h ui.Handle, st OverlayState)
 	// OnNativeOpen, when non-nil, is called at window DIP (x, y) before opening
 	// the drawn portal. Return true if handled natively; return false to fall back
 	// to the drawn menu.
-	OnNativeOpen    func(x, y float32) bool
-	OnSelect        func(MenuItem)
-	OnOpenChange    func(bool)
-	OnDismiss       func(focus.DismissReason)
+	OnNativeOpen func(x, y float32) bool
+	OnSelect     func(MenuItem)
+	OnOpenChange func(bool)
+	OnDismiss    func(focus.DismissReason)
 }
 
 // MenuBarSection describes one top-level menu trigger and its items inside MenuBar.
@@ -127,6 +131,8 @@ type MenuBarOpts struct {
 	Label           string
 	Description     string
 	TestID          string
+	Transition      ui.TransitionSpec
+	RenderContainer func(c *ui.Ctx, h ui.Handle, st OverlayState)
 	OnSelect        func(section MenuBarSection, item MenuItem)
 	OnOpenChange    func(activeIndex int)
 }
@@ -174,7 +180,9 @@ type menuPanelCfg struct {
 	onOutsidePortal func()
 	onLayoutBounds  func(geom.RectF)
 	onPanelHover    func(bool)
+	transition      ui.TransitionSpec
 	renderItem      func(c *ui.Ctx, h ui.Handle, item MenuItem, st MenuRenderItemState)
+	renderContainer func(c *ui.Ctx, h ui.Handle, st OverlayState)
 	onMountedRef    func(*ui.Ref)
 }
 
@@ -362,8 +370,52 @@ func Menu(
 			renderTrigger(c, trigH, isOpen)
 		}
 
+		renderMenuPanel(c, isOpen, o.Transition, menuPanelCfg{
+			items:           items,
+			zOrder:          o.ZOrder,
+			anchorRef:       trigRef,
+			anchor:          anchor,
+			closeOnSelect:   o.CloseOnSelect,
+			loop:            loop,
+			submenuSide:     subSide,
+			typeaheadReset:  o.TypeaheadReset,
+			label:           o.Label,
+			transition:      o.Transition,
+			initialFocusDir: &slot.pendingFocus,
+			onSelect:        o.OnSelect,
+			onCloseSelf: func(r focus.DismissReason) {
+				setOpen(false, r)
+				if r == focus.DismissEscape || r == focus.DismissSelection {
+					trigRef.Focus()
+				}
+			},
+			onCloseAll: func(r focus.DismissReason) {
+				setOpen(false, r)
+				if r == focus.DismissEscape || r == focus.DismissSelection {
+					trigRef.Focus()
+				}
+			},
+			onOutsidePortal: func() {
+				slot.justDismissedOutside = true
+			},
+			renderItem:      renderItem,
+			renderContainer: o.RenderContainer,
+			onMountedRef: func(r *ui.Ref) {
+				if isOpen {
+					trigH.AddControls(r)
+				}
+			},
+		})
 	})
 }
+
+func renderMenuPanel(c *ui.Ctx, shown bool, transition ui.TransitionSpec, cfg menuPanelCfg) {
+	runOverlayTransition(c, shown, transition, func(c *ui.Ctx, st OverlayState) {
+		renderMenuPanelBody(c, shown, st, cfg)
+	})
+}
+
+func renderMenuPanelBody(c *ui.Ctx, shown bool, st OverlayState, cfg menuPanelCfg) {
 
 	items := flattenMenuItems(cfg.items)
 	slot := ui.Use(c, func() *menuPanelSlot {
@@ -412,6 +464,7 @@ func Menu(
 	}
 
 	initFocusDir := 0
+	if shown && cfg.initialFocusDir != nil {
 		initFocusDir = *cfg.initialFocusDir
 		*cfg.initialFocusDir = 0
 	}
@@ -618,6 +671,9 @@ func Menu(
 			},
 		})
 
+	if cfg.renderContainer != nil {
+		cfg.renderContainer(c, portal, st)
+	}
 	if cfg.onMountedRef != nil {
 		cfg.onMountedRef(portalRef)
 	}
@@ -801,6 +857,45 @@ func Menu(
 					if subZ != 0 {
 						subZ++
 					}
+					renderMenuPanel(c, subOpen, cfg.transition, menuPanelCfg{
+						items:           it.Children,
+						zOrder:          subZ,
+						anchorRef:       itemRef,
+						anchor:          ui.AnchorOpts{Side: cfg.submenuSide, Align: ui.AnchorStart, Offset: 2, Margin: 8},
+						closeOnSelect:   cfg.closeOnSelect,
+						loop:            cfg.loop,
+						submenuSide:     cfg.submenuSide,
+						typeaheadReset:  cfg.typeaheadReset,
+						label:           it.Label,
+						isSubmenu:       true,
+						parentItemRef:   itemRef,
+						initialFocusDir: &slot.subInitialFocus,
+						onSelect:        cfg.onSelect,
+						onCloseSelf: func(r focus.DismissReason) {
+							if r == focus.DismissOutside && slot.hoverSubPanel {
+								return
+							}
+							slot.openSub.Set(-1)
+							slot.pendingSubClose.Set(false)
+							if r == focus.DismissEscape {
+								itemRef.Focus()
+							}
+						},
+						onCloseAll: cfg.onCloseAll,
+						onLayoutBounds: func(b geom.RectF) {
+							slot.subRect = b
+							slot.hasSubRect = true
+						},
+						onPanelHover: func(entered bool) {
+							slot.hoverSubPanel = entered
+							if entered {
+								slot.pendingSubClose.Set(false)
+							}
+						},
+						transition:      cfg.transition,
+						renderItem:      cfg.renderItem,
+						renderContainer: cfg.renderContainer,
+					})
 				}
 			})
 		}

@@ -21,6 +21,7 @@ type SegmentedOpts[T any] struct {
 	Description  string
 	TestID       string
 	DescribedBy  []*ui.Ref
+	Spring       ui.SpringSpec
 	OnChange     func(T)
 }
 
@@ -130,7 +131,7 @@ func Segmented[T comparable](
 		o = opts[0]
 	}
 
-
+	dipSpring := o.Spring.ForDIP()
 	loop := !o.NoLoop
 	rovingOpts := focus.RovingOpts{
 		Orientation: o.Orientation,
@@ -214,6 +215,17 @@ func Segmented[T comparable](
 			ctrl.hasMeasured = false
 		}
 
+		sp := dipSpring
+		if snap {
+			sp.Instant = true
+		}
+		var indX, indY, indW, indH float32
+		if hasTarget {
+			indX = ui.AnimateFloat(c, targetX, sp)
+			indY = ui.AnimateFloat(c, targetY, sp)
+			indW = ui.AnimateFloat(c, targetW, sp)
+			indH = ui.AnimateFloat(c, targetH, sp)
+		}
 
 		if o.Orientation == focus.Vertical {
 			root = ui.Col(c)

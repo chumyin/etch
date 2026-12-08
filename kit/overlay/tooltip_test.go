@@ -53,6 +53,8 @@ func TestTooltipHoverDelayCancelCloseDelayAndKeyboard(t *testing.T) {
 						ui.Text(c, "Save", text.Style{Size: 13})
 					})
 				},
+				func(c *ui.Ctx, h ui.Handle, _ overlay.OverlayState) {
+					h.Size(ui.Px(100), ui.Px(28)).Body(func() {
 						ui.Text(c, "Save changes", text.Style{Size: 12})
 					})
 				},
@@ -170,10 +172,12 @@ func TestTooltipGroupWarmupCooldownAndDisabled(t *testing.T) {
 			}, func() {
 				overlay.Tooltip(c,
 					func(c *ui.Ctx, h ui.Handle) { h.Pos(10, 10).Size(ui.Px(60), ui.Px(25)) },
+					func(c *ui.Ctx, h ui.Handle, _ overlay.OverlayState) { h.Size(ui.Px(60), ui.Px(20)) },
 					overlay.TooltipOpts{Label: "First", Disabled: disabled.Get(c)},
 				)
 				overlay.Tooltip(c,
 					func(c *ui.Ctx, h ui.Handle) { h.Pos(100, 10).Size(ui.Px(60), ui.Px(25)) },
+					func(c *ui.Ctx, h ui.Handle, _ overlay.OverlayState) { h.Size(ui.Px(60), ui.Px(20)) },
 					overlay.TooltipOpts{Label: "Second"},
 				)
 			})
@@ -269,7 +273,8 @@ func TestTooltipEscapeWhileHoveredInteractiveBridgeAccessMergeAndUnmountCleanup(
 									DescribedBy: []*ui.Ref{hintRef},
 								})
 						},
-							ui.Box(c).Size(ui.Px(120), ui.Px(36)).Body(func() {
+						func(c *ui.Ctx, h ui.Handle, _ overlay.OverlayState) {
+							h.Size(ui.Px(120), ui.Px(36)).Body(func() {
 								ui.Text(c, "Interactive tip", text.Style{Size: 12})
 							})
 						},
@@ -376,8 +381,9 @@ func TestTooltipParentRebuildDescribedByAndDialogZOrderEscape(t *testing.T) {
 								Label: "InfoBtn",
 							})
 					},
+					func(c *ui.Ctx, h ui.Handle, _ overlay.OverlayState) {
 						tipBuilt++
-						ui.Box(c).Size(ui.Px(110), ui.Px(28)).Body(func() {
+						h.Size(ui.Px(110), ui.Px(28)).Body(func() {
 							ui.Text(c, "Dialog hint", text.Style{Size: 12})
 						})
 					},

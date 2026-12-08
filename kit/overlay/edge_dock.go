@@ -32,11 +32,13 @@ type DockState struct {
 
 // EdgeDockOpts configures a headless draggable EdgeDock container.
 type EdgeDockOpts struct {
-	Margin         float32           // Boundary inset in DIPs (default 14).
-	ThrowLookahead float32           // Velocity lookahead seconds on release (default 0.14).
-	DragSlop       float32           // Pointer drag threshold DIPs (default 4; <0 disables).
-	NoSideMorph    bool              // Disables DockLeft/DockRight reporting Vertical=true.
+	Margin         float32 // Boundary inset in DIPs (default 14).
+	ThrowLookahead float32 // Velocity lookahead seconds on release (default 0.14).
+	DragSlop       float32 // Pointer drag threshold DIPs (default 4; <0 disables).
+	NoSideMorph    bool    // Disables DockLeft/DockRight reporting Vertical=true.
 	DisableDrag    bool
+	Spring         ui.SpringSpec
+	SizeSpring     ui.SpringSpec
 	Label          string
 	TestID         string
 	OnDockChange   func(DockState)
@@ -163,8 +165,20 @@ func EdgeDock(
 				ctrl.hasMeasured = true
 			}
 
+			sizeSpring := o.SizeSpring.ForDIP()
+			if sizeSpring == (ui.SpringSpec{}) {
+				sizeSpring = ui.SpringSnappy.ForDIP()
+			}
+			posSpring := o.Spring.ForDIP()
+			if posSpring == (ui.SpringSpec{}) {
+				posSpring = ui.SpringSnappy.ForDIP()
+			}
 			var curW, curH float32
 			if measured {
+				ui.Key(c, "size", func() {
+					curW = ui.AnimateFloat(c, natW, sizeSpring)
+					curH = ui.AnimateFloat(c, natH, sizeSpring)
+				})
 				ctrl.lastShellW = curW
 				ctrl.lastShellH = curH
 			}
@@ -184,6 +198,15 @@ func EdgeDock(
 				liveEdge = nearestDockEdge(vpW, vpH, cx, cy, allowMorph)
 			}
 
+			effPosSpring := posSpring
+			if !measured || !ctrl.posInitialized || isDragging || resized {
+				effPosSpring.Instant = true
+			}
+			var animX, animY float32
+			ui.Key(c, "pos", func() {
+				animX = ui.AnimateFloat(c, targetX, effPosSpring)
+				animY = ui.AnimateFloat(c, targetY, effPosSpring)
+			})
 			ctrl.curX = animX
 			ctrl.curY = animY
 			if measured && !ctrl.posInitialized {

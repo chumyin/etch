@@ -5,6 +5,8 @@ import (
 	"math"
 
 	"github.com/ekesti/etch/gfx/geom"
+	"github.com/ekesti/etch/gfx/scene"
+	"github.com/ekesti/etch/rt"
 	"github.com/ekesti/etch/sys/input"
 	"github.com/ekesti/etch/ui"
 )
@@ -56,6 +58,8 @@ type colorPickerMem struct {
 
 // ColorPicker binds an interactive HSV/Alpha color picker to color inside an
 // isolated ui.Scope. SVPlane, HueBar, and optional AlphaBar are pre-wired with
+// immediate-response ui.Handle.OnPan (Slop: -1) and GPU-retained ui.Handle.Draw
+// gradients, while keeping Hue/Sat stable when Value or Alpha reaches 0.
 func ColorPicker(
 	c *ui.Ctx,
 	color *ui.State[ui.Color],
@@ -250,6 +254,9 @@ func ColorPicker(
 					ev.StopPropagation()
 				}
 			}).
+			Draw(func(e *rt.Encoder, bounds geom.RectF) {
+				drawSVPlane(e, bounds, curH, curS, curV)
+			})
 
 		parts.HueBar = parts.HueBar.
 			Focusable().
@@ -313,6 +320,9 @@ func ColorPicker(
 					ev.StopPropagation()
 				}
 			}).
+			Draw(func(e *rt.Encoder, bounds geom.RectF) {
+				drawHueBar(e, bounds, curH)
+			})
 
 		if o.ShowAlpha {
 			parts.AlphaBar = parts.AlphaBar.
@@ -377,15 +387,27 @@ func ColorPicker(
 						ev.StopPropagation()
 					}
 				}).
+				Draw(func(e *rt.Encoder, bounds geom.RectF) {
+					drawAlphaBar(e, bounds, curH, curS, curV, curA)
+				})
 		}
 
 		render(c, parts)
 	})
 }
 
+func colorToStraightRGBA(c ui.Color) (r, g, b, a float32) {
+	a = clamp01f32(c.A)
+	if a <= 0 {
+		return 0, 0, 0, 0
+	}
+	return clamp01f32(c.R / a), clamp01f32(c.G / a), clamp01f32(c.B / a), a
+}
+
 // RGBToHSV converts a ui.Color (premultiplied RGBA) into HSV where h is in
 // [0, 360), s is in [0, 1], and v is in [0, 1].
 func RGBToHSV(c ui.Color) (h, s, v float32) {
+	r, g, b, _ := colorToStraightRGBA(c)
 	maxC := max(r, max(g, b))
 	minC := min(r, min(g, b))
 	delta := maxC - minC
@@ -453,9 +475,115 @@ func HSVToRGB(h, s, v, a float32) ui.Color {
 
 // FormatHexRGBA formats c as an uppercase #RRGGBBAA string using straight-alpha 8-bit channels.
 func FormatHexRGBA(c ui.Color) string {
+	sr, sg, sb, sa := colorToStraightRGBA(c)
+	r := uint8(math.Round(float64(sr * 255)))
+	g := uint8(math.Round(float64(sg * 255)))
+	b := uint8(math.Round(float64(sb * 255)))
+	a := uint8(math.Round(float64(sa * 255)))
 	return fmt.Sprintf("#%02X%02X%02X%02X", r, g, b, a)
 }
 
+func fillCircle(e *rt.Encoder, cx, cy, r float32, col [4]float32) {
+	if r <= 0 || col[3] <= 0 {
+		return
+	}
+	rect := geom.RectF{X: float64(cx - r), Y: float64(cy - r), W: float64(r * 2), H: float64(r * 2)}
+	e.FillRect(rect, [4]float32{r, r, r, r}, col, 0, scene.KindRect, scene.BucketUnified)
+}
+
+func drawSVPlane(e *rt.Encoder, bounds geom.RectF, hue, sat, val float32) {
+	if e == nil || bounds.W <= 0 || bounds.H <= 0 {
+		return
+	}
+	for row := range svGridRows {
+		y0 := bounds.Y + float64(row)*bounds.H/float64(svGridRows)
+		y1 := bounds.Y + float64(row+1)*bounds.H/float64(svGridRows)
+		v := 1 - float32(row)/float32(svGridRows-1)
+		for col := range svGridCols {
+			x0 := bounds.X + float64(col)*bounds.W/float64(svGridCols)
+			x1 := bounds.X + float64(col+1)*bounds.W/float64(svGridCols)
+			s := float32(col) / float32(svGridCols-1)
+			e.FillRect(geom.RectF{X: x0, Y: y0, W: x1 - x0, H: y1 - y0}, [4]float32{}, HSVToRGB(hue, s, v, 1).Premul(), 0, scene.KindRect, scene.BucketUnified)
+		}
+	}
+
+	e.PushClipRect([4]float32{float32(bounds.X), float32(bounds.Y), float32(bounds.W), float32(bounds.H)}, [4]float32{}, 0)
+	cx := float32(bounds.X) + clamp01f32(sat)*float32(bounds.W)
+	cy := float32(bounds.Y) + (1-clamp01f32(val))*float32(bounds.H)
+	fillCircle(e, cx, cy, 7, [4]float32{0, 0, 0, 0.72})
+	fillCircle(e, cx, cy, 5.5, [4]float32{1, 1, 1, 1})
+	fillCircle(e, cx, cy, 3.5, HSVToRGB(hue, sat, val, 1).Premul())
+	e.PopClip()
+}
+
+func drawHueBar(e *rt.Encoder, bounds geom.RectF, hue float32) {
+	if e == nil || bounds.W <= 0 || bounds.H <= 0 {
+		return
+	}
+	for i := range hueSteps {
+		x0 := bounds.X + float64(i)*bounds.W/float64(hueSteps)
+		x1 := bounds.X + float64(i+1)*bounds.W/float64(hueSteps)
+		h := float32(i) * 360 / float32(hueSteps)
+		e.FillRect(geom.RectF{X: x0, Y: bounds.Y, W: x1 - x0, H: bounds.H}, [4]float32{}, HSVToRGB(h, 1, 1, 1).Premul(), 0, scene.KindRect, scene.BucketUnified)
+	}
+
+	e.PushClipRect([4]float32{float32(bounds.X), float32(bounds.Y), float32(bounds.W), float32(bounds.H)}, [4]float32{}, 0)
+	cx := float32(bounds.X) + (clampHueDeg(hue)/360)*float32(bounds.W)
+	cy := float32(bounds.Y) + float32(bounds.H)*0.5
+	r := min(float32(bounds.H)*0.45, 7)
+	if r < 3 {
+		r = 3
+	}
+	fillCircle(e, cx, cy, r+1.5, [4]float32{0, 0, 0, 0.72})
+	fillCircle(e, cx, cy, r, [4]float32{1, 1, 1, 1})
+	fillCircle(e, cx, cy, max(r-2, 1.5), HSVToRGB(hue, 1, 1, 1).Premul())
+	e.PopClip()
+}
+
+func drawAlphaBar(e *rt.Encoder, bounds geom.RectF, hue, sat, val, alpha float32) {
+	if e == nil || bounds.W <= 0 || bounds.H <= 0 {
+		return
+	}
+	e.PushClipRect([4]float32{float32(bounds.X), float32(bounds.Y), float32(bounds.W), float32(bounds.H)}, [4]float32{}, 0)
+	cell := max(float32(bounds.H)*0.5, 4)
+	cols := int(math.Ceil(bounds.W / float64(cell)))
+	rows := int(math.Ceil(bounds.H / float64(cell)))
+	light := ui.Hex(0xD4D4D8).Premul()
+	dark := ui.Hex(0x8A8A94).Premul()
+	for r := range rows {
+		for c := range cols {
+			col := light
+			if (r+c)&1 != 0 {
+				col = dark
+			}
+			e.FillRect(geom.RectF{
+				X: bounds.X + float64(c)*float64(cell),
+				Y: bounds.Y + float64(r)*float64(cell),
+				W: float64(cell),
+				H: float64(cell),
+			}, [4]float32{}, col, 0, scene.KindRect, scene.BucketUnified)
+		}
+	}
+
+	base := HSVToRGB(hue, sat, val, 1)
+	for i := range alphaSteps {
+		x0 := bounds.X + float64(i)*bounds.W/float64(alphaSteps)
+		x1 := bounds.X + float64(i+1)*bounds.W/float64(alphaSteps)
+		a := float32(i) / float32(alphaSteps-1)
+		e.FillRect(geom.RectF{X: x0, Y: bounds.Y, W: x1 - x0, H: bounds.H}, [4]float32{}, base.WithAlpha(a).Premul(), 0, scene.KindRect, scene.BucketUnified)
+	}
+
+	cx := float32(bounds.X) + clamp01f32(alpha)*float32(bounds.W)
+	cy := float32(bounds.Y) + float32(bounds.H)*0.5
+	r := min(float32(bounds.H)*0.45, 7)
+	if r < 3 {
+		r = 3
+	}
+	fillCircle(e, cx, cy, r+1.5, [4]float32{0, 0, 0, 0.72})
+	fillCircle(e, cx, cy, r, [4]float32{1, 1, 1, 1})
+	fillCircle(e, cx, cy, max(r-2, 1.5), base.WithAlpha(clamp01f32(alpha)).Premul())
+	e.PopClip()
+}
 
 func sliderAccessStates(disabled, readOnly bool) input.AccessStates {
 	var states input.AccessStates

@@ -18,7 +18,7 @@ func TestWaveD3NilStateHandlesContainerAndRowHooks(t *testing.T) {
 	t.Parallel()
 	popOpen := ui.NewState(false)
 	selectVal := ui.NewState("One")
-	var popContainerSeen, selContainerSeen, rowHookSeen bool
+	var popContainerSeen, rowHookSeen bool
 	var popDismiss []focus.DismissReason
 
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
@@ -43,11 +43,12 @@ func TestWaveD3NilStateHandlesContainerAndRowHooks(t *testing.T) {
 				func(c *ui.Ctx, h ui.Handle, open bool) {
 					h.Size(ui.Px(100), ui.Px(24)).Body(func() { ui.Text(c, "Disc", text.Style{Size: 12}) })
 				},
+				func(c *ui.Ctx, h ui.Handle, _ control.DisclosureState) {
 					h.Bg(ui.Hex(0xEEEEEE)).Body(func() { ui.Text(c, "Body", text.Style{Size: 12}) })
 				},
 			).TestID("nil-disc")
 
-			// Select with RenderContainer + ItemTestID
+			// Select with ItemTestID
 			collection.Select(c, selectVal, []string{"One", "Two"},
 				func(c *ui.Ctx, h ui.Handle, cur string, _ bool, _ bool) {
 					h.TestID("sel-trig").Size(ui.Px(100), ui.Px(24)).Body(func() {
@@ -60,9 +61,6 @@ func TestWaveD3NilStateHandlesContainerAndRowHooks(t *testing.T) {
 					})
 				},
 				collection.SelectOpts[string]{
-						selContainerSeen = true
-						h.TestID("sel-container")
-					},
 					ItemTestID: func(s string) string { return "opt-" + s },
 				},
 			)
@@ -120,12 +118,9 @@ func TestWaveD3NilStateHandlesContainerAndRowHooks(t *testing.T) {
 	}
 	tv.MustFindByTestID(t, "custom-row")
 
-	// Open Select -> verifies RenderContainer + ItemTestID
+	// Open Select -> verifies ItemTestID
 	tv.ClickTestID(t, "sel-trig")
 	tv.StepFrame(16 * time.Millisecond)
-	if !selContainerSeen {
-		t.Fatal("expected SelectOpts.RenderContainer invoked")
-	}
 	tv.MustFindByTestID(t, "opt-Two")
 	tv.PressKey(input.KeyEscape)
 

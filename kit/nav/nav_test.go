@@ -36,12 +36,14 @@ func TestTabsHorizontalAutomaticSkipDisabledARIAAndZeroParentRebuild(t *testing.
 						h.Ref(tabRefs[st.Index]).Size(ui.Px(90), ui.Px(32)).Body(func() {
 							ui.Text(c, item, text.Style{Size: 13})
 							if st.Selected {
+								ui.Box(c).FLIP(1).Size(ui.Px(20), ui.Px(2))
 							}
 						})
 					})
 				}).Gap(4)
 
 				for _, item := range items {
+					api.Panel(c, item, func(c *ui.Ctx, h ui.Handle, _ nav.TabPanelState) {
 						ui.Box(c).Size(ui.Px(360), ui.Px(80)).Body(func() {
 							ui.Text(c, "Panel:"+item, text.Style{Size: 14})
 						})
@@ -177,6 +179,7 @@ func TestTabsVerticalManualActivationAndClick(t *testing.T) {
 				})
 			})
 			for _, item := range items {
+				api.Panel(c, item, func(c *ui.Ctx, h ui.Handle, _ nav.TabPanelState) {
 					ui.Box(c).Size(ui.Px(100), ui.Px(40))
 				})
 			}
@@ -262,6 +265,7 @@ func TestTabsKeepMountedAndPresenceTransition(t *testing.T) {
 				})
 				for i, item := range items {
 					idx := i
+					api.Panel(c, item, func(c *ui.Ctx, h ui.Handle, _ nav.TabPanelState) {
 						cnt := ui.Use(c, func() *ui.State[int] { return ui.NewState(0) })
 						panelCounters[idx] = cnt
 						ui.Box(c).Size(ui.Px(160), ui.Px(60)).OnClick(func(*ui.InputEvent) {
@@ -316,6 +320,53 @@ func TestTabsKeepMountedAndPresenceTransition(t *testing.T) {
 		t.Fatalf("KeepMounted lost state: A=%d B=%d", panelCounters[0].Peek(), panelCounters[1].Peek())
 	}
 
+	// Part 2: Non-KeepMounted with Transition animates exit via ChannelBank and unmounts on settle.
+	activeTr := ui.NewState("One")
+	var lastExiting bool
+	var lastProg ui.Float
+	tvTr, err := uitest.NewTestView(func(c *ui.Ctx) {
+		ui.Col(c).Size(ui.Px(200), ui.Px(140)).Body(func() {
+			nav.Tabs(c, activeTr, []string{"One", "Two"}, func(c *ui.Ctx, api nav.TabsAPI[string]) {
+				api.TabList(c, func(renderTabs func(func(c *ui.Ctx, h ui.Handle, item string, st nav.TabState))) {
+					renderTabs(func(c *ui.Ctx, h ui.Handle, item string, st nav.TabState) {
+						h.Size(ui.Px(80), ui.Px(30))
+					})
+				})
+				for _, item := range []string{"One", "Two"} {
+					api.Panel(c, item, func(c *ui.Ctx, h ui.Handle, st nav.TabPanelState) {
+						h.BindOpacity(st.Progress)
+						if item == "One" {
+							lastExiting = st.Exiting
+							lastProg = st.Progress
+						}
+						ui.Box(c).Size(ui.Px(160), ui.Px(60))
+					})
+				}
+			}, nav.TabsOpts[string]{
+				Transition: ui.TransitionSpec{Duration: 150 * time.Millisecond},
+			})
+		})
+	}, uitest.TestViewOptions{Width: 200, Height: 140, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatalf("NewTestView Transition: %v", err)
+	}
+	defer tvTr.Close()
+	tvTr.StepFrame(0)
+	if n := tvTr.View.Surface().ChannelBank().ActiveChannelCount; n != 0 {
+		t.Fatalf("initial Tabs transition ActiveChannelCount = %d, want 0", n)
+	}
+	activeTr.Set("Two")
+	tvTr.StepFrame(16 * time.Millisecond)
+	if !lastExiting {
+		t.Fatalf("expected One Exiting=true during switch to Two, prog=%v", lastProg.Value())
+	}
+	if n := tvTr.View.Surface().ChannelBank().ActiveChannelCount; n == 0 {
+		t.Fatal("expected active ChannelBank channels during Tabs panel switch")
+	}
+	tvTr.Settle(60)
+	if n := tvTr.View.Surface().ChannelBank().ActiveChannelCount; n != 0 {
+		t.Fatalf("after settle Tabs ActiveChannelCount = %d, want 0", n)
+	}
 }
 
 func TestToolbarHeterogeneousRovingAndSeparatorARIA(t *testing.T) {

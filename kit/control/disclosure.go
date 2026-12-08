@@ -8,22 +8,35 @@ import (
 	"github.com/ekesti/etch/ui"
 )
 
+// DisclosureState describes the live visibility and ChannelBank transition state
+// of a Disclosure or Accordion panel.
+type DisclosureState struct {
+	Open     bool
+	Entering bool
+	Exiting  bool
+	Progress ui.Float
+}
+
 // DisclosureOpts configures a headless collapsible Disclosure control.
 type DisclosureOpts struct {
 	Label        string
 	Description  string
 	TestID       string
 	Disabled     bool
+	Transition   ui.TransitionSpec
 	KeepMounted  bool
 	OnOpenChange func(bool)
 }
 
 // Disclosure binds an expandable/collapsible section to open inside an isolated
+// ui.Scope, attaching RoleDisclosure, AccessExpanded, Controls, and ChannelBank
+// enter/exit transitions (or collapsed retention when KeepMounted is true),
 // and returning the container root ui.Handle.
 func Disclosure(
 	c *ui.Ctx,
 	open *ui.State[bool],
 	renderTrigger func(c *ui.Ctx, h ui.Handle, open bool),
+	renderContent func(c *ui.Ctx, h ui.Handle, st DisclosureState),
 	opts ...DisclosureOpts,
 ) ui.Handle {
 	var o DisclosureOpts
@@ -120,8 +133,10 @@ func Disclosure(
 			}
 
 			if renderContent != nil {
-				renderCollapsiblePanel(c, isOpen, o.Transition, o.KeepMounted, o.Label, panelRef, renderContent)
-				trigger.AddControls(panelRef)
+				panelMounted := renderCollapsiblePanel(c, isOpen, o.Transition, o.KeepMounted, o.Label, panelRef, renderContent)
+				if isOpen && panelMounted {
+					trigger.AddControls(panelRef)
+				}
 			}
 		})
 	})
@@ -141,12 +156,13 @@ type AccordionOpts[T any] struct {
 	ItemDisabled func(T) bool
 	ItemLabel    func(T) string
 	ItemTestID   func(T) string
+	Transition   ui.TransitionSpec
 	KeepMounted  bool
 	OnOpenChange func([]T)
 }
 
 // AccordionItemParts provides the pre-wired header Handle, item state, and
-// Presence-backed RenderContent helper for each section of an Accordion.
+// ChannelBank-backed RenderContent helper for each section of an Accordion.
 type AccordionItemParts struct {
 	Header        ui.Handle
 	Open          bool
@@ -154,6 +170,7 @@ type AccordionItemParts struct {
 	Disabled      bool
 	Index         int
 	Count         int
+	RenderContent func(c *ui.Ctx, body func(c *ui.Ctx, h ui.Handle, st DisclosureState))
 }
 
 type accordionState struct {
@@ -388,6 +405,15 @@ func Accordion[T comparable](
 							st.roving.Register(idx, headerRef, itemDis)
 
 							panelRef := st.panelRefs[idx]
+							renderContent := func(rc *ui.Ctx, body func(c *ui.Ctx, h ui.Handle, st DisclosureState)) {
+								if body == nil {
+									return
+								}
+								panelMounted := renderCollapsiblePanel(rc, itemOpen, o.Transition, o.KeepMounted, itemLabel, panelRef, body)
+								if itemOpen && panelMounted {
+									header.AddControls(panelRef)
+								}
+							}
 
 							renderItem(c, v, AccordionItemParts{
 								Header:        header,
@@ -405,3 +431,87 @@ func Accordion[T comparable](
 		})
 }
 
+func renderCollapsiblePanel(
+	c *ui.Ctx,
+	isOpen bool,
+	spec ui.TransitionSpec,
+	keepMounted bool,
+	label string,
+	panelRef *ui.Ref,
+	body func(c *ui.Ctx, h ui.Handle, st DisclosureState),
+) bool {
+	if body == nil {
+		return false
+	}
+	instant := spec.Instant || (spec.Duration <= 0 && spec.Delay <= 0)
+	mountedOut := false
+
+	ui.Boundary(c, func(c *ui.Ctx) {
+		settledClosed := ui.Use(c, func() *ui.State[bool] { return ui.NewState(!isOpen) })
+		prevOpen := ui.Use(c, func() *bool { b := isOpen; return &b })
+		curOpenRef := ui.Use(c, func() *bool { return new(bool) })
+		wasOpen := *prevOpen
+		*prevOpen = isOpen
+		*curOpenRef = isOpen
+
+		if isOpen {
+			if settledClosed.Peek() {
+				settledClosed.Set(false)
+			}
+		} else if instant && !settledClosed.Peek() {
+			settledClosed.Set(true)
+		}
+
+		closed := !isOpen && (instant || settledClosed.Get(c))
+		if !keepMounted && closed {
+			return
+		}
+		mountedOut = true
+
+		initProg := float32(0)
+		target := float32(0)
+		if isOpen {
+			if !wasOpen && !instant {
+				initProg = 0
+			} else {
+				initProg = 1
+			}
+			target = 1
+		} else if wasOpen {
+			initProg = 1
+		}
+		prog := ui.TransitionFrom(c, initProg, target, spec)
+
+		if !isOpen && !instant && !closed {
+			ui.OnSettle(c, prog, func() {
+				if !*curOpenRef {
+					settledClosed.Set(true)
+				}
+			})
+		}
+
+		entering := isOpen && !instant && prog.Value() < 1
+		exiting := !isOpen && !closed
+		if keepMounted && closed {
+			prog = ui.ConstFloat(0)
+			exiting = false
+		}
+
+		panel := ui.Col(c).Ref(panelRef).Access(ui.Access{
+			Role:  input.RoleRegion,
+			Label: label,
+		})
+		if keepMounted && closed {
+			panel = panel.Collapsed()
+		}
+		panel.Body(func() {
+			body(c, panel, DisclosureState{
+				Open:     isOpen,
+				Entering: entering,
+				Exiting:  exiting,
+				Progress: prog,
+			})
+		})
+	})
+	return mountedOut
+}

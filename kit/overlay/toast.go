@@ -32,9 +32,9 @@ const (
 
 // ToastSpec configures a single toast notification pushed into ToastStore.
 type ToastSpec struct {
-	Title       string
-	Description string
-	Severity    ToastSeverity
+	Title          string
+	Description    string
+	Severity       ToastSeverity
 	Duration       time.Duration // Default 4s; <0 for persistent toast.
 	Data           any
 	NonDismissible bool
@@ -225,9 +225,10 @@ type ToasterOpts struct {
 	NoPauseOnHover bool
 	NoPauseOnFocus bool
 	Position       ToastPosition
-	Margin       ui.Edge
-	Gap          float32
-	TestID       string
+	Margin         ui.Edge
+	Gap            float32
+	TestID         string
+	Transition     ui.TransitionSpec
 }
 
 type toastRenderEntry struct {
@@ -248,9 +249,11 @@ const toasterTickInterval = 16 * time.Millisecond
 
 // Toaster renders active toasts from store inside a pass-through portal corner,
 // driving countdown timers on ui.Every, pausing on hover/focus, wrapping each
+// toast in a ChannelBank transition with ARIA live announcements.
 func Toaster(
 	c *ui.Ctx,
 	store *ToastStore,
+	renderToast func(c *ui.Ctx, h ui.Handle, item ToastItem, st OverlayState, dismiss func()),
 	opts ...ToasterOpts,
 ) {
 	if store == nil {
@@ -368,6 +371,82 @@ func Toaster(
 					dismissible := !it.Spec.NonDismissible
 
 					ui.Key(c, id, func() {
+						ent.seenInBuild = runOverlayTransition(c, shown, o.Transition, func(c *ui.Ctx, st OverlayState) {
+							role := input.RoleStatus
+							if it.Spec.Severity == ToastError || it.Spec.Severity == ToastWarning {
+								role = input.RoleAlert
+							}
+							if shown {
+								if _, ok := slot.announced[id]; !ok {
+									slot.announced[id] = struct{}{}
+									msg := toastAnnouncementText(it.Spec)
+									if role == input.RoleAlert {
+										c.Alert(msg)
+									} else {
+										c.Announce(msg)
+									}
+								}
+							}
+
+							syncPause := func() {
+								store.Pause(id, ent.hoverPaused || ent.focusPaused)
+							}
+							dismiss := func() {
+								if dismissible {
+									store.Dismiss(id)
+								}
+							}
+							var actions input.AccessActions
+							if dismissible {
+								actions = input.ActionCollapse
+							}
+							h := ui.Box(c).
+								Focusable().
+								Input(ui.Input{
+									OnPointerHover: func(entered bool, _ *ui.InputEvent) {
+										if pauseHover {
+											ent.hoverPaused = entered
+											syncPause()
+										}
+									},
+								}).
+								OnFocus(func(bool) {
+									if pauseFocus {
+										ent.focusPaused = true
+										syncPause()
+									}
+								}).
+								OnBlur(func() {
+									if pauseFocus {
+										ent.focusPaused = false
+										syncPause()
+									}
+								}).
+								OnKeyDown(func(ev *ui.InputEvent) {
+									if dismissible && ev.Key == input.KeyEscape {
+										dismiss()
+										ev.StopPropagation()
+									}
+								}).
+								Access(ui.Access{
+									Role:        role,
+									Label:       it.Spec.Title,
+									Description: it.Spec.Description,
+									States:      input.AccessFocusable,
+									Actions:     actions,
+									OnAction: func(kind input.AccessActionKind, _ input.SurfaceEvent) bool {
+										if dismissible && kind == input.AccessCollapse {
+											dismiss()
+											return true
+										}
+										return false
+									},
+								})
+
+							if renderToast != nil {
+								renderToast(c, h, it, st, dismiss)
+							}
+						})
 					})
 				}
 			})

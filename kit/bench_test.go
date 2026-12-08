@@ -1,12 +1,10 @@
 package kit_test
 
 import (
-	"fmt"
 	"testing"
 	"time"
 
 	"github.com/ekesti/etch/gfx/text"
-	"github.com/ekesti/etch/kit/collection"
 	"github.com/ekesti/etch/kit/control"
 	"github.com/ekesti/etch/kit/edit"
 	"github.com/ekesti/etch/kit/nav"
@@ -25,7 +23,7 @@ func BenchmarkControlButtonHoverZeroAlloc(b *testing.B) {
 					control.Button(c, nil, control.ButtonOpts{Label: "Btn"}).
 						Size(ui.Px(60), ui.Px(30)).
 						Bg(ui.Hex(0xE5E7EB)).
-						HoverBg(ui.Hex(0xC7D2FE))
+						Interactive(ui.Style{}.Bg(ui.Hex(0xC7D2FE)))
 				})
 			}
 		})
@@ -95,7 +93,7 @@ func BenchmarkControlSegmentedSwitch(b *testing.B) {
 	sel := ui.NewState(0)
 	items := []int{0, 1, 2, 3}
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
-		ui.Scope(c, func(c *ui.Ctx) {
+		ui.Boundary(c, func(c *ui.Ctx) {
 			nav.Segmented(c, sel, items, func(c *ui.Ctx, parts nav.SegmentedParts[int]) {
 				parts.RenderItems(func(c *ui.Ctx, item ui.Handle, _ int, st nav.SegmentedItemState) {
 					bg := ui.Hex(0xF3F4F6)
@@ -140,6 +138,7 @@ func BenchmarkNavTabsSwitch(b *testing.B) {
 					})
 				}).Size(ui.Fill, ui.Px(32))
 				for _, tab := range tabs {
+					api.Panel(c, tab, func(c *ui.Ctx, h ui.Handle, _ nav.TabPanelState) {
 						ui.Text(c, tab, text.Style{Size: 13})
 					})
 				}
@@ -212,11 +211,12 @@ func BenchmarkOverlayMenuToggle(b *testing.B) {
 					h.Size(ui.Px(80), ui.Px(30)).Bg(ui.Hex(0x4F46E5))
 				},
 				func(c *ui.Ctx, h ui.Handle, item overlay.MenuItem, _ overlay.MenuRenderItemState) {
-					h.Size(ui.Fill, ui.Px(28)).Bg(ui.Hex(0xFFFFFF)).HoverBg(ui.Hex(0xF3F4F6)).Body(func() {
+					h.Size(ui.Fill, ui.Px(28)).Bg(ui.Hex(0xFFFFFF)).Interactive(ui.Style{}.Bg(ui.Hex(0xF3F4F6))).Body(func() {
 						ui.Text(c, item.Label, text.Style{Size: 13})
 					})
 				},
 				overlay.MenuOpts{
+					RenderContainer: func(_ *ui.Ctx, p ui.Handle, _ overlay.OverlayState) {
 						p.Size(ui.Px(140), ui.Hug).Bg(ui.Hex(0xFFFFFF))
 					},
 				},
@@ -236,7 +236,6 @@ func BenchmarkOverlayMenuToggle(b *testing.B) {
 		tv.StepFrame(16 * time.Millisecond)
 	}
 }
-
 
 func BenchmarkPaneSplitPaneDrag(b *testing.B) {
 	ratio := ui.NewState(float32(0.5))

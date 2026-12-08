@@ -18,13 +18,15 @@ type PopoverOpts struct {
 	Label              string
 	Description        string
 	TestID             string
+	Transition         ui.TransitionSpec
 	OnDismiss          func(focus.DismissReason)
 }
 
-// PopoverContent exposes the live overlay portal handle, presence lifecycle,
+// PopoverContent exposes the live overlay portal handle, transition lifecycle,
 // trigger key, and programmatic Close callback to renderContent.
 type PopoverContent struct {
 	Handle     ui.Handle
+	State      OverlayState
 	TriggerKey ui.NodeKey
 	Close      func()
 }
@@ -189,5 +191,46 @@ func Popover(
 		trigKey := trigH.Key()
 
 		contentRole := popoverContentRole(hasPopup)
+		if isOpen {
+			trigH.AddControls(portalRef)
+		}
+
+		runOverlayTransition(c, isOpen, o.Transition, func(c *ui.Ctx, st OverlayState) {
+			portal := ui.Portal(c, ui.PortalOpts{
+				ZOrder:           o.ZOrder,
+				Modal:            o.Modal && isOpen,
+				DismissOnOutside: dismissOutside,
+				DismissOnEscape:  dismissEscape,
+				FocusTrap:        o.FocusTrap && isOpen,
+				AnchorRef:        trigRef,
+				Anchor:           anchor,
+				OnDismiss: func() {
+					slot.justDismissedOutside = true
+					dismissWith(focus.DismissOutside)
+				},
+			}).
+				Ref(portalRef).
+				Access(ui.Access{
+					Role:        contentRole,
+					Label:       o.Label,
+					Description: o.Description,
+				}).
+				OnKeyDown(func(ev *ui.InputEvent) {
+					if ev.Key == input.KeyEscape && dismissEscape && isOpen {
+						slot.suppressNextClick = false
+						dismissWith(focus.DismissEscape)
+						ev.StopPropagation()
+					}
+				})
+
+			if renderContent != nil {
+				renderContent(c, PopoverContent{
+					Handle:     portal,
+					State:      st,
+					TriggerKey: trigKey,
+					Close:      func() { dismissWith(focus.DismissProgrammatic) },
+				})
+			}
+		})
 	})
 }

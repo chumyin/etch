@@ -64,6 +64,9 @@ func TestSegmentedIndicatorSpringInterpolationARIAKeyboardAndZeroParentRebuild(t
 	}
 
 	// 1. Initial frame must snap cleanly with ZERO active spring tracks.
+	if n := tv.View.Surface().ChannelBank().ActiveChannelCount; n != 0 {
+		t.Fatalf("initial ActiveChannelCount = %d, want 0", n)
+	}
 	if !lastParts.HasIndicator {
 		t.Fatal("expected HasIndicator=true after initial layout")
 	}
@@ -127,6 +130,9 @@ func TestSegmentedIndicatorSpringInterpolationARIAKeyboardAndZeroParentRebuild(t
 	if !itemRefs[2].IsFocused() {
 		t.Fatal("expected focus on Month (index 2)")
 	}
+	if n := tv.View.Surface().ChannelBank().ActiveChannelCount; n == 0 {
+		t.Fatal("expected active spring channels mid-flight")
+	}
 	if !(lastParts.IndicatorX > 4 && lastParts.IndicatorX < 151) {
 		t.Fatalf("expected mid-flight IndicatorX in (4, 151), got %v", lastParts.IndicatorX)
 	}
@@ -134,8 +140,11 @@ func TestSegmentedIndicatorSpringInterpolationARIAKeyboardAndZeroParentRebuild(t
 		t.Fatalf("expected mid-flight IndicatorW in (60, 90), got %v", lastParts.IndicatorW)
 	}
 
-	// 4. Settle cleanly to Month(2) bounds (151, 4, 90, 32) with ActiveCount == 0.
+	// 4. Settle cleanly to Month(2) bounds (151, 4, 90, 32) with ActiveChannelCount == 0.
 	tv.Settle(120)
+	if n := tv.View.Surface().ChannelBank().ActiveChannelCount; n != 0 {
+		t.Fatalf("after settle ActiveChannelCount = %d, want 0", n)
+	}
 	if lastParts.IndicatorX != 151 || lastParts.IndicatorY != 4 || lastParts.IndicatorW != 90 || lastParts.IndicatorH != 32 {
 		t.Fatalf("settled Month indicator = (%.2f, %.2f, %.2f, %.2f), want (151, 4, 90, 32)",
 			lastParts.IndicatorX, lastParts.IndicatorY, lastParts.IndicatorW, lastParts.IndicatorH)
@@ -220,6 +229,7 @@ func TestSegmentedVerticalDisabledAndInstantSpring(t *testing.T) {
 		}, nav.SegmentedOpts[string]{
 			Orientation: focus.Vertical,
 			Disabled:    disabled.Get(c),
+			Spring:      ui.SpringSpec{Instant: true},
 			Label:       "VerticalSeg",
 		})
 	}, uitest.TestViewOptions{Width: 120, Height: 140, Scale: 1, Backend: "software"})
@@ -251,6 +261,9 @@ func TestSegmentedVerticalDisabledAndInstantSpring(t *testing.T) {
 	tv.StepFrame(16 * time.Millisecond)
 	if active.Peek() != "B" {
 		t.Fatalf("ArrowDown = %q, want B", active.Peek())
+	}
+	if n := tv.View.Surface().ChannelBank().ActiveChannelCount; n != 0 {
+		t.Fatalf("instant spring ActiveChannelCount = %d, want 0", n)
 	}
 	if lastParts.IndicatorY != 34 || lastParts.IndicatorX != 2 {
 		t.Fatalf("instant vertical Indicator = (%.2f, %.2f), want (2, 34)", lastParts.IndicatorX, lastParts.IndicatorY)

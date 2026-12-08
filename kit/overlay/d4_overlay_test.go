@@ -46,6 +46,7 @@ func TestSubmenuHoverIntentAndContextMenuFlipControlled(t *testing.T) {
 					})
 				},
 				overlay.MenuOpts{
+					RenderContainer: func(_ *ui.Ctx, h ui.Handle, _ overlay.OverlayState) {
 						h.Size(ui.Px(110), ui.Hug)
 					},
 				},
@@ -61,8 +62,9 @@ func TestSubmenuHoverIntentAndContextMenuFlipControlled(t *testing.T) {
 					})
 				},
 				overlay.ContextMenuOpts{
-					Open:       ctxOpen,
-					Label:      "Ctx",
+					Open:  ctxOpen,
+					Label: "Ctx",
+					RenderContainer: func(_ *ui.Ctx, h ui.Handle, _ overlay.OverlayState) {
 						h.Size(ui.Px(110), ui.Hug)
 					},
 					OnSelect: func(it overlay.MenuItem) { picked = it.ID },
@@ -141,10 +143,12 @@ func TestDialogInitialFocusAndModalExemptToaster(t *testing.T) {
 			)
 
 			overlay.Toaster(c, store,
-					h.TestID("toast-card").Size(ui.Px(180), ui.Px(40))
-					ui.Row(c).TestID("toast-dismiss").Focusable().Size(ui.Px(60), ui.Px(24)).OnClick(func(*ui.InputEvent) {
-						dismissClicks++
-						dismiss()
+				func(c *ui.Ctx, h ui.Handle, _ overlay.ToastItem, _ overlay.OverlayState, dismiss func()) {
+					h.TestID("toast-card").Size(ui.Px(180), ui.Px(40)).Body(func() {
+						ui.Row(c).TestID("toast-dismiss").Focusable().Size(ui.Px(60), ui.Px(24)).OnClick(func(*ui.InputEvent) {
+							dismissClicks++
+							dismiss()
+						})
 					})
 				},
 			)

@@ -12,10 +12,10 @@ import (
 
 // SliderOpts configures a headless single-thumb Slider.
 type SliderOpts struct {
-	Min         float64
-	Max         float64
-	Step        float64
-	LargeStep   float64
+	Min          float64
+	Max          float64
+	Step         float64
+	LargeStep    float64
 	Orientation  focus.Orientation
 	Inverted     bool
 	Disabled     bool
@@ -664,11 +664,11 @@ func wireSliderThumb(h ui.Handle, cfg sliderThumbConfig) ui.Handle {
 			DescribedBy:  cfg.describedBy,
 			ErrorMessage: errMsg,
 			States:       states,
-			Actions:     actions,
-			Min:         cfg.minVal,
-			Max:         cfg.maxVal,
-			Now:         cfg.curVal,
-			Step:        cfg.step,
+			Actions:      actions,
+			Min:          cfg.minVal,
+			Max:          cfg.maxVal,
+			Now:          cfg.curVal,
+			Step:         cfg.step,
 			OnAction: func(kind input.AccessActionKind, ev input.SurfaceEvent) bool {
 				if cfg.disabled || cfg.readOnly {
 					return false

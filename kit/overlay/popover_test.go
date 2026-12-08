@@ -34,13 +34,14 @@ func TestPopoverTriggerToggleScopeIsolationAndAccess(t *testing.T) {
 					})
 				},
 				func(c *ui.Ctx, p overlay.PopoverContent) {
+					p.Handle.Size(ui.Px(140), ui.Px(80)).Body(func() {
 						ui.Box(c).Size(ui.Px(60), ui.Px(24)).Focusable().OnClick(func(*ui.InputEvent) {
 							p.Close()
 						})
 					})
 				},
 				overlay.PopoverOpts{
-					Label:      "Options",
+					Label: "Options",
 					OnDismiss: func(r focus.DismissReason) {
 						reasons = append(reasons, r)
 					},

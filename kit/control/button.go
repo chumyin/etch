@@ -10,11 +10,11 @@ import (
 
 // ButtonOpts configures a headless interactive Button.
 type ButtonOpts struct {
-	Label         string
-	Description   string
-	TestID        string
-	KeyShortcuts  string
-	Role          input.AccessRole
+	Label           string
+	Description     string
+	TestID          string
+	KeyShortcuts    string
+	Role            input.AccessRole
 	Disabled        bool
 	Busy            bool
 	PreserveFocus   bool

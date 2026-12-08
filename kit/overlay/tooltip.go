@@ -37,6 +37,7 @@ type TooltipOpts struct {
 	Label       string
 	Description string
 	TestID      string
+	Transition  ui.TransitionSpec
 }
 
 type tooltipSlot struct {
@@ -69,6 +70,7 @@ func (s *tooltipSlot) Dispose() {
 func Tooltip(
 	c *ui.Ctx,
 	renderTrigger func(c *ui.Ctx, h ui.Handle),
+	renderTip func(c *ui.Ctx, h ui.Handle, st OverlayState),
 	opts ...TooltipOpts,
 ) {
 	var o TooltipOpts
@@ -342,5 +344,38 @@ func Tooltip(
 			trigH.AddDescribedBy(tipRef)
 		}
 
+		zOrder := o.ZOrder
+		if zOrder == 0 {
+			zOrder = 20000
+		}
+		shown := isOpen && !o.Disabled
+		runOverlayTransition(c, shown, o.Transition, func(c *ui.Ctx, st OverlayState) {
+			portal := ui.Portal(c, ui.PortalOpts{
+				ZOrder:          zOrder,
+				ModalExempt:     true,
+				DismissOnEscape: true,
+				AnchorRef:       trigRef,
+				Anchor:          anchor,
+				OnDismiss: func() {
+					closeImmediate(slot.lastTS)
+				},
+			}).
+				Ref(tipRef).
+				Access(ui.Access{
+					Role:        input.RoleTooltip,
+					Label:       o.Label,
+					Description: o.Description,
+				})
+			if o.Interactive {
+				portal = portal.Input(ui.Input{
+					OnPointerHover: onTipHover,
+				})
+			} else {
+				portal = portal.PassThrough()
+			}
+			if renderTip != nil {
+				renderTip(c, portal, st)
+			}
+		})
 	})
 }

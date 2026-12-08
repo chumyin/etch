@@ -11,6 +11,98 @@ import (
 	"github.com/ekesti/etch/ui/uitest"
 )
 
+func TestDisclosureTransitionControlsAndActions(t *testing.T) {
+	t.Parallel()
+	open := ui.NewState(false)
+	rootBuilds := 0
+	contentBuilds := 0
+	var triggerRef *ui.Ref
+	var changes []bool
+
+	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+		rootBuilds++
+		ui.Col(c).Size(ui.Px(220), ui.Hug).Body(func() {
+			control.Disclosure(c, open,
+				func(c *ui.Ctx, h ui.Handle, isOpen bool) {
+					triggerRef = ui.UseRef(c)
+					h.Ref(triggerRef).Size(ui.Fill, ui.Px(30))
+				},
+				func(c *ui.Ctx, _ ui.Handle, st control.DisclosureState) {
+					contentBuilds++
+					ui.Box(c).Size(ui.Fill, ui.Px(40)).BindOpacity(st.Progress)
+				},
+				control.DisclosureOpts{
+					Label:        "Details",
+					Transition:   ui.TransitionSpec{Duration: 96 * time.Millisecond},
+					OnOpenChange: func(b bool) { changes = append(changes, b) },
+				},
+			)
+		})
+	}, uitest.TestViewOptions{Width: 260, Height: 140, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatalf("NewTestView: %v", err)
+	}
+	defer tv.Close()
+	tv.Harness.SetAccessibility(true)
+	tv.StepFrame(0)
+
+	if contentBuilds != 0 {
+		t.Fatalf("closed Disclosure should not mount content initially, contentBuilds=%d", contentBuilds)
+	}
+	tree, _ := tv.Harness.AccessTree()
+	trig, ok := findAccessByLabel(tree, "Details")
+	if !ok || trig.Role != input.RoleDisclosure || trig.States&input.AccessExpanded != 0 || len(trig.Controls) != 0 {
+		t.Fatalf("unexpected closed Disclosure trigger: ok=%v %+v", ok, trig)
+	}
+
+	// Open via Space on focused trigger
+	triggerRef.Focus()
+	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeySpace})
+	tv.StepFrame(16 * time.Millisecond)
+	if !open.Peek() || contentBuilds == 0 {
+		t.Fatalf("open=%v contentBuilds=%d", open.Peek(), contentBuilds)
+	}
+	tree, _ = tv.Harness.AccessTree()
+	trig, ok = findAccessByLabel(tree, "Details")
+	if !ok || trig.States&input.AccessExpanded == 0 || len(trig.Controls) != 1 {
+		t.Fatalf("expected AccessExpanded and 1 Controls ID when open, got ok=%v %+v", ok, trig)
+	}
+	// Settle enter transition
+	for range 8 {
+		tv.StepFrame(16 * time.Millisecond)
+	}
+	if tv.View.Surface().ChannelBank().ActiveChannelCount != 0 {
+		t.Fatalf("expected enter transition settled, active=%d", tv.View.Surface().ChannelBank().ActiveChannelCount)
+	}
+
+	// Collapse via AccessCollapse -> stays mounted during Exiting, then unmounts cleanly
+	tv.SendEvent(input.SurfaceEvent{Kind: input.AccessAction, ID: trig.ID, Action: input.AccessCollapse})
+	tv.StepFrame(16 * time.Millisecond)
+	if open.Peek() {
+		t.Fatal("AccessCollapse did not close Disclosure")
+	}
+	if tv.View.Surface().ChannelBank().ActiveChannelCount == 0 {
+		t.Fatal("expected active exit transition on close")
+	}
+	for range 8 {
+		tv.StepFrame(16 * time.Millisecond)
+	}
+	if tv.View.Surface().ChannelBank().ActiveChannelCount != 0 {
+		t.Fatalf("expected 0 active tracks after exit settle, got %d", tv.View.Surface().ChannelBank().ActiveChannelCount)
+	}
+	tree, _ = tv.Harness.AccessTree()
+	trig, _ = findAccessByLabel(tree, "Details")
+	if len(trig.Controls) != 0 {
+		t.Fatalf("expected empty resolved Controls after unmount, got %v", trig.Controls)
+	}
+
+	// Re-open via AccessExpand
+	tv.SendEvent(input.SurfaceEvent{Kind: input.AccessAction, ID: trig.ID, Action: input.AccessExpand})
+	tv.Settle(120)
+	if !open.Peek() || rootBuilds != 1 || !slices.Equal(changes, []bool{true, false, true}) {
+		t.Fatalf("open=%v rootBuilds=%d changes=%v", open.Peek(), rootBuilds, changes)
+	}
+}
 
 func TestDisclosureKeepMountedPreservesState(t *testing.T) {
 	t.Parallel()
@@ -23,6 +115,7 @@ func TestDisclosureKeepMountedPreservesState(t *testing.T) {
 				func(c *ui.Ctx, h ui.Handle, isOpen bool) {
 					h.Size(ui.Fill, ui.Px(28))
 				},
+				func(c *ui.Ctx, _ ui.Handle, st control.DisclosureState) {
 					innerState = ui.Use(c, func() *ui.State[int] { return ui.NewState(0) })
 					ui.Box(c).Size(ui.Fill, ui.Px(30))
 				},
@@ -66,6 +159,7 @@ func TestAccordionSingleCollapsibleMultipleAndRovingHeaders(t *testing.T) {
 			ref := ui.UseRef(c)
 			headerRefs[parts.Index] = ref
 			parts.Header.Ref(ref).Size(ui.Px(200), ui.Px(30))
+			parts.RenderContent(c, func(c *ui.Ctx, _ ui.Handle, st control.DisclosureState) {
 				ui.Box(c).Size(ui.Px(200), ui.Px(40))
 			})
 		}, control.AccordionOpts[string]{
@@ -139,6 +233,7 @@ func TestAccordionMultipleOpenAndClose(t *testing.T) {
 			ref := ui.UseRef(c)
 			headerRefs[parts.Index] = ref
 			parts.Header.Ref(ref).Size(ui.Px(200), ui.Px(28))
+			parts.RenderContent(c, func(c *ui.Ctx, _ ui.Handle, st control.DisclosureState) {
 				ui.Box(c).Size(ui.Px(200), ui.Px(30))
 			})
 		}, control.AccordionOpts[string]{
