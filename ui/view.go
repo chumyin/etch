@@ -234,6 +234,30 @@ func (v *View) Surface() *rt.Surface  { return v.surf }
 func (v *View) Content() etch.Content { return v.surf }
 func (v *View) ActiveTasks() int      { return int(v.activeTasks.Load()) }
 
+// Env returns the active OS input/environment state for this View's surface.
+func (c *Ctx) Env() input.Env {
+	if c != nil && c.v != nil && c.v.surf != nil {
+		return c.v.surf.Env()
+	}
+	return input.Env{}
+}
+
+// Surface returns the L1 rt.Surface bound to c's View.
+func (c *Ctx) Surface() *rt.Surface {
+	if c != nil && c.v != nil {
+		return c.v.surf
+	}
+	return nil
+}
+
+// TextSystem returns the shared text.System owned by c's View.
+func (c *Ctx) TextSystem() *text.System {
+	if c != nil && c.v != nil {
+		return c.v.textSys
+	}
+	return nil
+}
+
 // RebuildFrame drains pending Posts/scopes, rebuilds dirty scopes, solves layout,
 // encodes a fresh FrameSnapshot, and publishes it wait-free to L1 rt.Surface.
 func (v *View) RebuildFrame() {

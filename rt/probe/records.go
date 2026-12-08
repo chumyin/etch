@@ -5,6 +5,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/ekesti/etch/sys/input"
 )
 
 // MaxSpanTags caps the fixed process-wide span tag registry so Probe storage
@@ -304,4 +306,10 @@ func (r *Recorder) SpanStats(dst []SpanTagStats) []SpanTagStats {
 		}
 	}
 	return dst
+}
+
+// TraceEvent records one timestamped host input event for perf trace export and replay.
+type TraceEvent struct {
+	OffsetNS int64              `json:"offset_ns"`
+	Event    input.SurfaceEvent `json:"event"`
 }

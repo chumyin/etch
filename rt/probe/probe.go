@@ -210,37 +210,49 @@ const (
 
 // FrameRecord holds pointer-free per-frame telemetry sampled by Recorder.
 type FrameRecord struct {
-	Seq             uint64
-	Frame           uint64
-	Timestamp       time.Duration
-	FrameBudget     time.Duration
-	Total           time.Duration
-	Phases          [PhaseCount]time.Duration
-	DirtyMask       uint8
-	Wake            WakeReason
-	WakeSource      string `json:"wake_source,omitempty"`
-	Flags           FrameFlags
-	ResidencyTier   uint8
-	RebuiltScopes   uint32
-	RootRebuild     bool
-	Skipped         bool
-	Draws           uint32
-	Instances       uint32
-	UploadedBytes   uint64
-	DamageRects     uint32
-	BlurPasses      uint32
-	FullDamage      bool
+	Seq                uint64
+	Frame              uint64
+	Timestamp          time.Duration
+	FrameBudget        time.Duration
+	Total              time.Duration
+	Phases             [PhaseCount]time.Duration
+	DirtyMask          uint8
+	Wake               WakeReason
+	WakeSource         string `json:"wake_source,omitempty"`
+	Flags              FrameFlags
+	ResidencyTier      uint8
+	RebuiltScopes      uint32
+	RootRebuild        bool
+	Skipped            bool
+	Draws              uint32
+	Instances          uint32
+	UploadedBytes      uint64
+	DamageRects        uint32
+	BlurPasses         uint32
+	FullDamage         bool
 	ImageCacheBytes    uint64
 	PurgeableBytes     uint64
-	GCCycles           uint32 `json:"gc_cycles,omitempty"`
-	GCPauseNS          uint64 `json:"gc_pause_ns,omitempty"`
-	TextShapesCold     uint32 `json:"text_shapes_cold,omitempty"`
-	TextShapeNS        int64  `json:"text_shape_ns,omitempty"`
-	GlyphsRasterized   uint32 `json:"glyphs_rasterized,omitempty"`
-	LayoutNodesVisited uint32 `json:"layout_nodes_visited,omitempty"`
+	GCCycles           uint32        `json:"gc_cycles,omitempty"`
+	GCPauseNS          uint64        `json:"gc_pause_ns,omitempty"`
+	TextShapesCold     uint32        `json:"text_shapes_cold,omitempty"`
+	TextShapeNS        int64         `json:"text_shape_ns,omitempty"`
+	GlyphsRasterized   uint32        `json:"glyphs_rasterized,omitempty"`
+	LayoutNodesVisited uint32        `json:"layout_nodes_visited,omitempty"`
 	UploadBytesSlab    uint64        `json:"upload_bytes_slab,omitempty"`
 	UploadBytesAtlas   uint64        `json:"upload_bytes_atlas,omitempty"`
 	HostWait           time.Duration `json:"host_wait_ns,omitempty"`
+	ItemCount          uint32        `json:"item_count,omitempty"`
+	ParamCount         uint32        `json:"param_count,omitempty"`
+	TransformCount     uint32        `json:"transform_count,omitempty"`
+	ClipCount          uint32        `json:"clip_count,omitempty"`
+	GlyphRunCount      uint32        `json:"glyph_run_count,omitempty"`
+	ActiveChannels     uint32        `json:"active_channels,omitempty"`
+	ActiveHoverLeases  uint32        `json:"active_hover_leases,omitempty"`
+	BufferAgeHits      uint32        `json:"buffer_age_hits,omitempty"`
+	CullMode           uint8         `json:"cull_mode,omitempty"`
+	MemorylessDepth    uint8         `json:"memoryless_depth,omitempty"`
+	ScratchRTBytes     uint64        `json:"scratch_rt_bytes,omitempty"`
+	SnapshotBuildNS    int64         `json:"snapshot_build_ns,omitempty"`
 }
 
 // ScopeAttribution records why a specific retained scope ran on a frame.
@@ -253,20 +265,20 @@ type ScopeAttribution struct {
 
 // Summary aggregates p50/p95/max timings, clip tiers, and histograms over buffered frames.
 type Summary struct {
-	Epoch          uint64
-	TotalFrames    uint64
-	Wakeups        uint64
-	RootRebuilds   uint64
-	JankCount      uint64
-	Buffered       int
-	ColdResumeCnt  int
-	OverlayFrames  int
-	TotalP50       time.Duration
-	TotalP95       time.Duration
-	TotalMax       time.Duration
-	PhaseP95       [PhaseCount]time.Duration
-	PhaseMax       [PhaseCount]time.Duration
-	AvgUploadBytes uint64
+	Epoch           uint64
+	TotalFrames     uint64
+	Wakeups         uint64
+	RootRebuilds    uint64
+	JankCount       uint64
+	Buffered        int
+	ColdResumeCnt   int
+	OverlayFrames   int
+	TotalP50        time.Duration
+	TotalP95        time.Duration
+	TotalMax        time.Duration
+	PhaseP95        [PhaseCount]time.Duration
+	PhaseMax        [PhaseCount]time.Duration
+	AvgUploadBytes  uint64
 	FullDamageCnt   int
 	WakeHist        [WakeCount]uint64
 	DirtyHist       [8]uint64
