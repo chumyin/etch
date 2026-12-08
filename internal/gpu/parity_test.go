@@ -50,6 +50,9 @@ func openParityHardwareRenderers(t *testing.T, w, h int, scale float32) []hwPari
 	for _, pref := range parityHardwareBackends() {
 		r, err := OpenOffscreen(pref, w, h, scale)
 		if err != nil {
+			if runtime.GOOS == "darwin" && pref == "metal" {
+				t.Fatalf("OpenOffscreen(metal): %v", err)
+			}
 			t.Logf("skipping %s backend: %v", pref, err)
 			continue
 		}

@@ -435,7 +435,8 @@ func TestCurveGlyphOutlineZoomRotateParity(t *testing.T) {
 
 	tested := make(map[string][]byte, len(candidates))
 	for _, bk := range candidates {
-		pix, ok := renderBackend(bk, false)
+		required := runtime.GOOS == "darwin" && bk == "metal"
+		pix, ok := renderBackend(bk, required)
 		if !ok {
 			continue
 		}
