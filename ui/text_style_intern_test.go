@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"bytes"
 	"fmt"
 	"testing"
 	"time"
@@ -467,5 +468,63 @@ func TestPlainTextStyleFastInternAndForRebuildNoSlabGrow(t *testing.T) {
 	// Unmounting the For scope cleanly must NOT grow parent.forBoxFree.
 	if parentSS := tv.View.scopes.at(1); len(parentSS.forBoxFree) > 64 {
 		t.Fatalf("unexpected unbounded parent forBoxFree len=%d", len(parentSS.forBoxFree))
+	}
+}
+
+func TestTextStateFixedBoxLeafOriginBypass(t *testing.T) {
+	t.Parallel()
+	txtStart := NewState("1.11")
+	txtCenter := NewState("1.11")
+	txtEnd := NewState("1.11")
+	bgCenter := NewState(Hex(0xF6C9C4))
+
+	buildView := func(ts, tc, te *State[string], bgc *State[Color]) (*TestView, error) {
+		return NewTestView(func(c *Ctx) {
+			st := text.Style{Family: "system-ui", Size: 11}
+			Col(c).Size(Fill, Fill).Bg(Hex(0xFFFFFF)).Gap(6).PadAll(8).Body(func() {
+				Box(c).Size(Px(90), Px(28)).PadXY(6, 2).Align(AlignStart, AlignCenter).Bg(Hex(0xE2E8F0)).Body(func() {
+					TextState(c, ts, st).Fg(Hex(0x101010)).NoWrap()
+				})
+				Box(c).Size(Px(90), Px(28)).Align(AlignCenter, AlignCenter).Bg(StateColor(c, bgc)).Body(func() {
+					TextState(c, tc, st).Fg(Hex(0x101010)).NoWrap()
+				})
+				Box(c).Size(Px(90), Px(28)).PadXY(6, 2).Align(AlignEnd, AlignCenter).Bg(Hex(0xE2E8F0)).Body(func() {
+					TextState(c, te, st).Fg(Hex(0x101010)).NoWrap()
+				})
+			})
+		}, TestViewOptions{Width: 160, Height: 140, Scale: 2, Backend: "software"})
+	}
+
+	tvDyn, err := buildView(txtStart, txtCenter, txtEnd, bgCenter)
+	if err != nil {
+		t.Fatalf("NewTestView dyn: %v", err)
+	}
+	defer tvDyn.Close()
+	tvDyn.StepFrame(0)
+	genBefore := tvDyn.View.layoutGen
+
+	// Widen proportional strings AND change box state background simultaneously.
+	txtStart.Set("888.88")
+	txtCenter.Set("999.99")
+	txtEnd.Set("777.77")
+	bgCenter.Set(Hex(0xC6E9C8))
+	tvDyn.StepFrame(8 * time.Millisecond)
+
+	if tvDyn.View.layoutGen != genBefore || tvDyn.View.subLayoutNodes != 0 {
+		t.Fatalf("expected fixed-box TextState width update to bypass relayout: layoutGen %d -> %d, subLayoutNodes=%d",
+			genBefore, tvDyn.View.layoutGen, tvDyn.View.subLayoutNodes)
+	}
+
+	tvRef, err := buildView(NewState("888.88"), NewState("999.99"), NewState("777.77"), NewState(Hex(0xC6E9C8)))
+	if err != nil {
+		t.Fatalf("NewTestView ref: %v", err)
+	}
+	defer tvRef.Close()
+	tvRef.StepFrame(0)
+
+	_, _, got := tvDyn.Readback()
+	_, _, want := tvRef.Readback()
+	if !bytes.Equal(got, want) {
+		t.Fatalf("fixed-box TextState leaf-origin bypass pixel mismatch vs fresh full-layout frame")
 	}
 }

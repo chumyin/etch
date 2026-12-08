@@ -649,10 +649,74 @@ func (v *View) flushTextLeaves() {
 		if needsSizeCheck {
 			newW, newH := ct.block.Size()
 			if newW != oldW || newH != oldH {
-				v.markNodeDirty(ct.node, nodeDirtyLayout|nodeDirtyCommit)
+				if !v.tryPatchFixedBoxTextLeaf(ct, ex, n, oldH, newW, newH) {
+					v.markNodeDirty(ct.node, nodeDirtyLayout|nodeDirtyCommit)
+				}
 			}
 		}
 	}
+}
+
+// tryPatchFixedBoxTextLeaf repositions a sole auto/hug TextState child inside a
+// fixed-dimension Box/ZStack when only its inline text width changes, avoiding a
+// tree relayout pass across hundreds of reactive dashboard/grid cells.
+func (v *View) tryPatchFixedBoxTextLeaf(ct *coldText, ex *coldTextExtra, n *hotNode, oldH, newW, newH float32) bool {
+	if v.accessSync != nil || ct.block == nil || n.kind != nodeText || n.layer != 0 ||
+		n.flags&nodeFlagExplicitPos != 0 || n.chunk != 0 || n.coldLayout != 0 || n.coldPaint != 0 ||
+		n.hasVisualPaint() || v.isEffectiveFloat(ct.node) || v.nodeNeedsLayer(ct.node, n) ||
+		v.nodeHasDraw(n) || v.nodeHasAnchor(n) || ct.block.Params().Width > 0 {
+		return false
+	}
+	p := n.parent
+	if p == 0 || int(p) >= v.nodes.len() {
+		return false
+	}
+	pn := v.nodes.at(int(p))
+	if !pn.isAlive() || (pn.kind != nodeBox && pn.kind != nodeZStack) ||
+		pn.firstChild != ct.node || n.nextSibling != 0 ||
+		pn.sizeKind(0) != SizeFixed || pn.sizeKind(1) != SizeFixed ||
+		pn.layoutFlags&(layoutFlagCustom|layoutFlagOnLayout|layoutFlagScroll) != 0 ||
+		(pn.coldLayout != 0 && v.coldLayouts.at(int(pn.coldLayout)).scrollIdx != 0) {
+		return false
+	}
+	if newH != oldH && pn.parent != 0 && int(pn.parent) < v.nodes.len() && v.nodes.at(int(pn.parent)).crossAlign() == AlignBaseline {
+		return false
+	}
+	memo, ok := v.getChunkMemo(ct.node)
+	if !ok || memo.count != 0 || memo.zOrder == hiddenMemoZ {
+		return false
+	}
+
+	rtl := v.effectiveDir(p) == DirRTL
+	var insets Edge
+	if pn.coldLayout != 0 || pn.coldPaint != 0 {
+		insets = v.nodeContentInsets(p, rtl)
+	}
+	finInnerW := max(pn.rect[2]-insets.Left-insets.Right, 0)
+	finInnerH := max(pn.rect[3]-insets.Top-insets.Bottom, 0)
+
+	axH := pn.mainAlign()
+	axV := pn.crossAlign()
+	if sa, ok := n.alignSelf(); ok {
+		axH = sa
+		axV = sa
+	}
+	axH = flipRTLAlign(axH, rtl)
+	nx := insets.Left + crossAlignOffset(axH, newW, finInnerW)
+	ny := insets.Top + crossAlignOffset(axV, newH, finInnerH)
+
+	oldX, oldY := n.rect[0], n.rect[1]
+	n.rect = [4]float32{nx, ny, newW, newH}
+	if ex != nil {
+		ex.scrollRelX += nx - oldX
+		ex.scrollRelY += ny - oldY
+		ex.scrollW = newW
+		ex.scrollH = newH
+	}
+	sc := v.commitScale()
+	ct.block.SetOrigin(snapEdgeDIP(memo.ox+nx, sc), snapEdgeDIP(memo.oy+ny, sc))
+	ct.block.Sync()
+	return true
 }
 
 func (v *View) flushTokenAndScalarQueues() {

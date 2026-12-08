@@ -12,14 +12,25 @@ func (v *View) layoutAll() {
 	if h <= 0 {
 		h = 1
 	}
+	root := v.nodes.at(int(v.rootNode))
+	rootRTL := v.surf != nil && v.surf.Env().RightToLeft
+	sameViewport := v.lastLayoutW == w && v.lastLayoutH == h
+	if sameViewport && !v.fullLayoutNeeded && !v.viewportResized &&
+		root.dirty&(nodeDirtyBuild|nodeDirtyLayout|nodeDirtySubtreeLayout) == 0 &&
+		len(v.dirtyBoundaries) == 0 && len(v.rebuiltScopes) == 0 {
+		if v.liveAnchors > 0 {
+			v.resolveAnchors(w, h)
+		}
+		v.flushPendingFocus()
+		v.flushScrollIntoView()
+		return
+	}
+
 	v.layoutGen++
 	if v.layoutGen == 0 {
 		v.layoutGen = 1
 	}
 
-	root := v.nodes.at(int(v.rootNode))
-	rootRTL := v.surf != nil && v.surf.Env().RightToLeft
-	sameViewport := v.lastLayoutW == w && v.lastLayoutH == h
 	if sameViewport && !v.fullLayoutNeeded && root.dirty&(nodeDirtyBuild|nodeDirtyLayout) == 0 {
 		if v.scopeLocalDirty && len(v.rebuiltScopes) > 0 && v.tryScopeLocalRelayout() {
 			if len(v.dirtyBoundaries) == 0 || (root.dirty&nodeDirtySubtreeLayout == 0 && v.tryDirtyBoundariesRelayout()) {
