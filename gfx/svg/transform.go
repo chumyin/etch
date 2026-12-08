@@ -1,11 +1,7 @@
 package svg
 
 import (
-	"fmt"
-	"math"
 	"strings"
-
-	"github.com/ekesti/etch/gfx/geom"
 )
 
 // Align specifies viewBox alignment within its destination viewport.
@@ -77,7 +73,6 @@ func ParsePreserveAspectRatio(s string) (Align, MeetOrSlice, bool) {
 	return align, mos, true
 }
 
-
 func alignFactors(a Align) (float32, float32) {
 	switch a {
 	case AlignXMinYMin:
@@ -100,4 +95,3 @@ func alignFactors(a Align) (float32, float32) {
 		return 0.5, 0.5
 	}
 }
-

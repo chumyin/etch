@@ -1,16 +1,13 @@
 package ui
 
 import (
-	"fmt"
-	"math"
 	"unsafe"
 
 	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/gfx/text"
 )
 
-// Handle is a 16 B stack value identifying a reconciled node during synchronous
-// main-thread build. Methods return Handle by value with zero heap allocations.
+// Handle is a 16 B pointer-free value identifying a reconciled node during build.
 type Handle struct {
 	c  *Ctx
 	id NodeID
@@ -19,8 +16,6 @@ type Handle struct {
 
 var _ = [1]struct{}{}[unsafe.Sizeof(Handle{})-16]
 
-// Valid reports whether h refers to a mounted node handle without allocating
-// or touching the View's lazy NodeKey index.
 func (h Handle) Valid() bool { return h.id != 0 }
 
 func newHandle(c *Ctx, kind nodeKind) Handle {
@@ -33,54 +28,63 @@ func newHandleFlag(c *Ctx, kind nodeKind) (Handle, bool) {
 		return Handle{}, false
 	}
 	id, reused := c.v.reconcileChild(c.curParent, 0, kind)
-	if c.v.dev != nil && c.v.dev.bodyCalled != nil {
-		delete(c.v.dev.bodyCalled, id)
-	}
-	if reused {
-	}
 	return Handle{c: c, id: id}, reused
 }
 
-// Box creates a generic container / rectangle node.
-func Box(c *Ctx) Handle { return newHandle(c, nodeBox) }
-
-// Row creates a horizontal linear layout container.
-func Row(c *Ctx) Handle { return newHandle(c, nodeRow) }
-
-// Col creates a vertical linear layout container.
-func Col(c *Ctx) Handle { return newHandle(c, nodeCol) }
-
-// Wrap creates a flow-wrapping layout container.
-func Wrap(c *Ctx) Handle { return newHandle(c, nodeWrap) }
-
-// Grid creates a 2D track-sizing grid layout container.
-func Grid(c *Ctx) Handle { return newHandle(c, nodeGrid) }
-
-// ZStack creates an overlapping stack container.
-func ZStack(c *Ctx) Handle { return newHandle(c, nodeZStack) }
-
-// Custom creates a container driven by a user-supplied CustomLayout.
+func Box(c *Ctx) Handle                    { return newHandle(c, nodeBox) }
+func Row(c *Ctx) Handle                    { return newHandle(c, nodeRow) }
+func Col(c *Ctx) Handle                    { return newHandle(c, nodeCol) }
+func Wrap(c *Ctx) Handle                   { return newHandle(c, nodeWrap) }
+func Grid(c *Ctx) Handle                   { return newHandle(c, nodeGrid) }
+func ZStack(c *Ctx) Handle                 { return newHandle(c, nodeZStack) }
 func Custom(c *Ctx, l CustomLayout) Handle { return Box(c).customLayout(l) }
 
-// Spacer creates an expanding flexible spacer inside Row/Col containers.
 func Spacer(c *Ctx) Handle {
 	h := newHandle(c, nodeSpacer)
 	if h.id != 0 {
-		n := h.c.v.nodes.at(int(h.id))
-		n.setSizeAt(0, Fill)
-		n.setSizeAt(1, Fill)
+		h.c.v.styles[h.id].W = Fill
+		h.c.v.styles[h.id].H = Fill
 	}
 	return h
 }
 
-// Text creates a retained text leaf bound via engine.TextBlock.
-// When styles are omitted, Text inherits all fields from cascading EnvTextStyle and EnvFg.
-// When multiple styles are passed, non-zero fields merge left-to-right.
 func Text(c *Ctx, s string, styles ...TextStyle) Handle {
-	var style TextStyle
-	for _, st := range styles {
-		style = mergeTextStyleOver(style, st)
+	var st TextStyle
+	for _, x := range styles {
+		st = mergeTextStyleOver(st, x)
 	}
+	return buildTextNode(c, s, nil, nil, st)
+}
+
+func TextState(c *Ctx, state *State[string], styles ...TextStyle) Handle {
+	var st TextStyle
+	for _, x := range styles {
+		st = mergeTextStyleOver(st, x)
+	}
+	var s string
+	if state != nil {
+		s = state.Peek()
+	}
+	h := buildTextNode(c, s, state, nil, st)
+	if h.id != 0 && state != nil {
+		state.attachLeaf(h.c.v, uint64(h.id), notifyTextLeaf)
+	}
+	return h
+}
+
+func TextSource(c *Ctx, src *text.Source, styles ...TextStyle) Handle {
+	var st TextStyle
+	for _, x := range styles {
+		st = mergeTextStyleOver(st, x)
+	}
+	var s string
+	if src != nil {
+		s = src.String()
+	}
+	return buildTextNode(c, s, nil, src, st)
+}
+
+func buildTextNode(c *Ctx, s string, st *State[string], src *text.Source, style TextStyle) Handle {
 	h, reused := newHandleFlag(c, nodeText)
 	if h.id == 0 {
 		return h
@@ -89,159 +93,17 @@ func Text(c *Ctx, s string, styles ...TextStyle) Handle {
 	if c != nil && (c.hasEnvTextStyle || c.envTextStyleState != nil) {
 		style = mergeTextStyleOver(c.effectiveEnvTextStyle(true), style)
 	}
-	n := v.nodes.at(int(h.id))
-	ct.node = h.id
-	if !reused {
-		ct.str = s
-		v.setColdTextStyle(ct, style)
-		ct.dirty = true
-		if c != nil && (c.hasEnvFg || c.envFgState != nil) {
-			if fg, ok := c.effectiveEnvFg(true); ok {
-				h = h.Fg(fg)
-			}
-		}
-		return h
+	if v.texts == nil {
+		v.texts = make(map[NodeID]*textNodeState, 32)
 	}
-			ex.st = nil
-			ct.invalidate()
-		}
-		if ex.src != nil {
-			ex.src = nil
-			ex.srcVer = 0
-			ct.invalidate()
-		}
-		if len(ex.spans) > 0 || len(ex.bgSpans) > 0 || len(ex.decs) > 0 || ex.encodedSpans != "" || len(ex.hitSpans) > 0 {
-			layoutChanged := ex.encodedSpans != ""
-			ex.spans = ex.spans[:0]
-			ex.bgSpans = ex.bgSpans[:0]
-			ex.decs = ex.decs[:0]
-			ex.encodedSpans = ""
-			ex.hitSpans = ex.hitSpans[:0]
-			ct.invalidate()
-			if layoutChanged {
-			}
-		}
+	tx := v.texts[h.id]
+	if tx == nil {
+		tx = &textNodeState{}
+		v.texts[h.id] = tx
 	}
-	if ct.str != s {
-		ct.str = s
-		ct.invalidate()
-			ex.hasSel = false
-			ex.selStart = 0
-			ex.selEnd = 0
-		}
-	}
-	if v.setColdTextStyle(ct, style) {
-		ct.invalidate()
-	}
-	if ct.dirty {
-	}
-	if c != nil && (c.hasEnvFg || c.envFgState != nil) {
-		if fg, ok := c.effectiveEnvFg(true); ok {
-			h = h.Fg(fg)
-		}
-	}
-	return h
-}
-
-// TextState creates a retained text leaf directly bound to st so string updates
-// re-shape only this node's TextBlock without rebuilding parent scopes.
-// When styles are omitted, TextState inherits all fields from cascading EnvTextStyle and EnvFg.
-// When multiple styles are passed, non-zero fields merge left-to-right.
-func TextState(c *Ctx, st *State[string], styles ...TextStyle) Handle {
-	var style TextStyle
-	for _, ts := range styles {
-		style = mergeTextStyleOver(style, ts)
-	}
-	h := newHandle(c, nodeText)
-	if h.id == 0 {
-		return h
-	}
-	v := h.c.v
-	if c != nil && (c.hasEnvTextStyle || c.envTextStyleState != nil) {
-		style = mergeTextStyleOver(c.effectiveEnvTextStyle(true), style)
-	}
-	n := v.nodes.at(int(h.id))
-	}
-	var curSt *State[string]
-	if ex != nil {
-		curSt = ex.st
-	}
-	if curSt != st {
-		if curSt != nil {
-	}
-	if ex != nil && (len(ex.spans) > 0 || len(ex.bgSpans) > 0 || len(ex.decs) > 0 || ex.encodedSpans != "" || len(ex.hitSpans) > 0) {
-		layoutChanged := ex.encodedSpans != ""
-		ex.spans = ex.spans[:0]
-		ex.bgSpans = ex.bgSpans[:0]
-		ex.decs = ex.decs[:0]
-		ex.encodedSpans = ""
-		ex.hitSpans = ex.hitSpans[:0]
-		ct.invalidate()
-		if layoutChanged {
-	}
-	if c != nil && (c.hasEnvFg || c.envFgState != nil) {
-		if fg, ok := c.effectiveEnvFg(true); ok {
-			h = h.Fg(fg)
-		}
-	}
-	return h
-}
-
-// TextSource creates a retained text leaf directly backed by a mutable *text.Source
-// without copying or allocating full document strings on edits.
-// When styles are omitted, TextSource inherits all fields from cascading EnvTextStyle and EnvFg.
-func TextSource(c *Ctx, src *text.Source, styles ...TextStyle) Handle {
-	var style TextStyle
-	for _, ts := range styles {
-		style = mergeTextStyleOver(style, ts)
-	}
-	h := newHandle(c, nodeText)
-	if h.id == 0 {
-		return h
-	}
-	v := h.c.v
-	if c != nil && (c.hasEnvTextStyle || c.envTextStyleState != nil) {
-		style = mergeTextStyleOver(c.effectiveEnvTextStyle(true), style)
-	}
-	n := v.nodes.at(int(h.id))
-	}
-	var curSrc *text.Source
-	var curVer uint64
-	if ex != nil {
-		curSrc = ex.src
-		curVer = ex.srcVer
-		if ex.st != nil {
-			ex.st = nil
-		}
-	}
-	if curSrc != src {
-		if ex != nil {
-			ex.src = src
-			ex.srcVer = ver
-			if ex.hasSel {
-				ex.hasSel = false
-				ex.selStart = 0
-				ex.selEnd = 0
-			}
-		}
-		ct.str = ""
-		ct.invalidate()
-	} else if curVer != ver {
-		if ex != nil {
-			ex.srcVer = ver
-		}
-		ct.str = ""
-		ct.invalidate()
-	}
-	if ex != nil && (len(ex.spans) > 0 || len(ex.bgSpans) > 0 || len(ex.decs) > 0 || ex.encodedSpans != "" || len(ex.hitSpans) > 0) {
-		layoutChanged := ex.encodedSpans != ""
-		ex.spans = ex.spans[:0]
-		ex.bgSpans = ex.bgSpans[:0]
-		ex.decs = ex.decs[:0]
-		ex.encodedSpans = ""
-		ex.hitSpans = ex.hitSpans[:0]
-		ct.invalidate()
-		if layoutChanged {
+	if !reused || tx.str != s || tx.style != style || tx.st != st || tx.src != src {
+		tx.str, tx.st, tx.src, tx.style, tx.dirty = s, st, src, style, true
+		v.markNodeDirty(h.id, nodeDirtyLayout)
 	}
 	if c != nil && (c.hasEnvFg || c.envFgState != nil) {
 		if fg, ok := c.effectiveEnvFg(true); ok {
@@ -252,600 +114,461 @@ func TextSource(c *Ctx, src *text.Source, styles ...TextStyle) Handle {
 }
 
 func (h Handle) Size(w, hSize Size) Handle {
-	if h.id != 0 {
-		n := h.c.v.nodes.at(int(h.id))
-		n.setSizeAt(0, w)
-		n.setSizeAt(1, hSize)
+	if h.id == 0 || h.c == nil || h.c.v == nil {
+		return h
+	}
+	st := &h.c.v.styles[h.id]
+	if st.W != w || st.H != hSize {
+		st.W, st.H = w, hSize
+		h.c.v.markNodeDirty(h.id, nodeDirtyLayout)
 	}
 	return h
 }
-
-// Fill expands both width and height to Fill.
-func (h Handle) Fill() Handle {
-	return h.Size(Fill, Fill)
+func (h Handle) Fill() Handle     { return h.Size(Fill, Fill) }
+func (h Handle) W(w Size) Handle  { return h.Size(w, h.curH()) }
+func (h Handle) H(sz Size) Handle { return h.Size(h.curW(), sz) }
+func (h Handle) curW() Size {
+	if h.id != 0 && h.c != nil && h.c.v != nil {
+		return h.c.v.styles[h.id].W
+	}
+	return Size{}
+}
+func (h Handle) curH() Size {
+	if h.id != 0 && h.c != nil && h.c.v != nil {
+		return h.c.v.styles[h.id].H
+	}
+	return Size{}
 }
 
-func (h Handle) W(w Size) Handle {
-	if h.id != 0 {
-		h.c.v.nodes.at(int(h.id)).setSizeAt(0, w)
+func (h Handle) Pad(e Edge) Handle {
+	if h.id == 0 || h.c == nil || h.c.v == nil {
+		return h
+	}
+	st := &h.c.v.styles[h.id]
+	if st.Pad != e {
+		st.Pad = e
+		h.c.v.markNodeDirty(h.id, nodeDirtyLayout)
 	}
 	return h
 }
-
-func (h Handle) H(hSize Size) Handle {
-	if h.id != 0 {
-		h.c.v.nodes.at(int(h.id)).setSizeAt(1, hSize)
-	}
-	return h
-}
-
-func (h Handle) Pad(edge Edge) Handle {
-	if h.id != 0 {
-		v := h.c.v
-		n := v.nodes.at(int(h.id))
-		}
-	}
-	return h
-}
-
-// PadLogical sets direction-relative padding where edge.Left is start and
-// edge.Right is end, automatically mirroring in RTL layout direction.
-func (h Handle) PadLogical(edge Edge) Handle {
-	if h.id != 0 {
-		v := h.c.v
-	}
-	return h
-}
-
-// PadStart sets logical start padding (left in LTR, right in RTL).
-func (h Handle) PadStart(dp float32) Handle {
-	if h.id != 0 {
-		v := h.c.v
-	}
-	return h
-}
-
-// PadEnd sets logical end padding (right in LTR, left in RTL).
-func (h Handle) PadEnd(dp float32) Handle {
-	if h.id != 0 {
-		v := h.c.v
-	}
-	return h
-}
-
-func (h Handle) PadAll(dp float32) Handle { return h.Pad(PadAll(dp)) }
-
-func (h Handle) PadXY(x, y float32) Handle { return h.Pad(PadXY(x, y)) }
-
+func (h Handle) PadAll(dp float32) Handle          { return h.Pad(PadAll(dp)) }
+func (h Handle) PadXY(x, y float32) Handle         { return h.Pad(PadXY(x, y)) }
 func (h Handle) PadTRBL(t, r, b, l float32) Handle { return h.Pad(PadTRBL(t, r, b, l)) }
-
-func (h Handle) Gap(dp float32) Handle {
-	if h.id != 0 {
-		v := h.c.v
-		n := v.nodes.at(int(h.id))
+func (h Handle) PadLogical(e Edge) Handle          { return h.Pad(e) }
+func (h Handle) PadStart(dp float32) Handle        { e := h.curPad(); e.Left = dp; return h.Pad(e) }
+func (h Handle) PadEnd(dp float32) Handle          { e := h.curPad(); e.Right = dp; return h.Pad(e) }
+func (h Handle) curPad() Edge {
+	if h.id != 0 && h.c != nil && h.c.v != nil {
+		return h.c.v.styles[h.id].Pad
 	}
-	return h
+	return Edge{}
 }
 
-func (h Handle) RowColGap(rowGap, colGap float32) Handle {
-	if h.id != 0 {
-		v := h.c.v
-		n := v.nodes.at(int(h.id))
+func (h Handle) Gap(dp float32) Handle { return h.RowColGap(dp, dp) }
+func (h Handle) RowColGap(row, col float32) Handle {
+	if h.id == 0 || h.c == nil || h.c.v == nil {
+		return h
+	}
+	st := &h.c.v.styles[h.id]
+	if st.GapRow != row || st.GapCol != col {
+		st.GapRow, st.GapCol = row, col
+		h.c.v.markNodeDirty(h.id, nodeDirtyLayout)
 	}
 	return h
 }
 
 func (h Handle) Align(main, cross Align) Handle {
-	if h.id != 0 {
-		v := h.c.v
-		n := v.nodes.at(int(h.id))
-		n.setAlign(main, cross)
-		if n.kind == nodeGrid {
-			g.flags |= gridFlagAlignMain | gridFlagAlignCross
-		}
+	if h.id == 0 || h.c == nil || h.c.v == nil {
+		return h
+	}
+	st := &h.c.v.styles[h.id]
+	if st.MainAlign != main || st.CrossAlign != cross {
+		st.MainAlign, st.CrossAlign = main, cross
+		h.c.v.markNodeDirty(h.id, nodeDirtyLayout)
 	}
 	return h
 }
-
-// Center aligns children to the center along both main and cross axes.
-func (h Handle) Center() Handle {
-	return h.Align(AlignCenter, AlignCenter)
-}
-
-// Cross sets cross-axis alignment while preserving the node's main-axis alignment.
+func (h Handle) Center() Handle { return h.Align(AlignCenter, AlignCenter) }
 func (h Handle) Cross(cross Align) Handle {
-	if h.id != 0 {
-		v := h.c.v
-		n := v.nodes.at(int(h.id))
-		n.setAlign(n.mainAlign(), cross)
-		if n.kind == nodeGrid {
-			g.flags |= gridFlagAlignCross
-		}
+	if h.id != 0 && h.c != nil && h.c.v != nil {
+		return h.Align(h.c.v.styles[h.id].MainAlign, cross)
+	}
+	return h
+}
+func (h Handle) Justify(main Align) Handle {
+	if h.id != 0 && h.c != nil && h.c.v != nil {
+		return h.Align(main, h.c.v.styles[h.id].CrossAlign)
+	}
+	return h
+}
+func (h Handle) AlignSelf(a Align) Handle {
+	if h.id != 0 && h.c != nil && h.c.v != nil {
+		h.c.v.styles[h.id].AlignSelf, h.c.v.styles[h.id].HasAlignSelf = a, true
+		h.c.v.markNodeDirty(h.id, nodeDirtyLayout)
+	}
+	return h
+}
+func (h Handle) AlignContent(a Align) Handle {
+	if h.id != 0 && h.c != nil && h.c.v != nil {
+		h.c.v.styles[h.id].AlignContent = a
+		h.c.v.markNodeDirty(h.id, nodeDirtyLayout)
 	}
 	return h
 }
 
-func isZeroMinSize(s Size) bool {
-	return s.Kind == SizeAuto || (s.Kind == SizeFixed && s.Val <= 0)
-}
-
-func (h Handle) MinSize(w, hSize Size) Handle {
-	if h.id != 0 {
-		v := h.c.v
-		n := v.nodes.at(int(h.id))
-		ex.minW, ex.minH = w, hSize
+func (h Handle) MinSize(w, hSz Size) Handle {
+	if h.id != 0 && h.c != nil && h.c.v != nil {
+		st := &h.c.v.styles[h.id]
+		st.MinW, st.MinH = w, hSz
+		h.c.v.markNodeDirty(h.id, nodeDirtyLayout)
 	}
 	return h
 }
-
-func (h Handle) MinW(w Size) Handle {
+func (h Handle) MinW(w Size) Handle  { return h.MinSize(w, h.curMinH()) }
+func (h Handle) MinH(hs Size) Handle { return h.MinSize(h.curMinW(), hs) }
+func (h Handle) curMinW() Size {
 	if h.id != 0 {
-		v := h.c.v
-		n := v.nodes.at(int(h.id))
+		return h.c.v.styles[h.id].MinW
+	}
+	return Size{}
+}
+func (h Handle) curMinH() Size {
+	if h.id != 0 {
+		return h.c.v.styles[h.id].MinH
+	}
+	return Size{}
+}
+
+func (h Handle) MaxSize(w, hSz Size) Handle {
+	if h.id != 0 && h.c != nil && h.c.v != nil {
+		st := &h.c.v.styles[h.id]
+		st.MaxW, st.MaxH = w, hSz
+		h.c.v.markNodeDirty(h.id, nodeDirtyLayout)
 	}
 	return h
 }
-
-func (h Handle) MinH(hSize Size) Handle {
+func (h Handle) MaxW(w Size) Handle  { return h.MaxSize(w, h.curMaxH()) }
+func (h Handle) MaxH(hs Size) Handle { return h.MaxSize(h.curMaxW(), hs) }
+func (h Handle) curMaxW() Size {
 	if h.id != 0 {
-		v := h.c.v
-		n := v.nodes.at(int(h.id))
+		return h.c.v.styles[h.id].MaxW
 	}
-	return h
+	return Size{}
 }
-
-func (h Handle) MaxSize(w, hSize Size) Handle {
+func (h Handle) curMaxH() Size {
 	if h.id != 0 {
-		v := h.c.v
-		n := v.nodes.at(int(h.id))
-		ex.maxW, ex.maxH = w, hSize
+		return h.c.v.styles[h.id].MaxH
 	}
-	return h
-}
-
-func (h Handle) MaxW(w Size) Handle {
-	if h.id != 0 {
-		v := h.c.v
-		n := v.nodes.at(int(h.id))
-	}
-	return h
-}
-
-func (h Handle) MaxH(hSize Size) Handle {
-	if h.id != 0 {
-		v := h.c.v
-		n := v.nodes.at(int(h.id))
-	}
-	return h
+	return Size{}
 }
 
 func (h Handle) Aspect(ratio float32) Handle {
-	if h.id != 0 {
-		v := h.c.v
+	if h.id != 0 && h.c != nil && h.c.v != nil {
+		h.c.v.styles[h.id].Aspect = max(ratio, 0)
+		h.c.v.markNodeDirty(h.id, nodeDirtyLayout)
 	}
 	return h
 }
-
 func (h Handle) Shrink(weight float32) Handle {
-	if h.id != 0 {
-		v := h.c.v
-		n := v.nodes.at(int(h.id))
-		w := max(weight, 0)
-		if w == 1 {
-			n.sizeKinds = (n.sizeKinds | sizeFlagShrink1) &^ sizeFlagHasExtraShrink
-				ex.flags &^= extraFlagShrink
-				ex.shrink = 0
-			}
-			return h
-		}
-		if w == 0 {
-			n.sizeKinds |= sizeFlagShrinkExplicit0
-				ex.flags &^= extraFlagShrink
-				ex.shrink = 0
-			}
-			return h
-		}
-		n.sizeKinds = (n.sizeKinds &^ sizeFlagShrink1) | sizeFlagHasExtraShrink
-		ex.shrink = w
-		ex.flags |= extraFlagShrink
-	}
-	return h
-}
-
-func (h Handle) Justify(main Align) Handle {
-	if h.id != 0 {
-		v := h.c.v
-		n := v.nodes.at(int(h.id))
-		n.setAlign(main, n.crossAlign())
-		if n.kind == nodeGrid {
-			g.flags |= gridFlagAlignMain
-		}
-	}
-	return h
-}
-
-func (h Handle) AlignSelf(a Align) Handle {
-	if h.id != 0 {
-		h.c.v.nodes.at(int(h.id)).setAlignSelf(a)
-	}
-	return h
-}
-
-func (h Handle) AlignContent(a Align) Handle {
-	if h.id != 0 {
-		v := h.c.v
+	if h.id != 0 && h.c != nil && h.c.v != nil {
+		h.c.v.styles[h.id].Shrink, h.c.v.styles[h.id].HasShrink = max(weight, 0), true
+		h.c.v.markNodeDirty(h.id, nodeDirtyLayout)
 	}
 	return h
 }
 
 func (h Handle) GridCols(tracks ...Track) Handle {
-	if h.id != 0 {
-		v := h.c.v
-		n := v.nodes.at(int(h.id))
-		}
+	if h.id != 0 && h.c != nil && h.c.v != nil {
+		g := h.c.v.ensureGridTracks(h.id)
+		g.cols = append(g.cols[:0], tracks...)
+		h.c.v.grids[h.id] = g
+		h.c.v.markNodeDirty(h.id, nodeDirtyLayout)
 	}
 	return h
 }
-
 func (h Handle) GridRows(tracks ...Track) Handle {
-	if h.id != 0 {
-		v := h.c.v
-		n := v.nodes.at(int(h.id))
-		}
+	if h.id != 0 && h.c != nil && h.c.v != nil {
+		g := h.c.v.ensureGridTracks(h.id)
+		g.rows = append(g.rows[:0], tracks...)
+		h.c.v.grids[h.id] = g
+		h.c.v.markNodeDirty(h.id, nodeDirtyLayout)
 	}
 	return h
 }
-
 func (h Handle) GridAutoRows(t Track) Handle {
-	if h.id != 0 {
-		v := h.c.v
-		}
+	if h.id != 0 && h.c != nil && h.c.v != nil {
+		g := h.c.v.ensureGridTracks(h.id)
+		g.autoRow = t
+		h.c.v.grids[h.id] = g
+		h.c.v.markNodeDirty(h.id, nodeDirtyLayout)
 	}
 	return h
 }
-
 func (h Handle) GridAutoCols(t Track) Handle {
-	if h.id != 0 {
-		v := h.c.v
-		}
+	if h.id != 0 && h.c != nil && h.c.v != nil {
+		g := h.c.v.ensureGridTracks(h.id)
+		g.autoCol = t
+		h.c.v.grids[h.id] = g
+		h.c.v.markNodeDirty(h.id, nodeDirtyLayout)
 	}
 	return h
 }
-
 func (h Handle) GridAutoFlow(f GridAutoFlow) Handle {
-	if h.id != 0 {
-		v := h.c.v
-		}
+	if h.id != 0 && h.c != nil && h.c.v != nil {
+		h.c.v.styles[h.id].GridFlow = f
+		h.c.v.markNodeDirty(h.id, nodeDirtyLayout)
 	}
 	return h
 }
-
-// GridPlacement positions a Grid child using 1-based column/row indices (0 = auto)
-// and cell spans (<= 0 defaults to 1).
 func (h Handle) GridPlacement(colStart, rowStart, colSpan, rowSpan int) Handle {
-	if h.id != 0 {
-		v := h.c.v
-		var cs, rs, cw, rh uint16
-		if colStart > 0 {
-			cs = uint16(min(colStart, math.MaxUint16))
-		}
-		if rowStart > 0 {
-			rs = uint16(min(rowStart, math.MaxUint16))
-		}
-		cw = 1
-		if colSpan > 0 {
-			cw = uint16(min(colSpan, math.MaxUint16))
-		}
-		rh = 1
-		if rowSpan > 0 {
-			rh = uint16(min(rowSpan, math.MaxUint16))
-		}
-		if ex.gridColStart != cs || ex.gridRowStart != rs || ex.gridColSpan != cw || ex.gridRowSpan != rh {
-			ex.gridColStart, ex.gridRowStart = cs, rs
-			ex.gridColSpan, ex.gridRowSpan = cw, rh
-		}
+	if h.id != 0 && h.c != nil && h.c.v != nil {
+		st := &h.c.v.styles[h.id]
+		st.GridColStart, st.GridRowStart = int16(max(colStart, 0)), int16(max(rowStart, 0))
+		st.GridColSpan, st.GridRowSpan = uint16(max(colSpan, 1)), uint16(max(rowSpan, 1))
+		h.c.v.markNodeDirty(h.id, nodeDirtyLayout)
 	}
 	return h
 }
-
-// Span sets the Grid child column and row spans while preserving explicit start indices.
 func (h Handle) Span(cols, rows int) Handle {
-	if h.id != 0 {
-		v := h.c.v
-		cw := uint16(1)
-		if cols > 0 {
-			cw = uint16(min(cols, math.MaxUint16))
-		}
-		rh := uint16(1)
-		if rows > 0 {
-			rh = uint16(min(rows, math.MaxUint16))
-		}
-		if ex.gridColSpan != cw || ex.gridRowSpan != rh {
-			ex.gridColSpan, ex.gridRowSpan = cw, rh
-		}
+	if h.id != 0 && h.c != nil && h.c.v != nil {
+		st := &h.c.v.styles[h.id]
+		return h.GridPlacement(int(st.GridColStart), int(st.GridRowStart), cols, rows)
 	}
 	return h
 }
 
-func (h Handle) hidden() Handle {
-	if h.id != 0 {
-		h.c.v.nodes.at(int(h.id)).flags |= nodeFlagHidden
-	}
-	return h
-}
-
-// Collapsed collapses this node so it occupies no layout space and does not paint.
 func (h Handle) Collapsed() Handle {
-	if h.id != 0 {
-		h.c.v.nodes.at(int(h.id)).flags |= nodeFlagCollapsed
+	if h.id != 0 && h.c != nil && h.c.v != nil {
+		h.c.v.headers[h.id].Flags |= nodeFlagCollapsed
+		h.c.v.markNodeDirty(h.id, nodeDirtyLayout)
 	}
 	return h
 }
-
 func (h Handle) Dir(d Dir) Handle {
-	if h.id != 0 {
-		h.c.v.nodes.at(int(h.id)).setDir(d)
+	if h.id != 0 && h.c != nil && h.c.v != nil {
+		h.c.v.headers[h.id].Dir = d
+		h.c.v.markNodeDirty(h.id, nodeDirtyLayout)
 	}
 	return h
 }
-
 func (h Handle) RelayoutBoundary() Handle {
-	if h.id != 0 {
-		h.c.v.nodes.at(int(h.id)).flags |= nodeFlagRelayoutBound
+	if h.id != 0 && h.c != nil && h.c.v != nil {
+		h.c.v.headers[h.id].Flags |= nodeFlagRelayoutBound
 	}
 	return h
 }
 
 func (h Handle) TextOpts(o TextOpts) Handle {
-	if h.id != 0 {
-		v := h.c.v
-		n := v.nodes.at(int(h.id))
-		if n.kind == nodeText {
-			}
+	if h.id != 0 && h.c != nil && h.c.v != nil {
+		if tx := h.c.v.texts[h.id]; tx != nil && tx.opts != o {
+			tx.opts, tx.dirty = o, true
+			h.c.v.markNodeDirty(h.id, nodeDirtyLayout)
 		}
 	}
 	return h
 }
-
 func (h Handle) MaxLines(n int) Handle {
-	if h.id != 0 {
-		v := h.c.v
-		nd := v.nodes.at(int(h.id))
-		if nd.kind == nodeText {
-			}
-		}
+	if tx := h.curText(); tx != nil {
+		o := tx.opts
+		o.MaxLines = n
+		return h.TextOpts(o)
 	}
 	return h
 }
-
-func (h Handle) Truncate(mode TruncateMode) Handle {
-	if h.id != 0 {
-		v := h.c.v
-		nd := v.nodes.at(int(h.id))
-		if nd.kind == nodeText {
-			}
-		}
+func (h Handle) Truncate(m TruncateMode) Handle {
+	if tx := h.curText(); tx != nil {
+		o := tx.opts
+		o.Truncate = m
+		return h.TextOpts(o)
 	}
 	return h
 }
-
-// NoWrap disables line wrapping on a text node.
 func (h Handle) NoWrap() Handle {
-	if h.id != 0 {
-		v := h.c.v
-		nd := v.nodes.at(int(h.id))
-		if nd.kind == nodeText {
-			}
-		}
+	if tx := h.curText(); tx != nil {
+		o := tx.opts
+		o.NoWrap = true
+		return h.TextOpts(o)
 	}
 	return h
 }
-
-// Ellipsis constrains a text node to a single non-wrapping line truncated with an end ellipsis.
-// In horizontal Row layouts, truncating text automatically defaults to shrink weight 1 unless
-// overridden by an explicit Shrink(...) call.
 func (h Handle) Ellipsis() Handle {
-	if h.id != 0 {
-		v := h.c.v
-		nd := v.nodes.at(int(h.id))
-		if nd.kind == nodeText {
-			opts := v.textStyleEntry(ct).opts
-			if !opts.NoWrap || opts.Truncate != TruncateEnd || opts.MaxLines != 1 {
-				opts.NoWrap = true
-				opts.Truncate = TruncateEnd
-				opts.MaxLines = 1
-				v.setColdTextOpts(nd, ct, opts)
-				ct.invalidate()
-			}
+	if tx := h.curText(); tx != nil {
+		o := tx.opts
+		if o.MaxLines == 0 {
+			o.MaxLines = 1
 		}
+		return h.TextOpts(o)
 	}
 	return h
 }
-
 func (h Handle) TextAlign(a TextAlign) Handle {
-	if h.id != 0 {
-		v := h.c.v
-		nd := v.nodes.at(int(h.id))
-		if nd.kind == nodeText {
-			}
-		}
+	if tx := h.curText(); tx != nil {
+		o := tx.opts
+		o.Align = a
+		return h.TextOpts(o)
 	}
 	return h
+}
+func (h Handle) curText() *textNodeState {
+	if h.id != 0 && h.c != nil && h.c.v != nil {
+		return h.c.v.texts[h.id]
+	}
+	return nil
 }
 
 func (h Handle) Pos(x, y float32) Handle {
-	if h.id != 0 {
-		v := h.c.v
-		n := v.nodes.at(int(h.id))
-		n.flags |= nodeFlagExplicitPos
-		cl.posX, cl.posY = x, y
+	if h.id != 0 && h.c != nil && h.c.v != nil {
+		h.c.v.styles[h.id].PosX, h.c.v.styles[h.id].PosY = x, y
+		h.c.v.headers[h.id].Flags |= nodeFlagExplicitPos | nodeFlagFloat
+		h.c.v.markNodeDirty(h.id, nodeDirtyLayout)
 	}
 	return h
 }
-
-// Float removes the node from its parent's normal flow and gap calculation.
 func (h Handle) Float() Handle {
-	if h.id != 0 {
-		h.c.v.nodes.at(int(h.id)).flags |= nodeFlagFloat
+	if h.id != 0 && h.c != nil && h.c.v != nil {
+		h.c.v.headers[h.id].Flags |= nodeFlagFloat
+		h.c.v.markNodeDirty(h.id, nodeDirtyLayout)
 	}
 	return h
 }
-
-// Inset pins all 4 edges relative to the parent box (combining opposite edges stretches that axis).
 func (h Handle) Inset(e Edge) Handle {
-	if h.id != 0 {
-		v := h.c.v
-		ex.inset = e
-		ex.flags |= extraFlagInsetTop | extraFlagInsetRight | extraFlagInsetBottom | extraFlagInsetLeft
+	if h.id != 0 && h.c != nil && h.c.v != nil {
+		st := &h.c.v.styles[h.id]
+		st.Inset, st.InsetMask = e, 0xF
+		h.c.v.headers[h.id].Flags |= nodeFlagFloat
+		h.c.v.markNodeDirty(h.id, nodeDirtyLayout)
 	}
 	return h
 }
-
-func (h Handle) InsetTop(dp float32) Handle {
-	if h.id != 0 {
-		v := h.c.v
-		ex.inset.Top = dp
-		ex.flags |= extraFlagInsetTop
+func (h Handle) InsetTop(dp float32) Handle    { return h.setInsetBit(0, dp) }
+func (h Handle) InsetRight(dp float32) Handle  { return h.setInsetBit(1, dp) }
+func (h Handle) InsetBottom(dp float32) Handle { return h.setInsetBit(2, dp) }
+func (h Handle) InsetLeft(dp float32) Handle   { return h.setInsetBit(3, dp) }
+func (h Handle) setInsetBit(axis uint8, dp float32) Handle {
+	if h.id == 0 || h.c == nil || h.c.v == nil {
+		return h
 	}
+	st := &h.c.v.styles[h.id]
+	switch axis {
+	case 0:
+		st.Inset.Top = dp
+	case 1:
+		st.Inset.Right = dp
+	case 2:
+		st.Inset.Bottom = dp
+	case 3:
+		st.Inset.Left = dp
+	}
+	st.InsetMask |= 1 << axis
+	h.c.v.headers[h.id].Flags |= nodeFlagFloat
+	h.c.v.markNodeDirty(h.id, nodeDirtyLayout)
 	return h
 }
 
-func (h Handle) InsetRight(dp float32) Handle {
-	if h.id != 0 {
-		v := h.c.v
-		ex.inset.Right = dp
-		ex.flags |= extraFlagInsetRight
-	}
-	return h
-}
-
-func (h Handle) InsetBottom(dp float32) Handle {
-	if h.id != 0 {
-		v := h.c.v
-		ex.inset.Bottom = dp
-		ex.flags |= extraFlagInsetBottom
-	}
-	return h
-}
-
-func (h Handle) InsetLeft(dp float32) Handle {
-	if h.id != 0 {
-		v := h.c.v
-		ex.inset.Left = dp
-		ex.flags |= extraFlagInsetLeft
-	}
-	return h
-}
-
-// AnchorTo floats this node and positions it relative to the node bound to target,
-// flipping/clamping automatically within viewport bounds unless disabled in opts.
-// When opts is omitted, defaults to AnchorOpts{}.
 func (h Handle) AnchorTo(target *Ref, opts ...AnchorOpts) Handle {
-	if h.id != 0 {
-		var o AnchorOpts
-		if len(opts) > 0 {
-			o = opts[0]
-		}
-		v := h.c.v
-		n := v.nodes.at(int(h.id))
-		n.flags |= nodeFlagFloat
-		anc.node = h.id
-		anc.side = o.Side
-		anc.align = o.Align
-		anc.offset = o.Offset
-		anc.crossOffset = o.CrossOffset
-		anc.margin = o.Margin
-		anc.flags = 0
-		if o.NoFlip {
-			anc.flags |= anchorFlagNoFlip
-		}
-		if o.NoClamp {
-			anc.flags |= anchorFlagNoClamp
-		}
-		v.setColdAnchorRef(cl.anchorIdx, target)
+	if h.id == 0 || h.c == nil || h.c.v == nil || target == nil {
+		return h
 	}
+	var o AnchorOpts
+	if len(opts) > 0 {
+		o = opts[0]
+	}
+	v := h.c.v
+	if v.anchors == nil {
+		v.anchors = make(map[NodeID]anchorNodeState, 8)
+	}
+	v.anchors[h.id] = anchorNodeState{target: target, opts: o}
+	v.headers[h.id].Flags |= nodeFlagAnchor | nodeFlagFloat
+	v.markNodeDirty(h.id, nodeDirtyLayout)
 	return h
 }
 
 func (h Handle) customLayout(l CustomLayout) Handle {
-	if h.id != 0 {
-		v := h.c.v
-		n := v.nodes.at(int(h.id))
-		if l == nil {
-			n.layoutFlags &^= layoutFlagCustom
-		}
-		n.layoutFlags |= layoutFlagCustom
+	if h.id == 0 || h.c == nil || h.c.v == nil || l == nil {
+		return h
 	}
+	v := h.c.v
+	if v.customs == nil {
+		v.customs = make(map[NodeID]CustomLayout, 8)
+	}
+	v.customs[h.id] = l
+	v.styles[h.id].HasCustom = true
+	v.markNodeDirty(h.id, nodeDirtyLayout)
 	return h
 }
 
-// OnLayout registers a post-layout hook invoked with the node's world bounds and clipped
-// local visible rectangle whenever either changes. If fn updates State during layout, View
-// performs at most one follow-up rebuild+layout pass within the same frame (e.g. Fold).
 func (h Handle) OnLayout(fn func(bounds, visible geom.RectF)) Handle {
-	if h.id != 0 {
-		v := h.c.v
-		n := v.nodes.at(int(h.id))
-		if fn == nil {
-			n.layoutFlags &^= layoutFlagOnLayout
-				if hk.onLayout != nil {
-					removeNodeIDFromSlice(&v.onLayoutNodes, h.id)
-				}
-				hk.onLayout = nil
-			}
-			return h
-		}
-	}
-	return h
-}
-
-// Scroll enables hardware-bound GPU scrolling along the requested axes (defaulting
-// zero Axes to ScrollVertical) backed by rt/motion tracks and rt/binding.
-// Pass opts.State to attach an external *ScrollState controller.
-func (h Handle) Scroll(opts ...ScrollOpts) Handle {
-	if h.id != 0 {
-		var o ScrollOpts
-		if len(opts) > 0 {
-			o = opts[0]
-		}
-		h.c.v.attachScrollFacet(h.id, o.State, o)
-	}
-	return h
-}
-
-// Sticky pins this node cleanly within its enclosing Scroll container on the GPU
-// via clamped LayerBinding links (zero Go rebuilds or relayouts while scrolling).
-func (h Handle) Sticky(opts StickyOpts) Handle {
-	if h.id != 0 {
-		h.c.v.attachStickyFacet(h.id, opts)
-	}
-	return h
-}
-
-// Body executes fn synchronously with this node as parent (zero heap AST),
-// reconciling any removed trailing children when fn returns. Invoking Body more
-// than once on the same Handle in one build pass detaches earlier children and
-// emits a duplicate_body warning in dev/uitest builds.
-func (h Handle) Body(fn func()) Handle {
 	if h.id == 0 || h.c == nil || h.c.v == nil || fn == nil {
 		return h
 	}
 	v := h.c.v
-	if v.dev != nil {
-		if v.dev.bodyCalled == nil {
-			v.dev.bodyCalled = make(map[NodeID]uint64, 32)
-		}
-		if v.dev.bodyCalled[h.id] == v.frameSeq {
-			v.emitDevWarning("duplicate_body", "warning",
-				fmt.Sprintf("body:id=%d:seq=%d", h.id, v.frameSeq),
-				fmt.Sprintf("Handle.Body called more than once on node #%d in the same build pass; earlier children were detached", h.id),
-				"avoid calling Body again on a container whose children were already mounted (e.g. kit Parts like SliderParts.Root)",
-				h.id, h.c.curScope, captureCallerLoc(2))
-		}
-		v.dev.bodyCalled[h.id] = v.frameSeq
+	if v.onLayouts == nil {
+		v.onLayouts = make(map[NodeID]func(geom.RectF, geom.RectF), 8)
 	}
-	v.pushParent(h.c, h.id)
-	fn()
-	v.popParent(h.c)
+	v.onLayouts[h.id] = fn
+	v.styles[h.id].HasOnLayout = true
 	return h
+}
+
+func (h Handle) Scroll(opts ...ScrollOpts) Handle {
+	if h.id == 0 || h.c == nil || h.c.v == nil {
+		return h
+	}
+	var o ScrollOpts
+	if len(opts) > 0 {
+		o = opts[0]
+	}
+	if o.Axes == 0 {
+		o.Axes = ScrollVertical
+	}
+	v := h.c.v
+	if v.scrolls == nil {
+		v.scrolls = make(map[NodeID]*scrollNodeState, 8)
+	}
+	sn := v.scrolls[h.id]
+	if sn == nil {
+		sn = &scrollNodeState{}
+		v.scrolls[h.id] = sn
+	}
+	sn.opts, sn.state = o, o.State
+	v.styles[h.id].HasScroll = true
+	v.headers[h.id].HitFlags |= 256 // hit.FlagScrollable
+	v.markNodeDirty(h.id, nodeDirtyLayout)
+	return h
+}
+
+func (h Handle) Sticky(opts StickyOpts) Handle {
+	if h.id == 0 || h.c == nil || h.c.v == nil {
+		return h
+	}
+	v := h.c.v
+	if v.scrolls == nil {
+		v.scrolls = make(map[NodeID]*scrollNodeState, 8)
+	}
+	sn := v.scrolls[h.id]
+	if sn == nil {
+		sn = &scrollNodeState{}
+		v.scrolls[h.id] = sn
+	}
+	cp := opts
+	sn.sticky = &cp
+	v.markNodeDirty(h.id, nodeDirtySubtreeEmit)
+	return h
+}
+
+func (h Handle) Body(fn func()) Handle {
+	if h.id == 0 || fn == nil || h.c == nil || h.c.v == nil {
+		return h
+	}
+	h.c.v.pushParent(h.c, h.id)
+	fn()
+	h.c.v.popParent(h.c)
+	return h
+}
+
+func (v *View) ensureGridTracks(id NodeID) gridTracksState {
+	if v.grids == nil {
+		v.grids = make(map[NodeID]gridTracksState, 4)
+	}
+	return v.grids[id]
 }

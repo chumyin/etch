@@ -2,13 +2,14 @@ package ui
 
 import (
 	"time"
-	"unsafe"
 
 	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/rt/motion"
+	"github.com/ekesti/etch/gfx/text"
+	"github.com/ekesti/etch/rt"
+	"github.com/ekesti/etch/sys/input"
 )
 
-// NodeID identifies a retained slot inside View's dense node arena (0 is invalid).
+// NodeID identifies a retained slot inside View's dense 5-table arena (0 is invalid).
 type NodeID uint32
 
 // ScopeID identifies an incremental rebuild boundary inside View (0 is invalid; 1 is root).
@@ -33,7 +34,7 @@ const (
 )
 
 const (
-	nodeFlagAlive uint8 = 1 << iota
+	nodeFlagAlive uint16 = 1 << iota
 	nodeFlagExplicitPos
 	nodeFlagHasBg
 	nodeFlagHidden
@@ -41,130 +42,115 @@ const (
 	nodeFlagCollapsed
 	nodeFlagFloat
 	nodeFlagRelayoutBound
+	nodeFlagPortal
+	nodeFlagAnchor
+	nodeFlagFocusTrap
+	nodeFlagDisabled
+	nodeFlagTextInput
+	nodeFlagAccess
+	nodeFlagInteractive
+	nodeFlagViewport
 )
 
 const (
 	nodeDirtyBuild uint8 = 1 << iota
 	nodeDirtyLayout
 	nodeDirtySubtreeLayout
-	nodeDirtySubtreeCommit
+	nodeDirtySubtreeEmit
 	nodeDirtyBoundary
 	nodeDirtyPendingChildren
 )
 
-const (
-	layoutFlagAlignSelfMask uint8 = 0x07
-	layoutFlagDirShift            = 3
-	layoutFlagDirMask       uint8 = 0x18
-	layoutFlagCustom        uint8 = 1 << 5
-	layoutFlagOnLayout      uint8 = 1 << 6
-	layoutFlagScroll        uint8 = 1 << 7
-)
-
-// TODO(lavender-wave4): replace Classic arena node fields with Lavender ~5 contiguous tables.
-	key         NodeKey       // 8 B
-	parent      NodeID        // 4 B
-	firstChild  NodeID        // 4 B
-	nextSibling NodeID        // 4 B
-	scope       ScopeID       // 4 B
-	ownedScope  ScopeID       // 4 B (non-zero for nodeScope boundaries)
-	zOrder      int32         // 4 B
-	bgRGBA      uint32        // 4 B
-	rect        [4]float32    // 16 B: x, y, w, h resolved DIPs (parent-relative during layout)
-	sizeVal     [2]float32    // 8 B: width, height constraint values
-	kind        nodeKind      // 1 B
-	flags       uint8         // 1 B
-	dirty       uint8         // 1 B
-	sizeKinds   uint8         // 1 B: low 4 bits W Kind, high 4 bits H Kind
-	align       uint8         // 1 B: low 4 bits Main, high 4 bits Cross
-	layoutFlags uint8         // 1 B: bits 0..2 alignSelf(+1), 3..4 dir, 5 custom, 6 onLayout, 7 scroll -> 96 B
+// Table 1: NodeHeader holds dense tree topology, scope ownership, generation, and flags (0 Go pointers).
+type NodeHeader struct {
+	Key         NodeKey
+	Parent      NodeID
+	FirstChild  NodeID
+	NextSibling NodeID
+	Scope       ScopeID
+	OwnedScope  ScopeID
+	Gen         uint32
+	ZOrder      int32
+	Kind        nodeKind
+	Dirty       uint8
+	Dir         Dir
+	ClipMode    ClipMode
+	CornerStyle CornerStyle
+	Cursor      input.Cursor
+	Flags       uint16
+	HitFlags    uint16 // hit.NodeFlags
 }
 
+func (n *NodeHeader) isAlive() bool            { return n.Flags&nodeFlagAlive != 0 }
+func (n *NodeHeader) isRelayoutBoundary() bool { return n.Flags&nodeFlagRelayoutBound != 0 }
 
-func boolToInt(b bool) int {
-	if b {
-		return 0
-	}
-	return 2
+// Table 2: LayoutStyle holds dense layout constraints & grid placement (0 Go pointers).
+type LayoutStyle struct {
+	W, H           Size
+	MinW, MaxW     Size
+	MinH, MaxH     Size
+	Aspect         float32
+	Pad            Edge
+	Margin         Edge
+	GapRow, GapCol float32
+	Shrink         float32
+	HasShrink      bool
+	MainAlign      Align
+	CrossAlign     Align
+	AlignContent   Align
+	AlignSelf      Align
+	HasAlignSelf   bool
+	PosX, PosY     float32
+	Inset          Edge
+	InsetMask      uint8 // 0=top, 1=right, 2=bottom, 3=left
+	GridColStart   int16
+	GridRowStart   int16
+	GridColSpan    uint16
+	GridRowSpan    uint16
+	GridFlow       GridAutoFlow
+	HasScroll      bool
+	HasCustom      bool
+	HasOnLayout    bool
 }
 
-
-	if n.flags&nodeFlagRelayoutBound != 0 {
-		return true
-	}
-	if n.kind == nodeScope {
-		return false
-	}
-	wk, hk := n.sizeKind(0), n.sizeKind(1)
-	return (wk == SizeFixed || wk == SizePercent) && (hk == SizeFixed || hk == SizePercent)
+// Table 3: LayoutBox holds dense resolved layout geometry, visible clip bounds, and hit slop (0 Go pointers).
+type LayoutBox struct {
+	Rect               [4]float32 // parent-relative x, y, w, h DIPs
+	AbsX, AbsY         float32    // surface-space x, y DIPs
+	ContentW, ContentH float32
+	Baseline           float32
+	Visible            geom.RectF
+	HitSlop            [4]float32
+	HasHitSlop         bool
 }
 
-	v := n.layoutFlags & layoutFlagAlignSelfMask
-	if v == 0 {
-		return AlignStart, false
-	}
-	return Align(v - 1), true
+// Table 4: VisualFacet holds dense background, foreground, radii, blend/mask/effect, FLIP, and Export metadata.
+type VisualFacet struct {
+	BgRGBA         [4]float32
+	FgRGBA         [4]float32
+	HasBg, HasFg   bool
+	Radii          [4]float32
+	Opacity        float32
+	HasOpacity     bool
+	Blend          BlendMode
+	Isolate        bool
+	Mask           MaskMode
+	BlurRadius     float32
+	BackdropBlur   float32
+	ColorFilter    [4]float32
+	HasColorFilter bool
+	FLIPKey        uint64
+	HasFLIP        bool
+	ExportID       uint16
+	ExportOnly     bool
+	HasExport      bool
+	HasShadow      bool
+	HasBorder      bool
+	HasBrush       bool
+	HasTransform   bool
 }
 
-	if a > AlignBaseline {
-		n.layoutFlags &^= layoutFlagAlignSelfMask
-		return
-	}
-	n.layoutFlags = (n.layoutFlags &^ layoutFlagAlignSelfMask) | (uint8(a) + 1)
-}
-
-
-	n.layoutFlags = (n.layoutFlags &^ layoutFlagDirMask) | ((uint8(d) & 0x3) << layoutFlagDirShift)
-}
-
-const (
-	sizeFlagShrink1         uint8 = 1 << 3 // packed into axis-0 unused high bit of sizeKinds
-	sizeFlagHasExtraShrink  uint8 = 1 << 7 // packed into axis-1 unused high bit of sizeKinds
-	sizeFlagShrinkExplicit0 uint8 = sizeFlagShrink1 | sizeFlagHasExtraShrink
-)
-
-	return SizeKind((n.sizeKinds >> (axis * 4)) & 0x7)
-}
-
-	shift := axis * 4
-	n.sizeKinds = (n.sizeKinds &^ (0x7 << shift)) | ((uint8(k) & 0x7) << shift)
-}
-
-	bits := n.sizeKinds & sizeFlagShrinkExplicit0
-	switch bits {
-	case 0, sizeFlagShrinkExplicit0:
-		return 0, true
-	case sizeFlagShrink1:
-		return 1, true
-	default:
-		return 0, false
-	}
-}
-
-	return Size{Kind: n.sizeKind(axis), Val: n.sizeVal[axis]}
-}
-
-	n.setSizeKind(axis, sz.Kind)
-	n.sizeVal[axis] = sz.Val
-}
-
-
-
-	n.align = (n.align & alignFlagTextTruncate) | (uint8(main) & 0x7) | ((uint8(cross) & 0x7) << 4)
-}
-
-const alignFlagTextTruncate uint8 = 1 << 7
-
-	return n.align&alignFlagTextTruncate != 0
-}
-
-	if on {
-		n.align |= alignFlagTextTruncate
-	} else {
-		n.align &^= alignFlagTextTruncate
-	}
-}
-
+// Measure cache bits shared with layout_cache.go.
 const (
 	memoValid uint8 = 1 << iota
 	memoForceW
@@ -186,6 +172,93 @@ type measureCacheSlot struct {
 	_        [3]byte
 }
 
+// Table 5 sparse entries (allocated only on nodes using these features).
+type textNodeState struct {
+	str        string
+	st         *State[string]
+	src        *text.Source
+	srcVer     uint64
+	style      TextStyle
+	opts       TextOpts
+	layout     *text.Layout
+	spans      []TextSpan
+	selectable bool
+	dirty      bool
+	hasSel     bool
+	selStart   int
+	selEnd     int
+}
+
+type transformNodeState struct {
+	tx, ty, sx, sy, rot, ox, oy float32
+	hasScale, hasRot            bool
+	hasOrigin, hasMat4          bool
+	mat4                        [16]float32
+	chX, chY, chSX, chSY, chRot Float
+	chOpacity                   Float
+}
+
+type colorBindNode struct {
+	bg, fg Color
+}
+
+type filterNodeState struct {
+	filters  []Filter
+	backdrop []Filter
+}
+
+type gridTracksState struct {
+	cols, rows []Track
+	autoRow    Track
+	autoCol    Track
+}
+
+type interactNodeState struct {
+	input            Input
+	hasInput         bool
+	focusNode        FocusNode
+	hasFocusNode     bool
+	focusable        bool
+	preserveFocus    bool
+	opaque           bool
+	passThrough      bool
+	dragWindow       bool
+	tabIndex         int
+	hasTabIndex      bool
+	captureShortcuts bool
+	hover            *HoverSpec
+	onClick          func(*InputEvent)
+	onPointerDown    func(*InputEvent)
+	onHover          func(bool)
+	onKeyDown        func(*InputEvent)
+	onFocus          func(bool)
+	onBlur           func()
+}
+
+// HoverSpec configures GPU-accelerated Transient Hover Leasing on interactive nodes.
+type HoverSpec struct {
+	Style  Style
+	Spring SpringSpec
+}
+
+type scrollNodeState struct {
+	state    *ScrollState
+	opts     ScrollOpts
+	sticky   *StickyOpts
+	chX, chY rt.ChannelID
+}
+
+type anchorNodeState struct {
+	target *Ref
+	opts   AnchorOpts
+}
+
+type accessRelNode struct {
+	controls     []*Ref
+	describedBy  []*Ref
+	errorMessage []*Ref
+	invalid      bool
+}
 
 type scopeSubSlot struct {
 	ptr   uintptr
@@ -219,10 +292,7 @@ type scopeSlot struct {
 	motionCursor    int
 }
 
-func (ss *scopeSlot) hasBuilder() bool {
-	return ss.fn != nil || ss.forRun != nil
-}
-
+func (ss *scopeSlot) hasBuilder() bool { return ss.fn != nil || ss.forRun != nil }
 func (ss *scopeSlot) callBuilder(c *Ctx) {
 	if ss.forRun != nil {
 		ss.forRun(c, ss.forBox)
@@ -241,29 +311,21 @@ type useSlot struct {
 }
 
 type motionSlot struct {
-	key           NodeKey
-	kind          motion.TrackKind
-	track         motion.TrackID
-	target        float32
-	curVal        float32
-	used          bool
-	drivesScope   bool
-	snapped       bool
-	tweenActive   bool
-	tweenReverse  bool
-	tweenCurve    motion.CurveKind
-	tweenCadence  motion.Cadence
-	tweenFrom     float32
-	tweenMaxFPS   float32
-	tweenRepeat   int32
-	tweenDuration time.Duration
-	tweenDelay    time.Duration
-	tweenBezier   [4]float32
-	tweenResetKey uint64
+	key         NodeKey
+	kind        rt.ChannelKind
+	ch          rt.ChannelID
+	target      float32
+	curVal      float32
+	used        bool
+	drivesScope bool
+	snapped     bool
+	tweenDur    time.Duration
+	tweenDelay  time.Duration
+	tweenBezier [4]float32
+	tweenReset  uint64
 }
 
-
-// DevArenaStats reports live node/scope/cold-slab occupancy and average bytes per node.
+// DevArenaStats reports 5-table node/scope occupancy and average bytes per node.
 type DevArenaStats struct {
 	LiveNodes     int
 	LiveScopes    int
@@ -272,4 +334,11 @@ type DevArenaStats struct {
 	TotalBytes    int
 	BytesPerNode  float64
 	HotNodeSizeOf int
+}
+
+func boolToInt(b bool) int {
+	if b {
+		return 0
+	}
+	return 2
 }

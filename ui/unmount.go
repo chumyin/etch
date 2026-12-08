@@ -1,83 +1,88 @@
 package ui
 
-import (
-	"github.com/ekesti/etch/rt/motion"
-)
-
 func (v *View) freeSubtree(id NodeID) {
-	if id == 0 || int(id) >= v.nodes.len() || !v.nodes.at(int(id)).isAlive() {
-		return
-	}
-	batch := v.beginUnmountHitBatch()
-	if v.surf != nil {
-		v.freeSubtreeRec(id)
-		if batch {
-			v.flushUnmountHitBatch()
-		}
+	if id == 0 || int(id) >= len(v.headers) || !v.headers[id].isAlive() {
 		return
 	}
 	v.freeSubtreeRec(id)
-	if batch {
-		v.flushUnmountHitBatch()
-	}
 }
 
 func (v *View) freeSubtreeRec(id NodeID) {
-	if id == 0 || int(id) >= v.nodes.len() || !v.nodes.at(int(id)).isAlive() {
+	if id == 0 || int(id) >= len(v.headers) || !v.headers[id].isAlive() {
 		return
 	}
-	if sc := v.nodes.at(int(id)).ownedScope; sc != 0 && int(sc) < v.scopes.len() {
-		v.scopes.at(int(sc)).unmounting = true
+	h := &v.headers[id]
+	if sc := h.OwnedScope; sc != 0 && int(sc) < len(v.scopes) {
+		v.scopes[sc].unmounting = true
 	}
-	for ch := v.nodes.at(int(id)).firstChild; ch != 0; {
-		nxt := v.nodes.at(int(ch)).nextSibling
+	for ch := h.FirstChild; ch != 0; {
+		nxt := v.headers[ch].NextSibling
 		v.freeSubtreeRec(ch)
 		ch = nxt
 	}
-	n := v.nodes.at(int(id))
 
-		if n.ownedScope != 0 {
-			v.freeScope(n.ownedScope)
-			n.ownedScope = 0
-		}
-			n.chunk = 0
-		}
-			v.clearEffectWatch(id, true)
-				v.removeDeferredSubtree(id)
-			}
-			if cl.transIdx|cl.measIdx|cl.extraIdx|cl.gridIdx|cl.anchorIdx|cl.scrollIdx|cl.stickyIdx|cl.hookIdx|cl.flowIdx != 0 {
-					v.removeNodeHitRegion(id)
-				v.freeFlowIndex(id, cl)
-			}
-	if int(id) < v.nodeGen.len() {
-		gen := *v.nodeGen.at(int(id)) + 1
-		if gen == 0 {
-			gen = 1
-		}
-		*v.nodeGen.at(int(id)) = gen
+	h = &v.headers[id]
+	if h.OwnedScope != 0 {
+		v.freeScope(h.OwnedScope)
+		h.OwnedScope = 0
 	}
+	if h.ZOrder < 0 && h.Parent != 0 {
+		v.adjustNegZParent(h.Parent, false)
+	}
+	delete(v.negZParents, id)
+	v.clearSparseNodeState(id)
 
-	if n.zOrder < 0 && n.parent != 0 {
-		v.adjustNegZParent(n.parent, false)
+	gen := h.Gen + 1
+	if gen == 0 {
+		gen = 1
 	}
-	if len(v.negZParents) > 0 {
-		delete(v.negZParents, id)
-	}
+	*h = NodeHeader{Gen: gen}
+	v.styles[id] = LayoutStyle{}
+	v.boxes[id] = LayoutBox{}
+	v.visuals[id] = VisualFacet{}
+	v.caches[id] = measureCacheSlot{}
 	if v.dev != nil {
 		v.deleteNodeCallsite(id)
 	}
-	v.clearHitSubtreeBit(id)
-	v.clearDeferBlockerBit(id)
 	v.freeNodes = append(v.freeNodes, id)
 	v.liveNodes--
 	v.hoverChainDirty = true
 }
 
+func (v *View) clearSparseNodeState(id NodeID) {
+	delete(v.texts, id)
+	delete(v.borders, id)
+	delete(v.shadows, id)
+	delete(v.brushes, id)
+	delete(v.transforms, id)
+	delete(v.colorBinds, id)
+	delete(v.filters, id)
+	delete(v.grids, id)
+	delete(v.customs, id)
+	delete(v.draws, id)
+	delete(v.images, id)
+	delete(v.svgs, id)
+	delete(v.shaders, id)
+	delete(v.interacts, id)
+	delete(v.scrolls, id)
+	delete(v.viewports, id)
+	delete(v.accesses, id)
+	delete(v.accessProviders, id)
+	delete(v.testIDs, id)
+	delete(v.accessRels, id)
+	delete(v.portals, id)
+	delete(v.anchors, id)
+	delete(v.textInputs, id)
+	delete(v.dragSources, id)
+	delete(v.dropTargets, id)
+	delete(v.onLayouts, id)
+}
+
 func (v *View) freeScope(scID ScopeID) {
-	if scID == 0 || int(scID) >= v.scopes.len() || !v.scopes.at(int(scID)).alive {
+	if scID == 0 || int(scID) >= len(v.scopes) || !v.scopes[scID].alive {
 		return
 	}
-	ss := v.scopes.at(int(scID))
+	ss := &v.scopes[scID]
 	for _, sub := range ss.unsubs {
 		if sub.unsub != nil {
 			sub.unsub(v, scID)
@@ -88,16 +93,15 @@ func (v *View) freeScope(scID ScopeID) {
 			ss.uses[i].dispose()
 		}
 	}
+	if v.surf != nil {
 		for i := range ss.motions {
-			if ss.motions[i].track.IsValid() {
-				mot.Release(ss.motions[i].track)
-			}
-		}
+			if ss.motions[i].ch.Valid() {
+				v.surf.ReleaseChannel(ss.motions[i].ch)
 			}
 		}
 	}
-	if ss.forBox != nil && ss.parent != 0 && int(ss.parent) < v.scopes.len() {
-		parent := v.scopes.at(int(ss.parent))
+	if ss.forBox != nil && ss.parent != 0 && int(ss.parent) < len(v.scopes) {
+		parent := &v.scopes[ss.parent]
 		if parent.alive && !parent.unmounting && len(parent.forBoxFree) < 4096 {
 			if cb, ok := ss.forBox.(forBoxClearer); ok {
 				cb.clearItem()
@@ -114,4 +118,3 @@ func (v *View) freeScope(scID ScopeID) {
 	}
 	v.liveScopes--
 }
-

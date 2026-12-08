@@ -36,12 +36,12 @@ func For[T any, K comparable](c *Ctx, items []T, keyFn func(T) K, render func(*C
 	}
 	var boxSlab []forItemBox[T]
 	allocBox := func(rem int, item T) *forItemBox[T] {
-		if parentScope != 0 && int(parentScope) < v.scopes.len() {
-			if pFree := v.scopes.at(int(parentScope)).forBoxFree; len(pFree) > 0 {
+		if parentScope != 0 && int(parentScope) < len(v.scopes) {
+			if pFree := v.scopes[parentScope].forBoxFree; len(pFree) > 0 {
 				last := len(pFree) - 1
 				raw := pFree[last]
 				pFree[last] = nil
-				v.scopes.at(int(parentScope)).forBoxFree = pFree[:last]
+				v.scopes[parentScope].forBoxFree = pFree[:last]
 				if b, ok := raw.(*forItemBox[T]); ok {
 					b.item = item
 					return b
@@ -61,7 +61,6 @@ func For[T any, K comparable](c *Ctx, items []T, keyFn func(T) K, render func(*C
 		return b
 	}
 
-
 	var pathHash uint64
 	if len(c.buildFrames) > 0 {
 		pathHash = c.buildFrames[len(c.buildFrames)-1].pathHash
@@ -73,11 +72,11 @@ func For[T any, K comparable](c *Ctx, items []T, keyFn func(T) K, render func(*C
 		item := items[i]
 		nk := derivePathComparableKey(pathHash, keyFn(item))
 		id, _ := v.reconcileChild(parentNode, nk, nodeScope)
-		n := v.nodes.at(int(id))
+		n := &v.headers[id]
 
-		scID := n.ownedScope
-		if scID != 0 && int(scID) < v.scopes.len() && v.scopes.at(int(scID)).alive {
-			ss := v.scopes.at(int(scID))
+		scID := n.OwnedScope
+		if scID != 0 && int(scID) < len(v.scopes) && v.scopes[scID].alive {
+			ss := &v.scopes[scID]
 			box, ok := ss.forBox.(*forItemBox[T])
 			if !ok {
 				box = allocBox(len(items)-i, item)
@@ -104,14 +103,14 @@ func For[T any, K comparable](c *Ctx, items []T, keyFn func(T) K, render func(*C
 		}
 
 		scID = v.allocScope()
-		n.ownedScope = scID
-		ss := v.scopes.at(int(scID))
+		v.headers[id].OwnedScope = scID
+		ss := &v.scopes[scID]
 		ss.alive = true
 		ss.dirty = true
 		ss.node = id
 		ss.parent = parentScope
-		if int(parentScope) < v.scopes.len() {
-			ss.depth = v.scopes.at(int(parentScope)).depth + 1
+		if int(parentScope) < len(v.scopes) {
+			ss.depth = v.scopes[parentScope].depth + 1
 		}
 		ss.key = nk
 		if len(ctxStack) > 0 {

@@ -562,6 +562,14 @@ func (b *ChannelBank) ApplyToScene(snap *FrameSnapshot, work *scene.GPUScene, gr
 	forceAll := !b.boundApplied
 	b.boundApplied = true
 	work.Patches = work.Patches[:0]
+	markDamage := func(r geom.RectF) {
+		if r.W > 0 && r.H > 0 {
+			damage = unionRectF(damage, r)
+			if grid != nil {
+				grid.MarkRect(r)
+			}
+		}
+	}
 
 	for _, bindIdx := range b.directBinds {
 		if bindIdx >= len(snap.ChannelBinds) {
@@ -583,20 +591,20 @@ func (b *ChannelBank) ApplyToScene(snap *FrameSnapshot, work *scene.GPUScene, gr
 			if pid := scene.ParamID(cb.TargetSlot); pid > 0 && int(pid) < len(work.Params) && work.Params[pid].Color != col {
 				work.Params[pid].Color = col
 				mutated++
-				damage = unionRectF(damage, cb.Bounds)
+				markDamage(cb.Bounds)
 			}
 			if int(cb.ItemSlot) < len(work.Items) && work.Items[cb.ItemSlot].Color0 != col {
 				work.Items[cb.ItemSlot].Color0 = col
 				b.emitItemPatch(work, cb.ItemSlot)
 				mutated++
-				damage = unionRectF(damage, cb.Bounds)
+				markDamage(cb.Bounds)
 			}
 		case TargetParamScalar:
 			sc := mix4(cb.FromScalar, cb.ToScalar, val)
 			if pid := scene.ParamID(cb.TargetSlot); pid > 0 && int(pid) < len(work.Params) && work.Params[pid].Scalars != sc {
 				work.Params[pid].Scalars = sc
 				mutated++
-				damage = unionRectF(damage, cb.Bounds)
+				markDamage(cb.Bounds)
 			}
 		case TargetTransform2D:
 			if int(cb.TargetSlot) >= len(work.Transforms) {
@@ -616,22 +624,19 @@ func (b *ChannelBank) ApplyToScene(snap *FrameSnapshot, work *scene.GPUScene, gr
 			mutated++
 			curBounds := cb.Bounds
 			if prevB, ok := b.prevXFBounds[cb.TargetSlot]; ok {
-				damage = unionRectF(damage, prevB)
-				if grid != nil && prevB.W > 0 {
-					grid.MarkRect(prevB)
-				}
+				markDamage(prevB)
 			}
 			if curBounds.W > 0 {
 				curBounds.X += float64(cb.AxisX * val)
 				curBounds.Y += float64(cb.AxisY * val)
 				b.prevXFBounds[cb.TargetSlot] = curBounds
-				damage = unionRectF(damage, curBounds)
+				markDamage(curBounds)
 			}
 		case TargetClipRect:
 			if int(cb.TargetSlot) < len(work.Clips) {
 				work.Clips[cb.TargetSlot].Rect = mix4(cb.FromScalar, cb.ToScalar, val)
 				mutated++
-				damage = unionRectF(damage, cb.Bounds)
+				markDamage(cb.Bounds)
 			}
 		}
 	}
@@ -653,7 +658,7 @@ func (b *ChannelBank) ApplyToScene(snap *FrameSnapshot, work *scene.GPUScene, gr
 				work.Items[cb.ItemSlot].Color0 = col
 				b.emitItemPatch(work, cb.ItemSlot)
 				mutated++
-				damage = unionRectF(damage, cb.Bounds)
+				markDamage(cb.Bounds)
 			}
 		}
 	}
@@ -672,7 +677,7 @@ func (b *ChannelBank) ApplyToScene(snap *FrameSnapshot, work *scene.GPUScene, gr
 		xf2d[5] += fl.startDY * t
 		work.Transforms[cb.TargetSlot] = scene.TransformGPUFrom2D(xf2d, work.Scale, false)
 		mutated++
-		damage = unionRectF(damage, cb.Bounds)
+		markDamage(cb.Bounds)
 	}
 
 	for _, slot := range b.changed {
@@ -681,9 +686,6 @@ func (b *ChannelBank) ApplyToScene(snap *FrameSnapshot, work *scene.GPUScene, gr
 		}
 	}
 	b.changed = b.changed[:0]
-	if grid != nil && damage.W > 0 && damage.H > 0 {
-		grid.MarkRect(damage)
-	}
 	return mutated, damage
 }
 

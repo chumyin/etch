@@ -4,9 +4,7 @@ import (
 	"math"
 	"strconv"
 	"strings"
-
 )
-
 
 func parseAngleDeg(s string) (float64, bool) {
 	mult := 1.0

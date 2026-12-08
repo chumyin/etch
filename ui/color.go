@@ -2,9 +2,11 @@ package ui
 
 import (
 	"math"
+	"strconv"
+	"strings"
 	"unsafe"
 
-	"github.com/ekesti/etch/rt/motion"
+	"github.com/ekesti/etch/gfx/scene"
 )
 
 // Color is a pointer-free 20 B color value carrying premultiplied RGBA channels
@@ -21,41 +23,62 @@ var Transparent Color
 
 func RGBA(r, g, b, a float32) Color {
 	a = clamp01(a)
-	return Color{
-		R: clamp01(r) * a,
-		G: clamp01(g) * a,
-		B: clamp01(b) * a,
-		A: a,
-	}
+	return Color{R: clamp01(r) * a, G: clamp01(g) * a, B: clamp01(b) * a, A: a}
 }
 
-// PremulRGBA constructs a literal Color from already-premultiplied RGBA channels.
 func PremulRGBA(r, g, b, a float32) Color {
 	return Color{R: clamp01(r), G: clamp01(g), B: clamp01(b), A: clamp01(a)}
 }
 
-// Hex constructs an opaque Color from 0xRRGGBB.
 func Hex(rgb uint32) Color {
-	r := float32((rgb>>16)&0xff) / 255.0
-	g := float32((rgb>>8)&0xff) / 255.0
-	b := float32(rgb&0xff) / 255.0
-	return Color{R: r, G: g, B: b, A: 1}
+	return Color{
+		R: float32((rgb>>16)&0xff) / 255.0,
+		G: float32((rgb>>8)&0xff) / 255.0,
+		B: float32(rgb&0xff) / 255.0,
+		A: 1,
+	}
 }
 
-// HexA constructs a Color from 0xRRGGBBAA (straight alpha).
 func HexA(rgba uint32) Color {
-	r := float32((rgba>>24)&0xff) / 255.0
-	g := float32((rgba>>16)&0xff) / 255.0
-	b := float32((rgba>>8)&0xff) / 255.0
-	a := float32(rgba&0xff) / 255.0
-	return RGBA(r, g, b, a)
+	return RGBA(
+		float32((rgba>>24)&0xff)/255.0,
+		float32((rgba>>16)&0xff)/255.0,
+		float32((rgba>>8)&0xff)/255.0,
+		float32(rgba&0xff)/255.0,
+	)
 }
 
-// Premul returns premultiplied RGBA [4]float32 channels.
+// ParseHexColor parses "#RGB", "#RRGGBB", or "#RRGGBBAA" (with or without leading '#').
+func ParseHexColor(s string) (Color, bool) {
+	s = strings.TrimSpace(s)
+	s = strings.TrimPrefix(s, "#")
+	switch len(s) {
+	case 3:
+		v, err := strconv.ParseUint(s, 16, 16)
+		if err != nil {
+			return Color{}, false
+		}
+		r, g, b := ((v>>8)&0xf)*17, ((v>>4)&0xf)*17, (v&0xf)*17
+		return Hex(uint32(r<<16 | g<<8 | b)), true
+	case 6:
+		v, err := strconv.ParseUint(s, 16, 32)
+		if err != nil {
+			return Color{}, false
+		}
+		return Hex(uint32(v)), true
+	case 8:
+		v, err := strconv.ParseUint(s, 16, 32)
+		if err != nil {
+			return Color{}, false
+		}
+		return HexA(uint32(v)), true
+	default:
+		return Color{}, false
+	}
+}
+
 func (c Color) Premul() [4]float32 { return [4]float32{c.R, c.G, c.B, c.A} }
 
-// WithAlpha returns a literal premultiplied Color with the same straight RGB and
-// alpha replaced by a clamped to [0..1].
 func (c Color) WithAlpha(a float32) Color {
 	a = clamp01(a)
 	if a <= 0 || c.A <= 0 {
@@ -64,25 +87,25 @@ func (c Color) WithAlpha(a float32) Color {
 	if c.A == 1 {
 		return Color{R: c.R * a, G: c.G * a, B: c.B * a, A: a}
 	}
-	scale := a / c.A
-	return Color{
-		R: clamp01(c.R * scale),
-		G: clamp01(c.G * scale),
-		B: clamp01(c.B * scale),
-		A: a,
-	}
+	s := a / c.A
+	return Color{R: clamp01(c.R * s), G: clamp01(c.G * s), B: clamp01(c.B * s), A: a}
 }
 
-// PackRGBA8 encodes premultiplied RGBA channels into scene.PackRGBA byte order.
 func (c Color) PackRGBA8() uint32 {
 	if c.A <= 0 && c.R <= 0 && c.G <= 0 && c.B <= 0 {
 		return 0
 	}
+	return scene.PackRGBA8(
 		uint8(math.Round(float64(clamp01(c.R)*255))),
 		uint8(math.Round(float64(clamp01(c.G)*255))),
 		uint8(math.Round(float64(clamp01(c.B)*255))),
 		uint8(math.Round(float64(clamp01(c.A)*255))),
 	)
+}
+
+func (c Color) Mix(other Color, t float32) Color {
+	m := mixColorSpace([4]float32{c.R, c.G, c.B, c.A}, [4]float32{other.R, other.G, other.B, other.A}, clamp01(t), MixSRGB)
+	return Color{R: m[0], G: m[1], B: m[2], A: m[3]}
 }
 
 type colorExprKind uint8
@@ -91,21 +114,19 @@ const (
 	colorExprState colorExprKind = iota + 1
 	colorExprMix
 	colorExprAlpha
-	colorExprMixAlpha
 )
 
 type colorExpr struct {
 	kind       colorExprKind
+	space      MixSpace
 	baseLit    [4]float32
 	baseState  *State[Color]
 	mixLit     [4]float32
 	mixState   *State[Color]
-	mixFloat   Float // mix weight t
-	alphaFloat Float // alpha scale a
-	hasAlpha   bool
+	mixFloat   Float
+	alphaFloat Float
 }
 
-// StateColor returns a GPU-bound reactive Color linked to st with zero rebuilds on change.
 func StateColor(c *Ctx, st *State[Color]) Color {
 	val := st.Peek()
 	if c == nil || st == nil {
@@ -120,15 +141,13 @@ func StateColor(c *Ctx, st *State[Color]) Color {
 	return Color{R: val.R, G: val.G, B: val.B, A: val.A, handle: id}
 }
 
-// Mix blends c -> other in perceptual Oklab by t [0..1] as a pure value operation.
-	return Color{R: m[0], G: m[1], B: m[2], A: m[3]}
-}
-
-// Mix blends a -> b in perceptual Oklab by reactive t, constant-folding when inputs are literals.
-	if a.handle == 0 && b.handle == 0 && t.handle == 0 {
-		return Color{R: m[0], G: m[1], B: m[2], A: m[3]}
+func Mix(c *Ctx, a, b Color, t Float, spaceOpt ...MixSpace) Color {
+	space := MixOklab
+	if len(spaceOpt) > 0 {
+		space = spaceOpt[0]
 	}
-	if c == nil {
+	m := mixColorSpace(a.Premul(), b.Premul(), clamp01(t.val), space)
+	if a.handle == 0 && b.handle == 0 && t.handle == 0 || c == nil {
 		return Color{R: m[0], G: m[1], B: m[2], A: m[3]}
 	}
 	expr := colorExpr{
@@ -151,29 +170,37 @@ func StateColor(c *Ctx, st *State[Color]) Color {
 			expr.mixLit = be.baseState.Peek().Premul()
 		}
 	}
-	// If t is a constant-endpoint Lerp, fold its endpoint range [lo..hi] into baseLit/mixLit
-	// so linear/Oklab mix tracks the single underlying scalar/motion cleanly.
-	if t.handle != 0 && expr.baseState == nil && expr.mixState == nil {
-		if fe, ok := c.floatExprAt(t.handle); ok && fe.kind == floatExprLerp {
-			lo, hi := clamp01(fe.a), clamp01(fe.b)
-			switch fe.tKind {
-			case floatExprState:
-				if fe.tSt != nil {
-					nid := c.allocFloatExpr(floatExpr{kind: floatExprState, state: fe.tSt, val: fe.tSt.Peek()})
-					expr.mixFloat = Float{val: fe.tSt.Peek(), handle: nid}
-				}
-			case floatExprTrack:
-				nid := c.allocFloatExpr(floatExpr{kind: floatExprTrack, track: fe.tTrk, val: t.val})
-				expr.mixFloat = Float{val: t.val, handle: nid}
-			}
-		}
-	}
-	if t.handle != 0 && expr.baseState == nil && expr.mixState == nil {
-		if fe, ok := c.floatExprAt(t.handle); ok && fe.kind == floatExprLerp {
-		}
-	}
 	id := c.allocColorExpr(expr)
-	return Color{R: cur[0], G: cur[1], B: cur[2], A: cur[3], handle: id}
+	return Color{R: m[0], G: m[1], B: m[2], A: m[3], handle: id}
+}
+
+func WithAlpha(c *Ctx, col Color, alpha Float) Color {
+	out := col.WithAlpha(alpha.val)
+	if c == nil || (col.handle == 0 && alpha.handle == 0) {
+		return out
+	}
+	expr := colorExpr{
+		kind:       colorExprAlpha,
+		baseLit:    col.Premul(),
+		alphaFloat: alpha,
+	}
+	if col.handle != 0 {
+		if ce, ok := c.colorExprAt(col.handle); ok && ce.kind == colorExprState {
+			expr.baseState = ce.baseState
+			expr.baseLit = ce.baseState.Peek().Premul()
+		}
+	}
+	out.handle = c.allocColorExpr(expr)
+	return out
+}
+
+func mixColorSpace(a, b [4]float32, t float32, _ MixSpace) [4]float32 {
+	return [4]float32{
+		a[0] + (b[0]-a[0])*t,
+		a[1] + (b[1]-a[1])*t,
+		a[2] + (b[2]-a[2])*t,
+		a[3] + (b[3]-a[3])*t,
+	}
 }
 
 func clamp01(v float32) float32 {

@@ -62,10 +62,11 @@ func (e *Encoder) Begin(snap *FrameSnapshot, snapGen uint64, w, h, scale float32
 	sc.Transforms = append(sc.Transforms, scene.TransformGPUFrom2D(scene.Transform2D{1, 0, 0, 1, 0, 0}, scale, false))
 	// Index 0 in Spans is the root full-viewport span.
 	sc.Spans = append(sc.Spans, scene.SpanDesc{
-		FirstItem:  0,
-		ItemCount:  0,
-		LayerOpIdx: -1,
-		Bounds:     geom.RectF{W: float64(w), H: float64(h)},
+		FirstItem:      0,
+		ItemCount:      0,
+		LayerOpIdx:     -1,
+		DepthBiasPassA: true,
+		Bounds:         geom.RectF{W: float64(w), H: float64(h)},
 	})
 
 	e.snap = snap
@@ -258,7 +259,13 @@ func (e *Encoder) EmitItem(kind scene.ItemKind, paramID scene.ParamID, aux uint8
 func (e *Encoder) FillRect(r geom.RectF, radii [4]float32, color [4]float32, paramID scene.ParamID, kind scene.ItemKind, psoBucket uint32) ItemHandle {
 	bounds := [4]float32{float32(r.X), float32(r.Y), float32(r.X + r.W), float32(r.Y + r.H)}
 	geom4 := [4]float32{float32(r.X), float32(r.Y), float32(r.W), float32(r.H)}
-	return e.EmitItem(kind, paramID, 0, scene.PackXFFlags(e.curTransform, 0), geom4, color, radii, 0, bounds, psoBucket)
+	var flags scene.ItemFlags
+	if radii[0] > 0 || radii[1] > 0 || radii[2] > 0 || radii[3] > 0 {
+		flags |= scene.FlagRadii4Packed
+	} else if kind == scene.KindRect && color[3] >= 0.999 && e.snap != nil && (e.curTransform == 0 || (int(e.curTransform) < len(e.snap.Scene.Transforms) && e.snap.Scene.Transforms[e.curTransform].IsAxisAligned != 0)) {
+		flags |= scene.FlagOpaqueRect
+	}
+	return e.EmitItem(kind, paramID, 0, scene.PackXFFlags(e.curTransform, flags), geom4, color, radii, 0, bounds, psoBucket)
 }
 
 // EmitGlyphRun delegates line-broken 256-glyph chunking to scene.EmitGlyphRunChunks

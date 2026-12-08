@@ -2,7 +2,6 @@ package svg
 
 import (
 	"math"
-
 )
 
 // LineCap selects how open stroke endpoints are terminated.
@@ -45,7 +44,6 @@ func NeedsStrokeExpansion(st StrokeStyle) bool {
 	return st.Cap != CapRound || st.Join != JoinRound
 }
 
-
 type vec2 struct {
 	x, y float64
 }
@@ -64,7 +62,6 @@ type flatSubpath struct {
 	closed     bool
 	degenerate bool
 }
-
 
 func flattenQuad(p0, p1, p2 vec2, tol float64, depth int, emit func(vec2)) {
 	d := pointLineDist(p1, p0, p2)
@@ -251,4 +248,3 @@ func applyDashing(subs []flatSubpath, dashes []float64, offset float64) []flatSu
 	}
 	return out
 }
-

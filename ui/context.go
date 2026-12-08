@@ -138,3 +138,45 @@ func Read[T any](c *Ctx, key ContextKey[T]) T {
 	}
 	return key.fallback
 }
+
+func (c *Ctx) pushContextEntry(e contextEntry) {
+	c.ctxStack = append(c.ctxStack, e)
+	if c.isBuiltinEnvKey(e.keyID) {
+		c.syncEnvCache()
+	}
+}
+
+func (c *Ctx) popContextCount(n int) {
+	if n <= 0 || len(c.ctxStack) == 0 {
+		return
+	}
+	cut := max(len(c.ctxStack)-n, 0)
+	hasEnv := false
+	for i := cut; i < len(c.ctxStack); i++ {
+		if c.isBuiltinEnvKey(c.ctxStack[i].keyID) {
+			hasEnv = true
+		}
+		c.ctxStack[i] = contextEntry{}
+	}
+	c.ctxStack = c.ctxStack[:cut]
+	if hasEnv {
+		c.syncEnvCache()
+	}
+}
+
+func (c *Ctx) lookupContextEntry(keyID uint32) (contextEntry, bool) {
+	return lookupContextInSlice(c.ctxStack, keyID)
+}
+
+func (c *Ctx) recordContextRead(keyID uint32) {
+	if c == nil || c.v == nil || c.curScope == 0 || int(c.curScope) >= len(c.v.scopes) {
+		return
+	}
+	ss := &c.v.scopes[c.curScope]
+	for _, id := range ss.ctxReads {
+		if id == keyID {
+			return
+		}
+	}
+	ss.ctxReads = append(ss.ctxReads, keyID)
+}

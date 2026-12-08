@@ -295,7 +295,7 @@ func isAllowlistedInternalType(relPkg, typeName string) bool {
 }
 
 func isAllowlistedInternalFunc(relPkg, recvName, funcName string) bool {
-	if relPkg == "rt" && recvName == "Surface" && funcName == "AttachConn" {
+	if relPkg == "rt" && recvName == "Surface" && (funcName == "AttachConn" || funcName == "AttachContent") {
 		return true
 	}
 	return false

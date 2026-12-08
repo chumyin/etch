@@ -1,656 +1,551 @@
 package ui
 
 import (
+	"github.com/ekesti/etch/rt/hit"
 	"github.com/ekesti/etch/sys/input"
 )
 
-// Input configures pointer, hover, wheel, keyboard, text, and hit-test handlers on the node.
+func (v *View) ensureInteract(id NodeID) *interactNodeState {
+	if v.interacts == nil {
+		v.interacts = make(map[NodeID]*interactNodeState, 16)
+	}
+	in := v.interacts[id]
+	if in == nil {
+		in = &interactNodeState{}
+		v.interacts[id] = in
+	}
+	return in
+}
+
+func (v *View) ensureTransform(id NodeID) *transformNodeState {
+	if v.transforms == nil {
+		v.transforms = make(map[NodeID]*transformNodeState, 8)
+	}
+	tr := v.transforms[id]
+	if tr == nil {
+		tr = &transformNodeState{sx: 1, sy: 1}
+		v.transforms[id] = tr
+	}
+	v.visuals[id].HasTransform = true
+	return tr
+}
+
 func (h Handle) Input(inp Input) Handle {
-	if h.id != 0 {
-		h.c.v.setNodeInput(h.id, inp)
-		if h.c.hasEnvDisabled() && h.c.effectiveEnvDisabled(true) {
-			h.c.v.setNodeDisabled(h.id, true)
-		}
+	if h.id == 0 || h.c == nil || h.c.v == nil {
+		return h
 	}
+	in := h.c.v.ensureInteract(h.id)
+	in.input, in.hasInput = inp, true
+	h.c.v.headers[h.id].HitFlags |= uint16(hit.FlagHoverable | hit.FlagPressable)
 	return h
 }
 
-// Cursor sets the pointer cursor shape shown while hovering over this node.
 func (h Handle) Cursor(cur input.Cursor) Handle {
-	if h.id != 0 {
-		h.c.v.setNodeCursor(h.id, cur)
+	if h.id != 0 && h.c != nil && h.c.v != nil {
+		h.c.v.headers[h.id].Cursor = cur
 	}
 	return h
 }
 
-// OnClick registers a click handler (and marks the node opaque to pointer hits).
-// Multiple calls on the same Handle chain in registration order.
 func (h Handle) OnClick(fn func(*InputEvent)) Handle {
-	if h.id != 0 && fn != nil {
-		h.c.v.addNodeOnClick(h.id, fn)
-		if h.c.hasEnvDisabled() && h.c.effectiveEnvDisabled(true) {
-			h.c.v.setNodeDisabled(h.id, true)
-		}
+	if h.id != 0 && h.c != nil && h.c.v != nil {
+		h.c.v.ensureInteract(h.id).onClick = fn
+		h.c.v.headers[h.id].HitFlags |= uint16(hit.FlagPressable)
 	}
 	return h
 }
 
-// OnPointerDown registers a pointer-down handler on this node.
-// Multiple calls on the same Handle chain in registration order unless propagation is stopped.
 func (h Handle) OnPointerDown(fn func(*InputEvent)) Handle {
-	if h.id != 0 && fn != nil {
-		h.c.v.addNodeOnPointerDown(h.id, fn)
-		if h.c.hasEnvDisabled() && h.c.effectiveEnvDisabled(true) {
-			h.c.v.setNodeDisabled(h.id, true)
-		}
+	if h.id != 0 && h.c != nil && h.c.v != nil {
+		h.c.v.ensureInteract(h.id).onPointerDown = fn
+		h.c.v.headers[h.id].HitFlags |= uint16(hit.FlagPressable)
 	}
 	return h
 }
 
-// OnHover registers a pointer enter/leave callback (distinct from OnLayoutHover scroll shifts).
-// Multiple calls on the same Handle chain in registration order.
 func (h Handle) OnHover(fn func(entered bool)) Handle {
-	if h.id != 0 && fn != nil {
-		h.c.v.addNodeOnHover(h.id, fn)
+	if h.id != 0 && h.c != nil && h.c.v != nil {
+		h.c.v.ensureInteract(h.id).onHover = fn
+		h.c.v.headers[h.id].HitFlags |= uint16(hit.FlagHoverable)
 	}
 	return h
 }
 
-// OnKeyDown registers a key-press handler on this node (fires before TextInput when focused).
-// Multiple calls on the same Handle chain in registration order.
 func (h Handle) OnKeyDown(fn func(*InputEvent)) Handle {
-	if h.id != 0 && fn != nil {
-		h.c.v.addNodeOnKeyDown(h.id, fn)
+	if h.id != 0 && h.c != nil && h.c.v != nil {
+		h.c.v.ensureInteract(h.id).onKeyDown = fn
 	}
 	return h
 }
 
-// HitSlop expands the node's hit-testing rectangle outward by e in local DIPs.
 func (h Handle) HitSlop(e Edge) Handle {
-	if h.id != 0 {
-		h.c.v.setNodeHitSlop(h.id, e)
+	if h.id != 0 && h.c != nil && h.c.v != nil {
+		h.c.v.boxes[h.id].HitSlop = [4]float32{e.Top, e.Right, e.Bottom, e.Left}
+		h.c.v.boxes[h.id].HasHitSlop = true
 	}
 	return h
 }
 
-// Opaque stops pointer hit-testing from falling through this node to siblings underneath.
 func (h Handle) Opaque() Handle {
-	if h.id != 0 {
-		h.c.v.setNodeOpaque(h.id, true)
+	if h.id != 0 && h.c != nil && h.c.v != nil {
+		h.c.v.headers[h.id].HitFlags |= uint16(hit.FlagOpaque)
 	}
 	return h
 }
 
-// PassThrough lets pointer hits pass through this node even if decorated.
 func (h Handle) PassThrough() Handle {
-	if h.id != 0 {
-		h.c.v.setNodePassThrough(h.id, true)
+	if h.id != 0 && h.c != nil && h.c.v != nil {
+		h.c.v.headers[h.id].HitFlags |= uint16(hit.FlagPassThrough)
 	}
 	return h
 }
 
-// PreserveFocus keeps the currently focused node intact when this node receives PointerDown.
 func (h Handle) PreserveFocus() Handle {
-	if h.id != 0 {
-		h.c.v.setNodePreserveFocus(h.id, true)
+	if h.id != 0 && h.c != nil && h.c.v != nil {
+		h.c.v.headers[h.id].HitFlags |= uint16(hit.FlagPreserveFocus)
 	}
 	return h
 }
 
-// FocusNode configures focusability, TabIndex ordering, FocusTrap, RestoreFocus,
-// CaptureShortcuts, and focus/blur callbacks on this node.
 func (h Handle) FocusNode(fn FocusNode) Handle {
-	if h.id != 0 {
-		if h.c.hasEnvDisabled() && h.c.effectiveEnvDisabled(true) {
-			fn.Disabled = true
-		}
-		h.c.v.setNodeFocusNode(h.id, fn)
+	if h.id != 0 && h.c != nil && h.c.v != nil {
+		in := h.c.v.ensureInteract(h.id)
+		in.focusNode, in.hasFocusNode, in.focusable = fn, true, true
+		h.c.v.headers[h.id].HitFlags |= uint16(hit.FlagFocusable)
 	}
 	return h
 }
 
-// Focusable marks this node focusable with default TabIndex 0.
 func (h Handle) Focusable() Handle {
-	if h.id != 0 {
-		h.c.v.setNodeFocusable(h.id)
-		if h.c.hasEnvDisabled() && h.c.effectiveEnvDisabled(true) {
-			h.c.v.setNodeDisabled(h.id, true)
-		}
+	if h.id != 0 && h.c != nil && h.c.v != nil {
+		h.c.v.ensureInteract(h.id).focusable = true
+		h.c.v.headers[h.id].HitFlags |= uint16(hit.FlagFocusable)
 	}
 	return h
 }
 
-// Key returns the deterministic NodeKey bound to this node (0 if invalid).
 func (h Handle) Key() NodeKey {
-	if h.id == 0 || h.c == nil || h.c.v == nil || int(h.id) >= h.c.v.nodes.len() || !h.c.v.nodes.at(int(h.id)).isAlive() {
-		return 0
+	if h.id != 0 && h.c != nil && h.c.v != nil {
+		return h.c.v.headers[h.id].Key
 	}
-	return h.c.v.nodes.at(int(h.id)).key
+	return 0
 }
 
-// DragWindow marks this node as a frameless window title-bar drag region.
-// Unhandled primary pointer presses initiate Surface.StartDrag (or
-// Surface.TitleBarDoubleClicked on double-click), while interactive child
-// controls continue to handle clicks normally.
 func (h Handle) DragWindow() Handle {
-	if h.id != 0 {
-		h.c.v.allocNodeInteract(h.id).dragWindow = true
+	if h.id != 0 && h.c != nil && h.c.v != nil {
+		h.c.v.headers[h.id].HitFlags |= uint16(hit.FlagDragWindow)
 	}
 	return h
 }
 
-// TabIndex sets the Tab traversal priority of this focusable node (< 0 skips Tab).
 func (h Handle) TabIndex(idx int) Handle {
-	if h.id != 0 {
-		h.c.v.setNodeTabIndex(idx, h.id)
-		if h.c.hasEnvDisabled() && h.c.effectiveEnvDisabled(true) {
-			h.c.v.setNodeDisabled(h.id, true)
-		}
+	if h.id != 0 && h.c != nil && h.c.v != nil {
+		in := h.c.v.ensureInteract(h.id)
+		in.tabIndex, in.hasTabIndex = idx, true
 	}
 	return h
 }
 
-// Disabled enables or disables focus/activation semantics on this node.
 func (h Handle) Disabled(disabled bool) Handle {
-	if h.id != 0 {
-		if !disabled && h.c.hasEnvDisabled() && h.c.effectiveEnvDisabled(true) {
-			disabled = true
+	if h.id != 0 && h.c != nil && h.c.v != nil {
+		if disabled {
+			h.c.v.headers[h.id].Flags |= nodeFlagDisabled
+		} else {
+			h.c.v.headers[h.id].Flags &^= nodeFlagDisabled
 		}
-		h.c.v.setNodeDisabled(h.id, disabled)
 	}
 	return h
 }
 
-// OnFocus registers a focus callback and marks the node focusable unless Disabled.
 func (h Handle) OnFocus(fn func(visible bool)) Handle {
-	if h.id != 0 {
-		h.c.v.setNodeOnFocus(h.id, fn)
-		if h.c.hasEnvDisabled() && h.c.effectiveEnvDisabled(true) {
-			h.c.v.setNodeDisabled(h.id, true)
-		}
+	if h.id != 0 && h.c != nil && h.c.v != nil {
+		h.c.v.ensureInteract(h.id).onFocus = fn
 	}
 	return h
 }
 
-// OnBlur registers a blur callback and marks the node focusable unless Disabled.
 func (h Handle) OnBlur(fn func()) Handle {
-	if h.id != 0 {
-		h.c.v.setNodeOnBlur(h.id, fn)
-		if h.c.hasEnvDisabled() && h.c.effectiveEnvDisabled(true) {
-			h.c.v.setNodeDisabled(h.id, true)
-		}
+	if h.id != 0 && h.c != nil && h.c.v != nil {
+		h.c.v.ensureInteract(h.id).onBlur = fn
 	}
 	return h
 }
 
-// FocusTrap constrains Tab/Shift-Tab traversal within this subtree and restores
-// the prior focus when unmounted or hidden.
 func (h Handle) FocusTrap() Handle {
-	if h.id != 0 {
-		h.c.v.setNodeFocusTrap(h.id)
+	if h.id != 0 && h.c != nil && h.c.v != nil {
+		h.c.v.headers[h.id].Flags |= nodeFlagFocusTrap
 	}
 	return h
 }
 
-// CaptureShortcuts suspends conflicting OS menu bar accelerators cleanly while
-// this node is active (when focused if focusable, or while visible otherwise).
 func (h Handle) CaptureShortcuts(on bool) Handle {
-	if h.id != 0 {
-		h.c.v.setNodeCaptureShortcuts(h.id, on)
+	if h.id != 0 && h.c != nil && h.c.v != nil {
+		h.c.v.ensureInteract(h.id).captureShortcuts = on
 	}
 	return h
 }
 
-// DragSource configures same-frame drag initiation and completion callbacks on this node.
 func (h Handle) DragSource(ds DragSource) Handle {
-	if h.id != 0 {
-		h.c.v.setNodeDragSource(h.id, ds)
-	}
-	return h
-}
-
-// DropTarget accepts compatible in-app or OS drags with multi-type format negotiation.
-func (h Handle) DropTarget(dt DropTarget) Handle {
-	if h.id != 0 {
-		h.c.v.setNodeDropTarget(h.id, dt)
-	}
-	return h
-}
-
-// Portal promotes this node onto an independent root-parented overlay layer
-// escaping ancestor clip/scroll/opacity with optional Modal/FocusTrap/Anchor/Dismiss behavior.
-func (h Handle) Portal(opts PortalOpts) Handle {
-	if h.id != 0 {
-		h.c.v.setNodePortal(h.id, opts)
-	}
-	return h
-}
-
-// BgBrush configures a gradient Brush background fill evaluated over the node's box.
-func (h Handle) BgBrush(b Brush) Handle {
-	if h.id == 0 {
-		return h
-	}
-	v := h.c.v
-	n := v.nodes.at(int(h.id))
-	if !b.Active() {
-	bs := v.allocBrushSlot(&cp.brushIdx)
-	if !bs.active || !brushEqual(bs.brush, b) {
-		bs.brush = b.detached()
-		bs.dirty = true
-		bs.active = true
-	}
-	return h
-}
-
-// Bg sets a solid background Color on the node.
-func (h Handle) Bg(col Color) Handle {
-	if h.id == 0 {
-		return h
-	}
-	v := h.c.v
-	n := v.nodes.at(int(h.id))
-	n.flags |= nodeFlagHasBg
-	n.bgRGBA = col.PackRGBA8()
-	if col.handle == 0 {
-	return h
-}
-
-// Fg sets foreground text color on a Text, TextState, or RichText node.
-func (h Handle) Fg(col Color) Handle {
-	if h.id == 0 {
-		return h
-	}
-	v := h.c.v
-	n := v.nodes.at(int(h.id))
-	if n.kind != nodeText {
-		return h
-	}
-	}
-	return h
-}
-
-// Opacity sets constant layer opacity (0..1).
-func (h Handle) Opacity(alpha float32) Handle {
-	return h.BindOpacity(Float{val: alpha})
-}
-
-// BindOpacity sets layer opacity from a reactive Float (e.g. Spring, Transition, StateFloat).
-func (h Handle) BindOpacity(alpha Float) Handle {
-	if h.id == 0 {
-		return h
-	}
-	v := h.c.v
-	n := v.nodes.at(int(h.id))
-	a := clamp01(alpha.val)
-	if alpha.handle == 0 && a >= 1 {
-	cl.opacity = a
-	cl.op = alpha
-	return h
-}
-
-func (h Handle) Radius(r float32) Handle {
-	if h.id != 0 {
-		n := h.c.v.nodes.at(int(h.id))
-		n.radius = r
+	if h.id != 0 && h.c != nil && h.c.v != nil {
+		v := h.c.v
+		if v.dragSources == nil {
+			v.dragSources = make(map[NodeID]DragSource, 4)
 		}
+		v.dragSources[h.id] = ds
+		v.headers[h.id].HitFlags |= uint16(hit.FlagDraggable)
 	}
 	return h
 }
+
+func (h Handle) DropTarget(dt DropTarget) Handle {
+	if h.id != 0 && h.c != nil && h.c.v != nil {
+		v := h.c.v
+		if v.dropTargets == nil {
+			v.dropTargets = make(map[NodeID]DropTarget, 4)
+		}
+		v.dropTargets[h.id] = dt
+		v.headers[h.id].HitFlags |= uint16(hit.FlagDropTarget)
+	}
+	return h
+}
+
+func (h Handle) Portal(opts PortalOpts) Handle {
+	if h.id != 0 && h.c != nil && h.c.v != nil {
+		v := h.c.v
+		if v.portals == nil {
+			v.portals = make(map[NodeID]PortalOpts, 4)
+		}
+		v.portals[h.id] = opts
+		v.headers[h.id].Flags |= nodeFlagPortal | nodeFlagFloat
+		v.markNodeDirty(h.id, nodeDirtyLayout)
+	}
+	return h
+}
+
+func (h Handle) BgBrush(b Brush) Handle {
+	if h.id != 0 && h.c != nil && h.c.v != nil {
+		v := h.c.v
+		if v.brushes == nil {
+			v.brushes = make(map[NodeID]Brush, 8)
+		}
+		v.brushes[h.id] = b.detached()
+		v.visuals[h.id].HasBrush = b.Active()
+		v.markNodeDirty(h.id, nodeDirtySubtreeEmit)
+	}
+	return h
+}
+
+func (h Handle) Bg(col Color) Handle {
+	if h.id == 0 || h.c == nil || h.c.v == nil {
+		return h
+	}
+	v := h.c.v
+	v.visuals[h.id].BgRGBA, v.visuals[h.id].HasBg = col.Premul(), true
+	if col.handle != 0 {
+		if v.colorBinds == nil {
+			v.colorBinds = make(map[NodeID]colorBindNode, 8)
+		}
+		cb := v.colorBinds[h.id]
+		cb.bg = col
+		v.colorBinds[h.id] = cb
+	}
+	v.markNodeDirty(h.id, nodeDirtySubtreeEmit)
+	return h
+}
+
+func (h Handle) Fg(col Color) Handle {
+	if h.id == 0 || h.c == nil || h.c.v == nil {
+		return h
+	}
+	v := h.c.v
+	v.visuals[h.id].FgRGBA, v.visuals[h.id].HasFg = col.Premul(), true
+	if col.handle != 0 {
+		if v.colorBinds == nil {
+			v.colorBinds = make(map[NodeID]colorBindNode, 8)
+		}
+		cb := v.colorBinds[h.id]
+		cb.fg = col
+		v.colorBinds[h.id] = cb
+	}
+	v.markNodeDirty(h.id, nodeDirtySubtreeEmit)
+	return h
+}
+
+func (h Handle) Opacity(alpha float32) Handle {
+	if h.id != 0 && h.c != nil && h.c.v != nil {
+		h.c.v.visuals[h.id].Opacity = clamp01(alpha)
+		h.c.v.visuals[h.id].HasOpacity = true
+		h.c.v.markNodeDirty(h.id, nodeDirtySubtreeEmit)
+	}
+	return h
+}
+
+func (h Handle) BindOpacity(alpha Float) Handle {
+	h = h.Opacity(alpha.val)
+	if h.id != 0 && h.c != nil && h.c.v != nil && alpha.handle != 0 {
+		h.c.v.ensureTransform(h.id).chOpacity = alpha
+	}
+	return h
+}
+
+func (h Handle) Radius(r float32) Handle { return h.Corners(r, r, r, r) }
 
 func (h Handle) Corners(tl, tr, br, bl float32) Handle {
-	if h.id != 0 {
-		if tl == tr && tl == br && tl == bl {
-			return h.Radius(tl)
-		}
-		v := h.c.v
-		cp.radii = [4]float32{tl, tr, br, bl}
-		cp.flags |= paintFlagCorners
+	if h.id != 0 && h.c != nil && h.c.v != nil {
+		h.c.v.visuals[h.id].Radii = [4]float32{max(tl, 0), max(tr, 0), max(br, 0), max(bl, 0)}
+		h.c.v.markNodeDirty(h.id, nodeDirtySubtreeEmit)
 	}
 	return h
 }
 
-// CornerStyle selects how rounded corners are shaped (G1 circular, G2 continuous
-// squircle, or G0 bevel) across fill, border, shadow, backdrop blur, and ClipRounded.
 func (h Handle) CornerStyle(cs CornerStyle) Handle {
-	if h.id != 0 {
-		v := h.c.v
-		n := v.nodes.at(int(h.id))
-		if cs != CornerCircular {
-		}
+	if h.id != 0 && h.c != nil && h.c.v != nil {
+		h.c.v.headers[h.id].CornerStyle = cs
 	}
 	return h
 }
 
 func (h Handle) Border(b Border) Handle {
-	if h.id != 0 {
+	if h.id != 0 && h.c != nil && h.c.v != nil {
 		v := h.c.v
-		n := v.nodes.at(int(h.id))
-		if b.active() {
-			cb.border = b.spec()
-			if b.Brush.Active() {
-				bs := v.allocBrushSlot(&cb.brushIdx)
-				if !bs.active || !brushEqual(bs.brush, b.Brush) {
-					bs.brush = b.Brush.detached()
-					bs.dirty = true
-					bs.active = true
-				}
-			} else if cb.brushIdx != 0 {
-			}
+		if v.borders == nil {
+			v.borders = make(map[NodeID]Border, 8)
 		}
+		v.borders[h.id] = b
+		v.visuals[h.id].HasBorder = b.active()
+		v.markNodeDirty(h.id, nodeDirtyLayout)
 	}
 	return h
 }
 
-// Shadow sets one or more stacked outer and/or inset box shadows painted in order.
 func (h Handle) Shadow(shadows ...Shadow) Handle {
-	if h.id != 0 {
-		h.c.v.setNodeShadows(h.id, shadows)
+	if h.id != 0 && h.c != nil && h.c.v != nil {
+		v := h.c.v
+		if v.shadows == nil {
+			v.shadows = make(map[NodeID][]Shadow, 8)
+		}
+		v.shadows[h.id] = append(v.shadows[h.id][:0], shadows...)
+		v.visuals[h.id].HasShadow = len(shadows) > 0
+		v.markNodeDirty(h.id, nodeDirtySubtreeEmit)
 	}
 	return h
-}
-
-func (v *View) setNodeShadows(id NodeID, shadows []Shadow) {
-	n := v.nodes.at(int(id))
-	var curIdx, prevIdx uint32
-	anyActive := false
-
-	assign := func(sh Shadow) {
-		if !sh.active() {
-			return
-		}
-		if !anyActive {
-			anyActive = true
-	}
-
-	for _, sh := range shadows {
-		assign(sh)
-	}
-
-	if !anyActive {
-	}
 }
 
 func (h Handle) Blur(b Blur) Handle {
-	if h.id != 0 {
-		v := h.c.v
-		n := v.nodes.at(int(h.id))
-		if b.Radius > 0 {
-		}
-	}
-	return h
-}
-
-// Filters configures stacked visual filters (e.g. FilterBlur, FilterSaturate) on the node.
-func (h Handle) Filters(filters ...Filter) Handle {
-	if h.id != 0 {
-		h.c.v.setNodeFilters(h.id, Filter{}, false, filters, false)
-	}
-	return h
-}
-
-// BackdropFilters configures stacked backdrop filters behind the node (such as frosted glass blur + saturate).
-func (h Handle) BackdropFilters(filters ...Filter) Handle {
-	if h.id != 0 {
-		h.c.v.setNodeFilters(h.id, Filter{}, false, filters, true)
-	}
-	return h
-}
-
-func (v *View) setNodeFilters(id NodeID, head Filter, hasHead bool, tail []Filter, backdrop bool) {
-	n := v.nodes.at(int(id))
-		curIdx = cp.filterIdx
-	}
-
-	nextMatchingSlot := func() uint32 {
-		for curIdx != 0 {
-			prevIdx = curIdx
-			tailIdx = curIdx
-			curIdx = cf.next
-			if cf.backdrop == backdrop {
-				return prevIdx
-			}
-		}
-		return 0
-	}
-
-	anyActive := false
-	assign := func(f Filter) {
-		if !f.active() {
-			return
-		}
-		anyActive = true
-		if cp == nil {
-	}
-
-	if hasHead {
-		assign(head)
-	}
-	for _, f := range tail {
-		assign(f)
-	}
-
-	if cp == nil || cp.filterIdx == 0 {
-		return
-	}
-
-	// Unlink and free any extra trailing slots matching backdrop.
-	p := prevIdx
-	c := curIdx
-	if !anyActive {
-		p = 0
-		c = cp.filterIdx
-	}
-	for c != 0 {
+	if h.id != 0 && h.c != nil && h.c.v != nil {
+		if b.Backdrop {
+			h.c.v.visuals[h.id].BackdropBlur = max(b.Radius, 0)
 		} else {
-			p = c
+			h.c.v.visuals[h.id].BlurRadius = max(b.Radius, 0)
+			h.c.v.visuals[h.id].Isolate = true
 		}
-		c = nxt
+		h.c.v.markNodeDirty(h.id, nodeDirtySubtreeEmit)
 	}
+	return h
+}
+
+func (h Handle) Filters(filters ...Filter) Handle {
+	if h.id != 0 && h.c != nil && h.c.v != nil {
+		v := h.c.v
+		if v.filters == nil {
+			v.filters = make(map[NodeID]filterNodeState, 4)
+		}
+		f := v.filters[h.id]
+		f.filters = append(f.filters[:0], filters...)
+		v.filters[h.id] = f
+		v.visuals[h.id].Isolate = true
+		v.markNodeDirty(h.id, nodeDirtySubtreeEmit)
+	}
+	return h
+}
+
+func (h Handle) BackdropFilters(filters ...Filter) Handle {
+	if h.id != 0 && h.c != nil && h.c.v != nil {
+		v := h.c.v
+		if v.filters == nil {
+			v.filters = make(map[NodeID]filterNodeState, 4)
+		}
+		f := v.filters[h.id]
+		f.backdrop = append(f.backdrop[:0], filters...)
+		v.filters[h.id] = f
+		v.markNodeDirty(h.id, nodeDirtySubtreeEmit)
+	}
+	return h
 }
 
 func (h Handle) Clip(mode ClipMode) Handle {
-	if h.id != 0 {
-		v := h.c.v
-		n := v.nodes.at(int(h.id))
+	if h.id != 0 && h.c != nil && h.c.v != nil {
+		h.c.v.headers[h.id].ClipMode = mode
+		h.c.v.markNodeDirty(h.id, nodeDirtySubtreeEmit)
 	}
 	return h
 }
 
 func (h Handle) Isolate(blend BlendMode) Handle {
-	if h.id != 0 {
-		v := h.c.v
-		cl.isolate = true
-		cl.blend = blend
+	if h.id != 0 && h.c != nil && h.c.v != nil {
+		h.c.v.visuals[h.id].Blend, h.c.v.visuals[h.id].Isolate = blend, true
+		h.c.v.markNodeDirty(h.id, nodeDirtySubtreeEmit)
 	}
 	return h
 }
 
 func (h Handle) Translate(x, y float32) Handle {
-	return h.BindTranslate(Float{val: x}, Float{val: y})
+	if h.id != 0 && h.c != nil && h.c.v != nil {
+		tr := h.c.v.ensureTransform(h.id)
+		tr.tx, tr.ty = x, y
+	}
+	return h
 }
-
 func (h Handle) BindTranslate(x, y Float) Handle {
-	if h.id != 0 {
-		v := h.c.v
-		n := v.nodes.at(int(h.id))
-		cl.tx, cl.ty = x, y
+	h = h.Translate(x.val, y.val)
+	if h.id != 0 && h.c != nil && h.c.v != nil {
+		tr := h.c.v.ensureTransform(h.id)
+		tr.chX, tr.chY = x, y
 	}
 	return h
 }
-
-func (h Handle) TranslateX(x float32) Handle {
-	return h.BindTranslateX(Float{val: x})
-}
-
-func (h Handle) BindTranslateX(x Float) Handle {
-	if h.id != 0 {
-		v := h.c.v
-		n := v.nodes.at(int(h.id))
-	}
-	return h
-}
-
-func (h Handle) TranslateY(y float32) Handle {
-	return h.BindTranslateY(Float{val: y})
-}
-
-func (h Handle) BindTranslateY(y Float) Handle {
-	if h.id != 0 {
-		v := h.c.v
-		n := v.nodes.at(int(h.id))
-	}
-	return h
-}
-
-func (h Handle) Scale(s float32) Handle {
-	return h.ScaleXY(s, s)
-}
-
-func (h Handle) BindScale(s Float) Handle {
-	return h.BindScaleXY(s, s)
-}
-
+func (h Handle) TranslateX(x float32) Handle   { return h.Translate(x, 0) }
+func (h Handle) TranslateY(y float32) Handle   { return h.Translate(0, y) }
+func (h Handle) BindTranslateX(x Float) Handle { return h.BindTranslate(x, Float{}) }
+func (h Handle) BindTranslateY(y Float) Handle { return h.BindTranslate(Float{}, y) }
+func (h Handle) Scale(s float32) Handle        { return h.ScaleXY(s, s) }
+func (h Handle) BindScale(s Float) Handle      { return h.BindScaleXY(s, s) }
 func (h Handle) ScaleXY(sx, sy float32) Handle {
-	return h.BindScaleXY(Float{val: sx}, Float{val: sy})
+	if h.id != 0 && h.c != nil && h.c.v != nil {
+		tr := h.c.v.ensureTransform(h.id)
+		tr.sx, tr.sy, tr.hasScale = sx, sy, true
+	}
+	return h
 }
-
 func (h Handle) BindScaleXY(sx, sy Float) Handle {
-	if h.id != 0 {
-		v := h.c.v
-		n := v.nodes.at(int(h.id))
-		cl.sx, cl.sy = sx, sy
+	h = h.ScaleXY(sx.val, sy.val)
+	if h.id != 0 && h.c != nil && h.c.v != nil {
+		tr := h.c.v.ensureTransform(h.id)
+		tr.chSX, tr.chSY = sx, sy
 	}
 	return h
 }
-
-func (h Handle) BindScaleX(sx Float) Handle {
-	if h.id != 0 {
-		v := h.c.v
-		n := v.nodes.at(int(h.id))
-	}
-	return h
-}
-
-func (h Handle) BindScaleY(sy Float) Handle {
-	if h.id != 0 {
-		v := h.c.v
-		n := v.nodes.at(int(h.id))
-	}
-	return h
-}
-
+func (h Handle) BindScaleX(sx Float) Handle { return h.BindScaleXY(sx, ConstFloat(1)) }
+func (h Handle) BindScaleY(sy Float) Handle { return h.BindScaleXY(ConstFloat(1), sy) }
 func (h Handle) Rotate(rad float32) Handle {
-	return h.BindRotate(Float{val: rad})
+	if h.id != 0 && h.c != nil && h.c.v != nil {
+		tr := h.c.v.ensureTransform(h.id)
+		tr.rot, tr.hasRot = rad, true
+	}
+	return h
 }
-
 func (h Handle) BindRotate(rad Float) Handle {
-	if h.id != 0 {
-		v := h.c.v
-		n := v.nodes.at(int(h.id))
+	h = h.Rotate(rad.val)
+	if h.id != 0 && h.c != nil && h.c.v != nil {
+		h.c.v.ensureTransform(h.id).chRot = rad
 	}
 	return h
 }
-
-// TransformOrigin sets the fractional pivot within the node's border box for
-// Scale and Rotate transforms: (0, 0) is top-left, (0.5, 0.5) is center.
 func (h Handle) TransformOrigin(ox, oy float32) Handle {
-	if h.id != 0 {
-		v := h.c.v
-		cl.originX, cl.originY = ox, oy
+	if h.id != 0 && h.c != nil && h.c.v != nil {
+		tr := h.c.v.ensureTransform(h.id)
+		tr.ox, tr.oy, tr.hasOrigin = ox, oy, true
 	}
 	return h
 }
-
 func (h Handle) Transform3D(m [16]float32) Handle {
-	if h.id != 0 {
-		v := h.c.v
+	if h.id != 0 && h.c != nil && h.c.v != nil {
+		tr := h.c.v.ensureTransform(h.id)
+		tr.mat4, tr.hasMat4 = m, true
 	}
 	return h
 }
 
 func (h Handle) ZOrder(z int32) Handle {
-	if h.id != 0 {
-		h.c.v.setNodeZOrder(h.id, z)
+	if h.id != 0 && h.c != nil && h.c.v != nil {
+		old := h.c.v.headers[h.id].ZOrder
+		h.c.v.headers[h.id].ZOrder = z
+		if (old < 0) != (z < 0) && h.c.v.headers[h.id].Parent != 0 {
+			h.c.v.adjustNegZParent(h.c.v.headers[h.id].Parent, z < 0)
+		}
+		h.c.v.hitOrderDirty = true
 	}
 	return h
 }
 
-// TextInput configures native UTF-16 IME behavior (Client, Purpose, NoInputMethod, CaretInWindow)
-// on this focusable node.
 func (h Handle) TextInput(opts TextInputOpts) Handle {
-	if h.id != 0 {
-		h.c.v.setNodeTextInput(h.id, opts)
-		if h.c.hasEnvDisabled() && h.c.effectiveEnvDisabled(true) {
-			h.c.v.setNodeDisabled(h.id, true)
+	if h.id != 0 && h.c != nil && h.c.v != nil {
+		v := h.c.v
+		if v.textInputs == nil {
+			v.textInputs = make(map[NodeID]TextInputOpts, 4)
 		}
+		v.textInputs[h.id] = opts
+		v.headers[h.id].Flags |= nodeFlagTextInput
 	}
 	return h
 }
 
-// Access attaches accessibility metadata and action handlers to this node.
-// Materialized lazily into rt/engine.AccessSync only when Surface.AccessibilityOn() is true.
 func (h Handle) Access(a Access) Handle {
-	if h.id != 0 {
-		if h.c.hasEnvDisabled() && h.c.effectiveEnvDisabled(true) {
-			a.States |= input.AccessDisabled
-			h.c.v.setNodeDisabled(h.id, true)
+	if h.id != 0 && h.c != nil && h.c.v != nil {
+		v := h.c.v
+		if v.accesses == nil {
+			v.accesses = make(map[NodeID]Access, 8)
 		}
-		h.c.v.setNodeAccess(h.id, a)
+		v.accesses[h.id] = a
+		v.headers[h.id].Flags |= nodeFlagAccess
 	}
 	return h
 }
 
-// AccessVirtual attaches a lazy AccessProvider for virtualized containers
-// (invoked only when assistive technology is active on the surface).
 func (h Handle) AccessVirtual(p AccessProvider) Handle {
-	if h.id != 0 {
-		h.c.v.setNodeAccessProvider(h.id, p)
+	if h.id != 0 && h.c != nil && h.c.v != nil && p != nil {
+		v := h.c.v
+		if v.accessProviders == nil {
+			v.accessProviders = make(map[NodeID]AccessProvider, 4)
+		}
+		v.accessProviders[h.id] = p
+		v.headers[h.id].Flags |= nodeFlagAccess
 	}
 	return h
 }
 
-// AddControls appends accessibility Controls targets onto this node without
-// overwriting existing Access metadata or inferred widget roles.
-func (h Handle) AddControls(refs ...*Ref) Handle {
-	if h.id != 0 && len(refs) > 0 {
-		h.c.v.addNodeAccessControls(h.id, refs)
+func (h Handle) AddControls(refs ...*Ref) Handle     { return h.addAccessRel(0, refs) }
+func (h Handle) AddDescribedBy(refs ...*Ref) Handle  { return h.addAccessRel(1, refs) }
+func (h Handle) AddErrorMessage(refs ...*Ref) Handle { return h.addAccessRel(2, refs) }
+func (h Handle) SetInvalid(inv bool) Handle {
+	if h.id != 0 && h.c != nil && h.c.v != nil {
+		v := h.c.v
+		if v.accessRels == nil {
+			v.accessRels = make(map[NodeID]accessRelNode, 4)
+		}
+		r := v.accessRels[h.id]
+		r.invalid = inv
+		v.accessRels[h.id] = r
+	}
+	return h
+}
+func (h Handle) addAccessRel(kind int, refs []*Ref) Handle {
+	if h.id != 0 && h.c != nil && h.c.v != nil {
+		v := h.c.v
+		if v.accessRels == nil {
+			v.accessRels = make(map[NodeID]accessRelNode, 4)
+		}
+		r := v.accessRels[h.id]
+		switch kind {
+		case 0:
+			r.controls = append(r.controls, refs...)
+		case 1:
+			r.describedBy = append(r.describedBy, refs...)
+		case 2:
+			r.errorMessage = append(r.errorMessage, refs...)
+		}
+		v.accessRels[h.id] = r
 	}
 	return h
 }
 
-// AddDescribedBy appends accessibility DescribedBy targets onto this node without
-// overwriting existing Access metadata or inferred widget roles.
-func (h Handle) AddDescribedBy(refs ...*Ref) Handle {
-	if h.id != 0 && len(refs) > 0 {
-		h.c.v.addNodeAccessDescribedBy(h.id, refs)
-	}
-	return h
-}
-
-// AddErrorMessage appends accessibility ErrorMessage targets onto this node without
-// overwriting existing Access metadata or inferred widget roles.
-func (h Handle) AddErrorMessage(refs ...*Ref) Handle {
-	if h.id != 0 && len(refs) > 0 {
-		h.c.v.addNodeAccessErrorMessage(h.id, refs)
-	}
-	return h
-}
-
-// SetInvalid toggles input.AccessInvalid on this node without overwriting existing
-// Access role, label, or state flags.
-func (h Handle) SetInvalid(invalid bool) Handle {
-	if h.id != 0 {
-		h.c.v.setNodeInvalid(h.id, invalid)
-	}
-	return h
-}
-
-// TestID sets the semantic TestID on this node without overwriting existing
-// accessibility role, label, or action metadata.
 func (h Handle) TestID(id string) Handle {
-	if h.id != 0 {
-		h.c.v.setNodeTestID(h.id, id)
+	if h.id != 0 && h.c != nil && h.c.v != nil {
+		v := h.c.v
+		if v.testIDs == nil {
+			v.testIDs = make(map[NodeID]string, 8)
+		}
+		v.testIDs[h.id] = id
 	}
 	return h
 }

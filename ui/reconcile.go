@@ -44,26 +44,26 @@ func scopeWithNodeKey(c *Ctx, nk NodeKey, dirty bool, fn func(*Ctx)) {
 	v := c.v
 	parentNode := c.curParent
 	id, _ := v.reconcileChild(parentNode, nk, nodeScope)
-	n := v.nodes.at(int(id))
+	n := &v.headers[id]
 
-	scID := n.ownedScope
+	scID := n.OwnedScope
 	var ss *scopeSlot
 	isNew := false
-	if scID == 0 || int(scID) >= v.scopes.len() || !v.scopes.at(int(scID)).alive {
+	if scID == 0 || int(scID) >= len(v.scopes) || !v.scopes[scID].alive {
 		scID = v.allocScope()
-		n.ownedScope = scID
-		ss = v.scopes.at(int(scID))
+		v.headers[id].OwnedScope = scID
+		ss = &v.scopes[scID]
 		ss.alive = true
 		ss.dirty = true
 		ss.node = id
 		ss.parent = c.curScope
-		if int(c.curScope) < v.scopes.len() {
-			ss.depth = v.scopes.at(int(c.curScope)).depth + 1
+		if int(c.curScope) < len(v.scopes) {
+			ss.depth = v.scopes[c.curScope].depth + 1
 		}
 		ss.key = nk
 		isNew = true
 	} else {
-		ss = v.scopes.at(int(scID))
+		ss = &v.scopes[scID]
 	}
 	if v.dev != nil && v.dev.callsitesEnabled.Load() && !v.hasNodeCallsite(id) {
 		v.captureNodeCallsite(id)
@@ -84,7 +84,7 @@ func scopeWithNodeKey(c *Ctx, nk NodeKey, dirty bool, fn func(*Ctx)) {
 		ss.inheritedCtx = append(ss.inheritedCtx[:0], c.ctxStack...)
 	}
 
-	if !isNew && !ss.dirty && !dirty && v.surf != nil && v.surf.TakeScopeDirty(uint32(scID)) {
+	if !isNew && !ss.dirty && !dirty && v.takeScopeDirty(scID) {
 		ss.dirty = true
 	}
 
@@ -136,8 +136,33 @@ func appendUseSlot(ss *scopeSlot, nk NodeKey, val any, dispose func()) {
 	}
 }
 
+func (c *Ctx) consumeSlotKey(domain uint8) NodeKey {
+	if c == nil || len(c.buildFrames) == 0 {
+		return NodeKey(uint64(1) << 63)
+	}
+	fr := &c.buildFrames[len(c.buildFrames)-1]
+	var ord uint32
+	if domain == 2 {
+		fr.motionOrd++
+		ord = fr.motionOrd
+	} else {
+		fr.useOrd++
+		ord = fr.useOrd
+	}
+	return derivePathSlotKey(fr.pathHash, domain, ord, fr.keyDepth > 0)
+}
+
+func deriveDuplicateSlotKey(nk NodeKey, occ uint32) NodeKey {
+	h := fnvMixU32(fnvMixByte(uint64(nk), 0x7f), occ)
+	h = (h &^ (uint64(1) << 63)) | (uint64(nk) & (uint64(1) << 63))
+	if h == 0 {
+		h = 1
+	}
+	return NodeKey(h)
+}
+
 func acquireUseSlot(c *Ctx, callerSkip int) (*scopeSlot, NodeKey, int) {
-	ss := c.v.scopes.at(int(c.curScope))
+	ss := &c.v.scopes[c.curScope]
 	nk := c.consumeSlotKey(1)
 	matchIdx := findUseSlot(ss, nk)
 	if matchIdx >= 0 && ss.uses[matchIdx].used {
@@ -180,7 +205,7 @@ func UseState[T any](c *Ctx, initial T) *State[T] {
 				fmt.Sprintf("sc=%d:k=%d", c.curScope, nk),
 				fmt.Sprintf("UseState slot replaced %T with %T in scope %d", u.val, zero, c.curScope),
 				"conditional Use/UseState/Task shifted positional slot — guard with ui.Key(...)",
-				c.v.scopes.at(int(c.curScope)).node, c.curScope, captureCallerLoc(2))
+				c.v.scopes[c.curScope].node, c.curScope, captureCallerLoc(2))
 		}
 		if u.dispose != nil {
 			u.dispose()
@@ -253,7 +278,7 @@ func Use[T any](c *Ctx, init func() T) T {
 				fmt.Sprintf("sc=%d:k=%d", c.curScope, nk),
 				fmt.Sprintf("Use slot replaced %T with %T in scope %d", u.val, zero, c.curScope),
 				"conditional Use/State/Task shifted positional slot — guard with ui.Key(...)",
-				c.v.scopes.at(int(c.curScope)).node, c.curScope, captureCallerLoc(2))
+				c.v.scopes[c.curScope].node, c.curScope, captureCallerLoc(2))
 		}
 		if u.dispose != nil {
 			u.dispose()
@@ -489,16 +514,16 @@ type buildFrame struct {
 }
 
 func (v *View) pushParent(c *Ctx, parent NodeID) {
-	v.nodes.at(int(parent)).dirty &^= nodeDirtyPendingChildren
+	v.headers[parent].Dirty &^= nodeDirtyPendingChildren
 	oldStart := len(c.oldSibScratch)
-	for cur := v.nodes.at(int(parent)).firstChild; cur != 0; {
-		nxt := v.nodes.at(int(cur)).nextSibling
-		v.nodes.at(int(cur)).nextSibling = 0
+	for cur := v.headers[parent].FirstChild; cur != 0; {
+		nxt := v.headers[cur].NextSibling
+		v.headers[cur].NextSibling = 0
 		c.oldSibScratch = append(c.oldSibScratch, cur)
 		cur = nxt
 	}
-	v.nodes.at(int(parent)).firstChild = 0
-	ph := uint64(v.nodes.at(int(parent)).key)
+	v.headers[parent].FirstChild = 0
+	ph := uint64(v.headers[parent].Key)
 	if ph == 0 {
 		ph = fnvMixU32(fnvOffset64, uint32(c.curScope))
 	}
@@ -521,7 +546,6 @@ func (v *View) popParent(c *Ctx) {
 	if hint := int(fr.ordinal) + nFrames*4; hint > v.layoutScratchHint {
 		v.layoutScratchHint = hint
 	}
-	removed := false
 	hasOldPrune := false
 	for i := fr.oldStart; i < fr.oldEnd; i++ {
 		if c.oldSibScratch[i] != 0 {
@@ -530,45 +554,29 @@ func (v *View) popParent(c *Ctx) {
 		}
 	}
 	if hasOldPrune || fr.hasPendingChildPrune {
-		batch := v.beginUnmountHitBatch()
-		var l1 bool
-		hasSurf := v.surf != nil
-		if hasSurf {
-		}
 		for i := fr.oldStart; i < fr.oldEnd; i++ {
 			if id := c.oldSibScratch[i]; id != 0 {
-				removed = true
 				v.freeSubtreeRec(id)
 			}
 		}
 		if fr.hasPendingChildPrune {
-			for ch := v.nodes.at(int(fr.parent)).firstChild; ch != 0; ch = v.nodes.at(int(ch)).nextSibling {
-				if v.nodes.at(int(ch)).dirty&nodeDirtyPendingChildren == 0 {
+			for ch := v.headers[fr.parent].FirstChild; ch != 0; ch = v.headers[ch].NextSibling {
+				if v.headers[ch].Dirty&nodeDirtyPendingChildren == 0 {
 					continue
 				}
-				v.nodes.at(int(ch)).dirty &^= nodeDirtyPendingChildren
-				for g := v.nodes.at(int(ch)).firstChild; g != 0; {
-					nxt := v.nodes.at(int(g)).nextSibling
-					v.nodes.at(int(g)).nextSibling = 0
+				v.headers[ch].Dirty &^= nodeDirtyPendingChildren
+				for g := v.headers[ch].FirstChild; g != 0; {
+					nxt := v.headers[g].NextSibling
+					v.headers[g].NextSibling = 0
 					v.freeSubtreeRec(g)
 					g = nxt
 				}
-				v.nodes.at(int(ch)).firstChild = 0
-				removed = true
+				v.headers[ch].FirstChild = 0
 			}
-		}
-		if batch {
-			v.flushUnmountHitBatch()
-		}
-		if hasSurf {
 		}
 	}
 	if fr.reordered {
-		if v.hasHitSubtree(fr.parent) {
-			v.hitOrderDirty = true
-		}
-	}
-	if removed || fr.listChanged {
+		v.hitOrderDirty = true
 	}
 	if fr.oldKeyCache != nil {
 		clear(fr.oldKeyCache)
@@ -627,8 +635,8 @@ func (v *View) reconcileChild(parent NodeID, key NodeKey, kind nodeKind) (NodeID
 	var reused NodeID
 	if fr.oldCursor < fr.oldEnd {
 		cur := c.oldSibScratch[fr.oldCursor]
-		curExplicit := v.nodes.at(int(cur)).flags&nodeFlagExplicitKey != 0
-		if v.nodes.at(int(cur)).key == key && v.nodes.at(int(cur)).kind == kind && curExplicit == explicit {
+		curExplicit := v.headers[cur].Flags&nodeFlagExplicitKey != 0
+		if v.headers[cur].Key == key && v.headers[cur].Kind == kind && curExplicit == explicit {
 			reused = cur
 			c.oldSibScratch[fr.oldCursor] = 0
 			fr.oldCursor++
@@ -641,8 +649,7 @@ func (v *View) reconcileChild(parent NodeID, key NodeKey, kind nodeKind) (NodeID
 			if reused != 0 {
 				fr.reordered = true
 			}
-		} else if !explicit && !curExplicit && ((fr.newLast == 0 && fr.oldEnd-fr.oldStart == 1) || v.nodes.at(int(cur)).key == key) {
-			// Positional slot whose kind/key swapped: unmount before allocNode so its ID recycles immediately.
+		} else if !explicit && !curExplicit && ((fr.newLast == 0 && fr.oldEnd-fr.oldStart == 1) || v.headers[cur].Key == key) {
 			c.oldSibScratch[fr.oldCursor] = 0
 			fr.oldCursor++
 			v.freeSubtree(cur)
@@ -654,33 +661,30 @@ func (v *View) reconcileChild(parent NodeID, key NodeKey, kind nodeKind) (NodeID
 	wasReused := reused != 0
 	if wasReused {
 		id = reused
-		n := v.nodes.at(int(id))
+		n := &v.headers[id]
 		if kind != nodeScope && v.dev != nil && v.dev.callsitesEnabled.Load() && !v.hasNodeCallsite(id) {
 			v.captureNodeCallsite(id)
 		}
-		n.nextSibling = 0
-		n.scope = c.curScope
-		if kind != nodeScope {
-			if n.firstChild != 0 {
-				n.dirty |= nodeDirtyPendingChildren
-				fr.hasPendingChildPrune = true
-			}
+		n.NextSibling = 0
+		n.Scope = c.curScope
+		if kind != nodeScope && n.FirstChild != 0 {
+			n.Dirty |= nodeDirtyPendingChildren
+			fr.hasPendingChildPrune = true
 		}
 	} else {
 		id = v.allocNode(c.curScope, key, kind)
-		v.nodes.at(int(id)).parent = parent
+		v.headers[id].Parent = parent
 		v.hoverChainDirty = true
 		if explicit {
-			v.nodes.at(int(id)).flags |= nodeFlagExplicitKey
+			v.headers[id].Flags |= nodeFlagExplicitKey
 		}
 		fr.listChanged = true
 	}
 
-	pNode := v.nodes.at(int(parent))
 	if fr.newLast == 0 {
-		pNode.firstChild = id
+		v.headers[parent].FirstChild = id
 	} else {
-		v.nodes.at(int(fr.newLast)).nextSibling = id
+		v.headers[fr.newLast].NextSibling = id
 	}
 	fr.newLast = id
 	if v.dev != nil && explicit {
@@ -712,7 +716,7 @@ func (v *View) findAndRemoveOldChild(c *Ctx, fr *buildFrame, key NodeKey, kind n
 	matchIdx := -1
 	scanLimit := min(fr.oldCursor+4, fr.oldEnd)
 	for i := fr.oldCursor; i < scanLimit; i++ {
-		if id := c.oldSibScratch[i]; id != 0 && v.nodes.at(int(id)).key == key && (v.nodes.at(int(id)).flags&nodeFlagExplicitKey != 0) == explicit {
+		if id := c.oldSibScratch[i]; id != 0 && v.headers[id].Key == key && (v.headers[id].Flags&nodeFlagExplicitKey != 0) == explicit {
 			matchIdx = i
 			break
 		}
@@ -728,8 +732,8 @@ func (v *View) findAndRemoveOldChild(c *Ctx, fr *buildFrame, key NodeKey, kind n
 		}
 		for i := fr.oldCursor; i < fr.oldEnd; i++ {
 			if id := c.oldSibScratch[i]; id != 0 {
-				if _, exists := m[v.nodes.at(int(id)).key]; !exists {
-					m[v.nodes.at(int(id)).key] = i
+				if _, exists := m[v.headers[id].Key]; !exists {
+					m[v.headers[id].Key] = i
 				}
 			}
 		}
@@ -748,7 +752,7 @@ func (v *View) findAndRemoveOldChild(c *Ctx, fr *buildFrame, key NodeKey, kind n
 	if fr.oldKeyCache != nil {
 		delete(fr.oldKeyCache, key)
 	}
-	if cand == 0 || !v.nodes.at(int(cand)).isAlive() || v.nodes.at(int(cand)).kind != kind || (v.nodes.at(int(cand)).flags&nodeFlagExplicitKey != 0) != explicit {
+	if cand == 0 || !v.headers[cand].isAlive() || v.headers[cand].Kind != kind || (v.headers[cand].Flags&nodeFlagExplicitKey != 0) != explicit {
 		if cand != 0 {
 			v.freeSubtree(cand)
 		}

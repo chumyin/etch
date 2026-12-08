@@ -4,9 +4,7 @@ import (
 	"fmt"
 	"math"
 	"strconv"
-
 )
-
 
 type svgParser struct {
 	s   string
@@ -123,4 +121,3 @@ func isSVGCommand(b byte) bool {
 		return false
 	}
 }
-

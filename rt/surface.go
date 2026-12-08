@@ -144,8 +144,13 @@ type Surface struct {
 	wakeFn         func()
 	onEvent        func(Event)
 	onViewportNeed func(ViewportNeed)
+	onEnvHook      func(input.Env, input.EnvMask)
+	onEventHook    func(input.SurfaceEvent) input.EventOutcome
+	onDetachHook   func()
+	onAttachHook   func()
 
 	width, height, scale                     float32
+	env                                      input.Env
 	reducedMotion, accessActive              bool
 	dirtyRender, forceRender, firstPresented bool
 	motionActive                             atomic.Bool
@@ -186,8 +191,38 @@ func (s *Surface) ChannelBank() *ChannelBank  { return s.bank }
 func (s *Surface) HitIndex() *hit.Index       { return s.hitIdx }
 func (s *Surface) Router() *hit.Router        { return s.router }
 func (s *Surface) WorkScene() *scene.GPUScene { return &s.workScene }
-func (s *Surface) SetWakeFunc(fn func())      { s.wakeFn = fn }
-func (s *Surface) SetReducedMotion(r bool)    { s.reducedMotion = r }
+func (s *Surface) Env() input.Env             { return s.env }
+func (s *Surface) Scale() float32             { return s.scale }
+func (s *Surface) AccessibilityOn() bool      { return s.accessActive }
+func (s *Surface) Conn() *content.Conn        { return s.conn }
+func (s *Surface) DIPViewport() geom.RectF {
+	return geom.RectF{W: float64(s.width), H: float64(s.height)}
+}
+func (s *Surface) SetEnv(env input.Env, _ input.EnvMask) {
+	s.env = env
+	if env.AccessibilityOn != s.accessActive {
+		s.accessActive = env.AccessibilityOn
+	}
+	if env.Scale > 0 && float32(env.Scale) != s.scale {
+		s.Resize(s.width, s.height, float32(env.Scale))
+	}
+	if env.Preferences.ReduceMotion != s.reducedMotion {
+		s.reducedMotion = env.Preferences.ReduceMotion
+	}
+}
+func (s *Surface) Post(fn func()) {
+	if fn == nil {
+		return
+	}
+	if s.conn != nil && s.conn.Post != nil {
+		s.conn.Post(fn)
+		return
+	}
+	fn()
+}
+func (s *Surface) RequestWake()            { s.wake() }
+func (s *Surface) SetWakeFunc(fn func())   { s.wakeFn = fn }
+func (s *Surface) SetReducedMotion(r bool) { s.reducedMotion = r }
 func (s *Surface) SetRenderer(r gpu.Renderer) {
 	s.renderer = r
 	if r != nil && s.width > 0 && s.height > 0 {
@@ -197,11 +232,50 @@ func (s *Surface) SetRenderer(r gpu.Renderer) {
 	s.dirtyRender = true
 }
 
+// SetContentHooks binds L2 content lifecycle callbacks onto L1 Surface without importing internal/*.
+func (s *Surface) SetContentHooks(onAttach func(), onEnv func(input.Env, input.EnvMask), onEvent func(input.SurfaceEvent) input.EventOutcome, onDetach func()) {
+	s.onAttachHook = onAttach
+	s.onEnvHook = onEnv
+	s.onEventHook = onEvent
+	s.onDetachHook = onDetach
+}
+
+// HasConn reports whether this Surface is attached to an OS platform window Conn.
+func (s *Surface) HasConn() bool { return s.conn != nil }
+
 // AttachConn wires content.Conn onto this L1 Surface.
 func (s *Surface) AttachConn(conn *content.Conn) {
 	s.conn = conn
 	if conn != nil {
+		s.env = conn.Env
+		s.accessActive = conn.Env.AccessibilityOn
+		s.reducedMotion = conn.Env.Preferences.ReduceMotion
 		conn.Invalidate = s.wake
+	}
+}
+
+// AttachContent implements etch.Content so *rt.Surface attaches directly to etch.Window.
+func (s *Surface) AttachContent(conn *content.Conn) {
+	if s == nil || conn == nil {
+		return
+	}
+	s.AttachConn(conn)
+	if conn.Surface != nil {
+		if w, h, sc := conn.Surface.Size(); w > 0 && h > 0 {
+			s.Resize(float32(w), float32(h), float32(sc))
+		}
+	}
+	if s.onEnvHook != nil {
+		conn.EnvChanged = s.onEnvHook
+	}
+	if s.onEventHook != nil {
+		conn.Event = s.onEventHook
+	}
+	if s.onDetachHook != nil {
+		conn.Detach = s.onDetachHook
+	}
+	if s.onAttachHook != nil {
+		s.onAttachHook()
 	}
 }
 

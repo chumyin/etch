@@ -5,7 +5,6 @@ import (
 	"sync/atomic"
 
 	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/sys/input"
 )
 
 // Ref is an opaque, scope-safe handle bound to a single retained UI node via
@@ -53,10 +52,7 @@ func (r *Ref) nodeID() NodeID {
 	if id == 0 {
 		return 0
 	}
-	if int(id) >= v.nodes.len() || !v.nodes.at(int(id)).isAlive() {
-		return 0
-	}
-	if int(id) >= v.nodeGen.len() || *v.nodeGen.at(int(id)) != gen {
+	if int(id) >= len(v.headers) || !v.headers[id].isAlive() || v.headers[id].Gen != gen {
 		return 0
 	}
 	return id
@@ -80,8 +76,8 @@ func (h Handle) Ref(r *Ref) Handle {
 	}
 	r.v.Store(v)
 	var gen uint32
-	if int(h.id) < v.nodeGen.len() {
-		gen = *v.nodeGen.at(int(h.id))
+	if int(h.id) < len(v.headers) {
+		gen = v.headers[h.id].Gen
 	}
 	r.bound.Store(packRefBound(h.id, gen))
 	r.lastBindSeq = v.frameSeq
@@ -95,7 +91,7 @@ func (r *Ref) Key() NodeKey {
 		return 0
 	}
 	v := r.v.Load()
-	return v.nodes.at(int(id)).key
+	return v.headers[id].Key
 }
 
 // Focus moves keyboard focus to the node bound to r. Calling Focus during build
@@ -115,9 +111,7 @@ func (r *Ref) Focus(opts ...FocusOpts) {
 	}
 	if len(v.ctx.buildFrames) > 0 {
 		v.pendingFocus = pendingFocusReq{ref: r, opts: o, pending: true}
-		if v.surf != nil {
-			v.surf.MarkDirty(input.DirtyLayout)
-		}
+		v.markLayoutDirty()
 		return
 	}
 	id := r.nodeID()
@@ -186,9 +180,7 @@ func (r *Ref) ScrollIntoView(opts ...ScrollIntoOpts) {
 	}
 	if len(v.ctx.buildFrames) > 0 {
 		v.pendingScrolls = append(v.pendingScrolls, pendingScrollIntoReq{ref: r, opts: o})
-		if v.surf != nil {
-			v.surf.MarkDirty(input.DirtyLayout)
-		}
+		v.markLayoutDirty()
 		return
 	}
 	if id := r.nodeID(); id != 0 {

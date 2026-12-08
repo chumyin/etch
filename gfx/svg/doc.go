@@ -34,9 +34,9 @@ type TextShaper interface {
 	Layout(content string, style TextStyle) *text.Layout
 }
 
+type drawOp struct{ kind opKind }
 
-// Doc is a compiled, immutable, goroutine-safe SVG document ready for zero-allocation
-// emission onto any paint.Painter.
+// Doc is a compiled, immutable, goroutine-safe SVG document.
 type Doc struct {
 	viewBox          geom.RectF
 	w, h             float32
@@ -65,7 +65,6 @@ const (
 	opStrokePath
 	opText
 )
-
 
 // Parse parses and compiles a full SVG document (including <style>, <text>, and <marker>).
 func Parse(data []byte) (*Doc, error) {

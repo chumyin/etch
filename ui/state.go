@@ -1,7 +1,6 @@
 package ui
 
 import (
-	"github.com/ekesti/etch/sys/input"
 	"math"
 	"sync"
 	"unsafe"
@@ -253,25 +252,23 @@ func (s *State[T]) detachLeaf(v *View, target uint64) {
 	}
 }
 
-func notifyColorLeaf(v *View, target uint64, _ Color) {
+func notifyColorLeaf(v *View, target uint64, val Color) {
 	if v == nil {
 		return
 	}
-	v.enqueueColorToken(target)
+	v.enqueueColorLeaf(NodeID(target), val)
 }
 
-func notifyScalarLeaf(v *View, target uint64, _ float32) {
+func notifyScalarLeaf(v *View, target uint64, val float32) {
 	if v == nil {
 		return
 	}
-	v.enqueueScalar(target)
+	v.enqueueScalarLeaf(target, val)
 }
 
-func notifyTextLeaf(v *View, target uint64, _ string) {
+func notifyTextLeaf(v *View, target uint64, val string) {
 	if v == nil {
 		return
 	}
-	v.enqueueText(target)
+	v.enqueueTextLeaf(NodeID(target), val)
 }
-
-var _ = input.DirtyParam

@@ -1,9 +1,6 @@
 package svg
 
 import (
-	"math"
-	"slices"
-	"strconv"
 	"strings"
 
 	"github.com/ekesti/etch/gfx/geom"
@@ -52,7 +49,6 @@ func parseSVG(data []byte, basic bool) (*Doc, error) {
 	doc.h = rh
 	doc.align = align
 	doc.meetOrSlice = mos
-
 
 	reportUnsupportedNodes(xd.root, rep, basic)
 	doc.unsupported = rep.sorted()
@@ -193,4 +189,3 @@ func parseViewBoxAttr(s string) (geom.RectF, bool) {
 	}
 	return geom.RectF{X: float64(vals[0]), Y: float64(vals[1]), W: float64(vals[2]), H: float64(vals[3])}, true
 }
-

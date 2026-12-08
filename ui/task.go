@@ -59,9 +59,9 @@ func Task[K comparable](c *Ctx, key K, fn func(ctx context.Context)) {
 	if c.v.dev != nil {
 		var nodeID NodeID
 		var slotKey uint64
-		if int(c.curScope) < c.v.scopes.len() {
-			nodeID = c.v.scopes.at(int(c.curScope)).node
-			slotKey = uint64(c.v.scopes.at(int(c.curScope)).key)
+		if int(c.curScope) < len(c.v.scopes) {
+			nodeID = c.v.scopes[c.curScope].node
+			slotKey = uint64(c.v.scopes[c.curScope].key)
 		}
 		meta = taskLaunchMeta{
 			scopeID:  c.curScope,
