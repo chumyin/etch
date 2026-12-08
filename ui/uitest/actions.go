@@ -7,10 +7,19 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ekesti/etch/rt/engine"
 	"github.com/ekesti/etch/sys/input"
 	"github.com/ekesti/etch/ui"
 )
+
+// EnvOverride selectively overrides fields of the surface input.Env in tests.
+type EnvOverride struct {
+	Dark         *bool
+	RightToLeft  *bool
+	HighContrast *bool
+	ReduceMotion *bool
+	TextScale    *float64
+	Scale        *float64
+}
 
 // MoveTo moves the synthetic pointer to (x, y) in DIPs and steps one frame.
 func (tv *TestView) MoveTo(x, y float64) {
@@ -19,6 +28,37 @@ func (tv *TestView) MoveTo(x, y float64) {
 	}
 	tv.Advance(time.Millisecond)
 	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: x, Y: y})
+	tv.StepFrame(16 * time.Millisecond)
+}
+
+// Move is an alias for MoveTo.
+func (tv *TestView) Move(x, y float64) { tv.MoveTo(x, y) }
+
+// Down dispatches a PointerDown event at (x, y) in DIPs (default button 0) and steps one frame.
+func (tv *TestView) Down(x, y float64, button ...int) {
+	if tv == nil || tv.Harness == nil {
+		return
+	}
+	btn := 0
+	if len(button) > 0 {
+		btn = button[0]
+	}
+	tv.Advance(time.Millisecond)
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: x, Y: y, Button: btn, Buttons: 1 << uint(btn), Clicks: 1})
+	tv.StepFrame(16 * time.Millisecond)
+}
+
+// Up dispatches a PointerUp event at (x, y) in DIPs (default button 0) and steps one frame.
+func (tv *TestView) Up(x, y float64, button ...int) {
+	if tv == nil || tv.Harness == nil {
+		return
+	}
+	btn := 0
+	if len(button) > 0 {
+		btn = button[0]
+	}
+	tv.Advance(time.Millisecond)
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: x, Y: y, Button: btn, Clicks: 1})
 	tv.StepFrame(16 * time.Millisecond)
 }
 
@@ -74,22 +114,27 @@ func (tv *TestView) RightClick(n Node) {
 	tv.RightClickAt(cx, cy)
 }
 
-// DoubleClick dispatches two rapid primary clicks at the center of n.
-func (tv *TestView) DoubleClick(n Node) {
+// DoubleClickAt dispatches two rapid primary clicks at (x, y) in DIPs.
+func (tv *TestView) DoubleClickAt(x, y float64) {
 	if tv == nil || tv.Harness == nil {
 		return
 	}
-	cx, cy := n.Center()
 	tv.Advance(time.Millisecond)
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: cx, Y: cy})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: cx, Y: cy, Button: 0, Clicks: 1})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: x, Y: y})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: x, Y: y, Button: 0, Clicks: 1})
 	tv.Advance(16 * time.Millisecond)
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: cx, Y: cy, Button: 0, Clicks: 1})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: x, Y: y, Button: 0, Clicks: 1})
 	tv.Advance(32 * time.Millisecond)
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: cx, Y: cy, Button: 0, Clicks: 2})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: x, Y: y, Button: 0, Clicks: 2})
 	tv.Advance(16 * time.Millisecond)
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: cx, Y: cy, Button: 0, Clicks: 2})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: x, Y: y, Button: 0, Clicks: 2})
 	tv.StepFrame(16 * time.Millisecond)
+}
+
+// DoubleClick dispatches two rapid primary clicks at the center of n.
+func (tv *TestView) DoubleClick(n Node) {
+	cx, cy := n.Center()
+	tv.DoubleClickAt(cx, cy)
 }
 
 // Drag presses at (fromX, fromY), interpolates pointer motion to (toX, toY), releases, and steps a frame.
@@ -134,16 +179,47 @@ func (tv *TestView) Wheel(x, y, dx, dy float64) {
 	tv.StepFrame(16 * time.Millisecond)
 }
 
+// Scroll is an alias for Wheel.
+func (tv *TestView) Scroll(x, y, dx, dy float64) { tv.Wheel(x, y, dx, dy) }
+
+func combineMods(mods []input.Modifiers) input.Modifiers {
+	var m input.Modifiers
+	for _, mod := range mods {
+		m |= mod
+	}
+	return m
+}
+
+// KeyDown sends KeyPressed with optional modifier bitmasks and steps one frame.
+func (tv *TestView) KeyDown(key input.Key, mods ...input.Modifiers) {
+	if tv == nil || tv.Harness == nil {
+		return
+	}
+	m := combineMods(mods)
+	txt := printableASCIIKeyText(key, m)
+	tv.Advance(time.Millisecond)
+	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: key, Mods: m, Text: txt})
+	tv.StepFrame(16 * time.Millisecond)
+}
+
+// KeyUp sends KeyReleased with optional modifier bitmasks and steps one frame.
+func (tv *TestView) KeyUp(key input.Key, mods ...input.Modifiers) {
+	if tv == nil || tv.Harness == nil {
+		return
+	}
+	m := combineMods(mods)
+	tv.Advance(time.Millisecond)
+	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyReleased, Key: key, Mods: m})
+	tv.StepFrame(16 * time.Millisecond)
+}
+
 // PressKey sends KeyPressed followed by KeyReleased with optional modifier bitmasks, then steps one frame.
 // For printable ASCII keys without Ctrl/Alt/Super modifiers, Text is populated automatically.
 func (tv *TestView) PressKey(key input.Key, mods ...input.Modifiers) {
 	if tv == nil || tv.Harness == nil {
 		return
 	}
-	var m input.Modifiers
-	for _, mod := range mods {
-		m |= mod
-	}
+	m := combineMods(mods)
 	txt := printableASCIIKeyText(key, m)
 	tv.Advance(time.Millisecond)
 	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: key, Mods: m, Text: txt})
@@ -182,6 +258,9 @@ func (tv *TestView) TypeText(s string) {
 	tv.SendEvent(input.SurfaceEvent{Kind: input.TextInput, Text: s})
 	tv.StepFrame(16 * time.Millisecond)
 }
+
+// Text is an alias for TypeText.
+func (tv *TestView) Text(s string) { tv.TypeText(s) }
 
 // TypeInto clicks the node matching testID to focus it and types s.
 func (tv *TestView) TypeInto(t testing.TB, testID, s string) {
@@ -230,7 +309,7 @@ func (tv *TestView) AccessTree() *input.AccessTree {
 	return tv.ensureAccessSynced()
 }
 
-// Announcements returns non-empty accessibility announcements recorded by the mock surface.
+// Announcements returns non-empty accessibility announcements recorded by the harness.
 func (tv *TestView) Announcements() []string {
 	if tv == nil || tv.Harness == nil {
 		return nil
@@ -238,7 +317,7 @@ func (tv *TestView) Announcements() []string {
 	return tv.Harness.Announcements()
 }
 
-// Alerts returns non-empty accessibility alerts recorded by the mock surface.
+// Alerts returns non-empty accessibility alerts recorded by the harness.
 func (tv *TestView) Alerts() []string {
 	if tv == nil || tv.Harness == nil {
 		return nil
@@ -270,32 +349,82 @@ func (tv *TestView) DispatchAccessAction(id uint64, action input.AccessActionKin
 }
 
 // OverrideEnv applies dev environment overrides to the surface and steps one frame.
-func (tv *TestView) OverrideEnv(ov engine.EnvOverride) {
+func (tv *TestView) OverrideEnv(ov EnvOverride) {
 	if tv == nil || tv.Harness == nil || tv.Harness.Surface == nil {
 		return
 	}
-	tv.Harness.Surface.SetEnvOverride(ov)
+	h := tv.Harness
+	if !h.hasBaseEnv {
+		h.baseEnv = h.Surface.Env()
+		h.hasBaseEnv = true
+	}
+	env := h.baseEnv
+	var mask input.EnvMask
+	if ov.Dark != nil {
+		h.override.Dark = ov.Dark
+	}
+	if ov.RightToLeft != nil {
+		h.override.RightToLeft = ov.RightToLeft
+	}
+	if ov.HighContrast != nil {
+		h.override.HighContrast = ov.HighContrast
+	}
+	if ov.ReduceMotion != nil {
+		h.override.ReduceMotion = ov.ReduceMotion
+	}
+	if ov.TextScale != nil {
+		h.override.TextScale = ov.TextScale
+	}
+	if ov.Scale != nil {
+		h.override.Scale = ov.Scale
+	}
+	if h.override.Dark != nil {
+		env.Dark = *h.override.Dark
+		mask |= input.EnvDark
+	}
+	if h.override.RightToLeft != nil {
+		env.RightToLeft = *h.override.RightToLeft
+		mask |= input.EnvRightToLeft
+	}
+	if h.override.HighContrast != nil {
+		env.Preferences.HighContrast = *h.override.HighContrast
+		mask |= input.EnvPreferences
+	}
+	if h.override.ReduceMotion != nil {
+		env.Preferences.ReduceMotion = *h.override.ReduceMotion
+		mask |= input.EnvPreferences
+	}
+	if h.override.TextScale != nil {
+		env.Preferences.TextScale = *h.override.TextScale
+		mask |= input.EnvPreferences
+	}
+	if h.override.Scale != nil {
+		env.Scale = *h.override.Scale
+		mask |= input.EnvScale
+	}
+	h.Surface.SetEnv(env, mask)
+	h.pending.Store(true)
 	tv.StepFrame(16 * time.Millisecond)
 }
 
 // SetDark toggles dark-mode environment override and steps one frame.
 func (tv *TestView) SetDark(dark bool) {
-	tv.OverrideEnv(engine.EnvOverride{Dark: &dark})
+	tv.OverrideEnv(EnvOverride{Dark: &dark})
 }
 
 // SetRTL toggles right-to-left environment override and steps one frame.
 func (tv *TestView) SetRTL(rtl bool) {
-	tv.OverrideEnv(engine.EnvOverride{RightToLeft: &rtl})
+	tv.OverrideEnv(EnvOverride{RightToLeft: &rtl})
 }
 
 // SetTextScale sets the accessibility text scale override and steps one frame.
 func (tv *TestView) SetTextScale(scale float64) {
-	tv.OverrideEnv(engine.EnvOverride{TextScale: &scale})
+	tv.OverrideEnv(EnvOverride{TextScale: &scale})
 }
 
 // SetHighContrast toggles the high-contrast accessibility preference override and steps one frame.
 func (tv *TestView) SetHighContrast(hc bool) {
-	tv.OverrideEnv(engine.EnvOverride{HighContrast: &hc})
+	tv.OverrideEnv(EnvOverride{HighContrast: &hc})
 }
 
 // ResetEnvOverrides clears all surface environment overrides and steps one frame.
@@ -303,7 +432,12 @@ func (tv *TestView) ResetEnvOverrides() {
 	if tv == nil || tv.Harness == nil || tv.Harness.Surface == nil {
 		return
 	}
-	tv.Harness.Surface.ClearEnvOverrides()
+	h := tv.Harness
+	h.override = EnvOverride{}
+	if h.hasBaseEnv {
+		h.Surface.SetEnv(h.baseEnv, input.EnvAll)
+	}
+	h.pending.Store(true)
 	tv.StepFrame(16 * time.Millisecond)
 }
 

@@ -5,32 +5,30 @@ import (
 	"testing"
 
 	"github.com/ekesti/etch/gfx/gpu"
-	"github.com/ekesti/etch/rt/engine"
 	"github.com/ekesti/etch/sys/input"
 	"github.com/ekesti/etch/ui"
 )
 
 func TestTextureElementAndSubtreeExportAndUIIn3DRouting(t *testing.T) {
 	t.Parallel()
-	rt := engine.NewRuntime(engine.RuntimeOptions{Backend: "software"})
-	defer rt.Close()
+	texReg := gpu.NewTextureRegistry()
+	defer texReg.Close()
 
-	// 1. Subview rendered offscreen with ExportTexture + offscreenOnly + interactive button.
+	// 1. Subview rendered offscreen with ExportLayer + offscreenOnly + interactive button.
 	clicks := 0
 	hovered := false
 	reqCount := 0
 	var gotCursor input.Cursor
 	childOV := NewOffscreenView(func(c *ui.Ctx) {
-		ui.Box(c).W(ui.Px(120)).H(ui.Px(80)).Bg(ui.RGBA(20.0/255, 30.0/255, 40.0/255, 1)).ExportTexture(7).Body(func() {
+		ui.Box(c).W(ui.Px(120)).H(ui.Px(80)).Bg(ui.RGBA(20.0/255, 30.0/255, 40.0/255, 1)).ExportLayer(7, false).Body(func() {
 			ui.Box(c).W(ui.Px(80)).H(ui.Px(40)).Bg(ui.RGBA(40.0/255, 120.0/255, 220.0/255, 1)).
 				Cursor(input.CursorPointer).
 				OnHover(func(h bool) { hovered = h }).
 				OnClick(func(*ui.InputEvent) { clicks++ })
 		})
-		// Detached off-viewport subtree export (offscreenOnly=true).
-		ui.Box(c).Float().Pos(500, 400).W(ui.Px(24)).H(ui.Px(24)).Bg(ui.RGBA(230.0/255, 190.0/255, 25.0/255, 1)).ExportTexture(9, true)
+		// In-viewport export-only subtree (exportOnly=true: exported to target 9 and cleared from main target).
+		ui.Box(c).Float().Pos(84, 48).W(ui.Px(24)).H(ui.Px(24)).Bg(ui.RGBA(230.0/255, 190.0/255, 25.0/255, 1)).ExportLayer(9, true)
 	}, OffscreenViewOptions{
-		Runtime:        rt,
 		Backend:        "software",
 		Width:          120,
 		Height:         80,
@@ -45,7 +43,7 @@ func TestTextureElementAndSubtreeExportAndUIIn3DRouting(t *testing.T) {
 	if cw != 120 || ch != 80 || len(cpix) < 120*80*4 {
 		t.Fatalf("OffscreenView Readback unexpected %dx%d", cw, ch)
 	}
-	// Verify mirrored ExportTexture(7) and detached ExportTextureOnly(9).
+	// Verify mirrored ExportLayer(7, false) and detached ExportLayer(9, true).
 	pass7 := make([]byte, 120*80*4)
 	_, w7, h7, ok7 := childOV.ReadbackExportPass(7, pass7)
 	if !ok7 || w7 != 120 || h7 != 80 {
@@ -57,14 +55,14 @@ func TestTextureElementAndSubtreeExportAndUIIn3DRouting(t *testing.T) {
 		t.Fatalf("ReadbackExportPass(9) detached failed: ok=%v %dx%d px0=%v", ok9, w9, h9, pass9[:4])
 	}
 
-	// 2. Embed child OffscreenView texture inside a host OffscreenView using ui.Texture.
+	// 2. Embed child OffscreenView texture inside a host OffscreenView using offscreen.Texture.
 	expDesc, ok := childOV.ExportTexture()
 	if !ok {
 		t.Fatal("childOV.ExportTexture failed")
 	}
-	texH, ok := rt.Textures.Register(expDesc)
+	texH, ok := texReg.Register(expDesc)
 	if !ok {
-		t.Fatal("rt.Textures.Register failed")
+		t.Fatal("texReg.Register failed")
 	}
 
 	hostOV := NewOffscreenView(func(c *ui.Ctx) {
@@ -74,11 +72,11 @@ func TestTextureElementAndSubtreeExportAndUIIn3DRouting(t *testing.T) {
 			FilterNearest: true,
 		})
 	}, OffscreenViewOptions{
-		Runtime: rt,
-		Backend: "software",
-		Width:   160,
-		Height:  120,
-		Scale:   1,
+		Backend:   "software",
+		Resources: gpu.Resources{Textures: texReg},
+		Width:     160,
+		Height:    120,
+		Scale:     1,
 	})
 	defer hostOV.Close()
 	hostOV.Render()
@@ -90,11 +88,11 @@ func TestTextureElementAndSubtreeExportAndUIIn3DRouting(t *testing.T) {
 	// Pixel (40, 20) is inside the blue child button [0..80, 0..40].
 	off := (20*hw + 40) * 4
 	if hpix[off+0] != 40 || hpix[off+1] != 120 || hpix[off+2] != 220 || hpix[off+3] != 255 {
-		t.Fatalf("host ui.Texture composite mismatch at (40,20): got %v, want [40 120 220 255]", hpix[off:off+4])
+		t.Fatalf("host offscreen.Texture composite mismatch at (40,20): got %v, want [40 120 220 255]", hpix[off:off+4])
 	}
 
-	// Producer TextureRegistry.Update wakes watching ui.Texture node!
-	_, _ = rt.Textures.Update(texH, gpu.ExternalTextureDesc{
+	// Producer TextureRegistry.Update wakes watching offscreen.Texture node!
+	_, _ = texReg.Update(texH, gpu.ExternalTextureDesc{
 		Kind:          gpu.ExternalHandleSoftwareBuffer,
 		Width:         2,
 		Height:        2,
@@ -107,12 +105,12 @@ func TestTextureElementAndSubtreeExportAndUIIn3DRouting(t *testing.T) {
 		CPUStride: 8,
 	})
 	if !hostOV.NeedsFrame() {
-		t.Fatal("expected hostOV.NeedsFrame() true after rt.Textures.Update")
+		t.Fatal("expected hostOV.NeedsFrame() true after texReg.Update")
 	}
 	hostOV.Render()
 	_, _, hpix2 := hostOV.Readback()
 	if hpix2[off+0] != 99 || hpix2[off+1] != 199 || hpix2[off+2] != 55 {
-		t.Fatalf("host ui.Texture update mismatch at (40,20): got %v, want [99 199 55 255]", hpix2[off:off+4])
+		t.Fatalf("host offscreen.Texture update mismatch at (40,20): got %v, want [99 199 55 255]", hpix2[off:off+4])
 	}
 
 	// 3. Test PlanarSurfaceMap, ProjectiveSurfaceMap, and SurfaceInputRouter.

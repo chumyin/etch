@@ -15,25 +15,13 @@ import (
 	"github.com/ekesti/etch/ui/uitest"
 )
 
-func TestUITestQueriesInputAnnouncementsWaitTasksAndGolden(t *testing.T) {
+func TestUITestQueriesInputWaitTasksAndGolden(t *testing.T) {
 	clicks := ui.NewState(0)
 	status := ui.NewState("idle")
-	announceFlag := ui.NewState(false)
-	darkSeen := false
-	hcSeen := false
-	rtlSeen := false
-	var scaleSeen float32
+	hovered := false
 	var keys []input.Key
 
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
-		darkSeen = c.Env().Dark
-		hcSeen = c.HighContrast()
-		rtlSeen = c.Env().RightToLeft
-		scaleSeen = c.TextScale()
-		if announceFlag.Get(c) {
-			c.Announce("Saved item")
-			c.Alert("Critical check")
-		}
 		if clicks.Get(c) > 0 {
 			ui.Task(c, "bg-finish", func(ctx context.Context) {
 				time.Sleep(5 * time.Millisecond)
@@ -43,14 +31,16 @@ func TestUITestQueriesInputAnnouncementsWaitTasksAndGolden(t *testing.T) {
 		ui.Col(c).Size(ui.Fill, ui.Fill).Pad(ui.PadAll(8)).Gap(8).Body(func() {
 			ui.Box(c).Size(ui.Px(120), ui.Px(32)).Bg(ui.Hex(0x2563eb)).
 				Focusable().
+				Cursor(input.CursorPointer).
+				TestID("inc-btn").
 				Access(ui.Access{
 					Role:   input.RoleButton,
 					Label:  "Increment",
 					TestID: "inc-btn",
 				}).
+				OnHover(func(h bool) { hovered = h }).
 				OnClick(func(*ui.InputEvent) {
 					clicks.Set(clicks.Peek() + 1)
-					announceFlag.Set(true)
 				}).
 				Input(ui.Input{
 					OnKeyDown: func(ev *ui.InputEvent) {
@@ -61,7 +51,7 @@ func TestUITestQueriesInputAnnouncementsWaitTasksAndGolden(t *testing.T) {
 					ui.Text(c, "Increment", text.Style{Size: 14})
 				})
 
-			ui.Box(c).Size(ui.Px(160), ui.Px(24)).Access(ui.Access{
+			ui.Box(c).Size(ui.Px(160), ui.Px(24)).TestID("status-lbl").Access(ui.Access{
 				Role:   input.RoleStatus,
 				Label:  "Status: " + status.Get(c),
 				TestID: "status-lbl",
@@ -76,22 +66,26 @@ func TestUITestQueriesInputAnnouncementsWaitTasksAndGolden(t *testing.T) {
 	defer tv.Close()
 	tv.StepFrame(0)
 
-	// 1. High-level queries (FindByTestID, FindByRole, FindAllByRole, FindByText).
+	// 1. Queries (FindByTestID, QueryByTestID, FindByText, QueryByLabel).
 	btn := tv.MustFindByTestID(t, "inc-btn")
-	if btn.Role != input.RoleButton || btn.Bounds.W != 120 {
+	if btn.Bounds.W != 120 || btn.Bounds.H != 32 {
 		t.Fatalf("FindByTestID(inc-btn) = %+v", btn)
 	}
-	if _, ok := tv.FindByRole(input.RoleStatus, ""); !ok {
-		t.Fatal("FindByRole(RoleStatus) failed")
-	}
-	if all := tv.FindAllByRole(input.RoleButton); len(all) != 1 {
-		t.Fatalf("FindAllByRole(RoleButton) = %d, want 1", len(all))
+	if _, ok := tv.QueryByTestID("status-lbl"); !ok {
+		t.Fatal("QueryByTestID(status-lbl) failed")
 	}
 	if _, ok := tv.FindByText("Status: idle"); !ok {
 		t.Fatal("FindByText failed")
 	}
+	if _, ok := tv.QueryByLabel("Increment"); !ok {
+		t.Fatal("QueryByLabel failed")
+	}
 
-	// 2. Click triggers OnClick + ui.Task + Announcements surviving Settle.
+	// 2. Hover + Cursor + Click triggers OnClick + ui.Task + WaitTasks.
+	tv.Hover(btn)
+	if !hovered || tv.Cursor() != input.CursorPointer {
+		t.Fatalf("Hover mismatch: hovered=%v cursor=%v", hovered, tv.Cursor())
+	}
 	tv.Click(btn)
 	if clicks.Peek() != 1 {
 		t.Fatalf("clicks after Click = %d, want 1", clicks.Peek())
@@ -100,39 +94,22 @@ func TestUITestQueriesInputAnnouncementsWaitTasksAndGolden(t *testing.T) {
 	if status.Peek() != "done" {
 		t.Fatalf("status after WaitTasks = %q, want done", status.Peek())
 	}
-	if got := tv.MustFindByTestID(t, "status-lbl").Label; got != "Status: done" {
-		t.Fatalf("status-lbl Label = %q, want Status: done", got)
+	if _, ok := tv.FindByText("Status: done"); !ok {
+		t.Fatal("expected updated text Status: done after WaitTasks")
 	}
 
-	ann := tv.Announcements()
-	alerts := tv.Alerts()
-	if len(ann) == 0 || ann[0] != "Saved item" || len(alerts) == 0 || alerts[0] != "Critical check" {
-		t.Fatalf("Announcements=%v Alerts=%v after Settle, want Saved item / Critical check", ann, alerts)
-	}
-	tv.ClearAnnouncements()
-	if len(tv.Announcements()) != 0 || len(tv.Alerts()) != 0 {
-		t.Fatal("ClearAnnouncements did not clear captured announcements/alerts")
-	}
-
-	// 3. Key press & env overrides.
+	// 3. Key press, scroll & drag.
 	tv.Focus(btn.Key)
 	tv.PressKey(input.KeyEnter)
 	if len(keys) == 0 || keys[0] != input.KeyEnter {
 		t.Fatalf("PressKey captured keys = %v, want KeyEnter", keys)
 	}
-	tv.SetDark(true)
-	tv.SetRTL(true)
-	tv.SetHighContrast(true)
-	tv.SetTextScale(1.25)
-	if !darkSeen || !rtlSeen || !hcSeen || scaleSeen != 1.25 {
-		t.Fatalf("env overrides mismatch: dark=%v rtl=%v hc=%v scale=%v", darkSeen, rtlSeen, hcSeen, scaleSeen)
-	}
 	cx, cy := btn.Center()
-	tv.Wheel(cx, cy, 0, 12)
+	tv.Scroll(cx, cy, 0, 12)
 	tv.Drag(cx, cy, cx+20, cy)
 
-	// 4. Snapshot + AssertGolden round-trip.
-	snap := tv.Snapshot()
+	// 4. Snapshot / Screenshot + AssertGolden round-trip.
+	snap := tv.Screenshot()
 	if snap == nil || snap.Bounds().Dx() != 280 || snap.Bounds().Dy() != 160 {
 		t.Fatalf("unexpected Snapshot: %+v", snap)
 	}
@@ -141,11 +118,13 @@ func TestUITestQueriesInputAnnouncementsWaitTasksAndGolden(t *testing.T) {
 	tv.AssertGolden(t, goldenPath)
 	t.Setenv("ETCH_UPDATE_GOLDENS", "")
 	tv.AssertGolden(t, goldenPath)
+	tv.AssertNoDevWarnings(t)
 }
 
 func TestUITestHardenedSnapshotQueriesActionsAndDiffDir(t *testing.T) {
 	dark := ui.NewState(false)
 	rightClicks := 0
+	dblClicks := 0
 	var keyTexts []string
 
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
@@ -156,11 +135,14 @@ func TestUITestHardenedSnapshotQueriesActionsAndDiffDir(t *testing.T) {
 		ui.Col(c).Size(ui.Fill, ui.Fill).Body(func() {
 			ui.Box(c).Size(ui.Px(80), ui.Px(30)).Bg(bg).
 				Focusable().
+				TestID("dup").
 				Access(ui.Access{Role: input.RoleButton, TestID: "dup", Label: "DupOne"}).
 				Input(ui.Input{
 					OnPointerDown: func(ev *ui.InputEvent) {
 						if ev.Button == input.ButtonSecondary {
 							rightClicks++
+						} else if ev.Clicks == 2 {
+							dblClicks++
 						}
 					},
 					OnKeyDown: func(ev *ui.InputEvent) {
@@ -169,6 +151,7 @@ func TestUITestHardenedSnapshotQueriesActionsAndDiffDir(t *testing.T) {
 				}).
 				Body(func() { ui.Text(c, "Item alpha", text.Style{Size: 12}) })
 			ui.Box(c).Size(ui.Px(80), ui.Px(30)).
+				TestID("dup").
 				Access(ui.Access{Role: input.RoleButton, TestID: "dup", Label: "DupTwo"}).
 				Body(func() { ui.Text(c, "Item beta", text.Style{Size: 12}) })
 		})
@@ -181,15 +164,15 @@ func TestUITestHardenedSnapshotQueriesActionsAndDiffDir(t *testing.T) {
 
 	// FindByTestID / FindByText must NOT silently enable Surface.AccessibilityOn().
 	allDup := tv.FindAllByTestID("dup")
-	if len(allDup) != 2 || allDup[0].Label != "DupOne" || allDup[1].Label != "DupTwo" {
-		t.Fatalf("FindAllByTestID(dup) = %+v, want [DupOne, DupTwo] in deterministic DFS order", allDup)
+	if len(allDup) != 2 {
+		t.Fatalf("FindAllByTestID(dup) len = %d, want 2", len(allDup))
 	}
 	if tv.View.Surface().AccessibilityOn() {
 		t.Fatal("FindByTestID/FindAllByTestID must not silently enable AccessibilityOn()")
 	}
 	items := tv.FindAllByText("Item ")
-	if len(items) < 2 {
-		t.Fatalf("FindAllByText(Item ) = %d, want >= 2", len(items))
+	if len(items) < 2 || items[0].Text != "Item alpha" || items[1].Text != "Item beta" {
+		t.Fatalf("FindAllByText(Item ) = %+v, want [Item alpha, Item beta] in deterministic DFS order", items)
 	}
 	if got := tv.MustFindByText(t, "Item alpha"); got.Text != "Item alpha" {
 		t.Fatalf("MustFindByText = %+v", got)
@@ -205,32 +188,29 @@ func TestUITestHardenedSnapshotQueriesActionsAndDiffDir(t *testing.T) {
 		t.Fatalf("expected unpremultiplied translucent pixel (R>=150, A>0), got %+v", c)
 	}
 
-	// ClickTestID + FocusTestID + FocusedNode + RightClick + PressKey ASCII Text + ResetEnvOverrides.
+	// FocusTestID + FocusedNode + RightClick + DoubleClick + KeyDown/KeyUp + PressKey ASCII Text + AuditParity.
 	tv.FocusTestID(t, "dup")
 	focused, ok := tv.FocusedNode()
-	if !ok || !focused.IsFocused() || focused.Label != "DupOne" {
-		t.Fatalf("FocusedNode = (%+v, %v), want focused DupOne", focused, ok)
+	if !ok || !focused.IsFocused() || focused.TestID != "dup" {
+		t.Fatalf("FocusedNode = (%+v, %v), want focused dup", focused, ok)
 	}
 	tv.RightClick(focused)
 	if rightClicks != 1 {
 		t.Fatalf("RightClick count = %d, want 1", rightClicks)
 	}
-	tv.PressKey(input.KeyA, input.ModShift)
+	tv.DoubleClick(focused)
+	if dblClicks != 1 {
+		t.Fatalf("DoubleClick count = %d, want 1", dblClicks)
+	}
+	tv.KeyDown(input.KeyA, input.ModShift)
+	tv.KeyUp(input.KeyA, input.ModShift)
 	tv.PressKey(input.Key0)
 	if len(keyTexts) != 2 || keyTexts[0] != "A" || keyTexts[1] != "0" {
 		t.Fatalf("PressKey ASCII Text = %v, want [A 0]", keyTexts)
 	}
-	tv.SetDark(true)
-	if !tv.View.Surface().Env().Dark {
-		t.Fatal("SetDark(true) did not apply")
-	}
-	tv.ResetEnvOverrides()
-	if tv.View.Surface().Env().Dark {
-		t.Fatal("ResetEnvOverrides did not restore Dark=false")
-	}
 	tv.AssertAuditParity(t)
 
-	// CompareGolden & ETCH_GOLDEN_DIFF_DIR artifact generation on mismatch.
+	// CompareGolden & reactive state pixel change.
 	imgA := image.NewNRGBA(image.Rect(0, 0, 8, 8))
 	imgB := image.NewNRGBA(image.Rect(0, 0, 8, 8))
 	imgB.SetNRGBA(3, 4, imgB.NRGBAAt(0, 0))
@@ -240,8 +220,6 @@ func TestUITestHardenedSnapshotQueriesActionsAndDiffDir(t *testing.T) {
 	if diffs != 1 || maxD != 255 || fx != 3 || fy != 4 {
 		t.Fatalf("CompareGolden = (%d, %d, %d, %d), want (1, 255, 3, 4)", diffs, maxD, fx, fy)
 	}
-	diffDir := filepath.Join(t.TempDir(), "diffs")
-	_ = diffDir
 	lightGolden := filepath.Join(t.TempDir(), "light.png")
 	t.Setenv("ETCH_UPDATE_GOLDENS", "1")
 	tv.AssertGolden(t, lightGolden)

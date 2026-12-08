@@ -2,10 +2,14 @@ package uitest
 
 import (
 	"context"
+	"fmt"
+	"math"
+	"sync/atomic"
 	"time"
 
-	"github.com/ekesti/etch/rt/engine"
-	"github.com/ekesti/etch/rt/enginetest"
+	"github.com/ekesti/etch/gfx/geom"
+	"github.com/ekesti/etch/gfx/gpu"
+	"github.com/ekesti/etch/rt"
 	"github.com/ekesti/etch/sys/input"
 	"github.com/ekesti/etch/ui"
 )
@@ -17,7 +21,7 @@ type TestViewOptions struct {
 	Scale              float64
 	RefreshHz          float64
 	Backend            string
-	Runtime            *engine.Runtime
+	Resources          gpu.Resources
 	ReducedMotion      *bool
 	RespectTextScale   *bool
 	Context            context.Context
@@ -25,62 +29,435 @@ type TestViewOptions struct {
 	DisableDiagnostics bool
 }
 
-// TestView pairs a ui.View with a deterministic virtual-clock enginetest.Harness.
+// Harness owns the headless L1 rt.Surface, virtual clock, and L0 gpu.Renderer
+// backing a TestView with zero rt/engine or internal/* dependencies.
+type Harness struct {
+	Surface  *rt.Surface
+	Renderer gpu.Renderer
+	View     *ui.View
+
+	resources         gpu.Resources
+	rdg               gpu.RDGCompiler
+	plan              gpu.RDGPlan
+	dirty             rt.DirtyGrid
+	dirtyRects        []geom.RectF
+	now               time.Duration
+	width             float32
+	height            float32
+	scale             float32
+	pxW               int
+	pxH               int
+	pending           atomic.Bool
+	renderedAny       bool
+	cursor            input.Cursor
+	textInput         input.TextInputState
+	accessTree        *input.AccessTree
+	announces         []string
+	alerts            []string
+	lastAnnouncements []string
+	lastAlerts        []string
+	defs              []DefinitionRecord
+	baseEnv           input.Env
+	hasBaseEnv        bool
+	override          EnvOverride
+	readbackBuf       []byte
+}
+
+// TestView pairs a ui.View with a deterministic virtual-clock Harness.
 type TestView struct {
 	View    *ui.View
-	Harness *enginetest.Harness
+	Harness *Harness
 	backend string
 	rootFn  func(*ui.Ctx)
 	opts    TestViewOptions
 }
 
-// NewTestView constructs an isolated virtual-clock L2 TestView.
+// NewTestView constructs an isolated virtual-clock L2 TestView backed by
+// *rt.Surface and rt.NewOffscreenRenderer ("software" Reference Oracle by default).
 func NewTestView(root func(*ui.Ctx), opts TestViewOptions) (*TestView, error) {
-	var h *enginetest.Harness
-	v, err := ui.BindSurface(root, ui.ViewOptions{
+	w := opts.Width
+	if w <= 0 {
+		w = 800
+	}
+	h := opts.Height
+	if h <= 0 {
+		h = 600
+	}
+	scale := float32(opts.Scale)
+	if scale <= 0 {
+		scale = 1
+	}
+	backend := opts.Backend
+	if backend == "" {
+		backend = "software"
+	}
+	pxW := max(int(math.Round(float64(w)*float64(scale))), 1)
+	pxH := max(int(math.Round(float64(h)*float64(scale))), 1)
+
+	r, err := rt.NewOffscreenRenderer(backend, pxW, pxH, scale)
+	if err != nil {
+		return nil, err
+	}
+
+	// Keep rt.Surface's internal renderer nil so Harness drives r.Render with
+	// physical pixel dimensions and opts.Resources cleanly.
+	surf := rt.NewSurface(nil, float32(w), float32(h), scale)
+	surf.SetResources(opts.Resources)
+	if opts.ReducedMotion != nil {
+		surf.SetReducedMotion(*opts.ReducedMotion)
+	}
+	env := input.Env{Scale: float64(scale)}
+	if opts.ReducedMotion != nil {
+		env.Preferences.ReduceMotion = *opts.ReducedMotion
+	}
+	surf.SetEnv(env, input.EnvAll)
+
+	harness := &Harness{
+		Surface:    surf,
+		Renderer:   r,
+		resources:  opts.Resources,
+		width:      float32(w),
+		height:     float32(h),
+		scale:      scale,
+		pxW:        pxW,
+		pxH:        pxH,
+		baseEnv:    env,
+		hasBaseEnv: true,
+	}
+	harness.dirty.Resize(float32(w), float32(h))
+	harness.pending.Store(true)
+	surf.SetWakeFunc(func() {
+		harness.pending.Store(true)
+	})
+
+	v := ui.NewView(surf, root, ui.ViewOptions{
 		ReducedMotion:    opts.ReducedMotion,
 		RespectTextScale: opts.RespectTextScale,
 		Context:          opts.Context,
 		DisableTasks:     opts.DisableTasks,
-	}, func(cb engine.Callbacks) (*engine.Runtime, *engine.Surface, error) {
-		var herr error
-		h, herr = enginetest.NewHarness(enginetest.HarnessOptions{
-			Width:     opts.Width,
-			Height:    opts.Height,
-			Scale:     opts.Scale,
-			RefreshHz: opts.RefreshHz,
-			Backend:   opts.Backend,
-			Runtime:   opts.Runtime,
-			Callbacks: cb,
-		})
-		if herr != nil {
-			return nil, nil, herr
-		}
-		return h.Runtime, h.Surface, nil
 	})
-	if err != nil {
-		return nil, err
-	}
+	harness.View = v
 	if !opts.DisableDiagnostics {
 		v.Dev().SetDiagnostics(true)
 	}
 	return &TestView{
 		View:    v,
-		Harness: h,
-		backend: opts.Backend,
+		Harness: harness,
+		backend: backend,
 		rootFn:  root,
 		opts:    opts,
 	}, nil
 }
 
+// StepFrame advances the virtual clock by dt, runs L2/L1 frame stepping, and
+// renders to the offscreen gpu.Renderer when dirty or on initial frame.
+func (h *Harness) StepFrame(dt time.Duration) bool {
+	if h == nil || h.View == nil || h.Surface == nil {
+		return false
+	}
+	if dt < 0 {
+		dt = 0
+	}
+	h.now += dt
+	rendered, _ := h.View.StepFrame(dt, h.now)
+	ann, alt := h.Surface.TakeNotices()
+	h.announces = append(h.announces, ann...)
+	h.alerts = append(h.alerts, alt...)
+	h.lastAnnouncements = append(h.lastAnnouncements[:0], ann...)
+	h.lastAlerts = append(h.lastAlerts[:0], alt...)
+	if h.Surface.AccessibilityOn() {
+		tree := h.Surface.AccessTree()
+		if tree == nil {
+			tree = &input.AccessTree{}
+		}
+		tree.Announcements = append([]string(nil), ann...)
+		tree.Alerts = append([]string(nil), alt...)
+		h.accessTree = tree
+	} else {
+		h.accessTree = nil
+	}
+	h.pending.Store(false)
+	if rendered || !h.renderedAny {
+		h.renderScene()
+		return true
+	}
+	return false
+}
+
+func (h *Harness) renderScene() {
+	if h.Renderer == nil || h.Surface == nil {
+		return
+	}
+	ws := h.Surface.WorkScene()
+	age := h.Renderer.BufferAge()
+	rects, areaFrac, full := h.dirty.CommitAndResolve(age, h.dirtyRects[:0])
+	h.dirtyRects = rects
+	ws.DirtyRects = append(ws.DirtyRects[:0], rects...)
+	cull := rt.SelectSceneCullMode(h.Renderer.Caps(), ws, areaFrac, full)
+	vp := geom.RectF{W: float64(h.width), H: float64(h.height)}
+	h.rdg.Compile(ws, h.Renderer.Caps(), cull, vp, &h.plan)
+
+	stats, err := h.Renderer.Render(ws, &h.plan, h.resources)
+	if err != nil {
+		return
+	}
+	h.Surface.LastStats = stats
+	_ = h.Renderer.Present()
+	h.renderedAny = true
+}
+
+// Advance advances the harness virtual clock without stepping a frame.
+func (h *Harness) Advance(dt time.Duration) time.Duration {
+	if h == nil {
+		return 0
+	}
+	if dt > 0 {
+		h.now += dt
+	}
+	return h.now
+}
+
+// Resize updates logical DIP dimensions and DPI scale on both Surface and Renderer.
+func (h *Harness) Resize(w, height int, scale float64) {
+	if h == nil || h.Surface == nil {
+		return
+	}
+	sc := float32(scale)
+	if sc <= 0 {
+		sc = h.scale
+	}
+	h.width, h.height, h.scale = float32(w), float32(height), sc
+	h.pxW = max(int(math.Round(float64(w)*float64(sc))), 1)
+	h.pxH = max(int(math.Round(float64(height)*float64(sc))), 1)
+	h.Surface.Resize(h.width, h.height, h.scale)
+	h.dirty.Resize(h.width, h.height)
+	if h.Renderer != nil {
+		_ = h.Renderer.Resize(h.pxW, h.pxH, h.scale)
+	}
+	h.pending.Store(true)
+}
+
+// SendEvent dispatches a synthesized input.SurfaceEvent synchronously to the View.
+func (h *Harness) SendEvent(ev input.SurfaceEvent) input.EventOutcome {
+	if h == nil || h.View == nil {
+		return input.OutcomeIgnored
+	}
+	if ev.Timestamp == 0 {
+		ev.Timestamp = h.now
+	}
+	out := h.View.DispatchEvent(ev)
+	h.syncCursorAfterEvent(ev)
+	return out
+}
+
+func (h *Harness) syncCursorAfterEvent(ev input.SurfaceEvent) {
+	if h == nil || h.Surface == nil {
+		return
+	}
+	switch ev.Kind {
+	case input.PointerMove, input.PointerDown, input.PointerUp, input.PointerLeave, input.PointerCancel, input.SurfaceBlur:
+	default:
+		return
+	}
+	cur := input.CursorDefault
+	router := h.Surface.Router()
+	hitIdx := h.Surface.HitIndex()
+	if router != nil && hitIdx != nil {
+		targetID := router.Captured()
+		if targetID == 0 {
+			targetID = router.Hovered()
+		}
+		if targetID != 0 {
+			for _, reg := range hitIdx.Regions() {
+				if reg.NodeID == targetID {
+					cur = reg.Cursor
+					break
+				}
+			}
+		}
+	}
+	h.cursor = cur
+}
+
+// Readback reads back the offscreen framebuffer as tightly packed premultiplied RGBA8 pixels.
+func (h *Harness) Readback() (w, height int, rgba []byte) {
+	if h == nil || h.Renderer == nil {
+		return 0, 0, nil
+	}
+	rr, ok := h.Renderer.(gpu.ReadbackRenderer)
+	if !ok {
+		return 0, 0, nil
+	}
+	need := max(h.pxW*h.pxH*4, 4)
+	if cap(h.readbackBuf) < need {
+		h.readbackBuf = make([]byte, need)
+	} else {
+		h.readbackBuf = h.readbackBuf[:need]
+	}
+	stride, rw, rh, ok := rr.Readback(h.readbackBuf)
+	if !ok {
+		if stride > 0 && rh > 0 && stride*rh > len(h.readbackBuf) {
+			h.readbackBuf = make([]byte, stride*rh)
+			stride, rw, rh, ok = rr.Readback(h.readbackBuf)
+		}
+		if !ok {
+			return 0, 0, nil
+		}
+	}
+	if rw <= 0 || rh <= 0 {
+		return 0, 0, nil
+	}
+	rowBytes := rw * 4
+	if stride == rowBytes {
+		return rw, rh, h.readbackBuf[:rowBytes*rh]
+	}
+	out := make([]byte, rowBytes*rh)
+	for y := 0; y < rh; y++ {
+		copy(out[y*rowBytes:(y+1)*rowBytes], h.readbackBuf[y*stride:y*stride+rowBytes])
+	}
+	return rw, rh, out
+}
+
+// SetAccessibility enables or disables accessibility emission on the surface.
+func (h *Harness) SetAccessibility(on bool) {
+	if h == nil || h.View == nil {
+		return
+	}
+	kind := input.AccessibilityOff
+	if on {
+		kind = input.AccessibilityOn
+	}
+	h.View.DispatchEvent(input.SurfaceEvent{Kind: kind, Timestamp: h.now})
+	h.pending.Store(true)
+}
+
+// AccessTree returns the latest accessibility tree snapshot if available.
+func (h *Harness) AccessTree() (*input.AccessTree, bool) {
+	if h == nil {
+		return nil, false
+	}
+	if h.Surface != nil && h.Surface.AccessibilityOn() {
+		tree := h.Surface.AccessTree()
+		if tree == nil {
+			tree = &input.AccessTree{}
+		}
+		tree.Announcements = append([]string(nil), h.lastAnnouncements...)
+		tree.Alerts = append([]string(nil), h.lastAlerts...)
+		h.accessTree = tree
+		return tree, true
+	}
+	if h.accessTree == nil {
+		return nil, false
+	}
+	return h.accessTree, true
+}
+
+// Announcements returns recorded accessibility announcements.
+func (h *Harness) Announcements() []string {
+	if h == nil || len(h.announces) == 0 {
+		return nil
+	}
+	return append([]string(nil), h.announces...)
+}
+
+// Alerts returns recorded accessibility alerts.
+func (h *Harness) Alerts() []string {
+	if h == nil || len(h.alerts) == 0 {
+		return nil
+	}
+	return append([]string(nil), h.alerts...)
+}
+
+// ClearAnnouncements clears recorded accessibility announcements and alerts.
+func (h *Harness) ClearAnnouncements() {
+	if h != nil {
+		h.announces = h.announces[:0]
+		h.alerts = h.alerts[:0]
+	}
+}
+
+// TextInputState returns the current IME / text input state.
+func (h *Harness) TextInputState() input.TextInputState {
+	if h == nil {
+		return input.TextInputState{}
+	}
+	if h.Surface != nil {
+		if ti := h.Surface.TextInputState(); ti.Active || ti.Text != "" {
+			return ti
+		}
+	}
+	return h.textInput
+}
+
+// Cursor returns the active pointer cursor shape.
+func (h *Harness) Cursor() input.Cursor {
+	if h == nil {
+		return 0
+	}
+	if h.Surface != nil && h.Surface.Cursor() != 0 {
+		return h.Surface.Cursor()
+	}
+	return h.cursor
+}
+
+// Definitions returns recorded ShowDefinition invocations.
+func (h *Harness) Definitions() []DefinitionRecord {
+	if h == nil || len(h.defs) == 0 {
+		return nil
+	}
+	return append([]DefinitionRecord(nil), h.defs...)
+}
+
+// FramePending reports whether the harness has a pending frame or active tasks.
+func (h *Harness) FramePending() bool {
+	if h == nil {
+		return false
+	}
+	return h.pending.Load() || (h.View != nil && h.View.ActiveTasks() > 0)
+}
+
+// Close destroys the offscreen renderer.
+func (h *Harness) Close() {
+	if h != nil && h.Renderer != nil {
+		h.Renderer.Destroy()
+		h.Renderer = nil
+	}
+}
+
 func (tv *TestView) StepFrame(dt time.Duration) bool { return tv.Harness.StepFrame(dt) }
+
+// Settle steps frames until idle or maxFrames (default 60) is reached, returning
+// the number of frames stepped.
+func (tv *TestView) Settle(maxFrames ...int) int {
+	if tv == nil || tv.Harness == nil {
+		return 0
+	}
+	limit := 60
+	if len(maxFrames) > 0 && maxFrames[0] > 0 {
+		limit = maxFrames[0]
+	}
+	stepped := 0
+	for i := 0; i < limit; i++ {
+		if !tv.StepFrame(16 * time.Millisecond) {
+			break
+		}
+		stepped++
+	}
+	return stepped
+}
+
 func (tv *TestView) Advance(dt time.Duration) time.Duration {
 	return tv.Harness.Advance(dt)
 }
 func (tv *TestView) Resize(w, h int, scale float64) { tv.Harness.Resize(w, h, scale) }
 func (tv *TestView) SetEnv(env input.Env, mask input.EnvMask) {
+	if tv == nil || tv.Harness == nil || tv.Harness.Surface == nil {
+		return
+	}
+	tv.Harness.baseEnv = env
+	tv.Harness.hasBaseEnv = true
 	tv.Harness.Surface.SetEnv(env, mask)
-}
+	tv.Harness.pending.Store(true)
 }
 func (tv *TestView) SendEvent(ev input.SurfaceEvent) input.EventOutcome {
 	return tv.Harness.SendEvent(ev)
@@ -104,7 +481,7 @@ func (tv *TestView) Close() {
 func (tv *TestView) AuditParity(maxDelta int) error {
 	w, hPx, got := tv.Readback()
 	if w <= 0 || hPx <= 0 || len(got) == 0 {
-		return tv.View.Dev().AuditParity(maxDelta)
+		return tv.View.Dev().AuditParity(float64(maxDelta))
 	}
 	sc := float64(tv.View.Surface().Scale())
 	if sc <= 0 {
@@ -118,6 +495,7 @@ func (tv *TestView) AuditParity(maxDelta int) error {
 		Scale:              sc,
 		RefreshHz:          tv.opts.RefreshHz,
 		Backend:            tv.backend,
+		Resources:          tv.opts.Resources,
 		ReducedMotion:      tv.opts.ReducedMotion,
 		RespectTextScale:   tv.opts.RespectTextScale,
 		DisableTasks:       true,
@@ -130,5 +508,29 @@ func (tv *TestView) AuditParity(maxDelta int) error {
 	fresh.View.Surface().SetEnv(tv.View.Surface().Env(), input.EnvAll)
 	fresh.StepFrame(0)
 	_, _, want := fresh.Readback()
-	return engine.ComparePixels("ui-incremental-vs-full", got, want, w, hPx, maxDelta)
+	return comparePixels("ui-incremental-vs-full", got, want, w, hPx, maxDelta)
+}
+
+func comparePixels(label string, got, want []byte, w, h, maxDelta int) error {
+	need := w * h * 4
+	if len(got) < need || len(want) < need {
+		return fmt.Errorf("%s: short pixel buffer got=%d want=%d need=%d", label, len(got), len(want), need)
+	}
+	for y := 0; y < h; y++ {
+		row := y * w * 4
+		for x := 0; x < w; x++ {
+			i := row + x*4
+			for ch := 0; ch < 4; ch++ {
+				d := int(got[i+ch]) - int(want[i+ch])
+				if d < 0 {
+					d = -d
+				}
+				if d > maxDelta {
+					return fmt.Errorf("%s: pixel mismatch at (%d,%d) ch=%d got=%v want=%v (delta=%d > %d)",
+						label, x, y, ch, got[i:i+4], want[i:i+4], d, maxDelta)
+				}
+			}
+		}
+	}
+	return nil
 }

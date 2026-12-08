@@ -1,13 +1,10 @@
 package uitest
 
 import (
-	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/rt/enginetest"
-	"github.com/ekesti/etch/rt/probe/ctl"
 	"github.com/ekesti/etch/sys/input"
 	"github.com/ekesti/etch/ui"
 )
@@ -37,6 +34,21 @@ func (n Node) IsDisabled() bool { return n.States&input.AccessDisabled != 0 }
 func (n Node) IsSelected() bool { return n.States&input.AccessSelected != 0 }
 func (n Node) IsChecked() bool  { return n.States&input.AccessChecked != 0 }
 func (n Node) IsExpanded() bool { return n.States&input.AccessExpanded != 0 }
+
+// DefinitionFont describes font metadata passed to ShowDefinition.
+type DefinitionFont struct {
+	Family string
+	Size   float64
+	Weight int
+	Italic bool
+}
+
+// DefinitionRecord records a ShowDefinition invocation on the test surface.
+type DefinitionRecord struct {
+	Text string
+	X, Y float64
+	Font DefinitionFont
+}
 
 func (tv *TestView) accessEnabled() bool {
 	return tv != nil && tv.View != nil && tv.View.Surface() != nil && tv.View.Surface().AccessibilityOn()
@@ -85,15 +97,6 @@ func (tv *TestView) nodeMapByID() map[uint64]ui.DevNodeInfo {
 	return m
 }
 
-func parseDevRole(s string) input.AccessRole {
-	if strings.HasPrefix(s, "role(") && strings.HasSuffix(s, ")") {
-		if n, err := strconv.Atoi(s[5 : len(s)-1]); err == nil && n >= 0 {
-			return input.AccessRole(n)
-		}
-	}
-	return 0
-}
-
 func nodeFromAccess(an input.AccessNode, devInfo *ui.DevNodeInfo) Node {
 	n := Node{
 		ID:      an.ID,
@@ -112,21 +115,25 @@ func nodeFromAccess(an input.AccessNode, devInfo *ui.DevNodeInfo) Node {
 		if n.TestID == "" {
 			n.TestID = devInfo.TestID
 		}
-		if n.Label == "" {
-			n.Label = devInfo.Label
-		}
 	}
 	return n
 }
 
 func nodeFromDev(d ui.DevNodeInfo) Node {
+	states := d.States
+	if d.Disabled {
+		states |= input.AccessDisabled
+	}
 	return Node{
 		ID:      uint64(d.ID),
 		Key:     ui.NodeKey(d.Key),
-		Role:    parseDevRole(d.Role),
+		Role:    d.Role,
 		Label:   d.Label,
 		TestID:  d.TestID,
+		Value:   d.Value,
 		Bounds:  d.Bounds,
+		States:  states,
+		Actions: d.Actions,
 		Text:    d.Text,
 		Focused: d.Focused,
 	}
@@ -145,6 +152,9 @@ func (tv *TestView) FindByTestID(testID string) (Node, bool) {
 	}
 	return all[0], true
 }
+
+// QueryByTestID is an alias for FindByTestID.
+func (tv *TestView) QueryByTestID(testID string) (Node, bool) { return tv.FindByTestID(testID) }
 
 // FindAllByTestID returns all nodes matching testID in deterministic tree order.
 func (tv *TestView) FindAllByTestID(testID string) []Node {
@@ -223,6 +233,11 @@ func (tv *TestView) FindByRole(role input.AccessRole, label string) (Node, bool)
 	return Node{}, false
 }
 
+// QueryByRole is an alias for FindByRole.
+func (tv *TestView) QueryByRole(role input.AccessRole, label string) (Node, bool) {
+	return tv.FindByRole(role, label)
+}
+
 // MustFindByRole finds the first accessibility node matching role (and optional label) or fails t.
 func (tv *TestView) MustFindByRole(t testing.TB, role input.AccessRole, label string) Node {
 	t.Helper()
@@ -267,6 +282,11 @@ func (tv *TestView) FindByText(substr string) (Node, bool) {
 	return all[0], true
 }
 
+// QueryByLabel returns the first node matching label/text without enabling accessibility.
+func (tv *TestView) QueryByLabel(label string) (Node, bool) {
+	return tv.FindByText(label)
+}
+
 // MustFindByText finds the first node whose label, value, or text contains substr or fails t.
 func (tv *TestView) MustFindByText(t testing.TB, substr string) Node {
 	t.Helper()
@@ -290,14 +310,14 @@ func (tv *TestView) FindAllByText(substr string) []Node {
 		id := uint64(info.ID)
 		if an, ok := axMap[id]; ok {
 			if strings.Contains(an.Label, substr) || strings.Contains(an.Value, substr) ||
-				strings.Contains(info.Text, substr) || strings.Contains(info.Label, substr) {
+				strings.Contains(info.Text, substr) {
 				di := info
 				out = append(out, nodeFromAccess(an, &di))
 			}
 			seen[id] = struct{}{}
 			continue
 		}
-		if strings.Contains(info.Text, substr) || strings.Contains(info.Label, substr) {
+		if strings.Contains(info.Text, substr) {
 			out = append(out, nodeFromDev(info))
 		}
 		seen[id] = struct{}{}
@@ -333,7 +353,7 @@ func (tv *TestView) FocusedNode() (Node, bool) {
 	return Node{}, false
 }
 
-// TextInputState returns the current IME / text input state reported by the surface harness.
+// TextInputState returns the current IME / text input state reported by the harness.
 func (tv *TestView) TextInputState() input.TextInputState {
 	if tv == nil || tv.Harness == nil {
 		return input.TextInputState{}
@@ -341,7 +361,7 @@ func (tv *TestView) TextInputState() input.TextInputState {
 	return tv.Harness.TextInputState()
 }
 
-// Cursor returns the active pointer cursor shape reported by the surface harness.
+// Cursor returns the active pointer cursor shape reported by the harness.
 func (tv *TestView) Cursor() input.Cursor {
 	if tv == nil || tv.Harness == nil {
 		return 0
@@ -349,13 +369,7 @@ func (tv *TestView) Cursor() input.Cursor {
 	return tv.Harness.Cursor()
 }
 
-// DefinitionFont aliases font metadata passed to ShowDefinition.
-type DefinitionFont = enginetest.DefinitionFont
-
-// DefinitionRecord aliases a recorded ShowDefinition invocation.
-type DefinitionRecord = enginetest.DefinitionRecord
-
-// Definitions returns recorded ShowDefinition calls from the fake surface harness.
+// Definitions returns recorded ShowDefinition calls from the harness.
 func (tv *TestView) Definitions() []DefinitionRecord {
 	if tv == nil || tv.Harness == nil {
 		return nil
@@ -381,7 +395,7 @@ func (tv *TestView) AssertAuditParity(t testing.TB, maxDelta ...int) {
 }
 
 // DevWarnings returns deduplicated dev-mode diagnostics captured on tv.View.
-func (tv *TestView) DevWarnings() []ctl.DevDiagnostic {
+func (tv *TestView) DevWarnings() []ui.DevWarning {
 	if tv == nil || tv.View == nil {
 		return nil
 	}

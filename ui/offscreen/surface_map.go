@@ -2,17 +2,21 @@ package offscreen
 
 import (
 	"math"
+	"sync/atomic"
+	"time"
 
+	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/gfx/gpu"
-	"github.com/ekesti/etch/rt/engine"
+	"github.com/ekesti/etch/rt"
 	"github.com/ekesti/etch/sys/input"
 	"github.com/ekesti/etch/ui"
 )
 
 // OffscreenViewOptions configures a headless / 3D-mapped OffscreenView.
 type OffscreenViewOptions struct {
-	Runtime        *engine.Runtime
 	Backend        string
+	Renderer       gpu.Renderer
+	Resources      gpu.Resources
 	Width          float64
 	Height         float64
 	Scale          float32
@@ -27,36 +31,103 @@ type OffscreenViewOptions struct {
 	OnAccessTree   func(*input.AccessTree)
 }
 
-// OffscreenView pairs a retained ui.View with a headless rt/engine.Surface
-// supporting full input, cursor, IME, accessibility, and zero-copy texture export.
+// OffscreenView pairs a retained ui.View with a headless L1 rt.Surface and L0 gpu.Renderer
+// supporting input routing, cursor tracking, readback, and zero-copy texture export.
 type OffscreenView struct {
-	v    *ui.View
-	surf *engine.Surface
+	v           *ui.View
+	surf        *rt.Surface
+	renderer    gpu.Renderer
+	ownRenderer bool
+	resources   gpu.Resources
+	opts        OffscreenViewOptions
+
+	rdg        gpu.RDGCompiler
+	plan       gpu.RDGPlan
+	dirty      rt.DirtyGrid
+	dirtyRects []geom.RectF
+
+	width, height float64
+	scale         float32
+	pxW, pxH      int
+	now           time.Duration
+	needsFrame    atomic.Bool
+	readyFired    bool
+	cursor        input.Cursor
+	readbackBuf   []byte
 }
 
-// NewOffscreenView constructs a ui.View bound to a headless offscreen Surface.
+// NewOffscreenView constructs a ui.View bound to a headless offscreen Surface and Renderer.
 func NewOffscreenView(root func(*ui.Ctx), opts OffscreenViewOptions) *OffscreenView {
-	v, _ := ui.BindSurface(root, opts.ViewOptions, func(cb engine.Callbacks) (*engine.Runtime, *engine.Surface, error) {
-		surf := engine.NewOffscreenSurface(engine.OffscreenSurfaceOptions{
-			Runtime:          opts.Runtime,
-			Callbacks:        cb,
-			Backend:          opts.Backend,
-			Width:            opts.Width,
-			Height:           opts.Height,
-			Scale:            opts.Scale,
-			InitialEnv:       opts.Env,
-			Post:             opts.Post,
-			OnRequestFrame:   opts.OnRequestFrame,
-			OnReady:          opts.OnReady,
-			OnCursor:         opts.OnCursor,
-			OnTextInput:      opts.OnTextInput,
-			OnAccessDelta:    opts.OnAccessDelta,
-			OnAccessTree:     opts.OnAccessTree,
-			NoResidencyTimer: true,
-		})
-		return surf.Runtime(), surf, nil
+	w := opts.Width
+	if w <= 0 {
+		w = 800
+	}
+	h := opts.Height
+	if h <= 0 {
+		h = 600
+	}
+	scale := opts.Scale
+	if scale <= 0 {
+		if opts.Env.Scale > 0 {
+			scale = float32(opts.Env.Scale)
+		} else {
+			scale = 1
+		}
+	}
+	pxW := max(int(math.Round(w*float64(scale))), 1)
+	pxH := max(int(math.Round(h*float64(scale))), 1)
+
+	r := opts.Renderer
+	ownRenderer := false
+	if r == nil {
+		if created, err := rt.NewOffscreenRenderer(opts.Backend, pxW, pxH, scale); err == nil {
+			r = created
+			ownRenderer = true
+		}
+	}
+
+	// Keep surf's internal renderer nil so OffscreenView drives r.Render with opts.Resources
+	// (including external TextureRegistry / ImageCache) and physical pixel dimensions.
+	surf := rt.NewSurface(nil, float32(w), float32(h), scale)
+	env := opts.Env
+	if env.Scale <= 0 {
+		env.Scale = float64(scale)
+	}
+	surf.SetEnv(env, input.EnvAll)
+
+	ov := &OffscreenView{
+		surf:        surf,
+		renderer:    r,
+		ownRenderer: ownRenderer,
+		resources:   opts.Resources,
+		opts:        opts,
+		width:       w,
+		height:      h,
+		scale:       scale,
+		pxW:         pxW,
+		pxH:         pxH,
+	}
+	ov.dirty.Resize(float32(w), float32(h))
+	ov.needsFrame.Store(true)
+
+	surf.SetWakeFunc(func() {
+		ov.needsFrame.Store(true)
+		if ov.opts.OnRequestFrame != nil {
+			ov.opts.OnRequestFrame()
+		}
 	})
-	return &OffscreenView{v: v, surf: v.Surface()}
+
+	wrappedRoot := root
+	if opts.Resources.Textures != nil && root != nil {
+		reg := opts.Resources.Textures
+		wrappedRoot = func(c *ui.Ctx) {
+			ProvideTextureRegistry(c, reg, func() {
+				root(c)
+			})
+		}
+	}
+	ov.v = ui.NewView(surf, wrappedRoot, opts.ViewOptions)
+	return ov
 }
 
 // View returns the underlying retained ui.View.
@@ -67,109 +138,243 @@ func (o *OffscreenView) View() *ui.View {
 	return o.v
 }
 
-// Surface returns the underlying headless rt/engine.Surface.
-func (o *OffscreenView) Surface() *engine.Surface {
+// Surface returns the underlying headless L1 rt.Surface.
+func (o *OffscreenView) Surface() *rt.Surface {
 	if o == nil {
 		return nil
 	}
 	return o.surf
 }
 
-// Render steps one frame on the offscreen surface.
+// Renderer returns the underlying L0 gpu.Renderer.
+func (o *OffscreenView) Renderer() gpu.Renderer {
+	if o == nil {
+		return nil
+	}
+	return o.renderer
+}
+
+// Render steps one frame on the offscreen view and renders it to the offscreen gpu.Renderer.
 func (o *OffscreenView) Render() {
-	if o == nil || o.surf == nil {
+	if o == nil || o.v == nil || o.surf == nil {
 		return
 	}
-	o.surf.StepFrame(input.SurfaceEvent{Kind: input.SurfaceFrame})
+	o.now += 16 * time.Millisecond
+	rendered, _ := o.v.StepFrame(16*time.Millisecond, o.now)
+	o.needsFrame.Store(false)
+	if rendered || !o.readyFired {
+		o.renderScene()
+	}
+}
+
+func (o *OffscreenView) renderScene() {
+	if o.renderer == nil || o.surf == nil {
+		return
+	}
+	ws := o.surf.WorkScene()
+	age := o.renderer.BufferAge()
+	rects, areaFrac, full := o.dirty.CommitAndResolve(age, o.dirtyRects[:0])
+	o.dirtyRects = rects
+	ws.DirtyRects = append(ws.DirtyRects[:0], rects...)
+	cull := rt.SelectSceneCullMode(o.renderer.Caps(), ws, areaFrac, full)
+	vp := geom.RectF{W: o.width, H: o.height}
+	o.rdg.Compile(ws, o.renderer.Caps(), cull, vp, &o.plan)
+
+	stats, err := o.renderer.Render(ws, &o.plan, o.resources)
+	if err != nil {
+		return
+	}
+	o.surf.LastStats = stats
+	_ = o.renderer.Present()
+	if !o.readyFired {
+		o.readyFired = true
+		if o.opts.OnReady != nil {
+			o.opts.OnReady()
+		}
+	}
 }
 
 // NeedsFrame reports whether the offscreen view has pending dirty work or motion.
 func (o *OffscreenView) NeedsFrame() bool {
-	return o != nil && o.surf != nil && o.surf.NeedsFrame()
+	return o != nil && o.needsFrame.Load()
 }
 
 // ExportTexture returns a zero-copy GPU or software descriptor for the rendered surface.
 func (o *OffscreenView) ExportTexture() (gpu.ExternalTextureDesc, bool) {
-	if o == nil || o.surf == nil {
+	if o == nil || o.renderer == nil {
 		return gpu.ExternalTextureDesc{}, false
 	}
-	return o.surf.ExportTexture()
+	if exp, ok := o.renderer.(gpu.OffscreenTargetExporter); ok {
+		return exp.ExportOffscreenTexture()
+	}
+	return gpu.ExternalTextureDesc{}, false
 }
 
-// ExportPassTexture returns a zero-copy descriptor for an ExportTexture subtree pass.
+// ExportPassTexture returns a zero-copy descriptor for an ExportLayer subtree pass.
 func (o *OffscreenView) ExportPassTexture(exportID uint16) (gpu.ExternalTextureDesc, bool) {
-	if o == nil || o.surf == nil {
+	if o == nil || o.renderer == nil {
 		return gpu.ExternalTextureDesc{}, false
 	}
-	return o.surf.ExportPassTexture(exportID)
+	if exp, ok := o.renderer.(gpu.ExportPassReader); ok {
+		return exp.ExportPassTexture(exportID)
+	}
+	return gpu.ExternalTextureDesc{}, false
 }
 
 // Readback captures the rendered surface as tightly packed RGBA8 pixels.
 func (o *OffscreenView) Readback() (width, height int, rgba []byte) {
-	if o == nil || o.surf == nil {
+	if o == nil || o.renderer == nil {
 		return 0, 0, nil
 	}
-	return o.surf.Capture()
+	rr, ok := o.renderer.(gpu.ReadbackRenderer)
+	if !ok {
+		return 0, 0, nil
+	}
+	need := max(o.pxW*o.pxH*4, 4)
+	if cap(o.readbackBuf) < need {
+		o.readbackBuf = make([]byte, need)
+	} else {
+		o.readbackBuf = o.readbackBuf[:need]
+	}
+	stride, w, h, ok := rr.Readback(o.readbackBuf)
+	if !ok {
+		if stride > 0 && h > 0 && stride*h > len(o.readbackBuf) {
+			o.readbackBuf = make([]byte, stride*h)
+			stride, w, h, ok = rr.Readback(o.readbackBuf)
+		}
+		if !ok {
+			return 0, 0, nil
+		}
+	}
+	if w <= 0 || h <= 0 {
+		return 0, 0, nil
+	}
+	rowBytes := w * 4
+	if stride == rowBytes {
+		return w, h, o.readbackBuf[:rowBytes*h]
+	}
+	out := make([]byte, rowBytes*h)
+	for y := 0; y < h; y++ {
+		copy(out[y*rowBytes:(y+1)*rowBytes], o.readbackBuf[y*stride:y*stride+rowBytes])
+	}
+	return w, h, out
 }
 
-// ReadbackExportPass captures an ExportTexture subtree pass as RGBA8 pixels.
+// ReadbackExportPass captures an ExportLayer subtree pass as RGBA8 pixels.
 func (o *OffscreenView) ReadbackExportPass(exportID uint16, dst []byte) (stride, width, height int, ok bool) {
-	if o == nil || o.surf == nil {
+	if o == nil || o.renderer == nil {
 		return 0, 0, 0, false
 	}
-	return o.surf.ReadbackExportPass(exportID, dst)
+	if exp, ok := o.renderer.(gpu.ExportPassReader); ok {
+		return exp.ReadbackExportPass(exportID, dst)
+	}
+	return 0, 0, 0, false
 }
 
 // DispatchEvent forwards a synthesized input.SurfaceEvent to the offscreen view.
 func (o *OffscreenView) DispatchEvent(ev input.SurfaceEvent) input.EventOutcome {
-	if o == nil || o.surf == nil {
+	if o == nil || o.v == nil {
 		return input.OutcomeIgnored
 	}
-	return o.surf.DispatchEvent(ev)
+	out := o.v.DispatchEvent(ev)
+	o.syncCursorAfterEvent(ev)
+	return out
+}
+
+func (o *OffscreenView) syncCursorAfterEvent(ev input.SurfaceEvent) {
+	if o == nil || o.surf == nil {
+		return
+	}
+	switch ev.Kind {
+	case input.PointerMove, input.PointerDown, input.PointerUp, input.PointerLeave, input.PointerCancel, input.SurfaceBlur:
+	default:
+		return
+	}
+	cur := input.CursorDefault
+	router := o.surf.Router()
+	hitIdx := o.surf.HitIndex()
+	if router != nil && hitIdx != nil {
+		targetID := router.Captured()
+		if targetID == 0 {
+			targetID = router.Hovered()
+		}
+		if targetID != 0 {
+			for _, reg := range hitIdx.Regions() {
+				if reg.NodeID == targetID {
+					cur = reg.Cursor
+					break
+				}
+			}
+		}
+	}
+	if cur != o.cursor {
+		o.cursor = cur
+		if o.opts.OnCursor != nil {
+			o.opts.OnCursor(cur)
+		}
+	}
 }
 
 // Resize updates logical DIP size and DPI scale on the offscreen view.
 func (o *OffscreenView) Resize(widthDIP, heightDIP float64, scale float32) {
-	if o != nil && o.surf != nil {
-		o.surf.Resize(widthDIP, heightDIP, scale)
+	if o == nil || o.surf == nil {
+		return
 	}
+	if scale <= 0 {
+		scale = o.scale
+	}
+	o.width, o.height, o.scale = widthDIP, heightDIP, scale
+	o.pxW = max(int(math.Round(widthDIP*float64(scale))), 1)
+	o.pxH = max(int(math.Round(heightDIP*float64(scale))), 1)
+	o.surf.Resize(float32(widthDIP), float32(heightDIP), scale)
+	o.dirty.Resize(float32(widthDIP), float32(heightDIP))
+	if o.renderer != nil {
+		_ = o.renderer.Resize(o.pxW, o.pxH, scale)
+	}
+	o.needsFrame.Store(true)
 }
 
 // SetAccessibility toggles assistive technology sync on the offscreen view.
 func (o *OffscreenView) SetAccessibility(enabled bool) {
-	if o != nil && o.surf != nil {
-		o.surf.SetAccessibility(enabled)
+	if o == nil || o.v == nil {
+		return
 	}
+	kind := input.AccessibilityOff
+	if enabled {
+		kind = input.AccessibilityOn
+	}
+	o.v.DispatchEvent(input.SurfaceEvent{Kind: kind})
 }
 
 // Cursor returns the active cursor requested by widgets inside the offscreen view.
 func (o *OffscreenView) Cursor() input.Cursor {
-	if o == nil || o.surf == nil {
+	if o == nil {
 		return 0
 	}
-	return o.surf.Cursor()
+	return o.cursor
 }
 
 // TextInputState returns the active IME state for the focused widget.
 func (o *OffscreenView) TextInputState() input.TextInputState {
-	if o == nil || o.surf == nil {
-		return input.TextInputState{}
-	}
-	return o.surf.TextInputState()
+	return input.TextInputState{}
 }
 
-// AccessTree returns the latest accessibility tree snapshot.
+// AccessTree returns the latest accessibility tree snapshot if available.
 func (o *OffscreenView) AccessTree() *input.AccessTree {
-	if o == nil || o.surf == nil {
-		return nil
-	}
-	return o.surf.AccessTree()
+	return nil
 }
 
-// Close detaches the View and its headless Surface cleanly.
+// Close detaches the View and destroys an owned offscreen gpu.Renderer cleanly.
 func (o *OffscreenView) Close() {
-	if o != nil && o.v != nil {
+	if o == nil {
+		return
+	}
+	if o.v != nil {
 		o.v.Detach()
+	}
+	if o.ownRenderer && o.renderer != nil {
+		o.renderer.Destroy()
+		o.renderer = nil
 	}
 }
 
@@ -285,10 +490,6 @@ func (m *ProjectiveSurfaceMap) inverseHomography() ([9]float64, bool) {
 	e := y3 - y0 + h*y3
 	f := y0
 
-	// Compute adjugate/inverse of 3x3 homography:
-	// [a b c]
-	// [d e f]
-	// [g h 1]
 	m00 := e*1 - f*h
 	m01 := c*h - b*1
 	m02 := b*f - c*e

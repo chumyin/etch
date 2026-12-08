@@ -63,6 +63,9 @@ func (tv *TestView) Snapshot() *image.NRGBA {
 	return img
 }
 
+// Screenshot is an alias for Snapshot.
+func (tv *TestView) Screenshot() *image.NRGBA { return tv.Snapshot() }
+
 // CompareGolden compares got and want images under opts, returning differing pixel
 // count, maximum per-channel delta observed, and first mismatch coordinates (-1, -1 if none).
 func CompareGolden(got, want *image.NRGBA, opts GoldenOptions) (diffCount int, maxDelta uint8, firstX, firstY int) {

@@ -5,24 +5,33 @@ import (
 
 	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/gfx/gpu"
-	"github.com/ekesti/etch/rt/engine"
+	"github.com/ekesti/etch/gfx/scene"
+	"github.com/ekesti/etch/rt"
 	"github.com/ekesti/etch/sys/input"
 	"github.com/ekesti/etch/ui"
 )
 
+var textureRegistryCtx = ui.NewContext[*gpu.TextureRegistry](nil)
+
+// ProvideTextureRegistry binds reg to descendant offscreen.Texture nodes inside body.
+func ProvideTextureRegistry(c *ui.Ctx, reg *gpu.TextureRegistry, body func()) {
+	ui.Provide(c, textureRegistryCtx, reg, body)
+}
+
 // TextureOpts configures a live external GPU or offscreen Texture node.
 type TextureOpts struct {
 	Fit           ui.ImageFit
+	Tint          ui.Color
 	Radius        float32
 	FilterNearest bool
 	Alt           string
 	Width         float32
 	Height        float32
+	Registry      *gpu.TextureRegistry
 }
 
 type textureWatchSlot struct {
 	reg       *gpu.TextureRegistry
-	surf      *engine.Surface
 	id        uint16
 	unwatch   func()
 	unmounted atomic.Bool
@@ -39,21 +48,11 @@ func (s *textureWatchSlot) Dispose() {
 		s.unwatch = nil
 	}
 	s.reg = nil
-	s.surf = nil
 	s.id = 0
 }
 
-func (s *textureWatchSlot) sync(c *ui.Ctx, id uint16, ver *ui.State[uint64]) {
-	if c == nil || c.Surface() == nil {
-		return
-	}
-	surf := c.Surface()
-	rt := c.Runtime()
-	var reg *gpu.TextureRegistry
-	if rt != nil {
-		reg = rt.Textures
-	}
-	if s.reg == reg && s.id == id && s.surf == surf {
+func (s *textureWatchSlot) sync(reg *gpu.TextureRegistry, id uint16, ver *ui.State[uint64]) {
+	if s.reg == reg && s.id == id {
 		return
 	}
 	if s.unwatch != nil {
@@ -62,7 +61,6 @@ func (s *textureWatchSlot) sync(c *ui.Ctx, id uint16, ver *ui.State[uint64]) {
 	}
 	s.unmounted.Store(false)
 	s.reg = reg
-	s.surf = surf
 	s.id = id
 	if reg == nil || id == 0 {
 		return
@@ -74,7 +72,6 @@ func (s *textureWatchSlot) sync(c *ui.Ctx, id uint16, ver *ui.State[uint64]) {
 		if ver != nil {
 			ver.Set(ver.Peek() + 1)
 		}
-		surf.MarkDirty(input.DirtyPaint)
 	})
 }
 
@@ -86,11 +83,13 @@ func Texture(c *ui.Ctx, tex gpu.TextureHandle, opts ...TextureOpts) ui.Handle {
 	if len(opts) > 0 {
 		o = opts[0]
 	}
-	tint := o.Tint
+	reg := o.Registry
+	if reg == nil {
+		reg = ui.Read(c, textureRegistryCtx)
 	}
 	var srcW, srcH float64
-	if c != nil && c.Runtime() != nil && c.Runtime().Textures != nil && tex.Valid() {
-		if ent, ok := c.Runtime().Textures.Get(tex.ID); ok && ent.HasCur {
+	if reg != nil && tex.Valid() {
+		if ent, ok := reg.Get(tex.ID); ok && ent.HasCur {
 			srcW = float64(ent.Desc.Width)
 			srcH = float64(ent.Desc.Height)
 		}
@@ -98,7 +97,7 @@ func Texture(c *ui.Ctx, tex gpu.TextureHandle, opts ...TextureOpts) ui.Handle {
 	ver := ui.UseState(c, uint64(0))
 	_ = ver.Get(c)
 	slot := ui.Use(c, newTextureWatchSlot)
-	slot.sync(c, tex.ID, ver)
+	slot.sync(reg, tex.ID, ver)
 
 	h := ui.Box(c)
 	if o.Width > 0 {
@@ -111,7 +110,6 @@ func Texture(c *ui.Ctx, tex gpu.TextureHandle, opts ...TextureOpts) ui.Handle {
 	} else if srcH > 0 {
 		h = h.H(ui.Px(float32(srcH)))
 	}
-	radii := [4]float32{o.Radius, o.Radius, o.Radius, o.Radius}
 	if o.Radius > 0 {
 		h = h.Radius(o.Radius)
 	}
@@ -121,11 +119,31 @@ func Texture(c *ui.Ctx, tex gpu.TextureHandle, opts ...TextureOpts) ui.Handle {
 			Label: o.Alt,
 		})
 	}
+	tint := [4]float32{1, 1, 1, 1}
+	if o.Tint != (ui.Color{}) {
+		tint = o.Tint.Premul()
+	}
+	h = h.Draw(func(enc *rt.Encoder, bounds geom.RectF) {
 		if !tex.Valid() || bounds.W <= 0 || bounds.H <= 0 {
 			return
 		}
 		dst, uv := computeImageFitRects(bounds, srcW, srcH, o.Fit)
-		p.Texture(dst, radii, tex, uv, tint, o.FilterNearest)
+		flags := scene.FlagExternalTex
+		if o.FilterNearest {
+			flags |= scene.FlagFilterNearest
+		}
+		enc.EmitItem(
+			scene.KindImage,
+			scene.ParamID(tex.ID),
+			0,
+			scene.PackXFFlags(enc.CurrentTransform(), flags),
+			[4]float32{float32(dst.X), float32(dst.Y), float32(dst.W), float32(dst.H)},
+			tint,
+			[4]float32{float32(uv.X), float32(uv.Y), float32(uv.W), float32(uv.H)},
+			0,
+			[4]float32{float32(dst.X), float32(dst.Y), float32(dst.X + dst.W), float32(dst.Y + dst.H)},
+			scene.BucketUnified,
+		)
 	})
 	return h
 }
