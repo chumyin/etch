@@ -691,6 +691,12 @@ func (w hostWinHandler) Closed() {
 	if !w.active() {
 		return
 	}
+	// Destroy the GPU renderer before the platform window tears down its
+	// native surface (Wayland wl_surface must outlive VkSwapchainKHR/VkSurfaceKHR).
+	if w.h.renderer != nil {
+		w.h.renderer.Destroy()
+		w.h.renderer = nil
+	}
 	w.h.windowLost.Store(true)
 	w.h.Quit()
 }

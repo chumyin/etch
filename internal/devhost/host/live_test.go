@@ -1409,3 +1409,41 @@ func TestLiveHostEarlyAckPipelinesAcrossMainThreadStall(t *testing.T) {
 	}
 	waitForPixel(t, h, 40, 40, [4]byte{44, 55, 66, 255})
 }
+
+func TestHostWinHandlerClosedDestroysRendererImmediately(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	h, err := New(Config{
+		Backend: mock.New(),
+		Addr:    "127.0.0.1:0",
+		SHMDir:  dir,
+		GPUPref: "software",
+		AppName: "CloseRendererOrder",
+	})
+	if err != nil {
+		t.Fatalf("host.New: %v", err)
+	}
+	hostDone := make(chan error, 1)
+	go func() { hostDone <- h.Run() }()
+
+	st, _ := startMockClientSession(t, h.Addr(), 160, 120, 0xFF102030)
+	defer stopClientSession(st)
+
+	var rendererBefore, rendererAfterNil bool
+	h.onMainSync(func() {
+		rendererBefore = h.renderer != nil
+		h.win.Close()
+		rendererAfterNil = h.renderer == nil
+	})
+	<-hostDone
+
+	if !rendererBefore {
+		t.Fatal("expected active host renderer before Closed()")
+	}
+	if !rendererAfterNil {
+		t.Fatal("expected hostWinHandler.Closed() to destroy and clear h.renderer before native surface teardown")
+	}
+	if !h.windowLost.Load() {
+		t.Fatal("expected windowLost=true after hostWinHandler.Closed()")
+	}
+}
