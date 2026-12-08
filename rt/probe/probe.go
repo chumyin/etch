@@ -37,6 +37,7 @@ const (
 	MaskMemory                       // lock-free atlas/image/scene counts + MemSample ring
 	MaskInput                        // [128] pointer/key/focus/hit-test ring
 	MaskSpans                        // [128] TagStats + [256] SpanRecord custom spans
+	MaskGPU                          // L0/RDG GPU pass & telemetry counters
 
 	MaskDefault = MaskFrame | MaskPhases | MaskJank | MaskAttribution | MaskGPU | MaskMemory
 	MaskAll     = MaskFrame | MaskPhases | MaskJank | MaskAttribution | MaskGPU | MaskMemory | MaskInput | MaskSpans

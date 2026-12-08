@@ -75,12 +75,12 @@ func TestSemanticTierImportDAG(t *testing.T) {
 						hasPkgPrefix(relImp, "native") || isOSBackendImport(relImp) {
 						t.Errorf("%s (%s): rt tier must not import %s", p, relPkg, impPath)
 					}
-					if relPkg != "rt/enginetest" && hasPkgPrefix(relImp, "internal/os/mock") {
+					if !strings.HasSuffix(p, "_test.go") && hasPkgPrefix(relImp, "internal/os/mock") {
 						t.Errorf("%s (%s): production rt package must not import %s", p, relPkg, impPath)
 					}
 				case relPkg == "ui":
 					if hasPkgPrefix(relImp, "internal") || hasPkgPrefix(relImp, "kit") ||
-						hasPkgPrefix(relImp, "native") || hasPkgPrefix(relImp, "rt/enginetest") {
+						hasPkgPrefix(relImp, "native") {
 						t.Errorf("%s (%s): ui tier must not import %s", p, relPkg, impPath)
 					}
 				case relPkg == "ui/uitest":
@@ -89,7 +89,7 @@ func TestSemanticTierImportDAG(t *testing.T) {
 						t.Errorf("%s (%s): ui/uitest must not import %s", p, relPkg, impPath)
 					}
 				case tier == "kit":
-					if hasPkgPrefix(relImp, "internal") || hasPkgPrefix(relImp, "rt/enginetest") || hasPkgPrefix(relImp, "ui/uitest") {
+					if hasPkgPrefix(relImp, "internal") || hasPkgPrefix(relImp, "ui/uitest") {
 						t.Errorf("%s (%s): kit tier must not import %s", p, relPkg, impPath)
 					}
 				case tier == "native":
@@ -99,7 +99,7 @@ func TestSemanticTierImportDAG(t *testing.T) {
 						t.Errorf("%s (%s): native tier must not import %s", p, relPkg, impPath)
 					}
 				case tier == "examples":
-					if hasPkgPrefix(relImp, "internal") || hasPkgPrefix(relImp, "native") || hasPkgPrefix(relImp, "rt/enginetest") || hasPkgPrefix(relImp, "ui/uitest") {
+					if hasPkgPrefix(relImp, "internal") || hasPkgPrefix(relImp, "native") || hasPkgPrefix(relImp, "ui/uitest") {
 						t.Errorf("%s (%s): examples must only import public APIs (not %s)", p, relPkg, impPath)
 					}
 				case tier == "internal" && hasPkgPrefix(relPkg, "internal/os"):
@@ -144,7 +144,7 @@ func TestSemanticTierImportDAG(t *testing.T) {
 				t.Fatalf("walk %s: %v", tier, err)
 			}
 	}
-	// Also ensure example *_test.go files do not reach into internal/*, native/*, or rt/enginetest.
+	// Also ensure example *_test.go files do not reach into internal/* or native/*.
 	_ = filepath.WalkDir("examples", func(p string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil || (d != nil && d.IsDir()) || !strings.HasSuffix(p, "_test.go") {
 			return nil
@@ -159,7 +159,7 @@ func TestSemanticTierImportDAG(t *testing.T) {
 				continue
 			}
 			relImp := strings.TrimPrefix(impPath, modulePrefix)
-			if hasPkgPrefix(relImp, "internal") || hasPkgPrefix(relImp, "native") || hasPkgPrefix(relImp, "rt/enginetest") {
+			if hasPkgPrefix(relImp, "internal") || hasPkgPrefix(relImp, "native") {
 				t.Errorf("%s: example test must only import public APIs (not %s)", p, impPath)
 			}
 		}
@@ -267,7 +267,7 @@ func TestNoExportedInternalTypeLeaks(t *testing.T) {
 				t.Fatalf("walk %s: %v", tier, err)
 			}
 	}
-	// Also ensure example *_test.go files do not reach into internal/*, native/*, or rt/enginetest.
+	// Also ensure example *_test.go files do not reach into internal/* or native/*.
 	_ = filepath.WalkDir("examples", func(p string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil || (d != nil && d.IsDir()) || !strings.HasSuffix(p, "_test.go") {
 			return nil
@@ -282,7 +282,7 @@ func TestNoExportedInternalTypeLeaks(t *testing.T) {
 				continue
 			}
 			relImp := strings.TrimPrefix(impPath, modulePrefix)
-			if hasPkgPrefix(relImp, "internal") || hasPkgPrefix(relImp, "native") || hasPkgPrefix(relImp, "rt/enginetest") {
+			if hasPkgPrefix(relImp, "internal") || hasPkgPrefix(relImp, "native") {
 				t.Errorf("%s: example test must only import public APIs (not %s)", p, impPath)
 			}
 		}
@@ -295,7 +295,7 @@ func isAllowlistedInternalType(relPkg, typeName string) bool {
 }
 
 func isAllowlistedInternalFunc(relPkg, recvName, funcName string) bool {
-	if relPkg == "rt/engine" && recvName == "Surface" && funcName == "AttachContent" {
+	if relPkg == "rt" && recvName == "Surface" && funcName == "AttachConn" {
 		return true
 	}
 	return false
