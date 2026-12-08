@@ -34,9 +34,10 @@ type Options struct {
 	Icon       string
 	MacOSIcon  string
 	Console    bool
-	URLSchemes []string
-	NoI18n     bool
-	SkipSign   bool
+	URLSchemes  []string
+	NoI18n      bool
+	NoMaterials bool
+	SkipSign    bool
 }
 
 // Run executes the `etch build` CLI subcommand.
@@ -56,6 +57,7 @@ func Run(args []string) int {
 	platform := fs.String("platform", "", "target platform GOOS/GOARCH (e.g. darwin/universal, darwin/arm64, linux/amd64, windows/amd64)")
 	cfgPath := fs.String("config", "", "path to etch.json (default <workdir>/etch.json)")
 	noI18n := fs.Bool("no-i18n", false, "skip automatic i18n catalog compilation before building")
+	noMaterials := fs.Bool("no-materials", false, "skip automatic *.etch.mat shader AOT compilation before building")
 	skipSign := fs.Bool("skip-sign", false, "skip automatic ad-hoc codesign on macOS bundles")
 
 	if err := fs.Parse(args); err != nil {
@@ -95,9 +97,10 @@ func Run(args []string) int {
 		Platform:   strings.TrimSpace(*platform),
 		Icon:       strings.TrimSpace(*icon),
 		Console:    *console,
-		URLSchemes: schemeList,
-		NoI18n:     *noI18n,
-		SkipSign:   *skipSign,
+		URLSchemes:  schemeList,
+		NoI18n:      *noI18n,
+		NoMaterials: *noMaterials,
+		SkipSign:    *skipSign,
 	}
 	target, err := Execute(opts)
 	if err != nil {
@@ -246,6 +249,16 @@ func Execute(opts Options) (string, error) {
 	}
 	if len(langs) == 0 && cfg != nil && cfg.I18n != nil {
 		langs, _ = cfg.DiscoverLanguages()
+	}
+
+	// Auto-compile portable *.etch.mat custom shaders before go build.
+	if !opts.NoMaterials {
+		if _, merr := CompileMaterials(MaterialOptions{
+			WorkDir:  opts.WorkDir,
+			TargetOS: goos,
+		}); merr != nil {
+			return "", fmt.Errorf("materials gen: %w", merr)
+		}
 	}
 
 	if opts.Out == "" && cfg.HasFile() && cfg.Out != "" {
