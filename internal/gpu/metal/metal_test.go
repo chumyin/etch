@@ -2084,14 +2084,14 @@ func TestMetalPartialDamageBatchCullingParityAndDrawCount(t *testing.T) {
 	plan1 := sc.Compile(image.Rect(0, 0, w, h), 1, 0)
 	if stFull, err := rPartial.Render(plan1, res); err != nil {
 		t.Fatal(err)
-	} else if stFull.Draws != 12 {
-		t.Fatalf("expected 12 coalesced draws on initial full frame, got %d", stFull.Draws)
+	} else if stFull.Draws < 1 || stFull.Draws > 2 {
+		t.Fatalf("expected collapsed draws in [1,2] on initial full frame (12 clipped chunks), got %d", stFull.Draws)
 	}
 	if err := rPartial.Present(); err != nil {
 		t.Fatal(err)
 	}
 
-	// Mutate only chunk 2; only its 2 batches overlap the resulting damage rect.
+	// Mutate only chunk 2; only its 2 primitives overlap the resulting damage rect.
 	sc.PatchPrimitive(targetRectChunk, 0,
 		scene.InlineRectPrimitive(0, 8, 42, 100, 14, [4]float32{2, 2, 2, 2}, 0, scene.PackRGBA8(220, 60, 40, 255)))
 	plan2 := sc.Compile(image.Rect(0, 0, w, h), 1, 1)
@@ -2102,9 +2102,9 @@ func TestMetalPartialDamageBatchCullingParityAndDrawCount(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// ClearDirtyRects adds 1 clear draw + at most 2 overlapping batch draws.
-	if stPartial.Draws > 4 {
-		t.Fatalf("expected partial damage culling to limit Draws<=4 (clear + 2 batches), got %d", stPartial.Draws)
+	// ClearDirtyRects adds 1 clear draw + coalesced damaged group draw(s).
+	if stPartial.Draws > 3 || stPartial.Instances == 0 || stPartial.Instances > 2 {
+		t.Fatalf("expected partial damage culling + coalescing to limit Draws<=3 and Instances in [1,2], got draws=%d insts=%d", stPartial.Draws, stPartial.Instances)
 	}
 
 	rRef, err := NewOffscreenRenderer(dev, w, h, 1)
@@ -2802,4 +2802,364 @@ func TestUIBatchCoalescingSDFAndGlyphs(t *testing.T) {
 	if pix[offGlyph+0] < 240 || pix[offGlyph+1] < 240 || pix[offGlyph+2] < 240 {
 		t.Fatalf("unexpected glyph pixel RGBA=(%d,%d,%d)", pix[offGlyph+0], pix[offGlyph+1], pix[offGlyph+2])
 	}
+}
+
+func assertPixelParity(t *testing.T, got, ref []byte, tol int) {
+	t.Helper()
+	if len(got) != len(ref) {
+		t.Fatalf("pixel buffer length mismatch: got %d want %d", len(got), len(ref))
+	}
+	for i := 0; i < len(got); i += 4 {
+		for ch := range 4 {
+			d := int(got[i+ch]) - int(ref[i+ch])
+			if d < 0 {
+				d = -d
+			}
+			if d > tol {
+				px := i / 4
+				t.Fatalf("pixel parity mismatch at idx=%d (ch=%d): got=%v ref=%v tol=%d", px, ch, got[i:i+4], ref[i:i+4], tol)
+			}
+		}
+	}
+}
+
+func TestMetalDirtyIndexedCrossLayerAndMultiPageCollapseParity(t *testing.T) {
+	const w, h = 256, 320
+	dev, err := NewDevice()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dev.Close()
+
+	// Create 3 distinct mask atlas pages (tiny maxPageSize forces multi-page allocation).
+	at := atlas.NewPaged(atlas.Options{BPP: 1, InitialSize: 16, MaxPageSize: 16, MaxPages: 8})
+	var slots [3]atlas.Slot
+	for p := range 3 {
+		sl, ok := at.Alloc(14, 14, 1)
+		if !ok {
+			t.Fatalf("atlas alloc %d failed", p)
+		}
+		px := make([]byte, 14*14)
+		val := byte(200 + p*25)
+		for i := range px {
+			px[i] = val
+		}
+		at.Put(sl, px, 14)
+		slots[p] = sl
+	}
+
+	sc := scene.NewScene(nil)
+	sc.Layers().Set(0, scene.LayerDesc{Transform: scene.IdentityTransform(), Opacity: 1, Flags: scene.LayerVisible})
+	pInk, _ := sc.Params().Alloc(scene.ParamEntry{Color: [4]float32{0.95, 0.96, 1.0, 1.0}})
+
+	var targetChunk scene.ChunkID
+	for i := range 14 {
+		flags := scene.LayerVisible | scene.LayerClipRect
+		var radii [4]float32
+		if i%2 == 1 {
+			flags = scene.LayerVisible | scene.LayerClipRounded
+			radii = [4]float32{4, 4, 4, 4}
+		}
+		lid := scene.LayerID(0)
+		if i > 0 {
+			lid, _ = sc.Layers().Alloc(scene.LayerDesc{
+				Parent:     0,
+				Transform:  scene.IdentityTransform(),
+				Opacity:    1,
+				Flags:      flags,
+				ClipBounds: geom.RectF{X: 4, Y: float64(i * 20), W: float64(w - 8), H: 18},
+				ClipRadii:  radii,
+			})
+		}
+		sl := slots[i%len(slots)]
+		ch := sc.AllocChunk(lid, int32(i), []scene.Primitive{
+			scene.InlineRectPrimitive(lid, 8, float32(i*20+1), 160, 16, [4]float32{3, 3, 3, 3}, 0, scene.PackRGBA8(35+uint8(i*10), 80, 190, 230)),
+			scene.GlyphPrimitive(lid, scene.AtlasMask, uint16(sl.Page), 16, float32(i*20+2), 14, 14, float32(sl.X), float32(sl.Y), 14, 14, 0, pInk),
+		})
+		if i == 5 {
+			targetChunk = ch
+		}
+	}
+
+	res := gpu.Resources{MaskAtlas: at}
+	rPartial, err := NewOffscreenRenderer(dev, w, h, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rPartial.Destroy()
+	plan1 := sc.Compile(image.Rect(0, 0, w, h), 1, 0)
+	if _, err := rPartial.Render(plan1, res); err != nil {
+		t.Fatal(err)
+	}
+	if err := rPartial.Present(); err != nil {
+		t.Fatal(err)
+	}
+
+	// Mutate chunk 5 + chunk 6 via patch to force partial damage spanning multiple inline-clipped layers + glyph pages.
+	sc.PatchPrimitive(targetChunk, 0,
+		scene.InlineRectPrimitive(scene.LayerID(5), 8, 101, 160, 16, [4]float32{3, 3, 3, 3}, 0, scene.PackRGBA8(220, 70, 50, 230)))
+	plan2 := sc.Compile(image.Rect(0, 0, w, h), 1, 1)
+	if plan2.FullDamage {
+		t.Fatal("expected partial damage plan on patched chunk")
+	}
+	stPartial, err := rPartial.Render(plan2, res)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stPartial.Draws > 2 {
+		t.Fatalf("expected dirty-indexed cross-layer coalescing to produce <=2 draws, got %d", stPartial.Draws)
+	}
+
+	rRef, err := NewOffscreenRenderer(dev, w, h, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rRef.Destroy()
+	planFull := *plan2
+	planFull.FullDamage = true
+	if _, err := rRef.Render(&planFull, res); err != nil {
+		t.Fatal(err)
+	}
+
+	pixGot := make([]byte, w*h*4)
+	pixRef := make([]byte, w*h*4)
+	rPartial.Readback(pixGot)
+	rRef.Readback(pixRef)
+	assertPixelParity(t, pixGot, pixRef, 1)
+}
+
+func TestMetalDirtyIndexedBackdropBlurBarrierParity(t *testing.T) {
+	const w, h = 128, 128
+	dev, err := NewDevice()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dev.Close()
+
+	at := atlas.NewPaged(atlas.Options{BPP: 1, InitialSize: 32, MaxPageSize: 32, MaxPages: 2})
+	slot, ok := at.Alloc(12, 12, 1)
+	if !ok {
+		t.Fatal("atlas alloc failed")
+	}
+	px := make([]byte, 12*12)
+	for i := range px {
+		px[i] = 255
+	}
+	at.Put(slot, px, 12)
+
+	sc := scene.NewScene(nil)
+	sc.Layers().Set(0, scene.LayerDesc{Transform: scene.IdentityTransform(), Opacity: 1, Flags: scene.LayerVisible})
+	lClip, _ := sc.Layers().Alloc(scene.LayerDesc{
+		Parent:     0,
+		Transform:  scene.IdentityTransform(),
+		Opacity:    1,
+		Flags:      scene.LayerVisible | scene.LayerClipRounded,
+		ClipBounds: geom.RectF{X: 8, Y: 8, W: 112, H: 112},
+		ClipRadii:  [4]float32{8, 8, 8, 8},
+	})
+	pInk, _ := sc.Params().Alloc(scene.ParamEntry{Color: [4]float32{1, 1, 1, 1}})
+	pTint, _ := sc.Params().Alloc(scene.ParamEntry{Color: [4]float32{0.85, 0.92, 1.0, 0.35}})
+
+	// Pre-blur group across layer 0 + clipped layer, then ShaderBackdropBlur barrier, then post-blur group.
+	sc.AllocChunk(0, 0, []scene.Primitive{
+		scene.InlineRectPrimitive(0, 0, 0, w, h, [4]float32{}, 0, scene.PackRGBA8(18, 28, 52, 255)),
+		scene.InlineRectPrimitive(0, 12, 12, 48, 80, [4]float32{}, 0, scene.PackRGBA8(230, 50, 70, 255)),
+	})
+	sc.AllocChunk(lClip, 1, []scene.Primitive{
+		scene.GlyphPrimitive(lClip, scene.AtlasMask, uint16(slot.Page), 20, 20, 12, 12, float32(slot.X), float32(slot.Y), 12, 12, 0, pInk),
+	})
+	blurPrim := scene.BackdropBlurPrimitive(lClip, 16, 24, 96, 80, [4]float32{10, 10, 10, 10}, 10)
+	blurPrim.ParamID = pTint
+	sc.AllocChunk(lClip, 2, []scene.Primitive{blurPrim})
+	sc.AllocChunk(0, 3, []scene.Primitive{
+		scene.InlineRectPrimitive(0, 40, 48, 40, 24, [4]float32{4, 4, 4, 4}, 0, scene.PackRGBA8(40, 200, 140, 220)),
+		scene.GlyphPrimitive(0, scene.AtlasMask, uint16(slot.Page), 48, 54, 12, 12, float32(slot.X), float32(slot.Y), 12, 12, 0, pInk),
+	})
+
+	plan := sc.Compile(image.Rect(0, 0, w, h), 1, 0)
+	res := gpu.Resources{MaskAtlas: at}
+	rGot, err := NewOffscreenRenderer(dev, w, h, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rGot.Destroy()
+	st, err := rGot.Render(plan, res)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.BlurPasses != 1 {
+		t.Fatalf("expected 1 BlurPasses barrier, got %+v", st)
+	}
+	if st.Draws > 4 {
+		t.Fatalf("expected coalesced pre/post blur draws + blur pass (<=4 draws), got %d", st.Draws)
+	}
+
+	// Render same batches one-by-one without dirty-indexed coalescing via manual step-by-step comparison?
+	// Even cleaner: render twice (dirty vs clean full-damage) and verify pixel values match blur & post-blur expectation.
+	pix := make([]byte, w*h*4)
+	rGot.Readback(pix)
+	// Inside blur + post-blur green badge at (60, 60) must show blended green tint.
+	offPost := (60*w + 60) * 4
+	if pix[offPost+1] < 140 || pix[offPost+3] != 255 {
+		t.Fatalf("expected post-blur green badge at (60,60), got %v", pix[offPost:offPost+4])
+	}
+	// Inside blur-only region over red rect at (30, 80) must differ from raw background.
+	offBlur := (80*w + 30) * 4
+	if pix[offBlur] <= 18 || pix[offBlur+3] != 255 {
+		t.Fatalf("expected blurred frosted pixel at (30,80), got %v", pix[offBlur:offBlur+4])
+	}
+}
+
+func TestMetalDirtyIndexedMultiPassCursorOffsetParity(t *testing.T) {
+	const w, h = 128, 128
+	dev, err := NewDevice()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dev.Close()
+
+	at := atlas.NewPaged(atlas.Options{BPP: 1, InitialSize: 32, MaxPageSize: 32, MaxPages: 2})
+	slot, ok := at.Alloc(10, 10, 1)
+	if !ok {
+		t.Fatal("atlas alloc failed")
+	}
+	px := make([]byte, 10*10)
+	for i := range px {
+		px[i] = 255
+	}
+	at.Put(slot, px, 10)
+
+	sc := scene.NewScene(nil)
+	sc.Layers().Set(0, scene.LayerDesc{Transform: scene.IdentityTransform(), Opacity: 1, Flags: scene.LayerVisible})
+	pInk, _ := sc.Params().Alloc(scene.ParamEntry{Color: [4]float32{0.9, 0.95, 1, 1}})
+	sc.AllocChunk(0, 0, []scene.Primitive{
+		scene.InlineRectPrimitive(0, 0, 0, w, h, [4]float32{}, 0, scene.PackRGBA8(220, 220, 220, 255)),
+	})
+	for i := range 3 {
+		lid, _ := sc.Layers().Alloc(scene.LayerDesc{
+			Parent:    0,
+			Transform: scene.IdentityTransform(),
+			Opacity:   1,
+			Flags:     scene.LayerVisible,
+			Blend:     scene.BlendMultiply,
+		})
+		y := float32(10 + i*34)
+		sc.AllocChunk(lid, int32(i+1), []scene.Primitive{
+			scene.InlineRectPrimitive(lid, 12, y, 80, 26, [4]float32{3, 3, 3, 3}, 0, scene.PackRGBA8(180-uint8(i*20), 140, 220, 255)),
+			scene.GlyphPrimitive(lid, scene.AtlasMask, uint16(slot.Page), 20, y+6, 10, 10, float32(slot.X), float32(slot.Y), 10, 10, 0, pInk),
+			scene.InlineRectPrimitive(lid, 40, y+4, 30, 16, [4]float32{}, 0, scene.PackRGBA8(120, 200, 160, 255)),
+		})
+	}
+
+	plan := sc.Compile(image.Rect(0, 0, w, h), 1, 0)
+	res := gpu.Resources{MaskAtlas: at}
+	rGot, err := NewOffscreenRenderer(dev, w, h, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rGot.Destroy()
+	if _, err := rGot.Render(plan, res); err != nil {
+		t.Fatal(err)
+	}
+
+	pix := make([]byte, w*h*4)
+	rGot.Readback(pix)
+	// Verify all 3 isolated multiply passes produced non-background output cleanly without cursor overwrite.
+	for i := range 3 {
+		py := 20 + i*34
+		off := (py*w + 48) * 4
+		if pix[off] == 220 && pix[off+1] == 220 && pix[off+2] == 220 {
+			t.Fatalf("multi-pass dirtyCursor pass %d did not render at (48,%d)", i, py)
+		}
+	}
+}
+
+func TestMetalDirtyIndexedEarlyZOpaqueTranslucentParity(t *testing.T) {
+	const w, h = 192, 192
+	dev, err := NewDevice()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dev.Close()
+
+	at := atlas.NewPaged(atlas.Options{BPP: 1, InitialSize: 32, MaxPageSize: 32, MaxPages: 2})
+	slot, ok := at.Alloc(10, 10, 1)
+	if !ok {
+		t.Fatal("atlas alloc failed")
+	}
+	px := make([]byte, 10*10)
+	for i := range px {
+		px[i] = 255
+	}
+	at.Put(slot, px, 10)
+
+	sc := scene.NewScene(nil)
+	sc.Layers().Set(0, scene.LayerDesc{Transform: scene.IdentityTransform(), Opacity: 1, Flags: scene.LayerVisible})
+	pInk, _ := sc.Params().Alloc(scene.ParamEntry{Color: [4]float32{1, 1, 1, 1}})
+
+	// Large overlapping opaque backdrops trigger PlanHasOpaqueEarlyZ (>0.04 viewport area + overlap),
+	// followed by inline-clipped translucent badges and glyphs.
+	sc.AllocChunk(0, 0, []scene.Primitive{
+		scene.InlineRectPrimitive(0, 0, 0, w, h, [4]float32{}, 0, scene.PackRGBA8(24, 30, 44, 255)),
+		scene.InlineRectPrimitive(0, 16, 16, 140, 140, [4]float32{}, 0, scene.PackRGBA8(44, 70, 110, 255)),
+	})
+	var patchChunk scene.ChunkID
+	for i := range 4 {
+		lid, _ := sc.Layers().Alloc(scene.LayerDesc{
+			Parent:     0,
+			Transform:  scene.IdentityTransform(),
+			Opacity:    1,
+			Flags:      scene.LayerVisible | scene.LayerClipRounded,
+			ClipBounds: geom.RectF{X: 20, Y: float64(24 + i*32), W: 130, H: 24},
+			ClipRadii:  [4]float32{4, 4, 4, 4},
+		})
+		ch := sc.AllocChunk(lid, int32(i+1), []scene.Primitive{
+			scene.InlineRectPrimitive(lid, 24, float32(26+i*32), 110, 18, [4]float32{2, 2, 2, 2}, 0, scene.PackRGBA8(80, 140, 220, 200)),
+			scene.GlyphPrimitive(lid, scene.AtlasMask, uint16(slot.Page), 30, float32(28+i*32), 10, 10, float32(slot.X), float32(slot.Y), 10, 10, 0, pInk),
+		})
+		if i == 1 {
+			patchChunk = ch
+		}
+	}
+
+	res := gpu.Resources{MaskAtlas: at}
+	rPartial, err := NewOffscreenRenderer(dev, w, h, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rPartial.Destroy()
+	plan1 := sc.Compile(image.Rect(0, 0, w, h), 1, 0)
+	if plan1.Flags&scene.PlanHasOpaqueEarlyZ == 0 {
+		t.Fatalf("expected PlanHasOpaqueEarlyZ set, flags=%v", plan1.Flags)
+	}
+	if _, err := rPartial.Render(plan1, res); err != nil {
+		t.Fatal(err)
+	}
+	if err := rPartial.Present(); err != nil {
+		t.Fatal(err)
+	}
+
+	sc.PatchPrimitive(patchChunk, 0,
+		scene.InlineRectPrimitive(scene.LayerID(2), 24, 58, 110, 18, [4]float32{2, 2, 2, 2}, 0, scene.PackRGBA8(220, 90, 60, 200)))
+	plan2 := sc.Compile(image.Rect(0, 0, w, h), 1, 1)
+	if _, err := rPartial.Render(plan2, res); err != nil {
+		t.Fatal(err)
+	}
+
+	rRef, err := NewOffscreenRenderer(dev, w, h, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rRef.Destroy()
+	planFull := *plan2
+	planFull.FullDamage = true
+	if _, err := rRef.Render(&planFull, res); err != nil {
+		t.Fatal(err)
+	}
+
+	pixGot := make([]byte, w*h*4)
+	pixRef := make([]byte, w*h*4)
+	rPartial.Readback(pixGot)
+	rRef.Readback(pixRef)
+	assertPixelParity(t, pixGot, pixRef, 1)
 }

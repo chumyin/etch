@@ -1300,8 +1300,8 @@ func TestTileCacheColdHitScrollInvalidatePurgeParity(t *testing.T) {
 		t.Fatalf("expected content mutation to invalidate tile cache")
 	}
 	mtl5, vk5 := renderCheck("TileMutated", p5)
-	if mtl5.Draws < 2 || (hasVKTile && vk5.Draws < 4) {
-		t.Fatalf("expected invalidated fallback draws (mtl>=2, vk>=4), got metal=%d vulkan=%d", mtl5.Draws, vk5.Draws)
+	if mtl5.Draws < 1 || mtl5.Instances < 1 || (hasVKTile && vk5.Draws < 4) {
+		t.Fatalf("expected invalidated fallback draws (mtl>=1, vk>=4), got metal=%d (insts=%d) vulkan=%d", mtl5.Draws, mtl5.Instances, vk5.Draws)
 	}
 
 	// 6-7. Re-promote new content and verify warm hit.

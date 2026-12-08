@@ -576,6 +576,8 @@ func (r *Renderer) abortFrame() {
 	r.clearPassDescriptorTextures()
 	releaseObj(r.curCmd)
 	r.curCmd = 0
+	r.indirect.slots[r.curSlot].releaseRetired()
+	r.indirect.slots[r.curSlot].dirtyCursor = 0
 }
 
 func (r *Renderer) promoteFullDamage(fullRect image.Rectangle, stats *gpu.FrameStats) {
@@ -635,6 +637,8 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 		releaseObj(prevCmd)
 		r.inflightCmds[slotIdx] = 0
 	}
+	r.indirect.slots[slotIdx].releaseRetired()
+	r.indirect.slots[slotIdx].dirtyCursor = 0
 
 	needBlur := plan.Flags&scene.PlanHasBlur != 0
 	needStencil := plan.Flags&scene.PlanHasStencil != 0
@@ -936,7 +940,7 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 			depthStep = 0.5 / float32(plan.EarlyZTotalPrims+2)
 		}
 		useDirectIndexed := !useTileCache && !useIndirect && plan.Flags&scene.PlanHasIndirect != 0 &&
-			len(plan.IndirectGroups) > 0 && len(plan.PrimIndices) >= 64 &&
+			len(plan.IndirectGroups) > 0 && len(plan.PrimIndices) >= 8 &&
 			len(plan.IndirectGroups) < len(batches) &&
 			(fullDamage || fullArea == 0 || dirtyArea*3 >= fullArea) &&
 			(plan.Flags&scene.PlanHasOpaqueEarlyZ == 0 || needDepth)

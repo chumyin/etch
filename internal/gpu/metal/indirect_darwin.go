@@ -66,6 +66,42 @@ type metalIndirectSlot struct {
 	directEpoch      uint64
 	directTotalPrims int
 	directGroupCount int
+
+	dirtyIndices umaBuffer
+	dirtyDepths  umaBuffer
+	dirtyCursor  uint32
+	retiredBufs  []id
+}
+
+type dirtyGroupKind uint8
+
+const (
+	dirtyGroupNone dirtyGroupKind = iota
+	dirtyGroupOpaque
+	dirtyGroupUI
+	dirtyGroupSameShader
+)
+
+type dirtyBatchStep struct {
+	isRaw      bool
+	rawIdx     int
+	batchCount int
+	firstBatch int
+	groupKind  dirtyGroupKind
+	shader     scene.ShaderClass
+	atlasKind  scene.AtlasKind
+	clip       scene.ClipTier
+	layerID    scene.LayerID
+	hasSDF     bool
+	hasGlyph   bool
+	pages      uint64
+	firstPage  uint16
+	multiPage  bool
+	hasClip    bool
+	clipRect   image.Rectangle
+	cullRect   image.Rectangle
+	start      uint32
+	count      uint32
 }
 
 type metalIndirectState struct {
@@ -75,11 +111,67 @@ type metalIndirectState struct {
 	totalBlocks  uint32
 	groupScratch []cullGroupGPU
 	metaScratch  []cullBlockMetaGPU
+
+	dirtyIndicesCPU []uint32
+	dirtyDepthsCPU  []float32
+	dirtySteps      []dirtyBatchStep
+}
+
+func (sl *metalIndirectSlot) releaseRetired() {
+	for i, b := range sl.retiredBufs {
+		if b != 0 {
+			releaseObj(b)
+			sl.retiredBufs[i] = 0
+		}
+	}
+	sl.retiredBufs = sl.retiredBufs[:0]
+}
+
+// ensureDirtyRoom grows dirtyIndices/dirtyDepths for neededElems while deferring
+// release of any prior buffer referenced earlier in the same unretained command buffer.
+func (sl *metalIndirectSlot) ensureDirtyRoom(mtlDev id, neededElems uint32) {
+	if neededElems == 0 {
+		return
+	}
+	needBytes := uint64(neededElems) * 4
+	copyBytes := uint64(sl.dirtyCursor) * 4
+	ensureDirtyUMABuf(mtlDev, &sl.dirtyIndices, needBytes, copyBytes, &sl.retiredBufs)
+	ensureDirtyUMABuf(mtlDev, &sl.dirtyDepths, needBytes, copyBytes, &sl.retiredBufs)
+}
+
+func ensureDirtyUMABuf(mtlDev id, b *umaBuffer, needBytes, copyBytes uint64, retired *[]id) {
+	if b.buf == 0 || copyBytes == 0 {
+		b.ensure(mtlDev, needBytes)
+		return
+	}
+	if !b.volatile && b.capBytes >= needBytes {
+		return
+	}
+	if b.capBytes >= needBytes {
+		b.ensure(mtlDev, needBytes)
+		return
+	}
+	newCap := max(b.capBytes*2, needBytes, 4096)
+	newBuf := msg2(mtlDev, selNewBufferWithLengthOptions, uintptr(newCap), uintptr(mtlResourceStorageModeShared))
+	if newBuf == 0 {
+		return
+	}
+	ptr := msgPtr0(newBuf, selContents)
+	nCopy := min(copyBytes, b.capBytes)
+	if nCopy > 0 && b.ptr != nil && ptr != nil {
+		copy(unsafe.Slice((*byte)(ptr), int(nCopy)), unsafe.Slice((*byte)(b.ptr), int(nCopy)))
+	}
+	*retired = append(*retired, b.buf)
+	b.buf = newBuf
+	b.ptr = ptr
+	b.capBytes = newCap
+	b.volatile = false
 }
 
 func (s *metalIndirectState) destroy() {
 	for i := range s.slots {
 		sl := &s.slots[i]
+		sl.releaseRetired()
 		sl.inIndices.destroy()
 		sl.inDepths.destroy()
 		sl.groups.destroy()
@@ -90,12 +182,15 @@ func (s *metalIndirectState) destroy() {
 		sl.outIndices.destroy()
 		sl.outDepths.destroy()
 		sl.drawArgs.destroy()
+		sl.dirtyIndices.destroy()
+		sl.dirtyDepths.destroy()
 		sl.epoch = 0
 		sl.totalPrims = 0
 		sl.groupCount = 0
 		sl.directEpoch = 0
 		sl.directTotalPrims = 0
 		sl.directGroupCount = 0
+		sl.dirtyCursor = 0
 	}
 	s.epoch = 0
 	s.directEpoch = 0
@@ -352,7 +447,7 @@ func (r *Renderer) encodeIndirectGroups(
 		}
 
 		batchClip := targetRect
-		if g.Clip != scene.ClipNone {
+		if g.Clip != scene.ClipNone && !g.CrossLayerClip {
 			cb := layer.ClipBounds
 			if cb[2] <= 0 || cb[3] <= 0 {
 				if !layer.HasClipChain() && layer.ClipTier() == scene.ClipA8Mask && hasClipMask == 0 {
@@ -438,7 +533,7 @@ func (r *Renderer) encodeIndirectGroups(
 			st.boundHasClipMask = hasClipMask
 		}
 
-		hasClip := !isOpaque && (g.Clip != scene.ClipNone || layer.ClipTier() != scene.ClipNone || layer.HasClipChain())
+		hasClip := !isOpaque && (g.CrossLayerClip || g.Clip != scene.ClipNone || layer.ClipTier() != scene.ClipNone || layer.HasClipChain())
 		pso, err := r.pipelineDepthClip(kind, st.encHasStencil, st.encHasDepth, hasClip)
 		if err != nil {
 			return err

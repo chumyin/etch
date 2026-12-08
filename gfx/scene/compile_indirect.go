@@ -6,16 +6,40 @@ import "github.com/ekesti/etch/gfx/atlas"
 // are stored in FramePlan.PrimIndices[Start : Start+Count] (and depths in
 // FramePlan.PrimDepths[Start : Start+Count]).
 type IndirectGroup struct {
-	LayerID   LayerID
-	AtlasPage atlas.PageID
-	AtlasKind AtlasKind
-	Shader    ShaderClass
-	Clip      ClipTier
-	Flags     uint8
-	Bindless  bool
-	UIBatch   bool
-	Start     uint32
-	Count     uint32
+	LayerID        LayerID
+	AtlasPage      atlas.PageID
+	AtlasKind      AtlasKind
+	Shader         ShaderClass
+	Clip           ClipTier
+	Flags          uint8
+	Bindless       bool
+	UIBatch        bool
+	CrossLayerClip bool
+	Start          uint32
+	Count          uint32
+}
+
+// LayerClipSupportsInlineEval reports whether l's clip (and up to 8 chain
+// ancestors) can be evaluated inline in fragment shaders via eval_layer_clip
+// without stencil or A8 clip-mask attachments.
+func LayerClipSupportsInlineEval(l LayerGPU, clips []ClipNodeGPU) bool {
+	tier := l.ClipTier()
+	if tier == ClipStencil || tier == ClipA8Mask {
+		return false
+	}
+	if !l.HasClipChain() {
+		return true
+	}
+	idx := l.ClipAux
+	for step := 0; step < 8 && idx != ClipNodeNone && int(idx) < len(clips); step++ {
+		cn := clips[idx]
+		ct := ClipTier(cn.Tier)
+		if ct == ClipStencil || ct == ClipA8Mask {
+			return false
+		}
+		idx = cn.ParentIndex
+	}
+	return idx == ClipNodeNone
 }
 
 const maxIndirectGroups = 128
@@ -74,6 +98,7 @@ func (s *Scene) rebuildIndirectRoot() {
 	}
 
 	layers := s.resolvedLayers
+	clips := s.clips
 	prims := s.slab.prims
 	totalPrims := 0
 	for i := range src {
@@ -101,12 +126,15 @@ func (s *Scene) rebuildIndirectRoot() {
 		return
 	}
 
-	canCrossLayer := func(b DrawBatch) bool {
-		if b.Clip != ClipNone || int(b.LayerID) >= len(layers) {
+	canInlineLayer := func(layerID LayerID) bool {
+		if int(layerID) >= len(layers) {
 			return false
 		}
-		l := layers[b.LayerID]
-		return l.Visible() && l.Opacity > 0 && !l.HasClipChain() && l.ClipTier() == ClipNone
+		l := layers[layerID]
+		return l.Visible() && l.Opacity > 0 && LayerClipSupportsInlineEval(l, clips)
+	}
+	layerNeedsInlineClip := func(b DrawBatch, l LayerGPU) bool {
+		return b.Clip != ClipNone || l.ClipTier() != ClipNone || l.HasClipChain()
 	}
 
 	appendBatchIndices := func(b DrawBatch, order uint32, opaque bool) {
@@ -166,8 +194,20 @@ func (s *Scene) rebuildIndirectRoot() {
 			if len(s.indirectGroups) > 0 {
 				prev := &s.indirectGroups[len(s.indirectGroups)-1]
 				prevOpq := prev.Flags&BatchFlagOpaque != 0
-				sameClipOwner := (b.Clip == ClipNone && prev.Clip == ClipNone && canCrossLayer(b) && !prev.HasClipOwnerMismatch(layers)) ||
-					(b.Clip == prev.Clip && b.LayerID == prev.LayerID)
+				curInlineClip := layerNeedsInlineClip(b, l)
+				sameClipOwner := false
+				becomesCrossClip := false
+				if isOpq || prevOpq {
+					sameClipOwner = (b.Clip == ClipNone && prev.Clip == ClipNone && !l.HasClipChain() && l.ClipTier() == ClipNone && !prev.HasClipOwnerMismatch(layers)) ||
+						(b.Clip == prev.Clip && b.LayerID == prev.LayerID)
+				} else if canInlineLayer(prev.LayerID) && canInlineLayer(b.LayerID) {
+					sameClipOwner = true
+					prevInlineClip := prev.CrossLayerClip || prev.Clip != ClipNone ||
+						(int(prev.LayerID) < len(layers) && (layers[prev.LayerID].ClipTier() != ClipNone || layers[prev.LayerID].HasClipChain()))
+					if prev.LayerID != b.LayerID && (curInlineClip || prevInlineClip) {
+						becomesCrossClip = true
+					}
+				}
 				compatiblePage := b.AtlasPage == prev.AtlasPage ||
 					((b.Shader == ShaderGlyphMask || b.Shader == ShaderGlyphColor || b.Shader == ShaderImage) &&
 						b.AtlasPage < 64 && prev.AtlasPage < 64)
@@ -177,6 +217,12 @@ func (s *Scene) rebuildIndirectRoot() {
 					b.AtlasKind == prev.AtlasKind &&
 					sameClipOwner &&
 					compatiblePage {
+					if becomesCrossClip {
+						prev.CrossLayerClip = true
+						if prev.Clip == ClipNone {
+							prev.Clip = ClipScissor
+						}
+					}
 					if b.AtlasPage != prev.AtlasPage {
 						prev.Bindless = true
 					}
@@ -189,6 +235,12 @@ func (s *Scene) rebuildIndirectRoot() {
 				if mergeUIBatch && !isOpq && !prevOpq && sameClipOwner &&
 					(b.Shader == ShaderSDF || (b.Shader == ShaderGlyphMask && b.AtlasKind == AtlasMask && b.AtlasPage < 64)) &&
 					(prev.Shader == ShaderSDF || (prev.Shader == ShaderGlyphMask && prev.AtlasKind == AtlasMask && prev.AtlasPage < 64)) {
+					if becomesCrossClip {
+						prev.CrossLayerClip = true
+						if prev.Clip == ClipNone {
+							prev.Clip = ClipScissor
+						}
+					}
 					if prev.Shader == ShaderSDF && b.Shader == ShaderGlyphMask {
 						prev.UIBatch = true
 						prev.Shader = ShaderGlyphMask
@@ -242,11 +294,17 @@ func (s *Scene) rebuildIndirectRoot() {
 	h ^= uint64(s.earlyZTotalPrims)
 	h *= fnvPrime
 	for _, g := range s.indirectGroups {
-		var uiBit uint64
+		var flagsBit uint64
 		if g.UIBatch {
-			uiBit = 1 << 15
+			flagsBit |= 1 << 15
 		}
-		h ^= uint64(g.Shader) | (uint64(g.Flags) << 8) | uiBit | (uint64(g.LayerID) << 16) | (uint64(g.Start) << 32)
+		if g.Bindless {
+			flagsBit |= 1 << 14
+		}
+		if g.CrossLayerClip {
+			flagsBit |= 1 << 13
+		}
+		h ^= uint64(g.Shader) | (uint64(g.Flags) << 8) | flagsBit | (uint64(g.LayerID) << 16) | (uint64(g.Start) << 32)
 		h *= fnvPrime
 		h ^= uint64(g.Count)
 		h *= fnvPrime

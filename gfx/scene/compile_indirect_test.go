@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/ekesti/etch/gfx/atlas"
+	"github.com/ekesti/etch/gfx/geom"
 )
 
 func TestIndirectGroupingFragmented10k(t *testing.T) {
@@ -59,5 +60,60 @@ func TestIndirectGroupingFragmented10k(t *testing.T) {
 	}
 	if plan2.Flags&PlanHasIndirect == 0 || len(plan2.IndirectGroups) != len(plan.IndirectGroups) {
 		t.Fatalf("expected cached IndirectGroups preserved across scroll")
+	}
+}
+
+func TestIndirectCrossLayerClipMerging(t *testing.T) {
+	t.Parallel()
+	sc := NewScene(nil)
+	maskAt := atlas.NewPaged(atlas.Options{BPP: 1, InitialSize: 32, MaxPageSize: 32, MaxPages: 8})
+	slot0, _ := maskAt.Alloc(12, 12, 1)
+	pRect, _ := sc.Params().Alloc(ParamEntry{Color: [4]float32{0.2, 0.3, 0.4, 0.8}})
+	pInk, _ := sc.Params().Alloc(ParamEntry{Color: [4]float32{0.9, 0.9, 1, 1}})
+
+	sc.Layers().Set(0, LayerDesc{Transform: IdentityTransform(), Opacity: 1, Flags: LayerVisible})
+	for i := range 9 {
+		flags := LayerVisible | LayerClipRect
+		var radii [4]float32
+		if i%2 == 1 {
+			flags = LayerVisible | LayerClipRounded
+			radii = [4]float32{4, 4, 4, 4}
+		}
+		l, _ := sc.Layers().Alloc(LayerDesc{
+			Parent:     0,
+			Transform:  IdentityTransform(),
+			Opacity:    1,
+			Flags:      flags,
+			ClipBounds: geom.RectF{X: 0, Y: float64(i * 20), W: 200, H: 18},
+			ClipRadii:  radii,
+		})
+		sc.AllocChunk(l, int32(i), []Primitive{
+			RectPrimitive(l, 4, float32(i*20+2), 80, 12, [4]float32{2, 2, 2, 2}, 0, pRect, 0),
+			GlyphPrimitive(l, AtlasMask, uint16(slot0.Page), 10, float32(i*20+3), 10, 10, float32(slot0.X), float32(slot0.Y), 12, 12, 0, pInk),
+		})
+	}
+	plan := sc.Compile(image.Rect(0, 0, 256, 256), 1, 0)
+	if plan.Flags&PlanHasIndirect == 0 {
+		t.Fatalf("expected PlanHasIndirect set across inline-clipped layers, batches=%d", len(plan.Batches))
+	}
+	if len(plan.IndirectGroups) != 1 {
+		t.Fatalf("expected 1 cross-layer merged IndirectGroup, got %d (%+v)", len(plan.IndirectGroups), plan.IndirectGroups)
+	}
+	if !plan.IndirectGroups[0].CrossLayerClip || !plan.IndirectGroups[0].UIBatch {
+		t.Fatalf("expected CrossLayerClip=true & UIBatch=true, got %+v", plan.IndirectGroups[0])
+	}
+
+	// Verify LayerClipSupportsInlineEval rejects ClipStencil (e.g. rotated clip) and ClipA8Mask.
+	stencilLayer := LayerGPU{Flags: LayerGPUFlagVisible | uint16(ClipStencil)}
+	if LayerClipSupportsInlineEval(stencilLayer, nil) {
+		t.Fatal("expected LayerClipSupportsInlineEval to reject ClipStencil")
+	}
+	a8Layer := LayerGPU{Flags: LayerGPUFlagVisible | uint16(ClipA8Mask)}
+	if LayerClipSupportsInlineEval(a8Layer, nil) {
+		t.Fatal("expected LayerClipSupportsInlineEval to reject ClipA8Mask")
+	}
+	chainStencil := LayerGPU{Flags: LayerGPUFlagVisible | LayerGPUFlagHasClipChain, ClipAux: 0}
+	if LayerClipSupportsInlineEval(chainStencil, []ClipNodeGPU{{ParentIndex: ClipNodeNone, Tier: uint16(ClipStencil)}}) {
+		t.Fatal("expected LayerClipSupportsInlineEval to reject ClipStencil ancestor in clip chain")
 	}
 }
