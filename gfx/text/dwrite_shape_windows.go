@@ -625,19 +625,24 @@ func (e *dwrite) run(layout uintptr, u16 []uint16, r dwRun, x float32, index []i
 		if r.offsets != nil {
 			off = r.offsets[i]
 		}
-		gf, gid := f, uint32(id)
-		if f.color && len(r.clusters) > 0 {
+		gf, gid, adv := f, uint32(id), r.advances[i]
+		if len(r.clusters) > 0 {
 			k := first[i]
 			end := k + 1
 			for int(end) < len(r.clusters) && r.clusters[end] == r.clusters[k] {
 				end++
 			}
-			if c := u16[r.pos+k : r.pos+end]; !emojiCluster(c) {
-				alone := (i == 0 || first[i-1] != k) && (i+1 == len(first) || first[i+1] != k)
-				gf, gid = e.textGlyph(r, c, gid, r.advances[i], alone)
+			c := u16[r.pos+k : r.pos+end]
+			alone := (i == 0 || first[i-1] != k) && (i+1 == len(first) || first[i+1] != k)
+			if f.color {
+				if !emojiCluster(c) {
+					gf, gid = e.textGlyph(r, c, gid, adv, alone)
+				}
+			} else if alone && wantsEmojiPresentation(c) {
+				gf, gid, adv = e.emojiGlyph(r, c, gf, gid, adv)
 			}
 		}
-		g := Glyph{Font: gf, ID: gid, Advance: r.advances[i], Y: -off.ascenderOffset, Cluster: index[r.pos+first[i]], RTL: r.rtl}
+		g := Glyph{Font: gf, ID: gid, Advance: adv, Y: -off.ascenderOffset, Cluster: index[r.pos+first[i]], RTL: r.rtl}
 		if u := r.pos + first[i]; !r.rtl && int(u) < len(u16) && u16[u] == '\t' && (i == 0 || first[i-1] != first[i]) {
 			var tx, ty float32
 			var hit dwHitTestMetrics

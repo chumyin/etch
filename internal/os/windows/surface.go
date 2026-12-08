@@ -133,9 +133,10 @@ type surface struct {
 	tracking bool
 	buttons  int
 	// pressure is the last WM_POINTER message's (mouseDevice).
-	pressure  float64
-	clicks    driver.ClickCounter
-	cursor    driver.Cursor
+	pressure    float64
+	clicks      driver.ClickCounter
+	pressClicks [3]int // click count from PointerDown, echoed on matching PointerUp
+	cursor      driver.Cursor
 	high      uint16 // a high surrogate of WM_CHAR waiting for its pair
 	ime       bool
 	imePlaced bool
@@ -982,6 +983,12 @@ func (s *surface) pointer(kind driver.SurfaceEventKind, lp uintptr, button int, 
 		at, _, _ := procGetMessageTime.Call()
 		w, h := systemMetric(smCxDoubleClk, s.hwnd), systemMetric(smCyDoubleClk, s.hwnd)
 		clicks = s.clicks.Press(button, float64(x), float64(y), uint32(at), driver.DoubleClick{Time: time.Duration(ms) * time.Millisecond, DX: float64(w) / 2, DY: float64(h) / 2})
+		if button >= 0 && button < len(s.pressClicks) {
+			s.pressClicks[button] = clicks
+		}
+	} else if kind == driver.PointerUp && button >= 0 && button < len(s.pressClicks) {
+		clicks = s.pressClicks[button]
+		s.pressClicks[button] = 0
 	}
 	pointer, pressure := s.mouseDevice()
 	s.send(driver.SurfaceEvent{
@@ -1081,6 +1088,10 @@ func (s *surface) message(hwnd uintptr, m uint32, wp, lp uintptr) (uintptr, bool
 		return 0, true
 	case wmEraseBkgnd:
 		return 1, true
+	case wmDisplayChange, wmDpiChanged:
+		s.cachedRefresh = 0
+		s.cachedRefreshValid = false
+		return 0, false
 	case wmSize:
 		if s.w != nil && s.w.hwnd != 0 {
 			if dpi := dpiOf(s.w.hwnd); dpi > 0 && dpi != s.cachedDPI {

@@ -3,6 +3,7 @@ package proto
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/ekesti/etch/internal/os/driver"
@@ -61,13 +62,16 @@ func BenchmarkProtoSurfaceEventRoundTrip(b *testing.B) {
 
 func BenchmarkProtoUDSFrameSignaling(b *testing.B) {
 	// Keep Unix socket path short so sockaddr_un.sun_path (104B on Darwin) never overflows under $TMPDIR.
-	dir, err := os.MkdirTemp("/tmp", "edp-")
-	if err != nil {
-		b.Fatal(err)
+	listenAddr := "127.0.0.1:0"
+	if runtime.GOOS != "windows" {
+		dir, err := os.MkdirTemp("/tmp", "edp-")
+		if err != nil {
+			b.Fatal(err)
+		}
+		b.Cleanup(func() { _ = os.RemoveAll(dir) })
+		listenAddr = filepath.Join(dir, "s.sock")
 	}
-	b.Cleanup(func() { _ = os.RemoveAll(dir) })
-	sock := filepath.Join(dir, "s.sock")
-	ln, addr, err := Listen(sock)
+	ln, addr, err := Listen(listenAddr)
 	if err != nil {
 		b.Fatal(err)
 	}

@@ -48,8 +48,11 @@ func TestNotaryAuthMaterializationAndPrecedence(t *testing.T) {
 		t.Fatalf("missing --key in %v", args)
 	}
 	st, err := os.Stat(keyPath)
-	if err != nil || st.Mode().Perm() != 0o600 {
-		t.Fatalf("temp .p8 permissions = %v (err=%v), want 0600", st.Mode().Perm(), err)
+	if err != nil {
+		t.Fatalf("stat temp .p8: %v", err)
+	}
+	if runtime.GOOS != "windows" && st.Mode().Perm() != 0o600 {
+		t.Fatalf("temp .p8 permissions = %v, want 0600", st.Mode().Perm())
 	}
 	data, _ := os.ReadFile(keyPath)
 	if string(data) != pem {

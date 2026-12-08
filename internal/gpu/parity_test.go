@@ -26,6 +26,71 @@ func openOffscreenOptional(t *testing.T, pref string, w, h int, scale float32) (
 	return r, true
 }
 
+func parityHardwareBackends() []string {
+	switch runtime.GOOS {
+	case "darwin":
+		return []string{"metal", "vulkan"}
+	case "linux":
+		return []string{"vulkan"}
+	case "windows":
+		return []string{"d3d11"}
+	default:
+		return nil
+	}
+}
+
+type hwParityRenderer struct {
+	name string
+	r    gpu.Renderer
+}
+
+func openParityHardwareRenderers(t *testing.T, w, h int, scale float32) []hwParityRenderer {
+	t.Helper()
+	var out []hwParityRenderer
+	for _, pref := range parityHardwareBackends() {
+		r, err := OpenOffscreen(pref, w, h, scale)
+		if err != nil {
+			t.Logf("skipping %s backend: %v", pref, err)
+			continue
+		}
+		out = append(out, hwParityRenderer{name: pref, r: r})
+	}
+	if len(out) == 0 {
+		t.Skip("no hardware GPU backend available")
+	}
+	t.Cleanup(func() {
+		for _, hw := range out {
+			hw.r.Destroy()
+		}
+	})
+	return out
+}
+
+func renderParityWithStats(t *testing.T, label, name string, r gpu.Renderer, plan *scene.FramePlan, res gpu.Resources, vp image.Rectangle) ([]byte, gpu.FrameStats) {
+	t.Helper()
+	st, err := r.Render(plan, res)
+	if err != nil {
+		t.Fatalf("%s Render(%s) failed: %v", label, name, err)
+	}
+	rr, ok := r.(gpu.ReadbackRenderer)
+	if !ok {
+		t.Fatalf("%s %q does not implement ReadbackRenderer", label, name)
+	}
+	buf := make([]byte, vp.Dx()*vp.Dy()*4)
+	stride, w, h, ok := rr.Readback(buf)
+	if !ok || w != vp.Dx() || h != vp.Dy() || stride < w*4 {
+		t.Fatalf("%s Readback(%s) = (%d,%d,%d,%v)", label, name, stride, w, h, ok)
+	}
+	if stride == w*4 {
+		return buf, st
+	}
+	out := make([]byte, w*h*4)
+	for y := range h {
+		copy(out[y*w*4:(y+1)*w*4], buf[y*stride:y*stride+w*4])
+	}
+	return out, st
+}
+
 func buildParityScene() (*scene.Scene, gpu.Resources, image.Rectangle) {
 	vp := image.Rect(0, 0, 128, 128)
 	maskAt := atlas.NewPaged(atlas.Options{BPP: 1, InitialSize: 64, MaxPageSize: 128, MaxPages: 4})
@@ -943,13 +1008,17 @@ func TestEarlyZStackedOpaqueTranslucentParity(t *testing.T) {
 		t.Fatalf("expected PlanHasOpaqueEarlyZ active, flags=%v", plan.Flags)
 	}
 	swPix := renderParityOffscreen(t, "software", plan, gpu.Resources{}, vp)
-	mtlPix := renderParityOffscreen(t, "metal", plan, gpu.Resources{}, vp)
-	vkPix, hasVK := renderParityOffscreenOpt(t, "vulkan", plan, gpu.Resources{}, vp)
-
-	assertParityMaxDiff(t, "EarlyZ", "metal", "software", mtlPix, swPix, vp, 2)
-	if hasVK {
-		assertParityMaxDiff(t, "EarlyZ", "metal", "vulkan", mtlPix, vkPix, vp, 2)
-		assertParityMaxDiff(t, "EarlyZ", "vulkan", "software", vkPix, swPix, vp, 2)
+	hws := openParityHardwareRenderers(t, vp.Dx(), vp.Dy(), 1)
+	tested := make(map[string][]byte, len(hws))
+	for _, hw := range hws {
+		pix, _ := renderParityWithStats(t, "EarlyZ", hw.name, hw.r, plan, gpu.Resources{}, vp)
+		assertParityMaxDiff(t, "EarlyZ", hw.name, "software", pix, swPix, vp, 2)
+		tested[hw.name] = pix
+	}
+	if mtl, okM := tested["metal"]; okM {
+		if vk, okV := tested["vulkan"]; okV {
+			assertParityMaxDiff(t, "EarlyZ", "metal", "vulkan", mtl, vk, vp, 2)
+		}
 	}
 }
 
@@ -1010,39 +1079,21 @@ func TestBindlessMultiPageAndMultiImageParity(t *testing.T) {
 	res := gpu.Resources{MaskAtlas: maskAt, Images: imgs}
 
 	swPix := renderParityOffscreen(t, "software", plan, res, vp)
-
-	renderWithStats := func(pref string) ([]byte, gpu.FrameStats, bool) {
-		r, ok := openOffscreenOptional(t, pref, vp.Dx(), vp.Dy(), 1)
-		if !ok {
-			return nil, gpu.FrameStats{}, false
+	hws := openParityHardwareRenderers(t, vp.Dx(), vp.Dy(), 1)
+	tested := make(map[string][]byte, len(hws))
+	for _, hw := range hws {
+		pix, stats := renderParityWithStats(t, "Bindless", hw.name, hw.r, plan, res, vp)
+		// Bindless backends coalesce into <= 3 draws (1 bg + 1 bindless glyphs + 1 bindless images) instead of 9.
+		if (hw.name == "metal" || hw.name == "vulkan") && stats.Draws > 3 {
+			t.Fatalf("%s bindless coalescing failed: Draws=%d (want <= 3)", hw.name, stats.Draws)
 		}
-		defer r.Destroy()
-		stats, err := r.Render(plan, res)
-		if err != nil {
-			t.Fatalf("Render(%s): %v", pref, err)
-		}
-		pix := make([]byte, vp.Dx()*vp.Dy()*4)
-		rr := r.(gpu.ReadbackRenderer)
-		if _, _, _, ok := rr.Readback(pix); !ok {
-			t.Fatalf("Readback(%s) failed", pref)
-		}
-		return pix, stats, true
+		assertParityMaxDiff(t, "Bindless", hw.name, "software", pix, swPix, vp, 2)
+		tested[hw.name] = pix
 	}
-
-	mtlPix, mtlStats, _ := renderWithStats("metal")
-	vkPix, vkStats, hasVK := renderWithStats("vulkan")
-
-	// Expect <= 3 total draws (1 bg + 1 bindless glyphs + 1 bindless images) instead of 9.
-	if mtlStats.Draws > 3 {
-		t.Fatalf("Metal bindless coalescing failed: Draws=%d (want <= 3)", mtlStats.Draws)
-	}
-	assertParityMaxDiff(t, "Bindless", "metal", "software", mtlPix, swPix, vp, 2)
-	if hasVK {
-		if vkStats.Draws > 3 {
-			t.Fatalf("Vulkan bindless coalescing failed: Draws=%d (want <= 3)", vkStats.Draws)
+	if mtl, okM := tested["metal"]; okM {
+		if vk, okV := tested["vulkan"]; okV {
+			assertParityMaxDiff(t, "Bindless", "metal", "vulkan", mtl, vk, vp, 2)
 		}
-		assertParityMaxDiff(t, "Bindless", "metal", "vulkan", mtlPix, vkPix, vp, 2)
-		assertParityMaxDiff(t, "Bindless", "vulkan", "software", vkPix, swPix, vp, 2)
 	}
 }
 
@@ -1091,33 +1142,29 @@ func TestFragmented10kIndirectParityAndDrawCount(t *testing.T) {
 	}
 
 	res := gpu.Resources{MaskAtlas: maskAt}
-	openR := func(pref string) gpu.Renderer {
-		r, err := OpenOffscreen(pref, vp.Dx(), vp.Dy(), 1)
-		if err != nil {
-			t.Fatalf("OpenOffscreen(%s): %v", pref, err)
-		}
-		return r
+	swR, err := OpenOffscreen("software", vp.Dx(), vp.Dy(), 1)
+	if err != nil {
+		t.Fatalf("OpenOffscreen(software): %v", err)
 	}
-	swR := openR("software")
 	defer swR.Destroy()
-	mtlR := openR("metal")
-	defer mtlR.Destroy()
-	vkR, hasVKInd := openOffscreenOptional(t, "vulkan", vp.Dx(), vp.Dy(), 1)
-	if hasVKInd {
-		defer vkR.Destroy()
-	}
+	hws := openParityHardwareRenderers(t, vp.Dx(), vp.Dy(), 1)
 
-	renderPix := func(r gpu.Renderer, plan *scene.FramePlan) ([]byte, gpu.FrameStats) {
-		stats, err := r.Render(plan, res)
-		if err != nil {
-			t.Fatalf("Render failed: %v", err)
+	checkFrame := func(label string, plan *scene.FramePlan) {
+		swPix, _ := renderParityWithStats(t, label, "software", swR, plan, res, vp)
+		tested := make(map[string][]byte, len(hws))
+		for _, hw := range hws {
+			pix, stats := renderParityWithStats(t, label, hw.name, hw.r, plan, res, vp)
+			if (hw.name == "metal" || hw.name == "vulkan") && stats.Draws > 4 {
+				t.Fatalf("%s %s indirect draws=%d (want <= 4)", label, hw.name, stats.Draws)
+			}
+			assertParityMaxDiff(t, label, hw.name, "software", pix, swPix, vp, 2)
+			tested[hw.name] = pix
 		}
-		pix := make([]byte, vp.Dx()*vp.Dy()*4)
-		rr := r.(gpu.ReadbackRenderer)
-		if _, _, _, ok := rr.Readback(pix); !ok {
-			t.Fatalf("Readback failed")
+		if mtl, okM := tested["metal"]; okM {
+			if vk, okV := tested["vulkan"]; okV {
+				assertParityMaxDiff(t, label, "metal", "vulkan", mtl, vk, vp, 2)
+			}
 		}
-		return pix, stats
 	}
 
 	// Frame 1: initial scroll Y = 0.
@@ -1128,20 +1175,7 @@ func TestFragmented10kIndirectParityAndDrawCount(t *testing.T) {
 	if len(plan1.IndirectGroups) > 4 {
 		t.Fatalf("expected <= 4 indirect groups, got %d", len(plan1.IndirectGroups))
 	}
-	sw1, _ := renderPix(swR, plan1)
-	mtl1, mtlStats1 := renderPix(mtlR, plan1)
-	if mtlStats1.Draws > 4 {
-		t.Fatalf("Metal indirect draws=%d (want <= 4)", mtlStats1.Draws)
-	}
-	assertParityMaxDiff(t, "Indirect10k-f1", "metal", "software", mtl1, sw1, vp, 2)
-	if hasVKInd {
-		vk1, vkStats1 := renderPix(vkR, plan1)
-		if vkStats1.Draws > 4 {
-			t.Fatalf("Vulkan indirect draws=%d (want <= 4)", vkStats1.Draws)
-		}
-		assertParityMaxDiff(t, "Indirect10k-f1", "metal", "vulkan", mtl1, vk1, vp, 2)
-		assertParityMaxDiff(t, "Indirect10k-f1", "vulkan", "software", vk1, sw1, vp, 2)
-	}
+	checkFrame("Indirect10k-f1", plan1)
 
 	// Frame 2: scroll layer Y by -440 DIPs (IndirectDirty should stay false; compute cull picks newly visible chunks).
 	sc.Layers().Set(0, scene.LayerDesc{Transform: [6]float32{1, 0, 0, 1, 0, -440}, Opacity: 1, Flags: scene.LayerVisible})
@@ -1152,20 +1186,7 @@ func TestFragmented10kIndirectParityAndDrawCount(t *testing.T) {
 	if plan2.IndirectDirty {
 		t.Fatalf("expected IndirectDirty=false on pure layer scroll")
 	}
-	sw2, _ := renderPix(swR, plan2)
-	mtl2, mtlStats2 := renderPix(mtlR, plan2)
-	if mtlStats2.Draws > 4 {
-		t.Fatalf("Metal scroll indirect draws=%d (want <= 4)", mtlStats2.Draws)
-	}
-	assertParityMaxDiff(t, "Indirect10k-f2", "metal", "software", mtl2, sw2, vp, 2)
-	if hasVKInd {
-		vk2, vkStats2 := renderPix(vkR, plan2)
-		if vkStats2.Draws > 4 {
-			t.Fatalf("Vulkan scroll indirect draws=%d (want <= 4)", vkStats2.Draws)
-		}
-		assertParityMaxDiff(t, "Indirect10k-f2", "metal", "vulkan", mtl2, vk2, vp, 2)
-		assertParityMaxDiff(t, "Indirect10k-f2", "vulkan", "software", vk2, sw2, vp, 2)
-	}
+	checkFrame("Indirect10k-f2", plan2)
 }
 
 func TestTileCacheColdHitScrollInvalidatePurgeParity(t *testing.T) {
@@ -1213,46 +1234,38 @@ func TestTileCacheColdHitScrollInvalidatePurgeParity(t *testing.T) {
 	cid := sc.AllocChunk(l1, 1, prims)
 	res := gpu.Resources{MaskAtlas: maskAt}
 
-	openR := func(pref string) gpu.Renderer {
-		r, err := OpenOffscreen(pref, vp.Dx(), vp.Dy(), 1)
-		if err != nil {
-			t.Fatalf("OpenOffscreen(%s): %v", pref, err)
-		}
-		return r
+	swR, err := OpenOffscreen("software", vp.Dx(), vp.Dy(), 1)
+	if err != nil {
+		t.Fatalf("OpenOffscreen(software): %v", err)
 	}
-	swR := openR("software")
 	defer swR.Destroy()
-	mtlR := openR("metal")
-	defer mtlR.Destroy()
-	vkR, hasVKTile := openOffscreenOptional(t, "vulkan", vp.Dx(), vp.Dy(), 1)
-	if hasVKTile {
-		defer vkR.Destroy()
+	hws := openParityHardwareRenderers(t, vp.Dx(), vp.Dy(), 1)
+
+	renderCheck := func(label string, plan *scene.FramePlan) map[string]gpu.FrameStats {
+		swPix, _ := renderParityWithStats(t, label, "software", swR, plan, res, vp)
+		tested := make(map[string][]byte, len(hws))
+		statsByName := make(map[string]gpu.FrameStats, len(hws))
+		for _, hw := range hws {
+			pix, st := renderParityWithStats(t, label, hw.name, hw.r, plan, res, vp)
+			assertParityMaxDiff(t, label, hw.name, "software", pix, swPix, vp, 2)
+			tested[hw.name] = pix
+			statsByName[hw.name] = st
+		}
+		if mtl, okM := tested["metal"]; okM {
+			if vk, okV := tested["vulkan"]; okV {
+				assertParityMaxDiff(t, label, "metal", "vulkan", mtl, vk, vp, 2)
+			}
+		}
+		return statsByName
 	}
 
-	renderCheck := func(label string, plan *scene.FramePlan) (gpu.FrameStats, gpu.FrameStats) {
-		renderOne := func(r gpu.Renderer, name string) ([]byte, gpu.FrameStats) {
-			st, err := r.Render(plan, res)
-			if err != nil {
-				t.Fatalf("%s Render(%s) failed: %v", label, name, err)
+	assertTileDrawsMax := func(label string, stats map[string]gpu.FrameStats, maxDraws uint32) {
+		t.Helper()
+		for _, name := range []string{"metal", "vulkan"} {
+			if st, ok := stats[name]; ok && st.Draws > maxDraws {
+				t.Fatalf("%s: expected %s Draws<=%d, got %d", label, name, maxDraws, st.Draws)
 			}
-			pix := make([]byte, vp.Dx()*vp.Dy()*4)
-			rr := r.(gpu.ReadbackRenderer)
-			if _, _, _, ok := rr.Readback(pix); !ok {
-				t.Fatalf("%s Readback(%s) failed", label, name)
-			}
-			return pix, st
 		}
-		swPix, _ := renderOne(swR, "software")
-		mtlPix, mtlSt := renderOne(mtlR, "metal")
-		assertParityMaxDiff(t, label, "metal", "software", mtlPix, swPix, vp, 2)
-		var vkSt gpu.FrameStats
-		if hasVKTile {
-			vkPix, st := renderOne(vkR, "vulkan")
-			vkSt = st
-			assertParityMaxDiff(t, label, "metal", "vulkan", mtlPix, vkPix, vp, 2)
-			assertParityMaxDiff(t, label, "vulkan", "software", vkPix, swPix, vp, 2)
-		}
-		return mtlSt, vkSt
 	}
 
 	// 1. Cold frame: not tile-cached yet.
@@ -1271,10 +1284,7 @@ func TestTileCacheColdHitScrollInvalidatePurgeParity(t *testing.T) {
 
 	// 3. Steady warm hit: composites single cached tile + background (<= 2 draws).
 	p3 := sc.Compile(vp, 1, 0)
-	mtl3, vk3 := renderCheck("TileWarmHit", p3)
-	if mtl3.Draws > 2 || (hasVKTile && vk3.Draws > 2) {
-		t.Fatalf("expected warm tile hit Draws<=2, got metal=%d vulkan=%d", mtl3.Draws, vk3.Draws)
-	}
+	assertTileDrawsMax("TileWarmHit", renderCheck("TileWarmHit", p3), 2)
 
 	// 4. Integer scroll hit (clip stays fixed while layer translates +12,+16).
 	sc.Layers().Set(l1, scene.LayerDesc{
@@ -1287,10 +1297,7 @@ func TestTileCacheColdHitScrollInvalidatePurgeParity(t *testing.T) {
 	if p4.Flags&scene.PlanHasTileCache == 0 {
 		t.Fatalf("expected scroll frame still tile-cached")
 	}
-	mtl4, vk4 := renderCheck("TileScrollHit", p4)
-	if mtl4.Draws > 2 || (hasVKTile && vk4.Draws > 2) {
-		t.Fatalf("expected scroll tile hit Draws<=2, got metal=%d vulkan=%d", mtl4.Draws, vk4.Draws)
-	}
+	assertTileDrawsMax("TileScrollHit", renderCheck("TileScrollHit", p4), 2)
 
 	// 5. Content mutation invalidates tile cache immediately and renders updated pixels.
 	prims[0] = scene.InlineRectPrimitive(l1, 20, 20, 22, 22, [4]float32{4, 4, 4, 4}, 0, scene.PackRGBA8(255, 40, 40, 255))
@@ -1299,35 +1306,33 @@ func TestTileCacheColdHitScrollInvalidatePurgeParity(t *testing.T) {
 	if p5.Flags&scene.PlanHasTileCache != 0 {
 		t.Fatalf("expected content mutation to invalidate tile cache")
 	}
-	mtl5, vk5 := renderCheck("TileMutated", p5)
-	if mtl5.Draws < 2 || (hasVKTile && vk5.Draws < 4) {
-		t.Fatalf("expected invalidated fallback draws (mtl>=2, vk>=4), got metal=%d vulkan=%d", mtl5.Draws, vk5.Draws)
+	st5 := renderCheck("TileMutated", p5)
+	if mtl5, ok := st5["metal"]; ok && mtl5.Draws < 2 {
+		t.Fatalf("expected invalidated metal fallback draws >=2, got %d", mtl5.Draws)
+	}
+	if vk5, ok := st5["vulkan"]; ok && vk5.Draws < 4 {
+		t.Fatalf("expected invalidated vulkan fallback draws >=4, got %d", vk5.Draws)
 	}
 
 	// 6-7. Re-promote new content and verify warm hit.
 	p6 := sc.Compile(vp, 1, 0)
 	renderCheck("TileRewarm", p6)
 	p7 := sc.Compile(vp, 1, 0)
-	mtl7, vk7 := renderCheck("TileRewarmHit", p7)
-	if mtl7.Draws > 2 || (hasVKTile && vk7.Draws > 2) {
-		t.Fatalf("expected re-warmed hit Draws<=2, got metal=%d vulkan=%d", mtl7.Draws, vk7.Draws)
-	}
+	assertTileDrawsMax("TileRewarmHit", renderCheck("TileRewarmHit", p7), 2)
 
 	// 8-9. ResidencyHidden purges all GPU tiles; next frame repopulates cleanly and following frame hits again.
-	mtlR.SetResidency(driver.ResidencyHidden)
-	if hasVKTile {
-		vkR.SetResidency(driver.ResidencyHidden)
+	for _, hw := range hws {
+		hw.r.SetResidency(driver.ResidencyHidden)
 	}
 	p8 := sc.Compile(vp, 1, 0)
-	mtl8, vk8 := renderCheck("TileAfterPurge", p8)
-	if mtl8.Draws <= 2 || (hasVKTile && vk8.Draws <= 2) {
-		t.Fatalf("expected re-populate after purge (Draws>2), got metal=%d vulkan=%d", mtl8.Draws, vk8.Draws)
+	st8 := renderCheck("TileAfterPurge", p8)
+	for _, name := range []string{"metal", "vulkan"} {
+		if st, ok := st8[name]; ok && st.Draws <= 2 {
+			t.Fatalf("expected %s re-populate after purge (Draws>2), got %d", name, st.Draws)
+		}
 	}
 	p9 := sc.Compile(vp, 1, 0)
-	mtl9, vk9 := renderCheck("TileHitAfterPurge", p9)
-	if mtl9.Draws > 2 || (hasVKTile && vk9.Draws > 2) {
-		t.Fatalf("expected hit after re-populate (Draws<=2), got metal=%d vulkan=%d", mtl9.Draws, vk9.Draws)
-	}
+	assertTileDrawsMax("TileHitAfterPurge", renderCheck("TileHitAfterPurge", p9), 2)
 }
 
 func TestTileCacheBlurOverlayAndClipScrollParity(t *testing.T) {
@@ -1364,41 +1369,25 @@ func TestTileCacheBlurOverlayAndClipScrollParity(t *testing.T) {
 		scene.InlineRectPrimitive(lHud, 16, 6, 288, 38, [4]float32{10, 10, 10, 10}, 0, scene.PackRGBA8(22, 28, 46, 150)),
 	})
 
-	openR := func(pref string) gpu.Renderer {
-		r, err := OpenOffscreen(pref, vp.Dx(), vp.Dy(), 1)
-		if err != nil {
-			t.Fatalf("OpenOffscreen(%s): %v", pref, err)
-		}
-		return r
+	swR, err := OpenOffscreen("software", vp.Dx(), vp.Dy(), 1)
+	if err != nil {
+		t.Fatalf("OpenOffscreen(software): %v", err)
 	}
-	swR := openR("software")
 	defer swR.Destroy()
-	mtlR := openR("metal")
-	defer mtlR.Destroy()
-	vkR, hasVKBlur := openOffscreenOptional(t, "vulkan", vp.Dx(), vp.Dy(), 1)
-	if hasVKBlur {
-		defer vkR.Destroy()
-	}
+	hws := openParityHardwareRenderers(t, vp.Dx(), vp.Dy(), 1)
 
 	checkStep := func(label string, plan *scene.FramePlan) {
-		renderOne := func(r gpu.Renderer, name string) []byte {
-			if _, err := r.Render(plan, gpu.Resources{}); err != nil {
-				t.Fatalf("%s Render(%s) failed: %v", label, name, err)
-			}
-			pix := make([]byte, vp.Dx()*vp.Dy()*4)
-			rr := r.(gpu.ReadbackRenderer)
-			if _, _, _, ok := rr.Readback(pix); !ok {
-				t.Fatalf("%s Readback(%s) failed", label, name)
-			}
-			return pix
+		swPix, _ := renderParityWithStats(t, label, "software", swR, plan, gpu.Resources{}, vp)
+		tested := make(map[string][]byte, len(hws))
+		for _, hw := range hws {
+			pix, _ := renderParityWithStats(t, label, hw.name, hw.r, plan, gpu.Resources{}, vp)
+			assertParityMaxDiff(t, label, hw.name, "software", pix, swPix, vp, 2)
+			tested[hw.name] = pix
 		}
-		swPix := renderOne(swR, "software")
-		mtlPix := renderOne(mtlR, "metal")
-		assertParityMaxDiff(t, label, "metal", "software", mtlPix, swPix, vp, 2)
-		if hasVKBlur {
-			vkPix := renderOne(vkR, "vulkan")
-			assertParityMaxDiff(t, label, "metal", "vulkan", mtlPix, vkPix, vp, 2)
-			assertParityMaxDiff(t, label, "vulkan", "software", vkPix, swPix, vp, 2)
+		if mtl, okM := tested["metal"]; okM {
+			if vk, okV := tested["vulkan"]; okV {
+				assertParityMaxDiff(t, label, "metal", "vulkan", mtl, vk, vp, 2)
+			}
 		}
 	}
 
@@ -1532,55 +1521,34 @@ func TestCurveFillStrokeZoomRotateParity(t *testing.T) {
 		t.Fatalf("expected PlanHasCurves set, flags=%v", plan.Flags)
 	}
 
-	openR := func(pref string) gpu.Renderer {
-		r, err := OpenOffscreen(pref, pixVp.Dx(), pixVp.Dy(), 2)
-		if err != nil {
-			t.Fatalf("OpenOffscreen(%s): %v", pref, err)
-		}
-		return r
+	swR, err := OpenOffscreen("software", pixVp.Dx(), pixVp.Dy(), 2)
+	if err != nil {
+		t.Fatalf("OpenOffscreen(software): %v", err)
 	}
-	render := func(r gpu.Renderer, name string) []byte {
-		if _, err := r.Render(plan, gpu.Resources{}); err != nil {
-			t.Fatalf("Render(%s): %v", name, err)
-		}
-		pix := make([]byte, pixVp.Dx()*pixVp.Dy()*4)
-		if _, _, _, ok := r.(gpu.ReadbackRenderer).Readback(pix); !ok {
-			t.Fatalf("Readback(%s) failed", name)
-		}
-		return pix
-	}
-
-	swR := openR("software")
 	defer swR.Destroy()
-	mtlR := openR("metal")
-	defer mtlR.Destroy()
-	vkR, hasVKCurve1 := openOffscreenOptional(t, "vulkan", pixVp.Dx(), pixVp.Dy(), 2)
-	if hasVKCurve1 {
-		defer vkR.Destroy()
-	}
+	hws := openParityHardwareRenderers(t, pixVp.Dx(), pixVp.Dy(), 2)
 
-	swPix := render(swR, "software")
-	mtlPix := render(mtlR, "metal")
-	var vkPix []byte
-	if hasVKCurve1 {
-		vkPix = render(vkR, "vulkan")
-	}
-
-	// Assert non-blank rendering in leaf/wave/ring regions
-	var nonBg int
-	for i := 0; i < len(mtlPix); i += 4 {
-		if mtlPix[i] > 30 || mtlPix[i+1] > 40 || mtlPix[i+2] > 60 {
-			nonBg++
+	swPix, _ := renderParityWithStats(t, "CurveFillStrokeZoomRotate", "software", swR, plan, gpu.Resources{}, pixVp)
+	tested := make(map[string][]byte, len(hws))
+	for _, hw := range hws {
+		pix, _ := renderParityWithStats(t, "CurveFillStrokeZoomRotate", hw.name, hw.r, plan, gpu.Resources{}, pixVp)
+		// Assert non-blank rendering in leaf/wave/ring regions
+		var nonBg int
+		for i := 0; i < len(pix); i += 4 {
+			if pix[i] > 30 || pix[i+1] > 40 || pix[i+2] > 60 {
+				nonBg++
+			}
 		}
+		if nonBg < 1000 {
+			t.Fatalf("%s: expected rendered curve coverage, got nonBg=%d", hw.name, nonBg)
+		}
+		assertParityMaxDiff(t, "CurveFillStrokeZoomRotate", hw.name, "software", pix, swPix, pixVp, 4)
+		tested[hw.name] = pix
 	}
-	if nonBg < 1000 {
-		t.Fatalf("expected rendered curve coverage, got nonBg=%d", nonBg)
-	}
-
-	assertParityMaxDiff(t, "CurveFillStrokeZoomRotate", "metal", "software", mtlPix, swPix, pixVp, 4)
-	if hasVKCurve1 {
-		assertParityMaxDiff(t, "CurveFillStrokeZoomRotate", "metal", "vulkan", mtlPix, vkPix, pixVp, 4)
-		assertParityMaxDiff(t, "CurveFillStrokeZoomRotate", "vulkan", "software", vkPix, swPix, pixVp, 4)
+	if mtl, okM := tested["metal"]; okM {
+		if vk, okV := tested["vulkan"]; okV {
+			assertParityMaxDiff(t, "CurveFillStrokeZoomRotate", "metal", "vulkan", mtl, vk, pixVp, 4)
+		}
 	}
 }
 
@@ -1658,25 +1626,14 @@ func TestCurveFillNonMonotonicApexNoSpuriousBarParity(t *testing.T) {
 	pixVp := image.Rect(0, 0, vp.Dx()*scale, vp.Dy()*scale)
 	plan := sc.Compile(pixVp, float32(scale), 0)
 
-	renderBackend := func(pref string) ([]byte, bool) {
-		r, ok := openOffscreenOptional(t, pref, pixVp.Dx(), pixVp.Dy(), float32(scale))
-		if !ok {
-			return nil, false
-		}
-		defer r.Destroy()
-		if _, err := r.Render(plan, gpu.Resources{}); err != nil {
-			t.Fatalf("Render(%s): %v", pref, err)
-		}
-		pix := make([]byte, pixVp.Dx()*pixVp.Dy()*4)
-		if _, _, _, ok := r.(gpu.ReadbackRenderer).Readback(pix); !ok {
-			t.Fatalf("Readback(%s) failed", pref)
-		}
-		return pix, true
+	swR, err := OpenOffscreen("software", pixVp.Dx(), pixVp.Dy(), float32(scale))
+	if err != nil {
+		t.Fatalf("OpenOffscreen(software): %v", err)
 	}
+	defer swR.Destroy()
+	hws := openParityHardwareRenderers(t, pixVp.Dx(), pixVp.Dy(), float32(scale))
 
-	swPix, _ := renderBackend("software")
-	mtlPix, _ := renderBackend("metal")
-	vkPix, hasVKApex := renderBackend("vulkan")
+	swPix, _ := renderParityWithStats(t, "CurveFillNonMonotonicApexNoSpuriousBar", "software", swR, plan, gpu.Resources{}, pixVp)
 
 	pixelR := func(pix []byte, dipX, dipY int) byte {
 		px := dipX*scale + 1
@@ -1689,13 +1646,15 @@ func TestCurveFillNonMonotonicApexNoSpuriousBarParity(t *testing.T) {
 		pix  []byte
 	}{
 		{"software", swPix},
-		{"metal", mtlPix},
 	}
-	if hasVKApex {
+	tested := make(map[string][]byte, len(hws))
+	for _, hw := range hws {
+		pix, _ := renderParityWithStats(t, "CurveFillNonMonotonicApexNoSpuriousBar", hw.name, hw.r, plan, gpu.Resources{}, pixVp)
 		apexChecks = append(apexChecks, struct {
 			name string
 			pix  []byte
-		}{"vulkan", vkPix})
+		}{hw.name, pix})
+		tested[hw.name] = pix
 	}
 	for _, b := range apexChecks {
 		// Horizontal arch interior crest between outer apex (y=30) and inner apex (y=40),
@@ -1735,10 +1694,13 @@ func TestCurveFillNonMonotonicApexNoSpuriousBarParity(t *testing.T) {
 		}
 	}
 
-	assertParityMaxDiff(t, "CurveFillNonMonotonicApexNoSpuriousBar", "metal", "software", mtlPix, swPix, pixVp, 4)
-	if hasVKApex {
-		assertParityMaxDiff(t, "CurveFillNonMonotonicApexNoSpuriousBar", "metal", "vulkan", mtlPix, vkPix, pixVp, 4)
-		assertParityMaxDiff(t, "CurveFillNonMonotonicApexNoSpuriousBar", "vulkan", "software", vkPix, swPix, pixVp, 4)
+	for _, hw := range hws {
+		assertParityMaxDiff(t, "CurveFillNonMonotonicApexNoSpuriousBar", hw.name, "software", tested[hw.name], swPix, pixVp, 4)
+	}
+	if mtl, okM := tested["metal"]; okM {
+		if vk, okV := tested["vulkan"]; okV {
+			assertParityMaxDiff(t, "CurveFillNonMonotonicApexNoSpuriousBar", "metal", "vulkan", mtl, vk, pixVp, 4)
+		}
 	}
 }
 
@@ -1806,25 +1768,14 @@ func TestCurveStrokeLongLineToSegmentsNoGapsParity(t *testing.T) {
 	pixVp := image.Rect(0, 0, vp.Dx()*scale, vp.Dy()*scale)
 	plan := sc.Compile(pixVp, float32(scale), 0)
 
-	renderBackend := func(pref string) ([]byte, bool) {
-		r, ok := openOffscreenOptional(t, pref, pixVp.Dx(), pixVp.Dy(), float32(scale))
-		if !ok {
-			return nil, false
-		}
-		defer r.Destroy()
-		if _, err := r.Render(plan, gpu.Resources{}); err != nil {
-			t.Fatalf("Render(%s): %v", pref, err)
-		}
-		pix := make([]byte, pixVp.Dx()*pixVp.Dy()*4)
-		if _, _, _, ok := r.(gpu.ReadbackRenderer).Readback(pix); !ok {
-			t.Fatalf("Readback(%s) failed", pref)
-		}
-		return pix, true
+	swR, err := OpenOffscreen("software", pixVp.Dx(), pixVp.Dy(), float32(scale))
+	if err != nil {
+		t.Fatalf("OpenOffscreen(software): %v", err)
 	}
+	defer swR.Destroy()
+	hws := openParityHardwareRenderers(t, pixVp.Dx(), pixVp.Dy(), float32(scale))
 
-	swPix, _ := renderBackend("software")
-	mtlPix, _ := renderBackend("metal")
-	vkPix, hasVKStroke := renderBackend("vulkan")
+	swPix, _ := renderParityWithStats(t, "CurveStrokeLongLineTo", "software", swR, plan, gpu.Resources{}, pixVp)
 
 	maxColR := func(pix []byte, x, y0, y1 int) byte {
 		var best byte
@@ -1841,13 +1792,15 @@ func TestCurveStrokeLongLineToSegmentsNoGapsParity(t *testing.T) {
 		pix  []byte
 	}{
 		{"software", swPix},
-		{"metal", mtlPix},
 	}
-	if hasVKStroke {
+	tested := make(map[string][]byte, len(hws))
+	for _, hw := range hws {
+		pix, _ := renderParityWithStats(t, "CurveStrokeLongLineTo", hw.name, hw.r, plan, gpu.Resources{}, pixVp)
 		strokeChecks = append(strokeChecks, struct {
 			name string
 			pix  []byte
-		}{"vulkan", vkPix})
+		}{hw.name, pix})
+		tested[hw.name] = pix
 	}
 	for _, b := range strokeChecks {
 		// Every X column across the long top and bottom horizontal stretches must hit the stroke.
@@ -1861,10 +1814,13 @@ func TestCurveStrokeLongLineToSegmentsNoGapsParity(t *testing.T) {
 		}
 	}
 
-	assertParityMaxDiff(t, "CurveStrokeLongLineTo", "metal", "software", mtlPix, swPix, pixVp, 4)
-	if hasVKStroke {
-		assertParityMaxDiff(t, "CurveStrokeLongLineTo", "metal", "vulkan", mtlPix, vkPix, pixVp, 4)
-		assertParityMaxDiff(t, "CurveStrokeLongLineTo", "vulkan", "software", vkPix, swPix, pixVp, 4)
+	for _, hw := range hws {
+		assertParityMaxDiff(t, "CurveStrokeLongLineTo", hw.name, "software", tested[hw.name], swPix, pixVp, 4)
+	}
+	if mtl, okM := tested["metal"]; okM {
+		if vk, okV := tested["vulkan"]; okV {
+			assertParityMaxDiff(t, "CurveStrokeLongLineTo", "metal", "vulkan", mtl, vk, pixVp, 4)
+		}
 	}
 }
 

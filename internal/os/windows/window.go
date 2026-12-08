@@ -238,10 +238,22 @@ func initialWindowBounds(o *driver.WindowOptions, s dipSpace) rect {
 // to show without a redirection bitmap; make it only when they need it.
 func (w *window) needsNoRedirect(compose func() *composition) bool {
 	o := w.opts
-	if o.Flyout != nil || o.Transparent {
+	if o.Flyout != nil {
 		return compose() != nil
 	}
-	return o.Vibrancy != "" && systemBackdrops() && compose() != nil
+	if o.Transparent {
+		if o.Surface {
+			return compose() != nil
+		}
+		return true
+	}
+	if o.Vibrancy != "" && systemBackdrops() {
+		if w.hiddenTitleBar {
+			return compose() != nil
+		}
+		return true
+	}
+	return false
 }
 
 func (w *window) styles() (style, ex uint32) {
@@ -454,6 +466,17 @@ func (w *window) message(m uint32, wp, lp uintptr) (uintptr, bool) {
 	}
 	if r, ok := w.menuBarMessage(m, wp, lp); ok {
 		return r, true
+	}
+	// Transparent frameless web windows without native shadows or materials
+	// suppress non-client frame painting so DefWindowProc never paints an
+	// opaque border over the transparent WebView.
+	if w.opts.Transparent && w.frameless && !w.shadow && !w.opts.Surface && w.vibrancy == "" {
+		switch m {
+		case wmNCPaint:
+			return 0, true
+		case wmNCActivate:
+			return 1, true
+		}
 	}
 	switch m {
 	case wmClose:

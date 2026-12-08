@@ -568,9 +568,16 @@ func main() {
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
 	runDone := make(chan error, 1)
-	go func() { runDone <- sup.Run(ctx) }()
+	go func() {
+		runDone <- sup.Run(ctx)
+		close(runDone)
+	}()
+	defer func() {
+		cancel()
+		for range runDone {
+		}
+	}()
 
 	select {
 	case <-swapCh:

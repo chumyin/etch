@@ -3,8 +3,6 @@ package client
 import (
 	"encoding/json"
 	"image"
-	"os"
-	"path/filepath"
 	"testing"
 
 	"github.com/ekesti/etch/gfx/atlas"
@@ -139,16 +137,7 @@ func BenchmarkClientRenderDirty10PrimsSHM(b *testing.B) {
 }
 
 func BenchmarkClientSurfaceEventRoundTrip(b *testing.B) {
-	dir, err := os.MkdirTemp("/tmp", "edcb-")
-	if err != nil {
-		b.Fatal(err)
-	}
-	b.Cleanup(func() { _ = os.RemoveAll(dir) })
-
-	ln, addr, err := proto.Listen(filepath.Join(dir, "s.sock"))
-	if err != nil {
-		b.Fatal(err)
-	}
+	ln, addr, _ := testListenIPC(b)
 	defer ln.Close()
 
 	doneCh := make(chan struct{})

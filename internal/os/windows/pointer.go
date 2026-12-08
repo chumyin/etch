@@ -279,6 +279,7 @@ func pointerCanceled(wp uintptr) bool { return hiword(wp)&pointerMessageFlagCanc
 // (platform.PointerCancel).
 func (s *surface) cancelPress() {
 	s.buttons = 0
+	s.pressClicks = [3]int{}
 	s.send(driver.SurfaceEvent{Kind: driver.PointerCancel, Mods: s.currentMods()})
 }
 

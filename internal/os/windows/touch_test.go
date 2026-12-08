@@ -140,7 +140,7 @@ func TestFingerMessages(t *testing.T) {
 			name:  "taken by another window",
 			msgs:  []msg{down(7, primary, 100, 200, 0), lost(7), up(7, 0, 100, 200, 50)},
 			taken: []bool{true, true, false},
-			want:  []driver.SurfaceEventKind{touchDown, leave},
+			want:  []driver.SurfaceEventKind{touchDown, touchCancel, leave},
 		},
 		{
 			// DefWindowProc's mouse presses there, and the content's

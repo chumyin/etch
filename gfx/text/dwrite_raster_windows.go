@@ -267,6 +267,87 @@ func emojiCluster(u16 []uint16) bool {
 	return r >= 0x1F1E6 && r <= 0x1F1FF || width.LookupRune(r).Kind() == width.EastAsianWide
 }
 
+// wantsEmojiPresentation reports whether a cluster drawn by a monochrome
+// fallback font (such as Segoe UI Symbol or a CJK font on zh-CN Windows)
+// should be promoted to Segoe UI Emoji per UTS #51 Emoji_Presentation=Yes
+// or an explicit U+FE0F variation selector, while never promoting CJK
+// ideographs/kana/hangul or text-presentation symbols.
+func wantsEmojiPresentation(u16 []uint16) bool {
+	if len(u16) == 0 {
+		return false
+	}
+	hasVS16 := false
+	for _, c := range u16 {
+		switch c {
+		case 0xFE0E:
+			return false
+		case 0xFE0F:
+			hasVS16 = true
+		}
+	}
+	r := rune(u16[0])
+	if utf16.IsSurrogate(r) && len(u16) > 1 {
+		r = utf16.DecodeRune(r, rune(u16[1]))
+	}
+	if hasVS16 {
+		return true
+	}
+	if r < 0x231A {
+		return false
+	}
+	if r >= 0x1F000 && r <= 0x1FAFF {
+		return r >= 0x1F1E6 && r <= 0x1F1FF || width.LookupRune(r).Kind() == width.EastAsianWide
+	}
+	// UTS #51 BMP Emoji_Presentation=Yes codepoints (never matches CJK U+3000..U+FFFF).
+	switch {
+	case r == 0x231A || r == 0x231B || (r >= 0x23E9 && r <= 0x23EC) || r == 0x23F0 || r == 0x23F3:
+		return true
+	case r == 0x25FD || r == 0x25FE:
+		return true
+	case r == 0x2614 || r == 0x2615 || (r >= 0x2648 && r <= 0x2653) || r == 0x267F || r == 0x2693 ||
+		r == 0x26A1 || r == 0x26AA || r == 0x26AB || r == 0x26BD || r == 0x26BE || r == 0x26C4 || r == 0x26C5 ||
+		r == 0x26CE || r == 0x26D4 || r == 0x26EA || r == 0x26F2 || r == 0x26F3 || r == 0x26F5 || r == 0x26FA || r == 0x26FD:
+		return true
+	case r == 0x2705 || r == 0x270A || r == 0x270B || r == 0x2728 || r == 0x274C || r == 0x274E ||
+		(r >= 0x2753 && r <= 0x2755) || r == 0x2757 || (r >= 0x2795 && r <= 0x2797) || r == 0x27B0 || r == 0x27BF:
+		return true
+	case r == 0x2B1B || r == 0x2B1C || r == 0x2B50 || r == 0x2B55:
+		return true
+	}
+	return false
+}
+
+// emojiGlyph promotes a monochrome fallback glyph of an Emoji_Presentation=Yes
+// cluster (for example U+2B50 when DirectWrite falls back to Segoe UI Symbol
+// or a CJK font) to Segoe UI Emoji's color glyph.
+func (e *dwrite) emojiGlyph(r dwRun, c []uint16, fallbackFont *Font, id uint32, adv float32) (*Font, uint32, float32) {
+	if !e.hasSystem("Segoe UI Emoji") {
+		return fallbackFont, id, adv
+	}
+	ch := uint32(c[0])
+	if utf16.IsSurrogate(rune(ch)) && len(c) > 1 {
+		ch = uint32(utf16.DecodeRune(rune(ch), rune(c[1])))
+	}
+	ef := e.font(Style{Family: "Segoe UI Emoji", Size: r.size})
+	if ef == nil || !ef.color {
+		return fallbackFont, id, adv
+	}
+	var eid uint16
+	call(ef.native, faceGetGlyphIndices, uintptr(unsafe.Pointer(&ch)), 1, uintptr(unsafe.Pointer(&eid)))
+	if eid == 0 {
+		return fallbackFont, id, adv
+	}
+	var gm dwGlyphMetrics
+	var fm dwFontMetrics
+	call(ef.native, faceGetMetrics, uintptr(unsafe.Pointer(&fm)))
+	if !failed(call(ef.native, faceGetDesignGlyphMetrics, uintptr(unsafe.Pointer(&eid)), 1, uintptr(unsafe.Pointer(&gm)), 0)) {
+		if w := float32(gm.advanceWidth) * r.size / float32(max(fm.designUnitsPerEm, 1)); w > adv {
+			adv = w
+		}
+	}
+	return ef, uint32(eid), adv
+}
+
 // textGlyph returns the font and glyph that draw glyph id of a run of a
 // color font, of a cluster c presented as text (emojiCluster), alone when
 // it is the cluster's only glyph: Segoe UI Symbol's glyph of the cluster's

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -17,23 +18,21 @@ import (
 
 func initLiveTestModule(t *testing.T, appDir, repoRoot string) {
 	t.Helper()
-	goMod := fmt.Sprintf(`module liveapp
-
-go 1.27.3
-
-require (
-	github.com/ekesti/etch v0.0.0
-	github.com/ebitengine/purego v0.11.1
-	github.com/ekesti/c0 v0.0.0-20261204153020-a69716da5f2c
-	github.com/go-text/typesetting v0.3.5
-	golang.org/x/image v0.46.0
-	golang.org/x/sys v0.48.0
-	golang.org/x/text v0.43.0
-)
-
-replace github.com/ekesti/etch => %s
-`, repoRoot)
-	if err := os.WriteFile(filepath.Join(appDir, "go.mod"), []byte(goMod), 0o644); err != nil {
+	rootMod, err := os.ReadFile(filepath.Join(repoRoot, "go.mod"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var b strings.Builder
+	b.WriteString("module liveapp\n\n")
+	for _, line := range strings.Split(string(rootMod), "\n") {
+		if strings.HasPrefix(strings.TrimSpace(line), "module ") {
+			continue
+		}
+		b.WriteString(line)
+		b.WriteByte('\n')
+	}
+	fmt.Fprintf(&b, "\nrequire github.com/ekesti/etch v0.0.0\n\nreplace github.com/ekesti/etch => %s\n", filepath.ToSlash(repoRoot))
+	if err := os.WriteFile(filepath.Join(appDir, "go.mod"), []byte(b.String()), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	// Copy go.sum so offline/nix builds resolve identically.
@@ -131,7 +130,11 @@ func main() {
 
 	buf := &safeBuffer{}
 	ctlAddr := fmt.Sprintf("/tmp/etch-live-ctl-%d.sock", os.Getpid())
-	t.Cleanup(func() { _ = os.Remove(ctlAddr) })
+	if runtime.GOOS == "windows" {
+		ctlAddr = defaultControlAddr("")
+	} else {
+		t.Cleanup(func() { _ = os.Remove(ctlAddr) })
+	}
 	sup, err := newDevSupervisor(supervisorConfig{
 		WorkDir:      appDir,
 		Pkg:          ".",
@@ -332,7 +335,11 @@ func main() {
 
 	buf := &safeBuffer{}
 	ctlAddr := fmt.Sprintf("/tmp/etch-live-t0-%d.sock", os.Getpid())
-	t.Cleanup(func() { _ = os.Remove(ctlAddr) })
+	if runtime.GOOS == "windows" {
+		ctlAddr = defaultControlAddr("")
+	} else {
+		t.Cleanup(func() { _ = os.Remove(ctlAddr) })
+	}
 
 	sup, err := newDevSupervisor(supervisorConfig{
 		WorkDir:          appDir,
