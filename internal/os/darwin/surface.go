@@ -176,6 +176,9 @@ type surface struct {
 	placed       []driver.ViewPlacement
 	placedHeight float64
 	placedInit   bool
+
+	idleTimer   id
+	idleTimerFn func()
 }
 
 func (w *window) createSurface(content NSRect) {
@@ -234,6 +237,7 @@ func (b *Backend) watchCommandKeyUps() {
 }
 
 func (s *surface) destroy() {
+	s.CancelIdleTimer()
 	s.CancelDataDrag()
 	if s.link != 0 {
 		send(s.link, "invalidate")
@@ -945,6 +949,11 @@ func registerSurfaceClass() {
 			// A closed window's view lives until its timer fires.
 			if s := b().surfaceOf(self); s != nil {
 				s.handleTimerTick()
+			}
+		}),
+		method("etchIdleTimer:", func(self id, _ objc.SEL, timer id) {
+			if s := b().surfaceOf(self); s != nil {
+				s.handleIdleTimerTick(timer)
 			}
 		}),
 		method("setFrameSize:", func(self id, cmd objc.SEL, size NSSize) {

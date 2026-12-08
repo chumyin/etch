@@ -184,6 +184,7 @@ type Surface struct {
 	postDrawableFn  func()
 	wakeDrawableFn  func()
 	evalResidencyFn func()
+	hostIdleTimerFn func()
 	evalTimersFn    func()
 
 	timerMu      sync.Mutex
@@ -346,6 +347,7 @@ func NewSurface(opts SurfaceOptions) *Surface {
 	s.postDrawableFn = s.callFrameNow
 	s.wakeDrawableFn = s.wakeDrawableReady
 	s.evalResidencyFn = func() { s.EvalResidency() }
+	s.hostIdleTimerFn = s.onHostIdleTimer
 	s.evalTimersFn = func() { s.EvalTimers() }
 	return s
 }
@@ -960,6 +962,9 @@ func (s *Surface) Detach() {
 	s.ambientSleeping.Store(false)
 	s.timers.stopLocked()
 	s.timerMu.Unlock()
+	if ith, ok := s.host().(platform.IdleTimerHost); ok {
+		ith.CancelIdleTimer()
+	}
 	s.demoteOverlays(false)
 	s.syncHostFrameRate(0)
 

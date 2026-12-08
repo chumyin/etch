@@ -92,10 +92,11 @@ type Renderer struct {
 	transientSharpIdx int
 
 	// Triple-buffered in-flight synchronization + off-main-thread drawable prefetch.
-	inflightCmds [maxInFlight]id
-	fetcher      drawableFetcher
-	motionActive bool
-	frameIdx     uint64
+	inflightCmds  [maxInFlight]id
+	fetcher       drawableFetcher
+	motionActive  bool
+	lastPresentNS int64
+	frameIdx      uint64
 	frameSeq     atomic.Uint64
 	residency    driver.ResidencyTier
 
@@ -466,7 +467,9 @@ func (r *Renderer) SetResidency(tier driver.ResidencyTier) {
 	}
 	var blurPurgeBytes uint64
 	switch tier {
-	case driver.ResidencyTier1A, driver.ResidencyTier1B:
+	case driver.ResidencyTier1A:
+		blurPurgeBytes = r.markBlurMipsVolatile() + r.markPassRTsVolatile()
+	case driver.ResidencyTier1B:
 		blurPurgeBytes = r.markBlurMipsVolatile() + r.markPassRTsVolatile()
 		r.clearPassDescriptorTextures()
 		if !r.isOffscreen {
@@ -1031,7 +1034,10 @@ func (r *Renderer) Present() error {
 			msg0(cmd, selCommit)
 		}
 		r.inflightCmds[r.curSlot] = cmd
-		if !sync && r.metalLayer != 0 && r.motionActive {
+		nowNS := time.Now().UnixNano()
+		activeBurst := r.motionActive || (r.lastPresentNS != 0 && nowNS-r.lastPresentNS <= int64(250*time.Millisecond))
+		r.lastPresentNS = nowNS
+		if !sync && r.metalLayer != 0 && activeBurst {
 			r.fetcher.start(r.metalLayer)
 		}
 	}

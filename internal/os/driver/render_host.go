@@ -1,10 +1,12 @@
 package driver
 
 import (
+	"image"
+	"time"
+
 	"github.com/ekesti/etch/gfx/gpu"
 	"github.com/ekesti/etch/sys/input"
 	"github.com/ekesti/etch/sys/transfer"
-	"image"
 )
 
 type (
@@ -78,6 +80,13 @@ type RenderHost interface {
 // software presentation (e.g. GTK/Cairo and headless fake surfaces).
 type DamageHost interface {
 	PresentDamage(pix []byte, stride, width, height int, damage []image.Rectangle)
+}
+
+// IdleTimerHost is an optional RenderHost extension backed by the platform
+// run loop so idle residency transitions do not arm background Go runtime timers.
+type IdleTimerHost interface {
+	ScheduleIdleTimer(delay time.Duration, fn func())
+	CancelIdleTimer()
 }
 
 // PresentNotifier is an optional RenderHost extension notified around a

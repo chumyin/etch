@@ -488,7 +488,7 @@ func (s *Surface) applyResidency(tier driver.ResidencyTier, syncRuntime bool) {
 	if syncRuntime && s.rt != nil {
 		s.rt.SyncResidency()
 	}
-	if tier >= gpu.ResidencyHidden {
+	if tier >= gpu.ResidencyTier1B {
 		if cb := s.cb.OnResidency; cb != nil && !s.detached.Load() {
 			if !s.inRenderFrame.Load() && s.uiMu.TryLock() {
 				cb(s, tier)
@@ -543,31 +543,39 @@ func (s *Surface) scheduleResidencyTimer(nextCheck time.Duration) {
 	if s.noResTimer || s.timerStopped.Load() || s.detached.Load() {
 		return
 	}
+	ith, useHostTimer := s.host().(driver.IdleTimerHost)
 	s.timerMu.Lock()
-	defer s.timerMu.Unlock()
 	if s.timerStopped.Load() || s.detached.Load() {
+		s.timerMu.Unlock()
 		return
 	}
 	if nextCheck <= 0 {
-		if s.timerActive && s.resTimer != nil {
-			if !s.resTimer.Stop() {
+		if s.timerActive {
+			if s.resTimer != nil && !s.resTimer.Stop() {
 				s.timerGen++
 				s.resTimer = nil
 			}
 			s.timerActive = false
+			s.timerMu.Unlock()
+			if useHostTimer {
+				ith.CancelIdleTimer()
+			}
+			return
 		}
+		s.timerMu.Unlock()
 		return
 	}
 	deadline := s.nowFn() + nextCheck
-	if s.timerActive && s.resTimer != nil {
+	if s.timerActive && (s.resTimer != nil || useHostTimer) {
 		delta := deadline - s.resDeadline
 		if delta < 0 {
 			delta = -delta
 		}
 		if delta < residencyTimerSlack {
+			s.timerMu.Unlock()
 			return
 		}
-		if !s.resTimer.Stop() {
+		if s.resTimer != nil && !s.resTimer.Stop() {
 			// Previous timer already fired and its callback may still be waiting on timerMu.
 			// Supersede it with a fresh generation so the stale callback is ignored.
 			s.timerGen++
@@ -576,12 +584,34 @@ func (s *Surface) scheduleResidencyTimer(nextCheck time.Duration) {
 	}
 	s.resDeadline = deadline
 	s.timerActive = true
+	if useHostTimer {
+		if s.resTimer != nil {
+			if !s.resTimer.Stop() {
+				s.timerGen++
+			}
+			s.resTimer = nil
+		}
+		s.timerMu.Unlock()
+		ith.ScheduleIdleTimer(nextCheck, s.hostIdleTimerFn)
+		return
+	}
 	if s.resTimer == nil {
 		gen := s.timerGen
 		s.resTimer = time.AfterFunc(nextCheck, func() { s.onResidencyTimer(gen) })
 	} else {
 		s.resTimer.Reset(nextCheck)
 	}
+	s.timerMu.Unlock()
+}
+
+func (s *Surface) onHostIdleTimer() {
+	if s.timerStopped.Load() || s.detached.Load() {
+		return
+	}
+	s.timerMu.Lock()
+	s.timerActive = false
+	s.timerMu.Unlock()
+	s.EvalResidency()
 }
 
 // EvalResidency evaluates scheduled idle/hidden residency transitions using s.nowFn().

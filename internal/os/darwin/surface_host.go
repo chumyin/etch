@@ -15,6 +15,7 @@ var (
 	_ driver.RenderHost        = (*surface)(nil)
 	_ driver.CompositorHost    = (*surface)(nil)
 	_ driver.OverlayHost       = (*surface)(nil)
+	_ driver.IdleTimerHost     = (*surface)(nil)
 	_ driver.Surface           = (*surface)(nil)
 	_ driver.DefinitionSurface = (*surface)(nil)
 )
@@ -564,6 +565,59 @@ func (s *surface) handleTimerTick() {
 	// Uncapped, the content may leave the frame to draw
 	// once the renderer can (frameSoon).
 	s.frameNow(driver.PacingUncapped)
+}
+
+// CancelIdleTimer invalidates any pending run-loop idle residency timer.
+func (s *surface) CancelIdleTimer() {
+	if old := s.idleTimer; old != 0 {
+		s.idleTimer = 0
+		s.idleTimerFn = nil
+		withPool(func() {
+			send(old, "invalidate")
+			release(old)
+		})
+	} else {
+		s.idleTimerFn = nil
+	}
+}
+
+// ScheduleIdleTimer schedules fn once on the main CFRunLoop without arming a Go runtime timer.
+func (s *surface) ScheduleIdleTimer(delay time.Duration, fn func()) {
+	if s.w == nil || s.w.closed || s.view == 0 || fn == nil {
+		s.CancelIdleTimer()
+		return
+	}
+	s.CancelIdleTimer()
+	if delay <= 0 {
+		delay = time.Millisecond
+	}
+	s.idleTimerFn = fn
+	if msgTimer != nil {
+		withPool(func() {
+			t := retain(msgTimer(class("NSTimer"), sel("timerWithTimeInterval:target:selector:userInfo:repeats:"), delay.Seconds(), s.view, sel("etchIdleTimer:"), 0, false))
+			tol := delay.Seconds() * 0.1
+			if tol > 0.01 && respondsTo(t, "setTolerance:") {
+				msgSetFloat(t, sel("setTolerance:"), tol)
+			}
+			s.idleTimer = t
+			send(send(class("NSRunLoop"), "mainRunLoop"), "addTimer:forMode:", uintptr(t), kCFRunLoopCommonModes)
+		})
+	}
+}
+
+func (s *surface) handleIdleTimerTick(timer id) {
+	if s.idleTimer == 0 || (timer != 0 && timer != s.idleTimer) {
+		return
+	}
+	fn := s.idleTimerFn
+	if s.idleTimer != 0 {
+		release(s.idleTimer)
+		s.idleTimer = 0
+	}
+	s.idleTimerFn = nil
+	if fn != nil {
+		fn()
+	}
 }
 
 func (s *surface) handleResize() {
