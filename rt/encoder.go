@@ -1,0 +1,446 @@
+package rt
+
+import (
+	"github.com/ekesti/etch/gfx/geom"
+	"github.com/ekesti/etch/gfx/scene"
+	"github.com/ekesti/etch/internal/os/driver"
+	"github.com/ekesti/etch/rt/hit"
+	"github.com/ekesti/etch/sys/input"
+)
+
+type encoderSpanFrame struct {
+	spanIdx   int32
+	prevSpan  uint32
+	hasBounds bool
+	bounds    geom.RectF
+}
+
+// Encoder populates a reusable FrameSnapshot with GPUScene primitives, transforms,
+// clips, hit regions, pointer-free ChannelBinds, accessibility nodes, and viewports
+// using zero heap allocations once slice capacities warm up.
+type Encoder struct {
+	snap         *FrameSnapshot
+	curTransform uint16
+	curClip      int32
+	curSpan      uint32
+	xfStack      []uint16
+	clipStack    []int32
+	spanStack    []encoderSpanFrame
+}
+
+// NewEncoder allocates a reusable Encoder for L2 frame building.
+func NewEncoder() *Encoder {
+	return &Encoder{
+		xfStack:   make([]uint16, 0, 16),
+		clipStack: make([]int32, 0, 16),
+		spanStack: make([]encoderSpanFrame, 0, 16),
+	}
+}
+
+// Begin resets snap and prepares the root identity transform, empty clip stack,
+// and root span for a fresh frame build.
+func (e *Encoder) Begin(snap *FrameSnapshot, snapGen uint64, w, h, scale float32, clearColor [4]float32, opaque bool) {
+	if snap == nil {
+		return
+	}
+	if scale <= 0 {
+		scale = 1
+	}
+	snap.Reset()
+	snap.SnapGen = snapGen
+	snap.Opaque = opaque
+	sc := &snap.Scene
+	sc.SnapGen = snapGen
+	sc.LayoutWidth = w
+	sc.LayoutHeight = h
+	sc.Scale = scale
+	sc.ClearColor = clearColor
+
+	// Index 0 in Params is always the reserved sentinel slot.
+	sc.Params = append(sc.Params, scene.ParamEntry{})
+	// Index 0 in Transforms is always the root identity transform.
+	sc.Transforms = append(sc.Transforms, scene.TransformGPUFrom2D(scene.Transform2D{1, 0, 0, 1, 0, 0}, scale, false))
+	// Index 0 in Spans is the root full-viewport span.
+	sc.Spans = append(sc.Spans, scene.SpanDesc{
+		FirstItem:  0,
+		ItemCount:  0,
+		LayerOpIdx: -1,
+		Bounds:     geom.RectF{W: float64(w), H: float64(h)},
+	})
+
+	e.snap = snap
+	e.curTransform = 0
+	e.curClip = scene.ClipNone
+	e.curSpan = 0
+	e.xfStack = e.xfStack[:0]
+	e.clipStack = e.clipStack[:0]
+	e.spanStack = e.spanStack[:0]
+}
+
+// Snapshot returns the snapshot currently being encoded.
+func (e *Encoder) Snapshot() *FrameSnapshot { return e.snap }
+
+// AllocParam appends a dynamic GPU parameter slot and returns its ParamID.
+func (e *Encoder) AllocParam(entry scene.ParamEntry) scene.ParamID {
+	if e.snap == nil {
+		return 0
+	}
+	sc := &e.snap.Scene
+	if len(sc.Params) == 0 {
+		sc.Params = append(sc.Params, scene.ParamEntry{})
+	}
+	id := scene.ParamID(len(sc.Params))
+	sc.Params = append(sc.Params, entry)
+	return id
+}
+
+// PushTransform2D appends a 2D affine transform, pushes the previous index, and activates the new one.
+func (e *Encoder) PushTransform2D(t scene.Transform2D, snapPixels bool) uint16 {
+	if e.snap == nil {
+		return 0
+	}
+	xf := scene.TransformGPUFrom2D(t, e.snap.Scene.Scale, snapPixels)
+	return e.PushTransformGPU(xf)
+}
+
+// PushTransformMat4 appends a planar-projected 3D transform and activates it.
+func (e *Encoder) PushTransformMat4(m [16]float32, backfaceCull bool) uint16 {
+	if e.snap == nil {
+		return 0
+	}
+	xf := scene.TransformGPUFromMat4(m, e.snap.Scene.Scale, backfaceCull)
+	return e.PushTransformGPU(xf)
+}
+
+// PushTransformGPU appends xf directly and returns the newly allocated transform index.
+func (e *Encoder) PushTransformGPU(xf scene.TransformGPU) uint16 {
+	if e.snap == nil {
+		return 0
+	}
+	e.xfStack = append(e.xfStack, e.curTransform)
+	idx := uint16(len(e.snap.Scene.Transforms))
+	e.snap.Scene.Transforms = append(e.snap.Scene.Transforms, xf)
+	e.curTransform = idx
+	return idx
+}
+
+// PopTransform restores the previous transform index from PushTransform*.
+func (e *Encoder) PopTransform() {
+	n := len(e.xfStack)
+	if n == 0 {
+		e.curTransform = 0
+		return
+	}
+	e.curTransform = e.xfStack[n-1]
+	e.xfStack = e.xfStack[:n-1]
+}
+
+// CurrentTransform returns the active transform index.
+func (e *Encoder) CurrentTransform() uint16 { return e.curTransform }
+
+// PushClipRect appends a ClipNode parented to CurrentClip and activates it.
+func (e *Encoder) PushClipRect(rect, radii [4]float32, flags uint32) int32 {
+	if e.snap == nil {
+		return scene.ClipNone
+	}
+	e.clipStack = append(e.clipStack, e.curClip)
+	idx := int32(len(e.snap.Scene.Clips))
+	e.snap.Scene.Clips = append(e.snap.Scene.Clips, scene.ClipNode{
+		Rect:      rect,
+		Radii:     radii,
+		ParentIdx: e.curClip,
+		XFIdx:     uint32(e.curTransform),
+		Flags:     flags,
+	})
+	e.curClip = idx
+	return idx
+}
+
+// PopClip restores the previous clip index.
+func (e *Encoder) PopClip() {
+	n := len(e.clipStack)
+	if n == 0 {
+		e.curClip = scene.ClipNone
+		return
+	}
+	e.curClip = e.clipStack[n-1]
+	e.clipStack = e.clipStack[:n-1]
+}
+
+// CurrentClip returns the active clip index (-1 for unclipped).
+func (e *Encoder) CurrentClip() int32 { return e.curClip }
+
+// PushLayer opens a LayerOp + child SpanDesc for grouped effects, blends, masks, or exports.
+func (e *Encoder) PushLayer(op scene.LayerOp) uint32 {
+	if e.snap == nil {
+		return 0
+	}
+	sc := &e.snap.Scene
+	spanIdx := uint32(len(sc.Spans))
+	opIdx := int32(len(sc.LayerOps))
+	op.SpanIdx = spanIdx
+	sc.LayerOps = append(sc.LayerOps, op)
+	sc.Spans = append(sc.Spans, scene.SpanDesc{
+		FirstItem:  uint32(len(sc.Items)),
+		ItemCount:  0,
+		LayerOpIdx: opIdx,
+		Bounds:     op.Bounds,
+	})
+	e.spanStack = append(e.spanStack, encoderSpanFrame{
+		spanIdx:   int32(spanIdx),
+		prevSpan:  e.curSpan,
+		hasBounds: op.Bounds.W > 0 && op.Bounds.H > 0,
+		bounds:    op.Bounds,
+	})
+	e.curSpan = spanIdx
+	return spanIdx
+}
+
+// PopLayer seals the current child span bounds and restores the parent span.
+func (e *Encoder) PopLayer() {
+	if e.snap == nil || len(e.spanStack) == 0 {
+		return
+	}
+	sc := &e.snap.Scene
+	top := e.spanStack[len(e.spanStack)-1]
+	e.spanStack = e.spanStack[:len(e.spanStack)-1]
+	if top.spanIdx >= 0 && int(top.spanIdx) < len(sc.Spans) {
+		sp := &sc.Spans[top.spanIdx]
+		if uint32(len(sc.Items)) >= sp.FirstItem {
+			sp.ItemCount = uint32(len(sc.Items)) - sp.FirstItem
+		}
+		if top.hasBounds && sp.Bounds.W <= 0 {
+			sp.Bounds = top.bounds
+		}
+		if sp.LayerOpIdx >= 0 && int(sp.LayerOpIdx) < len(sc.LayerOps) && sc.LayerOps[sp.LayerOpIdx].Bounds.W <= 0 {
+			sc.LayerOps[sp.LayerOpIdx].Bounds = sp.Bounds
+		}
+	}
+	e.curSpan = top.prevSpan
+}
+
+// EmitItem appends a GPU primitive item and its matching CullBounds in lockstep.
+func (e *Encoder) EmitItem(kind scene.ItemKind, paramID scene.ParamID, aux uint8, xfFlags uint32, geom4, color0, param [4]float32, extra0 float32, localBounds [4]float32, psoBucket uint32) ItemHandle {
+	if e.snap == nil {
+		return ItemHandle{}
+	}
+	sc := &e.snap.Scene
+	slot := uint32(len(sc.Items))
+	if xfFlags == 0 {
+		xfFlags = scene.PackXFFlags(e.curTransform, 0)
+	}
+	sc.Items = append(sc.Items, scene.Item{
+		Geom:    geom4,
+		Color0:  color0,
+		Param:   param,
+		Kind:    scene.PackItemKind(kind, paramID, aux),
+		ClipIdx: e.curClip,
+		Extra0:  extra0,
+		XFFlags: xfFlags,
+	})
+	sc.Bounds = append(sc.Bounds, scene.CullBounds{
+		LX0:       localBounds[0],
+		LY0:       localBounds[1],
+		LX1:       localBounds[2],
+		LY1:       localBounds[3],
+		XFFlags:   xfFlags,
+		SpanID:    e.curSpan,
+		PSOBucket: psoBucket,
+	})
+	e.expandActiveSpanBounds(localBounds)
+	if len(sc.Spans) > 0 && e.curSpan == 0 {
+		sc.Spans[0].ItemCount = uint32(len(sc.Items))
+	}
+	return ItemHandle{Slot: slot, Gen: uint32(e.snap.SnapGen)}
+}
+
+// FillRect emits an analytic rounded-rect item using the active transform and clip.
+func (e *Encoder) FillRect(r geom.RectF, radii [4]float32, color [4]float32, paramID scene.ParamID, kind scene.ItemKind, psoBucket uint32) ItemHandle {
+	bounds := [4]float32{float32(r.X), float32(r.Y), float32(r.X + r.W), float32(r.Y + r.H)}
+	geom4 := [4]float32{float32(r.X), float32(r.Y), float32(r.W), float32(r.H)}
+	return e.EmitItem(kind, paramID, 0, scene.PackXFFlags(e.curTransform, 0), geom4, color, radii, 0, bounds, psoBucket)
+}
+
+// EmitGlyphRun delegates line-broken 256-glyph chunking to scene.EmitGlyphRunChunks
+// and returns the ItemHandle of the first emitted run chunk plus total chunks emitted.
+func (e *Encoder) EmitGlyphRun(glyphs []scene.GlyphPosInput, originX, originY float32, color [4]float32, paramID scene.ParamID, psoBucket uint32) (ItemHandle, uint32) {
+	if e.snap == nil || len(glyphs) == 0 {
+		return ItemHandle{}, 0
+	}
+	sc := &e.snap.Scene
+	first := uint32(len(sc.Items))
+	chunks := scene.EmitGlyphRunChunks(sc, glyphs, originX, originY, color, paramID, e.curTransform, e.curClip, e.curSpan, psoBucket)
+	if chunks == 0 {
+		return ItemHandle{}, 0
+	}
+	if len(sc.Spans) > 0 && e.curSpan == 0 {
+		sc.Spans[0].ItemCount = uint32(len(sc.Items))
+	}
+	return ItemHandle{Slot: first, Gen: uint32(e.snap.SnapGen)}, chunks
+}
+
+// AddHit appends a spatial hit region bound to the active transform and clip.
+func (e *Encoder) AddHit(nodeID uint64, nodeGen uint32, bounds geom.RectF, flags hit.NodeFlags, zOrder int32, cursor input.Cursor, hasHandler bool) {
+	if e.snap == nil || nodeID == 0 {
+		return
+	}
+	e.snap.Hits = append(e.snap.Hits, hit.Region{
+		NodeID:     nodeID,
+		Gen:        nodeGen,
+		XFIdx:      e.curTransform,
+		ClipIdx:    e.curClip,
+		Bounds:     bounds,
+		ZOrder:     zOrder,
+		Flags:      flags,
+		Cursor:     cursor,
+		HasHandler: hasHandler,
+	})
+}
+
+// AddScrollHit appends a scrollable hit region wired to L1 horizontal/vertical scroll channels.
+func (e *Encoder) AddScrollHit(nodeID uint64, nodeGen uint32, bounds geom.RectF, chX, chY ChannelID, flags hit.NodeFlags, zOrder int32, hasHandler bool) {
+	if e.snap == nil || nodeID == 0 {
+		return
+	}
+	e.snap.Hits = append(e.snap.Hits, hit.Region{
+		NodeID:     nodeID,
+		Gen:        nodeGen,
+		XFIdx:      e.curTransform,
+		ClipIdx:    e.curClip,
+		Bounds:     bounds,
+		ZOrder:     zOrder,
+		Flags:      flags | hit.FlagScrollable,
+		ScrollChX:  uint32(chX),
+		ScrollChY:  uint32(chY),
+		HasHandler: hasHandler,
+	})
+}
+
+// BindChannel appends a pointer-free L2->L1 ChannelBind edge.
+func (e *Encoder) BindChannel(bind ChannelBind) {
+	if e.snap == nil {
+		return
+	}
+	e.snap.ChannelBinds = append(e.snap.ChannelBinds, bind)
+}
+
+// BindTransientHover declares a zero-idle-cost transient hover/press color lease.
+// Idle rows allocate neither a ChannelBank slot nor a GPU ParamID until hovered.
+func (e *Encoder) BindTransientHover(item ItemHandle, nodeID uint64, nodeGen uint32, baseParam scene.ParamID, baseColor, hoverColor [4]float32, bounds geom.RectF, stiffness, damping float32) {
+	if e.snap == nil || nodeID == 0 {
+		return
+	}
+	if stiffness <= 0 {
+		stiffness = 380
+	}
+	if damping <= 0 {
+		damping = 34
+	}
+	e.snap.ChannelBinds = append(e.snap.ChannelBinds, ChannelBind{
+		TargetKind:      TargetParamColor,
+		EventMask:       EventHover,
+		Channel:         0, // Transient: zero steady-state slot allocation when idle
+		ItemSlot:        item.Slot,
+		BaseParamID:     baseParam,
+		NodeID:          nodeID,
+		NodeGen:         nodeGen,
+		FromColor:       baseColor,
+		ToColor:         hoverColor,
+		SpringStiffness: stiffness,
+		SpringDamping:   damping,
+		SpringMass:      1,
+		Bounds:          bounds,
+	})
+}
+
+// AddAnchor records a layout-resolved anchor descriptor for OS flyout/overlay placement.
+func (e *Encoder) AddAnchor(nodeID uint64, localRect geom.RectF, zOrder int32, visible bool) {
+	if e.snap == nil || nodeID == 0 {
+		return
+	}
+	e.snap.Scene.Anchors = append(e.snap.Scene.Anchors, scene.AnchorDesc{
+		NodeID:    nodeID,
+		XFIdx:     e.curTransform,
+		ClipIdx:   e.curClip,
+		LocalRect: localRect,
+		ZOrder:    zOrder,
+		Visible:   visible,
+	})
+}
+
+// AddAccessNode appends an accessibility tree node snapshot.
+func (e *Encoder) AddAccessNode(n driver.AccessNode) {
+	if e.snap == nil {
+		return
+	}
+	e.snap.AccessNodes = append(e.snap.AccessNodes, n)
+}
+
+// AddViewport registers a virtualized scroll window for L1->L2 pull paging.
+func (e *Encoder) AddViewport(vp ViewportWindow) {
+	if e.snap == nil {
+		return
+	}
+	e.snap.Viewports = append(e.snap.Viewports, vp)
+}
+
+// AddCompositorLayer appends a hardware OS compositor promotion candidate.
+func (e *Encoder) AddCompositorLayer(layer driver.CompositorLayer) {
+	if e.snap == nil {
+		return
+	}
+	e.snap.Scene.CompositorLayers = append(e.snap.Scene.CompositorLayers, layer)
+}
+
+// AddOverlayLayer appends a scene overlay layer descriptor.
+func (e *Encoder) AddOverlayLayer(layer scene.OverlayLayer) {
+	if e.snap == nil {
+		return
+	}
+	e.snap.Scene.OverlayLayers = append(e.snap.Scene.OverlayLayers, layer)
+}
+
+// AddDriverOverlay appends an OS compositor-lowered overlay layer candidate.
+func (e *Encoder) AddDriverOverlay(layer driver.OverlayLayer) {
+	if e.snap == nil {
+		return
+	}
+	e.snap.DriverOverlays = append(e.snap.DriverOverlays, layer)
+}
+
+func (e *Encoder) expandActiveSpanBounds(localBounds [4]float32) {
+	n := len(e.spanStack)
+	if n == 0 || int(e.curTransform) >= len(e.snap.Scene.Transforms) {
+		return
+	}
+	xf := e.snap.Scene.Transforms[e.curTransform]
+	lb := geom.RectF{X: float64(localBounds[0]), Y: float64(localBounds[1]), W: float64(localBounds[2] - localBounds[0]), H: float64(localBounds[3] - localBounds[1])}
+	r, ok := scene.ProjectRectH(xf, lb)
+	if !ok {
+		return
+	}
+	frame := &e.spanStack[n-1]
+	if !frame.hasBounds {
+		frame.bounds = r
+		frame.hasBounds = true
+	} else {
+		frame.bounds = unionRectF(frame.bounds, r)
+	}
+	if frame.spanIdx >= 0 && int(frame.spanIdx) < len(e.snap.Scene.Spans) {
+		e.snap.Scene.Spans[frame.spanIdx].Bounds = frame.bounds
+	}
+}
+
+func unionRectF(a, b geom.RectF) geom.RectF {
+	if a.W <= 0 || a.H <= 0 {
+		return b
+	}
+	if b.W <= 0 || b.H <= 0 {
+		return a
+	}
+	x0 := min(a.X, b.X)
+	y0 := min(a.Y, b.Y)
+	x1 := max(a.X+a.W, b.X+b.W)
+	y1 := max(a.Y+a.H, b.Y+b.H)
+	return geom.RectF{X: x0, Y: y0, W: x1 - x0, H: y1 - y0}
+}

@@ -1,0 +1,804 @@
+package rt
+
+import (
+	"math"
+	"time"
+
+	"github.com/ekesti/etch/gfx/geom"
+	"github.com/ekesti/etch/gfx/scene"
+	"github.com/ekesti/etch/rt/motion"
+	"github.com/ekesti/etch/sys/input"
+)
+
+// channelSlot is 100% Go-pointer-free so ChannelBank.slots triggers zero GC scan work.
+type channelSlot struct {
+	gen, kindVal, exprOpVal, scrollIdx int32
+	alive, active, dirty               bool
+	kind                               ChannelKind
+	exprOp                             ExprOp
+	value, prevValue                   float32
+	exprArgA, exprArgB, exprArgT       ChannelID
+	exprValA, exprValB                 float32
+	spring                             motion.SpringState
+	tween                              motion.TweenState
+	trans                              motion.TransitionState
+}
+
+type retireKind uint8
+
+const (
+	retireChannel retireKind = iota
+	retireParam
+)
+
+type retireEntry struct {
+	frame uint64
+	kind  retireKind
+	val   uint32
+}
+
+type hoverLease struct {
+	nodeID     uint64
+	nodeGen    uint32
+	bindIdx    int
+	leasedID   scene.ParamID
+	spring     motion.SpringState
+	target     float32
+	lastColor  [4]float32
+	hasApplied bool
+}
+
+type flipEntry struct {
+	key    uint64
+	bounds geom.RectF
+}
+
+type activeFLIP struct {
+	bindIdx          int
+	startDX, startDY float32
+	spring           motion.SpringState
+}
+
+// ChannelBank owns L1's flat pointer-free channel slots, topological ChanExpr graph,
+// Transient Hover Leases, 1.25x glyph scale-lock state, L1 FLIP transitions, and
+// 3-frame swapchain retirement leases.
+type ChannelBank struct {
+	slots      []channelSlot // index 0 reserved sentinel; ZERO Go pointers
+	freeSlots  []uint32
+	activeList []uint32
+	inActive   []bool
+	changed    []uint32
+
+	// ScrollState contains SnapPoints []float32 so it lives outside pointer-free slots.
+	scrolls     []motion.ScrollState
+	freeScrolls []int32
+
+	exprOrder []uint32
+	topoDirty bool
+	topoState []uint8
+
+	hoverBindByNode map[uint64]int
+	hoverLeases     []hoverLease
+	leasePool       []scene.ParamID
+	nextLeaseID     scene.ParamID
+
+	directBinds  []int
+	scrollBinds  []int
+	boundSnap    uint64
+	boundApplied bool
+
+	lockedScales map[uint32]float32
+	prevXFBounds map[uint32]geom.RectF
+	flipPrev     map[uint64]flipEntry
+	flipCurr     map[uint64]flipEntry
+	flips        []activeFLIP
+
+	retireRing      []retireEntry
+	retiredChannels []ChannelID
+	frameSeq        uint64
+
+	ActiveChannelCount int
+	ActiveHoverLeases  int
+	DroppedStaleBinds  uint64
+}
+
+// NewChannelBank creates a ChannelBank with reserved slot 0.
+func NewChannelBank() *ChannelBank {
+	return &ChannelBank{
+		slots:           make([]channelSlot, 1, 64),
+		inActive:        make([]bool, 1, 64),
+		scrolls:         make([]motion.ScrollState, 1, 8),
+		hoverBindByNode: make(map[uint64]int, 32),
+		nextLeaseID:     50000,
+		lockedScales:    make(map[uint32]float32, 16),
+		prevXFBounds:    make(map[uint32]geom.RectF, 16),
+		flipPrev:        make(map[uint64]flipEntry, 32),
+		flipCurr:        make(map[uint64]flipEntry, 32),
+	}
+}
+
+// FrameSeq returns the monotonic frame retirement tick.
+func (b *ChannelBank) FrameSeq() uint64 { return b.frameSeq }
+
+// RetireFrame advances the retirement clock and frees slots/params past the 3-frame lease.
+func (b *ChannelBank) RetireFrame() {
+	b.frameSeq++
+	keep := b.retireRing[:0]
+	for _, r := range b.retireRing {
+		if b.frameSeq < r.frame {
+			keep = append(keep, r)
+			continue
+		}
+		if r.kind == retireChannel {
+			slot := r.val
+			if int(slot) > 0 && int(slot) < len(b.slots) {
+				s := &b.slots[slot]
+				if s.scrollIdx > 0 {
+					b.scrolls[s.scrollIdx] = motion.ScrollState{}
+					b.freeScrolls = append(b.freeScrolls, s.scrollIdx)
+				}
+				nextGen := (s.gen + 1) & 0xFFF
+				if nextGen == 0 {
+					nextGen = 1
+				}
+				*s = channelSlot{gen: nextGen}
+				b.freeSlots = append(b.freeSlots, slot)
+				b.retiredChannels = append(b.retiredChannels, MakeChannelID(slot, uint32(nextGen)))
+			}
+		} else {
+			b.leasePool = append(b.leasePool, scene.ParamID(r.val))
+		}
+	}
+	b.retireRing = keep
+}
+
+// TakeRetiredChannels appends newly recycled ChannelIDs to dst and clears the buffer.
+func (b *ChannelBank) TakeRetiredChannels(dst []ChannelID) []ChannelID {
+	dst = append(dst, b.retiredChannels...)
+	b.retiredChannels = b.retiredChannels[:0]
+	return dst
+}
+
+// EnsureSlot registers a pre-assigned ChannelID allocated wait-free by L2.
+func (b *ChannelBank) EnsureSlot(id ChannelID, kind ChannelKind, initial float32) {
+	if !id.Valid() {
+		return
+	}
+	slot := int(id.Slot())
+	if slot >= len(b.slots) {
+		grow := make([]channelSlot, slot+1)
+		copy(grow, b.slots)
+		b.slots = grow
+		growAct := make([]bool, slot+1)
+		copy(growAct, b.inActive)
+		b.inActive = growAct
+	}
+	s := &b.slots[slot]
+	if s.alive && uint32(s.gen) == id.Gen() {
+		return
+	}
+	b.initSlot(uint32(slot), id.Gen(), kind, initial)
+}
+
+// Create allocates or recycles a channel slot with initial value and returns its ChannelID.
+func (b *ChannelBank) Create(kind ChannelKind, initial float32) ChannelID {
+	var slot uint32
+	if n := len(b.freeSlots); n > 0 {
+		slot = b.freeSlots[n-1]
+		b.freeSlots = b.freeSlots[:n-1]
+	} else {
+		slot = uint32(len(b.slots))
+		b.slots = append(b.slots, channelSlot{gen: 1})
+		b.inActive = append(b.inActive, false)
+	}
+	gen := uint32(b.slots[slot].gen)
+	if gen == 0 {
+		gen = 1
+	}
+	b.initSlot(slot, gen, kind, initial)
+	return MakeChannelID(slot, gen)
+}
+
+func (b *ChannelBank) initSlot(slot, gen uint32, kind ChannelKind, initial float32) {
+	s := &b.slots[slot]
+	if s.scrollIdx > 0 {
+		b.scrolls[s.scrollIdx] = motion.ScrollState{}
+		b.freeScrolls = append(b.freeScrolls, s.scrollIdx)
+	}
+	var scrollIdx int32
+	if kind == ChanScroll {
+		scrollIdx = b.allocScroll()
+	}
+	*s = channelSlot{
+		gen:       int32(gen),
+		alive:     true,
+		dirty:     true,
+		kind:      kind,
+		value:     initial,
+		prevValue: initial,
+		scrollIdx: scrollIdx,
+	}
+	if kind == ChanExpr {
+		b.topoDirty = true
+	}
+	b.markChanged(slot)
+}
+
+// Release retires a channel through the 3-frame GPU swapchain RetireRing.
+func (b *ChannelBank) Release(id ChannelID) bool {
+	s, slot := b.resolve(id)
+	if s == nil {
+		return false
+	}
+	s.alive, s.active = false, false
+	if s.kind == ChanExpr {
+		b.topoDirty = true
+	}
+	b.retireRing = append(b.retireRing, retireEntry{frame: b.frameSeq + RetireFrames, kind: retireChannel, val: slot})
+	return true
+}
+
+// Valid reports whether id currently resolves to a live generation-matching slot.
+func (b *ChannelBank) Valid(id ChannelID) bool {
+	s, _ := b.resolve(id)
+	return s != nil
+}
+
+// Value returns the current scalar value and validity of id.
+func (b *ChannelBank) Value(id ChannelID) (float32, bool) {
+	s, _ := b.resolve(id)
+	if s == nil {
+		return 0, false
+	}
+	return s.value, true
+}
+
+// Set assigns an immediate scalar value on a channel, stopping active motion.
+func (b *ChannelBank) Set(id ChannelID, v float32) bool {
+	s, slot := b.resolve(id)
+	if s == nil {
+		return false
+	}
+	s.active, s.spring.Active, s.tween.Active, s.trans.Active = false, false, false, false
+	if s.value != v {
+		s.prevValue, s.value, s.dirty = s.value, v, true
+		b.markChanged(slot)
+	}
+	return true
+}
+
+// Animate starts a zero-allocation Spring, Tween, or Transition on id.
+func (b *ChannelBank) Animate(id ChannelID, target float32, spec AnimSpec) bool {
+	s, slot := b.resolve(id)
+	if s == nil {
+		return false
+	}
+	switch spec.Kind {
+	case ChanSpring:
+		s.kind = ChanSpring
+		if s.spring.Spec.Stiffness == 0 && !s.spring.Active {
+			s.spring = motion.NewSpringState(float64(s.value), spec.Spring)
+		}
+		s.spring.SetTarget(float64(target), spec.Spring)
+		s.active = s.spring.Active
+	case ChanTween:
+		s.kind = ChanTween
+		s.tween.Start(s.value, target, spec.Tween)
+		s.active = s.tween.Active
+	case ChanTransition:
+		s.kind = ChanTransition
+		if !s.trans.Initialized {
+			s.trans = motion.TransitionState{From: s.value, Target: s.value, Value: s.value, Initialized: true}
+		}
+		s.trans.SetTarget(target, spec.Transition)
+		s.active = s.trans.Active
+	default:
+		return b.Set(id, target)
+	}
+	s.dirty = true
+	b.markChanged(slot)
+	b.markActive(slot)
+	return true
+}
+
+// ConfigureScroll configures a ChanScroll channel's bounds and spec.
+func (b *ChannelBank) ConfigureScroll(id ChannelID, spec motion.ScrollSpec) bool {
+	s, _ := b.resolve(id)
+	if s == nil || s.kind != ChanScroll || s.scrollIdx <= 0 {
+		return false
+	}
+	b.scrolls[s.scrollIdx].Configure(spec)
+	return true
+}
+
+// ApplyWheel feeds a wheel event delta into a ChanScroll slot.
+func (b *ChannelBank) ApplyWheel(id ChannelID, delta float32, precise bool, phase input.ScrollPhase) bool {
+	s, slot := b.resolve(id)
+	if s == nil || s.kind != ChanScroll || s.scrollIdx <= 0 {
+		return false
+	}
+	sc := &b.scrolls[s.scrollIdx]
+	active := sc.ApplyWheel(delta, precise, phase)
+	if sc.Offset != s.value || active {
+		s.prevValue, s.value, s.dirty, s.active = s.value, sc.Offset, true, active
+		b.markChanged(slot)
+		if active {
+			b.markActive(slot)
+		}
+	}
+	return active
+}
+
+// SetExpr binds a topological ChanExpr slot (`value = op(argA, argB, argT)`).
+func (b *ChannelBank) SetExpr(id ChannelID, op ExprOp, argA, argB, argT ChannelID, valA, valB float32) bool {
+	s, slot := b.resolve(id)
+	if s == nil {
+		return false
+	}
+	s.kind, s.exprOp = ChanExpr, op
+	s.exprArgA, s.exprArgB, s.exprArgT = argA, argB, argT
+	s.exprValA, s.exprValB = valA, valB
+	s.dirty, b.topoDirty = true, true
+	b.markChanged(slot)
+	return true
+}
+
+// InstallSnapshot indexes binds once upon L2->L1 FrameSnapshot publish and detects
+// L1-owned FLIP layout transitions (`FLIPKey != 0`) without calling L2.
+func (b *ChannelBank) InstallSnapshot(snap *FrameSnapshot) {
+	if snap == nil || (snap.SnapGen == b.boundSnap && b.boundSnap != 0) {
+		return
+	}
+	b.boundSnap, b.boundApplied = snap.SnapGen, false
+	clear(b.hoverBindByNode)
+	clear(b.flipCurr)
+	b.directBinds, b.scrollBinds = b.directBinds[:0], b.scrollBinds[:0]
+
+	for i := range snap.ChannelBinds {
+		cb := &snap.ChannelBinds[i]
+		if cb.EventMask != EventDirect && cb.Channel == 0 && cb.NodeID != 0 {
+			b.hoverBindByNode[cb.NodeID] = i
+		}
+		if cb.Channel != 0 {
+			b.directBinds = append(b.directBinds, i)
+			if s, _ := b.resolve(cb.Channel); s != nil && s.kind == ChanScroll {
+				b.scrollBinds = append(b.scrollBinds, i)
+			}
+		}
+		if cb.FLIPKey != 0 {
+			b.flipCurr[cb.FLIPKey] = flipEntry{key: cb.FLIPKey, bounds: cb.Bounds}
+			if prev, ok := b.flipPrev[cb.FLIPKey]; ok {
+				dx, dy := float32(prev.bounds.X-cb.Bounds.X), float32(prev.bounds.Y-cb.Bounds.Y)
+				if math.Abs(float64(dx)) > 0.5 || math.Abs(float64(dy)) > 0.5 {
+					sp := motion.NewSpringState(1.0, motion.SpringSpec{Stiffness: 320, Damping: 32, Mass: 1})
+					sp.SetTarget(0, sp.Spec)
+					b.flips = append(b.flips, activeFLIP{bindIdx: i, startDX: dx, startDY: dy, spring: sp})
+				}
+			}
+		}
+	}
+	kept := b.hoverLeases[:0]
+	for _, hl := range b.hoverLeases {
+		bindIdx, ok := b.hoverBindByNode[hl.nodeID]
+		if !ok || snap.ChannelBinds[bindIdx].NodeGen != hl.nodeGen {
+			if hl.leasedID != 0 {
+				b.retireLeaseParam(hl.leasedID)
+			}
+			continue
+		}
+		hl.bindIdx = bindIdx
+		kept = append(kept, hl)
+	}
+	b.hoverLeases = kept
+	b.flipPrev, b.flipCurr = b.flipCurr, b.flipPrev
+}
+
+// SetHoverTarget notifies L1's Transient Hover Leasing of the currently hovered node.
+func (b *ChannelBank) SetHoverTarget(snap *FrameSnapshot, hoveredNode uint64, hoveredGen uint32) bool {
+	if snap == nil {
+		return false
+	}
+	woke, found := false, false
+	for i := range b.hoverLeases {
+		hl := &b.hoverLeases[i]
+		target := float32(0)
+		if hl.nodeID == hoveredNode && hoveredNode != 0 {
+			found, target = true, 1
+		}
+		if hl.target != target {
+			hl.target = target
+			hl.spring.SetTarget(float64(target), hl.spring.Spec)
+			woke = true
+		}
+	}
+	if hoveredNode != 0 && !found {
+		if bindIdx, ok := b.hoverBindByNode[hoveredNode]; ok && bindIdx < len(snap.ChannelBinds) {
+			cb := snap.ChannelBinds[bindIdx]
+			if hoveredGen == 0 || cb.NodeGen == hoveredGen {
+				spec := motion.SpringSpec{Stiffness: float64(cb.SpringStiffness), Damping: float64(cb.SpringDamping), Mass: float64(cb.SpringMass)}
+				if spec.Stiffness <= 0 {
+					spec = motion.SpringSpec{Stiffness: 380, Damping: 34, Mass: 1}
+				}
+				sp := motion.NewSpringState(0, spec)
+				sp.SetTarget(1, spec)
+				b.hoverLeases = append(b.hoverLeases, hoverLease{
+					nodeID: hoveredNode, nodeGen: cb.NodeGen, bindIdx: bindIdx,
+					leasedID: b.allocLeaseParam(), spring: sp, target: 1, lastColor: cb.FromColor,
+				})
+				woke = true
+			} else {
+				b.DroppedStaleBinds++
+			}
+		}
+	}
+	b.ActiveHoverLeases = len(b.hoverLeases)
+	return woke
+}
+
+// StepAll advances active channels, topological ChanExpr nodes, transient hover leases,
+// and L1 FLIP springs, returning whether another animation frame is active.
+func (b *ChannelBank) StepAll(dt time.Duration, reducedMotion bool) bool {
+	if b.topoDirty {
+		b.rebuildTopo()
+	}
+	dtSec := dt.Seconds()
+	stillActive := false
+	keptActive := b.activeList[:0]
+	for _, slot := range b.activeList {
+		if int(slot) >= len(b.slots) {
+			continue
+		}
+		s := &b.slots[slot]
+		if !s.alive || !s.active {
+			b.inActive[slot] = false
+			continue
+		}
+		prev := s.value
+		switch s.kind {
+		case ChanSpring:
+			s.active = s.spring.Step(dtSec, reducedMotion)
+			s.value = float32(s.spring.Value)
+		case ChanTween:
+			s.active = s.tween.Step(dt, reducedMotion)
+			s.value = s.tween.Value
+		case ChanTransition:
+			s.active = s.trans.Step(dt, reducedMotion)
+			s.value = s.trans.Value
+		case ChanScroll:
+			if s.scrollIdx > 0 {
+				sc := &b.scrolls[s.scrollIdx]
+				s.active, s.value = sc.Step(dtSec, reducedMotion), sc.Offset
+			} else {
+				s.active = false
+			}
+		default:
+			s.active = false
+		}
+		if s.value != prev {
+			s.prevValue, s.dirty = prev, true
+			b.markChanged(slot)
+		}
+		if s.active {
+			stillActive = true
+			keptActive = append(keptActive, slot)
+		} else {
+			b.inActive[slot] = false
+		}
+	}
+	b.activeList = keptActive
+	b.ActiveChannelCount = len(b.activeList)
+
+	for _, slot := range b.exprOrder {
+		s := &b.slots[slot]
+		if !s.alive || s.kind != ChanExpr {
+			continue
+		}
+		a, bv, t := b.evalOperand(s.exprArgA, s.exprValA), b.evalOperand(s.exprArgB, s.exprValB), b.evalOperand(s.exprArgT, 0)
+		var out float32
+		switch s.exprOp {
+		case ExprLerp:
+			out = a + (bv-a)*t
+		case ExprClamp:
+			out = min(max(t, a), bv)
+		case ExprSmoothstep:
+			var u float32
+			if bv != a {
+				u = min(max((t-a)/(bv-a), 0), 1)
+			}
+			out = u * u * (3 - 2*u)
+		case ExprMixColor:
+			out = min(max(t, 0), 1)
+		case ExprAdd:
+			out = a + bv
+		case ExprMul:
+			out = a * bv
+		}
+		if out != s.value {
+			s.prevValue, s.value, s.dirty = s.value, out, true
+			b.markChanged(slot)
+		}
+	}
+
+	keptHover := b.hoverLeases[:0]
+	for i := range b.hoverLeases {
+		hl := b.hoverLeases[i]
+		if hl.spring.Active {
+			hl.spring.Step(dtSec, reducedMotion)
+		}
+		if hl.target == 0 && !hl.spring.Active && hl.spring.Value <= 1e-4 {
+			if hl.leasedID != 0 {
+				b.retireLeaseParam(hl.leasedID)
+			}
+			continue
+		}
+		if hl.spring.Active {
+			stillActive = true
+		}
+		keptHover = append(keptHover, hl)
+	}
+	b.hoverLeases = keptHover
+	b.ActiveHoverLeases = len(b.hoverLeases)
+
+	keptFlips := b.flips[:0]
+	for _, fl := range b.flips {
+		if fl.spring.Step(dtSec, reducedMotion) {
+			stillActive = true
+		}
+		if fl.spring.Active || fl.spring.Value > 1e-4 {
+			keptFlips = append(keptFlips, fl)
+		}
+	}
+	b.flips = keptFlips
+	return stillActive
+}
+
+// ApplyToScene mutates work in-place from changed channels, transient hover leases,
+// and L1 FLIP transitions, emitting minimal PatchRecs and marking both prior and new bounds on DirtyGrid.
+func (b *ChannelBank) ApplyToScene(snap *FrameSnapshot, work *scene.GPUScene, grid *DirtyGrid) (mutated int, damage geom.RectF) {
+	if snap == nil || work == nil {
+		return 0, geom.RectF{}
+	}
+	b.InstallSnapshot(snap)
+	forceAll := !b.boundApplied
+	b.boundApplied = true
+	work.Patches = work.Patches[:0]
+
+	for _, bindIdx := range b.directBinds {
+		if bindIdx >= len(snap.ChannelBinds) {
+			continue
+		}
+		cb := snap.ChannelBinds[bindIdx]
+		s, _ := b.resolve(cb.Channel)
+		if s == nil {
+			b.DroppedStaleBinds++
+			continue
+		}
+		if !s.dirty && !forceAll {
+			continue
+		}
+		val := s.value
+		switch cb.TargetKind {
+		case TargetParamColor:
+			col := mix4(cb.FromColor, cb.ToColor, val)
+			if pid := scene.ParamID(cb.TargetSlot); pid > 0 && int(pid) < len(work.Params) && work.Params[pid].Color != col {
+				work.Params[pid].Color = col
+				mutated++
+				damage = unionRectF(damage, cb.Bounds)
+			}
+			if int(cb.ItemSlot) < len(work.Items) && work.Items[cb.ItemSlot].Color0 != col {
+				work.Items[cb.ItemSlot].Color0 = col
+				b.emitItemPatch(work, cb.ItemSlot)
+				mutated++
+				damage = unionRectF(damage, cb.Bounds)
+			}
+		case TargetParamScalar:
+			sc := mix4(cb.FromScalar, cb.ToScalar, val)
+			if pid := scene.ParamID(cb.TargetSlot); pid > 0 && int(pid) < len(work.Params) && work.Params[pid].Scalars != sc {
+				work.Params[pid].Scalars = sc
+				mutated++
+				damage = unionRectF(damage, cb.Bounds)
+			}
+		case TargetTransform2D:
+			if int(cb.TargetSlot) >= len(work.Transforms) {
+				continue
+			}
+			xf2d := cb.BaseTransform
+			xf2d[4] += cb.AxisX * val
+			xf2d[5] += cb.AxisY * val
+			if cb.HasScale && cb.SnapText {
+				effScale := max(work.Scale*(cb.ScaleBase+cb.ScaleSpan*val), 0.1)
+				prev := b.lockedScales[cb.TargetSlot]
+				if prev <= 0 || effScale/prev >= ScaleHysteresisRatio || prev/effScale >= ScaleHysteresisRatio {
+					b.lockedScales[cb.TargetSlot] = effScale
+				}
+			}
+			work.Transforms[cb.TargetSlot] = scene.TransformGPUFrom2D(xf2d, work.Scale, cb.SnapText)
+			mutated++
+			curBounds := cb.Bounds
+			if prevB, ok := b.prevXFBounds[cb.TargetSlot]; ok {
+				damage = unionRectF(damage, prevB)
+				if grid != nil && prevB.W > 0 {
+					grid.MarkRect(prevB)
+				}
+			}
+			if curBounds.W > 0 {
+				curBounds.X += float64(cb.AxisX * val)
+				curBounds.Y += float64(cb.AxisY * val)
+				b.prevXFBounds[cb.TargetSlot] = curBounds
+				damage = unionRectF(damage, curBounds)
+			}
+		case TargetClipRect:
+			if int(cb.TargetSlot) < len(work.Clips) {
+				work.Clips[cb.TargetSlot].Rect = mix4(cb.FromScalar, cb.ToScalar, val)
+				mutated++
+				damage = unionRectF(damage, cb.Bounds)
+			}
+		}
+	}
+
+	for i := range b.hoverLeases {
+		hl := &b.hoverLeases[i]
+		if hl.bindIdx >= len(snap.ChannelBinds) {
+			continue
+		}
+		cb := snap.ChannelBinds[hl.bindIdx]
+		if hl.nodeGen != cb.NodeGen {
+			b.DroppedStaleBinds++
+			continue
+		}
+		col := mix4(cb.FromColor, cb.ToColor, float32(min(max(hl.spring.Value, 0), 1)))
+		if !hl.hasApplied || col != hl.lastColor {
+			hl.lastColor, hl.hasApplied = col, true
+			if int(cb.ItemSlot) < len(work.Items) {
+				work.Items[cb.ItemSlot].Color0 = col
+				b.emitItemPatch(work, cb.ItemSlot)
+				mutated++
+				damage = unionRectF(damage, cb.Bounds)
+			}
+		}
+	}
+
+	for _, fl := range b.flips {
+		if fl.bindIdx >= len(snap.ChannelBinds) {
+			continue
+		}
+		cb := snap.ChannelBinds[fl.bindIdx]
+		if int(cb.TargetSlot) >= len(work.Transforms) {
+			continue
+		}
+		t := float32(max(fl.spring.Value, 0))
+		xf2d := cb.BaseTransform
+		xf2d[4] += fl.startDX * t
+		xf2d[5] += fl.startDY * t
+		work.Transforms[cb.TargetSlot] = scene.TransformGPUFrom2D(xf2d, work.Scale, false)
+		mutated++
+		damage = unionRectF(damage, cb.Bounds)
+	}
+
+	for _, slot := range b.changed {
+		if int(slot) < len(b.slots) {
+			b.slots[slot].dirty = false
+		}
+	}
+	b.changed = b.changed[:0]
+	if grid != nil && damage.W > 0 && damage.H > 0 {
+		grid.MarkRect(damage)
+	}
+	return mutated, damage
+}
+
+// ViewportNeeds evaluates virtualized scroll windows against current ChanScroll values.
+func (b *ChannelBank) ViewportNeeds(snap *FrameSnapshot, dst []ViewportNeed) []ViewportNeed {
+	dst = dst[:0]
+	if snap == nil {
+		return dst
+	}
+	for _, vp := range snap.Viewports {
+		ox, _ := b.Value(vp.ScrollChannelX)
+		oy, _ := b.Value(vp.ScrollChannelY)
+		dst = append(dst, ViewportNeed{ViewportID: vp.ViewportID, OffsetX: ox, OffsetY: oy, ViewportW: vp.ViewportW, ViewportH: vp.ViewportH})
+	}
+	return dst
+}
+
+func (b *ChannelBank) emitItemPatch(work *scene.GPUScene, slot uint32) {
+	if int(slot) < len(work.Items) {
+		work.Patches = append(work.Patches, scene.PatchRec{Item: work.Items[slot], Slot: slot, Flags: uint32(scene.PatchItem)})
+	}
+}
+
+func (b *ChannelBank) resolve(id ChannelID) (*channelSlot, uint32) {
+	if !id.Valid() {
+		return nil, 0
+	}
+	slot := id.Slot()
+	if int(slot) >= len(b.slots) {
+		return nil, 0
+	}
+	s := &b.slots[slot]
+	if !s.alive || uint32(s.gen) != id.Gen() {
+		return nil, 0
+	}
+	return s, slot
+}
+
+func (b *ChannelBank) markActive(slot uint32) {
+	if int(slot) < len(b.inActive) && !b.inActive[slot] {
+		b.inActive[slot] = true
+		b.activeList = append(b.activeList, slot)
+		b.ActiveChannelCount = len(b.activeList)
+	}
+}
+
+func (b *ChannelBank) markChanged(slot uint32) { b.changed = append(b.changed, slot) }
+
+func (b *ChannelBank) allocScroll() int32 {
+	if n := len(b.freeScrolls); n > 0 {
+		idx := b.freeScrolls[n-1]
+		b.freeScrolls = b.freeScrolls[:n-1]
+		b.scrolls[idx] = motion.ScrollState{}
+		return idx
+	}
+	idx := int32(len(b.scrolls))
+	b.scrolls = append(b.scrolls, motion.ScrollState{})
+	return idx
+}
+
+func (b *ChannelBank) allocLeaseParam() scene.ParamID {
+	if n := len(b.leasePool); n > 0 {
+		id := b.leasePool[n-1]
+		b.leasePool = b.leasePool[:n-1]
+		return id
+	}
+	id := b.nextLeaseID
+	b.nextLeaseID++
+	return id
+}
+
+func (b *ChannelBank) retireLeaseParam(id scene.ParamID) {
+	b.retireRing = append(b.retireRing, retireEntry{frame: b.frameSeq + RetireFrames, kind: retireParam, val: uint32(id)})
+}
+
+func (b *ChannelBank) evalOperand(id ChannelID, fallback float32) float32 {
+	if s, _ := b.resolve(id); s != nil {
+		return s.value
+	}
+	return fallback
+}
+
+func (b *ChannelBank) rebuildTopo() {
+	b.topoDirty = false
+	b.exprOrder = b.exprOrder[:0]
+	if cap(b.topoState) < len(b.slots) {
+		b.topoState = make([]uint8, len(b.slots))
+	} else {
+		b.topoState = b.topoState[:len(b.slots)]
+		clear(b.topoState)
+	}
+	for slot := 1; slot < len(b.slots); slot++ {
+		if s := &b.slots[slot]; s.alive && s.kind == ChanExpr && b.topoState[slot] == 0 {
+			b.visitExpr(uint32(slot))
+		}
+	}
+}
+
+func (b *ChannelBank) visitExpr(slot uint32) {
+	if int(slot) >= len(b.slots) || b.topoState[slot] != 0 {
+		return
+	}
+	b.topoState[slot] = 1
+	s := &b.slots[slot]
+	if s.alive && s.kind == ChanExpr {
+		for _, dep := range [3]ChannelID{s.exprArgA, s.exprArgB, s.exprArgT} {
+			if ds, dSlot := b.resolve(dep); ds != nil && ds.kind == ChanExpr && b.topoState[dSlot] == 0 {
+				b.visitExpr(dSlot)
+			}
+		}
+		b.exprOrder = append(b.exprOrder, slot)
+	}
+	b.topoState[slot] = 2
+}
+
+func mix4(a, b [4]float32, t float32) [4]float32 {
+	return [4]float32{a[0] + (b[0]-a[0])*t, a[1] + (b[1]-a[1])*t, a[2] + (b[2]-a[2])*t, a[3] + (b[3]-a[3])*t}
+}

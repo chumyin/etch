@@ -1,0 +1,247 @@
+package rt
+
+import (
+	"reflect"
+	"testing"
+	"time"
+
+	"github.com/ekesti/etch/gfx/geom"
+	"github.com/ekesti/etch/gfx/scene"
+)
+
+func hasGoPointer(t reflect.Type) bool {
+	switch t.Kind() {
+	case reflect.Pointer, reflect.UnsafePointer, reflect.Slice, reflect.Map,
+		reflect.Chan, reflect.Func, reflect.Interface, reflect.String:
+		return true
+	case reflect.Array:
+		return hasGoPointer(t.Elem())
+	case reflect.Struct:
+		for i := range t.NumField() {
+			if hasGoPointer(t.Field(i).Type) {
+				return true
+			}
+		}
+		return false
+	default:
+		return false
+	}
+}
+
+func TestChannelSlotAndBindArePointerFree(t *testing.T) {
+	if hasGoPointer(reflect.TypeFor[channelSlot]()) {
+		t.Fatalf("channelSlot must be 100%% Go-pointer-free")
+	}
+	if hasGoPointer(reflect.TypeFor[ChannelBind]()) {
+		t.Fatalf("ChannelBind must be 100%% Go-pointer-free")
+	}
+}
+
+func TestChannelBankTopologicalExprAndCycleGuard(t *testing.T) {
+	bank := NewChannelBank()
+	// Create dependent expression BEFORE its inputs to verify topological sorting, not slot order.
+	sum := bank.Create(ChanExpr, 0)
+	doubled := bank.Create(ChanExpr, 0)
+	a := bank.Create(ChanConst, 2)
+	c := bank.Create(ChanConst, 5)
+	tt := bank.Create(ChanConst, 0.5)
+	lerped := bank.Create(ChanExpr, 0)
+
+	bank.SetExpr(sum, ExprAdd, a, c, 0, 0, 0)
+	bank.SetExpr(doubled, ExprAdd, sum, sum, 0, 0, 0)
+	bank.SetExpr(lerped, ExprLerp, a, doubled, tt, 0, 0)
+
+	bank.StepAll(time.Millisecond*8, false)
+	if v, ok := bank.Value(sum); !ok || v != 7 {
+		t.Fatalf("sum = %v (ok=%v), want 7", v, ok)
+	}
+	if v, ok := bank.Value(doubled); !ok || v != 14 {
+		t.Fatalf("doubled = %v (ok=%v), want 14", v, ok)
+	}
+	if v, ok := bank.Value(lerped); !ok || v != 8 {
+		t.Fatalf("lerped = %v (ok=%v), want 8", v, ok)
+	}
+
+	// Self/mutual cycle must terminate safely without stack overflow.
+	x := bank.Create(ChanExpr, 1)
+	y := bank.Create(ChanExpr, 2)
+	bank.SetExpr(x, ExprAdd, y, 0, 0, 0, 1)
+	bank.SetExpr(y, ExprAdd, x, 0, 0, 0, 1)
+	bank.StepAll(time.Millisecond*8, false)
+}
+
+func TestChannelBankRetireRingThreeFramesAndABA(t *testing.T) {
+	bank := NewChannelBank()
+	c1 := bank.Create(ChanConst, 10)
+	slot1 := c1.Slot()
+	if !bank.Release(c1) {
+		t.Fatalf("Release failed")
+	}
+	if bank.Valid(c1) {
+		t.Fatalf("released channel still Valid")
+	}
+
+	// Slot must stay held for RetireFrames (3) ticks.
+	for i := range RetireFrames - 1 {
+		bank.RetireFrame()
+		cTmp := bank.Create(ChanConst, 1)
+		if cTmp.Slot() == slot1 {
+			t.Fatalf("slot %d recycled prematurely at frame %d", slot1, i+1)
+		}
+	}
+	bank.RetireFrame()
+	c2 := bank.Create(ChanConst, 20)
+	if c2.Slot() != slot1 {
+		t.Fatalf("expected recycled slot %d after 3 frames, got %d", slot1, c2.Slot())
+	}
+	if c2.Gen() == c1.Gen() {
+		t.Fatalf("generation failed to increment on reuse: %d", c2.Gen())
+	}
+	if bank.Valid(c1) {
+		t.Fatalf("stale handle c1 must never pass ABA check")
+	}
+}
+
+func TestTransientHoverLeasingZeroIdleCostAndRetirement(t *testing.T) {
+	const rows = 50000
+	bank := NewChannelBank()
+	enc := NewEncoder()
+	snap := &FrameSnapshot{}
+	enc.Begin(snap, 1, 1280, 800, 2, [4]float32{0, 0, 0, 1}, true)
+
+	base := [4]float32{0.1, 0.1, 0.1, 1}
+	hover := [4]float32{0.3, 0.6, 0.9, 1}
+	for i := range rows {
+		y := float64(i * 24)
+		r := geom.RectF{X: 0, Y: y, W: 400, H: 22}
+		item := enc.FillRect(r, [4]float32{}, base, 0, scene.KindRect, 0)
+		enc.BindTransientHover(item, uint64(i+1), 1, 0, base, hover, r, 400, 35)
+	}
+	work := snap.Scene
+	grid := &DirtyGrid{}
+	grid.Resize(1280, 800)
+
+	bank.InstallSnapshot(snap)
+	if bank.ActiveHoverLeases != 0 {
+		t.Fatalf("idle hover leases = %d, want 0", bank.ActiveHoverLeases)
+	}
+
+	// Hover row #42.
+	if !bank.SetHoverTarget(snap, 43, 1) {
+		t.Fatalf("expected hover target activation")
+	}
+	if bank.ActiveHoverLeases != 1 {
+		t.Fatalf("active hover leases = %d, want 1", bank.ActiveHoverLeases)
+	}
+	for range 30 {
+		bank.StepAll(time.Millisecond*8, false)
+		mut, _ := bank.ApplyToScene(snap, &work, grid)
+		if mut > 1 {
+			t.Fatalf("unexpected broad mutation count %d for single hovered row", mut)
+		}
+	}
+	if work.Items[42].Color0[2] <= 0.5 {
+		t.Fatalf("expected hovered item #42 color blend toward hover, got %v", work.Items[42].Color0)
+	}
+
+	// Unhover and settle back -> lease param retires after 3 frames.
+	bank.SetHoverTarget(snap, 0, 0)
+	for range 120 {
+		active := bank.StepAll(time.Millisecond*8, false)
+		bank.ApplyToScene(snap, &work, grid)
+		if !active && bank.ActiveHoverLeases == 0 {
+			break
+		}
+	}
+	if bank.ActiveHoverLeases != 0 {
+		t.Fatalf("expected hover lease to settle and retire, remaining=%d", bank.ActiveHoverLeases)
+	}
+	for range RetireFrames {
+		bank.RetireFrame()
+	}
+	if len(bank.leasePool) == 0 {
+		t.Fatalf("expected retired transient ParamID returned to leasePool")
+	}
+}
+
+func TestScaleLockHysteresisAndFLIPTransition(t *testing.T) {
+	bank := NewChannelBank()
+	scaleCh := bank.Create(ChanConst, 0)
+	enc := NewEncoder()
+	s1 := &FrameSnapshot{}
+	enc.Begin(s1, 1, 800, 600, 2, [4]float32{0, 0, 0, 1}, true)
+	xf := enc.PushTransform2D(scene.Transform2D{1, 0, 0, 1, 10, 20}, true)
+	enc.BindChannel(ChannelBind{
+		TargetKind:    TargetTransform2D,
+		Channel:       scaleCh,
+		TargetSlot:    uint32(xf),
+		BaseTransform: scene.Transform2D{1, 0, 0, 1, 10, 20},
+		SnapText:      true,
+		HasScale:      true,
+		ScaleBase:     1.0,
+		ScaleSpan:     0.5,
+		FLIPKey:       99,
+		Bounds:        geom.RectF{X: 10, Y: 20, W: 100, H: 40},
+	})
+	work := s1.Scene
+	bank.ApplyToScene(s1, &work, nil)
+	if locked := bank.lockedScales[uint32(xf)]; locked != 2.0 {
+		t.Fatalf("initial locked scale = %v, want 2.0", locked)
+	}
+	// +20% (< 1.25x): must remain locked at 2.0.
+	bank.Set(scaleCh, 0.4)
+	bank.ApplyToScene(s1, &work, nil)
+	if locked := bank.lockedScales[uint32(xf)]; locked != 2.0 {
+		t.Fatalf("sub-threshold locked scale mutated to %v", locked)
+	}
+	// +50% (>= 1.25x): must re-lock to 3.0.
+	bank.Set(scaleCh, 1.0)
+	bank.ApplyToScene(s1, &work, nil)
+	if locked := bank.lockedScales[uint32(xf)]; locked != 3.0 {
+		t.Fatalf("expected locked scale update to 3.0, got %v", locked)
+	}
+
+	// Publish second snapshot moving FLIPKey=99 from X=10 -> X=210.
+	s2 := &FrameSnapshot{}
+	enc.Begin(s2, 2, 800, 600, 2, [4]float32{0, 0, 0, 1}, true)
+	xf2 := enc.PushTransform2D(scene.Transform2D{1, 0, 0, 1, 210, 20}, false)
+	enc.BindChannel(ChannelBind{
+		TargetSlot:    uint32(xf2),
+		BaseTransform: scene.Transform2D{1, 0, 0, 1, 210, 20},
+		FLIPKey:       99,
+		Bounds:        geom.RectF{X: 210, Y: 20, W: 100, H: 40},
+	})
+	work2 := s2.Scene
+	bank.InstallSnapshot(s2)
+	if len(bank.flips) != 1 {
+		t.Fatalf("expected 1 FLIP transition, got %d", len(bank.flips))
+	}
+	mut, _ := bank.ApplyToScene(s2, &work2, nil)
+	if mut == 0 || work2.Transforms[xf2].H[0][3] >= 200 {
+		t.Fatalf("expected L1 FLIP offset pulling X back toward 10, got tx=%v", work2.Transforms[xf2].H[0][3])
+	}
+}
+
+func TestDirtyGridCoalesceAndBufferAgeRing(t *testing.T) {
+	var g DirtyGrid
+	g.Resize(1600, 1000)
+	var rects [16]geom.RectF
+
+	// BufferAge == 0 forces full redraw.
+	got, frac, full := g.CommitAndResolve(0, rects[:0])
+	if !full || frac != 1.0 || len(got) != 0 {
+		t.Fatalf("age=0 got full=%v frac=%v len=%d", full, frac, len(got))
+	}
+
+	// Clear history via steady clean frames.
+	for range dirtyRingLen {
+		_, _, _ = g.CommitAndResolve(1, rects[:0])
+	}
+
+	// Dirty one 100x100 cell -> age=2 includes this frame + previous clean frame = single tile.
+	g.MarkRect(geom.RectF{X: 110, Y: 110, W: 50, H: 50})
+	got, frac, full = g.CommitAndResolve(2, rects[:0])
+	if full || len(got) != 1 || frac <= 0 || frac > 0.02 {
+		t.Fatalf("expected single dirty tile rect, full=%v len=%d frac=%v", full, len(got), frac)
+	}
+}

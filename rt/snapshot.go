@@ -1,0 +1,206 @@
+package rt
+
+import (
+	"github.com/ekesti/etch/gfx/geom"
+	"github.com/ekesti/etch/gfx/gpu"
+	"github.com/ekesti/etch/gfx/scene"
+	"github.com/ekesti/etch/internal/os/driver"
+	"github.com/ekesti/etch/rt/hit"
+	"github.com/ekesti/etch/rt/motion"
+	"github.com/ekesti/etch/sys/input"
+)
+
+const (
+	// RetireFrames enforces Day-1 Invariants #1 and #2 (3-frame GPU swapchain lease).
+	RetireFrames = 3
+	// ScaleHysteresisRatio enforces Day-1 Invariant #1 (1.25x glyph scale-lock hysteresis).
+	ScaleHysteresisRatio = float32(1.25)
+)
+
+// ChannelID packs a 20-bit slot index and 12-bit generation into a uint32 handle.
+type ChannelID uint32
+
+// MakeChannelID constructs a ChannelID from a 1-based slot (1..1048575) and generation.
+func MakeChannelID(slot, gen uint32) ChannelID {
+	if slot == 0 {
+		return 0
+	}
+	return ChannelID((slot & 0xFFFFF) | ((gen & 0xFFF) << 20))
+}
+
+func (id ChannelID) Valid() bool { return id != 0 && (uint32(id)&0xFFFFF) != 0 }
+func (id ChannelID) Slot() uint32 {
+	return uint32(id) & 0xFFFFF
+}
+func (id ChannelID) Gen() uint32 {
+	return (uint32(id) >> 20) & 0xFFF
+}
+
+// ItemHandle addresses a stable slot + generation across snapshot updates.
+type ItemHandle struct {
+	Slot, Gen uint32
+}
+
+// ChannelKind selects how ChannelBank evaluates a channel slot.
+type ChannelKind uint8
+
+const (
+	ChanConst ChannelKind = iota
+	ChanThemeToken
+	ChanSpring
+	ChanTween
+	ChanTransition
+	ChanScroll
+	ChanExpr
+)
+
+// TargetKind selects which L0 GPU pool entry a ChannelBind mutates.
+type TargetKind uint8
+
+const (
+	TargetNone TargetKind = iota
+	TargetParamColor
+	TargetParamScalar
+	TargetTransform2D
+	TargetTransform3D
+	TargetClipRect
+	TargetClipRadii
+)
+
+// ExprOp selects a topological expression operator on ChanExpr slots.
+type ExprOp uint8
+
+const (
+	ExprLerp ExprOp = iota
+	ExprClamp
+	ExprSmoothstep
+	ExprMixColor
+	ExprAdd
+	ExprMul
+)
+
+// EventMask declares pointer/focus triggers for Transient Hover Leasing & ChannelBinds.
+type EventMask uint8
+
+const (
+	EventDirect EventMask = 0
+	EventHover  EventMask = 1 << 0
+	EventPress  EventMask = 1 << 1
+	EventFocus  EventMask = 1 << 2
+)
+
+// AnimSpec configures an imperative or declarative L1 channel animation (zero interface boxing).
+type AnimSpec struct {
+	Kind       ChannelKind
+	Spring     motion.SpringSpec
+	Tween      motion.TweenSpec
+	Transition motion.TransitionSpec
+}
+
+// ChannelBind is a pointer-free L2->L1 edge connecting an L1 Channel or EventMask
+// to an L0 GPU pool target or transient hover/press lease. Never read by GPU shaders.
+type ChannelBind struct {
+	TargetKind  TargetKind
+	EventMask   EventMask
+	SnapText    bool
+	HasScale    bool
+	Channel     ChannelID
+	ItemSlot    uint32
+	TargetSlot  uint32 // ParamID, Transform idx, or Clip idx
+	BaseParamID scene.ParamID
+	NodeID      uint64
+	NodeGen     uint32
+	ExprOp      ExprOp
+	AuxChannel  ChannelID
+
+	FromColor, ToColor   [4]float32
+	FromScalar, ToScalar [4]float32
+	BaseTransform        scene.Transform2D
+	AxisX, AxisY         float32 // e.g., translate scale per unit channel value
+	ScaleBase, ScaleSpan float32
+
+	// Pointer-free transient hover/press spring parameters.
+	SpringStiffness float32
+	SpringDamping   float32
+	SpringMass      float32
+
+	// Optional L1 FLIP layout transition key & bounds (Day-1 Invariant: L1-owned FLIP).
+	FLIPKey uint64
+	Bounds  geom.RectF
+}
+
+// ViewportWindow describes a virtualized visible window declared by L2 for pull paging.
+type ViewportWindow struct {
+	ViewportID     uint64
+	ScrollChannelX ChannelID
+	ScrollChannelY ChannelID
+	ViewportW      float32
+	ViewportH      float32
+	OverscanPx     float32
+	ContentW       float32
+	ContentH       float32
+}
+
+// ViewportNeed is emitted to L2 via Surface.OnViewportNeed when L1 scroll moves near an overscan edge.
+type ViewportNeed struct {
+	ViewportID uint64
+	OffsetX    float32
+	OffsetY    float32
+	ViewportW  float32
+	ViewportH  float32
+}
+
+// EventKind identifies an L1->L2 interaction notification emitted only for interactive handlers.
+type EventKind uint8
+
+const (
+	EventKindInput EventKind = iota
+	EventKindClick
+	EventKindHover
+	EventKindPress
+	EventKindFocus
+	EventKindScroll
+	EventKindModalDismiss
+)
+
+// Event delivers an interactive UI event from L1 to L2 without blocking L1 frame stepping.
+type Event struct {
+	Kind      EventKind
+	NodeID    uint64
+	NodeGen   uint32
+	Input     input.SurfaceEvent
+	RouterRes hit.RouterResult
+}
+
+// FrameSnapshot is the immutable L2->L1 boundary payload published atomically via Surface.Publish.
+type FrameSnapshot struct {
+	SnapGen        uint64
+	Scene          scene.GPUScene
+	Hits           []hit.Region
+	ChannelBinds   []ChannelBind
+	AccessNodes    []driver.AccessNode
+	DriverOverlays []driver.OverlayLayer
+	Viewports      []ViewportWindow
+	Resources      gpu.Resources
+	Opaque         bool
+
+	// Optional dev metadata (empty/nil in release builds).
+	DevItemToNode []uint64
+}
+
+// Reset clears snapshot slices while retaining backing capacities for L2 reuse across alternating builders.
+func (s *FrameSnapshot) Reset() {
+	if s == nil {
+		return
+	}
+	s.SnapGen = 0
+	s.Scene.Reset()
+	s.Hits = s.Hits[:0]
+	s.ChannelBinds = s.ChannelBinds[:0]
+	s.AccessNodes = s.AccessNodes[:0]
+	s.DriverOverlays = s.DriverOverlays[:0]
+	s.Viewports = s.Viewports[:0]
+	s.Resources = gpu.Resources{}
+	s.Opaque = false
+	s.DevItemToNode = s.DevItemToNode[:0]
+}
