@@ -18,6 +18,18 @@ var (
 	ErrFrameSkipped = errors.New("gpu: frame skipped")
 )
 
+// Renderer is the Etch 1.0 low-level GPU backend SPI implemented by Metal 3,
+// Vulkan 1.3, D3D12, and the Software Reference Oracle.
+type Renderer interface {
+	Caps() Caps
+	Resize(width, height int, scale float32) error
+	BufferAge() uint32
+	Render(sc *scene.GPUScene, plan *RDGPlan, res Resources) (FrameStats, error)
+	Present() error
+	SetResidency(tier ResidencyTier)
+	Destroy()
+}
+
 type Resources struct {
 	MaskAtlas   *atlas.PagedAtlas
 	ShapeAtlas  *atlas.PagedAtlas
@@ -62,7 +74,6 @@ type MotionHint interface {
 	SetMotionActive(active bool)
 }
 
-
 // OffscreenTargetExporter is an optional interface implemented by offscreen
 // Renderers that expose their rendered target texture for zero-copy compositing
 // or cross-surface GPU sharing.
@@ -76,4 +87,3 @@ type ExportPassReader interface {
 	ExportPassTexture(exportID uint16) (ExternalTextureDesc, bool)
 	ReadbackExportPass(exportID uint16, dst []byte) (stride, width, height int, ok bool)
 }
-

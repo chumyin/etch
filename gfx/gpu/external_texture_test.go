@@ -4,7 +4,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
-
 )
 
 func TestTextureRegistryLifecycleRetireRingAndWatch(t *testing.T) {
@@ -137,3 +136,62 @@ func TestTextureRegistryConcurrentRace(t *testing.T) {
 	}
 }
 
+func TestTextureRegistryFenceGatedRetirement(t *testing.T) {
+	t.Parallel()
+	r := NewTextureRegistry()
+	defer r.Close()
+
+	var rel1, rel2 atomic.Int32
+	h1, ok := r.Register(ExternalTextureDesc{
+		Kind:      ExternalHandleIOSurface,
+		Width:     64,
+		Height:    64,
+		Format:    TexFormatBGRA8Premul,
+		OnRelease: func() { rel1.Add(1) },
+	})
+	if !ok {
+		t.Fatal("Register h1 failed")
+	}
+
+	// Update moves gen 1 into retired queue; pinning fence 5 must hold OnRelease
+	// even after 3+ AdvanceFrame calls until CompleteFence(5) arrives.
+	h2, ok := r.Update(h1, ExternalTextureDesc{
+		Kind:      ExternalHandleIOSurface,
+		Width:     64,
+		Height:    64,
+		Format:    TexFormatBGRA8Premul,
+		OnRelease: func() { rel2.Add(1) },
+	})
+	if !ok || h2.Gen != 2 {
+		t.Fatalf("Update failed: h2=%+v ok=%v", h2, ok)
+	}
+	r.RetireOnFence(h1.ID, 5)
+	for range 4 {
+		r.AdvanceFrame()
+	}
+	if rel1.Load() != 0 {
+		t.Fatalf("gen 1 released prematurely before fence 5: %d", rel1.Load())
+	}
+	r.CompleteFence(4)
+	if rel1.Load() != 0 {
+		t.Fatalf("gen 1 released at fence 4 < 5: %d", rel1.Load())
+	}
+	r.CompleteFence(5)
+	if rel1.Load() != 1 || r.Snapshot().CompletedFence != 5 {
+		t.Fatalf("expected gen 1 released at fence 5, rel1=%d fence=%d", rel1.Load(), r.Snapshot().CompletedFence)
+	}
+
+	// Pinning fence 9 on live slot before Delete also gates release on fence 9.
+	r.RetireOnFence(h2.ID, 9)
+	if !r.DeleteHandle(h2) {
+		t.Fatal("DeleteHandle failed")
+	}
+	r.CompleteFence(8)
+	if rel2.Load() != 0 {
+		t.Fatalf("gen 2 released at fence 8 < 9: %d", rel2.Load())
+	}
+	r.CompleteFence(9)
+	if rel2.Load() != 1 {
+		t.Fatalf("expected gen 2 released at fence 9, rel2=%d", rel2.Load())
+	}
+}

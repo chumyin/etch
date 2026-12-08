@@ -9,6 +9,7 @@ const (
 	BackendSoftware BackendKind = iota
 	BackendMetal
 	BackendVulkan
+	BackendD3D12
 )
 
 func (b BackendKind) String() string {
@@ -19,27 +20,30 @@ func (b BackendKind) String() string {
 		return "metal"
 	case BackendVulkan:
 		return "vulkan"
+	case BackendD3D12:
+		return "d3d12"
 	default:
 		return fmt.Sprintf("backend(%d)", b)
 	}
 }
 
+const (
+	// DefaultMaxMemorylessDepth is the TBDR Tile-SRAM nesting budget (ADR-001/Exp D).
+	DefaultMaxMemorylessDepth    uint8  = 4
+	DefaultIMRScratchBudgetBytes uint32 = 2 << 20 // 2 MiB L2 ScratchRT cap (ADR-006/VK-3A)
+)
+
 // Caps describes the static and dynamic GPU capabilities exposed by a Renderer.
 type Caps struct {
-	Backend           BackendKind
-	UnifiedMemory     bool
-	PartialDamage     bool
-	MemorylessStencil bool
-	BackdropBlur      bool
-	NativeCompositor  bool
-	WideGamut         bool
-	ExternalTexture   bool
-	ExternalYCbCr     bool
-	SubtreeExport     bool
-	CustomShaders     bool
-	MaxTextureSize    int
-	MaxInFlight       int
-	HardwareMSAA      int
+	Backend                                            BackendKind
+	UnifiedMemory, PartialDamage, MemorylessStencil    bool
+	BackdropBlur, NativeCompositor, WideGamut          bool
+	ExternalTexture, ExternalYCbCr, SubtreeExport      bool
+	CustomShaders, HasLazilyAllocated, HasResidencySet bool
+	SupportsComputeROIBlur                             bool
+	MaxMemorylessDepth                                 uint8
+	IMRScratchBudgetBytes                              uint32
+	MaxTextureSize, MaxInFlight, HardwareMSAA          int
 }
 
 // FrameStats records compact, allocation-free per-frame telemetry from Render.
@@ -72,4 +76,3 @@ func UnpackRGBA8(rgba uint32) ColorF {
 		float32((rgba>>24)&0xFF) * inv255,
 	}
 }
-

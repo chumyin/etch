@@ -172,33 +172,37 @@ type regWatch struct {
 }
 
 type regSlot struct {
-	id       uint16
-	gen      uint32
-	hasCur   bool
-	desc     ExternalTextureDesc
-	watchers []regWatch
+	id          uint16
+	gen         uint32
+	hasCur      bool
+	retireFence uint64
+	desc        ExternalTextureDesc
+	watchers    []regWatch
 }
 
 type retiredTexEntry struct {
+	id          uint16
 	onRelease   func()
 	retireFrame uint64
+	retireFence uint64
 }
 
 // TextureRegistry manages external GPU and exported pass/surface textures by
 // compact uint16 IDs with generational handles, watch listeners, and a 3-frame
 // retire ring for safe zero-copy producer buffer recycling.
 type TextureRegistry struct {
-	mu         sync.RWMutex
-	frame      atomic.Uint64
-	writeEpoch atomic.Uint64
-	evictEpoch atomic.Uint64
-	nextID     uint16
-	nextWatch  uint64
-	slots      map[uint16]*regSlot
-	retired    []retiredTexEntry
-	notifyBuf  []func()
-	releaseBuf []func()
-	closed     bool
+	mu             sync.RWMutex
+	frame          atomic.Uint64
+	completedFence atomic.Uint64
+	writeEpoch     atomic.Uint64
+	evictEpoch     atomic.Uint64
+	nextID         uint16
+	nextWatch      uint64
+	slots          map[uint16]*regSlot
+	retired        []retiredTexEntry
+	notifyBuf      []func()
+	releaseBuf     []func()
+	closed         bool
 }
 
 // NewTextureRegistry allocates an empty TextureRegistry.
@@ -311,12 +315,8 @@ func (r *TextureRegistry) Update(h TextureHandle, desc ExternalTextureDesc) (Tex
 		}
 		return TextureHandle{}, false
 	}
-	if sl.hasCur && sl.desc.OnRelease != nil {
-		r.retired = append(r.retired, retiredTexEntry{
-			onRelease:   sl.desc.OnRelease,
-			retireFrame: r.frame.Load() + inFlightRetireFrames,
-		})
-	}
+	r.retireSlotLocked(sl)
+	sl.retireFence = 0
 	sl.gen++
 	if sl.gen == 0 {
 		sl.gen = 1
@@ -366,12 +366,7 @@ func (r *TextureRegistry) Delete(id uint16) bool {
 		r.mu.Unlock()
 		return false
 	}
-	if sl.hasCur && sl.desc.OnRelease != nil {
-		r.retired = append(r.retired, retiredTexEntry{
-			onRelease:   sl.desc.OnRelease,
-			retireFrame: r.frame.Load() + inFlightRetireFrames,
-		})
-	}
+	r.retireSlotLocked(sl)
 	delete(r.slots, id)
 	r.evictEpoch.Add(1)
 	cbs := r.snapshotWatchersLocked(sl)
@@ -388,31 +383,63 @@ func (r *TextureRegistry) DeleteHandle(h TextureHandle) bool {
 	return r.Delete(h.ID)
 }
 
-// AdvanceFrame advances the GPU frame counter and invokes any retired OnRelease
-// callbacks whose 3-frame retire fence has elapsed.
-func (r *TextureRegistry) AdvanceFrame() uint64 {
+func (r *TextureRegistry) retireSlotLocked(sl *regSlot) {
+	if sl.hasCur && sl.desc.OnRelease != nil {
+		r.retired = append(r.retired, retiredTexEntry{id: sl.id, onRelease: sl.desc.OnRelease, retireFrame: r.frame.Load() + inFlightRetireFrames, retireFence: sl.retireFence})
+	}
+}
+
+// RetireOnFence binds a GPU submission fence to pending retired entries for id
+// and id's active slot so OnRelease waits until CompleteFence reaches fence.
+func (r *TextureRegistry) RetireOnFence(id uint16, fence uint64) {
+	if r == nil || id == 0 || fence == 0 {
+		return
+	}
+	r.mu.Lock()
+	if sl := r.slots[id]; sl != nil {
+		sl.retireFence = max(sl.retireFence, fence)
+	}
+	for i := range r.retired {
+		if r.retired[i].id == id {
+			r.retired[i].retireFence = max(r.retired[i].retireFence, fence)
+		}
+	}
+	r.mu.Unlock()
+}
+
+// CompleteFence advances the completed GPU fence and invokes ready OnRelease hooks.
+func (r *TextureRegistry) CompleteFence(completedFence uint64) {
+	r.advanceAndDrain(false, completedFence)
+}
+
+// AdvanceFrame advances the GPU frame counter and invokes ready OnRelease hooks.
+func (r *TextureRegistry) AdvanceFrame() uint64 { return r.advanceAndDrain(true, 0) }
+
+func (r *TextureRegistry) advanceAndDrain(incFrame bool, completedFence uint64) uint64 {
 	if r == nil {
 		return 0
 	}
 	r.mu.Lock()
-	f := r.frame.Add(1)
-	var ready []func()
-	if len(r.retired) > 0 {
-		kept := r.retired[:0]
-		for i := range r.retired {
-			if r.retired[i].retireFrame <= f {
-				if r.retired[i].onRelease != nil {
-					ready = append(ready, r.retired[i].onRelease)
-				}
-			} else {
-				kept = append(kept, r.retired[i])
-			}
-		}
-		clear(r.retired[len(kept):])
-		r.retired = kept
+	f := r.frame.Load()
+	if incFrame {
+		f = r.frame.Add(1)
+	} else if completedFence > r.completedFence.Load() {
+		r.completedFence.Store(completedFence)
 	}
+	cf, kept := r.completedFence.Load(), r.retired[:0]
+	var ready []func()
+	for _, e := range r.retired {
+		if (e.retireFence == 0 && e.retireFrame <= f) || (e.retireFence > 0 && e.retireFence <= cf) {
+			if e.onRelease != nil {
+				ready = append(ready, e.onRelease)
+			}
+		} else {
+			kept = append(kept, e)
+		}
+	}
+	clear(r.retired[len(kept):])
+	r.retired = kept
 	r.mu.Unlock()
-
 	for _, fn := range ready {
 		fn()
 	}
@@ -580,6 +607,7 @@ type TextureInfo struct {
 // without copying pixel buffers.
 type TextureRegistrySnapshot struct {
 	Frame          uint64        `json:"frame"`
+	CompletedFence uint64        `json:"completed_fence,omitempty"`
 	WriteEpoch     uint64        `json:"write_epoch"`
 	EvictEpoch     uint64        `json:"evict_epoch"`
 	RetiredPending int           `json:"retired_pending"`
@@ -627,6 +655,7 @@ func (r *TextureRegistry) Snapshot() TextureRegistrySnapshot {
 	})
 	return TextureRegistrySnapshot{
 		Frame:          r.frame.Load(),
+		CompletedFence: r.completedFence.Load(),
 		WriteEpoch:     r.writeEpoch.Load(),
 		EvictEpoch:     r.evictEpoch.Load(),
 		RetiredPending: retiredPending,

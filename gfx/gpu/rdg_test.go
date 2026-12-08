@@ -1,0 +1,283 @@
+package gpu
+
+import (
+	"reflect"
+	"testing"
+
+	"github.com/ekesti/etch/gfx/geom"
+	"github.com/ekesti/etch/gfx/scene"
+)
+
+func typeHasPointers(t reflect.Type) bool {
+	switch t.Kind() {
+	case reflect.Pointer, reflect.UnsafePointer, reflect.Slice, reflect.Map, reflect.Chan, reflect.Func, reflect.Interface, reflect.String:
+		return true
+	case reflect.Array:
+		return typeHasPointers(t.Elem())
+	case reflect.Struct:
+		for i := range t.NumField() {
+			if typeHasPointers(t.Field(i).Type) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func TestRDGPointerFreePODAndBackendCaps(t *testing.T) {
+	t.Parallel()
+	if typeHasPointers(reflect.TypeOf(RDGTargetDesc{})) {
+		t.Fatal("RDGTargetDesc must be pointer-free")
+	}
+	if typeHasPointers(reflect.TypeOf(RDGPass{})) {
+		t.Fatal("RDGPass must be pointer-free")
+	}
+	if got := BackendD3D12.String(); got != "d3d12" {
+		t.Fatalf("BackendD3D12.String() = %q, want %q", got, "d3d12")
+	}
+}
+
+func TestRDGTBDRMemorylessDepth4AndSpill(t *testing.T) {
+	t.Parallel()
+	sc := &scene.GPUScene{Scale: 1, LayoutWidth: 1280, LayoutHeight: 720}
+	for i := range 5 {
+		sc.LayerOps = append(sc.LayerOps, scene.LayerOp{
+			Kind:   scene.LayerOpPush,
+			Blend:  scene.BlendMode(i % int(scene.BlendPlusLighter+1)),
+			Bounds: geom.RectF{X: 10, Y: 10, W: 200, H: 100},
+		})
+	}
+	for range 5 {
+		sc.LayerOps = append(sc.LayerOps, scene.LayerOp{Kind: scene.LayerOpPop})
+	}
+
+	caps := Caps{
+		Backend:            BackendMetal,
+		UnifiedMemory:      true,
+		MaxMemorylessDepth: DefaultMaxMemorylessDepth,
+	}
+	var c RDGCompiler
+	var plan RDGPlan
+	c.Compile(sc, caps, scene.CullCPU, geom.RectF{W: 1280, H: 720}, &plan)
+
+	if plan.Mode != RDGLowerTBDRMemoryless {
+		t.Fatalf("Mode = %v, want RDGLowerTBDRMemoryless", plan.Mode)
+	}
+	if len(plan.Targets) != 5 {
+		t.Fatalf("len(Targets) = %d, want 5", len(plan.Targets))
+	}
+	for i := range 4 {
+		if !plan.Targets[i].Memoryless {
+			t.Fatalf("target %d expected Memoryless=true within depth 4", i)
+		}
+	}
+	if plan.Targets[4].Memoryless {
+		t.Fatal("depth 5 target must spill out of Memoryless")
+	}
+	if plan.ScratchBytesUsed == 0 {
+		t.Fatal("expected spilled depth 5 target to account ScratchBytesUsed > 0")
+	}
+	var sawSpill bool
+	for _, p := range plan.Passes {
+		if p.UseLocalRead {
+			t.Fatal("Metal TBDR should not set Vulkan UseLocalRead=true")
+		}
+		if p.Kind == RDGPassScratchGroup && p.TargetIdx == 4 && p.SampleNearest {
+			sawSpill = true
+		}
+	}
+	if !sawSpill {
+		t.Fatal("expected spilled depth 5 RDGPassScratchGroup with SampleNearest=true")
+	}
+}
+
+func TestRDGVulkanTBDRLocalReadAndAllBlendsMasks(t *testing.T) {
+	t.Parallel()
+	sc := &scene.GPUScene{Scale: 1, LayoutWidth: 1080, LayoutHeight: 2400}
+	sc.LayerOps = append(sc.LayerOps,
+		scene.LayerOp{Kind: scene.LayerOpPush, Blend: scene.BlendHue, Bounds: geom.RectF{X: 0, Y: 0, W: 300, H: 200}},
+		scene.LayerOp{Kind: scene.LayerOpMaskBegin, Mask: scene.MaskInvertedAlpha, Bounds: geom.RectF{X: 0, Y: 0, W: 300, H: 200}},
+		scene.LayerOp{Kind: scene.LayerOpMaskEnd},
+		scene.LayerOp{Kind: scene.LayerOpPop},
+	)
+	caps := Caps{
+		Backend:            BackendVulkan,
+		HasLazilyAllocated: true,
+		MaxMemorylessDepth: 4,
+	}
+	var c RDGCompiler
+	var plan RDGPlan
+	c.Compile(sc, caps, scene.CullGPU, geom.RectF{W: 1080, H: 2400}, &plan)
+
+	if plan.Mode != RDGLowerTBDRMemoryless {
+		t.Fatalf("Mode = %v, want RDGLowerTBDRMemoryless", plan.Mode)
+	}
+	if len(plan.Passes) == 0 || plan.Passes[0].Kind != RDGPassGPUCull {
+		t.Fatalf("expected leading RDGPassGPUCull pass, got %+v", plan.Passes)
+	}
+	var sawLocal, sawMask, sawHue bool
+	for _, p := range plan.Passes {
+		if p.UseLocalRead {
+			sawLocal = true
+		}
+		if p.Mask == scene.MaskInvertedAlpha && p.SecondaryTargetIdx >= 0 {
+			sawMask = true
+		}
+		if p.Blend == scene.BlendHue {
+			sawHue = true
+		}
+	}
+	if !sawLocal || !sawMask || !sawHue {
+		t.Fatalf("missing flags on Vulkan TBDR: local=%v mask=%v hue=%v", sawLocal, sawMask, sawHue)
+	}
+}
+
+func TestRDGIMRL2ScratchBudgetAndOverflowScissored(t *testing.T) {
+	t.Parallel()
+	sc := &scene.GPUScene{
+		Scale:        1,
+		LayoutWidth:  2560,
+		LayoutHeight: 1600,
+		Patches:      make([]scene.PatchRec, 1),
+	}
+	// 4 x (400x256x4 = 409,600 B) = 1,638,400 B <= 2 MiB; 5th (800x512x4 = 1,638,400 B) overflows.
+	for i := range 4 {
+		sc.LayerOps = append(sc.LayerOps,
+			scene.LayerOp{Kind: scene.LayerOpPush, Blend: scene.BlendMultiply, Bounds: geom.RectF{X: float64(i * 50), Y: 20, W: 400, H: 256}},
+			scene.LayerOp{Kind: scene.LayerOpPop},
+		)
+	}
+	sc.LayerOps = append(sc.LayerOps,
+		scene.LayerOp{Kind: scene.LayerOpPush, Blend: scene.BlendScreen, Bounds: geom.RectF{X: 10, Y: 300, W: 800, H: 512}},
+		scene.LayerOp{Kind: scene.LayerOpPop},
+	)
+
+	caps := Caps{
+		Backend:               BackendVulkan,
+		HasLazilyAllocated:    false,
+		MaxMemorylessDepth:    0,
+		IMRScratchBudgetBytes: DefaultIMRScratchBudgetBytes,
+	}
+	var c RDGCompiler
+	var plan RDGPlan
+	c.Compile(sc, caps, scene.CullCPU, geom.RectF{W: 2560, H: 1600}, &plan)
+
+	if plan.Mode != RDGLowerIMRL2Scratch {
+		t.Fatalf("Mode = %v, want RDGLowerIMRL2Scratch", plan.Mode)
+	}
+	if plan.Passes[0].Kind != RDGPassScatterPatch {
+		t.Fatalf("expected RDGPassScatterPatch first, got %v", plan.Passes[0].Kind)
+	}
+	if plan.ScratchBytesUsed != 4*400*256*4 || plan.ScratchBytesUsed > DefaultIMRScratchBudgetBytes {
+		t.Fatalf("ScratchBytesUsed = %d, want %d <= %d", plan.ScratchBytesUsed, 4*400*256*4, DefaultIMRScratchBudgetBytes)
+	}
+	var scratchCount, scissoredCount int
+	for _, p := range plan.Passes {
+		if p.UseLocalRead {
+			t.Fatal("ADR-006 violation: UseLocalRead must NEVER be true on desktop IMR")
+		}
+		if p.Kind == RDGPassScratchGroup {
+			if !p.SampleNearest {
+				t.Fatal("VK-3A violation: IMR ScratchRT pass must set SampleNearest=true")
+			}
+			scratchCount++
+			if p.UseScissoredPerGroup {
+				scissoredCount++
+			}
+		}
+	}
+	if scratchCount != 5 || scissoredCount != 1 {
+		t.Fatalf("scratchCount=%d scissoredCount=%d, want 5 and 1", scratchCount, scissoredCount)
+	}
+}
+
+func TestRDGComputeROIBlurAndExportInvariants(t *testing.T) {
+	t.Parallel()
+	sc := &scene.GPUScene{Scale: 2, LayoutWidth: 1280, LayoutHeight: 720}
+	sc.LayerOps = []scene.LayerOp{
+		{Kind: scene.LayerOpEffect, EffectPad: 8, BlurRadius: 12, Bounds: geom.RectF{X: 100, Y: 100, W: 200, H: 100}},
+		{Kind: scene.LayerOpBackdrop, EffectPad: 6, BlurRadius: 18, Bounds: geom.RectF{X: 2, Y: 2, W: 50, H: 50}},
+		{Kind: scene.LayerOpExport, ExportID: 77, Bounds: geom.RectF{X: 10, Y: 20, W: 300, H: 150}},
+	}
+	caps := Caps{Backend: BackendD3D12, SupportsComputeROIBlur: true, SubtreeExport: true}
+	var c RDGCompiler
+	var plan RDGPlan
+	c.Compile(sc, caps, scene.CullCPU, geom.RectF{W: 1280, H: 720}, &plan)
+
+	if len(plan.Targets) != 3 {
+		t.Fatalf("len(Targets) = %d, want 3", len(plan.Targets))
+	}
+	// Effect 0: expanded [92, 92, 216, 116] @ 2x -> 432x232 RGBA8Unorm.
+	t0 := plan.Targets[0]
+	if t0.Format != RDGFormatRGBA8Unorm || t0.Width != 432 || t0.Height != 232 || t0.Memoryless {
+		t.Fatalf("unexpected effect target: %+v", t0)
+	}
+	p0 := plan.Passes[0]
+	if p0.Kind != RDGPassComputeROIBlur || p0.CopyROI != (geom.RectF{X: 92, Y: 92, W: 216, H: 116}) || p0.EffectPad != 8 {
+		t.Fatalf("unexpected effect pass: %+v", p0)
+	}
+	// Backdrop 1: clamped to viewport origin [0, 0, 58, 58].
+	p1 := plan.Passes[1]
+	if p1.Kind != RDGPassComputeROIBlur || p1.CopyROI != (geom.RectF{X: 0, Y: 0, W: 58, H: 58}) {
+		t.Fatalf("unexpected clamped backdrop ROI: %+v", p1.CopyROI)
+	}
+	// Export 2: Persistent && Exportable && !Memoryless && EmitExportBarrier.
+	t2 := plan.Targets[2]
+	if !t2.Persistent || !t2.Exportable || t2.Memoryless || t2.ExportID != 77 {
+		t.Fatalf("export target invariant violated: %+v", t2)
+	}
+	p2 := plan.Passes[2]
+	if p2.Kind != RDGPassExport || !p2.EmitExportBarrier || p2.TargetIdx != 2 {
+		t.Fatalf("export pass invariant violated: %+v", p2)
+	}
+}
+
+func makeBenchRDGScene() *scene.GPUScene {
+	sc := &scene.GPUScene{
+		Scale:        2,
+		LayoutWidth:  2560,
+		LayoutHeight: 1600,
+		Patches:      make([]scene.PatchRec, 4),
+		Spans:        make([]scene.SpanDesc, 6),
+	}
+	sc.LayerOps = []scene.LayerOp{
+		{Kind: scene.LayerOpPush, SpanIdx: 1, Blend: scene.BlendMultiply, Bounds: geom.RectF{X: 40, Y: 40, W: 300, H: 200}},
+		{Kind: scene.LayerOpMaskBegin, SpanIdx: 2, Mask: scene.MaskAlpha, Bounds: geom.RectF{X: 40, Y: 40, W: 300, H: 200}},
+		{Kind: scene.LayerOpMaskEnd, SpanIdx: 3},
+		{Kind: scene.LayerOpPop, SpanIdx: 4},
+		{Kind: scene.LayerOpBackdrop, SpanIdx: 4, EffectPad: 8, BlurRadius: 16, Bounds: geom.RectF{X: 400, Y: 100, W: 240, H: 120}},
+		{Kind: scene.LayerOpExport, SpanIdx: 5, ExportID: 3, Bounds: geom.RectF{X: 20, Y: 20, W: 128, H: 128}},
+	}
+	return sc
+}
+
+func TestRDGCompileZeroAllocs(t *testing.T) {
+	sc := makeBenchRDGScene()
+	caps := Caps{Backend: BackendVulkan, IMRScratchBudgetBytes: DefaultIMRScratchBudgetBytes, SupportsComputeROIBlur: true}
+	vp := geom.RectF{W: 2560, H: 1600}
+	var c RDGCompiler
+	var plan RDGPlan
+	c.Compile(sc, caps, scene.CullGPU, vp, &plan)
+
+	allocs := testing.AllocsPerRun(50, func() {
+		c.Compile(sc, caps, scene.CullGPU, vp, &plan)
+	})
+	if allocs != 0 {
+		t.Fatalf("warm RDGCompiler.Compile allocated %.1f times/run (want 0)", allocs)
+	}
+}
+
+func BenchmarkRDGCompile(b *testing.B) {
+	sc := makeBenchRDGScene()
+	caps := Caps{Backend: BackendVulkan, IMRScratchBudgetBytes: DefaultIMRScratchBudgetBytes, SupportsComputeROIBlur: true}
+	vp := geom.RectF{W: 2560, H: 1600}
+	var c RDGCompiler
+	var plan RDGPlan
+	c.Compile(sc, caps, scene.CullGPU, vp, &plan)
+
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		c.Compile(sc, caps, scene.CullGPU, vp, &plan)
+	}
+}
