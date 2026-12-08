@@ -1,0 +1,136 @@
+package scene
+
+import "github.com/ekesti/etch/gfx/geom"
+
+// CullMode selects whether per-frame visibility culling runs on CPU or GPU compute.
+type CullMode uint8
+
+const (
+	CullCPU CullMode = iota
+	CullGPU
+)
+
+// CullThresholds calibrates the CPU vs GPU culling crossover (Exp F2 & VK-4B).
+type CullThresholds struct {
+	PartialCPUMax, FullCPUMax, PanGPUMinItems int
+}
+
+// DefaultTBDRThresholds returns calibrated thresholds for Apple Silicon / TBDR GPUs.
+func DefaultTBDRThresholds() CullThresholds { return CullThresholds{1000, 1000, 256} }
+
+// DefaultIMRThresholds returns calibrated thresholds for desktop IMR GPUs (RADV/D3D12).
+func DefaultIMRThresholds() CullThresholds { return CullThresholds{5000, 1000, 256} }
+
+// SelectCullMode chooses CullCPU or CullGPU from scene size, visibility, dirty area, and pan state.
+func SelectCullMode(totalItems, estVisible int, dirtyAreaFrac float32, hasActivePan bool, cfg CullThresholds) CullMode {
+	if hasActivePan && totalItems >= cfg.PanGPUMinItems {
+		return CullGPU
+	}
+	if dirtyAreaFrac < 0.99 && estVisible <= cfg.PartialCPUMax {
+		return CullCPU
+	}
+	if dirtyAreaFrac >= 0.99 && (estVisible < cfg.FullCPUMax || totalItems < cfg.FullCPUMax) {
+		return CullCPU
+	}
+	return CullGPU
+}
+
+// SpanDrawRange records the slice ranges emitted into CPUDrawList for one SpanDesc.
+type SpanDrawRange struct {
+	OpaqueStart, OpaqueCount uint32
+	DrawStart, DrawCount     uint32
+	ScreenBounds             geom.RectF
+}
+
+// CPUDrawList holds zero-alloc reusable CPU culling outputs for Pass A and Pass B.
+type CPUDrawList struct {
+	OpaqueIndices, DrawIndices []uint32
+	Buckets                    []DrawBucket
+	Spans                      []SpanDrawRange
+}
+
+// Reset clears all output slices while preserving backing capacities.
+func (d *CPUDrawList) Reset() {
+	d.OpaqueIndices, d.DrawIndices = d.OpaqueIndices[:0], d.DrawIndices[:0]
+	d.Buckets, d.Spans = d.Buckets[:0], d.Spans[:0]
+}
+
+// CPUDrawListBuilder culls GPUScene items against viewport and dirty rectangles on CPU.
+type CPUDrawListBuilder struct{}
+
+// Build populates dst with per-span Pass A opaque indices, Pass B draw indices, and PSO buckets.
+// Once dst slices have sufficient capacity, Build performs zero heap allocations.
+func (b *CPUDrawListBuilder) Build(sc *GPUScene, dirtyRects []geom.RectF, viewport geom.RectF, dst *CPUDrawList) {
+	if dst == nil {
+		return
+	}
+	dst.Reset()
+	if sc == nil || viewport.W <= 0 || viewport.H <= 0 || len(sc.Items) == 0 || len(sc.Bounds) == 0 {
+		return
+	}
+	nItems := uint32(min(len(sc.Items), len(sc.Bounds)))
+	if len(sc.Spans) == 0 {
+		b.cullSpan(sc, 0, nItems, dirtyRects, viewport, dst)
+	} else {
+		for i := range sc.Spans {
+			sp := sc.Spans[i]
+			b.cullSpan(sc, min(sp.FirstItem, nItems), min(sp.FirstItem+sp.ItemCount, nItems), dirtyRects, viewport, dst)
+		}
+	}
+}
+
+func (b *CPUDrawListBuilder) cullSpan(sc *GPUScene, start, end uint32, dirtyRects []geom.RectF, viewport geom.RectF, dst *CPUDrawList) {
+	opqStart, drawStart := uint32(len(dst.OpaqueIndices)), uint32(len(dst.DrawIndices))
+	var sb geom.RectF
+	for i := start; i < end; i++ {
+		cb := sc.Bounds[i]
+		if cb.LX1 <= cb.LX0 || cb.LY1 <= cb.LY0 {
+			continue
+		}
+		xfIdx, flags := UnpackXFFlags(cb.XFFlags)
+		if int(xfIdx) >= len(sc.Transforms) || sc.Transforms[xfIdx].FrontFacing == 0 {
+			continue
+		}
+		sr, ok := ProjectRectH(sc.Transforms[xfIdx], geom.RectF{X: float64(cb.LX0), Y: float64(cb.LY0), W: float64(cb.LX1 - cb.LX0), H: float64(cb.LY1 - cb.LY0)})
+		if !ok || !rectIntersects(sr, viewport) {
+			continue
+		}
+		hit := len(dirtyRects) == 0
+		for d := range dirtyRects {
+			if rectIntersects(sr, dirtyRects[d]) {
+				hit = true
+				break
+			}
+		}
+		if !hit {
+			continue
+		}
+		if sb.W == 0 {
+			sb = sr
+		} else {
+			x0, y0 := min(sb.X, sr.X), min(sb.Y, sr.Y)
+			sb = geom.RectF{X: x0, Y: y0, W: max(sb.X+sb.W, sr.X+sr.W) - x0, H: max(sb.Y+sb.H, sr.Y+sr.H) - y0}
+		}
+		if flags&FlagOpaqueRect != 0 && sc.Items[i].ClipIdx == ClipNone {
+			dst.OpaqueIndices = append(dst.OpaqueIndices, i)
+		}
+		drawFirst, instCount := uint32(len(dst.DrawIndices)), max(cb.GlyphCount, 1)
+		for g := uint32(0); g < instCount; g++ {
+			dst.DrawIndices = append(dst.DrawIndices, i|(g<<20))
+		}
+		if nb := len(dst.Buckets); nb > 0 && dst.Buckets[nb-1].PSOBucket == cb.PSOBucket {
+			dst.Buckets[nb-1].Count += instCount
+		} else {
+			dst.Buckets = append(dst.Buckets, DrawBucket{PSOBucket: cb.PSOBucket, FirstIdx: drawFirst, Count: instCount})
+		}
+	}
+	dst.Spans = append(dst.Spans, SpanDrawRange{
+		OpaqueStart: opqStart, OpaqueCount: uint32(len(dst.OpaqueIndices)) - opqStart,
+		DrawStart: drawStart, DrawCount: uint32(len(dst.DrawIndices)) - drawStart, ScreenBounds: sb,
+	})
+}
+
+func rectIntersects(a, b geom.RectF) bool {
+	return a.W > 0 && a.H > 0 && b.W > 0 && b.H > 0 &&
+		a.X < b.X+b.W && a.X+a.W > b.X && a.Y < b.Y+b.H && a.Y+a.H > b.Y
+}
