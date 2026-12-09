@@ -22,20 +22,11 @@ func (r *Renderer) Render(sc *scene.GPUScene, plan *gpu.RDGPlan, res gpu.Resourc
 	runtime.LockOSThread()
 	pool := poolPush()
 	defer func() { poolPop(pool); runtime.UnlockOSThread() }()
-	r.finishCmd(r.slots[r.curSlot].cmd)
-	r.slots[r.curSlot].cmd = 0
-	slot, seq := &r.slots[r.curSlot], r.frameSeq.Add(1)
-	r.fence, r.computeFence = slot.fence, slot.computeFence
-	slot.ensureAllStatic(r.dev.mtlDev, r.resSet)
-	res.Textures.AdvanceFrame()
-	res.Materials.AdvanceFrame()
 	var targetTex, drawable id
-	var canPartial bool
 	if r.isOffscreen {
 		if targetTex = r.offscreenTex; targetTex == 0 {
 			return stats, gpu.ErrFrameSkipped
 		}
-		canPartial = !r.needFullFrame && r.offscreenRendered && r.offscreenTex != 0
 	} else {
 		wantSync := r.layerChanged || r.needFullFrame
 		if r.metalLayer != 0 && r.txMode != wantSync {
@@ -46,6 +37,18 @@ func (r *Renderer) Render(sc *scene.GPUScene, plan *gpu.RDGPlan, res gpu.Resourc
 			return stats, gpu.ErrFrameSkipped
 		}
 		targetTex = msg0(drawable, selTexture)
+	}
+	r.finishCmd(r.slots[r.curSlot].cmd)
+	r.slots[r.curSlot].cmd = 0
+	slot, seq := &r.slots[r.curSlot], r.frameSeq.Add(1)
+	r.fence, r.computeFence = slot.fence, slot.computeFence
+	slot.ensureAllStatic(r.dev.mtlDev, r.resSet)
+	res.Textures.AdvanceFrame()
+	res.Materials.AdvanceFrame()
+	var canPartial bool
+	if r.isOffscreen {
+		canPartial = !r.needFullFrame && r.offscreenRendered && r.offscreenTex != 0
+	} else {
 		canPartial = r.resolveLiveDrawablePartial(textureIOSurfaceID(targetTex), seq)
 	}
 	r.lastQueriedSurfID, r.lastQueriedAge = 0, 0

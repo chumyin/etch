@@ -402,12 +402,20 @@ type CommitResult struct {
 // Apply merges batch into SceneStore, patching work and snap in-place when possible
 // or re-materializing ordered pools when layout order, resources, or segment capacities change.
 func (st *SceneStore) Apply(batch *CommitBatch, work *scene.GPUScene, snap *FrameSnapshot, hitIdx *hit.Index, access *AccessSync, dirty *DirtyGrid) CommitResult {
+	return st.ApplyBatch(batch, work, snap, hitIdx, access, dirty, false)
+}
+
+// ApplyBatch merges batch into SceneStore; when accumulate is true, previously recorded
+// Dirty*Ranges, FullPoolDirty, and pendingLocalDmg from earlier batches in the same frame are preserved.
+func (st *SceneStore) ApplyBatch(batch *CommitBatch, work *scene.GPUScene, snap *FrameSnapshot, hitIdx *hit.Index, access *AccessSync, dirty *DirtyGrid, accumulate bool) CommitResult {
 	var res CommitResult
 	if batch == nil || work == nil || snap == nil {
 		return res
 	}
 	st.ensureInit()
-	st.pendingLocalDmg = st.pendingLocalDmg[:0]
+	if !accumulate {
+		st.pendingLocalDmg = st.pendingLocalDmg[:0]
+	}
 
 	orderSame := !batch.FullReplace && len(st.order) > 0 && len(batch.Deletes) == 0 && work.StoreVersion != 0
 	if orderSame && len(batch.Order) > 0 {
@@ -594,11 +602,13 @@ func (st *SceneStore) Apply(batch *CommitBatch, work *scene.GPUScene, snap *Fram
 	}
 
 	// Lock-free in-place patch fast path: mutate only dirty segment slot ranges.
-	work.DirtyItemRanges = work.DirtyItemRanges[:0]
-	work.DirtyGlyphRanges = work.DirtyGlyphRanges[:0]
-	work.DirtyParamRanges = work.DirtyParamRanges[:0]
-	work.FullPoolDirty = false
-	work.Patches = work.Patches[:0]
+	if !accumulate {
+		work.DirtyItemRanges = work.DirtyItemRanges[:0]
+		work.DirtyGlyphRanges = work.DirtyGlyphRanges[:0]
+		work.DirtyParamRanges = work.DirtyParamRanges[:0]
+		work.FullPoolDirty = false
+		work.Patches = work.Patches[:0]
+	}
 	snap.SnapGen = batch.Gen
 	work.SnapGen = batch.Gen
 	snap.Resources = st.resources
@@ -810,7 +820,7 @@ func (st *SceneStore) canPatchInPlace(seg *storeSeg, d *SegmentDelta) bool {
 		len(d.Transforms) > 0 || len(d.Clips) > 0 {
 		return false
 	}
-	return seg.dx == 0 && seg.dy == 0 && d.BaseXF == seg.baseXF && d.BaseClip == seg.baseClip
+	return seg.dx == 0 && seg.dy == 0 && (d.BaseXF == seg.baseXF || d.BaseXF == seg.globalBaseXF) && (d.BaseClip == seg.baseClip || d.BaseClip == seg.globalBaseClip)
 }
 
 func (st *SceneStore) patchSegmentInPlace(seg *storeSeg, work *scene.GPUScene, snap *FrameSnapshot) (bindsChanged, hitsChanged, accessChanged bool) {

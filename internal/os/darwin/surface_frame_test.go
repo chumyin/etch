@@ -582,7 +582,17 @@ func TestDisplayLinkImmediateWakeStaysPausedAndBypassesCoast(t *testing.T) {
 		t.Fatalf("cold immediate during coast: soon=%v due=%v, want true/false", s.soon, s.due)
 	}
 	ph.drain()
-	if len(h.events) != 2 {
-		t.Fatalf("expected second unpaced immediate event during coast, got %d total events", len(h.events))
+	// 4. Warm FrameImmediate arriving while link is running & coasting (!due && !deferred) also bypasses coast via drawSoon.
+	s.due = false
+	s.deferred = false
+	s.soon = false
+	s.lastFrame = time.Now()
+	s.requestFrameDisplayLink(driver.FrameImmediate, true)
+	if !s.soon || s.due {
+		t.Fatalf("warm immediate during idle coast: soon=%v due=%v, want true/false", s.soon, s.due)
+	}
+	ph.drain()
+	if len(h.events) != 3 || h.events[2].Paced {
+		t.Fatalf("expected third unpaced immediate event during warm idle coast, got %+v", h.events)
 	}
 }

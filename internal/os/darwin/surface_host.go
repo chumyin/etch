@@ -233,7 +233,7 @@ func (s *surface) RequestFrame(urgency driver.FrameUrgency) {
 func (s *surface) requestFrameDisplayLink(urgency driver.FrameUrgency, visible bool) {
 	cold := time.Since(s.lastFrame) > 2*s.refresh()
 	switch {
-	case s.linkRunning && !s.due && !s.deferred && urgency == driver.FrameImmediate && cold && (visible || !s.drawn):
+	case s.linkRunning && !s.due && !s.deferred && urgency == driver.FrameImmediate && (visible || !s.drawn):
 		s.drawSoon()
 	case s.linkRunning:
 		s.due = true

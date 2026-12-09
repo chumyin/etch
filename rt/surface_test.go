@@ -17,13 +17,15 @@ import (
 )
 
 type mockRenderer struct {
-	mu         sync.Mutex
-	renders    atomic.Uint64
-	presents   atomic.Uint64
-	residency  gpu.ResidencyTier
-	failNext   atomic.Bool
-	bufferAge  uint32
-	resizedCnt int
+	mu             sync.Mutex
+	renders        atomic.Uint64
+	presents       atomic.Uint64
+	residency      gpu.ResidencyTier
+	failNext       atomic.Bool
+	skipNext       atomic.Bool
+	bufferAge      uint32
+	resizedCnt     int
+	lastDirtyRects []geom.RectF
 }
 
 func (m *mockRenderer) Caps() gpu.Caps {
@@ -40,6 +42,12 @@ func (m *mockRenderer) Render(sc *scene.GPUScene, plan *gpu.RDGPlan, res gpu.Res
 	if m.failNext.Swap(false) {
 		return gpu.FrameStats{}, ErrDeviceLost
 	}
+	if m.skipNext.Swap(false) {
+		return gpu.FrameStats{}, gpu.ErrFrameSkipped
+	}
+	m.mu.Lock()
+	m.lastDirtyRects = append(m.lastDirtyRects[:0], sc.DirtyRects...)
+	m.mu.Unlock()
 	m.renders.Add(1)
 	return gpu.FrameStats{Draws: uint32(len(sc.Items))}, nil
 }
@@ -421,5 +429,102 @@ func TestSurfaceHandleEventKeyPressedTextInputOutcome(t *testing.T) {
 		if got := surf.HandleEvent(ev, time.Millisecond); got != input.OutcomeHandled {
 			t.Fatalf("active non-typing/shortcut %+v got %v, want %v", ev, got, input.OutcomeHandled)
 		}
+	}
+}
+
+func TestSurfacePublishCommitFIFOQueuePreservesAllDeltas(t *testing.T) {
+	mr := &mockRenderer{bufferAge: 1}
+	surf := NewSurface(mr, 800, 600, 1)
+
+	enc := NewEncoder()
+	var initSnap FrameSnapshot
+	enc.Begin(&initSnap, 1, 800, 600, 1, [4]float32{0, 0, 0, 1}, true)
+	b0 := surf.AcquireCommit()
+	b0.Gen = 1
+	b0.LayoutWidth, b0.LayoutHeight, b0.Scale = 800, 600, 1
+	b0.FullReplace, b0.FullDamage = true, true
+	for i := range 3 {
+		sid := SegmentID(i + 1)
+		mark := enc.MarkSegment()
+		y := float64(i * 40)
+		enc.FillRect(geom.RectF{X: 10, Y: y, W: 80, H: 20}, [4]float32{}, [4]float32{1, 0, 0, 1}, 0, scene.KindRect, 0)
+		delta := b0.AcquireDelta(sid)
+		enc.FinishSegment(mark, sid, 0, 0, false, delta)
+		b0.Order = append(b0.Order, OrderEntry{ID: sid})
+	}
+	surf.PublishCommit(b0)
+	if rendered, err := surf.StepFrame(8*time.Millisecond, 16*time.Millisecond); err != nil || !rendered {
+		t.Fatalf("initial StepFrame: rendered=%v err=%v", rendered, err)
+	}
+
+	// Publish 3 consecutive single-segment delta commits before a single StepFrame.
+	for i := range 3 {
+		var segSnap FrameSnapshot
+		enc.BeginStandaloneSegment(&segSnap, 800, 600, 1, 0, scene.TransformGPU{}, scene.ClipNone, false, scene.ClipNode{}, false, [4]float32{})
+		mark := enc.MarkSegment()
+		y := float64(i * 40)
+		enc.FillRect(geom.RectF{X: 10, Y: y, W: 80, H: 20}, [4]float32{}, [4]float32{0, float32(i+1) * 0.25, 1, 1}, 0, scene.KindRect, 0)
+		nb, _ := ComputeRangeScreenBounds(&segSnap.Scene, int(mark.ItemStart), mark.LayerOpStart)
+		b := surf.AcquireCommit()
+		b.Gen = uint64(i + 2)
+		b.LayoutWidth, b.LayoutHeight, b.Scale = 800, 600, 1
+		b.HasExplicitDamage = true
+		sid := SegmentID(i + 1)
+		delta := b.AcquireDelta(sid)
+		enc.FinishSegment(mark, sid, 0, 0, false, delta)
+		delta.Dynamic = true
+		delta.LocalDamage = append(delta.LocalDamage, nb)
+		surf.PublishCommit(b)
+	}
+
+	if rendered, err := surf.StepFrame(8*time.Millisecond, 24*time.Millisecond); err != nil || !rendered {
+		t.Fatalf("coalesced StepFrame: rendered=%v err=%v", rendered, err)
+	}
+	ws := surf.WorkScene()
+	if len(ws.Items) != 3 {
+		t.Fatalf("expected 3 items, got %d", len(ws.Items))
+	}
+	for i := range 3 {
+		wantG := float32(i+1) * 0.25
+		if ws.Items[i].Color0[1] != wantG || ws.Items[i].Color0[2] != 1 {
+			t.Fatalf("segment %d dropped or overwritten: got color %v, want G=%v B=1", i+1, ws.Items[i].Color0, wantG)
+		}
+	}
+	if len(ws.DirtyItemRanges) != 3 {
+		t.Fatalf("expected 3 preserved DirtyItemRanges across queued batches, got %d", len(ws.DirtyItemRanges))
+	}
+}
+
+func TestSurfaceDirtyGridPreservedOnErrFrameSkipped(t *testing.T) {
+	mr := &mockRenderer{bufferAge: 1}
+	surf := NewSurface(mr, 800, 600, 1)
+
+	enc := NewEncoder()
+	var s0 FrameSnapshot
+	enc.Begin(&s0, 1, 800, 600, 1, [4]float32{0, 0, 0, 1}, true)
+	b0 := surf.AcquireCommit()
+	CommitFromSnapshot(b0, &s0, 1)
+	surf.PublishCommit(b0)
+	if rendered, err := surf.StepFrame(8*time.Millisecond, 16*time.Millisecond); err != nil || !rendered {
+		t.Fatalf("initial frame: rendered=%v err=%v", rendered, err)
+	}
+
+	// Mark a clean localized damage rect and force the first Render to return ErrFrameSkipped.
+	surf.dirty.MarkRect(geom.RectF{X: 100, Y: 120, W: 60, H: 30})
+	surf.dirtyRender = true
+	mr.skipNext.Store(true)
+	if _, err := surf.StepFrame(8*time.Millisecond, 24*time.Millisecond); err != gpu.ErrFrameSkipped {
+		t.Fatalf("expected ErrFrameSkipped on skipped frame, got %v", err)
+	}
+
+	// Next frame must still carry the exact damage rect rather than dropping it.
+	if rendered, err := surf.StepFrame(8*time.Millisecond, 32*time.Millisecond); err != nil || !rendered {
+		t.Fatalf("recovery frame: rendered=%v err=%v", rendered, err)
+	}
+	mr.mu.Lock()
+	rects := append([]geom.RectF(nil), mr.lastDirtyRects...)
+	mr.mu.Unlock()
+	if len(rects) == 0 || rects[0].X > 100 || rects[0].Y > 120 || rects[0].X+rects[0].W < 160 || rects[0].Y+rects[0].H < 150 {
+		t.Fatalf("expected preserved dirty rect covering [100..160, 120..150] after ErrFrameSkipped, got %+v", rects)
 	}
 }

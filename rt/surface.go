@@ -20,6 +20,8 @@ import (
 const (
 	cmdRingSize      = 4096
 	cmdRingMask      = cmdRingSize - 1
+	commitRingSize   = 64
+	commitRingMask   = commitRingSize - 1
 	eventRingSize    = 1024
 	eventRingMask    = eventRingSize - 1
 	viewportRingSize = 256
@@ -122,10 +124,13 @@ type Surface struct {
 	conn      *content.Conn
 	connPtr   atomic.Pointer[content.Conn]
 
-	store      SceneStore
-	pendingBat atomic.Pointer[CommitBatch]
-	batchPool  [2]atomic.Pointer[CommitBatch]
-	activeSnap FrameSnapshot
+	store        SceneStore
+	commitRing   [commitRingSize]atomic.Pointer[CommitBatch]
+	commitHead   atomic.Uint64
+	commitTail   atomic.Uint64
+	consumedBats []*CommitBatch
+	batchPool    [4]atomic.Pointer[CommitBatch]
+	activeSnap   FrameSnapshot
 	curSnap     *FrameSnapshot
 	workScene   scene.GPUScene
 	dirtyRects  []geom.RectF
@@ -468,14 +473,23 @@ func (s *Surface) recycleCommit(b *CommitBatch) {
 	}
 }
 
-// PublishCommit atomically swaps a newly built CommitBatch onto L1 without blocking.
+// PublishCommit enqueues a newly built CommitBatch onto L1 wait-free in FIFO order.
 func (s *Surface) PublishCommit(b *CommitBatch) {
-	if b != nil {
-		if prev := s.pendingBat.Swap(b); prev != nil {
+	if b == nil {
+		return
+	}
+	head := s.commitHead.Load()
+	if head-s.commitTail.Load() < commitRingSize {
+		s.commitRing[head&commitRingMask].Store(b)
+		s.commitHead.Store(head + 1)
+	} else {
+		// Backpressure fallback when consumer paused for 64+ commits: force full damage on newest batch.
+		b.FullDamage = true
+		if prev := s.commitRing[(head-1)&commitRingMask].Swap(b); prev != nil {
 			s.recycleCommit(prev)
 		}
-		s.wake()
 	}
+	s.wake()
 }
 
 // CreateChannel wait-free issues a unique ChannelID and schedules slot init on L1.
@@ -671,7 +685,7 @@ func (s *Surface) ReadyForPacedFrame() bool {
 	if s == nil || s.renderer == nil || !s.hasConn.Load() {
 		return true
 	}
-	if !s.dirtyRender && !s.forceRender && !s.motionActive.Load() && s.pendingBat.Load() == nil && !s.bank.HasPendingChanges() {
+	if !s.dirtyRender && !s.forceRender && !s.motionActive.Load() && s.commitHead.Load() == s.commitTail.Load() && !s.bank.HasPendingChanges() {
 		return true
 	}
 	if fw, ok := s.renderer.(gpu.FrameWaiter); ok {
@@ -683,13 +697,17 @@ func (s *Surface) ReadyForPacedFrame() bool {
 // StepFrame executes one L1 frame tick, skipping all GPU work when completely idle.
 func (s *Surface) StepFrame(dt, now time.Duration) (rendered bool, err error) {
 	cmdChanged := s.drainCmds()
-	batch := s.consumeCommit()
+	s.consumeCommits()
 	animating := s.bank.StepAll(dt, s.reducedMotion)
 	bankChanged := s.bank.HasPendingChanges()
 	mutated, damage := s.bank.ApplyToScene(s.curSnap, &s.workScene, &s.dirty)
-	if batch != nil {
-		s.store.MarkLocalDamage(batch, &s.workScene, &s.dirty)
-		s.recycleCommit(batch)
+	if len(s.consumedBats) > 0 {
+		for _, b := range s.consumedBats {
+			s.store.MarkLocalDamage(b, &s.workScene, &s.dirty)
+			s.recycleCommit(b)
+		}
+		clear(s.consumedBats)
+		s.consumedBats = s.consumedBats[:0]
 	}
 
 	if !s.dirtyRender && !cmdChanged && !bankChanged && mutated == 0 && damage.W <= 0 && !s.forceRender {
@@ -786,22 +804,34 @@ func (s *Surface) DrainViewportNeeds(dst []ViewportNeed) []ViewportNeed {
 	return dst
 }
 
-func (s *Surface) consumeCommit() *CommitBatch {
-	batch := s.pendingBat.Swap(nil)
-	if batch == nil {
-		return nil
+func (s *Surface) consumeCommits() {
+	s.consumedBats = s.consumedBats[:0]
+	structDiff := false
+	for {
+		tail := s.commitTail.Load()
+		if tail == s.commitHead.Load() {
+			break
+		}
+		b := s.commitRing[tail&commitRingMask].Swap(nil)
+		s.commitTail.Store(tail + 1)
+		if b == nil {
+			continue
+		}
+		dst := &s.activeSnap
+		res := s.store.ApplyBatch(b, &s.workScene, dst, s.hitIdx, s.access, &s.dirty, len(s.consumedBats) > 0)
+		s.curSnap = dst
+		if res.StructuralBindsDiff {
+			structDiff = true
+		}
+		if res.AnyChange {
+			s.dirtyRender = true
+		}
+		s.consumedBats = append(s.consumedBats, b)
 	}
-	dst := &s.activeSnap
-	res := s.store.Apply(batch, &s.workScene, dst, s.hitIdx, s.access, &s.dirty)
-	s.curSnap = dst
-	if res.StructuralBindsDiff {
-		s.bank.InstallSnapshot(dst)
+	if structDiff && s.curSnap != nil {
+		s.bank.InstallSnapshot(s.curSnap)
 		s.bank.ReapplyActiveLeases()
 	}
-	if res.AnyChange {
-		s.dirtyRender = true
-	}
-	return batch
 }
 
 func (s *Surface) drainCmds() bool {
@@ -842,7 +872,7 @@ func (s *Surface) CommitDirtyRects(bufferAge uint32, dst []geom.RectF) (rects []
 
 func (s *Surface) renderCurrent() error {
 	age := s.renderer.BufferAge()
-	rects, areaFrac, full := s.dirty.CommitAndResolve(age, s.dirtyRects[:0])
+	rects, areaFrac, full := s.dirty.Resolve(age, s.dirtyRects[:0])
 	s.dirtyRects = rects
 	s.workScene.DirtyRects = append(s.workScene.DirtyRects[:0], rects...)
 	cull := SelectSceneCullMode(s.renderer.Caps(), &s.workScene, areaFrac, full)
@@ -856,6 +886,7 @@ func (s *Surface) renderCurrent() error {
 			s.DeviceLostCount++
 			s.workScene.Patches = s.workScene.Patches[:0]
 			s.dirty.MarkFull()
+			s.workScene.DirtyRects = s.workScene.DirtyRects[:0]
 			s.rdg.Compile(&s.workScene, s.renderer.Caps(), scene.CullGPU, vp, &s.plan)
 			stats, err = s.renderer.Render(&s.workScene, &s.plan, res)
 		}
@@ -863,6 +894,7 @@ func (s *Surface) renderCurrent() error {
 			return err
 		}
 	}
+	s.dirty.Commit()
 	s.LastStats = stats
 	s.renderer.Present()
 	if !s.firstPresented {

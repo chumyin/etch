@@ -107,24 +107,21 @@ func (g *DirtyGrid) MarkRect(r geom.RectF) {
 	addDisjointRect(&g.pending, geom.RectF{X: rx0, Y: ry0, W: rx1 - rx0, H: ry1 - ry0}, float64(g.vpW)*float64(g.vpH))
 }
 
-// CommitAndResolve commits current-frame damage into the history ring and resolves
-// up to 4 disjoint rects required for a physical surface of bufferAge (0 allocs).
-func (g *DirtyGrid) CommitAndResolve(bufferAge uint32, dst []geom.RectF) (rects []geom.RectF, areaFrac float32, full bool) {
+// Resolve computes up to 4 disjoint dirty rects for bufferAge without committing pending damage.
+// Call Commit() once rendering actually acquires a target surface.
+func (g *DirtyGrid) Resolve(bufferAge uint32, dst []geom.RectF) (rects []geom.RectF, areaFrac float32, full bool) {
 	dst = dst[:0]
-	if g.vpW <= 0 || g.vpH <= 0 {
-		g.pushPending()
-		return dst, 1.0, true
-	}
-
-	g.pushPending()
-	if bufferAge == 0 || bufferAge > dirtyRingLen {
+	if g.vpW <= 0 || g.vpH <= 0 || bufferAge == 0 || bufferAge > dirtyRingLen {
 		return dst, 1.0, true
 	}
 
 	vpArea := float64(g.vpW) * float64(g.vpH)
-	var out dirtySlot
-	for age := uint32(0); age < bufferAge; age++ {
-		sl := &g.slots[(g.ringCursor-int(age)+dirtyRingLen*2)%dirtyRingLen]
+	out := g.pending
+	if out.full {
+		return dst, 1.0, true
+	}
+	for age := uint32(1); age < bufferAge; age++ {
+		sl := &g.slots[(g.ringCursor-int(age-1)+dirtyRingLen*2)%dirtyRingLen]
 		if sl.full {
 			return dst, 1.0, true
 		}
@@ -144,6 +141,19 @@ func (g *DirtyGrid) CommitAndResolve(bufferAge uint32, dst []geom.RectF) (rects 
 		sum += out.rects[i].W * out.rects[i].H
 	}
 	return dst, float32(sum / vpArea), false
+}
+
+// Commit advances pending damage into the ring history after a successful render.
+func (g *DirtyGrid) Commit() {
+	g.pushPending()
+}
+
+// CommitAndResolve commits current-frame damage into the history ring and resolves
+// up to 4 disjoint rects required for a physical surface of bufferAge (0 allocs).
+func (g *DirtyGrid) CommitAndResolve(bufferAge uint32, dst []geom.RectF) (rects []geom.RectF, areaFrac float32, full bool) {
+	rects, areaFrac, full = g.Resolve(bufferAge, dst)
+	g.Commit()
+	return rects, areaFrac, full
 }
 
 func (g *DirtyGrid) pushPending() {
