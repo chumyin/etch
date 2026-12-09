@@ -735,13 +735,27 @@ func (b *ChannelBank) ApplyToScene(snap *FrameSnapshot, work *scene.GPUScene, gr
 			xfGPU := scene.TransformGPUFrom2D(xf2d, work.Scale, cb.SnapText)
 			changedXF := work.Transforms[cb.TargetSlot] != xfGPU
 			work.Transforms[cb.TargetSlot] = xfGPU
+			isScroll := (s != nil && s.kind == ChanScroll) || (sY != nil && sY.kind == ChanScroll)
+			if isScroll {
+				for li := range work.CachedLayers {
+					cl := &work.CachedLayers[li]
+					if cl.XFIdx == uint16(cb.TargetSlot) || (cb.Channel != 0 && cl.ScrollChanY == uint32(cb.Channel)) || (cb.Channel != 0 && cl.ScrollChanX == uint32(cb.Channel)) {
+						cl.ScrollX = -xfGPU.H[0][3]
+						cl.ScrollY = -xfGPU.H[1][3]
+					}
+				}
+			}
 			prevB, hasPrev := b.prevXFBounds[cb.TargetSlot]
 			curBounds := geom.RectF{}
 			if cb.Bounds.W > 0 {
-				var okProj bool
-				curBounds, okProj = scene.ProjectRectH(xfGPU, cb.Bounds)
-				if !okProj {
-					curBounds = geom.RectF{X: cb.Bounds.X + float64(tx), Y: cb.Bounds.Y + float64(ty), W: cb.Bounds.W, H: cb.Bounds.H}
+				if isScroll {
+					curBounds = cb.Bounds
+				} else {
+					var okProj bool
+					curBounds, okProj = scene.ProjectRectH(xfGPU, cb.Bounds)
+					if !okProj {
+						curBounds = geom.RectF{X: cb.Bounds.X + float64(tx), Y: cb.Bounds.Y + float64(ty), W: cb.Bounds.W, H: cb.Bounds.H}
+					}
 				}
 				b.prevXFBounds[cb.TargetSlot] = curBounds
 			}

@@ -199,6 +199,7 @@ type View struct {
 
 	encSnap          rt.FrameSnapshot
 	nextSegID        rt.SegmentID
+	nextLayerID      scene.LayerID
 	chromeSegIDs     []rt.SegmentID
 	dirtyLeafScopes  []ScopeID
 	dirtyDocNodes    []NodeID

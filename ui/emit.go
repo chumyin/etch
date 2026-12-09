@@ -139,6 +139,10 @@ func (v *View) flushChrome(w *emitWalkState, force bool) {
 	w.chromeIdx++
 	delta := w.batch.AcquireDelta(segID)
 	v.enc.FinishSegment(w.chromeMark, segID, 0, 0, w.devOn, delta)
+	delta.Transforms = delta.Transforms[:0]
+	delta.XFStart = 0xFFFF
+	delta.Clips = delta.Clips[:0]
+	delta.ClipStart = math.MaxInt32
 	w.batch.Order = append(w.batch.Order, rt.OrderEntry{
 		ID:       segID,
 		BaseXF:   w.chromeMark.BaseXF,
@@ -616,9 +620,9 @@ func (v *View) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 			ws.batch.DamageRects = append(ws.batch.DamageRects, ss.segBounds)
 		}
 		v.flushChrome(ws, false)
-		startScopes, svgStart, mark := v.childScopeCounter, len(v.svgItemSlots), v.enc.MarkSegment()
+		startScopes, startOrder, svgStart, mark := v.childScopeCounter, len(ws.batch.Order), len(v.svgItemSlots), v.enc.MarkSegment()
 		childSkipped := v.emitChildrenZ(id, ws, effZ, hasClip, clip)
-		canRetainLeaf := v.childScopeCounter == startScopes && v.enc.CurrentSpan() == 0 && len(v.svgItemSlots) == svgStart && len(ws.snap.Scene.LayerOps) == mark.LayerOpStart && len(ws.snap.Scene.Spans) == mark.SpanStart
+		canRetainLeaf := v.childScopeCounter == startScopes && len(ws.batch.Order) == startOrder && v.enc.CurrentSpan() == 0 && len(v.svgItemSlots) == svgStart && len(ws.snap.Scene.LayerOps) == mark.LayerOpStart && len(ws.snap.Scene.Spans) == mark.SpanStart
 		if canRetainLeaf {
 			if ss.segID == 0 {
 				ss.segID = v.allocSegID()
@@ -884,12 +888,16 @@ func (v *View) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 		hitFlags |= hit.FlagScrollHandler
 	}
 	if st.HasScroll {
-		if sn := v.scrolls[id]; sn != nil {
+		var scrollOrdStart int
+		var layerSpecOK bool
+		var sxf uint16
+		var sn *scrollNodeState
+		if sn = v.scrolls[id]; sn != nil {
 			scrollChX, scrollChY = ensureScrollChannels(v, id, sn)
 			v.enc.AddScrollHit(uint64(id), hdr.Gen, rect, scrollChX, scrollChY, hitFlags, effZ, in != nil)
 			if scrollChX.Valid() || scrollChY.Valid() {
 				pushedScrollXF = true
-				sxf := v.enc.PushTransform2D(scene.Transform2D{1, 0, 0, 1, 0, 0}, true)
+				sxf = v.enc.PushTransform2D(scene.Transform2D{1, 0, 0, 1, 0, 0}, true)
 				if scrollChY.Valid() {
 					v.enc.BindChannel(rt.ChannelBind{TargetKind: rt.TargetTransform2D, Channel: scrollChY, TargetSlot: uint32(sxf), BaseTransform: scene.Transform2D{1, 0, 0, 1, 0, 0}, AxisY: -1, Bounds: rect})
 				}
@@ -918,7 +926,75 @@ func (v *View) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 				scrollOverscan = float32(max(ovX, ovY))
 				childClip = geom.RectF{X: base.X + float64(scrollOX) - ovX, Y: base.Y + float64(scrollOY) - ovY, W: base.W + 2*ovX, H: base.H + 2*ovY}
 			}
+			if v.enc.CurrentSpan() == 0 && rect.W > 0 && rect.H > 0 {
+				if sn.layerID == 0 {
+					v.nextLayerID++
+					if v.nextLayerID == 0 {
+						v.nextLayerID = 1
+					}
+					sn.layerID = v.nextLayerID
+				}
+				v.flushChrome(ws, false)
+				scrollOrdStart = len(ws.batch.Order)
+				layerSpecOK = true
+			}
 		}
+
+		if hdr.Flags&nodeFlagAnchor != 0 {
+			v.enc.AddAnchor(uint64(id), rect, effZ, true)
+		}
+		if hdr.Flags&nodeFlagViewport != 0 {
+			if vpNode := v.viewports[id]; vpNode != nil {
+				v.enc.AddViewport(rt.ViewportWindow{ViewportID: vpNode.vpID, ScrollChannelX: scrollChX, ScrollChannelY: scrollChY, ViewportW: box.Rect[2], ViewportH: box.Rect[3], OverscanPx: vpNode.opts.Overscan, ContentW: box.ContentW, ContentH: vpNode.totalH})
+			}
+		}
+		if ws.accessOn && hdr.Flags&nodeFlagAccess != 0 {
+			if an, ok := v.buildAccessNode(id); ok {
+				v.enc.AddAccessNode(an)
+			}
+		}
+
+		childSkipped := v.emitChildrenZ(id, ws, effZ, childHasClip, childClip)
+		if layerSpecOK {
+			v.flushChrome(ws, false)
+			scrollOrdEnd := len(ws.batch.Order)
+			ws.batch.Layers = append(ws.batch.Layers, rt.CommitLayerSpec{
+				LayerID:       sn.layerID,
+				StartOrderIdx: scrollOrdStart,
+				EndOrderIdx:   scrollOrdEnd,
+				XFIdx:         sxf,
+				ClipIdx:       v.enc.CurrentClip(),
+				ViewportRect:  rect,
+				ContentW:      box.ContentW,
+				ContentH:      box.ContentH,
+				ScrollX:       scrollOX,
+				ScrollY:       scrollOY,
+				ScrollChanX:   uint32(scrollChX),
+				ScrollChanY:   uint32(scrollChY),
+				Opaque:        vis.HasBg && vis.BgRGBA[3] >= 0.999,
+			})
+		}
+		if childSkipped && hdr.Flags&nodeFlagViewport == 0 && (scrollChX.Valid() || scrollChY.Valid()) && scrollOverscan > 0 {
+			v.enc.AddViewport(rt.ViewportWindow{
+				ViewportID: (1 << 63) | uint64(id), ScrollChannelX: scrollChX, ScrollChannelY: scrollChY,
+				ViewportW: box.Rect[2], ViewportH: box.Rect[3], OverscanPx: scrollOverscan,
+				OriginX: scrollOX, OriginY: scrollOY, ContentW: box.ContentW, ContentH: box.ContentH,
+			})
+		}
+
+		if pushedScrollXF {
+			v.enc.PopTransform()
+		}
+		if pushedClip {
+			v.enc.PopClip()
+		}
+		if pushedLayer {
+			v.enc.PopLayer()
+		}
+		if pushedXF {
+			v.enc.PopTransform()
+		}
+		return skipped
 	} else if hdr.ClipMode != ClipNone && childHasClip && rect.W > 0 && rect.H > 0 {
 		childClip = rectIntersectClip(childClip, rect)
 	}
@@ -943,15 +1019,7 @@ func (v *View) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 
 	// 6. Emit children (preserving ZOrder / negZ ordering cleanly).
 	childSkipped := v.emitChildrenZ(id, ws, effZ, childHasClip, childClip)
-	if st.HasScroll {
-		if childSkipped && hdr.Flags&nodeFlagViewport == 0 && (scrollChX.Valid() || scrollChY.Valid()) && scrollOverscan > 0 {
-			v.enc.AddViewport(rt.ViewportWindow{
-				ViewportID: (1 << 63) | uint64(id), ScrollChannelX: scrollChX, ScrollChannelY: scrollChY,
-				ViewportW: box.Rect[2], ViewportH: box.Rect[3], OverscanPx: scrollOverscan,
-				OriginX: scrollOX, OriginY: scrollOY, ContentW: box.ContentW, ContentH: box.ContentH,
-			})
-		}
-	} else if childSkipped {
+	if childSkipped {
 		skipped = true
 	}
 

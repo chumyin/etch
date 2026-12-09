@@ -26,9 +26,6 @@ const (
 	AtlasColor
 )
 
-// LayerID indexes a LayerTable entry (root layer is 0).
-type LayerID uint16
-
 // ParamID indexes a ParamTable entry (0 means none / unset).
 type ParamID uint16
 

@@ -64,6 +64,29 @@ type AnchorDesc struct {
 	Visible   bool
 }
 
+// LayerID uniquely identifies a persistent scrollable/exported cached surface across L2->L1->L0.
+type LayerID uint64
+
+// CachedLayerDesc describes a scrollable/cached layer and its item pool range for RDG tile caching.
+type CachedLayerDesc struct {
+	LayerID      LayerID
+	XFIdx        uint16
+	ClipIdx      int32
+	ItemStart    uint32
+	ItemCount    uint32
+	ViewportRect geom.RectF
+	ContentW     float32
+	ContentH     float32
+	ScrollX      float32
+	ScrollY      float32
+	ScrollChanX  uint32
+	ScrollChanY  uint32
+	Opaque       bool
+	HasBackdrop  bool
+	TileDirty    bool
+	DirtyRects   []geom.RectF
+}
+
 // PoolRange identifies a contiguous slice [Start, Start+Count) inside a GPUScene pool.
 type PoolRange struct {
 	Start uint32
@@ -110,6 +133,7 @@ type GPUScene struct {
 	Spans            []SpanDesc
 	LayerOps         []LayerOp
 	DirtyRects       []geom.RectF
+	CachedLayers     []CachedLayerDesc
 
 	CompositorLayers []CompositorLayer
 	OverlayLayers    []OverlayLayer
@@ -142,6 +166,7 @@ func (s *GPUScene) Reset() {
 	s.Spans = s.Spans[:0]
 	s.LayerOps = s.LayerOps[:0]
 	s.DirtyRects = s.DirtyRects[:0]
+	s.CachedLayers = s.CachedLayers[:0]
 	s.CompositorLayers = s.CompositorLayers[:0]
 	s.OverlayLayers = s.OverlayLayers[:0]
 	s.Anchors = s.Anchors[:0]

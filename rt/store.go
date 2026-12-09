@@ -114,6 +114,24 @@ func (d *SegmentDelta) Reset() {
 	d.DevItemToNode = d.DevItemToNode[:0]
 }
 
+// CommitLayerSpec describes a persistent scroll/cached layer range over CommitBatch.Order.
+type CommitLayerSpec struct {
+	LayerID       scene.LayerID
+	StartOrderIdx int
+	EndOrderIdx   int
+	XFIdx         uint16
+	ClipIdx       int32
+	ViewportRect  geom.RectF
+	ContentW      float32
+	ContentH      float32
+	ScrollX       float32
+	ScrollY       float32
+	ScrollChanX   uint32
+	ScrollChanY   uint32
+	Opaque        bool
+	HasBackdrop   bool
+}
+
 // CommitBatch is the lock-free SPSC L2->L1 commit payload owning segment deltas
 // and optional frame order replacement. Recycled via a 2-slot atomic pool on Surface.
 type CommitBatch struct {
@@ -137,6 +155,7 @@ type CommitBatch struct {
 	Deletes     []SegmentID
 	Order       []OrderEntry
 	Deltas      []SegmentDelta
+	Layers      []CommitLayerSpec
 	Transforms  []scene.TransformGPU
 	Clips       []scene.ClipNode
 
@@ -170,6 +189,7 @@ func (b *CommitBatch) Reset() {
 	b.DamageRects = b.DamageRects[:0]
 	b.Deletes = b.Deletes[:0]
 	b.Order = b.Order[:0]
+	b.Layers = b.Layers[:0]
 	b.Transforms = b.Transforms[:0]
 	b.Clips = b.Clips[:0]
 	for i := range b.Deltas {
@@ -317,6 +337,8 @@ type SceneStore struct {
 	metricRemap   []uint16
 	sharedXFs     []scene.TransformGPU
 	sharedClips   []scene.ClipNode
+	layerSpecs    []CommitLayerSpec
+	segToLayer    map[SegmentID]int
 	curveShapes   []scene.CurveShapeGPU
 	curveBands    []scene.CurveBandGPU
 	curveIndices  []uint32
@@ -336,6 +358,7 @@ func (st *SceneStore) ensureInit() {
 	if st.byID == nil {
 		st.byID = make(map[SegmentID]*storeSeg, 64)
 		st.metricMap = make(map[scene.GlyphMetric]uint16, 256)
+		st.segToLayer = make(map[SegmentID]int, 32)
 	}
 }
 
@@ -547,6 +570,10 @@ func (st *SceneStore) Apply(batch *CommitBatch, work *scene.GPUScene, snap *Fram
 	snap.Resources = st.resources
 	hitsChanged = false
 	bindsChanged = false
+	for li := range work.CachedLayers {
+		work.CachedLayers[li].TileDirty = false
+		work.CachedLayers[li].DirtyRects = work.CachedLayers[li].DirtyRects[:0]
+	}
 
 	for i := range batch.Deltas {
 		d := &batch.Deltas[i]
@@ -560,6 +587,12 @@ func (st *SceneStore) Apply(batch *CommitBatch, work *scene.GPUScene, snap *Fram
 		bindsDiff, hitsDiff := st.patchSegmentInPlace(seg, work, snap)
 		bindsChanged = bindsChanged || bindsDiff
 		hitsChanged = hitsChanged || hitsDiff
+		if li, ok := st.segToLayer[d.ID]; ok && li < len(work.CachedLayers) {
+			work.CachedLayers[li].TileDirty = true
+			if len(batch.DamageRects) > 0 {
+				work.CachedLayers[li].DirtyRects = append(work.CachedLayers[li].DirtyRects, batch.DamageRects...)
+			}
+		}
 	}
 
 	st.version++
@@ -1081,6 +1114,57 @@ func (st *SceneStore) materialize(gen uint64, work *scene.GPUScene, snap *FrameS
 
 	if len(work.Spans) > 0 && len(work.LayerOps) == 0 {
 		work.Spans[0].ItemCount = uint32(len(work.Items))
+	}
+
+	clear(st.segToLayer)
+	if batch != nil && len(batch.Layers) > 0 {
+		st.layerSpecs = append(st.layerSpecs[:0], batch.Layers...)
+	} else if batch != nil && (batch.FullReplace || batch.OrderChanged) {
+		st.layerSpecs = st.layerSpecs[:0]
+	}
+	for li, ls := range st.layerSpecs {
+		sIdx, eIdx := ls.StartOrderIdx, min(ls.EndOrderIdx, len(st.order))
+		var firstItem, endItem uint32
+		hasItems := false
+		for oi := sIdx; oi < eIdx; oi++ {
+			id := st.order[oi]
+			st.segToLayer[id] = li
+			if seg := st.byID[id]; seg != nil && seg.itemCap > 0 {
+				if !hasItems {
+					firstItem = seg.itemStart
+					hasItems = true
+				}
+				endItem = max(endItem, seg.itemStart+seg.itemCap)
+			}
+		}
+		var cnt uint32
+		if hasItems && endItem > firstItem {
+			cnt = endItem - firstItem
+		}
+		hasBackdrop := ls.HasBackdrop
+		for _, lo := range work.LayerOps {
+			if lo.Kind == scene.LayerOpBackdrop {
+				hasBackdrop = true
+				break
+			}
+		}
+		work.CachedLayers = append(work.CachedLayers, scene.CachedLayerDesc{
+			LayerID:      ls.LayerID,
+			XFIdx:        ls.XFIdx,
+			ClipIdx:      ls.ClipIdx,
+			ItemStart:    firstItem,
+			ItemCount:    cnt,
+			ViewportRect: ls.ViewportRect,
+			ContentW:     ls.ContentW,
+			ContentH:     ls.ContentH,
+			ScrollX:      ls.ScrollX,
+			ScrollY:      ls.ScrollY,
+			ScrollChanX:  ls.ScrollChanX,
+			ScrollChanY:  ls.ScrollChanY,
+			Opaque:       ls.Opaque,
+			HasBackdrop:  hasBackdrop,
+			TileDirty:    true,
+		})
 	}
 
 	st.version++

@@ -56,7 +56,7 @@ type (
 		uploadedItems, uploadedBounds, uploadedGlyphs, uploadedGMetrics, uploadedCurves, uploadedBrushes, uploadedStops  int
 		items, bounds, xforms, clips, params, glyphInsts, glyphMetrics, curveShapes, curveSegs, curveBands, curveIndices umaBuffer
 		brushes, gradStops, patches, dirtyRects, spans, chunks, texSlotMap, texMetas, cullCounts, cullOffsets, visAllIds umaBuffer
-		visOpqIds, indArgs, texTable                                                                                     umaBuffer
+		visOpqIds, indArgs, texTable, tileClips, tileDrawIds                                                             umaBuffer
 	}
 )
 
@@ -126,12 +126,12 @@ func uploadRange[T any](b *umaBuffer, s []T, r scene.PoolRange) uint64 {
 	copy(dst[start:end], s[start:end])
 	return uint64(end-start) * elemSz
 }
-func (s *frameSlot) allBufs() [25]*umaBuffer {
-	return [25]*umaBuffer{&s.items, &s.bounds, &s.xforms, &s.clips, &s.params, &s.glyphInsts, &s.glyphMetrics, &s.curveShapes, &s.curveSegs, &s.curveBands, &s.curveIndices, &s.brushes, &s.gradStops, &s.patches, &s.dirtyRects, &s.spans, &s.chunks, &s.texSlotMap, &s.texMetas, &s.texTable, &s.cullCounts, &s.cullOffsets, &s.visAllIds, &s.visOpqIds, &s.indArgs}
+func (s *frameSlot) allBufs() [27]*umaBuffer {
+	return [27]*umaBuffer{&s.items, &s.bounds, &s.xforms, &s.clips, &s.params, &s.glyphInsts, &s.glyphMetrics, &s.curveShapes, &s.curveSegs, &s.curveBands, &s.curveIndices, &s.brushes, &s.gradStops, &s.patches, &s.dirtyRects, &s.spans, &s.chunks, &s.texSlotMap, &s.texMetas, &s.texTable, &s.tileClips, &s.tileDrawIds, &s.cullCounts, &s.cullOffsets, &s.visAllIds, &s.visOpqIds, &s.indArgs}
 }
 func (s *frameSlot) initWriteCombined() {
 	for i, b := range s.allBufs() {
-		b.writeCombined = i < 20
+		b.writeCombined = i < 22
 	}
 }
 func (s *frameSlot) ensureAllStatic(mtlDev id, rs *residencySet) {

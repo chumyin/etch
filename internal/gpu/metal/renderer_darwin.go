@@ -42,6 +42,7 @@ type Renderer struct {
 	dirtyItemRing, dirtyGlyphRing                                                                                                         [maxInFlight][]scene.PoolRange
 	slotStoreVer                                                                                                                          [maxInFlight]uint64
 	store                                                                                                                                 *stagedUploadStore
+	tiles                                                                                                                                 tileCache
 	atlasSync                                                                                                                             gpu.AtlasSync
 	cpuCull                                                                                                                               scene.CPUDrawListBuilder
 	drawList                                                                                                                              scene.CPUDrawList
@@ -197,6 +198,9 @@ func (r *Renderer) Resize(width, height int, scale float32) error {
 		}
 	}
 	r.waitAllInFlight()
+	if scaleChanged {
+		r.tiles.invalidateAll(r.resSet)
+	}
 	r.width, r.height, r.seenDrawableIDs, r.seenDrawableSeq, r.seenNext, r.needFullFrame, r.offscreenRendered = width, height, [maxTrackedDrawables]uint32{}, [maxTrackedDrawables]uint64{}, 0, true, false
 	r.clearPassDescriptorTextures(true)
 	r.releaseSizeTargets()
@@ -237,6 +241,7 @@ func (r *Renderer) SetResidency(tier gpu.ResidencyTier) {
 		r.waitAllInFlight()
 	}
 	applyResidency(tier, r.frameSeq.Load(), r.store, &r.atlasSync)
+	r.tiles.applyResidency(tier, r.resSet)
 }
 func (r *Renderer) Destroy() {
 	runtime.LockOSThread()
@@ -248,6 +253,7 @@ func (r *Renderer) Destroy() {
 	r.waitAllInFlight()
 	r.clearPassDescriptorTextures(true)
 	r.releaseSizeTargets()
+	r.tiles.destroy(r.resSet)
 	r.resSet.releaseTex(r.scratchTex.tex)
 	r.scratchTex = transientTex{}
 	for _, bt := range r.blurTargets {
