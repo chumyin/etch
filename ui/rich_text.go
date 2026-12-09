@@ -24,7 +24,7 @@ func RichText(c *Ctx, spans ...TextSpan) Handle {
 	}
 	h := buildTextNode(c, b.String(), nil, nil, TextStyle{})
 	if h.id != 0 {
-		if tx := h.c.v.texts[h.id]; tx != nil {
+		if tx := h.c.v.nodeText(h.id); tx != nil {
 			if !textSpansVisualEqual(tx.spans, spans) {
 				tx.spans, tx.layout, tx.dirty = append(tx.spans[:0], spans...), nil, true
 				h.c.v.markNodeDirty(h.id, nodeDirtyLayout|nodeDirtySubtreeEmit)
@@ -51,10 +51,10 @@ func textSpansVisualEqual(a, b []TextSpan) bool {
 }
 
 func (v *View) dispatchRichTextSpanClick(id NodeID, ie *InputEvent) {
-	if v == nil || ie == nil || !v.nodeAlive(id) || v.texts[id] == nil || v.texts[id].layout == nil {
+	if v == nil || ie == nil || !v.nodeAlive(id) || v.nodeText(id) == nil || v.nodeText(id).layout == nil {
 		return
 	}
-	tx := v.texts[id]
+	tx := v.nodeText(id)
 	insets := v.nodeContentInsets(id, v.effectiveDir(id) == DirRTL)
 	lx, ly := ie.LocalX-insets.Left, ie.LocalY-insets.Top
 	var buf [16]text.Rect
@@ -88,7 +88,7 @@ func (h Handle) TextStyle(s TextStyle) Handle {
 
 func (h Handle) UpdateTextStyle(fn func(*TextStyle)) Handle {
 	if h.id != 0 && h.c != nil && h.c.v != nil && fn != nil && h.c.v.headers[h.id].Kind == nodeText {
-		if tx := h.c.v.texts[h.id]; tx != nil {
+		if tx := h.c.v.nodeText(h.id); tx != nil {
 			s := tx.style
 			fn(&s)
 			if tx.style != s {

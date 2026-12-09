@@ -49,33 +49,39 @@ func (v *View) freeSubtreeRec(id NodeID) {
 	v.hoverChainDirty = true
 }
 
+func delSparse[V any](m map[NodeID]V, id NodeID) {
+	if len(m) > 0 {
+		delete(m, id)
+	}
+}
+
 func (v *View) clearSparseNodeState(id NodeID) {
-	delete(v.texts, id)
-	delete(v.borders, id)
-	delete(v.shadows, id)
-	delete(v.brushes, id)
-	delete(v.transforms, id)
-	delete(v.colorBinds, id)
-	delete(v.filters, id)
-	delete(v.grids, id)
-	delete(v.customs, id)
-	delete(v.draws, id)
-	delete(v.images, id)
-	delete(v.svgs, id)
-	delete(v.shaders, id)
-	delete(v.interacts, id)
-	delete(v.scrolls, id)
-	delete(v.viewports, id)
-	delete(v.accesses, id)
-	delete(v.accessProviders, id)
-	delete(v.testIDs, id)
-	delete(v.accessRels, id)
-	delete(v.portals, id)
-	delete(v.anchors, id)
-	delete(v.textInputs, id)
-	delete(v.dragSources, id)
-	delete(v.dropTargets, id)
-	delete(v.onLayouts, id)
+	v.freeText(id)
+	v.freeInteract(id)
+	delSparse(v.borders, id)
+	delSparse(v.shadows, id)
+	delSparse(v.brushes, id)
+	delSparse(v.transforms, id)
+	delSparse(v.colorBinds, id)
+	delSparse(v.filters, id)
+	delSparse(v.grids, id)
+	delSparse(v.customs, id)
+	delSparse(v.draws, id)
+	delSparse(v.images, id)
+	delSparse(v.svgs, id)
+	delSparse(v.shaders, id)
+	delSparse(v.scrolls, id)
+	delSparse(v.viewports, id)
+	delSparse(v.accesses, id)
+	delSparse(v.accessProviders, id)
+	delSparse(v.testIDs, id)
+	delSparse(v.accessRels, id)
+	delSparse(v.portals, id)
+	delSparse(v.anchors, id)
+	delSparse(v.textInputs, id)
+	delSparse(v.dragSources, id)
+	delSparse(v.dropTargets, id)
+	delSparse(v.onLayouts, id)
 }
 
 func (v *View) freeScope(scID ScopeID) {

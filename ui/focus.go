@@ -48,13 +48,13 @@ func (v *View) isNodeFocusable(id NodeID) bool {
 	if ti, ok := v.textInputs[id]; ok && ti.Client != nil {
 		return true
 	}
-	in := v.interacts[id]
+	in := v.nodeInteractIf(id)
 	return in != nil && !(in.hasFocusNode && in.focusNode.Disabled) &&
 		(in.focusable || in.hasFocusNode || in.hasTabIndex || in.onFocus != nil || in.onBlur != nil)
 }
 
 func (v *View) nodeTabIndex(id NodeID) int {
-	if in := v.interacts[id]; in != nil {
+	if in := v.nodeInteractIf(id); in != nil {
 		if in.hasTabIndex {
 			return in.tabIndex
 		}
@@ -178,7 +178,7 @@ func (v *View) setFocusedNode(next NodeID, opts FocusOpts, visible bool) bool {
 
 func (v *View) handlePointerDownFocus(target NodeID) bool {
 	for cur := target; cur != 0 && v.nodeAlive(cur); cur = v.headers[cur].Parent {
-		in := v.interacts[cur]
+		in := v.nodeInteractIf(cur)
 		if v.headers[cur].HitFlags&uint16(hit.FlagPreserveFocus) != 0 || (in != nil && in.preserveFocus) {
 			return false
 		}
@@ -198,7 +198,7 @@ func (v *View) isTrapNode(id NodeID) (trap, restore bool) {
 	}
 	if v.headers[id].Flags&nodeFlagFocusTrap != 0 {
 		trap, restore = true, true
-	} else if in := v.interacts[id]; in != nil && in.hasFocusNode && in.focusNode.Trap {
+	} else if in := v.nodeInteractIf(id); in != nil && in.hasFocusNode && in.focusNode.Trap {
 		trap, restore = true, in.focusNode.RestoreFocus
 	} else {
 		return false, false
@@ -317,13 +317,13 @@ func (v *View) syncShortcutCapture() {
 	}
 	active := false
 	for cur := v.focusedNode; !active && cur != 0 && v.nodeAlive(cur); cur = v.headers[cur].Parent {
-		active = v.headers[cur].Flags&nodeFlagHidden == 0 && hasCap(v.interacts[cur])
+		active = v.headers[cur].Flags&nodeFlagHidden == 0 && hasCap(v.nodeInteractIf(cur))
 	}
-	for id, in := range v.interacts {
-		if active {
-			break
+	for i := 1; !active && i < len(v.headers); i++ {
+		id := NodeID(i)
+		if v.headers[id].InteractIdx != 0 && v.nodeAlive(id) {
+			active = hasCap(&v.interactPool[v.headers[id].InteractIdx]) && v.isNodeVisibleInTree(id) && !v.isNodeFocusable(id)
 		}
-		active = hasCap(in) && v.nodeAlive(id) && v.isNodeVisibleInTree(id) && !v.isNodeFocusable(id)
 	}
 	v.eachSurface(func(s any) {
 		if sc, ok := s.(interface{ SetShortcutCapture(bool) }); ok {

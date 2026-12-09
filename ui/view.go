@@ -50,8 +50,11 @@ type View struct {
 	visuals []VisualFacet
 	caches  []measureCacheSlot
 
-	// Table 5: sparse feature maps (allocated only on nodes using each feature).
-	texts           map[NodeID]*textNodeState
+	// Table 5: dense free-list pools for text/interact + sparse feature maps.
+	textPool        []textNodeState
+	textFree        []uint32
+	interactPool    []interactNodeState
+	interactFree    []uint32
 	borders         map[NodeID]Border
 	shadows         map[NodeID][]Shadow
 	brushes         map[NodeID]Brush
@@ -64,7 +67,6 @@ type View struct {
 	images          map[NodeID]*imageNodeState
 	svgs            map[NodeID]*svgNodeState
 	shaders         map[NodeID]*shaderNodeState
-	interacts       map[NodeID]*interactNodeState
 	scrolls         map[NodeID]*scrollNodeState
 	viewports       map[NodeID]*viewportNodeState
 	accesses        map[NodeID]Access
@@ -140,6 +142,10 @@ type View struct {
 	imeComp               input.InputComposition
 	negZParents           map[NodeID]uint32
 	hitOrderDirty         bool
+	shortcutCapCount      int
+	layoutHoverCount      int
+	surfEventScratch      []rt.Event
+	vpNeedScratch         []rt.ViewportNeed
 	shortcutCaptureNodes  []NodeID
 	dropTargetNodes       []NodeID
 	osDropTarget          NodeID
@@ -425,14 +431,17 @@ func (v *View) drainSurfaceEvents() {
 		return
 	}
 	v.eventScratch = v.eventScratch[:0]
-	evs := v.surf.DrainEvents(nil)
-	for _, e := range evs {
+	v.surfEventScratch = v.surf.DrainEvents(v.surfEventScratch[:0])
+	for _, e := range v.surfEventScratch {
 		v.handleL1Event(e)
 	}
-	vpNeeds := v.surf.DrainViewportNeeds(nil)
-	for _, need := range vpNeeds {
+	clear(v.surfEventScratch)
+	v.surfEventScratch = v.surfEventScratch[:0]
+	v.vpNeedScratch = v.surf.DrainViewportNeeds(v.vpNeedScratch[:0])
+	for _, need := range v.vpNeedScratch {
 		v.onViewportNeed(need)
 	}
+	v.vpNeedScratch = v.vpNeedScratch[:0]
 }
 
 func (v *View) markBuildDirty() {
@@ -705,7 +714,7 @@ func (v *View) enqueueColorLeaf(id NodeID, val Color) {
 }
 func (v *View) enqueueScalarLeaf(_ uint64, _ float32) { v.markLayoutDirty() }
 func (v *View) enqueueTextLeaf(id NodeID, val string) {
-	if tx := v.texts[id]; tx != nil {
+	if tx := v.nodeText(id); tx != nil {
 		tx.str, tx.dirty = val, true
 		v.markNodeDirty(id, nodeDirtyLayout)
 		v.markLayoutDirty()

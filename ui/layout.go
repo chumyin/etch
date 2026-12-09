@@ -537,7 +537,7 @@ func (v *View) effectiveShrinkWeight(id NodeID, horizontal bool) float32 {
 		return max(st.Shrink, 0)
 	}
 	if horizontal && v.headers[id].Kind == nodeText {
-		if tx := v.texts[id]; tx != nil && (tx.opts.Truncate != TruncateNone || (tx.opts.MaxLines > 0 && tx.opts.Ellipsis != "")) {
+		if tx := v.nodeText(id); tx != nil && (tx.opts.Truncate != TruncateNone || (tx.opts.MaxLines > 0 && tx.opts.Ellipsis != "")) {
 			return 1
 		}
 	}

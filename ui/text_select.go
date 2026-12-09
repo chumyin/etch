@@ -39,7 +39,7 @@ func (h Handle) Selectable(opts ...SelectableOpts) Handle {
 	if len(opts) > 0 {
 		o = opts[0]
 	}
-	if tx := v.texts[textID]; tx != nil {
+	if tx := v.nodeText(textID); tx != nil {
 		tx.selectable = true
 	}
 	h = h.Cursor(input.CursorText).Focusable()
@@ -123,7 +123,7 @@ func (h Handle) findSelectableTextNode(root NodeID) NodeID {
 }
 
 func setNodeSelectionRange(v *View, textID NodeID, start, end int) {
-	tx := v.texts[textID]
+	tx := v.nodeText(textID)
 	if tx == nil {
 		return
 	}
@@ -137,7 +137,7 @@ func setNodeSelectionRange(v *View, textID NodeID, start, end int) {
 }
 
 func textStringOf(v *View, textID NodeID) string {
-	tx := v.texts[textID]
+	tx := v.nodeText(textID)
 	if tx == nil {
 		return ""
 	}
@@ -151,7 +151,7 @@ func textStringOf(v *View, textID NodeID) string {
 }
 
 func selectedTextString(v *View, textID NodeID) string {
-	tx := v.texts[textID]
+	tx := v.nodeText(textID)
 	if tx == nil || !tx.hasSel || tx.selEnd <= tx.selStart {
 		return ""
 	}
@@ -163,7 +163,8 @@ func selectedTextString(v *View, textID NodeID) string {
 }
 
 func textRuneAtLocalPoint(v *View, textID, eventNodeID NodeID, localX, localY float32) (int, bool) {
-	if !v.nodeAlive(textID) || v.texts[textID] == nil || v.texts[textID].layout == nil {
+	tx := v.nodeText(textID)
+	if !v.nodeAlive(textID) || tx == nil || tx.layout == nil {
 		return 0, false
 	}
 	lx, ly := localX, localY
@@ -171,7 +172,7 @@ func textRuneAtLocalPoint(v *View, textID, eventNodeID NodeID, localX, localY fl
 		lx, ly = lx-v.boxes[cur].Rect[0], ly-v.boxes[cur].Rect[1]
 	}
 	insets := v.nodeContentInsets(textID, v.effectiveDir(textID) == DirRTL)
-	return v.texts[textID].layout.PositionAt(lx-insets.Left, ly-insets.Top).Index, true
+	return tx.layout.PositionAt(lx-insets.Left, ly-insets.Top).Index, true
 }
 
 func wordRangeAt(runes []rune, idx int) (int, int) {

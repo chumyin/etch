@@ -93,7 +93,7 @@ func (v *View) measureNodeIndep(id NodeID, availW, availH float32, forceW, force
 			baseline = insets.Top + tBase
 		}
 		noWrap := false
-		if tx := v.texts[id]; tx != nil {
+		if tx := v.nodeText(id); tx != nil {
 			noWrap = tx.opts.NoWrap
 		}
 		if !wFixed && !noWrap && aspect == 0 {
@@ -325,7 +325,7 @@ func (v *View) intrinsicWidths(id NodeID, availH float32, parentRTL bool) (minW,
 	}
 
 	if hdr.Kind == nodeText {
-		if tx := v.texts[id]; tx != nil && v.textSys != nil {
+		if tx := v.nodeText(id); tx != nil && v.textSys != nil {
 			if tx.src != nil {
 				if ver := tx.src.Version(); ver != tx.srcVer {
 					tx.str, tx.srcVer, tx.dirty = tx.src.String(), ver, true
@@ -393,7 +393,7 @@ func (v *View) measureTextNode(id NodeID, maxW float32) (w, h float32) {
 }
 
 func (v *View) measureTextNodeBase(id NodeID, maxW float32, rtl bool) (w, h, baseline float32) {
-	tx := v.texts[id]
+	tx := v.nodeText(id)
 	if tx == nil {
 		return 0, 0, 0
 	}

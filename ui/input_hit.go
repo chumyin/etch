@@ -114,13 +114,18 @@ func (v *View) updatePointerHover(hitID NodeID, ev input.SurfaceEvent) bool {
 }
 
 func (v *View) refreshLayoutHover(wx, wy float32) {
-	if !v.hasPointerPos || len(v.interacts) == 0 {
+	if !v.hasPointerPos || v.layoutHoverCount == 0 {
 		return
 	}
 	var nextBuf, prevBuf [16]NodeID
 	next, topModal := nextBuf[:0], v.topModalPortal()
-	for id, in := range v.interacts {
-		if in != nil && in.hasInput && in.input.OnLayoutHover != nil && v.nodeAlive(id) && (topModal == nil || v.isDescendantOrEqual(id, topModal.node)) {
+	for i := 1; i < len(v.headers); i++ {
+		id := NodeID(i)
+		if !v.headers[id].isAlive() || v.headers[id].InteractIdx == 0 {
+			continue
+		}
+		in := &v.interactPool[v.headers[id].InteractIdx]
+		if in.hasInput && in.input.OnLayoutHover != nil && (topModal == nil || v.isDescendantOrEqual(id, topModal.node)) {
 			if b, vis := v.nodeBoundsAndVisible(id); vis.W > 0 && vis.H > 0 {
 				if x0, y0 := float32(b.X+vis.X), float32(b.Y+vis.Y); wx >= x0 && wx < x0+float32(vis.W) && wy >= y0 && wy < y0+float32(vis.H) {
 					next = append(next, id)

@@ -93,14 +93,7 @@ func buildTextNode(c *Ctx, s string, st *State[string], src *text.Source, style 
 	if c != nil && (c.hasEnvTextStyle || c.envTextStyleState != nil) {
 		style = mergeTextStyleOver(c.effectiveEnvTextStyle(true), style)
 	}
-	if v.texts == nil {
-		v.texts = make(map[NodeID]*textNodeState, 32)
-	}
-	tx := v.texts[h.id]
-	if tx == nil {
-		tx = &textNodeState{}
-		v.texts[h.id] = tx
-	}
+	tx := v.ensureText(h.id)
 	if !reused || tx.str != s || tx.style != style || tx.st != st || tx.src != src {
 		tx.str, tx.st, tx.src, tx.style, tx.dirty = s, st, src, style, true
 		v.markNodeDirty(h.id, nodeDirtyLayout)
@@ -359,59 +352,36 @@ func (h Handle) RelayoutBoundary() Handle {
 }
 
 func (h Handle) TextOpts(o TextOpts) Handle {
-	if h.id != 0 && h.c != nil && h.c.v != nil {
-		if tx := h.c.v.texts[h.id]; tx != nil && tx.opts != o {
+	if h.ok() {
+		if tx := h.c.v.nodeText(h.id); tx != nil && tx.opts != o {
 			tx.opts, tx.dirty = o, true
 			h.c.v.markNodeDirty(h.id, nodeDirtyLayout)
 		}
 	}
 	return h
 }
-func (h Handle) MaxLines(n int) Handle {
+func (h Handle) updateTextOpts(fn func(*TextOpts)) Handle {
 	if tx := h.curText(); tx != nil {
 		o := tx.opts
-		o.MaxLines = n
+		fn(&o)
 		return h.TextOpts(o)
 	}
 	return h
 }
-func (h Handle) Truncate(m TruncateMode) Handle {
-	if tx := h.curText(); tx != nil {
-		o := tx.opts
-		o.Truncate = m
-		return h.TextOpts(o)
-	}
-	return h
-}
-func (h Handle) NoWrap() Handle {
-	if tx := h.curText(); tx != nil {
-		o := tx.opts
-		o.NoWrap = true
-		return h.TextOpts(o)
-	}
-	return h
-}
+func (h Handle) MaxLines(n int) Handle         { return h.updateTextOpts(func(o *TextOpts) { o.MaxLines = n }) }
+func (h Handle) Truncate(m TruncateMode) Handle { return h.updateTextOpts(func(o *TextOpts) { o.Truncate = m }) }
+func (h Handle) NoWrap() Handle                 { return h.updateTextOpts(func(o *TextOpts) { o.NoWrap = true }) }
+func (h Handle) TextAlign(a TextAlign) Handle   { return h.updateTextOpts(func(o *TextOpts) { o.Align = a }) }
 func (h Handle) Ellipsis() Handle {
-	if tx := h.curText(); tx != nil {
-		o := tx.opts
+	return h.updateTextOpts(func(o *TextOpts) {
 		if o.MaxLines == 0 {
 			o.MaxLines = 1
 		}
-		return h.TextOpts(o)
-	}
-	return h
-}
-func (h Handle) TextAlign(a TextAlign) Handle {
-	if tx := h.curText(); tx != nil {
-		o := tx.opts
-		o.Align = a
-		return h.TextOpts(o)
-	}
-	return h
+	})
 }
 func (h Handle) curText() *textNodeState {
 	if h.id != 0 && h.c != nil && h.c.v != nil {
-		return h.c.v.texts[h.id]
+		return h.c.v.nodeText(h.id)
 	}
 	return nil
 }
@@ -466,52 +436,39 @@ func (h Handle) setInsetBit(axis uint8, dp float32) Handle {
 }
 
 func (h Handle) AnchorTo(target *Ref, opts ...AnchorOpts) Handle {
-	if h.id == 0 || h.c == nil || h.c.v == nil || target == nil {
-		return h
+	if h.ok() && target != nil {
+		var o AnchorOpts
+		if len(opts) > 0 {
+			o = opts[0]
+		}
+		v := h.c.v
+		setSparse(&v.anchors, h.id, anchorNodeState{target: target, opts: o})
+		v.headers[h.id].Flags |= nodeFlagAnchor | nodeFlagFloat
+		v.markNodeDirty(h.id, nodeDirtyLayout)
 	}
-	var o AnchorOpts
-	if len(opts) > 0 {
-		o = opts[0]
-	}
-	v := h.c.v
-	if v.anchors == nil {
-		v.anchors = make(map[NodeID]anchorNodeState, 8)
-	}
-	v.anchors[h.id] = anchorNodeState{target: target, opts: o}
-	v.headers[h.id].Flags |= nodeFlagAnchor | nodeFlagFloat
-	v.markNodeDirty(h.id, nodeDirtyLayout)
 	return h
 }
 
 func (h Handle) customLayout(l CustomLayout) Handle {
-	if h.id == 0 || h.c == nil || h.c.v == nil || l == nil {
-		return h
+	if h.ok() && l != nil {
+		v := h.c.v
+		setSparse(&v.customs, h.id, l)
+		v.styles[h.id].HasCustom = true
+		v.markNodeDirty(h.id, nodeDirtyLayout)
 	}
-	v := h.c.v
-	if v.customs == nil {
-		v.customs = make(map[NodeID]CustomLayout, 8)
-	}
-	v.customs[h.id] = l
-	v.styles[h.id].HasCustom = true
-	v.markNodeDirty(h.id, nodeDirtyLayout)
 	return h
 }
 
 func (h Handle) OnLayout(fn func(bounds, visible geom.RectF)) Handle {
-	if h.id == 0 || h.c == nil || h.c.v == nil || fn == nil {
-		return h
+	if h.ok() && fn != nil {
+		setSparse(&h.c.v.onLayouts, h.id, fn)
+		h.c.v.styles[h.id].HasOnLayout = true
 	}
-	v := h.c.v
-	if v.onLayouts == nil {
-		v.onLayouts = make(map[NodeID]func(geom.RectF, geom.RectF), 8)
-	}
-	v.onLayouts[h.id] = fn
-	v.styles[h.id].HasOnLayout = true
 	return h
 }
 
 func (h Handle) Scroll(opts ...ScrollOpts) Handle {
-	if h.id == 0 || h.c == nil || h.c.v == nil {
+	if !h.ok() {
 		return h
 	}
 	var o ScrollOpts
@@ -522,14 +479,7 @@ func (h Handle) Scroll(opts ...ScrollOpts) Handle {
 		o.Axes = ScrollVertical
 	}
 	v := h.c.v
-	if v.scrolls == nil {
-		v.scrolls = make(map[NodeID]*scrollNodeState, 8)
-	}
-	sn := v.scrolls[h.id]
-	if sn == nil {
-		sn = &scrollNodeState{}
-		v.scrolls[h.id] = sn
-	}
+	sn := ensureSparsePtr(&v.scrolls, h.id)
 	sn.opts, sn.state = o, o.State
 	v.styles[h.id].HasScroll = true
 	v.headers[h.id].HitFlags |= 256 // hit.FlagScrollable
@@ -538,20 +488,12 @@ func (h Handle) Scroll(opts ...ScrollOpts) Handle {
 }
 
 func (h Handle) Sticky(opts StickyOpts) Handle {
-	if h.id == 0 || h.c == nil || h.c.v == nil {
+	if !h.ok() {
 		return h
 	}
 	v := h.c.v
-	if v.scrolls == nil {
-		v.scrolls = make(map[NodeID]*scrollNodeState, 8)
-	}
-	sn := v.scrolls[h.id]
-	if sn == nil {
-		sn = &scrollNodeState{}
-		v.scrolls[h.id] = sn
-	}
 	cp := opts
-	sn.sticky = &cp
+	ensureSparsePtr(&v.scrolls, h.id).sticky = &cp
 	v.markNodeDirty(h.id, nodeDirtySubtreeEmit)
 	return h
 }

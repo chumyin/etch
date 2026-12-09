@@ -118,8 +118,11 @@ func (dv DevView) ArenaStats() DevArenaStats {
 	}
 	hotPer := int(unsafe.Sizeof(NodeHeader{}) + unsafe.Sizeof(LayoutStyle{}) + unsafe.Sizeof(LayoutBox{}) + unsafe.Sizeof(VisualFacet{}) + unsafe.Sizeof(measureCacheSlot{}))
 	hot := len(v.headers) * hotPer
+	liveText := max(len(v.textPool)-1-len(v.textFree), 0)
+	liveInteract := max(len(v.interactPool)-1-len(v.interactFree), 0)
 	cold := len(v.scopes)*int(unsafe.Sizeof(scopeSlot{})) +
-		len(v.texts)*int(unsafe.Sizeof(textNodeState{})) +
+		liveText*int(unsafe.Sizeof(textNodeState{})) +
+		liveInteract*int(unsafe.Sizeof(interactNodeState{})) +
 		len(v.borders)*int(unsafe.Sizeof(Border{})) +
 		len(v.transforms)*int(unsafe.Sizeof(transformNodeState{}))
 	var bpn float64
@@ -138,3 +141,83 @@ func (dv DevView) ArenaStats() DevArenaStats {
 }
 
 func almostEqual32(a, b float32) bool { return math.Abs(float64(a-b)) <= 1e-6 }
+
+func (v *View) nodeText(id NodeID) *textNodeState {
+	if v == nil || id == 0 || int(id) >= len(v.headers) {
+		return nil
+	}
+	idx := v.headers[id].TextIdx
+	if idx == 0 || int(idx) >= len(v.textPool) {
+		return nil
+	}
+	return &v.textPool[idx]
+}
+
+func allocPooled[T any](pool *[]T, free *[]uint32, slotIdx *uint32) *T {
+	if *slotIdx != 0 {
+		return &(*pool)[*slotIdx]
+	}
+	if len(*pool) == 0 {
+		*pool = append(*pool, *new(T))
+	}
+	var idx uint32
+	if n := len(*free); n > 0 {
+		idx, *free = (*free)[n-1], (*free)[:n-1]
+	} else {
+		idx = uint32(len(*pool))
+		*pool = append(*pool, *new(T))
+	}
+	*slotIdx = idx
+	return &(*pool)[idx]
+}
+
+func setSparse[V any](m *map[NodeID]V, id NodeID, val V) {
+	if *m == nil {
+		*m = make(map[NodeID]V, 8)
+	}
+	(*m)[id] = val
+}
+
+func ensureSparsePtr[V any](m *map[NodeID]*V, id NodeID) *V {
+	if *m == nil {
+		*m = make(map[NodeID]*V, 8)
+	}
+	p := (*m)[id]
+	if p == nil {
+		p = new(V)
+		(*m)[id] = p
+	}
+	return p
+}
+
+func (v *View) ensureText(id NodeID) *textNodeState {
+	return allocPooled(&v.textPool, &v.textFree, &v.headers[id].TextIdx)
+}
+
+func (v *View) freeText(id NodeID) {
+	idx := v.headers[id].TextIdx
+	if idx == 0 || int(idx) >= len(v.textPool) {
+		return
+	}
+	v.headers[id].TextIdx = 0
+	glyphs := v.textPool[idx].cachedGlyphs[:0]
+	v.textPool[idx] = textNodeState{cachedGlyphs: glyphs}
+	v.textFree = append(v.textFree, idx)
+}
+
+func (v *View) freeInteract(id NodeID) {
+	idx := v.headers[id].InteractIdx
+	if idx == 0 || int(idx) >= len(v.interactPool) {
+		return
+	}
+	v.headers[id].InteractIdx = 0
+	slot := &v.interactPool[idx]
+	if slot.captureShortcuts || (slot.hasFocusNode && slot.focusNode.CaptureShortcuts) {
+		v.shortcutCapCount = max(v.shortcutCapCount-1, 0)
+	}
+	if slot.hasInput && slot.input.OnLayoutHover != nil {
+		v.layoutHoverCount = max(v.layoutHoverCount-1, 0)
+	}
+	*slot = interactNodeState{}
+	v.interactFree = append(v.interactFree, idx)
+}

@@ -82,12 +82,10 @@ func (v *View) clearDirtyCaches(id NodeID) {
 }
 
 func (v *View) invalidateTextCaches() {
-	for id, tx := range v.texts {
-		if tx != nil {
-			tx.dirty = true
-		}
-		if int(id) < len(v.headers) && v.headers[id].isAlive() {
-			v.markNodeDirty(id, nodeDirtyLayout)
+	for i := 1; i < len(v.headers); i++ {
+		if idx := v.headers[i].TextIdx; idx != 0 {
+			v.textPool[idx].dirty = true
+			v.markNodeDirty(NodeID(i), nodeDirtyLayout)
 		}
 	}
 }

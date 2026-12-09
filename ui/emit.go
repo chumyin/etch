@@ -302,7 +302,8 @@ func (v *View) emitSubtreeZ(id NodeID, snap *rt.FrameSnapshot, minZ int32, hasCl
 		}
 	}
 
-	if in := v.interacts[id]; in != nil && in.hover != nil && bgItem.Gen != 0 {
+	in := v.nodeInteractIf(id)
+	if in != nil && in.hasHover && bgItem.Gen != 0 {
 		hoverCol := vis.BgRGBA
 		if in.hover.Style.mask&styleBg != 0 {
 			hoverCol = in.hover.Style.bg.Premul()
@@ -329,7 +330,6 @@ func (v *View) emitSubtreeZ(id NodeID, snap *rt.FrameSnapshot, minZ int32, hasCl
 	var scrollChX, scrollChY rt.ChannelID
 	var scrollOX, scrollOY, scrollOverscan float32
 	pushedScrollXF := false
-	in := v.interacts[id]
 	hitFlags := hit.NodeFlags(hdr.HitFlags)
 	if in != nil && in.hasInput && in.input.OnScroll != nil {
 		hitFlags |= hit.FlagScrollHandler
@@ -531,7 +531,7 @@ func (v *View) resolveGlyphMetric(snap *rt.FrameSnapshot, key glyphMetricKey, me
 }
 
 func (v *View) emitTextNode(id NodeID, snap *rt.FrameSnapshot, box *LayoutBox, vis *VisualFacet, hasClip bool, clip geom.RectF) bool {
-	tx := v.texts[id]
+	tx := v.nodeText(id)
 	if tx == nil || tx.str == "" {
 		return false
 	}

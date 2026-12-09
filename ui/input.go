@@ -119,10 +119,14 @@ func (v *View) eachSurface(fn func(any)) {
 	}
 }
 func (v *View) nodeInteractIf(id NodeID) *interactNodeState {
-	if v == nil || !v.nodeAlive(id) || v.interacts == nil {
+	if !v.nodeAlive(id) {
 		return nil
 	}
-	return v.interacts[id]
+	idx := v.headers[id].InteractIdx
+	if idx == 0 || int(idx) >= len(v.interactPool) {
+		return nil
+	}
+	return &v.interactPool[idx]
 }
 func (v *View) resolveLiveNode(raw uint64, gen uint32) NodeID {
 	if v == nil || raw == 0 || raw >= uint64(len(v.headers)) {
@@ -146,7 +150,7 @@ func (v *View) isNodeDisabled(id NodeID) bool {
 	if !v.nodeAlive(id) || v.headers[id].Flags&nodeFlagDisabled != 0 {
 		return true
 	}
-	in := v.interacts[id]
+	in := v.nodeInteractIf(id)
 	return in != nil && in.hasFocusNode && in.focusNode.Disabled
 }
 func nodeKeySafe(v *View, id NodeID) NodeKey {

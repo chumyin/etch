@@ -169,7 +169,7 @@ func (v *View) appendDevTreeDFS(id NodeID, out *[]DevNodeInfo) {
 	}
 	b, vis := v.nodeBoundsAndVisible(id)
 	var txt string
-	if tx := v.texts[id]; tx != nil {
+	if tx := v.nodeText(id); tx != nil {
 		txt = tx.str
 	}
 	var bg Color

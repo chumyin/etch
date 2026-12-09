@@ -80,7 +80,7 @@ func (v *View) buildAccessNode(id NodeID) (input.AccessNode, bool) {
 	a, hasAccess := v.accesses[id]
 	prov, hasProv := v.accessProviders[id]
 	rel, hasRel := v.accessRels[id]
-	testID, in := v.testIDs[id], v.interacts[id]
+	testID, in := v.testIDs[id], v.nodeInteractIf(id)
 	_, hasTI := v.textInputs[id]
 	focusable := v.isNodeFocusable(id)
 	hasClick := in != nil && (in.onClick != nil || (in.hasInput && in.input.OnClick != nil))

@@ -71,6 +71,8 @@ type NodeHeader struct {
 	Scope       ScopeID
 	OwnedScope  ScopeID
 	Gen         uint32
+	TextIdx     uint32
+	InteractIdx uint32
 	ZOrder      int32
 	Kind        nodeKind
 	Dirty       uint8
@@ -241,7 +243,8 @@ type interactNodeState struct {
 	tabIndex         int
 	hasTabIndex      bool
 	captureShortcuts bool
-	hover            *HoverSpec
+	hasHover         bool
+	hover            HoverSpec
 	onClick          func(*InputEvent)
 	onPointerDown    func(*InputEvent)
 	onHover          func(bool)

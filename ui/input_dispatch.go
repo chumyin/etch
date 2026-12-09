@@ -57,7 +57,7 @@ func (v *View) invokeBubbleHandler(nid NodeID, kind input.SurfaceEventKind, isCl
 	var f1, f2 func(*InputEvent)
 	switch {
 	case isClick:
-		hasSpan := v.headers[nid].Kind == nodeText && v.texts[nid] != nil && len(v.texts[nid].spans) > 0
+		hasSpan := v.headers[nid].Kind == nodeText && v.nodeText(nid) != nil && len(v.nodeText(nid).spans) > 0
 		if v.isNodeDisabled(nid) || (!hasSpan && (in == nil || (in.onClick == nil && (!in.hasInput || in.input.OnClick == nil)))) {
 			return false
 		}
@@ -265,7 +265,7 @@ func (v *View) tryWindowDragOnPointerDown(target NodeID, clicks int) bool {
 		return false
 	}
 	for cur := target; cur != 0 && v.nodeAlive(cur); cur = v.headers[cur].Parent {
-		in := v.interacts[cur]
+		in := v.nodeInteractIf(cur)
 		if v.headers[cur].HitFlags&uint16(hit.FlagDragWindow) != 0 || (in != nil && in.dragWindow) {
 			if clicks >= 2 {
 				v.surf.TitleBarDoubleClick()
@@ -342,7 +342,7 @@ func (v *View) resolveClickAncestor(down, up NodeID, ev input.SurfaceEvent, lh h
 		if _, ok := v.dragSources[a]; ok || v.isModalPortalNode(a) {
 			return 0
 		}
-		if in := v.interacts[a]; in != nil && (in.onClick != nil || in.onPointerDown != nil ||
+		if in := v.nodeInteractIf(a); in != nil && (in.onClick != nil || in.onPointerDown != nil ||
 			(in.hasInput && (in.input.OnClick != nil || in.input.OnPointerDown != nil || in.input.OnPointerUp != nil || in.input.OnPointerMove != nil))) {
 			return 0
 		}
