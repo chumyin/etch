@@ -193,7 +193,6 @@ type FrameSnapshot struct {
 
 	// Optional dev metadata (empty/nil in release builds).
 	DevItemToNode []uint64
-	pooled        bool
 }
 
 // Reset clears snapshot slices while retaining backing capacities for L2 reuse across alternating builders.

@@ -267,14 +267,16 @@ func TestDirtyGridCoalesceAndBufferAgeRing(t *testing.T) {
 func TestSurfaceCadenceAmbientSkipsIdleTicks(t *testing.T) {
 	s := NewSurface(nil, 800, 600, 1)
 	enc := NewEncoder()
-	snap := s.AcquireSnapshot()
+	snap := &FrameSnapshot{}
 	enc.Begin(snap, 1, 800, 600, 1, [4]float32{0, 0, 0, 1}, true)
 	ch := s.CreateChannel(ChanTween, 0)
 	s.AnimateChannel(ch, 1, AnimSpec{
 		Kind:  ChanTween,
 		Tween: motion.TweenSpec{Duration: 1200 * time.Millisecond, Repeat: -1, Cadence: motion.CadenceAmbient, CurveKind: motion.CurveCosine},
 	})
-	s.Publish(snap)
+	b := s.AcquireCommit()
+	CommitFromSnapshot(b, snap, 1)
+	s.PublishCommit(b)
 
 	const dt = 8333 * time.Microsecond
 	renderedCount := 0

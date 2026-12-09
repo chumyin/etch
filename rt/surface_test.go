@@ -71,8 +71,8 @@ func TestChaos120HzAndStallIsolation(t *testing.T) {
 	ch := surf.CreateChannel(ChanSpring, 0)
 	surf.AnimateChannel(ch, 100, AnimSpec{Kind: ChanSpring, Spring: motion.SpringSpec{Stiffness: 120, Damping: 12, Mass: 1}})
 
-	buildSnap := func(gen uint64) *FrameSnapshot {
-		s := surf.AcquireSnapshot()
+	buildSnap := func(gen uint64) *CommitBatch {
+		s := &FrameSnapshot{}
 		enc.Begin(s, gen, 1280, 800, 2, [4]float32{0, 0, 0, 1}, true)
 		xf := enc.PushTransform2D(scene.Transform2D{1, 0, 0, 1, 10, 10}, false)
 		r := geom.RectF{X: 10, Y: 10, W: 200, H: 40}
@@ -87,10 +87,12 @@ func TestChaos120HzAndStallIsolation(t *testing.T) {
 		})
 		enc.BindTransientHover(item, 1, uint32(gen), 0, [4]float32{0.2, 0.4, 0.8, 1}, [4]float32{0.9, 0.2, 0.3, 1}, r, 380, 34)
 		enc.AddHit(1, uint32(gen), r, hit.FlagHoverable|hit.FlagPressable, 1, input.CursorPointer, false)
-		return s
+		b := surf.AcquireCommit()
+		CommitFromSnapshot(b, s, 1)
+		return b
 	}
 
-	surf.Publish(buildSnap(1))
+	surf.PublishCommit(buildSnap(1))
 
 	// Launch L2 goroutine that stalls 30ms mid-publish while allocating/releasing channels concurrently.
 	l2Done := make(chan struct{})
@@ -99,10 +101,10 @@ func TestChaos120HzAndStallIsolation(t *testing.T) {
 	go func() {
 		defer close(l2Done)
 		for i := range 6 {
-			snap := buildSnap(uint64(i + 2))
+			batch := buildSnap(uint64(i + 2))
 			tmpCh := surf.CreateChannel(ChanConst, float32(i))
 			surf.SetChannel(tmpCh, float32(i+1))
-			surf.Publish(snap)
+			surf.PublishCommit(batch)
 			if i == 2 {
 				stallActive.Store(true)
 				time.Sleep(35 * time.Millisecond)
@@ -179,7 +181,9 @@ func TestSurfaceAccessSyncCompositorAnchorsAndIdleZeroWakeups(t *testing.T) {
 	vpCh := surf.CreateChannel(ChanScroll, 0)
 	enc.AddViewport(ViewportWindow{ViewportID: 9, ScrollChannelY: vpCh, ViewportW: 800, ViewportH: 600})
 
-	surf.Publish(snap)
+	b := surf.AcquireCommit()
+	CommitFromSnapshot(b, snap, 1)
+	surf.PublishCommit(b)
 	dt := time.Millisecond * 8
 	now := time.Millisecond * 16
 
@@ -239,9 +243,11 @@ func TestSurfaceFirstFrameHoldAndResizeGrace(t *testing.T) {
 
 	enc := NewEncoder()
 	pub := func(gen uint64, w, h float32) {
-		s := surf.AcquireSnapshot()
-		enc.Begin(s, gen, w, h, 1, [4]float32{0, 0, 0, 1}, true)
-		surf.Publish(s)
+		var s FrameSnapshot
+		enc.Begin(&s, gen, w, h, 1, [4]float32{0, 0, 0, 1}, true)
+		b := surf.AcquireCommit()
+		CommitFromSnapshot(b, &s, 1)
+		surf.PublishCommit(b)
 	}
 
 	// Mismatched initial snapshot must hold Ready/Present.

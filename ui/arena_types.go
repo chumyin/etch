@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"github.com/ekesti/etch/gfx/geom"
+	"github.com/ekesti/etch/gfx/scene"
 	"github.com/ekesti/etch/gfx/text"
 	"github.com/ekesti/etch/rt"
 	"github.com/ekesti/etch/sys/input"
@@ -208,22 +209,53 @@ type measureCacheSlot struct {
 	_        [3]byte
 }
 
+const docBandSize = 16
+
+type docBandCache struct {
+	segID     rt.SegmentID
+	startPara int
+	endPara   int
+	bandHash  uint64
+	ox, oy    float32
+	scale     float32
+	col       [4]float32
+	baseXF    uint16
+	baseClip  int32
+	bounds    geom.RectF
+	valid     bool
+}
+
 // Table 5 sparse entries (allocated only on nodes using these features).
 type textNodeState struct {
-	str        string
-	st         *State[string]
-	src        *text.Source
-	srcVer     uint64
-	style      TextStyle
-	opts       TextOpts
-	layout     *text.Layout
-	doc        *text.DocLayout
-	spans      []TextSpan
-	selectable bool
-	dirty      bool
-	hasSel     bool
-	selStart   int
-	selEnd     int
+	str           string
+	st            *State[string]
+	src           *text.Source
+	srcVer        uint64
+	style         TextStyle
+	opts          TextOpts
+	layout        *text.Layout
+	doc           *text.DocLayout
+	docBands      []docBandCache
+	docXFIdx      uint16
+	docParentXF   scene.TransformGPU
+	docClipIdx    int32
+	docHasParClip bool
+	docParClip    scene.ClipNode
+	docHasClip    bool
+	docAxisClip   bool
+	docAxisRect   [4]float32
+	docClip       geom.RectF
+	docCol        [4]float32
+	docScale      float32
+	docOX, docOY  float32
+	docClipped    bool
+	spans         []TextSpan
+	selectable    bool
+	dirty         bool
+	inDirtyDoc    bool
+	hasSel        bool
+	selStart      int
+	selEnd        int
 }
 
 type transformNodeState struct {
@@ -335,7 +367,31 @@ type scopeSlot struct {
 	motionCursor    int
 	colorScratch    []colorExpr
 	floatScratch    []floatExpr
-	chunk           *rt.SceneChunk
+	segID           rt.SegmentID
+	segValid        bool
+	segHasBounds    bool
+	segHasClip      bool
+	segInsideClip   bool
+	segSkipped      bool
+	segAccessOn     bool
+	segDevOn        bool
+	segCanShift     bool
+	inDirtyLeaf     bool
+	segHasParentClp bool
+	segAxisClip     bool
+	segOriginX      float32
+	segOriginY      float32
+	segAbsX         float32
+	segAbsY         float32
+	segScale        float32
+	segZ            int32
+	segXF           uint16
+	segClipIdx      int32
+	segClip         geom.RectF
+	segBounds       geom.RectF
+	segParentXF     scene.TransformGPU
+	segParentClip   scene.ClipNode
+	segAxisRect     [4]float32
 }
 
 func (ss *scopeSlot) hasBuilder() bool { return ss.fn != nil || ss.forRun != nil }

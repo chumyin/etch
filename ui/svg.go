@@ -142,7 +142,7 @@ func (s *svgEmitSink) emitCurve(p svg.Path, rule svg.FillRule, paint svg.Paint) 
 	case svg.PaintLinearGradient, svg.PaintRadialGradient:
 		s.enc.PushLayer(scene.LayerOp{Kind: scene.LayerOpPush, Opacity: 1, Bounds: geom.RectF{X: float64(g4[0]), Y: float64(g4[1]), W: float64(g4[2]), H: float64(g4[3])}})
 		s.enc.PushLayer(scene.LayerOp{Kind: scene.LayerOpMaskBegin, Mask: scene.MaskAlpha, Opacity: 1, Bounds: geom.RectF{X: float64(g4[0]), Y: float64(g4[1]), W: float64(g4[2]), H: float64(g4[3])}})
-		h := s.enc.EmitItem(scene.KindCurve, 0, 0, xfFl, g4, [4]float32{1, 1, 1, 1}, [4]float32{math.Float32frombits(uint32(shapeID))}, 0, bbox, scene.BucketUnified)
+		h := s.enc.EmitItem(scene.KindCurve, 0, 1, xfFl, g4, [4]float32{1, 1, 1, 1}, [4]float32{math.Float32frombits(uint32(shapeID))}, 0, bbox, scene.BucketUnified)
 		s.v.svgItemSlots = append(s.v.svgItemSlots, h.Slot)
 		s.enc.PopLayer()
 		br := svgPaintToBrush(paint, g4, s.curOp)
@@ -153,7 +153,7 @@ func (s *svgEmitSink) emitCurve(p svg.Path, rule svg.FillRule, paint svg.Paint) 
 		for i := range 4 {
 			col[i] *= s.curOp
 		}
-		h := s.enc.EmitItem(scene.KindCurve, 0, 0, xfFl, g4, col, [4]float32{math.Float32frombits(uint32(shapeID))}, 0, bbox, scene.BucketUnified)
+		h := s.enc.EmitItem(scene.KindCurve, 0, 1, xfFl, g4, col, [4]float32{math.Float32frombits(uint32(shapeID))}, 0, bbox, scene.BucketUnified)
 		s.v.svgItemSlots = append(s.v.svgItemSlots, h.Slot)
 	}
 }

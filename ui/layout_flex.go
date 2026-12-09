@@ -59,6 +59,7 @@ func (v *View) tryDeferLinearChild(ch NodeID, horizontal, hugCross, crossFill bo
 		chHdr.Dirty &^= nodeDirtyLayout | nodeDirtySubtreeLayout | nodeDirtyCacheCleared
 		if !wasDeferred && chHdr.Flags&nodeFlagEmitted != 0 {
 			v.propagateEmitDirtyUp(ch)
+			v.orderEmitDirty = true
 		}
 		if v.deferScrollNode != 0 {
 			if sn := v.scrolls[v.deferScrollNode]; sn != nil {
@@ -72,6 +73,7 @@ func (v *View) tryDeferLinearChild(ch NodeID, horizontal, hugCross, crossFill bo
 		chHdr.Flags &^= nodeFlagDeferredLayout
 		chHdr.Dirty |= nodeDirtyLayout | nodeDirtyEmitSelf
 		v.propagateEmitDirtyUp(ch)
+		v.orderEmitDirty = true
 	}
 	return false, 0
 }

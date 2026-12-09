@@ -156,10 +156,13 @@ func (v *View) freeScope(scID ScopeID) {
 		return
 	}
 	ss := &v.scopes[scID]
-	if v.hasEmittedOnce && ss.chunk != nil && ss.chunk.HasBounds {
-		v.recordEmitDamage(ss.chunk.Bounds)
+	if v.hasEmittedOnce && ss.segHasBounds {
+		v.recordEmitDamage(ss.segBounds)
 	}
-	ss.chunk = nil
+	if ss.segID != 0 {
+		v.deletedSegIDs = append(v.deletedSegIDs, ss.segID)
+		v.orderEmitDirty = true
+	}
 	for _, sub := range ss.unsubs {
 		if sub.unsub != nil {
 			sub.unsub(v, scID)

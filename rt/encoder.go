@@ -88,6 +88,23 @@ func (e *Encoder) Begin(snap *FrameSnapshot, snapGen uint64, w, h, scale float32
 // Snapshot returns the snapshot currently being encoded.
 func (e *Encoder) Snapshot() *FrameSnapshot { return e.snap }
 
+// ResolveGlyphMetric interns m into the snapshot's GlyphMetrics table for the current frame.
+func (e *Encoder) ResolveGlyphMetric(m scene.GlyphMetric) uint16 {
+	if e == nil || e.snap == nil {
+		return 0
+	}
+	if e.metricMap == nil {
+		e.metricMap = make(map[scene.GlyphMetric]uint16, 128)
+	}
+	if idx, ok := e.metricMap[m]; ok {
+		return idx
+	}
+	idx := uint16(len(e.snap.Scene.GlyphMetrics))
+	e.snap.Scene.GlyphMetrics = append(e.snap.Scene.GlyphMetrics, m)
+	e.metricMap[m] = idx
+	return idx
+}
+
 // SegmentMark captures Encoder and snapshot slice cursors at the start of a segment.
 type SegmentMark struct {
 	BaseXF       uint16
@@ -97,10 +114,14 @@ type SegmentMark struct {
 	ClipStart    int32
 	ParamStart   uint32
 	GlyphStart   uint32
-	BrushStart   uint32
-	StopStart    uint32
-	ItemStart    uint32
-	SpanStart    int
+	BrushStart       uint32
+	StopStart        uint32
+	ItemStart        uint32
+	CurveShapeStart  uint32
+	CurveBandStart   uint32
+	CurveIndexStart  uint32
+	CurveSegStart    uint32
+	SpanStart        int
 	LayerOpStart int
 	AnchorStart  int
 	HitStart     int
@@ -126,10 +147,14 @@ func (e *Encoder) MarkSegment() SegmentMark {
 		ClipStart:    int32(len(sc.Clips)),
 		ParamStart:   uint32(len(sc.Params)),
 		GlyphStart:   uint32(len(sc.Glyphs)),
-		BrushStart:   uint32(len(sc.Brushes)),
-		StopStart:    uint32(len(sc.GradStops)),
-		ItemStart:    uint32(len(sc.Items)),
-		SpanStart:    len(sc.Spans),
+		BrushStart:      uint32(len(sc.Brushes)),
+		StopStart:       uint32(len(sc.GradStops)),
+		ItemStart:       uint32(len(sc.Items)),
+		CurveShapeStart: uint32(len(sc.CurveShapes)),
+		CurveBandStart:  uint32(len(sc.CurveBands)),
+		CurveIndexStart: uint32(len(sc.CurveIndices)),
+		CurveSegStart:   uint32(len(sc.CurveSegs)),
+		SpanStart:       len(sc.Spans),
 		LayerOpStart: len(sc.LayerOps),
 		AnchorStart:  len(sc.Anchors),
 		HitStart:     len(e.snap.Hits),
@@ -156,6 +181,14 @@ func (e *Encoder) FinishSegment(m SegmentMark, id SegmentID, originX, originY fl
 	dst.XFStart, dst.ClipStart = m.XFStart, m.ClipStart
 	dst.ParamStart, dst.GlyphStart = m.ParamStart, m.GlyphStart
 	dst.BrushStart, dst.StopStart, dst.ItemStart = m.BrushStart, m.StopStart, m.ItemStart
+	cShapeStart := m.CurveShapeStart
+	if cShapeStart == 0 && len(sc.CurveShapes) > 0 {
+		cShapeStart = 1
+	}
+	dst.CurveShapeStart = cShapeStart
+	dst.CurveBandStart = m.CurveBandStart
+	dst.CurveIndexStart = m.CurveIndexStart
+	dst.CurveSegStart = m.CurveSegStart
 	dst.SpanStart, dst.LayerOpStart = int32(m.SpanStart), int32(m.LayerOpStart)
 	dst.HasLayerOp = len(sc.LayerOps) > m.LayerOpStart || len(sc.Spans) > m.SpanStart
 
@@ -166,6 +199,10 @@ func (e *Encoder) FinishSegment(m SegmentMark, id SegmentID, originX, originY fl
 	dst.Params = append(dst.Params, sc.Params[m.ParamStart:]...)
 	dst.Brushes = append(dst.Brushes, sc.Brushes[m.BrushStart:]...)
 	dst.GradStops = append(dst.GradStops, sc.GradStops[m.StopStart:]...)
+	dst.CurveShapes = append(dst.CurveShapes, sc.CurveShapes[cShapeStart:]...)
+	dst.CurveBands = append(dst.CurveBands, sc.CurveBands[m.CurveBandStart:]...)
+	dst.CurveIndices = append(dst.CurveIndices, sc.CurveIndices[m.CurveIndexStart:]...)
+	dst.CurveSegs = append(dst.CurveSegs, sc.CurveSegs[m.CurveSegStart:]...)
 	dst.Spans = append(dst.Spans, sc.Spans[m.SpanStart:]...)
 	dst.LayerOps = append(dst.LayerOps, sc.LayerOps[m.LayerOpStart:]...)
 	dst.Anchors = append(dst.Anchors, sc.Anchors[m.AnchorStart:]...)
@@ -231,6 +268,83 @@ func (e *Encoder) SetSegmentContext(xfIdx uint16, clipIdx int32, hasAxisClip boo
 	if hasAxisClip {
 		e.clipMeta = append(e.clipMeta, clipMetaEntry{axisRect: true, rect: axisClip})
 	}
+}
+
+// CurrentClipSnap returns the active ClipNode if curClip >= 0.
+func (e *Encoder) CurrentClipSnap() (has bool, node scene.ClipNode) {
+	if e == nil || e.snap == nil || e.curClip < 0 || int(e.curClip) >= len(e.snap.Scene.Clips) {
+		return false, scene.ClipNode{}
+	}
+	return true, e.snap.Scene.Clips[e.curClip]
+}
+
+// AxisClipSnap reports whether the top of the clip stack is a collapsed axis-aligned rect clip.
+func (e *Encoder) AxisClipSnap() (bool, [4]float32) {
+	if e == nil || len(e.clipMeta) == 0 || e.curClip < 0 {
+		return false, [4]float32{}
+	}
+	top := e.clipMeta[len(e.clipMeta)-1]
+	return top.axisRect, top.rect
+}
+
+// BeginStandaloneSegment prepares e to re-encode a single dirty segment with its captured parent XF/Clip.
+func (e *Encoder) BeginStandaloneSegment(snap *FrameSnapshot, w, h, scale float32, xfIdx uint16, parentXF scene.TransformGPU, clipIdx int32, hasParentClip bool, parentClip scene.ClipNode, axisRect bool, axisClip [4]float32) {
+	e.Begin(snap, 0, w, h, scale, [4]float32{}, false)
+	if xfIdx != 0 {
+		for uint16(len(snap.Scene.Transforms)) <= xfIdx {
+			snap.Scene.Transforms = append(snap.Scene.Transforms, scene.TransformGPU{})
+		}
+		snap.Scene.Transforms[xfIdx] = parentXF
+		e.curTransform = xfIdx
+	}
+	if hasParentClip && clipIdx >= 0 {
+		for int32(len(snap.Scene.Clips)) <= clipIdx {
+			snap.Scene.Clips = append(snap.Scene.Clips, scene.ClipNode{ParentIdx: scene.ClipNone})
+		}
+		snap.Scene.Clips[clipIdx] = parentClip
+		e.curClip = clipIdx
+	}
+	if axisRect {
+		e.clipMeta = append(e.clipMeta, clipMetaEntry{axisRect: true, rect: axisClip})
+	}
+}
+
+// ComputeRangeScreenBounds returns the projected screen-space bounding box of items/LayerOps since itemStart.
+func ComputeRangeScreenBounds(sc *scene.GPUScene, itemStart, layerOpStart int) (geom.RectF, bool) {
+	if sc == nil {
+		return geom.RectF{}, false
+	}
+	var out geom.RectF
+	has := false
+	addRect := func(r geom.RectF) {
+		if r.W <= 0 || r.H <= 0 {
+			return
+		}
+		if !has {
+			out, has = r, true
+		} else {
+			out = unionRectF(out, r)
+		}
+	}
+	for i := itemStart; i < len(sc.Items) && i < len(sc.Bounds); i++ {
+		bd := sc.Bounds[i]
+		if bd.LX1 <= bd.LX0 || bd.LY1 <= bd.LY0 {
+			continue
+		}
+		xfIdx, _ := scene.UnpackXFFlags(bd.XFFlags)
+		lb := geom.RectF{X: float64(bd.LX0), Y: float64(bd.LY0), W: float64(bd.LX1 - bd.LX0), H: float64(bd.LY1 - bd.LY0)}
+		if int(xfIdx) < len(sc.Transforms) {
+			if pr, ok := scene.ProjectRectH(sc.Transforms[xfIdx], lb); ok {
+				addRect(pr)
+				continue
+			}
+		}
+		addRect(lb)
+	}
+	for i := layerOpStart; i < len(sc.LayerOps); i++ {
+		addRect(sc.LayerOps[i].Bounds)
+	}
+	return out, has
 }
 
 // AllocParam appends a dynamic GPU parameter slot and returns its ParamID.

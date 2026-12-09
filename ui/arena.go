@@ -81,6 +81,45 @@ func (v *View) markScopeDirtyFlag(scID ScopeID) {
 	}
 }
 
+func (v *View) trackNodeEmitDirty(id NodeID, structural bool) {
+	if v == nil || !v.hasEmittedOnce {
+		return
+	}
+	if structural {
+		v.orderEmitDirty = true
+		return
+	}
+	if id == 0 || int(id) >= v.nodeLen() {
+		v.nonLeafEmitDirty = true
+		return
+	}
+	if idx := v.hdr(id).TextIdx; idx != 0 {
+		tx := v.textSlot(idx)
+		if tx.doc != nil && len(tx.docBands) > 0 {
+			if !tx.inDirtyDoc {
+				tx.inDirtyDoc = true
+				v.dirtyDocNodes = append(v.dirtyDocNodes, id)
+			}
+			return
+		}
+	}
+	for cur := id; cur != 0 && int(cur) < v.nodeLen(); cur = v.hdr(cur).Parent {
+		h := v.hdr(cur)
+		if h.Kind == nodeScope && h.OwnedScope >= 2 && int(h.OwnedScope) < len(v.scopes) {
+			ss := &v.scopes[h.OwnedScope]
+			if ss.segValid && ss.segID != 0 {
+				if !ss.inDirtyLeaf {
+					ss.inDirtyLeaf = true
+					v.dirtyLeafScopes = append(v.dirtyLeafScopes, h.OwnedScope)
+				}
+				return
+			}
+			break
+		}
+	}
+	v.nonLeafEmitDirty = true
+}
+
 func (v *View) markNodeDirty(id NodeID, bits uint8) {
 	if id == 0 || int(id) >= v.nodeLen() || !v.hdr(id).isAlive() {
 		return
@@ -102,6 +141,7 @@ func (v *View) markNodeDirty(id NodeID, bits uint8) {
 	}
 	if bits&(nodeDirtyBuild|nodeDirtyLayout|nodeDirtySubtreeEmit|nodeDirtyEmitSelf) != 0 {
 		prop |= nodeDirtySubtreeEmit
+		v.trackNodeEmitDirty(id, false)
 	}
 	if prop == 0 {
 		return
@@ -301,8 +341,18 @@ func (v *View) freeText(id NodeID) {
 	if idx == 0 || int(idx) >= v.textPool.n {
 		return
 	}
+	tx := v.textSlot(idx)
+	for i := range tx.docBands {
+		if bc := &tx.docBands[i]; bc.segID != 0 {
+			v.deletedSegIDs = append(v.deletedSegIDs, bc.segID)
+			if v.hasEmittedOnce && bc.valid && bc.bounds.W > 0 {
+				v.recordEmitDamage(bc.bounds)
+			}
+			v.orderEmitDirty = true
+		}
+	}
 	v.hdr(id).TextIdx = 0
-	*v.textSlot(idx) = textNodeState{}
+	*tx = textNodeState{}
 	v.textFree = append(v.textFree, idx)
 }
 

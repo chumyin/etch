@@ -12,7 +12,7 @@ import (
 	"github.com/ekesti/etch/ui/uitest"
 )
 
-func TestScopeChunkMetalPixelEquivalence(t *testing.T) {
+func TestSegmentMetalPixelEquivalence(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping Metal offscreen pixel equivalence test under -short")
 	}
@@ -102,7 +102,7 @@ func TestScopeChunkMetalPixelEquivalence(t *testing.T) {
 		want := tvRef.Snapshot()
 		diffs, maxDelta, fx, fy := uitest.CompareGolden(got, want, uitest.GoldenOptions{})
 		if diffs > 0 {
-			t.Fatalf("%s: incremental ScopeChunk pixels differ from fresh rebuild: diffs=%d maxDelta=%d at (%d,%d)", name, diffs, maxDelta, fx, fy)
+			t.Fatalf("%s: incremental Segment pixels differ from fresh rebuild: diffs=%d maxDelta=%d at (%d,%d)", name, diffs, maxDelta, fx, fy)
 		}
 	}
 
@@ -114,11 +114,11 @@ func TestScopeChunkMetalPixelEquivalence(t *testing.T) {
 	tvInc.Settle()
 	checkEquiv("menu_open", 0.25)
 
+	tab.Set(2)
+	tvInc.Settle()
+	checkEquiv("tab_2", 0.25)
+
 	showMenu.Set(false)
 	tvInc.Settle()
 	checkEquiv("menu_close", 0.25)
-
-	tab.Set(2)
-	tvInc.Settle()
-	checkEquiv("tab_switch", 0.25)
 }

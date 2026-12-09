@@ -163,7 +163,9 @@ func TestLiveSHMFrameTransferDevToolsPickSnapScrubAndReload(t *testing.T) {
 			{ID: 1, Kind: 1, Active: true, Value: 60},
 		},
 	})
-	surf.Publish(&snap)
+	b1 := surf.AcquireCommit()
+	rt.CommitFromSnapshot(b1, &snap, 1)
+	surf.PublishCommit(b1)
 	if rendered, err := surf.StepFrame(16*time.Millisecond, 16*time.Millisecond); !rendered || err != nil {
 		t.Fatalf("StepFrame #1 failed: rendered=%v err=%v", rendered, err)
 	}
@@ -174,7 +176,9 @@ func TestLiveSHMFrameTransferDevToolsPickSnapScrubAndReload(t *testing.T) {
 	snap2.Scene.SnapGen = 2
 	snap2.Scene.Items = append([]scene.Item(nil), snap.Scene.Items...)
 	snap2.Scene.Items[0].Color0[1] = 0.80
-	surf.Publish(&snap2)
+	b2 := surf.AcquireCommit()
+	rt.CommitFromSnapshot(b2, &snap2, 1)
+	surf.PublishCommit(b2)
 	if rendered, err := surf.StepFrame(16*time.Millisecond, 32*time.Millisecond); !rendered || err != nil {
 		t.Fatalf("StepFrame #2 failed: rendered=%v err=%v", rendered, err)
 	}

@@ -328,6 +328,7 @@ func (v *View) setNodeRectLayout(id NodeID, x, y, w, h float32, _ bool) {
 		}
 		v.hdr(id).Dirty |= nodeDirtyEmitSelf
 		v.propagateEmitDirtyUp(id)
+		v.trackNodeEmitDirty(id, v.hdr(id).Kind == nodeScope)
 	}
 	v.box(id).Rect = [4]float32{x, y, w, h}
 }
@@ -454,6 +455,7 @@ func (v *View) walkAbsAndVisible(id NodeID, pAbsX, pAbsY, pWorldX, pWorldY, clip
 		}
 		hdr.Dirty |= nodeDirtyEmitSelf
 		v.propagateEmitDirtyUp(id)
+		v.trackNodeEmitDirty(id, hdr.Kind == nodeScope || hdr.Parent == 0)
 	}
 	box.AbsX, box.AbsY = absX, absY
 

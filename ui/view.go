@@ -197,6 +197,15 @@ type View struct {
 	pendingEmitDamage []geom.RectF
 	childScopeCounter uint64
 
+	encSnap          rt.FrameSnapshot
+	nextSegID        rt.SegmentID
+	chromeSegIDs     []rt.SegmentID
+	dirtyLeafScopes  []ScopeID
+	dirtyDocNodes    []NodeID
+	deletedSegIDs    []rt.SegmentID
+	orderEmitDirty   bool
+	nonLeafEmitDirty bool
+
 	// Active clip window during vertical layout pass for J2 offscreen deferral.
 	deferClipActive   bool
 	deferWinTop       float32

@@ -2,7 +2,6 @@ package rt
 
 import (
 	"math"
-	"slices"
 
 	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/gfx/gpu"
@@ -43,6 +42,10 @@ type SegmentDelta struct {
 	BrushStart       uint32
 	StopStart        uint32
 	ItemStart        uint32
+	CurveShapeStart  uint32
+	CurveBandStart   uint32
+	CurveIndexStart  uint32
+	CurveSegStart    uint32
 	SpanStart        int32
 	LayerOpStart     int32
 
@@ -55,6 +58,10 @@ type SegmentDelta struct {
 	GlyphMetrics     []scene.GlyphMetric
 	Brushes          []scene.BrushGPU
 	GradStops        []scene.GradientStopGPU
+	CurveShapes      []scene.CurveShapeGPU
+	CurveBands       []scene.CurveBandGPU
+	CurveIndices     []uint32
+	CurveSegs        []scene.CurveSegGPU
 	Spans            []scene.SpanDesc
 	LayerOps         []scene.LayerOp
 	Hits             []hit.Region
@@ -79,6 +86,7 @@ func (d *SegmentDelta) Reset() {
 	d.BaseXF, d.BaseClip = 0, scene.ClipNone
 	d.XFStart, d.ClipStart = 0, 0
 	d.ParamStart, d.GlyphStart, d.BrushStart, d.StopStart, d.ItemStart = 0, 0, 0, 0, 0
+	d.CurveShapeStart, d.CurveBandStart, d.CurveIndexStart, d.CurveSegStart = 0, 0, 0, 0
 	d.SpanStart, d.LayerOpStart = 0, 0
 	d.Items = d.Items[:0]
 	d.Bounds = d.Bounds[:0]
@@ -89,6 +97,10 @@ func (d *SegmentDelta) Reset() {
 	d.GlyphMetrics = d.GlyphMetrics[:0]
 	d.Brushes = d.Brushes[:0]
 	d.GradStops = d.GradStops[:0]
+	d.CurveShapes = d.CurveShapes[:0]
+	d.CurveBands = d.CurveBands[:0]
+	d.CurveIndices = d.CurveIndices[:0]
+	d.CurveSegs = d.CurveSegs[:0]
 	d.Spans = d.Spans[:0]
 	d.LayerOps = d.LayerOps[:0]
 	d.Hits = d.Hits[:0]
@@ -197,6 +209,11 @@ type storeSeg struct {
 	brushStart       uint32
 	stopStart        uint32
 	itemStartOrig    uint32
+	curveShapeStart  uint32
+	curveBandStart   uint32
+	curveIndexStart  uint32
+	curveSegStart    uint32
+	curveShapeOff    uint32
 	spanStart        int32
 	layerOpStart     int32
 	activeSpan       uint32
@@ -230,9 +247,13 @@ type storeSeg struct {
 	clips      []scene.ClipNode
 	glyphs     []scene.GlyphInst
 	metrics    []scene.GlyphMetric
-	brushes    []scene.BrushGPU
-	gradStops  []scene.GradientStopGPU
-	spans      []scene.SpanDesc
+	brushes     []scene.BrushGPU
+	gradStops   []scene.GradientStopGPU
+	curveShapes []scene.CurveShapeGPU
+	curveBands  []scene.CurveBandGPU
+	curveIdxs   []uint32
+	curveSegs   []scene.CurveSegGPU
+	spans       []scene.SpanDesc
 	layerOps   []scene.LayerOp
 	hits       []hit.Region
 	binds      []ChannelBind
@@ -251,6 +272,8 @@ func (s *storeSeg) copyFromDelta(d *SegmentDelta) {
 	s.xfStart, s.clipStart = d.XFStart, d.ClipStart
 	s.paramStart, s.glyphStart = d.ParamStart, d.GlyphStart
 	s.brushStart, s.stopStart, s.itemStartOrig = d.BrushStart, d.StopStart, d.ItemStart
+	s.curveShapeStart, s.curveBandStart = d.CurveShapeStart, d.CurveBandStart
+	s.curveIndexStart, s.curveSegStart = d.CurveIndexStart, d.CurveSegStart
 	s.spanStart, s.layerOpStart = d.SpanStart, d.LayerOpStart
 	s.hasImages, s.devOn = d.HasImages, d.DevOn
 	s.canShift, s.hasLayerOp = d.CanShift, d.HasLayerOp
@@ -264,6 +287,10 @@ func (s *storeSeg) copyFromDelta(d *SegmentDelta) {
 	s.metrics = append(s.metrics[:0], d.GlyphMetrics...)
 	s.brushes = append(s.brushes[:0], d.Brushes...)
 	s.gradStops = append(s.gradStops[:0], d.GradStops...)
+	s.curveShapes = append(s.curveShapes[:0], d.CurveShapes...)
+	s.curveBands = append(s.curveBands[:0], d.CurveBands...)
+	s.curveIdxs = append(s.curveIdxs[:0], d.CurveIndices...)
+	s.curveSegs = append(s.curveSegs[:0], d.CurveSegs...)
 	s.spans = append(s.spans[:0], d.Spans...)
 	s.layerOps = append(s.layerOps[:0], d.LayerOps...)
 	s.hits = append(s.hits[:0], d.Hits...)
@@ -518,6 +545,8 @@ func (st *SceneStore) Apply(batch *CommitBatch, work *scene.GPUScene, snap *Fram
 	snap.SnapGen = batch.Gen
 	work.SnapGen = batch.Gen
 	snap.Resources = st.resources
+	hitsChanged = false
+	bindsChanged = false
 
 	for i := range batch.Deltas {
 		d := &batch.Deltas[i]
@@ -564,6 +593,8 @@ func (st *SceneStore) canPatchInPlace(seg *storeSeg, d *SegmentDelta) bool {
 		len(d.Params) > int(seg.paramCap) ||
 		len(d.Brushes) > int(seg.brushCap) ||
 		len(d.GradStops) > int(seg.stopCap) ||
+		len(d.CurveShapes) != len(seg.curveShapes) ||
+		len(d.CurveSegs) != len(seg.curveSegs) ||
 		len(d.Transforms) != len(seg.transforms) ||
 		len(d.Clips) != len(seg.clips) ||
 		len(d.LayerOps) != len(seg.layerOps) ||
@@ -745,6 +776,11 @@ func (st *SceneStore) rebaseItemsRange(items []scene.Item, bounds []scene.CullBo
 			newBIdx := seg.brushStartPool + (uint32(it.Extra0) - seg.brushStart)
 			it.Extra0 = float32(newBIdx)
 			aux = uint8(newBIdx & 0xff)
+		} else if kind == scene.KindCurve && aux == 0 && len(seg.curveShapes) > 0 {
+			oldSID := math.Float32bits(it.Param[0])
+			if oldSID >= seg.curveShapeStart {
+				it.Param[0] = math.Float32frombits(seg.curveShapeOff + (oldSID - seg.curveShapeStart))
+			}
 		}
 		if kind != scene.KindImage && kind != scene.KindCustom && pid != 0 && len(seg.params) > 0 {
 			pid = scene.ParamID(seg.paramStartPool + (uint32(pid) - seg.paramStart))
@@ -782,6 +818,10 @@ func (st *SceneStore) materialize(gen uint64, work *scene.GPUScene, snap *FrameS
 		work.Clips = append(work.Clips, st.sharedClips...)
 	}
 	work.Spans = append(work.Spans, scene.SpanDesc{LayerOpIdx: -1, DepthBiasPassA: true, Bounds: geom.RectF{W: float64(st.layoutW), H: float64(st.layoutH)}})
+
+	if st.hasCurveTable && len(st.curveShapes) > 1 {
+		mergeCurveTable(work, st.curveShapes, st.curveSegs, st.curveBands, st.curveIndices)
+	}
 
 	snap.SnapGen = gen
 	snap.Opaque = st.opaque
@@ -899,6 +939,34 @@ func (st *SceneStore) materialize(gen uint64, work *scene.GPUScene, snap *FrameS
 			iSlack = max(iSlack*2, iSlack+2)
 		}
 		seg.activeSpan = curSpan
+		seg.curveShapeOff = 0
+		if len(seg.curveShapes) > 0 {
+			if len(work.CurveShapes) == 0 {
+				work.CurveShapes = append(work.CurveShapes, scene.CurveShapeGPU{})
+			}
+			shOff := uint32(len(work.CurveShapes))
+			segOff := uint32(len(work.CurveSegs))
+			bandOff := uint32(len(work.CurveBands))
+			idxOff := uint32(len(work.CurveIndices))
+			seg.curveShapeOff = shOff
+			work.CurveSegs = append(work.CurveSegs, seg.curveSegs...)
+			for _, ci := range seg.curveIdxs {
+				work.CurveIndices = append(work.CurveIndices, segOff+(ci-seg.curveSegStart))
+			}
+			for _, cb := range seg.curveBands {
+				work.CurveBands = append(work.CurveBands, scene.CurveBandGPU{
+					Start: idxOff + (cb.Start - seg.curveIndexStart),
+					Count: cb.Count,
+				})
+			}
+			for _, sh := range seg.curveShapes {
+				sh.SegStart = segOff + (sh.SegStart - seg.curveSegStart)
+				sh.HBandStart = bandOff + (sh.HBandStart - seg.curveBandStart)
+				sh.VBandStart = bandOff + (sh.VBandStart - seg.curveBandStart)
+				work.CurveShapes = append(work.CurveShapes, sh)
+			}
+		}
+
 		seg.itemCap = uint32(iSlack)
 		if len(seg.items) > 0 {
 			iBase := len(work.Items)
@@ -924,6 +992,9 @@ func (st *SceneStore) materialize(gen uint64, work *scene.GPUScene, snap *FrameS
 				if sp.LayerOpIdx >= 0 {
 					sp.LayerOpIdx = opOff + (sp.LayerOpIdx - seg.layerOpStart)
 				}
+			}
+			if int(curSpan) < int(spanOff) && work.Spans[spanOff].FirstItem >= work.Spans[curSpan].FirstItem {
+				work.Spans[curSpan].ItemCount = work.Spans[spanOff].FirstItem - work.Spans[curSpan].FirstItem
 			}
 			work.LayerOps = append(work.LayerOps, seg.layerOps...)
 			for i := int(opOff); i < len(work.LayerOps); i++ {
@@ -1012,10 +1083,6 @@ func (st *SceneStore) materialize(gen uint64, work *scene.GPUScene, snap *FrameS
 		work.Spans[0].ItemCount = uint32(len(work.Items))
 	}
 
-	if st.hasCurveTable && len(st.curveShapes) > 1 {
-		mergeCurveTable(work, st.curveShapes, st.curveSegs, st.curveBands, st.curveIndices)
-	}
-
 	st.version++
 	work.StoreVersion = st.version
 
@@ -1102,6 +1169,75 @@ func hitRegionDiff(a, b *hit.Region) bool {
 		b.CustomHit != nil
 }
 
-func slicesEqualBytes[T comparable](a, b []T) bool {
-	return slices.Equal(a, b)
+// CommitFromSnapshot populates a FullReplace CommitBatch from a complete FrameSnapshot.
+func CommitFromSnapshot(b *CommitBatch, snap *FrameSnapshot, segID SegmentID) {
+	if b == nil || snap == nil {
+		return
+	}
+	sc := &snap.Scene
+	b.Reset()
+	b.Gen = snap.SnapGen
+	b.LayoutWidth = sc.LayoutWidth
+	b.LayoutHeight = sc.LayoutHeight
+	b.Scale = sc.Scale
+	b.ClearColor = sc.ClearColor
+	b.Opaque = snap.Opaque
+	b.HasExplicitDamage = snap.HasExplicitDamage
+	b.FullDamage = snap.FullDamage || !snap.HasExplicitDamage
+	b.FullReplace = true
+	b.HasAccessFocus = snap.AccessFocus != 0 || len(snap.AccessNodes) > 0
+	b.AccessFocus = snap.AccessFocus
+	b.Resources = snap.Resources
+	b.DamageRects = append(b.DamageRects, snap.DamageRects...)
+	if len(sc.Transforms) > 0 || len(sc.Clips) > 0 {
+		b.HasSharedXFs = true
+		b.Transforms = append(b.Transforms, sc.Transforms...)
+		b.Clips = append(b.Clips, sc.Clips...)
+	}
+	if len(sc.CurveShapes) > 1 {
+		b.HasCurveTable = true
+		b.CurveShapes = append(b.CurveShapes, sc.CurveShapes...)
+		b.CurveBands = append(b.CurveBands, sc.CurveBands...)
+		b.CurveIndices = append(b.CurveIndices, sc.CurveIndices...)
+		b.CurveSegs = append(b.CurveSegs, sc.CurveSegs...)
+	}
+	d := b.AcquireDelta(segID)
+	d.BaseXF = 0
+	d.BaseClip = scene.ClipNone
+	d.XFStart = uint16(len(sc.Transforms))
+	d.ClipStart = int32(len(sc.Clips))
+	d.Items = append(d.Items, sc.Items...)
+	d.Bounds = append(d.Bounds, sc.Bounds...)
+	if len(sc.Params) > 1 {
+		d.ParamStart = 1
+		d.Params = append(d.Params, sc.Params[1:]...)
+	}
+	d.Glyphs = append(d.Glyphs, sc.Glyphs...)
+	d.GlyphMetrics = append(d.GlyphMetrics, sc.GlyphMetrics...)
+	d.Brushes = append(d.Brushes, sc.Brushes...)
+	d.GradStops = append(d.GradStops, sc.GradStops...)
+	if len(sc.Spans) > 1 {
+		d.SpanStart = 1
+		d.Spans = append(d.Spans, sc.Spans[1:]...)
+	}
+	d.LayerOps = append(d.LayerOps, sc.LayerOps...)
+	d.HasLayerOp = len(d.LayerOps) > 0 || len(d.Spans) > 0
+	d.Hits = append(d.Hits, snap.Hits...)
+	d.ChannelBinds = append(d.ChannelBinds, snap.ChannelBinds...)
+	d.AccessNodes = append(d.AccessNodes, snap.AccessNodes...)
+	d.Anchors = append(d.Anchors, sc.Anchors...)
+	d.Viewports = append(d.Viewports, snap.Viewports...)
+	d.CompositorLayers = append(d.CompositorLayers, sc.CompositorLayers...)
+	d.OverlayLayers = append(d.OverlayLayers, sc.OverlayLayers...)
+	d.DriverOverlays = append(d.DriverOverlays, snap.DriverOverlays...)
+	if len(snap.DevItemToNode) > 0 {
+		d.DevOn = true
+		d.DevItemToNode = append(d.DevItemToNode, snap.DevItemToNode...)
+	}
+	for i := range d.Items {
+		if k, _, _ := scene.UnpackItemKind(d.Items[i].Kind); k == scene.KindImage {
+			d.HasImages = true
+			break
+		}
+	}
 }

@@ -1,13 +1,11 @@
 package rt
 
 import (
-	"bytes"
 	"errors"
 	"math"
 	"runtime"
 	"sync/atomic"
 	"time"
-	"unsafe"
 
 	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/gfx/gpu"
@@ -123,12 +121,10 @@ type Surface struct {
 	renderer  gpu.Renderer
 	conn      *content.Conn
 
-	pendingSnap atomic.Pointer[FrameSnapshot]
-	snapPool    [2]atomic.Pointer[FrameSnapshot]
-	store       SceneStore
-	pendingBat  atomic.Pointer[CommitBatch]
-	batchPool   [2]atomic.Pointer[CommitBatch]
-	activeSnap  FrameSnapshot
+	store      SceneStore
+	pendingBat atomic.Pointer[CommitBatch]
+	batchPool  [2]atomic.Pointer[CommitBatch]
+	activeSnap FrameSnapshot
 	curSnap     *FrameSnapshot
 	workScene   scene.GPUScene
 	dirtyRects  []geom.RectF
@@ -424,38 +420,6 @@ func (s *Surface) AttachContent(conn *content.Conn) {
 	}
 }
 
-// AcquireSnapshot returns a clean FrameSnapshot retired by L1 (or allocates one if pool empty).
-func (s *Surface) AcquireSnapshot() *FrameSnapshot {
-	for i := range s.snapPool {
-		if p := s.snapPool[i].Swap(nil); p != nil {
-			p.Reset()
-			return p
-		}
-	}
-	return &FrameSnapshot{pooled: true}
-}
-
-func (s *Surface) recycleSnap(snap *FrameSnapshot) {
-	if snap == nil || !snap.pooled {
-		return
-	}
-	for i := range s.snapPool {
-		if s.snapPool[i].CompareAndSwap(nil, snap) {
-			return
-		}
-	}
-}
-
-// Publish atomically swaps in a newly built L2 FrameSnapshot without blocking L1.
-func (s *Surface) Publish(snap *FrameSnapshot) {
-	if snap != nil {
-		if prev := s.pendingSnap.Swap(snap); prev != nil {
-			s.recycleSnap(prev)
-		}
-		s.wake()
-	}
-}
-
 // AcquireCommit returns a reusable CommitBatch retired by L1 (or allocates one if pool empty).
 func (s *Surface) AcquireCommit() *CommitBatch {
 	for i := range s.batchPool {
@@ -651,7 +615,6 @@ func (s *Surface) HandleEvent(ev input.SurfaceEvent, now time.Duration) input.Ev
 
 // StepFrame executes one L1 frame tick, skipping all GPU work when completely idle.
 func (s *Surface) StepFrame(dt, now time.Duration) (rendered bool, err error) {
-	s.consumeSnapshot()
 	s.consumeCommit()
 	cmdChanged := s.drainCmds()
 	animating := s.bank.StepAll(dt, s.reducedMotion)
@@ -740,52 +703,6 @@ func (s *Surface) DrainViewportNeeds(dst []ViewportNeed) []ViewportNeed {
 	return dst
 }
 
-func (s *Surface) consumeSnapshot() {
-	pending := s.pendingSnap.Swap(nil)
-	if pending == nil {
-		return
-	}
-	dst := &s.activeSnap
-	bindsSame := s.curSnap != nil && sliceBytesEqual(dst.ChannelBinds, pending.ChannelBinds)
-	dst.Resources, dst.Opaque = pending.Resources, pending.Opaque
-	dst.ChannelBinds = append(dst.ChannelBinds[:0], pending.ChannelBinds...)
-	dst.DriverOverlays = append(dst.DriverOverlays[:0], pending.DriverOverlays...)
-	dst.Viewports = append(dst.Viewports[:0], pending.Viewports...)
-	dst.DevItemToNode = append(dst.DevItemToNode[:0], pending.DevItemToNode...)
-	s.hitIdx.Load(pending.Hits)
-	s.access.Reset()
-	for _, an := range pending.AccessNodes {
-		s.access.Upsert(an)
-	}
-	if pending.AccessFocus != 0 || len(pending.AccessNodes) > 0 {
-		s.access.SetFocus(pending.AccessFocus)
-	}
-
-	anyChange := true
-	if !pending.HasExplicitDamage || pending.FullDamage || s.curSnap == nil {
-		s.dirty.MarkFull()
-	} else if len(pending.DamageRects) > 0 {
-		for _, dr := range pending.DamageRects {
-			s.dirty.MarkRect(dr)
-		}
-	} else if bindsSame && sliceBytesEqual(s.workScene.Anchors, pending.Scene.Anchors) {
-		anyChange = false
-	}
-	dst.SnapGen = pending.SnapGen
-	if pending.pooled {
-		pending.Scene, s.workScene = s.workScene, pending.Scene
-	} else {
-		s.workScene = pending.Scene
-	}
-	s.recycleSnap(pending)
-	s.curSnap = dst
-	s.bank.InstallSnapshot(dst)
-	if anyChange {
-		s.bank.ReapplyActiveLeases()
-		s.dirtyRender = true
-	}
-}
-
 func (s *Surface) consumeCommit() {
 	batch := s.pendingBat.Swap(nil)
 	if batch == nil {
@@ -802,18 +719,6 @@ func (s *Surface) consumeCommit() {
 	if res.AnyChange {
 		s.dirtyRender = true
 	}
-}
-
-func sliceBytesEqual[T any](a, b []T) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	if len(a) == 0 {
-		return true
-	}
-	var z T
-	n := len(a) * int(unsafe.Sizeof(z))
-	return bytes.Equal(unsafe.Slice((*byte)(unsafe.Pointer(&a[0])), n), unsafe.Slice((*byte)(unsafe.Pointer(&b[0])), n))
 }
 
 func (s *Surface) drainCmds() bool {
