@@ -453,7 +453,7 @@ func (r *Renderer) uploadScenePools(sc *scene.GPUScene, slot *frameSlot, seq uin
 	sizesMatch := slot.uploadedItems == len(sc.Items) &&
 		slot.uploadedBounds == len(sc.Bounds) &&
 		slot.uploadedGlyphs == len(sc.Glyphs) &&
-		slot.uploadedGMetrics == len(sc.GlyphMetrics) &&
+		slot.uploadedGMetrics <= len(sc.GlyphMetrics) &&
 		slot.uploadedCurves == curveCount &&
 		slot.uploadedBrushes == len(sc.Brushes) &&
 		slot.uploadedStops == len(sc.GradStops)
@@ -516,6 +516,17 @@ func (r *Renderer) uploadScenePools(sc *scene.GPUScene, slot *frameSlot, seq uin
 			if len(sc.GradStops) > 0 {
 				uploaded += uploadSlice(d, rs, &slot.gradStops, sc.GradStops)
 			}
+		}
+		if len(sc.GlyphMetrics) > slot.uploadedGMetrics {
+			start := uint32(slot.uploadedGMetrics)
+			cnt := uint32(len(sc.GlyphMetrics) - slot.uploadedGMetrics)
+			needBytes := uint64(len(sc.GlyphMetrics)) * uint64(unsafe.Sizeof(scene.GlyphMetric{}))
+			if slot.glyphMetrics.ptr != nil && needBytes <= slot.glyphMetrics.capBytes {
+				uploaded += uploadRange(&slot.glyphMetrics, sc.GlyphMetrics, scene.PoolRange{Start: start, Count: cnt})
+			} else {
+				uploaded += uploadSlice(d, rs, &slot.glyphMetrics, sc.GlyphMetrics)
+			}
+			slot.uploadedGMetrics = len(sc.GlyphMetrics)
 		}
 		slot.uploadedStoreVersion = sc.StoreVersion
 		slot.uploadedFrameSeq = seq

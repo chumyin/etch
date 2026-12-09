@@ -424,6 +424,8 @@ func (b *ChannelBank) InstallSnapshot(snap *FrameSnapshot) {
 			b.directBinds = append(b.directBinds, i)
 			if s, _ := b.resolve(cb.Channel); s != nil && s.kind == ChanScroll {
 				b.scrollBinds = append(b.scrollBinds, i)
+			} else if sY, _ := b.resolve(cb.ChannelY); sY != nil && sY.kind == ChanScroll {
+				b.scrollBinds = append(b.scrollBinds, i)
 			}
 		}
 		if cb.FLIPKey != 0 {

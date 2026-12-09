@@ -2,6 +2,7 @@ package rt
 
 import (
 	"math"
+	"slices"
 
 	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/gfx/gpu"
@@ -32,6 +33,7 @@ type SegmentDelta struct {
 	DevOn            bool
 	CanShift         bool
 	HasLayerOp       bool
+	Dynamic          bool
 	OriginX, OriginY float32
 	BaseXF           uint16
 	BaseClip         int32
@@ -73,6 +75,7 @@ type SegmentDelta struct {
 	OverlayLayers    []scene.OverlayLayer
 	DriverOverlays   []scene.DriverOverlayLayer
 	DevItemToNode    []uint64
+	LocalDamage      []geom.RectF
 }
 
 func (d *SegmentDelta) Reset() {
@@ -82,6 +85,7 @@ func (d *SegmentDelta) Reset() {
 	d.DevOn = false
 	d.CanShift = false
 	d.HasLayerOp = false
+	d.Dynamic = false
 	d.OriginX, d.OriginY = 0, 0
 	d.BaseXF, d.BaseClip = 0, scene.ClipNone
 	d.XFStart, d.ClipStart = 0, 0
@@ -112,6 +116,7 @@ func (d *SegmentDelta) Reset() {
 	d.OverlayLayers = d.OverlayLayers[:0]
 	d.DriverOverlays = d.DriverOverlays[:0]
 	d.DevItemToNode = d.DevItemToNode[:0]
+	d.LocalDamage = d.LocalDamage[:0]
 }
 
 // CommitBatch is the lock-free SPSC L2->L1 commit payload owning segment deltas
@@ -236,9 +241,12 @@ type storeSeg struct {
 	clipOff              int32
 	globalBaseXF         uint16
 	globalBaseClip       int32
-	hitStart, hitCount   uint32
-	bindStart, bindCount uint32
-	needsHeadroom        bool
+	hitStart, hitCount       uint32
+	bindStart, bindCount     uint32
+	accessStart, accessCount uint32
+	vpStart, vpCount         uint32
+	needsHeadroom            bool
+	unchanged                bool
 
 	items      []scene.Item
 	bounds     []scene.CullBounds
@@ -277,6 +285,9 @@ func (s *storeSeg) copyFromDelta(d *SegmentDelta) {
 	s.spanStart, s.layerOpStart = d.SpanStart, d.LayerOpStart
 	s.hasImages, s.devOn = d.HasImages, d.DevOn
 	s.canShift, s.hasLayerOp = d.CanShift, d.HasLayerOp
+	if d.Dynamic {
+		s.needsHeadroom = true
+	}
 
 	s.items = append(s.items[:0], d.Items...)
 	s.bounds = append(s.bounds[:0], d.Bounds...)
@@ -389,6 +400,34 @@ func (st *SceneStore) Apply(batch *CommitBatch, work *scene.GPUScene, snap *Fram
 	}
 	st.ensureInit()
 
+	orderSame := !batch.FullReplace && len(st.order) > 0 && len(batch.Deletes) == 0 && work.StoreVersion != 0
+	if orderSame && len(batch.Order) > 0 {
+		if len(batch.Order) != len(st.order) {
+			orderSame = false
+		} else {
+			for i, oe := range batch.Order {
+				seg := st.byID[oe.ID]
+				if oe.ID != st.order[i] || seg == nil || oe.DX != 0 || oe.DY != 0 || oe.BaseXF != seg.globalBaseXF || oe.BaseClip != seg.globalBaseClip {
+					orderSame = false
+					break
+				}
+			}
+		}
+	}
+	sharedSame := true
+	if batch.HasSharedXFs {
+		sharedSame = slices.Equal(st.sharedXFs, batch.Transforms) && slices.Equal(st.sharedClips, batch.Clips)
+	}
+	curveSame := true
+	if batch.HasCurveTable {
+		curveSame = st.hasCurveTable &&
+			slices.Equal(st.curveShapes, batch.CurveShapes) &&
+			slices.Equal(st.curveBands, batch.CurveBands) &&
+			slices.Equal(st.curveIndices, batch.CurveIndices) &&
+			slices.Equal(st.curveSegs, batch.CurveSegs)
+	}
+	needMaterialize := !orderSame || !sharedSame || !curveSame
+
 	if batch.HasCurveTable {
 		st.curveShapes = append(st.curveShapes[:0], batch.CurveShapes...)
 		st.curveBands = append(st.curveBands[:0], batch.CurveBands...)
@@ -426,8 +465,6 @@ func (st *SceneStore) Apply(batch *CommitBatch, work *scene.GPUScene, snap *Fram
 	} else if batch.Resources != (gpu.Resources{}) {
 		st.resources = batch.Resources
 	}
-
-	needMaterialize := batch.FullReplace || batch.OrderChanged || len(st.order) == 0 || len(batch.Deletes) > 0 || len(batch.Order) > 0 || work.StoreVersion == 0
 
 	if batch.FullReplace {
 		st.resetAll()
@@ -491,9 +528,16 @@ func (st *SceneStore) Apply(batch *CommitBatch, work *scene.GPUScene, snap *Fram
 			seg = st.allocSeg(d.ID)
 			st.byID[d.ID] = seg
 			needMaterialize = true
-		} else if !needMaterialize && !st.canPatchInPlace(seg, d) {
-			seg.needsHeadroom = true
-			needMaterialize = true
+		} else {
+			if !needMaterialize && segDeltaUnchanged(seg, d) {
+				seg.unchanged = true
+				continue
+			}
+			seg.unchanged = false
+			if !needMaterialize && !st.canPatchInPlace(seg, d) {
+				seg.needsHeadroom = true
+				needMaterialize = true
+			}
 		}
 		if len(seg.access) > 0 || len(d.AccessNodes) > 0 {
 			accessChanged = true
@@ -507,29 +551,26 @@ func (st *SceneStore) Apply(batch *CommitBatch, work *scene.GPUScene, snap *Fram
 		seg.copyFromDelta(d)
 	}
 
-	if len(batch.Order) > 0 {
-		newOrder := st.order[:0]
-		for _, oe := range batch.Order {
-			if seg := st.byID[oe.ID]; seg != nil {
-				seg.dx, seg.dy = oe.DX, oe.DY
-				seg.globalBaseXF, seg.globalBaseClip = oe.BaseXF, oe.BaseClip
-				newOrder = append(newOrder, oe.ID)
-			}
-		}
-		st.order = newOrder
-		needMaterialize = true
-	} else if len(batch.Deletes) > 0 {
-		kept := st.order[:0]
-		for _, id := range st.order {
-			if st.byID[id] != nil {
-				kept = append(kept, id)
-			}
-		}
-		st.order = kept
-		needMaterialize = true
-	}
-
 	if needMaterialize {
+		if len(batch.Order) > 0 {
+			newOrder := st.order[:0]
+			for _, oe := range batch.Order {
+				if seg := st.byID[oe.ID]; seg != nil {
+					seg.dx, seg.dy = oe.DX, oe.DY
+					seg.globalBaseXF, seg.globalBaseClip = oe.BaseXF, oe.BaseClip
+					newOrder = append(newOrder, oe.ID)
+				}
+			}
+			st.order = newOrder
+		} else if len(batch.Deletes) > 0 {
+			kept := st.order[:0]
+			for _, id := range st.order {
+				if st.byID[id] != nil {
+					kept = append(kept, id)
+				}
+			}
+			st.order = kept
+		}
 		st.materialize(batch.Gen, work, snap, hitIdx, access, dirty, batch)
 		res.AnyChange, res.FullMaterialize, res.StructuralBindsDiff = true, true, true
 		res.HitsChanged, res.AccessChanged = hitsChanged || len(snap.Hits) > 0, accessChanged || len(snap.AccessNodes) > 0
@@ -547,6 +588,10 @@ func (st *SceneStore) Apply(batch *CommitBatch, work *scene.GPUScene, snap *Fram
 	snap.Resources = st.resources
 	hitsChanged = false
 	bindsChanged = false
+	if batch.HasAccessFocus && snap.AccessFocus != st.accessFocus {
+		snap.AccessFocus = st.accessFocus
+		accessChanged = true
+	}
 
 	for i := range batch.Deltas {
 		d := &batch.Deltas[i]
@@ -554,7 +599,7 @@ func (st *SceneStore) Apply(batch *CommitBatch, work *scene.GPUScene, snap *Fram
 			continue
 		}
 		seg := st.byID[d.ID]
-		if seg == nil {
+		if seg == nil || seg.unchanged {
 			continue
 		}
 		bindsDiff, hitsDiff := st.patchSegmentInPlace(seg, work, snap)
@@ -587,6 +632,84 @@ func (st *SceneStore) Apply(batch *CommitBatch, work *scene.GPUScene, snap *Fram
 	return res
 }
 
+// MarkLocalDamage projects each delta's LocalDamage through live L1 transforms into dirty.
+func (st *SceneStore) MarkLocalDamage(batch *CommitBatch, work *scene.GPUScene, dirty *DirtyGrid) {
+	if st == nil || batch == nil || work == nil || dirty == nil || !batch.HasExplicitDamage || batch.FullDamage {
+		return
+	}
+	for i := range batch.Deltas {
+		d := &batch.Deltas[i]
+		if d.Delete || d.ID == 0 || len(d.LocalDamage) == 0 {
+			continue
+		}
+		xfIdx := d.BaseXF
+		if seg := st.byID[d.ID]; seg != nil {
+			xfIdx = seg.globalBaseXF
+		}
+		hasXF := int(xfIdx) < len(work.Transforms)
+		for _, lr := range d.LocalDamage {
+			if lr.W <= 0 || lr.H <= 0 {
+				continue
+			}
+			if hasXF {
+				if sr, ok := scene.ProjectRectH(work.Transforms[xfIdx], lr); ok {
+					dirty.MarkRect(sr)
+				}
+			} else {
+				dirty.MarkRect(lr)
+			}
+		}
+	}
+}
+
+func hitsEqual(a, b []hit.Region) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if hitRegionDiff(&a[i], &b[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+func accessNodesEqual(a, b []input.AccessNode) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if !a[i].Equal(b[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+func segDeltaUnchanged(seg *storeSeg, d *SegmentDelta) bool {
+	return seg.dx == 0 && seg.dy == 0 &&
+		d.BaseXF == seg.baseXF && d.BaseClip == seg.baseClip &&
+		d.XFStart == seg.xfStart && d.ClipStart == seg.clipStart &&
+		!d.HasLayerOp && !seg.hasLayerOp &&
+		len(d.Transforms) == len(seg.transforms) && len(d.Clips) == len(seg.clips) &&
+		len(d.CurveShapes) == len(seg.curveShapes) && len(d.CurveSegs) == len(seg.curveSegs) &&
+		len(d.DriverOverlays) == 0 && len(seg.drvOv) == 0 &&
+		slices.Equal(d.Anchors, seg.anchors) &&
+		slices.Equal(d.Viewports, seg.viewports) &&
+		slices.Equal(d.CompositorLayers, seg.comps) &&
+		slices.Equal(d.OverlayLayers, seg.overlays) &&
+		accessNodesEqual(d.AccessNodes, seg.access) &&
+		slices.Equal(d.Items, seg.items) &&
+		slices.Equal(d.Bounds, seg.bounds) &&
+		slices.Equal(d.Glyphs, seg.glyphs) &&
+		slices.Equal(d.GlyphMetrics, seg.metrics) &&
+		slices.Equal(d.Params, seg.params) &&
+		slices.Equal(d.Brushes, seg.brushes) &&
+		slices.Equal(d.GradStops, seg.gradStops) &&
+		slices.Equal(d.ChannelBinds, seg.binds) &&
+		hitsEqual(d.Hits, seg.hits)
+}
+
 func (st *SceneStore) canPatchInPlace(seg *storeSeg, d *SegmentDelta) bool {
 	if len(d.Items) > int(seg.itemCap) ||
 		len(d.Glyphs) > int(seg.glyphCap) ||
@@ -601,11 +724,12 @@ func (st *SceneStore) canPatchInPlace(seg *storeSeg, d *SegmentDelta) bool {
 		len(d.Spans) != len(seg.spans) ||
 		len(d.ChannelBinds) != int(seg.bindCount) ||
 		len(d.Hits) != int(seg.hitCount) ||
-		len(d.Anchors) != len(seg.anchors) ||
-		len(d.Viewports) != len(seg.viewports) ||
-		len(d.CompositorLayers) != len(seg.comps) ||
-		len(d.OverlayLayers) != len(seg.overlays) ||
-		len(d.DriverOverlays) != len(seg.drvOv) ||
+		len(d.AccessNodes) != int(seg.accessCount) ||
+		!slices.Equal(d.Anchors, seg.anchors) ||
+		len(d.Viewports) != int(seg.vpCount) ||
+		!slices.Equal(d.CompositorLayers, seg.comps) ||
+		!slices.Equal(d.OverlayLayers, seg.overlays) ||
+		len(d.DriverOverlays) > 0 || len(seg.drvOv) > 0 ||
 		seg.hasLayerOp || d.HasLayerOp ||
 		len(d.Transforms) > 0 || len(d.Clips) > 0 {
 		return false
@@ -695,6 +819,12 @@ func (st *SceneStore) patchSegmentInPlace(seg *storeSeg, work *scene.GPUScene, s
 				bindsChanged = true
 			}
 		}
+	}
+	if seg.accessCount > 0 && int(seg.accessStart+seg.accessCount) <= len(snap.AccessNodes) {
+		copy(snap.AccessNodes[seg.accessStart:seg.accessStart+seg.accessCount], seg.access)
+	}
+	if seg.vpCount > 0 && int(seg.vpStart+seg.vpCount) <= len(snap.Viewports) {
+		copy(snap.Viewports[seg.vpStart:seg.vpStart+seg.vpCount], seg.viewports)
 	}
 	return bindsChanged, hitsChanged
 }
@@ -1077,7 +1207,11 @@ func (st *SceneStore) materialize(gen uint64, work *scene.GPUScene, snap *FrameS
 			}
 		}
 
+		seg.accessStart = uint32(len(snap.AccessNodes))
+		seg.accessCount = uint32(len(seg.access))
 		snap.AccessNodes = append(snap.AccessNodes, seg.access...)
+		seg.vpStart = uint32(len(snap.Viewports))
+		seg.vpCount = uint32(len(seg.viewports))
 		snap.Viewports = append(snap.Viewports, seg.viewports...)
 		work.CompositorLayers = append(work.CompositorLayers, seg.comps...)
 		work.OverlayLayers = append(work.OverlayLayers, seg.overlays...)

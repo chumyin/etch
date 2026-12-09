@@ -322,6 +322,28 @@ func (e *Encoder) BeginStandaloneSegment(snap *FrameSnapshot, w, h, scale float3
 	}
 }
 
+// ComputeRangeLocalBounds returns the untransformed local-space bounding box of items since itemStart.
+func ComputeRangeLocalBounds(sc *scene.GPUScene, itemStart int) (geom.RectF, bool) {
+	if sc == nil {
+		return geom.RectF{}, false
+	}
+	var out geom.RectF
+	has := false
+	for i := itemStart; i < len(sc.Items) && i < len(sc.Bounds); i++ {
+		bd := sc.Bounds[i]
+		if bd.LX1 <= bd.LX0 || bd.LY1 <= bd.LY0 {
+			continue
+		}
+		lb := geom.RectF{X: float64(bd.LX0), Y: float64(bd.LY0), W: float64(bd.LX1 - bd.LX0), H: float64(bd.LY1 - bd.LY0)}
+		if !has {
+			out, has = lb, true
+		} else {
+			out = unionRectF(out, lb)
+		}
+	}
+	return out, has
+}
+
 // ComputeRangeScreenBounds returns the projected screen-space bounding box of items/LayerOps since itemStart.
 func ComputeRangeScreenBounds(sc *scene.GPUScene, itemStart, layerOpStart int) (geom.RectF, bool) {
 	if sc == nil {

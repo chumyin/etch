@@ -3,6 +3,8 @@ package ui
 import (
 	"math"
 	"unsafe"
+
+	"github.com/ekesti/etch/gfx/scene"
 )
 
 const (
@@ -99,6 +101,13 @@ func (v *View) trackNodeEmitDirty(id NodeID, structural bool) {
 			if !tx.inDirtyDoc {
 				tx.inDirtyDoc = true
 				v.dirtyDocNodes = append(v.dirtyDocNodes, id)
+			}
+			return
+		}
+		if tx.st != nil && tx.segValid && tx.segID != 0 {
+			if !tx.inDirtyText {
+				tx.inDirtyText = true
+				v.dirtyTextNodes = append(v.dirtyTextNodes, id)
 			}
 			return
 		}
@@ -352,11 +361,27 @@ func (v *View) freeText(id NodeID) {
 		return
 	}
 	tx := v.textSlot(idx)
+	if tx.segID != 0 {
+		v.deletedSegIDs = append(v.deletedSegIDs, tx.segID)
+		if v.hasEmittedOnce && tx.segHasBnds && tx.segLocalBnds.W > 0 {
+			if sr, ok := scene.ProjectRectH(tx.segParentXF, tx.segLocalBnds); ok {
+				v.recordEmitDamage(sr)
+			} else {
+				v.recordEmitDamage(tx.segLocalBnds)
+			}
+		}
+		tx.segID, tx.segValid = 0, false
+		v.orderEmitDirty = true
+	}
 	for i := range tx.docBands {
 		if bc := &tx.docBands[i]; bc.segID != 0 {
 			v.deletedSegIDs = append(v.deletedSegIDs, bc.segID)
-			if v.hasEmittedOnce && bc.valid && bc.bounds.W > 0 {
-				v.recordEmitDamage(bc.bounds)
+			if v.hasEmittedOnce && bc.valid && bc.localBounds.W > 0 {
+				if sr, ok := scene.ProjectRectH(tx.docParentXF, bc.localBounds); ok {
+					v.recordEmitDamage(sr)
+				} else {
+					v.recordEmitDamage(bc.localBounds)
+				}
 			}
 			v.orderEmitDirty = true
 		}

@@ -202,6 +202,7 @@ type View struct {
 	chromeSegIDs     []rt.SegmentID
 	dirtyLeafScopes  []ScopeID
 	dirtyDocNodes    []NodeID
+	dirtyTextNodes   []NodeID
 	deletedSegIDs    []rt.SegmentID
 	orderEmitDirty   bool
 	nonLeafEmitDirty bool

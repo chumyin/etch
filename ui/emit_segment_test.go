@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"bytes"
 	"fmt"
 	"strings"
 	"testing"
@@ -131,7 +132,7 @@ func TestSegmentIncrementalEmitEquivalenceAndFastPath(t *testing.T) {
 	v.StepFrame(8*time.Millisecond, 40*time.Millisecond)
 	assertEquiv("collapse_row_5", false)
 
-	// 16-paragraph DocLayout band edit test (< 5% viewport damage).
+	// 4-paragraph DocLayout band edit test (< 20% viewport damage).
 	var paras []string
 	for i := range 80 {
 		paras = append(paras, fmt.Sprintf("Paragraph %03d: The quick brown fox jumps over the lazy dog.", i))
@@ -141,14 +142,14 @@ func TestSegmentIncrementalEmitEquivalenceAndFastPath(t *testing.T) {
 	docApp := func(c *Ctx) {
 		_ = docTick.Get(c)
 		Box(c).Size(Px(800), Px(600)).Bg(Hex(0x0B0F17)).Clip(ClipRect).Body(func() {
-			TextSource(c, src, text.Style{Size: 13, LineHeight: 20}).Fg(Hex(0xE2E8F0))
+			TextSource(c, src, text.Style{Size: 13, LineHeight: 1.5}).Fg(Hex(0xE2E8F0))
 		})
 	}
 	docSurf := rt.NewSurface(&software.Renderer{}, 800, 600, 1)
 	docView := NewView(docSurf, docApp, ViewOptions{DisableTasks: true, SyncL2: true})
 	docView.StepFrame(8*time.Millisecond, 8*time.Millisecond)
 
-	// Mutate 1 character in paragraph 10 -> stays in band 0, small damage.
+	// Mutate 1 character in paragraph 10 -> stays in band 2, small damage.
 	pStart, _ := src.ParagraphByteRange(10)
 	src.Edit(pStart+15, 3, "ABC")
 	docTick.Set(1)
@@ -175,10 +176,116 @@ func TestSegmentIncrementalEmitEquivalenceAndFastPath(t *testing.T) {
 		}
 	}
 	frac := (union.W * union.H) / (800.0 * 600.0)
-	if frac > 0.65 {
-		t.Fatalf("DocLayout 16-para band damage too large: %.3f (%+v)", frac, union)
+	if frac > 0.20 {
+		t.Fatalf("DocLayout 4-para band damage too large: %.3f (%+v)", frac, union)
 	}
 	if _, ok := any(scene.PoolRange{}).(scene.PoolRange); !ok {
 		t.Fatal("unreachable")
+	}
+}
+
+func TestSegmentTextStateAndScrolledDocLayoutFastPath(t *testing.T) {
+	// 1. Standalone TextState with NO enclosing Scope (matching app.go KPI cell):
+	kpi := NewState("$123,456")
+	app1 := func(c *Ctx) {
+		Col(c).Size(Px(800), Px(600)).Bg(Hex(0x0F172A)).PadAll(12).Body(func() {
+			TextState(c, kpi, text.Style{Size: 20, Weight: 700}).Fg(Hex(0xF8FAFC)).NoWrap()
+		})
+	}
+	r1 := &software.Renderer{}
+	surf1 := rt.NewSurface(r1, 800, 600, 1)
+	v1 := NewView(surf1, app1, ViewOptions{DisableTasks: true, SyncL2: true})
+	v1.StepFrame(8*time.Millisecond, 8*time.Millisecond)
+
+	for step, nextVal := range []string{"$654,321", "$1,234,567,890"} {
+		kpi.Set(nextVal)
+		v1.StepFrame(8*time.Millisecond, time.Duration(step+2)*8*time.Millisecond)
+		ws := surf1.WorkScene()
+		if ws.FullPoolDirty {
+			t.Fatalf("TextState step %d (%q): expected FullPoolDirty=false, got true", step, nextVal)
+		}
+		if len(ws.DirtyItemRanges) == 0 {
+			t.Fatalf("TextState step %d (%q): expected non-empty DirtyItemRanges", step, nextVal)
+		}
+		if len(ws.DirtyRects) == 0 {
+			t.Fatalf("TextState step %d (%q): expected non-empty DirtyRects", step, nextVal)
+		}
+		rRef := &software.Renderer{}
+		surfRef := rt.NewSurface(rRef, 800, 600, 1)
+		vRef := NewView(surfRef, app1, ViewOptions{DisableTasks: true, SyncL2: true})
+		vRef.StepFrame(8*time.Millisecond, 8*time.Millisecond)
+		if !bytes.Equal(r1.Pixels(), rRef.Pixels()) {
+			t.Fatalf("TextState step %d (%q): pixel mismatch vs fresh rebuild", step, nextVal)
+		}
+	}
+
+	// 2. Scrolled DocLayout scrolled to midpoint (matching Studio5):
+	var paras []string
+	for i := range 200 {
+		paras = append(paras, fmt.Sprintf("第%03d段：中文排版与长文档实时局部重绘测试内容 ABC 123。", i))
+	}
+	src := text.NewSource(strings.Join(paras, "\n"))
+	scSt := NewScrollState()
+	rev := NewState(0)
+	mkDocApp := func(st *ScrollState) func(*Ctx) {
+		return func(c *Ctx) {
+			Col(c).Size(Px(800), Px(600)).Bg(Hex(0xF8FAFC)).Clip(ClipRect).
+				Scroll(ScrollOpts{State: st, Axes: ScrollVertical}).
+				PadAll(20).Body(func() {
+				Scope(c, func(c *Ctx) {
+					_ = rev.Get(c)
+					TextSource(c, src, text.Style{Size: 15, LineHeight: 1.46}).Size(Px(760), Hug).Fg(Hex(0x0F172A))
+				})
+			})
+		}
+	}
+	r2 := &software.Renderer{}
+	surf2 := rt.NewSurface(r2, 800, 600, 1)
+	v2 := NewView(surf2, mkDocApp(scSt), ViewOptions{DisableTasks: true, SyncL2: true})
+	v2.StepFrame(8*time.Millisecond, 8*time.Millisecond)
+	_, ch := scSt.ContentSize()
+	_, vh := scSt.ViewportSize()
+	scrollTarget := max(ch/2-vh/3, 0)
+	scSt.ScrollTo(0, scrollTarget)
+	v2.StepFrame(8*time.Millisecond, 16*time.Millisecond)
+	v2.StepFrame(8*time.Millisecond, 24*time.Millisecond)
+
+	pMid, _ := src.ParagraphByteRange(100)
+	src.Edit(pMid+12, 0, "汉字ok ")
+	rev.Set(1)
+	v2.StepFrame(8*time.Millisecond, 32*time.Millisecond)
+
+	ws2 := surf2.WorkScene()
+	if ws2.FullPoolDirty {
+		t.Fatalf("Scrolled DocLayout mid-doc edit: expected FullPoolDirty=false, got true")
+	}
+	if len(ws2.DirtyRects) == 0 {
+		t.Fatalf("Scrolled DocLayout mid-doc edit: expected non-empty DirtyRects inside viewport")
+	}
+	var union geom.RectF
+	for _, r := range ws2.DirtyRects {
+		if r.X < 0 || r.Y < 0 || r.X+r.W > 800.1 || r.Y+r.H > 600.1 {
+			t.Fatalf("Scrolled DocLayout dirty rect out of viewport [0..800,0..600]: %+v", r)
+		}
+		if union.W == 0 {
+			union = r
+		} else {
+			x0, y0 := min(union.X, r.X), min(union.Y, r.Y)
+			union = geom.RectF{X: x0, Y: y0, W: max(union.X+union.W, r.X+r.W) - x0, H: max(union.Y+union.H, r.Y+r.H) - y0}
+		}
+	}
+	if union.H >= 200 {
+		t.Fatalf("Scrolled DocLayout mid-doc damage height=%.1f >= 200 DIP (%+v)", union.H, union)
+	}
+	scRef := NewScrollState()
+	rDocRef := &software.Renderer{}
+	surfDocRef := rt.NewSurface(rDocRef, 800, 600, 1)
+	vDocRef := NewView(surfDocRef, mkDocApp(scRef), ViewOptions{DisableTasks: true, SyncL2: true})
+	vDocRef.StepFrame(8*time.Millisecond, 8*time.Millisecond)
+	scRef.ScrollTo(0, scrollTarget)
+	vDocRef.StepFrame(8*time.Millisecond, 16*time.Millisecond)
+	vDocRef.StepFrame(8*time.Millisecond, 24*time.Millisecond)
+	if !bytes.Equal(r2.Pixels(), rDocRef.Pixels()) {
+		t.Fatalf("Scrolled DocLayout mid-doc edit pixel mismatch vs fresh rebuild")
 	}
 }

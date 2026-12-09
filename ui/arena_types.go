@@ -209,20 +209,23 @@ type measureCacheSlot struct {
 	_        [3]byte
 }
 
-const docBandSize = 16
+const docBandSize = 4
 
 type docBandCache struct {
-	segID     rt.SegmentID
-	startPara int
-	endPara   int
-	bandHash  uint64
-	ox, oy    float32
-	scale     float32
-	col       [4]float32
-	baseXF    uint16
-	baseClip  int32
-	bounds    geom.RectF
-	valid     bool
+	segID       rt.SegmentID
+	startPara   int
+	endPara     int
+	bandHash    uint64
+	paraGens    [docBandSize]uint64
+	paraY       [docBandSize]float32
+	paraH       [docBandSize]float32
+	ox, oy      float32
+	scale       float32
+	col         [4]float32
+	baseXF      uint16
+	baseClip    int32
+	localBounds geom.RectF
+	valid       bool
 }
 
 // Table 5 sparse entries (allocated only on nodes using these features).
@@ -249,10 +252,27 @@ type textNodeState struct {
 	docScale      float32
 	docOX, docOY  float32
 	docClipped    bool
+	segID         rt.SegmentID
+	segXFIdx      uint16
+	segParentXF   scene.TransformGPU
+	segClipIdx    int32
+	segHasParClp  bool
+	segParClip    scene.ClipNode
+	segAxisClip   bool
+	segAxisRect   [4]float32
+	segHasClip    bool
+	segClip       geom.RectF
+	segCol        [4]float32
+	segScale      float32
+	segOX, segOY  float32
+	segLocalBnds  geom.RectF
+	segHasBnds    bool
+	segValid      bool
 	spans         []TextSpan
 	selectable    bool
 	dirty         bool
 	inDirtyDoc    bool
+	inDirtyText   bool
 	hasSel        bool
 	selStart      int
 	selEnd        int
@@ -370,6 +390,7 @@ type scopeSlot struct {
 	segID           rt.SegmentID
 	segValid        bool
 	segHasBounds    bool
+	segHasLocalBnds bool
 	segHasClip      bool
 	segInsideClip   bool
 	segSkipped      bool
@@ -389,6 +410,7 @@ type scopeSlot struct {
 	segClipIdx      int32
 	segClip         geom.RectF
 	segBounds       geom.RectF
+	segLocalBounds  geom.RectF
 	segParentXF     scene.TransformGPU
 	segParentClip   scene.ClipNode
 	segAxisRect     [4]float32

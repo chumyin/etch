@@ -615,11 +615,15 @@ func (s *Surface) HandleEvent(ev input.SurfaceEvent, now time.Duration) input.Ev
 
 // StepFrame executes one L1 frame tick, skipping all GPU work when completely idle.
 func (s *Surface) StepFrame(dt, now time.Duration) (rendered bool, err error) {
-	s.consumeCommit()
 	cmdChanged := s.drainCmds()
+	batch := s.consumeCommit()
 	animating := s.bank.StepAll(dt, s.reducedMotion)
 	bankChanged := s.bank.HasPendingChanges()
 	mutated, damage := s.bank.ApplyToScene(s.curSnap, &s.workScene, &s.dirty)
+	if batch != nil {
+		s.store.MarkLocalDamage(batch, &s.workScene, &s.dirty)
+		s.recycleCommit(batch)
+	}
 
 	if !s.dirtyRender && !cmdChanged && !bankChanged && mutated == 0 && damage.W <= 0 && !s.forceRender {
 		s.IdleSkips++
@@ -703,14 +707,13 @@ func (s *Surface) DrainViewportNeeds(dst []ViewportNeed) []ViewportNeed {
 	return dst
 }
 
-func (s *Surface) consumeCommit() {
+func (s *Surface) consumeCommit() *CommitBatch {
 	batch := s.pendingBat.Swap(nil)
 	if batch == nil {
-		return
+		return nil
 	}
 	dst := &s.activeSnap
 	res := s.store.Apply(batch, &s.workScene, dst, s.hitIdx, s.access, &s.dirty)
-	s.recycleCommit(batch)
 	s.curSnap = dst
 	if res.StructuralBindsDiff {
 		s.bank.InstallSnapshot(dst)
@@ -719,6 +722,7 @@ func (s *Surface) consumeCommit() {
 	if res.AnyChange {
 		s.dirtyRender = true
 	}
+	return batch
 }
 
 func (s *Surface) drainCmds() bool {
