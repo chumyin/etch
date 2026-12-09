@@ -88,6 +88,151 @@ func (e *Encoder) Begin(snap *FrameSnapshot, snapGen uint64, w, h, scale float32
 // Snapshot returns the snapshot currently being encoded.
 func (e *Encoder) Snapshot() *FrameSnapshot { return e.snap }
 
+// SegmentMark captures Encoder and snapshot slice cursors at the start of a segment.
+type SegmentMark struct {
+	BaseXF       uint16
+	BaseClip     int32
+	BaseSpan     uint32
+	XFStart      uint16
+	ClipStart    int32
+	ParamStart   uint32
+	GlyphStart   uint32
+	BrushStart   uint32
+	StopStart    uint32
+	ItemStart    uint32
+	SpanStart    int
+	LayerOpStart int
+	AnchorStart  int
+	HitStart     int
+	BindStart    int
+	AccessStart  int
+	VPStart      int
+	CompStart    int
+	OvStart      int
+	DrvStart     int
+}
+
+// MarkSegment records all slice cursors before encoding a segment.
+func (e *Encoder) MarkSegment() SegmentMark {
+	if e == nil || e.snap == nil {
+		return SegmentMark{BaseClip: scene.ClipNone}
+	}
+	sc := &e.snap.Scene
+	return SegmentMark{
+		BaseXF:       e.curTransform,
+		BaseClip:     e.curClip,
+		BaseSpan:     e.curSpan,
+		XFStart:      uint16(len(sc.Transforms)),
+		ClipStart:    int32(len(sc.Clips)),
+		ParamStart:   uint32(len(sc.Params)),
+		GlyphStart:   uint32(len(sc.Glyphs)),
+		BrushStart:   uint32(len(sc.Brushes)),
+		StopStart:    uint32(len(sc.GradStops)),
+		ItemStart:    uint32(len(sc.Items)),
+		SpanStart:    len(sc.Spans),
+		LayerOpStart: len(sc.LayerOps),
+		AnchorStart:  len(sc.Anchors),
+		HitStart:     len(e.snap.Hits),
+		BindStart:    len(e.snap.ChannelBinds),
+		AccessStart:  len(e.snap.AccessNodes),
+		VPStart:      len(e.snap.Viewports),
+		CompStart:    len(sc.CompositorLayers),
+		OvStart:      len(sc.OverlayLayers),
+		DrvStart:     len(e.snap.DriverOverlays),
+	}
+}
+
+// FinishSegment copies all primitives and metadata encoded since m into dst.
+func (e *Encoder) FinishSegment(m SegmentMark, id SegmentID, originX, originY float32, devOn bool, dst *SegmentDelta) {
+	if e == nil || e.snap == nil || dst == nil {
+		return
+	}
+	sc, snap := &e.snap.Scene, e.snap
+	dst.Reset()
+	dst.ID = id
+	dst.DevOn = devOn
+	dst.OriginX, dst.OriginY = originX, originY
+	dst.BaseXF, dst.BaseClip = m.BaseXF, m.BaseClip
+	dst.XFStart, dst.ClipStart = m.XFStart, m.ClipStart
+	dst.ParamStart, dst.GlyphStart = m.ParamStart, m.GlyphStart
+	dst.BrushStart, dst.StopStart, dst.ItemStart = m.BrushStart, m.StopStart, m.ItemStart
+	dst.SpanStart, dst.LayerOpStart = int32(m.SpanStart), int32(m.LayerOpStart)
+	dst.HasLayerOp = len(sc.LayerOps) > m.LayerOpStart || len(sc.Spans) > m.SpanStart
+
+	dst.Items = append(dst.Items, sc.Items[m.ItemStart:]...)
+	dst.Bounds = append(dst.Bounds, sc.Bounds[m.ItemStart:]...)
+	dst.Transforms = append(dst.Transforms, sc.Transforms[m.XFStart:]...)
+	dst.Clips = append(dst.Clips, sc.Clips[m.ClipStart:]...)
+	dst.Params = append(dst.Params, sc.Params[m.ParamStart:]...)
+	dst.Brushes = append(dst.Brushes, sc.Brushes[m.BrushStart:]...)
+	dst.GradStops = append(dst.GradStops, sc.GradStops[m.StopStart:]...)
+	dst.Spans = append(dst.Spans, sc.Spans[m.SpanStart:]...)
+	dst.LayerOps = append(dst.LayerOps, sc.LayerOps[m.LayerOpStart:]...)
+	dst.Anchors = append(dst.Anchors, sc.Anchors[m.AnchorStart:]...)
+	dst.Hits = append(dst.Hits, snap.Hits[m.HitStart:]...)
+	dst.ChannelBinds = append(dst.ChannelBinds, snap.ChannelBinds[m.BindStart:]...)
+	dst.AccessNodes = append(dst.AccessNodes, snap.AccessNodes[m.AccessStart:]...)
+	dst.Viewports = append(dst.Viewports, snap.Viewports[m.VPStart:]...)
+	dst.CompositorLayers = append(dst.CompositorLayers, sc.CompositorLayers[m.CompStart:]...)
+	dst.OverlayLayers = append(dst.OverlayLayers, sc.OverlayLayers[m.OvStart:]...)
+	dst.DriverOverlays = append(dst.DriverOverlays, snap.DriverOverlays[m.DrvStart:]...)
+
+	canShift := len(dst.Transforms) == 0 && len(dst.Clips) == 0 && !dst.HasLayerOp &&
+		len(dst.CompositorLayers) == 0 && len(dst.OverlayLayers) == 0 && len(dst.DriverOverlays) == 0
+	for i := range dst.Items {
+		k, _, _ := scene.UnpackItemKind(dst.Items[i].Kind)
+		if k == scene.KindImage {
+			dst.HasImages = true
+		}
+		if k == scene.KindBezier || k == scene.KindCurve {
+			canShift = false
+		}
+	}
+	dst.CanShift = canShift
+
+	dst.Glyphs = append(dst.Glyphs, sc.Glyphs[m.GlyphStart:]...)
+	for i := range dst.Glyphs {
+		gm := dst.Glyphs[i].MetricIdx
+		if int(gm) >= len(sc.GlyphMetrics) {
+			continue
+		}
+		met := sc.GlyphMetrics[gm]
+		loc := -1
+		for k := range dst.GlyphMetrics {
+			if dst.GlyphMetrics[k] == met {
+				loc = k
+				break
+			}
+		}
+		if loc < 0 {
+			loc = len(dst.GlyphMetrics)
+			dst.GlyphMetrics = append(dst.GlyphMetrics, met)
+		}
+		dst.Glyphs[i].MetricIdx = uint16(loc)
+	}
+	if devOn && len(snap.DevItemToNode) > int(m.ItemStart) {
+		n := len(dst.Items)
+		end := min(len(snap.DevItemToNode), int(m.ItemStart)+n)
+		dst.DevItemToNode = append(dst.DevItemToNode, snap.DevItemToNode[m.ItemStart:end]...)
+		for len(dst.DevItemToNode) < n {
+			dst.DevItemToNode = append(dst.DevItemToNode, 0)
+		}
+	}
+}
+
+// SetSegmentContext sets active transform and clip state for standalone dirty-segment encoding.
+func (e *Encoder) SetSegmentContext(xfIdx uint16, clipIdx int32, hasAxisClip bool, axisClip [4]float32) {
+	if e == nil {
+		return
+	}
+	e.curTransform = xfIdx
+	e.curClip = clipIdx
+	e.clipMeta = e.clipMeta[:0]
+	if hasAxisClip {
+		e.clipMeta = append(e.clipMeta, clipMetaEntry{axisRect: true, rect: axisClip})
+	}
+}
+
 // AllocParam appends a dynamic GPU parameter slot and returns its ParamID.
 func (e *Encoder) AllocParam(entry scene.ParamEntry) scene.ParamID {
 	if e.snap == nil {

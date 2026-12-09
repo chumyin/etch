@@ -5,10 +5,12 @@ package metal
 import (
 	"runtime"
 	"unsafe"
+
+	"github.com/ekesti/etch/gfx/scene"
 )
 
 const (
-	maxInFlight, maxTrackedAtlasPages, maxBoundTextures = 3, 8, 48
+	maxInFlight, maxTrackedAtlasPages, maxBoundTextures = 2, 8, 48
 	defaultStagingBytes, maxIdleStagingBytes            = 64 << 10, 256 << 10
 )
 
@@ -50,7 +52,7 @@ type (
 	}
 	frameSlot struct {
 		cmd, fence, computeFence                                                                                         id
-		uploadedEpoch, uploadedFrameSeq                                                                                  uint64
+		uploadedEpoch, uploadedFrameSeq, uploadedStoreVersion                                                            uint64
 		uploadedItems, uploadedBounds, uploadedGlyphs, uploadedGMetrics, uploadedCurves, uploadedBrushes, uploadedStops  int
 		items, bounds, xforms, clips, params, glyphInsts, glyphMetrics, curveShapes, curveSegs, curveBands, curveIndices umaBuffer
 		brushes, gradStops, patches, dirtyRects, spans, chunks, texSlotMap, texMetas, cullCounts, cullOffsets, visAllIds umaBuffer
@@ -104,6 +106,25 @@ func uploadSlice[T any](mtlDev id, rs *residencySet, b *umaBuffer, s []T) uint64
 		copy(unsafe.Slice((*byte)(b.ptr), bytes), unsafe.Slice((*byte)(unsafe.Pointer(&s[0])), bytes))
 	}
 	return bytes
+}
+func uploadRange[T any](b *umaBuffer, s []T, r scene.PoolRange) uint64 {
+	if r.Count == 0 || b.ptr == nil {
+		return 0
+	}
+	start := int(r.Start)
+	end := min(start+int(r.Count), len(s))
+	if end <= start {
+		return 0
+	}
+	var z T
+	elemSz := uint64(unsafe.Sizeof(z))
+	needBytes := uint64(end) * elemSz
+	if needBytes > b.capBytes {
+		return 0
+	}
+	dst := unsafe.Slice((*T)(b.ptr), end)
+	copy(dst[start:end], s[start:end])
+	return uint64(end-start) * elemSz
 }
 func (s *frameSlot) allBufs() [25]*umaBuffer {
 	return [25]*umaBuffer{&s.items, &s.bounds, &s.xforms, &s.clips, &s.params, &s.glyphInsts, &s.glyphMetrics, &s.curveShapes, &s.curveSegs, &s.curveBands, &s.curveIndices, &s.brushes, &s.gradStops, &s.patches, &s.dirtyRects, &s.spans, &s.chunks, &s.texSlotMap, &s.texMetas, &s.texTable, &s.cullCounts, &s.cullOffsets, &s.visAllIds, &s.visOpqIds, &s.indArgs}

@@ -125,6 +125,9 @@ type Surface struct {
 
 	pendingSnap atomic.Pointer[FrameSnapshot]
 	snapPool    [2]atomic.Pointer[FrameSnapshot]
+	store       SceneStore
+	pendingBat  atomic.Pointer[CommitBatch]
+	batchPool   [2]atomic.Pointer[CommitBatch]
 	activeSnap  FrameSnapshot
 	curSnap     *FrameSnapshot
 	workScene   scene.GPUScene
@@ -453,6 +456,38 @@ func (s *Surface) Publish(snap *FrameSnapshot) {
 	}
 }
 
+// AcquireCommit returns a reusable CommitBatch retired by L1 (or allocates one if pool empty).
+func (s *Surface) AcquireCommit() *CommitBatch {
+	for i := range s.batchPool {
+		if b := s.batchPool[i].Swap(nil); b != nil {
+			b.Reset()
+			return b
+		}
+	}
+	return &CommitBatch{pooled: true}
+}
+
+func (s *Surface) recycleCommit(b *CommitBatch) {
+	if b == nil || !b.pooled {
+		return
+	}
+	for i := range s.batchPool {
+		if s.batchPool[i].CompareAndSwap(nil, b) {
+			return
+		}
+	}
+}
+
+// PublishCommit atomically swaps a newly built CommitBatch onto L1 without blocking.
+func (s *Surface) PublishCommit(b *CommitBatch) {
+	if b != nil {
+		if prev := s.pendingBat.Swap(b); prev != nil {
+			s.recycleCommit(prev)
+		}
+		s.wake()
+	}
+}
+
 // CreateChannel wait-free issues a unique ChannelID and schedules slot init on L1.
 func (s *Surface) CreateChannel(kind ChannelKind, initial float32) ChannelID {
 	id := s.popFreeChannelID()
@@ -617,6 +652,7 @@ func (s *Surface) HandleEvent(ev input.SurfaceEvent, now time.Duration) input.Ev
 // StepFrame executes one L1 frame tick, skipping all GPU work when completely idle.
 func (s *Surface) StepFrame(dt, now time.Duration) (rendered bool, err error) {
 	s.consumeSnapshot()
+	s.consumeCommit()
 	cmdChanged := s.drainCmds()
 	animating := s.bank.StepAll(dt, s.reducedMotion)
 	bankChanged := s.bank.HasPendingChanges()
@@ -746,6 +782,24 @@ func (s *Surface) consumeSnapshot() {
 	s.bank.InstallSnapshot(dst)
 	if anyChange {
 		s.bank.ReapplyActiveLeases()
+		s.dirtyRender = true
+	}
+}
+
+func (s *Surface) consumeCommit() {
+	batch := s.pendingBat.Swap(nil)
+	if batch == nil {
+		return
+	}
+	dst := &s.activeSnap
+	res := s.store.Apply(batch, &s.workScene, dst, s.hitIdx, s.access, &s.dirty)
+	s.recycleCommit(batch)
+	s.curSnap = dst
+	if res.StructuralBindsDiff {
+		s.bank.InstallSnapshot(dst)
+		s.bank.ReapplyActiveLeases()
+	}
+	if res.AnyChange {
 		s.dirtyRender = true
 	}
 }

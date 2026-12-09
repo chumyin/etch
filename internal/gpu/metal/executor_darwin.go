@@ -429,26 +429,76 @@ func (r *Renderer) uploadScenePools(sc *scene.GPUScene, slot *frameSlot, seq uin
 	}
 	r.patchRing[r.curSlot] = pr
 	r.patchSeq[r.curSlot] = seq
+	r.dirtyItemRing[r.curSlot] = append(r.dirtyItemRing[r.curSlot][:0], sc.DirtyItemRanges...)
+	r.dirtyGlyphRing[r.curSlot] = append(r.dirtyGlyphRing[r.curSlot][:0], sc.DirtyGlyphRanges...)
+	r.slotStoreVer[r.curSlot] = sc.StoreVersion
 
 	if sc.SnapGen != 0 && sc.SnapGen != r.lastSnapGen {
 		r.lastSnapGen = sc.SnapGen
 		r.snapEpoch++
 	}
 	curveCount := len(sc.CurveShapes) + len(sc.CurveSegs) + len(sc.CurveBands) + len(sc.CurveIndices)
-	sameSnap := sc.SnapGen != 0 &&
-		slot.uploadedEpoch == r.snapEpoch &&
-		seq > slot.uploadedFrameSeq &&
-		seq-slot.uploadedFrameSeq <= maxInFlight &&
-		slot.uploadedItems == len(sc.Items) &&
+	sizesMatch := slot.uploadedItems == len(sc.Items) &&
 		slot.uploadedBounds == len(sc.Bounds) &&
 		slot.uploadedGlyphs == len(sc.Glyphs) &&
 		slot.uploadedGMetrics == len(sc.GlyphMetrics) &&
 		slot.uploadedCurves == curveCount &&
 		slot.uploadedBrushes == len(sc.Brushes) &&
 		slot.uploadedStops == len(sc.GradStops)
+	storeSynced := sc.StoreVersion != 0 &&
+		!sc.FullPoolDirty &&
+		slot.uploadedStoreVersion != 0 &&
+		sc.StoreVersion >= slot.uploadedStoreVersion &&
+		sc.StoreVersion-slot.uploadedStoreVersion <= maxInFlight &&
+		seq > slot.uploadedFrameSeq &&
+		seq-slot.uploadedFrameSeq <= maxInFlight &&
+		sizesMatch &&
+		slot.items.buf != 0 && !slot.items.volatile
+	sameSnap := !storeSynced &&
+		sc.StoreVersion == 0 &&
+		sc.SnapGen != 0 &&
+		slot.uploadedEpoch == r.snapEpoch &&
+		seq > slot.uploadedFrameSeq &&
+		seq-slot.uploadedFrameSeq <= maxInFlight &&
+		sizesMatch
 
 	var uploaded uint64
-	if sameSnap {
+	if storeSynced {
+		for k := range maxInFlight {
+			if r.slotStoreVer[k] > slot.uploadedStoreVersion {
+				for _, rg := range r.dirtyItemRing[k] {
+					uploaded += uploadRange(&slot.items, sc.Items, rg)
+					uploaded += uploadRange(&slot.bounds, sc.Bounds, rg)
+				}
+				for _, rg := range r.dirtyGlyphRing[k] {
+					uploaded += uploadRange(&slot.glyphInsts, sc.Glyphs, rg)
+				}
+			}
+			if r.patchSeq[k] > slot.uploadedFrameSeq {
+				for _, idx := range r.patchRing[k] {
+					i := int(idx)
+					if i < len(sc.Items) && slot.items.ptr != nil {
+						unsafe.Slice((*scene.Item)(slot.items.ptr), len(sc.Items))[i] = sc.Items[i]
+						uploaded += uint64(unsafe.Sizeof(scene.Item{}))
+					}
+					if i < len(sc.Bounds) && slot.bounds.ptr != nil {
+						unsafe.Slice((*scene.CullBounds)(slot.bounds.ptr), len(sc.Bounds))[i] = sc.Bounds[i]
+						uploaded += uint64(unsafe.Sizeof(scene.CullBounds{}))
+					}
+				}
+			}
+		}
+		if sc.StoreVersion > slot.uploadedStoreVersion {
+			if len(sc.Brushes) > 0 {
+				uploaded += uploadSlice(d, rs, &slot.brushes, sc.Brushes)
+			}
+			if len(sc.GradStops) > 0 {
+				uploaded += uploadSlice(d, rs, &slot.gradStops, sc.GradStops)
+			}
+		}
+		slot.uploadedStoreVersion = sc.StoreVersion
+		slot.uploadedFrameSeq = seq
+	} else if sameSnap {
 		// Catch this slot's shared Items and Bounds buffers up with any patches written since slot.uploadedFrameSeq.
 		for k := range maxInFlight {
 			if r.patchSeq[k] <= slot.uploadedFrameSeq {
@@ -478,9 +528,10 @@ func (r *Renderer) uploadScenePools(sc *scene.GPUScene, slot *frameSlot, seq uin
 			uploadSlice(d, rs, &slot.curveIndices, sc.CurveIndices) +
 			uploadSlice(d, rs, &slot.brushes, sc.Brushes) +
 			uploadSlice(d, rs, &slot.gradStops, sc.GradStops)
-		if sc.SnapGen != 0 {
+		if sc.SnapGen != 0 || sc.StoreVersion != 0 {
 			slot.uploadedEpoch = r.snapEpoch
 			slot.uploadedFrameSeq = seq
+			slot.uploadedStoreVersion = sc.StoreVersion
 			slot.uploadedItems = len(sc.Items)
 			slot.uploadedBounds = len(sc.Bounds)
 			slot.uploadedGlyphs = len(sc.Glyphs)
@@ -490,6 +541,7 @@ func (r *Renderer) uploadScenePools(sc *scene.GPUScene, slot *frameSlot, seq uin
 			slot.uploadedStops = len(sc.GradStops)
 		} else {
 			slot.uploadedEpoch = 0
+			slot.uploadedStoreVersion = 0
 		}
 	}
 	uploaded += uploadSlice(d, rs, &slot.xforms, sc.Transforms) +

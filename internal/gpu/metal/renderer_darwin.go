@@ -39,6 +39,8 @@ type Renderer struct {
 	lastSnapGen, snapEpoch                                                                                                                uint64
 	patchRing                                                                                                                             [maxInFlight][]uint32
 	patchSeq                                                                                                                              [maxInFlight]uint64
+	dirtyItemRing, dirtyGlyphRing                                                                                                         [maxInFlight][]scene.PoolRange
+	slotStoreVer                                                                                                                          [maxInFlight]uint64
 	store                                                                                                                                 *stagedUploadStore
 	atlasSync                                                                                                                             gpu.AtlasSync
 	cpuCull                                                                                                                               scene.CPUDrawListBuilder

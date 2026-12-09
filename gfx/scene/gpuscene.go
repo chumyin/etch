@@ -64,6 +64,12 @@ type AnchorDesc struct {
 	Visible   bool
 }
 
+// PoolRange identifies a contiguous slice [Start, Start+Count) inside a GPUScene pool.
+type PoolRange struct {
+	Start uint32
+	Count uint32
+}
+
 // SceneFlags summarize static primitive kinds present in GPUScene so backends
 // can skip linear scans when no images or custom materials exist.
 const (
@@ -74,31 +80,36 @@ const (
 // GPUScene holds the unified, pointer-free GPU pool state emitted per frame snapshot.
 // Call Reset between frames to retain all backing slice capacities with zero allocations.
 type GPUScene struct {
-	SnapGen      uint64
-	LayoutWidth  float32
-	LayoutHeight float32
-	Scale        float32
-	ClearColor   [4]float32
-	SceneFlags   uint8
+	SnapGen          uint64
+	StoreVersion     uint64
+	LayoutWidth      float32
+	LayoutHeight     float32
+	Scale            float32
+	ClearColor       [4]float32
+	SceneFlags       uint8
+	FullPoolDirty    bool
 
-	Items          []Item
-	Bounds         []CullBounds
-	Params         []ParamEntry
-	Transforms     []TransformGPU
-	Clips          []ClipNode
-	Glyphs         []GlyphInst
-	GlyphMetrics   []GlyphMetric
-	CurveShapes    []CurveShapeGPU
-	CurveBands     []CurveBandGPU
-	CurveIndices   []uint32
-	CurveSegs      []CurveSegGPU
-	Brushes        []BrushGPU
-	GradStops      []GradientStopGPU
-	CustomBindings []CustomTexBinding
-	Patches        []PatchRec
-	Spans          []SpanDesc
-	LayerOps       []LayerOp
-	DirtyRects     []geom.RectF
+	Items            []Item
+	Bounds           []CullBounds
+	Params           []ParamEntry
+	Transforms       []TransformGPU
+	Clips            []ClipNode
+	Glyphs           []GlyphInst
+	GlyphMetrics     []GlyphMetric
+	CurveShapes      []CurveShapeGPU
+	CurveBands       []CurveBandGPU
+	CurveIndices     []uint32
+	CurveSegs        []CurveSegGPU
+	Brushes          []BrushGPU
+	GradStops        []GradientStopGPU
+	CustomBindings   []CustomTexBinding
+	Patches          []PatchRec
+	DirtyItemRanges  []PoolRange
+	DirtyGlyphRanges []PoolRange
+	DirtyParamRanges []PoolRange
+	Spans            []SpanDesc
+	LayerOps         []LayerOp
+	DirtyRects       []geom.RectF
 
 	CompositorLayers []CompositorLayer
 	OverlayLayers    []OverlayLayer
@@ -108,6 +119,8 @@ type GPUScene struct {
 // Reset clears all slices while retaining backing storage for 0-alloc snapshot reuse.
 func (s *GPUScene) Reset() {
 	s.SceneFlags = 0
+	s.StoreVersion = 0
+	s.FullPoolDirty = false
 	s.Items = s.Items[:0]
 	s.Bounds = s.Bounds[:0]
 	s.Params = s.Params[:0]
@@ -123,6 +136,9 @@ func (s *GPUScene) Reset() {
 	s.GradStops = s.GradStops[:0]
 	s.CustomBindings = s.CustomBindings[:0]
 	s.Patches = s.Patches[:0]
+	s.DirtyItemRanges = s.DirtyItemRanges[:0]
+	s.DirtyGlyphRanges = s.DirtyGlyphRanges[:0]
+	s.DirtyParamRanges = s.DirtyParamRanges[:0]
 	s.Spans = s.Spans[:0]
 	s.LayerOps = s.LayerOps[:0]
 	s.DirtyRects = s.DirtyRects[:0]
