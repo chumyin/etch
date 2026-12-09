@@ -437,12 +437,7 @@ func FilterContrast(factor float32) Filter {
 
 // FilterGrayscale constructs a grayscale blend filter in [0, 1].
 func FilterGrayscale(amount float32) Filter {
-	if amount < 0 {
-		amount = 0
-	} else if amount > 1 {
-		amount = 1
-	}
-	return Filter{Kind: FilterKindGrayscale, Value: amount}
+	return Filter{Kind: FilterKindGrayscale, Value: min(max(amount, 0), 1)}
 }
 
 // FocusOpts configures programmatic focus requests.

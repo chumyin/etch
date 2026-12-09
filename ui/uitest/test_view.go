@@ -39,7 +39,6 @@ type Harness struct {
 	resources         gpu.Resources
 	rdg               gpu.RDGCompiler
 	plan              gpu.RDGPlan
-	dirty             rt.DirtyGrid
 	dirtyRects        []geom.RectF
 	now               time.Duration
 	width             float32
@@ -124,7 +123,6 @@ func NewTestView(root func(*ui.Ctx), opts TestViewOptions) (*TestView, error) {
 		baseEnv:    env,
 		hasBaseEnv: true,
 	}
-	harness.dirty.Resize(float32(w), float32(h))
 	harness.pending.Store(true)
 	surf.SetWakeFunc(func() {
 		harness.pending.Store(true)
@@ -190,7 +188,7 @@ func (h *Harness) renderScene() {
 	}
 	ws := h.Surface.WorkScene()
 	age := h.Renderer.BufferAge()
-	rects, areaFrac, full := h.dirty.CommitAndResolve(age, h.dirtyRects[:0])
+	rects, areaFrac, full := h.Surface.CommitDirtyRects(age, h.dirtyRects[:0])
 	h.dirtyRects = rects
 	ws.DirtyRects = append(ws.DirtyRects[:0], rects...)
 	cull := rt.SelectSceneCullMode(h.Renderer.Caps(), ws, areaFrac, full)
@@ -230,7 +228,6 @@ func (h *Harness) Resize(w, height int, scale float64) {
 	h.pxW = max(int(math.Round(float64(w)*float64(sc))), 1)
 	h.pxH = max(int(math.Round(float64(height)*float64(sc))), 1)
 	h.Surface.Resize(h.width, h.height, h.scale)
-	h.dirty.Resize(h.width, h.height)
 	if h.Renderer != nil {
 		_ = h.Renderer.Resize(h.pxW, h.pxH, h.scale)
 	}
@@ -256,66 +253,16 @@ func (h *Harness) syncCursorAfterEvent(ev input.SurfaceEvent) {
 	}
 	switch ev.Kind {
 	case input.PointerMove, input.PointerDown, input.PointerUp, input.PointerLeave, input.PointerCancel, input.SurfaceBlur:
-	default:
-		return
+		h.cursor = h.Surface.HitCursorAtTarget()
 	}
-	cur := input.CursorDefault
-	router := h.Surface.Router()
-	hitIdx := h.Surface.HitIndex()
-	if router != nil && hitIdx != nil {
-		targetID := router.Captured()
-		if targetID == 0 {
-			targetID = router.Hovered()
-		}
-		if targetID != 0 {
-			for _, reg := range hitIdx.Regions() {
-				if reg.NodeID == targetID {
-					cur = reg.Cursor
-					break
-				}
-			}
-		}
-	}
-	h.cursor = cur
 }
 
 // Readback reads back the offscreen framebuffer as tightly packed premultiplied RGBA8 pixels.
 func (h *Harness) Readback() (w, height int, rgba []byte) {
-	if h == nil || h.Renderer == nil {
+	if h == nil {
 		return 0, 0, nil
 	}
-	rr, ok := h.Renderer.(gpu.ReadbackRenderer)
-	if !ok {
-		return 0, 0, nil
-	}
-	need := max(h.pxW*h.pxH*4, 4)
-	if cap(h.readbackBuf) < need {
-		h.readbackBuf = make([]byte, need)
-	} else {
-		h.readbackBuf = h.readbackBuf[:need]
-	}
-	stride, rw, rh, ok := rr.Readback(h.readbackBuf)
-	if !ok {
-		if stride > 0 && rh > 0 && stride*rh > len(h.readbackBuf) {
-			h.readbackBuf = make([]byte, stride*rh)
-			stride, rw, rh, ok = rr.Readback(h.readbackBuf)
-		}
-		if !ok {
-			return 0, 0, nil
-		}
-	}
-	if rw <= 0 || rh <= 0 {
-		return 0, 0, nil
-	}
-	rowBytes := rw * 4
-	if stride == rowBytes {
-		return rw, rh, h.readbackBuf[:rowBytes*rh]
-	}
-	out := make([]byte, rowBytes*rh)
-	for y := 0; y < rh; y++ {
-		copy(out[y*rowBytes:(y+1)*rowBytes], h.readbackBuf[y*stride:y*stride+rowBytes])
-	}
-	return rw, rh, out
+	return gpu.ReadbackPixels(h.Renderer, h.pxW, h.pxH, &h.readbackBuf)
 }
 
 // SetAccessibility enables or disables accessibility emission on the surface.

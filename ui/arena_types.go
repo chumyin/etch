@@ -4,7 +4,6 @@ import (
 	"time"
 
 	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/gfx/scene"
 	"github.com/ekesti/etch/gfx/text"
 	"github.com/ekesti/etch/rt"
 	"github.com/ekesti/etch/sys/input"
@@ -35,7 +34,7 @@ const (
 )
 
 const (
-	nodeFlagAlive uint16 = 1 << iota
+	nodeFlagAlive uint32 = 1 << iota
 	nodeFlagExplicitPos
 	nodeFlagHasBg
 	nodeFlagHidden
@@ -51,6 +50,8 @@ const (
 	nodeFlagAccess
 	nodeFlagInteractive
 	nodeFlagViewport
+	nodeFlagReusedBuild
+	nodeFlagEmitted
 )
 
 const (
@@ -60,6 +61,7 @@ const (
 	nodeDirtySubtreeEmit
 	nodeDirtyBoundary
 	nodeDirtyPendingChildren
+	nodeDirtyEmitSelf
 )
 
 // Table 1: NodeHeader holds dense tree topology, scope ownership, generation, and flags (0 Go pointers).
@@ -73,6 +75,7 @@ type NodeHeader struct {
 	Gen         uint32
 	TextIdx     uint32
 	InteractIdx uint32
+	Flags       uint32
 	ZOrder      int32
 	Kind        nodeKind
 	Dirty       uint8
@@ -80,7 +83,6 @@ type NodeHeader struct {
 	ClipMode    ClipMode
 	CornerStyle CornerStyle
 	Cursor      input.Cursor
-	Flags       uint16
 	HitFlags    uint16 // hit.NodeFlags
 }
 
@@ -175,35 +177,21 @@ type measureCacheSlot struct {
 	_        [3]byte
 }
 
-type cachedGlyphEntry struct {
-	localX, localY float32
-	key            glyphMetricKey
-	metric         scene.GlyphMetric
-	flags          uint16
-	lineIdx        uint32
-}
-
 // Table 5 sparse entries (allocated only on nodes using these features).
 type textNodeState struct {
-	str                    string
-	st                     *State[string]
-	src                    *text.Source
-	srcVer                 uint64
-	style                  TextStyle
-	opts                   TextOpts
-	layout                 *text.Layout
-	spans                  []TextSpan
-	selectable             bool
-	dirty                  bool
-	hasSel                 bool
-	selStart               int
-	selEnd                 int
-	cachedLayout           *text.Layout
-	cachedScale            float32
-	cachedOx, cachedOy     float32
-	cachedShade            text.Shade
-	cachedL0, cachedL1     int
-	cachedGlyphs           []cachedGlyphEntry
+	str        string
+	st         *State[string]
+	src        *text.Source
+	srcVer     uint64
+	style      TextStyle
+	opts       TextOpts
+	layout     *text.Layout
+	spans      []TextSpan
+	selectable bool
+	dirty      bool
+	hasSel     bool
+	selStart   int
+	selEnd     int
 }
 
 type transformNodeState struct {
@@ -260,10 +248,12 @@ type HoverSpec struct {
 }
 
 type scrollNodeState struct {
-	state    *ScrollState
-	opts     ScrollOpts
-	sticky   *StickyOpts
-	chX, chY rt.ChannelID
+	state           *ScrollState
+	opts            ScrollOpts
+	sticky          *StickyOpts
+	chX, chY        rt.ChannelID
+	lastEmitScrollX float32
+	lastEmitScrollY float32
 }
 
 type anchorNodeState struct {
@@ -310,6 +300,7 @@ type scopeSlot struct {
 	motionCursor    int
 	colorScratch    []colorExpr
 	floatScratch    []floatExpr
+	chunk           *rt.SceneChunk
 }
 
 func (ss *scopeSlot) hasBuilder() bool { return ss.fn != nil || ss.forRun != nil }

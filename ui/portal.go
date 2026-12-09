@@ -93,6 +93,15 @@ func (v *View) syncPortalStack() {
 		}
 		kept = append(kept, pe)
 	}
+	orderChanged := len(kept) != len(v.portalStack)
+	if !orderChanged {
+		for i := range kept {
+			if kept[i].node != v.portalStack[i].node || kept[i].zOrder != v.portalStack[i].zOrder {
+				orderChanged = true
+				break
+			}
+		}
+	}
 	v.portalStack = kept
 	slices.SortFunc(v.portalStack, func(a, b portalEntry) int {
 		if a.zOrder != b.zOrder {
@@ -100,6 +109,16 @@ func (v *View) syncPortalStack() {
 		}
 		return int(a.seq) - int(b.seq)
 	})
+	if v.hasEmittedOnce && orderChanged {
+		for _, pe := range v.portalStack {
+			if pe.node != 0 && int(pe.node) < len(v.boxes) && v.headers[pe.node].Flags&nodeFlagEmitted != 0 {
+				b := &v.boxes[pe.node]
+				if b.Rect[2] > 0 && b.Rect[3] > 0 {
+					v.recordNodeScreenDamage(pe.node, b.Rect[2], b.Rect[3])
+				}
+			}
+		}
+	}
 }
 
 func (v *View) isPortalNode(id NodeID) bool {

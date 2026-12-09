@@ -62,6 +62,37 @@ type ReadbackRenderer interface {
 	Readback(dst []byte) (stride, width, height int, ok bool)
 }
 
+// ReadbackPixels reads tightly packed premultiplied RGBA8 pixels from r, growing *buf as needed.
+func ReadbackPixels(r Renderer, pxW, pxH int, buf *[]byte) (w, h int, rgba []byte) {
+	rr, ok := r.(ReadbackRenderer)
+	if r == nil || !ok {
+		return 0, 0, nil
+	}
+	need := max(pxW*pxH*4, 4)
+	if cap(*buf) < need {
+		*buf = make([]byte, need)
+	} else {
+		*buf = (*buf)[:need]
+	}
+	stride, rw, rh, ok := rr.Readback(*buf)
+	if !ok && stride > 0 && rh > 0 && stride*rh > len(*buf) {
+		*buf = make([]byte, stride*rh)
+		stride, rw, rh, ok = rr.Readback(*buf)
+	}
+	if !ok || rw <= 0 || rh <= 0 {
+		return 0, 0, nil
+	}
+	rowBytes := rw * 4
+	if stride == rowBytes {
+		return rw, rh, (*buf)[:rowBytes*rh]
+	}
+	out := make([]byte, rowBytes*rh)
+	for y := range rh {
+		copy(out[y*rowBytes:(y+1)*rowBytes], (*buf)[y*stride:y*stride+rowBytes])
+	}
+	return rw, rh, out
+}
+
 // FrameWaiter is an optional interface implemented by GPU renderers whose
 // swapchain acquire can report readiness without blocking the main thread.
 type FrameWaiter interface {

@@ -18,11 +18,6 @@ import (
 	"github.com/ekesti/etch/sys/transfer"
 )
 
-type glyphMetricKey struct {
-	page, x, y, w, h uint16
-	atlasKind        uint8
-}
-
 // ViewOptions configures an L2 retained ui.View.
 type ViewOptions struct {
 	ReducedMotion    *bool
@@ -182,12 +177,20 @@ type View struct {
 	l2DoneCh    chan struct{}
 	lastFrameNS atomic.Int64
 
-	glyphMetricMap map[glyphMetricKey]uint16
-	onLayoutMemos  map[NodeID]onLayoutMemo
-	svgCurveTbl    *scene.CurveTable
-	svgItemSlots   []uint32
-	devParamUnsub  func()
-	dev            *viewDevState
+	onLayoutMemos     map[NodeID]onLayoutMemo
+	svgCurveTbl       *scene.CurveTable
+	svgItemSlots      []uint32
+	devParamUnsub     func()
+	dev               *viewDevState
+
+	hasEmittedOnce    bool
+	lastEmitVP        geom.RectF
+	lastEmitScale     float32
+	lastEmitClear     [4]float32
+	lastEmitAccess    bool
+	pendingFullDamage bool
+	pendingEmitDamage []geom.RectF
+	childScopeCounter uint64
 }
 
 // Ctx is passed synchronously during UI scope execution.
@@ -198,6 +201,7 @@ type Ctx struct {
 	forceRebuild      bool
 	buildFrames       []buildFrame
 	oldSibScratch     []NodeID
+	reusedChecks      []reusedVisCheck
 	keyCachePool      []map[NodeKey]int
 	ctxStack          []contextEntry
 	colorScratch      []colorExpr

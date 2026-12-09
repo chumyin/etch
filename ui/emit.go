@@ -12,6 +12,44 @@ import (
 	"github.com/ekesti/etch/rt/hit"
 )
 
+func (v *View) recordEmitDamage(r geom.RectF) {
+	if v != nil && v.hasEmittedOnce && r.W > 0 && r.H > 0 {
+		v.pendingEmitDamage = append(v.pendingEmitDamage, r)
+	}
+}
+func (v *View) propagateEmitDirtyUp(id NodeID) {
+	for p := v.headers[id].Parent; p != 0 && int(p) < len(v.headers); p = v.headers[p].Parent {
+		if pn := &v.headers[p]; !pn.isAlive() || pn.Dirty&nodeDirtySubtreeEmit != 0 {
+			break
+		} else {
+			pn.Dirty |= nodeDirtySubtreeEmit
+		}
+	}
+}
+func (v *View) paddedNodeScreenRect(id NodeID, w, h float32) geom.RectF {
+	if id == 0 || w <= 0 || h <= 0 {
+		return geom.RectF{}
+	}
+	box, vis := &v.boxes[id], &v.visuals[id]
+	x, y := float64(box.AbsX), float64(box.AbsY)
+	if tr := v.transforms[id]; vis.HasTransform && tr != nil {
+		if tr.hasMat4 || tr.hasRot || tr.hasScale || tr.chX.handle != 0 || tr.chY.handle != 0 || tr.chSX.handle != 0 || tr.chSY.handle != 0 || tr.chRot.handle != 0 {
+			v.pendingFullDamage = true
+		}
+		x, y = x+float64(tr.tx), y+float64(tr.ty)
+	}
+	pad := math.Ceil(float64(max(vis.BlurRadius, vis.BackdropBlur) * 2))
+	if vis.HasShadow {
+		for _, sh := range v.shadows[id] {
+			if sh.active() {
+				pad = max(pad, math.Ceil(float64(max(sh.Spread, 0)+max(sh.Blur, 0)*2.5))+max(math.Abs(float64(sh.OffsetX)), math.Abs(float64(sh.OffsetY))))
+			}
+		}
+	}
+	return geom.RectF{X: x - pad, Y: y - pad, W: float64(w) + 2*pad, H: float64(h) + 2*pad}
+}
+func (v *View) recordNodeScreenDamage(id NodeID, w, h float32) { v.recordEmitDamage(v.paddedNodeScreenRect(id, w, h)) }
+
 // emitSnapshot serializes View's laid-out 5-table retained UI tree into a
 // pointer-free FrameSnapshot via rt.Encoder and publishes it lock-free to L1.
 func (v *View) emitSnapshot() {
@@ -32,11 +70,21 @@ func (v *View) emitSnapshot() {
 		opaque = clearCol[3] >= 0.999
 	}
 	v.enc.Begin(snap, v.snapGen, w, h, scale, clearCol, opaque)
-	clear(v.glyphMetricMap)
 	v.svgItemSlots = v.svgItemSlots[:0]
-	if v.surf.AccessibilityOn() && v.focusedNode != 0 {
+	v.childScopeCounter = 0
+	accessOn := v.surf.AccessibilityOn()
+	if accessOn && v.focusedNode != 0 {
 		v.enc.SetAccessFocus(uint64(v.focusedNode))
 	}
+
+	snap.HasExplicitDamage = true
+	if !v.hasEmittedOnce || v.pendingFullDamage || vp != v.lastEmitVP || scale != v.lastEmitScale || clearCol != v.lastEmitClear || accessOn != v.lastEmitAccess {
+		snap.FullDamage = true
+	} else if len(v.pendingEmitDamage) > 0 {
+		snap.DamageRects = append(snap.DamageRects, v.pendingEmitDamage...)
+	}
+	v.pendingEmitDamage = v.pendingEmitDamage[:0]
+	v.pendingFullDamage = false
 
 	vpRect := geom.RectF{W: float64(w), H: float64(h)}
 	v.emitSubtreeZ(v.rootNode, snap, 0, true, vpRect)
@@ -58,6 +106,11 @@ func (v *View) emitSnapshot() {
 			snap.Resources.AtlasLocker = p.RLocker()
 		}
 	}
+	v.hasEmittedOnce = true
+	v.lastEmitVP = vp
+	v.lastEmitScale = scale
+	v.lastEmitClear = clearCol
+	v.lastEmitAccess = accessOn
 	v.surf.Publish(snap)
 }
 
@@ -106,20 +159,94 @@ func rectIntersectClip(a, b geom.RectF) geom.RectF {
 	return geom.RectF{X: x0, Y: y0, W: x1 - x0, H: y1 - y0}
 }
 
+func (v *View) emitChildrenZ(id NodeID, snap *rt.FrameSnapshot, effZ int32, hasClip bool, clip geom.RectF) bool {
+	first := v.headers[id].FirstChild
+	if first == 0 {
+		return false
+	}
+	childSkipped := false
+	if _, hasNegZ := v.negZParents[id]; hasNegZ {
+		var kids []NodeID
+		for ch := first; ch != 0; ch = v.headers[ch].NextSibling {
+			if v.headers[ch].Flags&nodeFlagPortal == 0 {
+				kids = append(kids, ch)
+			}
+		}
+		slices.SortStableFunc(kids, func(a, b NodeID) int { return int(v.headers[a].ZOrder - v.headers[b].ZOrder) })
+		for _, ch := range kids {
+			if v.emitSubtreeZ(ch, snap, effZ, hasClip, clip) {
+				childSkipped = true
+			}
+		}
+		return childSkipped
+	}
+	for ch := first; ch != 0; ch = v.headers[ch].NextSibling {
+		if v.headers[ch].Flags&nodeFlagPortal == 0 && v.emitSubtreeZ(ch, snap, effZ, hasClip, clip) {
+			childSkipped = true
+		}
+	}
+	return childSkipped
+}
+
 func (v *View) emitSubtreeZ(id NodeID, snap *rt.FrameSnapshot, minZ int32, hasClip bool, clip geom.RectF) (skipped bool) {
 	if id == 0 || int(id) >= len(v.headers) {
 		return false
 	}
 	hdr := &v.headers[id]
 	if !hdr.isAlive() || hdr.Flags&(nodeFlagHidden|nodeFlagCollapsed) != 0 {
+		if hdr.isAlive() && hdr.Kind == nodeScope && hdr.OwnedScope >= 2 && int(hdr.OwnedScope) < len(v.scopes) {
+			if ss := &v.scopes[hdr.OwnedScope]; ss.chunk != nil && ss.chunk.HasBounds {
+				if !snap.FullDamage {
+					snap.DamageRects = append(snap.DamageRects, ss.chunk.Bounds)
+				}
+				ss.chunk.HasBounds, ss.chunk.Valid = false, false
+			}
+		}
 		return false
 	}
 	effZ := max(hdr.ZOrder, minZ)
-	box := &v.boxes[id]
-	st := &v.styles[id]
-	vis := &v.visuals[id]
-
+	box, st, vis := &v.boxes[id], &v.styles[id], &v.visuals[id]
 	rect := geom.RectF{X: float64(box.AbsX), Y: float64(box.AbsY), W: float64(box.Rect[2]), H: float64(box.Rect[3])}
+
+	if hdr.Kind == nodeScope && hdr.OwnedScope >= 2 && int(hdr.OwnedScope) < len(v.scopes) && hdr.Flags&(nodeFlagPortal|nodeFlagAnchor) == 0 && !st.HasScroll && !vis.HasTransform && !vis.HasFLIP && !vis.HasBg && !vis.HasBorder && !vis.HasShadow && !vis.HasBrush && !vis.HasOpacity && !vis.Isolate && vis.Mask == MaskNone && vis.BlurRadius <= 0 && vis.BackdropBlur <= 0 && !vis.HasColorFilter && !vis.HasExport && hdr.ClipMode == ClipNone && v.nodeInteractIf(id) == nil && hdr.HitFlags == 0 {
+		v.childScopeCounter++
+		ss := &v.scopes[hdr.OwnedScope]
+		accessOn, devOn := v.surf.AccessibilityOn(), v.dev != nil && v.dev.enabled
+		if hdr.Dirty&(nodeDirtySubtreeEmit|nodeDirtyEmitSelf) == 0 && v.enc.CanSpliceChunk(ss.chunk, box.AbsX, box.AbsY, effZ, hasClip, clip, accessOn, devOn) {
+			v.enc.SpliceChunk(ss.chunk)
+			return ss.chunk.Skipped
+		}
+		scopeDirty := hdr.Dirty&(nodeDirtySubtreeEmit|nodeDirtyEmitSelf) != 0 || ss.chunk == nil || !ss.chunk.HasBounds || ss.chunk.AbsX != box.AbsX || ss.chunk.AbsY != box.AbsY
+		if scopeDirty && ss.chunk != nil && ss.chunk.HasBounds && !snap.FullDamage {
+			snap.DamageRects = append(snap.DamageRects, ss.chunk.Bounds)
+		}
+		startScopes, svgStart, mark := v.childScopeCounter, len(v.svgItemSlots), v.enc.MarkChunk()
+		childSkipped := v.emitChildrenZ(id, snap, effZ, hasClip, clip)
+		if v.childScopeCounter == startScopes {
+			if ss.chunk == nil {
+				ss.chunk = &rt.SceneChunk{}
+			}
+			v.enc.CaptureChunk(ss.chunk, mark, box.AbsX, box.AbsY, effZ, hasClip, clip, childSkipped, accessOn, devOn, len(v.svgItemSlots) == svgStart)
+			if scopeDirty && ss.chunk.HasBounds && !snap.FullDamage {
+				snap.DamageRects = append(snap.DamageRects, ss.chunk.Bounds)
+			}
+		} else if ss.chunk != nil {
+			ss.chunk.Valid, ss.chunk.HasBounds = false, false
+		}
+		hdr.Flags |= nodeFlagEmitted
+		hdr.Dirty &^= nodeDirtySubtreeEmit | nodeDirtyEmitSelf
+		return childSkipped
+	}
+	if hdr.Kind == nodeScope && hdr.OwnedScope >= 2 {
+		v.childScopeCounter++
+	}
+	if !snap.FullDamage && hdr.Dirty&nodeDirtyEmitSelf != 0 && hdr.Kind != nodeScope {
+		if dr := v.paddedNodeScreenRect(id, box.Rect[2], box.Rect[3]); dr.W > 0 && dr.H > 0 {
+			snap.DamageRects = append(snap.DamageRects, dr)
+		}
+	}
+	hdr.Flags |= nodeFlagEmitted
+	hdr.Dirty &^= nodeDirtySubtreeEmit | nodeDirtyEmitSelf
 
 	// 1. Optional Transform (static 2D/3D, animated Float channels, or FLIP).
 	pushedXF := false
@@ -348,8 +475,12 @@ func (v *View) emitSubtreeZ(id NodeID, snap *rt.FrameSnapshot, minZ int32, hasCl
 					v.enc.BindChannel(rt.ChannelBind{TargetKind: rt.TargetTransform2D, Channel: scrollChX, TargetSlot: uint32(sxf), BaseTransform: scene.Transform2D{1, 0, 0, 1, 0, 0}, AxisX: -1, Bounds: rect})
 				}
 			}
+			scrollOX, scrollOY = v.scrollOffsetForLayout(id)
+			if !snap.FullDamage && v.hasEmittedOnce && (scrollOX != sn.lastEmitScrollX || scrollOY != sn.lastEmitScrollY) {
+				snap.DamageRects = append(snap.DamageRects, rect)
+			}
+			sn.lastEmitScrollX, sn.lastEmitScrollY = scrollOX, scrollOY
 			if childHasClip && rect.W > 0 && rect.H > 0 {
-				scrollOX, scrollOY = v.scrollOffsetForLayout(id)
 				base := rectIntersectClip(childClip, rect)
 				axes := sn.opts.Axes
 				if axes == ScrollNone {
@@ -389,40 +520,7 @@ func (v *View) emitSubtreeZ(id NodeID, snap *rt.FrameSnapshot, minZ int32, hasCl
 	}
 
 	// 6. Emit children (preserving ZOrder / negZ ordering cleanly).
-	childSkipped := false
-	if hdr.FirstChild != 0 {
-		if _, hasNegZ := v.negZParents[id]; hasNegZ {
-			var kids []NodeID
-			for ch := hdr.FirstChild; ch != 0; ch = v.headers[ch].NextSibling {
-				if v.headers[ch].Flags&nodeFlagPortal == 0 {
-					kids = append(kids, ch)
-				}
-			}
-			slices.SortStableFunc(kids, func(a, b NodeID) int {
-				za, zb := v.headers[a].ZOrder, v.headers[b].ZOrder
-				if za < zb {
-					return -1
-				}
-				if za > zb {
-					return 1
-				}
-				return 0
-			})
-			for _, ch := range kids {
-				if v.emitSubtreeZ(ch, snap, effZ, childHasClip, childClip) {
-					childSkipped = true
-				}
-			}
-		} else {
-			for ch := hdr.FirstChild; ch != 0; ch = v.headers[ch].NextSibling {
-				if v.headers[ch].Flags&nodeFlagPortal == 0 {
-					if v.emitSubtreeZ(ch, snap, effZ, childHasClip, childClip) {
-						childSkipped = true
-					}
-				}
-			}
-		}
-	}
+	childSkipped := v.emitChildrenZ(id, snap, effZ, childHasClip, childClip)
 	if st.HasScroll {
 		if childSkipped && hdr.Flags&nodeFlagViewport == 0 && (scrollChX.Valid() || scrollChY.Valid()) && scrollOverscan > 0 {
 			v.enc.AddViewport(rt.ViewportWindow{
@@ -517,19 +615,6 @@ func (v *View) emitBrushRect(snap *rt.FrameSnapshot, rect geom.RectF, radii [4]f
 		c0, radii, float32(bIdx), [4]float32{float32(rect.X), float32(rect.Y), float32(rect.X + rect.W), float32(rect.Y + rect.H)}, scene.BucketUnified)
 }
 
-func (v *View) resolveGlyphMetric(snap *rt.FrameSnapshot, key glyphMetricKey, metric scene.GlyphMetric) uint16 {
-	mIdx, ok := v.glyphMetricMap[key]
-	if !ok {
-		if v.glyphMetricMap == nil {
-			v.glyphMetricMap = make(map[glyphMetricKey]uint16, 64)
-		}
-		mIdx = uint16(len(snap.Scene.GlyphMetrics))
-		snap.Scene.GlyphMetrics = append(snap.Scene.GlyphMetrics, metric)
-		v.glyphMetricMap[key] = mIdx
-	}
-	return mIdx
-}
-
 func (v *View) emitTextNode(id NodeID, snap *rt.FrameSnapshot, box *LayoutBox, vis *VisualFacet, hasClip bool, clip geom.RectF) bool {
 	tx := v.nodeText(id)
 	if tx == nil || tx.str == "" {
@@ -542,10 +627,10 @@ func (v *View) emitTextNode(id NodeID, snap *rt.FrameSnapshot, box *LayoutBox, v
 	if !vis.HasFg {
 		col = [4]float32{1, 1, 1, 1}
 	}
-	return v.emitShapedTextLayout(snap, tx, tx.layout, box.AbsX, box.AbsY, col, hasClip, clip)
+	return v.emitShapedTextLayout(snap, tx.layout, box.AbsX, box.AbsY, col, hasClip, clip)
 }
 
-func (v *View) emitShapedTextLayout(snap *rt.FrameSnapshot, tx *textNodeState, layout *text.Layout, ox, oy float32, col [4]float32, hasClip bool, clip geom.RectF) (skipped bool) {
+func (v *View) emitShapedTextLayout(snap *rt.FrameSnapshot, layout *text.Layout, ox, oy float32, col [4]float32, hasClip bool, clip geom.RectF) (skipped bool) {
 	if layout == nil || v.textSys == nil || len(layout.Lines) == 0 {
 		return false
 	}
@@ -574,21 +659,6 @@ func (v *View) emitShapedTextLayout(snap *rt.FrameSnapshot, tx *textNodeState, l
 	)
 	var glyphInputs [64]scene.GlyphPosInput
 	buf := glyphInputs[:0]
-	if tx != nil && tx.cachedLayout == layout && tx.cachedScale == scale && tx.cachedOx == ox && tx.cachedOy == oy && tx.cachedShade == shade && tx.cachedL0 == l0 && tx.cachedL1 == l1 {
-		for i := range tx.cachedGlyphs {
-			cg := &tx.cachedGlyphs[i]
-			mIdx := v.resolveGlyphMetric(snap, cg.key, cg.metric)
-			buf = append(buf, scene.GlyphPosInput{X: cg.localX, Y: cg.localY, MetricIdx: mIdx, Flags: cg.flags, LineIdx: cg.lineIdx})
-		}
-		if len(buf) > 0 {
-			v.enc.EmitGlyphRun(buf, ox, oy, col, 0, scene.BucketUnified)
-		}
-		return skipped
-	}
-	var cached []cachedGlyphEntry
-	if tx != nil {
-		cached = tx.cachedGlyphs[:0]
-	}
 	v.textSys.Lock()
 	for li := l0; li < l1; li++ {
 		line := &layout.Lines[li]
@@ -615,14 +685,13 @@ func (v *View) emitShapedTextLayout(snap *rt.FrameSnapshot, tx *textNodeState, l
 					pw, ph = float32(pg.W), float32(pg.H)
 				}
 			}
-			key := glyphMetricKey{img.Page, img.X, img.Y, img.W, img.H, uint8(ak)}
 			metric := scene.GlyphMetric{
 				U0: float32(img.X) / pw, V0: float32(img.Y) / ph,
 				DU: float32(img.W) / pw, DV: float32(img.H) / ph,
 				W: float32(img.W) / scale, H: float32(img.H) / scale,
 				Page: uint32(img.Page), AtlasKind: uint32(ak),
 			}
-			mIdx := v.resolveGlyphMetric(snap, key, metric)
+			mIdx := v.enc.ResolveGlyphMetric(metric)
 			flags := uint16(scene.FlagSnapText)
 			if img.Colored {
 				flags |= uint16(scene.FlagColorEmoji)
@@ -631,16 +700,9 @@ func (v *View) emitShapedTextLayout(snap *rt.FrameSnapshot, tx *textNodeState, l
 			localX := (float32(math.Floor(float64(penX)))+img.Left)/scale - ox
 			localY := (float32(math.Floor(float64(penY+0.5)))+img.Top)/scale - oy
 			buf = append(buf, scene.GlyphPosInput{X: localX, Y: localY, MetricIdx: mIdx, Flags: flags, LineIdx: uint32(li)})
-			if tx != nil {
-				cached = append(cached, cachedGlyphEntry{localX: localX, localY: localY, key: key, metric: metric, flags: flags, lineIdx: uint32(li)})
-			}
 		}
 	}
 	v.textSys.Unlock()
-	if tx != nil {
-		tx.cachedLayout, tx.cachedScale, tx.cachedOx, tx.cachedOy, tx.cachedShade = layout, scale, ox, oy, shade
-		tx.cachedL0, tx.cachedL1, tx.cachedGlyphs = l0, l1, cached
-	}
 	if len(buf) > 0 {
 		v.enc.EmitGlyphRun(buf, ox, oy, col, 0, scene.BucketUnified)
 	}

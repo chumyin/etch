@@ -86,18 +86,6 @@ func (tv *TestView) devSnapshotAndAccess() ([]ui.DevNodeInfo, map[uint64]input.A
 	return snap, axMap, tree
 }
 
-func (tv *TestView) nodeMapByID() map[uint64]ui.DevNodeInfo {
-	if tv == nil || tv.View == nil {
-		return nil
-	}
-	snap := tv.View.Dev().TreeSnapshot()
-	m := make(map[uint64]ui.DevNodeInfo, len(snap))
-	for i := range snap {
-		m[uint64(snap[i].ID)] = snap[i]
-	}
-	return m
-}
-
 func nodeFromAccess(an input.AccessNode, devInfo *ui.DevNodeInfo) Node {
 	n := Node{ID: an.ID, Role: an.Role, Label: an.Label, TestID: an.TestID, Value: an.Value, Bounds: an.Bounds, States: an.States, Actions: an.Actions}
 	if devInfo != nil {
@@ -117,21 +105,17 @@ func nodeFromDev(d ui.DevNodeInfo) Node {
 	return Node{ID: uint64(d.ID), Key: ui.NodeKey(d.Key), Role: d.Role, Label: d.Label, TestID: d.TestID, Value: d.Value, Bounds: d.Bounds, States: states, Actions: d.Actions, Text: d.Text, Focused: d.Focused}
 }
 
-// FindByTestID locates the first node matching testID in deterministic DFS tree order
-// without silently enabling accessibility mode. When AT is already enabled, virtual
-// accessibility nodes are also searched.
-func (tv *TestView) FindByTestID(testID string) (Node, bool) {
-	if tv == nil || testID == "" {
+func firstNode(nodes []Node) (Node, bool) {
+	if len(nodes) == 0 {
 		return Node{}, false
 	}
-	all := tv.FindAllByTestID(testID)
-	if len(all) == 0 {
-		return Node{}, false
-	}
-	return all[0], true
+	return nodes[0], true
 }
 
-// QueryByTestID is an alias for FindByTestID.
+func (tv *TestView) FindByTestID(testID string) (Node, bool) {
+	return firstNode(tv.FindAllByTestID(testID))
+}
+
 func (tv *TestView) QueryByTestID(testID string) (Node, bool) { return tv.FindByTestID(testID) }
 
 func (tv *TestView) filterNodes(matchDev func(ui.DevNodeInfo, *input.AccessNode) bool, matchAx func(input.AccessNode) bool) []Node {
@@ -195,15 +179,18 @@ func (tv *TestView) findRoles(role input.AccessRole, label string, single bool) 
 	if tree == nil {
 		return nil
 	}
-	devByID := tv.nodeMapByID()
+	snap, _, _ := tv.devSnapshotAndAccess()
 	var out []Node
 	for _, an := range tree.Nodes {
 		if an.Role != role || (label != "" && an.Label != label) {
 			continue
 		}
 		var di *ui.DevNodeInfo
-		if info, ok := devByID[an.ID]; ok {
-			di = &info
+		for j := range snap {
+			if uint64(snap[j].ID) == an.ID {
+				di = &snap[j]
+				break
+			}
 		}
 		out = append(out, nodeFromAccess(an, di))
 		if single {
@@ -213,40 +200,20 @@ func (tv *TestView) findRoles(role input.AccessRole, label string, single bool) 
 	return out
 }
 
-// FindByRole locates the first accessibility node matching role (and non-empty label if given).
 func (tv *TestView) FindByRole(role input.AccessRole, label string) (Node, bool) {
-	if res := tv.findRoles(role, label, true); len(res) > 0 {
-		return res[0], true
-	}
-	return Node{}, false
+	return firstNode(tv.findRoles(role, label, true))
 }
-
-// QueryByRole is an alias for FindByRole.
-func (tv *TestView) QueryByRole(role input.AccessRole, label string) (Node, bool) { return tv.FindByRole(role, label) }
-
-// MustFindByRole finds the first accessibility node matching role (and optional label) or fails t.
+func (tv *TestView) QueryByRole(role input.AccessRole, label string) (Node, bool) {
+	return tv.FindByRole(role, label)
+}
 func (tv *TestView) MustFindByRole(t testing.TB, role input.AccessRole, label string) Node {
 	t.Helper()
 	n, ok := tv.FindByRole(role, label)
 	return mustNode(t, n, ok, fmt.Sprintf("with role %v label", role), label)
 }
-
-// FindAllByRole returns all accessibility nodes matching role in tree order.
 func (tv *TestView) FindAllByRole(role input.AccessRole) []Node { return tv.findRoles(role, "", false) }
-
-// FindByText returns the first node in deterministic tree order whose label, value,
-// or text contains substr, without silently enabling accessibility mode.
-func (tv *TestView) FindByText(substr string) (Node, bool) {
-	if all := tv.FindAllByText(substr); len(all) > 0 {
-		return all[0], true
-	}
-	return Node{}, false
-}
-
-// QueryByLabel returns the first node matching label/text without enabling accessibility.
-func (tv *TestView) QueryByLabel(label string) (Node, bool) { return tv.FindByText(label) }
-
-// MustFindByText finds the first node whose label, value, or text contains substr or fails t.
+func (tv *TestView) FindByText(substr string) (Node, bool)      { return firstNode(tv.FindAllByText(substr)) }
+func (tv *TestView) QueryByLabel(label string) (Node, bool)     { return tv.FindByText(label) }
 func (tv *TestView) MustFindByText(t testing.TB, substr string) Node {
 	t.Helper()
 	n, ok := tv.FindByText(substr)
@@ -286,36 +253,10 @@ func (tv *TestView) FocusedNode() (Node, bool) {
 	return Node{}, false
 }
 
-// TextInputState returns the current IME / text input state reported by the harness.
-func (tv *TestView) TextInputState() input.TextInputState {
-	if tv == nil || tv.Harness == nil {
-		return input.TextInputState{}
-	}
-	return tv.Harness.TextInputState()
-}
-
-// Cursor returns the active pointer cursor shape reported by the harness.
-func (tv *TestView) Cursor() input.Cursor {
-	if tv == nil || tv.Harness == nil {
-		return 0
-	}
-	return tv.Harness.Cursor()
-}
-
-// Definitions returns recorded ShowDefinition calls from the harness.
-func (tv *TestView) Definitions() []DefinitionRecord {
-	if tv == nil || tv.Harness == nil {
-		return nil
-	}
-	return tv.Harness.Definitions()
-}
-
-// FramePending reports whether the surface has a queued frame, dirty state, or active motion.
-func (tv *TestView) FramePending() bool {
-	return tv != nil && tv.Harness != nil && tv.Harness.FramePending()
-}
-
-// AssertAuditParity fails t if incremental UI rendering diverges from a fresh rebuild beyond maxDelta.
+func (tv *TestView) TextInputState() input.TextInputState { if tv != nil && tv.Harness != nil { return tv.Harness.TextInputState() }; return input.TextInputState{} }
+func (tv *TestView) Cursor() input.Cursor                  { if tv != nil && tv.Harness != nil { return tv.Harness.Cursor() }; return 0 }
+func (tv *TestView) Definitions() []DefinitionRecord      { if tv != nil && tv.Harness != nil { return tv.Harness.Definitions() }; return nil }
+func (tv *TestView) FramePending() bool                   { return tv != nil && tv.Harness != nil && tv.Harness.FramePending() }
 func (tv *TestView) AssertAuditParity(t testing.TB, maxDelta ...int) {
 	t.Helper()
 	md := 0
@@ -326,20 +267,10 @@ func (tv *TestView) AssertAuditParity(t testing.TB, maxDelta ...int) {
 		t.Fatalf("uitest.AssertAuditParity: %v", err)
 	}
 }
-
-// DevWarnings returns deduplicated dev-mode diagnostics captured on tv.View.
-func (tv *TestView) DevWarnings() []ui.DevWarning {
-	if tv == nil || tv.View == nil {
-		return nil
-	}
-	return tv.View.Dev().Diagnostics().Warnings
-}
-
-// AssertNoDevWarnings fails t if any dev-mode warnings were emitted during the test.
+func (tv *TestView) DevWarnings() []ui.DevWarning { if tv != nil && tv.View != nil { return tv.View.Dev().Diagnostics().Warnings }; return nil }
 func (tv *TestView) AssertNoDevWarnings(t testing.TB) {
 	t.Helper()
-	warns := tv.DevWarnings()
-	if len(warns) > 0 {
+	if warns := tv.DevWarnings(); len(warns) > 0 {
 		t.Fatalf("uitest.AssertNoDevWarnings: unexpected %d dev warning(s): %+v", len(warns), warns)
 	}
 }

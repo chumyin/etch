@@ -408,7 +408,6 @@ func (v *View) measureTextNodeBase(id NodeID, maxW float32, rtl bool) (w, h, bas
 	params := v.textParamsForRTL(tx, maxW, rtl)
 	if tx.layout == nil || tx.dirty || tx.layout.Params != params {
 		tx.layout = v.textSys.LayoutFrom(tx.layout, params)
-		tx.cachedLayout = nil
 		tx.dirty = false
 	}
 	if tx.layout == nil {

@@ -161,6 +161,17 @@ func (v *View) relayoutLocalSubtree(bid NodeID, vpW, vpH float32, allowFixed boo
 	var fw, fh, rtl bool
 	if c.flags&memoValid != 0 {
 		availW, availH, fw, fh, rtl = c.availW, c.availH, c.flags&memoForceW != 0, c.flags&memoForceH != 0, c.flags&memoRTL != 0
+		if !v.headers[bid].isRelayoutBoundary() {
+			if v.isTransparentEmptyScope(bid) && (oldRect[2] > 0 || oldRect[3] > 0) {
+				return false
+			}
+			if fh && v.effectiveAxis(bid, 1).Kind == SizeAuto {
+				fh = false
+			}
+			if fw && v.effectiveAxis(bid, 0).Kind == SizeAuto {
+				fw = false
+			}
+		}
 	} else if allowFixed && st.W.Kind == SizeFixed && st.H.Kind == SizeFixed && st.Aspect == 0 &&
 		(st.W.Val == 0 || oldRect[2] > 0) && (st.H.Val == 0 || oldRect[3] > 0) {
 		availW, availH, fw, fh, rtl = oldRect[2], oldRect[3], true, true, v.parentRTL(bid)
@@ -261,6 +272,14 @@ func (v *View) storeMeasureCache(id NodeID, availW, availH, outW, outH, baseline
 }
 
 func (v *View) setNodeRectLayout(id NodeID, x, y, w, h float32, _ bool) {
+	old := v.boxes[id].Rect
+	if v.hasEmittedOnce && (old[2] != w || old[3] != h) {
+		if v.headers[id].Flags&nodeFlagEmitted != 0 && old[2] > 0 && old[3] > 0 {
+			v.recordNodeScreenDamage(id, old[2], old[3])
+		}
+		v.headers[id].Dirty |= nodeDirtyEmitSelf
+		v.propagateEmitDirtyUp(id)
+	}
 	v.boxes[id].Rect = [4]float32{x, y, w, h}
 }
 
@@ -379,6 +398,13 @@ func (v *View) walkAbsAndVisible(id NodeID, pAbsX, pAbsY, pWorldX, pWorldY, clip
 	if hdr.Flags&nodeFlagPortal != 0 {
 		absX, absY = worldX, worldY
 		clipX0, clipY0, clipX1, clipY1 = 0, 0, vpW, vpH
+	}
+	if v.hasEmittedOnce && (box.AbsX != absX || box.AbsY != absY) {
+		if hdr.Flags&nodeFlagEmitted != 0 && r[2] > 0 && r[3] > 0 {
+			v.recordNodeScreenDamage(id, r[2], r[3])
+		}
+		hdr.Dirty |= nodeDirtyEmitSelf
+		v.propagateEmitDirtyUp(id)
 	}
 	box.AbsX, box.AbsY = absX, absY
 

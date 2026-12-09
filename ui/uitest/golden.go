@@ -162,15 +162,7 @@ func writeGoldenDiffArtifacts(dir, path string, got, want *image.NRGBA, chTol ui
 	if stem == "" {
 		stem = "golden"
 	}
-	actualPath := filepath.Join(dir, stem+".actual.png")
-	wantPath := filepath.Join(dir, stem+".expected.png")
 	diffPath := filepath.Join(dir, stem+".diff.png")
-	if err := writeNRGBAPNG(actualPath, got); err != nil {
-		return "", err
-	}
-	if err := writeNRGBAPNG(wantPath, want); err != nil {
-		return "", err
-	}
 	b := got.Bounds()
 	diffImg := image.NewNRGBA(image.Rect(0, 0, b.Dx(), b.Dy()))
 	for y := range b.Dy() {
@@ -183,10 +175,15 @@ func writeGoldenDiffArtifacts(dir, path string, got, want *image.NRGBA, chTol ui
 			diffImg.SetNRGBA(x, y, c)
 		}
 	}
-	if err := writeNRGBAPNG(diffPath, diffImg); err != nil {
-		return "", err
+	for _, p := range []struct {
+		p   string
+		img *image.NRGBA
+	}{{filepath.Join(dir, stem+".actual.png"), got}, {filepath.Join(dir, stem+".expected.png"), want}, {diffPath, diffImg}} {
+		if err := writeNRGBAPNG(p.p, p.img); err != nil {
+			return "", err
+		}
 	}
-	return fmt.Sprintf("diff=%s", diffPath), nil
+	return "diff=" + diffPath, nil
 }
 
 func writeNRGBAPNG(path string, img *image.NRGBA) error {

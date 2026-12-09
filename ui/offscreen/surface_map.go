@@ -43,7 +43,6 @@ type OffscreenView struct {
 
 	rdg        gpu.RDGCompiler
 	plan       gpu.RDGPlan
-	dirty      rt.DirtyGrid
 	dirtyRects []geom.RectF
 
 	width, height float64
@@ -97,7 +96,6 @@ func NewOffscreenView(root func(*ui.Ctx), opts OffscreenViewOptions) *OffscreenV
 	surf.SetResources(opts.Resources)
 
 	ov := &OffscreenView{surf: surf, renderer: r, ownRenderer: ownRenderer, resources: opts.Resources, opts: opts, width: w, height: h, scale: scale, pxW: pxW, pxH: pxH}
-	ov.dirty.Resize(float32(w), float32(h))
 	ov.needsFrame.Store(true)
 
 	surf.SetWakeFunc(func() {
@@ -120,24 +118,10 @@ func NewOffscreenView(root func(*ui.Ctx), opts OffscreenViewOptions) *OffscreenV
 	return ov
 }
 
-func (o *OffscreenView) View() *ui.View {
-	if o == nil {
-		return nil
-	}
-	return o.v
-}
-func (o *OffscreenView) Surface() *rt.Surface {
-	if o == nil {
-		return nil
-	}
-	return o.surf
-}
-func (o *OffscreenView) Renderer() gpu.Renderer {
-	if o == nil {
-		return nil
-	}
-	return o.renderer
-}
+// View returns the underlying retained ui.View.
+func (o *OffscreenView) View() *ui.View       { if o != nil { return o.v }; return nil }
+func (o *OffscreenView) Surface() *rt.Surface { if o != nil { return o.surf }; return nil }
+func (o *OffscreenView) Renderer() gpu.Renderer { if o != nil { return o.renderer }; return nil }
 
 // Render steps one frame on the offscreen view and renders it to the offscreen gpu.Renderer.
 func (o *OffscreenView) Render() {
@@ -158,7 +142,7 @@ func (o *OffscreenView) renderScene() {
 	}
 	ws := o.surf.WorkScene()
 	age := o.renderer.BufferAge()
-	rects, areaFrac, full := o.dirty.CommitAndResolve(age, o.dirtyRects[:0])
+	rects, areaFrac, full := o.surf.CommitDirtyRects(age, o.dirtyRects[:0])
 	o.dirtyRects = rects
 	ws.DirtyRects = append(ws.DirtyRects[:0], rects...)
 	cull := rt.SelectSceneCullMode(o.renderer.Caps(), ws, areaFrac, full)
@@ -202,41 +186,10 @@ func (o *OffscreenView) ExportPassTexture(exportID uint16) (gpu.ExternalTextureD
 
 // Readback captures the rendered surface as tightly packed RGBA8 pixels.
 func (o *OffscreenView) Readback() (width, height int, rgba []byte) {
-	if o == nil || o.renderer == nil {
+	if o == nil {
 		return 0, 0, nil
 	}
-	rr, ok := o.renderer.(gpu.ReadbackRenderer)
-	if !ok {
-		return 0, 0, nil
-	}
-	need := max(o.pxW*o.pxH*4, 4)
-	if cap(o.readbackBuf) < need {
-		o.readbackBuf = make([]byte, need)
-	} else {
-		o.readbackBuf = o.readbackBuf[:need]
-	}
-	stride, w, h, ok := rr.Readback(o.readbackBuf)
-	if !ok {
-		if stride > 0 && h > 0 && stride*h > len(o.readbackBuf) {
-			o.readbackBuf = make([]byte, stride*h)
-			stride, w, h, ok = rr.Readback(o.readbackBuf)
-		}
-		if !ok {
-			return 0, 0, nil
-		}
-	}
-	if w <= 0 || h <= 0 {
-		return 0, 0, nil
-	}
-	rowBytes := w * 4
-	if stride == rowBytes {
-		return w, h, o.readbackBuf[:rowBytes*h]
-	}
-	out := make([]byte, rowBytes*h)
-	for y := 0; y < h; y++ {
-		copy(out[y*rowBytes:(y+1)*rowBytes], o.readbackBuf[y*stride:y*stride+rowBytes])
-	}
-	return w, h, out
+	return gpu.ReadbackPixels(o.renderer, o.pxW, o.pxH, &o.readbackBuf)
 }
 
 // ReadbackExportPass captures an ExportLayer subtree pass as RGBA8 pixels.
@@ -263,30 +216,11 @@ func (o *OffscreenView) syncCursorAfterEvent(ev input.SurfaceEvent) {
 	}
 	switch ev.Kind {
 	case input.PointerMove, input.PointerDown, input.PointerUp, input.PointerLeave, input.PointerCancel, input.SurfaceBlur:
-	default:
-		return
-	}
-	cur := input.CursorDefault
-	router := o.surf.Router()
-	hitIdx := o.surf.HitIndex()
-	if router != nil && hitIdx != nil {
-		targetID := router.Captured()
-		if targetID == 0 {
-			targetID = router.Hovered()
-		}
-		if targetID != 0 {
-			for _, reg := range hitIdx.Regions() {
-				if reg.NodeID == targetID {
-					cur = reg.Cursor
-					break
-				}
+		if cur := o.surf.HitCursorAtTarget(); cur != o.cursor {
+			o.cursor = cur
+			if o.opts.OnCursor != nil {
+				o.opts.OnCursor(cur)
 			}
-		}
-	}
-	if cur != o.cursor {
-		o.cursor = cur
-		if o.opts.OnCursor != nil {
-			o.opts.OnCursor(cur)
 		}
 	}
 }
@@ -303,7 +237,6 @@ func (o *OffscreenView) Resize(widthDIP, heightDIP float64, scale float32) {
 	o.pxW = max(int(math.Round(widthDIP*float64(scale))), 1)
 	o.pxH = max(int(math.Round(heightDIP*float64(scale))), 1)
 	o.surf.Resize(float32(widthDIP), float32(heightDIP), scale)
-	o.dirty.Resize(float32(widthDIP), float32(heightDIP))
 	if o.renderer != nil {
 		_ = o.renderer.Resize(o.pxW, o.pxH, scale)
 	}
@@ -506,64 +439,34 @@ type SurfaceInputRouter struct {
 	focusIdx   int
 }
 
-// NewSurfaceInputRouter constructs an empty SurfaceInputRouter.
 func NewSurfaceInputRouter() *SurfaceInputRouter {
-	return &SurfaceInputRouter{
-		hoverIdx:   -1,
-		captureIdx: -1,
-		focusIdx:   -1,
-	}
+	return &SurfaceInputRouter{hoverIdx: -1, captureIdx: -1, focusIdx: -1}
 }
-
-// Add registers a mapped OffscreenView target and returns its index.
 func (r *SurfaceInputRouter) Add(view *OffscreenView, m SurfaceMap) int {
 	r.targets = append(r.targets, SurfaceRouteTarget{View: view, Map: m})
 	return len(r.targets) - 1
 }
-
-// HoveredIndex returns the currently hovered target index, or -1 if none.
-func (r *SurfaceInputRouter) HoveredIndex() int {
-	if r == nil {
-		return -1
-	}
-	return r.hoverIdx
-}
-
-// FocusedIndex returns the currently focused target index, or -1 if none.
-func (r *SurfaceInputRouter) FocusedIndex() int {
-	if r == nil {
-		return -1
-	}
-	return r.focusIdx
-}
+func (r *SurfaceInputRouter) HoveredIndex() int { if r != nil { return r.hoverIdx }; return -1 }
+func (r *SurfaceInputRouter) FocusedIndex() int { if r != nil { return r.focusIdx }; return -1 }
 
 func (r *SurfaceInputRouter) pickRay(origin, dir [3]float64) (idx int, x, y float64, ok bool) {
-	bestIdx := -1
-	bestT := math.Inf(1)
+	bestIdx, bestT := -1, math.Inf(1)
 	var bestX, bestY float64
 	for i, tgt := range r.targets {
-		if tgt.View == nil || tgt.Map == nil {
-			continue
-		}
-		lx, ly, t, hit := tgt.Map.MapRay(origin, dir)
-		if hit && t < bestT {
-			bestT = t
-			bestIdx = i
-			bestX = lx
-			bestY = ly
+		if tgt.View != nil && tgt.Map != nil {
+			if lx, ly, t, hit := tgt.Map.MapRay(origin, dir); hit && t < bestT {
+				bestIdx, bestT, bestX, bestY = i, t, lx, ly
+			}
 		}
 	}
 	return bestIdx, bestX, bestY, bestIdx >= 0
 }
-
 func (r *SurfaceInputRouter) pickPoint(sx, sy float64) (idx int, x, y float64, ok bool) {
 	for i := len(r.targets) - 1; i >= 0; i-- {
-		tgt := r.targets[i]
-		if tgt.View == nil || tgt.Map == nil {
-			continue
-		}
-		if lx, ly, hit := tgt.Map.MapPoint(sx, sy); hit {
-			return i, lx, ly, true
+		if tgt := r.targets[i]; tgt.View != nil && tgt.Map != nil {
+			if lx, ly, hit := tgt.Map.MapPoint(sx, sy); hit {
+				return i, lx, ly, true
+			}
 		}
 	}
 	return -1, 0, 0, false

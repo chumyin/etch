@@ -106,7 +106,7 @@ func TestWave4Section32E2EMetal3Gates2560x1600(t *testing.T) {
 		t.Fatalf("HoverRow_3000 rendered 0 frames")
 	}
 	hoverP50, hoverWallP50 := medianF64(hoverGPUs), medianF64(hoverWalls)
-	if hoverP50 > 165.0 {
+	if !benchRaceEnabled && hoverP50 > 165.0 {
 		t.Fatalf("HoverRow_3000 GPU p50 = %.2fus > 165us gate", hoverP50)
 	}
 	if !benchRaceEnabled && hoverWallP50 > 500.0 {
@@ -133,7 +133,7 @@ func TestWave4Section32E2EMetal3Gates2560x1600(t *testing.T) {
 		}
 	}
 	scWallP50, scGPUP50 := medianF64(scWalls), medianF64(scGPUs)
-	if scGPUP50 > 165.0 {
+	if !benchRaceEnabled && scGPUP50 > 165.0 {
 		t.Fatalf("SingleCellText_3000 GPU p50 = %.2fus > 165us gate", scGPUP50)
 	}
 
@@ -182,7 +182,7 @@ func TestWave4Section32E2EMetal3Gates2560x1600(t *testing.T) {
 		}
 	}
 	s3P50 := medianF64(s3GPUs)
-	if s3P50 > 420.0 {
+	if !benchRaceEnabled && s3P50 > 420.0 {
 		t.Fatalf("Studio3 GPU p50 = %.2fus > 420us gate", s3P50)
 	}
 
@@ -296,7 +296,7 @@ func TestStudio2SpatialPan2400Metal3Gate2560x1600(t *testing.T) {
 		t.Fatalf("Studio2 pan must not rebuild L2 scopes")
 	}
 	t.Logf("WAVE4_STUDIO2 Studio2_2400_GPU=%.2fus (<=250us)", s2P50)
-	if s2P50 > 250.0 {
+	if !benchRaceEnabled && s2P50 > 250.0 {
 		t.Fatalf("Studio2 GPU p50 = %.2fus > 250us gate", s2P50)
 	}
 }

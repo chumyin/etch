@@ -29,6 +29,8 @@ type Encoder struct {
 	xfStack      []uint16
 	clipStack    []int32
 	spanStack    []encoderSpanFrame
+	metricMap    map[scene.GlyphMetric]uint16
+	metricRemap  []uint16
 }
 
 // NewEncoder allocates a reusable Encoder for L2 frame building.
@@ -73,6 +75,7 @@ func (e *Encoder) Begin(snap *FrameSnapshot, snapGen uint64, w, h, scale float32
 	e.xfStack = e.xfStack[:0]
 	e.clipStack = e.clipStack[:0]
 	e.spanStack = e.spanStack[:0]
+	clear(e.metricMap)
 }
 
 // Snapshot returns the snapshot currently being encoded.
@@ -161,6 +164,9 @@ func (e *Encoder) PopClip() {
 
 // CurrentClip returns the active clip index (-1 for unclipped).
 func (e *Encoder) CurrentClip() int32 { return e.curClip }
+
+// CurrentSpan returns the active span index (0 for root span).
+func (e *Encoder) CurrentSpan() uint32 { return e.curSpan }
 
 // PushLayer opens a LayerOp + child SpanDesc for grouped effects, blends, masks, or exports.
 func (e *Encoder) PushLayer(op scene.LayerOp) uint32 {

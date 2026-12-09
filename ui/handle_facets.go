@@ -24,6 +24,11 @@ func (v *View) ensureTransform(id NodeID) *transformNodeState {
 	return tr
 }
 
+func (v *View) markSemanticEmitDirty(id NodeID) {
+	v.headers[id].Dirty |= nodeDirtySubtreeEmit
+	v.propagateEmitDirtyUp(id)
+}
+
 func (h Handle) Input(inp Input) Handle {
 	if h.id == 0 || h.c == nil || h.c.v == nil {
 		return h
@@ -41,12 +46,14 @@ func (h Handle) Input(inp Input) Handle {
 	}
 	in.input, in.hasInput = inp, true
 	v.headers[h.id].HitFlags |= uint16(hit.FlagHoverable | hit.FlagPressable)
+	v.markSemanticEmitDirty(h.id)
 	return h
 }
 
 func (h Handle) Cursor(cur input.Cursor) Handle {
 	if h.id != 0 && h.c != nil && h.c.v != nil {
 		h.c.v.headers[h.id].Cursor = cur
+		h.c.v.markSemanticEmitDirty(h.id)
 	}
 	return h
 }
@@ -55,6 +62,7 @@ func (h Handle) OnClick(fn func(*InputEvent)) Handle {
 	if h.id != 0 && h.c != nil && h.c.v != nil {
 		h.c.v.ensureInteract(h.id).onClick = fn
 		h.c.v.headers[h.id].HitFlags |= uint16(hit.FlagPressable)
+		h.c.v.markSemanticEmitDirty(h.id)
 	}
 	return h
 }
@@ -62,6 +70,7 @@ func (h Handle) OnClick(fn func(*InputEvent)) Handle {
 func (h Handle) setHitFlag(f hit.NodeFlags) Handle {
 	if h.ok() {
 		h.c.v.headers[h.id].HitFlags |= uint16(f)
+		h.c.v.markSemanticEmitDirty(h.id)
 	}
 	return h
 }
@@ -69,6 +78,7 @@ func (h Handle) setInteract(f hit.NodeFlags, fn func(*interactNodeState)) Handle
 	if h.ok() {
 		fn(h.c.v.ensureInteract(h.id))
 		h.c.v.headers[h.id].HitFlags |= uint16(f)
+		h.c.v.markSemanticEmitDirty(h.id)
 	}
 	return h
 }
@@ -123,6 +133,7 @@ func (h Handle) FocusNode(fn FocusNode) Handle {
 			v.hasFocusTraps = true
 		}
 		v.headers[h.id].HitFlags |= uint16(hit.FlagFocusable)
+		v.markSemanticEmitDirty(h.id)
 	}
 	return h
 }
@@ -139,6 +150,7 @@ func (h Handle) Disabled(disabled bool) Handle {
 		} else {
 			h.c.v.headers[h.id].Flags &^= nodeFlagDisabled
 		}
+		h.c.v.markSemanticEmitDirty(h.id)
 	}
 	return h
 }
@@ -202,6 +214,12 @@ func (h Handle) BgBrush(b Brush) Handle {
 	return h
 }
 
+func (v *View) markVisualFacetDirty(id NodeID) {
+	if !v.inScopeBuild || v.headers[id].Flags&nodeFlagReusedBuild == 0 {
+		v.markNodeDirty(id, nodeDirtySubtreeEmit)
+	}
+}
+
 func (h Handle) setColorFacet(col Color, isBg bool) Handle {
 	if !h.ok() {
 		return h
@@ -221,7 +239,7 @@ func (h Handle) setColorFacet(col Color, isBg bool) Handle {
 		}
 		setSparse(&v.colorBinds, h.id, cb)
 	}
-	v.markNodeDirty(h.id, nodeDirtySubtreeEmit)
+	v.markVisualFacetDirty(h.id)
 	return h
 }
 func (h Handle) Bg(col Color) Handle { return h.setColorFacet(col, true) }
@@ -231,7 +249,7 @@ func (h Handle) Opacity(alpha float32) Handle {
 	if h.id != 0 && h.c != nil && h.c.v != nil {
 		h.c.v.visuals[h.id].Opacity = clamp01(alpha)
 		h.c.v.visuals[h.id].HasOpacity = true
-		h.c.v.markNodeDirty(h.id, nodeDirtySubtreeEmit)
+		h.c.v.markVisualFacetDirty(h.id)
 	}
 	return h
 }
@@ -249,7 +267,7 @@ func (h Handle) Radius(r float32) Handle { return h.Corners(r, r, r, r) }
 func (h Handle) Corners(tl, tr, br, bl float32) Handle {
 	if h.id != 0 && h.c != nil && h.c.v != nil {
 		h.c.v.visuals[h.id].Radii = [4]float32{max(tl, 0), max(tr, 0), max(br, 0), max(bl, 0)}
-		h.c.v.markNodeDirty(h.id, nodeDirtySubtreeEmit)
+		h.c.v.markVisualFacetDirty(h.id)
 	}
 	return h
 }
@@ -257,6 +275,7 @@ func (h Handle) Corners(tl, tr, br, bl float32) Handle {
 func (h Handle) CornerStyle(cs CornerStyle) Handle {
 	if h.id != 0 && h.c != nil && h.c.v != nil {
 		h.c.v.headers[h.id].CornerStyle = cs
+		h.c.v.markVisualFacetDirty(h.id)
 	}
 	return h
 }
@@ -317,7 +336,7 @@ func (h Handle) BackdropFilters(filters ...Filter) Handle {
 func (h Handle) Clip(mode ClipMode) Handle {
 	if h.ok() {
 		h.c.v.headers[h.id].ClipMode = mode
-		h.c.v.markNodeDirty(h.id, nodeDirtySubtreeEmit)
+		h.c.v.markVisualFacetDirty(h.id)
 	}
 	return h
 }
@@ -325,7 +344,7 @@ func (h Handle) Clip(mode ClipMode) Handle {
 func (h Handle) Isolate(blend BlendMode) Handle {
 	if h.ok() {
 		h.c.v.visuals[h.id].Blend, h.c.v.visuals[h.id].Isolate = blend, true
-		h.c.v.markNodeDirty(h.id, nodeDirtySubtreeEmit)
+		h.c.v.markVisualFacetDirty(h.id)
 	}
 	return h
 }
@@ -333,6 +352,7 @@ func (h Handle) Isolate(blend BlendMode) Handle {
 func (h Handle) setXF(fn func(*transformNodeState)) Handle {
 	if h.ok() {
 		fn(h.c.v.ensureTransform(h.id))
+		h.c.v.markNodeDirty(h.id, nodeDirtySubtreeEmit)
 	}
 	return h
 }
@@ -365,6 +385,7 @@ func (h Handle) ZOrder(z int32) Handle {
 			h.c.v.adjustNegZParent(h.c.v.headers[h.id].Parent, z < 0)
 		}
 		h.c.v.hitOrderDirty = true
+		h.c.v.markVisualFacetDirty(h.id)
 	}
 	return h
 }
@@ -373,6 +394,7 @@ func (h Handle) TextInput(opts TextInputOpts) Handle {
 	if h.ok() {
 		setSparse(&h.c.v.textInputs, h.id, opts)
 		h.c.v.headers[h.id].Flags |= nodeFlagTextInput
+		h.c.v.markSemanticEmitDirty(h.id)
 	}
 	return h
 }
@@ -385,6 +407,7 @@ func (h Handle) Access(a Access) Handle {
 		if a.TestID != "" {
 			setSparse(&v.testIDs, h.id, a.TestID)
 		}
+		v.markSemanticEmitDirty(h.id)
 	}
 	return h
 }
@@ -393,6 +416,7 @@ func (h Handle) AccessVirtual(p AccessProvider) Handle {
 	if h.ok() && p != nil {
 		setSparse(&h.c.v.accessProviders, h.id, p)
 		h.c.v.headers[h.id].Flags |= nodeFlagAccess
+		h.c.v.markSemanticEmitDirty(h.id)
 	}
 	return h
 }
@@ -406,6 +430,7 @@ func (h Handle) SetInvalid(inv bool) Handle {
 		r.invalid = inv
 		setSparse(&h.c.v.accessRels, h.id, r)
 		h.c.v.headers[h.id].Flags |= nodeFlagAccess
+		h.c.v.markSemanticEmitDirty(h.id)
 	}
 	return h
 }
@@ -422,6 +447,7 @@ func (h Handle) addAccessRel(kind int, refs []*Ref) Handle {
 		}
 		setSparse(&h.c.v.accessRels, h.id, r)
 		h.c.v.headers[h.id].Flags |= nodeFlagAccess
+		h.c.v.markSemanticEmitDirty(h.id)
 	}
 	return h
 }

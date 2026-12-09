@@ -494,11 +494,21 @@ func derivePathComparableKey[K comparable](pathHash uint64, key K) NodeKey {
 	return NodeKey(h)
 }
 
+type reusedVisCheck struct {
+	id       NodeID
+	vis      VisualFacet
+	clip     ClipMode
+	corner   CornerStyle
+	zorder   int32
+	visFlags uint32
+}
+
 type buildFrame struct {
 	parent               NodeID
 	oldStart             int
 	oldCursor            int
 	oldEnd               int
+	reusedCheckStart     int
 	newLast              NodeID
 	ordinal              uint32
 	pathHash             uint64
@@ -528,11 +538,12 @@ func (v *View) pushParent(c *Ctx, parent NodeID) {
 		ph = fnvMixU32(fnvOffset64, uint32(c.curScope))
 	}
 	c.buildFrames = append(c.buildFrames, buildFrame{
-		parent:    parent,
-		oldStart:  oldStart,
-		oldCursor: oldStart,
-		oldEnd:    len(c.oldSibScratch),
-		pathHash:  ph,
+		parent:           parent,
+		oldStart:         oldStart,
+		oldCursor:        oldStart,
+		oldEnd:           len(c.oldSibScratch),
+		reusedCheckStart: len(c.reusedChecks),
+		pathHash:         ph,
 	})
 	c.curParent = parent
 }
@@ -579,6 +590,16 @@ func (v *View) popParent(c *Ctx) {
 		v.hitOrderDirty = true
 		v.markNodeDirty(fr.parent, nodeDirtyLayout)
 	}
+	for i := fr.reusedCheckStart; i < len(c.reusedChecks); i++ {
+		rc := c.reusedChecks[i]
+		rn := &v.headers[rc.id]
+		rn.Flags &^= nodeFlagReusedBuild
+		curFlags := rn.Flags & (nodeFlagCollapsed | nodeFlagHidden | nodeFlagFloat | nodeFlagPortal | nodeFlagAnchor)
+		if v.visuals[rc.id] != rc.vis || rn.ClipMode != rc.clip || rn.CornerStyle != rc.corner || rn.ZOrder != rc.zorder || curFlags != rc.visFlags {
+			v.markNodeDirty(rc.id, nodeDirtySubtreeEmit)
+		}
+	}
+	c.reusedChecks = c.reusedChecks[:fr.reusedCheckStart]
 	if fr.oldKeyCache != nil {
 		clear(fr.oldKeyCache)
 		if len(c.keyCachePool) < 8 {
@@ -665,6 +686,17 @@ func (v *View) reconcileChild(parent NodeID, key NodeKey, kind nodeKind) (NodeID
 		n := &v.headers[id]
 		if kind != nodeScope {
 			prevFlags := n.Flags
+			if v.hasEmittedOnce {
+				c.reusedChecks = append(c.reusedChecks, reusedVisCheck{
+					id:       id,
+					vis:      v.visuals[id],
+					clip:     n.ClipMode,
+					corner:   n.CornerStyle,
+					zorder:   n.ZOrder,
+					visFlags: prevFlags & (nodeFlagCollapsed | nodeFlagHidden | nodeFlagFloat | nodeFlagPortal | nodeFlagAnchor),
+				})
+				n.Flags |= nodeFlagReusedBuild
+			}
 			n.Flags &^= nodeFlagCollapsed | nodeFlagHidden | nodeFlagDisabled | nodeFlagFloat |
 				nodeFlagExplicitPos | nodeFlagPortal | nodeFlagAnchor | nodeFlagInteractive |
 				nodeFlagAccess | nodeFlagTextInput | nodeFlagFocusTrap | nodeFlagHasBg

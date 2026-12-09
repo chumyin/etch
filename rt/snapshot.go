@@ -177,16 +177,19 @@ type Event struct {
 
 // FrameSnapshot is the immutable L2->L1 boundary payload published atomically via Surface.Publish.
 type FrameSnapshot struct {
-	SnapGen        uint64
-	Scene          scene.GPUScene
-	Hits           []hit.Region
-	ChannelBinds   []ChannelBind
-	AccessNodes    []input.AccessNode
-	AccessFocus    uint64
-	DriverOverlays []scene.DriverOverlayLayer
-	Viewports      []ViewportWindow
-	Resources      gpu.Resources
-	Opaque         bool
+	SnapGen           uint64
+	Scene             scene.GPUScene
+	Hits              []hit.Region
+	ChannelBinds      []ChannelBind
+	AccessNodes       []input.AccessNode
+	AccessFocus       uint64
+	DriverOverlays    []scene.DriverOverlayLayer
+	Viewports         []ViewportWindow
+	Resources         gpu.Resources
+	Opaque            bool
+	HasExplicitDamage bool
+	FullDamage        bool
+	DamageRects       []geom.RectF
 
 	// Optional dev metadata (empty/nil in release builds).
 	DevItemToNode []uint64
@@ -208,5 +211,8 @@ func (s *FrameSnapshot) Reset() {
 	s.Viewports = s.Viewports[:0]
 	s.Resources = gpu.Resources{}
 	s.Opaque = false
+	s.HasExplicitDamage = false
+	s.FullDamage = false
+	s.DamageRects = s.DamageRects[:0]
 	s.DevItemToNode = s.DevItemToNode[:0]
 }

@@ -25,6 +25,9 @@ func (v *View) markNodeDirty(id NodeID, bits uint8) {
 		return
 	}
 	v.headers[id].Dirty |= bits
+	if bits&(nodeDirtyBuild|nodeDirtyLayout|nodeDirtySubtreeEmit) != 0 {
+		v.headers[id].Dirty |= nodeDirtyEmitSelf
+	}
 	var prop uint8
 	if bits&nodeDirtyLayout != 0 {
 		if v.headers[id].isRelayoutBoundary() && bits&nodeDirtyBuild == 0 {
@@ -36,7 +39,7 @@ func (v *View) markNodeDirty(id NodeID, bits uint8) {
 			prop |= nodeDirtySubtreeLayout
 		}
 	}
-	if bits&(nodeDirtyBuild|nodeDirtySubtreeEmit) != 0 {
+	if bits&(nodeDirtyBuild|nodeDirtyLayout|nodeDirtySubtreeEmit|nodeDirtyEmitSelf) != 0 {
 		prop |= nodeDirtySubtreeEmit
 	}
 	if prop == 0 {
@@ -81,11 +84,16 @@ func (v *View) allocNode(scope ScopeID, key NodeKey, kind nodeKind) NodeID {
 	if gen == 0 {
 		gen = 1
 	}
+	var dirtyInit uint8
+	if v.hasEmittedOnce {
+		dirtyInit = nodeDirtyEmitSelf
+	}
 	v.headers[id] = NodeHeader{
 		Key:   key,
 		Scope: scope,
 		Gen:   gen,
 		Kind:  kind,
+		Dirty: dirtyInit,
 		Flags: nodeFlagAlive,
 	}
 	v.styles[id] = LayoutStyle{}
@@ -203,8 +211,7 @@ func (v *View) freeText(id NodeID) {
 		return
 	}
 	v.headers[id].TextIdx = 0
-	glyphs := v.textPool[idx].cachedGlyphs[:0]
-	v.textPool[idx] = textNodeState{cachedGlyphs: glyphs}
+	v.textPool[idx] = textNodeState{}
 	v.textFree = append(v.textFree, idx)
 }
 

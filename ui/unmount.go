@@ -22,6 +22,12 @@ func (v *View) freeSubtreeRec(id NodeID) {
 	}
 
 	h = &v.headers[id]
+	if v.hasEmittedOnce && h.Flags&nodeFlagEmitted != 0 && v.boxes[id].Rect[2] > 0 && v.boxes[id].Rect[3] > 0 {
+		vis := &v.visuals[id]
+		if vis.HasBg || vis.HasBorder || vis.HasShadow || vis.HasBrush || h.Kind == nodeText || v.draws[id] != nil || v.images[id] != nil || v.svgs[id] != nil || vis.BlurRadius > 0 || vis.BackdropBlur > 0 {
+			v.recordNodeScreenDamage(id, v.boxes[id].Rect[2], v.boxes[id].Rect[3])
+		}
+	}
 	if h.OwnedScope != 0 {
 		v.freeScope(h.OwnedScope)
 		h.OwnedScope = 0
@@ -89,6 +95,10 @@ func (v *View) freeScope(scID ScopeID) {
 		return
 	}
 	ss := &v.scopes[scID]
+	if v.hasEmittedOnce && ss.chunk != nil && ss.chunk.HasBounds {
+		v.recordEmitDamage(ss.chunk.Bounds)
+	}
+	ss.chunk = nil
 	for _, sub := range ss.unsubs {
 		if sub.unsub != nil {
 			sub.unsub(v, scID)
