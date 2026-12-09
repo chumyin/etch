@@ -768,41 +768,16 @@ func (v *View) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 		}
 	}
 
-	// 3. Optional Clip (explicit ClipMode or Scroll container viewport clip).
-	pushedClip := false
-	if hdr.ClipMode != ClipNone || st.HasScroll {
-		pushedClip = true
-		var clipFlags uint32
-		radii := vis.Radii
-		if hdr.ClipMode == ClipRect || (hdr.ClipMode == ClipNone && st.HasScroll) {
-			radii = [4]float32{}
-		} else {
-			if hdr.CornerStyle == CornerContinuous {
-				clipFlags |= uint32(scene.ClipFlagSquircle)
-			} else if hdr.CornerStyle == CornerBevel {
-				clipFlags |= uint32(scene.ClipFlagBevel)
-			}
-			if radii[0] == radii[1] && radii[1] == radii[2] && radii[2] == radii[3] {
-				clipFlags |= uint32(scene.ClipFlagUniform)
-			}
-		}
-		v.enc.PushClipRect([4]float32{box.AbsX, box.AbsY, box.Rect[2], box.Rect[3]}, radii, clipFlags)
-	}
-
-	// 4. Shadows, Fill, Brush, Border, Custom Draw, SVG/Image, Text.
+	// 3. Node own outer chrome (outer drop shadows, Fill, Brush, Border, Hover).
 	if vis.HasShadow {
 		maxRad := max(max(vis.Radii[0], vis.Radii[1]), max(vis.Radii[2], vis.Radii[3]))
 		for _, sh := range v.shadows[id] {
-			if !sh.active() {
+			if !sh.active() || sh.Inset {
 				continue
-			}
-			var flags scene.ItemFlags
-			if sh.Inset {
-				flags |= scene.FlagInsetShadow
 			}
 			pad := float32(math.Ceil(float64(max(sh.Spread, 0) + max(sh.Blur, 0)*2.5)))
 			sx, sy := float32(rect.X)+sh.OffsetX, float32(rect.Y)+sh.OffsetY
-			v.enc.EmitItem(scene.KindShadow, 0, 0, scene.PackXFFlags(v.enc.CurrentTransform(), flags),
+			v.enc.EmitItem(scene.KindShadow, 0, 0, scene.PackXFFlags(v.enc.CurrentTransform(), 0),
 				[4]float32{sx, sy, float32(rect.W), float32(rect.H)},
 				sh.Color.Premul(), [4]float32{sh.Blur, sh.Spread, maxRad, 0}, 0,
 				[4]float32{sx - pad, sy - pad, sx + float32(rect.W) + pad, sy + float32(rect.H) + pad},
@@ -862,6 +837,43 @@ func (v *View) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 			hoverCol = in.hover.Style.bg.Premul()
 		}
 		v.enc.BindTransientHover(bgItem, uint64(id), hdr.Gen, 0, vis.BgRGBA, hoverCol, rect, float32(in.hover.Spring.Stiffness), float32(in.hover.Spring.Damping))
+	}
+
+	// 4. Optional Clip (explicit ClipMode or Scroll container viewport clip), inset shadows, Custom Draw, SVG/Image, Text.
+	pushedClip := false
+	if hdr.ClipMode != ClipNone || st.HasScroll {
+		pushedClip = true
+		var clipFlags uint32
+		radii := vis.Radii
+		if hdr.ClipMode == ClipRect || (hdr.ClipMode == ClipNone && st.HasScroll) {
+			radii = [4]float32{}
+		} else {
+			if hdr.CornerStyle == CornerContinuous {
+				clipFlags |= uint32(scene.ClipFlagSquircle)
+			} else if hdr.CornerStyle == CornerBevel {
+				clipFlags |= uint32(scene.ClipFlagBevel)
+			}
+			if radii[0] == radii[1] && radii[1] == radii[2] && radii[2] == radii[3] {
+				clipFlags |= uint32(scene.ClipFlagUniform)
+			}
+		}
+		v.enc.PushClipRect([4]float32{box.AbsX, box.AbsY, box.Rect[2], box.Rect[3]}, radii, clipFlags)
+	}
+
+	if vis.HasShadow {
+		maxRad := max(max(vis.Radii[0], vis.Radii[1]), max(vis.Radii[2], vis.Radii[3]))
+		for _, sh := range v.shadows[id] {
+			if !sh.active() || !sh.Inset {
+				continue
+			}
+			pad := float32(math.Ceil(float64(max(sh.Spread, 0) + max(sh.Blur, 0)*2.5)))
+			sx, sy := float32(rect.X)+sh.OffsetX, float32(rect.Y)+sh.OffsetY
+			v.enc.EmitItem(scene.KindShadow, 0, 0, scene.PackXFFlags(v.enc.CurrentTransform(), scene.FlagInsetShadow),
+				[4]float32{sx, sy, float32(rect.W), float32(rect.H)},
+				sh.Color.Premul(), [4]float32{sh.Blur, sh.Spread, maxRad, 0}, 0,
+				[4]float32{sx - pad, sy - pad, sx + float32(rect.W) + pad, sy + float32(rect.H) + pad},
+				scene.BucketUnified)
+		}
 	}
 
 	if hdr.Kind == nodeText {

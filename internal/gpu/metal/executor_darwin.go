@@ -113,6 +113,17 @@ func (r *Renderer) Render(sc *scene.GPUScene, plan *gpu.RDGPlan, res gpu.Resourc
 	r.prepareAtlasBindings(slot, whiteTex, zeroTex)
 	partialDirty := dirtyCount > 0 && r.BufferAge() > 0 && !r.needFullFrame && tbdrAtts == 0 && len(sc.LayerOps) == 0
 	tinyNoDepth := partialDirty && useCPU && (len(r.drawList.OpaqueIndices) == 0 || len(r.drawList.DrawIndices) <= 64)
+	sceneFlags := uint32(0)
+	if sc.SceneFlags&scene.SceneFlagHasAxisRectClips != 0 {
+		sceneFlags = 1
+	} else if len(sc.Clips) > 0 {
+		for i := range sc.Clips {
+			if sc.Clips[i].Flags&uint32(scene.ClipFlagAxisRect) != 0 {
+				sceneFlags = 1
+				break
+			}
+		}
+	}
 	clearPSO, dLoad := psos.clear1, uint64(mtlLoadActionClear)
 	if tinyNoDepth {
 		clearPSO, dLoad = psos.clearNoDepth, 0
@@ -123,7 +134,7 @@ func (r *Renderer) Render(sc *scene.GPUScene, plan *gpu.RDGPlan, res gpu.Resourc
 		switch p.Kind {
 		case gpu.RDGPassScatterPatch, gpu.RDGPassGPUCull:
 			if p.Kind == gpu.RDGPassScatterPatch || (!useCPU && nItems > 0) {
-				r.encodeComputeCullOrPatch(cmd, slot, p.Kind == gpu.RDGPassScatterPatch, nItems, nSpans, dirtyCount, uint32(len(sc.Patches)), vpW, vpH, scale)
+				r.encodeComputeCullOrPatch(cmd, slot, p.Kind == gpu.RDGPassScatterPatch, nItems, nSpans, dirtyCount, uint32(len(sc.Patches)), vpW, vpH, scale, sceneFlags)
 				r.waitCompute = true
 			}
 		case gpu.RDGPassComputeROIBlur:
@@ -165,7 +176,7 @@ func (r *Renderer) Render(sc *scene.GPUScene, plan *gpu.RDGPlan, res gpu.Resourc
 			} else if tinyNoDepth {
 				ezPSO, uniPSO = 0, psos.unifiedNoDepth
 			}
-			r.binds.uni = frameUniformsGPU{ItemCount: nItems, SpanCount: nSpans, VPW: vpW, VPH: vpH, Scale: scale, DirtyRectCount: dirtyCount, TargetW: vpW, TargetH: vpH, BackdropCount: r.backdropCount}
+			r.binds.uni = frameUniformsGPU{ItemCount: nItems, SpanCount: nSpans, VPW: vpW, VPH: vpH, Scale: scale, DirtyRectCount: dirtyCount, TargetW: vpW, TargetH: vpH, BackdropCount: r.backdropCount, SceneFlags: sceneFlags}
 			r.encodeSpanRange(re, sc, useCPU, p, slot, uniPSO, ezPSO, partialDirty && useCPU && len(sc.DirtyRects) > 1, &stats, res)
 		}
 	}
@@ -608,13 +619,13 @@ func dispatchCompute(ce, pso id, gridX, tgX uint64, uni *frameUniformsGPU, uniId
 	msg3(ce, selSetComputeBytesLengthAtIndex, uintptr(unsafe.Pointer(uni)), unsafe.Sizeof(*uni), uniIdx)
 	dispatchThreadgroups(ce, mtlSize{gridX, 1, 1}, mtlSize{tgX, 1, 1})
 }
-func (r *Renderer) encodeComputeCullOrPatch(cmd id, slot *frameSlot, isPatch bool, nItems, nSpans, dirtyCount, nPatches uint32, vpW, vpH, scale float32) {
+func (r *Renderer) encodeComputeCullOrPatch(cmd id, slot *frameSlot, isPatch bool, nItems, nSpans, dirtyCount, nPatches uint32, vpW, vpH, scale float32, sceneFlags uint32) {
 	ce := msg0(cmd, selComputeCommandEncoder)
 	if r.waitCompute {
 		msg1(ce, selWaitForFence, uintptr(r.computeFence))
 	}
 	nChunks := uint32(len(r.chunksHost))
-	r.binds.uni = frameUniformsGPU{ItemCount: nItems, SpanCount: nSpans, VPW: vpW, VPH: vpH, Scale: scale, DirtyRectCount: dirtyCount, PatchCount: nPatches, ChunkCount: nChunks}
+	r.binds.uni = frameUniformsGPU{ItemCount: nItems, SpanCount: nSpans, VPW: vpW, VPH: vpH, Scale: scale, DirtyRectCount: dirtyCount, PatchCount: nPatches, ChunkCount: nChunks, SceneFlags: sceneFlags}
 	if !r.dev.hasResidencySet {
 		for _, b := range slot.allBufs() {
 			if b.buf != 0 {

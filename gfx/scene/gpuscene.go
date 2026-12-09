@@ -73,8 +73,9 @@ type PoolRange struct {
 // SceneFlags summarize static primitive kinds present in GPUScene so backends
 // can skip linear scans when no images or custom materials exist.
 const (
-	SceneFlagHasImages uint8 = 1 << 0
-	SceneFlagHasCustom uint8 = 1 << 1
+	SceneFlagHasImages        uint8 = 1 << 0
+	SceneFlagHasCustom        uint8 = 1 << 1
+	SceneFlagHasAxisRectClips uint8 = 1 << 2
 )
 
 // GPUScene holds the unified, pointer-free GPU pool state emitted per frame snapshot.

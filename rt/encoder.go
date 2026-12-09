@@ -19,8 +19,11 @@ type encoderSpanFrame struct {
 }
 
 type clipMetaEntry struct {
-	axisRect bool
-	rect     [4]float32 // screen-DIP x, y, w, h (when axisRect == true)
+	axisRect   bool
+	xfIdx      uint16
+	rect       [4]float32 // local-space rect at xfIdx (when axisRect == true)
+	parentIdx  int32
+	parentMeta int
 }
 
 // Encoder populates a reusable FrameSnapshot with GPUScene primitives, transforms,
@@ -266,7 +269,7 @@ func (e *Encoder) SetSegmentContext(xfIdx uint16, clipIdx int32, hasAxisClip boo
 	e.curClip = clipIdx
 	e.clipMeta = e.clipMeta[:0]
 	if hasAxisClip {
-		e.clipMeta = append(e.clipMeta, clipMetaEntry{axisRect: true, rect: axisClip})
+		e.clipMeta = append(e.clipMeta, clipMetaEntry{axisRect: true, xfIdx: xfIdx, rect: axisClip, parentIdx: scene.ClipNone, parentMeta: -1})
 	}
 }
 
@@ -278,13 +281,16 @@ func (e *Encoder) CurrentClipSnap() (has bool, node scene.ClipNode) {
 	return true, e.snap.Scene.Clips[e.curClip]
 }
 
-// AxisClipSnap reports whether the top of the clip stack is a collapsed axis-aligned rect clip.
+// AxisClipSnap reports whether the top of the clip stack is a collapsed axis-aligned rect clip at the active transform.
 func (e *Encoder) AxisClipSnap() (bool, [4]float32) {
 	if e == nil || len(e.clipMeta) == 0 || e.curClip < 0 {
 		return false, [4]float32{}
 	}
 	top := e.clipMeta[len(e.clipMeta)-1]
-	return top.axisRect, top.rect
+	if !top.axisRect || top.xfIdx != e.curTransform {
+		return false, [4]float32{}
+	}
+	return true, top.rect
 }
 
 // BeginStandaloneSegment prepares e to re-encode a single dirty segment with its captured parent XF/Clip.
@@ -303,9 +309,16 @@ func (e *Encoder) BeginStandaloneSegment(snap *FrameSnapshot, w, h, scale float3
 		}
 		snap.Scene.Clips[clipIdx] = parentClip
 		e.curClip = clipIdx
+		if parentClip.Flags&uint32(scene.ClipFlagAxisRect) != 0 {
+			snap.Scene.SceneFlags |= scene.SceneFlagHasAxisRectClips
+		}
 	}
 	if axisRect {
-		e.clipMeta = append(e.clipMeta, clipMetaEntry{axisRect: true, rect: axisClip})
+		parIdx := scene.ClipNone
+		if hasParentClip {
+			parIdx = parentClip.ParentIdx
+		}
+		e.clipMeta = append(e.clipMeta, clipMetaEntry{axisRect: true, xfIdx: xfIdx, rect: axisClip, parentIdx: parIdx, parentMeta: -1})
 	}
 }
 
@@ -421,32 +434,44 @@ func (e *Encoder) PushClipRect(rect, radii [4]float32, flags uint32) int32 {
 	if e.snap == nil {
 		return scene.ClipNone
 	}
+	sc := &e.snap.Scene
 	e.clipStack = append(e.clipStack, e.curClip)
 	parent := e.curClip
 	meta := clipMetaEntry{}
-	if e.curTransform == 0 && radii == [4]float32{} && flags == 0 && isPixelAlignedClip(rect, e.snap.Scene.Scale) {
-		var pMeta clipMetaEntry
-		if n := len(e.clipMeta); n > 0 {
-			pMeta = e.clipMeta[n-1]
-		}
-		if e.curClip == scene.ClipNone || pMeta.axisRect {
+	xfAligned := e.curTransform == 0 || (int(e.curTransform) < len(sc.Transforms) && sc.Transforms[e.curTransform].IsAxisAligned != 0 && sc.Transforms[e.curTransform].IsPersp == 0)
+	if xfAligned && radii == [4]float32{} && flags == 0 && isPixelAlignedClip(rect, sc.Scale) {
+		pMetaIdx := len(e.clipMeta) - 1
+		if e.curTransform == 0 {
+			if e.curClip == scene.ClipNone || (pMetaIdx >= 0 && e.clipMeta[pMetaIdx].axisRect && e.clipMeta[pMetaIdx].xfIdx == 0) {
+				r := rect
+				if e.curClip != scene.ClipNone {
+					pr := e.clipMeta[pMetaIdx].rect
+					x0, y0 := max(r[0], pr[0]), max(r[1], pr[1])
+					x1, y1 := min(r[0]+r[2], pr[0]+pr[2]), min(r[1]+r[3], pr[1]+pr[3])
+					r = [4]float32{x0, y0, max(x1-x0, 0), max(y1-y0, 0)}
+				}
+				rect, parent, flags = r, scene.ClipNone, uint32(scene.ClipFlagAxisRect)
+				sc.SceneFlags |= scene.SceneFlagHasAxisRectClips
+				meta = clipMetaEntry{axisRect: true, xfIdx: 0, rect: r, parentIdx: scene.ClipNone, parentMeta: -1}
+			}
+		} else {
 			r := rect
-			if e.curClip != scene.ClipNone && pMeta.axisRect {
-				x0 := max(r[0], pMeta.rect[0])
-				y0 := max(r[1], pMeta.rect[1])
-				x1 := min(r[0]+r[2], pMeta.rect[0]+pMeta.rect[2])
-				y1 := min(r[1]+r[3], pMeta.rect[1]+pMeta.rect[3])
+			parMeta := pMetaIdx
+			if pMetaIdx >= 0 && e.clipMeta[pMetaIdx].axisRect && e.clipMeta[pMetaIdx].xfIdx == e.curTransform {
+				pr := e.clipMeta[pMetaIdx].rect
+				x0, y0 := max(r[0], pr[0]), max(r[1], pr[1])
+				x1, y1 := min(r[0]+r[2], pr[0]+pr[2]), min(r[1]+r[3], pr[1]+pr[3])
 				r = [4]float32{x0, y0, max(x1-x0, 0), max(y1-y0, 0)}
+				parent = e.clipMeta[pMetaIdx].parentIdx
+				parMeta = e.clipMeta[pMetaIdx].parentMeta
 			}
 			rect = r
-			parent = scene.ClipNone
-			flags = uint32(scene.ClipFlagAxisRect)
-			meta = clipMetaEntry{axisRect: true, rect: r}
+			meta = clipMetaEntry{axisRect: true, xfIdx: e.curTransform, rect: r, parentIdx: parent, parentMeta: parMeta}
 		}
 	}
 	e.clipMeta = append(e.clipMeta, meta)
-	idx := int32(len(e.snap.Scene.Clips))
-	e.snap.Scene.Clips = append(e.snap.Scene.Clips, scene.ClipNode{Rect: rect, Radii: radii, ParentIdx: parent, XFIdx: uint32(e.curTransform), Flags: flags})
+	idx := int32(len(sc.Clips))
+	sc.Clips = append(sc.Clips, scene.ClipNode{Rect: rect, Radii: radii, ParentIdx: parent, XFIdx: uint32(e.curTransform), Flags: flags})
 	e.curClip = idx
 	return idx
 }
@@ -547,17 +572,21 @@ func (e *Encoder) PopLayer() {
 }
 
 func (e *Encoder) resolveClipForLocalBounds(localBounds [4]float32) (clipIdx int32, culled bool) {
-	if n := len(e.clipMeta); n > 0 && e.curClip >= 0 && e.curTransform == 0 && e.clipMeta[n-1].axisRect {
-		cr := e.clipMeta[n-1].rect
+	curClip, mi := e.curClip, len(e.clipMeta)-1
+	for curClip >= 0 && mi >= 0 && e.clipMeta[mi].axisRect && e.clipMeta[mi].xfIdx == e.curTransform {
+		cr := e.clipMeta[mi].rect
 		cx0, cy0, cx1, cy1 := cr[0], cr[1], cr[0]+cr[2], cr[1]+cr[3]
 		if localBounds[2] <= cx0 || localBounds[0] >= cx1 || localBounds[3] <= cy0 || localBounds[1] >= cy1 {
 			return scene.ClipNone, true
 		}
 		if localBounds[0] >= cx0 && localBounds[1] >= cy0 && localBounds[2] <= cx1 && localBounds[3] <= cy1 {
-			return scene.ClipNone, false
+			curClip = e.clipMeta[mi].parentIdx
+			mi = e.clipMeta[mi].parentMeta
+			continue
 		}
+		break
 	}
-	return e.curClip, false
+	return curClip, false
 }
 
 // EmitItem appends a GPU primitive item and its matching CullBounds in lockstep.
@@ -617,7 +646,7 @@ func (e *Encoder) FillRect(r geom.RectF, radii [4]float32, color [4]float32, par
 func (e *Encoder) FillRectBorder(r geom.RectF, radii [4]float32, color [4]float32, borderW float32, borderCol [4]float32, paramID scene.ParamID, kind scene.ItemKind, psoBucket uint32) ItemHandle {
 	extra0, flags := packRadii4(radii)
 	if borderW == 0 && extra0 == 0 && kind == scene.KindRect && paramID == 0 && e.snap != nil {
-		if n := len(e.clipMeta); n > 0 && e.curClip >= 0 && e.curTransform == 0 && e.clipMeta[n-1].axisRect {
+		if n := len(e.clipMeta); n > 0 && e.curClip >= 0 && e.clipMeta[n-1].axisRect && e.clipMeta[n-1].xfIdx == e.curTransform {
 			cr := e.clipMeta[n-1].rect
 			x0, y0 := max(r.X, float64(cr[0])), max(r.Y, float64(cr[1]))
 			x1, y1 := min(r.X+r.W, float64(cr[0]+cr[2])), min(r.Y+r.H, float64(cr[1]+cr[3]))
@@ -650,16 +679,15 @@ func (e *Encoder) EmitGlyphRun(glyphs []scene.GlyphPosInput, originX, originY fl
 	if chunks == 0 {
 		return ItemHandle{}, 0
 	}
-	if n := len(e.clipMeta); n > 0 && e.curClip >= 0 && e.curTransform == 0 && e.clipMeta[n-1].axisRect {
-		cr := e.clipMeta[n-1].rect
-		cx0, cy0, cx1, cy1 := cr[0], cr[1], cr[0]+cr[2], cr[1]+cr[3]
+	if len(e.clipMeta) > 0 && e.curClip >= 0 {
 		for i := first; i < first+chunks; i++ {
 			bd := &sc.Bounds[i]
-			if bd.LX1 <= cx0 || bd.LX0 >= cx1 || bd.LY1 <= cy0 || bd.LY0 >= cy1 {
+			clipIdx, culled := e.resolveClipForLocalBounds([4]float32{bd.LX0, bd.LY0, bd.LX1, bd.LY1})
+			if culled {
 				bd.LX1 = bd.LX0
 				sc.Items[i].ClipIdx = scene.ClipNone
-			} else if bd.LX0 >= cx0 && bd.LY0 >= cy0 && bd.LX1 <= cx1 && bd.LY1 <= cy1 {
-				sc.Items[i].ClipIdx = scene.ClipNone
+			} else {
+				sc.Items[i].ClipIdx = clipIdx
 			}
 		}
 	}

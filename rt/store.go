@@ -817,6 +817,12 @@ func (st *SceneStore) materialize(gen uint64, work *scene.GPUScene, snap *FrameS
 	if len(st.sharedClips) > 0 {
 		work.Clips = append(work.Clips, st.sharedClips...)
 	}
+	for i := range work.Clips {
+		if work.Clips[i].Flags&uint32(scene.ClipFlagAxisRect) != 0 {
+			work.SceneFlags |= scene.SceneFlagHasAxisRectClips
+			break
+		}
+	}
 	work.Spans = append(work.Spans, scene.SpanDesc{LayerOpIdx: -1, DepthBiasPassA: true, Bounds: geom.RectF{W: float64(st.layoutW), H: float64(st.layoutH)}})
 
 	if st.hasCurveTable && len(st.curveShapes) > 1 {

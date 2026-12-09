@@ -26,7 +26,7 @@ type (
 		VPW, VPH, Scale                                      float32
 		DirtyRectCount, PatchCount, ChunkCount               uint32
 		OriginX, OriginY, TargetW, TargetH, DstOffX, DstOffY float32
-		BackdropCount, Pad1                                  uint32
+		BackdropCount, SceneFlags                            uint32
 	}
 	spanDescGPU  struct{ FirstItem, ItemCount, ChunkStart, ChunkCount uint32 }
 	spanChunkGPU struct{ FirstItem, ItemCount, SpanIdx, Pad uint32 }
