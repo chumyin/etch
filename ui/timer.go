@@ -21,9 +21,8 @@ type scheduledTimerSlot struct {
 	disposed bool
 }
 
-func (s *scheduledTimerSlot) Dispose() {
+func (s *scheduledTimerSlot) disarm() {
 	s.mu.Lock()
-	s.disposed = true
 	s.gen++
 	v := s.view
 	if s.timer != nil {
@@ -34,6 +33,10 @@ func (s *scheduledTimerSlot) Dispose() {
 		close(s.stopCh)
 		s.stopCh = nil
 	}
+	s.delay = 0
+	s.interval = 0
+	s.deadline = 0
+	s.fired = false
 	s.fn = nil
 	s.mu.Unlock()
 	if v != nil {
@@ -41,8 +44,16 @@ func (s *scheduledTimerSlot) Dispose() {
 	}
 }
 
+func (s *scheduledTimerSlot) Dispose() {
+	s.mu.Lock()
+	s.disposed = true
+	s.mu.Unlock()
+	s.disarm()
+}
+
 func (s *scheduledTimerSlot) sync(active bool, v *View, delay, repeat time.Duration, oneShot bool, fn func()) {
 	if !active || fn == nil || v == nil || v.detached.Load() {
+		s.disarm()
 		return
 	}
 	v.registerTimer(s)
@@ -180,25 +191,29 @@ func (v *View) advanceTimers(now time.Duration) {
 
 // Every invokes onTick repeatedly via View.Post while active is true.
 func Every(c *Ctx, active bool, interval time.Duration, onTick func()) {
-	if c == nil || !active || interval <= 0 || onTick == nil {
+	if c == nil {
 		return
 	}
-	Scope(c, func(c *Ctx) {
-		slot := Use(c, func() *scheduledTimerSlot { return &scheduledTimerSlot{} })
-		slot.sync(true, c.v, interval, interval, false, onTick)
-	})
+	slot := Use(c, func() *scheduledTimerSlot { return &scheduledTimerSlot{} })
+	if !active || interval <= 0 || onTick == nil {
+		slot.disarm()
+		return
+	}
+	slot.sync(true, c.v, interval, interval, false, onTick)
 }
 
 // After invokes onDone once after delay via View.Post while active is true.
 func After(c *Ctx, active bool, delay time.Duration, onDone func()) {
-	if c == nil || !active || onDone == nil {
+	if c == nil {
+		return
+	}
+	slot := Use(c, func() *scheduledTimerSlot { return &scheduledTimerSlot{} })
+	if !active || onDone == nil {
+		slot.disarm()
 		return
 	}
 	if delay < 0 {
 		delay = 0
 	}
-	Scope(c, func(c *Ctx) {
-		slot := Use(c, func() *scheduledTimerSlot { return &scheduledTimerSlot{} })
-		slot.sync(true, c.v, delay, 0, true, onDone)
-	})
+	slot.sync(true, c.v, delay, 0, true, onDone)
 }

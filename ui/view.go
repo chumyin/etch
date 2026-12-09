@@ -356,15 +356,23 @@ func (c *Ctx) PopupMenu(m *menu.Menu, x, y float64) bool {
 	return m.PopupOnSurface(c.v.surf, x, y, c.v.Post)
 }
 
-// Now returns the monotonic frame timestamp for c's View.
-func (c *Ctx) Now() time.Duration {
-	if c == nil || c.v == nil {
+// Now returns the monotonic frame timestamp for v.
+func (v *View) Now() time.Duration {
+	if v == nil {
 		return 0
 	}
-	if ns := c.v.frameNow.Load(); ns > 0 {
+	if ns := v.frameNow.Load(); ns > 0 {
 		return time.Duration(ns)
 	}
-	return time.Since(c.v.baseTime)
+	return time.Since(v.baseTime)
+}
+
+// Now returns the monotonic frame timestamp for c's View.
+func (c *Ctx) Now() time.Duration {
+	if c == nil {
+		return 0
+	}
+	return c.v.Now()
 }
 
 // RebuildFrame drains pending Posts/scopes, rebuilds dirty scopes, solves layout,
@@ -748,7 +756,7 @@ func (v *View) onEnvChanged(env input.Env, mask input.EnvMask) {
 	if v == nil || v.detached.Load() {
 		return
 	}
-	if v.builtOnce.Load() && mask&(input.EnvDark|input.EnvPreferences|input.EnvUIFont|input.EnvRightToLeft|input.EnvAccessibility|input.EnvScale) != 0 {
+	if v.builtOnce.Load() && mask&(input.EnvDark|input.EnvPreferences|input.EnvUIFont|input.EnvRightToLeft|input.EnvAccessibility|input.EnvScale|input.EnvActive|input.EnvOccluded) != 0 {
 		v.enqueueDirtyScope(1)
 	}
 }

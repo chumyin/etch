@@ -114,7 +114,7 @@ func NewTestView(root func(*ui.Ctx), opts TestViewOptions) (*TestView, error) {
 	harness := &Harness{
 		Surface:    surf,
 		Renderer:   r,
-		resources:  opts.Resources,
+		resources:  surf.Resources(),
 		width:      float32(w),
 		height:     float32(h),
 		scale:      scale,
@@ -156,6 +156,7 @@ func (h *Harness) StepFrame(dt time.Duration) bool {
 	if dt < 0 {
 		dt = 0
 	}
+	h.pending.Store(false)
 	h.now += dt
 	rendered, _ := h.View.StepFrame(dt, h.now)
 	ann, alt := h.Surface.TakeNotices()
@@ -174,7 +175,6 @@ func (h *Harness) StepFrame(dt time.Duration) bool {
 	} else {
 		h.accessTree = nil
 	}
-	h.pending.Store(false)
 	if rendered || !h.renderedAny {
 		h.renderScene()
 		return true
@@ -257,12 +257,16 @@ func (h *Harness) syncCursorAfterEvent(ev input.SurfaceEvent) {
 	}
 }
 
-// Readback reads back the offscreen framebuffer as tightly packed premultiplied RGBA8 pixels.
+// Readback reads back the offscreen framebuffer as a fresh slice of tightly packed premultiplied RGBA8 pixels.
 func (h *Harness) Readback() (w, height int, rgba []byte) {
 	if h == nil {
 		return 0, 0, nil
 	}
-	return gpu.ReadbackPixels(h.Renderer, h.pxW, h.pxH, &h.readbackBuf)
+	w, height, px := gpu.ReadbackPixels(h.Renderer, h.pxW, h.pxH, &h.readbackBuf)
+	if len(px) == 0 {
+		return w, height, nil
+	}
+	return w, height, append([]byte(nil), px...)
 }
 
 // SetAccessibility enables or disables accessibility emission on the surface.

@@ -2,6 +2,7 @@ package ui
 
 import (
 	"math"
+	"time"
 
 	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/gfx/gpu"
@@ -27,6 +28,7 @@ type Canvas struct {
 	v     *View
 	enc   *rt.Encoder
 	snap  *rt.FrameSnapshot
+	now   time.Duration
 	curXF scene.Transform2D
 	curOp float32
 	xfStk []canvasXFFrame
@@ -41,6 +43,7 @@ func (v *View) prepareCanvas(snap *rt.FrameSnapshot) *Canvas {
 	c.v = v
 	c.enc = v.enc
 	c.snap = snap
+	c.now = v.Now()
 	c.curOp = 1
 	c.xfStk = c.xfStk[:0]
 	c.opStk = c.opStk[:0]
@@ -50,6 +53,20 @@ func (v *View) prepareCanvas(snap *rt.FrameSnapshot) *Canvas {
 		c.curXF = scene.Transform2D{h[0][0], h[1][0], h[0][1], h[1][1], h[0][3], h[1][3]}
 	}
 	return c
+}
+
+// Now returns the current view frame clock duration.
+func (c *Canvas) Now() time.Duration {
+	if c == nil {
+		return 0
+	}
+	if c.now != 0 {
+		return c.now
+	}
+	if c.v != nil {
+		return c.v.Now()
+	}
+	return 0
 }
 
 // Encoder returns the underlying L1 encoder for low-level item or parameter emission.

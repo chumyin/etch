@@ -227,7 +227,10 @@ func (tv *TestView) FindAllByText(substr string) []Node {
 	}
 	return tv.filterNodes(
 		func(d ui.DevNodeInfo, ax *input.AccessNode) bool {
-			return strings.Contains(d.Text, substr) || (ax != nil && (strings.Contains(ax.Label, substr) || strings.Contains(ax.Value, substr)))
+			return strings.Contains(d.Text, substr) ||
+				strings.Contains(d.Label, substr) ||
+				strings.Contains(d.Value, substr) ||
+				(ax != nil && (strings.Contains(ax.Label, substr) || strings.Contains(ax.Value, substr)))
 		},
 		func(ax input.AccessNode) bool {
 			return strings.Contains(ax.Label, substr) || strings.Contains(ax.Value, substr)
