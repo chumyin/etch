@@ -158,6 +158,7 @@ type Surface struct {
 	wakeDrawableFn func()
 	postWakeFn     func()
 	postFrameNowFn func()
+	defFn          func(text string, x, y float64, family string, size float64, weight int, italic bool) bool
 	wakePosted     atomic.Bool
 	frameNowPosted atomic.Bool
 	lastMotionHint bool
@@ -367,6 +368,55 @@ func (s *Surface) ShowDriverPopupMenu(m *driver.Menu, x, y float64, chosen func(
 	c.PopupMenu(m, x, y, chosen)
 	return true
 }
+
+// CanShowDefinition reports whether the surface or its test hook can present
+// native dictionary Look Up definitions.
+func (s *Surface) CanShowDefinition() bool {
+	if s == nil {
+		return false
+	}
+	if s.defFn != nil {
+		return true
+	}
+	c := s.connPtr.Load()
+	if c == nil || c.Surface == nil {
+		return false
+	}
+	_, ok := c.Surface.(driver.DefinitionSurface)
+	return ok
+}
+
+// ShowDefinition presents a native dictionary Look Up definition for word at
+// surface DIP coordinates (x, y) styled with the given font metadata.
+func (s *Surface) ShowDefinition(word string, x, y float64, family string, size float64, weight int, italic bool) bool {
+	if s == nil || word == "" {
+		return false
+	}
+	if s.defFn != nil {
+		return s.defFn(word, x, y, family, size, weight, italic)
+	}
+	c := s.connPtr.Load()
+	if c == nil || c.Surface == nil {
+		return false
+	}
+	ds, ok := c.Surface.(driver.DefinitionSurface)
+	if !ok {
+		return false
+	}
+	font := driver.DefinitionFont{
+		Family: family,
+		Size:   size,
+		Weight: weight,
+		Italic: italic,
+	}
+	if c.Post != nil {
+		c.Post(func() {
+			_ = ds.ShowDefinition(word, x, y, font)
+		})
+		return true
+	}
+	return ds.ShowDefinition(word, x, y, font)
+}
 func (s *Surface) TextInputState() input.TextInputState { return s.textInput }
 func (s *Surface) Cursor() input.Cursor                 { return s.cursor }
 
@@ -454,8 +504,15 @@ func (s *Surface) Post(fn func()) {
 	}
 	fn()
 }
-func (s *Surface) RequestWake()            { s.wake() }
-func (s *Surface) SetWakeFunc(fn func())   { s.wakeFn = fn }
+func (s *Surface) RequestWake()          { s.wake() }
+func (s *Surface) SetWakeFunc(fn func()) { s.wakeFn = fn }
+
+// SetDefinitionFunc installs a test/offscreen hook for ShowDefinition.
+func (s *Surface) SetDefinitionFunc(fn func(text string, x, y float64, family string, size float64, weight int, italic bool) bool) {
+	if s != nil {
+		s.defFn = fn
+	}
+}
 func (s *Surface) SetReducedMotion(r bool) { s.reducedMotion = r }
 func (s *Surface) SetRenderer(r gpu.Renderer) {
 	s.renderer = r

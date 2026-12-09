@@ -356,6 +356,21 @@ func (c *Ctx) PopupMenu(m *menu.Menu, x, y float64) bool {
 	return m.PopupOnSurface(c.v.surf, x, y, c.v.Post)
 }
 
+// CanShowDefinition reports whether the underlying surface can present a
+// native dictionary Look Up popover.
+func (c *Ctx) CanShowDefinition() bool {
+	return c != nil && c.v != nil && c.v.surf != nil && c.v.surf.CanShowDefinition()
+}
+
+// ShowDefinition presents the OS Look Up definition popover for word at
+// surface DIP coordinates (x, y) styled with style.
+func (c *Ctx) ShowDefinition(word string, x, y float64, style text.Style) bool {
+	if c == nil || c.v == nil || c.v.surf == nil {
+		return false
+	}
+	return c.v.surf.ShowDefinition(word, x, y, style.Family, float64(style.Size), style.Weight, style.Italic)
+}
+
 // Now returns the monotonic frame timestamp for v.
 func (v *View) Now() time.Duration {
 	if v == nil {

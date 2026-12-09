@@ -127,6 +127,15 @@ func NewTestView(root func(*ui.Ctx), opts TestViewOptions) (*TestView, error) {
 	surf.SetWakeFunc(func() {
 		harness.pending.Store(true)
 	})
+	surf.SetDefinitionFunc(func(word string, x, y float64, family string, size float64, weight int, italic bool) bool {
+		harness.defs = append(harness.defs, DefinitionRecord{
+			Text: word,
+			X:    x,
+			Y:    y,
+			Font: DefinitionFont{Family: family, Size: size, Weight: weight, Italic: italic},
+		})
+		return true
+	})
 
 	v := ui.NewView(surf, root, ui.ViewOptions{
 		ReducedMotion:    opts.ReducedMotion,

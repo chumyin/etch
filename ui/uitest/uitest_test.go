@@ -237,3 +237,49 @@ func TestUITestHardenedSnapshotQueriesActionsAndDiffDir(t *testing.T) {
 	_ = png.Encode(f, imgA)
 	_ = f.Close()
 }
+
+func TestUITestShowDefinition(t *testing.T) {
+	trigger := ui.NewState(false)
+	canDef := false
+	shown := false
+
+	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+		canDef = c.CanShowDefinition()
+		if trigger.Get(c) && !shown {
+			shown = true
+			ok := c.ShowDefinition("serendipity", 42.5, 84.25, text.Style{
+				Family: "Georgia",
+				Size:   16,
+				Weight: 600,
+				Italic: true,
+			})
+			if !ok {
+				t.Errorf("ShowDefinition returned false")
+			}
+		}
+		ui.Box(c).Size(ui.Px(100), ui.Px(100))
+	}, uitest.TestViewOptions{Width: 200, Height: 200, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tv.Close()
+
+	tv.StepFrame(0)
+	if !canDef {
+		t.Fatal("CanShowDefinition() = false in uitest, want true")
+	}
+	trigger.Set(true)
+	tv.StepFrame(16 * time.Millisecond)
+
+	defs := tv.Definitions()
+	if len(defs) != 1 {
+		t.Fatalf("len(Definitions()) = %d, want 1", len(defs))
+	}
+	got := defs[0]
+	if got.Text != "serendipity" || got.X != 42.5 || got.Y != 84.25 {
+		t.Fatalf("definition = %+v, want text=serendipity at (42.5, 84.25)", got)
+	}
+	if got.Font.Family != "Georgia" || got.Font.Size != 16 || got.Font.Weight != 600 || !got.Font.Italic {
+		t.Fatalf("definition font = %+v, want Georgia 16pt weight 600 italic", got.Font)
+	}
+}
