@@ -13,6 +13,7 @@ import (
 	"github.com/ekesti/etch"
 	"github.com/ekesti/etch/internal/os/driver"
 	"github.com/ekesti/etch/internal/os/host"
+	"github.com/ekesti/etch/rt"
 )
 
 // MenuItemType is the kind of a menu item.
@@ -442,6 +443,60 @@ func (m *Menu) popup(win *etch.Window, pos *driver.Point, rtl bool) {
 		host.Backend().PopupMenu(snap, host.WindowNative(win), pos)
 	})
 	runtime.KeepAlive(m)
+}
+
+func (m *Menu) collectItemsByUIDLocked(out map[int]*MenuItem) {
+	for _, it := range m.items {
+		if it.Type == MenuItemSeparator {
+			continue
+		}
+		if it.uid != 0 {
+			out[it.uid] = it
+		}
+		if it.sub != nil {
+			it.sub.collectItemsByUIDLocked(out)
+		}
+	}
+}
+
+// PopupOnSurface presents m as a native context menu on an L1 rt.Surface at
+// surface DIP coordinates (x, y). When dispatch is given, chosen click handlers
+// are scheduled through dispatch(fn).
+func (m *Menu) PopupOnSurface(s *rt.Surface, x, y float64, dispatch ...func(func())) bool {
+	if m == nil || s == nil {
+		return false
+	}
+	menuMu.Lock()
+	byUID := make(map[int]*MenuItem, len(m.items))
+	snap := m.snapshotLocked()
+	m.collectItemsByUIDLocked(byUID)
+	menuMu.Unlock()
+	var fnWrap func(func())
+	if len(dispatch) > 0 {
+		fnWrap = dispatch[0]
+	}
+	return s.ShowDriverPopupMenu(snap, x, y, func(origID int) {
+		it := byUID[origID]
+		if it == nil {
+			return
+		}
+		switch it.Type {
+		case MenuItemCheckbox:
+			it.SetChecked(!it.IsChecked())
+		case MenuItemRadio:
+			it.SetChecked(true)
+		}
+		performRole(it.Role, nil)
+		if it.Click == nil {
+			return
+		}
+		run := func() { it.Click(it, nil) }
+		if fnWrap != nil {
+			fnWrap(run)
+		} else {
+			run()
+		}
+	})
 }
 
 // SetEnabled enables or disables the item.

@@ -120,6 +120,7 @@ type SegmentMark struct {
 	BrushStart       uint32
 	StopStart        uint32
 	ItemStart        uint32
+	CustomBindStart  uint16
 	CurveShapeStart  uint32
 	CurveBandStart   uint32
 	CurveIndexStart  uint32
@@ -153,6 +154,7 @@ func (e *Encoder) MarkSegment() SegmentMark {
 		BrushStart:      uint32(len(sc.Brushes)),
 		StopStart:       uint32(len(sc.GradStops)),
 		ItemStart:       uint32(len(sc.Items)),
+		CustomBindStart: uint16(len(sc.CustomBindings)),
 		CurveShapeStart: uint32(len(sc.CurveShapes)),
 		CurveBandStart:  uint32(len(sc.CurveBands)),
 		CurveIndexStart: uint32(len(sc.CurveIndices)),
@@ -188,7 +190,12 @@ func (e *Encoder) FinishSegment(m SegmentMark, id SegmentID, originX, originY fl
 	if cShapeStart == 0 && len(sc.CurveShapes) > 0 {
 		cShapeStart = 1
 	}
+	cBindStart := m.CustomBindStart
+	if cBindStart == 0 && len(sc.CustomBindings) > 0 {
+		cBindStart = 1
+	}
 	dst.CurveShapeStart = cShapeStart
+	dst.CustomBindStart = cBindStart
 	dst.CurveBandStart = m.CurveBandStart
 	dst.CurveIndexStart = m.CurveIndexStart
 	dst.CurveSegStart = m.CurveSegStart
@@ -202,6 +209,9 @@ func (e *Encoder) FinishSegment(m SegmentMark, id SegmentID, originX, originY fl
 	dst.Params = append(dst.Params, sc.Params[m.ParamStart:]...)
 	dst.Brushes = append(dst.Brushes, sc.Brushes[m.BrushStart:]...)
 	dst.GradStops = append(dst.GradStops, sc.GradStops[m.StopStart:]...)
+	if int(cBindStart) < len(sc.CustomBindings) {
+		dst.CustomBindings = append(dst.CustomBindings, sc.CustomBindings[cBindStart:]...)
+	}
 	dst.CurveShapes = append(dst.CurveShapes, sc.CurveShapes[cShapeStart:]...)
 	dst.CurveBands = append(dst.CurveBands, sc.CurveBands[m.CurveBandStart:]...)
 	dst.CurveIndices = append(dst.CurveIndices, sc.CurveIndices[m.CurveIndexStart:]...)
@@ -223,6 +233,8 @@ func (e *Encoder) FinishSegment(m SegmentMark, id SegmentID, originX, originY fl
 		k, _, _ := scene.UnpackItemKind(dst.Items[i].Kind)
 		if k == scene.KindImage {
 			dst.HasImages = true
+		} else if k == scene.KindCustom {
+			dst.HasCustom = true
 		}
 		if k == scene.KindBezier || k == scene.KindCurve {
 			canShift = false
@@ -393,6 +405,20 @@ func (e *Encoder) AllocParam(entry scene.ParamEntry) scene.ParamID {
 	}
 	id := scene.ParamID(len(sc.Params))
 	sc.Params = append(sc.Params, entry)
+	return id
+}
+
+// AllocCustomBinding appends a CustomTexBinding slot in the snapshot and returns its 1-based index.
+func (e *Encoder) AllocCustomBinding(bind scene.CustomTexBinding) uint16 {
+	if e == nil || e.snap == nil {
+		return 0
+	}
+	sc := &e.snap.Scene
+	if len(sc.CustomBindings) == 0 {
+		sc.CustomBindings = append(sc.CustomBindings, scene.CustomTexBinding{})
+	}
+	id := uint16(len(sc.CustomBindings))
+	sc.CustomBindings = append(sc.CustomBindings, bind)
 	return id
 }
 

@@ -115,9 +115,6 @@ func (v *View) clearSparseNodeState(id NodeID, mask uint32) {
 	if mask&sparseSVG != 0 {
 		delSparse(v.svgs, id)
 	}
-	if mask&sparseShader != 0 {
-		delSparse(v.shaders, id)
-	}
 	if mask&sparseScroll != 0 {
 		delSparse(v.scrolls, id)
 	}

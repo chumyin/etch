@@ -11,6 +11,7 @@ import (
 	"github.com/ekesti/etch/gfx/gpu"
 	"github.com/ekesti/etch/gfx/scene"
 	"github.com/ekesti/etch/internal/os/content"
+	"github.com/ekesti/etch/internal/os/driver"
 	"github.com/ekesti/etch/rt/hit"
 	"github.com/ekesti/etch/rt/motion"
 	"github.com/ekesti/etch/rt/pacing"
@@ -200,6 +201,11 @@ func NewSurface(r gpu.Renderer, w, h, scale float32) *Surface {
 		bank: NewChannelBank(), hitIdx: hit.NewIndex(), router: hit.NewRouter(),
 		pacer: pacing.NewPacer(pacing.Config{}), residency: pacing.NewResidency(pacing.ResidencyConfig{}),
 		access: NewAccessSync(), renderer: r, dirtyRects: make([]geom.RectF, 0, 16),
+		res: gpu.Resources{
+			Images:    gpu.NewImageCache(0),
+			Textures:  gpu.NewTextureRegistry(),
+			Materials: gpu.NewMaterialRegistry(),
+		},
 		width: w, height: h, scale: scale,
 	}
 	s.cmds.init()
@@ -316,7 +322,42 @@ func (s *Surface) ResolvedResources() gpu.Resources {
 	return res
 }
 
-func (s *Surface) SetResources(r gpu.Resources)         { s.res = r }
+// Resources returns the L0 GPU resource registries associated with this Surface.
+func (s *Surface) Resources() gpu.Resources {
+	if s == nil {
+		return gpu.Resources{}
+	}
+	return s.res
+}
+
+func (s *Surface) SetResources(r gpu.Resources) {
+	if s == nil {
+		return
+	}
+	if r.Images == nil {
+		r.Images = s.res.Images
+	}
+	if r.Textures == nil {
+		r.Textures = s.res.Textures
+	}
+	if r.Materials == nil {
+		r.Materials = s.res.Materials
+	}
+	s.res = r
+}
+
+// ShowDriverPopupMenu presents a driver popup menu at surface DIP coordinates (x, y).
+func (s *Surface) ShowDriverPopupMenu(m *driver.Menu, x, y float64, chosen func(id int)) bool {
+	if s == nil || m == nil {
+		return false
+	}
+	c := s.connPtr.Load()
+	if c == nil || c.PopupMenu == nil {
+		return false
+	}
+	c.PopupMenu(m, x, y, chosen)
+	return true
+}
 func (s *Surface) TextInputState() input.TextInputState { return s.textInput }
 func (s *Surface) Cursor() input.Cursor                 { return s.cursor }
 

@@ -88,6 +88,9 @@ func (v *View) recordNodeScreenDamage(id NodeID, w, h float32) {
 
 func (v *View) resolvedTextResources() gpu.Resources {
 	var res gpu.Resources
+	if v.surf != nil {
+		res = v.surf.Resources()
+	}
 	if v.textSys != nil {
 		res.MaskAtlas = v.textSys.MaskAtlas
 		res.ShapeAtlas = v.textSys.ShapeAtlas
@@ -912,7 +915,7 @@ func (v *View) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 				v.bindTransformChannels(id, xfIdx, baseT2, box, rect, tr)
 			}
 			if vis.HasFLIP {
-				v.enc.BindChannel(rt.ChannelBind{TargetKind: rt.TargetTransform2D, TargetSlot: uint32(xfIdx), BaseTransform: t2, FLIPKey: vis.FLIPKey, Bounds: rect})
+				v.enc.BindChannel(rt.ChannelBind{TargetKind: rt.TargetTransform2D, TargetSlot: uint32(xfIdx), BaseTransform: t2, FLIPKey: vis.FLIPKey, FLIPSpec: vis.FLIPSpec, HasFLIPSpec: vis.HasFLIPSpec, Bounds: rect})
 			}
 		}
 	}

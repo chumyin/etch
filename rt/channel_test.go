@@ -274,6 +274,28 @@ func TestScaleLockHysteresisAndFLIPTransition(t *testing.T) {
 	if mut == 0 || work2.Transforms[xf2].H[0][3] >= 200 {
 		t.Fatalf("expected L1 FLIP offset pulling X back toward 10, got tx=%v", work2.Transforms[xf2].H[0][3])
 	}
+
+	// Third snapshot with custom SpringSpec (Instant: true) suppresses FLIP spawn while updating flipPrev.
+	s3 := &FrameSnapshot{}
+	enc.Begin(s3, 3, 800, 600, 2, [4]float32{0, 0, 0, 1}, true)
+	xf3 := enc.PushTransform2D(scene.Transform2D{1, 0, 0, 1, 350, 20}, false)
+	enc.BindChannel(ChannelBind{
+		TargetKind:    TargetTransform2D,
+		TargetSlot:    uint32(xf3),
+		BaseTransform: scene.Transform2D{1, 0, 0, 1, 350, 20},
+		FLIPKey:       99,
+		FLIPSpec:      motion.SpringSpec{Instant: true},
+		HasFLIPSpec:   true,
+		Bounds:        geom.RectF{X: 350, Y: 20, W: 100, H: 40},
+	})
+	bank.flips = bank.flips[:0]
+	bank.InstallSnapshot(s3)
+	if len(bank.flips) != 0 {
+		t.Fatalf("expected 0 FLIP transitions when FLIPSpec.Instant=true, got %d", len(bank.flips))
+	}
+	if prev, ok := bank.flipPrev[99]; !ok || prev.bounds.X != 350 {
+		t.Fatalf("expected flipPrev[99].X updated to 350, got %+v ok=%v", prev, ok)
+	}
 }
 
 func TestDirtyGridCoalesceAndBufferAgeRing(t *testing.T) {

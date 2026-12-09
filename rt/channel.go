@@ -436,12 +436,18 @@ func (b *ChannelBank) InstallSnapshot(snap *FrameSnapshot) {
 		}
 		if cb.FLIPKey != 0 {
 			b.flipCurr[cb.FLIPKey] = flipEntry{key: cb.FLIPKey, bounds: cb.Bounds}
-			if prev, ok := b.flipPrev[cb.FLIPKey]; ok {
-				dx, dy := float32(prev.bounds.X-cb.Bounds.X), float32(prev.bounds.Y-cb.Bounds.Y)
-				if math.Abs(float64(dx)) > 0.5 || math.Abs(float64(dy)) > 0.5 {
-					sp := motion.NewSpringState(1.0, motion.SpringSpec{Stiffness: 320, Damping: 32, Mass: 1})
-					sp.SetTarget(0, sp.Spec)
-					b.flips = append(b.flips, activeFLIP{bindIdx: i, startDX: dx, startDY: dy, spring: sp})
+			if !(cb.HasFLIPSpec && cb.FLIPSpec.Instant) {
+				if prev, ok := b.flipPrev[cb.FLIPKey]; ok {
+					dx, dy := float32(prev.bounds.X-cb.Bounds.X), float32(prev.bounds.Y-cb.Bounds.Y)
+					if math.Abs(float64(dx)) > 0.5 || math.Abs(float64(dy)) > 0.5 {
+						spec := motion.SpringSpec{Stiffness: 320, Damping: 32, Mass: 1}
+						if cb.HasFLIPSpec {
+							spec = cb.FLIPSpec
+						}
+						sp := motion.NewSpringState(1.0, spec)
+						sp.SetTarget(0, sp.Spec)
+						b.flips = append(b.flips, activeFLIP{bindIdx: i, startDX: dx, startDY: dy, spring: sp})
+					}
 				}
 			}
 		}

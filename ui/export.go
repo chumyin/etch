@@ -56,13 +56,21 @@ func (h Handle) BackdropBlur(radius float32) Handle {
 
 // FLIP binds a stable L1 layout-transition identity so L1 ChannelBank smoothly
 // interpolates position shifts across FrameSnapshot publishes without L2 rebuilds.
-func (h Handle) FLIP(key uint64) Handle {
+// When spec is provided, its SpringSpec controls transition physics (or Instant: true suppresses it).
+func (h Handle) FLIP(key uint64, spec ...SpringSpec) Handle {
 	if h.id == 0 || h.c == nil || h.c.v == nil || key == 0 {
 		return h
 	}
 	vis := h.c.v.vis(h.id)
 	vis.FLIPKey = key
 	vis.HasFLIP = true
+	if len(spec) > 0 {
+		vis.FLIPSpec = spec[0]
+		vis.HasFLIPSpec = true
+	} else {
+		vis.FLIPSpec = SpringSpec{}
+		vis.HasFLIPSpec = false
+	}
 	h.c.v.markNodeDirty(h.id, nodeDirtySubtreeEmit)
 	return h
 }

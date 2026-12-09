@@ -28,11 +28,6 @@ type LayerEffectOpts struct {
 	FilterNearest    bool
 }
 
-type shaderNodeState struct {
-	mat  gpu.MaterialHandle
-	opts ShaderOpts
-}
-
 func Shader(c *Ctx, mat gpu.MaterialHandle, opts ...ShaderOpts) Handle {
 	var o ShaderOpts
 	if len(opts) > 0 {
@@ -48,8 +43,6 @@ func Shader(c *Ctx, mat gpu.MaterialHandle, opts ...ShaderOpts) Handle {
 		h = h.Access(Access{Role: input.RoleImage, Label: o.Alt})
 	}
 	if h.id != 0 && c != nil && c.v != nil && mat.Valid() {
-		v := c.v
-		setNodeSparse(v, h.id, sparseShader, &v.shaders, &shaderNodeState{mat: mat, opts: o})
 		h = h.Draw(func(enc *rt.Encoder, rect geom.RectF) {
 			if rect.W <= 0 || rect.H <= 0 {
 				return
@@ -59,13 +52,26 @@ func Shader(c *Ctx, mat gpu.MaterialHandle, opts ...ShaderOpts) Handle {
 				tint = o.Tint.Premul()
 			}
 			pid := enc.AllocParam(scene.ParamEntry{Color: o.U1, Scalars: o.U2})
+			var bindID uint16
+			if o.Tex0.ID != 0 || o.Tex1.ID != 0 || o.Tex2.ID != 0 || o.Tex3.ID != 0 || o.BackdropBlur > 0 {
+				var cbFlags uint32
+				if o.BackdropBlur > 0 {
+					cbFlags |= scene.CustomBindBackdrop
+				}
+				bindID = enc.AllocCustomBinding(scene.CustomTexBinding{
+					Tex:          [4]uint16{o.Tex0.ID, o.Tex1.ID, o.Tex2.ID, o.Tex3.ID},
+					BackdropBlur: o.BackdropBlur,
+					Flags:        cbFlags,
+				})
+			}
 			var flags scene.ItemFlags
 			if o.FilterNearest {
 				flags |= scene.FlagFilterNearest
 			}
+			extraBits := uint32(mat.ID) | (uint32(bindID) << 16)
 			enc.EmitItem(scene.KindCustom, pid, 0, scene.PackXFFlags(enc.CurrentTransform(), flags),
 				[4]float32{float32(rect.X), float32(rect.Y), float32(rect.W), float32(rect.H)}, tint, o.U0,
-				math.Float32frombits(uint32(mat.ID)),
+				math.Float32frombits(extraBits),
 				[4]float32{float32(rect.X), float32(rect.Y), float32(rect.X + rect.W), float32(rect.Y + rect.H)},
 				scene.BucketUnified)
 		})

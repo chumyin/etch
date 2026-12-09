@@ -30,6 +30,7 @@ type SegmentDelta struct {
 	ID               SegmentID
 	Delete           bool
 	HasImages        bool
+	HasCustom        bool
 	DevOn            bool
 	CanShift         bool
 	HasLayerOp       bool
@@ -44,6 +45,7 @@ type SegmentDelta struct {
 	BrushStart       uint32
 	StopStart        uint32
 	ItemStart        uint32
+	CustomBindStart  uint16
 	CurveShapeStart  uint32
 	CurveBandStart   uint32
 	CurveIndexStart  uint32
@@ -60,6 +62,7 @@ type SegmentDelta struct {
 	GlyphMetrics     []scene.GlyphMetric
 	Brushes          []scene.BrushGPU
 	GradStops        []scene.GradientStopGPU
+	CustomBindings   []scene.CustomTexBinding
 	CurveShapes      []scene.CurveShapeGPU
 	CurveBands       []scene.CurveBandGPU
 	CurveIndices     []uint32
@@ -82,6 +85,7 @@ func (d *SegmentDelta) Reset() {
 	d.ID = 0
 	d.Delete = false
 	d.HasImages = false
+	d.HasCustom = false
 	d.DevOn = false
 	d.CanShift = false
 	d.HasLayerOp = false
@@ -90,6 +94,7 @@ func (d *SegmentDelta) Reset() {
 	d.BaseXF, d.BaseClip = 0, scene.ClipNone
 	d.XFStart, d.ClipStart = 0, 0
 	d.ParamStart, d.GlyphStart, d.BrushStart, d.StopStart, d.ItemStart = 0, 0, 0, 0, 0
+	d.CustomBindStart = 0
 	d.CurveShapeStart, d.CurveBandStart, d.CurveIndexStart, d.CurveSegStart = 0, 0, 0, 0
 	d.SpanStart, d.LayerOpStart = 0, 0
 	d.Items = d.Items[:0]
@@ -101,6 +106,7 @@ func (d *SegmentDelta) Reset() {
 	d.GlyphMetrics = d.GlyphMetrics[:0]
 	d.Brushes = d.Brushes[:0]
 	d.GradStops = d.GradStops[:0]
+	d.CustomBindings = d.CustomBindings[:0]
 	d.CurveShapes = d.CurveShapes[:0]
 	d.CurveBands = d.CurveBands[:0]
 	d.CurveIndices = d.CurveIndices[:0]
@@ -214,6 +220,8 @@ type storeSeg struct {
 	brushStart       uint32
 	stopStart        uint32
 	itemStartOrig    uint32
+	customBindStart  uint16
+	customBindOff    uint16
 	curveShapeStart  uint32
 	curveBandStart   uint32
 	curveIndexStart  uint32
@@ -223,6 +231,7 @@ type storeSeg struct {
 	layerOpStart     int32
 	activeSpan       uint32
 	hasImages        bool
+	hasCustom        bool
 	devOn            bool
 	canShift         bool
 	hasLayerOp       bool
@@ -238,6 +247,7 @@ type storeSeg struct {
 	glyphEnd         uint32
 	brushEnd         uint32
 	stopEnd          uint32
+	customBindEnd    uint32
 	itemEnd          uint32
 	spanEnd          uint32
 	layerOpEnd       uint32
@@ -287,9 +297,10 @@ type storeSeg struct {
 	clips      []scene.ClipNode
 	glyphs     []scene.GlyphInst
 	metrics    []scene.GlyphMetric
-	brushes     []scene.BrushGPU
-	gradStops   []scene.GradientStopGPU
-	curveShapes []scene.CurveShapeGPU
+	brushes        []scene.BrushGPU
+	gradStops      []scene.GradientStopGPU
+	customBindings []scene.CustomTexBinding
+	curveShapes    []scene.CurveShapeGPU
 	curveBands  []scene.CurveBandGPU
 	curveIdxs   []uint32
 	curveSegs   []scene.CurveSegGPU
@@ -312,10 +323,11 @@ func (s *storeSeg) copyFromDelta(d *SegmentDelta) {
 	s.xfStart, s.clipStart = d.XFStart, d.ClipStart
 	s.paramStart, s.glyphStart = d.ParamStart, d.GlyphStart
 	s.brushStart, s.stopStart, s.itemStartOrig = d.BrushStart, d.StopStart, d.ItemStart
+	s.customBindStart = d.CustomBindStart
 	s.curveShapeStart, s.curveBandStart = d.CurveShapeStart, d.CurveBandStart
 	s.curveIndexStart, s.curveSegStart = d.CurveIndexStart, d.CurveSegStart
 	s.spanStart, s.layerOpStart = d.SpanStart, d.LayerOpStart
-	s.hasImages, s.devOn = d.HasImages, d.DevOn
+	s.hasImages, s.hasCustom, s.devOn = d.HasImages, d.HasCustom, d.DevOn
 	s.canShift, s.hasLayerOp = d.CanShift, d.HasLayerOp
 	if d.Dynamic {
 		s.needsHeadroom = true
@@ -330,6 +342,7 @@ func (s *storeSeg) copyFromDelta(d *SegmentDelta) {
 	s.metrics = append(s.metrics[:0], d.GlyphMetrics...)
 	s.brushes = append(s.brushes[:0], d.Brushes...)
 	s.gradStops = append(s.gradStops[:0], d.GradStops...)
+	s.customBindings = append(s.customBindings[:0], d.CustomBindings...)
 	s.curveShapes = append(s.curveShapes[:0], d.CurveShapes...)
 	s.curveBands = append(s.curveBands[:0], d.CurveBands...)
 	s.curveIdxs = append(s.curveIdxs[:0], d.CurveIndices...)
@@ -944,6 +957,7 @@ func (st *SceneStore) canPatchInPlace(seg *storeSeg, d *SegmentDelta) bool {
 		len(d.Params) > int(seg.paramCap) ||
 		len(d.Brushes) > int(seg.brushCap) ||
 		len(d.GradStops) > int(seg.stopCap) ||
+		len(d.CustomBindings) != len(seg.customBindings) ||
 		len(d.CurveShapes) != len(seg.curveShapes) ||
 		len(d.CurveSegs) != len(seg.curveSegs) ||
 		len(d.Transforms) != len(seg.transforms) ||
@@ -972,6 +986,9 @@ func (st *SceneStore) patchSegmentInPlace(seg *storeSeg, work *scene.GPUScene, s
 	}
 	if n := len(seg.gradStops); n > 0 && int(seg.stopStartPool)+n <= len(work.GradStops) {
 		copy(work.GradStops[seg.stopStartPool:seg.stopStartPool+uint32(n)], seg.gradStops)
+	}
+	if n := len(seg.customBindings); n > 0 && int(seg.customBindOff)+n <= len(work.CustomBindings) {
+		copy(work.CustomBindings[seg.customBindOff:seg.customBindOff+uint16(n)], seg.customBindings)
 	}
 	if n := len(seg.brushes); n > 0 && int(seg.brushStartPool)+n <= len(work.Brushes) {
 		dst := work.Brushes[seg.brushStartPool : seg.brushStartPool+uint32(n)]
@@ -1020,6 +1037,9 @@ func (st *SceneStore) patchSegmentInPlace(seg *storeSeg, work *scene.GPUScene, s
 		}
 		if seg.hasImages {
 			work.SceneFlags |= scene.SceneFlagHasImages
+		}
+		if seg.hasCustom {
+			work.SceneFlags |= scene.SceneFlagHasCustom
 		}
 		work.DirtyItemRanges = append(work.DirtyItemRanges, scene.PoolRange{Start: seg.itemStart, Count: seg.itemCap})
 	}
@@ -1140,13 +1160,20 @@ func (st *SceneStore) rebaseItemsRange(items []scene.Item, bounds []scene.CullBo
 			newBIdx := seg.brushStartPool + (uint32(it.Extra0) - seg.brushStart)
 			it.Extra0 = float32(newBIdx)
 			aux = uint8(newBIdx & 0xff)
+		} else if kind == scene.KindCustom && len(seg.customBindings) > 0 {
+			bits := math.Float32bits(it.Extra0)
+			matID, bindID := uint16(bits&0xFFFF), uint16(bits>>16)
+			if bindID != 0 && bindID >= seg.customBindStart {
+				bindID = seg.customBindOff + (bindID - seg.customBindStart)
+				it.Extra0 = math.Float32frombits(uint32(matID) | (uint32(bindID) << 16))
+			}
 		} else if kind == scene.KindCurve && aux == 0 && len(seg.curveShapes) > 0 {
 			oldSID := math.Float32bits(it.Param[0])
 			if oldSID >= seg.curveShapeStart {
 				it.Param[0] = math.Float32frombits(seg.curveShapeOff + (oldSID - seg.curveShapeStart))
 			}
 		}
-		if kind != scene.KindImage && kind != scene.KindCustom && pid != 0 && len(seg.params) > 0 {
+		if kind != scene.KindImage && pid != 0 && len(seg.params) > 0 && uint32(pid) >= seg.paramStart {
 			pid = scene.ParamID(seg.paramStartPool + (uint32(pid) - seg.paramStart))
 		}
 		it.Kind = scene.PackItemKind(kind, pid, aux)
@@ -1277,6 +1304,7 @@ func (st *SceneStore) materializeFrom(prefixLen int, gen uint64, work *scene.GPU
 		work.Glyphs = work.Glyphs[:prev.glyphEnd]
 		work.Brushes = work.Brushes[:prev.brushEnd]
 		work.GradStops = work.GradStops[:prev.stopEnd]
+		work.CustomBindings = work.CustomBindings[:prev.customBindEnd]
 		work.Items = work.Items[:prev.itemEnd]
 		work.Bounds = work.Bounds[:prev.itemEnd]
 		work.Spans = work.Spans[:prev.spanEnd]
@@ -1352,6 +1380,15 @@ func (st *SceneStore) materializeFrom(prefixLen int, gen uint64, work *scene.GPU
 		work.GradStops = append(work.GradStops, seg.gradStops...)
 		for i := len(seg.gradStops); i < sSlack; i++ {
 			work.GradStops = append(work.GradStops, scene.GradientStopGPU{})
+		}
+
+		seg.customBindOff = 0
+		if len(seg.customBindings) > 0 {
+			if len(work.CustomBindings) == 0 {
+				work.CustomBindings = append(work.CustomBindings, scene.CustomTexBinding{})
+			}
+			seg.customBindOff = uint16(len(work.CustomBindings))
+			work.CustomBindings = append(work.CustomBindings, seg.customBindings...)
 		}
 
 		bSlack := len(seg.brushes)
@@ -1447,6 +1484,9 @@ func (st *SceneStore) materializeFrom(prefixLen int, gen uint64, work *scene.GPU
 		}
 		if seg.hasImages {
 			work.SceneFlags |= scene.SceneFlagHasImages
+		}
+		if seg.hasCustom {
+			work.SceneFlags |= scene.SceneFlagHasCustom
 		}
 
 		if len(seg.spans) > 0 || len(seg.layerOps) > 0 {
@@ -1557,6 +1597,7 @@ func (st *SceneStore) materializeFrom(prefixLen int, gen uint64, work *scene.GPU
 		seg.glyphEnd = uint32(len(work.Glyphs))
 		seg.brushEnd = uint32(len(work.Brushes))
 		seg.stopEnd = uint32(len(work.GradStops))
+		seg.customBindEnd = uint32(len(work.CustomBindings))
 		seg.itemEnd = uint32(len(work.Items))
 		seg.spanEnd = uint32(len(work.Spans))
 		seg.layerOpEnd = uint32(len(work.LayerOps))
@@ -1741,6 +1782,10 @@ func CommitFromSnapshot(b *CommitBatch, snap *FrameSnapshot, segID SegmentID) {
 	d.GlyphMetrics = append(d.GlyphMetrics, sc.GlyphMetrics...)
 	d.Brushes = append(d.Brushes, sc.Brushes...)
 	d.GradStops = append(d.GradStops, sc.GradStops...)
+	if len(sc.CustomBindings) > 1 {
+		d.CustomBindStart = 1
+		d.CustomBindings = append(d.CustomBindings, sc.CustomBindings[1:]...)
+	}
 	if len(sc.Spans) > 1 {
 		d.SpanStart = 1
 		d.Spans = append(d.Spans, sc.Spans[1:]...)
@@ -1760,9 +1805,11 @@ func CommitFromSnapshot(b *CommitBatch, snap *FrameSnapshot, segID SegmentID) {
 		d.DevItemToNode = append(d.DevItemToNode, snap.DevItemToNode...)
 	}
 	for i := range d.Items {
-		if k, _, _ := scene.UnpackItemKind(d.Items[i].Kind); k == scene.KindImage {
+		k, _, _ := scene.UnpackItemKind(d.Items[i].Kind)
+		if k == scene.KindImage {
 			d.HasImages = true
-			break
+		} else if k == scene.KindCustom {
+			d.HasCustom = true
 		}
 	}
 }

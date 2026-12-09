@@ -125,9 +125,11 @@ type ChannelBind struct {
 	SpringDamping   float32
 	SpringMass      float32
 
-	// Optional L1 FLIP layout transition key & bounds (Day-1 Invariant: L1-owned FLIP).
-	FLIPKey uint64
-	Bounds  geom.RectF
+	// Optional L1 FLIP layout transition key, spring & bounds (Day-1 Invariant: L1-owned FLIP).
+	FLIPKey     uint64
+	FLIPSpec    motion.SpringSpec
+	HasFLIPSpec bool
+	Bounds      geom.RectF
 }
 
 // ViewportWindow describes a virtualized visible window declared by L2 for pull paging.

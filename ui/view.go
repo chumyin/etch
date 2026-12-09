@@ -16,6 +16,7 @@ import (
 	"github.com/ekesti/etch/rt/hit"
 	"github.com/ekesti/etch/rt/probe/ctl"
 	"github.com/ekesti/etch/sys/input"
+	"github.com/ekesti/etch/sys/menu"
 	"github.com/ekesti/etch/sys/transfer"
 )
 
@@ -64,7 +65,6 @@ type View struct {
 	draws           map[NodeID]func(*rt.Encoder, geom.RectF)
 	images          map[NodeID]*imageNodeState
 	svgs            map[NodeID]*svgNodeState
-	shaders         map[NodeID]*shaderNodeState
 	scrolls         map[NodeID]*scrollNodeState
 	viewports       map[NodeID]*viewportNodeState
 	accesses        map[NodeID]Access
@@ -332,6 +332,22 @@ func (c *Ctx) TextSystem() *text.System {
 		return c.v.textSys
 	}
 	return nil
+}
+
+// Resources returns the L0 GPU resource registries bound to c's Surface.
+func (c *Ctx) Resources() gpu.Resources {
+	if c != nil && c.v != nil && c.v.surf != nil {
+		return c.v.surf.Resources()
+	}
+	return gpu.Resources{}
+}
+
+// PopupMenu presents m as a native context menu at surface DIP coordinates (x, y).
+func (c *Ctx) PopupMenu(m *menu.Menu, x, y float64) bool {
+	if c == nil || c.v == nil || c.v.surf == nil || m == nil {
+		return false
+	}
+	return m.PopupOnSurface(c.v.surf, x, y, c.v.Post)
 }
 
 // RebuildFrame drains pending Posts/scopes, rebuilds dirty scopes, solves layout,

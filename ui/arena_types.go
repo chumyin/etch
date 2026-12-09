@@ -80,7 +80,6 @@ const (
 	sparseDraw
 	sparseImage
 	sparseSVG
-	sparseShader
 	sparseScroll
 	sparseViewport
 	sparseAccess
@@ -179,7 +178,9 @@ type VisualFacet struct {
 	ColorFilter    [4]float32
 	HasColorFilter bool
 	FLIPKey        uint64
+	FLIPSpec       SpringSpec
 	HasFLIP        bool
+	HasFLIPSpec    bool
 	ExportID       uint16
 	ExportOnly     bool
 	HasExport      bool
