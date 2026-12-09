@@ -2,10 +2,12 @@ package host
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -14,6 +16,7 @@ import (
 	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/gfx/gpu"
 	"github.com/ekesti/etch/gfx/scene"
+	"github.com/ekesti/etch/internal/devhost/devtools"
 	"github.com/ekesti/etch/internal/devhost/proto"
 	"github.com/ekesti/etch/internal/gpu/metal"
 	"github.com/ekesti/etch/internal/gpu/software"
@@ -22,7 +25,11 @@ import (
 	"github.com/ekesti/etch/rt/probe/ctl"
 )
 
-const defaultMaxSnapFrames = 120
+const (
+	defaultMaxSnapFrames = 120
+	hostTimingRingCap    = 128
+	diffOverlayDuration  = 1800 * time.Millisecond
+)
 
 // Config configures the Process A persistent Etch Scene Host.
 type Config struct {
@@ -50,8 +57,11 @@ type Host struct {
 	shm          *proto.SHMRing
 	vault        *StateVault
 	rec          *probe.Recorder
+	xray         *xrayStore
+	bridge       *ctlBridge
 	ctlSrv       *ctl.Server
 	ctlAddr      string
+	nowFn        func() time.Time
 	backendReady chan struct{}
 	backendOnce  sync.Once
 
@@ -85,6 +95,43 @@ type Host struct {
 	lastSyncDur    time.Duration
 	lastFrameAtNS  int64
 	bufferAgeCount uint32
+
+	hasAppFrame          atomic.Bool
+	lastSeenJankSeq      atomic.Uint64
+	lastSeenJankTotal    atomic.Uint64
+	unrenderedOverwrites atomic.Uint64
+	drawableDeferrals    atomic.Uint64
+	renderErrors         atomic.Uint64
+
+	timingMu    sync.RWMutex
+	timingRing  [hostTimingRingCap]ctl.HostFrameTiming
+	timingHead  int
+	timingCount int
+
+	scrubActive    bool
+	scrubCaptureID uint64
+	scrubMaxItem   int
+	scrubMaxSpan   int
+	scrubPkt       proto.FramePacket
+	scrubScene     scene.GPUScene
+
+	diffMu           sync.Mutex
+	hotPatchPrevSigs []scenePrimSig
+	diffBoxes        []DiffBox
+	diffShownUntil   time.Time
+
+	overlay         *Overlay
+	overlayTex      gpu.TextureHandle
+	lastOverlayDesc gpu.ExternalTextureDesc
+	overlayPixBuf   []byte
+	compositeScene  scene.GPUScene
+	compItems       []scene.Item
+	compBounds      []scene.CullBounds
+	compTransforms  []scene.TransformGPU
+	compSpans       []scene.SpanDesc
+	overlayRenderQ  atomic.Bool
+	mount           *mountManager
+	picker          *HostPicker
 
 	postMu sync.Mutex
 	postQ  []func()
@@ -130,28 +177,94 @@ func New(cfg Config) (*Host, error) {
 		shm:          shm,
 		vault:        NewStateVault(0, 0),
 		rec:          rec,
+		xray:         newXrayStore(),
+		nowFn:        time.Now,
 		backendReady: make(chan struct{}),
 		quitCh:       make(chan struct{}),
 		snapMax:      cfg.MaxSnapFrames,
 		res: gpu.Resources{
+			Textures:   gpu.NewTextureRegistry(),
 			MaskAtlas:  atlas.NewPaged(atlas.Options{BPP: 1, InitialSize: 256, MaxPageSize: 2048, MaxPages: 16, LazyFirstPage: true}),
 			ShapeAtlas: atlas.NewPaged(atlas.Options{BPP: 1, InitialSize: 256, MaxPageSize: 2048, MaxPages: 16, LazyFirstPage: true}),
 			ColorAtlas: atlas.NewPaged(atlas.Options{BPP: 4, InitialSize: 256, MaxPageSize: 2048, MaxPages: 16, LazyFirstPage: true}),
 		},
 	}
+	h.mount = newMountManager(h)
+	h.picker = NewHostPicker(
+		func(wx, wy float32) (uint64, string, bool) {
+			hit, ok := h.PickAt(wx, wy)
+			if !ok || hit.NodeID == 0 {
+				return 0, "", false
+			}
+			return hit.NodeID, "", true
+		},
+		func(nodeID uint64) {
+			if h.mount != nil && h.mount.Store() != nil {
+				h.mount.Store().HoverNode(nodeID)
+			}
+		},
+		func(nodeID uint64) {
+			if h.mount != nil && h.mount.Store() != nil {
+				st := h.mount.Store()
+				st.HighlightNode(nodeID)
+				h.mount.OpenTab(devtools.TabElements)
+			}
+		},
+		func(active bool) {
+			if h.overlay != nil {
+				h.overlay.SetPickerActive(active)
+			}
+			if h.mount != nil && h.mount.Store() != nil {
+				h.mount.Store().PickerActive.Set(active)
+			}
+		},
+	)
+	h.overlay = NewOverlay(h.nowFn)
+	h.overlay.SetStore(h.mount.Store())
+	h.overlay.SetAlwaysShowPill(cfg.AlwaysShowPill)
+	h.overlay.SetDiffEnabled(cfg.ShowDiff)
+	h.overlay.SetCallbacks(OverlayCallbacks{
+		OnCopy:  func(txt string) { h.copyToClipboard(txt) },
+		OnToggleDevTools: func() {
+			if h.mount != nil {
+				h.mount.Toggle()
+			}
+		},
+		OnTogglePicker: func() {
+			if h.picker != nil {
+				h.picker.SetActive(!h.picker.Active())
+			}
+		},
+		OnToggleDiff: func() { h.SetDiffEnabled(!h.DiffEnabled()) },
+		OnOpenOverride: func() {
+			if h.mount != nil {
+				h.mount.OpenTab(devtools.TabControls)
+			}
+		},
+		OnOpenWarn: func() {
+			if h.mount != nil {
+				h.mount.OpenTab(devtools.TabPerf)
+			}
+		},
+		OnExitScrub: func() { h.ExitScrub() },
+		OnDirty:     func() { h.scheduleOverlayComposite() },
+	})
 	h.diffEnabled.Store(cfg.ShowDiff)
 
 	if cfg.CtlAddr != "" {
-		srv, err := ctl.ListenWithOptions(cfg.CtlAddr, rec, ctl.ServerOptions{
-			Hooks:    h.ctlHooks(),
-			Fallback: h.ctlFallback,
-		})
+		br, err := newCtlBridge(h, cfg.CtlAddr, cfg.UpstreamCtlAddr, rec)
 		if err != nil {
 			h.cleanupTransport()
 			return nil, err
 		}
-		h.ctlSrv = srv
-		h.ctlAddr = srv.Addr()
+		br.mountMu.Lock()
+		br.onMount = h.mount.SetConfig
+		br.getMount = h.mount.Config
+		br.mount = h.mount.Config()
+		br.mountMu.Unlock()
+		h.bridge = br
+		h.ctlSrv = br.Server()
+		h.ctlAddr = br.Addr()
 	}
 
 	h.wg.Add(1)
@@ -198,6 +311,9 @@ func (h *Host) SetBuilding(reason string) {
 	h.statusState = "building"
 	h.statusDetail = reason
 	h.mu.Unlock()
+	if h.overlay != nil {
+		h.overlay.SetBuilding(reason)
+	}
 }
 
 func (h *Host) SetError(title, errText string) {
@@ -209,6 +325,9 @@ func (h *Host) SetError(title, errText string) {
 		h.statusDetail = errText
 	}
 	h.mu.Unlock()
+	if h.overlay != nil {
+		h.overlay.SetError(title, errText)
+	}
 }
 
 func (h *Host) SetSynced(dur time.Duration) {
@@ -216,12 +335,34 @@ func (h *Host) SetSynced(dur time.Duration) {
 	h.statusState = "synced"
 	h.lastSyncDur = dur
 	h.mu.Unlock()
+	if h.overlay != nil {
+		h.overlay.SetSynced(dur)
+	}
 }
 
-func (h *Host) DiffEnabled() bool      { return h.diffEnabled.Load() }
-func (h *Host) SetDiffEnabled(on bool) { h.diffEnabled.Store(on) }
-func (h *Host) BeginHotPatch()         { h.hotPatching.Store(true) }
-func (h *Host) CancelHotPatch()        { h.hotPatching.Store(false) }
+func (h *Host) DiffEnabled() bool { return h.diffEnabled.Load() }
+func (h *Host) SetDiffEnabled(on bool) {
+	h.diffEnabled.Store(on)
+	if h.overlay != nil {
+		h.overlay.SetDiffEnabled(on)
+	}
+}
+func (h *Host) BeginHotPatch() {
+	if h == nil {
+		return
+	}
+	h.mu.Lock()
+	var prevSigs []scenePrimSig
+	if h.hasPkt {
+		prevSigs = snapshotSceneSigs(&h.curPkt.Scene)
+	}
+	h.mu.Unlock()
+	h.diffMu.Lock()
+	h.hotPatchPrevSigs = prevSigs
+	h.diffMu.Unlock()
+	h.hotPatching.Store(true)
+}
+func (h *Host) CancelHotPatch() { h.hotPatching.Store(false) }
 
 func (h *Host) ClearStateVault() {
 	if h.vault != nil {
@@ -336,6 +477,7 @@ func (h *Host) Run() error {
 		return err
 	}
 	h.markBackendReady()
+	h.Dispatch()
 	err := h.cfg.Backend.Run()
 	h.quitOnce.Do(func() {
 		close(h.quitCh)
@@ -359,11 +501,20 @@ func (h *Host) Quit() {
 	}
 	h.cleanupTransport()
 	h.wg.Wait()
+	if h.mount != nil {
+		h.mount.Destroy()
+	}
 	if h.shm != nil {
 		h.shm.Close()
 		h.shm = nil
 	}
 	h.mu.Lock()
+	if h.overlay != nil {
+		h.overlay.Destroy()
+	}
+	if h.res.Textures != nil {
+		h.res.Textures.Close()
+	}
 	if h.renderer != nil {
 		h.renderer.Destroy()
 		h.renderer = nil
@@ -373,7 +524,9 @@ func (h *Host) Quit() {
 
 func (h *Host) cleanupTransport() {
 	h.cleanupOnce.Do(func() {
-		if h.ctlSrv != nil {
+		if h.bridge != nil {
+			_ = h.bridge.Close()
+		} else if h.ctlSrv != nil {
 			_ = h.ctlSrv.Close()
 		}
 		if h.ln != nil {
@@ -678,9 +831,11 @@ func (h *Host) handleFrame(ready proto.FrameReady, inline []byte) (proto.FrameAc
 
 	tDec0 := driver.MonotonicNow()
 	if err := proto.DecodeETCHFRM2Into(frameBytes, &h.curPkt); err != nil {
+		h.renderErrors.Add(1)
 		return proto.FrameAck{}, false
 	}
 	h.hasPkt = true
+	h.hasAppFrame.Store(true)
 	proto.ApplyResources(h.res, h.curPkt.Resources)
 	decodeNS := int64(driver.MonotonicNow() - tDec0)
 
@@ -692,57 +847,38 @@ func (h *Host) handleFrame(ready proto.FrameReady, inline []byte) (proto.FrameAc
 		h.snapRing = append(h.snapRing, frameBytes)
 	}
 
-	lw := max(int(h.curPkt.Scene.LayoutWidth), 1)
-	lh := max(int(h.curPkt.Scene.LayoutHeight), 1)
-	scale := h.curPkt.Scene.Scale
-	if scale <= 0 {
-		scale = 1
-	}
-	pxW := max(int(float32(lw)*scale+0.5), 1)
-	pxH := max(int(float32(lh)*scale+0.5), 1)
-
-	if err := h.ensureRendererLocked(pxW, pxH, scale); err != nil {
-		return proto.FrameAck{}, false
-	}
-	if pxW != h.lastW || pxH != h.lastH || scale != h.lastScale {
-		_ = h.renderer.Resize(pxW, pxH, scale)
-	}
-
-	tRend0 := driver.MonotonicNow()
-	bufAge := h.renderer.BufferAge()
-	if bufAge > 0 {
-		h.bufferAgeCount++
-	}
-	vp := geom.RectF{W: float64(lw), H: float64(lh)}
-	cull := scene.CullMode(h.curPkt.Telemetry.CullMode)
-	h.rdg.Compile(&h.curPkt.Scene, h.renderer.Caps(), cull, vp, &h.rdgPlan)
-	stats, rerr := h.renderer.Render(&h.curPkt.Scene, &h.rdgPlan, h.res)
-	renderNS := int64(driver.MonotonicNow() - tRend0)
-	if rerr != nil {
-		return proto.FrameAck{}, false
-	}
-
-	tPres0 := driver.MonotonicNow()
-	if rr, ok := h.renderer.(gpu.ReadbackRenderer); ok {
-		need := pxW * pxH * 4
-		if cap(h.lastPix) < need {
-			h.lastPix = make([]byte, need)
-		}
-		h.lastPix = h.lastPix[:need]
-		if st, w, ht, ok := rr.Readback(h.lastPix); ok {
-			h.lastStride, h.lastW, h.lastH, h.lastScale = st, w, ht, scale
-			if h.win != nil {
-				if surf := h.win.Surface(); surf != nil {
-					pixCopy := append([]byte(nil), h.lastPix...)
-					h.postMain(func() {
-						surf.PresentPixels(pixCopy, st, w, ht)
-					})
-				}
+	if h.hotPatching.CompareAndSwap(true, false) {
+		h.diffMu.Lock()
+		prevSigs := h.hotPatchPrevSigs
+		h.hotPatchPrevSigs = nil
+		h.diffMu.Unlock()
+		if h.diffEnabled.Load() && len(prevSigs) > 0 {
+			boxes := computeSceneDiffBoxes(prevSigs, snapshotSceneSigs(&h.curPkt.Scene))
+			h.diffMu.Lock()
+			h.diffBoxes = boxes
+			h.diffShownUntil = h.nowFn().Add(diffOverlayDuration)
+			h.diffMu.Unlock()
+			if h.overlay != nil {
+				h.overlay.SetDiffBoxes(boxes)
 			}
 		}
 	}
-	_ = h.renderer.Present()
-	presentNS := int64(driver.MonotonicNow() - tPres0)
+
+	activeScene := &h.curPkt.Scene
+	if h.scrubActive {
+		h.sliceSceneForScrub(&h.scrubScene, &h.scrubPkt.Scene, h.scrubMaxItem, h.scrubMaxSpan)
+		activeScene = &h.scrubScene
+	}
+
+	stats, renderNS, presentNS, bufAge, rerr := h.renderSceneLocked(activeScene, h.curPkt.Telemetry.CullMode)
+	if rerr != nil {
+		h.renderErrors.Add(1)
+		return proto.FrameAck{}, false
+	}
+
+	if h.xray != nil {
+		h.xray.maybeCaptureOnMain(&h.curPkt, &h.rdgPlan, h.nowFn().UnixNano())
+	}
 
 	ageHits := h.curPkt.Telemetry.BufferAgeHits
 	if bufAge > 0 && ageHits == 0 {
@@ -755,6 +891,10 @@ func (h *Host) handleFrame(ready proto.FrameReady, inline []byte) (proto.FrameAc
 	h.curPkt.Telemetry.ScratchRTBytes = uint64(h.rdgPlan.ScratchBytesUsed)
 
 	h.recordProbeFrameLocked(stats, decodeNS, renderNS, presentNS, bufAge)
+	h.recordHostTimingLocked(ready.FrameSeq, queueWait, decodeNS, renderNS, presentNS, bufAge, stats)
+	if h.ctlSrv != nil {
+		h.ctlSrv.NotifyHostFrame()
+	}
 
 	ack := proto.FrameAck{
 		WinID:           ready.WinID,
@@ -772,11 +912,358 @@ func (h *Host) handleFrame(ready proto.FrameReady, inline []byte) (proto.FrameAc
 	return ack, true
 }
 
+func (h *Host) renderSceneLocked(sc *scene.GPUScene, cullMode uint8) (stats gpu.FrameStats, renderNS, presentNS int64, bufAge uint32, err error) {
+	if sc == nil {
+		return stats, 0, 0, 0, errors.New("host: nil scene")
+	}
+	lw := max(int(sc.LayoutWidth), 1)
+	lh := max(int(sc.LayoutHeight), 1)
+	scale := posScale(sc.Scale)
+	pxW := max(int(float32(lw)*scale+0.5), 1)
+	pxH := max(int(float32(lh)*scale+0.5), 1)
+
+	if err := h.ensureRendererLocked(pxW, pxH, scale); err != nil {
+		return stats, 0, 0, 0, err
+	}
+	if pxW != h.lastW || pxH != h.lastH || scale != h.lastScale {
+		_ = h.renderer.Resize(pxW, pxH, scale)
+	}
+
+	tRend0 := driver.MonotonicNow()
+	bufAge = h.renderer.BufferAge()
+	if bufAge > 0 {
+		h.bufferAgeCount++
+	}
+	renderScene := sc
+	overlayRendered := false
+	isMetal := h.renderer.Caps().Backend == gpu.BackendMetal
+	if h.overlay != nil && h.overlay.Active(h.nowFn()) {
+		if h.overlay.Render(lw, lh, scale, isMetal, h.nowFn()) {
+			overlayRendered = true
+			if isMetal {
+				if desc, ok := h.overlay.ExportTexture(); ok {
+					if h.res.Textures == nil {
+						h.res.Textures = gpu.NewTextureRegistry()
+					}
+					if h.overlayTex.ID == 0 {
+						h.overlayTex = h.res.Textures.Alloc()
+					}
+					if h.overlayTex.ID != 0 && extTexDescChanged(desc, h.lastOverlayDesc) {
+						if updated, uok := h.res.Textures.Update(h.overlayTex, desc); uok {
+							h.overlayTex = updated
+							h.lastOverlayDesc = desc
+						}
+					}
+					if h.overlayTex.ID != 0 {
+						h.buildCompositeSceneLocked(sc, lw, lh, scale)
+						renderScene = &h.compositeScene
+					}
+				}
+			}
+		}
+	}
+	vp := geom.RectF{W: float64(lw), H: float64(lh)}
+	h.rdg.Compile(renderScene, h.renderer.Caps(), scene.CullMode(cullMode), vp, &h.rdgPlan)
+	stats, rerr := h.renderer.Render(renderScene, &h.rdgPlan, h.res)
+	renderNS = int64(driver.MonotonicNow() - tRend0)
+	if rerr != nil {
+		if errors.Is(rerr, gpu.ErrFrameSkipped) {
+			h.drawableDeferrals.Add(1)
+		}
+		return stats, renderNS, 0, bufAge, rerr
+	}
+
+	tPres0 := driver.MonotonicNow()
+	if rr, ok := h.renderer.(gpu.ReadbackRenderer); ok {
+		need := pxW * pxH * 4
+		if cap(h.lastPix) < need {
+			h.lastPix = make([]byte, need)
+		}
+		h.lastPix = h.lastPix[:need]
+		if st, w, ht, ok := rr.Readback(h.lastPix); ok {
+			if overlayRendered && !isMetal && h.overlay != nil {
+				if ovPix, _, ow, oh, ook := h.overlay.ReadbackPixels(h.overlayPixBuf); ook && ow == w && oh == ht {
+					h.overlayPixBuf = ovPix
+					blendPremulRGBAOver(h.lastPix, ovPix, need)
+				}
+			}
+			h.lastStride, h.lastW, h.lastH, h.lastScale = st, w, ht, scale
+			if h.win != nil {
+				if surf := h.win.Surface(); surf != nil {
+					pixCopy := append([]byte(nil), h.lastPix...)
+					h.postMain(func() {
+						surf.PresentPixels(pixCopy, st, w, ht)
+					})
+				}
+			}
+		}
+	}
+	_ = h.renderer.Present()
+	presentNS = int64(driver.MonotonicNow() - tPres0)
+	return stats, renderNS, presentNS, bufAge, nil
+}
+
+func extTexDescChanged(a, b gpu.ExternalTextureDesc) bool {
+	return a.Kind != b.Kind || a.Handle != b.Handle || a.AuxHandle != b.AuxHandle ||
+		a.Width != b.Width || a.Height != b.Height || a.Format != b.Format ||
+		a.SyncFence != b.SyncFence || a.SyncValue != b.SyncValue
+}
+
+func (h *Host) buildCompositeSceneLocked(sc *scene.GPUScene, lw, lh int, scale float32) {
+	h.compositeScene = *sc
+	h.compItems = append(h.compItems[:0], sc.Items...)
+	h.compBounds = append(h.compBounds[:0], sc.Bounds...)
+	h.compTransforms = append(h.compTransforms[:0], sc.Transforms...)
+	h.compSpans = append(h.compSpans[:0], sc.Spans...)
+
+	xfIdx := uint16(len(h.compTransforms))
+	h.compTransforms = append(h.compTransforms, scene.TransformGPUFrom2D(scene.IdentityTransform(), scale, false))
+
+	spanIdx := uint32(len(h.compSpans))
+	firstItem := uint32(len(h.compItems))
+	w, ht := float32(lw), float32(lh)
+	h.compSpans = append(h.compSpans, scene.SpanDesc{
+		FirstItem:      firstItem,
+		ItemCount:      1,
+		Bounds:         geom.RectF{X: 0, Y: 0, W: float64(lw), H: float64(lh)},
+		LayerOpIdx:     -1,
+		DepthBiasPassA: true,
+	})
+	xfFlags := scene.PackXFFlags(xfIdx, scene.FlagExternalTex)
+	h.compItems = append(h.compItems, scene.Item{
+		Geom:    [4]float32{0, 0, w, ht},
+		Color0:  [4]float32{1, 1, 1, 1},
+		Param:   [4]float32{0, 0, 1, 1},
+		Kind:    scene.PackItemKind(scene.KindImage, scene.ParamID(h.overlayTex.ID), 0),
+		ClipIdx: scene.ClipNone,
+		XFFlags: xfFlags,
+	})
+	h.compBounds = append(h.compBounds, scene.CullBounds{
+		LX0: 0, LY0: 0, LX1: w, LY1: ht,
+		XFFlags:   xfFlags,
+		SpanID:    spanIdx,
+		PSOBucket: scene.BucketUnified,
+	})
+
+	h.compositeScene.Items = h.compItems
+	h.compositeScene.Bounds = h.compBounds
+	h.compositeScene.Transforms = h.compTransforms
+	h.compositeScene.Spans = h.compSpans
+	h.compositeScene.SceneFlags |= scene.SceneFlagHasImages
+	h.compositeScene.FullPoolDirty = true
+	h.compositeScene.DirtyRects = nil
+	h.compositeScene.DirtyItemRanges = nil
+	h.compositeScene.DirtyParamRanges = nil
+	h.compositeScene.DirtyGlyphRanges = nil
+}
+
+func (h *Host) scheduleOverlayComposite() {
+	if h == nil || !h.hasAppFrame.Load() || !h.overlayRenderQ.CompareAndSwap(false, true) {
+		return
+	}
+	h.postMain(func() {
+		h.overlayRenderQ.Store(false)
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		if !h.hasPkt || h.win == nil {
+			return
+		}
+		sc := &h.curPkt.Scene
+		cull := h.curPkt.Telemetry.CullMode
+		if h.scrubActive {
+			sc = &h.scrubScene
+			cull = h.scrubPkt.Telemetry.CullMode
+		}
+		_, _, _, _, _ = h.renderSceneLocked(sc, cull)
+	})
+}
+
+func (h *Host) sliceSceneForScrub(dst, src *scene.GPUScene, maxItems, maxSpans int) {
+	if dst == nil || src == nil {
+		return
+	}
+	*dst = *src
+	if maxItems >= 0 && maxItems < len(src.Items) {
+		dst.Items = src.Items[:maxItems]
+		if maxItems < len(src.Bounds) {
+			dst.Bounds = src.Bounds[:maxItems]
+		}
+		n := uint32(maxItems)
+		clipped := make([]scene.SpanDesc, 0, len(src.Spans))
+		for i, sp := range src.Spans {
+			if maxSpans >= 0 && i >= maxSpans {
+				break
+			}
+			if sp.FirstItem >= n {
+				break
+			}
+			if sp.FirstItem+sp.ItemCount > n {
+				sp.ItemCount = n - sp.FirstItem
+			}
+			clipped = append(clipped, sp)
+		}
+		dst.Spans = clipped
+	} else if maxSpans >= 0 && maxSpans < len(src.Spans) {
+		dst.Spans = src.Spans[:maxSpans]
+		if maxSpans == 0 {
+			dst.Items = src.Items[:0]
+			dst.Bounds = src.Bounds[:0]
+		} else {
+			last := src.Spans[maxSpans-1]
+			end := min(int(last.FirstItem+last.ItemCount), len(src.Items))
+			dst.Items = src.Items[:end]
+			if end < len(src.Bounds) {
+				dst.Bounds = src.Bounds[:end]
+			}
+		}
+	}
+	dst.DirtyRects = nil
+}
+
+// SetScrubState freezes presentation on captured frame captureID sliced to maxItems/maxSpans (-1 for all).
+func (h *Host) SetScrubState(captureID uint64, maxItems, maxSpans int) error {
+	if h == nil || h.xray == nil {
+		return errors.New("scrub: host unavailable")
+	}
+	var pkt proto.FramePacket
+	actualID, ok := h.xray.packetByID(captureID, &pkt)
+	if !ok {
+		return fmt.Errorf("scrub: capture %d not found", captureID)
+	}
+	h.mu.Lock()
+	h.scrubActive = true
+	h.scrubCaptureID = actualID
+	h.scrubMaxItem = maxItems
+	h.scrubMaxSpan = maxSpans
+	deepCopyFramePacket(&h.scrubPkt, &pkt)
+	h.sliceSceneForScrub(&h.scrubScene, &h.scrubPkt.Scene, maxItems, maxSpans)
+	if h.win != nil {
+		_, _, _, _, _ = h.renderSceneLocked(&h.scrubScene, h.scrubPkt.Telemetry.CullMode)
+	}
+	h.mu.Unlock()
+	if h.overlay != nil {
+		h.overlay.SetScrubActive(true)
+	}
+	return nil
+}
+
+// ExitScrub restores normal live Process B frame presentation.
+func (h *Host) ExitScrub() {
+	if h == nil {
+		return
+	}
+	h.mu.Lock()
+	h.scrubActive = false
+	h.scrubCaptureID = 0
+	if h.hasPkt && h.win != nil {
+		_, _, _, _, _ = h.renderSceneLocked(&h.curPkt.Scene, h.curPkt.Telemetry.CullMode)
+	}
+	h.mu.Unlock()
+	if h.overlay != nil {
+		h.overlay.SetScrubActive(false)
+	}
+}
+
+func (h *Host) DiffBoxes() []DiffBox {
+	if h == nil {
+		return nil
+	}
+	h.diffMu.Lock()
+	defer h.diffMu.Unlock()
+	if len(h.diffBoxes) == 0 || (!h.diffShownUntil.IsZero() && h.nowFn().After(h.diffShownUntil)) {
+		h.diffBoxes = nil
+		return nil
+	}
+	return append([]DiffBox(nil), h.diffBoxes...)
+}
+
+func (h *Host) recordHostTimingLocked(seq uint64, queueNS, decodeNS, renderNS, presentNS int64, bufAge uint32, stats gpu.FrameStats) {
+	if seq == 0 {
+		return
+	}
+	ht := ctl.HostFrameTiming{
+		FrameSeq:        seq,
+		HostQueueWaitNS: queueNS,
+		HostDecodeNS:    decodeNS,
+		HostRenderAppNS: renderNS,
+		HostPresentNS:   presentNS,
+		HostDraws:       stats.Draws,
+		HostInstances:   stats.Instances,
+	}
+	h.timingMu.Lock()
+	h.timingRing[h.timingHead] = ht
+	h.timingHead = (h.timingHead + 1) % hostTimingRingCap
+	if h.timingCount < hostTimingRingCap {
+		h.timingCount++
+	}
+	h.timingMu.Unlock()
+}
+
+func (h *Host) lookupHostTiming(seq uint64) (ctl.HostFrameTiming, bool) {
+	if h == nil || seq == 0 {
+		return ctl.HostFrameTiming{}, false
+	}
+	h.timingMu.RLock()
+	defer h.timingMu.RUnlock()
+	for i := 0; i < h.timingCount; i++ {
+		idx := (h.timingHead - 1 - i + hostTimingRingCap) % hostTimingRingCap
+		if h.timingRing[idx].FrameSeq == seq {
+			return h.timingRing[idx], true
+		}
+	}
+	return ctl.HostFrameTiming{}, false
+}
+
+func (h *Host) recentHostTimings(limit int) []ctl.HostFrameTiming {
+	if h == nil {
+		return nil
+	}
+	h.timingMu.RLock()
+	defer h.timingMu.RUnlock()
+	if h.timingCount == 0 {
+		return nil
+	}
+	n := h.timingCount
+	if limit > 0 && limit < n {
+		n = limit
+	}
+	out := make([]ctl.HostFrameTiming, n)
+	start := (h.timingHead - n + hostTimingRingCap) % hostTimingRingCap
+	for i := 0; i < n; i++ {
+		out[i] = h.timingRing[(start+i)%hostTimingRingCap]
+	}
+	return out
+}
+
+func (h *Host) runOnMainSafe(fn func()) bool {
+	if h == nil || fn == nil {
+		return false
+	}
+	if h.cfg.Backend == nil || h.cfg.Backend.IsMainThread() {
+		fn()
+		return true
+	}
+	done := make(chan struct{})
+	h.postMain(func() {
+		defer close(done)
+		fn()
+	})
+	select {
+	case <-done:
+		return true
+	case <-h.quitCh:
+		return false
+	case <-time.After(400 * time.Millisecond):
+		return false
+	}
+}
+
 func (h *Host) ensureRendererLocked(pxW, pxH int, scale float32) error {
 	if h.renderer != nil {
 		return nil
 	}
-	if h.cfg.GPUPref == "metal" && h.win != nil {
+	pref := strings.ToLower(strings.TrimSpace(h.cfg.GPUPref))
+	if (pref == "" || pref == "auto" || pref == "metal") && h.win != nil {
 		if surf := h.win.Surface(); surf != nil && surf.Native().MetalLayer != 0 {
 			if mr, err := metal.NewHostRenderer(surf); err == nil {
 				h.renderer = mr
@@ -930,7 +1417,22 @@ func (h *Host) handleSurfaceOp(op proto.SurfaceOp) {
 }
 
 func (h *Host) postMain(fn func()) {
-	if h.cfg.Backend == nil || h.cfg.Backend.IsMainThread() {
+	if fn == nil {
+		return
+	}
+	if h.cfg.Backend == nil {
+		fn()
+		return
+	}
+	select {
+	case <-h.backendReady:
+	default:
+		h.postMu.Lock()
+		h.postQ = append(h.postQ, fn)
+		h.postMu.Unlock()
+		return
+	}
+	if h.cfg.Backend.IsMainThread() {
 		fn()
 		return
 	}
@@ -1029,12 +1531,25 @@ func (h *Host) ShouldClose() bool {
 	return true
 }
 func (h *Host) Closed() {
+	if h.mount != nil {
+		h.mount.OnParentClosed()
+	}
 	h.forwardWindowEvent(proto.WinEvClosed)
 }
-func (h *Host) Focused()           { h.forwardWindowEvent(proto.WinEvFocused) }
-func (h *Host) Blurred()           { h.forwardWindowEvent(proto.WinEvBlurred) }
-func (h *Host) Resized()           { h.forwardWindowEvent(proto.WinEvResized) }
-func (h *Host) Moved()             { h.forwardWindowEvent(proto.WinEvMoved) }
+func (h *Host) Focused() { h.forwardWindowEvent(proto.WinEvFocused) }
+func (h *Host) Blurred() { h.forwardWindowEvent(proto.WinEvBlurred) }
+func (h *Host) Resized() {
+	if h.mount != nil {
+		h.mount.OnParentResized()
+	}
+	h.forwardWindowEvent(proto.WinEvResized)
+}
+func (h *Host) Moved() {
+	if h.mount != nil {
+		h.mount.OnParentMoved()
+	}
+	h.forwardWindowEvent(proto.WinEvMoved)
+}
 func (h *Host) Minimized()         { h.forwardWindowEvent(proto.WinEvMinimized) }
 func (h *Host) Restored()          { h.forwardWindowEvent(proto.WinEvRestored) }
 func (h *Host) Maximized()         { h.forwardWindowEvent(proto.WinEvMaximized) }
@@ -1044,5 +1559,5 @@ func (h *Host) LeftFullScreen()    { h.forwardWindowEvent(proto.WinEvLeftFS) }
 func (h *Host) TitleBarChanged()   { h.forwardWindowEvent(proto.WinEvTitleBar) }
 
 func (h *Host) SurfaceEvent(ev driver.SurfaceEvent) driver.EventOutcome {
-	return h.forwardSurfaceEvent(1, ev)
+	return h.handleHostSurfaceEvent(ev)
 }

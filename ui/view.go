@@ -25,6 +25,7 @@ type ViewOptions struct {
 	RespectTextScale *bool
 	Context          context.Context
 	DisableTasks     bool
+	DisableDevControl bool
 	AsyncL2          bool
 	SyncL2           bool
 }
@@ -549,6 +550,7 @@ func (v *View) Detach() {
 		v.freeSubtree(v.rootNode)
 		v.rootNode = 0
 	}
+	v.detachDev()
 	clear(v.onLayoutMemos)
 }
 
@@ -580,7 +582,7 @@ func (v *View) WaitTasks(ctx context.Context) error {
 	}
 }
 
-func (v *View) launchTaskMeta(fn func(context.Context), _ taskLaunchMeta) (context.CancelFunc, uint64) {
+func (v *View) launchTaskMeta(fn func(context.Context), meta taskLaunchMeta) (context.CancelFunc, uint64) {
 	if v == nil || fn == nil {
 		return nil, 0
 	}
@@ -602,9 +604,15 @@ func (v *View) launchTaskMeta(fn func(context.Context), _ taskLaunchMeta) (conte
 	v.taskNextID++
 	id := v.taskNextID
 	v.taskMu.Unlock()
+	if v.dev != nil && meta.tracked {
+		v.recordTaskStart(id, meta)
+	}
 	go func() {
 		defer func() {
 			cancel()
+			if v.dev != nil {
+				v.recordTaskEnd(id, "completed")
+			}
 			v.taskMu.Lock()
 			v.activeTaskCount--
 			v.activeTasks.Store(int64(v.activeTaskCount))
@@ -619,9 +627,12 @@ func (v *View) launchTaskMeta(fn func(context.Context), _ taskLaunchMeta) (conte
 	return cancel, id
 }
 
-func (v *View) cancelTaskWithReason(_ uint64, cancel context.CancelFunc, _ string) {
+func (v *View) cancelTaskWithReason(id uint64, cancel context.CancelFunc, reason string) {
 	if cancel != nil {
 		cancel()
+	}
+	if v != nil && v.dev != nil {
+		v.recordTaskEnd(id, reason)
 	}
 }
 

@@ -14,6 +14,7 @@ import (
 	"github.com/ekesti/etch/rt/hit"
 	"github.com/ekesti/etch/rt/motion"
 	"github.com/ekesti/etch/rt/pacing"
+	"github.com/ekesti/etch/rt/probe"
 	"github.com/ekesti/etch/sys/input"
 )
 
@@ -182,6 +183,8 @@ type Surface struct {
 	IdleSkips       uint64
 	DeviceLostCount uint64
 	LastStats       gpu.FrameStats
+
+	dev *surfaceDevState
 }
 
 func physPixels(v, scale float32) int {
@@ -470,8 +473,14 @@ func (s *Surface) AttachContent(conn *content.Conn) {
 		conn.Event = s.onEventHook
 	}
 	if s.onDetachHook != nil {
-		conn.Detach = s.onDetachHook
+		conn.Detach = func() {
+			s.DetachDev()
+			s.onDetachHook()
+		}
+	} else {
+		conn.Detach = s.DetachDev
 	}
+	s.AttachDevControl()
 	if s.onAttachHook != nil {
 		s.onAttachHook()
 	}
@@ -586,10 +595,19 @@ func (s *Surface) Resize(w, h, scale float32) {
 
 // HandleEvent processes a single OS/input SurfaceEvent synchronously in L1.
 func (s *Surface) HandleEvent(ev input.SurfaceEvent, now time.Duration) input.EventOutcome {
+	rec := probe.Default()
+	wantInput := rec != nil && rec.Has(probe.MaskInput)
+	var evStart time.Time
+	if wantInput {
+		evStart = time.Now()
+	}
 	s.residency.MarkActive(now)
 	switch ev.Kind {
 	case input.SurfaceResize:
 		s.Resize(float32(ev.Width), float32(ev.Height), s.scale)
+		if wantInput {
+			s.recordProbeInput(ev, evStart, input.OutcomeHandled, 0, false, false, false, false)
+		}
 		return input.OutcomeHandled
 	case input.SurfaceFocus:
 		s.residency.SetFocused(true, now)
@@ -615,18 +633,28 @@ func (s *Surface) HandleEvent(ev input.SurfaceEvent, now time.Duration) input.Ev
 		if s.onEnvHook != nil {
 			s.onEnvHook(s.env, input.EnvAccessibility)
 		}
+		if wantInput {
+			s.recordProbeInput(ev, evStart, input.OutcomeHandled, 0, false, false, false, false)
+		}
 		return input.OutcomeHandled
 	case input.KeyPressed:
 		s.pushEvent(Event{Kind: EventKindInput, Input: ev})
+		out := input.OutcomeHandled
 		if s.textInput.Active && keyMayProduceTextInput(ev) {
-			return input.OutcomeTextInput
+			out = input.OutcomeTextInput
 		}
-		return input.OutcomeHandled
+		if wantInput {
+			s.recordProbeInput(ev, evStart, out, 0, false, false, false, true)
+		}
+		return out
 	case input.KeyReleased, input.ModifiersChanged, input.RawKeyPressed, input.RawKeyReleased,
 		input.TextInput, input.TextComposition, input.AccessAction, input.SurfaceCommand, input.SurfaceCommandEnabled,
 		input.FileDragOver, input.FileDragLeave, input.FileDrop, input.DataDragOver, input.DataDragLeave, input.DataDrop,
 		input.PointerZoom, input.TouchDown, input.TouchMove, input.TouchUp, input.TouchCancel:
 		s.pushEvent(Event{Kind: EventKindInput, Input: ev})
+		if wantInput {
+			s.recordProbeInput(ev, evStart, input.OutcomeHandled, 0, false, false, false, true)
+		}
 		return input.OutcomeHandled
 	case input.PointerScroll:
 		vp := geom.RectF{W: float64(s.width), H: float64(s.height)}
@@ -640,15 +668,24 @@ func (s *Surface) HandleEvent(ev input.SurfaceEvent, now time.Duration) input.Ev
 				s.cmds.push(chanCmd{op: cmdApplyWheel, id: s.scrollChan, val: float32(ev.DY), precise: ev.Precise, phase: ev.ScrollPhase})
 			}
 			s.noteScrollFrame(now, ev.ScrollPhase)
+			if wantInput {
+				s.recordProbeInput(ev, evStart, input.OutcomeHandled, res.ScrollTarget, false, false, false, false)
+			}
 			return input.OutcomeHandled
 		}
 		if res.NeedsL2 {
 			s.pushEvent(Event{Kind: EventKindScroll, NodeID: res.ScrollTarget, NodeGen: res.ScrollGen, Input: ev, RouterRes: res})
+			if wantInput {
+				s.recordProbeInput(ev, evStart, input.OutcomeHandled, res.ScrollTarget, false, false, false, true)
+			}
 			return input.OutcomeHandled
 		}
 		if s.scrollChan.Valid() {
 			s.cmds.push(chanCmd{op: cmdApplyWheel, id: s.scrollChan, val: float32(ev.DY), precise: ev.Precise, phase: ev.ScrollPhase})
 			s.noteScrollFrame(now, ev.ScrollPhase)
+			if wantInput {
+				s.recordProbeInput(ev, evStart, input.OutcomeHandled, 0, false, false, false, false)
+			}
 			return input.OutcomeHandled
 		}
 	}
@@ -676,7 +713,13 @@ func (s *Surface) HandleEvent(ev input.SurfaceEvent, now time.Duration) input.Ev
 			s.pushEvent(Event{Kind: kind, NodeID: nid, NodeGen: ngen, Input: ev, RouterRes: res})
 		}
 		if res.HasHit || res.HoverChanged || res.PressChanged || res.FocusChanged || res.CursorChanged || res.NeedsL2 || res.ClickedNode != 0 {
+			if wantInput {
+				s.recordProbeInput(ev, evStart, input.OutcomeHandled, res.Hit.NodeID, res.HoverChanged, res.PressChanged, res.FocusChanged, res.NeedsL2)
+			}
 			return input.OutcomeHandled
+		}
+		if wantInput {
+			s.recordProbeInput(ev, evStart, input.OutcomeIgnored, res.Hit.NodeID, res.HoverChanged, res.PressChanged, res.FocusChanged, res.NeedsL2)
 		}
 	}
 	return input.OutcomeIgnored
@@ -727,12 +770,27 @@ func (s *Surface) ReadyForPacedFrame() bool {
 
 // StepFrame executes one L1 frame tick, skipping all GPU work when completely idle.
 func (s *Surface) StepFrame(dt, now time.Duration) (rendered bool, err error) {
+	rec := probe.Default()
+	probeOn := rec != nil && rec.Enabled()
+	var frameStart time.Time
+	var animDur, compileDur, renderDur, presentDur, accessDur time.Duration
+	if probeOn {
+		frameStart = time.Now()
+	}
+
 	cmdChanged := s.drainCmds()
 	s.consumeCommits()
+	var animStart time.Time
+	if probeOn {
+		animStart = time.Now()
+	}
 	animating := s.bank.StepAll(dt, s.reducedMotion)
 	motionHint := animating || s.pacer.ScrollGestureActive(now)
 	bankChanged := s.bank.HasPendingChanges()
 	mutated, damage := s.bank.ApplyToScene(s.curSnap, &s.workScene, &s.dirty)
+	if probeOn {
+		animDur = time.Since(animStart)
+	}
 	if len(s.consumedBats) > 0 {
 		for _, b := range s.consumedBats {
 			s.store.MarkLocalDamage(b, &s.workScene, &s.dirty)
@@ -781,7 +839,7 @@ func (s *Surface) StepFrame(dt, now time.Duration) (rendered bool, err error) {
 			}
 			s.resizeGraceUntil = time.Time{}
 		}
-		err = s.renderCurrent()
+		compileDur, renderDur, presentDur, err = s.renderCurrentTimed(probeOn)
 		if errors.Is(err, gpu.ErrFrameSkipped) {
 			s.dirtyRender = true
 		}
@@ -790,7 +848,15 @@ func (s *Surface) StepFrame(dt, now time.Duration) (rendered bool, err error) {
 	s.pacer.EndFrame(now + dt)
 	s.bank.RetireFrame()
 	s.recycleRetiredChannelIDs()
+	var accessStart time.Time
+	if probeOn {
+		accessStart = time.Now()
+	}
 	s.syncPlatformAndViewports(now, motionHint)
+	if probeOn {
+		accessDur = time.Since(accessStart)
+		s.recordProbeStepFrame(now, frameStart, animDur, compileDur, renderDur, presentDur, accessDur, cmdChanged, bankChanged, mutated, damage)
+	}
 	if animating || s.dirtyRender || s.bank.HasPendingChanges() || errors.Is(err, gpu.ErrFrameSkipped) {
 		u := input.FramePaced
 		if !animating && !errors.Is(err, gpu.ErrFrameSkipped) {
@@ -904,14 +970,27 @@ func (s *Surface) CommitDirtyRects(bufferAge uint32, dst []geom.RectF) (rects []
 	return s.dirty.CommitAndResolve(bufferAge, dst)
 }
 
-func (s *Surface) renderCurrent() error {
+func (s *Surface) renderCurrentTimed(measure bool) (compileDur, renderDur, presentDur time.Duration, err error) {
 	age := s.renderer.BufferAge()
 	rects, areaFrac, full := s.dirty.Resolve(age, s.dirtyRects[:0])
 	s.dirtyRects = rects
+	if s.dev != nil {
+		s.dev.mu.Lock()
+		s.dev.lastAreaFrac = areaFrac
+		s.dev.mu.Unlock()
+	}
 	s.workScene.DirtyRects = append(s.workScene.DirtyRects[:0], rects...)
 	cull := SelectSceneCullMode(s.renderer.Caps(), &s.workScene, areaFrac, full)
 	vp := geom.RectF{W: float64(s.width), H: float64(s.height)}
+	var t0 time.Time
+	if measure {
+		t0 = time.Now()
+	}
 	s.rdg.Compile(&s.workScene, s.renderer.Caps(), cull, vp, &s.plan)
+	if measure {
+		compileDur = time.Since(t0)
+		t0 = time.Now()
+	}
 
 	res := s.ResolvedResources()
 	stats, err := s.renderer.Render(&s.workScene, &s.plan, res)
@@ -925,19 +1004,26 @@ func (s *Surface) renderCurrent() error {
 			stats, err = s.renderer.Render(&s.workScene, &s.plan, res)
 		}
 		if err != nil {
-			return err
+			return compileDur, renderDur, presentDur, err
 		}
+	}
+	if measure {
+		renderDur = time.Since(t0)
+		t0 = time.Now()
 	}
 	s.dirty.Commit()
 	s.LastStats = stats
 	s.renderer.Present()
+	if measure {
+		presentDur = time.Since(t0)
+	}
 	if !s.firstPresented {
 		s.firstPresented = true
 		if s.conn != nil && s.conn.Ready != nil {
 			s.conn.Ready()
 		}
 	}
-	return nil
+	return compileDur, renderDur, presentDur, nil
 }
 
 func (s *Surface) syncPlatformAndViewports(now time.Duration, scrollOrMotion bool) {

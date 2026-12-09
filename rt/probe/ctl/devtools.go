@@ -23,6 +23,7 @@ const (
 	CmdProbe        = "probe"
 	CmdSession      = "session"
 	CmdScreenshot   = "screenshot"
+	CmdCapture      = "capture"
 	CmdChain        = "chain"
 	CmdRule         = "rule"
 	CmdComplete     = "complete"
@@ -469,20 +470,49 @@ func LavenderTelemetryFromFrame(f probe.FrameRecord) LavenderTelemetry {
 	}
 }
 
+// SceneStoreStats summarizes L1 SceneStore retained segment & pool telemetry.
+type SceneStoreStats struct {
+	Segments       int    `json:"segments"`
+	OrderLen       int    `json:"order_len"`
+	StoreVersion   uint64 `json:"store_version"`
+	FullPoolDirty  bool   `json:"full_pool_dirty,omitempty"`
+	DirtyItemRange int    `json:"dirty_item_ranges,omitempty"`
+}
+
+// RDGPassSummary describes a compiled RDG pass for X-Ray & Scrubber views.
+type RDGPassSummary struct {
+	Index      int    `json:"index"`
+	Kind       string `json:"kind"`
+	Blend      string `json:"blend,omitempty"`
+	Mask       string `json:"mask,omitempty"`
+	SpanStart  uint32 `json:"span_start"`
+	SpanCount  uint32 `json:"span_count"`
+	TargetW    uint32 `json:"target_w,omitempty"`
+	TargetH    uint32 `json:"target_h,omitempty"`
+	Memoryless bool   `json:"memoryless,omitempty"`
+}
+
 // L1Bundle summarizes live L1 Surface, Pacer, ChannelBank, Hit, Probe, and GPU telemetry.
 type L1Bundle struct {
-	Surface   L1SurfaceInfo      `json:"surface"`
-	Pacer     L1PacerInfo        `json:"pacer"`
-	Channels  []L1MotionTrack    `json:"channels,omitempty"`
-	Hit       L1HitInfo          `json:"hit"`
-	Probe     L1ProbeInfo        `json:"probe"`
-	Telemetry *LavenderTelemetry `json:"telemetry,omitempty"`
+	Surface       L1SurfaceInfo      `json:"surface"`
+	Pacer         L1PacerInfo        `json:"pacer"`
+	Channels      []L1MotionTrack    `json:"channels,omitempty"`
+	Hit           L1HitInfo          `json:"hit"`
+	Probe         L1ProbeInfo        `json:"probe"`
+	SceneStore    *SceneStoreStats   `json:"scene_store,omitempty"`
+	DirtyAreaFrac float32            `json:"dirty_area_frac,omitempty"`
+	Telemetry     *LavenderTelemetry `json:"telemetry,omitempty"`
 }
 
 // XrayBundle summarizes live compositor/RDG/ChannelBank pipeline telemetry for `etch ctl xray`.
 type XrayBundle struct {
 	Backend      string                `json:"backend,omitempty"`
 	Surfaces     int                   `json:"surfaces"`
+	CullMode     string                `json:"cull_mode,omitempty"`
+	RDGMode      string                `json:"rdg_mode,omitempty"`
+	DirtyArea    float32               `json:"dirty_area_frac,omitempty"`
+	Passes       []RDGPassSummary      `json:"passes,omitempty"`
+	SceneStore   *SceneStoreStats      `json:"scene_store,omitempty"`
 	Telemetry    LavenderTelemetry     `json:"telemetry"`
 	Channels     []L1MotionTrack       `json:"channels,omitempty"`
 	RecentInputs []InputEventRecord    `json:"recent_inputs,omitempty"`
@@ -509,6 +539,61 @@ type ExplainPixelResult struct {
 	Primitives  []PixelPrimHit `json:"primitives,omitempty"`
 	L2HitIDs    []uint64       `json:"l2_hit_ids,omitempty"`
 	L2TopTestID string         `json:"l2_top_testid,omitempty"`
+	L2TopLabel  string         `json:"l2_top_label,omitempty"`
+}
+
+// FrameCaptureSummary summarizes one captured L0 GPUScene + RDGPlan frame for X-Ray and Scrubber.
+type FrameCaptureSummary struct {
+	CaptureID      uint64  `json:"capture_id"`
+	TimestampNS    int64   `json:"timestamp_ns"`
+	FrameSeq       uint64  `json:"frame_seq"`
+	Viewport       [2]int  `json:"viewport"`
+	Scale          float32 `json:"scale"`
+	ItemCount      int     `json:"item_count"`
+	ParamCount     int     `json:"param_count"`
+	TransformCount int     `json:"transform_count"`
+	ClipCount      int     `json:"clip_count"`
+	GlyphCount     int     `json:"glyph_count"`
+	LayerOpCount   int     `json:"layer_op_count"`
+	SpanCount      int     `json:"span_count"`
+	PassCount      int     `json:"pass_count"`
+	CullMode       string  `json:"cull_mode,omitempty"`
+	RDGMode        string  `json:"rdg_mode,omitempty"`
+	DirtyAreaFrac  float32 `json:"dirty_area_frac,omitempty"`
+	DamageRects    int     `json:"damage_rects,omitempty"`
+	FullDamage     bool    `json:"full_damage,omitempty"`
+	ScratchRTBytes uint64  `json:"scratch_rt_bytes,omitempty"`
+	EarlyZPrims    int     `json:"early_z_prims,omitempty"`
+}
+
+// FrameCaptureSpan summarizes one GPUScene draw span inside a captured frame.
+type FrameCaptureSpan struct {
+	Index          int    `json:"index"`
+	LayerOpIdx     int32  `json:"layer_op_idx"`
+	FirstItem      uint32 `json:"first_item"`
+	ItemCount      uint32 `json:"item_count"`
+	DepthBiasPassA bool   `json:"depth_bias_pass_a,omitempty"`
+	Bounds         Rect   `json:"bounds"`
+}
+
+// FrameCaptureItem summarizes one GPUScene item inside a captured frame for the Scrubber/Inspector.
+type FrameCaptureItem struct {
+	Index   int     `json:"index"`
+	Kind    string  `json:"kind"`
+	Aux     uint16  `json:"aux,omitempty"`
+	ClipIdx int32   `json:"clip_idx"`
+	XFIdx   uint16  `json:"xf_idx"`
+	NodeID  uint64  `json:"node_id,omitempty"`
+	Bounds  Rect    `json:"bounds"`
+	Opacity float32 `json:"opacity,omitempty"`
+}
+
+// FrameCaptureDump carries a full captured L0 frame breakdown for Scrubber and X-Ray views.
+type FrameCaptureDump struct {
+	Summary FrameCaptureSummary `json:"summary"`
+	Spans   []FrameCaptureSpan  `json:"spans,omitempty"`
+	Passes  []RDGPassSummary    `json:"passes,omitempty"`
+	Items   []FrameCaptureItem  `json:"items,omitempty"`
 }
 
 // AuditParityResult is returned by CmdAuditParity to report FramePlan integrity,

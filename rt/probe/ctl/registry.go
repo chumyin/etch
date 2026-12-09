@@ -707,10 +707,10 @@ func LookupScopeMeta(scopeID uint32) (ScopeMeta, bool) {
 	return ScopeMeta{}, false
 }
 
-// RegisterHooks registers dynamic RuntimeInfo / SnapshotMemory hooks used by the
-// process-singleton control server, returning an idempotent unregister function.
+// RegisterHooks registers dynamic RuntimeInfo / SnapshotMemory / L1 / Xray / Pixel / Jank hooks
+// used by the process-singleton control server, returning an idempotent unregister function.
 func RegisterHooks(h Hooks) func() {
-	if h.Info == nil && h.SnapshotMemory == nil {
+	if h.Info == nil && h.SnapshotMemory == nil && h.L1 == nil && h.Xray == nil && h.Pixel == nil && h.Jank == nil {
 		return func() {}
 	}
 	return regHookList.add(h)
@@ -737,6 +737,22 @@ func dynamicHooks() Hooks {
 				probe.FillGoMemStats(&out)
 			}
 			return out
+		},
+		L1: func() L1Bundle {
+			for _, h := range regHookList.snapshotRev() {
+				if h.L1 != nil {
+					return h.L1()
+				}
+			}
+			return L1Bundle{}
+		},
+		Xray: func() XrayBundle {
+			for _, h := range regHookList.snapshotRev() {
+				if h.Xray != nil {
+					return h.Xray()
+				}
+			}
+			return XrayBundle{}
 		},
 	}
 }
