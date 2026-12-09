@@ -668,6 +668,7 @@ func (v *View) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 				ss.segAbsX, ss.segAbsY = box.AbsX, box.AbsY
 			}
 			if hdr.Dirty&(nodeDirtySubtreeEmit|nodeDirtyEmitSelf) == 0 {
+				ss.segCtx.xfIdx, ss.segCtx.clipIdx = scCtx.xfIdx, scCtx.clipIdx
 				v.flushChrome(ws, false)
 				ws.batch.Order = append(ws.batch.Order, rt.OrderEntry{ID: ss.segID, BaseXF: scCtx.xfIdx, BaseClip: scCtx.clipIdx})
 				ws.chromeMark = v.enc.MarkSegment()
@@ -691,6 +692,7 @@ func (v *View) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 				}
 				ss.segBounds = shiftedBounds
 				ss.segAbsX, ss.segAbsY = box.AbsX, box.AbsY
+				ss.segCtx.xfIdx, ss.segCtx.clipIdx = scCtx.xfIdx, scCtx.clipIdx
 				ws.batch.Order = append(ws.batch.Order, rt.OrderEntry{ID: ss.segID, DX: dx, DY: dy, BaseXF: scCtx.xfIdx, BaseClip: scCtx.clipIdx})
 				ws.chromeMark = v.enc.MarkSegment()
 				return false
@@ -759,6 +761,7 @@ func (v *View) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 			if tx.segValid && tx.segID != 0 && clean && tx.segCtx.scale == ws.scale && tx.segOX == box.AbsX && tx.segOY == box.AbsY &&
 				tx.segCol == col && tx.segCtx.parentXF == scCtx.parentXF && tx.segCtx.hasParClip == scCtx.hasParClip &&
 				(!scCtx.hasParClip || tx.segCtx.parClip == scCtx.parClip) && (!hasClip || (tx.segCtx.hasClip && tx.segCtx.clip == clip)) {
+				tx.segCtx.xfIdx, tx.segCtx.clipIdx = scCtx.xfIdx, scCtx.clipIdx
 				v.flushChrome(ws, false)
 				ws.batch.Order = append(ws.batch.Order, rt.OrderEntry{ID: tx.segID, BaseXF: scCtx.xfIdx, BaseClip: scCtx.clipIdx})
 				ws.chromeMark = v.enc.MarkSegment()
@@ -1084,10 +1087,10 @@ func (v *View) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 				}
 				var ovX, ovY float64
 				if axes&ScrollHorizontal != 0 {
-					ovX = max(rect.W, 512)
+					ovX = max(rect.W*2, 1024)
 				}
 				if axes&ScrollVertical != 0 {
-					ovY = max(rect.H, 512)
+					ovY = max(rect.H*2, 1024)
 				}
 				scrollOverscan = float32(max(ovX, ovY))
 				childClip = geom.RectF{X: base.X + float64(scrollOX) - ovX, Y: base.Y + float64(scrollOY) - ovY, W: base.W + 2*ovX, H: base.H + 2*ovY}

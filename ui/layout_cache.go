@@ -33,7 +33,7 @@ func (v *View) layoutAll() {
 
 	for sid, sn := range v.scrolls {
 		if sn != nil && sn.hasDeferred && v.nodeAlive(sid) {
-			if _, sy := v.scrollOffsetForLayout(sid); math.Abs(float64(sy-sn.lastLayoutScrollY)) > float64(sn.lastOverscan*0.5) {
+			if _, sy := v.scrollOffsetForLayout(sid); math.Abs(float64(sy-sn.lastLayoutScrollY)) > float64(sn.lastOverscan*0.25) {
 				v.markNodeDirty(sid, nodeDirtyLayout)
 			}
 		}
@@ -180,7 +180,7 @@ func (v *View) computeDeferWindowForNode(id NodeID, vpH float32) (active bool, w
 		chain[n] = cur
 		n++
 	}
-	ov := max(vpH, 512)
+	ov := max(vpH*2, 1024)
 	active, winTop, winBot, scrollNode = true, -ov, vpH+ov, 0
 	for i := n - 1; i >= 0; i-- {
 		anc := chain[i]
@@ -192,7 +192,7 @@ func (v *View) computeDeferWindowForNode(id NodeID, vpH float32) (active bool, w
 		winBot -= box.Rect[1]
 		if v.sty(anc).HasScroll && box.Rect[3] > 0 {
 			_, sy := v.scrollOffsetForLayout(anc)
-			sov := max(box.Rect[3], 512)
+			sov := max(box.Rect[3]*2, 1024)
 			active, winTop, winBot, scrollNode = true, sy-sov, sy+box.Rect[3]+sov, anc
 		}
 	}
@@ -388,6 +388,28 @@ func (v *View) syncScrollLayoutExtents(id NodeID, contentW, contentH, vpW, vpH f
 func (v *View) scrollOffsetForLayout(id NodeID) (sx, sy float32) {
 	sn := v.scrolls[id]
 	if id == 0 || sn == nil {
+		return 0, 0
+	}
+	if v.asyncL2.Load() {
+		if sn.state != nil {
+			sn.state.mu.Lock()
+			if sn.state.pendingSync {
+				sx, sy = sn.state.offset[0], sn.state.offset[1]
+				sn.hasVPScroll = false
+				sn.state.mu.Unlock()
+				return sx, sy
+			}
+			sn.state.mu.Unlock()
+		}
+		if sn.hasVPScroll {
+			return sn.vpScrollX, sn.vpScrollY
+		}
+		if sn.state != nil {
+			sn.state.mu.Lock()
+			sx, sy = sn.state.offset[0], sn.state.offset[1]
+			sn.state.mu.Unlock()
+			return sx, sy
+		}
 		return 0, 0
 	}
 	if sn.state != nil {

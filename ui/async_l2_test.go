@@ -6,6 +6,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ekesti/etch/gfx/scene"
+	"github.com/ekesti/etch/rt/motion"
 	"github.com/ekesti/etch/sys/input"
 )
 
@@ -139,4 +141,78 @@ func TestAsyncL2ConcurrentEmitAndL1HitIndexRace(t *testing.T) {
 	}
 	close(stop)
 	<-done
+}
+
+func TestCaseBSegmentReuseRefreshesTransformIdx(t *testing.T) {
+	showSpin := NewState(false)
+	label := NewState("value-0")
+	scroll := NewScrollState()
+	var labelID NodeID
+
+	v := NewHeadlessView(nil, 800, 600, 1, func(c *Ctx) {
+		Col(c).Size(Px(800), Px(600)).Bg(Hex(0xFFFFFF)).Body(func() {
+			Scope(c, func(c *Ctx) {
+				if showSpin.Get(c) {
+					ang := Tween(c, true, 0, 6.28, motion.TweenSpec{Duration: time.Second, Repeat: -1}, 0)
+					Box(c).Size(Px(24), Px(24)).Bg(Hex(0x3B82F6)).BindRotate(ang)
+				}
+			})
+			Col(c).Scroll(ScrollOpts{State: scroll, Axes: ScrollVertical}).Size(Px(800), Px(400)).Body(func() {
+				h := TextState(c, label).Size(Px(120), Px(24)).Fg(Hex(0x111111))
+				labelID = h.id
+				Box(c).Size(Px(100), Px(800))
+			})
+		})
+	}, ViewOptions{DisableTasks: true})
+	defer v.Detach()
+
+	scrollYOffset := float32(42)
+	dt := 8 * time.Millisecond
+	now := 16 * time.Millisecond
+	if _, err := v.StepFrame(dt, now); err != nil {
+		t.Fatalf("initial StepFrame: %v", err)
+	}
+	scroll.ScrollTo(0, scrollYOffset)
+	now += dt
+	if _, err := v.StepFrame(dt, now); err != nil {
+		t.Fatalf("scroll StepFrame: %v", err)
+	}
+	tx0 := v.nodeText(labelID)
+	if tx0 == nil || !tx0.segValid {
+		t.Fatalf("expected valid retained TextState segment, got %+v", tx0)
+	}
+
+	// Mounting the rotating box shifts Scroll's transform slot via Case B reuse.
+	showSpin.Set(true)
+	now += dt
+	if _, err := v.StepFrame(dt, now); err != nil {
+		t.Fatalf("toggle StepFrame: %v", err)
+	}
+
+	// Fast-path TextState update must still target Scroll's live transform slot (TY == -42), never the spinner's slot.
+	label.Set("value-1")
+	now += dt
+	if _, err := v.StepFrame(dt, now); err != nil {
+		t.Fatalf("update StepFrame: %v", err)
+	}
+	ws := v.Surface().WorkScene()
+	foundGlyphRun := false
+	for _, it := range ws.Items {
+		k, _, _ := scene.UnpackItemKind(it.Kind)
+		if k != scene.KindGlyphRun {
+			continue
+		}
+		foundGlyphRun = true
+		gotXF, _ := scene.UnpackXFFlags(it.XFFlags)
+		if int(gotXF) >= len(ws.Transforms) {
+			t.Fatalf("TextState GlyphRun XFIdx=%d out of range (%d)", gotXF, len(ws.Transforms))
+		}
+		gotTY := ws.Transforms[gotXF].H[1][3]
+		if gotTY != -scrollYOffset {
+			t.Fatalf("TextState GlyphRun XFIdx=%d has TY=%v, want %v (Scroll transform)", gotXF, gotTY, -scrollYOffset)
+		}
+	}
+	if !foundGlyphRun {
+		t.Fatalf("expected at least one KindGlyphRun item in WorkScene (%d items)", len(ws.Items))
+	}
 }

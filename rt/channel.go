@@ -830,8 +830,8 @@ func (b *ChannelBank) ViewportNeeds(snap *FrameSnapshot, dst []ViewportNeed) []V
 		ox, _ := b.Value(vp.ScrollChannelX)
 		oy, _ := b.Value(vp.ScrollChannelY)
 		if vp.ViewportID&(1<<63) != 0 {
-			half := float64(vp.OverscanPx) * 0.5
-			if math.Abs(float64(ox-vp.OriginX)) <= half && math.Abs(float64(oy-vp.OriginY)) <= half {
+			thresh := float64(vp.OverscanPx) * 0.25
+			if math.Abs(float64(ox-vp.OriginX)) <= thresh && math.Abs(float64(oy-vp.OriginY)) <= thresh {
 				continue
 			}
 		}

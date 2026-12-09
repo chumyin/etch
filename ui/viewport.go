@@ -191,6 +191,9 @@ func (v *View) onViewportNeed(need rt.ViewportNeed) {
 	if need.ViewportID&(1<<63) != 0 {
 		sid := NodeID(need.ViewportID &^ (1 << 63))
 		if v.nodeAlive(sid) {
+			if sn := v.scrolls[sid]; sn != nil {
+				sn.vpScrollX, sn.vpScrollY, sn.hasVPScroll = need.OffsetX, need.OffsetY, true
+			}
 			v.markNodeDirty(sid, nodeDirtyLayout)
 		}
 		v.markLayoutDirty()

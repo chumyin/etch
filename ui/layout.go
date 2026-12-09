@@ -320,7 +320,7 @@ func (v *View) layoutNodeAt(id NodeID, x, y, availW, availH float32, forceW, for
 			childInnerH = scrollUnbounded
 			if !hugH && innerH > 0 {
 				_, sy := v.scrollOffsetForLayout(id)
-				ov := max(innerH, 512)
+				ov := max(innerH*2, 1024)
 				v.deferClipActive = v.surf == nil || !v.surf.AccessibilityOn()
 				v.deferWinTop = sy - ov
 				v.deferWinBot = sy + innerH + ov

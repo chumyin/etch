@@ -335,6 +335,9 @@ type scrollNodeState struct {
 	hasDeferred       bool
 	lastLayoutScrollY float32
 	lastOverscan      float32
+	vpScrollX         float32
+	vpScrollY         float32
+	hasVPScroll       bool
 }
 
 type anchorNodeState struct {
