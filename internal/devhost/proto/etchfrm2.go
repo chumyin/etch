@@ -160,7 +160,8 @@ type (
 		NodeID         uint64  `json:"node_id"`
 		Kind           uint8   `json:"kind"`
 		Transform      uint16  `json:"transform"`
-		LocalX, LocalY float32 `json:"local_x"`
+		LocalX         float32 `json:"local_x"`
+		LocalY         float32 `json:"local_y"`
 	}
 )
 

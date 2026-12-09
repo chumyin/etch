@@ -108,14 +108,19 @@ func (c *dxcCompiler) compile(src, entry, profile string) ([]byte, error) {
 		return nil, hrErr("IDxcResult::GetOutput(DXC_OUT_OBJECT)", hr)
 	}
 	defer releaseCOM(blob)
-	ptr := com1(blob, slotBlobGetPtr)
+	ptr := com1Ptr(blob, slotBlobGetPtr)
 	sz := int(com1(blob, slotBlobGetSize))
-	if ptr == 0 || sz <= 0 {
+	if ptr == nil || sz <= 0 {
 		return nil, fmt.Errorf("d3d12: empty DXIL output for %s", entry)
 	}
 	out := make([]byte, sz)
-	copy(out, unsafe.Slice((*byte)(unsafe.Pointer(ptr)), sz))
+	copy(out, unsafe.Slice((*byte)(ptr), sz))
 	return out, nil
+}
+
+func com1Ptr(obj uintptr, slot int) unsafe.Pointer {
+	p := com1(obj, slot)
+	return *(*unsafe.Pointer)(unsafe.Pointer(&p))
 }
 
 func dxcResultErrors(resObj uintptr) string {
@@ -125,10 +130,10 @@ func dxcResultErrors(resObj uintptr) string {
 		return ""
 	}
 	defer releaseCOM(errBlob)
-	ptr := com1(errBlob, slotBlobGetPtr)
+	ptr := com1Ptr(errBlob, slotBlobGetPtr)
 	sz := int(com1(errBlob, slotBlobGetSize))
-	if ptr == 0 || sz <= 0 {
+	if ptr == nil || sz <= 0 {
 		return ""
 	}
-	return string(unsafe.Slice((*byte)(unsafe.Pointer(ptr)), sz))
+	return string(unsafe.Slice((*byte)(ptr), sz))
 }

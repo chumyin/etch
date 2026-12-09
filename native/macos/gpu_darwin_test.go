@@ -3,9 +3,7 @@
 package macos
 
 import (
-	"image"
 	"testing"
-
 )
 
 func TestMacOSGPUInteropZeroCopy(t *testing.T) {

@@ -119,6 +119,9 @@ func (g *DirtyGrid) CommitAndResolve(bufferAge uint32, dst []geom.RectF) (rects 
 	if totalCells == 0 {
 		return dst[:0], 0, false
 	}
+	if totalCells >= dirtyCols*dirtyRows {
+		return dst[:0], 1.0, true
+	}
 	areaFrac = float32(totalCells) / float32(dirtyCols*dirtyRows)
 	if len(dst) > maxDirtyRect {
 		// Merge into a single tight bounding rect when fragmented across >8 tiles.

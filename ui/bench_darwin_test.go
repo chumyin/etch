@@ -184,3 +184,72 @@ func TestWave4Section32E2EMetal3Gates2560x1600(t *testing.T) {
 	t.Logf("WAVE4_GATES HoverRow_3000=%.2fus Studio1_renders=%d Studio3=%.2fus Studio4_idle=%d",
 		hoverP50, stallRenders, s3P50, idleRenders)
 }
+
+func TestStudio2SpatialPan2400Metal3Gate2560x1600(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping 2560x1600 Studio2 Metal 3 gate under -short")
+	}
+	const W, H = 2560, 1600
+	r, err := metal.NewOffscreenRenderer(W, H, 1)
+	if err != nil {
+		t.Fatalf("NewOffscreenRenderer: %v", err)
+	}
+	defer r.Destroy()
+
+	var panVal *State[float32]
+	v := NewHeadlessView(r, W, H, 1, func(c *Ctx) {
+		if panVal == nil {
+			panVal = UseState(c, float32(0))
+		}
+		px := Spring(c, panVal.Get(c), SpringSnappy)
+		Col(c).Size(Px(W), Px(H)).Bg(Hex(0x0B1020)).Body(func() {
+			// 2,400 spread spatial cards (60 cols x 40 rows, ~1k+ visible) panned via O(1) TransformBuf.
+			Box(c).Float().Pos(0, 0).Size(Px(3840), Px(1600)).BindTranslateX(px).Body(func() {
+				for i := range 2400 {
+					col := float32((i % 60) * 62)
+					row := float32((i / 60) * 38)
+					cMix := uint32(0x1E293B + ((i * 7) & 0x1F) + (((i * 13) & 0x1F) << 8) + (((i * 23) & 0x3F) << 16))
+					Box(c).Float().Pos(col, row).Size(Px(54), Px(30)).Bg(Hex(cMix)).Radius(6)
+				}
+			})
+		})
+	}, ViewOptions{DisableTasks: true})
+
+	v.RebuildFrame()
+	dt := 8 * time.Millisecond
+	now := 16 * time.Millisecond
+	panVal.Set(240)
+	v.RebuildFrame()
+	for range 25 {
+		if _, err := v.StepFrame(dt, now); err != nil {
+			t.Fatalf("Studio2 warmup StepFrame: %v", err)
+		}
+		now += dt
+	}
+
+	panVal.Set(480)
+	v.RebuildFrame()
+	rebuildsBefore := v.Dev().Diagnostics().ScopeRebuilds
+	s2GPUs := make([]float64, 0, 30)
+	for range 30 {
+		rendered, err := v.StepFrame(dt, now)
+		now += dt
+		if err != nil {
+			t.Fatalf("Studio2 StepFrame: %v", err)
+		}
+		if rendered {
+			s2GPUs = append(s2GPUs, r.LastGPUDurationUS())
+		}
+	}
+	if len(s2GPUs) == 0 {
+		t.Fatalf("Studio2 rendered 0 frames")
+	}
+	s2P50 := medianF64(s2GPUs)
+	if v.Dev().Diagnostics().ScopeRebuilds != rebuildsBefore {
+		t.Fatalf("Studio2 pan must not rebuild L2 scopes")
+	}
+	t.Logf("WAVE4_STUDIO2 Studio2_2400_GPU=%.2fus (<=250us)", s2P50)
+	if s2P50 > 250.0 {
+		t.Fatalf("Studio2 GPU p50 = %.2fus > 250us gate", s2P50)
+	}
+}
