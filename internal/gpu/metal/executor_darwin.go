@@ -517,7 +517,7 @@ func (r *Renderer) prepareSpansAndCull(sc *scene.GPUScene, useCPU bool, slot *fr
 	nChunks, indBytes := max(uint32(len(r.chunksHost)), 1), max(uint64(max(nSpans, 1))*2*16, 64)
 	slot.cullCounts.ensure(d, rs, uint64(nChunks)*8)
 	slot.cullOffsets.ensure(d, rs, uint64(nChunks)*8)
-	slot.visAllIds.ensure(d, rs, max(uint64(nItems)*scene.MaxGlyphsPerRun*4, 64))
+	slot.visAllIds.ensure(d, rs, max(uint64(len(sc.Items)+len(sc.Glyphs))*4, 64))
 	slot.visOpqIds.ensure(d, rs, max(uint64(nItems)*4, 64))
 	slot.indArgs.ensure(d, rs, indBytes)
 	if slot.indArgs.ptr != nil {
@@ -601,6 +601,9 @@ func (r *Renderer) encodeROIBlur(ce, targetTex id, slot *frameSlot, td gpu.RDGTa
 }
 func (r *Renderer) resolveSceneTextures(sc *scene.GPUScene, res gpu.Resources, seq uint64, slot *frameSlot) {
 	if slot.texSlotMap.ptr == nil || (res.Images == nil && res.Textures == nil) {
+		return
+	}
+	if sc.SnapGen != 0 && sc.SceneFlags&(scene.SceneFlagHasImages|scene.SceneFlagHasCustom) == 0 {
 		return
 	}
 	slotMap := unsafe.Slice((*uint16)(slot.texSlotMap.ptr), 65536)

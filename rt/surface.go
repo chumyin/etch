@@ -121,12 +121,14 @@ type Surface struct {
 	renderer  gpu.Renderer
 	conn      *content.Conn
 
-	pendingSnap atomic.Pointer[FrameSnapshot]
-	snapPool    [8]atomic.Pointer[FrameSnapshot]
-	activeSnap  FrameSnapshot
-	curSnap     *FrameSnapshot
-	workScene   scene.GPUScene
-	dirtyRects  []geom.RectF
+	pendingSnap    atomic.Pointer[FrameSnapshot]
+	snapPool       [2]atomic.Pointer[FrameSnapshot]
+	activeSnap     FrameSnapshot
+	curSnap        *FrameSnapshot
+	workScene      scene.GPUScene
+	baseTransforms []scene.TransformGPU
+	baseParams     []scene.ParamEntry
+	dirtyRects     []geom.RectF
 	vpNeeds     []ViewportNeed
 	scrollChan  ChannelID
 
@@ -659,7 +661,9 @@ func (s *Surface) consumeSnapshot() {
 	dst.DriverOverlays = append(dst.DriverOverlays[:0], pending.DriverOverlays...)
 	dst.Viewports = append(dst.Viewports[:0], pending.Viewports...)
 	dst.DevItemToNode = append(dst.DevItemToNode[:0], pending.DevItemToNode...)
-	copyGPUScene(&s.workScene, &pending.Scene)
+	pending.Scene, s.workScene = s.workScene, pending.Scene
+	s.baseTransforms = append(s.baseTransforms[:0], s.workScene.Transforms...)
+	s.baseParams = append(s.baseParams[:0], s.workScene.Params...)
 	s.hitIdx.Load(pending.Hits)
 	s.access.Reset()
 	for _, an := range pending.AccessNodes {
@@ -825,18 +829,4 @@ func (s *Surface) wake() {
 		}
 		s.conn.Surface.RequestFrame(urgency)
 	}
-}
-
-func copyGPUScene(dst, src *scene.GPUScene) {
-	dst.SnapGen, dst.LayoutWidth, dst.LayoutHeight, dst.Scale, dst.ClearColor = src.SnapGen, src.LayoutWidth, src.LayoutHeight, src.Scale, src.ClearColor
-	dst.Items, dst.Bounds, dst.Params = append(dst.Items[:0], src.Items...), append(dst.Bounds[:0], src.Bounds...), append(dst.Params[:0], src.Params...)
-	dst.Transforms, dst.Clips = append(dst.Transforms[:0], src.Transforms...), append(dst.Clips[:0], src.Clips...)
-	dst.Glyphs, dst.GlyphMetrics = append(dst.Glyphs[:0], src.Glyphs...), append(dst.GlyphMetrics[:0], src.GlyphMetrics...)
-	dst.CurveShapes, dst.CurveBands = append(dst.CurveShapes[:0], src.CurveShapes...), append(dst.CurveBands[:0], src.CurveBands...)
-	dst.CurveIndices, dst.CurveSegs = append(dst.CurveIndices[:0], src.CurveIndices...), append(dst.CurveSegs[:0], src.CurveSegs...)
-	dst.Brushes, dst.GradStops = append(dst.Brushes[:0], src.Brushes...), append(dst.GradStops[:0], src.GradStops...)
-	dst.CustomBindings, dst.Patches, dst.Spans = append(dst.CustomBindings[:0], src.CustomBindings...), append(dst.Patches[:0], src.Patches...), append(dst.Spans[:0], src.Spans...)
-	dst.LayerOps, dst.DirtyRects = append(dst.LayerOps[:0], src.LayerOps...), append(dst.DirtyRects[:0], src.DirtyRects...)
-	dst.CompositorLayers, dst.OverlayLayers = append(dst.CompositorLayers[:0], src.CompositorLayers...), append(dst.OverlayLayers[:0], src.OverlayLayers...)
-	dst.Anchors = append(dst.Anchors[:0], src.Anchors...)
 }

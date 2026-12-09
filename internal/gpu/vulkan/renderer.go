@@ -68,6 +68,9 @@ type (
 		lastCPUEncodeUS                                                                  float64
 		lastPresentNS                                                                    int64
 		timelineVal, exportVal, frameSeq                                                 atomic.Uint64
+		lastSnapGen, snapEpoch                                                           uint64
+		patchRing                                                                        [maxInFlight][]uint32
+		patchSeq                                                                         [maxInFlight]uint64
 		swap                                                                             vkSwapchainState
 		acquirer                                                                         swapchainAcquirer
 		acqSems                                                                          []vkSemaphore

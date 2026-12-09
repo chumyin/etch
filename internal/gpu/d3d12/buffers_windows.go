@@ -82,6 +82,7 @@ type gpuBuf struct {
 	stride         uint32
 	elemCount      uint32
 	pendingCopyLen uint64
+	patchedIdxs    []uint32
 	needDefault    bool
 	isUAV          bool
 	curState       uint32
@@ -127,6 +128,7 @@ func (b *gpuBuf) destroy() {
 }
 
 func uploadSlice[T any](dev uintptr, b *gpuBuf, stride uint32, s []T) uint64 {
+	b.patchedIdxs = b.patchedIdxs[:0]
 	if len(s) == 0 {
 		b.ensure(dev, 256, stride)
 		b.elemCount = 1
@@ -145,6 +147,26 @@ func uploadSlice[T any](dev uintptr, b *gpuBuf, stride uint32, s []T) uint64 {
 		}
 	}
 	return bytes
+}
+
+func patchSlice[T any](b *gpuBuf, s []T, indices []uint32) uint64 {
+	if len(indices) == 0 || len(s) == 0 || b.ptr == nil {
+		return 0
+	}
+	var z T
+	sz := uint64(unsafe.Sizeof(z))
+	dst := unsafe.Slice((*T)(b.ptr), len(s))
+	var uploaded uint64
+	for _, idx := range indices {
+		if i := int(idx); i < len(s) {
+			dst[i] = s[i]
+			uploaded += sz
+			if b.needDefault {
+				b.patchedIdxs = append(b.patchedIdxs, idx)
+			}
+		}
+	}
+	return uploaded
 }
 
 type cbvRing struct {
@@ -185,6 +207,8 @@ func (r *cbvRing) destroy() {
 type frameSlot struct {
 	alloc    uintptr
 	fenceVal uint64
+	uploadedEpoch, uploadedFrameSeq uint64
+	uploadedItems, uploadedBounds, uploadedGlyphs, uploadedGMetrics, uploadedCurves, uploadedBrushes, uploadedStops int
 	cbv      cbvRing
 
 	items, bounds, xforms, clips, params, glyphInsts, glyphMetrics gpuBuf

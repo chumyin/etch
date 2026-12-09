@@ -248,6 +248,11 @@ func (e *Encoder) EmitItem(kind scene.ItemKind, paramID scene.ParamID, aux uint8
 	}
 	sc.Items = append(sc.Items, scene.Item{Geom: geom4, Color0: color0, Param: param, Kind: scene.PackItemKind(kind, paramID, aux), ClipIdx: e.curClip, Extra0: extra0, XFFlags: xfFlags})
 	sc.Bounds = append(sc.Bounds, scene.CullBounds{LX0: localBounds[0], LY0: localBounds[1], LX1: localBounds[2], LY1: localBounds[3], XFFlags: xfFlags, SpanID: e.curSpan, PSOBucket: psoBucket})
+	if kind == scene.KindImage {
+		sc.SceneFlags |= scene.SceneFlagHasImages
+	} else if kind == scene.KindCustom {
+		sc.SceneFlags |= scene.SceneFlagHasCustom
+	}
 	e.expandActiveSpanBounds(localBounds)
 	if len(sc.Spans) > 0 && e.curSpan == 0 {
 		sc.Spans[0].ItemCount = uint32(len(sc.Items))

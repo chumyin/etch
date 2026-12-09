@@ -40,10 +40,12 @@ type (
 		Pad0                              uint32
 	}
 	frameSlot struct {
-		cmdPool                                               vkCommandPool
-		cmd                                                   vkCommandBuffer
-		submitVal, stageOff                                   uint64
-		sceneDS                                               vkDescriptorSet
+		cmdPool                                                                                          vkCommandPool
+		cmd                                                                                              vkCommandBuffer
+		submitVal, stageOff, uploadedEpoch, uploadedFrameSeq                                             uint64
+		uploadedItems, uploadedBounds, uploadedGlyphs, uploadedGMetrics, uploadedCurves, uploadedBrushes int
+		uploadedStops                                                                                    int
+		sceneDS                                                                                          vkDescriptorSet
 		sceneDirty                                            bool
 		stageBuf                                              vkBufferMem
 		retiredStage                                          []vkBufferMem
@@ -181,6 +183,49 @@ func uploadHostSlice[T any](d *Device, cmd vkCommandBuffer, slot *frameSlot, b *
 	}
 	var z T
 	return slot.uploadSlice(d, cmd, b, vkBufferUsageStorageBufferBit, unsafe.Pointer(&s[0]), uint64(len(s))*uint64(unsafe.Sizeof(z)))
+}
+
+func patchHostSlice[T any](d *Device, cmd vkCommandBuffer, slot *frameSlot, b *vkBufferMem, s []T, indices []uint32) uint64 {
+	if len(indices) == 0 || len(s) == 0 || b.buf == 0 {
+		return 0
+	}
+	var z T
+	elemBytes := uint64(unsafe.Sizeof(z))
+	if b.ptr != nil {
+		dst := unsafe.Slice((*T)(b.ptr), len(s))
+		var uploaded uint64
+		for _, idx := range indices {
+			if i := int(idx); i < len(s) {
+				dst[i] = s[i]
+				uploaded += elemBytes
+			}
+		}
+		return uploaded
+	}
+	var uploaded uint64
+	for _, idx := range indices {
+		i := int(idx)
+		if i >= len(s) {
+			continue
+		}
+		off := (slot.stageOff + 15) &^ 15
+		if slot.stageBuf.buf == 0 || slot.stageBuf.capBytes < off+elemBytes {
+			if slot.stageBuf.buf != 0 && off > 0 {
+				slot.retiredStage = append(slot.retiredStage, slot.stageBuf)
+				slot.stageBuf = vkBufferMem{}
+			}
+			slot.stageBuf.ensure(d, max(elemBytes*uint64(len(indices)), defaultStagingBytes), vkBufferUsageTransferSrcBit, 0)
+			off = 0
+		}
+		if slot.stageBuf.ptr != nil {
+			*(*T)(unsafe.Add(slot.stageBuf.ptr, off)) = s[i]
+			slot.stageOff = off + elemBytes
+			slot.copyRegion = vkBufferCopy{off, uint64(i) * elemBytes, elemBytes}
+			vkCall5(d.dp.cmdCopyBuffer, cmd, uintptr(slot.stageBuf.buf), uintptr(b.buf), 1, uintptr(unsafe.Pointer(&slot.copyRegion)))
+			uploaded += elemBytes
+		}
+	}
+	return uploaded
 }
 
 func (s *frameSlot) destroy(d *Device) {

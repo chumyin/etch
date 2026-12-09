@@ -131,7 +131,7 @@ func (r *Renderer) Render(sc *scene.GPUScene, plan *gpu.RDGPlan, res gpu.Resourc
 	r.lastCBV, r.lastSlotHeapBase = 0, uint32(r.curSlot*heapOffCountPerSlot)
 
 	r.resolveSceneTextures(sc, res, seq, slot)
-	r.uploadScenePools(sc, slot, &stats)
+	r.uploadScenePools(sc, slot, seq, &stats)
 	useCPU := plan.CullMode == scene.CullCPU || r.hasCustomItems
 	nItems, nSpans, dirtyCount := uint32(len(sc.Items)), uint32(len(sc.Spans)), uint32(len(sc.DirtyRects))
 	r.prepareSpansAndCull(sc, useCPU, slot, nItems, nSpans, vpW, vpH, &stats)
@@ -242,11 +242,20 @@ func (r *Renderer) transitionBuf(b *gpuBuf, wantState uint32) {
 
 func (r *Renderer) flushBufferStaging(slot *frameSlot) {
 	for _, b := range slot.allBufs() {
-		if b.needDefault && b.pendingCopyLen > 0 && b.res != 0 && b.stg != 0 {
+		if b.needDefault && b.res != 0 && b.stg != 0 && (b.pendingCopyLen > 0 || len(b.patchedIdxs) > 0) {
 			r.transitionBuf(b, d3d12ResStateCopyDest)
-			com6(r.cl, slotCLCopyBufferRegion, b.res, 0, b.stg, 0, uintptr(b.pendingCopyLen))
+			if b.pendingCopyLen > 0 {
+				com6(r.cl, slotCLCopyBufferRegion, b.res, 0, b.stg, 0, uintptr(b.pendingCopyLen))
+				b.pendingCopyLen = 0
+			} else {
+				stride := uintptr(b.stride)
+				for _, idx := range b.patchedIdxs {
+					off := uintptr(idx) * stride
+					com6(r.cl, slotCLCopyBufferRegion, b.res, off, b.stg, off, stride)
+				}
+			}
+			b.patchedIdxs = b.patchedIdxs[:0]
 			r.transitionBuf(b, d3d12ResStateAllShaderRes)
-			b.pendingCopyLen = 0
 		}
 	}
 }
@@ -701,6 +710,9 @@ func (r *Renderer) resolveSceneTextures(sc *scene.GPUScene, res gpu.Resources, s
 	if slot.texSlotMap.ptr == nil || (res.Images == nil && res.Textures == nil) {
 		return
 	}
+	if sc.SnapGen != 0 && sc.SceneFlags&(scene.SceneFlagHasImages|scene.SceneFlagHasCustom) == 0 {
+		return
+	}
 	slotMap := unsafe.Slice((*uint16)(slot.texSlotMap.ptr), 65536)
 	for i := range sc.Items {
 		kind, pidRaw, _ := scene.UnpackItemKind(sc.Items[i].Kind)
@@ -772,27 +784,79 @@ func (r *Renderer) prepareAtlasBindings(slot *frameSlot, whiteTex, zeroTex gpuTe
 	}
 }
 
-func (r *Renderer) uploadScenePools(sc *scene.GPUScene, slot *frameSlot, stats *gpu.FrameStats) {
+func (r *Renderer) uploadScenePools(sc *scene.GPUScene, slot *frameSlot, seq uint64, stats *gpu.FrameStats) {
 	d := r.dev.dev
 	r.dirtyHost = r.dirtyHost[:0]
 	for _, dr := range sc.DirtyRects {
 		r.dirtyHost = append(r.dirtyHost, [4]float32{float32(dr.X), float32(dr.Y), float32(dr.W), float32(dr.H)})
 	}
-	stats.UploadedBytes += uploadSlice(d, &slot.items, 64, sc.Items) +
-		uploadSlice(d, &slot.bounds, 32, sc.Bounds) +
-		uploadSlice(d, &slot.xforms, 112, sc.Transforms) +
+	pr := r.patchRing[r.curSlot][:0]
+	for i := range sc.Patches {
+		pr = append(pr, sc.Patches[i].Slot)
+	}
+	r.patchRing[r.curSlot] = pr
+	r.patchSeq[r.curSlot] = seq
+
+	if sc.SnapGen != 0 && sc.SnapGen != r.lastSnapGen {
+		r.lastSnapGen = sc.SnapGen
+		r.snapEpoch++
+	}
+	curveCount := len(sc.CurveShapes) + len(sc.CurveSegs) + len(sc.CurveBands) + len(sc.CurveIndices)
+	sameSnap := sc.SnapGen != 0 &&
+		slot.uploadedEpoch == r.snapEpoch &&
+		seq > slot.uploadedFrameSeq &&
+		seq-slot.uploadedFrameSeq <= maxInFlight &&
+		slot.uploadedItems == len(sc.Items) &&
+		slot.uploadedBounds == len(sc.Bounds) &&
+		slot.uploadedGlyphs == len(sc.Glyphs) &&
+		slot.uploadedGMetrics == len(sc.GlyphMetrics) &&
+		slot.uploadedCurves == curveCount &&
+		slot.uploadedBrushes == len(sc.Brushes) &&
+		slot.uploadedStops == len(sc.GradStops)
+
+	var uploaded uint64
+	if sameSnap {
+		slot.items.patchedIdxs = slot.items.patchedIdxs[:0]
+		slot.bounds.patchedIdxs = slot.bounds.patchedIdxs[:0]
+		for k := range maxInFlight {
+			if r.patchSeq[k] <= slot.uploadedFrameSeq {
+				continue
+			}
+			uploaded += patchSlice(&slot.items, sc.Items, r.patchRing[k])
+			uploaded += patchSlice(&slot.bounds, sc.Bounds, r.patchRing[k])
+		}
+		slot.uploadedFrameSeq = seq
+	} else {
+		uploaded += uploadSlice(d, &slot.items, 64, sc.Items) +
+			uploadSlice(d, &slot.bounds, 32, sc.Bounds) +
+			uploadSlice(d, &slot.glyphInsts, 8, sc.Glyphs) +
+			uploadSlice(d, &slot.glyphMetrics, 32, sc.GlyphMetrics) +
+			uploadSlice(d, &slot.curveShapes, 32, sc.CurveShapes) +
+			uploadSlice(d, &slot.curveSegs, 32, sc.CurveSegs) +
+			uploadSlice(d, &slot.curveBands, 8, sc.CurveBands) +
+			uploadSlice(d, &slot.curveIndices, 4, sc.CurveIndices) +
+			uploadSlice(d, &slot.brushes, 64, sc.Brushes) +
+			uploadSlice(d, &slot.gradStops, 32, sc.GradStops)
+		if sc.SnapGen != 0 {
+			slot.uploadedEpoch = r.snapEpoch
+			slot.uploadedFrameSeq = seq
+			slot.uploadedItems = len(sc.Items)
+			slot.uploadedBounds = len(sc.Bounds)
+			slot.uploadedGlyphs = len(sc.Glyphs)
+			slot.uploadedGMetrics = len(sc.GlyphMetrics)
+			slot.uploadedCurves = curveCount
+			slot.uploadedBrushes = len(sc.Brushes)
+			slot.uploadedStops = len(sc.GradStops)
+		} else {
+			slot.uploadedEpoch = 0
+		}
+	}
+	uploaded += uploadSlice(d, &slot.xforms, 112, sc.Transforms) +
 		uploadSlice(d, &slot.clips, 48, sc.Clips) +
 		uploadSlice(d, &slot.params, 32, sc.Params) +
-		uploadSlice(d, &slot.glyphInsts, 8, sc.Glyphs) +
-		uploadSlice(d, &slot.glyphMetrics, 32, sc.GlyphMetrics) +
-		uploadSlice(d, &slot.curveShapes, 32, sc.CurveShapes) +
-		uploadSlice(d, &slot.curveSegs, 32, sc.CurveSegs) +
-		uploadSlice(d, &slot.curveBands, 8, sc.CurveBands) +
-		uploadSlice(d, &slot.curveIndices, 4, sc.CurveIndices) +
-		uploadSlice(d, &slot.brushes, 64, sc.Brushes) +
-		uploadSlice(d, &slot.gradStops, 32, sc.GradStops) +
 		uploadSlice(d, &slot.patches, 96, sc.Patches) +
 		uploadSlice(d, &slot.dirtyRects, 16, r.dirtyHost)
+	stats.UploadedBytes += uploaded
 }
 
 func (r *Renderer) prepareSpansAndCull(sc *scene.GPUScene, useCPU bool, slot *frameSlot, nItems, nSpans uint32, vpW, vpH float32, stats *gpu.FrameStats) {
@@ -825,7 +889,7 @@ func (r *Renderer) prepareSpansAndCull(sc *scene.GPUScene, useCPU bool, slot *fr
 	indBytes := max(uint64(max(nSpans, 1))*2*uint64(indStride), 256)
 	slot.cullCounts.ensure(d, uint64(nChunks)*8, 4)
 	slot.cullOffsets.ensure(d, uint64(nChunks)*8, 4)
-	slot.visAllIds.ensure(d, max(uint64(nItems)*scene.MaxGlyphsPerRun*4, 256), 4)
+	slot.visAllIds.ensure(d, max(uint64(len(sc.Items)+len(sc.Glyphs))*4, 256), 4)
 	slot.visOpqIds.ensure(d, max(uint64(nItems)*4, 256), 4)
 	slot.indArgs.ensure(d, indBytes, indStride)
 	stats.Instances = nItems

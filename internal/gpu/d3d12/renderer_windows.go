@@ -57,6 +57,9 @@ type Renderer struct {
 	fence, sharedFence uintptr
 	sharedFenceHandle  uintptr
 	fenceSeq, frameSeq atomic.Uint64
+	lastSnapGen, snapEpoch uint64
+	patchRing          [maxInFlight][]uint32
+	patchSeq           [maxInFlight]uint64
 	slots              [maxInFlight]frameSlot
 	curSlot            int
 	pixelFmt           uint32

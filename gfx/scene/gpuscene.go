@@ -64,6 +64,13 @@ type AnchorDesc struct {
 	Visible   bool
 }
 
+// SceneFlags summarize static primitive kinds present in GPUScene so backends
+// can skip linear scans when no images or custom materials exist.
+const (
+	SceneFlagHasImages uint8 = 1 << 0
+	SceneFlagHasCustom uint8 = 1 << 1
+)
+
 // GPUScene holds the unified, pointer-free GPU pool state emitted per frame snapshot.
 // Call Reset between frames to retain all backing slice capacities with zero allocations.
 type GPUScene struct {
@@ -72,6 +79,7 @@ type GPUScene struct {
 	LayoutHeight float32
 	Scale        float32
 	ClearColor   [4]float32
+	SceneFlags   uint8
 
 	Items          []Item
 	Bounds         []CullBounds
@@ -99,6 +107,7 @@ type GPUScene struct {
 
 // Reset clears all slices while retaining backing storage for 0-alloc snapshot reuse.
 func (s *GPUScene) Reset() {
+	s.SceneFlags = 0
 	s.Items = s.Items[:0]
 	s.Bounds = s.Bounds[:0]
 	s.Params = s.Params[:0]
