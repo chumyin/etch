@@ -2,133 +2,61 @@
 
 package vulkan
 
-import (
-	"github.com/ekesti/etch/gfx/gpu"
-	"github.com/ekesti/etch/internal/os/driver"
-)
+import "github.com/ekesti/etch/gfx/gpu"
 
-// applyResidency performs explicit 3-tier Vulkan device-memory management across
-// staging rings, cached decoded images, blur pyramids, and transient attachments.
-// Callers must pass synced=true (or let applyResidency wait idle) before freeing
-// memory that may still be referenced by submitted command buffers.
-func applyResidency(
-	d *Device,
-	tier driver.ResidencyTier,
-	curFrame uint64,
-	store *vkUploadStore,
-	atlasSync *gpu.AtlasSync,
-	waitIdle func(),
-) uint64 {
-	var releasedBytes uint64
-	switch tier {
-	case driver.ResidencyActive:
+func applyResidency(d *Device, tier gpu.ResidencyTier, curFrame uint64, store *vkUploadStore, atlasSync *gpu.AtlasSync, waitIdle func()) uint64 {
+	if tier == gpu.ResidencyActive || store == nil {
 		return 0
-
-	case driver.ResidencyTier1A:
-		// Trim oversized staging ring buffers above 256 KiB via explicit vkFreeMemory.
-		waited := false
-		for i := range store.stageBuf {
-			if store.stageBuf[i].capBytes > maxIdleStagingBytes {
-				if !waited && waitIdle != nil {
-					waitIdle()
-					waited = true
-				}
-				releasedBytes += store.stageBuf[i].capBytes
-				store.stageBuf[i].destroy(d)
-			}
-		}
-		return releasedBytes
-
-	case driver.ResidencyTier1B:
-		// Free cold (> 60 frames) cached image textures & oversized staging buffers.
-		waited := false
-		for i := range store.stageBuf {
-			if store.stageBuf[i].capBytes > maxIdleStagingBytes {
-				if !waited && waitIdle != nil {
-					waitIdle()
-					waited = true
-				}
-				releasedBytes += store.stageBuf[i].capBytes
-				store.stageBuf[i].destroy(d)
-			}
-		}
-		for idKey, img := range store.images {
-			if img != nil && img.img != 0 && curFrame >= img.lastUsed && curFrame-img.lastUsed >= 60 {
-				if !waited && waitIdle != nil {
-					waitIdle()
-					waited = true
-				}
-				releasedBytes += img.byteSize
-				store.freeTexDescriptor(img.descSet)
-				store.freeTexDescriptor(img.descSetNearest)
-				d.destroyTexture(img)
-				delete(store.images, idKey)
-			}
-		}
-		return releasedBytes
-
-	case driver.ResidencyHidden, driver.ResidencyLowMemory:
-		// Surface hidden or low memory: wait for GPU idle lazily only if freeing resources,
-		// then free staging rings, deferred resources, cold images, and on LowMemory all
-		// cached image textures & reset atlases.
-		waited := false
-		for i := range store.stageBuf {
-			if store.stageBuf[i].capBytes > 0 {
-				if !waited && waitIdle != nil {
-					waitIdle()
-					waited = true
-				}
-				releasedBytes += store.stageBuf[i].capBytes
-				store.stageBuf[i].destroy(d)
-			}
-		}
-		for slot := range maxInFlight {
-			if len(store.deferred[slot]) > 0 || len(store.deferredBufs[slot]) > 0 || len(store.deferredDescSets[slot]) > 0 {
-				if !waited && waitIdle != nil {
-					waitIdle()
-					waited = true
-				}
-				store.gcSlot(slot)
-			}
-		}
-		for idKey, img := range store.images {
-			if img == nil || img.img == 0 {
-				continue
-			}
-			if tier == driver.ResidencyLowMemory || (curFrame >= img.lastUsed && curFrame-img.lastUsed >= 15) {
-				if !waited && waitIdle != nil {
-					waitIdle()
-					waited = true
-				}
-				releasedBytes += img.byteSize
-				store.freeTexDescriptor(img.descSet)
-				store.freeTexDescriptor(img.descSetNearest)
-				d.destroyTexture(img)
-				delete(store.images, idKey)
-			}
-		}
-		if tier == driver.ResidencyLowMemory {
-			for k := range store.atlasPages {
-				for p := range store.atlasPages[k] {
-					ap := &store.atlasPages[k][p]
-					if ap.img != 0 {
-						if !waited && waitIdle != nil {
-							waitIdle()
-							waited = true
-						}
-						releasedBytes += ap.byteSize
-						ds := ap.descSet
-						d.destroyTexture(ap)
-						*ap = vkTex{descSet: ds}
-					}
-				}
-			}
-			store.invalidateBindlessAtlas()
-			if atlasSync != nil {
-				atlasSync.Reset()
-			}
-		}
-		return releasedBytes
 	}
-	return 0
+	var released uint64
+	waited := false
+	ensureWait := func() {
+		if !waited && waitIdle != nil {
+			waitIdle()
+			waited = true
+		}
+	}
+	limit := uint64(bool2Int(tier < gpu.ResidencyHidden)) * maxIdleStagingBytes
+	for i := range store.stageBuf {
+		if store.stageBuf[i].capBytes > limit {
+			ensureWait()
+			released += store.stageBuf[i].capBytes
+			store.stageBuf[i].destroy(d)
+		}
+	}
+	if tier == gpu.ResidencyTier1A {
+		return released
+	}
+	if tier >= gpu.ResidencyHidden {
+		for slot := range maxInFlight {
+			if len(store.retiredTexs[slot]) > 0 || len(store.retiredBufs[slot]) > 0 {
+				ensureWait()
+				store.drainSlot(slot)
+			}
+		}
+	}
+	ageLimit := [2]uint64{60, 15}[bool2Int(tier == gpu.ResidencyHidden)]
+	for idKey, img := range store.images {
+		if img.img != 0 && (tier == gpu.ResidencyLowMemory || (curFrame >= img.lastUsed && curFrame-img.lastUsed >= ageLimit)) {
+			ensureWait()
+			released += img.byteSize
+			d.destroyTexture(&img)
+			delete(store.images, idKey)
+		}
+	}
+	if tier == gpu.ResidencyLowMemory {
+		for k := range store.atlasPages {
+			for p := range store.atlasPages[k] {
+				if ap := &store.atlasPages[k][p]; ap.img != 0 {
+					ensureWait()
+					released += ap.byteSize
+					d.destroyTexture(ap)
+				}
+			}
+		}
+		if atlasSync != nil {
+			atlasSync.Reset()
+		}
+	}
+	return released
 }

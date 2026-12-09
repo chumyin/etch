@@ -16,10 +16,7 @@ func createPlatformSurface(d *Device, nat driver.SurfaceNative) (vkSurfaceKHR, e
 	if nat.MetalLayer == 0 {
 		return 0, fmt.Errorf("vulkan: SurfaceNative missing MetalLayer handle")
 	}
-	ci := vkMetalSurfaceCreateInfoEXT{
-		SType:  vkStructureTypeMetalSurfaceCreateInfoEXT,
-		PLayer: nat.MetalLayer,
-	}
+	ci := vkMetalSurfaceCreateInfoEXT{vkStructureTypeMetalSurfaceCreateInfoEXT, 0, 0, uint64(nat.MetalLayer)}
 	var surf vkSurfaceKHR
 	if res := vkCall4(d.ip.createMetalSurfaceEXT, d.inst, uintptr(unsafe.Pointer(&ci)), 0, uintptr(unsafe.Pointer(&surf))); res != vkSuccess || surf == 0 {
 		return 0, vkErr("vkCreateMetalSurfaceEXT", res)

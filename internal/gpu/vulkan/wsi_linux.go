@@ -15,11 +15,7 @@ func createPlatformSurface(d *Device, nat driver.SurfaceNative) (vkSurfaceKHR, e
 		if !d.hasWaylandWSI || d.ip.createWaylandSurfaceKHR == 0 {
 			return 0, fmt.Errorf("vulkan: VK_KHR_wayland_surface extension unavailable")
 		}
-		ci := vkWaylandSurfaceCreateInfoKHR{
-			SType:   vkStructureTypeWaylandSurfaceCreateInfoKHR,
-			Display: nat.WaylandDisplay,
-			Surface: nat.WaylandSurface,
-		}
+		ci := vkWaylandSurfaceCreateInfoKHR{vkStructureTypeWaylandSurfaceCreateInfoKHR, 0, 0, uint64(nat.WaylandDisplay), uint64(nat.WaylandSurface)}
 		if res := vkCall4(d.ip.createWaylandSurfaceKHR, d.inst, uintptr(unsafe.Pointer(&ci)), 0, uintptr(unsafe.Pointer(&surf))); res != vkSuccess || surf == 0 {
 			return 0, vkErr("vkCreateWaylandSurfaceKHR", res)
 		}
@@ -29,11 +25,7 @@ func createPlatformSurface(d *Device, nat driver.SurfaceNative) (vkSurfaceKHR, e
 		if !d.hasXlibWSI || d.ip.createXlibSurfaceKHR == 0 {
 			return 0, fmt.Errorf("vulkan: VK_KHR_xlib_surface extension unavailable")
 		}
-		ci := vkXlibSurfaceCreateInfoKHR{
-			SType:  vkStructureTypeXlibSurfaceCreateInfoKHR,
-			Dpy:    nat.X11Display,
-			Window: nat.X11Window,
-		}
+		ci := vkXlibSurfaceCreateInfoKHR{vkStructureTypeXlibSurfaceCreateInfoKHR, 0, 0, uint64(nat.X11Display), uint64(nat.X11Window)}
 		if res := vkCall4(d.ip.createXlibSurfaceKHR, d.inst, uintptr(unsafe.Pointer(&ci)), 0, uintptr(unsafe.Pointer(&surf))); res != vkSuccess || surf == 0 {
 			return 0, vkErr("vkCreateXlibSurfaceKHR", res)
 		}

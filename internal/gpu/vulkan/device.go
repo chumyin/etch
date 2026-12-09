@@ -1,180 +1,111 @@
 //go:build (linux || darwin) && !android && (amd64 || arm64)
 
-//go:generate c0
-
 package vulkan
 
 import (
 	"fmt"
 	"log"
+	"math"
 	"os"
 	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"unsafe"
-
-	"github.com/ekesti/etch/gfx/gpu"
 )
 
-// DeviceOptions configures Vulkan instance and logical device creation.
-type DeviceOptions struct {
-	Validation bool
-}
+type (
+	DeviceOptions struct{ Validation bool }
+	corePSOs      struct{ earlyZ, unified, unifiedNoDepth, layerNormal, layerBlend vkPipeline }
+	//c0:callback target=vkDebugMessengerCallback
+	vkDebugMessengerCB func(severity, msgType vkFlags, cbData *vkDebugUtilsMessengerCallbackDataEXT, userData uintptr) uint32
+
+	Device struct {
+		inst                                                                 vkInstance
+		ip                                                                   instanceProcs
+		pd                                                                   vkPhysicalDevice
+		pdProps                                                              vkPhysicalDeviceProperties
+		memProps                                                             vkPhysicalDeviceMemoryProperties
+		qFamily                                                              uint32
+		dev                                                                  vkDevice
+		dp                                                                   deviceProcs
+		queue                                                                vkQueue
+		queueMu, psoMu, customPSOMu                                          sync.Mutex
+		hasWaylandWSI, hasXlibWSI, hasMetalWSI, hasSwapchain                 bool
+		hasBindless, hasDynSampledIdx, hasStorageExtFmts                     bool
+		hasExtMemoryFD, hasDMABuf, hasDRMModifiers, hasExtSemFD              bool
+		hasSync2, hasTimeline, hasDemote, hasMaint4, hasReBAR, unifiedMemory bool
+		debugMessenger                                                       vkDebugUtilsMessengerEXT
+		validationOn                                                         bool
+		validationErrs                                                       atomic.Uint64
+		samplerLinear, samplerNearest                                        vkSampler
+		dslScene, dslSceneTex, dslCustomTex, dslLayer, dslBlur               vkDescriptorSetLayout
+		plScene, plCustom, plLayer, plBlur                                   vkPipelineLayout
+		pipelineCache                                                        vkPipelineCache
+		psoScatterPatch, psoCull, psoCullSpans, psoCullScatter, psoROIBlur   vkPipeline
+		psoSets                                                              map[uint32]*corePSOs
+		shaders                                                              map[string]vkShaderModule
+		imgPool                                                              vkImageMemPool
+		customPSOs                                                           map[customPSOKey]vkPipeline
+		vsCustomMod                                                          vkShaderModule
+		closed, lost                                                         atomic.Bool
+	}
+)
 
 var (
 	sharedMu            sync.Mutex
 	sharedDevice        *Device
-	debugDeviceRegistry sync.Map // uintptr(devicePtr) -> *Device
+	debugDeviceRegistry sync.Map
+	_                   vkDebugMessengerCB = vkDebugMessengerCallback
 )
 
-//c0:callback target=vkDebugMessengerCallback
-type vkDebugMessengerCB func(severity vkFlags, msgType vkFlags, cbData *vkDebugUtilsMessengerCallbackDataEXT, userData uintptr) uint32
-
-var _ vkDebugMessengerCB = vkDebugMessengerCallback
-
-// Device owns the shared VkInstance, VkPhysicalDevice, VkDevice, graphics VkQueue,
-// compiled SPIR-V VkShaderModules, descriptor layouts, samplers, and lock-free PSO cache.
-type Device struct {
-	inst vkInstance
-	ip   instanceProcs
-
-	pd       vkPhysicalDevice
-	pdProps  vkPhysicalDeviceProperties
-	memProps vkPhysicalDeviceMemoryProperties
-	qFamily  uint32
-	dev      vkDevice
-	dp       deviceProcs
-	queue    vkQueue
-	queueMu  sync.Mutex
-
-	hasWaylandWSI         bool
-	hasXlibWSI            bool
-	hasMetalWSI           bool
-	hasSwapchain          bool
-	hasIncrementalPresent bool
-	hasBindless           bool
-	hasDynSampledIdx      bool
-	hasExtMemoryFD        bool
-	hasDMABuf             bool
-	hasDRMModifiers       bool
-	hasExtSemFD           bool
-	unifiedMemory         bool
-	memorylessStencil     bool
-	stencilFmt            uint32
-	depthStencilFmt       uint32
-
-	debugMessenger vkDebugUtilsMessengerEXT
-	validationOn   bool
-	validationErrs atomic.Uint64
-
-	samplerLinear    vkSampler
-	samplerTrilinear vkSampler
-	samplerNearest   vkSampler
-
-	setLayoutSSBO        vkDescriptorSetLayout
-	setLayoutSampler     vkDescriptorSetLayout
-	setLayoutCustomTex   vkDescriptorSetLayout
-	setLayoutBindless    vkDescriptorSetLayout
-	plImageYCbCr         vkPipelineLayout
-	plCustom             vkPipelineLayout
-	plCustomPass         vkPipelineLayout
-
-
-	pipelineCache vkPipelineCache
-	dummySSBO     vkBufferMem
-	shaders       map[string]vkShaderModule
-
-	imgPool vkImageMemPool
-
-	customPSOMu     sync.Mutex
-	customPSOs      map[customPSOKey]vkPipeline
-	vsCustomMod     vkShaderModule
-	vsCustomPassMod vkShaderModule
-
-	closed atomic.Bool
-	lost   atomic.Bool
+func defaultValidation() bool {
+	return os.Getenv("ETCH_VK_VALIDATION") == "1" || strings.Contains(os.Getenv("VK_INSTANCE_LAYERS"), "VK_LAYER_KHRONOS_validation")
 }
 
-// SharedDevice returns a process-wide shared Vulkan Device initialized on demand.
 func SharedDevice() (*Device, error) {
 	sharedMu.Lock()
 	defer sharedMu.Unlock()
 	if sharedDevice != nil && !sharedDevice.closed.Load() && !sharedDevice.lost.Load() {
 		return sharedDevice, nil
 	}
-	dev, err := NewDeviceWithOptions(DeviceOptions{
-		Validation: os.Getenv("ETCH_VK_VALIDATION") == "1",
-	})
-	if err != nil {
-		return nil, err
+	dev, err := NewDevice()
+	if err == nil {
+		sharedDevice = dev
 	}
-	sharedDevice = dev
-	return dev, nil
+	return dev, err
 }
 
-func (d *Device) invalidateOnDeviceLost() {
-	if d == nil {
-		return
-	}
-	d.lost.Store(true)
-	sharedMu.Lock()
-	if sharedDevice == d {
-		sharedDevice = nil
-	}
-	sharedMu.Unlock()
-}
-
-func (d *Device) vkErr(op string, res vkResult) error {
-	if res >= 0 {
-		return nil
-	}
-	if res == vkErrorDeviceLost {
-		d.invalidateOnDeviceLost()
-		return fmt.Errorf("vulkan: %s failed (VkResult=%d): %w", op, res, gpu.ErrDeviceLost)
-	}
-	return fmt.Errorf("vulkan: %s failed (VkResult=%d)", op, res)
-}
-
-// NewDevice creates an isolated Vulkan Device with validation toggled by ETCH_VK_VALIDATION=1.
 func NewDevice() (*Device, error) {
-	return NewDeviceWithOptions(DeviceOptions{
-		Validation: os.Getenv("ETCH_VK_VALIDATION") == "1",
-	})
+	return NewDeviceWithOptions(DeviceOptions{Validation: defaultValidation()})
 }
 
-// NewDeviceWithOptions creates an isolated Vulkan Device with explicit options.
 func NewDeviceWithOptions(opts DeviceOptions) (*Device, error) {
 	if err := loadVulkanLoader(); err != nil {
 		return nil, err
 	}
-
-	d := &Device{
-		validationOn: opts.Validation,
-		shaders:      make(map[string]vkShaderModule, 16),
-		psos:         make(map[psoKey]vkPipeline, 32),
-	}
-
-	if err := d.initInstance(opts); err != nil {
-		d.closeInternal(false)
-		return nil, err
-	}
-	if err := d.pickPhysicalDevice(); err != nil {
-		d.closeInternal(false)
-		return nil, err
-	}
-	if err := d.createLogicalDevice(); err != nil {
-		d.closeInternal(false)
-		return nil, err
-	}
-	if err := d.initPipelineResources(); err != nil {
-		d.closeInternal(false)
-		return nil, err
+	d := &Device{validationOn: opts.Validation, shaders: make(map[string]vkShaderModule, 16), psoSets: make(map[uint32]*corePSOs, 2), customPSOs: make(map[customPSOKey]vkPipeline, 8)}
+	for _, fn := range []func() error{func() error { return d.initInstance(opts) }, d.pickPhysicalDevice, d.createLogicalDevice, d.initPipelineResources} {
+		if err := fn(); err != nil {
+			d.closeInternal(false)
+			return nil, err
+		}
 	}
 	return d, nil
 }
 
-// ValidationErrors returns the count of Vulkan validation error messages observed.
+func (d *Device) vkErr(op string, res vkResult) error {
+	if res == vkErrorDeviceLost && d != nil {
+		d.lost.Store(true)
+		sharedMu.Lock()
+		if sharedDevice == d {
+			sharedDevice = nil
+		}
+		sharedMu.Unlock()
+	}
+	return vkErr(op, res)
+}
+
 func (d *Device) ValidationErrors() uint64 {
 	if d == nil {
 		return 0
@@ -182,397 +113,366 @@ func (d *Device) ValidationErrors() uint64 {
 	return d.validationErrs.Load()
 }
 
-func appendAvailableCString(avail map[string]bool, keep *[][]byte, ptrs *[]*byte, name string) bool {
-	clean := strings.TrimSuffix(name, "\x00")
-	if !avail[clean] {
+func vkEnum[T any](fn uintptr, nargs int, a0, a1 uintptr) ([]T, vkResult) {
+	var n uint32
+	call := func(p uintptr) vkResult {
+		if nargs == 2 {
+			return vkCall2(fn, uintptr(unsafe.Pointer(&n)), p)
+		}
+		if nargs == 3 {
+			return vkCall3(fn, a0, uintptr(unsafe.Pointer(&n)), p)
+		}
+		return vkCall4(fn, a0, a1, uintptr(unsafe.Pointer(&n)), p)
+	}
+	if r := call(0); r < 0 || n == 0 {
+		return nil, r
+	}
+	out := make([]T, n)
+	return out, call(uintptr(unsafe.Pointer(&out[0])))
+}
+
+func addAvailCStr(avail map[string]bool, keep *[][]byte, ptrs *[]*byte, name string) bool {
+	if !avail[strings.TrimSuffix(name, "\x00")] {
 		return false
 	}
-	b := cstr(clean)
-	*keep = append(*keep, b)
-	*ptrs = append(*ptrs, &b[0])
+	b := cstr(name)
+	*keep, *ptrs = append(*keep, b), append(*ptrs, &b[0])
 	return true
 }
 
+func enumExtSet(fn uintptr, nargs int, a0, a1 uintptr, op string) (map[string]bool, error) {
+	exts, res := vkEnum[vkExtensionProperties](fn, nargs, a0, a1)
+	if res < 0 {
+		return nil, vkErr(op, res)
+	}
+	avail := make(map[string]bool, len(exts))
+	for i := range exts {
+		avail[goString(exts[i].ExtensionName[:])] = true
+	}
+	return avail, nil
+}
+
 func (d *Device) initInstance(opts DeviceOptions) error {
-	var extCount uint32
-	if res := vkCall3(fnEnumerateInstanceExtensionProps, 0, uintptr(unsafe.Pointer(&extCount)), 0); res != vkSuccess {
-		return vkErr("vkEnumerateInstanceExtensionProperties", res)
+	availExts, err := enumExtSet(fnEnumerateInstanceExtensionProps, 3, 0, 0, "vkEnumerateInstanceExtensionProperties")
+	if err != nil {
+		return err
 	}
-	availExts := make(map[string]bool, extCount)
-	if extCount > 0 {
-		exts := make([]vkExtensionProperties, extCount)
-		if res := vkCall3(fnEnumerateInstanceExtensionProps, 0, uintptr(unsafe.Pointer(&extCount)), uintptr(unsafe.Pointer(&exts[0]))); res != vkSuccess {
-			return vkErr("vkEnumerateInstanceExtensionProperties", res)
-		}
-		for i := range exts {
-			availExts[goString(exts[i].ExtensionName[:])] = true
-		}
-	}
-
-	var availLayers map[string]bool
+	availLayers := make(map[string]bool)
 	if opts.Validation {
-		var layerCount uint32
-		_ = vkCall2(fnEnumerateInstanceLayerProps, uintptr(unsafe.Pointer(&layerCount)), 0)
-		availLayers = make(map[string]bool, layerCount)
-		if layerCount > 0 {
-			layers := make([]vkLayerProperties, layerCount)
-			if vkCall2(fnEnumerateInstanceLayerProps, uintptr(unsafe.Pointer(&layerCount)), uintptr(unsafe.Pointer(&layers[0]))) == vkSuccess {
-				for i := range layers {
-					availLayers[goString(layers[i].LayerName[:])] = true
-				}
-			}
+		ls, _ := vkEnum[vkLayerProperties](fnEnumerateInstanceLayerProps, 2, 0, 0)
+		for i := range ls {
+			availLayers[goString(ls[i].LayerName[:])] = true
 		}
 	}
-
 	var keepC [][]byte
-	var extPtrs []*byte
-	addExt := func(name string) bool {
-		return appendAvailableCString(availExts, &keepC, &extPtrs, name)
+	var extPtrs, layPtrs []*byte
+	addExt := func(n string) bool { return addAvailCStr(availExts, &keepC, &extPtrs, n) }
+	hasPort := addExt(vkKHRPortabilityEnumerationExt)
+	addExt("VK_KHR_get_physical_device_properties2\x00")
+	if addExt("VK_KHR_surface\x00") {
+		d.hasWaylandWSI, d.hasXlibWSI, d.hasMetalWSI = addExt("VK_KHR_wayland_surface\x00"), addExt("VK_KHR_xlib_surface\x00"), addExt("VK_EXT_metal_surface\x00")
 	}
-
-	hasPortability := addExt(vkKHRPortabilityEnumerationExt)
-	addExt(vkKHRGetPhysicalDevProps2Ext)
-	hasSurface := addExt(vkKHRSurfaceExt)
-	if hasSurface {
-		switch runtime.GOOS {
-		case "linux":
-			d.hasWaylandWSI = addExt(vkKHRWaylandSurfaceExt)
-			d.hasXlibWSI = addExt(vkKHRXlibSurfaceExt)
-		case "darwin":
-			d.hasMetalWSI = addExt(vkEXTMetalSurfaceExt)
-		}
-	}
-
-	var layerPtrs []*byte
-	wantDebug := false
-	if opts.Validation && availLayers["VK_LAYER_KHRONOS_validation"] {
-		b := cstr(vkValidationLayerName)
-		keepC = append(keepC, b)
-		layerPtrs = append(layerPtrs, &b[0])
-		wantDebug = addExt(vkEXTDebugUtilsExt)
-	}
-
-	apiVersion := vkAPIVersion1_2
+	wantDebug := opts.Validation && addAvailCStr(availLayers, &keepC, &layPtrs, vkValidationLayerName) && addExt(vkEXTDebugUtilsExt)
+	apiVer := vkAPIVersion1_3
 	if fnEnumerateInstanceVersion != 0 {
-		var instVer uint32
-		if vkCall1(fnEnumerateInstanceVersion, uintptr(unsafe.Pointer(&instVer))) == vkSuccess && instVer >= vkAPIVersion1_3 {
-			apiVersion = vkAPIVersion1_3
+		var iv uint32
+		if vkCall1(fnEnumerateInstanceVersion, uintptr(unsafe.Pointer(&iv))) == vkSuccess && iv < vkAPIVersion1_3 {
+			apiVer = iv
 		}
 	}
-
-	appName := cstr("etch")
-	engName := cstr("etch")
-	appInfo := vkApplicationInfo{
-		SType:            vkStructureTypeApplicationInfo,
-		PApplicationName: &appName[0],
-		PEngineName:      &engName[0],
-		APIVersion:       apiVersion,
-	}
-	ci := vkInstanceCreateInfo{
-		SType:                 vkStructureTypeInstanceCreateInfo,
-		PApplicationInfo:      &appInfo,
-		EnabledLayerCount:     uint32(len(layerPtrs)),
-		EnabledExtensionCount: uint32(len(extPtrs)),
-	}
-	if hasPortability {
-		ci.Flags |= vkInstanceCreateEnumeratePortabilityBitKHR
-	}
-	if len(layerPtrs) > 0 {
-		ci.PPEnabledLayerNames = &layerPtrs[0]
+	app, eng := cstr("etch"), cstr("etch")
+	appInfo := vkApplicationInfo{vkStructureTypeApplicationInfo, 0, uint64(uintptr(unsafe.Pointer(&app[0]))), 0, uint64(uintptr(unsafe.Pointer(&eng[0]))), u64(0, apiVer)}
+	ci := vkInstanceCreateInfo{vkStructureTypeInstanceCreateInfo, 0, uint64(bool2Int(hasPort)) * vkInstanceCreateEnumeratePortabilityBitKHR, uint64(uintptr(unsafe.Pointer(&appInfo))), uint64(len(layPtrs)), 0, uint64(len(extPtrs))}
+	if len(layPtrs) > 0 {
+		ci[5] = uint64(uintptr(unsafe.Pointer(&layPtrs[0])))
 	}
 	if len(extPtrs) > 0 {
-		ci.PPEnabledExtensionNames = &extPtrs[0]
+		ci[7] = uint64(uintptr(unsafe.Pointer(&extPtrs[0])))
 	}
-
 	var inst vkInstance
-	res := vkCall3(fnCreateInstance, uintptr(unsafe.Pointer(&ci)), 0, uintptr(unsafe.Pointer(&inst)))
-	runtime.KeepAlive(ci)
-	runtime.KeepAlive(appInfo)
-	runtime.KeepAlive(appName)
-	runtime.KeepAlive(engName)
-	runtime.KeepAlive(layerPtrs)
-	runtime.KeepAlive(extPtrs)
-	runtime.KeepAlive(keepC)
-	if res != vkSuccess || inst == 0 {
+	if res := vkCall3(fnCreateInstance, uintptr(unsafe.Pointer(&ci)), 0, uintptr(unsafe.Pointer(&inst))); res != vkSuccess || inst == 0 {
 		return vkErr("vkCreateInstance", res)
 	}
-	d.inst = inst
-	d.ip = resolveInstanceProcs(inst)
-
+	d.inst, d.ip = inst, resolveInstanceProcs(inst)
 	if wantDebug && d.ip.createDebugUtilsMessengerEXT != 0 {
 		debugDeviceRegistry.Store(uintptr(unsafe.Pointer(d)), d)
-		dci := vkDebugUtilsMessengerCreateInfoEXT{
-			SType: vkStructureTypeDebugUtilsMessengerCreateInfoEXT,
-			MessageSeverity: vkDebugUtilsMessageSeverityWarningBitEXT |
-				vkDebugUtilsMessageSeverityErrorBitEXT,
-			MessageType: vkDebugUtilsMessageTypeGeneralBitEXT |
-				vkDebugUtilsMessageTypeValidationBitEXT |
-				vkDebugUtilsMessageTypePerformanceBitEXT,
-			PfnUserCallback: vkDebugMessengerCBAddr(),
-			PUserData:       uintptr(unsafe.Pointer(d)),
-		}
-		var messenger vkDebugUtilsMessengerEXT
-		_ = vkCall4(d.ip.createDebugUtilsMessengerEXT, inst, uintptr(unsafe.Pointer(&dci)), 0, uintptr(unsafe.Pointer(&messenger)))
-		d.debugMessenger = messenger
+		dci := vkDebugUtilsMessengerCreateInfoEXT{vkStructureTypeDebugUtilsMessengerCreateInfoEXT, 0, u64(0, vkDebugUtilsMessageSeverityWarningBitEXT|vkDebugUtilsMessageSeverityErrorBitEXT), vkDebugUtilsMessageTypeGeneralBitEXT | vkDebugUtilsMessageTypeValidationBitEXT | vkDebugUtilsMessageTypePerformanceBitEXT, uint64(vkDebugMessengerCBAddr()), uint64(uintptr(unsafe.Pointer(d)))}
+		_ = vkCall4(d.ip.createDebugUtilsMessengerEXT, inst, uintptr(unsafe.Pointer(&dci)), 0, uintptr(unsafe.Pointer(&d.debugMessenger)))
 	}
 	return nil
 }
 
-func vkDebugMessengerCallback(severity vkFlags, _ vkFlags, cbData *vkDebugUtilsMessengerCallbackDataEXT, userData uintptr) uint32 {
-	if devAny, ok := debugDeviceRegistry.Load(userData); ok {
-		dev := devAny.(*Device)
-		if severity&vkDebugUtilsMessageSeverityErrorBitEXT != 0 {
-			dev.validationErrs.Add(1)
+func vkDebugMessengerCallback(sev, _ vkFlags, cbData *vkDebugUtilsMessengerCallbackDataEXT, userData uintptr) uint32 {
+	if sev&(vkDebugUtilsMessageSeverityErrorBitEXT|vkDebugUtilsMessageSeverityWarningBitEXT) != 0 {
+		if devAny, ok := debugDeviceRegistry.Load(userData); ok {
+			devAny.(*Device).validationErrs.Add(1)
 		}
-	}
-	if cbData != nil && severity&vkDebugUtilsMessageSeverityErrorBitEXT != 0 {
-		log.Printf("vulkan validation error: %s", goStringPtr(cbData.PMessage))
+		if cbData != nil {
+			log.Printf("vulkan validation: %s", goStringPtr(cbData.PMessage))
+		}
 	}
 	return vkFalse
 }
 
 func (d *Device) pickPhysicalDevice() error {
-	var count uint32
-	if res := vkCall3(d.ip.enumeratePhysicalDevices, d.inst, uintptr(unsafe.Pointer(&count)), 0); res != vkSuccess || count == 0 {
+	pds, res := vkEnum[vkPhysicalDevice](d.ip.enumeratePhysicalDevices, 3, d.inst, 0)
+	if res < 0 || len(pds) == 0 {
 		return fmt.Errorf("vulkan: no physical devices found (res=%d)", res)
 	}
-	pds := make([]vkPhysicalDevice, count)
-	if res := vkCall3(d.ip.enumeratePhysicalDevices, d.inst, uintptr(unsafe.Pointer(&count)), uintptr(unsafe.Pointer(&pds[0]))); res != vkSuccess {
-		return vkErr("vkEnumeratePhysicalDevices", res)
-	}
-
-	var bestPD vkPhysicalDevice
-	var bestProps vkPhysicalDeviceProperties
-	var bestQF uint32
 	bestScore := -1
-
 	for _, pd := range pds {
 		var props vkPhysicalDeviceProperties
 		vkCall2(d.ip.getPhysicalDeviceProperties, pd, uintptr(unsafe.Pointer(&props)))
-
-		var qCount uint32
-		vkCall3(d.ip.getPhysicalDeviceQueueFamilies, pd, uintptr(unsafe.Pointer(&qCount)), 0)
-		if qCount == 0 {
-			continue
-		}
-		qfs := make([]vkQueueFamilyProperties, qCount)
-		vkCall3(d.ip.getPhysicalDeviceQueueFamilies, pd, uintptr(unsafe.Pointer(&qCount)), uintptr(unsafe.Pointer(&qfs[0])))
-
-		qfIdx := -1
+		qfs, _ := vkEnum[vkQueueFamilyProperties](d.ip.getPhysicalDeviceQueueFamilies, 3, pd, 0)
 		for i, qf := range qfs {
 			if qf.QueueFlags&vkQueueGraphicsBit != 0 && qf.QueueCount > 0 {
-				qfIdx = i
+				if score := [5]int{10, 80, 100, 40, 10}[min(int(props.DeviceType), 4)]; score > bestScore {
+					bestScore, d.pd, d.pdProps, d.qFamily = score, pd, props, uint32(i)
+				}
 				break
 			}
 		}
-		if qfIdx < 0 {
-			continue
-		}
-
-		score := 10
-		switch props.DeviceType {
-		case 2: // DISCRETE_GPU
-			score = 100
-		case 1: // INTEGRATED_GPU (including Apple Silicon UMA)
-			score = 80
-		case 3: // VIRTUAL_GPU
-			score = 40
-		}
-		if score > bestScore {
-			bestScore = score
-			bestPD = pd
-			bestProps = props
-			bestQF = uint32(qfIdx)
-		}
 	}
-
-	if bestPD == 0 {
-		return fmt.Errorf("vulkan: no graphics-capable physical device found")
-	}
-	d.pd = bestPD
-	d.pdProps = bestProps
-	d.qFamily = bestQF
-	if d.ip.getPhysicalDeviceFeatures != 0 {
-		var feats vkPhysicalDeviceFeatures
-		vkCall2(d.ip.getPhysicalDeviceFeatures, d.pd, uintptr(unsafe.Pointer(&feats)))
-		d.hasDynSampledIdx = feats.ShaderSampledImageArrayDynamicIndexing != 0
+	if d.pd == 0 || d.pdProps.APIVersion < vkAPIVersion1_3 {
+		return fmt.Errorf("vulkan: no Vulkan 1.3 graphics device found")
 	}
 	if d.ip.getPhysicalDeviceFeatures2 != 0 {
-		descIdx := vkPhysicalDeviceDescriptorIndexingFeatures{
-			SType: vkStructureTypePhysicalDeviceDescriptorIndexingFeatures,
-		}
-		feats2 := vkPhysicalDeviceFeatures2{
-			SType: vkStructureTypePhysicalDeviceFeatures2,
-			PNext: uintptr(unsafe.Pointer(&descIdx)),
-		}
-		vkCall2(d.ip.getPhysicalDeviceFeatures2, d.pd, uintptr(unsafe.Pointer(&feats2)))
-		runtime.KeepAlive(descIdx)
-		if descIdx.ShaderSampledImageArrayNonUniformIndexing != 0 &&
-			descIdx.DescriptorBindingPartiallyBound != 0 &&
-			descIdx.DescriptorBindingSampledImageUpdateAfterBind != 0 {
-			d.hasBindless = true
-		}
+		vk13 := vkPhysicalDeviceVulkan13Features{SType: vkStructureTypePhysicalDeviceVulkan13Features}
+		vk12 := vkPhysicalDeviceVulkan12Features{SType: vkStructureTypePhysicalDeviceVulkan12Features, PNext: uintptr(unsafe.Pointer(&vk13))}
+		f2 := vkPhysicalDeviceFeatures2{SType: vkStructureTypePhysicalDeviceFeatures2, PNext: uintptr(unsafe.Pointer(&vk12))}
+		vkCall2(d.ip.getPhysicalDeviceFeatures2, d.pd, uintptr(unsafe.Pointer(&f2)))
+		d.hasDynSampledIdx, d.hasStorageExtFmts = f2.Features.B[26] != 0, f2.Features.B[21] != 0
+		d.hasSync2, d.hasDemote, d.hasMaint4, d.hasTimeline = vk13.B[9] != 0, vk13.B[5] != 0, vk13.B[14] != 0, vk12.B[37] != 0
+		d.hasBindless = vk12.B[14] != 0 && vk12.B[21] != 0 && vk12.B[27] != 0
 	}
 	vkCall2(d.ip.getPhysicalDeviceMemProperties, d.pd, uintptr(unsafe.Pointer(&d.memProps)))
-	hasDevHost := false
 	for i := uint32(0); i < d.memProps.MemoryTypeCount; i++ {
-		f := d.memProps.MemoryTypes[i].PropertyFlags
-		if f&(vkMemoryPropertyDeviceLocalBit|vkMemoryPropertyHostVisibleBit) == (vkMemoryPropertyDeviceLocalBit | vkMemoryPropertyHostVisibleBit) {
-			hasDevHost = true
-		}
-		if f&vkMemoryPropertyLazilyAllocatedBit != 0 {
-			d.memorylessStencil = true
+		if f := d.memProps.MemoryTypes[i].PropertyFlags; f&(vkMemoryPropertyDeviceLocalBit|vkMemoryPropertyHostVisibleBit|vkMemoryPropertyHostCoherentBit) == (vkMemoryPropertyDeviceLocalBit | vkMemoryPropertyHostVisibleBit | vkMemoryPropertyHostCoherentBit) {
+			d.hasReBAR = true
 		}
 	}
-	d.unifiedMemory = hasDevHost && d.pdProps.DeviceType != 2
+	d.unifiedMemory = d.hasReBAR && d.pdProps.DeviceType != 2
 	return nil
 }
 
 func (d *Device) createLogicalDevice() error {
-	var extCount uint32
-	if res := vkCall4(d.ip.enumerateDeviceExtensionProps, d.pd, 0, uintptr(unsafe.Pointer(&extCount)), 0); res != vkSuccess {
-		return vkErr("vkEnumerateDeviceExtensionProperties", res)
+	avail, err := enumExtSet(d.ip.enumerateDeviceExtensionProps, 4, d.pd, 0, "vkEnumerateDeviceExtensionProperties")
+	if err != nil {
+		return err
 	}
-	avail := make(map[string]bool, extCount)
-	if extCount > 0 {
-		exts := make([]vkExtensionProperties, extCount)
-		if res := vkCall4(d.ip.enumerateDeviceExtensionProps, d.pd, 0, uintptr(unsafe.Pointer(&extCount)), uintptr(unsafe.Pointer(&exts[0]))); res != vkSuccess {
-			return vkErr("vkEnumerateDeviceExtensionProperties", res)
-		}
-		for i := range exts {
-			avail[goString(exts[i].ExtensionName[:])] = true
-		}
-	}
-
 	var keepC [][]byte
 	var extPtrs []*byte
-	addDevExt := func(name string) bool {
-		return appendAvailableCString(avail, &keepC, &extPtrs, name)
-	}
-
-	d.hasSwapchain = addDevExt(vkKHRSwapchainExt)
-	if d.hasSwapchain {
-		d.hasIncrementalPresent = addDevExt(vkKHRIncrementalPresentExt)
-	}
-	hasDynRender := addDevExt(vkKHRDynamicRenderingExt)
-	addDevExt(vkKHRDepthStencilResolveExt)
-	addDevExt(vkKHRCreateRenderPass2Ext)
-	addDevExt(vkKHRPortabilitySubsetExt)
-	d.hasExtMemoryFD = addDevExt(vkKHRExternalMemoryFDExt)
-	d.hasDMABuf = addDevExt(vkEXTExternalMemoryDMABufExt)
-	d.hasDRMModifiers = addDevExt(vkEXTImageDRMFormatModifierExt)
-	d.hasExtSemFD = addDevExt(vkKHRExternalSemaphoreFDExt)
-	if d.hasBindless && d.pdProps.APIVersion < vkAPIVersion1_2 {
-		if !addDevExt(vkEXTDescriptorIndexingExt) {
-			d.hasBindless = false
-		}
-	}
-
-	if !hasDynRender && d.pdProps.APIVersion < vkAPIVersion1_3 {
-		return fmt.Errorf("vulkan: device %q lacks VK_KHR_dynamic_rendering and Vulkan 1.3", goString(d.pdProps.DeviceName[:]))
-	}
-
+	addExt := func(n string) bool { return addAvailCStr(avail, &keepC, &extPtrs, n) }
+	d.hasSwapchain = addExt("VK_KHR_swapchain\x00")
+	addExt("VK_KHR_portability_subset\x00")
+	d.hasExtMemoryFD, d.hasDMABuf, d.hasDRMModifiers, d.hasExtSemFD = addExt("VK_KHR_external_memory_fd\x00"), addExt("VK_EXT_external_memory_dma_buf\x00"), addExt("VK_EXT_image_drm_format_modifier\x00"), addExt("VK_KHR_external_semaphore_fd\x00")
 	prio := float32(1.0)
-	qci := vkDeviceQueueCreateInfo{
-		SType:            vkStructureTypeDeviceQueueCreateInfo,
-		QueueFamilyIndex: d.qFamily,
-		QueueCount:       1,
-		PQueuePriorities: &prio,
-	}
-	dynFeat := vkPhysicalDeviceDynamicRenderingFeatures{
-		SType:            vkStructureTypePhysicalDeviceDynamicRenderingFeatures,
-		DynamicRendering: vkTrue,
-	}
-	var descIdxEnable vkPhysicalDeviceDescriptorIndexingFeatures
-	if d.hasBindless {
-		descIdxEnable = vkPhysicalDeviceDescriptorIndexingFeatures{
-			SType: vkStructureTypePhysicalDeviceDescriptorIndexingFeatures,
-			ShaderSampledImageArrayNonUniformIndexing:    vkTrue,
-			DescriptorBindingSampledImageUpdateAfterBind: vkTrue,
-			DescriptorBindingPartiallyBound:              vkTrue,
-		}
-		dynFeat.PNext = uintptr(unsafe.Pointer(&descIdxEnable))
-	}
-	dci := vkDeviceCreateInfo{
-		SType:                 vkStructureTypeDeviceCreateInfo,
-		PNext:                 uintptr(unsafe.Pointer(&dynFeat)),
-		QueueCreateInfoCount:  1,
-		PQueueCreateInfos:     &qci,
-		EnabledExtensionCount: uint32(len(extPtrs)),
-	}
-	var enabledFeats vkPhysicalDeviceFeatures
-	hasCoreFeats := false
-	if d.hasBindless && d.hasDynSampledIdx {
-		enabledFeats.ShaderSampledImageArrayDynamicIndexing = vkTrue
-		hasCoreFeats = true
-	}
-	if hasCoreFeats {
-		dci.PEnabledFeatures = uintptr(unsafe.Pointer(&enabledFeats))
-	}
+	qci := vkDeviceQueueCreateInfo{vkStructureTypeDeviceQueueCreateInfo, 0, u64(0, d.qFamily), 1, uint64(uintptr(unsafe.Pointer(&prio)))}
+	vk13 := vkPhysicalDeviceVulkan13Features{SType: vkStructureTypePhysicalDeviceVulkan13Features}
+	vk13.B[5], vk13.B[9], vk13.B[12], vk13.B[14] = boolU32(d.hasDemote), boolU32(d.hasSync2), vkTrue, boolU32(d.hasMaint4)
+	vk12 := vkPhysicalDeviceVulkan12Features{SType: vkStructureTypePhysicalDeviceVulkan12Features, PNext: uintptr(unsafe.Pointer(&vk13))}
+	bl := boolU32(d.hasBindless)
+	vk12.B[9], vk12.B[14], vk12.B[21], vk12.B[27], vk12.B[29], vk12.B[37] = bl, bl, bl, bl, bl, boolU32(d.hasTimeline)
+	var coreFeats vkPhysicalDeviceFeatures
+	coreFeats.B[21], coreFeats.B[26] = boolU32(d.hasStorageExtFmts), boolU32(d.hasDynSampledIdx)
+	dci := vkDeviceCreateInfo{vkStructureTypeDeviceCreateInfo, uint64(uintptr(unsafe.Pointer(&vk12))), u64(0, 1), uint64(uintptr(unsafe.Pointer(&qci))), 0, 0, uint64(len(extPtrs)), 0, uint64(uintptr(unsafe.Pointer(&coreFeats)))}
 	if len(extPtrs) > 0 {
-		dci.PPEnabledExtensionNames = &extPtrs[0]
+		dci[7] = uint64(uintptr(unsafe.Pointer(&extPtrs[0])))
 	}
-
 	var dev vkDevice
-	res := vkCall4(d.ip.createDevice, d.pd, uintptr(unsafe.Pointer(&dci)), 0, uintptr(unsafe.Pointer(&dev)))
-	runtime.KeepAlive(dci)
-	runtime.KeepAlive(enabledFeats)
-	runtime.KeepAlive(descIdxEnable)
-	runtime.KeepAlive(dynFeat)
-	runtime.KeepAlive(qci)
-	runtime.KeepAlive(prio)
-	runtime.KeepAlive(extPtrs)
-	runtime.KeepAlive(keepC)
-	if res != vkSuccess || dev == 0 {
+	if res := vkCall4(d.ip.createDevice, d.pd, uintptr(unsafe.Pointer(&dci)), 0, uintptr(unsafe.Pointer(&dev))); res != vkSuccess || dev == 0 {
 		return vkErr("vkCreateDevice", res)
 	}
-	d.dev = dev
-	d.dp = resolveDeviceProcs(dev, d.inst)
-	if d.dp.cmdBeginRendering == 0 || d.dp.cmdEndRendering == 0 {
-		return fmt.Errorf("vulkan: vkCmdBeginRendering unavailable")
+	d.dev, d.dp = dev, resolveDeviceProcs(dev, d.inst)
+	if d.dp.cmdBeginRendering == 0 || d.dp.cmdEndRendering == 0 || d.dp.cmdPipelineBarrier2 == 0 || d.dp.queueSubmit2 == 0 {
+		return fmt.Errorf("vulkan: device lacks Vulkan 1.3 dynamic_rendering/sync2 procs")
 	}
 	vkCall4(d.dp.getDeviceQueue, dev, uintptr(d.qFamily), 0, uintptr(unsafe.Pointer(&d.queue)))
-	d.stencilFmt = d.pickStencilFormat()
-	d.depthStencilFmt = d.pickDepthStencilFormat()
 	return nil
 }
 
-func (d *Device) pickStencilFormat() uint32 {
-	if d.ip.getPhysicalDeviceFormatProps != 0 {
-		for _, fmt := range []uint32{vkFormatS8Uint, vkFormatD24UnormS8Uint, vkFormatD32SfloatS8Uint} {
-			var fp vkFormatProperties
-			vkCall3(d.ip.getPhysicalDeviceFormatProps, d.pd, uintptr(fmt), uintptr(unsafe.Pointer(&fp)))
-			if fp.OptimalTilingFeatures&vkFormatFeatureDepthStencilAttachmentBit != 0 {
-				return fmt
-			}
+func (d *Device) initPipelineResources() error {
+	for _, s := range [2]struct {
+		dst   *vkSampler
+		f, mm uint32
+	}{{&d.samplerLinear, vkFilterLinear, vkSamplerMipmapModeLinear}, {&d.samplerNearest, vkFilterNearest, vkSamplerMipmapModeNearest}} {
+		sci := vkSamplerCreateInfo{vkStructureTypeSamplerCreateInfo, 0, u64(0, s.f), u64(s.f, s.mm), u64(vkSamplerAddressClampEdge, vkSamplerAddressClampEdge), vkSamplerAddressClampEdge, 0, 0, u64(0, math.Float32bits(1))}
+		if err := d.vkErr("vkCreateSampler", vkCall4(d.dp.createSampler, d.dev, uintptr(unsafe.Pointer(&sci)), 0, uintptr(unsafe.Pointer(s.dst)))); err != nil {
+			return err
 		}
 	}
-	return vkFormatS8Uint
-}
-
-func (d *Device) pickDepthStencilFormat() uint32 {
-	if d.ip.getPhysicalDeviceFormatProps != 0 {
-		for _, fmt := range []uint32{vkFormatD32SfloatS8Uint, vkFormatD24UnormS8Uint} {
-			var fp vkFormatProperties
-			vkCall3(d.ip.getPhysicalDeviceFormatProps, d.pd, uintptr(fmt), uintptr(unsafe.Pointer(&fp)))
-			if fp.OptimalTilingFeatures&vkFormatFeatureDepthStencilAttachmentBit != 0 {
-				return fmt
-			}
+	pcci := vkPipelineCacheCreateInfo{vkStructureTypePipelineCacheCreateInfo}
+	if err := d.vkErr("vkCreatePipelineCache", vkCall4(d.dp.createPipelineCache, d.dev, uintptr(unsafe.Pointer(&pcci)), 0, uintptr(unsafe.Pointer(&d.pipelineCache)))); err != nil {
+		return err
+	}
+	allVF := vkFlags(vkShaderStageVertexBit | vkShaderStageFragmentBit)
+	allSt := vkFlags(allVF | vkShaderStageComputeBit)
+	csSt := vkFlags(vkShaderStageComputeBit)
+	fsSt := vkFlags(vkShaderStageFragmentBit)
+	csVS := vkFlags(vkShaderStageComputeBit | vkShaderStageVertexBit)
+	stMasks := [24]vkFlags{allSt, csSt, allSt, fsSt, allVF, allVF, allVF, allVF, fsSt, fsSt, fsSt, fsSt, fsSt, csSt, csSt, csSt, csSt, fsSt, fsSt, csSt, csSt, csVS, csVS, csSt}
+	var sceneB [24]vkDescriptorSetLayoutBinding
+	for i := range sceneB {
+		sceneB[i] = vkDescriptorSetLayoutBinding{uint32(i), vkDescriptorTypeStorageBuffer, 1, stMasks[i], 0}
+	}
+	var texDSLFlags vkFlags
+	var texFlags [3]vkFlags
+	if d.hasBindless {
+		texFlags[0], texDSLFlags = vkDescriptorBindingPartiallyBoundBit|vkDescriptorBindingUpdateAfterBindBit, vkDescriptorSetLayoutCreateUpdateAfterBindPoolBit
+	}
+	for _, s := range [5]struct {
+		dst *vkDescriptorSetLayout
+		b   []vkDescriptorSetLayoutBinding
+		fl  vkFlags
+		bfl []vkFlags
+	}{
+		{&d.dslScene, sceneB[:], 0, nil},
+		{&d.dslSceneTex, []vkDescriptorSetLayoutBinding{{0, vkDescriptorTypeSampledImage, 64, fsSt, 0}, {1, vkDescriptorTypeSampler, 1, fsSt, uintptr(unsafe.Pointer(&d.samplerLinear))}, {2, vkDescriptorTypeSampler, 1, fsSt, uintptr(unsafe.Pointer(&d.samplerNearest))}}, texDSLFlags, texFlags[:]},
+		{&d.dslCustomTex, []vkDescriptorSetLayoutBinding{{0, vkDescriptorTypeSampledImage, 4, fsSt, 0}, {1, vkDescriptorTypeSampler, 1, fsSt, uintptr(unsafe.Pointer(&d.samplerLinear))}, {2, vkDescriptorTypeSampler, 1, fsSt, uintptr(unsafe.Pointer(&d.samplerNearest))}}, 0, nil},
+		{&d.dslLayer, []vkDescriptorSetLayoutBinding{{0, vkDescriptorTypeSampledImage, 1, fsSt, 0}, {1, vkDescriptorTypeSampledImage, 1, fsSt, 0}, {2, vkDescriptorTypeSampledImage, 1, fsSt, 0}}, 0, nil},
+		{&d.dslBlur, []vkDescriptorSetLayoutBinding{{0, vkDescriptorTypeSampledImage, 1, csSt, 0}, {1, vkDescriptorTypeStorageImage, 1, csSt, 0}, {2, vkDescriptorTypeSampler, 1, csSt, uintptr(unsafe.Pointer(&d.samplerLinear))}}, 0, nil},
+	} {
+		ci := vkDescriptorSetLayoutCreateInfo{vkStructureTypeDescriptorSetLayoutCreateInfo, 0, u64(s.fl, uint32(len(s.b))), uint64(uintptr(unsafe.Pointer(&s.b[0])))}
+		var bf vkDescriptorSetLayoutBindingFlagsCreateInfo
+		if len(s.bfl) > 0 {
+			bf = vkDescriptorSetLayoutBindingFlagsCreateInfo{vkStructureTypeDescriptorSetLayoutBindingFlagsCreateInfo, 0, uint64(len(s.bfl)), uint64(uintptr(unsafe.Pointer(&s.bfl[0])))}
+			ci[1] = uint64(uintptr(unsafe.Pointer(&bf)))
+		}
+		if err := d.vkErr("vkCreateDescriptorSetLayout", vkCall4(d.dp.createDescriptorSetLayout, d.dev, uintptr(unsafe.Pointer(&ci)), 0, uintptr(unsafe.Pointer(s.dst)))); err != nil {
+			return err
 		}
 	}
-	return vkFormatD32SfloatS8Uint
+	for _, p := range [4]struct {
+		dst  *vkPipelineLayout
+		dsls []vkDescriptorSetLayout
+		st   vkFlags
+		sz   uint32
+	}{{&d.plScene, []vkDescriptorSetLayout{d.dslScene, d.dslSceneTex}, allSt, 64}, {&d.plCustom, []vkDescriptorSetLayout{d.dslScene, d.dslCustomTex}, allSt, 64}, {&d.plLayer, []vkDescriptorSetLayout{d.dslLayer}, allVF, 112}, {&d.plBlur, []vkDescriptorSetLayout{d.dslBlur}, csSt, 32}} {
+		pc := vkPushConstantRange{StageFlags: p.st, Size: p.sz}
+		ci := vkPipelineLayoutCreateInfo{vkStructureTypePipelineLayoutCreateInfo, 0, u64(0, uint32(len(p.dsls))), uint64(uintptr(unsafe.Pointer(&p.dsls[0]))), 1, uint64(uintptr(unsafe.Pointer(&pc)))}
+		if err := d.vkErr("vkCreatePipelineLayout", vkCall4(d.dp.createPipelineLayout, d.dev, uintptr(unsafe.Pointer(&ci)), 0, uintptr(unsafe.Pointer(p.dst)))); err != nil {
+			return err
+		}
+	}
+	ep := cstr("main")
+	for _, c := range [5]struct {
+		dst *vkPipeline
+		spv string
+		pl  vkPipelineLayout
+	}{{&d.psoScatterPatch, "cs_scatter_patch.spv", d.plScene}, {&d.psoCull, "cs_cull.spv", d.plScene}, {&d.psoCullSpans, "cs_cull_spans.spv", d.plScene}, {&d.psoCullScatter, "cs_cull_scatter.spv", d.plScene}, {&d.psoROIBlur, "blur.comp.spv", d.plBlur}} {
+		mod, err := d.loadShaderModule(c.spv)
+		if err != nil {
+			return err
+		}
+		ci := vkComputePipelineCreateInfo{SType: vkStructureTypeComputePipelineCreateInfo, Layout: c.pl, Stage: vkPipelineShaderStageCreateInfo{SType: vkStructureTypePipelineShaderStageCreateInfo, Stage: vkShaderStageComputeBit, Module: mod, PName: &ep[0]}}
+		if err = d.vkErr("vkCreateComputePipelines("+c.spv+")", vkCall6(d.dp.createComputePipelines, d.dev, uintptr(d.pipelineCache), 1, uintptr(unsafe.Pointer(&ci)), 0, uintptr(unsafe.Pointer(c.dst)))); err != nil {
+			return err
+		}
+	}
+	runtime.KeepAlive(ep)
+	return nil
 }
 
-// Close releases all Vulkan objects owned by Device.
-func (d *Device) Close() {
-	d.closeInternal(true)
+func (d *Device) loadShaderModule(name string) (vkShaderModule, error) {
+	if mod := d.shaders[name]; mod != 0 {
+		return mod, nil
+	}
+	spv, err := embeddedShaders.ReadFile("shaders/" + name)
+	if err != nil {
+		return 0, err
+	}
+	ci := vkShaderModuleCreateInfo{vkStructureTypeShaderModuleCreateInfo, 0, 0, uint64(len(spv)), uint64(uintptr(unsafe.Pointer(&spv[0])))}
+	var mod vkShaderModule
+	if err := d.vkErr("vkCreateShaderModule("+name+")", vkCall4(d.dp.createShaderModule, d.dev, uintptr(unsafe.Pointer(&ci)), 0, uintptr(unsafe.Pointer(&mod)))); err != nil {
+		return 0, err
+	}
+	d.shaders[name] = mod
+	return mod, nil
 }
 
-func (d *Device) closeInternal(detachShared bool) {
+func (d *Device) buildGraphicsPSOFromModules(vs, fs vkShaderModule, vsEpName, fsEpName string, pl vkPipelineLayout, colorFmt, depthFmt uint32, blend, addBlend, depthTest, depthWrite bool, label string) (vkPipeline, error) {
+	vsEp, fsEp := cstr(vsEpName), cstr(fsEpName)
+	stages := [2]vkPipelineShaderStageCreateInfo{{SType: vkStructureTypePipelineShaderStageCreateInfo, Stage: vkShaderStageVertexBit, Module: vs, PName: &vsEp[0]}, {SType: vkStructureTypePipelineShaderStageCreateInfo, Stage: vkShaderStageFragmentBit, Module: fs, PName: &fsEp[0]}}
+	vi := vkPipelineVertexInputStateCreateInfo{vkStructureTypePipelineVertexInputStateCreateInfo}
+	ia := vkPipelineInputAssemblyStateCreateInfo{vkStructureTypePipelineInputAssemblyStateCreateInfo, 0, u64(0, vkPrimitiveTopologyTriangleStrip)}
+	vp := vkPipelineViewportStateCreateInfo{vkStructureTypePipelineViewportStateCreateInfo, 0, u64(0, 1), 0, 1}
+	rs := vkPipelineRasterizationStateCreateInfo{vkStructureTypePipelineRasterizationStateCreateInfo, 0, 0, 0, 0, 0, 0, uint64(math.Float32bits(1))}
+	ms := vkPipelineMultisampleStateCreateInfo{vkStructureTypePipelineMultisampleStateCreateInfo, 0, u64(0, vkSampleCount1Bit)}
+	ds := vkPipelineDepthStencilStateCreateInfo{vkStructureTypePipelineDepthStencilStateCreateInfo, 0, u64(0, boolU32(depthTest)), u64(boolU32(depthWrite), [2]uint32{vkCompareOpAlways, vkCompareOpLess}[bool2Int(depthTest)])}
+	cbAtt := vkPipelineColorBlendAttachmentState{ColorWriteMask: vkColorComponentAll}
+	if blend {
+		dstF := [2]uint32{vkBlendFactorOneMinusSrcAlpha, vkBlendFactorOne}[bool2Int(addBlend)]
+		cbAtt = vkPipelineColorBlendAttachmentState{vkTrue, vkBlendFactorOne, dstF, vkBlendOpAdd, vkBlendFactorOne, dstF, vkBlendOpAdd, vkColorComponentAll}
+	}
+	cb := vkPipelineColorBlendStateCreateInfo{vkStructureTypePipelineColorBlendStateCreateInfo, 0, 0, u64(vkLogicOpCopy, 1), uint64(uintptr(unsafe.Pointer(&cbAtt)))}
+	dyn := [2]uint32{vkDynamicStateViewport, vkDynamicStateScissor}
+	dynI := vkPipelineDynamicStateCreateInfo{vkStructureTypePipelineDynamicStateCreateInfo, 0, u64(0, 2), uint64(uintptr(unsafe.Pointer(&dyn[0])))}
+	rend := vkPipelineRenderingCreateInfo{vkStructureTypePipelineRenderingCreateInfo, 0, u64(0, 1), uint64(uintptr(unsafe.Pointer(&colorFmt))), uint64(depthFmt)}
+	gp := vkGraphicsPipelineCreateInfo{vkStructureTypeGraphicsPipelineCreateInfo, uint64(uintptr(unsafe.Pointer(&rend))), u64(0, 2),
+		uint64(uintptr(unsafe.Pointer(&stages[0]))), uint64(uintptr(unsafe.Pointer(&vi))), uint64(uintptr(unsafe.Pointer(&ia))), 0,
+		uint64(uintptr(unsafe.Pointer(&vp))), uint64(uintptr(unsafe.Pointer(&rs))), uint64(uintptr(unsafe.Pointer(&ms))),
+		uint64(uintptr(unsafe.Pointer(&ds))), uint64(uintptr(unsafe.Pointer(&cb))), uint64(uintptr(unsafe.Pointer(&dynI))), pl}
+	var out vkPipeline
+	return out, d.vkErr("vkCreateGraphicsPipelines("+label+")", vkCall6(d.dp.createGraphicsPipelines, d.dev, uintptr(d.pipelineCache), 1, uintptr(unsafe.Pointer(&gp)), 0, uintptr(unsafe.Pointer(&out))))
+}
+
+func (s *corePSOs) destroy(d *Device) {
+	if s != nil {
+		d.destroyHandles(d.dp.destroyPipeline, s.earlyZ, s.unified, s.unifiedNoDepth, s.layerNormal, s.layerBlend)
+	}
+}
+
+func (d *Device) ensurePSOSet(colorFmt uint32) (*corePSOs, error) {
+	d.psoMu.Lock()
+	defer d.psoMu.Unlock()
+	if s := d.psoSets[colorFmt]; s != nil {
+		return s, nil
+	}
+	s := &corePSOs{}
+	for _, sp := range [5]struct {
+		dst                          *vkPipeline
+		vs, fs                       string
+		pl                           vkPipelineLayout
+		depthFmt                     uint32
+		blend, depthTest, depthWrite bool
+	}{
+		{&s.earlyZ, "earlyz.vert.spv", "earlyz.frag.spv", d.plScene, vkFormatD32Sfloat, false, true, true},
+		{&s.unified, "unified.vert.spv", "unified.frag.spv", d.plScene, vkFormatD32Sfloat, true, true, false},
+		{&s.unifiedNoDepth, "unified.vert.spv", "unified.frag.spv", d.plScene, 0, true, false, false},
+		{&s.layerNormal, "layer.vert.spv", "layer.frag.spv", d.plLayer, 0, true, false, false},
+		{&s.layerBlend, "layer.vert.spv", "layer.frag.spv", d.plLayer, 0, false, false, false},
+	} {
+		vs, err := d.loadShaderModule(sp.vs)
+		if err == nil {
+			var fs vkShaderModule
+			if fs, err = d.loadShaderModule(sp.fs); err == nil {
+				*sp.dst, err = d.buildGraphicsPSOFromModules(vs, fs, "main", "main", sp.pl, colorFmt, sp.depthFmt, sp.blend, false, sp.depthTest, sp.depthWrite, sp.vs)
+			}
+		}
+		if err != nil {
+			s.destroy(d)
+			return nil, err
+		}
+	}
+	d.psoSets[colorFmt] = s
+	return s, nil
+}
+
+func (d *Device) destroyHandles(fn uintptr, handles ...uint64) {
+	for _, h := range handles {
+		if h != 0 && fn != 0 {
+			vkCall3NoPtr(fn, d.dev, uintptr(h), 0)
+		}
+	}
+}
+
+func (d *Device) Close() { d.closeInternal(true) }
+
+func (d *Device) closeInternal(detach bool) {
 	if d == nil || !d.closed.CompareAndSwap(false, true) {
 		return
 	}
-	if detachShared {
+	if detach {
 		sharedMu.Lock()
 		if sharedDevice == d {
 			sharedDevice = nil
@@ -584,64 +484,29 @@ func (d *Device) closeInternal(detachShared bool) {
 		vkCall1(d.dp.deviceWaitIdle, d.dev)
 		d.queueMu.Unlock()
 	}
-
 	d.releaseCustomPSOs()
-
-	for _, mod := range d.shaders {
-		if mod != 0 {
-			vkCall3NoPtr(d.dp.destroyShaderModule, d.dev, uintptr(mod), 0)
-		}
+	d.psoMu.Lock()
+	for _, s := range d.psoSets {
+		s.destroy(d)
+	}
+	clear(d.psoSets)
+	d.psoMu.Unlock()
+	d.destroyHandles(d.dp.destroyPipeline, d.psoScatterPatch, d.psoCull, d.psoCullSpans, d.psoCullScatter, d.psoROIBlur)
+	for _, m := range d.shaders {
+		d.destroyHandles(d.dp.destroyShaderModule, m)
 	}
 	clear(d.shaders)
-	if d.pipelineCache != 0 && d.dp.destroyPipelineCache != 0 {
-		vkCall3NoPtr(d.dp.destroyPipelineCache, d.dev, uintptr(d.pipelineCache), 0)
-		d.pipelineCache = 0
-	}
-
-	destroyPL := func(pl *vkPipelineLayout) {
-		if *pl != 0 {
-			vkCall3(d.dp.destroyPipelineLayout, d.dev, uintptr(*pl), 0)
-			*pl = 0
-		}
-	}
-	destroyPL(&d.plImageYCbCr)
-	destroyPL(&d.plCustom)
-	destroyPL(&d.plCustomPass)
-
-	destroyDSL := func(dsl *vkDescriptorSetLayout) {
-		if *dsl != 0 {
-			vkCall3(d.dp.destroyDescriptorSetLayout, d.dev, uintptr(*dsl), 0)
-			*dsl = 0
-		}
-	}
-	destroyDSL(&d.setLayoutSSBO)
-	destroyDSL(&d.setLayoutSampler)
-	destroyDSL(&d.setLayoutCustomTex)
-	destroyDSL(&d.setLayoutBindless)
-
-	if d.samplerLinear != 0 {
-		vkCall3(d.dp.destroySampler, d.dev, uintptr(d.samplerLinear), 0)
-		d.samplerLinear = 0
-	}
-	if d.samplerTrilinear != 0 {
-		vkCall3(d.dp.destroySampler, d.dev, uintptr(d.samplerTrilinear), 0)
-		d.samplerTrilinear = 0
-	}
-	if d.samplerNearest != 0 {
-		vkCall3(d.dp.destroySampler, d.dev, uintptr(d.samplerNearest), 0)
-		d.samplerNearest = 0
-	}
-
-	d.dummySSBO.destroy(d)
+	d.destroyHandles(d.dp.destroyPipelineCache, d.pipelineCache)
+	d.destroyHandles(d.dp.destroyPipelineLayout, d.plScene, d.plCustom, d.plLayer, d.plBlur)
+	d.destroyHandles(d.dp.destroyDescriptorSetLayout, d.dslScene, d.dslSceneTex, d.dslCustomTex, d.dslLayer, d.dslBlur)
+	d.destroyHandles(d.dp.destroySampler, d.samplerLinear, d.samplerNearest)
 	d.imgPool.close(d)
-
 	if d.dev != 0 && d.dp.destroyDevice != 0 {
 		vkCall2(d.dp.destroyDevice, d.dev, 0)
 		d.dev = 0
 	}
 	if d.debugMessenger != 0 && d.ip.destroyDebugUtilsMessengerEXT != 0 {
 		vkCall3(d.ip.destroyDebugUtilsMessengerEXT, d.inst, uintptr(d.debugMessenger), 0)
-		d.debugMessenger = 0
 	}
 	debugDeviceRegistry.Delete(uintptr(unsafe.Pointer(d)))
 	if d.inst != 0 && d.ip.destroyInstance != 0 {
@@ -650,87 +515,65 @@ func (d *Device) closeInternal(detachShared bool) {
 	}
 }
 
-func (d *Device) findMemoryType(typeBits, requiredProps, preferredProps uint32) (idx uint32, props uint32, ok bool) {
-	// Prefer memory matching both required and preferred properties (e.g. UMA DEVICE_LOCAL|HOST_VISIBLE|HOST_COHERENT).
-	wantAll := requiredProps | preferredProps
-	if preferredProps != 0 {
-		for i := uint32(0); i < d.memProps.MemoryTypeCount; i++ {
-			if (typeBits & (1 << i)) == 0 {
-				continue
-			}
-			p := d.memProps.MemoryTypes[i].PropertyFlags
-			if (p & wantAll) == wantAll {
-				return i, p, true
-			}
-		}
+func (d *Device) allocMem(size uint64, memIdx uint32, pNext uintptr) vkDeviceMemory {
+	var mem vkDeviceMemory
+	mai := vkMemoryAllocateInfo{vkStructureTypeMemoryAllocateInfo, uint64(pNext), size, uint64(memIdx)}
+	if vkCall4(d.dp.allocateMemory, d.dev, uintptr(unsafe.Pointer(&mai)), 0, uintptr(unsafe.Pointer(&mem))) != vkSuccess {
+		return 0
 	}
-	for i := uint32(0); i < d.memProps.MemoryTypeCount; i++ {
-		if (typeBits & (1 << i)) == 0 {
-			continue
-		}
-		p := d.memProps.MemoryTypes[i].PropertyFlags
-		if (p & requiredProps) == requiredProps {
-			return i, p, true
+	return mem
+}
+
+func (d *Device) findMemoryType(typeBits, req, pref uint32) (uint32, uint32, bool) {
+	for _, pass := range [2]uint32{req | pref, req} {
+		for i := uint32(0); !(pass == 0 && req != 0) && i < d.memProps.MemoryTypeCount; i++ {
+			if f := d.memProps.MemoryTypes[i].PropertyFlags; (typeBits&(1<<i)) != 0 && (f&pass) == pass {
+				return i, f, true
+			}
 		}
 	}
 	return 0, 0, false
 }
 
-// VkInstance returns the underlying VkInstance handle for native interop.
+func boolU32(b bool) uint32 { return uint32(bool2Int(b)) }
 func (d *Device) VkInstance() uintptr {
 	if d == nil {
 		return 0
 	}
 	return uintptr(d.inst)
 }
-
-// VkPhysicalDevice returns the underlying VkPhysicalDevice handle for native interop.
 func (d *Device) VkPhysicalDevice() uintptr {
 	if d == nil {
 		return 0
 	}
 	return uintptr(d.pd)
 }
-
-// VkDevice returns the underlying VkDevice handle for native interop.
 func (d *Device) VkDevice() uintptr {
 	if d == nil {
 		return 0
 	}
 	return uintptr(d.dev)
 }
-
-// VkQueue returns the graphics/present VkQueue handle for native interop.
 func (d *Device) VkQueue() uintptr {
 	if d == nil {
 		return 0
 	}
 	return uintptr(d.queue)
 }
-
-// QueueFamilyIndex returns the graphics/present queue family index.
 func (d *Device) QueueFamilyIndex() uint32 {
 	if d == nil {
 		return 0
 	}
 	return d.qFamily
 }
-
-// LockQueue acquires the device queue mutex for external VkQueue submissions.
 func (d *Device) LockQueue() {
 	if d != nil {
 		d.queueMu.Lock()
 	}
 }
-
-// UnlockQueue releases the device queue mutex after external VkQueue submissions.
 func (d *Device) UnlockQueue() {
 	if d != nil {
 		d.queueMu.Unlock()
 	}
 }
-
-// SupportsDMABuf reports whether external memory FD + DMA-BUF extensions are enabled.
-func (d *Device) SupportsDMABuf() bool {
-	return d != nil && d.hasExtMemoryFD && d.hasDMABuf
-}
+func (d *Device) SupportsDMABuf() bool { return d != nil && d.hasExtMemoryFD && d.hasDMABuf }

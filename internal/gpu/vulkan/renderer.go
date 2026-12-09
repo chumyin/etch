@@ -1,0 +1,448 @@
+//go:build (linux || darwin) && !android && (amd64 || arm64)
+
+package vulkan
+
+import (
+	"fmt"
+	"math"
+	"sync/atomic"
+	"unsafe"
+
+	"github.com/ekesti/etch/gfx/geom"
+	"github.com/ekesti/etch/gfx/gpu"
+	"github.com/ekesti/etch/gfx/scene"
+	"github.com/ekesti/etch/internal/os/driver"
+)
+
+const maxLayerDSPerSlot, maxBlurDSPerSlot, maxCustomDSPerSlot, maxTexDSPerSlot = 64, 16, 32, 8
+
+type (
+	exportRT struct {
+		tex       vkTex
+		w, h      int
+		signalVal uint64
+	}
+	dsPoolSlot struct {
+		pool     vkDescriptorPool
+		layerDS  [maxLayerDSPerSlot]vkDescriptorSet
+		blurDS   [maxBlurDSPerSlot]vkDescriptorSet
+		customDS [maxCustomDSPerSlot]vkDescriptorSet
+		texDS    [maxTexDSPerSlot]vkDescriptorSet
+	}
+	vkScratch struct {
+		cbi    vkCommandBufferBeginInfo
+		cAtt   vkRenderingAttachmentInfo
+		dAtt   vkRenderingAttachmentInfo
+		ri     vkRenderingInfo
+		vp     vkViewport
+		scRect vkRect2D
+		clrAtt vkClearAttachment
+		ic     vkImageCopy
+		gop    groupOpUniformsGPU
+		bp     blurParamsGPU
+		uni    frameUniformsGPU
+		sets   [2]vkDescriptorSet
+		wSet   vkWriteDescriptorSet
+		cbInfo vkCommandBufferSubmitInfo
+		sub    vkSubmitInfo2
+		pi     vkPresentInfoKHR
+		wi     vkSemaphoreWaitInfo
+		wiSem  vkSemaphore
+		wiVal  uint64
+		imgBar vkImageMemoryBarrier2
+		memBar vkMemoryBarrier2
+		dep    vkDependencyInfo
+	}
+	Renderer struct {
+		dev                                                                 *Device
+		host                                                                driver.RenderHost
+		isOffscreen, needFullFrame, offscreenRendered                       bool
+		firstSent, motionActive, mainOpened, scratchCleared, hasCustomItems bool
+		colorFmt                                                            uint32
+		width, height, curSlot, nextAcqSem, layerDSIdx, blurDSIdx           int
+		customDSIdx, texDSIdx, layerStackN, nextTexIdx, nextMetaIdx         int
+		curImgIdx, backdropCount                                            uint32
+		curAcquireSem, curWaitSem, timelineSem, exportSem                   vkSemaphore
+		curWaitVal                                                          uint64
+		scale                                                               float32
+		lastCPUEncodeUS                                                     float64
+		lastPresentNS                                                       int64
+		timelineVal, exportVal, frameSeq                                    atomic.Uint64
+		swap                                                                vkSwapchainState
+		acquirer                                                            swapchainAcquirer
+		acqSems                                                             []vkSemaphore
+		store                                                               *vkUploadStore
+		atlasSync                                                           gpu.AtlasSync
+		cpuCull                                                             scene.CPUDrawListBuilder
+		drawList                                                            scene.CPUDrawList
+		offscreenTex, depthTex, scratchTex, dstCopyTex                      vkTex
+		readbackBuf                                                         vkBufferMem
+		perGroupRTs, blurTargets                                            map[int32]*vkTex
+		exportRTs                                                           map[uint16]*exportRT
+		residency                                                           gpu.ResidencyTier
+		slots                                                               [maxInFlight]frameSlot
+		dsSlots                                                             [maxInFlight]dsPoolSlot
+		activeSlot                                                          *frameSlot
+		activeDS                                                            *dsPoolSlot
+		activeTex                                                           *vkTex
+		layerStack                                                          [16]int32
+		targetPerGroup                                                      [64]bool
+		targetROI                                                           [64]geom.RectF
+		texSlotClear                                                        []uint16
+		boundTexs                                                           [maxBoundTextures]vkImageView
+		texMetasHost                                                        [64]texMetaGPU
+		dirtyHost                                                           [][4]float32
+		spansHost                                                           []spanDescGPU
+		chunksHost                                                          []spanChunkGPU
+		clearRects                                                          []vkClearRect
+		scImgInfos                                                          [64]vkDescriptorImageInfo
+		scBufInfos                                                          [24]vkDescriptorBufferInfo
+		scWrites                                                            [24]vkWriteDescriptorSet
+		waitSemInfos, sigSemInfos                                           [4]vkSemaphoreSubmitInfo
+		sc                                                                  vkScratch
+	}
+)
+
+var (
+	_ gpu.Renderer                = (*Renderer)(nil)
+	_ gpu.ReadbackRenderer        = (*Renderer)(nil)
+	_ gpu.FrameWaiter             = (*Renderer)(nil)
+	_ gpu.MotionHint              = (*Renderer)(nil)
+	_ gpu.OffscreenTargetExporter = (*Renderer)(nil)
+	_ gpu.ExportPassReader        = (*Renderer)(nil)
+)
+
+func NewHostRenderer(host driver.RenderHost) (*Renderer, error) { return NewRenderer(nil, host) }
+
+func NewOffscreenRenderer(w, h int, scale float32) (*Renderer, error) {
+	return newRenderer(nil, nil, true, max(w, 1), max(h, 1), posOr(scale, 1))
+}
+
+func NewRenderer(dev *Device, host driver.RenderHost) (*Renderer, error) {
+	if host == nil {
+		return nil, fmt.Errorf("vulkan: RenderHost is nil")
+	}
+	w, h, scale := host.Size()
+	scale = max(scale, 1)
+	return newRenderer(dev, host, false, max(int(math.Round(w*scale)), 1), max(int(math.Round(h*scale)), 1), float32(scale))
+}
+
+func newRenderer(dev *Device, host driver.RenderHost, offscreen bool, w, h int, scale float32) (*Renderer, error) {
+	var err error
+	if dev == nil {
+		if dev, err = SharedDevice(); err != nil {
+			return nil, err
+		}
+	}
+	cf := uint32(vkFormatB8G8R8A8Unorm)
+	if offscreen {
+		cf = vkFormatR8G8B8A8Unorm
+	}
+	r := &Renderer{dev: dev, host: host, isOffscreen: offscreen, colorFmt: cf, width: w, height: h, scale: scale, needFullFrame: true, residency: gpu.ResidencyActive, store: newUploadStore(dev), perGroupRTs: make(map[int32]*vkTex, 4), blurTargets: make(map[int32]*vkTex, 4), exportRTs: make(map[uint16]*exportRT, 4)}
+	if !offscreen {
+		if r.swap.surface, err = createPlatformSurface(dev, host.Native()); err != nil {
+			return nil, err
+		}
+		r.acquirer = swapchainAcquirer{dev: dev}
+	}
+	if err = r.initSyncAndSlots(); err == nil {
+		if offscreen {
+			err = r.Resize(w, h, scale)
+		} else {
+			err = r.rebuildSwapchain(uint32(w), uint32(h))
+		}
+	}
+	if err != nil {
+		r.Destroy()
+		return nil, err
+	}
+	return r, nil
+}
+
+func (r *Renderer) createTimelineSemaphore() (vkSemaphore, error) {
+	tci := vkSemaphoreTypeCreateInfo{vkStructureTypeSemaphoreTypeCreateInfo, 0, vkSemaphoreTypeTimeline, 0}
+	sci := vkSemaphoreCreateInfo{vkStructureTypeSemaphoreCreateInfo, uint64(uintptr(unsafe.Pointer(&tci)))}
+	var sem vkSemaphore
+	return sem, r.dev.vkErr("vkCreateSemaphore(timeline)", vkCall4(r.dev.dp.createSemaphore, r.dev.dev, uintptr(unsafe.Pointer(&sci)), 0, uintptr(unsafe.Pointer(&sem))))
+}
+
+func (r *Renderer) initSyncAndSlots() error {
+	var err error
+	if r.timelineSem, err = r.createTimelineSemaphore(); err != nil {
+		return err
+	}
+	if r.exportSem, err = r.createTimelineSemaphore(); err != nil {
+		return err
+	}
+	d := r.dev
+	for i := range maxInFlight {
+		cpci := vkCommandPoolCreateInfo{vkStructureTypeCommandPoolCreateInfo, 0, u64(vkCommandPoolCreateResetCommandBufferBit, d.qFamily)}
+		if err = d.vkErr("vkCreateCommandPool", vkCall4(d.dp.createCommandPool, d.dev, uintptr(unsafe.Pointer(&cpci)), 0, uintptr(unsafe.Pointer(&r.slots[i].cmdPool)))); err != nil {
+			return err
+		}
+		cbai := vkCommandBufferAllocateInfo{vkStructureTypeCommandBufferAllocateInfo, 0, r.slots[i].cmdPool, u64(vkCommandBufferLevelPrimary, 1)}
+		if err = d.vkErr("vkAllocateCommandBuffers", vkCall3(d.dp.allocateCommandBuffers, d.dev, uintptr(unsafe.Pointer(&cbai)), uintptr(unsafe.Pointer(&r.slots[i].cmd)))); err != nil {
+			return err
+		}
+		if err = r.initSlotDescriptors(i); err != nil {
+			return err
+		}
+	}
+	if !r.isOffscreen {
+		sCI := vkSemaphoreCreateInfo{vkStructureTypeSemaphoreCreateInfo}
+		r.acqSems = make([]vkSemaphore, maxInFlight+3)
+		for i := range r.acqSems {
+			if err = d.vkErr("vkCreateSemaphore(acq)", vkCall4(d.dp.createSemaphore, d.dev, uintptr(unsafe.Pointer(&sCI)), 0, uintptr(unsafe.Pointer(&r.acqSems[i])))); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func (r *Renderer) initSlotDescriptors(slotIdx int) error {
+	d, ds := r.dev, &r.dsSlots[slotIdx]
+	sizes := [4]vkDescriptorPoolSize{{vkDescriptorTypeStorageBuffer, 24}, {vkDescriptorTypeSampledImage, 64*maxTexDSPerSlot + 3*maxLayerDSPerSlot + maxBlurDSPerSlot + 4*maxCustomDSPerSlot}, {vkDescriptorTypeStorageImage, maxBlurDSPerSlot}, {vkDescriptorTypeSampler, 2*maxTexDSPerSlot + maxBlurDSPerSlot + 2*maxCustomDSPerSlot}}
+	pf := uint32(bool2Int(d.hasBindless)) * vkDescriptorPoolCreateUpdateAfterBindBit
+	dpci := vkDescriptorPoolCreateInfo{vkStructureTypeDescriptorPoolCreateInfo, 0, u64(pf, 1+maxTexDSPerSlot+maxLayerDSPerSlot+maxBlurDSPerSlot+maxCustomDSPerSlot), 4, uint64(uintptr(unsafe.Pointer(&sizes[0])))}
+	if err := d.vkErr("vkCreateDescriptorPool", vkCall4(d.dp.createDescriptorPool, d.dev, uintptr(unsafe.Pointer(&dpci)), 0, uintptr(unsafe.Pointer(&ds.pool)))); err != nil {
+		return err
+	}
+	var sceneOut [1]vkDescriptorSet
+	var layouts [maxLayerDSPerSlot]vkDescriptorSetLayout
+	for _, g := range [5]struct {
+		dsl vkDescriptorSetLayout
+		dst []vkDescriptorSet
+	}{{d.dslScene, sceneOut[:]}, {d.dslSceneTex, ds.texDS[:]}, {d.dslLayer, ds.layerDS[:]}, {d.dslBlur, ds.blurDS[:]}, {d.dslCustomTex, ds.customDS[:]}} {
+		for i := range g.dst {
+			layouts[i] = g.dsl
+		}
+		ai := vkDescriptorSetAllocateInfo{vkStructureTypeDescriptorSetAllocateInfo, 0, ds.pool, uint64(len(g.dst)), uint64(uintptr(unsafe.Pointer(&layouts[0])))}
+		if err := d.vkErr("vkAllocateDescriptorSets", vkCall3(d.dp.allocateDescriptorSets, d.dev, uintptr(unsafe.Pointer(&ai)), uintptr(unsafe.Pointer(&g.dst[0])))); err != nil {
+			return err
+		}
+	}
+	r.slots[slotIdx].sceneDS = sceneOut[0]
+	return nil
+}
+
+func (r *Renderer) waitTimeline(sem vkSemaphore, val uint64) {
+	if val != 0 && sem != 0 && r.dev != nil && r.dev.dev != 0 {
+		r.sc.wiSem, r.sc.wiVal = sem, val
+		r.sc.wi = vkSemaphoreWaitInfo{vkStructureTypeSemaphoreWaitInfo, 0, u64(0, 1), uint64(uintptr(unsafe.Pointer(&r.sc.wiSem))), uint64(uintptr(unsafe.Pointer(&r.sc.wiVal)))}
+		_ = vkCall3(r.dev.dp.waitSemaphores, r.dev.dev, uintptr(unsafe.Pointer(&r.sc.wi)), ^uintptr(0))
+	}
+}
+
+func (r *Renderer) completedTimeline(sem vkSemaphore) uint64 {
+	if sem == 0 || r.dev == nil || r.dev.dev == 0 || r.dev.dp.getSemaphoreCounterValue == 0 {
+		return 0
+	}
+	var v uint64
+	_ = vkCall3(r.dev.dp.getSemaphoreCounterValue, r.dev.dev, uintptr(sem), uintptr(unsafe.Pointer(&v)))
+	return v
+}
+
+func (r *Renderer) waitAllInFlight() {
+	if r != nil && r.dev != nil && r.dev.dev != 0 {
+		r.waitTimeline(r.timelineSem, r.timelineVal.Load())
+		for i := range maxInFlight {
+			r.slots[i].submitVal = 0
+		}
+	}
+}
+
+func (r *Renderer) Caps() gpu.Caps {
+	d, maxTex := r.dev, 8192
+	if d != nil && d.pdProps.Limits.MaxImageDimension2D > 0 {
+		maxTex = int(d.pdProps.Limits.MaxImageDimension2D)
+	}
+	return gpu.Caps{Backend: gpu.BackendVulkan, UnifiedMemory: d != nil && d.unifiedMemory, PartialDamage: true, BackdropBlur: true, NativeCompositor: true, ExternalTexture: true, ExternalYCbCr: true, SubtreeExport: true, CustomShaders: true, SupportsComputeROIBlur: true, IMRScratchBudgetBytes: gpu.DefaultIMRScratchBudgetBytes, MaxTextureSize: maxTex, MaxInFlight: maxInFlight, HardwareMSAA: 1}
+}
+
+func (r *Renderer) LastCPUEncodeUS() float64 { return r.lastCPUEncodeUS }
+func (r *Renderer) SetMotionActive(a bool) {
+	if r != nil {
+		r.motionActive = a
+	}
+}
+func (r *Renderer) Ready(wake func()) bool {
+	return r == nil || r.isOffscreen || r.swap.swapchain == 0 || r.residency != gpu.ResidencyActive || r.acquirer.ready(r.swap.swapchain, wake)
+}
+
+func (r *Renderer) BufferAge() uint32 {
+	if r == nil || r.needFullFrame {
+		return 0
+	}
+	if r.isOffscreen {
+		return uint32(bool2Int(r.offscreenRendered && r.offscreenTex.img != 0))
+	}
+	imgIdx, ok := r.acquirer.peek(r.swap.swapchain)
+	if !ok || int(imgIdx) >= len(r.swap.lastFrames) {
+		return 0
+	}
+	cur, last := r.frameSeq.Load(), r.swap.lastFrames[imgIdx]
+	if last == 0 || last > cur || cur-last+1 > 4 {
+		return 0
+	}
+	return uint32(cur-last) + 1
+}
+
+func (r *Renderer) rebuildSwapchain(w, h uint32) error {
+	if r.acquirer.invalidate() {
+		r.nextAcqSem = (r.nextAcqSem + 1) % len(r.acqSems)
+	}
+	r.swap.reclaimRetired(r.dev, r.completedTimeline(r.timelineSem), false)
+	opaque, paced := true, true
+	if r.host != nil {
+		opaque, paced = !r.host.ShowsMaterial(), r.host.Caps()&driver.CapDisplayLink != 0
+	}
+	if err := r.swap.initOrRebuild(r.dev, w, h, opaque, paced, r.timelineVal.Load()); err != nil {
+		return err
+	}
+	r.colorFmt, r.width, r.height = r.swap.format, int(r.swap.width), int(r.swap.height)
+	return nil
+}
+
+func (r *Renderer) Resize(width, height int, scale float32) error {
+	width, height = max(width, 1), max(height, 1)
+	scaleChanged := scale > 0 && scale != r.scale
+	if scale > 0 {
+		r.scale = scale
+	}
+	if width == r.width && height == r.height && (!r.isOffscreen || r.offscreenTex.img != 0) && !scaleChanged {
+		return nil
+	}
+	r.width, r.height, r.needFullFrame, r.offscreenRendered = width, height, true, false
+	r.dev.destroyTexture(&r.depthTex)
+	if !r.isOffscreen {
+		return r.rebuildSwapchain(uint32(width), uint32(height))
+	}
+	r.waitAllInFlight()
+	r.dev.destroyTexture(&r.offscreenTex)
+	var ok bool
+	if r.offscreenTex, ok = r.dev.createTexture2D(uint32(width), uint32(height), r.colorFmt, vkImageUsageColorAttachmentBit|vkImageUsageSampledBit|vkImageUsageTransferSrcBit|vkImageUsageTransferDstBit, vkComponentMapping{}); !ok {
+		return fmt.Errorf("vulkan: offscreen color %dx%d failed", width, height)
+	}
+	return nil
+}
+
+func (r *Renderer) SetResidency(tier gpu.ResidencyTier) {
+	if r != nil {
+		r.residency = tier
+		if tier != gpu.ResidencyActive && !r.isOffscreen {
+			r.acquirer.invalidate()
+		}
+		applyResidency(r.dev, tier, r.frameSeq.Load(), r.store, &r.atlasSync, r.waitAllInFlight)
+	}
+}
+
+func (r *Renderer) Destroy() {
+	if r == nil {
+		return
+	}
+	if !r.isOffscreen {
+		r.acquirer.stop()
+	}
+	r.waitAllInFlight()
+	r.swap.destroyAll(r.dev)
+	r.dev.destroyHandles(r.dev.dp.destroySemaphore, r.acqSems...)
+	r.acqSems = nil
+	for _, p := range [4]*vkTex{&r.offscreenTex, &r.depthTex, &r.scratchTex, &r.dstCopyTex} {
+		r.dev.destroyTexture(p)
+	}
+	for _, m := range [2]map[int32]*vkTex{r.perGroupRTs, r.blurTargets} {
+		for _, t := range m {
+			r.dev.destroyTexture(t)
+		}
+		clear(m)
+	}
+	for _, e := range r.exportRTs {
+		r.dev.destroyTexture(&e.tex)
+	}
+	clear(r.exportRTs)
+	r.readbackBuf.destroy(r.dev)
+	r.store.destroy()
+	for i := range r.dsSlots {
+		r.dev.destroyHandles(r.dev.dp.destroyDescriptorPool, r.dsSlots[i].pool)
+		r.dsSlots[i].pool = 0
+		r.slots[i].destroy(r.dev)
+	}
+	r.dev.destroyHandles(r.dev.dp.destroySemaphore, r.timelineSem, r.exportSem)
+	r.timelineSem, r.exportSem = 0, 0
+}
+
+func (r *Renderer) exportTexDesc(t *vkTex, w, h int, sem vkSemaphore, val uint64) gpu.ExternalTextureDesc {
+	f := [2]gpu.TextureFormat{gpu.TexFormatRGBA8Premul, gpu.TexFormatBGRA8Premul}[bool2Int(r.colorFmt == vkFormatB8G8R8A8Unorm)]
+	return gpu.ExternalTextureDesc{Kind: gpu.ExternalHandleVkImage, Width: w, Height: h, Format: f, Premultiplied: true, BackendHint: gpu.BackendVulkan, Handle: uintptr(t.img), AuxHandle: uintptr(t.view), SyncFence: uintptr(sem), SyncValue: val}
+}
+
+func (r *Renderer) ExportOffscreenTexture() (gpu.ExternalTextureDesc, bool) {
+	if r == nil || !r.isOffscreen || r.offscreenTex.img == 0 {
+		return gpu.ExternalTextureDesc{}, false
+	}
+	return r.exportTexDesc(&r.offscreenTex, r.width, r.height, r.timelineSem, r.timelineVal.Load()), true
+}
+
+func (r *Renderer) ExportPassTexture(exportID uint16) (gpu.ExternalTextureDesc, bool) {
+	if r == nil || exportID == 0 || r.exportRTs[exportID] == nil || r.exportRTs[exportID].tex.img == 0 {
+		return gpu.ExternalTextureDesc{}, false
+	}
+	e := r.exportRTs[exportID]
+	return r.exportTexDesc(&e.tex, e.w, e.h, r.exportSem, e.signalVal), true
+}
+
+func (r *Renderer) Readback(dst []byte) (int, int, int, bool) {
+	if r == nil || !r.isOffscreen {
+		return 0, 0, 0, false
+	}
+	return r.readbackTexture(&r.offscreenTex, r.width, r.height, dst)
+}
+
+func (r *Renderer) ReadbackExportPass(exportID uint16, dst []byte) (int, int, int, bool) {
+	if r == nil || exportID == 0 || r.exportRTs[exportID] == nil {
+		return 0, 0, 0, false
+	}
+	e := r.exportRTs[exportID]
+	return r.readbackTexture(&e.tex, e.w, e.h, dst)
+}
+
+func (r *Renderer) readbackTexture(t *vkTex, w, h int, dst []byte) (int, int, int, bool) {
+	stride, need := w*4, w*4*h
+	if t == nil || t.img == 0 || w <= 0 || h <= 0 || len(dst) < need {
+		return stride, w, h, false
+	}
+	if r.activeSlot != nil {
+		_ = r.Present()
+	}
+	r.waitAllInFlight()
+	r.readbackBuf.ensure(r.dev, uint64(need), vkBufferUsageTransferDstBit, 0)
+	if r.readbackBuf.ptr == nil {
+		return stride, w, h, false
+	}
+	slot := &r.slots[r.curSlot]
+	vkCall3NoPtr(r.dev.dp.resetCommandPool, r.dev.dev, uintptr(slot.cmdPool), 0)
+	r.sc.cbi = vkCommandBufferBeginInfo{vkStructureTypeCommandBufferBeginInfo, 0, vkCommandBufferUsageOneTimeSubmitBit}
+	vkCall2(r.dev.dp.beginCommandBuffer, slot.cmd, uintptr(unsafe.Pointer(&r.sc.cbi)))
+	cmdImageBarrier2With(&r.sc.imgBar, &r.sc.dep, r.dev, slot.cmd, t.img, vkImageAspectColorBit, t.layout, vkImageLayoutTransferSrcOptimal, vkPipelineStage2AllCommandsBit, vkAccess2ColorAttachmentWriteBit|vkAccess2ShaderWriteBit|vkAccess2TransferWriteBit, vkPipelineStage2AllTransferBit, vkAccess2TransferReadBit)
+	bic := vkBufferImageCopy{ImageSubresource: vkImageSubresourceLayers{vkImageAspectColorBit, 0, 0, 1}, ImageExtent: vkExtent3D{uint32(w), uint32(h), 1}}
+	vkCall6(r.dev.dp.cmdCopyImageToBuffer, slot.cmd, uintptr(t.img), vkImageLayoutTransferSrcOptimal, uintptr(r.readbackBuf.buf), 1, uintptr(unsafe.Pointer(&bic)))
+	cmdImageBarrier2With(&r.sc.imgBar, &r.sc.dep, r.dev, slot.cmd, t.img, vkImageAspectColorBit, vkImageLayoutTransferSrcOptimal, vkImageLayoutShaderReadOnlyOptimal, vkPipelineStage2AllTransferBit, vkAccess2TransferReadBit, vkPipelineStage2FragmentShaderBit, vkAccess2ShaderSampledReadBit)
+	t.layout = vkImageLayoutShaderReadOnlyOptimal
+	vkCall1(r.dev.dp.endCommandBuffer, slot.cmd)
+	val := r.timelineVal.Add(1)
+	r.sc.cbInfo = vkCommandBufferSubmitInfo{vkStructureTypeCommandBufferSubmitInfo, 0, uint64(slot.cmd)}
+	r.sigSemInfos[0] = vkSemaphoreSubmitInfo{vkStructureTypeSemaphoreSubmitInfo, 0, r.timelineSem, val, vkPipelineStage2AllCommandsBit}
+	r.sc.sub = vkSubmitInfo2{vkStructureTypeSubmitInfo2, 0, 0, 0, 1, uint64(uintptr(unsafe.Pointer(&r.sc.cbInfo))), 1, uint64(uintptr(unsafe.Pointer(&r.sigSemInfos[0])))}
+	r.dev.queueMu.Lock()
+	_ = vkCall4(r.dev.dp.queueSubmit2, r.dev.queue, 1, uintptr(unsafe.Pointer(&r.sc.sub)), 0)
+	r.dev.queueMu.Unlock()
+	r.waitTimeline(r.timelineSem, val)
+	copy(dst[:need], unsafe.Slice((*byte)(r.readbackBuf.ptr), need))
+	if t.fmt == vkFormatB8G8R8A8Unorm {
+		for i := 0; i+3 < need; i += 4 {
+			dst[i], dst[i+2] = dst[i+2], dst[i]
+		}
+	}
+	return stride, w, h, true
+}
