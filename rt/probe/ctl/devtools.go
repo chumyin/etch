@@ -469,20 +469,49 @@ func LavenderTelemetryFromFrame(f probe.FrameRecord) LavenderTelemetry {
 	}
 }
 
+// SceneStoreStats summarizes L1 SceneStore retained segment & pool telemetry.
+type SceneStoreStats struct {
+	Segments       int    `json:"segments"`
+	OrderLen       int    `json:"order_len"`
+	StoreVersion   uint64 `json:"store_version"`
+	FullPoolDirty  bool   `json:"full_pool_dirty,omitempty"`
+	DirtyItemRange int    `json:"dirty_item_ranges,omitempty"`
+}
+
+// RDGPassSummary describes a compiled RDG pass for X-Ray & Scrubber views.
+type RDGPassSummary struct {
+	Index      int    `json:"index"`
+	Kind       string `json:"kind"`
+	Blend      string `json:"blend,omitempty"`
+	Mask       string `json:"mask,omitempty"`
+	SpanStart  uint32 `json:"span_start"`
+	SpanCount  uint32 `json:"span_count"`
+	TargetW    uint32 `json:"target_w,omitempty"`
+	TargetH    uint32 `json:"target_h,omitempty"`
+	Memoryless bool   `json:"memoryless,omitempty"`
+}
+
 // L1Bundle summarizes live L1 Surface, Pacer, ChannelBank, Hit, Probe, and GPU telemetry.
 type L1Bundle struct {
-	Surface   L1SurfaceInfo      `json:"surface"`
-	Pacer     L1PacerInfo        `json:"pacer"`
-	Channels  []L1MotionTrack    `json:"channels,omitempty"`
-	Hit       L1HitInfo          `json:"hit"`
-	Probe     L1ProbeInfo        `json:"probe"`
-	Telemetry *LavenderTelemetry `json:"telemetry,omitempty"`
+	Surface       L1SurfaceInfo      `json:"surface"`
+	Pacer         L1PacerInfo        `json:"pacer"`
+	Channels      []L1MotionTrack    `json:"channels,omitempty"`
+	Hit           L1HitInfo          `json:"hit"`
+	Probe         L1ProbeInfo        `json:"probe"`
+	SceneStore    *SceneStoreStats   `json:"scene_store,omitempty"`
+	DirtyAreaFrac float32            `json:"dirty_area_frac,omitempty"`
+	Telemetry     *LavenderTelemetry `json:"telemetry,omitempty"`
 }
 
 // XrayBundle summarizes live compositor/RDG/ChannelBank pipeline telemetry for `etch ctl xray`.
 type XrayBundle struct {
 	Backend      string                `json:"backend,omitempty"`
 	Surfaces     int                   `json:"surfaces"`
+	CullMode     string                `json:"cull_mode,omitempty"`
+	RDGMode      string                `json:"rdg_mode,omitempty"`
+	DirtyArea    float32               `json:"dirty_area_frac,omitempty"`
+	Passes       []RDGPassSummary      `json:"passes,omitempty"`
+	SceneStore   *SceneStoreStats      `json:"scene_store,omitempty"`
 	Telemetry    LavenderTelemetry     `json:"telemetry"`
 	Channels     []L1MotionTrack       `json:"channels,omitempty"`
 	RecentInputs []InputEventRecord    `json:"recent_inputs,omitempty"`

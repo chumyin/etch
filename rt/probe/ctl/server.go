@@ -38,6 +38,10 @@ type RuntimeInfo struct {
 type Hooks struct {
 	Info           func() RuntimeInfo
 	SnapshotMemory func(includeGoMemStats bool) probe.MemSample
+	L1             func() L1Bundle
+	Xray           func() XrayBundle
+	Pixel          func(x, y float32) (ExplainPixelResult, error)
+	Jank           func(limit int) JankBundleResult
 }
 
 // Response is the single-line JSON envelope returned for every control command.
@@ -506,9 +510,31 @@ func (s *Server) execLine(rawLine string, depth int) Response {
 			return responseOK(s.buildStatus())
 
 		case CmdL1:
+			if !s.disableGlobals {
+				if v, handled, err := dispatchRegisteredCommand(cmd, args, rest); handled {
+					if err != nil {
+						return responseErr(err)
+					}
+					return responseOK(v)
+				}
+			}
+			if s.hooks.L1 != nil {
+				return responseOK(s.hooks.L1())
+			}
 			return responseOK(s.buildL1Bundle())
 
 		case CmdXray:
+			if !s.disableGlobals {
+				if v, handled, err := dispatchRegisteredCommand(cmd, args, rest); handled {
+					if err != nil {
+						return responseErr(err)
+					}
+					return responseOK(v)
+				}
+			}
+			if s.hooks.Xray != nil {
+				return responseOK(s.hooks.Xray())
+			}
 			return responseOK(s.buildXrayBundle())
 
 		case "summary":
@@ -533,6 +559,16 @@ func (s *Server) execLine(rawLine string, depth int) Response {
 			return responseOK(tailSlice(s.rec.RecentSince(nil, since), limit))
 
 		case CmdJank:
+			if len(args) > 0 && strings.EqualFold(args[0], "bundle") {
+				since, limit, err := parseSeqLimitArgs(args[1:])
+				if err != nil {
+					return responseErr(err)
+				}
+				if s.hooks.Jank != nil {
+					return responseOK(s.hooks.Jank(limit))
+				}
+				return responseOK(s.buildJankBundle(since, limit))
+			}
 			since, limit, err := parseSeqLimitArgs(args)
 			if err != nil {
 				return responseErr(err)
@@ -1024,7 +1060,84 @@ func (s *Server) buildXrayBundle() XrayBundle {
 	if recs := s.rec.Recent(nil); len(recs) > 0 {
 		xb.Telemetry = LavenderTelemetryFromFrame(recs[len(recs)-1])
 	}
+	for _, r := range tailSlice(s.rec.RecentInputs(nil, 0), 16) {
+		xb.RecentInputs = append(xb.RecentInputs, InputEventRecord{
+			Seq:          r.Seq,
+			TimestampNS:  r.Timestamp.Nanoseconds(),
+			X:            r.X,
+			Y:            r.Y,
+			TargetNodeID: r.HitNodeID,
+		})
+	}
+	for _, a := range tailSlice(s.rec.RecentAttributionsSince(nil, 0), 16) {
+		out := ScopeAttributionOut{
+			Seq:     a.Seq,
+			Frame:   a.Frame,
+			ScopeID: a.ScopeID,
+			Reason:  a.Reason,
+		}
+		if meta, ok := LookupScopeMeta(a.ScopeID); ok {
+			out.Label, out.Callsite, out.Trigger = meta.Label, meta.Callsite, meta.Trigger
+		}
+		xb.RecentScopes = append(xb.RecentScopes, out)
+	}
 	return xb
+}
+
+func (s *Server) buildJankBundle(sinceSeq uint64, limit int) JankBundleResult {
+	janks := tailSlice(s.rec.RecentJank(nil, sinceSeq), limit)
+	out := make([]JankFrameEntry, 0, len(janks))
+	attrs := s.rec.RecentAttributionsSince(nil, 0)
+	for _, f := range janks {
+		var dirtyScopes []string
+		var scopeIDs []uint32
+		seen := make(map[uint32]struct{}, 4)
+		for _, a := range attrs {
+			if a.Frame != f.Frame && a.Frame != f.Seq {
+				continue
+			}
+			if _, ok := seen[a.ScopeID]; ok {
+				continue
+			}
+			seen[a.ScopeID] = struct{}{}
+			scopeIDs = append(scopeIDs, a.ScopeID)
+			lbl := fmt.Sprintf("scope#%d", a.ScopeID)
+			if meta, ok := LookupScopeMeta(a.ScopeID); ok && meta.Label != "" {
+				lbl = meta.Label
+			}
+			dirtyScopes = append(dirtyScopes, lbl)
+		}
+		out = append(out, JankFrameEntry{
+			Seq:           f.Seq,
+			Frame:         f.Frame,
+			TimestampNS:   f.Timestamp.Nanoseconds(),
+			TotalNS:       f.Total.Nanoseconds(),
+			InputNS:       f.Phases[probe.PhaseInput].Nanoseconds(),
+			AnimateNS:     f.Phases[probe.PhaseAnimate].Nanoseconds(),
+			BuildNS:       f.Phases[probe.PhaseBuild].Nanoseconds(),
+			LayoutNS:      f.Phases[probe.PhaseLayout].Nanoseconds(),
+			CompileNS:     f.Phases[probe.PhaseCompile].Nanoseconds(),
+			RenderNS:      (f.Phases[probe.PhaseGPUEncode] + f.Phases[probe.PhaseGPUPresent]).Nanoseconds(),
+			AccessNS:      f.Phases[probe.PhaseAccess].Nanoseconds(),
+			WakeReason:    f.Wake.String(),
+			WakeSource:    f.WakeSource,
+			RebuiltScopes: f.RebuiltScopes,
+			RootRebuild:   f.RootRebuild,
+			UploadedBytes: f.UploadedBytes,
+			DamageRects:   f.DamageRects,
+			BlurPasses:    f.BlurPasses,
+			FullDamage:    f.FullDamage,
+			DirtyScopes:   dirtyScopes,
+			ScopeIDs:      scopeIDs,
+			PrimCount:     int(f.ItemCount),
+			GCCycles:      f.GCCycles,
+			GCPauseNS:     f.GCPauseNS,
+		})
+	}
+	return JankBundleResult{
+		ThresholdMS: 16.6,
+		Frames:      out,
+	}
 }
 
 func tailSlice[T any](s []T, limit int) []T {
