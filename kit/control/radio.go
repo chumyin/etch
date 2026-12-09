@@ -205,8 +205,12 @@ func RadioGroup[T comparable](
 							Focusable().
 							Disabled(itemDis).
 							TabIndex(st.roving.TabIndex(c, idx)).
-							OnFocus(func(bool) {
-								st.focusedIdx.Set(idx)
+							OnFocus(func(visible bool) {
+								if visible {
+									st.focusedIdx.Set(idx)
+								} else if st.focusedIdx.Peek() != -1 {
+									st.focusedIdx.Set(-1)
+								}
 							}).
 							OnBlur(func() {
 								if st.focusedIdx.Peek() == idx {

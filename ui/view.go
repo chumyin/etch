@@ -78,7 +78,7 @@ type View struct {
 	onLayouts       map[NodeID]func(geom.RectF, geom.RectF)
 
 	rootNode            NodeID
-	builtOnce           bool
+	builtOnce           atomic.Bool
 	inScopeBuild        bool
 	nonScopeLayoutDirty bool
 	hasFocusTraps       bool
@@ -342,7 +342,7 @@ func (v *View) RebuildFrame() {
 	v.drainPosts()
 	v.drainAsyncDirtyScopes()
 	needBuild := v.needsBuild.Swap(false)
-	if !v.builtOnce || needBuild || len(v.dirtyScopes) > 0 {
+	if !v.builtOnce.Load() || needBuild || len(v.dirtyScopes) > 0 {
 		v.buildDirty()
 	}
 	v.layoutPass()
@@ -402,7 +402,7 @@ func (v *View) runAsyncL2() {
 			v.advanceTimers(time.Since(v.baseTime))
 		}
 		v.drainPosts()
-		if !v.builtOnce || v.needsBuild.Load() || v.needsLayout.Load() || v.hasAsyncDirtyScopes() {
+		if !v.builtOnce.Load() || v.needsBuild.Load() || v.needsLayout.Load() || v.hasAsyncDirtyScopes() {
 			v.RebuildFrame()
 		}
 	}
@@ -423,7 +423,7 @@ func (v *View) StepFrame(dt, now time.Duration) (bool, error) {
 	v.notifyViewportAndScaleScopes()
 	v.advanceTimers(now)
 	v.drainPosts()
-	if !v.builtOnce || v.needsBuild.Load() || v.needsLayout.Load() {
+	if !v.builtOnce.Load() || v.needsBuild.Load() || v.needsLayout.Load() {
 		v.RebuildFrame()
 	}
 	rendered, err := v.surf.StepFrame(dt, now)
@@ -629,7 +629,7 @@ func (v *View) onEnvChanged(env input.Env, mask input.EnvMask) {
 	if v == nil || v.detached.Load() {
 		return
 	}
-	if v.builtOnce && mask&(input.EnvDark|input.EnvPreferences|input.EnvUIFont|input.EnvRightToLeft|input.EnvAccessibility|input.EnvScale) != 0 {
+	if v.builtOnce.Load() && mask&(input.EnvDark|input.EnvPreferences|input.EnvUIFont|input.EnvRightToLeft|input.EnvAccessibility|input.EnvScale) != 0 {
 		v.enqueueDirtyScope(1)
 	}
 }

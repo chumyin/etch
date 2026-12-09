@@ -606,10 +606,17 @@ func (v *View) emitChildrenZ(id NodeID, ws *emitWalkState, effZ int32, hasClip b
 		}
 		return childSkipped
 	}
-	for ch := first; ch != 0; ch = v.hdr(ch).NextSibling {
-		if v.hdr(ch).Flags&nodeFlagPortal == 0 && v.emitSubtreeZ(ch, ws, effZ, hasClip, clip) {
-			childSkipped = true
+	for ch := first; ch != 0; {
+		hdr := v.hdr(ch)
+		nxt := hdr.NextSibling
+		if hdr.Flags&nodeFlagPortal == 0 {
+			if hdr.Flags&nodeFlagDeferredLayout != 0 {
+				childSkipped = true
+			} else if v.emitSubtreeZ(ch, ws, effZ, hasClip, clip) {
+				childSkipped = true
+			}
 		}
+		ch = nxt
 	}
 	return childSkipped
 }

@@ -670,9 +670,6 @@ func (v *View) reconcileChild(parent NodeID, key NodeKey, kind nodeKind) (NodeID
 			reused = cur
 			c.oldSibScratch[fr.oldCursor] = 0
 			fr.oldCursor++
-			if explicit && fr.oldKeyCache != nil {
-				delete(fr.oldKeyCache, key)
-			}
 		} else if explicit || curExplicit {
 			reused = v.findAndRemoveOldChild(c, fr, key, kind, explicit)
 			fr.listChanged = true
@@ -766,34 +763,38 @@ func (v *View) findAndRemoveOldChild(c *Ctx, fr *buildFrame, key NodeKey, kind n
 		return 0
 	}
 	matchIdx := -1
-	scanLimit := min(fr.oldCursor+4, fr.oldEnd)
-	for i := fr.oldCursor; i < scanLimit; i++ {
-		if id := c.oldSibScratch[i]; id != 0 && v.hdr(id).Key == key && (v.hdr(id).Flags&nodeFlagExplicitKey != 0) == explicit {
-			matchIdx = i
-			break
+	if fr.oldKeyCache != nil {
+		if idx, ok := fr.oldKeyCache[key]; ok && c.oldSibScratch[idx] != 0 {
+			matchIdx = idx
 		}
-	}
-	if matchIdx < 0 && fr.oldKeyCache == nil && fr.oldEnd-fr.oldCursor > 4 {
-		var m map[NodeKey]int
-		if np := len(c.keyCachePool); np > 0 {
-			m = c.keyCachePool[np-1]
-			c.keyCachePool[np-1] = nil
-			c.keyCachePool = c.keyCachePool[:np-1]
-		} else {
-			m = make(map[NodeKey]int, fr.oldEnd-fr.oldCursor)
-		}
-		for i := fr.oldCursor; i < fr.oldEnd; i++ {
-			if id := c.oldSibScratch[i]; id != 0 {
-				if _, exists := m[v.hdr(id).Key]; !exists {
-					m[v.hdr(id).Key] = i
-				}
+	} else {
+		scanLimit := min(fr.oldCursor+4, fr.oldEnd)
+		for i := fr.oldCursor; i < scanLimit; i++ {
+			if id := c.oldSibScratch[i]; id != 0 && v.hdr(id).Key == key && (v.hdr(id).Flags&nodeFlagExplicitKey != 0) == explicit {
+				matchIdx = i
+				break
 			}
 		}
-		fr.oldKeyCache = m
-	}
-	if matchIdx < 0 && fr.oldKeyCache != nil {
-		if idx, ok := fr.oldKeyCache[key]; ok {
-			matchIdx = idx
+		if matchIdx < 0 && fr.oldEnd-fr.oldCursor > 4 {
+			var m map[NodeKey]int
+			if np := len(c.keyCachePool); np > 0 {
+				m = c.keyCachePool[np-1]
+				c.keyCachePool[np-1] = nil
+				c.keyCachePool = c.keyCachePool[:np-1]
+			} else {
+				m = make(map[NodeKey]int, fr.oldEnd-fr.oldCursor)
+			}
+			for i := fr.oldCursor; i < fr.oldEnd; i++ {
+				if id := c.oldSibScratch[i]; id != 0 {
+					if _, exists := m[v.hdr(id).Key]; !exists {
+						m[v.hdr(id).Key] = i
+					}
+				}
+			}
+			fr.oldKeyCache = m
+			if idx, ok := m[key]; ok && c.oldSibScratch[idx] != 0 {
+				matchIdx = idx
+			}
 		}
 	}
 	if matchIdx < 0 {
@@ -801,9 +802,6 @@ func (v *View) findAndRemoveOldChild(c *Ctx, fr *buildFrame, key NodeKey, kind n
 	}
 	cand := c.oldSibScratch[matchIdx]
 	c.oldSibScratch[matchIdx] = 0
-	if fr.oldKeyCache != nil {
-		delete(fr.oldKeyCache, key)
-	}
 	if cand == 0 || !v.hdr(cand).isAlive() || v.hdr(cand).Kind != kind || (v.hdr(cand).Flags&nodeFlagExplicitKey != 0) != explicit {
 		if cand != 0 {
 			v.freeSubtree(cand)

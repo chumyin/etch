@@ -201,7 +201,7 @@ func (v *View) MeasureFitContent(maxW, maxH float32) (w, h float32) {
 	if v == nil || v.detached.Load() {
 		return 0, 0
 	}
-	if !v.builtOnce && v.surf != nil {
+	if !v.builtOnce.Load() && v.surf != nil {
 		v.RebuildFrame()
 	}
 	if !v.nodeAlive(v.rootNode) {
