@@ -23,6 +23,7 @@ const (
 	CmdProbe        = "probe"
 	CmdSession      = "session"
 	CmdScreenshot   = "screenshot"
+	CmdCapture      = "capture"
 	CmdChain        = "chain"
 	CmdRule         = "rule"
 	CmdComplete     = "complete"
@@ -538,6 +539,61 @@ type ExplainPixelResult struct {
 	Primitives  []PixelPrimHit `json:"primitives,omitempty"`
 	L2HitIDs    []uint64       `json:"l2_hit_ids,omitempty"`
 	L2TopTestID string         `json:"l2_top_testid,omitempty"`
+	L2TopLabel  string         `json:"l2_top_label,omitempty"`
+}
+
+// FrameCaptureSummary summarizes one captured L0 GPUScene + RDGPlan frame for X-Ray and Scrubber.
+type FrameCaptureSummary struct {
+	CaptureID      uint64  `json:"capture_id"`
+	TimestampNS    int64   `json:"timestamp_ns"`
+	FrameSeq       uint64  `json:"frame_seq"`
+	Viewport       [2]int  `json:"viewport"`
+	Scale          float32 `json:"scale"`
+	ItemCount      int     `json:"item_count"`
+	ParamCount     int     `json:"param_count"`
+	TransformCount int     `json:"transform_count"`
+	ClipCount      int     `json:"clip_count"`
+	GlyphCount     int     `json:"glyph_count"`
+	LayerOpCount   int     `json:"layer_op_count"`
+	SpanCount      int     `json:"span_count"`
+	PassCount      int     `json:"pass_count"`
+	CullMode       string  `json:"cull_mode,omitempty"`
+	RDGMode        string  `json:"rdg_mode,omitempty"`
+	DirtyAreaFrac  float32 `json:"dirty_area_frac,omitempty"`
+	DamageRects    int     `json:"damage_rects,omitempty"`
+	FullDamage     bool    `json:"full_damage,omitempty"`
+	ScratchRTBytes uint64  `json:"scratch_rt_bytes,omitempty"`
+	EarlyZPrims    int     `json:"early_z_prims,omitempty"`
+}
+
+// FrameCaptureSpan summarizes one GPUScene draw span inside a captured frame.
+type FrameCaptureSpan struct {
+	Index          int    `json:"index"`
+	LayerOpIdx     int32  `json:"layer_op_idx"`
+	FirstItem      uint32 `json:"first_item"`
+	ItemCount      uint32 `json:"item_count"`
+	DepthBiasPassA bool   `json:"depth_bias_pass_a,omitempty"`
+	Bounds         Rect   `json:"bounds"`
+}
+
+// FrameCaptureItem summarizes one GPUScene item inside a captured frame for the Scrubber/Inspector.
+type FrameCaptureItem struct {
+	Index   int     `json:"index"`
+	Kind    string  `json:"kind"`
+	Aux     uint16  `json:"aux,omitempty"`
+	ClipIdx int32   `json:"clip_idx"`
+	XFIdx   uint16  `json:"xf_idx"`
+	NodeID  uint64  `json:"node_id,omitempty"`
+	Bounds  Rect    `json:"bounds"`
+	Opacity float32 `json:"opacity,omitempty"`
+}
+
+// FrameCaptureDump carries a full captured L0 frame breakdown for Scrubber and X-Ray views.
+type FrameCaptureDump struct {
+	Summary FrameCaptureSummary `json:"summary"`
+	Spans   []FrameCaptureSpan  `json:"spans,omitempty"`
+	Passes  []RDGPassSummary    `json:"passes,omitempty"`
+	Items   []FrameCaptureItem  `json:"items,omitempty"`
 }
 
 // AuditParityResult is returned by CmdAuditParity to report FramePlan integrity,

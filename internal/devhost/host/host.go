@@ -2,10 +2,12 @@ package host
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -22,7 +24,11 @@ import (
 	"github.com/ekesti/etch/rt/probe/ctl"
 )
 
-const defaultMaxSnapFrames = 120
+const (
+	defaultMaxSnapFrames = 120
+	hostTimingRingCap    = 128
+	diffOverlayDuration  = 1800 * time.Millisecond
+)
 
 // Config configures the Process A persistent Etch Scene Host.
 type Config struct {
@@ -50,8 +56,11 @@ type Host struct {
 	shm          *proto.SHMRing
 	vault        *StateVault
 	rec          *probe.Recorder
+	xray         *xrayStore
+	bridge       *ctlBridge
 	ctlSrv       *ctl.Server
 	ctlAddr      string
+	nowFn        func() time.Time
 	backendReady chan struct{}
 	backendOnce  sync.Once
 
@@ -85,6 +94,30 @@ type Host struct {
 	lastSyncDur    time.Duration
 	lastFrameAtNS  int64
 	bufferAgeCount uint32
+
+	hasAppFrame          atomic.Bool
+	lastSeenJankSeq      atomic.Uint64
+	lastSeenJankTotal    atomic.Uint64
+	unrenderedOverwrites atomic.Uint64
+	drawableDeferrals    atomic.Uint64
+	renderErrors         atomic.Uint64
+
+	timingMu    sync.RWMutex
+	timingRing  [hostTimingRingCap]ctl.HostFrameTiming
+	timingHead  int
+	timingCount int
+
+	scrubActive    bool
+	scrubCaptureID uint64
+	scrubMaxItem   int
+	scrubMaxSpan   int
+	scrubPkt       proto.FramePacket
+	scrubScene     scene.GPUScene
+
+	diffMu           sync.Mutex
+	hotPatchPrevSigs []scenePrimSig
+	diffBoxes        []DiffBox
+	diffShownUntil   time.Time
 
 	postMu sync.Mutex
 	postQ  []func()
@@ -130,6 +163,8 @@ func New(cfg Config) (*Host, error) {
 		shm:          shm,
 		vault:        NewStateVault(0, 0),
 		rec:          rec,
+		xray:         newXrayStore(),
+		nowFn:        time.Now,
 		backendReady: make(chan struct{}),
 		quitCh:       make(chan struct{}),
 		snapMax:      cfg.MaxSnapFrames,
@@ -142,16 +177,14 @@ func New(cfg Config) (*Host, error) {
 	h.diffEnabled.Store(cfg.ShowDiff)
 
 	if cfg.CtlAddr != "" {
-		srv, err := ctl.ListenWithOptions(cfg.CtlAddr, rec, ctl.ServerOptions{
-			Hooks:    h.ctlHooks(),
-			Fallback: h.ctlFallback,
-		})
+		br, err := newCtlBridge(h, cfg.CtlAddr, cfg.UpstreamCtlAddr, rec)
 		if err != nil {
 			h.cleanupTransport()
 			return nil, err
 		}
-		h.ctlSrv = srv
-		h.ctlAddr = srv.Addr()
+		h.bridge = br
+		h.ctlSrv = br.Server()
+		h.ctlAddr = br.Addr()
 	}
 
 	h.wg.Add(1)
@@ -220,8 +253,22 @@ func (h *Host) SetSynced(dur time.Duration) {
 
 func (h *Host) DiffEnabled() bool      { return h.diffEnabled.Load() }
 func (h *Host) SetDiffEnabled(on bool) { h.diffEnabled.Store(on) }
-func (h *Host) BeginHotPatch()         { h.hotPatching.Store(true) }
-func (h *Host) CancelHotPatch()        { h.hotPatching.Store(false) }
+func (h *Host) BeginHotPatch() {
+	if h == nil {
+		return
+	}
+	h.mu.Lock()
+	var prevSigs []scenePrimSig
+	if h.hasPkt {
+		prevSigs = snapshotSceneSigs(&h.curPkt.Scene)
+	}
+	h.mu.Unlock()
+	h.diffMu.Lock()
+	h.hotPatchPrevSigs = prevSigs
+	h.diffMu.Unlock()
+	h.hotPatching.Store(true)
+}
+func (h *Host) CancelHotPatch() { h.hotPatching.Store(false) }
 
 func (h *Host) ClearStateVault() {
 	if h.vault != nil {
@@ -373,7 +420,9 @@ func (h *Host) Quit() {
 
 func (h *Host) cleanupTransport() {
 	h.cleanupOnce.Do(func() {
-		if h.ctlSrv != nil {
+		if h.bridge != nil {
+			_ = h.bridge.Close()
+		} else if h.ctlSrv != nil {
 			_ = h.ctlSrv.Close()
 		}
 		if h.ln != nil {
@@ -678,9 +727,11 @@ func (h *Host) handleFrame(ready proto.FrameReady, inline []byte) (proto.FrameAc
 
 	tDec0 := driver.MonotonicNow()
 	if err := proto.DecodeETCHFRM2Into(frameBytes, &h.curPkt); err != nil {
+		h.renderErrors.Add(1)
 		return proto.FrameAck{}, false
 	}
 	h.hasPkt = true
+	h.hasAppFrame.Store(true)
 	proto.ApplyResources(h.res, h.curPkt.Resources)
 	decodeNS := int64(driver.MonotonicNow() - tDec0)
 
@@ -692,34 +743,99 @@ func (h *Host) handleFrame(ready proto.FrameReady, inline []byte) (proto.FrameAc
 		h.snapRing = append(h.snapRing, frameBytes)
 	}
 
-	lw := max(int(h.curPkt.Scene.LayoutWidth), 1)
-	lh := max(int(h.curPkt.Scene.LayoutHeight), 1)
-	scale := h.curPkt.Scene.Scale
-	if scale <= 0 {
-		scale = 1
+	if h.hotPatching.CompareAndSwap(true, false) {
+		h.diffMu.Lock()
+		prevSigs := h.hotPatchPrevSigs
+		h.hotPatchPrevSigs = nil
+		h.diffMu.Unlock()
+		if h.diffEnabled.Load() && len(prevSigs) > 0 {
+			boxes := computeSceneDiffBoxes(prevSigs, snapshotSceneSigs(&h.curPkt.Scene))
+			h.diffMu.Lock()
+			h.diffBoxes = boxes
+			h.diffShownUntil = h.nowFn().Add(diffOverlayDuration)
+			h.diffMu.Unlock()
+		}
 	}
+
+	activeScene := &h.curPkt.Scene
+	if h.scrubActive {
+		h.sliceSceneForScrub(&h.scrubScene, &h.scrubPkt.Scene, h.scrubMaxItem, h.scrubMaxSpan)
+		activeScene = &h.scrubScene
+	}
+
+	stats, renderNS, presentNS, bufAge, rerr := h.renderSceneLocked(activeScene, h.curPkt.Telemetry.CullMode)
+	if rerr != nil {
+		h.renderErrors.Add(1)
+		return proto.FrameAck{}, false
+	}
+
+	if h.xray != nil {
+		h.xray.maybeCaptureOnMain(&h.curPkt, &h.rdgPlan, h.nowFn().UnixNano())
+	}
+
+	ageHits := h.curPkt.Telemetry.BufferAgeHits
+	if bufAge > 0 && ageHits == 0 {
+		ageHits = h.bufferAgeCount
+	}
+	h.curPkt.Telemetry.BufferAge = bufAge
+	h.curPkt.Telemetry.BufferAgeHits = ageHits
+	h.curPkt.Telemetry.CullMode = uint8(h.rdgPlan.CullMode)
+	h.curPkt.Telemetry.RDGMode = uint8(h.rdgPlan.Mode)
+	h.curPkt.Telemetry.ScratchRTBytes = uint64(h.rdgPlan.ScratchBytesUsed)
+
+	h.recordProbeFrameLocked(stats, decodeNS, renderNS, presentNS, bufAge)
+	h.recordHostTimingLocked(ready.FrameSeq, queueWait, decodeNS, renderNS, presentNS, bufAge, stats)
+	if h.ctlSrv != nil {
+		h.ctlSrv.NotifyHostFrame()
+	}
+
+	ack := proto.FrameAck{
+		WinID:           ready.WinID,
+		CullMode:        uint8(h.rdgPlan.CullMode),
+		RDGMode:         uint8(h.rdgPlan.Mode),
+		MemorylessDepth: h.curPkt.Telemetry.MemorylessDepth,
+		FrameSeq:        ready.FrameSeq,
+		HostQueueNS:     queueWait,
+		HostDecodeNS:    decodeNS,
+		HostRenderNS:    renderNS,
+		HostPresentNS:   presentNS,
+		BufferAge:       bufAge,
+		ScratchRTBytes:  h.rdgPlan.ScratchBytesUsed,
+	}
+	return ack, true
+}
+
+func (h *Host) renderSceneLocked(sc *scene.GPUScene, cullMode uint8) (stats gpu.FrameStats, renderNS, presentNS int64, bufAge uint32, err error) {
+	if sc == nil {
+		return stats, 0, 0, 0, errors.New("host: nil scene")
+	}
+	lw := max(int(sc.LayoutWidth), 1)
+	lh := max(int(sc.LayoutHeight), 1)
+	scale := posScale(sc.Scale)
 	pxW := max(int(float32(lw)*scale+0.5), 1)
 	pxH := max(int(float32(lh)*scale+0.5), 1)
 
 	if err := h.ensureRendererLocked(pxW, pxH, scale); err != nil {
-		return proto.FrameAck{}, false
+		return stats, 0, 0, 0, err
 	}
 	if pxW != h.lastW || pxH != h.lastH || scale != h.lastScale {
 		_ = h.renderer.Resize(pxW, pxH, scale)
 	}
 
 	tRend0 := driver.MonotonicNow()
-	bufAge := h.renderer.BufferAge()
+	bufAge = h.renderer.BufferAge()
 	if bufAge > 0 {
 		h.bufferAgeCount++
 	}
 	vp := geom.RectF{W: float64(lw), H: float64(lh)}
-	cull := scene.CullMode(h.curPkt.Telemetry.CullMode)
-	h.rdg.Compile(&h.curPkt.Scene, h.renderer.Caps(), cull, vp, &h.rdgPlan)
-	stats, rerr := h.renderer.Render(&h.curPkt.Scene, &h.rdgPlan, h.res)
-	renderNS := int64(driver.MonotonicNow() - tRend0)
+	h.rdg.Compile(sc, h.renderer.Caps(), scene.CullMode(cullMode), vp, &h.rdgPlan)
+	stats, rerr := h.renderer.Render(sc, &h.rdgPlan, h.res)
+	renderNS = int64(driver.MonotonicNow() - tRend0)
 	if rerr != nil {
-		return proto.FrameAck{}, false
+		if errors.Is(rerr, gpu.ErrFrameSkipped) {
+			h.drawableDeferrals.Add(1)
+		}
+		return stats, renderNS, 0, bufAge, rerr
 	}
 
 	tPres0 := driver.MonotonicNow()
@@ -742,41 +858,190 @@ func (h *Host) handleFrame(ready proto.FrameReady, inline []byte) (proto.FrameAc
 		}
 	}
 	_ = h.renderer.Present()
-	presentNS := int64(driver.MonotonicNow() - tPres0)
+	presentNS = int64(driver.MonotonicNow() - tPres0)
+	return stats, renderNS, presentNS, bufAge, nil
+}
 
-	ageHits := h.curPkt.Telemetry.BufferAgeHits
-	if bufAge > 0 && ageHits == 0 {
-		ageHits = h.bufferAgeCount
+func (h *Host) sliceSceneForScrub(dst, src *scene.GPUScene, maxItems, maxSpans int) {
+	if dst == nil || src == nil {
+		return
 	}
-	h.curPkt.Telemetry.BufferAge = bufAge
-	h.curPkt.Telemetry.BufferAgeHits = ageHits
-	h.curPkt.Telemetry.CullMode = uint8(h.rdgPlan.CullMode)
-	h.curPkt.Telemetry.RDGMode = uint8(h.rdgPlan.Mode)
-	h.curPkt.Telemetry.ScratchRTBytes = uint64(h.rdgPlan.ScratchBytesUsed)
+	*dst = *src
+	if maxItems >= 0 && maxItems < len(src.Items) {
+		dst.Items = src.Items[:maxItems]
+		if maxItems < len(src.Bounds) {
+			dst.Bounds = src.Bounds[:maxItems]
+		}
+		n := uint32(maxItems)
+		clipped := make([]scene.SpanDesc, 0, len(src.Spans))
+		for i, sp := range src.Spans {
+			if maxSpans >= 0 && i >= maxSpans {
+				break
+			}
+			if sp.FirstItem >= n {
+				break
+			}
+			if sp.FirstItem+sp.ItemCount > n {
+				sp.ItemCount = n - sp.FirstItem
+			}
+			clipped = append(clipped, sp)
+		}
+		dst.Spans = clipped
+	} else if maxSpans >= 0 && maxSpans < len(src.Spans) {
+		dst.Spans = src.Spans[:maxSpans]
+		if maxSpans == 0 {
+			dst.Items = src.Items[:0]
+			dst.Bounds = src.Bounds[:0]
+		} else {
+			last := src.Spans[maxSpans-1]
+			end := min(int(last.FirstItem+last.ItemCount), len(src.Items))
+			dst.Items = src.Items[:end]
+			if end < len(src.Bounds) {
+				dst.Bounds = src.Bounds[:end]
+			}
+		}
+	}
+	dst.DirtyRects = nil
+}
 
-	h.recordProbeFrameLocked(stats, decodeNS, renderNS, presentNS, bufAge)
+// SetScrubState freezes presentation on captured frame captureID sliced to maxItems/maxSpans (-1 for all).
+func (h *Host) SetScrubState(captureID uint64, maxItems, maxSpans int) error {
+	if h == nil || h.xray == nil {
+		return errors.New("scrub: host unavailable")
+	}
+	var pkt proto.FramePacket
+	actualID, ok := h.xray.packetByID(captureID, &pkt)
+	if !ok {
+		return fmt.Errorf("scrub: capture %d not found", captureID)
+	}
+	h.mu.Lock()
+	h.scrubActive = true
+	h.scrubCaptureID = actualID
+	h.scrubMaxItem = maxItems
+	h.scrubMaxSpan = maxSpans
+	deepCopyFramePacket(&h.scrubPkt, &pkt)
+	h.sliceSceneForScrub(&h.scrubScene, &h.scrubPkt.Scene, maxItems, maxSpans)
+	if h.win != nil {
+		_, _, _, _, _ = h.renderSceneLocked(&h.scrubScene, h.scrubPkt.Telemetry.CullMode)
+	}
+	h.mu.Unlock()
+	return nil
+}
 
-	ack := proto.FrameAck{
-		WinID:           ready.WinID,
-		CullMode:        uint8(h.rdgPlan.CullMode),
-		RDGMode:         uint8(h.rdgPlan.Mode),
-		MemorylessDepth: h.curPkt.Telemetry.MemorylessDepth,
-		FrameSeq:        ready.FrameSeq,
-		HostQueueNS:     queueWait,
+// ExitScrub restores normal live Process B frame presentation.
+func (h *Host) ExitScrub() {
+	if h == nil {
+		return
+	}
+	h.mu.Lock()
+	h.scrubActive = false
+	h.scrubCaptureID = 0
+	if h.hasPkt && h.win != nil {
+		_, _, _, _, _ = h.renderSceneLocked(&h.curPkt.Scene, h.curPkt.Telemetry.CullMode)
+	}
+	h.mu.Unlock()
+}
+
+func (h *Host) DiffBoxes() []DiffBox {
+	if h == nil {
+		return nil
+	}
+	h.diffMu.Lock()
+	defer h.diffMu.Unlock()
+	if len(h.diffBoxes) == 0 || (!h.diffShownUntil.IsZero() && h.nowFn().After(h.diffShownUntil)) {
+		h.diffBoxes = nil
+		return nil
+	}
+	return append([]DiffBox(nil), h.diffBoxes...)
+}
+
+func (h *Host) recordHostTimingLocked(seq uint64, queueNS, decodeNS, renderNS, presentNS int64, bufAge uint32, stats gpu.FrameStats) {
+	if seq == 0 {
+		return
+	}
+	ht := ctl.HostFrameTiming{
+		FrameSeq:        seq,
+		HostQueueWaitNS: queueNS,
 		HostDecodeNS:    decodeNS,
-		HostRenderNS:    renderNS,
+		HostRenderAppNS: renderNS,
 		HostPresentNS:   presentNS,
-		BufferAge:       bufAge,
-		ScratchRTBytes:  h.rdgPlan.ScratchBytesUsed,
+		HostDraws:       stats.Draws,
+		HostInstances:   stats.Instances,
 	}
-	return ack, true
+	h.timingMu.Lock()
+	h.timingRing[h.timingHead] = ht
+	h.timingHead = (h.timingHead + 1) % hostTimingRingCap
+	if h.timingCount < hostTimingRingCap {
+		h.timingCount++
+	}
+	h.timingMu.Unlock()
+}
+
+func (h *Host) lookupHostTiming(seq uint64) (ctl.HostFrameTiming, bool) {
+	if h == nil || seq == 0 {
+		return ctl.HostFrameTiming{}, false
+	}
+	h.timingMu.RLock()
+	defer h.timingMu.RUnlock()
+	for i := 0; i < h.timingCount; i++ {
+		idx := (h.timingHead - 1 - i + hostTimingRingCap) % hostTimingRingCap
+		if h.timingRing[idx].FrameSeq == seq {
+			return h.timingRing[idx], true
+		}
+	}
+	return ctl.HostFrameTiming{}, false
+}
+
+func (h *Host) recentHostTimings(limit int) []ctl.HostFrameTiming {
+	if h == nil {
+		return nil
+	}
+	h.timingMu.RLock()
+	defer h.timingMu.RUnlock()
+	if h.timingCount == 0 {
+		return nil
+	}
+	n := h.timingCount
+	if limit > 0 && limit < n {
+		n = limit
+	}
+	out := make([]ctl.HostFrameTiming, n)
+	start := (h.timingHead - n + hostTimingRingCap) % hostTimingRingCap
+	for i := 0; i < n; i++ {
+		out[i] = h.timingRing[(start+i)%hostTimingRingCap]
+	}
+	return out
+}
+
+func (h *Host) runOnMainSafe(fn func()) bool {
+	if h == nil || fn == nil {
+		return false
+	}
+	if h.cfg.Backend == nil || h.cfg.Backend.IsMainThread() {
+		fn()
+		return true
+	}
+	done := make(chan struct{})
+	h.postMain(func() {
+		defer close(done)
+		fn()
+	})
+	select {
+	case <-done:
+		return true
+	case <-h.quitCh:
+		return false
+	case <-time.After(400 * time.Millisecond):
+		return false
+	}
 }
 
 func (h *Host) ensureRendererLocked(pxW, pxH int, scale float32) error {
 	if h.renderer != nil {
 		return nil
 	}
-	if h.cfg.GPUPref == "metal" && h.win != nil {
+	pref := strings.ToLower(strings.TrimSpace(h.cfg.GPUPref))
+	if (pref == "" || pref == "auto" || pref == "metal") && h.win != nil {
 		if surf := h.win.Surface(); surf != nil && surf.Native().MetalLayer != 0 {
 			if mr, err := metal.NewHostRenderer(surf); err == nil {
 				h.renderer = mr
