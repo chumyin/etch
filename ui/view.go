@@ -499,14 +499,7 @@ func (v *View) DispatchEvent(ev input.SurfaceEvent) input.EventOutcome {
 	switch ev.Kind {
 	case input.DataDragOver, input.DataDrop, input.DataDragLeave, input.FileDragOver, input.FileDrop, input.FileDragLeave:
 		if v.asyncL2.Load() {
-			if !v.hasDropTargets.Load() {
-				return input.OutcomeIgnored
-			}
-			out := input.OutcomeIgnored
-			v.runOnL2Sync(50*time.Millisecond, func() {
-				out = v.handleExternalDragEvent(ev)
-			})
-			return out
+			return v.dispatchExternalDragAsyncL2(ev)
 		}
 	}
 	out := v.surf.HandleEvent(ev, now)
@@ -515,6 +508,18 @@ func (v *View) DispatchEvent(ev input.SurfaceEvent) input.EventOutcome {
 	} else {
 		v.drainSurfaceEvents()
 	}
+	return out
+}
+
+//go:noinline
+func (v *View) dispatchExternalDragAsyncL2(ev input.SurfaceEvent) input.EventOutcome {
+	if !v.hasDropTargets.Load() {
+		return input.OutcomeIgnored
+	}
+	out := input.OutcomeIgnored
+	v.runOnL2Sync(50*time.Millisecond, func() {
+		out = v.handleExternalDragEvent(ev)
+	})
 	return out
 }
 
