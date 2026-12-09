@@ -542,3 +542,27 @@ func BenchmarkW1LavenderEncode(b *testing.B) {
 	b.ReportMetric(float64(sumEncodeNS)/float64(b.N)/1000.0, "encode_us/op")
 	b.ReportMetric(r.LastCPUEncodeUS(), "last_cpu_us")
 }
+
+func TestLiveDrawableBufferAgePartialResolution(t *testing.T) {
+	r := &Renderer{isOffscreen: false}
+	r.seenDrawableIDs = [maxTrackedDrawables]uint32{101, 102, 103, 0}
+	r.seenDrawableSeq = [maxTrackedDrawables]uint64{8, 9, 10, 0}
+	r.seenNext = 3
+	r.frameSeq.Store(10)
+
+	// BufferAge queries surfA=101 -> age=3 (10-8+1). Matching resolve on seq=11 yields canPartial=true.
+	r.lastQueriedSurfID, r.lastQueriedAge = 101, 3
+	if !r.resolveLiveDrawablePartial(101, 11) {
+		t.Fatal("expected matching queried surfID=101 to allow partial damage")
+	}
+	// Query surfA=101 (age=3), but WindowServer hands back unseen surfB=204 -> must reject partial damage!
+	r.lastQueriedSurfID, r.lastQueriedAge = 101, 3
+	if r.resolveLiveDrawablePartial(204, 12) {
+		t.Fatal("expected unseen surfID=204 to reject partial damage when BufferAge predicted surfID=101")
+	}
+	// Empty peekTexture (lastQueriedSurfID=0) on known surfID=102 -> must still reject partial damage so DirtyGrid full-frame matches!
+	r.lastQueriedSurfID, r.lastQueriedAge = 0, 0
+	if r.resolveLiveDrawablePartial(102, 13) {
+		t.Fatal("expected unqueried BufferAge (0) to reject partial damage")
+	}
+}

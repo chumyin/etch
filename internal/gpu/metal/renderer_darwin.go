@@ -30,7 +30,7 @@ type Renderer struct {
 	resSet                                                                                                                                *residencySet
 	pixelFmt, mainColorLoad, mainDepthLoad, simpleLoad                                                                                    uint64
 	width, height, seenNext, curSlot, curLayerDepth, nextTexIdx, nextMetaIdx                                                              int
-	backdropCount                                                                                                                         uint32
+	backdropCount, lastQueriedSurfID, lastQueriedAge                                                                                      uint32
 	scale                                                                                                                                 float32
 	lastCPUEncodeUS, lastGPUDurationUS                                                                                                    float64
 	seenDrawableIDs                                                                                                                       [maxTrackedDrawables]uint32
@@ -155,6 +155,7 @@ func (r *Renderer) Ready(wake func()) bool {
 	return r == nil || r.isOffscreen || r.metalLayer == 0 || r.residency != driver.ResidencyActive || r.layerChanged || r.fetcher.ready(r.metalLayer, wake)
 }
 func (r *Renderer) BufferAge() uint32 {
+	r.lastQueriedSurfID, r.lastQueriedAge = 0, 0
 	if r.needFullFrame {
 		return 0
 	}
@@ -168,7 +169,9 @@ func (r *Renderer) BufferAge() uint32 {
 	if surfID := textureIOSurfaceID(tex); tex != 0 && surfID != 0 {
 		for i, id := range r.seenDrawableIDs {
 			if id == surfID && r.seenDrawableSeq[i] != 0 && r.seenDrawableSeq[i] <= curSeq && curSeq-r.seenDrawableSeq[i]+1 <= maxTrackedBufferAge {
-				return uint32(curSeq-r.seenDrawableSeq[i]) + 1
+				age := uint32(curSeq-r.seenDrawableSeq[i]) + 1
+				r.lastQueriedSurfID, r.lastQueriedAge = surfID, age
+				return age
 			}
 		}
 	}
@@ -198,7 +201,7 @@ func (r *Renderer) Resize(width, height int, scale float32) error {
 		}
 	}
 	r.waitAllInFlight()
-	r.width, r.height, r.seenDrawableIDs, r.seenDrawableSeq, r.seenNext, r.needFullFrame, r.offscreenRendered = width, height, [maxTrackedDrawables]uint32{}, [maxTrackedDrawables]uint64{}, 0, true, false
+	r.width, r.height, r.seenDrawableIDs, r.seenDrawableSeq, r.seenNext, r.lastQueriedSurfID, r.lastQueriedAge, r.needFullFrame, r.offscreenRendered = width, height, [maxTrackedDrawables]uint32{}, [maxTrackedDrawables]uint64{}, 0, 0, 0, true, false
 	r.clearPassDescriptorTextures(true)
 	r.releaseSizeTargets()
 	if !r.isOffscreen {
