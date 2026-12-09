@@ -267,11 +267,14 @@ func (v *View) tryWindowDragOnPointerDown(target NodeID, clicks int) bool {
 	for cur := target; cur != 0 && v.nodeAlive(cur); cur = v.hdr(cur).Parent {
 		in := v.nodeInteractIf(cur)
 		if v.hdr(cur).HitFlags&uint16(hit.FlagDragWindow) != 0 || (in != nil && in.dragWindow) {
-			if clicks >= 2 {
-				v.surf.TitleBarDoubleClick()
-			} else {
-				v.surf.StartWindowDrag()
-			}
+			surf := v.surf
+			v.onMainSurface(func() {
+				if clicks >= 2 {
+					surf.TitleBarDoubleClick()
+				} else {
+					surf.StartWindowDrag()
+				}
+			})
 			return true
 		}
 		if _, ok := v.dragSources[cur]; ok || v.isNodeFocusable(cur) || (in != nil && (in.onClick != nil || in.onPointerDown != nil ||

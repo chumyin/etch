@@ -318,9 +318,10 @@ func (v *View) syncDropFormats() {
 	}
 	if !slices.Equal(v.lastDropFormats, fmts) {
 		v.lastDropFormats = append(v.lastDropFormats[:0], fmts...)
+		fmtsCopy := append([]transfer.Format(nil), v.lastDropFormats...)
 		v.eachSurface(func(s any) {
 			if df, ok := s.(interface{ SetDropFormats([]transfer.Format) }); ok {
-				df.SetDropFormats(v.lastDropFormats)
+				df.SetDropFormats(fmtsCopy)
 			}
 		})
 	}

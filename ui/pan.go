@@ -64,10 +64,9 @@ func (v *View) setPanCursor(id NodeID, cur input.Cursor) {
 	if v.nodeAlive(id) {
 		v.hdr(id).Cursor = cur
 	}
-	v.eachSurface(func(s any) {
-		if sc, ok := s.(interface{ SetCursor(input.Cursor) }); ok {
-			sc.SetCursor(cur)
-		}
+	surf := v.surf
+	v.onMainSurface(func() {
+		surf.SetCursor(cur)
 	})
 }
 

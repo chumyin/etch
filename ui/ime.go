@@ -64,10 +64,9 @@ func (v *View) SyncTextInput() {
 }
 
 func (v *View) pushSurfaceTextInput(st input.TextInputState) {
-	v.eachSurface(func(s any) {
-		if ti, ok := s.(interface{ SetTextInput(input.TextInputState) }); ok {
-			ti.SetTextInput(st)
-		}
+	surf := v.surf
+	v.onMainSurface(func() {
+		surf.SetTextInput(st)
 	})
 }
 

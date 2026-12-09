@@ -51,12 +51,15 @@ func (v *View) sendAccessNotice(msg string, alert bool) {
 	if v == nil || v.detached.Load() || v.surf == nil || !v.surf.AccessibilityOn() || msg == "" {
 		return
 	}
-	if a, ok := any(v.surf).(interface{ Alert(string) }); alert && ok {
-		a.Alert(msg)
-	} else if a, ok := any(v.surf).(interface{ Announce(string) }); !alert && ok {
-		a.Announce(msg)
-	}
-	v.surf.RequestWake()
+	surf := v.surf
+	v.onMainSurface(func() {
+		if alert {
+			surf.Alert(msg)
+		} else {
+			surf.Announce(msg)
+		}
+		surf.RequestWake()
+	})
 }
 
 func (v *View) resolveAccessRefs(refs, extra []*Ref) []uint64 {

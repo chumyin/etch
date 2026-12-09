@@ -234,10 +234,10 @@ func (s *Surface) HasPendingL2Signals() bool {
 	return s.evHead.Load() != s.evTail.Load() || s.vpHead.Load() != s.vpTail.Load()
 }
 func (s *Surface) HostSurface() any {
-	if s.conn == nil {
-		return nil
+	if c := s.connPtr.Load(); c != nil {
+		return c.Surface
 	}
-	return s.conn.Surface
+	return nil
 }
 func (s *Surface) StartWindowDrag() bool {
 	if s.conn == nil || s.conn.StartDrag == nil {
@@ -364,8 +364,8 @@ func (s *Surface) Post(fn func()) {
 	if fn == nil {
 		return
 	}
-	if s.conn != nil && s.conn.Post != nil {
-		s.conn.Post(fn)
+	if c := s.connPtr.Load(); c != nil && c.Post != nil {
+		c.Post(fn)
 		return
 	}
 	fn()

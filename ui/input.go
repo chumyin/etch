@@ -109,14 +109,28 @@ func (v *View) capturedNodeID() NodeID {
 	}
 	return 0
 }
-func (v *View) eachSurface(fn func(any)) {
-	if v == nil || v.surf == nil {
+func (v *View) onMainSurface(fn func()) {
+	if v == nil || v.surf == nil || fn == nil {
 		return
 	}
-	fn(v.surf)
-	if hs := v.surf.HostSurface(); hs != nil {
-		fn(hs)
+	if v.asyncL2.Load() && v.surf.HasConn() {
+		v.surf.Post(fn)
+		return
 	}
+	fn()
+}
+
+func (v *View) eachSurface(fn func(any)) {
+	if v == nil || v.surf == nil || fn == nil {
+		return
+	}
+	surf := v.surf
+	v.onMainSurface(func() {
+		fn(surf)
+		if hs := surf.HostSurface(); hs != nil {
+			fn(hs)
+		}
+	})
 }
 func (v *View) nodeInteractIf(id NodeID) *interactNodeState {
 	if !v.nodeAlive(id) {
