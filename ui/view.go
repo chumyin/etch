@@ -107,6 +107,7 @@ type View struct {
 	gridOccScratch     []uint64
 	customChildScratch []NodeID
 	onLayoutScratch    []NodeID
+	glyphInputScratch  []scene.GlyphPosInput
 	layoutScratchHint  int
 
 	lastResizeVP    geom.RectF

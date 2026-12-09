@@ -620,17 +620,113 @@ func (v *View) emitBrushRect(snap *rt.FrameSnapshot, rect geom.RectF, radii [4]f
 
 func (v *View) emitTextNode(id NodeID, snap *rt.FrameSnapshot, box *LayoutBox, vis *VisualFacet, hasClip bool, clip geom.RectF) bool {
 	tx := v.nodeText(id)
-	if tx == nil || tx.str == "" {
+	if tx == nil {
 		return false
-	}
-	if tx.layout == nil && v.textSys != nil {
-		tx.layout = v.textSys.LayoutFrom(nil, text.Params{Text: tx.str, Style: tx.style, Width: box.Rect[2], Align: tx.opts.Align})
 	}
 	col := vis.FgRGBA
 	if !vis.HasFg {
 		col = [4]float32{1, 1, 1, 1}
 	}
+	if tx.src != nil && tx.doc == nil && v.textSys != nil && len(tx.spans) == 0 && tx.opts.MaxLines == 0 {
+		v.ensureDocLayout(tx, box.Rect[2], v.effectiveDir(id) == DirRTL)
+	}
+	if tx.doc != nil {
+		return v.emitDocTextLayout(snap, tx.doc, box.AbsX, box.AbsY, col, hasClip, clip)
+	}
+	if tx.str == "" {
+		return false
+	}
+	if tx.layout == nil && v.textSys != nil {
+		tx.layout = v.textSys.LayoutFrom(nil, text.Params{Text: tx.str, Style: tx.style, Width: box.Rect[2], Align: tx.opts.Align})
+	}
 	return v.emitShapedTextLayout(snap, tx.layout, box.AbsX, box.AbsY, col, hasClip, clip)
+}
+
+func textShadeForColor(col [4]float32) text.Shade {
+	unpremul := max(col[3], 1e-3)
+	return text.ShadeOf(
+		uint8(min(max(col[0]/unpremul*255+0.5, 0), 255)),
+		uint8(min(max(col[1]/unpremul*255+0.5, 0), 255)),
+		uint8(min(max(col[2]/unpremul*255+0.5, 0), 255)),
+	)
+}
+
+func (v *View) appendLineGlyphsLocked(buf []scene.GlyphPosInput, line *text.Line, ox, oy, lineBaseY, scale float32, shade text.Shade, lineSeq uint32) []scene.GlyphPosInput {
+	for gi := range line.Glyphs {
+		g := line.Glyphs[gi]
+		if g.Object || g.Font == nil {
+			continue
+		}
+		penX := (ox + g.X) * scale
+		img := v.textSys.GlyphLocked(g.Font, g.ID, scale, penX, shade, false)
+		if !img.OK || img.W == 0 || img.H == 0 {
+			continue
+		}
+		ak := img.AtlasKind()
+		pa := v.textSys.MaskAtlas
+		if ak == scene.AtlasColor {
+			pa = v.textSys.ColorAtlas
+		} else if ak == scene.AtlasShape {
+			pa = v.textSys.ShapeAtlas
+		}
+		pw, ph := float32(1), float32(1)
+		if pa != nil {
+			if pg := pa.Page(atlas.PageID(img.Page)); pg != nil && pg.W > 0 && pg.H > 0 {
+				pw, ph = float32(pg.W), float32(pg.H)
+			}
+		}
+		metric := scene.GlyphMetric{
+			U0: float32(img.X) / pw, V0: float32(img.Y) / ph,
+			DU: float32(img.W) / pw, DV: float32(img.H) / ph,
+			W: float32(img.W) / scale, H: float32(img.H) / scale,
+			Page: uint32(img.Page), AtlasKind: uint32(ak),
+		}
+		mIdx := v.enc.ResolveGlyphMetric(metric)
+		flags := uint16(scene.FlagSnapText)
+		if img.Colored {
+			flags |= uint16(scene.FlagColorEmoji)
+		}
+		penY := (oy + lineBaseY + line.GlyphY(g)) * scale
+		localX := (float32(math.Floor(float64(penX)))+img.Left)/scale - ox
+		localY := (float32(math.Floor(float64(penY+0.5)))+img.Top)/scale - oy
+		buf = append(buf, scene.GlyphPosInput{X: localX, Y: localY, MetricIdx: mIdx, Flags: flags, LineIdx: lineSeq})
+	}
+	return buf
+}
+
+func (v *View) emitDocTextLayout(snap *rt.FrameSnapshot, dl *text.DocLayout, ox, oy float32, col [4]float32, hasClip bool, clip geom.RectF) (skipped bool) {
+	if dl == nil || v.textSys == nil {
+		return false
+	}
+	totalH := dl.TotalHeight()
+	y0, y1 := float32(0), totalH
+	if hasClip {
+		y0 = max(float32(clip.Y)-oy-4, 0)
+		y1 = min(float32(clip.Y+clip.H)-oy+4, totalH)
+		if y0 > 0 || y1 < totalH {
+			skipped = true
+		}
+		if y1 <= y0 {
+			return skipped
+		}
+	}
+	// Ensure visible window is shaped before acquiring textSys.Lock().
+	dl.EnsureWindow(y0, y1)
+	scale, shade := max(snap.Scene.Scale, 1), textShadeForColor(col)
+	buf := v.glyphInputScratch[:0]
+	var lineSeq uint32
+	v.textSys.Lock()
+	dl.ForEachVisibleLine(y0, y1, func(_ int, _ int, paraY float32, line *text.Line) bool {
+		buf = v.appendLineGlyphsLocked(buf, line, ox, oy, paraY, scale, shade, lineSeq)
+		lineSeq++
+		return true
+	})
+	v.textSys.Unlock()
+	v.glyphInputScratch = buf
+	if len(buf) > 0 {
+		v.enc.EmitGlyphRun(buf, ox, oy, col, 0, scene.BucketUnified)
+	}
+	return skipped
 }
 
 func (v *View) emitShapedTextLayout(snap *rt.FrameSnapshot, layout *text.Layout, ox, oy float32, col [4]float32, hasClip bool, clip geom.RectF) (skipped bool) {
@@ -653,59 +749,14 @@ func (v *View) emitShapedTextLayout(snap *rt.FrameSnapshot, layout *text.Layout,
 			return skipped
 		}
 	}
-	scale := max(snap.Scene.Scale, 1)
-	unpremul := max(col[3], 1e-3)
-	shade := text.ShadeOf(
-		uint8(min(max(col[0]/unpremul*255+0.5, 0), 255)),
-		uint8(min(max(col[1]/unpremul*255+0.5, 0), 255)),
-		uint8(min(max(col[2]/unpremul*255+0.5, 0), 255)),
-	)
-	var glyphInputs [64]scene.GlyphPosInput
-	buf := glyphInputs[:0]
+	scale, shade := max(snap.Scene.Scale, 1), textShadeForColor(col)
+	buf := v.glyphInputScratch[:0]
 	v.textSys.Lock()
 	for li := l0; li < l1; li++ {
-		line := &layout.Lines[li]
-		for gi := range line.Glyphs {
-			g := line.Glyphs[gi]
-			if g.Object || g.Font == nil {
-				continue
-			}
-			penX := (ox + g.X) * scale
-			img := v.textSys.GlyphLocked(g.Font, g.ID, scale, penX, shade, false)
-			if !img.OK || img.W == 0 || img.H == 0 {
-				continue
-			}
-			ak := img.AtlasKind()
-			pa := v.textSys.MaskAtlas
-			if ak == scene.AtlasColor {
-				pa = v.textSys.ColorAtlas
-			} else if ak == scene.AtlasShape {
-				pa = v.textSys.ShapeAtlas
-			}
-			pw, ph := float32(1), float32(1)
-			if pa != nil {
-				if pg := pa.Page(atlas.PageID(img.Page)); pg != nil && pg.W > 0 && pg.H > 0 {
-					pw, ph = float32(pg.W), float32(pg.H)
-				}
-			}
-			metric := scene.GlyphMetric{
-				U0: float32(img.X) / pw, V0: float32(img.Y) / ph,
-				DU: float32(img.W) / pw, DV: float32(img.H) / ph,
-				W: float32(img.W) / scale, H: float32(img.H) / scale,
-				Page: uint32(img.Page), AtlasKind: uint32(ak),
-			}
-			mIdx := v.enc.ResolveGlyphMetric(metric)
-			flags := uint16(scene.FlagSnapText)
-			if img.Colored {
-				flags |= uint16(scene.FlagColorEmoji)
-			}
-			penY := (oy + line.GlyphY(g)) * scale
-			localX := (float32(math.Floor(float64(penX)))+img.Left)/scale - ox
-			localY := (float32(math.Floor(float64(penY+0.5)))+img.Top)/scale - oy
-			buf = append(buf, scene.GlyphPosInput{X: localX, Y: localY, MetricIdx: mIdx, Flags: flags, LineIdx: uint32(li)})
-		}
+		buf = v.appendLineGlyphsLocked(buf, &layout.Lines[li], ox, oy, 0, scale, shade, uint32(li))
 	}
 	v.textSys.Unlock()
+	v.glyphInputScratch = buf
 	if len(buf) > 0 {
 		v.enc.EmitGlyphRun(buf, ox, oy, col, 0, scene.BucketUnified)
 	}

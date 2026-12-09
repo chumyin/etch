@@ -187,6 +187,7 @@ type textNodeState struct {
 	style      TextStyle
 	opts       TextOpts
 	layout     *text.Layout
+	doc        *text.DocLayout
 	spans      []TextSpan
 	selectable bool
 	dirty      bool

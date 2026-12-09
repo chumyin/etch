@@ -170,6 +170,36 @@ func (v *View) sortNodesByDepth(ids []NodeID) {
 	}
 }
 
+func (v *View) computeDeferWindowForNode(id NodeID, vpH float32) (active bool, winTop, winBot float32, scrollNode NodeID) {
+	if v == nil || (v.surf != nil && v.surf.AccessibilityOn()) {
+		return false, 0, 0, 0
+	}
+	var chain [32]NodeID
+	n := 0
+	for cur := v.hdr(id).Parent; cur != 0 && int(cur) < v.nodeLen() && n < len(chain); cur = v.hdr(cur).Parent {
+		chain[n] = cur
+		n++
+	}
+	ov := max(vpH, 512)
+	active, winTop, winBot, scrollNode = true, -ov, vpH+ov, 0
+	for i := n - 1; i >= 0; i-- {
+		anc := chain[i]
+		hdr, box := v.hdr(anc), v.box(anc)
+		if hdr.Flags&(nodeFlagPortal|nodeFlagFloat) != 0 || v.vis(anc).HasTransform {
+			active = false
+		}
+		winTop -= box.Rect[1]
+		winBot -= box.Rect[1]
+		if v.sty(anc).HasScroll && box.Rect[3] > 0 {
+			_, sy := v.scrollOffsetForLayout(anc)
+			sov := max(box.Rect[3], 512)
+			active, winTop, winBot, scrollNode = true, sy-sov, sy+box.Rect[3]+sov, anc
+		}
+	}
+	rY := v.box(id).Rect[1]
+	return active, winTop - rY, winBot - rY, scrollNode
+}
+
 func (v *View) relayoutLocalSubtree(bid NodeID, vpW, vpH float32, allowFixed bool) bool {
 	oldRect := v.box(bid).Rect
 	c, st := v.cache(bid), v.sty(bid)
@@ -196,7 +226,7 @@ func (v *View) relayoutLocalSubtree(bid NodeID, vpW, vpH float32, allowFixed boo
 	}
 	v.clearDirtyCaches(bid)
 	prevAct, prevTop, prevBot, prevSc := v.deferClipActive, v.deferWinTop, v.deferWinBot, v.deferScrollNode
-	v.deferClipActive = false
+	v.deferClipActive, v.deferWinTop, v.deferWinBot, v.deferScrollNode = v.computeDeferWindowForNode(bid, vpH)
 	v.layoutNodeAt(bid, oldRect[0], oldRect[1], availW, availH, fw, fh, false, rtl)
 	v.deferClipActive, v.deferWinTop, v.deferWinBot, v.deferScrollNode = prevAct, prevTop, prevBot, prevSc
 	newRect := v.box(bid).Rect

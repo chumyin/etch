@@ -77,11 +77,7 @@ func TextSource(c *Ctx, src *text.Source, styles ...TextStyle) Handle {
 	for _, x := range styles {
 		st = mergeTextStyleOver(st, x)
 	}
-	var s string
-	if src != nil {
-		s = src.String()
-	}
-	return buildTextNode(c, s, nil, src, st)
+	return buildTextNode(c, "", nil, src, st)
 }
 
 func buildTextNode(c *Ctx, s string, st *State[string], src *text.Source, style TextStyle) Handle {
@@ -94,8 +90,17 @@ func buildTextNode(c *Ctx, s string, st *State[string], src *text.Source, style 
 		style = mergeTextStyleOver(c.effectiveEnvTextStyle(true), style)
 	}
 	tx := v.ensureText(h.id)
-	if !reused || tx.str != s || tx.style != style || tx.st != st || tx.src != src {
-		tx.str, tx.st, tx.src, tx.style, tx.dirty = s, st, src, style, true
+	srcVer := tx.srcVer
+	if src != nil {
+		srcVer = src.Version()
+	}
+	if !reused || tx.style != style || tx.st != st || tx.src != src || (src == nil && tx.str != s) || (src != nil && tx.srcVer != srcVer) {
+		tx.st, tx.src, tx.style, tx.dirty = st, src, style, true
+		if src == nil {
+			tx.str, tx.doc, tx.srcVer = s, nil, 0
+		} else {
+			tx.str = ""
+		}
 		v.markNodeDirty(h.id, nodeDirtyLayout)
 	}
 	if c != nil && (c.hasEnvFg || c.envFgState != nil) {

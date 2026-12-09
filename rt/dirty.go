@@ -53,57 +53,44 @@ func unionDamageRect(a, b geom.RectF) geom.RectF {
 	return geom.RectF{X: x0, Y: y0, W: x1 - x0, H: y1 - y0}
 }
 
-func rectsNearOrOverlap(a, b geom.RectF, pad float64) bool {
-	return a.X-pad <= b.X+b.W && b.X-pad <= a.X+a.W && a.Y-pad <= b.Y+b.H && b.Y-pad <= a.Y+a.H
-}
-
 func addDisjointRect(s *dirtySlot, cr geom.RectF, vpArea float64) {
 	if s.full || cr.W <= 0 || cr.H <= 0 {
 		return
 	}
 	for i := 0; i < s.count; i++ {
-		if rectsNearOrOverlap(s.rects[i], cr, dirtyMergePadDIP) {
-			cr = unionDamageRect(s.rects[i], cr)
+		a := s.rects[i]
+		if a.X-dirtyMergePadDIP <= cr.X+cr.W && cr.X-dirtyMergePadDIP <= a.X+a.W && a.Y-dirtyMergePadDIP <= cr.Y+cr.H && cr.Y-dirtyMergePadDIP <= a.Y+a.H {
+			cr = unionDamageRect(a, cr)
 			s.count--
-			s.rects[i] = s.rects[s.count]
-			s.rects[s.count] = geom.RectF{}
-			i = -1 // restart scan since grown union may touch earlier rects
+			s.rects[i], s.rects[s.count] = s.rects[s.count], geom.RectF{}
+			i = -1
 		}
 	}
 	if s.count < maxDirtyRects {
 		s.rects[s.count] = cr
 		s.count++
 	} else {
-		// 5 disjoint candidates -> merge pair minimizing wasted union area.
 		var all [maxDirtyRects + 1]geom.RectF
 		copy(all[:maxDirtyRects], s.rects[:])
 		all[maxDirtyRects] = cr
-		bestI, bestJ := 0, 1
-		bestCost := 1e30
+		bestI, bestJ, bestCost := 0, 1, 1e30
 		for i := 0; i < len(all); i++ {
 			for j := i + 1; j < len(all); j++ {
 				u := unionDamageRect(all[i], all[j])
-				cost := u.W*u.H - all[i].W*all[i].H - all[j].W*all[j].H
-				if cost < bestCost {
+				if cost := u.W*u.H - all[i].W*all[i].H - all[j].W*all[j].H; cost < bestCost {
 					bestCost, bestI, bestJ = cost, i, j
 				}
 			}
 		}
-		all[bestI] = unionDamageRect(all[bestI], all[bestJ])
-		all[bestJ] = all[maxDirtyRects]
-		for i := range maxDirtyRects {
-			s.rects[i] = all[i]
-		}
+		all[bestI], all[bestJ] = unionDamageRect(all[bestI], all[bestJ]), all[maxDirtyRects]
+		copy(s.rects[:], all[:maxDirtyRects])
 	}
-	if vpArea > 0 {
-		var sum float64
-		for i := 0; i < s.count; i++ {
-			sum += s.rects[i].W * s.rects[i].H
-		}
-		if sum/vpArea >= 0.55 {
-			s.full = true
-			s.count = 0
-		}
+	var sum float64
+	for i := 0; i < s.count && vpArea > 0; i++ {
+		sum += s.rects[i].W * s.rects[i].H
+	}
+	if vpArea > 0 && sum/vpArea >= 0.55 {
+		s.full, s.count = true, 0
 	}
 }
 

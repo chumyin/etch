@@ -325,7 +325,21 @@ func (v *View) intrinsicWidths(id NodeID, availH float32, parentRTL bool) (minW,
 	}
 
 	if hdr.Kind == nodeText {
+		if szW := v.sty(id).W; szW.Kind == SizeFixed {
+			fw := min(max(szW.Val, cMinW), cMaxW)
+			return fw, fw
+		}
 		if tx := v.nodeText(id); tx != nil && v.textSys != nil {
+			if dl := v.ensureDocLayout(tx, 0, rtl); dl != nil {
+				if dl.Width() == 0 && dl.ParagraphCount() > 0 {
+					dl.EnsureWindow(0, min(dl.TotalHeight(), 900))
+				}
+				maxW = min(max(dl.Width()+insets.Left+insets.Right, cMinW), cMaxW)
+				if tx.opts.NoWrap {
+					return maxW, maxW
+				}
+				return min(max(insets.Left+insets.Right, cMinW), cMaxW), maxW
+			}
 			if tx.src != nil {
 				if ver := tx.src.Version(); ver != tx.srcVer {
 					tx.str, tx.srcVer, tx.dirty = tx.src.String(), ver, true
@@ -334,16 +348,34 @@ func (v *View) intrinsicWidths(id NodeID, availH float32, parentRTL bool) (minW,
 			minTW, maxTW := v.textSys.IntrinsicWidths(v.textParamsForRTL(tx, 0, rtl))
 			minW = min(max(minTW+insets.Left+insets.Right, cMinW), cMaxW)
 			maxW = min(max(maxTW+insets.Left+insets.Right, cMinW), cMaxW)
-			if szW := v.sty(id).W; szW.Kind == SizeFixed {
-				fw := min(max(szW.Val, cMinW), cMaxW)
-				return fw, fw
-			}
 			return minW, maxW
 		}
 	}
 
 	mw, _, _ := v.measureNode(id, math.MaxFloat32, availH, false, false, parentRTL)
 	return mw, mw
+}
+
+func (v *View) ensureDocLayout(tx *textNodeState, maxW float32, rtl bool) *text.DocLayout {
+	if tx == nil || tx.src == nil || v.textSys == nil || len(tx.spans) > 0 || tx.opts.MaxLines > 0 {
+		return nil
+	}
+	params := v.textParamsForRTL(tx, maxW, rtl)
+	if tx.doc == nil {
+		tx.doc = text.NewDocLayout(v.textSys, params, tx.src)
+	} else {
+		if tx.doc.Source() != tx.src {
+			tx.doc.SetSource(tx.src)
+		}
+		tx.doc.SetParams(params)
+		if tx.src.Version() != tx.doc.Version() {
+			tx.doc.SyncSource()
+		}
+	}
+	tx.srcVer = tx.src.Version()
+	tx.layout = nil
+	tx.dirty = false
+	return tx.doc
 }
 
 func (v *View) textParamsForRTL(tx *textNodeState, maxW float32, rtl bool) text.Params {
@@ -394,16 +426,37 @@ func (v *View) measureTextNode(id NodeID, maxW float32) (w, h float32) {
 
 func (v *View) measureTextNodeBase(id NodeID, maxW float32, rtl bool) (w, h, baseline float32) {
 	tx := v.nodeText(id)
-	if tx == nil {
+	if tx == nil || v.textSys == nil {
 		return 0, 0, 0
+	}
+	if dl := v.ensureDocLayout(tx, maxW, rtl); dl != nil {
+		h = dl.TotalHeight()
+		w = dl.Width()
+		if w == 0 && dl.ParagraphCount() > 0 {
+			dl.EnsureWindow(0, min(h, 900))
+			w = dl.Width()
+		}
+		if w == 0 && maxW > 0 {
+			w = maxW
+		}
+		if dl.ParagraphCount() > 0 && (dl.ParagraphShaped(0) || dl.ParagraphCount() <= 4) {
+			if lines := dl.ParagraphLines(0); len(lines) > 0 {
+				baseline = lines[0].Baseline
+			}
+		}
+		if baseline <= 0 {
+			sz := tx.style.Size
+			if sz <= 0 {
+				sz = 14
+			}
+			baseline = sz * v.textScale() * 0.85
+		}
+		return w, h, baseline
 	}
 	if tx.src != nil {
 		if ver := tx.src.Version(); ver != tx.srcVer {
 			tx.str, tx.srcVer, tx.dirty = tx.src.String(), ver, true
 		}
-	}
-	if v.textSys == nil {
-		return 0, 0, 0
 	}
 	params := v.textParamsForRTL(tx, maxW, rtl)
 	if tx.layout == nil || tx.dirty || tx.layout.Params != params {

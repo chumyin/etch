@@ -168,6 +168,42 @@ func TestClipWindowLayoutDeferralAndScrollRealization(t *testing.T) {
 	if tx := v.nodeText(tFarID); tx == nil || tx.layout == nil {
 		t.Fatalf("row1950 text should be shaped after Bounds() realization")
 	}
+
+	// Local relayout inside a Scope inside Scroll must preserve offscreen deferral.
+	rev := NewState(0)
+	var rows [1000]int
+	for i := range rows {
+		rows[i] = i
+	}
+	txtOff := NewRef()
+	v2 := NewView(rt.NewSurface(nil, 400, 300, 1), func(c *Ctx) {
+		Col(c).Size(Px(400), Px(300)).Scroll(ScrollOpts{Axes: ScrollVertical}).Body(func() {
+			Scope(c, func(c *Ctx) {
+				off := rev.Get(c)
+				Col(c).Size(Fill, Hug).Body(func() {
+					for i := range rows {
+						idx := (i + off) % len(rows)
+						Row(c).Size(Fill, Px(30)).Body(func() {
+							th := Text(c, fmt.Sprintf("Item-%04d", idx))
+							if idx == 900 {
+								th.Ref(txtOff)
+							}
+						})
+					}
+				})
+			})
+		})
+	}, ViewOptions{DisableTasks: true})
+	v2.RebuildFrame()
+	rev.Set(1)
+	v2.RebuildFrame()
+	offID := txtOff.nodeID()
+	if offID == 0 {
+		t.Fatalf("expected txtOff bound after scope reorder")
+	}
+	if tx := v2.nodeText(offID); tx == nil || tx.layout != nil {
+		t.Fatalf("local relayout inside Scroll must not eagerly shape offscreen row 900")
+	}
 }
 
 var _ = geom.RectF{}
