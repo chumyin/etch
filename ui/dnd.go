@@ -155,7 +155,10 @@ func (v *View) maybeStartDragOnMove(ev input.SurfaceEvent) bool {
 }
 
 func (v *View) findMatchingDropTarget(wx, wy float32, formats []transfer.Format, isLocal bool) NodeID {
-	if v.asyncL2.Load() || v.surf == nil || v.surf.HitIndex() == nil || v.surf.WorkScene() == nil {
+	if v.asyncL2.Load() {
+		return v.findMatchingDropTargetAsync(wx, wy, formats, isLocal)
+	}
+	if v.surf == nil || v.surf.HitIndex() == nil || v.surf.WorkScene() == nil {
 		return 0
 	}
 	idx, ws, topModal := v.surf.HitIndex(), v.surf.WorkScene(), v.topModalPortal()
@@ -174,6 +177,90 @@ func (v *View) findMatchingDropTarget(wx, wy float32, formats []transfer.Format,
 		}
 	}
 	return 0
+}
+
+func (v *View) findMatchingDropTargetAsync(wx, wy float32, formats []transfer.Format, isLocal bool) NodeID {
+	if len(v.dropTargets) == 0 || v.rootNode == 0 {
+		return 0
+	}
+	v.syncPortalStack()
+	topModal := v.topModalPortal()
+	for i := len(v.portalStack) - 1; i >= 0; i-- {
+		pn := v.portalStack[i].node
+		if topModal != nil && !v.isDescendantOrEqual(pn, topModal.node) {
+			continue
+		}
+		if id := v.hitDropSubtreeAsync(pn, wx, wy, formats, isLocal, true); id != 0 {
+			return id
+		}
+		if topModal != nil && pn == topModal.node {
+			return 0
+		}
+	}
+	if topModal != nil {
+		return v.hitDropSubtreeAsync(topModal.node, wx, wy, formats, isLocal, true)
+	}
+	return v.hitDropSubtreeAsync(v.rootNode, wx, wy, formats, isLocal, false)
+}
+
+func (v *View) pointInNodeAsync(id NodeID, wx, wy float32) bool {
+	if !v.nodeAlive(id) || v.hdr(id).Flags&(nodeFlagHidden|nodeFlagCollapsed|nodeFlagDeferredLayout) != 0 {
+		return false
+	}
+	b := v.box(id)
+	ox, oy := v.nodeWorldOrigin(id)
+	if wx < ox || wy < oy || wx >= ox+b.Rect[2] || wy >= oy+b.Rect[3] {
+		return false
+	}
+	for p := v.hdr(id).Parent; p != 0 && v.nodeAlive(p); p = v.hdr(p).Parent {
+		ph := v.hdr(p)
+		if ph.Flags&nodeFlagPortal != 0 {
+			px, py := v.nodeWorldOrigin(p)
+			pb := v.box(p)
+			if ph.ClipMode != ClipNone && (wx < px || wy < py || wx >= px+pb.Rect[2] || wy >= py+pb.Rect[3]) {
+				return false
+			}
+			break
+		}
+		if ph.ClipMode != ClipNone || v.sty(p).HasScroll {
+			px, py := v.nodeWorldOrigin(p)
+			pb := v.box(p)
+			if wx < px || wy < py || wx >= px+pb.Rect[2] || wy >= py+pb.Rect[3] {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func (v *View) hitDropSubtreeAsync(id NodeID, wx, wy float32, formats []transfer.Format, isLocal, allowPortal bool) NodeID {
+	if !v.nodeAlive(id) {
+		return 0
+	}
+	h := v.hdr(id)
+	if h.Flags&(nodeFlagHidden|nodeFlagCollapsed|nodeFlagDeferredLayout) != 0 {
+		return 0
+	}
+	if !allowPortal && h.Flags&nodeFlagPortal != 0 {
+		return 0
+	}
+	if (h.ClipMode != ClipNone || v.sty(id).HasScroll) && !v.pointInNodeAsync(id, wx, wy) {
+		return 0
+	}
+	var best NodeID
+	if dt, ok := v.dropTargets[id]; ok {
+		if _, okFmt := transfer.PreferredFormat(formats, dt.AcceptFormats...); okFmt || (len(dt.AcceptFormats) == 0 && (isLocal || len(formats) > 0)) {
+			if v.pointInNodeAsync(id, wx, wy) {
+				best = id
+			}
+		}
+	}
+	for ch := h.FirstChild; ch != 0; ch = v.hdr(ch).NextSibling {
+		if sub := v.hitDropSubtreeAsync(ch, wx, wy, formats, isLocal, false); sub != 0 {
+			best = sub
+		}
+	}
+	return best
 }
 
 func (v *View) callDragLeave(id NodeID) {

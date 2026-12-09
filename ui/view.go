@@ -148,6 +148,7 @@ type View struct {
 	negZParents           map[NodeID]uint32
 	hitOrderDirty         bool
 	shortcutCapCount      int
+	hasDropTargets        atomic.Bool
 	layoutHoverCount      int
 	surfEventScratch      []rt.Event
 	vpNeedScratch         []rt.ViewportNeed
@@ -467,6 +468,19 @@ func (v *View) DispatchEvent(ev input.SurfaceEvent) input.EventOutcome {
 		}
 		return input.OutcomeHandled
 	}
+	switch ev.Kind {
+	case input.DataDragOver, input.DataDrop, input.DataDragLeave, input.FileDragOver, input.FileDrop, input.FileDragLeave:
+		if v.asyncL2.Load() {
+			if !v.hasDropTargets.Load() {
+				return input.OutcomeIgnored
+			}
+			out := input.OutcomeIgnored
+			v.runOnL2Sync(50*time.Millisecond, func() {
+				out = v.handleExternalDragEvent(ev)
+			})
+			return out
+		}
+	}
 	out := v.surf.HandleEvent(ev, now)
 	if v.asyncL2.Load() {
 		v.wakeL2()
@@ -539,6 +553,43 @@ func (v *View) drainPosts() {
 	v.postMu.Unlock()
 	for _, fn := range q {
 		fn()
+	}
+}
+
+func (v *View) runOnL2Sync(timeout time.Duration, fn func()) bool {
+	if v == nil || fn == nil || v.detached.Load() {
+		return false
+	}
+	if !v.asyncL2.Load() {
+		fn()
+		return true
+	}
+	done := make(chan struct{})
+	stop := v.l2StopCh
+	v.Post(func() {
+		defer close(done)
+		if !v.detached.Load() {
+			fn()
+		}
+	})
+	if timeout <= 0 {
+		timeout = 50 * time.Millisecond
+	}
+	if stop != nil {
+		select {
+		case <-done:
+			return true
+		case <-stop:
+			return false
+		case <-time.After(timeout):
+			return false
+		}
+	}
+	select {
+	case <-done:
+		return true
+	case <-time.After(timeout):
+		return false
 	}
 }
 

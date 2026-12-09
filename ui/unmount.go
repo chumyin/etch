@@ -147,6 +147,7 @@ func (v *View) clearSparseNodeState(id NodeID, mask uint32) {
 	}
 	if mask&sparseDropTarget != 0 {
 		delSparse(v.dropTargets, id)
+		v.hasDropTargets.Store(len(v.dropTargets) > 0)
 	}
 	if mask&sparseOnLayout != 0 {
 		delSparse(v.onLayouts, id)

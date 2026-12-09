@@ -76,10 +76,8 @@ func (v *View) syncNodeAnchors() {
 		}
 		b, vis := v.nodeBoundsAndVisible(id)
 		if v.surf != nil {
-			if !v.asyncL2.Load() {
-				if r, ok := v.surf.ResolveAnchor(uint64(id)); ok {
-					b = r
-				}
+			if r, ok := v.surf.ResolveAnchor(uint64(id)); ok {
+				b = r
 			}
 			ent.anchor.Scale = v.surf.Scale()
 		}

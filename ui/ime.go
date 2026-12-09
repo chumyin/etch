@@ -1,6 +1,8 @@
 package ui
 
 import (
+	"sync"
+	"time"
 	"unicode/utf16"
 
 	"github.com/ekesti/etch/gfx/geom"
@@ -50,6 +52,137 @@ func (c *viewTextInputClient) BoundsForRange(r input.TextRange) (geom.RectF, inp
 func (c *viewTextInputClient) IndexForPoint(x, y float64) (int, bool) {
 	ox, oy := c.worldOff()
 	return c.TextInputClient.IndexForPoint(x-ox, y-oy)
+}
+
+type asyncTextInputClient struct {
+	inner       *viewTextInputClient
+	mu          sync.RWMutex
+	cachedSel   input.TextSelection
+	cachedMark  input.TextRange
+	hasCachedMk bool
+	cachedCaret geom.RectF
+}
+
+func (c *asyncTextInputClient) activeOnL2() bool {
+	return c != nil && c.inner != nil && c.inner.v != nil &&
+		!c.inner.v.detached.Load() &&
+		c.inner.v.focusedNode == c.inner.id &&
+		c.inner.v.nodeAlive(c.inner.id)
+}
+
+func (c *asyncTextInputClient) TextForRange(r input.TextRange) (string, input.TextRange) {
+	var text string
+	var actual input.TextRange
+	c.inner.v.runOnL2Sync(50*time.Millisecond, func() {
+		if c.activeOnL2() {
+			text, actual = c.inner.TextForRange(r)
+		}
+	})
+	return text, actual
+}
+
+func (c *asyncTextInputClient) Selection() input.TextSelection {
+	var sel input.TextSelection
+	var ok bool
+	c.inner.v.runOnL2Sync(50*time.Millisecond, func() {
+		if c.activeOnL2() {
+			sel = c.inner.Selection()
+			ok = true
+		}
+	})
+	if ok {
+		c.mu.Lock()
+		c.cachedSel = sel
+		c.mu.Unlock()
+		return sel
+	}
+	c.mu.RLock()
+	sel = c.cachedSel
+	c.mu.RUnlock()
+	return sel
+}
+
+func (c *asyncTextInputClient) MarkedRange() (input.TextRange, bool) {
+	var mk input.TextRange
+	var ok, synced bool
+	c.inner.v.runOnL2Sync(50*time.Millisecond, func() {
+		if c.activeOnL2() {
+			mk, ok = c.inner.MarkedRange()
+			synced = true
+		}
+	})
+	if synced {
+		c.mu.Lock()
+		c.cachedMark, c.hasCachedMk = mk, ok
+		c.mu.Unlock()
+		return mk, ok
+	}
+	c.mu.RLock()
+	mk, ok = c.cachedMark, c.hasCachedMk
+	c.mu.RUnlock()
+	return mk, ok
+}
+
+func (c *asyncTextInputClient) ReplaceText(r *input.TextRange, text string) {
+	c.inner.v.runOnL2Sync(50*time.Millisecond, func() {
+		if c.activeOnL2() {
+			c.inner.ReplaceText(r, text)
+		}
+	})
+}
+
+func (c *asyncTextInputClient) SetMarkedText(r *input.TextRange, text string, sel input.TextRange) {
+	c.inner.v.runOnL2Sync(50*time.Millisecond, func() {
+		if c.activeOnL2() {
+			c.inner.SetMarkedText(r, text, sel)
+		}
+	})
+}
+
+func (c *asyncTextInputClient) UnmarkText() {
+	c.inner.v.runOnL2Sync(50*time.Millisecond, func() {
+		if c.activeOnL2() {
+			c.inner.UnmarkText()
+		}
+	})
+}
+
+func (c *asyncTextInputClient) BoundsForRange(r input.TextRange) (geom.RectF, input.TextRange, bool) {
+	var rect geom.RectF
+	var actual input.TextRange
+	var ok, synced bool
+	c.inner.v.runOnL2Sync(50*time.Millisecond, func() {
+		if c.activeOnL2() {
+			rect, actual, ok = c.inner.BoundsForRange(r)
+			synced = true
+		}
+	})
+	if synced {
+		if ok && r.Start == r.End {
+			c.mu.Lock()
+			c.cachedCaret = rect
+			c.mu.Unlock()
+		}
+		return rect, actual, ok
+	}
+	if r.Start == r.End {
+		c.mu.RLock()
+		fb := c.cachedCaret
+		c.mu.RUnlock()
+		return fb, r, true
+	}
+	return geom.RectF{}, input.TextRange{}, false
+}
+
+func (c *asyncTextInputClient) IndexForPoint(x, y float64) (int, bool) {
+	var idx int
+	var ok bool
+	c.inner.v.runOnL2Sync(50*time.Millisecond, func() {
+		if c.activeOnL2() {
+			idx, ok = c.inner.IndexForPoint(x, y)
+		}
+	})
+	return idx, ok
 }
 
 func (c *Ctx) SyncTextInput() {
@@ -104,9 +237,17 @@ func (v *View) syncTextInput() {
 		caretRect.X, caretRect.Y = caretRect.X+float64(wx), caretRect.Y+float64(wy)
 	}
 	v.imeActive, v.imeNode = true, id
-	var clientState input.TextInputClient
-	if !v.asyncL2.Load() {
-		clientState = &viewTextInputClient{TextInputClient: client, v: v, id: id, translate: !opts.CaretInWindow}
+	innerClient := &viewTextInputClient{TextInputClient: client, v: v, id: id, translate: !opts.CaretInWindow}
+	var clientState input.TextInputClient = innerClient
+	if v.asyncL2.Load() {
+		mk, hasMk := client.MarkedRange()
+		clientState = &asyncTextInputClient{
+			inner:       innerClient,
+			cachedSel:   client.Selection(),
+			cachedMark:  mk,
+			hasCachedMk: hasMk,
+			cachedCaret: caretRect,
+		}
 	}
 	v.pushSurfaceTextInput(input.TextInputState{Active: true, Purpose: opts.Purpose, Caret: caretRect, Text: tc.Text, Start: tc.Start, End: tc.End, Client: clientState, NoInputMethod: opts.NoInputMethod})
 }

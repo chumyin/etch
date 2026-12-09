@@ -186,6 +186,12 @@ type Surface struct {
 	LastStats       gpu.FrameStats
 
 	dev *surfaceDevState
+	anchorsSnap atomic.Pointer[[]resolvedAnchor]
+}
+
+type resolvedAnchor struct {
+	nodeID uint64
+	rect   geom.RectF
 }
 
 func physPixels(v, scale float32) int {
@@ -840,6 +846,7 @@ func (s *Surface) StepFrame(dt, now time.Duration) (rendered bool, err error) {
 		clear(s.consumedBats)
 		s.consumedBats = s.consumedBats[:0]
 	}
+	s.publishAnchorSnap(cmdChanged || bankChanged || mutated > 0 || s.anchorsSnap.Load() == nil)
 
 	if !s.dirtyRender && !cmdChanged && !bankChanged && mutated == 0 && damage.W <= 0 && !s.forceRender {
 		s.IdleSkips++
@@ -920,8 +927,42 @@ func (s *Surface) layoutMatchesSurface() bool {
 		math.Abs(float64(s.workScene.Scale-s.scale)) <= 0.01
 }
 
+func (s *Surface) publishAnchorSnap(changed bool) {
+	anchors := s.workScene.Anchors
+	if len(anchors) == 0 {
+		if s.anchorsSnap.Load() != nil {
+			s.anchorsSnap.Store(nil)
+		}
+		return
+	}
+	if !changed && s.anchorsSnap.Load() != nil {
+		return
+	}
+	xfs := s.workScene.Transforms
+	out := make([]resolvedAnchor, 0, len(anchors))
+	for _, a := range anchors {
+		if a.Visible && int(a.XFIdx) < len(xfs) {
+			if pr, ok := scene.ProjectRectH(xfs[a.XFIdx], a.LocalRect); ok {
+				out = append(out, resolvedAnchor{nodeID: a.NodeID, rect: pr})
+			}
+		}
+	}
+	s.anchorsSnap.Store(&out)
+}
+
 // ResolveAnchor projects nodeID's layout anchor through live L1 transforms into surface DIPs.
 func (s *Surface) ResolveAnchor(nodeID uint64) (geom.RectF, bool) {
+	if s == nil {
+		return geom.RectF{}, false
+	}
+	if p := s.anchorsSnap.Load(); p != nil {
+		for _, a := range *p {
+			if a.nodeID == nodeID {
+				return a.rect, true
+			}
+		}
+		return geom.RectF{}, false
+	}
 	for _, a := range s.workScene.Anchors {
 		if a.NodeID == nodeID && a.Visible && int(a.XFIdx) < len(s.workScene.Transforms) {
 			return scene.ProjectRectH(s.workScene.Transforms[a.XFIdx], a.LocalRect)

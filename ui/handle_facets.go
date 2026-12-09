@@ -203,6 +203,7 @@ func (h Handle) DropTarget(dt DropTarget) Handle {
 	if h.ok() {
 		setNodeSparse(h.c.v, h.id, sparseDropTarget, &h.c.v.dropTargets, dt)
 		h.c.v.hdr(h.id).HitFlags |= uint16(hit.FlagDropTarget)
+		h.c.v.hasDropTargets.Store(len(h.c.v.dropTargets) > 0)
 	}
 	return h
 }
