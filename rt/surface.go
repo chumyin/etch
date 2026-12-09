@@ -171,6 +171,7 @@ type Surface struct {
 	announces, alerts                        []string
 	reducedMotion                            bool
 	resizeGraceUntil                         time.Time
+	scrollActiveUntil                        time.Duration
 	accessActive, hasConn, motionActive      atomic.Bool
 	dirtyRender, forceRender, firstPresented bool
 
@@ -614,8 +615,7 @@ func (s *Surface) HandleEvent(ev input.SurfaceEvent, now time.Duration) input.Ev
 			} else if s.scrollChan.Valid() {
 				s.cmds.push(chanCmd{op: cmdApplyWheel, id: s.scrollChan, val: float32(ev.DY), precise: ev.Precise, phase: ev.ScrollPhase})
 			}
-			s.dirtyRender = true
-			s.wake()
+			s.noteScrollFrame(now, ev.ScrollPhase)
 			return input.OutcomeHandled
 		}
 		if res.NeedsL2 {
@@ -624,8 +624,7 @@ func (s *Surface) HandleEvent(ev input.SurfaceEvent, now time.Duration) input.Ev
 		}
 		if s.scrollChan.Valid() {
 			s.cmds.push(chanCmd{op: cmdApplyWheel, id: s.scrollChan, val: float32(ev.DY), precise: ev.Precise, phase: ev.ScrollPhase})
-			s.dirtyRender = true
-			s.wake()
+			s.noteScrollFrame(now, ev.ScrollPhase)
 			return input.OutcomeHandled
 		}
 	}
@@ -670,6 +669,17 @@ func (s *Surface) syncMotionHint(animating bool) {
 	}
 }
 
+func (s *Surface) noteScrollFrame(now time.Duration, phase input.ScrollPhase) {
+	if phase == input.ScrollPhaseEnded || phase == input.ScrollPhaseCancelled {
+		s.scrollActiveUntil = 0
+	} else {
+		s.scrollActiveUntil = now + 80*time.Millisecond
+	}
+	s.dirtyRender = true
+	s.syncMotionHint(s.motionActive.Load() || s.scrollActiveUntil > now)
+	s.requestFrameOnMain(input.FramePaced)
+}
+
 func (s *Surface) requestFrameOnMain(urgency input.FrameUrgency) {
 	if s.wakeFn != nil {
 		s.wakeFn()
@@ -699,6 +709,11 @@ func (s *Surface) StepFrame(dt, now time.Duration) (rendered bool, err error) {
 	cmdChanged := s.drainCmds()
 	s.consumeCommits()
 	animating := s.bank.StepAll(dt, s.reducedMotion)
+	scrollActive := s.scrollActiveUntil > 0 && now < s.scrollActiveUntil
+	if !scrollActive {
+		s.scrollActiveUntil = 0
+	}
+	motionHint := animating || scrollActive
 	bankChanged := s.bank.HasPendingChanges()
 	mutated, damage := s.bank.ApplyToScene(s.curSnap, &s.workScene, &s.dirty)
 	if len(s.consumedBats) > 0 {
@@ -712,7 +727,7 @@ func (s *Surface) StepFrame(dt, now time.Duration) (rendered bool, err error) {
 
 	if !s.dirtyRender && !cmdChanged && !bankChanged && mutated == 0 && damage.W <= 0 && !s.forceRender {
 		s.IdleSkips++
-		s.syncMotionHint(animating)
+		s.syncMotionHint(motionHint)
 		if animating {
 			s.requestFrameOnMain(input.FramePaced)
 		} else {
@@ -724,7 +739,7 @@ func (s *Surface) StepFrame(dt, now time.Duration) (rendered bool, err error) {
 	}
 
 	s.pacer.BeginFrame(now, 0)
-	s.syncMotionHint(animating)
+	s.syncMotionHint(motionHint)
 	s.dirtyRender, s.forceRender = false, false
 
 	if s.renderer != nil && s.curSnap != nil {

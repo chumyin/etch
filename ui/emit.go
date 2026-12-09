@@ -390,7 +390,7 @@ func (v *View) tryEmitDirtySegmentsFast(w, h, scale float32, clearCol [4]float32
 				if _, _, _, _, ok := v.docVisibleBands(tx); !ok {
 					return false
 				}
-			} else if !v.isPureRetainedTextLeaf(id, st, vis, hdr, tx) ||
+			} else if accessOn || !v.isPureRetainedTextLeaf(id, st, vis, hdr, tx) ||
 				!tx.segValid || tx.segID == 0 || box.AbsX != tx.segOX || box.AbsY != tx.segOY || col != tx.segCol {
 				return false
 			}
@@ -752,6 +752,15 @@ func (v *View) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 		hdr.Dirty &^= nodeDirtySubtreeEmit | nodeDirtyEmitSelf
 		return childSkipped
 	}
+	if hdr.Kind == nodeScope && hdr.OwnedScope >= 2 && int(hdr.OwnedScope) < len(v.scopes) {
+		if ss := &v.scopes[hdr.OwnedScope]; ss.segValid || ss.segID != 0 {
+			if ss.segID != 0 {
+				ws.batch.Deletes = append(ws.batch.Deletes, ss.segID)
+				ss.segID = 0
+			}
+			ss.segValid, ss.segHasBounds = false, false
+		}
+	}
 	if hdr.Kind == nodeText && v.enc.CurrentSpan() == 0 && !ws.accessOn && !ws.devOn {
 		if tx := v.nodeText(id); v.isPureRetainedTextLeaf(id, st, vis, hdr, tx) {
 			v.childScopeCounter++
@@ -800,6 +809,15 @@ func (v *View) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 			hdr.Flags |= nodeFlagEmitted
 			hdr.Dirty &^= nodeDirtySubtreeEmit | nodeDirtyEmitSelf
 			return false
+		}
+	}
+	if hdr.Kind == nodeText {
+		if tx := v.nodeText(id); tx != nil && tx.doc == nil && (tx.segValid || tx.segID != 0) {
+			if tx.segID != 0 {
+				ws.batch.Deletes = append(ws.batch.Deletes, tx.segID)
+				tx.segID = 0
+			}
+			tx.segValid, tx.segHasBnds = false, false
 		}
 	}
 	if hdr.Kind == nodeScope && hdr.OwnedScope >= 2 {
@@ -1083,7 +1101,9 @@ func (v *View) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 				ws.batch.DamageRects = append(ws.batch.DamageRects, rect)
 			}
 			sn.lastEmitScrollX, sn.lastEmitScrollY = scrollOX, scrollOY
-			if childHasClip && rect.W > 0 && rect.H > 0 {
+			if hdr.Flags&nodeFlagViewport != 0 {
+				childHasClip = false
+			} else if childHasClip && rect.W > 0 && rect.H > 0 {
 				base := rectIntersectClip(childClip, rect)
 				axes := sn.opts.Axes
 				if axes == ScrollNone {
@@ -1113,7 +1133,11 @@ func (v *View) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 	}
 	if hdr.Flags&nodeFlagViewport != 0 {
 		if vpNode := v.viewports[id]; vpNode != nil {
-			v.enc.AddViewport(rt.ViewportWindow{ViewportID: vpNode.vpID, ScrollChannelX: scrollChX, ScrollChannelY: scrollChY, OriginX: scrollOX, OriginY: vpNode.scrollY, ViewportW: box.Rect[2], ViewportH: box.Rect[3], OverscanPx: vpNode.opts.Overscan, ContentW: box.ContentW, ContentH: vpNode.totalH})
+			ov := vpNode.effOverscan
+			if ov <= 0 {
+				ov = vpNode.opts.Overscan
+			}
+			v.enc.AddViewport(rt.ViewportWindow{ViewportID: vpNode.vpID, ScrollChannelX: scrollChX, ScrollChannelY: scrollChY, OriginX: scrollOX, OriginY: vpNode.scrollY, ViewportW: box.Rect[2], ViewportH: box.Rect[3], OverscanPx: ov, ContentW: box.ContentW, ContentH: vpNode.totalH})
 		}
 	}
 	if ws.accessOn && hdr.Flags&nodeFlagAccess != 0 {

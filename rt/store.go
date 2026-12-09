@@ -226,6 +226,7 @@ type storeSeg struct {
 	devOn            bool
 	canShift         bool
 	hasLayerOp       bool
+	inOrder          bool
 
 	// Live pool coordinates in materialized FrameSnapshot / GPUScene.
 	itemStart, itemCap   uint32
@@ -555,12 +556,14 @@ func (st *SceneStore) ApplyBatch(batch *CommitBatch, work *scene.GPUScene, snap 
 				bindsChanged = true
 			}
 		} else {
-			recordItemDmg := !batch.FullDamage && batch.HasExplicitDamage && len(d.LocalDamage) == 0
-			ic, gc := st.collectSegItemDamage(seg, d, recordItemDmg)
-			seg.itemsChanged, seg.glyphsChanged = ic, gc
-			if !needMaterialize && !st.canPatchInPlace(seg, d) {
-				seg.needsHeadroom = true
-				needMaterialize = true
+			if seg.inOrder {
+				recordItemDmg := !batch.FullDamage && batch.HasExplicitDamage && len(d.LocalDamage) == 0
+				ic, gc := st.collectSegItemDamage(seg, d, recordItemDmg)
+				seg.itemsChanged, seg.glyphsChanged = ic, gc
+				if !needMaterialize && !st.canPatchInPlace(seg, d) {
+					seg.needsHeadroom = true
+					needMaterialize = true
+				}
 			}
 			if len(seg.access) != len(d.AccessNodes) {
 				accessChanged = true
@@ -625,7 +628,7 @@ func (st *SceneStore) ApplyBatch(batch *CommitBatch, work *scene.GPUScene, snap 
 			continue
 		}
 		seg := st.byID[d.ID]
-		if seg == nil {
+		if seg == nil || !seg.inOrder {
 			continue
 		}
 		bindsDiff, hitsDiff, accessDiff := st.patchSegmentInPlace(seg, work, snap)
@@ -797,7 +800,8 @@ func (st *SceneStore) collectSegItemDamage(seg *storeSeg, d *SegmentDelta, recor
 }
 
 func (st *SceneStore) canPatchInPlace(seg *storeSeg, d *SegmentDelta) bool {
-	if len(d.Items) > int(seg.itemCap) ||
+	if !seg.inOrder ||
+		len(d.Items) > int(seg.itemCap) ||
 		len(d.Glyphs) > int(seg.glyphCap) ||
 		len(d.Params) > int(seg.paramCap) ||
 		len(d.Brushes) > int(seg.brushCap) ||
@@ -1062,12 +1066,18 @@ func (st *SceneStore) materialize(gen uint64, work *scene.GPUScene, snap *FrameS
 	snap.Viewports = snap.Viewports[:0]
 	snap.DevItemToNode = snap.DevItemToNode[:0]
 
+	for _, seg := range st.byID {
+		if seg != nil {
+			seg.inOrder = false
+		}
+	}
 	curSpan := uint32(0)
 	for _, id := range st.order {
 		seg := st.byID[id]
 		if seg == nil {
 			continue
 		}
+		seg.inOrder = true
 		seg.xfOff = uint16(len(work.Transforms))
 		seg.clipOff = int32(len(work.Clips))
 		seg.paramStartPool = uint32(len(work.Params))

@@ -528,3 +528,74 @@ func TestSurfaceDirtyGridPreservedOnErrFrameSkipped(t *testing.T) {
 		t.Fatalf("expected preserved dirty rect covering [100..160, 120..150] after ErrFrameSkipped, got %+v", rects)
 	}
 }
+
+func TestPreciseScrollRequestsFramePaced(t *testing.T) {
+	mr := &mockRenderer{bufferAge: 1}
+	surf := NewSurface(mr, 800, 600, 1)
+	ms := &mockDriverSurface{}
+	surf.AttachConn(&content.Conn{Surface: ms})
+
+	enc := NewEncoder()
+	var snap FrameSnapshot
+	enc.Begin(&snap, 1, 800, 600, 1, [4]float32{0, 0, 0, 1}, true)
+	ch := surf.CreateChannel(ChanScroll, 0)
+	surf.ConfigureScroll(ch, motion.ScrollSpec{MaxOffset: 2000, ViewportSize: 600})
+	b := surf.AcquireCommit()
+	CommitFromSnapshot(b, &snap, 1)
+	surf.PublishCommit(b)
+
+	now := 16 * time.Millisecond
+	if rendered, err := surf.StepFrame(8*time.Millisecond, now); err != nil || !rendered {
+		t.Fatalf("initial StepFrame: rendered=%v err=%v", rendered, err)
+	}
+
+	reqBefore := len(ms.requests)
+	now += 8 * time.Millisecond
+	surf.HandleEvent(input.SurfaceEvent{
+		Kind: input.PointerScroll, X: 400, Y: 300, DY: 24, Precise: true, ScrollPhase: input.ScrollPhaseChanged,
+	}, now)
+	if len(ms.requests) <= reqBefore || ms.requests[len(ms.requests)-1] != input.FramePaced {
+		t.Fatalf("expected precise PointerScroll to request FramePaced, got %v", ms.requests[reqBefore:])
+	}
+	if !surf.motionActive.Load() {
+		t.Fatal("expected motionActive=true during active precise scroll gesture")
+	}
+	if rendered, err := surf.StepFrame(8*time.Millisecond, now); err != nil || !rendered {
+		t.Fatalf("scroll StepFrame: rendered=%v err=%v", rendered, err)
+	}
+	if !surf.motionActive.Load() {
+		t.Fatal("expected motionActive to remain true while within active scroll window")
+	}
+
+	// ScrollPhaseEnded clears active scroll gesture cleanly and requests no further frames once idle.
+	now += 8 * time.Millisecond
+	surf.HandleEvent(input.SurfaceEvent{
+		Kind: input.PointerScroll, X: 400, Y: 300, Precise: true, ScrollPhase: input.ScrollPhaseEnded,
+	}, now)
+	if _, err := surf.StepFrame(8*time.Millisecond, now); err != nil {
+		t.Fatalf("end StepFrame: %v", err)
+	}
+	if surf.motionActive.Load() {
+		t.Fatal("expected motionActive=false after ScrollPhaseEnded")
+	}
+
+	// Timeout past 80ms also clears motionActive when no ScrollPhaseEnded arrives.
+	now += 8 * time.Millisecond
+	surf.HandleEvent(input.SurfaceEvent{
+		Kind: input.PointerScroll, X: 400, Y: 300, DY: 16, Precise: true, ScrollPhase: input.ScrollPhaseChanged,
+	}, now)
+	if _, err := surf.StepFrame(8*time.Millisecond, now); err != nil {
+		t.Fatalf("re-scroll StepFrame: %v", err)
+	}
+	reqIdleBefore := len(ms.requests)
+	now += 100 * time.Millisecond
+	if rendered, err := surf.StepFrame(8*time.Millisecond, now); err != nil || rendered {
+		t.Fatalf("post-timeout idle StepFrame: rendered=%v err=%v", rendered, err)
+	}
+	if surf.motionActive.Load() {
+		t.Fatal("expected motionActive=false after scroll timeout")
+	}
+	if len(ms.requests) != reqIdleBefore {
+		t.Fatalf("expected 0 frame requests on idle post-timeout tick, got %v", ms.requests[reqIdleBefore:])
+	}
+}

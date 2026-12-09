@@ -57,19 +57,21 @@ func addDisjointRect(s *dirtySlot, cr geom.RectF, vpArea float64) {
 	if s.full || cr.W <= 0 || cr.H <= 0 {
 		return
 	}
-	for i := 0; i < s.count; i++ {
-		a := s.rects[i]
-		if a.X-dirtyMergePadDIP <= cr.X+cr.W && cr.X-dirtyMergePadDIP <= a.X+a.W && a.Y-dirtyMergePadDIP <= cr.Y+cr.H && cr.Y-dirtyMergePadDIP <= a.Y+a.H {
-			cr = unionDamageRect(a, cr)
-			s.count--
-			s.rects[i], s.rects[s.count] = s.rects[s.count], geom.RectF{}
-			i = -1
+	for {
+		for i := 0; i < s.count; i++ {
+			a := s.rects[i]
+			if a.X-dirtyMergePadDIP <= cr.X+cr.W && cr.X-dirtyMergePadDIP <= a.X+a.W && a.Y-dirtyMergePadDIP <= cr.Y+cr.H && cr.Y-dirtyMergePadDIP <= a.Y+a.H {
+				cr = unionDamageRect(a, cr)
+				s.count--
+				s.rects[i], s.rects[s.count] = s.rects[s.count], geom.RectF{}
+				i = -1
+			}
 		}
-	}
-	if s.count < maxDirtyRects {
-		s.rects[s.count] = cr
-		s.count++
-	} else {
+		if s.count < maxDirtyRects {
+			s.rects[s.count] = cr
+			s.count++
+			break
+		}
 		var all [maxDirtyRects + 1]geom.RectF
 		copy(all[:maxDirtyRects], s.rects[:])
 		all[maxDirtyRects] = cr
@@ -82,28 +84,15 @@ func addDisjointRect(s *dirtySlot, cr geom.RectF, vpArea float64) {
 				}
 			}
 		}
-		all[bestI], all[bestJ] = unionDamageRect(all[bestI], all[bestJ]), all[maxDirtyRects]
-		copy(s.rects[:], all[:maxDirtyRects])
-		for {
-			merged := false
-			for i := 0; i < s.count && !merged; i++ {
-				a := s.rects[i]
-				for j := i + 1; j < s.count; j++ {
-					b := s.rects[j]
-					if a.X-dirtyMergePadDIP <= b.X+b.W && b.X-dirtyMergePadDIP <= a.X+a.W && a.Y-dirtyMergePadDIP <= b.Y+b.H && b.Y-dirtyMergePadDIP <= a.Y+a.H {
-						s.rects[i] = unionDamageRect(a, b)
-						s.count--
-						s.rects[j] = s.rects[s.count]
-						s.rects[s.count] = geom.RectF{}
-						merged = true
-						break
-					}
-				}
-			}
-			if !merged {
-				break
+		cr = unionDamageRect(all[bestI], all[bestJ])
+		s.count = 0
+		for k := 0; k < len(all); k++ {
+			if k != bestI && k != bestJ {
+				s.rects[s.count] = all[k]
+				s.count++
 			}
 		}
+		s.rects[s.count] = geom.RectF{}
 	}
 	var sum float64
 	for i := 0; i < s.count && vpArea > 0; i++ {

@@ -216,3 +216,113 @@ func TestCaseBSegmentReuseRefreshesTransformIdx(t *testing.T) {
 		t.Fatalf("expected at least one KindGlyphRun item in WorkScene (%d items)", len(ws.Items))
 	}
 }
+
+func TestTextStateLiveUpdateAcrossAccessibilityToggle(t *testing.T) {
+	showSpin := NewState(false)
+	kpis := [4]*State[string]{
+		NewState("$84,254"),
+		NewState("2,431"),
+		NewState("3.28%"),
+		NewState("$94.12"),
+	}
+	scroll := NewScrollState()
+
+	v := NewHeadlessView(nil, 1280, 800, 1, func(c *Ctx) {
+		Col(c).Size(Px(1280), Px(800)).Bg(Hex(0xFFFFFF)).Body(func() {
+			Scope(c, func(c *Ctx) {
+				if showSpin.Get(c) {
+					ang := Tween(c, true, 0, 6.28, motion.TweenSpec{Duration: time.Second, Repeat: -1}, 0)
+					Box(c).Size(Px(24), Px(24)).Bg(Hex(0x3B82F6)).BindRotate(ang)
+				}
+			})
+			Col(c).Scroll(ScrollOpts{State: scroll, Axes: ScrollVertical}).Size(Px(1280), Px(720)).Body(func() {
+				Row(c).Size(Px(1000), Px(140)).Gap(16).Body(func() {
+					for k := range kpis {
+						idx := k
+						Key(c, idx, func() {
+							Col(c).Size(Px(230), Px(140)).Bg(Hex(0xFAFAFA)).Body(func() {
+								Text(c, fmt.Sprintf("Metric %d", idx)).Size(Px(120), Px(18)).Fg(Hex(0x64748B))
+								TextState(c, kpis[idx]).Size(Px(160), Px(32)).Fg(Hex(0x0F172A))
+							})
+						})
+					}
+				})
+			})
+		})
+	}, ViewOptions{DisableTasks: true})
+	defer v.Detach()
+
+	dt := 8 * time.Millisecond
+	now := 16 * time.Millisecond
+	if _, err := v.StepFrame(dt, now); err != nil {
+		t.Fatalf("initial StepFrame: %v", err)
+	}
+
+	assertKpiGlyphRuns := func(phase string, wantTexts [4]string) {
+		t.Helper()
+		ws := v.Surface().WorkScene()
+		var kpiRuns [4][]scene.Item
+		for _, it := range ws.Items {
+			k, _, _ := scene.UnpackItemKind(it.Kind)
+			if k != scene.KindGlyphRun || it.Geom[1] < 40 {
+				continue
+			}
+			card := int((it.Geom[0] + 10) / 246)
+			if card >= 0 && card < 4 {
+				kpiRuns[card] = append(kpiRuns[card], it)
+			}
+		}
+		for i := range 4 {
+			if len(kpiRuns[i]) != 1 {
+				t.Fatalf("%s: card %d expected exactly 1 KindGlyphRun item, got %d (%+v)", phase, i, len(kpiRuns[i]), kpiRuns[i])
+			}
+			it := kpiRuns[i][0]
+			wantCount := uint32(len([]rune(wantTexts[i])))
+			if uint32(it.Geom[3]) != wantCount {
+				t.Fatalf("%s: card %d glyph count = %v, want %d for %q", phase, i, it.Geom[3], wantCount, wantTexts[i])
+			}
+		}
+	}
+
+	// Frame 2: OS Accessibility becomes active (simulating _AXXMIGCopyAttributeValue) + spinner mounts.
+	v.Surface().HandleEvent(input.SurfaceEvent{Kind: input.AccessibilityOn}, now)
+	showSpin.Set(true)
+	now += dt
+	if _, err := v.StepFrame(dt, now); err != nil {
+		t.Fatalf("ax+spin StepFrame: %v", err)
+	}
+
+	var latest [4]string
+	for tick := 1; tick <= 10; tick++ {
+		latest = [4]string{
+			fmt.Sprintf("$%d,%03d", 84+tick, tick*13),
+			fmt.Sprintf("%d", 2400+tick*17),
+			fmt.Sprintf("3.%02d%%", 10+tick),
+			fmt.Sprintf("$%d.%02d", 90+tick, tick*7),
+		}
+		for i := range 4 {
+			kpis[i].Set(latest[i])
+		}
+		now += dt
+		if _, err := v.StepFrame(dt, now); err != nil {
+			t.Fatalf("ax tick %d StepFrame: %v", tick, err)
+		}
+	}
+	assertKpiGlyphRuns("accessOn", latest)
+
+	// Toggle AccessibilityOff and update again with different lengths; retained fast path must resume cleanly.
+	v.Surface().HandleEvent(input.SurfaceEvent{Kind: input.AccessibilityOff}, now)
+	now += dt
+	if _, err := v.StepFrame(dt, now); err != nil {
+		t.Fatalf("ax off StepFrame: %v", err)
+	}
+	latest = [4]string{"$99", "1,234,567", "9.99%", "$102.50"}
+	for i := range 4 {
+		kpis[i].Set(latest[i])
+	}
+	now += dt
+	if _, err := v.StepFrame(dt, now); err != nil {
+		t.Fatalf("post-ax-off tick StepFrame: %v", err)
+	}
+	assertKpiGlyphRuns("accessOff", latest)
+}

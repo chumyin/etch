@@ -56,7 +56,7 @@ type viewportNodeState struct {
 	avgH       float32
 	vpW, vpH    float32
 	scrollY     float32
-	hasVPScroll bool
+	effOverscan float32
 }
 
 // Viewport mounts a pull-based virtualized scroll container backed by src and optional scroll controller.
@@ -101,26 +101,15 @@ func Viewport(c *Ctx, scroll *ScrollState, src ViewportSource, opts ...ViewportO
 		vpW = 800
 	}
 	vp.vpW, vp.vpH = vpW, vpH
-
-	if !vp.hasVPScroll {
-		_, sy := scroll.Offset()
-		vp.scrollY = sy
-	} else if scroll != nil {
-		scroll.mu.Lock()
-		pend := scroll.pendingSync
-		scroll.mu.Unlock()
-		if pend {
-			_, sy := scroll.Offset()
-			vp.scrollY = sy
-		}
-	}
-	_, _, _, _, totalH, avgH := computeViewportWindow(src, count, vp.scrollY, vpH, o.Overscan)
+	vp.effOverscan = effectiveViewportOverscan(o.Overscan, vpH)
+	_, vp.scrollY = v.scrollOffsetForLayout(h.id)
+	_, _, _, _, totalH, avgH := computeViewportWindow(src, count, vp.scrollY, vpH, vp.effOverscan)
 	vp.totalH, vp.avgH = totalH, avgH
 
 	h.Body(func() {
 		ScopeWhen(c, true, func(sc *Ctx) {
 			vp.scopeID = sc.curScope
-			vp.start, vp.end, vp.prefixH, vp.suffixH, vp.totalH, vp.avgH = computeViewportWindow(vp.src, vp.src.Count(), vp.scrollY, vp.vpH, vp.opts.Overscan)
+			vp.start, vp.end, vp.prefixH, vp.suffixH, vp.totalH, vp.avgH = computeViewportWindow(vp.src, vp.src.Count(), vp.scrollY, vp.vpH, vp.effOverscan)
 			Col(sc).Size(Fill, Hug).Body(func() {
 				if vp.prefixH > 0 {
 					Box(sc).H(Px(vp.prefixH))
@@ -195,6 +184,11 @@ func computeViewportWindow(src ViewportSource, count int, scrollY, vpH, overscan
 	return start, end, prefixH, suffixH, totalH, avgH
 }
 
+func effectiveViewportOverscan(req, vpH float32) float32 {
+	minOv := min(max(vpH*0.5, 240), 400)
+	return max(req, minOv)
+}
+
 func (v *View) onViewportNeed(need rt.ViewportNeed) {
 	if v == nil || need.ViewportID == 0 {
 		return
@@ -202,10 +196,15 @@ func (v *View) onViewportNeed(need rt.ViewportNeed) {
 	if need.ViewportID&(1<<63) != 0 {
 		sid := NodeID(need.ViewportID &^ (1 << 63))
 		if v.nodeAlive(sid) {
-			if sn := v.scrolls[sid]; sn != nil {
+			sn := v.scrolls[sid]
+			if sn != nil {
 				sn.vpScrollX, sn.vpScrollY, sn.hasVPScroll = need.OffsetX, need.OffsetY, true
 			}
-			v.markNodeDirty(sid, nodeDirtyLayout)
+			if sn != nil && sn.hasDeferred {
+				v.markNodeDirty(sid, nodeDirtyLayout)
+			} else {
+				v.nonLeafEmitDirty = true
+			}
 		}
 		v.markLayoutDirty()
 		return
@@ -213,23 +212,28 @@ func (v *View) onViewportNeed(need rt.ViewportNeed) {
 	if v.viewports == nil {
 		return
 	}
-	vp := v.viewports[NodeID(need.ViewportID)]
+	vid := NodeID(need.ViewportID)
+	vp := v.viewports[vid]
 	if vp == nil || vp.src == nil {
 		return
 	}
+	if sn := v.scrolls[vid]; sn != nil {
+		sn.vpScrollX, sn.vpScrollY, sn.hasVPScroll = need.OffsetX, need.OffsetY, true
+	}
 	count := vp.src.Count()
-	// Check whether visible window [scrollY, scrollY+vpH] still sits safely inside realized [start, end) minus safety pad.
-	vp.scrollY, vp.hasVPScroll = need.OffsetY, true
+	vp.scrollY = need.OffsetY
 	if need.ViewportH > 0 {
 		vp.vpH = need.ViewportH
 	}
 	if need.ViewportW > 0 {
 		vp.vpW = need.ViewportW
 	}
-	start, end, _, _, _, _ := computeViewportWindow(vp.src, count, need.OffsetY, vp.vpH, vp.opts.Overscan*0.75)
+	vp.effOverscan = effectiveViewportOverscan(vp.opts.Overscan, vp.vpH)
+	start, end, _, _, _, _ := computeViewportWindow(vp.src, count, need.OffsetY, vp.vpH, vp.effOverscan*0.75)
 	if start >= vp.start && end <= vp.end {
 		return
 	}
+	v.nonLeafEmitDirty = true
 	if vp.scopeID != 0 {
 		v.markScopeDirtyFlag(vp.scopeID)
 		v.markBuildDirty()
