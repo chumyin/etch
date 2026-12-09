@@ -199,7 +199,7 @@ func TestETCHFRM2BoundsSafety(t *testing.T) {
 		t.Fatalf("short frame err = %v, want ErrBadPayload", err)
 	}
 	badMagic := append([]byte(nil), valid...)
-	copy(badMagic[:8], "ETCHFRM1")
+	copy(badMagic[:8], "BADMAGIC")
 	if err := DecodeETCHFRM2Into(badMagic, &dst); err != ErrBadMagic2 {
 		t.Fatalf("bad magic err = %v, want ErrBadMagic2", err)
 	}

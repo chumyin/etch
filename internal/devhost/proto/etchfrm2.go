@@ -14,7 +14,7 @@ import (
 	"github.com/ekesti/etch/internal/os/driver"
 )
 
-// ETCHFRM2 magic, version, and section identifiers (ADR-010: 6 flat binary sections, 0 ETCHFRM1 shims).
+// ETCHFRM2 magic, version, and section identifiers (ADR-010: 6 flat binary sections, 0 legacy v1 shims).
 const (
 	FrameMagic2   = "ETCHFRM2"
 	FrameVersion2 = uint32(2)
