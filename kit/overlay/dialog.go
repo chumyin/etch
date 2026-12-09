@@ -69,11 +69,13 @@ func runOverlayTransition(
 			})
 		}
 
-		fn(c, OverlayState{
-			Open:     shown,
-			Entering: shown && !instant && prog.Value() < 1,
-			Exiting:  !shown,
-			Progress: prog,
+		ui.Boundary(c, func(c *ui.Ctx) {
+			fn(c, OverlayState{
+				Open:     shown,
+				Entering: shown && !instant && prog.Value() < 1,
+				Exiting:  !shown,
+				Progress: prog,
+			})
 		})
 	})
 	return mounted

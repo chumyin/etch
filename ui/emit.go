@@ -316,6 +316,36 @@ func (v *View) beginStandaloneSegCtx(w, h, scale float32, sc *segEmitCtx) {
 	v.enc.BeginStandaloneSegment(&v.encSnap, w, h, scale, sc.xfIdx, sc.parentXF, sc.clipIdx, sc.hasParClip, sc.parClip, sc.axisClip, sc.axisRect)
 }
 
+func currentParentXF(enc *rt.Encoder, snap *rt.FrameSnapshot) (scene.TransformGPU, bool) {
+	if cur := enc.CurrentTransform(); cur != 0 && snap != nil && int(cur) < len(snap.Scene.Transforms) {
+		return snap.Scene.Transforms[cur], true
+	}
+	return scene.TransformGPU{}, false
+}
+
+func transformGPU2D(par scene.TransformGPU) scene.Transform2D {
+	return scene.Transform2D{par.H[0][0], par.H[1][0], par.H[0][1], par.H[1][1], par.H[0][3], par.H[1][3]}
+}
+
+func transformGPUMat4(par scene.TransformGPU) [16]float32 {
+	return [16]float32{
+		par.H[0][0], par.H[1][0], 0, par.H[2][0],
+		par.H[0][1], par.H[1][1], 0, par.H[2][1],
+		0, 0, 1, 0,
+		par.H[0][3], par.H[1][3], 0, par.H[2][3],
+	}
+}
+
+func mulMat4(a, b [16]float32) [16]float32 {
+	var out [16]float32
+	for col := 0; col < 4; col++ {
+		for row := 0; row < 4; row++ {
+			out[col*4+row] = a[0*4+row]*b[col*4+0] + a[1*4+row]*b[col*4+1] + a[2*4+row]*b[col*4+2] + a[3*4+row]*b[col*4+3]
+		}
+	}
+	return out
+}
+
 func resolveFgRGBA(vis *VisualFacet) [4]float32 {
 	if vis.HasFg {
 		return vis.FgRGBA
@@ -1046,8 +1076,38 @@ func (v *View) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 	}
 	if hasXF || vis.HasFLIP {
 		pushedXF = true
-		if tr != nil && tr.hasMat4 {
-			xfIdx = v.enc.PushTransformMat4(tr.mat4, false)
+		parXF, hasParXF := currentParentXF(v.enc, ws.snap)
+		if (tr != nil && tr.hasMat4) || (hasParXF && parXF.IsPersp != 0) {
+			var childM [16]float32
+			if tr != nil && tr.hasMat4 {
+				childM = tr.mat4
+			} else {
+				t2 := scene.Transform2D{1, 0, 0, 1, 0, 0}
+				if tr != nil {
+					sx, sy := tr.sx, tr.sy
+					if sx == 0 && !tr.hasScale {
+						sx = 1
+					}
+					if sy == 0 && !tr.hasScale {
+						sy = 1
+					}
+					c, s := float32(1), float32(0)
+					if tr.hasRot && tr.rot != 0 {
+						c, s = float32(math.Cos(float64(tr.rot))), float32(math.Sin(float64(tr.rot)))
+					}
+					t2 = scene.Transform2D{c * sx, s * sx, -s * sy, c * sy, tr.tx, tr.ty}
+					if tr.hasOrigin && (tr.hasScale || tr.hasRot) {
+						ox, oy := box.AbsX+box.Rect[2]*tr.ox, box.AbsY+box.Rect[3]*tr.oy
+						t2[4] += ox - (t2[0]*ox + t2[2]*oy)
+						t2[5] += oy - (t2[1]*ox + t2[3]*oy)
+					}
+				}
+				childM = scene.FromTransform2D(t2)
+			}
+			if hasParXF {
+				childM = mulMat4(transformGPUMat4(parXF), childM)
+			}
+			xfIdx = v.enc.PushTransformMat4(childM, false)
 		} else {
 			t2, baseT2 := scene.Transform2D{1, 0, 0, 1, 0, 0}, scene.Transform2D{1, 0, 0, 1, 0, 0}
 			if tr != nil {
@@ -1076,12 +1136,18 @@ func (v *View) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 					t2[5] += oy - (t2[1]*ox + t2[3]*oy)
 				}
 			}
-			xfIdx = v.enc.PushTransform2D(t2, false)
+			worldT2, worldBaseT2 := t2, baseT2
+			if hasParXF {
+				par2D := transformGPU2D(parXF)
+				worldT2 = scene.MulTransform(par2D, t2)
+				worldBaseT2 = scene.MulTransform(par2D, baseT2)
+			}
+			xfIdx = v.enc.PushTransform2D(worldT2, false)
 			if tr != nil {
-				v.bindTransformChannels(id, xfIdx, baseT2, box, rect, tr)
+				v.bindTransformChannels(id, xfIdx, worldBaseT2, box, rect, tr)
 			}
 			if vis.HasFLIP {
-				v.enc.BindChannel(rt.ChannelBind{TargetKind: rt.TargetTransform2D, TargetSlot: uint32(xfIdx), BaseTransform: t2, FLIPKey: vis.FLIPKey, FLIPSpec: vis.FLIPSpec, HasFLIPSpec: vis.HasFLIPSpec, Bounds: rect})
+				v.enc.BindChannel(rt.ChannelBind{TargetKind: rt.TargetTransform2D, TargetSlot: uint32(xfIdx), BaseTransform: worldT2, FLIPKey: vis.FLIPKey, FLIPSpec: vis.FLIPSpec, HasFLIPSpec: vis.HasFLIPSpec, Bounds: rect})
 			}
 		}
 	}
@@ -1134,16 +1200,24 @@ func (v *View) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 	}
 
 	in := v.nodeInteractIf(id)
-	if in != nil && in.hasHover && bgItem.Gen != 0 {
-		hoverCol := vis.BgRGBA
-		if in.hover.Style.mask&styleBg != 0 {
-			hoverCol = in.hover.Style.bg.Premul()
+	if in != nil && in.hasHover {
+		if bgItem.Gen == 0 && in.hover.Style.mask&styleBg != 0 && !vis.HasBrush && rect.W > 0 && rect.H > 0 {
+			bgItem = v.enc.FillRectBorder(rect, vis.Radii, [4]float32{}, 0, [4]float32{}, 0, scene.KindRect, scene.BucketUnified)
+			if ws.devOn && bgItem.Gen != 0 {
+				v.tagDevItemNode(ws.snap, bgItem.Slot, uint64(id))
+			}
 		}
-		hoverStiff := float32(in.hover.Spring.Stiffness)
-		if in.hover.Spring.Instant {
-			hoverStiff = 0
+		if bgItem.Gen != 0 {
+			hoverCol := vis.BgRGBA
+			if in.hover.Style.mask&styleBg != 0 {
+				hoverCol = in.hover.Style.bg.Premul()
+			}
+			hoverStiff := float32(in.hover.Spring.Stiffness)
+			if in.hover.Spring.Instant {
+				hoverStiff = 0
+			}
+			v.enc.BindTransientHover(bgItem, uint64(id), hdr.Gen, 0, vis.BgRGBA, hoverCol, rect, hoverStiff, float32(in.hover.Spring.Damping))
 		}
-		v.enc.BindTransientHover(bgItem, uint64(id), hdr.Gen, 0, vis.BgRGBA, hoverCol, rect, hoverStiff, float32(in.hover.Spring.Damping))
 	}
 
 	// 4. Optional Clip (explicit ClipMode or Scroll container viewport clip), inset shadows, Custom Draw, SVG/Image, Text.
@@ -1208,7 +1282,11 @@ func (v *View) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 			v.enc.AddScrollHit(uint64(id), hdr.Gen, rect, scrollChX, scrollChY, hitFlags, effZ, in != nil)
 			if scrollChX.Valid() || scrollChY.Valid() {
 				pushedScrollXF = true
-				sxf := v.enc.PushTransform2D(scene.Transform2D{1, 0, 0, 1, 0, 0}, true)
+				baseScroll := scene.Transform2D{1, 0, 0, 1, 0, 0}
+				if parXF, ok := currentParentXF(v.enc, ws.snap); ok && parXF.IsPersp == 0 {
+					baseScroll = transformGPU2D(parXF)
+				}
+				sxf := v.enc.PushTransform2D(baseScroll, true)
 				var axX, axY float32
 				if scrollChX.Valid() {
 					axX = -1
@@ -1221,7 +1299,7 @@ func (v *View) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 					Channel:       scrollChX,
 					ChannelY:      scrollChY,
 					TargetSlot:    uint32(sxf),
-					BaseTransform: scene.Transform2D{1, 0, 0, 1, 0, 0},
+					BaseTransform: baseScroll,
 					AxisX:         axX,
 					AxisY:         axY,
 					Bounds:        rect,

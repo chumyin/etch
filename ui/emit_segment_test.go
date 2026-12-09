@@ -12,6 +12,7 @@ import (
 	"github.com/ekesti/etch/gfx/text"
 	"github.com/ekesti/etch/internal/gpu/software"
 	"github.com/ekesti/etch/rt"
+	"github.com/ekesti/etch/sys/input"
 )
 
 func TestSegmentIncrementalEmitEquivalenceAndFastPath(t *testing.T) {
@@ -287,5 +288,43 @@ func TestSegmentTextStateAndScrolledDocLayoutFastPath(t *testing.T) {
 	vDocRef.StepFrame(8*time.Millisecond, 24*time.Millisecond)
 	if !bytes.Equal(r2.Pixels(), rDocRef.Pixels()) {
 		t.Fatalf("Scrolled DocLayout mid-doc edit pixel mismatch vs fresh rebuild")
+	}
+}
+
+func TestNestedTransformCompositionAndHoverWithoutBaseBg(t *testing.T) {
+	hovered := false
+	surf := rt.NewSurface(software.NewRenderer(300, 300, 1), 300, 300, 1)
+	v := NewView(surf, func(c *Ctx) {
+		Col(c).Size(Px(300), Px(300)).Body(func() {
+			Box(c).Float().Pos(0, 0).Size(Px(200), Px(200)).TranslateY(120).Body(func() {
+				Box(c).Float().Pos(20, 10).Size(Px(60), Px(30)).
+					TranslateX(30).
+					Interactive(Style{}.Bg(Hex(0x2563EB)), SpringSpec{Instant: true}).
+					OnHover(func(in bool) { hovered = in }).
+					Access(Access{Label: "NestedChild"})
+			})
+		})
+	}, ViewOptions{DisableTasks: true, SyncL2: true})
+	defer v.Detach()
+	v.DispatchEvent(input.SurfaceEvent{Kind: input.AccessibilityOn})
+	v.StepFrame(0, 0)
+
+	tr := surf.AccessTree()
+	if tr == nil || len(tr.Nodes) == 0 {
+		t.Fatal("expected AccessTree nodes")
+	}
+	var child *struct{ x, y float64 }
+	for _, n := range tr.Nodes {
+		if n.Label == "NestedChild" {
+			child = &struct{ x, y float64 }{n.Bounds.X, n.Bounds.Y}
+		}
+	}
+	if child == nil || child.x < 49.5 || child.x > 50.5 || child.y < 129.5 || child.y > 130.5 {
+		t.Fatalf("nested transform child access bounds = %+v, want (50, 130)", child)
+	}
+	v.DispatchEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 55, Y: 135})
+	v.StepFrame(16*time.Millisecond, 16*time.Millisecond)
+	if !hovered {
+		t.Fatal("expected hover on nested transform child with Interactive Bg and no base Bg")
 	}
 }

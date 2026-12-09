@@ -687,3 +687,44 @@ func TestContextMenuOnNativeOpenInterceptAndFallback(t *testing.T) {
 		t.Fatal("expected drawn menu portal fallback when OnNativeOpen returns false")
 	}
 }
+
+func TestMenuOpenCloseReopenHasNoHookTypeMismatch(t *testing.T) {
+	t.Parallel()
+	open := ui.NewState(false)
+	items := []overlay.MenuItem{
+		{ID: "a", Kind: overlay.MenuAction, Label: "First"},
+		{ID: "b", Kind: overlay.MenuAction, Label: "Second"},
+	}
+	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+		ui.Box(c).Size(ui.Px(300), ui.Px(200)).Body(func() {
+			overlay.Menu(c, open, items,
+				func(c *ui.Ctx, h ui.Handle, _ bool) {
+					h.Pos(10, 10).Size(ui.Px(80), ui.Px(28))
+				},
+				func(c *ui.Ctx, h ui.Handle, it overlay.MenuItem, _ overlay.MenuRenderItemState) {
+					h.Size(ui.Px(100), ui.Px(24)).Body(func() { ui.Text(c, it.Label, text.Style{Size: 13}) })
+				},
+				overlay.MenuOpts{
+					Transition: ui.TransitionSpec{Duration: 100 * time.Millisecond},
+				},
+			)
+		})
+	}, uitest.TestViewOptions{Width: 300, Height: 200, Scale: 1, Backend: "noop"})
+	if err != nil {
+		t.Fatalf("NewTestView: %v", err)
+	}
+	defer tv.Close()
+	tv.StepFrame(0)
+
+	for range 2 {
+		open.Set(true)
+		tv.Settle(20)
+		open.Set(false)
+		tv.Settle(20)
+	}
+	for _, w := range tv.DevWarnings() {
+		if w.Kind == "hook_type_mismatch" {
+			t.Fatalf("unexpected dev warning %s: %s", w.Kind, w.Message)
+		}
+	}
+}
