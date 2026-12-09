@@ -81,7 +81,12 @@ func (v *View) clearSparseNodeState(id NodeID, mask uint32) {
 		delSparse(v.borders, id)
 	}
 	if mask&sparseShadow != 0 {
-		delSparse(v.shadows, id)
+		if s := v.shadows[id]; s != nil {
+			if cap(s) <= 8 && len(v.freeShadowSlices) < 4096 {
+				v.freeShadowSlices = append(v.freeShadowSlices, s[:0])
+			}
+			delete(v.shadows, id)
+		}
 	}
 	if mask&sparseBrush != 0 {
 		delSparse(v.brushes, id)

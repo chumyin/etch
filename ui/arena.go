@@ -91,11 +91,14 @@ func (v *View) enqueueDirtySegNode(id NodeID) {
 }
 
 func (v *View) trackNodeEmitDirty(id NodeID, structural bool) {
-	if v == nil || !v.hasEmittedOnce {
+	if v == nil || !v.hasEmittedOnce || v.orderEmitDirty {
 		return
 	}
 	if structural {
 		v.orderEmitDirty = true
+		return
+	}
+	if v.nonLeafEmitDirty {
 		return
 	}
 	if id == 0 || int(id) >= v.nodeLen() {

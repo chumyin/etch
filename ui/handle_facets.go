@@ -312,8 +312,27 @@ func (h Handle) Border(b Border) Handle {
 func (h Handle) Shadow(shadows ...Shadow) Handle {
 	if h.ok() {
 		v := h.c.v
-		setNodeSparse(v, h.id, sparseShadow, &v.shadows, append(v.shadows[h.id][:0], shadows...))
-		v.vis(h.id).HasShadow = len(shadows) > 0
+		if len(shadows) == 0 {
+			if s := v.shadows[h.id]; s != nil {
+				if cap(s) <= 8 && len(v.freeShadowSlices) < 4096 {
+					v.freeShadowSlices = append(v.freeShadowSlices, s[:0])
+				}
+				delete(v.shadows, h.id)
+			}
+			v.hdr(h.id).SparseMask &^= sparseShadow
+			v.vis(h.id).HasShadow = false
+		} else {
+			dst := v.shadows[h.id][:0]
+			if cap(dst) < len(shadows) {
+				if n := len(v.freeShadowSlices); n > 0 && cap(v.freeShadowSlices[n-1]) >= len(shadows) {
+					dst = v.freeShadowSlices[n-1][:0]
+					v.freeShadowSlices[n-1] = nil
+					v.freeShadowSlices = v.freeShadowSlices[:n-1]
+				}
+			}
+			setNodeSparse(v, h.id, sparseShadow, &v.shadows, append(dst, shadows...))
+			v.vis(h.id).HasShadow = true
+		}
 		v.markNodeDirty(h.id, nodeDirtySubtreeEmit)
 	}
 	return h

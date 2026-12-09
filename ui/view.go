@@ -52,7 +52,8 @@ type View struct {
 	interactPool    pagedTable[interactNodeState]
 	interactFree    []uint32
 	borders         map[NodeID]Border
-	shadows         map[NodeID][]Shadow
+	shadows          map[NodeID][]Shadow
+	freeShadowSlices [][]Shadow
 	brushes         map[NodeID]Brush
 	transforms      map[NodeID]*transformNodeState
 	colorBinds      map[NodeID]colorBindNode

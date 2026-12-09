@@ -490,7 +490,9 @@ func (v *View) walkAbsAndVisible(id NodeID, pAbsX, pAbsY, pWorldX, pWorldY, clip
 		}
 		hdr.Dirty |= nodeDirtyEmitSelf
 		v.propagateEmitDirtyUp(id)
-		v.trackNodeEmitDirty(id, hdr.Parent == 0)
+		if !v.orderEmitDirty && (!v.nonLeafEmitDirty || hdr.Parent == 0) {
+			v.trackNodeEmitDirty(id, hdr.Parent == 0)
+		}
 	}
 	box.AbsX, box.AbsY = absX, absY
 
