@@ -131,8 +131,8 @@ type devNodeOverride struct {
 
 type viewDevState struct {
 	mu               sync.Mutex
-	enabled          bool
-	ctlAttached      bool
+	enabled          atomic.Bool
+	ctlAttached      atomic.Bool
 	highlightID      NodeID
 	callsitesEnabled atomic.Bool
 	hasCallsites     atomic.Bool
@@ -145,10 +145,10 @@ type viewDevState struct {
 	scopeMeta        map[ScopeID]ctl.ScopeMeta
 	warnings         []DevWarning
 	warnSeen         map[string]struct{}
-	scopeRebuilds    uint64
+	scopeRebuilds    atomic.Uint64
 	unsubs           []func()
 
-	hasOverrides bool
+	hasOverrides atomic.Bool
 	overrides    map[NodeID]*devNodeOverride
 
 	tasksMu   sync.Mutex
@@ -160,14 +160,7 @@ func (v *View) attachDev() {
 	if v == nil {
 		return
 	}
-	v.dev = &viewDevState{
-		callsites:        make(map[NodeID]string, 16),
-		scopeTriggers:    make(map[ScopeID]string, 16),
-		scopeRebuildsMap: make(map[ScopeID]uint64, 16),
-		scopeMeta:        make(map[ScopeID]ctl.ScopeMeta, 16),
-		warnSeen:         make(map[string]struct{}, 16),
-		tasks:            make(map[uint64]*devTaskRecord, 8),
-	}
+	v.dev = &viewDevState{}
 	v.attachDevControl()
 }
 
@@ -175,7 +168,7 @@ func (v *View) devEmitItemNodesActive() bool {
 	if v == nil || v.dev == nil {
 		return false
 	}
-	return v.dev.enabled || v.dev.ctlAttached || ctl.Active() != nil
+	return v.dev.enabled.Load() || v.dev.ctlAttached.Load() || ctl.Active() != nil
 }
 
 func (dv DevView) SetDiagnostics(on bool) {
@@ -187,7 +180,7 @@ func (dv DevView) SetDiagnostics(on bool) {
 	}
 	if dv.v.dev != nil {
 		dv.v.dev.mu.Lock()
-		dv.v.dev.enabled = on
+		dv.v.dev.enabled.Store(on)
 		dv.v.dev.callsitesEnabled.Store(on)
 		dv.v.dev.mu.Unlock()
 	}
@@ -236,12 +229,12 @@ func (dv DevView) Diagnostics() DevDiagnostics {
 		return DevDiagnostics{}
 	}
 	dv.v.dev.mu.Lock()
-	defer dv.v.dev.mu.Unlock()
-	out := DevDiagnostics{
-		Warnings:      append([]DevWarning(nil), dv.v.dev.warnings...),
-		ScopeRebuilds: dv.v.dev.scopeRebuilds,
+	warnings := append([]DevWarning(nil), dv.v.dev.warnings...)
+	dv.v.dev.mu.Unlock()
+	return DevDiagnostics{
+		Warnings:      warnings,
+		ScopeRebuilds: dv.v.dev.scopeRebuilds.Load(),
 	}
-	return out
 }
 
 func (dv DevView) Highlight(id NodeID) {
@@ -610,14 +603,42 @@ func (v *View) devRecordScopeRebuild(sc ScopeID) {
 	if v.dev == nil {
 		return
 	}
+	v.dev.scopeRebuilds.Add(1)
+	devActive := v.dev.enabled.Load() || v.dev.ctlAttached.Load()
+	rec := probe.Default()
+	attrOn := rec != nil && rec.Has(probe.MaskAttribution)
+	if !devActive && !attrOn {
+		return
+	}
 	v.dev.mu.Lock()
-	v.dev.scopeRebuilds++
-	if v.dev.scopeRebuildsMap != nil {
+	if devActive {
+		if v.dev.scopeRebuildsMap == nil {
+			v.dev.scopeRebuildsMap = make(map[ScopeID]uint64, 16)
+		}
 		v.dev.scopeRebuildsMap[sc]++
 	}
 	trig := v.dev.scopeTriggers[sc]
 	v.dev.mu.Unlock()
-	if rec := probe.Default(); rec != nil && rec.Has(probe.MaskAttribution) {
+	if devActive && int(sc) < len(v.scopes) && v.scopes[sc].alive {
+		nid := v.scopes[sc].node
+		lbl := fmt.Sprintf("scope#%d", sc)
+		if tid := v.testIDs[nid]; tid != "" {
+			lbl = tid
+		}
+		meta := ctl.ScopeMeta{
+			ScopeID:  uint32(sc),
+			Label:    lbl,
+			Callsite: v.devCallsiteSafe(nid),
+			Trigger:  trig,
+		}
+		v.dev.scopeMetaMu.Lock()
+		if v.dev.scopeMeta == nil {
+			v.dev.scopeMeta = make(map[ScopeID]ctl.ScopeMeta, 16)
+		}
+		v.dev.scopeMeta[sc] = meta
+		v.dev.scopeMetaMu.Unlock()
+	}
+	if attrOn {
 		reason := probe.ReasonDirtyScope
 		if trig == "env" {
 			reason = probe.ReasonEnvChange
@@ -629,11 +650,20 @@ func (v *View) devRecordScopeRebuild(sc ScopeID) {
 }
 
 func (v *View) devSetScopeTrigger(sc ScopeID, trigger string) {
-	if v.dev != nil {
-		v.dev.mu.Lock()
-		v.dev.scopeTriggers[sc] = trigger
-		v.dev.mu.Unlock()
+	if v.dev == nil {
+		return
 	}
+	rec := probe.Default()
+	attrOn := rec != nil && rec.Has(probe.MaskAttribution)
+	if !v.dev.enabled.Load() && !v.dev.ctlAttached.Load() && !attrOn {
+		return
+	}
+	v.dev.mu.Lock()
+	if v.dev.scopeTriggers == nil {
+		v.dev.scopeTriggers = make(map[ScopeID]string, 16)
+	}
+	v.dev.scopeTriggers[sc] = trigger
+	v.dev.mu.Unlock()
 }
 
 func (v *View) hasNodeCallsite(id NodeID) bool {
@@ -653,6 +683,9 @@ func (v *View) captureNodeCallsite(id NodeID) {
 	loc := captureCallerLoc(3)
 	if loc != "" {
 		v.dev.mu.Lock()
+		if v.dev.callsites == nil {
+			v.dev.callsites = make(map[NodeID]string, 16)
+		}
 		v.dev.callsites[id] = loc
 		v.dev.hasCallsites.Store(true)
 		v.dev.mu.Unlock()
@@ -673,6 +706,9 @@ func (v *View) emitDevWarning(kind, severity, key, msg, suggestion string, nid N
 		return
 	}
 	v.dev.mu.Lock()
+	if v.dev.warnSeen == nil {
+		v.dev.warnSeen = make(map[string]struct{}, 16)
+	}
 	if _, seen := v.dev.warnSeen[key]; !seen {
 		v.dev.warnSeen[key] = struct{}{}
 		v.dev.warnings = append(v.dev.warnings, DevWarning{

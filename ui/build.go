@@ -221,7 +221,7 @@ func (v *View) runScopeBuild(c *Ctx, scID ScopeID, force bool) {
 	}
 
 	if v.dev != nil {
-		if !v.dev.ctlAttached && ctl.Active() != nil {
+		if !v.dev.ctlAttached.Load() && ctl.Active() != nil {
 			v.attachDevControl()
 		}
 		v.devRecordScopeRebuild(scID)

@@ -36,11 +36,11 @@ func (v *View) attachDevControl() {
 	}
 	d := v.dev
 	d.mu.Lock()
-	if d.ctlAttached {
+	if d.ctlAttached.Load() {
 		d.mu.Unlock()
 		return
 	}
-	d.ctlAttached = true
+	d.ctlAttached.Store(true)
 	d.mu.Unlock()
 
 	unsubs := []func(){
@@ -318,18 +318,6 @@ func (v *View) attachDevControl() {
 			if scopeID == 1 {
 				return ctl.ScopeMeta{ScopeID: 1, Label: "root"}, true
 			}
-			if int(scopeID) < len(v.scopes) && v.scopes[scopeID].alive {
-				nid := v.scopes[scopeID].node
-				lbl := fmt.Sprintf("scope#%d", scopeID)
-				if tid := v.testIDs[nid]; tid != "" {
-					lbl = tid
-				}
-				return ctl.ScopeMeta{
-					ScopeID:  scopeID,
-					Label:    lbl,
-					Callsite: v.devCallsiteSafe(nid),
-				}, true
-			}
 			return ctl.ScopeMeta{}, false
 		}),
 	}
@@ -354,9 +342,9 @@ func (v *View) detachDev() {
 	d.mu.Lock()
 	unsubs := append([]func(){}, d.unsubs...)
 	d.unsubs = nil
-	d.ctlAttached = false
+	d.ctlAttached.Store(false)
 	d.overrides = nil
-	d.hasOverrides = false
+	d.hasOverrides.Store(false)
 	d.mu.Unlock()
 	for _, fn := range unsubs {
 		if fn != nil {
@@ -596,6 +584,9 @@ func (v *View) recordTaskStart(id uint64, meta taskLaunchMeta) {
 		return
 	}
 	d := v.dev
+	if !d.enabled.Load() && !d.ctlAttached.Load() && ctl.Active() == nil {
+		return
+	}
 	d.tasksMu.Lock()
 	if d.tasks == nil {
 		d.tasks = make(map[uint64]*devTaskRecord, 8)
@@ -839,7 +830,7 @@ func (v *View) applyOverrideToNode(id NodeID, ov *devNodeOverride) {
 }
 
 func (v *View) applyDevOverridesBeforeLayout() {
-	if v == nil || v.dev == nil || !v.dev.hasOverrides {
+	if v == nil || v.dev == nil || !v.dev.hasOverrides.Load() {
 		return
 	}
 	for id, ov := range v.dev.overrides {
@@ -849,7 +840,7 @@ func (v *View) applyDevOverridesBeforeLayout() {
 			delete(v.dev.overrides, id)
 		}
 	}
-	v.dev.hasOverrides = len(v.dev.overrides) > 0
+	v.dev.hasOverrides.Store(len(v.dev.overrides) > 0)
 }
 
 // SetNodeOverride applies a non-destructive transient layout/visual override onto nodeID.
@@ -900,7 +891,7 @@ func (dv DevView) SetNodeOverride(id NodeID, patch ctl.NodeOverridePatch) error 
 			ov.patch.Hidden = patch.Hidden
 		}
 	}
-	v.dev.hasOverrides = true
+	v.dev.hasOverrides.Store(true)
 	v.applyOverrideToNode(id, ov)
 	v.markNodeDirty(id, nodeDirtyLayout|nodeDirtySubtreeEmit)
 	v.RebuildFrame()
@@ -920,7 +911,7 @@ func (dv DevView) ClearNodeOverride(id NodeID) {
 	ov.patch = ctl.NodeOverridePatch{NodeID: uint64(id)}
 	v.applyOverrideToNode(id, ov)
 	delete(v.dev.overrides, id)
-	v.dev.hasOverrides = len(v.dev.overrides) > 0
+	v.dev.hasOverrides.Store(len(v.dev.overrides) > 0)
 	if v.nodeAlive(id) {
 		v.markNodeDirty(id, nodeDirtyLayout|nodeDirtySubtreeEmit)
 	}
@@ -941,7 +932,7 @@ func (dv DevView) ClearAllOverrides() {
 		}
 	}
 	clear(v.dev.overrides)
-	v.dev.hasOverrides = false
+	v.dev.hasOverrides.Store(false)
 	v.RebuildFrame()
 }
 

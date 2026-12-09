@@ -17,7 +17,7 @@ func (v *View) canLazyForParent(parentNode NodeID) bool {
 	if v == nil || parentNode == 0 || int(parentNode) >= v.nodeLen() {
 		return false
 	}
-	if v.dev != nil && v.dev.enabled {
+	if v.dev != nil && v.dev.enabled.Load() {
 		return false
 	}
 	ph, pst := v.hdr(parentNode), v.sty(parentNode)

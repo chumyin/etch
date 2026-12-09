@@ -127,4 +127,97 @@ func TestUIDevCtlAndOverrides(t *testing.T) {
 	}
 }
 
+func TestUIDevZeroOverheadOffPathAndAsyncL2CtlRace(t *testing.T) {
+	rec := probe.Default()
+	prevMask := rec.Mask()
+	rec.SetMask(probe.MaskOff)
+	defer rec.SetMask(prevMask)
+
+	sr, err := rt.NewOffscreenRenderer("software", 320, 200, 1)
+	if err != nil {
+		t.Fatalf("NewOffscreenRenderer: %v", err)
+	}
+	defer sr.Destroy()
+
+	v := NewHeadlessView(sr, 320, 200, 1, func(c *Ctx) {
+		Col(c).W(Px(320)).H(Px(200)).TestID("root-col").Body(func() {
+			Scope(c, func(sc *Ctx) {
+				Text(sc, "item", TextStyle{Size: 13})
+			})
+		})
+	}, ViewOptions{})
+
+	if v.dev == nil {
+		t.Fatalf("expected v.dev initialized")
+	}
+	if v.dev.callsites != nil || v.dev.scopeTriggers != nil || v.dev.scopeRebuildsMap != nil ||
+		v.dev.scopeMeta != nil || v.dev.warnSeen != nil || v.dev.tasks != nil {
+		t.Fatalf("expected lazy nil dev maps when devtools/ctl disabled")
+	}
+	allocs := testing.AllocsPerRun(50, func() {
+		v.devSetScopeTrigger(1, "state")
+		v.devRecordScopeRebuild(1)
+	})
+	if allocs != 0 {
+		t.Fatalf("off-path devRecordScopeRebuild/devSetScopeTrigger allocs = %v, want 0", allocs)
+	}
+	if v.dev.scopeTriggers != nil || v.dev.scopeRebuildsMap != nil || v.dev.scopeMeta != nil {
+		t.Fatalf("off-path calls must keep lazy dev maps nil")
+	}
+	v.Detach()
+
+	// Verify concurrent SetDiagnostics, AsyncL2 scope rebuilds, and ctl ScopeMetaLookup/memory/l1/xray under -race.
+	t.Setenv("ETCH_PROBE_ADDR", "127.0.0.1:0")
+	srv, err := ctl.StartEnv(rec)
+	if err != nil || srv == nil {
+		t.Fatalf("ctl.StartEnv: %v", err)
+	}
+	defer func() { _ = ctl.CloseActive() }()
+
+	cl, err := ctl.Dial(srv.Addr())
+	if err != nil {
+		t.Fatalf("ctl.Dial: %v", err)
+	}
+	defer func() { _ = cl.Close() }()
+
+	var tick *State[int]
+	vAsync := NewHeadlessView(sr, 320, 200, 1, func(c *Ctx) {
+		if tick == nil {
+			tick = UseState(c, 0)
+		}
+		Col(c).W(Px(320)).H(Px(200)).Body(func() {
+			Scope(c, func(sc *Ctx) {
+				Text(sc, "async-tick", TextStyle{Size: 13})
+				_ = tick.Get(sc)
+			})
+		})
+	}, ViewOptions{AsyncL2: true})
+	defer vAsync.Detach()
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for i := 0; i < 15; i++ {
+			vAsync.Dev().SetDiagnostics(i%2 == 0)
+			if tick != nil {
+				tick.Set(i)
+			}
+			_, _ = ctl.LookupScopeMeta(1)
+			_, _ = ctl.LookupScopeMeta(2)
+			var l1 ctl.L1Bundle
+			_ = cl.DoJSON(ctl.CmdL1, &l1)
+			var xb ctl.XrayBundle
+			_ = cl.DoJSON(ctl.CmdXray, &xb)
+			time.Sleep(time.Millisecond)
+		}
+	}()
+	for i := 0; i < 10; i++ {
+		if _, err := vAsync.StepFrame(16*time.Millisecond, time.Duration(i+1)*16*time.Millisecond); err != nil {
+			t.Fatalf("StepFrame: %v", err)
+		}
+		time.Sleep(time.Millisecond)
+	}
+	<-done
+}
+
 func strPtr(s string) *string { return &s }

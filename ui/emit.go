@@ -225,7 +225,7 @@ func (v *View) emitSnapshot() {
 	}
 	accessOn := v.surf.AccessibilityOn()
 	devOn := v.devEmitItemNodesActive()
-	if v.dev != nil && v.dev.hasOverrides {
+	if v.dev != nil && v.dev.hasOverrides.Load() {
 		v.applyDevOverridesBeforeLayout()
 	}
 	fullDamage := !v.hasEmittedOnce || v.pendingFullDamage || vp != v.lastEmitVP || scale != v.lastEmitScale || clearCol != v.lastEmitClear || accessOn != v.lastEmitAccess

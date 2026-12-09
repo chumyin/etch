@@ -65,24 +65,52 @@ func (s *Surface) AttachDevControl() {
 				}
 			},
 			SnapshotMemory: func(includeGoMemStats bool) probe.MemSample {
-				var ms probe.MemSample
-				if includeGoMemStats {
-					probe.FillGoMemStats(&ms)
+				out, err := s.runOnSurfaceCtl(func() (any, error) {
+					var ms probe.MemSample
+					if includeGoMemStats {
+						probe.FillGoMemStats(&ms)
+					}
+					ms.ResidencyTier = uint8(s.residency.Tier())
+					if s.hitIdx != nil {
+						ms.HitRegions = uint32(s.hitIdx.Len())
+					}
+					return ms, nil
+				})
+				if err != nil {
+					var ms probe.MemSample
+					if includeGoMemStats {
+						probe.FillGoMemStats(&ms)
+					}
+					return ms
 				}
-				ms.ResidencyTier = uint8(s.residency.Tier())
-				if s.hitIdx != nil {
-					ms.HitRegions = uint32(s.hitIdx.Len())
-				}
-				return ms
+				return out.(probe.MemSample)
 			},
 			L1: func() ctl.L1Bundle {
-				return s.DevL1Bundle()
+				out, err := s.runOnSurfaceCtl(func() (any, error) {
+					return s.DevL1Bundle(), nil
+				})
+				if err != nil {
+					return ctl.L1Bundle{}
+				}
+				return out.(ctl.L1Bundle)
 			},
 			Xray: func() ctl.XrayBundle {
-				return s.DevXrayBundle()
+				out, err := s.runOnSurfaceCtl(func() (any, error) {
+					return s.DevXrayBundle(), nil
+				})
+				if err != nil {
+					return ctl.XrayBundle{}
+				}
+				return out.(ctl.XrayBundle)
 			},
 			Pixel: func(x, y float32) (ctl.ExplainPixelResult, error) {
-				return s.DevExplainPixel(x, y), nil
+				out, err := s.runOnSurfaceCtl(func() (any, error) {
+					return s.DevExplainPixel(x, y), nil
+				})
+				if err != nil {
+					return ctl.ExplainPixelResult{}, err
+				}
+				return out.(ctl.ExplainPixelResult), nil
 			},
 		}),
 		ctl.RegisterCommand(ctl.CmdL1, func(_ []string) (any, error) {
