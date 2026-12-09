@@ -78,7 +78,8 @@ func (b *umaBuffer) ensure(mtlDev id, rs *residencySet, needBytes uint64) bool {
 	if b.buf != 0 && b.capBytes >= needBytes {
 		return realloc
 	}
-	newCap, opts := max(b.capBytes*2, needBytes, 4096), mtlResourceStorageModeShared
+	initCap := max(needBytes+max(needBytes/8, 4096), 4096)
+	newCap, opts := max(b.capBytes*2, initCap), mtlResourceStorageModeShared
 	if b.writeCombined {
 		opts = mtlResourceSharedWriteCombined
 	}

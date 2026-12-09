@@ -62,16 +62,16 @@ func TestSceneStoreInPlaceGrowShiftAndZeroAlloc(t *testing.T) {
 		t.Fatalf("in-place color patch failed: %+v", ws.Items[2].Color0)
 	}
 
-	// Frame 3: Overflow middle segment (2 -> 3 items) triggers headroom allocation (cap -> 6),
-	// then Frame 4 (3 -> 4 items) stays in-place!
+	// Frame 3: Overflow middle segment (2 -> 3 items) preserves prefix [101], re-materializes [102, 103]
+	// with headroom (cap -> 6), and does NOT set FullPoolDirty! Frame 4 (3 -> 4 items) stays in-place.
 	b = surf.AcquireCommit()
 	b.Gen = 3
 	b.FullDamage = true
 	encodeSeg(102, 10, 40, 40, 20, 3, [4]float32{0.5, 0.5, 1, 1}, b.AcquireDelta(102))
 	surf.PublishCommit(b)
 	_, _ = surf.StepFrame(0, 3*time.Millisecond)
-	if !ws.FullPoolDirty || len(ws.Items) < 7 {
-		t.Fatalf("expected materialize with headroom: fullDirty=%v len=%d", ws.FullPoolDirty, len(ws.Items))
+	if ws.FullPoolDirty || len(ws.Items) < 7 || len(ws.DirtyItemRanges) == 0 || ws.DirtyItemRanges[0].Start != 2 {
+		t.Fatalf("expected prefix-preserving materialize with headroom: fullDirty=%v len=%d ranges=%+v", ws.FullPoolDirty, len(ws.Items), ws.DirtyItemRanges)
 	}
 
 	b = surf.AcquireCommit()
@@ -198,5 +198,73 @@ func TestSceneStoreHeightOnlyRectGeometricDamage(t *testing.T) {
 	drs = surf.WorkScene().DirtyRects
 	if len(drs) == 0 || drs[0].H < 400 {
 		t.Fatalf("expected width change to damage full visible card, got %+v", drs)
+	}
+}
+
+func TestSceneStorePrefixMaterializeTailAppendAndTruncate(t *testing.T) {
+	surf := NewSurface(&software.Renderer{}, 800, 600, 1)
+	enc := NewEncoder()
+	scratch := &FrameSnapshot{}
+
+	encodeSeg := func(id SegmentID, x, y, w, h float32, nRects int, color [4]float32, d *SegmentDelta) {
+		enc.Begin(scratch, 1, 800, 600, 1, [4]float32{}, true)
+		m := enc.MarkSegment()
+		for i := range nRects {
+			enc.FillRect(geom.RectF{X: float64(x + float32(i*4)), Y: float64(y), W: float64(w), H: float64(h)}, [4]float32{}, color, 0, scene.KindRect, scene.BucketUnified)
+		}
+		enc.FinishSegment(m, id, x, y, false, d)
+	}
+
+	// Base scene: segments 10 (5 items) and 20 (3 items).
+	b := surf.AcquireCommit()
+	b.Gen = 1
+	b.LayoutWidth, b.LayoutHeight, b.Scale = 800, 600, 1
+	b.FullReplace = true
+	b.FullDamage = true
+	encodeSeg(10, 0, 0, 20, 20, 5, [4]float32{1, 0, 0, 1}, b.AcquireDelta(10))
+	encodeSeg(20, 0, 30, 20, 20, 3, [4]float32{0, 1, 0, 1}, b.AcquireDelta(20))
+	surf.PublishCommit(b)
+	if rendered, err := surf.StepFrame(0, time.Millisecond); err != nil || !rendered {
+		t.Fatalf("frame 1 failed: %v", err)
+	}
+	ws := surf.WorkScene()
+	if len(ws.Items) != 8 || !ws.FullPoolDirty {
+		t.Fatalf("frame 1: len=%d fullDirty=%v", len(ws.Items), ws.FullPoolDirty)
+	}
+
+	// Tail append (portal mount) + in-place prefix patch on segment 10.
+	b = surf.AcquireCommit()
+	b.Gen = 2
+	b.OrderChanged = true
+	b.HasExplicitDamage = true
+	b.DamageRects = append(b.DamageRects, geom.RectF{X: 100, Y: 100, W: 60, H: 40})
+	b.Order = append(b.Order, OrderEntry{ID: 10, BaseClip: scene.ClipNone}, OrderEntry{ID: 20, BaseClip: scene.ClipNone}, OrderEntry{ID: 30, BaseClip: scene.ClipNone})
+	encodeSeg(10, 0, 0, 20, 20, 5, [4]float32{0.5, 0.5, 0.5, 1}, b.AcquireDelta(10))
+	encodeSeg(30, 100, 100, 30, 30, 2, [4]float32{0, 0, 1, 1}, b.AcquireDelta(30))
+	surf.PublishCommit(b)
+	if rendered, err := surf.StepFrame(0, 2*time.Millisecond); err != nil || !rendered {
+		t.Fatalf("frame 2 failed: %v", err)
+	}
+	if ws.FullPoolDirty || len(ws.Items) != 10 {
+		t.Fatalf("expected tail append without FullPoolDirty: fullDirty=%v len=%d", ws.FullPoolDirty, len(ws.Items))
+	}
+	if ws.Items[0].Color0 != ([4]float32{0.5, 0.5, 0.5, 1}) || ws.Items[8].Color0 != ([4]float32{0, 0, 1, 1}) {
+		t.Fatalf("unexpected item colors after prefix patch + tail append: %+v %+v", ws.Items[0].Color0, ws.Items[8].Color0)
+	}
+
+	// Tail truncate (portal unmount) preserves prefix [10, 20] without FullPoolDirty and marks old tail damage.
+	surf.dirty.CommitAndResolve(0, nil)
+	b = surf.AcquireCommit()
+	b.Gen = 3
+	b.OrderChanged = true
+	b.HasExplicitDamage = true
+	b.Deletes = append(b.Deletes, 30)
+	b.Order = append(b.Order, OrderEntry{ID: 10, BaseClip: scene.ClipNone}, OrderEntry{ID: 20, BaseClip: scene.ClipNone})
+	surf.PublishCommit(b)
+	if rendered, err := surf.StepFrame(0, 3*time.Millisecond); err != nil || !rendered {
+		t.Fatalf("frame 3 failed: %v", err)
+	}
+	if ws.FullPoolDirty || len(ws.Items) != 8 || len(ws.DirtyRects) == 0 {
+		t.Fatalf("expected tail truncate without FullPoolDirty and with tail damage: fullDirty=%v len=%d dmg=%+v", ws.FullPoolDirty, len(ws.Items), ws.DirtyRects)
 	}
 }

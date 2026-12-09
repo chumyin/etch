@@ -472,13 +472,17 @@ func (r *Renderer) uploadScenePools(sc *scene.GPUScene, dirtyRects []geom.RectF,
 		r.snapEpoch++
 	}
 	curveCount := len(sc.CurveShapes) + len(sc.CurveSegs) + len(sc.CurveBands) + len(sc.CurveIndices)
-	sizesMatch := slot.uploadedItems == len(sc.Items) &&
-		slot.uploadedBounds == len(sc.Bounds) &&
-		slot.uploadedGlyphs == len(sc.Glyphs) &&
+	bufFits := func(b *umaBuffer, n int, elemBytes uint64) bool {
+		if n == 0 {
+			return true
+		}
+		return b.buf != 0 && !b.volatile && b.ptr != nil && uint64(n)*elemBytes <= b.capBytes
+	}
+	sizesMatch := bufFits(&slot.items, len(sc.Items), uint64(unsafe.Sizeof(scene.Item{}))) &&
+		bufFits(&slot.bounds, len(sc.Bounds), uint64(unsafe.Sizeof(scene.CullBounds{}))) &&
+		bufFits(&slot.glyphInsts, len(sc.Glyphs), uint64(unsafe.Sizeof(scene.GlyphInst{}))) &&
 		slot.uploadedGMetrics <= len(sc.GlyphMetrics) &&
-		slot.uploadedCurves == curveCount &&
-		slot.uploadedBrushes == len(sc.Brushes) &&
-		slot.uploadedStops == len(sc.GradStops)
+		slot.uploadedCurves == curveCount
 	needFullForVer := sc.FullPoolDirty && sc.StoreVersion != slot.uploadedStoreVersion
 	if !needFullForVer {
 		for k := range maxInFlight {
@@ -552,6 +556,11 @@ func (r *Renderer) uploadScenePools(sc *scene.GPUScene, dirtyRects []geom.RectF,
 		}
 		slot.uploadedStoreVersion = sc.StoreVersion
 		slot.uploadedFrameSeq = seq
+		slot.uploadedItems = len(sc.Items)
+		slot.uploadedBounds = len(sc.Bounds)
+		slot.uploadedGlyphs = len(sc.Glyphs)
+		slot.uploadedBrushes = len(sc.Brushes)
+		slot.uploadedStops = len(sc.GradStops)
 	} else if sameSnap {
 		// Catch this slot's shared Items and Bounds buffers up with any patches written since slot.uploadedFrameSeq.
 		for k := range maxInFlight {
