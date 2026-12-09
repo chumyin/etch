@@ -172,6 +172,8 @@ func TestLiveSHMFrameTransferDevToolsPickSnapScrubAndReload(t *testing.T) {
 	snap2 := snap
 	snap2.SnapGen = 2
 	snap2.Scene.SnapGen = 2
+	snap2.Scene.Items = append([]scene.Item(nil), snap.Scene.Items...)
+	snap2.Scene.Items[0].Color0[1] = 0.80
 	surf.Publish(&snap2)
 	if rendered, err := surf.StepFrame(16*time.Millisecond, 32*time.Millisecond); !rendered || err != nil {
 		t.Fatalf("StepFrame #2 failed: rendered=%v err=%v", rendered, err)

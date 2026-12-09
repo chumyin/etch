@@ -413,11 +413,11 @@ func (s *Surface) AcquireSnapshot() *FrameSnapshot {
 			return p
 		}
 	}
-	return &FrameSnapshot{}
+	return &FrameSnapshot{pooled: true}
 }
 
 func (s *Surface) recycleSnap(snap *FrameSnapshot) {
-	if snap == nil {
+	if snap == nil || !snap.pooled {
 		return
 	}
 	for i := range s.snapPool {
@@ -714,7 +714,11 @@ func (s *Surface) consumeSnapshot() {
 	patchOnly, anyChange := s.diffAndApplyScene(&pending.Scene, bindsSame)
 	if !patchOnly {
 		dst.SnapGen = pending.SnapGen
-		pending.Scene, s.workScene = s.workScene, pending.Scene
+		if pending.pooled {
+			pending.Scene, s.workScene = s.workScene, pending.Scene
+		} else {
+			s.workScene = pending.Scene
+		}
 		s.baseTransforms = append(s.baseTransforms[:0], s.workScene.Transforms...)
 		s.baseParams = append(s.baseParams[:0], s.workScene.Params...)
 	} else {
