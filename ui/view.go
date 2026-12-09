@@ -29,6 +29,8 @@ type ViewOptions struct {
 	RespectTextScale *bool
 	Context          context.Context
 	DisableTasks     bool
+	AsyncL2          bool
+	SyncL2           bool
 }
 
 // View hosts L2's 5-table retained UI arena and publishes immutable FrameSnapshots
@@ -165,6 +167,12 @@ type View struct {
 	postMu    sync.Mutex
 	postQueue []func()
 
+	asyncL2     atomic.Bool
+	l2WakeCh    chan struct{}
+	l2StopCh    chan struct{}
+	l2DoneCh    chan struct{}
+	lastFrameNS atomic.Int64
+
 	glyphMetricMap map[glyphMetricKey]uint16
 	onLayoutMemos  map[NodeID]onLayoutMemo
 	svgCurveTbl    *scene.CurveTable
@@ -238,7 +246,7 @@ func BindSurface(root func(*Ctx), opts ViewOptions, makeSurf func() (*rt.Surface
 	if r := v.surf.Router(); r != nil {
 		r.SetPolicy(hit.RouterPolicy{NoAutoFocusClear: true})
 	}
-	v.surf.SetContentHooks(v.RebuildFrame, v.onEnvChanged, v.DispatchEvent, v.Detach)
+	v.surf.SetContentHooks(v.onAttach, v.onEnvChanged, v.DispatchEvent, v.Detach)
 	v.needsBuild.Store(true)
 	v.needsLayout.Store(true)
 	v.devParamUnsub = ctl.OnDevParamChange(func() {
@@ -255,6 +263,10 @@ func BindSurface(root func(*Ctx), opts ViewOptions, makeSurf func() (*rt.Surface
 		})
 	})
 	v.attachDev()
+	if opts.AsyncL2 && !opts.SyncL2 {
+		v.RebuildFrame()
+		v.startAsyncL2()
+	}
 	return v, nil
 }
 
@@ -293,6 +305,7 @@ func (v *View) RebuildFrame() {
 		return
 	}
 	v.drainPosts()
+	v.drainAsyncDirtyScopes()
 	if !v.builtOnce || v.needsBuild.Swap(false) || len(v.dirtyScopes) > 0 {
 		v.buildDirty()
 	}
@@ -302,10 +315,74 @@ func (v *View) RebuildFrame() {
 	v.emitSnapshot()
 }
 
-// StepFrame drives one frame tick (L2 rebuild if dirty + L1 compositor step).
+func (v *View) onAttach() {
+	if v == nil || v.detached.Load() {
+		return
+	}
+	if v.asyncL2.Load() {
+		v.wakeL2()
+		return
+	}
+	v.RebuildFrame()
+	if v.surf != nil && v.surf.HasConn() && !v.opts.SyncL2 {
+		v.startAsyncL2()
+	}
+}
+
+func (v *View) startAsyncL2() {
+	if v == nil || v.detached.Load() || v.asyncL2.Swap(true) {
+		return
+	}
+	v.l2WakeCh = make(chan struct{}, 1)
+	v.l2StopCh = make(chan struct{})
+	v.l2DoneCh = make(chan struct{})
+	go v.runAsyncL2()
+}
+
+func (v *View) wakeL2() {
+	if v == nil || !v.asyncL2.Load() || v.l2WakeCh == nil {
+		return
+	}
+	select {
+	case v.l2WakeCh <- struct{}{}:
+	default:
+	}
+}
+
+func (v *View) runAsyncL2() {
+	defer close(v.l2DoneCh)
+	for {
+		select {
+		case <-v.l2StopCh:
+			return
+		case <-v.l2WakeCh:
+		}
+		if v.detached.Load() {
+			return
+		}
+		v.drainSurfaceEvents()
+		v.notifyViewportAndScaleScopes()
+		if v.surf == nil || !v.surf.HasConn() {
+			v.advanceTimers(time.Since(v.baseTime))
+		}
+		v.drainPosts()
+		if !v.builtOnce || v.needsBuild.Load() || v.needsLayout.Load() || v.hasAsyncDirtyScopes() {
+			v.RebuildFrame()
+		}
+	}
+}
+
+// StepFrame drives one frame tick (L2 rebuild if dirty in sync mode + L1 compositor step).
 func (v *View) StepFrame(dt, now time.Duration) (bool, error) {
 	if v == nil || v.detached.Load() {
 		return false, nil
+	}
+	if v.asyncL2.Load() {
+		rendered, err := v.surf.StepFrame(dt, now)
+		if v.surf.HasPendingL2Signals() || v.needsBuild.Load() || v.needsLayout.Load() || v.hasAsyncDirtyScopes() {
+			v.wakeL2()
+		}
+		return rendered, err
 	}
 	v.notifyViewportAndScaleScopes()
 	v.advanceTimers(now)
@@ -318,18 +395,26 @@ func (v *View) StepFrame(dt, now time.Duration) (bool, error) {
 	return rendered, err
 }
 
-// DispatchEvent handles host input.SurfaceEvents synchronously on main thread.
+// DispatchEvent handles host input.SurfaceEvents cleanly (isolated L1 path when AsyncL2 is active).
 func (v *View) DispatchEvent(ev input.SurfaceEvent) input.EventOutcome {
 	if v == nil || v.detached.Load() {
 		return input.OutcomeIgnored
 	}
 	now := time.Since(v.baseTime)
 	if ev.Kind == input.SurfaceFrame {
-		_, _ = v.StepFrame(16*time.Millisecond, now)
+		dt := 8333 * time.Microsecond
+		if prev := v.lastFrameNS.Swap(now.Nanoseconds()); prev > 0 {
+			dt = min(max(now-time.Duration(prev), time.Millisecond), 33*time.Millisecond)
+		}
+		_, _ = v.StepFrame(dt, now)
 		return input.OutcomeHandled
 	}
 	out := v.surf.HandleEvent(ev, now)
-	v.drainSurfaceEvents()
+	if v.asyncL2.Load() {
+		v.wakeL2()
+	} else {
+		v.drainSurfaceEvents()
+	}
 	return out
 }
 
@@ -350,6 +435,7 @@ func (v *View) drainSurfaceEvents() {
 
 func (v *View) markBuildDirty() {
 	v.needsBuild.Store(true)
+	v.wakeL2()
 	if v.surf != nil {
 		v.surf.RequestWake()
 	}
@@ -357,23 +443,25 @@ func (v *View) markBuildDirty() {
 
 func (v *View) markLayoutDirty() {
 	v.needsLayout.Store(true)
+	v.wakeL2()
 	if v.surf != nil {
 		v.surf.RequestWake()
 	}
 }
 
-// Post schedules fn onto the main/UI thread.
+// Post schedules fn onto the UI actor (AsyncL2 owner goroutine when enabled, else main/UI loop).
 func (v *View) Post(fn func()) {
 	if v == nil || fn == nil || v.detached.Load() {
 		return
 	}
-	if v.surf != nil && v.surf.HasConn() {
+	if !v.asyncL2.Load() && v.surf != nil && v.surf.HasConn() {
 		v.surf.Post(fn)
 		return
 	}
 	v.postMu.Lock()
 	v.postQueue = append(v.postQueue, fn)
 	v.postMu.Unlock()
+	v.wakeL2()
 	if v.surf != nil {
 		v.surf.RequestWake()
 	}
@@ -401,6 +489,10 @@ func (v *View) Detach() {
 	if v.devParamUnsub != nil {
 		v.devParamUnsub()
 		v.devParamUnsub = nil
+	}
+	if v.asyncL2.Swap(false) {
+		close(v.l2StopCh)
+		<-v.l2DoneCh
 	}
 	v.taskMu.Lock()
 	taskCancel := v.taskCancel
@@ -494,8 +586,7 @@ func (v *View) onEnvChanged(env input.Env, mask input.EnvMask) {
 		return
 	}
 	if v.builtOnce && mask&(input.EnvDark|input.EnvPreferences|input.EnvUIFont|input.EnvRightToLeft|input.EnvAccessibility|input.EnvScale) != 0 {
-		v.markScopeDirtyFlag(1)
-		v.markBuildDirty()
+		v.enqueueDirtyScope(1)
 	}
 }
 

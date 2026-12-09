@@ -2,6 +2,7 @@ package rt
 
 import (
 	"math"
+	"sync/atomic"
 	"time"
 
 	"github.com/ekesti/etch/gfx/geom"
@@ -64,6 +65,7 @@ type activeFLIP struct {
 // 3-frame swapchain retirement leases.
 type ChannelBank struct {
 	slots      []channelSlot // index 0 reserved sentinel; ZERO Go pointers
+	pubVals    atomic.Pointer[[]atomic.Uint64]
 	freeSlots  []uint32
 	activeList []uint32
 	inActive   []bool
@@ -104,7 +106,7 @@ type ChannelBank struct {
 
 // NewChannelBank creates a ChannelBank with reserved slot 0.
 func NewChannelBank() *ChannelBank {
-	return &ChannelBank{
+	b := &ChannelBank{
 		slots:           make([]channelSlot, 1, 64),
 		inActive:        make([]bool, 1, 64),
 		scrolls:         make([]motion.ScrollState, 1, 8),
@@ -114,6 +116,41 @@ func NewChannelBank() *ChannelBank {
 		prevXFBounds:    make(map[uint32]geom.RectF, 16),
 		flipPrev:        make(map[uint64]flipEntry, 32),
 		flipCurr:        make(map[uint64]flipEntry, 32),
+	}
+	pub := make([]atomic.Uint64, 256)
+	b.pubVals.Store(&pub)
+	return b
+}
+
+func (b *ChannelBank) ensurePubVals(minLen int) {
+	pv := b.pubVals.Load()
+	if pv != nil && minLen <= len(*pv) {
+		return
+	}
+	oldLen := 0
+	if pv != nil {
+		oldLen = len(*pv)
+	}
+	next := make([]atomic.Uint64, max(minLen, oldLen*2, 256))
+	if pv != nil {
+		for i := range *pv {
+			next[i].Store((*pv)[i].Load())
+		}
+	}
+	b.pubVals.Store(&next)
+}
+
+func (b *ChannelBank) publishSlot(slot uint32) {
+	if int(slot) >= len(b.slots) {
+		return
+	}
+	s := &b.slots[slot]
+	var v uint64
+	if s.alive && s.gen > 0 {
+		v = (uint64(uint32(s.gen)) << 32) | uint64(math.Float32bits(s.value))
+	}
+	if pv := b.pubVals.Load(); pv != nil && int(slot) < len(*pv) {
+		(*pv)[slot].Store(v)
 	}
 }
 
@@ -142,6 +179,7 @@ func (b *ChannelBank) RetireFrame() {
 					nextGen = 1
 				}
 				*s = channelSlot{gen: nextGen}
+				b.publishSlot(slot)
 				b.freeSlots = append(b.freeSlots, slot)
 				b.retiredChannels = append(b.retiredChannels, MakeChannelID(slot, uint32(nextGen)))
 			}
@@ -173,6 +211,7 @@ func (b *ChannelBank) EnsureSlot(id ChannelID, kind ChannelKind, initial float32
 		copy(growAct, b.inActive)
 		b.inActive = growAct
 	}
+	b.ensurePubVals(len(b.slots))
 	s := &b.slots[slot]
 	if s.alive && uint32(s.gen) == id.Gen() {
 		return
@@ -191,6 +230,7 @@ func (b *ChannelBank) Create(kind ChannelKind, initial float32) ChannelID {
 		b.slots = append(b.slots, channelSlot{gen: 1})
 		b.inActive = append(b.inActive, false)
 	}
+	b.ensurePubVals(len(b.slots))
 	gen := uint32(b.slots[slot].gen)
 	if gen == 0 {
 		gen = 1
@@ -221,6 +261,7 @@ func (b *ChannelBank) initSlot(slot, gen uint32, kind ChannelKind, initial float
 	if kind == ChanExpr {
 		b.topoDirty = true
 	}
+	b.publishSlot(slot)
 	b.markChanged(slot)
 }
 
@@ -231,6 +272,7 @@ func (b *ChannelBank) Release(id ChannelID) bool {
 		return false
 	}
 	s.alive, s.active = false, false
+	b.publishSlot(slot)
 	if s.kind == ChanExpr {
 		b.topoDirty = true
 	}
@@ -240,17 +282,25 @@ func (b *ChannelBank) Release(id ChannelID) bool {
 
 // Valid reports whether id currently resolves to a live generation-matching slot.
 func (b *ChannelBank) Valid(id ChannelID) bool {
-	s, _ := b.resolve(id)
-	return s != nil
+	_, ok := b.Value(id)
+	return ok
 }
 
-// Value returns the current scalar value and validity of id.
+// Value returns the current scalar value and validity of id wait-free.
 func (b *ChannelBank) Value(id ChannelID) (float32, bool) {
-	s, _ := b.resolve(id)
-	if s == nil {
+	if b == nil || !id.Valid() {
 		return 0, false
 	}
-	return s.value, true
+	pv := b.pubVals.Load()
+	slot := int(id.Slot())
+	if pv == nil || slot >= len(*pv) {
+		return 0, false
+	}
+	packed := (*pv)[slot].Load()
+	if packed>>32 != uint64(id.Gen()) {
+		return 0, false
+	}
+	return math.Float32frombits(uint32(packed)), true
 }
 
 // Set assigns an immediate scalar value on a channel, stopping active motion.
@@ -267,6 +317,7 @@ func (b *ChannelBank) Set(id ChannelID, v float32) bool {
 	}
 	if s.value != v {
 		s.prevValue, s.value, s.dirty = s.value, v, true
+		b.publishSlot(slot)
 		b.markChanged(slot)
 	}
 	return true
@@ -326,6 +377,7 @@ func (b *ChannelBank) ApplyWheel(id ChannelID, delta float32, precise bool, phas
 	active := sc.ApplyWheel(delta, precise, phase)
 	if sc.Offset != s.value || active {
 		s.prevValue, s.value, s.dirty, s.active = s.value, sc.Offset, true, active
+		b.publishSlot(slot)
 		b.markChanged(slot)
 		if active {
 			b.markActive(slot)
@@ -481,6 +533,7 @@ func (b *ChannelBank) StepAll(dt time.Duration, reducedMotion bool) bool {
 		}
 		if s.value != prev {
 			s.prevValue, s.dirty = prev, true
+			b.publishSlot(slot)
 			b.markChanged(slot)
 		}
 		if s.active {
@@ -520,6 +573,7 @@ func (b *ChannelBank) StepAll(dt time.Duration, reducedMotion bool) bool {
 		}
 		if out != s.value {
 			s.prevValue, s.value, s.dirty = s.value, out, true
+			b.publishSlot(slot)
 			b.markChanged(slot)
 		}
 	}

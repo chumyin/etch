@@ -373,16 +373,15 @@ func (v *View) defaultKeyTarget() NodeID {
 }
 
 func (v *View) applyScrollFallback(start NodeID, ev input.SurfaceEvent) bool {
-	if v.surf == nil || v.surf.ChannelBank() == nil {
+	if v.surf == nil {
 		return false
 	}
-	bank := v.surf.ChannelBank()
 	for cur := start; cur != 0 && v.nodeAlive(cur); cur = v.headers[cur].Parent {
 		if sn := v.scrolls[cur]; sn != nil {
 			chX, chY := ensureScrollChannels(v, cur, sn)
 			deltas := [2]float32{float32(ev.DX), float32(ev.DY)}
 			for a, ch := range [2]rt.ChannelID{chX, chY} {
-				if ch.Valid() && (deltas[a] != 0 || ev.ScrollPhase != input.ScrollPhaseNone) && bank.ApplyWheel(ch, deltas[a], ev.Precise, ev.ScrollPhase) {
+				if ch.Valid() && (deltas[a] != 0 || ev.ScrollPhase != input.ScrollPhaseNone) && v.surf.ApplyWheel(ch, deltas[a], ev.Precise, ev.ScrollPhase) {
 					v.surf.RequestWake()
 					return true
 				}

@@ -410,16 +410,12 @@ func dot3(a, b [3]float64) float64 {
 	return a[0]*b[0] + a[1]*b[1] + a[2]*b[2]
 }
 
-// MapRay intersects the ray origin + t*dir (t >= 0) with the planar quad.
-func (m *PlanarSurfaceMap) MapRay(origin, dir [3]float64) (xDIP, yDIP, t float64, hit bool) {
+func (m *PlanarSurfaceMap) rayUV(origin, dir [3]float64, cullBack bool) (u, v, t float64, ok bool) {
 	if m == nil || m.WidthDIP <= 0 || m.HeightDIP <= 0 {
 		return 0, 0, 0, false
 	}
-	if !m.DoubleSided {
-		normal := cross3(m.VAxis, m.UAxis)
-		if dot3(dir, normal) >= 0 {
-			return 0, 0, 0, false
-		}
+	if cullBack && dot3(dir, cross3(m.VAxis, m.UAxis)) >= 0 {
+		return 0, 0, 0, false
 	}
 	pvec := cross3(dir, m.VAxis)
 	det := dot3(m.UAxis, pvec)
@@ -428,26 +424,18 @@ func (m *PlanarSurfaceMap) MapRay(origin, dir [3]float64) (xDIP, yDIP, t float64
 	}
 	invDet := 1.0 / det
 	tvec := [3]float64{origin[0] - m.Origin[0], origin[1] - m.Origin[1], origin[2] - m.Origin[2]}
-	const uvEps = 1e-6
-	u := dot3(tvec, pvec) * invDet
-	if u < -uvEps || u > 1+uvEps {
-		return 0, 0, 0, false
-	}
 	qvec := cross3(tvec, m.UAxis)
-	v := dot3(dir, qvec) * invDet
-	if v < -uvEps || v > 1+uvEps {
+	return dot3(tvec, pvec) * invDet, dot3(dir, qvec) * invDet, dot3(m.VAxis, qvec) * invDet, true
+}
+
+// MapRay intersects the ray origin + t*dir (t >= 0) with the planar quad.
+func (m *PlanarSurfaceMap) MapRay(origin, dir [3]float64) (xDIP, yDIP, t float64, hit bool) {
+	const uvEps = 1e-6
+	u, v, t, ok := m.rayUV(origin, dir, !m.DoubleSided)
+	if !ok || u < -uvEps || u > 1+uvEps || v < -uvEps || v > 1+uvEps || t < -uvEps {
 		return 0, 0, 0, false
 	}
-	t = dot3(m.VAxis, qvec) * invDet
-	if t < -uvEps {
-		return 0, 0, 0, false
-	}
-	if t < 0 {
-		t = 0
-	}
-	u = min(max(u, 0), 1)
-	v = min(max(v, 0), 1)
-	return u * m.WidthDIP, v * m.HeightDIP, t, true
+	return min(max(u, 0), 1) * m.WidthDIP, min(max(v, 0), 1) * m.HeightDIP, max(t, 0), true
 }
 
 // MapPoint returns false on 3D planar maps; project through the camera into MapRay instead.
@@ -512,8 +500,7 @@ func (m *ProjectiveSurfaceMap) inverseHomography() ([9]float64, bool) {
 	}, true
 }
 
-// MapPoint unprojects (screenX, screenY) onto local DIP coordinates inside the quad.
-func (m *ProjectiveSurfaceMap) MapPoint(screenX, screenY float64) (xDIP, yDIP float64, hit bool) {
+func (m *ProjectiveSurfaceMap) projectUV(sx, sy float64) (u, v float64, ok bool) {
 	if m == nil || m.WidthDIP <= 0 || m.HeightDIP <= 0 {
 		return 0, 0, false
 	}
@@ -521,19 +508,21 @@ func (m *ProjectiveSurfaceMap) MapPoint(screenX, screenY float64) (xDIP, yDIP fl
 	if !ok {
 		return 0, 0, false
 	}
-	w := inv[6]*screenX + inv[7]*screenY + inv[8]
+	w := inv[6]*sx + inv[7]*sy + inv[8]
 	if math.Abs(w) < 1e-12 {
 		return 0, 0, false
 	}
+	return (inv[0]*sx + inv[1]*sy + inv[2]) / w, (inv[3]*sx + inv[4]*sy + inv[5]) / w, true
+}
+
+// MapPoint unprojects (screenX, screenY) onto local DIP coordinates inside the quad.
+func (m *ProjectiveSurfaceMap) MapPoint(screenX, screenY float64) (xDIP, yDIP float64, hit bool) {
 	const uvEps = 1e-6
-	u := (inv[0]*screenX + inv[1]*screenY + inv[2]) / w
-	v := (inv[3]*screenX + inv[4]*screenY + inv[5]) / w
-	if u < -uvEps || u > 1+uvEps || v < -uvEps || v > 1+uvEps {
+	u, v, ok := m.projectUV(screenX, screenY)
+	if !ok || u < -uvEps || u > 1+uvEps || v < -uvEps || v > 1+uvEps {
 		return 0, 0, false
 	}
-	u = min(max(u, 0), 1)
-	v = min(max(v, 0), 1)
-	return u * m.WidthDIP, v * m.HeightDIP, true
+	return min(max(u, 0), 1) * m.WidthDIP, min(max(v, 0), 1) * m.HeightDIP, true
 }
 
 // MapRay returns false on 2D projective maps.
@@ -637,47 +626,14 @@ func (r *SurfaceInputRouter) dispatchMappedPointer(idx int, x, y float64, ev inp
 	return r.targets[idx].View.DispatchEvent(ev)
 }
 
-func mapUnclampedPlaneRay(m *PlanarSurfaceMap, origin, dir [3]float64) (x, y float64, ok bool) {
-	if m == nil || m.WidthDIP <= 0 || m.HeightDIP <= 0 {
-		return 0, 0, false
-	}
-	pvec := cross3(dir, m.VAxis)
-	det := dot3(m.UAxis, pvec)
-	if math.Abs(det) < 1e-9 {
-		return 0, 0, false
-	}
-	invDet := 1.0 / det
-	tvec := [3]float64{origin[0] - m.Origin[0], origin[1] - m.Origin[1], origin[2] - m.Origin[2]}
-	u := dot3(tvec, pvec) * invDet
-	qvec := cross3(tvec, m.UAxis)
-	v := dot3(dir, qvec) * invDet
-	return u * m.WidthDIP, v * m.HeightDIP, true
-}
-
-func mapUnclampedProjective(m *ProjectiveSurfaceMap, sx, sy float64) (x, y float64, ok bool) {
-	if m == nil || m.WidthDIP <= 0 || m.HeightDIP <= 0 {
-		return 0, 0, false
-	}
-	inv, ok := m.inverseHomography()
-	if !ok {
-		return 0, 0, false
-	}
-	w := inv[6]*sx + inv[7]*sy + inv[8]
-	if math.Abs(w) < 1e-12 {
-		return 0, 0, false
-	}
-	u := (inv[0]*sx + inv[1]*sy + inv[2]) / w
-	v := (inv[3]*sx + inv[4]*sy + inv[5]) / w
-	return u * m.WidthDIP, v * m.HeightDIP, true
-}
-
 // RouteRay dispatches a pointer event cast along 3D ray origin + t*dir.
 func (r *SurfaceInputRouter) RouteRay(origin, dir [3]float64, ev input.SurfaceEvent) input.EventOutcome {
 	return r.routeMapped(
 		ev,
 		func(tgt SurfaceRouteTarget) (float64, float64, bool) {
 			if pm, ok := tgt.Map.(*PlanarSurfaceMap); ok {
-				return mapUnclampedPlaneRay(pm, origin, dir)
+				u, v, _, ok := pm.rayUV(origin, dir, false)
+				return u * pm.WidthDIP, v * pm.HeightDIP, ok
 			}
 			x, y, _, ok := tgt.Map.MapRay(origin, dir)
 			return x, y, ok
@@ -692,7 +648,8 @@ func (r *SurfaceInputRouter) RoutePoint(screenX, screenY float64, ev input.Surfa
 		ev,
 		func(tgt SurfaceRouteTarget) (float64, float64, bool) {
 			if pm, ok := tgt.Map.(*ProjectiveSurfaceMap); ok {
-				return mapUnclampedProjective(pm, screenX, screenY)
+				u, v, ok := pm.projectUV(screenX, screenY)
+				return u * pm.WidthDIP, v * pm.HeightDIP, ok
 			}
 			return tgt.Map.MapPoint(screenX, screenY)
 		},

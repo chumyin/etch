@@ -151,14 +151,16 @@ type Surface struct {
 	onAttachHook   func()
 
 	width, height, scale                     float32
+	widthBits, heightBits, scaleBits         atomic.Uint32
 	env                                      input.Env
+	envPtr                                   atomic.Pointer[input.Env]
 	res                                      gpu.Resources
 	cursor                                   input.Cursor
 	textInput                                input.TextInputState
 	announces, alerts                        []string
-	reducedMotion, accessActive              bool
+	reducedMotion                            bool
+	accessActive, hasConn, motionActive      atomic.Bool
 	dirtyRender, forceRender, firstPresented bool
-	motionActive                             atomic.Bool
 
 	FramesRendered  uint64
 	IdleSkips       uint64
@@ -182,6 +184,7 @@ func NewSurface(r gpu.Renderer, w, h, scale float32) *Surface {
 		width: w, height: h, scale: scale,
 	}
 	s.cmds.init()
+	s.syncMetaAtomics()
 	s.dirty.Resize(w, h)
 	if r != nil {
 		r.Resize(physPixels(w, scale), physPixels(h, scale), scale)
@@ -189,13 +192,29 @@ func NewSurface(r gpu.Renderer, w, h, scale float32) *Surface {
 	return s
 }
 
+func (s *Surface) syncMetaAtomics() {
+	s.widthBits.Store(math.Float32bits(s.width))
+	s.heightBits.Store(math.Float32bits(s.height))
+	s.scaleBits.Store(math.Float32bits(s.scale))
+	envCopy := s.env
+	s.envPtr.Store(&envCopy)
+}
+
 func (s *Surface) ChannelBank() *ChannelBank  { return s.bank }
 func (s *Surface) HitIndex() *hit.Index       { return s.hitIdx }
 func (s *Surface) Router() *hit.Router        { return s.router }
 func (s *Surface) WorkScene() *scene.GPUScene { return &s.workScene }
-func (s *Surface) Env() input.Env             { return s.env }
-func (s *Surface) Scale() float32             { return s.scale }
-func (s *Surface) AccessibilityOn() bool      { return s.accessActive }
+func (s *Surface) Env() input.Env {
+	if p := s.envPtr.Load(); p != nil {
+		return *p
+	}
+	return input.Env{}
+}
+func (s *Surface) Scale() float32             { return math.Float32frombits(s.scaleBits.Load()) }
+func (s *Surface) AccessibilityOn() bool      { return s.accessActive.Load() }
+func (s *Surface) HasPendingL2Signals() bool {
+	return s.evHead.Load() != s.evTail.Load() || s.vpHead.Load() != s.vpTail.Load()
+}
 func (s *Surface) HostSurface() any {
 	if s.conn == nil {
 		return nil
@@ -261,7 +280,7 @@ func (s *Surface) SetCursor(c input.Cursor) {
 	}
 }
 func (s *Surface) AccessTree() *input.AccessTree {
-	if s == nil || !s.accessActive {
+	if s == nil || !s.accessActive.Load() {
 		return nil
 	}
 	return s.access.SnapshotTree()
@@ -284,13 +303,16 @@ func (s *Surface) TakeNotices() (announces, alerts []string) {
 	return announces, alerts
 }
 func (s *Surface) DIPViewport() geom.RectF {
-	return geom.RectF{W: float64(s.width), H: float64(s.height)}
+	return geom.RectF{
+		W: float64(math.Float32frombits(s.widthBits.Load())),
+		H: float64(math.Float32frombits(s.heightBits.Load())),
+	}
 }
 func (s *Surface) SetEnv(env input.Env, mask input.EnvMask) {
 	s.env = env
-	if env.AccessibilityOn != s.accessActive {
-		s.accessActive = env.AccessibilityOn
-	}
+	s.accessActive.Store(env.AccessibilityOn)
+	envCopy := env
+	s.envPtr.Store(&envCopy)
 	if env.Scale > 0 && float32(env.Scale) != s.scale {
 		s.Resize(s.width, s.height, float32(env.Scale))
 	}
@@ -332,14 +354,16 @@ func (s *Surface) SetContentHooks(onAttach func(), onEnv func(input.Env, input.E
 }
 
 // HasConn reports whether this Surface is attached to an OS platform window Conn.
-func (s *Surface) HasConn() bool { return s.conn != nil }
+func (s *Surface) HasConn() bool { return s.hasConn.Load() }
 
 // AttachConn wires content.Conn onto this L1 Surface.
 func (s *Surface) AttachConn(conn *content.Conn) {
 	s.conn = conn
+	s.hasConn.Store(conn != nil)
 	if conn != nil {
 		s.env = conn.Env
-		s.accessActive = conn.Env.AccessibilityOn
+		s.accessActive.Store(conn.Env.AccessibilityOn)
+		s.syncMetaAtomics()
 		s.reducedMotion = conn.Env.Preferences.ReduceMotion
 		conn.Invalidate = s.wake
 	}
@@ -449,6 +473,10 @@ func (s *Surface) ConfigureScroll(id ChannelID, spec motion.ScrollSpec) bool {
 	return s.pushCmd(chanCmd{op: cmdConfigScroll, id: id, scrollSpec: spec}, true)
 }
 
+func (s *Surface) ApplyWheel(id ChannelID, delta float32, precise bool, phase input.ScrollPhase) bool {
+	return s.pushCmd(chanCmd{op: cmdApplyWheel, id: id, val: delta, precise: precise, phase: phase}, true)
+}
+
 // Resize updates surface logical DIP dimensions & scale, forcing a full redraw.
 func (s *Surface) Resize(w, h, scale float32) {
 	if scale <= 0 {
@@ -458,6 +486,7 @@ func (s *Surface) Resize(w, h, scale float32) {
 		return
 	}
 	s.width, s.height, s.scale = w, h, scale
+	s.syncMetaAtomics()
 	s.dirty.Resize(w, h)
 	if s.renderer != nil {
 		s.renderer.Resize(physPixels(w, scale), physPixels(h, scale), scale)
@@ -489,8 +518,11 @@ func (s *Surface) HandleEvent(ev input.SurfaceEvent, now time.Duration) input.Ev
 		s.residency.SetLowMemory(true, now)
 		s.applyResidency(now)
 	case input.AccessibilityOn, input.AccessibilityOff:
-		s.accessActive = ev.Kind == input.AccessibilityOn
-		s.env.AccessibilityOn = s.accessActive
+		on := ev.Kind == input.AccessibilityOn
+		s.accessActive.Store(on)
+		s.env.AccessibilityOn = on
+		envCopy := s.env
+		s.envPtr.Store(&envCopy)
 		if s.onEnvHook != nil {
 			s.onEnvHook(s.env, input.EnvAccessibility)
 		}
@@ -725,7 +757,7 @@ func (s *Surface) syncPlatformAndViewports() {
 		s.conn.SyncOverlays(s.curSnap.DriverOverlays)
 	}
 	if s.conn.Surface != nil {
-		s.access.flush(s.accessActive, s.conn.Surface)
+		s.access.flush(s.accessActive.Load(), s.conn.Surface)
 	}
 }
 

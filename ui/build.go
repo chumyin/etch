@@ -258,6 +258,13 @@ func (v *View) takeScopeDirty(scID ScopeID) bool {
 	return false
 }
 
+func (v *View) hasAsyncDirtyScopes() bool {
+	v.dirtyMu.Lock()
+	has := len(v.asyncDirtyScopes) > 0
+	v.dirtyMu.Unlock()
+	return has
+}
+
 func (v *View) enqueueDirtyScope(scope ScopeID) {
 	if v == nil || v.detached.Load() || scope == 0 {
 		return
@@ -266,6 +273,7 @@ func (v *View) enqueueDirtyScope(scope ScopeID) {
 	v.asyncDirtyScopes = append(v.asyncDirtyScopes, scope)
 	v.dirtyMu.Unlock()
 	v.needsBuild.Store(true)
+	v.wakeL2()
 	if v.surf != nil {
 		v.surf.RequestWake()
 	}

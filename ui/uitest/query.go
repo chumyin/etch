@@ -156,11 +156,7 @@ func (tv *TestView) FindByTestID(testID string) (Node, bool) {
 // QueryByTestID is an alias for FindByTestID.
 func (tv *TestView) QueryByTestID(testID string) (Node, bool) { return tv.FindByTestID(testID) }
 
-// FindAllByTestID returns all nodes matching testID in deterministic tree order.
-func (tv *TestView) FindAllByTestID(testID string) []Node {
-	if tv == nil || testID == "" {
-		return nil
-	}
+func (tv *TestView) filterNodes(matchDev func(ui.DevNodeInfo, *input.AccessNode) bool, matchAx func(input.AccessNode) bool) []Node {
 	snap, axMap, tree := tv.devSnapshotAndAccess()
 	var out []Node
 	seen := make(map[uint64]struct{}, len(snap))
@@ -168,33 +164,36 @@ func (tv *TestView) FindAllByTestID(testID string) []Node {
 		info := snap[i]
 		id := uint64(info.ID)
 		if an, ok := axMap[id]; ok {
-			tid := an.TestID
-			if tid == "" {
-				tid = info.TestID
-			}
-			if tid == testID {
+			if matchDev(info, &an) {
 				di := info
 				out = append(out, nodeFromAccess(an, &di))
 			}
-			seen[id] = struct{}{}
-			continue
-		}
-		if info.TestID == testID {
+		} else if matchDev(info, nil) {
 			out = append(out, nodeFromDev(info))
 		}
 		seen[id] = struct{}{}
 	}
-	if tree != nil {
+	if tree != nil && matchAx != nil {
 		for _, an := range tree.Nodes {
-			if _, ok := seen[an.ID]; ok {
-				continue
-			}
-			if an.TestID == testID {
+			if _, ok := seen[an.ID]; !ok && matchAx(an) {
 				out = append(out, nodeFromAccess(an, nil))
 			}
 		}
 	}
 	return out
+}
+
+// FindAllByTestID returns all nodes matching testID in deterministic tree order.
+func (tv *TestView) FindAllByTestID(testID string) []Node {
+	if tv == nil || testID == "" {
+		return nil
+	}
+	return tv.filterNodes(
+		func(d ui.DevNodeInfo, ax *input.AccessNode) bool {
+			return (ax != nil && ax.TestID == testID) || ((ax == nil || ax.TestID == "") && d.TestID == testID)
+		},
+		func(ax input.AccessNode) bool { return ax.TestID == testID },
+	)
 }
 
 // MustFindByTestID finds the node with testID or fails t immediately.
@@ -207,28 +206,36 @@ func (tv *TestView) MustFindByTestID(t testing.TB, testID string) Node {
 	return n
 }
 
-// FindByRole locates the first accessibility node matching role (and non-empty label if given).
-func (tv *TestView) FindByRole(role input.AccessRole, label string) (Node, bool) {
+func (tv *TestView) findRoles(role input.AccessRole, label string, single bool) []Node {
 	if tv == nil {
-		return Node{}, false
+		return nil
 	}
 	tree := tv.ensureAccessSynced()
 	if tree == nil {
-		return Node{}, false
+		return nil
 	}
 	devByID := tv.nodeMapByID()
+	var out []Node
 	for _, an := range tree.Nodes {
-		if an.Role != role {
-			continue
-		}
-		if label != "" && an.Label != label {
+		if an.Role != role || (label != "" && an.Label != label) {
 			continue
 		}
 		var di *ui.DevNodeInfo
 		if info, ok := devByID[an.ID]; ok {
 			di = &info
 		}
-		return nodeFromAccess(an, di), true
+		out = append(out, nodeFromAccess(an, di))
+		if single {
+			return out
+		}
+	}
+	return out
+}
+
+// FindByRole locates the first accessibility node matching role (and non-empty label if given).
+func (tv *TestView) FindByRole(role input.AccessRole, label string) (Node, bool) {
+	if res := tv.findRoles(role, label, true); len(res) > 0 {
+		return res[0], true
 	}
 	return Node{}, false
 }
@@ -250,26 +257,7 @@ func (tv *TestView) MustFindByRole(t testing.TB, role input.AccessRole, label st
 
 // FindAllByRole returns all accessibility nodes matching role in tree order.
 func (tv *TestView) FindAllByRole(role input.AccessRole) []Node {
-	if tv == nil {
-		return nil
-	}
-	tree := tv.ensureAccessSynced()
-	if tree == nil {
-		return nil
-	}
-	devByID := tv.nodeMapByID()
-	var out []Node
-	for _, an := range tree.Nodes {
-		if an.Role != role {
-			continue
-		}
-		var di *ui.DevNodeInfo
-		if info, ok := devByID[an.ID]; ok {
-			di = &info
-		}
-		out = append(out, nodeFromAccess(an, di))
-	}
-	return out
+	return tv.findRoles(role, "", false)
 }
 
 // FindByText returns the first node in deterministic tree order whose label, value,
@@ -302,37 +290,14 @@ func (tv *TestView) FindAllByText(substr string) []Node {
 	if tv == nil || substr == "" {
 		return nil
 	}
-	snap, axMap, tree := tv.devSnapshotAndAccess()
-	var out []Node
-	seen := make(map[uint64]struct{}, len(snap))
-	for i := range snap {
-		info := snap[i]
-		id := uint64(info.ID)
-		if an, ok := axMap[id]; ok {
-			if strings.Contains(an.Label, substr) || strings.Contains(an.Value, substr) ||
-				strings.Contains(info.Text, substr) {
-				di := info
-				out = append(out, nodeFromAccess(an, &di))
-			}
-			seen[id] = struct{}{}
-			continue
-		}
-		if strings.Contains(info.Text, substr) {
-			out = append(out, nodeFromDev(info))
-		}
-		seen[id] = struct{}{}
-	}
-	if tree != nil {
-		for _, an := range tree.Nodes {
-			if _, ok := seen[an.ID]; ok {
-				continue
-			}
-			if strings.Contains(an.Label, substr) || strings.Contains(an.Value, substr) {
-				out = append(out, nodeFromAccess(an, nil))
-			}
-		}
-	}
-	return out
+	return tv.filterNodes(
+		func(d ui.DevNodeInfo, ax *input.AccessNode) bool {
+			return strings.Contains(d.Text, substr) || (ax != nil && (strings.Contains(ax.Label, substr) || strings.Contains(ax.Value, substr)))
+		},
+		func(ax input.AccessNode) bool {
+			return strings.Contains(ax.Label, substr) || strings.Contains(ax.Value, substr)
+		},
+	)
 }
 
 // FocusedNode returns the currently focused UI node, if any.

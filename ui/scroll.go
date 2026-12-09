@@ -190,9 +190,8 @@ func (s *ScrollState) ApplyScroll(dx, dy float32, phase input.ScrollPhase, preci
 	if s.v == nil || s.v.surf == nil || s.v.detached.Load() {
 		return
 	}
-	bank := s.v.surf.ChannelBank()
-	if (s.ch[0].Valid() && s.axes&ScrollHorizontal != 0 && bank.ApplyWheel(s.ch[0], dx, precise, phase)) ||
-		(s.ch[1].Valid() && s.axes&ScrollVertical != 0 && bank.ApplyWheel(s.ch[1], dy, precise, phase)) {
+	if (s.ch[0].Valid() && s.axes&ScrollHorizontal != 0 && s.v.surf.ApplyWheel(s.ch[0], dx, precise, phase)) ||
+		(s.ch[1].Valid() && s.axes&ScrollVertical != 0 && s.v.surf.ApplyWheel(s.ch[1], dy, precise, phase)) {
 		s.v.surf.RequestWake()
 	}
 }
