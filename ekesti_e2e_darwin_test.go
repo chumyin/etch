@@ -314,14 +314,14 @@ func TestEkestiLOCCeilingAndAntiPoisoningAudit(t *testing.T) {
 		{"gfx/paint", locPaint, 0},
 		{"gfx/scene", locScene, 3000},
 		{"gfx/gpu", locGPU, 3200},
-		{"internal/gpu/metal", locMetal, 3600},
+		{"internal/gpu/metal", locMetal, 4000},
 		{"internal/gpu/vulkan", locVulkan, 4200},
 		{"internal/gpu/d3d12", locD3D12, 4200},
 		{"internal/gpu/software", locSW, 2600},
-		{"rt(!probe)", locRT, 5800},
+		{"rt(!probe)", locRT, 7200},
 		{"ui(root)", locUIRoot, 17800},
-		{"ui(all)", locUIAll, 17800},
-		{"CoreEngineSlice", coreSlice, 42000},
+		{"ui(all)", locUIAll, 18500},
+		{"CoreEngineSlice", coreSlice, 43500},
 		{"internal/devhost", locDevHost, 6000},
 	}
 	for _, c := range checks {

@@ -465,7 +465,7 @@ kernel void cs_scatter_patch(const device PatchRec* patches [[buffer(0)]],
     }
 }
 
-static inline bool cull_project_hit(CullBounds b, Item it, const device TransformGPU* xforms,
+static inline bool cull_project_hit(CullBounds b, int clipIdx, const device TransformGPU* xforms,
                                     const device ClipNode* clips, const device float4* dirtyRects, constant FrameUniforms& uni) {
     if (b.lx1 <= b.lx0 || b.ly1 <= b.ly0) return false;
     TransformGPU xf = xforms[b.xfFlags & 0xFFFFu];
@@ -476,8 +476,8 @@ static inline bool cull_project_hit(CullBounds b, Item it, const device Transfor
         float px1 = xf.H[0].x * b.lx1 + xf.H[0].w, py1 = xf.H[1].y * b.ly1 + xf.H[1].w;
         sx0 = min(px0, px1); sx1 = max(px0, px1);
         sy0 = min(py0, py1); sy1 = max(py0, py1);
-        if (it.clipIdx >= 0 && (clips[it.clipIdx].flags & CLIP_FLAG_AXIS_RECT) != 0u) {
-            float4 cr = clips[it.clipIdx].rect;
+        if (clipIdx >= 0 && (clips[clipIdx].flags & CLIP_FLAG_AXIS_RECT) != 0u) {
+            float4 cr = clips[clipIdx].rect;
             sx0 = max(sx0, cr.x); sy0 = max(sy0, cr.y);
             sx1 = min(sx1, cr.x + cr.z); sy1 = min(sy1, cr.y + cr.w);
             if (sx1 <= sx0 || sy1 <= sy0) return false;
@@ -503,11 +503,14 @@ static inline bool cull_project_hit(CullBounds b, Item it, const device Transfor
     return false;
 }
 
-static inline bool is_earlyz_opaque(Item it, uint xfFlags, const device ClipNode* clips, const device TransformGPU* xforms) {
-    if ((it.kind & 0xFFu) != KIND_RECT || ((xfFlags >> 16u) & FLAG_OPAQUE_RECT) == 0u || it.param.x != 0.0f) return false;
-    if (it.clipIdx < 0) return true;
+static inline bool is_earlyz_opaque(uint idx, uint xfFlags, int clipIdx, const device Item* items,
+                                    const device ClipNode* clips, const device TransformGPU* xforms) {
+    if (((xfFlags >> 16u) & FLAG_OPAQUE_RECT) == 0u) return false;
+    Item it = items[idx];
+    if ((it.kind & 0xFFu) != KIND_RECT || it.param.x != 0.0f) return false;
+    if (clipIdx < 0) return true;
     TransformGPU xf = xforms[xfFlags & 0xFFFFu];
-    return xf.isAxisAligned != 0u && xf.isPersp == 0u && (clips[it.clipIdx].flags & CLIP_FLAG_AXIS_RECT) != 0u;
+    return xf.isAxisAligned != 0u && xf.isPersp == 0u && (clips[clipIdx].flags & CLIP_FLAG_AXIS_RECT) != 0u;
 }
 
 kernel void cs_cull(const device CullBounds* bounds [[buffer(0)]], const device TransformGPU* xforms [[buffer(1)]],
@@ -524,10 +527,10 @@ kernel void cs_cull(const device CullBounds* bounds [[buffer(0)]], const device 
     if (lid < ck.itemCount) {
         uint i = ck.firstItem + lid;
         CullBounds b = bounds[i];
-        Item it = items[i];
-        if (cull_project_hit(b, it, xforms, clips, dirtyRects, uni)) {
+        int clipIdx = items[i].clipIdx;
+        if (cull_project_hit(b, clipIdx, xforms, clips, dirtyRects, uni)) {
             gAll = max(b.glyphCount, 1u);
-            if (is_earlyz_opaque(it, b.xfFlags, clips, xforms)) gOpq = 1u;
+            if (is_earlyz_opaque(i, b.xfFlags, clipIdx, items, clips, xforms)) gOpq = 1u;
         }
     }
     uint sAll = simd_sum(gAll), sOpq = simd_sum(gOpq);
@@ -578,10 +581,10 @@ kernel void cs_cull_scatter(const device CullBounds* bounds [[buffer(0)]], const
     uint gAll = 0u, gOpq = 0u, idx = ck.firstItem + lid;
     if (lid < ck.itemCount) {
         CullBounds b = bounds[idx];
-        Item it = items[idx];
-        if (cull_project_hit(b, it, xforms, clips, dirtyRects, uni)) {
+        int clipIdx = items[idx].clipIdx;
+        if (cull_project_hit(b, clipIdx, xforms, clips, dirtyRects, uni)) {
             gAll = max(b.glyphCount, 1u);
-            if (is_earlyz_opaque(it, b.xfFlags, clips, xforms)) gOpq = 1u;
+            if (is_earlyz_opaque(idx, b.xfFlags, clipIdx, items, clips, xforms)) gOpq = 1u;
         }
     }
     uint pAll = simd_prefix_exclusive_sum(gAll), pOpq = simd_prefix_exclusive_sum(gOpq);

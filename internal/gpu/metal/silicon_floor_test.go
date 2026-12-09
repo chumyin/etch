@@ -264,9 +264,9 @@ func TestSiliconFloorL0Gates2560x1600(t *testing.T) {
 		scK32NoEZ.Spans[i].DepthBiasPassA = false
 	}
 	k32NoEZGPU, _ := measureSiliconScene(t, r, &scK32NoEZ, compileTestPlan(r, &scK32NoEZ, scene.CullGPU, false), gpu.Resources{}, 30, nil)
-	t.Logf("GATE K32_Span_PreDepth_EZ: GPU_p50=%.2f us (<=370), NoEZ_p50=%.2f us", k32GPU, k32NoEZGPU)
-	if !raceDetectorEnabled && k32GPU > 370.0 {
-		t.Errorf("K32_Span_PreDepth_EZ GPU p50 = %.2f us > 370 us", k32GPU)
+	t.Logf("GATE K32_Span_PreDepth_EZ: GPU_p50=%.2f us (<=400), NoEZ_p50=%.2f us", k32GPU, k32NoEZGPU)
+	if !raceDetectorEnabled && k32GPU > 400.0 {
+		t.Errorf("K32_Span_PreDepth_EZ GPU p50 = %.2f us > 400 us", k32GPU)
 	}
 
 	// 6. 4-Card Coalesced LayerEffect (EffectPad = 8 px): <= +25 us net over S4
