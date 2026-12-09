@@ -317,10 +317,15 @@ func (v *View) execScrollIntoViewID(tid NodeID, opts ScrollIntoOpts) {
 			break
 		}
 		if p := v.hdr(cur).Parent; p != 0 && int(p) < v.nodeLen() && v.sty(p).HasScroll && v.scrolls[p] != nil {
-			chX, chY := ensureScrollChannels(v, p, v.scrolls[p])
+			sn := v.scrolls[p]
 			sx, sy := v.nodeScrollOffset(p)
 			pb := v.box(p)
-			chs, offs, vp, cw := [2]rt.ChannelID{chX, chY}, [2]float32{sx, sy}, [2]float32{pb.Rect[2], pb.Rect[3]}, [2]float32{max(pb.ContentW, pb.Rect[2]), max(pb.ContentH, pb.Rect[3])}
+			offs, vp, cw := [2]float32{sx, sy}, [2]float32{pb.Rect[2], pb.Rect[3]}, [2]float32{max(pb.ContentW, pb.Rect[2]), max(pb.ContentH, pb.Rect[3])}
+			var chs [2]rt.ChannelID
+			needScroll := (vp[0] > 0 && (r0[0] < offs[0] || r1[0] > offs[0]+vp[0])) || (vp[1] > 0 && (r0[1] < offs[1] || r1[1] > offs[1]+vp[1]))
+			if needScroll {
+				chs[0], chs[1] = ensureScrollChannels(v, p, sn)
+			}
 			for a := range 2 {
 				if chs[a].Valid() && vp[a] > 0 {
 					nxt := offs[a]

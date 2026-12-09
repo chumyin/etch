@@ -65,6 +65,35 @@ const (
 	nodeDirtyEmitSelf
 )
 
+const (
+	sparseBorder uint32 = 1 << iota
+	sparseShadow
+	sparseBrush
+	sparseTransform
+	sparseColorBind
+	sparseFilter
+	sparseGrid
+	sparseCustom
+	sparseDraw
+	sparseImage
+	sparseSVG
+	sparseShader
+	sparseScroll
+	sparseViewport
+	sparseAccess
+	sparseAccessProvider
+	sparseTestID
+	sparseAccessRel
+	sparsePortal
+	sparseAnchor
+	sparseTextInput
+	sparseDragSource
+	sparseDropTarget
+	sparseOnLayout
+	sparseNegZParent
+	sparsePaintMask = sparseDraw | sparseImage | sparseSVG
+)
+
 // Table 1: NodeHeader holds dense tree topology, scope ownership, generation, and flags (0 Go pointers).
 type NodeHeader struct {
 	Key         NodeKey
@@ -77,6 +106,7 @@ type NodeHeader struct {
 	TextIdx     uint32
 	InteractIdx uint32
 	Flags       uint32
+	SparseMask  uint32
 	ZOrder      int32
 	Kind        nodeKind
 	Dirty       uint8

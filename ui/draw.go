@@ -13,13 +13,11 @@ func (h Handle) Draw(fn func(*rt.Encoder, geom.RectF)) Handle {
 	}
 	v := h.c.v
 	if fn == nil {
+		v.hdr(h.id).SparseMask &^= sparseDraw
 		delete(v.draws, h.id)
 		return h
 	}
-	if v.draws == nil {
-		v.draws = make(map[NodeID]func(*rt.Encoder, geom.RectF), 8)
-	}
-	v.draws[h.id] = fn
+	setNodeSparse(v, h.id, sparseDraw, &v.draws, fn)
 	v.markNodeDirty(h.id, nodeDirtySubtreeEmit)
 	return h
 }

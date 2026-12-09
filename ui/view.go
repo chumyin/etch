@@ -124,6 +124,10 @@ type View struct {
 	focusedNode           NodeID
 	focusVisible          bool
 	focusOrderScratch     []focusCandidate
+	focusOrderCache       []focusCandidate
+	focusOrderIdx         map[NodeID]int
+	focusOrderTrap        NodeID
+	focusOrderDirty       bool
 	trapStack             []focusTrapEntry
 	portalStack           []portalEntry
 	pendingFocus          pendingFocusReq
@@ -680,8 +684,10 @@ func (v *View) adjustNegZParent(parent NodeID, inc bool) {
 		v.negZParents = make(map[NodeID]uint32, 4)
 	}
 	if inc {
+		v.hdr(parent).SparseMask |= sparseNegZParent
 		v.negZParents[parent]++
 	} else if c := v.negZParents[parent]; c <= 1 {
+		v.hdr(parent).SparseMask &^= sparseNegZParent
 		delete(v.negZParents, parent)
 	} else {
 		v.negZParents[parent] = c - 1

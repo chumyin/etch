@@ -75,11 +75,8 @@ func buildMediaNode(c *Ctx, w, hSize, radius float32, alt string, st imageNodeSt
 		h = h.Access(Access{Role: input.RoleImage, Label: alt})
 	}
 	if h.id != 0 && c != nil && c.v != nil {
-		if c.v.images == nil {
-			c.v.images = make(map[NodeID]*imageNodeState, 8)
-		}
 		cp := st
-		c.v.images[h.id] = &cp
+		setNodeSparse(c.v, h.id, sparseImage, &c.v.images, &cp)
 		c.v.markNodeDirty(h.id, nodeDirtySubtreeEmit)
 	}
 	return h

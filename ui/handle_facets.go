@@ -18,7 +18,7 @@ func (v *View) ensureTransform(id NodeID) *transformNodeState {
 	tr := v.transforms[id]
 	if tr == nil {
 		tr = &transformNodeState{sx: 1, sy: 1}
-		v.transforms[id] = tr
+		setNodeSparse(v, id, sparseTransform, &v.transforms, tr)
 	}
 	v.vis(id).HasTransform = true
 	return tr
@@ -111,15 +111,29 @@ func (h Handle) HitSlop(e Edge) Handle {
 func (h Handle) Opaque() Handle        { return h.setHitFlag(hit.FlagOpaque) }
 func (h Handle) PassThrough() Handle   { return h.setHitFlag(hit.FlagPassThrough) }
 func (h Handle) PreserveFocus() Handle { return h.setHitFlag(hit.FlagPreserveFocus) }
-func (h Handle) Focusable() Handle     { return h.setInteract(hit.FlagFocusable, func(in *interactNodeState) { in.focusable = true }) }
+func (h Handle) Focusable() Handle {
+	if h.ok() {
+		h.c.v.focusOrderDirty = true
+	}
+	return h.setInteract(hit.FlagFocusable, func(in *interactNodeState) { in.focusable = true })
+}
 func (h Handle) DragWindow() Handle    { return h.setHitFlag(hit.FlagDragWindow) }
 func (h Handle) TabIndex(idx int) Handle {
+	if h.ok() {
+		h.c.v.focusOrderDirty = true
+	}
 	return h.setInteract(0, func(in *interactNodeState) { in.tabIndex, in.hasTabIndex = idx, true })
 }
 func (h Handle) OnFocus(fn func(visible bool)) Handle {
+	if h.ok() {
+		h.c.v.focusOrderDirty = true
+	}
 	return h.setInteract(0, func(in *interactNodeState) { in.onFocus = fn })
 }
 func (h Handle) OnBlur(fn func()) Handle {
+	if h.ok() {
+		h.c.v.focusOrderDirty = true
+	}
 	return h.setInteract(0, func(in *interactNodeState) { in.onBlur = fn })
 }
 func (h Handle) FocusNode(fn FocusNode) Handle {
@@ -133,6 +147,7 @@ func (h Handle) FocusNode(fn FocusNode) Handle {
 			v.hasFocusTraps = true
 		}
 		v.hdr(h.id).HitFlags |= uint16(hit.FlagFocusable)
+		v.focusOrderDirty = true
 		v.markSemanticEmitDirty(h.id)
 	}
 	return h
@@ -150,6 +165,7 @@ func (h Handle) Disabled(disabled bool) Handle {
 		} else {
 			h.c.v.hdr(h.id).Flags &^= nodeFlagDisabled
 		}
+		h.c.v.focusOrderDirty = true
 		h.c.v.markSemanticEmitDirty(h.id)
 	}
 	return h
@@ -158,6 +174,7 @@ func (h Handle) FocusTrap() Handle {
 	if h.ok() {
 		h.c.v.hdr(h.id).Flags |= nodeFlagFocusTrap
 		h.c.v.hasFocusTraps = true
+		h.c.v.focusOrderDirty = true
 	}
 	return h
 }
@@ -174,7 +191,7 @@ func (h Handle) CaptureShortcuts(on bool) Handle {
 
 func (h Handle) DragSource(ds DragSource) Handle {
 	if h.ok() {
-		setSparse(&h.c.v.dragSources, h.id, ds)
+		setNodeSparse(h.c.v, h.id, sparseDragSource, &h.c.v.dragSources, ds)
 		h.c.v.hdr(h.id).HitFlags |= uint16(hit.FlagDraggable)
 	}
 	return h
@@ -182,7 +199,7 @@ func (h Handle) DragSource(ds DragSource) Handle {
 
 func (h Handle) DropTarget(dt DropTarget) Handle {
 	if h.ok() {
-		setSparse(&h.c.v.dropTargets, h.id, dt)
+		setNodeSparse(h.c.v, h.id, sparseDropTarget, &h.c.v.dropTargets, dt)
 		h.c.v.hdr(h.id).HitFlags |= uint16(hit.FlagDropTarget)
 	}
 	return h
@@ -191,7 +208,7 @@ func (h Handle) DropTarget(dt DropTarget) Handle {
 func (h Handle) Portal(opts PortalOpts) Handle {
 	if h.ok() {
 		v := h.c.v
-		setSparse(&v.portals, h.id, opts)
+		setNodeSparse(v, h.id, sparsePortal, &v.portals, opts)
 		v.hdr(h.id).Flags |= nodeFlagPortal | nodeFlagFloat
 		v.markNodeDirty(h.id, nodeDirtyLayout)
 		if opts.FocusTrap {
@@ -207,7 +224,7 @@ func (h Handle) Portal(opts PortalOpts) Handle {
 func (h Handle) BgBrush(b Brush) Handle {
 	if h.ok() {
 		v := h.c.v
-		setSparse(&v.brushes, h.id, b.detached())
+		setNodeSparse(v, h.id, sparseBrush, &v.brushes, b.detached())
 		v.vis(h.id).HasBrush = b.Active()
 		v.markNodeDirty(h.id, nodeDirtySubtreeEmit)
 	}
@@ -237,7 +254,7 @@ func (h Handle) setColorFacet(col Color, isBg bool) Handle {
 		} else {
 			cb.fg = col
 		}
-		setSparse(&v.colorBinds, h.id, cb)
+		setNodeSparse(v, h.id, sparseColorBind, &v.colorBinds, cb)
 	}
 	v.markVisualFacetDirty(h.id)
 	return h
@@ -283,7 +300,7 @@ func (h Handle) CornerStyle(cs CornerStyle) Handle {
 func (h Handle) Border(b Border) Handle {
 	if h.ok() {
 		v := h.c.v
-		setSparse(&v.borders, h.id, b)
+		setNodeSparse(v, h.id, sparseBorder, &v.borders, b)
 		v.vis(h.id).HasBorder = b.active()
 		v.markNodeDirty(h.id, nodeDirtyLayout)
 	}
@@ -293,7 +310,7 @@ func (h Handle) Border(b Border) Handle {
 func (h Handle) Shadow(shadows ...Shadow) Handle {
 	if h.ok() {
 		v := h.c.v
-		setSparse(&v.shadows, h.id, append(v.shadows[h.id][:0], shadows...))
+		setNodeSparse(v, h.id, sparseShadow, &v.shadows, append(v.shadows[h.id][:0], shadows...))
 		v.vis(h.id).HasShadow = len(shadows) > 0
 		v.markNodeDirty(h.id, nodeDirtySubtreeEmit)
 	}
@@ -316,7 +333,7 @@ func (h Handle) Filters(filters ...Filter) Handle {
 	if h.ok() {
 		f := h.c.v.filters[h.id]
 		f.filters = append(f.filters[:0], filters...)
-		setSparse(&h.c.v.filters, h.id, f)
+		setNodeSparse(h.c.v, h.id, sparseFilter, &h.c.v.filters, f)
 		h.c.v.vis(h.id).Isolate = true
 		h.c.v.markNodeDirty(h.id, nodeDirtySubtreeEmit)
 	}
@@ -327,7 +344,7 @@ func (h Handle) BackdropFilters(filters ...Filter) Handle {
 	if h.ok() {
 		f := h.c.v.filters[h.id]
 		f.backdrop = append(f.backdrop[:0], filters...)
-		setSparse(&h.c.v.filters, h.id, f)
+		setNodeSparse(h.c.v, h.id, sparseFilter, &h.c.v.filters, f)
 		h.c.v.markNodeDirty(h.id, nodeDirtySubtreeEmit)
 	}
 	return h
@@ -392,8 +409,9 @@ func (h Handle) ZOrder(z int32) Handle {
 
 func (h Handle) TextInput(opts TextInputOpts) Handle {
 	if h.ok() {
-		setSparse(&h.c.v.textInputs, h.id, opts)
+		setNodeSparse(h.c.v, h.id, sparseTextInput, &h.c.v.textInputs, opts)
 		h.c.v.hdr(h.id).Flags |= nodeFlagTextInput
+		h.c.v.focusOrderDirty = true
 		h.c.v.markSemanticEmitDirty(h.id)
 	}
 	return h
@@ -402,10 +420,10 @@ func (h Handle) TextInput(opts TextInputOpts) Handle {
 func (h Handle) Access(a Access) Handle {
 	if h.ok() {
 		v := h.c.v
-		setSparse(&v.accesses, h.id, a)
+		setNodeSparse(v, h.id, sparseAccess, &v.accesses, a)
 		v.hdr(h.id).Flags |= nodeFlagAccess
 		if a.TestID != "" {
-			setSparse(&v.testIDs, h.id, a.TestID)
+			setNodeSparse(v, h.id, sparseTestID, &v.testIDs, a.TestID)
 		}
 		v.markSemanticEmitDirty(h.id)
 	}
@@ -414,7 +432,7 @@ func (h Handle) Access(a Access) Handle {
 
 func (h Handle) AccessVirtual(p AccessProvider) Handle {
 	if h.ok() && p != nil {
-		setSparse(&h.c.v.accessProviders, h.id, p)
+		setNodeSparse(h.c.v, h.id, sparseAccessProvider, &h.c.v.accessProviders, p)
 		h.c.v.hdr(h.id).Flags |= nodeFlagAccess
 		h.c.v.markSemanticEmitDirty(h.id)
 	}
@@ -428,7 +446,7 @@ func (h Handle) SetInvalid(inv bool) Handle {
 	if h.ok() {
 		r := h.c.v.accessRels[h.id]
 		r.invalid = inv
-		setSparse(&h.c.v.accessRels, h.id, r)
+		setNodeSparse(h.c.v, h.id, sparseAccessRel, &h.c.v.accessRels, r)
 		h.c.v.hdr(h.id).Flags |= nodeFlagAccess
 		h.c.v.markSemanticEmitDirty(h.id)
 	}
@@ -445,7 +463,7 @@ func (h Handle) addAccessRel(kind int, refs []*Ref) Handle {
 		case 2:
 			r.errorMessage = append(r.errorMessage, refs...)
 		}
-		setSparse(&h.c.v.accessRels, h.id, r)
+		setNodeSparse(h.c.v, h.id, sparseAccessRel, &h.c.v.accessRels, r)
 		h.c.v.hdr(h.id).Flags |= nodeFlagAccess
 		h.c.v.markSemanticEmitDirty(h.id)
 	}
@@ -454,7 +472,7 @@ func (h Handle) addAccessRel(kind int, refs []*Ref) Handle {
 
 func (h Handle) TestID(id string) Handle {
 	if h.ok() {
-		setSparse(&h.c.v.testIDs, h.id, id)
+		setNodeSparse(h.c.v, h.id, sparseTestID, &h.c.v.testIDs, id)
 	}
 	return h
 }

@@ -53,10 +53,7 @@ func SVG(c *Ctx, doc *svg.Doc, opts ...SVGOpts) Handle {
 	}
 	if handle.id != 0 && c != nil && c.v != nil && doc != nil {
 		v := c.v
-		if v.svgs == nil {
-			v.svgs = make(map[NodeID]*svgNodeState, 8)
-		}
-		v.svgs[handle.id] = &svgNodeState{doc: doc, opts: o}
+		setNodeSparse(v, handle.id, sparseSVG, &v.svgs, &svgNodeState{doc: doc, opts: o})
 		v.markNodeDirty(handle.id, nodeDirtySubtreeEmit)
 	}
 	return handle

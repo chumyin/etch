@@ -49,10 +49,7 @@ func Shader(c *Ctx, mat gpu.MaterialHandle, opts ...ShaderOpts) Handle {
 	}
 	if h.id != 0 && c != nil && c.v != nil && mat.Valid() {
 		v := c.v
-		if v.shaders == nil {
-			v.shaders = make(map[NodeID]*shaderNodeState, 4)
-		}
-		v.shaders[h.id] = &shaderNodeState{mat: mat, opts: o}
+		setNodeSparse(v, h.id, sparseShader, &v.shaders, &shaderNodeState{mat: mat, opts: o})
 		h = h.Draw(func(enc *rt.Encoder, rect geom.RectF) {
 			if rect.W <= 0 || rect.H <= 0 {
 				return

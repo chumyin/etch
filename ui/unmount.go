@@ -22,9 +22,10 @@ func (v *View) freeSubtreeRec(id NodeID) {
 	}
 
 	h = v.hdr(id)
+	mask := h.SparseMask
 	if v.hasEmittedOnce && h.Flags&nodeFlagEmitted != 0 && v.box(id).Rect[2] > 0 && v.box(id).Rect[3] > 0 {
 		vis := v.vis(id)
-		if vis.HasBg || vis.HasBorder || vis.HasShadow || vis.HasBrush || h.Kind == nodeText || v.draws[id] != nil || v.images[id] != nil || v.svgs[id] != nil || vis.BlurRadius > 0 || vis.BackdropBlur > 0 {
+		if vis.HasBg || vis.HasBorder || vis.HasShadow || vis.HasBrush || h.Kind == nodeText || mask&sparsePaintMask != 0 || vis.BlurRadius > 0 || vis.BackdropBlur > 0 {
 			v.recordNodeScreenDamage(id, v.box(id).Rect[2], v.box(id).Rect[3])
 		}
 	}
@@ -35,8 +36,12 @@ func (v *View) freeSubtreeRec(id NodeID) {
 	if h.ZOrder < 0 && h.Parent != 0 {
 		v.adjustNegZParent(h.Parent, false)
 	}
-	delete(v.negZParents, id)
-	v.clearSparseNodeState(id)
+	if mask&sparseNegZParent != 0 {
+		delete(v.negZParents, id)
+	}
+	if h.TextIdx != 0 || h.InteractIdx != 0 || mask != 0 {
+		v.clearSparseNodeState(id, mask)
+	}
 
 	gen := h.Gen + 1
 	if gen == 0 {
@@ -53,6 +58,7 @@ func (v *View) freeSubtreeRec(id NodeID) {
 	v.freeNodes = append(v.freeNodes, id)
 	v.liveNodes--
 	v.hoverChainDirty = true
+	v.focusOrderDirty = true
 }
 
 func delSparse[V any](m map[NodeID]V, id NodeID) {
@@ -61,33 +67,88 @@ func delSparse[V any](m map[NodeID]V, id NodeID) {
 	}
 }
 
-func (v *View) clearSparseNodeState(id NodeID) {
-	v.freeText(id)
-	v.freeInteract(id)
-	delSparse(v.borders, id)
-	delSparse(v.shadows, id)
-	delSparse(v.brushes, id)
-	delSparse(v.transforms, id)
-	delSparse(v.colorBinds, id)
-	delSparse(v.filters, id)
-	delSparse(v.grids, id)
-	delSparse(v.customs, id)
-	delSparse(v.draws, id)
-	delSparse(v.images, id)
-	delSparse(v.svgs, id)
-	delSparse(v.shaders, id)
-	delSparse(v.scrolls, id)
-	delSparse(v.viewports, id)
-	delSparse(v.accesses, id)
-	delSparse(v.accessProviders, id)
-	delSparse(v.testIDs, id)
-	delSparse(v.accessRels, id)
-	delSparse(v.portals, id)
-	delSparse(v.anchors, id)
-	delSparse(v.textInputs, id)
-	delSparse(v.dragSources, id)
-	delSparse(v.dropTargets, id)
-	delSparse(v.onLayouts, id)
+func (v *View) clearSparseNodeState(id NodeID, mask uint32) {
+	if v.hdr(id).TextIdx != 0 {
+		v.freeText(id)
+	}
+	if v.hdr(id).InteractIdx != 0 {
+		v.freeInteract(id)
+	}
+	if mask == 0 {
+		return
+	}
+	if mask&sparseBorder != 0 {
+		delSparse(v.borders, id)
+	}
+	if mask&sparseShadow != 0 {
+		delSparse(v.shadows, id)
+	}
+	if mask&sparseBrush != 0 {
+		delSparse(v.brushes, id)
+	}
+	if mask&sparseTransform != 0 {
+		delSparse(v.transforms, id)
+	}
+	if mask&sparseColorBind != 0 {
+		delSparse(v.colorBinds, id)
+	}
+	if mask&sparseFilter != 0 {
+		delSparse(v.filters, id)
+	}
+	if mask&sparseGrid != 0 {
+		delSparse(v.grids, id)
+	}
+	if mask&sparseCustom != 0 {
+		delSparse(v.customs, id)
+	}
+	if mask&sparseDraw != 0 {
+		delSparse(v.draws, id)
+	}
+	if mask&sparseImage != 0 {
+		delSparse(v.images, id)
+	}
+	if mask&sparseSVG != 0 {
+		delSparse(v.svgs, id)
+	}
+	if mask&sparseShader != 0 {
+		delSparse(v.shaders, id)
+	}
+	if mask&sparseScroll != 0 {
+		delSparse(v.scrolls, id)
+	}
+	if mask&sparseViewport != 0 {
+		delSparse(v.viewports, id)
+	}
+	if mask&sparseAccess != 0 {
+		delSparse(v.accesses, id)
+	}
+	if mask&sparseAccessProvider != 0 {
+		delSparse(v.accessProviders, id)
+	}
+	if mask&sparseTestID != 0 {
+		delSparse(v.testIDs, id)
+	}
+	if mask&sparseAccessRel != 0 {
+		delSparse(v.accessRels, id)
+	}
+	if mask&sparsePortal != 0 {
+		delSparse(v.portals, id)
+	}
+	if mask&sparseAnchor != 0 {
+		delSparse(v.anchors, id)
+	}
+	if mask&sparseTextInput != 0 {
+		delSparse(v.textInputs, id)
+	}
+	if mask&sparseDragSource != 0 {
+		delSparse(v.dragSources, id)
+	}
+	if mask&sparseDropTarget != 0 {
+		delSparse(v.dropTargets, id)
+	}
+	if mask&sparseOnLayout != 0 {
+		delSparse(v.onLayouts, id)
+	}
 }
 
 func (v *View) freeScope(scID ScopeID) {

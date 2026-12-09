@@ -238,7 +238,7 @@ func (h Handle) GridCols(tracks ...Track) Handle {
 		v := h.c.v
 		g := v.grids[h.id]
 		g.cols = append(g.cols[:0], tracks...)
-		setSparse(&v.grids, h.id, g)
+		setNodeSparse(v, h.id, sparseGrid, &v.grids, g)
 		v.markNodeDirty(h.id, nodeDirtyLayout)
 	}
 	return h
@@ -248,7 +248,7 @@ func (h Handle) GridRows(tracks ...Track) Handle {
 		v := h.c.v
 		g := v.grids[h.id]
 		g.rows = append(g.rows[:0], tracks...)
-		setSparse(&v.grids, h.id, g)
+		setNodeSparse(v, h.id, sparseGrid, &v.grids, g)
 		v.markNodeDirty(h.id, nodeDirtyLayout)
 	}
 	return h
@@ -258,7 +258,7 @@ func (h Handle) GridAutoRows(t Track) Handle {
 		v := h.c.v
 		g := v.grids[h.id]
 		g.autoRow = t
-		setSparse(&v.grids, h.id, g)
+		setNodeSparse(v, h.id, sparseGrid, &v.grids, g)
 		v.markNodeDirty(h.id, nodeDirtyLayout)
 	}
 	return h
@@ -268,7 +268,7 @@ func (h Handle) GridAutoCols(t Track) Handle {
 		v := h.c.v
 		g := v.grids[h.id]
 		g.autoCol = t
-		setSparse(&v.grids, h.id, g)
+		setNodeSparse(v, h.id, sparseGrid, &v.grids, g)
 		v.markNodeDirty(h.id, nodeDirtyLayout)
 	}
 	return h
@@ -300,6 +300,7 @@ func (h Handle) Span(cols, rows int) Handle {
 func (h Handle) Collapsed() Handle {
 	if h.id != 0 && h.c != nil && h.c.v != nil {
 		h.c.v.hdr(h.id).Flags |= nodeFlagCollapsed
+		h.c.v.focusOrderDirty = true
 		h.c.v.markNodeDirty(h.id, nodeDirtyLayout)
 	}
 	return h
@@ -425,7 +426,7 @@ func (h Handle) AnchorTo(target *Ref, opts ...AnchorOpts) Handle {
 			o = opts[0]
 		}
 		v := h.c.v
-		setSparse(&v.anchors, h.id, anchorNodeState{target: target, opts: o})
+		setNodeSparse(v, h.id, sparseAnchor, &v.anchors, anchorNodeState{target: target, opts: o})
 		v.hdr(h.id).Flags |= nodeFlagAnchor | nodeFlagFloat
 		v.markNodeDirty(h.id, nodeDirtyLayout)
 	}
@@ -435,7 +436,7 @@ func (h Handle) AnchorTo(target *Ref, opts ...AnchorOpts) Handle {
 func (h Handle) customLayout(l CustomLayout) Handle {
 	if h.ok() && l != nil {
 		v := h.c.v
-		setSparse(&v.customs, h.id, l)
+		setNodeSparse(v, h.id, sparseCustom, &v.customs, l)
 		v.sty(h.id).HasCustom = true
 		v.markNodeDirty(h.id, nodeDirtyLayout)
 	}
@@ -444,7 +445,7 @@ func (h Handle) customLayout(l CustomLayout) Handle {
 
 func (h Handle) OnLayout(fn func(bounds, visible geom.RectF)) Handle {
 	if h.ok() && fn != nil {
-		setSparse(&h.c.v.onLayouts, h.id, fn)
+		setNodeSparse(h.c.v, h.id, sparseOnLayout, &h.c.v.onLayouts, fn)
 		h.c.v.sty(h.id).HasOnLayout = true
 	}
 	return h
@@ -462,7 +463,7 @@ func (h Handle) Scroll(opts ...ScrollOpts) Handle {
 		o.Axes = ScrollVertical
 	}
 	v := h.c.v
-	sn := ensureSparsePtr(&v.scrolls, h.id)
+	sn := ensureNodeSparsePtr(v, h.id, sparseScroll, &v.scrolls)
 	sn.opts, sn.state = o, o.State
 	v.sty(h.id).HasScroll = true
 	v.hdr(h.id).HitFlags |= 256 // hit.FlagScrollable
@@ -476,7 +477,7 @@ func (h Handle) Sticky(opts StickyOpts) Handle {
 	}
 	v := h.c.v
 	cp := opts
-	ensureSparsePtr(&v.scrolls, h.id).sticky = &cp
+	ensureNodeSparsePtr(v, h.id, sparseScroll, &v.scrolls).sticky = &cp
 	v.markNodeDirty(h.id, nodeDirtySubtreeEmit)
 	return h
 }

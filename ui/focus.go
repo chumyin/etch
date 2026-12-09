@@ -262,63 +262,87 @@ func (v *View) activeTrapRoot() NodeID {
 }
 
 func (v *View) handleTabNavigation(reverse bool) bool {
-	cands, order := v.focusOrderScratch[:0], 0
-	var walk func(NodeID)
-	walk = func(id NodeID) {
-		if id == 0 || int(id) >= v.nodeLen() {
-			return
-		}
-		hdr := v.hdr(id)
-		if !hdr.isAlive() || hdr.Flags&(nodeFlagHidden|nodeFlagCollapsed) != 0 {
-			return
-		}
-		if (hdr.InteractIdx != 0 || hdr.Flags&nodeFlagTextInput != 0) && hdr.Flags&nodeFlagDisabled == 0 {
-			ti := 0
-			focusable := hdr.Flags&nodeFlagTextInput != 0 && v.textInputs[id].Client != nil
-			if idx := hdr.InteractIdx; idx != 0 {
-				in := v.interactSlot(idx)
-				disabled := in.hasFocusNode && in.focusNode.Disabled
-				if !disabled && (focusable || in.focusable || in.hasFocusNode || in.hasTabIndex || in.onFocus != nil || in.onBlur != nil) {
-					focusable = true
-					if in.hasTabIndex {
-						ti = in.tabIndex
-					} else if in.hasFocusNode {
-						ti = in.focusNode.TabIndex
+	trapRoot := v.activeTrapRoot()
+	cands := v.focusOrderCache
+	if v.focusOrderDirty || v.focusOrderTrap != trapRoot || cands == nil {
+		cands = v.focusOrderCache[:0]
+		order := 0
+		var walk func(NodeID)
+		walk = func(id NodeID) {
+			if id == 0 || int(id) >= v.nodeLen() {
+				return
+			}
+			hdr := v.hdr(id)
+			if !hdr.isAlive() || hdr.Flags&(nodeFlagHidden|nodeFlagCollapsed) != 0 {
+				return
+			}
+			if (hdr.InteractIdx != 0 || hdr.Flags&nodeFlagTextInput != 0) && hdr.Flags&nodeFlagDisabled == 0 {
+				ti := 0
+				focusable := hdr.Flags&nodeFlagTextInput != 0 && v.textInputs[id].Client != nil
+				if idx := hdr.InteractIdx; idx != 0 {
+					in := v.interactSlot(idx)
+					disabled := in.hasFocusNode && in.focusNode.Disabled
+					if !disabled && (focusable || in.focusable || in.hasFocusNode || in.hasTabIndex || in.onFocus != nil || in.onBlur != nil) {
+						focusable = true
+						if in.hasTabIndex {
+							ti = in.tabIndex
+						} else if in.hasFocusNode {
+							ti = in.focusNode.TabIndex
+						}
+					} else {
+						focusable = false
 					}
-				} else {
-					focusable = false
+				}
+				if focusable && ti >= 0 {
+					cands = append(cands, focusCandidate{id, ti, order})
+					order++
 				}
 			}
-			if focusable && ti >= 0 {
-				cands = append(cands, focusCandidate{id, ti, order})
-				order++
+			for ch := hdr.FirstChild; ch != 0; ch = v.hdr(ch).NextSibling {
+				walk(ch)
 			}
 		}
-		for ch := hdr.FirstChild; ch != 0; ch = v.hdr(ch).NextSibling {
-			walk(ch)
+		walk(trapRoot)
+		slices.SortStableFunc(cands, func(a, b focusCandidate) int {
+			if a.tabIndex != b.tabIndex {
+				if a.tabIndex > 0 && (b.tabIndex <= 0 || a.tabIndex < b.tabIndex) {
+					return -1
+				}
+				return 1
+			}
+			return a.order - b.order
+		})
+		if cands == nil {
+			cands = []focusCandidate{}
 		}
+		v.focusOrderCache = cands
+		if v.focusOrderIdx == nil {
+			v.focusOrderIdx = make(map[NodeID]int, len(cands))
+		} else {
+			clear(v.focusOrderIdx)
+		}
+		for i, c := range cands {
+			v.focusOrderIdx[c.id] = i
+		}
+		v.focusOrderTrap = trapRoot
+		v.focusOrderDirty = false
 	}
-	walk(v.activeTrapRoot())
-	slices.SortStableFunc(cands, func(a, b focusCandidate) int {
-		if a.tabIndex != b.tabIndex {
-			if a.tabIndex > 0 && (b.tabIndex <= 0 || a.tabIndex < b.tabIndex) {
-				return -1
-			}
-			return 1
-		}
-		return a.order - b.order
-	})
-	v.focusOrderScratch = cands
 	if len(cands) == 0 {
 		return false
 	}
-	curIdx, nextIdx := slices.IndexFunc(cands, func(c focusCandidate) bool { return c.id == v.focusedNode }), 0
+	curIdx, ok := -1, false
+	if v.focusedNode != 0 && v.focusOrderIdx != nil {
+		if idx, found := v.focusOrderIdx[v.focusedNode]; found {
+			curIdx, ok = idx, true
+		}
+	}
+	nextIdx := 0
 	if reverse {
 		nextIdx = len(cands) - 1
-		if curIdx >= 0 {
+		if ok {
 			nextIdx = (curIdx - 1 + len(cands)) % len(cands)
 		}
-	} else if curIdx >= 0 {
+	} else if ok {
 		nextIdx = (curIdx + 1) % len(cands)
 	}
 	return v.setFocusedNode(cands[nextIdx].id, FocusOpts{}, true)

@@ -34,6 +34,15 @@ func (p *pagedTable[T]) ensure(n int) {
 	}
 }
 
+func (p *pagedTable[T]) reserve(capN int) {
+	need := (capN + arenaPageMask) >> arenaPageShift
+	if cap(p.pages) < need {
+		grown := make([]*[arenaPageSize]T, len(p.pages), need)
+		copy(grown, p.pages)
+		p.pages = grown
+	}
+}
+
 func (p *pagedTable[T]) appendZeroed() int {
 	idx := p.n
 	if idx>>arenaPageShift >= len(p.pages) {
@@ -152,10 +161,32 @@ func (v *View) allocNode(scope ScopeID, key NodeKey, kind nodeKind) NodeID {
 	*v.vis(id) = VisualFacet{Opacity: 1}
 	*v.cache(id) = measureCacheSlot{}
 	v.liveNodes++
+	v.focusOrderDirty = true
 	if v.dev != nil && v.dev.callsitesEnabled.Load() {
 		v.captureNodeCallsite(id)
 	}
 	return id
+}
+
+func (v *View) reserveNodesAndScopes(newItems, estNodesPerItem int) {
+	if v == nil || newItems <= 0 {
+		return
+	}
+	if estNodesPerItem < 1 {
+		estNodesPerItem = 1
+	}
+	estNodes := v.headers.n + max(newItems*estNodesPerItem-len(v.freeNodes), 0)
+	v.headers.reserve(estNodes)
+	v.styles.reserve(estNodes)
+	v.boxes.reserve(estNodes)
+	v.visuals.reserve(estNodes)
+	v.caches.reserve(estNodes)
+	needScopes := len(v.scopes) + max(newItems-len(v.freeScopes), 0)
+	if cap(v.scopes) < needScopes {
+		grown := make([]scopeSlot, len(v.scopes), needScopes)
+		copy(grown, v.scopes)
+		v.scopes = grown
+	}
 }
 
 func (v *View) allocScope() ScopeID {
@@ -239,6 +270,11 @@ func setSparse[V any](m *map[NodeID]V, id NodeID, val V) {
 	(*m)[id] = val
 }
 
+func setNodeSparse[V any](v *View, id NodeID, bit uint32, m *map[NodeID]V, val V) {
+	v.hdr(id).SparseMask |= bit
+	setSparse(m, id, val)
+}
+
 func ensureSparsePtr[V any](m *map[NodeID]*V, id NodeID) *V {
 	if *m == nil {
 		*m = make(map[NodeID]*V, 8)
@@ -249,6 +285,11 @@ func ensureSparsePtr[V any](m *map[NodeID]*V, id NodeID) *V {
 		(*m)[id] = p
 	}
 	return p
+}
+
+func ensureNodeSparsePtr[V any](v *View, id NodeID, bit uint32, m *map[NodeID]*V) *V {
+	v.hdr(id).SparseMask |= bit
+	return ensureSparsePtr(m, id)
 }
 
 func (v *View) ensureText(id NodeID) *textNodeState {

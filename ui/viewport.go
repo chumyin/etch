@@ -82,13 +82,10 @@ func Viewport(c *Ctx, scroll *ScrollState, src ViewportSource, opts ...ViewportO
 	}
 	v := c.v
 	v.hdr(h.id).Flags |= nodeFlagViewport
-	if v.viewports == nil {
-		v.viewports = make(map[NodeID]*viewportNodeState, 4)
-	}
 	vp := v.viewports[h.id]
 	if vp == nil {
 		vp = &viewportNodeState{vpID: uint64(h.id)}
-		v.viewports[h.id] = vp
+		setNodeSparse(v, h.id, sparseViewport, &v.viewports, vp)
 	}
 	vp.scroll, vp.src, vp.opts = scroll, src, o
 

@@ -588,6 +588,7 @@ func (v *View) popParent(c *Ctx) {
 	}
 	if fr.reordered || fr.listChanged || hasOldPrune {
 		v.hitOrderDirty = true
+		v.focusOrderDirty = true
 		v.markNodeDirty(fr.parent, nodeDirtyLayout)
 	}
 	for i := fr.reusedCheckStart; i < len(c.reusedChecks); i++ {
@@ -597,6 +598,9 @@ func (v *View) popParent(c *Ctx) {
 		curFlags := rn.Flags & (nodeFlagCollapsed | nodeFlagHidden | nodeFlagFloat | nodeFlagPortal | nodeFlagAnchor)
 		if *v.vis(rc.id) != rc.vis || rn.ClipMode != rc.clip || rn.CornerStyle != rc.corner || rn.ZOrder != rc.zorder || curFlags != rc.visFlags {
 			v.markNodeDirty(rc.id, nodeDirtySubtreeEmit)
+		}
+		if curFlags&(nodeFlagCollapsed|nodeFlagHidden) != rc.visFlags&(nodeFlagCollapsed|nodeFlagHidden) {
+			v.focusOrderDirty = true
 		}
 	}
 	c.reusedChecks = c.reusedChecks[:fr.reusedCheckStart]

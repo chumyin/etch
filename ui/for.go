@@ -68,6 +68,9 @@ func For[T any, K comparable](c *Ctx, items []T, keyFn func(T) K, render func(*C
 	if pathHash == 0 {
 		pathHash = uint64(parentScope)
 	}
+	if len(items) >= 32 {
+		v.reserveNodesAndScopes(len(items), 4)
+	}
 	for i := range items {
 		item := items[i]
 		nk := derivePathComparableKey(pathHash, keyFn(item))
