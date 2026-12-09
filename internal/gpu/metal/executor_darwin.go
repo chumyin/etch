@@ -5,7 +5,6 @@ package metal
 import (
 	"math"
 	"runtime"
-	"sort"
 	"time"
 	"unsafe"
 
@@ -87,6 +86,8 @@ func (r *Renderer) Render(sc *scene.GPUScene, plan *gpu.RDGPlan, res gpu.Resourc
 	r.hasCustomItems, r.mainRE, r.mainOpened, r.waitCompute, r.waitRenderFence, r.scratchCleared, r.uniBound = false, 0, false, false, false, false, false
 	r.resolveSceneTextures(sc, res, seq, slot)
 	r.uploadScenePools(sc, slot, seq, &stats)
+	useCPU, nItems, nSpans, dirtyCount := plan.CullMode == scene.CullCPU || r.hasCustomItems, uint32(len(sc.Items)), uint32(len(sc.Spans)), uint32(len(sc.DirtyRects))
+	r.prepareSpansAndCull(sc, useCPU, slot, nItems, nSpans, vpW, vpH, &stats)
 	r.store.endBlitIfOpen()
 	r.resSet.commit()
 	tbdrAtts, tbdrTier := 0, -1
@@ -110,23 +111,11 @@ func (r *Renderer) Render(sc *scene.GPUScene, plan *gpu.RDGPlan, res gpu.Resourc
 		return stats, err
 	}
 	r.prepareAtlasBindings(slot, whiteTex, zeroTex)
-	nItems, nSpans, dirtyCount := uint32(len(sc.Items)), uint32(len(sc.Spans)), uint32(len(sc.DirtyRects))
-	if tbdrAtts == 0 {
-		r.tiles.prepareAndRender(r, cmd, sc, slot, psos, vpW, vpH, scale, nItems, nSpans, &stats)
-	} else {
-		r.tiles.active = r.tiles.active[:0]
-	}
-	useCPU := plan.CullMode == scene.CullCPU || r.hasCustomItems || len(r.tiles.active) > 0
-	r.prepareSpansAndCull(sc, useCPU, slot, nItems, nSpans, vpW, vpH, &stats)
 	partialDirty := dirtyCount > 0 && r.BufferAge() > 0 && !r.needFullFrame && tbdrAtts == 0 && len(sc.LayerOps) == 0
 	tinyNoDepth := partialDirty && useCPU && (len(r.drawList.OpaqueIndices) == 0 || len(r.drawList.DrawIndices) <= 64)
 	clearPSO, dLoad := psos.clear1, uint64(mtlLoadActionClear)
 	if tinyNoDepth {
 		clearPSO, dLoad = psos.clearNoDepth, 0
-	}
-	blitPSO := psos.blitTileNoDepth
-	if !tinyNoDepth && tbdrTier < 0 {
-		blitPSO = psos.blitTileDepth
 	}
 	for i := 0; i < len(plan.Passes); i++ {
 		p := &plan.Passes[i]
@@ -177,7 +166,7 @@ func (r *Renderer) Render(sc *scene.GPUScene, plan *gpu.RDGPlan, res gpu.Resourc
 				ezPSO, uniPSO = 0, psos.unifiedNoDepth
 			}
 			r.binds.uni = frameUniformsGPU{ItemCount: nItems, SpanCount: nSpans, VPW: vpW, VPH: vpH, Scale: scale, DirtyRectCount: dirtyCount, TargetW: vpW, TargetH: vpH, BackdropCount: r.backdropCount}
-			r.encodeSpanRange(re, sc, useCPU, p, slot, uniPSO, ezPSO, blitPSO, partialDirty && useCPU && len(sc.DirtyRects) > 1, &stats, res)
+			r.encodeSpanRange(re, sc, useCPU, p, slot, uniPSO, ezPSO, partialDirty && useCPU && len(sc.DirtyRects) > 1, &stats, res)
 		}
 	}
 	if !r.mainOpened {
@@ -289,7 +278,7 @@ func (r *Renderer) renderScratchBatch(cmd id, plan *gpu.RDGPlan, start int, sc *
 			setScissorBounds(sre, max(int(math.Floor(sr.X)), 0), max(int(math.Floor(sr.Y)), 0), min(int(math.Ceil(sr.X+sr.W)), r.scratchTex.w), min(int(math.Ceil(sr.Y+sr.H)), r.scratchTex.h))
 		}
 		r.binds.uni = frameUniformsGPU{ItemCount: uint32(len(sc.Items)), SpanCount: uint32(len(sc.Spans)), VPW: vpW, VPH: vpH, Scale: scale, OriginX: float32(p.CopyROI.X), OriginY: float32(p.CopyROI.Y), TargetW: float32(r.scratchTex.w) / scale, TargetH: float32(r.scratchTex.h) / scale, DstOffX: float32(sr.X) / scale, DstOffY: float32(sr.Y) / scale, BackdropCount: r.backdropCount}
-		r.encodeSpanRange(sre, sc, useCPU, p, slot, uniPSO, 0, 0, false, stats, res)
+		r.encodeSpanRange(sre, sc, useCPU, p, slot, uniPSO, 0, false, stats, res)
 	}
 	msg2(sre, selUpdateFenceAfterStages, uintptr(r.fence), uintptr(mtlRenderStageFragment))
 	r.waitRenderFence = true
@@ -334,7 +323,7 @@ func (r *Renderer) encodeExportPass(cmd, targetTex id, tbdrAtts int, p *gpu.RDGP
 		r.bindAllMainResources(sre, slot)
 		r.binds.uni = frameUniformsGPU{ItemCount: uint32(len(sc.Items)), SpanCount: uint32(len(sc.Spans)), VPW: vpW, VPH: vpH, Scale: r.scale, OriginX: float32(p.CopyROI.X), OriginY: float32(p.CopyROI.Y), TargetW: float32(ert.w) / r.scale, TargetH: float32(ert.h) / r.scale, BackdropCount: r.backdropCount}
 		r.uniBound = false
-		r.encodeSpanRange(sre, sc, useCPU, p, slot, bgraPSOs.unifiedNoDepth, 0, 0, false, stats, res)
+		r.encodeSpanRange(sre, sc, useCPU, p, slot, bgraPSOs.unifiedNoDepth, 0, false, stats, res)
 		msg0(sre, selEndEncoding)
 		ert.signalVal = r.eventVal.Add(1)
 		msg2(cmd, selEncodeSignalEventValue, uintptr(r.sharedEvent), uintptr(ert.signalVal))
@@ -576,9 +565,6 @@ func (r *Renderer) prepareSpansAndCull(sc *scene.GPUScene, useCPU bool, slot *fr
 	d, rs := r.dev.mtlDev, r.resSet
 	if useCPU {
 		r.cpuCull.Build(sc, sc.DirtyRects, geom.RectF{W: float64(vpW), H: float64(vpH)}, &r.drawList)
-		if len(r.tiles.active) > 0 {
-			r.tiles.filterDrawList(&r.drawList)
-		}
 		uploadSlice(d, rs, &slot.visAllIds, r.drawList.DrawIndices)
 		uploadSlice(d, rs, &slot.visOpqIds, r.drawList.OpaqueIndices)
 		stats.Instances = uint32(len(r.drawList.DrawIndices))
@@ -801,7 +787,7 @@ func drawSpanPass(enc, indBuf id, useCPU bool, cnt, base uint32, indOff int, sta
 	}
 	stats.Draws++
 }
-func (r *Renderer) encodeSpanRange(enc id, sc *scene.GPUScene, useCPU bool, p *gpu.RDGPass, slot *frameSlot, uniPSO, ezPSO, blitPSO id, multiScissor bool, stats *gpu.FrameStats, res gpu.Resources) {
+func (r *Renderer) encodeSpanRange(enc id, sc *scene.GPUScene, useCPU bool, p *gpu.RDGPass, slot *frameSlot, uniPSO, ezPSO id, multiScissor bool, stats *gpu.FrameStats, res gpu.Resources) {
 	if !r.uniBound || r.lastUni != r.binds.uni {
 		r.bindSpanUniforms(enc)
 		r.uniBound, r.lastUni = true, r.binds.uni
@@ -810,7 +796,7 @@ func (r *Renderer) encodeSpanRange(enc id, sc *scene.GPUScene, useCPU bool, p *g
 	if endSpan == startSpan && len(sc.Spans) == 0 && len(sc.Items) > 0 {
 		endSpan = 1
 	}
-	drawOne := func(curScissor [4]int) {
+	drawOne := func() {
 		dsPassB := r.dev.dssDisabled
 		for s := endSpan - 1; ezPSO != 0 && s >= startSpan; s-- {
 			var cnt, base uint32
@@ -834,15 +820,6 @@ func (r *Renderer) encodeSpanRange(enc id, sc *scene.GPUScene, useCPU bool, p *g
 				}
 				cnt, base = r.drawList.Spans[s].DrawCount, r.drawList.Spans[s].DrawStart
 			}
-			if useCPU && blitPSO != 0 && len(r.tiles.active) > 0 {
-				spanFirst, spanEnd := uint32(0), uint32(len(sc.Items))
-				if s < len(sc.Spans) {
-					spanFirst = sc.Spans[s].FirstItem
-					spanEnd = spanFirst + sc.Spans[s].ItemCount
-				}
-				r.drawSpanWithTileCache(enc, sc, slot, uniPSO, dsPassB, blitPSO, base, cnt, spanFirst, spanEnd, curScissor, stats, res)
-				continue
-			}
 			drawSpanPass(enc, slot.indArgs.buf, useCPU, cnt, base, (s*2)*16, stats)
 			if useCPU && r.hasCustomItems && res.Materials != nil && r.drawCustomInSpan(enc, sc, base, cnt, slot, ezPSO != 0, stats, res) {
 				r.bindAllMainResources(enc, slot)
@@ -851,60 +828,17 @@ func (r *Renderer) encodeSpanRange(enc id, sc *scene.GPUScene, useCPU bool, p *g
 			}
 		}
 	}
-	fullScissor := [4]int{0, 0, r.width, r.height}
 	if !multiScissor {
-		drawOne(fullScissor)
+		drawOne()
 		return
 	}
 	for _, dr := range sc.DirtyRects {
 		if x0, y0, x1, y1, ok := scissorPxBounds(dr, r.scale, r.width, r.height); ok {
 			setScissorBounds(enc, x0, y0, x1, y1)
-			drawOne([4]int{x0, y0, x1, y1})
+			drawOne()
 		}
 	}
 	setScissorBounds(enc, 0, 0, r.width, r.height)
-}
-func (r *Renderer) drawSpanWithTileCache(enc id, sc *scene.GPUScene, slot *frameSlot, uniPSO, dsPassB, blitPSO id, base, cnt, spanFirst, spanEnd uint32, curScissor [4]int, stats *gpu.FrameStats, res gpu.Resources) {
-	indices := r.drawList.DrawIndices
-	cursor, remEnd := int(base), min(int(base+cnt), len(indices))
-	drawSub := func(s, e int) {
-		if e <= s {
-			return
-		}
-		drawSpanPass(enc, 0, true, uint32(e-s), uint32(s), 0, stats)
-		if r.hasCustomItems && res.Materials != nil && r.drawCustomInSpan(enc, sc, uint32(s), uint32(e-s), slot, dsPassB != r.dev.dssDisabled, stats, res) {
-			r.bindAllMainResources(enc, slot)
-			r.bindSpanUniforms(enc)
-			setSpanState(enc, slot.visAllIds.buf, dsPassB, uniPSO)
-		}
-	}
-	for ai := range r.tiles.active {
-		al := &r.tiles.active[ai]
-		if al.desc.ItemStart < spanFirst || al.desc.ItemStart >= spanEnd {
-			continue
-		}
-		endItem := al.desc.ItemStart + al.desc.ItemCount
-		beforeEnd := cursor + sort.Search(remEnd-cursor, func(i int) bool {
-			return (indices[cursor+i] & 0xFFFFF) >= al.desc.ItemStart
-		})
-		drawSub(cursor, beforeEnd)
-		vx0, vy0, vx1, vy1, ok := scissorPxBounds(al.desc.ViewportRect, r.scale, r.width, r.height)
-		if ok {
-			sc := [4]int{max(vx0, curScissor[0]), max(vy0, curScissor[1]), min(vx1, curScissor[2]), min(vy1, curScissor[3])}
-			if sc[2] > sc[0] && sc[3] > sc[1] {
-				r.tiles.compositeLayer(r, enc, blitPSO, al, sc, stats)
-				setScissorBounds(enc, curScissor[0], curScissor[1], curScissor[2], curScissor[3])
-				r.bindAllMainResources(enc, slot)
-				r.bindSpanUniforms(enc)
-				setSpanState(enc, slot.visAllIds.buf, dsPassB, uniPSO)
-			}
-		}
-		afterStart := beforeEnd + sort.Search(remEnd-beforeEnd, func(i int) bool {
-			return (indices[beforeEnd+i] & 0xFFFFF) >= endItem
-		})
-		cursor = afterStart
-	}
-	drawSub(cursor, remEnd)
 }
 func (r *Renderer) drawCustomInSpan(enc id, sc *scene.GPUScene, drawStart, drawCount uint32, slot *frameSlot, useDepth bool, stats *gpu.FrameStats, res gpu.Resources) bool {
 	end, zeroTex, drew := min(int(drawStart+drawCount), len(r.drawList.DrawIndices)), r.store.ensureZeroTex(), false

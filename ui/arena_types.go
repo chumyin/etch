@@ -316,7 +316,6 @@ type scrollNodeState struct {
 	opts              ScrollOpts
 	sticky            *StickyOpts
 	chX, chY          rt.ChannelID
-	layerID           scene.LayerID
 	lastEmitScrollX   float32
 	lastEmitScrollY   float32
 	hasDeferred       bool
