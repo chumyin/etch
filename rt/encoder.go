@@ -665,7 +665,7 @@ func (e *Encoder) EmitItem(kind scene.ItemKind, paramID scene.ParamID, aux uint8
 	return ItemHandle{Slot: slot, Gen: uint32(e.snap.SnapGen)}
 }
 
-func packRadii4(r [4]float32) (float32, scene.ItemFlags) {
+func PackRadii4(r [4]float32) (float32, scene.ItemFlags) {
 	if r == [4]float32{} {
 		return 0, 0
 	}
@@ -692,7 +692,7 @@ func (e *Encoder) FillRect(r geom.RectF, radii [4]float32, color [4]float32, par
 
 // FillRectBorder emits an analytic rounded-rect with optional fused stroke border using the active transform and clip.
 func (e *Encoder) FillRectBorder(r geom.RectF, radii [4]float32, color [4]float32, borderW float32, borderCol [4]float32, paramID scene.ParamID, kind scene.ItemKind, psoBucket uint32) ItemHandle {
-	extra0, flags := packRadii4(radii)
+	extra0, flags := PackRadii4(radii)
 	if borderW == 0 && extra0 == 0 && kind == scene.KindRect && paramID == 0 && e.snap != nil {
 		if n := len(e.clipMeta); n > 0 && e.curClip >= 0 && e.clipMeta[n-1].axisRect && e.clipMeta[n-1].xfIdx == e.curTransform {
 			cr := e.clipMeta[n-1].rect

@@ -130,6 +130,11 @@ func (t *TweenState) Start(from, to float32, spec TweenSpec) {
 	t.Active = true
 }
 
+// IsAmbientPaced reports whether t is actively running under an explicit ambient FPS cap.
+func (t *TweenState) IsAmbientPaced() bool {
+	return t.Active && t.spec().EffectiveFPS() > 0
+}
+
 // Step advances t by dt and reports whether Value changed.
 func (t *TweenState) Step(dt time.Duration, reducedMotion bool) bool {
 	if !t.Active {

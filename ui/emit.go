@@ -1300,6 +1300,13 @@ func (v *View) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 	}
 	if ws.accessOn && hdr.Flags&nodeFlagAccess != 0 {
 		if an, ok := v.buildAccessNode(id); ok {
+			bounds := rect
+			if curXF := v.enc.CurrentTransform(); curXF != 0 && ws.snap != nil && int(curXF) < len(ws.snap.Scene.Transforms) {
+				if pr, okP := scene.ProjectRectH(ws.snap.Scene.Transforms[curXF], rect); okP {
+					bounds = pr
+				}
+			}
+			an.Bounds = bounds
 			v.enc.AddAccessNode(an)
 		}
 	}
@@ -1409,7 +1416,8 @@ func (v *View) emitBrushRectOpacity(snap *rt.FrameSnapshot, rect geom.RectF, rad
 	}
 	spreadAndInterp := uint32(br.Spread)
 	var bKind scene.BrushKind = scene.BrushLinearGradient
-	var fl scene.ItemFlags = scene.FlagRadii4Packed | scene.FlagGradMultiStop
+	extra0, fl := rt.PackRadii4(radii)
+	fl |= scene.FlagGradMultiStop
 	if br.Kind == BrushRadial {
 		bKind = scene.BrushRadialGradient
 		fl |= scene.FlagGradRadial
@@ -1423,14 +1431,27 @@ func (v *View) emitBrushRectOpacity(snap *rt.FrameSnapshot, rect geom.RectF, rad
 	} else {
 		spreadAndInterp |= scene.BrushFlagInterpLinear
 	}
+	rx, ry, rw, rh := float32(rect.X), float32(rect.Y), float32(rect.W), float32(rect.H)
+	p0 := [2]float32{rx + br.P0[0]*rw, ry + br.P0[1]*rh}
+	p1 := br.P1
+	switch br.Kind {
+	case BrushLinear:
+		p1 = [2]float32{rx + br.P1[0]*rw, ry + br.P1[1]*rh}
+	case BrushRadial:
+		dim := max(rw, rh)
+		p1 = [2]float32{br.P1[0] * dim, br.P1[1] * dim}
+	}
+	if len(snap.Scene.Brushes) == 0 {
+		snap.Scene.Brushes = append(snap.Scene.Brushes, scene.BrushGPU{})
+	}
 	bIdx := uint32(len(snap.Scene.Brushes))
 	snap.Scene.Brushes = append(snap.Scene.Brushes, scene.BrushGPU{
 		Kind: bKind, Flags: scene.PackMultiStopBrushFlags(spreadAndInterp, uint16(stopStart), uint8(stopCount)),
-		P0: br.P0, P1: br.P1, Color0: c0, Color1: c1, Stops: [2]float32{t0, t1},
+		P0: p0, P1: p1, Color0: c0, Color1: c1, Stops: [2]float32{t0, t1},
 	})
-	return v.enc.EmitItem(scene.KindGradient, 0, uint8(bIdx&0xff), scene.PackXFFlags(v.enc.CurrentTransform(), fl),
-		[4]float32{float32(rect.X), float32(rect.Y), float32(rect.W), float32(rect.H)},
-		c0, radii, float32(bIdx), [4]float32{float32(rect.X), float32(rect.Y), float32(rect.X + rect.W), float32(rect.Y + rect.H)}, scene.BucketUnified)
+	return v.enc.EmitItem(scene.KindGradient, scene.ParamID(bIdx), 0, scene.PackXFFlags(v.enc.CurrentTransform(), fl),
+		[4]float32{rx, ry, rw, rh},
+		c0, [4]float32{}, extra0, [4]float32{rx, ry, rx + rw, ry + rh}, scene.BucketUnified)
 }
 
 func (v *View) emitTextNode(id NodeID, ws *emitWalkState, box *LayoutBox, vis *VisualFacet, hasClip bool, clip geom.RectF) bool {

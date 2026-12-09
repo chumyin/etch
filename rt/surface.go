@@ -872,6 +872,18 @@ func (s *Surface) requestFrameOnMain(urgency input.FrameUrgency) {
 	}
 }
 
+func (s *Surface) requestMotionFrame(urgency input.FrameUrgency, immediate bool) {
+	if s.wakeFn != nil {
+		if immediate {
+			s.wakeFn()
+		}
+		return
+	}
+	if s.conn != nil && s.conn.Surface != nil {
+		s.conn.Surface.RequestFrame(urgency)
+	}
+}
+
 // ReadyForPacedFrame reports whether the renderer swapchain can accept a paced frame without blocking.
 func (s *Surface) ReadyForPacedFrame() bool {
 	if s == nil || s.renderer == nil || !s.hasConn.Load() {
@@ -927,7 +939,7 @@ func (s *Surface) StepFrame(dt, now time.Duration) (rendered bool, err error) {
 		s.IdleSkips++
 		s.syncMotionHint(motionHint)
 		if animating {
-			s.requestFrameOnMain(input.FramePaced)
+			s.requestMotionFrame(input.FramePaced, s.bank.HasImmediateMotion())
 		} else {
 			if s.pendingAccessFlush || !s.accessActive.Load() {
 				s.syncAccess(now, false)
@@ -985,7 +997,7 @@ func (s *Surface) StepFrame(dt, now time.Duration) (rendered bool, err error) {
 		if !animating && !errors.Is(err, gpu.ErrFrameSkipped) {
 			u = input.FrameImmediate
 		}
-		s.requestFrameOnMain(u)
+		s.requestMotionFrame(u, s.dirtyRender || s.bank.HasPendingChanges() || errors.Is(err, gpu.ErrFrameSkipped) || s.bank.HasImmediateMotion())
 	}
 	return true, err
 }

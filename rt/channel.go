@@ -164,6 +164,36 @@ func (b *ChannelBank) FrameSeq() uint64 { return b.frameSeq }
 // HasPendingChanges reports whether any channel slot or expression mutated its value in the current step.
 func (b *ChannelBank) HasPendingChanges() bool { return b != nil && len(b.changed) > 0 }
 
+// HasImmediateMotion reports whether any active animation requires display-rate ticks
+// (excludes ambient-paced Tween tracks so headless/test loops can rest between samples).
+func (b *ChannelBank) HasImmediateMotion() bool {
+	if b == nil {
+		return false
+	}
+	if len(b.flips) > 0 {
+		return true
+	}
+	for i := range b.hoverLeases {
+		if b.hoverLeases[i].spring.Active {
+			return true
+		}
+	}
+	for _, slot := range b.activeList {
+		if int(slot) >= len(b.slots) {
+			continue
+		}
+		s := &b.slots[slot]
+		if !s.alive || !s.active {
+			continue
+		}
+		if s.kind == ChanTween && s.tween.IsAmbientPaced() {
+			continue
+		}
+		return true
+	}
+	return false
+}
+
 // RetireFrame advances the retirement clock and frees slots/params past the 3-frame lease.
 func (b *ChannelBank) RetireFrame() {
 	b.frameSeq++

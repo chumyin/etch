@@ -328,7 +328,7 @@ func (s *storeSeg) copyFromDelta(d *SegmentDelta) {
 	s.curveIndexStart, s.curveSegStart = d.CurveIndexStart, d.CurveSegStart
 	s.spanStart, s.layerOpStart = d.SpanStart, d.LayerOpStart
 	s.hasImages, s.hasCustom, s.devOn = d.HasImages, d.HasCustom, d.DevOn
-	s.canShift, s.hasLayerOp = d.CanShift, d.HasLayerOp
+	s.canShift, s.hasLayerOp = d.CanShift && len(d.Brushes) == 0, d.HasLayerOp
 	if d.Dynamic {
 		s.needsHeadroom = true
 	}
@@ -1157,9 +1157,9 @@ func (st *SceneStore) rebaseItemsRange(items []scene.Item, bounds []scene.CullBo
 			it.Param[0] = math.Float32frombits(newG)
 			it.Geom[2] = float32(newG)
 		} else if kind == scene.KindGradient {
-			newBIdx := seg.brushStartPool + (uint32(it.Extra0) - seg.brushStart)
-			it.Extra0 = float32(newBIdx)
-			aux = uint8(newBIdx & 0xff)
+			if pid != 0 && fl&scene.FlagParamColor == 0 && len(seg.brushes) > 0 && uint32(pid) >= seg.brushStart {
+				pid = scene.ParamID(seg.brushStartPool + (uint32(pid) - seg.brushStart))
+			}
 		} else if kind == scene.KindCustom && len(seg.customBindings) > 0 {
 			bits := math.Float32bits(it.Extra0)
 			matID, bindID := uint16(bits&0xFFFF), uint16(bits>>16)
@@ -1173,7 +1173,7 @@ func (st *SceneStore) rebaseItemsRange(items []scene.Item, bounds []scene.CullBo
 				it.Param[0] = math.Float32frombits(seg.curveShapeOff + (oldSID - seg.curveShapeStart))
 			}
 		}
-		if kind != scene.KindImage && pid != 0 && len(seg.params) > 0 && uint32(pid) >= seg.paramStart {
+		if kind != scene.KindImage && (kind != scene.KindGradient || fl&scene.FlagParamColor != 0) && pid != 0 && len(seg.params) > 0 && uint32(pid) >= seg.paramStart {
 			pid = scene.ParamID(seg.paramStartPool + (uint32(pid) - seg.paramStart))
 		}
 		it.Kind = scene.PackItemKind(kind, pid, aux)
@@ -1339,7 +1339,6 @@ func (st *SceneStore) materializeFrom(prefixLen int, gen uint64, work *scene.GPU
 		seg.clipOff = int32(len(work.Clips))
 		seg.paramStartPool = uint32(len(work.Params))
 		seg.glyphStartPool = uint32(len(work.Glyphs))
-		seg.brushStartPool = uint32(len(work.Brushes))
 		seg.stopStartPool = uint32(len(work.GradStops))
 		seg.itemStart = uint32(len(work.Items))
 		seg.hitStart = uint32(len(snap.Hits))
@@ -1396,6 +1395,10 @@ func (st *SceneStore) materializeFrom(prefixLen int, gen uint64, work *scene.GPU
 			bSlack = max(bSlack*2, bSlack+2)
 		}
 		seg.brushCap = uint32(bSlack)
+		if len(seg.brushes) > 0 && len(work.Brushes) == 0 {
+			work.Brushes = append(work.Brushes, scene.BrushGPU{})
+		}
+		seg.brushStartPool = uint32(len(work.Brushes))
 		if len(seg.brushes) > 0 {
 			bBase := len(work.Brushes)
 			work.Brushes = append(work.Brushes, seg.brushes...)
