@@ -224,7 +224,10 @@ func (v *View) emitSnapshot() {
 		opaque = clearCol[3] >= 0.999
 	}
 	accessOn := v.surf.AccessibilityOn()
-	devOn := v.dev != nil && v.dev.enabled
+	devOn := v.devEmitItemNodesActive()
+	if v.dev != nil && v.dev.hasOverrides {
+		v.applyDevOverridesBeforeLayout()
+	}
 	fullDamage := !v.hasEmittedOnce || v.pendingFullDamage || vp != v.lastEmitVP || scale != v.lastEmitScale || clearCol != v.lastEmitClear || accessOn != v.lastEmitAccess
 
 	if !fullDamage && !v.orderEmitDirty && !v.nonLeafEmitDirty && len(v.deletedSegIDs) == 0 && !devOn && len(v.dirtySegNodes) > 0 {
@@ -936,6 +939,7 @@ func (v *View) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 		}
 	}
 
+	itemStartNode := len(ws.snap.Scene.Items)
 	// 3. Node own outer chrome (outer drop shadows, Fill, Brush, Border, Hover).
 	if vis.HasShadow {
 		maxRad := max(max(vis.Radii[0], vis.Radii[1]), max(vis.Radii[2], vis.Radii[3]))
@@ -1061,6 +1065,15 @@ func (v *View) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 	}
 	if sv := v.svgs[id]; sv != nil {
 		v.emitSVGNode(ws.snap, rect, sv)
+	}
+	if ws.devOn {
+		itemEndNode := len(ws.snap.Scene.Items)
+		for uint32(len(ws.snap.DevItemToNode)) < uint32(itemEndNode) {
+			ws.snap.DevItemToNode = append(ws.snap.DevItemToNode, 0)
+		}
+		for idx := itemStartNode; idx < itemEndNode; idx++ {
+			ws.snap.DevItemToNode[idx] = uint64(id)
+		}
 	}
 
 	// 5. Spatial Hit, Scroll, Anchor, Viewport & Lazy Accessibility.

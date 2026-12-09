@@ -26,6 +26,14 @@ type surfaceDevState struct {
 	snapshotNS   int64
 }
 
+// Renderer returns the L0 gpu.Renderer bound to this Surface (may be nil).
+func (s *Surface) Renderer() gpu.Renderer {
+	if s == nil {
+		return nil
+	}
+	return s.renderer
+}
+
 func (s *Surface) ensureDev() *surfaceDevState {
 	if s.dev == nil {
 		s.dev = &surfaceDevState{}

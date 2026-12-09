@@ -221,6 +221,9 @@ func (v *View) runScopeBuild(c *Ctx, scID ScopeID, force bool) {
 	}
 
 	if v.dev != nil {
+		if !v.dev.ctlAttached && ctl.Active() != nil {
+			v.attachDevControl()
+		}
 		v.devRecordScopeRebuild(scID)
 	}
 }
@@ -229,6 +232,7 @@ func (v *View) layoutPass() {
 	if v == nil || v.detached.Load() {
 		return
 	}
+	v.applyDevOverridesBeforeLayout()
 	v.onLayoutGen++
 	v.flushTextLeaves()
 	v.layoutAll()
