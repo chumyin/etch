@@ -1,8 +1,6 @@
 package ui
 
 import (
-	"math"
-
 	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/gfx/scene"
 	"github.com/ekesti/etch/gfx/svg"
@@ -59,21 +57,6 @@ func SVG(c *Ctx, doc *svg.Doc, opts ...SVGOpts) Handle {
 	return handle
 }
 
-type svgEmitSink struct {
-	v      *View
-	enc    *rt.Encoder
-	snap   *rt.FrameSnapshot
-	xfStk  []svgXFFrame
-	curMat scene.Transform2D
-	opStk  []float32
-	curOp  float32
-}
-
-type svgXFFrame struct {
-	mat   scene.Transform2D
-	xfIdx uint16
-}
-
 func mulTransform2D(a, b scene.Transform2D) scene.Transform2D {
 	return scene.Transform2D{
 		a[0]*b[0] + a[2]*b[1],
@@ -85,84 +68,64 @@ func mulTransform2D(a, b scene.Transform2D) scene.Transform2D {
 	}
 }
 
-func (s *svgEmitSink) PushTransform(m scene.Transform2D) {
-	s.xfStk = append(s.xfStk, svgXFFrame{mat: s.curMat, xfIdx: s.enc.CurrentTransform()})
-	s.curMat = mulTransform2D(s.curMat, m)
-	s.enc.PushTransform2D(s.curMat, false)
+type svgCanvasAdapter struct {
+	c *Canvas
 }
 
-func (s *svgEmitSink) PopTransform() {
-	if n := len(s.xfStk); n > 0 {
-		s.curMat = s.xfStk[n-1].mat
-		s.xfStk = s.xfStk[:n-1]
-	}
-	s.enc.PopTransform()
-}
+func (s *svgCanvasAdapter) PushTransform(m scene.Transform2D)             { s.c.PushTransform(m) }
+func (s *svgCanvasAdapter) PopTransform()                               { s.c.PopTransform() }
+func (s *svgCanvasAdapter) PushClipRect(r geom.RectF, radii [4]float32) { s.c.PushRoundedClip(r, radii) }
+func (s *svgCanvasAdapter) PopClip()                                    { s.c.PopClip() }
+func (s *svgCanvasAdapter) PushOpacity(opacity float32)                 { s.c.PushOpacity(opacity) }
+func (s *svgCanvasAdapter) PopOpacity()                                 { s.c.PopOpacity() }
 
-func (s *svgEmitSink) PushClipRect(r geom.RectF, radii [4]float32) {
-	var fl uint32
-	if radii != ([4]float32{}) && radii[0] == radii[1] && radii[1] == radii[2] && radii[2] == radii[3] {
-		fl = uint32(scene.ClipFlagUniform)
-	}
-	s.enc.PushClipRect([4]float32{float32(r.X), float32(r.Y), float32(r.W), float32(r.H)}, radii, fl)
-}
-
-func (s *svgEmitSink) PopClip() { s.enc.PopClip() }
-
-func (s *svgEmitSink) PushOpacity(opacity float32) {
-	s.opStk = append(s.opStk, s.curOp)
-	s.curOp *= opacity
-}
-
-func (s *svgEmitSink) PopOpacity() {
-	if n := len(s.opStk); n > 0 {
-		s.curOp = s.opStk[n-1]
-		s.opStk = s.opStk[:n-1]
-	}
-}
-
-func (s *svgEmitSink) emitCurve(p svg.Path, rule svg.FillRule, paint svg.Paint) {
+func (s *svgCanvasAdapter) emitPaintPath(p svg.Path, rule svg.FillRule, paint svg.Paint) {
 	if p.Empty() {
 		return
 	}
-	if s.v.svgCurveTbl == nil {
-		s.v.svgCurveTbl = scene.NewCurveTable()
-	}
-	shapeID, bbox, ok := s.v.svgCurveTbl.Intern(p.Hash, true, p.BuildCurve)
-	if !ok || shapeID == 0 {
+	if paint.Kind == svg.PaintLinearGradient || paint.Kind == svg.PaintRadialGradient {
+		_, bbox, _, ok := s.c.internCurve(p, rule)
+		if !ok {
+			return
+		}
+		g4 := [4]float32{bbox[0], bbox[1], bbox[2] - bbox[0], bbox[3] - bbox[1]}
+		s.c.emitCurveBrush(p, rule, svgPaintToBrush(paint, g4))
 		return
 	}
-	var fl scene.ItemFlags
-	if rule == svg.FillEvenOdd {
-		fl |= scene.FlagCurveEvenOdd
+	col := paint.Color
+	for i := range 4 {
+		col[i] *= s.c.curOp
 	}
-	xfFl := scene.PackXFFlags(s.enc.CurrentTransform(), fl)
-	g4 := [4]float32{bbox[0], bbox[1], bbox[2] - bbox[0], bbox[3] - bbox[1]}
-	switch paint.Kind {
-	case svg.PaintLinearGradient, svg.PaintRadialGradient:
-		s.enc.PushLayer(scene.LayerOp{Kind: scene.LayerOpPush, Opacity: 1, Bounds: geom.RectF{X: float64(g4[0]), Y: float64(g4[1]), W: float64(g4[2]), H: float64(g4[3])}})
-		s.enc.PushLayer(scene.LayerOp{Kind: scene.LayerOpMaskBegin, Mask: scene.MaskAlpha, Opacity: 1, Bounds: geom.RectF{X: float64(g4[0]), Y: float64(g4[1]), W: float64(g4[2]), H: float64(g4[3])}})
-		h := s.enc.EmitItem(scene.KindCurve, 0, 1, xfFl, g4, [4]float32{1, 1, 1, 1}, [4]float32{math.Float32frombits(uint32(shapeID))}, 0, bbox, scene.BucketUnified)
-		s.v.svgItemSlots = append(s.v.svgItemSlots, h.Slot)
-		s.enc.PopLayer()
-		br := svgPaintToBrush(paint, g4, s.curOp)
-		s.v.emitBrushRect(s.snap, geom.RectF{X: float64(g4[0]), Y: float64(g4[1]), W: float64(g4[2]), H: float64(g4[3])}, [4]float32{}, br)
-		s.enc.PopLayer()
-	default:
-		col := paint.Color
-		for i := range 4 {
-			col[i] *= s.curOp
-		}
-		h := s.enc.EmitItem(scene.KindCurve, 0, 1, xfFl, g4, col, [4]float32{math.Float32frombits(uint32(shapeID))}, 0, bbox, scene.BucketUnified)
-		s.v.svgItemSlots = append(s.v.svgItemSlots, h.Slot)
+	s.c.emitCurveSolid(p, rule, col)
+}
+
+func (s *svgCanvasAdapter) FillPath(path svg.Path, rule svg.FillRule, paint svg.Paint) {
+	s.emitPaintPath(path, rule, paint)
+}
+
+func (s *svgCanvasAdapter) StrokePath(path svg.Path, stroke svg.StrokeStyle, paint svg.Paint) {
+	cmds := svg.ExpandStroke(path.Cmds, stroke)
+	if len(cmds) > 0 {
+		s.emitPaintPath(svg.Path{Cmds: cmds}, svg.FillNonZero, paint)
 	}
 }
 
-func svgPaintToBrush(paint svg.Paint, g4 [4]float32, curOp float32) Brush {
+func (s *svgCanvasAdapter) DrawText(x, y float32, layout *text.Layout, paint svg.Paint) {
+	if layout == nil {
+		return
+	}
+	col := paint.Color
+	for i := range 4 {
+		col[i] *= s.c.curOp
+	}
+	s.c.v.emitShapedTextLayout(s.c.snap, layout, x, y, col, false, geom.RectF{})
+}
+
+func svgPaintToBrush(paint svg.Paint, g4 [4]float32) Brush {
 	stops := make([]GradientStop, paint.StopCount())
 	for i := range stops {
 		st := paint.StopAt(i)
-		stops[i] = ColorStop(st.Offset, PremulRGBA(st.Color[0]*curOp, st.Color[1]*curOp, st.Color[2]*curOp, st.Color[3]*curOp))
+		stops[i] = ColorStop(st.Offset, PremulRGBA(st.Color[0], st.Color[1], st.Color[2], st.Color[3]))
 	}
 	w, h := max(g4[2], 1e-6), max(g4[3], 1e-6)
 	var br Brush
@@ -185,51 +148,15 @@ func svgPaintToBrush(paint svg.Paint, g4 [4]float32, curOp float32) Brush {
 	return br
 }
 
-func (s *svgEmitSink) FillPath(path svg.Path, rule svg.FillRule, paint svg.Paint) {
-	s.emitCurve(path, rule, paint)
-}
-
-func (s *svgEmitSink) StrokePath(path svg.Path, stroke svg.StrokeStyle, paint svg.Paint) {
-	cmds := svg.ExpandStroke(path.Cmds, stroke)
-	if len(cmds) > 0 {
-		s.emitCurve(svg.Path{Cmds: cmds}, svg.FillNonZero, paint)
-	}
-}
-
-func (s *svgEmitSink) DrawText(x, y float32, layout *text.Layout, paint svg.Paint) {
-	if layout == nil {
-		return
-	}
-	col := paint.Color
-	for i := range 4 {
-		col[i] *= s.curOp
-	}
-	s.v.emitShapedTextLayout(s.snap, layout, x, y, col, false, geom.RectF{})
-}
-
 func (v *View) emitSVGNode(snap *rt.FrameSnapshot, rect geom.RectF, sv *svgNodeState) {
 	if sv == nil || sv.doc == nil {
 		return
 	}
-	var shaper svg.TextShaper
-	if v.textSys != nil {
-		shaper = svg.NewTextSystemShaper(v.textSys)
-	}
-	baseMat := scene.IdentityTransform()
-	if curXF := v.enc.CurrentTransform(); curXF != 0 && int(curXF) < len(snap.Scene.Transforms) {
-		h := snap.Scene.Transforms[curXF].H
-		baseMat = scene.Transform2D{h[0][0], h[1][0], h[0][1], h[1][1], h[0][3], h[1][3]}
-	}
-	sink := svgEmitSink{
-		v: v, enc: v.enc, snap: snap,
-		curMat: baseMat, curOp: 1,
-	}
-	sv.doc.Emit(&sink, rect, svg.DrawOptions{
+	v.prepareCanvas(snap).DrawSVG(sv.doc, rect, svg.DrawOptions{
 		CurrentColor:  sv.opts.CurrentColor.Premul(),
 		OverrideColor: sv.opts.Tint.Premul(),
 		HasOverride:   sv.opts.Tint.A > 0,
 		Dark:          sv.opts.Dark,
 		Fit:           sv.opts.Fit,
-		TextShaper:    shaper,
 	})
 }

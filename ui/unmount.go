@@ -107,6 +107,9 @@ func (v *View) clearSparseNodeState(id NodeID, mask uint32) {
 		delSparse(v.customs, id)
 	}
 	if mask&sparseDraw != 0 {
+		if ds := v.draws[id]; ds != nil && ds.segID != 0 && v.hasEmittedOnce {
+			v.deletedSegIDs = append(v.deletedSegIDs, ds.segID)
+		}
 		delSparse(v.draws, id)
 	}
 	if mask&sparseImage != 0 {

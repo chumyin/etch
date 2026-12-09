@@ -254,8 +254,8 @@ func ColorPicker(
 					ev.StopPropagation()
 				}
 			}).
-			Draw(func(e *rt.Encoder, bounds geom.RectF) {
-				drawSVPlane(e, bounds, curH, curS, curV)
+			Draw(func(cv *ui.Canvas, bounds geom.RectF) {
+				drawSVPlane(cv.Encoder(), bounds, curH, curS, curV)
 			})
 
 		parts.HueBar = parts.HueBar.
@@ -320,8 +320,8 @@ func ColorPicker(
 					ev.StopPropagation()
 				}
 			}).
-			Draw(func(e *rt.Encoder, bounds geom.RectF) {
-				drawHueBar(e, bounds, curH)
+			Draw(func(cv *ui.Canvas, bounds geom.RectF) {
+				drawHueBar(cv.Encoder(), bounds, curH)
 			})
 
 		if o.ShowAlpha {
@@ -387,8 +387,8 @@ func ColorPicker(
 						ev.StopPropagation()
 					}
 				}).
-				Draw(func(e *rt.Encoder, bounds geom.RectF) {
-					drawAlphaBar(e, bounds, curH, curS, curV, curA)
+				Draw(func(cv *ui.Canvas, bounds geom.RectF) {
+					drawAlphaBar(cv.Encoder(), bounds, curH, curS, curV, curA)
 				})
 		}
 

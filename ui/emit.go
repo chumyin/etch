@@ -181,6 +181,119 @@ func (v *View) isPureRetainedTextLeaf(id NodeID, st *LayoutStyle, vis *VisualFac
 		v.draws[id] == nil && v.images[id] == nil && v.svgs[id] == nil && hdr.FirstChild == 0
 }
 
+func (v *View) isPureRetainedDrawLeaf(id NodeID, st *LayoutStyle, vis *VisualFacet, hdr *NodeHeader, ds *drawNodeState) bool {
+	if ds == nil || (ds.fn == nil && ds.overFn == nil) || hdr.Kind != nodeBox || hdr.FirstChild != 0 {
+		return false
+	}
+	if _, hasCB := v.colorBinds[id]; hasCB {
+		return false
+	}
+	return !st.HasScroll && !vis.HasTransform && !vis.HasFLIP &&
+		!vis.HasOpacity && !vis.Isolate && vis.Mask == MaskNone &&
+		vis.BlurRadius <= 0 && vis.BackdropBlur <= 0 &&
+		!vis.HasColorFilter && !vis.HasExport && hdr.ClipMode == ClipNone &&
+		v.nodeInteractIf(id) == nil && hdr.HitFlags == 0 &&
+		hdr.Flags&(nodeFlagPortal|nodeFlagAnchor|nodeFlagAccess) == 0 &&
+		v.images[id] == nil && v.svgs[id] == nil
+}
+
+func (v *View) emitBoxShadows(id NodeID, vis *VisualFacet, rect geom.RectF, inset bool) {
+	if !vis.HasShadow {
+		return
+	}
+	maxRad := max(max(vis.Radii[0], vis.Radii[1]), max(vis.Radii[2], vis.Radii[3]))
+	var fl scene.ItemFlags
+	if inset {
+		fl = scene.FlagInsetShadow
+	}
+	for _, sh := range v.shadows[id] {
+		if !sh.active() || sh.Inset != inset {
+			continue
+		}
+		pad := float32(math.Ceil(float64(max(sh.Spread, 0) + max(sh.Blur, 0)*2.5)))
+		sx, sy := float32(rect.X)+sh.OffsetX, float32(rect.Y)+sh.OffsetY
+		v.enc.EmitItem(scene.KindShadow, 0, 0, scene.PackXFFlags(v.enc.CurrentTransform(), fl),
+			[4]float32{sx, sy, float32(rect.W), float32(rect.H)},
+			sh.Color.Premul(), [4]float32{sh.Blur, sh.Spread, maxRad, 0}, 0,
+			[4]float32{sx - pad, sy - pad, sx + float32(rect.W) + pad, sy + float32(rect.H) + pad},
+			scene.BucketUnified)
+	}
+}
+
+func (v *View) emitBoxSurface(id NodeID, snap *rt.FrameSnapshot, vis *VisualFacet, rect geom.RectF, leafOp bool, opVal float32, devOn bool) rt.ItemHandle {
+	var borderW float32
+	var borderCol [4]float32
+	if vis.HasBorder {
+		if b, ok := v.borders[id]; ok && b.active() {
+			borderW = max(b.Width, max(b.Sides[0], max(b.Sides[1], max(b.Sides[2], b.Sides[3]))))
+			borderCol = b.Color.Premul()
+		}
+	}
+	if vis.HasBrush {
+		var bgItem rt.ItemHandle
+		if br, ok := v.brushes[id]; ok && br.Active() {
+			bgItem = v.emitBrushRect(snap, rect, vis.Radii, br)
+		}
+		if borderW > 0 && rect.W > 0 && rect.H > 0 {
+			v.enc.FillRectBorder(rect, vis.Radii, [4]float32{}, borderW, borderCol, 0, scene.KindRect, scene.BucketUnified)
+		}
+		return bgItem
+	}
+	if (vis.HasBg || borderW > 0) && rect.W > 0 && rect.H > 0 {
+		col := vis.BgRGBA
+		if !vis.HasBg {
+			col = [4]float32{}
+		}
+		initCol := col
+		if leafOp {
+			a := clamp01(opVal)
+			initCol = [4]float32{col[0] * a, col[1] * a, col[2] * a, col[3] * a}
+		}
+		bgItem := v.enc.FillRectBorder(rect, vis.Radii, initCol, borderW, borderCol, 0, scene.KindRect, scene.BucketUnified)
+		if devOn && bgItem.Gen != 0 {
+			v.tagDevItemNode(snap, bgItem.Slot, uint64(id))
+		}
+		return bgItem
+	}
+	return rt.ItemHandle{}
+}
+
+func (v *View) tagDevItemNode(snap *rt.FrameSnapshot, slot uint32, nodeID uint64) {
+	for uint32(len(snap.DevItemToNode)) <= slot {
+		snap.DevItemToNode = append(snap.DevItemToNode, 0)
+	}
+	snap.DevItemToNode[slot] = nodeID
+}
+
+func (v *View) emitDrawLeafSegment(id NodeID, batch *rt.CommitBatch, snap *rt.FrameSnapshot, box *LayoutBox, vis *VisualFacet, ds *drawNodeState, emitDamage, devOn bool) {
+	mark := v.enc.MarkSegment()
+	rect := geom.RectF{X: float64(box.AbsX), Y: float64(box.AbsY), W: float64(box.Rect[2]), H: float64(box.Rect[3])}
+	v.emitBoxShadows(id, vis, rect, false)
+	_ = v.emitBoxSurface(id, snap, vis, rect, false, 1, devOn)
+	v.emitBoxShadows(id, vis, rect, true)
+	if ds.fn != nil {
+		ds.fn(v.prepareCanvas(snap), rect)
+	}
+	if ds.overFn != nil {
+		ds.overFn(v.prepareCanvas(snap), rect)
+	}
+	nb, hasNB := rt.ComputeRangeLocalBounds(&snap.Scene, int(mark.ItemStart))
+	delta := batch.AcquireDelta(ds.segID)
+	v.enc.FinishSegment(mark, ds.segID, box.AbsX, box.AbsY, devOn, delta)
+	delta.Dynamic = true
+	if emitDamage {
+		if ds.segHasBnds {
+			delta.LocalDamage = append(delta.LocalDamage, ds.segLocalBnds)
+		}
+		if hasNB {
+			delta.LocalDamage = append(delta.LocalDamage, nb)
+		}
+	}
+	ds.segAbsX, ds.segAbsY = box.AbsX, box.AbsY
+	ds.segRect = box.Rect
+	ds.segLocalBnds, ds.segHasBnds, ds.segValid = nb, hasNB, true
+}
+
 func (v *View) captureSegEmitCtx(snap *rt.FrameSnapshot, scale float32, hasClip bool, clip geom.RectF) segEmitCtx {
 	curXF, curClip := v.enc.CurrentTransform(), v.enc.CurrentClip()
 	hasParClip, parClipNode := v.enc.CurrentClipSnap()
@@ -400,6 +513,13 @@ func (v *View) tryEmitDirtySegmentsFast(w, h, scale float32, clearCol [4]float32
 				!tx.segValid || tx.segID == 0 || box.AbsX != tx.segOX || box.AbsY != tx.segOY || col != tx.segCol {
 				return false
 			}
+		case nodeBox:
+			ds := v.draws[id]
+			if accessOn || !v.isPureRetainedDrawLeaf(id, st, vis, hdr, ds) ||
+				!ds.segValid || ds.segID == 0 || ds.segCtx.scale != scale ||
+				box.AbsX != ds.segAbsX || box.AbsY != ds.segAbsY || box.Rect != ds.segRect {
+				return false
+			}
 		default:
 			return false
 		}
@@ -518,6 +638,13 @@ func (v *View) tryEmitDirtySegmentsFast(w, h, scale float32, clearCol [4]float32
 				tx.segLocalBnds, tx.segHasBnds = nb, hasNB
 				tx.segLayout, tx.segW = tx.layout, box.Rect[2]
 			}
+			hdr.Dirty &^= nodeDirtySubtreeEmit | nodeDirtyEmitSelf
+			v.clearEmitDirtyUp(id)
+
+		case nodeBox:
+			ds := v.draws[id]
+			v.beginStandaloneSegCtx(w, h, scale, &ds.segCtx)
+			v.emitDrawLeafSegment(id, batch, &v.encSnap, box, vis, ds, true, false)
 			hdr.Dirty &^= nodeDirtySubtreeEmit | nodeDirtyEmitSelf
 			v.clearEmitDirtyUp(id)
 		}
@@ -643,6 +770,10 @@ func (v *View) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 		} else if hdr.isAlive() && hdr.Kind == nodeText && hdr.TextIdx != 0 {
 			if tx := v.nodeText(id); tx != nil && tx.segValid {
 				tx.segValid = false
+			}
+		} else if hdr.isAlive() && hdr.Kind == nodeBox {
+			if ds := v.draws[id]; ds != nil && ds.segValid {
+				ds.segValid = false
 			}
 		}
 		return false
@@ -833,6 +964,41 @@ func (v *View) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 			tx.segValid, tx.segHasBnds = false, false
 		}
 	}
+	if hdr.Kind == nodeBox && v.enc.CurrentSpan() == 0 && !ws.accessOn && !ws.devOn {
+		if ds := v.draws[id]; v.isPureRetainedDrawLeaf(id, st, vis, hdr, ds) {
+			v.childScopeCounter++
+			scCtx := v.captureSegEmitCtx(ws.snap, ws.scale, hasClip, clip)
+			clean := hdr.Dirty&(nodeDirtySubtreeEmit|nodeDirtyEmitSelf) == 0 && ds.segRect == box.Rect
+			if ds.segValid && ds.segID != 0 && clean && ds.segCtx.scale == ws.scale && ds.segAbsX == box.AbsX && ds.segAbsY == box.AbsY &&
+				ds.segCtx.parentXF == scCtx.parentXF && ds.segCtx.hasParClip == scCtx.hasParClip &&
+				(!scCtx.hasParClip || ds.segCtx.parClip == scCtx.parClip) && (!hasClip || (ds.segCtx.hasClip && ds.segCtx.clip == clip)) {
+				ds.segCtx.xfIdx, ds.segCtx.clipIdx = scCtx.xfIdx, scCtx.clipIdx
+				v.flushChrome(ws, false)
+				ws.batch.Order = append(ws.batch.Order, rt.OrderEntry{ID: ds.segID, BaseXF: scCtx.xfIdx, BaseClip: scCtx.clipIdx})
+				ws.chromeMark = v.enc.MarkSegment()
+				hdr.Flags |= nodeFlagEmitted
+				return false
+			}
+			v.flushChrome(ws, false)
+			if ds.segID == 0 {
+				ds.segID = v.allocSegID()
+			}
+			v.emitDrawLeafSegment(id, ws.batch, ws.snap, box, vis, ds, !ws.batch.FullDamage && (!clean || ds.segAbsX != box.AbsX || ds.segAbsY != box.AbsY), ws.devOn)
+			ds.segCtx = scCtx
+			ws.batch.Order = append(ws.batch.Order, rt.OrderEntry{ID: ds.segID, BaseXF: scCtx.xfIdx, BaseClip: scCtx.clipIdx})
+			ws.chromeMark = v.enc.MarkSegment()
+			hdr.Flags |= nodeFlagEmitted
+			hdr.Dirty &^= nodeDirtySubtreeEmit | nodeDirtyEmitSelf
+			return false
+		}
+	}
+	if ds := v.draws[id]; ds != nil && (ds.segValid || ds.segID != 0) {
+		if ds.segID != 0 {
+			ws.batch.Deletes = append(ws.batch.Deletes, ds.segID)
+			ds.segID = 0
+		}
+		ds.segValid, ds.segHasBnds = false, false
+	}
 	if hdr.Kind == nodeScope && hdr.OwnedScope >= 2 {
 		v.childScopeCounter++
 	}
@@ -951,63 +1117,18 @@ func (v *View) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 
 	itemStartNode := len(ws.snap.Scene.Items)
 	// 3. Node own outer chrome (outer drop shadows, Fill, Brush, Border, Hover).
-	if vis.HasShadow {
-		maxRad := max(max(vis.Radii[0], vis.Radii[1]), max(vis.Radii[2], vis.Radii[3]))
-		for _, sh := range v.shadows[id] {
-			if !sh.active() || sh.Inset {
-				continue
-			}
-			pad := float32(math.Ceil(float64(max(sh.Spread, 0) + max(sh.Blur, 0)*2.5)))
-			sx, sy := float32(rect.X)+sh.OffsetX, float32(rect.Y)+sh.OffsetY
-			v.enc.EmitItem(scene.KindShadow, 0, 0, scene.PackXFFlags(v.enc.CurrentTransform(), 0),
-				[4]float32{sx, sy, float32(rect.W), float32(rect.H)},
-				sh.Color.Premul(), [4]float32{sh.Blur, sh.Spread, maxRad, 0}, 0,
-				[4]float32{sx - pad, sy - pad, sx + float32(rect.W) + pad, sy + float32(rect.H) + pad},
-				scene.BucketUnified)
-		}
-	}
-
-	var borderW float32
-	var borderCol [4]float32
-	if vis.HasBorder {
-		if b, ok := v.borders[id]; ok && b.active() {
-			borderW = max(b.Width, max(b.Sides[0], max(b.Sides[1], max(b.Sides[2], b.Sides[3]))))
-			borderCol = b.Color.Premul()
-		}
-	}
-
-	var bgItem rt.ItemHandle
-	if vis.HasBrush {
-		if br, ok := v.brushes[id]; ok && br.Active() {
-			bgItem = v.emitBrushRect(ws.snap, rect, vis.Radii, br)
-		}
-		if borderW > 0 && rect.W > 0 && rect.H > 0 {
-			v.enc.FillRectBorder(rect, vis.Radii, [4]float32{}, borderW, borderCol, 0, scene.KindRect, scene.BucketUnified)
-		}
-	} else if (vis.HasBg || borderW > 0) && rect.W > 0 && rect.H > 0 {
+	v.emitBoxShadows(id, vis, rect, false)
+	bgItem := v.emitBoxSurface(id, ws.snap, vis, rect, leafOp, opVal, ws.devOn)
+	if bgItem.Gen != 0 && !vis.HasBrush && (vis.HasBg || vis.HasBorder) {
 		col := vis.BgRGBA
 		if !vis.HasBg {
 			col = [4]float32{}
 		}
-		initCol := col
 		if leafOp {
-			a := clamp01(opVal)
-			initCol = [4]float32{col[0] * a, col[1] * a, col[2] * a, col[3] * a}
-		}
-		bgItem = v.enc.FillRectBorder(rect, vis.Radii, initCol, borderW, borderCol, 0, scene.KindRect, scene.BucketUnified)
-		if bgItem.Gen != 0 {
-			if ws.devOn {
-				for uint32(len(ws.snap.DevItemToNode)) <= bgItem.Slot {
-					ws.snap.DevItemToNode = append(ws.snap.DevItemToNode, 0)
-				}
-				ws.snap.DevItemToNode[bgItem.Slot] = uint64(id)
-			}
-			if leafOp {
-				v.enc.BindChannel(rt.ChannelBind{TargetKind: rt.TargetParamColor, Channel: opCh, ItemSlot: bgItem.Slot, ToColor: col, Bounds: rect})
-			} else if cb, ok := v.colorBinds[id]; ok && cb.bg.handle != 0 {
-				if ch, fromC, toC, okCh := v.resolveColorChannel(cb.bg, &v.ctx); okCh {
-					v.enc.BindChannel(rt.ChannelBind{TargetKind: rt.TargetParamColor, Channel: ch, ItemSlot: bgItem.Slot, FromColor: fromC, ToColor: toC, Bounds: rect})
-				}
+			v.enc.BindChannel(rt.ChannelBind{TargetKind: rt.TargetParamColor, Channel: opCh, ItemSlot: bgItem.Slot, ToColor: col, Bounds: rect})
+		} else if cb, ok := v.colorBinds[id]; ok && cb.bg.handle != 0 {
+			if ch, fromC, toC, okCh := v.resolveColorChannel(cb.bg, &v.ctx); okCh {
+				v.enc.BindChannel(rt.ChannelBind{TargetKind: rt.TargetParamColor, Channel: ch, ItemSlot: bgItem.Slot, FromColor: fromC, ToColor: toC, Bounds: rect})
 			}
 		}
 	}
@@ -1046,29 +1167,16 @@ func (v *View) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 		v.enc.PushClipRect([4]float32{box.AbsX, box.AbsY, box.Rect[2], box.Rect[3]}, radii, clipFlags)
 	}
 
-	if vis.HasShadow {
-		maxRad := max(max(vis.Radii[0], vis.Radii[1]), max(vis.Radii[2], vis.Radii[3]))
-		for _, sh := range v.shadows[id] {
-			if !sh.active() || !sh.Inset {
-				continue
-			}
-			pad := float32(math.Ceil(float64(max(sh.Spread, 0) + max(sh.Blur, 0)*2.5)))
-			sx, sy := float32(rect.X)+sh.OffsetX, float32(rect.Y)+sh.OffsetY
-			v.enc.EmitItem(scene.KindShadow, 0, 0, scene.PackXFFlags(v.enc.CurrentTransform(), scene.FlagInsetShadow),
-				[4]float32{sx, sy, float32(rect.W), float32(rect.H)},
-				sh.Color.Premul(), [4]float32{sh.Blur, sh.Spread, maxRad, 0}, 0,
-				[4]float32{sx - pad, sy - pad, sx + float32(rect.W) + pad, sy + float32(rect.H) + pad},
-				scene.BucketUnified)
-		}
-	}
+	v.emitBoxShadows(id, vis, rect, true)
 
 	if hdr.Kind == nodeText {
 		if v.emitTextNode(id, ws, box, vis, childHasClip, childClip) {
 			skipped = true
 		}
 	}
-	if fn := v.draws[id]; fn != nil {
-		fn(v.enc, rect)
+	ds := v.draws[id]
+	if ds != nil && ds.fn != nil {
+		ds.fn(v.prepareCanvas(ws.snap), rect)
 	}
 	if im := v.images[id]; im != nil {
 		v.emitImageNode(id, rect, im)
@@ -1191,6 +1299,15 @@ func (v *View) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 	if pushedScrollXF {
 		v.enc.PopTransform()
 	}
+	if ds != nil && ds.overFn != nil {
+		overStart := len(ws.snap.Scene.Items)
+		ds.overFn(v.prepareCanvas(ws.snap), rect)
+		if ws.devOn {
+			for idx := overStart; idx < len(ws.snap.Scene.Items); idx++ {
+				v.tagDevItemNode(ws.snap, uint32(idx), uint64(id))
+			}
+		}
+	}
 	if pushedClip {
 		v.enc.PopClip()
 	}
@@ -1228,21 +1345,44 @@ func (v *View) bindTransformChannels(id NodeID, xfIdx uint16, base scene.Transfo
 }
 
 func (v *View) emitBrushRect(snap *rt.FrameSnapshot, rect geom.RectF, radii [4]float32, br Brush) rt.ItemHandle {
+	return v.emitBrushRectOpacity(snap, rect, radii, br, 1)
+}
+
+func (v *View) emitBrushRectOpacity(snap *rt.FrameSnapshot, rect geom.RectF, radii [4]float32, br Brush, op float32) rt.ItemHandle {
 	stopStart := uint32(len(snap.Scene.GradStops))
 	stopCount := uint32(br.StopCount())
 	for i := range int(stopCount) {
 		st := br.StopAt(i)
-		snap.Scene.GradStops = append(snap.Scene.GradStops, scene.GradientStopGPU{Color: st.Color.Premul(), Offset: st.Offset})
+		p := st.Color.Premul()
+		if op < 1 {
+			p[0] *= op
+			p[1] *= op
+			p[2] *= op
+			p[3] *= op
+		}
+		snap.Scene.GradStops = append(snap.Scene.GradStops, scene.GradientStopGPU{Color: p, Offset: st.Offset})
 	}
 	var c0, c1 [4]float32
 	var t0, t1 float32
 	if stopCount > 0 {
 		s0 := br.StopAt(0)
 		c0, t0 = s0.Color.Premul(), s0.Offset
+		if op < 1 {
+			c0[0] *= op
+			c0[1] *= op
+			c0[2] *= op
+			c0[3] *= op
+		}
 	}
 	if stopCount > 1 {
 		s1 := br.StopAt(int(stopCount - 1))
 		c1, t1 = s1.Color.Premul(), s1.Offset
+		if op < 1 {
+			c1[0] *= op
+			c1[1] *= op
+			c1[2] *= op
+			c1[3] *= op
+		}
 	}
 	spreadAndInterp := uint32(br.Spread)
 	var bKind scene.BrushKind = scene.BrushLinearGradient
@@ -1303,45 +1443,49 @@ func textShadeForColor(col [4]float32) text.Shade {
 	)
 }
 
+func (v *View) appendGlyphLocked(buf []scene.GlyphPosInput, line *text.Line, g text.Glyph, ox, oy, lineBaseY, scale float32, shade text.Shade, lineSeq uint32) []scene.GlyphPosInput {
+	penX := (ox + g.X) * scale
+	img := v.textSys.GlyphLocked(g.Font, g.ID, scale, penX, shade, false)
+	if !img.OK || img.W == 0 || img.H == 0 {
+		return buf
+	}
+	ak := img.AtlasKind()
+	pa := v.textSys.MaskAtlas
+	if ak == scene.AtlasColor {
+		pa = v.textSys.ColorAtlas
+	} else if ak == scene.AtlasShape {
+		pa = v.textSys.ShapeAtlas
+	}
+	pw, ph := float32(1), float32(1)
+	if pa != nil {
+		if pg := pa.Page(atlas.PageID(img.Page)); pg != nil && pg.W > 0 && pg.H > 0 {
+			pw, ph = float32(pg.W), float32(pg.H)
+		}
+	}
+	metric := scene.GlyphMetric{
+		U0: float32(img.X) / pw, V0: float32(img.Y) / ph,
+		DU: float32(img.W) / pw, DV: float32(img.H) / ph,
+		W: float32(img.W) / scale, H: float32(img.H) / scale,
+		Page: uint32(img.Page), AtlasKind: uint32(ak),
+	}
+	mIdx := v.enc.ResolveGlyphMetric(metric)
+	flags := uint16(scene.FlagSnapText)
+	if img.Colored {
+		flags |= uint16(scene.FlagColorEmoji)
+	}
+	penY := (oy + lineBaseY + line.GlyphY(g)) * scale
+	localX := (float32(math.Floor(float64(penX)))+img.Left)/scale - ox
+	localY := (float32(math.Floor(float64(penY+0.5)))+img.Top)/scale - oy
+	return append(buf, scene.GlyphPosInput{X: localX, Y: localY, MetricIdx: mIdx, Flags: flags, LineIdx: lineSeq})
+}
+
 func (v *View) appendLineGlyphsLocked(buf []scene.GlyphPosInput, line *text.Line, ox, oy, lineBaseY, scale float32, shade text.Shade, lineSeq uint32) []scene.GlyphPosInput {
 	for gi := range line.Glyphs {
 		g := line.Glyphs[gi]
 		if g.Object || g.Font == nil {
 			continue
 		}
-		penX := (ox + g.X) * scale
-		img := v.textSys.GlyphLocked(g.Font, g.ID, scale, penX, shade, false)
-		if !img.OK || img.W == 0 || img.H == 0 {
-			continue
-		}
-		ak := img.AtlasKind()
-		pa := v.textSys.MaskAtlas
-		if ak == scene.AtlasColor {
-			pa = v.textSys.ColorAtlas
-		} else if ak == scene.AtlasShape {
-			pa = v.textSys.ShapeAtlas
-		}
-		pw, ph := float32(1), float32(1)
-		if pa != nil {
-			if pg := pa.Page(atlas.PageID(img.Page)); pg != nil && pg.W > 0 && pg.H > 0 {
-				pw, ph = float32(pg.W), float32(pg.H)
-			}
-		}
-		metric := scene.GlyphMetric{
-			U0: float32(img.X) / pw, V0: float32(img.Y) / ph,
-			DU: float32(img.W) / pw, DV: float32(img.H) / ph,
-			W: float32(img.W) / scale, H: float32(img.H) / scale,
-			Page: uint32(img.Page), AtlasKind: uint32(ak),
-		}
-		mIdx := v.enc.ResolveGlyphMetric(metric)
-		flags := uint16(scene.FlagSnapText)
-		if img.Colored {
-			flags |= uint16(scene.FlagColorEmoji)
-		}
-		penY := (oy + lineBaseY + line.GlyphY(g)) * scale
-		localX := (float32(math.Floor(float64(penX)))+img.Left)/scale - ox
-		localY := (float32(math.Floor(float64(penY+0.5)))+img.Top)/scale - oy
-		buf = append(buf, scene.GlyphPosInput{X: localX, Y: localY, MetricIdx: mIdx, Flags: flags, LineIdx: lineSeq})
+		buf = v.appendGlyphLocked(buf, line, g, ox, oy, lineBaseY, scale, shade, lineSeq)
 	}
 	return buf
 }

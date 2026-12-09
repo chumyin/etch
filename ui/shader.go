@@ -6,7 +6,6 @@ import (
 	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/gfx/gpu"
 	"github.com/ekesti/etch/gfx/scene"
-	"github.com/ekesti/etch/rt"
 	"github.com/ekesti/etch/sys/input"
 )
 
@@ -43,8 +42,9 @@ func Shader(c *Ctx, mat gpu.MaterialHandle, opts ...ShaderOpts) Handle {
 		h = h.Access(Access{Role: input.RoleImage, Label: o.Alt})
 	}
 	if h.id != 0 && c != nil && c.v != nil && mat.Valid() {
-		h = h.Draw(func(enc *rt.Encoder, rect geom.RectF) {
-			if rect.W <= 0 || rect.H <= 0 {
+		h = h.Draw(func(cv *Canvas, rect geom.RectF) {
+			enc := cv.Encoder()
+			if enc == nil || rect.W <= 0 || rect.H <= 0 {
 				return
 			}
 			tint := [4]float32{1, 1, 1, 1}

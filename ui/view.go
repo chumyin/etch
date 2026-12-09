@@ -62,7 +62,8 @@ type View struct {
 	filters         map[NodeID]filterNodeState
 	grids           map[NodeID]gridTracksState
 	customs         map[NodeID]CustomLayout
-	draws           map[NodeID]func(*rt.Encoder, geom.RectF)
+	draws           map[NodeID]*drawNodeState
+	drawCanvas      *Canvas
 	images          map[NodeID]*imageNodeState
 	svgs            map[NodeID]*svgNodeState
 	scrolls         map[NodeID]*scrollNodeState
@@ -95,6 +96,8 @@ type View struct {
 	asyncDirtyScopes []ScopeID
 	needsBuild       atomic.Bool
 	needsLayout      atomic.Bool
+	needsEmit        atomic.Bool
+	frameNow         atomic.Int64
 
 	dirtyScopes        []ScopeID
 	rebuiltScopes      []ScopeID
@@ -351,6 +354,17 @@ func (c *Ctx) PopupMenu(m *menu.Menu, x, y float64) bool {
 	return m.PopupOnSurface(c.v.surf, x, y, c.v.Post)
 }
 
+// Now returns the monotonic frame timestamp for c's View.
+func (c *Ctx) Now() time.Duration {
+	if c == nil || c.v == nil {
+		return 0
+	}
+	if ns := c.v.frameNow.Load(); ns > 0 {
+		return time.Duration(ns)
+	}
+	return time.Since(c.v.baseTime)
+}
+
 // RebuildFrame drains pending Posts/scopes, rebuilds dirty scopes, solves layout,
 // encodes a fresh FrameSnapshot, and publishes it wait-free to L1 rt.Surface.
 func (v *View) RebuildFrame() {
@@ -360,13 +374,22 @@ func (v *View) RebuildFrame() {
 	v.drainPosts()
 	v.drainAsyncDirtyScopes()
 	needBuild := v.needsBuild.Swap(false)
+	needEmit := v.needsEmit.Swap(false)
+	didBuild := false
 	if !v.builtOnce.Load() || needBuild || len(v.dirtyScopes) > 0 {
 		v.buildDirty()
+		didBuild = true
 	}
-	v.layoutPass()
-	v.syncTrapStack(true)
-	v.resolvePendingFocusAndScroll()
-	v.emitSnapshot()
+	if didBuild || v.needsLayout.Load() || v.viewportResized || len(v.dirtyBoundaries) > 0 || len(v.rebuiltScopes) > 0 {
+		v.layoutPass()
+		v.syncTrapStack(true)
+		v.resolvePendingFocusAndScroll()
+		v.emitSnapshot()
+		return
+	}
+	if needEmit {
+		v.emitSnapshot()
+	}
 }
 
 func (v *View) onAttach() {
@@ -420,7 +443,7 @@ func (v *View) runAsyncL2() {
 			v.advanceTimers(time.Since(v.baseTime))
 		}
 		v.drainPosts()
-		if !v.builtOnce.Load() || v.needsBuild.Load() || v.needsLayout.Load() || v.hasAsyncDirtyScopes() {
+		if !v.builtOnce.Load() || v.needsBuild.Load() || v.needsLayout.Load() || v.needsEmit.Load() || v.hasAsyncDirtyScopes() {
 			v.RebuildFrame()
 		}
 	}
@@ -431,9 +454,12 @@ func (v *View) StepFrame(dt, now time.Duration) (bool, error) {
 	if v == nil || v.detached.Load() {
 		return false, nil
 	}
+	if ns := now.Nanoseconds(); ns > 0 {
+		v.frameNow.Store(ns)
+	}
 	if v.asyncL2.Load() {
 		rendered, err := v.surf.StepFrame(dt, now)
-		if v.surf.HasPendingL2Signals() || v.needsBuild.Load() || v.needsLayout.Load() || v.hasAsyncDirtyScopes() {
+		if v.surf.HasPendingL2Signals() || v.needsBuild.Load() || v.needsLayout.Load() || v.needsEmit.Load() || v.hasAsyncDirtyScopes() {
 			v.wakeL2()
 		}
 		return rendered, err
@@ -441,7 +467,7 @@ func (v *View) StepFrame(dt, now time.Duration) (bool, error) {
 	v.notifyViewportAndScaleScopes()
 	v.advanceTimers(now)
 	v.drainPosts()
-	if !v.builtOnce.Load() || v.needsBuild.Load() || v.needsLayout.Load() {
+	if !v.builtOnce.Load() || v.needsBuild.Load() || v.needsLayout.Load() || v.needsEmit.Load() {
 		v.RebuildFrame()
 	}
 	rendered, err := v.surf.StepFrame(dt, now)
@@ -518,6 +544,14 @@ func (v *View) markBuildDirty() {
 
 func (v *View) markLayoutDirty() {
 	v.needsLayout.Store(true)
+	v.wakeL2()
+	if v.surf != nil && !v.asyncL2.Load() {
+		v.surf.RequestWake()
+	}
+}
+
+func (v *View) markEmitDirty() {
+	v.needsEmit.Store(true)
 	v.wakeL2()
 	if v.surf != nil && !v.asyncL2.Load() {
 		v.surf.RequestWake()

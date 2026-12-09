@@ -1500,7 +1500,7 @@ func (st *SceneStore) materializeFrom(prefixLen int, gen uint64, work *scene.GPU
 					sp.LayerOpIdx = opOff + (sp.LayerOpIdx - seg.layerOpStart)
 				}
 			}
-			if int(curSpan) < int(spanOff) && work.Spans[spanOff].FirstItem >= work.Spans[curSpan].FirstItem {
+			if int(spanOff) < len(work.Spans) && int(curSpan) < int(spanOff) && work.Spans[spanOff].FirstItem >= work.Spans[curSpan].FirstItem {
 				work.Spans[curSpan].ItemCount = work.Spans[spanOff].FirstItem - work.Spans[curSpan].FirstItem
 			}
 			work.LayerOps = append(work.LayerOps, seg.layerOps...)
@@ -1521,6 +1521,9 @@ func (st *SceneStore) materializeFrom(prefixLen int, gen uint64, work *scene.GPU
 			}
 			if len(work.Spans) > 0 {
 				curSpan = uint32(len(work.Spans) - 1)
+				if uint32(len(work.Items)) >= work.Spans[curSpan].FirstItem {
+					work.Spans[curSpan].ItemCount = uint32(len(work.Items)) - work.Spans[curSpan].FirstItem
+				}
 			}
 		} else if int(curSpan) < len(work.Spans) {
 			work.Spans[curSpan].ItemCount = uint32(len(work.Items)) - work.Spans[curSpan].FirstItem

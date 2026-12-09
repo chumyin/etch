@@ -294,7 +294,8 @@ func Icon(c *ui.Ctx, def Def, opts ...IconOpts) ui.Handle {
 		})
 	}
 
-	return h.Draw(func(enc *rt.Encoder, bounds geom.RectF) {
+	return h.Draw(func(cv *ui.Canvas, bounds geom.RectF) {
+		enc := cv.Encoder()
 		bw := float32(bounds.W)
 		bh := float32(bounds.H)
 		if enc == nil || bw <= 0 || bh <= 0 || len(def.Paths) == 0 {
@@ -388,7 +389,6 @@ func Image(c *ui.Ctx, img gpu.ImageHandle, opts ...ImageOpts) ui.Handle {
 	if tintColor.A <= 0 {
 		tintColor = ui.RGBA(1, 1, 1, 1)
 	}
-	tint := tintColor.Premul()
 
 	handle := ui.Box(c).Size(ui.Px(w), ui.Px(h))
 	if o.Label != "" || o.TestID != "" {
@@ -399,22 +399,11 @@ func Image(c *ui.Ctx, img gpu.ImageHandle, opts ...ImageOpts) ui.Handle {
 		})
 	}
 
-	return handle.Draw(func(enc *rt.Encoder, bounds geom.RectF) {
-		if enc == nil || img.ID == 0 || bounds.W <= 0 || bounds.H <= 0 {
+	return handle.Draw(func(cv *ui.Canvas, bounds geom.RectF) {
+		if img.ID == 0 || bounds.W <= 0 || bounds.H <= 0 {
 			return
 		}
-		enc.EmitItem(
-			scene.KindImage,
-			scene.ParamID(img.ID),
-			0,
-			scene.PackXFFlags(enc.CurrentTransform(), 0),
-			[4]float32{float32(bounds.X), float32(bounds.Y), float32(bounds.W), float32(bounds.H)},
-			tint,
-			[4]float32{float32(uv.X), float32(uv.Y), float32(uv.W), float32(uv.H)},
-			o.Radius,
-			[4]float32{float32(bounds.X), float32(bounds.Y), float32(bounds.X + bounds.W), float32(bounds.Y + bounds.H)},
-			scene.BucketUnified,
-		)
+		cv.DrawImage(bounds, img, uv, tintColor, o.Radius)
 	})
 }
 

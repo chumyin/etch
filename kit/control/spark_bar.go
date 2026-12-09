@@ -217,9 +217,9 @@ func StackedBarChart(
 					ev.StopPropagation()
 				}
 			}).
-			Draw(func(e *rt.Encoder, bounds geom.RectF) {
+			Draw(func(cv *ui.Canvas, bounds geom.RectF) {
 				drawStackedBarChart(
-					e,
+					cv.Encoder(),
 					bounds,
 					samples,
 					maxVal,

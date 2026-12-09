@@ -5,8 +5,6 @@ import (
 
 	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/gfx/gpu"
-	"github.com/ekesti/etch/gfx/scene"
-	"github.com/ekesti/etch/rt"
 	"github.com/ekesti/etch/sys/input"
 	"github.com/ekesti/etch/ui"
 )
@@ -119,31 +117,12 @@ func Texture(c *ui.Ctx, tex gpu.TextureHandle, opts ...TextureOpts) ui.Handle {
 			Label: o.Alt,
 		})
 	}
-	tint := [4]float32{1, 1, 1, 1}
-	if o.Tint != (ui.Color{}) {
-		tint = o.Tint.Premul()
-	}
-	h = h.Draw(func(enc *rt.Encoder, bounds geom.RectF) {
+	h = h.Draw(func(cv *ui.Canvas, bounds geom.RectF) {
 		if !tex.Valid() || bounds.W <= 0 || bounds.H <= 0 {
 			return
 		}
 		dst, uv := computeImageFitRects(bounds, srcW, srcH, o.Fit)
-		flags := scene.FlagExternalTex
-		if o.FilterNearest {
-			flags |= scene.FlagFilterNearest
-		}
-		enc.EmitItem(
-			scene.KindImage,
-			scene.ParamID(tex.ID),
-			0,
-			scene.PackXFFlags(enc.CurrentTransform(), flags),
-			[4]float32{float32(dst.X), float32(dst.Y), float32(dst.W), float32(dst.H)},
-			tint,
-			[4]float32{float32(uv.X), float32(uv.Y), float32(uv.W), float32(uv.H)},
-			0,
-			[4]float32{float32(dst.X), float32(dst.Y), float32(dst.X + dst.W), float32(dst.Y + dst.H)},
-			scene.BucketUnified,
-		)
+		cv.DrawTexture(dst, tex, uv, o.Tint, 0, o.FilterNearest)
 	})
 	return h
 }

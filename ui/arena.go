@@ -112,6 +112,10 @@ func (v *View) trackNodeEmitDirty(id NodeID, structural bool) {
 			return
 		}
 	}
+	if ds := v.draws[id]; ds != nil && ds.segValid && ds.segID != 0 {
+		v.enqueueDirtySegNode(id)
+		return
+	}
 	for cur := id; cur != 0 && int(cur) < v.nodeLen(); cur = v.hdr(cur).Parent {
 		h := v.hdr(cur)
 		if h.Kind == nodeScope && h.OwnedScope >= 2 && int(h.OwnedScope) < len(v.scopes) {

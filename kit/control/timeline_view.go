@@ -502,8 +502,8 @@ func TimelineChart(
 						}
 					}
 				}).
-				Draw(func(e *rt.Encoder, bounds geom.RectF) {
-					drawTimelineChart(e, bounds, mem, samples, curVP, curSel, maxVal, curHover, curSelected, o)
+				Draw(func(cv *ui.Canvas, bounds geom.RectF) {
+					drawTimelineChart(cv.Encoder(), bounds, mem, samples, curVP, curSel, maxVal, curHover, curSelected, o)
 				})
 
 			if mem.cursor != 0 {
