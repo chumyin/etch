@@ -104,8 +104,11 @@ func (v *View) syncTextInput() {
 		caretRect.X, caretRect.Y = caretRect.X+float64(wx), caretRect.Y+float64(wy)
 	}
 	v.imeActive, v.imeNode = true, id
-	adapter := &viewTextInputClient{TextInputClient: client, v: v, id: id, translate: !opts.CaretInWindow}
-	v.pushSurfaceTextInput(input.TextInputState{Active: true, Purpose: opts.Purpose, Caret: caretRect, Text: tc.Text, Start: tc.Start, End: tc.End, Client: adapter, NoInputMethod: opts.NoInputMethod})
+	var clientState input.TextInputClient
+	if !v.asyncL2.Load() {
+		clientState = &viewTextInputClient{TextInputClient: client, v: v, id: id, translate: !opts.CaretInWindow}
+	}
+	v.pushSurfaceTextInput(input.TextInputState{Active: true, Purpose: opts.Purpose, Caret: caretRect, Text: tc.Text, Start: tc.Start, End: tc.End, Client: clientState, NoInputMethod: opts.NoInputMethod})
 }
 
 func (v *View) focusedTextClient() (input.TextInputClient, bool) {

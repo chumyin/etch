@@ -577,7 +577,13 @@ func (s *Surface) HandleEvent(ev input.SurfaceEvent, now time.Duration) input.Ev
 			s.onEnvHook(s.env, input.EnvAccessibility)
 		}
 		return input.OutcomeHandled
-	case input.KeyPressed, input.KeyReleased, input.ModifiersChanged, input.RawKeyPressed, input.RawKeyReleased,
+	case input.KeyPressed:
+		s.pushEvent(Event{Kind: EventKindInput, Input: ev})
+		if s.textInput.Active && keyMayProduceTextInput(ev) {
+			return input.OutcomeTextInput
+		}
+		return input.OutcomeHandled
+	case input.KeyReleased, input.ModifiersChanged, input.RawKeyPressed, input.RawKeyReleased,
 		input.TextInput, input.TextComposition, input.AccessAction, input.SurfaceCommand, input.SurfaceCommandEnabled,
 		input.FileDragOver, input.FileDragLeave, input.FileDrop, input.DataDragOver, input.DataDragLeave, input.DataDrop,
 		input.PointerZoom, input.TouchDown, input.TouchMove, input.TouchUp, input.TouchCancel:
@@ -961,4 +967,19 @@ func (s *Surface) wake() {
 		urgency = input.FrameImmediate
 	}
 	conn.Surface.RequestFrame(urgency)
+}
+
+func keyMayProduceTextInput(ev input.SurfaceEvent) bool {
+	if ev.Text != "" {
+		return true
+	}
+	if ev.Mods&(input.ModCtrl|input.ModSuper) != 0 {
+		return false
+	}
+	switch ev.Key {
+	case input.KeyUnknown, input.KeySpace, input.KeyMinus, input.KeyEqual, input.KeyComma, input.KeyPeriod,
+		input.KeySlash, input.KeySemicolon, input.KeyQuote, input.KeyBracketLeft, input.KeyBracketRight, input.KeyBackslash, input.KeyBackquote:
+		return true
+	}
+	return (ev.Key >= input.Key0 && ev.Key <= input.Key9) || (ev.Key >= input.KeyA && ev.Key <= input.KeyZ)
 }

@@ -391,3 +391,35 @@ func TestSurfaceLiveContinuationMotionHintAndFrameWaiter(t *testing.T) {
 		t.Fatalf("expected motion hints true -> false across settle, got %v", hints)
 	}
 }
+
+func TestSurfaceHandleEventKeyPressedTextInputOutcome(t *testing.T) {
+	surf := NewSurface(&mockRenderer{bufferAge: 1}, 800, 600, 1)
+
+	// When text input is inactive, typing keys are HandleEvent-consumed as OutcomeHandled.
+	if got := surf.HandleEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyZ}, time.Millisecond); got != input.OutcomeHandled {
+		t.Fatalf("inactive text input: KeyZ got %v, want %v", got, input.OutcomeHandled)
+	}
+
+	surf.SetTextInput(input.TextInputState{Active: true})
+
+	// Printable keys must return OutcomeTextInput so the platform IME can emit TextInput.
+	for _, k := range []input.Key{input.KeyZ, input.KeySpace, input.Key0, input.KeySlash, input.KeyUnknown} {
+		if got := surf.HandleEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: k}, time.Millisecond); got != input.OutcomeTextInput {
+			t.Fatalf("active text input: key %v got %v, want %v", k, got, input.OutcomeTextInput)
+		}
+	}
+
+	// Non-typing keys and shortcut-modified keys must remain OutcomeHandled.
+	for _, ev := range []input.SurfaceEvent{
+		{Kind: input.KeyPressed, Key: input.KeyEnter},
+		{Kind: input.KeyPressed, Key: input.KeyEscape},
+		{Kind: input.KeyPressed, Key: input.KeyTab},
+		{Kind: input.KeyPressed, Key: input.KeyLeft},
+		{Kind: input.KeyPressed, Key: input.KeyZ, Mods: input.ModSuper},
+		{Kind: input.KeyPressed, Key: input.KeyZ, Mods: input.ModCtrl},
+	} {
+		if got := surf.HandleEvent(ev, time.Millisecond); got != input.OutcomeHandled {
+			t.Fatalf("active non-typing/shortcut %+v got %v, want %v", ev, got, input.OutcomeHandled)
+		}
+	}
+}
