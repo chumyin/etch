@@ -25,6 +25,7 @@ func (r *Renderer) Render(sc *scene.GPUScene, plan *gpu.RDGPlan, res gpu.Resourc
 	r.finishCmd(r.slots[r.curSlot].cmd)
 	r.slots[r.curSlot].cmd = 0
 	slot, seq := &r.slots[r.curSlot], r.frameSeq.Add(1)
+	r.fence, r.computeFence = slot.fence, slot.computeFence
 	slot.ensureAllStatic(r.dev.mtlDev, r.resSet)
 	res.Textures.AdvanceFrame()
 	res.Materials.AdvanceFrame()
@@ -131,7 +132,7 @@ func (r *Renderer) Render(sc *scene.GPUScene, plan *gpu.RDGPlan, res gpu.Resourc
 				}
 			}
 			i--
-			msg1(ce, selUpdateFence, uintptr(r.fence))
+			msg1(ce, selUpdateFence, uintptr(r.computeFence))
 			msg0(ce, selEndEncoding)
 			r.waitCompute = true
 		case gpu.RDGPassExport:
@@ -186,9 +187,9 @@ func (r *Renderer) ensureMainRE(cmd, targetTex id, slot *frameSlot, tbdrAtts int
 		cLoad = mtlLoadActionClear
 	}
 	r.mainRE = r.beginMainRenderPass(cmd, targetTex, r.width, r.height, cLoad, sc.ClearColor, mtlLoadActionClear, tbdrAtts)
-	if r.waitCompute || r.waitRenderFence {
-		msg2(r.mainRE, selWaitForFenceBeforeStages, uintptr(r.fence), uintptr(mtlRenderStageVertex|mtlRenderStageFragment))
-		r.waitCompute, r.waitRenderFence = false, false
+	if r.waitCompute {
+		msg2(r.mainRE, selWaitForFenceBeforeStages, uintptr(r.computeFence), uintptr(mtlRenderStageVertex|mtlRenderStageFragment))
+		r.waitCompute = false
 	}
 	r.bindAllMainResources(r.mainRE, slot)
 	r.uniBound = false
@@ -228,13 +229,17 @@ func (r *Renderer) clearDirtyRects(re, clearPSO id, sc *scene.GPUScene, vpW, vpH
 	}
 }
 func (r *Renderer) renderScratchBatch(cmd id, plan *gpu.RDGPlan, start int, sc *scene.GPUScene, useCPU bool, slot *frameSlot, uniPSO id, vpW, vpH, scale float32, stats *gpu.FrameStats, res gpu.Resources) int {
-	end, maxW, maxH := start, 2048, 1024
+	end, maxW, maxH := start, 64, 64
+	for _, td := range plan.Targets {
+		if !td.Memoryless && td.ExportID == 0 && (td.TempSlotRect.W > 0 || td.TempSlotRect.H > 0) {
+			sr := td.TempSlotRect
+			maxW, maxH = max(maxW, int(math.Ceil(sr.X+sr.W))), max(maxH, int(math.Ceil(sr.Y+sr.H)))
+		}
+	}
+	maxW, maxH = (maxW+63)&^63, (maxH+63)&^63
 	for ; end < len(plan.Passes); end++ {
 		if p := &plan.Passes[end]; p.Kind != gpu.RDGPassMainRender || p.TargetIdx < 0 || int(p.TargetIdx) >= len(plan.Targets) || plan.Targets[p.TargetIdx].Memoryless {
 			break
-		} else {
-			sr := plan.Targets[p.TargetIdx].TempSlotRect
-			maxW, maxH = max(maxW, int(math.Ceil(sr.X+sr.W))), max(maxH, int(math.Ceil(sr.Y+sr.H)))
 		}
 	}
 	sTex, loadAct := r.ensureTransientTex(&r.scratchTex, maxW, maxH, r.pixelFmt, mtlTextureUsageRenderTarget|mtlTextureUsageShaderRead), uint64(mtlLoadActionLoad)
@@ -243,8 +248,11 @@ func (r *Renderer) renderScratchBatch(cmd id, plan *gpu.RDGPlan, start int, sc *
 	}
 	sre := r.beginSimplePass(cmd, sTex, r.scratchTex.w, r.scratchTex.h, loadAct)
 	if r.waitCompute {
-		msg2(sre, selWaitForFenceBeforeStages, uintptr(r.fence), uintptr(mtlRenderStageVertex|mtlRenderStageFragment))
-		r.waitCompute = false
+		msg2(sre, selWaitForFenceBeforeStages, uintptr(r.computeFence), uintptr(mtlRenderStageVertex|mtlRenderStageFragment))
+	}
+	if r.waitRenderFence {
+		msg2(sre, selWaitForFenceBeforeStages, uintptr(r.fence), uintptr(mtlRenderStageFragment))
+		r.waitRenderFence = false
 	}
 	r.bindAllMainResources(sre, slot)
 	r.uniBound = false
@@ -295,8 +303,7 @@ func (r *Renderer) encodeExportPass(cmd, targetTex id, tbdrAtts int, p *gpu.RDGP
 		}
 		sre := r.beginSimplePass(cmd, ert.tex, ert.w, ert.h, mtlLoadActionClear)
 		if r.waitCompute {
-			msg2(sre, selWaitForFenceBeforeStages, uintptr(r.fence), uintptr(mtlRenderStageVertex|mtlRenderStageFragment))
-			r.waitCompute = false
+			msg2(sre, selWaitForFenceBeforeStages, uintptr(r.computeFence), uintptr(mtlRenderStageVertex|mtlRenderStageFragment))
 		}
 		r.bindAllMainResources(sre, slot)
 		r.binds.uni = frameUniformsGPU{ItemCount: uint32(len(sc.Items)), SpanCount: uint32(len(sc.Spans)), VPW: vpW, VPH: vpH, Scale: r.scale, OriginX: float32(p.CopyROI.X), OriginY: float32(p.CopyROI.Y), TargetW: float32(ert.w) / r.scale, TargetH: float32(ert.h) / r.scale, BackdropCount: r.backdropCount}
@@ -354,7 +361,11 @@ func (r *Renderer) encodeLayerOp(cmd, targetTex id, tbdrAtts, tbdrTier int, p *g
 		cf, vpW, vpH, alpha, uint32(p.Blend), uint32(p.Mask), 0, 0, 0, 0, 0, float32(p.EffectPad), 0,
 	}
 	if re := r.ensureMainRE(cmd, targetTex, slot, tbdrAtts, psos.clear1, sc, vpW, vpH, false, stats); p.Kind == gpu.RDGPassScratchGroup {
-		if sTex := r.ensureTransientTex(&r.scratchTex, 2048, 1024, r.pixelFmt, mtlTextureUsageRenderTarget|mtlTextureUsageShaderRead); psos.scratchPop != 0 && sTex != 0 {
+		if r.waitRenderFence {
+			msg2(re, selWaitForFenceBeforeStages, uintptr(r.fence), uintptr(mtlRenderStageFragment))
+			r.waitRenderFence = false
+		}
+		if sTex := r.ensureTransientTex(&r.scratchTex, max(r.scratchTex.w, 64), max(r.scratchTex.h, 64), r.pixelFmt, mtlTextureUsageRenderTarget|mtlTextureUsageShaderRead); psos.scratchPop != 0 && sTex != 0 {
 			msg2(re, selSetFragmentTextureAtIndex, uintptr(sTex), 0)
 			msg2(re, selSetFragmentTextureAtIndex, uintptr(sTex), 1)
 			r.binds.gop.ScratchW, r.binds.gop.ScratchH = float32(r.scratchTex.w), float32(r.scratchTex.h)
@@ -520,7 +531,7 @@ func dispatchCompute(ce, pso id, gridX, tgX uint64, uni *frameUniformsGPU, uniId
 func (r *Renderer) encodeComputeCullOrPatch(cmd id, slot *frameSlot, isPatch bool, nItems, nSpans, dirtyCount, nPatches uint32, vpW, vpH, scale float32) {
 	ce := msg0(cmd, selComputeCommandEncoder)
 	if r.waitCompute {
-		msg1(ce, selWaitForFence, uintptr(r.fence))
+		msg1(ce, selWaitForFence, uintptr(r.computeFence))
 	}
 	nChunks := uint32(len(r.chunksHost))
 	r.binds.uni = frameUniformsGPU{ItemCount: nItems, SpanCount: nSpans, VPW: vpW, VPH: vpH, Scale: scale, DirtyRectCount: dirtyCount, PatchCount: nPatches, ChunkCount: nChunks}
@@ -541,7 +552,7 @@ func (r *Renderer) encodeComputeCullOrPatch(cmd id, slot *frameSlot, isPatch boo
 		dispatchCompute(ce, r.dev.psoCullSpans, 1, 1, &r.binds.uni, 4, [8]id{slot.cullCounts.buf, slot.cullOffsets.buf, slot.indArgs.buf, slot.spans.buf}, 4)
 		dispatchCompute(ce, r.dev.psoCullScatter, gx, 64, &r.binds.uni, 8, [8]id{slot.bounds.buf, slot.xforms.buf, slot.dirtyRects.buf, slot.cullOffsets.buf, slot.visAllIds.buf, slot.visOpqIds.buf, slot.items.buf, slot.chunks.buf}, 8)
 	}
-	msg1(ce, selUpdateFence, uintptr(r.fence))
+	msg1(ce, selUpdateFence, uintptr(r.computeFence))
 	msg0(ce, selEndEncoding)
 }
 func (r *Renderer) encodeROIBlur(ce, targetTex id, slot *frameSlot, td gpu.RDGTargetDesc, p *gpu.RDGPass, scale float32) {

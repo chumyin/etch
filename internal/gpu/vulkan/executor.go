@@ -337,13 +337,17 @@ func (r *Renderer) renderTargetPass(t *vkTex, sc *scene.GPUScene, useCPU bool, p
 }
 
 func (r *Renderer) renderScratchBatch(plan *gpu.RDGPlan, start int, sc *scene.GPUScene, useCPU bool, slot *frameSlot, psos *corePSOs, texDS vkDescriptorSet, u frameUniformsGPU, scale float32, stats *gpu.FrameStats, res gpu.Resources) int {
-	end, maxW, maxH := start, 2048, 1024
+	end, maxW, maxH := start, 64, 64
+	for i, td := range plan.Targets {
+		if (i >= len(r.targetPerGroup) || !r.targetPerGroup[i]) && td.ExportID == 0 && (td.TempSlotRect.W > 0 || td.TempSlotRect.H > 0) {
+			sr := td.TempSlotRect
+			maxW, maxH = max(maxW, int(math.Ceil(sr.X+sr.W))), max(maxH, int(math.Ceil(sr.Y+sr.H)))
+		}
+	}
+	maxW, maxH = (maxW+63)&^63, (maxH+63)&^63
 	for ; end < len(plan.Passes); end++ {
 		if p := &plan.Passes[end]; p.Kind != gpu.RDGPassMainRender || p.TargetIdx < 0 || int(p.TargetIdx) >= len(plan.Targets) || r.targetPerGroup[p.TargetIdx] {
 			break
-		} else {
-			sr := plan.Targets[p.TargetIdx].TempSlotRect
-			maxW, maxH = max(maxW, int(math.Ceil(sr.X+sr.W))), max(maxH, int(math.Ceil(sr.Y+sr.H)))
 		}
 	}
 	sTex := r.ensureTransientTex(&r.scratchTex, maxW, maxH, r.colorFmt, vkImageUsageColorAttachmentBit|vkImageUsageSampledBit|vkImageUsageTransferSrcBit|vkImageUsageTransferDstBit)

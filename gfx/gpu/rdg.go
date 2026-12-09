@@ -201,6 +201,7 @@ func (c *RDGCompiler) Compile(sc *scene.GPUScene, caps Caps, cullMode scene.Cull
 		dst.Passes = append(dst.Passes, RDGPass{Kind: RDGPassMainRender, SpanStart: curSpan, SpanCount: numSpans - curSpan, LayerOpIdx: -1, TargetIdx: -1, SecondaryTargetIdx: -1})
 	}
 	c.coalesceScratchPasses(dst)
+	c.hoistScratchPrePasses(dst)
 }
 func padRectIf(enable bool, r geom.RectF, pad uint16) geom.RectF {
 	if !enable || pad == 0 {
@@ -235,6 +236,36 @@ func (c *RDGCompiler) coalesceScratchPasses(dst *RDGPlan) {
 			i = j - 1
 		}
 	}
+}
+func (c *RDGCompiler) hoistScratchPrePasses(dst *RDGPlan) {
+	ps := dst.Passes
+	firstRender := 0
+	for firstRender < len(ps) && (ps[firstRender].Kind == RDGPassScatterPatch || ps[firstRender].Kind == RDGPassGPUCull) {
+		firstRender++
+	}
+	batchStart := firstRender
+	for batchStart < len(ps) && ps[batchStart].Kind == RDGPassMainRender && ps[batchStart].TargetIdx < 0 {
+		batchStart++
+	}
+	if batchStart == firstRender || batchStart >= len(ps) {
+		return
+	}
+	batchEnd := batchStart
+	for batchEnd < len(ps) {
+		p := &ps[batchEnd]
+		if p.Kind != RDGPassMainRender || p.TargetIdx < 0 || int(p.TargetIdx) >= len(dst.Targets) ||
+			dst.Targets[p.TargetIdx].Memoryless || p.UseScissoredPerGroup || p.SecondaryTargetIdx >= 0 {
+			break
+		}
+		batchEnd++
+	}
+	if batchEnd == batchStart {
+		return
+	}
+	// Move independent top-level ScratchRT pre-render passes before MainRender(mainFB) to avoid mid-frame mainFB Store+Load flush.
+	c.tmpPasses = append(c.tmpPasses[:0], ps[batchStart:batchEnd]...)
+	c.tmpPasses = append(c.tmpPasses, ps[firstRender:batchStart]...)
+	copy(ps[firstRender:batchEnd], c.tmpPasses)
 }
 func clampAndPixels(r, bounds geom.RectF, scale float32) (geom.RectF, uint32, uint32) {
 	if r.W <= 0 || r.H <= 0 {

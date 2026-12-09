@@ -25,7 +25,7 @@ type Renderer struct {
 	isOffscreen, isIOSurface, wideGamut, needFullFrame, layerChanged, offscreenRendered, firstSent, hasCustomItems, motionActive, curSync bool
 	mainOpened, waitCompute, waitRenderFence, scratchCleared, uniBound                                                                    bool
 	host                                                                                                                                  driver.RenderHost
-	metalLayer, fence, sharedEvent, mainRE, mainRPD, mainColorAtt, mainDepthAtt, mainColorTex, mainDepthTex                               id
+	metalLayer, fence, computeFence, sharedEvent, mainRE, mainRPD, mainColorAtt, mainDepthAtt, mainColorTex, mainDepthTex id
 	simpleRPD, simpleColorAtt, simpleColorTex, offscreenTex, depthTex, curCmd, curDrawable                                                id
 	resSet                                                                                                                                *residencySet
 	pixelFmt, mainColorLoad, mainDepthLoad, simpleLoad                                                                                    uint64
@@ -121,11 +121,13 @@ func newRendererBase(dev *Device, offscreen, ioSurf bool, pf uint64, w, h int, s
 	store.resSet, store.queue = rs, dev.queue
 	r := &Renderer{
 		dev: dev, isOffscreen: offscreen, isIOSurface: ioSurf, pixelFmt: pf, width: w, height: h, scale: scale,
-		needFullFrame: true, residency: driver.ResidencyActive, resSet: rs, fence: msg0(dev.mtlDev, selNewFence), sharedEvent: msg0(dev.mtlDev, selNewSharedEvent),
+		needFullFrame: true, residency: driver.ResidencyActive, resSet: rs, sharedEvent: msg0(dev.mtlDev, selNewSharedEvent),
 		store: store, blurTargets: make(map[int32]*transientTex, 4), exportRTs: make(map[uint16]*exportRT, 4),
 	}
 	store.beforeSharedOverwrite = r.waitAllInFlight
 	for i := range r.slots {
+		r.slots[i].fence = msg0(dev.mtlDev, selNewFence)
+		r.slots[i].computeFence = msg0(dev.mtlDev, selNewFence)
 		r.slots[i].initWriteCombined()
 	}
 	return r
@@ -263,10 +265,11 @@ func (r *Renderer) Destroy() {
 		r.store.destroy()
 	}
 	r.resSet.destroy()
-	for _, p := range [6]*id{&r.curDrawable, &r.curCmd, &r.fence, &r.sharedEvent, &r.mainRPD, &r.simpleRPD} {
+	for _, p := range [5]*id{&r.curDrawable, &r.curCmd, &r.sharedEvent, &r.mainRPD, &r.simpleRPD} {
 		releaseObj(*p)
 		*p = 0
 	}
+	r.fence = 0
 	r.curSync = false
 }
 func (r *Renderer) Present() error {

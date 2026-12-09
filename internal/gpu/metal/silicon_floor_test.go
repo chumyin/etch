@@ -26,17 +26,22 @@ func medianFloat64(vals []float64) float64 {
 
 func measureSiliconScene(t *testing.T, r *Renderer, sc *scene.GPUScene, plan *gpu.RDGPlan, res gpu.Resources, iters int, mutate func(iter int)) (gpuP50US, cpuP50US float64) {
 	t.Helper()
-	for range 20 {
+	warmStart := time.Now()
+	for warm := 0; (warm < 40 || time.Since(warmStart) < 40*time.Millisecond) && warm < 200; warm++ {
 		if mutate != nil {
 			mutate(0)
 		}
 		if _, err := r.Render(sc, plan, res); err != nil {
 			t.Fatalf("warmup Render: %v", err)
 		}
-		if err := r.Present(); err != nil {
-			t.Fatalf("warmup Present: %v", err)
+		if r.curCmd != 0 {
+			msg0(r.curCmd, selCommit)
+			r.slots[r.curSlot].cmd, r.curSlot = r.curCmd, (r.curSlot+1)%maxInFlight
+			r.curCmd = 0
+			r.clearPassDescriptorTextures(false)
 		}
 	}
+	r.waitAllInFlight()
 	gpus := make([]float64, 0, iters)
 	cpus := make([]float64, 0, iters)
 	for i := range iters {
@@ -51,7 +56,9 @@ func measureSiliconScene(t *testing.T, r *Renderer, sc *scene.GPUScene, plan *gp
 			t.Fatalf("Present[%d]: %v", i, err)
 		}
 		cpus = append(cpus, float64(st.EncodeNS)/1000.0)
-		gpus = append(gpus, r.LastGPUDurationUS())
+		if g := r.LastGPUDurationUS(); g > 0 {
+			gpus = append(gpus, g)
+		}
 	}
 	return medianFloat64(gpus), medianFloat64(cpus)
 }

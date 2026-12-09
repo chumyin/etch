@@ -49,7 +49,7 @@ type (
 		Pad0                              uint32
 	}
 	frameSlot struct {
-		cmd                                                                                                              id
+		cmd, fence, computeFence                                                                                         id
 		uploadedEpoch, uploadedFrameSeq                                                                                  uint64
 		uploadedItems, uploadedBounds, uploadedGlyphs, uploadedGMetrics, uploadedCurves, uploadedBrushes, uploadedStops  int
 		items, bounds, xforms, clips, params, glyphInsts, glyphMetrics, curveShapes, curveSegs, curveBands, curveIndices umaBuffer
@@ -133,6 +133,9 @@ func (s *frameSlot) ensureAllStatic(mtlDev id, rs *residencySet) {
 	}
 }
 func (s *frameSlot) destroy(rs *residencySet) {
+	releaseObj(s.fence)
+	releaseObj(s.computeFence)
+	s.fence, s.computeFence = 0, 0
 	for _, b := range s.allBufs() {
 		b.destroy(rs)
 	}
