@@ -1,0 +1,154 @@
+#version 460 core
+#extension GL_KHR_shader_subgroup_arithmetic : require
+
+#include "common.glsl"
+
+layout(push_constant) uniform PC { FrameUniforms u; };
+
+layout(std430, set = 0, binding = 0)  buffer ItemsBuf       { Item items[]; };
+layout(std430, set = 0, binding = 1)  buffer BoundsBuf      { CullBounds bounds[]; };
+layout(std430, set = 0, binding = 2)  readonly buffer XfBuf { TransformGPU xforms[]; };
+layout(std430, set = 0, binding = 13) readonly buffer PatBuf{ PatchRec patches[]; };
+layout(std430, set = 0, binding = 14) readonly buffer DrBuf { vec4 dirtyRects[]; };
+layout(std430, set = 0, binding = 15) readonly buffer SpBuf { SpanDescGPU spans[]; };
+layout(std430, set = 0, binding = 16) readonly buffer CkBuf { SpanChunkGPU chunks[]; };
+layout(std430, set = 0, binding = 19) buffer CntBuf         { uint cullCounts[]; };
+layout(std430, set = 0, binding = 20) buffer OffBuf         { uint cullOffsets[]; };
+layout(std430, set = 0, binding = 21) writeonly buffer AllB { uint visAllIds[]; };
+layout(std430, set = 0, binding = 22) writeonly buffer OpqB { uint visOpqIds[]; };
+layout(std430, set = 0, binding = 23) writeonly buffer IndB { IndirectDrawArgs indArgs[]; };
+
+bool cull_project_hit(CullBounds b) {
+    if (b.lx1 <= b.lx0 || b.ly1 <= b.ly0) return false;
+    TransformGPU xf = xforms[b.xfFlags & 0xFFFFu];
+    if (xf.frontFacing == 0u) return false;
+    float sx0, sy0, sx1, sy1;
+    if (xf.isAxisAligned != 0u && xf.isPersp == 0u) {
+        float px0 = xf.H[0].x * b.lx0 + xf.H[0].w, py0 = xf.H[1].y * b.ly0 + xf.H[1].w;
+        float px1 = xf.H[0].x * b.lx1 + xf.H[0].w, py1 = xf.H[1].y * b.ly1 + xf.H[1].w;
+        sx0 = min(px0, px1); sx1 = max(px0, px1);
+        sy0 = min(py0, py1); sy1 = max(py0, py1);
+    } else {
+        vec2 cs[4] = vec2[4](vec2(b.lx0, b.ly0), vec2(b.lx1, b.ly0), vec2(b.lx1, b.ly1), vec2(b.lx0, b.ly1));
+        sx0 = 1e9; sy0 = 1e9; sx1 = -1e9; sy1 = -1e9;
+        uint valid = 0u;
+        for (uint k = 0u; k < 4u; k++) {
+            vec3 w = xform_fwd(xf, cs[k]);
+            if (w.z >= 1e-3) valid++;
+            vec2 p = w.xy / max(w.z, 1e-3);
+            sx0 = min(sx0, p.x); sy0 = min(sy0, p.y); sx1 = max(sx1, p.x); sy1 = max(sy1, p.y);
+        }
+        if (valid == 0u) return false;
+    }
+    if (sx1 <= 0.0 || sx0 >= u.vpW || sy1 <= 0.0 || sy0 >= u.vpH) return false;
+    if (u.dirtyRectCount == 0u) return true;
+    for (uint d = 0u; d < u.dirtyRectCount; d++) {
+        vec4 dr = dirtyRects[d];
+        if (sx1 > dr.x && sx0 < dr.x + dr.z && sy1 > dr.y && sy0 < dr.y + dr.w) return true;
+    }
+    return false;
+}
+
+bool is_earlyz_opaque(Item it, uint xfFlags) {
+    return (it.kind & 0xFFu) == KIND_RECT && ((xfFlags >> 16u) & FLAG_OPAQUE_RECT) != 0u && it.clipIdx < 0 && it.param.x == 0.0;
+}
+
+#if defined(ENTRY_SCATTER_PATCH)
+layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
+void main() {
+    uint tid = gl_GlobalInvocationID.x;
+    if (tid >= u.patchCount) return;
+    PatchRec p = patches[tid];
+    if ((p.flags & PATCH_CLEAR) != 0u) {
+        items[p.slot] = Item(vec4(0.0), vec4(0.0), vec4(0.0), 0u, -1, 0.0, 0u);
+        bounds[p.slot] = CullBounds(0.0, 0.0, 0.0, 0.0, 0u, 0u, 0u, 0u);
+        return;
+    }
+    if ((p.flags & PATCH_ITEM) != 0u) items[p.slot] = p.item;
+    if ((p.flags & PATCH_BOUNDS) != 0u) {
+        bounds[p.slot] = CullBounds(p.bounds.x, p.bounds.y, p.bounds.z, p.bounds.w, p.item.xfFlags, p.glyphCount, p.spanId, 0u);
+    }
+}
+#elif defined(ENTRY_CULL)
+layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
+shared uint sgAll[64];
+shared uint sgOpq[64];
+void main() {
+    uint tgid = gl_WorkGroupID.x, lid = gl_LocalInvocationID.x;
+    if (tgid >= u.chunkCount) return;
+    SpanChunkGPU ck = chunks[tgid];
+    uint gAll = 0u, gOpq = 0u;
+    if (lid < ck.itemCount) {
+        uint i = ck.firstItem + lid;
+        CullBounds b = bounds[i];
+        if (cull_project_hit(b)) {
+            gAll = max(b.glyphCount, 1u);
+            if (is_earlyz_opaque(items[i], b.xfFlags)) gOpq = 1u;
+        }
+    }
+    uint sAll = subgroupAdd(gAll), sOpq = subgroupAdd(gOpq);
+    if (gl_SubgroupInvocationID == 0u) { sgAll[gl_SubgroupID] = sAll; sgOpq[gl_SubgroupID] = sOpq; }
+    barrier();
+    if (lid == 0u) {
+        uint tAll = 0u, tOpq = 0u;
+        for (uint s = 0u; s < gl_NumSubgroups; s++) { tAll += sgAll[s]; tOpq += sgOpq[s]; }
+        cullCounts[tgid * 2u] = tAll; cullCounts[tgid * 2u + 1u] = tOpq;
+    }
+}
+#elif defined(ENTRY_CULL_SPANS)
+layout(local_size_x = 1, local_size_y = 1, local_size_z = 1) in;
+void main() {
+    if (gl_GlobalInvocationID.x != 0u) return;
+    uint sumAll = 0u, sumOpq = 0u;
+    if (u.spanCount == 0u) {
+        for (uint c = 0u; c < u.chunkCount; c++) {
+            cullOffsets[c * 2u] = sumAll; cullOffsets[c * 2u + 1u] = sumOpq;
+            sumAll += cullCounts[c * 2u]; sumOpq += cullCounts[c * 2u + 1u];
+        }
+        indArgs[0] = IndirectDrawArgs(4u, sumAll, 0u, 0u);
+        indArgs[1] = IndirectDrawArgs(4u, sumOpq, 0u, 0u);
+        return;
+    }
+    for (uint s = 0u; s < u.spanCount; s++) {
+        SpanDescGPU sp = spans[s];
+        uint spAllStart = sumAll, spOpqStart = sumOpq, cEnd = min(sp.chunkStart + sp.chunkCount, u.chunkCount);
+        for (uint c = sp.chunkStart; c < cEnd; c++) {
+            cullOffsets[c * 2u] = sumAll; cullOffsets[c * 2u + 1u] = sumOpq;
+            sumAll += cullCounts[c * 2u]; sumOpq += cullCounts[c * 2u + 1u];
+        }
+        indArgs[s * 2u + 0u] = IndirectDrawArgs(4u, sumAll - spAllStart, 0u, spAllStart);
+        indArgs[s * 2u + 1u] = IndirectDrawArgs(4u, sumOpq - spOpqStart, 0u, spOpqStart);
+    }
+}
+#elif defined(ENTRY_CULL_SCATTER)
+layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
+shared uint sgAllBase[64];
+shared uint sgOpqBase[64];
+void main() {
+    uint tgid = gl_WorkGroupID.x, lid = gl_LocalInvocationID.x;
+    if (tgid >= u.chunkCount) return;
+    SpanChunkGPU ck = chunks[tgid];
+    uint gAll = 0u, gOpq = 0u, idx = ck.firstItem + lid;
+    if (lid < ck.itemCount) {
+        CullBounds b = bounds[idx];
+        if (cull_project_hit(b)) {
+            gAll = max(b.glyphCount, 1u);
+            if (is_earlyz_opaque(items[idx], b.xfFlags)) gOpq = 1u;
+        }
+    }
+    uint pAll = subgroupExclusiveAdd(gAll), pOpq = subgroupExclusiveAdd(gOpq);
+    uint sAll = subgroupAdd(gAll), sOpq = subgroupAdd(gOpq);
+    if (gl_SubgroupInvocationID == 0u) { sgAllBase[gl_SubgroupID] = sAll; sgOpqBase[gl_SubgroupID] = sOpq; }
+    barrier();
+    if (gAll > 0u) {
+        uint wAll = cullOffsets[tgid * 2u] + pAll;
+        for (uint s = 0u; s < gl_SubgroupID; s++) wAll += sgAllBase[s];
+        for (uint g = 0u; g < gAll; g++) visAllIds[wAll + g] = idx | (g << 20u);
+    }
+    if (gOpq > 0u) {
+        uint wOpq = cullOffsets[tgid * 2u + 1u] + pOpq;
+        for (uint s = 0u; s < gl_SubgroupID; s++) wOpq += sgOpqBase[s];
+        visOpqIds[wOpq] = idx;
+    }
+}
+#endif

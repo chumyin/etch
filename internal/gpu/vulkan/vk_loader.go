@@ -13,130 +13,85 @@ import (
 
 	"github.com/ebitengine/purego"
 	c0rt "github.com/ekesti/c0/rt"
-
 	"github.com/ekesti/etch/gfx/gpu"
 )
 
 var (
-	loaderOnce sync.Once
-	loaderErr  error
-	vulkanLib  uintptr
-
-	symVkGetInstanceProcAddr uintptr
-	symVkGetDeviceProcAddr   uintptr
-
-	fnEnumerateInstanceVersion        uintptr
-	fnEnumerateInstanceExtensionProps uintptr
-	fnEnumerateInstanceLayerProps     uintptr
-	fnCreateInstance                  uintptr
+	loaderOnce                                                                                                     sync.Once
+	loaderErr                                                                                                      error
+	vulkanLib, symVkGetInstanceProcAddr, symVkGetDeviceProcAddr                                                    uintptr
+	fnEnumerateInstanceVersion, fnEnumerateInstanceExtensionProps, fnEnumerateInstanceLayerProps, fnCreateInstance uintptr
 )
-
-func vkGetInstanceProcAddr(instance vkInstance, name *byte) uintptr {
-	r := c0rt.GP2(symVkGetInstanceProcAddr, uintptr(instance), uintptr(unsafe.Pointer(name)))
-	runtime.KeepAlive(name)
-	return r
-}
-
-func vkGetDeviceProcAddr(device vkDevice, name *byte) uintptr {
-	r := c0rt.GP2(symVkGetDeviceProcAddr, uintptr(device), uintptr(unsafe.Pointer(name)))
-	runtime.KeepAlive(name)
-	return r
-}
 
 func loadVulkanLoader() error {
 	loaderOnce.Do(func() {
-		var candidates []string
-		if envLib := os.Getenv("VULKAN_LIB"); envLib != "" {
-			candidates = append(candidates, envLib)
+		cands := []string{"libvulkan.so.1", "libvulkan.so"}
+		if runtime.GOOS == "darwin" {
+			cands = []string{"libvulkan.1.dylib", "libvulkan.dylib", "libMoltenVK.dylib", "/opt/homebrew/lib/libvulkan.1.dylib", "/usr/local/lib/libvulkan.1.dylib"}
 		}
 		if sdk := os.Getenv("VULKAN_SDK"); sdk != "" {
-			if runtime.GOOS == "darwin" {
-				candidates = append(candidates, filepath.Join(sdk, "lib", "libvulkan.1.dylib"))
-			} else {
-				candidates = append(candidates, filepath.Join(sdk, "lib", "libvulkan.so.1"))
-			}
+			cands = append([]string{filepath.Join(sdk, "lib", map[bool]string{true: "libvulkan.1.dylib", false: "libvulkan.so.1"}[runtime.GOOS == "darwin"])}, cands...)
 		}
-		switch runtime.GOOS {
-		case "darwin":
-			candidates = append(candidates,
-				"libvulkan.1.dylib",
-				"libvulkan.dylib",
-				"libMoltenVK.dylib",
-				"/opt/homebrew/lib/libvulkan.1.dylib",
-				"/usr/local/lib/libvulkan.1.dylib",
-			)
-		default:
-			candidates = append(candidates,
-				"libvulkan.so.1",
-				"libvulkan.so",
-			)
+		if envLib := os.Getenv("VULKAN_LIB"); envLib != "" {
+			cands = append([]string{envLib}, cands...)
 		}
-
 		var lastErr error
-		for _, path := range candidates {
-			lib, err := purego.Dlopen(path, purego.RTLD_NOW|purego.RTLD_LOCAL)
-			if err == nil {
+		for _, p := range cands {
+			if lib, err := purego.Dlopen(p, purego.RTLD_NOW|purego.RTLD_LOCAL); err == nil {
 				vulkanLib = lib
 				break
+			} else {
+				lastErr = err
 			}
-			lastErr = err
 		}
 		if vulkanLib == 0 {
 			loaderErr = fmt.Errorf("vulkan: dlopen failed: %v", lastErr)
 			return
 		}
-
-		if sym, err := purego.Dlsym(vulkanLib, "vkGetInstanceProcAddr"); err == nil && sym != 0 {
-			symVkGetInstanceProcAddr = sym
-		} else {
+		var err error
+		if symVkGetInstanceProcAddr, err = purego.Dlsym(vulkanLib, "vkGetInstanceProcAddr"); err != nil || symVkGetInstanceProcAddr == 0 {
 			loaderErr = fmt.Errorf("vulkan: missing vkGetInstanceProcAddr: %v", err)
 			return
 		}
-		if sym, err := purego.Dlsym(vulkanLib, "vkGetDeviceProcAddr"); err == nil && sym != 0 {
-			symVkGetDeviceProcAddr = sym
-		}
-
-		fnEnumerateInstanceVersion = instanceProc(0, "vkEnumerateInstanceVersion\x00")
-		fnEnumerateInstanceExtensionProps = instanceProc(0, "vkEnumerateInstanceExtensionProperties\x00")
-		fnEnumerateInstanceLayerProps = instanceProc(0, "vkEnumerateInstanceLayerProperties\x00")
-		fnCreateInstance = instanceProc(0, "vkCreateInstance\x00")
+		symVkGetDeviceProcAddr, _ = purego.Dlsym(vulkanLib, "vkGetDeviceProcAddr")
+		fnEnumerateInstanceVersion, fnEnumerateInstanceExtensionProps, fnEnumerateInstanceLayerProps, fnCreateInstance = instanceProc(0, "vkEnumerateInstanceVersion\x00"), instanceProc(0, "vkEnumerateInstanceExtensionProperties\x00"), instanceProc(0, "vkEnumerateInstanceLayerProperties\x00"), instanceProc(0, "vkCreateInstance\x00")
 		if fnCreateInstance == 0 {
 			loaderErr = fmt.Errorf("vulkan: vkCreateInstance unavailable")
-			return
 		}
 	})
 	return loaderErr
 }
 
-func instanceProc(inst vkInstance, name string) uintptr {
-	if symVkGetInstanceProcAddr == 0 {
+func getProc(fn, handle uintptr, name string) uintptr {
+	if fn == 0 {
 		return 0
 	}
 	b := cstr(name)
-	return vkGetInstanceProcAddr(inst, &b[0])
+	r := c0rt.GP2(fn, handle, uintptr(unsafe.Pointer(&b[0])))
+	runtime.KeepAlive(b)
+	return r
 }
-
+func instanceProc(inst vkInstance, name string) uintptr {
+	return getProc(symVkGetInstanceProcAddr, uintptr(inst), name)
+}
 func deviceProc(dev vkDevice, inst vkInstance, name string) uintptr {
-	if symVkGetDeviceProcAddr != 0 && dev != 0 {
-		b := cstr(name)
-		if p := vkGetDeviceProcAddr(dev, &b[0]); p != 0 {
-			return p
+	if dev != 0 {
+		if r := getProc(symVkGetDeviceProcAddr, uintptr(dev), name); r != 0 {
+			return r
 		}
 	}
 	return instanceProc(inst, name)
 }
 
 func cstr(s string) []byte {
-	if strings.HasSuffix(s, "\x00") {
-		b := make([]byte, len(s))
-		copy(b, s)
-		return b
+	n := len(s)
+	if !strings.HasSuffix(s, "\x00") {
+		n++
 	}
-	b := make([]byte, len(s)+1)
+	b := make([]byte, n)
 	copy(b, s)
 	return b
 }
-
 func goString(b []byte) string {
 	for i, c := range b {
 		if c == 0 {
@@ -145,44 +100,27 @@ func goString(b []byte) string {
 	}
 	return string(b)
 }
-
 func goStringPtr(p *byte) string {
 	if p == nil {
 		return ""
 	}
-	const maxLen = 1024
-	s := unsafe.Slice(p, maxLen)
-	return goString(s)
+	return goString(unsafe.Slice(p, 1024))
 }
 
-// Vulkan API calls use reenter mode because validation layers may
-// synchronously invoke vkDebugMessengerCallback on the calling goroutine.
-
-func vkCall1NoPtr(fn, a0 uintptr) vkResult {
-	return vkResult(int32(c0rt.ReenterGP1(fn, a0)))
-}
-func vkCall2NoPtr(fn, a0, a1 uintptr) vkResult {
-	return vkResult(int32(c0rt.ReenterGP2(fn, a0, a1)))
-}
+func vkCall1NoPtr(fn, a0 uintptr) vkResult     { return vkResult(int32(c0rt.ReenterGP1(fn, a0))) }
+func vkCall2NoPtr(fn, a0, a1 uintptr) vkResult { return vkResult(int32(c0rt.ReenterGP2(fn, a0, a1))) }
 func vkCall3NoPtr(fn, a0, a1, a2 uintptr) vkResult {
 	return vkResult(int32(c0rt.ReenterGP3(fn, a0, a1, a2)))
-}
-func vkCall4NoPtr(fn, a0, a1, a2, a3 uintptr) vkResult {
-	return vkResult(int32(c0rt.ReenterGP4(fn, a0, a1, a2, a3)))
 }
 func vkCall5NoPtr(fn, a0, a1, a2, a3, a4 uintptr) vkResult {
 	return vkResult(int32(c0rt.ReenterGP5(fn, a0, a1, a2, a3, a4)))
 }
 
 //go:uintptrescapes
-func vkCall1(fn, a0 uintptr) vkResult {
-	return vkResult(int32(c0rt.ReenterGP1(fn, a0)))
-}
+func vkCall1(fn, a0 uintptr) vkResult { return vkResult(int32(c0rt.ReenterGP1(fn, a0))) }
 
 //go:uintptrescapes
-func vkCall2(fn, a0, a1 uintptr) vkResult {
-	return vkResult(int32(c0rt.ReenterGP2(fn, a0, a1)))
-}
+func vkCall2(fn, a0, a1 uintptr) vkResult { return vkResult(int32(c0rt.ReenterGP2(fn, a0, a1))) }
 
 //go:uintptrescapes
 func vkCall3(fn, a0, a1, a2 uintptr) vkResult {
@@ -214,11 +152,6 @@ func vkCall8(fn, a0, a1, a2, a3, a4, a5, a6, a7 uintptr) vkResult {
 	return vkResult(int32(c0rt.ReenterGP8(fn, a0, a1, a2, a3, a4, a5, a6, a7)))
 }
 
-//go:uintptrescapes
-func vkCall10(fn, a0, a1, a2, a3, a4, a5, a6, a7, a8, a9 uintptr) vkResult {
-	return vkResult(int32(c0rt.ReenterGP10(fn, a0, a1, a2, a3, a4, a5, a6, a7, a8, a9)))
-}
-
 func vkErr(op string, res vkResult) error {
 	if res >= 0 {
 		return nil
@@ -229,216 +162,72 @@ func vkErr(op string, res vkResult) error {
 	return fmt.Errorf("vulkan: %s failed (VkResult=%d)", op, res)
 }
 
-// instanceProcs holds per-VkInstance function pointers resolved once at init.
 type instanceProcs struct {
-	destroyInstance                 uintptr
-	enumeratePhysicalDevices        uintptr
-	getPhysicalDeviceProperties     uintptr
-	getPhysicalDeviceFeatures       uintptr
-	getPhysicalDeviceFeatures2      uintptr
-	getPhysicalDeviceFormatProps    uintptr
-	getPhysicalDeviceMemProperties  uintptr
-	getPhysicalDeviceQueueFamilies  uintptr
-	enumerateDeviceExtensionProps   uintptr
-	createDevice                    uintptr
-	createDebugUtilsMessengerEXT    uintptr
-	destroyDebugUtilsMessengerEXT   uintptr
-	destroySurfaceKHR               uintptr
-	getPhysicalDeviceSurfaceSupport uintptr
-	getPhysicalDeviceSurfaceCaps    uintptr
-	getPhysicalDeviceSurfaceFormats uintptr
-	getPhysicalDeviceSurfaceModes   uintptr
-	createXlibSurfaceKHR            uintptr
-	createWaylandSurfaceKHR         uintptr
-	createMetalSurfaceEXT           uintptr
+	destroyInstance, enumeratePhysicalDevices, getPhysicalDeviceProperties, getPhysicalDeviceFeatures, getPhysicalDeviceFeatures2 uintptr
+	getPhysicalDeviceMemProperties, getPhysicalDeviceQueueFamilies, enumerateDeviceExtensionProps, createDevice                   uintptr
+	createDebugUtilsMessengerEXT, destroyDebugUtilsMessengerEXT, destroySurfaceKHR                                                uintptr
+	getPhysicalDeviceSurfaceSupport, getPhysicalDeviceSurfaceCaps, getPhysicalDeviceSurfaceFormats, getPhysicalDeviceSurfaceModes uintptr
+	createXlibSurfaceKHR, createWaylandSurfaceKHR, createMetalSurfaceEXT                                                          uintptr
 }
 
 func resolveInstanceProcs(inst vkInstance) instanceProcs {
-	p := func(name string) uintptr { return instanceProc(inst, name) }
-	getFeatures2 := p("vkGetPhysicalDeviceFeatures2\x00")
-	if getFeatures2 == 0 {
-		getFeatures2 = p("vkGetPhysicalDeviceFeatures2KHR\x00")
+	p := func(n string) uintptr { return instanceProc(inst, n) }
+	gf2 := p("vkGetPhysicalDeviceFeatures2\x00")
+	if gf2 == 0 {
+		gf2 = p("vkGetPhysicalDeviceFeatures2KHR\x00")
 	}
 	return instanceProcs{
-		destroyInstance:                 p("vkDestroyInstance\x00"),
-		enumeratePhysicalDevices:        p("vkEnumeratePhysicalDevices\x00"),
-		getPhysicalDeviceProperties:     p("vkGetPhysicalDeviceProperties\x00"),
-		getPhysicalDeviceFeatures:       p("vkGetPhysicalDeviceFeatures\x00"),
-		getPhysicalDeviceFeatures2:      getFeatures2,
-		getPhysicalDeviceFormatProps:    p("vkGetPhysicalDeviceFormatProperties\x00"),
-		getPhysicalDeviceMemProperties:  p("vkGetPhysicalDeviceMemoryProperties\x00"),
-		getPhysicalDeviceQueueFamilies:  p("vkGetPhysicalDeviceQueueFamilyProperties\x00"),
-		enumerateDeviceExtensionProps:   p("vkEnumerateDeviceExtensionProperties\x00"),
-		createDevice:                    p("vkCreateDevice\x00"),
-		createDebugUtilsMessengerEXT:    p("vkCreateDebugUtilsMessengerEXT\x00"),
-		destroyDebugUtilsMessengerEXT:   p("vkDestroyDebugUtilsMessengerEXT\x00"),
-		destroySurfaceKHR:               p("vkDestroySurfaceKHR\x00"),
-		getPhysicalDeviceSurfaceSupport: p("vkGetPhysicalDeviceSurfaceSupportKHR\x00"),
-		getPhysicalDeviceSurfaceCaps:    p("vkGetPhysicalDeviceSurfaceCapabilitiesKHR\x00"),
-		getPhysicalDeviceSurfaceFormats: p("vkGetPhysicalDeviceSurfaceFormatsKHR\x00"),
-		getPhysicalDeviceSurfaceModes:   p("vkGetPhysicalDeviceSurfacePresentModesKHR\x00"),
-		createXlibSurfaceKHR:            p("vkCreateXlibSurfaceKHR\x00"),
-		createWaylandSurfaceKHR:         p("vkCreateWaylandSurfaceKHR\x00"),
-		createMetalSurfaceEXT:           p("vkCreateMetalSurfaceEXT\x00"),
+		p("vkDestroyInstance\x00"), p("vkEnumeratePhysicalDevices\x00"), p("vkGetPhysicalDeviceProperties\x00"), p("vkGetPhysicalDeviceFeatures\x00"), gf2,
+		p("vkGetPhysicalDeviceMemoryProperties\x00"), p("vkGetPhysicalDeviceQueueFamilyProperties\x00"), p("vkEnumerateDeviceExtensionProperties\x00"), p("vkCreateDevice\x00"),
+		p("vkCreateDebugUtilsMessengerEXT\x00"), p("vkDestroyDebugUtilsMessengerEXT\x00"), p("vkDestroySurfaceKHR\x00"),
+		p("vkGetPhysicalDeviceSurfaceSupportKHR\x00"), p("vkGetPhysicalDeviceSurfaceCapabilitiesKHR\x00"), p("vkGetPhysicalDeviceSurfaceFormatsKHR\x00"), p("vkGetPhysicalDeviceSurfacePresentModesKHR\x00"),
+		p("vkCreateXlibSurfaceKHR\x00"), p("vkCreateWaylandSurfaceKHR\x00"), p("vkCreateMetalSurfaceEXT\x00"),
 	}
 }
 
-// deviceProcs holds per-VkDevice dispatch pointers resolved once via vkGetDeviceProcAddr.
 type deviceProcs struct {
-	destroyDevice              uintptr
-	deviceWaitIdle             uintptr
-	getDeviceQueue             uintptr
-	queueSubmit                uintptr
-	queueWaitIdle              uintptr
-	createCommandPool          uintptr
-	destroyCommandPool         uintptr
-	resetCommandPool           uintptr
-	allocateCommandBuffers     uintptr
-	freeCommandBuffers         uintptr
-	beginCommandBuffer         uintptr
-	endCommandBuffer           uintptr
-	resetCommandBuffer         uintptr
-	createBuffer               uintptr
-	destroyBuffer              uintptr
-	getBufferMemoryReqs        uintptr
-	bindBufferMemory           uintptr
-	createImage                uintptr
-	destroyImage               uintptr
-	getImageMemoryReqs         uintptr
-	bindImageMemory            uintptr
-	allocateMemory             uintptr
-	freeMemory                 uintptr
-	mapMemory                  uintptr
-	unmapMemory                uintptr
-	createImageView            uintptr
-	destroyImageView           uintptr
-	createSampler              uintptr
-	destroySampler             uintptr
-	createShaderModule         uintptr
-	destroyShaderModule        uintptr
-	createPipelineCache        uintptr
-	destroyPipelineCache       uintptr
-	createDescriptorSetLayout  uintptr
-	destroyDescriptorSetLayout uintptr
-	createDescriptorPool       uintptr
-	destroyDescriptorPool      uintptr
-	allocateDescriptorSets     uintptr
-	updateDescriptorSets       uintptr
-	createPipelineLayout       uintptr
-	destroyPipelineLayout      uintptr
-	createGraphicsPipelines    uintptr
-	createComputePipelines     uintptr
-	destroyPipeline            uintptr
-	createSemaphore            uintptr
-	destroySemaphore           uintptr
-	createFence                uintptr
-	destroyFence               uintptr
-	waitForFences              uintptr
-	resetFences                uintptr
-	cmdBeginRendering          uintptr
-	cmdEndRendering            uintptr
-	cmdBindPipeline            uintptr
-	cmdSetViewport             uintptr
-	cmdSetScissor              uintptr
-	cmdSetStencilReference     uintptr
-	cmdBindDescriptorSets      uintptr
-	cmdPushConstants           uintptr
-	cmdDraw                    uintptr
-	cmdDrawIndirect            uintptr
-	cmdDispatch                uintptr
-	cmdClearAttachments        uintptr
-	cmdPipelineBarrier         uintptr
-	cmdCopyBufferToImage       uintptr
-	cmdCopyImageToBuffer       uintptr
-	cmdCopyImage               uintptr
-	createSwapchainKHR         uintptr
-	destroySwapchainKHR        uintptr
-	getSwapchainImagesKHR      uintptr
-	acquireNextImageKHR        uintptr
-	queuePresentKHR            uintptr
+	destroyDevice, deviceWaitIdle, getDeviceQueue, queueSubmit2                                          uintptr
+	createCommandPool, destroyCommandPool, resetCommandPool, allocateCommandBuffers                      uintptr
+	beginCommandBuffer, endCommandBuffer                                                                 uintptr
+	createBuffer, destroyBuffer, getBufferMemoryReqs, bindBufferMemory                                   uintptr
+	createImage, destroyImage, getImageMemoryReqs, bindImageMemory                                       uintptr
+	allocateMemory, freeMemory, mapMemory, unmapMemory                                                   uintptr
+	createImageView, destroyImageView, createSampler, destroySampler                                     uintptr
+	createShaderModule, destroyShaderModule, createPipelineCache, destroyPipelineCache                   uintptr
+	createDescriptorSetLayout, destroyDescriptorSetLayout, createDescriptorPool, destroyDescriptorPool   uintptr
+	allocateDescriptorSets, updateDescriptorSets, createPipelineLayout, destroyPipelineLayout            uintptr
+	createGraphicsPipelines, createComputePipelines, destroyPipeline                                     uintptr
+	createSemaphore, destroySemaphore, waitSemaphores, getSemaphoreCounterValue                          uintptr
+	cmdBeginRendering, cmdEndRendering, cmdBindPipeline, cmdSetViewport, cmdSetScissor                   uintptr
+	cmdBindDescriptorSets, cmdPushConstants, cmdDraw, cmdDrawIndirect, cmdDispatch, cmdClearAttachments  uintptr
+	cmdPipelineBarrier2, cmdCopyBuffer, cmdCopyBufferToImage, cmdCopyImageToBuffer, cmdCopyImage         uintptr
+	createSwapchainKHR, destroySwapchainKHR, getSwapchainImagesKHR, acquireNextImageKHR, queuePresentKHR uintptr
 }
 
 func resolveDeviceProcs(dev vkDevice, inst vkInstance) deviceProcs {
-	p := func(name string) uintptr { return deviceProc(dev, inst, name) }
-	first := func(names ...string) uintptr {
-		for _, n := range names {
-			if addr := p(n); addr != 0 {
-				return addr
-			}
+	p := func(n string) uintptr { return deviceProc(dev, inst, n) }
+	first := func(a, b string) uintptr {
+		if x := p(a); x != 0 {
+			return x
 		}
-		return 0
+		return p(b)
 	}
 	return deviceProcs{
-		destroyDevice:              p("vkDestroyDevice\x00"),
-		deviceWaitIdle:             p("vkDeviceWaitIdle\x00"),
-		getDeviceQueue:             p("vkGetDeviceQueue\x00"),
-		queueSubmit:                p("vkQueueSubmit\x00"),
-		queueWaitIdle:              p("vkQueueWaitIdle\x00"),
-		createCommandPool:          p("vkCreateCommandPool\x00"),
-		destroyCommandPool:         p("vkDestroyCommandPool\x00"),
-		resetCommandPool:           p("vkResetCommandPool\x00"),
-		allocateCommandBuffers:     p("vkAllocateCommandBuffers\x00"),
-		freeCommandBuffers:         p("vkFreeCommandBuffers\x00"),
-		beginCommandBuffer:         p("vkBeginCommandBuffer\x00"),
-		endCommandBuffer:           p("vkEndCommandBuffer\x00"),
-		resetCommandBuffer:         p("vkResetCommandBuffer\x00"),
-		createBuffer:               p("vkCreateBuffer\x00"),
-		destroyBuffer:              p("vkDestroyBuffer\x00"),
-		getBufferMemoryReqs:        p("vkGetBufferMemoryRequirements\x00"),
-		bindBufferMemory:           p("vkBindBufferMemory\x00"),
-		createImage:                p("vkCreateImage\x00"),
-		destroyImage:               p("vkDestroyImage\x00"),
-		getImageMemoryReqs:         p("vkGetImageMemoryRequirements\x00"),
-		bindImageMemory:            p("vkBindImageMemory\x00"),
-		allocateMemory:             p("vkAllocateMemory\x00"),
-		freeMemory:                 p("vkFreeMemory\x00"),
-		mapMemory:                  p("vkMapMemory\x00"),
-		unmapMemory:                p("vkUnmapMemory\x00"),
-		createImageView:            p("vkCreateImageView\x00"),
-		destroyImageView:           p("vkDestroyImageView\x00"),
-		createSampler:              p("vkCreateSampler\x00"),
-		destroySampler:             p("vkDestroySampler\x00"),
-		createShaderModule:         p("vkCreateShaderModule\x00"),
-		destroyShaderModule:        p("vkDestroyShaderModule\x00"),
-		createPipelineCache:        p("vkCreatePipelineCache\x00"),
-		destroyPipelineCache:       p("vkDestroyPipelineCache\x00"),
-		createDescriptorSetLayout:  p("vkCreateDescriptorSetLayout\x00"),
-		destroyDescriptorSetLayout: p("vkDestroyDescriptorSetLayout\x00"),
-		createDescriptorPool:       p("vkCreateDescriptorPool\x00"),
-		destroyDescriptorPool:      p("vkDestroyDescriptorPool\x00"),
-		allocateDescriptorSets:     p("vkAllocateDescriptorSets\x00"),
-		updateDescriptorSets:       p("vkUpdateDescriptorSets\x00"),
-		createPipelineLayout:       p("vkCreatePipelineLayout\x00"),
-		destroyPipelineLayout:      p("vkDestroyPipelineLayout\x00"),
-		createGraphicsPipelines:    p("vkCreateGraphicsPipelines\x00"),
-		createComputePipelines:     p("vkCreateComputePipelines\x00"),
-		destroyPipeline:            p("vkDestroyPipeline\x00"),
-		createSemaphore:            p("vkCreateSemaphore\x00"),
-		destroySemaphore:           p("vkDestroySemaphore\x00"),
-		createFence:                p("vkCreateFence\x00"),
-		destroyFence:               p("vkDestroyFence\x00"),
-		waitForFences:              p("vkWaitForFences\x00"),
-		resetFences:                p("vkResetFences\x00"),
-		cmdBeginRendering:          first("vkCmdBeginRenderingKHR\x00", "vkCmdBeginRendering\x00"),
-		cmdEndRendering:            first("vkCmdEndRenderingKHR\x00", "vkCmdEndRendering\x00"),
-		cmdBindPipeline:            p("vkCmdBindPipeline\x00"),
-		cmdSetViewport:             p("vkCmdSetViewport\x00"),
-		cmdSetScissor:              p("vkCmdSetScissor\x00"),
-		cmdSetStencilReference:     p("vkCmdSetStencilReference\x00"),
-		cmdBindDescriptorSets:      p("vkCmdBindDescriptorSets\x00"),
-		cmdPushConstants:           p("vkCmdPushConstants\x00"),
-		cmdDraw:                    p("vkCmdDraw\x00"),
-		cmdDrawIndirect:            p("vkCmdDrawIndirect\x00"),
-		cmdDispatch:                p("vkCmdDispatch\x00"),
-		cmdClearAttachments:        p("vkCmdClearAttachments\x00"),
-		cmdPipelineBarrier:         p("vkCmdPipelineBarrier\x00"),
-		cmdCopyBufferToImage:       p("vkCmdCopyBufferToImage\x00"),
-		cmdCopyImageToBuffer:       p("vkCmdCopyImageToBuffer\x00"),
-		cmdCopyImage:               p("vkCmdCopyImage\x00"),
-		createSwapchainKHR:         p("vkCreateSwapchainKHR\x00"),
-		destroySwapchainKHR:        p("vkDestroySwapchainKHR\x00"),
-		getSwapchainImagesKHR:      p("vkGetSwapchainImagesKHR\x00"),
-		acquireNextImageKHR:        p("vkAcquireNextImageKHR\x00"),
-		queuePresentKHR:            p("vkQueuePresentKHR\x00"),
+		p("vkDestroyDevice\x00"), p("vkDeviceWaitIdle\x00"), p("vkGetDeviceQueue\x00"), first("vkQueueSubmit2\x00", "vkQueueSubmit2KHR\x00"),
+		p("vkCreateCommandPool\x00"), p("vkDestroyCommandPool\x00"), p("vkResetCommandPool\x00"), p("vkAllocateCommandBuffers\x00"),
+		p("vkBeginCommandBuffer\x00"), p("vkEndCommandBuffer\x00"),
+		p("vkCreateBuffer\x00"), p("vkDestroyBuffer\x00"), p("vkGetBufferMemoryRequirements\x00"), p("vkBindBufferMemory\x00"),
+		p("vkCreateImage\x00"), p("vkDestroyImage\x00"), p("vkGetImageMemoryRequirements\x00"), p("vkBindImageMemory\x00"),
+		p("vkAllocateMemory\x00"), p("vkFreeMemory\x00"), p("vkMapMemory\x00"), p("vkUnmapMemory\x00"),
+		p("vkCreateImageView\x00"), p("vkDestroyImageView\x00"), p("vkCreateSampler\x00"), p("vkDestroySampler\x00"),
+		p("vkCreateShaderModule\x00"), p("vkDestroyShaderModule\x00"), p("vkCreatePipelineCache\x00"), p("vkDestroyPipelineCache\x00"),
+		p("vkCreateDescriptorSetLayout\x00"), p("vkDestroyDescriptorSetLayout\x00"), p("vkCreateDescriptorPool\x00"), p("vkDestroyDescriptorPool\x00"),
+		p("vkAllocateDescriptorSets\x00"), p("vkUpdateDescriptorSets\x00"), p("vkCreatePipelineLayout\x00"), p("vkDestroyPipelineLayout\x00"),
+		p("vkCreateGraphicsPipelines\x00"), p("vkCreateComputePipelines\x00"), p("vkDestroyPipeline\x00"),
+		p("vkCreateSemaphore\x00"), p("vkDestroySemaphore\x00"), first("vkWaitSemaphores\x00", "vkWaitSemaphoresKHR\x00"), first("vkGetSemaphoreCounterValue\x00", "vkGetSemaphoreCounterValueKHR\x00"),
+		first("vkCmdBeginRendering\x00", "vkCmdBeginRenderingKHR\x00"), first("vkCmdEndRendering\x00", "vkCmdEndRenderingKHR\x00"), p("vkCmdBindPipeline\x00"), p("vkCmdSetViewport\x00"), p("vkCmdSetScissor\x00"),
+		p("vkCmdBindDescriptorSets\x00"), p("vkCmdPushConstants\x00"), p("vkCmdDraw\x00"), p("vkCmdDrawIndirect\x00"), p("vkCmdDispatch\x00"), p("vkCmdClearAttachments\x00"),
+		first("vkCmdPipelineBarrier2\x00", "vkCmdPipelineBarrier2KHR\x00"), p("vkCmdCopyBuffer\x00"), p("vkCmdCopyBufferToImage\x00"), p("vkCmdCopyImageToBuffer\x00"), p("vkCmdCopyImage\x00"),
+		p("vkCreateSwapchainKHR\x00"), p("vkDestroySwapchainKHR\x00"), p("vkGetSwapchainImagesKHR\x00"), p("vkAcquireNextImageKHR\x00"), p("vkQueuePresentKHR\x00"),
 	}
 }

@@ -1,10 +1,5 @@
 //go:build ignore
 
-// Compiles focused GLSL 450 shaders in shaders/ to optimized SPIR-V via glslc
-// and records deterministic SHA-256 checksums into shaders.sha256.
-//
-// Usage: go generate ./internal/gpu/vulkan
-
 package main
 
 import (
@@ -14,10 +9,19 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"sort"
 	"strings"
 )
 
+var shaderJobs = []struct{ src, out, def string }{
+	{"cull.comp", "cs_scatter_patch.spv", "-DENTRY_SCATTER_PATCH"},
+	{"cull.comp", "cs_cull.spv", "-DENTRY_CULL"},
+	{"cull.comp", "cs_cull_spans.spv", "-DENTRY_CULL_SPANS"},
+	{"cull.comp", "cs_cull_scatter.spv", "-DENTRY_CULL_SCATTER"},
+	{"earlyz.vert", "earlyz.vert.spv", ""}, {"earlyz.frag", "earlyz.frag.spv", ""},
+	{"unified.vert", "unified.vert.spv", ""}, {"unified.frag", "unified.frag.spv", ""},
+	{"layer.vert", "layer.vert.spv", ""}, {"layer.frag", "layer.frag.spv", ""},
+	{"blur.comp", "blur.comp.spv", ""}, {"custom.vert", "custom.vert.spv", ""},
+}
 
 func main() {
 	glslc, err := exec.LookPath("glslc")
@@ -25,14 +29,15 @@ func main() {
 		fmt.Fprintf(os.Stderr, "glslc not found in PATH: %v\n", err)
 		os.Exit(1)
 	}
-
-	var digestLines []string
-	sort.Strings(shaderSources)
-	for _, src := range shaderSources {
-		inPath := filepath.Join("shaders", src)
-		outPath := filepath.Join("shaders", src+".spv")
-		if out, err := cmd.CombinedOutput(); err != nil {
-			fmt.Fprintf(os.Stderr, "glslc %s failed: %v\n%s\n", src, err, out)
+	var digests []string
+	for _, j := range shaderJobs {
+		inPath, outPath := filepath.Join("shaders", j.src), filepath.Join("shaders", j.out)
+		args := []string{"--target-env=vulkan1.3", "--target-spv=spv1.6", "-O", "-Ishaders"}
+		if j.def != "" {
+			args = append(args, j.def)
+		}
+		if out, err := exec.Command(glslc, append(args, inPath, "-o", outPath)...).CombinedOutput(); err != nil {
+			fmt.Fprintf(os.Stderr, "glslc %s (%s) failed: %v\n%s\n", j.src, j.out, err, out)
 			os.Exit(1)
 		}
 		spv, err := os.ReadFile(outPath)
@@ -41,12 +46,11 @@ func main() {
 			os.Exit(1)
 		}
 		sum := sha256.Sum256(spv)
-		digestLines = append(digestLines, fmt.Sprintf("%s  %s.spv", hex.EncodeToString(sum[:]), src))
+		digests = append(digests, fmt.Sprintf("%s  %s", hex.EncodeToString(sum[:]), j.out))
 	}
-
-	if err := os.WriteFile("shaders.sha256", []byte(strings.Join(digestLines, "\n")+"\n"), 0o644); err != nil {
+	if err := os.WriteFile("shaders.sha256", []byte(strings.Join(digests, "\n")+"\n"), 0o644); err != nil {
 		fmt.Fprintf(os.Stderr, "write shaders.sha256: %v\n", err)
 		os.Exit(1)
 	}
-	fmt.Printf("compiled %d SPIR-V shaders with %s\n", len(shaderSources), glslc)
+	fmt.Printf("compiled %d SPIR-V 1.6 shaders with %s\n", len(shaderJobs), glslc)
 }

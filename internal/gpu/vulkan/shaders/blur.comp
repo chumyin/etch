@@ -1,0 +1,65 @@
+#version 460 core
+#extension GL_EXT_samplerless_texture_functions : require
+
+layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
+
+layout(push_constant) uniform BlurPC {
+    ivec2 roiOriginPx, srcSizePx, dstSizePx;
+    float radiusPx;
+    uint  pad0;
+} bp;
+
+layout(set = 0, binding = 0) uniform texture2D srcTex;
+layout(set = 0, binding = 1, rgba8) uniform writeonly image2D dstTex;
+layout(set = 0, binding = 2) uniform sampler sampLinear;
+
+const int kApron = 4;
+const int kTile = 16;
+const int kShared = 24;
+
+shared vec4 tile[24][24];
+shared vec4 tileH[24][16];
+
+void main() {
+    uvec2 gid = gl_GlobalInvocationID.xy;
+    uvec2 lid = gl_LocalInvocationID.xy;
+    uvec2 tgid = gl_WorkGroupID.xy;
+
+    vec2 scaleXY = vec2(bp.srcSizePx) / max(vec2(bp.dstSizePx), vec2(1.0));
+    float sigma = max(bp.radiusPx * 0.5 / max(scaleXY.x, 1.0), 0.5);
+    float weights[9];
+    float wsum = 0.0;
+    for (int k = -4; k <= 4; k++) {
+        float w = exp(-0.5 * float(k * k) / max(sigma * sigma, 0.25));
+        weights[k + 4] = w;
+        wsum += w;
+    }
+    for (int k = 0; k < 9; k++) weights[k] /= wsum;
+
+    vec2 srcSz = vec2(textureSize(srcTex, 0));
+    vec2 minUV = (vec2(bp.roiOriginPx) + 0.5) / srcSz;
+    vec2 maxUV = (vec2(bp.roiOriginPx + bp.srcSizePx) - 0.5) / srcSz;
+    ivec2 base = ivec2(tgid * uint(kTile)) - ivec2(kApron);
+    uint flatIdx = lid.y * uint(kTile) + lid.x;
+    for (uint idx = flatIdx; idx < uint(kShared * kShared); idx += uint(kTile * kTile)) {
+        int sy = int(idx / uint(kShared)), sx = int(idx % uint(kShared));
+        vec2 uv = (vec2(bp.roiOriginPx) + (vec2(base + ivec2(sx, sy)) + 0.5) * scaleXY) / srcSz;
+        tile[sy][sx] = texture(sampler2D(srcTex, sampLinear), clamp(uv, minUV, maxUV));
+    }
+    barrier();
+
+    for (uint row = lid.y; row < uint(kShared); row += uint(kTile)) {
+        vec4 acc = vec4(0.0);
+        int cx = int(lid.x) + kApron;
+        for (int k = -4; k <= 4; k++) acc += tile[row][cx + k] * weights[k + 4];
+        tileH[row][lid.x] = acc;
+    }
+    barrier();
+
+    if (int(gid.x) < bp.dstSizePx.x && int(gid.y) < bp.dstSizePx.y) {
+        vec4 acc = vec4(0.0);
+        int cy = int(lid.y) + kApron;
+        for (int k = -4; k <= 4; k++) acc += tileH[cy + k][lid.x] * weights[k + 4];
+        imageStore(dstTex, ivec2(gid), acc);
+    }
+}
