@@ -255,7 +255,6 @@ func (b *ChannelBank) initSlot(slot, gen uint32, kind ChannelKind, initial float
 	*s = channelSlot{
 		gen:       int32(gen),
 		alive:     true,
-		dirty:     true,
 		kind:      kind,
 		value:     initial,
 		prevValue: initial,
@@ -265,7 +264,6 @@ func (b *ChannelBank) initSlot(slot, gen uint32, kind ChannelKind, initial float
 		b.topoDirty = true
 	}
 	b.publishSlot(slot)
-	b.markChanged(slot)
 }
 
 // Release retires a channel through the 3-frame GPU swapchain RetireRing.
@@ -362,12 +360,20 @@ func (b *ChannelBank) Animate(id ChannelID, target float32, spec AnimSpec) bool 
 
 // ConfigureScroll configures a ChanScroll channel's bounds and spec.
 func (b *ChannelBank) ConfigureScroll(id ChannelID, spec motion.ScrollSpec) bool {
-	s, _ := b.resolve(id)
+	s, slot := b.resolve(id)
 	if s == nil || s.kind != ChanScroll || s.scrollIdx <= 0 {
 		return false
 	}
-	b.scrolls[s.scrollIdx].Configure(spec)
-	return true
+	sc := &b.scrolls[s.scrollIdx]
+	prev := sc.Offset
+	sc.Configure(spec)
+	if sc.Offset != prev {
+		s.prevValue, s.value, s.dirty = prev, sc.Offset, true
+		b.publishSlot(slot)
+		b.markChanged(slot)
+		return true
+	}
+	return false
 }
 
 // ApplyWheel feeds a wheel event delta into a ChanScroll slot.

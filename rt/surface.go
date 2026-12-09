@@ -524,7 +524,6 @@ func (s *Surface) CreateChannel(kind ChannelKind, initial float32) ChannelID {
 		id = MakeChannelID(s.nextChanSlot.Add(1), 1)
 	}
 	s.cmds.push(chanCmd{op: cmdCreate, id: id, kind: kind, val: initial})
-	s.wake()
 	return id
 }
 
@@ -556,7 +555,7 @@ func (s *Surface) SetExpr(id ChannelID, op ExprOp, argA, argB, argT ChannelID, v
 }
 
 func (s *Surface) ConfigureScroll(id ChannelID, spec motion.ScrollSpec) bool {
-	return s.pushCmd(chanCmd{op: cmdConfigScroll, id: id, scrollSpec: spec}, true)
+	return s.pushCmd(chanCmd{op: cmdConfigScroll, id: id, scrollSpec: spec}, false)
 }
 
 func (s *Surface) ApplyWheel(id ChannelID, delta float32, precise bool, phase input.ScrollPhase) bool {
@@ -886,7 +885,6 @@ func (s *Surface) drainCmds() bool {
 			if cmd.kind == ChanScroll {
 				s.scrollChan = cmd.id
 			}
-			changed = true
 		case cmdSet:
 			changed = s.bank.Set(cmd.id, cmd.val) || changed
 		case cmdAnimate:

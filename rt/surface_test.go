@@ -604,3 +604,39 @@ func TestPreciseScrollRequestsFramePaced(t *testing.T) {
 		t.Fatalf("expected 0 frame requests on idle post-timeout tick, got %v", ms.requests[reqIdleBefore:])
 	}
 }
+
+func TestConfigureScrollNoOpDoesNotRender(t *testing.T) {
+	mr := &mockRenderer{bufferAge: 1}
+	surf := NewSurface(mr, 800, 600, 1)
+	ms := &mockDriverSurface{}
+	surf.AttachConn(&content.Conn{Surface: ms})
+
+	enc := NewEncoder()
+	var snap FrameSnapshot
+	enc.Begin(&snap, 1, 800, 600, 1, [4]float32{0, 0, 0, 1}, true)
+	ch := surf.CreateChannel(ChanScroll, 0)
+	surf.ConfigureScroll(ch, motion.ScrollSpec{MaxOffset: 1000, ViewportSize: 600})
+	b := surf.AcquireCommit()
+	CommitFromSnapshot(b, &snap, 1)
+	surf.PublishCommit(b)
+
+	now := 16 * time.Millisecond
+	if rendered, err := surf.StepFrame(8*time.Millisecond, now); err != nil || !rendered {
+		t.Fatalf("initial StepFrame: rendered=%v err=%v", rendered, err)
+	}
+
+	reqBefore := len(ms.requests)
+	skipsBefore := surf.IdleSkips
+	_ = surf.CreateChannel(ChanTween, 0)
+	surf.ConfigureScroll(ch, motion.ScrollSpec{MaxOffset: 1200, ViewportSize: 600})
+	if len(ms.requests) != reqBefore {
+		t.Fatalf("expected CreateChannel + no-op ConfigureScroll to issue 0 RequestFrame wakes, got %v", ms.requests[reqBefore:])
+	}
+	now += 8 * time.Millisecond
+	if rendered, err := surf.StepFrame(8*time.Millisecond, now); err != nil || rendered {
+		t.Fatalf("expected no-op ConfigureScroll + CreateChannel not to render, got rendered=%v err=%v", rendered, err)
+	}
+	if surf.IdleSkips != skipsBefore+1 {
+		t.Fatalf("expected IdleSkips=%d, got %d", skipsBefore+1, surf.IdleSkips)
+	}
+}

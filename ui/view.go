@@ -479,7 +479,7 @@ func (v *View) drainSurfaceEvents() {
 func (v *View) markBuildDirty() {
 	v.needsBuild.Store(true)
 	v.wakeL2()
-	if v.surf != nil {
+	if v.surf != nil && !v.asyncL2.Load() {
 		v.surf.RequestWake()
 	}
 }
@@ -487,7 +487,7 @@ func (v *View) markBuildDirty() {
 func (v *View) markLayoutDirty() {
 	v.needsLayout.Store(true)
 	v.wakeL2()
-	if v.surf != nil {
+	if v.surf != nil && !v.asyncL2.Load() {
 		v.surf.RequestWake()
 	}
 }
@@ -505,7 +505,7 @@ func (v *View) Post(fn func()) {
 	v.postQueue = append(v.postQueue, fn)
 	v.postMu.Unlock()
 	v.wakeL2()
-	if v.surf != nil {
+	if v.surf != nil && !v.asyncL2.Load() {
 		v.surf.RequestWake()
 	}
 }
