@@ -79,8 +79,9 @@ type View struct {
 	onLayouts       map[NodeID]func(geom.RectF, geom.RectF)
 
 	rootNode  NodeID
-	builtOnce bool
-	detached  atomic.Bool
+	builtOnce     bool
+	hasFocusTraps bool
+	detached      atomic.Bool
 
 	scopes     []scopeSlot
 	freeScopes []ScopeID

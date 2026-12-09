@@ -794,68 +794,37 @@ func (r *Renderer) uploadScenePools(sc *scene.GPUScene, slot *frameSlot, seq uin
 	for i := range sc.Patches {
 		pr = append(pr, sc.Patches[i].Slot)
 	}
-	r.patchRing[r.curSlot] = pr
-	r.patchSeq[r.curSlot] = seq
-
+	r.patchRing[r.curSlot], r.patchSeq[r.curSlot] = pr, seq
 	if sc.SnapGen != 0 && sc.SnapGen != r.lastSnapGen {
 		r.lastSnapGen = sc.SnapGen
 		r.snapEpoch++
 	}
-	curveCount := len(sc.CurveShapes) + len(sc.CurveSegs) + len(sc.CurveBands) + len(sc.CurveIndices)
-	sameSnap := sc.SnapGen != 0 &&
-		slot.uploadedEpoch == r.snapEpoch &&
-		seq > slot.uploadedFrameSeq &&
-		seq-slot.uploadedFrameSeq <= maxInFlight &&
-		slot.uploadedItems == len(sc.Items) &&
-		slot.uploadedBounds == len(sc.Bounds) &&
-		slot.uploadedGlyphs == len(sc.Glyphs) &&
-		slot.uploadedGMetrics == len(sc.GlyphMetrics) &&
-		slot.uploadedCurves == curveCount &&
-		slot.uploadedBrushes == len(sc.Brushes) &&
-		slot.uploadedStops == len(sc.GradStops)
+	counts := [7]int{len(sc.Items), len(sc.Bounds), len(sc.Glyphs), len(sc.GlyphMetrics), len(sc.CurveShapes) + len(sc.CurveSegs) + len(sc.CurveBands) + len(sc.CurveIndices), len(sc.Brushes), len(sc.GradStops)}
+	sameSnap := sc.SnapGen != 0 && slot.uploadedEpoch == r.snapEpoch && seq > slot.uploadedFrameSeq && seq-slot.uploadedFrameSeq <= maxInFlight && slot.uploadedCounts == counts
 
 	var uploaded uint64
 	if sameSnap {
-		slot.items.patchedIdxs = slot.items.patchedIdxs[:0]
-		slot.bounds.patchedIdxs = slot.bounds.patchedIdxs[:0]
+		slot.items.patchedIdxs, slot.bounds.patchedIdxs = slot.items.patchedIdxs[:0], slot.bounds.patchedIdxs[:0]
 		for k := range maxInFlight {
-			if r.patchSeq[k] <= slot.uploadedFrameSeq {
-				continue
+			if r.patchSeq[k] > slot.uploadedFrameSeq {
+				uploaded += patchSlice(&slot.items, sc.Items, r.patchRing[k]) + patchSlice(&slot.bounds, sc.Bounds, r.patchRing[k])
 			}
-			uploaded += patchSlice(&slot.items, sc.Items, r.patchRing[k])
-			uploaded += patchSlice(&slot.bounds, sc.Bounds, r.patchRing[k])
 		}
 		slot.uploadedFrameSeq = seq
 	} else {
-		uploaded += uploadSlice(d, &slot.items, 64, sc.Items) +
-			uploadSlice(d, &slot.bounds, 32, sc.Bounds) +
-			uploadSlice(d, &slot.glyphInsts, 8, sc.Glyphs) +
-			uploadSlice(d, &slot.glyphMetrics, 32, sc.GlyphMetrics) +
-			uploadSlice(d, &slot.curveShapes, 32, sc.CurveShapes) +
-			uploadSlice(d, &slot.curveSegs, 32, sc.CurveSegs) +
-			uploadSlice(d, &slot.curveBands, 8, sc.CurveBands) +
-			uploadSlice(d, &slot.curveIndices, 4, sc.CurveIndices) +
-			uploadSlice(d, &slot.brushes, 64, sc.Brushes) +
-			uploadSlice(d, &slot.gradStops, 32, sc.GradStops)
+		uploaded += uploadSlice(d, &slot.items, 64, sc.Items) + uploadSlice(d, &slot.bounds, 32, sc.Bounds) +
+			uploadSlice(d, &slot.glyphInsts, 8, sc.Glyphs) + uploadSlice(d, &slot.glyphMetrics, 32, sc.GlyphMetrics) +
+			uploadSlice(d, &slot.curveShapes, 32, sc.CurveShapes) + uploadSlice(d, &slot.curveSegs, 32, sc.CurveSegs) +
+			uploadSlice(d, &slot.curveBands, 8, sc.CurveBands) + uploadSlice(d, &slot.curveIndices, 4, sc.CurveIndices) +
+			uploadSlice(d, &slot.brushes, 64, sc.Brushes) + uploadSlice(d, &slot.gradStops, 32, sc.GradStops)
 		if sc.SnapGen != 0 {
-			slot.uploadedEpoch = r.snapEpoch
-			slot.uploadedFrameSeq = seq
-			slot.uploadedItems = len(sc.Items)
-			slot.uploadedBounds = len(sc.Bounds)
-			slot.uploadedGlyphs = len(sc.Glyphs)
-			slot.uploadedGMetrics = len(sc.GlyphMetrics)
-			slot.uploadedCurves = curveCount
-			slot.uploadedBrushes = len(sc.Brushes)
-			slot.uploadedStops = len(sc.GradStops)
+			slot.uploadedEpoch, slot.uploadedFrameSeq, slot.uploadedCounts = r.snapEpoch, seq, counts
 		} else {
 			slot.uploadedEpoch = 0
 		}
 	}
-	uploaded += uploadSlice(d, &slot.xforms, 112, sc.Transforms) +
-		uploadSlice(d, &slot.clips, 48, sc.Clips) +
-		uploadSlice(d, &slot.params, 32, sc.Params) +
-		uploadSlice(d, &slot.patches, 96, sc.Patches) +
-		uploadSlice(d, &slot.dirtyRects, 16, r.dirtyHost)
+	uploaded += uploadSlice(d, &slot.xforms, 112, sc.Transforms) + uploadSlice(d, &slot.clips, 48, sc.Clips) +
+		uploadSlice(d, &slot.params, 32, sc.Params) + uploadSlice(d, &slot.patches, 96, sc.Patches) + uploadSlice(d, &slot.dirtyRects, 16, r.dirtyHost)
 	stats.UploadedBytes += uploaded
 }
 

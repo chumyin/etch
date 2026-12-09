@@ -24,6 +24,7 @@ type ScrollState struct {
 	contentW, contentH   float32
 	viewportW, viewportH float32
 	pendPos, pendDelta   bool
+	pendingSync          bool
 	pendP, pendD         [2]float32
 }
 
@@ -120,10 +121,20 @@ func (s *ScrollState) Offset() (x, y float32) {
 	defer s.mu.Unlock()
 	out := s.offset
 	if s.v != nil && s.v.surf != nil && !s.v.detached.Load() {
+		synced := true
 		for a := range 2 {
 			if val, ok := s.v.surf.ChannelBank().Value(s.ch[a]); s.ch[a].Valid() && ok {
-				out[a] = val
+				if s.pendingSync {
+					if val != s.offset[a] {
+						synced = false
+					}
+				} else {
+					out[a] = val
+				}
 			}
+		}
+		if s.pendingSync && synced {
+			s.pendingSync = false
 		}
 	}
 	return out[0], out[1]
@@ -172,6 +183,7 @@ func (s *ScrollState) move(x, y float32, delta bool) {
 	for a := range 2 {
 		if s.axes == 0 || s.axes&masks[a] != 0 {
 			s.offset[a] = cXY[a]
+			s.pendingSync = true
 			if s.v.surf != nil && !s.v.detached.Load() && s.ch[a].Valid() {
 				s.v.surf.SetChannel(s.ch[a], cXY[a])
 			}
@@ -186,6 +198,7 @@ func (s *ScrollState) ApplyScroll(dx, dy float32, phase input.ScrollPhase, preci
 		return
 	}
 	s.mu.Lock()
+	s.pendingSync = false
 	defer s.mu.Unlock()
 	if s.v == nil || s.v.surf == nil || s.v.detached.Load() {
 		return

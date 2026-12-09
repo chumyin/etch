@@ -48,36 +48,31 @@ func (tv *TestView) sendAndStep(evs ...input.SurfaceEvent) input.EventOutcome {
 }
 
 // MoveTo moves the synthetic pointer to (x, y) in DIPs and steps one frame.
-func (tv *TestView) MoveTo(x, y float64) {
-	tv.sendAndStep(input.SurfaceEvent{Kind: input.PointerMove, X: x, Y: y})
-}
+func (tv *TestView) MoveTo(x, y float64) { tv.sendAndStep(input.SurfaceEvent{Kind: input.PointerMove, X: x, Y: y}) }
 
 // Move is an alias for MoveTo.
 func (tv *TestView) Move(x, y float64) { tv.MoveTo(x, y) }
 
+func firstBtn(b []int) int {
+	if len(b) > 0 {
+		return b[0]
+	}
+	return 0
+}
+
 // Down dispatches a PointerDown event at (x, y) in DIPs (default button 0) and steps one frame.
 func (tv *TestView) Down(x, y float64, button ...int) {
-	btn := 0
-	if len(button) > 0 {
-		btn = button[0]
-	}
+	btn := firstBtn(button)
 	tv.sendAndStep(input.SurfaceEvent{Kind: input.PointerDown, X: x, Y: y, Button: btn, Buttons: 1 << uint(btn), Clicks: 1})
 }
 
 // Up dispatches a PointerUp event at (x, y) in DIPs (default button 0) and steps one frame.
 func (tv *TestView) Up(x, y float64, button ...int) {
-	btn := 0
-	if len(button) > 0 {
-		btn = button[0]
-	}
-	tv.sendAndStep(input.SurfaceEvent{Kind: input.PointerUp, X: x, Y: y, Button: btn, Clicks: 1})
+	tv.sendAndStep(input.SurfaceEvent{Kind: input.PointerUp, X: x, Y: y, Button: firstBtn(button), Clicks: 1})
 }
 
 // Hover moves the synthetic pointer onto the center of n and steps one frame.
-func (tv *TestView) Hover(n Node) {
-	cx, cy := n.Center()
-	tv.MoveTo(cx, cy)
-}
+func (tv *TestView) Hover(n Node) { cx, cy := n.Center(); tv.MoveTo(cx, cy) }
 
 func (tv *TestView) clickButtonAt(x, y float64, btn int) {
 	tv.sendTimed(
@@ -117,47 +112,30 @@ func (tv *TestView) DoubleClickAt(x, y float64) {
 }
 
 // DoubleClick dispatches two rapid primary clicks at the center of n.
-func (tv *TestView) DoubleClick(n Node) {
-	cx, cy := n.Center()
-	tv.DoubleClickAt(cx, cy)
-}
+func (tv *TestView) DoubleClick(n Node) { cx, cy := n.Center(); tv.DoubleClickAt(cx, cy) }
 
 // Drag presses at (fromX, fromY), interpolates pointer motion to (toX, toY), releases, and steps a frame.
 func (tv *TestView) Drag(fromX, fromY, toX, toY float64) {
 	if tv == nil || tv.Harness == nil {
 		return
 	}
-	tv.Advance(time.Millisecond)
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: fromX, Y: fromY})
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: fromX, Y: fromY, Button: 0, Clicks: 1})
-	const steps = 4
-	for i := 1; i <= steps; i++ {
-		t := float64(i) / steps
-		tv.Advance(16 * time.Millisecond)
-		tv.SendEvent(input.SurfaceEvent{
-			Kind: input.PointerMove,
-			X:    fromX + (toX-fromX)*t,
-			Y:    fromY + (toY-fromY)*t,
-		})
+	steps := []timedEvent{{time.Millisecond, input.SurfaceEvent{Kind: input.PointerMove, X: fromX, Y: fromY}}, {0, input.SurfaceEvent{Kind: input.PointerDown, X: fromX, Y: fromY, Clicks: 1}}}
+	for i := 1; i <= 4; i++ {
+		t := float64(i) / 4
+		steps = append(steps, timedEvent{16 * time.Millisecond, input.SurfaceEvent{Kind: input.PointerMove, X: fromX + (toX-fromX)*t, Y: fromY + (toY-fromY)*t}})
 	}
-	tv.Advance(time.Millisecond)
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: toX, Y: toY, Button: 0, Clicks: 1})
-	tv.StepFrame(16 * time.Millisecond)
+	tv.sendTimed(append(steps, timedEvent{time.Millisecond, input.SurfaceEvent{Kind: input.PointerUp, X: toX, Y: toY, Clicks: 1}})...)
 }
 
 // Wheel dispatches a smooth scroll wheel event at (x, y) and steps one frame.
 func (tv *TestView) Wheel(x, y, dx, dy float64) {
-	tv.sendAndStep(
-		input.SurfaceEvent{Kind: input.PointerMove, X: x, Y: y},
-		input.SurfaceEvent{Kind: input.PointerScroll, X: x, Y: y, DX: dx, DY: dy, Precise: true},
-	)
+	tv.sendAndStep(input.SurfaceEvent{Kind: input.PointerMove, X: x, Y: y}, input.SurfaceEvent{Kind: input.PointerScroll, X: x, Y: y, DX: dx, DY: dy, Precise: true})
 }
 
 // Scroll is an alias for Wheel.
 func (tv *TestView) Scroll(x, y, dx, dy float64) { tv.Wheel(x, y, dx, dy) }
 
-func combineMods(mods []input.Modifiers) input.Modifiers {
-	var m input.Modifiers
+func combineMods(mods []input.Modifiers) (m input.Modifiers) {
 	for _, mod := range mods {
 		m |= mod
 	}
@@ -222,23 +200,16 @@ func (tv *TestView) TypeInto(t testing.TB, testID, s string) {
 	tv.TypeText(s)
 }
 
-// Focus moves keyboard focus onto key and steps one frame.
 func (tv *TestView) Focus(key ui.NodeKey) {
-	if tv == nil || tv.View == nil {
-		return
+	if tv != nil && tv.View != nil {
+		tv.View.Focus(key)
+		tv.StepFrame(16 * time.Millisecond)
 	}
-	tv.View.Focus(key)
-	tv.StepFrame(16 * time.Millisecond)
 }
-
-// FocusTestID finds testID and focuses its UI node.
 func (tv *TestView) FocusTestID(t testing.TB, testID string) {
 	t.Helper()
-	n := tv.MustFindByTestID(t, testID)
-	tv.Focus(n.Key)
+	tv.Focus(tv.MustFindByTestID(t, testID).Key)
 }
-
-// Tab dispatches a Tab (or Shift+Tab when shift is true) key press and steps one frame.
 func (tv *TestView) Tab(shift bool) {
 	if shift {
 		tv.PressKey(input.KeyTab, input.ModShift)
@@ -246,46 +217,30 @@ func (tv *TestView) Tab(shift bool) {
 	}
 	tv.PressKey(input.KeyTab)
 }
-
-// SetAccessibility enables or disables accessibility tree emission on the surface and steps a frame.
 func (tv *TestView) SetAccessibility(on bool) {
-	if tv == nil || tv.Harness == nil {
-		return
+	if tv != nil && tv.Harness != nil {
+		tv.Harness.SetAccessibility(on)
+		tv.StepFrame(16 * time.Millisecond)
 	}
-	tv.Harness.SetAccessibility(on)
-	tv.StepFrame(16 * time.Millisecond)
 }
-
-// AccessTree returns the latest synchronized accessibility tree, enabling AT if inactive.
-func (tv *TestView) AccessTree() *input.AccessTree {
-	return tv.ensureAccessSynced()
-}
-
-// Announcements returns non-empty accessibility announcements recorded by the harness.
+func (tv *TestView) AccessTree() *input.AccessTree { return tv.ensureAccessSynced() }
 func (tv *TestView) Announcements() []string {
-	if tv == nil || tv.Harness == nil {
+	if tv == nil {
 		return nil
 	}
 	return tv.Harness.Announcements()
 }
-
-// Alerts returns non-empty accessibility alerts recorded by the harness.
 func (tv *TestView) Alerts() []string {
-	if tv == nil || tv.Harness == nil {
+	if tv == nil {
 		return nil
 	}
 	return tv.Harness.Alerts()
 }
-
-// ClearAnnouncements discards previously recorded announcements and alerts.
 func (tv *TestView) ClearAnnouncements() {
-	if tv == nil || tv.Harness == nil {
-		return
+	if tv != nil && tv.Harness != nil {
+		tv.Harness.ClearAnnouncements()
 	}
-	tv.Harness.ClearAnnouncements()
 }
-
-// DispatchAccessAction sends an accessibility action for node id and steps one frame.
 func (tv *TestView) DispatchAccessAction(id uint64, action input.AccessActionKind) input.EventOutcome {
 	return tv.sendAndStep(input.SurfaceEvent{Kind: input.AccessAction, ID: id, Action: action})
 }
@@ -324,24 +279,16 @@ func (tv *TestView) OverrideEnv(ov EnvOverride) {
 }
 
 // SetDark toggles dark-mode environment override and steps one frame.
-func (tv *TestView) SetDark(dark bool) {
-	tv.OverrideEnv(EnvOverride{Dark: &dark})
-}
+func (tv *TestView) SetDark(dark bool) { tv.OverrideEnv(EnvOverride{Dark: &dark}) }
 
 // SetRTL toggles right-to-left environment override and steps one frame.
-func (tv *TestView) SetRTL(rtl bool) {
-	tv.OverrideEnv(EnvOverride{RightToLeft: &rtl})
-}
+func (tv *TestView) SetRTL(rtl bool) { tv.OverrideEnv(EnvOverride{RightToLeft: &rtl}) }
 
 // SetTextScale sets the accessibility text scale override and steps one frame.
-func (tv *TestView) SetTextScale(scale float64) {
-	tv.OverrideEnv(EnvOverride{TextScale: &scale})
-}
+func (tv *TestView) SetTextScale(scale float64) { tv.OverrideEnv(EnvOverride{TextScale: &scale}) }
 
 // SetHighContrast toggles the high-contrast accessibility preference override and steps one frame.
-func (tv *TestView) SetHighContrast(hc bool) {
-	tv.OverrideEnv(EnvOverride{HighContrast: &hc})
-}
+func (tv *TestView) SetHighContrast(hc bool) { tv.OverrideEnv(EnvOverride{HighContrast: &hc}) }
 
 // ResetEnvOverrides clears all surface environment overrides and steps one frame.
 func (tv *TestView) ResetEnvOverrides() {
@@ -383,7 +330,6 @@ func (tv *TestView) WaitTasksCtx(ctx context.Context) error {
 	}
 }
 
-// WaitFor drives frames until pred returns true or timeout elapses, failing t on timeout.
 func (tv *TestView) WaitFor(t testing.TB, timeout time.Duration, pred func() bool) {
 	t.Helper()
 	if pred == nil {
@@ -392,8 +338,7 @@ func (tv *TestView) WaitFor(t testing.TB, timeout time.Duration, pred func() boo
 	if timeout <= 0 {
 		timeout = 2 * time.Second
 	}
-	deadline := time.Now().Add(timeout)
-	ticker := time.NewTicker(time.Millisecond)
+	deadline, ticker := time.Now().Add(timeout), time.NewTicker(time.Millisecond)
 	defer ticker.Stop()
 	for {
 		tv.StepFrame(16 * time.Millisecond)
@@ -406,8 +351,6 @@ func (tv *TestView) WaitFor(t testing.TB, timeout time.Duration, pred func() boo
 		<-ticker.C
 	}
 }
-
-// WaitTasks blocks until all ui.Task goroutines complete and UI state settles, failing t on timeout.
 func (tv *TestView) WaitTasks(t testing.TB, timeout time.Duration) {
 	t.Helper()
 	if timeout <= 0 {
@@ -421,6 +364,4 @@ func (tv *TestView) WaitTasks(t testing.TB, timeout time.Duration) {
 }
 
 // LookUp dispatches a PointerLookUp event at (x, y) and steps one frame.
-func (tv *TestView) LookUp(x, y float64) {
-	tv.sendAndStep(input.SurfaceEvent{Kind: input.PointerLookUp, X: x, Y: y})
-}
+func (tv *TestView) LookUp(x, y float64) { tv.sendAndStep(input.SurfaceEvent{Kind: input.PointerLookUp, X: x, Y: y}) }

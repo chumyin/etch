@@ -30,8 +30,7 @@ func (tv *TestView) Snapshot() *image.NRGBA {
 	}
 	img := image.NewNRGBA(image.Rect(0, 0, w, h))
 	n := w * h * 4
-	src := rgba[:n]
-	dst := img.Pix
+	src, dst := rgba[:n], img.Pix
 	for i := 0; i < n; i += 4 {
 		r, g, b, a := src[i+0], src[i+1], src[i+2], src[i+3]
 		switch a {
@@ -40,23 +39,10 @@ func (tv *TestView) Snapshot() *image.NRGBA {
 		case 255:
 			dst[i+0], dst[i+1], dst[i+2], dst[i+3] = r, g, b, 255
 		default:
-			aa := uint32(a)
-			half := aa / 2
-			ur := (uint32(r)*255 + half) / aa
-			ug := (uint32(g)*255 + half) / aa
-			ub := (uint32(b)*255 + half) / aa
-			if ur > 255 {
-				ur = 255
-			}
-			if ug > 255 {
-				ug = 255
-			}
-			if ub > 255 {
-				ub = 255
-			}
-			dst[i+0] = uint8(ur)
-			dst[i+1] = uint8(ug)
-			dst[i+2] = uint8(ub)
+			aa, half := uint32(a), uint32(a)/2
+			dst[i+0] = uint8(min((uint32(r)*255+half)/aa, 255))
+			dst[i+1] = uint8(min((uint32(g)*255+half)/aa, 255))
+			dst[i+2] = uint8(min((uint32(b)*255+half)/aa, 255))
 			dst[i+3] = a
 		}
 	}
@@ -66,6 +52,13 @@ func (tv *TestView) Snapshot() *image.NRGBA {
 // Screenshot is an alias for Snapshot.
 func (tv *TestView) Screenshot() *image.NRGBA { return tv.Snapshot() }
 
+func maxPixelDelta(got, want []byte, gi, wi int) uint8 {
+	return max(
+		max(absDiffU8(got[gi+0], want[wi+0]), absDiffU8(got[gi+1], want[wi+1])),
+		max(absDiffU8(got[gi+2], want[wi+2]), absDiffU8(got[gi+3], want[wi+3])),
+	)
+}
+
 // CompareGolden compares got and want images under opts, returning differing pixel
 // count, maximum per-channel delta observed, and first mismatch coordinates (-1, -1 if none).
 func CompareGolden(got, want *image.NRGBA, opts GoldenOptions) (diffCount int, maxDelta uint8, firstX, firstY int) {
@@ -74,27 +67,16 @@ func CompareGolden(got, want *image.NRGBA, opts GoldenOptions) (diffCount int, m
 		return 0, 0, -1, -1
 	}
 	gb, wb := got.Bounds(), want.Bounds()
-	w := min(gb.Dx(), wb.Dx())
-	h := min(gb.Dy(), wb.Dy())
-	for y := 0; y < h; y++ {
-		gOff := y * got.Stride
-		wOff := y * want.Stride
-		for x := 0; x < w; x++ {
-			gi := gOff + x*4
-			wi := wOff + x*4
-			dr := absDiffU8(got.Pix[gi+0], want.Pix[wi+0])
-			dg := absDiffU8(got.Pix[gi+1], want.Pix[wi+1])
-			db := absDiffU8(got.Pix[gi+2], want.Pix[wi+2])
-			da := absDiffU8(got.Pix[gi+3], want.Pix[wi+3])
-			d := max(max(dr, dg), max(db, da))
-			if d > opts.ChannelTolerance {
+	w, h := min(gb.Dx(), wb.Dx()), min(gb.Dy(), wb.Dy())
+	for y := range h {
+		gOff, wOff := y*got.Stride, y*want.Stride
+		for x := range w {
+			if d := maxPixelDelta(got.Pix, want.Pix, gOff+x*4, wOff+x*4); d > opts.ChannelTolerance {
 				diffCount++
 				if firstX < 0 {
 					firstX, firstY = x, y
 				}
-				if d > maxDelta {
-					maxDelta = d
-				}
+				maxDelta = max(maxDelta, d)
 			}
 		}
 	}
@@ -191,19 +173,14 @@ func writeGoldenDiffArtifacts(dir, path string, got, want *image.NRGBA, chTol ui
 	}
 	b := got.Bounds()
 	diffImg := image.NewNRGBA(image.Rect(0, 0, b.Dx(), b.Dy()))
-	for y := 0; y < b.Dy(); y++ {
-		for x := 0; x < b.Dx(); x++ {
-			gi := y*got.Stride + x*4
-			wi := y*want.Stride + x*4
-			d := max(
-				max(absDiffU8(got.Pix[gi+0], want.Pix[wi+0]), absDiffU8(got.Pix[gi+1], want.Pix[wi+1])),
-				max(absDiffU8(got.Pix[gi+2], want.Pix[wi+2]), absDiffU8(got.Pix[gi+3], want.Pix[wi+3])),
-			)
-			if d > chTol {
-				diffImg.SetNRGBA(x, y, color.NRGBA{R: 255, G: 32, B: 64, A: 255})
-			} else {
-				diffImg.SetNRGBA(x, y, color.NRGBA{R: got.Pix[gi+0] / 3, G: got.Pix[gi+1] / 3, B: got.Pix[gi+2] / 3, A: 255})
+	for y := range b.Dy() {
+		for x := range b.Dx() {
+			gi, wi := y*got.Stride+x*4, y*want.Stride+x*4
+			c := color.NRGBA{R: got.Pix[gi+0] / 3, G: got.Pix[gi+1] / 3, B: got.Pix[gi+2] / 3, A: 255}
+			if maxPixelDelta(got.Pix, want.Pix, gi, wi) > chTol {
+				c = color.NRGBA{R: 255, G: 32, B: 64, A: 255}
 			}
+			diffImg.SetNRGBA(x, y, c)
 		}
 	}
 	if err := writeNRGBAPNG(diffPath, diffImg); err != nil {
@@ -225,9 +202,4 @@ func writeNRGBAPNG(path string, img *image.NRGBA) error {
 	return closeErr
 }
 
-func absDiffU8(a, b uint8) uint8 {
-	if a > b {
-		return a - b
-	}
-	return b - a
-}
+func absDiffU8(a, b uint8) uint8 { return uint8(max(int(a)-int(b), int(b)-int(a))) }

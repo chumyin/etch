@@ -96,18 +96,7 @@ func NewOffscreenView(root func(*ui.Ctx), opts OffscreenViewOptions) *OffscreenV
 	surf.SetEnv(env, input.EnvAll)
 	surf.SetResources(opts.Resources)
 
-	ov := &OffscreenView{
-		surf:        surf,
-		renderer:    r,
-		ownRenderer: ownRenderer,
-		resources:   opts.Resources,
-		opts:        opts,
-		width:       w,
-		height:      h,
-		scale:       scale,
-		pxW:         pxW,
-		pxH:         pxH,
-	}
+	ov := &OffscreenView{surf: surf, renderer: r, ownRenderer: ownRenderer, resources: opts.Resources, opts: opts, width: w, height: h, scale: scale, pxW: pxW, pxH: pxH}
 	ov.dirty.Resize(float32(w), float32(h))
 	ov.needsFrame.Store(true)
 
@@ -131,23 +120,18 @@ func NewOffscreenView(root func(*ui.Ctx), opts OffscreenViewOptions) *OffscreenV
 	return ov
 }
 
-// View returns the underlying retained ui.View.
 func (o *OffscreenView) View() *ui.View {
 	if o == nil {
 		return nil
 	}
 	return o.v
 }
-
-// Surface returns the underlying headless L1 rt.Surface.
 func (o *OffscreenView) Surface() *rt.Surface {
 	if o == nil {
 		return nil
 	}
 	return o.surf
 }
-
-// Renderer returns the underlying L0 gpu.Renderer.
 func (o *OffscreenView) Renderer() gpu.Renderer {
 	if o == nil {
 		return nil
@@ -202,10 +186,7 @@ func (o *OffscreenView) NeedsFrame() bool {
 
 // ExportTexture returns a zero-copy GPU or software descriptor for the rendered surface.
 func (o *OffscreenView) ExportTexture() (gpu.ExternalTextureDesc, bool) {
-	if o == nil || o.renderer == nil {
-		return gpu.ExternalTextureDesc{}, false
-	}
-	if exp, ok := o.renderer.(gpu.OffscreenTargetExporter); ok {
+	if exp, ok := o.Renderer().(gpu.OffscreenTargetExporter); ok {
 		return exp.ExportOffscreenTexture()
 	}
 	return gpu.ExternalTextureDesc{}, false
@@ -213,10 +194,7 @@ func (o *OffscreenView) ExportTexture() (gpu.ExternalTextureDesc, bool) {
 
 // ExportPassTexture returns a zero-copy descriptor for an ExportLayer subtree pass.
 func (o *OffscreenView) ExportPassTexture(exportID uint16) (gpu.ExternalTextureDesc, bool) {
-	if o == nil || o.renderer == nil {
-		return gpu.ExternalTextureDesc{}, false
-	}
-	if exp, ok := o.renderer.(gpu.ExportPassReader); ok {
+	if exp, ok := o.Renderer().(gpu.ExportPassReader); ok {
 		return exp.ExportPassTexture(exportID)
 	}
 	return gpu.ExternalTextureDesc{}, false
@@ -263,10 +241,7 @@ func (o *OffscreenView) Readback() (width, height int, rgba []byte) {
 
 // ReadbackExportPass captures an ExportLayer subtree pass as RGBA8 pixels.
 func (o *OffscreenView) ReadbackExportPass(exportID uint16, dst []byte) (stride, width, height int, ok bool) {
-	if o == nil || o.renderer == nil {
-		return 0, 0, 0, false
-	}
-	if exp, ok := o.renderer.(gpu.ExportPassReader); ok {
+	if exp, ok := o.Renderer().(gpu.ExportPassReader); ok {
 		return exp.ReadbackExportPass(exportID, dst)
 	}
 	return 0, 0, 0, false
@@ -347,23 +322,14 @@ func (o *OffscreenView) SetAccessibility(enabled bool) {
 	o.v.DispatchEvent(input.SurfaceEvent{Kind: kind})
 }
 
-// Cursor returns the active cursor requested by widgets inside the offscreen view.
 func (o *OffscreenView) Cursor() input.Cursor {
 	if o == nil {
 		return 0
 	}
 	return o.cursor
 }
-
-// TextInputState returns the active IME state for the focused widget.
-func (o *OffscreenView) TextInputState() input.TextInputState {
-	return input.TextInputState{}
-}
-
-// AccessTree returns the latest accessibility tree snapshot if available.
-func (o *OffscreenView) AccessTree() *input.AccessTree {
-	return nil
-}
+func (o *OffscreenView) TextInputState() input.TextInputState { return input.TextInputState{} }
+func (o *OffscreenView) AccessTree() *input.AccessTree        { return nil }
 
 // Close detaches the View and destroys an owned offscreen gpu.Renderer cleanly.
 func (o *OffscreenView) Close() {
@@ -399,16 +365,10 @@ type PlanarSurfaceMap struct {
 }
 
 func cross3(a, b [3]float64) [3]float64 {
-	return [3]float64{
-		a[1]*b[2] - a[2]*b[1],
-		a[2]*b[0] - a[0]*b[2],
-		a[0]*b[1] - a[1]*b[0],
-	}
+	return [3]float64{a[1]*b[2] - a[2]*b[1], a[2]*b[0] - a[0]*b[2], a[0]*b[1] - a[1]*b[0]}
 }
 
-func dot3(a, b [3]float64) float64 {
-	return a[0]*b[0] + a[1]*b[1] + a[2]*b[2]
-}
+func dot3(a, b [3]float64) float64 { return a[0]*b[0] + a[1]*b[1] + a[2]*b[2] }
 
 func (m *PlanarSurfaceMap) rayUV(origin, dir [3]float64, cullBack bool) (u, v, t float64, ok bool) {
 	if m == nil || m.WidthDIP <= 0 || m.HeightDIP <= 0 {

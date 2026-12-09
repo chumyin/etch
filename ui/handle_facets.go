@@ -111,6 +111,9 @@ func (h Handle) FocusNode(fn FocusNode) Handle {
 	if h.id != 0 && h.c != nil && h.c.v != nil {
 		in := h.c.v.ensureInteract(h.id)
 		in.focusNode, in.hasFocusNode, in.focusable = fn, true, true
+		if fn.Trap {
+			h.c.v.hasFocusTraps = true
+		}
 		h.c.v.headers[h.id].HitFlags |= uint16(hit.FlagFocusable)
 	}
 	return h
@@ -174,6 +177,7 @@ func (h Handle) OnBlur(fn func()) Handle {
 func (h Handle) FocusTrap() Handle {
 	if h.id != 0 && h.c != nil && h.c.v != nil {
 		h.c.v.headers[h.id].Flags |= nodeFlagFocusTrap
+		h.c.v.hasFocusTraps = true
 	}
 	return h
 }

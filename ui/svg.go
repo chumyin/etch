@@ -207,7 +207,7 @@ func (s *svgEmitSink) DrawText(x, y float32, layout *text.Layout, paint svg.Pain
 	for i := range 4 {
 		col[i] *= s.curOp
 	}
-	s.v.emitShapedTextLayout(s.snap, layout, x, y, col)
+	s.v.emitShapedTextLayout(s.snap, nil, layout, x, y, col, false, geom.RectF{})
 }
 
 func (v *View) emitSVGNode(snap *rt.FrameSnapshot, rect geom.RectF, sv *svgNodeState) {

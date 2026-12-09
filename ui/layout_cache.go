@@ -228,6 +228,9 @@ func (v *View) scrollOffsetForLayout(id NodeID) (sx, sy float32) {
 	if id == 0 || sn == nil {
 		return 0, 0
 	}
+	if sn.state != nil {
+		return sn.state.Offset()
+	}
 	if v.surf != nil && v.surf.ChannelBank() != nil && (sn.chX.Valid() || sn.chY.Valid()) {
 		bank := v.surf.ChannelBank()
 		if sn.chX.Valid() {

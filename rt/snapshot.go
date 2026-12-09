@@ -138,6 +138,8 @@ type ViewportWindow struct {
 	ViewportW      float32
 	ViewportH      float32
 	OverscanPx     float32
+	OriginX        float32
+	OriginY        float32
 	ContentW       float32
 	ContentH       float32
 }

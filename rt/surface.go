@@ -1,11 +1,13 @@
 package rt
 
 import (
+	"bytes"
 	"errors"
 	"math"
 	"runtime"
 	"sync/atomic"
 	"time"
+	"unsafe"
 
 	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/gfx/gpu"
@@ -128,6 +130,7 @@ type Surface struct {
 	workScene      scene.GPUScene
 	baseTransforms []scene.TransformGPU
 	baseParams     []scene.ParamEntry
+	pendingPatches []scene.PatchRec
 	dirtyRects     []geom.RectF
 	vpNeeds     []ViewportNeed
 	scrollChan  ChannelID
@@ -597,6 +600,11 @@ func (s *Surface) StepFrame(dt, now time.Duration) (rendered bool, err error) {
 	cmdChanged := s.drainCmds()
 	animating := s.bank.StepAll(dt, s.reducedMotion)
 	mutated, damage := s.bank.ApplyToScene(s.curSnap, &s.workScene, &s.dirty)
+	if len(s.pendingPatches) > 0 {
+		s.workScene.Patches = append(s.workScene.Patches, s.pendingPatches...)
+		s.pendingPatches = s.pendingPatches[:0]
+		mutated++
+	}
 
 	if !s.dirtyRender && !cmdChanged && !animating && mutated == 0 && damage.W <= 0 && !s.forceRender {
 		s.IdleSkips++
@@ -656,14 +664,12 @@ func (s *Surface) consumeSnapshot() {
 		return
 	}
 	dst := &s.activeSnap
-	dst.SnapGen, dst.Resources, dst.Opaque = pending.SnapGen, pending.Resources, pending.Opaque
+	bindsSame := s.curSnap != nil && sliceBytesEqual(dst.ChannelBinds, pending.ChannelBinds)
+	dst.Resources, dst.Opaque = pending.Resources, pending.Opaque
 	dst.ChannelBinds = append(dst.ChannelBinds[:0], pending.ChannelBinds...)
 	dst.DriverOverlays = append(dst.DriverOverlays[:0], pending.DriverOverlays...)
 	dst.Viewports = append(dst.Viewports[:0], pending.Viewports...)
 	dst.DevItemToNode = append(dst.DevItemToNode[:0], pending.DevItemToNode...)
-	pending.Scene, s.workScene = s.workScene, pending.Scene
-	s.baseTransforms = append(s.baseTransforms[:0], s.workScene.Transforms...)
-	s.baseParams = append(s.baseParams[:0], s.workScene.Params...)
 	s.hitIdx.Load(pending.Hits)
 	s.access.Reset()
 	for _, an := range pending.AccessNodes {
@@ -672,11 +678,178 @@ func (s *Surface) consumeSnapshot() {
 	if pending.AccessFocus != 0 || len(pending.AccessNodes) > 0 {
 		s.access.SetFocus(pending.AccessFocus)
 	}
+
+	patchOnly, anyChange := s.diffAndApplyScene(&pending.Scene, bindsSame)
+	if !patchOnly {
+		dst.SnapGen = pending.SnapGen
+		pending.Scene, s.workScene = s.workScene, pending.Scene
+		s.baseTransforms = append(s.baseTransforms[:0], s.workScene.Transforms...)
+		s.baseParams = append(s.baseParams[:0], s.workScene.Params...)
+	} else {
+		dst.SnapGen = s.workScene.SnapGen
+	}
 	s.recycleSnap(pending)
 	s.curSnap = dst
 	s.bank.InstallSnapshot(dst)
-	s.dirty.MarkFull()
-	s.dirtyRender = true
+	if anyChange {
+		s.bank.ReapplyActiveLeases()
+		s.dirtyRender = true
+	}
+}
+
+func sliceBytesEqual[T any](a, b []T) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	if len(a) == 0 {
+		return true
+	}
+	var z T
+	n := len(a) * int(unsafe.Sizeof(z))
+	return bytes.Equal(unsafe.Slice((*byte)(unsafe.Pointer(&a[0])), n), unsafe.Slice((*byte)(unsafe.Pointer(&b[0])), n))
+}
+
+func (s *Surface) markItemDirty(b scene.CullBounds, xforms []scene.TransformGPU) {
+	localR := geom.RectF{X: float64(b.LX0), Y: float64(b.LY0), W: float64(b.LX1 - b.LX0), H: float64(b.LY1 - b.LY0)}
+	if localR.W <= 0 || localR.H <= 0 {
+		return
+	}
+	xfIdx, _ := scene.UnpackXFFlags(b.XFFlags)
+	if int(xfIdx) < len(xforms) {
+		if pr, ok := scene.ProjectRectH(xforms[xfIdx], localR); ok {
+			s.dirty.MarkRect(pr)
+			return
+		}
+	}
+	s.dirty.MarkRect(localR)
+}
+
+func itemVisualEqual(oldSc, newSc *scene.GPUScene, oldParams []scene.ParamEntry, a, b scene.Item, ba, bb scene.CullBounds, glyphsSame, paramsSame bool) bool {
+	if a.Color0 != b.Color0 || a.Kind != b.Kind || a.ClipIdx != b.ClipIdx || a.XFFlags != b.XFFlags || a.Extra0 != b.Extra0 || ba != bb {
+		return false
+	}
+	kind, pid, _ := scene.UnpackItemKind(a.Kind)
+	if !paramsSame && pid != 0 {
+		if int(pid) >= len(oldParams) || int(pid) >= len(newSc.Params) || oldParams[pid] != newSc.Params[pid] {
+			return false
+		}
+	}
+	if kind != scene.KindGlyphRun {
+		return a.Geom == b.Geom && a.Param == b.Param
+	}
+	if glyphsSame && a.Geom == b.Geom && a.Param == b.Param {
+		return true
+	}
+	if a.Geom[0] != b.Geom[0] || a.Geom[1] != b.Geom[1] || a.Param[1] != b.Param[1] {
+		return false
+	}
+	cnt := int(a.Param[1])
+	sa, sb := int(math.Float32bits(a.Param[0])), int(math.Float32bits(b.Param[0]))
+	if sa < 0 || sb < 0 || sa+cnt > len(oldSc.Glyphs) || sb+cnt > len(newSc.Glyphs) {
+		return false
+	}
+	for k := range cnt {
+		ga, gb := oldSc.Glyphs[sa+k], newSc.Glyphs[sb+k]
+		if ga.DXQ4 != gb.DXQ4 || ga.DYQ4 != gb.DYQ4 || ga.Flags != gb.Flags {
+			return false
+		}
+		if int(ga.MetricIdx) >= len(oldSc.GlyphMetrics) || int(gb.MetricIdx) >= len(newSc.GlyphMetrics) {
+			return false
+		}
+		if oldSc.GlyphMetrics[ga.MetricIdx] != newSc.GlyphMetrics[gb.MetricIdx] {
+			return false
+		}
+	}
+	return true
+}
+
+func (s *Surface) diffAndApplyScene(newSc *scene.GPUScene, bindsSame bool) (patchOnly, anyChange bool) {
+	old := &s.workScene
+	s.pendingPatches = s.pendingPatches[:0]
+	if s.curSnap == nil ||
+		old.LayoutWidth != newSc.LayoutWidth || old.LayoutHeight != newSc.LayoutHeight ||
+		old.Scale != newSc.Scale || old.ClearColor != newSc.ClearColor ||
+		old.SceneFlags != newSc.SceneFlags ||
+		!sliceBytesEqual(old.Clips, newSc.Clips) ||
+		!sliceBytesEqual(old.LayerOps, newSc.LayerOps) ||
+		len(old.Spans) != len(newSc.Spans) ||
+		!sliceBytesEqual(s.baseTransforms, newSc.Transforms) ||
+		!sliceBytesEqual(old.Brushes, newSc.Brushes) ||
+		!sliceBytesEqual(old.GradStops, newSc.GradStops) ||
+		!sliceBytesEqual(old.CurveShapes, newSc.CurveShapes) ||
+		!sliceBytesEqual(old.CurveSegs, newSc.CurveSegs) ||
+		!sliceBytesEqual(old.CurveBands, newSc.CurveBands) ||
+		!sliceBytesEqual(old.CurveIndices, newSc.CurveIndices) ||
+		!sliceBytesEqual(old.CompositorLayers, newSc.CompositorLayers) ||
+		!sliceBytesEqual(old.CustomBindings, newSc.CustomBindings) {
+		s.dirty.MarkFull()
+		return false, true
+	}
+
+	glyphsSame := sliceBytesEqual(old.Glyphs, newSc.Glyphs) && sliceBytesEqual(old.GlyphMetrics, newSc.GlyphMetrics)
+	paramsSame := sliceBytesEqual(s.baseParams, newSc.Params)
+	nOld, nNew := len(old.Items), len(newSc.Items)
+	if nOld == nNew && len(old.Bounds) == nOld && len(newSc.Bounds) == nNew {
+		var patchIdxs [64]uint32
+		changed := 0
+		for i := range nOld {
+			eq := false
+			if glyphsSame && paramsSame {
+				eq = old.Items[i] == newSc.Items[i] && old.Bounds[i] == newSc.Bounds[i]
+			} else {
+				eq = itemVisualEqual(old, newSc, s.baseParams, old.Items[i], newSc.Items[i], old.Bounds[i], newSc.Bounds[i], glyphsSame, paramsSame)
+			}
+			if !eq {
+				s.markItemDirty(old.Bounds[i], old.Transforms)
+				s.markItemDirty(newSc.Bounds[i], newSc.Transforms)
+				if changed < len(patchIdxs) {
+					patchIdxs[changed] = uint32(i)
+				}
+				changed++
+			}
+		}
+		if changed == 0 && bindsSame && sliceBytesEqual(old.Anchors, newSc.Anchors) {
+			return true, false
+		}
+		if changed > 0 && changed <= len(patchIdxs) && glyphsSame && paramsSame && bindsSame {
+			for k := range changed {
+				idx := patchIdxs[k]
+				nb := newSc.Bounds[idx]
+				old.Items[idx] = newSc.Items[idx]
+				old.Bounds[idx] = nb
+				s.pendingPatches = append(s.pendingPatches, scene.PatchRec{
+					Item: newSc.Items[idx], Bounds: [4]float32{nb.LX0, nb.LY0, nb.LX1, nb.LY1},
+					Slot: idx, SpanID: nb.SpanID, GlyphCount: nb.GlyphCount,
+					Flags: uint32(scene.PatchItem | scene.PatchBounds),
+				})
+			}
+			old.Anchors = append(old.Anchors[:0], newSc.Anchors...)
+			return true, true
+		}
+		if changed == 0 {
+			return false, false
+		}
+		return false, true
+	}
+
+	minN := min(nOld, nNew)
+	p := 0
+	for p < minN && p < len(old.Bounds) && p < len(newSc.Bounds) &&
+		itemVisualEqual(old, newSc, s.baseParams, old.Items[p], newSc.Items[p], old.Bounds[p], newSc.Bounds[p], glyphsSame, paramsSame) {
+		p++
+	}
+	q := 0
+	for p+q < minN &&
+		itemVisualEqual(old, newSc, s.baseParams, old.Items[nOld-1-q], newSc.Items[nNew-1-q], old.Bounds[nOld-1-q], newSc.Bounds[nNew-1-q], glyphsSame, paramsSame) {
+		q++
+	}
+	for i := p; i < nOld-q && i < len(old.Bounds); i++ {
+		s.markItemDirty(old.Bounds[i], old.Transforms)
+	}
+	for i := p; i < nNew-q && i < len(newSc.Bounds); i++ {
+		s.markItemDirty(newSc.Bounds[i], newSc.Transforms)
+	}
+	return false, true
 }
 
 func (s *Surface) drainCmds() bool {

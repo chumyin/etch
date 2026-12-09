@@ -124,20 +124,18 @@ func (b *gpuBuf) ensure(dev uintptr, needBytes uint64, stride uint32) bool {
 func (b *gpuBuf) destroy() {
 	releaseCOM(b.stg)
 	releaseCOM(b.res)
-	b.res, b.stg, b.ptr, b.capBytes, b.pendingCopyLen = 0, 0, nil, 0, 0
+	b.res, b.stg, b.ptr, b.capBytes, b.pendingCopyLen, b.patchedIdxs = 0, 0, nil, 0, 0, nil
 }
 
 func uploadSlice[T any](dev uintptr, b *gpuBuf, stride uint32, s []T) uint64 {
 	b.patchedIdxs = b.patchedIdxs[:0]
 	if len(s) == 0 {
 		b.ensure(dev, 256, stride)
-		b.elemCount = 1
-		b.pendingCopyLen = 0
+		b.elemCount, b.pendingCopyLen = 1, 0
 		return 0
 	}
 	var z T
-	sz := uint64(unsafe.Sizeof(z))
-	bytes := uint64(len(s)) * sz
+	bytes := uint64(len(s)) * uint64(unsafe.Sizeof(z))
 	b.ensure(dev, bytes, stride)
 	b.elemCount = uint32(len(s))
 	if b.ptr != nil {
@@ -154,9 +152,7 @@ func patchSlice[T any](b *gpuBuf, s []T, indices []uint32) uint64 {
 		return 0
 	}
 	var z T
-	sz := uint64(unsafe.Sizeof(z))
-	dst := unsafe.Slice((*T)(b.ptr), len(s))
-	var uploaded uint64
+	sz, dst, uploaded := uint64(unsafe.Sizeof(z)), unsafe.Slice((*T)(b.ptr), len(s)), uint64(0)
 	for _, idx := range indices {
 		if i := int(idx); i < len(s) {
 			dst[i] = s[i]
@@ -208,7 +204,7 @@ type frameSlot struct {
 	alloc    uintptr
 	fenceVal uint64
 	uploadedEpoch, uploadedFrameSeq uint64
-	uploadedItems, uploadedBounds, uploadedGlyphs, uploadedGMetrics, uploadedCurves, uploadedBrushes, uploadedStops int
+	uploadedCounts [7]int
 	cbv      cbvRing
 
 	items, bounds, xforms, clips, params, glyphInsts, glyphMetrics gpuBuf

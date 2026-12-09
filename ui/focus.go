@@ -193,19 +193,26 @@ func (v *View) handlePointerDownFocus(target NodeID) bool {
 }
 
 func (v *View) isTrapNode(id NodeID) (trap, restore bool) {
-	if !v.nodeAlive(id) || !v.isNodeVisibleInTree(id) {
+	if !v.nodeAlive(id) {
 		return false, false
 	}
 	if v.headers[id].Flags&nodeFlagFocusTrap != 0 {
 		trap, restore = true, true
-	}
-	if in := v.interacts[id]; in != nil && in.hasFocusNode && in.focusNode.Trap {
+	} else if in := v.interacts[id]; in != nil && in.hasFocusNode && in.focusNode.Trap {
 		trap, restore = true, in.focusNode.RestoreFocus
+	} else {
+		return false, false
+	}
+	if !v.isNodeVisibleInTree(id) {
+		return false, false
 	}
 	return trap, restore
 }
 
 func (v *View) syncTrapStack(allowRestore bool) {
+	if !v.hasFocusTraps && len(v.trapStack) == 0 {
+		return
+	}
 	for i := len(v.trapStack) - 1; i >= 0; i-- {
 		ent := v.trapStack[i]
 		if ok, restore := v.isTrapNode(ent.trapID); ok {

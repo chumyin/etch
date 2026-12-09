@@ -1,6 +1,7 @@
 package uitest
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
@@ -98,20 +99,9 @@ func (tv *TestView) nodeMapByID() map[uint64]ui.DevNodeInfo {
 }
 
 func nodeFromAccess(an input.AccessNode, devInfo *ui.DevNodeInfo) Node {
-	n := Node{
-		ID:      an.ID,
-		Role:    an.Role,
-		Label:   an.Label,
-		TestID:  an.TestID,
-		Value:   an.Value,
-		Bounds:  an.Bounds,
-		States:  an.States,
-		Actions: an.Actions,
-	}
+	n := Node{ID: an.ID, Role: an.Role, Label: an.Label, TestID: an.TestID, Value: an.Value, Bounds: an.Bounds, States: an.States, Actions: an.Actions}
 	if devInfo != nil {
-		n.Key = ui.NodeKey(devInfo.Key)
-		n.Text = devInfo.Text
-		n.Focused = devInfo.Focused
+		n.Key, n.Text, n.Focused = ui.NodeKey(devInfo.Key), devInfo.Text, devInfo.Focused
 		if n.TestID == "" {
 			n.TestID = devInfo.TestID
 		}
@@ -124,19 +114,7 @@ func nodeFromDev(d ui.DevNodeInfo) Node {
 	if d.Disabled {
 		states |= input.AccessDisabled
 	}
-	return Node{
-		ID:      uint64(d.ID),
-		Key:     ui.NodeKey(d.Key),
-		Role:    d.Role,
-		Label:   d.Label,
-		TestID:  d.TestID,
-		Value:   d.Value,
-		Bounds:  d.Bounds,
-		States:  states,
-		Actions: d.Actions,
-		Text:    d.Text,
-		Focused: d.Focused,
-	}
+	return Node{ID: uint64(d.ID), Key: ui.NodeKey(d.Key), Role: d.Role, Label: d.Label, TestID: d.TestID, Value: d.Value, Bounds: d.Bounds, States: states, Actions: d.Actions, Text: d.Text, Focused: d.Focused}
 }
 
 // FindByTestID locates the first node matching testID in deterministic DFS tree order
@@ -183,15 +161,21 @@ func (tv *TestView) filterNodes(matchDev func(ui.DevNodeInfo, *input.AccessNode)
 	return out
 }
 
+func mustNode(t testing.TB, n Node, ok bool, what string, arg any) Node {
+	t.Helper()
+	if !ok {
+		t.Fatalf("uitest: node %s %q not found", what, arg)
+	}
+	return n
+}
+
 // FindAllByTestID returns all nodes matching testID in deterministic tree order.
 func (tv *TestView) FindAllByTestID(testID string) []Node {
 	if tv == nil || testID == "" {
 		return nil
 	}
 	return tv.filterNodes(
-		func(d ui.DevNodeInfo, ax *input.AccessNode) bool {
-			return (ax != nil && ax.TestID == testID) || ((ax == nil || ax.TestID == "") && d.TestID == testID)
-		},
+		func(d ui.DevNodeInfo, ax *input.AccessNode) bool { return (ax != nil && ax.TestID == testID) || ((ax == nil || ax.TestID == "") && d.TestID == testID) },
 		func(ax input.AccessNode) bool { return ax.TestID == testID },
 	)
 }
@@ -200,10 +184,7 @@ func (tv *TestView) FindAllByTestID(testID string) []Node {
 func (tv *TestView) MustFindByTestID(t testing.TB, testID string) Node {
 	t.Helper()
 	n, ok := tv.FindByTestID(testID)
-	if !ok {
-		t.Fatalf("uitest: node with TestID %q not found", testID)
-	}
-	return n
+	return mustNode(t, n, ok, "with TestID", testID)
 }
 
 func (tv *TestView) findRoles(role input.AccessRole, label string, single bool) []Node {
@@ -241,48 +222,35 @@ func (tv *TestView) FindByRole(role input.AccessRole, label string) (Node, bool)
 }
 
 // QueryByRole is an alias for FindByRole.
-func (tv *TestView) QueryByRole(role input.AccessRole, label string) (Node, bool) {
-	return tv.FindByRole(role, label)
-}
+func (tv *TestView) QueryByRole(role input.AccessRole, label string) (Node, bool) { return tv.FindByRole(role, label) }
 
 // MustFindByRole finds the first accessibility node matching role (and optional label) or fails t.
 func (tv *TestView) MustFindByRole(t testing.TB, role input.AccessRole, label string) Node {
 	t.Helper()
 	n, ok := tv.FindByRole(role, label)
-	if !ok {
-		t.Fatalf("uitest: node with role %v label %q not found", role, label)
-	}
-	return n
+	return mustNode(t, n, ok, fmt.Sprintf("with role %v label", role), label)
 }
 
 // FindAllByRole returns all accessibility nodes matching role in tree order.
-func (tv *TestView) FindAllByRole(role input.AccessRole) []Node {
-	return tv.findRoles(role, "", false)
-}
+func (tv *TestView) FindAllByRole(role input.AccessRole) []Node { return tv.findRoles(role, "", false) }
 
 // FindByText returns the first node in deterministic tree order whose label, value,
 // or text contains substr, without silently enabling accessibility mode.
 func (tv *TestView) FindByText(substr string) (Node, bool) {
-	all := tv.FindAllByText(substr)
-	if len(all) == 0 {
-		return Node{}, false
+	if all := tv.FindAllByText(substr); len(all) > 0 {
+		return all[0], true
 	}
-	return all[0], true
+	return Node{}, false
 }
 
 // QueryByLabel returns the first node matching label/text without enabling accessibility.
-func (tv *TestView) QueryByLabel(label string) (Node, bool) {
-	return tv.FindByText(label)
-}
+func (tv *TestView) QueryByLabel(label string) (Node, bool) { return tv.FindByText(label) }
 
 // MustFindByText finds the first node whose label, value, or text contains substr or fails t.
 func (tv *TestView) MustFindByText(t testing.TB, substr string) Node {
 	t.Helper()
 	n, ok := tv.FindByText(substr)
-	if !ok {
-		t.Fatalf("uitest: node containing text %q not found", substr)
-	}
-	return n
+	return mustNode(t, n, ok, "containing text", substr)
 }
 
 // FindAllByText returns all nodes in deterministic tree order matching substr.

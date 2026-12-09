@@ -188,7 +188,14 @@ func computeViewportWindow(src ViewportSource, count int, scrollY, vpH, overscan
 }
 
 func (v *View) onViewportNeed(need rt.ViewportNeed) {
-	if v == nil || need.ViewportID == 0 || v.viewports == nil {
+	if v == nil || need.ViewportID == 0 {
+		return
+	}
+	if need.ViewportID&(1<<63) != 0 {
+		v.markLayoutDirty()
+		return
+	}
+	if v.viewports == nil {
 		return
 	}
 	vp := v.viewports[NodeID(need.ViewportID)]

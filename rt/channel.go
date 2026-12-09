@@ -730,18 +730,28 @@ func (b *ChannelBank) ApplyToScene(snap *FrameSnapshot, work *scene.GPUScene, gr
 				}
 			}
 			xfGPU := scene.TransformGPUFrom2D(xf2d, work.Scale, cb.SnapText)
+			changedXF := work.Transforms[cb.TargetSlot] != xfGPU
 			work.Transforms[cb.TargetSlot] = xfGPU
-			mutated++
-			if prevB, ok := b.prevXFBounds[cb.TargetSlot]; ok {
-				markDamage(prevB)
-			}
+			prevB, hasPrev := b.prevXFBounds[cb.TargetSlot]
+			curBounds := geom.RectF{}
 			if cb.Bounds.W > 0 {
-				curBounds, okProj := scene.ProjectRectH(xfGPU, cb.Bounds)
+				var okProj bool
+				curBounds, okProj = scene.ProjectRectH(xfGPU, cb.Bounds)
 				if !okProj {
 					curBounds = geom.RectF{X: cb.Bounds.X + float64(tx), Y: cb.Bounds.Y + float64(ty), W: cb.Bounds.W, H: cb.Bounds.H}
 				}
 				b.prevXFBounds[cb.TargetSlot] = curBounds
-				markDamage(curBounds)
+			}
+			if !forceAll || (hasPrev && curBounds != prevB) {
+				if changedXF || !forceAll {
+					mutated++
+				}
+				if hasPrev {
+					markDamage(prevB)
+				}
+				if curBounds.W > 0 {
+					markDamage(curBounds)
+				}
 			}
 		case TargetClipRect:
 			if int(cb.TargetSlot) < len(work.Clips) {
@@ -809,9 +819,23 @@ func (b *ChannelBank) ViewportNeeds(snap *FrameSnapshot, dst []ViewportNeed) []V
 	for _, vp := range snap.Viewports {
 		ox, _ := b.Value(vp.ScrollChannelX)
 		oy, _ := b.Value(vp.ScrollChannelY)
+		if vp.ViewportID&(1<<63) != 0 {
+			half := float64(vp.OverscanPx) * 0.5
+			if math.Abs(float64(ox-vp.OriginX)) <= half && math.Abs(float64(oy-vp.OriginY)) <= half {
+				continue
+			}
+		}
 		dst = append(dst, ViewportNeed{ViewportID: vp.ViewportID, OffsetX: ox, OffsetY: oy, ViewportW: vp.ViewportW, ViewportH: vp.ViewportH})
 	}
 	return dst
+}
+
+// ReapplyActiveLeases marks active hover/direct binds to re-apply over freshly patched scene items.
+func (b *ChannelBank) ReapplyActiveLeases() {
+	for i := range b.hoverLeases {
+		b.hoverLeases[i].hasApplied = false
+	}
+	b.boundApplied = false
 }
 
 func (b *ChannelBank) emitItemPatch(work *scene.GPUScene, slot uint32) {
