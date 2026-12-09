@@ -112,11 +112,7 @@ func (r *Renderer) Render(sc *scene.GPUScene, plan *gpu.RDGPlan, res gpu.Resourc
 	}
 	r.prepareAtlasBindings(slot, whiteTex, zeroTex)
 	partialDirty := dirtyCount > 0 && r.BufferAge() > 0 && !r.needFullFrame && tbdrAtts == 0 && len(sc.LayerOps) == 0
-	noDepthPartial := partialDirty && useCPU && !r.hasCustomItems && tbdrAtts == 0 && len(sc.LayerOps) == 0 && len(r.drawList.DrawIndices) <= 128
 	clearPSO, dLoad := psos.clear1, uint64(mtlLoadActionClear)
-	if noDepthPartial {
-		clearPSO, dLoad = psos.clearNoDepth, 0
-	}
 	for i := 0; i < len(plan.Passes); i++ {
 		p := &plan.Passes[i]
 		hasTgt := p.TargetIdx >= 0 && int(p.TargetIdx) < len(plan.Targets)
@@ -159,23 +155,12 @@ func (r *Renderer) Render(sc *scene.GPUScene, plan *gpu.RDGPlan, res gpu.Resourc
 			}
 			re := r.ensureMainRE(cmd, targetTex, slot, tbdrAtts, clearPSO, dLoad, sc, vpW, vpH, partialDirty, &stats)
 			ezPSO, uniPSO := psos.earlyZ1, psos.unified1
-			if noDepthPartial {
-				ezPSO, uniPSO = 0, psos.unifiedNoDepth
-			} else if tbdrTier >= 0 {
+			if tbdrTier >= 0 {
 				ds := min(r.slotAt(p.TargetIdx, 0), 4)
 				ezPSO, uniPSO = psos.tiers[tbdrTier].earlyZ[ds], psos.tiers[tbdrTier].unified[ds]
 			}
 			r.binds.uni = frameUniformsGPU{ItemCount: nItems, SpanCount: nSpans, VPW: vpW, VPH: vpH, Scale: scale, DirtyRectCount: dirtyCount, TargetW: vpW, TargetH: vpH, BackdropCount: r.backdropCount}
-			if partialDirty && useCPU && len(sc.DirtyRects) > 1 && len(sc.DirtyRects) <= 8 && tbdrAtts == 0 && len(sc.LayerOps) == 0 && len(r.drawList.DrawIndices) <= 256 && dirtyRectsDisjoint(sc.DirtyRects, r.scale, r.width, r.height) {
-				for _, dr := range sc.DirtyRects {
-					if x0, y0, x1, y1, ok := scissorPxBounds(dr, r.scale, r.width, r.height); ok {
-						setScissorBounds(re, x0, y0, x1, y1)
-						r.encodeSpanRange(re, sc, useCPU, p, slot, uniPSO, ezPSO, &stats, res)
-					}
-				}
-			} else {
-				r.encodeSpanRange(re, sc, useCPU, p, slot, uniPSO, ezPSO, &stats, res)
-			}
+			r.encodeSpanRange(re, sc, useCPU, p, slot, uniPSO, ezPSO, &stats, res)
 		}
 	}
 	if !r.mainOpened {
@@ -224,49 +209,41 @@ func scissorPxBounds(dr geom.RectF, scale float32, maxW, maxH int) (x0, y0, x1, 
 	x1, y1 = min(int(math.Ceil((dr.X+dr.W)*float64(scale))), maxW), min(int(math.Ceil((dr.Y+dr.H)*float64(scale))), maxH)
 	return x0, y0, x1, y1, x1 > x0 && y1 > y0
 }
-func dirtyRectsDisjoint(rects []geom.RectF, scale float32, maxW, maxH int) bool {
-	var px [8][4]int
-	n := 0
-	for _, dr := range rects {
-		if x0, y0, x1, y1, ok := scissorPxBounds(dr, scale, maxW, maxH); ok {
-			for j := range n {
-				if x0 < px[j][2] && px[j][0] < x1 && y0 < px[j][3] && px[j][1] < y1 {
-					return false
-				}
-			}
-			px[n], n = [4]int{x0, y0, x1, y1}, n+1
-		}
-	}
-	return n > 1
-}
 func setScissorBounds(enc id, x0, y0, x1, y1 int) {
 	if x1 > x0 && y1 > y0 {
 		setScissor(enc, mtlScissorRect{uint64(x0), uint64(y0), uint64(x1 - x0), uint64(y1 - y0)})
 	}
 }
 func (r *Renderer) clearDirtyRects(re, clearPSO id, sc *scene.GPUScene, vpW, vpH float32, stats *gpu.FrameStats) {
-	if clearPSO == 0 {
+	if clearPSO == 0 || len(sc.DirtyRects) == 0 {
 		return
 	}
-	msg1(re, selSetDepthStencilState, uintptr(r.dev.dssDisabled))
-	msg1(re, selSetRenderPipelineState, uintptr(clearPSO))
 	ux0, uy0, ux1, uy1 := r.width, r.height, 0, 0
+	var lx0, ly0, lx1, ly1 float64
+	hasLogical := false
 	for _, dr := range sc.DirtyRects {
 		x0, y0, x1, y1, ok := scissorPxBounds(dr, r.scale, r.width, r.height)
 		if !ok {
 			continue
 		}
 		ux0, uy0, ux1, uy1 = min(ux0, x0), min(uy0, y0), max(ux1, x1), max(uy1, y1)
-		setScissorBounds(re, x0, y0, x1, y1)
-		r.binds.cu = clearUniformsGPU{[4]float32{float32(dr.X), float32(dr.Y), float32(dr.W), float32(dr.H)}, sc.ClearColor, vpW, vpH, 0, 0}
-		msg3(re, selSetVertexBytesLengthAtIndex, uintptr(unsafe.Pointer(&r.binds.cu)), unsafe.Sizeof(r.binds.cu), 15)
-		msg3(re, selSetFragmentBytesLengthAtIndex, uintptr(unsafe.Pointer(&r.binds.cu)), unsafe.Sizeof(r.binds.cu), 15)
-		msg5(re, selDrawPrimitivesInstanced, uintptr(mtlPrimitiveTypeTriangleStrip), 0, 4, 1, 0)
-		stats.Draws++
+		if !hasLogical {
+			lx0, ly0, lx1, ly1, hasLogical = dr.X, dr.Y, dr.X+dr.W, dr.Y+dr.H, true
+		} else {
+			lx0, ly0, lx1, ly1 = min(lx0, dr.X), min(ly0, dr.Y), max(lx1, dr.X+dr.W), max(ly1, dr.Y+dr.H)
+		}
 	}
-	if len(sc.DirtyRects) > 1 {
-		setScissorBounds(re, ux0, uy0, ux1, uy1)
+	if !hasLogical || ux1 <= ux0 || uy1 <= uy0 {
+		return
 	}
+	msg1(re, selSetDepthStencilState, uintptr(r.dev.dssDisabled))
+	msg1(re, selSetRenderPipelineState, uintptr(clearPSO))
+	setScissorBounds(re, ux0, uy0, ux1, uy1)
+	r.binds.cu = clearUniformsGPU{[4]float32{float32(lx0), float32(ly0), float32(lx1 - lx0), float32(ly1 - ly0)}, sc.ClearColor, vpW, vpH, 0, 0}
+	msg3(re, selSetVertexBytesLengthAtIndex, uintptr(unsafe.Pointer(&r.binds.cu)), unsafe.Sizeof(r.binds.cu), 15)
+	msg3(re, selSetFragmentBytesLengthAtIndex, uintptr(unsafe.Pointer(&r.binds.cu)), unsafe.Sizeof(r.binds.cu), 15)
+	msg5(re, selDrawPrimitivesInstanced, uintptr(mtlPrimitiveTypeTriangleStrip), 0, 4, 1, 0)
+	stats.Draws++
 }
 func (r *Renderer) renderScratchBatch(cmd id, plan *gpu.RDGPlan, start int, sc *scene.GPUScene, useCPU bool, slot *frameSlot, uniPSO id, vpW, vpH, scale float32, stats *gpu.FrameStats, res gpu.Resources) int {
 	end, maxW, maxH := start, 64, 64

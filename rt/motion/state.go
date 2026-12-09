@@ -98,11 +98,13 @@ type TweenState struct {
 	Bezier    [4]float32
 	Repeat    int
 	MaxFPS    float32
+	Accum     time.Duration
 	CurveKind CurveKind
 	Cadence   Cadence
 	Reverse   bool
 	Instant   bool
 	Active    bool
+	Stepped   bool
 }
 
 func (t *TweenState) spec() TweenSpec {
@@ -114,7 +116,7 @@ func (t *TweenState) Start(from, to float32, spec TweenSpec) {
 	t.From, t.To = sanitizeFloat32(from), sanitizeFloat32(to)
 	t.Duration, t.Delay, t.Bezier = spec.Duration, spec.Delay, spec.Bezier
 	t.Repeat, t.MaxFPS, t.CurveKind, t.Cadence = spec.Repeat, spec.MaxFPS, spec.CurveKind, spec.Cadence
-	t.Reverse, t.Instant, t.Elapsed = spec.Reverse, spec.Instant, 0
+	t.Reverse, t.Instant, t.Elapsed, t.Accum, t.Stepped = spec.Reverse, spec.Instant, 0, 0, false
 	if spec.Instant || spec.Duration <= 0 {
 		t.Value, t.Active = t.To, false
 		return
@@ -156,6 +158,23 @@ func (t *TweenState) Step(dt time.Duration, reducedMotion bool) bool {
 		}
 		t.Value, t.Active = lerpF32(t.From, t.To, evalTweenCurve(sp, u)), false
 		return t.Value != prev
+	}
+	if fps := sp.EffectiveFPS(); fps > 0 {
+		period := time.Duration(float64(time.Second) / float64(fps))
+		if t.Stepped {
+			t.Accum += dt
+			if t.Accum < period-500*time.Microsecond {
+				return false
+			}
+			t.Accum -= period
+			if t.Accum >= period {
+				t.Accum %= period
+			}
+			if t.Accum < 0 {
+				t.Accum = 0
+			}
+		}
+		t.Stepped = true
 	}
 	u := float64(run%dur) / float64(dur)
 	if t.Reverse && cycle%2 == 1 {

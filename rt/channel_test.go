@@ -7,6 +7,7 @@ import (
 
 	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/gfx/scene"
+	"github.com/ekesti/etch/rt/motion"
 )
 
 func hasGoPointer(t reflect.Type) bool {
@@ -243,5 +244,43 @@ func TestDirtyGridCoalesceAndBufferAgeRing(t *testing.T) {
 	got, frac, full = g.CommitAndResolve(2, rects[:0])
 	if full || len(got) != 1 || frac <= 0 || frac > 0.02 {
 		t.Fatalf("expected single dirty tile rect, full=%v len=%d frac=%v", full, len(got), frac)
+	}
+	// Two disjoint damage rects resolve into a single tight union rect.
+	g.MarkRect(geom.RectF{X: 10, Y: 20, W: 40, H: 20})
+	g.MarkRect(geom.RectF{X: 200, Y: 120, W: 50, H: 30})
+	got, frac, full = g.CommitAndResolve(1, rects[:0])
+	if full || len(got) != 1 || got[0].X != 9 || got[0].Y != 19 || got[0].W != 242 || got[0].H != 132 || frac <= 0 {
+		t.Fatalf("expected single tight union rect, full=%v got=%+v frac=%v", full, got, frac)
+	}
+}
+
+func TestSurfaceCadenceAmbientSkipsIdleTicks(t *testing.T) {
+	s := NewSurface(nil, 800, 600, 1)
+	enc := NewEncoder()
+	snap := s.AcquireSnapshot()
+	enc.Begin(snap, 1, 800, 600, 1, [4]float32{0, 0, 0, 1}, true)
+	ch := s.CreateChannel(ChanTween, 0)
+	s.AnimateChannel(ch, 1, AnimSpec{
+		Kind:  ChanTween,
+		Tween: motion.TweenSpec{Duration: 1200 * time.Millisecond, Repeat: -1, Cadence: motion.CadenceAmbient, CurveKind: motion.CurveCosine},
+	})
+	s.Publish(snap)
+
+	const dt = 8333 * time.Microsecond
+	renderedCount := 0
+	for i := range 60 {
+		ok, err := s.StepFrame(dt, time.Duration(i+1)*dt)
+		if err != nil {
+			t.Fatalf("StepFrame[%d]: %v", i, err)
+		}
+		if ok {
+			renderedCount++
+		}
+		if !s.motionActive.Load() {
+			t.Fatalf("StepFrame[%d]: expected motionActive=true while infinite ambient tween runs", i)
+		}
+	}
+	if renderedCount < 14 || renderedCount > 20 {
+		t.Fatalf("renderedCount=%d in 60 120Hz frames for 30Hz ambient tween, want ~15-17", renderedCount)
 	}
 }

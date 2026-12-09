@@ -603,6 +603,7 @@ func (s *Surface) StepFrame(dt, now time.Duration) (rendered bool, err error) {
 	s.consumeSnapshot()
 	cmdChanged := s.drainCmds()
 	animating := s.bank.StepAll(dt, s.reducedMotion)
+	bankChanged := s.bank.HasPendingChanges()
 	mutated, damage := s.bank.ApplyToScene(s.curSnap, &s.workScene, &s.dirty)
 	if len(s.pendingPatches) > 0 {
 		s.workScene.Patches = append(s.workScene.Patches, s.pendingPatches...)
@@ -610,11 +611,13 @@ func (s *Surface) StepFrame(dt, now time.Duration) (rendered bool, err error) {
 		mutated++
 	}
 
-	if !s.dirtyRender && !cmdChanged && !animating && mutated == 0 && damage.W <= 0 && !s.forceRender {
+	if !s.dirtyRender && !cmdChanged && !bankChanged && mutated == 0 && damage.W <= 0 && !s.forceRender {
 		s.IdleSkips++
-		s.motionActive.Store(false)
-		s.pacer.SetMotionActive(false)
-		s.applyResidency(now)
+		s.motionActive.Store(animating)
+		s.pacer.SetMotionActive(animating)
+		if !animating {
+			s.applyResidency(now)
+		}
 		s.bank.RetireFrame()
 		s.recycleRetiredChannelIDs()
 		return false, nil

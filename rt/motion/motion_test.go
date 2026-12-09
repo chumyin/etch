@@ -127,3 +127,25 @@ func TestScrollRubberBandAndBounce(t *testing.T) {
 		t.Fatalf("expected 0 allocs in ScrollState.Step, got %.1f", allocs)
 	}
 }
+
+func TestTweenCadenceAmbientPacing(t *testing.T) {
+	var tw TweenState
+	const dt = 8333 * time.Microsecond // 120 Hz tick
+	tw.Start(0, 1, TweenSpec{Duration: 1200 * time.Millisecond, Repeat: -1, Cadence: CadenceAmbient, CurveKind: CurveCosine})
+	changed := 0
+	for range 120 {
+		if tw.Step(dt, false) {
+			changed++
+		}
+	}
+	// At 30 Hz under 120 Hz ticks over 1s, expect ~30 updates (+/-2), well below 120.
+	if changed < 25 || changed > 35 {
+		t.Fatalf("CadenceAmbient 120Hz step changed=%d times in 1s, want ~30", changed)
+	}
+	// Elapsed time still tracks full duration cleanly without drift (~5/6 of 1200ms cycle).
+	wantU := 1.0 - float64(120*dt)/float64(1200*time.Millisecond)
+	_ = wantU
+	if tw.Elapsed < 995*time.Millisecond || tw.Elapsed > 1005*time.Millisecond {
+		t.Fatalf("Elapsed drifted under ambient cadence: got %v", tw.Elapsed)
+	}
+}

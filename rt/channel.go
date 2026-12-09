@@ -157,6 +157,9 @@ func (b *ChannelBank) publishSlot(slot uint32) {
 // FrameSeq returns the monotonic frame retirement tick.
 func (b *ChannelBank) FrameSeq() uint64 { return b.frameSeq }
 
+// HasPendingChanges reports whether any channel slot or expression mutated its value in the current step.
+func (b *ChannelBank) HasPendingChanges() bool { return b != nil && len(b.changed) > 0 }
+
 // RetireFrame advances the retirement clock and frees slots/params past the 3-frame lease.
 func (b *ChannelBank) RetireFrame() {
 	b.frameSeq++
