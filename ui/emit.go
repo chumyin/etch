@@ -986,7 +986,11 @@ func (v *View) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 		if in.hover.Style.mask&styleBg != 0 {
 			hoverCol = in.hover.Style.bg.Premul()
 		}
-		v.enc.BindTransientHover(bgItem, uint64(id), hdr.Gen, 0, vis.BgRGBA, hoverCol, rect, float32(in.hover.Spring.Stiffness), float32(in.hover.Spring.Damping))
+		hoverStiff := float32(in.hover.Spring.Stiffness)
+		if in.hover.Spring.Instant {
+			hoverStiff = 0
+		}
+		v.enc.BindTransientHover(bgItem, uint64(id), hdr.Gen, 0, vis.BgRGBA, hoverCol, rect, hoverStiff, float32(in.hover.Spring.Damping))
 	}
 
 	// 4. Optional Clip (explicit ClipMode or Scroll container viewport clip), inset shadows, Custom Draw, SVG/Image, Text.
@@ -1109,7 +1113,7 @@ func (v *View) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 	}
 	if hdr.Flags&nodeFlagViewport != 0 {
 		if vpNode := v.viewports[id]; vpNode != nil {
-			v.enc.AddViewport(rt.ViewportWindow{ViewportID: vpNode.vpID, ScrollChannelX: scrollChX, ScrollChannelY: scrollChY, ViewportW: box.Rect[2], ViewportH: box.Rect[3], OverscanPx: vpNode.opts.Overscan, ContentW: box.ContentW, ContentH: vpNode.totalH})
+			v.enc.AddViewport(rt.ViewportWindow{ViewportID: vpNode.vpID, ScrollChannelX: scrollChX, ScrollChannelY: scrollChY, OriginX: scrollOX, OriginY: vpNode.scrollY, ViewportW: box.Rect[2], ViewportH: box.Rect[3], OverscanPx: vpNode.opts.Overscan, ContentW: box.ContentW, ContentH: vpNode.totalH})
 		}
 	}
 	if ws.accessOn && hdr.Flags&nodeFlagAccess != 0 {

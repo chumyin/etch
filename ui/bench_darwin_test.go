@@ -53,11 +53,11 @@ func TestWave4Section32E2EMetal3Gates2560x1600(t *testing.T) {
 				for i := range 3000 {
 					idx := i
 					if idx == 0 {
-						Row(c).H(Px(22)).Bg(Hex(0x0F172A)).Interactive(Style{}.Bg(Hex(0x334155))).Body(func() {
+						Row(c).H(Px(22)).Bg(Hex(0x0F172A)).Interactive(Style{}.Bg(Hex(0x334155)), SpringSnappy).Body(func() {
 							TextState(c, cellText)
 						})
 					} else {
-						Row(c).H(Px(22)).Bg(Hex(0x0F172A)).Interactive(Style{}.Bg(Hex(0x334155))).Body(func() {
+						Row(c).H(Px(22)).Bg(Hex(0x0F172A)).Interactive(Style{}.Bg(Hex(0x334155)), SpringSnappy).Body(func() {
 							Text(c, fmt.Sprintf("Row %d", idx))
 						})
 					}

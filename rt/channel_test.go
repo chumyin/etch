@@ -165,6 +165,59 @@ func TestTransientHoverLeasingZeroIdleCostAndRetirement(t *testing.T) {
 	}
 }
 
+func TestTransientHoverInstantSnap(t *testing.T) {
+	bank := NewChannelBank()
+	enc := NewEncoder()
+	snap := &FrameSnapshot{}
+	enc.Begin(snap, 1, 1280, 800, 2, [4]float32{0, 0, 0, 1}, true)
+	base := [4]float32{0.1, 0.1, 0.1, 1}
+	hover := [4]float32{0.2, 0.4, 0.9, 1}
+	r := geom.RectF{X: 0, Y: 0, W: 400, H: 22}
+	item := enc.FillRect(r, [4]float32{}, base, 0, scene.KindRect, 0)
+	enc.BindTransientHover(item, 43, 1, 0, base, hover, r, 0, 0)
+	work := snap.Scene
+	grid := &DirtyGrid{}
+	grid.Resize(1280, 800)
+
+	bank.InstallSnapshot(snap)
+	if !bank.SetHoverTarget(snap, 43, 1) {
+		t.Fatalf("expected instant hover target activation")
+	}
+	if active := bank.StepAll(time.Millisecond*8, false); active {
+		t.Fatalf("expected instant hover snap to require zero ongoing spring steps")
+	}
+	mut, _ := bank.ApplyToScene(snap, &work, grid)
+	if mut != 1 {
+		t.Fatalf("expected 1 mutation on instant hover, got %d", mut)
+	}
+	if work.Items[0].Color0 != hover {
+		t.Fatalf("expected immediate snap to %v, got %v", hover, work.Items[0].Color0)
+	}
+
+	if !bank.SetHoverTarget(snap, 0, 0) {
+		t.Fatalf("expected unhover activation")
+	}
+	if active := bank.StepAll(time.Millisecond*8, false); active {
+		t.Fatalf("expected instant unhover snap to settle immediately")
+	}
+	mut, _ = bank.ApplyToScene(snap, &work, grid)
+	if mut != 1 {
+		t.Fatalf("expected 1 mutation on instant unhover, got %d", mut)
+	}
+	if work.Items[0].Color0 != base {
+		t.Fatalf("expected immediate snap back to %v, got %v", base, work.Items[0].Color0)
+	}
+	if bank.ActiveHoverLeases != 0 {
+		t.Fatalf("expected instant hover lease retired in 1 frame, remaining=%d", bank.ActiveHoverLeases)
+	}
+	for range RetireFrames {
+		bank.RetireFrame()
+	}
+	if len(bank.leasePool) == 0 {
+		t.Fatalf("expected retired instant transient ParamID returned to leasePool")
+	}
+}
+
 func TestScaleLockHysteresisAndFLIPTransition(t *testing.T) {
 	bank := NewChannelBank()
 	scaleCh := bank.Create(ChanConst, 0)

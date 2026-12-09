@@ -84,6 +84,26 @@ func addDisjointRect(s *dirtySlot, cr geom.RectF, vpArea float64) {
 		}
 		all[bestI], all[bestJ] = unionDamageRect(all[bestI], all[bestJ]), all[maxDirtyRects]
 		copy(s.rects[:], all[:maxDirtyRects])
+		for {
+			merged := false
+			for i := 0; i < s.count && !merged; i++ {
+				a := s.rects[i]
+				for j := i + 1; j < s.count; j++ {
+					b := s.rects[j]
+					if a.X-dirtyMergePadDIP <= b.X+b.W && b.X-dirtyMergePadDIP <= a.X+a.W && a.Y-dirtyMergePadDIP <= b.Y+b.H && b.Y-dirtyMergePadDIP <= a.Y+a.H {
+						s.rects[i] = unionDamageRect(a, b)
+						s.count--
+						s.rects[j] = s.rects[s.count]
+						s.rects[s.count] = geom.RectF{}
+						merged = true
+						break
+					}
+				}
+			}
+			if !merged {
+				break
+			}
+		}
 	}
 	var sum float64
 	for i := 0; i < s.count && vpArea > 0; i++ {

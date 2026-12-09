@@ -749,10 +749,7 @@ func (e *Encoder) BindTransientHover(item ItemHandle, nodeID uint64, nodeGen uin
 	if e.snap == nil || nodeID == 0 {
 		return
 	}
-	if stiffness <= 0 {
-		stiffness = 380
-	}
-	if damping <= 0 {
+	if stiffness > 0 && damping <= 0 {
 		damping = 34
 	}
 	e.snap.ChannelBinds = append(e.snap.ChannelBinds, ChannelBind{

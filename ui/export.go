@@ -73,7 +73,7 @@ func (h Handle) Interactive(spec Style, spring ...SpringSpec) Handle {
 	if h.id == 0 || h.c == nil || h.c.v == nil {
 		return h
 	}
-	sp := SpringSnappy
+	var sp SpringSpec
 	if len(spring) > 0 {
 		sp = spring[0]
 	}

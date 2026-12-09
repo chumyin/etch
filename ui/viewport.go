@@ -54,8 +54,9 @@ type viewportNodeState struct {
 	suffixH    float32
 	totalH     float32
 	avgH       float32
-	vpW, vpH   float32
-	scrollY    float32
+	vpW, vpH    float32
+	scrollY     float32
+	hasVPScroll bool
 }
 
 // Viewport mounts a pull-based virtualized scroll container backed by src and optional scroll controller.
@@ -101,23 +102,33 @@ func Viewport(c *Ctx, scroll *ScrollState, src ViewportSource, opts ...ViewportO
 	}
 	vp.vpW, vp.vpH = vpW, vpH
 
-	_, sy := scroll.Offset()
-	vp.scrollY = sy
-	start, end, prefixH, suffixH, totalH, avgH := computeViewportWindow(src, count, sy, vpH, o.Overscan)
-	vp.start, vp.end = start, end
-	vp.prefixH, vp.suffixH, vp.totalH, vp.avgH = prefixH, suffixH, totalH, avgH
+	if !vp.hasVPScroll {
+		_, sy := scroll.Offset()
+		vp.scrollY = sy
+	} else if scroll != nil {
+		scroll.mu.Lock()
+		pend := scroll.pendingSync
+		scroll.mu.Unlock()
+		if pend {
+			_, sy := scroll.Offset()
+			vp.scrollY = sy
+		}
+	}
+	_, _, _, _, totalH, avgH := computeViewportWindow(src, count, vp.scrollY, vpH, o.Overscan)
+	vp.totalH, vp.avgH = totalH, avgH
 
 	h.Body(func() {
 		ScopeWhen(c, true, func(sc *Ctx) {
 			vp.scopeID = sc.curScope
+			vp.start, vp.end, vp.prefixH, vp.suffixH, vp.totalH, vp.avgH = computeViewportWindow(vp.src, vp.src.Count(), vp.scrollY, vp.vpH, vp.opts.Overscan)
 			Col(sc).Size(Fill, Hug).Body(func() {
 				if vp.prefixH > 0 {
 					Box(sc).H(Px(vp.prefixH))
 				}
 				for i := vp.start; i < vp.end; i++ {
 					idx := i
-					Key(sc, o.KeyPrefix^NodeKey(uint64(idx+1)), func() {
-						src.Build(sc, idx)
+					Key(sc, vp.opts.KeyPrefix^NodeKey(uint64(idx+1)), func() {
+						vp.src.Build(sc, idx)
 					})
 				}
 				if vp.suffixH > 0 {
@@ -208,14 +219,14 @@ func (v *View) onViewportNeed(need rt.ViewportNeed) {
 	}
 	count := vp.src.Count()
 	// Check whether visible window [scrollY, scrollY+vpH] still sits safely inside realized [start, end) minus safety pad.
-	vp.scrollY = need.OffsetY
+	vp.scrollY, vp.hasVPScroll = need.OffsetY, true
 	if need.ViewportH > 0 {
 		vp.vpH = need.ViewportH
 	}
 	if need.ViewportW > 0 {
 		vp.vpW = need.ViewportW
 	}
-	start, end, _, _, _, _ := computeViewportWindow(vp.src, count, need.OffsetY, vp.vpH, vp.opts.Overscan*0.25)
+	start, end, _, _, _, _ := computeViewportWindow(vp.src, count, need.OffsetY, vp.vpH, vp.opts.Overscan*0.75)
 	if start >= vp.start && end <= vp.end {
 		return
 	}
