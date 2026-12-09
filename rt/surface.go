@@ -145,6 +145,7 @@ type Surface struct {
 	freeHead     atomic.Uint64
 	freeTail     atomic.Uint64
 	cmds         vyukovCmdQueue
+	cmdsDrained  atomic.Uint64
 
 	events         [eventRingSize]Event
 	evHead, evTail atomic.Uint64
@@ -183,6 +184,7 @@ type Surface struct {
 	accessActive, hasConn, motionActive      atomic.Bool
 	dirtyRender, forceRender, firstPresented bool
 	hasAccessFlushed, pendingAccessFlush     bool
+	accessBoundsDirty                        bool
 
 	FramesRendered  uint64
 	IdleSkips       uint64
@@ -269,6 +271,8 @@ func (s *Surface) syncMetaAtomics() {
 }
 
 func (s *Surface) ChannelBank() *ChannelBank  { return s.bank }
+func (s *Surface) CmdHeadSeq() uint64         { return s.cmds.head.Load() }
+func (s *Surface) CmdDrainedSeq() uint64      { return s.cmdsDrained.Load() }
 func (s *Surface) HitIndex() *hit.Index       { return s.hitIdx }
 func (s *Surface) Router() *hit.Router        { return s.router }
 func (s *Surface) WorkScene() *scene.GPUScene { return &s.workScene }
@@ -450,10 +454,31 @@ func (s *Surface) SetCursor(c input.Cursor) {
 		s.conn.Surface.SetCursor(c)
 	}
 }
+func (s *Surface) refreshAccessBounds() {
+	if s == nil || !s.accessActive.Load() || !s.accessBoundsDirty || s.access == nil || s.hitIdx == nil {
+		return
+	}
+	s.accessBoundsDirty = false
+	xfs := s.workScene.Transforms
+	s.access.UpdateBounds(func(id uint64) (geom.RectF, bool) {
+		reg, ok := s.hitIdx.LookupNode(id)
+		if !ok {
+			return geom.RectF{}, false
+		}
+		if int(reg.XFIdx) < len(xfs) {
+			if pr, okP := scene.ProjectRectH(xfs[reg.XFIdx], reg.Bounds); okP {
+				return pr, true
+			}
+		}
+		return reg.Bounds, true
+	})
+}
+
 func (s *Surface) AccessTree() *input.AccessTree {
 	if s == nil || !s.accessActive.Load() {
 		return nil
 	}
+	s.refreshAccessBounds()
 	return s.access.SnapshotTree()
 }
 func (s *Surface) Announce(msg string) {
@@ -919,13 +944,17 @@ func (s *Surface) StepFrame(dt, now time.Duration) (rendered bool, err error) {
 	if probeOn {
 		animDur = time.Since(animStart)
 	}
-	if len(s.consumedBats) > 0 {
+	hadCommits := len(s.consumedBats) > 0
+	if hadCommits {
 		for _, b := range s.consumedBats {
 			s.store.MarkLocalDamage(b, &s.workScene, &s.dirty)
 			s.recycleCommit(b)
 		}
 		clear(s.consumedBats)
 		s.consumedBats = s.consumedBats[:0]
+	}
+	if hadCommits || mutated > 0 || bankChanged || cmdChanged {
+		s.accessBoundsDirty = true
 	}
 	s.publishAnchorSnap(cmdChanged || bankChanged || mutated > 0 || s.anchorsSnap.Load() == nil)
 
@@ -1103,6 +1132,7 @@ func (s *Surface) drainCmds() bool {
 	for {
 		cmd, ok := s.cmds.pop()
 		if !ok {
+			s.cmdsDrained.Store(s.cmds.tail)
 			return changed
 		}
 		switch cmd.op {
@@ -1226,6 +1256,7 @@ func (s *Surface) syncAccess(now time.Duration, scrollOrMotion bool) {
 		s.pendingAccessFlush = true
 		return
 	}
+	s.refreshAccessBounds()
 	s.access.flush(true, s.conn.Surface)
 	s.hasAccessFlushed = true
 	s.pendingAccessFlush = false

@@ -201,6 +201,9 @@ func (v *View) computeDeferWindowForNode(id NodeID, vpH float32) (active bool, w
 }
 
 func (v *View) relayoutLocalSubtree(bid NodeID, vpW, vpH float32, allowFixed bool) bool {
+	if v.hdr(bid).Dirty&(nodeDirtyBuild|nodeDirtyLayout) != 0 && v.hdr(bid).Kind != nodeScope {
+		return false
+	}
 	oldRect := v.box(bid).Rect
 	c, st := v.cache(bid), v.sty(bid)
 	var availW, availH float32
@@ -308,7 +311,6 @@ func (v *View) tryDirtyBoundariesRelayout(vpW, vpH float32) bool {
 			continue
 		}
 		if !v.relayoutLocalSubtree(bid, vpW, vpH, true) {
-			v.clearDirtyBoundaries()
 			return false
 		}
 	}

@@ -122,11 +122,18 @@ func (s *ScrollState) Offset() (x, y float32) {
 	out := s.offset
 	if s.v != nil && s.v.surf != nil && !s.v.detached.Load() {
 		synced := true
+		masks := [2]ScrollAxes{ScrollHorizontal, ScrollVertical}
 		for a := range 2 {
+			if s.axes != 0 && s.axes&masks[a] == 0 {
+				continue
+			}
 			if val, ok := s.v.surf.ChannelBank().Value(s.ch[a]); s.ch[a].Valid() && ok {
 				if s.pendingSync {
-					if val != s.offset[a] {
+					clamped := min(max(s.offset[a], 0), s.max[a])
+					if val != s.offset[a] && val != clamped {
 						synced = false
+					} else {
+						out[a] = val
 					}
 				} else {
 					out[a] = val
@@ -135,6 +142,7 @@ func (s *ScrollState) Offset() (x, y float32) {
 		}
 		if s.pendingSync && synced {
 			s.pendingSync = false
+			s.offset = out
 		}
 	}
 	return out[0], out[1]
@@ -265,6 +273,10 @@ func updateScrollBounds(v *View, id NodeID, contentW, contentH, vpW, vpH float32
 	for a := range 2 {
 		if chs[a].Valid() {
 			st.ch[a] = chs[a]
+		}
+		if clamped := min(max(st.offset[a], 0), maxXY[a]); clamped != st.offset[a] {
+			st.offset[a] = clamped
+			st.pendingSync = false
 		}
 	}
 	st.contentW, st.contentH, st.viewportW, st.viewportH = contentW, contentH, vpW, vpH

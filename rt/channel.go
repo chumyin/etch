@@ -50,11 +50,13 @@ type hoverLease struct {
 }
 
 type flipEntry struct {
-	key    uint64
-	bounds geom.RectF
+	key     uint64
+	bounds  geom.RectF
+	bindIdx int
 }
 
 type activeFLIP struct {
+	key              uint64
 	bindIdx          int
 	startDX, startDY float32
 	spring           motion.SpringState
@@ -404,10 +406,20 @@ func (b *ChannelBank) Animate(id ChannelID, target float32, spec AnimSpec) bool 
 		}
 		s.spring.SetTarget(float64(target), spec.Spring)
 		s.active = s.spring.Active
+		if !s.active {
+			if nv := float32(s.spring.Value); nv != s.value {
+				s.prevValue, s.value = s.value, nv
+				b.publishSlot(slot)
+			}
+		}
 	case ChanTween:
 		s.kind = ChanTween
 		s.tween.Start(s.value, target, spec.Tween)
 		s.active = s.tween.Active
+		if !s.active && s.tween.Value != s.value {
+			s.prevValue, s.value = s.value, s.tween.Value
+			b.publishSlot(slot)
+		}
 	case ChanTransition:
 		s.kind = ChanTransition
 		if !s.trans.Initialized {
@@ -415,6 +427,10 @@ func (b *ChannelBank) Animate(id ChannelID, target float32, spec AnimSpec) bool 
 		}
 		s.trans.SetTarget(target, spec.Transition)
 		s.active = s.trans.Active
+		if !s.active && s.trans.Value != s.value {
+			s.prevValue, s.value = s.value, s.trans.Value
+			b.publishSlot(slot)
+		}
 	default:
 		return b.Set(id, target)
 	}
@@ -495,7 +511,7 @@ func (b *ChannelBank) InstallSnapshot(snap *FrameSnapshot) {
 			}
 			continue
 		}
-		hasCh := cb.Channel != 0 || cb.ChannelY != 0 || cb.ChannelScale != 0 || cb.ChannelRot != 0
+		hasCh := cb.Channel != 0 || cb.ChannelY != 0 || cb.ChannelScale != 0 || cb.ChannelRot != 0 || cb.ParentXF != 0
 		if cb.EventMask != EventDirect && !hasCh && cb.NodeID != 0 {
 			b.hoverBindByNode[cb.NodeID] = i
 		}
@@ -507,24 +523,54 @@ func (b *ChannelBank) InstallSnapshot(snap *FrameSnapshot) {
 				b.scrollBinds = append(b.scrollBinds, i)
 			}
 		}
-		if cb.FLIPKey != 0 {
-			b.flipCurr[cb.FLIPKey] = flipEntry{key: cb.FLIPKey, bounds: cb.Bounds}
-			if !(cb.HasFLIPSpec && cb.FLIPSpec.Instant) {
-				if prev, ok := b.flipPrev[cb.FLIPKey]; ok {
-					dx, dy := float32(prev.bounds.X-cb.Bounds.X), float32(prev.bounds.Y-cb.Bounds.Y)
-					if math.Abs(float64(dx)) > 0.5 || math.Abs(float64(dy)) > 0.5 {
-						spec := motion.SpringSpec{Stiffness: 320, Damping: 32, Mass: 1}
-						if cb.HasFLIPSpec {
-							spec = cb.FLIPSpec
+		if cb.FLIPKey != 0 && cb.TargetKind == TargetTransform2D && cb.TargetSlot != 0 {
+			b.flipCurr[cb.FLIPKey] = flipEntry{key: cb.FLIPKey, bounds: cb.Bounds, bindIdx: i}
+			if cb.HasFLIPSpec && cb.FLIPSpec.Instant {
+				kept := b.flips[:0]
+				for _, fl := range b.flips {
+					if fl.key != cb.FLIPKey {
+						kept = append(kept, fl)
+					}
+				}
+				b.flips = kept
+			} else if prev, ok := b.flipPrev[cb.FLIPKey]; ok {
+				dx, dy := float32(prev.bounds.X-cb.Bounds.X), float32(prev.bounds.Y-cb.Bounds.Y)
+				if math.Abs(float64(dx)) > 0.5 || math.Abs(float64(dy)) > 0.5 {
+					spec := motion.SpringSpec{Stiffness: 320, Damping: 32, Mass: 1}
+					if cb.HasFLIPSpec {
+						spec = cb.FLIPSpec
+					}
+					sp := motion.NewSpringState(1.0, spec)
+					sp.SetTarget(0, sp.Spec)
+					updated := false
+					for fi := range b.flips {
+						if b.flips[fi].key == cb.FLIPKey {
+							b.flips[fi] = activeFLIP{key: cb.FLIPKey, bindIdx: i, startDX: dx, startDY: dy, spring: sp}
+							updated = true
+							break
 						}
-						sp := motion.NewSpringState(1.0, spec)
-						sp.SetTarget(0, sp.Spec)
-						b.flips = append(b.flips, activeFLIP{bindIdx: i, startDX: dx, startDY: dy, spring: sp})
+					}
+					if !updated {
+						b.flips = append(b.flips, activeFLIP{key: cb.FLIPKey, bindIdx: i, startDX: dx, startDY: dy, spring: sp})
 					}
 				}
 			}
 		}
 	}
+	keptFlips := b.flips[:0]
+	for _, fl := range b.flips {
+		entry, ok := b.flipCurr[fl.key]
+		if !ok || entry.bindIdx < 0 || entry.bindIdx >= len(snap.ChannelBinds) {
+			continue
+		}
+		cb := &snap.ChannelBinds[entry.bindIdx]
+		if cb.TargetKind != TargetTransform2D || cb.TargetSlot == 0 || cb.FLIPKey != fl.key {
+			continue
+		}
+		fl.bindIdx = entry.bindIdx
+		keptFlips = append(keptFlips, fl)
+	}
+	b.flips = keptFlips
 	kept := b.hoverLeases[:0]
 	for _, hl := range b.hoverLeases {
 		bindIdx, ok := b.hoverBindByNode[hl.nodeID]
@@ -774,16 +820,11 @@ func (b *ChannelBank) StepAll(dt time.Duration, reducedMotion bool) bool {
 	b.hoverLeases = keptHover
 	b.ActiveHoverLeases = len(b.hoverLeases)
 
-	keptFlips := b.flips[:0]
-	for _, fl := range b.flips {
-		if fl.spring.Step(dtSec, reducedMotion) {
+	for i := range b.flips {
+		if b.flips[i].spring.Step(dtSec, reducedMotion) {
 			stillActive = true
 		}
-		if fl.spring.Active || fl.spring.Value > 1e-4 {
-			keptFlips = append(keptFlips, fl)
-		}
 	}
-	b.flips = keptFlips
 	return stillActive
 }
 
@@ -806,6 +847,7 @@ func (b *ChannelBank) ApplyToScene(snap *FrameSnapshot, work *scene.GPUScene, gr
 		}
 	}
 
+	anyXFChanged := forceAll || len(b.flips) > 0
 	for _, bindIdx := range b.directBinds {
 		if bindIdx >= len(snap.ChannelBinds) {
 			continue
@@ -816,11 +858,15 @@ func (b *ChannelBank) ApplyToScene(snap *FrameSnapshot, work *scene.GPUScene, gr
 		sScale, _ := b.resolve(cb.ChannelScale)
 		sRot, _ := b.resolve(cb.ChannelRot)
 		if s == nil && sY == nil && sScale == nil && sRot == nil {
-			b.DroppedStaleBinds++
-			continue
+			if cb.ParentXF == 0 {
+				b.DroppedStaleBinds++
+				continue
+			}
 		}
 		if !forceAll && (s == nil || !s.dirty) && (sY == nil || !sY.dirty) && (sScale == nil || !sScale.dirty) && (sRot == nil || !sRot.dirty) {
-			continue
+			if cb.ParentXF == 0 || !anyXFChanged {
+				continue
+			}
 		}
 		var val float32
 		if s != nil {
@@ -857,7 +903,7 @@ func (b *ChannelBank) ApplyToScene(snap *FrameSnapshot, work *scene.GPUScene, gr
 				}
 			}
 		case TargetTransform2D:
-			if int(cb.TargetSlot) >= len(work.Transforms) {
+			if cb.TargetSlot == 0 || int(cb.TargetSlot) >= len(work.Transforms) {
 				continue
 			}
 			xf2d := cb.BaseTransform
@@ -904,8 +950,16 @@ func (b *ChannelBank) ApplyToScene(snap *FrameSnapshot, work *scene.GPUScene, gr
 					b.lockedScales[cb.TargetSlot] = effScale
 				}
 			}
+			if cb.ParentXF != 0 && int(cb.ParentXF) < len(work.Transforms) {
+				p := work.Transforms[cb.ParentXF]
+				p2d := scene.Transform2D{p.H[0][0], p.H[1][0], p.H[0][1], p.H[1][1], p.H[0][3], p.H[1][3]}
+				xf2d = scene.MulTransform(p2d, xf2d)
+			}
 			xfGPU := scene.TransformGPUFrom2D(xf2d, work.Scale, cb.SnapText)
 			changedXF := work.Transforms[cb.TargetSlot] != xfGPU
+			if changedXF {
+				anyXFChanged = true
+			}
 			work.Transforms[cb.TargetSlot] = xfGPU
 			isScroll := (s != nil && s.kind == ChanScroll) || (sY != nil && sY.kind == ChanScroll)
 			prevB, hasPrev := b.prevXFBounds[cb.TargetSlot]
@@ -973,22 +1027,33 @@ func (b *ChannelBank) ApplyToScene(snap *FrameSnapshot, work *scene.GPUScene, gr
 	b.hoverLeases = keptHover
 	b.ActiveHoverLeases = len(b.hoverLeases)
 
+	keptFlips := b.flips[:0]
 	for _, fl := range b.flips {
-		if fl.bindIdx >= len(snap.ChannelBinds) {
-			continue
+		if fl.bindIdx >= 0 && fl.bindIdx < len(snap.ChannelBinds) {
+			cb := snap.ChannelBinds[fl.bindIdx]
+			if cb.TargetKind == TargetTransform2D && cb.TargetSlot != 0 && cb.FLIPKey == fl.key && int(cb.TargetSlot) < len(work.Transforms) {
+				t := float32(max(fl.spring.Value, 0))
+				xf2d := cb.BaseTransform
+				xf2d[4] += fl.startDX * t
+				xf2d[5] += fl.startDY * t
+				if cb.ParentXF != 0 && int(cb.ParentXF) < len(work.Transforms) {
+					p := work.Transforms[cb.ParentXF]
+					p2d := scene.Transform2D{p.H[0][0], p.H[1][0], p.H[0][1], p.H[1][1], p.H[0][3], p.H[1][3]}
+					xf2d = scene.MulTransform(p2d, xf2d)
+				}
+				xfGPU := scene.TransformGPUFrom2D(xf2d, work.Scale, false)
+				if work.Transforms[cb.TargetSlot] != xfGPU {
+					work.Transforms[cb.TargetSlot] = xfGPU
+					mutated++
+					markDamage(cb.Bounds)
+				}
+			}
 		}
-		cb := snap.ChannelBinds[fl.bindIdx]
-		if int(cb.TargetSlot) >= len(work.Transforms) {
-			continue
+		if fl.spring.Active || fl.spring.Value > 1e-4 {
+			keptFlips = append(keptFlips, fl)
 		}
-		t := float32(max(fl.spring.Value, 0))
-		xf2d := cb.BaseTransform
-		xf2d[4] += fl.startDX * t
-		xf2d[5] += fl.startDY * t
-		work.Transforms[cb.TargetSlot] = scene.TransformGPUFrom2D(xf2d, work.Scale, false)
-		mutated++
-		markDamage(cb.Bounds)
 	}
+	b.flips = keptFlips
 
 	for _, slot := range b.changed {
 		if int(slot) < len(b.slots) {

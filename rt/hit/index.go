@@ -125,3 +125,13 @@ func (x *Index) Lookup(nodeID uint64, gen uint32) (Region, bool) {
 	}
 	return Region{}, false
 }
+
+// LookupNode returns the current hit Region for nodeID regardless of generation.
+func (x *Index) LookupNode(nodeID uint64) (Region, bool) {
+	if x != nil && nodeID != 0 {
+		if i, ok := x.nodeToIdx[nodeID]; ok && i < len(x.regions) && x.regions[i].NodeID == nodeID {
+			return x.regionAt(i), true
+		}
+	}
+	return Region{}, false
+}

@@ -233,16 +233,17 @@ type docBandCache struct {
 }
 
 type segEmitCtx struct {
-	xfIdx      uint16
-	clipIdx    int32
-	hasParClip bool
-	axisClip   bool
-	hasClip    bool
-	scale      float32
-	parentXF   scene.TransformGPU
-	parClip    scene.ClipNode
-	axisRect   [4]float32
-	clip       geom.RectF
+	xfIdx       uint16
+	clipIdx     int32
+	hasParClip  bool
+	axisClip    bool
+	hasClip     bool
+	inDynamicXF bool
+	scale       float32
+	parentXF    scene.TransformGPU
+	parClip     scene.ClipNode
+	axisRect    [4]float32
+	clip        geom.RectF
 }
 
 // Table 5 sparse entries (allocated only on nodes using these features).
@@ -319,6 +320,14 @@ type interactNodeState struct {
 	onKeyDown        func(*InputEvent)
 	onFocus          func(bool)
 	onBlur           func()
+}
+
+func (in *interactNodeState) isEmpty() bool {
+	return !in.hasInput && !in.hasFocusNode && !in.focusable && !in.preserveFocus &&
+		!in.opaque && !in.passThrough && !in.dragWindow && !in.hasTabIndex &&
+		!in.captureShortcuts && !in.hasHover && in.onClick == nil &&
+		in.onPointerDown == nil && in.onHover == nil && in.onKeyDown == nil &&
+		in.onFocus == nil && in.onBlur == nil
 }
 
 // HoverSpec configures GPU-accelerated Transient Hover Leasing on interactive nodes.
@@ -427,12 +436,14 @@ type useSlot struct {
 }
 
 type motionSlot struct {
-	key         NodeKey
-	kind        rt.ChannelKind
-	ch          rt.ChannelID
-	target      float32
-	curVal      float32
-	used        bool
+	key           NodeKey
+	kind          rt.ChannelKind
+	ch            rt.ChannelID
+	target        float32
+	curVal        float32
+	pendingCmdSeq uint64
+	pendingVal    float32
+	used          bool
 	drivesScope bool
 	snapped     bool
 	tweenDur    time.Duration

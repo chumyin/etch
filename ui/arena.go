@@ -146,14 +146,7 @@ func (v *View) markNodeDirty(id NodeID, bits uint8) {
 	}
 	var prop uint8
 	if bits&nodeDirtyLayout != 0 {
-		if v.hdr(id).isRelayoutBoundary() && bits&nodeDirtyBuild == 0 {
-			if v.hdr(id).Dirty&nodeDirtyBoundary == 0 {
-				v.hdr(id).Dirty |= nodeDirtyBoundary
-				v.dirtyBoundaries = append(v.dirtyBoundaries, id)
-			}
-		} else {
-			prop |= nodeDirtySubtreeLayout
-		}
+		prop |= nodeDirtySubtreeLayout
 	}
 	if bits&(nodeDirtyBuild|nodeDirtyLayout|nodeDirtySubtreeEmit|nodeDirtyEmitSelf) != 0 {
 		prop |= nodeDirtySubtreeEmit
@@ -386,6 +379,21 @@ func (v *View) freeText(id NodeID) {
 	v.hdr(id).TextIdx = 0
 	*tx = textNodeState{}
 	v.textFree = append(v.textFree, idx)
+}
+
+func (v *View) resetInteractForReuse(id NodeID) {
+	idx := v.hdr(id).InteractIdx
+	if idx == 0 || int(idx) >= v.interactPool.n {
+		return
+	}
+	slot := v.interactSlot(idx)
+	if slot.captureShortcuts || (slot.hasFocusNode && slot.focusNode.CaptureShortcuts) {
+		v.shortcutCapCount = max(v.shortcutCapCount-1, 0)
+	}
+	if slot.hasInput && slot.input.OnLayoutHover != nil {
+		v.layoutHoverCount = max(v.layoutHoverCount-1, 0)
+	}
+	*slot = interactNodeState{}
 }
 
 func (v *View) freeInteract(id NodeID) {

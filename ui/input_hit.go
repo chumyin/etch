@@ -78,7 +78,7 @@ func (v *View) nodeWindowBounds(id NodeID) geom.RectF {
 	use4x4, changed := false, false
 	for i := len(chain) - 1; i >= 0; i-- {
 		cur := chain[i]
-		if tr := v.transforms[cur]; tr != nil {
+		if tr := v.transforms[cur]; v.vis(cur).HasTransform && tr != nil {
 			hasXF := tr.hasMat4 || tr.tx != 0 || tr.ty != 0 || tr.hasScale || tr.hasRot ||
 				tr.chX.handle != 0 || tr.chY.handle != 0 || tr.chSX.handle != 0 || tr.chSY.handle != 0 || tr.chRot.handle != 0
 			if hasXF {

@@ -201,6 +201,35 @@ func (h *Harness) StepFrame(dt time.Duration) bool {
 	return false
 }
 
+func (h *Harness) activeResources() gpu.Resources {
+	res := h.resources
+	if h.Surface != nil {
+		sres := h.Surface.ResolvedResources()
+		if sres.MaskAtlas != nil {
+			res.MaskAtlas = sres.MaskAtlas
+		}
+		if sres.ColorAtlas != nil {
+			res.ColorAtlas = sres.ColorAtlas
+		}
+		if sres.ShapeAtlas != nil {
+			res.ShapeAtlas = sres.ShapeAtlas
+		}
+		if sres.Images != nil {
+			res.Images = sres.Images
+		}
+		if sres.Textures != nil {
+			res.Textures = sres.Textures
+		}
+		if sres.Materials != nil {
+			res.Materials = sres.Materials
+		}
+		if sres.AtlasLocker != nil {
+			res.AtlasLocker = sres.AtlasLocker
+		}
+	}
+	return res
+}
+
 func (h *Harness) renderScene() {
 	if h.Renderer == nil || h.Surface == nil {
 		return
@@ -214,7 +243,7 @@ func (h *Harness) renderScene() {
 	vp := geom.RectF{W: float64(h.width), H: float64(h.height)}
 	h.rdg.Compile(ws, h.Renderer.Caps(), cull, vp, &h.plan)
 
-	stats, err := h.Renderer.Render(ws, &h.plan, h.resources)
+	stats, err := h.Renderer.Render(ws, &h.plan, h.activeResources())
 	if err != nil {
 		return
 	}
@@ -294,7 +323,7 @@ func (h *Harness) Readback() (w, height int, rgba []byte) {
 		var plan gpu.RDGPlan
 		var rdg gpu.RDGCompiler
 		rdg.Compile(ws, tmp.Caps(), cull, vp, &plan)
-		if _, err := tmp.Render(ws, &plan, h.resources); err != nil {
+		if _, err := tmp.Render(ws, &plan, h.activeResources()); err != nil {
 			return 0, 0, nil
 		}
 		_ = tmp.Present()

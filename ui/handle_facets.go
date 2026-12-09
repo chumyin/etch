@@ -45,7 +45,23 @@ func (h Handle) Input(inp Input) Handle {
 		}
 	}
 	in.input, in.hasInput = inp, true
-	v.hdr(h.id).HitFlags |= uint16(hit.FlagHoverable | hit.FlagPressable)
+	in.preserveFocus = inp.PreserveFocus
+	in.opaque = inp.Opaque
+	in.passThrough = inp.PassThrough
+	hf := uint16(hit.FlagHoverable | hit.FlagPressable)
+	if inp.PassThrough {
+		hf |= uint16(hit.FlagPassThrough)
+	}
+	if inp.Opaque {
+		hf |= uint16(hit.FlagOpaque)
+	}
+	if inp.PreserveFocus {
+		hf |= uint16(hit.FlagPreserveFocus)
+	}
+	v.hdr(h.id).HitFlags |= hf
+	if inp.HitSlop != (Edge{}) {
+		h.HitSlop(inp.HitSlop)
+	}
 	v.markSemanticEmitDirty(h.id)
 	return h
 }
@@ -237,6 +253,12 @@ func (h Handle) BgBrush(b Brush) Handle {
 func (v *View) markVisualFacetDirty(id NodeID) {
 	if !v.inScopeBuild || v.hdr(id).Flags&nodeFlagReusedBuild == 0 {
 		v.markNodeDirty(id, nodeDirtySubtreeEmit)
+	}
+}
+
+func (v *View) markLayoutFacetDirty(id NodeID) {
+	if !v.inScopeBuild || v.hdr(id).Flags&nodeFlagReusedBuild == 0 {
+		v.markNodeDirty(id, nodeDirtyLayout)
 	}
 }
 

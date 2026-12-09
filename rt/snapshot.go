@@ -108,6 +108,7 @@ type ChannelBind struct {
 	Channel, ChannelY, ChannelScale, ChannelRot ChannelID
 	ItemSlot                                  uint32
 	TargetSlot                                uint32 // ParamID, Transform idx, LayerOp idx, or Clip idx
+	ParentXF                                  uint16 // optional live parent transform slot composed in L1
 	BaseParamID                               scene.ParamID
 	NodeID                                    uint64
 	NodeGen                                   uint32

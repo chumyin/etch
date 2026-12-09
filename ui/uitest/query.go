@@ -87,7 +87,11 @@ func (tv *TestView) devSnapshotAndAccess() ([]ui.DevNodeInfo, map[uint64]input.A
 }
 
 func nodeFromAccess(an input.AccessNode, devInfo *ui.DevNodeInfo) Node {
-	n := Node{ID: an.ID, Role: an.Role, Label: an.Label, TestID: an.TestID, Value: an.Value, Bounds: an.Bounds, States: an.States, Actions: an.Actions}
+	bounds := an.Bounds
+	if devInfo != nil && devInfo.Bounds.W > 0 && devInfo.Bounds.H > 0 {
+		bounds = devInfo.Bounds
+	}
+	n := Node{ID: an.ID, Role: an.Role, Label: an.Label, TestID: an.TestID, Value: an.Value, Bounds: bounds, States: an.States, Actions: an.Actions}
 	if devInfo != nil {
 		n.Key, n.Text, n.Focused = ui.NodeKey(devInfo.Key), devInfo.Text, devInfo.Focused
 		if n.TestID == "" {

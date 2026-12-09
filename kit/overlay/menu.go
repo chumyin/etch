@@ -435,6 +435,16 @@ func renderMenuPanelBody(c *ui.Ctx, shown bool, st OverlayState, cfg menuPanelCf
 		Loop:        cfg.loop,
 	})
 	slot.ta.ResetDelay = cfg.typeaheadReset
+	prevShown := ui.Use(c, func() *bool { b := shown; return &b })
+	if *prevShown != shown {
+		*prevShown = shown
+		if !shown {
+			slot.hilite.Set(-1)
+			slot.openSub.Set(-1)
+			slot.pendingSubClose.Set(false)
+			slot.hoverSubPanel = false
+		}
+	}
 	portalRef := ui.UseRef(c)
 
 	if cap(slot.itemRefs) < len(items) {

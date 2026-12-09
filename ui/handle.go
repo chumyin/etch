@@ -118,7 +118,7 @@ func (h Handle) Size(w, hSize Size) Handle {
 	st := h.c.v.sty(h.id)
 	if st.W != w || st.H != hSize {
 		st.W, st.H = w, hSize
-		h.c.v.markNodeDirty(h.id, nodeDirtyLayout)
+		h.c.v.markLayoutFacetDirty(h.id)
 	}
 	return h
 }
@@ -133,7 +133,7 @@ func (h Handle) Pad(e Edge) Handle {
 	st := h.c.v.sty(h.id)
 	if st.Pad != e {
 		st.Pad = e
-		h.c.v.markNodeDirty(h.id, nodeDirtyLayout)
+		h.c.v.markLayoutFacetDirty(h.id)
 	}
 	return h
 }
@@ -152,7 +152,7 @@ func (h Handle) RowColGap(row, col float32) Handle {
 	st := h.c.v.sty(h.id)
 	if st.GapRow != row || st.GapCol != col {
 		st.GapRow, st.GapCol = row, col
-		h.c.v.markNodeDirty(h.id, nodeDirtyLayout)
+		h.c.v.markLayoutFacetDirty(h.id)
 	}
 	return h
 }
@@ -164,7 +164,7 @@ func (h Handle) Align(main, cross Align) Handle {
 	st := h.c.v.sty(h.id)
 	if st.MainAlign != main || st.CrossAlign != cross {
 		st.MainAlign, st.CrossAlign = main, cross
-		h.c.v.markNodeDirty(h.id, nodeDirtyLayout)
+		h.c.v.markLayoutFacetDirty(h.id)
 	}
 	return h
 }
@@ -182,16 +182,19 @@ func (h Handle) Justify(main Align) Handle {
 	return h
 }
 func (h Handle) AlignSelf(a Align) Handle {
+	if h.id != 0 && h.c != nil && h.c.v == nil {
+		return h
+	}
 	if h.id != 0 && h.c != nil && h.c.v != nil {
 		h.c.v.sty(h.id).AlignSelf, h.c.v.sty(h.id).HasAlignSelf = a, true
-		h.c.v.markNodeDirty(h.id, nodeDirtyLayout)
+		h.c.v.markLayoutFacetDirty(h.id)
 	}
 	return h
 }
 func (h Handle) AlignContent(a Align) Handle {
 	if h.id != 0 && h.c != nil && h.c.v != nil {
 		h.c.v.sty(h.id).AlignContent = a
-		h.c.v.markNodeDirty(h.id, nodeDirtyLayout)
+		h.c.v.markLayoutFacetDirty(h.id)
 	}
 	return h
 }
@@ -200,7 +203,7 @@ func (h Handle) MinSize(w, hSz Size) Handle {
 	if h.id != 0 && h.c != nil && h.c.v != nil {
 		st := h.c.v.sty(h.id)
 		st.MinW, st.MinH = w, hSz
-		h.c.v.markNodeDirty(h.id, nodeDirtyLayout)
+		h.c.v.markLayoutFacetDirty(h.id)
 	}
 	return h
 }
@@ -211,7 +214,7 @@ func (h Handle) MaxSize(w, hSz Size) Handle {
 	if h.ok() {
 		st := h.c.v.sty(h.id)
 		st.MaxW, st.MaxH = w, hSz
-		h.c.v.markNodeDirty(h.id, nodeDirtyLayout)
+		h.c.v.markLayoutFacetDirty(h.id)
 	}
 	return h
 }
@@ -221,14 +224,14 @@ func (h Handle) MaxH(s Size) Handle { if h.ok() { return h.MaxSize(h.c.v.sty(h.i
 func (h Handle) Aspect(ratio float32) Handle {
 	if h.id != 0 && h.c != nil && h.c.v != nil {
 		h.c.v.sty(h.id).Aspect = max(ratio, 0)
-		h.c.v.markNodeDirty(h.id, nodeDirtyLayout)
+		h.c.v.markLayoutFacetDirty(h.id)
 	}
 	return h
 }
 func (h Handle) Shrink(weight float32) Handle {
 	if h.id != 0 && h.c != nil && h.c.v != nil {
 		h.c.v.sty(h.id).Shrink, h.c.v.sty(h.id).HasShrink = max(weight, 0), true
-		h.c.v.markNodeDirty(h.id, nodeDirtyLayout)
+		h.c.v.markLayoutFacetDirty(h.id)
 	}
 	return h
 }
@@ -276,7 +279,7 @@ func (h Handle) GridAutoCols(t Track) Handle {
 func (h Handle) GridAutoFlow(f GridAutoFlow) Handle {
 	if h.id != 0 && h.c != nil && h.c.v != nil {
 		h.c.v.sty(h.id).GridFlow = f
-		h.c.v.markNodeDirty(h.id, nodeDirtyLayout)
+		h.c.v.markLayoutFacetDirty(h.id)
 	}
 	return h
 }
@@ -285,7 +288,7 @@ func (h Handle) GridPlacement(colStart, rowStart, colSpan, rowSpan int) Handle {
 		st := h.c.v.sty(h.id)
 		st.GridColStart, st.GridRowStart = int16(max(colStart, 0)), int16(max(rowStart, 0))
 		st.GridColSpan, st.GridRowSpan = uint16(max(colSpan, 1)), uint16(max(rowSpan, 1))
-		h.c.v.markNodeDirty(h.id, nodeDirtyLayout)
+		h.c.v.markLayoutFacetDirty(h.id)
 	}
 	return h
 }
@@ -301,14 +304,14 @@ func (h Handle) Collapsed() Handle {
 	if h.id != 0 && h.c != nil && h.c.v != nil {
 		h.c.v.hdr(h.id).Flags |= nodeFlagCollapsed
 		h.c.v.focusOrderDirty = true
-		h.c.v.markNodeDirty(h.id, nodeDirtyLayout)
+		h.c.v.markLayoutFacetDirty(h.id)
 	}
 	return h
 }
 func (h Handle) Dir(d Dir) Handle {
 	if h.id != 0 && h.c != nil && h.c.v != nil {
 		h.c.v.hdr(h.id).Dir = d
-		h.c.v.markNodeDirty(h.id, nodeDirtyLayout)
+		h.c.v.markLayoutFacetDirty(h.id)
 	}
 	return h
 }
@@ -374,14 +377,14 @@ func (h Handle) Pos(x, y float32) Handle {
 	if h.id != 0 && h.c != nil && h.c.v != nil {
 		h.c.v.sty(h.id).PosX, h.c.v.sty(h.id).PosY = x, y
 		h.c.v.hdr(h.id).Flags |= nodeFlagExplicitPos | nodeFlagFloat
-		h.c.v.markNodeDirty(h.id, nodeDirtyLayout)
+		h.c.v.markLayoutFacetDirty(h.id)
 	}
 	return h
 }
 func (h Handle) Float() Handle {
 	if h.id != 0 && h.c != nil && h.c.v != nil {
 		h.c.v.hdr(h.id).Flags |= nodeFlagFloat
-		h.c.v.markNodeDirty(h.id, nodeDirtyLayout)
+		h.c.v.markLayoutFacetDirty(h.id)
 	}
 	return h
 }
@@ -390,7 +393,7 @@ func (h Handle) Inset(e Edge) Handle {
 		st := h.c.v.sty(h.id)
 		st.Inset, st.InsetMask = e, 0xF
 		h.c.v.hdr(h.id).Flags |= nodeFlagFloat
-		h.c.v.markNodeDirty(h.id, nodeDirtyLayout)
+		h.c.v.markLayoutFacetDirty(h.id)
 	}
 	return h
 }
@@ -415,7 +418,7 @@ func (h Handle) setInsetBit(axis uint8, dp float32) Handle {
 	}
 	st.InsetMask |= 1 << axis
 	h.c.v.hdr(h.id).Flags |= nodeFlagFloat
-	h.c.v.markNodeDirty(h.id, nodeDirtyLayout)
+	h.c.v.markLayoutFacetDirty(h.id)
 	return h
 }
 
@@ -467,7 +470,7 @@ func (h Handle) Scroll(opts ...ScrollOpts) Handle {
 	sn.opts, sn.state = o, o.State
 	v.sty(h.id).HasScroll = true
 	v.hdr(h.id).HitFlags |= 256 // hit.FlagScrollable
-	v.markNodeDirty(h.id, nodeDirtyLayout)
+	v.markLayoutFacetDirty(h.id)
 	return h
 }
 

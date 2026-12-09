@@ -3,6 +3,7 @@ package rt
 import (
 	"slices"
 
+	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/internal/os/driver"
 	sysinput "github.com/ekesti/etch/sys/input"
 )
@@ -72,6 +73,20 @@ func cloneAccessNode(n driver.AccessNode) driver.AccessNode {
 	n.TextRuns = slices.Clone(n.TextRuns)
 	n.LineBoxes = slices.Clone(n.LineBoxes)
 	return n
+}
+
+// UpdateBounds refreshes live bounds on desired accessibility nodes without allocating when unchanged.
+func (a *AccessSync) UpdateBounds(fn func(id uint64) (geom.RectF, bool)) {
+	if a == nil || fn == nil || len(a.desired) == 0 {
+		return
+	}
+	for id, n := range a.desired {
+		if r, ok := fn(id); ok && r != n.Bounds {
+			n.Bounds = r
+			a.desired[id] = n
+			a.dirty = true
+		}
+	}
 }
 
 // Upsert inserts or updates node n cleanly in place.

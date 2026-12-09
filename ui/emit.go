@@ -103,13 +103,14 @@ func (v *View) resolvedTextResources() gpu.Resources {
 }
 
 type emitWalkState struct {
-	batch      *rt.CommitBatch
-	snap       *rt.FrameSnapshot
-	scale      float32
-	accessOn   bool
-	devOn      bool
-	chromeMark rt.SegmentMark
-	chromeIdx  int
+	batch          *rt.CommitBatch
+	snap           *rt.FrameSnapshot
+	scale          float32
+	accessOn       bool
+	devOn          bool
+	chromeMark     rt.SegmentMark
+	chromeIdx      int
+	dynamicXFDepth int
 }
 
 func (v *View) ensureChromeSegID(idx int) rt.SegmentID {
@@ -294,21 +295,22 @@ func (v *View) emitDrawLeafSegment(id NodeID, batch *rt.CommitBatch, snap *rt.Fr
 	ds.segLocalBnds, ds.segHasBnds, ds.segValid = nb, hasNB, true
 }
 
-func (v *View) captureSegEmitCtx(snap *rt.FrameSnapshot, scale float32, hasClip bool, clip geom.RectF) segEmitCtx {
+func (v *View) captureSegEmitCtx(snap *rt.FrameSnapshot, scale float32, hasClip bool, clip geom.RectF, inDynamicXF bool) segEmitCtx {
 	curXF, curClip := v.enc.CurrentTransform(), v.enc.CurrentClip()
 	hasParClip, parClipNode := v.enc.CurrentClipSnap()
 	axisClip, axisRect := v.enc.AxisClipSnap()
 	return segEmitCtx{
-		xfIdx:      curXF,
-		clipIdx:    curClip,
-		hasParClip: hasParClip,
-		axisClip:   axisClip,
-		hasClip:    hasClip,
-		scale:      scale,
-		parentXF:   snap.Scene.Transforms[curXF],
-		parClip:    parClipNode,
-		axisRect:   axisRect,
-		clip:       clip,
+		xfIdx:       curXF,
+		clipIdx:     curClip,
+		hasParClip:  hasParClip,
+		axisClip:    axisClip,
+		hasClip:     hasClip,
+		inDynamicXF: inDynamicXF,
+		scale:       scale,
+		parentXF:    snap.Scene.Transforms[curXF],
+		parClip:     parClipNode,
+		axisRect:    axisRect,
+		clip:        clip,
 	}
 }
 
@@ -576,7 +578,11 @@ func (v *View) tryEmitDirtySegmentsFast(w, h, scale float32, clearCol [4]float32
 		case nodeScope:
 			ss := &v.scopes[hdr.OwnedScope]
 			v.beginStandaloneSegCtx(w, h, scale, &ss.segCtx)
-			ws := emitWalkState{batch: batch, snap: &v.encSnap, scale: scale, accessOn: accessOn}
+			var dynDepth int
+			if ss.segCtx.inDynamicXF {
+				dynDepth = 1
+			}
+			ws := emitWalkState{batch: batch, snap: &v.encSnap, scale: scale, accessOn: accessOn, dynamicXFDepth: dynDepth}
 			v.childScopeCounter = 0
 			mark := v.enc.MarkSegment()
 			skipped := v.emitChildrenZ(id, &ws, ss.segZ, ss.segCtx.hasClip, ss.segCtx.clip)
@@ -820,11 +826,12 @@ func (v *View) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 		v.enc.CurrentSpan() == 0 && hdr.Flags&(nodeFlagPortal|nodeFlagAnchor) == 0 && v.nodeHasNoChrome(id, st, vis, hdr) {
 		v.childScopeCounter++
 		ss := &v.scopes[hdr.OwnedScope]
-		scCtx := v.captureSegEmitCtx(ws.snap, ws.scale, hasClip, clip)
+		scCtx := v.captureSegEmitCtx(ws.snap, ws.scale, hasClip, clip, ws.dynamicXFDepth > 0)
 
 		commonMatch := ss.segValid && ss.segID != 0 &&
 			ss.segCtx.scale == ws.scale && ss.segZ == effZ &&
 			ss.segAccessOn == ws.accessOn && ss.segDevOn == ws.devOn &&
+			ss.segCtx.inDynamicXF == scCtx.inDynamicXF &&
 			ss.segCtx.parentXF == scCtx.parentXF && ss.segCtx.hasParClip == scCtx.hasParClip &&
 			(!scCtx.hasParClip || ss.segCtx.parClip == scCtx.parClip)
 
@@ -938,7 +945,7 @@ func (v *View) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 	if hdr.Kind == nodeText && v.enc.CurrentSpan() == 0 && !ws.accessOn && !ws.devOn {
 		if tx := v.nodeText(id); v.isPureRetainedTextLeaf(id, st, vis, hdr, tx) {
 			v.childScopeCounter++
-			scCtx := v.captureSegEmitCtx(ws.snap, ws.scale, hasClip, clip)
+			scCtx := v.captureSegEmitCtx(ws.snap, ws.scale, hasClip, clip, ws.dynamicXFDepth > 0)
 			col := resolveFgRGBA(vis)
 			clean := hdr.Dirty&(nodeDirtySubtreeEmit|nodeDirtyEmitSelf) == 0 && tx.segLayout == tx.layout && tx.segW == box.Rect[2]
 			if tx.segValid && tx.segID != 0 && clean && tx.segCtx.scale == ws.scale && tx.segOX == box.AbsX && tx.segOY == box.AbsY &&
@@ -997,7 +1004,7 @@ func (v *View) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 	if hdr.Kind == nodeBox && v.enc.CurrentSpan() == 0 && !ws.accessOn && !ws.devOn {
 		if ds := v.draws[id]; v.isPureRetainedDrawLeaf(id, st, vis, hdr, ds) {
 			v.childScopeCounter++
-			scCtx := v.captureSegEmitCtx(ws.snap, ws.scale, hasClip, clip)
+			scCtx := v.captureSegEmitCtx(ws.snap, ws.scale, hasClip, clip, ws.dynamicXFDepth > 0)
 			clean := hdr.Dirty&(nodeDirtySubtreeEmit|nodeDirtyEmitSelf) == 0 && ds.segRect == box.Rect
 			if ds.segValid && ds.segID != 0 && clean && ds.segCtx.scale == ws.scale && ds.segAbsX == box.AbsX && ds.segAbsY == box.AbsY &&
 				ds.segCtx.parentXF == scCtx.parentXF && ds.segCtx.hasParClip == scCtx.hasParClip &&
@@ -1051,8 +1058,12 @@ func (v *View) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 
 	// 1. Optional Transform (static 2D/3D, animated Float channels, or FLIP).
 	pushedXF := false
+	pushedDynamicXF := false
 	var xfIdx uint16
-	tr := v.transforms[id]
+	var tr *transformNodeState
+	if vis.HasTransform {
+		tr = v.transforms[id]
+	}
 	var opCh rt.ChannelID
 	opVal, hasOpCh := float32(1), false
 	if tr != nil && tr.chOpacity.handle != 0 {
@@ -1076,6 +1087,7 @@ func (v *View) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 	}
 	if hasXF || vis.HasFLIP {
 		pushedXF = true
+		parXFIdx := v.enc.CurrentTransform()
 		parXF, hasParXF := currentParentXF(v.enc, ws.snap)
 		if (tr != nil && tr.hasMat4) || (hasParXF && parXF.IsPersp != 0) {
 			var childM [16]float32
@@ -1143,22 +1155,47 @@ func (v *View) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 				worldBaseT2 = scene.MulTransform(par2D, baseT2)
 			}
 			xfIdx = v.enc.PushTransform2D(worldT2, false)
+			var dynParentXF uint16
+			if parXFIdx != 0 && ws.dynamicXFDepth > 0 {
+				dynParentXF = parXFIdx
+				worldBaseT2 = baseT2
+			}
+			boundCh := false
 			if tr != nil {
-				v.bindTransformChannels(id, xfIdx, worldBaseT2, box, rect, tr)
+				boundCh = v.bindTransformChannels(id, xfIdx, dynParentXF, worldBaseT2, box, rect, tr)
 			}
 			if vis.HasFLIP {
-				v.enc.BindChannel(rt.ChannelBind{TargetKind: rt.TargetTransform2D, TargetSlot: uint32(xfIdx), BaseTransform: worldT2, FLIPKey: vis.FLIPKey, FLIPSpec: vis.FLIPSpec, HasFLIPSpec: vis.HasFLIPSpec, Bounds: rect})
+				flipBase := worldT2
+				if dynParentXF != 0 {
+					flipBase = t2
+				}
+				v.enc.BindChannel(rt.ChannelBind{TargetKind: rt.TargetTransform2D, TargetSlot: uint32(xfIdx), ParentXF: dynParentXF, BaseTransform: flipBase, FLIPKey: vis.FLIPKey, FLIPSpec: vis.FLIPSpec, HasFLIPSpec: vis.HasFLIPSpec, Bounds: rect})
+			} else if !boundCh && dynParentXF != 0 {
+				v.enc.BindChannel(rt.ChannelBind{TargetKind: rt.TargetTransform2D, TargetSlot: uint32(xfIdx), ParentXF: dynParentXF, BaseTransform: t2, Bounds: rect})
+			}
+			if boundCh || vis.HasFLIP {
+				pushedDynamicXF = true
+				ws.dynamicXFDepth++
 			}
 		}
 	}
 
 	// 2. Optional Layer Isolation / Blend / Mask / Effect / Backdrop / Export.
-	if vis.BackdropBlur > 0 {
-		v.enc.PushLayer(scene.LayerOp{Kind: scene.LayerOpBackdrop, BlurRadius: vis.BackdropBlur, EffectPad: uint16(math.Ceil(float64(vis.BackdropBlur * 2))), Bounds: rect})
-		v.enc.PopLayer()
-	}
-	leafOp := hasOpCh && !vis.Isolate && hdr.FirstChild == 0 && !vis.HasBorder && !vis.HasShadow && !vis.HasBrush && hdr.Kind != nodeText && v.draws[id] == nil && v.images[id] == nil && v.svgs[id] == nil && vis.HasBg && vis.Mask == MaskNone && vis.BlurRadius <= 0 && !vis.HasColorFilter && !vis.HasExport
+	backdropActive := vis.BackdropBlur > 0 && rect.W > 0 && rect.H > 0
+	leafOp := hasOpCh && !vis.Isolate && hdr.FirstChild == 0 && !vis.HasBorder && !vis.HasShadow && !vis.HasBrush && hdr.Kind != nodeText && v.draws[id] == nil && v.images[id] == nil && v.svgs[id] == nil && vis.HasBg && vis.Mask == MaskNone && vis.BlurRadius <= 0 && !vis.HasColorFilter && !vis.HasExport && !backdropActive
 	pushedLayer := vis.Isolate || (!leafOp && ((vis.HasOpacity && vis.Opacity < 0.999) || hasOpCh)) || vis.Mask != MaskNone || vis.BlurRadius > 0 || vis.HasColorFilter || vis.HasExport
+	if backdropActive {
+		backdropBounds := rect
+		if curXF := v.enc.CurrentTransform(); curXF != 0 && ws.snap != nil && int(curXF) < len(ws.snap.Scene.Transforms) {
+			if pr, okP := scene.ProjectRectH(ws.snap.Scene.Transforms[curXF], rect); okP {
+				backdropBounds = pr
+			}
+		}
+		v.enc.PushLayer(scene.LayerOp{Kind: scene.LayerOpBackdrop, BlurRadius: vis.BackdropBlur, EffectPad: uint16(math.Ceil(float64(vis.BackdropBlur * 2))), Bounds: backdropBounds})
+		if pushedLayer {
+			v.enc.PopLayer()
+		}
+	}
 	if pushedLayer {
 		kind := scene.LayerOpPush
 		if vis.HasExport {
@@ -1178,6 +1215,16 @@ func (v *View) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 			if opIdx := v.enc.LastLayerOpIdx(); opIdx >= 0 {
 				v.enc.BindChannel(rt.ChannelBind{TargetKind: rt.TargetLayerOpacity, Channel: opCh, TargetSlot: uint32(opIdx), Bounds: rect, NodeID: uint64(id)})
 			}
+		}
+	}
+	if backdropActive {
+		extra0, fl := rt.PackRadii4(vis.Radii)
+		rx, ry, rw, rh := float32(rect.X), float32(rect.Y), float32(rect.W), float32(rect.H)
+		v.enc.EmitItem(scene.KindBackdrop, 0, 0, scene.PackXFFlags(v.enc.CurrentTransform(), fl),
+			[4]float32{rx, ry, rw, rh}, [4]float32{}, [4]float32{vis.BackdropBlur, 0, 0, 0}, extra0,
+			[4]float32{rx, ry, rx + rw, ry + rh}, scene.BucketUnified)
+		if !pushedLayer {
+			v.enc.PopLayer()
 		}
 	}
 
@@ -1282,9 +1329,15 @@ func (v *View) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 			v.enc.AddScrollHit(uint64(id), hdr.Gen, rect, scrollChX, scrollChY, hitFlags, effZ, in != nil)
 			if scrollChX.Valid() || scrollChY.Valid() {
 				pushedScrollXF = true
+				parXFIdx := v.enc.CurrentTransform()
+				var parentXF uint16
 				baseScroll := scene.Transform2D{1, 0, 0, 1, 0, 0}
-				if parXF, ok := currentParentXF(v.enc, ws.snap); ok && parXF.IsPersp == 0 {
-					baseScroll = transformGPU2D(parXF)
+				if parXFIdx != 0 {
+					if ws.dynamicXFDepth > 0 {
+						parentXF = parXFIdx
+					} else if parXF, ok := currentParentXF(v.enc, ws.snap); ok && parXF.IsPersp == 0 {
+						baseScroll = transformGPU2D(parXF)
+					}
 				}
 				sxf := v.enc.PushTransform2D(baseScroll, true)
 				var axX, axY float32
@@ -1299,11 +1352,13 @@ func (v *View) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 					Channel:       scrollChX,
 					ChannelY:      scrollChY,
 					TargetSlot:    uint32(sxf),
+					ParentXF:      parentXF,
 					BaseTransform: baseScroll,
 					AxisX:         axX,
 					AxisY:         axY,
 					Bounds:        rect,
 				})
+				ws.dynamicXFDepth++
 			}
 			scrollOX, scrollOY = v.scrollOffsetForLayout(id)
 			if !ws.batch.FullDamage && v.hasEmittedOnce && (scrollOX != sn.lastEmitScrollX || scrollOY != sn.lastEmitScrollY) {
@@ -1405,6 +1460,7 @@ func (v *View) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 	}
 
 	if pushedScrollXF {
+		ws.dynamicXFDepth--
 		v.enc.PopTransform()
 	}
 	if ds != nil && ds.overFn != nil {
@@ -1423,12 +1479,15 @@ func (v *View) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 		v.enc.PopLayer()
 	}
 	if pushedXF {
+		if pushedDynamicXF {
+			ws.dynamicXFDepth--
+		}
 		v.enc.PopTransform()
 	}
 	return skipped
 }
 
-func (v *View) bindTransformChannels(id NodeID, xfIdx uint16, base scene.Transform2D, box *LayoutBox, rect geom.RectF, tr *transformNodeState) {
+func (v *View) bindTransformChannels(id NodeID, xfIdx, parentXF uint16, base scene.Transform2D, box *LayoutBox, rect geom.RectF, tr *transformNodeState) bool {
 	chX, _, okX := v.resolveFloatChannel(tr.chX, &v.ctx)
 	chY, _, okY := v.resolveFloatChannel(tr.chY, &v.ctx)
 	scExpr := tr.chSX
@@ -1438,11 +1497,11 @@ func (v *View) bindTransformChannels(id NodeID, xfIdx uint16, base scene.Transfo
 	chSc, _, okSc := v.resolveFloatChannel(scExpr, &v.ctx)
 	chRot, _, okRot := v.resolveFloatChannel(tr.chRot, &v.ctx)
 	if !okX && !okY && !okSc && !okRot {
-		return
+		return false
 	}
 	cb := rt.ChannelBind{
 		TargetKind: rt.TargetTransform2D, Channel: chX, ChannelY: chY, ChannelScale: chSc, ChannelRot: chRot,
-		TargetSlot: uint32(xfIdx), BaseTransform: base, AxisX: 1, AxisY: 1,
+		TargetSlot: uint32(xfIdx), ParentXF: parentXF, BaseTransform: base, AxisX: 1, AxisY: 1,
 		HasScale: okSc || tr.hasScale, HasRot: okRot || tr.hasRot, HasOrigin: tr.hasOrigin,
 		ScaleSpan: 1, SnapText: okSc, Bounds: rect, NodeID: uint64(id),
 	}
@@ -1450,6 +1509,7 @@ func (v *View) bindTransformChannels(id NodeID, xfIdx uint16, base scene.Transfo
 		cb.OriginX, cb.OriginY = box.AbsX+box.Rect[2]*tr.ox, box.AbsY+box.Rect[3]*tr.oy
 	}
 	v.enc.BindChannel(cb)
+	return true
 }
 
 func (v *View) emitBrushRect(snap *rt.FrameSnapshot, rect geom.RectF, radii [4]float32, br Brush) rt.ItemHandle {
@@ -1709,7 +1769,7 @@ func (v *View) emitDocTextLayout(ws *emitWalkState, tx *textNodeState, dl *text.
 			}
 		}
 
-		scCtx := v.captureSegEmitCtx(ws.snap, scale, hasClip, clip)
+		scCtx := v.captureSegEmitCtx(ws.snap, scale, hasClip, clip, ws.dynamicXFDepth > 0)
 		tx.segCtx = scCtx
 		tx.segCol, tx.segOX, tx.segOY = col, ox, oy
 

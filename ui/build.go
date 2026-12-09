@@ -233,10 +233,10 @@ func (v *View) layoutPass() {
 		return
 	}
 	v.applyDevOverridesBeforeLayout()
-	v.onLayoutGen++
 	v.flushTextLeaves()
 	v.layoutAll()
 	for pass := 0; pass < 3; pass++ {
+		v.onLayoutGen++
 		if len(v.onLayoutNodes) == 0 || !v.dispatchOnLayoutHooks() {
 			break
 		}
@@ -245,12 +245,15 @@ func (v *View) layoutPass() {
 		}
 		v.flushTextLeaves()
 		v.layoutAll()
-		if pass == 2 && v.dev != nil && v.dispatchOnLayoutHooks() {
-			v.emitDevWarning("layout_cycle", "warning",
-				fmt.Sprintf("frame_cycle:%d", v.rootNode),
-				"OnLayout state mutation exceeded 3 relayout passes in one frame",
-				"avoid calling State.Set inside OnLayout without guarding unchanged bounds",
-				v.rootNode, 0, "")
+		if pass == 2 && v.dev != nil {
+			v.onLayoutGen++
+			if v.dispatchOnLayoutHooks() {
+				v.emitDevWarning("layout_cycle", "warning",
+					fmt.Sprintf("frame_cycle:%d", v.rootNode),
+					"OnLayout state mutation exceeded 3 relayout passes in one frame",
+					"avoid calling State.Set inside OnLayout without guarding unchanged bounds",
+					v.rootNode, 0, "")
+			}
 		}
 	}
 	v.viewportResized = false

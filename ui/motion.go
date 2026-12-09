@@ -85,8 +85,13 @@ func (c *Ctx) acquireMotionSlot(kind rt.ChannelKind, initial float32) (*motionSl
 		}
 		sl.kind, sl.curVal, isNew = kind, initial, true
 	} else if v.surf != nil {
-		if val, ok := v.surf.ChannelBank().Value(sl.ch); ok {
-			sl.curVal = val
+		if sl.pendingCmdSeq != 0 && v.surf.CmdDrainedSeq() < sl.pendingCmdSeq {
+			sl.curVal = sl.pendingVal
+		} else {
+			sl.pendingCmdSeq = 0
+			if val, ok := v.surf.ChannelBank().Value(sl.ch); ok {
+				sl.curVal = val
+			}
 		}
 	}
 	return sl, isNew
@@ -110,7 +115,10 @@ func StateFloat(c *Ctx, st *State[float32]) Float {
 	if sl, _ := c.acquireMotionSlot(rt.ChanConst, val); sl != nil && sl.ch.Valid() {
 		ch = sl.ch
 		if !almostEqual32(sl.curVal, val) {
-			c.v.surf.SetChannel(ch, val)
+			if c.v.surf.SetChannel(ch, val) {
+				sl.pendingVal = val
+				sl.pendingCmdSeq = c.v.surf.CmdHeadSeq()
+			}
 			sl.curVal = val
 		}
 		st.attachLeaf(c.v, uint64(ch), notifyFloatChannelLeaf)
@@ -132,7 +140,10 @@ func animateMotionFloat(c *Ctx, kind rt.ChannelKind, initial, target float32, in
 	sl.drivesScope = sl.drivesScope || drivesScope
 	if instant {
 		if !almostEqual32(sl.curVal, target) || !almostEqual32(sl.target, target) {
-			c.v.surf.SetChannel(sl.ch, target)
+			if c.v.surf.SetChannel(sl.ch, target) {
+				sl.pendingVal = target
+				sl.pendingCmdSeq = c.v.surf.CmdHeadSeq()
+			}
 		}
 		sl.curVal, sl.snapped = target, true
 	} else if (isNew && !almostEqual32(initial, target)) || (!isNew && !almostEqual32(sl.target, target)) {
@@ -178,13 +189,19 @@ func Tween(c *Ctx, active bool, from, to float32, spec motion.TweenSpec, resetKe
 			rest = to
 		}
 		if isNew || !almostEqual32(sl.curVal, rest) || !almostEqual32(sl.target, rest) {
-			c.v.surf.SetChannel(sl.ch, rest)
+			if c.v.surf.SetChannel(sl.ch, rest) {
+				sl.pendingVal = rest
+				sl.pendingCmdSeq = c.v.surf.CmdHeadSeq()
+			}
 			sl.curVal = rest
 		}
 		sl.target, sl.tweenReset, sl.tweenDur, sl.tweenDelay, sl.tweenBezier = rest, resetKey, spec.Duration, spec.Delay, spec.Bezier
 	} else if isNew || sl.tweenReset != resetKey || sl.tweenDur != spec.Duration || sl.tweenDelay != spec.Delay || sl.tweenBezier != spec.Bezier || !almostEqual32(sl.target, to) {
 		sl.target, sl.tweenReset, sl.tweenDur, sl.tweenDelay, sl.tweenBezier, sl.curVal = to, resetKey, spec.Duration, spec.Delay, spec.Bezier, from
-		c.v.surf.SetChannel(sl.ch, from)
+		if c.v.surf.SetChannel(sl.ch, from) {
+			sl.pendingVal = from
+			sl.pendingCmdSeq = c.v.surf.CmdHeadSeq()
+		}
 		c.v.surf.AnimateChannel(sl.ch, to, rt.AnimSpec{Kind: rt.ChanTween, Tween: spec})
 	}
 	return Float{val: sl.curVal, handle: c.allocFloatExpr(floatExpr{kind: floatExprChannel, ch: sl.ch, val: sl.curVal})}

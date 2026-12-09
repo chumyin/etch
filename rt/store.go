@@ -1128,6 +1128,9 @@ func rebaseSegBind(cb *ChannelBind, seg *storeSeg) {
 		}
 	case TargetTransform2D, TargetTransform3D:
 		cb.TargetSlot = uint32(rebaseSegXF(uint16(cb.TargetSlot), seg.baseXF, seg.globalBaseXF, seg.xfOff, seg.xfStart))
+		if cb.ParentXF != 0 {
+			cb.ParentXF = rebaseSegXF(cb.ParentXF, seg.baseXF, seg.globalBaseXF, seg.xfOff, seg.xfStart)
+		}
 	case TargetClipRect, TargetClipRadii:
 		cb.TargetSlot = uint32(rebaseSegClip(int32(cb.TargetSlot), seg.baseClip, seg.globalBaseClip, seg.clipOff, seg.clipStart))
 	case TargetParamScalar:
