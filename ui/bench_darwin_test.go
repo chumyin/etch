@@ -210,8 +210,8 @@ func TestWave4Section32E2EMetal3Gates2560x1600(t *testing.T) {
 		t.Fatalf("Studio4 idle renders = %d, want 0", idleRenders)
 	}
 	// Active-tick CPU encode gate on settled 3000-row tree (breathing caret / channel tick).
-	studio4Encs := make([]float64, 0, 5)
-	for i := range 5 {
+	studio4Encs := make([]float64, 0, 15)
+	for i := range 15 {
 		springVal.Set(float32(201 + i))
 		v.RebuildFrame()
 		rendered, err := v.StepFrame(dt, now)

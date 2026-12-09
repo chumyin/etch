@@ -14,7 +14,7 @@ func (v *View) nodeWindowBounds(id NodeID) geom.RectF {
 		return geom.RectF{}
 	}
 	if v.surf != nil && v.surf.HitIndex() != nil {
-		if reg, ok := v.surf.HitIndex().Lookup(uint64(id), v.headers[id].Gen); ok {
+		if reg, ok := v.surf.HitIndex().Lookup(uint64(id), v.hdr(id).Gen); ok {
 			if ws := v.surf.WorkScene(); ws != nil && int(reg.XFIdx) < len(ws.Transforms) {
 				if pr, okP := scene.ProjectRectH(ws.Transforms[reg.XFIdx], reg.Bounds); okP {
 					return pr
@@ -24,7 +24,7 @@ func (v *View) nodeWindowBounds(id NodeID) geom.RectF {
 		}
 	}
 	wx, wy := v.nodeWorldOrigin(id)
-	return geom.RectF{X: float64(wx), Y: float64(wy), W: float64(v.boxes[id].Rect[2]), H: float64(v.boxes[id].Rect[3])}
+	return geom.RectF{X: float64(wx), Y: float64(wy), W: float64(v.box(id).Rect[2]), H: float64(v.box(id).Rect[3])}
 }
 
 func (v *View) nodeLocalCoords(id NodeID, wx, wy float32) (float32, float32) {
@@ -102,7 +102,7 @@ func (v *View) updatePointerHover(hitID NodeID, ev input.SurfaceEvent) bool {
 	v.hoverChainDirty = false
 	var nextBuf, prevBuf [32]NodeID
 	next := nextBuf[:0]
-	for cur := hitID; cur != 0 && v.nodeAlive(cur); cur = v.headers[cur].Parent {
+	for cur := hitID; cur != 0 && v.nodeAlive(cur); cur = v.hdr(cur).Parent {
 		next = append(next, cur)
 	}
 	prev := append(prevBuf[:0], v.hoverChain...)
@@ -119,12 +119,12 @@ func (v *View) refreshLayoutHover(wx, wy float32) {
 	}
 	var nextBuf, prevBuf [16]NodeID
 	next, topModal := nextBuf[:0], v.topModalPortal()
-	for i := 1; i < len(v.headers); i++ {
+	for i := 1; i < v.nodeLen(); i++ {
 		id := NodeID(i)
-		if !v.headers[id].isAlive() || v.headers[id].InteractIdx == 0 {
+		if !v.hdr(id).isAlive() || v.hdr(id).InteractIdx == 0 {
 			continue
 		}
-		in := &v.interactPool[v.headers[id].InteractIdx]
+		in := v.interactSlot(v.hdr(id).InteractIdx)
 		if in.hasInput && in.input.OnLayoutHover != nil && (topModal == nil || v.isDescendantOrEqual(id, topModal.node)) {
 			if b, vis := v.nodeBoundsAndVisible(id); vis.W > 0 && vis.H > 0 {
 				if x0, y0 := float32(b.X+vis.X), float32(b.Y+vis.Y); wx >= x0 && wx < x0+float32(vis.W) && wy >= y0 && wy < y0+float32(vis.H) {

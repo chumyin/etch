@@ -33,7 +33,7 @@ type pendingFocusReq struct {
 }
 
 func (v *View) isDescendantOrEqual(child, ancestor NodeID) bool {
-	for cur := child; cur != 0 && int(cur) < len(v.headers); cur = v.headers[cur].Parent {
+	for cur := child; cur != 0 && int(cur) < v.nodeLen(); cur = v.hdr(cur).Parent {
 		if cur == ancestor {
 			return true
 		}
@@ -42,7 +42,7 @@ func (v *View) isDescendantOrEqual(child, ancestor NodeID) bool {
 }
 
 func (v *View) isNodeFocusable(id NodeID) bool {
-	if v == nil || !v.nodeAlive(id) || !v.isNodeVisibleInTree(id) || v.headers[id].Flags&nodeFlagDisabled != 0 {
+	if v == nil || !v.nodeAlive(id) || !v.isNodeVisibleInTree(id) || v.hdr(id).Flags&nodeFlagDisabled != 0 {
 		return false
 	}
 	if ti, ok := v.textInputs[id]; ok && ti.Client != nil {
@@ -71,9 +71,9 @@ func (v *View) nodeShowsFocus(id NodeID) bool {
 }
 
 func (v *View) resolveNodeKey(key NodeKey) NodeID {
-	for i := 1; v != nil && key != 0 && i < len(v.headers); i++ {
-		if v.headers[i].isAlive() && v.headers[i].Key == key {
-			return NodeID(i)
+	for i := 1; v != nil && key != 0 && i < v.nodeLen(); i++ {
+		if id := NodeID(i); v.hdr(id).isAlive() && v.hdr(id).Key == key {
+			return id
 		}
 	}
 	return 0
@@ -130,6 +130,9 @@ func (v *View) flushPendingFocus() {
 
 func (v *View) setFocusedNode(next NodeID, opts FocusOpts, visible bool) bool {
 	v.syncTrapStack(false)
+	if next != 0 {
+		v.realizeDeferredAncestors(next)
+	}
 	if next != 0 && !v.isNodeFocusable(next) {
 		return false
 	}
@@ -144,7 +147,7 @@ func (v *View) setFocusedNode(next NodeID, opts FocusOpts, visible bool) bool {
 	if v.surf != nil && v.surf.Router() != nil {
 		var gen uint32
 		if next != 0 {
-			gen = v.headers[next].Gen
+			gen = v.hdr(next).Gen
 		}
 		v.surf.Router().SetFocused(uint64(next), gen)
 	}
@@ -177,9 +180,9 @@ func (v *View) setFocusedNode(next NodeID, opts FocusOpts, visible bool) bool {
 }
 
 func (v *View) handlePointerDownFocus(target NodeID) bool {
-	for cur := target; cur != 0 && v.nodeAlive(cur); cur = v.headers[cur].Parent {
+	for cur := target; cur != 0 && v.nodeAlive(cur); cur = v.hdr(cur).Parent {
 		in := v.nodeInteractIf(cur)
-		if v.headers[cur].HitFlags&uint16(hit.FlagPreserveFocus) != 0 || (in != nil && in.preserveFocus) {
+		if v.hdr(cur).HitFlags&uint16(hit.FlagPreserveFocus) != 0 || (in != nil && in.preserveFocus) {
 			return false
 		}
 		if v.isNodeFocusable(cur) {
@@ -196,7 +199,7 @@ func (v *View) isTrapNode(id NodeID) (trap, restore bool) {
 	if !v.nodeAlive(id) {
 		return false, false
 	}
-	if v.headers[id].Flags&nodeFlagFocusTrap != 0 {
+	if v.hdr(id).Flags&nodeFlagFocusTrap != 0 {
 		trap, restore = true, true
 	} else if in := v.nodeInteractIf(id); in != nil && in.hasFocusNode && in.focusNode.Trap {
 		trap, restore = true, in.focusNode.RestoreFocus
@@ -228,7 +231,7 @@ func (v *View) syncTrapStack(allowRestore bool) {
 			v.setFocusedNode(target, FocusOpts{Quiet: !ent.restoreVis, PreventScroll: true}, ent.restoreVis)
 		}
 	}
-	for i := 1; i < len(v.headers); i++ {
+	for i := 1; i < v.nodeLen(); i++ {
 		if isTrap, restore := v.isTrapNode(NodeID(i)); isTrap {
 			id := NodeID(i)
 			if j := slices.IndexFunc(v.trapStack, func(e focusTrapEntry) bool { return e.trapID == id }); j >= 0 {
@@ -262,10 +265,10 @@ func (v *View) handleTabNavigation(reverse bool) bool {
 	cands, order := v.focusOrderScratch[:0], 0
 	var walk func(NodeID)
 	walk = func(id NodeID) {
-		if id == 0 || int(id) >= len(v.headers) {
+		if id == 0 || int(id) >= v.nodeLen() {
 			return
 		}
-		hdr := &v.headers[id]
+		hdr := v.hdr(id)
 		if !hdr.isAlive() || hdr.Flags&(nodeFlagHidden|nodeFlagCollapsed) != 0 {
 			return
 		}
@@ -273,7 +276,7 @@ func (v *View) handleTabNavigation(reverse bool) bool {
 			ti := 0
 			focusable := hdr.Flags&nodeFlagTextInput != 0 && v.textInputs[id].Client != nil
 			if idx := hdr.InteractIdx; idx != 0 {
-				in := &v.interactPool[idx]
+				in := v.interactSlot(idx)
 				disabled := in.hasFocusNode && in.focusNode.Disabled
 				if !disabled && (focusable || in.focusable || in.hasFocusNode || in.hasTabIndex || in.onFocus != nil || in.onBlur != nil) {
 					focusable = true
@@ -291,7 +294,7 @@ func (v *View) handleTabNavigation(reverse bool) bool {
 				order++
 			}
 		}
-		for ch := hdr.FirstChild; ch != 0; ch = v.headers[ch].NextSibling {
+		for ch := hdr.FirstChild; ch != 0; ch = v.hdr(ch).NextSibling {
 			walk(ch)
 		}
 	}
@@ -339,13 +342,13 @@ func (v *View) syncShortcutCapture() {
 		hasCap := func(in *interactNodeState) bool {
 			return in != nil && (in.captureShortcuts || (in.hasFocusNode && in.focusNode.CaptureShortcuts))
 		}
-		for cur := v.focusedNode; !active && cur != 0 && v.nodeAlive(cur); cur = v.headers[cur].Parent {
-			active = v.headers[cur].Flags&nodeFlagHidden == 0 && hasCap(v.nodeInteractIf(cur))
+		for cur := v.focusedNode; !active && cur != 0 && v.nodeAlive(cur); cur = v.hdr(cur).Parent {
+			active = v.hdr(cur).Flags&nodeFlagHidden == 0 && hasCap(v.nodeInteractIf(cur))
 		}
-		for i := 1; !active && i < len(v.headers); i++ {
+		for i := 1; !active && i < v.nodeLen(); i++ {
 			id := NodeID(i)
-			if v.headers[id].InteractIdx != 0 && v.nodeAlive(id) {
-				active = hasCap(&v.interactPool[v.headers[id].InteractIdx]) && v.isNodeVisibleInTree(id) && !v.isNodeFocusable(id)
+			if v.hdr(id).InteractIdx != 0 && v.nodeAlive(id) {
+				active = hasCap(v.interactSlot(v.hdr(id).InteractIdx)) && v.isNodeVisibleInTree(id) && !v.isNodeFocusable(id)
 			}
 		}
 	}

@@ -33,7 +33,7 @@ func Portal(c *Ctx, opts PortalOpts) Handle {
 	if h.id == 0 || c == nil || c.v == nil {
 		return h
 	}
-	c.v.headers[h.id].HitFlags |= uint16(hit.FlagOpaque)
+	c.v.hdr(h.id).HitFlags |= uint16(hit.FlagOpaque)
 	if opts.FocusTrap {
 		h = h.FocusTrap()
 	}
@@ -80,8 +80,8 @@ func (v *View) syncPortalStack() {
 			continue
 		}
 		pe.opts = opts
-		if pe.opts.ZOrder == 0 && v.headers[pe.node].ZOrder < pe.zOrder {
-			v.headers[pe.node].ZOrder = pe.zOrder
+		if pe.opts.ZOrder == 0 && v.hdr(pe.node).ZOrder < pe.zOrder {
+			v.hdr(pe.node).ZOrder = pe.zOrder
 		}
 		if want := opts.Modal && v.isNodeVisibleInTree(pe.node); want != pe.modalActive {
 			if router != nil && want {
@@ -111,8 +111,8 @@ func (v *View) syncPortalStack() {
 	})
 	if v.hasEmittedOnce && orderChanged {
 		for _, pe := range v.portalStack {
-			if pe.node != 0 && int(pe.node) < len(v.boxes) && v.headers[pe.node].Flags&nodeFlagEmitted != 0 {
-				b := &v.boxes[pe.node]
+			if pe.node != 0 && int(pe.node) < v.nodeLen() && v.hdr(pe.node).Flags&nodeFlagEmitted != 0 {
+				b := v.box(pe.node)
 				if b.Rect[2] > 0 && b.Rect[3] > 0 {
 					v.recordNodeScreenDamage(pe.node, b.Rect[2], b.Rect[3])
 				}
@@ -122,7 +122,7 @@ func (v *View) syncPortalStack() {
 }
 
 func (v *View) isPortalNode(id NodeID) bool {
-	return id != 0 && v.nodeAlive(id) && v.headers[id].Flags&nodeFlagPortal != 0
+	return id != 0 && v.nodeAlive(id) && v.hdr(id).Flags&nodeFlagPortal != 0
 }
 func (v *View) isModalPortalNode(id NodeID) bool { return v.isPortalNode(id) && v.portals[id].Modal }
 func (v *View) isVisiblePortal(p *portalEntry) bool {
@@ -215,7 +215,7 @@ func (v *View) MeasureFitContent(maxW, maxH float32) (w, h float32) {
 		maxH = math.MaxFloat32 / 4
 	}
 	target := v.rootNode
-	if fc := v.headers[v.rootNode].FirstChild; fc != 0 && v.headers[fc].NextSibling == 0 {
+	if fc := v.hdr(v.rootNode).FirstChild; fc != 0 && v.hdr(fc).NextSibling == 0 {
 		target = fc
 	}
 	w, h, _ = v.measureNode(target, maxW, maxH, false, false, v.surf != nil && v.surf.Env().RightToLeft)

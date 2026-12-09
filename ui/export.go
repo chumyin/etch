@@ -8,7 +8,7 @@ func (h Handle) ExportLayer(id uint16, exportOnly bool) Handle {
 	if h.id == 0 || h.c == nil || h.c.v == nil || id == 0 {
 		return h
 	}
-	vis := &h.c.v.visuals[h.id]
+	vis := h.c.v.vis(h.id)
 	vis.ExportID = id
 	vis.ExportOnly = exportOnly
 	vis.HasExport = true
@@ -21,7 +21,7 @@ func (h Handle) MaskLayer(mode scene.MaskMode) Handle {
 	if h.id == 0 || h.c == nil || h.c.v == nil {
 		return h
 	}
-	vis := &h.c.v.visuals[h.id]
+	vis := h.c.v.vis(h.id)
 	vis.Mask = mode
 	vis.Isolate = vis.Isolate || mode != scene.MaskNone
 	h.c.v.markNodeDirty(h.id, nodeDirtySubtreeEmit)
@@ -34,7 +34,7 @@ func (h Handle) LayerEffect(blurRadius float32, cf [4]float32) Handle {
 	if h.id == 0 || h.c == nil || h.c.v == nil {
 		return h
 	}
-	vis := &h.c.v.visuals[h.id]
+	vis := h.c.v.vis(h.id)
 	vis.BlurRadius = max(blurRadius, 0)
 	vis.ColorFilter = cf
 	vis.HasColorFilter = cf != ([4]float32{})
@@ -48,7 +48,7 @@ func (h Handle) BackdropBlur(radius float32) Handle {
 	if h.id == 0 || h.c == nil || h.c.v == nil {
 		return h
 	}
-	vis := &h.c.v.visuals[h.id]
+	vis := h.c.v.vis(h.id)
 	vis.BackdropBlur = max(radius, 0)
 	h.c.v.markNodeDirty(h.id, nodeDirtySubtreeEmit)
 	return h
@@ -60,7 +60,7 @@ func (h Handle) FLIP(key uint64) Handle {
 	if h.id == 0 || h.c == nil || h.c.v == nil || key == 0 {
 		return h
 	}
-	vis := &h.c.v.visuals[h.id]
+	vis := h.c.v.vis(h.id)
 	vis.FLIPKey = key
 	vis.HasFLIP = true
 	h.c.v.markNodeDirty(h.id, nodeDirtySubtreeEmit)
@@ -80,8 +80,8 @@ func (h Handle) Interactive(spec Style, spring ...SpringSpec) Handle {
 	v := h.c.v
 	in := v.ensureInteract(h.id)
 	in.hover, in.hasHover = HoverSpec{Style: spec, Spring: sp}, true
-	v.headers[h.id].Flags |= nodeFlagInteractive
-	v.headers[h.id].HitFlags |= 1 // hit.FlagHoverable
+	v.hdr(h.id).Flags |= nodeFlagInteractive
+	v.hdr(h.id).HitFlags |= 1 // hit.FlagHoverable
 	v.markNodeDirty(h.id, nodeDirtySubtreeEmit)
 	return h
 }

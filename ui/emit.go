@@ -18,8 +18,8 @@ func (v *View) recordEmitDamage(r geom.RectF) {
 	}
 }
 func (v *View) propagateEmitDirtyUp(id NodeID) {
-	for p := v.headers[id].Parent; p != 0 && int(p) < len(v.headers); p = v.headers[p].Parent {
-		if pn := &v.headers[p]; !pn.isAlive() || pn.Dirty&nodeDirtySubtreeEmit != 0 {
+	for p := v.hdr(id).Parent; p != 0 && int(p) < v.nodeLen(); p = v.hdr(p).Parent {
+		if pn := v.hdr(p); !pn.isAlive() || pn.Dirty&nodeDirtySubtreeEmit != 0 {
 			break
 		} else {
 			pn.Dirty |= nodeDirtySubtreeEmit
@@ -30,7 +30,7 @@ func (v *View) paddedNodeScreenRect(id NodeID, w, h float32) geom.RectF {
 	if id == 0 || w <= 0 || h <= 0 {
 		return geom.RectF{}
 	}
-	box, vis := &v.boxes[id], &v.visuals[id]
+	box, vis := v.box(id), v.vis(id)
 	x, y := float64(box.AbsX), float64(box.AbsY)
 	if tr := v.transforms[id]; vis.HasTransform && tr != nil {
 		if tr.hasMat4 || tr.hasRot || tr.hasScale || tr.chX.handle != 0 || tr.chY.handle != 0 || tr.chSX.handle != 0 || tr.chSY.handle != 0 || tr.chRot.handle != 0 {
@@ -53,7 +53,7 @@ func (v *View) recordNodeScreenDamage(id NodeID, w, h float32) { v.recordEmitDam
 // emitSnapshot serializes View's laid-out 5-table retained UI tree into a
 // pointer-free FrameSnapshot via rt.Encoder and publishes it lock-free to L1.
 func (v *View) emitSnapshot() {
-	if v == nil || v.surf == nil || v.rootNode == 0 || int(v.rootNode) >= len(v.headers) {
+	if v == nil || v.surf == nil || v.rootNode == 0 || int(v.rootNode) >= v.nodeLen() {
 		return
 	}
 	snap := v.surf.AcquireSnapshot()
@@ -65,8 +65,8 @@ func (v *View) emitSnapshot() {
 	}
 	var clearCol [4]float32
 	opaque := false
-	if v.visuals[v.rootNode].HasBg {
-		clearCol = v.visuals[v.rootNode].BgRGBA
+	if v.vis(v.rootNode).HasBg {
+		clearCol = v.vis(v.rootNode).BgRGBA
 		opaque = clearCol[3] >= 0.999
 	}
 	v.enc.Begin(snap, v.snapGen, w, h, scale, clearCol, opaque)
@@ -92,7 +92,7 @@ func (v *View) emitSnapshot() {
 	// Emit floating portal nodes after normal content flow.
 	v.syncPortalStack()
 	for _, pe := range v.portalStack {
-		if pe.node != 0 && int(pe.node) < len(v.headers) && v.headers[pe.node].isAlive() {
+		if pe.node != 0 && int(pe.node) < v.nodeLen() && v.hdr(pe.node).isAlive() {
 			v.emitSubtreeZ(pe.node, snap, pe.zOrder, true, vpRect)
 		}
 	}
@@ -160,19 +160,19 @@ func rectIntersectClip(a, b geom.RectF) geom.RectF {
 }
 
 func (v *View) emitChildrenZ(id NodeID, snap *rt.FrameSnapshot, effZ int32, hasClip bool, clip geom.RectF) bool {
-	first := v.headers[id].FirstChild
+	first := v.hdr(id).FirstChild
 	if first == 0 {
 		return false
 	}
 	childSkipped := false
 	if _, hasNegZ := v.negZParents[id]; hasNegZ {
 		var kids []NodeID
-		for ch := first; ch != 0; ch = v.headers[ch].NextSibling {
-			if v.headers[ch].Flags&nodeFlagPortal == 0 {
+		for ch := first; ch != 0; ch = v.hdr(ch).NextSibling {
+			if v.hdr(ch).Flags&nodeFlagPortal == 0 {
 				kids = append(kids, ch)
 			}
 		}
-		slices.SortStableFunc(kids, func(a, b NodeID) int { return int(v.headers[a].ZOrder - v.headers[b].ZOrder) })
+		slices.SortStableFunc(kids, func(a, b NodeID) int { return int(v.hdr(a).ZOrder - v.hdr(b).ZOrder) })
 		for _, ch := range kids {
 			if v.emitSubtreeZ(ch, snap, effZ, hasClip, clip) {
 				childSkipped = true
@@ -180,8 +180,8 @@ func (v *View) emitChildrenZ(id NodeID, snap *rt.FrameSnapshot, effZ int32, hasC
 		}
 		return childSkipped
 	}
-	for ch := first; ch != 0; ch = v.headers[ch].NextSibling {
-		if v.headers[ch].Flags&nodeFlagPortal == 0 && v.emitSubtreeZ(ch, snap, effZ, hasClip, clip) {
+	for ch := first; ch != 0; ch = v.hdr(ch).NextSibling {
+		if v.hdr(ch).Flags&nodeFlagPortal == 0 && v.emitSubtreeZ(ch, snap, effZ, hasClip, clip) {
 			childSkipped = true
 		}
 	}
@@ -189,10 +189,10 @@ func (v *View) emitChildrenZ(id NodeID, snap *rt.FrameSnapshot, effZ int32, hasC
 }
 
 func (v *View) emitSubtreeZ(id NodeID, snap *rt.FrameSnapshot, minZ int32, hasClip bool, clip geom.RectF) (skipped bool) {
-	if id == 0 || int(id) >= len(v.headers) {
+	if id == 0 || int(id) >= v.nodeLen() {
 		return false
 	}
-	hdr := &v.headers[id]
+	hdr := v.hdr(id)
 	if !hdr.isAlive() || hdr.Flags&(nodeFlagHidden|nodeFlagCollapsed) != 0 {
 		if hdr.isAlive() && hdr.Kind == nodeScope && hdr.OwnedScope >= 2 && int(hdr.OwnedScope) < len(v.scopes) {
 			if ss := &v.scopes[hdr.OwnedScope]; ss.chunk != nil && ss.chunk.HasBounds {
@@ -204,8 +204,11 @@ func (v *View) emitSubtreeZ(id NodeID, snap *rt.FrameSnapshot, minZ int32, hasCl
 		}
 		return false
 	}
+	if hdr.Flags&nodeFlagDeferredLayout != 0 {
+		return true
+	}
 	effZ := max(hdr.ZOrder, minZ)
-	box, st, vis := &v.boxes[id], &v.styles[id], &v.visuals[id]
+	box, st, vis := v.box(id), v.sty(id), v.vis(id)
 	rect := geom.RectF{X: float64(box.AbsX), Y: float64(box.AbsY), W: float64(box.Rect[2]), H: float64(box.Rect[3])}
 
 	if hdr.Kind == nodeScope && hdr.OwnedScope >= 2 && int(hdr.OwnedScope) < len(v.scopes) && hdr.Flags&(nodeFlagPortal|nodeFlagAnchor) == 0 && !st.HasScroll && !vis.HasTransform && !vis.HasFLIP && !vis.HasBg && !vis.HasBorder && !vis.HasShadow && !vis.HasBrush && !vis.HasOpacity && !vis.Isolate && vis.Mask == MaskNone && vis.BlurRadius <= 0 && vis.BackdropBlur <= 0 && !vis.HasColorFilter && !vis.HasExport && hdr.ClipMode == ClipNone && v.nodeInteractIf(id) == nil && hdr.HitFlags == 0 {

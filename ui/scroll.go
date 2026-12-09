@@ -189,6 +189,9 @@ func (s *ScrollState) move(x, y float32, delta bool) {
 			}
 		}
 	}
+	if s.v != nil && s.v.hasDeferredScroll.Load() {
+		s.v.markLayoutDirty()
+	}
 }
 func (s *ScrollState) ScrollTo(x, y float32)   { s.move(x, y, false) }
 func (s *ScrollState) AnimateTo(x, y float32)  { s.move(x, y, false) }
@@ -232,8 +235,8 @@ func ensureScrollChannels(v *View, id NodeID, sn *scrollNodeState) (rt.ChannelID
 	if axes&ScrollVertical != 0 && !sn.chY.Valid() {
 		sn.chY = v.surf.CreateChannel(rt.ChanScroll, 0)
 	}
-	if int(id) < len(v.boxes) {
-		b := &v.boxes[id]
+	if int(id) < v.nodeLen() {
+		b := v.box(id)
 		updateScrollBounds(v, id, max(b.ContentW, b.Rect[2]), max(b.ContentH, b.Rect[3]), b.Rect[2], b.Rect[3])
 	}
 	return sn.chX, sn.chY
@@ -301,21 +304,22 @@ func (v *View) execScrollIntoViewID(tid NodeID, opts ScrollIntoOpts) {
 	if v == nil || v.surf == nil || !v.nodeAlive(tid) {
 		return
 	}
-	tb := &v.boxes[tid]
+	v.realizeDeferredAncestors(tid)
+	tb := v.box(tid)
 	r0 := [2]float32{-opts.Margin.Left, -opts.Margin.Top}
 	r1 := [2]float32{tb.Rect[2] + opts.Margin.Right, tb.Rect[3] + opts.Margin.Bottom}
-	for cur := tid; cur != 0 && int(cur) < len(v.headers); cur = v.headers[cur].Parent {
-		cb := &v.boxes[cur]
+	for cur := tid; cur != 0 && int(cur) < v.nodeLen(); cur = v.hdr(cur).Parent {
+		cb := v.box(cur)
 		for a := range 2 {
 			r0[a], r1[a] = r0[a]+cb.Rect[a], r1[a]+cb.Rect[a]
 		}
-		if v.headers[cur].Flags&nodeFlagPortal != 0 {
+		if v.hdr(cur).Flags&nodeFlagPortal != 0 {
 			break
 		}
-		if p := v.headers[cur].Parent; p != 0 && int(p) < len(v.styles) && v.styles[p].HasScroll && v.scrolls[p] != nil {
+		if p := v.hdr(cur).Parent; p != 0 && int(p) < v.nodeLen() && v.sty(p).HasScroll && v.scrolls[p] != nil {
 			chX, chY := ensureScrollChannels(v, p, v.scrolls[p])
 			sx, sy := v.nodeScrollOffset(p)
-			pb := &v.boxes[p]
+			pb := v.box(p)
 			chs, offs, vp, cw := [2]rt.ChannelID{chX, chY}, [2]float32{sx, sy}, [2]float32{pb.Rect[2], pb.Rect[3]}, [2]float32{max(pb.ContentW, pb.Rect[2]), max(pb.ContentH, pb.Rect[3])}
 			for a := range 2 {
 				if chs[a].Valid() && vp[a] > 0 {

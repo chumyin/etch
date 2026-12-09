@@ -122,32 +122,32 @@ func (v *View) nodeInteractIf(id NodeID) *interactNodeState {
 	if !v.nodeAlive(id) {
 		return nil
 	}
-	idx := v.headers[id].InteractIdx
-	if idx == 0 || int(idx) >= len(v.interactPool) {
+	idx := v.hdr(id).InteractIdx
+	if idx == 0 || int(idx) >= v.interactPool.n {
 		return nil
 	}
-	return &v.interactPool[idx]
+	return v.interactSlot(idx)
 }
 func (v *View) resolveLiveNode(raw uint64, gen uint32) NodeID {
-	if v == nil || raw == 0 || raw >= uint64(len(v.headers)) {
+	if v == nil || raw == 0 || raw >= uint64(v.nodeLen()) {
 		return 0
 	}
 	id := NodeID(raw)
-	if !v.headers[id].isAlive() || (gen != 0 && v.headers[id].Gen != gen) {
+	if !v.hdr(id).isAlive() || (gen != 0 && v.hdr(id).Gen != gen) {
 		return 0
 	}
 	return id
 }
 func (v *View) isNodeVisibleInTree(id NodeID) bool {
-	for cur := id; cur != 0 && v.nodeAlive(cur); cur = v.headers[cur].Parent {
-		if v.headers[cur].Flags&(nodeFlagHidden|nodeFlagCollapsed) != 0 {
+	for cur := id; cur != 0 && v.nodeAlive(cur); cur = v.hdr(cur).Parent {
+		if v.hdr(cur).Flags&(nodeFlagHidden|nodeFlagCollapsed) != 0 {
 			return false
 		}
 	}
 	return id != 0 && v.nodeAlive(id)
 }
 func (v *View) isNodeDisabled(id NodeID) bool {
-	if !v.nodeAlive(id) || v.headers[id].Flags&nodeFlagDisabled != 0 {
+	if !v.nodeAlive(id) || v.hdr(id).Flags&nodeFlagDisabled != 0 {
 		return true
 	}
 	in := v.nodeInteractIf(id)
@@ -157,7 +157,7 @@ func nodeKeySafe(v *View, id NodeID) NodeKey {
 	if v == nil || !v.nodeAlive(id) {
 		return 0
 	}
-	return v.headers[id].Key
+	return v.hdr(id).Key
 }
 func (v *View) borrowInputEvent() (*InputEvent, int) {
 	slot := v.eventDepth

@@ -1,7 +1,7 @@
 package ui
 
 func (v *View) layoutFloats(parent NodeID, parentW, parentH float32, rtl bool) {
-	pSt := &v.styles[parent]
+	pSt := v.sty(parent)
 	mainAl, crossAl := pSt.MainAlign, pSt.CrossAlign
 
 	vpW, vpH := float32(v.lastResizeVP.W), float32(v.lastResizeVP.H)
@@ -16,8 +16,8 @@ func (v *View) layoutFloats(parent NodeID, parentW, parentH float32, rtl bool) {
 		vpH = parentH
 	}
 
-	for ch := v.headers[parent].FirstChild; ch != 0; ch = v.headers[ch].NextSibling {
-		chHdr := &v.headers[ch]
+	for ch := v.hdr(parent).FirstChild; ch != 0; ch = v.hdr(ch).NextSibling {
+		chHdr := v.hdr(ch)
 		if chHdr.Flags&nodeFlagFloat == 0 {
 			if chHdr.Kind == nodeScope && chHdr.Flags&nodeFlagCollapsed == 0 && v.isEffectiveFloat(ch) {
 				v.layoutNodeAt(ch, 0, 0, parentW, parentH, true, true, false, rtl)
@@ -29,11 +29,11 @@ func (v *View) layoutFloats(parent NodeID, parentW, parentH float32, rtl bool) {
 			continue
 		}
 		if chHdr.Flags&nodeFlagAnchor != 0 {
-			v.layoutNodeAt(ch, v.boxes[ch].Rect[0], v.boxes[ch].Rect[1], vpW, vpH, false, false, false, rtl)
+			v.layoutNodeAt(ch, v.box(ch).Rect[0], v.box(ch).Rect[1], vpW, vpH, false, false, false, rtl)
 			continue
 		}
 
-		chSt := &v.styles[ch]
+		chSt := v.sty(ch)
 		m := chSt.InsetMask
 		hasT, hasR, hasB, hasL := m&1 != 0, m&2 != 0, m&4 != 0, m&8 != 0
 		inT, inR, inB, inL := chSt.Inset.Top, chSt.Inset.Right, chSt.Inset.Bottom, chSt.Inset.Left
@@ -54,16 +54,16 @@ func (v *View) layoutFloats(parent NodeID, parentW, parentH float32, rtl bool) {
 		}
 
 		v.layoutNodeAt(ch, 0, 0, availW, availH, hasL && hasR, hasT && hasB, false, rtl)
-		chSt = &v.styles[ch]
-		cw, chSz := v.boxes[ch].Rect[2], v.boxes[ch].Rect[3]
+		chSt = v.sty(ch)
+		cw, chSz := v.box(ch).Rect[2], v.box(ch).Rect[3]
 
 		var fx, fy float32
 		if hasL {
 			fx = offX + inL
 		} else if hasR {
 			fx = offX + boxW - inR - cw
-		} else if v.headers[ch].Flags&nodeFlagExplicitPos != 0 {
-			fx = v.boxes[ch].Rect[0]
+		} else if v.hdr(ch).Flags&nodeFlagExplicitPos != 0 {
+			fx = v.box(ch).Rect[0]
 		} else {
 			axH := mainAl
 			if chSt.HasAlignSelf {
@@ -76,8 +76,8 @@ func (v *View) layoutFloats(parent NodeID, parentW, parentH float32, rtl bool) {
 			fy = offY + inT
 		} else if hasB {
 			fy = offY + boxH - inB - chSz
-		} else if v.headers[ch].Flags&nodeFlagExplicitPos != 0 {
-			fy = v.boxes[ch].Rect[1]
+		} else if v.hdr(ch).Flags&nodeFlagExplicitPos != 0 {
+			fy = v.box(ch).Rect[1]
 		} else {
 			axV := crossAl
 			if chSt.HasAlignSelf {
@@ -86,7 +86,7 @@ func (v *View) layoutFloats(parent NodeID, parentW, parentH float32, rtl bool) {
 			fy = crossAlignOffset(axV, chSz, parentH)
 		}
 
-		v.boxes[ch].Rect[0], v.boxes[ch].Rect[1] = fx, fy
+		v.box(ch).Rect[0], v.box(ch).Rect[1] = fx, fy
 	}
 }
 
@@ -156,11 +156,11 @@ func oppositeAnchorSide(side AnchorSide) AnchorSide {
 }
 
 func (v *View) nodeWorldOrigin(id NodeID) (wx, wy float32) {
-	for cur := id; cur != 0 && int(cur) < len(v.headers); cur = v.headers[cur].Parent {
-		wx += v.boxes[cur].Rect[0]
-		wy += v.boxes[cur].Rect[1]
-		if p := v.headers[cur].Parent; p != 0 && int(p) < len(v.headers) &&
-			v.headers[cur].Flags&nodeFlagPortal == 0 && v.styles[p].HasScroll {
+	for cur := id; cur != 0 && int(cur) < v.nodeLen(); cur = v.hdr(cur).Parent {
+		wx += v.box(cur).Rect[0]
+		wy += v.box(cur).Rect[1]
+		if p := v.hdr(cur).Parent; p != 0 && int(p) < v.nodeLen() &&
+			v.hdr(cur).Flags&nodeFlagPortal == 0 && v.sty(p).HasScroll {
 			sx, sy := v.scrollOffsetForLayout(p)
 			wx, wy = wx-sx, wy-sy
 		}
@@ -170,19 +170,20 @@ func (v *View) nodeWorldOrigin(id NodeID) (wx, wy float32) {
 
 func (v *View) resolveAnchors(vpW, vpH float32) {
 	for aid, anc := range v.anchors {
-		if aid == 0 || int(aid) >= len(v.headers) || !v.headers[aid].isAlive() ||
-			v.headers[aid].Flags&nodeFlagCollapsed != 0 || anc.target == nil {
+		if aid == 0 || int(aid) >= v.nodeLen() || !v.hdr(aid).isAlive() ||
+			v.hdr(aid).Flags&nodeFlagCollapsed != 0 || anc.target == nil {
 			continue
 		}
 		tid := anc.target.nodeID()
-		if tid == 0 || int(tid) >= len(v.headers) || !v.headers[tid].isAlive() || v.headers[tid].Flags&nodeFlagCollapsed != 0 {
+		if tid == 0 || int(tid) >= v.nodeLen() || !v.hdr(tid).isAlive() || v.hdr(tid).Flags&nodeFlagCollapsed != 0 {
 			continue
 		}
+		v.realizeDeferredAncestors(tid)
 		tx, ty := v.nodeWorldOrigin(tid)
-		tw, th := v.boxes[tid].Rect[2], v.boxes[tid].Rect[3]
-		aw, ah := v.boxes[aid].Rect[2], v.boxes[aid].Rect[3]
+		tw, th := v.box(tid).Rect[2], v.box(tid).Rect[3]
+		aw, ah := v.box(aid).Rect[2], v.box(aid).Rect[3]
 		rtl := v.effectiveDir(aid) == DirRTL
-		if !rtl && v.headers[aid].Dir == DirAuto && v.headers[aid].Flags&nodeFlagPortal != 0 {
+		if !rtl && v.hdr(aid).Dir == DirAuto && v.hdr(aid).Flags&nodeFlagPortal != 0 {
 			rtl = v.effectiveDir(tid) == DirRTL
 		}
 		wx, wy := computeAnchorWorldPos(anc.opts.Side, anc.opts.Align, tx, ty, tw, th, aw, ah, anc.opts.Offset, anc.opts.CrossOffset, rtl)
@@ -201,9 +202,9 @@ func (v *View) resolveAnchors(vpW, vpH float32) {
 			wy = min(max(wy, m), max(vpH-m-ah, m))
 		}
 		var px0, py0 float32
-		if p := v.headers[aid].Parent; p != 0 {
+		if p := v.hdr(aid).Parent; p != 0 {
 			px0, py0 = v.nodeWorldOrigin(p)
 		}
-		v.boxes[aid].Rect[0], v.boxes[aid].Rect[1] = wx-px0, wy-py0
+		v.box(aid).Rect[0], v.box(aid).Rect[1] = wx-px0, wy-py0
 	}
 }

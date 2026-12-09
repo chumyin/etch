@@ -20,7 +20,7 @@ func (v *View) buildDirty() {
 	// Drain L2 scope dirty notifications pushed from background State[T].Set() calls.
 	v.drainAsyncDirtyScopes()
 
-	if !v.builtOnce || v.rootNode == 0 || int(v.rootNode) >= len(v.headers) || !v.headers[v.rootNode].isAlive() {
+	if !v.builtOnce || v.rootNode == 0 || int(v.rootNode) >= v.nodeLen() || !v.hdr(v.rootNode).isAlive() {
 		v.ctx.colorScratch = v.ctx.colorScratch[:0]
 		v.ctx.floatScratch = v.ctx.floatScratch[:0]
 		if v.rootNode == 0 {
@@ -35,10 +35,10 @@ func (v *View) buildDirty() {
 			depth: 0,
 			node:  v.rootNode,
 			fn:    v.rootFn,
-			key:   v.headers[v.rootNode].Key,
+			key:   v.hdr(v.rootNode).Key,
 		}
 		v.liveScopes = max(v.liveScopes, 1)
-		v.headers[v.rootNode].OwnedScope = 1
+		v.hdr(v.rootNode).OwnedScope = 1
 		v.dirtyScopes = v.dirtyScopes[:0]
 		v.runScopeBuild(&v.ctx, 1, false)
 		v.builtOnce = true

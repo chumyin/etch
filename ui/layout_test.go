@@ -1,7 +1,9 @@
 package ui
 
 import (
+	"fmt"
 	"testing"
+	"time"
 
 	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/rt"
@@ -90,6 +92,81 @@ func TestLayoutFlexGridWrapIntrinsicOverlayRTLAndCustom(t *testing.T) {
 	fb, _ := floatBox.Bounds()
 	if fb.X != 123 || fb.Y != 234 {
 		t.Fatalf("float mismatch: got %+v, want (123,234)", fb)
+	}
+}
+
+func TestClipWindowLayoutDeferralAndScrollRealization(t *testing.T) {
+	surf := rt.NewSurface(nil, 400, 300, 1)
+	ss := NewScrollState()
+	row0, rowMid, rowFar := NewRef(), NewRef(), NewRef()
+	txtMid, txtFar := NewRef(), NewRef()
+
+	v := NewView(surf, func(c *Ctx) {
+		Col(c).Size(Px(400), Px(300)).Scroll(ScrollOpts{State: ss, Axes: ScrollVertical}).Body(func() {
+			for i := range 2000 {
+				h := Row(c).Size(Fill, Px(30))
+				switch i {
+				case 0:
+					h.Ref(row0)
+				case 1000:
+					h.Ref(rowMid)
+				case 1950:
+					h.Ref(rowFar)
+				}
+				h.Body(func() {
+					th := Text(c, fmt.Sprintf("Row-%04d", i))
+					if i == 1000 {
+						th.Ref(txtMid)
+					} else if i == 1950 {
+						th.Ref(txtFar)
+					}
+				})
+			}
+		})
+	}, ViewOptions{DisableTasks: true})
+
+	v.RebuildFrame()
+
+	r0ID, midID, farID := row0.nodeID(), rowMid.nodeID(), rowFar.nodeID()
+	tMidID, tFarID := txtMid.nodeID(), txtFar.nodeID()
+	if v.hdr(r0ID).Flags&nodeFlagDeferredLayout != 0 {
+		t.Fatalf("row0 should not be deferred initially")
+	}
+	if v.hdr(midID).Flags&nodeFlagDeferredLayout == 0 {
+		t.Fatalf("row1000 should be deferred initially when scrollY=0")
+	}
+	if tx := v.nodeText(tMidID); tx == nil || tx.layout != nil {
+		t.Fatalf("offscreen row1000 text should not be shaped before realization")
+	}
+
+	// Scrolling near row 1000 (y = 30000) must realize row1000 and defer row0.
+	ss.ScrollTo(0, 30000)
+	if _, err := v.StepFrame(16*time.Millisecond, 16*time.Millisecond); err != nil {
+		t.Fatalf("StepFrame: %v", err)
+	}
+	if v.hdr(midID).Flags&nodeFlagDeferredLayout != 0 {
+		t.Fatalf("row1000 should be realized after scrolling to y=30000")
+	}
+	if tx := v.nodeText(tMidID); tx == nil || tx.layout == nil {
+		t.Fatalf("row1000 text should be shaped after realization")
+	}
+	if v.hdr(r0ID).Flags&nodeFlagDeferredLayout == 0 {
+		t.Fatalf("row0 should be deferred after scrolling far past top overscan")
+	}
+
+	// Ref.Bounds on a still-deferred row must realize its subtree on demand.
+	if v.hdr(farID).Flags&nodeFlagDeferredLayout == 0 {
+		t.Fatalf("row1950 expected deferred before Bounds() query")
+	}
+	fb, ok := rowFar.Bounds()
+	if !ok || fb.H != 30 {
+		t.Fatalf("row1950 Bounds() = %+v ok=%v, want H=30", fb, ok)
+	}
+	if v.hdr(farID).Flags&nodeFlagDeferredLayout != 0 {
+		t.Fatalf("row1950 should clear deferred flag after Bounds()")
+	}
+	if tx := v.nodeText(tFarID); tx == nil || tx.layout == nil {
+		t.Fatalf("row1950 text should be shaped after Bounds() realization")
 	}
 }
 

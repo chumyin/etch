@@ -5,8 +5,60 @@ import (
 	"unsafe"
 )
 
+const (
+	arenaPageShift = 8
+	arenaPageSize  = 1 << arenaPageShift // 256
+	arenaPageMask  = arenaPageSize - 1
+)
+
+// pagedTable stores fixed 256-slot slabs so growing UI trees never copy
+// contiguous backing arrays or over-allocate exponential capacity tails.
+type pagedTable[T any] struct {
+	pages []*[arenaPageSize]T
+	n     int
+}
+
+func (p *pagedTable[T]) len() int { return p.n }
+
+func (p *pagedTable[T]) at(idx int) *T {
+	return &p.pages[idx>>arenaPageShift][idx&arenaPageMask]
+}
+
+func (p *pagedTable[T]) ensure(n int) {
+	need := (n + arenaPageMask) >> arenaPageShift
+	for len(p.pages) < need {
+		p.pages = append(p.pages, new([arenaPageSize]T))
+	}
+	if n > p.n {
+		p.n = n
+	}
+}
+
+func (p *pagedTable[T]) appendZeroed() int {
+	idx := p.n
+	if idx>>arenaPageShift >= len(p.pages) {
+		p.pages = append(p.pages, new([arenaPageSize]T))
+	}
+	p.n = idx + 1
+	return idx
+}
+
+func (p *pagedTable[T]) capBytes() int {
+	var page [arenaPageSize]T
+	return len(p.pages) * int(unsafe.Sizeof(page))
+}
+
+func (v *View) nodeLen() int                  { return v.headers.n }
+func (v *View) hdr(id NodeID) *NodeHeader     { return &v.headers.pages[uint32(id)>>arenaPageShift][uint32(id)&arenaPageMask] }
+func (v *View) sty(id NodeID) *LayoutStyle    { return &v.styles.pages[uint32(id)>>arenaPageShift][uint32(id)&arenaPageMask] }
+func (v *View) box(id NodeID) *LayoutBox      { return &v.boxes.pages[uint32(id)>>arenaPageShift][uint32(id)&arenaPageMask] }
+func (v *View) vis(id NodeID) *VisualFacet    { return &v.visuals.pages[uint32(id)>>arenaPageShift][uint32(id)&arenaPageMask] }
+func (v *View) cache(id NodeID) *measureCacheSlot { return &v.caches.pages[uint32(id)>>arenaPageShift][uint32(id)&arenaPageMask] }
+func (v *View) textSlot(idx uint32) *textNodeState { return &v.textPool.pages[idx>>arenaPageShift][idx&arenaPageMask] }
+func (v *View) interactSlot(idx uint32) *interactNodeState { return &v.interactPool.pages[idx>>arenaPageShift][idx&arenaPageMask] }
+
 func (v *View) nodeAlive(id NodeID) bool {
-	return v != nil && id != 0 && int(id) < len(v.headers) && v.headers[id].isAlive()
+	return v != nil && id != 0 && int(id) < v.headers.n && v.hdr(id).isAlive()
 }
 
 func (v *View) markScopeDirtyFlag(scID ScopeID) {
@@ -21,18 +73,18 @@ func (v *View) markScopeDirtyFlag(scID ScopeID) {
 }
 
 func (v *View) markNodeDirty(id NodeID, bits uint8) {
-	if id == 0 || int(id) >= len(v.headers) || !v.headers[id].isAlive() {
+	if id == 0 || int(id) >= v.nodeLen() || !v.hdr(id).isAlive() {
 		return
 	}
-	v.headers[id].Dirty |= bits
+	v.hdr(id).Dirty |= bits
 	if bits&(nodeDirtyBuild|nodeDirtyLayout|nodeDirtySubtreeEmit) != 0 {
-		v.headers[id].Dirty |= nodeDirtyEmitSelf
+		v.hdr(id).Dirty |= nodeDirtyEmitSelf
 	}
 	var prop uint8
 	if bits&nodeDirtyLayout != 0 {
-		if v.headers[id].isRelayoutBoundary() && bits&nodeDirtyBuild == 0 {
-			if v.headers[id].Dirty&nodeDirtyBoundary == 0 {
-				v.headers[id].Dirty |= nodeDirtyBoundary
+		if v.hdr(id).isRelayoutBoundary() && bits&nodeDirtyBuild == 0 {
+			if v.hdr(id).Dirty&nodeDirtyBoundary == 0 {
+				v.hdr(id).Dirty |= nodeDirtyBoundary
 				v.dirtyBoundaries = append(v.dirtyBoundaries, id)
 			}
 		} else {
@@ -45,8 +97,8 @@ func (v *View) markNodeDirty(id NodeID, bits uint8) {
 	if prop == 0 {
 		return
 	}
-	for p := v.headers[id].Parent; p != 0 && int(p) < len(v.headers); p = v.headers[p].Parent {
-		pn := &v.headers[p]
+	for p := v.hdr(id).Parent; p != 0 && int(p) < v.nodeLen(); p = v.hdr(p).Parent {
+		pn := v.hdr(p)
 		if !pn.isAlive() || pn.Dirty&prop == prop {
 			break
 		}
@@ -62,7 +114,7 @@ func (v *View) markNodeDirty(id NodeID, bits uint8) {
 			}
 		}
 	}
-	if !v.inScopeBuild && bits&nodeDirtyLayout != 0 && !v.headers[id].isRelayoutBoundary() && (id == v.rootNode || prop&nodeDirtySubtreeLayout != 0) {
+	if !v.inScopeBuild && bits&nodeDirtyLayout != 0 && !v.hdr(id).isRelayoutBoundary() && (id == v.rootNode || prop&nodeDirtySubtreeLayout != 0) {
 		v.nonScopeLayoutDirty = true
 	}
 }
@@ -73,14 +125,13 @@ func (v *View) allocNode(scope ScopeID, key NodeKey, kind nodeKind) NodeID {
 		id = v.freeNodes[n-1]
 		v.freeNodes = v.freeNodes[:n-1]
 	} else {
-		id = NodeID(len(v.headers))
-		v.headers = append(v.headers, NodeHeader{})
-		v.styles = append(v.styles, LayoutStyle{})
-		v.boxes = append(v.boxes, LayoutBox{})
-		v.visuals = append(v.visuals, VisualFacet{})
-		v.caches = append(v.caches, measureCacheSlot{})
+		id = NodeID(v.headers.appendZeroed())
+		v.styles.ensure(int(id) + 1)
+		v.boxes.ensure(int(id) + 1)
+		v.visuals.ensure(int(id) + 1)
+		v.caches.ensure(int(id) + 1)
 	}
-	gen := v.headers[id].Gen + 1
+	gen := v.hdr(id).Gen + 1
 	if gen == 0 {
 		gen = 1
 	}
@@ -88,7 +139,7 @@ func (v *View) allocNode(scope ScopeID, key NodeKey, kind nodeKind) NodeID {
 	if v.hasEmittedOnce {
 		dirtyInit = nodeDirtyEmitSelf
 	}
-	v.headers[id] = NodeHeader{
+	*v.hdr(id) = NodeHeader{
 		Key:   key,
 		Scope: scope,
 		Gen:   gen,
@@ -96,10 +147,10 @@ func (v *View) allocNode(scope ScopeID, key NodeKey, kind nodeKind) NodeID {
 		Dirty: dirtyInit,
 		Flags: nodeFlagAlive,
 	}
-	v.styles[id] = LayoutStyle{}
-	v.boxes[id] = LayoutBox{}
-	v.visuals[id] = VisualFacet{Opacity: 1}
-	v.caches[id] = measureCacheSlot{}
+	*v.sty(id) = LayoutStyle{}
+	*v.box(id) = LayoutBox{}
+	*v.vis(id) = VisualFacet{Opacity: 1}
+	*v.cache(id) = measureCacheSlot{}
 	v.liveNodes++
 	if v.dev != nil && v.dev.callsitesEnabled.Load() {
 		v.captureNodeCallsite(id)
@@ -128,9 +179,9 @@ func (dv DevView) ArenaStats() DevArenaStats {
 		return DevArenaStats{}
 	}
 	hotPer := int(unsafe.Sizeof(NodeHeader{}) + unsafe.Sizeof(LayoutStyle{}) + unsafe.Sizeof(LayoutBox{}) + unsafe.Sizeof(VisualFacet{}) + unsafe.Sizeof(measureCacheSlot{}))
-	hot := len(v.headers) * hotPer
-	liveText := max(len(v.textPool)-1-len(v.textFree), 0)
-	liveInteract := max(len(v.interactPool)-1-len(v.interactFree), 0)
+	hot := len(v.headers.pages) * arenaPageSize * hotPer
+	liveText := max(v.textPool.n-1-len(v.textFree), 0)
+	liveInteract := max(v.interactPool.n-1-len(v.interactFree), 0)
 	cold := len(v.scopes)*int(unsafe.Sizeof(scopeSlot{})) +
 		liveText*int(unsafe.Sizeof(textNodeState{})) +
 		liveInteract*int(unsafe.Sizeof(interactNodeState{})) +
@@ -154,32 +205,31 @@ func (dv DevView) ArenaStats() DevArenaStats {
 func almostEqual32(a, b float32) bool { return math.Abs(float64(a-b)) <= 1e-6 }
 
 func (v *View) nodeText(id NodeID) *textNodeState {
-	if v == nil || id == 0 || int(id) >= len(v.headers) {
+	if v == nil || id == 0 || int(id) >= v.headers.n {
 		return nil
 	}
-	idx := v.headers[id].TextIdx
-	if idx == 0 || int(idx) >= len(v.textPool) {
+	idx := v.hdr(id).TextIdx
+	if idx == 0 || int(idx) >= v.textPool.n {
 		return nil
 	}
-	return &v.textPool[idx]
+	return v.textSlot(idx)
 }
 
-func allocPooled[T any](pool *[]T, free *[]uint32, slotIdx *uint32) *T {
+func allocPooled[T any](pool *pagedTable[T], free *[]uint32, slotIdx *uint32) *T {
 	if *slotIdx != 0 {
-		return &(*pool)[*slotIdx]
+		return pool.at(int(*slotIdx))
 	}
-	if len(*pool) == 0 {
-		*pool = append(*pool, *new(T))
+	if pool.n == 0 {
+		pool.appendZeroed()
 	}
 	var idx uint32
 	if n := len(*free); n > 0 {
 		idx, *free = (*free)[n-1], (*free)[:n-1]
 	} else {
-		idx = uint32(len(*pool))
-		*pool = append(*pool, *new(T))
+		idx = uint32(pool.appendZeroed())
 	}
 	*slotIdx = idx
-	return &(*pool)[idx]
+	return pool.at(int(idx))
 }
 
 func setSparse[V any](m *map[NodeID]V, id NodeID, val V) {
@@ -202,26 +252,26 @@ func ensureSparsePtr[V any](m *map[NodeID]*V, id NodeID) *V {
 }
 
 func (v *View) ensureText(id NodeID) *textNodeState {
-	return allocPooled(&v.textPool, &v.textFree, &v.headers[id].TextIdx)
+	return allocPooled(&v.textPool, &v.textFree, &v.hdr(id).TextIdx)
 }
 
 func (v *View) freeText(id NodeID) {
-	idx := v.headers[id].TextIdx
-	if idx == 0 || int(idx) >= len(v.textPool) {
+	idx := v.hdr(id).TextIdx
+	if idx == 0 || int(idx) >= v.textPool.n {
 		return
 	}
-	v.headers[id].TextIdx = 0
-	v.textPool[idx] = textNodeState{}
+	v.hdr(id).TextIdx = 0
+	*v.textSlot(idx) = textNodeState{}
 	v.textFree = append(v.textFree, idx)
 }
 
 func (v *View) freeInteract(id NodeID) {
-	idx := v.headers[id].InteractIdx
-	if idx == 0 || int(idx) >= len(v.interactPool) {
+	idx := v.hdr(id).InteractIdx
+	if idx == 0 || int(idx) >= v.interactPool.n {
 		return
 	}
-	v.headers[id].InteractIdx = 0
-	slot := &v.interactPool[idx]
+	v.hdr(id).InteractIdx = 0
+	slot := v.interactSlot(idx)
 	if slot.captureShortcuts || (slot.hasFocusNode && slot.focusNode.CaptureShortcuts) {
 		v.shortcutCapCount = max(v.shortcutCapCount-1, 0)
 	}

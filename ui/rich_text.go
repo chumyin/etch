@@ -87,7 +87,7 @@ func (h Handle) TextStyle(s TextStyle) Handle {
 }
 
 func (h Handle) UpdateTextStyle(fn func(*TextStyle)) Handle {
-	if h.id != 0 && h.c != nil && h.c.v != nil && fn != nil && h.c.v.headers[h.id].Kind == nodeText {
+	if h.id != 0 && h.c != nil && h.c.v != nil && fn != nil && h.c.v.hdr(h.id).Kind == nodeText {
 		if tx := h.c.v.nodeText(h.id); tx != nil {
 			s := tx.style
 			fn(&s)

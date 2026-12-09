@@ -98,7 +98,7 @@ func (v *View) syncTextInput() {
 	caretIdx := max(0, client.Selection().Caret())
 	caretRect, _, okBounds := client.BoundsForRange(input.TextRange{Start: caretIdx, End: caretIdx})
 	if !okBounds {
-		caretRect = geom.RectF{W: 1, H: max(14, float64(v.boxes[id].Rect[3]))}
+		caretRect = geom.RectF{W: 1, H: max(14, float64(v.box(id).Rect[3]))}
 	}
 	if !opts.CaretInWindow {
 		wx, wy := v.nodeWorldOrigin(id)

@@ -52,7 +52,7 @@ func (r *Ref) nodeID() NodeID {
 	if id == 0 {
 		return 0
 	}
-	if int(id) >= len(v.headers) || !v.headers[id].isAlive() || v.headers[id].Gen != gen {
+	if int(id) >= v.nodeLen() || !v.hdr(id).isAlive() || v.hdr(id).Gen != gen {
 		return 0
 	}
 	return id
@@ -76,8 +76,8 @@ func (h Handle) Ref(r *Ref) Handle {
 	}
 	r.v.Store(v)
 	var gen uint32
-	if int(h.id) < len(v.headers) {
-		gen = v.headers[h.id].Gen
+	if int(h.id) < v.nodeLen() {
+		gen = v.hdr(h.id).Gen
 	}
 	r.bound.Store(packRefBound(h.id, gen))
 	r.lastBindSeq = v.frameSeq
@@ -91,7 +91,7 @@ func (r *Ref) Key() NodeKey {
 		return 0
 	}
 	v := r.v.Load()
-	return v.headers[id].Key
+	return v.hdr(id).Key
 }
 
 // Focus moves keyboard focus to the node bound to r. Calling Focus during build
@@ -213,6 +213,8 @@ func (r *Ref) Bounds() (geom.RectF, bool) {
 	if id == 0 {
 		return geom.RectF{}, false
 	}
-	b, _ := r.v.Load().nodeBoundsAndVisible(id)
+	v := r.v.Load()
+	v.realizeDeferredAncestors(id)
+	b, _ := v.nodeBoundsAndVisible(id)
 	return b, true
 }

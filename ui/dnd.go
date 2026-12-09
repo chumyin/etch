@@ -93,7 +93,7 @@ func (v *View) clearPendingDrag() { v.pendingDrag = pendingDragReq{} }
 
 func (v *View) armPendingDrag(hitID NodeID, ev input.SurfaceEvent) {
 	v.pendingDrag = pendingDragReq{}
-	for cur := hitID; ev.Button == 0 && cur != 0 && v.nodeAlive(cur); cur = v.headers[cur].Parent {
+	for cur := hitID; ev.Button == 0 && cur != 0 && v.nodeAlive(cur); cur = v.hdr(cur).Parent {
 		if ds, ok := v.dragSources[cur]; ok && ds.OnDragStart != nil {
 			v.pendingDrag = pendingDragReq{true, cur, ev.X, ev.Y, ev}
 			return
@@ -160,8 +160,8 @@ func (v *View) findMatchingDropTarget(wx, wy float32, formats []transfer.Format,
 	}
 	idx, ws, topModal := v.surf.HitIndex(), v.surf.WorkScene(), v.topModalPortal()
 	for _, h := range idx.HitTest(float64(wx), float64(wy), ws.Transforms, ws.Clips, v.surf.DIPViewport(), nil) {
-		for cur := NodeID(h.NodeID); cur != 0 && v.nodeAlive(cur); cur = v.headers[cur].Parent {
-			if v.headers[cur].Flags&nodeFlagHidden == 0 {
+		for cur := NodeID(h.NodeID); cur != 0 && v.nodeAlive(cur); cur = v.hdr(cur).Parent {
+			if v.hdr(cur).Flags&nodeFlagHidden == 0 {
 				if dt, ok := v.dropTargets[cur]; ok && (topModal == nil || v.isDescendantOrEqual(cur, topModal.node)) {
 					if _, okFmt := transfer.PreferredFormat(formats, dt.AcceptFormats...); okFmt || (len(dt.AcceptFormats) == 0 && (isLocal || len(formats) > 0)) {
 						return cur
@@ -308,7 +308,7 @@ func (v *View) syncDropFormats() {
 	}
 	var fmts []transfer.Format
 	for id, dt := range v.dropTargets {
-		if v.nodeAlive(id) && v.headers[id].Flags&nodeFlagHidden == 0 {
+		if v.nodeAlive(id) && v.hdr(id).Flags&nodeFlagHidden == 0 {
 			for _, f := range dt.AcceptFormats {
 				if !slices.Contains(fmts, f) {
 					fmts = append(fmts, f)

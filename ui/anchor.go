@@ -54,7 +54,7 @@ func (h Handle) Anchor(fn func(a *NodeAnchor)) Handle {
 		m[h.id] = ent
 	}
 	ent.fn, ent.anchor.Surface = fn, v.surf
-	v.headers[h.id].Flags |= nodeFlagAnchor
+	v.hdr(h.id).Flags |= nodeFlagAnchor
 	v.markNodeDirty(h.id, nodeDirtySubtreeEmit)
 	return h
 }

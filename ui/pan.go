@@ -62,7 +62,7 @@ func (v *View) setPanCursor(id NodeID, cur input.Cursor) {
 		return
 	}
 	if v.nodeAlive(id) {
-		v.headers[id].Cursor = cur
+		v.hdr(id).Cursor = cur
 	}
 	v.eachSurface(func(s any) {
 		if sc, ok := s.(interface{ SetCursor(input.Cursor) }); ok {
@@ -91,8 +91,8 @@ func (h Handle) OnPan(opts PanOpts) Handle {
 	v := h.c.v
 	in := v.ensureInteract(h.id)
 	in.opaque, in.hasInput, in.input.Opaque = true, true, true
-	v.headers[h.id].HitFlags |= uint16(hit.FlagOpaque | hit.FlagCapturable | hit.FlagPressable)
-	v.headers[h.id].Flags |= nodeFlagInteractive
+	v.hdr(h.id).HitFlags |= uint16(hit.FlagOpaque | hit.FlagCapturable | hit.FlagPressable)
+	v.hdr(h.id).Flags |= nodeFlagInteractive
 
 	end := func(ev *InputEvent, phase PanPhase, stepX, stepY float32) {
 		ev.ReleaseCapture()

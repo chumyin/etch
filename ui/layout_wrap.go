@@ -11,15 +11,15 @@ type wrapLineItem struct {
 }
 
 func (v *View) layoutWrap(parent NodeID, rtl bool, insets Edge, innerW, innerH float32, hugW, hugH bool) (usedW, usedH, outBaseline float32, hasFloat bool) {
-	hdr, st := &v.headers[parent], &v.styles[parent]
+	hdr, st := v.hdr(parent), v.sty(parent)
 	colGap, rowGap := st.GapCol, st.GapRow
 	alignContent, mainAl, crossAl := st.AlignContent, st.MainAlign, st.CrossAlign
 
 	childBase := len(v.layoutChildScratch)
 	lineBase := len(v.layoutLineScratch)
 
-	for ch := hdr.FirstChild; ch != 0; ch = v.headers[ch].NextSibling {
-		if v.headers[ch].Flags&nodeFlagCollapsed != 0 || v.isTransparentEmptyScope(ch) {
+	for ch := hdr.FirstChild; ch != 0; ch = v.hdr(ch).NextSibling {
+		if v.hdr(ch).Flags&nodeFlagCollapsed != 0 || v.isTransparentEmptyScope(ch) {
 			v.layoutNodeAt(ch, 0, 0, 0, 0, true, true, true, rtl)
 			continue
 		}
@@ -29,7 +29,7 @@ func (v *View) layoutWrap(parent NodeID, rtl bool, insets Edge, innerW, innerH f
 		}
 		var cMinW, cMinH float32
 		cMaxW, cMaxH := float32(math.MaxFloat32), float32(math.MaxFloat32)
-		if hasSizeLimits(&v.styles[ch]) {
+		if hasSizeLimits(v.sty(ch)) {
 			cMinW, cMaxW, cMinH, cMaxH, _ = v.sizeLimits(ch, innerW, innerH)
 		}
 		mw, mh, _ := v.measureNode(ch, innerW, innerH, false, false, rtl)
@@ -75,10 +75,10 @@ func (v *View) layoutWrap(parent NodeID, rtl bool, insets Edge, innerW, innerH f
 		hasBase := false
 		for i := ln.start; i < ln.end; i++ {
 			it := &items[i]
-			prevRect := v.boxes[it.id].Rect
+			prevRect := v.box(it.id).Rect
 			it.x, it.y = prevRect[0], prevRect[1]
 			v.layoutNodeAt(it.id, 0, 0, it.mainSize, innerH, true, false, false, rtl)
-			cr := v.boxes[it.id].Rect
+			cr := v.box(it.id).Rect
 			it.mainSize, it.crossSz = cr[2], cr[3]
 			it.baseline = v.nodeBaseline(it.id)
 			if it.baseline <= 0 {
@@ -86,8 +86,8 @@ func (v *View) layoutWrap(parent NodeID, rtl bool, insets Edge, innerW, innerH f
 			}
 			it.frozen = prevRect[2] != cr[2] || prevRect[3] != cr[3]
 			ca := crossAl
-			if v.styles[it.id].HasAlignSelf {
-				ca = v.styles[it.id].AlignSelf
+			if v.sty(it.id).HasAlignSelf {
+				ca = v.sty(it.id).AlignSelf
 			}
 			if ca == AlignBaseline {
 				hasBase = true
@@ -131,8 +131,8 @@ func (v *View) layoutWrap(parent NodeID, rtl bool, insets Edge, innerW, innerH f
 				curX += colGap + stepX
 			}
 			ca := crossAl
-			if v.styles[it.id].HasAlignSelf {
-				ca = v.styles[it.id].AlignSelf
+			if v.sty(it.id).HasAlignSelf {
+				ca = v.sty(it.id).AlignSelf
 			}
 			offY := crossAlignOffset(ca, it.crossSz, ln.crossSize)
 			if ca == AlignBaseline && ln.maxBase > 0 {
@@ -142,7 +142,7 @@ func (v *View) layoutWrap(parent NodeID, rtl bool, insets Edge, innerW, innerH f
 			if rtl {
 				px = insets.Left + (targetW - (curX - insets.Left + it.mainSize))
 			}
-			v.boxes[it.id].Rect[0], v.boxes[it.id].Rect[1] = px, curY+offY
+			v.box(it.id).Rect[0], v.box(it.id).Rect[1] = px, curY+offY
 			curX += it.mainSize
 		}
 		curY += ln.crossSize

@@ -30,7 +30,7 @@ type gridItemState struct {
 }
 
 func (v *View) gridCellPlacement(ch NodeID) (colStart, rowStart, colSpan, rowSpan uint16) {
-	st := &v.styles[ch]
+	st := v.sty(ch)
 	colSpan, rowSpan = max(st.GridColSpan, 1), max(st.GridRowSpan, 1)
 	if st.GridColStart > 0 {
 		colStart = uint16(st.GridColStart)
@@ -259,15 +259,15 @@ func resolveGridTracks(tracks []gridTrackState, avail, gap float32, hug, hasFr b
 
 func (v *View) buildGridPlacement(parent NodeID, g gridTracksState, hasGrid bool) (itemBase, numCols, numRows int, colMajor bool) {
 	itemBase, occBase := len(v.gridItemScratch), len(v.gridOccScratch)
-	flow := v.styles[parent].GridFlow
+	flow := v.sty(parent).GridFlow
 	colMajor = flow == GridFlowColumn || flow == GridFlowColumnDense
 	dense := flow == GridFlowRowDense || flow == GridFlowColumnDense
 	expCols, expRows := 1, 1
 	if hasGrid {
 		expCols, expRows = max(len(g.cols), 1), max(len(g.rows), 1)
 	}
-	for ch := v.headers[parent].FirstChild; ch != 0; ch = v.headers[ch].NextSibling {
-		if v.headers[ch].Flags&nodeFlagCollapsed != 0 || v.isTransparentEmptyScope(ch) || v.isEffectiveFloat(ch) {
+	for ch := v.hdr(parent).FirstChild; ch != 0; ch = v.hdr(ch).NextSibling {
+		if v.hdr(ch).Flags&nodeFlagCollapsed != 0 || v.isTransparentEmptyScope(ch) || v.isEffectiveFloat(ch) {
 			continue
 		}
 		cs, rs, cw, rh := v.gridCellPlacement(ch)
@@ -376,7 +376,7 @@ func gridSpanExtent(tracks []gridTrackState, start, span int, gap float32) float
 }
 
 func (v *View) solveGrid(parent NodeID, rtl bool, insets Edge, innerW, innerH float32, hugW, hugH, measureOnly bool) (usedW, usedH, outBaseline float32, hasFloat bool) {
-	hdr, st := &v.headers[parent], &v.styles[parent]
+	hdr, st := v.hdr(parent), v.sty(parent)
 	g, hasGrid := v.grids[parent]
 	colGap, rowGap := st.GapCol, st.GapRow
 
@@ -388,8 +388,8 @@ func (v *View) solveGrid(parent NodeID, rtl bool, insets Edge, innerW, innerH fl
 		crossAl = st.CrossAlign
 	}
 
-	for ch := hdr.FirstChild; ch != 0; ch = v.headers[ch].NextSibling {
-		if !measureOnly && (v.headers[ch].Flags&nodeFlagCollapsed != 0 || v.isTransparentEmptyScope(ch)) {
+	for ch := hdr.FirstChild; ch != 0; ch = v.hdr(ch).NextSibling {
+		if !measureOnly && (v.hdr(ch).Flags&nodeFlagCollapsed != 0 || v.isTransparentEmptyScope(ch)) {
 			v.layoutNodeAt(ch, 0, 0, 0, 0, true, true, true, rtl)
 		} else if v.isEffectiveFloat(ch) {
 			hasFloat = true
@@ -434,7 +434,7 @@ func (v *View) solveGrid(parent NodeID, rtl bool, insets Edge, innerW, innerH fl
 		maxColSpan = max(maxColSpan, int(it.colSpan))
 		if trCol := v.gridTrackScratch[trackBase+int(it.col)]; it.colSpan == 1 && trCol.kind != TrackKindFixed && (hugW || trCol.kind != TrackKindFr) {
 			minW, maxW := v.intrinsicWidths(it.id, innerH, rtl)
-			if szW := v.styles[it.id].W; szW.Kind == SizePercent && !hugW {
+			if szW := v.sty(it.id).W; szW.Kind == SizePercent && !hugW {
 				pw := resolveAxis(szW, innerW, false)
 				minW, maxW = pw, pw
 			}
@@ -499,8 +499,8 @@ func (v *View) solveGrid(parent NodeID, rtl bool, insets Edge, innerW, innerH fl
 		it := v.gridItemScratch[itemBase+i]
 		maxRowSpan = max(maxRowSpan, int(it.rowSpan))
 		spanW := gridSpanExtent(v.gridTrackScratch[trackBase:trackBase+numCols], int(it.col), int(it.colSpan), colGap)
-		chSt := &v.styles[it.id]
-		prevRect := v.boxes[it.id].Rect
+		chSt := v.sty(it.id)
+		prevRect := v.box(it.id).Rect
 		szW, szH := v.effectiveAxis(it.id, 0), v.effectiveAxis(it.id, 1)
 		caH := mainAl
 		if chSt.HasAlignSelf {
@@ -523,7 +523,7 @@ func (v *View) solveGrid(parent NodeID, rtl bool, insets Edge, innerW, innerH fl
 				forceRowH = fillH
 			}
 			v.layoutNodeAt(it.id, 0, 0, spanW, rowHAvail, fillW, forceRowH, false, rtl)
-			cr := v.boxes[it.id].Rect
+			cr := v.box(it.id).Rect
 			cw, chSz = cr[2], cr[3]
 			cBase = v.nodeBaseline(it.id)
 			if cBase <= 0 {
@@ -557,7 +557,7 @@ func (v *View) solveGrid(parent NodeID, rtl bool, insets Edge, innerW, innerH fl
 			if it := v.gridItemScratch[itemBase+i]; int(it.rowSpan) == span {
 				chSz := it.prevH
 				if !measureOnly {
-					chSz = v.boxes[it.id].Rect[3]
+					chSz = v.box(it.id).Rect[3]
 				}
 				distributeSpanDeficit(rows, int(it.row), span, rowGap, chSz, false)
 			}
@@ -573,13 +573,13 @@ func (v *View) solveGrid(parent NodeID, rtl bool, insets Edge, innerW, innerH fl
 			continue
 		}
 		ca := crossAl
-		if v.styles[it.id].HasAlignSelf {
-			ca = v.styles[it.id].AlignSelf
+		if v.sty(it.id).HasAlignSelf {
+			ca = v.sty(it.id).AlignSelf
 		}
 		if ca == AlignBaseline {
 			hasRow0Base = true
 			maxAscent = max(maxAscent, it.baseline)
-			chSz := v.boxes[it.id].Rect[3]
+			chSz := v.box(it.id).Rect[3]
 			if measureOnly {
 				chSz = it.prevH
 			}
@@ -620,7 +620,7 @@ func (v *View) solveGrid(parent NodeID, rtl bool, insets Edge, innerW, innerH fl
 		cellY := insets.Top + rows[it.row].pos
 		spanH := gridSpanExtent(rows, int(it.row), int(it.rowSpan), rowGap)
 
-		chSt := &v.styles[it.id]
+		chSt := v.sty(it.id)
 		axH, axV := mainAl, crossAl
 		if chSt.HasAlignSelf {
 			axH, axV = chSt.AlignSelf, chSt.AlignSelf
@@ -630,10 +630,10 @@ func (v *View) solveGrid(parent NodeID, rtl bool, insets Edge, innerW, innerH fl
 		szW, szH := v.effectiveAxis(it.id, 0), v.effectiveAxis(it.id, 1)
 		fillW := szW.Kind == SizeFill || (axH == AlignStretch && szW.Kind == SizeAuto)
 		fillH := szH.Kind == SizeFill || (axV == AlignStretch && szH.Kind == SizeAuto)
-		cr := v.boxes[it.id].Rect
+		cr := v.box(it.id).Rect
 		if (fillH && cr[3] != spanH) || (fillW && cr[2] != spanW) {
 			v.layoutNodeAt(it.id, cellX, cellY, spanW, spanH, fillW, fillH, false, rtl)
-			cr = v.boxes[it.id].Rect
+			cr = v.box(it.id).Rect
 		}
 
 		offX := crossAlignOffset(axH, cr[2], spanW)
@@ -641,7 +641,7 @@ func (v *View) solveGrid(parent NodeID, rtl bool, insets Edge, innerW, innerH fl
 		if axV == AlignBaseline && it.row == 0 && hasRow0Base {
 			offY = maxAscent - it.baseline
 		}
-		v.boxes[it.id].Rect[0], v.boxes[it.id].Rect[1] = cellX+offX, cellY+offY
+		v.box(it.id).Rect[0], v.box(it.id).Rect[1] = cellX+offX, cellY+offY
 	}
 
 	v.gridTrackScratch = v.gridTrackScratch[:trackBase]

@@ -44,14 +44,14 @@ func scopeWithNodeKey(c *Ctx, nk NodeKey, dirty bool, fn func(*Ctx)) {
 	v := c.v
 	parentNode := c.curParent
 	id, _ := v.reconcileChild(parentNode, nk, nodeScope)
-	n := &v.headers[id]
+	n := v.hdr(id)
 
 	scID := n.OwnedScope
 	var ss *scopeSlot
 	isNew := false
 	if scID == 0 || int(scID) >= len(v.scopes) || !v.scopes[scID].alive {
 		scID = v.allocScope()
-		v.headers[id].OwnedScope = scID
+		v.hdr(id).OwnedScope = scID
 		ss = &v.scopes[scID]
 		ss.alive = true
 		ss.dirty = true
@@ -524,16 +524,16 @@ type buildFrame struct {
 }
 
 func (v *View) pushParent(c *Ctx, parent NodeID) {
-	v.headers[parent].Dirty &^= nodeDirtyPendingChildren
+	v.hdr(parent).Dirty &^= nodeDirtyPendingChildren
 	oldStart := len(c.oldSibScratch)
-	for cur := v.headers[parent].FirstChild; cur != 0; {
-		nxt := v.headers[cur].NextSibling
-		v.headers[cur].NextSibling = 0
+	for cur := v.hdr(parent).FirstChild; cur != 0; {
+		nxt := v.hdr(cur).NextSibling
+		v.hdr(cur).NextSibling = 0
 		c.oldSibScratch = append(c.oldSibScratch, cur)
 		cur = nxt
 	}
-	v.headers[parent].FirstChild = 0
-	ph := uint64(v.headers[parent].Key)
+	v.hdr(parent).FirstChild = 0
+	ph := uint64(v.hdr(parent).Key)
 	if ph == 0 {
 		ph = fnvMixU32(fnvOffset64, uint32(c.curScope))
 	}
@@ -571,18 +571,18 @@ func (v *View) popParent(c *Ctx) {
 			}
 		}
 		if fr.hasPendingChildPrune {
-			for ch := v.headers[fr.parent].FirstChild; ch != 0; ch = v.headers[ch].NextSibling {
-				if v.headers[ch].Dirty&nodeDirtyPendingChildren == 0 {
+			for ch := v.hdr(fr.parent).FirstChild; ch != 0; ch = v.hdr(ch).NextSibling {
+				if v.hdr(ch).Dirty&nodeDirtyPendingChildren == 0 {
 					continue
 				}
-				v.headers[ch].Dirty &^= nodeDirtyPendingChildren
-				for g := v.headers[ch].FirstChild; g != 0; {
-					nxt := v.headers[g].NextSibling
-					v.headers[g].NextSibling = 0
+				v.hdr(ch).Dirty &^= nodeDirtyPendingChildren
+				for g := v.hdr(ch).FirstChild; g != 0; {
+					nxt := v.hdr(g).NextSibling
+					v.hdr(g).NextSibling = 0
 					v.freeSubtreeRec(g)
 					g = nxt
 				}
-				v.headers[ch].FirstChild = 0
+				v.hdr(ch).FirstChild = 0
 			}
 		}
 	}
@@ -592,10 +592,10 @@ func (v *View) popParent(c *Ctx) {
 	}
 	for i := fr.reusedCheckStart; i < len(c.reusedChecks); i++ {
 		rc := c.reusedChecks[i]
-		rn := &v.headers[rc.id]
+		rn := v.hdr(rc.id)
 		rn.Flags &^= nodeFlagReusedBuild
 		curFlags := rn.Flags & (nodeFlagCollapsed | nodeFlagHidden | nodeFlagFloat | nodeFlagPortal | nodeFlagAnchor)
-		if v.visuals[rc.id] != rc.vis || rn.ClipMode != rc.clip || rn.CornerStyle != rc.corner || rn.ZOrder != rc.zorder || curFlags != rc.visFlags {
+		if *v.vis(rc.id) != rc.vis || rn.ClipMode != rc.clip || rn.CornerStyle != rc.corner || rn.ZOrder != rc.zorder || curFlags != rc.visFlags {
 			v.markNodeDirty(rc.id, nodeDirtySubtreeEmit)
 		}
 	}
@@ -657,8 +657,8 @@ func (v *View) reconcileChild(parent NodeID, key NodeKey, kind nodeKind) (NodeID
 	var reused NodeID
 	if fr.oldCursor < fr.oldEnd {
 		cur := c.oldSibScratch[fr.oldCursor]
-		curExplicit := v.headers[cur].Flags&nodeFlagExplicitKey != 0
-		if v.headers[cur].Key == key && v.headers[cur].Kind == kind && curExplicit == explicit {
+		curExplicit := v.hdr(cur).Flags&nodeFlagExplicitKey != 0
+		if v.hdr(cur).Key == key && v.hdr(cur).Kind == kind && curExplicit == explicit {
 			reused = cur
 			c.oldSibScratch[fr.oldCursor] = 0
 			fr.oldCursor++
@@ -671,7 +671,7 @@ func (v *View) reconcileChild(parent NodeID, key NodeKey, kind nodeKind) (NodeID
 			if reused != 0 {
 				fr.reordered = true
 			}
-		} else if !explicit && !curExplicit && ((fr.newLast == 0 && fr.oldEnd-fr.oldStart == 1) || v.headers[cur].Key == key) {
+		} else if !explicit && !curExplicit && ((fr.newLast == 0 && fr.oldEnd-fr.oldStart == 1) || v.hdr(cur).Key == key) {
 			c.oldSibScratch[fr.oldCursor] = 0
 			fr.oldCursor++
 			v.freeSubtree(cur)
@@ -683,13 +683,13 @@ func (v *View) reconcileChild(parent NodeID, key NodeKey, kind nodeKind) (NodeID
 	wasReused := reused != 0
 	if wasReused {
 		id = reused
-		n := &v.headers[id]
+		n := v.hdr(id)
 		if kind != nodeScope {
 			prevFlags := n.Flags
 			if v.hasEmittedOnce {
 				c.reusedChecks = append(c.reusedChecks, reusedVisCheck{
 					id:       id,
-					vis:      v.visuals[id],
+					vis:      *v.vis(id),
 					clip:     n.ClipMode,
 					corner:   n.CornerStyle,
 					zorder:   n.ZOrder,
@@ -701,7 +701,7 @@ func (v *View) reconcileChild(parent NodeID, key NodeKey, kind nodeKind) (NodeID
 				nodeFlagExplicitPos | nodeFlagPortal | nodeFlagAnchor | nodeFlagInteractive |
 				nodeFlagAccess | nodeFlagTextInput | nodeFlagFocusTrap | nodeFlagHasBg
 			n.HitFlags, n.ZOrder, n.ClipMode, n.CornerStyle, n.Cursor, n.Dir = 0, 0, ClipNone, CornerCircular, 0, DirAuto
-			v.visuals[id] = VisualFacet{Opacity: 1}
+			*v.vis(id) = VisualFacet{Opacity: 1}
 			if prevFlags&(nodeFlagCollapsed|nodeFlagFloat) != 0 {
 				v.markNodeDirty(id, nodeDirtyLayout)
 			}
@@ -717,18 +717,18 @@ func (v *View) reconcileChild(parent NodeID, key NodeKey, kind nodeKind) (NodeID
 		}
 	} else {
 		id = v.allocNode(c.curScope, key, kind)
-		v.headers[id].Parent = parent
+		v.hdr(id).Parent = parent
 		v.hoverChainDirty = true
 		if explicit {
-			v.headers[id].Flags |= nodeFlagExplicitKey
+			v.hdr(id).Flags |= nodeFlagExplicitKey
 		}
 		fr.listChanged = true
 	}
 
 	if fr.newLast == 0 {
-		v.headers[parent].FirstChild = id
+		v.hdr(parent).FirstChild = id
 	} else {
-		v.headers[fr.newLast].NextSibling = id
+		v.hdr(fr.newLast).NextSibling = id
 	}
 	fr.newLast = id
 	if v.dev != nil && explicit {
@@ -760,7 +760,7 @@ func (v *View) findAndRemoveOldChild(c *Ctx, fr *buildFrame, key NodeKey, kind n
 	matchIdx := -1
 	scanLimit := min(fr.oldCursor+4, fr.oldEnd)
 	for i := fr.oldCursor; i < scanLimit; i++ {
-		if id := c.oldSibScratch[i]; id != 0 && v.headers[id].Key == key && (v.headers[id].Flags&nodeFlagExplicitKey != 0) == explicit {
+		if id := c.oldSibScratch[i]; id != 0 && v.hdr(id).Key == key && (v.hdr(id).Flags&nodeFlagExplicitKey != 0) == explicit {
 			matchIdx = i
 			break
 		}
@@ -776,8 +776,8 @@ func (v *View) findAndRemoveOldChild(c *Ctx, fr *buildFrame, key NodeKey, kind n
 		}
 		for i := fr.oldCursor; i < fr.oldEnd; i++ {
 			if id := c.oldSibScratch[i]; id != 0 {
-				if _, exists := m[v.headers[id].Key]; !exists {
-					m[v.headers[id].Key] = i
+				if _, exists := m[v.hdr(id).Key]; !exists {
+					m[v.hdr(id).Key] = i
 				}
 			}
 		}
@@ -796,7 +796,7 @@ func (v *View) findAndRemoveOldChild(c *Ctx, fr *buildFrame, key NodeKey, kind n
 	if fr.oldKeyCache != nil {
 		delete(fr.oldKeyCache, key)
 	}
-	if cand == 0 || !v.headers[cand].isAlive() || v.headers[cand].Kind != kind || (v.headers[cand].Flags&nodeFlagExplicitKey != 0) != explicit {
+	if cand == 0 || !v.hdr(cand).isAlive() || v.hdr(cand).Kind != kind || (v.hdr(cand).Flags&nodeFlagExplicitKey != 0) != explicit {
 		if cand != 0 {
 			v.freeSubtree(cand)
 		}

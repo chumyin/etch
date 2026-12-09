@@ -160,12 +160,16 @@ func (dv DevView) TreeSnapshot() []DevNodeInfo {
 }
 
 func (v *View) appendDevTreeDFS(id NodeID, out *[]DevNodeInfo) {
-	if id == 0 || int(id) >= len(v.headers) {
+	if id == 0 || int(id) >= v.nodeLen() {
 		return
 	}
-	h := &v.headers[id]
+	h := v.hdr(id)
 	if !h.isAlive() {
 		return
+	}
+	if h.Flags&nodeFlagDeferredLayout != 0 {
+		v.realizeDeferredAncestors(id)
+		h = v.hdr(id)
 	}
 	b, vis := v.nodeBoundsAndVisible(id)
 	var txt string
@@ -173,8 +177,8 @@ func (v *View) appendDevTreeDFS(id NodeID, out *[]DevNodeInfo) {
 		txt = tx.str
 	}
 	var bg Color
-	if v.visuals[id].HasBg {
-		c := v.visuals[id].BgRGBA
+	if v.vis(id).HasBg {
+		c := v.vis(id).BgRGBA
 		bg = PremulRGBA(c[0], c[1], c[2], c[3])
 	}
 	testID := v.testIDs[id]
@@ -238,7 +242,7 @@ func (v *View) appendDevTreeDFS(id NodeID, out *[]DevNodeInfo) {
 			})
 		}
 	}
-	for ch := h.FirstChild; ch != 0; ch = v.headers[ch].NextSibling {
+	for ch := h.FirstChild; ch != 0; ch = v.hdr(ch).NextSibling {
 		v.appendDevTreeDFS(ch, out)
 	}
 }

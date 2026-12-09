@@ -32,7 +32,7 @@ func (v *View) layoutNode(id NodeID, x, y, availW, availH float32, forceW, force
 }
 
 func (v *View) resolveRTL(id NodeID, parentRTL bool) bool {
-	if d := v.headers[id].Dir; d == DirLTR {
+	if d := v.hdr(id).Dir; d == DirLTR {
 		return false
 	} else if d == DirRTL {
 		return true
@@ -41,15 +41,15 @@ func (v *View) resolveRTL(id NodeID, parentRTL bool) bool {
 }
 
 func (v *View) parentRTL(id NodeID) bool {
-	if p := v.headers[id].Parent; p != 0 && int(p) < len(v.headers) {
+	if p := v.hdr(id).Parent; p != 0 && int(p) < v.nodeLen() {
 		return v.effectiveDir(p) == DirRTL
 	}
 	return v.surf != nil && v.surf.Env().RightToLeft
 }
 
 func (v *View) effectiveDir(id NodeID) Dir {
-	for cur := id; cur != 0 && int(cur) < len(v.headers); cur = v.headers[cur].Parent {
-		if d := v.headers[cur].Dir; d != DirAuto {
+	for cur := id; cur != 0 && int(cur) < v.nodeLen(); cur = v.hdr(cur).Parent {
+		if d := v.hdr(cur).Dir; d != DirAuto {
 			return d
 		}
 	}
@@ -70,8 +70,8 @@ func borderInwardFactor(pos BorderPosition) float32 {
 }
 
 func (v *View) nodeContentInsets(id NodeID, _ bool) Edge {
-	e := v.styles[id].Pad
-	if v.visuals[id].HasBorder {
+	e := v.sty(id).Pad
+	if v.vis(id).HasBorder {
 		if b, ok := v.borders[id]; ok && b.active() {
 			if f := borderInwardFactor(b.Position); f > 0 {
 				if b.Sides != [4]float32{} {
@@ -102,7 +102,7 @@ func resolveLimitBound(sz Size, avail, defVal float32) float32 {
 }
 
 func (v *View) sizeLimits(id NodeID, availW, availH float32) (minW, maxW, minH, maxH, aspect float32) {
-	st := &v.styles[id]
+	st := v.sty(id)
 	minW = resolveLimitBound(st.MinW, availW, 0)
 	minH = resolveLimitBound(st.MinH, availH, 0)
 	maxW = resolveLimitBound(st.MaxW, availW, math.MaxFloat32)
@@ -193,21 +193,23 @@ func resolveFixedSize(sz Size, avail float32, force bool) float32 {
 }
 
 func (v *View) layoutNodeAt(id NodeID, x, y, availW, availH float32, forceW, forceH, markPosDirty, parentRTL bool) {
-	hdr := &v.headers[id]
-	st := &v.styles[id]
+	hdr := v.hdr(id)
+	st := v.sty(id)
 
 	if hdr.Flags&nodeFlagCollapsed != 0 {
+		hdr.Flags &^= nodeFlagDeferredLayout
 		v.setNodeRectLayout(id, x, y, 0, 0, markPosDirty)
-		v.boxes[id].ContentW, v.boxes[id].ContentH, v.boxes[id].Baseline = 0, 0, 0
+		v.box(id).ContentW, v.box(id).ContentH, v.box(id).Baseline = 0, 0, 0
 		hdr.Dirty &^= nodeDirtyLayout | nodeDirtySubtreeLayout | nodeDirtyCacheCleared
 		return
 	}
+	hdr.Flags &^= nodeFlagDeferredLayout
 	if hdr.Flags&nodeFlagExplicitPos != 0 {
 		x, y = st.PosX, st.PosY
 	}
 
 	rtl := v.resolveRTL(id, parentRTL)
-	hasInsets := st.Pad != (Edge{}) || v.visuals[id].HasBorder
+	hasInsets := st.Pad != (Edge{}) || v.vis(id).HasBorder
 	hasLimits := hasSizeLimits(st)
 
 	if hdr.Kind != nodeText && hdr.Kind != nodeScope && hdr.FirstChild == 0 &&
@@ -215,21 +217,25 @@ func (v *View) layoutNodeAt(id NodeID, x, y, availW, availH float32, forceW, for
 		w := resolveFixedSize(st.W, availW, forceW)
 		h := resolveFixedSize(st.H, availH, forceH)
 		v.setNodeRectLayout(id, x, y, w, h, markPosDirty)
-		v.boxes[id].ContentW, v.boxes[id].ContentH, v.boxes[id].Baseline = w, h, 0
+		v.box(id).ContentW, v.box(id).ContentH, v.box(id).Baseline = w, h, 0
 		hdr.Dirty &^= nodeDirtyLayout | nodeDirtySubtreeLayout | nodeDirtyCacheCleared
 		return
 	}
 
 	if hdr.Dirty&nodeDirtyAnyLayout == 0 {
-		c := &v.caches[id]
+		c := v.cache(id)
 		if c.flags&memoValid != 0 && c.availW == availW && c.availH == availH &&
 			(c.flags&memoForceW != 0) == forceW && (c.flags&memoForceH != 0) == forceH &&
 			(c.flags&memoRTL != 0) == rtl {
-			v.setNodeRectLayout(id, x, y, v.boxes[id].Rect[2], v.boxes[id].Rect[3], markPosDirty)
+			v.setNodeRectLayout(id, x, y, v.box(id).Rect[2], v.box(id).Rect[3], markPosDirty)
 			return
 		}
 	}
 
+	prevDefAct, prevDefTop, prevDefBot, prevDefSc := v.deferClipActive, v.deferWinTop, v.deferWinBot, v.deferScrollNode
+	if hdr.Flags&(nodeFlagPortal|nodeFlagFloat) != 0 || v.vis(id).HasTransform {
+		v.deferClipActive = false
+	}
 	var insets Edge
 	if hasInsets {
 		insets = v.nodeContentInsets(id, rtl)
@@ -307,6 +313,19 @@ func (v *View) layoutNodeAt(id NodeID, x, y, availW, availH float32, forceW, for
 		}
 		if scrollV {
 			childInnerH = scrollUnbounded
+			if !hugH && innerH > 0 {
+				_, sy := v.scrollOffsetForLayout(id)
+				ov := max(innerH, 512)
+				v.deferClipActive = v.surf == nil || !v.surf.AccessibilityOn()
+				v.deferWinTop = sy - ov
+				v.deferWinBot = sy + innerH + ov
+				v.deferScrollNode = id
+				if sn := v.scrolls[id]; sn != nil {
+					sn.hasDeferred = false
+					sn.lastLayoutScrollY = sy
+					sn.lastOverscan = ov
+				}
+			}
 		}
 
 		var usedW, usedH, childBase float32
@@ -346,17 +365,18 @@ func (v *View) layoutNodeAt(id NodeID, x, y, availW, availH float32, forceW, for
 			v.setNodeRectLayout(id, x, y, w, h, markPosDirty)
 		}
 	}
+	v.deferClipActive, v.deferWinTop, v.deferWinBot, v.deferScrollNode = prevDefAct, prevDefTop, prevDefBot, prevDefSc
 
 	if hasFloat {
-		v.layoutFloats(id, v.boxes[id].Rect[2], v.boxes[id].Rect[3], rtl)
+		v.layoutFloats(id, v.box(id).Rect[2], v.box(id).Rect[3], rtl)
 	}
-	box := &v.boxes[id]
+	box := v.box(id)
 	box.ContentW, box.ContentH, box.Baseline = max(contentW, box.Rect[2]), max(contentH, box.Rect[3]), baseline
 	if scrollAxes != 0 {
 		v.syncScrollLayoutExtents(id, box.ContentW, box.ContentH, box.Rect[2], box.Rect[3])
 	}
 
-	v.headers[id].Dirty &^= nodeDirtyLayout | nodeDirtySubtreeLayout | nodeDirtyCacheCleared
+	v.hdr(id).Dirty &^= nodeDirtyLayout | nodeDirtySubtreeLayout | nodeDirtyCacheCleared
 	var mf uint8 = memoValid
 	if forceW {
 		mf |= memoForceW
@@ -367,7 +387,7 @@ func (v *View) layoutNodeAt(id NodeID, x, y, availW, availH float32, forceW, for
 	if rtl {
 		mf |= memoRTL
 	}
-	v.caches[id] = measureCacheSlot{availW: availW, availH: availH, outW: box.Rect[2], outH: box.Rect[3], baseline: baseline, flags: mf}
+	*v.cache(id) = measureCacheSlot{availW: availW, availH: availH, outW: box.Rect[2], outH: box.Rect[3], baseline: baseline, flags: mf}
 }
 
 func (v *View) layoutBoxOrStack(
@@ -376,8 +396,8 @@ func (v *View) layoutBoxOrStack(
 	wFixed, hFixed, forceW, forceH, scrollH, scrollV, rtl bool,
 	insets Edge, childInnerW, childInnerH float32, markPosDirty bool,
 ) (contentW, contentH, baseline float32, hasFloat bool) {
-	hdr := &v.headers[id]
-	st := &v.styles[id]
+	hdr := v.hdr(id)
+	st := v.sty(id)
 	maxR, maxB := insets.Left, insets.Top
 	isScope := hdr.Kind == nodeScope
 	alignBox := hdr.Kind == nodeZStack || hdr.Kind == nodeBox
@@ -385,8 +405,8 @@ func (v *View) layoutBoxOrStack(
 	firstBase := float32(-1)
 	scratchBase := len(v.layoutChildScratch)
 
-	for ch := hdr.FirstChild; ch != 0; ch = v.headers[ch].NextSibling {
-		chHdr := &v.headers[ch]
+	for ch := hdr.FirstChild; ch != 0; ch = v.hdr(ch).NextSibling {
+		chHdr := v.hdr(ch)
 		if chHdr.Flags&nodeFlagCollapsed != 0 || v.isTransparentEmptyScope(ch) {
 			v.layoutNodeAt(ch, insets.Left, insets.Top, 0, 0, true, true, true, rtl)
 			continue
@@ -399,8 +419,15 @@ func (v *View) layoutBoxOrStack(
 		cfw := (!scrollH && effW.Kind == SizeFill) || (isScope && forceW && (effW.Kind == SizeAuto || effW.Kind == SizeFill))
 		cfh := (!scrollV && effH.Kind == SizeFill) || (isScope && forceH && (effH.Kind == SizeAuto || effH.Kind == SizeFill))
 		markPos := !alignBox || chHdr.Flags&nodeFlagExplicitPos != 0
-		v.layoutNodeAt(ch, insets.Left, insets.Top, childInnerW, childInnerH, cfw, cfh, markPos, rtl)
-		cr := v.boxes[ch].Rect
+		if v.deferClipActive && insets.Top != 0 {
+			prevT, prevB := v.deferWinTop, v.deferWinBot
+			v.deferWinTop, v.deferWinBot = prevT-insets.Top, prevB-insets.Top
+			v.layoutNodeAt(ch, insets.Left, insets.Top, childInnerW, childInnerH, cfw, cfh, markPos, rtl)
+			v.deferWinTop, v.deferWinBot = prevT, prevB
+		} else {
+			v.layoutNodeAt(ch, insets.Left, insets.Top, childInnerW, childInnerH, cfw, cfh, markPos, rtl)
+		}
+		cr := v.box(ch).Rect
 		if alignBox && !markPos {
 			v.layoutChildScratch = append(v.layoutChildScratch, layoutChildItem{id: ch, x: cr[0], y: cr[1]})
 		}
@@ -428,13 +455,13 @@ func (v *View) layoutBoxOrStack(
 		firstBase = -1
 		for i := range boxItems {
 			ch := boxItems[i].id
-			cst := &v.styles[ch]
+			cst := v.sty(ch)
 			axH, axV := mainAl, crossAl
 			if cst.HasAlignSelf {
 				axH, axV = cst.AlignSelf, cst.AlignSelf
 			}
 			axH = flipRTLAlign(axH, rtl)
-			cr := &v.boxes[ch].Rect
+			cr := &v.box(ch).Rect
 			cr[0] = insets.Left + crossAlignOffset(axH, cr[2], finInnerW)
 			cr[1] = insets.Top + crossAlignOffset(axV, cr[3], finInnerH)
 			if firstBase < 0 {
@@ -453,17 +480,17 @@ func (v *View) layoutBoxOrStack(
 }
 
 func (v *View) nodeBaseline(id NodeID) float32 {
-	if id == 0 || int(id) >= len(v.boxes) {
+	if id == 0 || int(id) >= v.nodeLen() {
 		return 0
 	}
-	return v.boxes[id].Baseline
+	return v.box(id).Baseline
 }
 
 func (v *View) isEffectiveFloat(id NodeID) bool {
-	if id == 0 || int(id) >= len(v.headers) {
+	if id == 0 || int(id) >= v.nodeLen() {
 		return false
 	}
-	hdr := &v.headers[id]
+	hdr := v.hdr(id)
 	if hdr.Flags&nodeFlagFloat != 0 {
 		return true
 	}
@@ -472,8 +499,8 @@ func (v *View) isEffectiveFloat(id NodeID) bool {
 
 func (v *View) isScopeAllFloat(id NodeID) bool {
 	hasFloatChild := false
-	for ch := v.headers[id].FirstChild; ch != 0; ch = v.headers[ch].NextSibling {
-		if v.headers[ch].Flags&nodeFlagCollapsed != 0 {
+	for ch := v.hdr(id).FirstChild; ch != 0; ch = v.hdr(ch).NextSibling {
+		if v.hdr(ch).Flags&nodeFlagCollapsed != 0 {
 			continue
 		}
 		if !v.isEffectiveFloat(ch) {
@@ -485,19 +512,19 @@ func (v *View) isScopeAllFloat(id NodeID) bool {
 }
 
 func (v *View) isTransparentEmptyScope(id NodeID) bool {
-	if id == 0 || int(id) >= len(v.headers) {
+	if id == 0 || int(id) >= v.nodeLen() {
 		return false
 	}
-	hdr, st := &v.headers[id], &v.styles[id]
+	hdr, st := v.hdr(id), v.sty(id)
 	if hdr.Kind != nodeScope || hdr.Flags&nodeFlagCollapsed != 0 ||
 		st.W.Kind != SizeAuto || st.H.Kind != SizeAuto ||
-		st.Pad != (Edge{}) || v.visuals[id].HasBorder || hasSizeLimits(st) ||
+		st.Pad != (Edge{}) || v.vis(id).HasBorder || hasSizeLimits(st) ||
 		st.HasScroll || st.HasCustom || st.HasOnLayout ||
 		hdr.Flags&(nodeFlagPortal|nodeFlagAnchor|nodeFlagFloat) != 0 {
 		return false
 	}
-	for ch := hdr.FirstChild; ch != 0; ch = v.headers[ch].NextSibling {
-		if v.headers[ch].Flags&nodeFlagCollapsed == 0 && !v.isTransparentEmptyScope(ch) {
+	for ch := hdr.FirstChild; ch != 0; ch = v.hdr(ch).NextSibling {
+		if v.hdr(ch).Flags&nodeFlagCollapsed == 0 && !v.isTransparentEmptyScope(ch) {
 			return false
 		}
 	}
@@ -505,12 +532,12 @@ func (v *View) isTransparentEmptyScope(id NodeID) bool {
 }
 
 func (v *View) effectiveAxis(id NodeID, axis int) Size {
-	st := &v.styles[id]
+	st := v.sty(id)
 	sz := st.W
 	if axis == 1 {
 		sz = st.H
 	}
-	if sz.Kind != SizeAuto || v.headers[id].Kind != nodeScope {
+	if sz.Kind != SizeAuto || v.hdr(id).Kind != nodeScope {
 		return sz
 	}
 	return v.effectiveAxisSlow(id, axis)
@@ -518,12 +545,12 @@ func (v *View) effectiveAxis(id NodeID, axis int) Size {
 
 func (v *View) effectiveAxisSlow(cur NodeID, axis int) Size {
 	for cur != 0 {
-		st, hdr := &v.styles[cur], &v.headers[cur]
+		st, hdr := v.sty(cur), v.hdr(cur)
 		sz := st.W
 		if axis == 1 {
 			sz = st.H
 		}
-		if sz.Kind != SizeAuto || hdr.Kind != nodeScope || hdr.FirstChild == 0 || v.headers[hdr.FirstChild].NextSibling != 0 {
+		if sz.Kind != SizeAuto || hdr.Kind != nodeScope || hdr.FirstChild == 0 || v.hdr(hdr.FirstChild).NextSibling != 0 {
 			return sz
 		}
 		cur = hdr.FirstChild
@@ -532,11 +559,11 @@ func (v *View) effectiveAxisSlow(cur NodeID, axis int) Size {
 }
 
 func (v *View) effectiveShrinkWeight(id NodeID, horizontal bool) float32 {
-	st := &v.styles[id]
+	st := v.sty(id)
 	if st.HasShrink {
 		return max(st.Shrink, 0)
 	}
-	if horizontal && v.headers[id].Kind == nodeText {
+	if horizontal && v.hdr(id).Kind == nodeText {
 		if tx := v.nodeText(id); tx != nil && (tx.opts.Truncate != TruncateNone || (tx.opts.MaxLines > 0 && tx.opts.Ellipsis != "")) {
 			return 1
 		}

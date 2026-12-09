@@ -1,31 +1,31 @@
 package ui
 
 func (v *View) freeSubtree(id NodeID) {
-	if id == 0 || int(id) >= len(v.headers) || !v.headers[id].isAlive() {
+	if id == 0 || int(id) >= v.nodeLen() || !v.hdr(id).isAlive() {
 		return
 	}
 	v.freeSubtreeRec(id)
 }
 
 func (v *View) freeSubtreeRec(id NodeID) {
-	if id == 0 || int(id) >= len(v.headers) || !v.headers[id].isAlive() {
+	if id == 0 || int(id) >= v.nodeLen() || !v.hdr(id).isAlive() {
 		return
 	}
-	h := &v.headers[id]
+	h := v.hdr(id)
 	if sc := h.OwnedScope; sc != 0 && int(sc) < len(v.scopes) {
 		v.scopes[sc].unmounting = true
 	}
 	for ch := h.FirstChild; ch != 0; {
-		nxt := v.headers[ch].NextSibling
+		nxt := v.hdr(ch).NextSibling
 		v.freeSubtreeRec(ch)
 		ch = nxt
 	}
 
-	h = &v.headers[id]
-	if v.hasEmittedOnce && h.Flags&nodeFlagEmitted != 0 && v.boxes[id].Rect[2] > 0 && v.boxes[id].Rect[3] > 0 {
-		vis := &v.visuals[id]
+	h = v.hdr(id)
+	if v.hasEmittedOnce && h.Flags&nodeFlagEmitted != 0 && v.box(id).Rect[2] > 0 && v.box(id).Rect[3] > 0 {
+		vis := v.vis(id)
 		if vis.HasBg || vis.HasBorder || vis.HasShadow || vis.HasBrush || h.Kind == nodeText || v.draws[id] != nil || v.images[id] != nil || v.svgs[id] != nil || vis.BlurRadius > 0 || vis.BackdropBlur > 0 {
-			v.recordNodeScreenDamage(id, v.boxes[id].Rect[2], v.boxes[id].Rect[3])
+			v.recordNodeScreenDamage(id, v.box(id).Rect[2], v.box(id).Rect[3])
 		}
 	}
 	if h.OwnedScope != 0 {
@@ -43,10 +43,10 @@ func (v *View) freeSubtreeRec(id NodeID) {
 		gen = 1
 	}
 	*h = NodeHeader{Gen: gen}
-	v.styles[id] = LayoutStyle{}
-	v.boxes[id] = LayoutBox{}
-	v.visuals[id] = VisualFacet{}
-	v.caches[id] = measureCacheSlot{}
+	*v.sty(id) = LayoutStyle{}
+	*v.box(id) = LayoutBox{}
+	*v.vis(id) = VisualFacet{}
+	*v.cache(id) = measureCacheSlot{}
 	if v.dev != nil {
 		v.deleteNodeCallsite(id)
 	}

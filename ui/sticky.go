@@ -5,15 +5,15 @@ func (v *View) applyStickyOffsets() {
 		return
 	}
 	for id, sn := range v.scrolls {
-		if sn == nil || sn.sticky == nil || id == 0 || int(id) >= len(v.headers) {
+		if sn == nil || sn.sticky == nil || id == 0 || int(id) >= v.nodeLen() {
 			continue
 		}
-		if hdr := &v.headers[id]; !hdr.isAlive() || hdr.Flags&nodeFlagCollapsed != 0 {
+		if hdr := v.hdr(id); !hdr.isAlive() || hdr.Flags&nodeFlagCollapsed != 0 {
 			continue
 		}
 		if dx, dy := v.resolveStickyDelta(id, sn.sticky); dx != 0 || dy != 0 {
-			v.boxes[id].Rect[0] += dx
-			v.boxes[id].Rect[1] += dy
+			v.box(id).Rect[0] += dx
+			v.box(id).Rect[1] += dy
 			v.shiftSubtreeAbs(id, dx, dy)
 		}
 	}
@@ -25,15 +25,15 @@ func (v *View) resolveStickyDelta(id NodeID, st *StickyOpts) (dx, dy float32) {
 	}
 	var scrollID NodeID
 	var relX, relY float32
-	parent := v.headers[id].Parent
-	for cur := id; cur != 0 && int(cur) < len(v.headers); cur = v.headers[cur].Parent {
-		if cur != id && v.styles[cur].HasScroll {
+	parent := v.hdr(id).Parent
+	for cur := id; cur != 0 && int(cur) < v.nodeLen(); cur = v.hdr(cur).Parent {
+		if cur != id && v.sty(cur).HasScroll {
 			scrollID = cur
 			break
 		}
-		relX += v.boxes[cur].Rect[0]
-		relY += v.boxes[cur].Rect[1]
-		if v.headers[cur].Flags&nodeFlagPortal != 0 {
+		relX += v.box(cur).Rect[0]
+		relY += v.box(cur).Rect[1]
+		if v.hdr(cur).Flags&nodeFlagPortal != 0 {
 			break
 		}
 	}
@@ -41,14 +41,14 @@ func (v *View) resolveStickyDelta(id NodeID, st *StickyOpts) (dx, dy float32) {
 		return 0, 0
 	}
 	scrollX, scrollY := v.scrollOffsetForLayout(scrollID)
-	vpW, vpH := v.boxes[scrollID].Rect[2], v.boxes[scrollID].Rect[3]
-	secX, secY, secW, secH := float32(0), float32(0), max(v.boxes[scrollID].ContentW, vpW), max(v.boxes[scrollID].ContentH, vpH)
+	vpW, vpH := v.box(scrollID).Rect[2], v.box(scrollID).Rect[3]
+	secX, secY, secW, secH := float32(0), float32(0), max(v.box(scrollID).ContentW, vpW), max(v.box(scrollID).ContentH, vpH)
 	if parent != scrollID && parent != 0 {
-		secX = relX - v.boxes[id].Rect[0]
-		secY = relY - v.boxes[id].Rect[1]
-		secW, secH = v.boxes[parent].Rect[2], v.boxes[parent].Rect[3]
+		secX = relX - v.box(id).Rect[0]
+		secY = relY - v.box(id).Rect[1]
+		secW, secH = v.box(parent).Rect[2], v.box(parent).Rect[3]
 	}
-	nw, nh := v.boxes[id].Rect[2], v.boxes[id].Rect[3]
+	nw, nh := v.box(id).Rect[2], v.box(id).Rect[3]
 	if st.PinTop {
 		if minY := scrollY + st.Top; relY < minY {
 			if targetY := min(minY, secY+secH-nh); targetY > relY {
@@ -79,13 +79,13 @@ func (v *View) resolveStickyDelta(id NodeID, st *StickyOpts) (dx, dy float32) {
 }
 
 func (v *View) shiftSubtreeAbs(id NodeID, dx, dy float32) {
-	if id == 0 || int(id) >= len(v.headers) {
+	if id == 0 || int(id) >= v.nodeLen() {
 		return
 	}
-	v.boxes[id].AbsX += dx
-	v.boxes[id].AbsY += dy
-	for ch := v.headers[id].FirstChild; ch != 0; ch = v.headers[ch].NextSibling {
-		if v.headers[ch].Flags&nodeFlagPortal == 0 {
+	v.box(id).AbsX += dx
+	v.box(id).AbsY += dy
+	for ch := v.hdr(id).FirstChild; ch != 0; ch = v.hdr(ch).NextSibling {
+		if v.hdr(ch).Flags&nodeFlagPortal == 0 {
 			v.shiftSubtreeAbs(ch, dx, dy)
 		}
 	}

@@ -81,7 +81,7 @@ func Viewport(c *Ctx, scroll *ScrollState, src ViewportSource, opts ...ViewportO
 		return h
 	}
 	v := c.v
-	v.headers[h.id].Flags |= nodeFlagViewport
+	v.hdr(h.id).Flags |= nodeFlagViewport
 	if v.viewports == nil {
 		v.viewports = make(map[NodeID]*viewportNodeState, 4)
 	}
@@ -94,11 +94,11 @@ func Viewport(c *Ctx, scroll *ScrollState, src ViewportSource, opts ...ViewportO
 
 	// Determine realized range from current scroll offset & viewport height.
 	count := src.Count()
-	vpH := max(v.boxes[h.id].Rect[3], float32(v.surf.DIPViewport().H))
+	vpH := max(v.box(h.id).Rect[3], float32(v.surf.DIPViewport().H))
 	if vpH <= 0 {
 		vpH = 600
 	}
-	vpW := max(v.boxes[h.id].Rect[2], float32(v.surf.DIPViewport().W))
+	vpW := max(v.box(h.id).Rect[2], float32(v.surf.DIPViewport().W))
 	if vpW <= 0 {
 		vpW = 800
 	}
@@ -192,6 +192,10 @@ func (v *View) onViewportNeed(need rt.ViewportNeed) {
 		return
 	}
 	if need.ViewportID&(1<<63) != 0 {
+		sid := NodeID(need.ViewportID &^ (1 << 63))
+		if v.nodeAlive(sid) {
+			v.markNodeDirty(sid, nodeDirtyLayout)
+		}
 		v.markLayoutDirty()
 		return
 	}

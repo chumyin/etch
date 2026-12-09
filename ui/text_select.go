@@ -47,8 +47,8 @@ func (h Handle) Selectable(opts ...SelectableOpts) Handle {
 	var anchor int
 	var dragging bool
 	in.input.Opaque, in.opaque, in.hasInput = true, true, true
-	v.headers[h.id].HitFlags |= uint16(hit.FlagOpaque)
-	v.headers[h.id].Flags |= nodeFlagInteractive
+	v.hdr(h.id).HitFlags |= uint16(hit.FlagOpaque)
+	v.hdr(h.id).Flags |= nodeFlagInteractive
 
 	endDrag := func(ev *InputEvent) {
 		if dragging {
@@ -108,13 +108,13 @@ func (h Handle) Selectable(opts ...SelectableOpts) Handle {
 
 func (h Handle) findSelectableTextNode(root NodeID) NodeID {
 	v := h.c.v
-	if !v.nodeAlive(root) || v.headers[root].Kind == nodeText {
+	if !v.nodeAlive(root) || v.hdr(root).Kind == nodeText {
 		if v.nodeAlive(root) {
 			return root
 		}
 		return 0
 	}
-	for c := v.headers[root].FirstChild; c != 0; c = v.headers[c].NextSibling {
+	for c := v.hdr(root).FirstChild; c != 0; c = v.hdr(c).NextSibling {
 		if found := h.findSelectableTextNode(c); found != 0 {
 			return found
 		}
@@ -168,8 +168,8 @@ func textRuneAtLocalPoint(v *View, textID, eventNodeID NodeID, localX, localY fl
 		return 0, false
 	}
 	lx, ly := localX, localY
-	for cur := textID; eventNodeID != textID && cur != 0 && cur != eventNodeID; cur = v.headers[cur].Parent {
-		lx, ly = lx-v.boxes[cur].Rect[0], ly-v.boxes[cur].Rect[1]
+	for cur := textID; eventNodeID != textID && cur != 0 && cur != eventNodeID; cur = v.hdr(cur).Parent {
+		lx, ly = lx-v.box(cur).Rect[0], ly-v.box(cur).Rect[1]
 	}
 	insets := v.nodeContentInsets(textID, v.effectiveDir(textID) == DirRTL)
 	return tx.layout.PositionAt(lx-insets.Left, ly-insets.Top).Index, true

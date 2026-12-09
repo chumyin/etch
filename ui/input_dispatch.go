@@ -13,7 +13,7 @@ func (v *View) dispatchInputPath(target NodeID, ev input.SurfaceEvent, isClick b
 	}
 	var pathBuf [32]NodeID
 	path := pathBuf[:0]
-	for cur := target; cur != 0 && v.nodeAlive(cur); cur = v.headers[cur].Parent {
+	for cur := target; cur != 0 && v.nodeAlive(cur); cur = v.hdr(cur).Parent {
 		path = append(path, cur)
 	}
 	if len(path) == 0 {
@@ -57,7 +57,7 @@ func (v *View) invokeBubbleHandler(nid NodeID, kind input.SurfaceEventKind, isCl
 	var f1, f2 func(*InputEvent)
 	switch {
 	case isClick:
-		hasSpan := v.headers[nid].Kind == nodeText && v.nodeText(nid) != nil && len(v.nodeText(nid).spans) > 0
+		hasSpan := v.hdr(nid).Kind == nodeText && v.nodeText(nid) != nil && len(v.nodeText(nid).spans) > 0
 		if v.isNodeDisabled(nid) || (!hasSpan && (in == nil || (in.onClick == nil && (!in.hasInput || in.input.OnClick == nil)))) {
 			return false
 		}
@@ -192,7 +192,7 @@ func (v *View) handleL1Event(e rt.Event) {
 			return
 		}
 		v.pressedChain = v.pressedChain[:0]
-		for cur := target; ev.Button == 0 && cur != 0 && v.nodeAlive(cur); cur = v.headers[cur].Parent {
+		for cur := target; ev.Button == 0 && cur != 0 && v.nodeAlive(cur); cur = v.hdr(cur).Parent {
 			v.pressedChain = append(v.pressedChain, cur)
 		}
 		handled, prevented := v.dispatchInputPath(target, ev, false)
@@ -264,9 +264,9 @@ func (v *View) tryWindowDragOnPointerDown(target NodeID, clicks int) bool {
 	if v == nil || v.surf == nil || target == 0 {
 		return false
 	}
-	for cur := target; cur != 0 && v.nodeAlive(cur); cur = v.headers[cur].Parent {
+	for cur := target; cur != 0 && v.nodeAlive(cur); cur = v.hdr(cur).Parent {
 		in := v.nodeInteractIf(cur)
-		if v.headers[cur].HitFlags&uint16(hit.FlagDragWindow) != 0 || (in != nil && in.dragWindow) {
+		if v.hdr(cur).HitFlags&uint16(hit.FlagDragWindow) != 0 || (in != nil && in.dragWindow) {
 			if clicks >= 2 {
 				v.surf.TitleBarDoubleClick()
 			} else {
@@ -327,8 +327,8 @@ func (v *View) resolveClickAncestor(down, up NodeID, ev input.SurfaceEvent, lh h
 	if !v.nodeAlive(down) || !v.nodeAlive(up) || (ev.Pointer == input.PointerTouch && lh.DragExceeded) {
 		return 0
 	}
-	for a := down; a != 0 && v.nodeAlive(a); a = v.headers[a].Parent {
-		for b := up; b != 0 && v.nodeAlive(b); b = v.headers[b].Parent {
+	for a := down; a != 0 && v.nodeAlive(a); a = v.hdr(a).Parent {
+		for b := up; b != 0 && v.nodeAlive(b); b = v.hdr(b).Parent {
 			if b == a {
 				if _, ok := v.dragSources[a]; ok && lh.DragExceeded {
 					return 0
@@ -366,7 +366,7 @@ func (v *View) defaultKeyTarget() NodeID {
 	if topModal != nil {
 		return topModal.node
 	}
-	if fc := v.headers[v.rootNode].FirstChild; v.nodeAlive(v.rootNode) && fc != 0 && v.headers[fc].NextSibling == 0 {
+	if fc := v.hdr(v.rootNode).FirstChild; v.nodeAlive(v.rootNode) && fc != 0 && v.hdr(fc).NextSibling == 0 {
 		return fc
 	}
 	return v.rootNode
@@ -376,7 +376,7 @@ func (v *View) applyScrollFallback(start NodeID, ev input.SurfaceEvent) bool {
 	if v.surf == nil {
 		return false
 	}
-	for cur := start; cur != 0 && v.nodeAlive(cur); cur = v.headers[cur].Parent {
+	for cur := start; cur != 0 && v.nodeAlive(cur); cur = v.hdr(cur).Parent {
 		if sn := v.scrolls[cur]; sn != nil {
 			chX, chY := ensureScrollChannels(v, cur, sn)
 			deltas := [2]float32{float32(ev.DX), float32(ev.DY)}

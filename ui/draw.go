@@ -34,7 +34,7 @@ func (v *View) RequestDraw(key NodeKey) {
 }
 
 func (v *View) requestDrawRef(id NodeID, gen uint32) {
-	if v == nil || v.detached.Load() || !v.nodeAlive(id) || v.headers[id].Gen != gen {
+	if v == nil || v.detached.Load() || !v.nodeAlive(id) || v.hdr(id).Gen != gen {
 		return
 	}
 	v.markNodeDirty(id, nodeDirtySubtreeEmit)

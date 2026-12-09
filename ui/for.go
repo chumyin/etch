@@ -72,7 +72,7 @@ func For[T any, K comparable](c *Ctx, items []T, keyFn func(T) K, render func(*C
 		item := items[i]
 		nk := derivePathComparableKey(pathHash, keyFn(item))
 		id, _ := v.reconcileChild(parentNode, nk, nodeScope)
-		n := &v.headers[id]
+		n := v.hdr(id)
 
 		scID := n.OwnedScope
 		if scID != 0 && int(scID) < len(v.scopes) && v.scopes[scID].alive {
@@ -103,7 +103,7 @@ func For[T any, K comparable](c *Ctx, items []T, keyFn func(T) K, render func(*C
 		}
 
 		scID = v.allocScope()
-		v.headers[id].OwnedScope = scID
+		v.hdr(id).OwnedScope = scID
 		ss := &v.scopes[scID]
 		ss.alive = true
 		ss.dirty = true

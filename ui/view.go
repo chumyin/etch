@@ -38,17 +38,17 @@ type View struct {
 	opts    ViewOptions
 	ctx     Ctx
 
-	// Tables 1–4: dense, cache-tight parallel arrays (index 0 = sentinel).
-	headers []NodeHeader
-	styles  []LayoutStyle
-	boxes   []LayoutBox
-	visuals []VisualFacet
-	caches  []measureCacheSlot
+	// Tables 1–4: 256-slot paged parallel slabs (index 0 = sentinel).
+	headers pagedTable[NodeHeader]
+	styles  pagedTable[LayoutStyle]
+	boxes   pagedTable[LayoutBox]
+	visuals pagedTable[VisualFacet]
+	caches  pagedTable[measureCacheSlot]
 
-	// Table 5: dense free-list pools for text/interact + sparse feature maps.
-	textPool        []textNodeState
+	// Table 5: 256-slot paged free-list pools for text/interact + sparse feature maps.
+	textPool        pagedTable[textNodeState]
 	textFree        []uint32
-	interactPool    []interactNodeState
+	interactPool    pagedTable[interactNodeState]
 	interactFree    []uint32
 	borders         map[NodeID]Border
 	shadows         map[NodeID][]Shadow
@@ -191,6 +191,13 @@ type View struct {
 	pendingFullDamage bool
 	pendingEmitDamage []geom.RectF
 	childScopeCounter uint64
+
+	// Active clip window during vertical layout pass for J2 offscreen deferral.
+	deferClipActive   bool
+	deferWinTop       float32
+	deferWinBot       float32
+	deferScrollNode   NodeID
+	hasDeferredScroll atomic.Bool
 }
 
 // Ctx is passed synchronously during UI scope execution.
@@ -246,14 +253,14 @@ func BindSurface(root func(*Ctx), opts ViewOptions, makeSurf func() (*rt.Surface
 		rootFn:        root,
 		opts:          opts,
 		baseTime:      time.Now(),
-		headers:       make([]NodeHeader, 1, 64),
-		styles:        make([]LayoutStyle, 1, 64),
-		boxes:         make([]LayoutBox, 1, 64),
-		visuals:       make([]VisualFacet, 1, 64),
-		caches:        make([]measureCacheSlot, 1, 64),
 		scopes:        make([]scopeSlot, 2, 16),
 		lastTextScale: 1,
 	}
+	v.headers.ensure(1)
+	v.styles.ensure(1)
+	v.boxes.ensure(1)
+	v.visuals.ensure(1)
+	v.caches.ensure(1)
 	v.ctx.v = v
 	v.lastTextScale = v.textScale()
 	if r := v.surf.Router(); r != nil {
@@ -705,15 +712,15 @@ func (v *View) rebuildDirtyScopesInPlace() bool {
 	return true
 }
 func (v *View) nodeBoundsAndVisible(id NodeID) (geom.RectF, geom.RectF) {
-	if id == 0 || int(id) >= len(v.boxes) {
+	if id == 0 || int(id) >= v.nodeLen() {
 		return geom.RectF{}, geom.RectF{}
 	}
-	b := &v.boxes[id]
+	b := v.box(id)
 	return geom.RectF{X: float64(b.AbsX), Y: float64(b.AbsY), W: float64(b.Rect[2]), H: float64(b.Rect[3])}, b.Visible
 }
 func (v *View) enqueueColorLeaf(id NodeID, val Color) {
-	if int(id) < len(v.visuals) {
-		v.visuals[id].BgRGBA = val.Premul()
+	if int(id) < v.nodeLen() {
+		v.vis(id).BgRGBA = val.Premul()
 		v.markNodeDirty(id, nodeDirtySubtreeEmit)
 		v.markLayoutDirty()
 	}

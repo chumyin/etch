@@ -85,15 +85,15 @@ func (v *View) buildAccessNode(id NodeID) (input.AccessNode, bool) {
 	focusable := v.isNodeFocusable(id)
 	hasClick := in != nil && (in.onClick != nil || (in.hasInput && in.input.OnClick != nil))
 	var textLabel string
-	if v.headers[id].Kind == nodeText {
+	if v.hdr(id).Kind == nodeText {
 		textLabel = textStringOf(v, id)
 	}
 	if !hasAccess && !(hasProv && prov != nil) && !focusable && !hasClick && !hasTI && textLabel == "" && testID == "" && !hasRel {
 		return input.AccessNode{}, false
 	}
 	var parentAX NodeID
-	for p := v.headers[id].Parent; p != 0 && v.nodeAlive(p); p = v.headers[p].Parent {
-		if v.headers[p].Flags&nodeFlagAccess != 0 {
+	for p := v.hdr(id).Parent; p != 0 && v.nodeAlive(p); p = v.hdr(p).Parent {
+		if v.hdr(p).Flags&nodeFlagAccess != 0 {
 			parentAX = p
 			break
 		}

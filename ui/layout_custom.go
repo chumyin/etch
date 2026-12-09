@@ -88,8 +88,8 @@ func (lc *LayoutCtx) VisibleRect() geom.RectF {
 
 func (v *View) layoutCustom(id NodeID, custom CustomLayout, rtl bool, insets Edge, innerW, innerH float32, hugW, hugH, measureOnly bool) (usedW, usedH, outBaseline float32, hasFloat bool) {
 	base := len(v.customChildScratch)
-	for ch := v.headers[id].FirstChild; ch != 0; ch = v.headers[ch].NextSibling {
-		collapsed := v.headers[ch].Flags&nodeFlagCollapsed != 0 || v.isTransparentEmptyScope(ch)
+	for ch := v.hdr(id).FirstChild; ch != 0; ch = v.hdr(ch).NextSibling {
+		collapsed := v.hdr(ch).Flags&nodeFlagCollapsed != 0 || v.isTransparentEmptyScope(ch)
 		if !measureOnly && collapsed {
 			v.layoutNodeAt(ch, 0, 0, 0, 0, true, true, true, rtl)
 			continue
@@ -121,14 +121,14 @@ func (v *View) layoutCustom(id NodeID, custom CustomLayout, rtl bool, insets Edg
 		if hugH {
 			finH = usedH
 		}
-		v.boxes[id].Rect[2] = usedW + insets.Left + insets.Right
-		v.boxes[id].Rect[3] = usedH + insets.Top + insets.Bottom
+		v.box(id).Rect[2] = usedW + insets.Left + insets.Right
+		v.box(id).Rect[3] = usedH + insets.Top + insets.Bottom
 		custom.Arrange(&lc, Size2D{W: finW, H: finH})
 	}
 	if cnt > 0 {
 		ch0 := v.customChildScratch[base]
 		if b := v.nodeBaseline(ch0); b > 0 {
-			outBaseline = v.boxes[ch0].Rect[1] + b
+			outBaseline = v.box(ch0).Rect[1] + b
 		}
 	}
 	v.customChildScratch = v.customChildScratch[:base]
@@ -149,8 +149,8 @@ func (v *View) refreshOnLayoutNodes() {
 		return
 	}
 	for id := range v.onLayouts {
-		if id != 0 && int(id) < len(v.headers) && v.headers[id].isAlive() &&
-			v.headers[id].Flags&nodeFlagCollapsed == 0 && v.styles[id].HasOnLayout {
+		if id != 0 && int(id) < v.nodeLen() && v.hdr(id).isAlive() &&
+			v.hdr(id).Flags&nodeFlagCollapsed == 0 && v.sty(id).HasOnLayout {
 			v.onLayoutNodes = append(v.onLayoutNodes, id)
 		}
 	}
@@ -170,8 +170,8 @@ func (v *View) dispatchOnLayoutHooks() bool {
 	}
 	v.onLayoutScratch = v.onLayoutScratch[:0]
 	for _, id := range v.onLayoutNodes {
-		if id != 0 && int(id) < len(v.headers) && v.headers[id].isAlive() &&
-			v.headers[id].Flags&nodeFlagCollapsed == 0 && v.styles[id].HasOnLayout && v.onLayouts[id] != nil {
+		if id != 0 && int(id) < v.nodeLen() && v.hdr(id).isAlive() &&
+			v.hdr(id).Flags&nodeFlagCollapsed == 0 && v.sty(id).HasOnLayout && v.onLayouts[id] != nil {
 			v.onLayoutScratch = append(v.onLayoutScratch, id)
 		}
 	}
@@ -183,7 +183,7 @@ func (v *View) dispatchOnLayoutHooks() bool {
 	}
 	firedAny := false
 	for _, id := range v.onLayoutScratch {
-		if int(id) >= len(v.headers) || !v.headers[id].isAlive() {
+		if int(id) >= v.nodeLen() || !v.hdr(id).isAlive() {
 			continue
 		}
 		fn := v.onLayouts[id]
@@ -191,7 +191,7 @@ func (v *View) dispatchOnLayoutHooks() bool {
 			continue
 		}
 		bounds, vis := v.nodeBoundsAndVisible(id)
-		ng := v.headers[id].Gen
+		ng := v.hdr(id).Gen
 		m, ok := v.onLayoutMemos[id]
 		if !ok || m.nodeGen != ng {
 			m = onLayoutMemo{nodeGen: ng}

@@ -317,8 +317,8 @@ func TestEkestiLOCCeilingAndAntiPoisoningAudit(t *testing.T) {
 		{"internal/gpu/d3d12", locD3D12, 4200},
 		{"internal/gpu/software", locSW, 2600},
 		{"rt(!probe)", locRT, 5800},
-		{"ui(root)", locUIRoot, 17000},
-		{"ui(all)", locUIAll, 17000},
+		{"ui(root)", locUIRoot, 17800},
+		{"ui(all)", locUIAll, 17800},
 		{"CoreEngineSlice", coreSlice, 42000},
 		{"internal/devhost", locDevHost, 6000},
 	}

@@ -52,6 +52,7 @@ const (
 	nodeFlagViewport
 	nodeFlagReusedBuild
 	nodeFlagEmitted
+	nodeFlagDeferredLayout
 )
 
 const (
@@ -248,12 +249,15 @@ type HoverSpec struct {
 }
 
 type scrollNodeState struct {
-	state           *ScrollState
-	opts            ScrollOpts
-	sticky          *StickyOpts
-	chX, chY        rt.ChannelID
-	lastEmitScrollX float32
-	lastEmitScrollY float32
+	state             *ScrollState
+	opts              ScrollOpts
+	sticky            *StickyOpts
+	chX, chY          rt.ChannelID
+	lastEmitScrollX   float32
+	lastEmitScrollY   float32
+	hasDeferred       bool
+	lastLayoutScrollY float32
+	lastOverscan      float32
 }
 
 type anchorNodeState struct {

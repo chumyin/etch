@@ -12,12 +12,12 @@ func (v *View) measureNode(id NodeID, availW, availH float32, forceW, forceH, pa
 }
 
 func (v *View) measureNodeIndep(id NodeID, availW, availH float32, forceW, forceH, parentRTL bool) (w, h, baseline float32, indepW, indepH bool) {
-	hdr, st := &v.headers[id], &v.styles[id]
+	hdr, st := v.hdr(id), v.sty(id)
 	if hdr.Flags&nodeFlagCollapsed != 0 {
 		return 0, 0, 0, true, true
 	}
 
-	hasInsets := st.Pad != (Edge{}) || v.visuals[id].HasBorder
+	hasInsets := st.Pad != (Edge{}) || v.vis(id).HasBorder
 	hasLimits := hasSizeLimits(st)
 	if hdr.FirstChild == 0 && !hasInsets && !hasLimits && !st.HasCustom && hdr.Kind != nodeText && hdr.Kind != nodeScope {
 		if forceW || st.W.Kind != SizeFill {
@@ -42,7 +42,7 @@ func (v *View) measureNodeIndep(id NodeID, availW, availH float32, forceW, force
 	}
 
 	if hdr.Dirty&nodeDirtyAnyLayout == 0 || hdr.Dirty&nodeDirtyCacheCleared != 0 {
-		sl := &v.caches[id]
+		sl := v.cache(id)
 		modeMask := cacheFlags & (memoForceW | memoForceH | memoRTL)
 		if sl.flags&memoValid != 0 && (sl.flags&(memoForceW|memoForceH|memoRTL)) == modeMask {
 			wOK := sl.availW == availW || (!forceW && (sl.flags&memoIndepW != 0 || (sl.flags&memoFitW != 0 && availW >= sl.outW-1e-4 && availW <= sl.availW+1e-4)))
@@ -145,8 +145,8 @@ func (v *View) measureNodeIndep(id NodeID, availW, availH float32, forceW, force
 		var lineW, lineH, wrapMaxW, wrapTotH float32
 		lineCnt, lineCount := 0, 0
 		allIndepW, allIndepH := true, true
-		for ch := hdr.FirstChild; ch != 0; ch = v.headers[ch].NextSibling {
-			if v.headers[ch].Flags&nodeFlagCollapsed != 0 || v.isEffectiveFloat(ch) || v.isTransparentEmptyScope(ch) {
+		for ch := hdr.FirstChild; ch != 0; ch = v.hdr(ch).NextSibling {
+			if v.hdr(ch).Flags&nodeFlagCollapsed != 0 || v.isEffectiveFloat(ch) || v.isTransparentEmptyScope(ch) {
 				continue
 			}
 			cw, chSz, cb, ciW, ciH := v.measureNodeIndep(ch, innerAvailW, innerAvailH, false, false, rtl)
@@ -227,8 +227,8 @@ func (v *View) measureNodeIndep(id NodeID, availW, availH float32, forceW, force
 			}
 		}
 		allIndepW, allIndepH := true, true
-		for ch := hdr.FirstChild; ch != 0; ch = v.headers[ch].NextSibling {
-			if v.headers[ch].Flags&nodeFlagCollapsed != 0 || v.isEffectiveFloat(ch) || v.isTransparentEmptyScope(ch) {
+		for ch := hdr.FirstChild; ch != 0; ch = v.hdr(ch).NextSibling {
+			if v.hdr(ch).Flags&nodeFlagCollapsed != 0 || v.isEffectiveFloat(ch) || v.isTransparentEmptyScope(ch) {
 				continue
 			}
 			cw, chSz, cb, ciW, ciH := v.measureNodeIndep(ch, innerAvailW, innerAvailH, false, false, rtl)
@@ -309,18 +309,18 @@ func memoFlagBits(indepW, indepH, fitW bool) uint8 {
 }
 
 func (v *View) intrinsicWidths(id NodeID, availH float32, parentRTL bool) (minW, maxW float32) {
-	hdr := &v.headers[id]
+	hdr := v.hdr(id)
 	if hdr.Flags&nodeFlagCollapsed != 0 {
 		return 0, 0
 	}
 	rtl := v.resolveRTL(id, parentRTL)
 	var insets Edge
-	if v.styles[id].Pad != (Edge{}) || v.visuals[id].HasBorder {
+	if v.sty(id).Pad != (Edge{}) || v.vis(id).HasBorder {
 		insets = v.nodeContentInsets(id, rtl)
 	}
 	var cMinW float32
 	cMaxW := float32(math.MaxFloat32)
-	if hasSizeLimits(&v.styles[id]) {
+	if hasSizeLimits(v.sty(id)) {
 		cMinW, cMaxW, _, _, _ = v.sizeLimits(id, math.MaxFloat32, availH)
 	}
 
@@ -334,7 +334,7 @@ func (v *View) intrinsicWidths(id NodeID, availH float32, parentRTL bool) (minW,
 			minTW, maxTW := v.textSys.IntrinsicWidths(v.textParamsForRTL(tx, 0, rtl))
 			minW = min(max(minTW+insets.Left+insets.Right, cMinW), cMaxW)
 			maxW = min(max(maxTW+insets.Left+insets.Right, cMinW), cMaxW)
-			if szW := v.styles[id].W; szW.Kind == SizeFixed {
+			if szW := v.sty(id).W; szW.Kind == SizeFixed {
 				fw := min(max(szW.Val, cMinW), cMaxW)
 				return fw, fw
 			}
