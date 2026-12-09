@@ -379,6 +379,9 @@ func (v *View) Now() time.Duration {
 	if ns := v.frameNow.Load(); ns > 0 {
 		return time.Duration(ns)
 	}
+	if v.surf != nil && !v.surf.HasConn() {
+		return 0
+	}
 	return time.Since(v.baseTime)
 }
 
