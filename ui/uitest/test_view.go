@@ -93,9 +93,15 @@ func NewTestView(root func(*ui.Ctx), opts TestViewOptions) (*TestView, error) {
 	pxW := max(int(math.Round(float64(w)*float64(scale))), 1)
 	pxH := max(int(math.Round(float64(h)*float64(scale))), 1)
 
-	r, err := rt.NewOffscreenRenderer(backend, pxW, pxH, scale)
-	if err != nil {
-		return nil, err
+	var (
+		r   gpu.Renderer
+		err error
+	)
+	if backend != "noop" && backend != "none" {
+		r, err = rt.NewOffscreenRenderer(backend, pxW, pxH, scale)
+		if err != nil {
+			return nil, err
+		}
 	}
 
 	// Keep rt.Surface's internal renderer nil so Harness drives r.Render with
@@ -105,7 +111,7 @@ func NewTestView(root func(*ui.Ctx), opts TestViewOptions) (*TestView, error) {
 	if opts.ReducedMotion != nil {
 		surf.SetReducedMotion(*opts.ReducedMotion)
 	}
-	env := input.Env{Scale: float64(scale)}
+	env := input.Env{Scale: float64(scale), Focused: true, Active: true}
 	if opts.ReducedMotion != nil {
 		env.Preferences.ReduceMotion = *opts.ReducedMotion
 	}
@@ -185,7 +191,11 @@ func (h *Harness) StepFrame(dt time.Duration) bool {
 		h.accessTree = nil
 	}
 	if rendered || !h.renderedAny {
-		h.renderScene()
+		if h.Renderer != nil {
+			h.renderScene()
+		} else {
+			h.renderedAny = true
+		}
 		return true
 	}
 	return false
@@ -271,7 +281,26 @@ func (h *Harness) Readback() (w, height int, rgba []byte) {
 	if h == nil {
 		return 0, 0, nil
 	}
-	w, height, px := gpu.ReadbackPixels(h.Renderer, h.pxW, h.pxH, &h.readbackBuf)
+	r := h.Renderer
+	if r == nil && h.Surface != nil {
+		tmp, err := rt.NewOffscreenRenderer("software", h.pxW, h.pxH, h.scale)
+		if err != nil {
+			return 0, 0, nil
+		}
+		defer tmp.Destroy()
+		ws := h.Surface.WorkScene()
+		vp := geom.RectF{W: float64(h.width), H: float64(h.height)}
+		cull := rt.SelectSceneCullMode(tmp.Caps(), ws, 1, true)
+		var plan gpu.RDGPlan
+		var rdg gpu.RDGCompiler
+		rdg.Compile(ws, tmp.Caps(), cull, vp, &plan)
+		if _, err := tmp.Render(ws, &plan, h.resources); err != nil {
+			return 0, 0, nil
+		}
+		_ = tmp.Present()
+		r = tmp
+	}
+	w, height, px := gpu.ReadbackPixels(r, h.pxW, h.pxH, &h.readbackBuf)
 	if len(px) == 0 {
 		return w, height, nil
 	}

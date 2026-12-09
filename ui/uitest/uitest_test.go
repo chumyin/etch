@@ -283,3 +283,27 @@ func TestUITestShowDefinition(t *testing.T) {
 		t.Fatalf("definition font = %+v, want Georgia 16pt weight 600 italic", got.Font)
 	}
 }
+
+func TestUITestDefaultEnvAndNoopLazyReadback(t *testing.T) {
+	var env input.Env
+	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+		env = c.Env()
+		ui.Box(c).Size(ui.Px(32), ui.Px(32)).Bg(ui.RGBA(1, 0, 0, 1))
+	}, uitest.TestViewOptions{Width: 64, Height: 64, Scale: 1, Backend: "noop"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tv.Close()
+
+	tv.StepFrame(0)
+	if !env.Focused || !env.Active {
+		t.Fatalf("default NewTestView Env = {Focused:%v Active:%v}, want both true", env.Focused, env.Active)
+	}
+	w, h, px := tv.Readback()
+	if w != 64 || h != 64 || len(px) != 64*64*4 {
+		t.Fatalf("lazy noop Readback = (%d, %d, len=%d), want (64, 64, %d)", w, h, len(px), 64*64*4)
+	}
+	if px[0] < 200 || px[1] > 10 || px[2] > 10 || px[3] < 250 {
+		t.Fatalf("lazy noop Readback pixel (0,0) = %v, want opaque red", px[:4])
+	}
+}
