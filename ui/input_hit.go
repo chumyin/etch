@@ -13,7 +13,7 @@ func (v *View) nodeWindowBounds(id NodeID) geom.RectF {
 	if !v.nodeAlive(id) {
 		return geom.RectF{}
 	}
-	if v.surf != nil && v.surf.HitIndex() != nil {
+	if !v.asyncL2.Load() && v.surf != nil && v.surf.HitIndex() != nil {
 		if reg, ok := v.surf.HitIndex().Lookup(uint64(id), v.hdr(id).Gen); ok {
 			if ws := v.surf.WorkScene(); ws != nil && int(reg.XFIdx) < len(ws.Transforms) {
 				if pr, okP := scene.ProjectRectH(ws.Transforms[reg.XFIdx], reg.Bounds); okP {
@@ -28,7 +28,7 @@ func (v *View) nodeWindowBounds(id NodeID) geom.RectF {
 }
 
 func (v *View) nodeLocalCoords(id NodeID, wx, wy float32) (float32, float32) {
-	if v.surf != nil && v.surf.HitIndex() != nil && v.surf.WorkScene() != nil {
+	if !v.asyncL2.Load() && v.surf != nil && v.surf.HitIndex() != nil && v.surf.WorkScene() != nil {
 		if lx, ly, ok := v.surf.HitIndex().WorldToLocal(uint64(id), float64(wx), float64(wy), v.surf.WorkScene().Transforms); ok {
 			return float32(lx), float32(ly)
 		}

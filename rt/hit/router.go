@@ -2,6 +2,7 @@ package hit
 
 import (
 	"slices"
+	"sync"
 
 	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/gfx/scene"
@@ -37,6 +38,7 @@ type nodeGen struct {
 	gen  uint32
 }
 type Router struct {
+	mu                                           sync.Mutex
 	hoverChain                                   [maxHoverChain]nodeGen
 	hoverHandlers                                uint8
 	hoverLen, modalLen                           int
@@ -49,19 +51,55 @@ type Router struct {
 	hitsBuf                                      []Region
 }
 
-func NewRouter() *Router                   { return &Router{} }
-func (r *Router) SetPolicy(p RouterPolicy) { r.policy = p }
-func (r *Router) Policy() RouterPolicy     { return r.policy }
-func (r *Router) Hovered() uint64          { return r.hoverChain[0].node }
-func (r *Router) Pressed() uint64          { return r.pressed.node }
-func (r *Router) PressedGen() uint32       { return r.pressed.gen }
-func (r *Router) Captured() uint64         { return r.captured.node }
-func (r *Router) Focused() uint64          { return r.focused.node }
-func (r *Router) ClearModals()             { r.modalLen = 0 }
+func NewRouter() *Router { return &Router{} }
+func (r *Router) SetPolicy(p RouterPolicy) {
+	r.mu.Lock()
+	r.policy = p
+	r.mu.Unlock()
+}
+func (r *Router) Policy() RouterPolicy {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.policy
+}
+func (r *Router) Hovered() uint64 {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.hoverChain[0].node
+}
+func (r *Router) Pressed() uint64 {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.pressed.node
+}
+func (r *Router) PressedGen() uint32 {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.pressed.gen
+}
+func (r *Router) Captured() uint64 {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.captured.node
+}
+func (r *Router) Focused() uint64 {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.focused.node
+}
+func (r *Router) ClearModals() {
+	r.mu.Lock()
+	r.modalLen = 0
+	r.mu.Unlock()
+}
 func (r *Router) SetFocused(nodeID uint64, gen uint32) {
+	r.mu.Lock()
 	r.focused = pickNG(nodeID != 0, nodeGen{nodeID, gen})
+	r.mu.Unlock()
 }
 func (r *Router) HoveredChain(dst []uint64) []uint64 {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	out := dst[:0]
 	for i := range r.hoverLen {
 		out = append(out, r.hoverChain[i].node)
@@ -72,6 +110,8 @@ func (r *Router) PushModal(scope ModalScope) bool {
 	if r == nil || scope.ID == 0 {
 		return false
 	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	for i := range r.modalLen {
 		if r.modals[i].ID == scope.ID {
 			r.modals[i] = scope
@@ -88,6 +128,8 @@ func (r *Router) PushModal(scope ModalScope) bool {
 	return true
 }
 func (r *Router) PopModal(id uint64) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	for i := r.modalLen - 1; i >= 0 && id != 0; i-- {
 		if r.modals[i].ID == id {
 			copy(r.modals[i:r.modalLen-1], r.modals[i+1:r.modalLen])
@@ -98,6 +140,8 @@ func (r *Router) PopModal(id uint64) bool {
 	return false
 }
 func (r *Router) Reset() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	var dummy RouterResult
 	r.modalLen, r.downX, r.downY, r.cursor, r.hitsBuf = 0, 0, 0, input.CursorDefault, r.hitsBuf[:0]
 	r.clearLive(&dummy, true)
@@ -107,6 +151,8 @@ func (r *Router) Handle(ev input.SurfaceEvent, idx *Index, xforms []scene.Transf
 	if r == nil {
 		return res
 	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	switch ev.Kind {
 	case input.PointerMove:
 		r.handleMove(ev, idx, xforms, clips, viewport, &res)

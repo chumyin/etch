@@ -1,9 +1,12 @@
 package ui
 
 import (
+	"fmt"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/ekesti/etch/sys/input"
 )
 
 func TestAsyncL2Real30msStallZeroL1Drop(t *testing.T) {
@@ -80,4 +83,60 @@ func TestAsyncL2Real30msStallZeroL1Drop(t *testing.T) {
 		time.Sleep(4 * time.Millisecond)
 	}
 	t.Fatalf("timed out waiting for async L2 post-stall snapshot: builds=%d snapGen=%d", builds.Load(), v.Surface().WorkScene().SnapGen)
+}
+
+func TestAsyncL2ConcurrentEmitAndL1HitIndexRace(t *testing.T) {
+	tick := NewState(0)
+	v := NewHeadlessView(nil, 800, 600, 1, func(c *Ctx) {
+		n := tick.Get(c)
+		Col(c).Size(Px(800), Px(600)).Bg(Hex(0x0F172A)).Body(func() {
+			for i := range 8 {
+				Key(c, (n%2)*100+i, func() {
+					Row(c).Size(Px(300), Px(40)).Bg(Hex(0x1E293B)).
+						Focusable().
+						Interactive(Style{}.Bg(Hex(0x334155))).
+						OnClick(func(*InputEvent) {}).
+						Access(Access{Role: input.RoleButton, Label: fmt.Sprintf("Btn-%d-%d", n, i)}).
+						Body(func() {
+							Text(c, fmt.Sprintf("Item %d-%d", n, i))
+						})
+				})
+			}
+		})
+	}, ViewOptions{AsyncL2: true, DisableTasks: true})
+	defer v.Detach()
+
+	stop := make(chan struct{})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for i := 1; ; i++ {
+			select {
+			case <-stop:
+				return
+			default:
+				tick.Set(i)
+				time.Sleep(250 * time.Microsecond)
+			}
+		}
+	}()
+
+	dt := 8 * time.Millisecond
+	now := 16 * time.Millisecond
+	for i := range 100 {
+		y := float64(20 + (i%8)*40)
+		v.DispatchEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 60, Y: y})
+		if i%5 == 0 {
+			v.DispatchEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 60, Y: y, Clicks: 1})
+			v.DispatchEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 60, Y: y})
+		}
+		_, err := v.StepFrame(dt, now)
+		if err != nil {
+			t.Fatalf("StepFrame[%d]: %v", i, err)
+		}
+		now += dt
+		time.Sleep(400 * time.Microsecond)
+	}
+	close(stop)
+	<-done
 }

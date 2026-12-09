@@ -155,7 +155,7 @@ func (v *View) maybeStartDragOnMove(ev input.SurfaceEvent) bool {
 }
 
 func (v *View) findMatchingDropTarget(wx, wy float32, formats []transfer.Format, isLocal bool) NodeID {
-	if v.surf == nil || v.surf.HitIndex() == nil || v.surf.WorkScene() == nil {
+	if v.asyncL2.Load() || v.surf == nil || v.surf.HitIndex() == nil || v.surf.WorkScene() == nil {
 		return 0
 	}
 	idx, ws, topModal := v.surf.HitIndex(), v.surf.WorkScene(), v.topModalPortal()
