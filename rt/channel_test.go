@@ -7,7 +7,9 @@ import (
 
 	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/gfx/scene"
+	"github.com/ekesti/etch/rt/hit"
 	"github.com/ekesti/etch/rt/motion"
+	"github.com/ekesti/etch/sys/input"
 )
 
 func hasGoPointer(t reflect.Type) bool {
@@ -260,6 +262,7 @@ func TestScaleLockHysteresisAndFLIPTransition(t *testing.T) {
 	enc.Begin(s2, 2, 800, 600, 2, [4]float32{0, 0, 0, 1}, true)
 	xf2 := enc.PushTransform2D(scene.Transform2D{1, 0, 0, 1, 210, 20}, false)
 	enc.BindChannel(ChannelBind{
+		TargetKind:    TargetTransform2D,
 		TargetSlot:    uint32(xf2),
 		BaseTransform: scene.Transform2D{1, 0, 0, 1, 210, 20},
 		FLIPKey:       99,
@@ -396,5 +399,146 @@ func TestChannelSetResetsSettledSpringForReanimation(t *testing.T) {
 	v1, _ := bank.Value(ch)
 	if !active || v1 <= 0 || v1 >= 1 {
 		t.Fatalf("after Set(0)+Animate(1)+Step: active=%v val=%v, want active in (0, 1)", active, v1)
+	}
+}
+
+func TestNestedParentXFCompositionScrollFLIPAndDynamicChild(t *testing.T) {
+	bank := NewChannelBank()
+	scrollCh := bank.Create(ChanScroll, 0)
+	bank.ConfigureScroll(scrollCh, motion.ScrollSpec{MaxOffset: 500, ViewportSize: 200})
+
+	build := func(gen uint64, childX float32) *FrameSnapshot {
+		enc := NewEncoder()
+		snap := &FrameSnapshot{}
+		enc.Begin(snap, gen, 400, 300, 1, [4]float32{0, 0, 0, 1}, true)
+		scrollXF := enc.PushTransform2D(scene.Transform2D{1, 0, 0, 1, 0, 0}, true)
+		enc.BindChannel(ChannelBind{
+			TargetKind:    TargetTransform2D,
+			ChannelY:      scrollCh,
+			TargetSlot:    uint32(scrollXF),
+			BaseTransform: scene.Transform2D{1, 0, 0, 1, 0, 0},
+			AxisY:         -1,
+			Bounds:        geom.RectF{W: 400, H: 300},
+		})
+		childXF := enc.PushTransform2D(scene.Transform2D{1, 0, 0, 1, childX, 20}, false)
+		enc.BindChannel(ChannelBind{
+			TargetKind:    TargetTransform2D,
+			TargetSlot:    uint32(childXF),
+			ParentXF:      scrollXF,
+			BaseTransform: scene.Transform2D{1, 0, 0, 1, childX, 20},
+			FLIPKey:       777,
+			Bounds:        geom.RectF{X: float64(childX), Y: 20, W: 80, H: 30},
+		})
+		enc.PopTransform()
+		enc.PopTransform()
+		return snap
+	}
+
+	s1 := build(1, 10)
+	w1 := s1.Scene
+	bank.InstallSnapshot(s1)
+	bank.ApplyToScene(s1, &w1, nil)
+
+	bank.Set(scrollCh, 35)
+	s2 := build(2, 110)
+	w2 := s2.Scene
+	bank.InstallSnapshot(s2)
+	bank.StepAll(16*time.Millisecond, false)
+	bank.ApplyToScene(s2, &w2, nil)
+	got := w2.Transforms[2]
+	if got.H[0][3] >= 109.5 || got.H[1][3] != -15 {
+		t.Fatalf("composed child transform = (%v, %v), want X < 109.5 (FLIP pulled left) and Y == -15 (20 - 35 scroll)", got.H[0][3], got.H[1][3])
+	}
+}
+
+func TestActiveFLIPRemapsAndGuardsTargetSlotZero(t *testing.T) {
+	bank := NewChannelBank()
+	enc := NewEncoder()
+
+	s1 := &FrameSnapshot{}
+	enc.Begin(s1, 1, 400, 300, 1, [4]float32{0, 0, 0, 1}, true)
+	xf1 := enc.PushTransform2D(scene.Transform2D{1, 0, 0, 1, 10, 10}, false)
+	enc.BindChannel(ChannelBind{TargetKind: TargetTransform2D, TargetSlot: uint32(xf1), BaseTransform: scene.Transform2D{1, 0, 0, 1, 10, 10}, FLIPKey: 55, Bounds: geom.RectF{X: 10, Y: 10, W: 40, H: 20}})
+	w1 := s1.Scene
+	bank.InstallSnapshot(s1)
+	bank.ApplyToScene(s1, &w1, nil)
+
+	s2 := &FrameSnapshot{}
+	enc.Begin(s2, 2, 400, 300, 1, [4]float32{0, 0, 0, 1}, true)
+	xf2 := enc.PushTransform2D(scene.Transform2D{1, 0, 0, 1, 210, 10}, false)
+	enc.BindChannel(ChannelBind{TargetKind: TargetTransform2D, TargetSlot: uint32(xf2), BaseTransform: scene.Transform2D{1, 0, 0, 1, 210, 10}, FLIPKey: 55, Bounds: geom.RectF{X: 210, Y: 10, W: 40, H: 20}})
+	bank.InstallSnapshot(s2)
+
+	// Snapshot 3 replaces bind index 0 with TargetHoverChannel (TargetSlot=0) and moves FLIPKey 55 to bind index 1 (xfIdx=2).
+	s3 := &FrameSnapshot{}
+	enc.Begin(s3, 3, 400, 300, 1, [4]float32{0, 0, 0, 1}, true)
+	enc.BindChannel(ChannelBind{TargetKind: TargetHoverChannel, NodeID: 99, TargetSlot: 0})
+	_ = enc.PushTransform2D(scene.Transform2D{1, 0, 0, 1, 0, 0}, false)
+	xf3 := enc.PushTransform2D(scene.Transform2D{1, 0, 0, 1, 210, 10}, false)
+	enc.BindChannel(ChannelBind{TargetKind: TargetTransform2D, TargetSlot: uint32(xf3), BaseTransform: scene.Transform2D{1, 0, 0, 1, 210, 10}, FLIPKey: 55, Bounds: geom.RectF{X: 210, Y: 10, W: 40, H: 20}})
+	w3 := s3.Scene
+	ident := w3.Transforms[0]
+	bank.InstallSnapshot(s3)
+	bank.StepAll(16*time.Millisecond, false)
+	bank.ApplyToScene(s3, &w3, nil)
+
+	if w3.Transforms[0] != ident || w3.Transforms[0].FrontFacing == 0 {
+		t.Fatalf("work.Transforms[0] corrupted after ChannelBinds reorder: %+v != %+v", w3.Transforms[0], ident)
+	}
+	if w3.Transforms[xf3].H[0][3] >= 209.5 {
+		t.Fatalf("remapped FLIP transform slot %d did not animate: tx=%v", xf3, w3.Transforms[xf3].H[0][3])
+	}
+}
+
+func TestChannelBankAnimateImmediateSettlePublishes(t *testing.T) {
+	bank := NewChannelBank()
+	ch := bank.Create(ChanSpring, 0)
+	bank.Set(ch, 280.64264)
+	spec := motion.SpringSpec{Stiffness: 300, Damping: 30, Mass: 1, SettleEps: 0.001, VelocityEps: 0.005}
+	bank.Animate(ch, 280.64267, AnimSpec{Kind: ChanSpring, Spring: spec})
+	got, ok := bank.Value(ch)
+	if !ok || got != 280.64267 {
+		t.Fatalf("immediate-settle Animate published %v (ok=%v), want 280.64267", got, ok)
+	}
+}
+
+func TestSurfaceAccessTreeRefreshesBoundsAfterL1Transform(t *testing.T) {
+	s := NewSurface(nil, 400, 300, 1)
+	s.HandleEvent(input.SurfaceEvent{Kind: input.AccessibilityOn}, 0)
+	chY := s.CreateChannel(ChanConst, 0)
+
+	enc := NewEncoder()
+	snap := &FrameSnapshot{}
+	enc.Begin(snap, 1, 400, 300, 1, [4]float32{0, 0, 0, 1}, true)
+	xf := enc.PushTransform2D(scene.Transform2D{1, 0, 0, 1, 0, 0}, false)
+	enc.BindChannel(ChannelBind{
+		TargetKind:    TargetTransform2D,
+		ChannelY:      chY,
+		TargetSlot:    uint32(xf),
+		BaseTransform: scene.Transform2D{1, 0, 0, 1, 0, 0},
+		AxisY:         1,
+		Bounds:        geom.RectF{X: 10, Y: 20, W: 80, H: 30},
+	})
+	enc.AddHit(42, 1, geom.RectF{X: 10, Y: 20, W: 80, H: 30}, hit.FlagPressable, 0, 0, true)
+	enc.AddAccessNode(input.AccessNode{ID: 42, Role: input.RoleButton, Label: "Btn", Bounds: geom.RectF{X: 10, Y: 20, W: 80, H: 30}})
+	enc.PopTransform()
+
+	b := s.AcquireCommit()
+	CommitFromSnapshot(b, snap, 1)
+	s.PublishCommit(b)
+	if _, err := s.StepFrame(16*time.Millisecond, 16*time.Millisecond); err != nil {
+		t.Fatalf("StepFrame 1: %v", err)
+	}
+
+	s.SetChannel(chY, 120)
+	if _, err := s.StepFrame(16*time.Millisecond, 32*time.Millisecond); err != nil {
+		t.Fatalf("StepFrame 2: %v", err)
+	}
+	tree := s.AccessTree()
+	if tree == nil || len(tree.Nodes) == 0 {
+		t.Fatalf("expected AccessTree node, got %+v", tree)
+	}
+	if got := tree.Nodes[0].Bounds; got.Y != 140 {
+		t.Fatalf("projected AccessNode bounds = %+v, want Y == 140 after L1 SetChannel(120)", got)
 	}
 }

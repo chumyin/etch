@@ -787,3 +787,72 @@ func TestContextMenuReopensDuringExitTransition(t *testing.T) {
 		t.Fatal("expected RoleMenuItem after immediate reopen")
 	}
 }
+
+func TestMenuSubmenuResetsOnRapidCloseReopen(t *testing.T) {
+	t.Parallel()
+	open := ui.NewState(false)
+	items := []overlay.MenuItem{
+		{
+			ID:    "export",
+			Kind:  overlay.MenuSubmenu,
+			Label: "Export",
+			Children: []overlay.MenuItem{
+				{ID: "csv", Kind: overlay.MenuAction, Label: "CSV"},
+			},
+		},
+	}
+
+	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+		ui.Box(c).Fill().Body(func() {
+			overlay.Menu(c, open, items,
+				func(c *ui.Ctx, h ui.Handle, _ bool) {
+					h.Pos(20, 10).Size(ui.Px(90), ui.Px(28)).Body(func() {
+						ui.Text(c, "MenuBtn", text.Style{Size: 13})
+					})
+				},
+				func(c *ui.Ctx, h ui.Handle, item overlay.MenuItem, _ overlay.MenuRenderItemState) {
+					h.Size(ui.Px(100), ui.Px(26)).Body(func() {
+						ui.Text(c, item.Label, text.Style{Size: 13})
+					})
+				},
+				overlay.MenuOpts{
+					Transition: ui.TransitionSpec{Duration: 180 * time.Millisecond},
+				},
+			)
+		})
+	}, uitest.TestViewOptions{Width: 420, Height: 320, Scale: 1, Backend: "noop"})
+	if err != nil {
+		t.Fatalf("NewTestView: %v", err)
+	}
+	defer tv.Close()
+	tv.Harness.SetAccessibility(true)
+	tv.StepFrame(0)
+
+	open.Set(true)
+	tv.StepFrame(16 * time.Millisecond)
+	exp, ok := tv.FindByRole(input.RoleMenuItem, "Export")
+	if !ok {
+		t.Fatal("expected Export submenu trigger")
+	}
+	tv.Hover(exp)
+	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyRight})
+	tv.StepFrame(16 * time.Millisecond)
+	if _, ok := tv.FindByRole(input.RoleMenuItem, "CSV"); !ok {
+		t.Fatal("expected CSV submenu item after opening Export")
+	}
+
+	// Close and rapidly reopen during exit transition: stale openSub must be reset.
+	open.Set(false)
+	tv.StepFrame(16 * time.Millisecond)
+	open.Set(true)
+	tv.StepFrame(16 * time.Millisecond)
+	if expReopened, ok := tv.FindByRole(input.RoleMenuItem, "Export"); !ok || expReopened.IsExpanded() {
+		t.Fatalf("Export submenu remained expanded after close+reopen: ok=%v expanded=%v", ok, expReopened.IsExpanded())
+	}
+	for range 15 {
+		tv.StepFrame(16 * time.Millisecond)
+	}
+	if _, ok := tv.FindByRole(input.RoleMenuItem, "CSV"); ok {
+		t.Fatal("submenu CSV remained open after closing and reopening menu")
+	}
+}

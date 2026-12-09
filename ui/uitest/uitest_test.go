@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/gfx/text"
 	"github.com/ekesti/etch/sys/input"
 	"github.com/ekesti/etch/ui"
@@ -365,5 +366,183 @@ func TestTranslateYWorldBoundsAndHoverLeaseChain(t *testing.T) {
 	tv.Click(txt)
 	if !clicked {
 		t.Fatal("clicking translated child text did not trigger parent OnClick")
+	}
+}
+
+func TestReusedNodeFacetResetAndInputFlags(t *testing.T) {
+	mode := ui.NewState(true)
+	bgClicks, fgClicks := 0, 0
+	var fgKey ui.NodeKey
+
+	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+		m := mode.Get(c)
+		ui.Box(c).Pos(0, 0).Size(ui.Px(200), ui.Px(200)).Body(func() {
+			ui.Box(c).Float().Pos(0, 0).Size(ui.Px(200), ui.Px(200)).
+				Focusable().
+				OnClick(func(*ui.InputEvent) { bgClicks++ }).
+				Access(ui.Access{Role: input.RoleButton, Label: "BG"})
+			fg := ui.Box(c).Float().Pos(20, 20)
+			fgKey = fg.Key()
+			if m {
+				fg.Size(ui.Px(80), ui.Px(40)).TransformOrigin(0, 0).Scale(1.5).Translate(10, 10).ZOrder(5).
+					Input(ui.Input{Opaque: true, PreserveFocus: true}).
+					OnClick(func(*ui.InputEvent) { fgClicks++ }).
+					Access(ui.Access{Role: input.RoleButton, Label: "FG"})
+			} else {
+				fg.Size(ui.Px(60), ui.Px(30)).PassThrough().Access(ui.Access{Role: input.RoleButton, Label: "FG"})
+			}
+		})
+	}, uitest.TestViewOptions{Width: 200, Height: 200, Scale: 1, Backend: "noop"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tv.Close()
+	tv.Harness.SetAccessibility(true)
+	tv.StepFrame(0)
+
+	// Focus BG first, then click FG (PreserveFocus + Opaque): BG stays focused, fgClicks=1, bgClicks=0.
+	bgNode, _ := tv.FindByRole(input.RoleButton, "BG")
+	tv.View.Focus(bgNode.Key)
+	tv.StepFrame(0)
+	tv.ClickAt(45, 45)
+	if fgClicks != 1 || bgClicks != 0 {
+		t.Fatalf("mode=true opaque click: fg=%d bg=%d, want fg=1 bg=0", fgClicks, bgClicks)
+	}
+	if !tv.View.IsFocused(bgNode.Key) {
+		t.Fatal("PreserveFocus on FG cleared BG focus")
+	}
+
+	// Switch to mode=false: reused node resets Size/Scale/Translate/ZOrder/OnClick and PassThrough allows BG click through.
+	mode.Set(false)
+	tv.StepFrame(16 * time.Millisecond)
+	fg, ok := tv.FindByRole(input.RoleButton, "FG")
+	if !ok || fg.Bounds.W != 60 || fg.Bounds.H != 30 {
+		t.Fatalf("reused FG bounds = %+v (ok=%v), want 60x30 after reset (key=%v)", fg.Bounds, ok, fgKey)
+	}
+	tv.ClickAt(40, 30)
+	if fgClicks != 1 || bgClicks != 1 {
+		t.Fatalf("mode=false passThrough click: fg=%d bg=%d, want fg=1 bg=1", fgClicks, bgClicks)
+	}
+}
+
+func TestScrollStateOffsetClampOnShrink(t *testing.T) {
+	items := ui.NewState(40)
+	var ss *ui.ScrollState
+	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+		ss = ui.UseScrollState(c)
+		ui.Col(c).Size(ui.Px(120), ui.Px(100)).Scroll(ui.ScrollOpts{Axes: ui.ScrollVertical, State: ss}).Body(func() {
+			n := items.Get(c)
+			for i := 0; i < n; i++ {
+				ui.Box(c).Size(ui.Px(120), ui.Px(30))
+			}
+		})
+	}, uitest.TestViewOptions{Width: 120, Height: 100, Scale: 1, Backend: "noop"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tv.Close()
+	tv.StepFrame(0)
+
+	ss.ScrollTo(0, 600)
+	tv.StepFrame(16 * time.Millisecond)
+	if _, sy := ss.Offset(); sy < 500 {
+		t.Fatalf("initial scrolled offset = %v, want >= 500", sy)
+	}
+
+	items.Set(5)
+	tv.StepFrame(16 * time.Millisecond)
+	if _, off := ss.Offset(); off > 50.5 {
+		t.Fatalf("shrunk content ScrollState.Offset().Y = %v, want <= 50 (clamped to 150-100)", off)
+	}
+}
+
+func TestOnLayoutMultiPassAndRelayoutBoundarySelfResize(t *testing.T) {
+	targetH := ui.NewState[float32](60)
+	var measuredH float32
+	var boundBounds geom.RectF
+	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+		h := targetH.Get(c)
+		ui.Box(c).Pos(0, 0).Size(ui.Px(100), ui.Px(h)).Clip(ui.ClipRect).RelayoutBoundary().
+			OnLayout(func(b, _ geom.RectF) {
+				boundBounds = b
+				if measuredH != float32(b.H) {
+					measuredH = float32(b.H)
+					if h < 120 {
+						targetH.Set(120)
+					}
+				}
+			}).
+			Body(func() {
+				ui.Box(c).Fill().Access(ui.Access{Role: input.RoleGroup, Label: "Inner"})
+			})
+	}, uitest.TestViewOptions{Width: 200, Height: 200, Scale: 1, Backend: "noop"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tv.Close()
+	tv.StepFrame(0)
+
+	if boundBounds.H != 120 || measuredH != 120 {
+		t.Fatalf("multi-pass OnLayout + RelayoutBoundary self-resize: boundH=%v measuredH=%v, want 120", boundBounds.H, measuredH)
+	}
+}
+
+func TestSameFrameInstantSetChannelPreservedAcrossRelayoutPass(t *testing.T) {
+	phase := ui.NewState(0)
+	var hold bool
+	var samples []float32
+	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+		p := phase.Get(c)
+		box := ui.Box(c).Pos(0, 0).Size(ui.Px(80), ui.Px(float32(40+p*20))).OnLayout(func(_, _ geom.RectF) {
+			if hold {
+				hold = false
+				phase.Set(2)
+			}
+		})
+		if p == 0 {
+			ui.AnimateFloat(c, 1, ui.SpringSpec{Stiffness: 200, Damping: 20, Instant: true})
+		} else if hold {
+			ui.AnimateFloat(c, 0, ui.SpringSpec{Instant: true})
+		} else {
+			v := ui.AnimateFloat(c, 1, ui.SpringSpec{Stiffness: 200, Damping: 20})
+			samples = append(samples, v)
+		}
+		_ = box
+	}, uitest.TestViewOptions{Width: 200, Height: 200, Scale: 1, Backend: "noop"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tv.Close()
+	tv.StepFrame(0)
+
+	hold = true
+	phase.Set(1)
+	tv.StepFrame(16 * time.Millisecond)
+	if len(samples) == 0 || samples[0] > 0.5 {
+		t.Fatalf("same-frame instant SetChannel(0) before relayout pass was lost: samples=%v", samples)
+	}
+}
+
+func TestUITestNoopReadbackRendersTextGlyphs(t *testing.T) {
+	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+		ui.Box(c).Size(ui.Px(160), ui.Px(48)).Bg(ui.RGBA(0, 0, 0, 1)).Body(func() {
+			ui.Text(c, "MMMM", text.Style{Size: 20}).Fg(ui.RGBA(1, 1, 1, 1))
+		})
+	}, uitest.TestViewOptions{Width: 160, Height: 48, Scale: 1, Backend: "noop"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tv.Close()
+	tv.StepFrame(0)
+
+	w, h, px := tv.Readback()
+	lit := 0
+	for i := 0; i+3 < len(px); i += 4 {
+		if px[i] > 60 || px[i+1] > 60 || px[i+2] > 60 {
+			lit++
+		}
+	}
+	if w != 160 || h != 48 || lit == 0 {
+		t.Fatalf("noop Readback rendered %d lit glyph pixels (w=%d h=%d), want > 0", lit, w, h)
 	}
 }
