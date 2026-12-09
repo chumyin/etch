@@ -29,9 +29,10 @@ constant uint FLAG_CURVE_EVENODD  = 1u << 12;
 constant uint FLAG_FILTER_NEAREST = 1u << 14;
 constant uint FLAG_EXTERNAL_TEX   = 1u << 15;
 
-constant uint CLIP_FLAG_SQUIRCLE = 1u << 0;
-constant uint CLIP_FLAG_BEVEL    = 1u << 1;
-constant uint CLIP_FLAG_UNIFORM  = 1u << 2;
+constant uint CLIP_FLAG_SQUIRCLE  = 1u << 0;
+constant uint CLIP_FLAG_BEVEL     = 1u << 1;
+constant uint CLIP_FLAG_UNIFORM   = 1u << 2;
+constant uint CLIP_FLAG_AXIS_RECT = 1u << 3;
 
 constant uint PATCH_ITEM   = 1u << 0;
 constant uint PATCH_BOUNDS = 1u << 1;
@@ -464,8 +465,8 @@ kernel void cs_scatter_patch(const device PatchRec* patches [[buffer(0)]],
     }
 }
 
-static inline bool cull_project_hit(CullBounds b, const device TransformGPU* xforms,
-                                    const device float4* dirtyRects, constant FrameUniforms& uni) {
+static inline bool cull_project_hit(CullBounds b, Item it, const device TransformGPU* xforms,
+                                    const device ClipNode* clips, const device float4* dirtyRects, constant FrameUniforms& uni) {
     if (b.lx1 <= b.lx0 || b.ly1 <= b.ly0) return false;
     TransformGPU xf = xforms[b.xfFlags & 0xFFFFu];
     if (xf.frontFacing == 0u) return false;
@@ -475,6 +476,12 @@ static inline bool cull_project_hit(CullBounds b, const device TransformGPU* xfo
         float px1 = xf.H[0].x * b.lx1 + xf.H[0].w, py1 = xf.H[1].y * b.ly1 + xf.H[1].w;
         sx0 = min(px0, px1); sx1 = max(px0, px1);
         sy0 = min(py0, py1); sy1 = max(py0, py1);
+        if (it.clipIdx >= 0 && (clips[it.clipIdx].flags & CLIP_FLAG_AXIS_RECT) != 0u) {
+            float4 cr = clips[it.clipIdx].rect;
+            sx0 = max(sx0, cr.x); sy0 = max(sy0, cr.y);
+            sx1 = min(sx1, cr.x + cr.z); sy1 = min(sy1, cr.y + cr.w);
+            if (sx1 <= sx0 || sy1 <= sy0) return false;
+        }
     } else {
         float2 cs[4] = {float2(b.lx0, b.ly0), float2(b.lx1, b.ly0), float2(b.lx1, b.ly1), float2(b.lx0, b.ly1)};
         sx0 = 1e9f; sy0 = 1e9f; sx1 = -1e9f; sy1 = -1e9f;
@@ -496,14 +503,17 @@ static inline bool cull_project_hit(CullBounds b, const device TransformGPU* xfo
     return false;
 }
 
-static inline bool is_earlyz_opaque(Item it, uint xfFlags) {
-    return (it.kind & 0xFFu) == KIND_RECT && ((xfFlags >> 16u) & FLAG_OPAQUE_RECT) != 0u && it.clipIdx < 0 && it.param.x == 0.0f;
+static inline bool is_earlyz_opaque(Item it, uint xfFlags, const device ClipNode* clips, const device TransformGPU* xforms) {
+    if ((it.kind & 0xFFu) != KIND_RECT || ((xfFlags >> 16u) & FLAG_OPAQUE_RECT) == 0u || it.param.x != 0.0f) return false;
+    if (it.clipIdx < 0) return true;
+    TransformGPU xf = xforms[xfFlags & 0xFFFFu];
+    return xf.isAxisAligned != 0u && xf.isPersp == 0u && (clips[it.clipIdx].flags & CLIP_FLAG_AXIS_RECT) != 0u;
 }
 
 kernel void cs_cull(const device CullBounds* bounds [[buffer(0)]], const device TransformGPU* xforms [[buffer(1)]],
                     const device float4* dirtyRects [[buffer(2)]], device uint* counts [[buffer(3)]],
                     const device Item* items [[buffer(4)]], const device SpanChunkGPU* chunks [[buffer(5)]],
-                    constant FrameUniforms& uni [[buffer(6)]],
+                    constant FrameUniforms& uni [[buffer(6)]], const device ClipNode* clips [[buffer(7)]],
                     uint tgid [[threadgroup_position_in_grid]], uint lid [[thread_position_in_threadgroup]],
                     uint lane [[thread_index_in_simdgroup]], uint sg [[simdgroup_index_in_threadgroup]],
                     uint numSG [[simdgroups_per_threadgroup]]) {
@@ -514,9 +524,10 @@ kernel void cs_cull(const device CullBounds* bounds [[buffer(0)]], const device 
     if (lid < ck.itemCount) {
         uint i = ck.firstItem + lid;
         CullBounds b = bounds[i];
-        if (cull_project_hit(b, xforms, dirtyRects, uni)) {
+        Item it = items[i];
+        if (cull_project_hit(b, it, xforms, clips, dirtyRects, uni)) {
             gAll = max(b.glyphCount, 1u);
-            if (is_earlyz_opaque(items[i], b.xfFlags)) gOpq = 1u;
+            if (is_earlyz_opaque(it, b.xfFlags, clips, xforms)) gOpq = 1u;
         }
     }
     uint sAll = simd_sum(gAll), sOpq = simd_sum(gOpq);
@@ -558,7 +569,7 @@ kernel void cs_cull_scatter(const device CullBounds* bounds [[buffer(0)]], const
                             const device float4* dirtyRects [[buffer(2)]], const device uint* offsets [[buffer(3)]],
                             device uint* visAllIds [[buffer(4)]], device uint* visOpqIds [[buffer(5)]],
                             const device Item* items [[buffer(6)]], const device SpanChunkGPU* chunks [[buffer(7)]],
-                            constant FrameUniforms& uni [[buffer(8)]],
+                            constant FrameUniforms& uni [[buffer(8)]], const device ClipNode* clips [[buffer(9)]],
                             uint tgid [[threadgroup_position_in_grid]], uint lid [[thread_position_in_threadgroup]],
                             uint lane [[thread_index_in_simdgroup]], uint sg [[simdgroup_index_in_threadgroup]]) {
     threadgroup uint sgAllBase[8], sgOpqBase[8];
@@ -567,9 +578,10 @@ kernel void cs_cull_scatter(const device CullBounds* bounds [[buffer(0)]], const
     uint gAll = 0u, gOpq = 0u, idx = ck.firstItem + lid;
     if (lid < ck.itemCount) {
         CullBounds b = bounds[idx];
-        if (cull_project_hit(b, xforms, dirtyRects, uni)) {
+        Item it = items[idx];
+        if (cull_project_hit(b, it, xforms, clips, dirtyRects, uni)) {
             gAll = max(b.glyphCount, 1u);
-            if (is_earlyz_opaque(items[idx], b.xfFlags)) gOpq = 1u;
+            if (is_earlyz_opaque(it, b.xfFlags, clips, xforms)) gOpq = 1u;
         }
     }
     uint pAll = simd_prefix_exclusive_sum(gAll), pOpq = simd_prefix_exclusive_sum(gOpq);
@@ -670,10 +682,26 @@ static inline float4 item_bbox(Item it, uint subIdx, const device GlyphInst* gly
 
 struct OpaqueVSOut { float4 pos [[position]]; half4 color [[flat]]; };
 
+static inline float3 clamp_axis_clip_vertex(Item it, TransformGPU xf, float4 bb, float2 c,
+                                              const device ClipNode* clips, thread bool& culled) {
+    if (it.clipIdx >= 0 && xf.isAxisAligned != 0u && xf.isPersp == 0u && (clips[it.clipIdx].flags & CLIP_FLAG_AXIS_RECT) != 0u) {
+        float3 p0 = xform_fwd(xf, bb.xy), p1 = xform_fwd(xf, bb.xy + bb.zw);
+        float4 cr = clips[it.clipIdx].rect;
+        float2 w0 = max(min(p0.xy, p1.xy), cr.xy);
+        float2 w1 = min(max(p0.xy, p1.xy), cr.xy + cr.zw);
+        if (w1.x <= w0.x || w1.y <= w0.y) {
+            culled = true;
+            return float3(0.0f);
+        }
+        return float3(mix(w0, w1, c), p0.z);
+    }
+    return xform_fwd(xf, bb.xy + c * bb.zw);
+}
+
 vertex OpaqueVSOut vs_earlyz(uint vid [[vertex_id]], uint iid [[instance_id]],
                             const device Item* items [[buffer(0)]], const device TransformGPU* xforms [[buffer(1)]],
                             const device uint* drawIndices [[buffer(5)]], constant FrameUniforms& uni [[buffer(6)]],
-                            const device ParamEntry* params [[buffer(7)]]) {
+                            const device ParamEntry* params [[buffer(7)]], const device ClipNode* clips [[buffer(8)]]) {
     uint itemIdx = drawIndices[iid];
     Item it = items[itemIdx];
     TransformGPU xf = xforms[it.xfFlags & 0xFFFFu];
@@ -683,7 +711,9 @@ vertex OpaqueVSOut vs_earlyz(uint vid [[vertex_id]], uint iid [[instance_id]],
     float4 bb = float4(it.geom.x + inset, it.geom.y + inset, max(0.0f, it.geom.z - 2.0f * inset), max(0.0f, it.geom.w - 2.0f * inset));
     if (bb.z <= 0.0f || bb.w <= 0.0f) return { float4(-2.0f, -2.0f, 1.0f, 1.0f), half4(0.0h) };
     float2 c = float2(float(vid & 1u), float(vid >> 1u));
-    float3 w = xform_fwd(xf, bb.xy + c * bb.zw);
+    bool culled = false;
+    float3 w = clamp_axis_clip_vertex(it, xf, bb, c, clips, culled);
+    if (culled) return { float4(-2.0f, -2.0f, 1.0f, 1.0f), half4(0.0h) };
     float zA = (1.0f - (float(itemIdx) + 1.25f) / float(uni.itemCount + 2u)) * w.z;
     float4 baseColF = ((flags & FLAG_PARAM_COLOR) != 0u && paramID != 0u) ? params[paramID].color : it.color0;
     return { float4(dip_to_ndc_xy(w.xy, w.z, uni), zA, w.z), half4(baseColF) };
@@ -695,13 +725,15 @@ vertex VSOut vs_unified(uint vid [[vertex_id]], uint iid [[instance_id]],
                         const device Item* items [[buffer(0)]], const device TransformGPU* xforms [[buffer(1)]],
                         const device GlyphInst* glyphInsts [[buffer(2)]], const device GlyphMetric* glyphMetrics [[buffer(3)]],
                         const device CurveShapeGPU* curveShapes [[buffer(4)]], const device uint* drawIndices [[buffer(5)]],
-                        constant FrameUniforms& uni [[buffer(6)]]) {
+                        constant FrameUniforms& uni [[buffer(6)]], const device ClipNode* clips [[buffer(8)]]) {
     uint raw = drawIndices[iid], itemIdx = raw & 0xFFFFFu;
     Item it = items[itemIdx];
     TransformGPU xf = xforms[it.xfFlags & 0xFFFFu];
     float4 bb = item_bbox(it, raw >> 20u, glyphInsts, glyphMetrics, curveShapes, 1.5f * xf.invScaleMax / max(uni.scale, 1e-4f));
     float2 c = float2(float(vid & 1u), float(vid >> 1u));
-    float3 w = xform_fwd(xf, bb.xy + c * bb.zw);
+    bool culled = false;
+    float3 w = clamp_axis_clip_vertex(it, xf, bb, c, clips, culled);
+    if (culled) return { float4(-2.0f, -2.0f, 1.0f, 1.0f), raw };
     float zB = (1.0f - (float(itemIdx) + 1.0f) / float(uni.itemCount + 2u)) * w.z;
     return { float4(dip_to_ndc_xy(w.xy, w.z, uni), zB, w.z), raw };
 }
@@ -718,10 +750,12 @@ static inline half4 eval_unified_item(uint rawId, float2 fragPosPx,
     uint itemIdx = rawId & 0xFFFFFu, subIdx = rawId >> 20u;
     Item it = items[itemIdx];
     float2 screenDIP = (fragPosPx / max(uni.scale, 1e-4f) - float2(uni.dstOffX, uni.dstOffY)) + float2(uni.originX, uni.originY);
-    half clipCov = (it.clipIdx >= 0) ? eval_clip_chain(screenDIP, it.clipIdx, uni.scale, clips, xforms) : half(1.0h);
-    if (clipCov <= half(0.001h)) return half4(0.0h);
-
     TransformGPU xf = xforms[it.xfFlags & 0xFFFFu];
+    half clipCov = half(1.0h);
+    if (it.clipIdx >= 0 && ((clips[it.clipIdx].flags & CLIP_FLAG_AXIS_RECT) == 0u || xf.isAxisAligned == 0u || xf.isPersp != 0u)) {
+        clipCov = eval_clip_chain(screenDIP, it.clipIdx, uni.scale, clips, xforms);
+        if (clipCov <= half(0.001h)) return half4(0.0h);
+    }
     float2 px = xform_inv(xf, screenDIP);
     float pxPerDIP = uni.scale / max(xf.invScaleMax, 1e-4f);
     uint flags = it.xfFlags >> 16u, kind = it.kind & 0xFFu, paramID = (it.kind >> 8u) & 0xFFFFu;

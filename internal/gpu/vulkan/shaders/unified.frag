@@ -328,10 +328,12 @@ void main() {
     uint itemIdx = v_rawId & 0xFFFFFu, subIdx = v_rawId >> 20u;
     Item it = items[itemIdx];
     vec2 screenDIP = (gl_FragCoord.xy / max(u.scale, 1e-4) - vec2(u.dstOffX, u.dstOffY)) + vec2(u.originX, u.originY);
-    float clipCov = (it.clipIdx >= 0) ? eval_clip_chain(screenDIP, it.clipIdx) : 1.0;
-    if (clipCov <= 0.001) discard;
-
     TransformGPU xf = xforms[it.xfFlags & 0xFFFFu];
+    float clipCov = 1.0;
+    if (it.clipIdx >= 0 && ((clips[it.clipIdx].flags & CLIP_FLAG_AXIS_RECT) == 0u || xf.isAxisAligned == 0u || xf.isPersp != 0u)) {
+        clipCov = eval_clip_chain(screenDIP, it.clipIdx);
+        if (clipCov <= 0.001) discard;
+    }
     vec2 px = xform_inv(xf, screenDIP);
     float pxPerDIP = u.scale / max(xf.invScaleMax, 1e-4);
     uint flags = it.xfFlags >> 16u, kind = it.kind & 0xFFu, paramID = (it.kind >> 8u) & 0xFFFFu;

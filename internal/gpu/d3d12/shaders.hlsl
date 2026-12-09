@@ -26,9 +26,10 @@ static const uint FLAG_CURVE_EVENODD  = 1u << 12;
 static const uint FLAG_FILTER_NEAREST = 1u << 14;
 static const uint FLAG_EXTERNAL_TEX   = 1u << 15;
 
-static const uint CLIP_FLAG_SQUIRCLE = 1u << 0;
-static const uint CLIP_FLAG_BEVEL    = 1u << 1;
-static const uint CLIP_FLAG_UNIFORM  = 1u << 2;
+static const uint CLIP_FLAG_SQUIRCLE  = 1u << 0;
+static const uint CLIP_FLAG_BEVEL     = 1u << 1;
+static const uint CLIP_FLAG_UNIFORM   = 1u << 2;
+static const uint CLIP_FLAG_AXIS_RECT = 1u << 3;
 
 static const uint PATCH_ITEM   = 1u << 0;
 static const uint PATCH_BOUNDS = 1u << 1;
@@ -613,8 +614,8 @@ void cs_scatter_patch(uint3 tid : SV_DispatchThreadID) {
     }
 }
 
-bool cull_project_hit(CullBounds b, StructuredBuffer<TransformGPU> xforms,
-                      StructuredBuffer<float4> dirtyRects, FrameUniforms uni) {
+bool cull_project_hit(CullBounds b, Item it, StructuredBuffer<TransformGPU> xforms,
+                      StructuredBuffer<ClipNode> clips, StructuredBuffer<float4> dirtyRects, FrameUniforms uni) {
     if (b.lx1 <= b.lx0 || b.ly1 <= b.ly0) return false;
     TransformGPU xf = xforms[b.xfFlags & 0xFFFFu];
     if (xf.frontFacing == 0u) return false;
@@ -624,6 +625,12 @@ bool cull_project_hit(CullBounds b, StructuredBuffer<TransformGPU> xforms,
         float px1 = xf.H[0].x * b.lx1 + xf.H[0].w, py1 = xf.H[1].y * b.ly1 + xf.H[1].w;
         sx0 = min(px0, px1); sx1 = max(px0, px1);
         sy0 = min(py0, py1); sy1 = max(py0, py1);
+        if (it.clipIdx >= 0 && (clips[it.clipIdx].flags & CLIP_FLAG_AXIS_RECT) != 0u) {
+            float4 cr = clips[it.clipIdx].rect;
+            sx0 = max(sx0, cr.x); sy0 = max(sy0, cr.y);
+            sx1 = min(sx1, cr.x + cr.z); sy1 = min(sy1, cr.y + cr.w);
+            if (sx1 <= sx0 || sy1 <= sy0) return false;
+        }
     } else {
         float2 cs[4] = {float2(b.lx0, b.ly0), float2(b.lx1, b.ly0), float2(b.lx1, b.ly1), float2(b.lx0, b.ly1)};
         sx0 = 1e9; sy0 = 1e9; sx1 = -1e9; sy1 = -1e9;
@@ -645,8 +652,11 @@ bool cull_project_hit(CullBounds b, StructuredBuffer<TransformGPU> xforms,
     return false;
 }
 
-bool is_earlyz_opaque(Item it, uint xfFlags) {
-    return (it.kind & 0xFFu) == KIND_RECT && ((xfFlags >> 16u) & FLAG_OPAQUE_RECT) != 0u && it.clipIdx < 0 && it.param.x == 0.0;
+bool is_earlyz_opaque(Item it, uint xfFlags, StructuredBuffer<ClipNode> clips, StructuredBuffer<TransformGPU> xforms) {
+    if ((it.kind & 0xFFu) != KIND_RECT || ((xfFlags >> 16u) & FLAG_OPAQUE_RECT) == 0u || it.param.x != 0.0) return false;
+    if (it.clipIdx < 0) return true;
+    TransformGPU xf = xforms[xfFlags & 0xFFFFu];
+    return xf.isAxisAligned != 0u && xf.isPersp == 0u && (clips[it.clipIdx].flags & CLIP_FLAG_AXIS_RECT) != 0u;
 }
 
 groupshared uint gs_all[16];
@@ -660,6 +670,7 @@ void cs_cull(uint3 tgid3 : SV_GroupID, uint3 lid3 : SV_GroupThreadID) {
     uint hb = g_idx[0].y;
     StructuredBuffer<CullBounds>   bounds     = ResourceDescriptorHeap[hb + HEAP_BOUNDS];
     StructuredBuffer<TransformGPU> xforms     = ResourceDescriptorHeap[hb + HEAP_XFORMS];
+    StructuredBuffer<ClipNode>     clips      = ResourceDescriptorHeap[hb + HEAP_CLIPS];
     StructuredBuffer<float4>       dirtyRects = ResourceDescriptorHeap[hb + HEAP_DIRTY_RECTS];
     StructuredBuffer<Item>         items      = ResourceDescriptorHeap[hb + HEAP_ITEMS];
     StructuredBuffer<SpanChunkGPU> chunks     = ResourceDescriptorHeap[hb + HEAP_CHUNKS];
@@ -670,9 +681,10 @@ void cs_cull(uint3 tgid3 : SV_GroupID, uint3 lid3 : SV_GroupThreadID) {
     if (lid < ck.itemCount) {
         uint i = ck.firstItem + lid;
         CullBounds b = bounds[i];
-        if (cull_project_hit(b, xforms, dirtyRects, uni)) {
+        Item it = items[i];
+        if (cull_project_hit(b, it, xforms, clips, dirtyRects, uni)) {
             gAll = max(b.glyphCount, 1u);
-            if (is_earlyz_opaque(items[i], b.xfFlags)) gOpq = 1u;
+            if (is_earlyz_opaque(it, b.xfFlags, clips, xforms)) gOpq = 1u;
         }
     }
     uint sAll = WaveActiveSum(gAll), sOpq = WaveActiveSum(gOpq);
@@ -739,6 +751,7 @@ void cs_cull_scatter(uint3 tgid3 : SV_GroupID, uint3 lid3 : SV_GroupThreadID) {
     uint hb = g_idx[0].y;
     StructuredBuffer<CullBounds>   bounds     = ResourceDescriptorHeap[hb + HEAP_BOUNDS];
     StructuredBuffer<TransformGPU> xforms     = ResourceDescriptorHeap[hb + HEAP_XFORMS];
+    StructuredBuffer<ClipNode>     clips      = ResourceDescriptorHeap[hb + HEAP_CLIPS];
     StructuredBuffer<float4>       dirtyRects = ResourceDescriptorHeap[hb + HEAP_DIRTY_RECTS];
     StructuredBuffer<uint>         offsets    = ResourceDescriptorHeap[hb + HEAP_CULL_OFFSETS];
     RWStructuredBuffer<uint>       visAllIds  = ResourceDescriptorHeap[hb + HEAP_VIS_ALL_UAV];
@@ -750,9 +763,10 @@ void cs_cull_scatter(uint3 tgid3 : SV_GroupID, uint3 lid3 : SV_GroupThreadID) {
     uint gAll = 0u, gOpq = 0u, idx = ck.firstItem + lid;
     if (lid < ck.itemCount) {
         CullBounds b = bounds[idx];
-        if (cull_project_hit(b, xforms, dirtyRects, uni)) {
+        Item it = items[idx];
+        if (cull_project_hit(b, it, xforms, clips, dirtyRects, uni)) {
             gAll = max(b.glyphCount, 1u);
-            if (is_earlyz_opaque(items[idx], b.xfFlags)) gOpq = 1u;
+            if (is_earlyz_opaque(it, b.xfFlags, clips, xforms)) gOpq = 1u;
         }
     }
     uint pAll = WavePrefixSum(gAll), pOpq = WavePrefixSum(gOpq);
@@ -897,6 +911,7 @@ OpaqueVSOut vs_earlyz(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
     uint hb = g_idx[0].y;
     StructuredBuffer<Item>         items       = ResourceDescriptorHeap[hb + HEAP_ITEMS];
     StructuredBuffer<TransformGPU> xforms      = ResourceDescriptorHeap[hb + HEAP_XFORMS];
+    StructuredBuffer<ClipNode>     clips       = ResourceDescriptorHeap[hb + HEAP_CLIPS];
     StructuredBuffer<uint>         drawIndices = ResourceDescriptorHeap[hb + g_idx[0].z];
     StructuredBuffer<ParamEntry>   params      = ResourceDescriptorHeap[hb + HEAP_PARAMS];
 
@@ -914,7 +929,20 @@ OpaqueVSOut vs_earlyz(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
         return o;
     }
     float2 c = float2(float(vid & 1u), float(vid >> 1u));
-    float3 w = xform_fwd(xf, bb.xy + c * bb.zw);
+    float3 w;
+    if (it.clipIdx >= 0 && xf.isAxisAligned != 0u && xf.isPersp == 0u && (clips[it.clipIdx].flags & CLIP_FLAG_AXIS_RECT) != 0u) {
+        float3 p0 = xform_fwd(xf, bb.xy), p1 = xform_fwd(xf, bb.xy + bb.zw);
+        float4 cr = clips[it.clipIdx].rect;
+        float2 w0 = max(min(p0.xy, p1.xy), cr.xy), w1 = min(max(p0.xy, p1.xy), cr.xy + cr.zw);
+        if (w1.x <= w0.x || w1.y <= w0.y) {
+            o.pos = float4(-2.0, -2.0, 1.0, 1.0);
+            o.color = float4(0.0, 0.0, 0.0, 0.0);
+            return o;
+        }
+        w = float3(lerp(w0, w1, c), p0.z);
+    } else {
+        w = xform_fwd(xf, bb.xy + c * bb.zw);
+    }
     // ADR-007: 0.25-step forward bias: z_A = 1 - (seq + 1.25) / (N + 2)
     float zA = (1.0 - (float(itemIdx) + 1.25) / float(uni.itemCount + 2u)) * w.z;
     float4 baseColF = ((flags & FLAG_PARAM_COLOR) != 0u && paramID != 0u) ? params[paramID].color : it.color0;
@@ -930,6 +958,7 @@ VSOut vs_unified(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
     uint hb = g_idx[0].y;
     StructuredBuffer<Item>          items        = ResourceDescriptorHeap[hb + HEAP_ITEMS];
     StructuredBuffer<TransformGPU>  xforms       = ResourceDescriptorHeap[hb + HEAP_XFORMS];
+    StructuredBuffer<ClipNode>      clips        = ResourceDescriptorHeap[hb + HEAP_CLIPS];
     StructuredBuffer<GlyphInst>     glyphInsts   = ResourceDescriptorHeap[hb + HEAP_GLYPH_INSTS];
     StructuredBuffer<GlyphMetric>   glyphMetrics = ResourceDescriptorHeap[hb + HEAP_GLYPH_METRICS];
     StructuredBuffer<CurveShapeGPU> curveShapes  = ResourceDescriptorHeap[hb + HEAP_CURVE_SHAPES];
@@ -940,9 +969,22 @@ VSOut vs_unified(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
     TransformGPU xf = xforms[it.xfFlags & 0xFFFFu];
     float4 bb = item_bbox(it, raw >> 20u, glyphInsts, glyphMetrics, curveShapes, 1.5 * xf.invScaleMax / max(uni.scale, 1e-4));
     float2 c = float2(float(vid & 1u), float(vid >> 1u));
-    float3 w = xform_fwd(xf, bb.xy + c * bb.zw);
-    float zB = (1.0 - (float(itemIdx) + 1.0) / float(uni.itemCount + 2u)) * w.z;
     VSOut o;
+    float3 w;
+    if (it.clipIdx >= 0 && xf.isAxisAligned != 0u && xf.isPersp == 0u && (clips[it.clipIdx].flags & CLIP_FLAG_AXIS_RECT) != 0u) {
+        float3 p0 = xform_fwd(xf, bb.xy), p1 = xform_fwd(xf, bb.xy + bb.zw);
+        float4 cr = clips[it.clipIdx].rect;
+        float2 w0 = max(min(p0.xy, p1.xy), cr.xy), w1 = min(max(p0.xy, p1.xy), cr.xy + cr.zw);
+        if (w1.x <= w0.x || w1.y <= w0.y) {
+            o.pos = float4(-2.0, -2.0, 1.0, 1.0);
+            o.rawId = raw;
+            return o;
+        }
+        w = float3(lerp(w0, w1, c), p0.z);
+    } else {
+        w = xform_fwd(xf, bb.xy + c * bb.zw);
+    }
+    float zB = (1.0 - (float(itemIdx) + 1.0) / float(uni.itemCount + 2u)) * w.z;
     o.pos = float4(dip_to_ndc_xy(w.xy, w.z, uni), zB, w.z);
     o.rawId = raw;
     return o;
@@ -970,10 +1012,12 @@ float4 ps_unified(VSOut inp) : SV_Target {
     uint itemIdx = inp.rawId & 0xFFFFFu, subIdx = inp.rawId >> 20u;
     Item it = items[itemIdx];
     float2 screenDIP = (inp.pos.xy / max(uni.scale, 1e-4) - float2(uni.dstOffX, uni.dstOffY)) + float2(uni.originX, uni.originY);
-    float clipCov = (it.clipIdx >= 0) ? eval_clip_chain(screenDIP, it.clipIdx, uni.scale, clips, xforms) : 1.0;
-    if (clipCov <= 0.001) return float4(0.0, 0.0, 0.0, 0.0);
-
     TransformGPU xf = xforms[it.xfFlags & 0xFFFFu];
+    float clipCov = 1.0;
+    if (it.clipIdx >= 0 && ((clips[it.clipIdx].flags & CLIP_FLAG_AXIS_RECT) == 0u || xf.isAxisAligned == 0u || xf.isPersp != 0u)) {
+        clipCov = eval_clip_chain(screenDIP, it.clipIdx, uni.scale, clips, xforms);
+        if (clipCov <= 0.001) return float4(0.0, 0.0, 0.0, 0.0);
+    }
     float2 px = xform_inv(xf, screenDIP);
     float pxPerDIP = uni.scale / max(xf.invScaleMax, 1e-4);
     uint flags = it.xfFlags >> 16u, kind = it.kind & 0xFFu, paramID = (it.kind >> 8u) & 0xFFFFu;

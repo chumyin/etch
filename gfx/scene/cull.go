@@ -93,7 +93,23 @@ func (b *CPUDrawListBuilder) cullSpan(sc *GPUScene, start, end uint32, dirtyRect
 			continue
 		}
 		sr, ok := ProjectRectH(sc.Transforms[xfIdx], geom.RectF{X: float64(cb.LX0), Y: float64(cb.LY0), W: float64(cb.LX1 - cb.LX0), H: float64(cb.LY1 - cb.LY0)})
-		if !ok || !rectIntersects(sr, viewport) {
+		if !ok {
+			continue
+		}
+		it := sc.Items[i]
+		isAxisRectClip := false
+		if it.ClipIdx >= 0 && int(it.ClipIdx) < len(sc.Clips) && sc.Transforms[xfIdx].IsAxisAligned != 0 && sc.Transforms[xfIdx].IsPersp == 0 {
+			if cn := sc.Clips[it.ClipIdx]; cn.Flags&uint32(ClipFlagAxisRect) != 0 {
+				isAxisRectClip = true
+				cx0, cy0 := max(sr.X, float64(cn.Rect[0])), max(sr.Y, float64(cn.Rect[1]))
+				cx1, cy1 := min(sr.X+sr.W, float64(cn.Rect[0]+cn.Rect[2])), min(sr.Y+sr.H, float64(cn.Rect[1]+cn.Rect[3]))
+				if cx1 <= cx0 || cy1 <= cy0 {
+					continue
+				}
+				sr = geom.RectF{X: cx0, Y: cy0, W: cx1 - cx0, H: cy1 - cy0}
+			}
+		}
+		if !rectIntersects(sr, viewport) {
 			continue
 		}
 		hit := len(dirtyRects) == 0
@@ -112,7 +128,7 @@ func (b *CPUDrawListBuilder) cullSpan(sc *GPUScene, start, end uint32, dirtyRect
 			x0, y0 := min(sb.X, sr.X), min(sb.Y, sr.Y)
 			sb = geom.RectF{X: x0, Y: y0, W: max(sb.X+sb.W, sr.X+sr.W) - x0, H: max(sb.Y+sb.H, sr.Y+sr.H) - y0}
 		}
-		if it := sc.Items[i]; flags&FlagOpaqueRect != 0 && it.ClipIdx == ClipNone && it.Param[0] == 0 {
+		if flags&FlagOpaqueRect != 0 && it.Param[0] == 0 && (it.ClipIdx == ClipNone || isAxisRectClip) {
 			if k, _, _ := UnpackItemKind(it.Kind); k == KindRect {
 				dst.OpaqueIndices = append(dst.OpaqueIndices, i)
 			}

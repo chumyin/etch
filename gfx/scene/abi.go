@@ -120,6 +120,7 @@ const (
 	ClipFlagSquircle ClipFlags = 1 << 0
 	ClipFlagBevel    ClipFlags = 1 << 1
 	ClipFlagUniform  ClipFlags = 1 << 2
+	ClipFlagAxisRect ClipFlags = 1 << 3
 )
 
 // ClipNode is the pointer-free 48-byte analytical clip descriptor.

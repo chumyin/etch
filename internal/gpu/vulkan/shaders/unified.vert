@@ -5,6 +5,7 @@ layout(push_constant) uniform PC { FrameUniforms u; };
 
 layout(std430, set = 0, binding = 0)  readonly buffer ItemsBuf  { Item items[]; };
 layout(std430, set = 0, binding = 2)  readonly buffer XfBuf     { TransformGPU xforms[]; };
+layout(std430, set = 0, binding = 3)  readonly buffer ClipBuf   { ClipNode clips[]; };
 layout(std430, set = 0, binding = 5)  readonly buffer GlyphIBuf { uvec2 glyphInsts[]; };
 layout(std430, set = 0, binding = 6)  readonly buffer GlyphMBuf { GlyphMetric glyphMetrics[]; };
 layout(std430, set = 0, binding = 7)  readonly buffer ShapeBuf  { CurveShapeGPU curveShapes[]; };
@@ -46,7 +47,20 @@ void main() {
     TransformGPU xf = xforms[it.xfFlags & 0xFFFFu];
     vec4 bb = item_bbox(it, raw >> 20u, 1.5 * xf.invScaleMax / max(u.scale, 1e-4));
     vec2 c = vec2(float(gl_VertexIndex & 1u), float(gl_VertexIndex >> 1u));
-    vec3 w = xform_fwd(xf, bb.xy + c * bb.zw);
+    vec3 w;
+    if (it.clipIdx >= 0 && xf.isAxisAligned != 0u && xf.isPersp == 0u && (clips[it.clipIdx].flags & CLIP_FLAG_AXIS_RECT) != 0u) {
+        vec3 p0 = xform_fwd(xf, bb.xy), p1 = xform_fwd(xf, bb.xy + bb.zw);
+        vec4 cr = clips[it.clipIdx].rect;
+        vec2 w0 = max(min(p0.xy, p1.xy), cr.xy), w1 = min(max(p0.xy, p1.xy), cr.xy + cr.zw);
+        if (w1.x <= w0.x || w1.y <= w0.y) {
+            v_rawId = raw;
+            gl_Position = vec4(-2.0, -2.0, 1.0, 1.0);
+            return;
+        }
+        w = vec3(mix(w0, w1, c), p0.z);
+    } else {
+        w = xform_fwd(xf, bb.xy + c * bb.zw);
+    }
     float zB = (1.0 - (float(itemIdx) + 1.0) / float(u.itemCount + 2u)) * w.z;
     v_rawId = raw;
     gl_Position = vec4(dip_to_ndc_xy(w.xy, w.z, u), zB, w.z);

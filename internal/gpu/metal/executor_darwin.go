@@ -535,10 +535,13 @@ func (r *Renderer) prepareSpansAndCull(sc *scene.GPUScene, useCPU bool, slot *fr
 	}
 	stats.Instances = nItems
 }
-func dispatchCompute(ce, pso id, gridX, tgX uint64, uni *frameUniformsGPU, uniIdx uintptr, bufs [8]id, nBuf int) {
+func dispatchCompute(ce, pso id, gridX, tgX uint64, uni *frameUniformsGPU, uniIdx uintptr, bufs [8]id, nBuf int, extraBuf id, extraIdx uintptr) {
 	msg1(ce, selSetComputePipelineState, uintptr(pso))
 	for i := range nBuf {
 		msg3(ce, selSetComputeBufferOffsetAtIndex, uintptr(bufs[i]), 0, uintptr(i))
+	}
+	if extraBuf != 0 {
+		msg3(ce, selSetComputeBufferOffsetAtIndex, uintptr(extraBuf), 0, extraIdx)
 	}
 	msg3(ce, selSetComputeBytesLengthAtIndex, uintptr(unsafe.Pointer(uni)), unsafe.Sizeof(*uni), uniIdx)
 	dispatchThreadgroups(ce, mtlSize{gridX, 1, 1}, mtlSize{tgX, 1, 1})
@@ -559,13 +562,13 @@ func (r *Renderer) encodeComputeCullOrPatch(cmd id, slot *frameSlot, isPatch boo
 	}
 	if isPatch {
 		if tgX := uint64((nPatches + 63) / 64); tgX > 0 {
-			dispatchCompute(ce, r.dev.psoScatter, tgX, 64, &r.binds.uni, 3, [8]id{slot.patches.buf, slot.items.buf, slot.bounds.buf}, 3)
+			dispatchCompute(ce, r.dev.psoScatter, tgX, 64, &r.binds.uni, 3, [8]id{slot.patches.buf, slot.items.buf, slot.bounds.buf}, 3, 0, 0)
 		}
 	} else {
 		gx := uint64(max(nChunks, 1))
-		dispatchCompute(ce, r.dev.psoCull, gx, 64, &r.binds.uni, 6, [8]id{slot.bounds.buf, slot.xforms.buf, slot.dirtyRects.buf, slot.cullCounts.buf, slot.items.buf, slot.chunks.buf}, 6)
-		dispatchCompute(ce, r.dev.psoCullSpans, 1, 1, &r.binds.uni, 4, [8]id{slot.cullCounts.buf, slot.cullOffsets.buf, slot.indArgs.buf, slot.spans.buf}, 4)
-		dispatchCompute(ce, r.dev.psoCullScatter, gx, 64, &r.binds.uni, 8, [8]id{slot.bounds.buf, slot.xforms.buf, slot.dirtyRects.buf, slot.cullOffsets.buf, slot.visAllIds.buf, slot.visOpqIds.buf, slot.items.buf, slot.chunks.buf}, 8)
+		dispatchCompute(ce, r.dev.psoCull, gx, 64, &r.binds.uni, 6, [8]id{slot.bounds.buf, slot.xforms.buf, slot.dirtyRects.buf, slot.cullCounts.buf, slot.items.buf, slot.chunks.buf}, 6, slot.clips.buf, 7)
+		dispatchCompute(ce, r.dev.psoCullSpans, 1, 1, &r.binds.uni, 4, [8]id{slot.cullCounts.buf, slot.cullOffsets.buf, slot.indArgs.buf, slot.spans.buf}, 4, 0, 0)
+		dispatchCompute(ce, r.dev.psoCullScatter, gx, 64, &r.binds.uni, 8, [8]id{slot.bounds.buf, slot.xforms.buf, slot.dirtyRects.buf, slot.cullOffsets.buf, slot.visAllIds.buf, slot.visOpqIds.buf, slot.items.buf, slot.chunks.buf}, 8, slot.clips.buf, 9)
 	}
 	msg1(ce, selUpdateFence, uintptr(r.computeFence))
 	msg0(ce, selEndEncoding)
@@ -690,6 +693,7 @@ func (r *Renderer) bindAllMainResources(enc id, slot *frameSlot) {
 	r.binds.voffs, r.binds.foffs = [8]uintptr{}, [8]uintptr{}
 	r.binds.setVertexBuffers(enc, 0, 6)
 	msg3(enc, selSetVertexBufferOffsetAtIndex, uintptr(slot.params.buf), 0, 7)
+	msg3(enc, selSetVertexBufferOffsetAtIndex, uintptr(slot.clips.buf), 0, 8)
 	r.binds.fbufs = [8]uintptr{uintptr(slot.items.buf), uintptr(slot.xforms.buf), uintptr(slot.clips.buf), uintptr(slot.params.buf), uintptr(slot.glyphInsts.buf), uintptr(slot.glyphMetrics.buf), uintptr(slot.curveShapes.buf), uintptr(slot.curveSegs.buf)}
 	r.binds.setFragmentBuffers(enc, 0, 8)
 	r.binds.fbufs = [8]uintptr{uintptr(slot.curveBands.buf), uintptr(slot.curveIndices.buf), uintptr(slot.brushes.buf), uintptr(slot.gradStops.buf), uintptr(slot.texSlotMap.buf), uintptr(slot.texMetas.buf)}

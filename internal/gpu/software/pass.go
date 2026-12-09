@@ -148,12 +148,27 @@ func (r *Renderer) execSpanPassA(sc *scene.GPUScene, items []scene.Item, tgt *re
 		it := items[seq]
 		kind, paramID, _ := scene.UnpackItemKind(it.Kind)
 		xfIdx, flags := scene.UnpackXFFlags(it.XFFlags)
-		if kind != scene.KindRect || flags&scene.FlagOpaqueRect == 0 || it.ClipIdx != scene.ClipNone || it.Param[0] != 0 {
+		if kind != scene.KindRect || flags&scene.FlagOpaqueRect == 0 || it.Param[0] != 0 {
 			continue
 		}
 		xf, ok := resolveTransform(sc.Transforms, xfIdx)
 		if !ok {
 			continue
+		}
+		var clipRect image.Rectangle
+		hasAxisClip := false
+		if it.ClipIdx != scene.ClipNone {
+			if int(it.ClipIdx) >= len(sc.Clips) || xf.IsAxisAligned == 0 || xf.IsPersp != 0 || sc.Clips[it.ClipIdx].Flags&uint32(scene.ClipFlagAxisRect) == 0 {
+				continue
+			}
+			cn := sc.Clips[it.ClipIdx]
+			hasAxisClip = true
+			clipRect = image.Rect(
+				int(math.Floor(float64(cn.Rect[0]*scale))),
+				int(math.Floor(float64(cn.Rect[1]*scale))),
+				int(math.Ceil(float64((cn.Rect[0]+cn.Rect[2])*scale))),
+				int(math.Ceil(float64((cn.Rect[1]+cn.Rect[3])*scale))),
+			)
 		}
 		inset := float32(math.Ceil(float64(itemMaxRadius(it, flags)))) + invScaleClamped*xf.InvScaleMax
 		ix0, iy0, ix1, iy1 := it.Geom[0]+inset, it.Geom[1]+inset, it.Geom[0]+it.Geom[2]-inset, it.Geom[1]+it.Geom[3]-inset
@@ -163,6 +178,9 @@ func (r *Renderer) execSpanPassA(sc *scene.GPUScene, items []scene.Item, tgt *re
 		fill := resolveItemColor(it, flags, paramID, sc.Params)
 		cr, cg, cb, ca := toUint8(fill[0]), toUint8(fill[1]), toUint8(fill[2]), toUint8(fill[3])
 		bounds := projectLocalToPixelRect(xf, geom.RectF{X: float64(ix0), Y: float64(iy0), W: float64(ix1 - ix0), H: float64(iy1 - iy0)}, scale, tRect)
+		if hasAxisClip {
+			bounds = bounds.Intersect(clipRect)
+		}
 		zA := scene.PassADepth(seq, total)
 		for py := bounds.Min.Y; py < bounds.Max.Y; py++ {
 			wy, row := (float32(py)+0.5)*invScale, tgt.rowAt(py)

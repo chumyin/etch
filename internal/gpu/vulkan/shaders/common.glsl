@@ -28,9 +28,10 @@ const uint FLAG_SNAP_TEXT      = 1u << 13;
 const uint FLAG_FILTER_NEAREST = 1u << 14;
 const uint FLAG_EXTERNAL_TEX   = 1u << 15;
 
-const uint CLIP_FLAG_SQUIRCLE = 1u << 0;
-const uint CLIP_FLAG_BEVEL    = 1u << 1;
-const uint CLIP_FLAG_UNIFORM  = 1u << 2;
+const uint CLIP_FLAG_SQUIRCLE  = 1u << 0;
+const uint CLIP_FLAG_BEVEL     = 1u << 1;
+const uint CLIP_FLAG_UNIFORM   = 1u << 2;
+const uint CLIP_FLAG_AXIS_RECT = 1u << 3;
 
 const uint PATCH_ITEM   = 1u << 0;
 const uint PATCH_BOUNDS = 1u << 1;

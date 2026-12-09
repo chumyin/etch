@@ -417,17 +417,19 @@ func (v *View) emitSubtreeZ(id NodeID, snap *rt.FrameSnapshot, minZ int32, hasCl
 			initCol = [4]float32{col[0] * a, col[1] * a, col[2] * a, col[3] * a}
 		}
 		bgItem = v.enc.FillRectBorder(rect, vis.Radii, initCol, borderW, borderCol, 0, scene.KindRect, scene.BucketUnified)
-		if v.dev != nil && v.dev.enabled {
-			for uint32(len(snap.DevItemToNode)) <= bgItem.Slot {
-				snap.DevItemToNode = append(snap.DevItemToNode, 0)
+		if bgItem.Gen != 0 {
+			if v.dev != nil && v.dev.enabled {
+				for uint32(len(snap.DevItemToNode)) <= bgItem.Slot {
+					snap.DevItemToNode = append(snap.DevItemToNode, 0)
+				}
+				snap.DevItemToNode[bgItem.Slot] = uint64(id)
 			}
-			snap.DevItemToNode[bgItem.Slot] = uint64(id)
-		}
-		if leafOp {
-			v.enc.BindChannel(rt.ChannelBind{TargetKind: rt.TargetParamColor, Channel: opCh, ItemSlot: bgItem.Slot, ToColor: col, Bounds: rect})
-		} else if cb, ok := v.colorBinds[id]; ok && cb.bg.handle != 0 {
-			if ch, fromC, toC, okCh := v.resolveColorChannel(cb.bg, &v.ctx); okCh {
-				v.enc.BindChannel(rt.ChannelBind{TargetKind: rt.TargetParamColor, Channel: ch, ItemSlot: bgItem.Slot, FromColor: fromC, ToColor: toC, Bounds: rect})
+			if leafOp {
+				v.enc.BindChannel(rt.ChannelBind{TargetKind: rt.TargetParamColor, Channel: opCh, ItemSlot: bgItem.Slot, ToColor: col, Bounds: rect})
+			} else if cb, ok := v.colorBinds[id]; ok && cb.bg.handle != 0 {
+				if ch, fromC, toC, okCh := v.resolveColorChannel(cb.bg, &v.ctx); okCh {
+					v.enc.BindChannel(rt.ChannelBind{TargetKind: rt.TargetParamColor, Channel: ch, ItemSlot: bgItem.Slot, FromColor: fromC, ToColor: toC, Bounds: rect})
+				}
 			}
 		}
 	}

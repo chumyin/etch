@@ -325,7 +325,7 @@ func (d *Device) initPipelineResources() error {
 	csSt := vkFlags(vkShaderStageComputeBit)
 	fsSt := vkFlags(vkShaderStageFragmentBit)
 	csVS := vkFlags(vkShaderStageComputeBit | vkShaderStageVertexBit)
-	stMasks := [24]vkFlags{allSt, csSt, allSt, fsSt, allVF, allVF, allVF, allVF, fsSt, fsSt, fsSt, fsSt, fsSt, csSt, csSt, csSt, csSt, fsSt, fsSt, csSt, csSt, csVS, csVS, csSt}
+	stMasks := [24]vkFlags{allSt, csSt, allSt, allSt, allVF, allVF, allVF, allVF, fsSt, fsSt, fsSt, fsSt, fsSt, csSt, csSt, csSt, csSt, fsSt, fsSt, csSt, csSt, csVS, csVS, csSt}
 	var sceneB [24]vkDescriptorSetLayoutBinding
 	for i := range sceneB {
 		sceneB[i] = vkDescriptorSetLayoutBinding{uint32(i), vkDescriptorTypeStorageBuffer, 1, stMasks[i], 0}

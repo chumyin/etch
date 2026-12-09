@@ -18,6 +18,11 @@ type encoderSpanFrame struct {
 	exportOp  scene.LayerOp
 }
 
+type clipMetaEntry struct {
+	axisRect bool
+	rect     [4]float32 // screen-DIP x, y, w, h (when axisRect == true)
+}
+
 // Encoder populates a reusable FrameSnapshot with GPUScene primitives, transforms,
 // clips, hit regions, pointer-free ChannelBinds, accessibility nodes, and viewports
 // using zero heap allocations once slice capacities warm up.
@@ -28,6 +33,7 @@ type Encoder struct {
 	curSpan      uint32
 	xfStack      []uint16
 	clipStack    []int32
+	clipMeta     []clipMetaEntry
 	spanStack    []encoderSpanFrame
 	metricMap    map[scene.GlyphMetric]uint16
 	metricRemap  []uint16
@@ -74,6 +80,7 @@ func (e *Encoder) Begin(snap *FrameSnapshot, snapGen uint64, w, h, scale float32
 	e.curSpan = 0
 	e.xfStack = e.xfStack[:0]
 	e.clipStack = e.clipStack[:0]
+	e.clipMeta = e.clipMeta[:0]
 	e.spanStack = e.spanStack[:0]
 	clear(e.metricMap)
 }
@@ -139,14 +146,48 @@ func (e *Encoder) PopTransform() {
 // CurrentTransform returns the active transform index.
 func (e *Encoder) CurrentTransform() uint16 { return e.curTransform }
 
+func isPixelAlignedClip(r [4]float32, scale float32) bool {
+	if scale <= 0 {
+		scale = 1
+	}
+	aligned := func(v float32) bool {
+		pv := float64(v * scale)
+		return math.Abs(pv-math.Round(pv)) < 1e-3
+	}
+	return aligned(r[0]) && aligned(r[1]) && aligned(r[0]+r[2]) && aligned(r[1]+r[3])
+}
+
 // PushClipRect appends a ClipNode parented to CurrentClip and activates it.
 func (e *Encoder) PushClipRect(rect, radii [4]float32, flags uint32) int32 {
 	if e.snap == nil {
 		return scene.ClipNone
 	}
 	e.clipStack = append(e.clipStack, e.curClip)
+	parent := e.curClip
+	meta := clipMetaEntry{}
+	if e.curTransform == 0 && radii == [4]float32{} && flags == 0 && isPixelAlignedClip(rect, e.snap.Scene.Scale) {
+		var pMeta clipMetaEntry
+		if n := len(e.clipMeta); n > 0 {
+			pMeta = e.clipMeta[n-1]
+		}
+		if e.curClip == scene.ClipNone || pMeta.axisRect {
+			r := rect
+			if e.curClip != scene.ClipNone && pMeta.axisRect {
+				x0 := max(r[0], pMeta.rect[0])
+				y0 := max(r[1], pMeta.rect[1])
+				x1 := min(r[0]+r[2], pMeta.rect[0]+pMeta.rect[2])
+				y1 := min(r[1]+r[3], pMeta.rect[1]+pMeta.rect[3])
+				r = [4]float32{x0, y0, max(x1-x0, 0), max(y1-y0, 0)}
+			}
+			rect = r
+			parent = scene.ClipNone
+			flags = uint32(scene.ClipFlagAxisRect)
+			meta = clipMetaEntry{axisRect: true, rect: r}
+		}
+	}
+	e.clipMeta = append(e.clipMeta, meta)
 	idx := int32(len(e.snap.Scene.Clips))
-	e.snap.Scene.Clips = append(e.snap.Scene.Clips, scene.ClipNode{Rect: rect, Radii: radii, ParentIdx: e.curClip, XFIdx: uint32(e.curTransform), Flags: flags})
+	e.snap.Scene.Clips = append(e.snap.Scene.Clips, scene.ClipNode{Rect: rect, Radii: radii, ParentIdx: parent, XFIdx: uint32(e.curTransform), Flags: flags})
 	e.curClip = idx
 	return idx
 }
@@ -156,10 +197,14 @@ func (e *Encoder) PopClip() {
 	n := len(e.clipStack)
 	if n == 0 {
 		e.curClip = scene.ClipNone
+		e.clipMeta = e.clipMeta[:0]
 		return
 	}
 	e.curClip = e.clipStack[n-1]
 	e.clipStack = e.clipStack[:n-1]
+	if m := len(e.clipMeta); m > 0 {
+		e.clipMeta = e.clipMeta[:m-1]
+	}
 }
 
 // CurrentClip returns the active clip index (-1 for unclipped).
@@ -242,17 +287,35 @@ func (e *Encoder) PopLayer() {
 	e.curSpan = nextSpan
 }
 
+func (e *Encoder) resolveClipForLocalBounds(localBounds [4]float32) (clipIdx int32, culled bool) {
+	if n := len(e.clipMeta); n > 0 && e.curClip >= 0 && e.curTransform == 0 && e.clipMeta[n-1].axisRect {
+		cr := e.clipMeta[n-1].rect
+		cx0, cy0, cx1, cy1 := cr[0], cr[1], cr[0]+cr[2], cr[1]+cr[3]
+		if localBounds[2] <= cx0 || localBounds[0] >= cx1 || localBounds[3] <= cy0 || localBounds[1] >= cy1 {
+			return scene.ClipNone, true
+		}
+		if localBounds[0] >= cx0 && localBounds[1] >= cy0 && localBounds[2] <= cx1 && localBounds[3] <= cy1 {
+			return scene.ClipNone, false
+		}
+	}
+	return e.curClip, false
+}
+
 // EmitItem appends a GPU primitive item and its matching CullBounds in lockstep.
 func (e *Encoder) EmitItem(kind scene.ItemKind, paramID scene.ParamID, aux uint8, xfFlags uint32, geom4, color0, param [4]float32, extra0 float32, localBounds [4]float32, psoBucket uint32) ItemHandle {
 	if e.snap == nil {
 		return ItemHandle{}
 	}
 	sc := &e.snap.Scene
-	slot := uint32(len(sc.Items))
 	if xfFlags == 0 {
 		xfFlags = scene.PackXFFlags(e.curTransform, 0)
 	}
-	sc.Items = append(sc.Items, scene.Item{Geom: geom4, Color0: color0, Param: param, Kind: scene.PackItemKind(kind, paramID, aux), ClipIdx: e.curClip, Extra0: extra0, XFFlags: xfFlags})
+	clipIdx, culled := e.resolveClipForLocalBounds(localBounds)
+	if culled {
+		return ItemHandle{}
+	}
+	slot := uint32(len(sc.Items))
+	sc.Items = append(sc.Items, scene.Item{Geom: geom4, Color0: color0, Param: param, Kind: scene.PackItemKind(kind, paramID, aux), ClipIdx: clipIdx, Extra0: extra0, XFFlags: xfFlags})
 	sc.Bounds = append(sc.Bounds, scene.CullBounds{LX0: localBounds[0], LY0: localBounds[1], LX1: localBounds[2], LY1: localBounds[3], XFFlags: xfFlags, SpanID: e.curSpan, PSOBucket: psoBucket})
 	if kind == scene.KindImage {
 		sc.SceneFlags |= scene.SceneFlagHasImages
@@ -293,9 +356,20 @@ func (e *Encoder) FillRect(r geom.RectF, radii [4]float32, color [4]float32, par
 
 // FillRectBorder emits an analytic rounded-rect with optional fused stroke border using the active transform and clip.
 func (e *Encoder) FillRectBorder(r geom.RectF, radii [4]float32, color [4]float32, borderW float32, borderCol [4]float32, paramID scene.ParamID, kind scene.ItemKind, psoBucket uint32) ItemHandle {
+	extra0, flags := packRadii4(radii)
+	if borderW == 0 && extra0 == 0 && kind == scene.KindRect && paramID == 0 && e.snap != nil {
+		if n := len(e.clipMeta); n > 0 && e.curClip >= 0 && e.curTransform == 0 && e.clipMeta[n-1].axisRect {
+			cr := e.clipMeta[n-1].rect
+			x0, y0 := max(r.X, float64(cr[0])), max(r.Y, float64(cr[1]))
+			x1, y1 := min(r.X+r.W, float64(cr[0]+cr[2])), min(r.Y+r.H, float64(cr[1]+cr[3]))
+			if x1 <= x0 || y1 <= y0 {
+				return ItemHandle{}
+			}
+			r = geom.RectF{X: x0, Y: y0, W: x1 - x0, H: y1 - y0}
+		}
+	}
 	bounds := [4]float32{float32(r.X), float32(r.Y), float32(r.X + r.W), float32(r.Y + r.H)}
 	geom4 := [4]float32{float32(r.X), float32(r.Y), float32(r.W), float32(r.H)}
-	extra0, flags := packRadii4(radii)
 	var param [4]float32
 	if borderW > 0 {
 		param = [4]float32{borderW, borderCol[0], borderCol[1], borderCol[2]}
@@ -316,6 +390,19 @@ func (e *Encoder) EmitGlyphRun(glyphs []scene.GlyphPosInput, originX, originY fl
 	chunks := scene.EmitGlyphRunChunks(sc, glyphs, originX, originY, color, paramID, e.curTransform, e.curClip, e.curSpan, psoBucket)
 	if chunks == 0 {
 		return ItemHandle{}, 0
+	}
+	if n := len(e.clipMeta); n > 0 && e.curClip >= 0 && e.curTransform == 0 && e.clipMeta[n-1].axisRect {
+		cr := e.clipMeta[n-1].rect
+		cx0, cy0, cx1, cy1 := cr[0], cr[1], cr[0]+cr[2], cr[1]+cr[3]
+		for i := first; i < first+chunks; i++ {
+			bd := &sc.Bounds[i]
+			if bd.LX1 <= cx0 || bd.LX0 >= cx1 || bd.LY1 <= cy0 || bd.LY0 >= cy1 {
+				bd.LX1 = bd.LX0
+				sc.Items[i].ClipIdx = scene.ClipNone
+			} else if bd.LX0 >= cx0 && bd.LY0 >= cy0 && bd.LX1 <= cx1 && bd.LY1 <= cy1 {
+				sc.Items[i].ClipIdx = scene.ClipNone
+			}
+		}
 	}
 	if len(sc.Spans) > 0 && e.curSpan == 0 {
 		sc.Spans[0].ItemCount = uint32(len(sc.Items))
