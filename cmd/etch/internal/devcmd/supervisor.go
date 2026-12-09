@@ -119,15 +119,15 @@ type devSupervisor struct {
 	replayJSON string
 	keyCh      chan string
 
-	darkOverride    bool
-	rtlOverride     bool
-	motionMode      int // 0=1.0x, 1=0.25x, 2=paused
+	darkOverride      bool
+	rtlOverride       bool
+	motionMode        int // 0=1.0x, 1=0.25x, 2=paused
 	localeIx          int
 	lastLocaleGenAt   time.Time
 	lastMaterialGenAt time.Time
 	reloads           int
-	readyDur        time.Duration
-	buildErr        bool
+	readyDur          time.Duration
+	buildErr          bool
 
 	mu    sync.Mutex
 	child *childProc

@@ -137,13 +137,13 @@ type surface struct {
 	clicks      driver.ClickCounter
 	pressClicks [3]int // click count from PointerDown, echoed on matching PointerUp
 	cursor      driver.Cursor
-	high      uint16 // a high surrogate of WM_CHAR waiting for its pair
-	ime       bool
-	imePlaced bool
-	imeDPI    int
-	imeCaret  driver.RectF
-	caret     driver.RectF
-	input     driver.TextInputState
+	high        uint16 // a high surrogate of WM_CHAR waiting for its pair
+	ime         bool
+	imePlaced   bool
+	imeDPI      int
+	imeCaret    driver.RectF
+	caret       driver.RectF
+	input       driver.TextInputState
 
 	// pointerAt is where on the screen the last WM_POINTER message's
 	// pointer was, in pixels (pointerMessage).

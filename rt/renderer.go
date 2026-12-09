@@ -4,8 +4,10 @@ import (
 	"fmt"
 
 	"github.com/ekesti/etch/gfx/gpu"
+	"github.com/ekesti/etch/internal/gpu/d3d12"
 	"github.com/ekesti/etch/internal/gpu/metal"
 	"github.com/ekesti/etch/internal/gpu/software"
+	"github.com/ekesti/etch/internal/gpu/vulkan"
 	"github.com/ekesti/etch/internal/os/driver"
 )
 
@@ -20,6 +22,12 @@ func attachDefaultHostRenderer(surf driver.Surface) gpu.Renderer {
 		if r, err := metal.NewHostRenderer(rh); err == nil {
 			return r
 		}
+		if r, err := vulkan.NewHostRenderer(rh); err == nil {
+			return r
+		}
+		if r, err := d3d12.NewHostRenderer(rh); err == nil {
+			return r
+		}
 	}
 	return nil
 }
@@ -30,15 +38,26 @@ func NewOffscreenRenderer(backend string, w, h int, scale float32) (gpu.Renderer
 	switch backend {
 	case "", "software", "sw":
 		return software.NewRenderer(w, h, scale), nil
-	case "metal", "gpu", "auto":
-		r, err := metal.NewOffscreenRenderer(w, h, scale)
-		if err == nil {
+	case "metal":
+		return metal.NewOffscreenRenderer(w, h, scale)
+	case "vulkan", "vk":
+		return vulkan.NewOffscreenRenderer(w, h, scale)
+	case "d3d12":
+		return d3d12.NewOffscreenRenderer(w, h, scale)
+	case "gpu", "auto":
+		if r, err := metal.NewOffscreenRenderer(w, h, scale); err == nil {
+			return r, nil
+		}
+		if r, err := vulkan.NewOffscreenRenderer(w, h, scale); err == nil {
+			return r, nil
+		}
+		if r, err := d3d12.NewOffscreenRenderer(w, h, scale); err == nil {
 			return r, nil
 		}
 		if backend == "auto" {
 			return software.NewRenderer(w, h, scale), nil
 		}
-		return nil, err
+		return nil, fmt.Errorf("rt: no GPU offscreen backend available")
 	default:
 		return nil, fmt.Errorf("rt: unsupported offscreen backend %q", backend)
 	}

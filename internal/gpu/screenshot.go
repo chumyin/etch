@@ -19,7 +19,6 @@ import (
 // ctl's 8 MiB line-scanner budget after JSON and base64 framing overhead.
 const MaxInlinePNGBytes = 5 * 1024 * 1024
 
-
 // CropRect is a DIP-space rectangle for screenshot cropping.
 type CropRect struct {
 	X, Y, W, H float32

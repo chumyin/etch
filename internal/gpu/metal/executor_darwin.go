@@ -136,7 +136,7 @@ func (r *Renderer) Render(sc *scene.GPUScene, plan *gpu.RDGPlan, res gpu.Resourc
 			r.waitCompute = true
 		case gpu.RDGPassExport:
 			if hasTgt && plan.Targets[p.TargetIdx].ExportID != 0 && plan.Targets[p.TargetIdx].Width > 0 && plan.Targets[p.TargetIdx].Height > 0 {
-				r.encodeExportPass(cmd, targetTex, tbdrAtts, p, plan.Targets[p.TargetIdx], sc, slot, psos, vpW, vpH, partialDirty, &stats)
+				r.encodeExportPass(cmd, targetTex, tbdrAtts, p, plan.Targets[p.TargetIdx], sc, slot, psos, useCPU, vpW, vpH, partialDirty, &stats, res)
 			}
 		case gpu.RDGPassLayerPush, gpu.RDGPassLayerPop, gpu.RDGPassScratchGroup:
 			r.encodeLayerOp(cmd, targetTex, tbdrAtts, tbdrTier, p, sc, slot, psos, vpW, vpH, &stats)
@@ -262,9 +262,7 @@ func (r *Renderer) renderScratchBatch(cmd id, plan *gpu.RDGPlan, start int, sc *
 	msg0(sre, selEndEncoding)
 	return end - 1
 }
-func (r *Renderer) encodeExportPass(cmd, targetTex id, tbdrAtts int, p *gpu.RDGPass, td gpu.RDGTargetDesc, sc *scene.GPUScene, slot *frameSlot, psos *corePSOs, vpW, vpH float32, partialDirty bool, stats *gpu.FrameStats) {
-	r.ensureMainRE(cmd, targetTex, slot, tbdrAtts, psos.clear1, sc, vpW, vpH, partialDirty, stats)
-	r.closeMainRE(true)
+func (r *Renderer) encodeExportPass(cmd, targetTex id, tbdrAtts int, p *gpu.RDGPass, td gpu.RDGTargetDesc, sc *scene.GPUScene, slot *frameSlot, psos *corePSOs, useCPU bool, vpW, vpH float32, partialDirty bool, stats *gpu.FrameStats, res gpu.Resources) {
 	w, h := int(td.Width), int(td.Height)
 	ert := r.exportRTs[td.ExportID]
 	if ert == nil || ert.w != w || ert.h != h || ert.tex == 0 {
@@ -286,6 +284,31 @@ func (r *Renderer) encodeExportPass(cmd, targetTex id, tbdrAtts int, p *gpu.RDGP
 	if ert.tex == 0 {
 		return
 	}
+	if exportOnly := p.LayerOpIdx >= 0 && int(p.LayerOpIdx) < len(sc.LayerOps) && sc.LayerOps[p.LayerOpIdx].ExportOnly; exportOnly && p.SpanCount > 0 {
+		r.closeMainRE(false)
+		bgraPSOs := psos
+		if r.pixelFmt != mtlPixelFormatBGRA8Unorm {
+			var err error
+			if bgraPSOs, err = r.dev.ensurePSOSet(mtlPixelFormatBGRA8Unorm, 0); err != nil {
+				return
+			}
+		}
+		sre := r.beginSimplePass(cmd, ert.tex, ert.w, ert.h, mtlLoadActionClear)
+		if r.waitCompute {
+			msg2(sre, selWaitForFenceBeforeStages, uintptr(r.fence), uintptr(mtlRenderStageVertex|mtlRenderStageFragment))
+			r.waitCompute = false
+		}
+		r.bindAllMainResources(sre, slot)
+		r.binds.uni = frameUniformsGPU{ItemCount: uint32(len(sc.Items)), SpanCount: uint32(len(sc.Spans)), VPW: vpW, VPH: vpH, Scale: r.scale, OriginX: float32(p.CopyROI.X), OriginY: float32(p.CopyROI.Y), TargetW: float32(ert.w) / r.scale, TargetH: float32(ert.h) / r.scale, BackdropCount: r.backdropCount}
+		r.uniBound = false
+		r.encodeSpanRange(sre, sc, useCPU, p, slot, bgraPSOs.unifiedNoDepth, 0, stats, res)
+		msg0(sre, selEndEncoding)
+		ert.signalVal = r.eventVal.Add(1)
+		msg2(cmd, selEncodeSignalEventValue, uintptr(r.sharedEvent), uintptr(ert.signalVal))
+		return
+	}
+	r.ensureMainRE(cmd, targetTex, slot, tbdrAtts, psos.clear1, sc, vpW, vpH, partialDirty, stats)
+	r.closeMainRE(true)
 	sre := r.beginSimplePass(cmd, ert.tex, ert.w, ert.h, mtlLoadActionClear)
 	if r.waitRenderFence {
 		msg2(sre, selWaitForFenceBeforeStages, uintptr(r.fence), uintptr(mtlRenderStageFragment))
@@ -642,8 +665,19 @@ func (r *Renderer) drawCustomInSpan(enc id, sc *scene.GPUScene, drawStart, drawC
 		if int(itemIdx) >= len(sc.Items) {
 			continue
 		}
-		kind, matID, _ := scene.UnpackItemKind(sc.Items[itemIdx].Kind)
-		if entry, ok := res.Materials.Get(uint16(matID)); kind != scene.KindCustom || matID == 0 || !ok {
+		it := sc.Items[itemIdx]
+		kind, pidRaw, aux := scene.UnpackItemKind(it.Kind)
+		if kind != scene.KindCustom {
+			continue
+		}
+		bits := math.Float32bits(it.Extra0)
+		matID, bindID := uint16(bits&0xFFFF), uint16(bits>>16)
+		if matID == 0 {
+			if matID = uint16(aux); matID == 0 {
+				matID = uint16(pidRaw)
+			}
+		}
+		if entry, ok := res.Materials.Get(matID); matID == 0 || !ok {
 			continue
 		} else if pso, err := r.dev.customPipeline(entry, r.pixelFmt, useDepth); err == nil && pso != 0 {
 			if !drew {
@@ -657,8 +691,8 @@ func (r *Renderer) drawCustomInSpan(enc id, sc *scene.GPUScene, drawStart, drawC
 			msg3(enc, selSetVertexBytesLengthAtIndex, uintptr(unsafe.Pointer(&r.binds.uni)), unsafe.Sizeof(r.binds.uni), 4)
 			for t := range 4 {
 				tex := zeroTex
-				if bid := int(sc.Items[itemIdx].Extra0); bid > 0 && bid < len(sc.CustomBindings) && res.Textures != nil && sc.CustomBindings[bid].Tex[t] != 0 {
-					if ext, ok := r.store.ensureExternal(res.Textures, sc.CustomBindings[bid].Tex[t], r.frameSeq.Load()); ok && ext.tex != 0 {
+				if int(bindID) > 0 && int(bindID) < len(sc.CustomBindings) && res.Textures != nil && sc.CustomBindings[bindID].Tex[t] != 0 {
+					if ext, ok := r.store.ensureExternal(res.Textures, sc.CustomBindings[bindID].Tex[t], r.frameSeq.Load()); ok && ext.tex != 0 {
 						tex = ext.tex
 					}
 				}

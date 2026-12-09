@@ -32,10 +32,10 @@ const (
 
 	dcompEffectSetOpacityAnim = 4
 
-	dcompTranslateSetXAnim = 4
-	dcompTranslateSetYAnim = 6
-	dcompScaleSetXAnim     = 4
-	dcompScaleSetYAnim     = 6
+	dcompTranslateSetXAnim  = 4
+	dcompTranslateSetYAnim  = 6
+	dcompScaleSetXAnim      = 4
+	dcompScaleSetYAnim      = 6
 	dcompRotateSetAngleAnim = 4
 )
 

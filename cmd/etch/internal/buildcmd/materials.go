@@ -567,11 +567,6 @@ func compileMTLLib(ctx context.Context, xcrunPath, scratchDir, mslSrc, matPath s
 	}
 	cmd := exec.CommandContext(ctx, xcrunPath, "-sdk", "macosx", "metal", "-std=metal3.0", "-c", metalPath, "-o", airPath)
 	out, err := cmd.CombinedOutput()
-	if err != nil && strings.Contains(string(out), "lambda expressions are not supported in Metal") {
-		// BuildPortableCustomMSL uses C++ lambdas supported under Metal 3.2.
-		cmd = exec.CommandContext(ctx, xcrunPath, "-sdk", "macosx", "metal", "-std=metal3.2", "-c", metalPath, "-o", airPath)
-		out, err = cmd.CombinedOutput()
-	}
 	if err != nil {
 		return nil, fmt.Errorf("%s: metal compile failed: %w\n%s", matPath, err, strings.TrimSpace(string(out)))
 	}

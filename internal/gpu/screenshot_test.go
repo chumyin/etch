@@ -6,7 +6,6 @@ import (
 	"image/color"
 	"image/png"
 	"testing"
-
 )
 
 func TestEncodeScreenshotPNGUnpremulAndCrop(t *testing.T) {
@@ -65,4 +64,3 @@ func TestResolveCropRectModes(t *testing.T) {
 		t.Fatal("expected out-of-bounds crop error")
 	}
 }
-

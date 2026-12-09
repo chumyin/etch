@@ -144,10 +144,10 @@ vec2 xform_inv(TransformGPU xf, vec2 sp) {
     return (xf.isPersp != 0u) ? (vec2(wx, wy) / max(ww, 1e-5)) : vec2(wx, wy);
 }
 
-vec2 dip_to_ndc_xy(vec2 worldDIP, float ww, FrameUniforms u) {
-    vec2 tgt = (worldDIP - vec2(u.originX, u.originY)) + vec2(u.dstOffX, u.dstOffY);
-    return vec2((tgt.x / max(u.targetW, 1.0)) * 2.0 * ww - ww,
-                (tgt.y / max(u.targetH, 1.0)) * 2.0 * ww - ww);
+vec2 dip_to_ndc_xy(vec2 homXY, float ww, FrameUniforms u) {
+    vec2 tgt = homXY + (vec2(u.dstOffX, u.dstOffY) - vec2(u.originX, u.originY)) * ww;
+    return vec2((tgt.x / max(u.targetW, 1.0)) * 2.0 - ww,
+                (tgt.y / max(u.targetH, 1.0)) * 2.0 - ww);
 }
 
 vec4 unpack_radii4(float extra0, uint flags) {

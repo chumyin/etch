@@ -3,6 +3,7 @@
 package gpu_test
 
 import (
+	"fmt"
 	"math"
 	"math/rand/v2"
 	"testing"
@@ -14,6 +15,7 @@ import (
 	"github.com/ekesti/etch/gfx/scene"
 	"github.com/ekesti/etch/internal/gpu/metal"
 	"github.com/ekesti/etch/internal/gpu/software"
+	"github.com/ekesti/etch/internal/gpu/vulkan"
 )
 
 func compilePlanFor(r gpu.Renderer, sc *scene.GPUScene, cull scene.CullMode) *gpu.RDGPlan {
@@ -333,4 +335,356 @@ func TestMetalBidirectionalExportChain(t *testing.T) {
 		t.Fatalf("consumer NV12 right pixel = %v, want ~[255 255 255 255]", out[right:right+4])
 	}
 	_ = surfBGRA
+}
+
+func renderThreeWay(t *testing.T, label string, mtlR, vkR, swR gpu.Renderer, sc *scene.GPUScene, res gpu.Resources, cullGPU scene.CullMode, w, h int) (bufM, bufV, bufS []byte) {
+	t.Helper()
+	fillTestBounds(sc)
+	if _, err := mtlR.Render(sc, compilePlanFor(mtlR, sc, cullGPU), res); err != nil {
+		t.Fatalf("%s metal Render: %v", label, err)
+	}
+	if err := mtlR.Present(); err != nil {
+		t.Fatalf("%s metal Present: %v", label, err)
+	}
+	if _, err := vkR.Render(sc, compilePlanFor(vkR, sc, cullGPU), res); err != nil {
+		t.Fatalf("%s vulkan Render: %v", label, err)
+	}
+	if err := vkR.Present(); err != nil {
+		t.Fatalf("%s vulkan Present: %v", label, err)
+	}
+	if _, err := swR.Render(sc, compilePlanFor(swR, sc, scene.CullCPU), res); err != nil {
+		t.Fatalf("%s software Render: %v", label, err)
+	}
+	_ = swR.Present()
+	bufM, bufV, bufS = make([]byte, w*h*4), make([]byte, w*h*4), make([]byte, w*h*4)
+	if _, _, _, ok := mtlR.(gpu.ReadbackRenderer).Readback(bufM); !ok {
+		t.Fatalf("%s metal Readback failed", label)
+	}
+	if _, _, _, ok := vkR.(gpu.ReadbackRenderer).Readback(bufV); !ok {
+		t.Fatalf("%s vulkan Readback failed", label)
+	}
+	if _, _, _, ok := swR.(gpu.ReadbackRenderer).Readback(bufS); !ok {
+		t.Fatalf("%s software Readback failed", label)
+	}
+	return bufM, bufV, bufS
+}
+
+func assertThreeWayBoxDiff(t *testing.T, label string, bufM, bufV, bufS []byte, stride, x0, y0, x1, y1, maxLSB int) {
+	t.Helper()
+	pairs := [3]struct {
+		name string
+		a, b []byte
+	}{{"Metal/Oracle", bufM, bufS}, {"Vulkan/Oracle", bufV, bufS}, {"Metal/Vulkan", bufM, bufV}}
+	for _, p := range pairs {
+		worst, wx, wy := 0, 0, 0
+		var wa, wb [4]byte
+		for y := y0; y < y1; y++ {
+			for x := x0; x < x1; x++ {
+				o := (y*stride + x) * 4
+				for c := range 4 {
+					d := int(p.a[o+c]) - int(p.b[o+c])
+					if d < 0 {
+						d = -d
+					}
+					if d > worst {
+						worst, wx, wy = d, x, y
+						copy(wa[:], p.a[o:o+4])
+						copy(wb[:], p.b[o:o+4])
+					}
+				}
+			}
+		}
+		if worst > maxLSB {
+			t.Fatalf("%s [%s] drift at (%d,%d): maxDiff=%d > %d (a=%v b=%v)", label, p.name, wx, wy, worst, maxLSB, wa, wb)
+		}
+	}
+}
+
+func TestThreeWayDifferentialFuzz(t *testing.T) {
+	const W, H = 192, 192
+	mtlR, err := metal.NewOffscreenRenderer(W, H, 1)
+	if err != nil {
+		t.Fatalf("metal.NewOffscreenRenderer: %v", err)
+	}
+	defer mtlR.Destroy()
+	vkR, err := vulkan.NewOffscreenRenderer(W, H, 1)
+	if err != nil {
+		t.Fatalf("vulkan.NewOffscreenRenderer: %v", err)
+	}
+	defer vkR.Destroy()
+	swR := software.NewRenderer(W, H, 1)
+	defer swR.Destroy()
+
+	maskAtlas := atlas.NewPaged(atlas.Options{BPP: 1, InitialSize: 64, MaxPageSize: 64, MaxPages: 1})
+	gSlot, _ := maskAtlas.Alloc(8, 8, 1)
+	gPix := make([]byte, 64)
+	for i := range gPix {
+		gPix[i] = 255
+	}
+	maskAtlas.Put(gSlot, gPix, 8)
+
+	imgs := gpu.NewImageCache(1 << 20)
+	imgPix := make([]byte, 16*16*4)
+	for i := 0; i < len(imgPix); i += 4 {
+		imgPix[i], imgPix[i+1], imgPix[i+2], imgPix[i+3] = 40, 180, 220, 255
+	}
+	imgs.Put(1, 16, 16, 64, gpu.FormatRGBA8Premul, imgPix)
+
+	texReg := gpu.NewTextureRegistry()
+	defer texReg.Close()
+	extPix := make([]byte, 16*16*4)
+	for y := range 16 {
+		for x := range 16 {
+			o := (y*16 + x) * 4
+			extPix[o], extPix[o+1], extPix[o+2], extPix[o+3] = 80, 200, 140, 255
+		}
+	}
+	extH, ok := texReg.Register(gpu.ExternalTextureDesc{
+		Kind: gpu.ExternalHandleSoftwareBuffer, Width: 16, Height: 16, Format: gpu.TexFormatRGBA8Premul,
+		CPUPixels: extPix, CPUStride: 64,
+	})
+	if !ok {
+		t.Fatal("Register RGBA8 external texture failed")
+	}
+	yPlane := make([]byte, 8*8)
+	for i := range yPlane {
+		yPlane[i] = 235
+	}
+	uvPlane := make([]byte, 4*4*2)
+	for i := 0; i < len(uvPlane); i += 2 {
+		uvPlane[i], uvPlane[i+1] = 128, 128
+	}
+	nv12H, ok := texReg.Register(gpu.ExternalTextureDesc{
+		Kind: gpu.ExternalHandleSoftwareBuffer, Width: 8, Height: 8, Format: gpu.TexFormatNV12,
+		ColorSpace: gpu.YCbCrBT709, Range: gpu.YCbCrRangeLimited,
+		CPUPixels: yPlane, CPUStride: 8, CPUChroma: uvPlane, CPUChromaStride: 8,
+	})
+	if !ok {
+		t.Fatal("Register NV12 external texture failed")
+	}
+
+	matReg := gpu.NewMaterialRegistry()
+	defer matReg.Close()
+	matH, ok := matReg.Register(gpu.MaterialDesc{
+		Name:            "threeway_portable_tex",
+		PortableSource:  `vec4 s = etch_sample(0, frag.uv); return vec4(s.rgb * frag.color.rgb, 1.0);`,
+		ExpectsTextures: 1,
+		SoftwareFrag: func(in gpu.CustomFragInput) [4]float32 {
+			s := in.SampleTex0(in.UV[0], in.UV[1])
+			return [4]float32{s[0] * in.Color[0], s[1] * in.Color[1], s[2] * in.Color[2], 1}
+		},
+	})
+	if !ok {
+		t.Fatal("Register portable custom material failed")
+	}
+
+	ct := scene.NewCurveTable()
+	curveID, curveBBox, _ := ct.Intern(7, true, func(cb *scene.CurveBuilder) {
+		cb.MoveTo(20, 20)
+		cb.LineTo(68, 20)
+		cb.LineTo(68, 68)
+		cb.LineTo(20, 68)
+		cb.Close()
+	})
+	res := gpu.Resources{MaskAtlas: maskAtlas, Images: imgs, Textures: texReg, Materials: matReg}
+	persp := scene.MulMat4(scene.Translate3DMat4(120, 40, 0), scene.MulMat4(scene.PerspectiveMat4(300), scene.RotateYMat4(0.35)))
+
+	// 1. 6-seed randomized multi-primitive + 3D Early-Z fuzz (Metal 3 == Vulkan 1.3 == Software Oracle).
+	for seed := range uint64(6) {
+		rng := rand.New(rand.NewPCG(seed+101, 0x9e3779b97f4a7c15))
+		sc := &scene.GPUScene{
+			LayoutWidth: W, LayoutHeight: H, Scale: 1,
+			ClearColor: [4]float32{0.05, 0.08, 0.12, 1},
+			Transforms: []scene.TransformGPU{
+				scene.TransformGPUFrom2D(scene.IdentityTransform(), 1, false),
+				scene.TransformGPUFromMat4(persp, 1, false),
+			},
+			Params: []scene.ParamEntry{{}, {Color: [4]float32{0.2, 0.85, 0.35, 1}}},
+			Clips: []scene.ClipNode{
+				{Rect: [4]float32{16, 16, 160, 160}, Radii: [4]float32{8, 8, 8, 8}, ParentIdx: -1, XFIdx: 0, Flags: uint32(scene.ClipFlagUniform)},
+			},
+			GlyphMetrics: []scene.GlyphMetric{
+				{U0: float32(gSlot.X) / 64, V0: float32(gSlot.Y) / 64, DU: 8.0 / 64, DV: 8.0 / 64, W: 8, H: 8, Page: uint32(gSlot.Page)},
+			},
+			Glyphs: []scene.GlyphInst{
+				{DXQ4: 0, DYQ4: 0, MetricIdx: 0},
+				{DXQ4: 10 * 16, DYQ4: 0, MetricIdx: 0},
+			},
+			CurveShapes:  append([]scene.CurveShapeGPU(nil), ct.Shapes()...),
+			CurveSegs:    append([]scene.CurveSegGPU(nil), ct.Segs()...),
+			CurveBands:   append([]scene.CurveBandGPU(nil), ct.Bands()...),
+			CurveIndices: append([]uint32(nil), ct.Indices()...),
+		}
+		sc.Items = append(sc.Items,
+			scene.Item{Geom: [4]float32{0, 0, W, H}, Color0: [4]float32{0.1, 0.15, 0.2, 1}, Kind: scene.PackItemKind(scene.KindRect, 0, 0), ClipIdx: scene.ClipNone, XFFlags: scene.PackXFFlags(0, scene.FlagOpaqueRect)},
+			// 3D rotated front quad vs back quad (Early-Z Pass A depth ordering)
+			scene.Item{Geom: [4]float32{8, 8, 44, 32}, Color0: [4]float32{0.9, 0.2, 0.3, 1}, Kind: scene.PackItemKind(scene.KindRect, 0, 0), ClipIdx: scene.ClipNone, XFFlags: scene.PackXFFlags(1, scene.FlagOpaqueRect)},
+		)
+		for range 12 {
+			x, y := float32(rng.IntN(140)), float32(rng.IntN(140))
+			w, h := float32(16+rng.IntN(40)), float32(16+rng.IntN(40))
+			col := [4]float32{rng.Float32(), rng.Float32(), rng.Float32(), 1}
+			fl := scene.FlagOpaqueRect
+			var pid scene.ParamID
+			if rng.IntN(3) == 0 {
+				fl |= scene.FlagParamColor
+				pid = 1
+			}
+			clip := scene.ClipNone
+			if rng.IntN(3) == 0 {
+				clip = 0
+				fl &^= scene.FlagOpaqueRect
+			}
+			sc.Items = append(sc.Items, scene.Item{
+				Geom: [4]float32{x, y, w, h}, Color0: col,
+				Kind: scene.PackItemKind(scene.KindRect, pid, 0), ClipIdx: clip, Extra0: 4, XFFlags: scene.PackXFFlags(0, fl),
+			})
+		}
+		sc.Items = append(sc.Items,
+			scene.Item{Geom: [4]float32{24, 24, 24, 12}, Color0: [4]float32{1, 1, 1, 1}, Param: [4]float32{math.Float32frombits(0), 2, 1, 0}, Kind: scene.PackItemKind(scene.KindGlyphRun, 0, 0), ClipIdx: 0},
+			scene.Item{Geom: [4]float32{20, 20, 48, 48}, Color0: [4]float32{0.9, 0.4, 0.1, 1}, Param: [4]float32{math.Float32frombits(uint32(curveID)), curveBBox[0], curveBBox[1], 0}, Kind: scene.PackItemKind(scene.KindCurve, 0, 0), ClipIdx: scene.ClipNone},
+			scene.Item{Geom: [4]float32{120, 120, 32, 32}, Color0: [4]float32{1, 1, 1, 1}, Param: [4]float32{0, 0, 1, 1}, Kind: scene.PackItemKind(scene.KindImage, 1, 0), ClipIdx: scene.ClipNone, XFFlags: scene.PackXFFlags(0, scene.FlagFilterNearest)},
+		)
+		sc.Spans = []scene.SpanDesc{{FirstItem: 0, ItemCount: uint32(len(sc.Items)), LayerOpIdx: -1, DepthBiasPassA: true, Bounds: geom.RectF{W: W, H: H}}}
+		bufM, bufV, bufS := renderThreeWay(t, "fuzz", mtlR, vkR, swR, sc, res, scene.CullGPU, W, H)
+		for _, p := range [3]struct {
+			name string
+			a, b []byte
+		}{{"Metal/Oracle", bufM, bufS}, {"Vulkan/Oracle", bufV, bufS}, {"Metal/Vulkan", bufM, bufV}} {
+			maxD, nDiff, nGt1 := maxPixelDiff(p.a, p.b)
+			if maxD > 4 || nGt1 > (W*H*4)/20 {
+				var wx, wy int
+				var wa, wb [4]byte
+				for y := range H {
+					for x := range W {
+						o := (y*W + x) * 4
+						for c := range 4 {
+							if d := int(p.a[o+c]) - int(p.b[o+c]); d > maxD-1 || d < -(maxD-1) {
+								wx, wy = x, y
+								copy(wa[:], p.a[o:o+4])
+								copy(wb[:], p.b[o:o+4])
+							}
+						}
+					}
+				}
+				t.Errorf("seed=%d %s parity drift at (%d,%d) a=%v b=%v: maxDiff=%d LSB, gt1=%d, diffChannels=%d/%d", seed, p.name, wx, wy, wa, wb, maxD, nGt1, nDiff, len(bufM))
+			}
+		}
+	}
+
+	// 2. All 21 W3C BlendModes + ColorFilter parity across all 3 backends (<= 3 LSB).
+	for bm := scene.BlendMode(0); bm <= scene.BlendPlusLighter; bm++ {
+		sc := &scene.GPUScene{
+			LayoutWidth: W, LayoutHeight: H, Scale: 1,
+			ClearColor: [4]float32{0, 0, 0, 1},
+			Transforms: []scene.TransformGPU{scene.TransformGPUFrom2D(scene.IdentityTransform(), 1, false)},
+			Items: []scene.Item{
+				{Geom: [4]float32{0, 0, W, H}, Color0: [4]float32{0.2, 0.5, 0.8, 1}, Kind: scene.PackItemKind(scene.KindRect, 0, 0), ClipIdx: scene.ClipNone, XFFlags: scene.PackXFFlags(0, scene.FlagOpaqueRect)},
+				{Geom: [4]float32{16, 16, 160, 160}, Color0: [4]float32{0.8, 0.3, 0.2, 0.8}, Kind: scene.PackItemKind(scene.KindRect, 0, 0), ClipIdx: scene.ClipNone},
+			},
+			LayerOps: []scene.LayerOp{
+				{Kind: scene.LayerOpPush, SpanIdx: 1, Blend: bm, Opacity: 0.85, ColorFilter: [4]float32{1, 0, 0, 1}, Bounds: geom.RectF{X: 16, Y: 16, W: 160, H: 160}},
+				{Kind: scene.LayerOpPop, SpanIdx: 2, Blend: bm, Opacity: 0.85, ColorFilter: [4]float32{1, 0, 0, 1}, Bounds: geom.RectF{X: 16, Y: 16, W: 160, H: 160}},
+			},
+			Spans: []scene.SpanDesc{
+				{FirstItem: 0, ItemCount: 1, LayerOpIdx: -1, DepthBiasPassA: true},
+				{FirstItem: 1, ItemCount: 1, LayerOpIdx: 0},
+			},
+		}
+		bufM, bufV, bufS := renderThreeWay(t, "blend", mtlR, vkR, swR, sc, res, scene.CullCPU, W, H)
+		assertThreeWayBoxDiff(t, fmt.Sprintf("blend_%d", bm), bufM, bufV, bufS, W, 90, 90, 102, 102, 3)
+	}
+
+	// 3. MaskLayer (Alpha, Luminance, InvertedAlpha) + LayerOpEffect Gaussian Blur.
+	for _, mm := range []scene.MaskMode{scene.MaskAlpha, scene.MaskLuminance, scene.MaskInvertedAlpha} {
+		sc := &scene.GPUScene{
+			LayoutWidth: W, LayoutHeight: H, Scale: 1,
+			Transforms: []scene.TransformGPU{scene.TransformGPUFrom2D(scene.IdentityTransform(), 1, false)},
+			Items: []scene.Item{
+				{Geom: [4]float32{0, 0, W, H}, Color0: [4]float32{0.1, 0.1, 0.15, 1}, Kind: scene.PackItemKind(scene.KindRect, 0, 0), ClipIdx: scene.ClipNone, XFFlags: scene.PackXFFlags(0, scene.FlagOpaqueRect)},
+				{Geom: [4]float32{16, 16, 96, 96}, Color0: [4]float32{0.1, 0.9, 0.2, 1}, Kind: scene.PackItemKind(scene.KindRect, 0, 0), ClipIdx: scene.ClipNone},
+				{Geom: [4]float32{16, 16, 48, 96}, Color0: [4]float32{0.8, 0.8, 0.8, 0.6}, Kind: scene.PackItemKind(scene.KindRect, 0, 0), ClipIdx: scene.ClipNone},
+			},
+			LayerOps: []scene.LayerOp{
+				{Kind: scene.LayerOpPush, SpanIdx: 1, Mask: mm, Opacity: 1, Bounds: geom.RectF{X: 16, Y: 16, W: 96, H: 96}},
+				{Kind: scene.LayerOpMaskBegin, SpanIdx: 2, Mask: mm, Bounds: geom.RectF{X: 16, Y: 16, W: 96, H: 96}},
+				{Kind: scene.LayerOpMaskEnd, SpanIdx: 3, Mask: mm, Bounds: geom.RectF{X: 16, Y: 16, W: 96, H: 96}},
+				{Kind: scene.LayerOpPop, SpanIdx: 3, Mask: mm, Opacity: 1, Bounds: geom.RectF{X: 16, Y: 16, W: 96, H: 96}},
+			},
+			Spans: []scene.SpanDesc{
+				{FirstItem: 0, ItemCount: 1, LayerOpIdx: -1},
+				{FirstItem: 1, ItemCount: 1, LayerOpIdx: 0},
+				{FirstItem: 2, ItemCount: 1, LayerOpIdx: 1},
+			},
+		}
+		bufM, bufV, bufS := renderThreeWay(t, "mask", mtlR, vkR, swR, sc, res, scene.CullCPU, W, H)
+		assertThreeWayBoxDiff(t, "mask_inside", bufM, bufV, bufS, W, 24, 24, 56, 104, 4)
+		assertThreeWayBoxDiff(t, "mask_outside", bufM, bufV, bufS, W, 72, 24, 104, 104, 4)
+	}
+
+	scBlur := &scene.GPUScene{
+		LayoutWidth: W, LayoutHeight: H, Scale: 1,
+		Transforms: []scene.TransformGPU{scene.TransformGPUFrom2D(scene.IdentityTransform(), 1, false)},
+		Items: []scene.Item{
+			{Geom: [4]float32{0, 0, 96, H}, Color0: [4]float32{1, 0, 0, 1}, Kind: scene.PackItemKind(scene.KindRect, 0, 0), ClipIdx: scene.ClipNone, XFFlags: scene.PackXFFlags(0, scene.FlagOpaqueRect)},
+			{Geom: [4]float32{96, 0, 96, H}, Color0: [4]float32{0, 0, 1, 1}, Kind: scene.PackItemKind(scene.KindRect, 0, 0), ClipIdx: scene.ClipNone, XFFlags: scene.PackXFFlags(0, scene.FlagOpaqueRect)},
+			{Geom: [4]float32{72, 48, 48, 96}, Color0: [4]float32{0, 0, 0, 0}, Param: [4]float32{6, 0, 0, 0}, Kind: scene.PackItemKind(scene.KindBackdrop, 0, 0), ClipIdx: scene.ClipNone},
+		},
+		LayerOps: []scene.LayerOp{
+			{Kind: scene.LayerOpEffect, SpanIdx: 1, BlurRadius: 6, EffectPad: 12, Bounds: geom.RectF{X: 72, Y: 48, W: 48, H: 96}},
+		},
+		Spans: []scene.SpanDesc{
+			{FirstItem: 0, ItemCount: 2, LayerOpIdx: -1},
+			{FirstItem: 2, ItemCount: 1, LayerOpIdx: -1},
+		},
+	}
+	bufM, bufV, bufS := renderThreeWay(t, "blur", mtlR, vkR, swR, scBlur, res, scene.CullCPU, W, H)
+	assertThreeWayBoxDiff(t, "blur_interior", bufM, bufV, bufS, W, 78, 56, 114, 136, 6)
+
+	// 4. ExternalTexture (RGBA8 + NV12 YCbCr) + ExportLayer (ExportOnly).
+	scExp := &scene.GPUScene{
+		LayoutWidth: W, LayoutHeight: H, Scale: 1,
+		Transforms: []scene.TransformGPU{scene.TransformGPUFrom2D(scene.IdentityTransform(), 1, false)},
+		Items: []scene.Item{
+			{Geom: [4]float32{0, 0, W, H}, Color0: [4]float32{0.1, 0.1, 0.1, 1}, Kind: scene.PackItemKind(scene.KindRect, 0, 0), ClipIdx: scene.ClipNone, XFFlags: scene.PackXFFlags(0, scene.FlagOpaqueRect)},
+			{Geom: [4]float32{16, 16, 32, 32}, Color0: [4]float32{1, 1, 1, 1}, Param: [4]float32{0, 0, 1, 1}, Kind: scene.PackItemKind(scene.KindImage, scene.ParamID(extH.ID), 0), ClipIdx: scene.ClipNone, XFFlags: scene.PackXFFlags(0, scene.FlagExternalTex|scene.FlagFilterNearest|scene.FlagOpaqueRect)},
+			{Geom: [4]float32{48, 16, 32, 32}, Color0: [4]float32{1, 1, 1, 1}, Param: [4]float32{0, 0, 1, 1}, Kind: scene.PackItemKind(scene.KindImage, scene.ParamID(nv12H.ID), 0), ClipIdx: scene.ClipNone, XFFlags: scene.PackXFFlags(0, scene.FlagExternalTex|scene.FlagFilterNearest|scene.FlagOpaqueRect)},
+		},
+		LayerOps: []scene.LayerOp{
+			{Kind: scene.LayerOpExport, ExportOnly: true, ExportID: 55, SpanIdx: 1, Opacity: 1, Bounds: geom.RectF{X: 16, Y: 16, W: 64, H: 32}},
+		},
+		Spans: []scene.SpanDesc{
+			{FirstItem: 0, ItemCount: 1, LayerOpIdx: -1},
+			{FirstItem: 1, ItemCount: 2, LayerOpIdx: 0, Bounds: geom.RectF{X: 16, Y: 16, W: 64, H: 32}},
+		},
+	}
+	renderThreeWay(t, "export", mtlR, vkR, swR, scExp, res, scene.CullCPU, W, H)
+	expM, expV, expS := make([]byte, 64*32*4), make([]byte, 64*32*4), make([]byte, 64*32*4)
+	if _, ew, eh, ok := mtlR.ReadbackExportPass(55, expM); !ok || ew != 64 || eh != 32 {
+		t.Fatalf("metal ReadbackExportPass(55) failed: ok=%v %dx%d", ok, ew, eh)
+	}
+	if _, ew, eh, ok := vkR.ReadbackExportPass(55, expV); !ok || ew != 64 || eh != 32 {
+		t.Fatalf("vulkan ReadbackExportPass(55) failed: ok=%v %dx%d", ok, ew, eh)
+	}
+	if _, ew, eh, ok := swR.ReadbackExportPass(55, expS); !ok || ew != 64 || eh != 32 {
+		t.Fatalf("software ReadbackExportPass(55) failed: ok=%v %dx%d", ok, ew, eh)
+	}
+	assertThreeWayBoxDiff(t, "export_rgba_nv12", expM, expV, expS, 64, 4, 4, 60, 28, 4)
+
+	// 5. Portable CustomMaterial sampling bound external texture across Metal, Vulkan, Software.
+	scMat := &scene.GPUScene{
+		LayoutWidth: W, LayoutHeight: H, Scale: 1,
+		Transforms: []scene.TransformGPU{scene.TransformGPUFrom2D(scene.IdentityTransform(), 1, false)},
+		CustomBindings: []scene.CustomTexBinding{
+			{},
+			{Tex: [4]uint16{extH.ID}},
+		},
+		Items: []scene.Item{
+			{Geom: [4]float32{0, 0, W, H}, Color0: [4]float32{0.05, 0.05, 0.05, 1}, Kind: scene.PackItemKind(scene.KindRect, 0, 0), ClipIdx: scene.ClipNone, XFFlags: scene.PackXFFlags(0, scene.FlagOpaqueRect)},
+			{Geom: [4]float32{32, 32, 64, 64}, Color0: [4]float32{0.75, 0.5, 1.0, 1}, Kind: scene.PackItemKind(scene.KindCustom, 0, 0), Extra0: math.Float32frombits(uint32(matH.ID) | uint32(1)<<16), ClipIdx: scene.ClipNone, XFFlags: scene.PackXFFlags(0, scene.FlagFilterNearest)},
+		},
+		Spans: []scene.SpanDesc{{FirstItem: 0, ItemCount: 2, LayerOpIdx: -1}},
+	}
+	bufM, bufV, bufS = renderThreeWay(t, "custom_mat", mtlR, vkR, swR, scMat, res, scene.CullCPU, W, H)
+	assertThreeWayBoxDiff(t, "custom_mat", bufM, bufV, bufS, W, 38, 38, 90, 90, 3)
 }

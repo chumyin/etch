@@ -171,17 +171,10 @@ func NewSurface(r gpu.Renderer, w, h, scale float32) *Surface {
 		scale = 1
 	}
 	s := &Surface{
-		bank:       NewChannelBank(),
-		hitIdx:     hit.NewIndex(),
-		router:     hit.NewRouter(),
-		pacer:      pacing.NewPacer(pacing.Config{}),
-		residency:  pacing.NewResidency(pacing.ResidencyConfig{}),
-		access:     NewAccessSync(),
-		renderer:   r,
-		dirtyRects: make([]geom.RectF, 0, 16),
-		width:      w,
-		height:     h,
-		scale:      scale,
+		bank: NewChannelBank(), hitIdx: hit.NewIndex(), router: hit.NewRouter(),
+		pacer: pacing.NewPacer(pacing.Config{}), residency: pacing.NewResidency(pacing.ResidencyConfig{}),
+		access: NewAccessSync(), renderer: r, dirtyRects: make([]geom.RectF, 0, 16),
+		width: w, height: h, scale: scale,
 	}
 	s.cmds.init()
 	s.dirty.Resize(w, h)

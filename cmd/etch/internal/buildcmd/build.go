@@ -17,23 +17,23 @@ import (
 // Options configures `etch build`. Zero values fall back to etch.json and
 // project conventions.
 type Options struct {
-	WorkDir    string
-	ConfigPath string
-	Pkg        string
-	Out        string
-	Tags       string
-	LDFlags    string
-	Strip      bool
-	Bundle     bool
-	AppName    string
-	BundleID   string
-	Version    string
-	TargetOS   string
-	TargetArch string
-	Platform   string
-	Icon       string
-	MacOSIcon  string
-	Console    bool
+	WorkDir     string
+	ConfigPath  string
+	Pkg         string
+	Out         string
+	Tags        string
+	LDFlags     string
+	Strip       bool
+	Bundle      bool
+	AppName     string
+	BundleID    string
+	Version     string
+	TargetOS    string
+	TargetArch  string
+	Platform    string
+	Icon        string
+	MacOSIcon   string
+	Console     bool
 	URLSchemes  []string
 	NoI18n      bool
 	NoMaterials bool
@@ -83,20 +83,20 @@ func Run(args []string) int {
 	}
 
 	opts := Options{
-		WorkDir:    wd,
-		ConfigPath: strings.TrimSpace(*cfgPath),
-		Pkg:        pkg,
-		Out:        strings.TrimSpace(*out),
-		Tags:       strings.TrimSpace(*tags),
-		LDFlags:    strings.TrimSpace(*ldflags),
-		Strip:      *strip,
-		Bundle:     *bundle,
-		AppName:    strings.TrimSpace(*appName),
-		BundleID:   strings.TrimSpace(*bundleID),
-		Version:    strings.TrimSpace(*version),
-		Platform:   strings.TrimSpace(*platform),
-		Icon:       strings.TrimSpace(*icon),
-		Console:    *console,
+		WorkDir:     wd,
+		ConfigPath:  strings.TrimSpace(*cfgPath),
+		Pkg:         pkg,
+		Out:         strings.TrimSpace(*out),
+		Tags:        strings.TrimSpace(*tags),
+		LDFlags:     strings.TrimSpace(*ldflags),
+		Strip:       *strip,
+		Bundle:      *bundle,
+		AppName:     strings.TrimSpace(*appName),
+		BundleID:    strings.TrimSpace(*bundleID),
+		Version:     strings.TrimSpace(*version),
+		Platform:    strings.TrimSpace(*platform),
+		Icon:        strings.TrimSpace(*icon),
+		Console:     *console,
 		URLSchemes:  schemeList,
 		NoI18n:      *noI18n,
 		NoMaterials: *noMaterials,

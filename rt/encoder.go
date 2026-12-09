@@ -62,13 +62,7 @@ func (e *Encoder) Begin(snap *FrameSnapshot, snapGen uint64, w, h, scale float32
 	// Index 0 in Transforms is always the root identity transform.
 	sc.Transforms = append(sc.Transforms, scene.TransformGPUFrom2D(scene.Transform2D{1, 0, 0, 1, 0, 0}, scale, false))
 	// Index 0 in Spans is the root full-viewport span.
-	sc.Spans = append(sc.Spans, scene.SpanDesc{
-		FirstItem:      0,
-		ItemCount:      0,
-		LayerOpIdx:     -1,
-		DepthBiasPassA: true,
-		Bounds:         geom.RectF{W: float64(w), H: float64(h)},
-	})
+	sc.Spans = append(sc.Spans, scene.SpanDesc{LayerOpIdx: -1, DepthBiasPassA: true, Bounds: geom.RectF{W: float64(w), H: float64(h)}})
 
 	e.snap = snap
 	e.curTransform = 0
@@ -147,13 +141,7 @@ func (e *Encoder) PushClipRect(rect, radii [4]float32, flags uint32) int32 {
 	}
 	e.clipStack = append(e.clipStack, e.curClip)
 	idx := int32(len(e.snap.Scene.Clips))
-	e.snap.Scene.Clips = append(e.snap.Scene.Clips, scene.ClipNode{
-		Rect:      rect,
-		Radii:     radii,
-		ParentIdx: e.curClip,
-		XFIdx:     uint32(e.curTransform),
-		Flags:     flags,
-	})
+	e.snap.Scene.Clips = append(e.snap.Scene.Clips, scene.ClipNode{Rect: rect, Radii: radii, ParentIdx: e.curClip, XFIdx: uint32(e.curTransform), Flags: flags})
 	e.curClip = idx
 	return idx
 }

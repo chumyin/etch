@@ -656,9 +656,20 @@ func (r *Renderer) drawCustomInSpan(sc *scene.GPUScene, drawStart, drawCount uin
 		if int(itemIdx) >= len(sc.Items) {
 			continue
 		}
-		kind, matID, _ := scene.UnpackItemKind(sc.Items[itemIdx].Kind)
-		entry, ok := res.Materials.Get(uint16(matID))
-		if kind != scene.KindCustom || matID == 0 || !ok {
+		it := sc.Items[itemIdx]
+		kind, pidRaw, aux := scene.UnpackItemKind(it.Kind)
+		if kind != scene.KindCustom {
+			continue
+		}
+		bits := math.Float32bits(it.Extra0)
+		matID, bindID := uint16(bits&0xFFFF), uint16(bits>>16)
+		if matID == 0 {
+			if matID = uint16(aux); matID == 0 {
+				matID = uint16(pidRaw)
+			}
+		}
+		entry, ok := res.Materials.Get(matID)
+		if matID == 0 || !ok {
 			continue
 		}
 		pso, err := r.dev.customPipeline(entry, r.pixelFmt, useDepth)
@@ -671,8 +682,8 @@ func (r *Renderer) drawCustomInSpan(sc *scene.GPUScene, drawStart, drawCount uin
 		for t := range 4 {
 			src := zeroTex.res
 			pf := zeroTex.fmt
-			if bid := int(sc.Items[itemIdx].Extra0); bid > 0 && bid < len(sc.CustomBindings) && res.Textures != nil && sc.CustomBindings[bid].Tex[t] != 0 {
-				if ext, ok := r.store.ensureExternal(res.Textures, sc.CustomBindings[bid].Tex[t], r.frameSeq.Load()); ok && ext.tex.res != 0 {
+			if int(bindID) > 0 && int(bindID) < len(sc.CustomBindings) && res.Textures != nil && sc.CustomBindings[bindID].Tex[t] != 0 {
+				if ext, ok := r.store.ensureExternal(res.Textures, sc.CustomBindings[bindID].Tex[t], r.frameSeq.Load()); ok && ext.tex.res != 0 {
 					src, pf = ext.tex.res, ext.tex.fmt
 				}
 			}

@@ -636,10 +636,10 @@ kernel void cs_roi_blur_fused(texture2d<half, access::sample> srcTex [[texture(0
 
 struct VSOut { float4 pos [[position]]; uint rawId [[flat]]; };
 
-static inline float2 dip_to_ndc_xy(float2 worldDIP, float ww, constant FrameUniforms& uni) {
-    float2 tgt = (worldDIP - float2(uni.originX, uni.originY)) + float2(uni.dstOffX, uni.dstOffY);
-    return float2((tgt.x / max(uni.targetW, 1.0f)) * 2.0f * ww - ww,
-                  ww - (tgt.y / max(uni.targetH, 1.0f)) * 2.0f * ww);
+static inline float2 dip_to_ndc_xy(float2 homXY, float ww, constant FrameUniforms& uni) {
+    float2 tgt = homXY + (float2(uni.dstOffX, uni.dstOffY) - float2(uni.originX, uni.originY)) * ww;
+    return float2((tgt.x / max(uni.targetW, 1.0f)) * 2.0f - ww,
+                  ww - (tgt.y / max(uni.targetH, 1.0f)) * 2.0f);
 }
 
 static inline float4 item_bbox(Item it, uint subIdx, const device GlyphInst* glyphInsts,

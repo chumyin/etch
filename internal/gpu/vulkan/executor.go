@@ -204,8 +204,10 @@ func (r *Renderer) Present() error {
 	if !r.isOffscreen && int(r.curImgIdx) < len(r.swap.renderDoneSems) {
 		r.sigSemInfos[sigN], sigN = vkSemaphoreSubmitInfo{vkStructureTypeSemaphoreSubmitInfo, 0, r.swap.renderDoneSems[r.curImgIdx], 0, vkPipelineStage2AllCommandsBit}, sigN+1
 	}
-	if ev := r.exportVal.Load(); ev > 0 && r.exportSem != 0 {
+	if r.exportDirty && r.exportSem != 0 {
+		ev := r.exportVal.Load()
 		r.sigSemInfos[sigN], sigN = vkSemaphoreSubmitInfo{vkStructureTypeSemaphoreSubmitInfo, 0, r.exportSem, ev, vkPipelineStage2AllCommandsBit}, sigN+1
+		r.exportDirty = false
 	}
 	r.sc.cbInfo = vkCommandBufferSubmitInfo{vkStructureTypeCommandBufferSubmitInfo, 0, uint64(slot.cmd)}
 	r.sc.sub = vkSubmitInfo2{vkStructureTypeSubmitInfo2, 0, u64(0, waitN), uint64(uintptr(unsafe.Pointer(&r.waitSemInfos[0]))), 1, uint64(uintptr(unsafe.Pointer(&r.sc.cbInfo))), uint64(sigN), uint64(uintptr(unsafe.Pointer(&r.sigSemInfos[0])))}
@@ -507,6 +509,7 @@ func (r *Renderer) encodeExportPass(mainTex *vkTex, p *gpu.RDGPass, td gpu.RDGTa
 	}
 	r.transitionTex(&ert.tex, vkImageLayoutShaderReadOnlyOptimal, vkPipelineStage2FragmentShaderBit, vkAccess2ShaderSampledReadBit)
 	ert.signalVal = r.exportVal.Add(1)
+	r.exportDirty = true
 }
 
 func (r *Renderer) resolveSceneTextures(sc *scene.GPUScene, res gpu.Resources, seq uint64, slot *frameSlot) {

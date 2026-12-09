@@ -54,52 +54,52 @@ type (
 		dep    vkDependencyInfo
 	}
 	Renderer struct {
-		dev                                                                 *Device
-		host                                                                driver.RenderHost
-		isOffscreen, needFullFrame, offscreenRendered                       bool
-		firstSent, motionActive, mainOpened, scratchCleared, hasCustomItems bool
-		colorFmt                                                            uint32
-		width, height, curSlot, nextAcqSem, layerDSIdx, blurDSIdx           int
-		customDSIdx, texDSIdx, layerStackN, nextTexIdx, nextMetaIdx         int
-		curImgIdx, backdropCount                                            uint32
-		curAcquireSem, curWaitSem, timelineSem, exportSem                   vkSemaphore
-		curWaitVal                                                          uint64
-		scale                                                               float32
-		lastCPUEncodeUS                                                     float64
-		lastPresentNS                                                       int64
-		timelineVal, exportVal, frameSeq                                    atomic.Uint64
-		swap                                                                vkSwapchainState
-		acquirer                                                            swapchainAcquirer
-		acqSems                                                             []vkSemaphore
-		store                                                               *vkUploadStore
-		atlasSync                                                           gpu.AtlasSync
-		cpuCull                                                             scene.CPUDrawListBuilder
-		drawList                                                            scene.CPUDrawList
-		offscreenTex, depthTex, scratchTex, dstCopyTex                      vkTex
-		readbackBuf                                                         vkBufferMem
-		perGroupRTs, blurTargets                                            map[int32]*vkTex
-		exportRTs                                                           map[uint16]*exportRT
-		residency                                                           gpu.ResidencyTier
-		slots                                                               [maxInFlight]frameSlot
-		dsSlots                                                             [maxInFlight]dsPoolSlot
-		activeSlot                                                          *frameSlot
-		activeDS                                                            *dsPoolSlot
-		activeTex                                                           *vkTex
-		layerStack                                                          [16]int32
-		targetPerGroup                                                      [64]bool
-		targetROI                                                           [64]geom.RectF
-		texSlotClear                                                        []uint16
-		boundTexs                                                           [maxBoundTextures]vkImageView
-		texMetasHost                                                        [64]texMetaGPU
-		dirtyHost                                                           [][4]float32
-		spansHost                                                           []spanDescGPU
-		chunksHost                                                          []spanChunkGPU
-		clearRects                                                          []vkClearRect
-		scImgInfos                                                          [64]vkDescriptorImageInfo
-		scBufInfos                                                          [24]vkDescriptorBufferInfo
-		scWrites                                                            [24]vkWriteDescriptorSet
-		waitSemInfos, sigSemInfos                                           [4]vkSemaphoreSubmitInfo
-		sc                                                                  vkScratch
+		dev                                                                              *Device
+		host                                                                             driver.RenderHost
+		isOffscreen, needFullFrame, offscreenRendered                                    bool
+		firstSent, motionActive, mainOpened, scratchCleared, hasCustomItems, exportDirty bool
+		colorFmt                                                                         uint32
+		width, height, curSlot, nextAcqSem, layerDSIdx, blurDSIdx                        int
+		customDSIdx, texDSIdx, layerStackN, nextTexIdx, nextMetaIdx                      int
+		curImgIdx, backdropCount                                                         uint32
+		curAcquireSem, curWaitSem, timelineSem, exportSem                                vkSemaphore
+		curWaitVal                                                                       uint64
+		scale                                                                            float32
+		lastCPUEncodeUS                                                                  float64
+		lastPresentNS                                                                    int64
+		timelineVal, exportVal, frameSeq                                                 atomic.Uint64
+		swap                                                                             vkSwapchainState
+		acquirer                                                                         swapchainAcquirer
+		acqSems                                                                          []vkSemaphore
+		store                                                                            *vkUploadStore
+		atlasSync                                                                        gpu.AtlasSync
+		cpuCull                                                                          scene.CPUDrawListBuilder
+		drawList                                                                         scene.CPUDrawList
+		offscreenTex, depthTex, scratchTex, dstCopyTex                                   vkTex
+		readbackBuf                                                                      vkBufferMem
+		perGroupRTs, blurTargets                                                         map[int32]*vkTex
+		exportRTs                                                                        map[uint16]*exportRT
+		residency                                                                        gpu.ResidencyTier
+		slots                                                                            [maxInFlight]frameSlot
+		dsSlots                                                                          [maxInFlight]dsPoolSlot
+		activeSlot                                                                       *frameSlot
+		activeDS                                                                         *dsPoolSlot
+		activeTex                                                                        *vkTex
+		layerStack                                                                       [16]int32
+		targetPerGroup                                                                   [64]bool
+		targetROI                                                                        [64]geom.RectF
+		texSlotClear                                                                     []uint16
+		boundTexs                                                                        [maxBoundTextures]vkImageView
+		texMetasHost                                                                     [64]texMetaGPU
+		dirtyHost                                                                        [][4]float32
+		spansHost                                                                        []spanDescGPU
+		chunksHost                                                                       []spanChunkGPU
+		clearRects                                                                       []vkClearRect
+		scImgInfos                                                                       [64]vkDescriptorImageInfo
+		scBufInfos                                                                       [24]vkDescriptorBufferInfo
+		scWrites                                                                         [24]vkWriteDescriptorSet
+		waitSemInfos, sigSemInfos                                                        [4]vkSemaphoreSubmitInfo
+		sc                                                                               vkScratch
 	}
 )
 

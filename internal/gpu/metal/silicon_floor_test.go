@@ -129,7 +129,7 @@ func TestSiliconFloorL0Gates2560x1600(t *testing.T) {
 	if dirtyGPU > 15.0 {
 		t.Errorf("0.1pct_TinyDirty GPU p50 = %.2f us > 15 us", dirtyGPU)
 	}
-	if dirtyCPU > 10.0 {
+	if !raceDetectorEnabled && dirtyCPU > 10.0 {
 		t.Errorf("0.1pct_TinyDirty CPU p50 = %.2f us > 10 us", dirtyCPU)
 	}
 	if allocsDirty != 0 {

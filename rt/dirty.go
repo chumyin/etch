@@ -124,10 +124,8 @@ func (g *DirtyGrid) CommitAndResolve(bufferAge uint32, dst []geom.RectF) (rects 
 		// Merge into a single tight bounding rect when fragmented across >8 tiles.
 		bx0, by0, bx1, by1 := dst[0].X, dst[0].Y, dst[0].X+dst[0].W, dst[0].Y+dst[0].H
 		for i := 1; i < len(dst); i++ {
-			bx0 = min(bx0, dst[i].X)
-			by0 = min(by0, dst[i].Y)
-			bx1 = max(bx1, dst[i].X+dst[i].W)
-			by1 = max(by1, dst[i].Y+dst[i].H)
+			bx0, by0 = min(bx0, dst[i].X), min(by0, dst[i].Y)
+			bx1, by1 = max(bx1, dst[i].X+dst[i].W), max(by1, dst[i].Y+dst[i].H)
 		}
 		dst = append(dst[:0], geom.RectF{X: bx0, Y: by0, W: bx1 - bx0, H: by1 - by0})
 	}

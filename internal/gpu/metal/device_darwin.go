@@ -313,24 +313,35 @@ func (d *Device) customPipeline(entry gpu.MaterialEntry, colorFmt uint64, useDep
 	runtime.LockOSThread()
 	pool := poolPush()
 	defer func() { poolPop(pool); runtime.UnlockOSThread() }()
-	ep, fnName := entry.Desc.EntryPoint, ""
+	ep := entry.Desc.EntryPoint
 	if ep == "" {
 		ep = "etch_main"
 	}
-	var lib id
+	var lib, fn id
 	if len(entry.Desc.MTLLib) > 0 {
-		lib, err = compileLibraryFromData(d.mtlDev, entry.Desc.MTLLib)
-		fnName = ep
+		if lib, err = compileLibraryFromData(d.mtlDev, entry.Desc.MTLLib); err != nil {
+			return 0, err
+		}
+		if fn = msg1(lib, selNewFunctionWithName, uintptr(nsString("_etch_custom_fs"))); fn == 0 {
+			fn = msg1(lib, selNewFunctionWithName, uintptr(nsString(ep)))
+		}
 	} else if entry.Desc.MSLSource != "" {
-		lib, err = compileLibraryFromSource(d.mtlDev, buildCustomMetalSource(entry.Desc.MSLSource, ep))
-		fnName = "_etch_custom_fs"
+		src := entry.Desc.MSLSource
+		if !strings.Contains(src, "_etch_custom_fs") {
+			src = buildCustomMetalSource(src, ep)
+		}
+		if lib, err = compileLibraryFromSource(d.mtlDev, src); err != nil {
+			return 0, err
+		}
+		fn = msg1(lib, selNewFunctionWithName, uintptr(nsString("_etch_custom_fs")))
+	} else if entry.Desc.PortableSource != "" {
+		if lib, err = compileLibraryFromSource(d.mtlDev, gpu.BuildPortableCustomMSL(entry.Desc)); err != nil {
+			return 0, err
+		}
+		fn = msg1(lib, selNewFunctionWithName, uintptr(nsString("_etch_custom_fs")))
 	} else {
 		return 0, nil
 	}
-	if err != nil {
-		return 0, err
-	}
-	fn := msg1(lib, selNewFunctionWithName, uintptr(nsString(fnName)))
 	if fn == 0 {
 		releaseObj(lib)
 		return 0, fmt.Errorf("metal: custom library missing entry %q", ep)

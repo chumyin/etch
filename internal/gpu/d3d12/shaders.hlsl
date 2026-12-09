@@ -857,10 +857,10 @@ struct CustomOut {
     nointerpolation uint   pflags   : TEXCOORD7;
 };
 
-float2 dip_to_ndc_xy(float2 worldDIP, float ww, FrameUniforms uni) {
-    float2 tgt = (worldDIP - float2(uni.originX, uni.originY)) + float2(uni.dstOffX, uni.dstOffY);
-    return float2((tgt.x / max(uni.targetW, 1.0)) * 2.0 * ww - ww,
-                  ww - (tgt.y / max(uni.targetH, 1.0)) * 2.0 * ww);
+float2 dip_to_ndc_xy(float2 homXY, float ww, FrameUniforms uni) {
+    float2 tgt = homXY + (float2(uni.dstOffX, uni.dstOffY) - float2(uni.originX, uni.originY)) * ww;
+    return float2((tgt.x / max(uni.targetW, 1.0)) * 2.0 - ww,
+                  ww - (tgt.y / max(uni.targetH, 1.0)) * 2.0);
 }
 
 float4 item_bbox(Item it, uint subIdx, StructuredBuffer<GlyphInst> glyphInsts,

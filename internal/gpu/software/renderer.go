@@ -181,9 +181,15 @@ func (r *Renderer) Destroy() {
 func (r *Renderer) Pixels() []byte { return r.buf }
 
 // Readback copies the canonical premultiplied RGBA8 framebuffer into dst.
-func (r *Renderer) Readback(dst []byte) (stride, width, height int, ok bool) { return copyTargetReadback(&r.mainTarget, dst) }
+func (r *Renderer) Readback(dst []byte) (stride, width, height int, ok bool) {
+	return copyTargetReadback(&r.mainTarget, dst)
+}
+
 // ExportOffscreenTexture exposes the rendered main target as a SoftwareBuffer ExternalTextureDesc.
-func (r *Renderer) ExportOffscreenTexture() (gpu.ExternalTextureDesc, bool) { return exportTargetDesc(&r.mainTarget) }
+func (r *Renderer) ExportOffscreenTexture() (gpu.ExternalTextureDesc, bool) {
+	return exportTargetDesc(&r.mainTarget)
+}
+
 // ExportPassTexture exposes a persistent exported RDGPassExport target by exportID.
 func (r *Renderer) ExportPassTexture(exportID uint16) (gpu.ExternalTextureDesc, bool) {
 	if r == nil || exportID == 0 {
@@ -191,6 +197,7 @@ func (r *Renderer) ExportPassTexture(exportID uint16) (gpu.ExternalTextureDesc, 
 	}
 	return exportTargetDesc(r.exportRTs[exportID])
 }
+
 // ReadbackExportPass copies a persistent exported RDGPassExport target into dst as premultiplied RGBA8.
 func (r *Renderer) ReadbackExportPass(exportID uint16, dst []byte) (stride, width, height int, ok bool) {
 	if r == nil || exportID == 0 {

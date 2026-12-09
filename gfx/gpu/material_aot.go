@@ -18,6 +18,21 @@ static inline float3 etch_yuv_to_rgb(float y, float u, float v, bool bt709, bool
     float kr = bt709 ? 0.2126f : 0.299f, kb = bt709 ? 0.0722f : 0.114f, kg = 1.0f - kr - kb;
     return clamp(float3(cy + 2.0f*(1.0f-kr)*cv, cy - 2.0f*(kb*(1.0f-kb)/kg)*cu - 2.0f*(kr*(1.0f-kr)/kg)*cv, cy + 2.0f*(1.0f-kb)*cu), 0.0f, 1.0f);
 }
+static inline float4 _etch_msl_sample(texture2d<float> t0, texture2d<float> t1, texture2d<float> t2, texture2d<float> t3, sampler s, int idx, float2 uv) {
+    if (idx == 0) return t0.sample(s, uv);
+    if (idx == 1) return t1.sample(s, uv);
+    if (idx == 2) return t2.sample(s, uv);
+    if (idx == 3) return t3.sample(s, uv);
+    return float4(0.0f);
+}
+static inline float4 _etch_msl_nv12(texture2d<float> t0, texture2d<float> t1, sampler s, float2 uv, bool bt709, bool fullRange) {
+    float y = t0.sample(s, uv).r;
+    float2 c = t1.sample(s, uv).rg;
+    return float4(etch_yuv_to_rgb(y, c.x, c.y, bt709, fullRange), 1.0f);
+}
+static inline float4 _etch_msl_i420(texture2d<float> t0, texture2d<float> t1, texture2d<float> t2, sampler s, float2 uv, bool bt709, bool fullRange) {
+    return float4(etch_yuv_to_rgb(t0.sample(s, uv).r, t1.sample(s, uv).r, t2.sample(s, uv).r, bt709, fullRange), 1.0f);
+}
 `
 
 const portableGLSLHeader = `#version 460 core
@@ -95,6 +110,21 @@ float _etch_sd_rounded_box(float2 p, float2 b, float4 r) {
     float2 q = abs(p) - b + rad;
     return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - rad;
 }
+float4 _etch_hlsl_sample(bool nearest, int idx, float2 uv) {
+    if (idx == 0) return nearest ? g_tex0.Sample(g_sampNearest, uv) : g_tex0.Sample(g_sampLinear, uv);
+    if (idx == 1) return nearest ? g_tex1.Sample(g_sampNearest, uv) : g_tex1.Sample(g_sampLinear, uv);
+    if (idx == 2) return nearest ? g_tex2.Sample(g_sampNearest, uv) : g_tex2.Sample(g_sampLinear, uv);
+    if (idx == 3) return nearest ? g_tex3.Sample(g_sampNearest, uv) : g_tex3.Sample(g_sampLinear, uv);
+    return float4(0, 0, 0, 0);
+}
+float4 _etch_hlsl_nv12(bool nearest, float2 uv, bool bt709, bool fullRange) {
+    float y = _etch_hlsl_sample(nearest, 0, uv).r;
+    float2 c = _etch_hlsl_sample(nearest, 1, uv).rg;
+    return float4(etch_yuv_to_rgb(y, c.x, c.y, bt709, fullRange), 1.0);
+}
+float4 _etch_hlsl_i420(bool nearest, float2 uv, bool bt709, bool fullRange) {
+    return float4(etch_yuv_to_rgb(_etch_hlsl_sample(nearest, 0, uv).r, _etch_hlsl_sample(nearest, 1, uv).r, _etch_hlsl_sample(nearest, 2, uv).r, bt709, fullRange), 1.0);
+}
 `
 
 func resolveCustomEntry(entry string) string {
@@ -104,29 +134,15 @@ func resolveCustomEntry(entry string) string {
 	return strings.TrimSpace(entry)
 }
 
-// BuildPortableCustomMSL wraps a portable material body into a complete Metal 3 fragment translation unit.
+// BuildPortableCustomMSL wraps a portable material body into a complete Metal 3.0 fragment translation unit.
 func BuildPortableCustomMSL(desc MaterialDesc) string {
 	entry := resolveCustomEntry(desc.EntryPoint)
 	body := desc.MSLSource
 	if body == "" {
 		body = fmt.Sprintf(`static inline float4 %s(EtchFrag frag, texture2d<float> tex0, texture2d<float> tex1, texture2d<float> tex2, texture2d<float> tex3, sampler samp) {
-auto etch_sample = [&](int idx, float2 uv) -> float4 {
-    if (idx == 0) return tex0.sample(samp, uv);
-    if (idx == 1) return tex1.sample(samp, uv);
-    if (idx == 2) return tex2.sample(samp, uv);
-    if (idx == 3) return tex3.sample(samp, uv);
-    return float4(0.0f);
-};
-auto etch_sample_nv12 = [&](float2 uv, bool bt709, bool fullRange) -> float4 {
-    float y = etch_sample(0, uv).r; float2 c = etch_sample(1, uv).rg;
-    return float4(etch_yuv_to_rgb(y, c.x, c.y, bt709, fullRange), 1.0f);
-};
-auto etch_sample_i420 = [&](float2 uv, bool bt709, bool fullRange) -> float4 {
-    return float4(etch_yuv_to_rgb(etch_sample(0, uv).r, etch_sample(1, uv).r, etch_sample(2, uv).r, bt709, fullRange), 1.0f);
-};
-(void)etch_sample_nv12; (void)etch_sample_i420;
+(void)tex0; (void)tex1; (void)tex2; (void)tex3; (void)samp;
 %s
-}`, entry, desc.PortableSource)
+}`, entry, rewritePortableMSLSamples(desc.PortableSource))
 	}
 	return portableMSLHeader + body + fmt.Sprintf(`
 fragment float4 _etch_custom_fs(CustomOut in [[stage_in]], texture2d<float> tex0 [[texture(0)]], texture2d<float> tex1 [[texture(1)]], texture2d<float> tex2 [[texture(2)]], texture2d<float> tex3 [[texture(3)]], sampler sampLinear [[sampler(0)]], sampler sampNearest [[sampler(1)]]) {
@@ -137,6 +153,17 @@ fragment float4 _etch_custom_fs(CustomOut in [[stage_in]], texture2d<float> tex0
     return %s(frag, tex0, tex1, tex2, tex3, ((in.pflags & (1u << 14)) != 0u) ? sampNearest : sampLinear) * cov;
 }
 `, entry)
+}
+
+func rewritePortableMSLSamples(src string) string {
+	return strings.NewReplacer(
+		"vec2", "float2",
+		"vec3", "float3",
+		"vec4", "float4",
+		"etch_sample_nv12(", "_etch_msl_nv12(tex0, tex1, samp, ",
+		"etch_sample_i420(", "_etch_msl_i420(tex0, tex1, tex2, samp, ",
+		"etch_sample(", "_etch_msl_sample(tex0, tex1, tex2, tex3, samp, ",
+	).Replace(src)
 }
 
 // BuildPortableCustomGLSL wraps a portable material body into GLSL 460 suitable for glslc --target-env=vulkan1.3 --target-spv=spv1.6.
@@ -162,11 +189,7 @@ func BuildPortableCustomHLSL(desc MaterialDesc) string {
 	if body == "" {
 		body = fmt.Sprintf(`float4 %s(EtchFrag frag, uint pflags) {
     bool nearest = (pflags & (1u << 14)) != 0u;
-    float4 c0 = nearest ? g_tex0.Sample(g_sampNearest, frag.uv) : g_tex0.Sample(g_sampLinear, frag.uv);
-    float4 c1 = nearest ? g_tex1.Sample(g_sampNearest, frag.uv) : g_tex1.Sample(g_sampLinear, frag.uv);
-    float4 c2 = nearest ? g_tex2.Sample(g_sampNearest, frag.uv) : g_tex2.Sample(g_sampLinear, frag.uv);
-    float4 c3 = nearest ? g_tex3.Sample(g_sampNearest, frag.uv) : g_tex3.Sample(g_sampLinear, frag.uv);
-    (void)c0; (void)c1; (void)c2; (void)c3;
+    (void)nearest;
     %s
 }
 `, entry, rewritePortableHLSLSamples(desc.PortableSource))
@@ -185,34 +208,12 @@ float4 _etch_custom_ps(CustomOut inp) : SV_Target {
 }
 
 func rewritePortableHLSLSamples(src string) string {
-	r := strings.NewReplacer(
+	return strings.NewReplacer(
 		"vec2", "float2",
 		"vec3", "float3",
 		"vec4", "float4",
 		"etch_sample_nv12(", "_etch_hlsl_nv12(nearest, ",
 		"etch_sample_i420(", "_etch_hlsl_i420(nearest, ",
 		"etch_sample(", "_etch_hlsl_sample(nearest, ",
-	)
-	out := r.Replace(src)
-	if strings.Contains(out, "_etch_hlsl_") {
-		helper := `
-float4 _etch_hlsl_sample(bool nearest, int idx, float2 uv) {
-    if (idx == 0) return nearest ? g_tex0.Sample(g_sampNearest, uv) : g_tex0.Sample(g_sampLinear, uv);
-    if (idx == 1) return nearest ? g_tex1.Sample(g_sampNearest, uv) : g_tex1.Sample(g_sampLinear, uv);
-    if (idx == 2) return nearest ? g_tex2.Sample(g_sampNearest, uv) : g_tex2.Sample(g_sampLinear, uv);
-    if (idx == 3) return nearest ? g_tex3.Sample(g_sampNearest, uv) : g_tex3.Sample(g_sampLinear, uv);
-    return float4(0, 0, 0, 0);
-}
-float4 _etch_hlsl_nv12(bool nearest, float2 uv, bool bt709, bool fullRange) {
-    float y = _etch_hlsl_sample(nearest, 0, uv).r;
-    float2 c = _etch_hlsl_sample(nearest, 1, uv).rg;
-    return float4(etch_yuv_to_rgb(y, c.x, c.y, bt709, fullRange), 1.0);
-}
-float4 _etch_hlsl_i420(bool nearest, float2 uv, bool bt709, bool fullRange) {
-    return float4(etch_yuv_to_rgb(_etch_hlsl_sample(nearest, 0, uv).r, _etch_hlsl_sample(nearest, 1, uv).r, _etch_hlsl_sample(nearest, 2, uv).r, bt709, fullRange), 1.0);
-}
-`
-		return helper + out
-	}
-	return out
+	).Replace(src)
 }
