@@ -926,7 +926,7 @@ func (v *View) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 				scrollOverscan = float32(max(ovX, ovY))
 				childClip = geom.RectF{X: base.X + float64(scrollOX) - ovX, Y: base.Y + float64(scrollOY) - ovY, W: base.W + 2*ovX, H: base.H + 2*ovY}
 			}
-			if v.enc.CurrentSpan() == 0 && rect.W > 0 && rect.H > 0 {
+			if v.enc.CurrentSpan() == 0 && hdr.Flags&nodeFlagViewport == 0 && rect.W > 0 && rect.H > 0 {
 				if sn.layerID == 0 {
 					v.nextLayerID++
 					if v.nextLayerID == 0 {

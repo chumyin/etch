@@ -443,6 +443,7 @@ func (r *Renderer) uploadScenePools(sc *scene.GPUScene, slot *frameSlot, seq uin
 	r.dirtyItemRing[r.curSlot] = append(r.dirtyItemRing[r.curSlot][:0], sc.DirtyItemRanges...)
 	r.dirtyGlyphRing[r.curSlot] = append(r.dirtyGlyphRing[r.curSlot][:0], sc.DirtyGlyphRanges...)
 	r.slotStoreVer[r.curSlot] = sc.StoreVersion
+	r.slotFullDirty[r.curSlot] = sc.FullPoolDirty
 
 	if sc.SnapGen != 0 && sc.SnapGen != r.lastSnapGen {
 		r.lastSnapGen = sc.SnapGen
@@ -456,8 +457,17 @@ func (r *Renderer) uploadScenePools(sc *scene.GPUScene, slot *frameSlot, seq uin
 		slot.uploadedCurves == curveCount &&
 		slot.uploadedBrushes == len(sc.Brushes) &&
 		slot.uploadedStops == len(sc.GradStops)
+	needFullForVer := sc.FullPoolDirty && sc.StoreVersion != slot.uploadedStoreVersion
+	if !needFullForVer {
+		for k := range maxInFlight {
+			if r.slotStoreVer[k] > slot.uploadedStoreVersion && r.slotFullDirty[k] {
+				needFullForVer = true
+				break
+			}
+		}
+	}
 	storeSynced := sc.StoreVersion != 0 &&
-		!sc.FullPoolDirty &&
+		!needFullForVer &&
 		slot.uploadedStoreVersion != 0 &&
 		sc.StoreVersion >= slot.uploadedStoreVersion &&
 		sc.StoreVersion-slot.uploadedStoreVersion <= maxInFlight &&

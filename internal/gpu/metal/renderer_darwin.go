@@ -41,6 +41,7 @@ type Renderer struct {
 	patchSeq                                                                                                                              [maxInFlight]uint64
 	dirtyItemRing, dirtyGlyphRing                                                                                                         [maxInFlight][]scene.PoolRange
 	slotStoreVer                                                                                                                          [maxInFlight]uint64
+	slotFullDirty                                                                                                                         [maxInFlight]bool
 	store                                                                                                                                 *stagedUploadStore
 	tiles                                                                                                                                 tileCache
 	atlasSync                                                                                                                             gpu.AtlasSync

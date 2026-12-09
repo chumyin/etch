@@ -320,15 +320,27 @@ func (v *View) storeMeasureCache(id NodeID, availW, availH, outW, outH, baseline
 	*v.cache(id) = measureCacheSlot{availW: availW, availH: availH, outW: outW, outH: outH, baseline: baseline, flags: flags}
 }
 
+func (v *View) isEmptyLayoutSpacer(id NodeID) bool {
+	hdr, vis := v.hdr(id), v.vis(id)
+	return hdr.Kind == nodeBox &&
+		hdr.FirstChild == 0 &&
+		hdr.Flags&(nodeFlagEmitted|nodeFlagAnchor|nodeFlagViewport|nodeFlagAccess) == 0 &&
+		hdr.HitFlags == 0 &&
+		hdr.TextIdx == 0 &&
+		hdr.ClipMode == ClipNone &&
+		v.nodeInteractIf(id) == nil &&
+		!vis.HasBg && !vis.HasBorder && !vis.HasShadow && !vis.HasBrush
+}
+
 func (v *View) setNodeRectLayout(id NodeID, x, y, w, h float32, _ bool) {
 	old := v.box(id).Rect
-	if v.hasEmittedOnce && (old[2] != w || old[3] != h) {
+	if v.hasEmittedOnce && (old[2] != w || old[3] != h) && !v.isEmptyLayoutSpacer(id) {
 		if v.hdr(id).Flags&nodeFlagEmitted != 0 && old[2] > 0 && old[3] > 0 {
 			v.recordNodeScreenDamage(id, old[2], old[3])
 		}
 		v.hdr(id).Dirty |= nodeDirtyEmitSelf
 		v.propagateEmitDirtyUp(id)
-		v.trackNodeEmitDirty(id, v.hdr(id).Kind == nodeScope)
+		v.trackNodeEmitDirty(id, false)
 	}
 	v.box(id).Rect = [4]float32{x, y, w, h}
 }
@@ -449,13 +461,13 @@ func (v *View) walkAbsAndVisible(id NodeID, pAbsX, pAbsY, pWorldX, pWorldY, clip
 		absX, absY = worldX, worldY
 		clipX0, clipY0, clipX1, clipY1 = 0, 0, vpW, vpH
 	}
-	if v.hasEmittedOnce && (box.AbsX != absX || box.AbsY != absY) {
+	if v.hasEmittedOnce && (box.AbsX != absX || box.AbsY != absY) && !v.isEmptyLayoutSpacer(id) {
 		if hdr.Flags&nodeFlagEmitted != 0 && r[2] > 0 && r[3] > 0 {
 			v.recordNodeScreenDamage(id, r[2], r[3])
 		}
 		hdr.Dirty |= nodeDirtyEmitSelf
 		v.propagateEmitDirtyUp(id)
-		v.trackNodeEmitDirty(id, hdr.Kind == nodeScope || hdr.Parent == 0)
+		v.trackNodeEmitDirty(id, hdr.Parent == 0)
 	}
 	box.AbsX, box.AbsY = absX, absY
 

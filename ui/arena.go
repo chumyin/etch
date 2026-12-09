@@ -114,6 +114,16 @@ func (v *View) trackNodeEmitDirty(id NodeID, structural bool) {
 				}
 				return
 			}
+			if ch := h.FirstChild; ch != 0 && int(ch) < v.nodeLen() && v.hdr(ch).NextSibling == 0 && v.hdr(ch).TextIdx != 0 {
+				tx := v.textSlot(v.hdr(ch).TextIdx)
+				if tx.doc != nil && len(tx.docBands) > 0 {
+					if !tx.inDirtyDoc {
+						tx.inDirtyDoc = true
+						v.dirtyDocNodes = append(v.dirtyDocNodes, ch)
+					}
+					return
+				}
+			}
 			break
 		}
 	}

@@ -213,6 +213,7 @@ func (tc *tileCache) prepareAndRender(r *Renderer, cmd id, sc *scene.GPUScene, s
 		if storeChanged && L.TileDirty {
 			if len(L.DirtyRects) == 0 {
 				tc.invalidateLayer(r.resSet, L.LayerID)
+				lt.scrollFrames = 0
 			} else {
 				vpAlignedX := float32(math.Round(float64(L.ViewportRect.X)*float64(scale))) / scale
 				vpAlignedY := float32(math.Round(float64(L.ViewportRect.Y)*float64(scale))) / scale

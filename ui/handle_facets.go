@@ -148,7 +148,9 @@ func (h Handle) FocusNode(fn FocusNode) Handle {
 		}
 		v.hdr(h.id).HitFlags |= uint16(hit.FlagFocusable)
 		v.focusOrderDirty = true
-		v.markSemanticEmitDirty(h.id)
+		if v.surf != nil && v.surf.AccessibilityOn() {
+			v.markSemanticEmitDirty(h.id)
+		}
 	}
 	return h
 }
@@ -425,7 +427,9 @@ func (h Handle) Access(a Access) Handle {
 		if a.TestID != "" {
 			setNodeSparse(v, h.id, sparseTestID, &v.testIDs, a.TestID)
 		}
-		v.markSemanticEmitDirty(h.id)
+		if v.surf != nil && v.surf.AccessibilityOn() {
+			v.markSemanticEmitDirty(h.id)
+		}
 	}
 	return h
 }
