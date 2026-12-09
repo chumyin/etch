@@ -427,11 +427,17 @@ func (r *Renderer) beginMainRenderPass(cmd, targetTex id, w, h int, cLoad uint64
 			msg1(r.memColorAtt[i], selSetLoadAction, uintptr(mtlLoadActionDontCare))
 		}
 	}
-	if r.depthTex == 0 {
-		r.depthTex = createTexture2DWithSwizzle(r.dev.mtlDev, mtlPixelFormatDepth32Float, w, h, mtlStorageModeMemoryless, mtlTextureUsageRenderTarget, 0)
+	var dTex id
+	if dLoad != 0 {
+		if r.depthTex == 0 {
+			r.depthTex = createTexture2DWithSwizzle(r.dev.mtlDev, mtlPixelFormatDepth32Float, w, h, mtlStorageModeMemoryless, mtlTextureUsageRenderTarget, 0)
+		}
+		dTex = r.depthTex
+	} else {
+		dLoad = mtlLoadActionDontCare
 	}
 	setPassAtt(r.mainColorAtt, &r.mainColorTex, targetTex, &r.mainColorLoad, cLoad)
-	setPassAtt(r.mainDepthAtt, &r.mainDepthTex, r.depthTex, &r.mainDepthLoad, dLoad)
+	setPassAtt(r.mainDepthAtt, &r.mainDepthTex, dTex, &r.mainDepthLoad, dLoad)
 	if cLoad == mtlLoadActionClear {
 		setClearColor(r.mainColorAtt, float64(cc[0]), float64(cc[1]), float64(cc[2]), float64(cc[3]))
 	}

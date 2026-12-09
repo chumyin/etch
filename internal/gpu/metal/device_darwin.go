@@ -24,8 +24,8 @@ type (
 		earlyZ, unified, push, pop [5]id
 	}
 	corePSOs struct {
-		earlyZ1, unified1, unifiedNoDepth, clear1, scratchPop, blitBGRA8 id
-		tiers                                                            [3]tbdrTier
+		earlyZ1, unified1, unifiedNoDepth, clear1, clearNoDepth, scratchPop, blitBGRA8 id
+		tiers                                                                          [3]tbdrTier
 	}
 	customPSOKey struct {
 		regID     uint64
@@ -201,7 +201,7 @@ func (d *Device) ensurePSOSet(colorFmt uint64, tbdrAtts int) (*corePSOs, error) 
 	var err error
 	if s == nil {
 		s = &corePSOs{}
-		for i, sp := range [6]struct {
+		for i, sp := range [7]struct {
 			dst          *id
 			vs, fs       string
 			pf           uint64
@@ -209,9 +209,10 @@ func (d *Device) ensurePSOSet(colorFmt uint64, tbdrAtts int) (*corePSOs, error) 
 		}{
 			{&s.earlyZ1, "vs_earlyz", "fs_earlyz", colorFmt, false, true}, {&s.unified1, "vs_unified", "fs_unified", colorFmt, true, true},
 			{&s.unifiedNoDepth, "vs_unified", "fs_unified", colorFmt, true, false}, {&s.clear1, "vs_clear", "fs_clear", colorFmt, false, true},
-			{&s.blitBGRA8, "vs_layer_op", "fs_blit", mtlPixelFormatBGRA8Unorm, false, false}, {&s.scratchPop, "vs_layer_op", "fs_layer_pop_scratch", colorFmt, false, true},
+			{&s.clearNoDepth, "vs_clear", "fs_clear", colorFmt, false, false}, {&s.blitBGRA8, "vs_layer_op", "fs_blit", mtlPixelFormatBGRA8Unorm, false, false},
+			{&s.scratchPop, "vs_layer_op", "fs_layer_pop_scratch", colorFmt, false, true},
 		} {
-			if i == 5 && !d.supportsFramebufferFetch {
+			if i == 6 && !d.supportsFramebufferFetch {
 				continue
 			}
 			if *sp.dst, err = d.namedPSO(sp.vs, sp.fs, sp.pf, 1, 0, sp.blend, sp.depth); err != nil {
@@ -242,7 +243,7 @@ func releasePSOSet(s *corePSOs) {
 	if s == nil {
 		return
 	}
-	for _, p := range [6]id{s.earlyZ1, s.unified1, s.unifiedNoDepth, s.clear1, s.scratchPop, s.blitBGRA8} {
+	for _, p := range [7]id{s.earlyZ1, s.unified1, s.unifiedNoDepth, s.clear1, s.clearNoDepth, s.scratchPop, s.blitBGRA8} {
 		releaseObj(p)
 	}
 	for t := range s.tiers {

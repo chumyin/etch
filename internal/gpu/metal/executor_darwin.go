@@ -112,6 +112,11 @@ func (r *Renderer) Render(sc *scene.GPUScene, plan *gpu.RDGPlan, res gpu.Resourc
 	}
 	r.prepareAtlasBindings(slot, whiteTex, zeroTex)
 	partialDirty := dirtyCount > 0 && r.BufferAge() > 0 && !r.needFullFrame && tbdrAtts == 0 && len(sc.LayerOps) == 0
+	noDepthPartial := partialDirty && useCPU && !r.hasCustomItems && tbdrAtts == 0 && len(sc.LayerOps) == 0 && len(r.drawList.DrawIndices) <= 128
+	clearPSO, dLoad := psos.clear1, uint64(mtlLoadActionClear)
+	if noDepthPartial {
+		clearPSO, dLoad = psos.clearNoDepth, 0
+	}
 	for i := 0; i < len(plan.Passes); i++ {
 		p := &plan.Passes[i]
 		hasTgt := p.TargetIdx >= 0 && int(p.TargetIdx) < len(plan.Targets)
@@ -122,7 +127,7 @@ func (r *Renderer) Render(sc *scene.GPUScene, plan *gpu.RDGPlan, res gpu.Resourc
 				r.waitCompute = true
 			}
 		case gpu.RDGPassComputeROIBlur:
-			r.ensureMainRE(cmd, targetTex, slot, tbdrAtts, psos.clear1, sc, vpW, vpH, partialDirty, &stats)
+			r.ensureMainRE(cmd, targetTex, slot, tbdrAtts, clearPSO, dLoad, sc, vpW, vpH, partialDirty, &stats)
 			r.closeMainRE(true)
 			ce := msg0(cmd, selComputeCommandEncoder)
 			if r.waitRenderFence {
@@ -152,18 +157,29 @@ func (r *Renderer) Render(sc *scene.GPUScene, plan *gpu.RDGPlan, res gpu.Resourc
 				i = r.renderScratchBatch(cmd, plan, i, sc, useCPU, slot, psos.unifiedNoDepth, vpW, vpH, scale, &stats, res)
 				continue
 			}
-			re := r.ensureMainRE(cmd, targetTex, slot, tbdrAtts, psos.clear1, sc, vpW, vpH, partialDirty, &stats)
+			re := r.ensureMainRE(cmd, targetTex, slot, tbdrAtts, clearPSO, dLoad, sc, vpW, vpH, partialDirty, &stats)
 			ezPSO, uniPSO := psos.earlyZ1, psos.unified1
-			if tbdrTier >= 0 {
+			if noDepthPartial {
+				ezPSO, uniPSO = 0, psos.unifiedNoDepth
+			} else if tbdrTier >= 0 {
 				ds := min(r.slotAt(p.TargetIdx, 0), 4)
 				ezPSO, uniPSO = psos.tiers[tbdrTier].earlyZ[ds], psos.tiers[tbdrTier].unified[ds]
 			}
 			r.binds.uni = frameUniformsGPU{ItemCount: nItems, SpanCount: nSpans, VPW: vpW, VPH: vpH, Scale: scale, DirtyRectCount: dirtyCount, TargetW: vpW, TargetH: vpH, BackdropCount: r.backdropCount}
-			r.encodeSpanRange(re, sc, useCPU, p, slot, uniPSO, ezPSO, &stats, res)
+			if partialDirty && useCPU && len(sc.DirtyRects) > 1 && len(sc.DirtyRects) <= 8 && tbdrAtts == 0 && len(sc.LayerOps) == 0 && len(r.drawList.DrawIndices) <= 256 && dirtyRectsDisjoint(sc.DirtyRects, r.scale, r.width, r.height) {
+				for _, dr := range sc.DirtyRects {
+					if x0, y0, x1, y1, ok := scissorPxBounds(dr, r.scale, r.width, r.height); ok {
+						setScissorBounds(re, x0, y0, x1, y1)
+						r.encodeSpanRange(re, sc, useCPU, p, slot, uniPSO, ezPSO, &stats, res)
+					}
+				}
+			} else {
+				r.encodeSpanRange(re, sc, useCPU, p, slot, uniPSO, ezPSO, &stats, res)
+			}
 		}
 	}
 	if !r.mainOpened {
-		r.ensureMainRE(cmd, targetTex, slot, tbdrAtts, psos.clear1, sc, vpW, vpH, partialDirty, &stats)
+		r.ensureMainRE(cmd, targetTex, slot, tbdrAtts, clearPSO, dLoad, sc, vpW, vpH, partialDirty, &stats)
 	}
 	r.closeMainRE(false)
 	r.curCmd, r.curDrawable, r.curSync = cmd, drawable, !r.isOffscreen && (r.layerChanged || r.needFullFrame)
@@ -183,7 +199,7 @@ func (r *Renderer) closeMainRE(sig bool) {
 	msg0(r.mainRE, selEndEncoding)
 	r.mainRE = 0
 }
-func (r *Renderer) ensureMainRE(cmd, targetTex id, slot *frameSlot, tbdrAtts int, clearPSO id, sc *scene.GPUScene, vpW, vpH float32, partialDirty bool, stats *gpu.FrameStats) id {
+func (r *Renderer) ensureMainRE(cmd, targetTex id, slot *frameSlot, tbdrAtts int, clearPSO id, dLoad uint64, sc *scene.GPUScene, vpW, vpH float32, partialDirty bool, stats *gpu.FrameStats) id {
 	if r.mainRE != 0 {
 		return r.mainRE
 	}
@@ -191,7 +207,7 @@ func (r *Renderer) ensureMainRE(cmd, targetTex id, slot *frameSlot, tbdrAtts int
 	if r.mainOpened = true; firstOpen && !partialDirty {
 		cLoad = mtlLoadActionClear
 	}
-	r.mainRE = r.beginMainRenderPass(cmd, targetTex, r.width, r.height, cLoad, sc.ClearColor, mtlLoadActionClear, tbdrAtts)
+	r.mainRE = r.beginMainRenderPass(cmd, targetTex, r.width, r.height, cLoad, sc.ClearColor, dLoad, tbdrAtts)
 	if r.waitCompute {
 		msg2(r.mainRE, selWaitForFenceBeforeStages, uintptr(r.computeFence), uintptr(mtlRenderStageVertex|mtlRenderStageFragment))
 		r.waitCompute = false
@@ -202,6 +218,26 @@ func (r *Renderer) ensureMainRE(cmd, targetTex id, slot *frameSlot, tbdrAtts int
 		r.clearDirtyRects(r.mainRE, clearPSO, sc, vpW, vpH, stats)
 	}
 	return r.mainRE
+}
+func scissorPxBounds(dr geom.RectF, scale float32, maxW, maxH int) (x0, y0, x1, y1 int, ok bool) {
+	x0, y0 = max(int(math.Floor(dr.X*float64(scale))), 0), max(int(math.Floor(dr.Y*float64(scale))), 0)
+	x1, y1 = min(int(math.Ceil((dr.X+dr.W)*float64(scale))), maxW), min(int(math.Ceil((dr.Y+dr.H)*float64(scale))), maxH)
+	return x0, y0, x1, y1, x1 > x0 && y1 > y0
+}
+func dirtyRectsDisjoint(rects []geom.RectF, scale float32, maxW, maxH int) bool {
+	var px [8][4]int
+	n := 0
+	for _, dr := range rects {
+		if x0, y0, x1, y1, ok := scissorPxBounds(dr, scale, maxW, maxH); ok {
+			for j := range n {
+				if x0 < px[j][2] && px[j][0] < x1 && y0 < px[j][3] && px[j][1] < y1 {
+					return false
+				}
+			}
+			px[n], n = [4]int{x0, y0, x1, y1}, n+1
+		}
+	}
+	return n > 1
 }
 func setScissorBounds(enc id, x0, y0, x1, y1 int) {
 	if x1 > x0 && y1 > y0 {
@@ -216,9 +252,8 @@ func (r *Renderer) clearDirtyRects(re, clearPSO id, sc *scene.GPUScene, vpW, vpH
 	msg1(re, selSetRenderPipelineState, uintptr(clearPSO))
 	ux0, uy0, ux1, uy1 := r.width, r.height, 0, 0
 	for _, dr := range sc.DirtyRects {
-		x0, y0 := max(int(math.Floor(dr.X*float64(r.scale))), 0), max(int(math.Floor(dr.Y*float64(r.scale))), 0)
-		x1, y1 := min(int(math.Ceil((dr.X+dr.W)*float64(r.scale))), r.width), min(int(math.Ceil((dr.Y+dr.H)*float64(r.scale))), r.height)
-		if x1 <= x0 || y1 <= y0 {
+		x0, y0, x1, y1, ok := scissorPxBounds(dr, r.scale, r.width, r.height)
+		if !ok {
 			continue
 		}
 		ux0, uy0, ux1, uy1 = min(ux0, x0), min(uy0, y0), max(ux1, x1), max(uy1, y1)
@@ -319,7 +354,7 @@ func (r *Renderer) encodeExportPass(cmd, targetTex id, tbdrAtts int, p *gpu.RDGP
 		msg2(cmd, selEncodeSignalEventValue, uintptr(r.sharedEvent), uintptr(ert.signalVal))
 		return
 	}
-	r.ensureMainRE(cmd, targetTex, slot, tbdrAtts, psos.clear1, sc, vpW, vpH, partialDirty, stats)
+	r.ensureMainRE(cmd, targetTex, slot, tbdrAtts, psos.clear1, mtlLoadActionClear, sc, vpW, vpH, partialDirty, stats)
 	r.closeMainRE(true)
 	sre := r.beginSimplePass(cmd, ert.tex, ert.w, ert.h, mtlLoadActionClear)
 	if r.waitRenderFence {
@@ -343,7 +378,7 @@ func (r *Renderer) encodeLayerOp(cmd, targetTex id, tbdrAtts, tbdrTier int, p *g
 		alpha, cf, isMask = op.Opacity, op.ColorFilter, op.Kind == scene.LayerOpMaskBegin
 	}
 	if p.Kind == gpu.RDGPassLayerPush && tbdrTier >= 0 {
-		re := r.ensureMainRE(cmd, targetTex, slot, tbdrAtts, psos.clear1, sc, vpW, vpH, false, stats)
+		re := r.ensureMainRE(cmd, targetTex, slot, tbdrAtts, psos.clear1, mtlLoadActionClear, sc, vpW, vpH, false, stats)
 		r.curLayerDepth++
 		ds := uint32(min(r.curLayerDepth, 4))
 		if p.TargetIdx >= 0 && int(p.TargetIdx) < len(r.targetSlots) {
@@ -365,7 +400,7 @@ func (r *Renderer) encodeLayerOp(cmd, targetTex id, tbdrAtts, tbdrTier int, p *g
 		[4]float32{float32(p.MaskSlotRect.X), float32(p.MaskSlotRect.Y), float32(p.MaskSlotRect.W), float32(p.MaskSlotRect.H)},
 		cf, vpW, vpH, alpha, uint32(p.Blend), uint32(p.Mask), 0, 0, 0, 0, 0, float32(p.EffectPad), 0,
 	}
-	if re := r.ensureMainRE(cmd, targetTex, slot, tbdrAtts, psos.clear1, sc, vpW, vpH, false, stats); p.Kind == gpu.RDGPassScratchGroup {
+	if re := r.ensureMainRE(cmd, targetTex, slot, tbdrAtts, psos.clear1, mtlLoadActionClear, sc, vpW, vpH, false, stats); p.Kind == gpu.RDGPassScratchGroup {
 		if r.waitRenderFence {
 			msg2(re, selWaitForFenceBeforeStages, uintptr(r.fence), uintptr(mtlRenderStageFragment))
 			r.waitRenderFence = false
@@ -490,6 +525,14 @@ func (r *Renderer) uploadScenePools(sc *scene.GPUScene, slot *frameSlot, seq uin
 	stats.UploadedBytes += uploaded
 }
 func (r *Renderer) prepareSpansAndCull(sc *scene.GPUScene, useCPU bool, slot *frameSlot, nItems, nSpans uint32, vpW, vpH float32, stats *gpu.FrameStats) {
+	d, rs := r.dev.mtlDev, r.resSet
+	if useCPU {
+		r.cpuCull.Build(sc, sc.DirtyRects, geom.RectF{W: float64(vpW), H: float64(vpH)}, &r.drawList)
+		uploadSlice(d, rs, &slot.visAllIds, r.drawList.DrawIndices)
+		uploadSlice(d, rs, &slot.visOpqIds, r.drawList.OpaqueIndices)
+		stats.Instances = uint32(len(r.drawList.DrawIndices))
+		return
+	}
 	r.chunksHost, r.spansHost = r.chunksHost[:0], r.spansHost[:0]
 	if nSpans == 0 {
 		for f := uint32(0); f < nItems; f += 64 {
@@ -504,16 +547,8 @@ func (r *Renderer) prepareSpansAndCull(sc *scene.GPUScene, useCPU bool, slot *fr
 			r.spansHost = append(r.spansHost, spanDescGPU{sp.FirstItem, sp.ItemCount, c0, uint32(len(r.chunksHost)) - c0})
 		}
 	}
-	d, rs := r.dev.mtlDev, r.resSet
 	uploadSlice(d, rs, &slot.spans, r.spansHost)
 	uploadSlice(d, rs, &slot.chunks, r.chunksHost)
-	if useCPU {
-		r.cpuCull.Build(sc, sc.DirtyRects, geom.RectF{W: float64(vpW), H: float64(vpH)}, &r.drawList)
-		uploadSlice(d, rs, &slot.visAllIds, r.drawList.DrawIndices)
-		uploadSlice(d, rs, &slot.visOpqIds, r.drawList.OpaqueIndices)
-		stats.Instances = uint32(len(r.drawList.DrawIndices))
-		return
-	}
 	nChunks, indBytes := max(uint32(len(r.chunksHost)), 1), max(uint64(max(nSpans, 1))*2*16, 64)
 	slot.cullCounts.ensure(d, rs, uint64(nChunks)*8)
 	slot.cullOffsets.ensure(d, rs, uint64(nChunks)*8)
