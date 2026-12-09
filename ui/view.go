@@ -629,10 +629,6 @@ func (v *View) onEnvChanged(env input.Env, mask input.EnvMask) {
 		return
 	}
 	if v.builtOnce && mask&(input.EnvDark|input.EnvPreferences|input.EnvUIFont|input.EnvRightToLeft|input.EnvAccessibility|input.EnvScale) != 0 {
-		if mask&input.EnvAccessibility != 0 && v.hasDeferredScroll.Load() {
-			v.markNodeDirty(v.rootNode, nodeDirtyLayout)
-			v.markLayoutDirty()
-		}
 		v.enqueueDirtyScope(1)
 	}
 }

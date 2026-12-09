@@ -73,7 +73,7 @@ func (v *View) layoutAll() {
 		v.layoutChildScratch = make([]layoutChildItem, 0, v.layoutScratchHint)
 	}
 	overscan := max(h, 512)
-	v.deferClipActive = v.surf == nil || !v.surf.AccessibilityOn()
+	v.deferClipActive = true
 	v.deferWinTop = -overscan
 	v.deferWinBot = h + overscan
 	v.deferScrollNode = 0
@@ -171,7 +171,7 @@ func (v *View) sortNodesByDepth(ids []NodeID) {
 }
 
 func (v *View) computeDeferWindowForNode(id NodeID, vpH float32) (active bool, winTop, winBot float32, scrollNode NodeID) {
-	if v == nil || (v.surf != nil && v.surf.AccessibilityOn()) {
+	if v == nil {
 		return false, 0, 0, 0
 	}
 	var chain [32]NodeID
@@ -581,6 +581,9 @@ func (v *View) realizeDeferredAncestors(id NodeID) {
 	}
 	prevAct, prevTop, prevBot, prevSc := v.deferClipActive, v.deferWinTop, v.deferWinBot, v.deferScrollNode
 	v.deferClipActive = false
+	if hdr := v.hdr(topDef); hdr.Kind == nodeScope && hdr.OwnedScope != 0 && int(hdr.OwnedScope) < len(v.scopes) && v.scopes[hdr.OwnedScope].forDeferred {
+		v.realizeDeferredForScope(hdr.OwnedScope)
+	}
 	r := v.box(topDef).Rect
 	v.hdr(topDef).Flags &^= nodeFlagDeferredLayout
 	v.hdr(topDef).Dirty |= nodeDirtyLayout

@@ -245,6 +245,82 @@ func TestSurfaceAccessSyncCompositorAnchorsAndIdleZeroWakeups(t *testing.T) {
 	}
 }
 
+func TestSurfaceAccessThrottleDuringMotionAndTrailingFlush(t *testing.T) {
+	mr := &mockRenderer{bufferAge: 1}
+	ms := &mockDriverSurface{}
+	surf := NewSurface(mr, 800, 600, 1)
+	surf.AttachConn(&content.Conn{Surface: ms})
+	_ = surf.CreateChannel(ChanScroll, 0)
+
+	enc := NewEncoder()
+	pushTree := func(gen uint64, label string) {
+		var s FrameSnapshot
+		enc.Begin(&s, gen, 800, 600, 1, [4]float32{0, 0, 0, 1}, true)
+		enc.AddAccessNode(input.AccessNode{ID: 1, Role: input.RoleButton, Label: label, Bounds: geom.RectF{W: 100, H: 40}})
+		b := surf.AcquireCommit()
+		CommitFromSnapshot(b, &s, 1)
+		surf.PublishCommit(b)
+	}
+
+	dt := 16 * time.Millisecond
+	now := 100 * time.Millisecond
+	surf.HandleEvent(input.SurfaceEvent{Kind: input.AccessibilityOn}, now)
+	pushTree(1, "v1")
+	if rendered, err := surf.StepFrame(dt, now); err != nil || !rendered {
+		t.Fatalf("initial frame: rendered=%v err=%v", rendered, err)
+	}
+	if ms.accessDeltas != 1 {
+		t.Fatalf("expected initial AX flush, got %d", ms.accessDeltas)
+	}
+
+	// Simulate an active scroll gesture; AX changes within 100ms must throttle to 0 extra flushes.
+	surf.HandleEvent(input.SurfaceEvent{Kind: input.PointerScroll, DY: -10, Precise: true, ScrollPhase: input.ScrollPhaseChanged}, now)
+	pushTree(2, "v2")
+	if rendered, err := surf.StepFrame(dt, now+16*time.Millisecond); err != nil || !rendered {
+		t.Fatalf("scroll tick 1: rendered=%v err=%v", rendered, err)
+	}
+	pushTree(3, "v3")
+	if rendered, err := surf.StepFrame(dt, now+32*time.Millisecond); err != nil || !rendered {
+		t.Fatalf("scroll tick 2: rendered=%v err=%v", rendered, err)
+	}
+	if ms.accessDeltas != 1 {
+		t.Fatalf("expected AX flushes throttled during <100ms active scroll, got %d", ms.accessDeltas)
+	}
+
+	// Crossing 100ms triggers one throttled AX flush.
+	pushTree(4, "v4")
+	if rendered, err := surf.StepFrame(dt, now+110*time.Millisecond); err != nil || !rendered {
+		t.Fatalf("scroll tick 110ms: rendered=%v err=%v", rendered, err)
+	}
+	if ms.accessDeltas != 2 {
+		t.Fatalf("expected AX flush at >=100ms, got %d", ms.accessDeltas)
+	}
+
+	// Push one more update within 100ms, then settle scroll/motion coast so trailing AX state flushes on idle.
+	surf.HandleEvent(input.SurfaceEvent{Kind: input.PointerScroll, DY: 0, Precise: true, ScrollPhase: input.ScrollPhaseEnded}, now+120*time.Millisecond)
+	pushTree(5, "v5")
+	if rendered, err := surf.StepFrame(dt, now+126*time.Millisecond); err != nil || !rendered {
+		t.Fatalf("scroll end tick: rendered=%v err=%v", rendered, err)
+	}
+	if ms.accessDeltas != 2 {
+		t.Fatalf("expected scroll-end tick within 100ms to defer AX flush, got %d", ms.accessDeltas)
+	}
+	tCur := now + 250*time.Millisecond
+	for range 60 {
+		r, err := surf.StepFrame(dt, tCur)
+		if err != nil {
+			t.Fatalf("idle settle tick err=%v", err)
+		}
+		tCur += dt
+		if !r {
+			break
+		}
+	}
+	if ms.accessDeltas != 3 {
+		t.Fatalf("expected trailing settle/idle tick to flush deferred AX update, got %d", ms.accessDeltas)
+	}
+}
+
 func TestSurfaceFirstFrameHoldAndResizeGrace(t *testing.T) {
 	mr := &mockRenderer{bufferAge: 1}
 	surf := NewSurface(mr, 800, 600, 1)

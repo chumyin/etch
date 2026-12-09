@@ -36,7 +36,8 @@ func TestForLazyOffscreenRealizationScrollFilterSortAndAccess(t *testing.T) {
 				Body(func() {
 					Col(c).Size(Fill, Hug).Body(func() {
 						For(c, rowsSt.Get(c), func(r lazyTestRow) int { return r.id }, func(rc *Ctx, r lazyTestRow) {
-							Row(rc).Size(Fill, Px(52)).Align(AlignStart, AlignCenter).PadXY(16, 0).Gap(12).Bg(Hex(0xFFFFFF)).Body(func() {
+							Row(rc).Size(Fill, Px(52)).Align(AlignStart, AlignCenter).PadXY(16, 0).Gap(12).Bg(Hex(0xFFFFFF)).
+								Access(Access{Role: input.RoleListItem, Label: r.name}).Body(func() {
 								Box(rc).Size(Px(24), Px(24)).Radius(12).Bg(Hex(0x4F46E5))
 								Box(rc).Size(Px(180), Hug).Body(func() {
 									Text(rc, r.name, text.Style{Size: 13}).Fg(Hex(0x0F172A)).NoWrap()
@@ -68,13 +69,14 @@ func TestForLazyOffscreenRealizationScrollFilterSortAndAccess(t *testing.T) {
 		t.Fatalf("ContentH = %.1f, want %.1f", ch, wantCH)
 	}
 
-	// Build an eager reference view (AccessibilityOn forces eager For realization).
+	// Build an eager reference view (dev overlay enabled disables lazy For deferral).
 	eagerRows := NewState(slices.Clone(allRows))
 	eagerScroll := NewScrollState()
 	rEager := &software.Renderer{}
 	surfEager := rt.NewSurface(rEager, 800, 600, 1)
-	surfEager.SetEnv(input.Env{AccessibilityOn: true}, input.EnvAccessibility)
 	vEager := NewView(surfEager, makeApp(eagerRows, eagerScroll), ViewOptions{DisableTasks: true, SyncL2: true})
+	vEager.Dev().SetDiagnostics(true)
+	vEager.RebuildFrame()
 	vEager.StepFrame(8*time.Millisecond, 8*time.Millisecond)
 	eagerStats := vEager.Dev().ArenaStats()
 	if eagerStats.LiveNodes <= 20000 {
@@ -126,10 +128,13 @@ func TestForLazyOffscreenRealizationScrollFilterSortAndAccess(t *testing.T) {
 		t.Fatalf("expected lazy LiveNodes after scroll/filter/sort < 10000, got %d", statsAfter.LiveNodes)
 	}
 
-	// Toggling AccessibilityOn must materialize all 3,000 rows cleanly.
+	// Toggling AccessibilityOn must preserve bounded lazy For realization while exposing visible AX nodes.
 	surfLazy.SetEnv(input.Env{AccessibilityOn: true}, input.EnvAccessibility)
 	vLazy.StepFrame(8*time.Millisecond, 48*time.Millisecond)
-	if statsAcc := vLazy.Dev().ArenaStats(); statsAcc.LiveNodes <= 20000 {
-		t.Fatalf("expected AccessibilityOn to materialize all 3000 rows (> 20000 nodes), got %d", statsAcc.LiveNodes)
+	if statsAcc := vLazy.Dev().ArenaStats(); statsAcc.LiveNodes >= 10000 {
+		t.Fatalf("expected AccessibilityOn to keep lazy LiveNodes < 10000, got %d", statsAcc.LiveNodes)
+	}
+	if tree := surfLazy.AccessTree(); tree == nil || len(tree.Nodes) == 0 {
+		t.Fatalf("expected AccessibilityOn to expose realized visible AX nodes, got %+v", tree)
 	}
 }

@@ -173,8 +173,10 @@ type Surface struct {
 	announces, alerts                        []string
 	reducedMotion                            bool
 	resizeGraceUntil                         time.Time
+	lastAccessFlush                          time.Duration
 	accessActive, hasConn, motionActive      atomic.Bool
 	dirtyRender, forceRender, firstPresented bool
+	hasAccessFlushed, pendingAccessFlush     bool
 
 	FramesRendered  uint64
 	IdleSkips       uint64
@@ -746,6 +748,9 @@ func (s *Surface) StepFrame(dt, now time.Duration) (rendered bool, err error) {
 		if animating {
 			s.requestFrameOnMain(input.FramePaced)
 		} else {
+			if s.pendingAccessFlush || !s.accessActive.Load() {
+				s.syncAccess(now, false)
+			}
 			s.applyResidency(now)
 		}
 		s.bank.RetireFrame()
@@ -785,7 +790,7 @@ func (s *Surface) StepFrame(dt, now time.Duration) (rendered bool, err error) {
 	s.pacer.EndFrame(now + dt)
 	s.bank.RetireFrame()
 	s.recycleRetiredChannelIDs()
-	s.syncPlatformAndViewports()
+	s.syncPlatformAndViewports(now, motionHint)
 	if animating || s.dirtyRender || s.bank.HasPendingChanges() || errors.Is(err, gpu.ErrFrameSkipped) {
 		u := input.FramePaced
 		if !animating && !errors.Is(err, gpu.ErrFrameSkipped) {
@@ -935,7 +940,7 @@ func (s *Surface) renderCurrent() error {
 	return nil
 }
 
-func (s *Surface) syncPlatformAndViewports() {
+func (s *Surface) syncPlatformAndViewports(now time.Duration, scrollOrMotion bool) {
 	if s.curSnap != nil {
 		s.vpNeeds = s.bank.ViewportNeeds(s.curSnap, s.vpNeeds[:0])
 		for _, n := range s.vpNeeds {
@@ -951,9 +956,29 @@ func (s *Surface) syncPlatformAndViewports() {
 	if s.conn.SyncOverlays != nil && s.curSnap != nil && len(s.curSnap.DriverOverlays) > 0 {
 		s.conn.SyncOverlays(s.curSnap.DriverOverlays)
 	}
-	if s.conn.Surface != nil {
-		s.access.flush(s.accessActive.Load(), s.conn.Surface)
+	s.syncAccess(now, scrollOrMotion)
+}
+
+func (s *Surface) syncAccess(now time.Duration, scrollOrMotion bool) {
+	if s.conn == nil || s.conn.Surface == nil {
+		return
 	}
+	const accessThrottleInterval = 100 * time.Millisecond
+	active := s.accessActive.Load()
+	if !active {
+		s.hasAccessFlushed = false
+		s.pendingAccessFlush = false
+		s.access.flush(false, s.conn.Surface)
+		return
+	}
+	if scrollOrMotion && s.hasAccessFlushed && now-s.lastAccessFlush < accessThrottleInterval {
+		s.pendingAccessFlush = true
+		return
+	}
+	s.access.flush(true, s.conn.Surface)
+	s.hasAccessFlushed = true
+	s.pendingAccessFlush = false
+	s.lastAccessFlush = now
 }
 
 func (s *Surface) applyResidency(now time.Duration) {

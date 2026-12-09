@@ -321,7 +321,7 @@ func (v *View) layoutNodeAt(id NodeID, x, y, availW, availH float32, forceW, for
 			if !hugH && innerH > 0 && hdr.Flags&nodeFlagViewport == 0 {
 				_, sy := v.scrollOffsetForLayout(id)
 				ov := max(innerH*2, 1024)
-				v.deferClipActive = v.surf == nil || !v.surf.AccessibilityOn()
+				v.deferClipActive = true
 				v.deferWinTop = sy - ov
 				v.deferWinBot = sy + innerH + ov
 				v.deferScrollNode = id
