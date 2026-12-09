@@ -1,0 +1,490 @@
+package devtools
+
+import (
+	"encoding/json"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/ekesti/etch/rt/probe"
+	"github.com/ekesti/etch/rt/probe/ctl"
+	"github.com/ekesti/etch/ui"
+)
+
+func (s *Store) RefreshForTab(tab TabID) error {
+	var (
+		nextIdx   int
+		updateIdx bool
+		rpcErr    error
+	)
+	s.Dispatch(func() {
+		nextIdx, updateIdx, rpcErr = s.refreshForTabData(tab)
+	}, func() {
+		if updateIdx {
+			s.SelectedCaptureIdx.Set(nextIdx)
+		}
+		s.bump()
+	})
+	return rpcErr
+}
+
+func (s *Store) RefreshForTabSync(tab TabID) error {
+	nextIdx, updateIdx, err := s.refreshForTabData(tab)
+	if updateIdx {
+		s.SelectedCaptureIdx.Set(nextIdx)
+	}
+	s.bump()
+	return err
+}
+
+func (s *Store) RefreshAll() error {
+	for _, tab := range []TabID{TabElements, TabL1, TabPerf, TabControls, TabVault} {
+		_ = s.RefreshForTabSync(tab)
+	}
+	return nil
+}
+
+func (s *Store) RefreshMask(mask uint32) {
+	if s == nil || mask == RefreshMaskNone {
+		return
+	}
+	s.Dispatch(func() {
+		if mask&(RefreshMaskTree|RefreshMaskAll) != 0 {
+			_ = s.refreshTreeData(true)
+		}
+		if mask&(RefreshMaskAuditLayout|RefreshMaskAll) != 0 {
+			_ = s.refreshAuditLayoutData()
+		}
+		if mask&(RefreshMaskL1|RefreshMaskAll) != 0 {
+			_ = s.refreshL1Data()
+		}
+		if mask&(RefreshMaskPerf|RefreshMaskAll) != 0 {
+			_, _, _ = s.refreshPerfData()
+		}
+		if mask&(RefreshMaskTasks|RefreshMaskAll) != 0 {
+			_ = s.refreshTasksData()
+		}
+		if mask&(RefreshMaskControls|RefreshMaskAll) != 0 {
+			_ = s.refreshControlsData()
+			_ = s.refreshAuditsData()
+		}
+		if mask&(RefreshMaskVault|RefreshMaskAll) != 0 {
+			_ = s.refreshVaultData()
+		}
+		if mask&RefreshMaskTab != 0 && s.ActiveTab != nil {
+			_, _, _ = s.refreshForTabData(s.ActiveTab.Peek())
+		}
+	}, s.bump)
+}
+
+func (s *Store) refreshForTabData(tab TabID) (nextIdx int, updateIdx bool, err error) {
+	cli := s.Client()
+	if cli == nil {
+		return 0, false, nil
+	}
+	if caps, cerr := cli.Capabilities(); cerr == nil {
+		s.mu.Lock()
+		s.Capabilities = caps
+		s.mu.Unlock()
+	}
+	switch tab {
+	case TabL1:
+		err = s.refreshL1Data()
+	case TabPerf:
+		nextIdx, updateIdx, err = s.refreshPerfData()
+		if s.PerfSubView != nil && s.PerfSubView.Peek() == "tasks" {
+			_ = s.refreshTasksData()
+		}
+	case TabControls:
+		if cerr := s.refreshControlsData(); cerr != nil {
+			err = cerr
+		}
+		if aerr := s.refreshAuditsData(); aerr != nil && err == nil {
+			err = aerr
+		}
+		if verr := s.refreshVaultData(); verr != nil && err == nil {
+			err = verr
+		}
+	case TabVault:
+		err = s.refreshVaultData()
+	default:
+		if terr := s.refreshTreeData(true); terr != nil {
+			err = terr
+		}
+		if lerr := s.refreshAuditLayoutData(); lerr != nil && err == nil {
+			err = lerr
+		}
+		if s.ActiveLens != nil && s.ActiveLens.Peek() == LensL0 {
+			_ = s.refreshCapturesAndDump()
+		}
+	}
+	s.mu.Lock()
+	s.LastSync = time.Now()
+	if err != nil {
+		s.LastError = err.Error()
+	} else {
+		s.LastError = ""
+	}
+	s.mu.Unlock()
+	return nextIdx, updateIdx, err
+}
+
+func (s *Store) refreshTreeData(includeOverrides bool) error {
+	cli := s.Client()
+	if cli == nil {
+		return nil
+	}
+	var nodes []ui.DevNodeInfo
+	if err := cli.DoJSON("tree", &nodes); err != nil {
+		return err
+	}
+	byID := make(map[uint64]ui.DevNodeInfo, len(nodes))
+	children := make(map[uint64][]uint64, len(nodes))
+	var roots []uint64
+	for _, n := range nodes {
+		id := uint64(n.ID)
+		byID[id] = n
+		pid := uint64(n.Parent)
+		if pid == 0 {
+			roots = append(roots, id)
+		} else {
+			children[pid] = append(children[pid], id)
+		}
+	}
+	var ov ctl.NodeOverrideResult
+	if includeOverrides {
+		_ = cli.DoJSON("node overrides", &ov)
+	}
+	var warns ctl.DevWarningsResult
+	_ = cli.DoJSON(ctl.CmdWarnings, &warns)
+
+	s.mu.Lock()
+	s.Nodes = nodes
+	s.NodeByID = byID
+	s.NodeChildren = children
+	s.RootIDs = roots
+	if includeOverrides {
+		s.Overrides = ov
+	}
+	if warns.Total > 0 || len(warns.Warnings) > 0 {
+		s.Warnings = warns
+	}
+	s.mu.Unlock()
+	return nil
+}
+
+func (s *Store) refreshAuditLayoutData() error {
+	cli := s.Client()
+	if cli == nil {
+		return nil
+	}
+	var layout ctl.AuditLayoutResult
+	err := cli.DoJSON(ctl.CmdAudit+" layout", &layout)
+	if err == nil {
+		s.mu.Lock()
+		s.AuditLayout = layout
+		s.mu.Unlock()
+	}
+	return err
+}
+
+func (s *Store) refreshL1Data() error {
+	cli := s.Client()
+	if cli == nil {
+		return nil
+	}
+	var bundle ctl.L1Bundle
+	if err := cli.DoJSON(ctl.CmdL1, &bundle); err != nil {
+		return err
+	}
+	var xray ctl.XrayBundle
+	_ = cli.DoJSON(ctl.CmdXray, &xray)
+
+	s.mu.Lock()
+	s.L1State = bundle
+	if xray.Telemetry.ItemCount > 0 || xray.SceneStore != nil || len(xray.Passes) > 0 {
+		s.Xray = xray
+	}
+	s.mu.Unlock()
+	return nil
+}
+
+func (s *Store) refreshPerfData() (int, bool, error) {
+	cli := s.Client()
+	if cli == nil {
+		return 0, false, nil
+	}
+	var err error
+	if s.PerfRecording == nil || s.PerfRecording.Peek() {
+		var rawFrames []json.RawMessage
+		if ferr := cli.DoJSON("frames --limit=240", &rawFrames); ferr != nil {
+			err = ferr
+		} else {
+			frames := make([]probe.FrameRecord, 0, len(rawFrames))
+			timings := make(map[uint64]ctl.HostFrameTiming, len(rawFrames))
+			for _, rf := range rawFrames {
+				var fr probe.FrameRecord
+				if json.Unmarshal(rf, &fr) == nil {
+					var extra struct {
+						FrameAlt uint64               `json:"Frame"`
+						Host     *ctl.HostFrameTiming `json:"host"`
+					}
+					if json.Unmarshal(rf, &extra) == nil {
+						if fr.Seq == 0 && extra.FrameAlt > 0 {
+							fr.Seq = extra.FrameAlt
+						}
+						if fr.Frame == 0 && extra.FrameAlt > 0 {
+							fr.Frame = extra.FrameAlt
+						}
+						if extra.Host != nil && fr.Seq != 0 {
+							timings[fr.Seq] = *extra.Host
+						}
+					}
+					frames = append(frames, fr)
+				}
+			}
+			s.mu.Lock()
+			s.Frames = frames
+			s.HostTimings = timings
+			s.mu.Unlock()
+		}
+	}
+
+	var jb ctl.JankBundleResult
+	if jerr := cli.DoJSON(ctl.CmdJank+" bundle --limit=64", &jb); jerr == nil {
+		s.mu.Lock()
+		s.JankBundle = jb
+		s.mu.Unlock()
+	}
+
+	_ = s.refreshCapturesAndDump()
+
+	var xray ctl.XrayBundle
+	if xerr := cli.DoJSON(ctl.CmdXray, &xray); xerr == nil {
+		s.mu.Lock()
+		s.Xray = xray
+		s.mu.Unlock()
+	}
+
+	s.mu.RLock()
+	capLen := len(s.Captures)
+	s.mu.RUnlock()
+	curIdx := -1
+	if s.SelectedCaptureIdx != nil {
+		curIdx = s.SelectedCaptureIdx.Peek()
+	}
+	if capLen > 0 && (curIdx < 0 || curIdx >= capLen) {
+		return capLen - 1, true, err
+	}
+	return curIdx, false, err
+}
+
+func (s *Store) refreshCapturesAndDump() error {
+	cli := s.Client()
+	if cli == nil {
+		return nil
+	}
+	var caps []ctl.FrameCaptureSummary
+	if err := cli.DoJSON(ctl.CmdCapture+" list", &caps); err != nil {
+		return err
+	}
+	var dump ctl.FrameCaptureDump
+	_ = cli.DoJSON(ctl.CmdXray+" dump", &dump)
+
+	s.mu.Lock()
+	s.Captures = caps
+	if len(caps) > 0 {
+		s.ActiveCapture = caps[len(caps)-1]
+	} else {
+		s.ActiveCapture = ctl.FrameCaptureSummary{}
+	}
+	if dump.Summary.CaptureID != 0 || len(dump.Items) > 0 || len(dump.Spans) > 0 {
+		s.ActiveDump = dump
+	}
+	s.mu.Unlock()
+	return nil
+}
+
+func (s *Store) refreshTasksData() error {
+	cli := s.Client()
+	if cli == nil {
+		return nil
+	}
+	var tasks ctl.TasksResult
+	if err := cli.DoJSON(ctl.CmdTasks, &tasks); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	s.Tasks = tasks
+	s.mu.Unlock()
+	return nil
+}
+
+func (s *Store) refreshControlsData() error {
+	cli := s.Client()
+	if cli == nil {
+		return nil
+	}
+	var env EnvState
+	err := cli.DoJSON("env", &env)
+	var inp ctl.ExplainInputResult
+	_ = cli.DoJSON(ctl.CmdInput+" --limit=32", &inp)
+	s.mu.Lock()
+	if err == nil {
+		s.Env = env
+	}
+	s.Inputs = inp
+	s.mu.Unlock()
+	return err
+}
+
+func (s *Store) refreshAuditsData() error {
+	cli := s.Client()
+	if cli == nil {
+		return nil
+	}
+	_ = s.refreshAuditLayoutData()
+	var idle ctl.AuditIdleResult
+	_ = cli.DoJSON(ctl.CmdAudit+" idle", &idle)
+	var parity ctl.AuditParityResult
+	_ = cli.DoJSON(ctl.CmdAudit+" parity", &parity)
+	var warns ctl.DevWarningsResult
+	_ = cli.DoJSON(ctl.CmdWarnings, &warns)
+
+	s.mu.Lock()
+	s.AuditIdle = idle
+	s.AuditParity = parity
+	s.Warnings = warns
+	s.mu.Unlock()
+	return nil
+}
+
+func (s *Store) refreshVaultData() error {
+	cli := s.Client()
+	if cli == nil {
+		return nil
+	}
+	var v struct {
+		Keys       []string `json:"keys"`
+		TotalBytes int      `json:"total_bytes"`
+	}
+	if err := cli.DoJSON(ctl.CmdVault+" list", &v); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	s.VaultKeys = v.Keys
+	s.VaultBytes = v.TotalBytes
+	s.mu.Unlock()
+	return nil
+}
+
+func (s *Store) CaptureSnapshotNow() error {
+	cli := s.Client()
+	if cli == nil {
+		return fmt.Errorf("client unavailable")
+	}
+	var sum ctl.FrameCaptureSummary
+	if err := cli.DoJSON(ctl.CmdCapture+" snap", &sum); err != nil {
+		return err
+	}
+	_ = s.refreshCapturesAndDump()
+	s.mu.RLock()
+	idx := len(s.Captures) - 1
+	s.mu.RUnlock()
+	if idx >= 0 {
+		s.SelectedCaptureIdx.Set(idx)
+	}
+	s.ShowToast(fmt.Sprintf("Captured frame #%d (%d items)", sum.CaptureID, sum.ItemCount))
+	s.bump()
+	return nil
+}
+
+func (s *Store) InspectPixelAt(x, y float32) {
+	s.Dispatch(func() {
+		cli := s.Client()
+		if cli == nil {
+			return
+		}
+		var res ctl.ExplainPixelResult
+		if err := cli.DoJSON(fmt.Sprintf("%s %.1f %.1f", ctl.CmdPixel, x, y), &res); err == nil {
+			s.mu.Lock()
+			s.PixelExplain = res
+			s.mu.Unlock()
+		}
+	}, s.bump)
+}
+
+func (s *Store) SetEnvToggle(key string, on bool) {
+	val := "off"
+	if on {
+		val = "on"
+	}
+	s.Dispatch(func() {
+		if cli := s.Client(); cli != nil {
+			_, _ = cli.Command(fmt.Sprintf("env %s %s", key, val))
+			_ = s.refreshControlsData()
+		}
+	}, s.bump)
+}
+
+func (s *Store) SetScaleOverride(scale float64) {
+	s.Dispatch(func() {
+		if cli := s.Client(); cli != nil {
+			_, _ = cli.Command(fmt.Sprintf("env scale %.2f", scale))
+			_ = s.refreshControlsData()
+		}
+	}, s.bump)
+}
+
+func (s *Store) ToggleCallsites(on bool) {
+	s.CallsitesEnabled.Set(on)
+	arg := "off"
+	if on {
+		arg = "on"
+	}
+	s.Dispatch(func() {
+		if cli := s.Client(); cli != nil {
+			_, _ = cli.Command(ctl.CmdCallsites + " " + arg)
+		}
+	}, s.bump)
+}
+
+func (s *Store) SetScrubLimit(maxItems, maxSpans int) {
+	s.ScrubMaxItem.Set(maxItems)
+	s.ScrubMaxSpan.Set(maxSpans)
+	capID := s.activeCaptureID()
+	if s.OnScrubChange != nil {
+		s.OnScrubChange(capID, maxItems, maxSpans)
+	}
+	s.Dispatch(func() {
+		cli := s.Client()
+		if cli == nil {
+			return
+		}
+		if maxItems < 0 && maxSpans < 0 {
+			_, _ = cli.Command(ctl.CmdCapture + " exit")
+			return
+		}
+		if capID == 0 {
+			_ = s.CaptureSnapshotNow()
+			capID = s.activeCaptureID()
+		}
+		if capID != 0 {
+			_, _ = cli.Command(fmt.Sprintf("%s scrub %d %d %d", ctl.CmdCapture, capID, maxItems, maxSpans))
+		}
+	}, s.bump)
+}
+
+func (s *Store) activeCaptureID() uint64 {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if s.ActiveCapture.CaptureID != 0 {
+		return s.ActiveCapture.CaptureID
+	}
+	if len(s.Captures) > 0 {
+		return s.Captures[len(s.Captures)-1].CaptureID
+	}
+	return 0
+}
+
+var _ = strings.TrimSpace
