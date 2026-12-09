@@ -6,35 +6,37 @@ import (
 	"github.com/ekesti/etch/gfx/scene"
 )
 
-const dirtyRingLen = 4
+const (
+	dirtyRingLen     = 4
+	maxDirtyRects    = 4
+	dirtyMergePadDIP = 16.0
+)
 
-// DirtyGrid tracks tight per-frame damage bounding rects across physical swapchain BufferAge.
+type dirtySlot struct {
+	rects [maxDirtyRects]geom.RectF
+	count int
+	full  bool
+}
+
+// DirtyGrid tracks up to 4 disjoint per-frame damage rects across physical swapchain BufferAge.
 // Zero heap allocations per frame.
 type DirtyGrid struct {
-	bounds         [dirtyRingLen]geom.RectF
-	hasRect        [dirtyRingLen]bool
-	fullFrame      [dirtyRingLen]bool
-	ringCursor     int
-	pendingBound   geom.RectF
-	pendingHasRect bool
-	pendingAll     bool
-	vpW, vpH       float32
+	slots      [dirtyRingLen]dirtySlot
+	ringCursor int
+	pending    dirtySlot
+	vpW, vpH   float32
 }
 
 // MarkFull marks the entire viewport dirty for the current frame.
-func (g *DirtyGrid) MarkFull() { g.pendingAll = true }
+func (g *DirtyGrid) MarkFull() { g.pending.full = true }
 
 // Resize invalidates prior damage history when viewport dimensions change.
 func (g *DirtyGrid) Resize(w, h float32) {
 	if w != g.vpW || h != g.vpH {
 		g.vpW, g.vpH = w, h
-		g.pendingAll = true
-		g.pendingHasRect = false
-		g.pendingBound = geom.RectF{}
-		for i := range g.fullFrame {
-			g.fullFrame[i] = true
-			g.hasRect[i] = false
-			g.bounds[i] = geom.RectF{}
+		g.pending = dirtySlot{full: true}
+		for i := range g.slots {
+			g.slots[i] = dirtySlot{full: true}
 		}
 	}
 }
@@ -51,9 +53,63 @@ func unionDamageRect(a, b geom.RectF) geom.RectF {
 	return geom.RectF{X: x0, Y: y0, W: x1 - x0, H: y1 - y0}
 }
 
-// MarkRect marks 1px-inflated viewport-clamped damage into the frame's tight union rect.
+func rectsNearOrOverlap(a, b geom.RectF, pad float64) bool {
+	return a.X-pad <= b.X+b.W && b.X-pad <= a.X+a.W && a.Y-pad <= b.Y+b.H && b.Y-pad <= a.Y+a.H
+}
+
+func addDisjointRect(s *dirtySlot, cr geom.RectF, vpArea float64) {
+	if s.full || cr.W <= 0 || cr.H <= 0 {
+		return
+	}
+	for i := 0; i < s.count; i++ {
+		if rectsNearOrOverlap(s.rects[i], cr, dirtyMergePadDIP) {
+			cr = unionDamageRect(s.rects[i], cr)
+			s.count--
+			s.rects[i] = s.rects[s.count]
+			s.rects[s.count] = geom.RectF{}
+			i = -1 // restart scan since grown union may touch earlier rects
+		}
+	}
+	if s.count < maxDirtyRects {
+		s.rects[s.count] = cr
+		s.count++
+	} else {
+		// 5 disjoint candidates -> merge pair minimizing wasted union area.
+		var all [maxDirtyRects + 1]geom.RectF
+		copy(all[:maxDirtyRects], s.rects[:])
+		all[maxDirtyRects] = cr
+		bestI, bestJ := 0, 1
+		bestCost := 1e30
+		for i := 0; i < len(all); i++ {
+			for j := i + 1; j < len(all); j++ {
+				u := unionDamageRect(all[i], all[j])
+				cost := u.W*u.H - all[i].W*all[i].H - all[j].W*all[j].H
+				if cost < bestCost {
+					bestCost, bestI, bestJ = cost, i, j
+				}
+			}
+		}
+		all[bestI] = unionDamageRect(all[bestI], all[bestJ])
+		all[bestJ] = all[maxDirtyRects]
+		for i := range maxDirtyRects {
+			s.rects[i] = all[i]
+		}
+	}
+	if vpArea > 0 {
+		var sum float64
+		for i := 0; i < s.count; i++ {
+			sum += s.rects[i].W * s.rects[i].H
+		}
+		if sum/vpArea >= 0.55 {
+			s.full = true
+			s.count = 0
+		}
+	}
+}
+
+// MarkRect marks 1px-inflated viewport-clamped damage into up to 4 disjoint rects.
 func (g *DirtyGrid) MarkRect(r geom.RectF) {
-	if g.pendingAll || r.W <= 0 || r.H <= 0 || g.vpW <= 0 || g.vpH <= 0 {
+	if g.pending.full || r.W <= 0 || r.H <= 0 || g.vpW <= 0 || g.vpH <= 0 {
 		return
 	}
 	rx0, ry0 := max(r.X-1, 0), max(r.Y-1, 0)
@@ -61,18 +117,11 @@ func (g *DirtyGrid) MarkRect(r geom.RectF) {
 	if rx1 <= rx0 || ry1 <= ry0 {
 		return
 	}
-	cr := geom.RectF{X: rx0, Y: ry0, W: rx1 - rx0, H: ry1 - ry0}
-	if !g.pendingHasRect {
-		g.pendingBound = cr
-		g.pendingHasRect = true
-	} else {
-		g.pendingBound = unionDamageRect(g.pendingBound, cr)
-	}
+	addDisjointRect(&g.pending, geom.RectF{X: rx0, Y: ry0, W: rx1 - rx0, H: ry1 - ry0}, float64(g.vpW)*float64(g.vpH))
 }
 
 // CommitAndResolve commits current-frame damage into the history ring and resolves
-// the single tight union rect required for a physical surface of bufferAge.
-// Returns (rects, areaFrac, fullRedraw) with zero allocations.
+// up to 4 disjoint rects required for a physical surface of bufferAge (0 allocs).
 func (g *DirtyGrid) CommitAndResolve(bufferAge uint32, dst []geom.RectF) (rects []geom.RectF, areaFrac float32, full bool) {
 	dst = dst[:0]
 	if g.vpW <= 0 || g.vpH <= 0 {
@@ -85,45 +134,35 @@ func (g *DirtyGrid) CommitAndResolve(bufferAge uint32, dst []geom.RectF) (rects 
 		return dst, 1.0, true
 	}
 
-	var u geom.RectF
-	hasU := false
+	vpArea := float64(g.vpW) * float64(g.vpH)
+	var out dirtySlot
 	for age := uint32(0); age < bufferAge; age++ {
-		slot := (g.ringCursor - int(age) + dirtyRingLen*2) % dirtyRingLen
-		if g.fullFrame[slot] {
+		sl := &g.slots[(g.ringCursor-int(age)+dirtyRingLen*2)%dirtyRingLen]
+		if sl.full {
 			return dst, 1.0, true
 		}
-		if g.hasRect[slot] {
-			if !hasU {
-				u = g.bounds[slot]
-				hasU = true
-			} else {
-				u = unionDamageRect(u, g.bounds[slot])
+		for i := 0; i < sl.count; i++ {
+			addDisjointRect(&out, sl.rects[i], vpArea)
+			if out.full {
+				return dst, 1.0, true
 			}
 		}
 	}
-
-	if !hasU || u.W <= 0 || u.H <= 0 {
+	if out.count == 0 {
 		return dst, 0, false
 	}
-	areaFrac = float32((u.W * u.H) / (float64(g.vpW) * float64(g.vpH)))
-	if areaFrac >= 0.85 {
-		return dst, 1.0, true
+	var sum float64
+	for i := 0; i < out.count; i++ {
+		dst = append(dst, out.rects[i])
+		sum += out.rects[i].W * out.rects[i].H
 	}
-	return append(dst, u), areaFrac, false
+	return dst, float32(sum / vpArea), false
 }
 
 func (g *DirtyGrid) pushPending() {
 	g.ringCursor = (g.ringCursor + 1) % dirtyRingLen
-	g.fullFrame[g.ringCursor] = g.pendingAll
-	g.hasRect[g.ringCursor] = !g.pendingAll && g.pendingHasRect
-	if g.hasRect[g.ringCursor] {
-		g.bounds[g.ringCursor] = g.pendingBound
-	} else {
-		g.bounds[g.ringCursor] = geom.RectF{}
-	}
-	g.pendingBound = geom.RectF{}
-	g.pendingHasRect = false
-	g.pendingAll = false
+	g.slots[g.ringCursor] = g.pending
+	g.pending = dirtySlot{}
 }
 
 // SelectSceneCullMode selects CPU_DrawList vs GPU_Cull based on hardware Caps and dirty area.

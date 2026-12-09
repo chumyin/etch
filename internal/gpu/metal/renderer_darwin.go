@@ -305,7 +305,9 @@ func (r *Renderer) Present() error {
 		}
 		r.lastPresentNS = nowNS
 	}
-	r.clearPassDescriptorTextures(false)
+	if !r.isOffscreen {
+		r.clearPassDescriptorTextures(false)
+	}
 	if r.host != nil && !r.firstSent {
 		r.firstSent = true
 		r.host.FirstFrame()

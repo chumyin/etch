@@ -245,12 +245,22 @@ func TestDirtyGridCoalesceAndBufferAgeRing(t *testing.T) {
 	if full || len(got) != 1 || frac <= 0 || frac > 0.02 {
 		t.Fatalf("expected single dirty tile rect, full=%v len=%d frac=%v", full, len(got), frac)
 	}
-	// Two disjoint damage rects resolve into a single tight union rect.
+	// Two distant disjoint damage rects remain separate (<= 4 rects).
 	g.MarkRect(geom.RectF{X: 10, Y: 20, W: 40, H: 20})
-	g.MarkRect(geom.RectF{X: 200, Y: 120, W: 50, H: 30})
+	g.MarkRect(geom.RectF{X: 800, Y: 600, W: 50, H: 30})
 	got, frac, full = g.CommitAndResolve(1, rects[:0])
-	if full || len(got) != 1 || got[0].X != 9 || got[0].Y != 19 || got[0].W != 242 || got[0].H != 132 || frac <= 0 {
-		t.Fatalf("expected single tight union rect, full=%v got=%+v frac=%v", full, got, frac)
+	if full || len(got) != 2 || frac <= 0 || frac > 0.01 {
+		t.Fatalf("expected 2 disjoint rects, full=%v got=%+v frac=%v", full, got, frac)
+	}
+	// Five disjoint small rects coalesce cleanly down to <= 4 with zero allocs.
+	allocs := testing.AllocsPerRun(20, func() {
+		for k := range 5 {
+			g.MarkRect(geom.RectF{X: float64(k * 200), Y: float64(k * 150), W: 20, H: 20})
+		}
+		got, frac, full = g.CommitAndResolve(1, rects[:0])
+	})
+	if full || len(got) != 4 || allocs != 0 {
+		t.Fatalf("expected 4 coalesced rects with 0 allocs, full=%v len=%d allocs=%.1f", full, len(got), allocs)
 	}
 }
 
