@@ -219,3 +219,33 @@ func TestRendererResizeSyncAndAbortState(t *testing.T) {
 		t.Fatal("expected layerChanged=true to persist")
 	}
 }
+
+func TestDrawableFetcherAcquireCachesAndTakeConsumes(t *testing.T) {
+	var calls atomic.Int32
+	var released atomic.Int32
+	const fakeLayer = id(0x1111)
+	f := &drawableFetcher{
+		nextFn: func(layer id) id {
+			calls.Add(1)
+			return id(0xCAFE)
+		},
+		releaseFn: func(obj id) {
+			if obj != 0 {
+				released.Add(1)
+			}
+		},
+	}
+	if d := f.acquire(fakeLayer); d != id(0xCAFE) || calls.Load() != 1 {
+		t.Fatalf("first acquire = (%v, calls=%d), want (0xCAFE, 1)", d, calls.Load())
+	}
+	// Second acquire and subsequent take reuse the cached drawable without calling nextFn again.
+	if d := f.acquire(fakeLayer); d != id(0xCAFE) || calls.Load() != 1 {
+		t.Fatalf("second acquire = (%v, calls=%d), want (0xCAFE, 1)", d, calls.Load())
+	}
+	if d := f.take(fakeLayer); d != id(0xCAFE) || calls.Load() != 1 {
+		t.Fatalf("take = (%v, calls=%d), want (0xCAFE, 1)", d, calls.Load())
+	}
+	if released.Load() != 0 {
+		t.Fatalf("unexpected release count = %d", released.Load())
+	}
+}

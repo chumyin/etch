@@ -108,6 +108,50 @@ func (f *drawableFetcher) run(ch <-chan fetchReq, done chan<- struct{}) {
 		}
 	}
 }
+func (f *drawableFetcher) acquire(layer id) id {
+	if layer == 0 {
+		return 0
+	}
+	f.lockInit()
+	if f.stopped || f.fetching {
+		f.mu.Unlock()
+		return 0
+	}
+	if f.drawable != 0 {
+		d := f.drawable
+		f.mu.Unlock()
+		return d
+	}
+	f.mu.Unlock()
+	d := f.fetchRetained(layer)
+	if d == 0 {
+		return 0
+	}
+	f.lockInit()
+	if f.stopped || f.fetching || f.drawable != 0 {
+		existing := f.drawable
+		f.mu.Unlock()
+		f.releaseDrawable(d)
+		return existing
+	}
+	f.drawable = d
+	f.mu.Unlock()
+	return d
+}
+func (f *drawableFetcher) peekOrAcquireTexture(layer id) id {
+	if layer == 0 {
+		return 0
+	}
+	if f.acquire(layer) == 0 {
+		return 0
+	}
+	f.lockInit()
+	defer f.mu.Unlock()
+	if f.stopped || f.fetching || f.drawable == 0 {
+		return 0
+	}
+	return msg0(f.drawable, selTexture)
+}
 func (f *drawableFetcher) peekTexture(layer id) id {
 	if layer == 0 {
 		return 0

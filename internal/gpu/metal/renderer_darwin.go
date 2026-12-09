@@ -156,7 +156,7 @@ func (r *Renderer) Ready(wake func()) bool {
 }
 func (r *Renderer) BufferAge() uint32 {
 	r.lastQueriedSurfID, r.lastQueriedAge = 0, 0
-	if r.needFullFrame {
+	if r.needFullFrame || r.layerChanged || r.txMode {
 		return 0
 	}
 	if r.isOffscreen {
@@ -165,7 +165,7 @@ func (r *Renderer) BufferAge() uint32 {
 		}
 		return 0
 	}
-	curSeq, tex := r.frameSeq.Load(), r.fetcher.peekTexture(r.metalLayer)
+	curSeq, tex := r.frameSeq.Load(), r.fetcher.peekOrAcquireTexture(r.metalLayer)
 	if surfID := textureIOSurfaceID(tex); tex != 0 && surfID != 0 {
 		for i, id := range r.seenDrawableIDs {
 			if id == surfID && r.seenDrawableSeq[i] != 0 && r.seenDrawableSeq[i] <= curSeq && curSeq-r.seenDrawableSeq[i]+1 <= maxTrackedBufferAge {

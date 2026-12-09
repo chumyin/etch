@@ -276,6 +276,9 @@ type storeSeg struct {
 	needsHeadroom            bool
 	itemsChanged             bool
 	glyphsChanged            bool
+	inNewOrder               bool
+	tailMoved                bool
+	wasInOrderBefore         bool
 
 	items      []scene.Item
 	bounds     []scene.CullBounds
@@ -549,6 +552,9 @@ func (st *SceneStore) ApplyBatch(batch *CommitBatch, work *scene.GPUScene, snap 
 
 	for _, id := range batch.Deletes {
 		if seg := st.byID[id]; seg != nil {
+			if !batch.FullDamage && batch.HasExplicitDamage && seg.inOrder {
+				st.recordWorkRangeDamage(work, seg.itemStart, seg.itemEnd)
+			}
 			delete(st.byID, id)
 			st.freeSeg(seg)
 			needMaterialize = true
@@ -563,6 +569,9 @@ func (st *SceneStore) ApplyBatch(batch *CommitBatch, work *scene.GPUScene, snap 
 		}
 		if d.Delete {
 			if seg := st.byID[d.ID]; seg != nil {
+				if !batch.FullDamage && batch.HasExplicitDamage && seg.inOrder {
+					st.recordWorkRangeDamage(work, seg.itemStart, seg.itemEnd)
+				}
 				delete(st.byID, d.ID)
 				st.freeSeg(seg)
 				needMaterialize = true
@@ -652,20 +661,30 @@ func (st *SceneStore) ApplyBatch(batch *CommitBatch, work *scene.GPUScene, snap 
 			newOrder := st.order[:0]
 			for _, oe := range batch.Order {
 				if seg := st.byID[oe.ID]; seg != nil {
+					seg.inNewOrder = true
+					seg.tailMoved = oe.DX != 0 || oe.DY != 0 || oe.BaseXF != seg.globalBaseXF || oe.BaseClip != seg.globalBaseClip
 					seg.dx, seg.dy = oe.DX, oe.DY
 					seg.globalBaseXF, seg.globalBaseClip = oe.BaseXF, oe.BaseClip
 					newOrder = append(newOrder, oe.ID)
 				}
 			}
 			st.order = newOrder
-		} else if len(batch.Deletes) > 0 {
-			kept := st.order[:0]
+		} else {
+			if len(batch.Deletes) > 0 {
+				kept := st.order[:0]
+				for _, id := range st.order {
+					if st.byID[id] != nil {
+						kept = append(kept, id)
+					}
+				}
+				st.order = kept
+			}
 			for _, id := range st.order {
-				if st.byID[id] != nil {
-					kept = append(kept, id)
+				if seg := st.byID[id]; seg != nil {
+					seg.inNewOrder = true
+					seg.tailMoved = false
 				}
 			}
-			st.order = kept
 		}
 		if prefixLen > len(st.order) {
 			prefixLen = len(st.order)
@@ -675,6 +694,20 @@ func (st *SceneStore) ApplyBatch(batch *CommitBatch, work *scene.GPUScene, snap 
 			if seg := st.byID[batch.Deltas[i].ID]; seg != nil {
 				seg.touchedInBatch = false
 				seg.canPrefixPatch = false
+			}
+		}
+		for _, id := range st.oldOrderScratch {
+			if seg := st.byID[id]; seg != nil {
+				seg.inNewOrder = false
+				seg.tailMoved = false
+				seg.wasInOrderBefore = false
+			}
+		}
+		for _, id := range st.order {
+			if seg := st.byID[id]; seg != nil {
+				seg.inNewOrder = false
+				seg.tailMoved = false
+				seg.wasInOrderBefore = false
 			}
 		}
 		res.AnyChange = true
@@ -701,6 +734,9 @@ func (st *SceneStore) ApplyBatch(batch *CommitBatch, work *scene.GPUScene, snap 
 	}
 	snap.SnapGen = batch.Gen
 	work.SnapGen = batch.Gen
+	work.LayoutWidth = st.layoutW
+	work.LayoutHeight = st.layoutH
+	work.Scale = max(st.scale, 1)
 	snap.Resources = st.resources
 	hitsChanged = false
 	bindsChanged = false
@@ -747,6 +783,21 @@ func (st *SceneStore) ApplyBatch(batch *CommitBatch, work *scene.GPUScene, snap 
 	res.HitsChanged = hitsChanged
 	res.AccessChanged = accessChanged
 	return res
+}
+
+// recordWorkRangeDamage appends the current world bounds of work.Items[start:end] to pendingLocalDmg.
+func (st *SceneStore) recordWorkRangeDamage(work *scene.GPUScene, start, end uint32) {
+	if work == nil || end <= start {
+		return
+	}
+	lim := min(int(end), min(len(work.Items), len(work.Bounds)))
+	for i := int(start); i < lim; i++ {
+		b := &work.Bounds[i]
+		if b.LX1 > b.LX0 && b.LY1 > b.LY0 {
+			xf, _ := scene.UnpackXFFlags(work.Items[i].XFFlags)
+			st.pendingLocalDmg = append(st.pendingLocalDmg, localDamageRec{xfIdx: xf, rect: cullBoundsRect(b)})
+		}
+	}
 }
 
 // MarkLocalDamage projects L1-derived item damage and explicit L2 LocalDamage through live transforms into dirty.
@@ -1183,6 +1234,9 @@ func (st *SceneStore) materializeFrom(prefixLen int, gen uint64, work *scene.GPU
 		}
 		work.SnapGen = gen
 		snap.SnapGen = gen
+		work.LayoutWidth = st.layoutW
+		work.LayoutHeight = st.layoutH
+		work.Scale = max(st.scale, 1)
 		snap.Opaque = st.opaque
 		snap.Resources = st.resources
 		if batch != nil && batch.HasAccessFocus && snap.AccessFocus != st.accessFocus {
@@ -1197,18 +1251,14 @@ func (st *SceneStore) materializeFrom(prefixLen int, gen uint64, work *scene.GPU
 				accessChanged = accessChanged || aDiff
 			}
 		}
-		if batch != nil && batch.HasExplicitDamage && !batch.FullDamage {
-			for i := int(prev.itemEnd); i < len(work.Items) && i < len(work.Bounds); i++ {
-				b := &work.Bounds[i]
-				if b.LX1 > b.LX0 && b.LY1 > b.LY0 {
-					xf, _ := scene.UnpackXFFlags(work.Items[i].XFFlags)
-					st.pendingLocalDmg = append(st.pendingLocalDmg, localDamageRec{xfIdx: xf, rect: cullBoundsRect(b)})
-				}
-			}
-		}
 		if len(st.oldOrderScratch) > prefixLen {
+			emitTailDmg := batch != nil && batch.HasExplicitDamage && !batch.FullDamage
 			for _, id := range st.oldOrderScratch[prefixLen:] {
 				if seg := st.byID[id]; seg != nil {
+					seg.wasInOrderBefore = true
+					if emitTailDmg && (!seg.inNewOrder || seg.tailMoved) {
+						st.recordWorkRangeDamage(work, seg.itemStart, seg.itemEnd)
+					}
 					seg.inOrder = false
 					seg.endCursorsValid = false
 				}
@@ -1524,6 +1574,9 @@ func (st *SceneStore) materializeFrom(prefixLen int, gen uint64, work *scene.GPU
 		seg.drvOvEnd = uint32(len(snap.DriverOverlays))
 		seg.devNodeEnd = uint32(len(snap.DevItemToNode))
 		seg.endCursorsValid = true
+		if prefixLen > 0 && batch != nil && batch.HasExplicitDamage && !batch.FullDamage && (!seg.wasInOrderBefore || seg.tailMoved) {
+			st.recordWorkRangeDamage(work, seg.itemStart, seg.itemEnd)
+		}
 	}
 
 	if len(work.Spans) > 0 && len(work.LayerOps) == 0 {

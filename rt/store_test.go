@@ -268,3 +268,75 @@ func TestSceneStorePrefixMaterializeTailAppendAndTruncate(t *testing.T) {
 		t.Fatalf("expected tail truncate without FullPoolDirty and with tail damage: fullDirty=%v len=%d dmg=%+v", ws.FullPoolDirty, len(ws.Items), ws.DirtyRects)
 	}
 }
+
+func TestSceneStoreMidOrderGrowthExactDamageAndInPlaceResize(t *testing.T) {
+	surf := NewSurface(&software.Renderer{}, 800, 600, 1)
+	enc := NewEncoder()
+	snap := &FrameSnapshot{}
+	encodeSeg := func(id SegmentID, x, y float32, nItems int, col [4]float32, d *SegmentDelta) {
+		enc.Begin(snap, 1, 800, 600, 1, [4]float32{0, 0, 0, 1}, true)
+		mark := enc.MarkSegment()
+		for i := range nItems {
+			enc.FillRect(geom.RectF{X: float64(x + float32(i)*12), Y: float64(y), W: 10, H: 10}, [4]float32{}, col, 0, scene.KindRect, scene.BucketUnified)
+		}
+		enc.FinishSegment(mark, id, x, y, false, d)
+	}
+
+	// Frame 1: Seg10 (left), Seg20 (middle chart), Seg30 (right untouched table at X=600).
+	b := surf.AcquireCommit()
+	b.Gen = 1
+	b.LayoutWidth, b.LayoutHeight, b.Scale = 800, 600, 1
+	b.FullReplace = true
+	b.FullDamage = true
+	b.Order = []OrderEntry{{ID: 10, BaseClip: scene.ClipNone}, {ID: 20, BaseClip: scene.ClipNone}, {ID: 30, BaseClip: scene.ClipNone}}
+	encodeSeg(10, 10, 10, 1, [4]float32{1, 0, 0, 1}, b.AcquireDelta(10))
+	encodeSeg(20, 100, 100, 2, [4]float32{0, 1, 0, 1}, b.AcquireDelta(20))
+	encodeSeg(30, 600, 400, 3, [4]float32{0, 0, 1, 1}, b.AcquireDelta(30))
+	surf.PublishCommit(b)
+	if rendered, err := surf.StepFrame(0, time.Millisecond); err != nil || !rendered {
+		t.Fatalf("frame 1 failed: %v", err)
+	}
+
+	// Frame 2: Middle Seg20 grows from 2 -> 4 items; Seg30 is re-emitted unchanged
+	// (identical items/bounds, simulating Case B flushChrome on unchanged trailing chrome).
+	// Only Seg20's bounds should be marked dirty; Seg30 at X=600 must NOT be damaged.
+	b = surf.AcquireCommit()
+	b.Gen = 2
+	b.LayoutWidth, b.LayoutHeight, b.Scale = 800, 600, 1
+	b.OrderChanged = true
+	b.HasExplicitDamage = true
+	b.Order = []OrderEntry{{ID: 10, BaseClip: scene.ClipNone}, {ID: 20, BaseClip: scene.ClipNone}, {ID: 30, BaseClip: scene.ClipNone}}
+	d20 := b.AcquireDelta(20)
+	encodeSeg(20, 100, 100, 4, [4]float32{0, 1, 0, 1}, d20)
+	d20.LocalDamage = []geom.RectF{{X: 100, Y: 100, W: 50, H: 10}}
+	encodeSeg(30, 600, 400, 3, [4]float32{0, 0, 1, 1}, b.AcquireDelta(30))
+	surf.PublishCommit(b)
+	if rendered, err := surf.StepFrame(0, 2*time.Millisecond); err != nil || !rendered {
+		t.Fatalf("frame 2 failed: %v", err)
+	}
+	ws := surf.WorkScene()
+	if len(ws.DirtyRects) == 0 {
+		t.Fatal("frame 2 expected partial dirty rects on WorkScene, got none")
+	}
+	for _, r := range ws.DirtyRects {
+		if r.X >= 500 || r.Y >= 300 {
+			t.Fatalf("untouched trailing Seg30 falsely marked dirty: %+v (all=%+v)", r, ws.DirtyRects)
+		}
+	}
+
+	// Frame 3: In-place patch with new LayoutWidth/LayoutHeight updates WorkScene layout dims.
+	b = surf.AcquireCommit()
+	b.Gen = 3
+	b.LayoutWidth, b.LayoutHeight, b.Scale = 1024, 720, 1
+	b.HasExplicitDamage = true
+	d10 := b.AcquireDelta(10)
+	encodeSeg(10, 10, 10, 1, [4]float32{0.5, 0.5, 0.5, 1}, d10)
+	d10.LocalDamage = []geom.RectF{{X: 10, Y: 10, W: 10, H: 10}}
+	surf.PublishCommit(b)
+	if rendered, err := surf.StepFrame(0, 3*time.Millisecond); err != nil || !rendered {
+		t.Fatalf("frame 3 failed: %v", err)
+	}
+	if ws.LayoutWidth != 1024 || ws.LayoutHeight != 720 {
+		t.Fatalf("in-place fast path failed to update WorkScene layout dims: got %.0fx%.0f, want 1024x720", ws.LayoutWidth, ws.LayoutHeight)
+	}
+}
