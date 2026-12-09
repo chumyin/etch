@@ -22,7 +22,7 @@ const maxTrackedDrawables, maxTrackedBufferAge = 4, 4
 type Renderer struct {
 	dev                                                                                                                                   *Device
 	binds                                                                                                                                 bindScratch
-	isOffscreen, isIOSurface, wideGamut, needFullFrame, layerChanged, offscreenRendered, firstSent, hasCustomItems, motionActive, curSync bool
+	isOffscreen, isIOSurface, wideGamut, needFullFrame, layerChanged, txMode, offscreenRendered, firstSent, hasCustomItems, motionActive, curSync bool
 	mainOpened, waitCompute, waitRenderFence, scratchCleared, uniBound                                                                    bool
 	host                                                                                                                                  driver.RenderHost
 	metalLayer, fence, computeFence, sharedEvent, mainRE, mainRPD, mainColorAtt, mainDepthAtt, mainColorTex, mainDepthTex id
@@ -95,7 +95,7 @@ func NewRenderer(dev *Device, host driver.RenderHost) (*Renderer, error) {
 	}
 	setLayerDrawableSizeAtomic(layer, float64(physW), float64(physH))
 	r := newRendererBase(dev, false, false, mtlPixelFormatBGRA8Unorm, physW, physH, float32(scale))
-	r.host, r.metalLayer, r.layerChanged = host, layer, true
+	r.host, r.metalLayer, r.layerChanged, r.txMode = host, layer, true, true
 	return r, nil
 }
 func newOffscreenMode(dev *Device, w, h int, scale float32, ioSurf bool) (*Renderer, error) {

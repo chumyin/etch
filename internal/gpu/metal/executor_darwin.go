@@ -35,6 +35,11 @@ func (r *Renderer) Render(sc *scene.GPUScene, plan *gpu.RDGPlan, res gpu.Resourc
 			return stats, gpu.ErrFrameSkipped
 		}
 	} else {
+		wantSync := r.layerChanged || r.needFullFrame
+		if r.metalLayer != 0 && r.txMode != wantSync {
+			msg1(r.metalLayer, selSetPresentsWithTransaction, uintptr(bool2Int(wantSync)))
+			r.txMode = wantSync
+		}
 		if drawable = r.fetcher.take(r.metalLayer); drawable == 0 {
 			return stats, gpu.ErrFrameSkipped
 		}
