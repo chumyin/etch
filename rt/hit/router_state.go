@@ -81,7 +81,8 @@ func (r *Router) nonPrimaryHit(ev input.SurfaceEvent, idx *Index, xforms []scene
 	if capReg, ok := r.lookupAllowed(idx, r.captured); ok {
 		res.Hit, res.HasHit, res.NeedsL2 = capReg, true, capReg.HasHandler
 	} else if hits := r.queryHits(idx, xforms, clips, viewport, ev.X, ev.Y, true); len(hits) > 0 {
-		res.Hit, res.HasHit, res.NeedsL2 = hits[0], true, hits[0].HasHandler
+		res.Hit, res.HasHit = hits[0], true
+		res.NeedsL2 = slices.ContainsFunc(hits, func(h Region) bool { return h.HasHandler })
 	}
 	return true
 }
@@ -100,17 +101,32 @@ func (r *Router) handleDown(ev input.SurfaceEvent, idx *Index, xforms []scene.Tr
 		}
 		return
 	}
-	reg := hits[0]
 	r.downX, r.downY, r.dragSlop = ev.X, ev.Y, false
-	ng := pickNG(reg.NodeID != 0, nodeGen{reg.NodeID, reg.Gen})
-	pNG := pickNG(reg.Flags&(FlagPressable|FlagCapturable|FlagDraggable) != 0 || reg.HasHandler, ng)
-	cNG := pickNG(reg.Flags&(FlagCapturable|FlagDraggable) != 0 || (!r.policy.NoPressCapture && reg.Flags&FlagPressable != 0), ng)
-	fNG := pickNG(reg.Flags&FlagFocusable != 0, ng)
+	var pressReg, focusReg Region
+	preserveFocus := false
+	hasPreserveOrFocus := false
+	for _, h := range hits {
+		if pressReg.NodeID == 0 && (h.Flags&(FlagPressable|FlagCapturable|FlagDraggable) != 0 || h.HasHandler) {
+			pressReg = h
+		}
+		if !hasPreserveOrFocus {
+			if h.Flags&FlagPreserveFocus != 0 {
+				preserveFocus = true
+				hasPreserveOrFocus = true
+			} else if h.Flags&FlagFocusable != 0 {
+				focusReg = h
+				hasPreserveOrFocus = true
+			}
+		}
+	}
+	pNG := pickNG(pressReg.NodeID != 0, nodeGen{pressReg.NodeID, pressReg.Gen})
+	cNG := pickNG(pressReg.Flags&(FlagCapturable|FlagDraggable) != 0 || (!r.policy.NoPressCapture && pressReg.Flags&FlagPressable != 0), pNG)
+	fNG := pickNG(focusReg.NodeID != 0, nodeGen{focusReg.NodeID, focusReg.Gen})
 	if r.pressed != pNG {
 		r.pressed, res.PressChanged = pNG, true
 	}
 	r.captured = cNG
-	if reg.Flags&FlagPreserveFocus == 0 && (fNG.node != 0 || !r.policy.NoAutoFocusClear) && r.focused != fNG {
+	if !preserveFocus && (fNG.node != 0 || !r.policy.NoAutoFocusClear) && r.focused != fNG {
 		r.focused, res.FocusChanged, res.NeedsL2 = fNG, true, true
 	}
 }

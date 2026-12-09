@@ -206,5 +206,39 @@ func TestClipWindowLayoutDeferralAndScrollRealization(t *testing.T) {
 	}
 }
 
+func TestFloatAndEffectiveAxisIgnoreTransparentEmptySiblingScope(t *testing.T) {
+	var bandRef, closeRef *Ref
+	v := NewView(rt.NewSurface(nil, 520, 80, 1), func(c *Ctx) {
+		Col(c).Fill().Body(func() {
+			Box(c).H(Px(60)).W(Fill).Bg(Hex(0x111827))
+			Boundary(c, func(c *Ctx) {
+				bandRef = UseRef(c)
+				Row(c).Ref(bandRef).Float().InsetTop(0).InsetLeft(0).InsetRight(0).H(Px(40)).
+					Align(AlignStart, AlignCenter).
+					Body(func() {
+						Box(c).Size(Px(24), Px(24))
+						Box(c).W(Flex(1))
+						closeRef = UseRef(c)
+						Box(c).Ref(closeRef).Size(Px(24), Px(24))
+					})
+				Boundary(c, func(c *Ctx) {})
+			})
+		})
+	}, ViewOptions{DisableTasks: true})
+	v.RebuildFrame()
+
+	bandB, ok1 := bandRef.Bounds()
+	closeB, ok2 := closeRef.Bounds()
+	if !ok1 || !ok2 {
+		t.Fatalf("expected live bounds: band=%v close=%v", ok1, ok2)
+	}
+	if bandB.Y != 0 || bandB.X != 0 || bandB.W != 520 || bandB.H != 40 {
+		t.Fatalf("floating band bounds = %+v, want {0 0 520 40}", bandB)
+	}
+	if closeB.X < 495 || closeB.X+closeB.W != 520 {
+		t.Fatalf("close box bounds = %+v, want flush at x=496..520", closeB)
+	}
+}
+
 var _ = geom.RectF{}
 var _ = input.DirtyLayout

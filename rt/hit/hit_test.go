@@ -301,3 +301,43 @@ func TestRouterModalDragSlopCursorHoverABAAndScroll(t *testing.T) {
 		t.Fatal("PopModal failed")
 	}
 }
+
+func TestRouterWalksHitStackForPressPreserveFocusAndSecondaryClick(t *testing.T) {
+	vp := geom.RectF{X: 0, Y: 0, W: 400, H: 300}
+	idx := NewIndex()
+	router := NewRouter()
+
+	idx.Load([]Region{
+		{NodeID: 10, Gen: 1, ClipIdx: -1, Bounds: geom.RectF{X: 0, Y: 0, W: 400, H: 300}, Flags: FlagFocusable, ZOrder: 0, HasHandler: true},
+		{NodeID: 11, Gen: 1, ClipIdx: -1, Bounds: geom.RectF{X: 50, Y: 50, W: 60, H: 30}, Flags: FlagFocusable, ZOrder: 1},
+		{NodeID: 12, Gen: 1, ClipIdx: -1, Bounds: geom.RectF{X: 150, Y: 50, W: 120, H: 40}, Flags: FlagHoverable | FlagPressable | FlagPreserveFocus, ZOrder: 2, HasHandler: true},
+		{NodeID: 13, Gen: 1, ClipIdx: -1, Bounds: geom.RectF{X: 160, Y: 55, W: 80, H: 24}, Flags: FlagHoverable, ZOrder: 3},
+	})
+
+	// Focus Node 11 first.
+	res := router.Handle(input.SurfaceEvent{Kind: input.PointerDown, X: 60, Y: 60}, idx, nil, nil, vp)
+	if router.Focused() != 11 || !res.FocusChanged {
+		t.Fatalf("expected initial focus on 11, got %d (res=%+v)", router.Focused(), res)
+	}
+	router.Handle(input.SurfaceEvent{Kind: input.PointerUp, X: 60, Y: 60}, idx, nil, nil, vp)
+
+	// Primary press/up on hover-only child Node 13 over pressable+PreserveFocus Node 12 over focusable Node 10:
+	// arms Node 12 for Click and preserves existing focus on Node 11.
+	res = router.Handle(input.SurfaceEvent{Kind: input.PointerDown, X: 170, Y: 65}, idx, nil, nil, vp)
+	if router.Pressed() != 12 {
+		t.Fatalf("Pressed() = %d, want ancestor pressable 12", router.Pressed())
+	}
+	if router.Focused() != 11 || res.FocusChanged {
+		t.Fatalf("PreserveFocus ancestor should preserve focus on 11, got %d (FocusChanged=%v)", router.Focused(), res.FocusChanged)
+	}
+	res = router.Handle(input.SurfaceEvent{Kind: input.PointerUp, X: 170, Y: 65}, idx, nil, nil, vp)
+	if res.ClickedNode != 12 {
+		t.Fatalf("ClickedNode = %d, want 12", res.ClickedNode)
+	}
+
+	// Secondary click (ButtonSecondary) on non-handler child Node 13 over HasHandler ancestor Node 12 must wake L2.
+	res = router.Handle(input.SurfaceEvent{Kind: input.PointerDown, X: 170, Y: 65, Button: input.ButtonSecondary}, idx, nil, nil, vp)
+	if !res.NeedsL2 || !res.HasHit || res.Hit.NodeID != 13 {
+		t.Fatalf("secondary down over handler ancestor = %+v, want NeedsL2=true Hit=13", res)
+	}
+}

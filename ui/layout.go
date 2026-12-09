@@ -505,7 +505,7 @@ func (v *View) isEffectiveFloat(id NodeID) bool {
 func (v *View) isScopeAllFloat(id NodeID) bool {
 	hasFloatChild := false
 	for ch := v.hdr(id).FirstChild; ch != 0; ch = v.hdr(ch).NextSibling {
-		if v.hdr(ch).Flags&nodeFlagCollapsed != 0 {
+		if v.hdr(ch).Flags&nodeFlagCollapsed != 0 || v.isTransparentEmptyScope(ch) {
 			continue
 		}
 		if !v.isEffectiveFloat(ch) {
@@ -564,10 +564,23 @@ func (v *View) effectiveAxisSlow(cur NodeID, axis int) Size {
 		if axis == 1 {
 			sz = st.H
 		}
-		if sz.Kind != SizeAuto || hdr.Kind != nodeScope || hdr.FirstChild == 0 || v.hdr(hdr.FirstChild).NextSibling != 0 {
+		if sz.Kind != SizeAuto || hdr.Kind != nodeScope || hdr.FirstChild == 0 {
 			return sz
 		}
-		cur = hdr.FirstChild
+		var sole NodeID
+		for ch := hdr.FirstChild; ch != 0; ch = v.hdr(ch).NextSibling {
+			if v.hdr(ch).Flags&nodeFlagCollapsed != 0 || v.isTransparentEmptyScope(ch) {
+				continue
+			}
+			if sole != 0 {
+				return sz
+			}
+			sole = ch
+		}
+		if sole == 0 {
+			return sz
+		}
+		cur = sole
 	}
 	return Size{}
 }
