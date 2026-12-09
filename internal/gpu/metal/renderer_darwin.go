@@ -36,6 +36,9 @@ type Renderer struct {
 	seenDrawableIDs                                                                                                                       [maxTrackedDrawables]uint32
 	seenDrawableSeq                                                                                                                       [maxTrackedDrawables]uint64
 	eventVal, frameSeq                                                                                                                    atomic.Uint64
+	lastSnapGen, snapEpoch                                                                                                                uint64
+	patchRing                                                                                                                             [maxInFlight][]uint32
+	patchSeq                                                                                                                              [maxInFlight]uint64
 	store                                                                                                                                 *stagedUploadStore
 	atlasSync                                                                                                                             gpu.AtlasSync
 	cpuCull                                                                                                                               scene.CPUDrawListBuilder

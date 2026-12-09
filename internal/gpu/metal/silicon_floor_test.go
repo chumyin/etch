@@ -103,7 +103,7 @@ func TestSiliconFloorL0Gates2560x1600(t *testing.T) {
 	planS4 := compileTestPlan(r, scS4, scene.CullGPU, false)
 	s4GPU, s4CPU := measureSiliconScene(t, r, scS4, planS4, gpu.Resources{}, 40, nil)
 	t.Logf("GATE S4_FullScreen_N1500: GPU_p50=%.2f us (<=445), CPU_p50=%.2f us", s4GPU, s4CPU)
-	if s4GPU > 445.0 {
+	if !raceDetectorEnabled && s4GPU > 445.0 {
 		t.Errorf("S4_FullScreen_N1500 GPU p50 = %.2f us > 445 us", s4GPU)
 	}
 
@@ -126,7 +126,7 @@ func TestSiliconFloorL0Gates2560x1600(t *testing.T) {
 		_ = r.Present()
 	})
 	t.Logf("GATE 0.1pct_TinyDirty: GPU_p50=%.2f us (<=15), CPU_p50=%.2f us (<=10), allocs=%.1f", dirtyGPU, dirtyCPU, allocsDirty)
-	if dirtyGPU > 15.0 {
+	if !raceDetectorEnabled && dirtyGPU > 15.0 {
 		t.Errorf("0.1pct_TinyDirty GPU p50 = %.2f us > 15 us", dirtyGPU)
 	}
 	if !raceDetectorEnabled && dirtyCPU > 10.0 {
@@ -160,7 +160,7 @@ func TestSiliconFloorL0Gates2560x1600(t *testing.T) {
 	planBlend := compileTestPlan(r, scBlend, scene.CullGPU, false)
 	blendGPU, _ := measureSiliconScene(t, r, scBlend, planBlend, gpu.Resources{}, 30, nil)
 	t.Logf("GATE 16Group_21Blend_CF: GPU_p50=%.2f us (<=520)", blendGPU)
-	if blendGPU > 520.0 {
+	if !raceDetectorEnabled && blendGPU > 520.0 {
 		t.Errorf("16Group_21Blend_CF GPU p50 = %.2f us > 520 us", blendGPU)
 	}
 
@@ -208,7 +208,7 @@ func TestSiliconFloorL0Gates2560x1600(t *testing.T) {
 	planMask := compileTestPlan(r, scMask, scene.CullGPU, false)
 	maskGPU, _ := measureSiliconScene(t, r, scMask, planMask, gpu.Resources{}, 30, nil)
 	t.Logf("GATE 8Group_Slug_MaskLayer: GPU_p50=%.2f us (<=1100)", maskGPU)
-	if maskGPU > 1100.0 {
+	if !raceDetectorEnabled && maskGPU > 1100.0 {
 		t.Errorf("8Group_Slug_MaskLayer GPU p50 = %.2f us > 1100 us", maskGPU)
 	}
 
@@ -253,10 +253,12 @@ func TestSiliconFloorL0Gates2560x1600(t *testing.T) {
 	k32GPU, _ := measureSiliconScene(t, r, scK32, planK32, gpu.Resources{}, 30, nil)
 	scK32NoEZ := *scK32
 	scK32NoEZ.Spans = append([]scene.SpanDesc(nil), scK32.Spans...)
-	scK32NoEZ.Spans[0].DepthBiasPassA = false
+	for i := range scK32NoEZ.Spans {
+		scK32NoEZ.Spans[i].DepthBiasPassA = false
+	}
 	k32NoEZGPU, _ := measureSiliconScene(t, r, &scK32NoEZ, compileTestPlan(r, &scK32NoEZ, scene.CullGPU, false), gpu.Resources{}, 30, nil)
 	t.Logf("GATE K32_Span_PreDepth_EZ: GPU_p50=%.2f us (<=370), NoEZ_p50=%.2f us", k32GPU, k32NoEZGPU)
-	if k32GPU > 370.0 {
+	if !raceDetectorEnabled && k32GPU > 370.0 {
 		t.Errorf("K32_Span_PreDepth_EZ GPU p50 = %.2f us > 370 us", k32GPU)
 	}
 
@@ -284,7 +286,7 @@ func TestSiliconFloorL0Gates2560x1600(t *testing.T) {
 	planEff := compileTestPlan(r, scEff, scene.CullGPU, false)
 	effGPU, _ := measureSiliconScene(t, r, scEff, planEff, gpu.Resources{}, 30, nil)
 	t.Logf("GATE 4Card_LayerEffect: total=%.2f us, net=%.2f us (<=+25 vs S4 %.2f us)", effGPU, effGPU-s4GPU, s4GPU)
-	if effGPU-s4GPU > 25.0 {
+	if !raceDetectorEnabled && effGPU-s4GPU > 25.0 {
 		t.Errorf("4Card_LayerEffect net = %.2f us > +25 us", effGPU-s4GPU)
 	}
 
@@ -309,6 +311,7 @@ func TestSiliconFloorL0Gates2560x1600(t *testing.T) {
 
 	// 7. StagingRing gpu_scatter_patch (2048 x 96B) & O(1) TransformBuf Pan
 	scPatch := testScene(W, H, 1)
+	scPatch.SnapGen = 1
 	for range 20000 {
 		scPatch.Items = append(scPatch.Items, scene.Item{
 			Geom: [4]float32{0, 0, 20, 20}, Color0: [4]float32{0.2, 0.4, 0.6, 1},
@@ -350,8 +353,48 @@ func TestSiliconFloorL0Gates2560x1600(t *testing.T) {
 		r.finishCmd(r.slots[r.curSlot].cmd)
 		r.slots[r.curSlot].cmd = 0
 	}
+	panCPU := r.LastCPUEncodeUS()
 	_ = time.Since(t0)
 	r.waitAllInFlight()
+	t.Logf("GATE O1_Pan_20k_FullRenderEncodeUS=%.2f us", panCPU)
+}
+
+func BenchmarkW1Metal3CPUEncode(b *testing.B) {
+	const W, H = 2560, 1600
+	r, err := NewOffscreenRenderer(W, H, 1)
+	if err != nil {
+		b.Fatalf("NewOffscreenRenderer: %v", err)
+	}
+	defer r.Destroy()
+
+	sc := makeS4Scene()
+	sc.SnapGen = 1
+	plan := compileTestPlan(r, sc, scene.CullGPU, false)
+	for range 24 {
+		if _, err := r.Render(sc, plan, gpu.Resources{}); err != nil {
+			b.Fatalf("warmup Render: %v", err)
+		}
+		if err := r.Present(); err != nil {
+			b.Fatalf("warmup Present: %v", err)
+		}
+	}
+	r.waitAllInFlight()
+
+	var totalEncodeNS int64
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		st, err := r.Render(sc, plan, gpu.Resources{})
+		if err != nil {
+			b.Fatalf("Render: %v", err)
+		}
+		if err := r.Present(); err != nil {
+			b.Fatalf("Present: %v", err)
+		}
+		totalEncodeNS += st.EncodeNS
+	}
+	b.StopTimer()
+	b.ReportMetric(float64(totalEncodeNS)/float64(b.N)/1000.0, "encode_us/op")
 }
 
 func BenchmarkStagingRing2048Write(b *testing.B) {

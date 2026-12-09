@@ -112,9 +112,10 @@ func TestWave3Section32Metal3Gates2560x1600(t *testing.T) {
 		now += dt
 	}
 
-	measureScenario := func(name string, iters int, stepFn func(i int)) (gpuP50, cpuP50 float64) {
+	measureScenario := func(name string, iters int, stepFn func(i int)) (gpuP50, cpuP50, encP50 float64) {
 		gpus := make([]float64, 0, iters)
 		cpus := make([]float64, 0, iters)
+		encs := make([]float64, 0, iters)
 		for i := range iters {
 			t0 := time.Now()
 			if stepFn != nil {
@@ -129,9 +130,10 @@ func TestWave3Section32Metal3Gates2560x1600(t *testing.T) {
 			if rendered {
 				gpus = append(gpus, r.LastGPUDurationUS())
 				cpus = append(cpus, elapsed)
+				encs = append(encs, r.LastCPUEncodeUS())
 			}
 		}
-		return medianUS(gpus), medianUS(cpus)
+		return medianUS(gpus), medianUS(cpus), medianUS(encs)
 	}
 
 	// 1. SingleCell_3000: mutate a single cell's color at 2560x1600 via L1 channel.
@@ -154,7 +156,7 @@ func TestWave3Section32Metal3Gates2560x1600(t *testing.T) {
 		_, _ = surf.StepFrame(dt, now)
 		now += dt
 	}
-	scGPU, scCPU := measureScenario("SingleCell_3000", 40, func(i int) {
+	scGPU, scCPU, scEnc := measureScenario("SingleCell_3000", 40, func(i int) {
 		surf.SetChannel(ch, float32(i%2)*0.9+0.05)
 	})
 
@@ -164,7 +166,7 @@ func TestWave3Section32Metal3Gates2560x1600(t *testing.T) {
 		X:    25,
 		Y:    25,
 	}, now)
-	hrGPU, hrCPU := measureScenario("HoverRow_3000", 30, func(i int) {
+	hrGPU, hrCPU, hrEnc := measureScenario("HoverRow_3000", 30, func(i int) {
 		// Alternate pointer slightly inside row 0 / row 1 to sustain active spring delta.
 		targetRow := 1
 		if i%2 == 1 {
@@ -178,7 +180,7 @@ func TestWave3Section32Metal3Gates2560x1600(t *testing.T) {
 	})
 
 	// 3. HoverNav_3000: pointer hover jump across grid.
-	hnGPU, hnCPU := measureScenario("HoverNav_3000", 30, func(i int) {
+	hnGPU, hnCPU, hnEnc := measureScenario("HoverNav_3000", 30, func(i int) {
 		col := i % 25
 		row := (i / 25) % 40
 		surf.HandleEvent(input.SurfaceEvent{
@@ -204,7 +206,7 @@ func TestWave3Section32Metal3Gates2560x1600(t *testing.T) {
 	surf.Publish(snap3)
 	_, _ = surf.StepFrame(dt, now)
 	now += dt
-	s3GPU, s3CPU := measureScenario("Studio3", 30, func(i int) {
+	s3GPU, s3CPU, s3Enc := measureScenario("Studio3", 30, func(i int) {
 		surf.SetChannel(animCh, float32(math.Sin(float64(i)*0.2))*0.5+0.5)
 	})
 
@@ -232,8 +234,8 @@ func TestWave3Section32Metal3Gates2560x1600(t *testing.T) {
 		}
 	}
 
-	t.Logf("WAVE3_GATES SingleCell_3000=%.2fus(cpu=%.2fus) HoverRow_3000=%.2fus(cpu=%.2fus) HoverNav_3000=%.2fus(cpu=%.2fus) Studio3=%.2fus(cpu=%.2fus) Studio4_idleRenders=%d",
-		scGPU, scCPU, hrGPU, hrCPU, hnGPU, hnCPU, s3GPU, s3CPU, idleRenders)
+	t.Logf("WAVE3_GATES SingleCell_3000=%.2fus(cpu=%.2fus,enc=%.2fus) HoverRow_3000=%.2fus(cpu=%.2fus,enc=%.2fus) HoverNav_3000=%.2fus(cpu=%.2fus,enc=%.2fus) Studio3=%.2fus(cpu=%.2fus,enc=%.2fus) Studio4_idleRenders=%d",
+		scGPU, scCPU, scEnc, hrGPU, hrCPU, hrEnc, hnGPU, hnCPU, hnEnc, s3GPU, s3CPU, s3Enc, idleRenders)
 
 	if hrGPU > 165.0 {
 		t.Fatalf("HoverRow_3000 GPU p50 %.2fus exceeded 165us gate", hrGPU)

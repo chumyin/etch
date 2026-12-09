@@ -50,6 +50,8 @@ type (
 	}
 	frameSlot struct {
 		cmd                                                                                                              id
+		uploadedEpoch, uploadedFrameSeq                                                                                  uint64
+		uploadedItems, uploadedBounds, uploadedGlyphs, uploadedGMetrics, uploadedCurves, uploadedBrushes, uploadedStops  int
 		items, bounds, xforms, clips, params, glyphInsts, glyphMetrics, curveShapes, curveSegs, curveBands, curveIndices umaBuffer
 		brushes, gradStops, patches, dirtyRects, spans, chunks, texSlotMap, texMetas, cullCounts, cullOffsets, visAllIds umaBuffer
 		visOpqIds, indArgs, texTable                                                                                     umaBuffer

@@ -79,7 +79,7 @@ func (r *Renderer) Render(sc *scene.GPUScene, plan *gpu.RDGPlan, res gpu.Resourc
 	r.nextTexIdx, r.nextMetaIdx, r.backdropCount, r.curLayerDepth = 0, 8, 0, 0
 	r.hasCustomItems, r.mainRE, r.mainOpened, r.waitCompute, r.waitRenderFence, r.scratchCleared, r.uniBound = false, 0, false, false, false, false, false
 	r.resolveSceneTextures(sc, res, seq, slot)
-	r.uploadScenePools(sc, slot, &stats)
+	r.uploadScenePools(sc, slot, seq, &stats)
 	useCPU, nItems, nSpans, dirtyCount := plan.CullMode == scene.CullCPU || r.hasCustomItems, uint32(len(sc.Items)), uint32(len(sc.Spans)), uint32(len(sc.DirtyRects))
 	r.prepareSpansAndCull(sc, useCPU, slot, nItems, nSpans, vpW, vpH, &stats)
 	r.store.endBlitIfOpen()
@@ -391,13 +391,87 @@ func (r *Renderer) drawLayerQuad(re, pso id, fragBytes bool, stats *gpu.FrameSta
 	msg5(re, selDrawPrimitivesInstanced, uintptr(mtlPrimitiveTypeTriangleStrip), 0, 4, 1, 0)
 	stats.Draws++
 }
-func (r *Renderer) uploadScenePools(sc *scene.GPUScene, slot *frameSlot, stats *gpu.FrameStats) {
+func (r *Renderer) uploadScenePools(sc *scene.GPUScene, slot *frameSlot, seq uint64, stats *gpu.FrameStats) {
 	d, rs := r.dev.mtlDev, r.resSet
 	r.dirtyHost = r.dirtyHost[:0]
 	for _, dr := range sc.DirtyRects {
 		r.dirtyHost = append(r.dirtyHost, [4]float32{float32(dr.X), float32(dr.Y), float32(dr.W), float32(dr.H)})
 	}
-	stats.UploadedBytes += uploadSlice(d, rs, &slot.items, sc.Items) + uploadSlice(d, rs, &slot.bounds, sc.Bounds) + uploadSlice(d, rs, &slot.xforms, sc.Transforms) + uploadSlice(d, rs, &slot.clips, sc.Clips) + uploadSlice(d, rs, &slot.params, sc.Params) + uploadSlice(d, rs, &slot.glyphInsts, sc.Glyphs) + uploadSlice(d, rs, &slot.glyphMetrics, sc.GlyphMetrics) + uploadSlice(d, rs, &slot.curveShapes, sc.CurveShapes) + uploadSlice(d, rs, &slot.curveSegs, sc.CurveSegs) + uploadSlice(d, rs, &slot.curveBands, sc.CurveBands) + uploadSlice(d, rs, &slot.curveIndices, sc.CurveIndices) + uploadSlice(d, rs, &slot.brushes, sc.Brushes) + uploadSlice(d, rs, &slot.gradStops, sc.GradStops) + uploadSlice(d, rs, &slot.patches, sc.Patches) + uploadSlice(d, rs, &slot.dirtyRects, r.dirtyHost)
+	pr := r.patchRing[r.curSlot][:0]
+	for i := range sc.Patches {
+		pr = append(pr, sc.Patches[i].Slot)
+	}
+	r.patchRing[r.curSlot] = pr
+	r.patchSeq[r.curSlot] = seq
+
+	if sc.SnapGen != 0 && sc.SnapGen != r.lastSnapGen {
+		r.lastSnapGen = sc.SnapGen
+		r.snapEpoch++
+	}
+	curveCount := len(sc.CurveShapes) + len(sc.CurveSegs) + len(sc.CurveBands) + len(sc.CurveIndices)
+	sameSnap := sc.SnapGen != 0 &&
+		slot.uploadedEpoch == r.snapEpoch &&
+		seq > slot.uploadedFrameSeq &&
+		seq-slot.uploadedFrameSeq <= maxInFlight &&
+		slot.uploadedItems == len(sc.Items) &&
+		slot.uploadedBounds == len(sc.Bounds) &&
+		slot.uploadedGlyphs == len(sc.Glyphs) &&
+		slot.uploadedGMetrics == len(sc.GlyphMetrics) &&
+		slot.uploadedCurves == curveCount &&
+		slot.uploadedBrushes == len(sc.Brushes) &&
+		slot.uploadedStops == len(sc.GradStops)
+
+	var uploaded uint64
+	if sameSnap {
+		// Catch this slot's shared Items and Bounds buffers up with any patches written since slot.uploadedFrameSeq.
+		for k := range maxInFlight {
+			if r.patchSeq[k] <= slot.uploadedFrameSeq {
+				continue
+			}
+			for _, idx := range r.patchRing[k] {
+				i := int(idx)
+				if i < len(sc.Items) && slot.items.ptr != nil {
+					unsafe.Slice((*scene.Item)(slot.items.ptr), len(sc.Items))[i] = sc.Items[i]
+					uploaded += uint64(unsafe.Sizeof(scene.Item{}))
+				}
+				if i < len(sc.Bounds) && slot.bounds.ptr != nil {
+					unsafe.Slice((*scene.CullBounds)(slot.bounds.ptr), len(sc.Bounds))[i] = sc.Bounds[i]
+					uploaded += uint64(unsafe.Sizeof(scene.CullBounds{}))
+				}
+			}
+		}
+		slot.uploadedFrameSeq = seq
+	} else {
+		uploaded += uploadSlice(d, rs, &slot.items, sc.Items) +
+			uploadSlice(d, rs, &slot.bounds, sc.Bounds) +
+			uploadSlice(d, rs, &slot.glyphInsts, sc.Glyphs) +
+			uploadSlice(d, rs, &slot.glyphMetrics, sc.GlyphMetrics) +
+			uploadSlice(d, rs, &slot.curveShapes, sc.CurveShapes) +
+			uploadSlice(d, rs, &slot.curveSegs, sc.CurveSegs) +
+			uploadSlice(d, rs, &slot.curveBands, sc.CurveBands) +
+			uploadSlice(d, rs, &slot.curveIndices, sc.CurveIndices) +
+			uploadSlice(d, rs, &slot.brushes, sc.Brushes) +
+			uploadSlice(d, rs, &slot.gradStops, sc.GradStops)
+		if sc.SnapGen != 0 {
+			slot.uploadedEpoch = r.snapEpoch
+			slot.uploadedFrameSeq = seq
+			slot.uploadedItems = len(sc.Items)
+			slot.uploadedBounds = len(sc.Bounds)
+			slot.uploadedGlyphs = len(sc.Glyphs)
+			slot.uploadedGMetrics = len(sc.GlyphMetrics)
+			slot.uploadedCurves = curveCount
+			slot.uploadedBrushes = len(sc.Brushes)
+			slot.uploadedStops = len(sc.GradStops)
+		} else {
+			slot.uploadedEpoch = 0
+		}
+	}
+	uploaded += uploadSlice(d, rs, &slot.xforms, sc.Transforms) +
+		uploadSlice(d, rs, &slot.clips, sc.Clips) +
+		uploadSlice(d, rs, &slot.params, sc.Params) +
+		uploadSlice(d, rs, &slot.patches, sc.Patches) +
+		uploadSlice(d, rs, &slot.dirtyRects, r.dirtyHost)
+	stats.UploadedBytes += uploaded
 }
 func (r *Renderer) prepareSpansAndCull(sc *scene.GPUScene, useCPU bool, slot *frameSlot, nItems, nSpans uint32, vpW, vpH float32, stats *gpu.FrameStats) {
 	r.chunksHost, r.spansHost = r.chunksHost[:0], r.spansHost[:0]
