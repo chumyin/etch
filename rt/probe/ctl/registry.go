@@ -25,23 +25,67 @@ type registeredCmd struct {
 	raw RawCommandHandler
 }
 
-type registeredHook struct {
-	id uint64
-	h  Hooks
-}
-
 var (
-	regMu        sync.RWMutex
-	regNextID    uint64
-	regCommands  map[string][]registeredCmd
-	regHooks     []registeredHook
-	regBounds    []registeredBoundsLookup
-	regTargets   []registeredTargetLookup
-	regArenas    []registeredArenaLookup
-	regScopeMeta []registeredScopeMetaLookup
+	regMu       sync.RWMutex
+	regNextID   uint64
+	regCommands map[string][]registeredCmd
+
+	regBounds    regList[NodeBoundsLookup]
+	regTargets   regList[NodeTargetLookup]
+	regArenas    regList[ArenaStatsLookup]
+	regScopeMeta regList[ScopeMetaLookup]
+	regHookList  regList[Hooks]
 
 	activeMu     sync.Mutex
 	activeServer atomic.Pointer[Server]
+)
+
+type regItem[T any] struct {
+	id uint64
+	v  T
+}
+
+type regList[T any] struct {
+	items []regItem[T]
+}
+
+func (l *regList[T]) add(v T) func() {
+	regMu.Lock()
+	regNextID++
+	id := regNextID
+	l.items = append(l.items, regItem[T]{id: id, v: v})
+	regMu.Unlock()
+
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			regMu.Lock()
+			for i := range l.items {
+				if l.items[i].id == id {
+					l.items = slices.Delete(l.items, i, i+1)
+					break
+				}
+			}
+			regMu.Unlock()
+		})
+	}
+}
+
+func (l *regList[T]) snapshotRev() []T {
+	regMu.RLock()
+	out := make([]T, len(l.items))
+	for i := range l.items {
+		out[i] = l.items[len(l.items)-1-i].v
+	}
+	regMu.RUnlock()
+	return out
+}
+
+type (
+	NodeBoundsLookup func(id uint64) (Rect, bool, error)
+	NodeTargetLookup func(q NodeTargetQuery) (NodeTargetMatch, bool, error)
+	ArenaStatsLookup func() (nodeCap, nodeLive, textCap uint32, bytes uint64, ok bool)
+	ScopeMetaLookup  func(scopeID uint32) (ScopeMeta, bool)
 )
 
 var builtinCommandNames = []string{
@@ -574,209 +618,78 @@ func registerCommandEntry(name string, entry registeredCmd) func() {
 	}
 }
 
-// NodeBoundsLookup resolves a retained UI node's viewport DIP bounds by NodeID.
-type NodeBoundsLookup func(id uint64) (Rect, bool, error)
-
-type registeredBoundsLookup struct {
-	id uint64
-	fn NodeBoundsLookup
-}
-
-// RegisterNodeBoundsLookup registers an O(1) node bounds resolver for screenshot --node
-// on standalone ctl servers, returning an idempotent unregister function.
+// RegisterNodeBoundsLookup registers an O(1) node bounds resolver for screenshot --node.
 func RegisterNodeBoundsLookup(fn NodeBoundsLookup) func() {
 	if fn == nil {
 		return func() {}
 	}
-	regMu.Lock()
-	regNextID++
-	id := regNextID
-	regBounds = append(regBounds, registeredBoundsLookup{id: id, fn: fn})
-	regMu.Unlock()
-
-	var once sync.Once
-	return func() {
-		once.Do(func() {
-			regMu.Lock()
-			for i := range regBounds {
-				if regBounds[i].id == id {
-					regBounds = slices.Delete(regBounds, i, i+1)
-					break
-				}
-			}
-			regMu.Unlock()
-		})
-	}
+	return regBounds.add(fn)
 }
 
 // ResolveNodeBounds resolves node bounds using registered standalone UI lookups.
 func ResolveNodeBounds(id uint64) (Rect, bool, error) {
-	regMu.RLock()
-	fns := make([]NodeBoundsLookup, len(regBounds))
-	for i := range regBounds {
-		fns[i] = regBounds[len(regBounds)-1-i].fn
-	}
-	regMu.RUnlock()
-	for _, fn := range fns {
+	for _, fn := range regBounds.snapshotRev() {
 		if fn == nil {
 			continue
 		}
-		rect, ok, err := fn(id)
-		if err != nil {
+		if rect, ok, err := fn(id); err != nil {
 			return Rect{}, false, err
-		}
-		if ok {
+		} else if ok {
 			return rect, true, nil
 		}
 	}
 	return Rect{}, false, nil
 }
 
-// NodeTargetLookup resolves a retained UI node matching q by ID, TestID, Label, or Text.
-type NodeTargetLookup func(q NodeTargetQuery) (NodeTargetMatch, bool, error)
-
-type registeredTargetLookup struct {
-	id uint64
-	fn NodeTargetLookup
-}
-
-// RegisterNodeTargetLookup registers a node target resolver used by input click/hover/scroll
-// on standalone ctl servers, returning an idempotent unregister function.
+// RegisterNodeTargetLookup registers a node target resolver used by input click/hover/scroll.
 func RegisterNodeTargetLookup(fn NodeTargetLookup) func() {
 	if fn == nil {
 		return func() {}
 	}
-	regMu.Lock()
-	regNextID++
-	id := regNextID
-	regTargets = append(regTargets, registeredTargetLookup{id: id, fn: fn})
-	regMu.Unlock()
-
-	var once sync.Once
-	return func() {
-		once.Do(func() {
-			regMu.Lock()
-			for i := range regTargets {
-				if regTargets[i].id == id {
-					regTargets = slices.Delete(regTargets, i, i+1)
-					break
-				}
-			}
-			regMu.Unlock()
-		})
-	}
+	return regTargets.add(fn)
 }
 
 // ResolveNodeTarget resolves a UI node target across registered standalone UI lookups.
 func ResolveNodeTarget(q NodeTargetQuery) (NodeTargetMatch, bool, error) {
-	regMu.RLock()
-	fns := make([]NodeTargetLookup, len(regTargets))
-	for i := range regTargets {
-		fns[i] = regTargets[len(regTargets)-1-i].fn
-	}
-	regMu.RUnlock()
-	for _, fn := range fns {
+	for _, fn := range regTargets.snapshotRev() {
 		if fn == nil {
 			continue
 		}
-		m, ok, err := fn(q)
-		if err != nil {
+		if m, ok, err := fn(q); err != nil {
 			return NodeTargetMatch{}, false, err
-		}
-		if ok {
+		} else if ok {
 			return m, true, nil
 		}
 	}
 	return NodeTargetMatch{}, false, nil
 }
 
-// ArenaStatsLookup returns UI retained arena capacities and byte footprint.
-type ArenaStatsLookup func() (nodeCap, nodeLive, textCap uint32, bytes uint64, ok bool)
-
-type registeredArenaLookup struct {
-	id uint64
-	fn ArenaStatsLookup
-}
-
-// RegisterArenaStatsLookup registers a retained UI arena stats lookup used by `ctl memory`,
-// returning an idempotent unregister function.
+// RegisterArenaStatsLookup registers a retained UI arena stats lookup used by `ctl memory`.
 func RegisterArenaStatsLookup(fn ArenaStatsLookup) func() {
 	if fn == nil {
 		return func() {}
 	}
-	regMu.Lock()
-	regNextID++
-	id := regNextID
-	regArenas = append(regArenas, registeredArenaLookup{id: id, fn: fn})
-	regMu.Unlock()
-
-	var once sync.Once
-	return func() {
-		once.Do(func() {
-			regMu.Lock()
-			for i := range regArenas {
-				if regArenas[i].id == id {
-					regArenas = slices.Delete(regArenas, i, i+1)
-					break
-				}
-			}
-			regMu.Unlock()
-		})
-	}
+	return regArenas.add(fn)
 }
 
 // LookupArenaStats queries the latest registered UI arena stats provider.
 func LookupArenaStats() (nodeCap, nodeLive, textCap uint32, bytes uint64, ok bool) {
-	regMu.RLock()
-	fns := make([]ArenaStatsLookup, len(regArenas))
-	for i := range regArenas {
-		fns[i] = regArenas[len(regArenas)-1-i].fn
-	}
-	regMu.RUnlock()
-	for _, fn := range fns {
-		if fn == nil {
-			continue
-		}
-		if nc, nl, tc, ab, hit := fn(); hit {
-			return nc, nl, tc, ab, true
+	for _, fn := range regArenas.snapshotRev() {
+		if fn != nil {
+			if nc, nl, tc, ab, hit := fn(); hit {
+				return nc, nl, tc, ab, true
+			}
 		}
 	}
 	return 0, 0, 0, 0, false
 }
 
-// ScopeMetaLookup resolves identity, callsite, and trigger metadata for a UI scope ID.
-type ScopeMetaLookup func(scopeID uint32) (ScopeMeta, bool)
-
-type registeredScopeMetaLookup struct {
-	id uint64
-	fn ScopeMetaLookup
-}
-
-// RegisterScopeMetaLookup registers a UI scope metadata resolver used by `ctl scopes`,
-// returning an idempotent unregister function.
+// RegisterScopeMetaLookup registers a UI scope metadata resolver used by `ctl scopes`.
 func RegisterScopeMetaLookup(fn ScopeMetaLookup) func() {
 	if fn == nil {
 		return func() {}
 	}
-	regMu.Lock()
-	regNextID++
-	id := regNextID
-	regScopeMeta = append(regScopeMeta, registeredScopeMetaLookup{id: id, fn: fn})
-	regMu.Unlock()
-
-	var once sync.Once
-	return func() {
-		once.Do(func() {
-			regMu.Lock()
-			for i := range regScopeMeta {
-				if regScopeMeta[i].id == id {
-					regScopeMeta = slices.Delete(regScopeMeta, i, i+1)
-					break
-				}
-			}
-			regMu.Unlock()
-		})
-	}
+	return regScopeMeta.add(fn)
 }
 
 // LookupScopeMeta queries registered UI scope metadata resolvers for scopeID.
@@ -784,18 +697,11 @@ func LookupScopeMeta(scopeID uint32) (ScopeMeta, bool) {
 	if scopeID == 0 {
 		return ScopeMeta{}, false
 	}
-	regMu.RLock()
-	fns := make([]ScopeMetaLookup, len(regScopeMeta))
-	for i := range regScopeMeta {
-		fns[i] = regScopeMeta[len(regScopeMeta)-1-i].fn
-	}
-	regMu.RUnlock()
-	for _, fn := range fns {
-		if fn == nil {
-			continue
-		}
-		if meta, ok := fn(scopeID); ok {
-			return meta, true
+	for _, fn := range regScopeMeta.snapshotRev() {
+		if fn != nil {
+			if meta, ok := fn(scopeID); ok {
+				return meta, true
+			}
 		}
 	}
 	return ScopeMeta{}, false
@@ -807,45 +713,23 @@ func RegisterHooks(h Hooks) func() {
 	if h.Info == nil && h.SnapshotMemory == nil {
 		return func() {}
 	}
-	regMu.Lock()
-	regNextID++
-	id := regNextID
-	regHooks = append(regHooks, registeredHook{id: id, h: h})
-	regMu.Unlock()
-
-	var once sync.Once
-	return func() {
-		once.Do(func() {
-			regMu.Lock()
-			for i := range regHooks {
-				if regHooks[i].id == id {
-					regHooks = slices.Delete(regHooks, i, i+1)
-					break
-				}
-			}
-			regMu.Unlock()
-		})
-	}
+	return regHookList.add(h)
 }
 
 func dynamicHooks() Hooks {
 	return Hooks{
 		Info: func() RuntimeInfo {
-			regMu.RLock()
-			defer regMu.RUnlock()
-			for i := len(regHooks) - 1; i >= 0; i-- {
-				if regHooks[i].h.Info != nil {
-					return regHooks[i].h.Info()
+			for _, h := range regHookList.snapshotRev() {
+				if h.Info != nil {
+					return h.Info()
 				}
 			}
 			return RuntimeInfo{}
 		},
 		SnapshotMemory: func(includeGoMemStats bool) probe.MemSample {
-			regMu.RLock()
-			defer regMu.RUnlock()
-			for i := len(regHooks) - 1; i >= 0; i-- {
-				if regHooks[i].h.SnapshotMemory != nil {
-					return regHooks[i].h.SnapshotMemory(includeGoMemStats)
+			for _, h := range regHookList.snapshotRev() {
+				if h.SnapshotMemory != nil {
+					return h.SnapshotMemory(includeGoMemStats)
 				}
 			}
 			var out probe.MemSample

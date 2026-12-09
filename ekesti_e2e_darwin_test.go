@@ -295,12 +295,14 @@ func TestEkestiLOCCeilingAndAntiPoisoningAudit(t *testing.T) {
 	locInternalGPU := countProdGo("internal/gpu", true)
 	locRT := countProdGo("rt", true, "rt/probe")
 	locUIRoot := countProdGo("ui", false)
-	locDevTools := countProdGo("internal/devhost", true) + countProdGo("rt/probe", true) + countProdGo("cmd/etch/internal/ctlcmd", true)
+	locUIAll := countProdGo("ui", true)
+	locDevHost := countProdGo("internal/devhost", true)
+	locDevTools := locDevHost + countProdGo("rt/probe", true) + countProdGo("cmd/etch/internal/ctlcmd", true)
 
 	coreSlice := locScene + locGPU + locPaint + locInternalGPU + locRT + locUIRoot
 	cutPct := (1.0 - float64(coreSlice)/110040.0) * 100.0
-	t.Logf("EKESTI_LOC: scene=%d gpu=%d metal=%d vulkan=%d d3d12=%d sw=%d rt!probe=%d ui_root=%d | CoreSlice=%d (cut=%.2f%% vs 110040) | DevTools=%d",
-		locScene, locGPU, locMetal, locVulkan, locD3D12, locSW, locRT, locUIRoot, coreSlice, cutPct, locDevTools)
+	t.Logf("EKESTI_LOC: scene=%d gpu=%d metal=%d vulkan=%d d3d12=%d sw=%d rt!probe=%d ui_root=%d ui_all=%d | CoreSlice=%d (cut=%.2f%% vs 110040) | DevHost=%d DevTools=%d",
+		locScene, locGPU, locMetal, locVulkan, locD3D12, locSW, locRT, locUIRoot, locUIAll, coreSlice, cutPct, locDevHost, locDevTools)
 
 	checks := []struct {
 		name string
@@ -316,7 +318,9 @@ func TestEkestiLOCCeilingAndAntiPoisoningAudit(t *testing.T) {
 		{"internal/gpu/software", locSW, 2600},
 		{"rt(!probe)", locRT, 5800},
 		{"ui(root)", locUIRoot, 17000},
+		{"ui(all)", locUIAll, 17000},
 		{"CoreEngineSlice", coreSlice, 42000},
+		{"internal/devhost", locDevHost, 6000},
 	}
 	for _, c := range checks {
 		if c.got > c.max {

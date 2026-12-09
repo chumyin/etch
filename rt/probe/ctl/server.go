@@ -519,63 +519,25 @@ func (s *Server) execLine(rawLine string, depth int) Response {
 			return responseOK(sum)
 
 		case "buckets":
-			since := int64(-1)
-			limit := 0
-			for i := 0; i < len(args); i++ {
-				a := args[i]
-				if val, ok := strings.CutPrefix(a, "--limit="); ok {
-					v, err := strconv.Atoi(val)
-					if err != nil || v < 0 {
-						return responseErr(fmt.Errorf("invalid --limit %q", val))
-					}
-					limit = v
-					continue
-				}
-				if a == "--limit" {
-					if i+1 >= len(args) {
-						return responseErr(errors.New("--limit requires a value"))
-					}
-					i++
-					v, err := strconv.Atoi(args[i])
-					if err != nil || v < 0 {
-						return responseErr(fmt.Errorf("invalid --limit %q", args[i]))
-					}
-					limit = v
-					continue
-				}
-				v, err := strconv.ParseInt(a, 10, 64)
-				if err != nil {
-					return responseErr(fmt.Errorf("invalid sinceSec %q: %w", a, err))
-				}
-				since = v
+			since, limit, err := parseSignedSinceLimitArgs(args, -1)
+			if err != nil {
+				return responseErr(err)
 			}
-			recs := s.rec.RecentBuckets(nil, since)
-			if limit > 0 && len(recs) > limit {
-				recs = recs[len(recs)-limit:]
-			}
-			return responseOK(recs)
+			return responseOK(tailSlice(s.rec.RecentBuckets(nil, since), limit))
 
 		case "frames":
 			since, limit, err := parseSeqLimitArgs(args)
 			if err != nil {
 				return responseErr(err)
 			}
-			recs := s.rec.RecentSince(nil, since)
-			if limit > 0 && len(recs) > limit {
-				recs = recs[len(recs)-limit:]
-			}
-			return responseOK(recs)
+			return responseOK(tailSlice(s.rec.RecentSince(nil, since), limit))
 
 		case CmdJank:
 			since, limit, err := parseSeqLimitArgs(args)
 			if err != nil {
 				return responseErr(err)
 			}
-			recs := s.rec.RecentJank(nil, since)
-			if limit > 0 && len(recs) > limit {
-				recs = recs[len(recs)-limit:]
-			}
-			return responseOK(recs)
+			return responseOK(tailSlice(s.rec.RecentJank(nil, since), limit))
 
 		case "scopes":
 			since, limit, err := parseSeqLimitArgs(args)
@@ -1065,36 +1027,21 @@ func (s *Server) buildXrayBundle() XrayBundle {
 	return xb
 }
 
-func parseSeqLimitArgs(args []string) (sinceSeq uint64, limit int, err error) {
-	seenPos := false
+func tailSlice[T any](s []T, limit int) []T {
+	if limit > 0 && len(s) > limit {
+		return s[len(s)-limit:]
+	}
+	return s
+}
+
+func parseSignedSinceLimitArgs(args []string, defSince int64) (since int64, limit int, err error) {
+	since = defSince
 	for i := 0; i < len(args); i++ {
 		a := args[i]
-		if val, ok := strings.CutPrefix(a, "--since="); ok {
-			v, perr := strconv.ParseUint(val, 10, 64)
-			if perr != nil {
-				return 0, 0, fmt.Errorf("invalid --since %q: %w", val, perr)
-			}
-			sinceSeq = v
-			continue
-		}
-		if a == "--since" {
-			if i+1 >= len(args) {
-				return 0, 0, errors.New("--since requires a value")
-			}
-			i++
-			v, perr := strconv.ParseUint(args[i], 10, 64)
-			if perr != nil {
-				return 0, 0, fmt.Errorf("invalid --since %q: %w", args[i], perr)
-			}
-			sinceSeq = v
-			continue
-		}
 		if val, ok := strings.CutPrefix(a, "--limit="); ok {
-			v, perr := strconv.Atoi(val)
-			if perr != nil || v < 0 {
-				return 0, 0, fmt.Errorf("invalid --limit %q", val)
+			if limit, err = parseNonNegInt(val, "--limit"); err != nil {
+				return 0, 0, err
 			}
-			limit = v
 			continue
 		}
 		if a == "--limit" {
@@ -1102,27 +1049,79 @@ func parseSeqLimitArgs(args []string) (sinceSeq uint64, limit int, err error) {
 				return 0, 0, errors.New("--limit requires a value")
 			}
 			i++
-			v, perr := strconv.Atoi(args[i])
-			if perr != nil || v < 0 {
-				return 0, 0, fmt.Errorf("invalid --limit %q", args[i])
+			if limit, err = parseNonNegInt(args[i], "--limit"); err != nil {
+				return 0, 0, err
 			}
-			limit = v
 			continue
 		}
-		if strings.HasPrefix(a, "--") {
-			return 0, 0, fmt.Errorf("unknown flag %q", a)
-		}
-		if seenPos {
-			return 0, 0, fmt.Errorf("unexpected extra argument %q", a)
-		}
-		v, perr := strconv.ParseUint(a, 10, 64)
+		v, perr := strconv.ParseInt(a, 10, 64)
 		if perr != nil {
-			return 0, 0, fmt.Errorf("invalid sinceSeq %q: %w", a, perr)
+			return 0, 0, fmt.Errorf("invalid sinceSec %q: %w", a, perr)
+		}
+		since = v
+	}
+	return since, limit, nil
+}
+
+func parseNonNegInt(raw, flagName string) (int, error) {
+	v, err := strconv.Atoi(raw)
+	if err != nil || v < 0 {
+		return 0, fmt.Errorf("invalid %s %q", flagName, raw)
+	}
+	return v, nil
+}
+
+func parseSeqLimitArgs(args []string) (sinceSeq uint64, limit int, err error) {
+	seenPos := false
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		var val string
+		switch {
+		case strings.HasPrefix(a, "--since="):
+			val = strings.TrimPrefix(a, "--since=")
+		case a == "--since":
+			if i+1 >= len(args) {
+				return 0, 0, errors.New("--since requires a value")
+			}
+			i++
+			val = args[i]
+		case strings.HasPrefix(a, "--limit="):
+			if limit, err = parseNonNegInt(strings.TrimPrefix(a, "--limit="), "--limit"); err != nil {
+				return 0, 0, err
+			}
+			continue
+		case a == "--limit":
+			if i+1 >= len(args) {
+				return 0, 0, errors.New("--limit requires a value")
+			}
+			i++
+			if limit, err = parseNonNegInt(args[i], "--limit"); err != nil {
+				return 0, 0, err
+			}
+			continue
+		case strings.HasPrefix(a, "--"):
+			return 0, 0, fmt.Errorf("unknown flag %q", a)
+		case seenPos:
+			return 0, 0, fmt.Errorf("unexpected extra argument %q", a)
+		default:
+			val, seenPos = a, true
+		}
+		v, perr := strconv.ParseUint(val, 10, 64)
+		if perr != nil {
+			return 0, 0, fmt.Errorf("invalid sinceSeq %q: %w", val, perr)
 		}
 		sinceSeq = v
-		seenPos = true
 	}
 	return sinceSeq, limit, nil
+}
+
+var maskNames = []struct {
+	bit  probe.Mask
+	name string
+}{
+	{probe.MaskFrame, "frame"}, {probe.MaskPhases, "phases"}, {probe.MaskJank, "jank"},
+	{probe.MaskAttribution, "attribution"}, {probe.MaskGPU, "gpu"}, {probe.MaskMemory, "memory"},
+	{probe.MaskInput, "input"}, {probe.MaskSpans, "spans"},
 }
 
 func formatMask(m probe.Mask) string {
@@ -1133,48 +1132,28 @@ func formatMask(m probe.Mask) string {
 		return "all"
 	}
 	var parts []string
-	if m&probe.MaskFrame != 0 {
-		parts = append(parts, "frame")
-	}
-	if m&probe.MaskPhases != 0 {
-		parts = append(parts, "phases")
-	}
-	if m&probe.MaskJank != 0 {
-		parts = append(parts, "jank")
-	}
-	if m&probe.MaskAttribution != 0 {
-		parts = append(parts, "attribution")
-	}
-	if m&probe.MaskGPU != 0 {
-		parts = append(parts, "gpu")
-	}
-	if m&probe.MaskMemory != 0 {
-		parts = append(parts, "memory")
-	}
-	if m&probe.MaskInput != 0 {
-		parts = append(parts, "input")
-	}
-	if m&probe.MaskSpans != 0 {
-		parts = append(parts, "spans")
+	for _, entry := range maskNames {
+		if m&entry.bit != 0 {
+			parts = append(parts, entry.name)
+		}
 	}
 	return strings.Join(parts, ",")
 }
 
+var overlayModeNames = [...]string{
+	probe.OverlayOff:             "off",
+	probe.OverlayDamage:          "damage",
+	probe.OverlayRebuildHotspots: "rebuilds",
+	probe.OverlayLayout:          "layout",
+	probe.OverlayHits:            "hits",
+	probe.OverlayAll:             "all",
+}
+
 func overlayName(o probe.OverlayMode) string {
-	switch o {
-	case probe.OverlayDamage:
-		return "damage"
-	case probe.OverlayRebuildHotspots:
-		return "rebuilds"
-	case probe.OverlayLayout:
-		return "layout"
-	case probe.OverlayHits:
-		return "hits"
-	case probe.OverlayAll:
-		return "all"
-	default:
-		return "off"
+	if int(o) < len(overlayModeNames) && overlayModeNames[o] != "" {
+		return overlayModeNames[o]
 	}
+	return "off"
 }
 
 func writeOK(enc *json.Encoder, v any) error {

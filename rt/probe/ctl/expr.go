@@ -729,172 +729,83 @@ func scaleNumberForField(rf ruleFieldID, num float64, unit string) float64 {
 	}
 }
 
+type ruleFieldMeta struct {
+	id   ruleFieldID
+	ev   string
+	mask probe.Mask
+}
+
+var ruleFieldTable = map[string]ruleFieldMeta{
+	"frame.frame": {rfFrameNum, "frame", probe.MaskFrame}, "frame.num": {rfFrameNum, "frame", probe.MaskFrame},
+	"seq": {rfFrameSeq, "frame", probe.MaskFrame}, "total_ms": {rfFrameTotalMS, "frame", probe.MaskFrame},
+	"budget_ms": {rfFrameBudgetMS, "frame", probe.MaskFrame}, "jank": {rfFrameJank, "frame", probe.MaskFrame | probe.MaskJank},
+	"root_rebuild": {rfFrameRootRebuild, "frame", probe.MaskFrame | probe.MaskAttribution},
+	"full_damage":  {rfFrameFullDamage, "frame", probe.MaskFrame}, "skipped": {rfFrameSkipped, "frame", probe.MaskFrame},
+	"cold_resume": {rfFrameColdResume, "frame", probe.MaskFrame}, "overlay_active": {rfFrameOverlayActive, "frame", probe.MaskFrame},
+	"draws": {rfFrameDraws, "frame", probe.MaskFrame}, "instances": {rfFrameInstances, "frame", probe.MaskFrame},
+	"rebuilt_scopes": {rfFrameRebuiltScopes, "frame", probe.MaskFrame | probe.MaskAttribution},
+	"upload_bytes":   {rfFrameUploadBytes, "frame", probe.MaskFrame}, "uploaded_bytes": {rfFrameUploadBytes, "frame", probe.MaskFrame},
+	"damage_rects": {rfFrameDamageRects, "frame", probe.MaskFrame}, "blur_passes": {rfFrameBlurPasses, "frame", probe.MaskGPU},
+	"dirty_mask": {rfFrameDirtyMask, "frame", probe.MaskFrame}, "residency_tier": {rfFrameResidencyTier, "frame", probe.MaskFrame},
+	"wake": {rfFrameWake, "frame", probe.MaskFrame}, "item_count": {rfFrameItemCount, "frame", probe.MaskGPU},
+	"param_count": {rfFrameParamCount, "frame", probe.MaskGPU}, "transform_count": {rfFrameTransformCount, "frame", probe.MaskGPU},
+	"clip_count": {rfFrameClipCount, "frame", probe.MaskGPU}, "glyph_run_count": {rfFrameGlyphRunCount, "frame", probe.MaskGPU},
+	"active_channels": {rfFrameActiveChannels, "frame", probe.MaskGPU}, "active_hover_leases": {rfFrameActiveHoverLeases, "frame", probe.MaskGPU},
+	"buffer_age_hits": {rfFrameBufferAgeHits, "frame", probe.MaskGPU}, "cull_mode": {rfFrameCullMode, "frame", probe.MaskGPU},
+	"memoryless_depth": {rfFrameMemorylessDepth, "frame", probe.MaskGPU}, "scratch_rt_bytes": {rfFrameScratchRTBytes, "frame", probe.MaskGPU},
+	"snapshot_build_ns": {rfFrameSnapshotBuildNS, "frame", probe.MaskGPU},
+	"phase.input_ms":    {rfPhaseInputMS, "frame", probe.MaskPhases}, "phase.animate_ms": {rfPhaseAnimateMS, "frame", probe.MaskPhases},
+	"phase.build_ms": {rfPhaseBuildMS, "frame", probe.MaskPhases}, "phase.layout_ms": {rfPhaseLayoutMS, "frame", probe.MaskPhases},
+	"phase.compile_ms": {rfPhaseCompileMS, "frame", probe.MaskPhases}, "phase.gpu_encode_ms": {rfPhaseGPUEncodeMS, "frame", probe.MaskPhases},
+	"phase.gpu_present_ms": {rfPhaseGPUPresentMS, "frame", probe.MaskPhases}, "phase.render_ms": {rfPhaseRenderMS, "frame", probe.MaskPhases},
+	"phase.access_ms":  {rfPhaseAccessMS, "frame", probe.MaskPhases},
+	"input.seq":        {rfInputSeq, "input", probe.MaskInput}, "input.duration_ms": {rfInputDurationMS, "input", probe.MaskInput},
+	"input.kind":       {rfInputKind, "input", probe.MaskInput}, "input.outcome": {rfInputOutcome, "input", probe.MaskInput},
+	"input.x":          {rfInputX, "input", probe.MaskInput}, "input.y": {rfInputY, "input", probe.MaskInput},
+	"input.hit_node":   {rfInputHitNode, "input", probe.MaskInput}, "input.layer_id": {rfInputLayerID, "input", probe.MaskInput},
+	"input.z_order":    {rfInputZOrder, "input", probe.MaskInput}, "input.has_hit": {rfInputHasHit, "input", probe.MaskInput},
+	"input.needs_l2":   {rfInputNeedsL2, "input", probe.MaskInput}, "input.hover_changed": {rfInputHoverChanged, "input", probe.MaskInput},
+	"input.press_changed": {rfInputPressChanged, "input", probe.MaskInput}, "input.focus_changed": {rfInputFocusChanged, "input", probe.MaskInput},
+	"scope.seq":    {rfScopeSeq, "scope", probe.MaskAttribution}, "scope.frame": {rfScopeFrame, "scope", probe.MaskAttribution},
+	"scope.id":     {rfScopeID, "scope", probe.MaskAttribution}, "scope.reason": {rfScopeReason, "scope", probe.MaskAttribution},
+}
+
 func resolveRuleField(raw string) (rf ruleFieldID, ev string, mask probe.Mask, err error) {
 	f := strings.ToLower(strings.TrimSpace(raw))
 	if f == "frame" {
 		f = "frame.frame"
+	} else if f != "frame.frame" && f != "frame.num" {
+		f = strings.TrimPrefix(f, "frame.")
 	}
-	switch f {
-	case "frame.frame", "frame.num":
-		return rfFrameNum, "frame", probe.MaskFrame, nil
-	case "seq", "frame.seq":
-		return rfFrameSeq, "frame", probe.MaskFrame, nil
-	case "total_ms", "frame.total_ms":
-		return rfFrameTotalMS, "frame", probe.MaskFrame, nil
-	case "budget_ms", "frame.budget_ms":
-		return rfFrameBudgetMS, "frame", probe.MaskFrame, nil
-	case "jank", "frame.jank":
-		return rfFrameJank, "frame", probe.MaskFrame | probe.MaskJank, nil
-	case "root_rebuild", "frame.root_rebuild":
-		return rfFrameRootRebuild, "frame", probe.MaskFrame | probe.MaskAttribution, nil
-	case "full_damage", "frame.full_damage":
-		return rfFrameFullDamage, "frame", probe.MaskFrame, nil
-	case "skipped", "frame.skipped":
-		return rfFrameSkipped, "frame", probe.MaskFrame, nil
-	case "cold_resume", "frame.cold_resume":
-		return rfFrameColdResume, "frame", probe.MaskFrame, nil
-	case "overlay_active", "frame.overlay_active":
-		return rfFrameOverlayActive, "frame", probe.MaskFrame, nil
-	case "draws", "frame.draws":
-		return rfFrameDraws, "frame", probe.MaskFrame, nil
-	case "instances", "frame.instances":
-		return rfFrameInstances, "frame", probe.MaskFrame, nil
-	case "rebuilt_scopes", "frame.rebuilt_scopes":
-		return rfFrameRebuiltScopes, "frame", probe.MaskFrame | probe.MaskAttribution, nil
-	case "upload_bytes", "uploaded_bytes", "frame.upload_bytes", "frame.uploaded_bytes":
-		return rfFrameUploadBytes, "frame", probe.MaskFrame, nil
-	case "damage_rects", "frame.damage_rects":
-		return rfFrameDamageRects, "frame", probe.MaskFrame, nil
-	case "blur_passes", "frame.blur_passes":
-		return rfFrameBlurPasses, "frame", probe.MaskGPU, nil
-	case "dirty_mask", "frame.dirty_mask":
-		return rfFrameDirtyMask, "frame", probe.MaskFrame, nil
-	case "residency_tier", "frame.residency_tier":
-		return rfFrameResidencyTier, "frame", probe.MaskFrame, nil
-	case "wake", "frame.wake":
-		return rfFrameWake, "frame", probe.MaskFrame, nil
-	case "item_count", "frame.item_count":
-		return rfFrameItemCount, "frame", probe.MaskGPU, nil
-	case "param_count", "frame.param_count":
-		return rfFrameParamCount, "frame", probe.MaskGPU, nil
-	case "transform_count", "frame.transform_count":
-		return rfFrameTransformCount, "frame", probe.MaskGPU, nil
-	case "clip_count", "frame.clip_count":
-		return rfFrameClipCount, "frame", probe.MaskGPU, nil
-	case "glyph_run_count", "frame.glyph_run_count":
-		return rfFrameGlyphRunCount, "frame", probe.MaskGPU, nil
-	case "active_channels", "frame.active_channels":
-		return rfFrameActiveChannels, "frame", probe.MaskGPU, nil
-	case "active_hover_leases", "frame.active_hover_leases":
-		return rfFrameActiveHoverLeases, "frame", probe.MaskGPU, nil
-	case "buffer_age_hits", "frame.buffer_age_hits":
-		return rfFrameBufferAgeHits, "frame", probe.MaskGPU, nil
-	case "cull_mode", "frame.cull_mode":
-		return rfFrameCullMode, "frame", probe.MaskGPU, nil
-	case "memoryless_depth", "frame.memoryless_depth":
-		return rfFrameMemorylessDepth, "frame", probe.MaskGPU, nil
-	case "scratch_rt_bytes", "frame.scratch_rt_bytes":
-		return rfFrameScratchRTBytes, "frame", probe.MaskGPU, nil
-	case "snapshot_build_ns", "frame.snapshot_build_ns":
-		return rfFrameSnapshotBuildNS, "frame", probe.MaskGPU, nil
-
-	// Phases
-	case "phase.input_ms", "frame.phase.input_ms":
-		return rfPhaseInputMS, "frame", probe.MaskPhases, nil
-	case "phase.animate_ms", "frame.phase.animate_ms":
-		return rfPhaseAnimateMS, "frame", probe.MaskPhases, nil
-	case "phase.build_ms", "frame.phase.build_ms":
-		return rfPhaseBuildMS, "frame", probe.MaskPhases, nil
-	case "phase.layout_ms", "frame.phase.layout_ms":
-		return rfPhaseLayoutMS, "frame", probe.MaskPhases, nil
-	case "phase.compile_ms", "frame.phase.compile_ms":
-		return rfPhaseCompileMS, "frame", probe.MaskPhases, nil
-	case "phase.gpu_encode_ms", "frame.phase.gpu_encode_ms":
-		return rfPhaseGPUEncodeMS, "frame", probe.MaskPhases, nil
-	case "phase.gpu_present_ms", "frame.phase.gpu_present_ms":
-		return rfPhaseGPUPresentMS, "frame", probe.MaskPhases, nil
-	case "phase.render_ms", "frame.phase.render_ms":
-		return rfPhaseRenderMS, "frame", probe.MaskPhases, nil
-	case "phase.access_ms", "frame.phase.access_ms":
-		return rfPhaseAccessMS, "frame", probe.MaskPhases, nil
-
-	// Input fields
-	case "input.seq":
-		return rfInputSeq, "input", probe.MaskInput, nil
-	case "input.duration_ms":
-		return rfInputDurationMS, "input", probe.MaskInput, nil
-	case "input.kind":
-		return rfInputKind, "input", probe.MaskInput, nil
-	case "input.outcome":
-		return rfInputOutcome, "input", probe.MaskInput, nil
-	case "input.x":
-		return rfInputX, "input", probe.MaskInput, nil
-	case "input.y":
-		return rfInputY, "input", probe.MaskInput, nil
-	case "input.hit_node":
-		return rfInputHitNode, "input", probe.MaskInput, nil
-	case "input.layer_id":
-		return rfInputLayerID, "input", probe.MaskInput, nil
-	case "input.z_order":
-		return rfInputZOrder, "input", probe.MaskInput, nil
-	case "input.has_hit":
-		return rfInputHasHit, "input", probe.MaskInput, nil
-	case "input.needs_l2":
-		return rfInputNeedsL2, "input", probe.MaskInput, nil
-	case "input.hover_changed":
-		return rfInputHoverChanged, "input", probe.MaskInput, nil
-	case "input.press_changed":
-		return rfInputPressChanged, "input", probe.MaskInput, nil
-	case "input.focus_changed":
-		return rfInputFocusChanged, "input", probe.MaskInput, nil
-
-	// Scope fields
-	case "scope.seq":
-		return rfScopeSeq, "scope", probe.MaskAttribution, nil
-	case "scope.frame":
-		return rfScopeFrame, "scope", probe.MaskAttribution, nil
-	case "scope.id":
-		return rfScopeID, "scope", probe.MaskAttribution, nil
-	case "scope.reason":
-		return rfScopeReason, "scope", probe.MaskAttribution, nil
-	default:
-		return rfNone, "", probe.MaskOff, fmt.Errorf("rule: unknown field %q", raw)
+	if m, ok := ruleFieldTable[f]; ok {
+		return m.id, m.ev, m.mask, nil
 	}
+	return rfNone, "", probe.MaskOff, fmt.Errorf("rule: unknown field %q", raw)
 }
+
+var (
+	wakeEnumLiterals = map[string]int64{
+		"none": int64(probe.WakeNone), "input": int64(probe.WakeInput), "motion": int64(probe.WakeMotion),
+		"dirty": int64(probe.WakeDirty), "env": int64(probe.WakeEnv), "resize": int64(probe.WakeResize), "explicit": int64(probe.WakeExplicit),
+	}
+	scopeReasonEnumLiterals = map[string]int64{
+		"dirty_scope": int64(probe.ReasonDirtyScope), "dirty-scope": int64(probe.ReasonDirtyScope), "dirty": int64(probe.ReasonDirtyScope),
+		"env_change": int64(probe.ReasonEnvChange), "env-change": int64(probe.ReasonEnvChange), "env": int64(probe.ReasonEnvChange),
+		"state_mutation": int64(probe.ReasonStateMutation), "state-mutation": int64(probe.ReasonStateMutation), "state": int64(probe.ReasonStateMutation),
+		"structural_watch": int64(probe.ReasonStructuralWatch), "structural-watch": int64(probe.ReasonStructuralWatch), "structural": int64(probe.ReasonStructuralWatch),
+		"root_fallback": int64(probe.ReasonRootFallback), "root-fallback": int64(probe.ReasonRootFallback), "root": int64(probe.ReasonRootFallback),
+	}
+)
 
 func resolveEnumLiteral(rf ruleFieldID, lit string) (int64, bool) {
 	s := strings.ToLower(strings.TrimSpace(lit))
 	switch rf {
 	case rfFrameWake:
-		switch s {
-		case "none":
-			return int64(probe.WakeNone), true
-		case "input":
-			return int64(probe.WakeInput), true
-		case "motion":
-			return int64(probe.WakeMotion), true
-		case "dirty":
-			return int64(probe.WakeDirty), true
-		case "env":
-			return int64(probe.WakeEnv), true
-		case "resize":
-			return int64(probe.WakeResize), true
-		case "explicit":
-			return int64(probe.WakeExplicit), true
-		}
+		v, ok := wakeEnumLiterals[s]
+		return v, ok
 	case rfScopeReason:
-		switch s {
-		case "dirty_scope", "dirty-scope", "dirty":
-			return int64(probe.ReasonDirtyScope), true
-		case "env_change", "env-change", "env":
-			return int64(probe.ReasonEnvChange), true
-		case "state_mutation", "state-mutation", "state":
-			return int64(probe.ReasonStateMutation), true
-		case "structural_watch", "structural-watch", "structural":
-			return int64(probe.ReasonStructuralWatch), true
-		case "root_fallback", "root-fallback", "root":
-			return int64(probe.ReasonRootFallback), true
-		}
+		v, ok := scopeReasonEnumLiterals[s]
+		return v, ok
 	}
 	return -1, false
 }
