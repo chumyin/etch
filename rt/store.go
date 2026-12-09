@@ -246,7 +246,8 @@ type storeSeg struct {
 	accessStart, accessCount uint32
 	vpStart, vpCount         uint32
 	needsHeadroom            bool
-	unchanged                bool
+	itemsChanged             bool
+	glyphsChanged            bool
 
 	items      []scene.Item
 	bounds     []scene.CullBounds
@@ -315,38 +316,45 @@ func (s *storeSeg) copyFromDelta(d *SegmentDelta) {
 	s.devNodes = append(s.devNodes[:0], d.DevItemToNode...)
 }
 
+type localDamageRec struct {
+	xfIdx uint16
+	rect  geom.RectF
+}
+
 // SceneStore is the L1-owned persistent retained segment store.
 // It applies L2 CommitBatch deltas in-place into GPUScene pools when capacities fit,
 // emitting minimal Dirty*Ranges for L0 partial UMA sync, and deterministically
 // re-materializes ordered pools when segments reorder, insert, delete, or overflow.
 type SceneStore struct {
-	version       uint64
-	byID          map[SegmentID]*storeSeg
-	order         []SegmentID
-	freeSegs      []*storeSeg
-	metricMap     map[scene.GlyphMetric]uint16
-	metricRemap   []uint16
-	sharedXFs     []scene.TransformGPU
-	sharedClips   []scene.ClipNode
-	curveShapes   []scene.CurveShapeGPU
-	curveBands    []scene.CurveBandGPU
-	curveIndices  []uint32
-	curveSegs     []scene.CurveSegGPU
-	hasCurveTable bool
-	resources     gpu.Resources
-	layoutW       float32
-	layoutH       float32
-	scale         float32
-	clearColor    [4]float32
-	opaque        bool
-	accessFocus   uint64
-	dirtyApplied  bool
+	version         uint64
+	byID            map[SegmentID]*storeSeg
+	order           []SegmentID
+	freeSegs        []*storeSeg
+	metricMap       map[scene.GlyphMetric]uint16
+	metricRemap     []uint16
+	sharedXFs       []scene.TransformGPU
+	sharedClips     []scene.ClipNode
+	curveShapes     []scene.CurveShapeGPU
+	curveBands      []scene.CurveBandGPU
+	curveIndices    []uint32
+	curveSegs       []scene.CurveSegGPU
+	hasCurveTable   bool
+	resources       gpu.Resources
+	layoutW         float32
+	layoutH         float32
+	scale           float32
+	clearColor      [4]float32
+	opaque          bool
+	accessFocus     uint64
+	dirtyApplied    bool
+	pendingLocalDmg []localDamageRec
 }
 
 func (st *SceneStore) ensureInit() {
 	if st.byID == nil {
 		st.byID = make(map[SegmentID]*storeSeg, 64)
 		st.metricMap = make(map[scene.GlyphMetric]uint16, 256)
+		st.pendingLocalDmg = make([]localDamageRec, 0, 16)
 	}
 }
 
@@ -399,6 +407,7 @@ func (st *SceneStore) Apply(batch *CommitBatch, work *scene.GPUScene, snap *Fram
 		return res
 	}
 	st.ensureInit()
+	st.pendingLocalDmg = st.pendingLocalDmg[:0]
 
 	orderSame := !batch.FullReplace && len(st.order) > 0 && len(batch.Deletes) == 0 && work.StoreVersion != 0
 	if orderSame && len(batch.Order) > 0 {
@@ -528,25 +537,32 @@ func (st *SceneStore) Apply(batch *CommitBatch, work *scene.GPUScene, snap *Fram
 			seg = st.allocSeg(d.ID)
 			st.byID[d.ID] = seg
 			needMaterialize = true
-		} else {
-			if !needMaterialize && segDeltaUnchanged(seg, d) {
-				seg.unchanged = true
-				continue
+			if len(d.AccessNodes) > 0 {
+				accessChanged = true
 			}
-			seg.unchanged = false
+			if len(d.Hits) > 0 {
+				hitsChanged = true
+			}
+			if len(d.ChannelBinds) > 0 {
+				bindsChanged = true
+			}
+		} else {
+			recordItemDmg := !batch.FullDamage && batch.HasExplicitDamage && len(d.LocalDamage) == 0
+			ic, gc := st.collectSegItemDamage(seg, d, recordItemDmg)
+			seg.itemsChanged, seg.glyphsChanged = ic, gc
 			if !needMaterialize && !st.canPatchInPlace(seg, d) {
 				seg.needsHeadroom = true
 				needMaterialize = true
 			}
-		}
-		if len(seg.access) > 0 || len(d.AccessNodes) > 0 {
-			accessChanged = true
-		}
-		if len(seg.hits) > 0 || len(d.Hits) > 0 {
-			hitsChanged = true
-		}
-		if len(seg.binds) > 0 || len(d.ChannelBinds) > 0 {
-			bindsChanged = true
+			if len(seg.access) != len(d.AccessNodes) {
+				accessChanged = true
+			}
+			if len(seg.hits) > 0 || len(d.Hits) > 0 {
+				hitsChanged = true
+			}
+			if len(seg.binds) > 0 || len(d.ChannelBinds) > 0 {
+				bindsChanged = true
+			}
 		}
 		seg.copyFromDelta(d)
 	}
@@ -599,12 +615,13 @@ func (st *SceneStore) Apply(batch *CommitBatch, work *scene.GPUScene, snap *Fram
 			continue
 		}
 		seg := st.byID[d.ID]
-		if seg == nil || seg.unchanged {
+		if seg == nil {
 			continue
 		}
-		bindsDiff, hitsDiff := st.patchSegmentInPlace(seg, work, snap)
+		bindsDiff, hitsDiff, accessDiff := st.patchSegmentInPlace(seg, work, snap)
 		bindsChanged = bindsChanged || bindsDiff
 		hitsChanged = hitsChanged || hitsDiff
+		accessChanged = accessChanged || accessDiff
 	}
 
 	st.version++
@@ -632,9 +649,30 @@ func (st *SceneStore) Apply(batch *CommitBatch, work *scene.GPUScene, snap *Fram
 	return res
 }
 
-// MarkLocalDamage projects each delta's LocalDamage through live L1 transforms into dirty.
+// MarkLocalDamage projects L1-derived item damage and explicit L2 LocalDamage through live transforms into dirty.
 func (st *SceneStore) MarkLocalDamage(batch *CommitBatch, work *scene.GPUScene, dirty *DirtyGrid) {
-	if st == nil || batch == nil || work == nil || dirty == nil || !batch.HasExplicitDamage || batch.FullDamage {
+	if st == nil || work == nil || dirty == nil {
+		return
+	}
+	markRectXF := func(xfIdx uint16, lr geom.RectF) {
+		if lr.W <= 0 || lr.H <= 0 {
+			return
+		}
+		if int(xfIdx) < len(work.Transforms) {
+			if sr, ok := scene.ProjectRectH(work.Transforms[xfIdx], lr); ok {
+				dirty.MarkRect(sr)
+			}
+			return
+		}
+		dirty.MarkRect(lr)
+	}
+	if batch != nil && batch.HasExplicitDamage && !batch.FullDamage {
+		for _, rec := range st.pendingLocalDmg {
+			markRectXF(rec.xfIdx, rec.rect)
+		}
+	}
+	st.pendingLocalDmg = st.pendingLocalDmg[:0]
+	if batch == nil || !batch.HasExplicitDamage || batch.FullDamage {
 		return
 	}
 	for i := range batch.Deltas {
@@ -646,68 +684,106 @@ func (st *SceneStore) MarkLocalDamage(batch *CommitBatch, work *scene.GPUScene, 
 		if seg := st.byID[d.ID]; seg != nil {
 			xfIdx = seg.globalBaseXF
 		}
-		hasXF := int(xfIdx) < len(work.Transforms)
 		for _, lr := range d.LocalDamage {
-			if lr.W <= 0 || lr.H <= 0 {
+			markRectXF(xfIdx, lr)
+		}
+	}
+}
+
+func maxItemRadius(it *scene.Item) float32 {
+	if _, fl := scene.UnpackXFFlags(it.XFFlags); fl&scene.FlagRadii4Packed != 0 {
+		bits := math.Float32bits(it.Extra0)
+		return float32(max(max(bits&0xff, (bits>>8)&0xff), max((bits>>16)&0xff, (bits>>24)&0xff)))
+	}
+	return max(it.Extra0, 0)
+}
+
+func rectHeightDiffStrip(oldIt, newIt *scene.Item, oldB, newB *scene.CullBounds) (geom.RectF, bool) {
+	kind, _, _ := scene.UnpackItemKind(oldIt.Kind)
+	if kind != scene.KindRect || oldIt.Kind != newIt.Kind || oldIt.XFFlags != newIt.XFFlags ||
+		oldIt.ClipIdx != newIt.ClipIdx || oldIt.Color0 != newIt.Color0 || oldIt.Param != newIt.Param || oldIt.Extra0 != newIt.Extra0 ||
+		oldIt.Geom[0] != newIt.Geom[0] || oldIt.Geom[1] != newIt.Geom[1] || oldIt.Geom[2] != newIt.Geom[2] || oldIt.Geom[3] == newIt.Geom[3] ||
+		oldIt.Geom[2] <= 0 || oldIt.Geom[3] <= 0 || newIt.Geom[3] <= 0 ||
+		oldB.SpanID != newB.SpanID || oldB.PSOBucket != newB.PSOBucket {
+		return geom.RectF{}, false
+	}
+	pad := float64(maxItemRadius(oldIt) + max(oldIt.Param[0], 0) + 2)
+	y0 := float64(oldIt.Geom[1]+min(oldIt.Geom[3], newIt.Geom[3])) - pad
+	y1 := float64(oldIt.Geom[1]+max(oldIt.Geom[3], newIt.Geom[3])) + pad
+	return geom.RectF{X: float64(oldIt.Geom[0]) - pad, Y: y0, W: float64(oldIt.Geom[2]) + 2*pad, H: max(y1-y0, 0)}, true
+}
+
+func cullBoundsRect(b *scene.CullBounds) geom.RectF {
+	return geom.RectF{X: float64(b.LX0), Y: float64(b.LY0), W: float64(b.LX1 - b.LX0), H: float64(b.LY1 - b.LY0)}
+}
+
+func (st *SceneStore) collectSegItemDamage(seg *storeSeg, d *SegmentDelta, recordDamage bool) (itemsChanged, glyphsChanged bool) {
+	glyphsChanged = !slices.Equal(seg.glyphs, d.Glyphs) || !slices.Equal(seg.metrics, d.GlyphMetrics)
+	paramsDiff := (len(seg.params) > 0 || len(d.Params) > 0) && !slices.Equal(seg.params, d.Params)
+	brushesDiff := (len(seg.brushes) > 0 || len(d.Brushes) > 0 || len(seg.gradStops) > 0 || len(d.GradStops) > 0) &&
+		(!slices.Equal(seg.brushes, d.Brushes) || !slices.Equal(seg.gradStops, d.GradStops))
+
+	itemPayloadDiff := func(it *scene.Item) bool {
+		kind, pid, _ := scene.UnpackItemKind(it.Kind)
+		return (glyphsChanged && (kind == scene.KindGlyphRun || kind == scene.KindGlyph)) ||
+			(brushesDiff && kind == scene.KindGradient) ||
+			(paramsDiff && pid != 0)
+	}
+	resolveOldXF := func(xfFlags uint32) uint16 {
+		raw, _ := scene.UnpackXFFlags(xfFlags)
+		return rebaseSegXF(raw, seg.baseXF, seg.globalBaseXF, seg.xfOff, seg.xfStart)
+	}
+	resolveNewXF := func(xfFlags uint32) uint16 {
+		raw, _ := scene.UnpackXFFlags(xfFlags)
+		return rebaseSegXF(raw, d.BaseXF, seg.globalBaseXF, seg.xfOff, d.XFStart)
+	}
+	addDmg := func(xf uint16, r geom.RectF) {
+		if recordDamage && r.W > 0 && r.H > 0 {
+			st.pendingLocalDmg = append(st.pendingLocalDmg, localDamageRec{xfIdx: xf, rect: r})
+		}
+	}
+
+	oldN, newN := len(seg.items), len(d.Items)
+	if oldN == newN && oldN == len(seg.bounds) && newN == len(d.Bounds) {
+		for i := range oldN {
+			oi, ni := &seg.items[i], &d.Items[i]
+			ob, nb := &seg.bounds[i], &d.Bounds[i]
+			pDiff := itemPayloadDiff(ni)
+			if *oi == *ni && *ob == *nb && !pDiff {
 				continue
 			}
-			if hasXF {
-				if sr, ok := scene.ProjectRectH(work.Transforms[xfIdx], lr); ok {
-					dirty.MarkRect(sr)
+			itemsChanged = true
+			if !pDiff {
+				if strip, ok := rectHeightDiffStrip(oi, ni, ob, nb); ok {
+					addDmg(resolveNewXF(ni.XFFlags), strip)
+					continue
 				}
-			} else {
-				dirty.MarkRect(lr)
 			}
+			addDmg(resolveOldXF(oi.XFFlags), cullBoundsRect(ob))
+			addDmg(resolveNewXF(ni.XFFlags), cullBoundsRect(nb))
 		}
+		return itemsChanged, glyphsChanged
 	}
-}
 
-func hitsEqual(a, b []hit.Region) bool {
-	if len(a) != len(b) {
-		return false
+	itemsChanged = true
+	prefix := 0
+	for prefix < oldN && prefix < newN && prefix < len(seg.bounds) && prefix < len(d.Bounds) &&
+		seg.items[prefix] == d.Items[prefix] && seg.bounds[prefix] == d.Bounds[prefix] && !itemPayloadDiff(&d.Items[prefix]) {
+		prefix++
 	}
-	for i := range a {
-		if hitRegionDiff(&a[i], &b[i]) {
-			return false
-		}
+	oldEnd, newEnd := oldN, newN
+	for oldEnd > prefix && newEnd > prefix && oldEnd-1 < len(seg.bounds) && newEnd-1 < len(d.Bounds) &&
+		seg.items[oldEnd-1] == d.Items[newEnd-1] && seg.bounds[oldEnd-1] == d.Bounds[newEnd-1] && !itemPayloadDiff(&d.Items[newEnd-1]) {
+		oldEnd--
+		newEnd--
 	}
-	return true
-}
-
-func accessNodesEqual(a, b []input.AccessNode) bool {
-	if len(a) != len(b) {
-		return false
+	for i := prefix; i < oldEnd && i < len(seg.bounds); i++ {
+		addDmg(resolveOldXF(seg.items[i].XFFlags), cullBoundsRect(&seg.bounds[i]))
 	}
-	for i := range a {
-		if !a[i].Equal(b[i]) {
-			return false
-		}
+	for i := prefix; i < newEnd && i < len(d.Bounds); i++ {
+		addDmg(resolveNewXF(d.Items[i].XFFlags), cullBoundsRect(&d.Bounds[i]))
 	}
-	return true
-}
-
-func segDeltaUnchanged(seg *storeSeg, d *SegmentDelta) bool {
-	return seg.dx == 0 && seg.dy == 0 &&
-		d.BaseXF == seg.baseXF && d.BaseClip == seg.baseClip &&
-		d.XFStart == seg.xfStart && d.ClipStart == seg.clipStart &&
-		!d.HasLayerOp && !seg.hasLayerOp &&
-		len(d.Transforms) == len(seg.transforms) && len(d.Clips) == len(seg.clips) &&
-		len(d.CurveShapes) == len(seg.curveShapes) && len(d.CurveSegs) == len(seg.curveSegs) &&
-		len(d.DriverOverlays) == 0 && len(seg.drvOv) == 0 &&
-		slices.Equal(d.Anchors, seg.anchors) &&
-		slices.Equal(d.Viewports, seg.viewports) &&
-		slices.Equal(d.CompositorLayers, seg.comps) &&
-		slices.Equal(d.OverlayLayers, seg.overlays) &&
-		accessNodesEqual(d.AccessNodes, seg.access) &&
-		slices.Equal(d.Items, seg.items) &&
-		slices.Equal(d.Bounds, seg.bounds) &&
-		slices.Equal(d.Glyphs, seg.glyphs) &&
-		slices.Equal(d.GlyphMetrics, seg.metrics) &&
-		slices.Equal(d.Params, seg.params) &&
-		slices.Equal(d.Brushes, seg.brushes) &&
-		slices.Equal(d.GradStops, seg.gradStops) &&
-		slices.Equal(d.ChannelBinds, seg.binds) &&
-		hitsEqual(d.Hits, seg.hits)
+	return itemsChanged, glyphsChanged
 }
 
 func (st *SceneStore) canPatchInPlace(seg *storeSeg, d *SegmentDelta) bool {
@@ -737,7 +813,7 @@ func (st *SceneStore) canPatchInPlace(seg *storeSeg, d *SegmentDelta) bool {
 	return seg.dx == 0 && seg.dy == 0 && d.BaseXF == seg.baseXF && d.BaseClip == seg.baseClip
 }
 
-func (st *SceneStore) patchSegmentInPlace(seg *storeSeg, work *scene.GPUScene, snap *FrameSnapshot) (bindsChanged, hitsChanged bool) {
+func (st *SceneStore) patchSegmentInPlace(seg *storeSeg, work *scene.GPUScene, snap *FrameSnapshot) (bindsChanged, hitsChanged, accessChanged bool) {
 	if n := len(seg.params); n > 0 && int(seg.paramStartPool)+n <= len(work.Params) {
 		copy(work.Params[seg.paramStartPool:seg.paramStartPool+uint32(n)], seg.params)
 		work.DirtyParamRanges = append(work.DirtyParamRanges, scene.PoolRange{Start: seg.paramStartPool, Count: uint32(n)})
@@ -756,7 +832,7 @@ func (st *SceneStore) patchSegmentInPlace(seg *storeSeg, work *scene.GPUScene, s
 		}
 	}
 
-	if len(seg.glyphs) > 0 && int(seg.glyphStartPool)+len(seg.glyphs) <= len(work.Glyphs) {
+	if seg.glyphsChanged && len(seg.glyphs) > 0 && int(seg.glyphStartPool)+len(seg.glyphs) <= len(work.Glyphs) {
 		if len(seg.metrics) > 0 {
 			if cap(st.metricRemap) < len(seg.metrics) {
 				st.metricRemap = make([]uint16, len(seg.metrics))
@@ -777,7 +853,7 @@ func (st *SceneStore) patchSegmentInPlace(seg *storeSeg, work *scene.GPUScene, s
 		work.DirtyGlyphRanges = append(work.DirtyGlyphRanges, scene.PoolRange{Start: seg.glyphStartPool, Count: uint32(len(seg.glyphs))})
 	}
 
-	if seg.itemCap > 0 && int(seg.itemStart+seg.itemCap) <= len(work.Items) {
+	if seg.itemCap > 0 && seg.itemsChanged && int(seg.itemStart+seg.itemCap) <= len(work.Items) {
 		n := len(seg.items)
 		dstItems := work.Items[seg.itemStart : seg.itemStart+seg.itemCap]
 		dstBounds := work.Bounds[seg.itemStart : seg.itemStart+seg.itemCap]
@@ -821,12 +897,18 @@ func (st *SceneStore) patchSegmentInPlace(seg *storeSeg, work *scene.GPUScene, s
 		}
 	}
 	if seg.accessCount > 0 && int(seg.accessStart+seg.accessCount) <= len(snap.AccessNodes) {
-		copy(snap.AccessNodes[seg.accessStart:seg.accessStart+seg.accessCount], seg.access)
+		dstA := snap.AccessNodes[seg.accessStart : seg.accessStart+seg.accessCount]
+		for i := range seg.access {
+			if !dstA[i].Equal(seg.access[i]) {
+				dstA[i] = seg.access[i]
+				accessChanged = true
+			}
+		}
 	}
 	if seg.vpCount > 0 && int(seg.vpStart+seg.vpCount) <= len(snap.Viewports) {
 		copy(snap.Viewports[seg.vpStart:seg.vpStart+seg.vpCount], seg.viewports)
 	}
-	return bindsChanged, hitsChanged
+	return bindsChanged, hitsChanged, accessChanged
 }
 
 func (st *SceneStore) internMetric(work *scene.GPUScene, m scene.GlyphMetric) uint16 {

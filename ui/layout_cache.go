@@ -340,40 +340,8 @@ func (v *View) isEmptyLayoutSpacer(id NodeID) bool {
 func (v *View) setNodeRectLayout(id NodeID, x, y, w, h float32, _ bool) {
 	old := v.box(id).Rect
 	if v.hasEmittedOnce && (old[2] != w || old[3] != h) && !v.isEmptyLayoutSpacer(id) {
-		hdr, vis := v.hdr(id), v.vis(id)
-		if old[2] == w && old[2] > 0 && old[3] > 0 && h > 0 &&
-			!vis.HasBrush && !vis.HasShadow && !vis.HasTransform && !vis.HasFLIP &&
-			vis.BlurRadius == 0 && vis.BackdropBlur == 0 && !vis.HasExport &&
-			v.draws[id] == nil && v.images[id] == nil && v.svgs[id] == nil {
-			var sx, sy float32
-			for p := hdr.Parent; p != 0 && int(p) < v.nodeLen(); p = v.hdr(p).Parent {
-				if v.sty(p).HasScroll {
-					psx, psy := v.scrollOffsetForLayout(p)
-					sx += psx
-					sy += psy
-				}
-			}
-			maxRad := max(max(vis.Radii[0], vis.Radii[1]), max(vis.Radii[2], vis.Radii[3]))
-			var bw float32
-			if vis.HasBorder {
-				if b, ok := v.borders[id]; ok && b.active() {
-					bw = max(b.Width, max(b.Sides[0], max(b.Sides[1], max(b.Sides[2], b.Sides[3]))))
-				}
-			}
-			box := v.box(id)
-			y0 := box.AbsY + min(old[3], h) - maxRad - bw - 2 - sy
-			y1 := box.AbsY + max(old[3], h) + bw + 2 - sy
-			v.recordEmitDamage(geom.RectF{X: float64(box.AbsX - bw - 2 - sx), Y: float64(y0), W: float64(w + 2*bw + 4), H: float64(y1 - y0)})
-			v.propagateEmitDirtyUp(id)
-			v.trackNodeEmitDirty(id, false)
-		} else {
-			if hdr.Flags&nodeFlagEmitted != 0 && old[2] > 0 && old[3] > 0 {
-				v.recordNodeScreenDamage(id, old[2], old[3])
-			}
-			hdr.Dirty |= nodeDirtyEmitSelf
-			v.propagateEmitDirtyUp(id)
-			v.trackNodeEmitDirty(id, false)
-		}
+		v.propagateEmitDirtyUp(id)
+		v.trackNodeEmitDirty(id, false)
 	}
 	v.box(id).Rect = [4]float32{x, y, w, h}
 }

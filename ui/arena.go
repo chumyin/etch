@@ -83,6 +83,13 @@ func (v *View) markScopeDirtyFlag(scID ScopeID) {
 	}
 }
 
+func (v *View) enqueueDirtySegNode(id NodeID) {
+	if h := v.hdr(id); h.Flags&nodeFlagDirtySeg == 0 {
+		h.Flags |= nodeFlagDirtySeg
+		v.dirtySegNodes = append(v.dirtySegNodes, id)
+	}
+}
+
 func (v *View) trackNodeEmitDirty(id NodeID, structural bool) {
 	if v == nil || !v.hasEmittedOnce {
 		return
@@ -97,18 +104,8 @@ func (v *View) trackNodeEmitDirty(id NodeID, structural bool) {
 	}
 	if idx := v.hdr(id).TextIdx; idx != 0 {
 		tx := v.textSlot(idx)
-		if tx.doc != nil && len(tx.docBands) > 0 {
-			if !tx.inDirtyDoc {
-				tx.inDirtyDoc = true
-				v.dirtyDocNodes = append(v.dirtyDocNodes, id)
-			}
-			return
-		}
-		if tx.st != nil && tx.segValid && tx.segID != 0 {
-			if !tx.inDirtyText {
-				tx.inDirtyText = true
-				v.dirtyTextNodes = append(v.dirtyTextNodes, id)
-			}
+		if (tx.doc != nil && len(tx.docBands) > 0) || (tx.st != nil && tx.segValid && tx.segID != 0) {
+			v.enqueueDirtySegNode(id)
 			return
 		}
 	}
@@ -117,19 +114,12 @@ func (v *View) trackNodeEmitDirty(id NodeID, structural bool) {
 		if h.Kind == nodeScope && h.OwnedScope >= 2 && int(h.OwnedScope) < len(v.scopes) {
 			ss := &v.scopes[h.OwnedScope]
 			if ss.segValid && ss.segID != 0 {
-				if !ss.inDirtyLeaf {
-					ss.inDirtyLeaf = true
-					v.dirtyLeafScopes = append(v.dirtyLeafScopes, h.OwnedScope)
-				}
+				v.enqueueDirtySegNode(cur)
 				return
 			}
 			if ch := h.FirstChild; ch != 0 && int(ch) < v.nodeLen() && v.hdr(ch).NextSibling == 0 && v.hdr(ch).TextIdx != 0 {
-				tx := v.textSlot(v.hdr(ch).TextIdx)
-				if tx.doc != nil && len(tx.docBands) > 0 {
-					if !tx.inDirtyDoc {
-						tx.inDirtyDoc = true
-						v.dirtyDocNodes = append(v.dirtyDocNodes, ch)
-					}
+				if tx := v.textSlot(v.hdr(ch).TextIdx); tx.doc != nil && len(tx.docBands) > 0 {
+					v.enqueueDirtySegNode(ch)
 					return
 				}
 			}
@@ -364,7 +354,7 @@ func (v *View) freeText(id NodeID) {
 	if tx.segID != 0 {
 		v.deletedSegIDs = append(v.deletedSegIDs, tx.segID)
 		if v.hasEmittedOnce && tx.segHasBnds && tx.segLocalBnds.W > 0 {
-			if sr, ok := scene.ProjectRectH(tx.segParentXF, tx.segLocalBnds); ok {
+			if sr, ok := scene.ProjectRectH(tx.segCtx.parentXF, tx.segLocalBnds); ok {
 				v.recordEmitDamage(sr)
 			} else {
 				v.recordEmitDamage(tx.segLocalBnds)
@@ -377,7 +367,7 @@ func (v *View) freeText(id NodeID) {
 		if bc := &tx.docBands[i]; bc.segID != 0 {
 			v.deletedSegIDs = append(v.deletedSegIDs, bc.segID)
 			if v.hasEmittedOnce && bc.valid && bc.localBounds.W > 0 {
-				if sr, ok := scene.ProjectRectH(tx.docParentXF, bc.localBounds); ok {
+				if sr, ok := scene.ProjectRectH(tx.segCtx.parentXF, bc.localBounds); ok {
 					v.recordEmitDamage(sr)
 				} else {
 					v.recordEmitDamage(bc.localBounds)

@@ -200,9 +200,7 @@ type View struct {
 	encSnap          rt.FrameSnapshot
 	nextSegID        rt.SegmentID
 	chromeSegIDs     []rt.SegmentID
-	dirtyLeafScopes  []ScopeID
-	dirtyDocNodes    []NodeID
-	dirtyTextNodes   []NodeID
+	dirtySegNodes    []NodeID
 	deletedSegIDs    []rt.SegmentID
 	orderEmitDirty   bool
 	nonLeafEmitDirty bool

@@ -7,6 +7,7 @@ import (
 	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/gfx/scene"
 	"github.com/ekesti/etch/internal/gpu/software"
+	"github.com/ekesti/etch/rt/motion"
 )
 
 func TestSceneStoreInPlaceGrowShiftAndZeroAlloc(t *testing.T) {
@@ -109,5 +110,93 @@ func TestSceneStoreInPlaceGrowShiftAndZeroAlloc(t *testing.T) {
 	})
 	if allocs > 0 {
 		t.Fatalf("expected 0 allocs on warm in-place SceneStore.Apply, got %v", allocs)
+	}
+}
+
+func TestSceneStoreHeightOnlyRectGeometricDamage(t *testing.T) {
+	surf := NewSurface(&software.Renderer{}, 800, 600, 1)
+	enc := NewEncoder()
+	scratch := &FrameSnapshot{}
+	scrollCh := surf.CreateChannel(ChanScroll, 0)
+	surf.ConfigureScroll(scrollCh, motion.ScrollSpec{MaxOffset: 30000, ViewportSize: 600})
+
+	encodeDocCard := func(w, h float32, color [4]float32, d *SegmentDelta) {
+		enc.Begin(scratch, 1, 800, 600, 1, [4]float32{}, true)
+		xf := enc.PushTransform2D(scene.Transform2D{1, 0, 0, 1, 0, 0}, true)
+		m := enc.MarkSegment()
+		enc.BindChannel(ChannelBind{
+			TargetKind:    TargetTransform2D,
+			Channel:       scrollCh,
+			TargetSlot:    uint32(xf),
+			BaseTransform: scene.Transform2D{1, 0, 0, 1, 0, 0},
+			AxisY:         -1,
+			Bounds:        geom.RectF{W: 800, H: 600},
+		})
+		// Static header rect + dynamic bordered rounded doc card rect.
+		enc.FillRect(geom.RectF{X: 0, Y: 0, W: 800, H: 40}, [4]float32{}, [4]float32{0.9, 0.9, 0.9, 1}, 0, scene.KindRect, scene.BucketUnified)
+		enc.FillRectBorder(geom.RectF{X: 40, Y: 20, W: float64(w), H: float64(h)}, [4]float32{12, 12, 12, 12}, color, 1, [4]float32{0.8, 0.8, 0.8, 1}, 0, scene.KindRect, scene.BucketUnified)
+		enc.PopTransform()
+		enc.FinishSegment(m, 201, 0, 0, false, d)
+	}
+
+	b := surf.AcquireCommit()
+	b.Gen = 1
+	b.LayoutWidth, b.LayoutHeight, b.Scale = 800, 600, 1
+	b.FullReplace = true
+	b.FullDamage = true
+	b.HasSharedXFs = true
+	encodeDocCard(300, 20000, [4]float32{1, 1, 1, 1}, b.AcquireDelta(201))
+	b.Transforms = append(b.Transforms[:0], scratch.Scene.Transforms...)
+	surf.PublishCommit(b)
+	_, _ = surf.StepFrame(0, time.Millisecond)
+
+	// Scroll to midpoint (ty = -10000), settle once.
+	surf.SetChannel(scrollCh, 10000)
+	_, _ = surf.StepFrame(0, 2*time.Millisecond)
+	surf.dirty.CommitAndResolve(0, nil)
+
+	// Grow card height by 22 DIP while scrolled at 10000: bottom edge is at y=20020-10000 > 600 (offscreen) -> 0 visible damage.
+	b = surf.AcquireCommit()
+	b.Gen = 2
+	b.HasExplicitDamage = true
+	b.HasSharedXFs = true
+	encodeDocCard(300, 20022, [4]float32{1, 1, 1, 1}, b.AcquireDelta(201))
+	b.Transforms = append(b.Transforms[:0], scratch.Scene.Transforms...)
+	surf.PublishCommit(b)
+	_, _ = surf.StepFrame(0, 3*time.Millisecond)
+	if len(surf.WorkScene().DirtyRects) != 0 {
+		t.Fatalf("expected offscreen height growth under scroll transform to produce 0 DirtyRects, got %+v", surf.WorkScene().DirtyRects)
+	}
+
+	// Scroll near bottom so bottom edge (y=20022 -> screen y=422) IS on screen, then grow height 20022 -> 20044.
+	surf.SetChannel(scrollCh, 19600)
+	_, _ = surf.StepFrame(0, 4*time.Millisecond)
+	surf.dirty.CommitAndResolve(0, nil)
+
+	b = surf.AcquireCommit()
+	b.Gen = 3
+	b.HasExplicitDamage = true
+	b.HasSharedXFs = true
+	encodeDocCard(300, 20044, [4]float32{1, 1, 1, 1}, b.AcquireDelta(201))
+	b.Transforms = append(b.Transforms[:0], scratch.Scene.Transforms...)
+	surf.PublishCommit(b)
+	_, _ = surf.StepFrame(0, 5*time.Millisecond)
+	drs := surf.WorkScene().DirtyRects
+	if len(drs) != 1 || drs[0].H >= 80 || drs[0].Y < 380 || drs[0].Y > 460 {
+		t.Fatalf("expected narrow bottom edge strip around screen y=442, got %+v", drs)
+	}
+
+	// Changing width damages full visible clipped card (H ~ 464, < 55% viewport area).
+	b = surf.AcquireCommit()
+	b.Gen = 4
+	b.HasExplicitDamage = true
+	b.HasSharedXFs = true
+	encodeDocCard(280, 20044, [4]float32{1, 1, 1, 1}, b.AcquireDelta(201))
+	b.Transforms = append(b.Transforms[:0], scratch.Scene.Transforms...)
+	surf.PublishCommit(b)
+	_, _ = surf.StepFrame(0, 6*time.Millisecond)
+	drs = surf.WorkScene().DirtyRects
+	if len(drs) == 0 || drs[0].H < 400 {
+		t.Fatalf("expected width change to damage full visible card, got %+v", drs)
 	}
 }

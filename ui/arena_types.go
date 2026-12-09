@@ -55,6 +55,7 @@ const (
 	nodeFlagEmitted
 	nodeFlagDeferredLayout
 	nodeFlagSubtreeDeferred
+	nodeFlagDirtySeg
 )
 
 const (
@@ -229,54 +230,46 @@ type docBandCache struct {
 	valid       bool
 }
 
+type segEmitCtx struct {
+	xfIdx      uint16
+	clipIdx    int32
+	hasParClip bool
+	axisClip   bool
+	hasClip    bool
+	scale      float32
+	parentXF   scene.TransformGPU
+	parClip    scene.ClipNode
+	axisRect   [4]float32
+	clip       geom.RectF
+}
+
 // Table 5 sparse entries (allocated only on nodes using these features).
 type textNodeState struct {
-	str           string
-	st            *State[string]
-	src           *text.Source
-	srcVer        uint64
-	style         TextStyle
-	opts          TextOpts
-	layout        *text.Layout
-	doc           *text.DocLayout
-	docBands      []docBandCache
-	docXFIdx      uint16
-	docParentXF   scene.TransformGPU
-	docClipIdx    int32
-	docHasParClip bool
-	docParClip    scene.ClipNode
-	docHasClip    bool
-	docAxisClip   bool
-	docAxisRect   [4]float32
-	docClip       geom.RectF
-	docCol        [4]float32
-	docScale      float32
-	docOX, docOY  float32
-	docClipped    bool
-	segID         rt.SegmentID
-	segXFIdx      uint16
-	segParentXF   scene.TransformGPU
-	segClipIdx    int32
-	segHasParClp  bool
-	segParClip    scene.ClipNode
-	segAxisClip   bool
-	segAxisRect   [4]float32
-	segHasClip    bool
-	segClip       geom.RectF
-	segCol        [4]float32
-	segScale      float32
-	segOX, segOY  float32
-	segLocalBnds  geom.RectF
-	segHasBnds    bool
-	segValid      bool
-	spans         []TextSpan
-	selectable    bool
-	dirty         bool
-	inDirtyDoc    bool
-	inDirtyText   bool
-	hasSel        bool
-	selStart      int
-	selEnd        int
+	str          string
+	st           *State[string]
+	src          *text.Source
+	srcVer       uint64
+	style        TextStyle
+	opts         TextOpts
+	layout       *text.Layout
+	doc          *text.DocLayout
+	docBands     []docBandCache
+	segID        rt.SegmentID
+	segCtx       segEmitCtx
+	segCol       [4]float32
+	segOX, segOY float32
+	segLocalBnds geom.RectF
+	segLayout    *text.Layout
+	segW         float32
+	segHasBnds   bool
+	segValid     bool
+	docClipped   bool
+	spans        []TextSpan
+	selectable   bool
+	dirty        bool
+	hasSel       bool
+	selStart     int
+	selEnd       int
 }
 
 type transformNodeState struct {
@@ -392,32 +385,22 @@ type scopeSlot struct {
 	colorScratch    []colorExpr
 	floatScratch    []floatExpr
 	segID           rt.SegmentID
+	segCtx          segEmitCtx
 	segValid        bool
 	segHasBounds    bool
 	segHasLocalBnds bool
-	segHasClip      bool
 	segInsideClip   bool
 	segSkipped      bool
 	segAccessOn     bool
 	segDevOn        bool
 	segCanShift     bool
-	inDirtyLeaf     bool
-	segHasParentClp bool
-	segAxisClip     bool
 	segOriginX      float32
 	segOriginY      float32
 	segAbsX         float32
 	segAbsY         float32
-	segScale        float32
 	segZ            int32
-	segXF           uint16
-	segClipIdx      int32
-	segClip         geom.RectF
 	segBounds       geom.RectF
 	segLocalBounds  geom.RectF
-	segParentXF     scene.TransformGPU
-	segParentClip   scene.ClipNode
-	segAxisRect     [4]float32
 }
 
 func (ss *scopeSlot) hasBuilder() bool { return ss.fn != nil || ss.forRun != nil }

@@ -319,9 +319,9 @@ func TestEkestiLOCCeilingAndAntiPoisoningAudit(t *testing.T) {
 		{"internal/gpu/d3d12", locD3D12, 4200},
 		{"internal/gpu/software", locSW, 2400},
 		{"rt(!probe)", locRT, 7200},
-		{"ui(root)", locUIRoot, 16800},
-		{"ui(all)", locUIAll, 19000},
-		{"CoreEngineSlice", coreSlice, 43500},
+		{"ui(root)", locUIRoot, 16400},
+		{"ui(all)", locUIAll, 18800},
+		{"CoreEngineSlice", coreSlice, 43200},
 		{"internal/devhost", locDevHost, 5500},
 	}
 	for _, c := range checks {
