@@ -93,6 +93,7 @@ const (
 	sparseDropTarget
 	sparseOnLayout
 	sparseNegZParent
+	sparseHoverChannel
 	sparsePaintMask = sparseDraw | sparseImage | sparseSVG
 )
 

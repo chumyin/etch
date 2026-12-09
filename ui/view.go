@@ -59,6 +59,7 @@ type View struct {
 	brushes         map[NodeID]Brush
 	transforms      map[NodeID]*transformNodeState
 	colorBinds      map[NodeID]colorBindNode
+	hoverChannels   map[NodeID]hoverChannelBind
 	filters         map[NodeID]filterNodeState
 	grids           map[NodeID]gridTracksState
 	customs         map[NodeID]CustomLayout
@@ -166,6 +167,7 @@ type View struct {
 	dragSeq               uint64
 	portalSeq             uint32
 	vNow                  time.Duration
+	settleScopes          map[rt.ChannelID]settleScopeEntry
 	timersMu              sync.Mutex
 	timers                []*scheduledTimerSlot
 

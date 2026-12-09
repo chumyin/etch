@@ -14,7 +14,7 @@ import (
 // channelSlot is 100% Go-pointer-free so ChannelBank.slots triggers zero GC scan work.
 type channelSlot struct {
 	gen, kindVal, exprOpVal, scrollIdx int32
-	alive, active, dirty               bool
+	alive, active, dirty, notifySettle bool
 	kind                               ChannelKind
 	exprOp                             ExprOp
 	value, prevValue                   float32
@@ -79,10 +79,12 @@ type ChannelBank struct {
 	topoDirty bool
 	topoState []uint8
 
-	hoverBindByNode map[uint64]int
-	hoverLeases     []hoverLease
-	leasePool       []scene.ParamID
-	nextLeaseID     scene.ParamID
+	hoverBindByNode   map[uint64]int
+	hoverLeases       []hoverLease
+	hoverChannelBinds []int
+	hoverChanStates   map[uint64]bool
+	leasePool         []scene.ParamID
+	nextLeaseID       scene.ParamID
 
 	directBinds  []int
 	scrollBinds  []int
@@ -97,6 +99,7 @@ type ChannelBank struct {
 
 	retireRing      []retireEntry
 	retiredChannels []ChannelID
+	settledChannels []ChannelID
 	frameSeq        uint64
 
 	ActiveChannelCount int
@@ -111,6 +114,7 @@ func NewChannelBank() *ChannelBank {
 		inActive:        make([]bool, 1, 64),
 		scrolls:         make([]motion.ScrollState, 1, 8),
 		hoverBindByNode: make(map[uint64]int, 32),
+		hoverChanStates: make(map[uint64]bool, 16),
 		nextLeaseID:     50000,
 		lockedScales:    make(map[uint32]float32, 16),
 		prevXFBounds:    make(map[uint32]geom.RectF, 16),
@@ -200,6 +204,36 @@ func (b *ChannelBank) TakeRetiredChannels(dst []ChannelID) []ChannelID {
 	return dst
 }
 
+// SetNotifySettle arms or disarms a one-shot settle event when id becomes inactive.
+func (b *ChannelBank) SetNotifySettle(id ChannelID, enable bool) {
+	s, _ := b.resolve(id)
+	if s == nil {
+		return
+	}
+	if !enable {
+		s.notifySettle = false
+		return
+	}
+	if !s.active {
+		s.notifySettle = false
+		b.settledChannels = append(b.settledChannels, id)
+		return
+	}
+	s.notifySettle = true
+}
+
+// TakeSettledChannels appends channels that settled since the last drain to dst and clears the buffer.
+func (b *ChannelBank) TakeSettledChannels(dst []ChannelID) []ChannelID {
+	dst = append(dst, b.settledChannels...)
+	b.settledChannels = b.settledChannels[:0]
+	return dst
+}
+
+// HasHoverChannelBinds reports whether the current snapshot declares any Group/HoverFloat bindings.
+func (b *ChannelBank) HasHoverChannelBinds() bool {
+	return b != nil && len(b.hoverChannelBinds) > 0
+}
+
 // EnsureSlot registers a pre-assigned ChannelID allocated wait-free by L2.
 func (b *ChannelBank) EnsureSlot(id ChannelID, kind ChannelKind, initial float32) {
 	if !id.Valid() {
@@ -272,7 +306,7 @@ func (b *ChannelBank) Release(id ChannelID) bool {
 	if s == nil {
 		return false
 	}
-	s.alive, s.active = false, false
+	s.alive, s.active, s.notifySettle = false, false, false
 	b.publishSlot(slot)
 	if s.kind == ChanExpr {
 		b.topoDirty = true
@@ -419,9 +453,16 @@ func (b *ChannelBank) InstallSnapshot(snap *FrameSnapshot) {
 	clear(b.hoverBindByNode)
 	clear(b.flipCurr)
 	b.directBinds, b.scrollBinds = b.directBinds[:0], b.scrollBinds[:0]
+	b.hoverChannelBinds = b.hoverChannelBinds[:0]
 
 	for i := range snap.ChannelBinds {
 		cb := &snap.ChannelBinds[i]
+		if cb.TargetKind == TargetHoverChannel {
+			if cb.NodeID != 0 && cb.Channel.Valid() {
+				b.hoverChannelBinds = append(b.hoverChannelBinds, i)
+			}
+			continue
+		}
 		hasCh := cb.Channel != 0 || cb.ChannelY != 0 || cb.ChannelScale != 0 || cb.ChannelRot != 0
 		if cb.EventMask != EventDirect && !hasCh && cb.NodeID != 0 {
 			b.hoverBindByNode[cb.NodeID] = i
@@ -465,13 +506,50 @@ func (b *ChannelBank) InstallSnapshot(snap *FrameSnapshot) {
 		kept = append(kept, hl)
 	}
 	b.hoverLeases = kept
+	if len(b.hoverChannelBinds) == 0 {
+		if len(b.hoverChanStates) > 0 {
+			clear(b.hoverChanStates)
+		}
+	} else {
+		for nid := range b.hoverChanStates {
+			alive := false
+			for _, bindIdx := range b.hoverChannelBinds {
+				if snap.ChannelBinds[bindIdx].NodeID == nid {
+					alive = true
+					break
+				}
+			}
+			if !alive {
+				delete(b.hoverChanStates, nid)
+			}
+		}
+	}
 	b.flipPrev, b.flipCurr = b.flipCurr, b.flipPrev
 }
 
 // SetHoverTarget notifies L1's Transient Hover Leasing of the currently hovered node.
 func (b *ChannelBank) SetHoverTarget(snap *FrameSnapshot, hoveredNode uint64, hoveredGen uint32) bool {
+	if hoveredNode == 0 {
+		return b.setHoverChainWithGen(snap, nil, hoveredGen)
+	}
+	var one [1]uint64
+	one[0] = hoveredNode
+	return b.setHoverChainWithGen(snap, one[:], hoveredGen)
+}
+
+// SetHoverChain updates Transient Hover Leasing for the top hovered node and drives
+// Group/HoverFloat ChannelBinds for any node present anywhere in hoveredChain.
+func (b *ChannelBank) SetHoverChain(snap *FrameSnapshot, hoveredChain []uint64) bool {
+	return b.setHoverChainWithGen(snap, hoveredChain, 0)
+}
+
+func (b *ChannelBank) setHoverChainWithGen(snap *FrameSnapshot, hoveredChain []uint64, hoveredGen uint32) bool {
 	if snap == nil {
 		return false
+	}
+	var hoveredNode uint64
+	if len(hoveredChain) > 0 {
+		hoveredNode = hoveredChain[0]
 	}
 	woke, found := false, false
 	for i := range b.hoverLeases {
@@ -507,6 +585,36 @@ func (b *ChannelBank) SetHoverTarget(snap *FrameSnapshot, hoveredNode uint64, ho
 		}
 	}
 	b.ActiveHoverLeases = len(b.hoverLeases)
+
+	for _, bindIdx := range b.hoverChannelBinds {
+		if bindIdx >= len(snap.ChannelBinds) {
+			continue
+		}
+		cb := snap.ChannelBinds[bindIdx]
+		nowHovered := false
+		for _, id := range hoveredChain {
+			if id == cb.NodeID {
+				nowHovered = true
+				break
+			}
+		}
+		if b.hoverChanStates[cb.NodeID] != nowHovered {
+			b.hoverChanStates[cb.NodeID] = nowHovered
+			target := float32(0)
+			if nowHovered {
+				target = 1
+			}
+			if cb.SpringStiffness <= 0 {
+				b.Set(cb.Channel, target)
+			} else {
+				b.Animate(cb.Channel, target, AnimSpec{
+					Kind:   ChanSpring,
+					Spring: motion.SpringSpec{Stiffness: float64(cb.SpringStiffness), Damping: float64(cb.SpringDamping), Mass: float64(cb.SpringMass)},
+				})
+			}
+			woke = true
+		}
+	}
 	return woke
 }
 
@@ -559,6 +667,10 @@ func (b *ChannelBank) StepAll(dt time.Duration, reducedMotion bool) bool {
 			keptActive = append(keptActive, slot)
 		} else {
 			b.inActive[slot] = false
+			if s.notifySettle {
+				s.notifySettle = false
+				b.settledChannels = append(b.settledChannels, MakeChannelID(slot, uint32(s.gen)))
+			}
 		}
 	}
 	b.activeList = keptActive

@@ -155,6 +155,9 @@ func (v *View) clearSparseNodeState(id NodeID, mask uint32) {
 	if mask&sparseOnLayout != 0 {
 		delSparse(v.onLayouts, id)
 	}
+	if mask&sparseHoverChannel != 0 {
+		delSparse(v.hoverChannels, id)
+	}
 }
 
 func (v *View) freeScope(scID ScopeID) {
@@ -181,8 +184,13 @@ func (v *View) freeScope(scID ScopeID) {
 	}
 	if v.surf != nil {
 		for i := range ss.motions {
-			if ss.motions[i].ch.Valid() {
-				v.surf.ReleaseChannel(ss.motions[i].ch)
+			if ch := ss.motions[i].ch; ch.Valid() {
+				if v.settleScopes != nil {
+					if e, ok := v.settleScopes[ch]; ok && e.scope == scID {
+						delete(v.settleScopes, ch)
+					}
+				}
+				v.surf.ReleaseChannel(ch)
 			}
 		}
 	}

@@ -33,13 +33,13 @@ func ScopeWhen(c *Ctx, dirty bool, fn func(*Ctx)) {
 	scopeWithNodeKey(c, 0, dirty, fn)
 }
 
-func scopeWithNodeKey(c *Ctx, nk NodeKey, dirty bool, fn func(*Ctx)) {
+func scopeWithNodeKey(c *Ctx, nk NodeKey, dirty bool, fn func(*Ctx)) Handle {
 	if fn == nil {
-		return
+		return Handle{}
 	}
 	if c == nil || c.v == nil {
 		fn(c)
-		return
+		return Handle{}
 	}
 	v := c.v
 	parentNode := c.curParent
@@ -90,10 +90,11 @@ func scopeWithNodeKey(c *Ctx, nk NodeKey, dirty bool, fn func(*Ctx)) {
 
 	if !isNew && !ss.dirty && !dirty && !c.forceRebuild {
 		// Clean child scope: preserve its entire retained subtree without executing fn.
-		return
+		return Handle{c: c, id: id}
 	}
 
 	v.runScopeBuild(c, scID, false)
+	return Handle{c: c, id: id}
 }
 
 func findUseSlot(ss *scopeSlot, nk NodeKey) int {

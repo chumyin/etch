@@ -162,6 +162,9 @@ func (v *View) handleL1Event(e rt.Event) {
 			v.setFocusedNode(target, FocusOpts{Quiet: true, PreventScroll: true}, false)
 		}
 		return
+	case rt.EventKindChannelSettled:
+		v.onChannelSettled(e.Channel)
+		return
 	}
 	suppress := v.suppressNextTextInput
 	v.suppressNextTextInput = false

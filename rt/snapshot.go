@@ -65,6 +65,7 @@ const (
 	TargetClipRect
 	TargetClipRadii
 	TargetLayerOpacity
+	TargetHoverChannel
 )
 
 // ExprOp selects a topological expression operator on ChanExpr slots.
@@ -167,6 +168,7 @@ const (
 	EventKindFocus
 	EventKindScroll
 	EventKindModalDismiss
+	EventKindChannelSettled
 )
 
 // Event delivers an interactive UI event from L1 to L2 without blocking L1 frame stepping.
@@ -174,6 +176,7 @@ type Event struct {
 	Kind      EventKind
 	NodeID    uint64
 	NodeGen   uint32
+	Channel   ChannelID
 	Input     input.SurfaceEvent
 	RouterRes hit.RouterResult
 }

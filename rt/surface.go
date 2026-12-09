@@ -45,6 +45,7 @@ const (
 	cmdSetExpr
 	cmdConfigScroll
 	cmdApplyWheel
+	cmdSetNotifySettle
 )
 
 type chanCmd struct {
@@ -150,6 +151,8 @@ type Surface struct {
 	vpRing         [viewportRingSize]ViewportNeed
 	vpHead, vpTail atomic.Uint64
 	retiredID      []ChannelID
+	settledChans   []ChannelID
+	hoverChainTmp  []uint64
 
 	wakeFn         func()
 	wakeDrawableFn func()
@@ -619,6 +622,10 @@ func (s *Surface) ApplyWheel(id ChannelID, delta float32, precise bool, phase in
 	return s.pushCmd(chanCmd{op: cmdApplyWheel, id: id, val: delta, precise: precise, phase: phase}, true)
 }
 
+func (s *Surface) SetChannelNotifySettle(id ChannelID, enable bool) bool {
+	return s.pushCmd(chanCmd{op: cmdSetNotifySettle, id: id, precise: enable}, false)
+}
+
 // Resize updates surface logical DIP dimensions & scale, forcing a full redraw.
 func (s *Surface) Resize(w, h, scale float32) {
 	if scale <= 0 {
@@ -742,7 +749,14 @@ func (s *Surface) HandleEvent(ev input.SurfaceEvent, now time.Duration) input.Ev
 		vp := geom.RectF{W: float64(s.width), H: float64(s.height)}
 		res := s.router.Handle(ev, s.hitIdx, s.workScene.Transforms, s.workScene.Clips, vp)
 		if s.curSnap != nil && res.HoverChanged {
-			if s.bank.SetHoverTarget(s.curSnap, s.router.Hovered(), 0) {
+			var hoverChanged bool
+			if s.bank.HasHoverChannelBinds() {
+				s.hoverChainTmp = s.router.HoveredChain(s.hoverChainTmp[:0])
+				hoverChanged = s.bank.SetHoverChain(s.curSnap, s.hoverChainTmp)
+			} else {
+				hoverChanged = s.bank.SetHoverTarget(s.curSnap, s.router.Hovered(), 0)
+			}
+			if hoverChanged {
 				s.dirtyRender = true
 				s.wake()
 			}
@@ -832,6 +846,10 @@ func (s *Surface) StepFrame(dt, now time.Duration) (rendered bool, err error) {
 		animStart = time.Now()
 	}
 	animating := s.bank.StepAll(dt, s.reducedMotion)
+	s.settledChans = s.bank.TakeSettledChannels(s.settledChans[:0])
+	for _, ch := range s.settledChans {
+		s.pushEvent(Event{Kind: EventKindChannelSettled, Channel: ch})
+	}
 	motionHint := animating || s.pacer.ScrollGestureActive(now)
 	bankChanged := s.bank.HasPendingChanges()
 	mutated, damage := s.bank.ApplyToScene(s.curSnap, &s.workScene, &s.dirty)
@@ -1043,6 +1061,8 @@ func (s *Surface) drainCmds() bool {
 			changed = s.bank.ConfigureScroll(cmd.id, cmd.scrollSpec) || changed
 		case cmdApplyWheel:
 			changed = s.bank.ApplyWheel(cmd.id, cmd.val, cmd.precise, cmd.phase) || changed
+		case cmdSetNotifySettle:
+			s.bank.SetNotifySettle(cmd.id, cmd.precise)
 		}
 	}
 }

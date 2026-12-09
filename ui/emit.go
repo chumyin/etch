@@ -1258,6 +1258,29 @@ func (v *View) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 		hasHandler := in != nil && (in.hasInput || in.onClick != nil || in.onPointerDown != nil || in.onHover != nil || in.onKeyDown != nil || in.onFocus != nil || in.onBlur != nil || in.focusable)
 		v.enc.AddHit(uint64(id), hdr.Gen, rect, hitFlags, effZ, hdr.Cursor, hasHandler)
 	}
+	if hdr.SparseMask&sparseHoverChannel != 0 {
+		if hc, ok := v.hoverChannels[id]; ok && hc.ch.Valid() {
+			var stiff, damp, mass float32
+			if !hc.spec.Instant {
+				stiff = float32(hc.spec.Stiffness)
+				damp = float32(hc.spec.Damping)
+				mass = float32(hc.spec.Mass)
+				if stiff <= 0 {
+					stiff, damp, mass = 380, 32, 1
+				}
+			}
+			v.enc.BindChannel(rt.ChannelBind{
+				TargetKind:      rt.TargetHoverChannel,
+				NodeID:          uint64(id),
+				NodeGen:         hdr.Gen,
+				Channel:         hc.ch,
+				SpringStiffness: stiff,
+				SpringDamping:   damp,
+				SpringMass:      mass,
+				Bounds:          rect,
+			})
+		}
+	}
 
 	if hdr.Flags&nodeFlagAnchor != 0 {
 		v.enc.AddAnchor(uint64(id), rect, effZ, true)
