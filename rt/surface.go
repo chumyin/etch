@@ -152,7 +152,9 @@ type Surface struct {
 	wakeFn         func()
 	wakeDrawableFn func()
 	postWakeFn     func()
+	postFrameNowFn func()
 	wakePosted     atomic.Bool
+	frameNowPosted atomic.Bool
 	lastMotionHint bool
 	onEvent        func(Event)
 	onViewportNeed func(ViewportNeed)
@@ -197,7 +199,29 @@ func NewSurface(r gpu.Renderer, w, h, scale float32) *Surface {
 		width: w, height: h, scale: scale,
 	}
 	s.cmds.init()
-	s.wakeDrawableFn = s.wake
+	s.postFrameNowFn = func() {
+		s.frameNowPosted.Store(false)
+		if c := s.connPtr.Load(); c != nil && c.Surface != nil {
+			c.Surface.FrameNow()
+		}
+	}
+	s.wakeDrawableFn = func() {
+		if s.wakeFn != nil {
+			s.wakeFn()
+			return
+		}
+		conn := s.connPtr.Load()
+		if conn == nil || conn.Surface == nil {
+			return
+		}
+		if conn.Post != nil {
+			if s.frameNowPosted.CompareAndSwap(false, true) {
+				conn.Post(s.postFrameNowFn)
+			}
+			return
+		}
+		conn.Surface.FrameNow()
+	}
 	s.postWakeFn = func() {
 		s.wakePosted.Store(false)
 		if c := s.connPtr.Load(); c != nil && c.Surface != nil {

@@ -58,11 +58,13 @@ func (m *mockRenderer) Destroy()                         {}
 type mockDriverSurface struct {
 	driver.Surface
 	requests     []input.FrameUrgency
+	frameNows    int
 	accessTrees  int
 	accessDeltas int
 }
 
 func (m *mockDriverSurface) RequestFrame(u input.FrameUrgency) { m.requests = append(m.requests, u) }
+func (m *mockDriverSurface) FrameNow()                         { m.frameNows++ }
 func (m *mockDriverSurface) UpdateAccessibility(t *driver.AccessTree) {
 	m.accessTrees++
 }
@@ -373,6 +375,9 @@ func TestSurfaceLiveContinuationMotionHintAndFrameWaiter(t *testing.T) {
 	<-done
 	if postCount.Load() <= postsBefore {
 		t.Fatalf("expected off-thread wake callback to marshal via Conn.Post")
+	}
+	if ms.frameNows == 0 {
+		t.Fatalf("expected deferred drawable wake callback to invoke FrameNow(), got %d", ms.frameNows)
 	}
 
 	// Settle tween -> verify motion hint transitions true -> false and idle stops requesting frames.
