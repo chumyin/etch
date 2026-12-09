@@ -60,7 +60,7 @@ func TestStoreRefreshAllTabsAndActions(t *testing.T) {
 				{ID: 1, Kind: "Col", SegmentID: 10, Visible: true},
 				{ID: 2, Parent: 1, Kind: "Text", Text: "Hello", TestID: "greeting", Visible: true},
 			},
-			"node overrides": ctl.NodeOverrideResult{
+			"node override": ctl.NodeOverrideResult{
 				Active: []ctl.NodeOverridePatch{{NodeID: 2}},
 			},
 			ctl.CmdWarnings: ctl.DevWarningsResult{Total: 1},

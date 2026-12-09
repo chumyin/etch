@@ -25,6 +25,7 @@ type ViewOptions struct {
 	RespectTextScale *bool
 	Context          context.Context
 	DisableTasks     bool
+	DisableDevControl bool
 	AsyncL2          bool
 	SyncL2           bool
 }

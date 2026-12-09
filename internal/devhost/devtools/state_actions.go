@@ -136,9 +136,9 @@ func (s *Store) ClearNodeOverride(nodeID uint64) {
 		if cli == nil {
 			return
 		}
-		cmd := "node override clear"
+		cmd := "node clear"
 		if nodeID != 0 {
-			cmd = fmt.Sprintf("node override clear %d", nodeID)
+			cmd = fmt.Sprintf("node reset %d", nodeID)
 		}
 		var res ctl.NodeOverrideResult
 		if err := cli.DoJSON(cmd, &res); err == nil {

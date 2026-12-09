@@ -641,6 +641,10 @@ func (b *ctlBridge) handleCapture(args []string, _ string) (any, error) {
 		if len(args) < 2 {
 			return nil, errors.New("usage: capture scrub <id> [maxItems [maxSpans]]")
 		}
+		if args[1] == "exit" || args[1] == "off" {
+			b.h.ExitScrub()
+			return map[string]any{"scrubbing": false}, nil
+		}
 		id, err := strconv.ParseUint(args[1], 10, 64)
 		if err != nil {
 			return nil, fmt.Errorf("invalid capture id %q", args[1])

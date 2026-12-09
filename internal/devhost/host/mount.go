@@ -108,7 +108,8 @@ type mountManager struct {
 	asyncMu      sync.Mutex
 	asyncQueue   []mountAsyncTask
 
-	// External DevTools window state — main-thread owned.
+	// External DevTools window state (guarded by mainMu).
+	mainMu   sync.Mutex
 	winGen   atomic.Uint64
 	devWin   driver.Window
 	devView  *ui.View
@@ -299,14 +300,18 @@ func (m *mountManager) pokeDevToolsUI() {
 	}
 	m.h.scheduleOverlayComposite()
 	m.h.postMain(func() {
-		if m.devView != nil {
-			m.devView.RebuildFrame()
-			if m.devWin != nil {
-				if surf := m.devWin.Surface(); surf != nil {
+		m.mainMu.Lock()
+		view := m.devView
+		win := m.devWin
+		if view != nil {
+			view.RebuildFrame()
+			if win != nil {
+				if surf := win.Surface(); surf != nil {
 					surf.RequestFrame(driver.FrameImmediate)
 				}
 			}
 		}
+		m.mainMu.Unlock()
 	})
 }
 

@@ -1,0 +1,369 @@
+package host
+
+import (
+	"fmt"
+	"path/filepath"
+	"runtime"
+	"testing"
+	"time"
+
+	"github.com/ekesti/etch/gfx/scene"
+	"github.com/ekesti/etch/internal/devhost/client"
+	"github.com/ekesti/etch/internal/devhost/devtools"
+	"github.com/ekesti/etch/internal/devhost/proto"
+	"github.com/ekesti/etch/internal/gpu/software"
+	"github.com/ekesti/etch/internal/os/driver"
+	"github.com/ekesti/etch/internal/os/mock"
+	"github.com/ekesti/etch/rt"
+	"github.com/ekesti/etch/rt/probe"
+	"github.com/ekesti/etch/rt/probe/ctl"
+	"github.com/ekesti/etch/sys/input"
+	"github.com/ekesti/etch/ui"
+)
+
+func waitUntil(t *testing.T, timeout time.Duration, cond func() bool, msg string) {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		if cond() {
+			return
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Fatalf("timed out waiting: %s", msg)
+}
+
+func openMockWindowsCount(b *mock.Backend) int {
+	n := 0
+	for _, w := range b.Windows() {
+		if w != nil && !w.IsClosed() {
+			n++
+		}
+	}
+	return n
+}
+
+func toggleShortcutEvent() driver.SurfaceEvent {
+	mods := input.ModCtrl | input.ModShift
+	if runtime.GOOS == "darwin" {
+		mods = input.ModSuper | input.ModAlt
+	}
+	return driver.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyI, Mods: mods}
+}
+
+func TestDevToolsHostFullE2EMountsTabsPickerOverrideScrubAndVault(t *testing.T) {
+	rec := probe.Default()
+	prevMask := rec.Mask()
+	rec.SetMask(probe.MaskAll)
+	defer rec.SetMask(prevMask)
+
+	upAddr := shortSocketAddr(t)
+	t.Setenv("ETCH_PROBE_ADDR", upAddr)
+	upSrv, err := ctl.StartEnv(rec)
+	if err != nil || upSrv == nil {
+		t.Fatalf("ctl.StartEnv upstream: %v", err)
+	}
+	defer func() { _ = ctl.CloseActive() }()
+
+	mockB := mock.New()
+	mockB.AttachedPanelSupported = true
+	shmDir := t.TempDir()
+
+	// Process B upstream ui.View (automatically registers L2/L1 ctl handlers on upSrv).
+	appSW := software.NewRenderer(360, 220, 1)
+	defer appSW.Destroy()
+	appView := ui.NewHeadlessView(appSW, 360, 220, 1, func(c *ui.Ctx) {
+		ui.Col(c).W(ui.Px(360)).H(ui.Px(220)).PadAll(12).Gap(8).Body(func() {
+			ui.Box(c).TestID("hero-card").W(ui.Px(200)).H(ui.Px(90)).Bg(ui.Hex(0x2d2c3b)).Radius(8).
+				OnClick(func(*ui.InputEvent) {})
+			ui.Text(c, "Hello Lavender", ui.TextStyle{Size: 13}).TestID("hero-title")
+		})
+	}, ui.ViewOptions{AsyncL2: true})
+	defer appView.Detach()
+	appView.Dev().SetDiagnostics(true)
+	_, _ = appView.StepFrame(16*time.Millisecond, 16*time.Millisecond)
+
+	var heroID uint64
+	waitUntil(t, 2*time.Second, func() bool {
+		var nodes []ui.DevNodeInfo
+		cl, err := ctl.Dial(upSrv.Addr())
+		if err != nil {
+			return false
+		}
+		_ = cl.DoJSON("tree", &nodes)
+		_ = cl.Close()
+		for _, n := range nodes {
+			if n.TestID == "hero-card" {
+				heroID = uint64(n.ID)
+				return true
+			}
+		}
+		return false
+	}, "hero-card DevNode from AsyncL2 view")
+	if heroID == 0 {
+		t.Fatal("expected Process B hero-card DevNode")
+	}
+
+	liveHost, err := New(Config{
+		Backend:         mockB,
+		Addr:            shortSocketAddr(t),
+		CtlAddr:         shortSocketAddr(t),
+		UpstreamCtlAddr: upSrv.Addr(),
+		SHMDir:          shmDir,
+		GPUPref:         "software",
+		AppName:         "HostFullE2E",
+		ShowDiff:        true,
+		AlwaysShowPill:  true,
+	})
+	if err != nil {
+		t.Fatalf("host.New: %v", err)
+	}
+	hostErr := make(chan error, 1)
+	go func() { hostErr <- liveHost.Run() }()
+	defer func() {
+		liveHost.Quit()
+		<-hostErr
+	}()
+
+	// Connect Process B #1 client and create persistent window + Vault state + ETCHFRM2 frame.
+	cli1 := client.NewBackend(liveHost.Addr())
+	if err := cli1.Init(&noopAppHandler{}, driver.AppOptions{Name: "App1"}); err != nil {
+		t.Fatalf("cli1.Init: %v", err)
+	}
+	win1, err := cli1.NewWindow(&driver.WindowOptions{Title: "App1", Width: 360, Height: 220, Surface: true}, &noopWinHandler{})
+	if err != nil {
+		t.Fatalf("cli1.NewWindow: %v", err)
+	}
+	if err := cli1.StatePut("session:counter", []byte(`{"count":7}`)); err != nil {
+		t.Fatalf("StatePut: %v", err)
+	}
+
+	rr := client.NewRenderer(win1.Surface().(driver.RenderHost))
+	surf := rt.NewSurface(rr, 360, 220, 1)
+	snap := rt.FrameSnapshot{
+		SnapGen: 1,
+		Scene: scene.GPUScene{
+			SnapGen:      1,
+			LayoutWidth:  360,
+			LayoutHeight: 220,
+			Scale:        1,
+			ClearColor:   [4]float32{0.08, 0.09, 0.11, 1},
+			Items: []scene.Item{
+				{
+					Geom:    [4]float32{12, 12, 200, 90},
+					Color0:  [4]float32{0.20, 0.22, 0.35, 1},
+					Kind:    scene.PackItemKind(scene.KindRect, 0, 0),
+					ClipIdx: scene.ClipNone,
+					XFFlags: scene.PackXFFlags(0, scene.FlagOpaqueRect),
+				},
+			},
+			Bounds: []scene.CullBounds{
+				{LX0: 12, LY0: 12, LX1: 212, LY1: 102, XFFlags: scene.PackXFFlags(0, scene.FlagOpaqueRect)},
+			},
+			Params:     []scene.ParamEntry{{Color: [4]float32{0.20, 0.22, 0.35, 1}}},
+			Transforms: []scene.TransformGPU{scene.TransformGPUFrom2D(scene.IdentityTransform(), 1, true)},
+			Clips:      []scene.ClipNode{{Rect: [4]float32{0, 0, 360, 220}, ParentIdx: scene.ClipNone}},
+			Spans:      []scene.SpanDesc{{FirstItem: 0, ItemCount: 1, LayerOpIdx: -1, DepthBiasPassA: true}},
+		},
+		DevItemToNode: []uint64{heroID},
+	}
+	rr.SetDevItemToNode(snap.DevItemToNode)
+	rr.SetTelemetry(proto.FrameTelemetry{GlyphRunCount: 1, ActiveChannels: 2, ActiveHoverLeases: 1})
+	b1 := surf.AcquireCommit()
+	rt.CommitFromSnapshot(b1, &snap, 1)
+	surf.PublishCommit(b1)
+	if rendered, err := surf.StepFrame(16*time.Millisecond, 16*time.Millisecond); !rendered || err != nil {
+		t.Fatalf("StepFrame failed: rendered=%v err=%v", rendered, err)
+	}
+	waitUntil(t, 2*time.Second, func() bool {
+		_, _, w, ht, ok := liveHost.LastPixels()
+		return ok && w == 360 && ht == 220
+	}, "host rendered first ETCHFRM2 frame with overlay pill")
+
+	// 1. Toggle DevTools via keyboard shortcut -> MountAttachedPanel creates companion window.
+	if out := liveHost.SurfaceEvent(toggleShortcutEvent()); out != driver.OutcomeHandled {
+		t.Fatalf("expected DevTools toggle shortcut handled, got %v", out)
+	}
+	waitUntil(t, 2*time.Second, func() bool {
+		return liveHost.mount.IsOpen() && openMockWindowsCount(mockB) == 2
+	}, "AttachedPanel companion window opened")
+
+	// Parent Move/Resize keeps AttachedPanel synced cleanly.
+	liveHost.Moved()
+	liveHost.Resized()
+
+	// Switch to DetachedWindow, then InWindow Drawer via mount set ctl command.
+	hostCtl, err := ctl.Dial(liveHost.CtlAddr())
+	if err != nil {
+		t.Fatalf("ctl.Dial host: %v", err)
+	}
+	defer hostCtl.Close()
+
+	var mc ctl.MountConfig
+	if err := hostCtl.DoJSON(`mount set {"mode":"detached_window","open":true,"width":480,"height":540}`, &mc); err != nil {
+		t.Fatalf("mount set detached: %v", err)
+	}
+	if mc.Mode != ctl.MountDetachedWindow || !mc.Open {
+		t.Fatalf("expected detached_window open, got %+v", mc)
+	}
+	if err := hostCtl.DoJSON(`mount set {"mode":"in_window","edge":"bottom","open":true,"width":360,"height":180}`, &mc); err != nil {
+		t.Fatalf("mount set in_window: %v", err)
+	}
+	waitUntil(t, 2*time.Second, func() bool {
+		return openMockWindowsCount(mockB) == 1 && liveHost.mount.Config().Mode == ctl.MountInWindow
+	}, "switched cleanly back to InWindow drawer")
+
+	// 2. Render Workbench across ALL 5 tabs against live Process A+B and verify AuditLayout == 0 issues.
+	st := liveHost.mount.Store()
+	st.RefreshMask(devtools.RefreshMaskAll)
+	waitUntil(t, 2*time.Second, func() bool {
+		_, ok := st.GetNode(heroID)
+		return ok
+	}, "devtools.Store loaded upstream hero node")
+
+	wbSW := software.NewRenderer(800, 560, 1)
+	defer wbSW.Destroy()
+	wbView := ui.NewHeadlessView(wbSW, 800, 560, 1, func(c *ui.Ctx) {
+		devtools.RenderView(c, st)
+	}, ui.ViewOptions{SyncL2: true, DisableDevControl: true})
+	defer wbView.Detach()
+
+	for _, tab := range []devtools.TabID{devtools.TabElements, devtools.TabL1, devtools.TabPerf, devtools.TabControls, devtools.TabVault} {
+		st.ActiveTab.Set(tab)
+		st.RefreshMask(devtools.RefreshMaskTab)
+		if tab == devtools.TabPerf {
+			for _, sub := range []string{"timeline", "scrubber", "jank", "xray", "pixel", "tasks", "atlas"} {
+				st.PerfSubView.Set(sub)
+				wbView.RebuildFrame()
+				_, _ = wbView.StepFrame(16*time.Millisecond, 16*time.Millisecond)
+				if rep := wbView.Dev().AuditLayout(); len(rep.Issues) > 0 {
+					t.Fatalf("Perf/%s AuditLayout issues: %+v", sub, rep.Issues)
+				}
+			}
+			continue
+		}
+		if tab == devtools.TabElements {
+			for _, lens := range []devtools.TreeLens{devtools.LensL2, devtools.LensL1, devtools.LensL0} {
+				st.ActiveLens.Set(lens)
+				wbView.RebuildFrame()
+				_, _ = wbView.StepFrame(16*time.Millisecond, 16*time.Millisecond)
+				if rep := wbView.Dev().AuditLayout(); len(rep.Issues) > 0 {
+					t.Fatalf("Elements/lens=%v AuditLayout issues: %+v", lens, rep.Issues)
+				}
+			}
+			continue
+		}
+		wbView.RebuildFrame()
+		_, _ = wbView.StepFrame(16*time.Millisecond, 16*time.Millisecond)
+		if rep := wbView.Dev().AuditLayout(); len(rep.Issues) > 0 {
+			t.Fatalf("Tab=%v AuditLayout issues: %+v", tab, rep.Issues)
+		}
+	}
+
+	// 3. Picker hover + click selects heroID + Esc cancels cleanly.
+	liveHost.picker.SetActive(true)
+	liveHost.SurfaceEvent(driver.SurfaceEvent{Kind: input.PointerMove, X: 60, Y: 50})
+	liveHost.SurfaceEvent(driver.SurfaceEvent{Kind: input.PointerDown, X: 60, Y: 50, Button: 1})
+	if st.SelectedNodeID.Peek() != heroID || liveHost.picker.Active() {
+		t.Fatalf("expected picker click to select heroID=%d and deactivate; selected=%d active=%v", heroID, st.SelectedNodeID.Peek(), liveHost.picker.Active())
+	}
+	liveHost.picker.SetActive(true)
+	liveHost.SurfaceEvent(driver.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyEscape})
+	if liveHost.picker.Active() {
+		t.Fatal("expected Esc to deactivate HostPicker")
+	}
+
+	// 4. Live node override apply + reset round-trip through Host ctlBridge -> Process B.
+	op := float32(0.45)
+	st.ApplyNodeOverride(ctl.NodeOverridePatch{NodeID: heroID, Opacity: &op})
+	waitUntil(t, 2*time.Second, func() bool {
+		var nodes []ui.DevNodeInfo
+		if err := hostCtl.DoJSON("tree", &nodes); err != nil {
+			return false
+		}
+		for _, n := range nodes {
+			if uint64(n.ID) == heroID && n.OverrideActive {
+				return true
+			}
+		}
+		return false
+	}, "Process B received live override")
+	st.ClearNodeOverride(heroID)
+	waitUntil(t, 2*time.Second, func() bool {
+		var nodes []ui.DevNodeInfo
+		if err := hostCtl.DoJSON("tree", &nodes); err != nil {
+			return false
+		}
+		for _, n := range nodes {
+			if uint64(n.ID) == heroID && !n.OverrideActive {
+				return true
+			}
+		}
+		return false
+	}, "Process B cleared live override")
+
+	// 5. Frame capture + .etch-snap bundle export + live scrub & exit.
+	var caps []ctl.FrameCaptureSummary
+	if err := hostCtl.DoJSON("capture", &caps); err != nil || len(caps) == 0 {
+		t.Fatalf("capture failed: err=%v caps=%+v", err, caps)
+	}
+	snapPath := filepath.Join(t.TempDir(), "host-e2e.etch-snap")
+	if err := liveHost.WriteSnapBundle(snapPath); err != nil {
+		t.Fatalf("WriteSnapBundle: %v", err)
+	}
+	if resp, err := hostCtl.Command(fmt.Sprintf("capture scrub %d 1 1", caps[len(caps)-1].CaptureID)); err != nil || !resp.OK {
+		t.Fatalf("capture scrub failed: err=%v resp=%+v", err, resp)
+	}
+	if resp, err := hostCtl.Command("capture exit"); err != nil || !resp.OK {
+		t.Fatalf("capture scrub exit failed: err=%v resp=%+v", err, resp)
+	}
+
+	// 6. StateVault persistence across Process B disconnect & reconnect.
+	cli1.Quit()
+	waitUntil(t, 2*time.Second, func() bool { return !liveHost.ActiveClientConnected() }, "Process B #1 disconnected")
+
+	cli2 := client.NewBackend(liveHost.Addr())
+	if err := cli2.Init(&noopAppHandler{}, driver.AppOptions{Name: "App2"}); err != nil {
+		t.Fatalf("cli2.Init: %v", err)
+	}
+	defer cli2.Quit()
+	gotVault, ok, err := cli2.StateGet("session:counter")
+	if err != nil || !ok || string(gotVault) != `{"count":7}` {
+		t.Fatalf("expected surviving StateVault entry across reload: ok=%v err=%v val=%q", ok, err, string(gotVault))
+	}
+}
+
+func TestMountManagerAttachedPanelFallbackWhenUnsupported(t *testing.T) {
+	t.Parallel()
+	mockB := mock.New()
+	mockB.AttachedPanelSupported = false
+	liveHost, err := New(Config{
+		Backend: mockB,
+		Addr:    shortSocketAddr(t),
+		CtlAddr: shortSocketAddr(t),
+		SHMDir:  t.TempDir(),
+		GPUPref: "software",
+	})
+	if err != nil {
+		t.Fatalf("host.New: %v", err)
+	}
+	hostErr := make(chan error, 1)
+	go func() { hostErr <- liveHost.Run() }()
+	defer func() {
+		liveHost.Quit()
+		<-hostErr
+	}()
+
+	actual, err := liveHost.mount.SetConfig(ctl.MountConfig{
+		Mode:   ctl.MountAttachedPanel,
+		Open:   true,
+		Width:  360,
+		Height: 500,
+	})
+	if err != nil {
+		t.Fatalf("SetConfig: %v", err)
+	}
+	if actual.Mode != ctl.MountInWindow || !actual.Open {
+		t.Fatalf("expected MountAttachedPanel to fall back to MountInWindow when unsupported, got %+v", actual)
+	}
+}

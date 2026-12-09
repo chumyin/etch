@@ -184,7 +184,12 @@ func (b *ctlBridge) handleAuditParity(_ []string, _ string) (any, error) {
 
 	mPix := make([]byte, pw*ph*4)
 	sPix := make([]byte, pw*ph*4)
-	mStride, mw, mh, mOK := mr.Readback(mPix)
+	mRR, hasMRR := any(mr).(gpu.ReadbackRenderer)
+	var mStride, mw, mh int
+	var mOK bool
+	if hasMRR {
+		mStride, mw, mh, mOK = mRR.Readback(mPix)
+	}
 	sStride, sw, sh, sOK := sr.Readback(sPix)
 	if !mOK || !sOK || mw != sw || mh != sh {
 		out.Note = "offscreen readback unavailable"

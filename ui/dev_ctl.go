@@ -31,7 +31,7 @@ func SetParityAuditor(fn func(v *View, maxDelta float64) error) {
 }
 
 func (v *View) attachDevControl() {
-	if v == nil || v.dev == nil || v.detached.Load() || ctl.Active() == nil {
+	if v == nil || v.dev == nil || v.detached.Load() || v.opts.DisableDevControl || ctl.Active() == nil {
 		return
 	}
 	d := v.dev

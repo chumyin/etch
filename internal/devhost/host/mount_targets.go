@@ -47,8 +47,11 @@ func (m *mountManager) applyEffectiveOnMain(eff ctl.MountConfig) {
 	m.mu.Lock()
 	closed := m.closed
 	m.mu.Unlock()
+	m.mainMu.Lock()
+	defer m.mainMu.Unlock()
+
 	if closed || !eff.Open || eff.Mode == ctl.MountInWindow {
-		m.closeExternalWindowOnMain()
+		m.closeExternalWindowLocked()
 		return
 	}
 
@@ -59,7 +62,7 @@ func (m *mountManager) applyEffectiveOnMain(eff ctl.MountConfig) {
 
 	if eff.Mode == ctl.MountAttachedPanel {
 		if parentWin == nil || !driver.SupportsAttachedPanel(b) {
-			m.closeExternalWindowOnMain()
+			m.closeExternalWindowLocked()
 			m.fallbackInWindow(eff)
 			return
 		}
@@ -70,8 +73,8 @@ func (m *mountManager) applyEffectiveOnMain(eff ctl.MountConfig) {
 			m.devWin.ShowInactive()
 			return
 		}
-		m.closeExternalWindowOnMain()
-		if err := m.openExternalWindowOnMain(eff, true); err != nil {
+		m.closeExternalWindowLocked()
+		if err := m.openExternalWindowLocked(eff, true); err != nil {
 			m.fallbackInWindow(eff)
 		}
 		return
@@ -88,8 +91,8 @@ func (m *mountManager) applyEffectiveOnMain(eff ctl.MountConfig) {
 		m.devWin.Show()
 		return
 	}
-	m.closeExternalWindowOnMain()
-	if err := m.openExternalWindowOnMain(eff, false); err != nil {
+	m.closeExternalWindowLocked()
+	if err := m.openExternalWindowLocked(eff, false); err != nil {
 		m.fallbackInWindow(eff)
 	}
 }
@@ -109,7 +112,7 @@ func (m *mountManager) fallbackInWindow(eff ctl.MountConfig) {
 	}
 }
 
-func (m *mountManager) openExternalWindowOnMain(eff ctl.MountConfig, attached bool) error {
+func (m *mountManager) openExternalWindowLocked(eff ctl.MountConfig, attached bool) error {
 	h := m.h
 	if h == nil || h.cfg.Backend == nil {
 		return nil
@@ -179,7 +182,7 @@ func (m *mountManager) openExternalWindowOnMain(eff ctl.MountConfig, attached bo
 	rtSurf := rt.NewSurface(swR, float32(w), float32(ht), scale)
 	devView := ui.NewView(rtSurf, func(c *ui.Ctx) {
 		devtools.RenderView(c, m.st)
-	}, ui.ViewOptions{SyncL2: true})
+	}, ui.ViewOptions{SyncL2: true, DisableDevControl: true})
 
 	conn := &content.Conn{
 		Surface: surf,
@@ -217,6 +220,15 @@ func (m *mountManager) closeExternalWindowOnMain() {
 	if m == nil {
 		return
 	}
+	m.mainMu.Lock()
+	defer m.mainMu.Unlock()
+	m.closeExternalWindowLocked()
+}
+
+func (m *mountManager) closeExternalWindowLocked() {
+	if m == nil {
+		return
+	}
 	m.winGen.Add(1)
 	if m.tracker != nil {
 		m.tracker = nil
@@ -241,14 +253,26 @@ func (m *mountManager) closeExternalWindowOnMain() {
 }
 
 func (m *mountManager) OnParentMoved() {
-	if m != nil && m.tracker != nil {
-		m.tracker.Sync()
+	if m == nil {
+		return
+	}
+	m.mainMu.Lock()
+	tr := m.tracker
+	m.mainMu.Unlock()
+	if tr != nil {
+		tr.Sync()
 	}
 }
 
 func (m *mountManager) OnParentResized() {
-	if m != nil && m.tracker != nil {
-		m.tracker.Sync()
+	if m == nil {
+		return
+	}
+	m.mainMu.Lock()
+	tr := m.tracker
+	m.mainMu.Unlock()
+	if tr != nil {
+		tr.Sync()
 	}
 }
 
@@ -302,6 +326,11 @@ func (w *devToolsWinHandler) LeftFullScreen()    {}
 func (w *devToolsWinHandler) TitleBarChanged()   {}
 
 func (w *devToolsWinHandler) SurfaceEvent(ev driver.SurfaceEvent) driver.EventOutcome {
+	if !w.active() {
+		return driver.OutcomeIgnored
+	}
+	w.m.mainMu.Lock()
+	defer w.m.mainMu.Unlock()
 	if !w.active() || w.m.devConn == nil || w.m.devConn.Event == nil {
 		return driver.OutcomeIgnored
 	}

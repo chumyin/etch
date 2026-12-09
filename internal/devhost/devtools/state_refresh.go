@@ -153,7 +153,7 @@ func (s *Store) refreshTreeData(includeOverrides bool) error {
 	}
 	var ov ctl.NodeOverrideResult
 	if includeOverrides {
-		_ = cli.DoJSON("node overrides", &ov)
+		_ = cli.DoJSON("node override", &ov)
 	}
 	var warns ctl.DevWarningsResult
 	_ = cli.DoJSON(ctl.CmdWarnings, &warns)
