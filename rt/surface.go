@@ -120,6 +120,7 @@ type Surface struct {
 	access    *AccessSync
 	renderer  gpu.Renderer
 	conn      *content.Conn
+	connPtr   atomic.Pointer[content.Conn]
 
 	store      SceneStore
 	pendingBat atomic.Pointer[CommitBatch]
@@ -144,6 +145,10 @@ type Surface struct {
 	retiredID      []ChannelID
 
 	wakeFn         func()
+	wakeDrawableFn func()
+	postWakeFn     func()
+	wakePosted     atomic.Bool
+	lastMotionHint bool
 	onEvent        func(Event)
 	onViewportNeed func(ViewportNeed)
 	onEnvHook      func(input.Env, input.EnvMask)
@@ -186,6 +191,17 @@ func NewSurface(r gpu.Renderer, w, h, scale float32) *Surface {
 		width: w, height: h, scale: scale,
 	}
 	s.cmds.init()
+	s.wakeDrawableFn = s.wake
+	s.postWakeFn = func() {
+		s.wakePosted.Store(false)
+		if c := s.connPtr.Load(); c != nil && c.Surface != nil {
+			u := input.FramePaced
+			if !s.motionActive.Load() {
+				u = input.FrameImmediate
+			}
+			c.Surface.RequestFrame(u)
+		}
+	}
 	s.syncMetaAtomics()
 	s.dirty.Resize(w, h)
 	if r != nil {
@@ -359,8 +375,17 @@ func (s *Surface) SetWakeFunc(fn func())   { s.wakeFn = fn }
 func (s *Surface) SetReducedMotion(r bool) { s.reducedMotion = r }
 func (s *Surface) SetRenderer(r gpu.Renderer) {
 	s.renderer = r
-	if r != nil && s.width > 0 && s.height > 0 {
-		r.Resize(physPixels(s.width, s.scale), physPixels(s.height, s.scale), s.scale)
+	s.lastMotionHint = false
+	if r != nil {
+		if s.width > 0 && s.height > 0 {
+			r.Resize(physPixels(s.width, s.scale), physPixels(s.height, s.scale), s.scale)
+		}
+		if s.motionActive.Load() {
+			if mh, ok := r.(gpu.MotionHint); ok {
+				mh.SetMotionActive(true)
+				s.lastMotionHint = true
+			}
+		}
 	}
 	s.dirty.MarkFull()
 	s.dirtyRender = true
@@ -380,6 +405,7 @@ func (s *Surface) HasConn() bool { return s.hasConn.Load() }
 // AttachConn wires content.Conn onto this L1 Surface.
 func (s *Surface) AttachConn(conn *content.Conn) {
 	s.conn = conn
+	s.connPtr.Store(conn)
 	s.hasConn.Store(conn != nil)
 	if conn != nil {
 		s.env = conn.Env
@@ -613,6 +639,41 @@ func (s *Surface) HandleEvent(ev input.SurfaceEvent, now time.Duration) input.Ev
 	return input.OutcomeIgnored
 }
 
+func (s *Surface) syncMotionHint(animating bool) {
+	s.motionActive.Store(animating)
+	s.pacer.SetMotionActive(animating)
+	if s.renderer != nil && s.lastMotionHint != animating {
+		s.lastMotionHint = animating
+		if mh, ok := s.renderer.(gpu.MotionHint); ok {
+			mh.SetMotionActive(animating)
+		}
+	}
+}
+
+func (s *Surface) requestFrameOnMain(urgency input.FrameUrgency) {
+	if s.wakeFn != nil {
+		s.wakeFn()
+		return
+	}
+	if s.conn != nil && s.conn.Surface != nil {
+		s.conn.Surface.RequestFrame(urgency)
+	}
+}
+
+// ReadyForPacedFrame reports whether the renderer swapchain can accept a paced frame without blocking.
+func (s *Surface) ReadyForPacedFrame() bool {
+	if s == nil || s.renderer == nil || !s.hasConn.Load() {
+		return true
+	}
+	if !s.dirtyRender && !s.forceRender && !s.motionActive.Load() && s.pendingBat.Load() == nil && !s.bank.HasPendingChanges() {
+		return true
+	}
+	if fw, ok := s.renderer.(gpu.FrameWaiter); ok {
+		return fw.Ready(s.wakeDrawableFn)
+	}
+	return true
+}
+
 // StepFrame executes one L1 frame tick, skipping all GPU work when completely idle.
 func (s *Surface) StepFrame(dt, now time.Duration) (rendered bool, err error) {
 	cmdChanged := s.drainCmds()
@@ -627,9 +688,10 @@ func (s *Surface) StepFrame(dt, now time.Duration) (rendered bool, err error) {
 
 	if !s.dirtyRender && !cmdChanged && !bankChanged && mutated == 0 && damage.W <= 0 && !s.forceRender {
 		s.IdleSkips++
-		s.motionActive.Store(animating)
-		s.pacer.SetMotionActive(animating)
-		if !animating {
+		s.syncMotionHint(animating)
+		if animating {
+			s.requestFrameOnMain(input.FramePaced)
+		} else {
 			s.applyResidency(now)
 		}
 		s.bank.RetireFrame()
@@ -638,13 +700,13 @@ func (s *Surface) StepFrame(dt, now time.Duration) (rendered bool, err error) {
 	}
 
 	s.pacer.BeginFrame(now, 0)
-	s.pacer.SetMotionActive(animating)
-	s.motionActive.Store(animating)
+	s.syncMotionHint(animating)
 	s.dirtyRender, s.forceRender = false, false
 
 	if s.renderer != nil && s.curSnap != nil {
 		if s.hasConn.Load() {
 			if !s.firstPresented && !s.layoutMatchesSurface() {
+				s.dirtyRender = true
 				s.pacer.EndFrame(now + dt)
 				s.bank.RetireFrame()
 				s.recycleRetiredChannelIDs()
@@ -652,6 +714,7 @@ func (s *Surface) StepFrame(dt, now time.Duration) (rendered bool, err error) {
 			}
 			if !s.resizeGraceUntil.IsZero() && !s.layoutMatchesSurface() && time.Now().Before(s.resizeGraceUntil) {
 				s.dirtyRender = true
+				s.requestFrameOnMain(input.FramePaced)
 				s.pacer.EndFrame(now + dt)
 				s.bank.RetireFrame()
 				s.recycleRetiredChannelIDs()
@@ -660,12 +723,22 @@ func (s *Surface) StepFrame(dt, now time.Duration) (rendered bool, err error) {
 			s.resizeGraceUntil = time.Time{}
 		}
 		err = s.renderCurrent()
+		if errors.Is(err, gpu.ErrFrameSkipped) {
+			s.dirtyRender = true
+		}
 	}
 	s.FramesRendered++
 	s.pacer.EndFrame(now + dt)
 	s.bank.RetireFrame()
 	s.recycleRetiredChannelIDs()
 	s.syncPlatformAndViewports()
+	if animating || s.dirtyRender || s.bank.HasPendingChanges() || errors.Is(err, gpu.ErrFrameSkipped) {
+		u := input.FramePaced
+		if !animating && !errors.Is(err, gpu.ErrFrameSkipped) {
+			u = input.FrameImmediate
+		}
+		s.requestFrameOnMain(u)
+	}
 	return true, err
 }
 
@@ -873,11 +946,19 @@ func (s *Surface) wake() {
 		s.wakeFn()
 		return
 	}
-	if s.conn != nil && s.conn.Surface != nil {
-		urgency := input.FramePaced
-		if !s.motionActive.Load() {
-			urgency = input.FrameImmediate
-		}
-		s.conn.Surface.RequestFrame(urgency)
+	conn := s.connPtr.Load()
+	if conn == nil || conn.Surface == nil {
+		return
 	}
+	if conn.Post != nil {
+		if s.wakePosted.CompareAndSwap(false, true) {
+			conn.Post(s.postWakeFn)
+		}
+		return
+	}
+	urgency := input.FramePaced
+	if !s.motionActive.Load() {
+		urgency = input.FrameImmediate
+	}
+	conn.Surface.RequestFrame(urgency)
 }

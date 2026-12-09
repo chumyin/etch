@@ -2,6 +2,7 @@ package ui
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -436,11 +437,16 @@ func (v *View) DispatchEvent(ev input.SurfaceEvent) input.EventOutcome {
 	}
 	now := time.Since(v.baseTime)
 	if ev.Kind == input.SurfaceFrame {
+		if ev.Paced && v.surf != nil && !v.surf.ReadyForPacedFrame() {
+			return input.OutcomeDeferred
+		}
 		dt := 8333 * time.Microsecond
 		if prev := v.lastFrameNS.Swap(now.Nanoseconds()); prev > 0 {
 			dt = min(max(now-time.Duration(prev), time.Millisecond), 33*time.Millisecond)
 		}
-		_, _ = v.StepFrame(dt, now)
+		if _, err := v.StepFrame(dt, now); ev.Paced && errors.Is(err, gpu.ErrFrameSkipped) {
+			return input.OutcomeDeferred
+		}
 		return input.OutcomeHandled
 	}
 	out := v.surf.HandleEvent(ev, now)

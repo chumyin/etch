@@ -271,3 +271,123 @@ func TestSurfaceFirstFrameHoldAndResizeGrace(t *testing.T) {
 		t.Fatalf("expected gutter present after grace expiry: rendered=%v err=%v", rendered, err)
 	}
 }
+
+type mockLiveRenderer struct {
+	mockRenderer
+	busy         atomic.Bool
+	motionHints  []bool
+	waiterWake   func()
+}
+
+func (m *mockLiveRenderer) SetMotionActive(a bool) {
+	m.mu.Lock()
+	m.motionHints = append(m.motionHints, a)
+	m.mu.Unlock()
+}
+
+func (m *mockLiveRenderer) Ready(wake func()) bool {
+	if !m.busy.Load() {
+		return true
+	}
+	m.mu.Lock()
+	m.waiterWake = wake
+	m.mu.Unlock()
+	return false
+}
+
+func TestSurfaceLiveContinuationMotionHintAndFrameWaiter(t *testing.T) {
+	mr := &mockLiveRenderer{mockRenderer: mockRenderer{bufferAge: 1}}
+	surf := NewSurface(mr, 800, 600, 1)
+	ms := &mockDriverSurface{}
+	var postCount atomic.Int32
+	conn := &content.Conn{
+		Surface: ms,
+		Post: func(fn func()) {
+			postCount.Add(1)
+			fn()
+		},
+	}
+	surf.AttachConn(conn)
+
+	enc := NewEncoder()
+	var snap FrameSnapshot
+	enc.Begin(&snap, 1, 800, 600, 1, [4]float32{0, 0, 0, 1}, true)
+	ch := surf.CreateChannel(ChanTween, 0)
+	b := surf.AcquireCommit()
+	CommitFromSnapshot(b, &snap, 1)
+	surf.PublishCommit(b)
+
+	// Start a short 40ms tween and drive paced ticks; each active tick must request FramePaced.
+	surf.AnimateChannel(ch, 100, AnimSpec{Kind: ChanTween, Tween: motion.TweenSpec{Duration: 40 * time.Millisecond}})
+	dt := 8 * time.Millisecond
+	now := 16 * time.Millisecond
+	reqBefore := len(ms.requests)
+	for range 4 {
+		rendered, err := surf.StepFrame(dt, now)
+		if err != nil || !rendered {
+			t.Fatalf("anim StepFrame: rendered=%v err=%v", rendered, err)
+		}
+		now += dt
+	}
+	if len(ms.requests) <= reqBefore {
+		t.Fatalf("expected StepFrame to continue requesting frames while animating, requests=%d", len(ms.requests))
+	}
+	hasPaced := false
+	for _, u := range ms.requests[reqBefore:] {
+		if u == input.FramePaced {
+			hasPaced = true
+			break
+		}
+	}
+	if !hasPaced {
+		t.Fatalf("expected FramePaced requests during active animation, got %v", ms.requests[reqBefore:])
+	}
+
+	// ReadyForPacedFrame must report false when busy and re-wake via Conn.Post when released.
+	mr.busy.Store(true)
+	if surf.ReadyForPacedFrame() {
+		t.Fatal("expected ReadyForPacedFrame() == false when busy")
+	}
+	mr.mu.Lock()
+	cb := mr.waiterWake
+	mr.waiterWake = nil
+	mr.mu.Unlock()
+	if cb == nil {
+		t.Fatal("expected Ready callback to be captured")
+	}
+	mr.busy.Store(false)
+	postsBefore := postCount.Load()
+	done := make(chan struct{})
+	go func() {
+		cb()
+		close(done)
+	}()
+	<-done
+	if postCount.Load() <= postsBefore {
+		t.Fatalf("expected off-thread wake callback to marshal via Conn.Post")
+	}
+
+	// Settle tween -> verify motion hint transitions true -> false and idle stops requesting frames.
+	for range 30 {
+		now += dt
+		if r, _ := surf.StepFrame(dt, now); !r {
+			break
+		}
+	}
+	idleReqStart := len(ms.requests)
+	for range 5 {
+		now += dt
+		if r, err := surf.StepFrame(dt, now); err != nil || r {
+			t.Fatalf("expected idle skip, got r=%v err=%v", r, err)
+		}
+	}
+	if len(ms.requests) != idleReqStart {
+		t.Fatalf("expected 0 wake requests when idle, got %d", len(ms.requests)-idleReqStart)
+	}
+	mr.mu.Lock()
+	hints := append([]bool(nil), mr.motionHints...)
+	mr.mu.Unlock()
+	if len(hints) < 2 || !hints[0] || hints[len(hints)-1] {
+		t.Fatalf("expected motion hints true -> false across settle, got %v", hints)
+	}
+}
