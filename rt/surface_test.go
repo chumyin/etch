@@ -230,3 +230,38 @@ func TestSurfaceAccessSyncCompositorAnchorsAndIdleZeroWakeups(t *testing.T) {
 		t.Fatalf("expected 60 IdleSkips, got %d", surf.IdleSkips)
 	}
 }
+
+func TestSurfaceFirstFrameHoldAndResizeGrace(t *testing.T) {
+	mr := &mockRenderer{bufferAge: 1}
+	surf := NewSurface(mr, 800, 600, 1)
+	var readyCount int
+	surf.AttachConn(&content.Conn{Surface: &mockDriverSurface{}, Ready: func() { readyCount++ }})
+
+	enc := NewEncoder()
+	pub := func(gen uint64, w, h float32) {
+		s := surf.AcquireSnapshot()
+		enc.Begin(s, gen, w, h, 1, [4]float32{0, 0, 0, 1}, true)
+		surf.Publish(s)
+	}
+
+	// Mismatched initial snapshot must hold Ready/Present.
+	pub(1, 400, 300)
+	if rendered, err := surf.StepFrame(8*time.Millisecond, 16*time.Millisecond); err != nil || rendered || readyCount != 0 {
+		t.Fatalf("expected initial mismatch hold: rendered=%v err=%v ready=%d", rendered, err, readyCount)
+	}
+	// Matching initial snapshot releases Present + Ready.
+	pub(2, 800, 600)
+	if rendered, err := surf.StepFrame(8*time.Millisecond, 24*time.Millisecond); err != nil || !rendered || readyCount != 1 {
+		t.Fatalf("expected matching first present: rendered=%v err=%v ready=%d", rendered, err, readyCount)
+	}
+
+	// Resize holds up to ~3ms grace window, then presents cleanly after expiry.
+	surf.Resize(1000, 700, 1)
+	if rendered, err := surf.StepFrame(8*time.Millisecond, 32*time.Millisecond); err != nil || rendered {
+		t.Fatalf("expected resize grace skip before 3ms: rendered=%v err=%v", rendered, err)
+	}
+	time.Sleep(4 * time.Millisecond)
+	if rendered, err := surf.StepFrame(8*time.Millisecond, 40*time.Millisecond); err != nil || !rendered {
+		t.Fatalf("expected gutter present after grace expiry: rendered=%v err=%v", rendered, err)
+	}
+}

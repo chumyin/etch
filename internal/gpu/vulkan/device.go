@@ -3,10 +3,13 @@
 package vulkan
 
 import (
+	"bytes"
+	"encoding/binary"
 	"fmt"
 	"log"
 	"math"
 	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"sync"
@@ -301,8 +304,20 @@ func (d *Device) initPipelineResources() error {
 			return err
 		}
 	}
-	pcci := vkPipelineCacheCreateInfo{vkStructureTypePipelineCacheCreateInfo}
-	if err := d.vkErr("vkCreatePipelineCache", vkCall4(d.dp.createPipelineCache, d.dev, uintptr(unsafe.Pointer(&pcci)), 0, uintptr(unsafe.Pointer(&d.pipelineCache)))); err != nil {
+	var initData []byte
+	if path := d.pipelineCachePath(); path != "" {
+		if raw, err := os.ReadFile(path); err == nil && d.validPipelineCacheHeader(raw) {
+			initData = raw
+		}
+	}
+	var pcci vkPipelineCacheCreateInfo
+	pcci[0] = uint64(vkStructureTypePipelineCacheCreateInfo)
+	if len(initData) > 0 {
+		pcci[3], pcci[4] = uint64(len(initData)), uint64(uintptr(unsafe.Pointer(&initData[0])))
+	}
+	err := d.vkErr("vkCreatePipelineCache", vkCall4(d.dp.createPipelineCache, d.dev, uintptr(unsafe.Pointer(&pcci)), 0, uintptr(unsafe.Pointer(&d.pipelineCache))))
+	runtime.KeepAlive(initData)
+	if err != nil {
 		return err
 	}
 	allVF := vkFlags(vkShaderStageVertexBit | vkShaderStageFragmentBit)
@@ -496,6 +511,7 @@ func (d *Device) closeInternal(detach bool) {
 		d.destroyHandles(d.dp.destroyShaderModule, m)
 	}
 	clear(d.shaders)
+	d.savePipelineCache()
 	d.destroyHandles(d.dp.destroyPipelineCache, d.pipelineCache)
 	d.destroyHandles(d.dp.destroyPipelineLayout, d.plScene, d.plCustom, d.plLayer, d.plBlur)
 	d.destroyHandles(d.dp.destroyDescriptorSetLayout, d.dslScene, d.dslSceneTex, d.dslCustomTex, d.dslLayer, d.dslBlur)
@@ -512,6 +528,47 @@ func (d *Device) closeInternal(detach bool) {
 	if d.inst != 0 && d.ip.destroyInstance != 0 {
 		vkCall2(d.ip.destroyInstance, d.inst, 0)
 		d.inst = 0
+	}
+}
+
+func (d *Device) pipelineCachePath() string {
+	dir, err := os.UserCacheDir()
+	if err != nil || dir == "" {
+		return ""
+	}
+	return fmt.Sprintf("%s%cetch%cvk-pso-%04x-%04x-%x.bin", dir, os.PathSeparator, os.PathSeparator, d.pdProps.VendorID, d.pdProps.DeviceID, d.pdProps.PipelineCacheUUID)
+}
+
+func (d *Device) validPipelineCacheHeader(data []byte) bool {
+	return len(data) >= 32 &&
+		binary.LittleEndian.Uint32(data[4:8]) == 1 &&
+		binary.LittleEndian.Uint32(data[8:12]) == d.pdProps.VendorID &&
+		binary.LittleEndian.Uint32(data[12:16]) == d.pdProps.DeviceID &&
+		bytes.Equal(data[16:32], d.pdProps.PipelineCacheUUID[:])
+}
+
+func (d *Device) savePipelineCache() {
+	if d.dev == 0 || d.pipelineCache == 0 || d.dp.getPipelineCacheData == 0 {
+		return
+	}
+	path := d.pipelineCachePath()
+	if path == "" {
+		return
+	}
+	var sz uint64
+	if vkResult(vkCall4(d.dp.getPipelineCacheData, d.dev, uintptr(d.pipelineCache), uintptr(unsafe.Pointer(&sz)), 0)) != vkSuccess || sz == 0 {
+		return
+	}
+	buf := make([]byte, sz)
+	if vkResult(vkCall4(d.dp.getPipelineCacheData, d.dev, uintptr(d.pipelineCache), uintptr(unsafe.Pointer(&sz)), uintptr(unsafe.Pointer(&buf[0])))) != vkSuccess || sz == 0 {
+		return
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return
+	}
+	tmp := path + ".tmp"
+	if os.WriteFile(tmp, buf[:sz], 0o644) == nil {
+		_ = os.Rename(tmp, path)
 	}
 }
 

@@ -164,6 +164,7 @@ type Surface struct {
 	textInput                                input.TextInputState
 	announces, alerts                        []string
 	reducedMotion                            bool
+	resizeGraceUntil                         time.Time
 	accessActive, hasConn, motionActive      atomic.Bool
 	dirtyRender, forceRender, firstPresented bool
 
@@ -496,6 +497,9 @@ func (s *Surface) Resize(w, h, scale float32) {
 	if s.renderer != nil {
 		s.renderer.Resize(physPixels(w, scale), physPixels(h, scale), scale)
 	}
+	if s.hasConn.Load() {
+		s.resizeGraceUntil = time.Now().Add(3 * time.Millisecond)
+	}
 	s.dirtyRender = true
 	s.wake()
 }
@@ -622,6 +626,22 @@ func (s *Surface) StepFrame(dt, now time.Duration) (rendered bool, err error) {
 	s.dirtyRender, s.forceRender = false, false
 
 	if s.renderer != nil && s.curSnap != nil {
+		if s.hasConn.Load() {
+			if !s.firstPresented && !s.layoutMatchesSurface() {
+				s.pacer.EndFrame(now + dt)
+				s.bank.RetireFrame()
+				s.recycleRetiredChannelIDs()
+				return false, nil
+			}
+			if !s.resizeGraceUntil.IsZero() && !s.layoutMatchesSurface() && time.Now().Before(s.resizeGraceUntil) {
+				s.dirtyRender = true
+				s.pacer.EndFrame(now + dt)
+				s.bank.RetireFrame()
+				s.recycleRetiredChannelIDs()
+				return false, nil
+			}
+			s.resizeGraceUntil = time.Time{}
+		}
 		err = s.renderCurrent()
 	}
 	s.FramesRendered++
@@ -630,6 +650,18 @@ func (s *Surface) StepFrame(dt, now time.Duration) (rendered bool, err error) {
 	s.recycleRetiredChannelIDs()
 	s.syncPlatformAndViewports()
 	return true, err
+}
+
+func (s *Surface) layoutMatchesSurface() bool {
+	if s.curSnap == nil {
+		return false
+	}
+	if s.workScene.LayoutWidth <= 0 || s.workScene.LayoutHeight <= 0 {
+		return true
+	}
+	return math.Abs(float64(s.workScene.LayoutWidth-s.width)) <= 1 &&
+		math.Abs(float64(s.workScene.LayoutHeight-s.height)) <= 1 &&
+		math.Abs(float64(s.workScene.Scale-s.scale)) <= 0.01
 }
 
 // ResolveAnchor projects nodeID's layout anchor through live L1 transforms into surface DIPs.

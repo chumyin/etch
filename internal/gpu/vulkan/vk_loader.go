@@ -193,7 +193,7 @@ type deviceProcs struct {
 	createImage, destroyImage, getImageMemoryReqs, bindImageMemory                                       uintptr
 	allocateMemory, freeMemory, mapMemory, unmapMemory                                                   uintptr
 	createImageView, destroyImageView, createSampler, destroySampler                                     uintptr
-	createShaderModule, destroyShaderModule, createPipelineCache, destroyPipelineCache                   uintptr
+	createShaderModule, destroyShaderModule, createPipelineCache, destroyPipelineCache, getPipelineCacheData uintptr
 	createDescriptorSetLayout, destroyDescriptorSetLayout, createDescriptorPool, destroyDescriptorPool   uintptr
 	allocateDescriptorSets, updateDescriptorSets, createPipelineLayout, destroyPipelineLayout            uintptr
 	createGraphicsPipelines, createComputePipelines, destroyPipeline                                     uintptr
@@ -220,7 +220,7 @@ func resolveDeviceProcs(dev vkDevice, inst vkInstance) deviceProcs {
 		p("vkCreateImage\x00"), p("vkDestroyImage\x00"), p("vkGetImageMemoryRequirements\x00"), p("vkBindImageMemory\x00"),
 		p("vkAllocateMemory\x00"), p("vkFreeMemory\x00"), p("vkMapMemory\x00"), p("vkUnmapMemory\x00"),
 		p("vkCreateImageView\x00"), p("vkDestroyImageView\x00"), p("vkCreateSampler\x00"), p("vkDestroySampler\x00"),
-		p("vkCreateShaderModule\x00"), p("vkDestroyShaderModule\x00"), p("vkCreatePipelineCache\x00"), p("vkDestroyPipelineCache\x00"),
+		p("vkCreateShaderModule\x00"), p("vkDestroyShaderModule\x00"), p("vkCreatePipelineCache\x00"), p("vkDestroyPipelineCache\x00"), p("vkGetPipelineCacheData\x00"),
 		p("vkCreateDescriptorSetLayout\x00"), p("vkDestroyDescriptorSetLayout\x00"), p("vkCreateDescriptorPool\x00"), p("vkDestroyDescriptorPool\x00"),
 		p("vkAllocateDescriptorSets\x00"), p("vkUpdateDescriptorSets\x00"), p("vkCreatePipelineLayout\x00"), p("vkDestroyPipelineLayout\x00"),
 		p("vkCreateGraphicsPipelines\x00"), p("vkCreateComputePipelines\x00"), p("vkDestroyPipeline\x00"),

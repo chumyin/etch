@@ -10,6 +10,8 @@ func (v *View) buildDirty() {
 	if v == nil || v.detached.Load() || v.rootFn == nil {
 		return
 	}
+	ctl.EnterDevParamBuild()
+	defer ctl.ExitDevParamBuild()
 	v.enterFramePass()
 	defer v.exitFramePass()
 	v.frameSeq++

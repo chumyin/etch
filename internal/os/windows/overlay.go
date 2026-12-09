@@ -328,10 +328,23 @@ func (o *winOverlayHost) buildItem(dev *composition, ol driver.OverlayLayer, sca
 		it.release()
 		return winOverlayItem{}, false
 	}
-	if hr := comCall(dev.dcomp, dcompDevCreateSurface, uintptr(wPx), uintptr(hPx), dxgiFormatB8G8R8A8, dxgiAlphaPremultiplied, uintptr(unsafe.Pointer(&it.surface))); failed(hr) {
+	desc := dxgiCompSwapChainDesc1{
+		Width: uint32(wPx), Height: uint32(hPx), Format: dxgiFormatB8G8R8A8,
+		SampleDesc: [2]uint32{1, 0}, BufferUsage: dxgiUsageRenderTargetOut,
+		BufferCount: 2, SwapEffect: dxgiSwapEffectFlipSeq, AlphaMode: dxgiAlphaPremultiplied,
+	}
+	var sc1 uintptr
+	if hr := comCall(dev.factory, dxgiFactory2CreateSwapChainForComposition, dev.core.CommandQueue(), uintptr(unsafe.Pointer(&desc)), 0, uintptr(unsafe.Pointer(&sc1))); failed(hr) || sc1 == 0 {
 		it.release()
 		return winOverlayItem{}, false
 	}
+	sc3 := queryInterface(sc1, &iidIDXGISwapChain3)
+	release(sc1)
+	if sc3 == 0 {
+		it.release()
+		return winOverlayItem{}, false
+	}
+	it.surface = sc3
 	if !uploadOverlaySurface(dev, it.surface, &o.px, wPx, hPx, ol.Color, ol.CornerRadius*float32(scale)) {
 		it.release()
 		return winOverlayItem{}, false
@@ -683,11 +696,18 @@ func uploadOverlaySurface(dev *composition, surf uintptr, scratch *[]uint32, w, 
 		}
 	}
 
-	var _ = px
-	var _ = surf
-	var _ = dev
-	// TODO(lavender-wave6): replace D3D11 UpdateSubresource upload with D3D12/DXGI overlay upload.
-	return false
+	idx := comCall(surf, dxgiSwapChain3GetCurrentBackBufferIndex)
+	var tex uintptr
+	if hr := comCall(surf, dxgiSwapChainGetBuffer, idx, uintptr(unsafe.Pointer(&iidID3D12Resource)), uintptr(unsafe.Pointer(&tex))); failed(hr) || tex == 0 {
+		return false
+	}
+	pixBytes := unsafe.Slice((*byte)(unsafe.Pointer(&px[0])), len(px)*4)
+	err := dev.core.UploadToTexture2D(tex, pixBytes, int(w)*4, int(w), int(h))
+	release(tex)
+	if err != nil {
+		return false
+	}
+	return !failed(comCall(surf, dxgiSwapChainPresent, 0, 0))
 }
 
 func maxFloat32DComp(a, b float32) float32 {
