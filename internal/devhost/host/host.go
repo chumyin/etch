@@ -16,6 +16,7 @@ import (
 	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/gfx/gpu"
 	"github.com/ekesti/etch/gfx/scene"
+	"github.com/ekesti/etch/internal/devhost/devtools"
 	"github.com/ekesti/etch/internal/devhost/proto"
 	"github.com/ekesti/etch/internal/gpu/metal"
 	"github.com/ekesti/etch/internal/gpu/software"
@@ -129,6 +130,8 @@ type Host struct {
 	compTransforms  []scene.TransformGPU
 	compSpans       []scene.SpanDesc
 	overlayRenderQ  atomic.Bool
+	mount           *mountManager
+	picker          *HostPicker
 
 	postMu sync.Mutex
 	postQ  []func()
@@ -186,13 +189,65 @@ func New(cfg Config) (*Host, error) {
 			ColorAtlas: atlas.NewPaged(atlas.Options{BPP: 4, InitialSize: 256, MaxPageSize: 2048, MaxPages: 16, LazyFirstPage: true}),
 		},
 	}
+	h.mount = newMountManager(h)
+	h.picker = NewHostPicker(
+		func(wx, wy float32) (uint64, string, bool) {
+			hit, ok := h.PickAt(wx, wy)
+			if !ok || hit.NodeID == 0 {
+				return 0, "", false
+			}
+			return hit.NodeID, "", true
+		},
+		func(nodeID uint64) {
+			if h.mount != nil && h.mount.Store() != nil {
+				h.mount.Store().HoverNode(nodeID)
+			}
+		},
+		func(nodeID uint64) {
+			if h.mount != nil && h.mount.Store() != nil {
+				st := h.mount.Store()
+				st.HighlightNode(nodeID)
+				h.mount.OpenTab(devtools.TabElements)
+			}
+		},
+		func(active bool) {
+			if h.overlay != nil {
+				h.overlay.SetPickerActive(active)
+			}
+			if h.mount != nil && h.mount.Store() != nil {
+				h.mount.Store().PickerActive.Set(active)
+			}
+		},
+	)
 	h.overlay = NewOverlay(h.nowFn)
+	h.overlay.SetStore(h.mount.Store())
 	h.overlay.SetAlwaysShowPill(cfg.AlwaysShowPill)
 	h.overlay.SetDiffEnabled(cfg.ShowDiff)
 	h.overlay.SetCallbacks(OverlayCallbacks{
+		OnCopy:  func(txt string) { h.copyToClipboard(txt) },
+		OnToggleDevTools: func() {
+			if h.mount != nil {
+				h.mount.Toggle()
+			}
+		},
+		OnTogglePicker: func() {
+			if h.picker != nil {
+				h.picker.SetActive(!h.picker.Active())
+			}
+		},
 		OnToggleDiff: func() { h.SetDiffEnabled(!h.DiffEnabled()) },
-		OnExitScrub:  func() { h.ExitScrub() },
-		OnDirty:      func() { h.scheduleOverlayComposite() },
+		OnOpenOverride: func() {
+			if h.mount != nil {
+				h.mount.OpenTab(devtools.TabControls)
+			}
+		},
+		OnOpenWarn: func() {
+			if h.mount != nil {
+				h.mount.OpenTab(devtools.TabPerf)
+			}
+		},
+		OnExitScrub: func() { h.ExitScrub() },
+		OnDirty:     func() { h.scheduleOverlayComposite() },
 	})
 	h.diffEnabled.Store(cfg.ShowDiff)
 
@@ -202,6 +257,11 @@ func New(cfg Config) (*Host, error) {
 			h.cleanupTransport()
 			return nil, err
 		}
+		br.mountMu.Lock()
+		br.onMount = h.mount.SetConfig
+		br.getMount = h.mount.Config
+		br.mount = h.mount.Config()
+		br.mountMu.Unlock()
 		h.bridge = br
 		h.ctlSrv = br.Server()
 		h.ctlAddr = br.Addr()
@@ -417,6 +477,7 @@ func (h *Host) Run() error {
 		return err
 	}
 	h.markBackendReady()
+	h.Dispatch()
 	err := h.cfg.Backend.Run()
 	h.quitOnce.Do(func() {
 		close(h.quitCh)
@@ -440,6 +501,9 @@ func (h *Host) Quit() {
 	}
 	h.cleanupTransport()
 	h.wg.Wait()
+	if h.mount != nil {
+		h.mount.Destroy()
+	}
 	if h.shm != nil {
 		h.shm.Close()
 		h.shm = nil
@@ -994,7 +1058,7 @@ func (h *Host) buildCompositeSceneLocked(sc *scene.GPUScene, lw, lh int, scale f
 }
 
 func (h *Host) scheduleOverlayComposite() {
-	if h == nil || !h.overlayRenderQ.CompareAndSwap(false, true) {
+	if h == nil || !h.hasAppFrame.Load() || !h.overlayRenderQ.CompareAndSwap(false, true) {
 		return
 	}
 	h.postMain(func() {
@@ -1353,7 +1417,22 @@ func (h *Host) handleSurfaceOp(op proto.SurfaceOp) {
 }
 
 func (h *Host) postMain(fn func()) {
-	if h.cfg.Backend == nil || h.cfg.Backend.IsMainThread() {
+	if fn == nil {
+		return
+	}
+	if h.cfg.Backend == nil {
+		fn()
+		return
+	}
+	select {
+	case <-h.backendReady:
+	default:
+		h.postMu.Lock()
+		h.postQ = append(h.postQ, fn)
+		h.postMu.Unlock()
+		return
+	}
+	if h.cfg.Backend.IsMainThread() {
 		fn()
 		return
 	}
@@ -1452,12 +1531,25 @@ func (h *Host) ShouldClose() bool {
 	return true
 }
 func (h *Host) Closed() {
+	if h.mount != nil {
+		h.mount.OnParentClosed()
+	}
 	h.forwardWindowEvent(proto.WinEvClosed)
 }
-func (h *Host) Focused()           { h.forwardWindowEvent(proto.WinEvFocused) }
-func (h *Host) Blurred()           { h.forwardWindowEvent(proto.WinEvBlurred) }
-func (h *Host) Resized()           { h.forwardWindowEvent(proto.WinEvResized) }
-func (h *Host) Moved()             { h.forwardWindowEvent(proto.WinEvMoved) }
+func (h *Host) Focused() { h.forwardWindowEvent(proto.WinEvFocused) }
+func (h *Host) Blurred() { h.forwardWindowEvent(proto.WinEvBlurred) }
+func (h *Host) Resized() {
+	if h.mount != nil {
+		h.mount.OnParentResized()
+	}
+	h.forwardWindowEvent(proto.WinEvResized)
+}
+func (h *Host) Moved() {
+	if h.mount != nil {
+		h.mount.OnParentMoved()
+	}
+	h.forwardWindowEvent(proto.WinEvMoved)
+}
 func (h *Host) Minimized()         { h.forwardWindowEvent(proto.WinEvMinimized) }
 func (h *Host) Restored()          { h.forwardWindowEvent(proto.WinEvRestored) }
 func (h *Host) Maximized()         { h.forwardWindowEvent(proto.WinEvMaximized) }
@@ -1467,5 +1559,5 @@ func (h *Host) LeftFullScreen()    { h.forwardWindowEvent(proto.WinEvLeftFS) }
 func (h *Host) TitleBarChanged()   { h.forwardWindowEvent(proto.WinEvTitleBar) }
 
 func (h *Host) SurfaceEvent(ev driver.SurfaceEvent) driver.EventOutcome {
-	return h.forwardSurfaceEvent(1, ev)
+	return h.handleHostSurfaceEvent(ev)
 }

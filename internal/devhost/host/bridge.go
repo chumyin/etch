@@ -14,6 +14,7 @@ import (
 
 	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/gfx/scene"
+	"github.com/ekesti/etch/internal/devhost/devtools"
 	"github.com/ekesti/etch/internal/devhost/proto"
 	"github.com/ekesti/etch/internal/os/driver"
 	"github.com/ekesti/etch/rt/probe"
@@ -145,6 +146,9 @@ func (b *ctlBridge) SetUpstream(addr string) {
 		}
 	}
 	b.upMu.Unlock()
+	if changed && b.h != nil && b.h.mount != nil && addr != "" {
+		b.h.mount.ScheduleRefresh(devtools.RefreshMaskAll)
+	}
 	if changed && b.rulesWanted.Load() {
 		b.syncRulePump(true, probe.Mask(b.rulesMask.Load()))
 	}
