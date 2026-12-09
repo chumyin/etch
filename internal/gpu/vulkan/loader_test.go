@@ -29,7 +29,6 @@ func TestVulkanABILayoutSizes(t *testing.T) {
 		{"VkDeviceQueueCreateInfo", unsafe.Sizeof(vkDeviceQueueCreateInfo{}), 40},
 		{"VkDeviceCreateInfo", unsafe.Sizeof(vkDeviceCreateInfo{}), 72},
 		{"VkPhysicalDeviceFeatures", unsafe.Sizeof(vkPhysicalDeviceFeatures{}), 220},
-		{"VkPhysicalDeviceDynamicRenderingFeatures", unsafe.Sizeof(vkPhysicalDeviceDynamicRenderingFeatures{}), 24},
 		{"VkBufferCreateInfo", unsafe.Sizeof(vkBufferCreateInfo{}), 56},
 		{"VkMemoryRequirements", unsafe.Sizeof(vkMemoryRequirements{}), 24},
 		{"VkMemoryAllocateInfo", unsafe.Sizeof(vkMemoryAllocateInfo{}), 32},
@@ -49,8 +48,6 @@ func TestVulkanABILayoutSizes(t *testing.T) {
 		{"VkWriteDescriptorSet", unsafe.Sizeof(vkWriteDescriptorSet{}), 64},
 		{"VkPushConstantRange", unsafe.Sizeof(vkPushConstantRange{}), 12},
 		{"VkPipelineLayoutCreateInfo", unsafe.Sizeof(vkPipelineLayoutCreateInfo{}), 48},
-		{"VkSpecializationMapEntry", unsafe.Sizeof(vkSpecializationMapEntry{}), 16},
-		{"VkSpecializationInfo", unsafe.Sizeof(vkSpecializationInfo{}), 32},
 		{"VkPipelineShaderStageCreateInfo", unsafe.Sizeof(vkPipelineShaderStageCreateInfo{}), 48},
 		{"VkPipelineVertexInputStateCreateInfo", unsafe.Sizeof(vkPipelineVertexInputStateCreateInfo{}), 48},
 		{"VkPipelineInputAssemblyStateCreateInfo", unsafe.Sizeof(vkPipelineInputAssemblyStateCreateInfo{}), 32},
@@ -63,6 +60,7 @@ func TestVulkanABILayoutSizes(t *testing.T) {
 		{"VkPipelineDynamicStateCreateInfo", unsafe.Sizeof(vkPipelineDynamicStateCreateInfo{}), 32},
 		{"VkPipelineRenderingCreateInfo", unsafe.Sizeof(vkPipelineRenderingCreateInfo{}), 40},
 		{"VkGraphicsPipelineCreateInfo", unsafe.Sizeof(vkGraphicsPipelineCreateInfo{}), 144},
+		{"VkComputePipelineCreateInfo", unsafe.Sizeof(vkComputePipelineCreateInfo{}), 96},
 		{"VkCommandPoolCreateInfo", unsafe.Sizeof(vkCommandPoolCreateInfo{}), 24},
 		{"VkCommandBufferAllocateInfo", unsafe.Sizeof(vkCommandBufferAllocateInfo{}), 32},
 		{"VkCommandBufferBeginInfo", unsafe.Sizeof(vkCommandBufferBeginInfo{}), 32},
@@ -70,13 +68,21 @@ func TestVulkanABILayoutSizes(t *testing.T) {
 		{"VkRenderingInfo", unsafe.Sizeof(vkRenderingInfo{}), 72},
 		{"VkClearAttachment", unsafe.Sizeof(vkClearAttachment{}), 24},
 		{"VkClearRect", unsafe.Sizeof(vkClearRect{}), 24},
-		{"VkImageMemoryBarrier", unsafe.Sizeof(vkImageMemoryBarrier{}), 72},
+		{"VkPhysicalDeviceVulkan12Features", unsafe.Sizeof(vkPhysicalDeviceVulkan12Features{}), 208},
+		{"VkPhysicalDeviceVulkan13Features", unsafe.Sizeof(vkPhysicalDeviceVulkan13Features{}), 80},
+		{"VkSubmitInfo2", unsafe.Sizeof(vkSubmitInfo2{}), 64},
+		{"VkSemaphoreSubmitInfo", unsafe.Sizeof(vkSemaphoreSubmitInfo{}), 48},
+		{"VkCommandBufferSubmitInfo", unsafe.Sizeof(vkCommandBufferSubmitInfo{}), 32},
+		{"VkDependencyInfo", unsafe.Sizeof(vkDependencyInfo{}), 64},
+		{"VkMemoryBarrier2", unsafe.Sizeof(vkMemoryBarrier2{}), 48},
+		{"VkImageMemoryBarrier2", unsafe.Sizeof(vkImageMemoryBarrier2{}), 96},
+		{"VkSemaphoreTypeCreateInfo", unsafe.Sizeof(vkSemaphoreTypeCreateInfo{}), 32},
+		{"VkSemaphoreWaitInfo", unsafe.Sizeof(vkSemaphoreWaitInfo{}), 40},
+		{"VkBufferCopy", unsafe.Sizeof(vkBufferCopy{}), 24},
 		{"VkBufferImageCopy", unsafe.Sizeof(vkBufferImageCopy{}), 56},
-		{"VkSubmitInfo", unsafe.Sizeof(vkSubmitInfo{}), 72},
+		{"VkImageCopy", unsafe.Sizeof(vkImageCopy{}), 68},
+		{"VkImageBlit", unsafe.Sizeof(vkImageBlit{}), 80},
 		{"VkPresentInfoKHR", unsafe.Sizeof(vkPresentInfoKHR{}), 64},
-		{"VkRectLayerKHR", unsafe.Sizeof(vkRectLayerKHR{}), 20},
-		{"VkPresentRegionKHR", unsafe.Sizeof(vkPresentRegionKHR{}), 16},
-		{"VkPresentRegionsKHR", unsafe.Sizeof(vkPresentRegionsKHR{}), 32},
 		{"VkSemaphoreCreateInfo", unsafe.Sizeof(vkSemaphoreCreateInfo{}), 24},
 		{"VkFenceCreateInfo", unsafe.Sizeof(vkFenceCreateInfo{}), 24},
 		{"VkXlibSurfaceCreateInfoKHR", unsafe.Sizeof(vkXlibSurfaceCreateInfoKHR{}), 40},
@@ -224,26 +230,16 @@ func TestVulkanLoaderAndInstanceEnumeration(t *testing.T) {
 
 	appName := cstr("etch-vulkan-test")
 	engName := cstr("etch")
-	appInfo := vkApplicationInfo{
-		SType:            vkStructureTypeApplicationInfo,
-		PApplicationName: &appName[0],
-		PEngineName:      &engName[0],
-		APIVersion:       vkAPIVersion1_2,
-	}
-	ci := vkInstanceCreateInfo{
-		SType:                 vkStructureTypeInstanceCreateInfo,
-		PApplicationInfo:      &appInfo,
-		EnabledLayerCount:     uint32(len(layerPtrs)),
-		EnabledExtensionCount: uint32(len(extPtrs)),
-	}
+	appInfo := vkApplicationInfo{vkStructureTypeApplicationInfo, 0, uint64(uintptr(unsafe.Pointer(&appName[0]))), 0, uint64(uintptr(unsafe.Pointer(&engName[0]))), u64(0, vkAPIVersion1_2)}
+	ci := vkInstanceCreateInfo{vkStructureTypeInstanceCreateInfo, 0, 0, uint64(uintptr(unsafe.Pointer(&appInfo))), uint64(len(layerPtrs)), 0, uint64(len(extPtrs))}
 	if hasPortability {
-		ci.Flags |= vkInstanceCreateEnumeratePortabilityBitKHR
+		ci[2] |= vkInstanceCreateEnumeratePortabilityBitKHR
 	}
 	if len(layerPtrs) > 0 {
-		ci.PPEnabledLayerNames = &layerPtrs[0]
+		ci[5] = uint64(uintptr(unsafe.Pointer(&layerPtrs[0])))
 	}
 	if len(extPtrs) > 0 {
-		ci.PPEnabledExtensionNames = &extPtrs[0]
+		ci[7] = uint64(uintptr(unsafe.Pointer(&extPtrs[0])))
 	}
 
 	var inst vkInstance
@@ -256,7 +252,7 @@ func TestVulkanLoaderAndInstanceEnumeration(t *testing.T) {
 	runtime.KeepAlive(extPtrs)
 	runtime.KeepAlive(keepC)
 	if res != vkSuccess || inst == 0 {
-		t.Fatalf("vkCreateInstance failed: res=%d inst=%#x extCount=%d hasPortability=%v flags=%#x exts=%d", res, inst, extCount, hasPortability, ci.Flags, len(extPtrs))
+		t.Fatalf("vkCreateInstance failed: res=%d inst=%#x extCount=%d hasPortability=%v flags=%#x exts=%d", res, inst, extCount, hasPortability, ci[2], len(extPtrs))
 	}
 	ip := resolveInstanceProcs(inst)
 	defer vkCall2(ip.destroyInstance, inst, 0)
