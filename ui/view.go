@@ -306,7 +306,8 @@ func (v *View) RebuildFrame() {
 	}
 	v.drainPosts()
 	v.drainAsyncDirtyScopes()
-	if !v.builtOnce || v.needsBuild.Swap(false) || len(v.dirtyScopes) > 0 {
+	needBuild := v.needsBuild.Swap(false)
+	if !v.builtOnce || needBuild || len(v.dirtyScopes) > 0 {
 		v.buildDirty()
 	}
 	v.layoutPass()
@@ -601,25 +602,51 @@ func (v *View) textScale() float32 {
 	return float32(min(max(ts, 0.5), 3.0))
 }
 
+func allocScopedExpr[T any](v *View, sc ScopeID, fallback *[]T, slotFn func(*scopeSlot) *[]T, e T) uint32 {
+	if v != nil && sc > 0 && uint32(sc) < (1<<18) && int(sc) < len(v.scopes) {
+		sl := slotFn(&v.scopes[sc])
+		if len(*sl) < 0x3FFF {
+			*sl = append(*sl, e)
+			return (uint32(sc) << 14) | uint32(len(*sl))
+		}
+	}
+	*fallback = append(*fallback, e)
+	return uint32(len(*fallback))
+}
+func scopedExprAt[T any](v *View, fallback []T, slotFn func(*scopeSlot) *[]T, h uint32) (T, bool) {
+	var zero T
+	idx := int(h & 0x3FFF)
+	if idx == 0 {
+		return zero, false
+	}
+	if sc := ScopeID(h >> 14); sc != 0 {
+		if v == nil || int(sc) >= len(v.scopes) {
+			return zero, false
+		}
+		sl := *slotFn(&v.scopes[sc])
+		if idx > len(sl) {
+			return zero, false
+		}
+		return sl[idx-1], true
+	}
+	if idx > len(fallback) {
+		return zero, false
+	}
+	return fallback[idx-1], true
+}
+func scopeColorBuf(ss *scopeSlot) *[]colorExpr { return &ss.colorScratch }
+func scopeFloatBuf(ss *scopeSlot) *[]floatExpr { return &ss.floatScratch }
 func (c *Ctx) allocColorExpr(e colorExpr) uint32 {
-	c.colorScratch = append(c.colorScratch, e)
-	return uint32(len(c.colorScratch))
+	return allocScopedExpr(c.v, c.curScope, &c.colorScratch, scopeColorBuf, e)
 }
 func (c *Ctx) colorExprAt(h uint32) (colorExpr, bool) {
-	if h == 0 || int(h) > len(c.colorScratch) {
-		return colorExpr{}, false
-	}
-	return c.colorScratch[h-1], true
+	return scopedExprAt(c.v, c.colorScratch, scopeColorBuf, h)
 }
 func (c *Ctx) allocFloatExpr(e floatExpr) uint32 {
-	c.floatScratch = append(c.floatScratch, e)
-	return uint32(len(c.floatScratch))
+	return allocScopedExpr(c.v, c.curScope, &c.floatScratch, scopeFloatBuf, e)
 }
 func (c *Ctx) floatExprAt(h uint32) (floatExpr, bool) {
-	if h == 0 || int(h) > len(c.floatScratch) {
-		return floatExpr{}, false
-	}
-	return c.floatScratch[h-1], true
+	return scopedExprAt(c.v, c.floatScratch, scopeFloatBuf, h)
 }
 
 func (v *View) enterFramePass() {}

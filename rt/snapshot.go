@@ -64,6 +64,7 @@ const (
 	TargetTransform3D
 	TargetClipRect
 	TargetClipRadii
+	TargetLayerOpacity
 )
 
 // ExprOp selects a topological expression operator on ChanExpr slots.
@@ -101,21 +102,22 @@ type AnimSpec struct {
 type ChannelBind struct {
 	TargetKind  TargetKind
 	EventMask   EventMask
-	SnapText    bool
-	HasScale    bool
-	Channel     ChannelID
-	ItemSlot    uint32
-	TargetSlot  uint32 // ParamID, Transform idx, or Clip idx
-	BaseParamID scene.ParamID
-	NodeID      uint64
-	NodeGen     uint32
-	ExprOp      ExprOp
-	AuxChannel  ChannelID
+	SnapText                                  bool
+	HasScale, HasOrigin, HasRot               bool
+	Channel, ChannelY, ChannelScale, ChannelRot ChannelID
+	ItemSlot                                  uint32
+	TargetSlot                                uint32 // ParamID, Transform idx, LayerOp idx, or Clip idx
+	BaseParamID                               scene.ParamID
+	NodeID                                    uint64
+	NodeGen                                   uint32
+	ExprOp                                    ExprOp
+	AuxChannel                                ChannelID
 
 	FromColor, ToColor   [4]float32
 	FromScalar, ToScalar [4]float32
 	BaseTransform        scene.Transform2D
 	AxisX, AxisY         float32 // e.g., translate scale per unit channel value
+	OriginX, OriginY     float32
 	ScaleBase, ScaleSpan float32
 
 	// Pointer-free transient hover/press spring parameters.

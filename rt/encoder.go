@@ -1,6 +1,8 @@
 package rt
 
 import (
+	"math"
+
 	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/gfx/scene"
 	"github.com/ekesti/etch/rt/hit"
@@ -184,6 +186,14 @@ func (e *Encoder) PushLayer(op scene.LayerOp) uint32 {
 	return spanIdx
 }
 
+// LastLayerOpIdx returns the index of the most recently appended LayerOp (-1 if none).
+func (e *Encoder) LastLayerOpIdx() int32 {
+	if e == nil || e.snap == nil {
+		return -1
+	}
+	return int32(len(e.snap.Scene.LayerOps)) - 1
+}
+
 // PopLayer seals the child span, appends the closing LayerOp, and opens a continuation span.
 func (e *Encoder) PopLayer() {
 	if e.snap == nil || len(e.spanStack) == 0 {
@@ -245,17 +255,43 @@ func (e *Encoder) EmitItem(kind scene.ItemKind, paramID scene.ParamID, aux uint8
 	return ItemHandle{Slot: slot, Gen: uint32(e.snap.SnapGen)}
 }
 
+func packRadii4(r [4]float32) (float32, scene.ItemFlags) {
+	if r == [4]float32{} {
+		return 0, 0
+	}
+	if r[0] == r[1] && r[1] == r[2] && r[2] == r[3] {
+		return max(r[0], 0), 0
+	}
+	cl := func(v float32) uint32 {
+		if v <= 0 {
+			return 0
+		}
+		if v >= 255 {
+			return 255
+		}
+		return uint32(v + 0.5)
+	}
+	packed := cl(r[0]) | (cl(r[1]) << 8) | (cl(r[2]) << 16) | (cl(r[3]) << 24)
+	return math.Float32frombits(packed), scene.FlagRadii4Packed
+}
+
 // FillRect emits an analytic rounded-rect item using the active transform and clip.
 func (e *Encoder) FillRect(r geom.RectF, radii [4]float32, color [4]float32, paramID scene.ParamID, kind scene.ItemKind, psoBucket uint32) ItemHandle {
+	return e.FillRectBorder(r, radii, color, 0, [4]float32{}, paramID, kind, psoBucket)
+}
+
+// FillRectBorder emits an analytic rounded-rect with optional fused stroke border using the active transform and clip.
+func (e *Encoder) FillRectBorder(r geom.RectF, radii [4]float32, color [4]float32, borderW float32, borderCol [4]float32, paramID scene.ParamID, kind scene.ItemKind, psoBucket uint32) ItemHandle {
 	bounds := [4]float32{float32(r.X), float32(r.Y), float32(r.X + r.W), float32(r.Y + r.H)}
 	geom4 := [4]float32{float32(r.X), float32(r.Y), float32(r.W), float32(r.H)}
-	var flags scene.ItemFlags
-	if radii[0] > 0 || radii[1] > 0 || radii[2] > 0 || radii[3] > 0 {
-		flags |= scene.FlagRadii4Packed
-	} else if kind == scene.KindRect && color[3] >= 0.999 && e.snap != nil && (e.curTransform == 0 || (int(e.curTransform) < len(e.snap.Scene.Transforms) && e.snap.Scene.Transforms[e.curTransform].IsAxisAligned != 0)) {
+	extra0, flags := packRadii4(radii)
+	var param [4]float32
+	if borderW > 0 {
+		param = [4]float32{borderW, borderCol[0], borderCol[1], borderCol[2]}
+	} else if extra0 == 0 && flags == 0 && kind == scene.KindRect && color[3] >= 0.999 && e.snap != nil && (e.curTransform == 0 || (int(e.curTransform) < len(e.snap.Scene.Transforms) && e.snap.Scene.Transforms[e.curTransform].IsAxisAligned != 0)) {
 		flags |= scene.FlagOpaqueRect
 	}
-	return e.EmitItem(kind, paramID, 0, scene.PackXFFlags(e.curTransform, flags), geom4, color, radii, 0, bounds, psoBucket)
+	return e.EmitItem(kind, paramID, 0, scene.PackXFFlags(e.curTransform, flags), geom4, color, param, extra0, bounds, psoBucket)
 }
 
 // EmitGlyphRun delegates line-broken 256-glyph chunking to scene.EmitGlyphRunChunks

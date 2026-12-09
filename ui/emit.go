@@ -109,23 +109,26 @@ func (v *View) emitSubtreeZ(id NodeID, snap *rt.FrameSnapshot, minZ int32) {
 	st := &v.styles[id]
 	vis := &v.visuals[id]
 
-	rect := geom.RectF{
-		X: float64(box.AbsX),
-		Y: float64(box.AbsY),
-		W: float64(box.Rect[2]),
-		H: float64(box.Rect[3]),
-	}
+	rect := geom.RectF{X: float64(box.AbsX), Y: float64(box.AbsY), W: float64(box.Rect[2]), H: float64(box.Rect[3])}
 
 	// 1. Optional Transform (static 2D/3D, animated Float channels, or FLIP).
 	pushedXF := false
 	var xfIdx uint16
 	tr := v.transforms[id]
-	if tr != nil || vis.HasFLIP {
+	var opCh rt.ChannelID
+	opVal, hasOpCh := float32(1), false
+	if tr != nil && tr.chOpacity.handle != 0 {
+		if ch, val, ok := v.resolveFloatChannel(tr.chOpacity, &v.ctx); ok {
+			opCh, opVal, hasOpCh = ch, val, true
+		}
+	}
+	hasXF := tr != nil && (tr.hasMat4 || tr.tx != 0 || tr.ty != 0 || tr.hasScale || tr.hasRot || tr.chX.handle != 0 || tr.chY.handle != 0 || tr.chSX.handle != 0 || tr.chSY.handle != 0 || tr.chRot.handle != 0)
+	if hasXF || vis.HasFLIP {
 		pushedXF = true
 		if tr != nil && tr.hasMat4 {
 			xfIdx = v.enc.PushTransformMat4(tr.mat4, false)
 		} else {
-			t2 := scene.Transform2D{1, 0, 0, 1, 0, 0}
+			t2, baseT2 := scene.Transform2D{1, 0, 0, 1, 0, 0}, scene.Transform2D{1, 0, 0, 1, 0, 0}
 			if tr != nil {
 				sx, sy := tr.sx, tr.sy
 				if sx == 0 && !tr.hasScale {
@@ -136,44 +139,39 @@ func (v *View) emitSubtreeZ(id NodeID, snap *rt.FrameSnapshot, minZ int32) {
 				}
 				c, s := float32(1), float32(0)
 				if tr.hasRot && tr.rot != 0 {
-					c = float32(math.Cos(float64(tr.rot)))
-					s = float32(math.Sin(float64(tr.rot)))
+					c, s = float32(math.Cos(float64(tr.rot))), float32(math.Sin(float64(tr.rot)))
 				}
 				t2 = scene.Transform2D{c * sx, s * sx, -s * sy, c * sy, tr.tx, tr.ty}
+				baseT2 = t2
+				if tr.chX.handle != 0 {
+					baseT2[4] = 0
+				}
+				if tr.chY.handle != 0 {
+					baseT2[5] = 0
+				}
 				if tr.hasOrigin && (tr.hasScale || tr.hasRot) {
-					ox := box.AbsX + box.Rect[2]*tr.ox
-					oy := box.AbsY + box.Rect[3]*tr.oy
+					ox, oy := box.AbsX+box.Rect[2]*tr.ox, box.AbsY+box.Rect[3]*tr.oy
 					t2[4] += ox - (t2[0]*ox + t2[2]*oy)
 					t2[5] += oy - (t2[1]*ox + t2[3]*oy)
 				}
 			}
 			xfIdx = v.enc.PushTransform2D(t2, false)
 			if tr != nil {
-				v.bindTransformChannels(id, xfIdx, t2, rect, tr)
+				v.bindTransformChannels(id, xfIdx, baseT2, box, rect, tr)
 			}
 			if vis.HasFLIP {
-				v.enc.BindChannel(rt.ChannelBind{
-					TargetKind:    rt.TargetTransform2D,
-					TargetSlot:    uint32(xfIdx),
-					BaseTransform: t2,
-					FLIPKey:       vis.FLIPKey,
-					Bounds:        rect,
-				})
+				v.enc.BindChannel(rt.ChannelBind{TargetKind: rt.TargetTransform2D, TargetSlot: uint32(xfIdx), BaseTransform: t2, FLIPKey: vis.FLIPKey, Bounds: rect})
 			}
 		}
 	}
 
 	// 2. Optional Layer Isolation / Blend / Mask / Effect / Backdrop / Export.
 	if vis.BackdropBlur > 0 {
-		v.enc.PushLayer(scene.LayerOp{
-			Kind:       scene.LayerOpBackdrop,
-			BlurRadius: vis.BackdropBlur,
-			EffectPad:  uint16(math.Ceil(float64(vis.BackdropBlur * 2))),
-			Bounds:     rect,
-		})
+		v.enc.PushLayer(scene.LayerOp{Kind: scene.LayerOpBackdrop, BlurRadius: vis.BackdropBlur, EffectPad: uint16(math.Ceil(float64(vis.BackdropBlur * 2))), Bounds: rect})
 		v.enc.PopLayer()
 	}
-	pushedLayer := vis.Isolate || vis.HasOpacity && vis.Opacity < 0.999 || vis.Mask != MaskNone || vis.BlurRadius > 0 || vis.HasColorFilter || vis.HasExport
+	leafOp := hasOpCh && !vis.Isolate && hdr.FirstChild == 0 && !vis.HasBorder && !vis.HasShadow && !vis.HasBrush && hdr.Kind != nodeText && v.draws[id] == nil && v.images[id] == nil && v.svgs[id] == nil && vis.HasBg && vis.Mask == MaskNone && vis.BlurRadius <= 0 && !vis.HasColorFilter && !vis.HasExport
+	pushedLayer := vis.Isolate || (!leafOp && ((vis.HasOpacity && vis.Opacity < 0.999) || hasOpCh)) || vis.Mask != MaskNone || vis.BlurRadius > 0 || vis.HasColorFilter || vis.HasExport
 	if pushedLayer {
 		kind := scene.LayerOpPush
 		if vis.HasExport {
@@ -182,21 +180,18 @@ func (v *View) emitSubtreeZ(id NodeID, snap *rt.FrameSnapshot, minZ int32) {
 			kind = scene.LayerOpMaskBegin
 		}
 		op := scene.LayerOp{
-			Kind:        kind,
-			Blend:       vis.Blend,
-			Mask:        vis.Mask,
-			ExportOnly:  vis.ExportOnly,
-			ExportID:    vis.ExportID,
-			EffectPad:   uint16(math.Ceil(float64(vis.BlurRadius * 2))),
-			Opacity:     vis.Opacity,
-			BlurRadius:  vis.BlurRadius,
-			ColorFilter: vis.ColorFilter,
-			Bounds:      rect,
+			Kind: kind, Blend: vis.Blend, Mask: vis.Mask, ExportOnly: vis.ExportOnly, ExportID: vis.ExportID,
+			EffectPad: uint16(math.Ceil(float64(vis.BlurRadius * 2))), Opacity: vis.Opacity, BlurRadius: vis.BlurRadius, ColorFilter: vis.ColorFilter, Bounds: rect,
 		}
 		if !vis.HasOpacity {
 			op.Opacity = 1
 		}
 		v.enc.PushLayer(op)
+		if hasOpCh && !leafOp && kind != scene.LayerOpExport {
+			if opIdx := v.enc.LastLayerOpIdx(); opIdx >= 0 {
+				v.enc.BindChannel(rt.ChannelBind{TargetKind: rt.TargetLayerOpacity, Channel: opCh, TargetSlot: uint32(opIdx), Bounds: rect, NodeID: uint64(id)})
+			}
+		}
 	}
 
 	// 3. Optional Clip (explicit ClipMode or Scroll container viewport clip).
@@ -222,25 +217,31 @@ func (v *View) emitSubtreeZ(id NodeID, snap *rt.FrameSnapshot, minZ int32) {
 
 	// 4. Shadows, Fill, Brush, Border, Custom Draw, SVG/Image, Text.
 	if vis.HasShadow {
+		maxRad := max(max(vis.Radii[0], vis.Radii[1]), max(vis.Radii[2], vis.Radii[3]))
 		for _, sh := range v.shadows[id] {
 			if !sh.active() {
 				continue
 			}
-			sr := geom.RectF{
-				X: rect.X + float64(sh.OffsetX) - float64(sh.Spread),
-				Y: rect.Y + float64(sh.OffsetY) - float64(sh.Spread),
-				W: rect.W + float64(sh.Spread*2),
-				H: rect.H + float64(sh.Spread*2),
-			}
-			var flags scene.ItemFlags = scene.FlagRadii4Packed
+			var flags scene.ItemFlags
 			if sh.Inset {
 				flags |= scene.FlagInsetShadow
 			}
+			pad := float32(math.Ceil(float64(max(sh.Spread, 0) + max(sh.Blur, 0)*2.5)))
+			sx, sy := float32(rect.X)+sh.OffsetX, float32(rect.Y)+sh.OffsetY
 			v.enc.EmitItem(scene.KindShadow, 0, 0, scene.PackXFFlags(v.enc.CurrentTransform(), flags),
-				[4]float32{float32(sr.X), float32(sr.Y), float32(sr.W), float32(sr.H)},
-				sh.Color.Premul(), vis.Radii, sh.Blur,
-				[4]float32{float32(sr.X) - sh.Blur*2, float32(sr.Y) - sh.Blur*2, float32(sr.X+sr.W) + sh.Blur*2, float32(sr.Y+sr.H) + sh.Blur*2},
+				[4]float32{sx, sy, float32(rect.W), float32(rect.H)},
+				sh.Color.Premul(), [4]float32{sh.Blur, sh.Spread, maxRad, 0}, 0,
+				[4]float32{sx - pad, sy - pad, sx + float32(rect.W) + pad, sy + float32(rect.H) + pad},
 				scene.BucketUnified)
+		}
+	}
+
+	var borderW float32
+	var borderCol [4]float32
+	if vis.HasBorder {
+		if b, ok := v.borders[id]; ok && b.active() {
+			borderW = max(b.Width, max(b.Sides[0], max(b.Sides[1], max(b.Sides[2], b.Sides[3]))))
+			borderCol = b.Color.Premul()
 		}
 	}
 
@@ -249,45 +250,41 @@ func (v *View) emitSubtreeZ(id NodeID, snap *rt.FrameSnapshot, minZ int32) {
 		if br, ok := v.brushes[id]; ok && br.Active() {
 			bgItem = v.emitBrushRect(snap, rect, vis.Radii, br)
 		}
-	} else if vis.HasBg && rect.W > 0 && rect.H > 0 {
+		if borderW > 0 && rect.W > 0 && rect.H > 0 {
+			v.enc.FillRectBorder(rect, vis.Radii, [4]float32{}, borderW, borderCol, 0, scene.KindRect, scene.BucketUnified)
+		}
+	} else if (vis.HasBg || borderW > 0) && rect.W > 0 && rect.H > 0 {
 		col := vis.BgRGBA
-		bgItem = v.enc.FillRect(rect, vis.Radii, col, 0, scene.KindRect, scene.BucketUnified)
+		if !vis.HasBg {
+			col = [4]float32{}
+		}
+		initCol := col
+		if leafOp {
+			a := clamp01(opVal)
+			initCol = [4]float32{col[0] * a, col[1] * a, col[2] * a, col[3] * a}
+		}
+		bgItem = v.enc.FillRectBorder(rect, vis.Radii, initCol, borderW, borderCol, 0, scene.KindRect, scene.BucketUnified)
 		if v.dev != nil && v.dev.enabled {
 			for uint32(len(snap.DevItemToNode)) <= bgItem.Slot {
 				snap.DevItemToNode = append(snap.DevItemToNode, 0)
 			}
 			snap.DevItemToNode[bgItem.Slot] = uint64(id)
 		}
-		if cb, ok := v.colorBinds[id]; ok && cb.bg.handle != 0 {
-			if ch, baseC, okCh := v.resolveColorChannel(cb.bg, &v.ctx); okCh {
-				v.enc.BindChannel(rt.ChannelBind{
-					TargetKind: rt.TargetParamColor,
-					Channel:    ch,
-					ItemSlot:   bgItem.Slot,
-					FromColor:  baseC,
-					ToColor:    col,
-					Bounds:     rect,
-				})
+		if leafOp {
+			v.enc.BindChannel(rt.ChannelBind{TargetKind: rt.TargetParamColor, Channel: opCh, ItemSlot: bgItem.Slot, ToColor: col, Bounds: rect})
+		} else if cb, ok := v.colorBinds[id]; ok && cb.bg.handle != 0 {
+			if ch, fromC, toC, okCh := v.resolveColorChannel(cb.bg, &v.ctx); okCh {
+				v.enc.BindChannel(rt.ChannelBind{TargetKind: rt.TargetParamColor, Channel: ch, ItemSlot: bgItem.Slot, FromColor: fromC, ToColor: toC, Bounds: rect})
 			}
 		}
 	}
 
-	if in := v.interacts[id]; in != nil && in.hover != nil && bgItem.Slot != 0 {
+	if in := v.interacts[id]; in != nil && in.hover != nil && bgItem.Gen != 0 {
 		hoverCol := vis.BgRGBA
 		if in.hover.Style.mask&styleBg != 0 {
 			hoverCol = in.hover.Style.bg.Premul()
 		}
 		v.enc.BindTransientHover(bgItem, uint64(id), hdr.Gen, 0, vis.BgRGBA, hoverCol, rect, float32(in.hover.Spring.Stiffness), float32(in.hover.Spring.Damping))
-	}
-
-	if vis.HasBorder {
-		if b, ok := v.borders[id]; ok && b.active() {
-			w0 := max(b.Width, max(b.Sides[0], max(b.Sides[1], max(b.Sides[2], b.Sides[3]))))
-			v.enc.EmitItem(scene.KindRect, 0, 1, scene.PackXFFlags(v.enc.CurrentTransform(), scene.FlagRadii4Packed),
-				[4]float32{box.AbsX, box.AbsY, box.Rect[2], box.Rect[3]},
-				b.Color.Premul(), vis.Radii, w0,
-				[4]float32{box.AbsX, box.AbsY, box.AbsX + box.Rect[2], box.AbsY + box.Rect[3]}, scene.BucketUnified)
-		}
 	}
 
 	if hdr.Kind == nodeText {
@@ -319,24 +316,10 @@ func (v *View) emitSubtreeZ(id NodeID, snap *rt.FrameSnapshot, minZ int32) {
 				pushedScrollXF = true
 				sxf := v.enc.PushTransform2D(scene.Transform2D{1, 0, 0, 1, 0, 0}, true)
 				if scrollChY.Valid() {
-					v.enc.BindChannel(rt.ChannelBind{
-						TargetKind:    rt.TargetTransform2D,
-						Channel:       scrollChY,
-						TargetSlot:    uint32(sxf),
-						BaseTransform: scene.Transform2D{1, 0, 0, 1, 0, 0},
-						AxisY:         -1,
-						Bounds:        rect,
-					})
+					v.enc.BindChannel(rt.ChannelBind{TargetKind: rt.TargetTransform2D, Channel: scrollChY, TargetSlot: uint32(sxf), BaseTransform: scene.Transform2D{1, 0, 0, 1, 0, 0}, AxisY: -1, Bounds: rect})
 				}
 				if scrollChX.Valid() {
-					v.enc.BindChannel(rt.ChannelBind{
-						TargetKind:    rt.TargetTransform2D,
-						Channel:       scrollChX,
-						TargetSlot:    uint32(sxf),
-						BaseTransform: scene.Transform2D{1, 0, 0, 1, 0, 0},
-						AxisX:         -1,
-						Bounds:        rect,
-					})
+					v.enc.BindChannel(rt.ChannelBind{TargetKind: rt.TargetTransform2D, Channel: scrollChX, TargetSlot: uint32(sxf), BaseTransform: scene.Transform2D{1, 0, 0, 1, 0, 0}, AxisX: -1, Bounds: rect})
 				}
 			}
 		}
@@ -350,16 +333,7 @@ func (v *View) emitSubtreeZ(id NodeID, snap *rt.FrameSnapshot, minZ int32) {
 	}
 	if hdr.Flags&nodeFlagViewport != 0 {
 		if vpNode := v.viewports[id]; vpNode != nil {
-			v.enc.AddViewport(rt.ViewportWindow{
-				ViewportID:     vpNode.vpID,
-				ScrollChannelX: scrollChX,
-				ScrollChannelY: scrollChY,
-				ViewportW:      box.Rect[2],
-				ViewportH:      box.Rect[3],
-				OverscanPx:     vpNode.opts.Overscan,
-				ContentW:       box.ContentW,
-				ContentH:       vpNode.totalH,
-			})
+			v.enc.AddViewport(rt.ViewportWindow{ViewportID: vpNode.vpID, ScrollChannelX: scrollChX, ScrollChannelY: scrollChY, ViewportW: box.Rect[2], ViewportH: box.Rect[3], OverscanPx: vpNode.opts.Overscan, ContentW: box.ContentW, ContentH: vpNode.totalH})
 		}
 	}
 	if v.surf.AccessibilityOn() && hdr.Flags&nodeFlagAccess != 0 {
@@ -413,26 +387,28 @@ func (v *View) emitSubtreeZ(id NodeID, snap *rt.FrameSnapshot, minZ int32) {
 	}
 }
 
-func (v *View) bindTransformChannels(id NodeID, xfIdx uint16, base scene.Transform2D, rect geom.RectF, tr *transformNodeState) {
-	if tr.chX.handle != 0 {
-		if ch, _, ok := v.resolveFloatChannel(tr.chX, &v.ctx); ok {
-			v.enc.BindChannel(rt.ChannelBind{TargetKind: rt.TargetTransform2D, Channel: ch, TargetSlot: uint32(xfIdx), BaseTransform: base, AxisX: 1, Bounds: rect, NodeID: uint64(id)})
-		}
+func (v *View) bindTransformChannels(id NodeID, xfIdx uint16, base scene.Transform2D, box *LayoutBox, rect geom.RectF, tr *transformNodeState) {
+	chX, _, okX := v.resolveFloatChannel(tr.chX, &v.ctx)
+	chY, _, okY := v.resolveFloatChannel(tr.chY, &v.ctx)
+	scExpr := tr.chSX
+	if scExpr.handle == 0 {
+		scExpr = tr.chSY
 	}
-	if tr.chY.handle != 0 {
-		if ch, _, ok := v.resolveFloatChannel(tr.chY, &v.ctx); ok {
-			v.enc.BindChannel(rt.ChannelBind{TargetKind: rt.TargetTransform2D, Channel: ch, TargetSlot: uint32(xfIdx), BaseTransform: base, AxisY: 1, Bounds: rect, NodeID: uint64(id)})
-		}
+	chSc, _, okSc := v.resolveFloatChannel(scExpr, &v.ctx)
+	chRot, _, okRot := v.resolveFloatChannel(tr.chRot, &v.ctx)
+	if !okX && !okY && !okSc && !okRot {
+		return
 	}
-	if tr.chSX.handle != 0 || tr.chSY.handle != 0 {
-		f := tr.chSX
-		if f.handle == 0 {
-			f = tr.chSY
-		}
-		if ch, _, ok := v.resolveFloatChannel(f, &v.ctx); ok {
-			v.enc.BindChannel(rt.ChannelBind{TargetKind: rt.TargetTransform2D, Channel: ch, TargetSlot: uint32(xfIdx), BaseTransform: base, HasScale: true, ScaleBase: 1, ScaleSpan: 1, SnapText: true, Bounds: rect, NodeID: uint64(id)})
-		}
+	cb := rt.ChannelBind{
+		TargetKind: rt.TargetTransform2D, Channel: chX, ChannelY: chY, ChannelScale: chSc, ChannelRot: chRot,
+		TargetSlot: uint32(xfIdx), BaseTransform: base, AxisX: 1, AxisY: 1,
+		HasScale: okSc || tr.hasScale, HasRot: okRot || tr.hasRot, HasOrigin: tr.hasOrigin,
+		ScaleSpan: 1, SnapText: okSc, Bounds: rect, NodeID: uint64(id),
 	}
+	if tr.hasOrigin {
+		cb.OriginX, cb.OriginY = box.AbsX+box.Rect[2]*tr.ox, box.AbsY+box.Rect[3]*tr.oy
+	}
+	v.enc.BindChannel(cb)
 }
 
 func (v *View) emitBrushRect(snap *rt.FrameSnapshot, rect geom.RectF, radii [4]float32, br Brush) rt.ItemHandle {
@@ -440,10 +416,7 @@ func (v *View) emitBrushRect(snap *rt.FrameSnapshot, rect geom.RectF, radii [4]f
 	stopCount := uint32(br.StopCount())
 	for i := range int(stopCount) {
 		st := br.StopAt(i)
-		snap.Scene.GradStops = append(snap.Scene.GradStops, scene.GradientStopGPU{
-			Color:  st.Color.Premul(),
-			Offset: st.Offset,
-		})
+		snap.Scene.GradStops = append(snap.Scene.GradStops, scene.GradientStopGPU{Color: st.Color.Premul(), Offset: st.Offset})
 	}
 	var c0, c1 [4]float32
 	var t0, t1 float32
@@ -473,19 +446,12 @@ func (v *View) emitBrushRect(snap *rt.FrameSnapshot, rect geom.RectF, radii [4]f
 	}
 	bIdx := uint32(len(snap.Scene.Brushes))
 	snap.Scene.Brushes = append(snap.Scene.Brushes, scene.BrushGPU{
-		Kind:   bKind,
-		Flags:  scene.PackMultiStopBrushFlags(spreadAndInterp, uint16(stopStart), uint8(stopCount)),
-		P0:     br.P0,
-		P1:     br.P1,
-		Color0: c0,
-		Color1: c1,
-		Stops:  [2]float32{t0, t1},
+		Kind: bKind, Flags: scene.PackMultiStopBrushFlags(spreadAndInterp, uint16(stopStart), uint8(stopCount)),
+		P0: br.P0, P1: br.P1, Color0: c0, Color1: c1, Stops: [2]float32{t0, t1},
 	})
 	return v.enc.EmitItem(scene.KindGradient, 0, uint8(bIdx&0xff), scene.PackXFFlags(v.enc.CurrentTransform(), fl),
 		[4]float32{float32(rect.X), float32(rect.Y), float32(rect.W), float32(rect.H)},
-		c0, radii, float32(bIdx),
-		[4]float32{float32(rect.X), float32(rect.Y), float32(rect.X + rect.W), float32(rect.Y + rect.H)},
-		scene.BucketUnified)
+		c0, radii, float32(bIdx), [4]float32{float32(rect.X), float32(rect.Y), float32(rect.X + rect.W), float32(rect.Y + rect.H)}, scene.BucketUnified)
 }
 
 func (v *View) emitTextNode(id NodeID, snap *rt.FrameSnapshot, box *LayoutBox, vis *VisualFacet) {
@@ -494,12 +460,7 @@ func (v *View) emitTextNode(id NodeID, snap *rt.FrameSnapshot, box *LayoutBox, v
 		return
 	}
 	if tx.layout == nil && v.textSys != nil {
-		tx.layout = v.textSys.LayoutFrom(nil, text.Params{
-			Text:  tx.str,
-			Style: tx.style,
-			Width: box.Rect[2],
-			Align: tx.opts.Align,
-		})
+		tx.layout = v.textSys.LayoutFrom(nil, text.Params{Text: tx.str, Style: tx.style, Width: box.Rect[2], Align: tx.opts.Align})
 	}
 	col := vis.FgRGBA
 	if !vis.HasFg {
@@ -569,13 +530,7 @@ func (v *View) emitShapedTextLayout(snap *rt.FrameSnapshot, layout *text.Layout,
 			penY := (oy + line.GlyphY(g)) * scale
 			localX := (float32(math.Floor(float64(penX)))+img.Left)/scale - ox
 			localY := (float32(math.Floor(float64(penY+0.5)))+img.Top)/scale - oy
-			buf = append(buf, scene.GlyphPosInput{
-				X:         localX,
-				Y:         localY,
-				MetricIdx: mIdx,
-				Flags:     flags,
-				LineIdx:   uint32(li),
-			})
+			buf = append(buf, scene.GlyphPosInput{X: localX, Y: localY, MetricIdx: mIdx, Flags: flags, LineIdx: uint32(li)})
 		}
 	}
 	v.textSys.Unlock()

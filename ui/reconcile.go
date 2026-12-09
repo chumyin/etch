@@ -575,8 +575,9 @@ func (v *View) popParent(c *Ctx) {
 			}
 		}
 	}
-	if fr.reordered {
+	if fr.reordered || fr.listChanged || hasOldPrune {
 		v.hitOrderDirty = true
+		v.markNodeDirty(fr.parent, nodeDirtyLayout)
 	}
 	if fr.oldKeyCache != nil {
 		clear(fr.oldKeyCache)

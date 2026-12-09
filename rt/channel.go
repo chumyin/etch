@@ -413,10 +413,11 @@ func (b *ChannelBank) InstallSnapshot(snap *FrameSnapshot) {
 
 	for i := range snap.ChannelBinds {
 		cb := &snap.ChannelBinds[i]
-		if cb.EventMask != EventDirect && cb.Channel == 0 && cb.NodeID != 0 {
+		hasCh := cb.Channel != 0 || cb.ChannelY != 0 || cb.ChannelScale != 0 || cb.ChannelRot != 0
+		if cb.EventMask != EventDirect && !hasCh && cb.NodeID != 0 {
 			b.hoverBindByNode[cb.NodeID] = i
 		}
-		if cb.Channel != 0 {
+		if hasCh {
 			b.directBinds = append(b.directBinds, i)
 			if s, _ := b.resolve(cb.Channel); s != nil && s.kind == ChanScroll {
 				b.scrollBinds = append(b.scrollBinds, i)
@@ -513,14 +514,14 @@ func (b *ChannelBank) StepAll(dt time.Duration, reducedMotion bool) bool {
 		prev := s.value
 		switch s.kind {
 		case ChanSpring:
-			s.active = s.spring.Step(dtSec, reducedMotion)
-			s.value = float32(s.spring.Value)
+			s.spring.Step(dtSec, reducedMotion)
+			s.active, s.value = s.spring.Active, float32(s.spring.Value)
 		case ChanTween:
-			s.active = s.tween.Step(dt, reducedMotion)
-			s.value = s.tween.Value
+			s.tween.Step(dt, reducedMotion)
+			s.active, s.value = s.tween.Active, s.tween.Value
 		case ChanTransition:
-			s.active = s.trans.Step(dt, reducedMotion)
-			s.value = s.trans.Value
+			s.trans.Step(dt, reducedMotion)
+			s.active, s.value = s.trans.Active, s.trans.Value
 		case ChanScroll:
 			if s.scrollIdx > 0 {
 				sc := &b.scrolls[s.scrollIdx]
@@ -636,14 +637,20 @@ func (b *ChannelBank) ApplyToScene(snap *FrameSnapshot, work *scene.GPUScene, gr
 		}
 		cb := snap.ChannelBinds[bindIdx]
 		s, _ := b.resolve(cb.Channel)
-		if s == nil {
+		sY, _ := b.resolve(cb.ChannelY)
+		sScale, _ := b.resolve(cb.ChannelScale)
+		sRot, _ := b.resolve(cb.ChannelRot)
+		if s == nil && sY == nil && sScale == nil && sRot == nil {
 			b.DroppedStaleBinds++
 			continue
 		}
-		if !s.dirty && !forceAll {
+		if !forceAll && (s == nil || !s.dirty) && (sY == nil || !sY.dirty) && (sScale == nil || !sScale.dirty) && (sRot == nil || !sRot.dirty) {
 			continue
 		}
-		val := s.value
+		var val float32
+		if s != nil {
+			val = s.value
+		}
 		switch cb.TargetKind {
 		case TargetParamColor:
 			col := mix4(cb.FromColor, cb.ToColor, val)
@@ -665,29 +672,74 @@ func (b *ChannelBank) ApplyToScene(snap *FrameSnapshot, work *scene.GPUScene, gr
 				mutated++
 				markDamage(cb.Bounds)
 			}
+		case TargetLayerOpacity:
+			if int(cb.TargetSlot) < len(work.LayerOps) {
+				opVal := min(max(val, 0), 1)
+				if work.LayerOps[cb.TargetSlot].Opacity != opVal {
+					work.LayerOps[cb.TargetSlot].Opacity = opVal
+					mutated++
+					markDamage(cb.Bounds)
+				}
+			}
 		case TargetTransform2D:
 			if int(cb.TargetSlot) >= len(work.Transforms) {
 				continue
 			}
 			xf2d := cb.BaseTransform
-			xf2d[4] += cb.AxisX * val
-			xf2d[5] += cb.AxisY * val
+			if sScale != nil || sRot != nil {
+				baseLen := float32(math.Hypot(float64(xf2d[0]), float64(xf2d[1])))
+				sc := baseLen
+				if sScale != nil {
+					sc = max(sScale.value, 1e-4)
+				} else if sc <= 0 {
+					sc = 1
+				}
+				var c, sn float32 = 1, 0
+				if sRot != nil {
+					c = float32(math.Cos(float64(sRot.value)))
+					sn = float32(math.Sin(float64(sRot.value)))
+				} else if baseLen > 1e-4 {
+					c, sn = xf2d[0]/baseLen, xf2d[1]/baseLen
+				}
+				xf2d[0], xf2d[1], xf2d[2], xf2d[3] = c*sc, sn*sc, -sn*sc, c*sc
+			}
+			tx, ty := xf2d[4], xf2d[5]
+			if s != nil {
+				tx += cb.AxisX * val
+				if sY == nil {
+					ty += cb.AxisY * val
+				}
+			}
+			if sY != nil {
+				ty += cb.AxisY * sY.value
+			}
+			xf2d[4], xf2d[5] = tx, ty
+			if cb.HasOrigin && (sScale != nil || sRot != nil || cb.HasScale || cb.HasRot) {
+				xf2d[4] += cb.OriginX - (xf2d[0]*cb.OriginX + xf2d[2]*cb.OriginY)
+				xf2d[5] += cb.OriginY - (xf2d[1]*cb.OriginX + xf2d[3]*cb.OriginY)
+			}
 			if cb.HasScale && cb.SnapText {
-				effScale := max(work.Scale*(cb.ScaleBase+cb.ScaleSpan*val), 0.1)
+				scVal := val
+				if sScale != nil {
+					scVal = sScale.value
+				}
+				effScale := max(work.Scale*(cb.ScaleBase+cb.ScaleSpan*scVal), 0.1)
 				prev := b.lockedScales[cb.TargetSlot]
 				if prev <= 0 || effScale/prev >= ScaleHysteresisRatio || prev/effScale >= ScaleHysteresisRatio {
 					b.lockedScales[cb.TargetSlot] = effScale
 				}
 			}
-			work.Transforms[cb.TargetSlot] = scene.TransformGPUFrom2D(xf2d, work.Scale, cb.SnapText)
+			xfGPU := scene.TransformGPUFrom2D(xf2d, work.Scale, cb.SnapText)
+			work.Transforms[cb.TargetSlot] = xfGPU
 			mutated++
-			curBounds := cb.Bounds
 			if prevB, ok := b.prevXFBounds[cb.TargetSlot]; ok {
 				markDamage(prevB)
 			}
-			if curBounds.W > 0 {
-				curBounds.X += float64(cb.AxisX * val)
-				curBounds.Y += float64(cb.AxisY * val)
+			if cb.Bounds.W > 0 {
+				curBounds, okProj := scene.ProjectRectH(xfGPU, cb.Bounds)
+				if !okProj {
+					curBounds = geom.RectF{X: cb.Bounds.X + float64(tx), Y: cb.Bounds.Y + float64(ty), W: cb.Bounds.W, H: cb.Bounds.H}
+				}
 				b.prevXFBounds[cb.TargetSlot] = curBounds
 				markDamage(curBounds)
 			}

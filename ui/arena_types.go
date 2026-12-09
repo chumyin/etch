@@ -290,6 +290,8 @@ type scopeSlot struct {
 	motions         []motionSlot
 	motionIndex     map[NodeKey]int
 	motionCursor    int
+	colorScratch    []colorExpr
+	floatScratch    []floatExpr
 }
 
 func (ss *scopeSlot) hasBuilder() bool { return ss.fn != nil || ss.forRun != nil }

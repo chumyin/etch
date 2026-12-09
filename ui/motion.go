@@ -435,22 +435,24 @@ func (v *View) resolveFloatChannel(f Float, ctx *Ctx) (rt.ChannelID, float32, bo
 	return ch, fe.val, ch.Valid()
 }
 
-func (v *View) resolveColorChannel(col Color, ctx *Ctx) (rt.ChannelID, [4]float32, bool) {
+func (v *View) resolveColorChannel(col Color, ctx *Ctx) (rt.ChannelID, [4]float32, [4]float32, bool) {
 	if col.handle == 0 || ctx == nil || v == nil || v.surf == nil {
-		return 0, col.Premul(), false
+		p := col.Premul()
+		return 0, p, p, false
 	}
 	ce, ok := ctx.colorExprAt(col.handle)
 	if !ok {
-		return 0, col.Premul(), false
+		p := col.Premul()
+		return 0, p, p, false
 	}
 	if ce.kind == colorExprMix {
 		if ch, _, okCh := v.resolveFloatChannel(ce.mixFloat, ctx); okCh {
-			return ch, ce.baseLit, true
+			return ch, ce.baseLit, ce.mixLit, true
 		}
 	} else if ce.kind == colorExprAlpha {
 		if ch, _, okCh := v.resolveFloatChannel(ce.alphaFloat, ctx); okCh {
-			return ch, [4]float32{}, true
+			return ch, [4]float32{}, ce.baseLit, true
 		}
 	}
-	return 0, ce.baseLit, false
+	return 0, ce.baseLit, ce.baseLit, false
 }

@@ -13,14 +13,14 @@ func (v *View) buildDirty() {
 	v.enterFramePass()
 	defer v.exitFramePass()
 	v.frameSeq++
-	v.ctx.colorScratch = v.ctx.colorScratch[:0]
-	v.ctx.floatScratch = v.ctx.floatScratch[:0]
 	v.rebuiltScopes = v.rebuiltScopes[:0]
 
 	// Drain L2 scope dirty notifications pushed from background State[T].Set() calls.
 	v.drainAsyncDirtyScopes()
 
 	if !v.builtOnce || v.rootNode == 0 || int(v.rootNode) >= len(v.headers) || !v.headers[v.rootNode].isAlive() {
+		v.ctx.colorScratch = v.ctx.colorScratch[:0]
+		v.ctx.floatScratch = v.ctx.floatScratch[:0]
 		if v.rootNode == 0 {
 			v.rootNode = v.allocNode(1, derivePathComparableKey(fnvOffset64, "root"), nodeScope)
 		}
@@ -109,6 +109,8 @@ func (v *View) runScopeBuild(c *Ctx, scID ScopeID, force bool) {
 	ss.ctxSubtreeReads = ss.ctxSubtreeReads[:0]
 	ss.useCursor = 0
 	ss.motionCursor = 0
+	ss.colorScratch = ss.colorScratch[:0]
+	ss.floatScratch = ss.floatScratch[:0]
 
 	prevUnsubs := len(ss.unsubs)
 	prevUses := len(ss.uses)

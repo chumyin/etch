@@ -734,7 +734,8 @@ static inline half4 eval_unified_item(uint rawId, float2 fragPosPx,
         half outerCov = saturate(half(0.5f - d * pxPerDIP));
         if (it.param.x > 0.0f) {
             half innerCov = saturate(half(0.5f - (d + it.param.x) * pxPerDIP));
-            half4 borderC = half4(half3(it.param.yzw), half((it.color0.w > 0.0f) ? it.color0.w : baseColF.w));
+            float ba = (baseColF.w > 0.0f) ? baseColF.w : clamp(max(it.param.y, max(it.param.z, it.param.w)), 0.0f, 1.0f);
+            half4 borderC = half4(half3(it.param.yzw), half(ba));
             if ((flags & FLAG_BORDER_DASHED) != 0u) borderC *= half(step(0.0f, sin((p.x + p.y) * 0.45f)));
             col = mix(borderC, half4(baseColF), innerCov) * outerCov;
         } else {
