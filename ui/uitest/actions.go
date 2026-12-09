@@ -68,25 +68,24 @@ func (tv *TestView) Hover(n Node) {
 	tv.MoveTo(cx, cy)
 }
 
-// ClickAt dispatches a primary mouse move, press, release, and frame step at (x, y) in DIPs.
-func (tv *TestView) ClickAt(x, y float64) {
+func (tv *TestView) clickButtonAt(x, y float64, btn int) {
 	if tv == nil || tv.Harness == nil {
 		return
 	}
 	tv.Advance(time.Millisecond)
 	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: x, Y: y})
 	tv.Advance(time.Millisecond)
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: x, Y: y, Button: 0, Clicks: 1})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: x, Y: y, Button: btn, Clicks: 1})
 	tv.Advance(16 * time.Millisecond)
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: x, Y: y, Button: 0, Clicks: 1})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: x, Y: y, Button: btn, Clicks: 1})
 	tv.StepFrame(16 * time.Millisecond)
 }
 
+// ClickAt dispatches a primary mouse move, press, release, and frame step at (x, y) in DIPs.
+func (tv *TestView) ClickAt(x, y float64) { tv.clickButtonAt(x, y, 0) }
+
 // Click dispatches a primary click at the center of n.
-func (tv *TestView) Click(n Node) {
-	cx, cy := n.Center()
-	tv.ClickAt(cx, cy)
-}
+func (tv *TestView) Click(n Node) { cx, cy := n.Center(); tv.ClickAt(cx, cy) }
 
 // ClickTestID finds testID and clicks its center.
 func (tv *TestView) ClickTestID(t testing.TB, testID string) {
@@ -95,24 +94,10 @@ func (tv *TestView) ClickTestID(t testing.TB, testID string) {
 }
 
 // RightClickAt dispatches a secondary mouse click (ButtonSecondary) at (x, y) in DIPs and steps one frame.
-func (tv *TestView) RightClickAt(x, y float64) {
-	if tv == nil || tv.Harness == nil {
-		return
-	}
-	tv.Advance(time.Millisecond)
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: x, Y: y})
-	tv.Advance(time.Millisecond)
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: x, Y: y, Button: input.ButtonSecondary, Clicks: 1})
-	tv.Advance(16 * time.Millisecond)
-	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: x, Y: y, Button: input.ButtonSecondary, Clicks: 1})
-	tv.StepFrame(16 * time.Millisecond)
-}
+func (tv *TestView) RightClickAt(x, y float64) { tv.clickButtonAt(x, y, input.ButtonSecondary) }
 
 // RightClick dispatches a secondary mouse click at the center of n.
-func (tv *TestView) RightClick(n Node) {
-	cx, cy := n.Center()
-	tv.RightClickAt(cx, cy)
-}
+func (tv *TestView) RightClick(n Node) { cx, cy := n.Center(); tv.RightClickAt(cx, cy) }
 
 // DoubleClickAt dispatches two rapid primary clicks at (x, y) in DIPs.
 func (tv *TestView) DoubleClickAt(x, y float64) {

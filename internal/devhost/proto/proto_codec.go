@@ -19,166 +19,89 @@ type SurfaceEventMsg struct {
 
 func AppendSurfaceEvent(dst []byte, m SurfaceEventMsg) []byte {
 	e := m.Event
-	b := binary.LittleEndian.AppendUint32(dst, m.WinID)
-	b = binary.LittleEndian.AppendUint64(b, m.ReqID)
-	b = append(b,
-		byte(e.Kind),
-		byte(e.ScrollPhase),
-		byte(e.Pointer),
-		byte(e.Mods),
-		boolToByte(e.Precise),
-		boolToByte(e.Momentum),
-		boolToByte(e.Swipe),
-		boolToByte(e.Repeat),
-		boolToByte(e.Replace),
-		boolToByte(e.Canceled),
-		boolToByte(e.Paced),
-		0,
-	)
-	b = binary.LittleEndian.AppendUint32(b, uint32(int32(e.Button)))
-	b = append(b, e.Buttons)
-	b = binary.LittleEndian.AppendUint32(b, uint32(int32(e.Clicks)))
-	b = binary.LittleEndian.AppendUint32(b, uint32(e.Key))
-	b = binary.LittleEndian.AppendUint32(b, uint32(e.PhysicalKey))
-	b = binary.LittleEndian.AppendUint32(b, uint32(e.Code))
-	b = binary.LittleEndian.AppendUint32(b, uint32(int32(e.Caret)))
-	b = binary.LittleEndian.AppendUint32(b, uint32(int32(e.CompositionSelStart)))
-	b = binary.LittleEndian.AppendUint32(b, uint32(int32(e.CompositionSelEnd)))
-	b = binary.LittleEndian.AppendUint32(b, uint32(int32(e.From)))
-	b = binary.LittleEndian.AppendUint32(b, uint32(int32(e.To)))
-	b = binary.LittleEndian.AppendUint64(b, e.ID)
-	b = append(b, byte(e.Action))
-	b = binary.LittleEndian.AppendUint64(b, uint64(e.Timestamp))
-	b = binary.LittleEndian.AppendUint64(b, uint64(e.TargetPresent))
-	b = binary.LittleEndian.AppendUint64(b, uint64(e.RefreshPeriod))
-
-	b = binary.LittleEndian.AppendUint64(b, math.Float64bits(e.X))
-	b = binary.LittleEndian.AppendUint64(b, math.Float64bits(e.Y))
-	b = binary.LittleEndian.AppendUint64(b, math.Float64bits(e.DX))
-	b = binary.LittleEndian.AppendUint64(b, math.Float64bits(e.DY))
-	b = binary.LittleEndian.AppendUint64(b, math.Float64bits(e.Scale))
-	b = binary.LittleEndian.AppendUint64(b, math.Float64bits(e.Rotation))
-	b = binary.LittleEndian.AppendUint64(b, math.Float64bits(e.Pressure))
-	b = binary.LittleEndian.AppendUint64(b, math.Float64bits(e.Width))
-	b = binary.LittleEndian.AppendUint64(b, math.Float64bits(e.Height))
-
-	b = appendStr(b, e.Text)
-	b = binary.LittleEndian.AppendUint32(b, uint32(len(e.CompositionClauses)))
-	for _, cl := range e.CompositionClauses {
-		b = binary.LittleEndian.AppendUint32(b, uint32(int32(cl.Start)))
-		b = binary.LittleEndian.AppendUint32(b, uint32(int32(cl.End)))
-		b = append(b, boolToByte(cl.Selected))
+	b := apU64(apU32(dst, m.WinID), m.ReqID)
+	b = append(b, byte(e.Kind), byte(e.ScrollPhase), byte(e.Pointer), byte(e.Mods),
+		boolToByte(e.Precise), boolToByte(e.Momentum), boolToByte(e.Swipe), boolToByte(e.Repeat),
+		boolToByte(e.Replace), boolToByte(e.Canceled), boolToByte(e.Paced), 0)
+	b = append(apU32(b, uint32(int32(e.Button))), e.Buttons)
+	b = apU32(apU32(apU32(apU32(apU32(b, uint32(int32(e.Clicks))), uint32(e.Key)), uint32(e.PhysicalKey)), uint32(e.Code)), uint32(int32(e.Caret)))
+	b = apU32(apU32(apU32(apU32(b, uint32(int32(e.CompositionSelStart))), uint32(int32(e.CompositionSelEnd))), uint32(int32(e.From))), uint32(int32(e.To)))
+	b = append(apU64(b, e.ID), byte(e.Action))
+	b = apU64(apU64(apU64(b, uint64(e.Timestamp)), uint64(e.TargetPresent)), uint64(e.RefreshPeriod))
+	for _, f := range [9]float64{e.X, e.Y, e.DX, e.DY, e.Scale, e.Rotation, e.Pressure, e.Width, e.Height} {
+		b = apU64(b, math.Float64bits(f))
 	}
-	b = binary.LittleEndian.AppendUint32(b, uint32(len(e.Files)))
+	b = apU32(appendStr(b, e.Text), uint32(len(e.CompositionClauses)))
+	for _, cl := range e.CompositionClauses {
+		b = append(apU32(apU32(b, uint32(int32(cl.Start))), uint32(int32(cl.End))), boolToByte(cl.Selected))
+	}
+	b = apU32(b, uint32(len(e.Files)))
 	for _, fn := range e.Files {
 		b = appendStr(b, fn)
 	}
-	if e.Drag != nil {
-		b = append(b, 1)
-		b = appendStr(b, e.Drag.Session)
-		b = binary.LittleEndian.AppendUint32(b, uint32(e.Drag.Operation))
-		b = append(b, boolToByte(e.Drag.HasFiles), boolToByte(e.Drag.Resolved))
-		b = binary.LittleEndian.AppendUint32(b, uint32(len(e.Drag.Formats)))
-		for _, fmtID := range e.Drag.Formats {
-			b = appendStr(b, string(fmtID))
+	if e.Drag == nil {
+		return append(b, 0)
+	}
+	b = append(appendStr(append(b, 1), e.Drag.Session), 0, 0, 0, 0, boolToByte(e.Drag.HasFiles), boolToByte(e.Drag.Resolved))
+	le.PutUint32(b[len(b)-6:len(b)-2], uint32(e.Drag.Operation))
+	b = apU32(b, uint32(len(e.Drag.Formats)))
+	for _, fmtID := range e.Drag.Formats {
+		b = appendStr(b, string(fmtID))
+	}
+	b = apU32(b, uint32(len(m.DragItems)))
+	for _, item := range m.DragItems {
+		b = apU32(b, uint32(len(item.Formats)))
+		for fmtID, data := range item.Formats {
+			b = appendBytes(appendStr(b, string(fmtID)), data)
 		}
-		b = binary.LittleEndian.AppendUint32(b, uint32(len(m.DragItems)))
-		for _, item := range m.DragItems {
-			b = binary.LittleEndian.AppendUint32(b, uint32(len(item.Formats)))
-			for fmtID, data := range item.Formats {
-				b = appendStr(b, string(fmtID))
-				b = binary.LittleEndian.AppendUint32(b, uint32(len(data)))
-				b = append(b, data...)
-			}
-		}
-	} else {
-		b = append(b, 0)
 	}
 	return b
 }
 
-func EncodeSurfaceEvent(m SurfaceEventMsg) []byte {
-	return AppendSurfaceEvent(make([]byte, 0, 192), m)
-}
+func EncodeSurfaceEvent(m SurfaceEventMsg) []byte { return AppendSurfaceEvent(make([]byte, 0, 192), m) }
 
 func DecodeSurfaceEvent(src []byte) (SurfaceEventMsg, error) {
 	if len(src) < 157 {
 		return SurfaceEventMsg{}, ErrBadPayload
 	}
 	var m SurfaceEventMsg
-	m.WinID = binary.LittleEndian.Uint32(src[0:4])
-	m.ReqID = binary.LittleEndian.Uint64(src[4:12])
+	off := 0
+	m.WinID, m.ReqID = rdU32(src, &off), rdU64(src, &off)
 	e := &m.Event
-	e.Kind = driver.SurfaceEventKind(src[12])
-	e.ScrollPhase = driver.ScrollPhase(src[13])
-	e.Pointer = driver.PointerKind(src[14])
-	e.Mods = driver.Modifiers(src[15])
-	e.Precise = src[16] != 0
-	e.Momentum = src[17] != 0
-	e.Swipe = src[18] != 0
-	e.Repeat = src[19] != 0
-	e.Replace = src[20] != 0
-	e.Canceled = src[21] != 0
-	e.Paced = src[22] != 0
-	off := 24
-	e.Button = int(int32(binary.LittleEndian.Uint32(src[off : off+4])))
-	e.Buttons = src[off+4]
-	off += 5
-	e.Clicks = int(int32(binary.LittleEndian.Uint32(src[off : off+4])))
-	e.Key = driver.Key(binary.LittleEndian.Uint32(src[off+4 : off+8]))
-	e.PhysicalKey = driver.Key(binary.LittleEndian.Uint32(src[off+8 : off+12]))
-	e.Code = input.KeyCode(binary.LittleEndian.Uint32(src[off+12 : off+16]))
-	e.Caret = int(int32(binary.LittleEndian.Uint32(src[off+16 : off+20])))
-	e.CompositionSelStart = int(int32(binary.LittleEndian.Uint32(src[off+20 : off+24])))
-	e.CompositionSelEnd = int(int32(binary.LittleEndian.Uint32(src[off+24 : off+28])))
-	e.From = int(int32(binary.LittleEndian.Uint32(src[off+28 : off+32])))
-	e.To = int(int32(binary.LittleEndian.Uint32(src[off+32 : off+36])))
-	e.ID = binary.LittleEndian.Uint64(src[off+36 : off+44])
-	e.Action = input.AccessActionKind(src[off+44])
-	e.Timestamp = time.Duration(binary.LittleEndian.Uint64(src[off+45 : off+53]))
-	e.TargetPresent = time.Duration(binary.LittleEndian.Uint64(src[off+53 : off+61]))
-	e.RefreshPeriod = time.Duration(binary.LittleEndian.Uint64(src[off+61 : off+69]))
-	off += 69
-
+	e.Kind, e.ScrollPhase, e.Pointer, e.Mods = driver.SurfaceEventKind(src[12]), driver.ScrollPhase(src[13]), driver.PointerKind(src[14]), driver.Modifiers(src[15])
+	e.Precise, e.Momentum, e.Swipe, e.Repeat, e.Replace, e.Canceled, e.Paced = src[16] != 0, src[17] != 0, src[18] != 0, src[19] != 0, src[20] != 0, src[21] != 0, src[22] != 0
+	off = 24
+	e.Button, e.Buttons = int(int32(rdU32(src, &off))), src[off]
+	off++
+	e.Clicks, e.Key, e.PhysicalKey, e.Code = int(int32(rdU32(src, &off))), driver.Key(rdU32(src, &off)), driver.Key(rdU32(src, &off)), input.KeyCode(rdU32(src, &off))
+	e.Caret, e.CompositionSelStart, e.CompositionSelEnd, e.From, e.To = int(int32(rdU32(src, &off))), int(int32(rdU32(src, &off))), int(int32(rdU32(src, &off))), int(int32(rdU32(src, &off))), int(int32(rdU32(src, &off)))
+	e.ID, e.Action = rdU64(src, &off), input.AccessActionKind(src[off])
+	off++
+	e.Timestamp, e.TargetPresent, e.RefreshPeriod = time.Duration(rdU64(src, &off)), time.Duration(rdU64(src, &off)), time.Duration(rdU64(src, &off))
 	if off+72 > len(src) {
 		return SurfaceEventMsg{}, ErrBadPayload
 	}
-	e.X = math.Float64frombits(binary.LittleEndian.Uint64(src[off : off+8]))
-	e.Y = math.Float64frombits(binary.LittleEndian.Uint64(src[off+8 : off+16]))
-	e.DX = math.Float64frombits(binary.LittleEndian.Uint64(src[off+16 : off+24]))
-	e.DY = math.Float64frombits(binary.LittleEndian.Uint64(src[off+24 : off+32]))
-	e.Scale = math.Float64frombits(binary.LittleEndian.Uint64(src[off+32 : off+40]))
-	e.Rotation = math.Float64frombits(binary.LittleEndian.Uint64(src[off+40 : off+48]))
-	e.Pressure = math.Float64frombits(binary.LittleEndian.Uint64(src[off+48 : off+56]))
-	e.Width = math.Float64frombits(binary.LittleEndian.Uint64(src[off+56 : off+64]))
-	e.Height = math.Float64frombits(binary.LittleEndian.Uint64(src[off+64 : off+72]))
-	off += 72
+	e.X, e.Y, e.DX, e.DY, e.Scale, e.Rotation, e.Pressure, e.Width, e.Height = rdF64(src, &off), rdF64(src, &off), rdF64(src, &off), rdF64(src, &off), rdF64(src, &off), rdF64(src, &off), rdF64(src, &off), rdF64(src, &off), rdF64(src, &off)
 
 	var ok bool
 	if e.Text, ok = readStr(src, &off); !ok || off+4 > len(src) {
 		return SurfaceEventMsg{}, ErrBadPayload
 	}
-	ccnt := int(binary.LittleEndian.Uint32(src[off : off+4]))
-	off += 4
+	ccnt := int(rdU32(src, &off))
 	if ccnt < 0 || off+ccnt*9 > len(src) {
 		return SurfaceEventMsg{}, ErrBadPayload
 	}
 	if ccnt > 0 {
 		e.CompositionClauses = make([]driver.CompositionClause, ccnt)
 		for i := range e.CompositionClauses {
-			e.CompositionClauses[i] = driver.CompositionClause{
-				Start:    int(int32(binary.LittleEndian.Uint32(src[off : off+4]))),
-				End:      int(int32(binary.LittleEndian.Uint32(src[off+4 : off+8]))),
-				Selected: src[off+8] != 0,
-			}
-			off += 9
+			e.CompositionClauses[i] = driver.CompositionClause{Start: int(int32(rdU32(src, &off))), End: int(int32(rdU32(src, &off))), Selected: src[off] != 0}
+			off++
 		}
 	}
 	if off+4 > len(src) {
 		return SurfaceEventMsg{}, ErrBadPayload
 	}
-	fcnt := int(binary.LittleEndian.Uint32(src[off : off+4]))
-	off += 4
+	fcnt := int(rdU32(src, &off))
 	if fcnt < 0 {
 		return SurfaceEventMsg{}, ErrBadPayload
 	}
@@ -199,77 +122,62 @@ func DecodeSurfaceEvent(src []byte) (SurfaceEventMsg, error) {
 		if !ok || off+10 > len(src) {
 			return SurfaceEventMsg{}, ErrBadPayload
 		}
-		op := transfer.Operation(binary.LittleEndian.Uint32(src[off : off+4]))
-		hasFiles := src[off+4] != 0
-		resolved := src[off+5] != 0
-		fmtCnt := int(binary.LittleEndian.Uint32(src[off+6 : off+10]))
-		off += 10
+		op, hasFiles, resolved := transfer.Operation(rdU32(src, &off)), src[off] != 0, src[off+1] != 0
+		off += 2
+		fmtCnt := int(rdU32(src, &off))
 		if fmtCnt < 0 {
 			return SurfaceEventMsg{}, ErrBadPayload
 		}
-		var fmts []transfer.Format
-		if fmtCnt > 0 {
-			fmts = make([]transfer.Format, fmtCnt)
-			for i := range fmts {
-				s, ok := readStr(src, &off)
-				if !ok {
-					return SurfaceEventMsg{}, ErrBadPayload
-				}
-				fmts[i] = transfer.Format(s)
+		fmts := make([]transfer.Format, fmtCnt)
+		if fmtCnt == 0 {
+			fmts = nil
+		}
+		for i := range fmts {
+			s, ok := readStr(src, &off)
+			if !ok {
+				return SurfaceEventMsg{}, ErrBadPayload
 			}
+			fmts[i] = transfer.Format(s)
 		}
 		if off+4 > len(src) {
 			return SurfaceEventMsg{}, ErrBadPayload
 		}
-		icnt := int(binary.LittleEndian.Uint32(src[off : off+4]))
-		off += 4
+		icnt := int(rdU32(src, &off))
 		if icnt < 0 {
 			return SurfaceEventMsg{}, ErrBadPayload
 		}
 		var items []transfer.Item
 		if icnt > 0 {
-			m.DragItems = make([]DragItemWire, icnt)
-			items = make([]transfer.Item, icnt)
+			m.DragItems, items = make([]DragItemWire, icnt), make([]transfer.Item, icnt)
 			for i := range m.DragItems {
 				if off+4 > len(src) {
 					return SurfaceEventMsg{}, ErrBadPayload
 				}
-				fc := int(binary.LittleEndian.Uint32(src[off : off+4]))
-				off += 4
+				fc := int(rdU32(src, &off))
 				if fc < 0 {
 					return SurfaceEventMsg{}, ErrBadPayload
 				}
 				fmap := make(map[transfer.Format][]byte, fc)
 				for range fc {
 					fk, ok := readStr(src, &off)
-					if !ok || off+4 > len(src) {
+					if !ok {
 						return SurfaceEventMsg{}, ErrBadPayload
 					}
-					dlen := int(binary.LittleEndian.Uint32(src[off : off+4]))
-					off += 4
-					if dlen < 0 || off+dlen > len(src) {
+					val, ok := readBytesCopy(src, &off)
+					if !ok {
 						return SurfaceEventMsg{}, ErrBadPayload
 					}
-					cp := append([]byte(nil), src[off:off+dlen]...)
-					off += dlen
-					fmap[transfer.Format(fk)] = cp
+					fmap[transfer.Format(fk)] = val
 				}
 				m.DragItems[i].Formats = fmap
-				var reps []transfer.Representation
+				reps := make([]transfer.Representation, 0, len(fmap))
 				for fk, val := range fmap {
 					reps = append(reps, transfer.Bytes(fk, val))
 				}
 				items[i] = transfer.NewItem(reps...)
 			}
 		}
-		e.Drag = &driver.DataDragEvent{
-			Session:   sess,
-			Operation: op,
-			Formats:   fmts,
-			HasFiles:  hasFiles,
-			Resolved:  resolved,
-			Data:      transfer.New(items...),
-		}
+		e.Drag = &driver.DataDragEvent{Session: sess, Operation: op, Formats: fmts, HasFiles: hasFiles, Resolved: resolved, Data: transfer.New(items...)}
 	}
 	return m, nil
 }

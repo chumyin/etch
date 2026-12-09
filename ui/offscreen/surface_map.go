@@ -672,69 +672,53 @@ func mapUnclampedProjective(m *ProjectiveSurfaceMap, sx, sy float64) (x, y float
 
 // RouteRay dispatches a pointer event cast along 3D ray origin + t*dir.
 func (r *SurfaceInputRouter) RouteRay(origin, dir [3]float64, ev input.SurfaceEvent) input.EventOutcome {
-	if r == nil {
-		return input.OutcomeIgnored
-	}
-	if r.captureIdx >= 0 && r.captureIdx < len(r.targets) {
-		tgt := r.targets[r.captureIdx]
-		var x, y float64
-		var ok bool
-		if pm, isPlanar := tgt.Map.(*PlanarSurfaceMap); isPlanar {
-			x, y, ok = mapUnclampedPlaneRay(pm, origin, dir)
-		} else if tgt.Map != nil {
-			x, y, _, ok = tgt.Map.MapRay(origin, dir)
-		}
-		var out input.EventOutcome
-		if ok && tgt.View != nil {
-			ev.X = x
-			ev.Y = y
-			out = tgt.View.DispatchEvent(ev)
-		}
-		if (ev.Kind == input.PointerUp || ev.Kind == input.PointerCancel) && ev.Buttons == 0 {
-			r.captureIdx = -1
-			if hitIdx, _, _, hitOK := r.pickRay(origin, dir); hitOK {
-				r.hoverIdx = hitIdx
-			} else {
-				r.dispatchMappedPointer(-1, 0, 0, ev)
+	return r.routeMapped(
+		ev,
+		func(tgt SurfaceRouteTarget) (float64, float64, bool) {
+			if pm, ok := tgt.Map.(*PlanarSurfaceMap); ok {
+				return mapUnclampedPlaneRay(pm, origin, dir)
 			}
-		}
-		return out
-	}
-
-	idx, x, y, hit := r.pickRay(origin, dir)
-	if !hit {
-		return r.dispatchMappedPointer(-1, 0, 0, ev)
-	}
-	if ev.Kind == input.PointerDown {
-		r.captureIdx = idx
-		r.focusIdx = idx
-	}
-	return r.dispatchMappedPointer(idx, x, y, ev)
+			x, y, _, ok := tgt.Map.MapRay(origin, dir)
+			return x, y, ok
+		},
+		func() (int, float64, float64, bool) { return r.pickRay(origin, dir) },
+	)
 }
 
 // RoutePoint dispatches a pointer event at 2D screen coordinates (screenX, screenY).
 func (r *SurfaceInputRouter) RoutePoint(screenX, screenY float64, ev input.SurfaceEvent) input.EventOutcome {
+	return r.routeMapped(
+		ev,
+		func(tgt SurfaceRouteTarget) (float64, float64, bool) {
+			if pm, ok := tgt.Map.(*ProjectiveSurfaceMap); ok {
+				return mapUnclampedProjective(pm, screenX, screenY)
+			}
+			return tgt.Map.MapPoint(screenX, screenY)
+		},
+		func() (int, float64, float64, bool) { return r.pickPoint(screenX, screenY) },
+	)
+}
+
+func (r *SurfaceInputRouter) routeMapped(
+	ev input.SurfaceEvent,
+	mapCaptured func(SurfaceRouteTarget) (float64, float64, bool),
+	pick func() (int, float64, float64, bool),
+) input.EventOutcome {
 	if r == nil {
 		return input.OutcomeIgnored
 	}
 	if r.captureIdx >= 0 && r.captureIdx < len(r.targets) {
 		tgt := r.targets[r.captureIdx]
-		var x, y float64
-		var ok bool
-		if pm, isProj := tgt.Map.(*ProjectiveSurfaceMap); isProj {
-			x, y, ok = mapUnclampedProjective(pm, screenX, screenY)
-		} else if tgt.Map != nil {
-			x, y, ok = tgt.Map.MapPoint(screenX, screenY)
-		}
 		var out input.EventOutcome
-		if ok && tgt.View != nil {
-			ev.X = x
-			ev.Y = y
-			out = tgt.View.DispatchEvent(ev)
+		if tgt.Map != nil && tgt.View != nil {
+			if x, y, ok := mapCaptured(tgt); ok {
+				ev.X, ev.Y = x, y
+				out = tgt.View.DispatchEvent(ev)
+			}
 		}
 		if (ev.Kind == input.PointerUp || ev.Kind == input.PointerCancel) && ev.Buttons == 0 {
 			r.captureIdx = -1
-			if hitIdx, _, _, hitOK := r.pickPoint(screenX, screenY); hitOK {
+			if hitIdx, _, _, hitOK := pick(); hitOK {
 				r.hoverIdx = hitIdx
 			} else {
 				r.dispatchMappedPointer(-1, 0, 0, ev)
@@ -743,13 +727,12 @@ func (r *SurfaceInputRouter) RoutePoint(screenX, screenY float64, ev input.Surfa
 		return out
 	}
 
-	idx, x, y, hit := r.pickPoint(screenX, screenY)
+	idx, x, y, hit := pick()
 	if !hit {
 		return r.dispatchMappedPointer(-1, 0, 0, ev)
 	}
 	if ev.Kind == input.PointerDown {
-		r.captureIdx = idx
-		r.focusIdx = idx
+		r.captureIdx, r.focusIdx = idx, idx
 	}
 	return r.dispatchMappedPointer(idx, x, y, ev)
 }

@@ -849,31 +849,15 @@ func (h *Host) handleWindowOp(op proto.WindowOp) {
 		return
 	}
 	h.postMain(func() {
+		if fn, ok := winZeroOps[op.Kind]; ok {
+			fn(w)
+			return
+		}
+		if fn, ok := winBoolOps[op.Kind]; ok {
+			fn(w, op.Bool)
+			return
+		}
 		switch op.Kind {
-		case proto.WinOpShow:
-			w.Show()
-		case proto.WinOpShowInactive:
-			w.ShowInactive()
-		case proto.WinOpHide:
-			w.Hide()
-		case proto.WinOpFocus:
-			w.Focus()
-		case proto.WinOpBlur:
-			w.Blur()
-		case proto.WinOpClose:
-			w.Close()
-		case proto.WinOpCenter:
-			w.Center()
-		case proto.WinOpMinimize:
-			w.Minimize()
-		case proto.WinOpMaximize:
-			w.Maximize()
-		case proto.WinOpUnmaximize:
-			w.Unmaximize()
-		case proto.WinOpRestore:
-			w.Restore()
-		case proto.WinOpSetFullScreen:
-			w.SetFullScreen(op.Bool)
 		case proto.WinOpSetTitle:
 			w.SetTitle(op.Text)
 		case proto.WinOpSetBounds:
@@ -884,18 +868,8 @@ func (h *Host) handleWindowOp(op proto.WindowOp) {
 			w.SetMinimumSize(op.Size)
 		case proto.WinOpSetMaxSize:
 			w.SetMaximumSize(op.Size)
-		case proto.WinOpSetResizable:
-			w.SetResizable(op.Bool)
-		case proto.WinOpSetMovable:
-			w.SetMovable(op.Bool)
-		case proto.WinOpSetAlwaysOnTop:
-			w.SetAlwaysOnTop(op.Bool)
 		case proto.WinOpSetOpacity:
 			w.SetOpacity(op.Float)
-		case proto.WinOpSetHasShadow:
-			w.SetHasShadow(op.Bool)
-		case proto.WinOpSetIgnoreMouse:
-			w.SetIgnoreMouseEvents(op.Bool)
 		case proto.WinOpSetBG:
 			if op.Color != nil {
 				w.SetBackgroundColor(*op.Color)
@@ -903,6 +877,22 @@ func (h *Host) handleWindowOp(op proto.WindowOp) {
 		}
 	})
 }
+
+var (
+	winZeroOps = map[proto.WindowOpKind]func(driver.Window){
+		proto.WinOpShow: driver.Window.Show, proto.WinOpShowInactive: driver.Window.ShowInactive,
+		proto.WinOpHide: driver.Window.Hide, proto.WinOpFocus: driver.Window.Focus,
+		proto.WinOpBlur: driver.Window.Blur, proto.WinOpClose: driver.Window.Close,
+		proto.WinOpCenter: driver.Window.Center, proto.WinOpMinimize: driver.Window.Minimize,
+		proto.WinOpMaximize: driver.Window.Maximize, proto.WinOpUnmaximize: driver.Window.Unmaximize,
+		proto.WinOpRestore: driver.Window.Restore,
+	}
+	winBoolOps = map[proto.WindowOpKind]func(driver.Window, bool){
+		proto.WinOpSetFullScreen: driver.Window.SetFullScreen, proto.WinOpSetResizable: driver.Window.SetResizable,
+		proto.WinOpSetMovable: driver.Window.SetMovable, proto.WinOpSetAlwaysOnTop: driver.Window.SetAlwaysOnTop,
+		proto.WinOpSetHasShadow: driver.Window.SetHasShadow, proto.WinOpSetIgnoreMouse: driver.Window.SetIgnoreMouseEvents,
+	}
+)
 
 func (h *Host) handleSurfaceOp(op proto.SurfaceOp) {
 	h.mu.Lock()
