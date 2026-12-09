@@ -16,6 +16,10 @@ func (v *View) measureNodeIndep(id NodeID, availW, availH float32, forceW, force
 	if hdr.Flags&nodeFlagCollapsed != 0 {
 		return 0, 0, 0, true, true
 	}
+	if hdr.Kind == nodeScope && hdr.OwnedScope != 0 && int(hdr.OwnedScope) < len(v.scopes) && v.scopes[hdr.OwnedScope].forDeferred {
+		v.realizeDeferredForScope(hdr.OwnedScope)
+		hdr, st = v.hdr(id), v.sty(id)
+	}
 
 	hasInsets := st.Pad != (Edge{}) || v.vis(id).HasBorder
 	hasLimits := hasSizeLimits(st)

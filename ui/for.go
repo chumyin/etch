@@ -13,6 +13,81 @@ func (b *forItemBox[T]) clearItem() {
 	b.item = zero
 }
 
+func (v *View) canLazyForParent(parentNode NodeID) bool {
+	if v == nil || parentNode == 0 || int(parentNode) >= v.nodeLen() {
+		return false
+	}
+	if (v.surf != nil && v.surf.AccessibilityOn()) || (v.dev != nil && v.dev.enabled) {
+		return false
+	}
+	ph, pst := v.hdr(parentNode), v.sty(parentNode)
+	if ph.Kind != nodeCol || ph.Flags&(nodeFlagPortal|nodeFlagFloat) != 0 || v.vis(parentNode).HasTransform ||
+		pst.MainAlign != AlignStart || (pst.CrossAlign != AlignStart && pst.CrossAlign != AlignStretch) {
+		return false
+	}
+	for p := parentNode; p != 0 && int(p) < v.nodeLen(); p = v.hdr(p).Parent {
+		ah, ast := v.hdr(p), v.sty(p)
+		if ah.Flags&(nodeFlagPortal|nodeFlagFloat) != 0 || v.vis(p).HasTransform {
+			return false
+		}
+		if ast.HasScroll {
+			sn := v.scrolls[p]
+			if sn == nil {
+				return false
+			}
+			axes := sn.opts.Axes
+			return axes == ScrollNone || axes&ScrollVertical != 0
+		}
+	}
+	return false
+}
+
+func (v *View) probeUniformForItem(scopeNode NodeID) (h float32, cross Size, ok bool) {
+	if !v.unwrapDeferTarget(scopeNode) {
+		return 0, Size{}, false
+	}
+	mainAxis := v.effectiveAxis(scopeNode, 1)
+	if mainAxis.Kind != SizeFixed || mainAxis.Val <= 0 {
+		return 0, Size{}, false
+	}
+	crossAxis := v.effectiveAxis(scopeNode, 0)
+	switch crossAxis.Kind {
+	case SizeFill, SizeFixed, SizePercent, SizeAuto:
+		return mainAxis.Val, crossAxis, true
+	default:
+		return 0, Size{}, false
+	}
+}
+
+func (v *View) realizeDeferredForScope(scID ScopeID) {
+	if v == nil || scID == 0 || int(scID) >= len(v.scopes) {
+		return
+	}
+	ss := &v.scopes[scID]
+	if !ss.alive || !ss.forDeferred || !ss.hasBuilder() || ss.node == 0 {
+		return
+	}
+	ss.forDeferred = false
+	id := ss.node
+	hasCtx := len(ss.inheritedCtx) > 0
+	baseDepth := len(v.ctx.ctxStack)
+	if hasCtx {
+		v.ctx.ctxStack = append(v.ctx.ctxStack, ss.inheritedCtx...)
+		v.ctx.syncEnvCache()
+	}
+	v.runScopeBuild(&v.ctx, scID, false)
+	if hasCtx {
+		clear(v.ctx.ctxStack[baseDepth:])
+		v.ctx.ctxStack = v.ctx.ctxStack[:baseDepth]
+		v.ctx.syncEnvCache()
+	}
+	hdr := v.hdr(id)
+	hdr.Flags &^= nodeFlagDeferredLayout
+	hdr.Dirty |= nodeDirtyLayout | nodeDirtySubtreeLayout | nodeDirtyEmitSelf | nodeDirtySubtreeEmit
+	v.propagateEmitDirtyUp(id)
+	v.orderEmitDirty = true
+}
+
 // For renders each item in items inside its own keyed retained Scope, preserving
 // clean item subtrees across reorders, insertions, and filtering without re-executing
 // render. Per-item reactive updates should flow through State[T] or Context[T].
@@ -68,8 +143,16 @@ func For[T any, K comparable](c *Ctx, items []T, keyFn func(T) K, render func(*C
 	if pathHash == 0 {
 		pathHash = uint64(parentScope)
 	}
+	lazyEligible := len(items) >= 32 && v.canLazyForParent(parentNode)
+	var lazyReady bool
+	var lazyH float32
+	var lazyCross Size
 	if len(items) >= 32 {
-		v.reserveNodesAndScopes(len(items), 4)
+		estPerItem := 4
+		if lazyEligible {
+			estPerItem = 1
+		}
+		v.reserveNodesAndScopes(len(items), estPerItem)
 	}
 	for i := range items {
 		item := items[i]
@@ -89,9 +172,32 @@ func For[T any, K comparable](c *Ctx, items []T, keyFn func(T) K, render func(*C
 			} else {
 				box.item = item
 			}
+			if ss.forDeferred {
+				ss.forRun = getForRun()
+				ss.fn = nil
+				ss.inheritedCtx = append(ss.inheritedCtx[:0], ctxStack...)
+				if i > 0 && lazyReady {
+					ss.forDeferH = lazyH
+					ss.forDeferCross = lazyCross
+					ss.dirty = true
+					v.hdr(id).Flags |= nodeFlagDeferredLayout
+					continue
+				}
+				ss.forDeferred = false
+				ss.dirty = true
+				v.hdr(id).Flags &^= nodeFlagDeferredLayout
+				v.runScopeBuild(c, scID, false)
+				if i == 0 && lazyEligible {
+					lazyH, lazyCross, lazyReady = v.probeUniformForItem(id)
+				}
+				continue
+			}
 			if !ss.dirty && !force && !contextsChangedForScope(ss, ctxStack) {
 				if len(ss.inheritedCtx) > 0 || len(ctxStack) > 0 {
 					ss.inheritedCtx = append(ss.inheritedCtx[:0], ctxStack...)
+				}
+				if i == 0 && lazyEligible && !lazyReady {
+					lazyH, lazyCross, lazyReady = v.probeUniformForItem(id)
 				}
 				continue
 			}
@@ -102,6 +208,9 @@ func For[T any, K comparable](c *Ctx, items []T, keyFn func(T) K, render func(*C
 			}
 			ss.inheritedCtx = append(ss.inheritedCtx[:0], ctxStack...)
 			v.runScopeBuild(c, scID, false)
+			if i == 0 && lazyEligible {
+				lazyH, lazyCross, lazyReady = v.probeUniformForItem(id)
+			}
 			continue
 		}
 
@@ -123,6 +232,16 @@ func For[T any, K comparable](c *Ctx, items []T, keyFn func(T) K, render func(*C
 		ss.forBox = box
 		ss.forRun = getForRun()
 		ss.fn = nil
+		if i > 0 && lazyReady {
+			ss.forDeferred = true
+			ss.forDeferH = lazyH
+			ss.forDeferCross = lazyCross
+			v.hdr(id).Flags |= nodeFlagDeferredLayout
+			continue
+		}
 		v.runScopeBuild(c, scID, false)
+		if i == 0 && lazyEligible {
+			lazyH, lazyCross, lazyReady = v.probeUniformForItem(id)
+		}
 	}
 }

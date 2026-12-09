@@ -243,14 +243,16 @@ func TestWave3Section32Metal3Gates2560x1600(t *testing.T) {
 	t.Logf("WAVE3_GATES SingleCell_3000=%.2fus(cpu=%.2fus,enc=%.2fus) HoverRow_3000=%.2fus(cpu=%.2fus,enc=%.2fus) HoverNav_3000=%.2fus(cpu=%.2fus,enc=%.2fus) Studio3=%.2fus(cpu=%.2fus,enc=%.2fus) Studio4_idleRenders=%d",
 		scGPU, scCPU, scEnc, hrGPU, hrCPU, hrEnc, hnGPU, hnCPU, hnEnc, s3GPU, s3CPU, s3Enc, idleRenders)
 
-	if hrGPU > 165.0 {
-		t.Fatalf("HoverRow_3000 GPU p50 %.2fus exceeded 165us gate", hrGPU)
-	}
-	if hnGPU > 165.0 {
-		t.Fatalf("HoverNav_3000 GPU p50 %.2fus exceeded 165us gate", hnGPU)
-	}
-	if s3GPU > 420.0 {
-		t.Fatalf("Studio3 GPU p50 %.2fus exceeded 420us gate", s3GPU)
+	if !benchRaceEnabled {
+		if hrGPU > 165.0 {
+			t.Fatalf("HoverRow_3000 GPU p50 %.2fus exceeded 165us gate", hrGPU)
+		}
+		if hnGPU > 165.0 {
+			t.Fatalf("HoverNav_3000 GPU p50 %.2fus exceeded 165us gate", hnGPU)
+		}
+		if s3GPU > 420.0 {
+			t.Fatalf("Studio3 GPU p50 %.2fus exceeded 420us gate", s3GPU)
+		}
 	}
 	if idleRenders != 0 {
 		t.Fatalf("Studio4 idle renders = %d, want 0 (0 idle wakeups)", idleRenders)

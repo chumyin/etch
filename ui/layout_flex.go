@@ -27,10 +27,26 @@ func (v *View) unwrapDeferTarget(ch NodeID) bool {
 		if hdr.Kind != nodeScope {
 			return true
 		}
+		if hdr.OwnedScope != 0 && int(hdr.OwnedScope) < len(v.scopes) && v.scopes[hdr.OwnedScope].forDeferred {
+			return true
+		}
 		if hdr.FirstChild == 0 || v.hdr(hdr.FirstChild).NextSibling != 0 {
 			return false
 		}
 		cur = hdr.FirstChild
+	}
+}
+
+func (v *View) markSubtreeDeferredUp(ch NodeID) {
+	for p := v.hdr(ch).Parent; p != 0 && int(p) < v.nodeLen(); p = v.hdr(p).Parent {
+		ph := v.hdr(p)
+		if ph.Flags&nodeFlagSubtreeDeferred != 0 {
+			break
+		}
+		ph.Flags |= nodeFlagSubtreeDeferred
+		if p == v.deferScrollNode {
+			break
+		}
 	}
 }
 
@@ -57,6 +73,7 @@ func (v *View) tryDeferLinearChild(ch NodeID, horizontal, hugCross, crossFill bo
 		box.ContentW, box.ContentH, box.Baseline = cCross, cMain, 0
 		chHdr.Flags |= nodeFlagDeferredLayout
 		chHdr.Dirty &^= nodeDirtyLayout | nodeDirtySubtreeLayout | nodeDirtyCacheCleared
+		v.markSubtreeDeferredUp(ch)
 		if !wasDeferred && chHdr.Flags&nodeFlagEmitted != 0 {
 			v.propagateEmitDirtyUp(ch)
 			v.orderEmitDirty = true
@@ -434,7 +451,7 @@ func (v *View) layoutLinearHugMain(parent NodeID, horizontal, rtl bool, insets E
 		wantCrossStretch := crossAxis.Kind == SizeFill || (ca == AlignStretch && crossAxis.Kind == SizeAuto)
 		if !needFixup && ((ca != AlignStart && (hugCross || ca != AlignStretch)) || (hugCross && wantCrossStretch)) {
 			needFixup = true
-			for prev := hdr.FirstChild; prev != ch; prev = v.hdr(prev).NextSibling {
+			for prev := v.hdr(parent).FirstChild; prev != ch; prev = v.hdr(prev).NextSibling {
 				if v.hdr(prev).Flags&nodeFlagCollapsed != 0 || v.isTransparentEmptyScope(prev) || v.isEffectiveFloat(prev) {
 					continue
 				}

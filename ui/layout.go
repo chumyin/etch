@@ -203,6 +203,10 @@ func (v *View) layoutNodeAt(id NodeID, x, y, availW, availH float32, forceW, for
 		hdr.Dirty &^= nodeDirtyLayout | nodeDirtySubtreeLayout | nodeDirtyCacheCleared
 		return
 	}
+	if hdr.Kind == nodeScope && hdr.OwnedScope != 0 && int(hdr.OwnedScope) < len(v.scopes) && v.scopes[hdr.OwnedScope].forDeferred {
+		v.realizeDeferredForScope(hdr.OwnedScope)
+		hdr, st = v.hdr(id), v.sty(id)
+	}
 	hdr.Flags &^= nodeFlagDeferredLayout
 	if hdr.Flags&nodeFlagExplicitPos != 0 {
 		x, y = st.PosX, st.PosY
@@ -222,7 +226,7 @@ func (v *View) layoutNodeAt(id NodeID, x, y, availW, availH float32, forceW, for
 		return
 	}
 
-	if hdr.Dirty&nodeDirtyAnyLayout == 0 {
+	if hdr.Dirty&nodeDirtyAnyLayout == 0 && hdr.Flags&nodeFlagSubtreeDeferred == 0 {
 		c := v.cache(id)
 		if c.flags&memoValid != 0 && c.availW == availW && c.availH == availH &&
 			(c.flags&memoForceW != 0) == forceW && (c.flags&memoForceH != 0) == forceH &&
@@ -231,6 +235,7 @@ func (v *View) layoutNodeAt(id NodeID, x, y, availW, availH float32, forceW, for
 			return
 		}
 	}
+	hdr.Flags &^= nodeFlagSubtreeDeferred
 
 	prevDefAct, prevDefTop, prevDefBot, prevDefSc := v.deferClipActive, v.deferWinTop, v.deferWinBot, v.deferScrollNode
 	if hdr.Flags&(nodeFlagPortal|nodeFlagFloat) != 0 || v.vis(id).HasTransform {
@@ -517,6 +522,7 @@ func (v *View) isTransparentEmptyScope(id NodeID) bool {
 	}
 	hdr, st := v.hdr(id), v.sty(id)
 	if hdr.Kind != nodeScope || hdr.Flags&nodeFlagCollapsed != 0 ||
+		(hdr.OwnedScope != 0 && int(hdr.OwnedScope) < len(v.scopes) && v.scopes[hdr.OwnedScope].forDeferred) ||
 		st.W.Kind != SizeAuto || st.H.Kind != SizeAuto ||
 		st.Pad != (Edge{}) || v.vis(id).HasBorder || hasSizeLimits(st) ||
 		st.HasScroll || st.HasCustom || st.HasOnLayout ||
@@ -546,6 +552,14 @@ func (v *View) effectiveAxis(id NodeID, axis int) Size {
 func (v *View) effectiveAxisSlow(cur NodeID, axis int) Size {
 	for cur != 0 {
 		st, hdr := v.sty(cur), v.hdr(cur)
+		if hdr.Kind == nodeScope && hdr.OwnedScope != 0 && int(hdr.OwnedScope) < len(v.scopes) {
+			if ss := &v.scopes[hdr.OwnedScope]; ss.forDeferred {
+				if axis == 1 {
+					return Size{Kind: SizeFixed, Val: ss.forDeferH}
+				}
+				return ss.forDeferCross
+			}
+		}
 		sz := st.W
 		if axis == 1 {
 			sz = st.H

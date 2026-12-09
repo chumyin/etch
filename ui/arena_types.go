@@ -54,6 +54,7 @@ const (
 	nodeFlagReusedBuild
 	nodeFlagEmitted
 	nodeFlagDeferredLayout
+	nodeFlagSubtreeDeferred
 )
 
 const (
@@ -364,6 +365,7 @@ type scopeSubSlot struct {
 type scopeSlot struct {
 	alive           bool
 	dirty           bool
+	forDeferred     bool
 	unmounting      bool
 	readsViewport   bool
 	readsScale      bool
@@ -375,6 +377,8 @@ type scopeSlot struct {
 	forRun          func(*Ctx, any)
 	forBox          any
 	forBoxFree      []any
+	forDeferH       float32
+	forDeferCross   Size
 	inheritedCtx    []contextEntry
 	ctxReads        []uint32
 	ctxSubtreeReads []uint32
