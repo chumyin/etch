@@ -132,16 +132,17 @@ type ChannelBind struct {
 
 // ViewportWindow describes a virtualized visible window declared by L2 for pull paging.
 type ViewportWindow struct {
-	ViewportID     uint64
-	ScrollChannelX ChannelID
-	ScrollChannelY ChannelID
-	ViewportW      float32
-	ViewportH      float32
-	OverscanPx     float32
-	OriginX        float32
-	OriginY        float32
-	ContentW       float32
-	ContentH       float32
+	ViewportID         uint64
+	ScrollChannelX     ChannelID
+	ScrollChannelY     ChannelID
+	ViewportW          float32
+	ViewportH          float32
+	OverscanPx         float32
+	TriggerThresholdPx float32
+	OriginX            float32
+	OriginY            float32
+	ContentW           float32
+	ContentH           float32
 }
 
 // ViewportNeed is emitted to L2 via Surface.OnViewportNeed when L1 scroll moves near an overscan edge.

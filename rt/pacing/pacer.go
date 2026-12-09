@@ -7,20 +7,22 @@ import (
 )
 
 const (
-	pacerWindow      = 32
-	defaultRefresh   = time.Second / 60
-	defaultMargin    = time.Millisecond
-	minJITBudget     = 500 * time.Microsecond
-	defaultColdScale = 2
+	pacerWindow              = 32
+	defaultRefresh           = time.Second / 60
+	defaultMargin            = time.Millisecond
+	minJITBudget             = 500 * time.Microsecond
+	defaultColdScale         = 2
+	defaultScrollGestureGrace = 80 * time.Millisecond
 )
 
 // Config configures a per-surface latency-first Pacer. Zero fields use
 // defaults tuned for 60–120 Hz desktop displays.
 type Config struct {
-	RefreshPeriod  time.Duration
-	SafetyMargin   time.Duration
-	ColdIdleFactor int
-	Uncapped       bool
+	RefreshPeriod      time.Duration
+	SafetyMargin       time.Duration
+	ColdIdleFactor     int
+	ScrollGestureGrace time.Duration
+	Uncapped           bool
 }
 
 func resolveConfig(cfg Config) Config {
@@ -33,6 +35,9 @@ func resolveConfig(cfg Config) Config {
 	if cfg.ColdIdleFactor <= 0 {
 		cfg.ColdIdleFactor = defaultColdScale
 	}
+	if cfg.ScrollGestureGrace <= 0 {
+		cfg.ScrollGestureGrace = defaultScrollGestureGrace
+	}
 	return cfg
 }
 
@@ -44,11 +49,12 @@ func resolveConfig(cfg Config) Config {
 type Pacer struct {
 	cfg Config
 
-	hasFrame       bool
-	motionActive   bool
-	lastFrameAt    time.Duration
-	frameStart     time.Duration
-	lastSampleTime time.Duration
+	hasFrame           bool
+	motionActive       bool
+	lastFrameAt        time.Duration
+	frameStart         time.Duration
+	lastSampleTime     time.Duration
+	scrollGestureUntil time.Duration
 	inFrame        bool
 	frames         uint64
 	coldWakes      uint64
@@ -89,6 +95,30 @@ func (p *Pacer) SetMotionActive(active bool) {
 // MotionActive reports whether continuous animation/motion is active.
 func (p *Pacer) MotionActive() bool {
 	return p.motionActive
+}
+
+// NoteScrollGesture extends or clears the active precise-scroll grace window
+// used to keep display-link pacing engaged across trackpad scroll events.
+func (p *Pacer) NoteScrollGesture(now time.Duration, active bool) {
+	if !active {
+		p.scrollGestureUntil = 0
+		return
+	}
+	grace := p.cfg.ScrollGestureGrace
+	if grace <= 0 {
+		grace = defaultScrollGestureGrace
+	}
+	p.scrollGestureUntil = now + grace
+}
+
+// ScrollGestureActive reports whether monotonic time now is within an active
+// precise-scroll gesture window, clearing expired windows automatically.
+func (p *Pacer) ScrollGestureActive(now time.Duration) bool {
+	if p.scrollGestureUntil > 0 && now < p.scrollGestureUntil {
+		return true
+	}
+	p.scrollGestureUntil = 0
+	return false
 }
 
 // SampleTime returns a monotonic animation/input evaluation timestamp for ev,

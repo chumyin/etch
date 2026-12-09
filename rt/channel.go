@@ -844,8 +844,8 @@ func (b *ChannelBank) ViewportNeeds(snap *FrameSnapshot, dst []ViewportNeed) []V
 	for _, vp := range snap.Viewports {
 		ox, _ := b.Value(vp.ScrollChannelX)
 		oy, _ := b.Value(vp.ScrollChannelY)
-		if vp.OverscanPx > 0 {
-			thresh := float64(vp.OverscanPx) * 0.25
+		if vp.TriggerThresholdPx > 0 {
+			thresh := float64(vp.TriggerThresholdPx)
 			if math.Abs(float64(ox-vp.OriginX)) <= thresh && math.Abs(float64(oy-vp.OriginY)) <= thresh {
 				continue
 			}

@@ -173,7 +173,6 @@ type Surface struct {
 	announces, alerts                        []string
 	reducedMotion                            bool
 	resizeGraceUntil                         time.Time
-	scrollActiveUntil                        time.Duration
 	accessActive, hasConn, motionActive      atomic.Bool
 	dirtyRender, forceRender, firstPresented bool
 
@@ -693,13 +692,10 @@ func (s *Surface) syncMotionHint(animating bool) {
 }
 
 func (s *Surface) noteScrollFrame(now time.Duration, phase input.ScrollPhase) {
-	if phase == input.ScrollPhaseEnded || phase == input.ScrollPhaseCancelled {
-		s.scrollActiveUntil = 0
-	} else {
-		s.scrollActiveUntil = now + 80*time.Millisecond
-	}
+	active := phase != input.ScrollPhaseEnded && phase != input.ScrollPhaseCancelled
+	s.pacer.NoteScrollGesture(now, active)
 	s.dirtyRender = true
-	s.syncMotionHint(s.motionActive.Load() || s.scrollActiveUntil > now)
+	s.syncMotionHint(s.motionActive.Load() || s.pacer.ScrollGestureActive(now))
 	s.requestFrameOnMain(input.FramePaced)
 }
 
@@ -732,11 +728,7 @@ func (s *Surface) StepFrame(dt, now time.Duration) (rendered bool, err error) {
 	cmdChanged := s.drainCmds()
 	s.consumeCommits()
 	animating := s.bank.StepAll(dt, s.reducedMotion)
-	scrollActive := s.scrollActiveUntil > 0 && now < s.scrollActiveUntil
-	if !scrollActive {
-		s.scrollActiveUntil = 0
-	}
-	motionHint := animating || scrollActive
+	motionHint := animating || s.pacer.ScrollGestureActive(now)
 	bankChanged := s.bank.HasPendingChanges()
 	mutated, damage := s.bank.ApplyToScene(s.curSnap, &s.workScene, &s.dirty)
 	if len(s.consumedBats) > 0 {

@@ -1133,11 +1133,15 @@ func (v *View) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 	}
 	if hdr.Flags&nodeFlagViewport != 0 {
 		if vpNode := v.viewports[id]; vpNode != nil {
-			ov := vpNode.effOverscan
+			ov, trig := vpNode.effOverscan, vpNode.triggerPx
 			if ov <= 0 {
-				ov = vpNode.opts.Overscan
+				ov, trig, _ = viewportPrefetchPolicy(vpNode.opts.Overscan, box.Rect[3])
 			}
-			v.enc.AddViewport(rt.ViewportWindow{ViewportID: vpNode.vpID, ScrollChannelX: scrollChX, ScrollChannelY: scrollChY, OriginX: scrollOX, OriginY: vpNode.scrollY, ViewportW: box.Rect[2], ViewportH: box.Rect[3], OverscanPx: ov, ContentW: box.ContentW, ContentH: vpNode.totalH})
+			v.enc.AddViewport(rt.ViewportWindow{
+				ViewportID: vpNode.vpID, ScrollChannelX: scrollChX, ScrollChannelY: scrollChY,
+				OriginX: scrollOX, OriginY: vpNode.scrollY, ViewportW: box.Rect[2], ViewportH: box.Rect[3],
+				OverscanPx: ov, TriggerThresholdPx: trig, ContentW: box.ContentW, ContentH: vpNode.totalH,
+			})
 		}
 	}
 	if ws.accessOn && hdr.Flags&nodeFlagAccess != 0 {
@@ -1151,8 +1155,9 @@ func (v *View) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 	if st.HasScroll {
 		if childSkipped && hdr.Flags&nodeFlagViewport == 0 && (scrollChX.Valid() || scrollChY.Valid()) && scrollOverscan > 0 {
 			v.enc.AddViewport(rt.ViewportWindow{
-				ViewportID: (1 << 63) | uint64(id), ScrollChannelX: scrollChX, ScrollChannelY: scrollChY,
+				ViewportID: scrollViewportID(id), ScrollChannelX: scrollChX, ScrollChannelY: scrollChY,
 				ViewportW: box.Rect[2], ViewportH: box.Rect[3], OverscanPx: scrollOverscan,
+				TriggerThresholdPx: scrollPrefetchTrigger(scrollOverscan),
 				OriginX: scrollOX, OriginY: scrollOY, ContentW: box.ContentW, ContentH: box.ContentH,
 			})
 		}

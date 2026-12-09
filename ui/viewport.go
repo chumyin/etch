@@ -57,6 +57,7 @@ type viewportNodeState struct {
 	vpW, vpH    float32
 	scrollY     float32
 	effOverscan float32
+	triggerPx   float32
 }
 
 // Viewport mounts a pull-based virtualized scroll container backed by src and optional scroll controller.
@@ -101,7 +102,7 @@ func Viewport(c *Ctx, scroll *ScrollState, src ViewportSource, opts ...ViewportO
 		vpW = 800
 	}
 	vp.vpW, vp.vpH = vpW, vpH
-	vp.effOverscan = effectiveViewportOverscan(o.Overscan, vpH)
+	vp.effOverscan, vp.triggerPx, _ = viewportPrefetchPolicy(o.Overscan, vpH)
 	_, vp.scrollY = v.scrollOffsetForLayout(h.id)
 	_, _, _, _, totalH, avgH := computeViewportWindow(src, count, vp.scrollY, vpH, vp.effOverscan)
 	vp.totalH, vp.avgH = totalH, avgH
@@ -184,17 +185,42 @@ func computeViewportWindow(src ViewportSource, count int, scrollY, vpH, overscan
 	return start, end, prefixH, suffixH, totalH, avgH
 }
 
-func effectiveViewportOverscan(req, vpH float32) float32 {
-	minOv := min(max(vpH*0.5, 240), 400)
-	return max(req, minOv)
+// Async viewport prefetch policy (comfort zone isolating L2 refill lead margins
+// and scroll-container synthetic ViewportID tagging from rt/ and ui/emit.go).
+const (
+	scrollViewportIDMask         = uint64(1) << 63
+	viewportMinOverscanFloor     = float32(240)
+	viewportMaxOverscanFloor     = float32(400)
+	viewportOverscanVPRatio      = float32(0.5)
+	viewportPrefetchTriggerRatio = float32(0.25)
+)
+
+func scrollViewportID(id NodeID) uint64 { return scrollViewportIDMask | uint64(id) }
+
+func decodeScrollViewportID(vpID uint64) (NodeID, bool) {
+	if vpID&scrollViewportIDMask == 0 {
+		return 0, false
+	}
+	return NodeID(vpID &^ scrollViewportIDMask), true
+}
+
+func viewportPrefetchPolicy(reqOverscan, vpH float32) (effOverscan, triggerPx, guardOverscan float32) {
+	minOv := min(max(vpH*viewportOverscanVPRatio, viewportMinOverscanFloor), viewportMaxOverscanFloor)
+	effOverscan = max(reqOverscan, minOv)
+	triggerPx = effOverscan * viewportPrefetchTriggerRatio
+	guardOverscan = effOverscan - triggerPx
+	return effOverscan, triggerPx, guardOverscan
+}
+
+func scrollPrefetchTrigger(overscan float32) float32 {
+	return overscan * viewportPrefetchTriggerRatio
 }
 
 func (v *View) onViewportNeed(need rt.ViewportNeed) {
 	if v == nil || need.ViewportID == 0 {
 		return
 	}
-	if need.ViewportID&(1<<63) != 0 {
-		sid := NodeID(need.ViewportID &^ (1 << 63))
+	if sid, ok := decodeScrollViewportID(need.ViewportID); ok {
 		if v.nodeAlive(sid) {
 			sn := v.scrolls[sid]
 			if sn != nil {
@@ -228,8 +254,9 @@ func (v *View) onViewportNeed(need rt.ViewportNeed) {
 	if need.ViewportW > 0 {
 		vp.vpW = need.ViewportW
 	}
-	vp.effOverscan = effectiveViewportOverscan(vp.opts.Overscan, vp.vpH)
-	start, end, _, _, _, _ := computeViewportWindow(vp.src, count, need.OffsetY, vp.vpH, vp.effOverscan*0.75)
+	effOv, trigPx, guardOv := viewportPrefetchPolicy(vp.opts.Overscan, vp.vpH)
+	vp.effOverscan, vp.triggerPx = effOv, trigPx
+	start, end, _, _, _, _ := computeViewportWindow(vp.src, count, need.OffsetY, vp.vpH, guardOv)
 	if start >= vp.start && end <= vp.end {
 		return
 	}
