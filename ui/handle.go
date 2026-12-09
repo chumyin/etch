@@ -117,21 +117,9 @@ func (h Handle) Size(w, hSize Size) Handle {
 	}
 	return h
 }
-func (h Handle) Fill() Handle     { return h.Size(Fill, Fill) }
-func (h Handle) W(w Size) Handle  { return h.Size(w, h.curH()) }
-func (h Handle) H(sz Size) Handle { return h.Size(h.curW(), sz) }
-func (h Handle) curW() Size {
-	if h.id != 0 && h.c != nil && h.c.v != nil {
-		return h.c.v.styles[h.id].W
-	}
-	return Size{}
-}
-func (h Handle) curH() Size {
-	if h.id != 0 && h.c != nil && h.c.v != nil {
-		return h.c.v.styles[h.id].H
-	}
-	return Size{}
-}
+func (h Handle) Fill() Handle    { return h.Size(Fill, Fill) }
+func (h Handle) W(w Size) Handle { if h.ok() { return h.Size(w, h.c.v.styles[h.id].H) }; return h }
+func (h Handle) H(s Size) Handle { if h.ok() { return h.Size(h.c.v.styles[h.id].W, s) }; return h }
 
 func (h Handle) Pad(e Edge) Handle {
 	if h.id == 0 || h.c == nil || h.c.v == nil {
@@ -148,14 +136,8 @@ func (h Handle) PadAll(dp float32) Handle          { return h.Pad(PadAll(dp)) }
 func (h Handle) PadXY(x, y float32) Handle         { return h.Pad(PadXY(x, y)) }
 func (h Handle) PadTRBL(t, r, b, l float32) Handle { return h.Pad(PadTRBL(t, r, b, l)) }
 func (h Handle) PadLogical(e Edge) Handle          { return h.Pad(e) }
-func (h Handle) PadStart(dp float32) Handle        { e := h.curPad(); e.Left = dp; return h.Pad(e) }
-func (h Handle) PadEnd(dp float32) Handle          { e := h.curPad(); e.Right = dp; return h.Pad(e) }
-func (h Handle) curPad() Edge {
-	if h.id != 0 && h.c != nil && h.c.v != nil {
-		return h.c.v.styles[h.id].Pad
-	}
-	return Edge{}
-}
+func (h Handle) PadStart(dp float32) Handle        { if h.ok() { e := h.c.v.styles[h.id].Pad; e.Left = dp; return h.Pad(e) }; return h }
+func (h Handle) PadEnd(dp float32) Handle          { if h.ok() { e := h.c.v.styles[h.id].Pad; e.Right = dp; return h.Pad(e) }; return h }
 
 func (h Handle) Gap(dp float32) Handle { return h.RowColGap(dp, dp) }
 func (h Handle) RowColGap(row, col float32) Handle {
@@ -217,43 +199,19 @@ func (h Handle) MinSize(w, hSz Size) Handle {
 	}
 	return h
 }
-func (h Handle) MinW(w Size) Handle  { return h.MinSize(w, h.curMinH()) }
-func (h Handle) MinH(hs Size) Handle { return h.MinSize(h.curMinW(), hs) }
-func (h Handle) curMinW() Size {
-	if h.id != 0 {
-		return h.c.v.styles[h.id].MinW
-	}
-	return Size{}
-}
-func (h Handle) curMinH() Size {
-	if h.id != 0 {
-		return h.c.v.styles[h.id].MinH
-	}
-	return Size{}
-}
+func (h Handle) MinW(w Size) Handle  { if h.ok() { return h.MinSize(w, h.c.v.styles[h.id].MinH) }; return h }
+func (h Handle) MinH(s Size) Handle  { if h.ok() { return h.MinSize(h.c.v.styles[h.id].MinW, s) }; return h }
 
 func (h Handle) MaxSize(w, hSz Size) Handle {
-	if h.id != 0 && h.c != nil && h.c.v != nil {
+	if h.ok() {
 		st := &h.c.v.styles[h.id]
 		st.MaxW, st.MaxH = w, hSz
 		h.c.v.markNodeDirty(h.id, nodeDirtyLayout)
 	}
 	return h
 }
-func (h Handle) MaxW(w Size) Handle  { return h.MaxSize(w, h.curMaxH()) }
-func (h Handle) MaxH(hs Size) Handle { return h.MaxSize(h.curMaxW(), hs) }
-func (h Handle) curMaxW() Size {
-	if h.id != 0 {
-		return h.c.v.styles[h.id].MaxW
-	}
-	return Size{}
-}
-func (h Handle) curMaxH() Size {
-	if h.id != 0 {
-		return h.c.v.styles[h.id].MaxH
-	}
-	return Size{}
-}
+func (h Handle) MaxW(w Size) Handle { if h.ok() { return h.MaxSize(w, h.c.v.styles[h.id].MaxH) }; return h }
+func (h Handle) MaxH(s Size) Handle { if h.ok() { return h.MaxSize(h.c.v.styles[h.id].MaxW, s) }; return h }
 
 func (h Handle) Aspect(ratio float32) Handle {
 	if h.id != 0 && h.c != nil && h.c.v != nil {
@@ -270,42 +228,20 @@ func (h Handle) Shrink(weight float32) Handle {
 	return h
 }
 
-func (h Handle) GridCols(tracks ...Track) Handle {
-	if h.id != 0 && h.c != nil && h.c.v != nil {
-		g := h.c.v.ensureGridTracks(h.id)
-		g.cols = append(g.cols[:0], tracks...)
-		h.c.v.grids[h.id] = g
-		h.c.v.markNodeDirty(h.id, nodeDirtyLayout)
+func (h Handle) setGrid(fn func(*gridTracksState)) Handle {
+	if h.ok() {
+		v := h.c.v
+		g := v.grids[h.id]
+		fn(&g)
+		setSparse(&v.grids, h.id, g)
+		v.markNodeDirty(h.id, nodeDirtyLayout)
 	}
 	return h
 }
-func (h Handle) GridRows(tracks ...Track) Handle {
-	if h.id != 0 && h.c != nil && h.c.v != nil {
-		g := h.c.v.ensureGridTracks(h.id)
-		g.rows = append(g.rows[:0], tracks...)
-		h.c.v.grids[h.id] = g
-		h.c.v.markNodeDirty(h.id, nodeDirtyLayout)
-	}
-	return h
-}
-func (h Handle) GridAutoRows(t Track) Handle {
-	if h.id != 0 && h.c != nil && h.c.v != nil {
-		g := h.c.v.ensureGridTracks(h.id)
-		g.autoRow = t
-		h.c.v.grids[h.id] = g
-		h.c.v.markNodeDirty(h.id, nodeDirtyLayout)
-	}
-	return h
-}
-func (h Handle) GridAutoCols(t Track) Handle {
-	if h.id != 0 && h.c != nil && h.c.v != nil {
-		g := h.c.v.ensureGridTracks(h.id)
-		g.autoCol = t
-		h.c.v.grids[h.id] = g
-		h.c.v.markNodeDirty(h.id, nodeDirtyLayout)
-	}
-	return h
-}
+func (h Handle) GridCols(tracks ...Track) Handle { return h.setGrid(func(g *gridTracksState) { g.cols = append(g.cols[:0], tracks...) }) }
+func (h Handle) GridRows(tracks ...Track) Handle { return h.setGrid(func(g *gridTracksState) { g.rows = append(g.rows[:0], tracks...) }) }
+func (h Handle) GridAutoRows(t Track) Handle     { return h.setGrid(func(g *gridTracksState) { g.autoRow = t }) }
+func (h Handle) GridAutoCols(t Track) Handle     { return h.setGrid(func(g *gridTracksState) { g.autoCol = t }) }
 func (h Handle) GridAutoFlow(f GridAutoFlow) Handle {
 	if h.id != 0 && h.c != nil && h.c.v != nil {
 		h.c.v.styles[h.id].GridFlow = f
@@ -499,18 +435,10 @@ func (h Handle) Sticky(opts StickyOpts) Handle {
 }
 
 func (h Handle) Body(fn func()) Handle {
-	if h.id == 0 || fn == nil || h.c == nil || h.c.v == nil {
-		return h
+	if h.ok() && fn != nil {
+		h.c.v.pushParent(h.c, h.id)
+		fn()
+		h.c.v.popParent(h.c)
 	}
-	h.c.v.pushParent(h.c, h.id)
-	fn()
-	h.c.v.popParent(h.c)
 	return h
-}
-
-func (v *View) ensureGridTracks(id NodeID) gridTracksState {
-	if v.grids == nil {
-		v.grids = make(map[NodeID]gridTracksState, 4)
-	}
-	return v.grids[id]
 }

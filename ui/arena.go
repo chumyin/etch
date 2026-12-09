@@ -59,6 +59,9 @@ func (v *View) markNodeDirty(id NodeID, bits uint8) {
 			}
 		}
 	}
+	if !v.inScopeBuild && bits&nodeDirtyLayout != 0 && !v.headers[id].isRelayoutBoundary() && (id == v.rootNode || prop&nodeDirtySubtreeLayout != 0) {
+		v.nonScopeLayoutDirty = true
+	}
 }
 
 func (v *View) allocNode(scope ScopeID, key NodeKey, kind nodeKind) NodeID {

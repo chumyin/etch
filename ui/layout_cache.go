@@ -25,24 +25,26 @@ func (v *View) layoutAll() {
 		v.layoutGen = 1
 	}
 
-	vpChanged := v.lastResizeVP.W != float64(w) || v.lastResizeVP.H != float64(h)
+	vpChanged := v.viewportResized || v.lastResizeVP.W != float64(w) || v.lastResizeVP.H != float64(h)
 	ts := v.textScale()
 	tsChanged := ts != v.lastTextScale
 
 	if !vpChanged && !tsChanged && v.headers[v.rootNode].Dirty&nodeDirtyAnyLayout == 0 &&
-		len(v.dirtyBoundaries) > 0 && v.tryDirtyBoundariesRelayout(w, h) {
-		if len(v.anchors) > 0 {
-			v.resolveAnchors(w, h)
-			for aid := range v.anchors {
-				if aid != 0 && int(aid) < len(v.headers) && v.headers[aid].isAlive() {
-					v.updateNodeSubtreeAbsAndVisible(aid, w, h)
-				}
-			}
-		}
-		v.applyStickyOffsets()
-		v.refreshOnLayoutNodes()
-		v.needsLayout.Store(false)
+		len(v.dirtyBoundaries) == 0 && len(v.rebuiltScopes) == 0 {
+		v.finishLayoutPass(w, h)
 		return
+	}
+
+	if !vpChanged && !tsChanged && !v.nonScopeLayoutDirty && v.headers[v.rootNode].Dirty&(nodeDirtyBuild|nodeDirtyLayout) == 0 {
+		if len(v.rebuiltScopes) > 0 && v.tryScopeLocalRelayout(w, h) &&
+			(len(v.dirtyBoundaries) == 0 || (v.headers[v.rootNode].Dirty&nodeDirtyAnyLayout == 0 && v.tryDirtyBoundariesRelayout(w, h))) {
+			v.finishLayoutPass(w, h)
+			return
+		}
+		if v.headers[v.rootNode].Dirty&nodeDirtyAnyLayout == 0 && len(v.dirtyBoundaries) > 0 && v.tryDirtyBoundariesRelayout(w, h) {
+			v.finishLayoutPass(w, h)
+			return
+		}
 	}
 
 	v.propagateDirtyBoundariesUp()
@@ -68,6 +70,24 @@ func (v *View) layoutAll() {
 	v.applyStickyOffsets()
 	v.refreshOnLayoutNodes()
 	v.needsLayout.Store(false)
+	v.nonScopeLayoutDirty = false
+	v.rebuiltScopes = v.rebuiltScopes[:0]
+}
+
+func (v *View) finishLayoutPass(w, h float32) {
+	if len(v.anchors) > 0 {
+		v.resolveAnchors(w, h)
+		for aid := range v.anchors {
+			if aid != 0 && int(aid) < len(v.headers) && v.headers[aid].isAlive() {
+				v.updateNodeSubtreeAbsAndVisible(aid, w, h)
+			}
+		}
+	}
+	v.applyStickyOffsets()
+	v.refreshOnLayoutNodes()
+	v.needsLayout.Store(false)
+	v.nonScopeLayoutDirty = false
+	v.rebuiltScopes = v.rebuiltScopes[:0]
 }
 
 func (v *View) clearDirtyCaches(id NodeID) {
@@ -122,19 +142,103 @@ func (v *View) nodeDepth(id NodeID) int {
 	return d
 }
 
-func (v *View) tryDirtyBoundariesRelayout(vpW, vpH float32) bool {
-	nB := len(v.dirtyBoundaries)
-	for i := 1; i < nB; i++ {
-		cur, curD := v.dirtyBoundaries[i], v.nodeDepth(v.dirtyBoundaries[i])
+func (v *View) sortNodesByDepth(ids []NodeID) {
+	for i := 1; i < len(ids); i++ {
+		cur, curD := ids[i], v.nodeDepth(ids[i])
 		j := i - 1
-		for j >= 0 && v.nodeDepth(v.dirtyBoundaries[j]) > curD {
-			v.dirtyBoundaries[j+1] = v.dirtyBoundaries[j]
+		for j >= 0 && v.nodeDepth(ids[j]) > curD {
+			ids[j+1] = ids[j]
 			j--
 		}
-		v.dirtyBoundaries[j+1] = cur
+		ids[j+1] = cur
 	}
-	for i := 0; i < nB; i++ {
-		bid := v.dirtyBoundaries[i]
+}
+
+func (v *View) relayoutLocalSubtree(bid NodeID, vpW, vpH float32, allowFixed bool) bool {
+	oldRect := v.boxes[bid].Rect
+	c, st := &v.caches[bid], &v.styles[bid]
+	var availW, availH float32
+	var fw, fh, rtl bool
+	if c.flags&memoValid != 0 {
+		availW, availH, fw, fh, rtl = c.availW, c.availH, c.flags&memoForceW != 0, c.flags&memoForceH != 0, c.flags&memoRTL != 0
+	} else if allowFixed && st.W.Kind == SizeFixed && st.H.Kind == SizeFixed && st.Aspect == 0 &&
+		(st.W.Val == 0 || oldRect[2] > 0) && (st.H.Val == 0 || oldRect[3] > 0) {
+		availW, availH, fw, fh, rtl = oldRect[2], oldRect[3], true, true, v.parentRTL(bid)
+	} else {
+		return false
+	}
+	v.clearDirtyCaches(bid)
+	v.layoutNodeAt(bid, oldRect[0], oldRect[1], availW, availH, fw, fh, false, rtl)
+	newRect := v.boxes[bid].Rect
+	v.boxes[bid].Rect[0], v.boxes[bid].Rect[1] = oldRect[0], oldRect[1]
+	if newRect[2] != oldRect[2] || newRect[3] != oldRect[3] {
+		for p := v.headers[bid].Parent; p != 0 && int(p) < len(v.headers); p = v.headers[p].Parent {
+			v.headers[p].Dirty |= nodeDirtySubtreeLayout
+		}
+		return false
+	}
+	v.updateNodeSubtreeAbsAndVisible(bid, vpW, vpH)
+	return true
+}
+
+func (v *View) clearCleanSubtreeLayoutUp(id NodeID) {
+	for p := v.headers[id].Parent; p != 0 && int(p) < len(v.headers); p = v.headers[p].Parent {
+		ph := &v.headers[p]
+		if !ph.isAlive() || ph.Dirty&nodeDirtySubtreeLayout == 0 {
+			break
+		}
+		dirtyChild := false
+		for ch := ph.FirstChild; ch != 0; ch = v.headers[ch].NextSibling {
+			if v.headers[ch].isAlive() && v.headers[ch].Dirty&nodeDirtyAnyLayout != 0 {
+				dirtyChild = true
+				break
+			}
+		}
+		if dirtyChild {
+			break
+		}
+		ph.Dirty &^= nodeDirtySubtreeLayout
+	}
+}
+
+func (v *View) tryScopeLocalRelayout(vpW, vpH float32) bool {
+	var buf [16]NodeID
+	nodes := buf[:0]
+	for _, scID := range v.rebuiltScopes {
+		if int(scID) >= len(v.scopes) || !v.scopes[scID].alive {
+			return false
+		}
+		sid := v.scopes[scID].node
+		if sid == 0 || sid == v.rootNode || !v.nodeAlive(sid) {
+			return false
+		}
+		if v.headers[sid].Dirty&nodeDirtyAnyLayout == 0 {
+			continue
+		}
+		if v.caches[sid].flags&memoValid == 0 {
+			return false
+		}
+		nodes = append(nodes, sid)
+	}
+	if len(nodes) == 0 {
+		return true
+	}
+	v.sortNodesByDepth(nodes)
+	for _, sid := range nodes {
+		if v.headers[sid].Dirty&nodeDirtyAnyLayout == 0 {
+			continue
+		}
+		if !v.relayoutLocalSubtree(sid, vpW, vpH, false) {
+			return false
+		}
+		v.clearCleanSubtreeLayoutUp(sid)
+	}
+	return true
+}
+
+func (v *View) tryDirtyBoundariesRelayout(vpW, vpH float32) bool {
+	v.sortNodesByDepth(v.dirtyBoundaries)
+	for _, bid := range v.dirtyBoundaries {
 		if bid == 0 || int(bid) >= len(v.headers) {
 			continue
 		}
@@ -143,32 +247,10 @@ func (v *View) tryDirtyBoundariesRelayout(vpW, vpH float32) bool {
 		if !bh.isAlive() || bh.Dirty&nodeDirtyAnyLayout == 0 {
 			continue
 		}
-		oldRect := v.boxes[bid].Rect
-		c, st := &v.caches[bid], &v.styles[bid]
-		var availW, availH float32
-		var fw, fh, rtl bool
-		if c.flags&memoValid != 0 {
-			availW, availH, fw, fh, rtl = c.availW, c.availH, c.flags&memoForceW != 0, c.flags&memoForceH != 0, c.flags&memoRTL != 0
-		} else if st.W.Kind == SizeFixed && st.H.Kind == SizeFixed && st.Aspect == 0 &&
-			(st.W.Val == 0 || oldRect[2] > 0) && (st.H.Val == 0 || oldRect[3] > 0) {
-			availW, availH, fw, fh, rtl = oldRect[2], oldRect[3], true, true, v.parentRTL(bid)
-		} else {
+		if !v.relayoutLocalSubtree(bid, vpW, vpH, true) {
 			v.clearDirtyBoundaries()
 			return false
 		}
-
-		v.clearDirtyCaches(bid)
-		v.layoutNodeAt(bid, oldRect[0], oldRect[1], availW, availH, fw, fh, false, rtl)
-		newRect := v.boxes[bid].Rect
-		v.boxes[bid].Rect[0], v.boxes[bid].Rect[1] = oldRect[0], oldRect[1]
-		if newRect[2] != oldRect[2] || newRect[3] != oldRect[3] {
-			for p := v.headers[bid].Parent; p != 0 && int(p) < len(v.headers); p = v.headers[p].Parent {
-				v.headers[p].Dirty |= nodeDirtySubtreeLayout
-			}
-			v.clearDirtyBoundaries()
-			return false
-		}
-		v.updateNodeSubtreeAbsAndVisible(bid, vpW, vpH)
 	}
 	v.dirtyBoundaries = v.dirtyBoundaries[:0]
 	return true

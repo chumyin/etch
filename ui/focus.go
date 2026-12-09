@@ -262,14 +262,36 @@ func (v *View) handleTabNavigation(reverse bool) bool {
 	cands, order := v.focusOrderScratch[:0], 0
 	var walk func(NodeID)
 	walk = func(id NodeID) {
-		if !v.nodeAlive(id) || v.headers[id].Flags&nodeFlagHidden != 0 {
+		if id == 0 || int(id) >= len(v.headers) {
 			return
 		}
-		if ti := v.nodeTabIndex(id); v.isNodeFocusable(id) && ti >= 0 {
-			cands = append(cands, focusCandidate{id, ti, order})
-			order++
+		hdr := &v.headers[id]
+		if !hdr.isAlive() || hdr.Flags&(nodeFlagHidden|nodeFlagCollapsed) != 0 {
+			return
 		}
-		for ch := v.headers[id].FirstChild; ch != 0; ch = v.headers[ch].NextSibling {
+		if (hdr.InteractIdx != 0 || hdr.Flags&nodeFlagTextInput != 0) && hdr.Flags&nodeFlagDisabled == 0 {
+			ti := 0
+			focusable := hdr.Flags&nodeFlagTextInput != 0 && v.textInputs[id].Client != nil
+			if idx := hdr.InteractIdx; idx != 0 {
+				in := &v.interactPool[idx]
+				disabled := in.hasFocusNode && in.focusNode.Disabled
+				if !disabled && (focusable || in.focusable || in.hasFocusNode || in.hasTabIndex || in.onFocus != nil || in.onBlur != nil) {
+					focusable = true
+					if in.hasTabIndex {
+						ti = in.tabIndex
+					} else if in.hasFocusNode {
+						ti = in.focusNode.TabIndex
+					}
+				} else {
+					focusable = false
+				}
+			}
+			if focusable && ti >= 0 {
+				cands = append(cands, focusCandidate{id, ti, order})
+				order++
+			}
+		}
+		for ch := hdr.FirstChild; ch != 0; ch = v.headers[ch].NextSibling {
 			walk(ch)
 		}
 	}
@@ -312,17 +334,19 @@ func (v *View) syncShortcutCapture() {
 	if v.surf == nil {
 		return
 	}
-	hasCap := func(in *interactNodeState) bool {
-		return in != nil && (in.captureShortcuts || (in.hasFocusNode && in.focusNode.CaptureShortcuts))
-	}
 	active := false
-	for cur := v.focusedNode; !active && cur != 0 && v.nodeAlive(cur); cur = v.headers[cur].Parent {
-		active = v.headers[cur].Flags&nodeFlagHidden == 0 && hasCap(v.nodeInteractIf(cur))
-	}
-	for i := 1; !active && i < len(v.headers); i++ {
-		id := NodeID(i)
-		if v.headers[id].InteractIdx != 0 && v.nodeAlive(id) {
-			active = hasCap(&v.interactPool[v.headers[id].InteractIdx]) && v.isNodeVisibleInTree(id) && !v.isNodeFocusable(id)
+	if v.shortcutCapCount > 0 {
+		hasCap := func(in *interactNodeState) bool {
+			return in != nil && (in.captureShortcuts || (in.hasFocusNode && in.focusNode.CaptureShortcuts))
+		}
+		for cur := v.focusedNode; !active && cur != 0 && v.nodeAlive(cur); cur = v.headers[cur].Parent {
+			active = v.headers[cur].Flags&nodeFlagHidden == 0 && hasCap(v.nodeInteractIf(cur))
+		}
+		for i := 1; !active && i < len(v.headers); i++ {
+			id := NodeID(i)
+			if v.headers[id].InteractIdx != 0 && v.nodeAlive(id) {
+				active = hasCap(&v.interactPool[v.headers[id].InteractIdx]) && v.isNodeVisibleInTree(id) && !v.isNodeFocusable(id)
+			}
 		}
 	}
 	v.eachSurface(func(s any) {

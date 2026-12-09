@@ -80,10 +80,12 @@ type View struct {
 	dropTargets     map[NodeID]DropTarget
 	onLayouts       map[NodeID]func(geom.RectF, geom.RectF)
 
-	rootNode  NodeID
-	builtOnce     bool
-	hasFocusTraps bool
-	detached      atomic.Bool
+	rootNode            NodeID
+	builtOnce           bool
+	inScopeBuild        bool
+	nonScopeLayoutDirty bool
+	hasFocusTraps       bool
+	detached            atomic.Bool
 
 	scopes     []scopeSlot
 	freeScopes []ScopeID

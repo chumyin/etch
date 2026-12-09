@@ -59,72 +59,66 @@ func (h Handle) OnClick(fn func(*InputEvent)) Handle {
 	return h
 }
 
+func (h Handle) setHitFlag(f hit.NodeFlags) Handle {
+	if h.ok() {
+		h.c.v.headers[h.id].HitFlags |= uint16(f)
+	}
+	return h
+}
+func (h Handle) setInteract(f hit.NodeFlags, fn func(*interactNodeState)) Handle {
+	if h.ok() {
+		fn(h.c.v.ensureInteract(h.id))
+		h.c.v.headers[h.id].HitFlags |= uint16(f)
+	}
+	return h
+}
+func (v *View) syncShortcutDelta(in *interactNodeState, wasCap bool) {
+	nowCap := in.captureShortcuts || (in.hasFocusNode && in.focusNode.CaptureShortcuts)
+	if wasCap != nowCap {
+		if nowCap {
+			v.shortcutCapCount++
+		} else {
+			v.shortcutCapCount = max(v.shortcutCapCount-1, 0)
+		}
+	}
+}
 func (h Handle) OnPointerDown(fn func(*InputEvent)) Handle {
-	if h.id != 0 && h.c != nil && h.c.v != nil {
-		h.c.v.ensureInteract(h.id).onPointerDown = fn
-		h.c.v.headers[h.id].HitFlags |= uint16(hit.FlagPressable)
-	}
-	return h
+	return h.setInteract(hit.FlagPressable, func(in *interactNodeState) { in.onPointerDown = fn })
 }
-
 func (h Handle) OnHover(fn func(entered bool)) Handle {
-	if h.id != 0 && h.c != nil && h.c.v != nil {
-		h.c.v.ensureInteract(h.id).onHover = fn
-		h.c.v.headers[h.id].HitFlags |= uint16(hit.FlagHoverable)
-	}
-	return h
+	return h.setInteract(hit.FlagHoverable, func(in *interactNodeState) { in.onHover = fn })
 }
-
 func (h Handle) OnKeyDown(fn func(*InputEvent)) Handle {
-	if h.id != 0 && h.c != nil && h.c.v != nil {
-		h.c.v.ensureInteract(h.id).onKeyDown = fn
-	}
-	return h
+	return h.setInteract(0, func(in *interactNodeState) { in.onKeyDown = fn })
 }
-
 func (h Handle) HitSlop(e Edge) Handle {
-	if h.id != 0 && h.c != nil && h.c.v != nil {
+	if h.ok() {
 		h.c.v.boxes[h.id].HitSlop = [4]float32{e.Top, e.Right, e.Bottom, e.Left}
 		h.c.v.boxes[h.id].HasHitSlop = true
 	}
 	return h
 }
-
-func (h Handle) Opaque() Handle {
-	if h.id != 0 && h.c != nil && h.c.v != nil {
-		h.c.v.headers[h.id].HitFlags |= uint16(hit.FlagOpaque)
-	}
-	return h
+func (h Handle) Opaque() Handle        { return h.setHitFlag(hit.FlagOpaque) }
+func (h Handle) PassThrough() Handle   { return h.setHitFlag(hit.FlagPassThrough) }
+func (h Handle) PreserveFocus() Handle { return h.setHitFlag(hit.FlagPreserveFocus) }
+func (h Handle) Focusable() Handle     { return h.setInteract(hit.FlagFocusable, func(in *interactNodeState) { in.focusable = true }) }
+func (h Handle) DragWindow() Handle    { return h.setHitFlag(hit.FlagDragWindow) }
+func (h Handle) TabIndex(idx int) Handle {
+	return h.setInteract(0, func(in *interactNodeState) { in.tabIndex, in.hasTabIndex = idx, true })
 }
-
-func (h Handle) PassThrough() Handle {
-	if h.id != 0 && h.c != nil && h.c.v != nil {
-		h.c.v.headers[h.id].HitFlags |= uint16(hit.FlagPassThrough)
-	}
-	return h
+func (h Handle) OnFocus(fn func(visible bool)) Handle {
+	return h.setInteract(0, func(in *interactNodeState) { in.onFocus = fn })
 }
-
-func (h Handle) PreserveFocus() Handle {
-	if h.id != 0 && h.c != nil && h.c.v != nil {
-		h.c.v.headers[h.id].HitFlags |= uint16(hit.FlagPreserveFocus)
-	}
-	return h
+func (h Handle) OnBlur(fn func()) Handle {
+	return h.setInteract(0, func(in *interactNodeState) { in.onBlur = fn })
 }
-
 func (h Handle) FocusNode(fn FocusNode) Handle {
-	if h.id != 0 && h.c != nil && h.c.v != nil {
+	if h.ok() {
 		v := h.c.v
 		in := v.ensureInteract(h.id)
 		wasCap := in.captureShortcuts || (in.hasFocusNode && in.focusNode.CaptureShortcuts)
 		in.focusNode, in.hasFocusNode, in.focusable = fn, true, true
-		nowCap := in.captureShortcuts || fn.CaptureShortcuts
-		if wasCap != nowCap {
-			if nowCap {
-				v.shortcutCapCount++
-			} else {
-				v.shortcutCapCount = max(v.shortcutCapCount-1, 0)
-			}
-		}
+		v.syncShortcutDelta(in, wasCap)
 		if fn.Trap {
 			v.hasFocusTraps = true
 		}
@@ -132,39 +126,14 @@ func (h Handle) FocusNode(fn FocusNode) Handle {
 	}
 	return h
 }
-
-func (h Handle) Focusable() Handle {
-	if h.id != 0 && h.c != nil && h.c.v != nil {
-		h.c.v.ensureInteract(h.id).focusable = true
-		h.c.v.headers[h.id].HitFlags |= uint16(hit.FlagFocusable)
-	}
-	return h
-}
-
 func (h Handle) Key() NodeKey {
-	if h.id != 0 && h.c != nil && h.c.v != nil {
+	if h.ok() {
 		return h.c.v.headers[h.id].Key
 	}
 	return 0
 }
-
-func (h Handle) DragWindow() Handle {
-	if h.id != 0 && h.c != nil && h.c.v != nil {
-		h.c.v.headers[h.id].HitFlags |= uint16(hit.FlagDragWindow)
-	}
-	return h
-}
-
-func (h Handle) TabIndex(idx int) Handle {
-	if h.id != 0 && h.c != nil && h.c.v != nil {
-		in := h.c.v.ensureInteract(h.id)
-		in.tabIndex, in.hasTabIndex = idx, true
-	}
-	return h
-}
-
 func (h Handle) Disabled(disabled bool) Handle {
-	if h.id != 0 && h.c != nil && h.c.v != nil {
+	if h.ok() {
 		if disabled {
 			h.c.v.headers[h.id].Flags |= nodeFlagDisabled
 		} else {
@@ -173,43 +142,20 @@ func (h Handle) Disabled(disabled bool) Handle {
 	}
 	return h
 }
-
-func (h Handle) OnFocus(fn func(visible bool)) Handle {
-	if h.id != 0 && h.c != nil && h.c.v != nil {
-		h.c.v.ensureInteract(h.id).onFocus = fn
-	}
-	return h
-}
-
-func (h Handle) OnBlur(fn func()) Handle {
-	if h.id != 0 && h.c != nil && h.c.v != nil {
-		h.c.v.ensureInteract(h.id).onBlur = fn
-	}
-	return h
-}
-
 func (h Handle) FocusTrap() Handle {
-	if h.id != 0 && h.c != nil && h.c.v != nil {
+	if h.ok() {
 		h.c.v.headers[h.id].Flags |= nodeFlagFocusTrap
 		h.c.v.hasFocusTraps = true
 	}
 	return h
 }
-
 func (h Handle) CaptureShortcuts(on bool) Handle {
-	if h.id != 0 && h.c != nil && h.c.v != nil {
+	if h.ok() {
 		v := h.c.v
 		in := v.ensureInteract(h.id)
 		wasCap := in.captureShortcuts || (in.hasFocusNode && in.focusNode.CaptureShortcuts)
 		in.captureShortcuts = on
-		nowCap := on || (in.hasFocusNode && in.focusNode.CaptureShortcuts)
-		if wasCap != nowCap {
-			if nowCap {
-				v.shortcutCapCount++
-			} else {
-				v.shortcutCapCount = max(v.shortcutCapCount-1, 0)
-			}
-		}
+		v.syncShortcutDelta(in, wasCap)
 	}
 	return h
 }

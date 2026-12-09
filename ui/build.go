@@ -130,8 +130,15 @@ func (v *View) runScopeBuild(c *Ctx, scID ScopeID, force bool) {
 
 	prevScope := c.curScope
 	prevForce := c.forceRebuild
+	prevInScope := v.inScopeBuild
 	c.curScope = scID
 	c.forceRebuild = force
+	v.inScopeBuild = true
+	if scID >= 2 {
+		v.rebuiltScopes = append(v.rebuiltScopes, scID)
+	} else {
+		v.nonScopeLayoutDirty = true
+	}
 
 	v.pushParent(c, ss.node)
 	if v.dev != nil {
@@ -143,6 +150,7 @@ func (v *View) runScopeBuild(c *Ctx, scID ScopeID, force bool) {
 	}
 	v.popParent(c)
 
+	v.inScopeBuild = prevInScope
 	c.curScope = prevScope
 	c.forceRebuild = prevForce
 
