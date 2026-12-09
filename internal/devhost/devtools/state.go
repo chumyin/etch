@@ -495,3 +495,36 @@ func FormatNodeShort(n ui.DevNodeInfo) string {
 	b.WriteString(fmt.Sprintf(" #%d", n.ID))
 	return b.String()
 }
+
+func (s *Store) NodeChildrenIDs(id uint64) []uint64 {
+	if s == nil || id == 0 {
+		return nil
+	}
+	s.mu.RLock()
+	ch := append([]uint64(nil), s.NodeChildren[id]...)
+	s.mu.RUnlock()
+	return ch
+}
+
+func (s *Store) AuditIssuesSnapshot() []ctl.LayoutIssue {
+	if s == nil {
+		return nil
+	}
+	s.mu.RLock()
+	issues := append([]ctl.LayoutIssue(nil), s.AuditLayout.Issues...)
+	s.mu.RUnlock()
+	return issues
+}
+
+func (s *Store) StatusCounts() (warnings, janks int, overrideActive bool) {
+	if s == nil {
+		return 0, 0, false
+	}
+	s.mu.RLock()
+	warnings = len(s.Warnings.Warnings)
+	janks = len(s.JankBundle.Frames)
+	overrideActive = len(s.Overrides.Active) > 0 ||
+		s.Env.Dark || s.Env.ReduceMotion || s.Env.RightToLeft || s.Env.HighContrast || s.Env.Scale > 0
+	s.mu.RUnlock()
+	return warnings, janks, overrideActive
+}

@@ -119,6 +119,17 @@ type Host struct {
 	diffBoxes        []DiffBox
 	diffShownUntil   time.Time
 
+	overlay         *Overlay
+	overlayTex      gpu.TextureHandle
+	lastOverlayDesc gpu.ExternalTextureDesc
+	overlayPixBuf   []byte
+	compositeScene  scene.GPUScene
+	compItems       []scene.Item
+	compBounds      []scene.CullBounds
+	compTransforms  []scene.TransformGPU
+	compSpans       []scene.SpanDesc
+	overlayRenderQ  atomic.Bool
+
 	postMu sync.Mutex
 	postQ  []func()
 }
@@ -169,11 +180,20 @@ func New(cfg Config) (*Host, error) {
 		quitCh:       make(chan struct{}),
 		snapMax:      cfg.MaxSnapFrames,
 		res: gpu.Resources{
+			Textures:   gpu.NewTextureRegistry(),
 			MaskAtlas:  atlas.NewPaged(atlas.Options{BPP: 1, InitialSize: 256, MaxPageSize: 2048, MaxPages: 16, LazyFirstPage: true}),
 			ShapeAtlas: atlas.NewPaged(atlas.Options{BPP: 1, InitialSize: 256, MaxPageSize: 2048, MaxPages: 16, LazyFirstPage: true}),
 			ColorAtlas: atlas.NewPaged(atlas.Options{BPP: 4, InitialSize: 256, MaxPageSize: 2048, MaxPages: 16, LazyFirstPage: true}),
 		},
 	}
+	h.overlay = NewOverlay(h.nowFn)
+	h.overlay.SetAlwaysShowPill(cfg.AlwaysShowPill)
+	h.overlay.SetDiffEnabled(cfg.ShowDiff)
+	h.overlay.SetCallbacks(OverlayCallbacks{
+		OnToggleDiff: func() { h.SetDiffEnabled(!h.DiffEnabled()) },
+		OnExitScrub:  func() { h.ExitScrub() },
+		OnDirty:      func() { h.scheduleOverlayComposite() },
+	})
 	h.diffEnabled.Store(cfg.ShowDiff)
 
 	if cfg.CtlAddr != "" {
@@ -231,6 +251,9 @@ func (h *Host) SetBuilding(reason string) {
 	h.statusState = "building"
 	h.statusDetail = reason
 	h.mu.Unlock()
+	if h.overlay != nil {
+		h.overlay.SetBuilding(reason)
+	}
 }
 
 func (h *Host) SetError(title, errText string) {
@@ -242,6 +265,9 @@ func (h *Host) SetError(title, errText string) {
 		h.statusDetail = errText
 	}
 	h.mu.Unlock()
+	if h.overlay != nil {
+		h.overlay.SetError(title, errText)
+	}
 }
 
 func (h *Host) SetSynced(dur time.Duration) {
@@ -249,10 +275,18 @@ func (h *Host) SetSynced(dur time.Duration) {
 	h.statusState = "synced"
 	h.lastSyncDur = dur
 	h.mu.Unlock()
+	if h.overlay != nil {
+		h.overlay.SetSynced(dur)
+	}
 }
 
-func (h *Host) DiffEnabled() bool      { return h.diffEnabled.Load() }
-func (h *Host) SetDiffEnabled(on bool) { h.diffEnabled.Store(on) }
+func (h *Host) DiffEnabled() bool { return h.diffEnabled.Load() }
+func (h *Host) SetDiffEnabled(on bool) {
+	h.diffEnabled.Store(on)
+	if h.overlay != nil {
+		h.overlay.SetDiffEnabled(on)
+	}
+}
 func (h *Host) BeginHotPatch() {
 	if h == nil {
 		return
@@ -411,6 +445,12 @@ func (h *Host) Quit() {
 		h.shm = nil
 	}
 	h.mu.Lock()
+	if h.overlay != nil {
+		h.overlay.Destroy()
+	}
+	if h.res.Textures != nil {
+		h.res.Textures.Close()
+	}
 	if h.renderer != nil {
 		h.renderer.Destroy()
 		h.renderer = nil
@@ -754,6 +794,9 @@ func (h *Host) handleFrame(ready proto.FrameReady, inline []byte) (proto.FrameAc
 			h.diffBoxes = boxes
 			h.diffShownUntil = h.nowFn().Add(diffOverlayDuration)
 			h.diffMu.Unlock()
+			if h.overlay != nil {
+				h.overlay.SetDiffBoxes(boxes)
+			}
 		}
 	}
 
@@ -827,9 +870,37 @@ func (h *Host) renderSceneLocked(sc *scene.GPUScene, cullMode uint8) (stats gpu.
 	if bufAge > 0 {
 		h.bufferAgeCount++
 	}
+	renderScene := sc
+	overlayRendered := false
+	isMetal := h.renderer.Caps().Backend == gpu.BackendMetal
+	if h.overlay != nil && h.overlay.Active(h.nowFn()) {
+		if h.overlay.Render(lw, lh, scale, isMetal, h.nowFn()) {
+			overlayRendered = true
+			if isMetal {
+				if desc, ok := h.overlay.ExportTexture(); ok {
+					if h.res.Textures == nil {
+						h.res.Textures = gpu.NewTextureRegistry()
+					}
+					if h.overlayTex.ID == 0 {
+						h.overlayTex = h.res.Textures.Alloc()
+					}
+					if h.overlayTex.ID != 0 && extTexDescChanged(desc, h.lastOverlayDesc) {
+						if updated, uok := h.res.Textures.Update(h.overlayTex, desc); uok {
+							h.overlayTex = updated
+							h.lastOverlayDesc = desc
+						}
+					}
+					if h.overlayTex.ID != 0 {
+						h.buildCompositeSceneLocked(sc, lw, lh, scale)
+						renderScene = &h.compositeScene
+					}
+				}
+			}
+		}
+	}
 	vp := geom.RectF{W: float64(lw), H: float64(lh)}
-	h.rdg.Compile(sc, h.renderer.Caps(), scene.CullMode(cullMode), vp, &h.rdgPlan)
-	stats, rerr := h.renderer.Render(sc, &h.rdgPlan, h.res)
+	h.rdg.Compile(renderScene, h.renderer.Caps(), scene.CullMode(cullMode), vp, &h.rdgPlan)
+	stats, rerr := h.renderer.Render(renderScene, &h.rdgPlan, h.res)
 	renderNS = int64(driver.MonotonicNow() - tRend0)
 	if rerr != nil {
 		if errors.Is(rerr, gpu.ErrFrameSkipped) {
@@ -846,6 +917,12 @@ func (h *Host) renderSceneLocked(sc *scene.GPUScene, cullMode uint8) (stats gpu.
 		}
 		h.lastPix = h.lastPix[:need]
 		if st, w, ht, ok := rr.Readback(h.lastPix); ok {
+			if overlayRendered && !isMetal && h.overlay != nil {
+				if ovPix, _, ow, oh, ook := h.overlay.ReadbackPixels(h.overlayPixBuf); ook && ow == w && oh == ht {
+					h.overlayPixBuf = ovPix
+					blendPremulRGBAOver(h.lastPix, ovPix, need)
+				}
+			}
 			h.lastStride, h.lastW, h.lastH, h.lastScale = st, w, ht, scale
 			if h.win != nil {
 				if surf := h.win.Surface(); surf != nil {
@@ -860,6 +937,81 @@ func (h *Host) renderSceneLocked(sc *scene.GPUScene, cullMode uint8) (stats gpu.
 	_ = h.renderer.Present()
 	presentNS = int64(driver.MonotonicNow() - tPres0)
 	return stats, renderNS, presentNS, bufAge, nil
+}
+
+func extTexDescChanged(a, b gpu.ExternalTextureDesc) bool {
+	return a.Kind != b.Kind || a.Handle != b.Handle || a.AuxHandle != b.AuxHandle ||
+		a.Width != b.Width || a.Height != b.Height || a.Format != b.Format ||
+		a.SyncFence != b.SyncFence || a.SyncValue != b.SyncValue
+}
+
+func (h *Host) buildCompositeSceneLocked(sc *scene.GPUScene, lw, lh int, scale float32) {
+	h.compositeScene = *sc
+	h.compItems = append(h.compItems[:0], sc.Items...)
+	h.compBounds = append(h.compBounds[:0], sc.Bounds...)
+	h.compTransforms = append(h.compTransforms[:0], sc.Transforms...)
+	h.compSpans = append(h.compSpans[:0], sc.Spans...)
+
+	xfIdx := uint16(len(h.compTransforms))
+	h.compTransforms = append(h.compTransforms, scene.TransformGPUFrom2D(scene.IdentityTransform(), scale, false))
+
+	spanIdx := uint32(len(h.compSpans))
+	firstItem := uint32(len(h.compItems))
+	w, ht := float32(lw), float32(lh)
+	h.compSpans = append(h.compSpans, scene.SpanDesc{
+		FirstItem:      firstItem,
+		ItemCount:      1,
+		Bounds:         geom.RectF{X: 0, Y: 0, W: float64(lw), H: float64(lh)},
+		LayerOpIdx:     -1,
+		DepthBiasPassA: true,
+	})
+	xfFlags := scene.PackXFFlags(xfIdx, scene.FlagExternalTex)
+	h.compItems = append(h.compItems, scene.Item{
+		Geom:    [4]float32{0, 0, w, ht},
+		Color0:  [4]float32{1, 1, 1, 1},
+		Param:   [4]float32{0, 0, 1, 1},
+		Kind:    scene.PackItemKind(scene.KindImage, scene.ParamID(h.overlayTex.ID), 0),
+		ClipIdx: scene.ClipNone,
+		XFFlags: xfFlags,
+	})
+	h.compBounds = append(h.compBounds, scene.CullBounds{
+		LX0: 0, LY0: 0, LX1: w, LY1: ht,
+		XFFlags:   xfFlags,
+		SpanID:    spanIdx,
+		PSOBucket: scene.BucketUnified,
+	})
+
+	h.compositeScene.Items = h.compItems
+	h.compositeScene.Bounds = h.compBounds
+	h.compositeScene.Transforms = h.compTransforms
+	h.compositeScene.Spans = h.compSpans
+	h.compositeScene.SceneFlags |= scene.SceneFlagHasImages
+	h.compositeScene.FullPoolDirty = true
+	h.compositeScene.DirtyRects = nil
+	h.compositeScene.DirtyItemRanges = nil
+	h.compositeScene.DirtyParamRanges = nil
+	h.compositeScene.DirtyGlyphRanges = nil
+}
+
+func (h *Host) scheduleOverlayComposite() {
+	if h == nil || !h.overlayRenderQ.CompareAndSwap(false, true) {
+		return
+	}
+	h.postMain(func() {
+		h.overlayRenderQ.Store(false)
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		if !h.hasPkt || h.win == nil {
+			return
+		}
+		sc := &h.curPkt.Scene
+		cull := h.curPkt.Telemetry.CullMode
+		if h.scrubActive {
+			sc = &h.scrubScene
+			cull = h.scrubPkt.Telemetry.CullMode
+		}
+		_, _, _, _, _ = h.renderSceneLocked(sc, cull)
+	})
 }
 
 func (h *Host) sliceSceneForScrub(dst, src *scene.GPUScene, maxItems, maxSpans int) {
@@ -925,6 +1077,9 @@ func (h *Host) SetScrubState(captureID uint64, maxItems, maxSpans int) error {
 		_, _, _, _, _ = h.renderSceneLocked(&h.scrubScene, h.scrubPkt.Telemetry.CullMode)
 	}
 	h.mu.Unlock()
+	if h.overlay != nil {
+		h.overlay.SetScrubActive(true)
+	}
 	return nil
 }
 
@@ -940,6 +1095,9 @@ func (h *Host) ExitScrub() {
 		_, _, _, _, _ = h.renderSceneLocked(&h.curPkt.Scene, h.curPkt.Telemetry.CullMode)
 	}
 	h.mu.Unlock()
+	if h.overlay != nil {
+		h.overlay.SetScrubActive(false)
+	}
 }
 
 func (h *Host) DiffBoxes() []DiffBox {
