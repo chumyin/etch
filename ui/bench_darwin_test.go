@@ -218,16 +218,16 @@ func TestStudio2SpatialPan2400Metal3Gate2560x1600(t *testing.T) {
 	v.RebuildFrame()
 	dt := 8 * time.Millisecond
 	now := 16 * time.Millisecond
-	panVal.Set(240)
+	panVal.Set(2400)
 	v.RebuildFrame()
-	for range 25 {
+	for range 60 {
 		if _, err := v.StepFrame(dt, now); err != nil {
 			t.Fatalf("Studio2 warmup StepFrame: %v", err)
 		}
 		now += dt
 	}
 
-	panVal.Set(480)
+	panVal.Set(4800)
 	v.RebuildFrame()
 	rebuildsBefore := v.Dev().Diagnostics().ScopeRebuilds
 	s2GPUs := make([]float64, 0, 30)

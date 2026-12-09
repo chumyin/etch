@@ -4,6 +4,7 @@ import (
 	"math"
 	"slices"
 
+	"github.com/ekesti/etch/gfx/atlas"
 	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/gfx/scene"
 	"github.com/ekesti/etch/gfx/text"
@@ -48,6 +49,14 @@ func (v *View) emitSnapshot() {
 	}
 
 	v.mergeSVGCurveTable(snap)
+	if v.textSys != nil {
+		snap.Resources.MaskAtlas = v.textSys.MaskAtlas
+		snap.Resources.ShapeAtlas = v.textSys.ShapeAtlas
+		snap.Resources.ColorAtlas = v.textSys.ColorAtlas
+		if p := v.textSys.Pool(); p != nil {
+			snap.Resources.AtlasLocker = p.RLocker()
+		}
+	}
 	v.surf.Publish(snap)
 }
 
@@ -500,37 +509,76 @@ func (v *View) emitTextNode(id NodeID, snap *rt.FrameSnapshot, box *LayoutBox, v
 }
 
 func (v *View) emitShapedTextLayout(snap *rt.FrameSnapshot, layout *text.Layout, ox, oy float32, col [4]float32) {
-	if layout == nil {
+	if layout == nil || v.textSys == nil {
 		return
 	}
+	scale := max(snap.Scene.Scale, 1)
+	unpremul := max(col[3], 1e-3)
+	shade := text.ShadeOf(
+		uint8(min(max(col[0]/unpremul*255+0.5, 0), 255)),
+		uint8(min(max(col[1]/unpremul*255+0.5, 0), 255)),
+		uint8(min(max(col[2]/unpremul*255+0.5, 0), 255)),
+	)
 	var glyphInputs [64]scene.GlyphPosInput
 	buf := glyphInputs[:0]
+	v.textSys.Lock()
 	for li := range layout.Lines {
 		line := &layout.Lines[li]
 		for gi := range line.Glyphs {
 			g := line.Glyphs[gi]
-			if g.Object {
+			if g.Object || g.Font == nil {
 				continue
 			}
-			key := [2]float32{max(g.Advance, 1), max(g.Size, 1)}
+			penX := (ox + g.X) * scale
+			img := v.textSys.GlyphLocked(g.Font, g.ID, scale, penX, shade, false)
+			if !img.OK || img.W == 0 || img.H == 0 {
+				continue
+			}
+			ak := img.AtlasKind()
+			pa := v.textSys.MaskAtlas
+			if ak == scene.AtlasColor {
+				pa = v.textSys.ColorAtlas
+			} else if ak == scene.AtlasShape {
+				pa = v.textSys.ShapeAtlas
+			}
+			pw, ph := float32(1), float32(1)
+			if pa != nil {
+				if pg := pa.Page(atlas.PageID(img.Page)); pg != nil && pg.W > 0 && pg.H > 0 {
+					pw, ph = float32(pg.W), float32(pg.H)
+				}
+			}
+			key := glyphMetricKey{img.Page, img.X, img.Y, img.W, img.H, uint8(ak)}
 			mIdx, ok := v.glyphMetricMap[key]
 			if !ok {
 				if v.glyphMetricMap == nil {
-					v.glyphMetricMap = make(map[[2]float32]uint16, 64)
+					v.glyphMetricMap = make(map[glyphMetricKey]uint16, 64)
 				}
 				mIdx = uint16(len(snap.Scene.GlyphMetrics))
-				snap.Scene.GlyphMetrics = append(snap.Scene.GlyphMetrics, scene.GlyphMetric{W: key[0], H: key[1]})
+				snap.Scene.GlyphMetrics = append(snap.Scene.GlyphMetrics, scene.GlyphMetric{
+					U0: float32(img.X) / pw, V0: float32(img.Y) / ph,
+					DU: float32(img.W) / pw, DV: float32(img.H) / ph,
+					W: float32(img.W) / scale, H: float32(img.H) / scale,
+					Page: uint32(img.Page), AtlasKind: uint32(ak),
+				})
 				v.glyphMetricMap[key] = mIdx
 			}
+			flags := uint16(scene.FlagSnapText)
+			if img.Colored {
+				flags |= uint16(scene.FlagColorEmoji)
+			}
+			penY := (oy + line.GlyphY(g)) * scale
+			localX := (float32(math.Floor(float64(penX)))+img.Left)/scale - ox
+			localY := (float32(math.Floor(float64(penY+0.5)))+img.Top)/scale - oy
 			buf = append(buf, scene.GlyphPosInput{
-				X:         g.X,
-				Y:         line.GlyphY(g),
+				X:         localX,
+				Y:         localY,
 				MetricIdx: mIdx,
-				Flags:     uint16(scene.FlagSnapText),
+				Flags:     flags,
 				LineIdx:   uint32(li),
 			})
 		}
 	}
+	v.textSys.Unlock()
 	if len(buf) > 0 {
 		v.enc.EmitGlyphRun(buf, ox, oy, col, 0, scene.BucketUnified)
 	}

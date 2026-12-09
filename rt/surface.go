@@ -2,6 +2,7 @@ package rt
 
 import (
 	"errors"
+	"math"
 	"runtime"
 	"sync/atomic"
 	"time"
@@ -165,7 +166,11 @@ type Surface struct {
 	LastStats       gpu.FrameStats
 }
 
-// NewSurface constructs a lock-free L1 Surface. r may be nil for headless testing.
+func physPixels(v, scale float32) int {
+	return max(int(math.Round(float64(v)*float64(max(scale, 1)))), 1)
+}
+
+// NewSurface creates an L1 Surface hosting r at logical DIP size (w, h) and DPI scale.
 func NewSurface(r gpu.Renderer, w, h, scale float32) *Surface {
 	if scale <= 0 {
 		scale = 1
@@ -179,7 +184,7 @@ func NewSurface(r gpu.Renderer, w, h, scale float32) *Surface {
 	s.cmds.init()
 	s.dirty.Resize(w, h)
 	if r != nil {
-		r.Resize(int(w), int(h), scale)
+		r.Resize(physPixels(w, scale), physPixels(h, scale), scale)
 	}
 	return s
 }
@@ -211,6 +216,35 @@ func (s *Surface) TitleBarDoubleClick() bool {
 	s.conn.TitleBarDoubleClicked()
 	return true
 }
+func (s *Surface) ResolvedResources() gpu.Resources {
+	var res gpu.Resources
+	if s.curSnap != nil {
+		res = s.curSnap.Resources
+	}
+	if res.MaskAtlas == nil {
+		res.MaskAtlas = s.res.MaskAtlas
+	}
+	if res.ShapeAtlas == nil {
+		res.ShapeAtlas = s.res.ShapeAtlas
+	}
+	if res.ColorAtlas == nil {
+		res.ColorAtlas = s.res.ColorAtlas
+	}
+	if res.Images == nil {
+		res.Images = s.res.Images
+	}
+	if res.Textures == nil {
+		res.Textures = s.res.Textures
+	}
+	if res.Materials == nil {
+		res.Materials = s.res.Materials
+	}
+	if res.AtlasLocker == nil {
+		res.AtlasLocker = s.res.AtlasLocker
+	}
+	return res
+}
+
 func (s *Surface) SetResources(r gpu.Resources)         { s.res = r }
 func (s *Surface) TextInputState() input.TextInputState { return s.textInput }
 func (s *Surface) Cursor() input.Cursor                 { return s.cursor }
@@ -283,7 +317,7 @@ func (s *Surface) SetReducedMotion(r bool) { s.reducedMotion = r }
 func (s *Surface) SetRenderer(r gpu.Renderer) {
 	s.renderer = r
 	if r != nil && s.width > 0 && s.height > 0 {
-		r.Resize(int(s.width), int(s.height), s.scale)
+		r.Resize(physPixels(s.width, s.scale), physPixels(s.height, s.scale), s.scale)
 	}
 	s.dirty.MarkFull()
 	s.dirtyRender = true
@@ -426,7 +460,7 @@ func (s *Surface) Resize(w, h, scale float32) {
 	s.width, s.height, s.scale = w, h, scale
 	s.dirty.Resize(w, h)
 	if s.renderer != nil {
-		s.renderer.Resize(int(w), int(h), scale)
+		s.renderer.Resize(physPixels(w, scale), physPixels(h, scale), scale)
 	}
 	s.dirtyRender = true
 	s.wake()
@@ -649,10 +683,7 @@ func (s *Surface) renderCurrent() error {
 	vp := geom.RectF{W: float64(s.width), H: float64(s.height)}
 	s.rdg.Compile(&s.workScene, s.renderer.Caps(), cull, vp, &s.plan)
 
-	res := s.curSnap.Resources
-	if res == (gpu.Resources{}) {
-		res = s.res
-	}
+	res := s.ResolvedResources()
 	stats, err := s.renderer.Render(&s.workScene, &s.plan, res)
 	if err != nil {
 		if errors.Is(err, ErrDeviceLost) {
@@ -660,7 +691,7 @@ func (s *Surface) renderCurrent() error {
 			s.workScene.Patches = s.workScene.Patches[:0]
 			s.dirty.MarkFull()
 			s.rdg.Compile(&s.workScene, s.renderer.Caps(), scene.CullGPU, vp, &s.plan)
-			stats, err = s.renderer.Render(&s.workScene, &s.plan, s.curSnap.Resources)
+			stats, err = s.renderer.Render(&s.workScene, &s.plan, res)
 		}
 		if err != nil {
 			return err

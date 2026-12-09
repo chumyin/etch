@@ -94,6 +94,7 @@ func NewOffscreenView(root func(*ui.Ctx), opts OffscreenViewOptions) *OffscreenV
 		env.Scale = float64(scale)
 	}
 	surf.SetEnv(env, input.EnvAll)
+	surf.SetResources(opts.Resources)
 
 	ov := &OffscreenView{
 		surf:        surf,
@@ -180,7 +181,7 @@ func (o *OffscreenView) renderScene() {
 	vp := geom.RectF{W: o.width, H: o.height}
 	o.rdg.Compile(ws, o.renderer.Caps(), cull, vp, &o.plan)
 
-	stats, err := o.renderer.Render(ws, &o.plan, o.resources)
+	stats, err := o.renderer.Render(ws, &o.plan, o.surf.ResolvedResources())
 	if err != nil {
 		return
 	}

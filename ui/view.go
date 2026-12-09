@@ -18,6 +18,11 @@ import (
 	"github.com/ekesti/etch/sys/transfer"
 )
 
+type glyphMetricKey struct {
+	page, x, y, w, h uint16
+	atlasKind        uint8
+}
+
 // ViewOptions configures an L2 retained ui.View.
 type ViewOptions struct {
 	ReducedMotion    *bool
@@ -160,7 +165,7 @@ type View struct {
 	postMu    sync.Mutex
 	postQueue []func()
 
-	glyphMetricMap map[[2]float32]uint16
+	glyphMetricMap map[glyphMetricKey]uint16
 	onLayoutMemos  map[NodeID]onLayoutMemo
 	svgCurveTbl    *scene.CurveTable
 	svgItemSlots   []uint32
