@@ -218,13 +218,16 @@ func TestStudio2SpatialPan2400Metal3Gate2560x1600(t *testing.T) {
 	v.RebuildFrame()
 	dt := 8 * time.Millisecond
 	now := 16 * time.Millisecond
-	panVal.Set(2400)
+	// Warm Apple Silicon Metal GPU DVFS clocks with >=80ms of continuous back-to-back GPU frames (no RebuildFrame gaps).
+	panVal.Set(1_000_000)
 	v.RebuildFrame()
-	for range 60 {
-		if _, err := v.StepFrame(dt, now); err != nil {
+	warmStart := time.Now()
+	const dtWarm = time.Millisecond
+	for warm := 0; warm < 400 && (warm < 80 || time.Since(warmStart) < 80*time.Millisecond); warm++ {
+		if _, err := v.StepFrame(dtWarm, now); err != nil {
 			t.Fatalf("Studio2 warmup StepFrame: %v", err)
 		}
-		now += dt
+		now += dtWarm
 	}
 
 	panVal.Set(4800)
