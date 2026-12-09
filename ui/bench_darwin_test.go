@@ -81,32 +81,60 @@ func TestWave4Section32E2EMetal3Gates2560x1600(t *testing.T) {
 		}
 	}
 
-	// HoverRow_3000 GPU time (transient hover spring driven by L1, 0 L2 rebuilds).
+	// HoverRow_3000 GPU + wall time (transient hover spring driven by L1, 0 L2 rebuilds).
 	hoverGPUs := make([]float64, 0, 30)
+	hoverWalls := make([]float64, 0, 30)
 	rebuildsBefore := v.Dev().Diagnostics().ScopeRebuilds
 	for i := range 30 {
 		if i%6 == 0 {
 			x := 20.0 + float64(((i/6)%5)*500)
 			v.Surface().HandleEvent(input.SurfaceEvent{Kind: input.PointerMove, X: x, Y: 48}, now)
 		}
+		t0 := time.Now()
 		rendered, err := v.StepFrame(dt, now)
+		wallUS := float64(time.Since(t0).Nanoseconds()) / 1000.0
 		now += dt
 		if err != nil {
 			t.Fatalf("hover StepFrame: %v", err)
 		}
 		if rendered {
 			hoverGPUs = append(hoverGPUs, r.LastGPUDurationUS())
+			hoverWalls = append(hoverWalls, wallUS)
 		}
 	}
 	if len(hoverGPUs) == 0 {
 		t.Fatalf("HoverRow_3000 rendered 0 frames")
 	}
-	hoverP50 := medianF64(hoverGPUs)
+	hoverP50, hoverWallP50 := medianF64(hoverGPUs), medianF64(hoverWalls)
 	if hoverP50 > 165.0 {
 		t.Fatalf("HoverRow_3000 GPU p50 = %.2fus > 165us gate", hoverP50)
 	}
+	if !benchRaceEnabled && hoverWallP50 > 500.0 {
+		t.Fatalf("HoverRow_3000 wall p50 = %.2fus > 500us gate", hoverWallP50)
+	}
 	if v.Dev().Diagnostics().ScopeRebuilds != rebuildsBefore {
 		t.Fatalf("HoverRow_3000 must not rebuild L2 scopes")
+	}
+
+	// SingleCellText_3000 real L2 text mutation + StepFrame partial redraw gate.
+	scWalls, scGPUs := make([]float64, 0, 10), make([]float64, 0, 10)
+	for i := range 10 {
+		cellText.Set(fmt.Sprintf("Cell-%03d", i+1))
+		t0 := time.Now()
+		rendered, err := v.StepFrame(dt, now)
+		wallUS := float64(time.Since(t0).Nanoseconds()) / 1000.0
+		now += dt
+		if err != nil {
+			t.Fatalf("SingleCellText_3000 StepFrame: %v", err)
+		}
+		if rendered {
+			scWalls = append(scWalls, wallUS)
+			scGPUs = append(scGPUs, r.LastGPUDurationUS())
+		}
+	}
+	scWallP50, scGPUP50 := medianF64(scWalls), medianF64(scGPUs)
+	if scGPUP50 > 165.0 {
+		t.Fatalf("SingleCellText_3000 GPU p50 = %.2fus > 165us gate", scGPUP50)
 	}
 
 	// Studio1: L2 sleeps 30ms while L1 continues 120Hz animation with 0 dropped frames.
@@ -181,8 +209,24 @@ func TestWave4Section32E2EMetal3Gates2560x1600(t *testing.T) {
 	if idleRenders != 0 {
 		t.Fatalf("Studio4 idle renders = %d, want 0", idleRenders)
 	}
-	t.Logf("WAVE4_GATES HoverRow_3000=%.2fus Studio1_renders=%d Studio3=%.2fus Studio4_idle=%d",
-		hoverP50, stallRenders, s3P50, idleRenders)
+	// Active-tick CPU encode gate on settled 3000-row tree (breathing caret / channel tick).
+	studio4Encs := make([]float64, 0, 5)
+	for i := range 5 {
+		springVal.Set(float32(201 + i))
+		v.RebuildFrame()
+		rendered, err := v.StepFrame(dt, now)
+		now += dt
+		if err != nil || !rendered {
+			t.Fatalf("Studio4 active tick %d failed: rendered=%v err=%v", i, rendered, err)
+		}
+		studio4Encs = append(studio4Encs, r.LastCPUEncodeUS())
+	}
+	studio4EncP50 := medianF64(studio4Encs)
+	if !benchRaceEnabled && studio4EncP50 > 40.0 {
+		t.Fatalf("Studio4 active encode p50 = %.2fus > 40us gate", studio4EncP50)
+	}
+	t.Logf("WAVE4_GATES HoverRow_3000=%.2fus(wall=%.2fus) SingleCellText_3000=%.2fus(wall=%.2fus) Studio1_renders=%d Studio3=%.2fus Studio4_idle=%d Studio4_enc=%.2fus",
+		hoverP50, hoverWallP50, scGPUP50, scWallP50, stallRenders, s3P50, idleRenders, studio4EncP50)
 }
 
 func TestStudio2SpatialPan2400Metal3Gate2560x1600(t *testing.T) {
