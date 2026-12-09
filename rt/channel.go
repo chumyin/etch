@@ -375,6 +375,8 @@ func (b *ChannelBank) Set(id ChannelID, v float32) bool {
 		return false
 	}
 	s.active, s.spring.Active, s.tween.Active, s.trans.Active = false, false, false, false
+	s.spring.Value, s.spring.Target, s.spring.Velocity = float64(v), float64(v), 0
+	s.trans.From, s.trans.Target, s.trans.Value, s.trans.Elapsed, s.trans.Initialized = v, v, v, 0, true
 	if s.kind == ChanScroll && s.scrollIdx > 0 {
 		sc := &b.scrolls[s.scrollIdx]
 		sc.Offset, sc.Target, sc.Velocity = v, v, 0
@@ -397,7 +399,7 @@ func (b *ChannelBank) Animate(id ChannelID, target float32, spec AnimSpec) bool 
 	switch spec.Kind {
 	case ChanSpring:
 		s.kind = ChanSpring
-		if s.spring.Spec.Stiffness == 0 && !s.spring.Active {
+		if !s.spring.Active {
 			s.spring = motion.NewSpringState(float64(s.value), spec.Spring)
 		}
 		s.spring.SetTarget(float64(target), spec.Spring)
@@ -577,16 +579,15 @@ func (b *ChannelBank) setHoverChainWithGen(snap *FrameSnapshot, hoveredChain []u
 	if snap == nil {
 		return false
 	}
-	var hoveredNode uint64
-	if len(hoveredChain) > 0 {
-		hoveredNode = hoveredChain[0]
-	}
-	woke, found := false, false
+	woke := false
 	for i := range b.hoverLeases {
 		hl := &b.hoverLeases[i]
 		target := float32(0)
-		if hl.nodeID == hoveredNode && hoveredNode != 0 {
-			found, target = true, 1
+		for _, nid := range hoveredChain {
+			if nid != 0 && hl.nodeID == nid {
+				target = 1
+				break
+			}
 		}
 		if hl.target != target {
 			hl.target = target
@@ -594,25 +595,40 @@ func (b *ChannelBank) setHoverChainWithGen(snap *FrameSnapshot, hoveredChain []u
 			woke = true
 		}
 	}
-	if hoveredNode != 0 && !found {
-		if bindIdx, ok := b.hoverBindByNode[hoveredNode]; ok && bindIdx < len(snap.ChannelBinds) {
-			cb := snap.ChannelBinds[bindIdx]
-			if hoveredGen == 0 || cb.NodeGen == hoveredGen {
-				spec := motion.SpringSpec{Stiffness: float64(cb.SpringStiffness), Damping: float64(cb.SpringDamping), Mass: float64(cb.SpringMass)}
-				if spec.Stiffness <= 0 {
-					spec = motion.SpringSpec{Instant: true}
-				}
-				sp := motion.NewSpringState(0, spec)
-				sp.SetTarget(1, spec)
-				b.hoverLeases = append(b.hoverLeases, hoverLease{
-					nodeID: hoveredNode, nodeGen: cb.NodeGen, bindIdx: bindIdx,
-					leasedID: b.allocLeaseParam(), spring: sp, target: 1, lastColor: cb.FromColor,
-				})
-				woke = true
-			} else {
-				b.DroppedStaleBinds++
+	for i, nid := range hoveredChain {
+		if nid == 0 {
+			continue
+		}
+		bindIdx, ok := b.hoverBindByNode[nid]
+		if !ok || bindIdx >= len(snap.ChannelBinds) {
+			continue
+		}
+		already := false
+		for j := range b.hoverLeases {
+			if b.hoverLeases[j].nodeID == nid {
+				already = true
+				break
 			}
 		}
+		if already {
+			continue
+		}
+		cb := snap.ChannelBinds[bindIdx]
+		if i == 0 && hoveredGen != 0 && cb.NodeGen != hoveredGen {
+			b.DroppedStaleBinds++
+			continue
+		}
+		spec := motion.SpringSpec{Stiffness: float64(cb.SpringStiffness), Damping: float64(cb.SpringDamping), Mass: float64(cb.SpringMass)}
+		if spec.Stiffness <= 0 {
+			spec = motion.SpringSpec{Instant: true}
+		}
+		sp := motion.NewSpringState(0, spec)
+		sp.SetTarget(1, spec)
+		b.hoverLeases = append(b.hoverLeases, hoverLease{
+			nodeID: nid, nodeGen: cb.NodeGen, bindIdx: bindIdx,
+			leasedID: b.allocLeaseParam(), spring: sp, target: 1, lastColor: cb.FromColor,
+		})
+		woke = true
 	}
 	b.ActiveHoverLeases = len(b.hoverLeases)
 

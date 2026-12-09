@@ -728,3 +728,62 @@ func TestMenuOpenCloseReopenHasNoHookTypeMismatch(t *testing.T) {
 		}
 	}
 }
+
+func TestContextMenuReopensDuringExitTransition(t *testing.T) {
+	t.Parallel()
+	open := ui.NewState(false)
+	picked := 0
+	items := []overlay.MenuItem{
+		{ID: "one", Kind: overlay.MenuAction, Label: "One", OnSelect: func() { picked++ }},
+	}
+
+	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+		ui.Box(c).Fill().Body(func() {
+			overlay.ContextMenu(c, items,
+				func(c *ui.Ctx, h ui.Handle) {
+					h.Pos(20, 20).Size(ui.Px(100), ui.Px(40)).Body(func() {
+						ui.Text(c, "Target", text.Style{Size: 13})
+					})
+				},
+				func(c *ui.Ctx, h ui.Handle, it overlay.MenuItem, _ overlay.MenuRenderItemState) {
+					h.Size(ui.Px(100), ui.Px(24)).Body(func() {
+						ui.Text(c, it.Label, text.Style{Size: 13})
+					})
+				},
+				overlay.ContextMenuOpts{
+					Open:       open,
+					Transition: ui.TransitionSpec{Duration: 200 * time.Millisecond},
+				},
+			)
+		})
+	}, uitest.TestViewOptions{Width: 320, Height: 240, Scale: 1, Backend: "noop"})
+	if err != nil {
+		t.Fatalf("NewTestView: %v", err)
+	}
+	defer tv.Close()
+	tv.Harness.SetAccessibility(true)
+	tv.StepFrame(0)
+
+	tv.RightClickAt(50, 35)
+	if !open.Peek() {
+		t.Fatal("first RightClick did not open ContextMenu")
+	}
+	it, ok := tv.FindByRole(input.RoleMenuItem, "")
+	if !ok {
+		t.Fatal("expected RoleMenuItem after RightClick")
+	}
+	tv.Click(it)
+	if picked != 1 || open.Peek() {
+		t.Fatalf("after select: picked=%d open=%v, want picked=1 open=false", picked, open.Peek())
+	}
+
+	// Re-open immediately during the 200ms exit transition.
+	tv.StepFrame(16 * time.Millisecond)
+	tv.RightClickAt(50, 35)
+	if !open.Peek() {
+		t.Fatal("RightClick during exit transition failed to reopen ContextMenu")
+	}
+	if _, ok := tv.FindByRole(input.RoleMenuItem, ""); !ok {
+		t.Fatal("expected RoleMenuItem after immediate reopen")
+	}
+}

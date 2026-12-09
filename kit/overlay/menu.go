@@ -626,13 +626,14 @@ func renderMenuPanelBody(c *ui.Ctx, shown bool, st OverlayState, cfg menuPanelCf
 		}
 	}
 
+	active := shown && !st.Exiting
 	portal := ui.Col(c).
 		Ref(portalRef).
 		Float().
 		Portal(ui.PortalOpts{
 			ZOrder:           cfg.zOrder,
-			DismissOnOutside: true,
-			DismissOnEscape:  true,
+			DismissOnOutside: active,
+			DismissOnEscape:  active,
 			AnchorRef:        cfg.anchorRef,
 			Anchor:           cfg.anchor,
 			OnDismiss: func() {
@@ -643,7 +644,11 @@ func renderMenuPanelBody(c *ui.Ctx, shown bool, st OverlayState, cfg menuPanelCf
 					cfg.onCloseSelf(focus.DismissOutside)
 				}
 			},
-		}).
+		})
+	if !active {
+		portal = portal.PassThrough()
+	}
+	portal = portal.
 		Access(ui.Access{
 			Role:   input.RoleMenu,
 			Label:  cfg.label,
@@ -673,6 +678,9 @@ func renderMenuPanelBody(c *ui.Ctx, shown bool, st OverlayState, cfg menuPanelCf
 
 	if cfg.renderContainer != nil {
 		cfg.renderContainer(c, portal, st)
+	}
+	if !active {
+		portal = portal.PassThrough()
 	}
 	if cfg.onMountedRef != nil {
 		cfg.onMountedRef(portalRef)
@@ -714,6 +722,9 @@ func renderMenuPanelBody(c *ui.Ctx, shown bool, st OverlayState, cfg menuPanelCf
 							Count:    len(items),
 						})
 					}
+					if !active {
+						h = h.PassThrough()
+					}
 					return
 				}
 
@@ -733,6 +744,9 @@ func renderMenuPanelBody(c *ui.Ctx, shown bool, st OverlayState, cfg menuPanelCf
 							Index:    idx,
 							Count:    len(items),
 						})
+					}
+					if !active {
+						h = h.PassThrough()
 					}
 					return
 				}
@@ -851,13 +865,16 @@ func renderMenuPanelBody(c *ui.Ctx, shown bool, st OverlayState, cfg menuPanelCf
 						Count:       len(items),
 					})
 				}
+				if !active {
+					itemH = itemH.PassThrough()
+				}
 
 				if it.Kind == MenuSubmenu {
 					subZ := cfg.zOrder
 					if subZ != 0 {
 						subZ++
 					}
-					renderMenuPanel(c, subOpen, cfg.transition, menuPanelCfg{
+					renderMenuPanel(c, subOpen && active, cfg.transition, menuPanelCfg{
 						items:           it.Children,
 						zOrder:          subZ,
 						anchorRef:       itemRef,

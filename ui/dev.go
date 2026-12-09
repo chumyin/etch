@@ -333,7 +333,8 @@ func (v *View) buildDevNodeInfo(id NodeID) DevNodeInfo {
 	st := v.sty(id)
 	vis := v.vis(id)
 	box := v.box(id)
-	b, visRect := v.nodeBoundsAndVisible(id)
+	_, visRect := v.nodeBoundsAndVisible(id)
+	b := v.nodeWindowBounds(id)
 
 	var txt string
 	var segID uint64

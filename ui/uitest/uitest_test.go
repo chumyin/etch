@@ -307,3 +307,63 @@ func TestUITestDefaultEnvAndNoopLazyReadback(t *testing.T) {
 		t.Fatalf("lazy noop Readback pixel (0,0) = %v, want opaque red", px[:4])
 	}
 }
+
+func TestTranslateYWorldBoundsAndHoverLeaseChain(t *testing.T) {
+	clicked := false
+	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+		ui.Box(c).Pos(0, 0).Size(ui.Px(300), ui.Px(300)).Body(func() {
+			ui.Box(c).Float().Pos(0, 0).TranslateY(200).Size(ui.Px(160), ui.Px(40)).Body(func() {
+				ui.Row(c).Size(ui.Px(160), ui.Px(40)).
+					Bg(ui.RGBA(0, 0, 1, 1)).
+					Interactive(ui.Style{}.Bg(ui.RGBA(0, 1, 0, 1)), ui.SpringSpec{Instant: true}).
+					OnClick(func(*ui.InputEvent) { clicked = true }).
+					Access(ui.Access{Role: input.RoleButton, Label: "Translated"}).
+					Body(func() {
+						ui.Text(c, "Translated", text.Style{Size: 13}).Access(ui.Access{Role: input.RoleText, Label: "Translated"})
+					})
+			})
+		})
+	}, uitest.TestViewOptions{Width: 300, Height: 300, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tv.Close()
+	tv.Harness.SetAccessibility(true)
+	tv.StepFrame(0)
+
+	btn, ok := tv.FindByRole(input.RoleButton, "Translated")
+	if !ok || btn.Bounds.Y < 200 {
+		t.Fatalf("FindByRole button bounds = %+v (ok=%v), want Y >= 200", btn.Bounds, ok)
+	}
+	txt, okTxt := tv.FindByText("Translated")
+	if !okTxt || txt.Bounds.Y < 200 {
+		t.Fatalf("FindByText child bounds = %+v (ok=%v), want Y >= 200", txt.Bounds, okTxt)
+	}
+	tree, _ := tv.Harness.AccessTree()
+	if tree == nil {
+		t.Fatal("nil AccessTree")
+	}
+	var axTxt *input.AccessNode
+	for i := range tree.Nodes {
+		if tree.Nodes[i].Role == input.RoleText && tree.Nodes[i].Label == "Translated" {
+			axTxt = &tree.Nodes[i]
+			break
+		}
+	}
+	if axTxt == nil || axTxt.Bounds.Y < 200 {
+		t.Fatalf("AccessTree text bounds = %+v, want Y >= 200", axTxt)
+	}
+
+	tv.Hover(txt)
+	tv.StepFrame(16 * time.Millisecond)
+	_, _, px := tv.Readback()
+	off := (int(btn.Bounds.Y+btn.Bounds.H-2)*300 + int(btn.Bounds.X+btn.Bounds.W-4)) * 4
+	if px[off+1] < 200 || px[off+2] > 20 {
+		t.Fatalf("parent hover lease over child text failed to paint green, got rgba=%v", px[off:off+4])
+	}
+
+	tv.Click(txt)
+	if !clicked {
+		t.Fatal("clicking translated child text did not trigger parent OnClick")
+	}
+}

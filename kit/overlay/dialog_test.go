@@ -239,3 +239,45 @@ func TestSheetDockingEdges(t *testing.T) {
 		})
 	}
 }
+
+func TestModalDialogStopsEscapeBubbleToRoot(t *testing.T) {
+	t.Parallel()
+	open := ui.NewState(true)
+	rootEscape := 0
+	dismissed := 0
+
+	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+		ui.Box(c).Fill().OnKeyDown(func(ev *ui.InputEvent) {
+			if ev.Key == input.KeyEscape {
+				rootEscape++
+				ev.StopPropagation()
+			}
+		}).Body(func() {
+			overlay.Dialog(c, open, func(c *ui.Ctx, d overlay.DialogParts) {
+				d.Panel.Size(ui.Px(160), ui.Px(80)).Body(func() {
+					ui.Text(c, "Dialog", text.Style{Size: 13})
+				})
+			}, overlay.DialogOpts{
+				Label: "Modal",
+				OnDismiss: func(focus.DismissReason) {
+					dismissed++
+				},
+			})
+		})
+	}, uitest.TestViewOptions{Width: 320, Height: 240, Scale: 1, Backend: "noop"})
+	if err != nil {
+		t.Fatalf("NewTestView: %v", err)
+	}
+	defer tv.Close()
+	tv.StepFrame(0)
+
+	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyEscape})
+	tv.StepFrame(16 * time.Millisecond)
+
+	if rootEscape != 0 {
+		t.Fatalf("modal dialog leaked KeyEscape to root OnKeyDown (%d times)", rootEscape)
+	}
+	if open.Peek() || dismissed != 1 {
+		t.Fatalf("dialog open=%v dismissed=%d, want open=false dismissed=1", open.Peek(), dismissed)
+	}
+}

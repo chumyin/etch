@@ -48,6 +48,9 @@ func (v *View) dispatchInputPath(target NodeID, ev input.SurfaceEvent, isClick b
 		if v.invokeBubbleHandler(path[i], ev.Kind, isClick, ie) && ie.stopProp {
 			return ie.handled, ie.prevent
 		}
+		if v.isModalPortalNode(path[i]) {
+			break
+		}
 	}
 	return ie.handled, ie.prevent
 }

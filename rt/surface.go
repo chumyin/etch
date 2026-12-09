@@ -806,14 +806,8 @@ func (s *Surface) HandleEvent(ev input.SurfaceEvent, now time.Duration) input.Ev
 		vp := geom.RectF{W: float64(s.width), H: float64(s.height)}
 		res := s.router.Handle(ev, s.hitIdx, s.workScene.Transforms, s.workScene.Clips, vp)
 		if s.curSnap != nil && res.HoverChanged {
-			var hoverChanged bool
-			if s.bank.HasHoverChannelBinds() {
-				s.hoverChainTmp = s.router.HoveredChain(s.hoverChainTmp[:0])
-				hoverChanged = s.bank.SetHoverChain(s.curSnap, s.hoverChainTmp)
-			} else {
-				hoverChanged = s.bank.SetHoverTarget(s.curSnap, s.router.Hovered(), 0)
-			}
-			if hoverChanged {
+			s.hoverChainTmp = s.router.HoveredChain(s.hoverChainTmp[:0])
+			if s.bank.SetHoverChain(s.curSnap, s.hoverChainTmp) {
 				s.dirtyRender = true
 				s.wake()
 			}

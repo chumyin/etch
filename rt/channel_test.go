@@ -371,3 +371,30 @@ func TestSurfaceCadenceAmbientSkipsIdleTicks(t *testing.T) {
 		t.Fatalf("renderedCount=%d in 60 120Hz frames for 30Hz ambient tween, want ~15-17", renderedCount)
 	}
 }
+
+func TestChannelSetResetsSettledSpringForReanimation(t *testing.T) {
+	bank := NewChannelBank()
+	ch := bank.Create(ChanSpring, 0)
+	sp := motion.SpringSpec{Stiffness: 220, Damping: 26, Mass: 1, SettleEps: 0.001, VelocityEps: 0.005}
+	bank.Animate(ch, 1, AnimSpec{Kind: ChanSpring, Spring: sp})
+	for range 120 {
+		if !bank.StepAll(16*time.Millisecond, false) {
+			break
+		}
+	}
+	v, ok := bank.Value(ch)
+	if !ok || v < 0.99 {
+		t.Fatalf("after settle: val=%v ok=%v, want ~1", v, ok)
+	}
+
+	bank.Set(ch, 0)
+	if v0, _ := bank.Value(ch); v0 != 0 {
+		t.Fatalf("after Set(0): val=%v, want 0", v0)
+	}
+	bank.Animate(ch, 1, AnimSpec{Kind: ChanSpring, Spring: sp})
+	active := bank.StepAll(16*time.Millisecond, false)
+	v1, _ := bank.Value(ch)
+	if !active || v1 <= 0 || v1 >= 1 {
+		t.Fatalf("after Set(0)+Animate(1)+Step: active=%v val=%v, want active in (0, 1)", active, v1)
+	}
+}
