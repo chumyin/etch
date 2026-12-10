@@ -35,14 +35,14 @@ type Renderer struct {
 	simpleRPD, simpleColorAtt, simpleColorTex, offscreenTex, depthTex, curCmd, curDrawable                                                id
 	resSet                                                                                                                                *residencySet
 	pixelFmt, mainColorLoad, mainDepthLoad, simpleLoad                                                                                    uint64
-	width, height, seenNext, curSlot, curLayerDepth, nextTexIdx, nextMetaIdx                                                              int
+	width, height, seenNext, curSlot, curLayerDepth, nextTexIdx, nextMetaIdx, frameBlurIdx                                                int
 	backdropCount, lastQueriedSurfID, lastQueriedAge                                                                                      uint32
 	scale                                                                                                                                 float32
 	lastCPUEncodeUS, lastGPUDurationUS                                                                                                    float64
 	seenDrawableIDs                                                                                                                       [maxTrackedDrawables]uint32
 	seenDrawableSeq                                                                                                                       [maxTrackedDrawables]uint64
 	eventVal, frameSeq                                                                                                                    atomic.Uint64
-	lastSnapGen, snapEpoch                                                                                                                uint64
+	curFrameSeq, lastSnapGen, snapEpoch                                                                                                   uint64
 	patchRing                                                                                                                             [maxInFlight][]uint32
 	patchSeq                                                                                                                              [maxInFlight]uint64
 	dirtyItemRing, dirtyGlyphRing                                                                                                         [maxInFlight][]scene.PoolRange
@@ -57,8 +57,9 @@ type Renderer struct {
 	readbackBuf                                                                                                                           umaBuffer
 	scratchTex, dstCopyTex, customBackTex                                                                                                 transientTex
 	blurPingTex                                                                                                                           transientTex
+	blurPool                                                                                                                              []transientTex
+	blurTargetSlot                                                                                                                        []int32
 	perGroupRTs                                                                                                                           map[int32]*transientTex
-	blurTargets                                                                                                                           map[int32]*transientTex
 	exportRTs                                                                                                                             map[uint16]*exportRT
 	boundTexs                                                                                                                             [maxBoundTextures]id
 	texMetasHost                                                                                                                          [64]texMetaGPU
@@ -136,8 +137,8 @@ func newRendererBase(dev *Device, offscreen, ioSurf bool, pf uint64, w, h int, s
 	r := &Renderer{
 		dev: dev, isOffscreen: offscreen, isIOSurface: ioSurf, pixelFmt: pf, width: w, height: h, scale: scale,
 		needFullFrame: true, residency: driver.ResidencyActive, resSet: rs, sharedEvent: msg0(dev.mtlDev, selNewSharedEvent),
-		store: store, perGroupRTs: make(map[int32]*transientTex, 4), blurTargets: make(map[int32]*transientTex, 4), exportRTs: make(map[uint16]*exportRT, 4),
-		targetSlots: make([]uint8, 64),
+		store: store, perGroupRTs: make(map[int32]*transientTex, 4), exportRTs: make(map[uint16]*exportRT, 4),
+		targetSlots: make([]uint8, 64), blurTargetSlot: make([]int32, 64),
 	}
 	for i := range r.slots {
 		r.slots[i].fence = msg0(dev.mtlDev, selNewFence)
@@ -215,6 +216,7 @@ func (r *Renderer) Resize(width, height int, scale float32) error {
 	r.width, r.height, r.seenDrawableIDs, r.seenDrawableSeq, r.seenNext, r.lastQueriedSurfID, r.lastQueriedAge, r.needFullFrame, r.offscreenRendered = width, height, [maxTrackedDrawables]uint32{}, [maxTrackedDrawables]uint64{}, 0, 0, 0, true, false
 	r.clearPassDescriptorTextures(true)
 	r.releaseSizeTargets()
+	r.releaseBlurAndGroupTargets()
 	if !r.isOffscreen {
 		return nil
 	}
@@ -240,6 +242,20 @@ func (r *Renderer) releaseSizeTargets() {
 	}
 	cfRelease(r.offscreenIOSurf)
 	r.offscreenIOSurf = 0
+}
+func (r *Renderer) releaseBlurAndGroupTargets() {
+	r.resSet.releaseTex(r.blurPingTex.tex)
+	r.blurPingTex = transientTex{}
+	for i := range r.blurPool {
+		r.resSet.releaseTex(r.blurPool[i].tex)
+	}
+	r.blurPool = r.blurPool[:0]
+	clear(r.blurTargetSlot)
+	r.frameBlurIdx = 0
+	for _, pgt := range r.perGroupRTs {
+		r.resSet.releaseTex(pgt.tex)
+	}
+	clear(r.perGroupRTs)
 }
 func (r *Renderer) SetResidency(tier gpu.ResidencyTier) {
 	runtime.LockOSThread()
@@ -303,6 +319,7 @@ func (r *Renderer) ResetSession() {
 		}
 	}
 	r.atlasSync.Reset()
+	r.releaseBlurAndGroupTargets()
 	if r.store != nil {
 		for i := range maxInFlight {
 			r.store.drainSlot(i)
@@ -338,23 +355,15 @@ func (r *Renderer) Destroy() {
 	r.waitAllInFlight()
 	r.clearPassDescriptorTextures(true)
 	r.releaseSizeTargets()
+	r.releaseBlurAndGroupTargets()
 	r.resSet.releaseTex(r.scratchTex.tex)
 	r.resSet.releaseTex(r.dstCopyTex.tex)
 	r.resSet.releaseTex(r.customBackTex.tex)
-	r.resSet.releaseTex(r.blurPingTex.tex)
-	r.scratchTex, r.dstCopyTex, r.customBackTex, r.blurPingTex = transientTex{}, transientTex{}, transientTex{}, transientTex{}
-	for _, pgt := range r.perGroupRTs {
-		r.resSet.releaseTex(pgt.tex)
-	}
-	for _, bt := range r.blurTargets {
-		r.resSet.releaseTex(bt.tex)
-	}
+	r.scratchTex, r.dstCopyTex, r.customBackTex = transientTex{}, transientTex{}, transientTex{}
 	for _, ert := range r.exportRTs {
 		r.resSet.releaseTex(ert.tex)
 		cfRelease(ert.iosurf)
 	}
-	clear(r.perGroupRTs)
-	clear(r.blurTargets)
 	clear(r.exportRTs)
 	for i := range r.slots {
 		r.slots[i].destroy(r.resSet)
@@ -583,9 +592,9 @@ func (r *Renderer) beginMainRenderPass(cmd, targetTex id, w, h int, cLoad uint64
 		}
 		r.memIsPrivate = r.tbdrForcePrivate
 	}
-	memSM, memLoad, memStore := uint64(mtlStorageModeMemoryless), uint64(mtlLoadActionDontCare), uint64(mtlStoreActionDontCare)
+	memSM, memLoad, memStore, memUsage := uint64(mtlStorageModeMemoryless), uint64(mtlLoadActionDontCare), uint64(mtlStoreActionDontCare), uint64(mtlTextureUsageRenderTarget)
 	if r.tbdrForcePrivate {
-		memSM, memLoad, memStore = mtlStorageModePrivate, mtlLoadActionLoad, mtlStoreActionStore
+		memSM, memLoad, memStore, memUsage = mtlStorageModePrivate, mtlLoadActionLoad, mtlStoreActionStore, mtlTextureUsageRenderTarget|mtlTextureUsageShaderRead
 		if cLoad == mtlLoadActionClear {
 			memLoad = mtlLoadActionClear
 		}
@@ -594,8 +603,12 @@ func (r *Renderer) beginMainRenderPass(cmd, targetTex id, w, h int, cLoad uint64
 		var want id
 		if i < tbdrAtts {
 			if r.memColorTex[i] == 0 {
-				r.memColorTex[i] = createTexture2DWithSwizzle(r.dev.mtlDev, r.pixelFmt, w, h, memSM, mtlTextureUsageRenderTarget, 0)
+				r.memColorTex[i] = createTexture2DWithSwizzle(r.dev.mtlDev, r.pixelFmt, w, h, memSM, memUsage, 0)
 				r.memIsPrivate = r.tbdrForcePrivate
+				if r.tbdrForcePrivate {
+					r.resSet.add(r.memColorTex[i])
+					r.resSet.commit()
+				}
 			}
 			want = r.memColorTex[i]
 		}

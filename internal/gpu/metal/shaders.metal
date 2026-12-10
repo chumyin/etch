@@ -135,7 +135,16 @@ struct GroupOpUniforms {
 };
 
 struct ClearUniforms { float4 rectDIP, color; float vpW, vpH, pad0, pad1; };
-struct BlurParams    { int2 roiOriginPx, srcSizePx, dstSizePx; float radiusPx; uint pad0; };
+struct BlurParams {
+    int2   roiOriginPx, srcSizePx, dstSizePx;
+    float  radiusPx, progStartFrac;
+    float4 copyROI;
+    float4 layerBounds;
+    float2 progDir;
+    float  sigmaScale;
+    uint   pad0;
+};
+static_assert(sizeof(BlurParams) == 80, "BlurParams 80B");
 
 constexpr sampler kLinSampler(coord::normalized, address::clamp_to_edge, filter::linear);
 constexpr sampler kNearSampler(coord::normalized, address::clamp_to_edge, filter::nearest);
@@ -711,6 +720,13 @@ kernel void cs_cull_scatter(const device CullBounds* bounds [[buffer(0)]], const
     }
 }
 
+static inline float eval_prog_frac(float2 uv, float2 d, float startFrac) {
+    float denom = max(fabs(d.x) + fabs(d.y), 1e-4f);
+    float t = saturate(dot(uv - float2(0.5f), d) / denom + 0.5f);
+    float sf = saturate(startFrac);
+    return saturate((t - sf) / max(1.0f - sf, 1e-4f));
+}
+
 kernel void cs_roi_blur_fused(texture2d<half, access::sample> srcTex [[texture(0)]],
                               texture2d<half, access::write> dstTex [[texture(1)]],
                               constant BlurParams& bp [[buffer(0)]],
@@ -721,17 +737,9 @@ kernel void cs_roi_blur_fused(texture2d<half, access::sample> srcTex [[texture(0
     threadgroup half4 tileH[24][16];
 
     float2 scaleXY = float2(bp.srcSizePx) / max(float2(bp.dstSizePx), float2(1.0f));
-    float sigma = max(bp.radiusPx * 0.5f / max(scaleXY.x, 1.0f), 0.5f);
-    float weights[9], wsum = 0.0f;
-    for (int k = -4; k <= 4; k++) {
-        float w = exp(-0.5f * float(k * k) / max(sigma * sigma, 0.25f));
-        weights[k + 4] = w; wsum += w;
-    }
-    for (int k = 0; k < 9; k++) weights[k] /= wsum;
-
-    float2 srcSz = float2(srcTex.get_width(), srcTex.get_height());
+    float2 srcSz = max(float2(srcTex.get_width(), srcTex.get_height()), float2(1.0f));
     float2 minUV = (float2(bp.roiOriginPx) + 0.5f) / srcSz;
-    float2 maxUV = (float2(bp.roiOriginPx + bp.srcSizePx) - 0.5f) / srcSz;
+    float2 maxUV = max((float2(bp.roiOriginPx + bp.srcSizePx) - 0.5f) / srcSz, minUV);
     int2 base = int2(tgid * uint(kTile)) - int2(kApron);
     uint flat = lid.y * uint(kTile) + lid.x;
     for (uint idx = flat; idx < uint(kShared * kShared); idx += uint(kTile * kTile)) {
@@ -740,18 +748,93 @@ kernel void cs_roi_blur_fused(texture2d<half, access::sample> srcTex [[texture(0
         tile[sy][sx] = srcTex.sample(kLinSampler, clamp(uv, minUV, maxUV));
     }
     threadgroup_barrier(mem_flags::mem_threadgroup);
+
+    float sigScale = (bp.sigmaScale > 0.0f) ? bp.sigmaScale : (1.0f / max(scaleXY.x, 1.0f));
+    bool isProg = (bp.progDir.x != 0.0f || bp.progDir.y != 0.0f);
+    if (!isProg) {
+        float fullSigma = max(bp.radiusPx * 0.5f, 0.0f);
+        if (fullSigma < 0.25f) {
+            if (int(gid.x) < bp.dstSizePx.x && int(gid.y) < bp.dstSizePx.y) {
+                dstTex.write(tile[int(lid.y) + kApron][int(lid.x) + kApron], gid);
+            }
+            return;
+        }
+        float sigma = fullSigma * sigScale;
+        float invTwoSig2 = 0.5f / max(sigma * sigma, 1e-4f);
+        float weights[5], wsum = 1.0f;
+        weights[0] = 1.0f;
+        for (int k = 1; k <= 4; k++) {
+            float w = exp(-float(k * k) * invTwoSig2);
+            weights[k] = w; wsum += 2.0f * w;
+        }
+        float invWSum = 1.0f / wsum;
+        for (int k = 0; k <= 4; k++) weights[k] *= invWSum;
+
+        for (uint row = lid.y; row < uint(kShared); row += uint(kTile)) {
+            int cx = int(lid.x) + kApron;
+            float4 acc = float4(tile[row][cx]) * weights[0];
+            for (int k = 1; k <= 4; k++) acc += (float4(tile[row][cx - k]) + float4(tile[row][cx + k])) * weights[k];
+            tileH[row][lid.x] = half4(acc);
+        }
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+        if (int(gid.x) < bp.dstSizePx.x && int(gid.y) < bp.dstSizePx.y) {
+            int cy = int(lid.y) + kApron;
+            float4 acc = float4(tileH[cy][lid.x]) * weights[0];
+            for (int k = 1; k <= 4; k++) acc += (float4(tileH[cy - k][lid.x]) + float4(tileH[cy + k][lid.x])) * weights[k];
+            dstTex.write(half4(acc), gid);
+        }
+        return;
+    }
+
+    float4 lb = (bp.layerBounds.z > 0.0f && bp.layerBounds.w > 0.0f) ? bp.layerBounds : bp.copyROI;
+    float2 invDst = 1.0f / max(float2(bp.dstSizePx), float2(1.0f));
+    float2 invLB = 1.0f / max(lb.zw, float2(1e-4f));
+    float maxFullSigma = max(bp.radiusPx * 0.5f, 0.0f);
+
     for (uint row = lid.y; row < uint(kShared); row += uint(kTile)) {
-        half4 acc = half4(0.0h);
         int cx = int(lid.x) + kApron;
-        for (int k = -4; k <= 4; k++) acc += tile[row][cx + k] * half(weights[k + 4]);
-        tileH[row][lid.x] = acc;
+        float2 pixCoord = float2(float(gid.x) + 0.5f, float(base.y + int(row)) + 0.5f);
+        float2 screenDIP = bp.copyROI.xy + (pixCoord * invDst) * bp.copyROI.zw;
+        float2 uv = saturate((screenDIP - lb.xy) * invLB);
+        float pf = eval_prog_frac(uv, bp.progDir, bp.progStartFrac);
+        float fullSigma = maxFullSigma * pf;
+        if (fullSigma < 0.25f) {
+            tileH[row][lid.x] = tile[row][cx];
+        } else {
+            float sigma = fullSigma * sigScale;
+            float invTwoSig2 = 0.5f / max(sigma * sigma, 1e-4f);
+            float4 acc = float4(tile[row][cx]);
+            float wsum = 1.0f;
+            for (int k = 1; k <= 4; k++) {
+                float w = exp(-float(k * k) * invTwoSig2);
+                acc += (float4(tile[row][cx - k]) + float4(tile[row][cx + k])) * w;
+                wsum += 2.0f * w;
+            }
+            tileH[row][lid.x] = half4(acc * (1.0f / wsum));
+        }
     }
     threadgroup_barrier(mem_flags::mem_threadgroup);
     if (int(gid.x) < bp.dstSizePx.x && int(gid.y) < bp.dstSizePx.y) {
-        half4 acc = half4(0.0h);
         int cy = int(lid.y) + kApron;
-        for (int k = -4; k <= 4; k++) acc += tileH[cy + k][lid.x] * half(weights[k + 4]);
-        dstTex.write(acc, gid);
+        float2 pixCoord = float2(float(gid.x) + 0.5f, float(gid.y) + 0.5f);
+        float2 screenDIP = bp.copyROI.xy + (pixCoord * invDst) * bp.copyROI.zw;
+        float2 uv = saturate((screenDIP - lb.xy) * invLB);
+        float pf = eval_prog_frac(uv, bp.progDir, bp.progStartFrac);
+        float fullSigma = maxFullSigma * pf;
+        if (fullSigma < 0.25f) {
+            dstTex.write(tileH[cy][lid.x], gid);
+        } else {
+            float sigma = fullSigma * sigScale;
+            float invTwoSig2 = 0.5f / max(sigma * sigma, 1e-4f);
+            float4 acc = float4(tileH[cy][lid.x]);
+            float wsum = 1.0f;
+            for (int k = 1; k <= 4; k++) {
+                float w = exp(-float(k * k) * invTwoSig2);
+                acc += (float4(tileH[cy - k][lid.x]) + float4(tileH[cy + k][lid.x])) * w;
+                wsum += 2.0f * w;
+            }
+            dstTex.write(half4(acc * (1.0f / wsum)), gid);
+        }
     }
 }
 
@@ -954,6 +1037,11 @@ static inline half4 eval_unified_item(uint rawId, float2 fragPosPx,
     } else if (kind == KIND_BACKDROP) {
         float2 hs = it.geom.zw * 0.5f, p = (px - it.geom.xy) - hs;
         half cov = saturate(half(0.5f - eval_rect_sdf(p, hs, it.extra0, flags) * pxPerDIP));
+        if (it.param.y != 0.0f || it.param.z != 0.0f) {
+            float2 uv = saturate((px - it.geom.xy) / max(it.geom.zw, float2(1e-4f)));
+            float progFrac = eval_prog_frac(uv, it.param.yz, it.param.w);
+            cov *= half(smoothstep(0.0f, 0.25f, progFrac));
+        }
         uint aux = (it.kind >> 24u) & 0xFFu;
         uint slot = (aux > 0u && aux < 8u) ? aux : ((paramID > 0u && paramID < 8u) ? paramID : 0u);
         if (slot == 0u && uni.backdropCount > 0u) {
@@ -968,8 +1056,12 @@ static inline half4 eval_unified_item(uint rawId, float2 fragPosPx,
         }
         if (slot > 0u) {
             TexMeta tm = texMetas[slot];
-            float2 buv = saturate((screenDIP - tm.roiRect.xy) / max(tm.roiRect.zw, float2(1e-4f)));
-            half4 bg = texs.boundTexs[min(tm.texIdx, 47u)].sample(((flags & FLAG_FILTER_NEAREST) != 0u) ? kNearSampler : kLinSampler, buv);
+            texture2d<half> bt = texs.boundTexs[min(tm.texIdx, 47u)];
+            float2 texSz = max(float2(bt.get_width(), bt.get_height()), float2(1.0f));
+            float2 validPx = (tm.uvTexIdx > 0u && tm.pad > 0u) ? float2(float(tm.uvTexIdx), float(tm.pad)) : texSz;
+            float2 norm = saturate((screenDIP - tm.roiRect.xy) / max(tm.roiRect.zw, float2(1e-4f)));
+            float2 buv = clamp(norm * validPx, float2(0.5f), max(validPx - 0.5f, float2(0.5f))) / texSz;
+            half4 bg = bt.sample(((flags & FLAG_FILTER_NEAREST) != 0u) ? kNearSampler : kLinSampler, buv);
             col = (bg * half(1.0h - half(baseColF.a)) + half4(baseColF)) * cov;
         }
     } else if (kind == KIND_BEZIER) {

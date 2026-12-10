@@ -47,7 +47,11 @@ type (
 	}
 	blurParamsGPU struct {
 		ROIOriginPx, SrcSizePx, DstSizePx [2]int32
-		RadiusPx                          float32
+		RadiusPx, ProgStartFrac           float32
+		CopyROI                           [4]float32
+		LayerBounds                       [4]float32
+		ProgDir                           [2]float32
+		SigmaScale                        float32
 		Pad0                              uint32
 	}
 	frameSlot struct {

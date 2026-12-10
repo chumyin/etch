@@ -5,11 +5,13 @@ package metal
 import (
 	"math"
 	"testing"
+	"unsafe"
 
 	"github.com/ekesti/etch/gfx/atlas"
 	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/gfx/gpu"
 	"github.com/ekesti/etch/gfx/scene"
+	"github.com/ekesti/etch/internal/gpu/software"
 )
 
 func testScene(w, h int, scale float32) *scene.GPUScene {
@@ -565,5 +567,415 @@ func TestLiveDrawableBufferAgePartialResolution(t *testing.T) {
 	r.lastQueriedSurfID, r.lastQueriedAge = 0, 0
 	if r.resolveLiveDrawablePartial(102, 13) {
 		t.Fatal("expected unqueried BufferAge (0) to reject partial damage")
+	}
+}
+
+func renderMetalAndSoftware(t *testing.T, r *Renderer, sc *scene.GPUScene, cull scene.CullMode, w, h int, scale float32) (metalPix, swPix []byte) {
+	t.Helper()
+	if _, err := r.Render(sc, compileTestPlan(r, sc, cull, false), gpu.Resources{}); err != nil {
+		t.Fatalf("Metal Render(cull=%v): %v", cull, err)
+	}
+	if err := r.Present(); err != nil {
+		t.Fatalf("Metal Present: %v", err)
+	}
+	metalPix = make([]byte, w*h*4)
+	if _, rw, rh, ok := r.Readback(metalPix); !ok || rw != w || rh != h {
+		t.Fatalf("Metal Readback failed: ok=%v %dx%d", ok, rw, rh)
+	}
+	sw := software.NewRenderer(w, h, scale)
+	defer sw.Destroy()
+	if _, err := sw.Render(sc, nil, gpu.Resources{}); err != nil {
+		t.Fatalf("Software Render: %v", err)
+	}
+	swPix = append([]byte(nil), sw.Pixels()...)
+	return metalPix, swPix
+}
+
+func absDiffU8(a, b uint8) int {
+	if a > b {
+		return int(a - b)
+	}
+	return int(b - a)
+}
+
+func TestMetalReusedBlurTargetNoVerticalSquashAndBoundedPool(t *testing.T) {
+	if sz := unsafe.Sizeof(blurParamsGPU{}); sz != 80 {
+		t.Fatalf("expected blurParamsGPU size 80, got %d", sz)
+	}
+	const W, H = 128, 480
+	r, err := NewOffscreenRenderer(W, H, 1)
+	if err != nil {
+		t.Fatalf("NewOffscreenRenderer: %v", err)
+	}
+	defer r.Destroy()
+
+	// Frame 1: tall H=400 backdrop blur over red (top) / blue (bottom) background.
+	sc1 := testScene(W, H, 1)
+	sc1.ClearColor = [4]float32{0, 0, 0, 1}
+	sc1.Items = []scene.Item{
+		{Geom: [4]float32{0, 0, W, 240}, Color0: [4]float32{1, 0, 0, 1}, Kind: scene.PackItemKind(scene.KindRect, 0, 0), ClipIdx: scene.ClipNone, XFFlags: scene.PackXFFlags(0, scene.FlagOpaqueRect)},
+		{Geom: [4]float32{0, 240, W, 240}, Color0: [4]float32{0, 0, 1, 1}, Kind: scene.PackItemKind(scene.KindRect, 0, 0), ClipIdx: scene.ClipNone, XFFlags: scene.PackXFFlags(0, scene.FlagOpaqueRect)},
+		{Geom: [4]float32{16, 20, 96, 400}, Color0: [4]float32{0, 0, 0, 0}, Param: [4]float32{4, 0, 0, 0}, Kind: scene.PackItemKind(scene.KindBackdrop, 0, 0), ClipIdx: scene.ClipNone},
+	}
+	sc1.LayerOps = []scene.LayerOp{
+		{Kind: scene.LayerOpBackdrop, SpanIdx: 1, BlurRadius: 4, EffectPad: 8, Bounds: geom.RectF{X: 16, Y: 20, W: 96, H: 400}},
+	}
+	sc1.Spans = []scene.SpanDesc{
+		{FirstItem: 0, ItemCount: 2, LayerOpIdx: -1},
+		{FirstItem: 2, ItemCount: 1, LayerOpIdx: -1},
+	}
+	addTestBounds(sc1)
+	if _, err := r.Render(sc1, compileTestPlan(r, sc1, scene.CullCPU, false), gpu.Resources{}); err != nil {
+		t.Fatalf("Frame 1 Render: %v", err)
+	}
+	_ = r.Present()
+
+	// Frame 2: short H=64 backdrop blur reusing the tall H~416 blur texture on pure green (top) / magenta (bottom).
+	// If UV sub-rect clamping is broken, vertical squashing will sample stale blue/black pixels from y>=80.
+	sc2 := testScene(W, H, 1)
+	sc2.ClearColor = [4]float32{0, 0, 0, 1}
+	sc2.Items = []scene.Item{
+		{Geom: [4]float32{0, 0, W, 140}, Color0: [4]float32{0, 1, 0, 1}, Kind: scene.PackItemKind(scene.KindRect, 0, 0), ClipIdx: scene.ClipNone, XFFlags: scene.PackXFFlags(0, scene.FlagOpaqueRect)},
+		{Geom: [4]float32{0, 140, W, H - 140}, Color0: [4]float32{1, 0, 1, 1}, Kind: scene.PackItemKind(scene.KindRect, 0, 0), ClipIdx: scene.ClipNone, XFFlags: scene.PackXFFlags(0, scene.FlagOpaqueRect)},
+		{Geom: [4]float32{16, 20, 96, 64}, Color0: [4]float32{0, 0, 0, 0}, Param: [4]float32{4, 0, 0, 0}, Kind: scene.PackItemKind(scene.KindBackdrop, 0, 0), ClipIdx: scene.ClipNone},
+	}
+	sc2.LayerOps = []scene.LayerOp{
+		{Kind: scene.LayerOpBackdrop, SpanIdx: 1, BlurRadius: 4, EffectPad: 8, Bounds: geom.RectF{X: 16, Y: 20, W: 96, H: 64}},
+	}
+	sc2.Spans = []scene.SpanDesc{
+		{FirstItem: 0, ItemCount: 2, LayerOpIdx: -1},
+		{FirstItem: 2, ItemCount: 1, LayerOpIdx: -1},
+	}
+	addTestBounds(sc2)
+	mPix, swPix := renderMetalAndSoftware(t, r, sc2, scene.CullCPU, W, H, 1)
+	for y := 22; y < 82; y++ {
+		for x := 18; x < 110; x++ {
+			mp, sp := pxAt(mPix, W, x, y), pxAt(swPix, W, x, y)
+			for c := range 4 {
+				if d := absDiffU8(mp[c], sp[c]); d > 2 {
+					t.Fatalf("Frame 2 reused blur target mismatch at (%d,%d): metal=%v software=%v", x, y, mp, sp)
+				}
+			}
+		}
+	}
+
+	// Frame 3: shift TargetIdx via preceding LayerOpPush/Pop and confirm blurPool stays bounded (<= 1 slot).
+	sc3 := testScene(W, H, 1)
+	sc3.ClearColor = [4]float32{0, 0, 0, 1}
+	sc3.Items = []scene.Item{
+		{Geom: [4]float32{0, 0, W, 140}, Color0: [4]float32{0, 1, 0, 1}, Kind: scene.PackItemKind(scene.KindRect, 0, 0), ClipIdx: scene.ClipNone, XFFlags: scene.PackXFFlags(0, scene.FlagOpaqueRect)},
+		{Geom: [4]float32{0, 140, W, H - 140}, Color0: [4]float32{1, 0, 1, 1}, Kind: scene.PackItemKind(scene.KindRect, 0, 0), ClipIdx: scene.ClipNone, XFFlags: scene.PackXFFlags(0, scene.FlagOpaqueRect)},
+		{Geom: [4]float32{0, 200, 32, 32}, Color0: [4]float32{1, 1, 0, 1}, Kind: scene.PackItemKind(scene.KindRect, 0, 0), ClipIdx: scene.ClipNone},
+		{Geom: [4]float32{16, 20, 96, 64}, Color0: [4]float32{0, 0, 0, 0}, Param: [4]float32{4, 0, 0, 0}, Kind: scene.PackItemKind(scene.KindBackdrop, 0, 0), ClipIdx: scene.ClipNone},
+	}
+	sc3.LayerOps = []scene.LayerOp{
+		{Kind: scene.LayerOpPush, SpanIdx: 1, Opacity: 0.9, Bounds: geom.RectF{X: 0, Y: 200, W: 32, H: 32}},
+		{Kind: scene.LayerOpPop, SpanIdx: 2, Opacity: 0.9, Bounds: geom.RectF{X: 0, Y: 200, W: 32, H: 32}},
+		{Kind: scene.LayerOpBackdrop, SpanIdx: 2, BlurRadius: 4, EffectPad: 8, Bounds: geom.RectF{X: 16, Y: 20, W: 96, H: 64}},
+	}
+	sc3.Spans = []scene.SpanDesc{
+		{FirstItem: 0, ItemCount: 2, LayerOpIdx: -1},
+		{FirstItem: 2, ItemCount: 1, LayerOpIdx: 0},
+		{FirstItem: 3, ItemCount: 1, LayerOpIdx: -1},
+	}
+	addTestBounds(sc3)
+	mPix3, swPix3 := renderMetalAndSoftware(t, r, sc3, scene.CullCPU, W, H, 1)
+	if len(r.blurPool) != 1 {
+		t.Fatalf("expected bounded blurPool len=1 across shifted TargetIdx, got %d", len(r.blurPool))
+	}
+	for y := 22; y < 82; y++ {
+		mp, sp := pxAt(mPix3, W, 64, y), pxAt(swPix3, W, 64, y)
+		for c := range 4 {
+			if d := absDiffU8(mp[c], sp[c]); d > 2 {
+				t.Fatalf("Frame 3 shifted TargetIdx blur mismatch at (64,%d): metal=%v software=%v", y, mp, sp)
+			}
+		}
+	}
+}
+
+func buildMetalStripedProgressiveScene(w, h int, layerRect geom.RectF, blurRadius float32, progDir [2]float32, startFrac float32) *scene.GPUScene {
+	sc := testScene(w, h, 1)
+	sc.ClearColor = [4]float32{0, 0, 0, 1}
+	const stripeW = 4
+	for x := 0; x < w; x += stripeW {
+		c := float32(0)
+		if (x/stripeW)%2 == 0 {
+			c = 1
+		}
+		sc.Items = append(sc.Items, scene.Item{
+			Geom:    [4]float32{float32(x), 0, stripeW, float32(h)},
+			Color0:  [4]float32{c, c, c, 1},
+			Kind:    scene.PackItemKind(scene.KindRect, 0, 0),
+			ClipIdx: scene.ClipNone,
+		})
+	}
+	bgCount := uint32(len(sc.Items))
+	sc.Items = append(sc.Items, scene.Item{
+		Geom:    [4]float32{float32(layerRect.X), float32(layerRect.Y), float32(layerRect.W), float32(layerRect.H)},
+		Color0:  [4]float32{0, 0, 0, 0},
+		Param:   [4]float32{blurRadius, progDir[0], progDir[1], startFrac},
+		Kind:    scene.PackItemKind(scene.KindBackdrop, 0, 0),
+		ClipIdx: scene.ClipNone,
+	})
+	sc.Spans = []scene.SpanDesc{
+		{FirstItem: 0, ItemCount: bgCount, LayerOpIdx: -1},
+		{FirstItem: bgCount, ItemCount: 1, LayerOpIdx: -1},
+	}
+	sc.LayerOps = []scene.LayerOp{
+		{
+			Kind:          scene.LayerOpBackdrop,
+			SpanIdx:       1,
+			EffectPad:     16,
+			BlurRadius:    blurRadius,
+			ProgDir:       progDir,
+			ProgStartFrac: startFrac,
+			Bounds:        layerRect,
+		},
+	}
+	addTestBounds(sc)
+	return sc
+}
+
+func metalStripeContrastAtRow(pix []byte, w, y int) int {
+	pw := pxAt(pix, w, 50, y)
+	pb := pxAt(pix, w, 54, y)
+	return absDiffU8(pw[0], pb[0])
+}
+
+func TestMetalProgressiveBackdropBlurParityWithSoftware(t *testing.T) {
+	const W, H = 128, 160
+	layerRect := geom.RectF{X: 16, Y: 24, W: 96, H: 100}
+	r, err := NewOffscreenRenderer(W, H, 1)
+	if err != nil {
+		t.Fatalf("NewOffscreenRenderer: %v", err)
+	}
+	defer r.Destroy()
+
+	t.Run("DirYMinus1", func(t *testing.T) {
+		sc := buildMetalStripedProgressiveScene(W, H, layerRect, 12, [2]float32{0, -1}, 0)
+		mPix, swPix := renderMetalAndSoftware(t, r, sc, scene.CullCPU, W, H, 1)
+		topC, midC, botC := metalStripeContrastAtRow(mPix, W, 26), metalStripeContrastAtRow(mPix, W, 74), metalStripeContrastAtRow(mPix, W, 121)
+		swTop, swMid, swBot := metalStripeContrastAtRow(swPix, W, 26), metalStripeContrastAtRow(swPix, W, 74), metalStripeContrastAtRow(swPix, W, 121)
+		if topC > 40 || botC < 245 || !(topC < midC && midC < botC) {
+			t.Fatalf("DirY=-1 contrast profile mismatch: metal=(top=%d mid=%d bot=%d) software=(top=%d mid=%d bot=%d)", topC, midC, botC, swTop, swMid, swBot)
+		}
+		if d := absDiffU8(uint8(min(midC, 255)), uint8(min(swMid, 255))); d > 25 {
+			t.Fatalf("DirY=-1 mid contrast diverged from software: metal=%d software=%d", midC, swMid)
+		}
+	})
+
+	t.Run("DirYPlus1", func(t *testing.T) {
+		sc := buildMetalStripedProgressiveScene(W, H, layerRect, 12, [2]float32{0, 1}, 0)
+		mPix, swPix := renderMetalAndSoftware(t, r, sc, scene.CullCPU, W, H, 1)
+		topC, midC, botC := metalStripeContrastAtRow(mPix, W, 26), metalStripeContrastAtRow(mPix, W, 74), metalStripeContrastAtRow(mPix, W, 121)
+		swTop, swMid, swBot := metalStripeContrastAtRow(swPix, W, 26), metalStripeContrastAtRow(swPix, W, 74), metalStripeContrastAtRow(swPix, W, 121)
+		if topC < 245 || botC > 40 || !(botC < midC && midC < topC) {
+			t.Fatalf("DirY=+1 contrast profile mismatch: metal=(top=%d mid=%d bot=%d) software=(top=%d mid=%d bot=%d)", topC, midC, botC, swTop, swMid, swBot)
+		}
+		if d := absDiffU8(uint8(min(midC, 255)), uint8(min(swMid, 255))); d > 25 {
+			t.Fatalf("DirY=+1 mid contrast diverged from software: metal=%d software=%d", midC, swMid)
+		}
+	})
+
+	t.Run("StartFracHalf", func(t *testing.T) {
+		sc := buildMetalStripedProgressiveScene(W, H, layerRect, 12, [2]float32{0, -1}, 0.5)
+		mPix, swPix := renderMetalAndSoftware(t, r, sc, scene.CullCPU, W, H, 1)
+		topC, midC, botC := metalStripeContrastAtRow(mPix, W, 26), metalStripeContrastAtRow(mPix, W, 78), metalStripeContrastAtRow(mPix, W, 121)
+		swTop, swMid, swBot := metalStripeContrastAtRow(swPix, W, 26), metalStripeContrastAtRow(swPix, W, 78), metalStripeContrastAtRow(swPix, W, 121)
+		if topC > 40 || midC != 255 || botC != 255 {
+			t.Fatalf("StartFrac=0.5 mismatch: metal=(top=%d mid=%d bot=%d) software=(top=%d mid=%d bot=%d)", topC, midC, botC, swTop, swMid, swBot)
+		}
+	})
+
+	t.Run("NestedTBDRBackdrop", func(t *testing.T) {
+		sc := testScene(W, H, 1)
+		sc.ClearColor = [4]float32{0, 0, 0, 1}
+		sc.Items = []scene.Item{
+			// Outer background: dark gray
+			{Geom: [4]float32{0, 0, W, H}, Color0: [4]float32{0.1, 0.1, 0.1, 1}, Kind: scene.PackItemKind(scene.KindRect, 0, 0), ClipIdx: scene.ClipNone, XFFlags: scene.PackXFFlags(0, scene.FlagOpaqueRect)},
+			// Inside TBDR layer: red left, blue right
+			{Geom: [4]float32{16, 16, 48, 96}, Color0: [4]float32{1, 0, 0, 1}, Kind: scene.PackItemKind(scene.KindRect, 0, 0), ClipIdx: scene.ClipNone},
+			{Geom: [4]float32{64, 16, 48, 96}, Color0: [4]float32{0, 0, 1, 1}, Kind: scene.PackItemKind(scene.KindRect, 0, 0), ClipIdx: scene.ClipNone},
+			// Nested backdrop straddling red/blue split inside TBDR layer
+			{Geom: [4]float32{48, 32, 32, 64}, Color0: [4]float32{0, 0, 0, 0}, Param: [4]float32{6, 0, 0, 0}, Kind: scene.PackItemKind(scene.KindBackdrop, 0, 0), ClipIdx: scene.ClipNone},
+		}
+		sc.LayerOps = []scene.LayerOp{
+			{Kind: scene.LayerOpPush, SpanIdx: 1, Opacity: 0.9, Bounds: geom.RectF{X: 16, Y: 16, W: 96, H: 96}},
+			{Kind: scene.LayerOpBackdrop, SpanIdx: 2, BlurRadius: 6, EffectPad: 8, Bounds: geom.RectF{X: 48, Y: 32, W: 32, H: 64}},
+			{Kind: scene.LayerOpPop, SpanIdx: 3, Opacity: 0.9, Bounds: geom.RectF{X: 16, Y: 16, W: 96, H: 96}},
+		}
+		sc.Spans = []scene.SpanDesc{
+			{FirstItem: 0, ItemCount: 1, LayerOpIdx: -1},
+			{FirstItem: 1, ItemCount: 2, LayerOpIdx: 0},
+			{FirstItem: 3, ItemCount: 1, LayerOpIdx: 0},
+		}
+		addTestBounds(sc)
+		mPix, swPix := renderMetalAndSoftware(t, r, sc, scene.CullCPU, W, H, 1)
+		mp, sp := pxAt(mPix, W, 64, 64), pxAt(swPix, W, 64, 64)
+		// Must sample blurred red+blue from memColorTex[0], not dark gray from mainFB!
+		if mp[0] < 70 || mp[2] < 70 {
+			t.Fatalf("nested TBDR backdrop failed to sample memColorTex: metal=%v software=%v", mp, sp)
+		}
+		for c := range 4 {
+			if d := absDiffU8(mp[c], sp[c]); d > 12 {
+				t.Fatalf("nested TBDR backdrop diverged from software: metal=%v software=%v", mp, sp)
+			}
+		}
+	})
+}
+
+func TestMetalNestedLayerPushOpacityParityCPUGPU(t *testing.T) {
+	const W, H = 128, 128
+	r, err := NewOffscreenRenderer(W, H, 1)
+	if err != nil {
+		t.Fatalf("NewOffscreenRenderer: %v", err)
+	}
+	defer r.Destroy()
+
+	// Warm up with a 1-target scene so targetSlots reslice+clear is exercised when jumping to 2 targets.
+	warm := testScene(W, H, 1)
+	warm.ClearColor = [4]float32{1, 1, 1, 1}
+	warm.Items = []scene.Item{
+		{Geom: [4]float32{0, 0, W, H}, Color0: [4]float32{1, 1, 1, 1}, Kind: scene.PackItemKind(scene.KindRect, 0, 0), ClipIdx: scene.ClipNone},
+		{Geom: [4]float32{10, 10, 40, 40}, Color0: [4]float32{1, 0, 0, 1}, Kind: scene.PackItemKind(scene.KindRect, 0, 0), ClipIdx: scene.ClipNone},
+	}
+	warm.LayerOps = []scene.LayerOp{
+		{Kind: scene.LayerOpPush, SpanIdx: 1, Opacity: 0.5, Bounds: geom.RectF{X: 10, Y: 10, W: 40, H: 40}},
+		{Kind: scene.LayerOpPop, SpanIdx: 2, Opacity: 0.5, Bounds: geom.RectF{X: 10, Y: 10, W: 40, H: 40}},
+	}
+	warm.Spans = []scene.SpanDesc{
+		{FirstItem: 0, ItemCount: 1, LayerOpIdx: -1},
+		{FirstItem: 1, ItemCount: 1, LayerOpIdx: 0},
+	}
+	addTestBounds(warm)
+	if _, err := r.Render(warm, compileTestPlan(r, warm, scene.CullCPU, false), gpu.Resources{}); err != nil {
+		t.Fatalf("warmup Render: %v", err)
+	}
+	_ = r.Present()
+
+	sc := testScene(W, H, 1)
+	sc.ClearColor = [4]float32{1, 1, 1, 1}
+	sc.Items = []scene.Item{
+		// Span 0: solid white background
+		{Geom: [4]float32{0, 0, W, H}, Color0: [4]float32{1, 1, 1, 1}, Kind: scene.PackItemKind(scene.KindRect, 0, 0), ClipIdx: scene.ClipNone, XFFlags: scene.PackXFFlags(0, scene.FlagOpaqueRect)},
+		// Span 1 (outer layer 0.85): red rect
+		{Geom: [4]float32{16, 16, 96, 96}, Color0: [4]float32{1, 0, 0, 1}, Kind: scene.PackItemKind(scene.KindRect, 0, 0), ClipIdx: scene.ClipNone},
+		// Span 2 (inner layer 0.7): green rect
+		{Geom: [4]float32{32, 32, 64, 64}, Color0: [4]float32{0, 1, 0, 1}, Kind: scene.PackItemKind(scene.KindRect, 0, 0), ClipIdx: scene.ClipNone},
+		// Span 3 (inner layer 0.7): translucent blue rect
+		{Geom: [4]float32{48, 48, 32, 32}, Color0: [4]float32{0, 0, 0.5, 0.5}, Kind: scene.PackItemKind(scene.KindRect, 0, 0), ClipIdx: scene.ClipNone},
+		// Span 4 (outer layer 0.85, after inner pop): yellow badge
+		{Geom: [4]float32{20, 84, 24, 24}, Color0: [4]float32{1, 1, 0, 1}, Kind: scene.PackItemKind(scene.KindRect, 0, 0), ClipIdx: scene.ClipNone},
+	}
+	sc.LayerOps = []scene.LayerOp{
+		{Kind: scene.LayerOpPush, SpanIdx: 1, Opacity: 0.85, Bounds: geom.RectF{X: 16, Y: 16, W: 96, H: 96}},
+		{Kind: scene.LayerOpPush, SpanIdx: 2, Opacity: 0.7, Bounds: geom.RectF{X: 32, Y: 32, W: 64, H: 64}},
+		{Kind: scene.LayerOpPop, SpanIdx: 4, Opacity: 0.7, Bounds: geom.RectF{X: 32, Y: 32, W: 64, H: 64}},
+		{Kind: scene.LayerOpPop, SpanIdx: 5, Opacity: 0.85, Bounds: geom.RectF{X: 16, Y: 16, W: 96, H: 96}},
+	}
+	sc.Spans = []scene.SpanDesc{
+		{FirstItem: 0, ItemCount: 1, LayerOpIdx: -1, DepthBiasPassA: true},
+		{FirstItem: 1, ItemCount: 1, LayerOpIdx: 0},
+		{FirstItem: 2, ItemCount: 1, LayerOpIdx: 1},
+		{FirstItem: 3, ItemCount: 1, LayerOpIdx: 1},
+		{FirstItem: 4, ItemCount: 1, LayerOpIdx: 0},
+	}
+	addTestBounds(sc)
+
+	for _, cull := range []scene.CullMode{scene.CullCPU, scene.CullGPU} {
+		mPix, swPix := renderMetalAndSoftware(t, r, sc, cull, W, H, 1)
+		for _, pt := range [][2]int{{8, 8}, {24, 24}, {40, 40}, {64, 64}, {30, 96}} {
+			mp, sp := pxAt(mPix, W, pt[0], pt[1]), pxAt(swPix, W, pt[0], pt[1])
+			for c := range 4 {
+				if d := absDiffU8(mp[c], sp[c]); d > 2 {
+					t.Fatalf("cull=%v nested LayerOpPush mismatch at (%d,%d): metal=%v software=%v", cull, pt[0], pt[1], mp, sp)
+				}
+			}
+		}
+	}
+}
+
+func TestMetalPartialDirtyOverlappingAndFractionalNoDoubleBlend(t *testing.T) {
+	const W, H = 128, 128
+	const scale = 2
+	r, err := NewOffscreenRenderer(W, H, scale)
+	if err != nil {
+		t.Fatalf("NewOffscreenRenderer: %v", err)
+	}
+	defer r.Destroy()
+
+	for _, cull := range []scene.CullMode{scene.CullCPU, scene.CullGPU} {
+		// Force full frame first so offscreen texture has baseline 50% premul red over black.
+		r.needFullFrame = true
+		sc := testScene(W, H, scale)
+		sc.ClearColor = [4]float32{0, 0, 0, 1}
+		sc.Items = []scene.Item{
+			{Geom: [4]float32{0, 0, 64, 64}, Color0: [4]float32{0.5, 0, 0, 0.5}, Kind: scene.PackItemKind(scene.KindRect, 0, 0), ClipIdx: scene.ClipNone},
+		}
+		sc.Spans = []scene.SpanDesc{{FirstItem: 0, ItemCount: 1, LayerOpIdx: -1}}
+		addTestBounds(sc)
+		if _, err := r.Render(sc, compileTestPlan(r, sc, cull, false), gpu.Resources{}); err != nil {
+			t.Fatalf("cull=%v full Render: %v", cull, err)
+		}
+		_ = r.Present()
+
+		// Frame 2: overlapping + pixel-adjacent fractional DIP DirtyRects under partialDirty.
+		// Rect 0 and Rect 1 overlap in DIP; Rect 1 (x1=25.3 -> px 51) and Rect 2 (x0=25.4 -> floor(50.8)=50) overlap on pixel col 50!
+		sc.DirtyRects = []geom.RectF{
+			{X: 5.3, Y: 5.3, W: 14.4, H: 14.4},
+			{X: 12.2, Y: 8.1, W: 13.1, H: 14.3},
+			{X: 25.4, Y: 8.1, W: 8.2, H: 14.3},
+		}
+		if _, err := r.Render(sc, compileTestPlan(r, sc, cull, false), gpu.Resources{}); err != nil {
+			t.Fatalf("cull=%v partial Render: %v", cull, err)
+		}
+		_ = r.Present()
+		buf := make([]byte, W*H*4)
+		r.Readback(buf)
+		for y := range H {
+			for x := range W {
+				p := pxAt(buf, W, x, y)
+				if absDiffU8(p[0], 128) > 3 || p[1] != 0 || p[2] != 0 || p[3] != 255 {
+					t.Fatalf("cull=%v double-blend or fractional edge corruption at (%d,%d): got %v want ~[128 0 0 255]", cull, x, y, p)
+				}
+			}
+		}
+	}
+}
+
+func TestMetalFullPoolDirtySameStoreVersionUploads(t *testing.T) {
+	const W, H = 64, 64
+	r, err := NewOffscreenRenderer(W, H, 1)
+	if err != nil {
+		t.Fatalf("NewOffscreenRenderer: %v", err)
+	}
+	defer r.Destroy()
+
+	sc := testScene(W, H, 1)
+	sc.ClearColor = [4]float32{0, 0, 0, 1}
+	sc.StoreVersion = 7
+	sc.FullPoolDirty = true
+	sc.Items = []scene.Item{
+		{Geom: [4]float32{0, 0, W, H}, Color0: [4]float32{1, 0, 0, 1}, Kind: scene.PackItemKind(scene.KindRect, 0, 0), ClipIdx: scene.ClipNone},
+	}
+	addTestBounds(sc)
+	for range 2 {
+		if _, err := r.Render(sc, compileTestPlan(r, sc, scene.CullCPU, false), gpu.Resources{}); err != nil {
+			t.Fatalf("Render red: %v", err)
+		}
+		_ = r.Present()
+		sc.FullPoolDirty = false
+	}
+	// Mutate item to blue while keeping StoreVersion unchanged (7) and setting FullPoolDirty=true (DevHost composite transition).
+	sc.Items[0].Color0 = [4]float32{0, 0, 1, 1}
+	sc.FullPoolDirty = true
+	if _, err := r.Render(sc, compileTestPlan(r, sc, scene.CullCPU, false), gpu.Resources{}); err != nil {
+		t.Fatalf("Render blue transition: %v", err)
+	}
+	_ = r.Present()
+	buf := make([]byte, W*H*4)
+	r.Readback(buf)
+	if p := pxAt(buf, W, 32, 32); p[0] > 5 || p[2] < 250 {
+		t.Fatalf("FullPoolDirty with unchanged StoreVersion failed to upload blue: got %v", p)
 	}
 }

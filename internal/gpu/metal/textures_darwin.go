@@ -46,9 +46,11 @@ type (
 		signalVal uint64
 	}
 	transientTex struct {
-		tex  id
-		w, h int
-		fmt  uint64
+		tex            id
+		w, h           int
+		validW, validH int
+		fmt            uint64
+		frameSeq       uint64
 	}
 	stagedUploadStore struct {
 		mtlDev, queue, activeCmd, activeBlit, whiteTex, zeroTex id
