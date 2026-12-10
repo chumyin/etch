@@ -3,7 +3,6 @@ package host
 import (
 	"math"
 	"strings"
-	"time"
 
 	"github.com/ekesti/etch/gfx/gpu"
 	"github.com/ekesti/etch/internal/devhost/devtools"
@@ -47,11 +46,9 @@ func (m *mountManager) applyEffectiveOnMain(eff ctl.MountConfig) {
 	m.mu.Lock()
 	closed := m.closed
 	m.mu.Unlock()
-	m.mainMu.Lock()
-	defer m.mainMu.Unlock()
 
-	if closed || !eff.Open || eff.Mode == ctl.MountInWindow {
-		m.closeExternalWindowLocked()
+	if closed || m.closedAtomic.Load() || !eff.Open || eff.Mode == ctl.MountInWindow {
+		m.closeExternalWindowOnMain()
 		return
 	}
 
@@ -60,39 +57,44 @@ func (m *mountManager) applyEffectiveOnMain(eff ctl.MountConfig) {
 	parentWin := m.h.win
 	m.h.mu.Unlock()
 
+	m.mainMu.Lock()
+	win := m.devWin
+	tr := m.tracker
+	m.mainMu.Unlock()
+
 	if eff.Mode == ctl.MountAttachedPanel {
 		if parentWin == nil || !driver.SupportsAttachedPanel(b) {
-			m.closeExternalWindowLocked()
+			m.closeExternalWindowOnMain()
 			m.fallbackInWindow(eff)
 			return
 		}
-		if m.devWin != nil && m.tracker != nil {
-			m.tracker.SetEdge(parseCompanionEdge(eff.Edge))
-			m.tracker.SetSize(companionSizeForConfig(eff))
-			m.tracker.Sync()
-			m.devWin.ShowInactive()
+		if win != nil && tr != nil {
+			tr.SetEdge(parseCompanionEdge(eff.Edge))
+			tr.SetSize(companionSizeForConfig(eff))
+			tr.Sync()
+			win.ShowInactive()
 			return
 		}
-		m.closeExternalWindowLocked()
-		if err := m.openExternalWindowLocked(eff, true); err != nil {
+		m.closeExternalWindowOnMain()
+		if err := m.openExternalWindowOnMain(eff, true); err != nil {
 			m.fallbackInWindow(eff)
 		}
 		return
 	}
 
 	// ctl.MountDetachedWindow
-	if m.devWin != nil && m.tracker == nil {
-		bnds := m.devWin.Bounds()
+	if win != nil && tr == nil {
+		bnds := win.Bounds()
 		if eff.Width > 0 && eff.Height > 0 && (bnds.Width != eff.Width || bnds.Height != eff.Height) {
 			bnds.Width = eff.Width
 			bnds.Height = eff.Height
-			m.devWin.SetBounds(bnds)
+			win.SetBounds(bnds)
 		}
-		m.devWin.Show()
+		win.Show()
 		return
 	}
-	m.closeExternalWindowLocked()
-	if err := m.openExternalWindowLocked(eff, false); err != nil {
+	m.closeExternalWindowOnMain()
+	if err := m.openExternalWindowOnMain(eff, false); err != nil {
 		m.fallbackInWindow(eff)
 	}
 }
@@ -112,9 +114,9 @@ func (m *mountManager) fallbackInWindow(eff ctl.MountConfig) {
 	}
 }
 
-func (m *mountManager) openExternalWindowLocked(eff ctl.MountConfig, attached bool) error {
+func (m *mountManager) openExternalWindowOnMain(eff ctl.MountConfig, attached bool) error {
 	h := m.h
-	if h == nil || h.cfg.Backend == nil {
+	if h == nil || h.cfg.Backend == nil || m.closedAtomic.Load() {
 		return nil
 	}
 	b := h.cfg.Backend
@@ -199,18 +201,44 @@ func (m *mountManager) openExternalWindowLocked(eff ctl.MountConfig, attached bo
 			}
 		},
 	}
-	devView.Content().AttachContent(conn)
-	devView.RebuildFrame()
 
+	// Publish pointers BEFORE AttachContent/Show/Tracker so synchronous main-thread
+	// AppKit callbacks (e.g. SurfaceEvent inside NewCompanionTracker/ShowInactive)
+	// see live devConn/devSW/devWin without ever holding mainMu across OS calls.
+	m.mainMu.Lock()
+	if m.winGen.Load() != gen || m.closedAtomic.Load() {
+		m.mainMu.Unlock()
+		if conn.Detach != nil {
+			conn.Detach()
+		}
+		devView.Detach()
+		if swR != nil {
+			swR.Destroy()
+		}
+		win.Close()
+		return nil
+	}
 	m.devWin = win
 	m.devView = devView
 	m.devSW = swR
 	m.devConn = conn
+	m.tracker = nil
+	m.mainMu.Unlock()
+
+	devView.Content().AttachContent(conn)
+	devView.RebuildFrame()
+
 	if attached && parentWin != nil {
-		m.tracker = driver.NewCompanionTracker(b, parentWin, win, parseCompanionEdge(eff.Edge), companionSizeForConfig(eff), 4)
-		win.ShowInactive()
-	} else {
-		m.tracker = nil
+		tr := driver.NewCompanionTracker(b, parentWin, win, parseCompanionEdge(eff.Edge), companionSizeForConfig(eff), 4)
+		m.mainMu.Lock()
+		if m.winGen.Load() == gen && m.devWin == win && !m.closedAtomic.Load() {
+			m.tracker = tr
+		}
+		m.mainMu.Unlock()
+		if m.winGen.Load() == gen && !m.closedAtomic.Load() {
+			win.ShowInactive()
+		}
+	} else if m.winGen.Load() == gen && !m.closedAtomic.Load() {
 		win.Show()
 	}
 	return nil
@@ -221,34 +249,29 @@ func (m *mountManager) closeExternalWindowOnMain() {
 		return
 	}
 	m.mainMu.Lock()
-	defer m.mainMu.Unlock()
-	m.closeExternalWindowLocked()
-}
-
-func (m *mountManager) closeExternalWindowLocked() {
-	if m == nil {
-		return
-	}
 	m.winGen.Add(1)
-	if m.tracker != nil {
-		m.tracker = nil
-	}
-	if m.devConn != nil && m.devConn.Detach != nil {
-		m.devConn.Detach()
-	}
+	m.tracker = nil
+	conn := m.devConn
 	m.devConn = nil
-	if m.devView != nil {
-		m.devView.Detach()
-		m.devView = nil
+	view := m.devView
+	m.devView = nil
+	sw := m.devSW
+	m.devSW = nil
+	win := m.devWin
+	m.devWin = nil
+	m.mainMu.Unlock()
+
+	if conn != nil && conn.Detach != nil {
+		conn.Detach()
 	}
-	if m.devSW != nil {
-		m.devSW.Destroy()
-		m.devSW = nil
+	if view != nil {
+		view.Detach()
 	}
-	if m.devWin != nil {
-		w := m.devWin
-		m.devWin = nil
-		w.Close()
+	if sw != nil {
+		sw.Destroy()
+	}
+	if win != nil {
+		win.Close()
 	}
 }
 
@@ -330,39 +353,47 @@ func (w *devToolsWinHandler) SurfaceEvent(ev driver.SurfaceEvent) driver.EventOu
 		return driver.OutcomeIgnored
 	}
 	w.m.mainMu.Lock()
-	defer w.m.mainMu.Unlock()
 	if !w.active() || w.m.devConn == nil || w.m.devConn.Event == nil {
+		w.m.mainMu.Unlock()
 		return driver.OutcomeIgnored
 	}
-	if ev.Kind == driver.SurfaceResize && w.m.devSW != nil && ev.Width > 0 && ev.Height > 0 {
+	conn := w.m.devConn
+	sw := w.m.devSW
+	win := w.m.devWin
+	w.m.mainMu.Unlock()
+
+	if ev.Kind == driver.SurfaceResize && sw != nil && ev.Width > 0 && ev.Height > 0 && win != nil {
 		scale := float32(1)
-		if surf := w.m.devWin.Surface(); surf != nil {
+		if surf := win.Surface(); surf != nil {
 			_, _, ds := surf.Size()
 			if ds > 0 {
 				scale = float32(ds)
 			}
 		}
-		_ = w.m.devSW.Resize(max(int(math.Round(ev.Width*float64(scale))), 1), max(int(math.Round(ev.Height*float64(scale))), 1), scale)
+		_ = sw.Resize(max(int(math.Round(ev.Width*float64(scale))), 1), max(int(math.Round(ev.Height*float64(scale))), 1), scale)
 	}
-	out := w.m.devConn.Event(ev)
-	if ev.Kind == driver.SurfaceFrame && w.m.devSW != nil && w.m.devWin != nil {
-		if surf := w.m.devWin.Surface(); surf != nil {
-			if rr, ok := w.m.devSW.(gpu.ReadbackRenderer); ok {
+	out := conn.Event(ev)
+	if ev.Kind == driver.SurfaceFrame && sw != nil && win != nil {
+		if surf := win.Surface(); surf != nil {
+			if rr, ok := sw.(gpu.ReadbackRenderer); ok {
 				if dw, dh, ds := surf.Size(); dw > 0 && dh > 0 {
 					pxW := max(int(math.Round(dw*ds)), 1)
 					pxH := max(int(math.Round(dh*ds)), 1)
 					need := pxW * pxH * 4
-					if cap(w.m.devPix) < need {
-						w.m.devPix = make([]byte, need)
+					w.m.mainMu.Lock()
+					if w.active() && w.m.devSW == sw {
+						if cap(w.m.devPix) < need {
+							w.m.devPix = make([]byte, need)
+						}
+						w.m.devPix = w.m.devPix[:need]
+						if st, rw, rh, ok := rr.Readback(w.m.devPix); ok {
+							surf.PresentPixels(w.m.devPix, st, rw, rh)
+						}
 					}
-					w.m.devPix = w.m.devPix[:need]
-					if st, rw, rh, ok := rr.Readback(w.m.devPix); ok {
-						surf.PresentPixels(w.m.devPix, st, rw, rh)
-					}
+					w.m.mainMu.Unlock()
 				}
 			}
 		}
 	}
-	_ = time.Millisecond
 	return out
 }

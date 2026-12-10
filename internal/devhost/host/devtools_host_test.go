@@ -367,3 +367,76 @@ func TestMountManagerAttachedPanelFallbackWhenUnsupported(t *testing.T) {
 		t.Fatalf("expected MountAttachedPanel to fall back to MountInWindow when unsupported, got %+v", actual)
 	}
 }
+
+func TestOverlayRouteEventToggleDevToolsNoDeadlock(t *testing.T) {
+	t.Parallel()
+	mockB := mock.New()
+	liveHost, err := New(Config{
+		Backend: mockB,
+		Addr:    shortSocketAddr(t),
+		CtlAddr: shortSocketAddr(t),
+		SHMDir:  t.TempDir(),
+		GPUPref: "software",
+		AppName: "OverlayDeadlockTest",
+	})
+	if err != nil {
+		t.Fatalf("host.New: %v", err)
+	}
+	hostErr := make(chan error, 1)
+	go func() { hostErr <- liveHost.Run() }()
+	defer func() {
+		liveHost.Quit()
+		<-hostErr
+	}()
+	<-liveHost.backendReady
+
+	// Create a persistent host window + mark app frame ready so scheduleOverlayComposite paths run.
+	cli := client.NewBackend(liveHost.Addr())
+	if err := cli.Init(&noopAppHandler{}, driver.AppOptions{Name: "OverlayChild"}); err != nil {
+		t.Fatalf("cli.Init: %v", err)
+	}
+	defer cli.Quit()
+	if _, err := cli.NewWindow(&driver.WindowOptions{Title: "W", Width: 800, Height: 600, Surface: true}, &noopWinHandler{}); err != nil {
+		t.Fatalf("cli.NewWindow: %v", err)
+	}
+	liveHost.overlay.SetAlwaysShowPill(true)
+	liveHost.overlay.Render(800, 600, 1, false, time.Now())
+
+	var btnBounds *ui.DevNodeInfo
+	liveHost.overlay.renderMu.Lock()
+	if liveHost.overlay.view != nil {
+		for _, n := range liveHost.overlay.view.Dev().TreeSnapshot() {
+			if n.TestID == "dev-pill-etch-badge" {
+				cp := n
+				btnBounds = &cp
+				break
+			}
+		}
+	}
+	liveHost.overlay.renderMu.Unlock()
+	if btnBounds == nil || btnBounds.Bounds.W <= 0 || btnBounds.Bounds.H <= 0 {
+		t.Fatalf("failed to find rendered dev-pill-etch-badge bounds: %+v", btnBounds)
+	}
+
+	cx := float64(btnBounds.Bounds.X + btnBounds.Bounds.W/2)
+	cy := float64(btnBounds.Bounds.Y + btnBounds.Bounds.H/2)
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		liveHost.overlay.RouteEvent(driver.SurfaceEvent{Kind: input.PointerMove, X: cx, Y: cy})
+		liveHost.overlay.RouteEvent(driver.SurfaceEvent{Kind: input.PointerDown, X: cx, Y: cy, Button: 0, Clicks: 1})
+		liveHost.overlay.RouteEvent(driver.SurfaceEvent{Kind: input.PointerUp, X: cx, Y: cy, Button: 0, Clicks: 1})
+		liveHost.overlay.Render(800, 600, 1, false, time.Now().Add(time.Millisecond))
+	}()
+
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("deadlock in Overlay.RouteEvent toggling DevTools")
+	}
+
+	if !liveHost.mount.Config().Open {
+		t.Fatalf("expected DevTools mount Open=true after clicking pill badge, got %+v", liveHost.mount.Config())
+	}
+}

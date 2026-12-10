@@ -303,6 +303,7 @@ func (m *mountManager) pokeDevToolsUI() {
 		m.mainMu.Lock()
 		view := m.devView
 		win := m.devWin
+		m.mainMu.Unlock()
 		if view != nil {
 			view.RebuildFrame()
 			if win != nil {
@@ -311,7 +312,6 @@ func (m *mountManager) pokeDevToolsUI() {
 				}
 			}
 		}
-		m.mainMu.Unlock()
 	})
 }
 
@@ -447,7 +447,13 @@ func (m *mountManager) Destroy() {
 	if m.closedAtomic.CompareAndSwap(false, true) {
 		close(m.workerStop)
 	}
-	m.closeExternalWindowOnMain()
+	if m.h != nil && m.h.cfg.Backend != nil {
+		if !m.h.runOnMainSafe(m.closeExternalWindowOnMain) {
+			m.closeExternalWindowOnMain()
+		}
+	} else {
+		m.closeExternalWindowOnMain()
+	}
 	if m.cli != nil {
 		_ = m.cli.Close()
 	}

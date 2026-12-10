@@ -120,7 +120,9 @@ type Overlay struct {
 	onExitScrub      func()
 	onDirty          func()
 
-	closed bool
+	inRouteEvent   bool
+	pendingActions []func()
+	closed         bool
 
 	offscreenR   gpu.Renderer
 	offscreenIsM bool
@@ -604,9 +606,14 @@ func (o *Overlay) RouteEvent(ev driver.SurfaceEvent) bool {
 			o.triggerDismiss()
 			return true
 		}
+		o.mu.Lock()
+		o.inRouteEvent = true
+		o.mu.Unlock()
 		view.DispatchEvent(ev)
+		actions := o.takePendingRouteActionsLocked()
 		o.renderMu.Unlock()
 		o.notifyDirty()
+		runActions(actions)
 		return true
 	}
 	if scrubActive && ev.Kind == input.KeyPressed && ev.Key == input.KeyEscape {
@@ -625,17 +632,27 @@ func (o *Overlay) RouteEvent(ev driver.SurfaceEvent) bool {
 			return false
 		}
 		if surf.Router().Captured() != 0 {
+			o.mu.Lock()
+			o.inRouteEvent = true
+			o.mu.Unlock()
 			view.DispatchEvent(ev)
+			actions := o.takePendingRouteActionsLocked()
 			o.renderMu.Unlock()
 			o.notifyDirty()
+			runActions(actions)
 			return true
 		}
 		top, hitOK := surf.HitIndex().TopHit(ev.X, ev.Y, surf.WorkScene().Transforms, surf.WorkScene().Clips, surf.DIPViewport())
 		if hitOK && top.Flags&hit.FlagPassThrough == 0 {
+			o.mu.Lock()
+			o.inRouteEvent = true
+			o.mu.Unlock()
 			out := view.DispatchEvent(ev)
+			actions := o.takePendingRouteActionsLocked()
 			o.renderMu.Unlock()
-			if out != input.OutcomeIgnored || ev.Kind != input.PointerMove {
+			if out != input.OutcomeIgnored || ev.Kind != input.PointerMove || len(actions) > 0 {
 				o.notifyDirty()
+				runActions(actions)
 				return true
 			}
 			return false
@@ -652,14 +669,50 @@ func (o *Overlay) RouteEvent(ev driver.SurfaceEvent) bool {
 			o.renderMu.Unlock()
 			return false
 		}
+		o.mu.Lock()
+		o.inRouteEvent = true
+		o.mu.Unlock()
 		view.DispatchEvent(ev)
+		actions := o.takePendingRouteActionsLocked()
 		o.renderMu.Unlock()
 		o.notifyDirty()
+		runActions(actions)
 		return true
 	default:
 		o.renderMu.Unlock()
 		return false
 	}
+}
+
+func (o *Overlay) takePendingRouteActionsLocked() []func() {
+	o.mu.Lock()
+	o.inRouteEvent = false
+	actions := o.pendingActions
+	o.pendingActions = nil
+	o.mu.Unlock()
+	return actions
+}
+
+func runActions(actions []func()) {
+	for _, fn := range actions {
+		if fn != nil {
+			fn()
+		}
+	}
+}
+
+func (o *Overlay) invokeAction(fn func()) {
+	if fn == nil {
+		return
+	}
+	o.mu.Lock()
+	if o.inRouteEvent {
+		o.pendingActions = append(o.pendingActions, fn)
+		o.mu.Unlock()
+		return
+	}
+	o.mu.Unlock()
+	fn()
 }
 
 func (o *Overlay) Destroy() {
@@ -703,73 +756,63 @@ func (o *Overlay) triggerCopy() {
 	fn := o.onCopy
 	o.mu.Unlock()
 	if fn != nil && text != "" {
-		fn(text)
+		o.invokeAction(func() { fn(text) })
 	}
 	o.notifyDirty()
 }
 
 func (o *Overlay) triggerDismiss() {
-	o.DismissError()
-	o.mu.Lock()
-	fn := o.onDismiss
-	o.mu.Unlock()
-	if fn != nil {
-		fn()
-	}
+	o.invokeAction(func() {
+		o.DismissError()
+		o.mu.Lock()
+		fn := o.onDismiss
+		o.mu.Unlock()
+		if fn != nil {
+			fn()
+		}
+	})
 }
 
 func (o *Overlay) triggerToggleDevTools() {
 	o.mu.Lock()
 	fn := o.onToggleDevTools
 	o.mu.Unlock()
-	if fn != nil {
-		fn()
-	}
+	o.invokeAction(fn)
 }
 
 func (o *Overlay) triggerTogglePicker() {
 	o.mu.Lock()
 	fn := o.onTogglePicker
 	o.mu.Unlock()
-	if fn != nil {
-		fn()
-	}
+	o.invokeAction(fn)
 }
 
 func (o *Overlay) triggerToggleDiff() {
 	o.mu.Lock()
 	fn := o.onToggleDiff
 	o.mu.Unlock()
-	if fn != nil {
-		fn()
-	}
+	o.invokeAction(fn)
 }
 
 func (o *Overlay) triggerOpenOverride() {
 	o.mu.Lock()
 	fn := o.onOpenOverride
 	o.mu.Unlock()
-	if fn != nil {
-		fn()
-	}
+	o.invokeAction(fn)
 }
 
 func (o *Overlay) triggerOpenWarn() {
 	o.mu.Lock()
 	fn := o.onOpenWarn
 	o.mu.Unlock()
-	if fn != nil {
-		fn()
-	}
+	o.invokeAction(fn)
 }
 
 func (o *Overlay) triggerExitScrub() {
 	o.mu.Lock()
 	fn := o.onExitScrub
 	o.mu.Unlock()
-	if fn != nil {
-		fn()
-	}
+	o.invokeAction(fn)
 }
 
 // blendPremulRGBAOver alpha-composites premultiplied overlay RGBA pixels over dst RGBA pixels.

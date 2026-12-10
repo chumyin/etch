@@ -367,3 +367,74 @@ func (h *resizeCaptureHandler) SurfaceEvent(ev driver.SurfaceEvent) driver.Event
 	}
 	return driver.OutcomeHandled
 }
+
+func TestHostSnapshotMetricsForwardsTitleBarAndCornerRadius(t *testing.T) {
+	t.Parallel()
+	mockB := mock.New()
+	liveHost, err := New(Config{
+		Backend: mockB,
+		Addr:    shortSocketAddr(t),
+		CtlAddr: shortSocketAddr(t),
+		SHMDir:  t.TempDir(),
+		GPUPref: "software",
+		AppName: "TitleBarMetricsTest",
+	})
+	if err != nil {
+		t.Fatalf("host.New: %v", err)
+	}
+	hostErr := make(chan error, 1)
+	go func() { hostErr <- liveHost.Run() }()
+	defer func() {
+		liveHost.Quit()
+		<-hostErr
+	}()
+
+	cli := client.NewBackend(liveHost.Addr())
+	if err := cli.Init(&noopAppHandler{}, driver.AppOptions{Name: "TitleBarChild"}); err != nil {
+		t.Fatalf("cli.Init: %v", err)
+	}
+	cliDone := make(chan error, 1)
+	go func() { cliDone <- cli.Run() }()
+	defer func() {
+		cli.Quit()
+		<-cliDone
+	}()
+
+	win, err := cli.NewWindow(&driver.WindowOptions{
+		Title:         "TitleBar",
+		Width:         800,
+		Height:        600,
+		Surface:       true,
+		TitleBarStyle: "hiddenInset",
+		CornerRadius:  12,
+	}, &noopWinHandler{})
+	if err != nil {
+		t.Fatalf("cli.NewWindow: %v", err)
+	}
+	defer win.Close()
+
+	wins := mockB.Windows()
+	if len(wins) == 0 {
+		t.Fatal("expected mock window to be created")
+	}
+	mw := wins[0]
+
+	if got := win.TitleBar(); got != mw.TitleBarRoom || got.Height <= 0 {
+		t.Fatalf("initial remoteWindow.TitleBar() = %+v, want %+v", got, mw.TitleBarRoom)
+	}
+	if got := win.CornerRadius(); got != mw.CornerRadius() {
+		t.Fatalf("initial remoteWindow.CornerRadius() = %v, want %v", got, mw.CornerRadius())
+	}
+	if !win.IsVisible() {
+		t.Fatal("expected remoteWindow.IsVisible() to be true")
+	}
+
+	wantTB := driver.TitleBar{Height: 38, Left: 78, Bottom: 38}
+	mw.TitleBarRoom = wantTB
+	mw.SetCornerRadius(16)
+	mw.H.TitleBarChanged()
+
+	waitUntil(t, 2*time.Second, func() bool {
+		return win.TitleBar() == wantTB && win.CornerRadius() == 16
+	}, "client receives updated TitleBar and CornerRadius metrics")
+}

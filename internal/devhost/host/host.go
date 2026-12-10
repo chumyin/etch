@@ -778,9 +778,15 @@ func snapshotMetrics(w driver.Window, opts *driver.WindowOptions) proto.WindowMe
 	m := proto.WindowMetrics{
 		Bounds:        w.Bounds(),
 		ContentBounds: w.ContentBounds(),
+		TitleBar:      w.TitleBar(),
+		CornerRadius:  w.CornerRadius(),
 		Scale:         1,
 		RefreshRate:   60,
-		Visible:       true,
+		Visible:       w.IsVisible() || opts != nil,
+		Focused:       w.IsFocused(),
+		Minimized:     w.IsMinimized(),
+		Maximized:     w.IsMaximized(),
+		FullScreen:    w.IsFullScreen(),
 	}
 	if opts != nil {
 		m.SurfWidth = float64(max(opts.Width, 1))
@@ -1430,22 +1436,14 @@ func (h *Host) postMain(fn func()) {
 		fn()
 		return
 	}
-	select {
-	case <-h.backendReady:
-	default:
-		h.postMu.Lock()
-		h.postQ = append(h.postQ, fn)
-		h.postMu.Unlock()
-		return
-	}
-	if h.cfg.Backend.IsMainThread() {
-		fn()
-		return
-	}
 	h.postMu.Lock()
 	h.postQ = append(h.postQ, fn)
 	h.postMu.Unlock()
-	h.cfg.Backend.Signal()
+	select {
+	case <-h.backendReady:
+		h.cfg.Backend.Signal()
+	default:
+	}
 }
 
 func (h *Host) forwardWindowEvent(kind proto.WindowEventKind) {

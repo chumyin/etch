@@ -85,9 +85,11 @@ func (b *ctlBridge) handleScreenshot(args []string, rawArgs string) (any, error)
 		capData hostScreenshotCapture
 		capErr  error
 	)
-	b.h.runOnMainSafe(func() {
+	if !b.h.runOnMainSafe(func() {
 		capData, capErr = b.h.captureScreenshotPixels()
-	})
+	}) {
+		return nil, errors.New("screenshot: main thread timed out")
+	}
 	if capErr != nil {
 		return nil, capErr
 	}
