@@ -79,6 +79,7 @@ type View struct {
 	dragSources     map[NodeID]DragSource
 	dropTargets     map[NodeID]DropTarget
 	onLayouts       map[NodeID]func(geom.RectF, geom.RectF)
+	flipSpecs       map[NodeID]SpringSpec
 
 	rootNode            NodeID
 	builtOnce           atomic.Bool

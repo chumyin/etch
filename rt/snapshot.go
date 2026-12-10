@@ -128,9 +128,10 @@ type ChannelBind struct {
 	SpringMass      float32
 
 	// Optional L1 FLIP layout transition key, spring & bounds (Day-1 Invariant: L1-owned FLIP).
+	// When HasFLIPSpec is true, SpringStiffness/Damping/Mass and FLIPInstant carry the SpringSpec.
 	FLIPKey     uint64
-	FLIPSpec    motion.SpringSpec
 	HasFLIPSpec bool
+	FLIPInstant bool
 	Bounds      geom.RectF
 }
 

@@ -158,6 +158,9 @@ func (v *View) clearSparseNodeState(id NodeID, mask uint32) {
 	if mask&sparseHoverChannel != 0 {
 		delSparse(v.hoverChannels, id)
 	}
+	if mask&sparseFLIPSpec != 0 {
+		delSparse(v.flipSpecs, id)
+	}
 }
 
 func (v *View) freeScope(scID ScopeID) {

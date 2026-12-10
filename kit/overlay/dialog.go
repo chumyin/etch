@@ -62,14 +62,16 @@ func runOverlayTransition(
 		prog := ui.TransitionFrom(c, initProg, target, spec)
 
 		if !shown && !instant {
-			ui.OnSettle(c, prog, func() {
-				if !*curShownRef {
-					settledClosed.Set(true)
-				}
+			ui.Key(c, "overlay.settle", func() {
+				ui.OnSettle(c, prog, func() {
+					if !*curShownRef {
+						settledClosed.Set(true)
+					}
+				})
 			})
 		}
 
-		ui.Boundary(c, func(c *ui.Ctx) {
+		ui.Key(c, "overlay.body", func() {
 			fn(c, OverlayState{
 				Open:     shown,
 				Entering: shown && !instant && prog.Value() < 1,

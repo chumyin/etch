@@ -94,6 +94,7 @@ const (
 	sparseOnLayout
 	sparseNegZParent
 	sparseHoverChannel
+	sparseFLIPSpec
 	sparsePaintMask = sparseDraw | sparseImage | sparseSVG
 )
 
@@ -179,7 +180,6 @@ type VisualFacet struct {
 	ColorFilter    [4]float32
 	HasColorFilter bool
 	FLIPKey        uint64
-	FLIPSpec       SpringSpec
 	HasFLIP        bool
 	HasFLIPSpec    bool
 	ExportID       uint16

@@ -525,7 +525,7 @@ func (b *ChannelBank) InstallSnapshot(snap *FrameSnapshot) {
 		}
 		if cb.FLIPKey != 0 && cb.TargetKind == TargetTransform2D && cb.TargetSlot != 0 {
 			b.flipCurr[cb.FLIPKey] = flipEntry{key: cb.FLIPKey, bounds: cb.Bounds, bindIdx: i}
-			if cb.HasFLIPSpec && cb.FLIPSpec.Instant {
+			if cb.HasFLIPSpec && cb.FLIPInstant {
 				kept := b.flips[:0]
 				for _, fl := range b.flips {
 					if fl.key != cb.FLIPKey {
@@ -538,7 +538,11 @@ func (b *ChannelBank) InstallSnapshot(snap *FrameSnapshot) {
 				if math.Abs(float64(dx)) > 0.5 || math.Abs(float64(dy)) > 0.5 {
 					spec := motion.SpringSpec{Stiffness: 320, Damping: 32, Mass: 1}
 					if cb.HasFLIPSpec {
-						spec = cb.FLIPSpec
+						spec = motion.SpringSpec{
+							Stiffness: float64(cb.SpringStiffness),
+							Damping:   float64(cb.SpringDamping),
+							Mass:      float64(cb.SpringMass),
+						}
 					}
 					sp := motion.NewSpringState(1.0, spec)
 					sp.SetTarget(0, sp.Spec)

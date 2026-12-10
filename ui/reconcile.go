@@ -648,6 +648,10 @@ func (v *View) popParent(c *Ctx) {
 		if rc.hadDropTarget && rn.SparseMask&sparseDropTarget == 0 {
 			v.hasDropTargets.Store(len(v.dropTargets) > 0)
 		}
+		if !curVis.HasFLIPSpec && rn.SparseMask&sparseFLIPSpec != 0 {
+			delSparse(v.flipSpecs, rc.id)
+			rn.SparseMask &^= sparseFLIPSpec
+		}
 		if !v.hasEmittedOnce {
 			continue
 		}
@@ -761,23 +765,25 @@ func (v *View) reconcileChild(parent NodeID, key NodeKey, kind nodeKind) (NodeID
 			hadSVG := n.SparseMask&sparseSVG != 0
 			hadDraw := n.SparseMask&sparseDraw != 0
 			hadDropTarget := n.SparseMask&sparseDropTarget != 0
-			c.reusedChecks = append(c.reusedChecks, reusedVisCheck{
-				id:            id,
-				vis:           *v.vis(id),
-				sty:           *v.sty(id),
-				clip:          n.ClipMode,
-				corner:        n.CornerStyle,
-				dir:           n.Dir,
-				zorder:        n.ZOrder,
-				visFlags:      prevFlags & (nodeFlagCollapsed | nodeFlagHidden | nodeFlagFloat | nodeFlagPortal | nodeFlagAnchor),
-				layoutFlags:   prevFlags & (nodeFlagCollapsed | nodeFlagFloat | nodeFlagExplicitPos | nodeFlagPortal | nodeFlagAnchor),
-				hitFlags:      n.HitFlags,
-				hadInteract:   n.InteractIdx != 0,
-				hadImage:      hadImage,
-				hadSVG:        hadSVG,
-				hadDraw:       hadDraw,
-				hadDropTarget: hadDropTarget,
-			})
+			if v.hasEmittedOnce || n.SparseMask != 0 || n.InteractIdx != 0 {
+				c.reusedChecks = append(c.reusedChecks, reusedVisCheck{
+					id:            id,
+					vis:           *v.vis(id),
+					sty:           *v.sty(id),
+					clip:          n.ClipMode,
+					corner:        n.CornerStyle,
+					dir:           n.Dir,
+					zorder:        n.ZOrder,
+					visFlags:      prevFlags & (nodeFlagCollapsed | nodeFlagHidden | nodeFlagFloat | nodeFlagPortal | nodeFlagAnchor),
+					layoutFlags:   prevFlags & (nodeFlagCollapsed | nodeFlagFloat | nodeFlagExplicitPos | nodeFlagPortal | nodeFlagAnchor),
+					hitFlags:      n.HitFlags,
+					hadInteract:   n.InteractIdx != 0,
+					hadImage:      hadImage,
+					hadSVG:        hadSVG,
+					hadDraw:       hadDraw,
+					hadDropTarget: hadDropTarget,
+				})
+			}
 			if v.hasEmittedOnce {
 				n.Flags |= nodeFlagReusedBuild
 			}

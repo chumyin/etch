@@ -287,14 +287,14 @@ func TestScaleLockHysteresisAndFLIPTransition(t *testing.T) {
 		TargetSlot:    uint32(xf3),
 		BaseTransform: scene.Transform2D{1, 0, 0, 1, 350, 20},
 		FLIPKey:       99,
-		FLIPSpec:      motion.SpringSpec{Instant: true},
+		FLIPInstant:   true,
 		HasFLIPSpec:   true,
 		Bounds:        geom.RectF{X: 350, Y: 20, W: 100, H: 40},
 	})
 	bank.flips = bank.flips[:0]
 	bank.InstallSnapshot(s3)
 	if len(bank.flips) != 0 {
-		t.Fatalf("expected 0 FLIP transitions when FLIPSpec.Instant=true, got %d", len(bank.flips))
+		t.Fatalf("expected 0 FLIP transitions when FLIPInstant=true, got %d", len(bank.flips))
 	}
 	if prev, ok := bank.flipPrev[99]; !ok || prev.bounds.X != 350 {
 		t.Fatalf("expected flipPrev[99].X updated to 350, got %+v ok=%v", prev, ok)

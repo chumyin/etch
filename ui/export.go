@@ -61,17 +61,21 @@ func (h Handle) FLIP(key uint64, spec ...SpringSpec) Handle {
 	if h.id == 0 || h.c == nil || h.c.v == nil || key == 0 {
 		return h
 	}
-	vis := h.c.v.vis(h.id)
+	v := h.c.v
+	vis := v.vis(h.id)
 	vis.FLIPKey = key
 	vis.HasFLIP = true
 	if len(spec) > 0 {
-		vis.FLIPSpec = spec[0]
+		setNodeSparse(v, h.id, sparseFLIPSpec, &v.flipSpecs, spec[0])
 		vis.HasFLIPSpec = true
 	} else {
-		vis.FLIPSpec = SpringSpec{}
+		if v.hdr(h.id).SparseMask&sparseFLIPSpec != 0 {
+			delSparse(v.flipSpecs, h.id)
+			v.hdr(h.id).SparseMask &^= sparseFLIPSpec
+		}
 		vis.HasFLIPSpec = false
 	}
-	h.c.v.markNodeDirty(h.id, nodeDirtySubtreeEmit)
+	v.markNodeDirty(h.id, nodeDirtySubtreeEmit)
 	return h
 }
 

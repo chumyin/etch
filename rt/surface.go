@@ -4,6 +4,7 @@ import (
 	"errors"
 	"math"
 	"runtime"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -174,6 +175,8 @@ type Surface struct {
 	widthBits, heightBits, scaleBits         atomic.Uint32
 	env                                      input.Env
 	envPtr                                   atomic.Pointer[input.Env]
+	resMu                                    sync.Mutex
+	resInit                                  atomic.Bool
 	res                                      gpu.Resources
 	cursor                                   input.Cursor
 	textInput                                input.TextInputState
@@ -213,11 +216,6 @@ func NewSurface(r gpu.Renderer, w, h, scale float32) *Surface {
 		bank: NewChannelBank(), hitIdx: hit.NewIndex(), router: hit.NewRouter(),
 		pacer: pacing.NewPacer(pacing.Config{}), residency: pacing.NewResidency(pacing.ResidencyConfig{}),
 		access: NewAccessSync(), renderer: r, dirtyRects: make([]geom.RectF, 0, 16),
-		res: gpu.Resources{
-			Images:    gpu.NewImageCache(0),
-			Textures:  gpu.NewTextureRegistry(),
-			Materials: gpu.NewMaterialRegistry(),
-		},
 		width: w, height: h, scale: scale,
 	}
 	s.cmds.init()
@@ -312,28 +310,58 @@ func (s *Surface) ResolvedResources() gpu.Resources {
 	if s.curSnap != nil {
 		res = s.curSnap.Resources
 	}
+	if !s.resInit.Load() {
+		return res
+	}
+	s.resMu.Lock()
+	sres := s.res
+	s.resMu.Unlock()
 	if res.MaskAtlas == nil {
-		res.MaskAtlas = s.res.MaskAtlas
+		res.MaskAtlas = sres.MaskAtlas
 	}
 	if res.ShapeAtlas == nil {
-		res.ShapeAtlas = s.res.ShapeAtlas
+		res.ShapeAtlas = sres.ShapeAtlas
 	}
 	if res.ColorAtlas == nil {
-		res.ColorAtlas = s.res.ColorAtlas
+		res.ColorAtlas = sres.ColorAtlas
 	}
 	if res.Images == nil {
-		res.Images = s.res.Images
+		res.Images = sres.Images
 	}
 	if res.Textures == nil {
-		res.Textures = s.res.Textures
+		res.Textures = sres.Textures
 	}
 	if res.Materials == nil {
-		res.Materials = s.res.Materials
+		res.Materials = sres.Materials
 	}
 	if res.AtlasLocker == nil {
-		res.AtlasLocker = s.res.AtlasLocker
+		res.AtlasLocker = sres.AtlasLocker
 	}
 	return res
+}
+
+func (s *Surface) ensureResourcesLocked() {
+	if s.res.Images == nil {
+		s.res.Images = gpu.NewImageCache(0)
+	}
+	if s.res.Textures == nil {
+		s.res.Textures = gpu.NewTextureRegistry()
+	}
+	if s.res.Materials == nil {
+		s.res.Materials = gpu.NewMaterialRegistry()
+	}
+	s.resInit.Store(true)
+}
+
+// ResourcesIfInit returns L0 GPU resource registries if already initialized, without eagerly allocating them.
+func (s *Surface) ResourcesIfInit() gpu.Resources {
+	if s == nil || !s.resInit.Load() {
+		return gpu.Resources{}
+	}
+	s.resMu.Lock()
+	r := s.res
+	s.resMu.Unlock()
+	return r
 }
 
 // Resources returns the L0 GPU resource registries associated with this Surface.
@@ -341,13 +369,18 @@ func (s *Surface) Resources() gpu.Resources {
 	if s == nil {
 		return gpu.Resources{}
 	}
-	return s.res
+	s.resMu.Lock()
+	s.ensureResourcesLocked()
+	r := s.res
+	s.resMu.Unlock()
+	return r
 }
 
 func (s *Surface) SetResources(r gpu.Resources) {
 	if s == nil {
 		return
 	}
+	s.resMu.Lock()
 	if r.Images == nil {
 		r.Images = s.res.Images
 	}
@@ -358,6 +391,10 @@ func (s *Surface) SetResources(r gpu.Resources) {
 		r.Materials = s.res.Materials
 	}
 	s.res = r
+	hasAny := r.Images != nil || r.Textures != nil || r.Materials != nil ||
+		r.MaskAtlas != nil || r.ShapeAtlas != nil || r.ColorAtlas != nil || r.AtlasLocker != nil
+	s.resInit.Store(hasAny)
+	s.resMu.Unlock()
 }
 
 // ShowDriverPopupMenu presents a driver popup menu at surface DIP coordinates (x, y).
@@ -434,10 +471,8 @@ func (s *Surface) HitCursorAtTarget() input.Cursor {
 		tid = s.router.Hovered()
 	}
 	if tid != 0 {
-		for _, reg := range s.hitIdx.Regions() {
-			if reg.NodeID == tid {
-				return reg.Cursor
-			}
+		if reg, ok := s.hitIdx.LookupNode(tid); ok {
+			return reg.Cursor
 		}
 	}
 	return input.CursorDefault

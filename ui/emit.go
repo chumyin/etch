@@ -89,7 +89,7 @@ func (v *View) recordNodeScreenDamage(id NodeID, w, h float32) {
 func (v *View) resolvedTextResources() gpu.Resources {
 	var res gpu.Resources
 	if v.surf != nil {
-		res = v.surf.Resources()
+		res = v.surf.ResourcesIfInit()
 	}
 	if v.textSys != nil {
 		res.MaskAtlas = v.textSys.MaskAtlas
@@ -1169,7 +1169,15 @@ func (v *View) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 				if dynParentXF != 0 {
 					flipBase = t2
 				}
-				v.enc.BindChannel(rt.ChannelBind{TargetKind: rt.TargetTransform2D, TargetSlot: uint32(xfIdx), ParentXF: dynParentXF, BaseTransform: flipBase, FLIPKey: vis.FLIPKey, FLIPSpec: vis.FLIPSpec, HasFLIPSpec: vis.HasFLIPSpec, Bounds: rect})
+				cb := rt.ChannelBind{TargetKind: rt.TargetTransform2D, TargetSlot: uint32(xfIdx), ParentXF: dynParentXF, BaseTransform: flipBase, FLIPKey: vis.FLIPKey, HasFLIPSpec: vis.HasFLIPSpec, Bounds: rect}
+				if vis.HasFLIPSpec {
+					sp := v.flipSpecs[id]
+					cb.SpringStiffness = float32(sp.Stiffness)
+					cb.SpringDamping = float32(sp.Damping)
+					cb.SpringMass = float32(sp.Mass)
+					cb.FLIPInstant = sp.Instant
+				}
+				v.enc.BindChannel(cb)
 			} else if !boundCh && dynParentXF != 0 {
 				v.enc.BindChannel(rt.ChannelBind{TargetKind: rt.TargetTransform2D, TargetSlot: uint32(xfIdx), ParentXF: dynParentXF, BaseTransform: t2, Bounds: rect})
 			}

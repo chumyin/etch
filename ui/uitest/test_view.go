@@ -120,7 +120,7 @@ func NewTestView(root func(*ui.Ctx), opts TestViewOptions) (*TestView, error) {
 	harness := &Harness{
 		Surface:    surf,
 		Renderer:   r,
-		resources:  surf.Resources(),
+		resources:  opts.Resources,
 		width:      float32(w),
 		height:     float32(h),
 		scale:      scale,
