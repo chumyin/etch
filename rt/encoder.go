@@ -46,6 +46,8 @@ type Encoder struct {
 	spanStack        []encoderSpanFrame
 	metricMap        map[scene.GlyphMetric]uint16
 	metricRemap      []uint16
+	curveTable       *scene.CurveTable
+	localCurveTbl    *scene.CurveTable
 }
 
 // NewEncoder allocates a reusable Encoder for L2 frame building.
@@ -95,6 +97,93 @@ func (e *Encoder) Begin(snap *FrameSnapshot, snapGen uint64, w, h, scale float32
 	e.clipMeta = e.clipMeta[:0]
 	e.spanStack = e.spanStack[:0]
 	clear(e.metricMap)
+	e.curveTable = nil
+	if e.localCurveTbl != nil {
+		e.localCurveTbl.Clear()
+	}
+}
+
+// SetCurveTable attaches an external shared GPU curve table (such as View.svgCurveTbl)
+// so calls to InternCurve/EmitCurve deduplicate geometry across segments and frames.
+func (e *Encoder) SetCurveTable(tbl *scene.CurveTable) {
+	if e == nil {
+		return
+	}
+	e.curveTable = tbl
+}
+
+// InternCurve interns a quadratic Bezier contour into the active shared CurveTable
+// (or a per-frame deduplicating fallback table copied incrementally into the current
+// GPUScene) and returns (shapeID, bbox, shared, ok).
+func (e *Encoder) InternCurve(callerKey uint64, autoClose bool, build func(*scene.CurveBuilder)) (shapeID uint16, bbox [4]float32, shared bool, ok bool) {
+	if e == nil || e.snap == nil || build == nil {
+		return 0, [4]float32{}, false, false
+	}
+	if e.curveTable != nil {
+		id, bb, ok := e.curveTable.Intern(callerKey, autoClose, build)
+		return id, bb, true, ok
+	}
+	if e.localCurveTbl == nil {
+		e.localCurveTbl = scene.NewCurveTable()
+	}
+	tbl := e.localCurveTbl
+	prevShapes := len(tbl.Shapes())
+	prevSegs := len(tbl.Segs())
+	prevBands := len(tbl.Bands())
+	prevIdx := len(tbl.Indices())
+	id, bb, ok := tbl.Intern(callerKey, autoClose, build)
+	if !ok || id == 0 {
+		return 0, [4]float32{}, false, false
+	}
+	sc := &e.snap.Scene
+	if shapes := tbl.Shapes(); len(shapes) > prevShapes {
+		if len(sc.CurveShapes) == 0 {
+			sc.CurveShapes = append(sc.CurveShapes, scene.CurveShapeGPU{})
+		}
+		shapeOff := uint16(len(sc.CurveShapes) - 1)
+		segOff := uint32(len(sc.CurveSegs))
+		bandOff := uint32(len(sc.CurveBands))
+		idxOff := uint32(len(sc.CurveIndices))
+		for _, sh := range shapes[max(prevShapes, 1):] {
+			sh.SegStart += segOff - uint32(prevSegs)
+			sh.HBandStart += bandOff - uint32(prevBands)
+			sh.VBandStart += bandOff - uint32(prevBands)
+			sc.CurveShapes = append(sc.CurveShapes, sh)
+		}
+		sc.CurveSegs = append(sc.CurveSegs, tbl.Segs()[prevSegs:]...)
+		for _, b := range tbl.Bands()[prevBands:] {
+			b.Start += idxOff - uint32(prevIdx)
+			sc.CurveBands = append(sc.CurveBands, b)
+		}
+		for _, ix := range tbl.Indices()[prevIdx:] {
+			sc.CurveIndices = append(sc.CurveIndices, segOff+ix-uint32(prevSegs))
+		}
+		return id + shapeOff, bb, false, true
+	}
+	return id, bb, false, true
+}
+
+// EmitCurve emits a KindCurve item referencing a shape ID returned by InternCurve.
+func (e *Encoder) EmitCurve(shapeID uint16, bbox [4]float32, shared bool, flags scene.ItemFlags, premulColor [4]float32) ItemHandle {
+	if e == nil || e.snap == nil || shapeID == 0 || premulColor[3] <= 0 {
+		return ItemHandle{}
+	}
+	aux := uint8(0)
+	if shared {
+		aux = 1
+	}
+	return e.EmitItem(
+		scene.KindCurve,
+		0,
+		aux,
+		scene.PackXFFlags(e.curTransform, flags),
+		[4]float32{bbox[0], bbox[1], bbox[2] - bbox[0], bbox[3] - bbox[1]},
+		premulColor,
+		[4]float32{math.Float32frombits(uint32(shapeID)), 0, 0, 0},
+		0,
+		bbox,
+		scene.BucketUnified,
+	)
 }
 
 // Snapshot returns the snapshot currently being encoded.

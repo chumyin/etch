@@ -608,6 +608,7 @@ func (v *View) captureSegEmitCtx(snap *rt.FrameSnapshot, scale float32, hasClip 
 
 func (v *View) beginStandaloneSegCtx(w, h, scale float32, sc *segEmitCtx) {
 	v.enc.BeginStandaloneSegment(&v.encSnap, w, h, scale, sc.xfIdx, sc.parentXF, sc.clipIdx, sc.hasParClip, sc.parClip, sc.axisClip, sc.axisRect)
+	v.enc.SetCurveTable(v.ensureCurveTable())
 }
 
 func resolveFgRGBA(vis *VisualFacet) [4]float32 {
@@ -687,6 +688,7 @@ func (v *View) emitSnapshot() {
 		}
 
 		v.enc.Begin(&v.encSnap, v.snapGen, w, h, scale, clearCol, opaque)
+		v.enc.SetCurveTable(v.ensureCurveTable())
 		v.svgItemSlots = v.svgItemSlots[:0]
 		v.childScopeCounter = 0
 

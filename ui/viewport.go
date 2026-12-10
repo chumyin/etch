@@ -97,6 +97,8 @@ func Viewport(c *Ctx, scroll *ScrollState, src ViewportSource, opts ...ViewportO
 	if vp == nil {
 		vp = &viewportNodeState{vpID: uint64(h.id)}
 		setNodeSparse(v, h.id, sparseViewport, &v.viewports, vp)
+	} else {
+		v.hdr(h.id).SparseMask |= sparseViewport
 	}
 	vp.scroll, vp.src, vp.opts = scroll, src, o
 

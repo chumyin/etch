@@ -415,6 +415,7 @@ type SceneStore struct {
 	curveIndices    []uint32
 	curveSegs       []scene.CurveSegGPU
 	curveTableEpoch uint64
+	sharedCurveOff  uint16
 	hasCurveTable   bool
 	resources       gpu.Resources
 	layoutW         float32
@@ -1158,7 +1159,7 @@ func (st *SceneStore) patchSegmentInPlace(seg *storeSeg, work *scene.GPUScene, s
 		if n > 0 {
 			copy(dstItems[:n], seg.items)
 			copy(dstBounds[:n], seg.bounds)
-			st.rebaseItemsRange(dstItems[:n], dstBounds[:n], seg, segEffectiveBaseXF(seg), seg.globalBaseClip, seg.activeSpan, 0, false)
+			st.rebaseItemsRange(dstItems[:n], dstBounds[:n], seg, segEffectiveBaseXF(seg), seg.globalBaseClip, seg.activeSpan, 0, st.sharedCurveOff, false)
 		}
 		if n < int(seg.itemCap) {
 			clear(dstItems[n:])
@@ -1301,7 +1302,7 @@ func rebaseSegBind(cb *ChannelBind, seg *storeSeg) {
 	}
 }
 
-func (st *SceneStore) rebaseItemsRange(items []scene.Item, bounds []scene.CullBounds, seg *storeSeg, effBaseXF uint16, globalBaseClip int32, curSpan, spanOff uint32, hasMultiSpan bool) {
+func (st *SceneStore) rebaseItemsRange(items []scene.Item, bounds []scene.CullBounds, seg *storeSeg, effBaseXF uint16, globalBaseClip int32, curSpan, spanOff uint32, sharedCurveOff uint16, hasMultiSpan bool) {
 	for i := range items {
 		it, bd := &items[i], &bounds[i]
 		origSpan := bd.SpanID
@@ -1333,10 +1334,15 @@ func (st *SceneStore) rebaseItemsRange(items []scene.Item, bounds []scene.CullBo
 				bindID = seg.customBindOff + (bindID - seg.customBindStart)
 				bd.PSOBucket = scene.PackCustomRef(matID, bindID)
 			}
-		} else if kind == scene.KindCurve && aux == 0 && len(seg.curveShapes) > 0 {
-			oldSID := math.Float32bits(it.Param[0])
-			if oldSID >= seg.curveShapeStart {
-				it.Param[0] = math.Float32frombits(seg.curveShapeOff + (oldSID - seg.curveShapeStart))
+		} else if kind == scene.KindCurve {
+			if aux == 0 && len(seg.curveShapes) > 0 {
+				oldSID := math.Float32bits(it.Param[0])
+				if oldSID >= seg.curveShapeStart {
+					it.Param[0] = math.Float32frombits(seg.curveShapeOff + (oldSID - seg.curveShapeStart))
+				}
+			} else if aux == 1 && sharedCurveOff > 0 {
+				oldSID := math.Float32bits(it.Param[0])
+				it.Param[0] = math.Float32frombits(oldSID + uint32(sharedCurveOff))
 			}
 		}
 		if kind != scene.KindImage && (kind != scene.KindGradient || fl&scene.FlagParamColor != 0) && pid != 0 && len(seg.params) > 0 && uint32(pid) >= seg.paramStart {
@@ -1360,6 +1366,7 @@ func (st *SceneStore) materializeFrom(prefixLen int, gen uint64, work *scene.GPU
 	}
 
 	prevItemLen, prevGlyphLen, prevParamLen, prevCustomBindLen := len(work.Items), len(work.Glyphs), len(work.Params), len(work.CustomBindings)
+	prevSharedCurveOff := st.sharedCurveOff
 	if len(st.oldOrderScratch) > prefixLen {
 		emitTailDmg := batch != nil && !batch.FullReplace && batch.HasExplicitDamage && !batch.FullDamage
 		for _, id := range st.oldOrderScratch[prefixLen:] {
@@ -1412,8 +1419,9 @@ func (st *SceneStore) materializeFrom(prefixLen int, gen uint64, work *scene.GPU
 		st.metricVersion++
 		st.brushVersion++
 
+		st.sharedCurveOff = 0
 		if st.hasCurveTable && len(st.curveShapes) > 1 {
-			mergeCurveTable(work, st.curveShapes, st.curveSegs, st.curveBands, st.curveIndices)
+			st.sharedCurveOff = mergeCurveTable(work, st.curveShapes, st.curveSegs, st.curveBands, st.curveIndices)
 		}
 
 		snap.SnapGen = gen
@@ -1707,7 +1715,7 @@ func (st *SceneStore) materializeFrom(prefixLen int, gen uint64, work *scene.GPU
 			iBase := len(work.Items)
 			work.Items = append(work.Items, seg.items...)
 			work.Bounds = append(work.Bounds, seg.bounds...)
-			st.rebaseItemsRange(work.Items[iBase:iBase+len(seg.items)], work.Bounds[iBase:iBase+len(seg.items)], seg, effBaseXF, seg.globalBaseClip, curSpan, spanOff, hasMultiSpan)
+			st.rebaseItemsRange(work.Items[iBase:iBase+len(seg.items)], work.Bounds[iBase:iBase+len(seg.items)], seg, effBaseXF, seg.globalBaseClip, curSpan, spanOff, 0, hasMultiSpan)
 		}
 		for i := len(seg.items); i < iSlack; i++ {
 			work.Items = append(work.Items, scene.Item{})
@@ -1857,6 +1865,19 @@ func (st *SceneStore) materializeFrom(prefixLen int, gen uint64, work *scene.GPU
 		work.Spans[0].ItemCount = uint32(len(work.Items))
 	}
 	if prefixLen > 0 && prev != nil {
+		st.sharedCurveOff = 0
+		if st.hasCurveTable && len(st.curveShapes) > 1 {
+			for i := 0; i < int(prev.itemEnd) && i < len(work.Items); i++ {
+				k, _, aux := scene.UnpackItemKind(work.Items[i].Kind)
+				if k == scene.KindCurve && aux == 1 && prevSharedCurveOff > 0 {
+					curID := math.Float32bits(work.Items[i].Param[0])
+					if curID > uint32(prevSharedCurveOff) {
+						work.Items[i].Param[0] = math.Float32frombits(curID - uint32(prevSharedCurveOff))
+					}
+				}
+			}
+			st.sharedCurveOff = mergeCurveTable(work, st.curveShapes, st.curveSegs, st.curveBands, st.curveIndices)
+		}
 		if len(work.Items) < prevItemLen || len(work.Glyphs) < prevGlyphLen || len(work.Params) < prevParamLen || len(work.CustomBindings) < prevCustomBindLen {
 			work.FullPoolDirty = true
 		}
@@ -1926,16 +1947,16 @@ func (st *SceneStore) rebuildAccess(snap *FrameSnapshot, access *AccessSync) {
 	}
 }
 
-func mergeCurveTable(sc *scene.GPUScene, shapes []scene.CurveShapeGPU, segs []scene.CurveSegGPU, bands []scene.CurveBandGPU, indices []uint32) {
+func mergeCurveTable(sc *scene.GPUScene, shapes []scene.CurveShapeGPU, segs []scene.CurveSegGPU, bands []scene.CurveBandGPU, indices []uint32) uint16 {
 	if len(shapes) <= 1 {
-		return
+		return 0
 	}
 	if len(sc.CurveShapes) == 0 {
 		sc.CurveShapes = append(sc.CurveShapes, shapes...)
 		sc.CurveSegs = append(sc.CurveSegs, segs...)
 		sc.CurveBands = append(sc.CurveBands, bands...)
 		sc.CurveIndices = append(sc.CurveIndices, indices...)
-		return
+		return 0
 	}
 	shapeOff := uint16(len(sc.CurveShapes) - 1)
 	segOff := uint32(len(sc.CurveSegs))
@@ -1954,12 +1975,13 @@ func mergeCurveTable(sc *scene.GPUScene, shapes []scene.CurveShapeGPU, segs []sc
 	}
 	sc.CurveIndices = append(sc.CurveIndices, indices...)
 	for i := range sc.Items {
-		k, _, _ := scene.UnpackItemKind(sc.Items[i].Kind)
-		if k == scene.KindCurve && shapeOff > 0 {
+		k, _, aux := scene.UnpackItemKind(sc.Items[i].Kind)
+		if k == scene.KindCurve && aux == 1 && shapeOff > 0 {
 			curID := math.Float32bits(sc.Items[i].Param[0])
 			sc.Items[i].Param[0] = math.Float32frombits(curID + uint32(shapeOff))
 		}
 	}
+	return shapeOff
 }
 
 func dropTargetDescEqual(a, b *DropTargetDesc) bool {
