@@ -89,7 +89,16 @@ func scopeWithNodeKey(c *Ctx, nk NodeKey, dirty bool, fn func(*Ctx)) Handle {
 	}
 
 	if !isNew && !ss.dirty && !dirty && !c.forceRebuild {
-		// Clean child scope: preserve its entire retained subtree without executing fn.
+		// Clean child scope: preserve its entire retained subtree without executing fn,
+		// while re-bubbling its recorded context dependencies to enclosing scopes.
+		if len(ss.ctxReads) > 0 || len(ss.ctxSubtreeReads) > 0 {
+			for _, kid := range ss.ctxReads {
+				c.recordContextRead(kid)
+			}
+			for _, kid := range ss.ctxSubtreeReads {
+				propagateContextSubtreeRead(c.v, c.curScope, kid)
+			}
+		}
 		return Handle{c: c, id: id}
 	}
 
@@ -629,6 +638,7 @@ func (v *View) popParent(c *Ctx) {
 			rn.SparseMask &^= sparseCustom
 		}
 		if rc.sty.HasScroll && !curSty.HasScroll {
+			v.releaseScrollNodeChannels(rc.id)
 			delSparse(v.scrolls, rc.id)
 			rn.SparseMask &^= sparseScroll
 		}
@@ -784,7 +794,7 @@ func (v *View) reconcileChild(parent NodeID, key NodeKey, kind nodeKind) (NodeID
 			}
 			n.Flags &^= nodeFlagCollapsed | nodeFlagHidden | nodeFlagDisabled | nodeFlagFloat |
 				nodeFlagExplicitPos | nodeFlagPortal | nodeFlagAnchor | nodeFlagInteractive |
-				nodeFlagAccess | nodeFlagTextInput | nodeFlagFocusTrap | nodeFlagHasBg
+				nodeFlagAccess | nodeFlagTextInput | nodeFlagFocusTrap | nodeFlagHasBg | nodeFlagExiting
 			n.HitFlags, n.ZOrder, n.ClipMode, n.CornerStyle, n.Cursor, n.Dir = 0, 0, ClipNone, CornerCircular, 0, DirAuto
 			*v.vis(id) = VisualFacet{Opacity: 1}
 			*v.sty(id) = LayoutStyle{}
@@ -860,6 +870,9 @@ func (v *View) reconcileChild(parent NodeID, key NodeKey, kind nodeKind) (NodeID
 		v.hdr(fr.newLast).NextSibling = id
 	}
 	fr.newLast = id
+	if c.exitingDepth > 0 {
+		v.hdr(id).Flags |= nodeFlagExiting
+	}
 	if v.dev != nil && explicit {
 		if fr.seenKeys == nil {
 			if np := len(v.dev.seenKeyPool); np > 0 {

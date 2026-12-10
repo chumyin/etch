@@ -1,8 +1,6 @@
 package ui
 
 import (
-	"sync"
-
 	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/rt"
 )
@@ -22,36 +20,22 @@ type nodeAnchorEntry struct {
 	anchor NodeAnchor
 }
 
-var (
-	nodeAnchorMu  sync.Mutex
-	nodeAnchorMap = map[*View]map[NodeID]*nodeAnchorEntry{}
-)
-
 func (h Handle) Anchor(fn func(a *NodeAnchor)) Handle {
 	if h.id == 0 || h.c == nil || h.c.v == nil {
 		return h
 	}
 	v := h.c.v
-	nodeAnchorMu.Lock()
-	defer nodeAnchorMu.Unlock()
-	m := nodeAnchorMap[v]
 	if fn == nil {
-		if ent := m[h.id]; ent != nil {
-			if ent.anchor.OnUnmount != nil {
-				ent.anchor.OnUnmount()
-			}
-			delete(m, h.id)
-		}
+		v.detachNodeAnchor(h.id)
 		return h
 	}
-	if m == nil {
-		m = make(map[NodeID]*nodeAnchorEntry, 4)
-		nodeAnchorMap[v] = m
+	if v.nodeAnchors == nil {
+		v.nodeAnchors = make(map[NodeID]*nodeAnchorEntry, 4)
 	}
-	ent := m[h.id]
+	ent := v.nodeAnchors[h.id]
 	if ent == nil {
 		ent = &nodeAnchorEntry{}
-		m[h.id] = ent
+		v.nodeAnchors[h.id] = ent
 	}
 	ent.fn, ent.anchor.Surface = fn, v.surf
 	v.hdr(h.id).Flags |= nodeFlagAnchor
@@ -59,19 +43,43 @@ func (h Handle) Anchor(fn func(a *NodeAnchor)) Handle {
 	return h
 }
 
-func (v *View) syncNodeAnchors() {
-	if v == nil {
+func (v *View) detachNodeAnchor(id NodeID) {
+	if v == nil || id == 0 || len(v.nodeAnchors) == 0 {
 		return
 	}
-	nodeAnchorMu.Lock()
-	m := nodeAnchorMap[v]
+	ent := v.nodeAnchors[id]
+	if ent == nil {
+		return
+	}
+	delete(v.nodeAnchors, id)
+	if ent.anchor.OnUnmount != nil {
+		ent.anchor.OnUnmount()
+	}
+}
+
+func (v *View) clearAllNodeAnchors() {
+	if v == nil || len(v.nodeAnchors) == 0 {
+		return
+	}
+	for id, ent := range v.nodeAnchors {
+		delete(v.nodeAnchors, id)
+		if ent != nil && ent.anchor.OnUnmount != nil {
+			ent.anchor.OnUnmount()
+		}
+	}
+}
+
+func (v *View) syncNodeAnchors() {
+	if v == nil || len(v.nodeAnchors) == 0 {
+		return
+	}
 	var toRun []*nodeAnchorEntry
-	for id, ent := range m {
+	for id, ent := range v.nodeAnchors {
 		if !v.nodeAlive(id) {
-			if ent.anchor.OnUnmount != nil {
+			delete(v.nodeAnchors, id)
+			if ent != nil && ent.anchor.OnUnmount != nil {
 				ent.anchor.OnUnmount()
 			}
-			delete(m, id)
 			continue
 		}
 		b, vis := v.nodeBoundsAndVisible(id)
@@ -87,7 +95,6 @@ func (v *View) syncNodeAnchors() {
 			toRun = append(toRun, ent)
 		}
 	}
-	nodeAnchorMu.Unlock()
 	for _, ent := range toRun {
 		ent.fn(&ent.anchor)
 	}

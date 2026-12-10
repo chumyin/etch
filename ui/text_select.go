@@ -26,6 +26,11 @@ func chainInputCB(slot *func(*InputEvent), fn func(*InputEvent)) {
 	}
 }
 
+type selectableState struct {
+	anchor   int
+	dragging bool
+}
+
 func (h Handle) Selectable(opts ...SelectableOpts) Handle {
 	if h.id == 0 || h.c == nil || h.c.v == nil {
 		return h
@@ -44,15 +49,14 @@ func (h Handle) Selectable(opts ...SelectableOpts) Handle {
 	}
 	h = h.Cursor(input.CursorText).Focusable()
 	in := v.ensureInteract(h.id)
-	var anchor int
-	var dragging bool
+	selState := Use(h.c, func() *selectableState { return &selectableState{} })
 	in.input.Opaque, in.opaque, in.hasInput = true, true, true
 	v.hdr(h.id).HitFlags |= uint16(hit.FlagOpaque)
 	v.hdr(h.id).Flags |= nodeFlagInteractive
 
 	endDrag := func(ev *InputEvent) {
-		if dragging {
-			dragging = false
+		if selState.dragging {
+			selState.dragging = false
 			ev.ReleaseCapture()
 		}
 	}
@@ -63,21 +67,21 @@ func (h Handle) Selectable(opts ...SelectableOpts) Handle {
 		}
 		v.setFocusedNode(h.id, FocusOpts{}, false)
 		runes := []rune(textStringOf(v, textID))
-		if dragging = ev.Clicks < 2; ev.Clicks >= 3 {
+		if selState.dragging = ev.Clicks < 2; ev.Clicks >= 3 {
 			setNodeSelectionRange(v, textID, 0, len(runes))
 		} else if ev.Clicks == 2 {
 			s, e := wordRangeAt(runes, pos)
 			setNodeSelectionRange(v, textID, s, e)
 		} else {
-			anchor = pos
+			selState.anchor = pos
 			setNodeSelectionRange(v, textID, pos, pos)
 			ev.SetCapture()
 		}
 		ev.PreventDefault()
 	})
 	chainInputCB(&in.input.OnPointerMove, func(ev *InputEvent) {
-		if pos, ok := textRuneAtLocalPoint(v, textID, h.id, ev.LocalX, ev.LocalY); dragging && ok {
-			setNodeSelectionRange(v, textID, anchor, pos)
+		if pos, ok := textRuneAtLocalPoint(v, textID, h.id, ev.LocalX, ev.LocalY); selState.dragging && ok {
+			setNodeSelectionRange(v, textID, selState.anchor, pos)
 		}
 	})
 	chainInputCB(&in.input.OnPointerUp, endDrag)
@@ -133,6 +137,7 @@ func setNodeSelectionRange(v *View, textID NodeID, start, end int) {
 	if hasSel := end > start; tx.selStart != start || tx.selEnd != end || tx.hasSel != hasSel {
 		tx.selStart, tx.selEnd, tx.hasSel = start, end, hasSel
 		v.markNodeDirty(textID, nodeDirtySubtreeEmit)
+		v.markEmitDirty()
 	}
 }
 

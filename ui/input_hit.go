@@ -8,8 +8,8 @@ import (
 func (v *View) hitTargetNode(reg hit.Region) NodeID { return v.resolveLiveNode(reg.NodeID, reg.Gen) }
 
 func (v *View) nodeLocalCoords(id NodeID, wx, wy float32) (float32, float32) {
-	if !v.asyncL2.Load() && v.surf != nil && v.surf.HitIndex() != nil && v.surf.WorkScene() != nil {
-		if lx, ly, ok := v.surf.HitIndex().WorldToLocal(uint64(id), float64(wx), float64(wy), v.surf.WorkScene().Transforms); ok {
+	if v.surf != nil {
+		if lx, ly, ok := v.surf.WorldToLocalNode(uint64(id), float64(wx), float64(wy)); ok {
 			return float32(lx), float32(ly)
 		}
 	}
@@ -94,18 +94,22 @@ func (v *View) updatePointerHover(hitID NodeID, ev input.SurfaceEvent) bool {
 }
 
 func (v *View) refreshLayoutHover(wx, wy float32) {
-	if !v.hasPointerPos || v.layoutHoverCount == 0 {
+	if !v.hasPointerPos || (len(v.layoutHoverNodes) == 0 && v.layoutHoverCount == 0) {
 		return
 	}
 	var nextBuf, prevBuf [16]NodeID
 	next, topModal := nextBuf[:0], v.topModalPortal()
-	for i := 1; i < v.nodeLen(); i++ {
-		id := NodeID(i)
-		if !v.hdr(id).isAlive() || v.hdr(id).InteractIdx == 0 {
+	outLH := v.layoutHoverNodes[:0]
+	for _, id := range v.layoutHoverNodes {
+		if !v.nodeAlive(id) || v.hdr(id).InteractIdx == 0 {
 			continue
 		}
 		in := v.interactSlot(v.hdr(id).InteractIdx)
-		if in.hasInput && in.input.OnLayoutHover != nil && (topModal == nil || v.isDescendantOrEqual(id, topModal.node)) {
+		if !in.hasInput || in.input.OnLayoutHover == nil {
+			continue
+		}
+		outLH = append(outLH, id)
+		if topModal == nil || v.isDescendantOrEqual(id, topModal.node) {
 			if b, vis := v.nodeBoundsAndVisible(id); vis.W > 0 && vis.H > 0 {
 				if x0, y0 := float32(b.X+vis.X), float32(b.Y+vis.Y); wx >= x0 && wx < x0+float32(vis.W) && wy >= y0 && wy < y0+float32(vis.H) {
 					next = append(next, id)
@@ -113,6 +117,8 @@ func (v *View) refreshLayoutHover(wx, wy float32) {
 			}
 		}
 	}
+	v.layoutHoverNodes = outLH
+	v.layoutHoverCount = len(outLH)
 	aux := v.inputAux(len(next) > 0)
 	if aux == nil || (len(next) == 0 && len(aux.layoutHoverChain) == 0) {
 		return

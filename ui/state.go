@@ -2,6 +2,7 @@ package ui
 
 import (
 	"math"
+	"reflect"
 	"sync"
 	"unsafe"
 )
@@ -128,6 +129,9 @@ func stateValueEqual[T any](a, b *T) bool {
 	case *ScopeID:
 		return *ap == *any(b).(*ScopeID)
 	default:
+		if rt := reflect.TypeOf(*a); rt != nil && rt.Comparable() {
+			return any(*a) == any(*b)
+		}
 		return false
 	}
 }
@@ -252,11 +256,28 @@ func (s *State[T]) detachLeaf(v *View, target uint64) {
 	}
 }
 
-func notifyColorLeaf(v *View, target uint64, val Color) {
+func packLeafTarget(id NodeID, gen uint32) uint64 {
+	return (uint64(gen) << 32) | uint64(uint32(id))
+}
+
+func unpackLeafTarget(target uint64) (NodeID, uint32) {
+	return NodeID(uint32(target)), uint32(target >> 32)
+}
+
+func notifyColorBgLeaf(v *View, target uint64, val Color) {
 	if v == nil {
 		return
 	}
-	v.enqueueColorLeaf(NodeID(target), val)
+	id, gen := unpackLeafTarget(target)
+	v.enqueueColorLeaf(id, gen, true, val)
+}
+
+func notifyColorFgLeaf(v *View, target uint64, val Color) {
+	if v == nil {
+		return
+	}
+	id, gen := unpackLeafTarget(target)
+	v.enqueueColorLeaf(id, gen, false, val)
 }
 
 func notifyScalarLeaf(v *View, target uint64, val float32) {
@@ -270,5 +291,6 @@ func notifyTextLeaf(v *View, target uint64, val string) {
 	if v == nil {
 		return
 	}
-	v.enqueueTextLeaf(NodeID(target), val)
+	id, gen := unpackLeafTarget(target)
+	v.enqueueTextLeaf(id, gen, val)
 }

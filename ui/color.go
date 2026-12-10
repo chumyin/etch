@@ -194,7 +194,10 @@ func WithAlpha(c *Ctx, col Color, alpha Float) Color {
 	return out
 }
 
-func mixColorSpace(a, b [4]float32, t float32, _ MixSpace) [4]float32 {
+func mixColorSpace(a, b [4]float32, t float32, sp MixSpace) [4]float32 {
+	if sp == MixOklab {
+		return scene.OklabPremulLerp(a, b, t)
+	}
 	return [4]float32{
 		a[0] + (b[0]-a[0])*t,
 		a[1] + (b[1]-a[1])*t,

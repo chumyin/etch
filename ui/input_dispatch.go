@@ -177,7 +177,10 @@ func (v *View) handleL1Event(e rt.Event) {
 	switch ev.Kind {
 	case input.PointerMove:
 		v.lastPointerX, v.lastPointerY, v.hasPointerPos = float32(ev.X), float32(ev.Y), true
-		if v.maybeStartDragOnMove(ev) || v.activeDrag.state.Active {
+		if v.maybeStartDragOnMove(ev, e.DropHits[:e.DropHitCount]) {
+			return
+		}
+		if v.activeDrag.state.Active {
 			v.stepInternalDrag(ev, false, e.DropHits[:e.DropHitCount])
 			return
 		}

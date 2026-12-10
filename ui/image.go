@@ -185,9 +185,7 @@ func AsyncImage(c *Ctx, key string, load func(context.Context) (image.Image, err
 	slot := Use(c, func() *asyncImageSlot { return &asyncImageSlot{} })
 	slot.mu.Lock()
 	if c != nil && c.v != nil && c.v.surf != nil && slot.cache == nil {
-		if ic, ok := any(c.v.surf).(interface{ ImageCache() *gpu.ImageCache }); ok {
-			slot.cache = ic.ImageCache()
-		}
+		slot.cache = c.v.surf.Resources().Images
 	}
 	changed := slot.key != key
 	slot.key = key

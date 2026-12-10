@@ -149,6 +149,7 @@ type emitWalkState struct {
 	scale          float32
 	accessOn       bool
 	devOn          bool
+	inExiting      bool
 	chromeMark     rt.SegmentMark
 	chromeIdx      int
 	dynamicXFDepth int
@@ -916,11 +917,13 @@ func (v *View) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 		return true
 	}
 	effZ := max(hdr.ZOrder, minZ)
+	prevExiting := ws.inExiting
+	exiting := prevExiting || hdr.Flags&nodeFlagExiting != 0
 	box, st, vis := v.box(id), v.sty(id), v.vis(id)
 	rect := geom.RectF{X: float64(box.AbsX), Y: float64(box.AbsY), W: float64(box.Rect[2]), H: float64(box.Rect[3])}
 
 	// Leaf Scope segment optimization (only when outside parent LayerOp spans).
-	if hdr.Kind == nodeScope && hdr.OwnedScope >= 2 && int(hdr.OwnedScope) < len(v.scopes) &&
+	if !exiting && hdr.Kind == nodeScope && hdr.OwnedScope >= 2 && int(hdr.OwnedScope) < len(v.scopes) &&
 		v.enc.CurrentSpan() == 0 && hdr.Flags&(nodeFlagPortal|nodeFlagAnchor) == 0 && v.nodeHasNoChrome(id, st, vis, hdr) {
 		v.childScopeCounter++
 		ss := &v.scopes[hdr.OwnedScope]
@@ -1099,7 +1102,7 @@ func (v *View) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 			tx.segValid, tx.segHasBnds = false, false
 		}
 	}
-	if hdr.Kind == nodeBox && v.enc.CurrentSpan() == 0 && !ws.accessOn && !ws.devOn {
+	if !exiting && hdr.Kind == nodeBox && v.enc.CurrentSpan() == 0 && !ws.accessOn && !ws.devOn {
 		if ds := v.draws[id]; v.isPureRetainedDrawLeaf(id, st, vis, hdr, ds) {
 			v.childScopeCounter++
 			scCtx := v.captureSegEmitCtx(ws.snap, ws.scale, hasClip, clip, ws.dynamicXFDepth > 0)
@@ -1323,7 +1326,7 @@ func (v *View) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 	}
 
 	in := v.nodeInteractIf(id)
-	if in != nil && in.hasHover {
+	if !exiting && in != nil && in.hasHover {
 		if bgItem.Gen == 0 && in.hover.Style.mask&styleBg != 0 && !vis.HasBrush && rect.W > 0 && rect.H > 0 {
 			bgItem = v.enc.FillRectBorder(rect, vis.Radii, [4]float32{}, 0, [4]float32{}, 0, scene.KindRect, scene.BucketUnified)
 			if ws.devOn && bgItem.Gen != 0 {
@@ -1357,21 +1360,23 @@ func (v *View) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 	if st.HasScroll {
 		if scrollNode = v.scrolls[id]; scrollNode != nil {
 			scrollChX, scrollChY = ensureScrollChannels(v, id, scrollNode)
-			v.enc.AddHit(hit.Region{
-				NodeID:     uint64(id),
-				Gen:        hdr.Gen,
-				Bounds:     rect,
-				Radii:      vis.Radii,
-				HitSlop:    box.HitSlop,
-				Cursor:     hdr.Cursor,
-				Flags:      hitFlags | hit.FlagScrollable,
-				ZOrder:     effZ,
-				ScrollChX:  uint32(scrollChX),
-				ScrollChY:  uint32(scrollChY),
-				HasHandler: in != nil,
-			})
+			if !exiting {
+				v.enc.AddHit(hit.Region{
+					NodeID:     uint64(id),
+					Gen:        hdr.Gen,
+					Bounds:     rect,
+					Radii:      vis.Radii,
+					HitSlop:    box.HitSlop,
+					Cursor:     hdr.Cursor,
+					Flags:      hitFlags | hit.FlagScrollable,
+					ZOrder:     effZ,
+					ScrollChX:  uint32(scrollChX),
+					ScrollChY:  uint32(scrollChY),
+					HasHandler: in != nil,
+				})
+			}
 		}
-	} else if hitFlags != 0 || in != nil {
+	} else if !exiting && (hitFlags != 0 || in != nil) {
 		hasHandler := in != nil && (in.hasInput || in.onClick != nil || in.onPointerDown != nil || in.onHover != nil || in.onKeyDown != nil || in.onFocus != nil || in.onBlur != nil || in.focusable)
 		v.enc.AddHit(hit.Region{
 			NodeID:     uint64(id),
@@ -1517,12 +1522,12 @@ func (v *View) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 	} else if hdr.ClipMode != ClipNone && childHasClip && rect.W > 0 && rect.H > 0 {
 		childClip = rectIntersectClip(childClip, rect)
 	}
-	if hdr.SparseMask&sparseDropTarget != 0 {
+	if !exiting && hdr.SparseMask&sparseDropTarget != 0 {
 		if dt, ok := v.dropTargets[id]; ok {
 			v.enc.AddDropTarget(uint64(id), hdr.Gen, dt.AcceptFormats)
 		}
 	}
-	if hdr.SparseMask&sparseHoverChannel != 0 {
+	if !exiting && hdr.SparseMask&sparseHoverChannel != 0 {
 		if hc, ok := v.hoverChannels[id]; ok && hc.ch.Valid() {
 			var stiff, damp, mass float32
 			if !hc.spec.Instant {
@@ -1575,7 +1580,9 @@ func (v *View) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 	}
 
 	// 6. Emit children (preserving ZOrder / negZ ordering cleanly).
+	ws.inExiting = exiting
 	childSkipped := v.emitChildrenZ(id, ws, effZ, childHasClip, childClip)
+	ws.inExiting = prevExiting
 	if st.HasScroll {
 		if childSkipped && hdr.Flags&nodeFlagViewport == 0 && (scrollChX.Valid() || scrollChY.Valid()) && scrollOverscan > 0 {
 			v.enc.AddViewport(rt.ViewportWindow{

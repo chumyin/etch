@@ -2,6 +2,7 @@ package ui
 
 import (
 	"reflect"
+	"slices"
 	"sync/atomic"
 )
 
@@ -179,4 +180,18 @@ func (c *Ctx) recordContextRead(keyID uint32) {
 		}
 	}
 	ss.ctxReads = append(ss.ctxReads, keyID)
+	propagateContextSubtreeRead(c.v, c.curScope, keyID)
+}
+
+func propagateContextSubtreeRead(v *View, from ScopeID, keyID uint32) {
+	if v == nil || from == 0 || int(from) >= len(v.scopes) {
+		return
+	}
+	for p := v.scopes[from].parent; p != 0 && int(p) < len(v.scopes); p = v.scopes[p].parent {
+		ps := &v.scopes[p]
+		if slices.Contains(ps.ctxSubtreeReads, keyID) {
+			break
+		}
+		ps.ctxSubtreeReads = append(ps.ctxSubtreeReads, keyID)
+	}
 }

@@ -557,13 +557,9 @@ func (dv DevView) AuditIdle() ctl.AuditIdleResult {
 	}
 	v.timersMu.Lock()
 	activeTimers := 0
-	for _, tm := range v.timers {
-		if tm != nil {
-			tm.mu.Lock()
-			if !tm.disposed && (!tm.oneShot || !tm.fired) {
-				activeTimers++
-			}
-			tm.mu.Unlock()
+	for _, tm := range v.timerHeap {
+		if tm != nil && !tm.disposed && (!tm.oneShot || !tm.fired) {
+			activeTimers++
 		}
 	}
 	v.timersMu.Unlock()

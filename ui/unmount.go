@@ -33,6 +33,11 @@ func (v *View) freeSubtreeRec(id NodeID) {
 	if mask&sparseNegZParent != 0 {
 		delete(v.negZParents, id)
 	}
+	v.detachNodeLeaves(id)
+	v.detachNodeAnchor(id)
+	if containsNodeID(v.hoverChain, id) || containsNodeID(v.inputAuxState.layoutHoverChain, id) {
+		v.removeFromHoverChains(id, true)
+	}
 	if h.TextIdx != 0 || h.InteractIdx != 0 || mask != 0 {
 		v.clearSparseNodeState(id, mask)
 	}
@@ -114,6 +119,7 @@ func (v *View) clearSparseNodeState(id NodeID, mask uint32) {
 		delSparse(v.svgs, id)
 	}
 	if mask&sparseScroll != 0 {
+		v.releaseScrollNodeChannels(id)
 		delSparse(v.scrolls, id)
 	}
 	if mask&sparseViewport != 0 {
@@ -182,11 +188,9 @@ func (v *View) freeScope(scID ScopeID) {
 	if v.surf != nil {
 		for i := range ss.motions {
 			if ch := ss.motions[i].ch; ch.Valid() {
-				if v.settleScopes != nil {
-					if e, ok := v.settleScopes[ch]; ok && e.scope == scID {
-						delete(v.settleScopes, ch)
-					}
-				}
+				v.clearSettleScope(ch)
+				v.clearSettleCallback(ch)
+				v.unregisterDrivenChan(ch)
 				v.surf.ReleaseChannel(ch)
 			}
 		}

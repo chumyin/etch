@@ -66,8 +66,16 @@ func TextState(c *Ctx, state *State[string], styles ...TextStyle) Handle {
 		s = state.Peek()
 	}
 	h := buildTextNode(c, s, state, nil, st)
-	if h.id != 0 && state != nil {
-		state.attachLeaf(h.c.v, uint64(h.id), notifyTextLeaf)
+	if h.id != 0 {
+		if state != nil {
+			target := packLeafTarget(h.id, h.c.v.hdr(h.id).Gen)
+			h.c.v.setNodeLeafUnsub(h.id, 1, func(v *View) {
+				state.detachLeaf(v, target)
+			})
+			state.attachLeaf(h.c.v, target, notifyTextLeaf)
+		} else {
+			h.c.v.setNodeLeafUnsub(h.id, 1, nil)
+		}
 	}
 	return h
 }
@@ -93,6 +101,9 @@ func buildTextNode(c *Ctx, s string, st *State[string], src *text.Source, style 
 	srcVer := tx.srcVer
 	if src != nil {
 		srcVer = src.Version()
+	}
+	if st == nil && tx.st != nil {
+		v.setNodeLeafUnsub(h.id, 1, nil)
 	}
 	if !reused || tx.style != style || tx.st != st || tx.src != src || (src == nil && tx.str != s) || (src != nil && tx.srcVer != srcVer) {
 		tx.st, tx.src, tx.style, tx.dirty = st, src, style, true

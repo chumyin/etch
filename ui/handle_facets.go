@@ -1,6 +1,8 @@
 package ui
 
 import (
+	"slices"
+
 	"github.com/ekesti/etch/rt/hit"
 	"github.com/ekesti/etch/sys/input"
 )
@@ -24,6 +26,12 @@ func (v *View) ensureTransform(id NodeID) *transformNodeState {
 	return tr
 }
 
+func addSparseNodeID(list *[]NodeID, id NodeID) {
+	if id != 0 && !slices.Contains(*list, id) {
+		*list = append(*list, id)
+	}
+}
+
 func (v *View) markSemanticEmitDirty(id NodeID) {
 	v.hdr(id).Dirty |= nodeDirtySubtreeEmit
 	v.propagateEmitDirtyUp(id)
@@ -40,6 +48,7 @@ func (h Handle) Input(inp Input) Handle {
 	if hadLH != hasLH {
 		if hasLH {
 			v.layoutHoverCount++
+			addSparseNodeID(&v.layoutHoverNodes, h.id)
 		} else {
 			v.layoutHoverCount = max(v.layoutHoverCount-1, 0)
 		}
@@ -98,11 +107,12 @@ func (h Handle) setInteract(f hit.NodeFlags, fn func(*interactNodeState)) Handle
 	}
 	return h
 }
-func (v *View) syncShortcutDelta(in *interactNodeState, wasCap bool) {
+func (v *View) syncShortcutDelta(id NodeID, in *interactNodeState, wasCap bool) {
 	nowCap := in.captureShortcuts || (in.hasFocusNode && in.focusNode.CaptureShortcuts)
 	if wasCap != nowCap {
 		if nowCap {
 			v.shortcutCapCount++
+			addSparseNodeID(&v.shortcutCaptureNodes, id)
 		} else {
 			v.shortcutCapCount = max(v.shortcutCapCount-1, 0)
 		}
@@ -158,9 +168,10 @@ func (h Handle) FocusNode(fn FocusNode) Handle {
 		in := v.ensureInteract(h.id)
 		wasCap := in.captureShortcuts || (in.hasFocusNode && in.focusNode.CaptureShortcuts)
 		in.focusNode, in.hasFocusNode, in.focusable = fn, true, true
-		v.syncShortcutDelta(in, wasCap)
+		v.syncShortcutDelta(h.id, in, wasCap)
 		if fn.Trap {
 			v.hasFocusTraps = true
+			addSparseNodeID(&v.focusTrapNodes, h.id)
 		}
 		v.hdr(h.id).HitFlags |= uint16(hit.FlagFocusable)
 		v.focusOrderDirty = true
@@ -192,6 +203,7 @@ func (h Handle) FocusTrap() Handle {
 	if h.ok() {
 		h.c.v.hdr(h.id).Flags |= nodeFlagFocusTrap
 		h.c.v.hasFocusTraps = true
+		addSparseNodeID(&h.c.v.focusTrapNodes, h.id)
 		h.c.v.focusOrderDirty = true
 	}
 	return h
@@ -202,7 +214,7 @@ func (h Handle) CaptureShortcuts(on bool) Handle {
 		in := v.ensureInteract(h.id)
 		wasCap := in.captureShortcuts || (in.hasFocusNode && in.focusNode.CaptureShortcuts)
 		in.captureShortcuts = on
-		v.syncShortcutDelta(in, wasCap)
+		v.syncShortcutDelta(h.id, in, wasCap)
 	}
 	return h
 }
@@ -271,14 +283,36 @@ func (h Handle) setColorFacet(col Color, isBg bool) Handle {
 	} else {
 		v.vis(h.id).FgRGBA, v.vis(h.id).HasFg = col.Premul(), true
 	}
+	leafKey := uint8(3)
+	if isBg {
+		leafKey = 2
+	}
+	attachedLeaf := false
 	if col.handle != 0 {
-		cb := v.colorBinds[h.id]
-		if isBg {
-			cb.bg = col
+		if expr, ok := h.c.colorExprAt(col.handle); ok && expr.kind == colorExprState && expr.baseState != nil {
+			st := expr.baseState
+			target := packLeafTarget(h.id, v.hdr(h.id).Gen)
+			notifyFn := notifyColorFgLeaf
+			if isBg {
+				notifyFn = notifyColorBgLeaf
+			}
+			v.setNodeLeafUnsub(h.id, leafKey, func(view *View) {
+				st.detachLeaf(view, target)
+			})
+			st.attachLeaf(v, target, notifyFn)
+			attachedLeaf = true
 		} else {
-			cb.fg = col
+			cb := v.colorBinds[h.id]
+			if isBg {
+				cb.bg = col
+			} else {
+				cb.fg = col
+			}
+			setNodeSparse(v, h.id, sparseColorBind, &v.colorBinds, cb)
 		}
-		setNodeSparse(v, h.id, sparseColorBind, &v.colorBinds, cb)
+	}
+	if !attachedLeaf {
+		v.setNodeLeafUnsub(h.id, leafKey, nil)
 	}
 	v.markVisualFacetDirty(h.id)
 	return h

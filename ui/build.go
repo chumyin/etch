@@ -200,8 +200,13 @@ func (v *View) runScopeBuild(c *Ctx, scID ScopeID, force bool) {
 		for i := range ss.motions {
 			if ss.motions[i].used {
 				out = append(out, ss.motions[i])
-			} else if v.surf != nil && ss.motions[i].ch.Valid() {
-				v.surf.ReleaseChannel(ss.motions[i].ch)
+			} else if ss.motions[i].ch.Valid() {
+				v.clearSettleScope(ss.motions[i].ch)
+				v.unregisterDrivenChan(ss.motions[i].ch)
+				v.clearSettleCallback(ss.motions[i].ch)
+				if v.surf != nil {
+					v.surf.ReleaseChannel(ss.motions[i].ch)
+				}
 			}
 		}
 		if len(out) < len(ss.motions) {
@@ -293,7 +298,7 @@ func (v *View) enqueueDirtyScope(scope ScopeID) {
 	v.dirtyMu.Unlock()
 	v.needsBuild.Store(true)
 	v.wakeL2()
-	if v.surf != nil {
+	if v.surf != nil && !v.asyncL2.Load() {
 		v.surf.RequestWake()
 	}
 }

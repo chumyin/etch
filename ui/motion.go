@@ -56,12 +56,26 @@ func (c *Ctx) acquireMotionSlot(kind rt.ChannelKind, initial float32) (*motionSl
 		nk = derivePathSlotKey(fr.pathHash, 0x02, fr.motionOrd, fr.keyDepth > 0)
 	}
 	idx := -1
-	if cur := ss.motionCursor; cur < len(ss.motions) && ss.motions[cur].key == nk {
+	if cur := ss.motionCursor; cur < len(ss.motions) && ss.motions[cur].key == nk && !ss.motions[cur].used {
 		idx = cur
-	} else if m, ok := ss.motionIndex[nk]; ok && m < len(ss.motions) && ss.motions[m].key == nk {
+	} else if m, ok := ss.motionIndex[nk]; ok && m < len(ss.motions) && ss.motions[m].key == nk && !ss.motions[m].used {
 		idx = m
-	} else if ss.motionIndex == nil {
-		idx = slices.IndexFunc(ss.motions, func(m motionSlot) bool { return m.key == nk })
+	} else {
+		for i := range ss.motions {
+			if ss.motions[i].key == nk && !ss.motions[i].used {
+				idx = i
+				break
+			}
+		}
+	}
+	if idx < 0 {
+		for dupOrd := uint32(1); slices.IndexFunc(ss.motions, func(m motionSlot) bool { return m.key == nk && m.used }) >= 0; dupOrd++ {
+			nk = derivePathSlotKey(uint64(nk), 0x03, dupOrd, true)
+			if j := slices.IndexFunc(ss.motions, func(m motionSlot) bool { return m.key == nk && !m.used }); j >= 0 {
+				idx = j
+				break
+			}
+		}
 	}
 	isNew := idx < 0
 	if isNew {
@@ -81,7 +95,10 @@ func (c *Ctx) acquireMotionSlot(kind rt.ChannelKind, initial float32) (*motionSl
 	sl.used = true
 	if !sl.ch.Valid() {
 		if v.surf != nil {
-			sl.ch = v.surf.CreateChannel(kind, initial)
+			var seq uint64
+			sl.ch, seq = v.surf.CreateChannelSeq(kind, initial)
+			sl.pendingVal = initial
+			sl.pendingCmdSeq = seq
 		}
 		sl.kind, sl.curVal, isNew = kind, initial, true
 	} else if v.surf != nil {
@@ -115,15 +132,22 @@ func StateFloat(c *Ctx, st *State[float32]) Float {
 	if sl, _ := c.acquireMotionSlot(rt.ChanConst, val); sl != nil && sl.ch.Valid() {
 		ch = sl.ch
 		if !almostEqual32(sl.curVal, val) {
-			if c.v.surf.SetChannel(ch, val) {
-				sl.pendingVal = val
-				sl.pendingCmdSeq = c.v.surf.CmdHeadSeq()
-			}
+			sl.pendingVal = val
+			sl.pendingCmdSeq = c.v.surf.SetChannelSeq(ch, val)
 			sl.curVal = val
 		}
 		st.attachLeaf(c.v, uint64(ch), notifyFloatChannelLeaf)
 	}
 	return Float{val: val, handle: c.allocFloatExpr(floatExpr{kind: floatExprState, state: st, ch: ch, val: val})}
+}
+
+func transitionSpecChanged(a, b TransitionSpec) bool {
+	return a.Duration != b.Duration ||
+		a.Delay != b.Delay ||
+		a.Bezier != b.Bezier ||
+		a.Instant != b.Instant ||
+		a.NoProportionalReverse != b.NoProportionalReverse ||
+		(a.Curve == nil) != (b.Curve == nil)
 }
 
 func animateMotionFloat(c *Ctx, kind rt.ChannelKind, initial, target float32, instant bool, spec rt.AnimSpec, drivesScope bool) Float {
@@ -138,20 +162,28 @@ func animateMotionFloat(c *Ctx, kind rt.ChannelKind, initial, target float32, in
 		return Float{val: target}
 	}
 	sl.drivesScope = sl.drivesScope || drivesScope
+	specChanged := !isNew && ((kind == rt.ChanSpring && sl.springSpec != spec.Spring) || (kind == rt.ChanTransition && transitionSpecChanged(sl.transSpec, spec.Transition)))
 	if instant {
-		if !almostEqual32(sl.curVal, target) || !almostEqual32(sl.target, target) {
-			if c.v.surf.SetChannel(sl.ch, target) {
-				sl.pendingVal = target
-				sl.pendingCmdSeq = c.v.surf.CmdHeadSeq()
-			}
+		if !almostEqual32(sl.curVal, target) || !almostEqual32(sl.target, target) || specChanged {
+			sl.pendingVal = target
+			sl.pendingCmdSeq = c.v.surf.SetChannelSeq(sl.ch, target)
 		}
 		sl.curVal, sl.snapped = target, true
-	} else if (isNew && !almostEqual32(initial, target)) || (!isNew && !almostEqual32(sl.target, target)) {
-		c.v.surf.AnimateChannel(sl.ch, target, spec)
+	} else if (isNew && !almostEqual32(initial, target)) || (!isNew && (!almostEqual32(sl.target, target) || sl.snapped || specChanged)) {
+		sl.pendingVal = sl.curVal
+		sl.pendingCmdSeq = c.v.surf.AnimateChannelSeq(sl.ch, target, spec)
+		sl.snapped = false
 	}
 	sl.target = target
-	if drivesScope && !almostEqual32(sl.curVal, target) {
-		c.v.enqueueDirtyScope(c.curScope)
+	sl.springSpec = spec.Spring
+	sl.transSpec = spec.Transition
+	if drivesScope {
+		if !instant && !almostEqual32(sl.curVal, target) {
+			c.v.registerDrivenChan(sl.ch, c.curScope, sl.curVal)
+			c.v.surf.RequestWake()
+		} else {
+			c.v.unregisterDrivenChan(sl.ch)
+		}
 	}
 	return Float{val: sl.curVal, handle: c.allocFloatExpr(floatExpr{kind: floatExprChannel, ch: sl.ch, val: sl.curVal})}
 }
@@ -189,20 +221,16 @@ func Tween(c *Ctx, active bool, from, to float32, spec motion.TweenSpec, resetKe
 			rest = to
 		}
 		if isNew || !almostEqual32(sl.curVal, rest) || !almostEqual32(sl.target, rest) {
-			if c.v.surf.SetChannel(sl.ch, rest) {
-				sl.pendingVal = rest
-				sl.pendingCmdSeq = c.v.surf.CmdHeadSeq()
-			}
+			sl.pendingVal = rest
+			sl.pendingCmdSeq = c.v.surf.SetChannelSeq(sl.ch, rest)
 			sl.curVal = rest
 		}
 		sl.target, sl.tweenReset, sl.tweenDur, sl.tweenDelay, sl.tweenBezier = rest, resetKey, spec.Duration, spec.Delay, spec.Bezier
 	} else if isNew || sl.tweenReset != resetKey || sl.tweenDur != spec.Duration || sl.tweenDelay != spec.Delay || sl.tweenBezier != spec.Bezier || !almostEqual32(sl.target, to) {
 		sl.target, sl.tweenReset, sl.tweenDur, sl.tweenDelay, sl.tweenBezier, sl.curVal = to, resetKey, spec.Duration, spec.Delay, spec.Bezier, from
-		if c.v.surf.SetChannel(sl.ch, from) {
-			sl.pendingVal = from
-			sl.pendingCmdSeq = c.v.surf.CmdHeadSeq()
-		}
-		c.v.surf.AnimateChannel(sl.ch, to, rt.AnimSpec{Kind: rt.ChanTween, Tween: spec})
+		sl.pendingVal = from
+		_ = c.v.surf.SetChannelSeq(sl.ch, from)
+		sl.pendingCmdSeq = c.v.surf.AnimateChannelSeq(sl.ch, to, rt.AnimSpec{Kind: rt.ChanTween, Tween: spec})
 	}
 	return Float{val: sl.curVal, handle: c.allocFloatExpr(floatExpr{kind: floatExprChannel, ch: sl.ch, val: sl.curVal})}
 }
@@ -340,37 +368,75 @@ func (s *SpringState) Float(c *Ctx) Float {
 }
 
 type settleObserver struct {
-	ch           rt.ChannelID
-	target       float32
-	armed, fired bool
+	v      *View
+	ch     rt.ChannelID
+	target float32
+	armed  bool
+	fired  bool
+	fn     func()
+}
+
+func (o *settleObserver) Dispose() {
+	if o == nil || o.v == nil || !o.ch.Valid() {
+		return
+	}
+	o.v.clearSettleCallback(o.ch)
+	if o.v.surf != nil {
+		if _, hasScope := o.v.settleScopes[o.ch]; !hasScope {
+			o.v.surf.SetNotifySettleSeq(o.ch, false)
+		}
+	}
+	o.ch = 0
 }
 
 func OnSettle(c *Ctx, f Float, fn func()) {
-	if c == nil || fn == nil {
+	if c == nil || c.v == nil || c.v.surf == nil || fn == nil {
 		return
 	}
-	ch, _, ok := c.v.resolveFloatChannel(f, c)
+	ch, curVal, ok := c.v.resolveFloatChannel(f, c)
 	if !ok || !ch.Valid() {
 		return
 	}
-	obs := Use(c, func() *settleObserver { return &settleObserver{ch: ch} })
-	if obs.ch != ch {
-		obs.ch, obs.fired, obs.armed = ch, false, false
+	target := curVal
+	var pendingSeq uint64
+	if sc := c.curScope; int(sc) < len(c.v.scopes) {
+		if i := slices.IndexFunc(c.v.scopes[sc].motions, func(m motionSlot) bool { return m.ch == ch }); i >= 0 {
+			m := &c.v.scopes[sc].motions[i]
+			target = m.target
+			pendingSeq = m.pendingCmdSeq
+		}
 	}
+	obs := Use(c, func() *settleObserver { return &settleObserver{v: c.v, ch: ch, target: target} })
+	if obs.ch != ch {
+		obs.Dispose()
+		obs.v, obs.ch, obs.target, obs.armed, obs.fired = c.v, ch, target, false, false
+	} else if !almostEqual32(obs.target, target) {
+		obs.target = target
+		obs.armed, obs.fired = false, false
+	}
+	obs.fn = fn
 	if obs.fired {
 		return
 	}
-	if i := slices.IndexFunc(c.v.scopes[c.curScope].motions, func(m motionSlot) bool { return m.ch == ch }); i >= 0 {
-		obs.target = c.v.scopes[c.curScope].motions[i].target
+	pendingInFlight := pendingSeq != 0 && c.v.surf.CmdDrainedSeq() < pendingSeq
+	if val, valid := c.v.surf.ChannelBank().Value(ch); valid && !pendingInFlight && almostEqual32(val, obs.target) {
+		obs.fired = true
+		c.v.clearSettleCallback(ch)
+		fn()
+		return
 	}
-	if val, valid := c.v.surf.ChannelBank().Value(ch); valid {
-		if obs.armed && almostEqual32(val, obs.target) {
-			obs.fired = true
-			fn()
-			return
-		}
+	if !obs.armed {
 		obs.armed = true
-		c.v.enqueueDirtyScope(c.curScope)
+		c.v.registerSettleCallback(ch, c.curScope, func() {
+			if obs.fired || obs.ch != ch {
+				return
+			}
+			obs.fired = true
+			if obs.fn != nil {
+				obs.fn()
+			}
+		})
+		c.v.surf.SetNotifySettleSeq(ch, true)
 	}
 }
 

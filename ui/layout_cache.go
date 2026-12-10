@@ -392,28 +392,6 @@ func (v *View) scrollOffsetForLayout(id NodeID) (sx, sy float32) {
 	if id == 0 || sn == nil {
 		return 0, 0
 	}
-	if v.asyncL2.Load() {
-		if sn.state != nil {
-			sn.state.mu.Lock()
-			if sn.state.pendingSync {
-				sx, sy = sn.state.offset[0], sn.state.offset[1]
-				sn.hasVPScroll = false
-				sn.state.mu.Unlock()
-				return sx, sy
-			}
-			sn.state.mu.Unlock()
-		}
-		if sn.hasVPScroll {
-			return sn.vpScrollX, sn.vpScrollY
-		}
-		if sn.state != nil {
-			sn.state.mu.Lock()
-			sx, sy = sn.state.offset[0], sn.state.offset[1]
-			sn.state.mu.Unlock()
-			return sx, sy
-		}
-		return 0, 0
-	}
 	if sn.state != nil {
 		return sn.state.Offset()
 	}
@@ -426,11 +404,6 @@ func (v *View) scrollOffsetForLayout(id NodeID) (sx, sy float32) {
 			sy, _ = bank.Value(sn.chY)
 		}
 		return sx, sy
-	}
-	if sn.state != nil {
-		sn.state.mu.Lock()
-		sx, sy = sn.state.offset[0], sn.state.offset[1]
-		sn.state.mu.Unlock()
 	}
 	return sx, sy
 }

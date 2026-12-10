@@ -24,7 +24,7 @@ type ScrollState struct {
 	contentW, contentH   float32
 	viewportW, viewportH float32
 	pendPos, pendDelta   bool
-	pendingSync          bool
+	pendingCmdSeq        [2]uint64
 	pendP, pendD         [2]float32
 }
 
@@ -75,6 +75,14 @@ func (s *ScrollState) releaseLocked() {
 	s.v, s.ch, s.normCh, s.progCh, s.max = nil, [2]rt.ChannelID{}, [2]rt.ChannelID{}, [2]rt.ChannelID{}, [2]float32{}
 }
 
+func (s *ScrollState) Dispose() {
+	if s != nil {
+		s.mu.Lock()
+		s.releaseLocked()
+		s.mu.Unlock()
+	}
+}
+
 func (s *ScrollState) detach(v *View) {
 	if s != nil {
 		s.mu.Lock()
@@ -121,28 +129,25 @@ func (s *ScrollState) Offset() (x, y float32) {
 	defer s.mu.Unlock()
 	out := s.offset
 	if s.v != nil && s.v.surf != nil && !s.v.detached.Load() {
-		synced := true
+		drained := s.v.surf.CmdDrainedSeq()
+		bank := s.v.surf.ChannelBank()
 		masks := [2]ScrollAxes{ScrollHorizontal, ScrollVertical}
 		for a := range 2 {
 			if s.axes != 0 && s.axes&masks[a] == 0 {
 				continue
 			}
-			if val, ok := s.v.surf.ChannelBank().Value(s.ch[a]); s.ch[a].Valid() && ok {
-				if s.pendingSync {
-					clamped := min(max(s.offset[a], 0), s.max[a])
-					if val != s.offset[a] && val != clamped {
-						synced = false
-					} else {
-						out[a] = val
-					}
-				} else {
-					out[a] = val
-				}
+			if !s.ch[a].Valid() {
+				continue
 			}
-		}
-		if s.pendingSync && synced {
-			s.pendingSync = false
-			s.offset = out
+			if s.pendingCmdSeq[a] != 0 && drained < s.pendingCmdSeq[a] {
+				out[a] = s.offset[a]
+				continue
+			}
+			s.pendingCmdSeq[a] = 0
+			if val, ok := bank.Value(s.ch[a]); ok {
+				out[a] = val
+				s.offset[a] = val
+			}
 		}
 	}
 	return out[0], out[1]
@@ -164,7 +169,7 @@ func (s *ScrollState) ViewportSize() (float32, float32) {
 	return s.viewportW, s.viewportH
 }
 
-func (s *ScrollState) move(x, y float32, delta bool) {
+func (s *ScrollState) move(x, y float32, delta, animate bool) {
 	if s == nil {
 		return
 	}
@@ -191,9 +196,15 @@ func (s *ScrollState) move(x, y float32, delta bool) {
 	for a := range 2 {
 		if s.axes == 0 || s.axes&masks[a] != 0 {
 			s.offset[a] = cXY[a]
-			s.pendingSync = true
 			if s.v.surf != nil && !s.v.detached.Load() && s.ch[a].Valid() {
-				s.v.surf.SetChannel(s.ch[a], cXY[a])
+				if animate {
+					s.pendingCmdSeq[a] = s.v.surf.AnimateChannelSeq(s.ch[a], cXY[a], rt.AnimSpec{
+						Kind:   rt.ChanSpring,
+						Spring: motion.SpringSpec{Stiffness: 320, Damping: 32, Mass: 1},
+					})
+				} else {
+					s.pendingCmdSeq[a] = s.v.surf.SetChannelSeq(s.ch[a], cXY[a])
+				}
 			}
 		}
 	}
@@ -201,15 +212,15 @@ func (s *ScrollState) move(x, y float32, delta bool) {
 		s.v.markLayoutDirty()
 	}
 }
-func (s *ScrollState) ScrollTo(x, y float32)   { s.move(x, y, false) }
-func (s *ScrollState) AnimateTo(x, y float32)  { s.move(x, y, false) }
-func (s *ScrollState) ScrollBy(dx, dy float32) { s.move(dx, dy, true) }
+func (s *ScrollState) ScrollTo(x, y float32)   { s.move(x, y, false, false) }
+func (s *ScrollState) AnimateTo(x, y float32)  { s.move(x, y, false, true) }
+func (s *ScrollState) ScrollBy(dx, dy float32) { s.move(dx, dy, true, false) }
 func (s *ScrollState) ApplyScroll(dx, dy float32, phase input.ScrollPhase, precise bool, _ float64) {
 	if s == nil {
 		return
 	}
 	s.mu.Lock()
-	s.pendingSync = false
+	s.pendingCmdSeq = [2]uint64{}
 	defer s.mu.Unlock()
 	if s.v == nil || s.v.surf == nil || s.v.detached.Load() {
 		return
@@ -276,7 +287,7 @@ func updateScrollBounds(v *View, id NodeID, contentW, contentH, vpW, vpH float32
 		}
 		if clamped := min(max(st.offset[a], 0), maxXY[a]); clamped != st.offset[a] {
 			st.offset[a] = clamped
-			st.pendingSync = false
+			st.pendingCmdSeq[a] = 0
 		}
 	}
 	st.contentW, st.contentH, st.viewportW, st.viewportH = contentW, contentH, vpW, vpH

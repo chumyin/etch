@@ -1,17 +1,10 @@
 package ui
 
-import (
-	"slices"
-	"sync"
-	"time"
-)
+import "time"
 
 type scheduledTimerSlot struct {
-	mu       sync.Mutex
 	view     *View
-	timer    *time.Timer
-	stopCh   chan struct{}
-	gen      uint64
+	heapIdx  int
 	delay    time.Duration
 	interval time.Duration
 	deadline time.Duration
@@ -19,36 +12,41 @@ type scheduledTimerSlot struct {
 	oneShot  bool
 	fired    bool
 	disposed bool
+	inHeap   bool
 }
 
 func (s *scheduledTimerSlot) disarm() {
-	s.mu.Lock()
-	s.gen++
+	if s == nil {
+		return
+	}
 	v := s.view
-	if s.timer != nil {
-		s.timer.Stop()
-		s.timer = nil
+	if v == nil {
+		s.delay, s.interval, s.deadline, s.fn, s.fired = 0, 0, 0, nil, false
+		return
 	}
-	if s.stopCh != nil {
-		close(s.stopCh)
-		s.stopCh = nil
-	}
-	s.delay = 0
-	s.interval = 0
-	s.deadline = 0
-	s.fired = false
-	s.fn = nil
-	s.mu.Unlock()
-	if v != nil {
-		v.unregisterTimer(s)
-	}
+	v.timersMu.Lock()
+	v.removeTimerHeapLocked(s)
+	s.delay, s.interval, s.deadline, s.fn, s.fired = 0, 0, 0, nil, false
+	v.armTimerSchedulerLocked()
+	v.timersMu.Unlock()
 }
 
 func (s *scheduledTimerSlot) Dispose() {
-	s.mu.Lock()
+	if s == nil {
+		return
+	}
+	v := s.view
+	if v == nil {
+		s.disposed = true
+		s.fn = nil
+		return
+	}
+	v.timersMu.Lock()
 	s.disposed = true
-	s.mu.Unlock()
-	s.disarm()
+	v.removeTimerHeapLocked(s)
+	s.delay, s.interval, s.deadline, s.fn, s.fired = 0, 0, 0, nil, false
+	v.armTimerSchedulerLocked()
+	v.timersMu.Unlock()
 }
 
 func (s *scheduledTimerSlot) sync(active bool, v *View, delay, repeat time.Duration, oneShot bool, fn func()) {
@@ -56,145 +54,223 @@ func (s *scheduledTimerSlot) sync(active bool, v *View, delay, repeat time.Durat
 		s.disarm()
 		return
 	}
-	v.registerTimer(s)
-	now := v.virtualNow()
-
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	v.timersMu.Lock()
+	if s.view != nil && s.view != v {
+		s.view.timersMu.Unlock()
+		s.disarm()
+		v.timersMu.Lock()
+	}
 	s.view = v
 	s.disposed = false
 	s.oneShot = oneShot
 	s.fn = fn
 	if oneShot && s.fired && s.delay == delay {
+		v.timersMu.Unlock()
 		return
 	}
-	needArm := s.delay != delay || s.interval != repeat || (oneShot && s.fired) || (s.deadline == 0 && s.timer == nil && s.stopCh == nil)
-	if !needArm {
-		return
-	}
-	if s.timer != nil {
-		s.timer.Stop()
-		s.timer = nil
-	}
-	if s.stopCh != nil {
-		close(s.stopCh)
-		s.stopCh = nil
-	}
-	s.gen++
-	gen := s.gen
-	s.delay = delay
-	s.interval = repeat
-	s.deadline = now + delay
-	s.fired = false
-
-	// Live OS windows wake on wall-clock timers; headless/virtual Views advance deterministically in StepFrame.
-	if v.surf != nil && !v.surf.HasConn() {
-		return
-	}
-	stopCh := make(chan struct{})
-	s.stopCh = stopCh
-	if oneShot {
-		s.timer = time.AfterFunc(delay, func() {
-			s.fire(v, gen, true)
-		})
-	} else {
-		go func() {
-			tk := time.NewTicker(repeat)
-			defer tk.Stop()
-			for {
-				select {
-				case <-stopCh:
-					return
-				case <-tk.C:
-					if !s.fire(v, gen, false) {
-						return
-					}
-				}
-			}
-		}()
-	}
-}
-
-func (s *scheduledTimerSlot) fire(v *View, gen uint64, oneShot bool) bool {
-	s.mu.Lock()
-	if s.disposed || s.gen != gen || (oneShot && s.fired) || v == nil || v.detached.Load() {
-		s.mu.Unlock()
-		return false
-	}
-	if oneShot {
-		s.fired = true
-		s.timer = nil
-	}
-	cb := s.fn
-	s.mu.Unlock()
-	if cb != nil {
-		v.Post(cb)
-	}
-	return true
-}
-
-func (v *View) registerTimer(s *scheduledTimerSlot) {
-	v.timersMu.Lock()
-	if !slices.Contains(v.timers, s) {
-		v.timers = append(v.timers, s)
+	needArm := !s.inHeap || s.delay != delay || s.interval != repeat || (oneShot && s.fired) || s.deadline == 0
+	if needArm {
+		now := v.currentTimerNowLocked()
+		s.delay = delay
+		s.interval = repeat
+		s.deadline = now + delay
+		s.fired = false
+		if s.inHeap {
+			v.siftUpTimerLocked(s.heapIdx)
+			v.siftDownTimerLocked(s.heapIdx)
+		} else {
+			s.heapIdx = len(v.timerHeap)
+			s.inHeap = true
+			v.timerHeap = append(v.timerHeap, s)
+			v.siftUpTimerLocked(s.heapIdx)
+		}
+		v.armTimerSchedulerLocked()
 	}
 	v.timersMu.Unlock()
 }
 
-func (v *View) unregisterTimer(s *scheduledTimerSlot) {
-	v.timersMu.Lock()
-	if idx := slices.Index(v.timers, s); idx >= 0 {
-		v.timers = slices.Delete(v.timers, idx, idx+1)
-	}
-	v.timersMu.Unlock()
-}
-
-func (v *View) virtualNow() time.Duration {
-	v.timersMu.Lock()
+func (v *View) currentTimerNowLocked() time.Duration {
 	now := v.vNow
-	v.timersMu.Unlock()
+	if ns := time.Duration(v.frameNow.Load()); ns > now {
+		now = ns
+	}
+	if v.surf != nil && v.surf.HasConn() {
+		if wall := time.Since(v.baseTime); wall > now {
+			now = wall
+		}
+	}
 	return now
 }
 
+func (v *View) siftUpTimerLocked(idx int) {
+	h := v.timerHeap
+	item := h[idx]
+	for idx > 0 {
+		parent := (idx - 1) >> 1
+		if h[parent].deadline <= item.deadline {
+			break
+		}
+		h[idx] = h[parent]
+		h[idx].heapIdx = idx
+		idx = parent
+	}
+	h[idx] = item
+	item.heapIdx = idx
+}
+
+func (v *View) siftDownTimerLocked(idx int) {
+	h := v.timerHeap
+	n := len(h)
+	item := h[idx]
+	for {
+		left := idx*2 + 1
+		if left >= n {
+			break
+		}
+		smallest := left
+		if right := left + 1; right < n && h[right].deadline < h[left].deadline {
+			smallest = right
+		}
+		if item.deadline <= h[smallest].deadline {
+			break
+		}
+		h[idx] = h[smallest]
+		h[idx].heapIdx = idx
+		idx = smallest
+	}
+	h[idx] = item
+	item.heapIdx = idx
+}
+
+func (v *View) removeTimerHeapLocked(s *scheduledTimerSlot) {
+	if !s.inHeap {
+		return
+	}
+	idx := s.heapIdx
+	last := len(v.timerHeap) - 1
+	if idx < 0 || idx > last || v.timerHeap[idx] != s {
+		s.inHeap, s.heapIdx = false, -1
+		return
+	}
+	if idx != last {
+		v.timerHeap[idx] = v.timerHeap[last]
+		v.timerHeap[idx].heapIdx = idx
+		v.timerHeap[last] = nil
+		v.timerHeap = v.timerHeap[:last]
+		v.siftUpTimerLocked(idx)
+		v.siftDownTimerLocked(idx)
+	} else {
+		v.timerHeap[last] = nil
+		v.timerHeap = v.timerHeap[:last]
+	}
+	s.inHeap = false
+	s.heapIdx = -1
+}
+
+func (v *View) armTimerScheduler() {
+	if v == nil {
+		return
+	}
+	v.timersMu.Lock()
+	v.armTimerSchedulerLocked()
+	v.timersMu.Unlock()
+}
+
+func (v *View) armTimerSchedulerLocked() {
+	if v.osTimer != nil {
+		v.osTimer.Stop()
+		v.osTimer = nil
+	}
+	if v.detached.Load() || v.surf == nil || !v.surf.HasConn() || len(v.timerHeap) == 0 {
+		return
+	}
+	now := v.currentTimerNowLocked()
+	wait := max(v.timerHeap[0].deadline-now, 0)
+	v.timerGen++
+	gen := v.timerGen
+	v.osTimer = time.AfterFunc(wait, func() {
+		if v.detached.Load() {
+			return
+		}
+		v.Post(func() {
+			v.timersMu.Lock()
+			match := gen == v.timerGen && !v.detached.Load()
+			nowWall := v.currentTimerNowLocked()
+			v.timersMu.Unlock()
+			if match {
+				v.advanceTimers(nowWall)
+			}
+		})
+	})
+}
+
+func (v *View) stopTimers() {
+	if v == nil {
+		return
+	}
+	v.timersMu.Lock()
+	v.timerGen++
+	if v.osTimer != nil {
+		v.osTimer.Stop()
+		v.osTimer = nil
+	}
+	for _, s := range v.timerHeap {
+		s.inHeap = false
+		s.heapIdx = -1
+		s.disposed = true
+	}
+	clear(v.timerHeap)
+	v.timerHeap = v.timerHeap[:0]
+	v.timersMu.Unlock()
+}
+
 func (v *View) advanceTimers(now time.Duration) {
+	if v == nil || v.detached.Load() {
+		return
+	}
+	var cbs [8]func()
+	cbList := cbs[:0]
+
 	v.timersMu.Lock()
 	if now > v.vNow {
 		v.vNow = now
 	} else {
 		now = v.vNow
 	}
-	list := append([]*scheduledTimerSlot(nil), v.timers...)
+	for len(v.timerHeap) > 0 {
+		top := v.timerHeap[0]
+		if top.disposed || top.fn == nil {
+			v.removeTimerHeapLocked(top)
+			continue
+		}
+		if now < top.deadline {
+			break
+		}
+		cbList = append(cbList, top.fn)
+		if top.oneShot || top.interval <= 0 {
+			top.fired = true
+			v.removeTimerHeapLocked(top)
+		} else {
+			// Cap periodic catch-up to 1 tick per advanceTimers call, jumping deadline cleanly past now.
+			steps := (now-top.deadline)/top.interval + 1
+			top.deadline += steps * top.interval
+			v.siftDownTimerLocked(0)
+		}
+	}
+	v.armTimerSchedulerLocked()
 	v.timersMu.Unlock()
 
-	for _, s := range list {
-		var cbs []func()
-		s.mu.Lock()
-		if !s.disposed {
-			if s.oneShot {
-				if !s.fired && now >= s.deadline && s.fn != nil {
-					s.fired = true
-					cbs = append(cbs, s.fn)
-				}
-			} else if s.interval > 0 && s.fn != nil {
-				for now >= s.deadline {
-					s.deadline += s.interval
-					cbs = append(cbs, s.fn)
-				}
-			}
-		}
-		s.mu.Unlock()
-		for _, cb := range cbs {
-			v.Post(cb)
-		}
+	for _, cb := range cbList {
+		cb()
 	}
 }
 
-// Every invokes onTick repeatedly via View.Post while active is true.
+// Every invokes onTick repeatedly via the single-timer View scheduler while active is true.
 func Every(c *Ctx, active bool, interval time.Duration, onTick func()) {
 	if c == nil {
 		return
 	}
-	slot := Use(c, func() *scheduledTimerSlot { return &scheduledTimerSlot{} })
+	slot := Use(c, func() *scheduledTimerSlot { return &scheduledTimerSlot{heapIdx: -1} })
 	if !active || interval <= 0 || onTick == nil {
 		slot.disarm()
 		return
@@ -202,12 +278,12 @@ func Every(c *Ctx, active bool, interval time.Duration, onTick func()) {
 	slot.sync(true, c.v, interval, interval, false, onTick)
 }
 
-// After invokes onDone once after delay via View.Post while active is true.
+// After invokes onDone once after delay via the single-timer View scheduler while active is true.
 func After(c *Ctx, active bool, delay time.Duration, onDone func()) {
 	if c == nil {
 		return
 	}
-	slot := Use(c, func() *scheduledTimerSlot { return &scheduledTimerSlot{} })
+	slot := Use(c, func() *scheduledTimerSlot { return &scheduledTimerSlot{heapIdx: -1} })
 	if !active || onDone == nil {
 		slot.disarm()
 		return

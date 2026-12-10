@@ -2,7 +2,6 @@ package ui
 
 import (
 	"slices"
-	"sync"
 	"time"
 
 	sysinput "github.com/ekesti/etch/sys/input"
@@ -82,20 +81,11 @@ type viewInputAux struct {
 	layoutHoverChain []NodeID
 }
 
-var inputAuxMap sync.Map
-
 func (v *View) inputAux(create bool) *viewInputAux {
 	if v == nil {
 		return nil
 	}
-	if val, ok := inputAuxMap.Load(v); ok {
-		return val.(*viewInputAux)
-	}
-	if !create {
-		return nil
-	}
-	val, _ := inputAuxMap.LoadOrStore(v, &viewInputAux{})
-	return val.(*viewInputAux)
+	return &v.inputAuxState
 }
 
 func (v *View) setCapturedNode(id NodeID) {

@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"math"
 	"sync"
 	"unicode/utf16"
 
@@ -77,6 +78,9 @@ type l1TextInputClient struct {
 	markedLocal    geom.RectF
 	hasMarkedLocal bool
 	charStepX      float64
+	charBoundsBase int
+	charBounds     []geom.RectF
+	boundsSeq      uint64
 	seq            uint64
 }
 
@@ -115,22 +119,47 @@ func (c *l1TextInputClient) updateFromL2(nodeID uint64, nodeGen uint32, translat
 		mkRect, _, okMkRect = client.BoundsForRange(mk)
 	}
 
+	bufStart := max(0, actual.Start)
+	bufEnd := bufStart + len(encoded)
+	bStart := max(bufStart, caretIdx-64)
+	bEnd := min(bufEnd, caretIdx+64)
+	if hasMk {
+		bStart = min(bStart, max(bufStart, mk.Start))
+		bEnd = max(bEnd, min(bufEnd, mk.End))
+	}
+	if bEnd-bStart > 160 {
+		bStart = max(bufStart, caretIdx-80)
+		bEnd = min(bufEnd, bStart+160)
+	}
+	var charBounds []geom.RectF
+	if bEnd > bStart {
+		charBounds = make([]geom.RectF, bEnd-bStart)
+		for pos := bStart; pos < bEnd; pos++ {
+			if cr, _, okCR := client.BoundsForRange(input.TextRange{Start: pos, End: pos + 1}); okCR && cr.H > 0 {
+				charBounds[pos-bStart] = cr
+			}
+		}
+	}
+
 	c.mu.Lock()
 	sameNode := c.nodeID == nodeID && c.nodeGen == nodeGen
-	if !sameNode {
-		c.seq = 0
+	if ackedSeq > c.seq {
+		c.seq = ackedSeq
 	}
 	c.nodeID = nodeID
 	c.nodeGen = nodeGen
 	c.translate = translate
 	c.fallbackOrigin = fallbackOrigin
 	if !sameNode || ackedSeq >= c.seq {
-		c.baseUTF16 = max(0, actual.Start)
+		c.baseUTF16 = bufStart
 		c.utf16Buf = append(c.utf16Buf[:0], encoded...)
 		c.sel = sel
 		c.marked = mk
 		c.hasMarked = hasMk
 		c.caretIdx = caretIdx
+		c.charBoundsBase = bStart
+		c.charBounds = charBounds
+		c.boundsSeq = c.seq
 	}
 	c.caretLocalIdx = caretIdx
 	c.caretLocal = caretLocal
@@ -278,20 +307,62 @@ func (c *l1TextInputClient) BoundsForRange(r input.TextRange) (geom.RectF, input
 	c.mu.RLock()
 	nid, ngen, translate := c.nodeID, c.nodeGen, c.translate
 	local := c.caretLocal
-	if c.hasMarked && c.hasMarkedLocal && r.Start >= c.marked.Start && r.End <= c.marked.End {
-		local = c.markedLocal
-		if r.Start > c.marked.Start {
-			local.X += float64(r.Start-c.marked.Start) * c.charStepX
-		}
-		if r.End == r.Start {
-			local.W = max(1, c.caretLocal.W)
+	matchedBounds := false
+	if len(c.charBounds) > 0 && c.seq == c.boundsSeq && r.Start >= c.charBoundsBase && r.End >= r.Start && r.End <= c.charBoundsBase+len(c.charBounds) {
+		if r.Start == r.End {
+			idx := r.Start - c.charBoundsBase
+			if idx < len(c.charBounds) && c.charBounds[idx].H > 0 {
+				b := c.charBounds[idx]
+				local = geom.RectF{X: b.X, Y: b.Y, W: max(1, c.caretLocal.W), H: b.H}
+				matchedBounds = true
+			} else if idx > 0 && c.charBounds[idx-1].H > 0 {
+				b := c.charBounds[idx-1]
+				local = geom.RectF{X: b.X + b.W, Y: b.Y, W: max(1, c.caretLocal.W), H: b.H}
+				matchedBounds = true
+			}
 		} else {
-			local.W = max(local.W, float64(r.End-r.Start)*c.charStepX)
+			var u geom.RectF
+			haveU := false
+			for pos := r.Start; pos < r.End; pos++ {
+				b := c.charBounds[pos-c.charBoundsBase]
+				if b.H <= 0 {
+					continue
+				}
+				if !haveU {
+					u, haveU = b, true
+					continue
+				}
+				if math.Abs(b.Y-u.Y) > max(u.H, b.H)*0.5 {
+					break
+				}
+				x0 := min(u.X, b.X)
+				y0 := min(u.Y, b.Y)
+				x1 := max(u.X+u.W, b.X+b.W)
+				y1 := max(u.Y+u.H, b.Y+b.H)
+				u = geom.RectF{X: x0, Y: y0, W: x1 - x0, H: y1 - y0}
+			}
+			if haveU {
+				local = u
+				matchedBounds = true
+			}
 		}
-	} else {
-		local.X += float64(r.Start-c.caretLocalIdx) * c.charStepX
-		if r.End > r.Start {
-			local.W = max(local.W, float64(r.End-r.Start)*c.charStepX)
+	}
+	if !matchedBounds {
+		if c.hasMarked && c.hasMarkedLocal && r.Start >= c.marked.Start && r.End <= c.marked.End {
+			local = c.markedLocal
+			if r.Start > c.marked.Start {
+				local.X += float64(r.Start-c.marked.Start) * c.charStepX
+			}
+			if r.End == r.Start {
+				local.W = max(1, c.caretLocal.W)
+			} else {
+				local.W = max(local.W, float64(r.End-r.Start)*c.charStepX)
+			}
+		} else {
+			local.X += float64(r.Start-c.caretLocalIdx) * c.charStepX
+			if r.End > r.Start {
+				local.W = max(local.W, float64(r.End-r.Start)*c.charStepX)
+			}
 		}
 	}
 	fbOrig := c.fallbackOrigin
@@ -318,19 +389,69 @@ func (c *l1TextInputClient) IndexForPoint(x, y float64) (int, bool) {
 	stepX := c.charStepX
 	fbOrig := c.fallbackOrigin
 	minIdx, maxIdx := c.baseUTF16, c.baseUTF16+len(c.utf16Buf)
+	charBase := c.charBoundsBase
+	useBounds := len(c.charBounds) > 0 && c.seq == c.boundsSeq
+	var charBounds []geom.RectF
+	if useBounds {
+		charBounds = c.charBounds
+	}
 	surf := c.surf
 	c.mu.RUnlock()
 
-	lx := x
+	lx, ly := x, y
 	if translate {
 		if surf != nil {
-			if wx, _, ok := surf.WorldToLocalNode(nid, x, y); ok {
-				lx = wx
+			if wx, wy, ok := surf.WorldToLocalNode(nid, x, y); ok {
+				lx, ly = wx, wy
 			} else {
 				lx -= fbOrig.X
+				ly -= fbOrig.Y
 			}
 		} else {
 			lx -= fbOrig.X
+			ly -= fbOrig.Y
+		}
+	}
+	if len(charBounds) > 0 {
+		minDY := math.MaxFloat64
+		for _, b := range charBounds {
+			if b.H <= 0 {
+				continue
+			}
+			var dy float64
+			if ly < b.Y {
+				dy = b.Y - ly
+			} else if ly > b.Y+b.H {
+				dy = ly - (b.Y + b.H)
+			}
+			if dy < minDY {
+				minDY = dy
+			}
+		}
+		bestDX := math.MaxFloat64
+		bestIdx := -1
+		for i, b := range charBounds {
+			if b.H <= 0 {
+				continue
+			}
+			var dy float64
+			if ly < b.Y {
+				dy = b.Y - ly
+			} else if ly > b.Y+b.H {
+				dy = ly - (b.Y + b.H)
+			}
+			if dy > minDY+0.5 {
+				continue
+			}
+			if dLeft := math.Abs(lx - b.X); dLeft < bestDX {
+				bestDX, bestIdx = dLeft, charBase+i
+			}
+			if dRight := math.Abs(lx - (b.X + b.W)); dRight < bestDX {
+				bestDX, bestIdx = dRight, charBase+i+1
+			}
+		}
+		if bestIdx >= 0 {
+			return min(max(bestIdx, minIdx), maxIdx), true
 		}
 	}
 	if stepX <= 0 {

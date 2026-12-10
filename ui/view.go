@@ -3,6 +3,7 @@ package ui
 import (
 	"context"
 	"errors"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -154,14 +155,17 @@ type View struct {
 	imeAckedSeq           uint64
 	negZParents           map[NodeID]uint32
 	hitOrderDirty         bool
-	shortcutCapCount      int
-	lastSyncDragOutcome   input.EventOutcome
-	syncDragPtr           *input.DataDragEvent
-	layoutHoverCount      int
-	surfEventScratch      []rt.Event
-	vpNeedScratch         []rt.ViewportNeed
-	shortcutCaptureNodes  []NodeID
-	dropTargetNodes       []NodeID
+	shortcutCapCount          int
+	lastShortcutCaptureActive bool
+	layoutHoverCount          int
+	inputAuxState        viewInputAux
+	nodeAnchors          map[NodeID]*nodeAnchorEntry
+	surfEventScratch     []rt.Event
+	vpNeedScratch        []rt.ViewportNeed
+	shortcutCaptureNodes []NodeID
+	focusTrapNodes       []NodeID
+	layoutHoverNodes     []NodeID
+	dropTargetNodes      []NodeID
 	osDropTarget          NodeID
 	lastDropFormats       []transfer.Format
 	eventScratch          []InputEvent
@@ -171,9 +175,31 @@ type View struct {
 	dragSeq               uint64
 	portalSeq             uint32
 	vNow                  time.Duration
-	settleScopes          map[rt.ChannelID]settleScopeEntry
-	timersMu              sync.Mutex
-	timers                []*scheduledTimerSlot
+	settleScopes    map[rt.ChannelID]settleScopeEntry
+	settleCallbacks map[rt.ChannelID]settleCallbackEntry
+	settleCBSeq     uint64
+	timersMu        sync.Mutex
+	timerHeap       []*scheduledTimerSlot
+	osTimer         *time.Timer
+	timerGen        uint64
+	framePassDepth  int
+
+	nextFrameMu     sync.Mutex
+	nextFrameScopes []ScopeID
+	nextFrameRoot   bool
+	hasNextFrame    atomic.Bool
+
+	drivenMu    sync.Mutex
+	drivenChans []drivenChanEntry
+
+	leafMu             sync.Mutex
+	pendingTextLeaves  []pendingTextLeaf
+	pendingColorLeaves []pendingColorLeaf
+	pendingDrawLeaves  []pendingDrawLeaf
+	flushTextScratch   []pendingTextLeaf
+	flushColorScratch  []pendingColorLeaf
+	flushDrawScratch   []pendingDrawLeaf
+	nodeLeafUnsubs     map[NodeID][]nodeLeafUnsub
 
 	// Async ui.Task supervisor.
 	taskMu          sync.Mutex
@@ -189,11 +215,12 @@ type View struct {
 	postMu    sync.Mutex
 	postQueue []func()
 
-	asyncL2     atomic.Bool
-	l2WakeCh    chan struct{}
-	l2StopCh    chan struct{}
-	l2DoneCh    chan struct{}
-	lastFrameNS atomic.Int64
+	l2LifecycleMu sync.Mutex
+	asyncL2       atomic.Bool
+	l2WakeCh      chan struct{}
+	l2StopCh      chan struct{}
+	l2DoneCh      chan struct{}
+	lastFrameNS   atomic.Int64
 
 	onLayoutMemos     map[NodeID]onLayoutMemo
 	svgCurveTbl       *scene.CurveTable
@@ -228,12 +255,48 @@ type View struct {
 	hasDeferredScroll atomic.Bool
 }
 
+type drivenChanEntry struct {
+	ch      rt.ChannelID
+	scope   ScopeID
+	lastVal float32
+}
+
+type pendingTextLeaf struct {
+	id  NodeID
+	gen uint32
+	val string
+}
+
+type pendingColorLeaf struct {
+	id   NodeID
+	gen  uint32
+	isBg bool
+	val  Color
+}
+
+type pendingDrawLeaf struct {
+	id  NodeID
+	gen uint32
+}
+
+type nodeLeafUnsub struct {
+	key uint8 // 1=text, 2=bg, 3=fg
+	fn  func(*View)
+}
+
+type settleCallbackEntry struct {
+	seq   uint64
+	scope ScopeID
+	fn    func()
+}
+
 // Ctx is passed synchronously during UI scope execution.
 type Ctx struct {
 	v                 *View
 	curScope          ScopeID
 	curParent         NodeID
 	forceRebuild      bool
+	exitingDepth      int
 	buildFrames       []buildFrame
 	oldSibScratch     []NodeID
 	reusedChecks      []reusedVisCheck
@@ -382,13 +445,19 @@ func (v *View) Now() time.Duration {
 	if v == nil {
 		return 0
 	}
-	if ns := v.frameNow.Load(); ns > 0 {
-		return time.Duration(ns)
+	v.timersMu.Lock()
+	vn := v.vNow
+	v.timersMu.Unlock()
+	if ns := time.Duration(v.frameNow.Load()); ns > vn {
+		vn = ns
 	}
 	if v.surf != nil && !v.surf.HasConn() {
-		return 0
+		return vn
 	}
-	return time.Since(v.baseTime)
+	if wall := time.Since(v.baseTime); wall > vn {
+		return wall
+	}
+	return vn
 }
 
 // Now returns the monotonic frame timestamp for c's View.
@@ -399,12 +468,135 @@ func (c *Ctx) Now() time.Duration {
 	return c.v.Now()
 }
 
+// RequestFrame schedules v's root scope for the next VSync frame without spinning.
+func (v *View) RequestFrame() {
+	if v == nil || v.detached.Load() {
+		return
+	}
+	v.nextFrameMu.Lock()
+	v.nextFrameRoot = true
+	v.hasNextFrame.Store(true)
+	v.nextFrameMu.Unlock()
+	if v.surf != nil {
+		v.surf.RequestWake()
+	}
+}
+
+// RequestFrame schedules the enclosing scope (or root) for the next VSync frame.
+func (c *Ctx) RequestFrame() {
+	if c == nil || c.v == nil || c.v.detached.Load() {
+		return
+	}
+	if c.curScope == 0 {
+		c.v.RequestFrame()
+		return
+	}
+	v := c.v
+	v.nextFrameMu.Lock()
+	if !slices.Contains(v.nextFrameScopes, c.curScope) {
+		v.nextFrameScopes = append(v.nextFrameScopes, c.curScope)
+	}
+	v.hasNextFrame.Store(true)
+	v.nextFrameMu.Unlock()
+	if v.surf != nil {
+		v.surf.RequestWake()
+	}
+}
+
+func (v *View) registerDrivenChan(ch rt.ChannelID, sc ScopeID, curVal float32) {
+	if v == nil || !ch.Valid() || sc == 0 {
+		return
+	}
+	v.drivenMu.Lock()
+	for i := range v.drivenChans {
+		if v.drivenChans[i].ch == ch && v.drivenChans[i].scope == sc {
+			v.drivenChans[i].lastVal = curVal
+			v.drivenMu.Unlock()
+			return
+		}
+	}
+	v.drivenChans = append(v.drivenChans, drivenChanEntry{ch: ch, scope: sc, lastVal: curVal})
+	v.drivenMu.Unlock()
+}
+
+func (v *View) unregisterDrivenChan(ch rt.ChannelID) {
+	if v == nil || !ch.Valid() {
+		return
+	}
+	v.drivenMu.Lock()
+	out := v.drivenChans[:0]
+	for _, e := range v.drivenChans {
+		if e.ch != ch {
+			out = append(out, e)
+		}
+	}
+	v.drivenChans = out
+	v.drivenMu.Unlock()
+}
+
+func (v *View) promoteVSyncScopes() bool {
+	if v == nil {
+		return false
+	}
+	var promotedRoot bool
+	var promotedScopes [16]ScopeID
+	pSlice := promotedScopes[:0]
+
+	if v.hasNextFrame.Swap(false) {
+		v.nextFrameMu.Lock()
+		if v.nextFrameRoot {
+			promotedRoot = true
+			v.nextFrameRoot = false
+		}
+		if len(v.nextFrameScopes) > 0 {
+			pSlice = append(pSlice, v.nextFrameScopes...)
+			v.nextFrameScopes = v.nextFrameScopes[:0]
+		}
+		v.nextFrameMu.Unlock()
+	}
+
+	if v.surf != nil && v.surf.ChannelBank() != nil {
+		bank := v.surf.ChannelBank()
+		v.drivenMu.Lock()
+		out := v.drivenChans[:0]
+		for _, e := range v.drivenChans {
+			val, ok := bank.Value(e.ch)
+			if !ok {
+				continue
+			}
+			if !almostEqual32(val, e.lastVal) {
+				e.lastVal = val
+				if !slices.Contains(pSlice, e.scope) {
+					pSlice = append(pSlice, e.scope)
+				}
+			}
+			out = append(out, e)
+		}
+		v.drivenChans = out
+		v.drivenMu.Unlock()
+	}
+
+	if !promotedRoot && len(pSlice) == 0 {
+		return false
+	}
+	if promotedRoot && !slices.Contains(pSlice, ScopeID(1)) {
+		pSlice = append(pSlice, ScopeID(1))
+	}
+	v.dirtyMu.Lock()
+	v.asyncDirtyScopes = append(v.asyncDirtyScopes, pSlice...)
+	v.dirtyMu.Unlock()
+	v.needsBuild.Store(true)
+	return true
+}
+
 // RebuildFrame drains pending Posts/scopes, rebuilds dirty scopes, solves layout,
 // encodes a fresh FrameSnapshot, and publishes it wait-free to L1 rt.Surface.
 func (v *View) RebuildFrame() {
 	if v == nil || v.detached.Load() {
 		return
 	}
+	v.enterFramePass()
+	defer v.exitFramePass()
 	v.drainPosts()
 	v.drainAsyncDirtyScopes()
 	needBuild := v.needsBuild.Swap(false)
@@ -416,13 +608,56 @@ func (v *View) RebuildFrame() {
 	}
 	if didBuild || v.needsLayout.Load() || v.viewportResized || len(v.dirtyBoundaries) > 0 || len(v.rebuiltScopes) > 0 {
 		v.layoutPass()
-		v.syncTrapStack(true)
+		v.reconcileFocusState()
+		v.flushPendingFocus()
 		v.resolvePendingFocusAndScroll()
 		v.emitSnapshot()
+		v.syncPostFrameLifecycle()
 		return
 	}
 	if needEmit {
+		v.reconcileFocusState()
+		v.flushPendingFocus()
+		v.resolvePendingFocusAndScroll()
 		v.emitSnapshot()
+		v.syncPostFrameLifecycle()
+	}
+}
+
+func (v *View) syncPostFrameLifecycle() {
+	if v == nil || v.detached.Load() {
+		return
+	}
+	v.syncDropFormats()
+	v.syncNodeAnchors()
+	v.refreshLayoutHover(v.lastPointerX, v.lastPointerY)
+	v.notifyScrollOffsets()
+}
+
+func (v *View) notifyScrollOffsets() {
+	if len(v.scrolls) == 0 {
+		return
+	}
+	type scrollCB struct {
+		fn   func(float32, float32)
+		x, y float32
+	}
+	var cbs [4]scrollCB
+	toCall := cbs[:0]
+	for id, sn := range v.scrolls {
+		if sn == nil || sn.opts.OnOffset == nil || !v.nodeAlive(id) {
+			continue
+		}
+		sx, sy := v.scrollOffsetForLayout(id)
+		if !sn.notifiedOnce || sx != sn.lastNotifiedX || sy != sn.lastNotifiedY {
+			sn.notifiedOnce = true
+			sn.lastNotifiedX = sx
+			sn.lastNotifiedY = sy
+			toCall = append(toCall, scrollCB{fn: sn.opts.OnOffset, x: sx, y: sy})
+		}
+	}
+	for _, cb := range toCall {
+		cb.fn(cb.x, cb.y)
 	}
 }
 
@@ -431,6 +666,7 @@ func (v *View) onAttach() {
 		return
 	}
 	if v.asyncL2.Load() {
+		v.armTimerScheduler()
 		v.wakeL2()
 		return
 	}
@@ -438,44 +674,59 @@ func (v *View) onAttach() {
 	if v.surf != nil && v.surf.HasConn() && !v.opts.SyncL2 {
 		v.startAsyncL2()
 	}
+	v.armTimerScheduler()
 }
 
 func (v *View) startAsyncL2() {
-	if v == nil || v.detached.Load() || v.asyncL2.Swap(true) {
+	if v == nil || v.detached.Load() {
 		return
 	}
-	v.l2WakeCh = make(chan struct{}, 1)
-	v.l2StopCh = make(chan struct{})
-	v.l2DoneCh = make(chan struct{})
-	go v.runAsyncL2()
+	v.l2LifecycleMu.Lock()
+	if v.detached.Load() || v.asyncL2.Load() {
+		v.l2LifecycleMu.Unlock()
+		return
+	}
+	wakeCh := make(chan struct{}, 1)
+	stopCh := make(chan struct{})
+	doneCh := make(chan struct{})
+	v.l2WakeCh = wakeCh
+	v.l2StopCh = stopCh
+	v.l2DoneCh = doneCh
+	v.asyncL2.Store(true)
+	go v.runAsyncL2(wakeCh, stopCh, doneCh)
+	v.l2LifecycleMu.Unlock()
 }
 
 func (v *View) wakeL2() {
-	if v == nil || !v.asyncL2.Load() || v.l2WakeCh == nil {
+	if v == nil || !v.asyncL2.Load() {
+		return
+	}
+	v.l2LifecycleMu.Lock()
+	ch := v.l2WakeCh
+	active := v.asyncL2.Load() && ch != nil
+	v.l2LifecycleMu.Unlock()
+	if !active {
 		return
 	}
 	select {
-	case v.l2WakeCh <- struct{}{}:
+	case ch <- struct{}{}:
 	default:
 	}
 }
 
-func (v *View) runAsyncL2() {
-	defer close(v.l2DoneCh)
+func (v *View) runAsyncL2(wakeCh <-chan struct{}, stopCh <-chan struct{}, doneCh chan struct{}) {
+	defer close(doneCh)
 	for {
 		select {
-		case <-v.l2StopCh:
+		case <-stopCh:
 			return
-		case <-v.l2WakeCh:
+		case <-wakeCh:
 		}
 		if v.detached.Load() {
 			return
 		}
 		v.drainSurfaceEvents()
 		v.notifyViewportAndScaleScopes()
-		if v.surf == nil || !v.surf.HasConn() {
-			v.advanceTimers(time.Since(v.baseTime))
-		}
 		v.drainPosts()
 		if !v.builtOnce.Load() || v.needsBuild.Load() || v.needsLayout.Load() || v.needsEmit.Load() || v.hasAsyncDirtyScopes() {
 			v.RebuildFrame()
@@ -488,20 +739,34 @@ func (v *View) StepFrame(dt, now time.Duration) (bool, error) {
 	if v == nil || v.detached.Load() {
 		return false, nil
 	}
-	if ns := now.Nanoseconds(); ns > 0 {
+	v.timersMu.Lock()
+	if now > v.vNow {
+		v.vNow = now
+	}
+	v.timersMu.Unlock()
+	if ns := now.Nanoseconds(); ns > v.frameNow.Load() {
 		v.frameNow.Store(ns)
 	}
 	if v.asyncL2.Load() {
+		if v.surf != nil && !v.surf.HasConn() {
+			v.advanceTimers(now)
+		}
 		rendered, err := v.surf.StepFrame(dt, now)
-		if v.surf.HasPendingL2Signals() || v.needsBuild.Load() || v.needsLayout.Load() || v.needsEmit.Load() || v.hasAsyncDirtyScopes() {
+		promoted := v.promoteVSyncScopes()
+		if promoted || v.surf.HasPendingL2Signals() || v.needsBuild.Load() || v.needsLayout.Load() || v.needsEmit.Load() || v.hasAsyncDirtyScopes() {
 			v.wakeL2()
 		}
 		return rendered, err
 	}
+	if v.surf != nil && !v.surf.HasConn() {
+		v.advanceTimers(now)
+	} else {
+		v.advanceTimers(v.Now())
+	}
+	v.promoteVSyncScopes()
 	v.notifyViewportAndScaleScopes()
-	v.advanceTimers(now)
 	v.drainPosts()
-	if !v.builtOnce.Load() || v.needsBuild.Load() || v.needsLayout.Load() || v.needsEmit.Load() {
+	if !v.builtOnce.Load() || v.needsBuild.Load() || v.needsLayout.Load() || v.needsEmit.Load() || v.hasAsyncDirtyScopes() {
 		v.RebuildFrame()
 	}
 	rendered, err := v.surf.StepFrame(dt, now)
@@ -514,10 +779,13 @@ func (v *View) DispatchEvent(ev input.SurfaceEvent) input.EventOutcome {
 	if v == nil || v.detached.Load() {
 		return input.OutcomeIgnored
 	}
-	now := time.Since(v.baseTime)
+	now := v.Now()
 	if ev.Kind == input.SurfaceFrame {
 		if ev.Paced && v.surf != nil && !v.surf.ReadyForPacedFrame() {
 			return input.OutcomeDeferred
+		}
+		if wall := time.Since(v.baseTime); wall > now && (v.surf == nil || v.surf.HasConn()) {
+			now = wall
 		}
 		dt := 8333 * time.Microsecond
 		if prev := v.lastFrameNS.Swap(now.Nanoseconds()); prev > 0 {
@@ -527,19 +795,6 @@ func (v *View) DispatchEvent(ev input.SurfaceEvent) input.EventOutcome {
 			return input.OutcomeDeferred
 		}
 		return input.OutcomeHandled
-	}
-	isExtDrag := false
-	switch ev.Kind {
-	case input.DataDragOver, input.DataDrop, input.DataDragLeave, input.FileDragOver, input.FileDrop, input.FileDragLeave:
-		isExtDrag = true
-	}
-	if isExtDrag && !v.asyncL2.Load() {
-		v.syncDragPtr = ev.Drag
-		v.lastSyncDragOutcome = input.OutcomeIgnored
-		_ = v.surf.HandleEvent(ev, now)
-		v.drainSurfaceEvents()
-		v.syncDragPtr = nil
-		return v.lastSyncDragOutcome
 	}
 	out := v.surf.HandleEvent(ev, now)
 	if v.asyncL2.Load() {
@@ -592,20 +847,17 @@ func (v *View) markEmitDirty() {
 	}
 }
 
-// Post schedules fn onto the UI actor (AsyncL2 owner goroutine when enabled, else main/UI loop).
+// Post schedules fn onto the UI actor (AsyncL2 owner goroutine when enabled, else UI frame queue).
 func (v *View) Post(fn func()) {
 	if v == nil || fn == nil || v.detached.Load() {
-		return
-	}
-	if !v.asyncL2.Load() && v.surf != nil && v.surf.HasConn() {
-		v.surf.Post(fn)
 		return
 	}
 	v.postMu.Lock()
 	v.postQueue = append(v.postQueue, fn)
 	v.postMu.Unlock()
-	v.wakeL2()
-	if v.surf != nil && !v.asyncL2.Load() {
+	if v.asyncL2.Load() {
+		v.wakeL2()
+	} else if v.surf != nil {
 		v.surf.RequestWake()
 	}
 }
@@ -633,10 +885,7 @@ func (v *View) Detach() {
 		v.devParamUnsub()
 		v.devParamUnsub = nil
 	}
-	if v.asyncL2.Swap(false) {
-		close(v.l2StopCh)
-		<-v.l2DoneCh
-	}
+	v.stopTimers()
 	v.taskMu.Lock()
 	taskCancel := v.taskCancel
 	v.taskCancel = nil
@@ -644,10 +893,23 @@ func (v *View) Detach() {
 	if taskCancel != nil {
 		taskCancel()
 	}
+	v.l2LifecycleMu.Lock()
+	wasAsync := v.asyncL2.Swap(false)
+	stopCh, doneCh := v.l2StopCh, v.l2DoneCh
+	v.l2WakeCh, v.l2StopCh, v.l2DoneCh = nil, nil, nil
+	v.l2LifecycleMu.Unlock()
+	if wasAsync && stopCh != nil {
+		close(stopCh)
+		if doneCh != nil {
+			<-doneCh
+		}
+	}
 	if v.rootNode != 0 {
 		v.freeSubtree(v.rootNode)
 		v.rootNode = 0
 	}
+	v.clearAllNodeAnchors()
+	v.inputAuxState = viewInputAux{}
 	v.detachDev()
 	clear(v.onLayoutMemos)
 }
@@ -801,8 +1063,18 @@ func (c *Ctx) floatExprAt(h uint32) (floatExpr, bool) {
 	return scopedExprAt(c.v, c.floatScratch, scopeFloatBuf, h)
 }
 
-func (v *View) enterFramePass() {}
-func (v *View) exitFramePass()  {}
+func (v *View) enterFramePass() {
+	v.framePassDepth++
+	if v.framePassDepth == 1 {
+		v.flushTextLeaves()
+	}
+}
+
+func (v *View) exitFramePass() {
+	if v.framePassDepth > 0 {
+		v.framePassDepth--
+	}
+}
 func (v *View) adjustNegZParent(parent NodeID, inc bool) {
 	if v.negZParents == nil {
 		v.negZParents = make(map[NodeID]uint32, 4)
@@ -849,19 +1121,201 @@ func (v *View) nodeBoundsAndVisible(id NodeID) (geom.RectF, geom.RectF) {
 	b := v.box(id)
 	return geom.RectF{X: float64(b.AbsX), Y: float64(b.AbsY), W: float64(b.Rect[2]), H: float64(b.Rect[3])}, b.Visible
 }
-func (v *View) enqueueColorLeaf(id NodeID, val Color) {
-	if int(id) < v.nodeLen() {
-		v.vis(id).BgRGBA = val.Premul()
-		v.markNodeDirty(id, nodeDirtySubtreeEmit)
-		v.markLayoutDirty()
+func (v *View) setNodeLeafUnsub(id NodeID, key uint8, fn func(*View)) {
+	if v == nil || id == 0 {
+		return
+	}
+	list := v.nodeLeafUnsubs[id]
+	for i := range list {
+		if list[i].key == key {
+			if list[i].fn != nil {
+				list[i].fn(v)
+			}
+			if fn == nil {
+				list = append(list[:i], list[i+1:]...)
+				if len(list) == 0 {
+					delete(v.nodeLeafUnsubs, id)
+				} else {
+					v.nodeLeafUnsubs[id] = list
+				}
+			} else {
+				list[i].fn = fn
+			}
+			return
+		}
+	}
+	if fn == nil {
+		return
+	}
+	if v.nodeLeafUnsubs == nil {
+		v.nodeLeafUnsubs = make(map[NodeID][]nodeLeafUnsub, 16)
+	}
+	v.nodeLeafUnsubs[id] = append(list, nodeLeafUnsub{key: key, fn: fn})
+}
+
+func (v *View) registerSettleCallback(ch rt.ChannelID, sc ScopeID, fn func()) {
+	if v == nil || !ch.Valid() || fn == nil {
+		return
+	}
+	if v.settleCallbacks == nil {
+		v.settleCallbacks = make(map[rt.ChannelID]settleCallbackEntry, 8)
+	}
+	v.settleCBSeq++
+	v.settleCallbacks[ch] = settleCallbackEntry{seq: v.settleCBSeq, scope: sc, fn: fn}
+}
+
+func (v *View) clearSettleCallback(ch rt.ChannelID) {
+	if v != nil && ch.Valid() && v.settleCallbacks != nil {
+		delete(v.settleCallbacks, ch)
 	}
 }
+
+func (v *View) triggerSettleCallback(ch rt.ChannelID) {
+	if v == nil || !ch.Valid() || len(v.settleCallbacks) == 0 {
+		return
+	}
+	ent, ok := v.settleCallbacks[ch]
+	if !ok {
+		return
+	}
+	delete(v.settleCallbacks, ch)
+	if ent.fn != nil {
+		ent.fn()
+	}
+}
+
+func (v *View) releaseScrollNodeChannels(id NodeID) {
+	if v == nil || id == 0 {
+		return
+	}
+	sn := v.scrolls[id]
+	if sn == nil || sn.state != nil {
+		return
+	}
+	if v.surf != nil {
+		if sn.chX.Valid() {
+			v.surf.ReleaseChannel(sn.chX)
+		}
+		if sn.chY.Valid() {
+			v.surf.ReleaseChannel(sn.chY)
+		}
+	}
+	sn.chX, sn.chY = 0, 0
+}
+
+func (v *View) hasExitingAncestor(id NodeID) bool {
+	for cur := id; cur != 0 && int(cur) < v.nodeLen(); cur = v.hdr(cur).Parent {
+		if v.hdr(cur).Flags&nodeFlagExiting != 0 {
+			return true
+		}
+	}
+	return false
+}
+
+func (v *View) detachNodeLeaves(id NodeID) {
+	if v == nil || id == 0 || len(v.nodeLeafUnsubs) == 0 {
+		return
+	}
+	list := v.nodeLeafUnsubs[id]
+	if len(list) == 0 {
+		return
+	}
+	delete(v.nodeLeafUnsubs, id)
+	for i := range list {
+		if list[i].fn != nil {
+			list[i].fn(v)
+		}
+	}
+}
+
+func (v *View) enqueueColorLeaf(id NodeID, gen uint32, isBg bool, val Color) {
+	if v == nil || v.detached.Load() || id == 0 {
+		return
+	}
+	v.leafMu.Lock()
+	coalesced := false
+	for i := range v.pendingColorLeaves {
+		p := &v.pendingColorLeaves[i]
+		if p.id == id && p.gen == gen && p.isBg == isBg {
+			p.val = val
+			coalesced = true
+			break
+		}
+	}
+	if !coalesced {
+		v.pendingColorLeaves = append(v.pendingColorLeaves, pendingColorLeaf{id: id, gen: gen, isBg: isBg, val: val})
+	}
+	v.leafMu.Unlock()
+	v.markEmitDirty()
+}
+
 func (v *View) enqueueScalarLeaf(_ uint64, _ float32) { v.markLayoutDirty() }
-func (v *View) enqueueTextLeaf(id NodeID, val string) {
-	if tx := v.nodeText(id); tx != nil {
-		tx.str, tx.dirty = val, true
-		v.markNodeDirty(id, nodeDirtyLayout)
-		v.markLayoutDirty()
+
+func (v *View) enqueueTextLeaf(id NodeID, gen uint32, val string) {
+	if v == nil || v.detached.Load() || id == 0 {
+		return
 	}
+	v.leafMu.Lock()
+	coalesced := false
+	for i := range v.pendingTextLeaves {
+		p := &v.pendingTextLeaves[i]
+		if p.id == id && p.gen == gen {
+			p.val = val
+			coalesced = true
+			break
+		}
+	}
+	if !coalesced {
+		v.pendingTextLeaves = append(v.pendingTextLeaves, pendingTextLeaf{id: id, gen: gen, val: val})
+	}
+	v.leafMu.Unlock()
+	v.markLayoutDirty()
 }
-func (v *View) flushTextLeaves() {}
+
+func (v *View) flushTextLeaves() {
+	if v == nil || v.detached.Load() {
+		return
+	}
+	v.leafMu.Lock()
+	v.flushTextScratch = append(v.flushTextScratch[:0], v.pendingTextLeaves...)
+	clear(v.pendingTextLeaves)
+	v.pendingTextLeaves = v.pendingTextLeaves[:0]
+	v.flushColorScratch = append(v.flushColorScratch[:0], v.pendingColorLeaves...)
+	v.pendingColorLeaves = v.pendingColorLeaves[:0]
+	v.flushDrawScratch = append(v.flushDrawScratch[:0], v.pendingDrawLeaves...)
+	v.pendingDrawLeaves = v.pendingDrawLeaves[:0]
+	v.leafMu.Unlock()
+
+	for _, t := range v.flushTextScratch {
+		if v.resolveLiveNode(uint64(t.id), t.gen) != t.id {
+			continue
+		}
+		if tx := v.nodeText(t.id); tx != nil {
+			tx.str, tx.dirty = t.val, true
+			v.markNodeDirty(t.id, nodeDirtyLayout)
+			v.needsLayout.Store(true)
+		}
+	}
+	for _, c := range v.flushColorScratch {
+		if v.resolveLiveNode(uint64(c.id), c.gen) != c.id {
+			continue
+		}
+		vis := v.vis(c.id)
+		if c.isBg {
+			vis.BgRGBA, vis.HasBg = c.val.Premul(), true
+		} else {
+			vis.FgRGBA, vis.HasFg = c.val.Premul(), true
+		}
+		v.markNodeDirty(c.id, nodeDirtySubtreeEmit)
+	}
+	for _, d := range v.flushDrawScratch {
+		if v.resolveLiveNode(uint64(d.id), d.gen) != d.id {
+			continue
+		}
+		v.markNodeDirty(d.id, nodeDirtySubtreeEmit)
+	}
+	clear(v.flushTextScratch)
+	v.flushTextScratch = v.flushTextScratch[:0]
+	v.flushColorScratch = v.flushColorScratch[:0]
+	v.flushDrawScratch = v.flushDrawScratch[:0]
+}

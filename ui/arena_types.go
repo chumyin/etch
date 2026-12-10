@@ -56,6 +56,7 @@ const (
 	nodeFlagDeferredLayout
 	nodeFlagSubtreeDeferred
 	nodeFlagDirtySeg
+	nodeFlagExiting
 )
 
 const (
@@ -349,6 +350,9 @@ type scrollNodeState struct {
 	vpScrollX         float32
 	vpScrollY         float32
 	hasVPScroll       bool
+	lastNotifiedX     float32
+	lastNotifiedY     float32
+	notifiedOnce      bool
 }
 
 type anchorNodeState struct {
@@ -450,6 +454,8 @@ type motionSlot struct {
 	tweenDelay  time.Duration
 	tweenBezier [4]float32
 	tweenReset  uint64
+	springSpec  SpringSpec
+	transSpec   TransitionSpec
 }
 
 // DevArenaStats reports 5-table node/scope occupancy and average bytes per node.

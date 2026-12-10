@@ -105,7 +105,7 @@ func (v *View) armPendingDrag(hitID NodeID, ev input.SurfaceEvent) {
 	}
 }
 
-func (v *View) maybeStartDragOnMove(ev input.SurfaceEvent) bool {
+func (v *View) maybeStartDragOnMove(ev input.SurfaceEvent, dropHits []rt.DropHit) bool {
 	if !v.pendingDrag.armed || v.activeDrag.state.Active {
 		return false
 	}
@@ -139,9 +139,11 @@ func (v *View) maybeStartDragOnMove(ev input.SurfaceEvent) bool {
 			Data: payload.Data, Operations: payload.Operations, X: ev.X, Y: ev.Y,
 			Preview: payload.Preview, Width: payload.PreviewW, Height: payload.PreviewH, HotX: payload.HotX, HotY: payload.HotY,
 			Done: func(res transfer.Result) {
-				if v.activeDrag.state.Active && v.activeDrag.seq == seq {
-					v.endActiveDrag(res, false)
-				}
+				v.Post(func() {
+					if v.activeDrag.state.Active && v.activeDrag.seq == seq {
+						v.endActiveDrag(res, false)
+					}
+				})
 			},
 		}
 		v.eachSurface(func(s any) {
@@ -153,7 +155,7 @@ func (v *View) maybeStartDragOnMove(ev input.SurfaceEvent) bool {
 		if v.surf != nil {
 			v.surf.SetInternalDragActive(true)
 		}
-		v.stepInternalDrag(ev, false, nil)
+		v.stepInternalDrag(ev, false, dropHits)
 	}
 	return true
 }
@@ -182,9 +184,9 @@ func (v *View) findMatchingDropTarget(wx, wy float32, formats []transfer.Format,
 			return id, dh.LocalX, dh.LocalY
 		}
 	}
-	if v.surf != nil && !v.asyncL2.Load() {
+	if v.surf != nil {
 		var tmp [4]rt.DropHit
-		for _, dh := range v.surf.HitDropTargets(float64(wx), float64(wy), formats, isLocal, tmp[:0]) {
+		for _, dh := range v.surf.QueryDropTargets(float64(wx), float64(wy), formats, isLocal, tmp[:0]) {
 			if id := v.resolveLiveNode(dh.NodeID, dh.Gen); v.dropTargetAcceptsNode(id, formats, isLocal, topModal) {
 				return id, dh.LocalX, dh.LocalY
 			}
@@ -289,17 +291,14 @@ func (v *View) handleExternalDragEvent(ev input.SurfaceEvent, dropHits []rt.Drop
 		}
 		if v.osDropTarget != 0 {
 			_, _ = v.negotiateDrop(&v.osDropTarget, 0, nil, false)
-			v.lastSyncDragOutcome = input.OutcomeHandled
 			return input.OutcomeHandled
 		}
-		v.lastSyncDragOutcome = input.OutcomeIgnored
 		return input.OutcomeIgnored
 	}
 	isDrop, isData := ev.Kind == input.DataDrop || ev.Kind == input.FileDrop, ev.Kind == input.DataDragOver || ev.Kind == input.DataDrop
 	formats, isLocal := fileListFormats, false
 	if isData {
 		if ev.Drag == nil {
-			v.lastSyncDragOutcome = input.OutcomeIgnored
 			return input.OutcomeIgnored
 		}
 		formats, isLocal = ev.Drag.Offer.Formats, ev.Drag.Local != nil || ev.Drag.Session != ""
@@ -332,18 +331,11 @@ func (v *View) handleExternalDragEvent(ev input.SurfaceEvent, dropHits []rt.Drop
 	}
 	if isData {
 		ev.Drag.Operation, ev.Drag.Resolved = eff, true
-		if v.syncDragPtr != nil && !v.asyncL2.Load() {
-			v.syncDragPtr.Operation = eff
-			v.syncDragPtr.Resolved = true
-		}
-		v.lastSyncDragOutcome = input.OutcomeHandled
 		return input.OutcomeHandled
 	}
 	if ok {
-		v.lastSyncDragOutcome = input.OutcomeHandled
 		return input.OutcomeHandled
 	}
-	v.lastSyncDragOutcome = input.OutcomeIgnored
 	return input.OutcomeIgnored
 }
 
