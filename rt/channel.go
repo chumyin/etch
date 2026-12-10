@@ -1168,44 +1168,35 @@ func (b *ChannelBank) ApplyToScene(snap *FrameSnapshot, work *scene.GPUScene, gr
 			// Gate pixel snapping strictly when settled (!isAnimating).
 			snapPermitted := evalNode.SnapPixels && !isAnimating
 			xfGPU := ComposeTransformGPU(parGPU, evalNode, work.Scale, snapPermitted)
+			recordXFBounds := func(alwaysDamage bool) {
+				if cb == nil || cb.Bounds.W <= 0 || cb.Bounds.H <= 0 {
+					return
+				}
+				key := bindStableKey(cb)
+				prevB, hasPrev := b.prevXFBounds[key]
+				projXF := xfGPU
+				if isScroll && !cb.HasSticky {
+					projXF = parGPU
+				}
+				curBounds := cb.Bounds
+				if pr, okProj := scene.ProjectRectH(projXF, cb.Bounds); okProj {
+					curBounds = pr
+				}
+				b.prevXFBounds[key] = curBounds
+				if alwaysDamage || (hasPrev && prevB != curBounds) {
+					if hasPrev {
+						markDamage(prevB)
+					}
+					markDamage(curBounds)
+				}
+			}
 			if work.Transforms[i] != xfGPU {
 				work.Transforms[i] = xfGPU
 				b.markXFDirty(uint32(i))
 				mutated++
-				if cb != nil {
-					key := bindStableKey(cb)
-					prevB, hasPrev := b.prevXFBounds[key]
-					var curBounds geom.RectF
-					if cb.Bounds.W > 0 && cb.Bounds.H > 0 {
-						projXF := xfGPU
-						if isScroll && !cb.HasSticky {
-							projXF = parGPU
-						}
-						if pr, okProj := scene.ProjectRectH(projXF, cb.Bounds); okProj {
-							curBounds = pr
-						} else {
-							curBounds = cb.Bounds
-						}
-						b.prevXFBounds[key] = curBounds
-					}
-					if hasPrev {
-						markDamage(prevB)
-					}
-					if curBounds.W > 0 && curBounds.H > 0 {
-						markDamage(curBounds)
-					}
-				}
-			} else if forceAll && cb != nil && cb.Bounds.W > 0 && cb.Bounds.H > 0 {
-				key := bindStableKey(cb)
-				projXF := xfGPU
-				if isScroll {
-					projXF = parGPU
-				}
-				if pr, okProj := scene.ProjectRectH(projXF, cb.Bounds); okProj {
-					b.prevXFBounds[key] = pr
-				} else {
-					b.prevXFBounds[key] = cb.Bounds
-				}
+				recordXFBounds(true)
+			} else if forceAll {
+				recordXFBounds(false)
 			}
 		}
 

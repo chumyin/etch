@@ -1563,6 +1563,7 @@ func (v *View) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 	}
 	if hasXF || vis.HasFLIP {
 		pushedXF = true
+		dmgRect := v.expandVisualDamageBounds(id, vis, rect)
 		parXFIdx := v.enc.CurrentTransform()
 		if tr != nil && tr.hasMat4 {
 			m4 := tr.mat4
@@ -1577,18 +1578,18 @@ func (v *View) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 				tr.chX.handle != 0 || tr.chY.handle != 0 || tr.chSX.handle != 0 || tr.chSY.handle != 0 || tr.chRot.handle != 0
 			if has2DOps {
 				if ws.dynamicXFDepth > 0 && parXFIdx != 0 {
-					v.enc.BindChannel(rt.ChannelBind{TargetKind: rt.TargetTransform3D, TargetSlot: uint32(xfIdx), ParentXF: parXFIdx, Bounds: rect, NodeID: uint64(id)})
+					v.enc.BindChannel(rt.ChannelBind{TargetKind: rt.TargetTransform3D, TargetSlot: uint32(xfIdx), ParentXF: parXFIdx, Bounds: dmgRect, NodeID: uint64(id)})
 				}
 				parXFIdx = xfIdx
 				pushedXF2 = true
 				t2, baseT2 := buildLocalTransform2D(tr, box)
 				xf2 := v.enc.PushLocalTransform2D(t2, false)
-				boundCh, boundScaleRot := v.bindTransformChannels(id, xf2, parXFIdx, baseT2, box, rect, tr)
+				boundCh, boundScaleRot := v.bindTransformChannels(id, xf2, parXFIdx, baseT2, box, dmgRect, tr)
 				_ = boundScaleRot
 				if vis.HasFLIP {
-					v.bindFLIPChannel(id, xf2, parXFIdx, t2, vis, rect)
+					v.bindFLIPChannel(id, xf2, parXFIdx, t2, vis, dmgRect)
 				} else if !boundCh && parXFIdx != 0 && ws.dynamicXFDepth > 0 {
-					v.enc.BindChannel(rt.ChannelBind{TargetKind: rt.TargetTransform2D, TargetSlot: uint32(xf2), ParentXF: parXFIdx, BaseTransform: t2, Bounds: rect})
+					v.enc.BindChannel(rt.ChannelBind{TargetKind: rt.TargetTransform2D, TargetSlot: uint32(xf2), ParentXF: parXFIdx, BaseTransform: t2, Bounds: dmgRect})
 				}
 				if boundCh || vis.HasFLIP {
 					pushedDynamicXF = true
@@ -1596,23 +1597,23 @@ func (v *View) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 					v.enc.PushDynamicScope(true, false)
 				}
 			} else if ws.dynamicXFDepth > 0 && parXFIdx != 0 {
-				v.enc.BindChannel(rt.ChannelBind{TargetKind: rt.TargetTransform3D, TargetSlot: uint32(xfIdx), ParentXF: parXFIdx, Bounds: rect, NodeID: uint64(id)})
+				v.enc.BindChannel(rt.ChannelBind{TargetKind: rt.TargetTransform3D, TargetSlot: uint32(xfIdx), ParentXF: parXFIdx, Bounds: dmgRect, NodeID: uint64(id)})
 			}
 		} else {
 			t2, baseT2 := buildLocalTransform2D(tr, box)
 			xfIdx = v.enc.PushLocalTransform2D(t2, false)
 			boundCh, boundScaleRot := false, false
 			if tr != nil {
-				boundCh, boundScaleRot = v.bindTransformChannels(id, xfIdx, parXFIdx, baseT2, box, rect, tr)
+				boundCh, boundScaleRot = v.bindTransformChannels(id, xfIdx, parXFIdx, baseT2, box, dmgRect, tr)
 			}
 			if boundScaleRot {
 				pushedDynamicScale = true
 				ws.dynamicScaleDepth++
 			}
 			if vis.HasFLIP {
-				v.bindFLIPChannel(id, xfIdx, parXFIdx, t2, vis, rect)
+				v.bindFLIPChannel(id, xfIdx, parXFIdx, t2, vis, dmgRect)
 			} else if !boundCh && parXFIdx != 0 && ws.dynamicXFDepth > 0 {
-				v.enc.BindChannel(rt.ChannelBind{TargetKind: rt.TargetTransform2D, TargetSlot: uint32(xfIdx), ParentXF: parXFIdx, BaseTransform: t2, Bounds: rect})
+				v.enc.BindChannel(rt.ChannelBind{TargetKind: rt.TargetTransform2D, TargetSlot: uint32(xfIdx), ParentXF: parXFIdx, BaseTransform: t2, Bounds: dmgRect})
 			}
 			if boundCh || vis.HasFLIP {
 				pushedDynamicXF = true
@@ -2223,6 +2224,47 @@ func (v *View) bindFLIPChannel(id NodeID, xfIdx, parXFIdx uint16, t2 scene.Trans
 	v.enc.BindChannel(cb)
 }
 
+func (v *View) expandVisualDamageBounds(id NodeID, vis *VisualFacet, rect geom.RectF) geom.RectF {
+	out := rect
+	if vis == nil || rect.W <= 0 || rect.H <= 0 {
+		return out
+	}
+	if vis.HasBorder {
+		if b, ok := v.borders[id]; ok && b.active() && b.Position != BorderInside {
+			bw := max(b.Width, max(b.Sides[0], max(b.Sides[1], max(b.Sides[2], b.Sides[3]))))
+			if bw > 0 {
+				exp := float64(bw)
+				if b.Position == BorderCenter {
+					exp *= 0.5
+				}
+				out.X -= exp
+				out.Y -= exp
+				out.W += exp * 2
+				out.H += exp * 2
+			}
+		}
+	}
+	if vis.HasShadow {
+		for _, sh := range v.shadows[id] {
+			if !sh.active() || sh.Inset {
+				continue
+			}
+			pad := float64(math.Ceil(float64(max(sh.Spread, 0) + max(sh.Blur, 0)*2.5)))
+			sx0 := rect.X + float64(sh.OffsetX) - pad
+			sy0 := rect.Y + float64(sh.OffsetY) - pad
+			sx1 := sx0 + rect.W + pad*2
+			sy1 := sy0 + rect.H + pad*2
+			ox1 := max(out.X+out.W, sx1)
+			oy1 := max(out.Y+out.H, sy1)
+			out.X = min(out.X, sx0)
+			out.Y = min(out.Y, sy0)
+			out.W = ox1 - out.X
+			out.H = oy1 - out.Y
+		}
+	}
+	return out
+}
+
 func (v *View) bindTransformChannels(id NodeID, xfIdx, parentXF uint16, base scene.Transform2D, box *LayoutBox, rect geom.RectF, tr *transformNodeState) (bound, boundScaleOrRot bool) {
 	chX, _, okX := v.resolveFloatChannel(tr.chX, &v.ctx)
 	chY, _, okY := v.resolveFloatChannel(tr.chY, &v.ctx)
@@ -2232,9 +2274,16 @@ func (v *View) bindTransformChannels(id NodeID, xfIdx, parentXF uint16, base sce
 	if !okX && !okY && !okSX && !okSY && !okRot {
 		return false, false
 	}
+	var axX, axY float32
+	if okX {
+		axX = 1
+	}
+	if okY {
+		axY = 1
+	}
 	cb := rt.ChannelBind{
 		TargetKind: rt.TargetTransform2D, Channel: chX, ChannelY: chY, ChannelScale: chSX, ChannelScaleY: chSY, ChannelRot: chRot,
-		TargetSlot: uint32(xfIdx), ParentXF: parentXF, BaseTransform: base, AxisX: 1, AxisY: 1,
+		TargetSlot: uint32(xfIdx), ParentXF: parentXF, BaseTransform: base, AxisX: axX, AxisY: axY,
 		HasScale: okSX || okSY || tr.hasScale, IndependentScale: okSX != okSY || tr.chSX != tr.chSY,
 		HasRot: okRot || tr.hasRot, HasOrigin: tr.hasOrigin,
 		ScaleSpan: 1, Bounds: rect, NodeID: uint64(id),

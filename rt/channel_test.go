@@ -705,3 +705,54 @@ func TestSurfaceZeroSizeResizeQueriesSurfaceAndPreservesBounds(t *testing.T) {
 		t.Fatalf("SurfaceResize(0,0) when conn reports 0 = %+v, want preserved 1325x820", vp)
 	}
 }
+
+func TestInstantPreAppliedTransformEmitsOldAndNewDamage(t *testing.T) {
+	enc := NewEncoder()
+	bank := NewChannelBank()
+	_ = bank.Create(ChanConst, 0)
+
+	buildAt := func(gen uint64, tx, ty float32) (*FrameSnapshot, *scene.GPUScene) {
+		var s FrameSnapshot
+		enc.Begin(&s, gen, 400, 300, 1, [4]float32{0, 0, 0, 1}, true)
+		xf := enc.PushLocalTransform2D(scene.Transform2D{1, 0, 0, 1, tx, ty}, false)
+		enc.FillRect(geom.RectF{X: 10, Y: 10, W: 40, H: 20}, [4]float32{}, [4]float32{1, 0, 0, 1}, 0, scene.KindRect, scene.BucketUnified)
+		enc.BindChannel(ChannelBind{
+			TargetKind:    TargetTransform2D,
+			NodeID:        77,
+			NodeGen:       1,
+			TargetSlot:    uint32(xf),
+			BaseTransform: scene.Transform2D{1, 0, 0, 1, tx, ty},
+			Bounds:        geom.RectF{X: 10, Y: 10, W: 40, H: 20},
+		})
+		enc.PopTransform()
+		ws := s.Scene
+		return &s, &ws
+	}
+
+	snap1, work1 := buildAt(1, 0, 0)
+	bank.ApplyToScene(snap1, work1, nil)
+
+	// Frame 2 pre-applies moved transform directly in BaseTransform (work.Transforms == xfGPU),
+	// simulating Instant drag updates (e.g. EdgeDock) where L2 already wrote the moved transform.
+	snap2, work2 := buildAt(2, 150, 80)
+	var grid DirtyGrid
+	grid.Resize(400, 300)
+	grid.MarkFull()
+	grid.CommitAndResolve(1, nil)
+	_, dmg := bank.ApplyToScene(snap2, work2, &grid)
+	if dmg.W <= 0 || dmg.H <= 0 {
+		t.Fatalf("expected non-empty damage for pre-applied instant transform move, got %+v", dmg)
+	}
+	rects, _, _ := grid.CommitAndResolve(1, nil)
+	covers := func(x, y float64) bool {
+		for _, r := range rects {
+			if x >= r.X && x <= r.X+r.W && y >= r.Y && y <= r.Y+r.H {
+				return true
+			}
+		}
+		return false
+	}
+	if !covers(20, 20) || !covers(170, 100) {
+		t.Fatalf("instant pre-applied transform move must damage both old (20,20) and new (170,100): rects=%+v", rects)
+	}
+}

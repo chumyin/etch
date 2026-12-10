@@ -344,3 +344,43 @@ func TestSyncL2OutcomesAndCustomScrollPacing(t *testing.T) {
 		t.Fatalf("expected custom L2 OnScroll to request frame wake (wakes %d -> %d)", wakesBefore, wakes.Load())
 	}
 }
+
+func TestBindTranslateXOnlyTranslatesXAndExpandsShadowBorderBounds(t *testing.T) {
+	sr := &software.Renderer{}
+	txSt := NewState(float32(25))
+	v := NewHeadlessView(sr, 400, 300, 1, func(c *Ctx) {
+		Box(c).Float().Pos(40, 50).Size(Px(100), Px(30)).
+			Border(Border{Width: 4, Position: BorderOutside, Color: Hex(0xffffff)}).
+			Shadow(Shadow{OffsetX: 2, OffsetY: 4, Blur: 10, Color: Hex(0x000000)}).
+			BindTranslateX(StateFloat(c, txSt))
+	}, ViewOptions{})
+	defer v.Detach()
+
+	if _, err := v.StepFrame(16*time.Millisecond, 16*time.Millisecond); err != nil {
+		t.Fatalf("StepFrame: %v", err)
+	}
+	snap := &v.encSnap
+	ws := v.Surface().WorkScene()
+	var found *rt.ChannelBind
+	for i := range snap.ChannelBinds {
+		cb := &snap.ChannelBinds[i]
+		if cb.TargetKind == rt.TargetTransform2D {
+			found = cb
+			break
+		}
+	}
+	if found == nil {
+		t.Fatalf("expected TargetTransform2D ChannelBind, got none")
+	}
+	if found.AxisX != 1 || found.AxisY != 0 {
+		t.Fatalf("BindTranslateX AxisX=%v AxisY=%v, want AxisX=1 AxisY=0", found.AxisX, found.AxisY)
+	}
+	xf := ws.Transforms[found.TargetSlot]
+	if xf.H[0][3] != 25 || xf.H[1][3] != 0 {
+		t.Fatalf("BindTranslateX translated (%v, %v), want (25, 0)", xf.H[0][3], xf.H[1][3])
+	}
+	// Outer border (4) and blur=10 shadow (pad=ceil(25)=25) expand Bounds well beyond 100x30.
+	if found.Bounds.X > 40-20 || found.Bounds.Y > 50-20 || found.Bounds.W < 150 || found.Bounds.H < 80 {
+		t.Fatalf("expected transform damage Bounds to include outer border & shadow, got %+v", found.Bounds)
+	}
+}

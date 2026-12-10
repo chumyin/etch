@@ -1,6 +1,7 @@
 package rt
 
 import (
+	"math"
 	"testing"
 	"time"
 
@@ -339,5 +340,146 @@ func TestSceneStoreMidOrderGrowthExactDamageAndInPlaceResize(t *testing.T) {
 	}
 	if ws.LayoutWidth != 1024 || ws.LayoutHeight != 720 {
 		t.Fatalf("in-place fast path failed to update WorkScene layout dims: got %.0fx%.0f, want 1024x720", ws.LayoutWidth, ws.LayoutHeight)
+	}
+}
+
+func TestRebaseSegBindBorderColorAfterDynamicTextHeadroom(t *testing.T) {
+	surf := NewSurface(&software.Renderer{}, 800, 600, 1)
+
+	b := surf.BeginCommit()
+	b.Gen = 1
+	b.LayoutWidth, b.LayoutHeight, b.Scale = 800, 600, 1
+	b.FullReplace = true
+	b.FullDamage = true
+	b.Order = []OrderEntry{{ID: 1, BaseClip: scene.ClipNone}, {ID: 2, BaseClip: scene.ClipNone}}
+
+	// Seg 1 is Dynamic (gets 2x headroom on Items) and emits a KindGlyphRun item at local index 0.
+	d1 := b.AcquireDelta(1)
+	d1.Dynamic = true
+	d1.Items = []scene.Item{
+		{
+			Kind:   scene.PackItemKind(scene.KindGlyphRun, 0, 0),
+			Geom:   [4]float32{20, 20, 0, 1},
+			Param:  [4]float32{0, 1, 1.0, 0}, // Param[2] = glyph scale 1.0
+			Color0: [4]float32{1, 1, 1, 1},
+		},
+		{
+			Kind:   scene.PackItemKind(scene.KindRect, 0, 0),
+			Geom:   [4]float32{20, 40, 20, 20},
+			Color0: [4]float32{0.2, 0.2, 0.2, 1},
+		},
+	}
+	d1.Bounds = []scene.CullBounds{
+		{LX0: 20, LY0: 20, LX1: 60, LY1: 36},
+		{LX0: 20, LY0: 40, LX1: 40, LY1: 60},
+	}
+
+	// Seg 2 starts at pool item index > 2 because Seg 1 received headroom slack.
+	// Its border rect is at Seg 2 local index 0, with a TargetBorderColor hover bind.
+	d2 := b.AcquireDelta(2)
+	d2.Items = []scene.Item{
+		{
+			Kind:   scene.PackItemKind(scene.KindRect, 0, scene.PackBorderAlpha(1)),
+			Geom:   [4]float32{100, 20, 40, 40},
+			Color0: [4]float32{0, 0, 0, 0},
+			Param:  [4]float32{2, 0.1, 0.1, 0.1},
+		},
+	}
+	d2.Bounds = []scene.CullBounds{{LX0: 100, LY0: 20, LX1: 140, LY1: 60}}
+	d2.ChannelBinds = []ChannelBind{
+		{
+			TargetKind:      TargetBorderColor,
+			EventMask:       EventHover,
+			NodeID:          200,
+			NodeGen:         1,
+			ItemSlot:        0,
+			FromColor:       [4]float32{0.1, 0.1, 0.1, 1},
+			ToColor:         [4]float32{0.2, 0.8, 0.3, 1},
+			SpringStiffness: 0, // instant snap
+			Bounds:          geom.RectF{X: 100, Y: 20, W: 40, H: 40},
+		},
+	}
+	surf.Commit(b)
+	if _, err := surf.StepFrame(0, time.Millisecond); err != nil {
+		t.Fatalf("StepFrame 1: %v", err)
+	}
+
+	// Trigger hover on NodeID 200 and advance one frame so TargetBorderColor mutates target item.
+	surf.bank.SetHoverChain(surf.curSnap, []uint64{200})
+	if _, err := surf.StepFrame(16*time.Millisecond, 17*time.Millisecond); err != nil {
+		t.Fatalf("StepFrame 2: %v", err)
+	}
+	ws := surf.WorkScene()
+	if gotScale := ws.Items[0].Param[2]; math.Abs(float64(gotScale-1.0)) > 1e-6 {
+		t.Fatalf("Seg 1 KindGlyphRun Param[2] overwritten by unrebased TargetBorderColor: got %v, want 1.0", gotScale)
+	}
+	seg2 := surf.store.byID[2]
+	if seg2 == nil || int(seg2.itemStart) >= len(ws.Items) {
+		t.Fatalf("missing seg2 in WorkScene: %+v", seg2)
+	}
+	if p := ws.Items[seg2.itemStart].Param; math.Abs(float64(p[2]-0.8)) > 1e-3 {
+		t.Fatalf("Seg 2 TargetBorderColor not applied to rebased ItemSlot %d: Param=%+v", seg2.itemStart, p)
+	}
+}
+
+func TestSceneStoreSharedXFsChangeEmitsOldAndNewDamage(t *testing.T) {
+	surf := NewSurface(&software.Renderer{}, 800, 600, 1)
+
+	commitAt := func(gen uint64, tx, ty float32, full bool) {
+		b := surf.BeginCommit()
+		b.Gen = gen
+		b.LayoutWidth, b.LayoutHeight, b.Scale = 800, 600, 1
+		b.FullReplace = full
+		b.FullDamage = full
+		b.HasExplicitDamage = true
+		b.HasSharedXFs = true
+		b.Transforms = []scene.TransformGPU{
+			scene.TransformGPUFrom2D(scene.IdentityTransform(), 1, false),
+			scene.TransformGPUFrom2D(scene.Transform2D{1, 0, 0, 1, tx, ty}, 1, false),
+		}
+		b.TransformNodes = []TransformNode{
+			{Local2D: scene.IdentityTransform()},
+			{Parent: 0, Local2D: scene.Transform2D{1, 0, 0, 1, tx, ty}},
+		}
+		b.Order = []OrderEntry{{ID: 1, BaseXF: 1, BaseClip: scene.ClipNone}}
+		d1 := b.AcquireDelta(1)
+		d1.BaseXF = 1
+		d1.XFStart = 2
+		d1.Items = []scene.Item{
+			{
+				Kind:    scene.PackItemKind(scene.KindRect, 0, 0),
+				Geom:    [4]float32{0, 0, 40, 20},
+				Color0:  [4]float32{1, 0, 0, 1},
+				ClipIdx: scene.ClipNone,
+				XFFlags: scene.PackXFFlags(1, scene.FlagOpaqueRect),
+			},
+		}
+		d1.Bounds = []scene.CullBounds{{LX0: 0, LY0: 0, LX1: 40, LY1: 20, XFFlags: scene.PackXFFlags(1, scene.FlagOpaqueRect)}}
+		surf.Commit(b)
+	}
+
+	commitAt(1, 20, 20, true)
+	if _, err := surf.StepFrame(0, time.Millisecond); err != nil {
+		t.Fatalf("StepFrame 1: %v", err)
+	}
+	// Move shared XF #1 from (20,20) to (220,180) with identical segment items.
+	commitAt(2, 220, 180, false)
+	if _, err := surf.StepFrame(0, 2*time.Millisecond); err != nil {
+		t.Fatalf("StepFrame 2: %v", err)
+	}
+	ws := surf.WorkScene()
+	if len(ws.DirtyRects) == 0 {
+		t.Fatal("expected dirty rects when shared transform moved")
+	}
+	coversPoint := func(x, y float64) bool {
+		for _, r := range ws.DirtyRects {
+			if x >= r.X && x <= r.X+r.W && y >= r.Y && y <= r.Y+r.H {
+				return true
+			}
+		}
+		return false
+	}
+	if !coversPoint(30, 30) || !coversPoint(240, 190) {
+		t.Fatalf("shared XF change must cover both old (30,30) and new (240,190) bounds: DirtyRects=%+v", ws.DirtyRects)
 	}
 }
