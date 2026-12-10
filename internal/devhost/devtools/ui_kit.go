@@ -5,29 +5,34 @@ import (
 	"github.com/ekesti/etch/kit/edit"
 	"github.com/ekesti/etch/kit/icon"
 	"github.com/ekesti/etch/kit/nav"
+	"github.com/ekesti/etch/kit/pane"
+	"github.com/ekesti/etch/sys/clipboard"
 	"github.com/ekesti/etch/sys/input"
 	"github.com/ekesti/etch/ui"
 )
 
+// Starfield geometric & spacing tokens for the DevTools workbench.
 const (
-	HeaderH     float32 = 34
-	SubbarH     float32 = 28
-	BtnH        float32 = 24
-	BtnCompactH float32 = 21
-	CardRadius  float32 = 7
-	CtrlRadius  float32 = 5
+	HeaderH     float32 = 36
+	SubbarH     float32 = 30
+	BtnH        float32 = 26
+	BtnCompactH float32 = 22
+	CardRadius  float32 = 8
+	CtrlRadius  float32 = 6
 )
 
+// ButtonVariant defines the semantic visual hierarchy of DevButton controls.
 type ButtonVariant uint8
 
 const (
-	BtnSecondary ButtonVariant = iota
-	BtnPrimary
-	BtnQuiet
-	BtnDanger
-	BtnToggle
+	BtnSecondary ButtonVariant = iota // Raised structural control with hairline border
+	BtnPrimary                        // Chosen action: high-contrast warm parchment fill + dark ink
+	BtnQuiet                          // Low-emphasis ghost action (transparent until hover)
+	BtnDanger                         // Destructive or warning action
+	BtnToggle                         // Stateful pill: recessed well when off, tinted accent when on
 )
 
+// DevButtonOpts configures a DevButton or DevIconButton.
 type DevButtonOpts struct {
 	Icon          icon.Def
 	HasIcon       bool
@@ -43,9 +48,11 @@ type DevButtonOpts struct {
 	StopProp      bool
 }
 
+// DevButton renders an L3 control.Button with explicit visual hierarchy,
+// optional vector icon, and transient L1 hover states.
 func DevButton(c *ui.Ctx, label string, variant ButtonVariant, opts DevButtonOpts, onClick func()) ui.Handle {
 	hPx := BtnH
-	padX := float32(9)
+	padX := float32(10)
 	if opts.Compact {
 		hPx = BtnCompactH
 		padX = 7
@@ -58,9 +65,9 @@ func DevButton(c *ui.Ctx, label string, variant ButtonVariant, opts DevButtonOpt
 	iconSz := opts.IconSize
 	if iconSz <= 0 {
 		if opts.Compact {
-			iconSz = 11.5
+			iconSz = 12
 		} else {
-			iconSz = 13
+			iconSz = 13.5
 		}
 	}
 
@@ -122,6 +129,7 @@ func DevButton(c *ui.Ctx, label string, variant ButtonVariant, opts DevButtonOpt
 	})
 }
 
+// DevIconButton renders a square icon-only DevButton.
 func DevIconButton(c *ui.Ctx, def icon.Def, variant ButtonVariant, opts DevButtonOpts, onClick func()) ui.Handle {
 	opts.Icon = def
 	opts.HasIcon = true
@@ -163,11 +171,13 @@ func resolveButtonColors(variant ButtonVariant, opts DevButtonOpts) (fg, bg, bor
 			return accent, fill, accent.WithAlpha(0.60), fill.WithAlpha(0.95), accent.WithAlpha(0.88)
 		}
 		return ColTextMuted, ColWell, ColHairline, ColHover, ColBorder
-	default:
+	default: // BtnSecondary
 		return ColTextStrong, ColTrackBg, ColHairline, ColActive, ColBorder
 	}
 }
 
+// DevSegmented renders a Starfield-styled segmented control backed by kit/nav.Segmented
+// with undistorted BindSize indicator animation and optional item icons.
 func DevSegmented[T comparable](
 	c *ui.Ctx,
 	active *ui.State[T],
@@ -179,15 +189,15 @@ func DevSegmented[T comparable](
 	compact bool,
 	onChange func(T),
 ) ui.Handle {
-	rootH := float32(26)
-	itemH := float32(20)
-	padX := float32(8)
-	icoSz := float32(11.5)
+	rootH := float32(28)
+	itemH := float32(22)
+	padX := float32(9)
+	icoSz := float32(12)
 	if compact {
 		rootH = 22
 		itemH = 16
-		padX = 6
-		icoSz = 10.5
+		padX = 7
+		icoSz = 11
 	}
 
 	return nav.Segmented(c, active, items, func(c *ui.Ctx, parts nav.SegmentedParts[T]) {
@@ -213,7 +223,12 @@ func DevSegmented[T comparable](
 				fg = ColTextStrong
 			}
 			lbl := labelFn(item)
-			ih := h.H(ui.Px(itemH)).PadXY(padX, 0).Gap(4).Radius(CtrlRadius - 1).Center()
+			ih := h.
+				H(ui.Px(itemH)).
+				PadXY(padX, 0).
+				Gap(4).
+				Radius(CtrlRadius - 1).
+				Center()
 			if !st.Selected && !st.Disabled {
 				ih = ih.Interactive(ui.Style{}.Bg(ColHover), ui.SpringSnappy)
 			}
@@ -242,10 +257,12 @@ func DevSegmented[T comparable](
 	})
 }
 
+// DevCard renders a ruled panel card with an uppercase tracked header band.
 func DevCard(c *ui.Ctx, title string, titleIcon icon.Def, hasIcon bool, rightSlot func(), body func()) ui.Handle {
 	return DevSpotlightCard(c, title, titleIcon, hasIcon, false, rightSlot, body)
 }
 
+// DevSpotlightCard renders a DevCard with spring-interpolated spotlight tint.
 func DevSpotlightCard(c *ui.Ctx, title string, titleIcon icon.Def, hasIcon, spotlight bool, rightSlot func(), body func()) ui.Handle {
 	target := float32(0)
 	var borderW float32 = 1
@@ -268,7 +285,7 @@ func DevSpotlightCard(c *ui.Ctx, title string, titleIcon icon.Def, hasIcon, spot
 			Body(func() {
 				ui.Row(c).
 					W(ui.Fill).
-					H(ui.Px(25)).
+					H(ui.Px(26)).
 					PadXY(10, 0).
 					Gap(6).
 					Bg(hdrBg).
@@ -277,7 +294,7 @@ func DevSpotlightCard(c *ui.Ctx, title string, titleIcon icon.Def, hasIcon, spot
 						ui.Row(c).Gap(6).Cross(ui.AlignCenter).Shrink(1).Body(func() {
 							if hasIcon {
 								ui.Key(c, "ico", func() {
-									icon.Icon(c, titleIcon, icon.IconOpts{Size: 12.5, Color: ColIce})
+									icon.Icon(c, titleIcon, icon.IconOpts{Size: 13, Color: ColIce})
 								})
 							}
 							ui.Text(c, title, StyleSection()).Fg(titleCol).Ellipsis()
@@ -290,11 +307,13 @@ func DevSpotlightCard(c *ui.Ctx, title string, titleIcon icon.Def, hasIcon, spot
 						}
 					})
 				HairlineH(c)
-				ui.Col(c).W(ui.Fill).H(ui.Hug).PadXY(10, 5).Gap(4).Body(body)
+				ui.Col(c).W(ui.Fill).H(ui.Hug).PadXY(10, 6).Gap(5).Body(body)
 			})
 	})
 }
 
+// DevStatusBanner renders a floating pill banner with an icon, truncating message,
+// optional primary CTA, and dismiss control.
 func DevStatusBanner(
 	c *ui.Ctx,
 	ico icon.Def,
@@ -359,66 +378,53 @@ func DevStatusBanner(
 	})
 }
 
+// DevSwitch renders an L3 control.Switch synchronized with external bool state.
 func DevSwitch(c *ui.Ctx, on bool, accent ui.Color, testID, ariaLabel string, onToggle func()) ui.Handle {
 	if accent.A <= 0 {
 		accent = ColIce
 	}
-	tVal := float32(0)
-	thumbTarget := float32(2)
-	if on {
-		tVal = 1
-		thumbTarget = 16
-	}
-	states := input.AccessFocusable
-	if on {
-		states |= input.AccessChecked
-	}
-
-	return ui.Box(c).
-		W(ui.Px(30)).
-		H(ui.Px(16)).
-		Radius(8).
-		Clip(ui.ClipRounded).
-		Interactive(ui.Style{}.Border(ui.Stroke(1, accent.WithAlpha(0.9))), ui.SpringSnappy).
-		Focusable().
-		Cursor(input.CursorPointer).
-		OnClick(func(*ui.InputEvent) {
-			if onToggle != nil {
-				onToggle()
+	var root ui.Handle
+	ui.Boundary(c, func(c *ui.Ctx) {
+		checked := ui.Use(c, func() *ui.State[bool] { return ui.NewState(on) })
+		if checked.Peek() != on {
+			checked.Set(on)
+		}
+		root = control.Switch(c, checked, func(c *ui.Ctx, h ui.Handle, cur bool) {
+			tVal := float32(0)
+			thumbTarget := float32(2)
+			if cur {
+				tVal = 1
+				thumbTarget = 16
 			}
-		}).
-		OnKeyDown(func(ev *ui.InputEvent) {
-			if onToggle != nil && (ev.Key == input.KeySpace || ev.Key == input.KeyEnter) {
-				onToggle()
-				ev.StopPropagation()
-			}
-		}).
-		Access(ui.Access{
-			Role:    input.RoleSwitch,
-			Label:   ariaLabel,
-			TestID:  testID,
-			States:  states,
-			Actions: input.ActionPress,
-			OnAction: func(kind input.AccessActionKind, _ input.SurfaceEvent) bool {
-				if kind == input.AccessPress && onToggle != nil {
-					onToggle()
-					return true
-				}
-				return false
-			},
-		}).
-		Body(func() {
 			prog := ui.Spring(c, tVal, ui.SpringSnappy)
 			thumbX := ui.Spring(c, thumbTarget, ui.SpringSnappy)
 			trackBg := ui.Mix(c, ColTrackBg, accent.WithAlpha(0.55), prog)
 			trackBorder := ui.Mix(c, ColBorder, accent.WithAlpha(0.85), prog)
 			thumbCol := ui.Mix(c, ColTextMuted, ColTextStrong, prog)
 
-			ui.Box(c).Fill().Radius(8).Bg(trackBg).Border(ui.Stroke(1, trackBorder))
-			ui.Box(c).Float().Pos(0, 2).BindTranslateX(thumbX).Size(ui.Px(12), ui.Px(12)).Radius(6).Bg(thumbCol)
+			h.W(ui.Px(30)).
+				H(ui.Px(16)).
+				Radius(8).
+				Clip(ui.ClipRounded).
+				Interactive(ui.Style{}.Border(ui.Stroke(1, accent.WithAlpha(0.9))), ui.SpringSnappy).
+				Body(func() {
+					ui.Box(c).Fill().Radius(8).Bg(trackBg).Border(ui.Stroke(1, trackBorder))
+					ui.Box(c).Float().Pos(0, 2).BindTranslateX(thumbX).Size(ui.Px(12), ui.Px(12)).Radius(6).Bg(thumbCol)
+				})
+		}, control.SwitchOpts{
+			Label:  ariaLabel,
+			TestID: testID,
+			OnChange: func(bool) {
+				if onToggle != nil {
+					onToggle()
+				}
+			},
 		})
+	})
+	return root
 }
 
+// DevSettingRow renders a ruled settings row with a label, optional caption, and right-aligned control.
 func DevSettingRow(c *ui.Ctx, title, desc string, rightSlot func()) ui.Handle {
 	return ui.Row(c).
 		W(ui.Fill).
@@ -443,6 +449,7 @@ func DevSettingRow(c *ui.Ctx, title, desc string, rightSlot func()) ui.Handle {
 		})
 }
 
+// DevStatusLight renders a fixed-slot status indicator whose dot & fill animate smoothly without reflow.
 func DevStatusLight(c *ui.Ctx, label string, active bool, accent ui.Color, testID string) ui.Handle {
 	if accent.A <= 0 {
 		accent = ColIce
@@ -477,6 +484,7 @@ func DevStatusLight(c *ui.Ctx, label string, active bool, accent ui.Color, testI
 	})
 }
 
+// DevMetricCell renders an equal-width flex KPI cell intended for fixed-column rows without wrap reflow.
 func DevMetricCell(c *ui.Ctx, label, value string, accent ui.Color) ui.Handle {
 	if accent.A <= 0 {
 		accent = ColTextStrong
@@ -495,6 +503,7 @@ func DevMetricCell(c *ui.Ctx, label, value string, accent ui.Color) ui.Handle {
 		})
 }
 
+// DevKVRow renders a fixed-height 22px key-value row with clear visual hierarchy.
 func DevKVRow(c *ui.Ctx, label, value string, valCol ui.Color) ui.Handle {
 	if valCol.A <= 0 {
 		valCol = ColTextStrong
@@ -510,6 +519,7 @@ func DevKVRow(c *ui.Ctx, label, value string, valCol ui.Color) ui.Handle {
 		})
 }
 
+// DevMetricTile renders a KPI tile with uppercase micro-label and crisp tabular figure.
 func DevMetricTile(c *ui.Ctx, label, value string, accent ui.Color) ui.Handle {
 	if accent.A <= 0 {
 		accent = ColTextStrong
@@ -527,6 +537,7 @@ func DevMetricTile(c *ui.Ctx, label, value string, accent ui.Color) ui.Handle {
 		})
 }
 
+// DevBadge renders a compact status pill with optional hollow outline styling.
 func DevBadge(c *ui.Ctx, label string, fg, bg, borderCol ui.Color) ui.Handle {
 	if borderCol.A <= 0 {
 		borderCol = ColHairline
@@ -540,12 +551,16 @@ func DevBadge(c *ui.Ctx, label string, fg, bg, borderCol ui.Color) ui.Handle {
 	})
 }
 
+// DevTextInput renders a Starfield-styled L3 edit.TextInput with rounded clipping,
+// high-contrast caret & selection highlight, and crisp hover border.
 func DevTextInput(c *ui.Ctx, val *ui.State[string], placeholder, label, testID string, onSubmit func(string)) ui.Handle {
 	return edit.TextInput(c, val, edit.TextInputOpts{
 		Placeholder:      placeholder,
 		Style:            StyleMonoSmall(),
 		TextColor:        ColTextStrong,
 		PlaceholderColor: ColTextDim,
+		CaretColor:       ColIce,
+		SelectionColor:   ColIceFill,
 		Label:            label,
 		TestID:           testID,
 		OnSubmit:         onSubmit,
@@ -554,44 +569,115 @@ func DevTextInput(c *ui.Ctx, val *ui.State[string], placeholder, label, testID s
 		Radius(CtrlRadius).
 		Bg(ColWell).
 		Border(ui.Stroke(1, ColHairline)).
+		Interactive(ui.Style{}.Border(ui.Stroke(1, ColBorder)), ui.SpringSnappy).
+		Clip(ui.ClipRounded).
 		PadXY(8, 0).
 		Align(ui.AlignStart, ui.AlignCenter)
 }
 
+// DevNumberInput renders a Starfield-styled L3 edit.NumberInput without replacing
+// its pre-built parts.Root child graph.
+func DevNumberInput(c *ui.Ctx, val *ui.State[float64], opts edit.NumberInputOpts, showSteppers, compact bool) ui.Handle {
+	if opts.Style == (ui.TextStyle{}) {
+		opts.Style = StyleMonoSmall()
+	}
+	if opts.TextColor == (ui.Color{}) {
+		opts.TextColor = ColTextStrong
+	}
+	hPx := BtnH
+	if compact {
+		hPx = BtnCompactH
+	}
+	return edit.NumberInput(c, val, func(c *ui.Ctx, parts edit.NumberInputParts) {
+		parts.Root.
+			H(ui.Px(hPx)).
+			Radius(CtrlRadius).
+			Bg(ColWell).
+			Border(ui.Stroke(1, ColHairline)).
+			Clip(ui.ClipRounded).
+			Cross(ui.AlignCenter).
+			Interactive(ui.Style{}.Border(ui.Stroke(1, ColBorder)), ui.SpringSnappy)
+
+		parts.Input.
+			W(ui.Flex(1)).
+			H(ui.Fill).
+			PadXY(6, 0).
+			Align(ui.AlignStart, ui.AlignCenter)
+
+		if showSteppers {
+			decCol := ColTextDim
+			if parts.CanDecrement {
+				decCol = ColTextMuted
+			}
+			incCol := ColTextDim
+			if parts.CanIncrement {
+				incCol = ColTextMuted
+			}
+			parts.DecrementBtn.
+				W(ui.Px(18)).
+				H(ui.Fill).
+				Bg(ColChrome).
+				Center().
+				Interactive(ui.Style{}.Bg(ColHover), ui.SpringSnappy).
+				Body(func() {
+					ui.Text(c, "-", StyleMonoSmall()).Fg(decCol).NoWrap()
+				})
+			parts.IncrementBtn.
+				W(ui.Px(18)).
+				H(ui.Fill).
+				Bg(ColChrome).
+				Center().
+				Interactive(ui.Style{}.Bg(ColHover), ui.SpringSnappy).
+				Body(func() {
+					ui.Text(c, "+", StyleMonoSmall()).Fg(incCol).NoWrap()
+				})
+		} else {
+			parts.DecrementBtn.Collapsed()
+			parts.IncrementBtn.Collapsed()
+		}
+
+		if opts.AllowScrub {
+			parts.ScrubHandle.
+				W(ui.Px(14)).
+				H(ui.Fill).
+				Bg(ColChrome).
+				Center().
+				Interactive(ui.Style{}.Bg(ColHover), ui.SpringSnappy).
+				Body(func() {
+					ui.Text(c, "↔", StyleMonoSmall()).Fg(ColTextDim).NoWrap()
+				})
+		}
+	}, opts)
+}
+
+// ToolbarGroup arranges cohesive actions tightly while allowing toolbars to breathe between groups.
 func ToolbarGroup(c *ui.Ctx, body func()) ui.Handle {
 	return ui.Row(c).H(ui.Hug).Gap(4).Cross(ui.AlignCenter).Body(body)
 }
 
+// ToolbarDivider draws a crisp 1px vertical hairline separator between toolbar groups.
 func ToolbarDivider(c *ui.Ctx) ui.Handle {
 	return ui.Box(c).W(ui.Px(1)).H(ui.Px(16)).Bg(ColHairline)
 }
 
-// DevPresence keeps an anchored toast or status pill mounted during its exit transition
-// and unmounts it once settled.
-func DevPresence(c *ui.Ctx, visible bool, body func(opacity ui.Float)) {
-	ui.Boundary(c, func(c *ui.Ctx) {
-		mounted := ui.UseState(c, visible)
-		if visible && !mounted.Peek() {
-			mounted.Set(true)
-		}
-		if !mounted.Get(c) {
-			return
-		}
-		target := float32(0)
-		initVal := float32(0)
-		if visible {
-			target = 1
-		} else {
-			initVal = 1
-		}
-		prog := ui.SpringFrom(c, initVal, target, ui.SpringSnappy)
-		if !visible {
-			ui.OnSettle(c, prog, func() {
-				mounted.Set(false)
-			})
-		}
-		if body != nil {
-			body(prog)
-		}
-	})
+func devScrollVBar(c *ui.Ctx, bar pane.ScrollbarParts) {
+	bar.Track.Bg(ColWell).Radius(4)
+	thumbCol := ColBorder
+	if bar.Dragging {
+		thumbCol = ColIce
+	} else if bar.Hovered {
+		thumbCol = ColBorderHi
+	}
+	bar.Thumb.Bg(thumbCol).Radius(3)
+}
+
+var copyClipboardFunc = func(text string) {
+	defer func() { _ = recover() }()
+	clipboard.WriteText(text)
+}
+
+func devCopyClipboard(text string) {
+	if copyClipboardFunc != nil {
+		copyClipboardFunc(text)
+	}
 }

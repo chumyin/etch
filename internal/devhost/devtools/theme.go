@@ -68,7 +68,7 @@ var (
 	ColAmber   = ColRegolith   // Building, warning, clip mask, L1 Compile
 	ColCoral   = ColAfterglow  // Error, jank, overflow/zero-size audit
 	ColViolet  = ColRemnant    // Flex/Gap, L2 Layout
-	ColBlue    = ColHaloStrong // L2 Commit, RDG pass boundary
+	ColBlue    = ColHaloStrong // L2 Commit, batch boundary
 	ColOrange  = ColUnripe     // Layer promotion / scroll / portal
 
 	// Syntax-token colors for Markup & Styles panes.
@@ -87,11 +87,10 @@ var (
 	ColCoralFill   = ColAfterglowSurface
 )
 
-const (
-	fontMono = "monospace"
-	fontUI   = "system-ui"
-)
+const fontMono = "monospace"
+const fontUI = "system-ui"
 
+// Typography styles using tabular figures for crisp, jitter-free numeric alignment.
 func StyleSection() ui.TextStyle {
 	return ui.TextStyle{Family: fontUI, Size: 10, Weight: 600, Features: "tnum"}
 }
@@ -124,16 +123,19 @@ func StyleMonoSmall() ui.TextStyle {
 	return ui.TextStyle{Family: fontMono, Size: 10.5, Weight: 500, Features: "tnum"}
 }
 
+// HairlineH draws a crisp 1px horizontal etched divider.
 func HairlineH(c *ui.Ctx) ui.Handle {
 	return ui.Box(c).W(ui.Fill).H(ui.Px(1)).Bg(ColHairline)
 }
 
+// HairlineV draws a crisp 1px vertical etched divider.
 func HairlineV(c *ui.Ctx) ui.Handle {
 	return ui.Box(c).W(ui.Px(1)).H(ui.Fill).Bg(ColHairline)
 }
 
+// SectionHeader renders an uppercase tracked instrument section title with optional right slot.
 func SectionHeader(c *ui.Ctx, title string, right func()) ui.Handle {
-	return ui.Row(c).W(ui.Fill).H(ui.Px(26)).Align(ui.AlignSpaceBetween, ui.AlignCenter).
+	return ui.Row(c).W(ui.Fill).H(ui.Px(28)).Align(ui.AlignSpaceBetween, ui.AlignCenter).
 		PadXY(10, 0).
 		Bg(ColChrome).
 		Body(func() {
@@ -144,6 +146,7 @@ func SectionHeader(c *ui.Ctx, title string, right func()) ui.Handle {
 		})
 }
 
+// Chip renders a compact pill tag used for node kinds, IDs, layer badges, and metrics.
 func Chip(c *ui.Ctx, label string, fg, bg ui.Color) ui.Handle {
 	return ui.Box(c).
 		H(ui.Px(16)).
@@ -157,20 +160,13 @@ func Chip(c *ui.Ctx, label string, fg, bg ui.Color) ui.Handle {
 		})
 }
 
-func RenderUnderlineTab(
+// StyleUnderlineTabHandle applies Classic Chrome-DevTools underline tab chrome
+// (padding, icon/label hierarchy, badge pill, hover leasing, and animated 2px
+// bottom accent bar) onto an existing row handle without overwriting ARIA metadata
+// owned by kit/nav.Tabs.
+func StyleUnderlineTabHandle(
 	c *ui.Ctx,
-	label string,
-	active bool,
-	accent ui.Color,
-	countBadge string,
-	compact bool,
-	onClick func(),
-) ui.Handle {
-	return RenderUnderlineTabWithIcon(c, label, icon.Def{}, false, active, accent, countBadge, compact, onClick)
-}
-
-func RenderUnderlineTabWithIcon(
-	c *ui.Ctx,
+	h ui.Handle,
 	label string,
 	ico icon.Def,
 	hasIcon bool,
@@ -178,8 +174,10 @@ func RenderUnderlineTabWithIcon(
 	accent ui.Color,
 	countBadge string,
 	compact bool,
-	onClick func(),
 ) ui.Handle {
+	if accent.A <= 0 {
+		accent = ColIce
+	}
 	fg := ColTextMuted
 	if active {
 		fg = ColTextStrong
@@ -194,46 +192,14 @@ func RenderUnderlineTabWithIcon(
 		lblStyle = StyleMonoSmall()
 	}
 
-	states := input.AccessFocusable | input.AccessSelectable
-	if active {
-		states |= input.AccessSelected
-	}
-
-	h := ui.Row(c).
+	h = h.
 		H(ui.Fill).
 		PadXY(padX, 0).
 		Gap(5).
-		Center().
-		Focusable().
-		Cursor(input.CursorPointer).
-		OnClick(func(*ui.InputEvent) {
-			if onClick != nil {
-				onClick()
-			}
-		}).
-		OnKeyDown(func(ev *ui.InputEvent) {
-			if onClick != nil && (ev.Key == input.KeyEnter || ev.Key == input.KeySpace) {
-				onClick()
-				ev.StopPropagation()
-			}
-		}).
-		Access(ui.Access{
-			Role:    input.RoleTab,
-			Label:   label,
-			States:  states,
-			Actions: input.ActionPress,
-			OnAction: func(kind input.AccessActionKind, _ input.SurfaceEvent) bool {
-				if kind == input.AccessPress && onClick != nil {
-					onClick()
-					return true
-				}
-				return false
-			},
-		})
+		Center()
 	if !active {
 		h = h.Interactive(ui.Style{}.Bg(ColHover), ui.SpringSnappy)
 	}
-
 	indTarget := float32(0)
 	if active {
 		indTarget = 1
@@ -279,6 +245,67 @@ func RenderUnderlineTabWithIcon(
 	})
 }
 
+// RenderUnderlineTab renders a standalone flat underline tab with optional count badge.
+func RenderUnderlineTab(
+	c *ui.Ctx,
+	label string,
+	active bool,
+	accent ui.Color,
+	countBadge string,
+	compact bool,
+	onClick func(),
+) ui.Handle {
+	return RenderUnderlineTabWithIcon(c, label, icon.Def{}, false, active, accent, countBadge, compact, onClick)
+}
+
+// RenderUnderlineTabWithIcon renders a standalone flat underline tab with optional icon and count badge.
+func RenderUnderlineTabWithIcon(
+	c *ui.Ctx,
+	label string,
+	ico icon.Def,
+	hasIcon bool,
+	active bool,
+	accent ui.Color,
+	countBadge string,
+	compact bool,
+	onClick func(),
+) ui.Handle {
+	states := input.AccessFocusable | input.AccessSelectable
+	if active {
+		states |= input.AccessSelected
+	}
+
+	h := ui.Row(c).
+		Focusable().
+		Cursor(input.CursorPointer).
+		OnClick(func(*ui.InputEvent) {
+			if onClick != nil {
+				onClick()
+			}
+		}).
+		OnKeyDown(func(ev *ui.InputEvent) {
+			if onClick != nil && (ev.Key == input.KeyEnter || ev.Key == input.KeySpace) {
+				onClick()
+				ev.StopPropagation()
+			}
+		}).
+		Access(ui.Access{
+			Role:    input.RoleTab,
+			Label:   label,
+			States:  states,
+			Actions: input.ActionPress,
+			OnAction: func(kind input.AccessActionKind, _ input.SurfaceEvent) bool {
+				if kind == input.AccessPress && onClick != nil {
+					onClick()
+					return true
+				}
+				return false
+			},
+		})
+	return StyleUnderlineTabHandle(c, h, label, ico, hasIcon, active, accent, countBadge, compact)
+}
+
+// KindColor maps an L2 node kind name to a subtle semantic badge color.
 func KindColor(kind string) ui.Color {
 	switch kind {
 	case "Row", "Col", "Wrap", "Grid":
@@ -296,6 +323,8 @@ func KindColor(kind string) ui.Color {
 	}
 }
 
+// RenderEtchMark draws the pure-geometry 3-tier Etch instrument emblem
+// (beveled frame + three engraved L2/L1/L0 plates reading as a crisp 'E').
 func RenderEtchMark(c *ui.Ctx, size float32, accent ui.Color) ui.Handle {
 	if size <= 0 {
 		size = 16
