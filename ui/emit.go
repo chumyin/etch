@@ -670,7 +670,7 @@ func (v *View) emitSnapshot() {
 	// Case B: Ordered walk reusing clean segments via OrderEntry and emitting only chrome/dirty segments.
 	// Bounded retry loop handles mid-frame glyph/shape atlas exhaustion via MakeRoom + repack invalidation.
 	for attempt := 0; attempt < 3; attempt++ {
-		batch := v.surf.AcquireCommit()
+		batch := v.surf.BeginCommit()
 		v.snapGen++
 		batch.Gen = v.snapGen
 		batch.LayoutWidth = w
@@ -728,7 +728,7 @@ func (v *View) emitSnapshot() {
 		}
 
 		if v.textSys != nil && v.textSys.Full() && attempt < 2 {
-			v.surf.DiscardCommit(batch)
+			v.surf.AbortCommit(batch)
 			v.textSys.MakeRoom()
 			v.invalidateRetainedSegmentsForAtlasRepack()
 			repackEpoch = v.textSys.RepackEpoch()
@@ -765,7 +765,7 @@ func (v *View) emitSnapshot() {
 		v.lastEmitScale = scale
 		v.lastEmitClear = clearCol
 		v.lastEmitAccess = accessOn
-		v.surf.PublishCommit(batch)
+		v.surf.Commit(batch)
 		if v.textSys != nil {
 			v.textSys.EndFrame()
 			v.lastAtlasRepackEpoch = v.textSys.RepackEpoch()
@@ -888,7 +888,7 @@ func (v *View) tryEmitDirtySegmentsFast(w, h, scale float32, clearCol [4]float32
 		}
 	}
 
-	batch := v.surf.AcquireCommit()
+	batch := v.surf.BeginCommit()
 	v.snapGen++
 	batch.Gen = v.snapGen
 	batch.LayoutWidth, batch.LayoutHeight, batch.Scale = w, h, scale
@@ -923,7 +923,7 @@ func (v *View) tryEmitDirtySegmentsFast(w, h, scale float32, clearCol [4]float32
 					v.enc.PopDynamicScope(true, false)
 				}
 				v.pendingSegUpdates = v.pendingSegUpdates[:0]
-				v.surf.DiscardCommit(batch)
+				v.surf.AbortCommit(batch)
 				return false
 			}
 			nb, hasNB := rt.ComputeRangeScreenBounds(&v.encSnap.Scene, int(mark.ItemStart), mark.LayerOpStart)
@@ -1065,7 +1065,7 @@ func (v *View) tryEmitDirtySegmentsFast(w, h, scale float32, clearCol [4]float32
 
 	if v.textSys != nil && v.textSys.Full() {
 		v.pendingSegUpdates = v.pendingSegUpdates[:0]
-		v.surf.DiscardCommit(batch)
+		v.surf.AbortCommit(batch)
 		return false
 	}
 
@@ -1124,7 +1124,7 @@ func (v *View) tryEmitDirtySegmentsFast(w, h, scale float32, clearCol [4]float32
 	v.pendingEmitDamage = v.pendingEmitDamage[:0]
 	v.pendingFullDamage = false
 	v.resetDirtyTrackingLists()
-	v.surf.PublishCommit(batch)
+	v.surf.Commit(batch)
 	if v.textSys != nil {
 		v.textSys.EndFrame()
 		v.lastAtlasRepackEpoch = v.textSys.RepackEpoch()

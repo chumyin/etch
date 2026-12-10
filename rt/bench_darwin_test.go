@@ -99,9 +99,7 @@ func TestWave3Section32Metal3Gates2560x1600(t *testing.T) {
 
 	surf := NewSurface(r, W, H, 1)
 	snap := buildRowsSnapshot(1, W, H, 3000, [4]float32{0.8, 0.4, 0.2, 1})
-	b1 := surf.AcquireCommit()
-	CommitFromSnapshot(b1, snap, 1)
-	surf.PublishCommit(b1)
+	surf.CommitSnapshot(snap, 1)
 
 	now := time.Millisecond * 16
 	dt := time.Millisecond * 8
@@ -150,9 +148,7 @@ func TestWave3Section32Metal3Gates2560x1600(t *testing.T) {
 		ToColor:    [4]float32{0.9, 0.8, 0.2, 1},
 		Bounds:     geom.RectF{X: 520, Y: 20, W: 95, H: 22},
 	})
-	b2 := surf.AcquireCommit()
-	CommitFromSnapshot(b2, snap2, 1)
-	surf.PublishCommit(b2)
+	surf.CommitSnapshot(snap2, 1)
 	_, _ = surf.StepFrame(dt, now)
 	now += dt
 	for range 10 {
@@ -207,9 +203,7 @@ func TestWave3Section32Metal3Gates2560x1600(t *testing.T) {
 		AxisX:         40,
 		Bounds:        geom.RectF{X: 0, Y: 0, W: 300, H: 100},
 	})
-	b3 := surf.AcquireCommit()
-	CommitFromSnapshot(b3, snap3, 1)
-	surf.PublishCommit(b3)
+	surf.CommitSnapshot(snap3, 1)
 	_, _ = surf.StepFrame(dt, now)
 	now += dt
 	s3GPU, s3CPU, s3Enc := measureScenario("Studio3", 30, func(i int) {
@@ -314,9 +308,7 @@ func BenchmarkSurfacePublishAnchorSnap(b *testing.B) {
 	})
 	enc.PopTransform()
 
-	cb := s.AcquireCommit()
-	CommitFromSnapshot(cb, snap, 1)
-	s.PublishCommit(cb)
+	s.CommitSnapshot(snap, 1)
 	s.StepFrame(16*time.Millisecond, 16*time.Millisecond)
 
 	b.ReportAllocs()

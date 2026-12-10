@@ -370,9 +370,7 @@ func TestSurfaceCadenceAmbientSkipsIdleTicks(t *testing.T) {
 		Kind:  ChanTween,
 		Tween: motion.TweenSpec{Duration: 1200 * time.Millisecond, Repeat: -1, Cadence: motion.CadenceAmbient, CurveKind: motion.CurveCosine},
 	})
-	b := s.AcquireCommit()
-	CommitFromSnapshot(b, snap, 1)
-	s.PublishCommit(b)
+	s.CommitSnapshot(snap, 1)
 
 	const dt = 8333 * time.Microsecond
 	renderedCount := 0
@@ -543,9 +541,7 @@ func TestSurfaceAccessTreeRefreshesBoundsAfterL1Transform(t *testing.T) {
 	enc.AddAccessNode(input.AccessNode{ID: 43, Role: input.RoleText, Label: "Txt", Bounds: geom.RectF{X: 15, Y: 25, W: 40, H: 16}})
 	enc.PopTransform()
 
-	b := s.AcquireCommit()
-	CommitFromSnapshot(b, snap, 1)
-	s.PublishCommit(b)
+	s.CommitSnapshot(snap, 1)
 	if _, err := s.StepFrame(16*time.Millisecond, 16*time.Millisecond); err != nil {
 		t.Fatalf("StepFrame 1: %v", err)
 	}

@@ -72,16 +72,15 @@ func (m *mockDriverSurface) ApplyAccessibilityDelta(d *driver.AccessDelta) {
 	m.accessDeltas++
 }
 
-func TestChaos120HzAndStallIsolation(t *testing.T) {
+func TestChaos120HzAndConcurrentChannels(t *testing.T) {
 	mr := &mockRenderer{bufferAge: 2}
 	surf := NewSurface(mr, 1280, 800, 2)
 
-	// Lock-free recycled snapshots via AcquireSnapshot/Publish ensure L2 never mutates an in-flight buffer.
 	enc := NewEncoder()
 	ch := surf.CreateChannel(ChanSpring, 0)
 	surf.AnimateChannel(ch, 100, AnimSpec{Kind: ChanSpring, Spring: motion.SpringSpec{Stiffness: 120, Damping: 12, Mass: 1}})
 
-	buildSnap := func(gen uint64) *CommitBatch {
+	commitGen := func(gen uint64) {
 		s := &FrameSnapshot{}
 		enc.Begin(s, gen, 1280, 800, 2, [4]float32{0, 0, 0, 1}, true)
 		xf := enc.PushTransform2D(scene.Transform2D{1, 0, 0, 1, 10, 10}, false)
@@ -97,39 +96,29 @@ func TestChaos120HzAndStallIsolation(t *testing.T) {
 		})
 		enc.BindTransientHover(item, 1, uint32(gen), 0, [4]float32{0.2, 0.4, 0.8, 1}, [4]float32{0.9, 0.2, 0.3, 1}, r, 380, 34)
 		enc.AddHit(hit.Region{NodeID: 1, Gen: uint32(gen), Bounds: r, Flags: hit.FlagHoverable | hit.FlagPressable, ZOrder: 1, Cursor: input.CursorPointer})
-		b := surf.AcquireCommit()
-		CommitFromSnapshot(b, s, 1)
-		return b
+		surf.CommitSnapshot(s, 1)
 	}
 
-	surf.PublishCommit(buildSnap(1))
+	commitGen(1)
 
-	// Launch L2 goroutine that stalls 30ms mid-publish while allocating/releasing channels concurrently.
-	l2Done := make(chan struct{})
-	stallActive := atomic.Bool{}
-	rendersDuringStall := atomic.Uint64{}
+	// Launch concurrent goroutine allocating/mutating/releasing channels while L1 steps at 120Hz.
+	chanDone := make(chan struct{})
 	go func() {
-		defer close(l2Done)
-		for i := range 6 {
-			batch := buildSnap(uint64(i + 2))
+		defer close(chanDone)
+		for i := range 12 {
 			tmpCh := surf.CreateChannel(ChanConst, float32(i))
 			surf.SetChannel(tmpCh, float32(i+1))
-			surf.PublishCommit(batch)
-			if i == 2 {
-				stallActive.Store(true)
-				time.Sleep(35 * time.Millisecond)
-				stallActive.Store(false)
-			} else {
-				time.Sleep(8 * time.Millisecond)
-			}
+			time.Sleep(4 * time.Millisecond)
 			surf.ReleaseChannel(tmpCh)
 		}
 	}()
 
-	// L1 runs steady ~120Hz cadence; must never block when L2 stalls.
 	now := time.Millisecond * 16
 	dt := time.Millisecond * 8
 	for i := range 16 {
+		if i%3 == 1 {
+			commitGen(uint64(i + 2))
+		}
 		if i == 5 {
 			mr.failNext.Store(true) // inject ErrDeviceLost mid-flight
 		}
@@ -144,23 +133,20 @@ func TestChaos120HzAndStallIsolation(t *testing.T) {
 		if err != nil {
 			t.Fatalf("StepFrame[%d] err: %v", i, err)
 		}
-		if rendered && stallActive.Load() {
-			rendersDuringStall.Add(1)
+		if !rendered {
+			t.Fatalf("expected active 120Hz StepFrame[%d] to render", i)
 		}
 		_ = surf.DrainEvents(nil)
-		time.Sleep(8 * time.Millisecond)
+		time.Sleep(4 * time.Millisecond)
 		now += dt
 	}
-	<-l2Done
+	<-chanDone
 
 	if surf.DeviceLostCount < 1 {
 		t.Fatalf("expected ErrDeviceLost recovery increment, got %d", surf.DeviceLostCount)
 	}
 	if surf.FramesRendered < 10 {
 		t.Fatalf("expected continuous L1 rendering, got FramesRendered=%d", surf.FramesRendered)
-	}
-	if rendersDuringStall.Load() < 2 {
-		t.Fatalf("expected L1 to continue rendering freely during 35ms L2 stall, got %d renders", rendersDuringStall.Load())
 	}
 }
 
@@ -192,9 +178,7 @@ func TestSurfaceAccessSyncCompositorAnchorsAndIdleZeroWakeups(t *testing.T) {
 	enc.AddHit(hit.Region{NodeID: 99, Gen: 1, Bounds: geom.RectF{W: 800, H: 600}, ScrollChY: uint32(vpCh)})
 	enc.AddViewport(ViewportWindow{ViewportID: 9, ScrollChannelY: vpCh, ViewportW: 800, ViewportH: 600})
 
-	b := surf.AcquireCommit()
-	CommitFromSnapshot(b, snap, 1)
-	surf.PublishCommit(b)
+	surf.CommitSnapshot(snap, 1)
 	dt := time.Millisecond * 8
 	now := time.Millisecond * 16
 
@@ -259,9 +243,7 @@ func TestSurfaceAccessThrottleDuringMotionAndTrailingFlush(t *testing.T) {
 		enc.Begin(&s, gen, 800, 600, 1, [4]float32{0, 0, 0, 1}, true)
 		enc.AddHit(hit.Region{NodeID: 2, Gen: 1, Bounds: geom.RectF{W: 800, H: 600}, ScrollChY: uint32(scCh)})
 		enc.AddAccessNode(input.AccessNode{ID: 1, Role: input.RoleButton, Label: label, Bounds: geom.RectF{W: 100, H: 40}})
-		b := surf.AcquireCommit()
-		CommitFromSnapshot(b, &s, 1)
-		surf.PublishCommit(b)
+		surf.CommitSnapshot(&s, 1)
 	}
 
 	dt := 16 * time.Millisecond
@@ -333,9 +315,7 @@ func TestSurfaceFirstFrameHoldAndResizePresent(t *testing.T) {
 	pub := func(gen uint64, w, h float32) {
 		var s FrameSnapshot
 		enc.Begin(&s, gen, w, h, 1, [4]float32{0, 0, 0, 1}, true)
-		b := surf.AcquireCommit()
-		CommitFromSnapshot(b, &s, 1)
-		surf.PublishCommit(b)
+		surf.CommitSnapshot(&s, 1)
 	}
 
 	// Mismatched initial snapshot must hold Ready/Present.
@@ -397,9 +377,7 @@ func TestSurfaceLiveContinuationMotionHintAndFrameWaiter(t *testing.T) {
 	var snap FrameSnapshot
 	enc.Begin(&snap, 1, 800, 600, 1, [4]float32{0, 0, 0, 1}, true)
 	ch := surf.CreateChannel(ChanTween, 0)
-	b := surf.AcquireCommit()
-	CommitFromSnapshot(b, &snap, 1)
-	surf.PublishCommit(b)
+	surf.CommitSnapshot(&snap, 1)
 
 	// Start a short 40ms tween and drive paced ticks; each active tick must request FramePaced.
 	surf.AnimateChannel(ch, 100, AnimSpec{Kind: ChanTween, Tween: motion.TweenSpec{Duration: 40 * time.Millisecond}})
@@ -511,14 +489,14 @@ func TestSurfaceHandleEventKeyPressedTextInputOutcome(t *testing.T) {
 	}
 }
 
-func TestSurfacePublishCommitFIFOQueuePreservesAllDeltas(t *testing.T) {
+func TestSurfaceSequentialCommitsAccumulateAllDeltas(t *testing.T) {
 	mr := &mockRenderer{bufferAge: 1}
 	surf := NewSurface(mr, 800, 600, 1)
 
 	enc := NewEncoder()
 	var initSnap FrameSnapshot
 	enc.Begin(&initSnap, 1, 800, 600, 1, [4]float32{0, 0, 0, 1}, true)
-	b0 := surf.AcquireCommit()
+	b0 := surf.BeginCommit()
 	b0.Gen = 1
 	b0.LayoutWidth, b0.LayoutHeight, b0.Scale = 800, 600, 1
 	b0.FullReplace, b0.FullDamage = true, true
@@ -531,12 +509,12 @@ func TestSurfacePublishCommitFIFOQueuePreservesAllDeltas(t *testing.T) {
 		enc.FinishSegment(mark, sid, 0, 0, false, delta)
 		b0.Order = append(b0.Order, OrderEntry{ID: sid})
 	}
-	surf.PublishCommit(b0)
+	surf.Commit(b0)
 	if rendered, err := surf.StepFrame(8*time.Millisecond, 16*time.Millisecond); err != nil || !rendered {
 		t.Fatalf("initial StepFrame: rendered=%v err=%v", rendered, err)
 	}
 
-	// Publish 3 consecutive single-segment delta commits before a single StepFrame.
+	// Commit 3 consecutive single-segment deltas before a single StepFrame.
 	for i := range 3 {
 		var segSnap FrameSnapshot
 		enc.BeginStandaloneSegment(&segSnap, 800, 600, 1, 0, scene.TransformGPU{}, scene.ClipNone, false, scene.ClipNode{}, false, [4]float32{})
@@ -544,7 +522,7 @@ func TestSurfacePublishCommitFIFOQueuePreservesAllDeltas(t *testing.T) {
 		y := float64(i * 40)
 		enc.FillRect(geom.RectF{X: 10, Y: y, W: 80, H: 20}, [4]float32{}, [4]float32{0, float32(i+1) * 0.25, 1, 1}, 0, scene.KindRect, 0)
 		nb, _ := ComputeRangeScreenBounds(&segSnap.Scene, int(mark.ItemStart), mark.LayerOpStart)
-		b := surf.AcquireCommit()
+		b := surf.BeginCommit()
 		b.Gen = uint64(i + 2)
 		b.LayoutWidth, b.LayoutHeight, b.Scale = 800, 600, 1
 		b.HasExplicitDamage = true
@@ -553,7 +531,7 @@ func TestSurfacePublishCommitFIFOQueuePreservesAllDeltas(t *testing.T) {
 		enc.FinishSegment(mark, sid, 0, 0, false, delta)
 		delta.Dynamic = true
 		delta.LocalDamage = append(delta.LocalDamage, nb)
-		surf.PublishCommit(b)
+		surf.Commit(b)
 	}
 
 	if rendered, err := surf.StepFrame(8*time.Millisecond, 24*time.Millisecond); err != nil || !rendered {
@@ -570,7 +548,7 @@ func TestSurfacePublishCommitFIFOQueuePreservesAllDeltas(t *testing.T) {
 		}
 	}
 	if len(ws.DirtyItemRanges) != 3 {
-		t.Fatalf("expected 3 preserved DirtyItemRanges across queued batches, got %d", len(ws.DirtyItemRanges))
+		t.Fatalf("expected 3 preserved DirtyItemRanges across accumulated commits, got %d", len(ws.DirtyItemRanges))
 	}
 }
 
@@ -581,9 +559,7 @@ func TestSurfaceDirtyGridPreservedOnErrFrameSkipped(t *testing.T) {
 	enc := NewEncoder()
 	var s0 FrameSnapshot
 	enc.Begin(&s0, 1, 800, 600, 1, [4]float32{0, 0, 0, 1}, true)
-	b0 := surf.AcquireCommit()
-	CommitFromSnapshot(b0, &s0, 1)
-	surf.PublishCommit(b0)
+	surf.CommitSnapshot(&s0, 1)
 	if rendered, err := surf.StepFrame(8*time.Millisecond, 16*time.Millisecond); err != nil || !rendered {
 		t.Fatalf("initial frame: rendered=%v err=%v", rendered, err)
 	}
@@ -620,9 +596,7 @@ func TestPreciseScrollRequestsFramePaced(t *testing.T) {
 	ch := surf.CreateChannel(ChanScroll, 0)
 	surf.ConfigureScroll(ch, motion.ScrollSpec{MaxOffset: 2000, ViewportSize: 600})
 	enc.AddHit(hit.Region{NodeID: 1, Gen: 1, Bounds: geom.RectF{W: 800, H: 600}, ScrollChY: uint32(ch)})
-	b := surf.AcquireCommit()
-	CommitFromSnapshot(b, &snap, 1)
-	surf.PublishCommit(b)
+	surf.CommitSnapshot(&snap, 1)
 
 	now := 16 * time.Millisecond
 	if rendered, err := surf.StepFrame(8*time.Millisecond, now); err != nil || !rendered {
@@ -691,9 +665,7 @@ func TestConfigureScrollNoOpDoesNotRender(t *testing.T) {
 	enc.Begin(&snap, 1, 800, 600, 1, [4]float32{0, 0, 0, 1}, true)
 	ch := surf.CreateChannel(ChanScroll, 0)
 	surf.ConfigureScroll(ch, motion.ScrollSpec{MaxOffset: 1000, ViewportSize: 600})
-	b := surf.AcquireCommit()
-	CommitFromSnapshot(b, &snap, 1)
-	surf.PublishCommit(b)
+	surf.CommitSnapshot(&snap, 1)
 
 	now := 16 * time.Millisecond
 	if rendered, err := surf.StepFrame(8*time.Millisecond, now); err != nil || !rendered {
@@ -770,9 +742,7 @@ func TestDiscreteWakeUrgencyAndPureHoverSkipsAccessBoundsSync(t *testing.T) {
 	enc.AddAccessNode(input.AccessNode{ID: 42, Role: input.RoleButton, Bounds: geom.RectF{X: 10, Y: 20, W: 80, H: 24}})
 	enc.PopTransform()
 
-	b := surf.AcquireCommit()
-	CommitFromSnapshot(b, &snap, 1)
-	surf.PublishCommit(b)
+	surf.CommitSnapshot(&snap, 1)
 
 	now := 100 * time.Millisecond
 	if rendered, err := surf.StepFrame(8*time.Millisecond, now); err != nil || !rendered {
@@ -786,9 +756,7 @@ func TestDiscreteWakeUrgencyAndPureHoverSkipsAccessBoundsSync(t *testing.T) {
 	now += 2 * time.Millisecond
 	surf.HandleEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 20, Y: 25, RefreshPeriod: time.Second / 120}, now)
 	reqBefore := len(ms.requests)
-	b2 := surf.AcquireCommit()
-	CommitFromSnapshot(b2, &snap, 2)
-	surf.PublishCommit(b2)
+	surf.CommitSnapshot(&snap, 2)
 	if len(ms.requests) <= reqBefore || ms.requests[len(ms.requests)-1] != input.FrameImmediate {
 		t.Fatalf("discrete commit wake urgency = %v, want FrameImmediate", ms.requests[reqBefore:])
 	}
@@ -806,9 +774,7 @@ func TestDiscreteWakeUrgencyAndPureHoverSkipsAccessBoundsSync(t *testing.T) {
 	surf.pacer.SetMotionActive(true)
 	surf.pacerMu.Unlock()
 	reqBefore = len(ms.requests)
-	b3 := surf.AcquireCommit()
-	CommitFromSnapshot(b3, &snap, 3)
-	surf.PublishCommit(b3)
+	surf.CommitSnapshot(&snap, 3)
 	if len(ms.requests) <= reqBefore || ms.requests[len(ms.requests)-1] != input.FramePaced {
 		t.Fatalf("commit wake during active motion = %v, want FramePaced", ms.requests[reqBefore:])
 	}

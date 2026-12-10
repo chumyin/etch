@@ -101,7 +101,7 @@ func TestWaveBS2OffsetShiftUntouchedGeomAndProjectedDamage(t *testing.T) {
 	b2 := &CommitBatch{Gen: 2, LayoutWidth: 800, LayoutHeight: 600, Scale: 1, HasExplicitDamage: true, OrderChanged: true}
 	b2.Order = []OrderEntry{{ID: 1, DX: 120, DY: 60}}
 	store.ApplyBatch(b2, work, snap, nil, nil, dirty, false)
-	store.MarkLocalDamage(b2, work, dirty)
+	store.FlushLocalDamage(work, dirty)
 	if work.Items[0].Geom != origGeom {
 		t.Fatalf("expected item Geom immutable across OrderEntry shift, got %v want %v", work.Items[0].Geom, origGeom)
 	}
@@ -363,9 +363,7 @@ func TestWaveBC3LosslessQueuesFreeIDsDualScrollAndConcurrentRead(t *testing.T) {
 		var fs FrameSnapshot
 		enc.Begin(&fs, uint64(i), 800, 600, 1, [4]float32{0, 0, 0, 1}, true)
 		enc.FillRect(geom.RectF{X: float64(i), Y: 10, W: 20, H: 20}, [4]float32{}, [4]float32{1, 1, 1, 1}, 0, scene.KindRect, scene.BucketUnified)
-		b := surf.AcquireCommit()
-		CommitFromSnapshot(b, &fs, SegmentID(i))
-		surf.PublishCommit(b)
+		surf.CommitSnapshot(&fs, SegmentID(i))
 	}
 	if _, err := surf.StepFrame(16*time.Millisecond, 16*time.Millisecond); err != nil {
 		t.Fatalf("burst StepFrame err=%v", err)
@@ -395,9 +393,7 @@ func TestWaveBC3LosslessQueuesFreeIDsDualScrollAndConcurrentRead(t *testing.T) {
 	var sScroll FrameSnapshot
 	enc.Begin(&sScroll, 81, 800, 600, 1, [4]float32{0, 0, 0, 1}, true)
 	enc.AddHit(hit.Region{NodeID: 7, Gen: 1, Bounds: geom.RectF{W: 800, H: 600}, ScrollChX: uint32(chX), ScrollChY: uint32(chY)})
-	bScroll := surf.AcquireCommit()
-	CommitFromSnapshot(bScroll, &sScroll, 81)
-	surf.PublishCommit(bScroll)
+	surf.CommitSnapshot(&sScroll, 81)
 	surf.StepFrame(16*time.Millisecond, 48*time.Millisecond)
 	surf.HandleEvent(input.SurfaceEvent{Kind: input.PointerScroll, X: 100, Y: 100, DX: 15, DY: 25, Precise: true, ScrollPhase: input.ScrollPhaseChanged}, 64*time.Millisecond)
 	surf.StepFrame(16*time.Millisecond, 64*time.Millisecond)
@@ -447,9 +443,7 @@ func TestWaveBC4StationaryHoverRefreshAndConcentricHitSlopExplicitZ(t *testing.T
 	})
 	enc.BindTransientHover(item, 55, 1, 0, [4]float32{0.1, 0.1, 0.1, 1}, [4]float32{0.9, 0.2, 0.2, 1}, geom.RectF{X: 100, Y: 10, W: 80, H: 40}, 0, 0)
 	enc.PopTransform()
-	b := surf.AcquireCommit()
-	CommitFromSnapshot(b, &fs, 1)
-	surf.PublishCommit(b)
+	surf.CommitSnapshot(&fs, 1)
 	surf.StepFrame(8*time.Millisecond, 16*time.Millisecond)
 
 	// Place stationary cursor at (50, 30) — initially misses [100..180].
@@ -493,19 +487,17 @@ func TestWaveBOS1PacerExecutionCostAndFirstPresentRetry(t *testing.T) {
 	xf := enc.PushLocalTransform2D(scene.IdentityTransform(), false)
 	enc.BindChannel(ChannelBind{TargetKind: TargetTransform2D, Channel: anim, TargetSlot: uint32(xf), BaseTransform: scene.IdentityTransform(), AxisX: 1})
 	enc.PopTransform()
-	b := surf.AcquireCommit()
-	CommitFromSnapshot(b, &fs, 1)
-	surf.PublishCommit(b)
+	surf.CommitSnapshot(&fs, 1)
 
 	// 1. First frame with mismatched layout size -> !firstPresented must schedule wakeup retry!
-	bBad := surf.AcquireCommit()
 	enc.Begin(&fs, 2, 400, 300, 1, [4]float32{0, 0, 0, 1}, true)
-	CommitFromSnapshot(bBad, &fs, 2)
-	bBad.FullReplace = true
 	surf2 := NewSurface(&mockRenderer{bufferAge: 1}, 800, 600, 1)
 	ms2 := &mockDriverSurface{}
 	surf2.AttachConn(&content.Conn{Surface: ms2})
-	surf2.PublishCommit(bBad)
+	bBad := surf2.BeginCommit()
+	CommitFromSnapshot(bBad, &fs, 2)
+	bBad.FullReplace = true
+	surf2.Commit(bBad)
 	req0 := len(ms2.requests)
 	if rendered, _ := surf2.StepFrame(16*time.Millisecond, 16*time.Millisecond); rendered {
 		t.Fatalf("expected mismatched initial layout to defer present")

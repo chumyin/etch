@@ -851,10 +851,10 @@ func (s *Surface) workSceneDevNodes() []uint64 {
 		if seg == nil {
 			continue
 		}
-		if len(seg.devNodes) == len(seg.items) {
-			out = append(out, seg.devNodes...)
+		if len(seg.DevItemToNode) == len(seg.Items) {
+			out = append(out, seg.DevItemToNode...)
 		} else {
-			for range seg.items {
+			for range seg.Items {
 				out = append(out, 0)
 			}
 		}

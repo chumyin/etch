@@ -41,9 +41,7 @@ func TestSurfaceDevBundlesAndZeroAllocWhenProbeDisabled(t *testing.T) {
 		ToColor:    [4]float32{0.9, 0.6, 0.2, 1},
 	})
 	snap.DevItemToNode = append(snap.DevItemToNode, 42)
-	b := surf.AcquireCommit()
-	CommitFromSnapshot(b, snap, 1)
-	surf.PublishCommit(b)
+	surf.CommitSnapshot(snap, 1)
 	if rendered, err := surf.StepFrame(16*time.Millisecond, 16*time.Millisecond); !rendered || err != nil {
 		t.Fatalf("StepFrame failed: rendered=%v err=%v", rendered, err)
 	}

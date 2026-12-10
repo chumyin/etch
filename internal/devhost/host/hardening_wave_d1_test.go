@@ -376,9 +376,7 @@ func TestWaveD1_LiveSHMETCHFRM2SyncOverlaySwizzleAndHotReload(t *testing.T) {
 			Spans:      []scene.SpanDesc{{FirstItem: 0, ItemCount: 1, LayerOpIdx: -1}},
 		},
 	}
-	b1 := surf.AcquireCommit()
-	rt.CommitFromSnapshot(b1, &snap, 1)
-	surf.PublishCommit(b1)
+	surf.CommitSnapshot(&snap, 1)
 	if rendered, err := surf.StepFrame(16*time.Millisecond, 16*time.Millisecond); !rendered || err != nil {
 		t.Fatalf("StepFrame #1: rendered=%v err=%v", rendered, err)
 	}
@@ -471,7 +469,6 @@ func TestWaveD1_LiveSHMETCHFRM2SyncOverlaySwizzleAndHotReload(t *testing.T) {
 	}
 	rr2 := client.NewRenderer(w2Reload.Surface().(driver.RenderHost))
 	surf2 := rt.NewSurface(rr2, 240, 160, 1)
-	b3 := surf2.AcquireCommit()
 	snap3 := snap
 	snap3.Scene.ClearColor = [4]float32{0, 0, 1, 1}
 	snap3.Scene.Items = []scene.Item{
@@ -484,8 +481,7 @@ func TestWaveD1_LiveSHMETCHFRM2SyncOverlaySwizzleAndHotReload(t *testing.T) {
 		},
 	}
 	snap3.Scene.Params = []scene.ParamEntry{{Color: [4]float32{0, 0, 1, 1}}}
-	rt.CommitFromSnapshot(b3, &snap3, 1)
-	surf2.PublishCommit(b3)
+	surf2.CommitSnapshot(&snap3, 1)
 	if rendered, err := surf2.StepFrame(16*time.Millisecond, 16*time.Millisecond); !rendered || err != nil {
 		t.Fatalf("cli2 StepFrame: rendered=%v err=%v", rendered, err)
 	}

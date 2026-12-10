@@ -52,9 +52,7 @@ func TestEkestiChaosTailLatencySuite(t *testing.T) {
 	enc.FillRect(geom.RectF{X: 16, Y: 16, W: 64, H: 32}, [4]float32{}, [4]float32{0.2, 0.9, 0.3, 1}, 0, scene.KindRect, 0)
 	enc.PopLayer()
 
-	b := surf.AcquireCommit()
-	rt.CommitFromSnapshot(b, snap, 1)
-	surf.PublishCommit(b)
+	surf.CommitSnapshot(snap, 1)
 	dt := 8333 * time.Microsecond
 	now := 16 * time.Millisecond
 	if rendered, err := surf.StepFrame(dt, now); err != nil || !rendered {

@@ -140,14 +140,9 @@ type Surface struct {
 	connPtr   atomic.Pointer[content.Conn]
 
 	store        SceneStore
-	commitMu     sync.Mutex
-	commitQ      []*CommitBatch
-	commitHead   int
-	commitCount  int
-	commitPend   atomic.Bool
-	pendingBats  []*CommitBatch
-	consumedBats []*CommitBatch
-	batchPool    [4]atomic.Pointer[CommitBatch]
+	commitBuf    CommitBatch
+	dirtyAccum   bool
+	hasCommitted bool
 	activeSnap   FrameSnapshot
 	curSnap      *FrameSnapshot
 	workScene    scene.GPUScene
@@ -234,7 +229,6 @@ func NewSurface(r gpu.Renderer, w, h, scale float32) *Surface {
 		pacer: pacing.NewPacer(pacing.Config{}), clockZero: time.Now(), hasClockZero: true,
 		residency: pacing.NewResidency(pacing.ResidencyConfig{}),
 		access: NewAccessSync(), renderer: r, dirtyRects: make([]geom.RectF, 0, 16),
-		commitQ: make([]*CommitBatch, 64),
 		width: w, height: h, scale: scale,
 	}
 	s.cmds.init(64)
@@ -689,61 +683,64 @@ func (s *Surface) AttachContent(conn *content.Conn) {
 	}
 }
 
-// AcquireCommit returns a reusable CommitBatch retired by L1 (or allocates one if pool empty).
-func (s *Surface) AcquireCommit() *CommitBatch {
-	for i := range s.batchPool {
-		if b := s.batchPool[i].Swap(nil); b != nil {
-			b.Reset()
-			return b
-		}
-	}
-	return &CommitBatch{pooled: true}
+// BeginCommit returns Surface's reusable synchronous CommitBatch, reset for a fresh frame build.
+func (s *Surface) BeginCommit() *CommitBatch {
+	s.commitBuf.Reset()
+	return &s.commitBuf
 }
 
-func (s *Surface) recycleCommit(b *CommitBatch) {
-	if b == nil || !b.pooled {
-		return
-	}
-	for i := range s.batchPool {
-		if s.batchPool[i].CompareAndSwap(nil, b) {
-			return
-		}
+// AbortCommit resets an uncommitted batch (for instance on mid-frame atlas repack retry).
+func (s *Surface) AbortCommit(b *CommitBatch) {
+	if b != nil {
+		b.Reset()
 	}
 }
 
-// PublishCommit enqueues a newly built CommitBatch onto L1 losslessly in FIFO order.
-func (s *Surface) PublishCommit(b *CommitBatch) {
-	if b == nil {
-		return
-	}
-	s.commitMu.Lock()
-	if s.commitCount == len(s.commitQ) {
-		newCap := max(len(s.commitQ)*2, 64)
-		nq := make([]*CommitBatch, newCap)
-		if s.commitCount > 0 {
-			first := min(s.commitCount, len(s.commitQ)-s.commitHead)
-			copy(nq, s.commitQ[s.commitHead:s.commitHead+first])
-			if first < s.commitCount {
-				copy(nq[first:], s.commitQ[:s.commitCount-first])
-			}
-		}
-		s.commitQ = nq
-		s.commitHead = 0
-	}
-	tail := (s.commitHead + s.commitCount) % len(s.commitQ)
-	s.commitQ[tail] = b
-	s.commitCount++
-	s.commitPend.Store(true)
-	s.commitMu.Unlock()
-	s.wakeWithUrgency(true)
-}
-
-// DiscardCommit recycles an uncommitted batch back to the pool without publishing it.
-func (s *Surface) DiscardCommit(b *CommitBatch) {
+// Commit synchronously applies b into L1 SceneStore, HitIndex, AccessSync, and ChannelBank.
+func (s *Surface) Commit(b *CommitBatch) CommitResult {
 	if s == nil || b == nil {
-		return
+		return CommitResult{}
 	}
-	s.recycleCommit(b)
+	if s.drainCmds() {
+		s.dirtyRender = true
+	}
+	dst := &s.activeSnap
+	res := s.store.ApplyBatch(b, &s.workScene, dst, s.hitIdx, s.access, &s.dirty, s.dirtyAccum)
+	s.curSnap = dst
+	if len(s.workScene.Anchors) > 0 {
+		if s.anchorIdx == nil {
+			s.anchorIdx = make(map[uint64]int, max(len(s.workScene.Anchors), 8))
+		} else {
+			clear(s.anchorIdx)
+		}
+		for i, a := range s.workScene.Anchors {
+			s.anchorIdx[a.NodeID] = i
+		}
+	} else if len(s.anchorIdx) > 0 {
+		clear(s.anchorIdx)
+	}
+	if res.StructuralBindsDiff && s.curSnap != nil {
+		s.bank.InstallSnapshot(s.curSnap)
+		s.bank.ReapplyActiveLeases()
+	}
+	if res.DropTargetsChanged && s.curSnap != nil {
+		s.rebuildDropTargets(s.curSnap.DropTargets)
+	}
+	if res.AnyChange {
+		s.dirtyRender = true
+		s.dirtyAccum = true
+		s.hasCommitted = true
+		s.accessBoundsDirty = true
+		s.wakeWithUrgency(true)
+	}
+	return res
+}
+
+// CommitSnapshot commits a complete FrameSnapshot synchronously as a single segment.
+func (s *Surface) CommitSnapshot(snap *FrameSnapshot, segID SegmentID) CommitResult {
+	b := s.BeginCommit()
+	CommitFromSnapshot(b, snap, segID)
+	return s.Commit(b)
 }
 
 // CreateChannel wait-free issues a unique ChannelID and schedules slot init on L1.
@@ -1085,7 +1082,7 @@ func (s *Surface) ReadyForPacedFrame() bool {
 	if s == nil || s.renderer == nil || !s.hasConn.Load() {
 		return true
 	}
-	if !s.dirtyRender && !s.forceRender && !s.motionActive.Load() && !s.commitPend.Load() && !s.bank.HasPendingChanges() {
+	if !s.dirtyRender && !s.forceRender && !s.motionActive.Load() && !s.bank.HasPendingChanges() {
 		return true
 	}
 	if fw, ok := s.renderer.(gpu.FrameWaiter); ok {
@@ -1106,7 +1103,8 @@ func (s *Surface) StepFrame(dt, now time.Duration) (rendered bool, err error) {
 	}
 
 	cmdChanged := s.drainCmds()
-	s.consumeCommits()
+	hadCommits := s.hasCommitted
+	s.hasCommitted = false
 	var animStart time.Time
 	if probeOn {
 		animStart = time.Now()
@@ -1129,14 +1127,8 @@ func (s *Surface) StepFrame(dt, now time.Duration) (rendered bool, err error) {
 	if probeOn {
 		animDur = time.Since(animStart)
 	}
-	hadCommits := len(s.consumedBats) > 0
 	if hadCommits {
-		for _, b := range s.consumedBats {
-			s.store.MarkLocalDamage(b, &s.workScene, &s.dirty)
-			s.recycleCommit(b)
-		}
-		clear(s.consumedBats)
-		s.consumedBats = s.consumedBats[:0]
+		s.store.FlushLocalDamage(&s.workScene, &s.dirty)
 	}
 	if (hadCommits || xfMutated) && s.lastPtrValid && s.curSnap != nil {
 		vp := geom.RectF{W: float64(s.width), H: float64(s.height)}
@@ -1166,6 +1158,7 @@ func (s *Surface) StepFrame(dt, now time.Duration) (rendered bool, err error) {
 	}
 
 	if !s.dirtyRender && !cmdChanged && !bankChanged && mutated == 0 && damage.W <= 0 && !s.forceRender {
+		s.dirtyAccum = false
 		s.IdleSkips++
 		s.syncMotionHint(motionHint)
 		if animating {
@@ -1203,7 +1196,11 @@ func (s *Surface) StepFrame(dt, now time.Duration) (rendered bool, err error) {
 		compileDur, renderDur, presentDur, err = s.renderCurrentTimed(probeOn)
 		if errors.Is(err, gpu.ErrFrameSkipped) {
 			s.dirtyRender = true
+		} else {
+			s.dirtyAccum = false
 		}
+	} else {
+		s.dirtyAccum = false
 	}
 	s.FramesRendered++
 	s.pacerMu.Lock()
@@ -1321,68 +1318,6 @@ func (s *Surface) DrainViewportNeeds(dst []ViewportNeed) []ViewportNeed {
 	return dst
 }
 
-func (s *Surface) consumeCommits() {
-	s.pendingBats = s.pendingBats[:0]
-	s.commitMu.Lock()
-	if s.commitCount > 0 {
-		first := min(s.commitCount, len(s.commitQ)-s.commitHead)
-		s.pendingBats = append(s.pendingBats, s.commitQ[s.commitHead:s.commitHead+first]...)
-		if first < s.commitCount {
-			s.pendingBats = append(s.pendingBats, s.commitQ[:s.commitCount-first]...)
-		}
-		clear(s.commitQ)
-		s.commitHead = 0
-		s.commitCount = 0
-	}
-	s.commitPend.Store(false)
-	s.commitMu.Unlock()
-
-	s.consumedBats = s.consumedBats[:0]
-	structDiff := false
-	dropsDiff := false
-	for _, b := range s.pendingBats {
-		if b == nil {
-			continue
-		}
-		dst := &s.activeSnap
-		res := s.store.ApplyBatch(b, &s.workScene, dst, s.hitIdx, s.access, &s.dirty, len(s.consumedBats) > 0)
-		s.curSnap = dst
-		if res.StructuralBindsDiff {
-			structDiff = true
-		}
-		if res.DropTargetsChanged {
-			dropsDiff = true
-		}
-		if res.AnyChange {
-			s.dirtyRender = true
-		}
-		s.consumedBats = append(s.consumedBats, b)
-	}
-	clear(s.pendingBats)
-	s.pendingBats = s.pendingBats[:0]
-	if len(s.consumedBats) > 0 {
-		if len(s.workScene.Anchors) > 0 {
-			if s.anchorIdx == nil {
-				s.anchorIdx = make(map[uint64]int, max(len(s.workScene.Anchors), 8))
-			} else {
-				clear(s.anchorIdx)
-			}
-			for i, a := range s.workScene.Anchors {
-				s.anchorIdx[a.NodeID] = i
-			}
-		} else if len(s.anchorIdx) > 0 {
-			clear(s.anchorIdx)
-		}
-	}
-	if structDiff && s.curSnap != nil {
-		s.bank.InstallSnapshot(s.curSnap)
-		s.bank.ReapplyActiveLeases()
-	}
-	if dropsDiff && s.curSnap != nil {
-		s.rebuildDropTargets(s.curSnap.DropTargets)
-	}
-}
-
 func (s *Surface) drainCmds() bool {
 	var drainedSeq uint64
 	s.cmdScratch, drainedSeq = s.cmds.drainInto(s.cmdScratch)
@@ -1421,6 +1356,7 @@ func (s *Surface) drainCmds() bool {
 
 // CommitDirtyRects resolves accumulated frame damage for bufferAge using Surface's DirtyGrid.
 func (s *Surface) CommitDirtyRects(bufferAge uint32, dst []geom.RectF) (rects []geom.RectF, areaFrac float32, full bool) {
+	s.store.FlushLocalDamage(&s.workScene, &s.dirty)
 	return s.dirty.CommitAndResolve(bufferAge, dst)
 }
 

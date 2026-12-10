@@ -25,7 +25,7 @@ func TestSceneStoreInPlaceGrowShiftAndZeroAlloc(t *testing.T) {
 	}
 
 	// Frame 1: Initial FullReplace with 3 segments.
-	b := surf.AcquireCommit()
+	b := surf.BeginCommit()
 	b.Gen = 1
 	b.LayoutWidth, b.LayoutHeight, b.Scale = 800, 600, 1
 	b.FullReplace = true
@@ -33,7 +33,7 @@ func TestSceneStoreInPlaceGrowShiftAndZeroAlloc(t *testing.T) {
 	encodeSeg(101, 10, 10, 40, 20, 2, [4]float32{1, 0, 0, 1}, b.AcquireDelta(101))
 	encodeSeg(102, 10, 40, 40, 20, 2, [4]float32{0, 1, 0, 1}, b.AcquireDelta(102))
 	encodeSeg(103, 10, 70, 40, 20, 2, [4]float32{0, 0, 1, 1}, b.AcquireDelta(103))
-	surf.PublishCommit(b)
+	surf.Commit(b)
 	if rendered, err := surf.StepFrame(0, time.Millisecond); err != nil || !rendered {
 		t.Fatalf("frame 1 step failed: rendered=%v err=%v", rendered, err)
 	}
@@ -43,12 +43,12 @@ func TestSceneStoreInPlaceGrowShiftAndZeroAlloc(t *testing.T) {
 	}
 
 	// Frame 2: In-place patch of middle segment (same size <= cap).
-	b = surf.AcquireCommit()
+	b = surf.BeginCommit()
 	b.Gen = 2
 	b.HasExplicitDamage = true
 	b.DamageRects = append(b.DamageRects, geom.RectF{X: 10, Y: 40, W: 50, H: 20})
 	encodeSeg(102, 10, 40, 40, 20, 2, [4]float32{1, 1, 0, 1}, b.AcquireDelta(102))
-	surf.PublishCommit(b)
+	surf.Commit(b)
 	if rendered, err := surf.StepFrame(0, 2*time.Millisecond); err != nil || !rendered {
 		t.Fatalf("frame 2 step failed: rendered=%v err=%v", rendered, err)
 	}
@@ -64,35 +64,35 @@ func TestSceneStoreInPlaceGrowShiftAndZeroAlloc(t *testing.T) {
 
 	// Frame 3: Overflow middle segment (2 -> 3 items) preserves prefix [101], re-materializes [102, 103]
 	// with headroom (cap -> 6), and does NOT set FullPoolDirty! Frame 4 (3 -> 4 items) stays in-place.
-	b = surf.AcquireCommit()
+	b = surf.BeginCommit()
 	b.Gen = 3
 	b.FullDamage = true
 	encodeSeg(102, 10, 40, 40, 20, 3, [4]float32{0.5, 0.5, 1, 1}, b.AcquireDelta(102))
-	surf.PublishCommit(b)
+	surf.Commit(b)
 	_, _ = surf.StepFrame(0, 3*time.Millisecond)
 	if ws.FullPoolDirty || len(ws.Items) < 7 || len(ws.DirtyItemRanges) == 0 || ws.DirtyItemRanges[0].Start != 2 {
 		t.Fatalf("expected prefix-preserving materialize with headroom: fullDirty=%v len=%d ranges=%+v", ws.FullPoolDirty, len(ws.Items), ws.DirtyItemRanges)
 	}
 
-	b = surf.AcquireCommit()
+	b = surf.BeginCommit()
 	b.Gen = 4
 	b.HasExplicitDamage = true
 	b.DamageRects = append(b.DamageRects, geom.RectF{X: 10, Y: 40, W: 60, H: 20})
 	encodeSeg(102, 10, 40, 40, 20, 4, [4]float32{0.2, 0.8, 0.3, 1}, b.AcquireDelta(102))
-	surf.PublishCommit(b)
+	surf.Commit(b)
 	_, _ = surf.StepFrame(0, 4*time.Millisecond)
 	if ws.FullPoolDirty {
 		t.Fatalf("expected Frame 4 to stay in-place using headroom, got FullPoolDirty=true")
 	}
 
 	// Frame 5: Reorder & Shift via OrderEntry DX/DY without re-encoding segment 103.
-	b = surf.AcquireCommit()
+	b = surf.BeginCommit()
 	b.Gen = 5
 	b.OrderChanged = true
 	b.FullDamage = true
 	b.Order = append(b.Order, OrderEntry{ID: 103, DX: 100, DY: 20}, OrderEntry{ID: 101})
 	b.Deletes = append(b.Deletes, 102)
-	surf.PublishCommit(b)
+	surf.Commit(b)
 	_, _ = surf.StepFrame(0, 5*time.Millisecond)
 	xfIdx, _ := scene.UnpackXFFlags(ws.Items[0].XFFlags)
 	if len(ws.Items) != 4 || ws.Items[0].Geom[0] != 10 || ws.Items[0].Geom[1] != 70 || int(xfIdx) >= len(ws.Transforms) || ws.Transforms[xfIdx].H[0][3] != 100 || ws.Transforms[xfIdx].H[1][3] != 20 {
@@ -140,7 +140,7 @@ func TestSceneStoreHeightOnlyRectGeometricDamage(t *testing.T) {
 		enc.FinishSegment(m, 201, 0, 0, false, d)
 	}
 
-	b := surf.AcquireCommit()
+	b := surf.BeginCommit()
 	b.Gen = 1
 	b.LayoutWidth, b.LayoutHeight, b.Scale = 800, 600, 1
 	b.FullReplace = true
@@ -148,7 +148,7 @@ func TestSceneStoreHeightOnlyRectGeometricDamage(t *testing.T) {
 	b.HasSharedXFs = true
 	encodeDocCard(300, 20000, [4]float32{1, 1, 1, 1}, b.AcquireDelta(201))
 	b.Transforms = append(b.Transforms[:0], scratch.Scene.Transforms...)
-	surf.PublishCommit(b)
+	surf.Commit(b)
 	_, _ = surf.StepFrame(0, time.Millisecond)
 
 	// Scroll to midpoint (ty = -10000), settle once.
@@ -157,13 +157,13 @@ func TestSceneStoreHeightOnlyRectGeometricDamage(t *testing.T) {
 	surf.dirty.CommitAndResolve(0, nil)
 
 	// Grow card height by 22 DIP while scrolled at 10000: bottom edge is at y=20020-10000 > 600 (offscreen) -> 0 visible damage.
-	b = surf.AcquireCommit()
+	b = surf.BeginCommit()
 	b.Gen = 2
 	b.HasExplicitDamage = true
 	b.HasSharedXFs = true
 	encodeDocCard(300, 20022, [4]float32{1, 1, 1, 1}, b.AcquireDelta(201))
 	b.Transforms = append(b.Transforms[:0], scratch.Scene.Transforms...)
-	surf.PublishCommit(b)
+	surf.Commit(b)
 	_, _ = surf.StepFrame(0, 3*time.Millisecond)
 	if len(surf.WorkScene().DirtyRects) != 0 {
 		t.Fatalf("expected offscreen height growth under scroll transform to produce 0 DirtyRects, got %+v", surf.WorkScene().DirtyRects)
@@ -174,13 +174,13 @@ func TestSceneStoreHeightOnlyRectGeometricDamage(t *testing.T) {
 	_, _ = surf.StepFrame(0, 4*time.Millisecond)
 	surf.dirty.CommitAndResolve(0, nil)
 
-	b = surf.AcquireCommit()
+	b = surf.BeginCommit()
 	b.Gen = 3
 	b.HasExplicitDamage = true
 	b.HasSharedXFs = true
 	encodeDocCard(300, 20044, [4]float32{1, 1, 1, 1}, b.AcquireDelta(201))
 	b.Transforms = append(b.Transforms[:0], scratch.Scene.Transforms...)
-	surf.PublishCommit(b)
+	surf.Commit(b)
 	_, _ = surf.StepFrame(0, 5*time.Millisecond)
 	drs := surf.WorkScene().DirtyRects
 	if len(drs) != 1 || drs[0].H >= 80 || drs[0].Y < 380 || drs[0].Y > 460 {
@@ -188,13 +188,13 @@ func TestSceneStoreHeightOnlyRectGeometricDamage(t *testing.T) {
 	}
 
 	// Changing width damages full visible clipped card (H ~ 464, < 55% viewport area).
-	b = surf.AcquireCommit()
+	b = surf.BeginCommit()
 	b.Gen = 4
 	b.HasExplicitDamage = true
 	b.HasSharedXFs = true
 	encodeDocCard(280, 20044, [4]float32{1, 1, 1, 1}, b.AcquireDelta(201))
 	b.Transforms = append(b.Transforms[:0], scratch.Scene.Transforms...)
-	surf.PublishCommit(b)
+	surf.Commit(b)
 	_, _ = surf.StepFrame(0, 6*time.Millisecond)
 	drs = surf.WorkScene().DirtyRects
 	if len(drs) == 0 || drs[0].H < 400 {
@@ -217,14 +217,14 @@ func TestSceneStorePrefixMaterializeTailAppendAndTruncate(t *testing.T) {
 	}
 
 	// Base scene: segments 10 (5 items) and 20 (3 items).
-	b := surf.AcquireCommit()
+	b := surf.BeginCommit()
 	b.Gen = 1
 	b.LayoutWidth, b.LayoutHeight, b.Scale = 800, 600, 1
 	b.FullReplace = true
 	b.FullDamage = true
 	encodeSeg(10, 0, 0, 20, 20, 5, [4]float32{1, 0, 0, 1}, b.AcquireDelta(10))
 	encodeSeg(20, 0, 30, 20, 20, 3, [4]float32{0, 1, 0, 1}, b.AcquireDelta(20))
-	surf.PublishCommit(b)
+	surf.Commit(b)
 	if rendered, err := surf.StepFrame(0, time.Millisecond); err != nil || !rendered {
 		t.Fatalf("frame 1 failed: %v", err)
 	}
@@ -234,7 +234,7 @@ func TestSceneStorePrefixMaterializeTailAppendAndTruncate(t *testing.T) {
 	}
 
 	// Tail append (portal mount) + in-place prefix patch on segment 10.
-	b = surf.AcquireCommit()
+	b = surf.BeginCommit()
 	b.Gen = 2
 	b.OrderChanged = true
 	b.HasExplicitDamage = true
@@ -242,7 +242,7 @@ func TestSceneStorePrefixMaterializeTailAppendAndTruncate(t *testing.T) {
 	b.Order = append(b.Order, OrderEntry{ID: 10, BaseClip: scene.ClipNone}, OrderEntry{ID: 20, BaseClip: scene.ClipNone}, OrderEntry{ID: 30, BaseClip: scene.ClipNone})
 	encodeSeg(10, 0, 0, 20, 20, 5, [4]float32{0.5, 0.5, 0.5, 1}, b.AcquireDelta(10))
 	encodeSeg(30, 100, 100, 30, 30, 2, [4]float32{0, 0, 1, 1}, b.AcquireDelta(30))
-	surf.PublishCommit(b)
+	surf.Commit(b)
 	if rendered, err := surf.StepFrame(0, 2*time.Millisecond); err != nil || !rendered {
 		t.Fatalf("frame 2 failed: %v", err)
 	}
@@ -255,13 +255,13 @@ func TestSceneStorePrefixMaterializeTailAppendAndTruncate(t *testing.T) {
 
 	// Tail truncate (portal unmount) truncates back to 8 items, marks FullPoolDirty for L0 pool shrink sync, and marks old tail damage.
 	surf.dirty.CommitAndResolve(0, nil)
-	b = surf.AcquireCommit()
+	b = surf.BeginCommit()
 	b.Gen = 3
 	b.OrderChanged = true
 	b.HasExplicitDamage = true
 	b.Deletes = append(b.Deletes, 30)
 	b.Order = append(b.Order, OrderEntry{ID: 10, BaseClip: scene.ClipNone}, OrderEntry{ID: 20, BaseClip: scene.ClipNone})
-	surf.PublishCommit(b)
+	surf.Commit(b)
 	if rendered, err := surf.StepFrame(0, 3*time.Millisecond); err != nil || !rendered {
 		t.Fatalf("frame 3 failed: %v", err)
 	}
@@ -284,7 +284,7 @@ func TestSceneStoreMidOrderGrowthExactDamageAndInPlaceResize(t *testing.T) {
 	}
 
 	// Frame 1: Seg10 (left), Seg20 (middle chart), Seg30 (right untouched table at X=600).
-	b := surf.AcquireCommit()
+	b := surf.BeginCommit()
 	b.Gen = 1
 	b.LayoutWidth, b.LayoutHeight, b.Scale = 800, 600, 1
 	b.FullReplace = true
@@ -293,7 +293,7 @@ func TestSceneStoreMidOrderGrowthExactDamageAndInPlaceResize(t *testing.T) {
 	encodeSeg(10, 10, 10, 1, [4]float32{1, 0, 0, 1}, b.AcquireDelta(10))
 	encodeSeg(20, 100, 100, 2, [4]float32{0, 1, 0, 1}, b.AcquireDelta(20))
 	encodeSeg(30, 600, 400, 3, [4]float32{0, 0, 1, 1}, b.AcquireDelta(30))
-	surf.PublishCommit(b)
+	surf.Commit(b)
 	if rendered, err := surf.StepFrame(0, time.Millisecond); err != nil || !rendered {
 		t.Fatalf("frame 1 failed: %v", err)
 	}
@@ -301,7 +301,7 @@ func TestSceneStoreMidOrderGrowthExactDamageAndInPlaceResize(t *testing.T) {
 	// Frame 2: Middle Seg20 grows from 2 -> 4 items; Seg30 is re-emitted unchanged
 	// (identical items/bounds, simulating Case B flushChrome on unchanged trailing chrome).
 	// Only Seg20's bounds should be marked dirty; Seg30 at X=600 must NOT be damaged.
-	b = surf.AcquireCommit()
+	b = surf.BeginCommit()
 	b.Gen = 2
 	b.LayoutWidth, b.LayoutHeight, b.Scale = 800, 600, 1
 	b.OrderChanged = true
@@ -311,7 +311,7 @@ func TestSceneStoreMidOrderGrowthExactDamageAndInPlaceResize(t *testing.T) {
 	encodeSeg(20, 100, 100, 4, [4]float32{0, 1, 0, 1}, d20)
 	d20.LocalDamage = []geom.RectF{{X: 100, Y: 100, W: 50, H: 10}}
 	encodeSeg(30, 600, 400, 3, [4]float32{0, 0, 1, 1}, b.AcquireDelta(30))
-	surf.PublishCommit(b)
+	surf.Commit(b)
 	if rendered, err := surf.StepFrame(0, 2*time.Millisecond); err != nil || !rendered {
 		t.Fatalf("frame 2 failed: %v", err)
 	}
@@ -326,14 +326,14 @@ func TestSceneStoreMidOrderGrowthExactDamageAndInPlaceResize(t *testing.T) {
 	}
 
 	// Frame 3: In-place patch with new LayoutWidth/LayoutHeight updates WorkScene layout dims.
-	b = surf.AcquireCommit()
+	b = surf.BeginCommit()
 	b.Gen = 3
 	b.LayoutWidth, b.LayoutHeight, b.Scale = 1024, 720, 1
 	b.HasExplicitDamage = true
 	d10 := b.AcquireDelta(10)
 	encodeSeg(10, 10, 10, 1, [4]float32{0.5, 0.5, 0.5, 1}, d10)
 	d10.LocalDamage = []geom.RectF{{X: 10, Y: 10, W: 10, H: 10}}
-	surf.PublishCommit(b)
+	surf.Commit(b)
 	if rendered, err := surf.StepFrame(0, 3*time.Millisecond); err != nil || !rendered {
 		t.Fatalf("frame 3 failed: %v", err)
 	}
