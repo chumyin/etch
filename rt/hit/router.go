@@ -146,6 +146,26 @@ func (r *Router) Reset() {
 	r.modalLen, r.downX, r.downY, r.cursor, r.hitsBuf = 0, 0, 0, input.CursorDefault, r.hitsBuf[:0]
 	r.clearLive(&dummy, true)
 }
+
+// QueryHits returns hit regions at (x, y) filtered by the active modal scope.
+func (r *Router) QueryHits(idx *Index, xforms []scene.TransformGPU, clips []scene.ClipNode, viewport geom.RectF, x, y float64, stopOpaque bool, dst []Region) []Region {
+	if idx == nil {
+		return dst[:0]
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	hits := idx.hitTest(x, y, xforms, clips, viewport, dst[:0], stopOpaque, false)
+	if r.modalLen > 0 {
+		minZ, n := r.modals[r.modalLen-1].MinZOrder, 0
+		for _, h := range hits {
+			if h.ZOrder >= minZ {
+				hits[n], n = h, n+1
+			}
+		}
+		hits = hits[:n]
+	}
+	return hits
+}
 func (r *Router) Handle(ev input.SurfaceEvent, idx *Index, xforms []scene.TransformGPU, clips []scene.ClipNode, viewport geom.RectF) RouterResult {
 	var res RouterResult
 	if r == nil {

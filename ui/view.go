@@ -150,10 +150,13 @@ type View struct {
 	imeActive             bool
 	imeNode               NodeID
 	imeComp               input.InputComposition
+	l1IME                 *l1TextInputClient
+	imeAckedSeq           uint64
 	negZParents           map[NodeID]uint32
 	hitOrderDirty         bool
 	shortcutCapCount      int
-	hasDropTargets        atomic.Bool
+	lastSyncDragOutcome   input.EventOutcome
+	syncDragPtr           *input.DataDragEvent
 	layoutHoverCount      int
 	surfEventScratch      []rt.Event
 	vpNeedScratch         []rt.ViewportNeed
@@ -523,11 +526,18 @@ func (v *View) DispatchEvent(ev input.SurfaceEvent) input.EventOutcome {
 		}
 		return input.OutcomeHandled
 	}
+	isExtDrag := false
 	switch ev.Kind {
 	case input.DataDragOver, input.DataDrop, input.DataDragLeave, input.FileDragOver, input.FileDrop, input.FileDragLeave:
-		if v.asyncL2.Load() {
-			return v.dispatchExternalDragAsyncL2(ev)
-		}
+		isExtDrag = true
+	}
+	if isExtDrag && !v.asyncL2.Load() {
+		v.syncDragPtr = ev.Drag
+		v.lastSyncDragOutcome = input.OutcomeIgnored
+		_ = v.surf.HandleEvent(ev, now)
+		v.drainSurfaceEvents()
+		v.syncDragPtr = nil
+		return v.lastSyncDragOutcome
 	}
 	out := v.surf.HandleEvent(ev, now)
 	if v.asyncL2.Load() {
@@ -535,18 +545,6 @@ func (v *View) DispatchEvent(ev input.SurfaceEvent) input.EventOutcome {
 	} else {
 		v.drainSurfaceEvents()
 	}
-	return out
-}
-
-//go:noinline
-func (v *View) dispatchExternalDragAsyncL2(ev input.SurfaceEvent) input.EventOutcome {
-	if !v.hasDropTargets.Load() {
-		return input.OutcomeIgnored
-	}
-	out := input.OutcomeIgnored
-	v.runOnL2Sync(50*time.Millisecond, func() {
-		out = v.handleExternalDragEvent(ev)
-	})
 	return out
 }
 
@@ -621,43 +619,6 @@ func (v *View) drainPosts() {
 	v.postMu.Unlock()
 	for _, fn := range q {
 		fn()
-	}
-}
-
-func (v *View) runOnL2Sync(timeout time.Duration, fn func()) bool {
-	if v == nil || fn == nil || v.detached.Load() {
-		return false
-	}
-	if !v.asyncL2.Load() {
-		fn()
-		return true
-	}
-	done := make(chan struct{})
-	stop := v.l2StopCh
-	v.Post(func() {
-		defer close(done)
-		if !v.detached.Load() {
-			fn()
-		}
-	})
-	if timeout <= 0 {
-		timeout = 50 * time.Millisecond
-	}
-	if stop != nil {
-		select {
-		case <-done:
-			return true
-		case <-stop:
-			return false
-		case <-time.After(timeout):
-			return false
-		}
-	}
-	select {
-	case <-done:
-		return true
-	case <-time.After(timeout):
-		return false
 	}
 }
 

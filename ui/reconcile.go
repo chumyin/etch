@@ -510,7 +510,6 @@ type reusedVisCheck struct {
 	hadImage      bool
 	hadSVG        bool
 	hadDraw       bool
-	hadDropTarget bool
 }
 
 type buildFrame struct {
@@ -645,9 +644,6 @@ func (v *View) popParent(c *Ctx) {
 			delSparse(v.anchors, rc.id)
 			rn.SparseMask &^= sparseAnchor
 		}
-		if rc.hadDropTarget && rn.SparseMask&sparseDropTarget == 0 {
-			v.hasDropTargets.Store(len(v.dropTargets) > 0)
-		}
 		if !curVis.HasFLIPSpec && rn.SparseMask&sparseFLIPSpec != 0 {
 			delSparse(v.flipSpecs, rc.id)
 			rn.SparseMask &^= sparseFLIPSpec
@@ -781,7 +777,6 @@ func (v *View) reconcileChild(parent NodeID, key NodeKey, kind nodeKind) (NodeID
 					hadImage:      hadImage,
 					hadSVG:        hadSVG,
 					hadDraw:       hadDraw,
-					hadDropTarget: hadDropTarget,
 				})
 			}
 			if v.hasEmittedOnce {

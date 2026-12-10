@@ -7,6 +7,7 @@ import (
 	"github.com/ekesti/etch/rt/hit"
 	"github.com/ekesti/etch/rt/motion"
 	"github.com/ekesti/etch/sys/input"
+	"github.com/ekesti/etch/sys/transfer"
 )
 
 const (
@@ -159,6 +160,41 @@ type ViewportNeed struct {
 	ViewportH  float32
 }
 
+// DropTargetDesc declares a drop target node and its accepted transfer formats across L2->L1.
+type DropTargetDesc struct {
+	NodeID        uint64
+	Gen           uint32
+	AcceptFormats []transfer.Format
+}
+
+// DropHit records an L1-resolved drop target candidate along with local coordinates.
+type DropHit struct {
+	NodeID uint64
+	Gen    uint32
+	LocalX float32
+	LocalY float32
+}
+
+// IMEOp identifies an L1->L2 asynchronous TextInputClient mutation.
+type IMEOp uint8
+
+const (
+	IMEOpNone IMEOp = iota
+	IMEOpReplace
+	IMEOpSetMarked
+	IMEOpUnmark
+)
+
+// IMEEvent carries a TextInputClient mutation from the OS main thread to L2 without blocking.
+type IMEEvent struct {
+	Op       IMEOp
+	HasRange bool
+	Range    input.TextRange
+	Sel      input.TextRange
+	Text     string
+	Seq      uint64
+}
+
 // EventKind identifies an L1->L2 interaction notification emitted only for interactive handlers.
 type EventKind uint8
 
@@ -171,16 +207,20 @@ const (
 	EventKindScroll
 	EventKindModalDismiss
 	EventKindChannelSettled
+	EventKindIME
 )
 
 // Event delivers an interactive UI event from L1 to L2 without blocking L1 frame stepping.
 type Event struct {
-	Kind      EventKind
-	NodeID    uint64
-	NodeGen   uint32
-	Channel   ChannelID
-	Input     input.SurfaceEvent
-	RouterRes hit.RouterResult
+	Kind         EventKind
+	NodeID       uint64
+	NodeGen      uint32
+	Channel      ChannelID
+	Input        input.SurfaceEvent
+	RouterRes    hit.RouterResult
+	IME          IMEEvent
+	DropHits     [4]DropHit
+	DropHitCount uint8
 }
 
 // AccessGeo records layout-local bounds and active transform slot for an emitted access node
@@ -196,6 +236,7 @@ type FrameSnapshot struct {
 	SnapGen           uint64
 	Scene             scene.GPUScene
 	Hits              []hit.Region
+	DropTargets       []DropTargetDesc
 	ChannelBinds      []ChannelBind
 	AccessNodes       []input.AccessNode
 	AccessGeos        []AccessGeo
@@ -220,6 +261,7 @@ func (s *FrameSnapshot) Reset() {
 	s.SnapGen = 0
 	s.Scene.Reset()
 	s.Hits = s.Hits[:0]
+	s.DropTargets = s.DropTargets[:0]
 	s.ChannelBinds = s.ChannelBinds[:0]
 	s.AccessNodes = s.AccessNodes[:0]
 	s.AccessGeos = s.AccessGeos[:0]

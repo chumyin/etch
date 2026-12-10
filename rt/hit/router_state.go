@@ -65,7 +65,8 @@ func (r *Router) handleMove(ev input.SurfaceEvent, idx *Index, xforms []scene.Tr
 		}
 		r.dragSlop = r.dragSlop || math.Hypot(ev.X-r.downX, ev.Y-r.downY) >= slop
 		if capReg, ok := r.lookupAllowed(idx, r.captured); ok {
-			res.Hit, res.HasHit, res.DragExceeded, res.NeedsL2 = capReg, true, r.dragSlop, capReg.HasHandler
+			res.Hit, res.HasHit, res.DragExceeded = capReg, true, r.dragSlop
+			res.NeedsL2 = capReg.HasHandler || (r.dragSlop && capReg.Flags&FlagDraggable != 0)
 			r.setCursor(res, capReg.Cursor)
 			return
 		}

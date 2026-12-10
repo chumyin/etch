@@ -5,6 +5,7 @@ import (
 	"math"
 	"slices"
 
+	"github.com/ekesti/etch/rt"
 	"github.com/ekesti/etch/sys/input"
 	"github.com/ekesti/etch/sys/transfer"
 )
@@ -149,118 +150,47 @@ func (v *View) maybeStartDragOnMove(ev input.SurfaceEvent) bool {
 			}
 		})
 	} else {
-		v.stepInternalDrag(ev, false)
+		if v.surf != nil {
+			v.surf.SetInternalDragActive(true)
+		}
+		v.stepInternalDrag(ev, false, nil)
 	}
 	return true
 }
 
-func (v *View) findMatchingDropTarget(wx, wy float32, formats []transfer.Format, isLocal bool) NodeID {
-	if v.asyncL2.Load() {
-		return v.findMatchingDropTargetAsync(wx, wy, formats, isLocal)
+func (v *View) dropTargetAcceptsNode(id NodeID, formats []transfer.Format, isLocal bool, topModal *portalEntry) bool {
+	if id == 0 || !v.nodeAlive(id) || v.hdr(id).Flags&nodeFlagHidden != 0 {
+		return false
 	}
-	if v.surf == nil || v.surf.HitIndex() == nil || v.surf.WorkScene() == nil {
-		return 0
+	if topModal != nil && !v.isDescendantOrEqual(id, topModal.node) {
+		return false
 	}
-	idx, ws, topModal := v.surf.HitIndex(), v.surf.WorkScene(), v.topModalPortal()
-	for _, h := range idx.HitTest(float64(wx), float64(wy), ws.Transforms, ws.Clips, v.surf.DIPViewport(), nil) {
-		for cur := NodeID(h.NodeID); cur != 0 && v.nodeAlive(cur); cur = v.hdr(cur).Parent {
-			if v.hdr(cur).Flags&nodeFlagHidden == 0 {
-				if dt, ok := v.dropTargets[cur]; ok && (topModal == nil || v.isDescendantOrEqual(cur, topModal.node)) {
-					if _, okFmt := transfer.PreferredFormat(formats, dt.AcceptFormats...); okFmt || (len(dt.AcceptFormats) == 0 && (isLocal || len(formats) > 0)) {
-						return cur
-					}
-				}
-			}
-			if v.isModalPortalNode(cur) {
-				break
-			}
-		}
+	dt, ok := v.dropTargets[id]
+	if !ok {
+		return false
 	}
-	return 0
+	if _, okFmt := transfer.PreferredFormat(formats, dt.AcceptFormats...); okFmt {
+		return true
+	}
+	return len(dt.AcceptFormats) == 0 && (isLocal || len(formats) > 0)
 }
 
-func (v *View) findMatchingDropTargetAsync(wx, wy float32, formats []transfer.Format, isLocal bool) NodeID {
-	if len(v.dropTargets) == 0 || v.rootNode == 0 {
-		return 0
-	}
-	v.syncPortalStack()
+func (v *View) findMatchingDropTarget(wx, wy float32, formats []transfer.Format, isLocal bool, l1Hits []rt.DropHit) (NodeID, float32, float32) {
 	topModal := v.topModalPortal()
-	for i := len(v.portalStack) - 1; i >= 0; i-- {
-		pn := v.portalStack[i].node
-		if topModal != nil && !v.isDescendantOrEqual(pn, topModal.node) {
-			continue
-		}
-		if id := v.hitDropSubtreeAsync(pn, wx, wy, formats, isLocal, true); id != 0 {
-			return id
-		}
-		if topModal != nil && pn == topModal.node {
-			return 0
+	for _, dh := range l1Hits {
+		if id := v.resolveLiveNode(dh.NodeID, dh.Gen); v.dropTargetAcceptsNode(id, formats, isLocal, topModal) {
+			return id, dh.LocalX, dh.LocalY
 		}
 	}
-	if topModal != nil {
-		return v.hitDropSubtreeAsync(topModal.node, wx, wy, formats, isLocal, true)
-	}
-	return v.hitDropSubtreeAsync(v.rootNode, wx, wy, formats, isLocal, false)
-}
-
-func (v *View) pointInNodeAsync(id NodeID, wx, wy float32) bool {
-	if !v.nodeAlive(id) || v.hdr(id).Flags&(nodeFlagHidden|nodeFlagCollapsed|nodeFlagDeferredLayout) != 0 {
-		return false
-	}
-	b := v.box(id)
-	ox, oy := v.nodeWorldOrigin(id)
-	if wx < ox || wy < oy || wx >= ox+b.Rect[2] || wy >= oy+b.Rect[3] {
-		return false
-	}
-	for p := v.hdr(id).Parent; p != 0 && v.nodeAlive(p); p = v.hdr(p).Parent {
-		ph := v.hdr(p)
-		if ph.Flags&nodeFlagPortal != 0 {
-			px, py := v.nodeWorldOrigin(p)
-			pb := v.box(p)
-			if ph.ClipMode != ClipNone && (wx < px || wy < py || wx >= px+pb.Rect[2] || wy >= py+pb.Rect[3]) {
-				return false
-			}
-			break
-		}
-		if ph.ClipMode != ClipNone || v.sty(p).HasScroll {
-			px, py := v.nodeWorldOrigin(p)
-			pb := v.box(p)
-			if wx < px || wy < py || wx >= px+pb.Rect[2] || wy >= py+pb.Rect[3] {
-				return false
+	if v.surf != nil && !v.asyncL2.Load() {
+		var tmp [4]rt.DropHit
+		for _, dh := range v.surf.HitDropTargets(float64(wx), float64(wy), formats, isLocal, tmp[:0]) {
+			if id := v.resolveLiveNode(dh.NodeID, dh.Gen); v.dropTargetAcceptsNode(id, formats, isLocal, topModal) {
+				return id, dh.LocalX, dh.LocalY
 			}
 		}
 	}
-	return true
-}
-
-func (v *View) hitDropSubtreeAsync(id NodeID, wx, wy float32, formats []transfer.Format, isLocal, allowPortal bool) NodeID {
-	if !v.nodeAlive(id) {
-		return 0
-	}
-	h := v.hdr(id)
-	if h.Flags&(nodeFlagHidden|nodeFlagCollapsed|nodeFlagDeferredLayout) != 0 {
-		return 0
-	}
-	if !allowPortal && h.Flags&nodeFlagPortal != 0 {
-		return 0
-	}
-	if (h.ClipMode != ClipNone || v.sty(id).HasScroll) && !v.pointInNodeAsync(id, wx, wy) {
-		return 0
-	}
-	var best NodeID
-	if dt, ok := v.dropTargets[id]; ok {
-		if _, okFmt := transfer.PreferredFormat(formats, dt.AcceptFormats...); okFmt || (len(dt.AcceptFormats) == 0 && (isLocal || len(formats) > 0)) {
-			if v.pointInNodeAsync(id, wx, wy) {
-				best = id
-			}
-		}
-	}
-	for ch := h.FirstChild; ch != 0; ch = v.hdr(ch).NextSibling {
-		if sub := v.hitDropSubtreeAsync(ch, wx, wy, formats, isLocal, false); sub != 0 {
-			best = sub
-		}
-	}
-	return best
+	return 0, 0, 0
 }
 
 func (v *View) callDragLeave(id NodeID) {
@@ -301,13 +231,15 @@ func (v *View) negotiateDrop(hoverNode *NodeID, next NodeID, de *DragEvent, isDr
 	return de.Effect, true
 }
 
-func (v *View) stepInternalDrag(ev input.SurfaceEvent, isDrop bool) {
+func (v *View) stepInternalDrag(ev input.SurfaceEvent, isDrop bool, dropHits []rt.DropHit) {
 	if !v.activeDrag.state.Active || (!isDrop && v.activeDrag.state.Payload.Native) {
 		return
 	}
 	wx, wy, p := float32(ev.X), float32(ev.Y), &v.activeDrag.state.Payload
-	next := v.findMatchingDropTarget(wx, wy, v.activeDrag.formats, p.Local != nil)
-	lx, ly := v.nodeLocalCoords(next, wx, wy)
+	next, lx, ly := v.findMatchingDropTarget(wx, wy, v.activeDrag.formats, p.Local != nil, dropHits)
+	if next == 0 {
+		lx, ly = 0, 0
+	}
 	de := DragEvent{lx, ly, wx, wy, p.Data, p.Local, v.activeDrag.formats, nil, p.Operations.Allowed(), 0}
 	if !isDrop || wx != v.activeDrag.state.WindowX || wy != v.activeDrag.state.WindowY || next != v.activeDrag.hoverTarget {
 		v.activeDrag.state.WindowX, v.activeDrag.state.WindowY = wx, wy
@@ -328,6 +260,10 @@ func (v *View) endActiveDrag(res transfer.Result, cancelNative bool) {
 	if !v.activeDrag.state.Active {
 		return
 	}
+	if v.surf != nil {
+		v.surf.SetInternalDragActive(false)
+		v.surf.SetDragOverFeedback(0, transfer.None)
+	}
 	if cancelNative && v.activeDrag.state.Payload.Native {
 		v.eachSurface(func(s any) {
 			if cd, ok := s.(interface{ CancelDataDrag() }); ok {
@@ -346,31 +282,39 @@ func (v *View) endActiveDrag(res transfer.Result, cancelNative bool) {
 	}
 }
 
-func (v *View) handleExternalDragEvent(ev input.SurfaceEvent) input.EventOutcome {
+func (v *View) handleExternalDragEvent(ev input.SurfaceEvent, dropHits []rt.DropHit) input.EventOutcome {
 	if ev.Kind == input.DataDragLeave || ev.Kind == input.FileDragLeave {
+		if v.surf != nil {
+			v.surf.SetDragOverFeedback(0, transfer.None)
+		}
 		if v.osDropTarget != 0 {
 			_, _ = v.negotiateDrop(&v.osDropTarget, 0, nil, false)
+			v.lastSyncDragOutcome = input.OutcomeHandled
 			return input.OutcomeHandled
 		}
+		v.lastSyncDragOutcome = input.OutcomeIgnored
 		return input.OutcomeIgnored
 	}
 	isDrop, isData := ev.Kind == input.DataDrop || ev.Kind == input.FileDrop, ev.Kind == input.DataDragOver || ev.Kind == input.DataDrop
 	formats, isLocal := fileListFormats, false
 	if isData {
 		if ev.Drag == nil {
+			v.lastSyncDragOutcome = input.OutcomeIgnored
 			return input.OutcomeIgnored
 		}
-		formats, isLocal = ev.Drag.Formats, ev.Drag.Local != nil
+		formats, isLocal = ev.Drag.Offer.Formats, ev.Drag.Local != nil || ev.Drag.Session != ""
 		if len(formats) == 0 {
-			formats = ev.Drag.Offer.Formats
+			formats = ev.Drag.Formats
 		}
 		if ev.Drag.HasFiles && len(formats) == 0 {
 			formats = fileListFormats
 		}
 	}
 	wx, wy := float32(ev.X), float32(ev.Y)
-	target := v.findMatchingDropTarget(wx, wy, formats, isLocal)
-	lx, ly := v.nodeLocalCoords(target, wx, wy)
+	target, lx, ly := v.findMatchingDropTarget(wx, wy, formats, isLocal, dropHits)
+	if target == 0 {
+		lx, ly = 0, 0
+	}
 	de := DragEvent{lx, ly, wx, wy, transfer.Data{}, nil, formats, ev.Files, transfer.Copy, 0}
 	if isData {
 		de.Data, de.Local = ev.Drag.Data, ev.Drag.Local
@@ -379,13 +323,27 @@ func (v *View) handleExternalDragEvent(ev input.SurfaceEvent) input.EventOutcome
 		}
 	}
 	eff, ok := v.negotiateDrop(&v.osDropTarget, target, &de, isDrop)
+	if v.surf != nil {
+		if isDrop || target == 0 {
+			v.surf.SetDragOverFeedback(0, transfer.None)
+		} else {
+			v.surf.SetDragOverFeedback(uint64(target), eff)
+		}
+	}
 	if isData {
 		ev.Drag.Operation, ev.Drag.Resolved = eff, true
+		if v.syncDragPtr != nil && !v.asyncL2.Load() {
+			v.syncDragPtr.Operation = eff
+			v.syncDragPtr.Resolved = true
+		}
+		v.lastSyncDragOutcome = input.OutcomeHandled
 		return input.OutcomeHandled
 	}
 	if ok {
+		v.lastSyncDragOutcome = input.OutcomeHandled
 		return input.OutcomeHandled
 	}
+	v.lastSyncDragOutcome = input.OutcomeIgnored
 	return input.OutcomeIgnored
 }
 

@@ -152,7 +152,7 @@ func (v *View) handleL1Event(e rt.Event) {
 		v.dismissModalByID(NodeID(e.NodeID))
 		return
 	case rt.EventKindClick:
-		v.handlePointerUpEvent(ev, lh, v.resolveLiveNode(e.NodeID, e.NodeGen))
+		v.handlePointerUpEvent(ev, lh, v.resolveLiveNode(e.NodeID, e.NodeGen), e.DropHits[:e.DropHitCount])
 		return
 	case rt.EventKindScroll:
 		v.handleScrollEvent(ev, lh, v.resolveLiveNode(e.NodeID, e.NodeGen))
@@ -168,6 +168,9 @@ func (v *View) handleL1Event(e rt.Event) {
 	case rt.EventKindChannelSettled:
 		v.onChannelSettled(e.Channel)
 		return
+	case rt.EventKindIME:
+		v.handleL1IMEEvent(e)
+		return
 	}
 	suppress := v.suppressNextTextInput
 	v.suppressNextTextInput = false
@@ -175,7 +178,7 @@ func (v *View) handleL1Event(e rt.Event) {
 	case input.PointerMove:
 		v.lastPointerX, v.lastPointerY, v.hasPointerPos = float32(ev.X), float32(ev.Y), true
 		if v.maybeStartDragOnMove(ev) || v.activeDrag.state.Active {
-			v.stepInternalDrag(ev, false)
+			v.stepInternalDrag(ev, false, e.DropHits[:e.DropHitCount])
 			return
 		}
 		var routerCap NodeID
@@ -210,7 +213,7 @@ func (v *View) handleL1Event(e rt.Event) {
 			v.armPendingDrag(target, ev)
 		}
 	case input.PointerUp:
-		v.handlePointerUpEvent(ev, lh, 0)
+		v.handlePointerUpEvent(ev, lh, 0, e.DropHits[:e.DropHitCount])
 	case input.PointerCancel, input.SurfaceBlur:
 		v.pressedChain = v.pressedChain[:0]
 		capTarget := v.capturedNodeID()
@@ -262,7 +265,7 @@ func (v *View) handleL1Event(e rt.Event) {
 	case input.AccessAction:
 		v.handleAccessAction(ev)
 	case input.DataDragOver, input.DataDragLeave, input.DataDrop, input.FileDragOver, input.FileDragLeave, input.FileDrop:
-		v.handleExternalDragEvent(ev)
+		v.handleExternalDragEvent(ev, e.DropHits[:e.DropHitCount])
 	}
 }
 
@@ -291,7 +294,7 @@ func (v *View) tryWindowDragOnPointerDown(target NodeID, clicks int) bool {
 	return false
 }
 
-func (v *View) handlePointerUpEvent(ev input.SurfaceEvent, lh hit.RouterResult, explicitClick NodeID) {
+func (v *View) handlePointerUpEvent(ev input.SurfaceEvent, lh hit.RouterResult, explicitClick NodeID, dropHits []rt.DropHit) {
 	var downTarget NodeID
 	if ev.Button == 0 {
 		if len(v.pressedChain) > 0 {
@@ -299,7 +302,7 @@ func (v *View) handlePointerUpEvent(ev input.SurfaceEvent, lh hit.RouterResult, 
 		}
 		v.pressedChain = v.pressedChain[:0]
 		if v.activeDrag.state.Active {
-			v.stepInternalDrag(ev, true)
+			v.stepInternalDrag(ev, true, dropHits)
 			return
 		}
 	}

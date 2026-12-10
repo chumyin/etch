@@ -7,6 +7,7 @@ import (
 	"github.com/ekesti/etch/gfx/scene"
 	"github.com/ekesti/etch/rt/hit"
 	"github.com/ekesti/etch/sys/input"
+	"github.com/ekesti/etch/sys/transfer"
 )
 
 type encoderSpanFrame struct {
@@ -129,6 +130,7 @@ type SegmentMark struct {
 	LayerOpStart int
 	AnchorStart  int
 	HitStart     int
+	DropStart    int
 	BindStart    int
 	AccessStart  int
 	VPStart      int
@@ -163,6 +165,7 @@ func (e *Encoder) MarkSegment() SegmentMark {
 		LayerOpStart: len(sc.LayerOps),
 		AnchorStart:  len(sc.Anchors),
 		HitStart:     len(e.snap.Hits),
+		DropStart:    len(e.snap.DropTargets),
 		BindStart:    len(e.snap.ChannelBinds),
 		AccessStart:  len(e.snap.AccessNodes),
 		VPStart:      len(e.snap.Viewports),
@@ -220,6 +223,7 @@ func (e *Encoder) FinishSegment(m SegmentMark, id SegmentID, originX, originY fl
 	dst.LayerOps = append(dst.LayerOps, sc.LayerOps[m.LayerOpStart:]...)
 	dst.Anchors = append(dst.Anchors, sc.Anchors[m.AnchorStart:]...)
 	dst.Hits = append(dst.Hits, snap.Hits[m.HitStart:]...)
+	dst.DropTargets = append(dst.DropTargets, snap.DropTargets[m.DropStart:]...)
 	dst.ChannelBinds = append(dst.ChannelBinds, snap.ChannelBinds[m.BindStart:]...)
 	dst.AccessNodes = append(dst.AccessNodes, snap.AccessNodes[m.AccessStart:]...)
 	if int(m.AccessStart) < len(snap.AccessGeos) {
@@ -762,6 +766,18 @@ func (e *Encoder) AddScrollHit(nodeID uint64, nodeGen uint32, bounds geom.RectF,
 		return
 	}
 	e.snap.Hits = append(e.snap.Hits, hit.Region{NodeID: nodeID, Gen: nodeGen, XFIdx: e.curTransform, ClipIdx: e.curClip, Bounds: bounds, ZOrder: zOrder, Flags: flags | hit.FlagScrollable, ScrollChX: uint32(chX), ScrollChY: uint32(chY), HasHandler: hasHandler})
+}
+
+// AddDropTarget registers a drop target descriptor for lock-free L1 hit-testing.
+func (e *Encoder) AddDropTarget(nodeID uint64, nodeGen uint32, formats []transfer.Format) {
+	if e.snap == nil || nodeID == 0 {
+		return
+	}
+	e.snap.DropTargets = append(e.snap.DropTargets, DropTargetDesc{
+		NodeID:        nodeID,
+		Gen:           nodeGen,
+		AcceptFormats: formats,
+	})
 }
 
 // BindChannel appends a pointer-free L2->L1 ChannelBind edge.

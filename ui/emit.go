@@ -1406,6 +1406,11 @@ func (v *View) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 		hasHandler := in != nil && (in.hasInput || in.onClick != nil || in.onPointerDown != nil || in.onHover != nil || in.onKeyDown != nil || in.onFocus != nil || in.onBlur != nil || in.focusable)
 		v.enc.AddHit(uint64(id), hdr.Gen, rect, hitFlags, effZ, hdr.Cursor, hasHandler)
 	}
+	if hdr.SparseMask&sparseDropTarget != 0 {
+		if dt, ok := v.dropTargets[id]; ok {
+			v.enc.AddDropTarget(uint64(id), hdr.Gen, dt.AcceptFormats)
+		}
+	}
 	if hdr.SparseMask&sparseHoverChannel != 0 {
 		if hc, ok := v.hoverChannels[id]; ok && hc.ch.Valid() {
 			var stiff, damp, mass float32

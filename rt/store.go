@@ -70,6 +70,7 @@ type SegmentDelta struct {
 	Spans            []scene.SpanDesc
 	LayerOps         []scene.LayerOp
 	Hits             []hit.Region
+	DropTargets      []DropTargetDesc
 	ChannelBinds     []ChannelBind
 	AccessNodes      []input.AccessNode
 	AccessGeos       []AccessGeo
@@ -115,6 +116,7 @@ func (d *SegmentDelta) Reset() {
 	d.Spans = d.Spans[:0]
 	d.LayerOps = d.LayerOps[:0]
 	d.Hits = d.Hits[:0]
+	d.DropTargets = d.DropTargets[:0]
 	d.ChannelBinds = d.ChannelBinds[:0]
 	d.AccessNodes = d.AccessNodes[:0]
 	d.AccessGeos = d.AccessGeos[:0]
@@ -259,6 +261,7 @@ type storeSeg struct {
 	curveIdxEnd      uint32
 	anchorEnd        uint32
 	hitEnd           uint32
+	dropEnd          uint32
 	bindEnd          uint32
 	accessEnd        uint32
 	vpEnd            uint32
@@ -282,6 +285,7 @@ type storeSeg struct {
 	globalBaseXF         uint16
 	globalBaseClip       int32
 	hitStart, hitCount       uint32
+	dropStart, dropCount     uint32
 	bindStart, bindCount     uint32
 	accessStart, accessCount uint32
 	vpStart, vpCount         uint32
@@ -308,8 +312,9 @@ type storeSeg struct {
 	curveSegs   []scene.CurveSegGPU
 	spans       []scene.SpanDesc
 	layerOps   []scene.LayerOp
-	hits       []hit.Region
-	binds      []ChannelBind
+	hits        []hit.Region
+	dropTargets []DropTargetDesc
+	binds       []ChannelBind
 	access     []input.AccessNode
 	accessGeos []AccessGeo
 	anchors    []scene.AnchorDesc
@@ -353,6 +358,7 @@ func (s *storeSeg) copyFromDelta(d *SegmentDelta) {
 	s.spans = append(s.spans[:0], d.Spans...)
 	s.layerOps = append(s.layerOps[:0], d.LayerOps...)
 	s.hits = append(s.hits[:0], d.Hits...)
+	s.dropTargets = append(s.dropTargets[:0], d.DropTargets...)
 	s.binds = append(s.binds[:0], d.ChannelBinds...)
 	s.access = append(s.access[:0], d.AccessNodes...)
 	s.accessGeos = append(s.accessGeos[:0], d.AccessGeos...)
@@ -415,7 +421,7 @@ func (st *SceneStore) allocSeg(id SegmentID) *storeSeg {
 			id: id, items: seg.items[:0], bounds: seg.bounds[:0], params: seg.params[:0],
 			transforms: seg.transforms[:0], clips: seg.clips[:0], glyphs: seg.glyphs[:0],
 			metrics: seg.metrics[:0], brushes: seg.brushes[:0], gradStops: seg.gradStops[:0],
-			spans: seg.spans[:0], layerOps: seg.layerOps[:0], hits: seg.hits[:0],
+			spans: seg.spans[:0], layerOps: seg.layerOps[:0], hits: seg.hits[:0], dropTargets: seg.dropTargets[:0],
 			binds: seg.binds[:0], access: seg.access[:0], anchors: seg.anchors[:0],
 			viewports: seg.viewports[:0], comps: seg.comps[:0], overlays: seg.overlays[:0],
 			drvOv: seg.drvOv[:0], devNodes: seg.devNodes[:0],
@@ -445,6 +451,7 @@ type CommitResult struct {
 	FullMaterialize     bool
 	StructuralBindsDiff bool
 	HitsChanged         bool
+	DropTargetsChanged  bool
 	AccessChanged       bool
 }
 
@@ -563,7 +570,7 @@ func (st *SceneStore) ApplyBatch(batch *CommitBatch, work *scene.GPUScene, snap 
 			}
 		}
 		st.materializeFrom(0, batch.Gen, work, snap, hitIdx, access, dirty, batch, false)
-		res.AnyChange, res.FullMaterialize, res.StructuralBindsDiff, res.HitsChanged, res.AccessChanged = true, true, true, true, true
+		res.AnyChange, res.FullMaterialize, res.StructuralBindsDiff, res.HitsChanged, res.DropTargetsChanged, res.AccessChanged = true, true, true, true, true, true
 		return res
 	}
 
@@ -578,7 +585,7 @@ func (st *SceneStore) ApplyBatch(batch *CommitBatch, work *scene.GPUScene, snap 
 		}
 	}
 
-	var accessChanged, hitsChanged, bindsChanged bool
+	var accessChanged, hitsChanged, dropsChanged, bindsChanged bool
 	for i := range batch.Deltas {
 		d := &batch.Deltas[i]
 		if d.ID == 0 {
@@ -606,6 +613,9 @@ func (st *SceneStore) ApplyBatch(batch *CommitBatch, work *scene.GPUScene, snap 
 			if len(d.Hits) > 0 {
 				hitsChanged = true
 			}
+			if len(d.DropTargets) > 0 {
+				dropsChanged = true
+			}
 			if len(d.ChannelBinds) > 0 {
 				bindsChanged = true
 			}
@@ -627,6 +637,9 @@ func (st *SceneStore) ApplyBatch(batch *CommitBatch, work *scene.GPUScene, snap 
 			}
 			if len(seg.hits) > 0 || len(d.Hits) > 0 {
 				hitsChanged = true
+			}
+			if len(seg.dropTargets) > 0 || len(d.DropTargets) > 0 {
+				dropsChanged = true
 			}
 			if len(seg.binds) > 0 || len(d.ChannelBinds) > 0 {
 				bindsChanged = true
@@ -706,7 +719,7 @@ func (st *SceneStore) ApplyBatch(batch *CommitBatch, work *scene.GPUScene, snap 
 		if prefixLen > len(st.order) {
 			prefixLen = len(st.order)
 		}
-		bindsDiff, hitsDiff, accessDiff := st.materializeFrom(prefixLen, batch.Gen, work, snap, hitIdx, access, dirty, batch, accumulate)
+		bindsDiff, hitsDiff, dropsDiff, accessDiff := st.materializeFrom(prefixLen, batch.Gen, work, snap, hitIdx, access, dirty, batch, accumulate)
 		for i := range batch.Deltas {
 			if seg := st.byID[batch.Deltas[i].ID]; seg != nil {
 				seg.touchedInBatch = false
@@ -731,6 +744,7 @@ func (st *SceneStore) ApplyBatch(batch *CommitBatch, work *scene.GPUScene, snap 
 		res.FullMaterialize = prefixLen == 0
 		res.StructuralBindsDiff = prefixLen == 0 || bindsDiff || len(st.order) != len(st.oldOrderScratch) || len(st.order) > prefixLen
 		res.HitsChanged = hitsDiff || (prefixLen == 0 && len(snap.Hits) > 0) || hitsChanged || len(st.order) != len(st.oldOrderScratch)
+		res.DropTargetsChanged = dropsDiff || prefixLen == 0 || dropsChanged || len(st.order) != len(st.oldOrderScratch)
 		res.AccessChanged = accessDiff || (prefixLen == 0 && len(snap.AccessNodes) > 0) || accessChanged || len(st.order) != len(st.oldOrderScratch)
 		return res
 	}
@@ -756,6 +770,7 @@ func (st *SceneStore) ApplyBatch(batch *CommitBatch, work *scene.GPUScene, snap 
 	work.Scale = max(st.scale, 1)
 	snap.Resources = st.resources
 	hitsChanged = false
+	dropsChanged = false
 	bindsChanged = false
 	if batch.HasAccessFocus && snap.AccessFocus != st.accessFocus {
 		snap.AccessFocus = st.accessFocus
@@ -771,9 +786,10 @@ func (st *SceneStore) ApplyBatch(batch *CommitBatch, work *scene.GPUScene, snap 
 		if seg == nil || !seg.inOrder {
 			continue
 		}
-		bindsDiff, hitsDiff, accessDiff := st.patchSegmentInPlace(seg, work, snap)
+		bindsDiff, hitsDiff, dropsDiff, accessDiff := st.patchSegmentInPlace(seg, work, snap)
 		bindsChanged = bindsChanged || bindsDiff
 		hitsChanged = hitsChanged || hitsDiff
+		dropsChanged = dropsChanged || dropsDiff
 		accessChanged = accessChanged || accessDiff
 	}
 
@@ -798,6 +814,7 @@ func (st *SceneStore) ApplyBatch(batch *CommitBatch, work *scene.GPUScene, snap 
 	res.AnyChange = len(batch.Deltas) > 0 || batch.FullDamage
 	res.StructuralBindsDiff = bindsChanged
 	res.HitsChanged = hitsChanged
+	res.DropTargetsChanged = dropsChanged
 	res.AccessChanged = accessChanged
 	return res
 }
@@ -970,6 +987,7 @@ func (st *SceneStore) canPatchInPlace(seg *storeSeg, d *SegmentDelta) bool {
 		len(d.Spans) != len(seg.spans) ||
 		len(d.ChannelBinds) != int(seg.bindCount) ||
 		len(d.Hits) != int(seg.hitCount) ||
+		len(d.DropTargets) != int(seg.dropCount) ||
 		len(d.AccessNodes) != int(seg.accessCount) ||
 		!slices.Equal(d.Anchors, seg.anchors) ||
 		len(d.Viewports) != int(seg.vpCount) ||
@@ -983,7 +1001,7 @@ func (st *SceneStore) canPatchInPlace(seg *storeSeg, d *SegmentDelta) bool {
 	return seg.dx == 0 && seg.dy == 0 && (d.BaseXF == seg.baseXF || d.BaseXF == seg.globalBaseXF) && (d.BaseClip == seg.baseClip || d.BaseClip == seg.globalBaseClip)
 }
 
-func (st *SceneStore) patchSegmentInPlace(seg *storeSeg, work *scene.GPUScene, snap *FrameSnapshot) (bindsChanged, hitsChanged, accessChanged bool) {
+func (st *SceneStore) patchSegmentInPlace(seg *storeSeg, work *scene.GPUScene, snap *FrameSnapshot) (bindsChanged, hitsChanged, dropsChanged, accessChanged bool) {
 	if n := len(seg.params); n > 0 && int(seg.paramStartPool)+n <= len(work.Params) {
 		copy(work.Params[seg.paramStartPool:seg.paramStartPool+uint32(n)], seg.params)
 		work.DirtyParamRanges = append(work.DirtyParamRanges, scene.PoolRange{Start: seg.paramStartPool, Count: uint32(n)})
@@ -1060,6 +1078,16 @@ func (st *SceneStore) patchSegmentInPlace(seg *storeSeg, work *scene.GPUScene, s
 			dstH[i] = h
 		}
 	}
+	if seg.dropCount > 0 && int(seg.dropStart+seg.dropCount) <= len(snap.DropTargets) {
+		dstD := snap.DropTargets[seg.dropStart : seg.dropStart+seg.dropCount]
+		for i := range seg.dropTargets {
+			dt := seg.dropTargets[i]
+			if !dropTargetDescEqual(&dstD[i], &dt) {
+				dropsChanged = true
+			}
+			dstD[i] = dt
+		}
+	}
 
 	if seg.bindCount > 0 && int(seg.bindStart+seg.bindCount) <= len(snap.ChannelBinds) {
 		dstB := snap.ChannelBinds[seg.bindStart : seg.bindStart+seg.bindCount]
@@ -1099,7 +1127,7 @@ func (st *SceneStore) patchSegmentInPlace(seg *storeSeg, work *scene.GPUScene, s
 	if seg.vpCount > 0 && int(seg.vpStart+seg.vpCount) <= len(snap.Viewports) {
 		copy(snap.Viewports[seg.vpStart:seg.vpStart+seg.vpCount], seg.viewports)
 	}
-	return bindsChanged, hitsChanged, accessChanged
+	return bindsChanged, hitsChanged, dropsChanged, accessChanged
 }
 
 func (st *SceneStore) internMetric(work *scene.GPUScene, m scene.GlyphMetric) uint16 {
@@ -1210,7 +1238,7 @@ func (st *SceneStore) rebaseItemsRange(items []scene.Item, bounds []scene.CullBo
 	}
 }
 
-func (st *SceneStore) materializeFrom(prefixLen int, gen uint64, work *scene.GPUScene, snap *FrameSnapshot, hitIdx *hit.Index, access *AccessSync, dirty *DirtyGrid, batch *CommitBatch, accumulate bool) (bindsChanged, hitsChanged, accessChanged bool) {
+func (st *SceneStore) materializeFrom(prefixLen int, gen uint64, work *scene.GPUScene, snap *FrameSnapshot, hitIdx *hit.Index, access *AccessSync, dirty *DirtyGrid, batch *CommitBatch, accumulate bool) (bindsChanged, hitsChanged, dropsChanged, accessChanged bool) {
 	var prev *storeSeg
 	if prefixLen > 0 && prefixLen <= len(st.order) {
 		cand := st.byID[st.order[prefixLen-1]]
@@ -1260,6 +1288,7 @@ func (st *SceneStore) materializeFrom(prefixLen int, gen uint64, work *scene.GPU
 		snap.Opaque = st.opaque
 		snap.Resources = st.resources
 		snap.Hits = snap.Hits[:0]
+		snap.DropTargets = snap.DropTargets[:0]
 		snap.ChannelBinds = snap.ChannelBinds[:0]
 		snap.AccessNodes = snap.AccessNodes[:0]
 		snap.AccessFocus = st.accessFocus
@@ -1294,9 +1323,10 @@ func (st *SceneStore) materializeFrom(prefixLen int, gen uint64, work *scene.GPU
 		}
 		for _, id := range st.order[:prefixLen] {
 			if seg := st.byID[id]; seg != nil && seg.touchedInBatch {
-				bDiff, hDiff, aDiff := st.patchSegmentInPlace(seg, work, snap)
+				bDiff, hDiff, dDiff, aDiff := st.patchSegmentInPlace(seg, work, snap)
 				bindsChanged = bindsChanged || bDiff
 				hitsChanged = hitsChanged || hDiff
+				dropsChanged = dropsChanged || dDiff
 				accessChanged = accessChanged || aDiff
 			}
 		}
@@ -1313,6 +1343,7 @@ func (st *SceneStore) materializeFrom(prefixLen int, gen uint64, work *scene.GPU
 				}
 			}
 			hitsChanged = hitsChanged || len(snap.Hits) != int(prev.hitEnd)
+			dropsChanged = dropsChanged || len(snap.DropTargets) != int(prev.dropEnd)
 			accessChanged = accessChanged || len(snap.AccessNodes) != int(prev.accessEnd)
 			bindsChanged = bindsChanged || len(snap.ChannelBinds) != int(prev.bindEnd)
 		}
@@ -1344,6 +1375,7 @@ func (st *SceneStore) materializeFrom(prefixLen int, gen uint64, work *scene.GPU
 			work.Spans[curSpan].ItemCount = uint32(len(work.Items)) - work.Spans[curSpan].FirstItem
 		}
 		snap.Hits = snap.Hits[:prev.hitEnd]
+		snap.DropTargets = snap.DropTargets[:prev.dropEnd]
 		snap.ChannelBinds = snap.ChannelBinds[:prev.bindEnd]
 		snap.AccessNodes = snap.AccessNodes[:prev.accessEnd]
 		if int(prev.accessEnd) <= len(snap.AccessGeos) {
@@ -1367,6 +1399,7 @@ func (st *SceneStore) materializeFrom(prefixLen int, gen uint64, work *scene.GPU
 		seg.stopStartPool = uint32(len(work.GradStops))
 		seg.itemStart = uint32(len(work.Items))
 		seg.hitStart = uint32(len(snap.Hits))
+		seg.dropStart = uint32(len(snap.DropTargets))
 		seg.bindStart = uint32(len(snap.ChannelBinds))
 
 		if seg.globalBaseXF >= uint16(len(work.Transforms)) {
@@ -1594,6 +1627,11 @@ func (st *SceneStore) materializeFrom(prefixLen int, gen uint64, work *scene.GPU
 			}
 		}
 
+		seg.dropCount = uint32(len(seg.dropTargets))
+		if len(seg.dropTargets) > 0 {
+			snap.DropTargets = append(snap.DropTargets, seg.dropTargets...)
+		}
+
 		seg.bindCount = uint32(len(seg.binds))
 		if len(seg.binds) > 0 {
 			bBase := len(snap.ChannelBinds)
@@ -1649,6 +1687,7 @@ func (st *SceneStore) materializeFrom(prefixLen int, gen uint64, work *scene.GPU
 		seg.curveIdxEnd = uint32(len(work.CurveIndices))
 		seg.anchorEnd = uint32(len(work.Anchors))
 		seg.hitEnd = uint32(len(snap.Hits))
+		seg.dropEnd = uint32(len(snap.DropTargets))
 		seg.bindEnd = uint32(len(snap.ChannelBinds))
 		seg.accessEnd = uint32(len(snap.AccessNodes))
 		seg.vpEnd = uint32(len(snap.Viewports))
@@ -1678,6 +1717,9 @@ func (st *SceneStore) materializeFrom(prefixLen int, gen uint64, work *scene.GPU
 		if len(snap.Hits) > int(prev.hitEnd) {
 			hitsChanged = true
 		}
+		if len(snap.DropTargets) > int(prev.dropEnd) {
+			dropsChanged = true
+		}
 		if len(snap.AccessNodes) > int(prev.accessEnd) {
 			accessChanged = true
 		}
@@ -1686,6 +1728,7 @@ func (st *SceneStore) materializeFrom(prefixLen int, gen uint64, work *scene.GPU
 		}
 	} else {
 		hitsChanged = len(snap.Hits) > 0
+		dropsChanged = len(snap.DropTargets) > 0
 		accessChanged = len(snap.AccessNodes) > 0
 		bindsChanged = len(snap.ChannelBinds) > 0
 	}
@@ -1709,7 +1752,7 @@ func (st *SceneStore) materializeFrom(prefixLen int, gen uint64, work *scene.GPU
 	if access != nil && (prefixLen == 0 || accessChanged) {
 		st.rebuildAccess(snap, access)
 	}
-	return bindsChanged, hitsChanged, accessChanged
+	return bindsChanged, hitsChanged, dropsChanged, accessChanged
 }
 
 func (st *SceneStore) rebuildAccess(snap *FrameSnapshot, access *AccessSync) {
@@ -1759,6 +1802,10 @@ func mergeCurveTable(sc *scene.GPUScene, shapes []scene.CurveShapeGPU, segs []sc
 			sc.Items[i].Param[0] = math.Float32frombits(curID + uint32(shapeOff))
 		}
 	}
+}
+
+func dropTargetDescEqual(a, b *DropTargetDesc) bool {
+	return a.NodeID == b.NodeID && a.Gen == b.Gen && slices.Equal(a.AcceptFormats, b.AcceptFormats)
 }
 
 func hitRegionDiff(a, b *hit.Region) bool {
@@ -1838,6 +1885,7 @@ func CommitFromSnapshot(b *CommitBatch, snap *FrameSnapshot, segID SegmentID) {
 	d.LayerOps = append(d.LayerOps, sc.LayerOps...)
 	d.HasLayerOp = len(d.LayerOps) > 0 || len(d.Spans) > 0
 	d.Hits = append(d.Hits, snap.Hits...)
+	d.DropTargets = append(d.DropTargets, snap.DropTargets...)
 	d.ChannelBinds = append(d.ChannelBinds, snap.ChannelBinds...)
 	d.AccessNodes = append(d.AccessNodes, snap.AccessNodes...)
 	d.AccessGeos = append(d.AccessGeos, snap.AccessGeos...)

@@ -18,6 +18,7 @@ import (
 	"github.com/ekesti/etch/rt/pacing"
 	"github.com/ekesti/etch/rt/probe"
 	"github.com/ekesti/etch/sys/input"
+	"github.com/ekesti/etch/sys/transfer"
 )
 
 const (
@@ -199,6 +200,12 @@ type Surface struct {
 	anchorSnapMu  sync.RWMutex
 	anchorSnapBuf []resolvedAnchor
 	anchorSnapIdx map[uint64]int
+
+	dropTargetByNode   map[uint64]DropTargetDesc
+	dropTargetHitsBuf  []hit.Region
+	internalDragActive atomic.Bool
+	dragFeedbackNode   atomic.Uint64
+	dragFeedbackOp     atomic.Uint32
 }
 
 type resolvedAnchor struct {
@@ -834,9 +841,10 @@ func (s *Surface) HandleEvent(ev input.SurfaceEvent, now time.Duration) input.Ev
 		return out
 	case input.KeyReleased, input.ModifiersChanged, input.RawKeyPressed, input.RawKeyReleased,
 		input.TextInput, input.TextComposition, input.AccessAction, input.SurfaceCommand, input.SurfaceCommandEnabled,
-		input.FileDragOver, input.FileDragLeave, input.FileDrop, input.DataDragOver, input.DataDragLeave, input.DataDrop,
 		input.PointerZoom, input.TouchDown, input.TouchMove, input.TouchUp, input.TouchCancel:
 		s.pushEvent(Event{Kind: EventKindInput, Input: ev})
+	case input.FileDragOver, input.FileDragLeave, input.FileDrop, input.DataDragOver, input.DataDragLeave, input.DataDrop:
+		return s.handleDragEventL1(ev)
 		if wantInput {
 			s.recordProbeInput(ev, evStart, input.OutcomeHandled, 0, false, false, false, true)
 		}
@@ -889,16 +897,24 @@ func (s *Surface) HandleEvent(ev input.SurfaceEvent, now time.Duration) input.Ev
 		if res.CursorChanged {
 			s.SetCursor(res.Cursor)
 		}
-		if res.ClickedNode != 0 || res.PressChanged || res.DismissedModal != 0 || res.NeedsL2 || ev.Kind == input.PointerDown || ev.Kind == input.PointerUp {
+		internalDrag := s.internalDragActive.Load() && (ev.Kind == input.PointerMove || ev.Kind == input.PointerUp)
+		if res.ClickedNode != 0 || res.PressChanged || res.DismissedModal != 0 || res.NeedsL2 || internalDrag || ev.Kind == input.PointerDown || ev.Kind == input.PointerUp {
 			kind, nid, ngen := EventKindInput, res.Hit.NodeID, res.Hit.Gen
 			if res.ClickedNode != 0 {
 				kind, nid, ngen = EventKindClick, res.ClickedNode, res.ClickedGen
 			} else if res.DismissedModal != 0 {
 				kind, nid, ngen = EventKindModalDismiss, res.DismissedModal, 0
 			}
-			s.pushEvent(Event{Kind: kind, NodeID: nid, NodeGen: ngen, Input: ev, RouterRes: res})
+			outEv := Event{Kind: kind, NodeID: nid, NodeGen: ngen, Input: ev, RouterRes: res}
+			if internalDrag {
+				var hitsTmp [4]DropHit
+				hits := s.HitDropTargets(ev.X, ev.Y, nil, true, hitsTmp[:0])
+				outEv.DropHitCount = uint8(min(len(hits), len(outEv.DropHits)))
+				copy(outEv.DropHits[:], hits[:outEv.DropHitCount])
+			}
+			s.pushEvent(outEv)
 		}
-		if res.HasHit || res.HoverChanged || res.PressChanged || res.FocusChanged || res.CursorChanged || res.NeedsL2 || res.ClickedNode != 0 {
+		if res.HasHit || res.HoverChanged || res.PressChanged || res.FocusChanged || res.CursorChanged || res.NeedsL2 || res.ClickedNode != 0 || internalDrag {
 			if wantInput {
 				s.recordProbeInput(ev, evStart, input.OutcomeHandled, res.Hit.NodeID, res.HoverChanged, res.PressChanged, res.FocusChanged, res.NeedsL2)
 			}
@@ -1207,6 +1223,7 @@ func (s *Surface) DrainViewportNeeds(dst []ViewportNeed) []ViewportNeed {
 func (s *Surface) consumeCommits() {
 	s.consumedBats = s.consumedBats[:0]
 	structDiff := false
+	dropsDiff := false
 	for {
 		tail := s.commitTail.Load()
 		if tail == s.commitHead.Load() {
@@ -1223,6 +1240,9 @@ func (s *Surface) consumeCommits() {
 		if res.StructuralBindsDiff {
 			structDiff = true
 		}
+		if res.DropTargetsChanged {
+			dropsDiff = true
+		}
 		if res.AnyChange {
 			s.dirtyRender = true
 		}
@@ -1231,6 +1251,9 @@ func (s *Surface) consumeCommits() {
 	if structDiff && s.curSnap != nil {
 		s.bank.InstallSnapshot(s.curSnap)
 		s.bank.ReapplyActiveLeases()
+	}
+	if dropsDiff && s.curSnap != nil {
+		s.rebuildDropTargets(s.curSnap.DropTargets)
 	}
 }
 
@@ -1457,4 +1480,224 @@ func keyMayProduceTextInput(ev input.SurfaceEvent) bool {
 		return true
 	}
 	return (ev.Key >= input.Key0 && ev.Key <= input.Key9) || (ev.Key >= input.KeyA && ev.Key <= input.KeyZ)
+}
+
+func (s *Surface) rebuildDropTargets(targets []DropTargetDesc) {
+	if len(targets) == 0 {
+		if s.dropTargetByNode != nil {
+			clear(s.dropTargetByNode)
+		}
+		return
+	}
+	if s.dropTargetByNode == nil {
+		s.dropTargetByNode = make(map[uint64]DropTargetDesc, max(len(targets), 8))
+	} else {
+		clear(s.dropTargetByNode)
+	}
+	for _, dt := range targets {
+		if dt.NodeID != 0 {
+			s.dropTargetByNode[dt.NodeID] = dt
+		}
+	}
+}
+
+// SetInternalDragActive informs L1 whether an internal L2 pointer drag is in progress
+// so PointerMove/PointerUp events carry L1-resolved DropHits without extra L2 queries.
+func (s *Surface) SetInternalDragActive(active bool) {
+	if s != nil {
+		s.internalDragActive.Store(active)
+	}
+}
+
+// SetDragOverFeedback caches L2's latest OnDragOver target and negotiated effect for L1.
+func (s *Surface) SetDragOverFeedback(target uint64, op transfer.Operation) {
+	if s == nil {
+		return
+	}
+	s.dragFeedbackNode.Store(target)
+	s.dragFeedbackOp.Store(uint32(op))
+}
+
+// PushIMEEvent enqueues a TextInputClient mutation from the OS main thread to L2.
+func (s *Surface) PushIMEEvent(nodeID uint64, gen uint32, ev IMEEvent) {
+	if s == nil || nodeID == 0 {
+		return
+	}
+	s.pushEvent(Event{Kind: EventKindIME, NodeID: nodeID, NodeGen: gen, IME: ev})
+	s.wake()
+}
+
+// ProjectNodeRect transforms node-local bounds through live L1 transforms into surface DIPs.
+func (s *Surface) ProjectNodeRect(nodeID uint64, gen uint32, local geom.RectF) (geom.RectF, bool) {
+	if s == nil || nodeID == 0 {
+		return geom.RectF{}, false
+	}
+	xfs := s.workScene.Transforms
+	if s.hitIdx != nil {
+		var reg hit.Region
+		var ok bool
+		if gen != 0 {
+			reg, ok = s.hitIdx.Lookup(nodeID, gen)
+		} else {
+			reg, ok = s.hitIdx.LookupNode(nodeID)
+		}
+		if ok {
+			xfLocal := geom.RectF{X: reg.Bounds.X + local.X, Y: reg.Bounds.Y + local.Y, W: local.W, H: local.H}
+			if int(reg.XFIdx) < len(xfs) {
+				if pr, okP := scene.ProjectRectH(xfs[reg.XFIdx], xfLocal); okP {
+					return pr, true
+				}
+			}
+			return xfLocal, true
+		}
+	}
+	if s.access != nil {
+		if g, ok := s.access.LookupGeo(nodeID); ok {
+			xfLocal := geom.RectF{X: g.Local.X + local.X, Y: g.Local.Y + local.Y, W: local.W, H: local.H}
+			if int(g.XFIdx) < len(xfs) {
+				if pr, okP := scene.ProjectRectH(xfs[g.XFIdx], xfLocal); okP {
+					return pr, true
+				}
+			}
+			return xfLocal, true
+		}
+	}
+	return geom.RectF{}, false
+}
+
+// WorldToLocalNode maps surface coordinates into nodeID's local coordinate space using live L1 transforms.
+func (s *Surface) WorldToLocalNode(nodeID uint64, wx, wy float64) (float64, float64, bool) {
+	if s == nil || s.hitIdx == nil || nodeID == 0 {
+		return 0, 0, false
+	}
+	return s.hitIdx.WorldToLocal(nodeID, wx, wy, s.workScene.Transforms)
+}
+
+func dropTargetAccepts(desc DropTargetDesc, formats []transfer.Format, isLocal bool) bool {
+	if len(desc.AcceptFormats) == 0 {
+		return isLocal || len(formats) > 0
+	}
+	if len(formats) == 0 {
+		return isLocal
+	}
+	_, ok := transfer.PreferredFormat(formats, desc.AcceptFormats...)
+	return ok
+}
+
+// HitDropTargets queries live L1 hit geometry at (wx, wy) and returns matching DropHits front-to-back.
+func (s *Surface) HitDropTargets(wx, wy float64, formats []transfer.Format, isLocal bool, dst []DropHit) []DropHit {
+	out := dst[:0]
+	if s == nil || s.hitIdx == nil || len(s.dropTargetByNode) == 0 {
+		return out
+	}
+	vp := geom.RectF{W: float64(s.width), H: float64(s.height)}
+	s.dropTargetHitsBuf = s.router.QueryHits(s.hitIdx, s.workScene.Transforms, s.workScene.Clips, vp, wx, wy, false, s.dropTargetHitsBuf[:0])
+	for _, h := range s.dropTargetHitsBuf {
+		desc, ok := s.dropTargetByNode[h.NodeID]
+		if !ok {
+			if h.Flags&hit.FlagOpaque != 0 && h.ZOrder > 0 {
+				break
+			}
+			continue
+		}
+		if !dropTargetAccepts(desc, formats, isLocal) {
+			continue
+		}
+		lx, ly, okL := s.hitIdx.WorldToLocal(h.NodeID, wx, wy, s.workScene.Transforms)
+		if !okL {
+			lx, ly = wx-h.Bounds.X, wy-h.Bounds.Y
+		}
+		out = append(out, DropHit{
+			NodeID: h.NodeID,
+			Gen:    desc.Gen,
+			LocalX: float32(lx),
+			LocalY: float32(ly),
+		})
+	}
+	return out
+}
+
+func (s *Surface) handleDragEventL1(ev input.SurfaceEvent) input.EventOutcome {
+	if ev.Kind == input.DataDragLeave || ev.Kind == input.FileDragLeave {
+		s.SetDragOverFeedback(0, transfer.None)
+		outEv := Event{Kind: EventKindInput, Input: ev}
+		if ev.Drag != nil {
+			dragCopy := *ev.Drag
+			outEv.Input.Drag = &dragCopy
+		}
+		s.pushEvent(outEv)
+		return input.OutcomeHandled
+	}
+
+	var formats []transfer.Format
+	var offered transfer.Offer
+	isLocal := false
+	if ev.Kind == input.FileDragOver || ev.Kind == input.FileDrop {
+		formats = []transfer.Format{transfer.FileList, transfer.URIList}
+		if ev.Drag != nil {
+			offered = ev.Drag.Offer
+			isLocal = ev.Drag.Local != nil || ev.Drag.Session != ""
+		}
+	} else if ev.Drag != nil {
+		offered = ev.Drag.Offer
+		formats = offered.Formats
+		if len(formats) == 0 {
+			formats = ev.Drag.Formats
+		}
+		isLocal = ev.Drag.Local != nil || ev.Drag.Session != ""
+	}
+
+	var hitsTmp [4]DropHit
+	hits := s.HitDropTargets(ev.X, ev.Y, formats, isLocal, hitsTmp[:0])
+	outEv := Event{Kind: EventKindInput, Input: ev}
+	outEv.DropHitCount = uint8(min(len(hits), len(outEv.DropHits)))
+	copy(outEv.DropHits[:], hits[:outEv.DropHitCount])
+
+	if len(hits) > 0 {
+		desc := s.dropTargetByNode[hits[0].NodeID]
+		srcOps := offered.Operations.Allowed()
+		var op transfer.Operation
+		if s.dragFeedbackNode.Load() == hits[0].NodeID {
+			fb := transfer.Operation(s.dragFeedbackOp.Load())
+			if fb&srcOps != 0 {
+				op = fb & srcOps
+			}
+		}
+		if op == transfer.None {
+			op = transfer.Negotiate(srcOps, transfer.None, offered.Suggested)
+		}
+		if ev.Drag != nil {
+			ev.Drag.Resolved = true
+			ev.Drag.Operation = op
+			if len(desc.AcceptFormats) == 0 {
+				ev.Drag.Formats = offered.Formats
+			} else if len(offered.Formats) > 0 {
+				var matched []transfer.Format
+				for _, want := range desc.AcceptFormats {
+					for _, have := range offered.Formats {
+						if want == have {
+							matched = append(matched, want)
+							break
+						}
+					}
+				}
+				ev.Drag.Formats = matched
+			}
+			dragCopy := *ev.Drag
+			outEv.Input.Drag = &dragCopy
+		}
+		s.pushEvent(outEv)
+		return input.OutcomeHandled
+	}
+
+	s.SetDragOverFeedback(0, transfer.None)
+	if ev.Drag != nil {
+		ev.Drag.Resolved = true
+		ev.Drag.Operation = transfer.None
+		ev.Drag.Formats = nil
+		dragCopy := *ev.Drag
+		outEv.Input.Drag = &dragCopy
+	}
+	s.pushEvent(outEv)
+	return input.OutcomeIgnored
 }
