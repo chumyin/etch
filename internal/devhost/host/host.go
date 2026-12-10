@@ -749,6 +749,11 @@ func (h *Host) handleCreateWindow(cc *clientConn, cw proto.CreateWindow) {
 			ch <- winRes{err: err}
 			return
 		}
+		if pref := strings.ToLower(strings.TrimSpace(h.cfg.GPUPref)); pref == "" || pref == "auto" || pref == "metal" {
+			if surf := w.Surface(); surf != nil {
+				_ = surf.Native()
+			}
+		}
 		m := snapshotMetrics(w, opts)
 		ch <- winRes{win: w, metrics: m}
 	})
@@ -1372,7 +1377,8 @@ var (
 		proto.WinOpBlur: driver.Window.Blur, proto.WinOpClose: driver.Window.Close,
 		proto.WinOpCenter: driver.Window.Center, proto.WinOpMinimize: driver.Window.Minimize,
 		proto.WinOpMaximize: driver.Window.Maximize, proto.WinOpUnmaximize: driver.Window.Unmaximize,
-		proto.WinOpRestore: driver.Window.Restore,
+		proto.WinOpRestore: driver.Window.Restore, proto.WinOpStartDrag: driver.Window.StartDrag,
+		proto.WinOpTitleDouble: driver.Window.TitleBarDoubleClicked,
 	}
 	winBoolOps = map[proto.WindowOpKind]func(driver.Window, bool){
 		proto.WinOpSetFullScreen: driver.Window.SetFullScreen, proto.WinOpSetResizable: driver.Window.SetResizable,
@@ -1464,9 +1470,21 @@ func (h *Host) forwardWindowEvent(kind proto.WindowEventKind) {
 func (h *Host) forwardSurfaceEvent(winID uint32, ev driver.SurfaceEvent) driver.EventOutcome {
 	h.mu.Lock()
 	c := h.client
+	w := h.win
 	h.mu.Unlock()
 	if c == nil {
 		return driver.OutcomeIgnored
+	}
+	if ev.Kind == driver.SurfaceResize && (ev.Width <= 0 || ev.Height <= 0) && w != nil {
+		if surf := w.Surface(); surf != nil {
+			sw, sh, ssc := surf.Size()
+			if sw > 0 && sh > 0 {
+				ev.Width, ev.Height = sw, sh
+			}
+			if ev.Scale <= 0 && ssc > 0 {
+				ev.Scale = ssc
+			}
+		}
 	}
 	raw := proto.AppendSurfaceEvent(nil, proto.SurfaceEventMsg{
 		WinID: winID,

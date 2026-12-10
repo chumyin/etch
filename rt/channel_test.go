@@ -7,6 +7,7 @@ import (
 
 	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/gfx/scene"
+	"github.com/ekesti/etch/internal/os/content"
 	"github.com/ekesti/etch/rt/hit"
 	"github.com/ekesti/etch/rt/motion"
 	"github.com/ekesti/etch/sys/input"
@@ -658,5 +659,36 @@ func TestSceneStoreResetsAccessGeosOnFullMaterialize(t *testing.T) {
 	}
 	if g, ok := acc.LookupGeo(101); !ok || g.Local.X != 99 {
 		t.Fatalf("LookupGeo(101) = (%+v, ok=%v), want Local.X=99", g, ok)
+	}
+}
+
+type sizedMockDriverSurface struct {
+	mockDriverSurface
+	w, h, scale float64
+}
+
+func (m *sizedMockDriverSurface) Size() (float64, float64, float64) {
+	return m.w, m.h, m.scale
+}
+
+func TestSurfaceZeroSizeResizeQueriesSurfaceAndPreservesBounds(t *testing.T) {
+	surf := NewSurface(nil, 800, 600, 1)
+	ms := &sizedMockDriverSurface{w: 1325, h: 820, scale: 2}
+	surf.AttachConn(&content.Conn{Surface: ms})
+
+	surf.Resize(0, 0, 1)
+	if vp := surf.DIPViewport(); vp.W != 800 || vp.H != 600 {
+		t.Fatalf("zero Resize corrupted viewport: %+v, want preserved 800x600", vp)
+	}
+
+	surf.HandleEvent(input.SurfaceEvent{Kind: input.SurfaceResize}, 16*time.Millisecond)
+	if vp := surf.DIPViewport(); vp.W != 1325 || vp.H != 820 {
+		t.Fatalf("SurfaceResize(0,0) with sized conn = %+v, want 1325x820", vp)
+	}
+
+	ms.w, ms.h = 0, 0
+	surf.HandleEvent(input.SurfaceEvent{Kind: input.SurfaceResize}, 32*time.Millisecond)
+	if vp := surf.DIPViewport(); vp.W != 1325 || vp.H != 820 {
+		t.Fatalf("SurfaceResize(0,0) when conn reports 0 = %+v, want preserved 1325x820", vp)
 	}
 }

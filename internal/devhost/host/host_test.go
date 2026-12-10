@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -267,4 +268,102 @@ func TestLiveSHMFrameTransferDevToolsPickSnapScrubAndReload(t *testing.T) {
 	}
 
 	_ = fmt.Sprintf // keep fmt available if expanded
+}
+
+type dragSpySurface struct {
+	driver.Surface
+	w, h, sc float64
+}
+
+func (s *dragSpySurface) Size() (float64, float64, float64) { return s.w, s.h, s.sc }
+
+type dragSpyWindow struct {
+	driver.Window
+	surf       driver.Surface
+	startDrags atomic.Int32
+	titleDbls  atomic.Int32
+}
+
+func (w *dragSpyWindow) Surface() driver.Surface  { return w.surf }
+func (w *dragSpyWindow) StartDrag()             { w.startDrags.Add(1) }
+func (w *dragSpyWindow) TitleBarDoubleClicked() { w.titleDbls.Add(1) }
+
+func TestHostDragOpsAndZeroSizeResize(t *testing.T) {
+	t.Parallel()
+	mockB := mock.New()
+	liveHost, err := New(Config{
+		Backend: mockB,
+		Addr:    shortSocketAddr(t),
+		CtlAddr: shortSocketAddr(t),
+		SHMDir:  t.TempDir(),
+		GPUPref: "software",
+		AppName: "DragResizeTest",
+	})
+	if err != nil {
+		t.Fatalf("host.New: %v", err)
+	}
+	hostErr := make(chan error, 1)
+	go func() { hostErr <- liveHost.Run() }()
+	defer func() {
+		liveHost.Quit()
+		<-hostErr
+	}()
+	<-liveHost.backendReady
+
+	spy := &dragSpyWindow{surf: &dragSpySurface{w: 1280, h: 760, sc: 2}}
+	liveHost.mu.Lock()
+	liveHost.win = spy
+	liveHost.mu.Unlock()
+
+	liveHost.handleWindowOp(proto.WindowOp{WinID: 1, Kind: proto.WinOpStartDrag})
+	liveHost.handleWindowOp(proto.WindowOp{WinID: 1, Kind: proto.WinOpTitleDouble})
+	liveHost.runOnMainSafe(func() {})
+	if spy.startDrags.Load() != 1 || spy.titleDbls.Load() != 1 {
+		t.Fatalf("drag ops not forwarded: startDrags=%d titleDbls=%d", spy.startDrags.Load(), spy.titleDbls.Load())
+	}
+
+	cli := client.NewBackend(liveHost.Addr())
+	if err := cli.Init(&noopAppHandler{}, driver.AppOptions{Name: "ResizeChild"}); err != nil {
+		t.Fatalf("cli.Init: %v", err)
+	}
+	defer cli.Quit()
+	cliDone := make(chan error, 1)
+	go func() { cliDone <- cli.Run() }()
+	defer func() {
+		cli.Quit()
+		<-cliDone
+	}()
+
+	gotResize := make(chan driver.SurfaceEvent, 1)
+	if _, err := cli.NewWindow(&driver.WindowOptions{Title: "W", Width: 800, Height: 600, Surface: true}, &resizeCaptureHandler{ch: gotResize}); err != nil {
+		t.Fatalf("cli.NewWindow: %v", err)
+	}
+	liveHost.mu.Lock()
+	liveHost.win = spy
+	liveHost.mu.Unlock()
+	liveHost.forwardSurfaceEvent(1, driver.SurfaceEvent{Kind: driver.SurfaceResize})
+
+	select {
+	case ev := <-gotResize:
+		if ev.Width != 1280 || ev.Height != 760 || ev.Scale != 2 {
+			t.Fatalf("forwarded SurfaceResize = (%v, %v, %v), want (1280, 760, 2)", ev.Width, ev.Height, ev.Scale)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for forwarded SurfaceResize")
+	}
+}
+
+type resizeCaptureHandler struct {
+	noopWinHandler
+	ch chan driver.SurfaceEvent
+}
+
+func (h *resizeCaptureHandler) SurfaceEvent(ev driver.SurfaceEvent) driver.EventOutcome {
+	if ev.Kind == driver.SurfaceResize {
+		select {
+		case h.ch <- ev:
+		default:
+		}
+	}
+	return driver.OutcomeHandled
 }

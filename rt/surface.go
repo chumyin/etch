@@ -766,6 +766,9 @@ func (s *Surface) SetChannelNotifySettle(id ChannelID, enable bool) bool {
 
 // Resize updates surface logical DIP dimensions & scale, forcing a full redraw.
 func (s *Surface) Resize(w, h, scale float32) {
+	if w <= 0 || h <= 0 {
+		return
+	}
 	if scale <= 0 {
 		scale = s.scale
 	}
@@ -796,7 +799,22 @@ func (s *Surface) HandleEvent(ev input.SurfaceEvent, now time.Duration) input.Ev
 	s.residency.MarkActive(now)
 	switch ev.Kind {
 	case input.SurfaceResize:
-		s.Resize(float32(ev.Width), float32(ev.Height), s.scale)
+		w, h, sc := float32(ev.Width), float32(ev.Height), float32(ev.Scale)
+		if (w <= 0 || h <= 0) && s.conn != nil && s.conn.Surface != nil {
+			sw, sh, ssc := s.conn.Surface.Size()
+			if sw > 0 && sh > 0 {
+				w, h = float32(sw), float32(sh)
+			}
+			if sc <= 0 && ssc > 0 {
+				sc = float32(ssc)
+			}
+		}
+		if sc <= 0 {
+			sc = s.scale
+		}
+		if w > 0 && h > 0 {
+			s.Resize(w, h, sc)
+		}
 		if wantInput {
 			s.recordProbeInput(ev, evStart, input.OutcomeHandled, 0, false, false, false, false)
 		}
