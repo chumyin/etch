@@ -6,12 +6,51 @@ const (
 	CustomBindBackdrop uint32 = 1 << 0
 )
 
-// CustomTexBinding stores up to 4 ExternalTexture IDs and optional backdrop-capture
-// parameters referenced by 1-based CustomPrimitiveMultiTex ExtraParamIDs.
+// CustomTexBinding stores up to 4 ExternalTexture IDs, optional Material ID, and
+// backdrop-capture parameters referenced by KindCustom items.
 type CustomTexBinding struct {
 	Tex          [4]uint16
+	MatID        uint16
+	_            uint16
 	BackdropBlur float32
 	Flags        uint32
+}
+
+// PackCustomRef packs a 16-bit MaterialID and 16-bit CustomBindingID into CullBounds.PSOBucket
+// so KindCustom items never collide with corner-radius data in Item.Extra0.
+func PackCustomRef(matID, bindID uint16) uint32 {
+	return uint32(matID) | (uint32(bindID) << 16)
+}
+
+// UnpackCustomRef extracts (matID, bindID) from CullBounds.PSOBucket.
+func UnpackCustomRef(v uint32) (matID, bindID uint16) {
+	return uint16(v & 0xFFFF), uint16(v >> 16)
+}
+
+// ResolveCustomItem resolves (matID, bindID) for KindCustom item itemIdx in sc without reading Item.Extra0.
+func ResolveCustomItem(sc *GPUScene, itemIdx uint32) (matID, bindID uint16) {
+	if sc == nil || int(itemIdx) >= len(sc.Items) {
+		return 0, 0
+	}
+	if int(itemIdx) < len(sc.Bounds) {
+		matID, bindID = UnpackCustomRef(sc.Bounds[itemIdx].PSOBucket)
+		if matID == 0 && bindID > 0 && int(bindID) < len(sc.CustomBindings) {
+			matID = sc.CustomBindings[bindID].MatID
+		}
+		if matID != 0 || bindID != 0 {
+			return matID, bindID
+		}
+	}
+	it := sc.Items[itemIdx]
+	_, pid, aux := UnpackItemKind(it.Kind)
+	_, flags := UnpackXFFlags(it.XFFlags)
+	if aux != 0 {
+		return uint16(aux), 0
+	}
+	if flags&FlagParamColor == 0 && pid > 0 && int(pid) >= len(sc.Params) {
+		return uint16(pid), 0
+	}
+	return 0, 0
 }
 
 // CustomBindingTable is a lightweight retained slot table storing 4-texture and

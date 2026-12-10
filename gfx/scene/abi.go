@@ -77,6 +77,44 @@ func UnpackXFFlags(packed uint32) (uint16, ItemFlags) {
 	return uint16(packed & 0xffff), ItemFlags(packed >> 16)
 }
 
+// PackBorderAlpha encodes explicit border alpha into Item.Kind's 8-bit aux field without collapsing 0.0 into inherit:
+// 0 = inherit fill alpha (or opaque fallback), 1 = explicit 0.0, 2..255 = linear alpha in (0, 1].
+func PackBorderAlpha(a float32) uint8 {
+	if a <= 0 {
+		return 1
+	}
+	if a >= 1 {
+		return 255
+	}
+	v := int(a*254.0 + 0.5)
+	if v < 0 {
+		v = 0
+	} else if v > 254 {
+		v = 254
+	}
+	return uint8(1 + v)
+}
+
+// UnpackBorderAlpha decodes Item.Kind aux into border alpha, inheriting fillA when aux == 0.
+func UnpackBorderAlpha(aux uint8, fillA, fallbackMax float32) float32 {
+	if aux == 0 {
+		if fillA > 0 {
+			return fillA
+		}
+		if fallbackMax < 0 {
+			return 0
+		}
+		if fallbackMax > 1 {
+			return 1
+		}
+		return fallbackMax
+	}
+	if aux == 1 {
+		return 0
+	}
+	return float32(aux-1) / 254.0
+}
+
 // PassADepth returns the 0.25-step forward-biased Early-Z depth for Pass A (color+depth inset quad).
 // Prevents 1-ULP float32 w-interpolation leakage across tilted 3D planes while rejecting Pass B on inset interiors (ADR-007).
 func PassADepth(seq, total uint32) float32 {

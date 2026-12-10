@@ -38,7 +38,7 @@ func EmitGlyphRunChunks(sc *GPUScene, glyphs []GlyphPosInput, originX, originY f
 				DXQ4: int16(math.Round(float64(dx) * 16.0)), DYQ4: int16(math.Round(float64(dy) * 16.0)),
 				MetricIdx: g.MetricIdx, Flags: g.Flags,
 			})
-			chunkFlags |= ItemFlags(g.Flags) &^ FlagOpaqueRect
+			chunkFlags |= ItemFlags(g.Flags) &^ (FlagOpaqueRect | FlagColorEmoji)
 			var gw, gh float32
 			if int(g.MetricIdx) < len(sc.GlyphMetrics) {
 				gw, gh = max(sc.GlyphMetrics[g.MetricIdx].W, 0), max(sc.GlyphMetrics[g.MetricIdx].H, 0)

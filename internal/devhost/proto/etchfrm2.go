@@ -32,8 +32,8 @@ const (
 	layerSubheaderBytes    = 24                   // 6*uint32
 	telemetryFixedBytes    = 96
 	channelSampleBytes     = 12
-	customBindingBytes     = 16
-	layerOpWireBytes       = 80
+	customBindingBytes     = 20
+	layerOpWireBytes       = 84
 	spanDescWireBytes      = 48
 	dirtyRectWireBytes     = 32
 	compositorWireBytes    = 104
@@ -433,7 +433,7 @@ func appendScenePools(dst []byte, sc *scene.GPUScene) []byte {
 	dst = appendHostSlice(dst, sc.Brushes)
 	dst = appendHostSlice(dst, sc.GradStops)
 	for _, cb := range sc.CustomBindings {
-		dst = apU32(apF32(apU16(apU16(apU16(apU16(dst, cb.Tex[0]), cb.Tex[1]), cb.Tex[2]), cb.Tex[3]), cb.BackdropBlur), cb.Flags)
+		dst = apU32(apF32(apU16(apU16(apU16(apU16(apU16(apU16(dst, cb.Tex[0]), cb.Tex[1]), cb.Tex[2]), cb.Tex[3]), cb.MatID), 0), cb.BackdropBlur), cb.Flags)
 	}
 	return appendHostSlice(dst, sc.Patches)
 }
@@ -469,8 +469,12 @@ func decodeScenePools(sec []byte, sc *scene.GPUScene) error {
 	}
 	sc.CustomBindings = ensureLen(sc.CustomBindings, counts[13])
 	for i := range counts[13] {
+		tex := [4]uint16{rdU16(sec, &off), rdU16(sec, &off), rdU16(sec, &off), rdU16(sec, &off)}
+		matID := rdU16(sec, &off)
+		_ = rdU16(sec, &off)
 		sc.CustomBindings[i] = scene.CustomTexBinding{
-			Tex:          [4]uint16{rdU16(sec, &off), rdU16(sec, &off), rdU16(sec, &off), rdU16(sec, &off)},
+			Tex:          tex,
+			MatID:        matID,
 			BackdropBlur: rdF32(sec, &off),
 			Flags:        rdU32(sec, &off),
 		}
@@ -488,7 +492,7 @@ func appendLayersSpans(dst []byte, sc *scene.GPUScene) []byte {
 	}
 	for _, op := range sc.LayerOps {
 		dst = append(dst, byte(op.Kind), byte(op.Blend), byte(op.Mask), boolToByte(op.ExportOnly))
-		dst = apF32(apF32(apU32(apU16(apU16(dst, op.ExportID), op.EffectPad), op.SpanIdx), op.Opacity), op.BlurRadius)
+		dst = apF32(apF32(apU32(apU32(apU16(apU16(dst, op.ExportID), op.EffectPad), op.SpanIdx), op.SpanCount), op.Opacity), op.BlurRadius)
 		for i := range 4 {
 			dst = apF32(dst, op.ColorFilter[i])
 		}
@@ -534,7 +538,7 @@ func decodeLayersSpans(sec []byte, sc *scene.GPUScene) error {
 		off += 4
 		sc.LayerOps[i] = scene.LayerOp{
 			Kind: k, Blend: bl, Mask: m, ExportOnly: expOnly, ExportID: rdU16(sec, &off), EffectPad: rdU16(sec, &off),
-			SpanIdx: rdU32(sec, &off), Opacity: rdF32(sec, &off), BlurRadius: rdF32(sec, &off),
+			SpanIdx: rdU32(sec, &off), SpanCount: rdU32(sec, &off), Opacity: rdF32(sec, &off), BlurRadius: rdF32(sec, &off),
 			ColorFilter:   [4]float32{rdF32(sec, &off), rdF32(sec, &off), rdF32(sec, &off), rdF32(sec, &off)},
 			ProgDir:       [2]float32{rdF32(sec, &off), rdF32(sec, &off)},
 			ProgStartFrac: rdF32(sec, &off), Bounds: rdRect(sec, &off),

@@ -1,11 +1,10 @@
 package ui
 
 import (
-	"math"
-
 	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/gfx/gpu"
 	"github.com/ekesti/etch/gfx/scene"
+	"github.com/ekesti/etch/rt"
 	"github.com/ekesti/etch/sys/input"
 )
 
@@ -60,20 +59,24 @@ func Shader(c *Ctx, mat gpu.MaterialHandle, opts ...ShaderOpts) Handle {
 				}
 				bindID = enc.AllocCustomBinding(scene.CustomTexBinding{
 					Tex:          [4]uint16{o.Tex0.ID, o.Tex1.ID, o.Tex2.ID, o.Tex3.ID},
+					MatID:        mat.ID,
 					BackdropBlur: o.BackdropBlur,
 					Flags:        cbFlags,
 				})
 			}
-			var flags scene.ItemFlags
+			radii := o.Radii
+			if o.Radius > 0 {
+				radii = [4]float32{o.Radius, o.Radius, o.Radius, o.Radius}
+			}
+			extra0, flags := rt.PackRadii4(radii)
 			if o.FilterNearest {
 				flags |= scene.FlagFilterNearest
 			}
-			extraBits := uint32(mat.ID) | (uint32(bindID) << 16)
 			enc.EmitItem(scene.KindCustom, pid, 0, scene.PackXFFlags(enc.CurrentTransform(), flags),
 				[4]float32{float32(rect.X), float32(rect.Y), float32(rect.W), float32(rect.H)}, tint, o.U0,
-				math.Float32frombits(extraBits),
+				extra0,
 				[4]float32{float32(rect.X), float32(rect.Y), float32(rect.X + rect.W), float32(rect.Y + rect.H)},
-				scene.BucketUnified)
+				scene.PackCustomRef(mat.ID, bindID))
 		})
 	}
 	return h

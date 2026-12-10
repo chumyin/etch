@@ -614,6 +614,7 @@ func (e *Encoder) PopLayer() {
 			}
 			if top.exportOp.ExportOnly {
 				top.exportOp.SpanIdx = uint32(top.spanIdx)
+				top.exportOp.SpanCount = max(uint32(len(sc.Spans))-uint32(top.spanIdx), 1)
 			} else {
 				top.exportOp.SpanIdx = uint32(len(sc.Spans))
 			}
@@ -725,7 +726,7 @@ func (e *Encoder) FillRectBorder(r geom.RectF, radii [4]float32, color [4]float3
 	var aux uint8
 	if borderW > 0 {
 		param = [4]float32{borderW, borderCol[0], borderCol[1], borderCol[2]}
-		aux = uint8(max(1, min(255, int(math.Round(float64(min(max(borderCol[3], 0), 1)*255))))))
+		aux = scene.PackBorderAlpha(borderCol[3])
 	} else if kind == scene.KindRect && color[3] >= 0.999 && flags&(scene.FlagParamColor|scene.FlagSquircle|scene.FlagBevel) == 0 && e.snap != nil && (e.curTransform == 0 || (int(e.curTransform) < len(e.snap.Scene.Transforms) && e.snap.Scene.Transforms[e.curTransform].IsAxisAligned != 0)) {
 		flags |= scene.FlagOpaqueRect
 	}

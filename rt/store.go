@@ -387,6 +387,9 @@ type localDamageRec struct {
 // re-materializes ordered pools when segments reorder, insert, delete, or overflow.
 type SceneStore struct {
 	version         uint64
+	curveVersion    uint64
+	metricVersion   uint64
+	brushVersion    uint64
 	byID            map[SegmentID]*storeSeg
 	order           []SegmentID
 	oldOrderScratch []SegmentID
@@ -801,6 +804,9 @@ func (st *SceneStore) ApplyBatch(batch *CommitBatch, work *scene.GPUScene, snap 
 
 	st.version++
 	work.StoreVersion = st.version
+	work.CurveVersion = st.curveVersion
+	work.MetricVersion = st.metricVersion
+	work.BrushVersion = st.brushVersion
 
 	if dirty != nil {
 		if !batch.HasExplicitDamage || batch.FullDamage {
@@ -1014,6 +1020,7 @@ func (st *SceneStore) patchSegmentInPlace(seg *storeSeg, work *scene.GPUScene, s
 	}
 	if n := len(seg.gradStops); n > 0 && int(seg.stopStartPool)+n <= len(work.GradStops) {
 		copy(work.GradStops[seg.stopStartPool:seg.stopStartPool+uint32(n)], seg.gradStops)
+		st.brushVersion++
 	}
 	if n := len(seg.customBindings); n > 0 && int(seg.customBindOff)+n <= len(work.CustomBindings) {
 		copy(work.CustomBindings[seg.customBindOff:seg.customBindOff+uint16(n)], seg.customBindings)
@@ -1027,6 +1034,7 @@ func (st *SceneStore) patchSegmentInPlace(seg *storeSeg, work *scene.GPUScene, s
 				dst[i].Flags = scene.PackMultiStopBrushFlags(dst[i].Flags, uint16(seg.stopStartPool+(oldStop-seg.stopStart)), uint8(dst[i].Flags>>24))
 			}
 		}
+		st.brushVersion++
 	}
 
 	if seg.glyphsChanged && len(seg.glyphs) > 0 && int(seg.glyphStartPool)+len(seg.glyphs) <= len(work.Glyphs) {
@@ -1143,6 +1151,7 @@ func (st *SceneStore) internMetric(work *scene.GPUScene, m scene.GlyphMetric) ui
 	idx := uint16(len(work.GlyphMetrics))
 	work.GlyphMetrics = append(work.GlyphMetrics, m)
 	st.metricMap[m] = idx
+	st.metricVersion++
 	return idx
 }
 
@@ -1221,11 +1230,10 @@ func (st *SceneStore) rebaseItemsRange(items []scene.Item, bounds []scene.CullBo
 				pid = scene.ParamID(seg.brushStartPool + (uint32(pid) - seg.brushStart))
 			}
 		} else if kind == scene.KindCustom && len(seg.customBindings) > 0 {
-			bits := math.Float32bits(it.Extra0)
-			matID, bindID := uint16(bits&0xFFFF), uint16(bits>>16)
+			matID, bindID := scene.UnpackCustomRef(bd.PSOBucket)
 			if bindID != 0 && bindID >= seg.customBindStart {
 				bindID = seg.customBindOff + (bindID - seg.customBindStart)
-				it.Extra0 = math.Float32frombits(uint32(matID) | (uint32(bindID) << 16))
+				bd.PSOBucket = scene.PackCustomRef(matID, bindID)
 			}
 		} else if kind == scene.KindCurve && aux == 0 && len(seg.curveShapes) > 0 {
 			oldSID := math.Float32bits(it.Param[0])
@@ -1289,6 +1297,9 @@ func (st *SceneStore) materializeFrom(prefixLen int, gen uint64, work *scene.GPU
 			}
 		}
 		work.Spans = append(work.Spans, scene.SpanDesc{LayerOpIdx: -1, DepthBiasPassA: true, Bounds: geom.RectF{W: float64(st.layoutW), H: float64(st.layoutH)}})
+		st.curveVersion++
+		st.metricVersion++
+		st.brushVersion++
 
 		if st.hasCurveTable && len(st.curveShapes) > 1 {
 			mergeCurveTable(work, st.curveShapes, st.curveSegs, st.curveBands, st.curveIndices)
@@ -1522,6 +1533,7 @@ func (st *SceneStore) materializeFrom(prefixLen int, gen uint64, work *scene.GPU
 		seg.activeSpan = curSpan
 		seg.curveShapeOff = 0
 		if len(seg.curveShapes) > 0 {
+			st.curveVersion++
 			if len(work.CurveShapes) == 0 {
 				work.CurveShapes = append(work.CurveShapes, scene.CurveShapeGPU{})
 			}
@@ -1773,6 +1785,9 @@ func (st *SceneStore) materializeFrom(prefixLen int, gen uint64, work *scene.GPU
 
 	st.version++
 	work.StoreVersion = st.version
+	work.CurveVersion = st.curveVersion
+	work.MetricVersion = st.metricVersion
+	work.BrushVersion = st.brushVersion
 
 	if dirty != nil {
 		if batch == nil || !batch.HasExplicitDamage || batch.FullDamage || !st.dirtyApplied {

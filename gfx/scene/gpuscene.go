@@ -24,6 +24,7 @@ type LayerOp struct {
 	ExportID      uint16
 	EffectPad     uint16
 	SpanIdx       uint32
+	SpanCount     uint32
 	Opacity       float32
 	BlurRadius    float32
 	ColorFilter   [4]float32
@@ -83,6 +84,9 @@ const (
 type GPUScene struct {
 	SnapGen          uint64
 	StoreVersion     uint64
+	CurveVersion     uint64
+	MetricVersion    uint64
+	BrushVersion     uint64
 	LayoutWidth      float32
 	LayoutHeight     float32
 	Scale            float32
@@ -121,6 +125,9 @@ type GPUScene struct {
 func (s *GPUScene) Reset() {
 	s.SceneFlags = 0
 	s.StoreVersion = 0
+	s.CurveVersion = 0
+	s.MetricVersion = 0
+	s.BrushVersion = 0
 	s.FullPoolDirty = false
 	s.Items = s.Items[:0]
 	s.Bounds = s.Bounds[:0]

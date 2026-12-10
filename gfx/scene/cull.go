@@ -99,7 +99,7 @@ func (b *CPUDrawListBuilder) cullSpan(sc *GPUScene, start, end uint32, dirtyRect
 		it := sc.Items[i]
 		isAxisRectClip := false
 		if it.ClipIdx >= 0 && int(it.ClipIdx) < len(sc.Clips) && sc.Transforms[xfIdx].IsAxisAligned != 0 && sc.Transforms[xfIdx].IsPersp == 0 {
-			if cn := sc.Clips[it.ClipIdx]; cn.Flags&uint32(ClipFlagAxisRect) != 0 {
+			if cn := sc.Clips[it.ClipIdx]; cn.Flags&uint32(ClipFlagAxisRect) != 0 && cn.ParentIdx < 0 {
 				isAxisRectClip = true
 				cx0, cy0 := max(sr.X, float64(cn.Rect[0])), max(sr.Y, float64(cn.Rect[1]))
 				cx1, cy1 := min(sr.X+sr.W, float64(cn.Rect[0]+cn.Rect[2])), min(sr.Y+sr.H, float64(cn.Rect[1]+cn.Rect[3]))
@@ -129,8 +129,11 @@ func (b *CPUDrawListBuilder) cullSpan(sc *GPUScene, start, end uint32, dirtyRect
 			sb = geom.RectF{X: x0, Y: y0, W: max(sb.X+sb.W, sr.X+sr.W) - x0, H: max(sb.Y+sb.H, sr.Y+sr.H) - y0}
 		}
 		if flags&FlagOpaqueRect != 0 && it.Param[0] == 0 && (it.ClipIdx == ClipNone || isAxisRectClip) {
-			if k, _, _ := UnpackItemKind(it.Kind); k == KindRect {
-				dst.OpaqueIndices = append(dst.OpaqueIndices, i)
+			if k, pid, _ := UnpackItemKind(it.Kind); k == KindRect {
+				paramOK := flags&FlagParamColor == 0 || (int(pid) < len(sc.Params) && sc.Params[pid].Color[3] >= 0.999)
+				if paramOK {
+					dst.OpaqueIndices = append(dst.OpaqueIndices, i)
+				}
 			}
 		}
 		drawFirst, instCount := uint32(len(dst.DrawIndices)), max(cb.GlyphCount, 1)
