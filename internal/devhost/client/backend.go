@@ -46,7 +46,10 @@ type Backend struct {
 	writeScratch []byte
 	shmMu        sync.RWMutex
 	shm          *proto.SHMRing
+	shmSlotMu    sync.Mutex
+	shmSlotSeq   [2]uint64
 
+	ackMu          sync.RWMutex
 	ack            proto.HelloAck
 	clockOffset    time.Duration
 	hasClockOffset bool
@@ -59,6 +62,9 @@ type Backend struct {
 	stateMu      sync.Mutex
 	nextStateReq uint64
 	stateWait    map[uint64]chan proto.StateReply
+	clipMu       sync.Mutex
+	nextClipReq  uint64
+	clipWait     map[uint64]chan proto.ClipboardReply
 
 	frameMu      sync.Mutex
 	frameScratch []byte
@@ -93,6 +99,7 @@ func NewBackend(addr string) *Backend {
 		wins:         make(map[uint32]*remoteWindow),
 		pendingWait:  make(map[proto.MsgKind]chan rpcResult),
 		stateWait:    make(map[uint64]chan proto.StateReply),
+		clipWait:     make(map[uint64]chan proto.ClipboardReply),
 		frameAckWait: make(map[uint64]chan proto.FrameAck),
 		signalCh:     make(chan struct{}, 1),
 		wakeCh:       make(chan struct{}, 1),
@@ -131,6 +138,9 @@ func (b *Backend) Init(h driver.AppHandler, opts driver.AppOptions) error {
 	var res rpcResult
 	select {
 	case res = <-helloCh:
+	case <-b.quitCh:
+		b.closeConn()
+		return errClosed
 	case <-time.After(5 * time.Second):
 		b.closeConn()
 		return errors.New("devhost/client: hello handshake timed out")
@@ -145,7 +155,9 @@ func (b *Backend) Init(h driver.AppHandler, opts driver.AppOptions) error {
 		b.closeConn()
 		return err
 	}
+	b.ackMu.Lock()
 	b.ack = ack
+	b.ackMu.Unlock()
 	if ack.HostMonoNS > 0 {
 		tMid := t0 + (t1-t0)/2
 		b.clockOffset = tMid - time.Duration(ack.HostMonoNS)
@@ -246,8 +258,28 @@ func (b *Backend) Wake() {
 	}
 }
 
-func (b *Backend) Screen() driver.Screen { return remoteScreen{ack: b.ack} }
-func (b *Backend) Theme() driver.Theme   { return remoteTheme{ack: b.ack} }
+func (b *Backend) Screen() driver.Screen { return remoteScreen{b: b} }
+func (b *Backend) Theme() driver.Theme   { return remoteTheme{b: b} }
+
+func (b *Backend) snapshotAck() proto.HelloAck {
+	b.ackMu.RLock()
+	ack := b.ack
+	b.ackMu.RUnlock()
+	return ack
+}
+
+func (b *Backend) releaseSHMSlot(seq uint64) {
+	if b == nil || seq == 0 {
+		return
+	}
+	b.shmSlotMu.Lock()
+	for i := range b.shmSlotSeq {
+		if b.shmSlotSeq[i] == seq {
+			b.shmSlotSeq[i] = 0
+		}
+	}
+	b.shmSlotMu.Unlock()
+}
 
 func (b *Backend) armWaiter(kind proto.MsgKind) chan rpcResult {
 	ch := make(chan rpcResult, 1)
@@ -448,6 +480,17 @@ func (b *Backend) readLoop() {
 		}
 		b.stateMu.Unlock()
 
+		b.clipMu.Lock()
+		for id, ch := range b.clipWait {
+			delete(b.clipWait, id)
+			close(ch)
+		}
+		b.clipMu.Unlock()
+
+		b.shmSlotMu.Lock()
+		b.shmSlotSeq = [2]uint64{}
+		b.shmSlotMu.Unlock()
+
 		b.frameAckMu.Lock()
 		for id, ch := range b.frameAckWait {
 			delete(b.frameAckWait, id)
@@ -498,6 +541,7 @@ func (b *Backend) readLoop() {
 			}
 		case proto.MsgFrameAck:
 			if ack, err := proto.DecodeFrameAck(payload); err == nil {
+				b.releaseSHMSlot(ack.FrameSeq)
 				b.frameAckMu.Lock()
 				ch, hadWaiter := b.frameAckWait[ack.FrameSeq]
 				delete(b.frameAckWait, ack.FrameSeq)
@@ -508,6 +552,16 @@ func (b *Backend) readLoop() {
 				b.fireReadyWake()
 				if ch != nil {
 					ch <- ack
+				}
+			}
+		case proto.MsgClipboardReply:
+			if rep, err := proto.DecodeJSON[proto.ClipboardReply](payload); err == nil {
+				b.clipMu.Lock()
+				ch := b.clipWait[rep.ReqID]
+				delete(b.clipWait, rep.ReqID)
+				b.clipMu.Unlock()
+				if ch != nil {
+					ch <- rep
 				}
 			}
 		case proto.MsgQuit:
@@ -637,16 +691,79 @@ func (b *Backend) handleIncoming(msg incomingMsg) {
 			return
 		}
 		b.handleMenuClick(mc)
+	case proto.MsgAppEvent:
+		ae, err := proto.DecodeJSON[proto.AppEventMsg](msg.payload)
+		if err != nil {
+			return
+		}
+		b.handleAppEvent(ae)
 	}
 }
 
-type remoteScreen struct{ ack proto.HelloAck }
+func (b *Backend) handleAppEvent(ae proto.AppEventMsg) {
+	if ae.Dark != nil || ae.Prefs != nil || ae.Displays != nil || ae.Scale > 0 {
+		b.ackMu.Lock()
+		if ae.Dark != nil {
+			b.ack.Dark = *ae.Dark
+		}
+		if ae.Prefs != nil {
+			b.ack.Prefs = *ae.Prefs
+		}
+		if ae.Displays != nil {
+			b.ack.Displays = append([]driver.Display(nil), ae.Displays...)
+		}
+		if ae.Scale > 0 {
+			b.ack.Scale = ae.Scale
+		}
+		b.ackMu.Unlock()
+	}
+	if b.h == nil {
+		return
+	}
+	switch ae.Kind {
+	case "activated":
+		b.h.Activated(ae.Bool)
+	case "become_active":
+		b.h.DidBecomeActive()
+	case "resign_active":
+		b.h.DidResignActive()
+	case "open_urls":
+		b.h.OpenURLs(ae.Strings)
+	case "open_files":
+		b.h.OpenFiles(ae.Strings)
+	case "menu_item_clicked":
+		b.h.MenuItemClicked(ae.Int)
+	case "theme_changed":
+		b.h.ThemeChanged()
+	case "displays_changed":
+		b.h.DisplaysChanged()
+	case "locale_changed":
+		b.h.LocaleChanged()
+	case "power":
+		b.h.PowerEvent(ae.Text)
+	case "network":
+		b.h.NetworkChanged(ae.Network)
+	case "hotkey_pressed":
+		b.h.HotkeyPressed(ae.Int)
+	case "hotkey_bound":
+		b.h.HotkeyBound(ae.Int, ae.Text)
+	case "notification_clicked":
+		b.h.NotificationClicked(ae.Text)
+	case "memory_warning":
+		b.h.MemoryWarning()
+	case "terminating":
+		b.h.Terminating()
+	}
+}
+
+type remoteScreen struct{ b *Backend }
 
 func (s remoteScreen) Displays() []driver.Display {
-	if len(s.ack.Displays) > 0 {
-		return append([]driver.Display(nil), s.ack.Displays...)
+	ack := s.b.snapshotAck()
+	if len(ack.Displays) > 0 {
+		return append([]driver.Display(nil), ack.Displays...)
 	}
-	sc := s.ack.Scale
+	sc := ack.Scale
 	if sc <= 0 {
 		sc = 2
 	}
@@ -662,13 +779,13 @@ func (s remoteScreen) Displays() []driver.Display {
 
 func (remoteScreen) CursorPoint() driver.Point { return driver.Point{} }
 
-type remoteTheme struct{ ack proto.HelloAck }
+type remoteTheme struct{ b *Backend }
 
-func (t remoteTheme) IsDark() bool                      { return t.ack.Dark }
+func (t remoteTheme) IsDark() bool                      { return t.b.snapshotAck().Dark }
 func (remoteTheme) SetSource(string)                    {}
 func (remoteTheme) UIFont() string                      { return "" }
 func (remoteTheme) FontRendering() driver.FontRendering { return driver.FontRendering{} }
-func (t remoteTheme) Preferences() driver.Preferences   { return t.ack.Prefs }
+func (t remoteTheme) Preferences() driver.Preferences   { return t.b.snapshotAck().Prefs }
 
 func goroutineID() uint64 {
 	var buf [64]byte

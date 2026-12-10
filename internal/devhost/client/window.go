@@ -2,6 +2,7 @@ package client
 
 import (
 	"errors"
+	"image"
 	"sync"
 	"time"
 
@@ -46,6 +47,8 @@ func (b *Backend) NewWindow(opts *driver.WindowOptions, h driver.WindowHandler) 
 	var res rpcResult
 	select {
 	case res = <-wait:
+	case <-b.quitCh:
+		return nil, errClosed
 	case <-time.After(5 * time.Second):
 		return nil, errors.New("devhost/client: CreateWindow timed out")
 	}
@@ -310,6 +313,14 @@ func (w *remoteWindow) Close() {
 	if already {
 		return
 	}
+	if w.b != nil {
+		w.b.winMu.Lock()
+		delete(w.b.wins, w.id)
+		if w.b.single == w {
+			w.b.single = nil
+		}
+		w.b.winMu.Unlock()
+	}
 	w.sendWinOp(proto.WindowOp{Kind: proto.WinOpClose})
 	if w.h != nil {
 		w.h.Closed()
@@ -563,7 +574,8 @@ func (w *remoteWindow) handleDragDone(dd proto.DragDone) {
 			Operation: dd.Operation,
 			Canceled:  dd.Canceled,
 			Escaped:   dd.Escaped,
+			Point:     image.Pt(dd.PointX, dd.PointY),
+			Err:       err,
 		})
-		_ = err
 	}
 }

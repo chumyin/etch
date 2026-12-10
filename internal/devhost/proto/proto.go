@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/ekesti/etch/gfx/geom"
+	"github.com/ekesti/etch/gfx/gpu"
 	"github.com/ekesti/etch/internal/os/driver"
 	"github.com/ekesti/etch/sys/transfer"
 )
@@ -66,6 +67,9 @@ const (
 	MsgFrameAck
 	MsgDevCmd
 	MsgDevReply
+	MsgAppEvent
+	MsgClipboardReq
+	MsgClipboardReply
 )
 
 // Listen opens a local IPC listener for addr (Unix socket path on Unix, TCP on Windows or tcp://).
@@ -305,9 +309,46 @@ type HelloAck struct {
 	Scale       float64            `json:"scale"`
 	Displays    []driver.Display   `json:"displays,omitempty"`
 	Prefs       driver.Preferences `json:"prefs"`
+	GPUCaps     gpu.Caps           `json:"gpu_caps"`
 	SHMPath     string             `json:"shm_path,omitempty"`
 	SHMSlotSize int                `json:"shm_slot_size,omitempty"`
 	HostMonoNS  int64              `json:"host_mono_ns,omitempty"`
+}
+
+// AppEventMsg forwards host driver.AppHandler lifecycle and desktop events to Process B.
+type AppEventMsg struct {
+	Kind     string               `json:"kind"`
+	Bool     bool                 `json:"bool,omitempty"`
+	Int      int                  `json:"int,omitempty"`
+	Text     string               `json:"text,omitempty"`
+	Strings  []string             `json:"strings,omitempty"`
+	Network  driver.NetworkStatus `json:"network,omitempty"`
+	Dark     *bool                `json:"dark,omitempty"`
+	Prefs    *driver.Preferences  `json:"prefs,omitempty"`
+	Displays []driver.Display     `json:"displays,omitempty"`
+	Scale    float64              `json:"scale,omitempty"`
+}
+
+// ClipboardReq forwards Process B driver.Clipboard calls to Process A's native clipboard.
+type ClipboardReq struct {
+	ReqID     uint64            `json:"req_id"`
+	Op        string            `json:"op"`
+	Text      string            `json:"text,omitempty"`
+	Bytes     []byte            `json:"bytes,omitempty"`
+	Formats   []transfer.Format `json:"formats,omitempty"`
+	Concealed bool              `json:"concealed,omitempty"`
+	Items     []DragItemWire    `json:"items,omitempty"`
+}
+
+// ClipboardReply returns the Process A native clipboard result for ReqID.
+type ClipboardReply struct {
+	ReqID           uint64            `json:"req_id"`
+	Text            string            `json:"text,omitempty"`
+	Bytes           []byte            `json:"bytes,omitempty"`
+	Formats         []string          `json:"formats,omitempty"`
+	TransferFormats []transfer.Format `json:"transfer_formats,omitempty"`
+	Items           []DragItemWire    `json:"items,omitempty"`
+	Err             string            `json:"err,omitempty"`
 }
 
 type CreateWindow struct {

@@ -28,7 +28,7 @@ const (
 	SecResources     = 5
 
 	frameHeaderBytes       = 72 + SectionCount*16 // 168 bytes
-	poolSubheaderPadBytes  = 64                   // 15*uint32 + 4 pad
+	poolSubheaderPadBytes  = 112                  // 18*uint32 (72B) + 4B flags + 4*uint64 versions (32B) + 4B pad
 	layerSubheaderBytes    = 24                   // 6*uint32
 	telemetryFixedBytes    = 96
 	channelSampleBytes     = 12
@@ -42,6 +42,7 @@ const (
 	resourceSubheaderBytes = 12
 	atlasPageHeaderBytes   = 44
 	imageChunkHeaderBytes  = 32
+	extTexChunkHeaderBytes = 48
 
 	FrameReadyBytes = 32
 	FrameAckBytes   = 56
@@ -54,6 +55,7 @@ const (
 	FrameFlagRelease
 	FrameFlagHasDevNodes
 	FrameFlagHasRes
+	FrameFlagFullReset
 )
 
 var (
@@ -126,9 +128,27 @@ type (
 		Gen                   uint64
 		Pix                   []byte
 	}
+	ExternalTextureDelta struct {
+		ID              uint16
+		Deleted         bool
+		Kind            gpu.ExternalHandleKind
+		Format          gpu.TextureFormat
+		ColorSpace      gpu.YCbCrColorSpace
+		Range           gpu.YCbCrRange
+		Premultiplied   bool
+		Width, Height   int
+		Gen             uint32
+		Handle          uint64
+		AuxHandle       uint64
+		CPUStride       int
+		CPUPixels       []byte
+		CPUChromaStride int
+		CPUChroma       []byte
+	}
 	FrameResources struct {
-		Pages  []AtlasPageDelta
-		Images []ImageDelta
+		Pages    []AtlasPageDelta
+		Images   []ImageDelta
+		Textures []ExternalTextureDelta
 	}
 	FramePacket struct {
 		Header        FrameHeader2
@@ -165,7 +185,9 @@ type (
 	}
 )
 
-func (r *FrameResources) Reset() { r.Pages, r.Images = r.Pages[:0], r.Images[:0] }
+func (r *FrameResources) Reset() {
+	r.Pages, r.Images, r.Textures = r.Pages[:0], r.Images[:0], r.Textures[:0]
+}
 func (p *FramePacket) Reset() {
 	p.Header = FrameHeader2{}
 	p.Scene.Reset()
@@ -278,9 +300,9 @@ func AppendETCHFRM2(dst []byte, pkt *FramePacket) []byte {
 			return b
 		})
 	}
-	if len(pkt.Resources.Pages) > 0 || len(pkt.Resources.Images) > 0 {
+	if len(pkt.Resources.Pages) > 0 || len(pkt.Resources.Images) > 0 || len(pkt.Resources.Textures) > 0 {
 		flags |= FrameFlagHasRes
-		addSec(SecResources, uint32(len(pkt.Resources.Pages)+len(pkt.Resources.Images)), func(b []byte) []byte { return appendResources(b, &pkt.Resources) })
+		addSec(SecResources, uint32(len(pkt.Resources.Pages)+len(pkt.Resources.Images)+len(pkt.Resources.Textures)), func(b []byte) []byte { return appendResources(b, &pkt.Resources) })
 	}
 
 	hdr := dst[base : base+frameHeaderBytes]
@@ -393,6 +415,28 @@ func DecodeETCHFRM2Into(src []byte, dst *FramePacket) error {
 	return nil
 }
 
+// StripResourcesETCHFRM2 returns a compact copy of an encoded ETCHFRM2 frame with
+// Section 5 (Resources) stripped so .etch-snap rings retain scene/telemetry state
+// without duplicating multi-megabyte atlas/image bitmaps across 120 frames.
+func StripResourcesETCHFRM2(src []byte) []byte {
+	if len(src) < frameHeaderBytes || string(src[0:8]) != FrameMagic2 || le.Uint32(src[8:12]) != FrameVersion2 {
+		return append([]byte(nil), src...)
+	}
+	secOff := 72 + SecResources*16
+	resOff := le.Uint32(src[secOff : secOff+4])
+	resSz := le.Uint32(src[secOff+4 : secOff+8])
+	outLen := len(src)
+	if resSz > 0 && resOff >= frameHeaderBytes && uint64(resOff)+uint64(resSz) == uint64(len(src)) {
+		outLen = int(resOff)
+	}
+	cp := make([]byte, outLen)
+	copy(cp, src[:outLen])
+	flags := FrameFlags2(le.Uint32(cp[12:16])) &^ FrameFlagHasRes
+	le.PutUint32(cp[12:16], uint32(flags))
+	clear(cp[secOff : secOff+16])
+	return cp
+}
+
 func opaqueRectOnlyCheck(sc *scene.GPUScene) bool {
 	if len(sc.LayerOps) > 0 || len(sc.Clips) > 0 || len(sc.Items) == 0 {
 		return false
@@ -410,15 +454,23 @@ func opaqueRectOnlyCheck(sc *scene.GPUScene) bool {
 func appendScenePools(dst []byte, sc *scene.GPUScene) []byte {
 	base := len(dst)
 	dst = growZero(dst, poolSubheaderPadBytes)
-	counts := [15]uint32{
+	counts := [18]uint32{
 		uint32(len(sc.Items)), uint32(len(sc.Bounds)), uint32(len(sc.Params)), uint32(len(sc.Transforms)),
 		uint32(len(sc.Clips)), uint32(len(sc.Glyphs)), uint32(len(sc.GlyphMetrics)), uint32(len(sc.CurveShapes)),
 		uint32(len(sc.CurveBands)), uint32(len(sc.CurveIndices)), uint32(len(sc.CurveSegs)), uint32(len(sc.Brushes)),
 		uint32(len(sc.GradStops)), uint32(len(sc.CustomBindings)), uint32(len(sc.Patches)),
+		uint32(len(sc.DirtyItemRanges)), uint32(len(sc.DirtyGlyphRanges)), uint32(len(sc.DirtyParamRanges)),
 	}
 	for i, c := range counts {
 		le.PutUint32(dst[base+i*4:base+i*4+4], c)
 	}
+	dst[base+72] = sc.SceneFlags
+	dst[base+73] = boolToByte(sc.FullPoolDirty)
+	le.PutUint64(dst[base+76:base+84], sc.StoreVersion)
+	le.PutUint64(dst[base+84:base+92], sc.CurveVersion)
+	le.PutUint64(dst[base+92:base+100], sc.MetricVersion)
+	le.PutUint64(dst[base+100:base+108], sc.BrushVersion)
+
 	dst = appendHostSlice(dst, sc.Items)
 	dst = appendHostSlice(dst, sc.Bounds)
 	dst = appendHostSlice(dst, sc.Params)
@@ -435,14 +487,17 @@ func appendScenePools(dst []byte, sc *scene.GPUScene) []byte {
 	for _, cb := range sc.CustomBindings {
 		dst = apU32(apF32(apU16(apU16(apU16(apU16(apU16(apU16(dst, cb.Tex[0]), cb.Tex[1]), cb.Tex[2]), cb.Tex[3]), cb.MatID), 0), cb.BackdropBlur), cb.Flags)
 	}
-	return appendHostSlice(dst, sc.Patches)
+	dst = appendHostSlice(dst, sc.Patches)
+	dst = appendHostSlice(dst, sc.DirtyItemRanges)
+	dst = appendHostSlice(dst, sc.DirtyGlyphRanges)
+	return appendHostSlice(dst, sc.DirtyParamRanges)
 }
 
 func decodeScenePools(sec []byte, sc *scene.GPUScene) error {
 	if len(sec) < poolSubheaderPadBytes {
 		return ErrBounds
 	}
-	var counts [15]int
+	var counts [18]int
 	for i := range counts {
 		c := le.Uint32(sec[i*4 : i*4+4])
 		if c > maxPayloadBytes {
@@ -450,6 +505,13 @@ func decodeScenePools(sec []byte, sc *scene.GPUScene) error {
 		}
 		counts[i] = int(c)
 	}
+	sc.SceneFlags = sec[72]
+	sc.FullPoolDirty = sec[73] != 0
+	sc.StoreVersion = le.Uint64(sec[76:84])
+	sc.CurveVersion = le.Uint64(sec[84:92])
+	sc.MetricVersion = le.Uint64(sec[92:100])
+	sc.BrushVersion = le.Uint64(sec[100:108])
+
 	off := poolSubheaderPadBytes
 	if !decodeHostSlice(sec, &off, counts[0], &sc.Items) || !decodeHostSlice(sec, &off, counts[1], &sc.Bounds) ||
 		!decodeHostSlice(sec, &off, counts[2], &sc.Params) || !decodeHostSlice(sec, &off, counts[3], &sc.Transforms) ||
@@ -479,7 +541,10 @@ func decodeScenePools(sec []byte, sc *scene.GPUScene) error {
 			Flags:        rdU32(sec, &off),
 		}
 	}
-	if !decodeHostSlice(sec, &off, counts[14], &sc.Patches) {
+	if !decodeHostSlice(sec, &off, counts[14], &sc.Patches) ||
+		!decodeHostSlice(sec, &off, counts[15], &sc.DirtyItemRanges) ||
+		!decodeHostSlice(sec, &off, counts[16], &sc.DirtyGlyphRanges) ||
+		!decodeHostSlice(sec, &off, counts[17], &sc.DirtyParamRanges) {
 		return ErrBounds
 	}
 	return nil
@@ -627,7 +692,7 @@ func decodeTelemetry(sec []byte, t *FrameTelemetry) error {
 }
 
 func appendResources(dst []byte, res *FrameResources) []byte {
-	dst = apU32(apU32(apU32(dst, uint32(len(res.Pages))), uint32(len(res.Images))), 0)
+	dst = apU32(apU32(apU32(dst, uint32(len(res.Pages))), uint32(len(res.Images))), uint32(len(res.Textures)))
 	for _, pg := range res.Pages {
 		dst = append(dst, byte(pg.Kind), pg.BPP, boolToByte(pg.FullReset), 0)
 		dst = apU64(apU32(apU32(apU16(apU16(dst, uint16(pg.PageID)), 0), uint32(pg.W)), uint32(pg.H)), pg.Gen)
@@ -639,6 +704,14 @@ func appendResources(dst []byte, res *FrameResources) []byte {
 		dst = apU32(apU32(apU64(apU32(apU32(apU32(dst, uint32(im.Width)), uint32(im.Height)), uint32(im.Stride)), im.Gen), uint32(len(im.Pix))), 0)
 		dst = append(dst, im.Pix...)
 	}
+	for _, tx := range res.Textures {
+		dst = append(apU16(dst, tx.ID), boolToByte(tx.Deleted), byte(tx.Kind), byte(tx.Format), byte(tx.ColorSpace), byte(tx.Range), boolToByte(tx.Premultiplied))
+		dst = apU32(apU32(apU32(dst, uint32(tx.Width)), uint32(tx.Height)), tx.Gen)
+		dst = apU32(apU32(apU32(apU32(dst, uint32(tx.CPUStride)), uint32(tx.CPUChromaStride)), uint32(len(tx.CPUPixels))), uint32(len(tx.CPUChroma)))
+		dst = apU64(apU64(dst, tx.Handle), tx.AuxHandle)
+		dst = append(dst, tx.CPUPixels...)
+		dst = append(dst, tx.CPUChroma...)
+	}
 	return dst
 }
 
@@ -646,7 +719,8 @@ func decodeResources(sec []byte, res *FrameResources) error {
 	if len(sec) < resourceSubheaderBytes {
 		return ErrBounds
 	}
-	nPages, nImages, off := int(le.Uint32(sec[0:4])), int(le.Uint32(sec[4:8])), resourceSubheaderBytes
+	nPages, nImages, nTextures := int(le.Uint32(sec[0:4])), int(le.Uint32(sec[4:8])), int(le.Uint32(sec[8:12]))
+	off := resourceSubheaderBytes
 	if uint64(off)+uint64(nPages)*uint64(atlasPageHeaderBytes+4) > uint64(len(sec)) {
 		return ErrBounds
 	}
@@ -687,20 +761,108 @@ func decodeResources(sec []byte, res *FrameResources) error {
 		res.Images[i] = ImageDelta{ID: id, Format: fmtKind, Width: w, Height: h, Stride: stride, Gen: gen, Pix: sec[off : off+pixLen]}
 		off += pixLen
 	}
+	if uint64(off)+uint64(nTextures)*uint64(extTexChunkHeaderBytes) > uint64(len(sec)) {
+		return ErrBounds
+	}
+	res.Textures = ensureLen(res.Textures, nTextures)
+	for i := range nTextures {
+		if off+extTexChunkHeaderBytes > len(sec) {
+			return ErrBounds
+		}
+		id := rdU16(sec, &off)
+		deleted := sec[off] != 0
+		kind := gpu.ExternalHandleKind(sec[off+1])
+		fmtKind := gpu.TextureFormat(sec[off+2])
+		cs := gpu.YCbCrColorSpace(sec[off+3])
+		rng := gpu.YCbCrRange(sec[off+4])
+		premul := sec[off+5] != 0
+		off += 6
+		w, h, gen := int(int32(rdU32(sec, &off))), int(int32(rdU32(sec, &off))), rdU32(sec, &off)
+		cStride, chStride := int(int32(rdU32(sec, &off))), int(int32(rdU32(sec, &off)))
+		pixLen, chromaLen := int(rdU32(sec, &off)), int(rdU32(sec, &off))
+		handle, auxHandle := rdU64(sec, &off), rdU64(sec, &off)
+		if pixLen < 0 || chromaLen < 0 || uint64(off)+uint64(pixLen)+uint64(chromaLen) > uint64(len(sec)) {
+			return ErrBounds
+		}
+		var pix, chroma []byte
+		if pixLen > 0 {
+			pix = sec[off : off+pixLen]
+			off += pixLen
+		}
+		if chromaLen > 0 {
+			chroma = sec[off : off+chromaLen]
+			off += chromaLen
+		}
+		res.Textures[i] = ExternalTextureDelta{
+			ID: id, Deleted: deleted, Kind: kind, Format: fmtKind, ColorSpace: cs, Range: rng, Premultiplied: premul,
+			Width: w, Height: h, Gen: gen, Handle: handle, AuxHandle: auxHandle,
+			CPUStride: cStride, CPUPixels: pix, CPUChromaStride: chStride, CPUChroma: chroma,
+		}
+	}
 	return nil
 }
 
 func ApplyResources(dst gpu.Resources, rf FrameResources) {
+	ApplyResourcesWithOffset(dst, rf, 0)
+}
+
+func ApplyResourcesWithOffset(dst gpu.Resources, rf FrameResources, genOffset uint64) {
 	for _, pg := range rf.Pages {
 		pa := dst.AtlasFor(pg.Kind)
 		if pa == nil {
 			continue
 		}
+		gen := pg.Gen + genOffset
 		if pg.FullReset || pa.Page(pg.PageID) == nil {
-			pa.EnsurePageSnapshot(pg.PageID, pg.W, pg.H, int(pg.BPP), pg.Gen)
+			pa.EnsurePageSnapshot(pg.PageID, pg.W, pg.H, int(pg.BPP), gen)
 		}
 		if len(pg.Pix) > 0 && !pg.Rect.Empty() {
-			pa.ApplyRect(pg.PageID, pg.Gen, pg.Rect, pg.Pix, pg.Stride)
+			pa.ApplyRect(pg.PageID, gen, pg.Rect, pg.Pix, pg.Stride)
+		}
+	}
+	if dst.Images != nil {
+		for _, im := range rf.Images {
+			if im.ID == 0 {
+				continue
+			}
+			if im.Width <= 0 || im.Height <= 0 || len(im.Pix) == 0 {
+				dst.Images.Delete(im.ID)
+				continue
+			}
+			dst.Images.PutSnapshot(im.ID, im.Gen+genOffset, im.Width, im.Height, im.Stride, im.Format, im.Pix)
+		}
+	}
+	if dst.Textures != nil {
+		for _, tx := range rf.Textures {
+			if tx.ID == 0 {
+				continue
+			}
+			if tx.Deleted {
+				dst.Textures.Delete(tx.ID)
+				continue
+			}
+			var pixCopy, chromaCopy []byte
+			if len(tx.CPUPixels) > 0 {
+				pixCopy = append([]byte(nil), tx.CPUPixels...)
+			}
+			if len(tx.CPUChroma) > 0 {
+				chromaCopy = append([]byte(nil), tx.CPUChroma...)
+			}
+			dst.Textures.PutSnapshot(tx.ID, gpu.ExternalTextureDesc{
+				Kind:            tx.Kind,
+				Width:           tx.Width,
+				Height:          tx.Height,
+				Format:          tx.Format,
+				ColorSpace:      tx.ColorSpace,
+				Range:           tx.Range,
+				Premultiplied:   tx.Premultiplied,
+				Handle:          uintptr(tx.Handle),
+				AuxHandle:       uintptr(tx.AuxHandle),
+				CPUPixels:       pixCopy,
+				CPUStride:       tx.CPUStride,
+				CPUChroma:       chromaCopy,
+				CPUChromaStride: tx.CPUChromaStride,
+			})
 		}
 	}
 }

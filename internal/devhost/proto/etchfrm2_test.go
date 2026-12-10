@@ -32,11 +32,17 @@ func buildRichTestPacket(seq uint64, tsNS int64, panX, panY float32, release boo
 		},
 		Release: release,
 		Scene: scene.GPUScene{
-			SnapGen:      seq * 10,
-			LayoutWidth:  1280,
-			LayoutHeight: 800,
-			Scale:        2,
-			ClearColor:   [4]float32{0.1, 0.2, 0.3, 1},
+			SnapGen:       seq * 10,
+			StoreVersion:  seq * 3,
+			CurveVersion:  seq * 5,
+			MetricVersion: seq * 7,
+			BrushVersion:  seq * 11,
+			LayoutWidth:   1280,
+			LayoutHeight:  800,
+			Scale:         2,
+			SceneFlags:    scene.SceneFlagHasImages | scene.SceneFlagHasCustom,
+			FullPoolDirty: true,
+			ClearColor:    [4]float32{0.1, 0.2, 0.3, 1},
 			Items: []scene.Item{
 				{
 					Geom:    [4]float32{10, 20, 200, 100},
@@ -75,9 +81,12 @@ func buildRichTestPacket(seq uint64, tsNS int64, panX, panY float32, release boo
 			CurveSegs:      []scene.CurveSegGPU{{}},
 			Brushes:        []scene.BrushGPU{{}},
 			GradStops:      []scene.GradientStopGPU{{}},
-			CustomBindings: []scene.CustomTexBinding{{Tex: [4]uint16{3, 4, 0, 0}, BackdropBlur: 8.5, Flags: scene.CustomBindBackdrop}},
-			Patches:        []scene.PatchRec{{Slot: 1, SpanID: 0, Flags: uint32(scene.PatchItem)}},
-			Spans:          []scene.SpanDesc{{FirstItem: 0, ItemCount: 2, LayerOpIdx: 0, Bounds: geom.RectF{W: 1280, H: 800}, DepthBiasPassA: true}},
+			CustomBindings:   []scene.CustomTexBinding{{Tex: [4]uint16{3, 4, 0, 0}, BackdropBlur: 8.5, Flags: scene.CustomBindBackdrop}},
+			Patches:          []scene.PatchRec{{Slot: 1, SpanID: 0, Flags: uint32(scene.PatchItem)}},
+			DirtyItemRanges:  []scene.PoolRange{{Start: 0, Count: 2}},
+			DirtyGlyphRanges: []scene.PoolRange{{Start: 0, Count: 1}},
+			DirtyParamRanges: []scene.PoolRange{{Start: 0, Count: 1}},
+			Spans:            []scene.SpanDesc{{FirstItem: 0, ItemCount: 2, LayerOpIdx: 0, Bounds: geom.RectF{W: 1280, H: 800}, DepthBiasPassA: true}},
 			LayerOps:       []scene.LayerOp{{Kind: scene.LayerOpPush, Blend: scene.BlendNormal, Mask: scene.MaskAlpha, Opacity: 0.9, Bounds: geom.RectF{X: 1, Y: 2, W: 300, H: 200}}},
 			DirtyRects:     []geom.RectF{{X: 10, Y: 20, W: 200, H: 100}},
 			CompositorLayers: []driver.CompositorLayer{
@@ -135,6 +144,12 @@ func buildRichTestPacket(seq uint64, tsNS int64, panX, panY float32, release boo
 			Images: []ImageDelta{
 				{ID: 5, Format: gpu.FormatRGBA8Premul, Width: 1, Height: 1, Stride: 4, Gen: 9, Pix: []byte{1, 2, 3, 255}},
 			},
+			Textures: []ExternalTextureDelta{
+				{
+					ID: 11, Kind: gpu.ExternalHandleSoftwareBuffer, Format: gpu.TexFormatRGBA8Premul,
+					Premultiplied: true, Width: 1, Height: 1, Gen: 2, CPUStride: 4, CPUPixels: []byte{9, 8, 7, 255},
+				},
+			},
 		},
 	}
 }
@@ -163,18 +178,50 @@ func TestETCHFRM2RoundtripAndReleaseOmission(t *testing.T) {
 	if len(got.Scene.Items) != 2 || len(got.Scene.CurveIndices) != 3 || len(got.Scene.CompositorLayers) != 1 || got.Scene.CompositorLayers[0].Handle != 0xdeadbeef {
 		t.Fatalf("scene pools/layers mismatch: %+v", got.Scene)
 	}
-	if len(got.Resources.Pages) != 1 || !bytes.Equal(got.Resources.Pages[0].Pix, pkt.Resources.Pages[0].Pix) || len(got.Resources.Images) != 1 {
+	if got.Scene.SceneFlags != pkt.Scene.SceneFlags || !got.Scene.FullPoolDirty ||
+		got.Scene.StoreVersion != pkt.Scene.StoreVersion || got.Scene.CurveVersion != pkt.Scene.CurveVersion ||
+		got.Scene.MetricVersion != pkt.Scene.MetricVersion || got.Scene.BrushVersion != pkt.Scene.BrushVersion ||
+		!reflect.DeepEqual(got.Scene.DirtyItemRanges, pkt.Scene.DirtyItemRanges) ||
+		!reflect.DeepEqual(got.Scene.DirtyGlyphRanges, pkt.Scene.DirtyGlyphRanges) ||
+		!reflect.DeepEqual(got.Scene.DirtyParamRanges, pkt.Scene.DirtyParamRanges) {
+		t.Fatalf("incremental scene metadata lost on wire: got=%+v", got.Scene)
+	}
+	if len(got.Resources.Pages) != 1 || !bytes.Equal(got.Resources.Pages[0].Pix, pkt.Resources.Pages[0].Pix) ||
+		len(got.Resources.Images) != 1 || len(got.Resources.Textures) != 1 ||
+		!bytes.Equal(got.Resources.Textures[0].CPUPixels, pkt.Resources.Textures[0].CPUPixels) {
 		t.Fatalf("resources mismatch: %+v", got.Resources)
 	}
 
-	// Verify ApplyResources mirrors cleanly onto PagedAtlas.
+	// Verify ApplyResourcesWithOffset mirrors cleanly onto PagedAtlas, ImageCache, and TextureRegistry.
 	res := gpu.Resources{
 		ColorAtlas: atlas.NewPaged(atlas.Options{BPP: 4, InitialSize: 4, MaxPageSize: 64, MaxPages: 4, LazyFirstPage: true}),
+		Images:     gpu.NewImageCache(0),
+		Textures:   gpu.NewTextureRegistry(),
 	}
-	ApplyResources(res, got.Resources)
+	defer res.Textures.Close()
+	ApplyResourcesWithOffset(res, got.Resources, 1<<32)
 	pg := res.ColorAtlas.Page(0)
-	if pg == nil || pg.Pix[0] != 10 || pg.Pix[3] != 255 {
-		t.Fatalf("ApplyResources did not apply pixels onto ColorAtlas page: %+v", pg)
+	if pg == nil || pg.Generation() != 7+(1<<32) || pg.Pix[0] != 10 || pg.Pix[3] != 255 {
+		t.Fatalf("ApplyResourcesWithOffset did not apply pixels/genOffset onto ColorAtlas page: %+v", pg)
+	}
+	if im, ok := res.Images.Get(5, 0); !ok || im.Generation != 9+(1<<32) || im.Pix[0] != 1 {
+		t.Fatalf("ApplyResourcesWithOffset did not mirror ImageCache entry: ok=%v %+v", ok, im)
+	}
+	if tx, ok := res.Textures.Get(11); !ok || tx.Desc.Width != 1 || len(tx.Desc.CPUPixels) != 4 || tx.Desc.CPUPixels[0] != 9 {
+		t.Fatalf("ApplyResourcesWithOffset did not mirror TextureRegistry entry: ok=%v %+v", ok, tx)
+	}
+
+	stripped := StripResourcesETCHFRM2(wire)
+	if len(stripped) >= len(wire) {
+		t.Fatalf("StripResourcesETCHFRM2 did not shrink wire: %d >= %d", len(stripped), len(wire))
+	}
+	strippedGot, err := DecodeETCHFRM2(stripped)
+	if err != nil {
+		t.Fatalf("DecodeETCHFRM2(stripped): %v", err)
+	}
+	if len(strippedGot.Resources.Pages) != 0 || len(strippedGot.Resources.Images) != 0 || len(strippedGot.Resources.Textures) != 0 ||
+		strippedGot.Scene.SceneFlags != pkt.Scene.SceneFlags {
+		t.Fatalf("StripResourcesETCHFRM2 corrupt decode: res=%+v flags=%v", strippedGot.Resources, strippedGot.Scene.SceneFlags)
 	}
 
 	// Release mode must omit DevItemToNode section cleanly (0 bytes in wire).

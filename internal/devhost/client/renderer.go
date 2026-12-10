@@ -55,8 +55,15 @@ func (b *Backend) SendFrameAsync(winID uint32, pkt *proto.FramePacket) (uint64, 
 		candidate := int(seq & 1)
 		slotBuf := shm.SlotBytes(candidate)
 		if payloadLen <= len(slotBuf) {
-			copy(slotBuf[:payloadLen], b.frameScratch)
-			slotIdx = int32(candidate)
+			b.shmSlotMu.Lock()
+			if b.shmSlotSeq[candidate] == 0 {
+				b.shmSlotSeq[candidate] = seq
+				b.shmSlotMu.Unlock()
+				copy(slotBuf[:payloadLen], b.frameScratch)
+				slotIdx = int32(candidate)
+			} else {
+				b.shmSlotMu.Unlock()
+			}
 		}
 	}
 	b.shmMu.RUnlock()
@@ -84,6 +91,9 @@ func (b *Backend) SendFrameAsync(winID uint32, pkt *proto.FramePacket) (uint64, 
 	b.sendMu.Unlock()
 
 	if werr != nil {
+		if slotIdx >= 0 {
+			b.releaseSHMSlot(seq)
+		}
 		b.frameAckMu.Lock()
 		_, hadWaiter := b.frameAckWait[seq]
 		delete(b.frameAckWait, seq)
@@ -163,11 +173,19 @@ type RemoteRenderer struct {
 	devItemToNode []uint64
 	release       bool
 
-	pkt      proto.FramePacket
-	sentPage map[sentPageKey]sentPageState
-	rectBuf  []image.Rectangle
-	scratch  atlas.ChangeScratch
-	pixBuf   [][]byte
+	pkt               proto.FramePacket
+	sentFirst         bool
+	sentPage          map[sentPageKey]sentPageState
+	lastImgWriteEpoch uint64
+	sentImages        map[uint16]uint64
+	liveImageIDs      map[uint16]struct{}
+	lastTexWriteEpoch uint64
+	lastTexEvictEpoch uint64
+	sentTextures      map[uint16]uint32
+	liveTexIDs        map[uint16]struct{}
+	rectBuf           []image.Rectangle
+	scratch           atlas.ChangeScratch
+	pixBuf            [][]byte
 }
 
 // NewRenderer constructs a RemoteRenderer for host when host is a *remoteWindow (otherwise nil).
@@ -207,20 +225,36 @@ func NewWindowRenderer(b *Backend, winID uint32) *RemoteRenderer {
 		}
 	}
 	return &RemoteRenderer{
-		b:        b,
-		winID:    winID,
-		w:        w,
-		h:        h,
-		scale:    sc,
-		sentPage: make(map[sentPageKey]sentPageState),
+		b:            b,
+		winID:        winID,
+		w:            w,
+		h:            h,
+		scale:        sc,
+		sentPage:     make(map[sentPageKey]sentPageState),
+		sentImages:   make(map[uint16]uint64),
+		liveImageIDs: make(map[uint16]struct{}),
+		sentTextures: make(map[uint16]uint32),
+		liveTexIDs:   make(map[uint16]struct{}),
 	}
 }
 
 func (r *RemoteRenderer) Caps() gpu.Caps {
+	if r != nil && r.b != nil {
+		ack := r.b.snapshotAck()
+		if ack.GPUCaps.MaxTextureSize > 0 || ack.GPUCaps.Backend != 0 {
+			c := ack.GPUCaps
+			c.MaxInFlight = 2
+			return c
+		}
+	}
 	return gpu.Caps{
 		Backend:            gpu.BackendSoftware,
 		PartialDamage:      true,
 		BackdropBlur:       true,
+		ExternalTexture:    true,
+		ExternalYCbCr:      true,
+		SubtreeExport:      true,
+		CustomShaders:      true,
 		MaxMemorylessDepth: gpu.DefaultMaxMemorylessDepth,
 		MaxTextureSize:     4096,
 		MaxInFlight:        2,
@@ -284,6 +318,9 @@ func (r *RemoteRenderer) Render(sc *scene.GPUScene, plan *gpu.RDGPlan, res gpu.R
 	defer r.mu.Unlock()
 
 	r.pkt.Reset()
+	if !r.sentFirst {
+		r.pkt.Header.Flags |= proto.FrameFlagFullReset
+	}
 	r.pkt.Header.SnapGen = sc.SnapGen
 	r.pkt.Header.TimestampNS = int64(driver.MonotonicNow())
 	r.pkt.Header.LayoutWidth = sc.LayoutWidth
@@ -328,6 +365,9 @@ func (r *RemoteRenderer) Render(sc *scene.GPUScene, plan *gpu.RDGPlan, res gpu.R
 	r.pkt.Telemetry = tel
 
 	r.collectAtlasDeltas(res)
+	r.collectImageDeltas(res)
+	r.collectTextureDeltas(res)
+	r.sentFirst = true
 
 	seq, err := r.b.SendFrameAsync(r.winID, &r.pkt)
 	if err != nil {
@@ -471,6 +511,96 @@ func (r *RemoteRenderer) collectAtlasDeltas(res gpu.Resources) {
 					Pix:       pix,
 				})
 			}
+		}
+	}
+}
+
+func (r *RemoteRenderer) collectImageDeltas(res gpu.Resources) {
+	if res.Images == nil {
+		return
+	}
+	ep := res.Images.WriteEpoch()
+	if ep == r.lastImgWriteEpoch && r.sentFirst && ep != 0 {
+		return
+	}
+	if ep == 0 && len(r.sentImages) == 0 && res.Images.Len() == 0 {
+		return
+	}
+	r.lastImgWriteEpoch = ep
+	clear(r.liveImageIDs)
+	res.Images.ForEach(func(e gpu.ImageEntry) bool {
+		if e.ID == 0 {
+			return true
+		}
+		r.liveImageIDs[e.ID] = struct{}{}
+		if prevGen, ok := r.sentImages[e.ID]; !ok || prevGen != e.Generation {
+			r.sentImages[e.ID] = e.Generation
+			r.pkt.Resources.Images = append(r.pkt.Resources.Images, proto.ImageDelta{
+				ID:     e.ID,
+				Format: e.Format,
+				Width:  e.Width,
+				Height: e.Height,
+				Stride: e.Stride,
+				Gen:    e.Generation,
+				Pix:    e.Pix,
+			})
+		}
+		return true
+	})
+	for id := range r.sentImages {
+		if _, ok := r.liveImageIDs[id]; !ok {
+			delete(r.sentImages, id)
+			r.pkt.Resources.Images = append(r.pkt.Resources.Images, proto.ImageDelta{ID: id})
+		}
+	}
+}
+
+func (r *RemoteRenderer) collectTextureDeltas(res gpu.Resources) {
+	if res.Textures == nil {
+		return
+	}
+	we := res.Textures.WriteEpoch()
+	ee := res.Textures.EvictEpoch()
+	if we == r.lastTexWriteEpoch && ee == r.lastTexEvictEpoch && r.sentFirst && we != 0 {
+		return
+	}
+	if we == 0 && ee == 0 && len(r.sentTextures) == 0 && res.Textures.Len() == 0 {
+		return
+	}
+	r.lastTexWriteEpoch = we
+	r.lastTexEvictEpoch = ee
+	clear(r.liveTexIDs)
+	res.Textures.ForEach(func(e gpu.TextureEntry) bool {
+		if e.ID == 0 || !e.HasCur {
+			return true
+		}
+		r.liveTexIDs[e.ID] = struct{}{}
+		if prevGen, ok := r.sentTextures[e.ID]; !ok || prevGen != e.Gen {
+			r.sentTextures[e.ID] = e.Gen
+			r.pkt.Resources.Textures = append(r.pkt.Resources.Textures, proto.ExternalTextureDelta{
+				ID:              e.ID,
+				Kind:            e.Desc.Kind,
+				Format:          e.Desc.Format,
+				ColorSpace:      e.Desc.ColorSpace,
+				Range:           e.Desc.Range,
+				Premultiplied:   e.Desc.Premultiplied,
+				Width:           e.Desc.Width,
+				Height:          e.Desc.Height,
+				Gen:             e.Gen,
+				Handle:          uint64(e.Desc.Handle),
+				AuxHandle:       uint64(e.Desc.AuxHandle),
+				CPUStride:       e.Desc.CPUStride,
+				CPUPixels:       e.Desc.CPUPixels,
+				CPUChromaStride: e.Desc.CPUChromaStride,
+				CPUChroma:       e.Desc.CPUChroma,
+			})
+		}
+		return true
+	})
+	for id := range r.sentTextures {
+		if _, ok := r.liveTexIDs[id]; !ok {
+			delete(r.sentTextures, id)
+			r.pkt.Resources.Textures = append(r.pkt.Resources.Textures, proto.ExternalTextureDelta{ID: id, Deleted: true})
 		}
 	}
 }
