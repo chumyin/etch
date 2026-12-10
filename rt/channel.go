@@ -1058,14 +1058,31 @@ func (b *ChannelBank) ApplyToScene(snap *FrameSnapshot, work *scene.GPUScene, gr
 					xf2d[0], xf2d[1], xf2d[2], xf2d[3] = c*sx, sn*sx, -sn*sy, c*sy
 				}
 				tx, ty := xf2d[4], xf2d[5]
-				if s != nil {
-					tx += cb.AxisX * s.value
-					if sY == nil {
-						ty += cb.AxisY * s.value
+				if cb.HasSticky {
+					if cb.FromScalar[3] != 0 {
+						sxVal := float32(0)
+						if s != nil {
+							sxVal = s.value
+						}
+						tx += min(max(sxVal+cb.FromScalar[0], cb.FromScalar[1]), cb.FromScalar[2])
 					}
-				}
-				if sY != nil {
-					ty += cb.AxisY * sY.value
+					if cb.ToScalar[3] != 0 {
+						syVal := float32(0)
+						if sY != nil {
+							syVal = sY.value
+						}
+						ty += min(max(syVal+cb.ToScalar[0], cb.ToScalar[1]), cb.ToScalar[2])
+					}
+				} else {
+					if s != nil {
+						tx += cb.AxisX * s.value
+						if sY == nil {
+							ty += cb.AxisY * s.value
+						}
+					}
+					if sY != nil {
+						ty += cb.AxisY * sY.value
+					}
 				}
 				if fl != nil {
 					tx += float32(fl.springX.Value)
@@ -1101,7 +1118,7 @@ func (b *ChannelBank) ApplyToScene(snap *FrameSnapshot, work *scene.GPUScene, gr
 					var curBounds geom.RectF
 					if cb.Bounds.W > 0 && cb.Bounds.H > 0 {
 						projXF := xfGPU
-						if isScroll {
+						if isScroll && !cb.HasSticky {
 							projXF = parGPU
 						}
 						if pr, okProj := scene.ProjectRectH(projXF, cb.Bounds); okProj {

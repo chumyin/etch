@@ -103,9 +103,9 @@ type AnimSpec struct {
 // to an L0 GPU pool target or transient hover/press lease. Never read by GPU shaders.
 type ChannelBind struct {
 	TargetKind  TargetKind
-	EventMask   EventMask
+	EventMask                                 EventMask
 	SnapText                                  bool
-	HasScale, HasOrigin, HasRot               bool
+	HasScale, HasOrigin, HasRot, HasSticky    bool
 	Channel, ChannelY, ChannelScale, ChannelScaleY, ChannelRot ChannelID
 	ItemSlot                                                 uint32
 	TargetSlot                                uint32 // ParamID, Transform idx, LayerOp idx, or Clip idx
