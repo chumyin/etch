@@ -490,8 +490,7 @@ func (h Handle) Sticky(opts StickyOpts) Handle {
 		return h
 	}
 	v := h.c.v
-	cp := opts
-	ensureNodeSparsePtr(v, h.id, sparseScroll, &v.scrolls).sticky = &cp
+	setNodeSparse(v, h.id, sparseSticky, &v.stickies, opts)
 	v.markNodeDirty(h.id, nodeDirtySubtreeEmit)
 	return h
 }

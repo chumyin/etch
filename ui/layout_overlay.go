@@ -39,11 +39,8 @@ func (v *View) layoutFloats(parent NodeID, parentW, parentH float32, rtl bool) {
 		inT, inR, inB, inL := chSt.Inset.Top, chSt.Inset.Right, chSt.Inset.Bottom, chSt.Inset.Left
 
 		boxW, boxH := parentW, parentH
-		var offX, offY float32
 		if chHdr.Flags&nodeFlagPortal != 0 && (hasT || hasR || hasB || hasL) {
 			boxW, boxH = vpW, vpH
-			pwx, pwy := v.nodeWorldOrigin(parent)
-			offX, offY = -pwx, -pwy
 		}
 		availW, availH := boxW, boxH
 		if hasL || hasR {
@@ -59,9 +56,9 @@ func (v *View) layoutFloats(parent NodeID, parentW, parentH float32, rtl bool) {
 
 		var fx, fy float32
 		if hasL {
-			fx = offX + inL
+			fx = inL
 		} else if hasR {
-			fx = offX + boxW - inR - cw
+			fx = boxW - inR - cw
 		} else if v.hdr(ch).Flags&nodeFlagExplicitPos != 0 {
 			fx = v.box(ch).Rect[0]
 		} else {
@@ -73,9 +70,9 @@ func (v *View) layoutFloats(parent NodeID, parentW, parentH float32, rtl bool) {
 		}
 
 		if hasT {
-			fy = offY + inT
+			fy = inT
 		} else if hasB {
-			fy = offY + boxH - inB - chSz
+			fy = boxH - inB - chSz
 		} else if v.hdr(ch).Flags&nodeFlagExplicitPos != 0 {
 			fy = v.box(ch).Rect[1]
 		} else {
@@ -87,6 +84,46 @@ func (v *View) layoutFloats(parent NodeID, parentW, parentH float32, rtl bool) {
 		}
 
 		v.box(ch).Rect[0], v.box(ch).Rect[1] = fx, fy
+	}
+}
+
+func (v *View) resolvePortalFloats(vpW, vpH float32) {
+	if vpW <= 0 && v.surf != nil {
+		vp := v.surf.DIPViewport()
+		vpW, vpH = float32(vp.W), float32(vp.H)
+	}
+	for pid := range v.portals {
+		if pid == 0 || int(pid) >= v.nodeLen() {
+			continue
+		}
+		hdr := v.hdr(pid)
+		if !hdr.isAlive() || hdr.Flags&(nodeFlagPortal|nodeFlagFloat) != nodeFlagPortal|nodeFlagFloat ||
+			hdr.Flags&(nodeFlagCollapsed|nodeFlagAnchor) != 0 {
+			continue
+		}
+		st := v.sty(pid)
+		m := st.InsetMask
+		hasT, hasR, hasB, hasL := m&1 != 0, m&2 != 0, m&4 != 0, m&8 != 0
+		if !hasT && !hasR && !hasB && !hasL {
+			continue
+		}
+		var offX, offY float32
+		if p := hdr.Parent; p != 0 && int(p) < v.nodeLen() {
+			pwx, pwy := v.nodeWorldOrigin(p)
+			offX, offY = -pwx, -pwy
+		}
+		b := v.box(pid)
+		if hasL {
+			b.Rect[0] = offX + st.Inset.Left
+		} else if hasR {
+			b.Rect[0] = offX + vpW - st.Inset.Right - b.Rect[2]
+		}
+		if hasT {
+			b.Rect[1] = offY + st.Inset.Top
+		} else if hasB {
+			b.Rect[1] = offY + vpH - st.Inset.Bottom - b.Rect[3]
+		}
+		v.updateNodeSubtreeAbsAndVisible(pid, vpW, vpH)
 	}
 }
 
@@ -206,5 +243,6 @@ func (v *View) resolveAnchors(vpW, vpH float32) {
 			px0, py0 = v.nodeWorldOrigin(p)
 		}
 		v.box(aid).Rect[0], v.box(aid).Rect[1] = wx-px0, wy-py0
+		v.updateNodeSubtreeAbsAndVisible(aid, vpW, vpH)
 	}
 }

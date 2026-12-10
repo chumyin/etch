@@ -96,6 +96,7 @@ const (
 	sparseNegZParent
 	sparseHoverChannel
 	sparseFLIPSpec
+	sparseSticky
 	sparsePaintMask = sparseDraw | sparseImage | sparseSVG
 )
 
@@ -205,13 +206,16 @@ const (
 )
 
 type measureCacheSlot struct {
-	availW   float32
-	availH   float32
-	outW     float32
-	outH     float32
-	baseline float32
-	flags    uint8
-	_        [3]byte
+	availW    float32
+	availH    float32
+	arrAvailW float32
+	arrAvailH float32
+	outW      float32
+	outH      float32
+	baseline  float32
+	flags     uint8
+	arrFlags  uint8
+	_         [2]byte
 }
 
 const docBandSize = 4
@@ -340,7 +344,6 @@ type HoverSpec struct {
 type scrollNodeState struct {
 	state             *ScrollState
 	opts              ScrollOpts
-	sticky            *StickyOpts
 	chX, chY          rt.ChannelID
 	lastEmitScrollX   float32
 	lastEmitScrollY   float32
@@ -376,8 +379,9 @@ type scopeSubSlot struct {
 type scopeSlot struct {
 	alive           bool
 	dirty           bool
-	forDeferred     bool
-	unmounting      bool
+	forDeferred      bool
+	forHeterogeneous bool
+	unmounting       bool
 	readsViewport   bool
 	readsScale      bool
 	depth           uint16

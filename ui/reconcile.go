@@ -505,20 +505,22 @@ func derivePathComparableKey[K comparable](pathHash uint64, key K) NodeKey {
 }
 
 type reusedVisCheck struct {
-	id            NodeID
-	vis           VisualFacet
-	sty           LayoutStyle
-	clip          ClipMode
-	corner        CornerStyle
-	dir           Dir
-	zorder        int32
-	visFlags      uint32
-	layoutFlags   uint32
-	hitFlags      uint16
-	hadInteract   bool
-	hadImage      bool
-	hadSVG        bool
-	hadDraw       bool
+	id          NodeID
+	vis         VisualFacet
+	sty         LayoutStyle
+	colorBind   colorBindNode
+	clip        ClipMode
+	corner      CornerStyle
+	dir         Dir
+	zorder      int32
+	visFlags    uint32
+	layoutFlags uint32
+	prevSparse  uint32
+	hitFlags    uint16
+	hadInteract bool
+	hadImage    bool
+	hadSVG      bool
+	hadDraw     bool
 }
 
 type buildFrame struct {
@@ -628,38 +630,26 @@ func (v *View) popParent(c *Ctx) {
 			}
 		}
 		curVis := v.vis(rc.id)
-		if !curVis.HasTransform && rn.SparseMask&sparseTransform != 0 {
-			delSparse(v.transforms, rc.id)
-			rn.SparseMask &^= sparseTransform
-		}
 		curSty := v.sty(rc.id)
-		if rc.sty.HasCustom && !curSty.HasCustom {
-			delSparse(v.customs, rc.id)
-			rn.SparseMask &^= sparseCustom
-		}
-		if rc.sty.HasScroll && !curSty.HasScroll {
-			v.releaseScrollNodeChannels(rc.id)
-			delSparse(v.scrolls, rc.id)
-			rn.SparseMask &^= sparseScroll
-		}
-		if rc.sty.HasOnLayout && !curSty.HasOnLayout {
-			delSparse(v.onLayouts, rc.id)
-			rn.SparseMask &^= sparseOnLayout
-		}
-		if rc.layoutFlags&nodeFlagPortal != 0 && rn.Flags&nodeFlagPortal == 0 {
-			delSparse(v.portals, rc.id)
-			rn.SparseMask &^= sparsePortal
+		curSparse := rn.SparseMask &^ sparseNegZParent
+		if staleMask := rc.prevSparse &^ curSparse; staleMask != 0 {
+			v.clearSparseBits(rc.id, staleMask)
+			if v.hasEmittedOnce {
+				if staleMask&(sparseBorder|sparseGrid|sparseCustom|sparseScroll|sparseViewport|sparsePortal|sparseAnchor) != 0 {
+					v.markNodeDirty(rc.id, nodeDirtyLayout)
+				}
+				v.markNodeDirty(rc.id, nodeDirtySubtreeEmit)
+			}
 		}
 		if rc.layoutFlags&nodeFlagAnchor != 0 && rn.Flags&nodeFlagAnchor == 0 {
-			delSparse(v.anchors, rc.id)
-			rn.SparseMask &^= sparseAnchor
-		}
-		if !curVis.HasFLIPSpec && rn.SparseMask&sparseFLIPSpec != 0 {
-			delSparse(v.flipSpecs, rc.id)
-			rn.SparseMask &^= sparseFLIPSpec
+			v.detachNodeAnchor(rc.id)
 		}
 		if !v.hasEmittedOnce {
 			continue
+		}
+		var curCB colorBindNode
+		if curSparse&sparseColorBind != 0 {
+			curCB = v.colorBinds[rc.id]
 		}
 		curFlags := rn.Flags & (nodeFlagCollapsed | nodeFlagHidden | nodeFlagFloat | nodeFlagPortal | nodeFlagAnchor)
 		curLayoutFlags := rn.Flags & (nodeFlagCollapsed | nodeFlagFloat | nodeFlagExplicitPos | nodeFlagPortal | nodeFlagAnchor)
@@ -667,7 +657,7 @@ func (v *View) popParent(c *Ctx) {
 		if *curSty != rc.sty || rn.Dir != rc.dir || curLayoutFlags != rc.layoutFlags {
 			v.markNodeDirty(rc.id, nodeDirtyLayout)
 		}
-		if *curVis != rc.vis || rn.ClipMode != rc.clip || rn.CornerStyle != rc.corner || rn.ZOrder != rc.zorder || curFlags != rc.visFlags ||
+		if *curVis != rc.vis || curCB != rc.colorBind || rn.ClipMode != rc.clip || rn.CornerStyle != rc.corner || rn.ZOrder != rc.zorder || curFlags != rc.visFlags ||
 			curInteract != rc.hadInteract || rn.HitFlags != rc.hitFlags ||
 			rc.hadImage != (rn.SparseMask&sparseImage != 0) || rc.hadSVG != (rn.SparseMask&sparseSVG != 0) || rc.hadDraw != (rn.SparseMask&sparseDraw != 0) {
 			v.markNodeDirty(rc.id, nodeDirtySubtreeEmit)
@@ -767,26 +757,32 @@ func (v *View) reconcileChild(parent NodeID, key NodeKey, kind nodeKind) (NodeID
 			if n.ZOrder < 0 && n.Parent != 0 {
 				v.adjustNegZParent(n.Parent, false)
 			}
-			hadImage := n.SparseMask&sparseImage != 0
-			hadSVG := n.SparseMask&sparseSVG != 0
-			hadDraw := n.SparseMask&sparseDraw != 0
-			hadDropTarget := n.SparseMask&sparseDropTarget != 0
-			if v.hasEmittedOnce || n.SparseMask != 0 || n.InteractIdx != 0 {
+			prevSparse := n.SparseMask &^ sparseNegZParent
+			var prevCB colorBindNode
+			if prevSparse&sparseColorBind != 0 {
+				prevCB = v.colorBinds[id]
+			}
+			hadImage := prevSparse&sparseImage != 0
+			hadSVG := prevSparse&sparseSVG != 0
+			hadDraw := prevSparse&sparseDraw != 0
+			if v.hasEmittedOnce || prevSparse != 0 || n.InteractIdx != 0 || prevFlags&nodeFlagAnchor != 0 {
 				c.reusedChecks = append(c.reusedChecks, reusedVisCheck{
-					id:            id,
-					vis:           *v.vis(id),
-					sty:           *v.sty(id),
-					clip:          n.ClipMode,
-					corner:        n.CornerStyle,
-					dir:           n.Dir,
-					zorder:        n.ZOrder,
-					visFlags:      prevFlags & (nodeFlagCollapsed | nodeFlagHidden | nodeFlagFloat | nodeFlagPortal | nodeFlagAnchor),
-					layoutFlags:   prevFlags & (nodeFlagCollapsed | nodeFlagFloat | nodeFlagExplicitPos | nodeFlagPortal | nodeFlagAnchor),
-					hitFlags:      n.HitFlags,
-					hadInteract:   n.InteractIdx != 0,
-					hadImage:      hadImage,
-					hadSVG:        hadSVG,
-					hadDraw:       hadDraw,
+					id:          id,
+					vis:         *v.vis(id),
+					sty:         *v.sty(id),
+					colorBind:   prevCB,
+					clip:        n.ClipMode,
+					corner:      n.CornerStyle,
+					dir:         n.Dir,
+					zorder:      n.ZOrder,
+					visFlags:    prevFlags & (nodeFlagCollapsed | nodeFlagHidden | nodeFlagFloat | nodeFlagPortal | nodeFlagAnchor),
+					layoutFlags: prevFlags & (nodeFlagCollapsed | nodeFlagFloat | nodeFlagExplicitPos | nodeFlagPortal | nodeFlagAnchor),
+					prevSparse:  prevSparse,
+					hitFlags:    n.HitFlags,
+					hadInteract: n.InteractIdx != 0,
+					hadImage:    hadImage,
+					hadSVG:      hadSVG,
+					hadDraw:     hadDraw,
 				})
 			}
 			if v.hasEmittedOnce {
@@ -802,47 +798,42 @@ func (v *View) reconcileChild(parent NodeID, key NodeKey, kind nodeKind) (NodeID
 			if n.InteractIdx != 0 {
 				v.resetInteractForReuse(id)
 			}
-			if n.SparseMask != 0 {
-				if n.SparseMask&sparseTransform != 0 {
+			if prevSparse != 0 {
+				if prevSparse&sparseTransform != 0 {
 					if tr := v.transforms[id]; tr != nil {
 						*tr = transformNodeState{sx: 1, sy: 1}
 					}
 				}
-				if n.SparseMask&sparseDraw != 0 {
+				if prevSparse&sparseDraw != 0 {
 					if ds := v.draws[id]; ds != nil {
 						ds.fn, ds.overFn = nil, nil
 					}
 				}
-				if n.SparseMask&sparseFilter != 0 {
+				if prevSparse&sparseFilter != 0 {
 					if f, ok := v.filters[id]; ok {
 						f.filters, f.backdrop = f.filters[:0], f.backdrop[:0]
 						v.filters[id] = f
 					}
 				}
-				if n.SparseMask&sparseColorBind != 0 {
-					delSparse(v.colorBinds, id)
-					n.SparseMask &^= sparseColorBind
+				if prevSparse&sparseColorBind != 0 {
+					v.colorBinds[id] = colorBindNode{}
 				}
-				if n.SparseMask&sparseHoverChannel != 0 {
-					delSparse(v.hoverChannels, id)
-					n.SparseMask &^= sparseHoverChannel
+				if prevSparse&sparseAccessRel != 0 {
+					if r, ok := v.accessRels[id]; ok {
+						r.controls = r.controls[:0]
+						r.describedBy = r.describedBy[:0]
+						r.errorMessage = r.errorMessage[:0]
+						r.invalid = false
+						v.accessRels[id] = r
+					}
 				}
-				if hadImage {
-					delSparse(v.images, id)
-					n.SparseMask &^= sparseImage
+				if prevSparse&sparseGrid != 0 {
+					if g, ok := v.grids[id]; ok {
+						g.cols, g.rows, g.autoCol, g.autoRow = g.cols[:0], g.rows[:0], Track{}, Track{}
+						v.grids[id] = g
+					}
 				}
-				if hadSVG {
-					delSparse(v.svgs, id)
-					n.SparseMask &^= sparseSVG
-				}
-				if n.SparseMask&sparseDragSource != 0 {
-					delSparse(v.dragSources, id)
-					n.SparseMask &^= sparseDragSource
-				}
-				if hadDropTarget {
-					delSparse(v.dropTargets, id)
-					n.SparseMask &^= sparseDropTarget
-				}
+				n.SparseMask &= sparseNegZParent
 			}
 			if v.dev != nil && v.dev.callsitesEnabled.Load() && !v.hasNodeCallsite(id) {
 				v.captureNodeCallsite(id)

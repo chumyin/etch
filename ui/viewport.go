@@ -15,6 +15,13 @@ type ViewportSource interface {
 	Build(c *Ctx, index int)
 }
 
+// UniformViewportSource is optionally implemented by uniform-height ViewportSources
+// to enable O(1) window calculations without scanning all items.
+type UniformViewportSource interface {
+	ViewportSource
+	UniformExtent() float32
+}
+
 type fixedViewportSource struct {
 	count  int
 	height float32
@@ -23,6 +30,7 @@ type fixedViewportSource struct {
 
 func (f fixedViewportSource) Count() int                   { return f.count }
 func (f fixedViewportSource) EstimateExtent(_ int) float32 { return f.height }
+func (f fixedViewportSource) UniformExtent() float32       { return f.height }
 func (f fixedViewportSource) Build(c *Ctx, i int) {
 	if f.build != nil {
 		f.build(c, i)
@@ -39,8 +47,9 @@ func FixedViewportSource(count int, itemHeight float32, build func(*Ctx, int)) V
 
 // ViewportOpts configures overscan padding and scroll axis on ui.Viewport.
 type ViewportOpts struct {
-	Overscan  float32
-	KeyPrefix NodeKey
+	Overscan      float32
+	UniformExtent float32
+	KeyPrefix     NodeKey
 }
 
 type viewportNodeState struct {
@@ -92,7 +101,6 @@ func Viewport(c *Ctx, scroll *ScrollState, src ViewportSource, opts ...ViewportO
 	vp.scroll, vp.src, vp.opts = scroll, src, o
 
 	// Determine realized range from current scroll offset & viewport height.
-	count := src.Count()
 	vpH := max(v.box(h.id).Rect[3], float32(v.surf.DIPViewport().H))
 	if vpH <= 0 {
 		vpH = 600
@@ -104,21 +112,20 @@ func Viewport(c *Ctx, scroll *ScrollState, src ViewportSource, opts ...ViewportO
 	vp.vpW, vp.vpH = vpW, vpH
 	vp.effOverscan, vp.triggerPx, _ = viewportPrefetchPolicy(o.Overscan, vpH)
 	_, vp.scrollY = v.scrollOffsetForLayout(h.id)
-	_, _, _, _, totalH, avgH := computeViewportWindow(src, count, vp.scrollY, vpH, vp.effOverscan)
-	vp.totalH, vp.avgH = totalH, avgH
 
 	h.Body(func() {
 		ScopeWhen(c, true, func(sc *Ctx) {
 			vp.scopeID = sc.curScope
-			vp.start, vp.end, vp.prefixH, vp.suffixH, vp.totalH, vp.avgH = computeViewportWindow(vp.src, vp.src.Count(), vp.scrollY, vp.vpH, vp.effOverscan)
+			vp.start, vp.end, vp.prefixH, vp.suffixH, vp.totalH, vp.avgH = computeViewportWindow(vp.src, vp.src.Count(), vp.scrollY, vp.vpH, vp.effOverscan, vp.opts.UniformExtent)
 			Col(sc).Size(Fill, Hug).Body(func() {
 				if vp.prefixH > 0 {
 					Box(sc).H(Px(vp.prefixH))
 				}
 				for i := vp.start; i < vp.end; i++ {
 					idx := i
-					Key(sc, vp.opts.KeyPrefix^NodeKey(uint64(idx+1)), func() {
-						vp.src.Build(sc, idx)
+					itemKey := vp.opts.KeyPrefix ^ NodeKey(uint64(idx+1))
+					scopeWithNodeKey(sc, itemKey, false, func(ic *Ctx) {
+						vp.src.Build(ic, idx)
 					})
 				}
 				if vp.suffixH > 0 {
@@ -135,14 +142,17 @@ func Viewport(c *Ctx, scroll *ScrollState, src ViewportSource, opts ...ViewportO
 	return h
 }
 
-func computeViewportWindow(src ViewportSource, count int, scrollY, vpH, overscan float32) (start, end int, prefixH, suffixH, totalH, avgH float32) {
+func computeViewportWindow(src ViewportSource, count int, scrollY, vpH, overscan, uniformExtent float32) (start, end int, prefixH, suffixH, totalH, avgH float32) {
 	if count <= 0 || src == nil {
 		return 0, 0, 0, 0, 0, 24
 	}
-	// Sample uniform fast-path if EstimateExtent(0) == EstimateExtent(count-1) cleanly in O(1),
-	// preventing 1M-iteration linear scan on List1M!
-	h0 := max(src.EstimateExtent(0), 1)
-	if count > 256 && src.EstimateExtent(count/2) == h0 && src.EstimateExtent(count-1) == h0 {
+	if uniformExtent <= 0 {
+		if us, ok := src.(UniformViewportSource); ok {
+			uniformExtent = us.UniformExtent()
+		}
+	}
+	if uniformExtent > 0 {
+		h0 := max(uniformExtent, 1)
 		totalH = h0 * float32(count)
 		minY := max(scrollY-overscan, 0)
 		maxY := min(scrollY+vpH+overscan, totalH)
@@ -256,7 +266,7 @@ func (v *View) onViewportNeed(need rt.ViewportNeed) {
 	}
 	effOv, trigPx, guardOv := viewportPrefetchPolicy(vp.opts.Overscan, vp.vpH)
 	vp.effOverscan, vp.triggerPx = effOv, trigPx
-	start, end, _, _, _, _ := computeViewportWindow(vp.src, count, need.OffsetY, vp.vpH, guardOv)
+	start, end, _, _, _, _ := computeViewportWindow(vp.src, count, need.OffsetY, vp.vpH, guardOv, vp.opts.UniformExtent)
 	if start >= vp.start && end <= vp.end {
 		return
 	}

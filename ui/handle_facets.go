@@ -17,6 +17,7 @@ func (v *View) ensureTransform(id NodeID) *transformNodeState {
 	if v.transforms == nil {
 		v.transforms = make(map[NodeID]*transformNodeState, 8)
 	}
+	v.hdr(id).SparseMask |= sparseTransform
 	tr := v.transforms[id]
 	if tr == nil {
 		tr = &transformNodeState{sx: 1, sy: 1}
@@ -360,7 +361,7 @@ func (h Handle) Border(b Border) Handle {
 		v := h.c.v
 		setNodeSparse(v, h.id, sparseBorder, &v.borders, b)
 		v.vis(h.id).HasBorder = b.active()
-		v.markNodeDirty(h.id, nodeDirtyLayout)
+		v.markNodeDirty(h.id, nodeDirtyLayout|nodeDirtySubtreeEmit)
 	}
 	return h
 }

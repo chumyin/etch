@@ -57,15 +57,15 @@ func (v *View) layoutAll() {
 		}
 	}
 
+	if tsChanged {
+		v.lastTextScale = ts
+		v.invalidateTextCaches()
+	}
 	v.propagateDirtyBoundariesUp()
 	v.clearDirtyBoundaries()
 	if vpChanged {
 		v.lastResizeVP = geom.RectF{W: float64(w), H: float64(h)}
 		v.viewportResized = true
-	}
-	if tsChanged {
-		v.lastTextScale = ts
-		v.invalidateTextCaches()
 	}
 
 	v.clearDirtyCaches(v.rootNode)
@@ -79,11 +79,13 @@ func (v *View) layoutAll() {
 	v.deferScrollNode = 0
 	v.layoutNodeAt(v.rootNode, 0, 0, w, h, true, true, true, rootRTL)
 	v.deferClipActive = false
+	v.walkAbsAndVisible(v.rootNode, 0, 0, 0, 0, 0, 0, w, h, w, h)
+	if len(v.portals) > 0 {
+		v.resolvePortalFloats(w, h)
+	}
 	if len(v.anchors) > 0 {
 		v.resolveAnchors(w, h)
 	}
-	v.walkAbsAndVisible(v.rootNode, 0, 0, 0, 0, 0, 0, w, h, w, h)
-	v.applyStickyOffsets()
 	v.refreshOnLayoutNodes()
 	v.needsLayout.Store(false)
 	v.nonScopeLayoutDirty = false
@@ -91,15 +93,12 @@ func (v *View) layoutAll() {
 }
 
 func (v *View) finishLayoutPass(w, h float32) {
+	if len(v.portals) > 0 {
+		v.resolvePortalFloats(w, h)
+	}
 	if len(v.anchors) > 0 {
 		v.resolveAnchors(w, h)
-		for aid := range v.anchors {
-			if aid != 0 && int(aid) < v.nodeLen() && v.hdr(aid).isAlive() {
-				v.updateNodeSubtreeAbsAndVisible(aid, w, h)
-			}
-		}
 	}
-	v.applyStickyOffsets()
 	v.refreshOnLayoutNodes()
 	v.needsLayout.Store(false)
 	v.nonScopeLayoutDirty = false
@@ -110,7 +109,9 @@ func (v *View) clearDirtyCaches(id NodeID) {
 	if id == 0 || int(id) >= v.nodeLen() || v.hdr(id).Dirty&nodeDirtyAnyLayout == 0 {
 		return
 	}
-	v.cache(id).flags = 0
+	c := v.cache(id)
+	c.flags = 0
+	c.arrFlags = 0
 	v.hdr(id).Dirty |= nodeDirtyCacheCleared
 	for ch := v.hdr(id).FirstChild; ch != 0; ch = v.hdr(ch).NextSibling {
 		v.clearDirtyCaches(ch)
@@ -208,18 +209,10 @@ func (v *View) relayoutLocalSubtree(bid NodeID, vpW, vpH float32, allowFixed boo
 	c, st := v.cache(bid), v.sty(bid)
 	var availW, availH float32
 	var fw, fh, rtl bool
-	if c.flags&memoValid != 0 {
-		availW, availH, fw, fh, rtl = c.availW, c.availH, c.flags&memoForceW != 0, c.flags&memoForceH != 0, c.flags&memoRTL != 0
-		if !v.hdr(bid).isRelayoutBoundary() {
-			if v.isTransparentEmptyScope(bid) && (oldRect[2] > 0 || oldRect[3] > 0) {
-				return false
-			}
-			if fh && v.effectiveAxis(bid, 1).Kind == SizeAuto {
-				fh = false
-			}
-			if fw && v.effectiveAxis(bid, 0).Kind == SizeAuto {
-				fw = false
-			}
+	if c.arrFlags&memoValid != 0 {
+		availW, availH, fw, fh, rtl = c.arrAvailW, c.arrAvailH, c.arrFlags&memoForceW != 0, c.arrFlags&memoForceH != 0, c.arrFlags&memoRTL != 0
+		if !v.hdr(bid).isRelayoutBoundary() && v.isTransparentEmptyScope(bid) && (oldRect[2] > 0 || oldRect[3] > 0) {
+			return false
 		}
 	} else if allowFixed && st.W.Kind == SizeFixed && st.H.Kind == SizeFixed && st.Aspect == 0 &&
 		(st.W.Val == 0 || oldRect[2] > 0) && (st.H.Val == 0 || oldRect[3] > 0) {
@@ -235,6 +228,9 @@ func (v *View) relayoutLocalSubtree(bid NodeID, vpW, vpH float32, allowFixed boo
 	newRect := v.box(bid).Rect
 	v.box(bid).Rect[0], v.box(bid).Rect[1] = oldRect[0], oldRect[1]
 	if newRect[2] != oldRect[2] || newRect[3] != oldRect[3] {
+		v.hdr(bid).Dirty |= nodeDirtyLayout
+		c := v.cache(bid)
+		c.flags, c.arrFlags = 0, 0
 		for p := v.hdr(bid).Parent; p != 0 && int(p) < v.nodeLen(); p = v.hdr(p).Parent {
 			v.hdr(p).Dirty |= nodeDirtySubtreeLayout
 		}
@@ -319,7 +315,8 @@ func (v *View) tryDirtyBoundariesRelayout(vpW, vpH float32) bool {
 }
 
 func (v *View) storeMeasureCache(id NodeID, availW, availH, outW, outH, baseline float32, flags uint8) {
-	*v.cache(id) = measureCacheSlot{availW: availW, availH: availH, outW: outW, outH: outH, baseline: baseline, flags: flags}
+	c := v.cache(id)
+	c.availW, c.availH, c.outW, c.outH, c.baseline, c.flags = availW, availH, outW, outH, baseline, flags
 }
 
 func (v *View) isEmptyLayoutSpacer(id NodeID) bool {

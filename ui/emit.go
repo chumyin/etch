@@ -1043,7 +1043,7 @@ func (v *View) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 			ss.segValid, ss.segHasBounds = false, false
 		}
 	}
-	if hdr.Kind == nodeText && v.enc.CurrentSpan() == 0 && !ws.accessOn && !ws.devOn {
+	if !exiting && hdr.Kind == nodeText && hdr.SparseMask&sparseSticky == 0 && v.enc.CurrentSpan() == 0 && !ws.accessOn && !ws.devOn {
 		if tx := v.nodeText(id); v.isPureRetainedTextLeaf(id, st, vis, hdr, tx) {
 			v.childScopeCounter++
 			scCtx := v.captureSegEmitCtx(ws.snap, ws.scale, hasClip, clip, ws.dynamicXFDepth > 0)
@@ -1102,7 +1102,7 @@ func (v *View) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 			tx.segValid, tx.segHasBnds = false, false
 		}
 	}
-	if !exiting && hdr.Kind == nodeBox && v.enc.CurrentSpan() == 0 && !ws.accessOn && !ws.devOn {
+	if !exiting && hdr.Kind == nodeBox && hdr.SparseMask&sparseSticky == 0 && v.enc.CurrentSpan() == 0 && !ws.accessOn && !ws.devOn {
 		if ds := v.draws[id]; v.isPureRetainedDrawLeaf(id, st, vis, hdr, ds) {
 			v.childScopeCounter++
 			scCtx := v.captureSegEmitCtx(ws.snap, ws.scale, hasClip, clip, ws.dynamicXFDepth > 0)
@@ -1143,7 +1143,49 @@ func (v *View) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 	hdr.Flags |= nodeFlagEmitted
 	hdr.Dirty &^= nodeDirtySubtreeEmit | nodeDirtyEmitSelf
 
-	// 1. Optional Transform (static 2D/3D, animated Float channels, or FLIP).
+	// 1. Optional Sticky L1 Transform Clamp + Transform (static 2D/3D, animated Float channels, or FLIP).
+	pushedStickyXF := false
+	if hdr.SparseMask&sparseSticky != 0 {
+		if stickyOpts, okSticky := v.stickies[id]; okSticky {
+			scrollID, hasX, offX, minDX, maxDX, hasY, offY, minDY, maxDY := v.resolveStickyClamp(id, stickyOpts)
+			if scrollID != 0 && (hasX || hasY) {
+				if sNode := v.scrolls[scrollID]; sNode != nil {
+					sChX, sChY := ensureScrollChannels(v, scrollID, sNode)
+					if (hasX && sChX.Valid()) || (hasY && sChY.Valid()) {
+						pushedStickyXF = true
+						parXFIdx := v.enc.CurrentTransform()
+						sOX, sOY := v.scrollOffsetForLayout(scrollID)
+						var initDX, initDY, fX, fY float32
+						if hasX {
+							initDX = min(max(sOX+offX, minDX), maxDX)
+							fX = 1
+						}
+						if hasY {
+							initDY = min(max(sOY+offY, minDY), maxDY)
+							fY = 1
+						}
+						stickyT2 := scene.Transform2D{1, 0, 0, 1, initDX, initDY}
+						sxfIdx := v.enc.PushLocalTransform2D(stickyT2, false)
+						v.enc.PushDynamicScope(true, false)
+						ws.dynamicXFDepth++
+						v.enc.BindChannel(rt.ChannelBind{
+							TargetKind:    rt.TargetTransform2D,
+							HasSticky:     true,
+							Channel:       sChX,
+							ChannelY:      sChY,
+							TargetSlot:    uint32(sxfIdx),
+							ParentXF:      parXFIdx,
+							BaseTransform: scene.Transform2D{1, 0, 0, 1, 0, 0},
+							FromScalar:    [4]float32{offX, minDX, maxDX, fX},
+							ToScalar:      [4]float32{offY, minDY, maxDY, fY},
+							Bounds:        rect,
+							NodeID:        uint64(id),
+						})
+					}
+				}
+			}
+		}
+	}
 	pushedXF := false
 	pushedDynamicXF := false
 	var xfIdx uint16
@@ -1160,7 +1202,7 @@ func (v *View) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 	}
 	hasXF := tr != nil && (tr.hasMat4 || tr.tx != 0 || tr.ty != 0 || tr.hasScale || tr.hasRot || tr.chX.handle != 0 || tr.chY.handle != 0 || tr.chSX.handle != 0 || tr.chSY.handle != 0 || tr.chRot.handle != 0)
 	childHasClip, childClip := hasClip, clip
-	if hasXF || vis.HasFLIP {
+	if hasXF || vis.HasFLIP || pushedStickyXF {
 		childHasClip = false
 	} else if hasClip && !vis.HasExport && !st.HasScroll && hdr.Flags&(nodeFlagFloat|nodeFlagPortal|nodeFlagAnchor|nodeFlagViewport) == 0 && (!ws.accessOn || hdr.Flags&nodeFlagAccess == 0) && box.Rect[2] > 0 && box.Rect[3] > 0 {
 		pw, ph := float64(max(box.Rect[2], box.ContentW)), float64(max(box.Rect[3], box.ContentH))
@@ -1621,6 +1663,11 @@ func (v *View) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 			ws.dynamicXFDepth--
 			v.enc.PopDynamicScope(true, false)
 		}
+		v.enc.PopTransform()
+	}
+	if pushedStickyXF {
+		ws.dynamicXFDepth--
+		v.enc.PopDynamicScope(true, false)
 		v.enc.PopTransform()
 	}
 	return skipped

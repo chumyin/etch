@@ -69,6 +69,7 @@ type View struct {
 	images          map[NodeID]*imageNodeState
 	svgs            map[NodeID]*svgNodeState
 	scrolls         map[NodeID]*scrollNodeState
+	stickies        map[NodeID]StickyOpts
 	viewports       map[NodeID]*viewportNodeState
 	accesses        map[NodeID]Access
 	accessProviders map[NodeID]AccessProvider

@@ -74,6 +74,10 @@ func (v *View) clearSparseNodeState(id NodeID, mask uint32) {
 	if v.hdr(id).InteractIdx != 0 {
 		v.freeInteract(id)
 	}
+	v.clearSparseBits(id, mask)
+}
+
+func (v *View) clearSparseBits(id NodeID, mask uint32) {
 	if mask == 0 {
 		return
 	}
@@ -109,6 +113,7 @@ func (v *View) clearSparseNodeState(id NodeID, mask uint32) {
 	if mask&sparseDraw != 0 {
 		if ds := v.draws[id]; ds != nil && ds.segID != 0 && v.hasEmittedOnce {
 			v.deletedSegIDs = append(v.deletedSegIDs, ds.segID)
+			v.orderEmitDirty = true
 		}
 		delSparse(v.draws, id)
 	}
@@ -121,6 +126,9 @@ func (v *View) clearSparseNodeState(id NodeID, mask uint32) {
 	if mask&sparseScroll != 0 {
 		v.releaseScrollNodeChannels(id)
 		delSparse(v.scrolls, id)
+	}
+	if mask&sparseSticky != 0 {
+		delSparse(v.stickies, id)
 	}
 	if mask&sparseViewport != 0 {
 		delSparse(v.viewports, id)

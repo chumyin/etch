@@ -105,6 +105,10 @@ func (v *View) buildDirty() {
 func (v *View) runScopeBuild(c *Ctx, scID ScopeID, force bool) {
 	ss := &v.scopes[scID]
 	ss.dirty = false
+	ss.forDeferred = false
+	if ss.node != 0 {
+		v.hdr(ss.node).Flags &^= nodeFlagDeferredLayout
+	}
 	ss.readsViewport = false
 	ss.readsScale = false
 	ss.ctxReads = ss.ctxReads[:0]

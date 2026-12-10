@@ -67,6 +67,8 @@ func (v *View) realizeDeferredForScope(scID ScopeID) {
 	if !ss.alive || !ss.forDeferred || !ss.hasBuilder() || ss.node == 0 {
 		return
 	}
+	expectedH, expectedCross, hadDeferH := ss.forDeferH, ss.forDeferCross, ss.forDeferH > 0
+	parentSc := ss.parent
 	ss.forDeferred = false
 	id := ss.node
 	hasCtx := len(ss.inheritedCtx) > 0
@@ -86,12 +88,35 @@ func (v *View) realizeDeferredForScope(scID ScopeID) {
 	hdr.Dirty |= nodeDirtyLayout | nodeDirtySubtreeLayout | nodeDirtyEmitSelf | nodeDirtySubtreeEmit
 	v.propagateEmitDirtyUp(id)
 	v.orderEmitDirty = true
+
+	if hadDeferH && parentSc != 0 && int(parentSc) < len(v.scopes) && !v.scopes[parentSc].forHeterogeneous {
+		if h, cross, ok := v.probeUniformForItem(id); !ok || h != expectedH || cross != expectedCross {
+			v.scopes[parentSc].forHeterogeneous = true
+			if pNode := hdr.Parent; pNode != 0 && int(pNode) < v.nodeLen() {
+				for ch := v.hdr(pNode).FirstChild; ch != 0; ch = v.hdr(ch).NextSibling {
+					if cHdr := v.hdr(ch); cHdr.Kind == nodeScope && cHdr.OwnedScope != 0 && int(cHdr.OwnedScope) < len(v.scopes) && v.scopes[cHdr.OwnedScope].forDeferred {
+						v.realizeDeferredForScope(cHdr.OwnedScope)
+					}
+				}
+			}
+		}
+	}
 }
 
 // For renders each item in items inside its own keyed retained Scope, preserving
 // clean item subtrees across reorders, insertions, and filtering without re-executing
 // render. Per-item reactive updates should flow through State[T] or Context[T].
 func For[T any, K comparable](c *Ctx, items []T, keyFn func(T) K, render func(*Ctx, T)) {
+	forImpl(c, items, 0, keyFn, render)
+}
+
+// ForUniform renders each item with explicit uniform fixed height itemHeight, allowing
+// offscreen layout deferral without probing item heights heuristically.
+func ForUniform[T any, K comparable](c *Ctx, items []T, itemHeight float32, keyFn func(T) K, render func(*Ctx, T)) {
+	forImpl(c, items, itemHeight, keyFn, render)
+}
+
+func forImpl[T any, K comparable](c *Ctx, items []T, uniformH float32, keyFn func(T) K, render func(*Ctx, T)) {
 	if c == nil || c.v == nil || keyFn == nil || render == nil {
 		return
 	}
@@ -136,33 +161,55 @@ func For[T any, K comparable](c *Ctx, items []T, keyFn func(T) K, render func(*C
 		return b
 	}
 
-	var pathHash uint64
-	if len(c.buildFrames) > 0 {
-		pathHash = c.buildFrames[len(c.buildFrames)-1].pathHash
-	}
-	if pathHash == 0 {
-		pathHash = uint64(parentScope)
-	}
 	lazyEligible := len(items) >= 32 && v.canLazyForParent(parentNode)
 	var lazyReady bool
 	var lazyH float32
 	var lazyCross Size
+	probeCount := 0
+	probeMatch := true
+	if uniformH > 0 && lazyEligible {
+		lazyReady = true
+		lazyH = uniformH
+		lazyCross = Fill
+	} else if lazyEligible && !v.scopes[parentScope].forHeterogeneous {
+		probeCount = min(len(items), 4)
+	}
+	checkProbe := func(i int, id NodeID) {
+		if uniformH > 0 || !lazyEligible || !probeMatch || i >= probeCount {
+			return
+		}
+		h, cross, ok := v.probeUniformForItem(id)
+		if !ok {
+			probeMatch = false
+			return
+		}
+		if i == 0 {
+			lazyH, lazyCross = h, cross
+		} else if h != lazyH || cross != lazyCross {
+			probeMatch = false
+		}
+		if i == probeCount-1 && probeMatch {
+			lazyReady = true
+		}
+	}
 	if len(items) >= 32 {
 		estPerItem := 4
-		if lazyEligible {
+		if lazyEligible && (uniformH > 0 || !v.scopes[parentScope].forHeterogeneous) {
 			estPerItem = 1
 		}
 		v.reserveNodesAndScopes(len(items), estPerItem)
 	}
 	for i := range items {
 		item := items[i]
-		nk := derivePathComparableKey(pathHash, keyFn(item))
+		nk := derivePathComparableKey(fnvOffset64, keyFn(item))
 		id, _ := v.reconcileChild(parentNode, nk, nodeScope)
 		n := v.hdr(id)
+		resolvedKey := n.Key
 
 		scID := n.OwnedScope
 		if scID != 0 && int(scID) < len(v.scopes) && v.scopes[scID].alive {
 			ss := &v.scopes[scID]
+			ss.key = resolvedKey
 			box, ok := ss.forBox.(*forItemBox[T])
 			if !ok {
 				box = allocBox(len(items)-i, item)
@@ -176,7 +223,7 @@ func For[T any, K comparable](c *Ctx, items []T, keyFn func(T) K, render func(*C
 				ss.forRun = getForRun()
 				ss.fn = nil
 				ss.inheritedCtx = append(ss.inheritedCtx[:0], ctxStack...)
-				if i > 0 && lazyReady {
+				if lazyReady && i >= probeCount {
 					ss.forDeferH = lazyH
 					ss.forDeferCross = lazyCross
 					ss.dirty = true
@@ -187,18 +234,24 @@ func For[T any, K comparable](c *Ctx, items []T, keyFn func(T) K, render func(*C
 				ss.dirty = true
 				v.hdr(id).Flags &^= nodeFlagDeferredLayout
 				v.runScopeBuild(c, scID, false)
-				if i == 0 && lazyEligible {
-					lazyH, lazyCross, lazyReady = v.probeUniformForItem(id)
-				}
+				checkProbe(i, id)
 				continue
 			}
 			if !ss.dirty && !force && !contextsChangedForScope(ss, ctxStack) {
+				ss.forRun = getForRun()
+				ss.fn = nil
+				if len(ss.ctxReads) > 0 || len(ss.ctxSubtreeReads) > 0 {
+					for _, kid := range ss.ctxReads {
+						c.recordContextRead(kid)
+					}
+					for _, kid := range ss.ctxSubtreeReads {
+						propagateContextSubtreeRead(v, c.curScope, kid)
+					}
+				}
 				if len(ss.inheritedCtx) > 0 || len(ctxStack) > 0 {
 					ss.inheritedCtx = append(ss.inheritedCtx[:0], ctxStack...)
 				}
-				if i == 0 && lazyEligible && !lazyReady {
-					lazyH, lazyCross, lazyReady = v.probeUniformForItem(id)
-				}
+				checkProbe(i, id)
 				continue
 			}
 			ss.forRun = getForRun()
@@ -208,9 +261,7 @@ func For[T any, K comparable](c *Ctx, items []T, keyFn func(T) K, render func(*C
 			}
 			ss.inheritedCtx = append(ss.inheritedCtx[:0], ctxStack...)
 			v.runScopeBuild(c, scID, false)
-			if i == 0 && lazyEligible {
-				lazyH, lazyCross, lazyReady = v.probeUniformForItem(id)
-			}
+			checkProbe(i, id)
 			continue
 		}
 
@@ -224,7 +275,7 @@ func For[T any, K comparable](c *Ctx, items []T, keyFn func(T) K, render func(*C
 		if int(parentScope) < len(v.scopes) {
 			ss.depth = v.scopes[parentScope].depth + 1
 		}
-		ss.key = nk
+		ss.key = resolvedKey
 		if len(ctxStack) > 0 {
 			ss.inheritedCtx = append(ss.inheritedCtx[:0], ctxStack...)
 		}
@@ -232,7 +283,7 @@ func For[T any, K comparable](c *Ctx, items []T, keyFn func(T) K, render func(*C
 		ss.forBox = box
 		ss.forRun = getForRun()
 		ss.fn = nil
-		if i > 0 && lazyReady {
+		if lazyReady && i >= probeCount {
 			ss.forDeferred = true
 			ss.forDeferH = lazyH
 			ss.forDeferCross = lazyCross
@@ -240,8 +291,6 @@ func For[T any, K comparable](c *Ctx, items []T, keyFn func(T) K, render func(*C
 			continue
 		}
 		v.runScopeBuild(c, scID, false)
-		if i == 0 && lazyEligible {
-			lazyH, lazyCross, lazyReady = v.probeUniformForItem(id)
-		}
+		checkProbe(i, id)
 	}
 }

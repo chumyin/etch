@@ -187,10 +187,13 @@ func (v *View) layoutLinear(parent NodeID, horizontal, rtl bool, insets Edge, in
 		if startCh == 0 {
 			return prefixPos - startMain, maxCross, outBaseline, hasFloat
 		}
-		if prefixVis > 0 {
-			tailStartMain = prefixPos + gap
-			tailAvailMain = availMain - (prefixPos - startMain) - gap
-		}
+		startCh = hdr.FirstChild
+		prefixVis = 0
+		tailStartMain = startMain
+		tailAvailMain = availMain
+		maxCross = 0
+		outBaseline = 0
+		hasFloat = false
 	} else if !rtl && hdr.FirstChild == 0 {
 		return 0, 0, 0, false
 	}

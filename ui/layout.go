@@ -228,9 +228,9 @@ func (v *View) layoutNodeAt(id NodeID, x, y, availW, availH float32, forceW, for
 
 	if hdr.Dirty&nodeDirtyAnyLayout == 0 && hdr.Flags&nodeFlagSubtreeDeferred == 0 {
 		c := v.cache(id)
-		if c.flags&memoValid != 0 && c.availW == availW && c.availH == availH &&
-			(c.flags&memoForceW != 0) == forceW && (c.flags&memoForceH != 0) == forceH &&
-			(c.flags&memoRTL != 0) == rtl {
+		if c.arrFlags&memoValid != 0 && c.arrAvailW == availW && c.arrAvailH == availH &&
+			(c.arrFlags&memoForceW != 0) == forceW && (c.arrFlags&memoForceH != 0) == forceH &&
+			(c.arrFlags&memoRTL != 0) == rtl {
 			v.setNodeRectLayout(id, x, y, v.box(id).Rect[2], v.box(id).Rect[3], markPosDirty)
 			return
 		}
@@ -392,7 +392,8 @@ func (v *View) layoutNodeAt(id NodeID, x, y, availW, availH float32, forceW, for
 	if rtl {
 		mf |= memoRTL
 	}
-	*v.cache(id) = measureCacheSlot{availW: availW, availH: availH, outW: box.Rect[2], outH: box.Rect[3], baseline: baseline, flags: mf}
+	c := v.cache(id)
+	c.arrAvailW, c.arrAvailH, c.arrFlags = availW, availH, mf
 }
 
 func (v *View) layoutBoxOrStack(
