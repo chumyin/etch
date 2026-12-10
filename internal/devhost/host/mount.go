@@ -1,6 +1,7 @@
 package host
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -20,77 +21,44 @@ type mountAsyncTask struct {
 	onDone func()
 }
 
+// hostDevClient dispatches DevTools Store commands directly in-process via ctlSrv.ExecCommand,
+// eliminating loopback TCP socket contention and main-thread socket deadlocks.
 type hostDevClient struct {
-	h   *Host
-	mu  sync.Mutex
-	cli *ctl.Client
-}
-
-func (c *hostDevClient) client() (*ctl.Client, error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.cli != nil {
-		return c.cli, nil
-	}
-	addr := ""
-	if c.h != nil {
-		addr = c.h.CtlAddr()
-	}
-	if addr == "" {
-		return nil, errors.New("devtools: host ctl address not configured")
-	}
-	cl, err := ctl.Dial(addr)
-	if err != nil {
-		return nil, err
-	}
-	c.cli = cl
-	return cl, nil
-}
-
-func (c *hostDevClient) reset() {
-	c.mu.Lock()
-	if c.cli != nil {
-		_ = c.cli.Close()
-		c.cli = nil
-	}
-	c.mu.Unlock()
+	h *Host
 }
 
 func (c *hostDevClient) Command(cmdLine string) (ctl.Response, error) {
-	cl, err := c.client()
-	if err != nil {
-		return ctl.Response{}, err
+	if c == nil || c.h == nil || c.h.ctlSrv == nil {
+		return ctl.Response{}, errors.New("devtools: host ctl server unavailable")
 	}
-	resp, err := cl.Command(cmdLine)
-	if err != nil {
-		c.reset()
-	}
-	return resp, err
+	return c.h.ctlSrv.ExecCommand(cmdLine), nil
 }
 
 func (c *hostDevClient) DoJSON(cmdLine string, dst any) error {
-	cl, err := c.client()
+	resp, err := c.Command(cmdLine)
 	if err != nil {
 		return err
 	}
-	if err := cl.DoJSON(cmdLine, dst); err != nil {
-		c.reset()
-		return err
+	if !resp.OK {
+		if resp.Error != "" {
+			return errors.New(resp.Error)
+		}
+		return errors.New("ctl: command failed")
+	}
+	if dst != nil && len(resp.Data) > 0 {
+		return json.Unmarshal(resp.Data, dst)
 	}
 	return nil
 }
 
 func (c *hostDevClient) Capabilities() (ctl.Capabilities, error) {
-	if c.h != nil && c.h.bridge != nil {
+	if c != nil && c.h != nil && c.h.bridge != nil {
 		return c.h.bridge.capabilities(), nil
 	}
 	return ctl.Capabilities{LiveHost: true}, nil
 }
 
-func (c *hostDevClient) Close() error {
-	c.reset()
-	return nil
-}
+func (c *hostDevClient) Close() error { return nil }
 
 type mountManager struct {
 	h      *Host
@@ -107,19 +75,19 @@ type mountManager struct {
 	closedAtomic atomic.Bool
 	asyncMu      sync.Mutex
 	asyncQueue   []mountAsyncTask
+	closed       bool
 
-	// External DevTools window state (guarded by mainMu).
-	mainMu   sync.Mutex
-	winGen   atomic.Uint64
-	devWin   driver.Window
-	devView  *ui.View
-	devSW    gpu.Renderer
-	devPix   []byte
-	devConn  *content.Conn
-	tracker  *driver.CompanionTracker
-	customW  bool
-	customH  bool
-	closed   bool
+	// External DevTools window state — strictly OS main-thread owned (zero mainMu locks).
+	winGen  atomic.Uint64
+	devWin  driver.Window
+	devView *ui.View
+	devSW   gpu.Renderer
+	devPix  []byte
+	devBGRA []byte
+	devConn *content.Conn
+	tracker *driver.CompanionTracker
+	customW bool
+	customH bool
 }
 
 func newMountManager(h *Host) *mountManager {
@@ -284,8 +252,9 @@ func (m *mountManager) runWorker() {
 
 			if mask := m.pendingMask.Swap(0); mask != 0 && m.st != nil {
 				didWork = true
-				m.st.RefreshMask(mask)
-				m.pokeDevToolsUI()
+				// Refresh synchronously first so Store data is populated BEFORE poking UI on main thread.
+				m.st.RefreshMaskSync(mask)
+				m.postPokeAfterRefresh()
 			}
 			if !didWork {
 				break
@@ -294,20 +263,22 @@ func (m *mountManager) runWorker() {
 	}
 }
 
-func (m *mountManager) pokeDevToolsUI() {
+func (m *mountManager) postPokeAfterRefresh() {
 	if m == nil || m.h == nil {
 		return
 	}
 	m.h.scheduleOverlayComposite()
 	m.h.postMain(func() {
-		m.mainMu.Lock()
-		view := m.devView
-		win := m.devWin
-		m.mainMu.Unlock()
-		if view != nil {
-			view.RebuildFrame()
-			if win != nil {
-				if surf := win.Surface(); surf != nil {
+		if m.closedAtomic.Load() {
+			return
+		}
+		if m.st != nil {
+			m.st.Bump()
+		}
+		if m.devView != nil {
+			m.devView.RebuildFrame()
+			if m.devWin != nil {
+				if surf := m.devWin.Surface(); surf != nil {
 					surf.RequestFrame(driver.FrameImmediate)
 				}
 			}
@@ -423,34 +394,46 @@ func (m *mountManager) SetConfig(req ctl.MountConfig) (ctl.MountConfig, error) {
 	if norm.Open {
 		m.ScheduleRefresh(devtools.RefreshMaskTab)
 	}
-	if m.h != nil {
-		if m.h.cfg.Backend != nil {
-			m.h.postMain(func() {
-				m.applyEffectiveOnMain(norm)
-			})
-		}
+	if m.h != nil && m.h.cfg.Backend != nil {
+		m.h.postMain(func() {
+			m.applyEffectiveOnMain(norm)
+		})
 	}
 	return norm, nil
+}
+
+func (m *mountManager) stopWorker() {
+	if m == nil {
+		return
+	}
+	m.mu.Lock()
+	if !m.closed {
+		m.closed = true
+	}
+	m.mu.Unlock()
+	if m.closedAtomic.CompareAndSwap(false, true) {
+		close(m.workerStop)
+	}
+}
+
+func (m *mountManager) destroyOnMain() {
+	if m == nil {
+		return
+	}
+	m.stopWorker()
+	m.closeExternalWindowOnMain()
+	if m.cli != nil {
+		_ = m.cli.Close()
+	}
 }
 
 func (m *mountManager) Destroy() {
 	if m == nil {
 		return
 	}
-	m.mu.Lock()
-	if m.closed {
-		m.mu.Unlock()
-		return
-	}
-	m.closed = true
-	m.mu.Unlock()
-	if m.closedAtomic.CompareAndSwap(false, true) {
-		close(m.workerStop)
-	}
+	m.stopWorker()
 	if m.h != nil && m.h.cfg.Backend != nil {
-		if !m.h.runOnMainSafe(m.closeExternalWindowOnMain) {
-			m.closeExternalWindowOnMain()
-		}
+		_ = m.h.runOnMainSafe(m.closeExternalWindowOnMain)
 	} else {
 		m.closeExternalWindowOnMain()
 	}

@@ -1,11 +1,13 @@
 package host
 
 import (
+	"math"
 	"sync"
 	"time"
 
 	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/gfx/gpu"
+	"github.com/ekesti/etch/gfx/scene"
 	"github.com/ekesti/etch/internal/devhost/devtools"
 	"github.com/ekesti/etch/internal/gpu/metal"
 	"github.com/ekesti/etch/internal/gpu/software"
@@ -133,14 +135,14 @@ type Overlay struct {
 	errScroll    *ui.ScrollState
 	dockState    *ui.State[kitoverlay.DockState]
 
-	// renderMu guards the L2/L3 overlay runtime (offscreenR, view, renderSnap, renderStore).
-	// Strict lock order: renderMu -> mu (never acquire renderMu while holding mu).
-	renderMu    sync.Mutex
-	renderSnap  overlayRenderSnap
-	renderStore *devtools.Store
-	lastSnap    overlayRenderSnap
-	hasLastSnap bool
-	lastStepAt  time.Time
+	// Main-thread-only overlay render/dispatch state (zero locking required).
+	renderSnap      overlayRenderSnap
+	renderStore     *devtools.Store
+	lastSnap        overlayRenderSnap
+	hasLastSnap     bool
+	lastStepAt      time.Time
+	lastTexRendered bool
+	lastRendered    bool
 }
 
 // NewOverlay constructs an Overlay controller. Underlying UI/GPU resources allocate lazily
@@ -501,12 +503,11 @@ func (o *Overlay) ensureRuntimeLocked(lw, lh int, scale float32, preferMetal boo
 }
 
 // Render steps the headless Overlay ui.View and draws to its isolated offscreen renderer.
+// Main thread only.
 func (o *Overlay) Render(lw, lh int, scale float32, preferMetal bool, now time.Time) bool {
 	if o == nil {
 		return false
 	}
-	o.renderMu.Lock()
-	defer o.renderMu.Unlock()
 
 	o.mu.Lock()
 	if !o.activeLocked(now) {
@@ -537,32 +538,95 @@ func (o *Overlay) Render(lw, lh int, scale float32, preferMetal bool, now time.T
 		}
 	}
 	o.lastStepAt = now
-	_, _ = o.view.StepFrame(dt, now.Sub(o.baseTime))
+	stepRendered, _ := o.view.StepFrame(dt, now.Sub(o.baseTime))
+	o.lastRendered = changed || stepRendered
 	return true
 }
 
+// LastRenderChanged reports whether the most recent Render call modified overlay pixels.
+// Main thread only.
+func (o *Overlay) LastRenderChanged() bool {
+	return o != nil && o.lastRendered
+}
+
+// AppendContentBounds appends conservative DIP damage rectangles covering visible overlay
+// widgets/highlights so Host compositing preserves Process B partial damage. Main thread only.
+func (o *Overlay) AppendContentBounds(dst []geom.RectF) []geom.RectF {
+	if o == nil || o.view == nil || o.view.Surface() == nil {
+		return dst
+	}
+	ws := o.view.Surface().WorkScene()
+	if len(ws.Items) == 0 {
+		return dst
+	}
+	var union geom.RectF
+	hasUnion := false
+	for i := range ws.Items {
+		it := ws.Items[i]
+		if it.Geom[2] <= 0 || it.Geom[3] <= 0 {
+			continue
+		}
+		lr := geom.RectF{X: float64(it.Geom[0]), Y: float64(it.Geom[1]), W: float64(it.Geom[2]), H: float64(it.Geom[3])}
+		xfIdx, _ := scene.UnpackXFFlags(it.XFFlags)
+		wr := lr
+		if int(xfIdx) < len(ws.Transforms) {
+			if proj, ok := scene.ProjectRectH(ws.Transforms[xfIdx], lr); ok {
+				wr = proj
+			}
+		}
+		wr = geom.RectF{
+			X: math.Floor(wr.X) - 2,
+			Y: math.Floor(wr.Y) - 2,
+			W: math.Ceil(wr.X+wr.W) - math.Floor(wr.X) + 4,
+			H: math.Ceil(wr.Y+wr.H) - math.Floor(wr.Y) + 4,
+		}
+		if wr.W <= 0 || wr.H <= 0 {
+			continue
+		}
+		if !hasUnion {
+			union = wr
+			hasUnion = true
+		} else {
+			x0 := min(union.X, wr.X)
+			y0 := min(union.Y, wr.Y)
+			x1 := max(union.X+union.W, wr.X+wr.W)
+			y1 := max(union.Y+union.H, wr.Y+wr.H)
+			// Emit separate rect if union would swallow too much dead space across corners.
+			mergedArea := (x1 - x0) * (y1 - y0)
+			sumArea := union.W*union.H + wr.W*wr.H
+			if mergedArea > sumArea*2.5 {
+				dst = append(dst, union)
+				union = wr
+			} else {
+				union = geom.RectF{X: x0, Y: y0, W: x1 - x0, H: y1 - y0}
+			}
+		}
+	}
+	if hasUnion {
+		dst = append(dst, union)
+	}
+	return dst
+}
+
 // ExportTexture returns the offscreen Metal/IOSurface texture descriptor when available.
+// Main thread only.
 func (o *Overlay) ExportTexture() (gpu.ExternalTextureDesc, bool) {
 	if o == nil {
 		return gpu.ExternalTextureDesc{}, false
 	}
-	o.renderMu.Lock()
-	r := o.offscreenR
-	o.renderMu.Unlock()
-	if exp, ok := r.(gpu.OffscreenTargetExporter); ok {
+	if exp, ok := o.offscreenR.(gpu.OffscreenTargetExporter); ok {
 		return exp.ExportOffscreenTexture()
 	}
 	return gpu.ExternalTextureDesc{}, false
 }
 
 // ReadbackPixels reads back RGBA8 premultiplied overlay pixels into dst when supported.
+// Main thread only.
 func (o *Overlay) ReadbackPixels(dst []byte) (pix []byte, stride, w, h int, ok bool) {
 	if o == nil {
 		return nil, 0, 0, 0, false
 	}
-	o.renderMu.Lock()
 	r, pxW, pxH := o.offscreenR, o.offW, o.offH
-	o.renderMu.Unlock()
 	rr, isRR := r.(gpu.ReadbackRenderer)
 	if !isRR || pxW <= 0 || pxH <= 0 {
 		return nil, 0, 0, 0, false
@@ -581,12 +645,12 @@ func (o *Overlay) ReadbackPixels(dst []byte) (pix []byte, stride, w, h int, ok b
 
 // RouteEvent delivers host surface events to interactive Overlay elements (Pill 2.0,
 // Error Card, In-Window Drawer) and passes canvas events cleanly through to Process B.
+// Main thread only.
 func (o *Overlay) RouteEvent(ev driver.SurfaceEvent) bool {
 	if o == nil {
 		return false
 	}
 	now := o.nowFn()
-	o.renderMu.Lock()
 	o.mu.Lock()
 	active := o.activeLocked(now)
 	mode := o.mode
@@ -597,12 +661,17 @@ func (o *Overlay) RouteEvent(ev driver.SurfaceEvent) bool {
 	view := o.view
 
 	if !active || view == nil {
-		o.renderMu.Unlock()
+		return false
+	}
+	switch ev.Kind {
+	case input.PointerDown, input.PointerMove, input.PointerUp, input.PointerCancel, input.PointerScroll,
+		input.KeyPressed, input.KeyReleased, input.TextInput, input.TextComposition:
+	default:
+		// Never swallow lifecycle/pacing/drag events (e.g. SurfaceFrame, SurfaceResize, DataDrag*).
 		return false
 	}
 	if mode == OverlayError {
 		if ev.Kind == input.KeyPressed && ev.Key == input.KeyEscape {
-			o.renderMu.Unlock()
 			o.triggerDismiss()
 			return true
 		}
@@ -611,13 +680,11 @@ func (o *Overlay) RouteEvent(ev driver.SurfaceEvent) bool {
 		o.mu.Unlock()
 		view.DispatchEvent(ev)
 		actions := o.takePendingRouteActionsLocked()
-		o.renderMu.Unlock()
 		o.notifyDirty()
 		runActions(actions)
 		return true
 	}
 	if scrubActive && ev.Kind == input.KeyPressed && ev.Key == input.KeyEscape {
-		o.renderMu.Unlock()
 		if onExitScrub != nil {
 			onExitScrub()
 		}
@@ -628,7 +695,6 @@ func (o *Overlay) RouteEvent(ev driver.SurfaceEvent) bool {
 	case input.PointerDown, input.PointerMove, input.PointerUp, input.PointerCancel, input.PointerScroll:
 		surf := view.Surface()
 		if surf == nil {
-			o.renderMu.Unlock()
 			return false
 		}
 		if surf.Router().Captured() != 0 {
@@ -637,7 +703,6 @@ func (o *Overlay) RouteEvent(ev driver.SurfaceEvent) bool {
 			o.mu.Unlock()
 			view.DispatchEvent(ev)
 			actions := o.takePendingRouteActionsLocked()
-			o.renderMu.Unlock()
 			o.notifyDirty()
 			runActions(actions)
 			return true
@@ -649,7 +714,6 @@ func (o *Overlay) RouteEvent(ev driver.SurfaceEvent) bool {
 			o.mu.Unlock()
 			out := view.DispatchEvent(ev)
 			actions := o.takePendingRouteActionsLocked()
-			o.renderMu.Unlock()
 			if out != input.OutcomeIgnored || ev.Kind != input.PointerMove || len(actions) > 0 {
 				o.notifyDirty()
 				runActions(actions)
@@ -657,16 +721,13 @@ func (o *Overlay) RouteEvent(ev driver.SurfaceEvent) bool {
 			}
 			return false
 		}
-		o.renderMu.Unlock()
 		return false
 	case input.KeyPressed, input.KeyReleased, input.TextInput, input.TextComposition:
 		if !inWindowOpen {
-			o.renderMu.Unlock()
 			return false
 		}
 		surf := view.Surface()
 		if surf == nil || (surf.Router().Focused() == 0 && !view.FocusTakesText()) {
-			o.renderMu.Unlock()
 			return false
 		}
 		o.mu.Lock()
@@ -674,12 +735,10 @@ func (o *Overlay) RouteEvent(ev driver.SurfaceEvent) bool {
 		o.mu.Unlock()
 		view.DispatchEvent(ev)
 		actions := o.takePendingRouteActionsLocked()
-		o.renderMu.Unlock()
 		o.notifyDirty()
 		runActions(actions)
 		return true
 	default:
-		o.renderMu.Unlock()
 		return false
 	}
 }
@@ -715,15 +774,14 @@ func (o *Overlay) invokeAction(fn func()) {
 	fn()
 }
 
+// Destroy tears down the offscreen Overlay view and renderer. Main thread only.
 func (o *Overlay) Destroy() {
 	if o == nil {
 		return
 	}
-	o.renderMu.Lock()
 	o.mu.Lock()
 	if o.closed {
 		o.mu.Unlock()
-		o.renderMu.Unlock()
 		return
 	}
 	o.closed = true
@@ -733,7 +791,6 @@ func (o *Overlay) Destroy() {
 	r := o.offscreenR
 	o.view = nil
 	o.offscreenR = nil
-	o.renderMu.Unlock()
 
 	if view != nil {
 		view.Detach()

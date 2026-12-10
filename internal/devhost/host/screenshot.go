@@ -81,15 +81,7 @@ func (b *ctlBridge) handleScreenshot(args []string, rawArgs string) (any, error)
 		nodeBounds = &rect
 	}
 
-	var (
-		capData hostScreenshotCapture
-		capErr  error
-	)
-	if !b.h.runOnMainSafe(func() {
-		capData, capErr = b.h.captureScreenshotPixels()
-	}) {
-		return nil, errors.New("screenshot: main thread timed out")
-	}
+	capData, capErr := b.h.captureScreenshotPixels()
 	if capErr != nil {
 		return nil, capErr
 	}
@@ -150,57 +142,74 @@ func (b *ctlBridge) handleScreenshot(args []string, rawArgs string) (any, error)
 }
 
 func (h *Host) captureScreenshotPixels() (hostScreenshotCapture, error) {
-	h.mu.Lock()
-	hasPkt := h.hasPkt
-	var pkt proto.FramePacket
-	if hasPkt {
-		deepCopyFramePacket(&pkt, &h.curPkt)
+	type mainSnap struct {
+		direct   hostScreenshotCapture
+		hasPix   bool
+		hasPkt   bool
+		pkt      proto.FramePacket
+		res      gpu.Resources
 	}
-	pix := append([]byte(nil), h.lastPix...)
-	stride, w, ht, scale := h.lastStride, h.lastW, h.lastH, h.lastScale
-	res := h.res
-	backend := "software"
-	if h.renderer != nil {
-		switch h.renderer.Caps().Backend {
-		case gpu.BackendMetal:
-			backend = "metal"
-		case gpu.BackendVulkan:
-			backend = "vulkan"
-		case gpu.BackendD3D12:
-			backend = "d3d12"
+	snap, ok := runOnMainResult(h, func() mainSnap {
+		var out mainSnap
+		backend := "software"
+		if h.renderer != nil {
+			switch h.renderer.Caps().Backend {
+			case gpu.BackendMetal:
+				backend = "metal"
+			case gpu.BackendVulkan:
+				backend = "vulkan"
+			case gpu.BackendD3D12:
+				backend = "d3d12"
+			}
 		}
+		if len(h.lastPix) > 0 && h.lastW > 0 && h.lastH > 0 && len(h.lastPix) >= (h.lastH-1)*max(h.lastStride, h.lastW*4)+h.lastW*4 {
+			out.hasPix = true
+			out.direct = hostScreenshotCapture{
+				rgba:    append([]byte(nil), h.lastPix...),
+				stride:  max(h.lastStride, h.lastW*4),
+				fullW:   h.lastW,
+				fullH:   h.lastH,
+				scale:   posScale(h.lastScale),
+				backend: backend,
+				seq:     h.curPkt.Header.FrameSeq,
+			}
+			return out
+		}
+		if h.hasPkt {
+			out.hasPkt = true
+			deepCopyFramePacket(&out.pkt, &h.curPkt)
+			out.res = h.cloneResourcesOnMain()
+		}
+		return out
+	})
+	if !ok {
+		return hostScreenshotCapture{}, errors.New("screenshot: main thread timed out")
 	}
-	h.mu.Unlock()
-
-	if len(pix) > 0 && w > 0 && ht > 0 && len(pix) >= (ht-1)*max(stride, w*4)+w*4 {
-		return hostScreenshotCapture{
-			rgba:    pix,
-			stride:  max(stride, w*4),
-			fullW:   w,
-			fullH:   ht,
-			scale:   posScale(scale),
-			backend: backend,
-			seq:     pkt.Header.FrameSeq,
-		}, nil
+	if snap.hasPix {
+		return snap.direct, nil
 	}
-	if !hasPkt {
+	if snap.res.Textures != nil {
+		defer snap.res.Textures.Close()
+	}
+	if !snap.hasPkt {
 		return hostScreenshotCapture{}, errors.New("screenshot: no frame rendered yet")
 	}
 
-	sc := posScale(pkt.Scene.Scale)
-	pw := max(int(math.Ceil(float64(pkt.Scene.LayoutWidth*sc))), 1)
-	ph := max(int(math.Ceil(float64(pkt.Scene.LayoutHeight*sc))), 1)
+	// Render software oracle fallback strictly off the OS main thread on cloned resources.
+	sc := posScale(snap.pkt.Scene.Scale)
+	pw := max(int(math.Ceil(float64(snap.pkt.Scene.LayoutWidth*sc))), 1)
+	ph := max(int(math.Ceil(float64(snap.pkt.Scene.LayoutHeight*sc))), 1)
 	sr := software.NewRenderer(pw, ph, sc)
 	defer sr.Destroy()
 	var plan gpu.RDGPlan
 	var rdg gpu.RDGCompiler
-	rdg.Compile(&pkt.Scene, sr.Caps(), scene.CullCPU, geom.RectF{W: float64(pkt.Scene.LayoutWidth), H: float64(pkt.Scene.LayoutHeight)}, &plan)
-	if _, err := sr.Render(&pkt.Scene, &plan, res); err != nil {
+	rdg.Compile(&snap.pkt.Scene, sr.Caps(), scene.CullCPU, geom.RectF{W: float64(snap.pkt.Scene.LayoutWidth), H: float64(snap.pkt.Scene.LayoutHeight)}, &plan)
+	if _, err := sr.Render(&snap.pkt.Scene, &plan, snap.res); err != nil {
 		return hostScreenshotCapture{}, err
 	}
 	buf := make([]byte, pw*ph*4)
-	st, rw, rh, ok := sr.Readback(buf)
-	if !ok {
+	st, rw, rh, readOK := sr.Readback(buf)
+	if !readOK {
 		return hostScreenshotCapture{}, errors.New("screenshot: software readback failed")
 	}
 	return hostScreenshotCapture{
@@ -210,7 +219,7 @@ func (h *Host) captureScreenshotPixels() (hostScreenshotCapture, error) {
 		fullH:   rh,
 		scale:   sc,
 		backend: "software",
-		seq:     pkt.Header.FrameSeq,
+		seq:     snap.pkt.Header.FrameSeq,
 	}, nil
 }
 

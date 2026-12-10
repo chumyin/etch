@@ -147,6 +147,15 @@ func (x *xrayStore) clear() {
 	x.mu.Unlock()
 }
 
+func (x *xrayStore) resetForReload() {
+	if x == nil {
+		return
+	}
+	x.lastAutoJankNS.Store(0)
+	x.clear()
+	x.userCleared.Store(false)
+}
+
 func (x *xrayStore) findSlotLocked(id uint64) (*xrayCapture, bool) {
 	if x.count == 0 {
 		return nil, false

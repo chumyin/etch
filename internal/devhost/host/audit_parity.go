@@ -102,60 +102,66 @@ func (b *ctlBridge) handleAuditParity(_ []string, _ string) (any, error) {
 	if b == nil || b.h == nil {
 		return ctl.AuditParityResult{OK: false, Note: "host unavailable"}, nil
 	}
-	var (
-		hasPkt    bool
-		pkt       proto.FramePacket
-		plan      gpu.RDGPlan
-		res       gpu.Resources
-		gpuPref   string
+	type paritySnap struct {
+		hasPkt           bool
+		pkt              proto.FramePacket
+		plan             gpu.RDGPlan
+		res              gpu.Resources
+		gpuPref          string
 		ovw, defs, rerrs uint64
-	)
-	b.h.runOnMainSafe(func() {
-		b.h.mu.Lock()
+	}
+	snap, ran := runOnMainResult(b.h, func() paritySnap {
+		var out paritySnap
 		if b.h.hasPkt {
-			hasPkt = true
-			deepCopyFramePacket(&pkt, &b.h.curPkt)
-			copyRDGPlan(&plan, &b.h.rdgPlan)
+			out.hasPkt = true
+			deepCopyFramePacket(&out.pkt, &b.h.curPkt)
+			copyRDGPlan(&out.plan, &b.h.rdgPlan)
 		}
-		res = b.h.res
-		gpuPref = strings.ToLower(strings.TrimSpace(b.h.cfg.GPUPref))
-		b.h.mu.Unlock()
-		ovw = b.h.unrenderedOverwrites.Load()
-		defs = b.h.drawableDeferrals.Load()
-		rerrs = b.h.renderErrors.Load()
+		out.res = b.h.cloneResourcesOnMain()
+		out.gpuPref = strings.ToLower(strings.TrimSpace(b.h.cfg.GPUPref))
+		out.ovw = b.h.unrenderedOverwrites.Load()
+		out.defs = b.h.drawableDeferrals.Load()
+		out.rerrs = b.h.renderErrors.Load()
+		return out
 	})
+	if !ran {
+		return ctl.AuditParityResult{OK: false, Note: "audit parity: main thread timed out"}, nil
+	}
+	if snap.res.Textures != nil {
+		defer snap.res.Textures.Close()
+	}
 
 	out := ctl.AuditParityResult{
 		Backend:              "metal",
-		UnrenderedOverwrites: ovw,
-		DrawableDeferrals:    defs,
-		RenderErrors:         rerrs,
+		UnrenderedOverwrites: snap.ovw,
+		DrawableDeferrals:    snap.defs,
+		RenderErrors:         snap.rerrs,
 	}
-	if !hasPkt {
+	if !snap.hasPkt {
 		out.Note = "no rendered frame available"
-		out.OK = ovw == 0 && rerrs == 0
+		out.OK = snap.ovw == 0 && snap.rerrs == 0
 		return out, nil
 	}
 
-	sc := &pkt.Scene
+	sc := &snap.pkt.Scene
 	scale := posScale(sc.Scale)
 	pw := max(int(math.Ceil(float64(sc.LayoutWidth*scale))), 1)
 	ph := max(int(math.Ceil(float64(sc.LayoutHeight*scale))), 1)
 	out.Viewport = [2]int{pw, ph}
 	out.Scale = scale
-	out.IntegrityIssues = CheckSceneIntegrity(sc, &plan)
+	out.IntegrityIssues = CheckSceneIntegrity(sc, &snap.plan)
 
-	if gpuPref == "software" {
+	if snap.gpuPref == "software" {
 		out.Backend = "software"
 		out.Note = "software backend active; pixel oracle diff skipped"
-		out.OK = len(out.IntegrityIssues) == 0 && ovw == 0 && rerrs == 0
+		out.OK = len(out.IntegrityIssues) == 0 && snap.ovw == 0 && snap.rerrs == 0
 		return out, nil
 	}
 
 	mr, err := metal.NewOffscreenRenderer(pw, ph, scale)
 	if err != nil {
 		out.Note = fmt.Sprintf("metal offscreen unavailable (%v); integrity only", err)
-		out.OK = len(out.IntegrityIssues) == 0 && ovw == 0 && rerrs == 0
+		out.OK = len(out.IntegrityIssues) == 0 && snap.ovw == 0 && snap.rerrs == 0
 		return out, nil
 	}
 	defer mr.Destroy()
@@ -170,13 +176,13 @@ func (b *ctlBridge) handleAuditParity(_ []string, _ string) (any, error) {
 	rdg.Compile(sc, mr.Caps(), scene.CullCPU, vp, &mPlan)
 	rdg.Compile(sc, sr.Caps(), scene.CullCPU, vp, &sPlan)
 
-	if _, err := mr.Render(sc, &mPlan, res); err != nil {
+	if _, err := mr.Render(sc, &mPlan, snap.res); err != nil {
 		out.Note = fmt.Sprintf("metal render failed: %v", err)
 		out.OK = false
 		return out, nil
 	}
 	_ = mr.Present()
-	if _, err := sr.Render(sc, &sPlan, res); err != nil {
+	if _, err := sr.Render(sc, &sPlan, snap.res); err != nil {
 		out.Note = fmt.Sprintf("software oracle render failed: %v", err)
 		out.OK = false
 		return out, nil
@@ -193,7 +199,7 @@ func (b *ctlBridge) handleAuditParity(_ []string, _ string) (any, error) {
 	sStride, sw, sh, sOK := sr.Readback(sPix)
 	if !mOK || !sOK || mw != sw || mh != sh {
 		out.Note = "offscreen readback unavailable"
-		out.OK = len(out.IntegrityIssues) == 0 && ovw == 0 && rerrs == 0
+		out.OK = len(out.IntegrityIssues) == 0 && snap.ovw == 0 && snap.rerrs == 0
 		return out, nil
 	}
 
@@ -237,7 +243,7 @@ func (b *ctlBridge) handleAuditParity(_ []string, _ string) (any, error) {
 		out.GotRGBA = gotFirst
 		out.WantRGBA = wantFirst
 	}
-	out.OK = len(out.IntegrityIssues) == 0 && maxDelta <= 3 && out.MismatchPct <= 0.5 && ovw == 0 && rerrs == 0
+	out.OK = len(out.IntegrityIssues) == 0 && maxDelta <= 3 && out.MismatchPct <= 0.5 && snap.ovw == 0 && snap.rerrs == 0
 	return out, nil
 }
 

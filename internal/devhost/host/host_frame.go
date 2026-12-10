@@ -1,0 +1,634 @@
+package host
+
+import (
+	"errors"
+	"strings"
+	"time"
+
+	"github.com/ekesti/etch/gfx/atlas"
+	"github.com/ekesti/etch/gfx/geom"
+	"github.com/ekesti/etch/gfx/gpu"
+	"github.com/ekesti/etch/gfx/scene"
+	"github.com/ekesti/etch/internal/devhost/proto"
+	"github.com/ekesti/etch/internal/gpu/metal"
+	"github.com/ekesti/etch/internal/gpu/software"
+	"github.com/ekesti/etch/internal/os/driver"
+	"github.com/ekesti/etch/rt/probe"
+	"github.com/ekesti/etch/rt/probe/ctl"
+)
+
+const maxPooledStageBytes = 2 * 1024 * 1024
+
+func (h *Host) acquireStageBuf(n int) *[]byte {
+	if n < 0 {
+		n = 0
+	}
+	if bp, ok := h.stagePool.Get().(*[]byte); ok && bp != nil {
+		b := *bp
+		if cap(b) >= n {
+			*bp = b[:n]
+			return bp
+		}
+	}
+	b := make([]byte, n)
+	return &b
+}
+
+func (h *Host) releaseStageBuf(bp *[]byte) {
+	if bp == nil || cap(*bp) > maxPooledStageBytes {
+		return
+	}
+	*bp = (*bp)[:0]
+	h.stagePool.Put(bp)
+}
+
+func (h *Host) stageFrameBytes(ready proto.FrameReady, inline []byte) (*[]byte, bool) {
+	if ready.Slot >= 0 {
+		h.shmMu.RLock()
+		shm := h.shm
+		if shm == nil || int(ready.Slot) >= 2 || int(ready.ByteLen) > shm.SlotSize() {
+			h.shmMu.RUnlock()
+			return nil, false
+		}
+		buf := h.acquireStageBuf(int(ready.ByteLen))
+		copy(*buf, shm.SlotBytes(int(ready.Slot))[:ready.ByteLen])
+		h.shmMu.RUnlock()
+		return buf, true
+	}
+	if uint32(len(inline)) < ready.ByteLen {
+		return nil, false
+	}
+	buf := h.acquireStageBuf(int(ready.ByteLen))
+	copy(*buf, inline[:ready.ByteLen])
+	return buf, true
+}
+
+// handleFrameAsync stages SHM/inline frame bytes on the network reader goroutine,
+// sends earlyAck when eligible for zero-stall double-buffered pipelining, and dispatches
+// decode + GPU render strictly onto the OS main thread.
+func (h *Host) handleFrameAsync(cc *clientConn, ready proto.FrameReady, inline []byte) {
+	tRecv := driver.MonotonicNow()
+	queueWait := int64(0)
+	if ready.SubmitNS > 0 && int64(tRecv) > ready.SubmitNS {
+		queueWait = int64(tRecv) - ready.SubmitNS
+	}
+
+	stagedBuf, stagedOK := h.stageFrameBytes(ready, inline)
+	if !stagedOK {
+		h.renderErrors.Add(1)
+		h.sendFrameAck(cc, proto.FrameAck{
+			WinID:       ready.WinID,
+			FrameSeq:    ready.FrameSeq,
+			Contended:   true,
+			HostQueueNS: queueWait,
+		})
+		return
+	}
+
+	inFlight := h.pendingFrames.Add(1)
+	isFullReset := (proto.FrameFlags2(ready.Flags) & proto.FrameFlagFullReset) != 0
+	earlyAck := !isFullReset && !h.needReset.Load() && h.hasAppFrame.Load() && inFlight == 1
+	if earlyAck {
+		h.sendFrameAck(cc, proto.FrameAck{
+			WinID:          ready.WinID,
+			CullMode:       uint8(h.lastCullMode.Load()),
+			RDGMode:        uint8(h.lastRDGMode.Load()),
+			FrameSeq:       ready.FrameSeq,
+			HostQueueNS:    queueWait,
+			HostPresentNS:  h.lastPresentNS.Load(),
+			BufferAge:      h.lastBufferAge.Load(),
+			ScratchRTBytes: h.lastScratchBytes.Load(),
+		})
+	}
+
+	h.postMain(func() {
+		defer h.pendingFrames.Add(-1)
+		defer h.releaseStageBuf(stagedBuf)
+		ack, ok := h.processStagedFrameOnMain(cc, ready, *stagedBuf, queueWait)
+		if !earlyAck {
+			if !ok {
+				ack.WinID = ready.WinID
+				ack.FrameSeq = ready.FrameSeq
+				ack.Contended = true
+			}
+			h.sendFrameAck(cc, ack)
+		}
+	})
+}
+
+// handleFrame synchronously stages and executes a frame on the main thread (used by unit tests).
+func (h *Host) handleFrame(ready proto.FrameReady, inline []byte) (proto.FrameAck, bool) {
+	tRecv := driver.MonotonicNow()
+	queueWait := int64(0)
+	if ready.SubmitNS > 0 && int64(tRecv) > ready.SubmitNS {
+		queueWait = int64(tRecv) - ready.SubmitNS
+	}
+	stagedBuf, ok := h.stageFrameBytes(ready, inline)
+	if !ok {
+		return proto.FrameAck{}, false
+	}
+	defer h.releaseStageBuf(stagedBuf)
+	type syncRes struct {
+		ack proto.FrameAck
+		ok  bool
+	}
+	res, ran := runOnMainResult(h, func() syncRes {
+		ack, ok := h.processStagedFrameOnMain(nil, ready, *stagedBuf, queueWait)
+		return syncRes{ack: ack, ok: ok}
+	})
+	if !ran {
+		return proto.FrameAck{}, false
+	}
+	return res.ack, res.ok
+}
+
+func (h *Host) sendFrameAck(cc *clientConn, ack proto.FrameAck) {
+	if cc == nil || cc.closed.Load() {
+		return
+	}
+	var buf [proto.FrameAckBytes]byte
+	raw := proto.AppendFrameAck(buf[:0], ack)
+	_ = cc.sendMsg(proto.MsgFrameAck, raw)
+}
+
+func (h *Host) processStagedFrameOnMain(cc *clientConn, ready proto.FrameReady, rawBytes []byte, queueWait int64) (proto.FrameAck, bool) {
+	if cc != nil && cc != h.activeClient() {
+		return proto.FrameAck{Contended: true}, false
+	}
+
+	isFullReset := (proto.FrameFlags2(ready.Flags) & proto.FrameFlagFullReset) != 0
+	if h.needReset.CompareAndSwap(true, false) || (isFullReset && h.hasAppFrame.Load() && cc != nil && !cc.hadFrame.Load()) {
+		h.resetAppStateForNewClientOnMain()
+	}
+
+	tDec0 := driver.MonotonicNow()
+	if err := proto.DecodeETCHFRM2Into(rawBytes, &h.curPkt); err != nil {
+		h.renderErrors.Add(1)
+		return proto.FrameAck{Contended: true}, false
+	}
+	if cc != nil {
+		cc.hadFrame.Store(true)
+	}
+	h.hasPkt = true
+	h.hasAppFrame.Store(true)
+	h.clientReqFrame.Store(false)
+	h.standbyCreated = false
+
+	proto.ApplyResourcesWithOffset(h.res, h.curPkt.Resources, h.genOffset)
+	decodeNS := int64(driver.MonotonicNow() - tDec0)
+
+	// Record resource-stripped frame into bounded .etch-snap ring buffer.
+	stripped := proto.StripResourcesETCHFRM2(rawBytes)
+	h.recordSnapBytes(stripped)
+
+	if h.hotPatching.CompareAndSwap(true, false) {
+		h.diffMu.Lock()
+		prevSigs := h.hotPatchPrevSigs
+		h.hotPatchPrevSigs = nil
+		h.diffMu.Unlock()
+		if h.diffEnabled.Load() && len(prevSigs) > 0 {
+			boxes := computeSceneDiffBoxes(prevSigs, snapshotSceneSigs(&h.curPkt.Scene))
+			h.diffMu.Lock()
+			h.diffBoxes = boxes
+			h.diffShownUntil = h.nowFn().Add(diffOverlayDuration)
+			h.diffMu.Unlock()
+			if h.overlay != nil {
+				h.overlay.SetDiffBoxes(boxes)
+			}
+		}
+	}
+
+	activeScene := &h.curPkt.Scene
+	if h.scrubActive {
+		h.sliceSceneForScrub(&h.scrubScene, &h.scrubPkt.Scene, h.scrubMaxItem, h.scrubMaxSpan)
+		activeScene = &h.scrubScene
+	}
+
+	stats, renderNS, presentNS, bufAge, rerr := h.renderSceneOnMain(activeScene, h.curPkt.Telemetry.CullMode)
+	if rerr != nil {
+		h.renderErrors.Add(1)
+		return proto.FrameAck{
+			WinID:        ready.WinID,
+			FrameSeq:     ready.FrameSeq,
+			Contended:    true,
+			HostDecodeNS: decodeNS,
+			HostRenderNS: renderNS,
+			BufferAge:    bufAge,
+		}, false
+	}
+
+	if h.xray != nil {
+		h.xray.maybeCaptureOnMain(&h.curPkt, &h.rdgPlan, h.nowFn().UnixNano())
+	}
+
+	ageHits := h.curPkt.Telemetry.BufferAgeHits
+	if bufAge > 0 && ageHits == 0 {
+		ageHits = h.bufferAgeCount
+	}
+	h.curPkt.Telemetry.BufferAge = bufAge
+	h.curPkt.Telemetry.BufferAgeHits = ageHits
+	h.curPkt.Telemetry.CullMode = uint8(h.rdgPlan.CullMode)
+	h.curPkt.Telemetry.RDGMode = uint8(h.rdgPlan.Mode)
+	h.curPkt.Telemetry.ScratchRTBytes = uint64(h.rdgPlan.ScratchBytesUsed)
+
+	h.lastBufferAge.Store(bufAge)
+	h.lastPresentNS.Store(presentNS)
+	h.lastCullMode.Store(uint32(h.rdgPlan.CullMode))
+	h.lastRDGMode.Store(uint32(h.rdgPlan.Mode))
+	h.lastScratchBytes.Store(h.rdgPlan.ScratchBytesUsed)
+
+	h.recordProbeFrameOnMain(stats, decodeNS, renderNS, presentNS, bufAge)
+	h.recordHostTimingLocked(ready.FrameSeq, queueWait, decodeNS, renderNS, presentNS, bufAge, stats)
+	if h.ctlSrv != nil {
+		h.ctlSrv.NotifyHostFrame()
+	}
+
+	ack := proto.FrameAck{
+		WinID:           ready.WinID,
+		CullMode:        uint8(h.rdgPlan.CullMode),
+		RDGMode:         uint8(h.rdgPlan.Mode),
+		MemorylessDepth: h.curPkt.Telemetry.MemorylessDepth,
+		FrameSeq:        ready.FrameSeq,
+		HostQueueNS:     queueWait,
+		HostDecodeNS:    decodeNS,
+		HostRenderNS:    renderNS,
+		HostPresentNS:   presentNS,
+		BufferAge:       bufAge,
+		ScratchRTBytes:  h.rdgPlan.ScratchBytesUsed,
+	}
+	return ack, true
+}
+
+func (h *Host) recordSnapBytes(blob []byte) {
+	if len(blob) == 0 {
+		return
+	}
+	h.snapMu.Lock()
+	defer h.snapMu.Unlock()
+	if h.snapMaxBytes > 0 && int64(len(blob)) > h.snapMaxBytes {
+		return
+	}
+	for len(h.snapRing) > 0 && (len(h.snapRing) >= h.snapMax || (h.snapMaxBytes > 0 && h.snapBytes+int64(len(blob)) > h.snapMaxBytes)) {
+		h.snapBytes -= int64(len(h.snapRing[0]))
+		copy(h.snapRing, h.snapRing[1:])
+		h.snapRing[len(h.snapRing)-1] = nil
+		h.snapRing = h.snapRing[:len(h.snapRing)-1]
+	}
+	h.snapRing = append(h.snapRing, blob)
+	h.snapBytes += int64(len(blob))
+}
+
+func (h *Host) resetAppStateForNewClientOnMain() {
+	if sr, ok := h.renderer.(gpu.SessionResetter); ok && sr != nil {
+		sr.ResetSession()
+	}
+	h.genOffset += 1 << 32
+	for _, pa := range []*atlas.PagedAtlas{h.res.MaskAtlas, h.res.ShapeAtlas, h.res.ColorAtlas} {
+		if pa == nil {
+			continue
+		}
+		for id := atlas.PageID(0); id < atlas.MaxPages; id++ {
+			pa.ReleasePageSnapshot(id)
+		}
+	}
+	if h.res.Images != nil {
+		_, _ = h.res.Images.TrimTo(0)
+	}
+	if h.res.Textures != nil {
+		var toDelete []uint16
+		h.res.Textures.ForEach(func(e gpu.TextureEntry) bool {
+			if e.ID != 0 && e.ID != h.overlayTex.ID {
+				toDelete = append(toDelete, e.ID)
+			}
+			return true
+		})
+		for _, id := range toDelete {
+			h.res.Textures.Delete(id)
+		}
+	}
+	h.firstSent = false
+	h.hasPkt = false
+	h.bufferAgeCount = 0
+	h.lastBufferAge.Store(0)
+	h.lastCompAppItems = 0
+	h.lastCompOverlayID = 0
+	h.prevOverlayBounds = h.prevOverlayBounds[:0]
+	h.unrenderedOverwrites.Store(0)
+	h.drawableDeferrals.Store(0)
+	h.renderErrors.Store(0)
+	h.lastSeenJankTotal.Store(0)
+	h.lastSeenJankSeq.Store(0)
+
+	h.timingMu.Lock()
+	h.timingHead = 0
+	h.timingCount = 0
+	h.timingRing = [hostTimingRingCap]ctl.HostFrameTiming{}
+	h.timingMu.Unlock()
+
+	if h.xray != nil {
+		h.xray.resetForReload()
+	}
+	h.scrubActive = false
+	h.scrubCaptureID = 0
+	h.scrubMaxItem = -1
+	h.scrubMaxSpan = -1
+	if h.overlay != nil {
+		h.overlay.SetScrubActive(false)
+	}
+	if h.mount != nil && h.mount.Store() != nil {
+		h.mount.Store().ResetForReload()
+	}
+}
+
+func (h *Host) renderSceneOnMain(sc *scene.GPUScene, cullMode uint8) (stats gpu.FrameStats, renderNS, presentNS int64, bufAge uint32, err error) {
+	if sc == nil {
+		return stats, 0, 0, 0, errors.New("host: nil scene")
+	}
+	lw := max(int(sc.LayoutWidth), 1)
+	lh := max(int(sc.LayoutHeight), 1)
+	scale := posScale(sc.Scale)
+	pxW := max(int(float32(lw)*scale+0.5), 1)
+	pxH := max(int(float32(lh)*scale+0.5), 1)
+
+	if err := h.ensureRendererOnMain(pxW, pxH, scale); err != nil {
+		return stats, 0, 0, 0, err
+	}
+	if pxW != h.lastW || pxH != h.lastH || scale != h.lastScale {
+		_ = h.renderer.Resize(pxW, pxH, scale)
+	}
+
+	tRend0 := driver.MonotonicNow()
+	bufAge = h.renderer.BufferAge()
+	if bufAge > 0 {
+		h.bufferAgeCount++
+	}
+
+	renderScene := sc
+	overlayRendered := false
+	isMetal := h.renderer.Caps().Backend == gpu.BackendMetal
+	if h.overlay != nil && h.overlay.Active(h.nowFn()) {
+		if h.overlay.Render(lw, lh, scale, isMetal, h.nowFn()) {
+			overlayRendered = true
+			if isMetal {
+				if desc, ok := h.overlay.ExportTexture(); ok {
+					if h.res.Textures == nil {
+						h.res.Textures = gpu.NewTextureRegistry()
+					}
+					if h.overlayTex.ID == 0 {
+						h.overlayTex = h.res.Textures.Alloc()
+					}
+					if h.overlayTex.ID != 0 && extTexDescChanged(desc, h.lastOverlayDesc) {
+						if updated, uok := h.res.Textures.Update(h.overlayTex, desc); uok {
+							h.overlayTex = updated
+							h.lastOverlayDesc = desc
+						}
+					}
+					if h.overlayTex.ID != 0 {
+						h.buildCompositeSceneOnMain(sc, lw, lh, scale)
+						renderScene = &h.compositeScene
+					}
+				}
+			}
+		}
+	} else if len(h.prevOverlayBounds) > 0 && len(sc.DirtyRects) > 0 {
+		// Overlay just disappeared on a partial-damage frame: union previous overlay bounds.
+		h.compositeScene = *sc
+		h.compDirtyRects = append(h.compDirtyRects[:0], sc.DirtyRects...)
+		h.compDirtyRects = append(h.compDirtyRects, h.prevOverlayBounds...)
+		h.compositeScene.DirtyRects = h.compDirtyRects
+		h.compositeScene.FullPoolDirty = true
+		h.lastCompAppItems = 0
+		h.lastCompOverlayID = 0
+		h.prevOverlayBounds = h.prevOverlayBounds[:0]
+		renderScene = &h.compositeScene
+	}
+
+	vp := geom.RectF{W: float64(lw), H: float64(lh)}
+	h.rdg.Compile(renderScene, h.renderer.Caps(), scene.CullMode(cullMode), vp, &h.rdgPlan)
+	stats, rerr := h.renderer.Render(renderScene, &h.rdgPlan, h.res)
+	renderNS = int64(driver.MonotonicNow() - tRend0)
+	if rerr != nil {
+		if errors.Is(rerr, gpu.ErrFrameSkipped) {
+			h.drawableDeferrals.Add(1)
+		}
+		return stats, renderNS, 0, bufAge, rerr
+	}
+
+	tPres0 := driver.MonotonicNow()
+	if rr, ok := h.renderer.(gpu.ReadbackRenderer); ok {
+		need := pxW * pxH * 4
+		if cap(h.lastPix) < need {
+			h.lastPix = make([]byte, need)
+		}
+		h.lastPix = h.lastPix[:need]
+		if st, w, ht, ok := rr.Readback(h.lastPix); ok {
+			if overlayRendered && !isMetal && h.overlay != nil {
+				if ovPix, _, ow, oh, ook := h.overlay.ReadbackPixels(h.overlayPixBuf); ook && ow == w && oh == ht {
+					h.overlayPixBuf = ovPix
+					blendPremulRGBAOver(h.lastPix, ovPix, need)
+				}
+			}
+			h.lastStride, h.lastW, h.lastH, h.lastScale = st, w, ht, scale
+			if win := h.primaryWindowOnMain(); win != nil {
+				if surf := win.Surface(); surf != nil {
+					h.bgraScratch = swizzleRGBAToBGRA(h.bgraScratch, h.lastPix, st, w, ht)
+					surf.PresentPixels(h.bgraScratch, st, w, ht)
+				}
+			}
+		}
+	}
+	_ = h.renderer.Present()
+	presentNS = int64(driver.MonotonicNow() - tPres0)
+	return stats, renderNS, presentNS, bufAge, nil
+}
+
+func swizzleRGBAToBGRA(dst, src []byte, stride, w, h int) []byte {
+	need := stride * h
+	if need <= 0 || len(src) < need || w <= 0 || h <= 0 {
+		return dst[:0]
+	}
+	if cap(dst) < need {
+		dst = make([]byte, need)
+	}
+	dst = dst[:need]
+	for y := range h {
+		rowOff := y * stride
+		sRow := src[rowOff : rowOff+stride]
+		dRow := dst[rowOff : rowOff+stride]
+		for x := range w {
+			o := x * 4
+			dRow[o+0] = sRow[o+2] // B
+			dRow[o+1] = sRow[o+1] // G
+			dRow[o+2] = sRow[o+0] // R
+			dRow[o+3] = sRow[o+3] // A
+		}
+	}
+	return dst
+}
+
+func extTexDescChanged(a, b gpu.ExternalTextureDesc) bool {
+	return a.Kind != b.Kind || a.Handle != b.Handle || a.AuxHandle != b.AuxHandle ||
+		a.Width != b.Width || a.Height != b.Height || a.Format != b.Format ||
+		a.SyncFence != b.SyncFence || a.SyncValue != b.SyncValue
+}
+
+func (h *Host) buildCompositeSceneOnMain(sc *scene.GPUScene, lw, lh int, scale float32) {
+	appItems := len(sc.Items)
+	h.compositeScene = *sc
+	h.compItems = append(h.compItems[:0], sc.Items...)
+	h.compBounds = append(h.compBounds[:0], sc.Bounds...)
+	h.compTransforms = append(h.compTransforms[:0], sc.Transforms...)
+	h.compSpans = append(h.compSpans[:0], sc.Spans...)
+
+	xfIdx := uint16(len(h.compTransforms))
+	h.compTransforms = append(h.compTransforms, scene.TransformGPUFrom2D(scene.IdentityTransform(), scale, false))
+
+	spanIdx := uint32(len(h.compSpans))
+	firstItem := uint32(len(h.compItems))
+	w, ht := float32(lw), float32(lh)
+	h.compSpans = append(h.compSpans, scene.SpanDesc{
+		FirstItem:      firstItem,
+		ItemCount:      1,
+		Bounds:         geom.RectF{X: 0, Y: 0, W: float64(lw), H: float64(lh)},
+		LayerOpIdx:     -1,
+		DepthBiasPassA: true,
+	})
+	xfFlags := scene.PackXFFlags(xfIdx, scene.FlagExternalTex)
+	h.compItems = append(h.compItems, scene.Item{
+		Geom:    [4]float32{0, 0, w, ht},
+		Color0:  [4]float32{1, 1, 1, 1},
+		Param:   [4]float32{0, 0, 1, 1},
+		Kind:    scene.PackItemKind(scene.KindImage, scene.ParamID(h.overlayTex.ID), 0),
+		ClipIdx: scene.ClipNone,
+		XFFlags: xfFlags,
+	})
+	h.compBounds = append(h.compBounds, scene.CullBounds{
+		LX0: 0, LY0: 0, LX1: w, LY1: ht,
+		XFFlags:   xfFlags,
+		SpanID:    spanIdx,
+		PSOBucket: scene.BucketUnified,
+	})
+
+	h.compositeScene.Items = h.compItems
+	h.compositeScene.Bounds = h.compBounds
+	h.compositeScene.Transforms = h.compTransforms
+	h.compositeScene.Spans = h.compSpans
+	h.compositeScene.SceneFlags |= scene.SceneFlagHasImages
+
+	// Preserve Process B partial damage (DirtyRects) and StoreVersion incremental ranges!
+	ovChanged := h.overlay != nil && h.overlay.LastRenderChanged()
+	curOvBounds := h.overlay.AppendContentBounds(nil)
+	if len(sc.DirtyRects) > 0 {
+		h.compDirtyRects = append(h.compDirtyRects[:0], sc.DirtyRects...)
+		if ovChanged || len(h.prevOverlayBounds) > 0 && h.lastCompOverlayID != h.overlayTex.ID {
+			h.compDirtyRects = append(h.compDirtyRects, h.prevOverlayBounds...)
+			h.compDirtyRects = append(h.compDirtyRects, curOvBounds...)
+		} else if ovChanged {
+			h.compDirtyRects = append(h.compDirtyRects, curOvBounds...)
+		}
+		h.compositeScene.DirtyRects = h.compDirtyRects
+	}
+	h.prevOverlayBounds = append(h.prevOverlayBounds[:0], curOvBounds...)
+
+	if sc.StoreVersion != 0 && !sc.FullPoolDirty && h.lastCompAppItems == appItems && h.lastCompOverlayID == h.overlayTex.ID {
+		h.compDirtyItemRange = append(h.compDirtyItemRange[:0], sc.DirtyItemRanges...)
+		h.compDirtyItemRange = append(h.compDirtyItemRange, scene.PoolRange{Start: uint32(appItems), Count: 1})
+		h.compositeScene.DirtyItemRanges = h.compDirtyItemRange
+		h.compositeScene.FullPoolDirty = false
+	} else {
+		h.compositeScene.FullPoolDirty = true
+	}
+	h.lastCompAppItems = appItems
+	h.lastCompOverlayID = h.overlayTex.ID
+}
+
+func (h *Host) ensureRendererOnMain(pxW, pxH int, scale float32) error {
+	if h.renderer != nil {
+		return nil
+	}
+	pref := strings.ToLower(strings.TrimSpace(h.cfg.GPUPref))
+	win := h.primaryWindowOnMain()
+	if (pref == "" || pref == "auto" || pref == "metal") && win != nil {
+		if surf := win.Surface(); surf != nil && surf.Native().MetalLayer != 0 {
+			if mr, err := metal.NewHostRenderer(surf); err == nil {
+				h.renderer = mr
+				h.cachedCaps = mr.Caps()
+				h.hasCachedCaps = true
+				return nil
+			}
+		}
+	}
+	sr := software.NewRenderer(pxW, pxH, scale)
+	h.renderer = sr
+	h.cachedCaps = sr.Caps()
+	h.hasCachedCaps = true
+	return nil
+}
+
+func (h *Host) probeHostCapsOnMain() gpu.Caps {
+	if h.hasCachedCaps {
+		return h.cachedCaps
+	}
+	if h.renderer != nil {
+		h.cachedCaps = h.renderer.Caps()
+		h.hasCachedCaps = true
+		return h.cachedCaps
+	}
+	pref := strings.ToLower(strings.TrimSpace(h.cfg.GPUPref))
+	if pref == "" || pref == "auto" || pref == "metal" {
+		if mr, err := metal.NewOffscreenRenderer(1, 1, 1); err == nil {
+			caps := mr.Caps()
+			mr.Destroy()
+			caps.Backend = gpu.BackendMetal
+			h.cachedCaps = caps
+			h.hasCachedCaps = true
+			return caps
+		}
+	}
+	sr := software.NewRenderer(1, 1, 1)
+	caps := sr.Caps()
+	sr.Destroy()
+	h.cachedCaps = caps
+	h.hasCachedCaps = true
+	return caps
+}
+
+func (h *Host) recordProbeFrameOnMain(stats gpu.FrameStats, decodeNS, renderNS, presentNS int64, bufAge uint32) {
+	if h.rec == nil {
+		return
+	}
+	tel := h.curPkt.Telemetry
+	nowNS := int64(driver.MonotonicNow())
+	h.lastFrameAtNS = nowNS
+
+	total := time.Duration(decodeNS + renderNS + presentNS)
+	ageHits := tel.BufferAgeHits
+	if bufAge > 0 && ageHits == 0 {
+		ageHits = h.bufferAgeCount
+	}
+	var phases [probe.PhaseCount]time.Duration
+	phases[probe.PhaseGPUEncode] = time.Duration(renderNS)
+	phases[probe.PhaseGPUPresent] = time.Duration(presentNS)
+
+	h.rec.Record(probe.FrameRecord{
+		Timestamp:         time.Duration(nowNS),
+		Total:             total,
+		Phases:            phases,
+		Draws:             stats.Draws,
+		Instances:         stats.Instances,
+		UploadedBytes:     stats.UploadedBytes,
+		DamageRects:       stats.DamageRects,
+		ItemCount:         tel.ItemCount,
+		ParamCount:        tel.ParamCount,
+		TransformCount:    tel.TransformCount,
+		ClipCount:         tel.ClipCount,
+		GlyphRunCount:     tel.GlyphRunCount,
+		ActiveChannels:    tel.ActiveChannels,
+		ActiveHoverLeases: tel.ActiveHoverLeases,
+		BufferAgeHits:     ageHits,
+		CullMode:          uint8(h.rdgPlan.CullMode),
+		MemorylessDepth:   tel.MemorylessDepth,
+		ScratchRTBytes:    uint64(h.rdgPlan.ScratchBytesUsed),
+		SnapshotBuildNS:   tel.SnapshotBuildNS,
+	})
+}

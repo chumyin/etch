@@ -276,6 +276,11 @@ type dragSpySurface struct {
 }
 
 func (s *dragSpySurface) Size() (float64, float64, float64) { return s.w, s.h, s.sc }
+func (s *dragSpySurface) RefreshRate() float64             { return 60 }
+func (s *dragSpySurface) Caps() driver.HostCaps            { return 0 }
+func (s *dragSpySurface) Occluded() bool                   { return false }
+func (s *dragSpySurface) WideGamut() bool                  { return false }
+func (s *dragSpySurface) ShowsMaterial() bool              { return false }
 
 type dragSpyWindow struct {
 	driver.Window
@@ -287,6 +292,19 @@ type dragSpyWindow struct {
 func (w *dragSpyWindow) Surface() driver.Surface  { return w.surf }
 func (w *dragSpyWindow) StartDrag()             { w.startDrags.Add(1) }
 func (w *dragSpyWindow) TitleBarDoubleClicked() { w.titleDbls.Add(1) }
+func (w *dragSpyWindow) Close()                 {}
+func (w *dragSpyWindow) SetTitle(string)        {}
+func (w *dragSpyWindow) Bounds() driver.Rect    { return driver.Rect{} }
+func (w *dragSpyWindow) ContentBounds() driver.Rect {
+	return driver.Rect{}
+}
+func (w *dragSpyWindow) TitleBar() driver.TitleBar { return driver.TitleBar{} }
+func (w *dragSpyWindow) CornerRadius() float64     { return 0 }
+func (w *dragSpyWindow) IsVisible() bool           { return true }
+func (w *dragSpyWindow) IsFocused() bool           { return false }
+func (w *dragSpyWindow) IsMinimized() bool         { return false }
+func (w *dragSpyWindow) IsMaximized() bool         { return false }
+func (w *dragSpyWindow) IsFullScreen() bool        { return false }
 
 func TestHostDragOpsAndZeroSizeResize(t *testing.T) {
 	t.Parallel()
@@ -311,12 +329,12 @@ func TestHostDragOpsAndZeroSizeResize(t *testing.T) {
 	<-liveHost.backendReady
 
 	spy := &dragSpyWindow{surf: &dragSpySurface{w: 1280, h: 760, sc: 2}}
-	liveHost.mu.Lock()
-	liveHost.win = spy
-	liveHost.mu.Unlock()
+	liveHost.runOnMainSafe(func() {
+		liveHost.setPrimaryWindowOnMain(spy)
+	})
 
-	liveHost.handleWindowOp(proto.WindowOp{WinID: 1, Kind: proto.WinOpStartDrag})
-	liveHost.handleWindowOp(proto.WindowOp{WinID: 1, Kind: proto.WinOpTitleDouble})
+	liveHost.handleWindowOp(nil, proto.WindowOp{WinID: 1, Kind: proto.WinOpStartDrag})
+	liveHost.handleWindowOp(nil, proto.WindowOp{WinID: 1, Kind: proto.WinOpTitleDouble})
 	liveHost.runOnMainSafe(func() {})
 	if spy.startDrags.Load() != 1 || spy.titleDbls.Load() != 1 {
 		t.Fatalf("drag ops not forwarded: startDrags=%d titleDbls=%d", spy.startDrags.Load(), spy.titleDbls.Load())
@@ -338,10 +356,10 @@ func TestHostDragOpsAndZeroSizeResize(t *testing.T) {
 	if _, err := cli.NewWindow(&driver.WindowOptions{Title: "W", Width: 800, Height: 600, Surface: true}, &resizeCaptureHandler{ch: gotResize}); err != nil {
 		t.Fatalf("cli.NewWindow: %v", err)
 	}
-	liveHost.mu.Lock()
-	liveHost.win = spy
-	liveHost.mu.Unlock()
-	liveHost.forwardSurfaceEvent(1, driver.SurfaceEvent{Kind: driver.SurfaceResize})
+	liveHost.runOnMainSafe(func() {
+		liveHost.setPrimaryWindowOnMain(spy)
+		liveHost.forwardSurfaceEvent(1, driver.SurfaceEvent{Kind: driver.SurfaceResize})
+	})
 
 	select {
 	case ev := <-gotResize:

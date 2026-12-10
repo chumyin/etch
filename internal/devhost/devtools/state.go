@@ -255,6 +255,45 @@ func (s *Store) bump() {
 	}
 }
 
+// Bump increments the reactive DevTools store revision. Safe to call on UI thread.
+func (s *Store) Bump() { s.bump() }
+
+// ResetForReload clears session-scoped frame/node/capture state when Process B reloads.
+func (s *Store) ResetForReload() {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	s.Nodes = nil
+	clear(s.NodeByID)
+	clear(s.NodeChildren)
+	s.RootIDs = nil
+	s.Frames = nil
+	clear(s.HostTimings)
+	s.JankBundle = ctl.JankBundleResult{}
+	s.Captures = nil
+	s.ActiveCapture = ctl.FrameCaptureSummary{}
+	s.ActiveDump = ctl.FrameCaptureDump{}
+	s.LastError = ""
+	s.mu.Unlock()
+	if s.SelectedCaptureIdx != nil {
+		s.SelectedCaptureIdx.Set(-1)
+	}
+	if s.SelectedPerfFrame != nil {
+		s.SelectedPerfFrame.Set(-1)
+	}
+	if s.SelectedJankSeq != nil {
+		s.SelectedJankSeq.Set(0)
+	}
+	if s.ScrubMaxItem != nil {
+		s.ScrubMaxItem.Set(-1)
+	}
+	if s.ScrubMaxSpan != nil {
+		s.ScrubMaxSpan.Set(-1)
+	}
+	s.bump()
+}
+
 func (s *Store) JumpTo(tab TabID, subView, targetKey, sourceLabel string) {
 	if s == nil {
 		return

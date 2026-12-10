@@ -163,9 +163,9 @@ func TestCtlBridgeCapabilitiesVaultMountAndCapture(t *testing.T) {
 	if scrubResp["scrubbing"] != true {
 		t.Fatalf("expected scrubbing=true: %+v", scrubResp)
 	}
-	h.mu.Lock()
-	slicedItems := len(h.scrubScene.Items)
-	h.mu.Unlock()
+	slicedItems, _ := runOnMainResult(h, func() int {
+		return len(h.scrubScene.Items)
+	})
 	if slicedItems != 1 {
 		t.Fatalf("scrubbed items = %d, want 1", slicedItems)
 	}

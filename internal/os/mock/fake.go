@@ -14,6 +14,7 @@ import (
 	"runtime"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/ekesti/etch/internal/os/driver"
@@ -23,7 +24,7 @@ import (
 // Backend is a fake platform backend.
 type Backend struct {
 	h      driver.AppHandler
-	mainID uint64
+	mainID atomic.Uint64
 	signal chan struct{}
 	wake   chan struct{}
 	quit   chan struct{}
@@ -192,7 +193,7 @@ func (b *Backend) SupportsAttachedPanel() bool { return b.AttachedPanelSupported
 
 func (b *Backend) Init(h driver.AppHandler, _ driver.AppOptions) error {
 	b.h = h
-	b.mainID = goroutineID()
+	b.mainID.Store(goroutineID())
 	return nil
 }
 
@@ -221,7 +222,10 @@ func (b *Backend) Quit() {
 	}
 }
 
-func (b *Backend) IsMainThread() bool { return b.mainID == 0 || goroutineID() == b.mainID }
+func (b *Backend) IsMainThread() bool {
+	id := b.mainID.Load()
+	return id == 0 || goroutineID() == id
+}
 
 func (b *Backend) Signal() {
 	select {

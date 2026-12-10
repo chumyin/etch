@@ -427,16 +427,29 @@ func (b *ctlBridge) snapshotLivePacketAndPixels(needPixels bool) (pkt proto.Fram
 	if b.h == nil {
 		return pkt, false, nil, 0, 0, 0, 1
 	}
-	b.h.mu.Lock()
-	if b.h.hasPkt {
-		deepCopyFramePacket(&pkt, &b.h.curPkt)
-		hasPkt = true
+	type liveSnap struct {
+		pkt    proto.FramePacket
+		hasPkt bool
+		pix    []byte
+		stride int
+		w, h   int
+		scale  float32
 	}
-	if needPixels && len(b.h.lastPix) > 0 {
-		pix = append([]byte(nil), b.h.lastPix...)
-		stride, w, h, scale = b.h.lastStride, b.h.lastW, b.h.lastH, b.h.lastScale
+	res, ran := runOnMainResult(b.h, func() liveSnap {
+		var out liveSnap
+		if b.h.hasPkt {
+			deepCopyFramePacket(&out.pkt, &b.h.curPkt)
+			out.hasPkt = true
+		}
+		if needPixels && len(b.h.lastPix) > 0 {
+			out.pix = append([]byte(nil), b.h.lastPix...)
+			out.stride, out.w, out.h, out.scale = b.h.lastStride, b.h.lastW, b.h.lastH, b.h.lastScale
+		}
+		return out
+	})
+	if ran {
+		pkt, hasPkt, pix, stride, w, h, scale = res.pkt, res.hasPkt, res.pix, res.stride, res.w, res.h, res.scale
 	}
-	b.h.mu.Unlock()
 	if !hasPkt && b.h.xray != nil && b.h.xray.latestPacket(&pkt) {
 		hasPkt = true
 	}
@@ -557,18 +570,21 @@ func (b *ctlBridge) handleXray(args []string, _ string) (any, error) {
 	switch sub {
 	case "now":
 		if b.h != nil && b.h.xray != nil {
-			var sum ctl.FrameCaptureSummary
-			var captured bool
-			b.h.runOnMainSafe(func() {
-				b.h.mu.Lock()
+			type capRes struct {
+				sum      ctl.FrameCaptureSummary
+				captured bool
+			}
+			res, ran := runOnMainResult(b.h, func() capRes {
 				if b.h.hasPkt {
-					sum = b.h.xray.capture(&b.h.curPkt, &b.h.rdgPlan, b.h.nowFn().UnixNano())
-					captured = true
+					return capRes{
+						sum:      b.h.xray.capture(&b.h.curPkt, &b.h.rdgPlan, b.h.nowFn().UnixNano()),
+						captured: true,
+					}
 				}
-				b.h.mu.Unlock()
+				return capRes{}
 			})
-			if captured {
-				return sum, nil
+			if ran && res.captured {
+				return res.sum, nil
 			}
 			if last, ok := b.h.xray.last(); ok {
 				return last, nil
@@ -623,20 +639,23 @@ func (b *ctlBridge) handleCapture(args []string, _ string) (any, error) {
 	case "list":
 		return b.h.xray.list(), nil
 	case "snap":
-		var sum ctl.FrameCaptureSummary
-		var ok bool
-		b.h.runOnMainSafe(func() {
-			b.h.mu.Lock()
+		type snapRes struct {
+			sum ctl.FrameCaptureSummary
+			ok  bool
+		}
+		res, ran := runOnMainResult(b.h, func() snapRes {
 			if b.h.hasPkt {
-				sum = b.h.xray.capture(&b.h.curPkt, &b.h.rdgPlan, b.h.nowFn().UnixNano())
-				ok = true
+				return snapRes{
+					sum: b.h.xray.capture(&b.h.curPkt, &b.h.rdgPlan, b.h.nowFn().UnixNano()),
+					ok:  true,
+				}
 			}
-			b.h.mu.Unlock()
+			return snapRes{}
 		})
-		if !ok {
+		if !ran || !res.ok {
 			return nil, errors.New("capture snap: no frame available")
 		}
-		return sum, nil
+		return res.sum, nil
 	case "scrub":
 		if len(args) < 2 {
 			return nil, errors.New("usage: capture scrub <id> [maxItems [maxSpans]]")

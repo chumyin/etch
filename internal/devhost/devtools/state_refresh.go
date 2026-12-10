@@ -49,32 +49,41 @@ func (s *Store) RefreshMask(mask uint32) {
 		return
 	}
 	s.Dispatch(func() {
-		if mask&(RefreshMaskTree|RefreshMaskAll) != 0 {
-			_ = s.refreshTreeData(true)
-		}
-		if mask&(RefreshMaskAuditLayout|RefreshMaskAll) != 0 {
-			_ = s.refreshAuditLayoutData()
-		}
-		if mask&(RefreshMaskL1|RefreshMaskAll) != 0 {
-			_ = s.refreshL1Data()
-		}
-		if mask&(RefreshMaskPerf|RefreshMaskAll) != 0 {
-			_, _, _ = s.refreshPerfData()
-		}
-		if mask&(RefreshMaskTasks|RefreshMaskAll) != 0 {
-			_ = s.refreshTasksData()
-		}
-		if mask&(RefreshMaskControls|RefreshMaskAll) != 0 {
-			_ = s.refreshControlsData()
-			_ = s.refreshAuditsData()
-		}
-		if mask&(RefreshMaskVault|RefreshMaskAll) != 0 {
-			_ = s.refreshVaultData()
-		}
-		if mask&RefreshMaskTab != 0 && s.ActiveTab != nil {
-			_, _, _ = s.refreshForTabData(s.ActiveTab.Peek())
-		}
+		s.RefreshMaskSync(mask)
 	}, s.bump)
+}
+
+// RefreshMaskSync performs the masked data refresh synchronously on the caller's
+// goroutine without scheduling an extra Dispatch or touching reactive UI state.
+func (s *Store) RefreshMaskSync(mask uint32) {
+	if s == nil || mask == RefreshMaskNone {
+		return
+	}
+	if mask&(RefreshMaskTree|RefreshMaskAll) != 0 {
+		_ = s.refreshTreeData(true)
+	}
+	if mask&(RefreshMaskAuditLayout|RefreshMaskAll) != 0 {
+		_ = s.refreshAuditLayoutData()
+	}
+	if mask&(RefreshMaskL1|RefreshMaskAll) != 0 {
+		_ = s.refreshL1Data()
+	}
+	if mask&(RefreshMaskPerf|RefreshMaskAll) != 0 {
+		_, _, _ = s.refreshPerfData()
+	}
+	if mask&(RefreshMaskTasks|RefreshMaskAll) != 0 {
+		_ = s.refreshTasksData()
+	}
+	if mask&(RefreshMaskControls|RefreshMaskAll) != 0 {
+		_ = s.refreshControlsData()
+		_ = s.refreshAuditsData()
+	}
+	if mask&(RefreshMaskVault|RefreshMaskAll) != 0 {
+		_ = s.refreshVaultData()
+	}
+	if mask&RefreshMaskTab != 0 && s.ActiveTab != nil {
+		_, _, _ = s.refreshForTabData(s.ActiveTab.Peek())
+	}
 }
 
 func (s *Store) refreshForTabData(tab TabID) (nextIdx int, updateIdx bool, err error) {
