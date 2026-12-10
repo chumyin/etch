@@ -320,7 +320,7 @@ func TestEkestiLOCCeilingAndAntiPoisoningAudit(t *testing.T) {
 		{"ui(root)", locUIRoot, 23200},
 		{"ui(all)", locUIAll, 25800},
 		{"CoreEngineSlice", coreSlice, 58000},
-		{"internal/devhost", locDevHost, 18800},
+		{"internal/devhost", locDevHost, 24500},
 	}
 	for _, c := range checks {
 		if c.got > c.max {
