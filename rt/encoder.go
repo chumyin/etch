@@ -719,6 +719,14 @@ func (e *Encoder) CurrentClip() int32 { return e.curClip }
 // CurrentSpan returns the active span index (0 for root span).
 func (e *Encoder) CurrentSpan() uint32 { return e.curSpan }
 
+// LayerDepth returns the active PushLayer/PopLayer nesting depth.
+func (e *Encoder) LayerDepth() int {
+	if e == nil {
+		return 0
+	}
+	return len(e.spanStack)
+}
+
 // PushLayer opens a LayerOp + child SpanDesc for grouped effects, blends, masks, or exports.
 func (e *Encoder) PushLayer(op scene.LayerOp) uint32 {
 	if e.snap == nil {
@@ -751,7 +759,7 @@ func (e *Encoder) LastLayerOpIdx() int32 {
 	return int32(len(e.snap.Scene.LayerOps)) - 1
 }
 
-// PopLayer seals the child span, appends the closing LayerOp, and opens a continuation span.
+// PopLayer seals the active span, propagates nested layer bounds, appends the closing LayerOp, and opens a continuation span.
 func (e *Encoder) PopLayer() {
 	if e.snap == nil || len(e.spanStack) == 0 {
 		return
@@ -759,11 +767,14 @@ func (e *Encoder) PopLayer() {
 	sc := &e.snap.Scene
 	top := e.spanStack[len(e.spanStack)-1]
 	e.spanStack = e.spanStack[:len(e.spanStack)-1]
+	if int(e.curSpan) < len(sc.Spans) {
+		cur := &sc.Spans[e.curSpan]
+		if uint32(len(sc.Items)) >= cur.FirstItem {
+			cur.ItemCount = uint32(len(sc.Items)) - cur.FirstItem
+		}
+	}
 	if top.spanIdx >= 0 && int(top.spanIdx) < len(sc.Spans) {
 		sp := &sc.Spans[top.spanIdx]
-		if uint32(len(sc.Items)) >= sp.FirstItem {
-			sp.ItemCount = uint32(len(sc.Items)) - sp.FirstItem
-		}
 		if top.hasBounds && top.bounds.W > 0 && top.bounds.H > 0 {
 			sp.Bounds = unionRectF(sp.Bounds, top.bounds)
 		}
@@ -796,6 +807,43 @@ func (e *Encoder) PopLayer() {
 			sc.LayerOps = append(sc.LayerOps, top.exportOp)
 			if top.localBaseXF != 0 && top.hasLocalBounds && top.localBounds.W > 0 && top.localBounds.H > 0 {
 				e.AddLayerGeo(opIdx, top.localBaseXF, top.localBounds)
+			}
+		}
+	}
+	if len(e.spanStack) > 0 {
+		parent := &e.spanStack[len(e.spanStack)-1]
+		if top.hasBounds && top.bounds.W > 0 && top.bounds.H > 0 {
+			if !parent.hasBounds {
+				parent.bounds = top.bounds
+				parent.hasBounds = true
+			} else {
+				parent.bounds = unionRectF(parent.bounds, top.bounds)
+			}
+			if parent.spanIdx >= 0 && int(parent.spanIdx) < len(sc.Spans) {
+				sc.Spans[parent.spanIdx].Bounds = unionRectF(sc.Spans[parent.spanIdx].Bounds, parent.bounds)
+			}
+		}
+		if top.hasLocalBounds && top.localBounds.W > 0 && top.localBounds.H > 0 && parent.localBaseXF == top.localBaseXF {
+			if !parent.hasLocalBounds {
+				parent.localBounds = top.localBounds
+				parent.hasLocalBounds = true
+			} else {
+				parent.localBounds = unionRectF(parent.localBounds, top.localBounds)
+			}
+		} else if top.hasBounds && top.bounds.W > 0 && top.bounds.H > 0 && int(parent.localBaseXF) < len(sc.Transforms) {
+			baseXF := sc.Transforms[parent.localBaseXF]
+			if lrx0, lry0, ok0 := scene.UnprojectPoint(baseXF, float32(top.bounds.X), float32(top.bounds.Y)); ok0 {
+				if lrx1, lry1, ok1 := scene.UnprojectPoint(baseXF, float32(top.bounds.X+top.bounds.W), float32(top.bounds.Y+top.bounds.H)); ok1 {
+					x0, y0 := float64(min(lrx0, lrx1)), float64(min(lry0, lry1))
+					x1, y1 := float64(max(lrx0, lrx1)), float64(max(lry0, lry1))
+					relR := geom.RectF{X: x0, Y: y0, W: x1 - x0, H: y1 - y0}
+					if !parent.hasLocalBounds {
+						parent.localBounds = relR
+						parent.hasLocalBounds = true
+					} else {
+						parent.localBounds = unionRectF(parent.localBounds, relR)
+					}
+				}
 			}
 		}
 	}
@@ -852,8 +900,8 @@ func (e *Encoder) EmitItem(kind scene.ItemKind, paramID scene.ParamID, aux uint8
 		sc.SceneFlags |= scene.SceneFlagHasCustom
 	}
 	e.expandActiveSpanBounds(localBounds)
-	if len(sc.Spans) > 0 && e.curSpan == 0 {
-		sc.Spans[0].ItemCount = uint32(len(sc.Items))
+	if int(e.curSpan) < len(sc.Spans) && uint32(len(sc.Items)) >= sc.Spans[e.curSpan].FirstItem {
+		sc.Spans[e.curSpan].ItemCount = uint32(len(sc.Items)) - sc.Spans[e.curSpan].FirstItem
 	}
 	return ItemHandle{Slot: slot, Gen: uint32(e.snap.SnapGen)}
 }
@@ -932,20 +980,28 @@ func (e *Encoder) EmitGlyphRun(glyphs []scene.GlyphPosInput, originX, originY fl
 	if chunks == 0 {
 		return ItemHandle{}, 0
 	}
-	if len(e.clipMeta) > 0 && e.curClip >= 0 {
+	hasClip := len(e.clipMeta) > 0 && e.curClip >= 0
+	hasSpan := len(e.spanStack) > 0
+	if hasClip || hasSpan {
 		for i := first; i < first+chunks; i++ {
 			bd := &sc.Bounds[i]
-			clipIdx, culled := e.resolveClipForLocalBounds([4]float32{bd.LX0, bd.LY0, bd.LX1, bd.LY1})
-			if culled {
-				bd.LX1 = bd.LX0
-				sc.Items[i].ClipIdx = scene.ClipNone
-			} else {
+			lb := [4]float32{bd.LX0, bd.LY0, bd.LX1, bd.LY1}
+			if hasClip {
+				clipIdx, culled := e.resolveClipForLocalBounds(lb)
+				if culled {
+					bd.LX1 = bd.LX0
+					sc.Items[i].ClipIdx = scene.ClipNone
+					continue
+				}
 				sc.Items[i].ClipIdx = clipIdx
+			}
+			if hasSpan && bd.LX1 > bd.LX0 && bd.LY1 > bd.LY0 {
+				e.expandActiveSpanBounds(lb)
 			}
 		}
 	}
-	if len(sc.Spans) > 0 && e.curSpan == 0 {
-		sc.Spans[0].ItemCount = uint32(len(sc.Items))
+	if int(e.curSpan) < len(sc.Spans) && uint32(len(sc.Items)) >= sc.Spans[e.curSpan].FirstItem {
+		sc.Spans[e.curSpan].ItemCount = uint32(len(sc.Items)) - sc.Spans[e.curSpan].FirstItem
 	}
 	return ItemHandle{Slot: first, Gen: uint32(e.snap.SnapGen)}, chunks
 }

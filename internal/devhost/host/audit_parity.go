@@ -79,12 +79,25 @@ func CheckSceneIntegrity(sc *scene.GPUScene, plan *gpu.RDGPlan) []string {
 		}
 	}
 
+	prevNonEmpty := -1
+	var prevNonEmptyEnd uint64
 	for i, sp := range sc.Spans {
-		if uint64(sp.FirstItem)+uint64(sp.ItemCount) > uint64(nItems) {
+		spEnd := uint64(sp.FirstItem) + uint64(sp.ItemCount)
+		if spEnd > uint64(nItems) {
 			issues = appendIntegrityIssue(issues, fmt.Sprintf("span[%d] range (%d+%d) exceeds items %d", i, sp.FirstItem, sp.ItemCount, nItems))
 		}
 		if sp.LayerOpIdx >= 0 && int(sp.LayerOpIdx) >= nLayerOps {
 			issues = appendIntegrityIssue(issues, fmt.Sprintf("span[%d] layer_op_idx %d >= layer_ops %d", i, sp.LayerOpIdx, nLayerOps))
+		}
+		if sp.ItemCount > 0 {
+			if prevNonEmpty >= 0 && uint64(sp.FirstItem) < prevNonEmptyEnd {
+				issues = appendIntegrityIssue(issues, fmt.Sprintf("span[%d] range [%d,%d) overlaps span[%d] ending at %d", i, sp.FirstItem, spEnd, prevNonEmpty, prevNonEmptyEnd))
+			}
+			if i+1 < nSpans && sc.Spans[i+1].ItemCount == 0 && sc.Spans[i+1].FirstItem > 0 && spEnd > uint64(sc.Spans[i+1].FirstItem) {
+				issues = appendIntegrityIssue(issues, fmt.Sprintf("span[%d] range [%d,%d) overlaps span[%d] first_item %d", i, sp.FirstItem, spEnd, i+1, sc.Spans[i+1].FirstItem))
+			}
+			prevNonEmpty = i
+			prevNonEmptyEnd = spEnd
 		}
 	}
 	if plan != nil {
