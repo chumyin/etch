@@ -3,10 +3,12 @@ package devtools
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"slices"
 	"strings"
 	"time"
 
+	"github.com/ekesti/etch/kit/control"
 	"github.com/ekesti/etch/rt/probe"
 	"github.com/ekesti/etch/rt/probe/ctl"
 )
@@ -264,3 +266,127 @@ func (s *Store) JumpToL1() {
 }
 
 var _ = strings.TrimSpace
+
+func (s *Store) SyncTimelineViewport(vp control.TimelineViewport) {
+	if s == nil {
+		return
+	}
+	if s.TimelineViewport != nil {
+		s.TimelineViewport.Set(vp)
+	}
+	if s.PerfZoomWindow != nil && vp.Span > 0 {
+		s.PerfZoomWindow.Set(max(int(math.Round(vp.Span)), 8))
+	}
+}
+
+func (s *Store) ClearPerf() {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	s.Frames = nil
+	s.JankBundle.Frames = nil
+	s.mu.Unlock()
+	if s.SelectedPerfFrame != nil {
+		s.SelectedPerfFrame.Set(-1)
+	}
+	if s.SelectedJankSeq != nil {
+		s.SelectedJankSeq.Set(0)
+	}
+	if s.TimelineSelection != nil {
+		s.TimelineSelection.Set(control.TimelineSelection{})
+	}
+	s.bump()
+}
+
+func (s *Store) SelectJank(seq uint64) {
+	if s != nil && s.SelectedJankSeq != nil {
+		s.SelectedJankSeq.Set(seq)
+	}
+}
+
+func (s *Store) JumpToCapture(captureID uint64) {
+	if s == nil || captureID == 0 {
+		return
+	}
+	s.mu.Lock()
+	idx := -1
+	for i, c := range s.Captures {
+		if c.CaptureID == captureID {
+			idx = i
+			s.ActiveCapture = c
+			break
+		}
+	}
+	s.mu.Unlock()
+	if idx >= 0 && s.SelectedCaptureIdx != nil {
+		s.SelectedCaptureIdx.Set(idx)
+	}
+	s.Dispatch(func() {
+		if cli := s.Client(); cli != nil {
+			var dump ctl.FrameCaptureDump
+			if err := cli.DoJSON(fmt.Sprintf("%s dump %d", ctl.CmdXray, captureID), &dump); err == nil && (dump.Summary.CaptureID != 0 || len(dump.Items) > 0) {
+				s.mu.Lock()
+				s.ActiveCapture = dump.Summary
+				s.ActiveDump = dump
+				s.mu.Unlock()
+			}
+		}
+	}, func() {
+		s.JumpTo(TabPerf, "scrubber", fmt.Sprintf("Cap #%d", captureID), "Perf")
+	})
+}
+
+func (s *Store) JumpToElement(nodeID uint64) {
+	if s == nil || nodeID == 0 {
+		return
+	}
+	s.SelectNode(nodeID)
+	s.JumpTo(TabElements, "", fmt.Sprintf("node:%d", nodeID), "Perf")
+}
+
+func (s *Store) JumpToScope(scopeID uint32) {
+	if s == nil || scopeID == 0 {
+		return
+	}
+	var targetID uint64
+	s.mu.RLock()
+	for _, n := range s.Nodes {
+		if n.ScopeID == scopeID {
+			targetID = uint64(n.ID)
+			break
+		}
+	}
+	s.mu.RUnlock()
+	if targetID != 0 {
+		s.SelectNode(targetID)
+		s.JumpTo(TabElements, "", fmt.Sprintf("node:%d", targetID), fmt.Sprintf("Scope S%d", scopeID))
+		return
+	}
+	s.TreeFilter.Set(fmt.Sprintf("scope:%d", scopeID))
+	s.SetTab(TabElements)
+}
+
+func (s *Store) RefreshTasks() {
+	if s != nil {
+		s.RefreshMask(RefreshMaskTasks)
+	}
+}
+
+func (s *Store) ClearTaskHistory() {
+	if s == nil {
+		return
+	}
+	s.Dispatch(func() {
+		if cli := s.Client(); cli != nil {
+			_, _ = cli.Command(ctl.CmdTasks + " clear")
+			_ = s.refreshTasksData()
+		}
+	}, s.bump)
+}
+
+func (s *Store) JumpToAtlas(sourceLabel string) {
+	if s != nil {
+		s.JumpTo(TabPerf, "atlas", "atlas-panel", nonEmptyOr(sourceLabel, "Perf"))
+	}
+}

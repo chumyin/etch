@@ -2,88 +2,194 @@ package devtools
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/ekesti/etch/kit/icon"
 	"github.com/ekesti/etch/kit/pane"
 	"github.com/ekesti/etch/rt/probe/ctl"
-	"github.com/ekesti/etch/sys/input"
 	"github.com/ekesti/etch/ui"
 )
 
-func init() {
-	renderTasksSubViewFn = renderTasksSubView
-}
-
 func renderTasksSubView(c *ui.Ctx, st *Store, snap perfSnapshot) {
 	scrollSt := ui.UseScrollState(c)
-	tr := snap.tasks
+	tasks := snap.tasks
+
+	var jumpFocus JumpFocus
+	if st.JumpFocus != nil {
+		jumpFocus = st.JumpFocus.Get(c)
+	}
+	spotlight := jumpFocus.Tab == TabPerf && jumpFocus.SubView == "tasks"
 
 	pane.ScrollArea(c, scrollSt, func(c *ui.Ctx) {
 		ui.Col(c).W(ui.Fill).H(ui.Hug).PadAll(10).Gap(10).Body(func() {
-			ui.Row(c).W(ui.Fill).H(ui.Hug).Gap(6).Body(func() {
-				DevMetricCell(c, "ACTIVE TASKS", fmt.Sprintf("%d", tr.ActiveCount), ColIce)
-				DevMetricCell(c, "STARTED", fmt.Sprintf("%d", tr.TotalStarted), ColEmerald)
-				DevMetricCell(c, "RESTARTS", fmt.Sprintf("%d", tr.TotalRestarts), ColAmber)
-				DevMetricCell(c, "LEAK SUSPECTS", fmt.Sprintf("%d", tr.LeakSuspects), ColCoral)
+			DevSpotlightCard(c, "UI.TASK GOROUTINE X-RAY", icon.Cpu, true, spotlight, func() {
+				ToolbarGroup(c, func() {
+					if tasks.LeakSuspects > 0 {
+						DevBadge(c, fmt.Sprintf("%d LEAK?", tasks.LeakSuspects), ColCoral, ColCoralFill, ColCoral.WithAlpha(0.55))
+					} else if tasks.ActiveCount > 0 {
+						DevBadge(c, fmt.Sprintf("%d ACTIVE", tasks.ActiveCount), ColEmerald, ColEmeraldFill, ColEmerald.WithAlpha(0.50))
+					} else {
+						DevBadge(c, "IDLE", ColTextMuted, ColWell, ColHairline)
+					}
+					DevButton(c, "Sync", BtnQuiet, DevButtonOpts{
+						Icon:      icon.Refresh,
+						HasIcon:   true,
+						Compact:   true,
+						TestID:    "devtools-tasks-refresh",
+						AriaLabel: "Refresh ui.Task telemetry",
+					}, func() {
+						st.RefreshTasks()
+					})
+					if len(tasks.History) > 0 {
+						DevButton(c, "Clear", BtnSecondary, DevButtonOpts{
+							Icon:      icon.RotateCcw,
+							HasIcon:   true,
+							Compact:   true,
+							TestID:    "devtools-tasks-clear",
+							AriaLabel: "Clear ui.Task history",
+						}, func() {
+							st.ClearTaskHistory()
+						})
+					}
+				})
+			}, func() {
+				ui.Row(c).W(ui.Fill).H(ui.Hug).Gap(6).Body(func() {
+					DevMetricCell(c, "ACTIVE", fmt.Sprintf("%d", tasks.ActiveCount), ColIce)
+					DevMetricCell(c, "CANCELING", fmt.Sprintf("%d", tasks.CancelingCount), ColAmber)
+					leakCol := ColEmerald
+					if tasks.LeakSuspects > 0 {
+						leakCol = ColCoral
+					}
+					DevMetricCell(c, "LEAKS", fmt.Sprintf("%d", tasks.LeakSuspects), leakCol)
+				})
+				ui.Row(c).W(ui.Fill).H(ui.Hug).Gap(6).Body(func() {
+					DevMetricCell(c, "STARTED", fmt.Sprintf("%d", tasks.TotalStarted), ColTextStrong)
+					DevMetricCell(c, "DONE", fmt.Sprintf("%d", tasks.TotalCompleted), ColEmerald)
+					DevMetricCell(c, "CANCELED", fmt.Sprintf("%d", tasks.TotalCanceled), ColAmber)
+					DevMetricCell(c, "RESTARTS", fmt.Sprintf("%d", tasks.TotalRestarts), ColViolet)
+				})
 			})
 
-			renderTaskListCard(c, st, fmt.Sprintf("RUNNING SCOPE TASKS (%d)", len(tr.Active)), tr.Active, true)
-			renderTaskListCard(c, st, fmt.Sprintf("TASK HISTORY (%d)", len(tr.History)), tr.History, false)
+			DevCard(c, fmt.Sprintf("ACTIVE GOROUTINES (%d)", len(tasks.Active)), icon.Activity, true, nil, func() {
+				if len(tasks.Active) == 0 {
+					ui.Text(c, "No active ui.Task goroutines", StyleMuted()).Fg(ColTextDim)
+					return
+				}
+				for i, ti := range tasks.Active {
+					task := ti
+					ui.Key(c, i, func() {
+						if i > 0 {
+							HairlineH(c)
+						}
+						renderTaskInfoRow(c, st, task, true)
+					})
+				}
+			})
+
+			DevCard(c, fmt.Sprintf("RECENT HISTORY (%d)", len(tasks.History)), icon.Layers, true, nil, func() {
+				if len(tasks.History) == 0 {
+					ui.Text(c, "No completed or canceled ui.Task runs recorded yet", StyleMuted()).Fg(ColTextDim)
+					return
+				}
+				for i, ti := range tasks.History {
+					if i >= 32 {
+						ui.Text(c, fmt.Sprintf("… +%d more runs", len(tasks.History)-32), StyleMonoSmall()).Fg(ColTextDim)
+						break
+					}
+					task := ti
+					ui.Key(c, i, func() {
+						if i > 0 {
+							HairlineH(c)
+						}
+						renderTaskInfoRow(c, st, task, false)
+					})
+				}
+			})
 		})
-	}).Fill()
+	}, pane.ScrollAreaOpts{
+		Axes:          ui.ScrollVertical,
+		ScrollbarSize: 7,
+		Label:         "Task Inspector",
+		TestID:        "perf-tasks-scroll",
+		RenderVBar:    devScrollVBar,
+	}).W(ui.Fill).H(ui.Flex(1)).MinH(ui.Px(0))
 }
 
-func renderTaskListCard(c *ui.Ctx, st *Store, title string, items []ctl.TaskInfo, running bool) {
-	DevCard(c, title, icon.Zap, true, nil, func() {
-		if len(items) == 0 {
-			lbl := "No completed tasks recorded"
-			if running {
-				lbl = "No active ui.Task goroutines"
-			}
-			ui.Text(c, lbl, StyleMuted()).Fg(ColTextDim)
-			return
+func renderTaskInfoRow(c *ui.Ctx, st *Store, ti ctl.TaskInfo, active bool) {
+	statusLabel := strings.ToUpper(nonEmptyOr(ti.Status, "running"))
+	statusFG, statusBG := ColEmerald, ColEmeraldFill
+	if ti.LeakSuspect {
+		statusLabel = "LEAK?"
+		statusFG, statusBG = ColCoral, ColCoralFill
+	} else if ti.Status == "canceling" || ti.Status == "canceled" {
+		statusFG, statusBG = ColAmber, ColAmberFill
+	} else if !active && (ti.Status == "done" || ti.Status == "completed") {
+		statusFG, statusBG = ColTextMuted, ColWell
+	}
+
+	var timeText string
+	if active {
+		if ti.DrainMS > 0 {
+			timeText = fmt.Sprintf("age %.0fms · drain %.0fms", ti.AgeMS, ti.DrainMS)
+		} else {
+			timeText = fmt.Sprintf("age %.1fms", ti.AgeMS)
 		}
-		for i, t := range items {
-			tk := t
-			if i >= 24 {
-				ui.Text(c, fmt.Sprintf("… +%d more tasks", len(items)-24), StyleMonoSmall()).Fg(ColTextDim)
-				break
+	} else {
+		timeText = fmt.Sprintf("dur %.1fms", ti.DurationMS)
+		if ti.DrainMS > 0 {
+			timeText += fmt.Sprintf(" · drain %.1fms", ti.DrainMS)
+		}
+	}
+
+	keyLine := fmt.Sprintf("T%d %q", ti.ID, ti.Key)
+	if ti.KeyType != "" {
+		keyLine += fmt.Sprintf(" (%s)", ti.KeyType)
+	}
+
+	ui.Row(c).W(ui.Fill).PadXY(0, 4).Gap(6).Align(ui.AlignSpaceBetween, ui.AlignCenter).Body(func() {
+		ui.Col(c).W(ui.Flex(1)).Gap(2).Shrink(1).Body(func() {
+			ui.Row(c).Gap(5).Cross(ui.AlignCenter).Body(func() {
+				Chip(c, statusLabel, statusFG, statusBG)
+				if ti.CancelReason != "" {
+					Chip(c, ti.CancelReason, ColTextMuted, ColWell)
+				}
+				if ti.Restarts > 0 {
+					Chip(c, fmt.Sprintf("×%d", ti.Restarts), ColViolet, ColVioletFill)
+				}
+				ui.Text(c, keyLine, StyleMonoSmall()).Fg(ColTextStrong).Ellipsis()
+			})
+			ownerMeta := timeText
+			if ti.Callsite != "" {
+				ownerMeta += " · " + ti.Callsite
 			}
-			ui.Key(c, tk.ID+uint64(i)*100, func() {
-				col := ColEmerald
-				if tk.LeakSuspect || tk.Status == "canceled" {
-					col = ColCoral
-				} else if tk.Status == "completed" {
-					col = ColTextMuted
+			if ti.TestID != "" {
+				ownerMeta += " · #" + ti.TestID
+			} else if ti.Label != "" {
+				ownerMeta += fmt.Sprintf(" · %q", ti.Label)
+			}
+			ui.Text(c, ownerMeta, StyleMonoSmall()).Fg(ColTextDim).Ellipsis()
+		})
+
+		if ti.NodeID != 0 || ti.ScopeID != 0 {
+			nid := ti.NodeID
+			sid := ti.ScopeID
+			targetLbl := fmt.Sprintf("S%d →", sid)
+			if nid != 0 {
+				targetLbl = fmt.Sprintf("#%d →", nid)
+			}
+			DevButton(c, targetLbl, BtnToggle, DevButtonOpts{
+				Compact:   true,
+				Active:    true,
+				Accent:    ColIce,
+				Fill:      ColIceFill,
+				TestID:    fmt.Sprintf("devtools-task-jump-%d", ti.ID),
+				AriaLabel: "Jump to task owner",
+			}, func() {
+				if nid != 0 {
+					st.JumpToElement(nid)
+				} else {
+					st.JumpToScope(sid)
 				}
-				dur := tk.DurationMS
-				if running && tk.AgeMS > 0 {
-					dur = tk.AgeMS
-				}
-				ui.Row(c).
-					W(ui.Fill).
-					H(ui.Px(22)).
-					PadXY(6, 0).
-					Gap(6).
-					Radius(4).
-					Bg(ColWell).
-					Cross(ui.AlignCenter).
-					Cursor(input.CursorPointer).
-					OnClick(func(*ui.InputEvent) {
-						if tk.NodeID != 0 {
-							st.HighlightNode(tk.NodeID)
-							st.JumpTo(TabElements, "", fmt.Sprintf("Node #%d", tk.NodeID), "Tasks")
-						}
-					}).
-					Body(func() {
-						Chip(c, nonEmptyOr(tk.Status, "running"), col, ColChrome)
-						ui.Text(c, nonEmptyOr(tk.Key, fmt.Sprintf("task#%d", tk.ID)), StyleMonoSmall()).Fg(ColTextStrong).Ellipsis()
-						ui.Spacer(c).W(ui.Flex(1)).H(ui.Px(1))
-						ui.Text(c, fmt.Sprintf("S%d · %.1fms · r=%d", tk.ScopeID, dur, tk.Restarts), StyleMonoSmall()).Fg(ColTextMuted).NoWrap()
-						if tk.Callsite != "" {
-							ui.Text(c, tk.Callsite, StyleMonoSmall()).Fg(ColViolet).NoWrap()
-						}
-					})
 			})
 		}
 	})
