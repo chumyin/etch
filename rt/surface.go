@@ -22,10 +22,6 @@ import (
 )
 
 const (
-	cmdRingSize      = 4096
-	cmdRingMask      = cmdRingSize - 1
-	commitRingSize   = 64
-	commitRingMask   = commitRingSize - 1
 	eventRingSize    = 1024
 	eventRingMask    = eventRingSize - 1
 	viewportRingSize = 256
@@ -64,52 +60,72 @@ type chanCmd struct {
 	phase      input.ScrollPhase
 }
 
-type cmdSlot struct {
+type freeIDSlot struct {
 	seq atomic.Uint64
-	cmd chanCmd
+	id  atomic.Uint32
 }
 
-type vyukovCmdQueue struct {
-	buf  [cmdRingSize]cmdSlot
-	head atomic.Uint64
-	tail uint64
+type nodeReadGeo struct {
+	hitGen    uint32
+	hitXF     uint16
+	hitBounds geom.RectF
+	hasHit    bool
+	accXF     uint16
+	accBounds geom.RectF
+	hasAcc    bool
 }
 
-func (q *vyukovCmdQueue) init() {
-	for i := range q.buf {
-		q.buf[i].seq.Store(uint64(i))
-	}
+type cmdQueue struct {
+	mu    sync.Mutex
+	buf   []chanCmd
+	head  int
+	count int
+	seq   atomic.Uint64
 }
 
-func (q *vyukovCmdQueue) push(c chanCmd) bool {
-	for {
-		pos := q.head.Load()
-		slot := &q.buf[pos&cmdRingMask]
-		diff := int64(slot.seq.Load()) - int64(pos)
-		if diff == 0 {
-			if q.head.CompareAndSwap(pos, pos+1) {
-				slot.cmd = c
-				slot.seq.Store(pos + 1)
-				return true
+func (q *cmdQueue) init(capHint int) {
+	q.buf = make([]chanCmd, capHint)
+}
+
+func (q *cmdQueue) push(c chanCmd) uint64 {
+	q.mu.Lock()
+	if q.count == len(q.buf) {
+		newCap := max(len(q.buf)*2, 64)
+		nb := make([]chanCmd, newCap)
+		if q.count > 0 {
+			first := min(q.count, len(q.buf)-q.head)
+			copy(nb, q.buf[q.head:q.head+first])
+			if first < q.count {
+				copy(nb[first:], q.buf[:q.count-first])
 			}
-		} else if diff < 0 {
-			return false
-		} else {
-			runtime.Gosched()
 		}
+		q.buf = nb
+		q.head = 0
 	}
+	tail := (q.head + q.count) % len(q.buf)
+	q.buf[tail] = c
+	q.count++
+	seq := q.seq.Add(1)
+	q.mu.Unlock()
+	return seq
 }
 
-func (q *vyukovCmdQueue) pop() (chanCmd, bool) {
-	pos := q.tail
-	slot := &q.buf[pos&cmdRingMask]
-	if int64(slot.seq.Load())-int64(pos+1) < 0 {
-		return chanCmd{}, false
+func (q *cmdQueue) drainInto(dst []chanCmd) ([]chanCmd, uint64) {
+	q.mu.Lock()
+	dst = dst[:0]
+	if q.count > 0 {
+		first := min(q.count, len(q.buf)-q.head)
+		dst = append(dst, q.buf[q.head:q.head+first]...)
+		if first < q.count {
+			dst = append(dst, q.buf[:q.count-first]...)
+		}
+		clear(q.buf)
+		q.head = 0
+		q.count = 0
 	}
-	cmd := slot.cmd
-	slot.seq.Store(pos + cmdRingSize)
-	q.tail = pos + 1
-	return cmd, true
+	seq := q.seq.Load()
+	q.mu.Unlock()
+	return dst, seq
 }
 
 // Surface is the always-on lock-free L1 compositor owning ChannelBank, HitIndex,
@@ -120,7 +136,11 @@ type Surface struct {
 	hitIdx    *hit.Index
 	router    *hit.Router
 	dirty     DirtyGrid
-	pacer     pacing.Pacer
+	pacerMu      sync.Mutex
+	pacer        pacing.Pacer
+	clockZero    time.Time
+	hasClockZero bool
+	lastPacerNow time.Duration
 	residency pacing.Residency
 	rdg       gpu.RDGCompiler
 	plan      gpu.RDGPlan
@@ -130,24 +150,35 @@ type Surface struct {
 	connPtr   atomic.Pointer[content.Conn]
 
 	store        SceneStore
-	commitRing   [commitRingSize]atomic.Pointer[CommitBatch]
-	commitHead   atomic.Uint64
-	commitTail   atomic.Uint64
+	commitMu     sync.Mutex
+	commitQ      []*CommitBatch
+	commitHead   int
+	commitCount  int
+	commitPend   atomic.Bool
+	pendingBats  []*CommitBatch
 	consumedBats []*CommitBatch
 	batchPool    [4]atomic.Pointer[CommitBatch]
 	activeSnap   FrameSnapshot
-	curSnap     *FrameSnapshot
-	workScene   scene.GPUScene
-	dirtyRects  []geom.RectF
-	vpNeeds     []ViewportNeed
-	scrollChan  ChannelID
+	curSnap      *FrameSnapshot
+	workScene    scene.GPUScene
+	dirtyRects   []geom.RectF
+	vpNeeds      []ViewportNeed
 
 	nextChanSlot atomic.Uint32
-	freeIDs      [freeIDRingSize]atomic.Uint32
+	freeIDs      [freeIDRingSize]freeIDSlot
 	freeHead     atomic.Uint64
 	freeTail     atomic.Uint64
-	cmds         vyukovCmdQueue
+	cmds         cmdQueue
+	cmdScratch   []chanCmd
 	cmdsDrained  atomic.Uint64
+
+	readMu   sync.RWMutex
+	readXFs  []scene.TransformGPU
+	readGeos map[uint64]nodeReadGeo
+
+	lastPtrValid bool
+	lastPtrX     float64
+	lastPtrY     float64
 
 	events         [eventRingSize]Event
 	evHead, evTail atomic.Uint64
@@ -224,11 +255,16 @@ func NewSurface(r gpu.Renderer, w, h, scale float32) *Surface {
 	}
 	s := &Surface{
 		bank: NewChannelBank(), hitIdx: hit.NewIndex(), router: hit.NewRouter(),
-		pacer: pacing.NewPacer(pacing.Config{}), residency: pacing.NewResidency(pacing.ResidencyConfig{}),
+		pacer: pacing.NewPacer(pacing.Config{}), clockZero: time.Now(), hasClockZero: true,
+		residency: pacing.NewResidency(pacing.ResidencyConfig{}),
 		access: NewAccessSync(), renderer: r, dirtyRects: make([]geom.RectF, 0, 16),
+		commitQ: make([]*CommitBatch, 64),
 		width: w, height: h, scale: scale,
 	}
-	s.cmds.init()
+	s.cmds.init(64)
+	for i := range s.freeIDs {
+		s.freeIDs[i].seq.Store(uint64(i))
+	}
 	s.postFrameNowFn = func() {
 		s.frameNowPosted.Store(false)
 		if c := s.connPtr.Load(); c != nil && c.Surface != nil {
@@ -255,11 +291,7 @@ func NewSurface(r gpu.Renderer, w, h, scale float32) *Surface {
 	s.postWakeFn = func() {
 		s.wakePosted.Store(false)
 		if c := s.connPtr.Load(); c != nil && c.Surface != nil {
-			u := input.FramePaced
-			if !s.motionActive.Load() {
-				u = input.FrameImmediate
-			}
-			c.Surface.RequestFrame(u)
+			c.Surface.RequestFrame(s.requestUrgency())
 		}
 	}
 	s.syncMetaAtomics()
@@ -279,7 +311,7 @@ func (s *Surface) syncMetaAtomics() {
 }
 
 func (s *Surface) ChannelBank() *ChannelBank  { return s.bank }
-func (s *Surface) CmdHeadSeq() uint64         { return s.cmds.head.Load() }
+func (s *Surface) CmdHeadSeq() uint64         { return s.cmds.seq.Load() }
 func (s *Surface) CmdDrainedSeq() uint64      { return s.cmdsDrained.Load() }
 func (s *Surface) HitIndex() *hit.Index       { return s.hitIdx }
 func (s *Surface) Router() *hit.Router        { return s.router }
@@ -696,72 +728,110 @@ func (s *Surface) recycleCommit(b *CommitBatch) {
 	}
 }
 
-// PublishCommit enqueues a newly built CommitBatch onto L1 wait-free in FIFO order.
+// PublishCommit enqueues a newly built CommitBatch onto L1 losslessly in FIFO order.
 func (s *Surface) PublishCommit(b *CommitBatch) {
 	if b == nil {
 		return
 	}
-	head := s.commitHead.Load()
-	if head-s.commitTail.Load() < commitRingSize {
-		s.commitRing[head&commitRingMask].Store(b)
-		s.commitHead.Store(head + 1)
-	} else {
-		// Backpressure fallback when consumer paused for 64+ commits: force full damage on newest batch.
-		b.FullDamage = true
-		if prev := s.commitRing[(head-1)&commitRingMask].Swap(b); prev != nil {
-			s.recycleCommit(prev)
+	s.commitMu.Lock()
+	if s.commitCount == len(s.commitQ) {
+		newCap := max(len(s.commitQ)*2, 64)
+		nq := make([]*CommitBatch, newCap)
+		if s.commitCount > 0 {
+			first := min(s.commitCount, len(s.commitQ)-s.commitHead)
+			copy(nq, s.commitQ[s.commitHead:s.commitHead+first])
+			if first < s.commitCount {
+				copy(nq[first:], s.commitQ[:s.commitCount-first])
+			}
 		}
+		s.commitQ = nq
+		s.commitHead = 0
 	}
+	tail := (s.commitHead + s.commitCount) % len(s.commitQ)
+	s.commitQ[tail] = b
+	s.commitCount++
+	s.commitPend.Store(true)
+	s.commitMu.Unlock()
 	s.wake()
+}
+
+// DiscardCommit recycles an uncommitted batch back to the pool without publishing it.
+func (s *Surface) DiscardCommit(b *CommitBatch) {
+	if s == nil || b == nil {
+		return
+	}
+	s.recycleCommit(b)
 }
 
 // CreateChannel wait-free issues a unique ChannelID and schedules slot init on L1.
 func (s *Surface) CreateChannel(kind ChannelKind, initial float32) ChannelID {
+	id, _ := s.CreateChannelSeq(kind, initial)
+	return id
+}
+
+// CreateChannelSeq issues a unique ChannelID and returns its command queue sequence number.
+func (s *Surface) CreateChannelSeq(kind ChannelKind, initial float32) (ChannelID, uint64) {
 	id := s.popFreeChannelID()
 	if !id.Valid() {
 		id = MakeChannelID(s.nextChanSlot.Add(1), 1)
 	}
-	s.cmds.push(chanCmd{op: cmdCreate, id: id, kind: kind, val: initial})
-	return id
+	seq := s.cmds.push(chanCmd{op: cmdCreate, id: id, kind: kind, val: initial})
+	return id, seq
 }
 
-func (s *Surface) pushCmd(c chanCmd, wake bool) bool {
+func (s *Surface) pushCmdSeq(c chanCmd, wake bool) uint64 {
 	if !c.id.Valid() {
-		return false
+		return 0
 	}
-	ok := s.cmds.push(c)
+	seq := s.cmds.push(c)
 	if wake {
 		s.wake()
 	}
-	return ok
+	return seq
+}
+
+func (s *Surface) SetChannelSeq(id ChannelID, v float32) uint64 {
+	return s.pushCmdSeq(chanCmd{op: cmdSet, id: id, val: v}, true)
 }
 
 func (s *Surface) SetChannel(id ChannelID, v float32) bool {
-	return s.pushCmd(chanCmd{op: cmdSet, id: id, val: v}, true)
+	return s.SetChannelSeq(id, v) != 0
+}
+
+func (s *Surface) AnimateChannelSeq(id ChannelID, target float32, spec AnimSpec) uint64 {
+	return s.pushCmdSeq(chanCmd{op: cmdAnimate, id: id, val: target, spec: spec}, true)
 }
 
 func (s *Surface) AnimateChannel(id ChannelID, target float32, spec AnimSpec) bool {
-	return s.pushCmd(chanCmd{op: cmdAnimate, id: id, val: target, spec: spec}, true)
+	return s.AnimateChannelSeq(id, target, spec) != 0
 }
 
 func (s *Surface) ReleaseChannel(id ChannelID) bool {
-	return s.pushCmd(chanCmd{op: cmdRelease, id: id}, false)
+	return s.pushCmdSeq(chanCmd{op: cmdRelease, id: id}, false) != 0
 }
 
 func (s *Surface) SetExpr(id ChannelID, op ExprOp, argA, argB, argT ChannelID, valA, valB float32) bool {
-	return s.pushCmd(chanCmd{op: cmdSetExpr, id: id, exprOp: op, argA: argA, argB: argB, argT: argT, val: valA, valB: valB}, true)
+	return s.pushCmdSeq(chanCmd{op: cmdSetExpr, id: id, exprOp: op, argA: argA, argB: argB, argT: argT, val: valA, valB: valB}, true) != 0
+}
+
+func (s *Surface) ConfigureScrollSeq(id ChannelID, spec motion.ScrollSpec) uint64 {
+	return s.pushCmdSeq(chanCmd{op: cmdConfigScroll, id: id, scrollSpec: spec}, false)
 }
 
 func (s *Surface) ConfigureScroll(id ChannelID, spec motion.ScrollSpec) bool {
-	return s.pushCmd(chanCmd{op: cmdConfigScroll, id: id, scrollSpec: spec}, false)
+	return s.ConfigureScrollSeq(id, spec) != 0
 }
 
 func (s *Surface) ApplyWheel(id ChannelID, delta float32, precise bool, phase input.ScrollPhase) bool {
-	return s.pushCmd(chanCmd{op: cmdApplyWheel, id: id, val: delta, precise: precise, phase: phase}, true)
+	return s.pushCmdSeq(chanCmd{op: cmdApplyWheel, id: id, val: delta, precise: precise, phase: phase}, true) != 0
+}
+
+func (s *Surface) SetNotifySettleSeq(id ChannelID, enable bool) uint64 {
+	return s.pushCmdSeq(chanCmd{op: cmdSetNotifySettle, id: id, precise: enable}, false)
 }
 
 func (s *Surface) SetChannelNotifySettle(id ChannelID, enable bool) bool {
-	return s.pushCmd(chanCmd{op: cmdSetNotifySettle, id: id, precise: enable}, false)
+	return s.SetNotifySettleSeq(id, enable) != 0
 }
 
 // Resize updates surface logical DIP dimensions & scale, forcing a full redraw.
@@ -797,6 +867,14 @@ func (s *Surface) HandleEvent(ev input.SurfaceEvent, now time.Duration) input.Ev
 		evStart = time.Now()
 	}
 	s.residency.MarkActive(now)
+	s.pacerMu.Lock()
+	if ev.RefreshPeriod > 0 {
+		s.pacer.SetRefreshPeriod(ev.RefreshPeriod)
+	}
+	if now > s.lastPacerNow {
+		s.lastPacerNow = now
+	}
+	s.pacerMu.Unlock()
 	switch ev.Kind {
 	case input.SurfaceResize:
 		w, h, sc := float32(ev.Width), float32(ev.Height), float32(ev.Scale)
@@ -823,6 +901,7 @@ func (s *Surface) HandleEvent(ev input.SurfaceEvent, now time.Duration) input.Ev
 		s.residency.SetFocused(true, now)
 		s.applyResidency(now)
 	case input.SurfaceBlur:
+		s.lastPtrValid = false
 		s.residency.SetFocused(false, now)
 		s.applyResidency(now)
 	case input.SurfaceHidden:
@@ -868,15 +947,17 @@ func (s *Surface) HandleEvent(ev input.SurfaceEvent, now time.Duration) input.Ev
 		}
 		return input.OutcomeHandled
 	case input.PointerScroll:
+		if ev.X == ev.X && ev.Y == ev.Y {
+			s.lastPtrX, s.lastPtrY, s.lastPtrValid = ev.X, ev.Y, true
+		}
 		vp := geom.RectF{W: float64(s.width), H: float64(s.height)}
 		res := s.router.Handle(ev, s.hitIdx, s.workScene.Transforms, s.workScene.Clips, vp)
 		if res.ScrollHandled {
-			if chY := ChannelID(res.ScrollChY); chY.Valid() && ev.DY != 0 {
+			if chY := ChannelID(res.ScrollChY); chY.Valid() && (ev.DY != 0 || ev.ScrollPhase != input.ScrollPhaseNone) {
 				s.cmds.push(chanCmd{op: cmdApplyWheel, id: chY, val: float32(ev.DY), precise: ev.Precise, phase: ev.ScrollPhase})
-			} else if chX := ChannelID(res.ScrollChX); chX.Valid() && ev.DX != 0 {
+			}
+			if chX := ChannelID(res.ScrollChX); chX.Valid() && (ev.DX != 0 || ev.ScrollPhase != input.ScrollPhaseNone) {
 				s.cmds.push(chanCmd{op: cmdApplyWheel, id: chX, val: float32(ev.DX), precise: ev.Precise, phase: ev.ScrollPhase})
-			} else if s.scrollChan.Valid() {
-				s.cmds.push(chanCmd{op: cmdApplyWheel, id: s.scrollChan, val: float32(ev.DY), precise: ev.Precise, phase: ev.ScrollPhase})
 			}
 			s.noteScrollFrame(now, ev.ScrollPhase)
 			if wantInput {
@@ -891,18 +972,15 @@ func (s *Surface) HandleEvent(ev input.SurfaceEvent, now time.Duration) input.Ev
 			}
 			return input.OutcomeHandled
 		}
-		if s.scrollChan.Valid() {
-			s.cmds.push(chanCmd{op: cmdApplyWheel, id: s.scrollChan, val: float32(ev.DY), precise: ev.Precise, phase: ev.ScrollPhase})
-			s.noteScrollFrame(now, ev.ScrollPhase)
-			if wantInput {
-				s.recordProbeInput(ev, evStart, input.OutcomeHandled, 0, false, false, false, false)
-			}
-			return input.OutcomeHandled
-		}
 	}
 
 	switch ev.Kind {
 	case input.PointerMove, input.PointerDown, input.PointerUp, input.PointerCancel, input.PointerLeave, input.PointerLookUp:
+		if ev.Kind == input.PointerLeave {
+			s.lastPtrValid = false
+		} else if ev.Kind != input.PointerCancel && ev.X == ev.X && ev.Y == ev.Y {
+			s.lastPtrX, s.lastPtrY, s.lastPtrValid = ev.X, ev.Y, true
+		}
 		vp := geom.RectF{W: float64(s.width), H: float64(s.height)}
 		res := s.router.Handle(ev, s.hitIdx, s.workScene.Transforms, s.workScene.Clips, vp)
 		if s.curSnap != nil && res.HoverChanged {
@@ -947,7 +1025,9 @@ func (s *Surface) HandleEvent(ev input.SurfaceEvent, now time.Duration) input.Ev
 
 func (s *Surface) syncMotionHint(animating bool) {
 	s.motionActive.Store(animating)
+	s.pacerMu.Lock()
 	s.pacer.SetMotionActive(animating)
+	s.pacerMu.Unlock()
 	if s.renderer != nil && s.lastMotionHint != animating {
 		s.lastMotionHint = animating
 		if mh, ok := s.renderer.(gpu.MotionHint); ok {
@@ -958,10 +1038,30 @@ func (s *Surface) syncMotionHint(animating bool) {
 
 func (s *Surface) noteScrollFrame(now time.Duration, phase input.ScrollPhase) {
 	active := phase != input.ScrollPhaseEnded && phase != input.ScrollPhaseCancelled
+	s.pacerMu.Lock()
 	s.pacer.NoteScrollGesture(now, active)
+	if now > s.lastPacerNow {
+		s.lastPacerNow = now
+	}
+	scrollActive := s.pacer.ScrollGestureActive(now)
+	u := s.pacer.Request(now)
+	s.pacerMu.Unlock()
 	s.dirtyRender = true
-	s.syncMotionHint(s.motionActive.Load() || s.pacer.ScrollGestureActive(now))
-	s.requestFrameOnMain(input.FramePaced)
+	s.syncMotionHint(s.motionActive.Load() || scrollActive)
+	s.requestFrameOnMain(u)
+}
+
+func (s *Surface) requestUrgency() input.FrameUrgency {
+	s.pacerMu.Lock()
+	now := s.lastPacerNow
+	if s.hasClockZero {
+		if wall := time.Since(s.clockZero); wall > now {
+			now = wall
+		}
+	}
+	u := s.pacer.Request(now)
+	s.pacerMu.Unlock()
+	return u
 }
 
 func (s *Surface) requestFrameOnMain(urgency input.FrameUrgency) {
@@ -991,7 +1091,7 @@ func (s *Surface) ReadyForPacedFrame() bool {
 	if s == nil || s.renderer == nil || !s.hasConn.Load() {
 		return true
 	}
-	if !s.dirtyRender && !s.forceRender && !s.motionActive.Load() && s.commitHead.Load() == s.commitTail.Load() && !s.bank.HasPendingChanges() {
+	if !s.dirtyRender && !s.forceRender && !s.motionActive.Load() && !s.commitPend.Load() && !s.bank.HasPendingChanges() {
 		return true
 	}
 	if fw, ok := s.renderer.(gpu.FrameWaiter); ok {
@@ -1004,10 +1104,11 @@ func (s *Surface) ReadyForPacedFrame() bool {
 func (s *Surface) StepFrame(dt, now time.Duration) (rendered bool, err error) {
 	rec := probe.Default()
 	probeOn := rec != nil && rec.Enabled()
+	stepWallStart := time.Now()
 	var frameStart time.Time
 	var animDur, compileDur, renderDur, presentDur, accessDur time.Duration
 	if probeOn {
-		frameStart = time.Now()
+		frameStart = stepWallStart
 	}
 
 	cmdChanged := s.drainCmds()
@@ -1021,7 +1122,13 @@ func (s *Surface) StepFrame(dt, now time.Duration) (rendered bool, err error) {
 	for _, ch := range s.settledChans {
 		s.pushEvent(Event{Kind: EventKindChannelSettled, Channel: ch})
 	}
-	motionHint := animating || s.pacer.ScrollGestureActive(now)
+	s.pacerMu.Lock()
+	if now > s.lastPacerNow {
+		s.lastPacerNow = now
+	}
+	scrollActive := s.pacer.ScrollGestureActive(now)
+	s.pacerMu.Unlock()
+	motionHint := animating || scrollActive
 	bankChanged := s.bank.HasPendingChanges()
 	mutated, damage := s.bank.ApplyToScene(s.curSnap, &s.workScene, &s.dirty)
 	if probeOn {
@@ -1035,6 +1142,31 @@ func (s *Surface) StepFrame(dt, now time.Duration) (rendered bool, err error) {
 		}
 		clear(s.consumedBats)
 		s.consumedBats = s.consumedBats[:0]
+	}
+	if (mutated > 0 || hadCommits) && s.lastPtrValid && s.curSnap != nil {
+		vp := geom.RectF{W: float64(s.width), H: float64(s.height)}
+		hres := s.router.RefreshHover(s.lastPtrX, s.lastPtrY, s.hitIdx, s.workScene.Transforms, s.workScene.Clips, vp)
+		if hres.HoverChanged {
+			s.hoverChainTmp = s.router.HoveredChain(s.hoverChainTmp[:0])
+			if s.bank.SetHoverChain(s.curSnap, s.hoverChainTmp) {
+				s.dirtyRender = true
+				anim2 := s.bank.StepAll(0, s.reducedMotion)
+				mut2, dmg2 := s.bank.ApplyToScene(s.curSnap, &s.workScene, &s.dirty)
+				animating = animating || anim2
+				motionHint = animating || scrollActive
+				mutated += mut2
+				if dmg2.W > 0 && dmg2.H > 0 {
+					damage = dmg2
+				}
+				bankChanged = bankChanged || s.bank.HasPendingChanges()
+			}
+		}
+		if hres.CursorChanged {
+			s.SetCursor(hres.Cursor)
+		}
+	}
+	if hadCommits || mutated > 0 {
+		s.syncReadState(hadCommits)
 	}
 	if hadCommits || mutated > 0 || bankChanged || cmdChanged {
 		s.accessBoundsDirty = true
@@ -1057,7 +1189,9 @@ func (s *Surface) StepFrame(dt, now time.Duration) (rendered bool, err error) {
 		return false, nil
 	}
 
+	s.pacerMu.Lock()
 	s.pacer.BeginFrame(now, 0)
+	s.pacerMu.Unlock()
 	s.syncMotionHint(motionHint)
 	s.dirtyRender, s.forceRender = false, false
 
@@ -1065,15 +1199,20 @@ func (s *Surface) StepFrame(dt, now time.Duration) (rendered bool, err error) {
 		if s.hasConn.Load() {
 			if !s.firstPresented && !s.layoutMatchesSurface() {
 				s.dirtyRender = true
-				s.pacer.EndFrame(now + dt)
+				s.requestFrameOnMain(s.requestUrgency())
+				s.pacerMu.Lock()
+				s.pacer.EndFrame(now + time.Since(stepWallStart))
+				s.pacerMu.Unlock()
 				s.bank.RetireFrame()
 				s.recycleRetiredChannelIDs()
 				return false, nil
 			}
 			if !s.resizeGraceUntil.IsZero() && !s.layoutMatchesSurface() && time.Now().Before(s.resizeGraceUntil) {
 				s.dirtyRender = true
-				s.requestFrameOnMain(input.FramePaced)
-				s.pacer.EndFrame(now + dt)
+				s.requestFrameOnMain(s.requestUrgency())
+				s.pacerMu.Lock()
+				s.pacer.EndFrame(now + time.Since(stepWallStart))
+				s.pacerMu.Unlock()
 				s.bank.RetireFrame()
 				s.recycleRetiredChannelIDs()
 				return false, nil
@@ -1086,7 +1225,10 @@ func (s *Surface) StepFrame(dt, now time.Duration) (rendered bool, err error) {
 		}
 	}
 	s.FramesRendered++
-	s.pacer.EndFrame(now + dt)
+	s.pacerMu.Lock()
+	s.pacer.EndFrame(now + time.Since(stepWallStart))
+	refreshP := s.pacer.RefreshPeriod()
+	s.pacerMu.Unlock()
 	s.bank.RetireFrame()
 	s.recycleRetiredChannelIDs()
 	var accessStart time.Time
@@ -1099,9 +1241,14 @@ func (s *Surface) StepFrame(dt, now time.Duration) (rendered bool, err error) {
 		s.recordProbeStepFrame(now, frameStart, animDur, compileDur, renderDur, presentDur, accessDur, cmdChanged, bankChanged, mutated, damage)
 	}
 	if animating || s.dirtyRender || s.bank.HasPendingChanges() || errors.Is(err, gpu.ErrFrameSkipped) {
-		u := input.FramePaced
-		if !animating && !errors.Is(err, gpu.ErrFrameSkipped) {
-			u = input.FrameImmediate
+		var u input.FrameUrgency
+		if animating {
+			s.pacerMu.Lock()
+			_ = s.pacer.JITStart(now, now+refreshP)
+			s.pacerMu.Unlock()
+			u = input.FramePaced
+		} else {
+			u = s.requestUrgency()
 		}
 		s.requestMotionFrame(u, s.dirtyRender || s.bank.HasPendingChanges() || errors.Is(err, gpu.ErrFrameSkipped) || s.bank.HasImmediateMotion())
 	}
@@ -1239,16 +1386,25 @@ func (s *Surface) DrainViewportNeeds(dst []ViewportNeed) []ViewportNeed {
 }
 
 func (s *Surface) consumeCommits() {
+	s.pendingBats = s.pendingBats[:0]
+	s.commitMu.Lock()
+	if s.commitCount > 0 {
+		first := min(s.commitCount, len(s.commitQ)-s.commitHead)
+		s.pendingBats = append(s.pendingBats, s.commitQ[s.commitHead:s.commitHead+first]...)
+		if first < s.commitCount {
+			s.pendingBats = append(s.pendingBats, s.commitQ[:s.commitCount-first]...)
+		}
+		clear(s.commitQ)
+		s.commitHead = 0
+		s.commitCount = 0
+	}
+	s.commitPend.Store(false)
+	s.commitMu.Unlock()
+
 	s.consumedBats = s.consumedBats[:0]
 	structDiff := false
 	dropsDiff := false
-	for {
-		tail := s.commitTail.Load()
-		if tail == s.commitHead.Load() {
-			break
-		}
-		b := s.commitRing[tail&commitRingMask].Swap(nil)
-		s.commitTail.Store(tail + 1)
+	for _, b := range s.pendingBats {
 		if b == nil {
 			continue
 		}
@@ -1266,6 +1422,8 @@ func (s *Surface) consumeCommits() {
 		}
 		s.consumedBats = append(s.consumedBats, b)
 	}
+	clear(s.pendingBats)
+	s.pendingBats = s.pendingBats[:0]
 	if structDiff && s.curSnap != nil {
 		s.bank.InstallSnapshot(s.curSnap)
 		s.bank.ReapplyActiveLeases()
@@ -1276,19 +1434,19 @@ func (s *Surface) consumeCommits() {
 }
 
 func (s *Surface) drainCmds() bool {
-	changed := false
-	for {
-		cmd, ok := s.cmds.pop()
-		if !ok {
-			s.cmdsDrained.Store(s.cmds.tail)
-			return changed
+	var drainedSeq uint64
+	s.cmdScratch, drainedSeq = s.cmds.drainInto(s.cmdScratch)
+	if len(s.cmdScratch) == 0 {
+		if drainedSeq > s.cmdsDrained.Load() {
+			s.cmdsDrained.Store(drainedSeq)
 		}
+		return false
+	}
+	changed := false
+	for _, cmd := range s.cmdScratch {
 		switch cmd.op {
 		case cmdCreate:
 			s.bank.EnsureSlot(cmd.id, cmd.kind, cmd.val)
-			if cmd.kind == ChanScroll {
-				s.scrollChan = cmd.id
-			}
 		case cmdSet:
 			changed = s.bank.Set(cmd.id, cmd.val) || changed
 		case cmdAnimate:
@@ -1298,7 +1456,6 @@ func (s *Surface) drainCmds() bool {
 		case cmdSetExpr:
 			changed = s.bank.SetExpr(cmd.id, cmd.exprOp, cmd.argA, cmd.argB, cmd.argT, cmd.val, cmd.valB) || changed
 		case cmdConfigScroll:
-			s.scrollChan = cmd.id
 			changed = s.bank.ConfigureScroll(cmd.id, cmd.scrollSpec) || changed
 		case cmdApplyWheel:
 			changed = s.bank.ApplyWheel(cmd.id, cmd.val, cmd.precise, cmd.phase) || changed
@@ -1306,6 +1463,10 @@ func (s *Surface) drainCmds() bool {
 			s.bank.SetNotifySettle(cmd.id, cmd.precise)
 		}
 	}
+	clear(s.cmdScratch)
+	s.cmdScratch = s.cmdScratch[:0]
+	s.cmdsDrained.Store(drainedSeq)
+	return changed
 }
 
 // CommitDirtyRects resolves accumulated frame damage for bufferAge using Surface's DirtyGrid.
@@ -1440,12 +1601,40 @@ func (s *Surface) pushViewportNeed(vp ViewportNeed) {
 
 func (s *Surface) popFreeChannelID() ChannelID {
 	for {
-		tail := s.freeTail.Load()
-		if tail == s.freeHead.Load() {
+		pos := s.freeTail.Load()
+		slot := &s.freeIDs[pos&freeIDRingMask]
+		seq := slot.seq.Load()
+		diff := int64(seq) - int64(pos+1)
+		if diff == 0 {
+			if s.freeTail.CompareAndSwap(pos, pos+1) {
+				id := ChannelID(slot.id.Load())
+				slot.seq.Store(pos + freeIDRingSize)
+				return id
+			}
+		} else if diff < 0 {
 			return 0
+		} else {
+			runtime.Gosched()
 		}
-		if s.freeTail.CompareAndSwap(tail, tail+1) {
-			return ChannelID(s.freeIDs[tail&freeIDRingMask].Swap(0))
+	}
+}
+
+func (s *Surface) pushFreeChannelID(id ChannelID) bool {
+	for {
+		pos := s.freeHead.Load()
+		slot := &s.freeIDs[pos&freeIDRingMask]
+		seq := slot.seq.Load()
+		diff := int64(seq) - int64(pos)
+		if diff == 0 {
+			if s.freeHead.CompareAndSwap(pos, pos+1) {
+				slot.id.Store(uint32(id))
+				slot.seq.Store(pos + 1)
+				return true
+			}
+		} else if diff < 0 {
+			return false
+		} else {
+			runtime.Gosched()
 		}
 	}
 }
@@ -1453,12 +1642,8 @@ func (s *Surface) popFreeChannelID() ChannelID {
 func (s *Surface) recycleRetiredChannelIDs() {
 	s.retiredID = s.bank.TakeRetiredChannels(s.retiredID[:0])
 	for _, id := range s.retiredID {
-		head := s.freeHead.Load()
-		if head-s.freeTail.Load() >= freeIDRingSize {
+		if !s.pushFreeChannelID(id) {
 			break
-		}
-		if s.freeIDs[head&freeIDRingMask].CompareAndSwap(0, uint32(id)) {
-			s.freeHead.Store(head + 1)
 		}
 	}
 }
@@ -1478,11 +1663,7 @@ func (s *Surface) wake() {
 		}
 		return
 	}
-	urgency := input.FramePaced
-	if !s.motionActive.Load() {
-		urgency = input.FrameImmediate
-	}
-	conn.Surface.RequestFrame(urgency)
+	conn.Surface.RequestFrame(s.requestUrgency())
 }
 
 func keyMayProduceTextInput(ev input.SurfaceEvent) bool {
@@ -1545,50 +1726,92 @@ func (s *Surface) PushIMEEvent(nodeID uint64, gen uint32, ev IMEEvent) {
 	s.wake()
 }
 
+func (s *Surface) syncReadState(rebuildGeos bool) {
+	s.readMu.Lock()
+	if rebuildGeos {
+		if s.readGeos == nil {
+			s.readGeos = make(map[uint64]nodeReadGeo, 64)
+		} else {
+			clear(s.readGeos)
+		}
+		if s.access != nil {
+			s.access.ForEachGeo(func(id uint64, g AccessGeo) {
+				entry := s.readGeos[id]
+				entry.accXF, entry.accBounds, entry.hasAcc = g.XFIdx, g.Local, true
+				s.readGeos[id] = entry
+			})
+		}
+		if s.hitIdx != nil {
+			s.hitIdx.ForEachNodeGeo(func(id uint64, gen uint32, xf uint16, r geom.RectF) {
+				entry := s.readGeos[id]
+				entry.hitGen, entry.hitXF, entry.hitBounds, entry.hasHit = gen, xf, r, true
+				s.readGeos[id] = entry
+			})
+		}
+	}
+	n := len(s.workScene.Transforms)
+	if cap(s.readXFs) < n {
+		s.readXFs = make([]scene.TransformGPU, n)
+	}
+	s.readXFs = s.readXFs[:n]
+	copy(s.readXFs, s.workScene.Transforms)
+	s.readMu.Unlock()
+}
+
 // ProjectNodeRect transforms node-local bounds through live L1 transforms into surface DIPs.
 func (s *Surface) ProjectNodeRect(nodeID uint64, gen uint32, local geom.RectF) (geom.RectF, bool) {
 	if s == nil || nodeID == 0 {
 		return geom.RectF{}, false
 	}
-	xfs := s.workScene.Transforms
-	if s.hitIdx != nil {
-		var reg hit.Region
-		var ok bool
-		if gen != 0 {
-			reg, ok = s.hitIdx.Lookup(nodeID, gen)
-		} else {
-			reg, ok = s.hitIdx.LookupNode(nodeID)
-		}
-		if ok {
-			xfLocal := geom.RectF{X: reg.Bounds.X + local.X, Y: reg.Bounds.Y + local.Y, W: local.W, H: local.H}
-			if int(reg.XFIdx) < len(xfs) {
-				if pr, okP := scene.ProjectRectH(xfs[reg.XFIdx], xfLocal); okP {
-					return pr, true
-				}
-			}
-			return xfLocal, true
-		}
+	s.readMu.RLock()
+	defer s.readMu.RUnlock()
+	g, ok := s.readGeos[nodeID]
+	if !ok {
+		return geom.RectF{}, false
 	}
-	if s.access != nil {
-		if g, ok := s.access.LookupGeo(nodeID); ok {
-			xfLocal := geom.RectF{X: g.Local.X + local.X, Y: g.Local.Y + local.Y, W: local.W, H: local.H}
-			if int(g.XFIdx) < len(xfs) {
-				if pr, okP := scene.ProjectRectH(xfs[g.XFIdx], xfLocal); okP {
-					return pr, true
-				}
+	if g.hasHit && (gen == 0 || g.hitGen == gen) {
+		xfLocal := geom.RectF{X: g.hitBounds.X + local.X, Y: g.hitBounds.Y + local.Y, W: local.W, H: local.H}
+		if int(g.hitXF) < len(s.readXFs) {
+			if pr, okP := scene.ProjectRectH(s.readXFs[g.hitXF], xfLocal); okP {
+				return pr, true
 			}
-			return xfLocal, true
 		}
+		return xfLocal, true
+	}
+	if g.hasAcc {
+		xfLocal := geom.RectF{X: g.accBounds.X + local.X, Y: g.accBounds.Y + local.Y, W: local.W, H: local.H}
+		if int(g.accXF) < len(s.readXFs) {
+			if pr, okP := scene.ProjectRectH(s.readXFs[g.accXF], xfLocal); okP {
+				return pr, true
+			}
+		}
+		return xfLocal, true
 	}
 	return geom.RectF{}, false
 }
 
 // WorldToLocalNode maps surface coordinates into nodeID's local coordinate space using live L1 transforms.
 func (s *Surface) WorldToLocalNode(nodeID uint64, wx, wy float64) (float64, float64, bool) {
-	if s == nil || s.hitIdx == nil || nodeID == 0 {
+	if s == nil || nodeID == 0 || wx != wx || wy != wy {
 		return 0, 0, false
 	}
-	return s.hitIdx.WorldToLocal(nodeID, wx, wy, s.workScene.Transforms)
+	s.readMu.RLock()
+	defer s.readMu.RUnlock()
+	g, ok := s.readGeos[nodeID]
+	if !ok || !g.hasHit {
+		return 0, 0, false
+	}
+	if len(s.readXFs) == 0 {
+		if g.hitXF == 0 {
+			return wx - g.hitBounds.X, wy - g.hitBounds.Y, true
+		}
+		return 0, 0, false
+	}
+	if int(g.hitXF) >= len(s.readXFs) || s.readXFs[g.hitXF].FrontFacing == 0 {
+		return 0, 0, false
+	}
+	lx, ly, okU := scene.UnprojectPoint(s.readXFs[g.hitXF], float32(wx), float32(wy))
+	return float64(lx) - g.hitBounds.X, float64(ly) - g.hitBounds.Y, okU
 }
 
 func dropTargetAccepts(desc DropTargetDesc, formats []transfer.Format, isLocal bool) bool {

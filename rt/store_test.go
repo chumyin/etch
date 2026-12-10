@@ -94,8 +94,9 @@ func TestSceneStoreInPlaceGrowShiftAndZeroAlloc(t *testing.T) {
 	b.Deletes = append(b.Deletes, 102)
 	surf.PublishCommit(b)
 	_, _ = surf.StepFrame(0, 5*time.Millisecond)
-	if len(ws.Items) != 4 || ws.Items[0].Geom[0] != 110 || ws.Items[0].Geom[1] != 90 {
-		t.Fatalf("shift/delete materialize mismatch: items=%d firstGeom=%v", len(ws.Items), ws.Items[0].Geom)
+	xfIdx, _ := scene.UnpackXFFlags(ws.Items[0].XFFlags)
+	if len(ws.Items) != 4 || ws.Items[0].Geom[0] != 10 || ws.Items[0].Geom[1] != 70 || int(xfIdx) >= len(ws.Transforms) || ws.Transforms[xfIdx].H[0][3] != 100 || ws.Transforms[xfIdx].H[1][3] != 20 {
+		t.Fatalf("shift/delete materialize mismatch: items=%d firstGeom=%v xfIdx=%d", len(ws.Items), ws.Items[0].Geom, xfIdx)
 	}
 
 	// Warm zero-alloc check for in-place CommitBatch Apply.
@@ -252,7 +253,7 @@ func TestSceneStorePrefixMaterializeTailAppendAndTruncate(t *testing.T) {
 		t.Fatalf("unexpected item colors after prefix patch + tail append: %+v %+v", ws.Items[0].Color0, ws.Items[8].Color0)
 	}
 
-	// Tail truncate (portal unmount) preserves prefix [10, 20] without FullPoolDirty and marks old tail damage.
+	// Tail truncate (portal unmount) truncates back to 8 items, marks FullPoolDirty for L0 pool shrink sync, and marks old tail damage.
 	surf.dirty.CommitAndResolve(0, nil)
 	b = surf.AcquireCommit()
 	b.Gen = 3
@@ -264,8 +265,8 @@ func TestSceneStorePrefixMaterializeTailAppendAndTruncate(t *testing.T) {
 	if rendered, err := surf.StepFrame(0, 3*time.Millisecond); err != nil || !rendered {
 		t.Fatalf("frame 3 failed: %v", err)
 	}
-	if ws.FullPoolDirty || len(ws.Items) != 8 || len(ws.DirtyRects) == 0 {
-		t.Fatalf("expected tail truncate without FullPoolDirty and with tail damage: fullDirty=%v len=%d dmg=%+v", ws.FullPoolDirty, len(ws.Items), ws.DirtyRects)
+	if !ws.FullPoolDirty || len(ws.Items) != 8 || len(ws.DirtyRects) == 0 {
+		t.Fatalf("expected tail truncate with FullPoolDirty and tail damage: fullDirty=%v len=%d dmg=%+v", ws.FullPoolDirty, len(ws.Items), ws.DirtyRects)
 	}
 }
 

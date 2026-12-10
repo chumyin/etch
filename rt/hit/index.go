@@ -135,3 +135,16 @@ func (x *Index) LookupNode(nodeID uint64) (Region, bool) {
 	}
 	return Region{}, false
 }
+
+// ForEachNodeGeo iterates over all keyed regions without heap allocations.
+func (x *Index) ForEachNodeGeo(fn func(nodeID uint64, gen uint32, xfIdx uint16, bounds geom.RectF)) {
+	if x == nil || fn == nil {
+		return
+	}
+	for i := range x.regions {
+		r := &x.regions[i]
+		if r.NodeID != 0 {
+			fn(r.NodeID, r.Gen, r.XFIdx, r.Bounds)
+		}
+	}
+}

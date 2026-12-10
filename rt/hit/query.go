@@ -24,8 +24,27 @@ func (x *Index) emitHit(i, xi int, wx, wy float32, xforms []scene.TransformGPU, 
 		return false
 	}
 	c := &x.regions[i]
-	if (c.Radii != ([4]float32{}) && !pointInShape(lx, ly, p.minX, p.minY, p.maxX-p.minX, p.maxY-p.minY, c.Radii, false, false)) ||
-		(c.CustomHitID != 0 && !x.customHits[c.CustomHitID-1](lx, ly)) ||
+	if c.Radii != ([4]float32{}) {
+		effR := c.Radii
+		if c.HitSlop != ([4]float32{}) {
+			if effR[0] > 0 {
+				effR[0] = max(effR[0]+min(c.HitSlop[0], c.HitSlop[3]), 0)
+			}
+			if effR[1] > 0 {
+				effR[1] = max(effR[1]+min(c.HitSlop[0], c.HitSlop[1]), 0)
+			}
+			if effR[2] > 0 {
+				effR[2] = max(effR[2]+min(c.HitSlop[2], c.HitSlop[1]), 0)
+			}
+			if effR[3] > 0 {
+				effR[3] = max(effR[3]+min(c.HitSlop[2], c.HitSlop[3]), 0)
+			}
+		}
+		if !pointInShape(lx, ly, p.minX, p.minY, p.maxX-p.minX, p.maxY-p.minY, effR, false, false) {
+			return false
+		}
+	}
+	if (c.CustomHitID != 0 && !x.customHits[c.CustomHitID-1](lx, ly)) ||
 		(c.ClipIdx >= 0 && len(clips) > 0 && !pointInClipChain(wx, wy, c.ClipIdx, clips, xforms)) {
 		return false
 	}

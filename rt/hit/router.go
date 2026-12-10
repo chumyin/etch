@@ -147,6 +147,22 @@ func (r *Router) Reset() {
 	r.clearLive(&dummy, true)
 }
 
+// RefreshHover re-evaluates hover targets and cursor at (x, y) after L1 transforms
+// or snapshot updates without disturbing active pointer capture.
+func (r *Router) RefreshHover(x, y float64, idx *Index, xforms []scene.TransformGPU, clips []scene.ClipNode, viewport geom.RectF) RouterResult {
+	var res RouterResult
+	if r == nil || idx == nil {
+		return res
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.captured.node != 0 {
+		return res
+	}
+	r.applyHover(r.queryHits(idx, xforms, clips, viewport, x, y, true), &res)
+	return res
+}
+
 // QueryHits returns hit regions at (x, y) filtered by the active modal scope.
 func (r *Router) QueryHits(idx *Index, xforms []scene.TransformGPU, clips []scene.ClipNode, viewport geom.RectF, x, y float64, stopOpaque bool, dst []Region) []Region {
 	if idx == nil {

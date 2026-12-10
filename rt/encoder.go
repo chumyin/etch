@@ -11,12 +11,15 @@ import (
 )
 
 type encoderSpanFrame struct {
-	spanIdx   int32
-	prevSpan  uint32
-	hasBounds bool
-	bounds    geom.RectF
-	opKind    scene.LayerOpKind
-	exportOp  scene.LayerOp
+	spanIdx        int32
+	prevSpan       uint32
+	hasBounds      bool
+	bounds         geom.RectF
+	hasLocalBounds bool
+	localBounds    geom.RectF
+	localBaseXF    uint16
+	opKind         scene.LayerOpKind
+	exportOp       scene.LayerOp
 }
 
 type clipMetaEntry struct {
@@ -31,16 +34,18 @@ type clipMetaEntry struct {
 // clips, hit regions, pointer-free ChannelBinds, accessibility nodes, and viewports
 // using zero heap allocations once slice capacities warm up.
 type Encoder struct {
-	snap         *FrameSnapshot
-	curTransform uint16
-	curClip      int32
-	curSpan      uint32
-	xfStack      []uint16
-	clipStack    []int32
-	clipMeta     []clipMetaEntry
-	spanStack    []encoderSpanFrame
-	metricMap    map[scene.GlyphMetric]uint16
-	metricRemap  []uint16
+	snap             *FrameSnapshot
+	curTransform     uint16
+	curClip          int32
+	curSpan          uint32
+	dynamicXFDepth   int
+	dynamicClipDepth int
+	xfStack          []uint16
+	clipStack        []int32
+	clipMeta         []clipMetaEntry
+	spanStack        []encoderSpanFrame
+	metricMap        map[scene.GlyphMetric]uint16
+	metricRemap      []uint16
 }
 
 // NewEncoder allocates a reusable Encoder for L2 frame building.
@@ -75,6 +80,7 @@ func (e *Encoder) Begin(snap *FrameSnapshot, snapGen uint64, w, h, scale float32
 	sc.Params = append(sc.Params, scene.ParamEntry{})
 	// Index 0 in Transforms is always the root identity transform.
 	sc.Transforms = append(sc.Transforms, scene.TransformGPUFrom2D(scene.Transform2D{1, 0, 0, 1, 0, 0}, scale, false))
+	snap.TransformNodes = append(snap.TransformNodes, TransformNode{Local2D: scene.IdentityTransform()})
 	// Index 0 in Spans is the root full-viewport span.
 	sc.Spans = append(sc.Spans, scene.SpanDesc{LayerOpIdx: -1, DepthBiasPassA: true, Bounds: geom.RectF{W: float64(w), H: float64(h)}})
 
@@ -82,6 +88,8 @@ func (e *Encoder) Begin(snap *FrameSnapshot, snapGen uint64, w, h, scale float32
 	e.curTransform = 0
 	e.curClip = scene.ClipNone
 	e.curSpan = 0
+	e.dynamicXFDepth = 0
+	e.dynamicClipDepth = 0
 	e.xfStack = e.xfStack[:0]
 	e.clipStack = e.clipStack[:0]
 	e.clipMeta = e.clipMeta[:0]
@@ -210,6 +218,9 @@ func (e *Encoder) FinishSegment(m SegmentMark, id SegmentID, originX, originY fl
 	dst.Items = append(dst.Items, sc.Items[m.ItemStart:]...)
 	dst.Bounds = append(dst.Bounds, sc.Bounds[m.ItemStart:]...)
 	dst.Transforms = append(dst.Transforms, sc.Transforms[m.XFStart:]...)
+	if int(m.XFStart) <= len(snap.TransformNodes) {
+		dst.TransformNodes = append(dst.TransformNodes, snap.TransformNodes[m.XFStart:]...)
+	}
 	dst.Clips = append(dst.Clips, sc.Clips[m.ClipStart:]...)
 	dst.Params = append(dst.Params, sc.Params[m.ParamStart:]...)
 	dst.Brushes = append(dst.Brushes, sc.Brushes[m.BrushStart:]...)
@@ -317,32 +328,31 @@ func (e *Encoder) AxisClipSnap() (bool, [4]float32) {
 	return true, top.rect
 }
 
-// BeginStandaloneSegment prepares e to re-encode a single dirty segment with its captured parent XF/Clip.
+// BeginStandaloneSegment prepares e to re-encode a single dirty segment with its captured parent XF/Clip
+// using canonical local slots (without inserting empty placeholder transforms or clips).
 func (e *Encoder) BeginStandaloneSegment(snap *FrameSnapshot, w, h, scale float32, xfIdx uint16, parentXF scene.TransformGPU, clipIdx int32, hasParentClip bool, parentClip scene.ClipNode, axisRect bool, axisClip [4]float32) {
 	e.Begin(snap, 0, w, h, scale, [4]float32{}, false)
 	if xfIdx != 0 {
-		for uint16(len(snap.Scene.Transforms)) <= xfIdx {
-			snap.Scene.Transforms = append(snap.Scene.Transforms, scene.TransformGPU{})
-		}
-		snap.Scene.Transforms[xfIdx] = parentXF
-		e.curTransform = xfIdx
+		snap.Scene.Transforms = append(snap.Scene.Transforms, parentXF)
+		snap.TransformNodes = append(snap.TransformNodes, TransformNodeFromGPU(parentXF, false))
+		e.curTransform = 1
 	}
 	if hasParentClip && clipIdx >= 0 {
-		for int32(len(snap.Scene.Clips)) <= clipIdx {
-			snap.Scene.Clips = append(snap.Scene.Clips, scene.ClipNode{ParentIdx: scene.ClipNone})
+		c := parentClip
+		c.ParentIdx = scene.ClipNone
+		if xfIdx != 0 && c.XFIdx == uint32(xfIdx) {
+			c.XFIdx = uint32(e.curTransform)
+		} else if c.XFIdx != 0 {
+			c.XFIdx = uint32(e.curTransform)
 		}
-		snap.Scene.Clips[clipIdx] = parentClip
-		e.curClip = clipIdx
-		if parentClip.Flags&uint32(scene.ClipFlagAxisRect) != 0 {
+		snap.Scene.Clips = append(snap.Scene.Clips, c)
+		e.curClip = 0
+		if c.Flags&uint32(scene.ClipFlagAxisRect) != 0 {
 			snap.Scene.SceneFlags |= scene.SceneFlagHasAxisRectClips
 		}
 	}
 	if axisRect {
-		parIdx := scene.ClipNone
-		if hasParentClip {
-			parIdx = parentClip.ParentIdx
-		}
-		e.clipMeta = append(e.clipMeta, clipMetaEntry{axisRect: true, xfIdx: xfIdx, rect: axisClip, parentIdx: parIdx, parentMeta: -1})
+		e.clipMeta = append(e.clipMeta, clipMetaEntry{axisRect: true, xfIdx: e.curTransform, rect: axisClip, parentIdx: scene.ClipNone, parentMeta: -1})
 	}
 }
 
@@ -434,22 +444,46 @@ func (e *Encoder) AllocCustomBinding(bind scene.CustomTexBinding) uint16 {
 	return id
 }
 
-// PushTransform2D appends a 2D affine transform, pushes the previous index, and activates the new one.
+// PushTransform2D appends a world-space 2D affine transform, pushes the previous index, and activates the new one.
 func (e *Encoder) PushTransform2D(t scene.Transform2D, snapPixels bool) uint16 {
 	if e.snap == nil {
 		return 0
 	}
 	xf := scene.TransformGPUFrom2D(t, e.snap.Scene.Scale, snapPixels)
-	return e.PushTransformGPU(xf)
+	return e.pushTransformWithNode(xf, TransformNode{Parent: 0, SnapPixels: snapPixels, Local2D: t})
 }
 
-// PushTransformMat4 appends a planar-projected 3D transform and activates it.
+// PushLocalTransform2D appends a parent-relative 2D affine TransformNode composed onto CurrentTransform.
+func (e *Encoder) PushLocalTransform2D(local scene.Transform2D, snapPixels bool) uint16 {
+	if e.snap == nil {
+		return 0
+	}
+	parIdx := e.curTransform
+	parGPU := e.snap.Scene.Transforms[parIdx]
+	node := TransformNode{Parent: parIdx, SnapPixels: snapPixels, Local2D: local}
+	xf := ComposeTransformGPU(parGPU, node, e.snap.Scene.Scale, snapPixels)
+	return e.pushTransformWithNode(xf, node)
+}
+
+// PushTransformMat4 appends a world-space planar-projected 3D transform and activates it.
 func (e *Encoder) PushTransformMat4(m [16]float32, backfaceCull bool) uint16 {
 	if e.snap == nil {
 		return 0
 	}
 	xf := scene.TransformGPUFromMat4(m, e.snap.Scene.Scale, backfaceCull)
-	return e.PushTransformGPU(xf)
+	return e.pushTransformWithNode(xf, TransformNode{Parent: 0, Is3D: true, BackfaceCull: backfaceCull, LocalMat4: m})
+}
+
+// PushLocalTransformMat4 appends a parent-relative 3D TransformNode composed onto CurrentTransform.
+func (e *Encoder) PushLocalTransformMat4(m [16]float32, backfaceCull bool) uint16 {
+	if e.snap == nil {
+		return 0
+	}
+	parIdx := e.curTransform
+	parGPU := e.snap.Scene.Transforms[parIdx]
+	node := TransformNode{Parent: parIdx, Is3D: true, BackfaceCull: backfaceCull, LocalMat4: m}
+	xf := ComposeTransformGPU(parGPU, node, e.snap.Scene.Scale, false)
+	return e.pushTransformWithNode(xf, node)
 }
 
 // PushTransformGPU appends xf directly and returns the newly allocated transform index.
@@ -457,11 +491,50 @@ func (e *Encoder) PushTransformGPU(xf scene.TransformGPU) uint16 {
 	if e.snap == nil {
 		return 0
 	}
+	return e.pushTransformWithNode(xf, TransformNodeFromGPU(xf, false))
+}
+
+func (e *Encoder) pushTransformWithNode(xf scene.TransformGPU, node TransformNode) uint16 {
 	e.xfStack = append(e.xfStack, e.curTransform)
 	idx := uint16(len(e.snap.Scene.Transforms))
 	e.snap.Scene.Transforms = append(e.snap.Scene.Transforms, xf)
+	e.snap.TransformNodes = append(e.snap.TransformNodes, node)
 	e.curTransform = idx
 	return idx
+}
+
+// PushDynamicScope marks nested emissions as having dynamic transform or dynamic clip ancestry.
+func (e *Encoder) PushDynamicScope(dynXF, dynClip bool) {
+	if e == nil {
+		return
+	}
+	if dynXF {
+		e.dynamicXFDepth++
+	}
+	if dynClip {
+		e.dynamicClipDepth++
+	}
+}
+
+// PopDynamicScope exits a dynamic transform/clip ancestry scope pushed via PushDynamicScope.
+func (e *Encoder) PopDynamicScope(dynXF, dynClip bool) {
+	if e == nil {
+		return
+	}
+	if dynXF && e.dynamicXFDepth > 0 {
+		e.dynamicXFDepth--
+	}
+	if dynClip && e.dynamicClipDepth > 0 {
+		e.dynamicClipDepth--
+	}
+}
+
+// DynamicXFDepth returns active dynamic transform nesting depth.
+func (e *Encoder) DynamicXFDepth() int {
+	if e == nil {
+		return 0
+	}
+	return e.dynamicXFDepth
 }
 
 // PopTransform restores the previous transform index from PushTransform*.
@@ -499,7 +572,7 @@ func (e *Encoder) PushClipRect(rect, radii [4]float32, flags uint32) int32 {
 	parent := e.curClip
 	meta := clipMetaEntry{}
 	xfAligned := e.curTransform == 0 || (int(e.curTransform) < len(sc.Transforms) && sc.Transforms[e.curTransform].IsAxisAligned != 0 && sc.Transforms[e.curTransform].IsPersp == 0)
-	if xfAligned && radii == [4]float32{} && flags == 0 && isPixelAlignedClip(rect, sc.Scale) {
+	if e.dynamicXFDepth == 0 && e.dynamicClipDepth == 0 && xfAligned && radii == [4]float32{} && flags == 0 && isPixelAlignedClip(rect, sc.Scale) {
 		pMetaIdx := len(e.clipMeta) - 1
 		if e.curTransform == 0 {
 			if e.curClip == scene.ClipNone || (pMetaIdx >= 0 && e.clipMeta[pMetaIdx].axisRect && e.clipMeta[pMetaIdx].xfIdx == 0) {
@@ -576,7 +649,7 @@ func (e *Encoder) PushLayer(op scene.LayerOp) uint32 {
 		sc.LayerOps = append(sc.LayerOps, op)
 	}
 	sc.Spans = append(sc.Spans, scene.SpanDesc{FirstItem: uint32(len(sc.Items)), LayerOpIdx: opIdx, DepthBiasPassA: true, Bounds: op.Bounds})
-	e.spanStack = append(e.spanStack, encoderSpanFrame{spanIdx: int32(spanIdx), prevSpan: e.curSpan, hasBounds: op.Bounds.W > 0 && op.Bounds.H > 0, bounds: op.Bounds, opKind: op.Kind, exportOp: op})
+	e.spanStack = append(e.spanStack, encoderSpanFrame{spanIdx: int32(spanIdx), prevSpan: e.curSpan, hasBounds: op.Bounds.W > 0 && op.Bounds.H > 0, bounds: op.Bounds, localBaseXF: e.curTransform, opKind: op.Kind, exportOp: op})
 	e.curSpan = spanIdx
 	return spanIdx
 }
@@ -602,15 +675,26 @@ func (e *Encoder) PopLayer() {
 		if uint32(len(sc.Items)) >= sp.FirstItem {
 			sp.ItemCount = uint32(len(sc.Items)) - sp.FirstItem
 		}
-		if top.hasBounds && sp.Bounds.W <= 0 {
-			sp.Bounds = top.bounds
+		if top.hasBounds && top.bounds.W > 0 && top.bounds.H > 0 {
+			sp.Bounds = unionRectF(sp.Bounds, top.bounds)
 		}
-		if sp.LayerOpIdx >= 0 && int(sp.LayerOpIdx) < len(sc.LayerOps) && sc.LayerOps[sp.LayerOpIdx].Bounds.W <= 0 {
-			sc.LayerOps[sp.LayerOpIdx].Bounds = sp.Bounds
+		if sp.LayerOpIdx >= 0 && int(sp.LayerOpIdx) < len(sc.LayerOps) {
+			if sp.Bounds.W > 0 && sp.Bounds.H > 0 {
+				sc.LayerOps[sp.LayerOpIdx].Bounds = unionRectF(sc.LayerOps[sp.LayerOpIdx].Bounds, sp.Bounds)
+			}
+			if top.hasLocalBounds && top.localBounds.W > 0 && top.localBounds.H > 0 {
+				for gi := len(e.snap.LayerGeos) - 1; gi >= 0; gi-- {
+					lg := &e.snap.LayerGeos[gi]
+					if int32(lg.OpIdx) == sp.LayerOpIdx {
+						lg.Local = unionRectF(lg.Local, top.localBounds)
+						break
+					}
+				}
+			}
 		}
 		if top.opKind == scene.LayerOpExport {
-			if top.exportOp.Bounds.W <= 0 {
-				top.exportOp.Bounds = sp.Bounds
+			if sp.Bounds.W > 0 && sp.Bounds.H > 0 {
+				top.exportOp.Bounds = unionRectF(top.exportOp.Bounds, sp.Bounds)
 			}
 			if top.exportOp.ExportOnly {
 				top.exportOp.SpanIdx = uint32(top.spanIdx)
@@ -633,6 +717,9 @@ func (e *Encoder) PopLayer() {
 }
 
 func (e *Encoder) resolveClipForLocalBounds(localBounds [4]float32) (clipIdx int32, culled bool) {
+	if e.dynamicXFDepth > 0 || e.dynamicClipDepth > 0 {
+		return e.curClip, false
+	}
 	curClip, mi := e.curClip, len(e.clipMeta)-1
 	for curClip >= 0 && mi >= 0 && e.clipMeta[mi].axisRect && e.clipMeta[mi].xfIdx == e.curTransform {
 		cr := e.clipMeta[mi].rect
@@ -709,7 +796,7 @@ func (e *Encoder) FillRectBorder(r geom.RectF, radii [4]float32, color [4]float3
 	if borderW > 0 && borderCol[3] <= 0 {
 		borderW = 0
 	}
-	if borderW == 0 && extra0 == 0 && kind == scene.KindRect && paramID == 0 && e.snap != nil {
+	if e.dynamicXFDepth == 0 && e.dynamicClipDepth == 0 && borderW == 0 && extra0 == 0 && kind == scene.KindRect && paramID == 0 && e.snap != nil {
 		if n := len(e.clipMeta); n > 0 && e.curClip >= 0 && e.clipMeta[n-1].axisRect && e.clipMeta[n-1].xfIdx == e.curTransform {
 			cr := e.clipMeta[n-1].rect
 			x0, y0 := max(r.X, float64(cr[0])), max(r.Y, float64(cr[1]))
@@ -727,7 +814,7 @@ func (e *Encoder) FillRectBorder(r geom.RectF, radii [4]float32, color [4]float3
 	if borderW > 0 {
 		param = [4]float32{borderW, borderCol[0], borderCol[1], borderCol[2]}
 		aux = scene.PackBorderAlpha(borderCol[3])
-	} else if kind == scene.KindRect && color[3] >= 0.999 && flags&(scene.FlagParamColor|scene.FlagSquircle|scene.FlagBevel) == 0 && e.snap != nil && (e.curTransform == 0 || (int(e.curTransform) < len(e.snap.Scene.Transforms) && e.snap.Scene.Transforms[e.curTransform].IsAxisAligned != 0)) {
+	} else if e.dynamicXFDepth == 0 && kind == scene.KindRect && color[3] >= 0.999 && flags&(scene.FlagParamColor|scene.FlagSquircle|scene.FlagBevel) == 0 && e.snap != nil && (e.curTransform == 0 || (int(e.curTransform) < len(e.snap.Scene.Transforms) && e.snap.Scene.Transforms[e.curTransform].IsAxisAligned != 0)) {
 		flags |= scene.FlagOpaqueRect
 	}
 	return e.EmitItem(kind, paramID, aux, scene.PackXFFlags(e.curTransform, flags), geom4, color, param, extra0, bounds, psoBucket)
@@ -763,20 +850,17 @@ func (e *Encoder) EmitGlyphRun(glyphs []scene.GlyphPosInput, originX, originY fl
 	return ItemHandle{Slot: first, Gen: uint32(e.snap.SnapGen)}, chunks
 }
 
-// AddHit appends a spatial hit region bound to the active transform and clip.
-func (e *Encoder) AddHit(nodeID uint64, nodeGen uint32, bounds geom.RectF, flags hit.NodeFlags, zOrder int32, cursor input.Cursor, hasHandler bool) {
-	if e.snap == nil || nodeID == 0 {
+// AddHit appends a spatial or scrollable hit region bound to the active transform and clip.
+func (e *Encoder) AddHit(reg hit.Region) {
+	if e.snap == nil || reg.NodeID == 0 {
 		return
 	}
-	e.snap.Hits = append(e.snap.Hits, hit.Region{NodeID: nodeID, Gen: nodeGen, XFIdx: e.curTransform, ClipIdx: e.curClip, Bounds: bounds, ZOrder: zOrder, Flags: flags, Cursor: cursor, HasHandler: hasHandler})
-}
-
-// AddScrollHit appends a scrollable hit region wired to L1 horizontal/vertical scroll channels.
-func (e *Encoder) AddScrollHit(nodeID uint64, nodeGen uint32, bounds geom.RectF, chX, chY ChannelID, flags hit.NodeFlags, zOrder int32, hasHandler bool) {
-	if e.snap == nil || nodeID == 0 {
-		return
+	reg.XFIdx = e.curTransform
+	reg.ClipIdx = e.curClip
+	if reg.ScrollChX != 0 || reg.ScrollChY != 0 {
+		reg.Flags |= hit.FlagScrollable
 	}
-	e.snap.Hits = append(e.snap.Hits, hit.Region{NodeID: nodeID, Gen: nodeGen, XFIdx: e.curTransform, ClipIdx: e.curClip, Bounds: bounds, ZOrder: zOrder, Flags: flags | hit.FlagScrollable, ScrollChX: uint32(chX), ScrollChY: uint32(chY), HasHandler: hasHandler})
+	e.snap.Hits = append(e.snap.Hits, reg)
 }
 
 // AddDropTarget registers a drop target descriptor for lock-free L1 hit-testing.
@@ -884,8 +968,31 @@ func (e *Encoder) expandActiveSpanBounds(localBounds [4]float32) {
 	} else {
 		frame.bounds = unionRectF(frame.bounds, r)
 	}
+	if e.curTransform == frame.localBaseXF {
+		if !frame.hasLocalBounds {
+			frame.localBounds = lb
+			frame.hasLocalBounds = true
+		} else {
+			frame.localBounds = unionRectF(frame.localBounds, lb)
+		}
+	} else if int(frame.localBaseXF) < len(e.snap.Scene.Transforms) {
+		baseXF := e.snap.Scene.Transforms[frame.localBaseXF]
+		if lrx0, lry0, ok0 := scene.UnprojectPoint(baseXF, float32(r.X), float32(r.Y)); ok0 {
+			if lrx1, lry1, ok1 := scene.UnprojectPoint(baseXF, float32(r.X+r.W), float32(r.Y+r.H)); ok1 {
+				x0, y0 := float64(min(lrx0, lrx1)), float64(min(lry0, lry1))
+				x1, y1 := float64(max(lrx0, lrx1)), float64(max(lry0, lry1))
+				relR := geom.RectF{X: x0, Y: y0, W: x1 - x0, H: y1 - y0}
+				if !frame.hasLocalBounds {
+					frame.localBounds = relR
+					frame.hasLocalBounds = true
+				} else {
+					frame.localBounds = unionRectF(frame.localBounds, relR)
+				}
+			}
+		}
+	}
 	if frame.spanIdx >= 0 && int(frame.spanIdx) < len(e.snap.Scene.Spans) {
-		e.snap.Scene.Spans[frame.spanIdx].Bounds = frame.bounds
+		e.snap.Scene.Spans[frame.spanIdx].Bounds = unionRectF(e.snap.Scene.Spans[frame.spanIdx].Bounds, frame.bounds)
 	}
 }
 

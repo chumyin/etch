@@ -106,8 +106,8 @@ type ChannelBind struct {
 	EventMask   EventMask
 	SnapText                                  bool
 	HasScale, HasOrigin, HasRot               bool
-	Channel, ChannelY, ChannelScale, ChannelRot ChannelID
-	ItemSlot                                  uint32
+	Channel, ChannelY, ChannelScale, ChannelScaleY, ChannelRot ChannelID
+	ItemSlot                                                 uint32
 	TargetSlot                                uint32 // ParamID, Transform idx, LayerOp idx, or Clip idx
 	ParentXF                                  uint16 // optional live parent transform slot composed in L1
 	BaseParamID                               scene.ParamID
@@ -130,10 +130,62 @@ type ChannelBind struct {
 
 	// Optional L1 FLIP layout transition key, spring & bounds (Day-1 Invariant: L1-owned FLIP).
 	// When HasFLIPSpec is true, SpringStiffness/Damping/Mass and FLIPInstant carry the SpringSpec.
-	FLIPKey     uint64
-	HasFLIPSpec bool
-	FLIPInstant bool
-	Bounds      geom.RectF
+	FLIPKey       uint64
+	FLIPParentKey uint64
+	HasFLIPSpec   bool
+	FLIPInstant   bool
+	Bounds        geom.RectF
+	FLIPRelRect   geom.RectF
+}
+
+// TransformNode records a node's local transform and topological Parent slot
+// parallel to GPUScene.Transforms for hierarchical L1 evaluation.
+type TransformNode struct {
+	Parent       uint16
+	Is3D         bool
+	BackfaceCull bool
+	SnapPixels   bool
+	Local2D      scene.Transform2D
+	LocalMat4    [16]float32
+}
+
+// ComposeTransformGPU composes node's local transform onto parGPU at device scale.
+func ComposeTransformGPU(parGPU scene.TransformGPU, node TransformNode, scale float32, snapAllowed bool) scene.TransformGPU {
+	if !node.Is3D && parGPU.IsPersp == 0 {
+		par2D := scene.Transform2D{parGPU.H[0][0], parGPU.H[1][0], parGPU.H[0][1], parGPU.H[1][1], parGPU.H[0][3], parGPU.H[1][3]}
+		return scene.TransformGPUFrom2D(scene.MulTransform(par2D, node.Local2D), scale, snapAllowed && node.SnapPixels)
+	}
+	parMat := [16]float32{
+		parGPU.H[0][0], parGPU.H[1][0], 0, parGPU.H[2][0],
+		parGPU.H[0][1], parGPU.H[1][1], 0, parGPU.H[2][1],
+		0, 0, 1, 0,
+		parGPU.H[0][3], parGPU.H[1][3], 0, parGPU.H[2][3],
+	}
+	locMat := node.LocalMat4
+	if !node.Is3D {
+		locMat = scene.FromTransform2D(node.Local2D)
+	}
+	return scene.TransformGPUFromMat4(scene.MulMat4(parMat, locMat), scale, node.BackfaceCull)
+}
+
+// TransformNodeFromGPU converts a standalone world TransformGPU into an unparented TransformNode.
+func TransformNodeFromGPU(xf scene.TransformGPU, snapPixels bool) TransformNode {
+	if xf.IsPersp != 0 {
+		return TransformNode{
+			Is3D:         true,
+			BackfaceCull: xf.FrontFacing != 0,
+			LocalMat4: [16]float32{
+				xf.H[0][0], xf.H[1][0], 0, xf.H[2][0],
+				xf.H[0][1], xf.H[1][1], 0, xf.H[2][1],
+				0, 0, 1, 0,
+				xf.H[0][3], xf.H[1][3], 0, xf.H[2][3],
+			},
+		}
+	}
+	return TransformNode{
+		SnapPixels: snapPixels,
+		Local2D:    scene.Transform2D{xf.H[0][0], xf.H[1][0], xf.H[0][1], xf.H[1][1], xf.H[0][3], xf.H[1][3]},
+	}
 }
 
 // ViewportWindow describes a virtualized visible window declared by L2 for pull paging.
@@ -243,6 +295,7 @@ type LayerGeo struct {
 type FrameSnapshot struct {
 	SnapGen           uint64
 	Scene             scene.GPUScene
+	TransformNodes    []TransformNode
 	Hits              []hit.Region
 	DropTargets       []DropTargetDesc
 	ChannelBinds      []ChannelBind
@@ -269,6 +322,7 @@ func (s *FrameSnapshot) Reset() {
 	}
 	s.SnapGen = 0
 	s.Scene.Reset()
+	s.TransformNodes = s.TransformNodes[:0]
 	s.Hits = s.Hits[:0]
 	s.DropTargets = s.DropTargets[:0]
 	s.ChannelBinds = s.ChannelBinds[:0]

@@ -111,6 +111,16 @@ func (a *AccessSync) LookupGeo(id uint64) (AccessGeo, bool) {
 	return g, ok
 }
 
+// ForEachGeo iterates over recorded accessibility node geometries without allocations.
+func (a *AccessSync) ForEachGeo(fn func(id uint64, g AccessGeo)) {
+	if a == nil || len(a.geos) == 0 || fn == nil {
+		return
+	}
+	for id, g := range a.geos {
+		fn(id, g)
+	}
+}
+
 // Upsert inserts or updates node n cleanly in place.
 func (a *AccessSync) Upsert(n sysinput.AccessNode) {
 	if a == nil || n.ID == 0 {

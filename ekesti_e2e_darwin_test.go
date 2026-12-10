@@ -44,7 +44,7 @@ func TestEkestiChaosTailLatencySuite(t *testing.T) {
 		item := enc.FillRect(rc, [4]float32{4, 4, 4, 4}, baseCol, 0, scene.KindRect, 0)
 		snap.Scene.Items[item.Slot].XFFlags = scene.PackXFFlags(0, scene.FlagOpaqueRect)
 		nid := uint64(i + 1)
-		enc.AddHit(nid, 2, rc, hit.FlagHoverable|hit.FlagPressable, int32(i), input.CursorPointer, false)
+		enc.AddHit(hit.Region{NodeID: nid, Gen: 2, Bounds: rc, Flags: hit.FlagHoverable | hit.FlagPressable, ZOrder: int32(i), Cursor: input.CursorPointer})
 		enc.BindTransientHover(item, nid, 2, 0, baseCol, hovCol, rc, 420, 36)
 	}
 	// Bidirectional ExportLayer subtree (ExportOnly=true, ExportID=99).

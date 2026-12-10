@@ -31,7 +31,7 @@ func TestSurfaceDevBundlesAndZeroAllocWhenProbeDisabled(t *testing.T) {
 	enc.Begin(snap, 1, 320, 200, 1, [4]float32{0.05, 0.05, 0.05, 1}, true)
 	r := geom.RectF{X: 20, Y: 20, W: 120, H: 60}
 	item := enc.FillRect(r, [4]float32{}, [4]float32{0.2, 0.6, 0.9, 1}, 0, scene.KindRect, 0)
-	enc.AddHit(42, 1, r, hit.FlagHoverable|hit.FlagPressable, 0, input.CursorPointer, false)
+	enc.AddHit(hit.Region{NodeID: 42, Gen: 1, Bounds: r, Flags: hit.FlagHoverable | hit.FlagPressable, Cursor: input.CursorPointer})
 	enc.BindChannel(ChannelBind{
 		TargetKind: TargetParamColor,
 		EventMask:  EventHover,

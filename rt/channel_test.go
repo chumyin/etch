@@ -1,6 +1,7 @@
 package rt
 
 import (
+	"math"
 	"reflect"
 	"testing"
 	"time"
@@ -163,8 +164,8 @@ func TestTransientHoverLeasingZeroIdleCostAndRetirement(t *testing.T) {
 	for range RetireFrames {
 		bank.RetireFrame()
 	}
-	if len(bank.leasePool) == 0 {
-		t.Fatalf("expected retired transient ParamID returned to leasePool")
+	if bank.ActiveHoverLeases != 0 {
+		t.Fatalf("expected 0 active hover leases after retire, got %d", bank.ActiveHoverLeases)
 	}
 }
 
@@ -216,8 +217,8 @@ func TestTransientHoverInstantSnap(t *testing.T) {
 	for range RetireFrames {
 		bank.RetireFrame()
 	}
-	if len(bank.leasePool) == 0 {
-		t.Fatalf("expected retired instant transient ParamID returned to leasePool")
+	if bank.ActiveHoverLeases != 0 {
+		t.Fatalf("expected 0 active instant hover leases after retire, got %d", bank.ActiveHoverLeases)
 	}
 }
 
@@ -227,35 +228,51 @@ func TestScaleLockHysteresisAndFLIPTransition(t *testing.T) {
 	enc := NewEncoder()
 	s1 := &FrameSnapshot{}
 	enc.Begin(s1, 1, 800, 600, 2, [4]float32{0, 0, 0, 1}, true)
-	xf := enc.PushTransform2D(scene.Transform2D{1, 0, 0, 1, 10, 20}, true)
+	xf := enc.PushTransform2D(scene.Transform2D{1, 0, 0, 1, 10.3, 20}, true)
 	enc.BindChannel(ChannelBind{
 		TargetKind:    TargetTransform2D,
 		Channel:       scaleCh,
 		TargetSlot:    uint32(xf),
-		BaseTransform: scene.Transform2D{1, 0, 0, 1, 10, 20},
+		BaseTransform: scene.Transform2D{1, 0, 0, 1, 10.3, 20},
 		SnapText:      true,
 		HasScale:      true,
-		ScaleBase:     1.0,
-		ScaleSpan:     0.5,
+		ScaleBase:     2.0,
+		ScaleSpan:     1.0,
 		FLIPKey:       99,
 		Bounds:        geom.RectF{X: 10, Y: 20, W: 100, H: 40},
 	})
 	work := s1.Scene
 	bank.ApplyToScene(s1, &work, nil)
-	if locked := bank.lockedScales[uint32(xf)]; locked != 2.0 {
-		t.Fatalf("initial locked scale = %v, want 2.0", locked)
+	if got := work.Transforms[xf].H[0][0]; got != 2.0 {
+		t.Fatalf("initial scale = %v, want 2.0", got)
 	}
-	// +20% (< 1.25x): must remain locked at 2.0.
+	if tx := work.Transforms[xf].H[0][3]; math.Abs(float64(tx-10.5)) > 1e-4 {
+		t.Fatalf("settled snapped tx = %v, want 10.5", tx)
+	}
+	// Dynamic scale updates smoothly to exact live value without quantized hysteresis lock.
 	bank.Set(scaleCh, 0.4)
 	bank.ApplyToScene(s1, &work, nil)
-	if locked := bank.lockedScales[uint32(xf)]; locked != 2.0 {
-		t.Fatalf("sub-threshold locked scale mutated to %v", locked)
+	if got := work.Transforms[xf].H[0][0]; math.Abs(float64(got-2.4)) > 1e-4 {
+		t.Fatalf("smooth scale = %v, want 2.4", got)
 	}
-	// +50% (>= 1.25x): must re-lock to 3.0.
-	bank.Set(scaleCh, 1.0)
+	// During an active spring animation on the channel, SnapText suppresses pixel snapping until settled.
+	bank.Animate(scaleCh, 1.0, AnimSpec{Kind: ChanSpring, Spring: motion.SpringSpec{Stiffness: 400, Damping: 35, Mass: 1}})
+	bank.StepAll(time.Millisecond*4, false)
 	bank.ApplyToScene(s1, &work, nil)
-	if locked := bank.lockedScales[uint32(xf)]; locked != 3.0 {
-		t.Fatalf("expected locked scale update to 3.0, got %v", locked)
+	if tx := work.Transforms[xf].H[0][3]; math.Abs(float64(tx-10.3)) > 1e-4 {
+		t.Fatalf("animating unsnapped tx = %v, want 10.3", tx)
+	}
+	for range 240 {
+		if !bank.StepAll(time.Millisecond*8, false) {
+			break
+		}
+	}
+	bank.ApplyToScene(s1, &work, nil)
+	if got := work.Transforms[xf].H[0][0]; math.Abs(float64(got-3.0)) > 1e-2 {
+		t.Fatalf("settled scale = %v, want 3.0", got)
+	}
+	if tx := work.Transforms[xf].H[0][3]; math.Abs(float64(tx-10.5)) > 1e-4 {
+		t.Fatalf("re-settled snapped tx = %v, want 10.5", tx)
 	}
 
 	// Publish second snapshot moving FLIPKey=99 from X=10 -> X=210.
@@ -520,7 +537,7 @@ func TestSurfaceAccessTreeRefreshesBoundsAfterL1Transform(t *testing.T) {
 		AxisY:         1,
 		Bounds:        geom.RectF{X: 10, Y: 20, W: 80, H: 30},
 	})
-	enc.AddHit(42, 1, geom.RectF{X: 10, Y: 20, W: 80, H: 30}, hit.FlagPressable, 0, 0, true)
+	enc.AddHit(hit.Region{NodeID: 42, Gen: 1, Bounds: geom.RectF{X: 10, Y: 20, W: 80, H: 30}, Flags: hit.FlagPressable, HasHandler: true})
 	enc.AddAccessNode(input.AccessNode{ID: 42, Role: input.RoleButton, Label: "Btn", Bounds: geom.RectF{X: 10, Y: 20, W: 80, H: 30}})
 	// Non-hit plain text AccessNode under the same transform must also track live L1 bounds.
 	enc.AddAccessNode(input.AccessNode{ID: 43, Role: input.RoleText, Label: "Txt", Bounds: geom.RectF{X: 15, Y: 25, W: 40, H: 16}})

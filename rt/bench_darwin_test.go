@@ -49,7 +49,7 @@ func buildRowsSnapshot(snapGen uint64, w, h float32, rows int, hoverColor [4]flo
 		// Set crisp Item flags matching Exp G/H fast rect path.
 		snap.Scene.Items[item.Slot].XFFlags = scene.PackXFFlags(0, scene.FlagOpaqueRect)
 		nid := uint64(i + 1)
-		enc.AddHit(nid, 1, rect, hit.FlagHoverable|hit.FlagPressable, int32(i), input.CursorPointer, false)
+		enc.AddHit(hit.Region{NodeID: nid, Gen: 1, Bounds: rect, Flags: hit.FlagHoverable | hit.FlagPressable, ZOrder: int32(i), Cursor: input.CursorPointer})
 		enc.BindTransientHover(item, nid, 1, 0, base, hoverColor, rect, 420, 36)
 	}
 	return snap

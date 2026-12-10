@@ -96,7 +96,7 @@ func TestChaos120HzAndStallIsolation(t *testing.T) {
 			Bounds:        r,
 		})
 		enc.BindTransientHover(item, 1, uint32(gen), 0, [4]float32{0.2, 0.4, 0.8, 1}, [4]float32{0.9, 0.2, 0.3, 1}, r, 380, 34)
-		enc.AddHit(1, uint32(gen), r, hit.FlagHoverable|hit.FlagPressable, 1, input.CursorPointer, false)
+		enc.AddHit(hit.Region{NodeID: 1, Gen: uint32(gen), Bounds: r, Flags: hit.FlagHoverable | hit.FlagPressable, ZOrder: 1, Cursor: input.CursorPointer})
 		b := surf.AcquireCommit()
 		CommitFromSnapshot(b, s, 1)
 		return b
@@ -189,6 +189,7 @@ func TestSurfaceAccessSyncCompositorAnchorsAndIdleZeroWakeups(t *testing.T) {
 	enc.AddCompositorLayer(scene.CompositorLayer{ID: 1, Rect: geom.RectF{W: 100, H: 100}})
 	enc.AddDriverOverlay(scene.DriverOverlayLayer{ID: 2, Rect: geom.RectF{W: 50, H: 50}})
 	vpCh := surf.CreateChannel(ChanScroll, 0)
+	enc.AddHit(hit.Region{NodeID: 99, Gen: 1, Bounds: geom.RectF{W: 800, H: 600}, ScrollChY: uint32(vpCh)})
 	enc.AddViewport(ViewportWindow{ViewportID: 9, ScrollChannelY: vpCh, ViewportW: 800, ViewportH: 600})
 
 	b := surf.AcquireCommit()
@@ -250,12 +251,13 @@ func TestSurfaceAccessThrottleDuringMotionAndTrailingFlush(t *testing.T) {
 	ms := &mockDriverSurface{}
 	surf := NewSurface(mr, 800, 600, 1)
 	surf.AttachConn(&content.Conn{Surface: ms})
-	_ = surf.CreateChannel(ChanScroll, 0)
+	scCh := surf.CreateChannel(ChanScroll, 0)
 
 	enc := NewEncoder()
 	pushTree := func(gen uint64, label string) {
 		var s FrameSnapshot
 		enc.Begin(&s, gen, 800, 600, 1, [4]float32{0, 0, 0, 1}, true)
+		enc.AddHit(hit.Region{NodeID: 2, Gen: 1, Bounds: geom.RectF{W: 800, H: 600}, ScrollChY: uint32(scCh)})
 		enc.AddAccessNode(input.AccessNode{ID: 1, Role: input.RoleButton, Label: label, Bounds: geom.RectF{W: 100, H: 40}})
 		b := surf.AcquireCommit()
 		CommitFromSnapshot(b, &s, 1)
@@ -621,6 +623,7 @@ func TestPreciseScrollRequestsFramePaced(t *testing.T) {
 	enc.Begin(&snap, 1, 800, 600, 1, [4]float32{0, 0, 0, 1}, true)
 	ch := surf.CreateChannel(ChanScroll, 0)
 	surf.ConfigureScroll(ch, motion.ScrollSpec{MaxOffset: 2000, ViewportSize: 600})
+	enc.AddHit(hit.Region{NodeID: 1, Gen: 1, Bounds: geom.RectF{W: 800, H: 600}, ScrollChY: uint32(ch)})
 	b := surf.AcquireCommit()
 	CommitFromSnapshot(b, &snap, 1)
 	surf.PublishCommit(b)
