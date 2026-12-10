@@ -183,6 +183,14 @@ type Event struct {
 	RouterRes hit.RouterResult
 }
 
+// AccessGeo records layout-local bounds and active transform slot for an emitted access node
+// so L1 can re-project any access node (including non-hit Text nodes) under L1 animations/FLIP.
+type AccessGeo struct {
+	NodeID uint64
+	XFIdx  uint16
+	Local  geom.RectF
+}
+
 // FrameSnapshot is the immutable L2->L1 boundary payload published atomically via Surface.Publish.
 type FrameSnapshot struct {
 	SnapGen           uint64
@@ -190,6 +198,7 @@ type FrameSnapshot struct {
 	Hits              []hit.Region
 	ChannelBinds      []ChannelBind
 	AccessNodes       []input.AccessNode
+	AccessGeos        []AccessGeo
 	AccessFocus       uint64
 	DriverOverlays    []scene.DriverOverlayLayer
 	Viewports         []ViewportWindow
@@ -213,6 +222,7 @@ func (s *FrameSnapshot) Reset() {
 	s.Hits = s.Hits[:0]
 	s.ChannelBinds = s.ChannelBinds[:0]
 	s.AccessNodes = s.AccessNodes[:0]
+	s.AccessGeos = s.AccessGeos[:0]
 	s.AccessFocus = 0
 	s.DriverOverlays = s.DriverOverlays[:0]
 	s.Viewports = s.Viewports[:0]

@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"slices"
 
+	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/sys/input"
 )
 
@@ -76,7 +77,7 @@ func (v *View) resolveAccessRefs(refs, extra []*Ref) []uint64 {
 	return out
 }
 
-func (v *View) buildAccessNode(id NodeID) (input.AccessNode, bool) {
+func (v *View) buildAccessNode(id NodeID, local, bounds geom.RectF, emitVirtual bool) (input.AccessNode, bool) {
 	if v == nil || v.surf == nil || !v.surf.AccessibilityOn() || !v.nodeAlive(id) || !v.isNodeVisibleInTree(id) {
 		return input.AccessNode{}, false
 	}
@@ -101,7 +102,6 @@ func (v *View) buildAccessNode(id NodeID) (input.AccessNode, bool) {
 			break
 		}
 	}
-	bounds := v.nodeWindowBounds(id)
 	an := input.AccessNode{ID: uint64(id), ParentID: uint64(parentAX), Parent: -1, Bounds: bounds}
 	if hasAccess {
 		an.Role, an.Label, an.Value, an.Placeholder = a.Role, a.Label, a.Value, a.Placeholder
@@ -144,11 +144,14 @@ func (v *View) buildAccessNode(id NodeID) (input.AccessNode, bool) {
 	if hasClick && !v.isNodeDisabled(id) {
 		an.Actions |= input.ActionPress
 	}
-	if hasProv && prov != nil && v.enc != nil {
+	if emitVirtual && hasProv && prov != nil && v.enc != nil {
 		for i, cnt := 0, prov.AccessChildCount(); i < cnt; i++ {
 			cn := prov.AccessChild(i)
+			localCN := cn.Bounds
+			localCN.X += local.X
+			localCN.Y += local.Y
 			cn.ID, cn.ParentID, cn.Bounds.X, cn.Bounds.Y = virtualAccessID(id, i), uint64(id), cn.Bounds.X+bounds.X, cn.Bounds.Y+bounds.Y
-			v.enc.AddAccessNode(cn)
+			v.enc.AddAccessNodeAt(cn, localCN)
 		}
 	}
 	return an, true

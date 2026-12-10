@@ -493,12 +493,23 @@ func (s *Surface) SetCursor(c input.Cursor) {
 	}
 }
 func (s *Surface) refreshAccessBounds() {
-	if s == nil || !s.accessActive.Load() || !s.accessBoundsDirty || s.access == nil || s.hitIdx == nil {
+	if s == nil || !s.accessActive.Load() || !s.accessBoundsDirty || s.access == nil {
 		return
 	}
 	s.accessBoundsDirty = false
 	xfs := s.workScene.Transforms
 	s.access.UpdateBounds(func(id uint64) (geom.RectF, bool) {
+		if g, ok := s.access.LookupGeo(id); ok {
+			if int(g.XFIdx) < len(xfs) {
+				if pr, okP := scene.ProjectRectH(xfs[g.XFIdx], g.Local); okP {
+					return pr, true
+				}
+			}
+			return g.Local, true
+		}
+		if s.hitIdx == nil {
+			return geom.RectF{}, false
+		}
 		reg, ok := s.hitIdx.LookupNode(id)
 		if !ok {
 			return geom.RectF{}, false
@@ -1140,6 +1151,38 @@ func (s *Surface) ResolveAnchor(nodeID uint64) (geom.RectF, bool) {
 	for _, a := range s.workScene.Anchors {
 		if a.NodeID == nodeID && a.Visible && int(a.XFIdx) < len(s.workScene.Transforms) {
 			return scene.ProjectRectH(s.workScene.Transforms[a.XFIdx], a.LocalRect)
+		}
+	}
+	return geom.RectF{}, false
+}
+
+// ResolveNodeBoundsSync returns nodeID's live L1-transformed surface bounds for synchronous L1/L2 callers.
+func (s *Surface) ResolveNodeBoundsSync(nodeID uint64, gen uint32) (geom.RectF, bool) {
+	if s == nil || nodeID == 0 {
+		return geom.RectF{}, false
+	}
+	if r, ok := s.ResolveAnchor(nodeID); ok {
+		return r, true
+	}
+	xfs := s.workScene.Transforms
+	if s.hitIdx != nil {
+		if reg, ok := s.hitIdx.Lookup(nodeID, gen); ok {
+			if int(reg.XFIdx) < len(xfs) {
+				if pr, okP := scene.ProjectRectH(xfs[reg.XFIdx], reg.Bounds); okP {
+					return pr, true
+				}
+			}
+			return reg.Bounds, true
+		}
+	}
+	if s.access != nil {
+		if g, ok := s.access.LookupGeo(nodeID); ok {
+			if int(g.XFIdx) < len(xfs) {
+				if pr, okP := scene.ProjectRectH(xfs[g.XFIdx], g.Local); okP {
+					return pr, true
+				}
+			}
+			return g.Local, true
 		}
 	}
 	return geom.RectF{}, false

@@ -521,6 +521,8 @@ func TestSurfaceAccessTreeRefreshesBoundsAfterL1Transform(t *testing.T) {
 	})
 	enc.AddHit(42, 1, geom.RectF{X: 10, Y: 20, W: 80, H: 30}, hit.FlagPressable, 0, 0, true)
 	enc.AddAccessNode(input.AccessNode{ID: 42, Role: input.RoleButton, Label: "Btn", Bounds: geom.RectF{X: 10, Y: 20, W: 80, H: 30}})
+	// Non-hit plain text AccessNode under the same transform must also track live L1 bounds.
+	enc.AddAccessNode(input.AccessNode{ID: 43, Role: input.RoleText, Label: "Txt", Bounds: geom.RectF{X: 15, Y: 25, W: 40, H: 16}})
 	enc.PopTransform()
 
 	b := s.AcquireCommit()
@@ -535,11 +537,20 @@ func TestSurfaceAccessTreeRefreshesBoundsAfterL1Transform(t *testing.T) {
 		t.Fatalf("StepFrame 2: %v", err)
 	}
 	tree := s.AccessTree()
-	if tree == nil || len(tree.Nodes) == 0 {
-		t.Fatalf("expected AccessTree node, got %+v", tree)
+	if tree == nil || len(tree.Nodes) < 2 {
+		t.Fatalf("expected 2 AccessTree nodes, got %+v", tree)
 	}
-	if got := tree.Nodes[0].Bounds; got.Y != 140 {
-		t.Fatalf("projected AccessNode bounds = %+v, want Y == 140 after L1 SetChannel(120)", got)
+	for _, n := range tree.Nodes {
+		switch n.ID {
+		case 42:
+			if n.Bounds.Y != 140 {
+				t.Fatalf("projected AccessNode 42 bounds = %+v, want Y == 140 after L1 SetChannel(120)", n.Bounds)
+			}
+		case 43:
+			if n.Bounds.Y != 145 {
+				t.Fatalf("projected non-hit AccessNode 43 bounds = %+v, want Y == 145 after L1 SetChannel(120)", n.Bounds)
+			}
+		}
 	}
 }
 

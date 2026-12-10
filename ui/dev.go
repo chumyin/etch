@@ -148,8 +148,9 @@ type viewDevState struct {
 	scopeRebuilds    atomic.Uint64
 	unsubs           []func()
 
-	hasOverrides atomic.Bool
-	overrides    map[NodeID]*devNodeOverride
+	hasOverrides    atomic.Bool
+	overrides       map[NodeID]*devNodeOverride
+	nodeWorldBounds map[NodeID]geom.RectF
 
 	tasksMu   sync.Mutex
 	tasks     map[uint64]*devTaskRecord
@@ -328,13 +329,64 @@ func (v *View) appendDevTreeDFS(id NodeID, out *[]DevNodeInfo) {
 	}
 }
 
+func (v *View) devRecordNodeWorldBounds(id NodeID, xfIdx uint16, xfs []scene.TransformGPU, local geom.RectF) {
+	if v == nil || v.dev == nil {
+		return
+	}
+	b := local
+	if xfIdx != 0 && int(xfIdx) < len(xfs) {
+		if pr, ok := scene.ProjectRectH(xfs[xfIdx], local); ok {
+			b = pr
+		}
+	}
+	v.dev.mu.Lock()
+	if v.dev.nodeWorldBounds == nil {
+		v.dev.nodeWorldBounds = make(map[NodeID]geom.RectF, 64)
+	}
+	v.dev.nodeWorldBounds[id] = b
+	v.dev.mu.Unlock()
+}
+
+func (v *View) devLookupNodeWorldBounds(id NodeID) (geom.RectF, bool) {
+	if v == nil || v.dev == nil {
+		return geom.RectF{}, false
+	}
+	v.dev.mu.Lock()
+	b, ok := v.dev.nodeWorldBounds[id]
+	v.dev.mu.Unlock()
+	return b, ok
+}
+
+func (v *View) deleteNodeWorldBounds(id NodeID) {
+	if v == nil || v.dev == nil {
+		return
+	}
+	v.dev.mu.Lock()
+	delete(v.dev.nodeWorldBounds, id)
+	v.dev.mu.Unlock()
+}
+
 func (v *View) buildDevNodeInfo(id NodeID) DevNodeInfo {
 	h := v.hdr(id)
 	st := v.sty(id)
 	vis := v.vis(id)
 	box := v.box(id)
-	_, visRect := v.nodeBoundsAndVisible(id)
-	b := v.nodeWindowBounds(id)
+	b, visRect := v.nodeBoundsAndVisible(id)
+	if v.surf != nil {
+		if r, ok := v.surf.ResolveAnchor(uint64(id)); ok {
+			b = r
+		} else if !v.asyncL2.Load() {
+			if r, ok := v.surf.ResolveNodeBoundsSync(uint64(id), h.Gen); ok {
+				b = r
+			} else if wb, okW := v.devLookupNodeWorldBounds(id); okW {
+				b = wb
+			}
+		} else if wb, okW := v.devLookupNodeWorldBounds(id); okW {
+			b = wb
+		}
+	} else if wb, okW := v.devLookupNodeWorldBounds(id); okW {
+		b = wb
+	}
 
 	var txt string
 	var segID uint64
@@ -377,7 +429,7 @@ func (v *View) buildDevNodeInfo(id NodeID) DevNodeInfo {
 	if label == "" && txt != "" {
 		label = txt
 	}
-	if an, ok := v.buildAccessNode(id); ok {
+	if an, ok := v.buildAccessNode(id, b, b, false); ok {
 		role, label, val, states, actions = an.Role, an.Label, an.Value, an.States, an.Actions
 		if testID == "" {
 			testID = an.TestID

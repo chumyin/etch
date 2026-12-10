@@ -1328,6 +1328,9 @@ func (v *View) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 	}
 
 	// 5. Spatial Hit, Scroll, Anchor, Viewport & Lazy Accessibility.
+	if ws.devOn {
+		v.devRecordNodeWorldBounds(id, v.enc.CurrentTransform(), ws.snap.Scene.Transforms, rect)
+	}
 	var scrollChX, scrollChY rt.ChannelID
 	var scrollOX, scrollOY, scrollOverscan float32
 	pushedScrollXF := false
@@ -1444,15 +1447,14 @@ func (v *View) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 		}
 	}
 	if ws.accessOn && hdr.Flags&nodeFlagAccess != 0 {
-		if an, ok := v.buildAccessNode(id); ok {
-			bounds := rect
-			if curXF := v.enc.CurrentTransform(); curXF != 0 && ws.snap != nil && int(curXF) < len(ws.snap.Scene.Transforms) {
-				if pr, okP := scene.ProjectRectH(ws.snap.Scene.Transforms[curXF], rect); okP {
-					bounds = pr
-				}
+		bounds := rect
+		if curXF := v.enc.CurrentTransform(); curXF != 0 && ws.snap != nil && int(curXF) < len(ws.snap.Scene.Transforms) {
+			if pr, okP := scene.ProjectRectH(ws.snap.Scene.Transforms[curXF], rect); okP {
+				bounds = pr
 			}
-			an.Bounds = bounds
-			v.enc.AddAccessNode(an)
+		}
+		if an, ok := v.buildAccessNode(id, rect, bounds, true); ok {
+			v.enc.AddAccessNodeAt(an, rect)
 		}
 	}
 

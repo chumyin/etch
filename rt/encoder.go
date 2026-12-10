@@ -222,6 +222,9 @@ func (e *Encoder) FinishSegment(m SegmentMark, id SegmentID, originX, originY fl
 	dst.Hits = append(dst.Hits, snap.Hits[m.HitStart:]...)
 	dst.ChannelBinds = append(dst.ChannelBinds, snap.ChannelBinds[m.BindStart:]...)
 	dst.AccessNodes = append(dst.AccessNodes, snap.AccessNodes[m.AccessStart:]...)
+	if int(m.AccessStart) < len(snap.AccessGeos) {
+		dst.AccessGeos = append(dst.AccessGeos, snap.AccessGeos[m.AccessStart:]...)
+	}
 	dst.Viewports = append(dst.Viewports, snap.Viewports[m.VPStart:]...)
 	dst.CompositorLayers = append(dst.CompositorLayers, sc.CompositorLayers[m.CompStart:]...)
 	dst.OverlayLayers = append(dst.OverlayLayers, sc.OverlayLayers[m.OvStart:]...)
@@ -794,8 +797,13 @@ func (e *Encoder) AddAnchor(nodeID uint64, localRect geom.RectF, zOrder int32, v
 }
 
 func (e *Encoder) AddAccessNode(n input.AccessNode) {
+	e.AddAccessNodeAt(n, n.Bounds)
+}
+
+func (e *Encoder) AddAccessNodeAt(n input.AccessNode, local geom.RectF) {
 	if e.snap != nil {
 		e.snap.AccessNodes = append(e.snap.AccessNodes, n)
+		e.snap.AccessGeos = append(e.snap.AccessGeos, AccessGeo{NodeID: n.ID, XFIdx: e.curTransform, Local: local})
 	}
 }
 func (e *Encoder) SetAccessFocus(id uint64) {

@@ -72,6 +72,7 @@ type SegmentDelta struct {
 	Hits             []hit.Region
 	ChannelBinds     []ChannelBind
 	AccessNodes      []input.AccessNode
+	AccessGeos       []AccessGeo
 	Anchors          []scene.AnchorDesc
 	Viewports        []ViewportWindow
 	CompositorLayers []scene.CompositorLayer
@@ -116,6 +117,7 @@ func (d *SegmentDelta) Reset() {
 	d.Hits = d.Hits[:0]
 	d.ChannelBinds = d.ChannelBinds[:0]
 	d.AccessNodes = d.AccessNodes[:0]
+	d.AccessGeos = d.AccessGeos[:0]
 	d.Anchors = d.Anchors[:0]
 	d.Viewports = d.Viewports[:0]
 	d.CompositorLayers = d.CompositorLayers[:0]
@@ -309,6 +311,7 @@ type storeSeg struct {
 	hits       []hit.Region
 	binds      []ChannelBind
 	access     []input.AccessNode
+	accessGeos []AccessGeo
 	anchors    []scene.AnchorDesc
 	viewports  []ViewportWindow
 	comps      []scene.CompositorLayer
@@ -352,6 +355,7 @@ func (s *storeSeg) copyFromDelta(d *SegmentDelta) {
 	s.hits = append(s.hits[:0], d.Hits...)
 	s.binds = append(s.binds[:0], d.ChannelBinds...)
 	s.access = append(s.access[:0], d.AccessNodes...)
+	s.accessGeos = append(s.accessGeos[:0], d.AccessGeos...)
 	s.anchors = append(s.anchors[:0], d.Anchors...)
 	s.viewports = append(s.viewports[:0], d.Viewports...)
 	s.comps = append(s.comps[:0], d.CompositorLayers...)
@@ -1076,6 +1080,21 @@ func (st *SceneStore) patchSegmentInPlace(seg *storeSeg, work *scene.GPUScene, s
 				accessChanged = true
 			}
 		}
+		if len(seg.accessGeos) == len(seg.access) && int(seg.accessStart+seg.accessCount) <= len(snap.AccessGeos) {
+			dstG := snap.AccessGeos[seg.accessStart : seg.accessStart+seg.accessCount]
+			for i := range seg.accessGeos {
+				g := seg.accessGeos[i]
+				g.XFIdx = rebaseSegXF(g.XFIdx, seg.baseXF, seg.globalBaseXF, seg.xfOff, seg.xfStart)
+				if seg.canShift {
+					g.Local.X += float64(seg.dx)
+					g.Local.Y += float64(seg.dy)
+				}
+				if dstG[i] != g {
+					dstG[i] = g
+					accessChanged = true
+				}
+			}
+		}
 	}
 	if seg.vpCount > 0 && int(seg.vpStart+seg.vpCount) <= len(snap.Viewports) {
 		copy(snap.Viewports[seg.vpStart:seg.vpStart+seg.vpCount], seg.viewports)
@@ -1327,6 +1346,9 @@ func (st *SceneStore) materializeFrom(prefixLen int, gen uint64, work *scene.GPU
 		snap.Hits = snap.Hits[:prev.hitEnd]
 		snap.ChannelBinds = snap.ChannelBinds[:prev.bindEnd]
 		snap.AccessNodes = snap.AccessNodes[:prev.accessEnd]
+		if int(prev.accessEnd) <= len(snap.AccessGeos) {
+			snap.AccessGeos = snap.AccessGeos[:prev.accessEnd]
+		}
 		snap.Viewports = snap.Viewports[:prev.vpEnd]
 		snap.DriverOverlays = snap.DriverOverlays[:prev.drvOvEnd]
 		snap.DevItemToNode = snap.DevItemToNode[:prev.devNodeEnd]
@@ -1590,6 +1612,17 @@ func (st *SceneStore) materializeFrom(prefixLen int, gen uint64, work *scene.GPU
 		seg.accessStart = uint32(len(snap.AccessNodes))
 		seg.accessCount = uint32(len(seg.access))
 		snap.AccessNodes = append(snap.AccessNodes, seg.access...)
+		if len(seg.accessGeos) > 0 {
+			gBase := len(snap.AccessGeos)
+			snap.AccessGeos = append(snap.AccessGeos, seg.accessGeos...)
+			for i := gBase; i < len(snap.AccessGeos); i++ {
+				snap.AccessGeos[i].XFIdx = rebaseSegXF(snap.AccessGeos[i].XFIdx, seg.baseXF, seg.globalBaseXF, seg.xfOff, seg.xfStart)
+				if seg.canShift {
+					snap.AccessGeos[i].Local.X += float64(seg.dx)
+					snap.AccessGeos[i].Local.Y += float64(seg.dy)
+				}
+			}
+		}
 		seg.vpStart = uint32(len(snap.Viewports))
 		seg.vpCount = uint32(len(seg.viewports))
 		snap.Viewports = append(snap.Viewports, seg.viewports...)
@@ -1683,6 +1716,9 @@ func (st *SceneStore) rebuildAccess(snap *FrameSnapshot, access *AccessSync) {
 	access.Reset()
 	for _, an := range snap.AccessNodes {
 		access.Upsert(an)
+	}
+	for _, g := range snap.AccessGeos {
+		access.UpsertGeo(g)
 	}
 	if snap.AccessFocus != 0 || len(snap.AccessNodes) > 0 {
 		access.SetFocus(snap.AccessFocus)
@@ -1804,6 +1840,7 @@ func CommitFromSnapshot(b *CommitBatch, snap *FrameSnapshot, segID SegmentID) {
 	d.Hits = append(d.Hits, snap.Hits...)
 	d.ChannelBinds = append(d.ChannelBinds, snap.ChannelBinds...)
 	d.AccessNodes = append(d.AccessNodes, snap.AccessNodes...)
+	d.AccessGeos = append(d.AccessGeos, snap.AccessGeos...)
 	d.Anchors = append(d.Anchors, sc.Anchors...)
 	d.Viewports = append(d.Viewports, snap.Viewports...)
 	d.CompositorLayers = append(d.CompositorLayers, sc.CompositorLayers...)

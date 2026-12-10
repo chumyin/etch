@@ -13,6 +13,7 @@ import (
 // When active is false, flush is a zero-allocation no-op.
 type AccessSync struct {
 	desired      map[uint64]sysinput.AccessNode
+	geos         map[uint64]AccessGeo
 	childCounts  map[uint64]int
 	desiredOrder []uint64
 	orders       map[uint64][]uint64
@@ -53,6 +54,7 @@ func (a *AccessSync) Reset() {
 		return
 	}
 	clear(a.desired)
+	clear(a.geos)
 	clear(a.childCounts)
 	a.desiredOrder = a.desiredOrder[:0]
 	for k := range a.orders {
@@ -87,6 +89,26 @@ func (a *AccessSync) UpdateBounds(fn func(id uint64) (geom.RectF, bool)) {
 			a.dirty = true
 		}
 	}
+}
+
+// UpsertGeo records layout-local bounds and transform index for live L1 accessibility bounds updates.
+func (a *AccessSync) UpsertGeo(g AccessGeo) {
+	if a == nil || g.NodeID == 0 {
+		return
+	}
+	if a.geos == nil {
+		a.geos = make(map[uint64]AccessGeo, 32)
+	}
+	a.geos[g.NodeID] = g
+}
+
+// LookupGeo returns the layout-local bounds and transform slot for nodeID if known.
+func (a *AccessSync) LookupGeo(id uint64) (AccessGeo, bool) {
+	if a == nil || len(a.geos) == 0 {
+		return AccessGeo{}, false
+	}
+	g, ok := a.geos[id]
+	return g, ok
 }
 
 // Upsert inserts or updates node n cleanly in place.
@@ -124,6 +146,7 @@ func (a *AccessSync) Upsert(n sysinput.AccessNode) {
 
 func (a *AccessSync) deleteNodeOnly(id, parentID uint64) {
 	delete(a.desired, id)
+	delete(a.geos, id)
 	delete(a.orders, id)
 	a.dirtyOrders[id] = true
 	if parentID != 0 {
