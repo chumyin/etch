@@ -119,7 +119,7 @@ func TestViewportScrollRealizesNewRows(t *testing.T) {
 	}
 }
 
-func TestViewportAsyncL2DeepScrollRendersRows(t *testing.T) {
+func TestViewportDeepScrollRendersRows(t *testing.T) {
 	const count = 1000
 	const rowH = float32(52)
 	surf := rt.NewSurface(nil, 1280, 800, 1)
@@ -132,7 +132,7 @@ func TestViewportAsyncL2DeepScrollRendersRows(t *testing.T) {
 	v := NewView(surf, func(c *Ctx) {
 		scroll = UseScrollState(c)
 		Viewport(c, scroll, src, ViewportOpts{Overscan: 2 * rowH})
-	}, ViewOptions{AsyncL2: true, DisableTasks: true})
+	}, ViewOptions{DisableTasks: true})
 	defer v.Detach()
 
 	now := 16 * time.Millisecond
@@ -149,13 +149,11 @@ func TestViewportAsyncL2DeepScrollRendersRows(t *testing.T) {
 		if _, err := v.StepFrame(8*time.Millisecond, now); err != nil {
 			t.Fatalf("scroll StepFrame %d: %v", i, err)
 		}
-		time.Sleep(2 * time.Millisecond)
 	}
-	// Let AsyncL2 finish rebuilding & L1 consume the updated snapshot.
-	deadline := time.Now().Add(500 * time.Millisecond)
+	// Run extra frame ticks so synchronous L2 settles viewport window & L1 consumes updated snapshot.
 	var minTY float32
 	var foundRow bool
-	for time.Now().Before(deadline) {
+	for range 8 {
 		now += 8 * time.Millisecond
 		if _, err := v.StepFrame(8*time.Millisecond, now); err != nil {
 			t.Fatalf("settle StepFrame: %v", err)
@@ -183,13 +181,12 @@ func TestViewportAsyncL2DeepScrollRendersRows(t *testing.T) {
 		if minTY <= -3000 && foundRow {
 			break
 		}
-		time.Sleep(5 * time.Millisecond)
 	}
 	if minTY > -3000 {
 		t.Fatalf("expected scroll transform TY <= -3000 after deep scroll, got %v", minTY)
 	}
 	if !foundRow {
-		t.Fatalf("expected realized visible KindGlyphRun items in [3500..] after deep AsyncL2 scroll")
+		t.Fatalf("expected realized visible KindGlyphRun items in [3500..] after deep scroll")
 	}
 
 	// Drain any prior signal and verify small in-overscan scroll deltas emit 0 ViewportNeeds (proving OriginY updated).

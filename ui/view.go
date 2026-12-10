@@ -24,13 +24,11 @@ import (
 
 // ViewOptions configures an L2 retained ui.View.
 type ViewOptions struct {
-	ReducedMotion    *bool
-	RespectTextScale *bool
-	Context          context.Context
-	DisableTasks     bool
+	ReducedMotion     *bool
+	RespectTextScale  *bool
+	Context           context.Context
+	DisableTasks      bool
 	DisableDevControl bool
-	AsyncL2          bool
-	SyncL2           bool
 }
 
 // View hosts L2's 5-table retained UI arena and publishes immutable FrameSnapshots
@@ -153,8 +151,6 @@ type View struct {
 	imeActive             bool
 	imeNode               NodeID
 	imeComp               input.InputComposition
-	l1IME                 *l1TextInputClient
-	imeAckedSeq           uint64
 	negZParents           map[NodeID]uint32
 	hitOrderDirty         bool
 	shortcutCapCount          int
@@ -213,16 +209,11 @@ type View struct {
 	taskActiveRecs  map[uint64]*devTaskRecord
 	taskIdleCh      chan struct{}
 
-	// Post queue for headless/test Views without a connected OS window.
+	// Post queue for asynchronous ui.Post callbacks executed during StepFrame / RebuildFrame.
 	postMu    sync.Mutex
 	postQueue []func()
 
-	l2LifecycleMu sync.Mutex
-	asyncL2       atomic.Bool
-	l2WakeCh      chan struct{}
-	l2StopCh      chan struct{}
-	l2DoneCh      chan struct{}
-	lastFrameNS   atomic.Int64
+	lastFrameNS atomic.Int64
 
 	onLayoutMemos     map[NodeID]onLayoutMemo
 	svgCurveTbl       *scene.CurveTable
@@ -385,10 +376,6 @@ func BindSurface(root func(*Ctx), opts ViewOptions, makeSurf func() (*rt.Surface
 		})
 	})
 	v.attachDev()
-	if opts.AsyncL2 && !opts.SyncL2 {
-		v.RebuildFrame()
-		v.startAsyncL2()
-	}
 	return v, nil
 }
 
@@ -676,76 +663,11 @@ func (v *View) onAttach() {
 	if v == nil || v.detached.Load() {
 		return
 	}
-	if v.asyncL2.Load() {
-		v.armTimerScheduler()
-		v.wakeL2()
-		return
-	}
 	v.RebuildFrame()
-	if v.surf != nil && v.surf.HasConn() && !v.opts.SyncL2 {
-		v.startAsyncL2()
-	}
 	v.armTimerScheduler()
 }
 
-func (v *View) startAsyncL2() {
-	if v == nil || v.detached.Load() {
-		return
-	}
-	v.l2LifecycleMu.Lock()
-	if v.detached.Load() || v.asyncL2.Load() {
-		v.l2LifecycleMu.Unlock()
-		return
-	}
-	wakeCh := make(chan struct{}, 1)
-	stopCh := make(chan struct{})
-	doneCh := make(chan struct{})
-	v.l2WakeCh = wakeCh
-	v.l2StopCh = stopCh
-	v.l2DoneCh = doneCh
-	v.asyncL2.Store(true)
-	go v.runAsyncL2(wakeCh, stopCh, doneCh)
-	v.l2LifecycleMu.Unlock()
-}
-
-func (v *View) wakeL2() {
-	if v == nil || !v.asyncL2.Load() {
-		return
-	}
-	v.l2LifecycleMu.Lock()
-	ch := v.l2WakeCh
-	active := v.asyncL2.Load() && ch != nil
-	v.l2LifecycleMu.Unlock()
-	if !active {
-		return
-	}
-	select {
-	case ch <- struct{}{}:
-	default:
-	}
-}
-
-func (v *View) runAsyncL2(wakeCh <-chan struct{}, stopCh <-chan struct{}, doneCh chan struct{}) {
-	defer close(doneCh)
-	for {
-		select {
-		case <-stopCh:
-			return
-		case <-wakeCh:
-		}
-		if v.detached.Load() {
-			return
-		}
-		v.drainSurfaceEvents()
-		v.notifyViewportAndScaleScopes()
-		v.drainPosts()
-		if !v.builtOnce.Load() || v.needsBuild.Load() || v.needsLayout.Load() || v.needsEmit.Load() || v.hasAsyncDirtyScopes() {
-			v.RebuildFrame()
-		}
-	}
-}
-
-// StepFrame drives one frame tick (L2 rebuild if dirty in sync mode + L1 compositor step).
+// StepFrame drives one synchronous L2+L1 frame tick on the OS main thread.
 func (v *View) StepFrame(dt, now time.Duration) (bool, error) {
 	if v == nil || v.detached.Load() {
 		return false, nil
@@ -757,17 +679,6 @@ func (v *View) StepFrame(dt, now time.Duration) (bool, error) {
 	v.timersMu.Unlock()
 	if ns := now.Nanoseconds(); ns > v.frameNow.Load() {
 		v.frameNow.Store(ns)
-	}
-	if v.asyncL2.Load() {
-		if v.surf != nil && !v.surf.HasConn() {
-			v.advanceTimers(now)
-		}
-		rendered, err := v.surf.StepFrame(dt, now)
-		promoted := v.promoteVSyncScopes()
-		if promoted || v.surf.HasPendingL2Signals() || v.needsBuild.Load() || v.needsLayout.Load() || v.needsEmit.Load() || v.hasAsyncDirtyScopes() {
-			v.wakeL2()
-		}
-		return rendered, err
 	}
 	if v.surf != nil && !v.surf.HasConn() {
 		v.advanceTimers(now)
@@ -785,7 +696,7 @@ func (v *View) StepFrame(dt, now time.Duration) (bool, error) {
 	return rendered, err
 }
 
-// DispatchEvent handles host input.SurfaceEvents cleanly (isolated L1 path when AsyncL2 is active).
+// DispatchEvent handles host input.SurfaceEvents synchronously through L1 and L2.
 func (v *View) DispatchEvent(ev input.SurfaceEvent) input.EventOutcome {
 	if v == nil || v.detached.Load() {
 		return input.OutcomeIgnored
@@ -808,11 +719,7 @@ func (v *View) DispatchEvent(ev input.SurfaceEvent) input.EventOutcome {
 		return input.OutcomeHandled
 	}
 	out := v.surf.HandleEvent(ev, now)
-	if v.asyncL2.Load() {
-		v.wakeL2()
-	} else {
-		v.drainSurfaceEvents()
-	}
+	v.drainSurfaceEvents()
 	return out
 }
 
@@ -836,29 +743,26 @@ func (v *View) drainSurfaceEvents() {
 
 func (v *View) markBuildDirty() {
 	v.needsBuild.Store(true)
-	v.wakeL2()
-	if v.surf != nil && !v.asyncL2.Load() {
+	if v.surf != nil {
 		v.surf.RequestWake()
 	}
 }
 
 func (v *View) markLayoutDirty() {
 	v.needsLayout.Store(true)
-	v.wakeL2()
-	if v.surf != nil && !v.asyncL2.Load() {
+	if v.surf != nil {
 		v.surf.RequestWake()
 	}
 }
 
 func (v *View) markEmitDirty() {
 	v.needsEmit.Store(true)
-	v.wakeL2()
-	if v.surf != nil && !v.asyncL2.Load() {
+	if v.surf != nil {
 		v.surf.RequestWake()
 	}
 }
 
-// Post schedules fn onto the UI actor (AsyncL2 owner goroutine when enabled, else UI frame queue).
+// Post schedules fn onto the View's next frame drain on the UI thread.
 func (v *View) Post(fn func()) {
 	if v == nil || fn == nil || v.detached.Load() {
 		return
@@ -866,9 +770,7 @@ func (v *View) Post(fn func()) {
 	v.postMu.Lock()
 	v.postQueue = append(v.postQueue, fn)
 	v.postMu.Unlock()
-	if v.asyncL2.Load() {
-		v.wakeL2()
-	} else if v.surf != nil {
+	if v.surf != nil {
 		v.surf.RequestWake()
 	}
 }
@@ -903,17 +805,6 @@ func (v *View) Detach() {
 	v.taskMu.Unlock()
 	if taskCancel != nil {
 		taskCancel()
-	}
-	v.l2LifecycleMu.Lock()
-	wasAsync := v.asyncL2.Swap(false)
-	stopCh, doneCh := v.l2StopCh, v.l2DoneCh
-	v.l2WakeCh, v.l2StopCh, v.l2DoneCh = nil, nil, nil
-	v.l2LifecycleMu.Unlock()
-	if wasAsync && stopCh != nil {
-		close(stopCh)
-		if doneCh != nil {
-			<-doneCh
-		}
 	}
 	if v.rootNode != 0 {
 		v.freeSubtree(v.rootNode)

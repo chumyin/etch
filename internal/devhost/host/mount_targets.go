@@ -181,7 +181,7 @@ func (m *mountManager) openExternalWindowOnMain(eff ctl.MountConfig, attached bo
 	rtSurf := rt.NewSurface(nil, float32(w), float32(ht), scale)
 	devView := ui.NewView(rtSurf, func(c *ui.Ctx) {
 		devtools.RenderView(c, m.st)
-	}, ui.ViewOptions{SyncL2: true, DisableDevControl: true})
+	}, ui.ViewOptions{DisableDevControl: true})
 
 	conn := &content.Conn{
 		Surface:               surf,

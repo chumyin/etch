@@ -78,7 +78,7 @@ func TestDevToolsHostFullE2EMountsTabsPickerOverrideScrubAndVault(t *testing.T) 
 				OnClick(func(*ui.InputEvent) {})
 			ui.Text(c, "Hello Lavender", ui.TextStyle{Size: 13}).TestID("hero-title")
 		})
-	}, ui.ViewOptions{AsyncL2: true})
+	}, ui.ViewOptions{})
 	defer appView.Detach()
 	appView.Dev().SetDiagnostics(true)
 	_, _ = appView.StepFrame(16*time.Millisecond, 16*time.Millisecond)
@@ -99,7 +99,7 @@ func TestDevToolsHostFullE2EMountsTabsPickerOverrideScrubAndVault(t *testing.T) 
 			}
 		}
 		return false
-	}, "hero-card DevNode from AsyncL2 view")
+	}, "hero-card DevNode from app view")
 	if heroID == 0 {
 		t.Fatal("expected Process B hero-card DevNode")
 	}
@@ -225,7 +225,7 @@ func TestDevToolsHostFullE2EMountsTabsPickerOverrideScrubAndVault(t *testing.T) 
 	defer wbSW.Destroy()
 	wbView := ui.NewHeadlessView(wbSW, 800, 560, 1, func(c *ui.Ctx) {
 		devtools.RenderView(c, st)
-	}, ui.ViewOptions{SyncL2: true, DisableDevControl: true})
+	}, ui.ViewOptions{DisableDevControl: true})
 	defer wbView.Detach()
 
 	for _, tab := range []devtools.TabID{devtools.TabElements, devtools.TabL1, devtools.TabPerf, devtools.TabControls, devtools.TabVault} {

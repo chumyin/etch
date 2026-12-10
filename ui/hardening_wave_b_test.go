@@ -38,7 +38,7 @@ func TestWaveBE1TransactionalFastEmitPreservesDirtyOnAbort(t *testing.T) {
 	}
 
 	surf := rt.NewSurface(nil, 400, 300, 1)
-	v := NewView(surf, app, ViewOptions{DisableTasks: true, SyncL2: true})
+	v := NewView(surf, app, ViewOptions{DisableTasks: true})
 	v.StepFrame(8*time.Millisecond, 8*time.Millisecond)
 
 	// Dirty Scope A (leaf) AND Scope B (mounts structural child Scope -> aborts Case A after Scope A encodes).
@@ -87,7 +87,7 @@ func TestWaveBE2CanvasPushTransformInDynamicScrollAndBorderHit(t *testing.T) {
 	}
 
 	surf := rt.NewSurface(nil, 400, 400, 1)
-	v := NewView(surf, app, ViewOptions{DisableTasks: true, SyncL2: true})
+	v := NewView(surf, app, ViewOptions{DisableTasks: true})
 	v.StepFrame(8*time.Millisecond, 8*time.Millisecond)
 
 	// Scroll down 40px: Canvas.PushTransform Draw rect & card must both shift by -40px in Y via L1 TransformNode hierarchy!

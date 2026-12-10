@@ -127,7 +127,7 @@ func TestUIDevCtlAndOverrides(t *testing.T) {
 	}
 }
 
-func TestUIDevZeroOverheadOffPathAndAsyncL2CtlRace(t *testing.T) {
+func TestUIDevZeroOverheadOffPathAndCtlRace(t *testing.T) {
 	rec := probe.Default()
 	prevMask := rec.Mask()
 	rec.SetMask(probe.MaskOff)
@@ -166,7 +166,7 @@ func TestUIDevZeroOverheadOffPathAndAsyncL2CtlRace(t *testing.T) {
 	}
 	v.Detach()
 
-	// Verify concurrent SetDiagnostics, AsyncL2 scope rebuilds, and ctl ScopeMetaLookup/memory/l1/xray under -race.
+	// Verify concurrent SetDiagnostics, scope rebuilds, and ctl ScopeMetaLookup/memory/l1/xray under -race.
 	t.Setenv("ETCH_PROBE_ADDR", "127.0.0.1:0")
 	srv, err := ctl.StartEnv(rec)
 	if err != nil || srv == nil {
@@ -181,24 +181,27 @@ func TestUIDevZeroOverheadOffPathAndAsyncL2CtlRace(t *testing.T) {
 	defer func() { _ = cl.Close() }()
 
 	var tick *State[int]
-	vAsync := NewHeadlessView(sr, 320, 200, 1, func(c *Ctx) {
+	vCtl := NewHeadlessView(sr, 320, 200, 1, func(c *Ctx) {
 		if tick == nil {
 			tick = UseState(c, 0)
 		}
 		Col(c).W(Px(320)).H(Px(200)).Body(func() {
 			Scope(c, func(sc *Ctx) {
-				Text(sc, "async-tick", TextStyle{Size: 13})
+				Text(sc, "sync-tick", TextStyle{Size: 13})
 				_ = tick.Get(sc)
 			})
 		})
-	}, ViewOptions{AsyncL2: true})
-	defer vAsync.Detach()
+	}, ViewOptions{})
+	defer vCtl.Detach()
+	if _, err := vCtl.StepFrame(16*time.Millisecond, 16*time.Millisecond); err != nil {
+		t.Fatalf("initial StepFrame: %v", err)
+	}
 
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
 		for i := 0; i < 15; i++ {
-			vAsync.Dev().SetDiagnostics(i%2 == 0)
+			vCtl.Dev().SetDiagnostics(i%2 == 0)
 			if tick != nil {
 				tick.Set(i)
 			}
@@ -212,7 +215,7 @@ func TestUIDevZeroOverheadOffPathAndAsyncL2CtlRace(t *testing.T) {
 		}
 	}()
 	for i := 0; i < 10; i++ {
-		if _, err := vAsync.StepFrame(16*time.Millisecond, time.Duration(i+1)*16*time.Millisecond); err != nil {
+		if _, err := vCtl.StepFrame(16*time.Millisecond, time.Duration(i+1)*16*time.Millisecond); err != nil {
 			t.Fatalf("StepFrame: %v", err)
 		}
 		time.Sleep(time.Millisecond)

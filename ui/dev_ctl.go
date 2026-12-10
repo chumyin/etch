@@ -367,7 +367,14 @@ func (v *View) runOnViewThread(fn func() (any, error)) (any, error) {
 	if v == nil || v.detached.Load() {
 		return nil, errors.New("ui: view detached")
 	}
-	if !v.asyncL2.Load() && (v.surf == nil || !v.surf.HasConn()) {
+	if v.surf == nil || !v.surf.HasConn() {
+		if v.dev != nil {
+			v.dev.headlessCtlMu.Lock()
+			defer v.dev.headlessCtlMu.Unlock()
+		}
+		if v.detached.Load() {
+			return nil, errors.New("ui: view detached")
+		}
 		return fn()
 	}
 	type res struct {
@@ -375,7 +382,7 @@ func (v *View) runOnViewThread(fn func() (any, error)) (any, error) {
 		err error
 	}
 	ch := make(chan res, 1)
-	v.Post(func() {
+	v.surf.Post(func() {
 		if v.detached.Load() {
 			ch <- res{err: errors.New("ui: view detached")}
 			return
@@ -1175,8 +1182,6 @@ func (dv DevView) AuditParity(maxDelta float64) error {
 	defer refR.Destroy()
 	freshOpts := v.opts
 	freshOpts.DisableTasks = true
-	freshOpts.AsyncL2 = false
-	freshOpts.SyncL2 = true
 	refV := NewHeadlessView(refR, float32(vp.W), float32(vp.H), sc, v.rootFn, freshOpts)
 	defer refV.Detach()
 	refV.surf.SetEnv(v.surf.Env(), input.EnvAll)

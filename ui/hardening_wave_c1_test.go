@@ -10,7 +10,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/gfx/scene"
 	"github.com/ekesti/etch/internal/gpu/software"
 	"github.com/ekesti/etch/rt"
@@ -117,31 +116,6 @@ func TestWaveC1_RequestFrameAndAnimateFloatZeroSpin(t *testing.T) {
 	}
 	if lastAnim <= 0 {
 		t.Fatalf("expected AnimateFloat to advance across VSync frames, got %v", lastAnim)
-	}
-}
-
-func TestWaveC1_AsyncL2StartDetachRace(t *testing.T) {
-	for range 8 {
-		sr := software.NewRenderer(64, 64, 1)
-		v := NewHeadlessView(sr, 64, 64, 1, func(c *Ctx) {
-			Box(c).Size(Px(32), Px(32))
-		}, ViewOptions{DisableTasks: true})
-		v.startAsyncL2()
-		var wg sync.WaitGroup
-		wg.Add(2)
-		go func() {
-			defer wg.Done()
-			for range 10 {
-				v.Post(func() {})
-				v.wakeL2()
-			}
-		}()
-		go func() {
-			defer wg.Done()
-			v.Detach()
-		}()
-		wg.Wait()
-		sr.Destroy()
 	}
 }
 
@@ -517,17 +491,14 @@ func TestWaveC1_TransformedLocalCoordsAndDnDQuery(t *testing.T) {
 
 	_, _ = v.StepFrame(16*time.Millisecond, 16*time.Millisecond)
 
-	// Force asyncL2=true read test for nodeLocalCoords + QueryDropTargets.
-	v.asyncL2.Store(true)
 	lx, ly := v.nodeLocalCoords(boxNode, 65, 55)
 	if lx != 25 || ly != 25 {
-		t.Fatalf("transformed nodeLocalCoords with asyncL2=true = (%v,%v), want (25,25)", lx, ly)
+		t.Fatalf("transformed nodeLocalCoords = (%v,%v), want (25,25)", lx, ly)
 	}
 	id, dlx, dly := v.findMatchingDropTarget(65, 55, nil, true, nil)
 	if id != boxNode || dlx != 25 || dly != 25 {
 		t.Fatalf("QueryDropTargets mismatch id=%d (%v,%v), want (%d, 25, 25)", id, dlx, dly, boxNode)
 	}
-	v.asyncL2.Store(false)
 
 	// Dispatch drag start + drop without relying on global syncDragPtr.
 	v.DispatchEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 50, Y: 40, Button: 0, Buttons: 1})
@@ -535,76 +506,6 @@ func TestWaveC1_TransformedLocalCoordsAndDnDQuery(t *testing.T) {
 	v.DispatchEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 65, Y: 55, Button: 0})
 	if !gotDrop.Load() || dropLX != 25 || dropLY != 25 {
 		t.Fatalf("expected drop hit at local (25,25), gotDrop=%v local=(%v,%v)", gotDrop.Load(), dropLX, dropLY)
-	}
-}
-
-type proportionalIMEClient struct {
-	text  string
-	sel   input.TextSelection
-	mk    input.TextRange
-	hasMk bool
-}
-
-func (m *proportionalIMEClient) TextForRange(r input.TextRange) (string, input.TextRange) {
-	n := len(m.text)
-	s := min(max(r.Start, 0), n)
-	e := min(max(r.End, s), n)
-	return m.text[s:e], input.TextRange{Start: s, End: e}
-}
-func (m *proportionalIMEClient) Selection() input.TextSelection { return m.sel }
-func (m *proportionalIMEClient) MarkedRange() (input.TextRange, bool) {
-	return m.mk, m.hasMk
-}
-func (m *proportionalIMEClient) ReplaceText(_ *input.TextRange, _ string) {}
-func (m *proportionalIMEClient) SetMarkedText(_ *input.TextRange, _ string, _ input.TextRange) {
-}
-func (m *proportionalIMEClient) UnmarkText() {}
-func (m *proportionalIMEClient) BoundsForRange(r input.TextRange) (geom.RectF, input.TextRange, bool) {
-	// Line 0: "abCD" at y=0 (w: 'a'=4, 'b'=6, 'C'=14, 'D'=14); Line 1: "xy" at y=20 (w: 'x'=10, 'y'=10)
-	rects := []geom.RectF{
-		{X: 0, Y: 0, W: 4, H: 16},
-		{X: 4, Y: 0, W: 6, H: 16},
-		{X: 10, Y: 0, W: 14, H: 16},
-		{X: 24, Y: 0, W: 14, H: 16},
-		{X: 0, Y: 20, W: 10, H: 16},
-		{X: 10, Y: 20, W: 10, H: 16},
-	}
-	if r.Start == r.End {
-		idx := min(max(r.Start, 0), len(rects)-1)
-		return geom.RectF{X: rects[idx].X, Y: rects[idx].Y, W: 1, H: 16}, r, true
-	}
-	return rects[min(max(r.Start, 0), len(rects)-1)], r, true
-}
-func (m *proportionalIMEClient) IndexForPoint(_, _ float64) (int, bool) { return 0, true }
-
-func TestWaveC1_IMESeqMonotonicAndProportionalBounds(t *testing.T) {
-	c := &l1TextInputClient{}
-	cl := &proportionalIMEClient{
-		text: "abCDxy",
-		sel:  input.TextSelection{Range: input.TextRange{Start: 1, End: 1}},
-	}
-	c.updateFromL2(10, 1, false, 0, cl, geom.RectF{W: 1, H: 16}, geom.RectF{})
-	c.ReplaceText(nil, "z")
-	seqAfterNode1 := c.seq
-	if seqAfterNode1 == 0 {
-		t.Fatal("expected non-zero optimistic seq")
-	}
-
-	// Switching focus to a new node must NOT reset seq back to 0.
-	c.updateFromL2(11, 1, false, 0, cl, geom.RectF{W: 1, H: 16}, geom.RectF{})
-	if c.seq < seqAfterNode1 {
-		t.Fatalf("seq regressed across node switch: %d < %d", c.seq, seqAfterNode1)
-	}
-
-	// Proportional & multi-line bounds: first-line union of "abC" => X=0, W=24; line 1 index at (18, 25) => index 6.
-	c.updateFromL2(11, 1, false, c.seq, cl, geom.RectF{W: 1, H: 16}, geom.RectF{})
-	rect, _, ok := c.BoundsForRange(input.TextRange{Start: 0, End: 3})
-	if !ok || rect.W != 24 || rect.Y != 0 {
-		t.Fatalf("expected proportional union W=24 Y=0, got %+v", rect)
-	}
-	idx, okI := c.IndexForPoint(18, 25)
-	if !okI || idx != 6 {
-		t.Fatalf("expected multi-line IndexForPoint(18,25) = 6, got %d", idx)
 	}
 }
 

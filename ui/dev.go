@@ -131,6 +131,7 @@ type devNodeOverride struct {
 
 type viewDevState struct {
 	mu               sync.Mutex
+	headlessCtlMu    sync.Mutex
 	enabled          atomic.Bool
 	ctlAttached      atomic.Bool
 	highlightID      NodeID
@@ -377,39 +378,37 @@ func (v *View) resolveDevNodeBounds(id NodeID, local geom.RectF) geom.RectF {
 	if r, ok := v.surf.ResolveAnchor(uint64(id)); ok {
 		return r
 	}
-	if !v.asyncL2.Load() {
-		if r, ok := v.surf.ResolveNodeBoundsSync(uint64(id), h.Gen); ok {
-			return r
-		}
-		if h.Flags&nodeFlagPortal == 0 {
-			bank := v.surf.ChannelBank()
-			for anc := h.Parent; anc != 0 && v.nodeAlive(anc); anc = v.hdr(anc).Parent {
-				if v.sty(anc).HasScroll {
-					sx, sy := v.scrollOffsetForLayout(anc)
-					if sn := v.scrolls[anc]; sn != nil && bank != nil {
-						if sn.chX.Valid() {
-							if val, ok := bank.Value(sn.chX); ok {
-								sx = val
-							}
-						}
-						if sn.chY.Valid() {
-							if val, ok := bank.Value(sn.chY); ok {
-								sy = val
-							}
+	if r, ok := v.surf.ResolveNodeBoundsSync(uint64(id), h.Gen); ok {
+		return r
+	}
+	if h.Flags&nodeFlagPortal == 0 {
+		bank := v.surf.ChannelBank()
+		for anc := h.Parent; anc != 0 && v.nodeAlive(anc); anc = v.hdr(anc).Parent {
+			if v.sty(anc).HasScroll {
+				sx, sy := v.scrollOffsetForLayout(anc)
+				if sn := v.scrolls[anc]; sn != nil && bank != nil {
+					if sn.chX.Valid() {
+						if val, ok := bank.Value(sn.chX); ok {
+							sx = val
 						}
 					}
-					local.X -= float64(sx)
-					local.Y -= float64(sy)
+					if sn.chY.Valid() {
+						if val, ok := bank.Value(sn.chY); ok {
+							sy = val
+						}
+					}
 				}
-				ah := v.hdr(anc)
-				ancBox := v.box(anc)
-				rel := geom.RectF{X: local.X - float64(ancBox.AbsX), Y: local.Y - float64(ancBox.AbsY), W: local.W, H: local.H}
-				if r, ok := v.surf.ProjectNodeRect(uint64(anc), ah.Gen, rel); ok {
-					return r
-				}
-				if ah.Flags&nodeFlagPortal != 0 {
-					break
-				}
+				local.X -= float64(sx)
+				local.Y -= float64(sy)
+			}
+			ah := v.hdr(anc)
+			ancBox := v.box(anc)
+			rel := geom.RectF{X: local.X - float64(ancBox.AbsX), Y: local.Y - float64(ancBox.AbsY), W: local.W, H: local.H}
+			if r, ok := v.surf.ProjectNodeRect(uint64(anc), ah.Gen, rel); ok {
+				return r
+			}
+			if ah.Flags&nodeFlagPortal != 0 {
+				break
 			}
 		}
 	}

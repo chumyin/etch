@@ -81,7 +81,7 @@ func TestWaveC2A_SparseReuseCleanupAccessRelsColorBindAndBorderDiff(t *testing.T
 					Border(Border{Width: 2, Color: bCol}).
 					Shadow(Shadow{Blur: 4, Color: RGBA(0, 0, 0, 0.5)}).
 					TestID("tid").
-					TextInput(TextInputOpts{Client: &proportionalIMEClient{}}).
+					TextInput(TextInputOpts{Client: &testSyncIMEClient{}}).
 					Sticky(StickyTop(4)).
 					AddControls(refA).
 					Anchor(func(a *NodeAnchor) {

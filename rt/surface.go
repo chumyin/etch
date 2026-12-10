@@ -215,7 +215,6 @@ type Surface struct {
 	textInput                                input.TextInputState
 	announces, alerts                        []string
 	reducedMotion                            bool
-	resizeGraceUntil                         time.Time
 	lastAccessFlush                          time.Duration
 	accessActive, hasConn, motionActive      atomic.Bool
 	dirtyRender, forceRender, firstPresented bool
@@ -332,9 +331,6 @@ func (s *Surface) Env() input.Env {
 }
 func (s *Surface) Scale() float32             { return math.Float32frombits(s.scaleBits.Load()) }
 func (s *Surface) AccessibilityOn() bool      { return s.accessActive.Load() }
-func (s *Surface) HasPendingL2Signals() bool {
-	return s.evHead.Load() != s.evTail.Load() || s.vpHead.Load() != s.vpTail.Load()
-}
 func (s *Surface) HostSurface() any {
 	if c := s.connPtr.Load(); c != nil {
 		return c.Surface
@@ -864,9 +860,6 @@ func (s *Surface) Resize(w, h, scale float32) {
 	if s.renderer != nil {
 		s.renderer.Resize(physPixels(w, scale), physPixels(h, scale), scale)
 	}
-	if s.hasConn.Load() {
-		s.resizeGraceUntil = time.Now().Add(3 * time.Millisecond)
-	}
 	s.dirtyRender = true
 	s.wake()
 }
@@ -1240,21 +1233,6 @@ func (s *Surface) StepFrame(dt, now time.Duration) (rendered bool, err error) {
 				s.recycleRetiredChannelIDs()
 				return false, nil
 			}
-			if !s.resizeGraceUntil.IsZero() && !s.layoutMatchesSurface() && time.Now().Before(s.resizeGraceUntil) {
-				if hadCommits || xfMutated || s.pendingReadGeosDiff {
-					s.syncReadState(s.pendingReadGeosDiff)
-					s.pendingReadGeosDiff = false
-				}
-				s.dirtyRender = true
-				s.requestFrameOnMain(s.requestUrgency())
-				s.pacerMu.Lock()
-				s.pacer.EndFrame(now + time.Since(stepWallStart))
-				s.pacerMu.Unlock()
-				s.bank.RetireFrame()
-				s.recycleRetiredChannelIDs()
-				return false, nil
-			}
-			s.resizeGraceUntil = time.Time{}
 		}
 		compileDur, renderDur, presentDur, err = s.renderCurrentTimed(probeOn)
 		if errors.Is(err, gpu.ErrFrameSkipped) {
@@ -1772,15 +1750,6 @@ func (s *Surface) SetDragOverFeedback(target uint64, op transfer.Operation) {
 	}
 	s.dragFeedbackNode.Store(target)
 	s.dragFeedbackOp.Store(uint32(op))
-}
-
-// PushIMEEvent enqueues a TextInputClient mutation from the OS main thread to L2.
-func (s *Surface) PushIMEEvent(nodeID uint64, gen uint32, ev IMEEvent) {
-	if s == nil || nodeID == 0 {
-		return
-	}
-	s.pushEvent(Event{Kind: EventKindIME, NodeID: nodeID, NodeGen: gen, IME: ev})
-	s.wake()
 }
 
 func (s *Surface) syncReadState(rebuildGeos bool) {

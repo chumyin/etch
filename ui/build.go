@@ -301,8 +301,7 @@ func (v *View) enqueueDirtyScope(scope ScopeID) {
 	v.asyncDirtyScopes = append(v.asyncDirtyScopes, scope)
 	v.dirtyMu.Unlock()
 	v.needsBuild.Store(true)
-	v.wakeL2()
-	if v.surf != nil && !v.asyncL2.Load() {
+	if v.surf != nil {
 		v.surf.RequestWake()
 	}
 }

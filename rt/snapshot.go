@@ -229,26 +229,6 @@ type DropHit struct {
 	LocalY float32
 }
 
-// IMEOp identifies an L1->L2 asynchronous TextInputClient mutation.
-type IMEOp uint8
-
-const (
-	IMEOpNone IMEOp = iota
-	IMEOpReplace
-	IMEOpSetMarked
-	IMEOpUnmark
-)
-
-// IMEEvent carries a TextInputClient mutation from the OS main thread to L2 without blocking.
-type IMEEvent struct {
-	Op       IMEOp
-	HasRange bool
-	Range    input.TextRange
-	Sel      input.TextRange
-	Text     string
-	Seq      uint64
-}
-
 // EventKind identifies an L1->L2 interaction notification emitted only for interactive handlers.
 type EventKind uint8
 
@@ -261,10 +241,9 @@ const (
 	EventKindScroll
 	EventKindModalDismiss
 	EventKindChannelSettled
-	EventKindIME
 )
 
-// Event delivers an interactive UI event from L1 to L2 without blocking L1 frame stepping.
+// Event delivers an interactive UI event from L1 to L2.
 type Event struct {
 	Kind         EventKind
 	NodeID       uint64
@@ -272,7 +251,6 @@ type Event struct {
 	Channel      ChannelID
 	Input        input.SurfaceEvent
 	RouterRes    hit.RouterResult
-	IME          IMEEvent
 	DropHits     [4]DropHit
 	DropHitCount uint8
 }

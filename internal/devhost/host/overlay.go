@@ -488,7 +488,7 @@ func (o *Overlay) ensureRuntimeLocked(lw, lh int, scale float32, preferMetal boo
 		}
 		o.offscreenR = r
 		o.offW, o.offH, o.offScale = pxW, pxH, scale
-		o.view = ui.NewHeadlessView(o.offscreenR, float32(max(lw, 1)), float32(max(lh, 1)), scale, o.renderRoot, ui.ViewOptions{SyncL2: true, DisableDevControl: true})
+		o.view = ui.NewHeadlessView(o.offscreenR, float32(max(lw, 1)), float32(max(lh, 1)), scale, o.renderRoot, ui.ViewOptions{DisableDevControl: true})
 		return true
 	}
 	if pxW != o.offW || pxH != o.offH || scale != o.offScale {

@@ -323,7 +323,7 @@ func TestSurfaceAccessThrottleDuringMotionAndTrailingFlush(t *testing.T) {
 	}
 }
 
-func TestSurfaceFirstFrameHoldAndResizeGrace(t *testing.T) {
+func TestSurfaceFirstFrameHoldAndResizePresent(t *testing.T) {
 	mr := &mockRenderer{bufferAge: 1}
 	surf := NewSurface(mr, 800, 600, 1)
 	var readyCount int
@@ -349,14 +349,10 @@ func TestSurfaceFirstFrameHoldAndResizeGrace(t *testing.T) {
 		t.Fatalf("expected matching first present: rendered=%v err=%v ready=%d", rendered, err, readyCount)
 	}
 
-	// Resize holds up to ~3ms grace window, then presents cleanly after expiry.
+	// Subsequent resize presents synchronously without an async grace hold.
 	surf.Resize(1000, 700, 1)
-	if rendered, err := surf.StepFrame(8*time.Millisecond, 32*time.Millisecond); err != nil || rendered {
-		t.Fatalf("expected resize grace skip before 3ms: rendered=%v err=%v", rendered, err)
-	}
-	time.Sleep(4 * time.Millisecond)
-	if rendered, err := surf.StepFrame(8*time.Millisecond, 40*time.Millisecond); err != nil || !rendered {
-		t.Fatalf("expected gutter present after grace expiry: rendered=%v err=%v", rendered, err)
+	if rendered, err := surf.StepFrame(8*time.Millisecond, 32*time.Millisecond); err != nil || !rendered {
+		t.Fatalf("expected synchronous resize present: rendered=%v err=%v", rendered, err)
 	}
 }
 
