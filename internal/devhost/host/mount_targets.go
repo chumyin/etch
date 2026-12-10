@@ -2,6 +2,8 @@ package host
 
 import (
 	"math"
+	"runtime"
+	"runtime/debug"
 	"strings"
 	"time"
 
@@ -297,6 +299,10 @@ func (m *mountManager) closeExternalWindowOnMain() {
 	if win != nil {
 		win.Close()
 	}
+	go func() {
+		runtime.GC()
+		debug.FreeOSMemory()
+	}()
 }
 
 func (m *mountManager) OnParentMoved() {

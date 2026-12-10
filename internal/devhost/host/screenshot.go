@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"image"
 	"math"
+	"runtime"
+	"runtime/debug"
 	"strings"
 	"time"
 
@@ -15,6 +17,7 @@ import (
 	"github.com/ekesti/etch/gfx/scene"
 	"github.com/ekesti/etch/internal/devhost/proto"
 	igpu "github.com/ekesti/etch/internal/gpu"
+	"github.com/ekesti/etch/internal/gpu/metal"
 	"github.com/ekesti/etch/internal/gpu/software"
 	"github.com/ekesti/etch/rt/probe/ctl"
 )
@@ -81,7 +84,7 @@ func (b *ctlBridge) handleScreenshot(args []string, rawArgs string) (any, error)
 		nodeBounds = &rect
 	}
 
-	capData, capErr := b.h.captureScreenshotPixels()
+	capData, capErr := b.h.captureScreenshotPixels(req.Backend)
 	if capErr != nil {
 		return nil, capErr
 	}
@@ -141,7 +144,7 @@ func (b *ctlBridge) handleScreenshot(args []string, rawArgs string) (any, error)
 	return res, nil
 }
 
-func (h *Host) captureScreenshotPixels() (hostScreenshotCapture, error) {
+func (h *Host) captureScreenshotPixels(reqBackend string) (hostScreenshotCapture, error) {
 	type mainSnap struct {
 		direct   hostScreenshotCapture
 		hasPix   bool
@@ -195,15 +198,47 @@ func (h *Host) captureScreenshotPixels() (hostScreenshotCapture, error) {
 		return hostScreenshotCapture{}, errors.New("screenshot: no frame rendered yet")
 	}
 
-	// Render software oracle fallback strictly off the OS main thread on cloned resources.
+	// Render offscreen strictly off the OS main thread on cloned resources and reclaim transient framebuffers.
+	defer func() {
+		runtime.GC()
+		debug.FreeOSMemory()
+	}()
 	sc := posScale(snap.pkt.Scene.Scale)
 	pw := max(int(math.Ceil(float64(snap.pkt.Scene.LayoutWidth*sc))), 1)
 	ph := max(int(math.Ceil(float64(snap.pkt.Scene.LayoutHeight*sc))), 1)
+	vp := geom.RectF{W: float64(snap.pkt.Scene.LayoutWidth), H: float64(snap.pkt.Scene.LayoutHeight)}
+
+	if strings.EqualFold(strings.TrimSpace(reqBackend), "metal") {
+		if mr, err := metal.NewOffscreenRenderer(pw, ph, sc); err == nil {
+			defer mr.Destroy()
+			var plan gpu.RDGPlan
+			var rdg gpu.RDGCompiler
+			rdg.Compile(&snap.pkt.Scene, mr.Caps(), scene.CullCPU, vp, &plan)
+			if _, err := mr.Render(&snap.pkt.Scene, &plan, snap.res); err == nil {
+				_ = mr.Present()
+				if rr, ok := any(mr).(gpu.ReadbackRenderer); ok {
+					buf := make([]byte, pw*ph*4)
+					if st, rw, rh, readOK := rr.Readback(buf); readOK {
+						return hostScreenshotCapture{
+							rgba:    buf,
+							stride:  st,
+							fullW:   rw,
+							fullH:   rh,
+							scale:   sc,
+							backend: "metal",
+							seq:     snap.pkt.Header.FrameSeq,
+						}, nil
+					}
+				}
+			}
+		}
+	}
+
 	sr := software.NewRenderer(pw, ph, sc)
 	defer sr.Destroy()
 	var plan gpu.RDGPlan
 	var rdg gpu.RDGCompiler
-	rdg.Compile(&snap.pkt.Scene, sr.Caps(), scene.CullCPU, geom.RectF{W: float64(snap.pkt.Scene.LayoutWidth), H: float64(snap.pkt.Scene.LayoutHeight)}, &plan)
+	rdg.Compile(&snap.pkt.Scene, sr.Caps(), scene.CullCPU, vp, &plan)
 	if _, err := sr.Render(&snap.pkt.Scene, &plan, snap.res); err != nil {
 		return hostScreenshotCapture{}, err
 	}

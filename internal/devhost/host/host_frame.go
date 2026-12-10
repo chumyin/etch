@@ -2,6 +2,8 @@ package host
 
 import (
 	"errors"
+	"runtime"
+	"runtime/debug"
 	"strings"
 	"time"
 
@@ -175,6 +177,8 @@ func (h *Host) processStagedFrameOnMain(cc *clientConn, ready proto.FrameReady, 
 	h.standbyCreated = false
 
 	proto.ApplyResourcesWithOffset(h.res, h.curPkt.Resources, h.genOffset)
+	// Do not retain decoded atlas/image byte slices on h.curPkt across frames.
+	h.curPkt.Resources.Reset()
 	decodeNS := int64(driver.MonotonicNow() - tDec0)
 
 	// Record resource-stripped frame into bounded .etch-snap ring buffer.
@@ -308,6 +312,14 @@ func (h *Host) resetAppStateForNewClientOnMain() {
 	}
 	h.firstSent = false
 	h.hasPkt = false
+	h.curPkt.Reset()
+	h.compositeScene.Reset()
+	h.scrubPkt.Reset()
+	h.scrubScene.Reset()
+	h.snapMu.Lock()
+	h.snapRing = nil
+	h.snapBytes = 0
+	h.snapMu.Unlock()
 	h.bufferAgeCount = 0
 	h.lastBufferAge.Store(0)
 	h.lastCompAppItems = 0
@@ -338,6 +350,10 @@ func (h *Host) resetAppStateForNewClientOnMain() {
 	if h.mount != nil && h.mount.Store() != nil {
 		h.mount.Store().ResetForReload()
 	}
+	go func() {
+		runtime.GC()
+		debug.FreeOSMemory()
+	}()
 }
 
 func (h *Host) renderSceneOnMain(sc *scene.GPUScene, cullMode uint8) (stats gpu.FrameStats, renderNS, presentNS int64, bufAge uint32, err error) {

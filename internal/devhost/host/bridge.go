@@ -19,6 +19,7 @@ import (
 	"github.com/ekesti/etch/internal/os/driver"
 	"github.com/ekesti/etch/rt/probe"
 	"github.com/ekesti/etch/rt/probe/ctl"
+	"github.com/ekesti/etch/sys/input"
 )
 
 type vaultListEntry struct {
@@ -102,6 +103,7 @@ func newCtlBridge(h *Host, ctlAddr, upstreamAddr string, rec *probe.Recorder) (*
 			ctl.CmdL1:         b.handleL1,
 			ctl.CmdAudit:      b.handleAudit,
 			ctl.CmdScreenshot: b.handleScreenshot,
+			ctl.CmdInput:      b.handleInput,
 		},
 		Fallback: b.fallback,
 	})
@@ -1015,6 +1017,173 @@ func (b *ctlBridge) handleMount(args []string, rawArgs string) (any, error) {
 		return mc, nil
 	default:
 		return nil, fmt.Errorf("unknown mount subcommand %q (expected get|set)", sub)
+	}
+}
+
+func (b *ctlBridge) handleInput(args []string, rawArgs string) (any, error) {
+	if b == nil || b.h == nil {
+		return nil, errors.New("input: host unavailable")
+	}
+	if len(args) == 0 || strings.EqualFold(args[0], "log") {
+		if b.hasUpstream() {
+			line := ctl.CmdInput + " log"
+			if s := strings.TrimSpace(rawArgs); s != "" && len(args) > 0 {
+				line = ctl.CmdInput + " " + s
+			}
+			if res, err := b.forwardUpstreamJSON(line); err == nil {
+				return res, nil
+			}
+		}
+		return ctl.ExplainInputResult{}, nil
+	}
+
+	dispatchMain := func(evs ...driver.SurfaceEvent) (driver.EventOutcome, error) {
+		var last driver.EventOutcome
+		ok := b.h.runOnMainSafe(func() {
+			for _, ev := range evs {
+				last = b.h.handleHostSurfaceEvent(ev)
+			}
+		})
+		if !ok {
+			return driver.OutcomeIgnored, errors.New("input: main thread unavailable")
+		}
+		return last, nil
+	}
+	outcomeLabel := func(o driver.EventOutcome) string {
+		switch o {
+		case driver.OutcomeHandled:
+			return "handled"
+		case driver.OutcomeTextInput:
+			return "text_input"
+		case driver.OutcomeDeferred:
+			return "deferred"
+		default:
+			return "ignored"
+		}
+	}
+
+	op := strings.ToLower(args[0])
+	switch op {
+	case "click", "rclick", "dblclick", "hover":
+		if len(args) < 3 {
+			return nil, fmt.Errorf("usage: input %s <x> <y>", op)
+		}
+		x, err := strconv.ParseFloat(args[1], 64)
+		if err != nil {
+			return nil, fmt.Errorf("input %s: invalid x %q", op, args[1])
+		}
+		y, err := strconv.ParseFloat(args[2], 64)
+		if err != nil {
+			return nil, fmt.Errorf("input %s: invalid y %q", op, args[2])
+		}
+		evs := []driver.SurfaceEvent{{Kind: input.PointerMove, X: x, Y: y}}
+		btn := input.ButtonPrimary
+		if op == "rclick" {
+			btn = input.ButtonSecondary
+		}
+		if op != "hover" {
+			evs = append(evs,
+				driver.SurfaceEvent{Kind: input.PointerDown, X: x, Y: y, Button: btn, Buttons: 1 << btn, Clicks: 1},
+				driver.SurfaceEvent{Kind: input.PointerUp, X: x, Y: y, Button: btn, Clicks: 1},
+			)
+		}
+		if op == "dblclick" {
+			evs = append(evs,
+				driver.SurfaceEvent{Kind: input.PointerDown, X: x, Y: y, Button: btn, Buttons: 1 << btn, Clicks: 2},
+				driver.SurfaceEvent{Kind: input.PointerUp, X: x, Y: y, Button: btn, Clicks: 2},
+			)
+		}
+		out, derr := dispatchMain(evs...)
+		if derr != nil {
+			return nil, derr
+		}
+		return ctl.InputActionResult{Action: op, X: float32(x), Y: float32(y), Events: len(evs), Outcome: outcomeLabel(out)}, nil
+
+	case "scroll":
+		if len(args) < 5 {
+			return nil, errors.New("usage: input scroll <x> <y> <dx> <dy>")
+		}
+		x, err := strconv.ParseFloat(args[1], 64)
+		if err != nil {
+			return nil, fmt.Errorf("input scroll: invalid x %q", args[1])
+		}
+		y, err := strconv.ParseFloat(args[2], 64)
+		if err != nil {
+			return nil, fmt.Errorf("input scroll: invalid y %q", args[2])
+		}
+		dx, err := strconv.ParseFloat(args[3], 64)
+		if err != nil {
+			return nil, fmt.Errorf("input scroll: invalid dx %q", args[3])
+		}
+		dy, err := strconv.ParseFloat(args[4], 64)
+		if err != nil {
+			return nil, fmt.Errorf("input scroll: invalid dy %q", args[4])
+		}
+		evs := []driver.SurfaceEvent{
+			{Kind: input.PointerMove, X: x, Y: y},
+			{Kind: input.PointerScroll, X: x, Y: y, DX: dx, DY: dy},
+		}
+		out, derr := dispatchMain(evs...)
+		if derr != nil {
+			return nil, derr
+		}
+		return ctl.InputActionResult{Action: op, X: float32(x), Y: float32(y), DX: float32(dx), DY: float32(dy), Events: len(evs), Outcome: outcomeLabel(out)}, nil
+
+	case "key":
+		if len(args) < 2 {
+			return nil, errors.New("usage: input key <spec>")
+		}
+		spec := args[1]
+		parts := strings.Split(spec, "+")
+		var mods input.Modifiers
+		keyPart := parts[len(parts)-1]
+		for _, p := range parts[:len(parts)-1] {
+			switch strings.ToLower(strings.TrimSpace(p)) {
+			case "cmd", "super", "meta":
+				mods |= input.ModSuper
+			case "ctrl", "control":
+				mods |= input.ModCtrl
+			case "shift":
+				mods |= input.ModShift
+			case "alt", "opt", "option":
+				mods |= input.ModAlt
+			}
+		}
+		k, ok := input.KeyNamed(keyPart)
+		if !ok {
+			return nil, fmt.Errorf("input key: unknown key %q", keyPart)
+		}
+		evs := []driver.SurfaceEvent{
+			{Kind: input.KeyPressed, Key: k, PhysicalKey: k, Mods: mods},
+			{Kind: input.KeyReleased, Key: k, PhysicalKey: k, Mods: mods},
+		}
+		out, derr := dispatchMain(evs...)
+		if derr != nil {
+			return nil, derr
+		}
+		return ctl.InputActionResult{Action: op, Key: spec, Events: len(evs), Outcome: outcomeLabel(out)}, nil
+
+	case "type":
+		idx := strings.Index(strings.ToLower(rawArgs), "type")
+		text := ""
+		if idx >= 0 {
+			text = strings.TrimSpace(rawArgs[idx+len("type"):])
+		}
+		if u, uerr := strconv.Unquote(text); uerr == nil {
+			text = u
+		}
+		if text == "" {
+			return nil, errors.New("usage: input type <text>")
+		}
+		ev := driver.SurfaceEvent{Kind: input.TextInput, Text: text}
+		out, derr := dispatchMain(ev)
+		if derr != nil {
+			return nil, derr
+		}
+		return ctl.InputActionResult{Action: op, Text: text, Events: 1, Outcome: outcomeLabel(out)}, nil
+
+	default:
+		return nil, fmt.Errorf("unknown input op %q", args[0])
 	}
 }
 

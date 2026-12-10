@@ -3,6 +3,8 @@ package host
 import (
 	"fmt"
 	"math"
+	"runtime"
+	"runtime/debug"
 	"strings"
 
 	"github.com/ekesti/etch/gfx/geom"
@@ -157,6 +159,12 @@ func (b *ctlBridge) handleAuditParity(_ []string, _ string) (any, error) {
 		out.OK = len(out.IntegrityIssues) == 0 && snap.ovw == 0 && snap.rerrs == 0
 		return out, nil
 	}
+
+	// LIFO: FreeOSMemory runs after offscreen renderers and cloned resources release.
+	defer func() {
+		runtime.GC()
+		debug.FreeOSMemory()
+	}()
 
 	mr, err := metal.NewOffscreenRenderer(pw, ph, scale)
 	if err != nil {

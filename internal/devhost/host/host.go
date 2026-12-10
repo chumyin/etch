@@ -23,8 +23,8 @@ import (
 )
 
 const (
-	defaultMaxSnapFrames = 120
-	defaultMaxSnapBytes  = 16 << 20 // 16 MiB budget across stripped .etch-snap ring
+	defaultMaxSnapFrames = 64
+	defaultMaxSnapBytes  = 8 << 20 // 8 MiB budget across stripped .etch-snap ring
 	hostTimingRingCap    = 128
 	diffOverlayDuration  = 1800 * time.Millisecond
 )

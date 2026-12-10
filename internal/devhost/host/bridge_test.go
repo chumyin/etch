@@ -216,5 +216,33 @@ func TestCtlBridgeCapabilitiesVaultMountAndCapture(t *testing.T) {
 		t.Fatalf("expected HostFrameTiming attached to jank entry: %+v", jb.Frames)
 	}
 
+	// Host CmdInput click/key/type dispatch and transient curPkt.Resources cleanup.
+	var clickRes, keyRes, typeRes ctl.InputActionResult
+	if err := cli.DoJSON("input click 40 30", &clickRes); err != nil {
+		t.Fatalf("input click: %v", err)
+	}
+	if clickRes.Action != "click" || clickRes.Events != 3 {
+		t.Fatalf("unexpected click result: %+v", clickRes)
+	}
+	if err := cli.DoJSON("input key cmd+f", &keyRes); err != nil {
+		t.Fatalf("input key: %v", err)
+	}
+	if keyRes.Action != "key" || keyRes.Events != 2 {
+		t.Fatalf("unexpected key result: %+v", keyRes)
+	}
+	if err := cli.DoJSON(`input type "hello"`, &typeRes); err != nil {
+		t.Fatalf("input type: %v", err)
+	}
+	if typeRes.Action != "type" || typeRes.Text != "hello" || typeRes.Events != 1 {
+		t.Fatalf("unexpected type result: %+v", typeRes)
+	}
+	resEmpty := false
+	_ = h.runOnMainSafe(func() {
+		resEmpty = len(h.curPkt.Resources.Images) == 0 && len(h.curPkt.Resources.Pages) == 0 && len(h.curPkt.Resources.Textures) == 0
+	})
+	if !resEmpty {
+		t.Fatal("expected curPkt.Resources to be cleared after ApplyResourcesWithOffset")
+	}
+
 	_ = json.RawMessage{}
 }
