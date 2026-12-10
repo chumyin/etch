@@ -259,3 +259,77 @@ func TestWave3Section32Metal3Gates2560x1600(t *testing.T) {
 	}
 	_ = fmt.Sprint(scCPU)
 }
+
+func BenchmarkChannelBank10kHoverChannel(b *testing.B) {
+	const count = 10000
+	bank := NewChannelBank()
+	enc := NewEncoder()
+	snap := &FrameSnapshot{}
+	enc.Begin(snap, 1, 1280, 800, 1, [4]float32{0, 0, 0, 1}, true)
+	for i := range count {
+		ch := bank.Create(ChanSpring, 0)
+		enc.BindChannel(ChannelBind{
+			TargetKind: TargetHoverChannel, NodeID: uint64(i + 1), NodeGen: 1, Channel: ch,
+			SpringStiffness: 380, SpringDamping: 32, SpringMass: 1,
+		})
+	}
+	work := snap.Scene
+	var grid DirtyGrid
+	grid.Resize(1280, 800)
+	bank.InstallSnapshot(snap)
+	chain := [3]uint64{100, 50, 1}
+	bank.SetHoverChain(snap, chain[:])
+
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		chain[0] = uint64(100 + (i%50)*3)
+		bank.SetHoverChain(snap, chain[:])
+		bank.StepAll(8*time.Millisecond, false)
+		bank.ApplyToScene(snap, &work, &grid)
+	}
+}
+
+func BenchmarkSurfacePublishAnchorSnap(b *testing.B) {
+	s := NewSurface(nil, 800, 600, 1)
+	chAnchor := s.CreateChannel(ChanConst, 0)
+	chOther := s.CreateChannel(ChanConst, 0)
+
+	enc := NewEncoder()
+	snap := &FrameSnapshot{}
+	enc.Begin(snap, 1, 800, 600, 1, [4]float32{0, 0, 0, 1}, true)
+	xfA := enc.PushTransform2D(scene.Transform2D{1, 0, 0, 1, 0, 0}, false)
+	enc.BindChannel(ChannelBind{
+		TargetKind: TargetTransform2D, Channel: chAnchor, TargetSlot: uint32(xfA),
+		BaseTransform: scene.Transform2D{1, 0, 0, 1, 0, 0}, AxisX: 1,
+		Bounds: geom.RectF{X: 10, Y: 10, W: 80, H: 24},
+	})
+	enc.AddAnchor(101, geom.RectF{X: 10, Y: 10, W: 80, H: 24}, 0, true)
+	enc.PopTransform()
+	xfO := enc.PushTransform2D(scene.Transform2D{1, 0, 0, 1, 0, 0}, false)
+	enc.BindChannel(ChannelBind{
+		TargetKind: TargetTransform2D, Channel: chOther, TargetSlot: uint32(xfO),
+		BaseTransform: scene.Transform2D{1, 0, 0, 1, 0, 0}, AxisX: 1,
+		Bounds: geom.RectF{X: 200, Y: 10, W: 80, H: 24},
+	})
+	enc.PopTransform()
+
+	cb := s.AcquireCommit()
+	CommitFromSnapshot(cb, snap, 1)
+	s.PublishCommit(cb)
+	s.StepFrame(16*time.Millisecond, 16*time.Millisecond)
+
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		if i&1 == 0 {
+			s.SetChannel(chAnchor, float32(i&255))
+		} else {
+			s.SetChannel(chOther, float32(i&255))
+		}
+		s.StepFrame(8*time.Millisecond, time.Duration(i+2)*8*time.Millisecond)
+		if r, ok := s.ResolveAnchor(101); !ok || r.W != 80 {
+			b.Fatalf("ResolveAnchor unexpected: %+v ok=%v", r, ok)
+		}
+	}
+}

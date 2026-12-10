@@ -2,6 +2,7 @@ package rt
 
 import (
 	"math"
+	"slices"
 	"sync/atomic"
 	"time"
 
@@ -81,12 +82,17 @@ type ChannelBank struct {
 	topoDirty bool
 	topoState []uint8
 
-	hoverBindByNode   map[uint64]int
-	hoverLeases       []hoverLease
-	hoverChannelBinds []int
-	hoverChanStates   map[uint64]bool
-	leasePool         []scene.ParamID
-	nextLeaseID       scene.ParamID
+	xfDirtyGen       []uint32
+	xfStepGen        uint32
+	parentXFBinds    []int
+	flipMutatedSlots []uint16
+
+	hoverBindByNode     map[uint64]int
+	hoverLeases         []hoverLease
+	hoverChanBindByNode map[uint64]int
+	activeHoverChans    []uint64
+	leasePool           []scene.ParamID
+	nextLeaseID         scene.ParamID
 
 	directBinds  []int
 	scrollBinds  []int
@@ -115,9 +121,9 @@ func NewChannelBank() *ChannelBank {
 		slots:           make([]channelSlot, 1, 64),
 		inActive:        make([]bool, 1, 64),
 		scrolls:         make([]motion.ScrollState, 1, 8),
-		hoverBindByNode: make(map[uint64]int, 32),
-		hoverChanStates: make(map[uint64]bool, 16),
-		nextLeaseID:     50000,
+		hoverBindByNode:     make(map[uint64]int, 32),
+		hoverChanBindByNode: make(map[uint64]int, 16),
+		nextLeaseID:         50000,
 		lockedScales:    make(map[uint32]float32, 16),
 		prevXFBounds:    make(map[uint32]geom.RectF, 16),
 		flipPrev:        make(map[uint64]flipEntry, 32),
@@ -263,7 +269,22 @@ func (b *ChannelBank) TakeSettledChannels(dst []ChannelID) []ChannelID {
 
 // HasHoverChannelBinds reports whether the current snapshot declares any Group/HoverFloat bindings.
 func (b *ChannelBank) HasHoverChannelBinds() bool {
-	return b != nil && len(b.hoverChannelBinds) > 0
+	return b != nil && len(b.hoverChanBindByNode) > 0
+}
+
+func (b *ChannelBank) markXFDirty(slot uint32) {
+	if slot != 0 && int(slot) < len(b.xfDirtyGen) {
+		b.xfDirtyGen[slot] = b.xfStepGen
+	}
+}
+
+func (b *ChannelBank) isXFDirty(slot uint16) bool {
+	return slot != 0 && int(slot) < len(b.xfDirtyGen) && b.xfDirtyGen[slot] == b.xfStepGen
+}
+
+// XFWasMutated reports whether transform slot changed during the most recent ApplyToScene call.
+func (b *ChannelBank) XFWasMutated(slot uint16) bool {
+	return b != nil && b.xfStepGen != 0 && b.isXFDirty(slot)
 }
 
 // EnsureSlot registers a pre-assigned ChannelID allocated wait-free by L2.
@@ -501,13 +522,14 @@ func (b *ChannelBank) InstallSnapshot(snap *FrameSnapshot) {
 	clear(b.hoverBindByNode)
 	clear(b.flipCurr)
 	b.directBinds, b.scrollBinds = b.directBinds[:0], b.scrollBinds[:0]
-	b.hoverChannelBinds = b.hoverChannelBinds[:0]
+	b.parentXFBinds = b.parentXFBinds[:0]
+	clear(b.hoverChanBindByNode)
 
 	for i := range snap.ChannelBinds {
 		cb := &snap.ChannelBinds[i]
 		if cb.TargetKind == TargetHoverChannel {
 			if cb.NodeID != 0 && cb.Channel.Valid() {
-				b.hoverChannelBinds = append(b.hoverChannelBinds, i)
+				b.hoverChanBindByNode[cb.NodeID] = i
 			}
 			continue
 		}
@@ -517,6 +539,9 @@ func (b *ChannelBank) InstallSnapshot(snap *FrameSnapshot) {
 		}
 		if hasCh {
 			b.directBinds = append(b.directBinds, i)
+			if cb.TargetKind == TargetTransform2D && cb.ParentXF != 0 {
+				b.parentXFBinds = append(b.parentXFBinds, i)
+			}
 			if s, _ := b.resolve(cb.Channel); s != nil && s.kind == ChanScroll {
 				b.scrollBinds = append(b.scrollBinds, i)
 			} else if sY, _ := b.resolve(cb.ChannelY); sY != nil && sY.kind == ChanScroll {
@@ -588,23 +613,16 @@ func (b *ChannelBank) InstallSnapshot(snap *FrameSnapshot) {
 		kept = append(kept, hl)
 	}
 	b.hoverLeases = kept
-	if len(b.hoverChannelBinds) == 0 {
-		if len(b.hoverChanStates) > 0 {
-			clear(b.hoverChanStates)
-		}
-	} else {
-		for nid := range b.hoverChanStates {
-			alive := false
-			for _, bindIdx := range b.hoverChannelBinds {
-				if snap.ChannelBinds[bindIdx].NodeID == nid {
-					alive = true
-					break
-				}
-			}
-			if !alive {
-				delete(b.hoverChanStates, nid)
+	if len(b.hoverChanBindByNode) == 0 {
+		b.activeHoverChans = b.activeHoverChans[:0]
+	} else if len(b.activeHoverChans) > 0 {
+		keptActiveHover := b.activeHoverChans[:0]
+		for _, nid := range b.activeHoverChans {
+			if _, alive := b.hoverChanBindByNode[nid]; alive {
+				keptActiveHover = append(keptActiveHover, nid)
 			}
 		}
+		b.activeHoverChans = keptActiveHover
 	}
 	b.flipPrev, b.flipCurr = b.flipCurr, b.flipPrev
 }
@@ -682,36 +700,50 @@ func (b *ChannelBank) setHoverChainWithGen(snap *FrameSnapshot, hoveredChain []u
 	}
 	b.ActiveHoverLeases = len(b.hoverLeases)
 
-	for _, bindIdx := range b.hoverChannelBinds {
-		if bindIdx >= len(snap.ChannelBinds) {
-			continue
-		}
-		cb := snap.ChannelBinds[bindIdx]
-		nowHovered := false
-		for _, id := range hoveredChain {
-			if id == cb.NodeID {
-				nowHovered = true
-				break
+	if len(b.hoverChanBindByNode) > 0 {
+		keptActive := b.activeHoverChans[:0]
+		for _, nid := range b.activeHoverChans {
+			if slices.Contains(hoveredChain, nid) {
+				keptActive = append(keptActive, nid)
+				continue
+			}
+			if bindIdx, ok := b.hoverChanBindByNode[nid]; ok && bindIdx < len(snap.ChannelBinds) {
+				b.driveHoverChannel(&snap.ChannelBinds[bindIdx], false)
+				woke = true
 			}
 		}
-		if b.hoverChanStates[cb.NodeID] != nowHovered {
-			b.hoverChanStates[cb.NodeID] = nowHovered
-			target := float32(0)
-			if nowHovered {
-				target = 1
+		b.activeHoverChans = keptActive
+		for _, nid := range hoveredChain {
+			if nid == 0 {
+				continue
 			}
-			if cb.SpringStiffness <= 0 {
-				b.Set(cb.Channel, target)
-			} else {
-				b.Animate(cb.Channel, target, AnimSpec{
-					Kind:   ChanSpring,
-					Spring: motion.SpringSpec{Stiffness: float64(cb.SpringStiffness), Damping: float64(cb.SpringDamping), Mass: float64(cb.SpringMass)},
-				})
+			bindIdx, ok := b.hoverChanBindByNode[nid]
+			if !ok || bindIdx >= len(snap.ChannelBinds) {
+				continue
 			}
-			woke = true
+			if !slices.Contains(b.activeHoverChans, nid) {
+				b.activeHoverChans = append(b.activeHoverChans, nid)
+				b.driveHoverChannel(&snap.ChannelBinds[bindIdx], true)
+				woke = true
+			}
 		}
 	}
 	return woke
+}
+
+func (b *ChannelBank) driveHoverChannel(cb *ChannelBind, hovered bool) {
+	target := float32(0)
+	if hovered {
+		target = 1
+	}
+	if cb.SpringStiffness <= 0 {
+		b.Set(cb.Channel, target)
+		return
+	}
+	b.Animate(cb.Channel, target, AnimSpec{
+		Kind:   ChanSpring,
+		Spring: motion.SpringSpec{Stiffness: float64(cb.SpringStiffness), Damping: float64(cb.SpringDamping), Mass: float64(cb.SpringMass)},
+	})
 }
 
 // StepAll advances active channels, topological ChanExpr nodes, transient hover leases,
@@ -851,7 +883,15 @@ func (b *ChannelBank) ApplyToScene(snap *FrameSnapshot, work *scene.GPUScene, gr
 		}
 	}
 
-	anyXFChanged := forceAll || len(b.flips) > 0
+	b.xfStepGen++
+	if b.xfStepGen == 0 {
+		clear(b.xfDirtyGen)
+		b.xfStepGen = 1
+	}
+	if need := len(work.Transforms); len(b.xfDirtyGen) < need {
+		b.xfDirtyGen = append(b.xfDirtyGen, make([]uint32, need-len(b.xfDirtyGen))...)
+	}
+
 	for _, bindIdx := range b.directBinds {
 		if bindIdx >= len(snap.ChannelBinds) {
 			continue
@@ -868,7 +908,7 @@ func (b *ChannelBank) ApplyToScene(snap *FrameSnapshot, work *scene.GPUScene, gr
 			}
 		}
 		if !forceAll && (s == nil || !s.dirty) && (sY == nil || !sY.dirty) && (sScale == nil || !sScale.dirty) && (sRot == nil || !sRot.dirty) {
-			if cb.ParentXF == 0 || !anyXFChanged {
+			if cb.ParentXF == 0 || !b.isXFDirty(cb.ParentXF) {
 				continue
 			}
 		}
@@ -907,89 +947,8 @@ func (b *ChannelBank) ApplyToScene(snap *FrameSnapshot, work *scene.GPUScene, gr
 				}
 			}
 		case TargetTransform2D:
-			if cb.TargetSlot == 0 || int(cb.TargetSlot) >= len(work.Transforms) {
-				continue
-			}
-			xf2d := cb.BaseTransform
-			if sScale != nil || sRot != nil {
-				baseLen := float32(math.Hypot(float64(xf2d[0]), float64(xf2d[1])))
-				sc := baseLen
-				if sScale != nil {
-					sc = max(sScale.value, 1e-4)
-				} else if sc <= 0 {
-					sc = 1
-				}
-				var c, sn float32 = 1, 0
-				if sRot != nil {
-					c = float32(math.Cos(float64(sRot.value)))
-					sn = float32(math.Sin(float64(sRot.value)))
-				} else if baseLen > 1e-4 {
-					c, sn = xf2d[0]/baseLen, xf2d[1]/baseLen
-				}
-				xf2d[0], xf2d[1], xf2d[2], xf2d[3] = c*sc, sn*sc, -sn*sc, c*sc
-			}
-			tx, ty := xf2d[4], xf2d[5]
-			if s != nil {
-				tx += cb.AxisX * val
-				if sY == nil {
-					ty += cb.AxisY * val
-				}
-			}
-			if sY != nil {
-				ty += cb.AxisY * sY.value
-			}
-			xf2d[4], xf2d[5] = tx, ty
-			if cb.HasOrigin && (sScale != nil || sRot != nil || cb.HasScale || cb.HasRot) {
-				xf2d[4] += cb.OriginX - (xf2d[0]*cb.OriginX + xf2d[2]*cb.OriginY)
-				xf2d[5] += cb.OriginY - (xf2d[1]*cb.OriginX + xf2d[3]*cb.OriginY)
-			}
-			if cb.HasScale && cb.SnapText {
-				scVal := val
-				if sScale != nil {
-					scVal = sScale.value
-				}
-				effScale := max(work.Scale*(cb.ScaleBase+cb.ScaleSpan*scVal), 0.1)
-				prev := b.lockedScales[cb.TargetSlot]
-				if prev <= 0 || effScale/prev >= ScaleHysteresisRatio || prev/effScale >= ScaleHysteresisRatio {
-					b.lockedScales[cb.TargetSlot] = effScale
-				}
-			}
-			if cb.ParentXF != 0 && int(cb.ParentXF) < len(work.Transforms) {
-				p := work.Transforms[cb.ParentXF]
-				p2d := scene.Transform2D{p.H[0][0], p.H[1][0], p.H[0][1], p.H[1][1], p.H[0][3], p.H[1][3]}
-				xf2d = scene.MulTransform(p2d, xf2d)
-			}
-			xfGPU := scene.TransformGPUFrom2D(xf2d, work.Scale, cb.SnapText)
-			changedXF := work.Transforms[cb.TargetSlot] != xfGPU
-			if changedXF {
-				anyXFChanged = true
-			}
-			work.Transforms[cb.TargetSlot] = xfGPU
-			isScroll := (s != nil && s.kind == ChanScroll) || (sY != nil && sY.kind == ChanScroll)
-			prevB, hasPrev := b.prevXFBounds[cb.TargetSlot]
-			curBounds := geom.RectF{}
-			if cb.Bounds.W > 0 {
-				if isScroll {
-					curBounds = cb.Bounds
-				} else {
-					var okProj bool
-					curBounds, okProj = scene.ProjectRectH(xfGPU, cb.Bounds)
-					if !okProj {
-						curBounds = geom.RectF{X: cb.Bounds.X + float64(tx), Y: cb.Bounds.Y + float64(ty), W: cb.Bounds.W, H: cb.Bounds.H}
-					}
-				}
-				b.prevXFBounds[cb.TargetSlot] = curBounds
-			}
-			if !forceAll || (hasPrev && curBounds != prevB) {
-				if changedXF || !forceAll {
-					mutated++
-				}
-				if hasPrev {
-					markDamage(prevB)
-				}
-				if curBounds.W > 0 {
-					markDamage(curBounds)
-				}
+			if b.applyTransform2DBind(&cb, s, sY, sScale, sRot, work, forceAll, markDamage) {
+				mutated++
 			}
 		case TargetClipRect:
 			if int(cb.TargetSlot) < len(work.Clips) {
@@ -1031,6 +990,7 @@ func (b *ChannelBank) ApplyToScene(snap *FrameSnapshot, work *scene.GPUScene, gr
 	b.hoverLeases = keptHover
 	b.ActiveHoverLeases = len(b.hoverLeases)
 
+	b.flipMutatedSlots = b.flipMutatedSlots[:0]
 	keptFlips := b.flips[:0]
 	for _, fl := range b.flips {
 		if fl.bindIdx >= 0 && fl.bindIdx < len(snap.ChannelBinds) {
@@ -1048,6 +1008,8 @@ func (b *ChannelBank) ApplyToScene(snap *FrameSnapshot, work *scene.GPUScene, gr
 				xfGPU := scene.TransformGPUFrom2D(xf2d, work.Scale, false)
 				if work.Transforms[cb.TargetSlot] != xfGPU {
 					work.Transforms[cb.TargetSlot] = xfGPU
+					b.markXFDirty(cb.TargetSlot)
+					b.flipMutatedSlots = append(b.flipMutatedSlots, uint16(cb.TargetSlot))
 					mutated++
 					markDamage(cb.Bounds)
 				}
@@ -1059,6 +1021,26 @@ func (b *ChannelBank) ApplyToScene(snap *FrameSnapshot, work *scene.GPUScene, gr
 	}
 	b.flips = keptFlips
 
+	if len(b.flipMutatedSlots) > 0 && len(b.parentXFBinds) > 0 {
+		for _, bindIdx := range b.parentXFBinds {
+			if bindIdx >= len(snap.ChannelBinds) {
+				continue
+			}
+			cb := snap.ChannelBinds[bindIdx]
+			if !slices.Contains(b.flipMutatedSlots, cb.ParentXF) || slices.Contains(b.flipMutatedSlots, uint16(cb.TargetSlot)) {
+				continue
+			}
+			s, _ := b.resolve(cb.Channel)
+			sY, _ := b.resolve(cb.ChannelY)
+			sScale, _ := b.resolve(cb.ChannelScale)
+			sRot, _ := b.resolve(cb.ChannelRot)
+			if b.applyTransform2DBind(&cb, s, sY, sScale, sRot, work, forceAll, markDamage) {
+				b.flipMutatedSlots = append(b.flipMutatedSlots, uint16(cb.TargetSlot))
+				mutated++
+			}
+		}
+	}
+
 	for _, slot := range b.changed {
 		if int(slot) < len(b.slots) {
 			b.slots[slot].dirty = false
@@ -1066,6 +1048,102 @@ func (b *ChannelBank) ApplyToScene(snap *FrameSnapshot, work *scene.GPUScene, gr
 	}
 	b.changed = b.changed[:0]
 	return mutated, damage
+}
+
+func (b *ChannelBank) applyTransform2DBind(
+	cb *ChannelBind,
+	s, sY, sScale, sRot *channelSlot,
+	work *scene.GPUScene,
+	forceAll bool,
+	markDamage func(geom.RectF),
+) bool {
+	if cb.TargetSlot == 0 || int(cb.TargetSlot) >= len(work.Transforms) {
+		return false
+	}
+	var val float32
+	if s != nil {
+		val = s.value
+	}
+	xf2d := cb.BaseTransform
+	if sScale != nil || sRot != nil {
+		baseLen := float32(math.Hypot(float64(xf2d[0]), float64(xf2d[1])))
+		sc := baseLen
+		if sScale != nil {
+			sc = max(sScale.value, 1e-4)
+		} else if sc <= 0 {
+			sc = 1
+		}
+		var c, sn float32 = 1, 0
+		if sRot != nil {
+			c = float32(math.Cos(float64(sRot.value)))
+			sn = float32(math.Sin(float64(sRot.value)))
+		} else if baseLen > 1e-4 {
+			c, sn = xf2d[0]/baseLen, xf2d[1]/baseLen
+		}
+		xf2d[0], xf2d[1], xf2d[2], xf2d[3] = c*sc, sn*sc, -sn*sc, c*sc
+	}
+	tx, ty := xf2d[4], xf2d[5]
+	if s != nil {
+		tx += cb.AxisX * val
+		if sY == nil {
+			ty += cb.AxisY * val
+		}
+	}
+	if sY != nil {
+		ty += cb.AxisY * sY.value
+	}
+	xf2d[4], xf2d[5] = tx, ty
+	if cb.HasOrigin && (sScale != nil || sRot != nil || cb.HasScale || cb.HasRot) {
+		xf2d[4] += cb.OriginX - (xf2d[0]*cb.OriginX + xf2d[2]*cb.OriginY)
+		xf2d[5] += cb.OriginY - (xf2d[1]*cb.OriginX + xf2d[3]*cb.OriginY)
+	}
+	if cb.HasScale && cb.SnapText {
+		scVal := val
+		if sScale != nil {
+			scVal = sScale.value
+		}
+		effScale := max(work.Scale*(cb.ScaleBase+cb.ScaleSpan*scVal), 0.1)
+		prev := b.lockedScales[cb.TargetSlot]
+		if prev <= 0 || effScale/prev >= ScaleHysteresisRatio || prev/effScale >= ScaleHysteresisRatio {
+			b.lockedScales[cb.TargetSlot] = effScale
+		}
+	}
+	if cb.ParentXF != 0 && int(cb.ParentXF) < len(work.Transforms) {
+		p := work.Transforms[cb.ParentXF]
+		p2d := scene.Transform2D{p.H[0][0], p.H[1][0], p.H[0][1], p.H[1][1], p.H[0][3], p.H[1][3]}
+		xf2d = scene.MulTransform(p2d, xf2d)
+	}
+	xfGPU := scene.TransformGPUFrom2D(xf2d, work.Scale, cb.SnapText)
+	changedXF := work.Transforms[cb.TargetSlot] != xfGPU
+	if changedXF {
+		b.markXFDirty(cb.TargetSlot)
+	}
+	work.Transforms[cb.TargetSlot] = xfGPU
+	isScroll := (s != nil && s.kind == ChanScroll) || (sY != nil && sY.kind == ChanScroll)
+	prevB, hasPrev := b.prevXFBounds[cb.TargetSlot]
+	curBounds := geom.RectF{}
+	if cb.Bounds.W > 0 {
+		if isScroll {
+			curBounds = cb.Bounds
+		} else {
+			var okProj bool
+			curBounds, okProj = scene.ProjectRectH(xfGPU, cb.Bounds)
+			if !okProj {
+				curBounds = geom.RectF{X: cb.Bounds.X + float64(tx), Y: cb.Bounds.Y + float64(ty), W: cb.Bounds.W, H: cb.Bounds.H}
+			}
+		}
+		b.prevXFBounds[cb.TargetSlot] = curBounds
+	}
+	if !forceAll || (hasPrev && curBounds != prevB) {
+		if hasPrev {
+			markDamage(prevB)
+		}
+		if curBounds.W > 0 {
+			markDamage(curBounds)
+		}
+		return changedXF || !forceAll
+	}
+	return false
 }
 
 // ViewportNeeds evaluates virtualized scroll windows against current ChanScroll values.

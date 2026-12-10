@@ -542,3 +542,80 @@ func TestSurfaceAccessTreeRefreshesBoundsAfterL1Transform(t *testing.T) {
 		t.Fatalf("projected AccessNode bounds = %+v, want Y == 140 after L1 SetChannel(120)", got)
 	}
 }
+
+func TestChannelBankPerXFDirtyAndHoverChannelO1(t *testing.T) {
+	bank := NewChannelBank()
+	chA := bank.Create(ChanConst, 0)
+	chB := bank.Create(ChanConst, 0)
+	chH1 := bank.Create(ChanConst, 0)
+	chH2 := bank.Create(ChanConst, 0)
+
+	enc := NewEncoder()
+	snap := &FrameSnapshot{}
+	enc.Begin(snap, 1, 800, 600, 1, [4]float32{0, 0, 0, 1}, true)
+
+	xfA := enc.PushTransform2D(scene.Transform2D{1, 0, 0, 1, 0, 0}, false)
+	enc.BindChannel(ChannelBind{
+		TargetKind: TargetTransform2D, Channel: chA, TargetSlot: uint32(xfA),
+		BaseTransform: scene.Transform2D{1, 0, 0, 1, 0, 0}, AxisX: 1,
+		Bounds: geom.RectF{X: 0, Y: 0, W: 50, H: 50},
+	})
+	enc.PopTransform()
+
+	xfB := enc.PushTransform2D(scene.Transform2D{1, 0, 0, 1, 100, 0}, false)
+	enc.BindChannel(ChannelBind{
+		TargetKind: TargetTransform2D, Channel: chB, TargetSlot: uint32(xfB),
+		BaseTransform: scene.Transform2D{1, 0, 0, 1, 100, 0}, AxisX: 1,
+		Bounds: geom.RectF{X: 100, Y: 0, W: 50, H: 50},
+	})
+	xfBChild := enc.PushTransform2D(scene.Transform2D{1, 0, 0, 1, 110, 20}, false)
+	enc.BindChannel(ChannelBind{
+		TargetKind: TargetTransform2D, ParentXF: xfB, TargetSlot: uint32(xfBChild),
+		BaseTransform: scene.Transform2D{1, 0, 0, 1, 10, 20},
+		Bounds: geom.RectF{X: 110, Y: 20, W: 20, H: 20},
+	})
+	enc.PopTransform()
+	enc.PopTransform()
+
+	enc.BindChannel(ChannelBind{TargetKind: TargetHoverChannel, NodeID: 501, Channel: chH1})
+	enc.BindChannel(ChannelBind{TargetKind: TargetHoverChannel, NodeID: 502, Channel: chH2})
+
+	work := snap.Scene
+	var grid DirtyGrid
+	grid.Resize(800, 600)
+	bank.InstallSnapshot(snap)
+	bank.ApplyToScene(snap, &work, &grid)
+
+	// Mutating xfA only must NOT mark xfB or xfBChild dirty.
+	bank.Set(chA, 40)
+	bank.StepAll(16*time.Millisecond, false)
+	bank.ApplyToScene(snap, &work, &grid)
+	if !bank.XFWasMutated(xfA) || bank.XFWasMutated(xfB) || bank.XFWasMutated(xfBChild) {
+		t.Fatalf("XFWasMutated mismatch on chA move: A=%v B=%v child=%v", bank.XFWasMutated(xfA), bank.XFWasMutated(xfB), bank.XFWasMutated(xfBChild))
+	}
+
+	// Mutating xfB must propagate to xfBChild and mark both dirty.
+	bank.Set(chB, 25)
+	bank.StepAll(16*time.Millisecond, false)
+	bank.ApplyToScene(snap, &work, &grid)
+	if !bank.XFWasMutated(xfB) || !bank.XFWasMutated(xfBChild) {
+		t.Fatalf("expected xfBChild to inherit xfB dirty propagation: B=%v child=%v", bank.XFWasMutated(xfB), bank.XFWasMutated(xfBChild))
+	}
+	if tx := work.Transforms[xfBChild].H[0][3]; tx != 135 {
+		t.Fatalf("xfBChild tx = %v, want 135", tx)
+	}
+
+	// O(1) indexed hover channels: hover chain {502, 501} activates both, switching to {501} clears 502.
+	bank.SetHoverChain(snap, []uint64{502, 501})
+	v1, _ := bank.Value(chH1)
+	v2, _ := bank.Value(chH2)
+	if v1 != 1 || v2 != 1 {
+		t.Fatalf("SetHoverChain({502,501}) -> v1=%v v2=%v, want 1, 1", v1, v2)
+	}
+	bank.SetHoverChain(snap, []uint64{501})
+	v1, _ = bank.Value(chH1)
+	v2, _ = bank.Value(chH2)
+	if v1 != 1 || v2 != 0 {
+		t.Fatalf("SetHoverChain({501}) -> v1=%v v2=%v, want 1, 0", v1, v2)
+	}
+}

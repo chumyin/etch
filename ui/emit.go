@@ -175,27 +175,31 @@ func (v *View) nodeHasNoChrome(id NodeID, st *LayoutStyle, vis *VisualFacet, hdr
 		v.nodeInteractIf(id) == nil && hdr.HitFlags == 0
 }
 
-func (v *View) isPureRetainedTextLeaf(id NodeID, st *LayoutStyle, vis *VisualFacet, hdr *NodeHeader, tx *textNodeState) bool {
-	return tx != nil && tx.st != nil && tx.doc == nil && tx.src == nil && len(tx.spans) == 0 &&
-		v.nodeHasNoChrome(id, st, vis, hdr) &&
-		hdr.Flags&(nodeFlagPortal|nodeFlagAnchor|nodeFlagAccess) == 0 &&
-		v.draws[id] == nil && v.images[id] == nil && v.svgs[id] == nil && hdr.FirstChild == 0
-}
-
-func (v *View) isPureRetainedDrawLeaf(id NodeID, st *LayoutStyle, vis *VisualFacet, hdr *NodeHeader, ds *drawNodeState) bool {
-	if ds == nil || (ds.fn == nil && ds.overFn == nil) || hdr.Kind != nodeBox || hdr.FirstChild != 0 {
-		return false
-	}
-	if _, hasCB := v.colorBinds[id]; hasCB {
-		return false
-	}
-	return !st.HasScroll && !vis.HasTransform && !vis.HasFLIP &&
+func (v *View) isPureRetainedLeafBase(id NodeID, st *LayoutStyle, vis *VisualFacet, hdr *NodeHeader) bool {
+	return hdr.FirstChild == 0 &&
+		!st.HasScroll && !vis.HasTransform && !vis.HasFLIP &&
 		!vis.HasOpacity && !vis.Isolate && vis.Mask == MaskNone &&
 		vis.BlurRadius <= 0 && vis.BackdropBlur <= 0 &&
 		!vis.HasColorFilter && !vis.HasExport && hdr.ClipMode == ClipNone &&
 		v.nodeInteractIf(id) == nil && hdr.HitFlags == 0 &&
 		hdr.Flags&(nodeFlagPortal|nodeFlagAnchor|nodeFlagAccess) == 0 &&
 		v.images[id] == nil && v.svgs[id] == nil
+}
+
+func (v *View) isPureRetainedTextLeaf(id NodeID, st *LayoutStyle, vis *VisualFacet, hdr *NodeHeader, tx *textNodeState) bool {
+	return tx != nil && tx.st != nil && tx.doc == nil && tx.src == nil && len(tx.spans) == 0 &&
+		!vis.HasBg && !vis.HasBorder && !vis.HasShadow && !vis.HasBrush &&
+		v.draws[id] == nil && v.isPureRetainedLeafBase(id, st, vis, hdr)
+}
+
+func (v *View) isPureRetainedDrawLeaf(id NodeID, st *LayoutStyle, vis *VisualFacet, hdr *NodeHeader, ds *drawNodeState) bool {
+	if ds == nil || (ds.fn == nil && ds.overFn == nil) || hdr.Kind != nodeBox {
+		return false
+	}
+	if _, hasCB := v.colorBinds[id]; hasCB {
+		return false
+	}
+	return v.isPureRetainedLeafBase(id, st, vis, hdr)
 }
 
 func (v *View) emitBoxShadows(id NodeID, vis *VisualFacet, rect geom.RectF, inset bool) {

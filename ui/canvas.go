@@ -420,6 +420,15 @@ func (c *Canvas) DrawTextColored(x, y float32, layout *text.Layout, defaultCol C
 	var runCol [4]float32
 	var runShade text.Shade
 
+	monotonic := true
+	for i := 1; i < len(spans); i++ {
+		if spans[i].Start < spans[i-1].End {
+			monotonic = false
+			break
+		}
+	}
+	spanCursor := 0
+
 	c.v.textSys.Lock()
 	for li := range layout.Lines {
 		line := &layout.Lines[li]
@@ -428,7 +437,13 @@ func (c *Canvas) DrawTextColored(x, y float32, layout *text.Layout, defaultCol C
 			if g.Object || g.Font == nil {
 				continue
 			}
-			gc := colorForRuneCluster(line.GlyphCluster(g), defaultCol, spans)
+			cl := line.GlyphCluster(g)
+			var gc Color
+			if monotonic {
+				gc = colorForRuneClusterMonotonic(cl, defaultCol, spans, &spanCursor)
+			} else {
+				gc = colorForRuneCluster(cl, defaultCol, spans)
+			}
 			prem := c.premulColor(gc)
 			if prem[3] <= 0 {
 				continue
@@ -450,6 +465,18 @@ func (c *Canvas) DrawTextColored(x, y float32, layout *text.Layout, defaultCol C
 	if len(buf) > 0 {
 		c.enc.EmitGlyphRun(buf, x, y, runCol, 0, scene.BucketUnified)
 	}
+}
+
+func colorForRuneClusterMonotonic(cluster int, defaultCol Color, spans []TextColorSpan, cursor *int) Color {
+	i := *cursor
+	for i < len(spans) && cluster >= spans[i].End {
+		i++
+	}
+	*cursor = i
+	if i < len(spans) && cluster >= spans[i].Start && cluster < spans[i].End {
+		return spans[i].Color
+	}
+	return defaultCol
 }
 
 func colorForRuneCluster(cluster int, defaultCol Color, spans []TextColorSpan) Color {

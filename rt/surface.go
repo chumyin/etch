@@ -194,8 +194,11 @@ type Surface struct {
 	DeviceLostCount uint64
 	LastStats       gpu.FrameStats
 
-	dev *surfaceDevState
-	anchorsSnap atomic.Pointer[[]resolvedAnchor]
+	dev           *surfaceDevState
+	hasAnchorSnap atomic.Bool
+	anchorSnapMu  sync.RWMutex
+	anchorSnapBuf []resolvedAnchor
+	anchorSnapIdx map[uint64]int
 }
 
 type resolvedAnchor struct {
@@ -991,7 +994,7 @@ func (s *Surface) StepFrame(dt, now time.Duration) (rendered bool, err error) {
 	if hadCommits || mutated > 0 || bankChanged || cmdChanged {
 		s.accessBoundsDirty = true
 	}
-	s.publishAnchorSnap(cmdChanged || bankChanged || mutated > 0 || s.anchorsSnap.Load() == nil)
+	s.publishAnchorSnap(hadCommits, mutated > 0 || cmdChanged || bankChanged)
 
 	if !s.dirtyRender && !cmdChanged && !bankChanged && mutated == 0 && damage.W <= 0 && !s.forceRender {
 		s.IdleSkips++
@@ -1072,40 +1075,66 @@ func (s *Surface) layoutMatchesSurface() bool {
 		math.Abs(float64(s.workScene.Scale-s.scale)) <= 0.01
 }
 
-func (s *Surface) publishAnchorSnap(changed bool) {
+func (s *Surface) publishAnchorSnap(topologyChanged, xfMaybeChanged bool) {
 	anchors := s.workScene.Anchors
 	if len(anchors) == 0 {
-		if s.anchorsSnap.Load() != nil {
-			s.anchorsSnap.Store(nil)
+		if s.hasAnchorSnap.Load() {
+			s.anchorSnapMu.Lock()
+			s.anchorSnapBuf = s.anchorSnapBuf[:0]
+			clear(s.anchorSnapIdx)
+			s.hasAnchorSnap.Store(false)
+			s.anchorSnapMu.Unlock()
 		}
 		return
 	}
-	if !changed && s.anchorsSnap.Load() != nil {
-		return
+	if !topologyChanged && s.hasAnchorSnap.Load() {
+		if !xfMaybeChanged {
+			return
+		}
+		anyAnchorXF := false
+		for _, a := range anchors {
+			if a.Visible && s.bank.XFWasMutated(a.XFIdx) {
+				anyAnchorXF = true
+				break
+			}
+		}
+		if !anyAnchorXF {
+			return
+		}
 	}
 	xfs := s.workScene.Transforms
-	out := make([]resolvedAnchor, 0, len(anchors))
+	s.anchorSnapMu.Lock()
+	s.anchorSnapBuf = s.anchorSnapBuf[:0]
+	if s.anchorSnapIdx == nil {
+		s.anchorSnapIdx = make(map[uint64]int, max(len(anchors), 8))
+	} else if topologyChanged {
+		clear(s.anchorSnapIdx)
+	}
 	for _, a := range anchors {
 		if a.Visible && int(a.XFIdx) < len(xfs) {
 			if pr, ok := scene.ProjectRectH(xfs[a.XFIdx], a.LocalRect); ok {
-				out = append(out, resolvedAnchor{nodeID: a.NodeID, rect: pr})
+				s.anchorSnapIdx[a.NodeID] = len(s.anchorSnapBuf)
+				s.anchorSnapBuf = append(s.anchorSnapBuf, resolvedAnchor{nodeID: a.NodeID, rect: pr})
 			}
 		}
 	}
-	s.anchorsSnap.Store(&out)
+	s.hasAnchorSnap.Store(true)
+	s.anchorSnapMu.Unlock()
 }
 
 // ResolveAnchor projects nodeID's layout anchor through live L1 transforms into surface DIPs.
 func (s *Surface) ResolveAnchor(nodeID uint64) (geom.RectF, bool) {
-	if s == nil {
+	if s == nil || nodeID == 0 {
 		return geom.RectF{}, false
 	}
-	if p := s.anchorsSnap.Load(); p != nil {
-		for _, a := range *p {
-			if a.nodeID == nodeID {
-				return a.rect, true
-			}
+	if s.hasAnchorSnap.Load() {
+		s.anchorSnapMu.RLock()
+		if idx, ok := s.anchorSnapIdx[nodeID]; ok && idx < len(s.anchorSnapBuf) && s.anchorSnapBuf[idx].nodeID == nodeID {
+			r := s.anchorSnapBuf[idx].rect
+			s.anchorSnapMu.RUnlock()
+			return r, true
 		}
+		s.anchorSnapMu.RUnlock()
 		return geom.RectF{}, false
 	}
 	for _, a := range s.workScene.Anchors {
