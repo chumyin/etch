@@ -411,6 +411,10 @@ func buildScrollbar(c *ui.Ctx, cfg scrollbarConfig) {
 			Pos(0, 0).
 			PreserveFocus().
 			Cursor(input.CursorDefault)
+		if !cfg.visible {
+			thumb = thumb.Collapsed()
+			return
+		}
 		if isVert {
 			thumb = thumb.
 				Size(ui.Fill, ui.Px(thumbSize)).

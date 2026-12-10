@@ -306,3 +306,32 @@ func TestScrollAreaRTLSidePlacement(t *testing.T) {
 	sx, _ := scroll.Offset()
 	assertNear32(t, "horizontal bar right of left corner gap scrolls X in RTL", sx, 200, 2.5)
 }
+
+
+func TestScrollAreaNonOverflowAuditClean(t *testing.T) {
+	t.Parallel()
+	scroll := ui.NewScrollState()
+
+	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+		pane.ScrollArea(c, scroll, func(c *ui.Ctx) {
+			ui.Box(c).Size(ui.Px(120), ui.Px(80)).Bg(ui.Hex(0x1E293B))
+		}, pane.ScrollAreaOpts{
+			Axes:          ui.ScrollVertical,
+			ScrollbarSize: 8,
+			RenderVBar: func(c *ui.Ctx, bar pane.ScrollbarParts) {
+				bar.Track.Bg(ui.Hex(0x334155))
+				bar.Thumb.Bg(ui.Hex(0x94A3B8))
+			},
+		}).Size(ui.Px(200), ui.Px(200))
+	}, uitest.TestViewOptions{Width: 200, Height: 200, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatalf("NewTestView: %v", err)
+	}
+	defer tv.Close()
+	tv.StepFrame(0)
+
+	audit := tv.View.Dev().AuditLayout()
+	if len(audit.Issues) > 0 {
+		t.Fatalf("non-overflow ScrollArea reported layout audit issues: %+v", audit.Issues)
+	}
+}

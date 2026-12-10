@@ -439,6 +439,16 @@ func (dv DevView) AuditLayout() ctl.AuditLayoutResult {
 		if h.Flags&(nodeFlagHidden|nodeFlagCollapsed|nodeFlagDeferredLayout) != 0 {
 			continue
 		}
+		ancestorHidden := false
+		for p := h.Parent; p != 0 && v.nodeAlive(p); p = v.hdr(p).Parent {
+			if v.hdr(p).Flags&(nodeFlagHidden|nodeFlagCollapsed|nodeFlagDeferredLayout) != 0 {
+				ancestorHidden = true
+				break
+			}
+		}
+		if ancestorHidden {
+			continue
+		}
 		b, vis := v.nodeBoundsAndVisible(id)
 		if math.IsNaN(b.X) || math.IsNaN(b.Y) || math.IsNaN(b.W) || math.IsNaN(b.H) || b.W < 0 || b.H < 0 {
 			info := v.buildDevNodeInfo(id)
