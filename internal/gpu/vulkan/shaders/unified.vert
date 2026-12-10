@@ -14,8 +14,7 @@ layout(std430, set = 0, binding = 21) readonly buffer VisAllBuf { uint visAllIds
 layout(location = 0) flat out uint v_rawId;
 
 bool is_unit_snap_glyph(TransformGPU xf, uint flags) {
-    return (flags & FLAG_SNAP_TEXT) != 0u && xf.isAxisAligned != 0u && xf.isPersp == 0u &&
-           abs(xf.H[0].x - 1.0) < 1e-4 && abs(xf.H[1].y - 1.0) < 1e-4;
+    return false;
 }
 
 vec4 item_bbox(Item it, uint subIdx, TransformGPU xf, float padLocal) {

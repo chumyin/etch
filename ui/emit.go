@@ -2429,7 +2429,9 @@ func (v *View) resolveGlyphRenderMode(snap *rt.FrameSnapshot, fontSize float32, 
 		}
 	}
 	rasterScale = surfScale
-	if math.Abs(float64(xfScale-1)) > 1e-3 {
+	// Keep atlas rasterScale fixed at surfScale during downscale/near-unit transitions
+	// (e.g. 0.85..1.0 card/desk motion) to prevent mid-animation bitmap-swap jitter.
+	if xfScale > 1.05 {
 		rasterScale = min(max(float32(math.Round(float64(surfScale*xfScale)*4))/4, 0.5), 8.0)
 	}
 	if fontSize <= 0 {
@@ -2437,9 +2439,7 @@ func (v *View) resolveGlyphRenderMode(snap *rt.FrameSnapshot, fontSize float32, 
 	}
 	effDIPSize := fontSize * xfScale
 	vectorMode = inDynScale || (hasXF && (curXF.IsAxisAligned == 0 || curXF.IsPersp != 0)) || effDIPSize >= 64
-	snapGlyphs = !vectorMode && !inDynScale && math.Abs(float64(rasterScale-surfScale)) < 1e-4 &&
-		(!hasXF || (curXF.IsAxisAligned != 0 && curXF.IsPersp == 0 &&
-			math.Abs(float64(curXF.H[0][0]-1)) < 1e-4 && math.Abs(float64(curXF.H[1][1]-1)) < 1e-4))
+	snapGlyphs = false
 	return surfScale, rasterScale, snapGlyphs, vectorMode
 }
 

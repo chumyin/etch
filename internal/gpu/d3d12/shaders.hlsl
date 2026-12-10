@@ -1052,8 +1052,7 @@ float2 dip_to_ndc_xy(float2 homXY, float ww, FrameUniforms uni) {
 }
 
 bool is_unit_snap_glyph(TransformGPU xf, uint flags) {
-    return (flags & FLAG_SNAP_TEXT) != 0u && xf.isAxisAligned != 0u && xf.isPersp == 0u &&
-           abs(xf.H[0].x - 1.0) < 1e-4 && abs(xf.H[1].y - 1.0) < 1e-4;
+    return false;
 }
 
 float4 item_bbox(Item it, uint subIdx, TransformGPU xf, StructuredBuffer<GlyphInst> glyphInsts,

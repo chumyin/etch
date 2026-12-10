@@ -207,10 +207,7 @@ func (r *Renderer) rasterizeGlyphRect(
 	if gw <= 0 || gh <= 0 || uvRect[2] <= 0 || uvRect[3] <= 0 {
 		return
 	}
-	unitScale := math.Abs(float64(xf.H[0][0]-1)) < 1e-4 && math.Abs(float64(xf.H[1][1]-1)) < 1e-4
-	if snapText && xf.IsAxisAligned != 0 && xf.IsPersp == 0 && unitScale {
-		gx, gy = float32(math.Round(float64(gx*scale)))/scale, float32(math.Round(float64(gy*scale)))/scale
-	}
+	_ = snapText
 	if res.AtlasLocker != nil {
 		res.AtlasLocker.Lock()
 		defer res.AtlasLocker.Unlock()

@@ -756,3 +756,35 @@ func TestInstantPreAppliedTransformEmitsOldAndNewDamage(t *testing.T) {
 		t.Fatalf("instant pre-applied transform move must damage both old (20,20) and new (170,100): rects=%+v", rects)
 	}
 }
+
+func TestChildScrollTransformPreservesParentSubpixelAnimation(t *testing.T) {
+	bank := NewChannelBank()
+	scrollCh := bank.Create(ChanScroll, 0)
+	bank.Set(scrollCh, 12.0)
+
+	snap := &FrameSnapshot{}
+	var enc Encoder
+	enc.Begin(snap, 1, 800, 600, 2, [4]float32{0, 0, 0, 1}, true)
+	parXF := enc.PushLocalTransform2D(scene.Transform2D{0.97, 0, 0, 0.97, 10.23, 20.17}, false)
+	childXF := enc.PushLocalTransform2D(scene.Transform2D{1, 0, 0, 1, 0, 0}, true)
+	enc.BindChannel(ChannelBind{
+		TargetKind:    TargetTransform2D,
+		ChannelY:      scrollCh,
+		TargetSlot:    uint32(childXF),
+		ParentXF:      parXF,
+		BaseTransform: scene.IdentityTransform(),
+		AxisY:         -1,
+		Bounds:        geom.RectF{X: 0, Y: 0, W: 400, H: 300},
+	})
+
+	work := snap.Scene
+	bank.ApplyToScene(snap, &work, nil)
+
+	gotTX := work.Transforms[childXF].H[0][3]
+	gotTY := work.Transforms[childXF].H[1][3]
+	wantTX := float32(10.23)
+	wantTY := float32(20.17 - 0.97*12.0)
+	if math.Abs(float64(gotTX-wantTX)) > 1e-3 || math.Abs(float64(gotTY-wantTY)) > 1e-3 {
+		t.Fatalf("child scroll quantized parent animation: got=(%.4f, %.4f), want=(%.4f, %.4f)", gotTX, gotTY, wantTX, wantTY)
+	}
+}

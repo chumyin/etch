@@ -1,6 +1,8 @@
 package rt
 
 import (
+	"math"
+
 	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/gfx/gpu"
 	"github.com/ekesti/etch/gfx/scene"
@@ -156,7 +158,19 @@ type TransformNode struct {
 func ComposeTransformGPU(parGPU scene.TransformGPU, node TransformNode, scale float32, snapAllowed bool) scene.TransformGPU {
 	if !node.Is3D && parGPU.IsPersp == 0 {
 		par2D := scene.Transform2D{parGPU.H[0][0], parGPU.H[1][0], parGPU.H[0][1], parGPU.H[1][1], parGPU.H[0][3], parGPU.H[1][3]}
-		return scene.TransformGPUFrom2D(scene.MulTransform(par2D, node.Local2D), scale, snapAllowed && node.SnapPixels)
+		loc := node.Local2D
+		snap := snapAllowed && node.SnapPixels
+		if node.Parent != 0 {
+			// Snap only this child's own unit-scale local translation (e.g. a settled scroll
+			// offset) so an animating or scaled parent's subpixel translation is never quantized.
+			if snap && scene.IsUnitTranslation(loc) && scale > 0 {
+				invS := 1.0 / scale
+				loc[4] = float32(math.Round(float64(loc[4]*scale))) * invS
+				loc[5] = float32(math.Round(float64(loc[5]*scale))) * invS
+			}
+			return scene.TransformGPUFrom2D(scene.MulTransform(par2D, loc), scale, false)
+		}
+		return scene.TransformGPUFrom2D(scene.MulTransform(par2D, loc), scale, snap)
 	}
 	parMat := [16]float32{
 		parGPU.H[0][0], parGPU.H[1][0], 0, parGPU.H[2][0],

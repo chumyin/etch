@@ -89,6 +89,7 @@ type ChannelBank struct {
 	anyXFMutated bool
 	xfBindIdx    []int
 	xfFlipIdx    []int
+	xfAnimating  []bool
 
 	hoverBindByNode     map[uint64]int
 	hoverBindNext       []int
@@ -1016,8 +1017,14 @@ func (b *ChannelBank) ApplyToScene(snap *FrameSnapshot, work *scene.GPUScene, gr
 	} else {
 		b.xfFlipIdx = b.xfFlipIdx[:nXFs]
 	}
+	if cap(b.xfAnimating) < nXFs {
+		b.xfAnimating = make([]bool, nXFs)
+	} else {
+		b.xfAnimating = b.xfAnimating[:nXFs]
+	}
 	for i := range b.xfFlipIdx {
 		b.xfFlipIdx[i] = -1
+		b.xfAnimating[i] = false
 	}
 	for fi := range b.flips {
 		bi := b.flips[fi].bindIdx
@@ -1069,6 +1076,10 @@ func (b *ChannelBank) ApplyToScene(snap *FrameSnapshot, work *scene.GPUScene, gr
 		if fl != nil && (fl.springX.Active || fl.springY.Active) {
 			isAnimating = true
 		}
+		if int(node.Parent) < len(b.xfAnimating) && b.xfAnimating[node.Parent] {
+			isAnimating = true
+		}
+		b.xfAnimating[i] = isAnimating
 
 		parentDirty := b.isXFDirty(node.Parent)
 		if forceAll || parentDirty || chanDirty || fl != nil {

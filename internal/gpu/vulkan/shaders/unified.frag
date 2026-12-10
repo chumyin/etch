@@ -400,10 +400,6 @@ void main() {
             aKind = gm.atlasKind;
             isEmoji = ((gFlags & FLAG_COLOR_EMOJI) != 0u) || (aKind == 2u);
         }
-        if ((flags & FLAG_SNAP_TEXT) != 0u && xf.isAxisAligned != 0u && xf.isPersp == 0u &&
-            abs(xf.H[0].x - 1.0) < 1e-4 && abs(xf.H[1].y - 1.0) < 1e-4) {
-            gPos = floor(gPos * u.scale + 0.5) / u.scale;
-        }
         vec2 rel = (px - gPos) / max(gSize, vec2(1e-4));
         if (rel.x >= 0.0 && rel.x <= 1.0 && rel.y >= 0.0 && rel.y <= 1.0) {
             vec2 uv = uvRect.xy + rel * uvRect.zw;
