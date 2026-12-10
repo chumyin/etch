@@ -275,6 +275,7 @@ func (pa *PagedAtlas) EnsurePageFor(minW, minH int, curFrame uint64) (reclaimed 
 		p.init(pa.opts.BPP, max(pw, p.W), max(ph, p.H), pa.allocGen())
 		pa.setPageGen(id, p.gen)
 		pa.evictions++
+		pa.repackEpoch.Add(1)
 		pa.syncBackingBytes()
 		pa.version++
 		return id, true, true
@@ -284,6 +285,7 @@ func (pa *PagedAtlas) EnsurePageFor(minW, minH int, curFrame uint64) (reclaimed 
 		p.init(pa.opts.BPP, max(pw, p.W), max(ph, p.H), pa.allocGen())
 		pa.setPageGen(id, p.gen)
 		pa.evictions++
+		pa.repackEpoch.Add(1)
 		pa.syncBackingBytes()
 		pa.version++
 		return id, true, true
@@ -450,6 +452,7 @@ func (pa *PagedAtlas) ReclaimColdPage(curFrame uint64) (PageID, bool) {
 	pa.pages[id].reset(pa.allocGen())
 	pa.setPageGen(id, pa.pages[id].gen)
 	pa.evictions++
+	pa.repackEpoch.Add(1)
 	pa.version++
 	return id, true
 }
@@ -479,6 +482,7 @@ func (pa *PagedAtlas) Shrink(keepPages int) (reclaimed []PageID) {
 		pa.syncBackingBytes()
 		if len(reclaimed) > 0 {
 			pa.version++
+			pa.repackEpoch.Add(1)
 		}
 		return reclaimed
 	}
@@ -521,6 +525,7 @@ func (pa *PagedAtlas) Shrink(keepPages int) (reclaimed []PageID) {
 	pa.syncBackingBytes()
 	if len(reclaimed) > 0 {
 		pa.version++
+		pa.repackEpoch.Add(1)
 	}
 	return reclaimed
 }

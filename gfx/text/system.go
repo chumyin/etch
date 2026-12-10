@@ -157,6 +157,15 @@ func New() *System {
 	return s
 }
 
+// NewWithOptions returns a text system with an owned isolated AtlasPool configured by opts.
+func NewWithOptions(opts AtlasPoolOptions) *System {
+	s := newSystemWithPool(NewAtlasPool(opts))
+	s.sharedPool = false
+	s.apart = true
+	s.closer = closeWhenUnreachable
+	return s
+}
+
 // NewWithPool returns a text system with its own layout caches that shares pool's
 // glyph, shape, and color atlas pages with other Systems on the same GPU device.
 func NewWithPool(pool *AtlasPool) *System {

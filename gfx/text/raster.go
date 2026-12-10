@@ -165,6 +165,14 @@ func (s *System) BeginFrame() {
 	}
 }
 
+// RepackEpoch returns the cumulative repack/eviction epoch across all pool atlases.
+func (s *System) RepackEpoch() uint64 {
+	if s.pool == nil {
+		return 0
+	}
+	return s.pool.RepackEpoch()
+}
+
 // TransientUses returns how many times Mask returned a mask drawn for the
 // frame being painted alone, since the pool started.
 func (s *System) TransientUses() uint64 {
