@@ -492,6 +492,57 @@ func (r *Renderer) waitAllInFlight() {
 	}
 }
 
+// ResetSession implements gpu.SessionResetter for Process B reload transitions.
+func (r *Renderer) ResetSession() {
+	if r == nil {
+		return
+	}
+	r.waitAllInFlight()
+	r.needFullFrame = true
+	r.firstSent = false
+	r.offscreenRendered = false
+	r.lastSnapGen = 0
+	r.lastTexReg = nil
+	r.seenGen = [swapBufferCount]uint64{}
+	r.seenSeq = [swapBufferCount]uint64{}
+	for i := range r.slots {
+		r.slots[i].uploadedEpoch = 0
+		r.slots[i].uploadedFrameSeq = 0
+		r.slots[i].uploadedStoreVer = 0
+		r.slots[i].uploadedCurveVer = 0
+		r.slots[i].uploadedMetricVer = 0
+		r.slots[i].uploadedBrushVer = 0
+		r.slots[i].uploadedCounts = [7]int{}
+		r.slotStoreVer[i] = 0
+		r.slotFullDirty[i] = false
+		r.patchSeq[i] = 0
+		r.patchRing[i] = r.patchRing[i][:0]
+		r.dirtyItemRing[i] = r.dirtyItemRing[i][:0]
+		r.dirtyGlyphRing[i] = r.dirtyGlyphRing[i][:0]
+	}
+	r.atlasSync.Reset()
+	if r.store != nil {
+		r.store.drainRetired(0, true)
+		for k := range r.store.atlasPages {
+			for p := range r.store.atlasPages[k] {
+				r.store.retireTex(r.store.atlasPages[k][p].tex)
+				r.store.atlasPages[k][p] = gpuAtlasPage{}
+			}
+		}
+		for _, img := range r.store.images {
+			r.store.retireTex(img.tex)
+		}
+		clear(r.store.images)
+		for _, ext := range r.store.extImages {
+			r.store.retireTex(ext.tex, ext.texUV)
+		}
+		clear(r.store.extImages)
+		r.store.drainRetired(0, true)
+		r.store.lastEvictEpoch = 0
+		r.store.lastExtEvictEpoch = 0
+	}
+}
+
 func (r *Renderer) Present() error {
 	if !r.hasPendingSubmit {
 		return nil

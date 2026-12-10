@@ -159,6 +159,15 @@ func (r *Renderer) BufferAge() uint32 {
 	return 0
 }
 
+// ResetSession implements gpu.SessionResetter for live-host reload transitions.
+func (r *Renderer) ResetSession() {
+	if r == nil {
+		return
+	}
+	r.hasRendered = false
+	clear(r.exportRTs)
+}
+
 // Present completes the frame (no-op for offscreen Reference Oracle).
 func (r *Renderer) Present() error { return nil }
 

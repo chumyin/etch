@@ -536,6 +536,99 @@ func (r *TextureRegistry) EvictEpoch() uint64 {
 	return r.evictEpoch.Load()
 }
 
+// ForEach iterates currently registered slots under a read lock without mutating
+// generations or triggering callbacks. Returning false stops iteration early.
+func (r *TextureRegistry) ForEach(fn func(TextureEntry) bool) {
+	if r == nil || fn == nil {
+		return
+	}
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	for _, sl := range r.slots {
+		if !fn(TextureEntry{ID: sl.id, Gen: sl.gen, HasCur: sl.hasCur, Desc: sl.desc}) {
+			return
+		}
+	}
+}
+
+// PutSnapshot inserts or updates exact slot id for cross-process / replay mirroring.
+func (r *TextureRegistry) PutSnapshot(id uint16, desc ExternalTextureDesc) bool {
+	if r == nil || id == 0 {
+		if desc.OnRelease != nil {
+			desc.OnRelease()
+		}
+		return false
+	}
+	r.mu.Lock()
+	if r.closed {
+		r.mu.Unlock()
+		if desc.OnRelease != nil {
+			desc.OnRelease()
+		}
+		return false
+	}
+	sl := r.slots[id]
+	if sl == nil {
+		sl = &regSlot{id: id, gen: 1}
+		r.slots[id] = sl
+	} else {
+		r.retireSlotLocked(sl)
+		sl.retireFence = 0
+		sl.gen++
+		if sl.gen == 0 {
+			sl.gen = 1
+		}
+	}
+	sl.desc = desc
+	sl.hasCur = true
+	if id >= r.nextID {
+		next := id + 1
+		if next == 0 {
+			next = 1
+		}
+		r.nextID = next
+	}
+	r.writeEpoch.Add(1)
+	cbs := r.snapshotWatchersLocked(sl)
+	r.mu.Unlock()
+	for _, fn := range cbs {
+		fn()
+	}
+	return true
+}
+
+// CloneCPU returns an independent CPU-safe TextureRegistry snapshot containing copies
+// of registered slots' descriptors/buffers so off-main software fallback never races.
+func (r *TextureRegistry) CloneCPU() *TextureRegistry {
+	if r == nil {
+		return nil
+	}
+	out := NewTextureRegistry()
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	out.nextID = r.nextID
+	for id, sl := range r.slots {
+		if !sl.hasCur {
+			continue
+		}
+		d := sl.desc
+		d.OnRelease = nil
+		if len(d.CPUPixels) > 0 {
+			d.CPUPixels = append([]byte(nil), d.CPUPixels...)
+		}
+		if len(d.CPUChroma) > 0 {
+			d.CPUChroma = append([]byte(nil), d.CPUChroma...)
+		}
+		out.slots[id] = &regSlot{
+			id:     sl.id,
+			gen:    sl.gen,
+			hasCur: true,
+			desc:   d,
+		}
+	}
+	return out
+}
+
 // Watch subscribes fn to Update and Delete events on texture slot id,
 // returning an idempotent unwatch closure.
 func (r *TextureRegistry) Watch(id uint16, fn func()) func() {

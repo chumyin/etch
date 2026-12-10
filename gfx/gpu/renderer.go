@@ -118,3 +118,10 @@ type ExportPassReader interface {
 	ExportPassTexture(exportID uint16) (ExternalTextureDesc, bool)
 	ReadbackExportPass(exportID uint16, dst []byte) (stride, width, height int, ok bool)
 }
+
+// SessionResetter is an optional interface implemented by Renderers supporting
+// persistent-host session resets (e.g. Process B live-reload replacement) without
+// tearing down the underlying native swapchain or device.
+type SessionResetter interface {
+	ResetSession()
+}

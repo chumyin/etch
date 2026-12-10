@@ -236,6 +236,14 @@ func (s *Server) Addr() string {
 	return s.addr
 }
 
+// ExecCommand dispatches rawLine directly in-process without dialing TCP or Unix sockets.
+func (s *Server) ExecCommand(rawLine string) Response {
+	if s == nil || s.closed.Load() {
+		return Response{OK: false, Error: "ctl server closed"}
+	}
+	return s.execLine(rawLine, 0)
+}
+
 // Close shuts down the listener and active connections cleanly and removes owned Unix socket files.
 func (s *Server) Close() error {
 	if s == nil || s.closed.Swap(true) {

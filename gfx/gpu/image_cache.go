@@ -164,6 +164,34 @@ func (c *ImageCache) WriteEpoch() uint64 {
 	return c.writeEpoch.Load()
 }
 
+// Clone returns an independent shallow-pixel ImageCache snapshot safe for concurrent
+// read-only rendering off the mutating thread (entries share immutable Pix backing slices).
+func (c *ImageCache) Clone() *ImageCache {
+	if c == nil {
+		return nil
+	}
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	out := NewImageCache(c.budget)
+	out.frame.Store(c.frame.Load())
+	out.nextGen = c.nextGen
+	out.nextID = c.nextID
+	for _, node := range c.nodes {
+		if !node.inUse {
+			continue
+		}
+		e := node.entry
+		idx := out.allocNode()
+		out.nodes[idx].entry = e
+		out.nodes[idx].entry.Pinned = 0
+		out.index[e.ID] = idx
+		out.insertFront(idx)
+		out.usedBytes += e.ByteSize
+	}
+	out.usedAtomic.Store(out.usedBytes)
+	return out
+}
+
 // ForEach iterates live entries in MRU-to-LRU order under RLock without mutating
 // access timestamps or LRU ordering. Returning false from fn stops iteration early.
 func (c *ImageCache) ForEach(fn func(ImageEntry) bool) {

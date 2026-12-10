@@ -254,6 +254,74 @@ func (r *Renderer) SetResidency(tier gpu.ResidencyTier) {
 	}
 	applyResidency(tier, r.frameSeq.Load(), r.store, &r.atlasSync)
 }
+
+// ResetSession implements gpu.SessionResetter for Process B reload transitions
+// without recreating the persistent CAMetalLayer or device.
+func (r *Renderer) ResetSession() {
+	if r == nil {
+		return
+	}
+	runtime.LockOSThread()
+	pool := poolPush()
+	defer func() { poolPop(pool); runtime.UnlockOSThread() }()
+	r.waitAllInFlight()
+	r.needFullFrame = true
+	r.firstSent = false
+	r.offscreenRendered = false
+	r.lastSnapGen = 0
+	r.lastTexReg = nil
+	r.seenDrawableIDs = [maxTrackedDrawables]uint32{}
+	r.seenDrawableSeq = [maxTrackedDrawables]uint64{}
+	r.seenNext = 0
+	r.lastQueriedSurfID = 0
+	r.lastQueriedAge = 0
+	for i := range r.slots {
+		r.slots[i].uploadedEpoch = 0
+		r.slots[i].uploadedFrameSeq = 0
+		r.slots[i].uploadedStoreVersion = 0
+		r.slots[i].uploadedCurveVer = 0
+		r.slots[i].uploadedMetricVer = 0
+		r.slots[i].uploadedBrushVer = 0
+		r.slots[i].uploadedItems = 0
+		r.slots[i].uploadedBounds = 0
+		r.slots[i].uploadedGlyphs = 0
+		r.slots[i].uploadedGMetrics = 0
+		r.slots[i].uploadedCurves = 0
+		r.slots[i].uploadedBrushes = 0
+		r.slots[i].uploadedStops = 0
+		r.slotStoreVer[i] = 0
+		r.slotFullDirty[i] = false
+		r.patchSeq[i] = 0
+		r.patchRing[i] = r.patchRing[i][:0]
+		r.dirtyItemRing[i] = r.dirtyItemRing[i][:0]
+		r.dirtyGlyphRing[i] = r.dirtyGlyphRing[i][:0]
+	}
+	r.atlasSync.Reset()
+	if r.store != nil {
+		for i := range maxInFlight {
+			r.store.drainSlot(i)
+		}
+		for k := range r.store.atlasPages {
+			for p := range r.store.atlasPages[k] {
+				r.store.resSet.releaseTex(r.store.atlasPages[k][p].tex)
+			}
+			r.store.atlasPages[k] = [maxTrackedAtlasPages]gpuAtlasPage{}
+		}
+		for _, img := range r.store.images {
+			r.store.resSet.releaseTex(img.tex)
+		}
+		clear(r.store.images)
+		for _, ext := range r.store.extImages {
+			r.store.retireExt(ext)
+		}
+		clear(r.store.extImages)
+		for i := range maxInFlight {
+			r.store.drainSlot(i)
+		}
+		r.store.lastEvictEpoch = 0
+		r.store.lastExtEvictEpoch = 0
+	}
+}
 func (r *Renderer) Destroy() {
 	runtime.LockOSThread()
 	pool := poolPush()

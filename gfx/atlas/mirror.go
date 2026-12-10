@@ -93,3 +93,26 @@ func (pa *PagedAtlas) ReleasePageSnapshot(id PageID) {
 	pa.version++
 	pa.repackEpoch.Add(1)
 }
+
+// CloneSnapshots returns an independent PagedAtlas containing immutable copies of all
+// active pages so off-main-thread software fallback renders never race with live updates.
+func (pa *PagedAtlas) CloneSnapshots() *PagedAtlas {
+	if pa == nil {
+		return nil
+	}
+	opts := pa.opts
+	opts.LazyFirstPage = true
+	out := NewPaged(opts)
+	for i, p := range pa.pages {
+		if p == nil || !p.active || p.W <= 0 || p.H <= 0 || len(p.Pix) == 0 {
+			continue
+		}
+		pid := PageID(i)
+		dstP := out.EnsurePageSnapshot(pid, p.W, p.H, p.BPP, p.gen)
+		if dstP != nil && len(dstP.Pix) == len(p.Pix) {
+			copy(dstP.Pix, p.Pix)
+			dstP.version = p.version
+		}
+	}
+	return out
+}

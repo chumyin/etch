@@ -445,6 +445,66 @@ func (r *Renderer) SetResidency(tier gpu.ResidencyTier) {
 	}
 }
 
+// ResetSession implements gpu.SessionResetter for Process B reload transitions
+// without recreating the persistent swapchain or Vulkan device.
+func (r *Renderer) ResetSession() {
+	if r == nil {
+		return
+	}
+	r.waitAllInFlight()
+	r.needFullFrame = true
+	r.firstSent = false
+	r.offscreenRendered = false
+	r.lastSnapGen = 0
+	r.lastTexReg = nil
+	clear(r.swap.lastFrames)
+	for i := range r.slots {
+		r.slots[i].uploadedEpoch = 0
+		r.slots[i].uploadedFrameSeq = 0
+		r.slots[i].uploadedStoreVer = 0
+		r.slots[i].uploadedCurveVer = 0
+		r.slots[i].uploadedMetricVer = 0
+		r.slots[i].uploadedBrushVer = 0
+		r.slots[i].uploadedItems = 0
+		r.slots[i].uploadedBounds = 0
+		r.slots[i].uploadedGlyphs = 0
+		r.slots[i].uploadedGMetrics = 0
+		r.slots[i].uploadedCurves = 0
+		r.slots[i].uploadedBrushes = 0
+		r.slots[i].uploadedStops = 0
+		r.slots[i].sceneDirty = true
+		r.slotStoreVer[i] = 0
+		r.slotFullDirty[i] = false
+		r.patchSeq[i] = 0
+		r.patchRing[i] = r.patchRing[i][:0]
+		r.dirtyItemRing[i] = r.dirtyItemRing[i][:0]
+		r.dirtyGlyphRing[i] = r.dirtyGlyphRing[i][:0]
+	}
+	r.atlasSync.Reset()
+	if r.store != nil {
+		for k := range r.store.atlasPages {
+			for p := range r.store.atlasPages[k] {
+				r.dev.destroyTexture(&r.store.atlasPages[k][p])
+			}
+		}
+		for _, img := range r.store.images {
+			t := img
+			r.dev.destroyTexture(&t)
+		}
+		clear(r.store.images)
+		for _, ext := range r.store.extImages {
+			e := ext
+			r.dev.destroyTexture(&e.tex)
+			r.dev.destroyTexture(&e.texUV)
+			r.dev.destroyTexture(&e.texV)
+		}
+		clear(r.store.extImages)
+		r.store.drainRetired(0, true)
+		r.store.lastImgEvict = 0
+		r.store.lastExtEvict = 0
+	}
+}
+
 func (r *Renderer) Destroy() {
 	if r == nil {
 		return
