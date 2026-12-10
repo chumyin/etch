@@ -433,7 +433,7 @@ func (c *Ctx) PopupMenu(m *menu.Menu, x, y float64) bool {
 	if c == nil || c.v == nil || c.v.surf == nil || m == nil {
 		return false
 	}
-	return m.PopupOnSurface(c.v.surf, x, y, c.v.Post)
+	return m.PopupOnHost(c.v.surf.PopupMenuAt, x, y, c.v.Post)
 }
 
 // CanShowDefinition reports whether the underlying surface can present a

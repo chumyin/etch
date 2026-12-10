@@ -13,7 +13,6 @@ import (
 	"github.com/ekesti/etch"
 	"github.com/ekesti/etch/internal/os/driver"
 	"github.com/ekesti/etch/internal/os/host"
-	"github.com/ekesti/etch/rt"
 )
 
 // MenuItemType is the kind of a menu item.
@@ -459,11 +458,10 @@ func (m *Menu) collectItemsByUIDLocked(out map[int]*MenuItem) {
 	}
 }
 
-// PopupOnSurface presents m as a native context menu on an L1 rt.Surface at
-// surface DIP coordinates (x, y). When dispatch is given, chosen click handlers
-// are scheduled through dispatch(fn).
-func (m *Menu) PopupOnSurface(s *rt.Surface, x, y float64, dispatch ...func(func())) bool {
-	if m == nil || s == nil {
+// PopupOnHost presents m as a native context menu using present(driverMenu, x, y, chosen).
+// When dispatch is given, chosen click handlers are scheduled through dispatch(fn).
+func (m *Menu) PopupOnHost(present func(driverMenu any, x, y float64, chosen func(int)) bool, x, y float64, dispatch ...func(func())) bool {
+	if m == nil || present == nil {
 		return false
 	}
 	menuMu.Lock()
@@ -475,7 +473,7 @@ func (m *Menu) PopupOnSurface(s *rt.Surface, x, y float64, dispatch ...func(func
 	if len(dispatch) > 0 {
 		fnWrap = dispatch[0]
 	}
-	return s.ShowDriverPopupMenu(snap, x, y, func(origID int) {
+	return present(snap, x, y, func(origID int) {
 		it := byUID[origID]
 		if it == nil {
 			return

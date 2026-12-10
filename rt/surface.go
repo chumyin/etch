@@ -440,9 +440,14 @@ func (s *Surface) SetResources(r gpu.Resources) {
 	s.resMu.Unlock()
 }
 
-// ShowDriverPopupMenu presents a driver popup menu at surface DIP coordinates (x, y).
-func (s *Surface) ShowDriverPopupMenu(m *driver.Menu, x, y float64, chosen func(id int)) bool {
-	if s == nil || m == nil {
+// PopupMenuAt presents an opaque driver popup menu (constructed by sys/menu)
+// at surface DIP coordinates (x, y).
+func (s *Surface) PopupMenuAt(driverMenu any, x, y float64, chosen func(id int)) bool {
+	if s == nil {
+		return false
+	}
+	m, ok := driverMenu.(*driver.Menu)
+	if !ok || m == nil {
 		return false
 	}
 	c := s.connPtr.Load()

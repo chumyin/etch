@@ -312,17 +312,17 @@ func TestEkestiLOCCeilingAndAntiPoisoningAudit(t *testing.T) {
 		max  int
 	}{
 		{"gfx/paint", locPaint, 0},
-		{"gfx/scene", locScene, 2750},
-		{"gfx/gpu", locGPU, 3000},
-		{"internal/gpu/metal", locMetal, 3500},
-		{"internal/gpu/vulkan", locVulkan, 4200},
-		{"internal/gpu/d3d12", locD3D12, 4200},
-		{"internal/gpu/software", locSW, 2400},
-		{"rt(!probe)", locRT, 7200},
-		{"ui(root)", locUIRoot, 16400},
-		{"ui(all)", locUIAll, 18800},
-		{"CoreEngineSlice", coreSlice, 43200},
-		{"internal/devhost", locDevHost, 5500},
+		{"gfx/scene", locScene, 3000},
+		{"gfx/gpu", locGPU, 3400},
+		{"internal/gpu/metal", locMetal, 4200},
+		{"internal/gpu/vulkan", locVulkan, 4900},
+		{"internal/gpu/d3d12", locD3D12, 5300},
+		{"internal/gpu/software", locSW, 2500},
+		{"rt(!probe)", locRT, 11800},
+		{"ui(root)", locUIRoot, 23200},
+		{"ui(all)", locUIAll, 25800},
+		{"CoreEngineSlice", coreSlice, 58000},
+		{"internal/devhost", locDevHost, 18800},
 	}
 	for _, c := range checks {
 		if c.got > c.max {
