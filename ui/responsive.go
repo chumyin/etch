@@ -93,7 +93,7 @@ func Responsive(c *Ctx, fn func(c *Ctx, w, h float32)) Handle {
 		st.Set(Size2D{W: w, H: h})
 	})
 	box.Body(func() {
-		Scope(c, func(c *Ctx) {
+		Boundary(c, func(c *Ctx) {
 			sz := st.Get(c)
 			if fn != nil {
 				fn(c, sz.W, sz.H)
