@@ -126,3 +126,126 @@ func TestSurfaceDevBundlesAndZeroAllocWhenProbeDisabled(t *testing.T) {
 		t.Fatalf("ctl pixel missing hit: %+v", gotPx)
 	}
 }
+
+func TestSurfaceMotionClockControls(t *testing.T) {
+	sr := software.NewRenderer(320, 200, 1)
+	defer sr.Destroy()
+	surf := NewSurface(sr, 320, 200, 1)
+	defer surf.DetachDev()
+
+	ch := surf.CreateChannel(ChanSpring, 0)
+	readChan := func() float32 {
+		v, _ := surf.ChannelBank().Value(ch)
+		return v
+	}
+	snap := &FrameSnapshot{}
+	enc := NewEncoder()
+	enc.Begin(snap, 1, 320, 200, 1, [4]float32{0.05, 0.05, 0.05, 1}, true)
+	enc.FillRect(geom.RectF{X: 10, Y: 10, W: 80, H: 40}, [4]float32{}, [4]float32{1, 1, 1, 1}, 0, scene.KindRect, 0)
+	surf.CommitSnapshot(snap, 1)
+	if rendered, err := surf.StepFrame(16*time.Millisecond, 16*time.Millisecond); !rendered || err != nil {
+		t.Fatalf("initial StepFrame failed: rendered=%v err=%v", rendered, err)
+	}
+
+	// Trigger a spring animation and pause motion clock immediately.
+	surf.AnimateChannel(ch, 1.0, AnimSpec{Kind: ChanSpring, Spring: motion.SpringSpec{Stiffness: 220, Damping: 22}})
+	surf.SetMotionPaused(true)
+	paused, scale := surf.MotionClockState()
+	if !paused || scale != 1.0 {
+		t.Fatalf("MotionClockState after pause = (%v, %v), want (true, 1.0)", paused, scale)
+	}
+
+	// Normal StepFrame while paused drains the queued Animate command on the first frame
+	// without advancing the channel; a subsequent clean StepFrame skips rendering (no idle VSync spin).
+	valBefore := readChan()
+	if _, err := surf.StepFrame(16*time.Millisecond, 32*time.Millisecond); err != nil {
+		t.Fatalf("paused cmd-drain StepFrame err: %v", err)
+	}
+	if got := readChan(); got != valBefore {
+		t.Fatalf("channel advanced while paused on cmd-drain frame: got=%v want=%v", got, valBefore)
+	}
+	if rendered, err := surf.StepFrame(16*time.Millisecond, 40*time.Millisecond); err != nil {
+		t.Fatalf("paused StepFrame err: %v", err)
+	} else if rendered {
+		t.Fatal("expected paused StepFrame with clean scene to skip render (no idle VSync spin)")
+	}
+	if got := readChan(); got != valBefore {
+		t.Fatalf("channel advanced while paused: got=%v want=%v", got, valBefore)
+	}
+
+	// StepMotion advances exactly one discrete tick even while paused.
+	surf.StepMotion(16 * time.Millisecond)
+	if rendered, err := surf.StepFrame(16*time.Millisecond, 48*time.Millisecond); !rendered || err != nil {
+		t.Fatalf("stepped StepFrame failed: rendered=%v err=%v", rendered, err)
+	}
+	valAfterStep := readChan()
+	if valAfterStep <= valBefore {
+		t.Fatalf("expected channel to advance on StepMotion: before=%v after=%v", valBefore, valAfterStep)
+	}
+
+	// Following StepFrame without another StepMotion stays frozen at valAfterStep.
+	if rendered, err := surf.StepFrame(16*time.Millisecond, 64*time.Millisecond); err != nil || rendered {
+		t.Fatalf("post-step paused StepFrame = (%v, %v), want (false, nil)", rendered, err)
+	}
+	if got := readChan(); got != valAfterStep {
+		t.Fatalf("channel drifted after single step: got=%v want=%v", got, valAfterStep)
+	}
+
+	// Test slow-motion scale and ctl round-trip (`motion pause`, `motion scale`, `motion step`, `motion resume`, `motion reset`).
+	surf.SetMotionScale(0.25)
+	surf.SetMotionPaused(false)
+	paused, scale = surf.MotionClockState()
+	if paused || scale != 0.25 {
+		t.Fatalf("MotionClockState after scale = (%v, %v), want (false, 0.25)", paused, scale)
+	}
+	if _, err := surf.StepFrame(16*time.Millisecond, 80*time.Millisecond); err != nil {
+		t.Fatalf("scaled StepFrame err: %v", err)
+	}
+	if got := readChan(); got <= valAfterStep {
+		t.Fatalf("expected channel to advance under 0.25x scale: prev=%v got=%v", valAfterStep, got)
+	}
+
+	surf.ResetMotionClock()
+	paused, scale = surf.MotionClockState()
+	if paused || scale != 1.0 {
+		t.Fatalf("MotionClockState after reset = (%v, %v), want (false, 1.0)", paused, scale)
+	}
+
+	// Verify ctl `motion` subcommands mutate Surface motion clock state.
+	rec := probe.Default()
+	t.Setenv("ETCH_PROBE_ADDR", "127.0.0.1:0")
+	srv, err := ctl.StartEnv(rec)
+	if err != nil || srv == nil {
+		t.Fatalf("ctl.StartEnv: srv=%v err=%v", srv, err)
+	}
+	defer func() { _ = ctl.CloseActive() }()
+	surf.AttachDevControl()
+
+	cl, err := ctl.Dial(srv.Addr())
+	if err != nil {
+		t.Fatalf("ctl.Dial: %v", err)
+	}
+	defer func() { _ = cl.Close() }()
+
+	if _, err := cl.Command("motion pause"); err != nil {
+		t.Fatalf("ctl motion pause: %v", err)
+	}
+	if _, err := cl.Command("motion scale 0.1"); err != nil {
+		t.Fatalf("ctl motion scale 0.1: %v", err)
+	}
+	if paused, scale = surf.MotionClockState(); !paused || scale != 0.1 {
+		t.Fatalf("after ctl pause+scale: (%v, %v), want (true, 0.1)", paused, scale)
+	}
+	if _, err := cl.Command("motion step 16ms"); err != nil {
+		t.Fatalf("ctl motion step: %v", err)
+	}
+	if _, err := surf.StepFrame(16*time.Millisecond, 96*time.Millisecond); err != nil {
+		t.Fatalf("StepFrame after ctl motion step: %v", err)
+	}
+	if _, err := cl.Command("motion reset"); err != nil {
+		t.Fatalf("ctl motion reset: %v", err)
+	}
+	if paused, scale = surf.MotionClockState(); paused || scale != 1.0 {
+		t.Fatalf("after ctl reset: (%v, %v), want (false, 1.0)", paused, scale)
+	}
+}
