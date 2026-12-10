@@ -266,14 +266,11 @@ func Segmented[T comparable](
 		root.Body(func() {
 			ind := ui.Box(c).
 				Float().
-				PassThrough().
-				TransformOrigin(0, 0)
+				PassThrough()
 			if hasTarget {
-				sx := indWCh.Mul(c, 1/max(targetW, 1e-4))
-				sy := indHCh.Mul(c, 1/max(targetH, 1e-4))
 				ind = ind.Pos(0, 0).Size(ui.Px(targetW), ui.Px(targetH)).
 					BindTranslate(indXCh, indYCh).
-					BindScaleXY(sx, sy)
+					BindSize(indWCh, indHCh)
 			} else {
 				ind = ind.Pos(0, 0).Size(ui.Px(0), ui.Px(0)).Collapsed()
 			}

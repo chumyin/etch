@@ -468,6 +468,9 @@ func (h Handle) BindScaleX(sx Float) Handle      { return h.BindScaleXY(sx, Cons
 func (h Handle) BindScaleY(sy Float) Handle      { return h.BindScaleXY(ConstFloat(1), sy) }
 func (h Handle) Rotate(rad float32) Handle       { return h.setXF(func(t *transformNodeState) { t.rot, t.hasRot = rad, true }) }
 func (h Handle) BindRotate(rad Float) Handle     { return h.setXF(func(t *transformNodeState) { t.rot, t.hasRot, t.chRot = rad.val, true, rad }) }
+func (h Handle) BindSize(w, hF Float) Handle     { return h.setXF(func(t *transformNodeState) { t.chW, t.chH = w, hF }) }
+func (h Handle) BindWidth(w Float) Handle        { return h.BindSize(w, Float{}) }
+func (h Handle) BindHeight(hF Float) Handle      { return h.BindSize(Float{}, hF) }
 func (h Handle) TransformOrigin(ox, oy float32) Handle {
 	return h.setXF(func(t *transformNodeState) { t.ox, t.oy, t.hasOrigin = ox, oy, true })
 }

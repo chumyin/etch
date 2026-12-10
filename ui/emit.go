@@ -1767,6 +1767,32 @@ func (v *View) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 			})
 		}
 	}
+	if !exiting && tr != nil && (tr.chW.handle != 0 || tr.chH.handle != 0) && (bgItem.Gen != 0 || borderItem.Gen != 0) {
+		chW, _, okW := v.resolveFloatChannel(tr.chW, &v.ctx)
+		chH, _, okH := v.resolveFloatChannel(tr.chH, &v.ctx)
+		if okW || okH {
+			bindSizeFor := func(it rt.ItemHandle) {
+				if it.Gen == 0 || int(it.Slot) >= len(ws.snap.Scene.Items) {
+					return
+				}
+				si := &ws.snap.Scene.Items[it.Slot]
+				v.enc.BindChannel(rt.ChannelBind{
+					TargetKind: rt.TargetRectSize,
+					NodeID:     uint64(id),
+					NodeGen:    hdr.Gen,
+					Channel:    chW,
+					ChannelY:   chH,
+					ItemSlot:   it.Slot,
+					FromScalar: [4]float32{si.Geom[2] - float32(rect.W), si.Geom[3] - float32(rect.H)},
+					Bounds:     v.expandVisualDamageBounds(id, vis, rect),
+				})
+			}
+			bindSizeFor(bgItem)
+			if borderItem.Gen != 0 && borderItem.Slot != bgItem.Slot {
+				bindSizeFor(borderItem)
+			}
+		}
+	}
 
 	// Register spatial Hit / Scroll regions BEFORE pushing this node's own border-inset
 	// clip or scroll content transform so border pixels and HitSlop work cleanly.

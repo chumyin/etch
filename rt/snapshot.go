@@ -68,6 +68,7 @@ const (
 	TargetLayerOpacity
 	TargetHoverChannel
 	TargetBorderColor
+	TargetRectSize
 )
 
 // ExprOp selects a topological expression operator on ChanExpr slots.

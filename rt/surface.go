@@ -1279,24 +1279,64 @@ func (s *Surface) ResolveNodeBoundsSync(nodeID uint64, gen uint32) (geom.RectF, 
 		return r, true
 	}
 	xfs := s.workScene.Transforms
+	applySizeBind := func(r geom.RectF) (geom.RectF, uint16, bool) {
+		var xf uint16
+		var matched bool
+		if s.curSnap != nil {
+			for i := range s.curSnap.ChannelBinds {
+				cb := &s.curSnap.ChannelBinds[i]
+				if cb.TargetKind == TargetRectSize && cb.NodeID == nodeID && cb.NodeGen == gen && int(cb.ItemSlot) < len(s.workScene.Items) {
+					it := &s.workScene.Items[cb.ItemSlot]
+					r.W = float64(max(it.Geom[2]-cb.FromScalar[0], 0))
+					r.H = float64(max(it.Geom[3]-cb.FromScalar[1], 0))
+					xf, _ = scene.UnpackXFFlags(it.XFFlags)
+					matched = true
+					break
+				}
+			}
+		}
+		return r, xf, matched
+	}
 	if s.hitIdx != nil {
 		if reg, ok := s.hitIdx.Lookup(nodeID, gen); ok {
+			b, _, _ := applySizeBind(reg.Bounds)
 			if int(reg.XFIdx) < len(xfs) {
-				if pr, okP := scene.ProjectRectH(xfs[reg.XFIdx], reg.Bounds); okP {
+				if pr, okP := scene.ProjectRectH(xfs[reg.XFIdx], b); okP {
 					return pr, true
 				}
 			}
-			return reg.Bounds, true
+			return b, true
 		}
 	}
 	if s.access != nil {
 		if g, ok := s.access.LookupGeo(nodeID); ok {
+			b, _, _ := applySizeBind(g.Local)
 			if int(g.XFIdx) < len(xfs) {
-				if pr, okP := scene.ProjectRectH(xfs[g.XFIdx], g.Local); okP {
+				if pr, okP := scene.ProjectRectH(xfs[g.XFIdx], b); okP {
 					return pr, true
 				}
 			}
-			return g.Local, true
+			return b, true
+		}
+	}
+	if s.curSnap != nil {
+		for i := range s.curSnap.ChannelBinds {
+			cb := &s.curSnap.ChannelBinds[i]
+			if cb.TargetKind == TargetRectSize && cb.NodeID == nodeID && cb.NodeGen == gen && int(cb.ItemSlot) < len(s.workScene.Items) {
+				it := &s.workScene.Items[cb.ItemSlot]
+				b := geom.RectF{
+					X: cb.Bounds.X, Y: cb.Bounds.Y,
+					W: float64(max(it.Geom[2]-cb.FromScalar[0], 0)),
+					H: float64(max(it.Geom[3]-cb.FromScalar[1], 0)),
+				}
+				xf, _ := scene.UnpackXFFlags(it.XFFlags)
+				if int(xf) < len(xfs) {
+					if pr, okP := scene.ProjectRectH(xfs[xf], b); okP {
+						return pr, true
+					}
+				}
+				return b, true
+			}
 		}
 	}
 	return geom.RectF{}, false

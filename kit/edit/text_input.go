@@ -41,6 +41,8 @@ type TextInputOpts struct {
 	Style            text.Style
 	TextColor        ui.Color
 	PlaceholderColor ui.Color
+	CaretColor       ui.Color
+	SelectionColor   ui.Color
 	Disabled         bool
 	ReadOnly         bool
 	Invalid          bool
@@ -777,6 +779,32 @@ func TextInput(c *ui.Ctx, value *ui.State[string], opts ...TextInputOpts) ui.Han
 					return
 				}
 
+				_, hasMarked := buf.MarkedRange()
+				selCol := o.SelectionColor
+				if selCol == (ui.Color{}) {
+					selCol = ui.RGBA(0.35, 0.58, 0.98, 0.35)
+				}
+				caretCol := o.CaretColor
+				if caretCol == (ui.Color{}) {
+					if o.TextColor != (ui.Color{}) {
+						caretCol = o.TextColor
+					} else {
+						caretCol = ui.Hex(0x60A5FA)
+					}
+				}
+				if focused && buf.HasSelection() {
+					ui.Box(c).Float().PassThrough().Inset(ui.Edge{}).Draw(func(cv *ui.Canvas, rect geom.RectF) {
+						for _, sr := range buf.SelectionRects() {
+							cv.FillRect(geom.RectF{
+								X: rect.X + sr.X,
+								Y: rect.Y + sr.Y,
+								W: sr.W,
+								H: sr.H,
+							}, selCol)
+						}
+					})
+				}
+
 				th := ui.TextState(c, buf.displayState, o.Style).
 					NoWrap().
 					OnLayout(func(bounds, _ geom.RectF) {
@@ -791,6 +819,32 @@ func TextInput(c *ui.Ctx, value *ui.State[string], opts ...TextInputOpts) ui.Han
 					th = th.Fg(o.PlaceholderColor)
 				} else if o.TextColor != (ui.Color{}) {
 					th = th.Fg(o.TextColor)
+				}
+				if (focused && !o.Disabled) || hasMarked {
+					ui.Box(c).Float().PassThrough().Inset(ui.Edge{}).Draw(func(cv *ui.Canvas, rect geom.RectF) {
+						if hasMarked {
+							markCol := caretCol.WithAlpha(0.85)
+							for _, mr := range buf.MarkedRects() {
+								cv.FillRect(geom.RectF{
+									X: rect.X + mr.X,
+									Y: rect.Y + mr.Y + max(mr.H-1.5, 0),
+									W: mr.W,
+									H: 1.5,
+								}, markCol)
+							}
+						}
+						if focused && !o.Disabled {
+							cr := buf.CaretRect()
+							cw := max(cr.W, 1.5)
+							ch := max(cr.H, 12)
+							cv.FillRect(geom.RectF{
+								X: rect.X + cr.X,
+								Y: rect.Y + cr.Y,
+								W: cw,
+								H: ch,
+							}, caretCol)
+						}
+					})
 				}
 			})
 		})

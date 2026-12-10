@@ -1362,7 +1362,7 @@ func rebaseSegBind(cb *ChannelBind, seg *storeSeg) {
 	effBaseXF := segEffectiveBaseXF(seg)
 	// Domain 1: ItemSlot for any item-targeting bind.
 	switch cb.TargetKind {
-	case TargetParamColor, TargetBorderColor:
+	case TargetParamColor, TargetBorderColor, TargetRectSize:
 		if len(seg.Items) > 0 && cb.ItemSlot >= seg.ItemStart {
 			cb.ItemSlot = seg.itemStart + (cb.ItemSlot - seg.ItemStart)
 		}

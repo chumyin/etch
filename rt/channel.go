@@ -1212,6 +1212,48 @@ func (b *ChannelBank) ApplyToScene(snap *FrameSnapshot, work *scene.GPUScene, gr
 			continue
 		}
 		cb := snap.ChannelBinds[bindIdx]
+		if cb.TargetKind == TargetRectSize {
+			var sW, sH *channelSlot
+			if cb.Channel != 0 {
+				sW, _ = b.resolve(cb.Channel)
+			}
+			if cb.ChannelY != 0 {
+				sH, _ = b.resolve(cb.ChannelY)
+			}
+			if sW == nil && sH == nil {
+				b.DroppedStaleBinds++
+				continue
+			}
+			if !forceAll && (sW == nil || !sW.dirty) && (sH == nil || !sH.dirty) {
+				continue
+			}
+			if int(cb.ItemSlot) < len(work.Items) && int(cb.ItemSlot) < len(work.Bounds) {
+				it := &work.Items[cb.ItemSlot]
+				bd := &work.Bounds[cb.ItemSlot]
+				oldW, oldH := it.Geom[2], it.Geom[3]
+				newW, newH := oldW, oldH
+				if sW != nil {
+					newW = max(sW.value+cb.FromScalar[0], 0)
+				}
+				if sH != nil {
+					newH = max(sH.value+cb.FromScalar[1], 0)
+				}
+				if newW != oldW || newH != oldH {
+					oldLocal := cullBoundsRect(bd)
+					padR := max(bd.LX1-(it.Geom[0]+oldW), 0)
+					padB := max(bd.LY1-(it.Geom[1]+oldH), 0)
+					it.Geom[2], it.Geom[3] = newW, newH
+					bd.LX1 = it.Geom[0] + newW + padR
+					bd.LY1 = it.Geom[1] + newH + padB
+					b.emitItemPatch(work, cb.ItemSlot)
+					mutated++
+					xfIdx := itemXF(&cb)
+					projectDamage(xfIdx, oldLocal)
+					projectDamage(xfIdx, cullBoundsRect(bd))
+				}
+			}
+			continue
+		}
 		s, _ := b.resolve(cb.Channel)
 		if s == nil {
 			b.DroppedStaleBinds++

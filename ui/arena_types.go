@@ -339,6 +339,7 @@ type transformNodeState struct {
 	hasOrigin, hasMat4          bool
 	mat4                        [16]float32
 	chX, chY, chSX, chSY, chRot Float
+	chW, chH                    Float
 	chOpacity                   Float
 }
 

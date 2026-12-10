@@ -157,6 +157,11 @@ func TestSegmentedIndicatorSpringInterpolationARIAKeyboardAndZeroParentRebuild(t
 	if !(mid.W > 60 && mid.W < 90) {
 		t.Fatalf("expected mid-flight indicator W in (60, 90), got %+v", mid)
 	}
+	for i, xf := range tv.View.Surface().WorkScene().Transforms {
+		if xf.H[0][0] != 1 || xf.H[1][1] != 1 {
+			t.Fatalf("expected unit transform scale on Segmented indicator (no border/radius distortion), got transform[%d]=(%.3f, %.3f)", i, xf.H[0][0], xf.H[1][1])
+		}
+	}
 
 	// 4. Settle cleanly to Month(2) bounds (151, 4, 90, 32) with ActiveChannelCount == 0.
 	tv.Settle(120)

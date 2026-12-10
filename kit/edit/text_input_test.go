@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/ekesti/etch/gfx/geom"
+	"github.com/ekesti/etch/gfx/scene"
 	"github.com/ekesti/etch/gfx/text"
 	"github.com/ekesti/etch/kit/edit"
 	"github.com/ekesti/etch/sys/input"
@@ -416,5 +417,79 @@ func TestTextInputClipsVerticallyCentersAndExposesScrollX(t *testing.T) {
 	tv.StepFrame(0)
 	if lastScrollX <= 0 {
 		t.Fatalf("expected overflowing single-line input to expose ScrollX > 0, got %v", lastScrollX)
+	}
+}
+
+func TestDefaultTextInputPaintsCaretSelectionAndMovesCaretOnArrows(t *testing.T) {
+	t.Parallel()
+	val := ui.NewState("hello")
+	caretCol := ui.RGBA(1, 0, 0.6, 1)
+	selCol := ui.RGBA(0.1, 0.9, 0.2, 0.5)
+	var fieldKey ui.NodeKey
+	parentBuilds := 0
+
+	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+		parentBuilds++
+		fieldKey = edit.TextInput(c, val, edit.TextInputOpts{
+			Style:          text.Style{Size: 14},
+			CaretColor:     caretCol,
+			SelectionColor: selCol,
+		}).Size(ui.Px(180), ui.Px(32)).PadXY(8, 4).Key()
+	}, uitest.TestViewOptions{Width: 220, Height: 60, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatalf("NewTestView: %v", err)
+	}
+	defer tv.Close()
+	tv.StepFrame(0)
+
+	findItemWithColor := func(target ui.Color) (scene.Item, bool) {
+		want := target.Premul()
+		ws := tv.View.Surface().WorkScene()
+		for _, it := range ws.Items {
+			k, _, _ := scene.UnpackItemKind(it.Kind)
+			if k != scene.KindRect {
+				continue
+			}
+			d := func(a, b float32) float32 {
+				if a > b {
+					return a - b
+				}
+				return b - a
+			}
+			if d(it.Color0[0], want[0]) < 0.01 && d(it.Color0[1], want[1]) < 0.01 &&
+				d(it.Color0[2], want[2]) < 0.01 && d(it.Color0[3], want[3]) < 0.01 {
+				return it, true
+			}
+		}
+		return scene.Item{}, false
+	}
+
+	if _, ok := findItemWithColor(caretCol); ok {
+		t.Fatal("unfocused default TextInput must not paint caret")
+	}
+
+	tv.View.Focus(fieldKey)
+	tv.StepFrame(0)
+	caretEnd, ok := findItemWithColor(caretCol)
+	if !ok || caretEnd.Geom[2] < 1.5 || caretEnd.Geom[3] < 12 {
+		t.Fatalf("expected visible caret rect when focused, got ok=%v item=%+v", ok, caretEnd)
+	}
+
+	buildsBeforeArrows := parentBuilds
+	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyLeft})
+	tv.StepFrame(0)
+	caretPrev, ok := findItemWithColor(caretCol)
+	if !ok || caretPrev.Geom[0] >= caretEnd.Geom[0] {
+		t.Fatalf("expected KeyLeft to move caret left (%v -> %v)", caretEnd.Geom[0], caretPrev.Geom[0])
+	}
+	if parentBuilds != buildsBeforeArrows {
+		t.Fatalf("caret arrow movement rebuilt parent (%d -> %d)", buildsBeforeArrows, parentBuilds)
+	}
+
+	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyLeft, Mods: input.ModShift})
+	tv.StepFrame(0)
+	selItem, ok := findItemWithColor(selCol)
+	if !ok || selItem.Geom[2] <= 0 || selItem.Geom[3] <= 0 {
+		t.Fatalf("expected selection highlight rect on Shift+Left, got ok=%v item=%+v", ok, selItem)
 	}
 }
