@@ -1619,7 +1619,14 @@ func (v *View) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 				backdropBounds = pr
 			}
 		}
-		v.enc.PushLayer(scene.LayerOp{Kind: scene.LayerOpBackdrop, BlurRadius: effBackdropBlur, EffectPad: uint16(math.Ceil(float64(effBackdropBlur * 2))), Bounds: backdropBounds})
+		v.enc.PushLayer(scene.LayerOp{
+			Kind:          scene.LayerOpBackdrop,
+			BlurRadius:    effBackdropBlur,
+			EffectPad:     uint16(math.Ceil(float64(effBackdropBlur * 2))),
+			ProgDir:       vis.BackdropProgDir,
+			ProgStartFrac: vis.BackdropProgStart,
+			Bounds:        backdropBounds,
+		})
 		if opIdx := v.enc.LastLayerOpIdx(); opIdx >= 0 && curXF != 0 {
 			v.enc.AddLayerGeo(uint32(opIdx), curXF, rect)
 		}
@@ -1695,7 +1702,7 @@ func (v *View) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 			}
 		}
 		v.enc.EmitItem(scene.KindBackdrop, 0, 0, scene.PackXFFlags(v.enc.CurrentTransform(), fl),
-			[4]float32{rx, ry, rw, rh}, [4]float32{}, [4]float32{effBackdropBlur, 0, 0, 0}, extra0,
+			[4]float32{rx, ry, rw, rh}, [4]float32{}, [4]float32{effBackdropBlur, vis.BackdropProgDir[0], vis.BackdropProgDir[1], vis.BackdropProgStart}, extra0,
 			[4]float32{rx, ry, rx + rw, ry + rh}, scene.BucketUnified)
 		if bdHasCF {
 			v.enc.PopLayer()

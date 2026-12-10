@@ -57,7 +57,9 @@ type RDGPass struct {
 	SpanStart, SpanCount                                                 uint32
 	LayerOpIdx, TargetIdx, SecondaryTargetIdx, DstTargetIdx              int32
 	BlurRadius                                                           float32
-	CopyROI, AtlasSlotRect, MaskSlotRect                                 geom.RectF
+	ProgDir                                                              [2]float32
+	ProgStartFrac                                                        float32
+	CopyROI, LayerBounds, AtlasSlotRect, MaskSlotRect                    geom.RectF
 }
 
 // RDGPlan holds the compiled hardware-lowered target descriptors and pass sequence.
@@ -223,7 +225,8 @@ func (c *RDGCompiler) Compile(sc *scene.GPUScene, caps Caps, cullMode scene.Cull
 				dst.Passes = append(dst.Passes, RDGPass{
 					Kind: RDGPassComputeROIBlur, EffectPad: effectPad, SpanStart: curSpan,
 					LayerOpIdx: f.opIdx, TargetIdx: blurTgtIdx, SecondaryTargetIdx: f.tgtIdx, DstTargetIdx: blurTgtIdx,
-					BlurRadius: blurR, CopyROI: f.roi, AtlasSlotRect: f.slotRect,
+					BlurRadius: blurR, ProgDir: f.op.ProgDir, ProgStartFrac: f.op.ProgStartFrac,
+					CopyROI: f.roi, LayerBounds: f.op.Bounds, AtlasSlotRect: f.slotRect,
 				})
 				srcTgt = blurTgtIdx
 				effectPad = 0
@@ -257,10 +260,15 @@ func (c *RDGCompiler) Compile(sc *scene.GPUScene, caps Caps, cullMode scene.Cull
 			}
 			tgtIdx := int32(len(dst.Targets))
 			tgt := RDGTargetDesc{ID: uint16(tgtIdx + 1), Width: w, Height: h, Format: RDGFormatRGBA8Unorm, TempSlotRect: roi}
-			pass := RDGPass{Kind: RDGPassComputeROIBlur, EffectPad: op.EffectPad, SpanStart: curSpan, LayerOpIdx: int32(opIdx), TargetIdx: tgtIdx, SecondaryTargetIdx: curTgt, DstTargetIdx: tgtIdx, BlurRadius: op.BlurRadius, CopyROI: roi}
+			pass := RDGPass{
+				Kind: RDGPassComputeROIBlur, EffectPad: op.EffectPad, SpanStart: curSpan,
+				LayerOpIdx: int32(opIdx), TargetIdx: tgtIdx, SecondaryTargetIdx: curTgt, DstTargetIdx: tgtIdx,
+				BlurRadius: op.BlurRadius, ProgDir: op.ProgDir, ProgStartFrac: op.ProgStartFrac,
+				CopyROI: roi, LayerBounds: op.Bounds,
+			}
 			if isExport {
 				tgt.Format, tgt.ExportID, tgt.Persistent, tgt.Exportable = RDGFormatBGRA8Unorm, op.ExportID, true, true
-				pass.Kind, pass.EffectPad, pass.BlurRadius, pass.EmitExportBarrier = RDGPassExport, 0, 0, true
+				pass.Kind, pass.EffectPad, pass.BlurRadius, pass.ProgDir, pass.ProgStartFrac, pass.EmitExportBarrier = RDGPassExport, 0, 0, [2]float32{}, 0, true
 				if op.ExportOnly && op.SpanIdx < numSpans {
 					spCnt := op.SpanCount
 					if spCnt == 0 {

@@ -259,6 +259,55 @@ func TestRDGComputeROIBlurAndExportInvariants(t *testing.T) {
 	}
 }
 
+func TestRDGProgressiveBackdropBlurFields(t *testing.T) {
+	t.Parallel()
+	bounds := geom.RectF{X: 20, Y: 40, W: 200, H: 80}
+	sc := &scene.GPUScene{Scale: 2, LayoutWidth: 1280, LayoutHeight: 720}
+	sc.LayerOps = []scene.LayerOp{
+		{
+			Kind:          scene.LayerOpBackdrop,
+			EffectPad:     12,
+			BlurRadius:    16,
+			ProgDir:       [2]float32{0, -1},
+			ProgStartFrac: 0.25,
+			Bounds:        bounds,
+		},
+		{
+			Kind:          scene.LayerOpExport,
+			ExportID:      9,
+			ProgDir:       [2]float32{0, 1},
+			ProgStartFrac: 0.5,
+			Bounds:        bounds,
+		},
+	}
+	caps := Caps{Backend: BackendMetal, UnifiedMemory: true, SupportsComputeROIBlur: true, SubtreeExport: true}
+	var c RDGCompiler
+	var plan RDGPlan
+	c.Compile(sc, caps, scene.CullCPU, geom.RectF{W: 1280, H: 720}, &plan)
+
+	if len(plan.Passes) < 2 {
+		t.Fatalf("len(Passes) = %d, want >= 2", len(plan.Passes))
+	}
+	p0 := plan.Passes[0]
+	if p0.Kind != RDGPassComputeROIBlur {
+		t.Fatalf("pass[0].Kind = %v, want RDGPassComputeROIBlur", p0.Kind)
+	}
+	if p0.ProgDir != ([2]float32{0, -1}) || p0.ProgStartFrac != 0.25 {
+		t.Fatalf("pass[0] progressive params = (%v, %v), want ([0 -1], 0.25)", p0.ProgDir, p0.ProgStartFrac)
+	}
+	if p0.LayerBounds != bounds {
+		t.Fatalf("pass[0].LayerBounds = %+v, want unpadded %+v", p0.LayerBounds, bounds)
+	}
+	wantROI := geom.RectF{X: 8, Y: 28, W: 224, H: 104}
+	if p0.CopyROI != wantROI {
+		t.Fatalf("pass[0].CopyROI = %+v, want padded %+v", p0.CopyROI, wantROI)
+	}
+	p1 := plan.Passes[1]
+	if p1.Kind != RDGPassExport || p1.ProgDir != ([2]float32{}) || p1.ProgStartFrac != 0 {
+		t.Fatalf("export pass should not carry progressive blur params: %+v", p1)
+	}
+}
+
 func makeBenchRDGScene() *scene.GPUScene {
 	sc := &scene.GPUScene{
 		Scale:        2,

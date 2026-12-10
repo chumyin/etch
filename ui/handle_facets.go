@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"math"
 	"slices"
 
 	"github.com/ekesti/etch/rt/hit"
@@ -400,10 +401,29 @@ func (h Handle) Shadow(shadows ...Shadow) Handle {
 
 func (h Handle) Blur(b Blur) Handle {
 	if h.ok() {
+		vis := h.c.v.vis(h.id)
 		if b.Backdrop {
-			h.c.v.vis(h.id).BackdropBlur = max(b.Radius, 0)
+			vis.BackdropBlur = max(b.Radius, 0)
+			if b.Progressive {
+				dx, dy := b.DirX, b.DirY
+				if dx == 0 && dy == 0 {
+					dy = -1
+				} else {
+					n := math.Hypot(float64(dx), float64(dy))
+					if n > 0 && !math.IsInf(n, 0) && !math.IsNaN(n) {
+						dx, dy = float32(float64(dx)/n), float32(float64(dy)/n)
+					} else {
+						dx, dy = 0, -1
+					}
+				}
+				vis.BackdropProgDir = [2]float32{dx, dy}
+				vis.BackdropProgStart = clamp01(b.StartFrac)
+			} else {
+				vis.BackdropProgDir = [2]float32{}
+				vis.BackdropProgStart = 0
+			}
 		} else {
-			h.c.v.vis(h.id).BlurRadius, h.c.v.vis(h.id).Isolate = max(b.Radius, 0), true
+			vis.BlurRadius, vis.Isolate = max(b.Radius, 0), true
 		}
 		h.c.v.markNodeDirty(h.id, nodeDirtySubtreeEmit)
 	}

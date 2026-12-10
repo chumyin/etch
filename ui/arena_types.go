@@ -182,9 +182,11 @@ type VisualFacet struct {
 	Blend          BlendMode
 	Isolate        bool
 	Mask           MaskMode
-	BlurRadius     float32
-	BackdropBlur   float32
-	ColorFilter    [4]float32
+	BlurRadius        float32
+	BackdropBlur      float32
+	BackdropProgDir   [2]float32
+	BackdropProgStart float32
+	ColorFilter       [4]float32
 	HasColorFilter bool
 	FLIPKey        uint64
 	HasFLIP        bool
