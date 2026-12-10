@@ -411,7 +411,7 @@ func (w *window) roundEffect() {
 func (w *window) fillWindow(content NSRect, radius int) {
 	o := w.opts
 	send(w.win, "setHasShadow:", boolArg(o.HasShadow))
-	if o.Opacity < 1 {
+	if o.Opacity > 0 && o.Opacity < 1 {
 		msgSetFloat(w.win, sel("setAlphaValue:"), o.Opacity)
 	}
 	if o.Transparent {

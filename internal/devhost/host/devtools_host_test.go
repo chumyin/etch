@@ -189,6 +189,14 @@ func TestDevToolsHostFullE2EMountsTabsPickerOverrideScrubAndVault(t *testing.T) 
 	waitUntil(t, 2*time.Second, func() bool {
 		return liveHost.mount.IsOpen() && openMockWindowsCount(mockB) == 2
 	}, "AttachedPanel companion window opened")
+	for _, mw := range mockB.Windows() {
+		if mw.Opts != nil && mw.Opts.Title == "Etch DevTools" {
+			if mw.Opacity() != 1 || mw.Opts.Opacity != 1 || !mw.Opts.HasShadow {
+				t.Fatalf("AttachedPanel window Opacity=%v Opts.Opacity=%v HasShadow=%v, want (1, 1, true)",
+					mw.Opacity(), mw.Opts.Opacity, mw.Opts.HasShadow)
+			}
+		}
+	}
 
 	// Parent Move/Resize keeps AttachedPanel synced cleanly.
 	liveHost.Moved()
@@ -208,6 +216,14 @@ func TestDevToolsHostFullE2EMountsTabsPickerOverrideScrubAndVault(t *testing.T) 
 	if mc.Mode != ctl.MountDetachedWindow || !mc.Open {
 		t.Fatalf("expected detached_window open, got %+v", mc)
 	}
+	waitUntil(t, 2*time.Second, func() bool {
+		for _, mw := range mockB.Windows() {
+			if mw.Opts != nil && mw.Opts.Title == "Etch DevTools" && !mw.Opts.Panel && mw.Opacity() == 1 && mw.Opts.HasShadow {
+				return true
+			}
+		}
+		return false
+	}, "DetachedWindow DevTools opened with Opacity=1 and HasShadow=true")
 	if err := hostCtl.DoJSON(`mount set {"mode":"in_window","edge":"bottom","open":true,"width":360,"height":180}`, &mc); err != nil {
 		t.Fatalf("mount set in_window: %v", err)
 	}
