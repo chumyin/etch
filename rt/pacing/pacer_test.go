@@ -196,3 +196,35 @@ func TestPacerMotionActiveAndSampleTimeMonotonicity(t *testing.T) {
 		t.Fatalf("EventTime fallback = (%v, calls=%d), want (105ms, calls=1)", etFallback, clockCalls)
 	}
 }
+
+func TestPacerRequestDiscreteVsContinuousMotion(t *testing.T) {
+	t.Parallel()
+	const refresh = time.Second / 120
+	p := NewPacer(Config{RefreshPeriod: refresh})
+	t0 := 100 * time.Millisecond
+	p.BeginFrame(t0, refresh)
+	p.EndFrame(t0 + time.Millisecond)
+
+	// Discrete commit wake arriving shortly after a hover/press frame stays FrameImmediate.
+	if got := p.RequestDiscrete(t0 + 2*time.Millisecond); got != input.FrameImmediate {
+		t.Fatalf("RequestDiscrete while idle within 2ms = %v, want FrameImmediate", got)
+	}
+	// Whereas continuous Request keeps pacing within coldGap.
+	if got := p.Request(t0 + 2*time.Millisecond); got != input.FramePaced {
+		t.Fatalf("Request within 2ms = %v, want FramePaced", got)
+	}
+
+	// Active motion/scroll still paces discrete wakes.
+	p.SetMotionActive(true)
+	if got := p.RequestDiscrete(t0 + 2*time.Millisecond); got != input.FramePaced {
+		t.Fatalf("RequestDiscrete with motionActive = %v, want FramePaced", got)
+	}
+	p.SetMotionActive(false)
+	p.NoteScrollGesture(t0+2*time.Millisecond, true)
+	if got := p.RequestDiscrete(t0 + 10*time.Millisecond); got != input.FramePaced {
+		t.Fatalf("RequestDiscrete during scroll gesture = %v, want FramePaced", got)
+	}
+	if got := p.RequestDiscrete(t0 + 100*time.Millisecond); got != input.FrameImmediate {
+		t.Fatalf("RequestDiscrete after scroll grace = %v, want FrameImmediate", got)
+	}
+}

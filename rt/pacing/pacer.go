@@ -189,6 +189,19 @@ func (p *Pacer) Request(now time.Duration) input.FrameUrgency {
 	return input.FramePaced
 }
 
+// RequestDiscrete returns the FrameUrgency for a discrete input/commit wake.
+// Unlike Request (which paces rapid continuous wakes), discrete wakes stay
+// FrameImmediate unless an animation or scroll gesture is actively running.
+func (p *Pacer) RequestDiscrete(now time.Duration) input.FrameUrgency {
+	if p.cfg.Uncapped {
+		return input.FrameImmediate
+	}
+	if p.motionActive || p.ScrollGestureActive(now) {
+		return input.FramePaced
+	}
+	return input.FrameImmediate
+}
+
 // BeginFrame records the start of a frame at monotonic time now.
 func (p *Pacer) BeginFrame(now, refreshPeriod time.Duration) {
 	if refreshPeriod > 0 {

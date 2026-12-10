@@ -84,10 +84,11 @@ type ChannelBank struct {
 	topoDirty bool
 	topoState []uint8
 
-	xfDirtyGen []uint32
-	xfStepGen  uint32
-	xfBindIdx  []int
-	xfFlipIdx  []int
+	xfDirtyGen   []uint32
+	xfStepGen    uint32
+	anyXFMutated bool
+	xfBindIdx    []int
+	xfFlipIdx    []int
 
 	hoverBindByNode     map[uint64]int
 	hoverBindNext       []int
@@ -273,11 +274,17 @@ func (b *ChannelBank) HasHoverChannelBinds() bool {
 func (b *ChannelBank) markXFDirty(slot uint32) {
 	if slot != 0 && int(slot) < len(b.xfDirtyGen) {
 		b.xfDirtyGen[slot] = b.xfStepGen
+		b.anyXFMutated = true
 	}
 }
 
 func (b *ChannelBank) isXFDirty(slot uint16) bool {
 	return slot != 0 && int(slot) < len(b.xfDirtyGen) && b.xfDirtyGen[slot] == b.xfStepGen
+}
+
+// AnyXFMutated reports whether any transform slot mutated during the most recent ApplyToScene call.
+func (b *ChannelBank) AnyXFMutated() bool {
+	return b != nil && b.anyXFMutated
 }
 
 // XFWasMutated reports whether transform slot changed during the most recent ApplyToScene call.
@@ -993,6 +1000,7 @@ func (b *ChannelBank) ApplyToScene(snap *FrameSnapshot, work *scene.GPUScene, gr
 		return cb.ParentXF
 	}
 
+	b.anyXFMutated = false
 	b.xfStepGen++
 	if b.xfStepGen == 0 {
 		clear(b.xfDirtyGen)

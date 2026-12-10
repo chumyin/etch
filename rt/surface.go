@@ -194,6 +194,7 @@ type Surface struct {
 	postFrameNowFn func()
 	defFn          func(text string, x, y float64, family string, size float64, weight int, italic bool) bool
 	wakePosted     atomic.Bool
+	wakeDiscrete   atomic.Bool
 	frameNowPosted atomic.Bool
 	lastMotionHint bool
 	onEvent        func(Event)
@@ -220,6 +221,7 @@ type Surface struct {
 	dirtyRender, forceRender, firstPresented bool
 	hasAccessFlushed, pendingAccessFlush     bool
 	accessBoundsDirty                        bool
+	pendingReadGeosDiff                      bool
 
 	FramesRendered  uint64
 	IdleSkips       uint64
@@ -291,8 +293,13 @@ func NewSurface(r gpu.Renderer, w, h, scale float32) *Surface {
 	}
 	s.postWakeFn = func() {
 		s.wakePosted.Store(false)
+		discrete := s.wakeDiscrete.Swap(false)
 		if c := s.connPtr.Load(); c != nil && c.Surface != nil {
-			c.Surface.RequestFrame(s.requestUrgency())
+			u := s.requestUrgency()
+			if discrete {
+				u = s.requestDiscreteUrgency()
+			}
+			c.Surface.RequestFrame(u)
 		}
 	}
 	s.syncMetaAtomics()
@@ -758,7 +765,7 @@ func (s *Surface) PublishCommit(b *CommitBatch) {
 	s.commitCount++
 	s.commitPend.Store(true)
 	s.commitMu.Unlock()
-	s.wake()
+	s.wakeWithUrgency(true)
 }
 
 // DiscardCommit recycles an uncommitted batch back to the pool without publishing it.
@@ -1059,15 +1066,26 @@ func (s *Surface) noteScrollFrame(now time.Duration, phase input.ScrollPhase) {
 	s.requestFrameOnMain(u)
 }
 
-func (s *Surface) requestUrgency() input.FrameUrgency {
-	s.pacerMu.Lock()
+func (s *Surface) pacerNowLocked() time.Duration {
 	now := s.lastPacerNow
 	if s.hasClockZero {
 		if wall := time.Since(s.clockZero); wall > now {
 			now = wall
 		}
 	}
-	u := s.pacer.Request(now)
+	return now
+}
+
+func (s *Surface) requestUrgency() input.FrameUrgency {
+	s.pacerMu.Lock()
+	u := s.pacer.Request(s.pacerNowLocked())
+	s.pacerMu.Unlock()
+	return u
+}
+
+func (s *Surface) requestDiscreteUrgency() input.FrameUrgency {
+	s.pacerMu.Lock()
+	u := s.pacer.RequestDiscrete(s.pacerNowLocked())
 	s.pacerMu.Unlock()
 	return u
 }
@@ -1139,6 +1157,7 @@ func (s *Surface) StepFrame(dt, now time.Duration) (rendered bool, err error) {
 	motionHint := animating || scrollActive
 	bankChanged := s.bank.HasPendingChanges()
 	mutated, damage := s.bank.ApplyToScene(s.curSnap, &s.workScene, &s.dirty)
+	xfMutated := s.bank.AnyXFMutated()
 	if probeOn {
 		animDur = time.Since(animStart)
 	}
@@ -1151,7 +1170,7 @@ func (s *Surface) StepFrame(dt, now time.Duration) (rendered bool, err error) {
 		clear(s.consumedBats)
 		s.consumedBats = s.consumedBats[:0]
 	}
-	if (mutated > 0 || hadCommits) && s.lastPtrValid && s.curSnap != nil {
+	if (hadCommits || xfMutated) && s.lastPtrValid && s.curSnap != nil {
 		vp := geom.RectF{W: float64(s.width), H: float64(s.height)}
 		hres := s.router.RefreshHover(s.lastPtrX, s.lastPtrY, s.hitIdx, s.workScene.Transforms, s.workScene.Clips, vp)
 		if hres.HoverChanged {
@@ -1160,6 +1179,7 @@ func (s *Surface) StepFrame(dt, now time.Duration) (rendered bool, err error) {
 				s.dirtyRender = true
 				anim2 := s.bank.StepAll(0, s.reducedMotion)
 				mut2, dmg2 := s.bank.ApplyToScene(s.curSnap, &s.workScene, &s.dirty)
+				xfMutated = xfMutated || s.bank.AnyXFMutated()
 				animating = animating || anim2
 				motionHint = animating || scrollActive
 				mutated += mut2
@@ -1173,15 +1193,16 @@ func (s *Surface) StepFrame(dt, now time.Duration) (rendered bool, err error) {
 			s.SetCursor(hres.Cursor)
 		}
 	}
-	if hadCommits || mutated > 0 {
-		s.syncReadState(hadCommits)
-	}
-	if hadCommits || mutated > 0 || bankChanged || cmdChanged {
+	if hadCommits || xfMutated {
 		s.accessBoundsDirty = true
 	}
-	s.publishAnchorSnap(hadCommits, mutated > 0 || cmdChanged || bankChanged)
+	s.publishAnchorSnap(hadCommits, xfMutated)
 
 	if !s.dirtyRender && !cmdChanged && !bankChanged && mutated == 0 && damage.W <= 0 && !s.forceRender {
+		if hadCommits || xfMutated || s.pendingReadGeosDiff {
+			s.syncReadState(s.pendingReadGeosDiff)
+			s.pendingReadGeosDiff = false
+		}
 		s.IdleSkips++
 		s.syncMotionHint(motionHint)
 		if animating {
@@ -1206,6 +1227,10 @@ func (s *Surface) StepFrame(dt, now time.Duration) (rendered bool, err error) {
 	if s.renderer != nil && s.curSnap != nil {
 		if s.hasConn.Load() {
 			if !s.firstPresented && !s.layoutMatchesSurface() {
+				if hadCommits || xfMutated || s.pendingReadGeosDiff {
+					s.syncReadState(s.pendingReadGeosDiff)
+					s.pendingReadGeosDiff = false
+				}
 				s.dirtyRender = true
 				s.requestFrameOnMain(s.requestUrgency())
 				s.pacerMu.Lock()
@@ -1216,6 +1241,10 @@ func (s *Surface) StepFrame(dt, now time.Duration) (rendered bool, err error) {
 				return false, nil
 			}
 			if !s.resizeGraceUntil.IsZero() && !s.layoutMatchesSurface() && time.Now().Before(s.resizeGraceUntil) {
+				if hadCommits || xfMutated || s.pendingReadGeosDiff {
+					s.syncReadState(s.pendingReadGeosDiff)
+					s.pendingReadGeosDiff = false
+				}
 				s.dirtyRender = true
 				s.requestFrameOnMain(s.requestUrgency())
 				s.pacerMu.Lock()
@@ -1239,6 +1268,10 @@ func (s *Surface) StepFrame(dt, now time.Duration) (rendered bool, err error) {
 	s.pacerMu.Unlock()
 	s.bank.RetireFrame()
 	s.recycleRetiredChannelIDs()
+	if hadCommits || xfMutated || s.pendingReadGeosDiff {
+		s.syncReadState(s.pendingReadGeosDiff)
+		s.pendingReadGeosDiff = false
+	}
 	var accessStart time.Time
 	if probeOn {
 		accessStart = time.Now()
@@ -1412,6 +1445,7 @@ func (s *Surface) consumeCommits() {
 	s.consumedBats = s.consumedBats[:0]
 	structDiff := false
 	dropsDiff := false
+	geosDiff := false
 	for _, b := range s.pendingBats {
 		if b == nil {
 			continue
@@ -1425,11 +1459,15 @@ func (s *Surface) consumeCommits() {
 		if res.DropTargetsChanged {
 			dropsDiff = true
 		}
+		if res.HitsChanged || res.AccessChanged || res.DropTargetsChanged {
+			geosDiff = true
+		}
 		if res.AnyChange {
 			s.dirtyRender = true
 		}
 		s.consumedBats = append(s.consumedBats, b)
 	}
+	s.pendingReadGeosDiff = s.pendingReadGeosDiff || geosDiff
 	clear(s.pendingBats)
 	s.pendingBats = s.pendingBats[:0]
 	if structDiff && s.curSnap != nil {
@@ -1657,6 +1695,10 @@ func (s *Surface) recycleRetiredChannelIDs() {
 }
 
 func (s *Surface) wake() {
+	s.wakeWithUrgency(false)
+}
+
+func (s *Surface) wakeWithUrgency(discrete bool) {
 	if s.wakeFn != nil {
 		s.wakeFn()
 		return
@@ -1665,13 +1707,20 @@ func (s *Surface) wake() {
 	if conn == nil || conn.Surface == nil {
 		return
 	}
+	if discrete {
+		s.wakeDiscrete.Store(true)
+	}
 	if conn.Post != nil {
 		if s.wakePosted.CompareAndSwap(false, true) {
 			conn.Post(s.postWakeFn)
 		}
 		return
 	}
-	conn.Surface.RequestFrame(s.requestUrgency())
+	u := s.requestUrgency()
+	if s.wakeDiscrete.Swap(false) {
+		u = s.requestDiscreteUrgency()
+	}
+	conn.Surface.RequestFrame(u)
 }
 
 func keyMayProduceTextInput(ev input.SurfaceEvent) bool {

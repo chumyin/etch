@@ -743,3 +743,93 @@ func TestChanScrollAnimatePreservesScrollKindAndConfigureWheel(t *testing.T) {
 		t.Fatal("expected ApplyWheel after Animate on ChanScroll to succeed (s.kind preserved)")
 	}
 }
+
+func TestDiscreteWakeUrgencyAndPureHoverSkipsAccessBoundsSync(t *testing.T) {
+	mr := &mockRenderer{bufferAge: 1}
+	surf := NewSurface(mr, 800, 600, 1)
+	ms := &mockDriverSurface{}
+	surf.AttachConn(&content.Conn{Surface: ms})
+	surf.SetEnv(input.Env{Scale: 1, AccessibilityOn: true}, input.EnvAll)
+
+	enc := NewEncoder()
+	var snap FrameSnapshot
+	enc.Begin(&snap, 1, 800, 600, 1, [4]float32{0, 0, 0, 1}, true)
+	xf := enc.PushTransform2D(scene.Transform2D{1, 0, 0, 1, 0, 0}, false)
+	chMove := surf.CreateChannel(ChanTween, 0)
+	chHover := surf.CreateChannel(ChanConst, 0)
+	enc.BindChannel(ChannelBind{
+		NodeID: 42, TargetKind: TargetTransform2D, Channel: chMove,
+		AxisX: 1, TargetSlot: uint32(xf),
+		Bounds: geom.RectF{X: 10, Y: 20, W: 80, H: 24},
+	})
+	paramID := enc.AllocParam(scene.ParamEntry{Color: [4]float32{0.2, 0.2, 0.2, 1}})
+	item := enc.FillRect(geom.RectF{X: 10, Y: 20, W: 80, H: 24}, [4]float32{}, [4]float32{0.2, 0.2, 0.2, 1}, paramID, scene.KindRect, scene.BucketUnified)
+	enc.BindChannel(ChannelBind{
+		NodeID: 42, TargetKind: TargetParamColor, Channel: chHover,
+		ItemSlot: item.Slot, BaseParamID: paramID, TargetSlot: uint32(paramID),
+		FromColor: [4]float32{0.2, 0.2, 0.2, 1}, ToColor: [4]float32{0.9, 0.1, 0.1, 1},
+		Bounds: geom.RectF{X: 10, Y: 20, W: 80, H: 24},
+	})
+	enc.AddHit(hit.Region{NodeID: 42, Gen: 1, XFIdx: xf, Bounds: geom.RectF{X: 10, Y: 20, W: 80, H: 24}, Flags: hit.FlagHoverable})
+	enc.AddAccessNode(input.AccessNode{ID: 42, Role: input.RoleButton, Bounds: geom.RectF{X: 10, Y: 20, W: 80, H: 24}})
+	enc.PopTransform()
+
+	b := surf.AcquireCommit()
+	CommitFromSnapshot(b, &snap, 1)
+	surf.PublishCommit(b)
+
+	now := 100 * time.Millisecond
+	if rendered, err := surf.StepFrame(8*time.Millisecond, now); err != nil || !rendered {
+		t.Fatalf("initial StepFrame: rendered=%v err=%v", rendered, err)
+	}
+	if got, ok := surf.ProjectNodeRect(42, 1, geom.RectF{W: 80, H: 24}); !ok || got.X != 10 {
+		t.Fatalf("initial ProjectNodeRect = (%+v, ok=%v), want X=10", got, ok)
+	}
+
+	// (a) Discrete commit wake 2ms after previous frame (no active motion/scroll) stays FrameImmediate.
+	now += 2 * time.Millisecond
+	surf.HandleEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 20, Y: 25, RefreshPeriod: time.Second / 120}, now)
+	reqBefore := len(ms.requests)
+	b2 := surf.AcquireCommit()
+	CommitFromSnapshot(b2, &snap, 2)
+	surf.PublishCommit(b2)
+	if len(ms.requests) <= reqBefore || ms.requests[len(ms.requests)-1] != input.FrameImmediate {
+		t.Fatalf("discrete commit wake urgency = %v, want FrameImmediate", ms.requests[reqBefore:])
+	}
+
+	// (b) Pure hover color mutation leaves accessBoundsDirty false.
+	surf.accessBoundsDirty = false
+	surf.SetChannel(chHover, 1)
+	surf.StepFrame(8*time.Millisecond, now+8*time.Millisecond)
+	if surf.accessBoundsDirty {
+		t.Fatal("expected pure hover color mutation not to mark accessBoundsDirty")
+	}
+
+	// While active scroll/motion keeps discrete wakes FramePaced.
+	surf.pacerMu.Lock()
+	surf.pacer.SetMotionActive(true)
+	surf.pacerMu.Unlock()
+	reqBefore = len(ms.requests)
+	b3 := surf.AcquireCommit()
+	CommitFromSnapshot(b3, &snap, 3)
+	surf.PublishCommit(b3)
+	if len(ms.requests) <= reqBefore || ms.requests[len(ms.requests)-1] != input.FramePaced {
+		t.Fatalf("commit wake during active motion = %v, want FramePaced", ms.requests[reqBefore:])
+	}
+	surf.pacerMu.Lock()
+	surf.pacer.SetMotionActive(false)
+	surf.pacerMu.Unlock()
+
+	// Transform channel mutation marks accessBoundsDirty and updates ProjectNodeRect & AccessTree.
+	surf.SetChannel(chMove, 25)
+	if rendered, err := surf.StepFrame(8*time.Millisecond, now+120*time.Millisecond); err != nil || !rendered {
+		t.Fatalf("transform StepFrame: rendered=%v err=%v", rendered, err)
+	}
+	if got, ok := surf.ProjectNodeRect(42, 1, geom.RectF{W: 80, H: 24}); !ok || got.X != 35 {
+		t.Fatalf("moved ProjectNodeRect = (%+v, ok=%v), want X=35", got, ok)
+	}
+	tree := surf.AccessTree()
+	if tree == nil || len(tree.Nodes) == 0 || tree.Nodes[0].Bounds.X != 35 {
+		t.Fatalf("AccessTree after transform = %+v, want Bounds.X=35", tree)
+	}
+}
