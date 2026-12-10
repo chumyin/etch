@@ -34,8 +34,10 @@ func addSparseNodeID(list *[]NodeID, id NodeID) {
 }
 
 func (v *View) markSemanticEmitDirty(id NodeID) {
-	v.hdr(id).Dirty |= nodeDirtySubtreeEmit
-	v.propagateEmitDirtyUp(id)
+	v.markNodeDirty(id, nodeDirtySubtreeEmit)
+	if !v.inScopeBuild {
+		v.markEmitDirty()
+	}
 }
 
 func (h Handle) Input(inp Input) Handle {

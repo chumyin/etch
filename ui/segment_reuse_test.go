@@ -193,3 +193,64 @@ func TestTextStateLiveUpdateAcrossAccessibilityToggle(t *testing.T) {
 	}
 	assertKpiGlyphRuns("accessOff", latest)
 }
+
+func TestSemanticEmitDirtyUpdatesNonLeafAccessAlongsideDirtyLeaf(t *testing.T) {
+	leafCol := NewState(Hex(0x2563EB))
+	var rowHandle Handle
+
+	v := NewHeadlessView(nil, 400, 200, 1, func(c *Ctx) {
+		Col(c).Size(Px(400), Px(200)).Bg(Hex(0xFFFFFF)).Body(func() {
+			rowHandle = Row(c).Size(Px(200), Px(40)).
+				Access(Access{Role: input.RoleStepper, Label: "Qty", Value: "10", Now: 10}).
+				Body(func() {
+					Box(c).Size(Px(20), Px(20)).Bg(Hex(0x111111))
+					Scope(c, func(c *Ctx) {
+						Box(c).Size(Px(40), Px(20)).Bg(leafCol.Get(c))
+					})
+				})
+		})
+	}, ViewOptions{DisableTasks: true})
+	defer v.Detach()
+
+	dt := 16 * time.Millisecond
+	now := 16 * time.Millisecond
+	v.Surface().HandleEvent(input.SurfaceEvent{Kind: input.AccessibilityOn}, now)
+	if _, err := v.StepFrame(dt, now); err != nil {
+		t.Fatalf("initial StepFrame: %v", err)
+	}
+
+	assertStepper := func(wantNow float64, wantVal string) {
+		t.Helper()
+		tree := v.Surface().AccessTree()
+		if tree == nil {
+			t.Fatal("AccessTree returned nil")
+		}
+		for _, n := range tree.Nodes {
+			if n.Role == input.RoleStepper && n.Label == "Qty" {
+				if n.Now != wantNow || n.Value != wantVal {
+					t.Fatalf("stepper AccessNode = Now:%v Value:%q, want Now:%v Value:%q", n.Now, n.Value, wantNow, wantVal)
+				}
+				return
+			}
+		}
+		t.Fatalf("stepper AccessNode not found in %+v", tree.Nodes)
+	}
+	assertStepper(10, "10")
+
+	// Update a child retained leaf Scope AND imperatively update ancestor Access in the same frame.
+	leafCol.Set(Hex(0xDC2626))
+	rowHandle.Access(Access{Role: input.RoleStepper, Label: "Qty", Value: "42", Now: 42})
+	now += dt
+	if _, err := v.StepFrame(dt, now); err != nil {
+		t.Fatalf("mixed update StepFrame: %v", err)
+	}
+	assertStepper(42, "42")
+
+	// Also verify pure imperative Access update outside scope build triggers emit.
+	rowHandle.Access(Access{Role: input.RoleStepper, Label: "Qty", Value: "77", Now: 77})
+	now += dt
+	if _, err := v.StepFrame(dt, now); err != nil {
+		t.Fatalf("imperative-only StepFrame: %v", err)
+	}
+	assertStepper(77, "77")
+}
