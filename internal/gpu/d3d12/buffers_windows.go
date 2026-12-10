@@ -263,6 +263,7 @@ type frameSlot struct {
 	brushes, gradStops, patches, dirtyRects, spans, chunks         gpuBuf
 	texSlotMap, texMetas, texTable                                 gpuBuf
 	cullCounts, cullOffsets, visAllIds, visOpqIds, indArgs         gpuBuf
+	texSlotClear                                                   []uint16
 }
 
 func (s *frameSlot) allBufs() [25]*gpuBuf {

@@ -983,6 +983,34 @@ func TestWaveAHardeningThreeWayParity(t *testing.T) {
 			bufM, bufV, bufS := renderThreeWay(t, "persp_near_"+modeName, mtlR, vkR, swR, sc, res, cullMode, W, H)
 			assertThreeWayBoxDiff(t, "persp_near_on_screen_"+modeName, bufM, bufV, bufS, W, 72, 92, 120, 124, 4)
 		})
+
+		t.Run("RotatedFlagOpaqueRectClippedAndUnclipped/"+modeName, func(t *testing.T) {
+			c, s := float32(math.Cos(0.45)), float32(math.Sin(0.45))
+			rotXF := scene.TransformGPUFrom2D(scene.Transform2D{c, s, -s, c, 96, 96}, 1, false)
+			sc := &scene.GPUScene{
+				LayoutWidth: W, LayoutHeight: H, Scale: 1,
+				SceneFlags: scene.SceneFlagHasAxisRectClips,
+				Transforms: []scene.TransformGPU{
+					scene.TransformGPUFrom2D(scene.IdentityTransform(), 1, false),
+					rotXF,
+				},
+				Clips: []scene.ClipNode{
+					{Rect: [4]float32{80, 24, 92, 144}, ParentIdx: scene.ClipNone, Flags: uint32(scene.ClipFlagAxisRect)},
+				},
+				Items: []scene.Item{
+					{Geom: [4]float32{0, 0, W, H}, Color0: [4]float32{0.08, 0.1, 0.12, 1}, Kind: scene.PackItemKind(scene.KindRect, 0, 0), ClipIdx: scene.ClipNone, XFFlags: scene.PackXFFlags(0, scene.FlagOpaqueRect)},
+					// Unclipped rotated rect with FlagOpaqueRect.
+					{Geom: [4]float32{-48, -28, 40, 56}, Color0: [4]float32{0.2, 0.75, 0.45, 1}, Kind: scene.PackItemKind(scene.KindRect, 0, 0), ClipIdx: scene.ClipNone, XFFlags: scene.PackXFFlags(1, scene.FlagOpaqueRect)},
+					// Axis-clipped rotated rect with FlagOpaqueRect (live gating must exclude Early-Z clamp and evaluate clip in Pass B).
+					{Geom: [4]float32{-10, -34, 68, 68}, Color0: [4]float32{0.92, 0.35, 0.25, 1}, Kind: scene.PackItemKind(scene.KindRect, 0, 0), ClipIdx: 0, XFFlags: scene.PackXFFlags(1, scene.FlagOpaqueRect)},
+				},
+				Spans: []scene.SpanDesc{{FirstItem: 0, ItemCount: 3, LayerOpIdx: -1, DepthBiasPassA: true}},
+			}
+			bufM, bufV, bufS := renderThreeWay(t, "rot_opaque_"+modeName, mtlR, vkR, swR, sc, res, cullMode, W, H)
+			assertThreeWayBoxDiff(t, "rot_unclipped_interior_"+modeName, bufM, bufV, bufS, W, 66, 80, 78, 92, 3)
+			assertThreeWayBoxDiff(t, "rot_clipped_interior_"+modeName, bufM, bufV, bufS, W, 108, 96, 130, 118, 3)
+			assertThreeWayBoxDiff(t, "rot_clipped_out_"+modeName, bufM, bufV, bufS, W, 176, 40, 188, 150, 3)
+		})
 	}
 
 	// 5. L0-04: Rapid Resize + external texture & custom PSO replacement under in-flight frames (0 validation errors).

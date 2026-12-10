@@ -66,6 +66,7 @@ type (
 		curveIndices, brushes, gradStops, patches, dirtyRects                                            vkBufferMem
 		spans, chunks, texSlotMap, texMetas, cullCounts                                                  vkBufferMem
 		cullOffsets, visAllIds, visOpqIds, indArgs                                                       vkBufferMem
+		texSlotClear                                                                                     []uint16
 	}
 )
 

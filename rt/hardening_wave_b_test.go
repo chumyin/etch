@@ -163,7 +163,7 @@ func TestWaveBS4DynamicScopeSuppressesSpeculativeClipAndOpaque(t *testing.T) {
 	enc.Begin(&snap, 1, 800, 600, 1, [4]float32{0, 0, 0, 1}, true)
 
 	enc.PushClipRect([4]float32{10, 10, 200, 200}, [4]float32{}, 0)
-	// Dynamic scope disables axis-clip collapse and FlagOpaqueRect.
+	// Dynamic scope boundary prevents collapsing/unwinding into an ancestor clip pushed at a shallower dynamicXFDepth.
 	enc.PushDynamicScope(true, false)
 	dynItem := enc.FillRect(geom.RectF{X: 20, Y: 20, W: 50, H: 50}, [4]float32{}, [4]float32{0.2, 0.3, 0.4, 1}, 0, scene.KindRect, scene.BucketUnified)
 	enc.PopDynamicScope(true, false)
@@ -175,11 +175,39 @@ func TestWaveBS4DynamicScopeSuppressesSpeculativeClipAndOpaque(t *testing.T) {
 	if snap.Scene.Items[dynItem.Slot].ClipIdx < 0 {
 		t.Fatalf("expected dynamic scope item to keep explicit ClipIdx, got %d", snap.Scene.Items[dynItem.Slot].ClipIdx)
 	}
-	if _, fl := scene.UnpackXFFlags(snap.Scene.Items[dynItem.Slot].XFFlags); fl&scene.FlagOpaqueRect != 0 {
-		t.Fatalf("expected dynamic scope item NOT to bake FlagOpaqueRect, flags=%v", fl)
+	if _, fl := scene.UnpackXFFlags(snap.Scene.Items[dynItem.Slot].XFFlags); fl&scene.FlagOpaqueRect == 0 {
+		t.Fatalf("expected dynamic scope opaque rect to preserve FlagOpaqueRect for live Early-Z gating, flags=%v", fl)
 	}
 	if snap.Scene.Items[stItem.Slot].ClipIdx != -1 {
 		t.Fatalf("expected static strictly-inside item to collapse ClipIdx=-1, got %d", snap.Scene.Items[stItem.Slot].ClipIdx)
+	}
+
+	// Same-xfIdx + same-dynXFDepth plain inner ClipRect inside a scroll transform unwinds to the outer world-space scroll clip.
+	enc.Begin(&snap, 2, 800, 600, 1, [4]float32{0, 0, 0, 1}, true)
+	scrollClip := enc.PushClipRect([4]float32{0, 0, 600, 500}, [4]float32{}, 0)
+	enc.PushLocalTransform2D(scene.IdentityTransform(), false)
+	enc.PushDynamicScope(true, false)
+	enc.PushClipRect([4]float32{10, 10, 400, 300}, [4]float32{}, 0)
+	innerRow := enc.FillRect(geom.RectF{X: 20, Y: 20, W: 200, H: 40}, [4]float32{}, [4]float32{0.1, 0.2, 0.3, 1}, 0, scene.KindRect, scene.BucketUnified)
+	enc.PopClip()
+	if snap.Scene.Items[innerRow.Slot].ClipIdx != scrollClip {
+		t.Fatalf("expected inner scroll-space row to unwind to outer world-space scrollClip=%d, got %d", scrollClip, snap.Scene.Items[innerRow.Slot].ClipIdx)
+	}
+	if _, fl := scene.UnpackXFFlags(snap.Scene.Items[innerRow.Slot].XFFlags); fl&scene.FlagOpaqueRect == 0 {
+		t.Fatalf("expected scroll-space row to preserve FlagOpaqueRect, flags=%v", fl)
+	}
+
+	// Never unwind past a rounded parent clip (Radii != 0).
+	roundClip := enc.PushClipRect([4]float32{10, 10, 400, 300}, [4]float32{12, 12, 12, 12}, uint32(scene.ClipFlagUniform))
+	enc.PushClipRect([4]float32{10, 10, 400, 300}, [4]float32{}, 0)
+	roundedRow := enc.FillRect(geom.RectF{X: 20, Y: 20, W: 200, H: 40}, [4]float32{}, [4]float32{0.1, 0.2, 0.3, 1}, 0, scene.KindRect, scene.BucketUnified)
+	enc.PopClip()
+	enc.PopClip()
+	enc.PopDynamicScope(true, false)
+	enc.PopTransform()
+	enc.PopClip()
+	if snap.Scene.Items[roundedRow.Slot].ClipIdx != roundClip {
+		t.Fatalf("expected row inside rounded card + plain clip to stop at roundClip=%d, got %d", roundClip, snap.Scene.Items[roundedRow.Slot].ClipIdx)
 	}
 }
 

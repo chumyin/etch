@@ -57,6 +57,7 @@ type (
 		items, bounds, xforms, clips, params, glyphInsts, glyphMetrics, curveShapes, curveSegs, curveBands, curveIndices                             umaBuffer
 		brushes, gradStops, patches, dirtyRects, spans, chunks, texSlotMap, texMetas, cullCounts, cullOffsets, visAllIds                             umaBuffer
 		visOpqIds, indArgs, texTable                                                                                                                 umaBuffer
+		texSlotClear                                                                                                                                 []uint16
 	}
 )
 

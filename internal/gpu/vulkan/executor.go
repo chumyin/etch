@@ -166,12 +166,12 @@ func (r *Renderer) Render(sc *scene.GPUScene, plan *gpu.RDGPlan, res gpu.Resourc
 	r.store.sweepEvicted(res.Images, res.Textures)
 	baseScale := max(r.scale, 1)
 	scale, vpW, vpH := posOr(sc.Scale, baseScale), posOr(sc.LayoutWidth, float32(r.width)/baseScale), posOr(sc.LayoutHeight, float32(r.height)/baseScale)
-	if slot.texSlotMap.ptr != nil && len(r.texSlotClear) > 0 {
+	if slot.texSlotMap.ptr != nil && len(slot.texSlotClear) > 0 {
 		sm := unsafe.Slice((*uint16)(slot.texSlotMap.ptr), 65536)
-		for _, k := range r.texSlotClear {
+		for _, k := range slot.texSlotClear {
 			sm[k] = 0
 		}
-		r.texSlotClear = r.texSlotClear[:0]
+		slot.texSlotClear = slot.texSlotClear[:0]
 	}
 	clear(r.boundTexs[:])
 	clear(r.texMetasHost[:])
@@ -751,7 +751,7 @@ func (r *Renderer) resolveSceneTextures(sc *scene.GPUScene, res gpu.Resources, s
 		r.nextMetaIdx++
 		r.texMetasHost[mIdx] = texMetaGPU{TexIdx: pushTex(tex.view), UVTexIdx: pushTex(texUV.view), Flags: tf, VTexIdx: pushTex(texV.view)}
 		if slotMap[pid] == 0 {
-			r.texSlotClear = append(r.texSlotClear, pid)
+			slot.texSlotClear = append(slot.texSlotClear, pid)
 		}
 		slotMap[pid] = [2]uint16{(slotMap[pid] & 0xFF00) | uint16(mIdx), (slotMap[pid] & 0x00FF) | (uint16(mIdx) << 8)}[bool2Int(isExt)]
 	}

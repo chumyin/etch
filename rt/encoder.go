@@ -25,6 +25,7 @@ type encoderSpanFrame struct {
 type clipMetaEntry struct {
 	axisRect   bool
 	xfIdx      uint16
+	dynXFDepth int
 	rect       [4]float32 // local-space rect at xfIdx (when axisRect == true)
 	parentIdx  int32
 	parentMeta int
@@ -393,7 +394,7 @@ func (e *Encoder) SetSegmentContext(xfIdx uint16, clipIdx int32, hasAxisClip boo
 	e.curClip = clipIdx
 	e.clipMeta = e.clipMeta[:0]
 	if hasAxisClip {
-		e.clipMeta = append(e.clipMeta, clipMetaEntry{axisRect: true, xfIdx: xfIdx, rect: axisClip, parentIdx: scene.ClipNone, parentMeta: -1})
+		e.clipMeta = append(e.clipMeta, clipMetaEntry{axisRect: true, xfIdx: xfIdx, dynXFDepth: e.dynamicXFDepth, rect: axisClip, parentIdx: scene.ClipNone, parentMeta: -1})
 	}
 }
 
@@ -411,7 +412,7 @@ func (e *Encoder) AxisClipSnap() (bool, [4]float32) {
 		return false, [4]float32{}
 	}
 	top := e.clipMeta[len(e.clipMeta)-1]
-	if !top.axisRect || top.xfIdx != e.curTransform {
+	if !top.axisRect || top.xfIdx != e.curTransform || top.parentIdx != scene.ClipNone {
 		return false, [4]float32{}
 	}
 	return true, top.rect
@@ -441,7 +442,7 @@ func (e *Encoder) BeginStandaloneSegment(snap *FrameSnapshot, w, h, scale float3
 		}
 	}
 	if axisRect {
-		e.clipMeta = append(e.clipMeta, clipMetaEntry{axisRect: true, xfIdx: e.curTransform, rect: axisClip, parentIdx: scene.ClipNone, parentMeta: -1})
+		e.clipMeta = append(e.clipMeta, clipMetaEntry{axisRect: true, xfIdx: e.curTransform, dynXFDepth: e.dynamicXFDepth, rect: axisClip, parentIdx: scene.ClipNone, parentMeta: -1})
 	}
 }
 
@@ -660,11 +661,10 @@ func (e *Encoder) PushClipRect(rect, radii [4]float32, flags uint32) int32 {
 	e.clipStack = append(e.clipStack, e.curClip)
 	parent := e.curClip
 	meta := clipMetaEntry{}
-	xfAligned := e.curTransform == 0 || (int(e.curTransform) < len(sc.Transforms) && sc.Transforms[e.curTransform].IsAxisAligned != 0 && sc.Transforms[e.curTransform].IsPersp == 0)
-	if e.dynamicXFDepth == 0 && e.dynamicClipDepth == 0 && xfAligned && radii == [4]float32{} && flags == 0 && isPixelAlignedClip(rect, sc.Scale) {
+	if e.dynamicClipDepth == 0 && radii == [4]float32{} && flags == 0 {
 		pMetaIdx := len(e.clipMeta) - 1
 		if e.curTransform == 0 {
-			if e.curClip == scene.ClipNone || (pMetaIdx >= 0 && e.clipMeta[pMetaIdx].axisRect && e.clipMeta[pMetaIdx].xfIdx == 0) {
+			if e.dynamicXFDepth == 0 && isPixelAlignedClip(rect, sc.Scale) && (e.curClip == scene.ClipNone || (pMetaIdx >= 0 && e.clipMeta[pMetaIdx].axisRect && e.clipMeta[pMetaIdx].xfIdx == 0 && e.clipMeta[pMetaIdx].dynXFDepth == 0)) {
 				r := rect
 				if e.curClip != scene.ClipNone {
 					pr := e.clipMeta[pMetaIdx].rect
@@ -674,12 +674,12 @@ func (e *Encoder) PushClipRect(rect, radii [4]float32, flags uint32) int32 {
 				}
 				rect, parent, flags = r, scene.ClipNone, uint32(scene.ClipFlagAxisRect)
 				sc.SceneFlags |= scene.SceneFlagHasAxisRectClips
-				meta = clipMetaEntry{axisRect: true, xfIdx: 0, rect: r, parentIdx: scene.ClipNone, parentMeta: -1}
+				meta = clipMetaEntry{axisRect: true, xfIdx: 0, dynXFDepth: 0, rect: r, parentIdx: scene.ClipNone, parentMeta: -1}
 			}
 		} else {
 			r := rect
 			parMeta := pMetaIdx
-			if pMetaIdx >= 0 && e.clipMeta[pMetaIdx].axisRect && e.clipMeta[pMetaIdx].xfIdx == e.curTransform {
+			if pMetaIdx >= 0 && e.clipMeta[pMetaIdx].axisRect && e.clipMeta[pMetaIdx].xfIdx == e.curTransform && e.clipMeta[pMetaIdx].dynXFDepth == e.dynamicXFDepth {
 				pr := e.clipMeta[pMetaIdx].rect
 				x0, y0 := max(r[0], pr[0]), max(r[1], pr[1])
 				x1, y1 := min(r[0]+r[2], pr[0]+pr[2]), min(r[1]+r[3], pr[1]+pr[3])
@@ -688,7 +688,7 @@ func (e *Encoder) PushClipRect(rect, radii [4]float32, flags uint32) int32 {
 				parMeta = e.clipMeta[pMetaIdx].parentMeta
 			}
 			rect = r
-			meta = clipMetaEntry{axisRect: true, xfIdx: e.curTransform, rect: r, parentIdx: parent, parentMeta: parMeta}
+			meta = clipMetaEntry{axisRect: true, xfIdx: e.curTransform, dynXFDepth: e.dynamicXFDepth, rect: r, parentIdx: parent, parentMeta: parMeta}
 		}
 	}
 	e.clipMeta = append(e.clipMeta, meta)
@@ -810,11 +810,11 @@ func (e *Encoder) PopLayer() {
 }
 
 func (e *Encoder) resolveClipForLocalBounds(localBounds [4]float32) (clipIdx int32, culled bool) {
-	if e.dynamicXFDepth > 0 || e.dynamicClipDepth > 0 {
+	if e.dynamicClipDepth > 0 {
 		return e.curClip, false
 	}
 	curClip, mi := e.curClip, len(e.clipMeta)-1
-	for curClip >= 0 && mi >= 0 && e.clipMeta[mi].axisRect && e.clipMeta[mi].xfIdx == e.curTransform {
+	for curClip >= 0 && mi >= 0 && e.clipMeta[mi].axisRect && e.clipMeta[mi].xfIdx == e.curTransform && e.clipMeta[mi].dynXFDepth == e.dynamicXFDepth {
 		cr := e.clipMeta[mi].rect
 		cx0, cy0, cx1, cy1 := cr[0], cr[1], cr[0]+cr[2], cr[1]+cr[3]
 		if localBounds[2] <= cx0 || localBounds[0] >= cx1 || localBounds[3] <= cy0 || localBounds[1] >= cy1 {
@@ -896,8 +896,8 @@ func (e *Encoder) FillRectBorder(r geom.RectF, radii [4]float32, color [4]float3
 func (e *Encoder) FillRectBorderFlags(r geom.RectF, radii [4]float32, color [4]float32, borderW float32, borderCol [4]float32, paramID scene.ParamID, kind scene.ItemKind, extraFlags scene.ItemFlags, psoBucket uint32) ItemHandle {
 	extra0, flags := PackRadii4(radii)
 	flags |= extraFlags
-	if e.dynamicXFDepth == 0 && e.dynamicClipDepth == 0 && borderW == 0 && extra0 == 0 && extraFlags == 0 && kind == scene.KindRect && paramID == 0 && e.snap != nil {
-		if n := len(e.clipMeta); n > 0 && e.curClip >= 0 && e.clipMeta[n-1].axisRect && e.clipMeta[n-1].xfIdx == e.curTransform {
+	if e.dynamicClipDepth == 0 && borderW == 0 && extra0 == 0 && extraFlags == 0 && kind == scene.KindRect && paramID == 0 && e.snap != nil {
+		if n := len(e.clipMeta); n > 0 && e.curClip >= 0 && e.clipMeta[n-1].axisRect && e.clipMeta[n-1].xfIdx == e.curTransform && e.clipMeta[n-1].dynXFDepth == e.dynamicXFDepth {
 			cr := e.clipMeta[n-1].rect
 			x0, y0 := max(r.X, float64(cr[0])), max(r.Y, float64(cr[1]))
 			x1, y1 := min(r.X+r.W, float64(cr[0]+cr[2])), min(r.Y+r.H, float64(cr[1]+cr[3]))
@@ -914,7 +914,7 @@ func (e *Encoder) FillRectBorderFlags(r geom.RectF, radii [4]float32, color [4]f
 	if borderW > 0 {
 		param = [4]float32{borderW, borderCol[0], borderCol[1], borderCol[2]}
 		aux = scene.PackBorderAlpha(borderCol[3])
-	} else if e.dynamicXFDepth == 0 && kind == scene.KindRect && color[3] >= 0.999 && flags&(scene.FlagParamColor|scene.FlagSquircle|scene.FlagBevel) == 0 && e.snap != nil && (e.curTransform == 0 || (int(e.curTransform) < len(e.snap.Scene.Transforms) && e.snap.Scene.Transforms[e.curTransform].IsAxisAligned != 0)) {
+	} else if kind == scene.KindRect && color[3] >= 0.999 && flags&(scene.FlagParamColor|scene.FlagSquircle|scene.FlagBevel) == 0 {
 		flags |= scene.FlagOpaqueRect
 	}
 	return e.EmitItem(kind, paramID, aux, scene.PackXFFlags(e.curTransform, flags), geom4, color, param, extra0, bounds, psoBucket)

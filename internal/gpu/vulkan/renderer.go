@@ -106,7 +106,6 @@ type (
 		targetPerGroup                                                                   []bool
 		targetROI                                                                        []geom.RectF
 		targetDst                                                                        []int32
-		texSlotClear                                                                     []uint16
 		boundTexs                                                                        [maxBoundTextures]vkImageView
 		texMetasHost                                                                     [64]texMetaGPU
 		dirtyHost                                                                        [][4]float32
@@ -479,6 +478,13 @@ func (r *Renderer) ResetSession() {
 		r.patchRing[i] = r.patchRing[i][:0]
 		r.dirtyItemRing[i] = r.dirtyItemRing[i][:0]
 		r.dirtyGlyphRing[i] = r.dirtyGlyphRing[i][:0]
+		if r.slots[i].texSlotMap.ptr != nil && len(r.slots[i].texSlotClear) > 0 {
+			sm := unsafe.Slice((*uint16)(r.slots[i].texSlotMap.ptr), 65536)
+			for _, k := range r.slots[i].texSlotClear {
+				sm[k] = 0
+			}
+			r.slots[i].texSlotClear = r.slots[i].texSlotClear[:0]
+		}
 	}
 	r.atlasSync.Reset()
 	if r.store != nil {
