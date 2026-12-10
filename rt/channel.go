@@ -417,6 +417,23 @@ func (b *ChannelBank) Animate(id ChannelID, target float32, spec AnimSpec) bool 
 	if s == nil {
 		return false
 	}
+	if s.kind == ChanScroll && s.scrollIdx > 0 {
+		sc := &b.scrolls[s.scrollIdx]
+		prev := sc.Offset
+		active := sc.AnimateTo(target)
+		s.active = sc.Active()
+		if sc.Offset != prev {
+			s.prevValue, s.value, s.dirty = prev, sc.Offset, true
+			b.publishSlot(slot)
+			b.markChanged(slot)
+		}
+		if s.active {
+			s.dirty = true
+			b.markChanged(slot)
+			b.markActive(slot)
+		}
+		return active || sc.Offset != prev
+	}
 	switch spec.Kind {
 	case ChanSpring:
 		s.kind = ChanSpring

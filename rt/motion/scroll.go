@@ -98,7 +98,26 @@ func (s *ScrollState) Configure(spec ScrollSpec) {
 	if !s.Bouncing && !s.Flinging && !s.WheelSmoothing {
 		s.Offset = clampF32(s.Offset, s.Spec.MinOffset, s.Spec.MaxOffset)
 		s.Target = s.Offset
+	} else if s.Bouncing {
+		s.Target = clampF32(s.Target, s.Spec.MinOffset, s.Spec.MaxOffset)
+		if math.Abs(float64(s.Target-s.Offset)) <= 0.25 {
+			s.Offset, s.Velocity, s.Bouncing = s.Target, 0, false
+		}
 	}
+}
+
+// AnimateTo smoothly springs Offset toward clamped target while preserving scroll state.
+func (s *ScrollState) AnimateTo(target float32) bool {
+	s.Spec = resolveScrollSpec(s.Spec)
+	prev := s.Offset
+	s.Target = clampF32(sanitizeFloat32(target), s.Spec.MinOffset, s.Spec.MaxOffset)
+	s.WheelSmoothing, s.Flinging = false, false
+	if math.Abs(float64(s.Target-s.Offset)) > 0.25 {
+		s.Bouncing = true
+		return true
+	}
+	s.Offset, s.Velocity, s.Bouncing = s.Target, 0, false
+	return s.Offset != prev
 }
 
 // ApplyWheel applies a scroll wheel/trackpad delta (in DIPs) at input phase, returning true if changed.

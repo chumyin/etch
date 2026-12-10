@@ -719,3 +719,24 @@ func TestConfigureScrollNoOpDoesNotRender(t *testing.T) {
 		t.Fatalf("expected IdleSkips=%d, got %d", skipsBefore+1, surf.IdleSkips)
 	}
 }
+
+func TestChanScrollAnimatePreservesScrollKindAndConfigureWheel(t *testing.T) {
+	bank := NewChannelBank()
+	ch := bank.Create(ChanScroll, 0)
+	bank.ConfigureScroll(ch, motion.ScrollSpec{MaxOffset: 1000, ViewportSize: 400})
+
+	if !bank.Animate(ch, 500, AnimSpec{Kind: ChanSpring, Spring: motion.SpringSpec{Stiffness: 320, Damping: 32, Mass: 1}}) {
+		t.Fatal("expected Animate on ChanScroll to return true")
+	}
+	bank.StepAll(100*time.Millisecond, false)
+	if v, ok := bank.Value(ch); !ok || v <= 0 {
+		t.Fatalf("expected ChanScroll Animate to advance offset, got %v (ok=%v)", v, ok)
+	}
+	bank.StepAll(2*time.Second, false)
+	if !bank.ConfigureScroll(ch, motion.ScrollSpec{MaxOffset: 10, ViewportSize: 400}) {
+		t.Fatal("expected ConfigureScroll after Animate on ChanScroll to clamp active offset (s.kind preserved)")
+	}
+	if !bank.ApplyWheel(ch, 20, true, input.ScrollPhaseChanged) {
+		t.Fatal("expected ApplyWheel after Animate on ChanScroll to succeed (s.kind preserved)")
+	}
+}
