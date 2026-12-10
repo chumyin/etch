@@ -65,16 +65,6 @@ type freeIDSlot struct {
 	id  atomic.Uint32
 }
 
-type nodeReadGeo struct {
-	hitGen    uint32
-	hitXF     uint16
-	hitBounds geom.RectF
-	hasHit    bool
-	accXF     uint16
-	accBounds geom.RectF
-	hasAcc    bool
-}
-
 type cmdQueue struct {
 	mu    sync.Mutex
 	buf   []chanCmd
@@ -172,10 +162,6 @@ type Surface struct {
 	cmdScratch   []chanCmd
 	cmdsDrained  atomic.Uint64
 
-	readMu   sync.RWMutex
-	readXFs  []scene.TransformGPU
-	readGeos map[uint64]nodeReadGeo
-
 	lastPtrValid bool
 	lastPtrX     float64
 	lastPtrY     float64
@@ -220,30 +206,18 @@ type Surface struct {
 	dirtyRender, forceRender, firstPresented bool
 	hasAccessFlushed, pendingAccessFlush     bool
 	accessBoundsDirty                        bool
-	pendingReadGeosDiff                      bool
 
 	FramesRendered  uint64
 	IdleSkips       uint64
 	DeviceLostCount uint64
 	LastStats       gpu.FrameStats
 
-	dev           *surfaceDevState
-	hasAnchorSnap atomic.Bool
-	anchorSnapMu  sync.RWMutex
-	anchorSnapBuf []resolvedAnchor
-	anchorSnapIdx map[uint64]int
+	dev       *surfaceDevState
+	anchorIdx map[uint64]int
 
 	dropTargetByNode   map[uint64]DropTargetDesc
-	readDropTargets    []DropTargetDesc
 	dropTargetHitsBuf  []hit.Region
 	internalDragActive atomic.Bool
-	dragFeedbackNode   atomic.Uint64
-	dragFeedbackOp     atomic.Uint32
-}
-
-type resolvedAnchor struct {
-	nodeID uint64
-	rect   geom.RectF
 }
 
 func physPixels(v, scale float32) int {
@@ -947,11 +921,11 @@ func (s *Surface) HandleEvent(ev input.SurfaceEvent, now time.Duration) input.Ev
 		input.PointerZoom, input.TouchDown, input.TouchMove, input.TouchUp, input.TouchCancel:
 		s.pushEvent(Event{Kind: EventKindInput, Input: ev})
 	case input.FileDragOver, input.FileDragLeave, input.FileDrop, input.DataDragOver, input.DataDragLeave, input.DataDrop:
-		return s.handleDragEventL1(ev)
+		out := s.handleDragEventL1(ev)
 		if wantInput {
-			s.recordProbeInput(ev, evStart, input.OutcomeHandled, 0, false, false, false, true)
+			s.recordProbeInput(ev, evStart, out, 0, false, false, false, true)
 		}
-		return input.OutcomeHandled
+		return out
 	case input.PointerScroll:
 		if ev.X == ev.X && ev.Y == ev.Y {
 			s.lastPtrX, s.lastPtrY, s.lastPtrValid = ev.X, ev.Y, true
@@ -972,6 +946,7 @@ func (s *Surface) HandleEvent(ev input.SurfaceEvent, now time.Duration) input.Ev
 			return input.OutcomeHandled
 		}
 		if res.NeedsL2 {
+			s.noteScrollFrame(now, ev.ScrollPhase)
 			s.pushEvent(Event{Kind: EventKindScroll, NodeID: res.ScrollTarget, NodeGen: res.ScrollGen, Input: ev, RouterRes: res})
 			if wantInput {
 				s.recordProbeInput(ev, evStart, input.OutcomeHandled, res.ScrollTarget, false, false, false, true)
@@ -1189,13 +1164,8 @@ func (s *Surface) StepFrame(dt, now time.Duration) (rendered bool, err error) {
 	if hadCommits || xfMutated {
 		s.accessBoundsDirty = true
 	}
-	s.publishAnchorSnap(hadCommits, xfMutated)
 
 	if !s.dirtyRender && !cmdChanged && !bankChanged && mutated == 0 && damage.W <= 0 && !s.forceRender {
-		if hadCommits || xfMutated || s.pendingReadGeosDiff {
-			s.syncReadState(s.pendingReadGeosDiff)
-			s.pendingReadGeosDiff = false
-		}
 		s.IdleSkips++
 		s.syncMotionHint(motionHint)
 		if animating {
@@ -1220,10 +1190,6 @@ func (s *Surface) StepFrame(dt, now time.Duration) (rendered bool, err error) {
 	if s.renderer != nil && s.curSnap != nil {
 		if s.hasConn.Load() {
 			if !s.firstPresented && !s.layoutMatchesSurface() {
-				if hadCommits || xfMutated || s.pendingReadGeosDiff {
-					s.syncReadState(s.pendingReadGeosDiff)
-					s.pendingReadGeosDiff = false
-				}
 				s.dirtyRender = true
 				s.requestFrameOnMain(s.requestUrgency())
 				s.pacerMu.Lock()
@@ -1246,10 +1212,6 @@ func (s *Surface) StepFrame(dt, now time.Duration) (rendered bool, err error) {
 	s.pacerMu.Unlock()
 	s.bank.RetireFrame()
 	s.recycleRetiredChannelIDs()
-	if hadCommits || xfMutated || s.pendingReadGeosDiff {
-		s.syncReadState(s.pendingReadGeosDiff)
-		s.pendingReadGeosDiff = false
-	}
 	var accessStart time.Time
 	if probeOn {
 		accessStart = time.Now()
@@ -1286,71 +1248,26 @@ func (s *Surface) layoutMatchesSurface() bool {
 		math.Abs(float64(s.workScene.Scale-s.scale)) <= 0.01
 }
 
-func (s *Surface) publishAnchorSnap(topologyChanged, xfMaybeChanged bool) {
-	anchors := s.workScene.Anchors
-	if len(anchors) == 0 {
-		if s.hasAnchorSnap.Load() {
-			s.anchorSnapMu.Lock()
-			s.anchorSnapBuf = s.anchorSnapBuf[:0]
-			clear(s.anchorSnapIdx)
-			s.hasAnchorSnap.Store(false)
-			s.anchorSnapMu.Unlock()
-		}
-		return
-	}
-	if !topologyChanged && s.hasAnchorSnap.Load() {
-		if !xfMaybeChanged {
-			return
-		}
-		anyAnchorXF := false
-		for _, a := range anchors {
-			if a.Visible && s.bank.XFWasMutated(a.XFIdx) {
-				anyAnchorXF = true
-				break
-			}
-		}
-		if !anyAnchorXF {
-			return
-		}
-	}
-	xfs := s.workScene.Transforms
-	s.anchorSnapMu.Lock()
-	s.anchorSnapBuf = s.anchorSnapBuf[:0]
-	if s.anchorSnapIdx == nil {
-		s.anchorSnapIdx = make(map[uint64]int, max(len(anchors), 8))
-	} else if topologyChanged {
-		clear(s.anchorSnapIdx)
-	}
-	for _, a := range anchors {
-		if a.Visible && int(a.XFIdx) < len(xfs) {
-			if pr, ok := scene.ProjectRectH(xfs[a.XFIdx], a.LocalRect); ok {
-				s.anchorSnapIdx[a.NodeID] = len(s.anchorSnapBuf)
-				s.anchorSnapBuf = append(s.anchorSnapBuf, resolvedAnchor{nodeID: a.NodeID, rect: pr})
-			}
-		}
-	}
-	s.hasAnchorSnap.Store(true)
-	s.anchorSnapMu.Unlock()
-}
-
 // ResolveAnchor projects nodeID's layout anchor through live L1 transforms into surface DIPs.
 func (s *Surface) ResolveAnchor(nodeID uint64) (geom.RectF, bool) {
 	if s == nil || nodeID == 0 {
 		return geom.RectF{}, false
 	}
-	if s.hasAnchorSnap.Load() {
-		s.anchorSnapMu.RLock()
-		if idx, ok := s.anchorSnapIdx[nodeID]; ok && idx < len(s.anchorSnapBuf) && s.anchorSnapBuf[idx].nodeID == nodeID {
-			r := s.anchorSnapBuf[idx].rect
-			s.anchorSnapMu.RUnlock()
-			return r, true
+	anchors := s.workScene.Anchors
+	xfs := s.workScene.Transforms
+	if idx, ok := s.anchorIdx[nodeID]; ok && idx < len(anchors) && anchors[idx].NodeID == nodeID {
+		a := anchors[idx]
+		if a.Visible && int(a.XFIdx) < len(xfs) {
+			return scene.ProjectRectH(xfs[a.XFIdx], a.LocalRect)
 		}
-		s.anchorSnapMu.RUnlock()
 		return geom.RectF{}, false
 	}
-	for _, a := range s.workScene.Anchors {
-		if a.NodeID == nodeID && a.Visible && int(a.XFIdx) < len(s.workScene.Transforms) {
-			return scene.ProjectRectH(s.workScene.Transforms[a.XFIdx], a.LocalRect)
+	for _, a := range anchors {
+		if a.NodeID == nodeID {
+			if a.Visible && int(a.XFIdx) < len(xfs) {
+				return scene.ProjectRectH(xfs[a.XFIdx], a.LocalRect)
+			}
+			return geom.RectF{}, false
 		}
 	}
 	return geom.RectF{}, false
@@ -1423,7 +1340,6 @@ func (s *Surface) consumeCommits() {
 	s.consumedBats = s.consumedBats[:0]
 	structDiff := false
 	dropsDiff := false
-	geosDiff := false
 	for _, b := range s.pendingBats {
 		if b == nil {
 			continue
@@ -1437,17 +1353,27 @@ func (s *Surface) consumeCommits() {
 		if res.DropTargetsChanged {
 			dropsDiff = true
 		}
-		if res.HitsChanged || res.AccessChanged || res.DropTargetsChanged {
-			geosDiff = true
-		}
 		if res.AnyChange {
 			s.dirtyRender = true
 		}
 		s.consumedBats = append(s.consumedBats, b)
 	}
-	s.pendingReadGeosDiff = s.pendingReadGeosDiff || geosDiff
 	clear(s.pendingBats)
 	s.pendingBats = s.pendingBats[:0]
+	if len(s.consumedBats) > 0 {
+		if len(s.workScene.Anchors) > 0 {
+			if s.anchorIdx == nil {
+				s.anchorIdx = make(map[uint64]int, max(len(s.workScene.Anchors), 8))
+			} else {
+				clear(s.anchorIdx)
+			}
+			for i, a := range s.workScene.Anchors {
+				s.anchorIdx[a.NodeID] = i
+			}
+		} else if len(s.anchorIdx) > 0 {
+			clear(s.anchorIdx)
+		}
+	}
 	if structDiff && s.curSnap != nil {
 		s.bank.InstallSnapshot(s.curSnap)
 		s.bank.ReapplyActiveLeases()
@@ -1743,116 +1669,43 @@ func (s *Surface) SetInternalDragActive(active bool) {
 	}
 }
 
-// SetDragOverFeedback caches L2's latest OnDragOver target and negotiated effect for L1.
-func (s *Surface) SetDragOverFeedback(target uint64, op transfer.Operation) {
-	if s == nil {
-		return
-	}
-	s.dragFeedbackNode.Store(target)
-	s.dragFeedbackOp.Store(uint32(op))
-}
-
-func (s *Surface) syncReadState(rebuildGeos bool) {
-	s.readMu.Lock()
-	if rebuildGeos {
-		if s.readGeos == nil {
-			s.readGeos = make(map[uint64]nodeReadGeo, 64)
-		} else {
-			clear(s.readGeos)
-		}
-		if s.access != nil {
-			s.access.ForEachGeo(func(id uint64, g AccessGeo) {
-				entry := s.readGeos[id]
-				entry.accXF, entry.accBounds, entry.hasAcc = g.XFIdx, g.Local, true
-				s.readGeos[id] = entry
-			})
-		}
-		if s.hitIdx != nil {
-			s.hitIdx.ForEachNodeGeo(func(id uint64, gen uint32, xf uint16, r geom.RectF) {
-				entry := s.readGeos[id]
-				entry.hitGen, entry.hitXF, entry.hitBounds, entry.hasHit = gen, xf, r, true
-				s.readGeos[id] = entry
-			})
-		}
-		s.readDropTargets = s.readDropTargets[:0]
-		for _, dt := range s.dropTargetByNode {
-			if dt.NodeID != 0 {
-				s.readDropTargets = append(s.readDropTargets, dt)
-			}
-		}
-		for i := 1; i < len(s.readDropTargets); i++ {
-			cur := s.readDropTargets[i]
-			j := i - 1
-			for j >= 0 && s.readDropTargets[j].NodeID < cur.NodeID {
-				s.readDropTargets[j+1] = s.readDropTargets[j]
-				j--
-			}
-			s.readDropTargets[j+1] = cur
-		}
-	}
-	n := len(s.workScene.Transforms)
-	if cap(s.readXFs) < n {
-		s.readXFs = make([]scene.TransformGPU, n)
-	}
-	s.readXFs = s.readXFs[:n]
-	copy(s.readXFs, s.workScene.Transforms)
-	s.readMu.Unlock()
-}
-
 // ProjectNodeRect transforms node-local bounds through live L1 transforms into surface DIPs.
 func (s *Surface) ProjectNodeRect(nodeID uint64, gen uint32, local geom.RectF) (geom.RectF, bool) {
 	if s == nil || nodeID == 0 {
 		return geom.RectF{}, false
 	}
-	s.readMu.RLock()
-	defer s.readMu.RUnlock()
-	g, ok := s.readGeos[nodeID]
-	if !ok {
-		return geom.RectF{}, false
-	}
-	if g.hasHit && (gen == 0 || g.hitGen == gen) {
-		xfLocal := geom.RectF{X: g.hitBounds.X + local.X, Y: g.hitBounds.Y + local.Y, W: local.W, H: local.H}
-		if int(g.hitXF) < len(s.readXFs) {
-			if pr, okP := scene.ProjectRectH(s.readXFs[g.hitXF], xfLocal); okP {
-				return pr, true
+	xfs := s.workScene.Transforms
+	if s.hitIdx != nil {
+		if reg, ok := s.hitIdx.Lookup(nodeID, gen); ok {
+			xfLocal := geom.RectF{X: reg.Bounds.X + local.X, Y: reg.Bounds.Y + local.Y, W: local.W, H: local.H}
+			if int(reg.XFIdx) < len(xfs) {
+				if pr, okP := scene.ProjectRectH(xfs[reg.XFIdx], xfLocal); okP {
+					return pr, true
+				}
 			}
+			return xfLocal, true
 		}
-		return xfLocal, true
 	}
-	if g.hasAcc {
-		xfLocal := geom.RectF{X: g.accBounds.X + local.X, Y: g.accBounds.Y + local.Y, W: local.W, H: local.H}
-		if int(g.accXF) < len(s.readXFs) {
-			if pr, okP := scene.ProjectRectH(s.readXFs[g.accXF], xfLocal); okP {
-				return pr, true
+	if s.access != nil {
+		if g, ok := s.access.LookupGeo(nodeID); ok {
+			xfLocal := geom.RectF{X: g.Local.X + local.X, Y: g.Local.Y + local.Y, W: local.W, H: local.H}
+			if int(g.XFIdx) < len(xfs) {
+				if pr, okP := scene.ProjectRectH(xfs[g.XFIdx], xfLocal); okP {
+					return pr, true
+				}
 			}
+			return xfLocal, true
 		}
-		return xfLocal, true
 	}
 	return geom.RectF{}, false
 }
 
 // WorldToLocalNode maps surface coordinates into nodeID's local coordinate space using live L1 transforms.
 func (s *Surface) WorldToLocalNode(nodeID uint64, wx, wy float64) (float64, float64, bool) {
-	if s == nil || nodeID == 0 || wx != wx || wy != wy {
+	if s == nil || nodeID == 0 || s.hitIdx == nil || wx != wx || wy != wy {
 		return 0, 0, false
 	}
-	s.readMu.RLock()
-	defer s.readMu.RUnlock()
-	g, ok := s.readGeos[nodeID]
-	if !ok || !g.hasHit {
-		return 0, 0, false
-	}
-	if len(s.readXFs) == 0 {
-		if g.hitXF == 0 {
-			return wx - g.hitBounds.X, wy - g.hitBounds.Y, true
-		}
-		return 0, 0, false
-	}
-	if int(g.hitXF) >= len(s.readXFs) || s.readXFs[g.hitXF].FrontFacing == 0 {
-		return 0, 0, false
-	}
-	lx, ly, okU := scene.UnprojectPoint(s.readXFs[g.hitXF], float32(wx), float32(wy))
-	return float64(lx) - g.hitBounds.X, float64(ly) - g.hitBounds.Y, okU
+	return s.hitIdx.WorldToLocal(nodeID, wx, wy, s.workScene.Transforms)
 }
 
 func dropTargetAccepts(desc DropTargetDesc, formats []transfer.Format, isLocal bool) bool {
@@ -1866,49 +1719,9 @@ func dropTargetAccepts(desc DropTargetDesc, formats []transfer.Format, isLocal b
 	return ok
 }
 
-// QueryDropTargets queries drop targets safely from any goroutine using the published read snapshot.
+// QueryDropTargets queries matching drop targets at (wx, wy) in front-to-back hit order.
 func (s *Surface) QueryDropTargets(wx, wy float64, formats []transfer.Format, isLocal bool, dst []DropHit) []DropHit {
-	out := dst[:0]
-	if s == nil || wx != wx || wy != wy {
-		return out
-	}
-	s.readMu.RLock()
-	defer s.readMu.RUnlock()
-	if len(s.readDropTargets) == 0 {
-		return out
-	}
-	for _, desc := range s.readDropTargets {
-		if !dropTargetAccepts(desc, formats, isLocal) {
-			continue
-		}
-		g, ok := s.readGeos[desc.NodeID]
-		if !ok || !g.hasHit || (desc.Gen != 0 && g.hitGen != desc.Gen) {
-			continue
-		}
-		lx, ly := wx-g.hitBounds.X, wy-g.hitBounds.Y
-		if len(s.readXFs) > 0 {
-			if int(g.hitXF) >= len(s.readXFs) || s.readXFs[g.hitXF].FrontFacing == 0 {
-				continue
-			}
-			px, py, okU := scene.UnprojectPoint(s.readXFs[g.hitXF], float32(wx), float32(wy))
-			if !okU {
-				continue
-			}
-			lx, ly = float64(px)-g.hitBounds.X, float64(py)-g.hitBounds.Y
-		} else if g.hitXF != 0 {
-			continue
-		}
-		if lx < 0 || ly < 0 || lx >= g.hitBounds.W || ly >= g.hitBounds.H {
-			continue
-		}
-		out = append(out, DropHit{
-			NodeID: desc.NodeID,
-			Gen:    desc.Gen,
-			LocalX: float32(lx),
-			LocalY: float32(ly),
-		})
-	}
-	return out
+	return s.HitDropTargets(wx, wy, formats, isLocal, dst)
 }
 
 // HitDropTargets queries live L1 hit geometry at (wx, wy) and returns matching DropHits front-to-back.
@@ -1946,13 +1759,7 @@ func (s *Surface) HitDropTargets(wx, wy float64, formats []transfer.Format, isLo
 
 func (s *Surface) handleDragEventL1(ev input.SurfaceEvent) input.EventOutcome {
 	if ev.Kind == input.DataDragLeave || ev.Kind == input.FileDragLeave {
-		s.SetDragOverFeedback(0, transfer.None)
-		outEv := Event{Kind: EventKindInput, Input: ev}
-		if ev.Drag != nil {
-			dragCopy := *ev.Drag
-			outEv.Input.Drag = &dragCopy
-		}
-		s.pushEvent(outEv)
+		s.pushEvent(Event{Kind: EventKindInput, Input: ev})
 		return input.OutcomeHandled
 	}
 
@@ -1983,16 +1790,7 @@ func (s *Surface) handleDragEventL1(ev input.SurfaceEvent) input.EventOutcome {
 	if len(hits) > 0 {
 		desc := s.dropTargetByNode[hits[0].NodeID]
 		srcOps := offered.Operations.Allowed()
-		var op transfer.Operation
-		if s.dragFeedbackNode.Load() == hits[0].NodeID {
-			fb := transfer.Operation(s.dragFeedbackOp.Load())
-			if fb&srcOps != 0 {
-				op = fb & srcOps
-			}
-		}
-		if op == transfer.None {
-			op = transfer.Negotiate(srcOps, transfer.None, offered.Suggested)
-		}
+		op := transfer.Negotiate(srcOps, transfer.None, offered.Suggested)
 		if ev.Drag != nil {
 			ev.Drag.Resolved = true
 			ev.Drag.Operation = op
@@ -2010,20 +1808,15 @@ func (s *Surface) handleDragEventL1(ev input.SurfaceEvent) input.EventOutcome {
 				}
 				ev.Drag.Formats = matched
 			}
-			dragCopy := *ev.Drag
-			outEv.Input.Drag = &dragCopy
 		}
 		s.pushEvent(outEv)
 		return input.OutcomeHandled
 	}
 
-	s.SetDragOverFeedback(0, transfer.None)
 	if ev.Drag != nil {
 		ev.Drag.Resolved = true
 		ev.Drag.Operation = transfer.None
 		ev.Drag.Formats = nil
-		dragCopy := *ev.Drag
-		outEv.Input.Drag = &dragCopy
 	}
 	s.pushEvent(outEv)
 	return input.OutcomeIgnored

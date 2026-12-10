@@ -264,3 +264,83 @@ func TestSyncTransformedDropTargetAndLiveIME(t *testing.T) {
 		t.Fatalf("transformed drop local coords=(%d,%d) overs=%d, want (25,25)", dropLocalX.Load(), dropLocalY.Load(), dragOvers.Load())
 	}
 }
+
+func TestSyncL2OutcomesAndCustomScrollPacing(t *testing.T) {
+	sr := software.NewRenderer(320, 240, 1)
+	defer sr.Destroy()
+
+	var scrollEvents atomic.Int32
+	var boxRef *Ref
+	imeClient := &testSyncIMEClient{text: "hi"}
+	v := NewHeadlessView(sr, 320, 240, 1, func(c *Ctx) {
+		if boxRef == nil {
+			boxRef = UseRef(c)
+		}
+		Box(c).Size(Px(320), Px(240)).
+			Ref(boxRef).
+			Focusable().
+			TextInput(TextInputOpts{Client: imeClient}).
+			Input(Input{
+				OnKeyDown: func(ev *InputEvent) {
+					if ev.Key == input.KeyEnter {
+						ev.StopPropagation()
+					}
+				},
+				OnCommandEnabled: func(ev *InputEvent) {
+					if ev.Text == "copy" {
+						ev.StopPropagation()
+					}
+				},
+				OnScroll: func(ev *InputEvent) {
+					scrollEvents.Add(1)
+					ev.StopPropagation()
+				},
+			})
+	}, ViewOptions{})
+	defer v.Detach()
+
+	var wakes atomic.Int32
+	v.Surface().SetWakeFunc(func() { wakes.Add(1) })
+	if _, err := v.StepFrame(8*time.Millisecond, 8*time.Millisecond); err != nil {
+		t.Fatalf("StepFrame 1: %v", err)
+	}
+
+	// Unfocused / no text input active: unhandled KeyZ returns OutcomeIgnored.
+	if out := v.DispatchEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyZ}); out != input.OutcomeIgnored {
+		t.Fatalf("unfocused unhandled KeyZ = %v, want OutcomeIgnored", out)
+	}
+
+	// Focus node with TextInput: printable unhandled KeyZ returns OutcomeTextInput; Return (handled) returns OutcomeHandled.
+	boxRef.Focus()
+	v.resolvePendingFocusAndScroll()
+	v.SyncTextInput()
+	if out := v.DispatchEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyZ}); out != input.OutcomeTextInput {
+		t.Fatalf("focused printable KeyZ = %v, want OutcomeTextInput", out)
+	}
+	if out := v.DispatchEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyEnter}); out != input.OutcomeHandled {
+		t.Fatalf("focused handled KeyReturn = %v, want OutcomeHandled", out)
+	}
+	if out := v.DispatchEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyLeft}); out != input.OutcomeIgnored {
+		t.Fatalf("focused unhandled KeyLeft = %v, want OutcomeIgnored", out)
+	}
+
+	// SurfaceCommandEnabled returns exact L2 handled state.
+	if out := v.DispatchEvent(input.SurfaceEvent{Kind: input.SurfaceCommandEnabled, Text: "copy"}); out != input.OutcomeHandled {
+		t.Fatalf("SurfaceCommandEnabled(copy) = %v, want OutcomeHandled", out)
+	}
+	if out := v.DispatchEvent(input.SurfaceEvent{Kind: input.SurfaceCommandEnabled, Text: "paste"}); out != input.OutcomeIgnored {
+		t.Fatalf("SurfaceCommandEnabled(paste) = %v, want OutcomeIgnored", out)
+	}
+
+	// Custom L2 OnScroll must trigger Surface scroll gesture pacing + wake.
+	wakesBefore := wakes.Load()
+	outScroll := v.DispatchEvent(input.SurfaceEvent{
+		Kind: input.PointerScroll, X: 50, Y: 50, DY: 12, Precise: true, ScrollPhase: input.ScrollPhaseChanged,
+	})
+	if outScroll != input.OutcomeHandled || scrollEvents.Load() != 1 {
+		t.Fatalf("custom OnScroll out=%v count=%d, want OutcomeHandled/1", outScroll, scrollEvents.Load())
+	}
+	if wakes.Load() <= wakesBefore {
+		t.Fatalf("expected custom L2 OnScroll to request frame wake (wakes %d -> %d)", wakesBefore, wakes.Load())
+	}
+}

@@ -141,33 +141,35 @@ func (v *View) resolveEventTarget(raw uint64, gen uint32, lh hit.RouterResult) N
 	return 0
 }
 
-func (v *View) handleL1Event(e rt.Event) {
+func (v *View) handleL1Event(e rt.Event) input.EventOutcome {
 	if v == nil || v.detached.Load() {
-		return
+		return input.OutcomeIgnored
 	}
 	v.syncPortalStack()
 	ev, lh := e.Input, e.RouterRes
 	switch e.Kind {
 	case rt.EventKindModalDismiss:
 		v.dismissModalByID(NodeID(e.NodeID))
-		return
+		return input.OutcomeHandled
 	case rt.EventKindClick:
 		v.handlePointerUpEvent(ev, lh, v.resolveLiveNode(e.NodeID, e.NodeGen), e.DropHits[:e.DropHitCount])
-		return
+		return input.OutcomeHandled
 	case rt.EventKindScroll:
-		v.handleScrollEvent(ev, lh, v.resolveLiveNode(e.NodeID, e.NodeGen))
-		return
+		if v.handleScrollEvent(ev, lh, v.resolveLiveNode(e.NodeID, e.NodeGen)) {
+			return input.OutcomeHandled
+		}
+		return input.OutcomeIgnored
 	case rt.EventKindHover:
 		v.updatePointerHover(v.resolveEventTarget(e.NodeID, e.NodeGen, lh), ev)
-		return
+		return input.OutcomeHandled
 	case rt.EventKindFocus:
 		if target := v.resolveLiveNode(e.NodeID, e.NodeGen); target != 0 {
 			v.setFocusedNode(target, FocusOpts{Quiet: true, PreventScroll: true}, false)
 		}
-		return
+		return input.OutcomeHandled
 	case rt.EventKindChannelSettled:
 		v.onChannelSettled(e.Channel)
-		return
+		return input.OutcomeHandled
 	}
 	suppress := v.suppressNextTextInput
 	v.suppressNextTextInput = false
@@ -175,11 +177,11 @@ func (v *View) handleL1Event(e rt.Event) {
 	case input.PointerMove:
 		v.lastPointerX, v.lastPointerY, v.hasPointerPos = float32(ev.X), float32(ev.Y), true
 		if v.maybeStartDragOnMove(ev, e.DropHits[:e.DropHitCount]) {
-			return
+			return input.OutcomeHandled
 		}
 		if v.activeDrag.state.Active {
 			v.stepInternalDrag(ev, false, e.DropHits[:e.DropHitCount])
-			return
+			return input.OutcomeHandled
 		}
 		var routerCap NodeID
 		if v.surf != nil && v.surf.Router() != nil {
@@ -190,7 +192,9 @@ func (v *View) handleL1Event(e rt.Event) {
 			target = v.resolveEventTarget(e.NodeID, e.NodeGen, lh)
 			v.updatePointerHover(target, ev)
 		}
-		v.dispatchInputPath(target, ev, false)
+		if handled, prevented := v.dispatchInputPath(target, ev, false); handled || prevented {
+			return input.OutcomeHandled
+		}
 	case input.PointerLeave:
 		v.hasPointerPos = false
 		v.updatePointerHover(0, ev)
@@ -198,7 +202,7 @@ func (v *View) handleL1Event(e rt.Event) {
 		v.lastPointerX, v.lastPointerY, v.hasPointerPos = float32(ev.X), float32(ev.Y), true
 		target := v.resolveEventTarget(e.NodeID, e.NodeGen, lh)
 		if ev.Button == 0 && v.maybeDismissTopPortalOutside(ev, lh, target) {
-			return
+			return input.OutcomeHandled
 		}
 		v.pressedChain = v.pressedChain[:0]
 		for cur := target; ev.Button == 0 && cur != 0 && v.nodeAlive(cur); cur = v.hdr(cur).Parent {
@@ -208,12 +212,16 @@ func (v *View) handleL1Event(e rt.Event) {
 		if ev.Button == 0 && !prevented {
 			v.handlePointerDownFocus(target)
 			if !handled && v.tryWindowDragOnPointerDown(target, ev.Clicks) {
-				return
+				return input.OutcomeHandled
 			}
 			v.armPendingDrag(target, ev)
 		}
+		if handled || prevented {
+			return input.OutcomeHandled
+		}
 	case input.PointerUp:
 		v.handlePointerUpEvent(ev, lh, 0, e.DropHits[:e.DropHitCount])
+		return input.OutcomeHandled
 	case input.PointerCancel, input.SurfaceBlur:
 		v.pressedChain = v.pressedChain[:0]
 		capTarget := v.capturedNodeID()
@@ -223,7 +231,7 @@ func (v *View) handleL1Event(e rt.Event) {
 		}
 		if ev.Kind == input.PointerCancel {
 			v.dispatchInputPath(cmp.Or(capTarget, v.resolveEventTarget(0, 0, lh)), ev, false)
-			return
+			return input.OutcomeHandled
 		}
 		v.hasPointerPos = false
 		v.clearPendingDrag()
@@ -233,40 +241,68 @@ func (v *View) handleL1Event(e rt.Event) {
 			v.syncTextInput()
 		}
 	case input.PointerScroll:
-		v.handleScrollEvent(ev, lh, v.resolveLiveNode(e.NodeID, e.NodeGen))
+		if v.handleScrollEvent(ev, lh, v.resolveLiveNode(e.NodeID, e.NodeGen)) {
+			return input.OutcomeHandled
+		}
 	case input.PointerLookUp:
-		v.dispatchInputPath(v.resolveEventTarget(e.NodeID, e.NodeGen, lh), ev, false)
+		if handled, prevented := v.dispatchInputPath(v.resolveEventTarget(e.NodeID, e.NodeGen, lh), ev, false); handled || prevented {
+			return input.OutcomeHandled
+		}
 	case input.KeyPressed:
 		target := v.defaultKeyTarget()
 		if ev.Key == input.KeyEscape {
 			if v.activeDrag.state.Active {
 				v.cancelActiveDrag(true)
-				return
+				return input.OutcomeHandled
 			}
 			if v.dismissTopPortalAboveTargetOnEscape(target) {
-				return
+				return input.OutcomeHandled
 			}
 		}
 		if handled, _ := v.dispatchInputPath(target, ev, false); handled {
 			v.suppressNextTextInput = keyMayProduceTextInput(ev)
-		} else if ev.Key == input.KeyTab && v.handleTabNavigation(ev.Mods&input.ModShift != 0) {
-			return
-		} else if ev.Key == input.KeyEscape {
-			v.dismissTopPortalOnEscape()
+			return input.OutcomeHandled
 		}
-	case input.KeyReleased, input.SurfaceCommand, input.SurfaceCommandEnabled, input.TextInput:
-		if !(ev.Kind == input.TextInput && suppress && !ev.Replace) {
-			if _, prevented := v.dispatchInputPath(v.defaultKeyTarget(), ev, false); ev.Kind == input.TextInput && !prevented {
-				v.handleTextInputIME(ev)
+		if ev.Key == input.KeyTab && v.handleTabNavigation(ev.Mods&input.ModShift != 0) {
+			return input.OutcomeHandled
+		}
+		if ev.Key == input.KeyEscape && v.dismissTopPortalOnEscape() {
+			return input.OutcomeHandled
+		}
+		if v.imeActive && keyMayProduceTextInput(ev) {
+			return input.OutcomeTextInput
+		}
+		return input.OutcomeIgnored
+	case input.SurfaceCommand, input.SurfaceCommandEnabled:
+		if handled, _ := v.dispatchInputPath(v.defaultKeyTarget(), ev, false); handled {
+			return input.OutcomeHandled
+		}
+		return input.OutcomeIgnored
+	case input.KeyReleased:
+		if handled, _ := v.dispatchInputPath(v.defaultKeyTarget(), ev, false); handled {
+			return input.OutcomeHandled
+		}
+	case input.TextInput:
+		if !(suppress && !ev.Replace) {
+			handled, prevented := v.dispatchInputPath(v.defaultKeyTarget(), ev, false)
+			if !prevented && v.handleTextInputIME(ev) {
+				return input.OutcomeHandled
+			}
+			if handled || prevented {
+				return input.OutcomeHandled
 			}
 		}
 	case input.TextComposition:
-		v.handleTextCompositionIME(ev)
+		if v.handleTextCompositionIME(ev) {
+			return input.OutcomeHandled
+		}
 	case input.AccessAction:
 		v.handleAccessAction(ev)
+		return input.OutcomeHandled
 	case input.DataDragOver, input.DataDragLeave, input.DataDrop, input.FileDragOver, input.FileDragLeave, input.FileDrop:
-		v.handleExternalDragEvent(ev, e.DropHits[:e.DropHitCount])
+		return v.handleExternalDragEvent(ev, e.DropHits[:e.DropHitCount])
 	}
+	return input.OutcomeIgnored
 }
 
 func (v *View) tryWindowDragOnPointerDown(target NodeID, clicks int) bool {
@@ -322,14 +358,20 @@ func (v *View) handlePointerUpEvent(ev input.SurfaceEvent, lh hit.RouterResult, 
 	}
 }
 
-func (v *View) handleScrollEvent(ev input.SurfaceEvent, lh hit.RouterResult, target NodeID) {
-	if !lh.ScrollHandled {
-		if target = cmp.Or(target, v.resolveEventTarget(0, 0, lh)); target != 0 {
-			if _, prevented := v.dispatchInputPath(target, ev, false); !prevented {
-				v.applyScrollFallback(cmp.Or(v.resolveLiveNode(lh.ScrollTarget, lh.ScrollGen), target), ev)
+func (v *View) handleScrollEvent(ev input.SurfaceEvent, lh hit.RouterResult, target NodeID) bool {
+	if lh.ScrollHandled {
+		return true
+	}
+	if target = cmp.Or(target, v.resolveEventTarget(0, 0, lh)); target != 0 {
+		handled, prevented := v.dispatchInputPath(target, ev, false)
+		if !prevented {
+			if v.applyScrollFallback(cmp.Or(v.resolveLiveNode(lh.ScrollTarget, lh.ScrollGen), target), ev) {
+				return true
 			}
 		}
+		return handled || prevented
 	}
+	return false
 }
 
 func (v *View) resolveClickAncestor(down, up NodeID, ev input.SurfaceEvent, lh hit.RouterResult) NodeID {

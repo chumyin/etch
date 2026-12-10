@@ -719,18 +719,31 @@ func (v *View) DispatchEvent(ev input.SurfaceEvent) input.EventOutcome {
 		return input.OutcomeHandled
 	}
 	out := v.surf.HandleEvent(ev, now)
-	v.drainSurfaceEvents()
+	l2Out, hasL2 := v.drainSurfaceEvents()
+	if hasL2 {
+		switch ev.Kind {
+		case input.KeyPressed, input.SurfaceCommand, input.SurfaceCommandEnabled,
+			input.DataDragOver, input.DataDrop, input.FileDragOver, input.FileDrop:
+			return l2Out
+		}
+	}
 	return out
 }
 
-func (v *View) drainSurfaceEvents() {
+func (v *View) drainSurfaceEvents() (input.EventOutcome, bool) {
 	if v.surf == nil {
-		return
+		return input.OutcomeIgnored, false
 	}
 	v.eventScratch = v.eventScratch[:0]
 	v.surfEventScratch = v.surf.DrainEvents(v.surfEventScratch[:0])
+	lastOut := input.OutcomeIgnored
+	hasOut := false
 	for _, e := range v.surfEventScratch {
-		v.handleL1Event(e)
+		eo := v.handleL1Event(e)
+		if e.Kind != rt.EventKindChannelSettled {
+			lastOut = eo
+			hasOut = true
+		}
 	}
 	clear(v.surfEventScratch)
 	v.surfEventScratch = v.surfEventScratch[:0]
@@ -739,6 +752,7 @@ func (v *View) drainSurfaceEvents() {
 		v.onViewportNeed(need)
 	}
 	v.vpNeedScratch = v.vpNeedScratch[:0]
+	return lastOut, hasOut
 }
 
 func (v *View) markBuildDirty() {

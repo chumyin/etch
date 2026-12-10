@@ -264,7 +264,6 @@ func (v *View) endActiveDrag(res transfer.Result, cancelNative bool) {
 	}
 	if v.surf != nil {
 		v.surf.SetInternalDragActive(false)
-		v.surf.SetDragOverFeedback(0, transfer.None)
 	}
 	if cancelNative && v.activeDrag.state.Payload.Native {
 		v.eachSurface(func(s any) {
@@ -286,9 +285,6 @@ func (v *View) endActiveDrag(res transfer.Result, cancelNative bool) {
 
 func (v *View) handleExternalDragEvent(ev input.SurfaceEvent, dropHits []rt.DropHit) input.EventOutcome {
 	if ev.Kind == input.DataDragLeave || ev.Kind == input.FileDragLeave {
-		if v.surf != nil {
-			v.surf.SetDragOverFeedback(0, transfer.None)
-		}
 		if v.osDropTarget != 0 {
 			_, _ = v.negotiateDrop(&v.osDropTarget, 0, nil, false)
 			return input.OutcomeHandled
@@ -322,15 +318,12 @@ func (v *View) handleExternalDragEvent(ev input.SurfaceEvent, dropHits []rt.Drop
 		}
 	}
 	eff, ok := v.negotiateDrop(&v.osDropTarget, target, &de, isDrop)
-	if v.surf != nil {
-		if isDrop || target == 0 {
-			v.surf.SetDragOverFeedback(0, transfer.None)
-		} else {
-			v.surf.SetDragOverFeedback(uint64(target), eff)
-		}
-	}
 	if isData {
 		ev.Drag.Operation, ev.Drag.Resolved = eff, true
+		if target == 0 || !ok {
+			ev.Drag.Formats = nil
+			return input.OutcomeIgnored
+		}
 		return input.OutcomeHandled
 	}
 	if ok {

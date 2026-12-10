@@ -408,7 +408,7 @@ func TestWaveBC3LosslessQueuesFreeIDsDualScrollAndConcurrentRead(t *testing.T) {
 		t.Fatalf("expected diagonal scroll to mutate ScrollChY, got %v ok=%v", vy, okY)
 	}
 
-	// 4. Concurrent ProjectNodeRect / WorldToLocalNode + freeIDs churn under -race.
+	// 4. Concurrent freeIDs churn vs synchronous ProjectNodeRect / WorldToLocalNode + StepFrame under -race.
 	var wg sync.WaitGroup
 	wg.Add(2)
 	go func() {
@@ -416,14 +416,14 @@ func TestWaveBC3LosslessQueuesFreeIDsDualScrollAndConcurrentRead(t *testing.T) {
 		for i := range 200 {
 			c := surf.CreateChannel(ChanConst, float32(i))
 			surf.ReleaseChannel(c)
-			_, _ = surf.ProjectNodeRect(7, 1, geom.RectF{W: 10, H: 10})
-			_, _, _ = surf.WorldToLocalNode(7, 20, 30)
 		}
 	}()
 	go func() {
 		defer wg.Done()
 		for i := range 20 {
 			surf.StepFrame(8*time.Millisecond, time.Duration(80+i*8)*time.Millisecond)
+			_, _ = surf.ProjectNodeRect(7, 1, geom.RectF{W: 10, H: 10})
+			_, _, _ = surf.WorldToLocalNode(7, 20, 30)
 		}
 	}()
 	wg.Wait()
