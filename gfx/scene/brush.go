@@ -405,3 +405,58 @@ func SRGBToOklabPremul(r, g, b, a float32) [4]float32 {
 	B := 0.0259040371*l + 0.7827717662*m - 0.8086757660*s
 	return [4]float32{float32(L), float32(A), float32(B), a}
 }
+
+// OklabPremulLerp interpolates two premultiplied sRGB colors a, b in perceptual Oklab space.
+func OklabPremulLerp(a, b [4]float32, t float32) [4]float32 {
+	if t <= 0 {
+		return a
+	}
+	if t >= 1 {
+		return b
+	}
+	unpremul := func(p [4]float32) (float32, float32, float32, float32) {
+		if p[3] <= 1e-6 {
+			return 0, 0, 0, 0
+		}
+		inv := 1 / p[3]
+		return min(max(p[0]*inv, 0), 1), min(max(p[1]*inv, 0), 1), min(max(p[2]*inv, 0), 1), p[3]
+	}
+	ra, ga, ba, aa := unpremul(a)
+	rb, gb, bb, ab := unpremul(b)
+	if aa <= 1e-6 {
+		ra, ga, ba = rb, gb, bb
+	} else if ab <= 1e-6 {
+		rb, gb, bb = ra, ga, ba
+	}
+	oa := SRGBToOklabPremul(ra, ga, ba, aa)
+	ob := SRGBToOklabPremul(rb, gb, bb, ab)
+	L := float64(oa[0] + (ob[0]-oa[0])*t)
+	A := float64(oa[1] + (ob[1]-oa[1])*t)
+	B := float64(oa[2] + (ob[2]-oa[2])*t)
+	alpha := aa + (ab-aa)*t
+	if alpha <= 1e-6 {
+		return [4]float32{}
+	}
+	l_ := L + 0.3963377774*A + 0.2158037573*B
+	m_ := L - 0.1055613458*A - 0.0638541728*B
+	s_ := L - 0.0894841775*A - 1.2914855480*B
+	l := l_ * l_ * l_
+	m := m_ * m_ * m_
+	s := s_ * s_ * s_
+	lr := +4.0767416621*l - 3.3077115913*m + 0.2309699292*s
+	lg := -1.2684380046*l + 2.6097574011*m - 0.3413193965*s
+	lb := -0.0041960863*l - 0.7034186147*m + 1.7076147010*s
+	toSRGB := func(lin float64) float32 {
+		if lin <= 0 {
+			return 0
+		}
+		if lin >= 1 {
+			return 1
+		}
+		if lin <= 0.0031308 {
+			return float32(12.92 * lin)
+		}
+		return float32(1.055*math.Pow(lin, 1.0/2.4) - 0.055)
+	}
+	return [4]float32{toSRGB(lr) * alpha, toSRGB(lg) * alpha, toSRGB(lb) * alpha, alpha}
+}

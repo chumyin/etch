@@ -233,6 +233,7 @@ type Surface struct {
 	anchorSnapIdx map[uint64]int
 
 	dropTargetByNode   map[uint64]DropTargetDesc
+	readDropTargets    []DropTargetDesc
 	dropTargetHitsBuf  []hit.Region
 	internalDragActive atomic.Bool
 	dragFeedbackNode   atomic.Uint64
@@ -994,7 +995,9 @@ func (s *Surface) HandleEvent(ev input.SurfaceEvent, now time.Duration) input.Ev
 			s.SetCursor(res.Cursor)
 		}
 		internalDrag := s.internalDragActive.Load() && (ev.Kind == input.PointerMove || ev.Kind == input.PointerUp)
-		if res.ClickedNode != 0 || res.PressChanged || res.DismissedModal != 0 || res.NeedsL2 || internalDrag || ev.Kind == input.PointerDown || ev.Kind == input.PointerUp {
+		attachDropHits := (internalDrag || res.DragExceeded || (ev.Buttons&1 != 0 && len(s.dropTargetByNode) > 0)) &&
+			(ev.Kind == input.PointerMove || ev.Kind == input.PointerUp)
+		if res.ClickedNode != 0 || res.PressChanged || res.DismissedModal != 0 || res.NeedsL2 || internalDrag || res.DragExceeded || ev.Kind == input.PointerDown || ev.Kind == input.PointerUp {
 			kind, nid, ngen := EventKindInput, res.Hit.NodeID, res.Hit.Gen
 			if res.ClickedNode != 0 {
 				kind, nid, ngen = EventKindClick, res.ClickedNode, res.ClickedGen
@@ -1002,7 +1005,7 @@ func (s *Surface) HandleEvent(ev input.SurfaceEvent, now time.Duration) input.Ev
 				kind, nid, ngen = EventKindModalDismiss, res.DismissedModal, 0
 			}
 			outEv := Event{Kind: kind, NodeID: nid, NodeGen: ngen, Input: ev, RouterRes: res}
-			if internalDrag {
+			if attachDropHits {
 				var hitsTmp [4]DropHit
 				hits := s.HitDropTargets(ev.X, ev.Y, nil, true, hitsTmp[:0])
 				outEv.DropHitCount = uint8(min(len(hits), len(outEv.DropHits)))
@@ -1010,7 +1013,7 @@ func (s *Surface) HandleEvent(ev input.SurfaceEvent, now time.Duration) input.Ev
 			}
 			s.pushEvent(outEv)
 		}
-		if res.HasHit || res.HoverChanged || res.PressChanged || res.FocusChanged || res.CursorChanged || res.NeedsL2 || res.ClickedNode != 0 || internalDrag {
+		if res.HasHit || res.HoverChanged || res.PressChanged || res.FocusChanged || res.CursorChanged || res.NeedsL2 || res.ClickedNode != 0 || internalDrag || res.DragExceeded {
 			if wantInput {
 				s.recordProbeInput(ev, evStart, input.OutcomeHandled, res.Hit.NodeID, res.HoverChanged, res.PressChanged, res.FocusChanged, res.NeedsL2)
 			}
@@ -1748,6 +1751,21 @@ func (s *Surface) syncReadState(rebuildGeos bool) {
 				s.readGeos[id] = entry
 			})
 		}
+		s.readDropTargets = s.readDropTargets[:0]
+		for _, dt := range s.dropTargetByNode {
+			if dt.NodeID != 0 {
+				s.readDropTargets = append(s.readDropTargets, dt)
+			}
+		}
+		for i := 1; i < len(s.readDropTargets); i++ {
+			cur := s.readDropTargets[i]
+			j := i - 1
+			for j >= 0 && s.readDropTargets[j].NodeID < cur.NodeID {
+				s.readDropTargets[j+1] = s.readDropTargets[j]
+				j--
+			}
+			s.readDropTargets[j+1] = cur
+		}
 	}
 	n := len(s.workScene.Transforms)
 	if cap(s.readXFs) < n {
@@ -1823,6 +1841,51 @@ func dropTargetAccepts(desc DropTargetDesc, formats []transfer.Format, isLocal b
 	}
 	_, ok := transfer.PreferredFormat(formats, desc.AcceptFormats...)
 	return ok
+}
+
+// QueryDropTargets queries drop targets safely from any goroutine using the published read snapshot.
+func (s *Surface) QueryDropTargets(wx, wy float64, formats []transfer.Format, isLocal bool, dst []DropHit) []DropHit {
+	out := dst[:0]
+	if s == nil || wx != wx || wy != wy {
+		return out
+	}
+	s.readMu.RLock()
+	defer s.readMu.RUnlock()
+	if len(s.readDropTargets) == 0 {
+		return out
+	}
+	for _, desc := range s.readDropTargets {
+		if !dropTargetAccepts(desc, formats, isLocal) {
+			continue
+		}
+		g, ok := s.readGeos[desc.NodeID]
+		if !ok || !g.hasHit || (desc.Gen != 0 && g.hitGen != desc.Gen) {
+			continue
+		}
+		lx, ly := wx-g.hitBounds.X, wy-g.hitBounds.Y
+		if len(s.readXFs) > 0 {
+			if int(g.hitXF) >= len(s.readXFs) || s.readXFs[g.hitXF].FrontFacing == 0 {
+				continue
+			}
+			px, py, okU := scene.UnprojectPoint(s.readXFs[g.hitXF], float32(wx), float32(wy))
+			if !okU {
+				continue
+			}
+			lx, ly = float64(px)-g.hitBounds.X, float64(py)-g.hitBounds.Y
+		} else if g.hitXF != 0 {
+			continue
+		}
+		if lx < 0 || ly < 0 || lx >= g.hitBounds.W || ly >= g.hitBounds.H {
+			continue
+		}
+		out = append(out, DropHit{
+			NodeID: desc.NodeID,
+			Gen:    desc.Gen,
+			LocalX: float32(lx),
+			LocalY: float32(ly),
+		})
+	}
+	return out
 }
 
 // HitDropTargets queries live L1 hit geometry at (wx, wy) and returns matching DropHits front-to-back.
