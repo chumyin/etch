@@ -207,6 +207,7 @@ func (h *Host) captureScreenshotPixels(reqBackend string) (hostScreenshotCapture
 	pw := max(int(math.Ceil(float64(snap.pkt.Scene.LayoutWidth*sc))), 1)
 	ph := max(int(math.Ceil(float64(snap.pkt.Scene.LayoutHeight*sc))), 1)
 	vp := geom.RectF{W: float64(snap.pkt.Scene.LayoutWidth), H: float64(snap.pkt.Scene.LayoutHeight)}
+	snap.pkt.Scene.DirtyRects = snap.pkt.Scene.DirtyRects[:0]
 
 	if strings.EqualFold(strings.TrimSpace(reqBackend), "metal") {
 		if mr, err := metal.NewOffscreenRenderer(pw, ph, sc); err == nil {

@@ -2,6 +2,7 @@ package host
 
 import (
 	"encoding/json"
+	"math"
 	"path/filepath"
 	"testing"
 
@@ -245,4 +246,25 @@ func TestCtlBridgeCapabilitiesVaultMountAndCapture(t *testing.T) {
 	}
 
 	_ = json.RawMessage{}
+}
+
+func TestCheckSceneIntegrityKindGlyphRunFloat32Count(t *testing.T) {
+	sc := &scene.GPUScene{
+		Glyphs: make([]scene.GlyphInst, 2),
+		Items: []scene.Item{
+			{
+				Kind:    scene.PackItemKind(scene.KindGlyphRun, 0, 0),
+				Param:   [4]float32{math.Float32frombits(0), float32(2), 1, 0},
+				ClipIdx: scene.ClipNone,
+			},
+		},
+		Spans: []scene.SpanDesc{{FirstItem: 0, ItemCount: 1, LayerOpIdx: -1}},
+	}
+	if issues := CheckSceneIntegrity(sc, nil); len(issues) != 0 {
+		t.Fatalf("expected valid KindGlyphRun float32(2) count to produce 0 issues, got %v", issues)
+	}
+	sc.Items[0].Param[1] = float32(5)
+	if issues := CheckSceneIntegrity(sc, nil); len(issues) == 0 {
+		t.Fatal("expected out-of-bounds KindGlyphRun count float32(5) to report an integrity issue")
+	}
 }

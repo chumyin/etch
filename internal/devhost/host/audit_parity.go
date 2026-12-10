@@ -72,7 +72,7 @@ func CheckSceneIntegrity(sc *scene.GPUScene, plan *gpu.RDGPlan) []string {
 		}
 		if kind, _, _ := scene.UnpackItemKind(it.Kind); kind == scene.KindGlyphRun {
 			start := math.Float32bits(it.Param[0])
-			cnt := math.Float32bits(it.Param[1])
+			cnt := uint32(math.Round(float64(max(it.Param[1], 0))))
 			if uint64(start)+uint64(cnt) > uint64(nGlyphs) {
 				issues = appendIntegrityIssue(issues, fmt.Sprintf("item[%d] glyph range (%d+%d) exceeds glyphs %d", i, start, cnt, nGlyphs))
 			}
