@@ -195,8 +195,11 @@ type Surface struct {
 	cursor                                   input.Cursor
 	textInput                                input.TextInputState
 	announces, alerts                        []string
-	reducedMotion                            bool
-	lastAccessFlush                          time.Duration
+	reducedMotion     bool
+	motionPaused      bool
+	motionScale       float64
+	motionStepPending time.Duration
+	lastAccessFlush   time.Duration
 	accessActive, hasConn, motionActive      atomic.Bool
 	dirtyRender, forceRender, firstPresented bool
 	hasAccessFlushed, pendingAccessFlush     bool
@@ -604,6 +607,69 @@ func (s *Surface) SetDefinitionFunc(fn func(text string, x, y float64, family st
 	}
 }
 func (s *Surface) SetReducedMotion(r bool) { s.reducedMotion = r }
+
+// SetMotionPaused pauses or resumes advancing L1 ChannelBank time on this Surface.
+func (s *Surface) SetMotionPaused(paused bool) {
+	if s == nil {
+		return
+	}
+	s.motionPaused = paused
+	if !paused {
+		s.motionStepPending = 0
+		s.wake()
+	}
+}
+
+// SetMotionScale sets the playback timescale for L1 animations (<= 0 resets to 1.0).
+func (s *Surface) SetMotionScale(scale float64) {
+	if s == nil {
+		return
+	}
+	if scale <= 0 || math.IsNaN(scale) || math.IsInf(scale, 0) {
+		scale = 1
+	}
+	s.motionScale = scale
+	if !s.motionPaused {
+		s.wake()
+	}
+}
+
+// StepMotion advances L1 motion channels by dt (default 16.67ms) while paused.
+func (s *Surface) StepMotion(dt time.Duration) {
+	if s == nil {
+		return
+	}
+	if dt <= 0 {
+		dt = 16666667 * time.Nanosecond
+	}
+	s.motionPaused = true
+	s.motionStepPending += dt
+	s.dirtyRender = true
+	s.wake()
+}
+
+// ResetMotionClock restores normal unpaused 1.0x playback.
+func (s *Surface) ResetMotionClock() {
+	if s == nil {
+		return
+	}
+	s.motionPaused = false
+	s.motionScale = 1
+	s.motionStepPending = 0
+	s.wake()
+}
+
+// MotionClockState returns the current pause flag and playback timescale.
+func (s *Surface) MotionClockState() (paused bool, scale float64) {
+	if s == nil {
+		return false, 1
+	}
+	sc := s.motionScale
+	if sc <= 0 {
+		sc = 1
+	}
+	return s.motionPaused, sc
+}
 func (s *Surface) SetRenderer(r gpu.Renderer) {
 	s.renderer = r
 	s.lastMotionHint = false
@@ -1109,7 +1175,21 @@ func (s *Surface) StepFrame(dt, now time.Duration) (rendered bool, err error) {
 	if probeOn {
 		animStart = time.Now()
 	}
-	animating := s.bank.StepAll(dt, s.reducedMotion)
+	stepDT := dt
+	if s.motionPaused {
+		if s.motionStepPending > 0 {
+			stepDT = s.motionStepPending
+			s.motionStepPending = 0
+		} else {
+			stepDT = 0
+		}
+	} else if s.motionScale > 0 && s.motionScale != 1 {
+		stepDT = time.Duration(float64(dt) * s.motionScale)
+	}
+	animating := s.bank.StepAll(stepDT, s.reducedMotion)
+	if s.motionPaused {
+		animating = false
+	}
 	s.settledChans = s.bank.TakeSettledChannels(s.settledChans[:0])
 	for _, ch := range s.settledChans {
 		s.pushEvent(Event{Kind: EventKindChannelSettled, Channel: ch})
@@ -1140,7 +1220,9 @@ func (s *Surface) StepFrame(dt, now time.Duration) (rendered bool, err error) {
 				anim2 := s.bank.StepAll(0, s.reducedMotion)
 				mut2, dmg2 := s.bank.ApplyToScene(s.curSnap, &s.workScene, &s.dirty)
 				xfMutated = xfMutated || s.bank.AnyXFMutated()
-				animating = animating || anim2
+				if !s.motionPaused {
+					animating = animating || anim2
+				}
 				motionHint = animating || scrollActive
 				mutated += mut2
 				if dmg2.W > 0 && dmg2.H > 0 {

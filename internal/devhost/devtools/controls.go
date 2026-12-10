@@ -2,7 +2,11 @@ package devtools
 
 import (
 	"fmt"
+	"math"
+	"strconv"
+	"strings"
 
+	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/kit/icon"
 	"github.com/ekesti/etch/kit/pane"
 	"github.com/ekesti/etch/rt/probe/ctl"
@@ -14,168 +18,623 @@ func init() {
 	renderControlsTab = renderControlsTabImpl
 }
 
-var scalePresets = []float64{1.0, 1.25, 1.5, 2.0}
+type motionSpeedOption string
+
+const (
+	speedPause motionSpeedOption = "pause"
+	speed01x   motionSpeedOption = "0.1x"
+	speed025x  motionSpeedOption = "0.25x"
+	speed1x    motionSpeedOption = "1x"
+)
+
+var motionSpeedChoices = []motionSpeedOption{
+	speedPause,
+	speed01x,
+	speed025x,
+	speed1x,
+}
+
+var envScaleChoices = []string{"1x", "1.5x", "2x"}
+
+type overlayModeSpec struct {
+	mode  string
+	label string
+	color ui.Color
+	fill  ui.Color
+}
+
+var overlayModes = []overlayModeSpec{
+	{mode: "off", label: "Off", color: ColTextMuted, fill: ColWell},
+	{mode: "damage", label: "Damage", color: ColCoral, fill: ColCoralFill},
+	{mode: "layout", label: "Layout", color: ColViolet, fill: ColVioletFill},
+	{mode: "hits", label: "Hits", color: ColIce, fill: ColIceFill},
+	{mode: "rebuilds", label: "Rebuilds", color: ColEmerald, fill: ColEmeraldFill},
+	{mode: "all", label: "All", color: ColOrange, fill: ColAmberFill},
+}
+
+type ctrlNavMem struct {
+	bodyY       float32
+	auditY      float32
+	lastJumpRev uint64
+}
 
 func renderControlsTabImpl(c *ui.Ctx, st *Store) {
-	scrollSt := ui.UseScrollState(c)
-	_ = st.Rev.Get(c)
-	auditOverlay := st.ShowAuditOverlay.Get(c)
-	callsites := st.CallsitesEnabled.Get(c)
+	ctrlScroll := ui.UseScrollState(c)
+	navMem := ui.Use(c, func() *ctrlNavMem { return &ctrlNavMem{} })
 
-	st.mu.RLock()
-	env := st.Env
-	al := st.AuditLayout
-	ai := st.AuditIdle
-	ap := st.AuditParity
-	warns := st.Warnings.Warnings
-	inputs := st.Inputs.Events
-	st.mu.RUnlock()
+	ui.Col(c).Fill().Bg(ColWell).Body(func() {
+		ui.Responsive(c, func(c *ui.Ctx, w, _ float32) {
+			_ = st.Rev.Get(c)
+			var jumpFocus JumpFocus
+			if st.JumpFocus != nil {
+				jumpFocus = st.JumpFocus.Get(c)
+			}
+			showAudit := st.ShowAuditOverlay != nil && st.ShowAuditOverlay.Get(c)
+			callsites := st.CallsitesEnabled != nil && st.CallsitesEnabled.Get(c)
+			pinCount := st.PinnedFlexCount()
+			if st.PinnedFlexRev != nil {
+				_ = st.PinnedFlexRev.Get(c)
+			}
 
-	pane.ScrollArea(c, scrollSt, func(c *ui.Ctx) {
-		ui.Col(c).W(ui.Fill).H(ui.Hug).PadAll(10).Gap(10).Body(func() {
-			// Environment Overrides.
-			DevCard(c, "ENVIRONMENT OVERRIDES", icon.Sliders, true, nil, func() {
-				DevSettingRow(c, "Dark Appearance", "Override Process B system dark/light theme preference", func() {
-					DevSwitch(c, env.Dark, ColIce, "devtools-env-dark", "Dark Theme", func() {
-						st.SetEnvToggle("dark", !env.Dark)
-					})
-				})
-				HairlineH(c)
-				DevSettingRow(c, "Reduced Motion", "Snap ChannelBank springs and transitions", func() {
-					DevSwitch(c, env.ReduceMotion, ColViolet, "devtools-env-motion", "Reduced Motion", func() {
-						st.SetEnvToggle("reduced-motion", !env.ReduceMotion)
-					})
-				})
-				HairlineH(c)
-				DevSettingRow(c, "Right-to-Left (RTL)", "Flip bidirectional layout resolution on surface", func() {
-					DevSwitch(c, env.RightToLeft, ColAmber, "devtools-env-rtl", "RTL Layout", func() {
-						st.SetEnvToggle("rtl", !env.RightToLeft)
-					})
-				})
-				HairlineH(c)
-				DevSettingRow(c, "High Contrast", "Enable high-contrast UI tokens", func() {
-					DevSwitch(c, env.HighContrast, ColEmerald, "devtools-env-contrast", "High Contrast", func() {
-						st.SetEnvToggle("contrast", !env.HighContrast)
-					})
-				})
-				HairlineH(c)
-				DevSettingRow(c, "DPI Scale Override", "Simulate HiDPI backing scale factors", func() {
-					ui.Row(c).Gap(4).Cross(ui.AlignCenter).Body(func() {
-						for _, sc := range scalePresets {
-							s := sc
-							act := absF32(float32(env.Scale-s)) < 0.05
-							ui.Key(c, int(s*100), func() {
-								DevButton(c, fmt.Sprintf("%.2gx", s), BtnToggle, DevButtonOpts{
-									Compact: true,
-									Active:  act,
-									Accent:  ColIce,
-								}, func() {
-									st.SetScaleOverride(s)
-								})
+			st.mu.RLock()
+			env := st.Env
+			mot := st.Motion
+			overlayMode := st.OverlayMask
+			auditIdle := st.AuditIdle
+			auditLayout := st.AuditLayout
+			auditParity := st.AuditParity
+			warnings := st.Warnings
+			inputs := st.Inputs.Events
+			st.mu.RUnlock()
+
+			wide := w >= 480
+			auditSpot := jumpFocus.Tab == TabControls && jumpFocus.TargetKey == "controls-audit"
+			if auditSpot && jumpFocus.Rev != navMem.lastJumpRev {
+				navMem.lastJumpRev = jumpFocus.Rev
+				if navMem.auditY > navMem.bodyY {
+					ctrlScroll.ScrollTo(0, max(navMem.auditY-navMem.bodyY, 0))
+				}
+			}
+
+			pane.ScrollArea(c, ctrlScroll, func(c *ui.Ctx) {
+				ui.Col(c).
+					W(ui.Fill).
+					H(ui.Hug).
+					Bg(ColWell).
+					PadXY(10, 8).
+					Gap(8).
+					OnLayout(func(b, _ geom.RectF) {
+						navMem.bodyY = float32(b.Y)
+					}).
+					Body(func() {
+						renderEnvSimSection(c, st, env, wide)
+						renderMotionClockSection(c, st, mot, auditIdle, wide)
+						renderOverlayMaskSection(c, st, overlayMode, showAudit, callsites, pinCount, wide)
+						ui.Box(c).W(ui.Fill).H(ui.Hug).OnLayout(func(b, _ geom.RectF) {
+							navMem.auditY = float32(b.Y)
+						}).Body(func() {
+							ui.Col(c).W(ui.Fill).Gap(8).Body(func() {
+								if len(warnings.Warnings) > 0 {
+									renderDevWarningsSection(c, st, warnings, auditSpot)
+								}
+								renderAuditIssuesSection(c, st, auditLayout, auditParity, auditSpot)
 							})
+						})
+						renderInputAttributionSection(c, st, inputs)
+					})
+			}, pane.ScrollAreaOpts{
+				Axes:          ui.ScrollVertical,
+				ScrollbarSize: 7,
+				Label:         "DevTools controls",
+				TestID:        "devtools-controls-scroll",
+				RenderVBar:    devScrollVBar,
+			}).W(ui.Fill).H(ui.Flex(1)).MinH(ui.Px(0))
+		})
+	})
+}
+
+func renderEnvSimSection(c *ui.Ctx, st *Store, env EnvState, wide bool) {
+	scaleStr := "1x"
+	switch {
+	case math.Abs(env.Scale-2) < 0.2:
+		scaleStr = "2x"
+	case math.Abs(env.Scale-1.5) < 0.2:
+		scaleStr = "1.5x"
+	}
+	scaleState := ui.Use(c, func() *ui.State[string] { return ui.NewState(scaleStr) })
+	if scaleState.Peek() != scaleStr {
+		scaleState.Set(scaleStr)
+	}
+
+	DevCard(c, "ENVIRONMENT OVERRIDES", icon.Sliders, true, func() {
+		DevButton(c, "Reset", BtnQuiet, DevButtonOpts{
+			Icon:      icon.RotateCcw,
+			HasIcon:   true,
+			Compact:   true,
+			TestID:    "devtools-env-reset",
+			AriaLabel: "Reset environment overrides",
+		}, func() {
+			_ = st.SetEnv("reset")
+		})
+	}, func() {
+		ui.Row(c).W(ui.Fill).H(ui.Px(26)).Gap(8).Align(ui.AlignSpaceBetween, ui.AlignCenter).Body(func() {
+			ui.Text(c, "Display Scale", StyleLabel()).Fg(ColTextStrong).NoWrap()
+			DevSegmented(c, scaleState, envScaleChoices,
+				func(s string) string { return s },
+				nil,
+				func(s string) string { return "devtools-env-scale-" + s },
+				"devtools-env-scale",
+				"Display scale override",
+				true,
+				func(s string) {
+					_ = st.SetEnv("scale=" + strings.TrimSuffix(s, "x"))
+				},
+			)
+		})
+
+		HairlineH(c)
+
+		renderSwitchCell := func(label string, on bool, accent ui.Color, testID, ariaLabel string, onToggle func()) ui.Handle {
+			return DevSettingRow(c, label, "", func() {
+				DevSwitch(c, on, accent, testID, ariaLabel, onToggle)
+			}).H(ui.Px(26))
+		}
+
+		if wide {
+			ui.Key(c, "wide", func() {
+				ui.Row(c).W(ui.Fill).H(ui.Px(26)).Gap(14).Body(func() {
+					renderSwitchCell("Dark Theme", env.Dark, ColIce, "devtools-env-dark", "Dark Theme", func() {
+						st.SetEnvToggle("dark", !env.Dark)
+					}).W(ui.Flex(1))
+					renderSwitchCell("RTL Layout", env.RightToLeft, ColEmerald, "devtools-env-rtl", "RTL Layout", func() {
+						st.SetEnvToggle("rtl", !env.RightToLeft)
+					}).W(ui.Flex(1))
+				})
+				HairlineH(c)
+				ui.Row(c).W(ui.Fill).H(ui.Px(26)).Gap(14).Body(func() {
+					renderSwitchCell("Hi-Contrast", env.HighContrast, ColAmber, "devtools-env-contrast", "High Contrast", func() {
+						st.SetEnvToggle("contrast", !env.HighContrast)
+					}).W(ui.Flex(1))
+					renderSwitchCell("Reduce Motion", env.ReduceMotion, ColViolet, "devtools-env-motion", "Reduced Motion", func() {
+						st.SetEnvToggle("reduced-motion", !env.ReduceMotion)
+					}).W(ui.Flex(1))
+				})
+			})
+		} else {
+			ui.Key(c, "narrow", func() {
+				renderSwitchCell("Dark Theme", env.Dark, ColIce, "devtools-env-dark", "Dark Theme", func() {
+					st.SetEnvToggle("dark", !env.Dark)
+				})
+				HairlineH(c)
+				renderSwitchCell("RTL Layout", env.RightToLeft, ColEmerald, "devtools-env-rtl", "RTL Layout", func() {
+					st.SetEnvToggle("rtl", !env.RightToLeft)
+				})
+				HairlineH(c)
+				renderSwitchCell("Hi-Contrast", env.HighContrast, ColAmber, "devtools-env-contrast", "High Contrast", func() {
+					st.SetEnvToggle("contrast", !env.HighContrast)
+				})
+				HairlineH(c)
+				renderSwitchCell("Reduce Motion", env.ReduceMotion, ColViolet, "devtools-env-motion", "Reduced Motion", func() {
+					st.SetEnvToggle("reduced-motion", !env.ReduceMotion)
+				})
+			})
+		}
+	})
+}
+
+func renderMotionClockSection(c *ui.Ctx, st *Store, mot MotionClockState, auditIdle ctl.AuditIdleResult, wide bool) {
+	curSpeed := speed1x
+	switch {
+	case mot.Paused:
+		curSpeed = speedPause
+	case mot.TimeScale > 0 && math.Abs(mot.TimeScale-0.1) < 0.03:
+		curSpeed = speed01x
+	case mot.TimeScale > 0 && math.Abs(mot.TimeScale-0.25) < 0.05:
+		curSpeed = speed025x
+	}
+	speedState := ui.Use(c, func() *ui.State[motionSpeedOption] { return ui.NewState(curSpeed) })
+	if speedState.Peek() != curSpeed {
+		speedState.Set(curSpeed)
+	}
+
+	statusTxt := fmt.Sprintf("%.2gx · %d active", maxFloat(mot.TimeScale, 1), auditIdle.ActiveChannels)
+	statusCol := ColTextMuted
+	if mot.Paused {
+		statusTxt = fmt.Sprintf("PAUSED · %d active", auditIdle.ActiveChannels)
+		statusCol = ColAmber
+	}
+
+	DevCard(c, "MOTION CLOCK", icon.Play, true, func() {
+		ui.Text(c, statusTxt, StyleMonoSmall()).Fg(statusCol).NoWrap()
+	}, func() {
+		renderSpeedSeg := func() {
+			DevSegmented(c, speedState, motionSpeedChoices,
+				func(opt motionSpeedOption) string {
+					if opt == speedPause {
+						return "Pause"
+					}
+					return string(opt)
+				},
+				func(opt motionSpeedOption) (icon.Def, bool) {
+					if opt == speedPause {
+						return icon.Pause, true
+					}
+					return icon.Def{}, false
+				},
+				func(opt motionSpeedOption) string {
+					if opt == speedPause {
+						return "devtools-motion-Pause"
+					}
+					return "devtools-motion-" + string(opt)
+				},
+				"devtools-motion-speed",
+				"Motion timescale",
+				true,
+				func(m motionSpeedOption) {
+					if m == speedPause {
+						if !mot.Paused {
+							_ = st.ToggleMotionPause()
+						}
+						return
+					}
+					if mot.Paused {
+						_ = st.ToggleMotionPause()
+					}
+					switch m {
+					case speed01x:
+						_ = st.SetMotionScale(0.1)
+					case speed025x:
+						_ = st.SetMotionScale(0.25)
+					case speed1x:
+						_ = st.SetMotionScale(1.0)
+					}
+				},
+			)
+		}
+		renderMotActs := func() {
+			DevButton(c, "+16ms", BtnSecondary, DevButtonOpts{
+				Icon:      icon.StepForward,
+				HasIcon:   true,
+				Compact:   true,
+				TestID:    "devtools-motion-step",
+				AriaLabel: "Step motion clock 16ms",
+			}, func() {
+				_ = st.StepMotion()
+			})
+			DevButton(c, "Idle Check", BtnQuiet, DevButtonOpts{
+				Icon:      icon.Refresh,
+				HasIcon:   true,
+				Compact:   true,
+				TestID:    "devtools-motion-audit",
+				AriaLabel: "Run idle audit",
+			}, func() {
+				_ = st.RefreshAudits()
+			})
+			DevButton(c, "L1", BtnQuiet, DevButtonOpts{
+				Icon:      icon.Cpu,
+				HasIcon:   true,
+				Compact:   true,
+				TestID:    "devtools-motion-open-l1",
+				AriaLabel: "Open L1 Runtime tab",
+			}, func() {
+				st.JumpToL1()
+			})
+		}
+
+		if wide {
+			ui.Key(c, "wide", func() {
+				ui.Row(c).W(ui.Fill).H(ui.Px(24)).Gap(6).Align(ui.AlignSpaceBetween, ui.AlignCenter).Body(func() {
+					renderSpeedSeg()
+					ToolbarGroup(c, renderMotActs)
+				})
+			})
+		} else {
+			ui.Key(c, "narrow", func() {
+				ui.Row(c).W(ui.Fill).H(ui.Px(24)).Gap(6).Cross(ui.AlignCenter).Body(renderSpeedSeg)
+				ui.Row(c).W(ui.Fill).H(ui.Px(22)).Gap(4).Cross(ui.AlignCenter).Body(renderMotActs)
+			})
+		}
+
+		if auditIdle.Idle && len(auditIdle.Blockers) == 0 {
+			ui.Row(c).W(ui.Fill).Gap(6).Cross(ui.AlignCenter).Body(func() {
+				icon.Icon(c, icon.Check, icon.IconOpts{Size: 12, Color: ColEmerald})
+				ui.Text(c, "Surface idle (0 active channels, 0 timers)", StyleMonoSmall()).Fg(ColEmerald).Ellipsis()
+			})
+		} else if len(auditIdle.Blockers) == 0 {
+			ui.Text(c, fmt.Sprintf("Ticking: %d channels, %d leases, %d timers, %d tasks",
+				auditIdle.ActiveChannels, auditIdle.ActiveHoverLeases, auditIdle.ActiveTimers, auditIdle.ActiveTasks), StyleMonoSmall()).Fg(ColAmber).Ellipsis()
+		} else {
+			limit := min(len(auditIdle.Blockers), 4)
+			for i := range limit {
+				b := auditIdle.Blockers[i]
+				nid, hasNode := parseBlockerNodeID(b.ID)
+				ui.Key(c, i, func() {
+					row := ui.Row(c).W(ui.Fill).H(ui.Px(24)).PadXY(8, 0).Gap(6).Radius(CtrlRadius).Bg(ColWell).Border(ui.Stroke(1, ColHairline)).Align(ui.AlignSpaceBetween, ui.AlignCenter)
+					if hasNode {
+						row = row.Interactive(ui.Style{}.Bg(ColHover), ui.SpringSnappy).Cursor(input.CursorPointer).OnClick(func(*ui.InputEvent) {
+							st.JumpToElement(nid)
+						})
+					}
+					row.Body(func() {
+						ui.Row(c).Gap(6).Cross(ui.AlignCenter).Shrink(1).Body(func() {
+							ui.Text(c, b.Kind, StyleMonoSmall()).Fg(ColAmber).NoWrap()
+							idCol := ColText
+							if hasNode {
+								idCol = ColIce
+							}
+							ui.Text(c, b.ID, StyleMonoSmall()).Fg(idCol).NoWrap()
+							if b.Detail != "" {
+								ui.Text(c, b.Detail, StyleMonoSmall()).Fg(ColTextMuted).Ellipsis()
+							}
+						})
+						if hasNode {
+							icon.Icon(c, icon.ArrowRight, icon.IconOpts{Size: 12, Color: ColIce})
 						}
 					})
 				})
-			})
+			}
+		}
+	})
+}
 
-			// Host Diagnostics Toggles.
-			DevCard(c, "HOST OVERLAY & CAPTURE", icon.Eye, true, func() {
-				DevButton(c, "Run Audits", BtnSecondary, DevButtonOpts{
-					Icon:      icon.Refresh,
+func renderOverlayMaskSection(c *ui.Ctx, st *Store, activeMode string, showAudit, callsites bool, pinCount int, wide bool) {
+	if activeMode == "" {
+		activeMode = "off"
+	}
+
+	DevCard(c, "GPU OVERLAYS & PINS", icon.Eye, true, func() {
+		DevBadge(c, strings.ToUpper(activeMode), ColIce, ColIceFill, ColIce.WithAlpha(0.45))
+	}, func() {
+		renderModeBtn := func(i int, sp overlayModeSpec) ui.Handle {
+			isSel := strings.EqualFold(activeMode, sp.mode)
+			var h ui.Handle
+			ui.Key(c, i, func() {
+				h = DevButton(c, sp.label, BtnToggle, DevButtonOpts{
+					Compact:   true,
+					Active:    isSel,
+					Accent:    sp.color,
+					Fill:      sp.fill,
+					TestID:    "devtools-overlay-" + sp.mode,
+					AriaLabel: "Overlay mode " + sp.label,
+				}, func() {
+					_ = st.SetOverlayMask(sp.mode)
+				})
+			})
+			return h
+		}
+
+		if wide {
+			ui.Key(c, "wide", func() {
+				ui.Row(c).W(ui.Fill).H(ui.Px(22)).Gap(4).Cross(ui.AlignCenter).Body(func() {
+					for i, sp := range overlayModes {
+						renderModeBtn(i, sp).W(ui.Flex(1))
+					}
+				})
+			})
+		} else {
+			ui.Key(c, "narrow", func() {
+				ui.Row(c).W(ui.Fill).H(ui.Px(22)).Gap(4).Cross(ui.AlignCenter).Body(func() {
+					for i := range 3 {
+						renderModeBtn(i, overlayModes[i]).W(ui.Flex(1))
+					}
+				})
+				ui.Row(c).W(ui.Fill).H(ui.Px(22)).Gap(4).Cross(ui.AlignCenter).Body(func() {
+					for i := 3; i < len(overlayModes); i++ {
+						renderModeBtn(i, overlayModes[i]).W(ui.Flex(1))
+					}
+				})
+			})
+		}
+
+		HairlineH(c)
+
+		DevSettingRow(c, "Audit Outlines", "", func() {
+			if pinCount > 0 {
+				DevButton(c, fmt.Sprintf("Clear Flex (%d)", pinCount), BtnDanger, DevButtonOpts{
+					Icon:      icon.Pin,
 					HasIcon:   true,
 					Compact:   true,
-					TestID:    "devtools-run-audits-btn",
-					AriaLabel: "Run Layout Idle and Parity Audits",
+					TestID:    "devtools-clear-flex-pins",
+					AriaLabel: "Clear pinned flex overlays",
 				}, func() {
-					st.RefreshMask(RefreshMaskControls)
+					st.ClearPinnedFlex()
 				})
-			}, func() {
-				DevSettingRow(c, "Layout Audit Overlay", "Highlight zero-size, overlap, and overflow bounds", func() {
-					DevSwitch(c, auditOverlay, ColAmber, "devtools-ctrl-audit-overlay", "Layout Audit Overlay", func() {
-						st.ShowAuditOverlay.Set(!st.ShowAuditOverlay.Peek())
-						if st.OnOverlayPinsChange != nil {
-							st.OnOverlayPinsChange()
-						}
-					})
-				})
-				HairlineH(c)
-				DevSettingRow(c, "Capture Go Callsites", "Record runtime source file:line on newly built nodes", func() {
-					DevSwitch(c, callsites, ColViolet, "devtools-ctrl-callsites", "Capture Go Callsites", func() {
-						st.ToggleCallsites(!st.CallsitesEnabled.Peek())
-					})
-				})
+			}
+			DevSwitch(c, showAudit, ColEmerald, "devtools-ctrl-audit-overlay", "Layout Audit Overlay", func() {
+				st.SetShowAuditOverlay(!showAudit)
 			})
+		}).H(ui.Px(26))
 
-			// Audits Summary (Layout, Idle, Parity).
-			DevCard(c, "RUNTIME AUDITS (LAYOUT · IDLE · PARITY)", icon.Check, true, nil, func() {
-				lCol := ColEmerald
-				lLabel := "0 issues"
-				if len(al.Issues) > 0 {
-					lCol = ColCoral
-					lLabel = fmt.Sprintf("%d issues", len(al.Issues))
-				}
-				DevKVRow(c, "Layout Audit", fmt.Sprintf("%s across %d nodes", lLabel, al.NodeCount), lCol)
+		HairlineH(c)
 
-				iCol := ColEmerald
-				iState := "IDLE"
-				if !ai.Idle && (len(ai.Blockers) > 0 || ai.ActiveChannels > 0) {
-					iCol = ColAmber
-					iState = "ACTIVE"
-				}
-				DevKVRow(c, "Idle Audit", fmt.Sprintf("%s · channels=%d · leases=%d · timers=%d · tasks=%d",
-					iState, ai.ActiveChannels, ai.ActiveHoverLeases, ai.ActiveTimers, ai.ActiveTasks), iCol)
-
-				pCol := ColEmerald
-				pState := "PASS"
-				if ap.Backend != "" && !ap.OK {
-					pCol = ColCoral
-					pState = "FAIL"
-				}
-				DevKVRow(c, "Oracle Parity", fmt.Sprintf("%s · %s max_delta=%d mismatch=%.2f%% errs=%d",
-					pState, nonEmptyOr(ap.Backend, "auto"), ap.MaxDelta, ap.MismatchPct, ap.RenderErrors), pCol)
-
-				for idx, iss := range al.Issues {
-					if idx >= 8 {
-						break
-					}
-					nid := uint64(iss.NodeID)
-					ui.Key(c, idx, func() {
-						ui.Row(c).W(ui.Fill).H(ui.Px(22)).PadXY(6, 0).Gap(6).Radius(4).Bg(ColCoralFill).Cross(ui.AlignCenter).
-							Cursor(input.CursorPointer).
-							OnClick(func(*ui.InputEvent) {
-								st.HighlightNode(nid)
-								st.JumpTo(TabElements, "", fmt.Sprintf("Node #%d", nid), "Controls Audit")
-							}).
-							Body(func() {
-								Chip(c, iss.Kind, ColCoral, ColWell)
-								ui.Text(c, iss.Detail, StyleMonoSmall()).Fg(ColTextStrong).Ellipsis()
-							})
-					})
-				}
+		DevSettingRow(c, "Capture Go Callsites", "Record source file:line on newly built nodes", func() {
+			DevSwitch(c, callsites, ColViolet, "devtools-ctrl-callsites", "Capture Go Callsites", func() {
+				st.ToggleCallsites(!callsites)
 			})
+		})
+	})
+}
 
-			if len(warns) > 0 || len(inputs) > 0 {
-				DevCard(c, fmt.Sprintf("WARNINGS (%d) & RECENT INPUTS (%d)", len(warns), len(inputs)), icon.AlertTriangle, true, nil, func() {
-					for i, w := range warns {
-						if i >= 6 {
-							break
-						}
-						ui.Key(c, i, func() {
-							DevKVRow(c, w.Code, w.Message, ColAmber)
+func renderDevWarningsSection(c *ui.Ctx, st *Store, res ctl.DevWarningsResult, spotlight bool) {
+	DevSpotlightCard(c, fmt.Sprintf("L2 WARNINGS (%d)", len(res.Warnings)), icon.AlertTriangle, true, spotlight, nil, func() {
+		ui.Col(c).W(ui.Fill).Gap(4).Access(ui.Access{Role: input.RoleList, Label: "L2 Warnings", TestID: "devtools-controls-warnings"}).Body(func() {
+			limit := min(len(res.Warnings), 6)
+			for i := range limit {
+				w := res.Warnings[i]
+				nid := w.NodeID
+				sid := w.ScopeID
+				ui.Key(c, i, func() {
+					row := ui.Row(c).
+						W(ui.Fill).
+						H(ui.Px(22)).
+						PadXY(8, 0).
+						Gap(6).
+						Radius(CtrlRadius).
+						Bg(ColWell).
+						Border(ui.Stroke(1, ColHairline)).
+						Align(ui.AlignSpaceBetween, ui.AlignCenter).
+						Access(ui.Access{Role: input.RoleListItem, Label: w.Code + " " + w.Message, TestID: fmt.Sprintf("devtools-warning-row-%d", i)})
+					if nid != 0 || sid != 0 {
+						row = row.Interactive(ui.Style{}.Bg(ColHover), ui.SpringSnappy).Cursor(input.CursorPointer).OnClick(func(*ui.InputEvent) {
+							if nid != 0 {
+								st.JumpToElement(nid)
+							} else if sid != 0 {
+								st.JumpToScope(sid)
+							}
 						})
 					}
-					for i, ev := range inputs {
-						if i >= 6 {
-							break
-						}
-						ui.Key(c, 100+i, func() {
-							DevKVRow(c, fmt.Sprintf("#%d %s", ev.Seq, ev.Kind),
-								fmt.Sprintf("%s -> #%d (%s)", ev.Outcome, ev.TargetNodeID, nonEmptyOr(ev.TargetTestID, ev.Key)), ColIce)
+					row.Body(func() {
+						ui.Row(c).Gap(6).Cross(ui.AlignCenter).Shrink(1).Body(func() {
+							ui.Text(c, w.Code, StyleMonoSmall()).Fg(ColAmber).NoWrap()
+							if nid != 0 {
+								ui.Text(c, fmt.Sprintf("#%d", nid), StyleMonoSmall()).Fg(ColIce).NoWrap()
+							} else if sid != 0 {
+								ui.Text(c, fmt.Sprintf("S%d", sid), StyleMonoSmall()).Fg(ColIce).NoWrap()
+							}
+							detail := w.Message
+							if w.Callsite != "" {
+								detail = w.Callsite + " — " + detail
+							}
+							if detail != "" {
+								ui.Text(c, detail, StyleMonoSmall()).Fg(ColTextMuted).Ellipsis()
+							}
 						})
-					}
+						if nid != 0 || sid != 0 {
+							icon.Icon(c, icon.ArrowRight, icon.IconOpts{Size: 12, Color: ColIce})
+						}
+					})
 				})
 			}
 		})
-	}).Fill()
-	_ = ctl.CmdAudit
+	})
+}
+
+func renderAuditIssuesSection(c *ui.Ctx, st *Store, audit ctl.AuditLayoutResult, parity ctl.AuditParityResult, spotlight bool) {
+	DevSpotlightCard(c, fmt.Sprintf("RUNTIME AUDITS · %d ISSUES", len(audit.Issues)), icon.Check, true, spotlight, func() {
+		DevButton(c, "Run Audits", BtnSecondary, DevButtonOpts{
+			Icon:      icon.Search,
+			HasIcon:   true,
+			Compact:   true,
+			TestID:    "devtools-run-audits-btn",
+			AriaLabel: "Run layout, idle, and parity audits",
+		}, func() {
+			_ = st.RefreshAudits()
+		})
+	}, func() {
+		pCol, pState := ColEmerald, "PASS"
+		if parity.Backend != "" && !parity.OK {
+			pCol, pState = ColCoral, "FAIL"
+		}
+		DevKVRow(c, "Oracle Parity", fmt.Sprintf("%s · %s max_delta=%d mismatch=%.2f%% errs=%d",
+			pState, nonEmptyOr(parity.Backend, "auto"), parity.MaxDelta, parity.MismatchPct, parity.RenderErrors), pCol)
+
+		if len(audit.Issues) == 0 {
+			ui.Row(c).W(ui.Fill).Gap(6).Cross(ui.AlignCenter).Body(func() {
+				icon.Icon(c, icon.Check, icon.IconOpts{Size: 12, Color: ColEmerald})
+				ui.Text(c, fmt.Sprintf("0 layout issues across %d nodes", audit.NodeCount), StyleMonoSmall()).Fg(ColEmerald).Ellipsis()
+			})
+			return
+		}
+		limit := min(len(audit.Issues), 6)
+		for i := range limit {
+			iss := audit.Issues[i]
+			nid := iss.NodeID
+			ui.Key(c, i, func() {
+				row := ui.Row(c).W(ui.Fill).H(ui.Px(22)).PadXY(8, 0).Gap(6).Radius(CtrlRadius).Bg(ColWell).Border(ui.Stroke(1, ColHairline)).Align(ui.AlignSpaceBetween, ui.AlignCenter)
+				if nid != 0 {
+					row = row.Interactive(ui.Style{}.Bg(ColHover), ui.SpringSnappy).Cursor(input.CursorPointer).OnClick(func(*ui.InputEvent) {
+						st.JumpToElement(nid)
+					})
+				}
+				row.Body(func() {
+					ui.Row(c).Gap(6).Cross(ui.AlignCenter).Shrink(1).Body(func() {
+						ui.Text(c, iss.Kind, StyleMonoSmall()).Fg(ColCoral).NoWrap()
+						if nid != 0 {
+							ui.Text(c, fmt.Sprintf("#%d", nid), StyleMonoSmall()).Fg(ColIce).NoWrap()
+						}
+						ui.Text(c, iss.Detail, StyleMonoSmall()).Fg(ColTextMuted).Ellipsis()
+					})
+					if nid != 0 {
+						icon.Icon(c, icon.ArrowRight, icon.IconOpts{Size: 12, Color: ColIce})
+					}
+				})
+			})
+		}
+	})
+}
+
+func renderInputAttributionSection(c *ui.Ctx, st *Store, events []ctl.InputEventRecord) {
+	DevCard(c, fmt.Sprintf("RECENT INPUT DISPATCH (%d)", len(events)), icon.Target, true, func() {
+		DevButton(c, "Refresh", BtnQuiet, DevButtonOpts{
+			Icon:      icon.Refresh,
+			HasIcon:   true,
+			Compact:   true,
+			TestID:    "devtools-inputs-refresh",
+			AriaLabel: "Refresh input attribution",
+		}, func() {
+			_ = st.RefreshControls()
+		})
+	}, func() {
+		if len(events) == 0 {
+			ui.Text(c, "No recent pointer or keyboard events.", StyleMonoSmall()).Fg(ColTextDim)
+			return
+		}
+		limit := min(len(events), 6)
+		for i := range limit {
+			ev := events[i]
+			targetID := ev.TargetNodeID
+			outCol := ColEmerald
+			lowOut := strings.ToLower(ev.Outcome)
+			if strings.Contains(lowOut, "block") || strings.Contains(lowOut, "miss") || ev.BlockedBy != "" {
+				outCol = ColCoral
+			}
+			detail := fmt.Sprintf("(%.0f,%.0f)", ev.X, ev.Y)
+			if ev.Key != "" {
+				detail = "key:" + ev.Key
+			}
+			targetTxt := "—"
+			if targetID != 0 {
+				targetTxt = fmt.Sprintf("#%d %s", targetID, ev.TargetTestID)
+			}
+			ui.Key(c, i, func() {
+				row := ui.Row(c).W(ui.Fill).H(ui.Px(22)).PadXY(8, 0).Gap(6).Radius(CtrlRadius).Bg(ColWell).Border(ui.Stroke(1, ColHairline)).Align(ui.AlignSpaceBetween, ui.AlignCenter)
+				if targetID != 0 {
+					row = row.Interactive(ui.Style{}.Bg(ColHover), ui.SpringSnappy).Cursor(input.CursorPointer).OnClick(func(*ui.InputEvent) {
+						st.JumpToElement(targetID)
+					})
+				}
+				row.Body(func() {
+					ui.Row(c).Gap(5).Cross(ui.AlignCenter).Shrink(1).Body(func() {
+						ui.Text(c, fmt.Sprintf("#%d", ev.Seq), StyleMonoSmall()).Fg(ColTextDim).NoWrap()
+						ui.Text(c, ev.Kind, StyleMonoSmall()).Fg(ColIce).NoWrap()
+						ui.Text(c, ev.Outcome, StyleMonoSmall()).Fg(outCol).NoWrap()
+						ui.Text(c, detail, StyleMonoSmall()).Fg(ColTextMuted).Ellipsis()
+					})
+					ui.Text(c, strings.TrimSpace(targetTxt), StyleMonoSmall()).Fg(ColIce).Ellipsis()
+				})
+			})
+		}
+	})
+}
+
+func parseBlockerNodeID(id string) (uint64, bool) {
+	if !strings.HasPrefix(id, "node:") {
+		return 0, false
+	}
+	raw := strings.TrimPrefix(id, "node:")
+	if slash := strings.IndexByte(raw, '/'); slash >= 0 {
+		raw = raw[:slash]
+	}
+	v, err := strconv.ParseUint(raw, 10, 64)
+	if err != nil || v == 0 {
+		return 0, false
+	}
+	return v, true
+}
+
+func maxFloat(a, b float64) float64 {
+	if a > b {
+		return a
+	}
+	return b
 }

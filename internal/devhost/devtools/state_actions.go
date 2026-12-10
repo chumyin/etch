@@ -390,3 +390,195 @@ func (s *Store) JumpToAtlas(sourceLabel string) {
 		s.JumpTo(TabPerf, "atlas", "atlas-panel", nonEmptyOr(sourceLabel, "Perf"))
 	}
 }
+
+func (s *Store) SetEnv(spec string) error {
+	if s == nil || strings.TrimSpace(spec) == "" {
+		return nil
+	}
+	var rpcErr error
+	s.Dispatch(func() {
+		if cli := s.Client(); cli != nil {
+			_, rpcErr = cli.Command("env " + spec)
+			_ = s.refreshControlsData()
+		}
+	}, s.bump)
+	return rpcErr
+}
+
+func (s *Store) ToggleMotionPause() error {
+	if s == nil {
+		return nil
+	}
+	s.mu.RLock()
+	paused := s.Motion.Paused
+	s.mu.RUnlock()
+	cmd := "motion pause"
+	if paused {
+		cmd = "motion resume"
+	}
+	var rpcErr error
+	s.Dispatch(func() {
+		if cli := s.Client(); cli != nil {
+			var mot MotionClockState
+			if err := cli.DoJSON(cmd, &mot); err == nil {
+				s.mu.Lock()
+				s.Motion = mot
+				s.mu.Unlock()
+			} else {
+				rpcErr = err
+			}
+			_ = s.refreshL1Data()
+		}
+	}, s.bump)
+	return rpcErr
+}
+
+func (s *Store) SetMotionScale(scale float64) error {
+	if s == nil {
+		return nil
+	}
+	var rpcErr error
+	s.Dispatch(func() {
+		if cli := s.Client(); cli != nil {
+			var mot MotionClockState
+			if err := cli.DoJSON(fmt.Sprintf("motion scale %.3g", scale), &mot); err == nil {
+				s.mu.Lock()
+				s.Motion = mot
+				s.mu.Unlock()
+			} else {
+				rpcErr = err
+			}
+		}
+	}, s.bump)
+	return rpcErr
+}
+
+func (s *Store) StepMotion() error {
+	if s == nil {
+		return nil
+	}
+	var rpcErr error
+	s.Dispatch(func() {
+		if cli := s.Client(); cli != nil {
+			var mot MotionClockState
+			if err := cli.DoJSON("motion step 16ms", &mot); err == nil {
+				s.mu.Lock()
+				s.Motion = mot
+				s.mu.Unlock()
+			} else {
+				rpcErr = err
+			}
+			_ = s.refreshL1Data()
+		}
+	}, s.bump)
+	return rpcErr
+}
+
+func (s *Store) SetOverlayMask(mode string) error {
+	if s == nil {
+		return nil
+	}
+	if mode == "" {
+		mode = "off"
+	}
+	s.mu.Lock()
+	s.OverlayMask = mode
+	s.mu.Unlock()
+	var rpcErr error
+	s.Dispatch(func() {
+		if cli := s.Client(); cli != nil {
+			_, rpcErr = cli.Command(ctl.CmdProbe + " overlay " + mode)
+		}
+	}, s.bump)
+	return rpcErr
+}
+
+func (s *Store) PinnedFlexCount() int {
+	if s == nil {
+		return 0
+	}
+	s.mu.RLock()
+	n := len(s.PinnedFlexIDs)
+	s.mu.RUnlock()
+	return n
+}
+
+func (s *Store) ClearPinnedFlex() {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	clear(s.PinnedFlexIDs)
+	s.mu.Unlock()
+	if s.PinnedFlexRev != nil {
+		s.PinnedFlexRev.Set(s.PinnedFlexRev.Peek() + 1)
+	}
+	if s.OnOverlayPinsChange != nil {
+		s.OnOverlayPinsChange()
+	}
+	s.bump()
+}
+
+func (s *Store) SetShowAuditOverlay(on bool) {
+	if s == nil {
+		return
+	}
+	if s.ShowAuditOverlay != nil {
+		s.ShowAuditOverlay.Set(on)
+	}
+	if s.OnOverlayPinsChange != nil {
+		s.OnOverlayPinsChange()
+	}
+	s.bump()
+}
+
+func (s *Store) RefreshAudits() error {
+	if s == nil {
+		return nil
+	}
+	var err error
+	s.Dispatch(func() {
+		err = s.refreshAuditsData()
+	}, s.bump)
+	return err
+}
+
+func (s *Store) RefreshControls() error {
+	if s == nil {
+		return nil
+	}
+	var err error
+	s.Dispatch(func() {
+		err = s.refreshControlsData()
+		_ = s.refreshAuditsData()
+	}, s.bump)
+	return err
+}
+
+func (s *Store) RefreshVault() error {
+	if s == nil {
+		return nil
+	}
+	var err error
+	s.Dispatch(func() {
+		err = s.refreshVaultData()
+	}, s.bump)
+	return err
+}
+
+func (s *Store) JumpToJank(seq uint64) {
+	if s == nil {
+		return
+	}
+	if seq != 0 && s.SelectedJankSeq != nil {
+		s.SelectedJankSeq.Set(seq)
+	}
+	s.JumpTo(TabPerf, "jank", "", "L1 Runtime")
+}
+
+func (s *Store) JumpToL1Section(section, sourceLabel string) {
+	if s == nil {
+		return
+	}
+	s.JumpTo(TabL1, "", section, nonEmptyOr(sourceLabel, "Perf"))
+}

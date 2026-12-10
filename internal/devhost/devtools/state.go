@@ -92,6 +92,15 @@ type TokenSnapshot struct {
 	Floats []string `json:"floats"`
 }
 
+// MotionClockState mirrors L1 motion playback state returned by `ctl motion`.
+type MotionClockState struct {
+	Paused       bool    `json:"paused"`
+	TimeScale    float64 `json:"time_scale"`
+	MotionActive bool    `json:"motion_active"`
+	TotalTracks  int     `json:"total_tracks"`
+	ActiveTracks int     `json:"active_tracks"`
+}
+
 const (
 	RefreshMaskNone        uint32 = 0
 	RefreshMaskTree        uint32 = 1 << 0
@@ -167,6 +176,7 @@ type Store struct {
 	ActiveDump    ctl.FrameCaptureDump
 	PixelExplain  ctl.ExplainPixelResult
 	Env           EnvState
+	Motion        MotionClockState
 	OverlayMask   string
 	Inputs        ctl.ExplainInputResult
 	VaultKeys     []string

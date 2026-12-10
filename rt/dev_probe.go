@@ -986,24 +986,63 @@ func (s *Surface) snapshotEnvView() devEnvView {
 
 func (s *Surface) handleCtlMotion(args []string) (any, error) {
 	return s.runOnSurfaceCtl(func() (any, error) {
-		if len(args) > 0 && !strings.EqualFold(args[0], "get") {
-			for i := 0; i < len(args); i++ {
-				kv := strings.SplitN(args[i], "=", 2)
-				key := strings.ToLower(kv[0])
-				var val string
+		for i := 0; i < len(args); i++ {
+			raw := strings.TrimSpace(args[i])
+			if raw == "" || strings.EqualFold(raw, "get") || strings.EqualFold(raw, "status") {
+				continue
+			}
+			kv := strings.SplitN(raw, "=", 2)
+			key := strings.ToLower(kv[0])
+			switch key {
+			case "pause":
+				s.SetMotionPaused(true)
+			case "resume", "play":
+				s.SetMotionPaused(false)
+			case "reset":
+				s.ResetMotionClock()
+			case "step":
+				stepDur := 16666667 * time.Nanosecond
+				val := ""
+				if len(kv) == 2 {
+					val = kv[1]
+				} else if i+1 < len(args) {
+					if d, err := time.ParseDuration(args[i+1]); err == nil {
+						stepDur = d
+						i++
+					}
+				}
+				if val != "" {
+					if d, err := time.ParseDuration(val); err == nil {
+						stepDur = d
+					}
+				}
+				s.StepMotion(stepDur)
+			case "scale":
+				val := ""
 				if len(kv) == 2 {
 					val = kv[1]
 				} else if i+1 < len(args) {
 					i++
 					val = args[i]
 				}
-				if key == "reduced" || key == "reduce_motion" {
-					b, err := strconv.ParseBool(val)
-					if err != nil {
-						return nil, err
-					}
-					s.SetReducedMotion(b)
+				f, err := strconv.ParseFloat(val, 64)
+				if err != nil {
+					return nil, err
 				}
+				s.SetMotionScale(f)
+			case "reduced", "reduce_motion":
+				val := "true"
+				if len(kv) == 2 {
+					val = kv[1]
+				} else if i+1 < len(args) {
+					i++
+					val = args[i]
+				}
+				b, err := strconv.ParseBool(val)
+				if err != nil {
+					return nil, err
+				}
+				s.SetReducedMotion(b)
 			}
 		}
 		tracks := s.bank.inspectTracks()
@@ -1013,7 +1052,10 @@ func (s *Surface) handleCtlMotion(args []string) (any, error) {
 				active++
 			}
 		}
+		paused, timeScale := s.MotionClockState()
 		return map[string]any{
+			"paused":         paused,
+			"time_scale":     timeScale,
 			"reduced_motion": s.reducedMotion,
 			"motion_active":  s.motionActive.Load(),
 			"total_tracks":   len(tracks),

@@ -217,9 +217,14 @@ func (s *Store) refreshL1Data() error {
 	}
 	var xray ctl.XrayBundle
 	_ = cli.DoJSON(ctl.CmdXray, &xray)
+	var mot MotionClockState
+	motErr := cli.DoJSON("motion", &mot)
 
 	s.mu.Lock()
 	s.L1State = bundle
+	if motErr == nil {
+		s.Motion = mot
+	}
 	if xray.Telemetry.ItemCount > 0 || xray.SceneStore != nil || len(xray.Passes) > 0 {
 		s.Xray = xray
 	}
@@ -349,12 +354,24 @@ func (s *Store) refreshControlsData() error {
 	_ = cli.DoJSON(ctl.CmdInput+" --limit=32", &inp)
 	var toks TokenSnapshot
 	tokErr := cli.DoJSON("token list", &toks)
+	var mot MotionClockState
+	motErr := cli.DoJSON("motion", &mot)
+	var ov struct {
+		Overlay string `json:"overlay"`
+	}
+	ovErr := cli.DoJSON(ctl.CmdProbe+" overlay", &ov)
 	s.mu.Lock()
 	if err == nil {
 		s.Env = env
 	}
 	if tokErr == nil {
 		s.Tokens = toks
+	}
+	if motErr == nil {
+		s.Motion = mot
+	}
+	if ovErr == nil && ov.Overlay != "" {
+		s.OverlayMask = ov.Overlay
 	}
 	s.Inputs = inp
 	s.mu.Unlock()
