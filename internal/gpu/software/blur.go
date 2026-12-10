@@ -67,7 +67,7 @@ func (r *Renderer) gaussianBlurRGBA8(buf []byte, w, h, stride int, blurPx float3
 	}
 }
 
-func (r *Renderer) execComputeROIBlur(plan *gpu.RDGPlan, pass gpu.RDGPass, scale float32) {
+func (r *Renderer) execComputeROIBlur(sc *scene.GPUScene, plan *gpu.RDGPlan, pass gpu.RDGPass, scale float32) {
 	if pass.TargetIdx < 0 || int(pass.TargetIdx) >= len(r.targets) || int(pass.TargetIdx) >= len(plan.Targets) {
 		return
 	}
@@ -82,9 +82,19 @@ func (r *Renderer) execComputeROIBlur(plan *gpu.RDGPlan, pass gpu.RDGPass, scale
 	ox, oy := resolveROIPixelOrigin(roi, scale)
 	tgt := &r.targets[pass.TargetIdx]
 	tgt.ensure(w, h, ox, oy, roi, false)
-	copyTargetRectClampedRGBA(tgt.buf, tgt.stride, r.activeTarget(), ox, oy, w, h)
+	srcTgt := r.activeTarget()
+	isPopBlur := false
+	if pass.SecondaryTargetIdx >= 0 && int(pass.SecondaryTargetIdx) < len(r.targets) && r.targets[pass.SecondaryTargetIdx].active {
+		srcTgt = &r.targets[pass.SecondaryTargetIdx]
+		if pass.LayerOpIdx >= 0 && int(pass.LayerOpIdx) < len(sc.LayerOps) && sc.LayerOps[pass.LayerOpIdx].Kind != scene.LayerOpBackdrop {
+			isPopBlur = true
+		}
+	}
+	copyTargetRectClampedRGBA(tgt.buf, tgt.stride, srcTgt, ox, oy, w, h)
 	r.gaussianBlurRGBA8(tgt.buf, w, h, tgt.stride, max(pass.BlurRadius*scale, 0))
-	r.roiTargets = append(r.roiTargets, pass.TargetIdx)
+	if !isPopBlur {
+		r.roiTargets = append(r.roiTargets, pass.TargetIdx)
+	}
 }
 
 func (r *Renderer) findROITarget(xf scene.TransformGPU, it scene.Item, aux uint8) *renderTarget {

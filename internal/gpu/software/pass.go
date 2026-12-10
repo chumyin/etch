@@ -58,7 +58,7 @@ func (r *Renderer) executePlan(sc *scene.GPUScene, plan *gpu.RDGPlan, res gpu.Re
 		case gpu.RDGPassLayerPop, gpu.RDGPassScratchGroup:
 			r.execLayerPop(sc, pass)
 		case gpu.RDGPassComputeROIBlur:
-			r.execComputeROIBlur(plan, pass, scale)
+			r.execComputeROIBlur(sc, plan, pass, scale)
 			stats.BlurPasses++
 		case gpu.RDGPassExport:
 			r.execExport(sc, items, plan, pass, res, scale, stats)
@@ -126,6 +126,9 @@ func (r *Renderer) execMainRender(sc *scene.GPUScene, items []scene.Item, pass g
 	endSpan := min(pass.SpanStart+pass.SpanCount, uint32(len(sc.Spans)))
 	for sIdx := int(endSpan) - 1; sIdx >= int(pass.SpanStart); sIdx-- {
 		sp := sc.Spans[sIdx]
+		if !sp.DepthBiasPassA {
+			continue
+		}
 		first := min(sp.FirstItem, total)
 		if count := min(sp.ItemCount, total-first); count > 0 {
 			r.execSpanPassA(sc, items, tgt, first, count, total, scale)
@@ -158,7 +161,7 @@ func (r *Renderer) execSpanPassA(sc *scene.GPUScene, items []scene.Item, tgt *re
 		var clipRect image.Rectangle
 		hasAxisClip := false
 		if it.ClipIdx != scene.ClipNone {
-			if int(it.ClipIdx) >= len(sc.Clips) || xf.IsAxisAligned == 0 || xf.IsPersp != 0 || sc.Clips[it.ClipIdx].Flags&uint32(scene.ClipFlagAxisRect) == 0 {
+			if int(it.ClipIdx) >= len(sc.Clips) || xf.IsAxisAligned == 0 || xf.IsPersp != 0 || sc.Clips[it.ClipIdx].ParentIdx >= 0 || sc.Clips[it.ClipIdx].Flags&uint32(scene.ClipFlagAxisRect) == 0 {
 				continue
 			}
 			cn := sc.Clips[it.ClipIdx]
@@ -176,6 +179,9 @@ func (r *Renderer) execSpanPassA(sc *scene.GPUScene, items []scene.Item, tgt *re
 			continue
 		}
 		fill := resolveItemColor(it, flags, paramID, sc.Params)
+		if flags&scene.FlagParamColor != 0 && fill[3] < 0.999 {
+			continue
+		}
 		cr, cg, cb, ca := toUint8(fill[0]), toUint8(fill[1]), toUint8(fill[2]), toUint8(fill[3])
 		bounds := projectLocalToPixelRect(xf, geom.RectF{X: float64(ix0), Y: float64(iy0), W: float64(ix1 - ix0), H: float64(iy1 - iy0)}, scale, tRect)
 		if hasAxisClip {
@@ -233,13 +239,12 @@ func (r *Renderer) execSpanPassB(sc *scene.GPUScene, items []scene.Item, tgt *re
 			r.drawBackdrop(sc, tgt, it, xf, flags, paramID, aux, zB, scale)
 		case scene.KindCustom:
 			stats.CustomDraws++
-			r.drawCustom(sc, tgt, it, xf, flags, paramID, aux, zB, res, scale)
+			r.drawCustom(sc, tgt, seq, it, xf, flags, paramID, aux, zB, res, scale)
 		}
 	}
 }
 
 func (r *Renderer) execLayerPop(sc *scene.GPUScene, pass gpu.RDGPass) {
-	wasTop := len(r.layerStack) > 0 && r.layerStack[len(r.layerStack)-1] == pass.TargetIdx
 	for i := len(r.layerStack) - 1; i >= 0; i-- {
 		if r.layerStack[i] == pass.TargetIdx {
 			r.layerStack = append(r.layerStack[:i], r.layerStack[i+1:]...)
@@ -257,8 +262,8 @@ func (r *Renderer) execLayerPop(sc *scene.GPUScene, pass gpu.RDGPass) {
 		}
 	}
 	src, dst := &r.targets[pass.TargetIdx], &r.mainTarget
-	if wasTop {
-		dst = r.activeTarget()
+	if pass.DstTargetIdx >= 0 && int(pass.DstTargetIdx) < len(r.targets) && r.targets[pass.DstTargetIdx].active {
+		dst = &r.targets[pass.DstTargetIdx]
 	}
 	if !src.active {
 		return
@@ -271,27 +276,23 @@ func (r *Renderer) execLayerPop(sc *scene.GPUScene, pass gpu.RDGPass) {
 		mRect = maskTgt.rect()
 	}
 	alpha := clamp01(op.Opacity)
+	srcSB := sampleBox{minX: 0, minY: 0, maxX: max(src.width-1, 0), maxY: max(src.height-1, 0)}
 	for py := area.Min.Y; py < area.Max.Y; py++ {
-		sRow, dRow := src.rowAt(py), dst.rowAt(py)
+		dRow := dst.rowAt(py)
 		var mRow []byte
 		if maskTgt != nil && py >= mRect.Min.Y && py < mRect.Max.Y {
 			mRow = maskTgt.rowAt(py)
 		}
+		sy := min(max(float32(py-src.originY)+0.5, 0.5), max(float32(src.height)-0.5, 0.5))
 		for px := area.Min.X; px < area.Max.X; px++ {
-			so := (px - src.originX) * 4
 			var sr, sg, sb, sa float32
-			if pass.EffectPad > 0 && pass.Mask == scene.MaskNone {
-				xL, xR := max(px-2, area.Min.X), min(px+2, area.Max.X-1)
-				yU, yD := max(py-2, area.Min.Y), min(py+2, area.Max.Y-1)
-				oL, oR := (xL-src.originX)*4, (xR-src.originX)*4
-				rU, rD := src.rowAt(yU), src.rowAt(yD)
-				r0, r1, r2, r3, r4 := sRow[so:], sRow[oL:], sRow[oR:], rU[so:], rD[so:]
-				sr = (0.4*float32(r0[0]) + 0.15*(float32(r1[0])+float32(r2[0])+float32(r3[0])+float32(r4[0]))) * inv255 * alpha
-				sg = (0.4*float32(r0[1]) + 0.15*(float32(r1[1])+float32(r2[1])+float32(r3[1])+float32(r4[1]))) * inv255 * alpha
-				sb = (0.4*float32(r0[2]) + 0.15*(float32(r1[2])+float32(r2[2])+float32(r3[2])+float32(r4[2]))) * inv255 * alpha
-				sa = (0.4*float32(r0[3]) + 0.15*(float32(r1[3])+float32(r2[3])+float32(r3[3])+float32(r4[3]))) * inv255 * alpha
+			if pass.SampleNearest {
+				so := (py-src.originY)*src.stride + (px-src.originX)*4
+				sr, sg, sb, sa = float32(src.buf[so+0])*inv255*alpha, float32(src.buf[so+1])*inv255*alpha, float32(src.buf[so+2])*inv255*alpha, float32(src.buf[so+3])*inv255*alpha
 			} else {
-				sr, sg, sb, sa = float32(sRow[so+0])*inv255*alpha, float32(sRow[so+1])*inv255*alpha, float32(sRow[so+2])*inv255*alpha, float32(sRow[so+3])*inv255*alpha
+				sx := min(max(float32(px-src.originX)+0.5, 0.5), max(float32(src.width)-0.5, 0.5))
+				rC, gC, bC, aC := sampleRGBA8Box(src.buf, src.stride, srcSB, sx, sy)
+				sr, sg, sb, sa = rC*alpha, gC*alpha, bC*alpha, aC*alpha
 			}
 			if pass.Mask != scene.MaskNone {
 				mc := float32(0)

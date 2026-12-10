@@ -11,6 +11,7 @@ import (
 	"time"
 	"unsafe"
 
+	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/gfx/gpu"
 	"github.com/ekesti/etch/gfx/scene"
 	"github.com/ekesti/etch/internal/os/driver"
@@ -18,12 +19,17 @@ import (
 
 const maxTrackedDrawables, maxTrackedBufferAge = 4, 4
 
+type waitEventRec struct {
+	evt id
+	val uint64
+}
+
 // Renderer executes GPUScene + RDGPlan on Metal 3.0/3.2 using c0-only FFI.
 type Renderer struct {
 	dev                                                                                                                                   *Device
 	binds                                                                                                                                 bindScratch
 	isOffscreen, isIOSurface, wideGamut, needFullFrame, layerChanged, txMode, offscreenRendered, firstSent, hasCustomItems, motionActive, curSync bool
-	mainOpened, waitCompute, waitRenderFence, scratchCleared, uniBound                                                                    bool
+	mainOpened, waitCompute, waitRenderFence, scratchCleared, uniBound, tbdrForcePrivate, mainPassStore, depthIsPrivate, memIsPrivate bool
 	host                                                                                                                                  driver.RenderHost
 	metalLayer, fence, computeFence, sharedEvent, mainRE, mainRPD, mainColorAtt, mainDepthAtt, mainColorTex, mainDepthTex id
 	simpleRPD, simpleColorAtt, simpleColorTex, offscreenTex, depthTex, curCmd, curDrawable                                                id
@@ -49,7 +55,9 @@ type Renderer struct {
 	memColorTex, memColorAtt, boundMemTex                                                                                                 [4]id
 	offscreenIOSurf                                                                                                                       uintptr
 	readbackBuf                                                                                                                           umaBuffer
-	scratchTex                                                                                                                            transientTex
+	scratchTex, dstCopyTex, customBackTex                                                                                                 transientTex
+	blurPingTex                                                                                                                           transientTex
+	perGroupRTs                                                                                                                           map[int32]*transientTex
 	blurTargets                                                                                                                           map[int32]*transientTex
 	exportRTs                                                                                                                             map[uint16]*exportRT
 	texSlotClear                                                                                                                          []uint16
@@ -58,8 +66,12 @@ type Renderer struct {
 	lastUni                                                                                                                               frameUniformsGPU
 	spansHost                                                                                                                             []spanDescGPU
 	dirtyHost                                                                                                                             [][4]float32
+	activeDirtyBuf                                                                                                                        []geom.RectF
 	chunksHost                                                                                                                            []spanChunkGPU
-	targetSlots                                                                                                                           [32]uint8
+	targetSlots                                                                                                                           []uint8
+	waitEvents                                                                                                                            []waitEventRec
+	lastTexReg                                                                                                                            *gpu.TextureRegistry
+	slotRetireVals                                                                                                                        [maxInFlight]uint64
 	slots                                                                                                                                 [maxInFlight]frameSlot
 	fetcher                                                                                                                               drawableFetcher
 	lastPresentNS                                                                                                                         int64
@@ -125,9 +137,9 @@ func newRendererBase(dev *Device, offscreen, ioSurf bool, pf uint64, w, h int, s
 	r := &Renderer{
 		dev: dev, isOffscreen: offscreen, isIOSurface: ioSurf, pixelFmt: pf, width: w, height: h, scale: scale,
 		needFullFrame: true, residency: driver.ResidencyActive, resSet: rs, sharedEvent: msg0(dev.mtlDev, selNewSharedEvent),
-		store: store, blurTargets: make(map[int32]*transientTex, 4), exportRTs: make(map[uint16]*exportRT, 4),
+		store: store, perGroupRTs: make(map[int32]*transientTex, 4), blurTargets: make(map[int32]*transientTex, 4), exportRTs: make(map[uint16]*exportRT, 4),
+		targetSlots: make([]uint8, 64),
 	}
-	store.beforeSharedOverwrite = r.waitAllInFlight
 	for i := range r.slots {
 		r.slots[i].fence = msg0(dev.mtlDev, selNewFence)
 		r.slots[i].computeFence = msg0(dev.mtlDev, selNewFence)
@@ -253,7 +265,13 @@ func (r *Renderer) Destroy() {
 	r.clearPassDescriptorTextures(true)
 	r.releaseSizeTargets()
 	r.resSet.releaseTex(r.scratchTex.tex)
-	r.scratchTex = transientTex{}
+	r.resSet.releaseTex(r.dstCopyTex.tex)
+	r.resSet.releaseTex(r.customBackTex.tex)
+	r.resSet.releaseTex(r.blurPingTex.tex)
+	r.scratchTex, r.dstCopyTex, r.customBackTex, r.blurPingTex = transientTex{}, transientTex{}, transientTex{}, transientTex{}
+	for _, pgt := range r.perGroupRTs {
+		r.resSet.releaseTex(pgt.tex)
+	}
 	for _, bt := range r.blurTargets {
 		r.resSet.releaseTex(bt.tex)
 	}
@@ -261,6 +279,7 @@ func (r *Renderer) Destroy() {
 		r.resSet.releaseTex(ert.tex)
 		cfRelease(ert.iosurf)
 	}
+	clear(r.perGroupRTs)
 	clear(r.blurTargets)
 	clear(r.exportRTs)
 	for i := range r.slots {
@@ -289,7 +308,7 @@ func (r *Renderer) Present() error {
 	r.curCmd, r.curDrawable, r.curSync = 0, 0, false
 	if r.isOffscreen {
 		msg0(cmd, selCommit)
-		r.finishCmd(cmd)
+		r.finishSlot(r.curSlot, cmd)
 		releaseObj(drawable)
 	} else {
 		if drawable != 0 {
@@ -320,6 +339,19 @@ func (r *Renderer) Present() error {
 	}
 	return nil
 }
+func (r *Renderer) finishSlot(slotIdx int, cmd id) {
+	if cmd != 0 {
+		msg0(cmd, selWaitUntilCompleted)
+		if t0, t1 := msgF64(cmd, selGPUStartTime), msgF64(cmd, selGPUEndTime); t1 > t0 {
+			r.lastGPUDurationUS = (t1 - t0) * 1e6
+		}
+		releaseObj(cmd)
+	}
+	if r.lastTexReg != nil && r.slotRetireVals[slotIdx] != 0 {
+		r.lastTexReg.CompleteFence(r.slotRetireVals[slotIdx])
+		r.slotRetireVals[slotIdx] = 0
+	}
+}
 func (r *Renderer) finishCmd(cmd id) {
 	if cmd != 0 {
 		msg0(cmd, selWaitUntilCompleted)
@@ -331,7 +363,7 @@ func (r *Renderer) finishCmd(cmd id) {
 }
 func (r *Renderer) waitAllInFlight() {
 	for i := range maxInFlight {
-		r.finishCmd(r.slots[i].cmd)
+		r.finishSlot(i, r.slots[i].cmd)
 		r.slots[i].cmd = 0
 	}
 }
@@ -436,14 +468,29 @@ func (r *Renderer) beginMainRenderPass(cmd, targetTex id, w, h int, cLoad uint64
 		}
 	}
 	var dTex id
+	depthStore := uint64(mtlStoreActionDontCare)
 	if dLoad != 0 {
+		if r.depthTex != 0 && r.depthIsPrivate != r.mainPassStore {
+			r.store.retireObj(r.depthTex)
+			r.depthTex = 0
+			r.mainDepthTex = 0
+		}
 		if r.depthTex == 0 {
-			r.depthTex = createTexture2DWithSwizzle(r.dev.mtlDev, mtlPixelFormatDepth32Float, w, h, mtlStorageModeMemoryless, mtlTextureUsageRenderTarget, 0)
+			sm := uint64(mtlStorageModeMemoryless)
+			if r.mainPassStore {
+				sm = mtlStorageModePrivate
+			}
+			r.depthTex = createTexture2DWithSwizzle(r.dev.mtlDev, mtlPixelFormatDepth32Float, w, h, sm, mtlTextureUsageRenderTarget, 0)
+			r.depthIsPrivate = r.mainPassStore
 		}
 		dTex = r.depthTex
+		if r.mainPassStore {
+			depthStore = mtlStoreActionStore
+		}
 	} else {
 		dLoad = mtlLoadActionDontCare
 	}
+	msg1(r.mainDepthAtt, selSetStoreAction, uintptr(depthStore))
 	setPassAtt(r.mainColorAtt, &r.mainColorTex, targetTex, &r.mainColorLoad, cLoad)
 	setPassAtt(r.mainDepthAtt, &r.mainDepthTex, dTex, &r.mainDepthLoad, dLoad)
 	if cLoad == mtlLoadActionClear {
@@ -452,11 +499,29 @@ func (r *Renderer) beginMainRenderPass(cmd, targetTex id, w, h int, cLoad uint64
 	if dLoad == mtlLoadActionClear {
 		setClearDepth(r.mainDepthAtt, 1.0)
 	}
+	if tbdrAtts > 0 && r.memIsPrivate != r.tbdrForcePrivate {
+		for i := range 4 {
+			if r.memColorTex[i] != 0 {
+				r.store.retireObj(r.memColorTex[i])
+				r.memColorTex[i] = 0
+				r.boundMemTex[i] = 0
+			}
+		}
+		r.memIsPrivate = r.tbdrForcePrivate
+	}
+	memSM, memLoad, memStore := uint64(mtlStorageModeMemoryless), uint64(mtlLoadActionDontCare), uint64(mtlStoreActionDontCare)
+	if r.tbdrForcePrivate {
+		memSM, memLoad, memStore = mtlStorageModePrivate, mtlLoadActionLoad, mtlStoreActionStore
+		if cLoad == mtlLoadActionClear {
+			memLoad = mtlLoadActionClear
+		}
+	}
 	for i := range 4 {
 		var want id
 		if i < tbdrAtts {
 			if r.memColorTex[i] == 0 {
-				r.memColorTex[i] = createTexture2DWithSwizzle(r.dev.mtlDev, r.pixelFmt, w, h, mtlStorageModeMemoryless, mtlTextureUsageRenderTarget, 0)
+				r.memColorTex[i] = createTexture2DWithSwizzle(r.dev.mtlDev, r.pixelFmt, w, h, memSM, mtlTextureUsageRenderTarget, 0)
+				r.memIsPrivate = r.tbdrForcePrivate
 			}
 			want = r.memColorTex[i]
 		}
@@ -464,6 +529,8 @@ func (r *Renderer) beginMainRenderPass(cmd, targetTex id, w, h int, cLoad uint64
 			msg1(r.memColorAtt[i], selSetTexture, uintptr(want))
 			r.boundMemTex[i] = want
 		}
+		msg1(r.memColorAtt[i], selSetLoadAction, uintptr(memLoad))
+		msg1(r.memColorAtt[i], selSetStoreAction, uintptr(memStore))
 	}
 	re := msg1(cmd, selRenderCommandEncoderWithDesc, uintptr(r.mainRPD))
 	setViewport(re, mtlViewport{Width: float64(w), Height: float64(h), ZFar: 1.0})

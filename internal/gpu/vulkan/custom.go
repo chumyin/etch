@@ -3,9 +3,7 @@
 package vulkan
 
 import (
-	"bytes"
 	"fmt"
-	"os/exec"
 	"runtime"
 	"unsafe"
 
@@ -34,22 +32,7 @@ func (d *Device) releaseCustomPSOs() {
 	d.customPSOMu.Unlock()
 }
 
-func compilePortableGLSLToSPIRV(desc gpu.MaterialDesc) ([]byte, error) {
-	glslc, err := exec.LookPath("glslc")
-	if err != nil {
-		return nil, err
-	}
-	cmd := exec.Command(glslc, "--target-env=vulkan1.3", "--target-spv=spv1.6", "-O", "-fshader-stage=frag", "-x", "glsl", "-", "-o", "-")
-	cmd.Stdin = bytes.NewReader([]byte(gpu.BuildPortableCustomGLSL(desc)))
-	var out, errBuf bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &out, &errBuf
-	if err := cmd.Run(); err != nil {
-		return nil, fmt.Errorf("glslc custom material %q: %v (%s)", desc.Name, err, errBuf.String())
-	}
-	return out.Bytes(), nil
-}
-
-func (d *Device) customPipeline(entry gpu.MaterialEntry, colorFmt uint32, useDepth bool) (vkPipeline, error) {
+func (d *Device) customPipeline(entry gpu.MaterialEntry, colorFmt uint32, useDepth bool, retireFn func(vkPipeline)) (vkPipeline, error) {
 	if d == nil || d.closed.Load() || entry.ID == 0 {
 		return 0, fmt.Errorf("vulkan: invalid custom pipeline device or material")
 	}
@@ -60,21 +43,19 @@ func (d *Device) customPipeline(entry gpu.MaterialEntry, colorFmt uint32, useDep
 		return p, nil
 	}
 	spv := entry.Desc.SPIRV
-	if len(spv) == 0 && entry.Desc.PortableSource != "" {
-		var err error
-		if spv, err = compilePortableGLSLToSPIRV(entry.Desc); err != nil {
-			return 0, err
-		}
-	}
 	if len(spv) == 0 {
-		return 0, nil
+		return 0, fmt.Errorf("vulkan: custom material %q requires precompiled AOT SPIR-V", entry.Desc.Name)
 	}
 	if len(spv) < 4 || len(spv)%4 != 0 {
 		return 0, fmt.Errorf("vulkan: invalid custom SPIR-V length %d", len(spv))
 	}
 	for k, old := range d.customPSOs {
 		if k.regID == entry.RegistryID && k.matID == entry.ID && k.matGen != uint64(entry.Gen) {
-			d.destroyHandles(d.dp.destroyPipeline, old)
+			if retireFn != nil {
+				retireFn(old)
+			} else {
+				d.destroyHandles(d.dp.destroyPipeline, old)
+			}
 			delete(d.customPSOs, k)
 		}
 	}

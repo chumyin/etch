@@ -26,7 +26,8 @@ void main() {
     }
     vec2 c = vec2(float(gl_VertexIndex & 1u), float(gl_VertexIndex >> 1u));
     vec3 w;
-    if (it.clipIdx >= 0 && xf.isAxisAligned != 0u && xf.isPersp == 0u && (clips[it.clipIdx].flags & CLIP_FLAG_AXIS_RECT) != 0u) {
+    if ((u.sceneFlags & SCENE_FLAG_HAS_AXIS_CLIP) != 0u && it.clipIdx >= 0 && xf.isAxisAligned != 0u && xf.isPersp == 0u &&
+        clips[it.clipIdx].parentIdx < 0 && (clips[it.clipIdx].flags & CLIP_FLAG_AXIS_RECT) != 0u) {
         vec3 p0 = xform_fwd(xf, bb.xy), p1 = xform_fwd(xf, bb.xy + bb.zw);
         vec4 cr = clips[it.clipIdx].rect;
         vec2 w0 = max(min(p0.xy, p1.xy), cr.xy), w1 = min(max(p0.xy, p1.xy), cr.xy + cr.zw);

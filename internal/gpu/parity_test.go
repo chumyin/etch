@@ -3,9 +3,11 @@
 package gpu_test
 
 import (
+	"bytes"
 	"fmt"
 	"math"
 	"math/rand/v2"
+	"os/exec"
 	"testing"
 	"unsafe"
 
@@ -18,6 +20,22 @@ import (
 	"github.com/ekesti/etch/internal/gpu/vulkan"
 )
 
+func compileTestCustomSPIRV(t testing.TB, desc gpu.MaterialDesc) []byte {
+	t.Helper()
+	glslc, err := exec.LookPath("glslc")
+	if err != nil {
+		t.Fatalf("glslc not found: %v", err)
+	}
+	cmd := exec.Command(glslc, "--target-env=vulkan1.3", "--target-spv=spv1.6", "-O", "-fshader-stage=frag", "-x", "glsl", "-", "-o", "-")
+	cmd.Stdin = bytes.NewReader([]byte(gpu.BuildPortableCustomGLSL(desc)))
+	var out, errBuf bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &errBuf
+	if err := cmd.Run(); err != nil {
+		t.Fatalf("glslc %s: %v (%s)", desc.Name, err, errBuf.String())
+	}
+	return out.Bytes()
+}
+
 func compilePlanFor(r gpu.Renderer, sc *scene.GPUScene, cull scene.CullMode) *gpu.RDGPlan {
 	var c gpu.RDGCompiler
 	var plan gpu.RDGPlan
@@ -26,17 +44,34 @@ func compilePlanFor(r gpu.Renderer, sc *scene.GPUScene, cull scene.CullMode) *gp
 }
 
 func fillTestBounds(sc *scene.GPUScene) {
+	var oldBuckets []uint32
+	if len(sc.Bounds) == len(sc.Items) {
+		oldBuckets = make([]uint32, len(sc.Bounds))
+		for i, b := range sc.Bounds {
+			oldBuckets[i] = b.PSOBucket
+		}
+	}
 	sc.Bounds = sc.Bounds[:0]
-	for _, it := range sc.Items {
+	for idx, it := range sc.Items {
 		gc := uint32(1)
 		if k, _, _ := scene.UnpackItemKind(it.Kind); k == scene.KindGlyphRun {
 			gc = uint32(max(int(it.Param[1]), 1))
 		}
+		var bucket uint32
+		if oldBuckets != nil {
+			bucket = oldBuckets[idx]
+		}
 		sc.Bounds = append(sc.Bounds, scene.CullBounds{
 			LX0: it.Geom[0] - 8, LY0: it.Geom[1] - 8,
 			LX1: it.Geom[0] + it.Geom[2] + 8, LY1: it.Geom[1] + it.Geom[3] + 8,
-			XFFlags: it.XFFlags, GlyphCount: gc,
+			XFFlags: it.XFFlags, GlyphCount: gc, PSOBucket: bucket,
 		})
+	}
+	for sIdx, sp := range sc.Spans {
+		end := min(int(sp.FirstItem+sp.ItemCount), len(sc.Bounds))
+		for i := int(sp.FirstItem); i < end; i++ {
+			sc.Bounds[i].SpanID = uint32(sIdx)
+		}
 	}
 }
 
@@ -465,7 +500,7 @@ func TestThreeWayDifferentialFuzz(t *testing.T) {
 
 	matReg := gpu.NewMaterialRegistry()
 	defer matReg.Close()
-	matH, ok := matReg.Register(gpu.MaterialDesc{
+	matDesc := gpu.MaterialDesc{
 		Name:            "threeway_portable_tex",
 		PortableSource:  `vec4 s = etch_sample(0, frag.uv); return vec4(s.rgb * frag.color.rgb, 1.0);`,
 		ExpectsTextures: 1,
@@ -473,7 +508,9 @@ func TestThreeWayDifferentialFuzz(t *testing.T) {
 			s := in.SampleTex0(in.UV[0], in.UV[1])
 			return [4]float32{s[0] * in.Color[0], s[1] * in.Color[1], s[2] * in.Color[2], 1}
 		},
-	})
+	}
+	matDesc.SPIRV = compileTestCustomSPIRV(t, matDesc)
+	matH, ok := matReg.Register(matDesc)
 	if !ok {
 		t.Fatal("Register portable custom material failed")
 	}
@@ -681,10 +718,326 @@ func TestThreeWayDifferentialFuzz(t *testing.T) {
 		},
 		Items: []scene.Item{
 			{Geom: [4]float32{0, 0, W, H}, Color0: [4]float32{0.05, 0.05, 0.05, 1}, Kind: scene.PackItemKind(scene.KindRect, 0, 0), ClipIdx: scene.ClipNone, XFFlags: scene.PackXFFlags(0, scene.FlagOpaqueRect)},
-			{Geom: [4]float32{32, 32, 64, 64}, Color0: [4]float32{0.75, 0.5, 1.0, 1}, Kind: scene.PackItemKind(scene.KindCustom, 0, 0), Extra0: math.Float32frombits(uint32(matH.ID) | uint32(1)<<16), ClipIdx: scene.ClipNone, XFFlags: scene.PackXFFlags(0, scene.FlagFilterNearest)},
+			{Geom: [4]float32{32, 32, 64, 64}, Color0: [4]float32{0.75, 0.5, 1.0, 1}, Kind: scene.PackItemKind(scene.KindCustom, 0, 0), ClipIdx: scene.ClipNone, XFFlags: scene.PackXFFlags(0, scene.FlagFilterNearest)},
 		},
 		Spans: []scene.SpanDesc{{FirstItem: 0, ItemCount: 2, LayerOpIdx: -1}},
 	}
+	fillTestBounds(scMat)
+	scMat.Bounds[1].PSOBucket = scene.PackCustomRef(matH.ID, 1)
 	bufM, bufV, bufS = renderThreeWay(t, "custom_mat", mtlR, vkR, swR, scMat, res, scene.CullCPU, W, H)
 	assertThreeWayBoxDiff(t, "custom_mat", bufM, bufV, bufS, W, 38, 38, 90, 90, 3)
+}
+
+func TestWaveAHardeningThreeWayParity(t *testing.T) {
+	const W, H = 192, 192
+	mtlR, err := metal.NewOffscreenRenderer(W, H, 1)
+	if err != nil {
+		t.Fatalf("metal.NewOffscreenRenderer: %v", err)
+	}
+	defer mtlR.Destroy()
+	vkR, err := vulkan.NewOffscreenRenderer(W, H, 1)
+	if err != nil {
+		t.Fatalf("vulkan.NewOffscreenRenderer: %v", err)
+	}
+	defer vkR.Destroy()
+	swR := software.NewRenderer(W, H, 1)
+	defer swR.Destroy()
+
+	maskAtlas := atlas.NewPaged(atlas.Options{BPP: 1, InitialSize: 64, MaxPageSize: 64, MaxPages: 1})
+	mSlot, _ := maskAtlas.Alloc(8, 8, 1)
+	mPix := make([]byte, 64)
+	for i := range mPix {
+		mPix[i] = 255
+	}
+	maskAtlas.Put(mSlot, mPix, 8)
+
+	shapeAtlas := atlas.NewPaged(atlas.Options{BPP: 1, InitialSize: 64, MaxPageSize: 64, MaxPages: 1})
+	sSlot, _ := shapeAtlas.Alloc(8, 8, 1)
+	sPix := make([]byte, 64)
+	for y := range 8 {
+		for x := range 8 {
+			if x >= 1 && x <= 6 && y >= 1 && y <= 6 {
+				sPix[y*8+x] = 200
+			}
+		}
+	}
+	shapeAtlas.Put(sSlot, sPix, 8)
+
+	colorAtlas := atlas.NewPaged(atlas.Options{BPP: 4, InitialSize: 64, MaxPageSize: 64, MaxPages: 1})
+	cSlot, _ := colorAtlas.Alloc(8, 8, 1)
+	cPix := make([]byte, 8*8*4)
+	for i := 0; i < len(cPix); i += 4 {
+		cPix[i], cPix[i+1], cPix[i+2], cPix[i+3] = 240, 180, 40, 255
+	}
+	colorAtlas.Put(cSlot, cPix, 32)
+
+	imgs := gpu.NewImageCache(1 << 20)
+	a8Pix := make([]byte, 16*16)
+	for y := range 16 {
+		for x := range 16 {
+			if x >= 2 && x < 14 && y >= 2 && y < 14 {
+				a8Pix[y*16+x] = 180
+			}
+		}
+	}
+	imgs.Put(2, 16, 16, 16, gpu.FormatA8, a8Pix)
+
+	texReg := gpu.NewTextureRegistry()
+	defer texReg.Close()
+	extPix := make([]byte, 16*16*4)
+	for i := 0; i < len(extPix); i += 4 {
+		extPix[i], extPix[i+1], extPix[i+2], extPix[i+3] = 40, 200, 120, 255
+	}
+	extH, ok := texReg.Register(gpu.ExternalTextureDesc{
+		Kind: gpu.ExternalHandleSoftwareBuffer, Width: 16, Height: 16, Format: gpu.TexFormatRGBA8Premul,
+		CPUPixels: extPix, CPUStride: 64,
+	})
+	if !ok {
+		t.Fatal("Register external texture failed")
+	}
+
+	matReg := gpu.NewMaterialRegistry()
+	defer matReg.Close()
+	backdropMatDesc := gpu.MaterialDesc{
+		Name:           "hardening_backdrop_tint",
+		ReadsBackdrop:  true,
+		PortableSource: `vec4 b = etch_sample(0, frag.uv); return vec4(b.rgb * vec3(0.5, 1.0, 0.75) + vec3(0.15, 0.05, 0.0), 1.0);`,
+		SoftwareFrag: func(in gpu.CustomFragInput) [4]float32 {
+			b := in.SampleTex0(in.UV[0], in.UV[1])
+			return [4]float32{b[0]*0.5 + 0.15, b[1] + 0.05, b[2] * 0.75, 1}
+		},
+	}
+	backdropMatDesc.SPIRV = compileTestCustomSPIRV(t, backdropMatDesc)
+	bdMatH, ok := matReg.Register(backdropMatDesc)
+	if !ok {
+		t.Fatal("Register backdrop custom material failed")
+	}
+
+	res := gpu.Resources{
+		MaskAtlas:  maskAtlas,
+		ShapeAtlas: shapeAtlas,
+		ColorAtlas: colorAtlas,
+		Images:     imgs,
+		Textures:   texReg,
+		Materials:  matReg,
+	}
+
+	for _, cullMode := range []scene.CullMode{scene.CullCPU, scene.CullGPU} {
+		modeName := "CullCPU"
+		if cullMode == scene.CullGPU {
+			modeName = "CullGPU"
+		}
+
+		// 1. L0-01 / L0-02: Paired LayerOpEffect Gaussian blur inside nested LayerOpPush/Pop.
+		t.Run(modeName+"/NestedEffectBlur", func(t *testing.T) {
+			sc := &scene.GPUScene{
+				LayoutWidth: W, LayoutHeight: H, Scale: 1,
+				Transforms: []scene.TransformGPU{scene.TransformGPUFrom2D(scene.IdentityTransform(), 1, false)},
+				Items: []scene.Item{
+					{Geom: [4]float32{0, 0, W, H}, Color0: [4]float32{0.05, 0.05, 0.08, 1}, Kind: scene.PackItemKind(scene.KindRect, 0, 0), ClipIdx: scene.ClipNone, XFFlags: scene.PackXFFlags(0, scene.FlagOpaqueRect)},
+					{Geom: [4]float32{32, 32, 64, 128}, Color0: [4]float32{0.95, 0.1, 0.1, 1}, Kind: scene.PackItemKind(scene.KindRect, 0, 0), ClipIdx: scene.ClipNone, XFFlags: scene.PackXFFlags(0, scene.FlagOpaqueRect)},
+					{Geom: [4]float32{96, 32, 64, 128}, Color0: [4]float32{0.1, 0.1, 0.95, 1}, Kind: scene.PackItemKind(scene.KindRect, 0, 0), ClipIdx: scene.ClipNone, XFFlags: scene.PackXFFlags(0, scene.FlagOpaqueRect)},
+				},
+				LayerOps: []scene.LayerOp{
+					{Kind: scene.LayerOpPush, SpanIdx: 1, Blend: scene.BlendNormal, Opacity: 0.92, Bounds: geom.RectF{X: 24, Y: 24, W: 144, H: 144}},
+					{Kind: scene.LayerOpEffect, SpanIdx: 2, BlurRadius: 6, EffectPad: 12, Opacity: 1, Bounds: geom.RectF{X: 32, Y: 32, W: 128, H: 128}},
+					{Kind: scene.LayerOpPop, SpanIdx: 3, Opacity: 1, Bounds: geom.RectF{X: 32, Y: 32, W: 128, H: 128}},
+					{Kind: scene.LayerOpPop, SpanIdx: 4, Blend: scene.BlendNormal, Opacity: 0.92, Bounds: geom.RectF{X: 24, Y: 24, W: 144, H: 144}},
+				},
+				Spans: []scene.SpanDesc{
+					{FirstItem: 0, ItemCount: 1, LayerOpIdx: -1},
+					{FirstItem: 1, ItemCount: 0, LayerOpIdx: 0, Bounds: geom.RectF{X: 24, Y: 24, W: 144, H: 144}},
+					{FirstItem: 1, ItemCount: 2, LayerOpIdx: 1, Bounds: geom.RectF{X: 32, Y: 32, W: 128, H: 128}},
+					{FirstItem: 3, ItemCount: 0, LayerOpIdx: 2},
+					{FirstItem: 3, ItemCount: 0, LayerOpIdx: 3},
+				},
+			}
+			bufM, bufV, bufS := renderThreeWay(t, "nested_blur_"+modeName, mtlR, vkR, swR, sc, res, cullMode, W, H)
+			assertThreeWayBoxDiff(t, "nested_blur_interior_"+modeName, bufM, bufV, bufS, W, 64, 64, 128, 128, 6)
+			// Seam center (96, 96) must be blurred (both R and B significant, proving 5-tap hack is gone).
+			o := (96*W + 96) * 4
+			if bufM[o] < 60 || bufM[o+2] < 60 {
+				t.Fatalf("metal seam pixel (96,96) = %v, expected Gaussian blur blend of red & blue", bufM[o:o+4])
+			}
+			if bufV[o] < 60 || bufV[o+2] < 60 {
+				t.Fatalf("vulkan seam pixel (96,96) = %v, expected Gaussian blur blend of red & blue", bufV[o:o+4])
+			}
+		})
+
+		// 2. L0-05 / L0-06 / L0-07 / L0-08: Mixed Mask/Shape/ColorEmoji GlyphRun, FormatA8, BorderAlpha, Shadows, Oklab Brushes, Custom Z-order + Clip + ReadsBackdrop.
+		t.Run(modeName+"/MixedPrimitivesAndCustom", func(t *testing.T) {
+			stops := []scene.GradientStopGPU{
+				{Color: [4]float32{1, 0.1, 0.1, 1}, Offset: 0},
+				{Color: [4]float32{0.1, 0.95, 0.2, 1}, Offset: 0.5},
+				{Color: [4]float32{0.1, 0.2, 1, 1}, Offset: 1},
+			}
+			sc := &scene.GPUScene{
+				LayoutWidth: W, LayoutHeight: H, Scale: 1,
+				Transforms: []scene.TransformGPU{scene.TransformGPUFrom2D(scene.IdentityTransform(), 1, false)},
+				Clips: []scene.ClipNode{
+					{Rect: [4]float32{12, 108, 72, 72}, Radii: [4]float32{12, 12, 12, 12}, ParentIdx: -1, XFIdx: 0, Flags: uint32(scene.ClipFlagUniform)},
+				},
+				GlyphMetrics: []scene.GlyphMetric{
+					{U0: float32(mSlot.X) / 64, V0: float32(mSlot.Y) / 64, DU: 8.0 / 64, DV: 8.0 / 64, W: 8, H: 8, Page: uint32(mSlot.Page), AtlasKind: uint32(scene.AtlasMask)},
+					{U0: float32(sSlot.X) / 64, V0: float32(sSlot.Y) / 64, DU: 8.0 / 64, DV: 8.0 / 64, W: 8, H: 8, Page: uint32(sSlot.Page), AtlasKind: uint32(scene.AtlasShape)},
+					{U0: float32(cSlot.X) / 64, V0: float32(cSlot.Y) / 64, DU: 8.0 / 64, DV: 8.0 / 64, W: 8, H: 8, Page: uint32(cSlot.Page), AtlasKind: uint32(scene.AtlasColor)},
+				},
+				Glyphs: []scene.GlyphInst{
+					{DXQ4: 0, DYQ4: 0, MetricIdx: 0},
+					{DXQ4: 12 * 16, DYQ4: 0, MetricIdx: 1},
+					{DXQ4: 24 * 16, DYQ4: 0, MetricIdx: 2, Flags: uint16(scene.FlagColorEmoji)},
+				},
+				Brushes: []scene.BrushGPU{
+					{},
+					{Kind: scene.BrushLinearGradient, Flags: scene.BrushSpreadClamp, P0: [2]float32{104, 16}, P1: [2]float32{176, 16}, Color0: [4]float32{1, 0, 0, 1}, Color1: [4]float32{0, 0, 1, 1}, Stops: [2]float32{0, 1}},
+					{Kind: scene.BrushLinearGradient, Flags: scene.PackMultiStopBrushFlags(scene.BrushSpreadClamp|scene.BrushFlagInterpOKLab, 0, 3), P0: [2]float32{104, 56}, P1: [2]float32{176, 56}},
+				},
+				GradStops: stops,
+				Items: []scene.Item{
+					{Geom: [4]float32{0, 0, W, H}, Color0: [4]float32{0.08, 0.1, 0.14, 1}, Kind: scene.PackItemKind(scene.KindRect, 0, 0), ClipIdx: scene.ClipNone, XFFlags: scene.PackXFFlags(0, scene.FlagOpaqueRect)},
+					// Mixed GlyphRun: AtlasMask + AtlasShape + FlagColorEmoji
+					{Geom: [4]float32{12, 16, 40, 16}, Color0: [4]float32{0.9, 0.95, 1.0, 1}, Param: [4]float32{math.Float32frombits(0), 3, 1, 0}, Kind: scene.PackItemKind(scene.KindGlyphRun, 0, 0), ClipIdx: scene.ClipNone},
+					// FormatA8 tinted image
+					{Geom: [4]float32{64, 12, 24, 24}, Color0: [4]float32{1.0, 0.5, 0.25, 1}, Param: [4]float32{0, 0, 1, 1}, Kind: scene.PackItemKind(scene.KindImage, 2, 0), ClipIdx: scene.ClipNone, XFFlags: scene.PackXFFlags(0, scene.FlagFilterNearest)},
+					// Border alpha 0.0 (transparent border, NOT inherited as solid black!) vs 0.5 border
+					{Geom: [4]float32{12, 42, 36, 24}, Color0: [4]float32{0.8, 0.2, 0.2, 1}, Param: [4]float32{4, 0, 0, 0}, Kind: scene.PackItemKind(scene.KindRect, 0, scene.PackBorderAlpha(0)), ClipIdx: scene.ClipNone},
+					{Geom: [4]float32{54, 42, 36, 24}, Color0: [4]float32{0.2, 0.2, 0.8, 1}, Param: [4]float32{4, 1, 1, 0}, Kind: scene.PackItemKind(scene.KindRect, 0, scene.PackBorderAlpha(0.5)), ClipIdx: scene.ClipNone},
+					// Inset squircle shadow + bevel shadow
+					{Geom: [4]float32{12, 74, 36, 24}, Color0: [4]float32{0.9, 0.9, 0.2, 0.8}, Param: [4]float32{4, 0, 6, 0}, Kind: scene.PackItemKind(scene.KindShadow, 0, 0), ClipIdx: scene.ClipNone, XFFlags: scene.PackXFFlags(0, scene.FlagInsetShadow|scene.FlagSquircle)},
+					{Geom: [4]float32{54, 74, 36, 24}, Color0: [4]float32{0.2, 0.9, 0.9, 0.8}, Param: [4]float32{4, 1, 6, 0}, Kind: scene.PackItemKind(scene.KindShadow, 0, 0), ClipIdx: scene.ClipNone, XFFlags: scene.PackXFFlags(0, scene.FlagBevel)},
+					// 2-stop + multi-stop Oklab BrushGPU gradients
+					{Geom: [4]float32{104, 16, 72, 28}, Color0: [4]float32{1, 1, 1, 1}, Kind: scene.PackItemKind(scene.KindGradient, 1, 0), ClipIdx: scene.ClipNone},
+					{Geom: [4]float32{104, 56, 72, 28}, Color0: [4]float32{1, 1, 1, 1}, Kind: scene.PackItemKind(scene.KindGradient, 2, 0), ClipIdx: scene.ClipNone},
+					// Custom backdrop test: red backdrop behind custom item + clipped/rounded custom + semi-transparent white overlay after
+					{Geom: [4]float32{12, 108, 72, 72}, Color0: [4]float32{0.2, 0.6, 0.9, 1}, Kind: scene.PackItemKind(scene.KindRect, 0, 0), ClipIdx: scene.ClipNone, XFFlags: scene.PackXFFlags(0, scene.FlagOpaqueRect)},
+					{Geom: [4]float32{20, 116, 56, 56}, Color0: [4]float32{1, 1, 1, 1}, Kind: scene.PackItemKind(scene.KindCustom, 0, 0), ClipIdx: 0, Extra0: 10},
+					{Geom: [4]float32{36, 132, 32, 32}, Color0: [4]float32{0.4, 0.4, 0.4, 0.4}, Kind: scene.PackItemKind(scene.KindRect, 0, 0), ClipIdx: scene.ClipNone},
+				},
+				Spans: []scene.SpanDesc{{FirstItem: 0, ItemCount: 12, LayerOpIdx: -1}},
+			}
+			fillTestBounds(sc)
+			sc.Bounds[10].PSOBucket = scene.PackCustomRef(bdMatH.ID, 0)
+			bufM, bufV, bufS := renderThreeWay(t, "mixed_"+modeName, mtlR, vkR, swR, sc, res, cullMode, W, H)
+			assertThreeWayBoxDiff(t, "glyph_run_mask_"+modeName, bufM, bufV, bufS, W, 13, 17, 19, 23, 3)
+			assertThreeWayBoxDiff(t, "glyph_run_shape_"+modeName, bufM, bufV, bufS, W, 25, 17, 31, 23, 3)
+			assertThreeWayBoxDiff(t, "glyph_run_emoji_"+modeName, bufM, bufV, bufS, W, 37, 17, 43, 23, 3)
+			assertThreeWayBoxDiff(t, "a8_image_"+modeName, bufM, bufV, bufS, W, 68, 16, 84, 32, 3)
+			assertThreeWayBoxDiff(t, "border_alpha0_"+modeName, bufM, bufV, bufS, W, 13, 43, 47, 65, 3)
+			assertThreeWayBoxDiff(t, "border_alpha05_"+modeName, bufM, bufV, bufS, W, 55, 43, 89, 65, 3)
+			assertThreeWayBoxDiff(t, "grad_2stop_"+modeName, bufM, bufV, bufS, W, 108, 20, 172, 40, 3)
+			assertThreeWayBoxDiff(t, "grad_oklab_"+modeName, bufM, bufV, bufS, W, 108, 60, 172, 80, 3)
+			assertThreeWayBoxDiff(t, "custom_backdrop_z_"+modeName, bufM, bufV, bufS, W, 26, 122, 70, 166, 3)
+			// Verify transparent border item kept red fill at its border edge (13, 54) instead of inheriting black fill alpha=1.
+			bo := (54*W + 13) * 4
+			if bufM[bo] < 190 || bufM[bo+1] > 60 {
+				t.Fatalf("transparent border alpha=0 inherited fill alpha at border pixel: got %v", bufM[bo:bo+4])
+			}
+		})
+
+		// 3. L0-03 / L0-10: Partial damage cull + disjoint scissor + BufferAge + versioned updates.
+		t.Run(modeName+"/PartialDamageDisjointScissor", func(t *testing.T) {
+			mkScene := func(ver uint64, colL, colR [4]float32, dirty []geom.RectF, ranges []scene.PoolRange) *scene.GPUScene {
+				s := &scene.GPUScene{
+					StoreVersion: ver, DirtyItemRanges: ranges, LayoutWidth: W, LayoutHeight: H, Scale: 1,
+					Transforms: []scene.TransformGPU{scene.TransformGPUFrom2D(scene.IdentityTransform(), 1, false)},
+					DirtyRects: dirty,
+					Items: []scene.Item{
+						{Geom: [4]float32{0, 0, W, H}, Color0: [4]float32{0.12, 0.16, 0.22, 1}, Kind: scene.PackItemKind(scene.KindRect, 0, 0), ClipIdx: scene.ClipNone, XFFlags: scene.PackXFFlags(0, scene.FlagOpaqueRect)},
+						{Geom: [4]float32{16, 16, 32, 32}, Color0: colL, Kind: scene.PackItemKind(scene.KindRect, 0, 0), ClipIdx: scene.ClipNone, XFFlags: scene.PackXFFlags(0, scene.FlagOpaqueRect)},
+						{Geom: [4]float32{128, 128, 48, 48}, Color0: colR, Kind: scene.PackItemKind(scene.KindRect, 0, 0), ClipIdx: scene.ClipNone, XFFlags: scene.PackXFFlags(0, scene.FlagOpaqueRect)},
+					},
+					Spans: []scene.SpanDesc{{FirstItem: 0, ItemCount: 3, LayerOpIdx: -1}},
+				}
+				return s
+			}
+			f1 := mkScene(1, [4]float32{0.8, 0.2, 0.2, 1}, [4]float32{0.2, 0.8, 0.2, 1}, nil, nil)
+			renderThreeWay(t, "dmg_f1_"+modeName, mtlR, vkR, swR, f1, res, cullMode, W, H)
+			if mtlR.BufferAge() == 0 || vkR.BufferAge() == 0 {
+				t.Fatalf("expected BufferAge >= 1 after frame 1, got metal=%d vulkan=%d", mtlR.BufferAge(), vkR.BufferAge())
+			}
+			f2 := mkScene(2, [4]float32{0.2, 0.3, 0.95, 1}, [4]float32{0.95, 0.85, 0.1, 1}, []geom.RectF{
+				{X: 16, Y: 16, W: 32, H: 32},
+				{X: 128, Y: 128, W: 48, H: 48},
+			}, []scene.PoolRange{{Start: 1, Count: 2}})
+			bufM, bufV, bufS := renderThreeWay(t, "dmg_f2_"+modeName, mtlR, vkR, swR, f2, res, cullMode, W, H)
+			assertThreeWayBoxDiff(t, "dmg_left_"+modeName, bufM, bufV, bufS, W, 20, 20, 44, 44, 3)
+			assertThreeWayBoxDiff(t, "dmg_right_"+modeName, bufM, bufV, bufS, W, 132, 132, 172, 172, 3)
+			assertThreeWayBoxDiff(t, "dmg_center_"+modeName, bufM, bufV, bufS, W, 80, 80, 112, 112, 3)
+		})
+
+		// 4. L0-09: Perspective near-plane clip (w <= 0 behind camera).
+		t.Run(modeName+"/PerspectiveNearPlaneClip", func(t *testing.T) {
+			mat := scene.MulMat4(scene.Translate3DMat4(96, 96, 150), scene.MulMat4(scene.PerspectiveMat4(220), scene.RotateXMat4(1.15)))
+			sc := &scene.GPUScene{
+				LayoutWidth: W, LayoutHeight: H, Scale: 1,
+				Transforms: []scene.TransformGPU{
+					scene.TransformGPUFrom2D(scene.IdentityTransform(), 1, false),
+					scene.TransformGPUFromMat4(mat, 1, false),
+				},
+				Items: []scene.Item{
+					{Geom: [4]float32{0, 0, W, H}, Color0: [4]float32{0.06, 0.08, 0.1, 1}, Kind: scene.PackItemKind(scene.KindRect, 0, 0), ClipIdx: scene.ClipNone, XFFlags: scene.PackXFFlags(0, scene.FlagOpaqueRect)},
+					{Geom: [4]float32{-48, -280, 96, 360}, Color0: [4]float32{0.9, 0.45, 0.15, 1}, Kind: scene.PackItemKind(scene.KindRect, 0, 0), ClipIdx: scene.ClipNone, XFFlags: scene.PackXFFlags(1, 0)},
+				},
+				Spans: []scene.SpanDesc{{FirstItem: 0, ItemCount: 2, LayerOpIdx: -1}},
+			}
+			bufM, bufV, bufS := renderThreeWay(t, "persp_near_"+modeName, mtlR, vkR, swR, sc, res, cullMode, W, H)
+			assertThreeWayBoxDiff(t, "persp_near_on_screen_"+modeName, bufM, bufV, bufS, W, 72, 92, 120, 124, 4)
+		})
+	}
+
+	// 5. L0-04: Rapid Resize + external texture & custom PSO replacement under in-flight frames (0 validation errors).
+	t.Run("InFlightResizeAndResourceRetirement", func(t *testing.T) {
+		sizes := [][2]int{{160, 128}, {224, 192}, {192, 192}}
+		for i, sz := range sizes {
+			w, h := sz[0], sz[1]
+			if err := mtlR.Resize(w, h, 1); err != nil {
+				t.Fatalf("metal Resize(%dx%d): %v", w, h, err)
+			}
+			if err := vkR.Resize(w, h, 1); err != nil {
+				t.Fatalf("vulkan Resize(%dx%d): %v", w, h, err)
+			}
+			tmpMat := gpu.MaterialDesc{
+				Name:           fmt.Sprintf("transient_mat_%d", i),
+				PortableSource: `return vec4(frag.uv.x, frag.uv.y, 0.5, 1.0) * frag.color;`,
+				SoftwareFrag: func(in gpu.CustomFragInput) [4]float32 {
+					return [4]float32{in.UV[0] * in.Color[0], in.UV[1] * in.Color[1], 0.5 * in.Color[2], in.Color[3]}
+				},
+			}
+			tmpMat.SPIRV = compileTestCustomSPIRV(t, tmpMat)
+			mh, ok := matReg.Register(tmpMat)
+			if !ok {
+				t.Fatal("transient Register material failed")
+			}
+			th, ok := texReg.Register(gpu.ExternalTextureDesc{
+				Kind: gpu.ExternalHandleSoftwareBuffer, Width: 16, Height: 16, Format: gpu.TexFormatRGBA8Premul,
+				CPUPixels: extPix, CPUStride: 64,
+			})
+			if !ok {
+				t.Fatal("transient Register tex failed")
+			}
+			sc := &scene.GPUScene{
+				StoreVersion: uint64(i + 1), LayoutWidth: float32(w), LayoutHeight: float32(h), Scale: 1,
+				Transforms: []scene.TransformGPU{scene.TransformGPUFrom2D(scene.IdentityTransform(), 1, false)},
+				Items: []scene.Item{
+					{Geom: [4]float32{0, 0, float32(w), float32(h)}, Color0: [4]float32{0.1, 0.2, 0.3, 1}, Kind: scene.PackItemKind(scene.KindRect, 0, 0), ClipIdx: scene.ClipNone, XFFlags: scene.PackXFFlags(0, scene.FlagOpaqueRect)},
+					{Geom: [4]float32{16, 16, 48, 48}, Color0: [4]float32{1, 1, 1, 1}, Param: [4]float32{0, 0, 1, 1}, Kind: scene.PackItemKind(scene.KindImage, scene.ParamID(th.ID), 0), ClipIdx: scene.ClipNone, XFFlags: scene.PackXFFlags(0, scene.FlagExternalTex)},
+					{Geom: [4]float32{72, 16, 48, 48}, Color0: [4]float32{1, 1, 1, 1}, Kind: scene.PackItemKind(scene.KindCustom, 0, 0), ClipIdx: scene.ClipNone},
+				},
+				Spans: []scene.SpanDesc{{FirstItem: 0, ItemCount: 3, LayerOpIdx: -1}},
+			}
+			fillTestBounds(sc)
+			sc.Bounds[2].PSOBucket = scene.PackCustomRef(mh.ID, 0)
+			if _, err := mtlR.Render(sc, compilePlanFor(mtlR, sc, scene.CullCPU), res); err != nil {
+				t.Fatalf("metal Render %d: %v", i, err)
+			}
+			_ = mtlR.Present()
+			if _, err := vkR.Render(sc, compilePlanFor(vkR, sc, scene.CullCPU), res); err != nil {
+				t.Fatalf("vulkan Render %d: %v", i, err)
+			}
+			_ = vkR.Present()
+			matReg.DeleteHandle(mh)
+			texReg.DeleteHandle(th)
+		}
+		_ = extH
+	})
 }

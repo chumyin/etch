@@ -207,7 +207,8 @@ func (r *Renderer) rasterizeGlyphRect(
 	if gw <= 0 || gh <= 0 || uvRect[2] <= 0 || uvRect[3] <= 0 {
 		return
 	}
-	if snapText && xf.IsAxisAligned != 0 && xf.IsPersp == 0 {
+	unitScale := math.Abs(float64(xf.H[0][0]-1)) < 1e-4 && math.Abs(float64(xf.H[1][1]-1)) < 1e-4
+	if snapText && xf.IsAxisAligned != 0 && xf.IsPersp == 0 && unitScale {
 		gx, gy = float32(math.Round(float64(gx*scale)))/scale, float32(math.Round(float64(gy*scale)))/scale
 	}
 	if res.AtlasLocker != nil {
@@ -273,7 +274,8 @@ func (r *Renderer) rasterizeGlyphRect(
 
 func (r *Renderer) drawGlyph(sc *scene.GPUScene, tgt *renderTarget, it scene.Item, xf scene.TransformGPU, flags scene.ItemFlags, paramID scene.ParamID, aux uint8, zB float32, res gpu.Resources, scale float32) {
 	ink := resolveItemColor(it, flags, paramID, sc.Params)
-	isEmoji, ak := flags&scene.FlagColorEmoji != 0, scene.AtlasKind(aux)
+	ak := scene.AtlasKind(aux)
+	isEmoji := flags&scene.FlagColorEmoji != 0 || ak == scene.AtlasColor
 	if isEmoji && ak == scene.AtlasMask {
 		ak = scene.AtlasColor
 	}

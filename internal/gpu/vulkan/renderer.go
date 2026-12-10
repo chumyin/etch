@@ -14,7 +14,7 @@ import (
 	"github.com/ekesti/etch/internal/os/driver"
 )
 
-const maxLayerDSPerSlot, maxBlurDSPerSlot, maxCustomDSPerSlot, maxTexDSPerSlot = 64, 16, 32, 8
+const initLayerDSPerSlot, initBlurDSPerSlot, initCustomDSPerSlot, initTexDSPerSlot = 64, 16, 32, 8
 
 type (
 	exportRT struct {
@@ -22,12 +22,24 @@ type (
 		w, h      int
 		signalVal uint64
 	}
+	waitSemRec struct {
+		sem vkSemaphore
+		val uint64
+	}
+	retiredPSORec struct {
+		pso       vkPipeline
+		retireVal uint64
+	}
+	dsBank struct {
+		sets []vkDescriptorSet
+		used int
+	}
 	dsPoolSlot struct {
-		pool     vkDescriptorPool
-		layerDS  [maxLayerDSPerSlot]vkDescriptorSet
-		blurDS   [maxBlurDSPerSlot]vkDescriptorSet
-		customDS [maxCustomDSPerSlot]vkDescriptorSet
-		texDS    [maxTexDSPerSlot]vkDescriptorSet
+		pools  []vkDescriptorPool
+		layer  dsBank
+		blur   dsBank
+		custom dsBank
+		tex    dsBank
 	}
 	vkScratch struct {
 		cbi    vkCommandBufferBeginInfo
@@ -59,11 +71,9 @@ type (
 		isOffscreen, needFullFrame, offscreenRendered                                    bool
 		firstSent, motionActive, mainOpened, scratchCleared, hasCustomItems, exportDirty bool
 		colorFmt                                                                         uint32
-		width, height, curSlot, nextAcqSem, layerDSIdx, blurDSIdx                        int
-		customDSIdx, texDSIdx, layerStackN, nextTexIdx, nextMetaIdx                      int
+		width, height, curSlot, nextAcqSem, nextTexIdx, nextMetaIdx                      int
 		curImgIdx, backdropCount                                                         uint32
-		curAcquireSem, curWaitSem, timelineSem, exportSem                                vkSemaphore
-		curWaitVal                                                                       uint64
+		curAcquireSem, timelineSem, exportSem                                            vkSemaphore
 		scale                                                                            float32
 		lastCPUEncodeUS                                                                  float64
 		lastPresentNS                                                                    int64
@@ -71,14 +81,19 @@ type (
 		lastSnapGen, snapEpoch                                                           uint64
 		patchRing                                                                        [maxInFlight][]uint32
 		patchSeq                                                                         [maxInFlight]uint64
+		dirtyItemRing                                                                    [maxInFlight][]scene.PoolRange
+		dirtyGlyphRing                                                                   [maxInFlight][]scene.PoolRange
+		slotStoreVer                                                                     [maxInFlight]uint64
+		slotFullDirty                                                                    [maxInFlight]bool
 		swap                                                                             vkSwapchainState
 		acquirer                                                                         swapchainAcquirer
 		acqSems                                                                          []vkSemaphore
 		store                                                                            *vkUploadStore
+		lastTexReg                                                                       *gpu.TextureRegistry
 		atlasSync                                                                        gpu.AtlasSync
 		cpuCull                                                                          scene.CPUDrawListBuilder
 		drawList                                                                         scene.CPUDrawList
-		offscreenTex, depthTex, scratchTex, dstCopyTex                                   vkTex
+		offscreenTex, depthTex, scratchTex, dstCopyTex, blurPingTex, customBackTex       vkTex
 		readbackBuf                                                                      vkBufferMem
 		perGroupRTs, blurTargets                                                         map[int32]*vkTex
 		exportRTs                                                                        map[uint16]*exportRT
@@ -88,20 +103,25 @@ type (
 		activeSlot                                                                       *frameSlot
 		activeDS                                                                         *dsPoolSlot
 		activeTex                                                                        *vkTex
-		layerStack                                                                       [16]int32
-		targetPerGroup                                                                   [64]bool
-		targetROI                                                                        [64]geom.RectF
+		targetPerGroup                                                                   []bool
+		targetROI                                                                        []geom.RectF
+		targetDst                                                                        []int32
 		texSlotClear                                                                     []uint16
 		boundTexs                                                                        [maxBoundTextures]vkImageView
 		texMetasHost                                                                     [64]texMetaGPU
 		dirtyHost                                                                        [][4]float32
+		activeDirtyBuf                                                                   []geom.RectF
+		dirtyPxRects                                                                     []vkRect2D
+		waitSems                                                                         []waitSemRec
+		retiredPSOs                                                                      []retiredPSORec
 		spansHost                                                                        []spanDescGPU
 		chunksHost                                                                       []spanChunkGPU
 		clearRects                                                                       []vkClearRect
-		scImgInfos                                                                       [64]vkDescriptorImageInfo
+		scImgInfos                                                                       [maxTexSlots]vkDescriptorImageInfo
 		scBufInfos                                                                       [24]vkDescriptorBufferInfo
 		scWrites                                                                         [24]vkWriteDescriptorSet
-		waitSemInfos, sigSemInfos                                                        [4]vkSemaphoreSubmitInfo
+		waitSemInfos                                                                     []vkSemaphoreSubmitInfo
+		sigSemInfos                                                                      [4]vkSemaphoreSubmitInfo
 		sc                                                                               vkScratch
 	}
 )
@@ -203,24 +223,108 @@ func (r *Renderer) initSyncAndSlots() error {
 	return nil
 }
 
+func (r *Renderer) nextRetireVal() uint64 {
+	return r.timelineVal.Load() + uint64(bool2Int(r.activeSlot != nil))
+}
+
+func (r *Renderer) retireTex(ts ...vkTex) {
+	if r != nil && r.store != nil {
+		r.store.retireTexAt(r.nextRetireVal(), ts...)
+	}
+}
+
+func (r *Renderer) retirePipeline(p vkPipeline) {
+	if r != nil && p != 0 {
+		r.retiredPSOs = append(r.retiredPSOs, retiredPSORec{pso: p, retireVal: r.nextRetireVal()})
+	}
+}
+
+func (r *Renderer) drainRetiredPSOs(completedVal uint64, all bool) {
+	if r == nil || r.dev == nil || len(r.retiredPSOs) == 0 {
+		return
+	}
+	kept := r.retiredPSOs[:0]
+	for _, entry := range r.retiredPSOs {
+		if all || entry.retireVal <= completedVal {
+			r.dev.destroyHandles(r.dev.dp.destroyPipeline, entry.pso)
+		} else {
+			kept = append(kept, entry)
+		}
+	}
+	r.retiredPSOs = kept
+}
+
+func (r *Renderer) allocDSChunk(ds *dsPoolSlot, bank *dsBank, dsl vkDescriptorSetLayout, count int, sampledPerSet, storagePerSet, samplerPerSet uint32) (vkDescriptorSet, error) {
+	if bank.used < len(bank.sets) {
+		out := bank.sets[bank.used]
+		bank.used++
+		return out, nil
+	}
+	var sizes [3]vkDescriptorPoolSize
+	nSizes := 0
+	if sampledPerSet > 0 {
+		sizes[nSizes] = vkDescriptorPoolSize{vkDescriptorTypeSampledImage, sampledPerSet * uint32(count)}
+		nSizes++
+	}
+	if storagePerSet > 0 {
+		sizes[nSizes] = vkDescriptorPoolSize{vkDescriptorTypeStorageImage, storagePerSet * uint32(count)}
+		nSizes++
+	}
+	if samplerPerSet > 0 {
+		sizes[nSizes] = vkDescriptorPoolSize{vkDescriptorTypeSampler, samplerPerSet * uint32(count)}
+		nSizes++
+	}
+	pf := uint32(bool2Int(r.dev.hasBindless && dsl == r.dev.dslSceneTex)) * vkDescriptorPoolCreateUpdateAfterBindBit
+	dpci := vkDescriptorPoolCreateInfo{vkStructureTypeDescriptorPoolCreateInfo, 0, u64(pf, uint32(count)), uint64(nSizes), uint64(uintptr(unsafe.Pointer(&sizes[0])))}
+	var pool vkDescriptorPool
+	if err := r.dev.vkErr("vkCreateDescriptorPool(grow)", vkCall4(r.dev.dp.createDescriptorPool, r.dev.dev, uintptr(unsafe.Pointer(&dpci)), 0, uintptr(unsafe.Pointer(&pool)))); err != nil {
+		return 0, err
+	}
+	ds.pools = append(ds.pools, pool)
+	layouts := make([]vkDescriptorSetLayout, count)
+	for i := range layouts {
+		layouts[i] = dsl
+	}
+	start := len(bank.sets)
+	bank.sets = append(bank.sets, make([]vkDescriptorSet, count)...)
+	ai := vkDescriptorSetAllocateInfo{vkStructureTypeDescriptorSetAllocateInfo, 0, pool, uint64(count), uint64(uintptr(unsafe.Pointer(&layouts[0])))}
+	if err := r.dev.vkErr("vkAllocateDescriptorSets(grow)", vkCall3(r.dev.dp.allocateDescriptorSets, r.dev.dev, uintptr(unsafe.Pointer(&ai)), uintptr(unsafe.Pointer(&bank.sets[start])))); err != nil {
+		return 0, err
+	}
+	out := bank.sets[bank.used]
+	bank.used++
+	return out, nil
+}
+
 func (r *Renderer) initSlotDescriptors(slotIdx int) error {
 	d, ds := r.dev, &r.dsSlots[slotIdx]
-	sizes := [4]vkDescriptorPoolSize{{vkDescriptorTypeStorageBuffer, 24}, {vkDescriptorTypeSampledImage, 64*maxTexDSPerSlot + 3*maxLayerDSPerSlot + maxBlurDSPerSlot + 4*maxCustomDSPerSlot}, {vkDescriptorTypeStorageImage, maxBlurDSPerSlot}, {vkDescriptorTypeSampler, 2*maxTexDSPerSlot + maxBlurDSPerSlot + 2*maxCustomDSPerSlot}}
+	sizes := [4]vkDescriptorPoolSize{
+		{vkDescriptorTypeStorageBuffer, 24},
+		{vkDescriptorTypeSampledImage, maxTexSlots*initTexDSPerSlot + 3*initLayerDSPerSlot + initBlurDSPerSlot + 4*initCustomDSPerSlot},
+		{vkDescriptorTypeStorageImage, initBlurDSPerSlot},
+		{vkDescriptorTypeSampler, 2*initTexDSPerSlot + initLayerDSPerSlot + initBlurDSPerSlot + 2*initCustomDSPerSlot},
+	}
 	pf := uint32(bool2Int(d.hasBindless)) * vkDescriptorPoolCreateUpdateAfterBindBit
-	dpci := vkDescriptorPoolCreateInfo{vkStructureTypeDescriptorPoolCreateInfo, 0, u64(pf, 1+maxTexDSPerSlot+maxLayerDSPerSlot+maxBlurDSPerSlot+maxCustomDSPerSlot), 4, uint64(uintptr(unsafe.Pointer(&sizes[0])))}
-	if err := d.vkErr("vkCreateDescriptorPool", vkCall4(d.dp.createDescriptorPool, d.dev, uintptr(unsafe.Pointer(&dpci)), 0, uintptr(unsafe.Pointer(&ds.pool)))); err != nil {
+	dpci := vkDescriptorPoolCreateInfo{vkStructureTypeDescriptorPoolCreateInfo, 0, u64(pf, 1+initTexDSPerSlot+initLayerDSPerSlot+initBlurDSPerSlot+initCustomDSPerSlot), 4, uint64(uintptr(unsafe.Pointer(&sizes[0])))}
+	var pool vkDescriptorPool
+	if err := d.vkErr("vkCreateDescriptorPool", vkCall4(d.dp.createDescriptorPool, d.dev, uintptr(unsafe.Pointer(&dpci)), 0, uintptr(unsafe.Pointer(&pool)))); err != nil {
 		return err
 	}
+	ds.pools = append(ds.pools, pool)
 	var sceneOut [1]vkDescriptorSet
-	var layouts [maxLayerDSPerSlot]vkDescriptorSetLayout
+	ds.tex.sets = make([]vkDescriptorSet, initTexDSPerSlot)
+	ds.layer.sets = make([]vkDescriptorSet, initLayerDSPerSlot)
+	ds.blur.sets = make([]vkDescriptorSet, initBlurDSPerSlot)
+	ds.custom.sets = make([]vkDescriptorSet, initCustomDSPerSlot)
+	var layouts [initLayerDSPerSlot]vkDescriptorSetLayout
 	for _, g := range [5]struct {
 		dsl vkDescriptorSetLayout
 		dst []vkDescriptorSet
-	}{{d.dslScene, sceneOut[:]}, {d.dslSceneTex, ds.texDS[:]}, {d.dslLayer, ds.layerDS[:]}, {d.dslBlur, ds.blurDS[:]}, {d.dslCustomTex, ds.customDS[:]}} {
+	}{{d.dslScene, sceneOut[:]}, {d.dslSceneTex, ds.tex.sets}, {d.dslLayer, ds.layer.sets}, {d.dslBlur, ds.blur.sets}, {d.dslCustomTex, ds.custom.sets}} {
 		for i := range g.dst {
 			layouts[i] = g.dsl
 		}
-		ai := vkDescriptorSetAllocateInfo{vkStructureTypeDescriptorSetAllocateInfo, 0, ds.pool, uint64(len(g.dst)), uint64(uintptr(unsafe.Pointer(&layouts[0])))}
+		ai := vkDescriptorSetAllocateInfo{vkStructureTypeDescriptorSetAllocateInfo, 0, pool, uint64(len(g.dst)), uint64(uintptr(unsafe.Pointer(&layouts[0])))}
 		if err := d.vkErr("vkAllocateDescriptorSets", vkCall3(d.dp.allocateDescriptorSets, d.dev, uintptr(unsafe.Pointer(&ai)), uintptr(unsafe.Pointer(&g.dst[0])))); err != nil {
 			return err
 		}
@@ -317,12 +421,13 @@ func (r *Renderer) Resize(width, height int, scale float32) error {
 		return nil
 	}
 	r.width, r.height, r.needFullFrame, r.offscreenRendered = width, height, true, false
-	r.dev.destroyTexture(&r.depthTex)
+	r.retireTex(r.depthTex)
+	r.depthTex = vkTex{}
 	if !r.isOffscreen {
 		return r.rebuildSwapchain(uint32(width), uint32(height))
 	}
-	r.waitAllInFlight()
-	r.dev.destroyTexture(&r.offscreenTex)
+	r.retireTex(r.offscreenTex)
+	r.offscreenTex = vkTex{}
 	var ok bool
 	if r.offscreenTex, ok = r.dev.createTexture2D(uint32(width), uint32(height), r.colorFmt, vkImageUsageColorAttachmentBit|vkImageUsageSampledBit|vkImageUsageTransferSrcBit|vkImageUsageTransferDstBit, vkComponentMapping{}); !ok {
 		return fmt.Errorf("vulkan: offscreen color %dx%d failed", width, height)
@@ -348,10 +453,14 @@ func (r *Renderer) Destroy() {
 		r.acquirer.stop()
 	}
 	r.waitAllInFlight()
+	if r.lastTexReg != nil {
+		r.lastTexReg.CompleteFence(^uint64(0))
+	}
+	r.drainRetiredPSOs(0, true)
 	r.swap.destroyAll(r.dev)
 	r.dev.destroyHandles(r.dev.dp.destroySemaphore, r.acqSems...)
 	r.acqSems = nil
-	for _, p := range [4]*vkTex{&r.offscreenTex, &r.depthTex, &r.scratchTex, &r.dstCopyTex} {
+	for _, p := range [6]*vkTex{&r.offscreenTex, &r.depthTex, &r.scratchTex, &r.dstCopyTex, &r.blurPingTex, &r.customBackTex} {
 		r.dev.destroyTexture(p)
 	}
 	for _, m := range [2]map[int32]*vkTex{r.perGroupRTs, r.blurTargets} {
@@ -367,8 +476,8 @@ func (r *Renderer) Destroy() {
 	r.readbackBuf.destroy(r.dev)
 	r.store.destroy()
 	for i := range r.dsSlots {
-		r.dev.destroyHandles(r.dev.dp.destroyDescriptorPool, r.dsSlots[i].pool)
-		r.dsSlots[i].pool = 0
+		r.dev.destroyHandles(r.dev.dp.destroyDescriptorPool, r.dsSlots[i].pools...)
+		r.dsSlots[i] = dsPoolSlot{}
 		r.slots[i].destroy(r.dev)
 	}
 	r.dev.destroyHandles(r.dev.dp.destroySemaphore, r.timelineSem, r.exportSem)

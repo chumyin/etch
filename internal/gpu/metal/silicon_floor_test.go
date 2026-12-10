@@ -238,10 +238,22 @@ func TestSiliconFloorL0Gates2560x1600(t *testing.T) {
 			cx, cy := 80+rngK32.Float32()*(float32(W)-cw-160), 80+rngK32.Float32()*(float32(H)-ch-160)
 			cIdx := int32(len(scK32.Clips))
 			scK32.Clips = append(scK32.Clips, scene.ClipNode{Rect: [4]float32{cx + 8, cy + 8, cw - 16, ch - 16}, Radii: [4]float32{8, 8, 8, 8}, ParentIdx: -1, Flags: uint32(scene.ClipFlagUniform)})
+			bIdx := uint32(len(scK32.Brushes))
+			if bIdx == 0 {
+				scK32.Brushes = append(scK32.Brushes, scene.BrushGPU{})
+				bIdx = 1
+			}
+			scK32.Brushes = append(scK32.Brushes, scene.BrushGPU{
+				Kind:   scene.BrushLinearGradient,
+				P0:     [2]float32{cx + 8, cy + 8},
+				P1:     [2]float32{cx + cw - 8, cy + 38},
+				Color0: [4]float32{0.2, 0.5, 0.85, 0.75},
+				Color1: [4]float32{0.4, 0.2, 0.7, 0.65},
+			})
 			scK32.Items = append(scK32.Items,
 				scene.Item{Geom: [4]float32{cx, cy + 4, cw, ch}, Color0: [4]float32{0, 0, 0, 0.35}, Param: [4]float32{10, 1, 12, 0}, Kind: scene.PackItemKind(scene.KindShadow, 0, 0), ClipIdx: scene.ClipNone},
 				scene.Item{Geom: [4]float32{cx, cy, cw, ch}, Color0: [4]float32{0.18 + rngK32.Float32()*0.14, 0.22 + rngK32.Float32()*0.14, 0.28 + rngK32.Float32()*0.16, 1}, Kind: scene.PackItemKind(scene.KindRect, 0, 0), ClipIdx: scene.ClipNone, Extra0: 12, XFFlags: scene.PackXFFlags(0, scene.FlagOpaqueRect)},
-				scene.Item{Geom: [4]float32{cx + 8, cy + 8, cw - 16, 30}, Color0: [4]float32{0.2, 0.5, 0.85, 0.75}, Param: [4]float32{0.4, 0.2, 0.7, 0.65}, Kind: scene.PackItemKind(scene.KindGradient, 0, 0), ClipIdx: cIdx, Extra0: 8},
+				scene.Item{Geom: [4]float32{cx + 8, cy + 8, cw - 16, 30}, Kind: scene.PackItemKind(scene.KindGradient, scene.ParamID(bIdx), 0), ClipIdx: cIdx, Extra0: 8},
 			)
 			for g := 0; g < 6 && len(scK32.Items) < targetEnd; g++ {
 				scK32.Items = append(scK32.Items, scene.Item{

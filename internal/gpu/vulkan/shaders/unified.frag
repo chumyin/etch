@@ -20,7 +20,7 @@ layout(std430, set = 0, binding = 12) readonly buffer StopBuf   { GradientStopGP
 layout(std430, set = 0, binding = 17) readonly buffer SlotMapB  { uint texSlotMap[]; };
 layout(std430, set = 0, binding = 18) readonly buffer TexMetaB  { TexMeta texMetas[]; };
 
-layout(set = 1, binding = 0) uniform texture2D u_tex[64];
+layout(set = 1, binding = 0) uniform texture2D u_tex[72];
 layout(set = 1, binding = 1) uniform sampler u_sampLinear;
 layout(set = 1, binding = 2) uniform sampler u_sampNearest;
 
@@ -234,7 +234,7 @@ vec4 sample_grad_stops(float t, uint stopStart, uint stopCount, bool isOklab) {
     vec4 c = prev.color;
     if (x > prev.offset && stopCount > 1u) {
         c = gradStops[stopStart + stopCount - 1u].color;
-        for (uint i = 1u; i < min(stopCount, 32u); i++) {
+        for (uint i = 1u; i < min(stopCount, 255u); i++) {
             GradientStopGPU cur = gradStops[stopStart + i];
             if (x <= cur.offset) {
                 c = mix(prev.color, cur.color, clamp((x - prev.offset) / max(cur.offset - prev.offset, 1e-5), 0.0, 1.0));
@@ -285,13 +285,13 @@ vec4 eval_brush_gpu(BrushGPU b, vec2 px) {
 }
 
 vec4 sample_tex_idx(uint slotIdx, vec2 uv, bool nearest) {
-    uint idx = min(slotIdx, 63u);
+    uint idx = min(slotIdx, 71u);
     return nearest ? texture(sampler2D(u_tex[nonuniformEXT(idx)], u_sampNearest), uv)
                    : texture(sampler2D(u_tex[nonuniformEXT(idx)], u_sampLinear), uv);
 }
 
 vec4 sample_tex_item(TexMeta meta, vec2 uv, bool nearest) {
-    uint t0 = 16u + min(meta.texIdx, 47u);
+    uint t0 = 24u + min(meta.texIdx, 47u);
     if ((meta.flags & (TEX_FLAG_NV12 | TEX_FLAG_I420)) == 0u) {
         vec4 c = sample_tex_idx(t0, uv, nearest);
         return ((meta.flags & TEX_FLAG_A8) != 0u) ? vec4(c.r) : c;
@@ -299,10 +299,10 @@ vec4 sample_tex_item(TexMeta meta, vec2 uv, bool nearest) {
     float yVal = sample_tex_idx(t0, uv, nearest).r;
     float cbVal, crVal;
     if ((meta.flags & TEX_FLAG_I420) != 0u) {
-        cbVal = sample_tex_idx(16u + min(meta.uvTexIdx, 47u), uv, nearest).r;
-        crVal = sample_tex_idx(16u + min(meta.vTexIdx, 47u), uv, nearest).r;
+        cbVal = sample_tex_idx(24u + min(meta.uvTexIdx, 47u), uv, nearest).r;
+        crVal = sample_tex_idx(24u + min(meta.vTexIdx, 47u), uv, nearest).r;
     } else {
-        vec2 uvSamp = sample_tex_idx(16u + min(meta.uvTexIdx, 47u), uv, nearest).rg;
+        vec2 uvSamp = sample_tex_idx(24u + min(meta.uvTexIdx, 47u), uv, nearest).rg;
         cbVal = uvSamp.x; crVal = uvSamp.y;
     }
     float y, cb, cr;
@@ -325,15 +325,12 @@ vec4 sample_tex_item(TexMeta meta, vec2 uv, bool nearest) {
 }
 
 void main() {
-    uint itemIdx = v_rawId & 0xFFFFFu, subIdx = v_rawId >> 20u;
+    uint itemIdx = v_rawId & 0xFFFFFu, subIdx = (v_rawId >> 20u) & 0x7FFu;
     Item it = items[itemIdx];
     vec2 screenDIP = (gl_FragCoord.xy / max(u.scale, 1e-4) - vec2(u.dstOffX, u.dstOffY)) + vec2(u.originX, u.originY);
     TransformGPU xf = xforms[it.xfFlags & 0xFFFFu];
-    float clipCov = 1.0;
-    if (it.clipIdx >= 0 && ((clips[it.clipIdx].flags & CLIP_FLAG_AXIS_RECT) == 0u || xf.isAxisAligned == 0u || xf.isPersp != 0u)) {
-        clipCov = eval_clip_chain(screenDIP, it.clipIdx);
-        if (clipCov <= 0.001) discard;
-    }
+    float clipCov = ((v_rawId & 0x80000000u) == 0u && it.clipIdx >= 0) ? eval_clip_chain(screenDIP, it.clipIdx) : 1.0;
+    if (clipCov <= 0.001) discard;
     vec2 px = xform_inv(xf, screenDIP);
     float pxPerDIP = u.scale / max(xf.invScaleMax, 1e-4);
     uint flags = it.xfFlags >> 16u, kind = it.kind & 0xFFu, paramID = (it.kind >> 8u) & 0xFFFFu;
@@ -347,7 +344,8 @@ void main() {
         if (it.param.x > 0.0) {
             float innerCov = clamp(0.5 - (d + it.param.x) * pxPerDIP, 0.0, 1.0);
             uint aux = (it.kind >> 24u) & 0xFFu;
-            float ba = (aux != 0u) ? (float(aux) / 255.0) : ((baseColF.w > 0.0) ? baseColF.w : clamp(max(it.param.y, max(it.param.z, it.param.w)), 0.0, 1.0));
+            float ba = (aux == 0u) ? ((baseColF.w > 0.0) ? baseColF.w : clamp(max(it.param.y, max(it.param.z, it.param.w)), 0.0, 1.0))
+                                   : ((aux == 1u) ? 0.0 : (float(aux - 1u) / 254.0));
             vec4 borderC = vec4(it.param.yzw, ba);
             if ((flags & FLAG_BORDER_DASHED) != 0u) borderC *= step(0.0, sin((p.x + p.y) * 0.45));
             vec4 borderOverBg = borderC + baseColF * (1.0 - borderC.a);
@@ -356,22 +354,11 @@ void main() {
             col = baseColF * outerCov;
         }
     } else if (kind == KIND_GRADIENT) {
-        vec2 hs = it.geom.zw * 0.5, p = (px - it.geom.xy) - hs;
-        float cov = clamp(0.5 - eval_rect_sdf(p, hs, it.extra0, flags) * pxPerDIP, 0.0, 1.0);
-        vec4 gcol;
         if (paramID != 0u && (flags & FLAG_PARAM_COLOR) == 0u) {
-            gcol = eval_brush_gpu(brushes[paramID], px);
-        } else {
-            vec2 rel = (px - it.geom.xy) / max(it.geom.zw, vec2(1.0));
-            float t = ((flags & FLAG_GRAD_RADIAL) != 0u) ? length((rel - 0.5) * 2.0)
-                    : (((flags & FLAG_GRAD_CONIC) != 0u) ? (atan(rel.y - 0.5, rel.x - 0.5) + PI) * (0.5 / PI)
-                                                         : clamp(rel.x * 0.65 + rel.y * 0.35, 0.0, 1.0));
-            uint stopStart = floatBitsToUint(it.color0.x), stopCount = floatBitsToUint(it.color0.y);
-            gcol = ((flags & FLAG_GRAD_MULTISTOP) != 0u && stopCount > 0u)
-                ? sample_grad_stops(t, stopStart, stopCount, (flags & FLAG_GRAD_OKLAB) != 0u)
-                : mix_grad_colors(it.color0, it.param, clamp(t, 0.0, 1.0), (flags & FLAG_GRAD_OKLAB) != 0u, false);
+            vec2 hs = it.geom.zw * 0.5, p = (px - it.geom.xy) - hs;
+            float cov = clamp(0.5 - eval_rect_sdf(p, hs, it.extra0, flags) * pxPerDIP, 0.0, 1.0);
+            col = eval_brush_gpu(brushes[paramID], px) * cov;
         }
-        col = gcol * cov;
     } else if (kind == KIND_SHADOW) {
         vec2 hs = it.geom.zw * 0.5, p = (px - it.geom.xy) - hs;
         bool isInset = (flags & FLAG_INSET_SHADOW) != 0u;
@@ -397,8 +384,8 @@ void main() {
         vec2 gPos = it.geom.xy, gSize = it.geom.zw;
         vec4 uvRect = it.param;
         uint page = uint(max(it.extra0, 0.0));
-        bool isEmoji = (flags & FLAG_COLOR_EMOJI) != 0u;
-        bool snapT = (flags & FLAG_SNAP_TEXT) != 0u;
+        uint aKind = (it.kind >> 24u) & 0xFFu;
+        bool isEmoji = ((flags & FLAG_COLOR_EMOJI) != 0u) || (aKind == 2u);
         if (kind == KIND_GLYPH_RUN) {
             uvec2 gi = glyphInsts[floatBitsToUint(it.param.x) + subIdx];
             float dxQ4 = float(bitfieldExtract(int(gi.x), 0, 16));
@@ -408,18 +395,21 @@ void main() {
             float sc = it.param.z > 0.0 ? it.param.z : 1.0;
             gPos = it.geom.xy + vec2(dxQ4, dyQ4) * 0.0625 * sc;
             gSize = vec2(gm.w, gm.h) * sc; uvRect = vec4(gm.u0, gm.v0, gm.du, gm.dv);
-            page = gm.page; isEmoji = isEmoji || ((gFlags & FLAG_COLOR_EMOJI) != 0u) || (gm.atlasKind == 2u);
+            page = (gm.page != 0u || it.extra0 <= 0.0) ? gm.page : uint(it.extra0);
+            aKind = gm.atlasKind;
+            isEmoji = ((gFlags & FLAG_COLOR_EMOJI) != 0u) || (aKind == 2u);
         }
-        if (snapT && xf.isAxisAligned != 0u && xf.isPersp == 0u) {
-            gPos = round(gPos * u.scale) / u.scale;
+        if ((flags & FLAG_SNAP_TEXT) != 0u && xf.isAxisAligned != 0u && xf.isPersp == 0u &&
+            abs(xf.H[0].x - 1.0) < 1e-4 && abs(xf.H[1].y - 1.0) < 1e-4) {
+            gPos = floor(gPos * u.scale + 0.5) / u.scale;
         }
         vec2 rel = (px - gPos) / max(gSize, vec2(1e-4));
         if (rel.x >= 0.0 && rel.x <= 1.0 && rel.y >= 0.0 && rel.y <= 1.0) {
             vec2 uv = uvRect.xy + rel * uvRect.zw;
-            uint pIdx = min(page, 7u) + (isEmoji ? 8u : 0u);
+            uint pIdx = min(page, 7u) + ((isEmoji || aKind == 2u) ? 8u : ((aKind == 1u) ? 16u : 0u));
             bool nearest = (flags & FLAG_FILTER_NEAREST) != 0u;
             vec4 s = sample_tex_idx(pIdx, uv, nearest);
-            col = isEmoji ? (s * baseColF.a) : (baseColF * pow(max(s.r, 0.0), 0.84));
+            col = (isEmoji || aKind == 2u) ? (s * baseColF.a) : (baseColF * pow(max(s.r, 0.0), 0.84));
         }
     } else if (kind == KIND_IMAGE) {
         vec2 hs = it.geom.zw * 0.5, p = (px - it.geom.xy) - hs;
@@ -434,24 +424,27 @@ void main() {
     } else if (kind == KIND_BACKDROP) {
         vec2 hs = it.geom.zw * 0.5, p = (px - it.geom.xy) - hs;
         float cov = clamp(0.5 - eval_rect_sdf(p, hs, it.extra0, flags) * pxPerDIP, 0.0, 1.0);
-        uint slot = (paramID > 0u && paramID < 8u) ? paramID : 0u;
+        uint aux = (it.kind >> 24u) & 0xFFu;
+        uint slot = (aux > 0u && aux < 8u) ? aux : ((paramID > 0u && paramID < 8u) ? paramID : 0u);
         if (slot == 0u && u.backdropCount > 0u) {
-            vec3 cw = xform_fwd(xf, it.geom.xy + hs);
-            vec2 ctr = cw.xy / max(cw.z, 1e-4);
-            for (uint bi = 1u; bi <= min(u.backdropCount, 7u); bi++) {
+            vec2 w0 = xform_fwd(xf, it.geom.xy).xy;
+            vec2 w1 = xform_fwd(xf, it.geom.xy + it.geom.zw).xy;
+            vec2 mn = min(w0, w1), mx = max(w0, w1);
+            for (int bi = int(min(u.backdropCount, 7u)); bi >= 1; bi--) {
                 vec4 r = texMetas[bi].roiRect;
-                if (ctr.x >= r.x && ctr.x <= r.x + r.z && ctr.y >= r.y && ctr.y <= r.y + r.w) { slot = bi; break; }
+                if (r.x < mx.x && r.x + r.z > mn.x && r.y < mx.y && r.y + r.w > mn.y) { slot = uint(bi); break; }
             }
+            if (slot == 0u) slot = min(u.backdropCount, 7u);
         }
         if (slot > 0u) {
             TexMeta tm = texMetas[slot];
             vec2 buv = clamp((screenDIP - tm.roiRect.xy) / max(tm.roiRect.zw, vec2(1e-4)), 0.0, 1.0);
-            vec4 bg = sample_tex_idx(16u + min(tm.texIdx, 47u), buv, (flags & FLAG_FILTER_NEAREST) != 0u);
+            vec4 bg = sample_tex_idx(24u + min(tm.texIdx, 47u), buv, (flags & FLAG_FILTER_NEAREST) != 0u);
             col = (bg * (1.0 - baseColF.a) + baseColF) * cov;
         }
     } else if (kind == KIND_BEZIER) {
         float d = sd_quad_bezier(px, it.geom.xy, it.geom.zw, it.param.xy);
-        col = baseColF * clamp(0.5 - (d - it.param.z) * pxPerDIP, 0.0, 1.0);
+        col = baseColF * clamp(0.5 - (d - max(it.param.z, 0.0)) * pxPerDIP, 0.0, 1.0);
     } else if (kind == KIND_CURVE) {
         CurveShapeGPU sh = curveShapes[floatBitsToUint(it.param.x)];
         col = baseColF * eval_curve_fill_banded(px, pxPerDIP, (flags & FLAG_CURVE_EVENODD) != 0u, sh);

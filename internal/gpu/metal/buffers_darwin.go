@@ -51,12 +51,12 @@ type (
 		Pad0                              uint32
 	}
 	frameSlot struct {
-		cmd, fence, computeFence                                                                                         id
-		uploadedEpoch, uploadedFrameSeq, uploadedStoreVersion                                                            uint64
-		uploadedItems, uploadedBounds, uploadedGlyphs, uploadedGMetrics, uploadedCurves, uploadedBrushes, uploadedStops  int
-		items, bounds, xforms, clips, params, glyphInsts, glyphMetrics, curveShapes, curveSegs, curveBands, curveIndices umaBuffer
-		brushes, gradStops, patches, dirtyRects, spans, chunks, texSlotMap, texMetas, cullCounts, cullOffsets, visAllIds umaBuffer
-		visOpqIds, indArgs, texTable                                                                                     umaBuffer
+		cmd, fence, computeFence                                                                                                                     id
+		uploadedEpoch, uploadedFrameSeq, uploadedStoreVersion, uploadedCurveVer, uploadedMetricVer, uploadedBrushVer                                  uint64
+		uploadedItems, uploadedBounds, uploadedGlyphs, uploadedGMetrics, uploadedCurves, uploadedBrushes, uploadedStops                              int
+		items, bounds, xforms, clips, params, glyphInsts, glyphMetrics, curveShapes, curveSegs, curveBands, curveIndices                             umaBuffer
+		brushes, gradStops, patches, dirtyRects, spans, chunks, texSlotMap, texMetas, cullCounts, cullOffsets, visAllIds                             umaBuffer
+		visOpqIds, indArgs, texTable                                                                                                                 umaBuffer
 	}
 )
 
@@ -150,8 +150,8 @@ func (s *frameSlot) ensureAllStatic(mtlDev id, rs *residencySet) {
 	if s.texMetas.capBytes < 64*32 {
 		s.texMetas.ensure(mtlDev, rs, 64*32)
 	}
-	if s.texTable.capBytes < 64*8 {
-		s.texTable.ensure(mtlDev, rs, 64*8)
+	if s.texTable.capBytes < 72*8 {
+		s.texTable.ensure(mtlDev, rs, 72*8)
 	}
 }
 func (s *frameSlot) destroy(rs *residencySet) {

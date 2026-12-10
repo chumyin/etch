@@ -407,7 +407,7 @@ func releasePSOSet(s *corePSOSet) {
 	}
 }
 
-func (d *Device) customPipeline(entry gpu.MaterialEntry, colorFmt uint32, useDepth bool) (uintptr, error) {
+func (d *Device) customPipeline(entry gpu.MaterialEntry, colorFmt uint32, useDepth bool, retireFn func(uintptr)) (uintptr, error) {
 	if d == nil || d.closed.Load() || entry.ID == 0 {
 		return 0, fmt.Errorf("d3d12: invalid custom pipeline device/material")
 	}
@@ -419,7 +419,11 @@ func (d *Device) customPipeline(entry gpu.MaterialEntry, colorFmt uint32, useDep
 	}
 	for k, old := range d.customPSOs {
 		if k.regID == entry.RegistryID && k.matID == entry.ID && k.matGen != entry.Gen {
-			releaseCOM(old)
+			if retireFn != nil {
+				retireFn(old)
+			} else {
+				releaseCOM(old)
+			}
 			delete(d.customPSOs, k)
 		}
 	}

@@ -232,9 +232,10 @@ func TestMetalUnifiedPrimitivesAndS4Smoke(t *testing.T) {
 		// 11: External NV12 YCbCr texture (luma 235 -> white)
 		{Geom: [4]float32{190, 70, 24, 24}, Color0: [4]float32{1, 1, 1, 1}, Param: [4]float32{0, 0, 1, 1}, Kind: scene.PackItemKind(scene.KindImage, scene.ParamID(nv12ID.ID), 0), ClipIdx: scene.ClipNone, XFFlags: scene.PackXFFlags(0, scene.FlagExternalTex)},
 		// 12: Custom MSL3 shader
-		{Geom: [4]float32{225, 70, 24, 24}, Color0: [4]float32{1, 1, 1, 1}, Kind: scene.PackItemKind(scene.KindCustom, scene.ParamID(matH.ID), 0), ClipIdx: scene.ClipNone, XFFlags: scene.PackXFFlags(0, 0)},
+		{Geom: [4]float32{225, 70, 24, 24}, Color0: [4]float32{1, 1, 1, 1}, Kind: scene.PackItemKind(scene.KindCustom, 0, 0), ClipIdx: scene.ClipNone, XFFlags: scene.PackXFFlags(0, 0)},
 	}
 	addTestBounds(sc)
+	sc.Bounds[len(sc.Bounds)-1].PSOBucket = scene.PackCustomRef(matH.ID, 0)
 	res := gpu.Resources{MaskAtlas: maskAtlas, ColorAtlas: colorAtlas, Images: imgs, Textures: texReg, Materials: mats}
 
 	for _, cull := range []scene.CullMode{scene.CullCPU, scene.CullGPU} {

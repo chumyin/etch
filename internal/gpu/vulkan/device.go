@@ -325,7 +325,7 @@ func (d *Device) initPipelineResources() error {
 	csSt := vkFlags(vkShaderStageComputeBit)
 	fsSt := vkFlags(vkShaderStageFragmentBit)
 	csVS := vkFlags(vkShaderStageComputeBit | vkShaderStageVertexBit)
-	stMasks := [24]vkFlags{allSt, csSt, allSt, allSt, allVF, allVF, allVF, allVF, fsSt, fsSt, fsSt, fsSt, fsSt, csSt, csSt, csSt, csSt, fsSt, fsSt, csSt, csSt, csVS, csVS, csSt}
+	stMasks := [24]vkFlags{allSt, csSt, allSt, allSt, allSt, allVF, allVF, allVF, fsSt, fsSt, fsSt, fsSt, fsSt, csSt, csSt, csSt, csSt, fsSt, fsSt, csSt, csSt, csVS, csVS, csSt}
 	var sceneB [24]vkDescriptorSetLayoutBinding
 	for i := range sceneB {
 		sceneB[i] = vkDescriptorSetLayoutBinding{uint32(i), vkDescriptorTypeStorageBuffer, 1, stMasks[i], 0}
@@ -342,9 +342,9 @@ func (d *Device) initPipelineResources() error {
 		bfl []vkFlags
 	}{
 		{&d.dslScene, sceneB[:], 0, nil},
-		{&d.dslSceneTex, []vkDescriptorSetLayoutBinding{{0, vkDescriptorTypeSampledImage, 64, fsSt, 0}, {1, vkDescriptorTypeSampler, 1, fsSt, uintptr(unsafe.Pointer(&d.samplerLinear))}, {2, vkDescriptorTypeSampler, 1, fsSt, uintptr(unsafe.Pointer(&d.samplerNearest))}}, texDSLFlags, texFlags[:]},
+		{&d.dslSceneTex, []vkDescriptorSetLayoutBinding{{0, vkDescriptorTypeSampledImage, maxTexSlots, fsSt, 0}, {1, vkDescriptorTypeSampler, 1, fsSt, uintptr(unsafe.Pointer(&d.samplerLinear))}, {2, vkDescriptorTypeSampler, 1, fsSt, uintptr(unsafe.Pointer(&d.samplerNearest))}}, texDSLFlags, texFlags[:]},
 		{&d.dslCustomTex, []vkDescriptorSetLayoutBinding{{0, vkDescriptorTypeSampledImage, 4, fsSt, 0}, {1, vkDescriptorTypeSampler, 1, fsSt, uintptr(unsafe.Pointer(&d.samplerLinear))}, {2, vkDescriptorTypeSampler, 1, fsSt, uintptr(unsafe.Pointer(&d.samplerNearest))}}, 0, nil},
-		{&d.dslLayer, []vkDescriptorSetLayoutBinding{{0, vkDescriptorTypeSampledImage, 1, fsSt, 0}, {1, vkDescriptorTypeSampledImage, 1, fsSt, 0}, {2, vkDescriptorTypeSampledImage, 1, fsSt, 0}}, 0, nil},
+		{&d.dslLayer, []vkDescriptorSetLayoutBinding{{0, vkDescriptorTypeSampledImage, 1, fsSt, 0}, {1, vkDescriptorTypeSampledImage, 1, fsSt, 0}, {2, vkDescriptorTypeSampledImage, 1, fsSt, 0}, {3, vkDescriptorTypeSampler, 1, fsSt, uintptr(unsafe.Pointer(&d.samplerLinear))}}, 0, nil},
 		{&d.dslBlur, []vkDescriptorSetLayoutBinding{{0, vkDescriptorTypeSampledImage, 1, csSt, 0}, {1, vkDescriptorTypeStorageImage, 1, csSt, 0}, {2, vkDescriptorTypeSampler, 1, csSt, uintptr(unsafe.Pointer(&d.samplerLinear))}}, 0, nil},
 	} {
 		ci := vkDescriptorSetLayoutCreateInfo{vkStructureTypeDescriptorSetLayoutCreateInfo, 0, u64(s.fl, uint32(len(s.b))), uint64(uintptr(unsafe.Pointer(&s.b[0])))}

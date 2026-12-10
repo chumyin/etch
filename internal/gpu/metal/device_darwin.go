@@ -20,12 +20,12 @@ var (
 
 type (
 	tbdrTier struct {
-		ready                      bool
-		earlyZ, unified, push, pop [5]id
+		ready                                  bool
+		earlyZ, unified, push, pop, scratchPop [5]id
 	}
 	corePSOs struct {
-		earlyZ1, unified1, unifiedNoDepth, clear1, clearNoDepth, scratchPop, blitBGRA8 id
-		tiers                                                                          [3]tbdrTier
+		earlyZ1, unified1, unifiedNoDepth, clear1, clearNoDepth, scratchPop, scratchPopNoFBF, blitBGRA8, blitFmt id
+		tiers                                                                                                    [3]tbdrTier
 	}
 	customPSOKey struct {
 		regID     uint64
@@ -33,6 +33,8 @@ type (
 		matGen    uint32
 		colorFmt  uint64
 		blendMode gpu.MaterialBlendMode
+		numAtts   int
+		activeAtt int
 		useDepth  bool
 	}
 	customPSOEntry struct{ lib, fn, pso id }
@@ -201,7 +203,7 @@ func (d *Device) ensurePSOSet(colorFmt uint64, tbdrAtts int) (*corePSOs, error) 
 	var err error
 	if s == nil {
 		s = &corePSOs{}
-		for i, sp := range [7]struct {
+		for i, sp := range [9]struct {
 			dst          *id
 			vs, fs       string
 			pf           uint64
@@ -210,9 +212,11 @@ func (d *Device) ensurePSOSet(colorFmt uint64, tbdrAtts int) (*corePSOs, error) 
 			{&s.earlyZ1, "vs_earlyz", "fs_earlyz", colorFmt, false, true}, {&s.unified1, "vs_unified", "fs_unified", colorFmt, true, true},
 			{&s.unifiedNoDepth, "vs_unified", "fs_unified", colorFmt, true, false}, {&s.clear1, "vs_clear", "fs_clear", colorFmt, false, true},
 			{&s.clearNoDepth, "vs_clear", "fs_clear", colorFmt, false, false}, {&s.blitBGRA8, "vs_layer_op", "fs_blit", mtlPixelFormatBGRA8Unorm, false, false},
+			{&s.blitFmt, "vs_layer_op", "fs_blit", colorFmt, false, false},
+			{&s.scratchPopNoFBF, "vs_layer_op", "fs_layer_pop_scratch_nofbf", colorFmt, false, true},
 			{&s.scratchPop, "vs_layer_op", "fs_layer_pop_scratch", colorFmt, false, true},
 		} {
-			if i == 6 && !d.supportsFramebufferFetch {
+			if i == 8 && !d.supportsFramebufferFetch {
 				continue
 			}
 			if *sp.dst, err = d.namedPSO(sp.vs, sp.fs, sp.pf, 1, 0, sp.blend, sp.depth); err != nil {
@@ -225,11 +229,17 @@ func (d *Device) ensurePSOSet(colorFmt uint64, tbdrAtts int) (*corePSOs, error) 
 	if tier >= 0 && !s.tiers[tier].ready {
 		sp, tr := tbdrSpec[tier], &s.tiers[tier]
 		for i := range sp.numAtts {
-			for _, st := range [4]struct {
+			for _, st := range [5]struct {
 				dst    *id
 				vs, fs string
 				blend  bool
-			}{{&tr.earlyZ[i], "vs_earlyz", "fs_earlyz" + sp.ezSfx, false}, {&tr.unified[i], "vs_unified", "fs_unified" + sp.ezSfx, true}, {&tr.push[i], "vs_layer_op", "fs_layer_push" + sp.opSfx, false}, {&tr.pop[i], "vs_layer_op", "fs_layer_pop" + sp.opSfx, false}} {
+			}{
+				{&tr.earlyZ[i], "vs_earlyz", "fs_earlyz" + sp.ezSfx, false},
+				{&tr.unified[i], "vs_unified", "fs_unified" + sp.ezSfx, true},
+				{&tr.push[i], "vs_layer_op", "fs_layer_push" + sp.opSfx, false},
+				{&tr.pop[i], "vs_layer_op", "fs_layer_pop" + sp.opSfx, false},
+				{&tr.scratchPop[i], "vs_layer_op", "fs_layer_pop_scratch" + sp.ezSfx, false},
+			} {
 				if *st.dst, err = d.namedPSO(st.vs, st.fs, colorFmt, sp.numAtts, i, st.blend, true); err != nil {
 					return nil, err
 				}
@@ -243,12 +253,12 @@ func releasePSOSet(s *corePSOs) {
 	if s == nil {
 		return
 	}
-	for _, p := range [7]id{s.earlyZ1, s.unified1, s.unifiedNoDepth, s.clear1, s.clearNoDepth, s.scratchPop, s.blitBGRA8} {
+	for _, p := range [9]id{s.earlyZ1, s.unified1, s.unifiedNoDepth, s.clear1, s.clearNoDepth, s.scratchPop, s.scratchPopNoFBF, s.blitBGRA8, s.blitFmt} {
 		releaseObj(p)
 	}
 	for t := range s.tiers {
 		for i := range 5 {
-			for _, p := range [4]id{s.tiers[t].earlyZ[i], s.tiers[t].unified[i], s.tiers[t].push[i], s.tiers[t].pop[i]} {
+			for _, p := range [5]id{s.tiers[t].earlyZ[i], s.tiers[t].unified[i], s.tiers[t].push[i], s.tiers[t].pop[i], s.tiers[t].scratchPop[i]} {
 				releaseObj(p)
 			}
 		}
@@ -281,21 +291,14 @@ func (d *Device) Close() {
 	}
 }
 
-const metalCustomPreamble = "#include <metal_stdlib>\nusing namespace metal;\nstruct CustomOut { float4 position [[position]]; float2 uv, local_px, size_px; float4 color [[flat]], u0 [[flat]], u1 [[flat]], u2 [[flat]], radii_px [[flat]]; uint pflags [[flat]]; };\nstruct EtchFrag { float2 uv, local_px, size_px; float4 color, u0, u1, u2; };\nstatic inline float _etch_sd_rounded_box(float2 p, float2 b, float4 r) { float rad = clamp((p.x >= 0.0f) ? ((p.y < 0.0f) ? r.y : r.z) : ((p.y < 0.0f) ? r.x : r.w), 0.0f, min(b.x, b.y)); float2 q = abs(p) - b + rad; return length(max(q, 0.0f)) + min(max(q.x, q.y), 0.0f) - rad; }\n"
-
-func buildCustomMetalSource(snippet, entry string) string {
-	var b strings.Builder
-	b.Grow(len(metalCustomPreamble) + len(snippet) + 512)
-	b.WriteString(metalCustomPreamble)
-	b.WriteString(snippet)
-	fmt.Fprintf(&b, "\nfragment float4 _etch_custom_fs(CustomOut in [[stage_in]], texture2d<float> tex0 [[texture(0)]], texture2d<float> tex1 [[texture(1)]], texture2d<float> tex2 [[texture(2)]], texture2d<float> tex3 [[texture(3)]], sampler sampLinear [[sampler(0)]], sampler sampNearest [[sampler(1)]]) {\nfloat4 r = in.radii_px; float cov = (r.x > 0.0f || r.y > 0.0f || r.z > 0.0f || r.w > 0.0f) ? clamp(0.5f - _etch_sd_rounded_box(in.local_px - in.size_px * 0.5f, in.size_px * 0.5f, r), 0.0f, 1.0f) : ((any(in.uv < 0.0f) || any(in.uv >= 1.0f)) ? 0.0f : 1.0f);\nif (cov <= 0.0f) discard_fragment();\nEtchFrag frag{in.uv, in.local_px, in.size_px, in.color, in.u0, in.u1, in.u2};\nreturn %s(frag, tex0, tex1, tex2, tex3, ((in.pflags & (1u << 14)) != 0u) ? sampNearest : sampLinear) * cov;\n}\n", entry)
-	return b.String()
-}
-func (d *Device) customPipeline(entry gpu.MaterialEntry, colorFmt uint64, useDepth bool) (id, error) {
+func (d *Device) customPipeline(entry gpu.MaterialEntry, colorFmt uint64, numAtts, activeAtt int, useDepth bool, retireFn func(customPSOEntry)) (id, error) {
 	if d == nil || d.closed || entry.ID == 0 {
 		return 0, fmt.Errorf("metal: invalid custom pipeline device/material")
 	}
-	key := customPSOKey{entry.RegistryID, entry.ID, entry.Gen, colorFmt, entry.Desc.BlendMode, useDepth}
+	if numAtts <= 0 {
+		numAtts = 1
+	}
+	key := customPSOKey{entry.RegistryID, entry.ID, entry.Gen, colorFmt, entry.Desc.BlendMode, numAtts, activeAtt, useDepth}
 	d.customPSOMu.Lock()
 	defer d.customPSOMu.Unlock()
 	if cached, ok := d.customPSOs[key]; ok && cached.pso != 0 {
@@ -303,7 +306,11 @@ func (d *Device) customPipeline(entry gpu.MaterialEntry, colorFmt uint64, useDep
 	}
 	for k, old := range d.customPSOs {
 		if k.regID == entry.RegistryID && k.matID == entry.ID && k.matGen != entry.Gen {
-			old.release()
+			if retireFn != nil {
+				retireFn(old)
+			} else {
+				old.release()
+			}
 			delete(d.customPSOs, k)
 		}
 	}
@@ -326,17 +333,12 @@ func (d *Device) customPipeline(entry gpu.MaterialEntry, colorFmt uint64, useDep
 		if fn = msg1(lib, selNewFunctionWithName, uintptr(nsString("_etch_custom_fs"))); fn == 0 {
 			fn = msg1(lib, selNewFunctionWithName, uintptr(nsString(ep)))
 		}
-	} else if entry.Desc.MSLSource != "" {
+	} else if entry.Desc.MSLSource != "" || entry.Desc.PortableSource != "" {
 		src := entry.Desc.MSLSource
-		if !strings.Contains(src, "_etch_custom_fs") {
-			src = buildCustomMetalSource(src, ep)
+		if src == "" || !strings.Contains(src, "_etch_custom_fs") {
+			src = gpu.BuildPortableCustomMSL(entry.Desc)
 		}
 		if lib, err = compileLibraryFromSource(d.mtlDev, src); err != nil {
-			return 0, err
-		}
-		fn = msg1(lib, selNewFunctionWithName, uintptr(nsString("_etch_custom_fs")))
-	} else if entry.Desc.PortableSource != "" {
-		if lib, err = compileLibraryFromSource(d.mtlDev, gpu.BuildPortableCustomMSL(entry.Desc)); err != nil {
 			return 0, err
 		}
 		fn = msg1(lib, selNewFunctionWithName, uintptr(nsString("_etch_custom_fs")))
@@ -351,7 +353,7 @@ func (d *Device) customPipeline(entry gpu.MaterialEntry, colorFmt uint64, useDep
 	if entry.Desc.BlendMode == gpu.MaterialBlendAdd {
 		dstF = mtlBlendFactorOne
 	}
-	pso, err := d.buildPSO(vs, fn, colorFmt, 1, 0, entry.Desc.BlendMode != gpu.MaterialBlendOpaque, dstF, useDepth, entry.Desc.Name)
+	pso, err := d.buildPSO(vs, fn, colorFmt, numAtts, activeAtt, entry.Desc.BlendMode != gpu.MaterialBlendOpaque, dstF, useDepth, entry.Desc.Name)
 	if err != nil {
 		releaseObj(fn)
 		releaseObj(lib)

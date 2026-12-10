@@ -159,19 +159,11 @@ func evalBrushGradient(b scene.BrushGPU, stops []scene.GradientStopGPU, lx, ly f
 
 func (r *Renderer) drawGradient(sc *scene.GPUScene, tgt *renderTarget, it scene.Item, xf scene.TransformGPU, flags scene.ItemFlags, paramID scene.ParamID, zB, scale float32) {
 	bounds := itemPixelBounds(it, xf, 1.5*xf.InvScaleMax, scale, tgt.rect())
-	if bounds.Empty() {
+	if bounds.Empty() || flags&scene.FlagParamColor != 0 || paramID == 0 || int(paramID) >= len(sc.Brushes) {
 		return
 	}
-	useBrush := flags&scene.FlagParamColor == 0 && paramID > 0 && int(paramID) < len(sc.Brushes)
-	var brush scene.BrushGPU
-	if useBrush {
-		brush = sc.Brushes[paramID]
-	}
-	isOklab, isRadial, isConic := flags&scene.FlagGradOklab != 0, flags&scene.FlagGradRadial != 0, flags&scene.FlagGradConic != 0
-	stopStart, stopCount := math.Float32bits(it.Color0[0]), math.Float32bits(it.Color0[1])
-	hasInlineStops := flags&scene.FlagGradMultiStop != 0 && stopCount > 0 && uint64(stopStart)+uint64(stopCount) <= uint64(len(sc.GradStops))
-	pxScale, invScale := scale/max(xf.InvScaleMax, 1e-4), 1.0/scale
-	invW, invH, ox := 1.0/max(it.Geom[2], 1.0), 1.0/max(it.Geom[3], 1.0), tgt.originX
+	brush := sc.Brushes[paramID]
+	pxScale, invScale, ox := scale/max(xf.InvScaleMax, 1e-4), 1.0/scale, tgt.originX
 
 	for py := bounds.Min.Y; py < bounds.Max.Y; py++ {
 		row := tgt.rowAt(py)
@@ -184,23 +176,7 @@ func (r *Renderer) drawGradient(sc *scene.GPUScene, tgt *renderTarget, it scene.
 			if cov <= 0 {
 				continue
 			}
-			var gc [4]float32
-			if useBrush {
-				gc = evalBrushGradient(brush, sc.GradStops, lx, ly)
-			} else {
-				rx, ry := (lx-it.Geom[0])*invW, (ly-it.Geom[1])*invH
-				t := clamp01(rx*0.65 + ry*0.35)
-				if isRadial {
-					t = float32(math.Hypot(float64((rx-0.5)*2.0), float64((ry-0.5)*2.0)))
-				} else if isConic {
-					t = float32((math.Atan2(float64(ry-0.5), float64(rx-0.5)) + math.Pi) * (0.5 / math.Pi))
-				}
-				if hasInlineStops {
-					gc = evalGradStops(t, sc.GradStops[stopStart:stopStart+stopCount], isOklab)
-				} else {
-					gc = mixGradientColors(it.Color0, it.Param, clamp01(t), isOklab, false)
-				}
-			}
+			gc := evalBrushGradient(brush, sc.GradStops, lx, ly)
 			if sr, sg, sb, sa := gc[0]*cov, gc[1]*cov, gc[2]*cov, gc[3]*cov; sa > 0 || sr > 0 || sg > 0 || sb > 0 {
 				blendOverPremul(row[(px-ox)*4:], sr, sg, sb, sa)
 				tgt.depth[tgt.depthIndex(px, py)] = zB

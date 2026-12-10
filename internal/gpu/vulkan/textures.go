@@ -30,14 +30,23 @@ type (
 		lastUsed, syncVal uint64
 		syncSem           vkSemaphore
 	}
+	retiredTexRec struct {
+		tex       vkTex
+		retireVal uint64
+	}
+	retiredBufRec struct {
+		buf       vkBufferMem
+		retireVal uint64
+	}
 	vkUploadStore struct {
 		dev                         *Device
 		activeCmd                   vkCommandBuffer
 		whiteTex, zeroTex           vkTex
 		stageBuf                    [maxInFlight]vkBufferMem
-		retiredTexs                 [maxInFlight][]vkTex
-		retiredBufs                 [maxInFlight][]vkBufferMem
+		retiredTexs                 []retiredTexRec
+		retiredBufs                 []retiredBufRec
 		dirtyTransfers              []*vkTex
+		curRetireVal                uint64
 		stageOff, lastImgEvict      uint64
 		lastExtEvict, frameUploaded uint64
 		stageSlot                   int
@@ -131,27 +140,48 @@ func newUploadStore(d *Device) *vkUploadStore {
 	return &vkUploadStore{dev: d, images: make(map[uint16]vkTex, 32), extImages: make(map[uint16]gpuExtTex, 16)}
 }
 
-func (s *vkUploadStore) retireTex(ts ...vkTex) {
+func (s *vkUploadStore) retireTexAt(retireVal uint64, ts ...vkTex) {
+	if s == nil {
+		return
+	}
 	for _, t := range ts {
 		if t.img != 0 || t.view != 0 || t.mem != 0 {
-			s.retiredTexs[s.stageSlot] = append(s.retiredTexs[s.stageSlot], t)
+			s.retiredTexs = append(s.retiredTexs, retiredTexRec{tex: t, retireVal: retireVal})
 		}
 	}
 }
 
-func (s *vkUploadStore) drainSlot(slotIdx int) {
-	for i := range s.retiredTexs[slotIdx] {
-		s.dev.destroyTexture(&s.retiredTexs[slotIdx][i])
-	}
-	for i := range s.retiredBufs[slotIdx] {
-		s.retiredBufs[slotIdx][i].destroy(s.dev)
-	}
-	s.retiredTexs[slotIdx], s.retiredBufs[slotIdx] = s.retiredTexs[slotIdx][:0], s.retiredBufs[slotIdx][:0]
+func (s *vkUploadStore) retireTex(ts ...vkTex) {
+	s.retireTexAt(s.curRetireVal, ts...)
 }
 
-func (s *vkUploadStore) beginFrame(cmd vkCommandBuffer, slotIdx int) {
-	s.drainSlot(slotIdx)
-	s.activeCmd, s.stageSlot, s.stageOff, s.frameUploaded, s.frameCopies = cmd, slotIdx, 0, 0, 0
+func (s *vkUploadStore) drainRetired(completedVal uint64, all bool) {
+	if s == nil {
+		return
+	}
+	keptT := s.retiredTexs[:0]
+	for i := range s.retiredTexs {
+		if all || s.retiredTexs[i].retireVal <= completedVal {
+			s.dev.destroyTexture(&s.retiredTexs[i].tex)
+		} else {
+			keptT = append(keptT, s.retiredTexs[i])
+		}
+	}
+	s.retiredTexs = keptT
+	keptB := s.retiredBufs[:0]
+	for i := range s.retiredBufs {
+		if all || s.retiredBufs[i].retireVal <= completedVal {
+			s.retiredBufs[i].buf.destroy(s.dev)
+		} else {
+			keptB = append(keptB, s.retiredBufs[i])
+		}
+	}
+	s.retiredBufs = keptB
+}
+
+func (s *vkUploadStore) beginFrame(cmd vkCommandBuffer, slotIdx int, completedVal, retireVal uint64) {
+	s.drainRetired(completedVal, false)
+	s.activeCmd, s.stageSlot, s.curRetireVal, s.stageOff, s.frameUploaded, s.frameCopies = cmd, slotIdx, retireVal, 0, 0, 0
 	s.dirtyTransfers = s.dirtyTransfers[:0]
 }
 
@@ -181,7 +211,7 @@ func (s *vkUploadStore) allocStage(size uint64) (vkBuffer, unsafe.Pointer, uint6
 	sb := &s.stageBuf[s.stageSlot]
 	if sb.buf == 0 || sb.capBytes < off+size {
 		if sb.buf != 0 && off > 0 {
-			s.retiredBufs[s.stageSlot] = append(s.retiredBufs[s.stageSlot], *sb)
+			s.retiredBufs = append(s.retiredBufs, retiredBufRec{buf: *sb, retireVal: s.curRetireVal})
 			*sb, off = vkBufferMem{}, 0
 		}
 		sb.ensure(s.dev, max(off+size, defaultStagingBytes), vkBufferUsageTransferSrcBit, 0)
@@ -193,7 +223,7 @@ func (s *vkUploadStore) allocStage(size uint64) (vkBuffer, unsafe.Pointer, uint6
 	return sb.buf, unsafe.Add(sb.ptr, off), off
 }
 
-func (s *vkUploadStore) uploadRegion(t *vkTex, x, y, w, h, stride, rowBytes int, pix []byte) bool {
+func (s *vkUploadStore) uploadRegion(t *vkTex, x, y, w, h, stride, rowBytes int, pix []byte, trackDirty bool) bool {
 	if s.activeCmd == 0 || t == nil || t.img == 0 || w <= 0 || h <= 0 || len(pix) == 0 {
 		return false
 	}
@@ -220,9 +250,14 @@ func (s *vkUploadStore) uploadRegion(t *vkTex, x, y, w, h, stride, rowBytes int,
 	}
 	s.scBic = vkBufferImageCopy{BufferOffset: off, ImageSubresource: vkImageSubresourceLayers{vkImageAspectColorBit, 0, 0, 1}, ImageOffset: vkOffset3D{int32(x), int32(y), 0}, ImageExtent: vkExtent3D{uint32(w), uint32(h), 1}}
 	vkCall6(s.dev.dp.cmdCopyBufferToImage, s.activeCmd, uintptr(buf), uintptr(t.img), vkImageLayoutTransferDstOptimal, 1, uintptr(unsafe.Pointer(&s.scBic)))
-	if !t.dirtyTransfer {
-		t.dirtyTransfer = true
-		s.dirtyTransfers = append(s.dirtyTransfers, t)
+	if trackDirty {
+		if !t.dirtyTransfer {
+			t.dirtyTransfer = true
+			s.dirtyTransfers = append(s.dirtyTransfers, t)
+		}
+	} else {
+		cmdImageBarrier2With(&s.scImgBar, &s.scDep, s.dev, s.activeCmd, t.img, vkImageAspectColorBit, t.layout, vkImageLayoutShaderReadOnlyOptimal, vkPipelineStage2AllTransferBit, vkAccess2TransferWriteBit, vkPipelineStage2FragmentShaderBit, vkAccess2ShaderSampledReadBit)
+		t.layout, t.dirtyTransfer = vkImageLayoutShaderReadOnlyOptimal, false
 	}
 	s.frameUploaded, s.frameCopies = s.frameUploaded+tot, s.frameCopies+1
 	return true
@@ -230,7 +265,7 @@ func (s *vkUploadStore) uploadRegion(t *vkTex, x, y, w, h, stride, rowBytes int,
 
 func (s *vkUploadStore) uploadNewTex2D(vkFmt uint32, w, h int, pix []byte, stride, rowBytes int) (vkTex, bool) {
 	t, ok := s.dev.createTexture2D(uint32(w), uint32(h), vkFmt, vkImageUsageSampledBit|vkImageUsageTransferDstBit, vkComponentMapping{})
-	if !ok || !s.uploadRegion(&t, 0, 0, w, h, stride, rowBytes, pix) {
+	if !ok || !s.uploadRegion(&t, 0, 0, w, h, stride, rowBytes, pix, false) {
 		s.dev.destroyTexture(&t)
 		return vkTex{}, false
 	}
@@ -258,7 +293,7 @@ func (s *vkUploadStore) EnsurePage(kind scene.AtlasKind, page atlas.PageID, widt
 func (s *vkUploadStore) UploadRect(kind scene.AtlasKind, page atlas.PageID, rect image.Rectangle, pix []byte, stride int) {
 	if int(kind) < len(s.atlasPages) && int(page) < maxTrackedAtlasPages && !rect.Empty() && len(pix) > 0 {
 		if slot, rw, rh := &s.atlasPages[kind][page], rect.Dx(), rect.Dy(); slot.img != 0 && rw*slot.bpp > 0 && stride >= rw*slot.bpp && len(pix) >= (rh-1)*stride+rw*slot.bpp {
-			s.uploadRegion(slot, rect.Min.X, rect.Min.Y, rw, rh, stride, rw*slot.bpp, pix)
+			s.uploadRegion(slot, rect.Min.X, rect.Min.Y, rw, rh, stride, rw*slot.bpp, pix, true)
 		}
 	}
 }
@@ -419,8 +454,8 @@ func (s *vkUploadStore) destroy() {
 	}
 	for i := range s.stageBuf {
 		s.stageBuf[i].destroy(s.dev)
-		s.drainSlot(i)
 	}
+	s.drainRetired(0, true)
 	for k := range s.atlasPages {
 		for p := range s.atlasPages[k] {
 			s.dev.destroyTexture(&s.atlasPages[k][p])

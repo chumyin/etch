@@ -27,13 +27,9 @@ func applyResidency(d *Device, tier gpu.ResidencyTier, curFrame uint64, store *v
 	if tier == gpu.ResidencyTier1A {
 		return released
 	}
-	if tier >= gpu.ResidencyHidden {
-		for slot := range maxInFlight {
-			if len(store.retiredTexs[slot]) > 0 || len(store.retiredBufs[slot]) > 0 {
-				ensureWait()
-				store.drainSlot(slot)
-			}
-		}
+	if tier >= gpu.ResidencyHidden && (len(store.retiredTexs) > 0 || len(store.retiredBufs) > 0) {
+		ensureWait()
+		store.drainRetired(0, true)
 	}
 	ageLimit := [2]uint64{60, 15}[bool2Int(tier == gpu.ResidencyHidden)]
 	for idKey, img := range store.images {

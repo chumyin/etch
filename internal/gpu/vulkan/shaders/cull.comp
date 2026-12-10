@@ -9,6 +9,7 @@ layout(std430, set = 0, binding = 0)  buffer ItemsBuf       { Item items[]; };
 layout(std430, set = 0, binding = 1)  buffer BoundsBuf      { CullBounds bounds[]; };
 layout(std430, set = 0, binding = 2)  readonly buffer XfBuf { TransformGPU xforms[]; };
 layout(std430, set = 0, binding = 3)  readonly buffer ClipB { ClipNode clips[]; };
+layout(std430, set = 0, binding = 4)  readonly buffer ParBuf{ ParamEntry params[]; };
 layout(std430, set = 0, binding = 13) readonly buffer PatBuf{ PatchRec patches[]; };
 layout(std430, set = 0, binding = 14) readonly buffer DrBuf { vec4 dirtyRects[]; };
 layout(std430, set = 0, binding = 15) readonly buffer SpBuf { SpanDescGPU spans[]; };
@@ -29,23 +30,40 @@ bool cull_project_hit(CullBounds b, Item it) {
         float px1 = xf.H[0].x * b.lx1 + xf.H[0].w, py1 = xf.H[1].y * b.ly1 + xf.H[1].w;
         sx0 = min(px0, px1); sx1 = max(px0, px1);
         sy0 = min(py0, py1); sy1 = max(py0, py1);
-        if (it.clipIdx >= 0 && (clips[it.clipIdx].flags & CLIP_FLAG_AXIS_RECT) != 0u) {
+        if ((u.sceneFlags & SCENE_FLAG_HAS_AXIS_CLIP) != 0u && it.clipIdx >= 0 && clips[it.clipIdx].parentIdx < 0 && (clips[it.clipIdx].flags & CLIP_FLAG_AXIS_RECT) != 0u) {
             vec4 cr = clips[it.clipIdx].rect;
             sx0 = max(sx0, cr.x); sy0 = max(sy0, cr.y);
             sx1 = min(sx1, cr.x + cr.z); sy1 = min(sy1, cr.y + cr.w);
             if (sx1 <= sx0 || sy1 <= sy0) return false;
         }
     } else {
-        vec2 cs[4] = vec2[4](vec2(b.lx0, b.ly0), vec2(b.lx1, b.ly0), vec2(b.lx1, b.ly1), vec2(b.lx0, b.ly1));
-        sx0 = 1e9; sy0 = 1e9; sx1 = -1e9; sy1 = -1e9;
-        uint valid = 0u;
+        vec3 inPoly[4] = vec3[4](
+            xform_fwd(xf, vec2(b.lx0, b.ly0)),
+            xform_fwd(xf, vec2(b.lx1, b.ly0)),
+            xform_fwd(xf, vec2(b.lx1, b.ly1)),
+            xform_fwd(xf, vec2(b.lx0, b.ly1))
+        );
+        vec3 outPoly[8];
+        uint outN = 0u;
+        vec3 prev = inPoly[3];
+        bool prevIn = prev.z >= 1e-3;
         for (uint k = 0u; k < 4u; k++) {
-            vec3 w = xform_fwd(xf, cs[k]);
-            if (w.z >= 1e-3) valid++;
-            vec2 p = w.xy / max(w.z, 1e-3);
+            vec3 cur = inPoly[k];
+            bool curIn = cur.z >= 1e-3;
+            if (curIn != prevIn) {
+                float f = (1e-3 - prev.z) / (cur.z - prev.z);
+                outPoly[outN++] = vec3(prev.x + f * (cur.x - prev.x), prev.y + f * (cur.y - prev.y), 1e-3);
+            }
+            if (curIn) outPoly[outN++] = cur;
+            prev = cur;
+            prevIn = curIn;
+        }
+        if (outN < 3u) return false;
+        sx0 = 1e9; sy0 = 1e9; sx1 = -1e9; sy1 = -1e9;
+        for (uint k = 0u; k < outN; k++) {
+            vec2 p = outPoly[k].xy / outPoly[k].z;
             sx0 = min(sx0, p.x); sy0 = min(sy0, p.y); sx1 = max(sx1, p.x); sy1 = max(sy1, p.y);
         }
-        if (valid == 0u) return false;
     }
     if (sx1 <= 0.0 || sx0 >= u.vpW || sy1 <= 0.0 || sy0 >= u.vpH) return false;
     if (u.dirtyRectCount == 0u) return true;
@@ -57,10 +75,17 @@ bool cull_project_hit(CullBounds b, Item it) {
 }
 
 bool is_earlyz_opaque(Item it, uint xfFlags) {
-    if ((it.kind & 0xFFu) != KIND_RECT || ((xfFlags >> 16u) & FLAG_OPAQUE_RECT) == 0u || it.param.x != 0.0) return false;
+    uint flags = xfFlags >> 16u;
+    if ((it.kind & 0xFFu) != KIND_RECT || (flags & FLAG_OPAQUE_RECT) == 0u || it.param.x != 0.0) return false;
+    if ((flags & FLAG_PARAM_COLOR) != 0u) {
+        uint pid = (it.kind >> 8u) & 0xFFFFu;
+        if (pid == 0u || params[pid].color.w < 0.999) return false;
+    }
     if (it.clipIdx < 0) return true;
+    if ((u.sceneFlags & SCENE_FLAG_HAS_AXIS_CLIP) == 0u) return false;
     TransformGPU xf = xforms[xfFlags & 0xFFFFu];
-    return xf.isAxisAligned != 0u && xf.isPersp == 0u && (clips[it.clipIdx].flags & CLIP_FLAG_AXIS_RECT) != 0u;
+    ClipNode cn = clips[it.clipIdx];
+    return xf.isAxisAligned != 0u && xf.isPersp == 0u && cn.parentIdx < 0 && (cn.flags & CLIP_FLAG_AXIS_RECT) != 0u;
 }
 
 #if defined(ENTRY_SCATTER_PATCH)

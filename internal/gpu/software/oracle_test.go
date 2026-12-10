@@ -129,24 +129,38 @@ func TestOracleGradientsLinearRadialConicOklab(t *testing.T) {
 		{Color: scene.SRGBToOklabPremul(0, 1, 0, 1), Offset: 0.5},
 		{Color: scene.SRGBToOklabPremul(0, 0, 1, 1), Offset: 1},
 	}
-	sStart, sCount := math.Float32frombits(0), math.Float32frombits(3)
+	sc.Brushes = []scene.BrushGPU{
+		{},
+		{
+			Kind: scene.BrushLinearGradient,
+			P0:   [2]float32{2, 2}, P1: [2]float32{46, 46},
+			Color0: [4]float32{1, 0, 0, 1}, Color1: [4]float32{0, 0, 1, 1},
+		},
+		{
+			Kind: scene.BrushRadialGradient, Flags: scene.PackMultiStopBrushFlags(scene.BrushFlagInterpOKLab, 0, 3),
+			P0: [2]float32{76, 24}, P1: [2]float32{0, 22},
+		},
+		{
+			Kind: scene.BrushConicGradient,
+			P0:   [2]float32{128, 24}, P1: [2]float32{0, 0},
+			Color0: [4]float32{1, 1, 0, 1}, Color1: [4]float32{0, 0.5, 1, 1},
+		},
+	}
 	sc.Items = []scene.Item{
-		// 0: Linear 2-stop
+		// 0: Linear 2-stop BrushGPU
 		{
-			Geom: [4]float32{2, 2, 44, 44}, Color0: [4]float32{1, 0, 0, 1}, Param: [4]float32{0, 0, 1, 1},
-			Kind: scene.PackItemKind(scene.KindGradient, 0, 0), ClipIdx: scene.ClipNone,
+			Geom: [4]float32{2, 2, 44, 44},
+			Kind: scene.PackItemKind(scene.KindGradient, 1, 0), ClipIdx: scene.ClipNone,
 		},
-		// 1: Radial Oklab multi-stop
+		// 1: Radial Oklab multi-stop BrushGPU
 		{
-			Geom: [4]float32{54, 2, 44, 44}, Color0: [4]float32{sStart, sCount, 0, 0},
-			Kind: scene.PackItemKind(scene.KindGradient, 0, 0), ClipIdx: scene.ClipNone,
-			XFFlags: scene.PackXFFlags(0, scene.FlagGradRadial|scene.FlagGradMultiStop|scene.FlagGradOklab),
+			Geom: [4]float32{54, 2, 44, 44},
+			Kind: scene.PackItemKind(scene.KindGradient, 2, 0), ClipIdx: scene.ClipNone,
 		},
-		// 2: Conic 2-stop
+		// 2: Conic 2-stop BrushGPU
 		{
-			Geom: [4]float32{106, 2, 44, 44}, Color0: [4]float32{1, 1, 0, 1}, Param: [4]float32{0, 0.5, 1, 1},
-			Kind: scene.PackItemKind(scene.KindGradient, 0, 0), ClipIdx: scene.ClipNone,
-			XFFlags: scene.PackXFFlags(0, scene.FlagGradConic),
+			Geom: [4]float32{106, 2, 44, 44},
+			Kind: scene.PackItemKind(scene.KindGradient, 3, 0), ClipIdx: scene.ClipNone,
 		},
 	}
 	if _, err := r.Render(sc, nil, gpu.Resources{}); err != nil {
@@ -583,7 +597,13 @@ func TestOracleEffectPadBackdropScatterExportAndCustom(t *testing.T) {
 		// 2: KindBackdrop sampling coalesced ROI blur [40..80] with EffectPad=8
 		{Geom: [4]float32{40, 16, 40, 64}, Color0: [4]float32{0, 0, 0, 0}, Kind: scene.PackItemKind(scene.KindBackdrop, 0, 0), ClipIdx: scene.ClipNone, Extra0: 6},
 		// 3: KindCustom additive shader at [88..120]
-		{Geom: [4]float32{88, 16, 32, 64}, Param: [4]float32{0.5, 0, 0, 0}, Kind: scene.PackItemKind(scene.KindCustom, 1, 0), ClipIdx: scene.ClipNone, Extra0: math.Float32frombits(uint32(matH.ID))},
+		{Geom: [4]float32{88, 16, 32, 64}, Param: [4]float32{0.5, 0, 0, 0}, Kind: scene.PackItemKind(scene.KindCustom, 1, 0), ClipIdx: scene.ClipNone},
+	}
+	sc.Bounds = []scene.CullBounds{
+		{LX0: 0, LY0: 0, LX1: 40, LY1: 96},
+		{LX0: 32, LY0: 16, LX1: 42, LY1: 80},
+		{LX0: 40, LY0: 16, LX1: 80, LY1: 80},
+		{LX0: 88, LY0: 16, LX1: 120, LY1: 80, PSOBucket: scene.PackCustomRef(matH.ID, 0)},
 	}
 	sc.Patches = []scene.PatchRec{{
 		Slot: 0, Flags: uint32(scene.PatchItem),

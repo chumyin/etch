@@ -5,6 +5,8 @@ package d3d12
 import (
 	"sync"
 	"unsafe"
+
+	"github.com/ekesti/etch/gfx/scene"
 )
 
 var (
@@ -83,6 +85,7 @@ type gpuBuf struct {
 	elemCount      uint32
 	pendingCopyLen uint64
 	patchedIdxs    []uint32
+	pendingRanges  []scene.PoolRange
 	needDefault    bool
 	isUAV          bool
 	curState       uint32
@@ -124,11 +127,12 @@ func (b *gpuBuf) ensure(dev uintptr, needBytes uint64, stride uint32) bool {
 func (b *gpuBuf) destroy() {
 	releaseCOM(b.stg)
 	releaseCOM(b.res)
-	b.res, b.stg, b.ptr, b.capBytes, b.pendingCopyLen, b.patchedIdxs = 0, 0, nil, 0, 0, nil
+	b.res, b.stg, b.ptr, b.capBytes, b.pendingCopyLen, b.patchedIdxs, b.pendingRanges = 0, 0, nil, 0, 0, nil, nil
 }
 
 func uploadSlice[T any](dev uintptr, b *gpuBuf, stride uint32, s []T) uint64 {
 	b.patchedIdxs = b.patchedIdxs[:0]
+	b.pendingRanges = b.pendingRanges[:0]
 	if len(s) == 0 {
 		b.ensure(dev, 256, stride)
 		b.elemCount, b.pendingCopyLen = 1, 0
@@ -145,6 +149,34 @@ func uploadSlice[T any](dev uintptr, b *gpuBuf, stride uint32, s []T) uint64 {
 		}
 	}
 	return bytes
+}
+
+func uploadSliceRanges[T any](dev uintptr, b *gpuBuf, stride uint32, s []T, ranges []scene.PoolRange) uint64 {
+	if len(s) == 0 || len(ranges) == 0 {
+		return 0
+	}
+	var z T
+	sz := uint64(unsafe.Sizeof(z))
+	needBytes := uint64(len(s)) * sz
+	if b.res == 0 || b.ptr == nil || b.capBytes < needBytes {
+		return uploadSlice(dev, b, stride, s)
+	}
+	b.elemCount = uint32(len(s))
+	dst := unsafe.Slice((*T)(b.ptr), len(s))
+	var uploaded uint64
+	for _, rg := range ranges {
+		start := int(rg.Start)
+		end := min(start+int(rg.Count), len(s))
+		if start < 0 || start >= end {
+			continue
+		}
+		copy(dst[start:end], s[start:end])
+		uploaded += uint64(end-start) * sz
+		if b.needDefault {
+			b.pendingRanges = append(b.pendingRanges, scene.PoolRange{Start: uint32(start), Count: uint32(end - start)})
+		}
+	}
+	return uploaded
 }
 
 func patchSlice[T any](b *gpuBuf, s []T, indices []uint32) uint64 {
@@ -171,9 +203,14 @@ type cbvRing struct {
 	gpuVA    uint64
 	capBytes uint64
 	off      uint64
+	extraRes []uintptr
 }
 
 func (r *cbvRing) reset(dev uintptr) {
+	for _, er := range r.extraRes {
+		releaseCOM(er)
+	}
+	r.extraRes = r.extraRes[:0]
 	if r.res == 0 {
 		res, ptr, err := createBufferResource(dev, d3d12HeapTypeUpload, d3d12ResFlagNone, d3d12ResStateGenericRead, 64<<10)
 		if err == nil {
@@ -187,7 +224,16 @@ func (r *cbvRing) reset(dev uintptr) {
 func (r *cbvRing) allocWrite(dev uintptr, src unsafe.Pointer, sz uintptr) uint64 {
 	aligned := uint64((sz + cbvAlignBytes - 1) &^ (cbvAlignBytes - 1))
 	if r.res == 0 || r.off+aligned > r.capBytes {
-		return r.gpuVA
+		newCap := max(r.capBytes*2, aligned, 64<<10)
+		res, ptr, err := createBufferResource(dev, d3d12HeapTypeUpload, d3d12ResFlagNone, d3d12ResStateGenericRead, newCap)
+		if err != nil || res == 0 {
+			return r.gpuVA
+		}
+		if r.res != 0 {
+			r.extraRes = append(r.extraRes, r.res)
+		}
+		r.res, r.ptr, r.capBytes, r.off = res, ptr, newCap, 0
+		r.gpuVA = uint64(com1(res, slotResGetGPUVirtualAddr))
 	}
 	copy(unsafe.Slice((*byte)(unsafe.Add(r.ptr, r.off)), sz), unsafe.Slice((*byte)(src), sz))
 	va := r.gpuVA + r.off
@@ -196,16 +242,21 @@ func (r *cbvRing) allocWrite(dev uintptr, src unsafe.Pointer, sz uintptr) uint64
 }
 
 func (r *cbvRing) destroy() {
+	for _, er := range r.extraRes {
+		releaseCOM(er)
+	}
+	r.extraRes = nil
 	releaseCOM(r.res)
 	r.res, r.ptr, r.gpuVA, r.capBytes, r.off = 0, nil, 0, 0, 0
 }
 
 type frameSlot struct {
-	alloc    uintptr
-	fenceVal uint64
-	uploadedEpoch, uploadedFrameSeq uint64
-	uploadedCounts [7]int
-	cbv      cbvRing
+	alloc                                                            uintptr
+	fenceVal                                                         uint64
+	uploadedEpoch, uploadedFrameSeq                                  uint64
+	uploadedStoreVer, uploadedCurveVer, uploadedMetricVer, uploadedBrushVer uint64
+	uploadedCounts                                                   [7]int
+	cbv                                                              cbvRing
 
 	items, bounds, xforms, clips, params, glyphInsts, glyphMetrics gpuBuf
 	curveShapes, curveSegs, curveBands, curveIndices               gpuBuf
@@ -268,8 +319,8 @@ func (s *frameSlot) ensureAllStatic(dev uintptr) {
 	if s.texMetas.capBytes < 64*32 {
 		s.texMetas.ensure(dev, 64*32, 32)
 	}
-	if s.texTable.capBytes < 64*4 {
-		s.texTable.ensure(dev, 64*4, 4)
+	if s.texTable.capBytes < uint64(maxTexTableSlots)*4 {
+		s.texTable.ensure(dev, uint64(maxTexTableSlots)*4, 4)
 	}
 }
 
@@ -346,10 +397,18 @@ type descPool struct {
 	heap                 uintptr
 	cpuStart, gpuStart   uint64
 	inc                  uint32
-	cap, staticNext, dyn uint32
+	cap                  uint32
+	staticStart          uint32
+	staticEnd            uint32
+	staticNext           uint32
+	dynStart             uint32
+	dynPerSlot           uint32
+	dyn                  uint32
+	dynLimit             uint32
+	freeStatics          []uint32
 }
 
-func newDescPool(dev uintptr, heapType, count uint32, shaderVis bool) (*descPool, error) {
+func newDescPool(dev uintptr, heapType, count uint32, shaderVis bool, staticStart, staticEnd, dynSlots uint32) (*descPool, error) {
 	flags := uint32(d3d12DescHeapFlagNone)
 	if shaderVis {
 		flags = d3d12DescHeapFlagShaderVis
@@ -365,7 +424,17 @@ func newDescPool(dev uintptr, heapType, count uint32, shaderVis bool) (*descPool
 	if shaderVis {
 		gpuStart = comGetCPUOrGPUHandle(heap, slotHeapGetGPUStart)
 	}
-	return &descPool{heap: heap, cpuStart: cpuStart, gpuStart: gpuStart, inc: inc, cap: count, staticNext: 128, dyn: 1024}, nil
+	staticEnd = min(staticEnd, count)
+	staticStart = min(staticStart, staticEnd)
+	var dynPer uint32
+	if dynSlots > 0 && count > staticEnd {
+		dynPer = (count - staticEnd) / dynSlots
+	}
+	return &descPool{
+		heap: heap, cpuStart: cpuStart, gpuStart: gpuStart, inc: inc, cap: count,
+		staticStart: staticStart, staticEnd: staticEnd, staticNext: staticStart,
+		dynStart: staticEnd, dynPerSlot: dynPer, dyn: staticEnd, dynLimit: staticEnd + dynPer,
+	}, nil
 }
 
 func (p *descPool) cpuAt(idx uint32) uintptr {
@@ -375,17 +444,41 @@ func (p *descPool) gpuAt(idx uint32) uint64 {
 	return p.gpuStart + uint64(idx)*uint64(p.inc)
 }
 func (p *descPool) allocStatic() uint32 {
-	if p.staticNext >= 1024 {
-		p.staticNext = 128
+	if n := len(p.freeStatics); n > 0 {
+		idx := p.freeStatics[n-1]
+		p.freeStatics = p.freeStatics[:n-1]
+		return idx
+	}
+	if p.staticNext >= p.staticEnd {
+		if p.staticStart < p.staticEnd {
+			return p.staticStart
+		}
+		return 0
 	}
 	idx := p.staticNext
 	p.staticNext++
 	return idx
 }
-func (p *descPool) resetDyn() { p.dyn = 1024 }
+func (p *descPool) freeStatic(idx uint32) {
+	if p != nil && idx != 0 && idx >= p.staticStart && idx < p.staticEnd {
+		p.freeStatics = append(p.freeStatics, idx)
+	}
+}
+func (p *descPool) resetDynSlot(slotIdx int) {
+	if p.dynPerSlot == 0 {
+		p.dyn, p.dynLimit = p.dynStart, p.cap
+		return
+	}
+	base := p.dynStart + uint32(slotIdx)*p.dynPerSlot
+	p.dyn, p.dynLimit = base, min(base+p.dynPerSlot, p.cap)
+}
 func (p *descPool) allocDyn(n uint32) uint32 {
-	if p.dyn+n > p.cap {
-		p.dyn = 1024
+	if n > p.dynLimit-p.dyn {
+		if p.dynLimit > p.dynStart && n <= p.dynPerSlot {
+			p.dyn = p.dynLimit - p.dynPerSlot
+		} else {
+			p.dyn = p.dynStart
+		}
 	}
 	idx := p.dyn
 	p.dyn += n

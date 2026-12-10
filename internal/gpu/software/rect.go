@@ -105,15 +105,7 @@ func (r *Renderer) drawRect(sc *scene.GPUScene, tgt *renderTarget, it scene.Item
 	var border [4]float32
 	if bw > 0 {
 		_, _, aux := scene.UnpackItemKind(it.Kind)
-		var ba float32
-		if aux != 0 {
-			ba = float32(aux) / 255.0
-		} else {
-			ba = fill[3]
-			if ba <= 0 {
-				ba = clamp01(max(it.Param[1], max(it.Param[2], it.Param[3])))
-			}
-		}
+		ba := scene.UnpackBorderAlpha(aux, fill[3], max(it.Param[1], max(it.Param[2], it.Param[3])))
 		border = [4]float32{it.Param[1], it.Param[2], it.Param[3], ba}
 	}
 	dashed, pxScale, invScale, ox := flags&scene.FlagBorderDashed != 0, scale/max(xf.InvScaleMax, 1e-4), 1.0/scale, tgt.originX

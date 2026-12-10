@@ -6,7 +6,7 @@ const (
 	maxInFlight          = 3
 	maxTrackedAtlasPages = 8
 	maxBoundTextures     = 48
-	maxTexTableSlots     = 64
+	maxTexTableSlots     = 24 + maxBoundTextures
 	maxTrackedSwapBufs   = 4
 	defaultStagingBytes  = 64 << 10
 	cbvAlignBytes        = 256
@@ -52,7 +52,7 @@ type frameUniformsGPU struct {
 	VPW, VPH, Scale                                      float32
 	DirtyRectCount, PatchCount, ChunkCount               uint32
 	OriginX, OriginY, TargetW, TargetH, DstOffX, DstOffY float32
-	BackdropCount, Pad1                                  uint32
+	BackdropCount, SceneFlags                            uint32
 }
 
 type spanDescGPU struct {
@@ -66,9 +66,9 @@ type spanChunkGPU struct {
 }
 
 type texMetaGPU struct {
-	_                            structs.HostLayout
-	TexIdx, UVTexIdx, Flags, Pad uint32
-	ROIRect                      [4]float32
+	_                                structs.HostLayout
+	TexIdx, UVTexIdx, Flags, VTexIdx uint32
+	ROIRect                          [4]float32
 }
 
 type groupOpUniformsGPU struct {

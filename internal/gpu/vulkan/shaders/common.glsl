@@ -19,14 +19,12 @@ const uint FLAG_BEVEL          = 1u << 4;
 const uint FLAG_RADII4_PACKED  = 1u << 5;
 const uint FLAG_INSET_SHADOW   = 1u << 6;
 const uint FLAG_BORDER_DASHED  = 1u << 7;
-const uint FLAG_GRAD_RADIAL    = 1u << 8;
-const uint FLAG_GRAD_CONIC     = 1u << 9;
-const uint FLAG_GRAD_OKLAB     = 1u << 10;
-const uint FLAG_GRAD_MULTISTOP = 1u << 11;
 const uint FLAG_CURVE_EVENODD  = 1u << 12;
 const uint FLAG_SNAP_TEXT      = 1u << 13;
 const uint FLAG_FILTER_NEAREST = 1u << 14;
 const uint FLAG_EXTERNAL_TEX   = 1u << 15;
+
+const uint SCENE_FLAG_HAS_AXIS_CLIP = 1u << 0;
 
 const uint CLIP_FLAG_SQUIRCLE  = 1u << 0;
 const uint CLIP_FLAG_BEVEL     = 1u << 1;
@@ -121,7 +119,7 @@ struct FrameUniforms {
     float vpW, vpH, scale;
     uint  dirtyRectCount, patchCount, chunkCount;
     float originX, originY, targetW, targetH, dstOffX, dstOffY;
-    uint  backdropCount, pad1;
+    uint  backdropCount, sceneFlags;
 };
 
 struct SpanDescGPU      { uint firstItem, itemCount, chunkStart, chunkCount; };

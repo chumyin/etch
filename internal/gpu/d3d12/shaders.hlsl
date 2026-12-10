@@ -18,13 +18,12 @@ static const uint FLAG_BEVEL          = 1u << 4;
 static const uint FLAG_RADII4_PACKED  = 1u << 5;
 static const uint FLAG_INSET_SHADOW   = 1u << 6;
 static const uint FLAG_BORDER_DASHED  = 1u << 7;
-static const uint FLAG_GRAD_RADIAL    = 1u << 8;
-static const uint FLAG_GRAD_CONIC     = 1u << 9;
-static const uint FLAG_GRAD_OKLAB     = 1u << 10;
-static const uint FLAG_GRAD_MULTISTOP = 1u << 11;
 static const uint FLAG_CURVE_EVENODD  = 1u << 12;
+static const uint FLAG_SNAP_TEXT      = 1u << 13;
 static const uint FLAG_FILTER_NEAREST = 1u << 14;
 static const uint FLAG_EXTERNAL_TEX   = 1u << 15;
+
+static const uint SCENE_FLAG_HAS_AXIS_CLIP = 1u << 0;
 
 static const uint CLIP_FLAG_SQUIRCLE  = 1u << 0;
 static const uint CLIP_FLAG_BEVEL     = 1u << 1;
@@ -44,6 +43,7 @@ static const uint TEX_FLAG_NV12       = 1u << 2;
 static const uint TEX_FLAG_BT601      = 1u << 3;
 static const uint TEX_FLAG_BT2020     = 1u << 4;
 static const uint TEX_FLAG_FULL_RANGE = 1u << 5;
+static const uint TEX_FLAG_I420       = 1u << 6;
 
 static const float SLUG_EARLY_BREAK_PAD = 1.5;
 static const float SLUG_BAND_BBOX_EPS   = 1e-3;
@@ -174,7 +174,7 @@ struct IndirectCmdArgs {
 };
 
 struct TexMeta {
-    uint   texIdx, uvTexIdx, flags, pad;
+    uint   texIdx, uvTexIdx, flags, vTexIdx;
     float4 roiRect;
 };
 
@@ -183,7 +183,7 @@ struct FrameUniforms {
     float vpW, vpH, scale;
     uint  dirtyRectCount, patchCount, chunkCount;
     float originX, originY, targetW, targetH, dstOffX, dstOffY;
-    uint  backdropCount, pad1;
+    uint  backdropCount, sceneFlags;
 };
 
 struct GroupOpUniforms {
@@ -232,7 +232,7 @@ FrameUniforms get_frame_uni() {
     u.dstOffX        = g_cb[3].x;
     u.dstOffY        = g_cb[3].y;
     u.backdropCount  = asuint(g_cb[3].z);
-    u.pad1           = asuint(g_cb[3].w);
+    u.sceneFlags     = asuint(g_cb[3].w);
     return u;
 }
 
@@ -347,19 +347,41 @@ float erf_approx(float x) {
     return s * y;
 }
 
-float eval_box_shadow(float2 px, float4 r, float blur, float spread, float rad, float pxPerDIP) {
-    float2 b = r.zw * 0.5 + spread;
-    float2 p = (px - r.xy) - r.zw * 0.5;
-    float rr = clamp(rad + spread * 0.5, 0.0, min(b.x, b.y));
-    float d = sd_rounded_box(p, b, rr);
-    float blurPx = blur * pxPerDIP;
-    if (blurPx <= 0.5) return saturate(0.5 - d * pxPerDIP);
-    return 0.5 * (1.0 - erf_approx((d * pxPerDIP) / (blurPx * 0.70710678)));
+float eval_shadow_gauss(float dist, float blur, float pxPerDIP) {
+    float sigma = max(blur * 0.5, 0.5 / pxPerDIP);
+    return 0.5 * (1.0 - erf_approx(dist / (sigma * 1.41421356237)));
+}
+
+float eval_box_shadow_item(float2 px, Item it, uint flags, float pxPerDIP) {
+    float2 hs = it.geom.zw * 0.5, p = (px - it.geom.xy) - hs;
+    bool isInset = (flags & FLAG_INSET_SHADOW) != 0u;
+    float blur = max(it.param.x, 0.0), spread = it.param.y, rad = max(it.param.z, 0.0);
+    float2 b = isInset ? max(hs - spread, float2(0.0, 0.0)) : max(hs + spread, float2(0.0, 0.0));
+    float4 r4 = unpack_radii4(it.extra0, flags);
+    bool extR = (flags & (FLAG_RADII4_PACKED | FLAG_SQUIRCLE | FLAG_BEVEL)) != 0u;
+    float4 sr = extR ? (isInset ? max(r4 - spread, 0.0) : max(r4 + spread * 0.5, 0.0))
+                     : float4(isInset ? max(rad - spread, 0.0) : max(rad + spread * 0.5, 0.0), 0.0, 0.0, 0.0);
+    bool sq = (flags & FLAG_SQUIRCLE) != 0u, bv = (flags & FLAG_BEVEL) != 0u;
+    if (isInset) {
+        float dBox = extR ? sd_rounded_box4_ext(p, hs, r4, sq, bv) : sd_rounded_box(p, hs, rad);
+        float covOut = saturate(0.5 - dBox * pxPerDIP);
+        float dIn = (b.x > 0.0 && b.y > 0.0) ? (extR ? sd_rounded_box4_ext(p, b, sr, sq, bv) : sd_rounded_box(p, b, sr.x)) : max(hs.x, hs.y);
+        return covOut * (1.0 - eval_shadow_gauss(dIn, blur, pxPerDIP));
+    }
+    if (b.x <= 0.0 || b.y <= 0.0) return 0.0;
+    float d = extR ? sd_rounded_box4_ext(p, b, sr, sq, bv) : sd_rounded_box(p, b, sr.x);
+    return eval_shadow_gauss(d, blur, pxPerDIP);
 }
 
 float sd_quad_bezier(float2 pos, float2 A, float2 B, float2 C) {
     float2 a = B - A, b = A - 2.0 * B + C, c = a * 2.0, d = A - pos;
-    float kk = 1.0 / max(dot(b, b), 1e-6);
+    float bb = dot(b, b), ee = dot(C - A, C - A), coord2 = max(dot(A, A), dot(C, C));
+    if (bb <= max(ee * 1e-6, coord2 * 1e-11) || bb < 1e-12) {
+        float t = (ee > 1e-12) ? saturate(dot(pos - A, C - A) / ee) : 0.0;
+        float2 dp = (A + (C - A) * t) - pos;
+        return length(dp);
+    }
+    float kk = 1.0 / bb;
     float kx = kk * dot(a, b), ky = kk * (2.0 * dot(a, a) + dot(d, b)) / 3.0, kz = kk * dot(d, a);
     float p = ky - kx * kx, q = kx * (2.0 * kx * kx - 3.0 * ky) + kz, h = q * q + 4.0 * p * p * p;
     float res;
@@ -474,7 +496,7 @@ float eval_clip_chain(float2 screenDIP, int clipIdx, float scale,
                       StructuredBuffer<ClipNode> clips, StructuredBuffer<TransformGPU> xforms) {
     float cov = 1.0;
     int idx = clipIdx;
-    for (int depth = 0; depth < 8 && idx >= 0; depth++) {
+    for (int depth = 0; depth < 16 && idx >= 0; depth++) {
         ClipNode cn = clips[idx];
         TransformGPU xf = xforms[cn.xfIdx];
         float2 lp = xform_inv(xf, screenDIP);
@@ -501,13 +523,45 @@ float3 oklab_to_linear_srgb(float L, float a, float b) {
         -0.0041960863 * l3 - 0.7034186147 * m3 + 1.7076147010 * s3));
 }
 
+float srgb_to_linear(float c) {
+    c = saturate(c);
+    return (c <= 0.04045) ? (c / 12.92) : pow((c + 0.055) / 1.055, 2.4);
+}
 float linear_to_srgb(float c) {
     c = saturate(c);
     return (c <= 0.0031308) ? (c * 12.92) : (1.055 * pow(c, 1.0 / 2.4) - 0.055);
 }
-
 float3 linear_to_srgb3(float3 c) {
     return float3(linear_to_srgb(c.x), linear_to_srgb(c.y), linear_to_srgb(c.z));
+}
+float signed_cbrt(float x) { return (x < 0.0) ? -pow(-x, 1.0 / 3.0) : pow(x, 1.0 / 3.0); }
+
+float4 mix_grad_colors(float4 c0, float4 c1, float frac, bool isOklab, bool isLinear) {
+    if (!isOklab && !isLinear) return lerp(c0, c1, frac);
+    float a = lerp(c0.a, c1.a, frac);
+    if (a <= 1e-6) return float4(0.0, 0.0, 0.0, 0.0);
+    float3 rgb0 = (c0.a > 1e-6) ? (c0.rgb / c0.a) : (c1.rgb / max(c1.a, 1e-6));
+    float3 rgb1 = (c1.a > 1e-6) ? (c1.rgb / c1.a) : rgb0;
+    float tCol = saturate((frac * c1.a) / a);
+    float3 lr0 = float3(srgb_to_linear(rgb0.r), srgb_to_linear(rgb0.g), srgb_to_linear(rgb0.b));
+    float3 lr1 = float3(srgb_to_linear(rgb1.r), srgb_to_linear(rgb1.g), srgb_to_linear(rgb1.b));
+    if (isOklab) {
+        float3 lms0 = float3(signed_cbrt(dot(lr0, float3(0.4122214708, 0.5363325363, 0.0514459929))),
+                             signed_cbrt(dot(lr0, float3(0.2119034982, 0.6806995451, 0.1073969566))),
+                             signed_cbrt(dot(lr0, float3(0.0883024619, 0.2817188376, 0.6299787005))));
+        float3 lms1 = float3(signed_cbrt(dot(lr1, float3(0.4122214708, 0.5363325363, 0.0514459929))),
+                             signed_cbrt(dot(lr1, float3(0.2119034982, 0.6806995451, 0.1073969566))),
+                             signed_cbrt(dot(lr1, float3(0.0883024619, 0.2817188376, 0.6299787005))));
+        float3 lab0 = float3(dot(lms0, float3(0.2104542553, 0.7936177850, -0.0040720468)),
+                             dot(lms0, float3(1.9779984951, -2.4285922050, 0.4505937099)),
+                             dot(lms0, float3(0.0259040371, 0.7827717662, -0.8086757660)));
+        float3 lab1 = float3(dot(lms1, float3(0.2104542553, 0.7936177850, -0.0040720468)),
+                             dot(lms1, float3(1.9779984951, -2.4285922050, 0.4505937099)),
+                             dot(lms1, float3(0.0259040371, 0.7827717662, -0.8086757660)));
+        float3 lab = lerp(lab0, lab1, tCol);
+        return float4(linear_to_srgb3(oklab_to_linear_srgb(lab.x, lab.y, lab.z)) * a, a);
+    }
+    return float4(linear_to_srgb3(lerp(lr0, lr1, tCol)) * a, a);
 }
 
 float4 sample_grad_stops(float t, uint stopStart, uint stopCount, bool isOklab,
@@ -517,7 +571,7 @@ float4 sample_grad_stops(float t, uint stopStart, uint stopCount, bool isOklab,
     float4 c = prev.color;
     if (x > prev.offset && stopCount > 1u) {
         c = stops[stopStart + stopCount - 1u].color;
-        for (uint i = 1u; i < min(stopCount, 16u); i++) {
+        for (uint i = 1u; i < min(stopCount, 255u); i++) {
             GradientStopGPU cur = stops[stopStart + i];
             if (x <= cur.offset) {
                 c = lerp(prev.color, cur.color, (x - prev.offset) / max(cur.offset - prev.offset, 1e-5));
@@ -562,27 +616,38 @@ float4 eval_brush_gpu(BrushGPU b, float2 px, StructuredBuffer<GradientStopGPU> s
         float duty = (b.stops.x > 0.0 && b.stops.x < 1.0) ? b.stops.x : 0.5;
         return (t < duty) ? b.color0 : b.color1;
     }
-    return lerp(b.color0, b.color1, t);
+    return mix_grad_colors(b.color0, b.color1, t, (b.flags & (1u << 2)) != 0u, (b.flags & (1u << 3)) != 0u);
 }
 
 float4 sample_tex_item(TexMeta meta, float2 uv, bool nearest, StructuredBuffer<uint> texTable) {
-    uint tSlot = texTable[16u + min(meta.texIdx, 47u)];
+    uint tSlot = texTable[24u + min(meta.texIdx, 47u)];
     Texture2D<float4> t0 = ResourceDescriptorHeap[NonUniformResourceIndex(tSlot)];
-    if ((meta.flags & TEX_FLAG_NV12) == 0u) {
+    if ((meta.flags & (TEX_FLAG_NV12 | TEX_FLAG_I420)) == 0u) {
         float4 c = nearest ? t0.Sample(kNearSampler, uv) : t0.Sample(kLinSampler, uv);
         return ((meta.flags & TEX_FLAG_A8) != 0u) ? float4(c.r, c.r, c.r, c.r) : c;
     }
-    uint uvSlot = texTable[16u + min(meta.uvTexIdx, 47u)];
-    Texture2D<float4> tUV = ResourceDescriptorHeap[NonUniformResourceIndex(uvSlot)];
     float yVal = nearest ? t0.Sample(kNearSampler, uv).r : t0.Sample(kLinSampler, uv).r;
-    float2 uvSamp = nearest ? tUV.Sample(kNearSampler, uv).rg : tUV.Sample(kLinSampler, uv).rg;
+    float cbVal, crVal;
+    if ((meta.flags & TEX_FLAG_I420) != 0u) {
+        uint uSlot = texTable[24u + min(meta.uvTexIdx, 47u)];
+        uint vSlot = texTable[24u + min(meta.vTexIdx, 47u)];
+        Texture2D<float4> tU = ResourceDescriptorHeap[NonUniformResourceIndex(uSlot)];
+        Texture2D<float4> tV = ResourceDescriptorHeap[NonUniformResourceIndex(vSlot)];
+        cbVal = nearest ? tU.Sample(kNearSampler, uv).r : tU.Sample(kLinSampler, uv).r;
+        crVal = nearest ? tV.Sample(kNearSampler, uv).r : tV.Sample(kLinSampler, uv).r;
+    } else {
+        uint uvSlot = texTable[24u + min(meta.uvTexIdx, 47u)];
+        Texture2D<float4> tUV = ResourceDescriptorHeap[NonUniformResourceIndex(uvSlot)];
+        float2 uvSamp = nearest ? tUV.Sample(kNearSampler, uv).rg : tUV.Sample(kLinSampler, uv).rg;
+        cbVal = uvSamp.x; crVal = uvSamp.y;
+    }
     float y, cb, cr;
     if ((meta.flags & TEX_FLAG_FULL_RANGE) != 0u) {
-        y = yVal; cb = uvSamp.x - 0.5; cr = uvSamp.y - 0.5;
+        y = yVal; cb = cbVal - 0.5; cr = crVal - 0.5;
     } else {
         y = saturate((yVal - 16.0 / 255.0) * (255.0 / 219.0));
-        cb = (uvSamp.x - 128.0 / 255.0) * (255.0 / 224.0);
-        cr = (uvSamp.y - 128.0 / 255.0) * (255.0 / 224.0);
+        cb = (cbVal - 128.0 / 255.0) * (255.0 / 224.0);
+        cr = (crVal - 128.0 / 255.0) * (255.0 / 224.0);
     }
     float3 rgb;
     if ((meta.flags & TEX_FLAG_BT601) != 0u) {
@@ -634,23 +699,40 @@ bool cull_project_hit(CullBounds b, Item it, StructuredBuffer<TransformGPU> xfor
         float px1 = xf.H[0].x * b.lx1 + xf.H[0].w, py1 = xf.H[1].y * b.ly1 + xf.H[1].w;
         sx0 = min(px0, px1); sx1 = max(px0, px1);
         sy0 = min(py0, py1); sy1 = max(py0, py1);
-        if (it.clipIdx >= 0 && (clips[it.clipIdx].flags & CLIP_FLAG_AXIS_RECT) != 0u) {
+        if ((uni.sceneFlags & SCENE_FLAG_HAS_AXIS_CLIP) != 0u && it.clipIdx >= 0 && clips[it.clipIdx].parentIdx < 0 && (clips[it.clipIdx].flags & CLIP_FLAG_AXIS_RECT) != 0u) {
             float4 cr = clips[it.clipIdx].rect;
             sx0 = max(sx0, cr.x); sy0 = max(sy0, cr.y);
             sx1 = min(sx1, cr.x + cr.z); sy1 = min(sy1, cr.y + cr.w);
             if (sx1 <= sx0 || sy1 <= sy0) return false;
         }
     } else {
-        float2 cs[4] = {float2(b.lx0, b.ly0), float2(b.lx1, b.ly0), float2(b.lx1, b.ly1), float2(b.lx0, b.ly1)};
-        sx0 = 1e9; sy0 = 1e9; sx1 = -1e9; sy1 = -1e9;
-        uint valid = 0u;
+        float3 inPoly[4] = {
+            xform_fwd(xf, float2(b.lx0, b.ly0)),
+            xform_fwd(xf, float2(b.lx1, b.ly0)),
+            xform_fwd(xf, float2(b.lx1, b.ly1)),
+            xform_fwd(xf, float2(b.lx0, b.ly1))
+        };
+        float3 outPoly[8];
+        uint outN = 0u;
+        float3 prev = inPoly[3];
+        bool prevIn = prev.z >= 1e-3;
         for (uint k = 0u; k < 4u; k++) {
-            float3 w = xform_fwd(xf, cs[k]);
-            if (w.z >= 1e-3) valid++;
-            float2 p = w.xy / max(w.z, 1e-3);
+            float3 cur = inPoly[k];
+            bool curIn = cur.z >= 1e-3;
+            if (curIn != prevIn) {
+                float f = (1e-3 - prev.z) / (cur.z - prev.z);
+                outPoly[outN++] = float3(prev.x + f * (cur.x - prev.x), prev.y + f * (cur.y - prev.y), 1e-3);
+            }
+            if (curIn) outPoly[outN++] = cur;
+            prev = cur;
+            prevIn = curIn;
+        }
+        if (outN < 3u) return false;
+        sx0 = 1e9; sy0 = 1e9; sx1 = -1e9; sy1 = -1e9;
+        for (uint k = 0u; k < outN; k++) {
+            float2 p = outPoly[k].xy / outPoly[k].z;
             sx0 = min(sx0, p.x); sy0 = min(sy0, p.y); sx1 = max(sx1, p.x); sy1 = max(sy1, p.y);
         }
-        if (valid == 0u) return false;
     }
     if (sx1 <= 0.0 || sx0 >= uni.vpW || sy1 <= 0.0 || sy0 >= uni.vpH) return false;
     if (uni.dirtyRectCount == 0u) return true;
@@ -661,11 +743,19 @@ bool cull_project_hit(CullBounds b, Item it, StructuredBuffer<TransformGPU> xfor
     return false;
 }
 
-bool is_earlyz_opaque(Item it, uint xfFlags, StructuredBuffer<ClipNode> clips, StructuredBuffer<TransformGPU> xforms) {
-    if ((it.kind & 0xFFu) != KIND_RECT || ((xfFlags >> 16u) & FLAG_OPAQUE_RECT) == 0u || it.param.x != 0.0) return false;
+bool is_earlyz_opaque(Item it, uint xfFlags, StructuredBuffer<ClipNode> clips, StructuredBuffer<TransformGPU> xforms,
+                      StructuredBuffer<ParamEntry> params, FrameUniforms uni) {
+    uint flags = xfFlags >> 16u;
+    if ((it.kind & 0xFFu) != KIND_RECT || (flags & FLAG_OPAQUE_RECT) == 0u || it.param.x != 0.0) return false;
+    if ((flags & FLAG_PARAM_COLOR) != 0u) {
+        uint pid = (it.kind >> 8u) & 0xFFFFu;
+        if (pid == 0u || params[pid].color.w < 0.999) return false;
+    }
     if (it.clipIdx < 0) return true;
+    if ((uni.sceneFlags & SCENE_FLAG_HAS_AXIS_CLIP) == 0u) return false;
     TransformGPU xf = xforms[xfFlags & 0xFFFFu];
-    return xf.isAxisAligned != 0u && xf.isPersp == 0u && (clips[it.clipIdx].flags & CLIP_FLAG_AXIS_RECT) != 0u;
+    ClipNode cn = clips[it.clipIdx];
+    return xf.isAxisAligned != 0u && xf.isPersp == 0u && cn.parentIdx < 0 && (cn.flags & CLIP_FLAG_AXIS_RECT) != 0u;
 }
 
 groupshared uint gs_all[16];
@@ -680,6 +770,7 @@ void cs_cull(uint3 tgid3 : SV_GroupID, uint3 lid3 : SV_GroupThreadID) {
     StructuredBuffer<CullBounds>   bounds     = ResourceDescriptorHeap[hb + HEAP_BOUNDS];
     StructuredBuffer<TransformGPU> xforms     = ResourceDescriptorHeap[hb + HEAP_XFORMS];
     StructuredBuffer<ClipNode>     clips      = ResourceDescriptorHeap[hb + HEAP_CLIPS];
+    StructuredBuffer<ParamEntry>   params     = ResourceDescriptorHeap[hb + HEAP_PARAMS];
     StructuredBuffer<float4>       dirtyRects = ResourceDescriptorHeap[hb + HEAP_DIRTY_RECTS];
     StructuredBuffer<Item>         items      = ResourceDescriptorHeap[hb + HEAP_ITEMS];
     StructuredBuffer<SpanChunkGPU> chunks     = ResourceDescriptorHeap[hb + HEAP_CHUNKS];
@@ -693,7 +784,7 @@ void cs_cull(uint3 tgid3 : SV_GroupID, uint3 lid3 : SV_GroupThreadID) {
         Item it = items[i];
         if (cull_project_hit(b, it, xforms, clips, dirtyRects, uni)) {
             gAll = max(b.glyphCount, 1u);
-            if (is_earlyz_opaque(it, b.xfFlags, clips, xforms)) gOpq = 1u;
+            if (is_earlyz_opaque(it, b.xfFlags, clips, xforms, params, uni)) gOpq = 1u;
         }
     }
     uint sAll = WaveActiveSum(gAll), sOpq = WaveActiveSum(gOpq);
@@ -761,6 +852,7 @@ void cs_cull_scatter(uint3 tgid3 : SV_GroupID, uint3 lid3 : SV_GroupThreadID) {
     StructuredBuffer<CullBounds>   bounds     = ResourceDescriptorHeap[hb + HEAP_BOUNDS];
     StructuredBuffer<TransformGPU> xforms     = ResourceDescriptorHeap[hb + HEAP_XFORMS];
     StructuredBuffer<ClipNode>     clips      = ResourceDescriptorHeap[hb + HEAP_CLIPS];
+    StructuredBuffer<ParamEntry>   params     = ResourceDescriptorHeap[hb + HEAP_PARAMS];
     StructuredBuffer<float4>       dirtyRects = ResourceDescriptorHeap[hb + HEAP_DIRTY_RECTS];
     StructuredBuffer<uint>         offsets    = ResourceDescriptorHeap[hb + HEAP_CULL_OFFSETS];
     RWStructuredBuffer<uint>       visAllIds  = ResourceDescriptorHeap[hb + HEAP_VIS_ALL_UAV];
@@ -775,7 +867,7 @@ void cs_cull_scatter(uint3 tgid3 : SV_GroupID, uint3 lid3 : SV_GroupThreadID) {
         Item it = items[idx];
         if (cull_project_hit(b, it, xforms, clips, dirtyRects, uni)) {
             gAll = max(b.glyphCount, 1u);
-            if (is_earlyz_opaque(it, b.xfFlags, clips, xforms)) gOpq = 1u;
+            if (is_earlyz_opaque(it, b.xfFlags, clips, xforms, params, uni)) gOpq = 1u;
         }
     }
     uint pAll = WavePrefixSum(gAll), pOpq = WavePrefixSum(gOpq);
@@ -878,6 +970,9 @@ struct CustomOut {
     nointerpolation float4 u2       : TEXCOORD5;
     nointerpolation float4 radii_px : TEXCOORD6;
     nointerpolation uint   pflags   : TEXCOORD7;
+    float2 screen_dip               : TEXCOORD8;
+    nointerpolation int    clipIdx  : TEXCOORD9;
+    nointerpolation float  scale    : TEXCOORD10;
 };
 
 float2 dip_to_ndc_xy(float2 homXY, float ww, FrameUniforms uni) {
@@ -886,9 +981,14 @@ float2 dip_to_ndc_xy(float2 homXY, float ww, FrameUniforms uni) {
                   ww - (tgt.y / max(uni.targetH, 1.0)) * 2.0);
 }
 
-float4 item_bbox(Item it, uint subIdx, StructuredBuffer<GlyphInst> glyphInsts,
-                 StructuredBuffer<GlyphMetric> glyphMetrics, StructuredBuffer<CurveShapeGPU> curveShapes, float padLocal) {
-    uint kind = it.kind & 0xFFu;
+bool is_unit_snap_glyph(TransformGPU xf, uint flags) {
+    return (flags & FLAG_SNAP_TEXT) != 0u && xf.isAxisAligned != 0u && xf.isPersp == 0u &&
+           abs(xf.H[0].x - 1.0) < 1e-4 && abs(xf.H[1].y - 1.0) < 1e-4;
+}
+
+float4 item_bbox(Item it, uint subIdx, TransformGPU xf, StructuredBuffer<GlyphInst> glyphInsts,
+                 StructuredBuffer<GlyphMetric> glyphMetrics, StructuredBuffer<CurveShapeGPU> curveShapes, float padLocal, float scale) {
+    uint kind = it.kind & 0xFFu, flags = it.xfFlags >> 16u;
     if (kind == KIND_GLYPH_RUN) {
         GlyphInst gi = glyphInsts[asuint(it.param.x) + subIdx];
         int dxQ4 = (int(gi.dxyQ4 << 16u)) >> 16;
@@ -896,15 +996,26 @@ float4 item_bbox(Item it, uint subIdx, StructuredBuffer<GlyphInst> glyphInsts,
         uint metIdx = gi.metFlags & 0xFFFFu;
         GlyphMetric gm = glyphMetrics[metIdx];
         float sc = it.param.z > 0.0 ? it.param.z : 1.0;
-        return float4(it.geom.x + float(dxQ4) * 0.0625 * sc - padLocal,
-                      it.geom.y + float(dyQ4) * 0.0625 * sc - padLocal,
-                      gm.w * sc + 2.0 * padLocal, gm.h * sc + 2.0 * padLocal);
+        float gx = it.geom.x + float(dxQ4) * 0.0625 * sc;
+        float gy = it.geom.y + float(dyQ4) * 0.0625 * sc;
+        if (is_unit_snap_glyph(xf, flags)) {
+            gx = floor(gx * scale + 0.5) / scale;
+            gy = floor(gy * scale + 0.5) / scale;
+        }
+        return float4(gx - padLocal, gy - padLocal, gm.w * sc + 2.0 * padLocal, gm.h * sc + 2.0 * padLocal);
+    } else if (kind == KIND_GLYPH) {
+        float2 gPos = it.geom.xy;
+        if (is_unit_snap_glyph(xf, flags)) {
+            gPos = floor(gPos * scale + 0.5) / scale;
+        }
+        return float4(gPos.x - padLocal, gPos.y - padLocal, it.geom.z + 2.0 * padLocal, it.geom.w + 2.0 * padLocal);
     } else if (kind == KIND_SHADOW) {
-        float pad = max(it.param.y, 0.0) + 3.0 * max(it.param.x, 0.5) + 2.0 + padLocal;
+        bool isInset = (flags & FLAG_INSET_SHADOW) != 0u;
+        float pad = isInset ? padLocal : (max(it.param.y, 0.0) + 3.0 * max(it.param.x, 0.5) + 2.0 + padLocal);
         return float4(it.geom.x - pad, it.geom.y - pad, it.geom.z + 2.0 * pad, it.geom.w + 2.0 * pad);
     } else if (kind == KIND_BEZIER) {
         float2 p0 = it.geom.xy, p1 = it.geom.zw, p2 = it.param.xy;
-        float p = it.param.z + padLocal;
+        float p = max(it.param.z, 0.0) + padLocal;
         float2 mn = min(p0, min(p1, p2)) - p, mx = max(p0, max(p1, p2)) + p;
         return float4(mn.x, mn.y, mx.x - mn.x, mx.y - mn.y);
     } else if (kind == KIND_CURVE) {
@@ -939,7 +1050,8 @@ OpaqueVSOut vs_earlyz(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
     }
     float2 c = float2(float(vid & 1u), float(vid >> 1u));
     float3 w;
-    if (it.clipIdx >= 0 && xf.isAxisAligned != 0u && xf.isPersp == 0u && (clips[it.clipIdx].flags & CLIP_FLAG_AXIS_RECT) != 0u) {
+    if ((uni.sceneFlags & SCENE_FLAG_HAS_AXIS_CLIP) != 0u && it.clipIdx >= 0 && xf.isAxisAligned != 0u && xf.isPersp == 0u &&
+        clips[it.clipIdx].parentIdx < 0 && (clips[it.clipIdx].flags & CLIP_FLAG_AXIS_RECT) != 0u) {
         float3 p0 = xform_fwd(xf, bb.xy), p1 = xform_fwd(xf, bb.xy + bb.zw);
         float4 cr = clips[it.clipIdx].rect;
         float2 w0 = max(min(p0.xy, p1.xy), cr.xy), w1 = min(max(p0.xy, p1.xy), cr.xy + cr.zw);
@@ -976,11 +1088,13 @@ VSOut vs_unified(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
     uint raw = drawIndices[g_idx[0].x + iid], itemIdx = raw & 0xFFFFFu;
     Item it = items[itemIdx];
     TransformGPU xf = xforms[it.xfFlags & 0xFFFFu];
-    float4 bb = item_bbox(it, raw >> 20u, glyphInsts, glyphMetrics, curveShapes, 1.5 * xf.invScaleMax / max(uni.scale, 1e-4));
+    float4 bb = item_bbox(it, (raw >> 20u) & 0x7FFu, xf, glyphInsts, glyphMetrics, curveShapes, 1.5 * xf.invScaleMax / max(uni.scale, 1e-4), uni.scale);
     float2 c = float2(float(vid & 1u), float(vid >> 1u));
     VSOut o;
     float3 w;
-    if (it.clipIdx >= 0 && xf.isAxisAligned != 0u && xf.isPersp == 0u && (clips[it.clipIdx].flags & CLIP_FLAG_AXIS_RECT) != 0u) {
+    bool axisClipped = false;
+    if ((uni.sceneFlags & SCENE_FLAG_HAS_AXIS_CLIP) != 0u && it.clipIdx >= 0 && xf.isAxisAligned != 0u && xf.isPersp == 0u &&
+        clips[it.clipIdx].parentIdx < 0 && (clips[it.clipIdx].flags & CLIP_FLAG_AXIS_RECT) != 0u) {
         float3 p0 = xform_fwd(xf, bb.xy), p1 = xform_fwd(xf, bb.xy + bb.zw);
         float4 cr = clips[it.clipIdx].rect;
         float2 w0 = max(min(p0.xy, p1.xy), cr.xy), w1 = min(max(p0.xy, p1.xy), cr.xy + cr.zw);
@@ -990,12 +1104,13 @@ VSOut vs_unified(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
             return o;
         }
         w = float3(lerp(w0, w1, c), p0.z);
+        axisClipped = true;
     } else {
         w = xform_fwd(xf, bb.xy + c * bb.zw);
     }
     float zB = (1.0 - (float(itemIdx) + 1.0) / float(uni.itemCount + 2u)) * w.z;
     o.pos = float4(dip_to_ndc_xy(w.xy, w.z, uni), zB, w.z);
-    o.rawId = raw;
+    o.rawId = raw | (axisClipped ? 0x80000000u : 0u);
     return o;
 }
 
@@ -1018,18 +1133,18 @@ float4 ps_unified(VSOut inp) : SV_Target {
     StructuredBuffer<TexMeta>         texMetas     = ResourceDescriptorHeap[hb + HEAP_TEX_METAS];
     StructuredBuffer<uint>            texTable     = ResourceDescriptorHeap[hb + HEAP_TEX_TABLE];
 
-    uint itemIdx = inp.rawId & 0xFFFFFu, subIdx = inp.rawId >> 20u;
+    uint itemIdx = inp.rawId & 0xFFFFFu, subIdx = (inp.rawId >> 20u) & 0x7FFu;
     Item it = items[itemIdx];
     float2 screenDIP = (inp.pos.xy / max(uni.scale, 1e-4) - float2(uni.dstOffX, uni.dstOffY)) + float2(uni.originX, uni.originY);
     TransformGPU xf = xforms[it.xfFlags & 0xFFFFu];
     float clipCov = 1.0;
-    if (it.clipIdx >= 0 && ((clips[it.clipIdx].flags & CLIP_FLAG_AXIS_RECT) == 0u || xf.isAxisAligned == 0u || xf.isPersp != 0u)) {
+    if ((inp.rawId & 0x80000000u) == 0u && it.clipIdx >= 0) {
         clipCov = eval_clip_chain(screenDIP, it.clipIdx, uni.scale, clips, xforms);
         if (clipCov <= 0.001) return float4(0.0, 0.0, 0.0, 0.0);
     }
     float2 px = xform_inv(xf, screenDIP);
     float pxPerDIP = uni.scale / max(xf.invScaleMax, 1e-4);
-    uint flags = it.xfFlags >> 16u, kind = it.kind & 0xFFu, paramID = (it.kind >> 8u) & 0xFFFFu;
+    uint flags = it.xfFlags >> 16u, kind = it.kind & 0xFFu, paramID = (it.kind >> 8u) & 0xFFFFu, aux = (it.kind >> 24u) & 0xFFu;
     float4 baseColF = ((flags & FLAG_PARAM_COLOR) != 0u && paramID != 0u) ? params[paramID].color : it.color0;
     float4 col = float4(0.0, 0.0, 0.0, 0.0);
 
@@ -1039,8 +1154,7 @@ float4 ps_unified(VSOut inp) : SV_Target {
         float outerCov = saturate(0.5 - d * pxPerDIP);
         if (it.param.x > 0.0) {
             float innerCov = saturate(0.5 - (d + it.param.x) * pxPerDIP);
-            uint aux = (it.kind >> 24u) & 0xFFu;
-            float ba = (aux != 0u) ? (float(aux) / 255.0) : ((baseColF.w > 0.0) ? baseColF.w : saturate(max(it.param.y, max(it.param.z, it.param.w))));
+            float ba = (aux == 0u) ? ((baseColF.w > 0.0) ? baseColF.w : saturate(max(it.param.y, max(it.param.z, it.param.w)))) : ((aux == 1u) ? 0.0 : (float(aux - 1u) / 254.0));
             float4 borderC = float4(it.param.yzw, ba);
             if ((flags & FLAG_BORDER_DASHED) != 0u) borderC *= step(0.0, sin((p.x + p.y) * 0.45));
             float4 borderOverBg = borderC + baseColF * (1.0 - borderC.a);
@@ -1049,35 +1163,18 @@ float4 ps_unified(VSOut inp) : SV_Target {
             col = baseColF * outerCov;
         }
     } else if (kind == KIND_GRADIENT) {
-        float2 hs = it.geom.zw * 0.5, p = (px - it.geom.xy) - hs;
-        float cov = saturate(0.5 - eval_rect_sdf(p, hs, it.extra0, flags) * pxPerDIP);
-        float4 gcol;
         if (paramID != 0u && (flags & FLAG_PARAM_COLOR) == 0u) {
-            gcol = eval_brush_gpu(brushes[paramID], px, gradStops);
-        } else {
-            float2 rel = (px - it.geom.xy) / max(it.geom.zw, float2(1.0, 1.0));
-            float t = ((flags & FLAG_GRAD_RADIAL) != 0u) ? length((rel - 0.5) * 2.0)
-                    : (((flags & FLAG_GRAD_CONIC) != 0u) ? (atan2(rel.y - 0.5, rel.x - 0.5) + PI_F) * (0.5 / PI_F)
-                                                          : saturate(rel.x * 0.65 + rel.y * 0.35));
-            uint stopStart = asuint(it.color0.x), stopCount = asuint(it.color0.y);
-            gcol = ((flags & FLAG_GRAD_MULTISTOP) != 0u && stopCount > 0u)
-                ? sample_grad_stops(t, stopStart, stopCount, (flags & FLAG_GRAD_OKLAB) != 0u, gradStops)
-                : lerp(it.color0, it.param, saturate(t));
+            float2 hs = it.geom.zw * 0.5, p = (px - it.geom.xy) - hs;
+            float cov = saturate(0.5 - eval_rect_sdf(p, hs, it.extra0, flags) * pxPerDIP);
+            col = eval_brush_gpu(brushes[paramID], px, gradStops) * cov;
         }
-        col = gcol * cov;
     } else if (kind == KIND_SHADOW) {
-        float a = eval_box_shadow(px, it.geom, it.param.x, it.param.y, it.param.z, pxPerDIP);
-        if ((flags & FLAG_INSET_SHADOW) != 0u) {
-            float2 hs = it.geom.zw * 0.5;
-            float d = sd_rounded_box((px - it.geom.xy) - hs, hs, it.param.z);
-            col = baseColF * (1.0 - a) * saturate(0.5 - d * pxPerDIP);
-        } else {
-            col = baseColF * a;
-        }
+        col = baseColF * eval_box_shadow_item(px, it, flags, pxPerDIP);
     } else if (kind == KIND_GLYPH || kind == KIND_GLYPH_RUN) {
         float2 gPos = it.geom.xy, gSize = it.geom.zw;
         float4 uvRect = it.param;
         uint page = uint(max(it.extra0, 0.0));
+        uint aKind = aux;
         bool isEmoji = (flags & FLAG_COLOR_EMOJI) != 0u;
         if (kind == KIND_GLYPH_RUN) {
             GlyphInst gi = glyphInsts[asuint(it.param.x) + subIdx];
@@ -1091,18 +1188,22 @@ float4 ps_unified(VSOut inp) : SV_Target {
             gSize = float2(gm.w, gm.h) * sc;
             uvRect = float4(gm.u0, gm.v0, gm.du, gm.dv);
             page = gm.page;
-            isEmoji = isEmoji || ((giFlags & FLAG_COLOR_EMOJI) != 0u) || (gm.atlasKind == 2u);
+            aKind = gm.atlasKind;
+            isEmoji = ((giFlags & FLAG_COLOR_EMOJI) != 0u) || (gm.atlasKind == 2u);
+        }
+        if (is_unit_snap_glyph(xf, flags)) {
+            gPos = floor(gPos * uni.scale + 0.5) / uni.scale;
         }
         float2 rel = (px - gPos) / max(gSize, float2(1e-4, 1e-4));
         if (rel.x >= 0.0 && rel.x <= 1.0 && rel.y >= 0.0 && rel.y <= 1.0) {
             float2 uv = uvRect.xy + rel * uvRect.zw;
             uint pIdx = min(page, 7u);
-            if (isEmoji) {
+            if (isEmoji || aKind == 2u) {
                 uint cSlot = texTable[8u + pIdx];
                 Texture2D<float4> cTex = ResourceDescriptorHeap[NonUniformResourceIndex(cSlot)];
                 col = cTex.Sample(kLinSampler, uv) * baseColF.a;
             } else {
-                uint mSlot = texTable[pIdx];
+                uint mSlot = (aKind == 1u) ? texTable[16u + pIdx] : texTable[pIdx];
                 Texture2D<float4> mTex = ResourceDescriptorHeap[NonUniformResourceIndex(mSlot)];
                 float mv = max(mTex.Sample(kLinSampler, uv).r, 0.0);
                 col = baseColF * ((mv > 0.0) ? pow(mv, 0.84) : 0.0);
@@ -1119,25 +1220,30 @@ float4 ps_unified(VSOut inp) : SV_Target {
     } else if (kind == KIND_BACKDROP) {
         float2 hs = it.geom.zw * 0.5, p = (px - it.geom.xy) - hs;
         float cov = saturate(0.5 - eval_rect_sdf(p, hs, it.extra0, flags) * pxPerDIP);
-        uint slot = (paramID > 0u && paramID < 8u) ? paramID : 0u;
+        uint slot = (aux > 0u && aux < 8u) ? aux : ((paramID > 0u && paramID < 8u) ? paramID : 0u);
         if (slot == 0u && uni.backdropCount > 0u) {
-            float2 ctr = it.geom.xy + hs;
-            for (uint bi = 1u; bi <= min(uni.backdropCount, 7u); bi++) {
+            float3 w0 = xform_fwd(xf, it.geom.xy), w1 = xform_fwd(xf, it.geom.xy + float2(it.geom.z, 0.0));
+            float3 w2 = xform_fwd(xf, it.geom.xy + float2(0.0, it.geom.w)), w3 = xform_fwd(xf, it.geom.xy + it.geom.zw);
+            float2 bMin = min(min(w0.xy / max(w0.z, 1e-4), w1.xy / max(w1.z, 1e-4)), min(w2.xy / max(w2.z, 1e-4), w3.xy / max(w3.z, 1e-4)));
+            float2 bMax = max(max(w0.xy / max(w0.z, 1e-4), w1.xy / max(w1.z, 1e-4)), max(w2.xy / max(w2.z, 1e-4), w3.xy / max(w3.z, 1e-4)));
+            uint maxB = min(uni.backdropCount, 7u);
+            for (uint bi = maxB; bi >= 1u; bi--) {
                 float4 r = texMetas[bi].roiRect;
-                if (ctr.x >= r.x && ctr.x <= r.x + r.z && ctr.y >= r.y && ctr.y <= r.y + r.w) { slot = bi; break; }
+                if (bMax.x > r.x && bMin.x < r.x + r.z && bMax.y > r.y && bMin.y < r.y + r.w) { slot = bi; break; }
             }
+            if (slot == 0u) slot = maxB;
         }
         if (slot > 0u) {
             TexMeta tm = texMetas[slot];
             float2 buv = saturate((screenDIP - tm.roiRect.xy) / max(tm.roiRect.zw, float2(1e-4, 1e-4)));
-            uint bSlot = texTable[16u + min(tm.texIdx, 47u)];
+            uint bSlot = texTable[24u + min(tm.texIdx, 47u)];
             Texture2D<float4> bTex = ResourceDescriptorHeap[NonUniformResourceIndex(bSlot)];
             float4 bg = bTex.Sample(kLinSampler, buv);
             col = (bg * (1.0 - baseColF.a) + baseColF) * cov;
         }
     } else if (kind == KIND_BEZIER) {
         float d = sd_quad_bezier(px, it.geom.xy, it.geom.zw, it.param.xy);
-        col = baseColF * saturate(0.5 - (d - it.param.z) * pxPerDIP);
+        col = baseColF * saturate(0.5 - (d - max(it.param.z, 0.0)) * pxPerDIP);
     } else if (kind == KIND_CURVE) {
         CurveShapeGPU sh = curveShapes[asuint(it.param.x)];
         col = baseColF * eval_curve_fill_banded(px, pxPerDIP, (flags & FLAG_CURVE_EVENODD) != 0u, sh, curveSegs, curveBands, curveIndices);
@@ -1236,20 +1342,18 @@ float4 ps_layer_scratch(LayerVSOut inp) : SV_Target {
 
     uint sw, sh;
     srcTex.GetDimensions(sw, sh);
-    int2 mx = int2(int(sw) - 1, int(sh) - 1);
-    int2 p = clamp(int2(inp.atlasPx), int2(0, 0), mx);
-    float4 grp = srcTex.Load(int3(p, 0));
-    if (g.effectPad > 0.0 && g.maskMode == 0u) {
-        int2 x0 = clamp(p - int2(2, 0), int2(0, 0), mx), x1 = clamp(p + int2(2, 0), int2(0, 0), mx);
-        int2 y0 = clamp(p - int2(0, 2), int2(0, 0), mx), y1 = clamp(p + int2(0, 2), int2(0, 0), mx);
-        grp = grp * 0.4 + (srcTex.Load(int3(x0, 0)) + srcTex.Load(int3(x1, 0)) + srcTex.Load(int3(y0, 0)) + srcTex.Load(int3(y1, 0))) * 0.15;
-    }
+    float2 srcSz = max(float2(float(sw), float(sh)), float2(1.0, 1.0));
+    float2 uvMin = (g.atlasRect.xy + float2(0.5, 0.5)) / srcSz;
+    float2 uvMax = max(uvMin, (g.atlasRect.xy + g.atlasRect.zw - float2(0.5, 0.5)) / srcSz);
+    float4 grp = srcTex.Sample(kLinSampler, clamp(inp.atlasPx / srcSz, uvMin, uvMax));
     float mc = 1.0;
     if (g.maskMode != 0u) {
         uint mw, mh;
         maskTex.GetDimensions(mw, mh);
-        int2 mp = clamp(int2(inp.maskPx), int2(0, 0), int2(int(mw) - 1, int(mh) - 1));
-        mc = eval_mask_cov(maskTex.Load(int3(mp, 0)), g.maskMode);
+        float2 maskSz = max(float2(float(mw), float(mh)), float2(1.0, 1.0));
+        float2 mMin = (g.maskRect.xy + float2(0.5, 0.5)) / maskSz;
+        float2 mMax = max(mMin, (g.maskRect.xy + g.maskRect.zw - float2(0.5, 0.5)) / maskSz);
+        mc = eval_mask_cov(maskTex.Sample(kLinSampler, clamp(inp.maskPx / maskSz, mMin, mMax)), g.maskMode);
     }
     uint dw, dh;
     dstCopyTex.GetDimensions(dw, dh);
@@ -1282,6 +1386,7 @@ CustomOut vs_custom(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
     uint hb = g_idx[0].y;
     StructuredBuffer<Item>         items       = ResourceDescriptorHeap[hb + HEAP_ITEMS];
     StructuredBuffer<TransformGPU> xforms      = ResourceDescriptorHeap[hb + HEAP_XFORMS];
+    StructuredBuffer<ClipNode>     clips       = ResourceDescriptorHeap[hb + HEAP_CLIPS];
     StructuredBuffer<ParamEntry>   params      = ResourceDescriptorHeap[hb + HEAP_PARAMS];
     StructuredBuffer<uint>         drawIndices = ResourceDescriptorHeap[hb + g_idx[0].z];
 
@@ -1291,12 +1396,31 @@ CustomOut vs_custom(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
     uint flags = it.xfFlags >> 16u, paramID = (it.kind >> 8u) & 0xFFFFu;
     float pad = 1.5 * xf.invScaleMax / max(uni.scale, 1e-4);
     float4 bb = float4(it.geom.x - pad, it.geom.y - pad, it.geom.z + 2.0 * pad, it.geom.w + 2.0 * pad);
-    float2 c = float2(float(vid & 1u), float(vid >> 1u)), localDIP = bb.xy + c * bb.zw;
-    float3 w = xform_fwd(xf, localDIP);
+    float2 c = float2(float(vid & 1u), float(vid >> 1u));
+    CustomOut o = (CustomOut)0;
+    float3 w;
+    bool axisClipped = false;
+    if ((uni.sceneFlags & SCENE_FLAG_HAS_AXIS_CLIP) != 0u && it.clipIdx >= 0 && xf.isAxisAligned != 0u && xf.isPersp == 0u &&
+        clips[it.clipIdx].parentIdx < 0 && (clips[it.clipIdx].flags & CLIP_FLAG_AXIS_RECT) != 0u) {
+        float3 p0 = xform_fwd(xf, bb.xy), p1 = xform_fwd(xf, bb.xy + bb.zw);
+        float4 cr = clips[it.clipIdx].rect;
+        float2 w0 = max(min(p0.xy, p1.xy), cr.xy), w1 = min(max(p0.xy, p1.xy), cr.xy + cr.zw);
+        if (w1.x <= w0.x || w1.y <= w0.y) {
+            o.position = float4(-2.0, -2.0, 1.0, 1.0);
+            o.clipIdx = -1;
+            o.scale = uni.scale;
+            return o;
+        }
+        w = float3(lerp(w0, w1, c), p0.z);
+        axisClipped = true;
+    } else {
+        w = xform_fwd(xf, bb.xy + c * bb.zw);
+    }
+    float2 screenDIP = w.xy / max(w.z, 1e-4);
+    float2 localDIP = xform_inv(xf, screenDIP);
     float zB = (1.0 - (float(itemIdx) + 1.0) / float(uni.itemCount + 2u)) * w.z;
     float2 localOffPx = (localDIP - it.geom.xy) * uni.scale, sizePx = max(it.geom.zw * uni.scale, float2(1e-4, 1e-4));
     ParamEntry pe = (paramID != 0u) ? params[paramID] : (ParamEntry)0;
-    CustomOut o;
     o.position = float4(dip_to_ndc_xy(w.xy, w.z, uni), zB, w.z);
     o.uv = localOffPx / sizePx;
     o.local_px = localOffPx;
@@ -1307,5 +1431,8 @@ CustomOut vs_custom(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
     o.u2 = pe.scalars;
     o.radii_px = unpack_radii4(it.extra0, flags) * uni.scale;
     o.pflags = flags;
+    o.screen_dip = screenDIP;
+    o.clipIdx = axisClipped ? -1 : it.clipIdx;
+    o.scale = uni.scale;
     return o;
 }

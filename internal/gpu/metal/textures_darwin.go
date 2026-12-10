@@ -29,6 +29,8 @@ type (
 		rng              gpu.YCbCrRange
 		gen              uint32
 		lastUsed, iosurf uint64
+		syncEvent        id
+		syncValue        uint64
 	}
 	gpuImageTex struct {
 		tex                               id
@@ -52,10 +54,10 @@ type (
 		mtlDev, queue, activeCmd, activeBlit, whiteTex, zeroTex id
 		resSet                                                  *residencySet
 		useSharedTextures, needResync, hasVolatileAtlas         bool
-		beforeSharedOverwrite                                   func()
 		stageBuf                                                [maxInFlight]umaBuffer
 		retiredObjs                                             [maxInFlight][]id
 		retiredIOSurfs                                          [maxInFlight][]uintptr
+		retiredCustom                                           [maxInFlight][]customPSOEntry
 		stageOffset, lastEvictEpoch, lastExtEvictEpoch          uint64
 		stageSlot                                               int
 		atlasPages                                              [3][maxTrackedAtlasPages]gpuAtlasPage
@@ -79,21 +81,32 @@ func (s *stagedUploadStore) retireObj(obj id) {
 		s.retiredObjs[s.stageSlot] = append(s.retiredObjs[s.stageSlot], obj)
 	}
 }
+func (s *stagedUploadStore) retireIOSurface(surf uintptr) {
+	if surf != 0 {
+		s.retiredIOSurfs[s.stageSlot] = append(s.retiredIOSurfs[s.stageSlot], surf)
+	}
+}
+func (s *stagedUploadStore) retireCustomPSO(e customPSOEntry) {
+	if e.pso != 0 || e.fn != 0 || e.lib != 0 {
+		s.retiredCustom[s.stageSlot] = append(s.retiredCustom[s.stageSlot], e)
+	}
+}
 func (s *stagedUploadStore) retireExt(ext gpuExtTex) {
 	s.retireObj(ext.tex)
 	s.retireObj(ext.texUV)
-	if ext.iosurf != 0 {
-		s.retiredIOSurfs[s.stageSlot] = append(s.retiredIOSurfs[s.stageSlot], uintptr(ext.iosurf))
-	}
+	s.retireIOSurface(uintptr(ext.iosurf))
 }
 func (s *stagedUploadStore) drainSlot(slotIdx int) {
+	for _, e := range s.retiredCustom[slotIdx] {
+		e.release()
+	}
 	for _, obj := range s.retiredObjs[slotIdx] {
 		s.resSet.releaseTex(obj)
 	}
 	for _, surf := range s.retiredIOSurfs[slotIdx] {
 		ioSurfaceReleaseUse(surf)
 	}
-	s.retiredObjs[slotIdx], s.retiredIOSurfs[slotIdx] = s.retiredObjs[slotIdx][:0], s.retiredIOSurfs[slotIdx][:0]
+	s.retiredCustom[slotIdx], s.retiredObjs[slotIdx], s.retiredIOSurfs[slotIdx] = s.retiredCustom[slotIdx][:0], s.retiredObjs[slotIdx][:0], s.retiredIOSurfs[slotIdx][:0]
 }
 func (s *stagedUploadStore) destroy() {
 	s.endBlitIfOpen()
@@ -214,8 +227,11 @@ func (s *stagedUploadStore) EnsurePage(kind scene.AtlasKind, page atlas.PageID, 
 	*slot = gpuAtlasPage{tex, width, height, bpp, pf, gen, uint64(width * height * bpp), false, false}
 }
 func (s *stagedUploadStore) uploadRegion(tex id, org mtlOrigin, rw, rh, stride, rowBytes int, pix []byte) bool {
+	return s.uploadRegionMode(tex, org, rw, rh, stride, rowBytes, pix, false)
+}
+func (s *stagedUploadStore) uploadRegionMode(tex id, org mtlOrigin, rw, rh, stride, rowBytes int, pix []byte, forceBlit bool) bool {
 	tot := uint64(rowBytes * rh)
-	if s.useSharedTextures {
+	if s.useSharedTextures && !forceBlit {
 		texReplaceRegion(tex, mtlRegion{org, mtlSize{uint64(rw), uint64(rh), 1}}, 0, unsafe.Pointer(&pix[0]), uint64(stride))
 		runtime.KeepAlive(pix)
 	} else if blit := s.ensureBlit(); blit != 0 {
@@ -243,10 +259,9 @@ func (s *stagedUploadStore) UploadRect(kind scene.AtlasKind, page atlas.PageID, 
 			slot.volatile = false
 			msg1(slot.tex, selSetPurgeableState, uintptr(mtlPurgeableStateNonVolatile))
 		}
-		if s.useSharedTextures && slot.uploaded && s.beforeSharedOverwrite != nil {
-			s.beforeSharedOverwrite()
-		}
-		if s.uploadRegion(slot.tex, mtlOrigin{uint64(rect.Min.X), uint64(rect.Min.Y), 0}, rw, rh, stride, rb, pix) && s.useSharedTextures {
+		// Avoid pipeline-stalling waitAllInFlight(): when overwriting an already-used page on UMA, stage via GPU blit on the FIFO command buffer.
+		forceBlit := s.useSharedTextures && slot.uploaded && s.activeCmd != 0
+		if s.uploadRegionMode(slot.tex, mtlOrigin{uint64(rect.Min.X), uint64(rect.Min.Y), 0}, rw, rh, stride, rb, pix, forceBlit) {
 			slot.uploaded = true
 		}
 	}
@@ -322,7 +337,7 @@ func (s *stagedUploadStore) ensureExternal(reg *gpu.TextureRegistry, texID uint1
 		return ext, true
 	}
 	d := entry.Desc
-	nxt := gpuExtTex{kind: d.Kind, w: d.Width, h: d.Height, fmt: d.Format, cs: d.ColorSpace, rng: d.Range, gen: entry.Gen, lastUsed: curFrame}
+	nxt := gpuExtTex{kind: d.Kind, w: d.Width, h: d.Height, fmt: d.Format, cs: d.ColorSpace, rng: d.Range, gen: entry.Gen, lastUsed: curFrame, syncEvent: id(d.SyncFence), syncValue: d.SyncValue}
 	switch d.Kind {
 	case gpu.ExternalHandleMTLTexture:
 		if nxt.tex = id(d.Handle); nxt.tex != 0 {

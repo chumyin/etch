@@ -3,7 +3,9 @@
 package vulkan
 
 import (
+	"bytes"
 	"math"
+	"os/exec"
 	"testing"
 
 	"github.com/ekesti/etch/gfx/atlas"
@@ -29,6 +31,22 @@ func testRadii4(tl, tr, br, bl uint8) float32 {
 func pxAt(pix []byte, w, x, y int) [4]uint8 {
 	o := (y*w + x) * 4
 	return [4]uint8{pix[o], pix[o+1], pix[o+2], pix[o+3]}
+}
+
+func compileTestCustomSPIRV(t testing.TB, desc gpu.MaterialDesc) []byte {
+	t.Helper()
+	glslc, err := exec.LookPath("glslc")
+	if err != nil {
+		t.Fatalf("glslc not found: %v", err)
+	}
+	cmd := exec.Command(glslc, "--target-env=vulkan1.3", "--target-spv=spv1.6", "-O", "-fshader-stage=frag", "-x", "glsl", "-", "-o", "-")
+	cmd.Stdin = bytes.NewReader([]byte(gpu.BuildPortableCustomGLSL(desc)))
+	var out, errBuf bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &errBuf
+	if err := cmd.Run(); err != nil {
+		t.Fatalf("glslc %s: %v (%s)", desc.Name, err, errBuf.String())
+	}
+	return out.Bytes()
 }
 
 func compileTestPlan(r gpu.Renderer, sc *scene.GPUScene, cull scene.CullMode, imr bool) *gpu.RDGPlan {
@@ -78,7 +96,9 @@ func addTestBounds(sc *scene.GPUScene) {
 
 func renderBothParity(t *testing.T, w, h int, scale float32, sc *scene.GPUScene, res gpu.Resources, cull scene.CullMode) (vkPix, swPix []byte, r *Renderer) {
 	t.Helper()
-	addTestBounds(sc)
+	if len(sc.Bounds) != len(sc.Items) {
+		addTestBounds(sc)
+	}
 	var err error
 	r, err = NewOffscreenRenderer(w, h, scale)
 	if err != nil {
@@ -250,11 +270,13 @@ func TestVulkanAllPrimitivesVsSoftwareParity(t *testing.T) {
 
 	matReg := gpu.NewMaterialRegistry()
 	defer matReg.Close()
-	matH, ok := matReg.Register(gpu.MaterialDesc{
+	matDesc := gpu.MaterialDesc{
 		Name:           "test_solid",
 		PortableSource: `return frag.color;`,
 		SoftwareFrag:   func(in gpu.CustomFragInput) [4]float32 { return in.Color },
-	})
+	}
+	matDesc.SPIRV = compileTestCustomSPIRV(t, matDesc)
+	matH, ok := matReg.Register(matDesc)
 	if !ok {
 		t.Fatal("matReg.Register failed")
 	}
@@ -351,10 +373,12 @@ func TestVulkanAllPrimitivesVsSoftwareParity(t *testing.T) {
 		// 11. CustomMaterial PortableSource
 		{
 			Kind: scene.PackItemKind(scene.KindCustom, 0, 0), XFFlags: scene.PackXFFlags(0, 0),
-			ClipIdx: -1, Geom: [4]float32{8, 92, 32, 32}, Extra0: math.Float32frombits(uint32(matH.ID)), Color0: [4]float32{0.7, 0.2, 0.8, 1},
+			ClipIdx: -1, Geom: [4]float32{8, 92, 32, 32}, Color0: [4]float32{0.7, 0.2, 0.8, 1},
 		},
 	}
 
+	addTestBounds(sc)
+	sc.Bounds[10].PSOBucket = scene.PackCustomRef(matH.ID, 0)
 	res := gpu.Resources{
 		MaskAtlas: maskAtlas, ColorAtlas: colorAtlas,
 		Images: imgCache, Textures: texReg, Materials: matReg,
@@ -362,7 +386,7 @@ func TestVulkanAllPrimitivesVsSoftwareParity(t *testing.T) {
 	vkPix, swPix, r := renderBothParity(t, 256, 192, 1, sc, res, scene.CullCPU)
 	defer r.Destroy()
 	if me, ok := matReg.Get(matH.ID); ok {
-		if pso, err := r.dev.customPipeline(me, r.colorFmt, true); err != nil || pso == 0 {
+		if pso, err := r.dev.customPipeline(me, r.colorFmt, true, r.retirePipeline); err != nil || pso == 0 {
 			t.Fatalf("customPipeline error=%v pso=%d", err, pso)
 		}
 	}
@@ -503,7 +527,9 @@ func BenchmarkVulkanCPUEncode(b *testing.B) {
 		})
 	}
 	sc.Spans = []scene.SpanDesc{{FirstItem: 0, ItemCount: uint32(len(sc.Items)), LayerOpIdx: -1, Bounds: geom.RectF{W: 1280, H: 720}, DepthBiasPassA: true}}
-	addTestBounds(sc)
+	if len(sc.Bounds) != len(sc.Items) {
+		addTestBounds(sc)
+	}
 	plan := compileTestPlan(r, sc, scene.CullCPU, true)
 
 	for range 6 {

@@ -13,6 +13,7 @@ layout(push_constant) uniform PC { GroupOpUniforms g; };
 layout(set = 0, binding = 0) uniform texture2D u_srcTex;
 layout(set = 0, binding = 1) uniform texture2D u_maskTex;
 layout(set = 0, binding = 2) uniform texture2D u_dstTex;
+layout(set = 0, binding = 3) uniform sampler u_sampLinear;
 
 layout(location = 0) in vec2 v_atlasPx;
 layout(location = 1) in vec2 v_maskPx;
@@ -92,24 +93,20 @@ float eval_mask_cov(vec4 m, uint maskMode) {
 }
 
 void main() {
-    ivec2 srcSz = textureSize(u_srcTex, 0) - ivec2(1);
-    ivec2 p = clamp(ivec2(v_atlasPx), ivec2(0), srcSz);
-    vec4 grp = texelFetch(u_srcTex, p, 0);
-    if (g.effectPad > 0.0 && g.maskMode == 0u) {
-        ivec2 mn = clamp(ivec2(g.atlasRect.xy), ivec2(0), srcSz);
-        ivec2 mx = clamp(ivec2(g.atlasRect.xy + g.atlasRect.zw) - ivec2(1), mn, srcSz);
-        grp = grp * 0.4 + (
-            texelFetch(u_srcTex, clamp(p - ivec2(2, 0), mn, mx), 0) +
-            texelFetch(u_srcTex, clamp(p + ivec2(2, 0), mn, mx), 0) +
-            texelFetch(u_srcTex, clamp(p - ivec2(0, 2), mn, mx), 0) +
-            texelFetch(u_srcTex, clamp(p + ivec2(0, 2), mn, mx), 0)
-        ) * 0.15;
-    }
+    vec2 ssz = max(vec2(textureSize(u_srcTex, 0)), vec2(1.0));
+    vec2 rectMin = (g.atlasRect.z > 0.0 && g.atlasRect.w > 0.0) ? g.atlasRect.xy : vec2(0.0);
+    vec2 rectMax = (g.atlasRect.z > 0.0 && g.atlasRect.w > 0.0) ? (g.atlasRect.xy + g.atlasRect.zw) : ssz;
+    vec2 mn = (rectMin + 0.5) / ssz;
+    vec2 mx = max((rectMax - 0.5) / ssz, mn);
+    vec4 grp = texture(sampler2D(u_srcTex, u_sampLinear), clamp(v_atlasPx / ssz, mn, mx));
     float mc = 1.0;
     if (g.maskMode != 0u) {
-        ivec2 maskSz = textureSize(u_maskTex, 0) - ivec2(1);
-        ivec2 mp = clamp(ivec2(v_maskPx), ivec2(0), maskSz);
-        mc = eval_mask_cov(texelFetch(u_maskTex, mp, 0), g.maskMode);
+        vec2 msz = max(vec2(textureSize(u_maskTex, 0)), vec2(1.0));
+        vec2 mMin = (g.maskRect.z > 0.0 && g.maskRect.w > 0.0) ? g.maskRect.xy : vec2(0.0);
+        vec2 mMax = (g.maskRect.z > 0.0 && g.maskRect.w > 0.0) ? (g.maskRect.xy + g.maskRect.zw) : msz;
+        vec2 mmn = (mMin + 0.5) / msz;
+        vec2 mmx = max((mMax - 0.5) / msz, mmn);
+        mc = eval_mask_cov(texture(sampler2D(u_maskTex, u_sampLinear), clamp(v_maskPx / msz, mmn, mmx)), g.maskMode);
     }
     vec4 src = apply_color_filter(grp * g.alpha * mc, g.colorFilter);
     if (g.blendMode == 0u) {

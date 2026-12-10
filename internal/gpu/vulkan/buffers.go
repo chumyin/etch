@@ -2,10 +2,15 @@
 
 package vulkan
 
-import "unsafe"
+import (
+	"unsafe"
+
+	"github.com/ekesti/etch/gfx/scene"
+)
 
 const (
 	maxInFlight, maxTrackedAtlasPages, maxBoundTextures = 3, 64, 48
+	maxTexSlots                                         = 24 + maxBoundTextures
 	defaultStagingBytes, maxIdleStagingBytes            = 256 << 10, 256 << 10
 )
 
@@ -20,7 +25,7 @@ type (
 		VPW, VPH, Scale                                      float32
 		DirtyRectCount, PatchCount, ChunkCount               uint32
 		OriginX, OriginY, TargetW, TargetH, DstOffX, DstOffY float32
-		BackdropCount, Pad1                                  uint32
+		BackdropCount, SceneFlags                            uint32
 	}
 	spanDescGPU  struct{ FirstItem, ItemCount, ChunkStart, ChunkCount uint32 }
 	spanChunkGPU struct{ FirstItem, ItemCount, SpanIdx, Pad uint32 }
@@ -39,22 +44,28 @@ type (
 		RadiusPx                          float32
 		Pad0                              uint32
 	}
+	extRetireRec struct {
+		id  uint16
+		gen uint32
+	}
 	frameSlot struct {
 		cmdPool                                                                                          vkCommandPool
 		cmd                                                                                              vkCommandBuffer
 		submitVal, stageOff, uploadedEpoch, uploadedFrameSeq                                             uint64
+		uploadedStoreVer, uploadedCurveVer, uploadedMetricVer, uploadedBrushVer                          uint64
 		uploadedItems, uploadedBounds, uploadedGlyphs, uploadedGMetrics, uploadedCurves, uploadedBrushes int
 		uploadedStops                                                                                    int
 		sceneDS                                                                                          vkDescriptorSet
-		sceneDirty                                            bool
-		stageBuf                                              vkBufferMem
-		retiredStage                                          []vkBufferMem
-		copyRegion                                            vkBufferCopy
-		items, bounds, xforms, clips, params, glyphInsts      vkBufferMem
-		glyphMetrics, curveShapes, curveSegs, curveBands      vkBufferMem
-		curveIndices, brushes, gradStops, patches, dirtyRects vkBufferMem
-		spans, chunks, texSlotMap, texMetas, cullCounts       vkBufferMem
-		cullOffsets, visAllIds, visOpqIds, indArgs            vkBufferMem
+		sceneDirty                                                                                       bool
+		stageBuf                                                                                         vkBufferMem
+		retiredStage                                                                                     []vkBufferMem
+		pendingExtRetires                                                                                []extRetireRec
+		copyRegion                                                                                       vkBufferCopy
+		items, bounds, xforms, clips, params, glyphInsts                                                 vkBufferMem
+		glyphMetrics, curveShapes, curveSegs, curveBands                                                 vkBufferMem
+		curveIndices, brushes, gradStops, patches, dirtyRects                                            vkBufferMem
+		spans, chunks, texSlotMap, texMetas, cullCounts                                                  vkBufferMem
+		cullOffsets, visAllIds, visOpqIds, indArgs                                                       vkBufferMem
 	}
 )
 
@@ -183,6 +194,50 @@ func uploadHostSlice[T any](d *Device, cmd vkCommandBuffer, slot *frameSlot, b *
 	}
 	var z T
 	return slot.uploadSlice(d, cmd, b, vkBufferUsageStorageBufferBit, unsafe.Pointer(&s[0]), uint64(len(s))*uint64(unsafe.Sizeof(z)))
+}
+
+func uploadHostSliceRanges[T any](d *Device, cmd vkCommandBuffer, slot *frameSlot, b *vkBufferMem, s []T, ranges []scene.PoolRange) uint64 {
+	if len(s) == 0 || len(ranges) == 0 {
+		return 0
+	}
+	var z T
+	elemBytes := uint64(unsafe.Sizeof(z))
+	needBytes := uint64(len(s)) * elemBytes
+	if b.buf == 0 || b.capBytes < needBytes {
+		return uploadHostSlice(d, cmd, slot, b, s)
+	}
+	var uploaded uint64
+	for _, rg := range ranges {
+		start := int(rg.Start)
+		end := min(start+int(rg.Count), len(s))
+		if start < 0 || start >= end {
+			continue
+		}
+		byteOff := uint64(start) * elemBytes
+		chunkBytes := uint64(end-start) * elemBytes
+		if b.ptr != nil {
+			copy(unsafe.Slice((*byte)(unsafe.Add(b.ptr, byteOff)), chunkBytes), unsafe.Slice((*byte)(unsafe.Pointer(&s[start])), chunkBytes))
+			uploaded += chunkBytes
+			continue
+		}
+		off := (slot.stageOff + 15) &^ 15
+		if slot.stageBuf.buf == 0 || slot.stageBuf.capBytes < off+chunkBytes {
+			if slot.stageBuf.buf != 0 && off > 0 {
+				slot.retiredStage = append(slot.retiredStage, slot.stageBuf)
+				slot.stageBuf = vkBufferMem{}
+			}
+			slot.stageBuf.ensure(d, max(chunkBytes, defaultStagingBytes), vkBufferUsageTransferSrcBit, 0)
+			off = 0
+		}
+		if slot.stageBuf.ptr != nil {
+			copy(unsafe.Slice((*byte)(unsafe.Add(slot.stageBuf.ptr, off)), chunkBytes), unsafe.Slice((*byte)(unsafe.Pointer(&s[start])), chunkBytes))
+			slot.stageOff = off + chunkBytes
+			slot.copyRegion = vkBufferCopy{off, byteOff, chunkBytes}
+			vkCall5(d.dp.cmdCopyBuffer, cmd, uintptr(slot.stageBuf.buf), uintptr(b.buf), 1, uintptr(unsafe.Pointer(&slot.copyRegion)))
+			uploaded += chunkBytes
+		}
+	}
+	return uploaded
 }
 
 func patchHostSlice[T any](d *Device, cmd vkCommandBuffer, slot *frameSlot, b *vkBufferMem, s []T, indices []uint32) uint64 {
