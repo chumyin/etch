@@ -331,6 +331,7 @@ func (h *Host) resetAppStateForNewClientOnMain() {
 	h.renderErrors.Store(0)
 	h.lastSeenJankTotal.Store(0)
 	h.lastSeenJankSeq.Store(0)
+	h.clearAllWinTextInput()
 
 	h.timingMu.Lock()
 	h.timingHead = 0

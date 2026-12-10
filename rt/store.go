@@ -1074,6 +1074,7 @@ func (st *SceneStore) collectSegItemDamage(work *scene.GPUScene, seg *storeSeg, 
 
 func (st *SceneStore) canPatchInPlace(seg *storeSeg, d *SegmentDelta) bool {
 	if !seg.inOrder ||
+		seg.devOn != d.DevOn ||
 		len(d.Items) > int(seg.itemCap) ||
 		len(d.Glyphs) > int(seg.glyphCap) ||
 		len(d.Params) > int(seg.paramCap) ||
@@ -1172,6 +1173,16 @@ func (st *SceneStore) patchSegmentInPlace(seg *storeSeg, work *scene.GPUScene, s
 			work.SceneFlags |= scene.SceneFlagHasCustom
 		}
 		work.DirtyItemRanges = append(work.DirtyItemRanges, scene.PoolRange{Start: seg.itemStart, Count: seg.itemCap})
+	}
+	if seg.itemCap > 0 && seg.devOn && len(seg.devNodes) == len(seg.items) && int(seg.itemStart+seg.itemCap) <= len(snap.DevItemToNode) {
+		n := len(seg.items)
+		dstDev := snap.DevItemToNode[seg.itemStart : seg.itemStart+seg.itemCap]
+		if n > 0 && (seg.itemsChanged || !slices.Equal(dstDev[:n], seg.devNodes)) {
+			copy(dstDev[:n], seg.devNodes)
+		}
+		if n < int(seg.itemCap) && seg.itemsChanged {
+			clear(dstDev[n:])
+		}
 	}
 
 	if seg.hitCount > 0 && int(seg.hitStart+seg.hitCount) <= len(snap.Hits) {

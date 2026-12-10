@@ -556,6 +556,11 @@ func (h *Host) handleSurfaceOp(op proto.SurfaceOp) {
 			surf.SetDropFormats(op.DropFormats)
 		case proto.SurfOpSetTextInput:
 			if op.TextInput != nil {
+				winID := op.WinID
+				if winID == 0 {
+					winID = 1
+				}
+				h.setWinTextInput(winID, op.TextInput.Active)
 				surf.SetTextInput(driver.TextInputState{
 					Active:        op.TextInput.Active,
 					Purpose:       op.TextInput.Purpose,
@@ -793,6 +798,9 @@ func (h *Host) forwardSurfaceEvent(winID uint32, ev driver.SurfaceEvent) driver.
 		return driver.OutcomeIgnored
 	}
 	if !needSync {
+		if ev.Kind == driver.KeyPressed && h.isWinTextInputActive(winID) && hostKeyMayProduceTextInput(ev) {
+			return driver.OutcomeTextInput
+		}
 		return driver.OutcomeHandled
 	}
 
@@ -814,6 +822,56 @@ func (h *Host) forwardSurfaceEvent(winID uint32, ev driver.SurfaceEvent) driver.
 		h.dropSyncWaiter(reqID)
 		return driver.OutcomeIgnored
 	}
+}
+
+func (h *Host) setWinTextInput(winID uint32, active bool) {
+	if h == nil || winID == 0 {
+		return
+	}
+	h.textInputMu.Lock()
+	if active {
+		if h.winTextInput == nil {
+			h.winTextInput = make(map[uint32]bool, 4)
+		}
+		h.winTextInput[winID] = true
+	} else {
+		delete(h.winTextInput, winID)
+	}
+	h.textInputMu.Unlock()
+}
+
+func (h *Host) isWinTextInputActive(winID uint32) bool {
+	if h == nil || winID == 0 {
+		return false
+	}
+	h.textInputMu.Lock()
+	active := h.winTextInput[winID]
+	h.textInputMu.Unlock()
+	return active
+}
+
+func (h *Host) clearAllWinTextInput() {
+	if h == nil {
+		return
+	}
+	h.textInputMu.Lock()
+	clear(h.winTextInput)
+	h.textInputMu.Unlock()
+}
+
+func hostKeyMayProduceTextInput(ev driver.SurfaceEvent) bool {
+	if ev.Text != "" {
+		return true
+	}
+	if ev.Mods&(driver.ModCtrl|driver.ModSuper) != 0 {
+		return false
+	}
+	switch ev.Key {
+	case driver.KeyUnknown, driver.KeySpace, driver.KeyMinus, driver.KeyEqual, driver.KeyComma, driver.KeyPeriod,
+		driver.KeySlash, driver.KeySemicolon, driver.KeyQuote, driver.KeyBracketLeft, driver.KeyBracketRight, driver.KeyBackslash, driver.KeyBackquote:
+		return true
+	}
+	return (ev.Key >= driver.Key0 && ev.Key <= driver.Key9) || (ev.Key >= driver.KeyA && ev.Key <= driver.KeyZ)
 }
 
 // --- Per-Window Driver Handler ---

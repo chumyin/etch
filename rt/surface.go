@@ -1447,6 +1447,9 @@ func (s *Surface) renderCurrentTimed(measure bool) (compileDur, renderDur, prese
 	}
 
 	res := s.ResolvedResources()
+	if devR, ok := s.renderer.(interface{ SetDevItemToNode([]uint64) }); ok && s.curSnap != nil {
+		devR.SetDevItemToNode(s.curSnap.DevItemToNode)
+	}
 	stats, err := s.renderer.Render(&s.workScene, &s.plan, res)
 	if err != nil {
 		if errors.Is(err, ErrDeviceLost) {

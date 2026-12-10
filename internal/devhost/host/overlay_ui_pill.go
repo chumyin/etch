@@ -110,9 +110,10 @@ func (o *Overlay) renderStatusPill(c *ui.Ctx, snap overlayRenderSnap) {
 						o.triggerToggleDevTools()
 					}
 				}, control.ButtonOpts{
-					Label:         "Toggle Etch DevTools",
-					TestID:        "dev-pill-etch-badge",
-					PreserveFocus: true,
+					Label:           "Toggle Etch DevTools",
+					TestID:          "dev-pill-etch-badge",
+					PreserveFocus:   true,
+					StopPropagation: true,
 				}).
 					H(ui.Px(24)).
 					PadXY(6, 0).
@@ -163,9 +164,10 @@ func (o *Overlay) renderStatusPill(c *ui.Ctx, snap overlayRenderSnap) {
 								o.triggerOpenWarn()
 							}
 						}, control.ButtonOpts{
-							Label:         "Open diagnostics",
-							TestID:        "dev-pill-diag-btn",
-							PreserveFocus: true,
+							Label:           "Open diagnostics",
+							TestID:          "dev-pill-diag-btn",
+							PreserveFocus:   true,
+							StopPropagation: true,
 						}).
 							Shrink(1).
 							H(ui.Px(24)).
@@ -201,9 +203,10 @@ func (o *Overlay) renderStatusPill(c *ui.Ctx, snap overlayRenderSnap) {
 						o.triggerTogglePicker()
 					}
 				}, control.ButtonOpts{
-					Label:         "Toggle Canvas Picker",
-					TestID:        "dev-pill-picker-toggle",
-					PreserveFocus: true,
+					Label:           "Toggle Canvas Picker",
+					TestID:          "dev-pill-picker-toggle",
+					PreserveFocus:   true,
+					StopPropagation: true,
 				}).
 					Size(ui.Px(24), ui.Px(24)).
 					Radius(12).
@@ -229,9 +232,10 @@ func (o *Overlay) renderStatusPill(c *ui.Ctx, snap overlayRenderSnap) {
 						o.triggerToggleDiff()
 					}
 				}, control.ButtonOpts{
-					Label:         "Toggle Reload Diff Boxes",
-					TestID:        "dev-pill-diff-toggle",
-					PreserveFocus: true,
+					Label:           "Toggle Reload Diff Boxes",
+					TestID:          "dev-pill-diff-toggle",
+					PreserveFocus:   true,
+					StopPropagation: true,
 				}).
 					H(ui.Px(22)).
 					PadXY(6, 0).
@@ -259,9 +263,10 @@ func (o *Overlay) renderStatusPill(c *ui.Ctx, snap overlayRenderSnap) {
 								}
 							}
 						}, control.ButtonOpts{
-							Label:         "Jump to active override or exit scrub",
-							TestID:        "dev-pill-override-badge",
-							PreserveFocus: true,
+							Label:           "Jump to active override or exit scrub",
+							TestID:          "dev-pill-override-badge",
+							PreserveFocus:   true,
+							StopPropagation: true,
 						}).
 							H(ui.Px(22)).
 							PadXY(6, 0).

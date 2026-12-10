@@ -4,9 +4,11 @@ import (
 	"fmt"
 	"path/filepath"
 	"runtime"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/gfx/scene"
 	"github.com/ekesti/etch/internal/devhost/client"
 	"github.com/ekesti/etch/internal/devhost/devtools"
@@ -440,4 +442,136 @@ func TestOverlayRouteEventToggleDevToolsNoDeadlock(t *testing.T) {
 	if !liveHost.mount.Config().Open {
 		t.Fatalf("expected DevTools mount Open=true after clicking pill badge, got %+v", liveHost.mount.Config())
 	}
+}
+
+func TestPillButtonsClickInsideEdgeDockAndRemotePickerE2E(t *testing.T) {
+	t.Parallel()
+	mockB := mock.New()
+	liveHost, err := New(Config{
+		Backend: mockB,
+		Addr:    shortSocketAddr(t),
+		CtlAddr: shortSocketAddr(t),
+		SHMDir:  t.TempDir(),
+		GPUPref: "software",
+		AppName: "PillAndPickerE2E",
+	})
+	if err != nil {
+		t.Fatalf("host.New: %v", err)
+	}
+	hostErr := make(chan error, 1)
+	go func() { hostErr <- liveHost.Run() }()
+	defer func() {
+		liveHost.Quit()
+		<-hostErr
+	}()
+	<-liveHost.backendReady
+
+	cli := client.NewBackend(liveHost.Addr())
+	if err := cli.Init(&noopAppHandler{}, driver.AppOptions{Name: "PillPickerChild"}); err != nil {
+		t.Fatalf("cli.Init: %v", err)
+	}
+	defer cli.Quit()
+
+	win, err := cli.NewWindow(&driver.WindowOptions{Title: "W", Width: 800, Height: 600, Surface: true}, &noopWinHandler{})
+	if err != nil {
+		t.Fatalf("cli.NewWindow: %v", err)
+	}
+	rr := client.NewRenderer(win.Surface().(driver.RenderHost))
+	if rr == nil {
+		t.Fatal("client.NewRenderer returned nil")
+	}
+	defer rr.Destroy()
+
+	// Real ui.View using RemoteRenderer + rt.Surface (without manual SetDevItemToNode).
+	surf := rt.NewSurface(rr, 800, 600, 1)
+	cardColor := ui.NewState(ui.Hex(0x223344))
+	var drawRef *ui.Ref
+	var drawTick atomic.Int32
+	v := ui.NewView(surf, func(c *ui.Ctx) {
+		if drawRef == nil {
+			drawRef = ui.UseRef(c)
+		}
+		ui.Col(c).Size(ui.Px(800), ui.Px(600)).Body(func() {
+			ui.Scope(c, func(sc *ui.Ctx) {
+				ui.Box(sc).TestID("live-card").Pos(20, 30).Size(ui.Px(160), ui.Px(80)).Bg(cardColor.Get(sc))
+			})
+			ui.Draw(c, func(cv *ui.Canvas, r geom.RectF) {
+				alpha := float32(0.5)
+				if drawTick.Load() > 0 {
+					alpha = 0.9
+				}
+				cv.FillRect(geom.RectF{X: r.X, Y: r.Y, W: r.W, H: r.H}, ui.RGBA(0.2, 0.7, 0.4, alpha))
+			}).Ref(drawRef).TestID("live-draw").Pos(20, 140).Size(ui.Px(120), ui.Px(60))
+		})
+	}, ui.ViewOptions{})
+	defer v.Detach()
+	v.Dev().SetDiagnostics(true)
+	if _, err := v.StepFrame(16*time.Millisecond, 16*time.Millisecond); err != nil {
+		t.Fatalf("StepFrame 1: %v", err)
+	}
+	var cardID, drawID uint64
+	for _, n := range v.Dev().TreeSnapshot() {
+		if n.TestID == "live-card" {
+			cardID = uint64(n.ID)
+		} else if n.TestID == "live-draw" {
+			drawID = uint64(n.ID)
+		}
+	}
+	if cardID == 0 || drawID == 0 {
+		t.Fatalf("failed to find node IDs in TreeSnapshot: card=%d draw=%d", cardID, drawID)
+	}
+
+	waitUntil(t, 2*time.Second, func() bool {
+		h, ok := liveHost.PickAt(80, 60)
+		h2, ok2 := liveHost.PickAt(60, 170)
+		return ok && h.Hit && h.NodeID == cardID && ok2 && h2.Hit && h2.NodeID == drawID
+	}, "RemoteRenderer transmits DevItemToNode for PickAt")
+
+	// Fast-path retained Scope + RequestDraw leaf updates while devOn is active must preserve DevItemToNode.
+	cardColor.Set(ui.Hex(0x445566))
+	drawTick.Store(1)
+	drawRef.RequestDraw()
+	if _, err := v.StepFrame(16*time.Millisecond, 32*time.Millisecond); err != nil {
+		t.Fatalf("StepFrame 2: %v", err)
+	}
+	waitUntil(t, 2*time.Second, func() bool {
+		h, ok := liveHost.PickAt(80, 60)
+		h2, ok2 := liveHost.PickAt(60, 170)
+		return ok && h.Hit && h.NodeID == cardID && ok2 && h2.Hit && h2.NodeID == drawID
+	}, "DevItemToNode preserved across fast-path dirty segment emit")
+
+	// Clicking dev-pill-picker-toggle inside EdgeDock must toggle picker active even with small pointer jitter.
+	var pickerBtn *ui.DevNodeInfo
+	liveHost.runOnMainSafe(func() {
+		liveHost.overlay.SetAlwaysShowPill(true)
+		liveHost.overlay.Render(800, 600, 1, false, time.Now())
+		if liveHost.overlay.view != nil {
+			for _, n := range liveHost.overlay.view.Dev().TreeSnapshot() {
+				if n.TestID == "dev-pill-picker-toggle" {
+					cp := n
+					pickerBtn = &cp
+					break
+				}
+			}
+		}
+	})
+	if pickerBtn == nil || pickerBtn.Bounds.W <= 0 || pickerBtn.Bounds.H <= 0 {
+		t.Fatalf("failed to find dev-pill-picker-toggle bounds: %+v", pickerBtn)
+	}
+	px := float64(pickerBtn.Bounds.X + pickerBtn.Bounds.W/2)
+	py := float64(pickerBtn.Bounds.Y + pickerBtn.Bounds.H/2)
+	liveHost.runOnMainSafe(func() {
+		liveHost.overlay.RouteEvent(driver.SurfaceEvent{Kind: input.PointerMove, X: px, Y: py})
+		liveHost.overlay.RouteEvent(driver.SurfaceEvent{Kind: input.PointerDown, X: px, Y: py, Button: 0, Clicks: 1})
+		liveHost.overlay.RouteEvent(driver.SurfaceEvent{Kind: input.PointerUp, X: px + 1, Y: py, Button: 0, Clicks: 1})
+	})
+	if !liveHost.picker.Active() {
+		t.Fatalf("expected HostPicker active=true after clicking dev-pill-picker-toggle inside EdgeDock")
+	}
+
+	// SetTextInput(Active: true) must make KeyPressed return OutcomeTextInput on printable keys in --live mode.
+	win.Surface().SetTextInput(driver.TextInputState{Active: true})
+	waitUntil(t, 2*time.Second, func() bool {
+		return liveHost.SurfaceEvent(driver.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyA}) == driver.OutcomeTextInput
+	}, "live host KeyPressed OutcomeTextInput while TextInput active")
 }

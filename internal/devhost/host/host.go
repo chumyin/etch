@@ -80,6 +80,8 @@ type Host struct {
 	syncMu       sync.Mutex
 	nextSyncID   uint64
 	pendingSync  map[uint64]chan proto.SyncReply
+	textInputMu  sync.Mutex
+	winTextInput map[uint32]bool
 
 	// Main-thread-owned window, GPU, scene, overlay & mount state (ZERO locks held over OS/GPU/UI).
 	wins               map[uint32]driver.Window

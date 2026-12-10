@@ -236,6 +236,7 @@ type docBandCache struct {
 	baseClip    int32
 	localBounds geom.RectF
 	valid       bool
+	devOn       bool
 }
 
 type segEmitCtx struct {
@@ -273,6 +274,7 @@ type textNodeState struct {
 	segW         float32
 	segHasBnds   bool
 	segValid     bool
+	segDevOn     bool
 	docClipped   bool
 	spans          []TextSpan
 	selectable     bool

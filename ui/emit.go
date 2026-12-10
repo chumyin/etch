@@ -566,6 +566,12 @@ func (v *View) emitDrawLeafSegment(id NodeID, hdr *NodeHeader, batch *rt.CommitB
 	if ds.overFn != nil {
 		ds.overFn(v.prepareCanvas(snap), rect)
 	}
+	if devOn {
+		itemStart := int(mark.ItemStart)
+		for idx := itemStart; idx < len(snap.Scene.Items); idx++ {
+			v.tagDevItemNode(snap, uint32(idx), uint64(id))
+		}
+	}
 	nb, hasNB := rt.ComputeRangeLocalBounds(&snap.Scene, int(mark.ItemStart))
 	delta := batch.AcquireDelta(ds.segID)
 	v.enc.FinishSegment(mark, ds.segID, box.AbsX, box.AbsY, devOn, delta)
@@ -581,7 +587,7 @@ func (v *View) emitDrawLeafSegment(id NodeID, hdr *NodeHeader, batch *rt.CommitB
 	if !deferCache {
 		ds.segAbsX, ds.segAbsY = box.AbsX, box.AbsY
 		ds.segRect = box.Rect
-		ds.segLocalBnds, ds.segHasBnds, ds.segValid = nb, hasNB, true
+		ds.segLocalBnds, ds.segHasBnds, ds.segValid, ds.segDevOn = nb, hasNB, true, devOn
 	}
 	return nb, hasNB
 }
@@ -655,8 +661,8 @@ func (v *View) emitSnapshot() {
 
 	fullDamage := !v.hasEmittedOnce || v.pendingFullDamage || atlasRepacked || vp != v.lastEmitVP || scale != v.lastEmitScale || clearCol != v.lastEmitClear || accessOn != v.lastEmitAccess
 
-	if !fullDamage && !v.orderEmitDirty && !v.nonLeafEmitDirty && len(v.deletedSegIDs) == 0 && !devOn && len(v.dirtySegNodes) > 0 {
-		if v.tryEmitDirtySegmentsFast(w, h, scale, clearCol, opaque, accessOn, repackEpoch) {
+	if !fullDamage && !v.orderEmitDirty && !v.nonLeafEmitDirty && len(v.deletedSegIDs) == 0 && len(v.dirtySegNodes) > 0 {
+		if v.tryEmitDirtySegmentsFast(w, h, scale, clearCol, opaque, accessOn, devOn, repackEpoch) {
 			return
 		}
 	}
@@ -822,7 +828,7 @@ func (v *View) docVisibleBands(tx *textNodeState) (dl *text.DocLayout, totalP, f
 	return dl, totalP, firstBand, lastBand, true
 }
 
-func (v *View) tryEmitDirtySegmentsFast(w, h, scale float32, clearCol [4]float32, opaque, accessOn bool, repackEpoch uint64) bool {
+func (v *View) tryEmitDirtySegmentsFast(w, h, scale float32, clearCol [4]float32, opaque, accessOn, devOn bool, repackEpoch uint64) bool {
 	clipXFInvalid := func(sc *segEmitCtx) bool {
 		return sc.hasParClip && sc.parClip.XFIdx != 0 && sc.parClip.XFIdx != uint32(sc.xfIdx)
 	}
@@ -841,7 +847,7 @@ func (v *View) tryEmitDirtySegmentsFast(w, h, scale float32, clearCol [4]float32
 			}
 			ss := &v.scopes[hdr.OwnedScope]
 			if !ss.alive || !ss.segValid || ss.segID == 0 || hdr.ZOrder != ss.segZ ||
-				ss.segCtx.scale != scale || ss.segAccessOn != accessOn || ss.segDevOn ||
+				ss.segCtx.scale != scale || ss.segAccessOn != accessOn || ss.segDevOn != devOn ||
 				box.AbsX != ss.segAbsX || box.AbsY != ss.segAbsY ||
 				clipXFInvalid(&ss.segCtx) ||
 				hdr.Flags&(nodeFlagPortal|nodeFlagAnchor) != 0 || !v.nodeHasNoChrome(id, st, vis, hdr) {
@@ -849,7 +855,7 @@ func (v *View) tryEmitDirtySegmentsFast(w, h, scale float32, clearCol [4]float32
 			}
 		case nodeText:
 			tx := v.nodeText(id)
-			if tx == nil || tx.segCtx.scale != scale || clipXFInvalid(&tx.segCtx) {
+			if tx == nil || tx.segCtx.scale != scale || tx.segDevOn != devOn || clipXFInvalid(&tx.segCtx) {
 				return false
 			}
 			col := resolveFgRGBA(vis)
@@ -857,8 +863,14 @@ func (v *View) tryEmitDirtySegmentsFast(w, h, scale float32, clearCol [4]float32
 				if box.AbsX != tx.segOX || box.AbsY != tx.segOY || col != tx.segCol {
 					return false
 				}
-				if _, _, _, _, ok := v.docVisibleBands(tx); !ok {
+				_, _, firstBand, lastBand, ok := v.docVisibleBands(tx)
+				if !ok {
 					return false
+				}
+				for b := firstBand; b <= lastBand; b++ {
+					if tx.docBands[b].devOn != devOn {
+						return false
+					}
 				}
 			} else if accessOn || !v.isPureRetainedTextLeaf(id, st, vis, hdr, tx) ||
 				!tx.segValid || tx.segID == 0 || box.AbsX != tx.segOX || box.AbsY != tx.segOY || col != tx.segCol {
@@ -867,7 +879,7 @@ func (v *View) tryEmitDirtySegmentsFast(w, h, scale float32, clearCol [4]float32
 		case nodeBox:
 			ds := v.draws[id]
 			if accessOn || !v.isPureRetainedDrawLeaf(id, st, vis, hdr, ds) ||
-				!ds.segValid || ds.segID == 0 || ds.segCtx.scale != scale || clipXFInvalid(&ds.segCtx) ||
+				!ds.segValid || ds.segID == 0 || ds.segDevOn != devOn || ds.segCtx.scale != scale || clipXFInvalid(&ds.segCtx) ||
 				box.AbsX != ds.segAbsX || box.AbsY != ds.segAbsY || box.Rect != ds.segRect {
 				return false
 			}
@@ -902,7 +914,7 @@ func (v *View) tryEmitDirtySegmentsFast(w, h, scale float32, clearCol [4]float32
 			if ss.segCtx.inDynamicScale {
 				dynScaleDepth = 1
 			}
-			ws := emitWalkState{batch: batch, snap: &v.encSnap, scale: scale, repackEpoch: repackEpoch, accessOn: accessOn, dynamicXFDepth: dynDepth, dynamicScaleDepth: dynScaleDepth}
+			ws := emitWalkState{batch: batch, snap: &v.encSnap, scale: scale, repackEpoch: repackEpoch, accessOn: accessOn, devOn: devOn, dynamicXFDepth: dynDepth, dynamicScaleDepth: dynScaleDepth}
 			v.childScopeCounter = 0
 			mark := v.enc.MarkSegment()
 			skipped := v.emitChildrenZ(id, &ws, ss.segZ, ss.segCtx.hasClip, ss.segCtx.clip)
@@ -917,7 +929,7 @@ func (v *View) tryEmitDirtySegmentsFast(w, h, scale float32, clearCol [4]float32
 			nb, hasNB := rt.ComputeRangeScreenBounds(&v.encSnap.Scene, int(mark.ItemStart), mark.LayerOpStart)
 			lb, hasLB := rt.ComputeRangeLocalBounds(&v.encSnap.Scene, int(mark.ItemStart))
 			delta := batch.AcquireDelta(ss.segID)
-			v.enc.FinishSegment(mark, ss.segID, box.AbsX, box.AbsY, false, delta)
+			v.enc.FinishSegment(mark, ss.segID, box.AbsX, box.AbsY, devOn, delta)
 			delta.Dynamic = true
 			if ss.segCtx.inDynamicXF {
 				v.enc.PopDynamicScope(true, false)
@@ -963,9 +975,14 @@ func (v *View) tryEmitDirtySegmentsFast(w, h, scale float32, clearCol [4]float32
 					}
 					mark := v.enc.MarkSegment()
 					v.encodeDocBandLocked(&v.encSnap, dl, pStart, pEnd, tx.segOX, tx.segOY, scale, col, tx.segCtx.inDynamicScale)
+					if devOn {
+						for idx := int(mark.ItemStart); idx < len(v.encSnap.Scene.Items); idx++ {
+							v.tagDevItemNode(&v.encSnap, uint32(idx), uint64(id))
+						}
+					}
 					nb, hasNB := rt.ComputeRangeLocalBounds(&v.encSnap.Scene, int(mark.ItemStart))
 					delta := batch.AcquireDelta(bc.segID)
-					v.enc.FinishSegment(mark, bc.segID, tx.segOX, tx.segOY, false, delta)
+					v.enc.FinishSegment(mark, bc.segID, tx.segOX, tx.segOY, devOn, delta)
 					delta.Dynamic = true
 					if tx.segCtx.inDynamicXF {
 						v.enc.PopDynamicScope(true, false)
@@ -1007,9 +1024,14 @@ func (v *View) tryEmitDirtySegmentsFast(w, h, scale float32, clearCol [4]float32
 					}
 					_ = v.emitShapedTextLayout(&v.encSnap, layout, ox, oy, col, tx.segCtx.hasClip, tx.segCtx.clip, tx.segCtx.inDynamicScale)
 				}
+				if devOn {
+					for idx := int(mark.ItemStart); idx < len(v.encSnap.Scene.Items); idx++ {
+						v.tagDevItemNode(&v.encSnap, uint32(idx), uint64(id))
+					}
+				}
 				nb, hasNB := rt.ComputeRangeLocalBounds(&v.encSnap.Scene, int(mark.ItemStart))
 				delta := batch.AcquireDelta(tx.segID)
-				v.enc.FinishSegment(mark, tx.segID, box.AbsX, box.AbsY, false, delta)
+				v.enc.FinishSegment(mark, tx.segID, box.AbsX, box.AbsY, devOn, delta)
 				delta.Dynamic = true
 				if tx.segCtx.inDynamicXF {
 					v.enc.PopDynamicScope(true, false)
@@ -1031,7 +1053,7 @@ func (v *View) tryEmitDirtySegmentsFast(w, h, scale float32, clearCol [4]float32
 			if ds.segCtx.inDynamicXF {
 				v.enc.PushDynamicScope(true, false)
 			}
-			nb, hasNB := v.emitDrawLeafSegment(id, hdr, batch, &v.encSnap, box, vis, ds, true, false, true)
+			nb, hasNB := v.emitDrawLeafSegment(id, hdr, batch, &v.encSnap, box, vis, ds, true, devOn, true)
 			if ds.segCtx.inDynamicXF {
 				v.enc.PopDynamicScope(true, false)
 			}
@@ -1354,7 +1376,7 @@ func (v *View) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 			ss.segValid, ss.segHasBounds = false, false
 		}
 	}
-	if !exiting && hdr.Kind == nodeText && hdr.SparseMask&sparseSticky == 0 && v.enc.CurrentSpan() == 0 && !ws.accessOn && !ws.devOn {
+	if !exiting && hdr.Kind == nodeText && hdr.SparseMask&sparseSticky == 0 && v.enc.CurrentSpan() == 0 && !ws.accessOn {
 		if tx := v.nodeText(id); v.isPureRetainedTextLeaf(id, st, vis, hdr, tx) {
 			v.childScopeCounter++
 			scCtx := v.captureSegEmitCtx(ws.snap, ws.scale, hasClip, clip, ws.dynamicXFDepth > 0, ws.dynamicScaleDepth > 0)
@@ -1366,7 +1388,7 @@ func (v *View) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 			ox, oy := box.AbsX+insets.Left, box.AbsY+insets.Top
 			contentW := max(box.Rect[2]-insets.Left-insets.Right, 0)
 			clean := hdr.Dirty&(nodeDirtySubtreeEmit|nodeDirtyEmitSelf) == 0 && tx.segLayout == tx.layout && tx.segW == box.Rect[2]
-			if tx.segValid && tx.segID != 0 && clean && tx.segCtx.scale == ws.scale && tx.segOX == box.AbsX && tx.segOY == box.AbsY &&
+			if tx.segValid && tx.segID != 0 && clean && tx.segDevOn == ws.devOn && tx.segCtx.scale == ws.scale && tx.segOX == box.AbsX && tx.segOY == box.AbsY &&
 				tx.segCol == col && tx.segCtx.inDynamicScale == scCtx.inDynamicScale &&
 				tx.segCtx.parentXF == scCtx.parentXF && tx.segCtx.hasParClip == scCtx.hasParClip &&
 				(!scCtx.hasParClip || tx.segCtx.parClip == scCtx.parClip) && (!hasClip || (tx.segCtx.hasClip && tx.segCtx.clip == clip)) {
@@ -1388,6 +1410,11 @@ func (v *View) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 				}
 				_ = v.emitShapedTextLayout(ws.snap, tx.layout, ox, oy, col, hasClip, clip, ws.dynamicScaleDepth > 0)
 			}
+			if ws.devOn {
+				for idx := int(mark.ItemStart); idx < len(ws.snap.Scene.Items); idx++ {
+					v.tagDevItemNode(ws.snap, uint32(idx), uint64(id))
+				}
+			}
 			nb, hasNB := rt.ComputeRangeLocalBounds(&ws.snap.Scene, int(mark.ItemStart))
 			delta := ws.batch.AcquireDelta(tx.segID)
 			v.enc.FinishSegment(mark, tx.segID, box.AbsX, box.AbsY, ws.devOn, delta)
@@ -1402,7 +1429,7 @@ func (v *View) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 			}
 			tx.segCtx = scCtx
 			tx.segCol, tx.segOX, tx.segOY = col, box.AbsX, box.AbsY
-			tx.segLocalBnds, tx.segHasBnds, tx.segValid = nb, hasNB, true
+			tx.segLocalBnds, tx.segHasBnds, tx.segValid, tx.segDevOn = nb, hasNB, true, ws.devOn
 			tx.segLayout, tx.segW = tx.layout, box.Rect[2]
 			ws.batch.Order = append(ws.batch.Order, rt.OrderEntry{ID: tx.segID, BaseXF: scCtx.xfIdx, BaseClip: scCtx.clipIdx})
 			ws.chromeMark = v.enc.MarkSegment()
@@ -1420,12 +1447,12 @@ func (v *View) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 			tx.segValid, tx.segHasBnds = false, false
 		}
 	}
-	if !exiting && hdr.Kind == nodeBox && hdr.SparseMask&sparseSticky == 0 && v.enc.CurrentSpan() == 0 && !ws.accessOn && !ws.devOn {
+	if !exiting && hdr.Kind == nodeBox && hdr.SparseMask&sparseSticky == 0 && v.enc.CurrentSpan() == 0 && !ws.accessOn {
 		if ds := v.draws[id]; v.isPureRetainedDrawLeaf(id, st, vis, hdr, ds) {
 			v.childScopeCounter++
 			scCtx := v.captureSegEmitCtx(ws.snap, ws.scale, hasClip, clip, ws.dynamicXFDepth > 0, ws.dynamicScaleDepth > 0)
 			clean := hdr.Dirty&(nodeDirtySubtreeEmit|nodeDirtyEmitSelf) == 0 && ds.segRect == box.Rect
-			if ds.segValid && ds.segID != 0 && clean && ds.segCtx.scale == ws.scale && ds.segCtx.inDynamicScale == scCtx.inDynamicScale && ds.segAbsX == box.AbsX && ds.segAbsY == box.AbsY &&
+			if ds.segValid && ds.segID != 0 && clean && ds.segDevOn == ws.devOn && ds.segCtx.scale == ws.scale && ds.segCtx.inDynamicScale == scCtx.inDynamicScale && ds.segAbsX == box.AbsX && ds.segAbsY == box.AbsY &&
 				ds.segCtx.parentXF == scCtx.parentXF && ds.segCtx.hasParClip == scCtx.hasParClip &&
 				(!scCtx.hasParClip || ds.segCtx.parClip == scCtx.parClip) && (!hasClip || (ds.segCtx.hasClip && ds.segCtx.clip == clip)) {
 				ds.segCtx.xfIdx, ds.segCtx.clipIdx = scCtx.xfIdx, scCtx.clipIdx
@@ -2324,7 +2351,7 @@ func (v *View) emitTextNode(id NodeID, ws *emitWalkState, box *LayoutBox, st *La
 	}
 	if tx.doc != nil {
 		itemStart := uint32(len(ws.snap.Scene.Items))
-		sk := v.emitDocTextLayout(ws, tx, tx.doc, ox, oy, contentW, col, hasClip, clip)
+		sk := v.emitDocTextLayout(id, ws, tx, tx.doc, ox, oy, contentW, col, hasClip, clip)
 		return itemStart, uint32(len(ws.snap.Scene.Items)), sk
 	}
 	if tx.str == "" {
@@ -2671,7 +2698,7 @@ func (v *View) emitRichTextLayout(snap *rt.FrameSnapshot, tx *textNodeState, ox,
 	return firstItem, uint32(len(snap.Scene.Items)), skipped
 }
 
-func (v *View) emitDocTextLayout(ws *emitWalkState, tx *textNodeState, dl *text.DocLayout, ox, oy, width float32, col [4]float32, hasClip bool, clip geom.RectF) (skipped bool) {
+func (v *View) emitDocTextLayout(id NodeID, ws *emitWalkState, tx *textNodeState, dl *text.DocLayout, ox, oy, width float32, col [4]float32, hasClip bool, clip geom.RectF) (skipped bool) {
 	if dl == nil || v.textSys == nil {
 		return false
 	}
@@ -2692,8 +2719,8 @@ func (v *View) emitDocTextLayout(ws *emitWalkState, tx *textNodeState, dl *text.
 	inDynScale := ws.dynamicScaleDepth > 0
 
 	totalP := dl.ParagraphCount()
-	// Fallback to inline emit when inside a LayerOp span, Dev/Access active, or empty.
-	if v.enc.CurrentSpan() != 0 || ws.accessOn || ws.devOn || totalP == 0 {
+	// Fallback to inline emit when inside a LayerOp span, Accessibility active, or empty.
+	if v.enc.CurrentSpan() != 0 || ws.accessOn || totalP == 0 {
 		_, rasterScale, snapGlyphs, vectorMode := v.resolveGlyphRenderMode(ws.snap, dl.Params().Style.Size, inDynScale)
 		shade := textShadeForColor(col)
 		buf := v.glyphInputScratch[:0]
@@ -2765,7 +2792,7 @@ func (v *View) emitDocTextLayout(ws *emitWalkState, tx *textNodeState, dl *text.
 			tx.segCtx.inDynamicXF == scCtx.inDynamicXF &&
 			tx.segCtx.inDynamicScale == scCtx.inDynamicScale
 		tx.segCtx = scCtx
-		tx.segCol, tx.segOX, tx.segOY = col, ox, oy
+		tx.segCol, tx.segOX, tx.segOY, tx.segDevOn = col, ox, oy, ws.devOn
 		tx.docScrollID = ws.curScrollID
 		tx.docBaseClip = ws.curScrollBaseClip
 		tx.docActiveFirst = firstBand
@@ -2778,7 +2805,7 @@ func (v *View) emitDocTextLayout(ws *emitWalkState, tx *textNodeState, dl *text.
 			bc := &tx.docBands[b]
 			if bc.valid && bc.segID != 0 && bc.startPara == pStart && bc.endPara == pEnd &&
 				bc.bandHash == hash && bc.ox == ox && bc.oy == oy && bc.scale == scale &&
-				bc.col == col && bc.repackEpoch == ws.repackEpoch && ctxSame {
+				bc.col == col && bc.repackEpoch == ws.repackEpoch && bc.devOn == ws.devOn && ctxSame {
 				bc.baseXF, bc.baseClip = scCtx.xfIdx, scCtx.clipIdx
 				ws.batch.Order = append(ws.batch.Order, rt.OrderEntry{ID: bc.segID, BaseXF: scCtx.xfIdx, BaseClip: scCtx.clipIdx})
 				continue
@@ -2788,6 +2815,11 @@ func (v *View) emitDocTextLayout(ws *emitWalkState, tx *textNodeState, dl *text.
 			}
 			mark := v.enc.MarkSegment()
 			v.encodeDocBandLocked(ws.snap, dl, pStart, pEnd, ox, oy, scale, col, inDynScale)
+			if ws.devOn {
+				for idx := int(mark.ItemStart); idx < len(ws.snap.Scene.Items); idx++ {
+					v.tagDevItemNode(ws.snap, uint32(idx), uint64(id))
+				}
+			}
 			nb, hasNB := rt.ComputeRangeLocalBounds(&ws.snap.Scene, int(mark.ItemStart))
 			delta := ws.batch.AcquireDelta(bc.segID)
 			v.enc.FinishSegment(mark, bc.segID, ox, oy, ws.devOn, delta)
@@ -2820,7 +2852,7 @@ func (v *View) emitDocTextLayout(ws *emitWalkState, tx *textNodeState, dl *text.
 			bc.baseXF, bc.baseClip = scCtx.xfIdx, scCtx.clipIdx
 			bc.localBounds = nb
 			fillDocBandParaMeta(bc, dl, pStart, pEnd)
-			bc.valid = true
+			bc.valid, bc.devOn = true, ws.devOn
 		}
 		ws.chromeMark = v.enc.MarkSegment()
 		return skipped

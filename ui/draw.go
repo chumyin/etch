@@ -16,6 +16,7 @@ type drawNodeState struct {
 	segLocalBnds geom.RectF
 	segHasBnds   bool
 	segValid     bool
+	segDevOn     bool
 }
 
 // Draw creates an empty layout Box with a retained custom Canvas draw callback.
