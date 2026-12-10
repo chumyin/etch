@@ -45,7 +45,7 @@ func TestCaseBSegmentReuseRefreshesTransformIdx(t *testing.T) {
 		t.Fatalf("scroll StepFrame: %v", err)
 	}
 	tx0 := v.nodeText(labelID)
-	if tx0 == nil || !tx0.segValid {
+	if tx0 == nil || !tx0.seg.valid {
 		t.Fatalf("expected valid retained TextState segment, got %+v", tx0)
 	}
 

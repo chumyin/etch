@@ -102,14 +102,22 @@ func Viewport(c *Ctx, scroll *ScrollState, src ViewportSource, opts ...ViewportO
 	}
 	vp.scroll, vp.src, vp.opts = scroll, src, o
 
-	// Determine realized range from current scroll offset & viewport height.
-	vpH := max(v.box(h.id).Rect[3], float32(v.surf.DIPViewport().H))
+	// Determine realized range from current scroll offset & laid-out viewport height.
+	// Only fall back to window dimensions before layout has measured this container.
+	box := v.box(h.id)
+	vpH := box.Rect[3]
 	if vpH <= 0 {
-		vpH = 600
+		vpH = float32(v.surf.DIPViewport().H)
+		if vpH <= 0 {
+			vpH = 600
+		}
 	}
-	vpW := max(v.box(h.id).Rect[2], float32(v.surf.DIPViewport().W))
+	vpW := box.Rect[2]
 	if vpW <= 0 {
-		vpW = 800
+		vpW = float32(v.surf.DIPViewport().W)
+		if vpW <= 0 {
+			vpW = 800
+		}
 	}
 	vp.vpW, vp.vpH = vpW, vpH
 	vp.effOverscan, vp.triggerPx, _ = viewportPrefetchPolicy(o.Overscan, vpH)
@@ -137,9 +145,11 @@ func Viewport(c *Ctx, scroll *ScrollState, src ViewportSource, opts ...ViewportO
 		})
 	})
 
-	// Expose total content height directly onto ScrollState bounds so initial render & scroll clamp match totalH.
-	if sn := v.scrolls[h.id]; sn != nil && sn.state != nil {
-		updateScrollBounds(v, h.id, vpW, vp.totalH, vpW, vpH)
+	// Expose total content height directly onto ScrollState bounds when laid-out dimensions are known.
+	if b := v.box(h.id); b.Rect[2] > 0 && b.Rect[3] > 0 {
+		if sn := v.scrolls[h.id]; sn != nil && sn.state != nil {
+			updateScrollBounds(v, h.id, max(b.ContentW, b.Rect[2]), max(vp.totalH, b.Rect[3]), b.Rect[2], b.Rect[3])
+		}
 	}
 	return h
 }

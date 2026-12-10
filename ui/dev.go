@@ -433,10 +433,10 @@ func (v *View) buildDevNodeInfo(id NodeID) DevNodeInfo {
 		if txt == "" && tx.src != nil {
 			txt = tx.src.String()
 		}
-		segID = uint64(tx.segID)
+		segID = uint64(tx.seg.segID)
 	}
 	if h.OwnedScope != 0 && int(h.OwnedScope) < len(v.scopes) {
-		if sid := v.scopes[h.OwnedScope].segID; sid != 0 {
+		if sid := v.scopes[h.OwnedScope].seg.segID; sid != 0 {
 			segID = uint64(sid)
 		}
 	}

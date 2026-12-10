@@ -621,8 +621,8 @@ func (v *View) popParent(c *Ctx) {
 		}
 		if rn.SparseMask&sparseDraw != 0 {
 			if ds := v.draws[rc.id]; ds != nil && ds.fn == nil && ds.overFn == nil {
-				if ds.segID != 0 && v.hasEmittedOnce {
-					v.deletedSegIDs = append(v.deletedSegIDs, ds.segID)
+				if ds.seg.segID != 0 && v.hasEmittedOnce {
+					v.deletedSegIDs = append(v.deletedSegIDs, ds.seg.segID)
 					v.orderEmitDirty = true
 				}
 				delSparse(v.draws, rc.id)
@@ -788,9 +788,7 @@ func (v *View) reconcileChild(parent NodeID, key NodeKey, kind nodeKind) (NodeID
 			if v.hasEmittedOnce {
 				n.Flags |= nodeFlagReusedBuild
 			}
-			n.Flags &^= nodeFlagCollapsed | nodeFlagHidden | nodeFlagDisabled | nodeFlagFloat |
-				nodeFlagExplicitPos | nodeFlagPortal | nodeFlagAnchor | nodeFlagInteractive |
-				nodeFlagAccess | nodeFlagTextInput | nodeFlagFocusTrap | nodeFlagHasBg | nodeFlagExiting
+			n.Flags &= nodeFlagsPersistent
 			n.HitFlags, n.ZOrder, n.ClipMode, n.CornerStyle, n.Cursor, n.Dir = 0, 0, ClipNone, CornerCircular, 0, DirAuto
 			*v.vis(id) = VisualFacet{Opacity: 1}
 			*v.sty(id) = LayoutStyle{}

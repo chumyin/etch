@@ -107,12 +107,12 @@ func (v *View) trackNodeEmitDirty(id NodeID, structural bool) {
 	}
 	if idx := v.hdr(id).TextIdx; idx != 0 {
 		tx := v.textSlot(idx)
-		if (tx.doc != nil && len(tx.docBands) > 0) || (tx.st != nil && tx.segValid && tx.segID != 0) {
+		if (tx.doc != nil && len(tx.docBands) > 0) || (tx.st != nil && tx.seg.active()) {
 			v.enqueueDirtySegNode(id)
 			return
 		}
 	}
-	if ds := v.draws[id]; ds != nil && ds.segValid && ds.segID != 0 {
+	if ds := v.draws[id]; ds != nil && ds.seg.active() {
 		v.enqueueDirtySegNode(id)
 		return
 	}
@@ -120,7 +120,7 @@ func (v *View) trackNodeEmitDirty(id NodeID, structural bool) {
 		h := v.hdr(cur)
 		if h.Kind == nodeScope && h.OwnedScope >= 2 && int(h.OwnedScope) < len(v.scopes) {
 			ss := &v.scopes[h.OwnedScope]
-			if ss.segValid && ss.segID != 0 {
+			if ss.seg.active() {
 				v.enqueueDirtySegNode(cur)
 				return
 			}
@@ -351,23 +351,23 @@ func (v *View) freeText(id NodeID) {
 		return
 	}
 	tx := v.textSlot(idx)
-	if tx.segID != 0 {
-		v.deletedSegIDs = append(v.deletedSegIDs, tx.segID)
-		if v.hasEmittedOnce && tx.segHasBnds && tx.segLocalBnds.W > 0 {
-			if sr, ok := scene.ProjectRectH(tx.segCtx.parentXF, tx.segLocalBnds); ok {
+	if tx.seg.segID != 0 {
+		v.deletedSegIDs = append(v.deletedSegIDs, tx.seg.segID)
+		if v.hasEmittedOnce && tx.seg.hasLocal && tx.seg.localBnds.W > 0 {
+			if sr, ok := scene.ProjectRectH(tx.seg.ctx.parentXF, tx.seg.localBnds); ok {
 				v.recordEmitDamage(sr)
 			} else {
-				v.recordEmitDamage(tx.segLocalBnds)
+				v.recordEmitDamage(tx.seg.localBnds)
 			}
 		}
-		tx.segID, tx.segValid = 0, false
+		tx.seg.segID, tx.seg.valid = 0, false
 		v.orderEmitDirty = true
 	}
 	for i := range tx.docBands {
 		if bc := &tx.docBands[i]; bc.segID != 0 {
 			v.deletedSegIDs = append(v.deletedSegIDs, bc.segID)
 			if v.hasEmittedOnce && bc.valid && bc.localBounds.W > 0 {
-				if sr, ok := scene.ProjectRectH(tx.segCtx.parentXF, bc.localBounds); ok {
+				if sr, ok := scene.ProjectRectH(tx.seg.ctx.parentXF, bc.localBounds); ok {
 					v.recordEmitDamage(sr)
 				} else {
 					v.recordEmitDamage(bc.localBounds)

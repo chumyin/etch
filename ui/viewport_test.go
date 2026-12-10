@@ -2,6 +2,7 @@ package ui
 
 import (
 	"fmt"
+	"math"
 	"runtime"
 	"testing"
 	"time"
@@ -201,5 +202,88 @@ func TestViewportDeepScrollRendersRows(t *testing.T) {
 	needs := surf.DrainViewportNeeds(nil)
 	if len(needs) != 0 {
 		t.Fatalf("expected 0 ViewportNeeds on small in-overscan scroll (OriginY should have updated), got %+v", needs)
+	}
+}
+
+func TestSubPaneViewportPreservesBoundsAndScrollabilityAcrossRebuilds(t *testing.T) {
+	surf := rt.NewSurface(nil, 800, 700, 1)
+	tick := NewState(0)
+	var scroll *ScrollState
+	src := FixedViewportSource(20, 20, func(c *Ctx, i int) {
+		Box(c).H(Px(20)).Bg(Hex(0x222222)).Body(func() {
+			Text(c, fmt.Sprintf("Item %d-%d", i, tick.Get(c))).Fg(Hex(0xffffff))
+		})
+	})
+	v := NewView(surf, func(c *Ctx) {
+		_ = tick.Get(c)
+		scroll = UseScrollState(c)
+		Col(c).Size(Px(300), Px(240)).Body(func() {
+			Viewport(c, scroll, src)
+		})
+	}, ViewOptions{DisableTasks: true})
+	defer v.Detach()
+
+	now := 16 * time.Millisecond
+	if _, err := v.StepFrame(8*time.Millisecond, now); err != nil {
+		t.Fatalf("initial StepFrame: %v", err)
+	}
+	_, contH := scroll.ContentSize()
+	_, vpH := scroll.ViewportSize()
+	if maxY := contH - vpH; math.Abs(float64(maxY-160)) > 1 || math.Abs(float64(vpH-240)) > 1 {
+		t.Fatalf("initial sub-pane Viewport contH=%v vpH=%v maxY=%v, want contH=400 vpH=240 maxY=160", contH, vpH, maxY)
+	}
+
+	// Rebuild inside larger 800x700 window must preserve 240px pane maxY (not clamp to 700px).
+	tick.Set(1)
+	now += 8 * time.Millisecond
+	if _, err := v.StepFrame(8*time.Millisecond, now); err != nil {
+		t.Fatalf("rebuild StepFrame: %v", err)
+	}
+	_, contH = scroll.ContentSize()
+	_, vpH = scroll.ViewportSize()
+	if maxY := contH - vpH; math.Abs(float64(maxY-160)) > 1 || math.Abs(float64(vpH-240)) > 1 {
+		t.Fatalf("post-rebuild sub-pane Viewport contH=%v vpH=%v maxY=%v, want maxY=160 (window height 700 must not clobber)", contH, vpH, maxY)
+	}
+
+	scroll.ScrollTo(0, 100)
+	now += 8 * time.Millisecond
+	if _, err := v.StepFrame(8*time.Millisecond, now); err != nil {
+		t.Fatalf("scroll StepFrame: %v", err)
+	}
+	if _, offY := scroll.Offset(); math.Abs(float64(offY-100)) > 1 {
+		t.Fatalf("sub-pane Viewport scroll Y = %v, want 100", offY)
+	}
+}
+
+func TestReusedNodeClearsViewportFlagViaPersistentMask(t *testing.T) {
+	surf := rt.NewSurface(nil, 400, 300, 1)
+	showVP := NewState(true)
+	src := FixedViewportSource(5, 20, func(c *Ctx, i int) {
+		Box(c).H(Px(20))
+	})
+	var colID NodeID
+	v := NewView(surf, func(c *Ctx) {
+		scroll := UseScrollState(c)
+		if showVP.Get(c) {
+			colID = Viewport(c, scroll, src).id
+		} else {
+			colID = Col(c).Size(Fill, Fill).Scroll(ScrollOpts{State: scroll, Axes: ScrollVertical}).id
+		}
+	}, ViewOptions{DisableTasks: true})
+	defer v.Detach()
+
+	if _, err := v.StepFrame(8*time.Millisecond, 16*time.Millisecond); err != nil {
+		t.Fatalf("StepFrame 1: %v", err)
+	}
+	if v.hdr(colID).Flags&nodeFlagViewport == 0 {
+		t.Fatalf("expected node %d to have nodeFlagViewport when built by Viewport", colID)
+	}
+
+	showVP.Set(false)
+	if _, err := v.StepFrame(8*time.Millisecond, 24*time.Millisecond); err != nil {
+		t.Fatalf("StepFrame 2: %v", err)
+	}
+	if v.hdr(colID).Flags&nodeFlagViewport != 0 {
+		t.Fatalf("expected reused node %d to clear nodeFlagViewport, got flags=%b", colID, v.hdr(colID).Flags)
 	}
 }

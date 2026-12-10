@@ -2,21 +2,13 @@ package ui
 
 import (
 	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/rt"
 )
 
 type drawNodeState struct {
-	fn           func(*Canvas, geom.RectF)
-	overFn       func(*Canvas, geom.RectF)
-	segID        rt.SegmentID
-	segCtx       segEmitCtx
-	segAbsX      float32
-	segAbsY      float32
-	segRect      [4]float32
-	segLocalBnds geom.RectF
-	segHasBnds   bool
-	segValid     bool
-	segDevOn     bool
+	fn      func(*Canvas, geom.RectF)
+	overFn  func(*Canvas, geom.RectF)
+	seg     retainedSeg
+	segRect [4]float32
 }
 
 // Draw creates an empty layout Box with a retained custom Canvas draw callback.
@@ -48,8 +40,8 @@ func (v *View) setDrawCallback(id NodeID, over bool, fn func(*Canvas, geom.RectF
 			ds.fn = nil
 		}
 		if ds.fn == nil && ds.overFn == nil {
-			if ds.segID != 0 && v.hasEmittedOnce {
-				v.deletedSegIDs = append(v.deletedSegIDs, ds.segID)
+			if ds.seg.segID != 0 && v.hasEmittedOnce {
+				v.deletedSegIDs = append(v.deletedSegIDs, ds.seg.segID)
 				v.orderEmitDirty = true
 			}
 			v.hdr(id).SparseMask &^= sparseDraw

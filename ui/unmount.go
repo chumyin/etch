@@ -111,8 +111,8 @@ func (v *View) clearSparseBits(id NodeID, mask uint32) {
 		delSparse(v.customs, id)
 	}
 	if mask&sparseDraw != 0 {
-		if ds := v.draws[id]; ds != nil && ds.segID != 0 && v.hasEmittedOnce {
-			v.deletedSegIDs = append(v.deletedSegIDs, ds.segID)
+		if ds := v.draws[id]; ds != nil && ds.seg.segID != 0 && v.hasEmittedOnce {
+			v.deletedSegIDs = append(v.deletedSegIDs, ds.seg.segID)
 			v.orderEmitDirty = true
 		}
 		delSparse(v.draws, id)
@@ -179,8 +179,8 @@ func (v *View) freeScope(scID ScopeID) {
 	if v.hasEmittedOnce && ss.segHasBounds {
 		v.recordEmitDamage(ss.segBounds)
 	}
-	if ss.segID != 0 {
-		v.deletedSegIDs = append(v.deletedSegIDs, ss.segID)
+	if ss.seg.segID != 0 {
+		v.deletedSegIDs = append(v.deletedSegIDs, ss.seg.segID)
 		v.orderEmitDirty = true
 	}
 	for _, sub := range ss.unsubs {

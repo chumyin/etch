@@ -57,6 +57,11 @@ const (
 	nodeFlagSubtreeDeferred
 	nodeFlagDirtySeg
 	nodeFlagExiting
+
+	// nodeFlagsPersistent lists node header flags owned by node lifetime, layout deferral,
+	// or emit scheduling rather than declarative builder calls. Every other flag resets on reuse.
+	nodeFlagsPersistent = nodeFlagAlive | nodeFlagExplicitKey | nodeFlagReusedBuild |
+		nodeFlagEmitted | nodeFlagDeferredLayout | nodeFlagSubtreeDeferred | nodeFlagDirtySeg
 )
 
 const (
@@ -254,28 +259,67 @@ type segEmitCtx struct {
 	clip           geom.RectF
 }
 
+func (sc *segEmitCtx) clipXFInvalid() bool {
+	return sc.hasParClip && sc.parClip.XFIdx != 0 && sc.parClip.XFIdx != uint32(sc.xfIdx)
+}
+
+// retainedSeg holds shared L1 segment ownership, capture context, local damage bounds,
+// and validity state across scope, text, and draw retained segments.
+type retainedSeg struct {
+	segID      rt.SegmentID
+	ctx        segEmitCtx
+	absX, absY float32
+	localBnds  geom.RectF
+	hasLocal   bool
+	valid      bool
+	devOn      bool
+}
+
+func (rs *retainedSeg) active() bool {
+	return rs.valid && rs.segID != 0
+}
+
+func (rs *retainedSeg) ctxMatches(sc *segEmitCtx, devOn, hasClip bool, clip geom.RectF) bool {
+	return rs.valid && rs.segID != 0 && rs.devOn == devOn &&
+		rs.ctx.scale == sc.scale && rs.ctx.inDynamicScale == sc.inDynamicScale &&
+		rs.ctx.parentXF == sc.parentXF && rs.ctx.hasParClip == sc.hasParClip &&
+		(!sc.hasParClip || rs.ctx.parClip == sc.parClip) &&
+		(!hasClip || (rs.ctx.hasClip && rs.ctx.clip == clip))
+}
+
+func (rs *retainedSeg) retire(deletes *[]rt.SegmentID) {
+	if rs.segID != 0 {
+		*deletes = append(*deletes, rs.segID)
+		rs.segID = 0
+	}
+	rs.valid, rs.hasLocal = false, false
+}
+
+func (rs *retainedSeg) queueLocalDamage(delta *rt.SegmentDelta, nb geom.RectF, hasNB bool) {
+	if rs.hasLocal {
+		delta.LocalDamage = append(delta.LocalDamage, rs.localBnds)
+	}
+	if hasNB {
+		delta.LocalDamage = append(delta.LocalDamage, nb)
+	}
+}
+
 // Table 5 sparse entries (allocated only on nodes using these features).
 type textNodeState struct {
-	str          string
-	st           *State[string]
-	src          *text.Source
-	srcVer       uint64
-	style        TextStyle
-	opts         TextOpts
-	layout       *text.Layout
-	doc          *text.DocLayout
-	docBands     []docBandCache
-	segID        rt.SegmentID
-	segCtx       segEmitCtx
-	segCol       [4]float32
-	segOX, segOY float32
-	segLocalBnds geom.RectF
-	segLayout    *text.Layout
-	segW         float32
-	segHasBnds   bool
-	segValid     bool
-	segDevOn     bool
-	docClipped   bool
+	str            string
+	st             *State[string]
+	src            *text.Source
+	srcVer         uint64
+	style          TextStyle
+	opts           TextOpts
+	layout         *text.Layout
+	doc            *text.DocLayout
+	docBands       []docBandCache
+	seg            retainedSeg
+	segCol         [4]float32
+	segLayout      *text.Layout
+	segW           float32
+	docClipped     bool
 	spans          []TextSpan
 	selectable     bool
 	dirty          bool
@@ -413,25 +457,18 @@ type scopeSlot struct {
 	motions         []motionSlot
 	motionIndex     map[NodeKey]int
 	motionCursor    int
-	colorScratch    []colorExpr
-	floatScratch    []floatExpr
-	segID           rt.SegmentID
-	segCtx          segEmitCtx
-	segValid        bool
-	segHasBounds    bool
-	segHasLocalBnds bool
-	segInsideClip   bool
-	segSkipped      bool
-	segAccessOn     bool
-	segDevOn        bool
-	segCanShift     bool
-	segOriginX      float32
-	segOriginY      float32
-	segAbsX         float32
-	segAbsY         float32
-	segZ            int32
-	segBounds       geom.RectF
-	segLocalBounds  geom.RectF
+	colorScratch  []colorExpr
+	floatScratch  []floatExpr
+	seg           retainedSeg
+	segHasBounds  bool
+	segInsideClip bool
+	segSkipped    bool
+	segAccessOn   bool
+	segCanShift   bool
+	segOriginX    float32
+	segOriginY    float32
+	segZ          int32
+	segBounds     geom.RectF
 }
 
 func (ss *scopeSlot) hasBuilder() bool { return ss.fn != nil || ss.forRun != nil }
