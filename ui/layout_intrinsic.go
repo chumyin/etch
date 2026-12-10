@@ -232,19 +232,114 @@ func (v *View) measureNodeIndep(id NodeID, availW, availH float32, forceW, force
 			}
 		}
 		allIndepW, allIndepH := true, true
-		for ch := hdr.FirstChild; ch != 0; ch = v.hdr(ch).NextSibling {
-			if v.hdr(ch).Flags&nodeFlagCollapsed != 0 || v.isEffectiveFloat(ch) || v.isTransparentEmptyScope(ch) {
-				continue
+		hasFlexMain := false
+		if hdr.Kind == nodeRow || hdr.Kind == nodeCol {
+			axis := 1
+			if hdr.Kind == nodeRow {
+				axis = 0
 			}
-			cw, chSz, cb, ciW, ciH := v.measureNodeIndep(ch, innerAvailW, innerAvailH, false, false, rtl)
-			allIndepW, allIndepH = allIndepW && ciW, allIndepH && ciH
-			if firstBase < 0 && cb > 0 {
-				firstBase = insets.Top + cb
+			for ch := hdr.FirstChild; ch != 0; ch = v.hdr(ch).NextSibling {
+				if v.hdr(ch).Flags&nodeFlagCollapsed != 0 || v.isEffectiveFloat(ch) || v.isTransparentEmptyScope(ch) {
+					continue
+				}
+				if v.effectiveAxis(ch, axis).Kind == SizeFill {
+					hasFlexMain = true
+					break
+				}
 			}
-			cwSum += cw
-			chSum += chSz
-			cwMax, chMax = max(cwMax, cw), max(chMax, chSz)
-			cnt++
+		}
+		if hasFlexMain {
+			horizontal := hdr.Kind == nodeRow
+			gap := gapRow
+			availMain := innerAvailH
+			axis := 1
+			if horizontal {
+				gap = gapCol
+				availMain = innerAvailW
+				axis = 0
+			}
+			var nonFlexMain, flexWeightSum float32
+			for ch := hdr.FirstChild; ch != 0; ch = v.hdr(ch).NextSibling {
+				if v.hdr(ch).Flags&nodeFlagCollapsed != 0 || v.isEffectiveFloat(ch) || v.isTransparentEmptyScope(ch) {
+					continue
+				}
+				cnt++
+				ma := v.effectiveAxis(ch, axis)
+				if ma.Kind == SizeFill {
+					flexWeightSum += max(ma.Val, 0)
+					continue
+				}
+				cw, chSz, cb, ciW, ciH := v.measureNodeIndep(ch, innerAvailW, innerAvailH, false, false, rtl)
+				allIndepW, allIndepH = allIndepW && ciW, allIndepH && ciH
+				if firstBase < 0 && cb > 0 {
+					firstBase = insets.Top + cb
+				}
+				if horizontal {
+					nonFlexMain += cw
+				} else {
+					nonFlexMain += chSz
+				}
+				cwSum += cw
+				chSum += chSz
+				cwMax, chMax = max(cwMax, cw), max(chMax, chSz)
+			}
+			totalGap := float32(0)
+			if cnt > 1 && gap > 0 {
+				totalGap = gap * float32(cnt-1)
+			}
+			remMain := max(availMain-nonFlexMain-totalGap, 0)
+			for ch := hdr.FirstChild; ch != 0; ch = v.hdr(ch).NextSibling {
+				if v.hdr(ch).Flags&nodeFlagCollapsed != 0 || v.isEffectiveFloat(ch) || v.isTransparentEmptyScope(ch) {
+					continue
+				}
+				ma := v.effectiveAxis(ch, axis)
+				if ma.Kind != SizeFill {
+					continue
+				}
+				share := float32(0)
+				if flexWeightSum > 0 && availMain < 1e8 {
+					share = remMain * (max(ma.Val, 0) / flexWeightSum)
+				}
+				if hasSizeLimits(v.sty(ch)) {
+					cMinW, cMaxW, cMinH, cMaxH, _ := v.sizeLimits(ch, innerAvailW, innerAvailH)
+					if horizontal {
+						share = min(max(share, cMinW), cMaxW)
+					} else {
+						share = min(max(share, cMinH), cMaxH)
+					}
+				}
+				var cw, chSz, cb float32
+				var ciW, ciH bool
+				if horizontal {
+					cw, chSz, cb, ciW, ciH = v.measureNodeIndep(ch, share, innerAvailH, availMain < 1e8, false, rtl)
+					allIndepW = false
+				} else {
+					cw, chSz, cb, ciW, ciH = v.measureNodeIndep(ch, innerAvailW, share, false, availMain < 1e8, rtl)
+					allIndepH = false
+				}
+				allIndepW, allIndepH = allIndepW && ciW, allIndepH && ciH
+				if firstBase < 0 && cb > 0 {
+					firstBase = insets.Top + cb
+				}
+				cwSum += cw
+				chSum += chSz
+				cwMax, chMax = max(cwMax, cw), max(chMax, chSz)
+			}
+		} else {
+			for ch := hdr.FirstChild; ch != 0; ch = v.hdr(ch).NextSibling {
+				if v.hdr(ch).Flags&nodeFlagCollapsed != 0 || v.isEffectiveFloat(ch) || v.isTransparentEmptyScope(ch) {
+					continue
+				}
+				cw, chSz, cb, ciW, ciH := v.measureNodeIndep(ch, innerAvailW, innerAvailH, false, false, rtl)
+				allIndepW, allIndepH = allIndepW && ciW, allIndepH && ciH
+				if firstBase < 0 && cb > 0 {
+					firstBase = insets.Top + cb
+				}
+				cwSum += cw
+				chSum += chSz
+				cwMax, chMax = max(cwMax, cw), max(chMax, chSz)
+				cnt++
+			}
 		}
 		if !wFixedOwn {
 			indepW = indepW && allIndepW && (aspect <= 0 || allIndepH)

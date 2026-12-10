@@ -492,20 +492,12 @@ func (v *View) layoutLinearHugMain(parent NodeID, horizontal, rtl bool, insets E
 			mainSz, fillMain = min(max(resolveAxis(mainAxis, availMain, false), mMin), mMax), true
 		} else if mainAxis.Kind == SizeFill {
 			mainSz, fillMain = mMin, true
-		} else if hasExtra {
-			mw, mh, _ := v.measureNode(ch, innerW, innerH, false, false, rtl)
-			ms := mh
+		} else if hasExtra && cAspect > 0 && (crossAxis.Kind == SizeFixed || crossAxis.Kind == SizePercent) {
+			cv := min(max(resolveAxis(crossAxis, availCross, false), cMin), cMax)
 			if horizontal {
-				ms = mw
-			}
-			mainSz = min(max(ms, mMin), mMax)
-			if cAspect > 0 && (crossAxis.Kind == SizeFixed || crossAxis.Kind == SizePercent) {
-				cv := min(max(resolveAxis(crossAxis, availCross, false), cMin), cMax)
-				if horizontal {
-					mainSz = min(max(cv*cAspect, mMin), mMax)
-				} else {
-					mainSz = min(max(cv/cAspect, mMin), mMax)
-				}
+				mainSz = min(max(cv*cAspect, mMin), mMax)
+			} else {
+				mainSz = min(max(cv/cAspect, mMin), mMax)
 			}
 			fillMain = true
 		}

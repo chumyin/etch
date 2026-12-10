@@ -3,6 +3,8 @@ package ui
 import (
 	"fmt"
 	"math"
+
+	"github.com/ekesti/etch/gfx/text"
 )
 
 type layoutChildItem struct {
@@ -231,8 +233,27 @@ func (v *View) layoutNodeAt(id NodeID, x, y, availW, availH float32, forceW, for
 		if c.arrFlags&memoValid != 0 && c.arrAvailW == availW && c.arrAvailH == availH &&
 			(c.arrFlags&memoForceW != 0) == forceW && (c.arrFlags&memoForceH != 0) == forceH &&
 			(c.arrFlags&memoRTL != 0) == rtl {
-			v.setNodeRectLayout(id, x, y, v.box(id).Rect[2], v.box(id).Rect[3], markPosDirty)
-			return
+			textSynced := true
+			if hdr.Kind == nodeText {
+				if tx := v.nodeText(id); tx != nil && tx.layout != nil {
+					var ins Edge
+					if hasInsets {
+						ins = v.nodeContentInsets(id, rtl)
+					}
+					wantW := max(v.box(id).Rect[2]-ins.Left-ins.Right, 0)
+					if tx.opts.NoWrap && tx.opts.Truncate == TruncateNone &&
+						((!rtl && tx.opts.Align == text.Start) || tx.opts.Align == text.Left) {
+						wantW = 0
+					}
+					if math.Abs(float64(tx.layout.Params.Width-wantW)) > 1e-3 {
+						textSynced = false
+					}
+				}
+			}
+			if textSynced {
+				v.setNodeRectLayout(id, x, y, v.box(id).Rect[2], v.box(id).Rect[3], markPosDirty)
+				return
+			}
 		}
 	}
 	hdr.Flags &^= nodeFlagSubtreeDeferred
