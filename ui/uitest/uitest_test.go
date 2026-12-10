@@ -546,3 +546,42 @@ func TestUITestNoopReadbackRendersTextGlyphs(t *testing.T) {
 		t.Fatalf("noop Readback rendered %d lit glyph pixels (w=%d h=%d), want > 0", lit, w, h)
 	}
 }
+
+func TestUITestFindTextInsideScrolledTransformedColumn(t *testing.T) {
+	ss := ui.NewScrollState()
+	hovered := false
+	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+		ui.Box(c).Size(ui.Px(200), ui.Px(100)).Scroll(ui.ScrollOpts{Axes: ui.ScrollHorizontal, State: ss}).Body(func() {
+			ui.Row(c).Size(ui.Px(400), ui.Px(100)).Body(func() {
+				ui.Box(c).Size(ui.Px(200), ui.Px(100))
+				ui.Col(c).Size(ui.Px(200), ui.Px(100)).
+					BindTranslateX(ui.ConstFloat(-20)).
+					OnHover(func(on bool) { hovered = on }).
+					Body(func() {
+						ui.Text(c, "Target", text.Style{Size: 16})
+					})
+			})
+		})
+	}, uitest.TestViewOptions{Width: 200, Height: 100, Scale: 1, Backend: "noop"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tv.Close()
+	tv.StepFrame(0)
+
+	ss.ScrollTo(100, 0)
+	tv.StepFrame(16 * time.Millisecond)
+
+	// Layout X=200, scrolled -100, BindTranslateX -20 -> screen X=80.
+	n, ok := tv.FindByText("Target")
+	if !ok {
+		t.Fatal("expected Target text node")
+	}
+	if n.Bounds.X < 75 || n.Bounds.X > 85 {
+		t.Fatalf("FindByText(Target).Bounds.X = %v, want ~80", n.Bounds.X)
+	}
+	tv.MoveTo(n.Bounds.X+4, n.Bounds.Y+4)
+	if !hovered {
+		t.Fatal("expected MoveTo(Target) to hover column under scroll + transform")
+	}
+}

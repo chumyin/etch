@@ -630,3 +630,33 @@ func TestChannelBankPerXFDirtyAndHoverChannelO1(t *testing.T) {
 		t.Fatalf("SetHoverChain({501}) -> v1=%v v2=%v, want 1, 0", v1, v2)
 	}
 }
+
+func TestSceneStoreResetsAccessGeosOnFullMaterialize(t *testing.T) {
+	var store SceneStore
+	var work scene.GPUScene
+	var snap FrameSnapshot
+	acc := NewAccessSync()
+
+	b1 := &CommitBatch{Gen: 1, FullReplace: true}
+	d1 := b1.AcquireDelta(1)
+	d1.AccessNodes = []input.AccessNode{{ID: 101, Label: "A", Bounds: geom.RectF{X: 10, Y: 20, W: 50, H: 20}}}
+	d1.AccessGeos = []AccessGeo{{NodeID: 101, XFIdx: 0, Local: geom.RectF{X: 10, Y: 20, W: 50, H: 20}}}
+	b1.Order = []OrderEntry{{ID: 1}}
+	store.Apply(b1, &work, &snap, nil, acc, nil)
+	if len(snap.AccessGeos) != 1 || len(snap.AccessNodes) != 1 {
+		t.Fatalf("pass 1 len(AccessGeos)=%d len(AccessNodes)=%d, want 1/1", len(snap.AccessGeos), len(snap.AccessNodes))
+	}
+
+	b2 := &CommitBatch{Gen: 2, FullReplace: true}
+	d2 := b2.AcquireDelta(2)
+	d2.AccessNodes = []input.AccessNode{{ID: 101, Label: "A", Bounds: geom.RectF{X: 99, Y: 20, W: 50, H: 20}}}
+	d2.AccessGeos = []AccessGeo{{NodeID: 101, XFIdx: 0, Local: geom.RectF{X: 99, Y: 20, W: 50, H: 20}}}
+	b2.Order = []OrderEntry{{ID: 2}}
+	store.Apply(b2, &work, &snap, nil, acc, nil)
+	if len(snap.AccessGeos) != len(snap.AccessNodes) || len(snap.AccessGeos) != 1 {
+		t.Fatalf("pass 2 len(AccessGeos)=%d len(AccessNodes)=%d, want 1/1", len(snap.AccessGeos), len(snap.AccessNodes))
+	}
+	if g, ok := acc.LookupGeo(101); !ok || g.Local.X != 99 {
+		t.Fatalf("LookupGeo(101) = (%+v, ok=%v), want Local.X=99", g, ok)
+	}
+}

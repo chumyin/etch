@@ -422,7 +422,7 @@ func (st *SceneStore) allocSeg(id SegmentID) *storeSeg {
 			transforms: seg.transforms[:0], clips: seg.clips[:0], glyphs: seg.glyphs[:0],
 			metrics: seg.metrics[:0], brushes: seg.brushes[:0], gradStops: seg.gradStops[:0],
 			spans: seg.spans[:0], layerOps: seg.layerOps[:0], hits: seg.hits[:0], dropTargets: seg.dropTargets[:0],
-			binds: seg.binds[:0], access: seg.access[:0], anchors: seg.anchors[:0],
+			binds: seg.binds[:0], access: seg.access[:0], accessGeos: seg.accessGeos[:0], anchors: seg.anchors[:0],
 			viewports: seg.viewports[:0], comps: seg.comps[:0], overlays: seg.overlays[:0],
 			drvOv: seg.drvOv[:0], devNodes: seg.devNodes[:0],
 		}
@@ -1291,6 +1291,7 @@ func (st *SceneStore) materializeFrom(prefixLen int, gen uint64, work *scene.GPU
 		snap.DropTargets = snap.DropTargets[:0]
 		snap.ChannelBinds = snap.ChannelBinds[:0]
 		snap.AccessNodes = snap.AccessNodes[:0]
+		snap.AccessGeos = snap.AccessGeos[:0]
 		snap.AccessFocus = st.accessFocus
 		snap.DriverOverlays = snap.DriverOverlays[:0]
 		snap.Viewports = snap.Viewports[:0]
@@ -1650,7 +1651,7 @@ func (st *SceneStore) materializeFrom(prefixLen int, gen uint64, work *scene.GPU
 		seg.accessStart = uint32(len(snap.AccessNodes))
 		seg.accessCount = uint32(len(seg.access))
 		snap.AccessNodes = append(snap.AccessNodes, seg.access...)
-		if len(seg.accessGeos) > 0 {
+		if len(seg.accessGeos) == len(seg.access) && len(seg.access) > 0 {
 			gBase := len(snap.AccessGeos)
 			snap.AccessGeos = append(snap.AccessGeos, seg.accessGeos...)
 			for i := gBase; i < len(snap.AccessGeos); i++ {
@@ -1659,6 +1660,15 @@ func (st *SceneStore) materializeFrom(prefixLen int, gen uint64, work *scene.GPU
 					snap.AccessGeos[i].Local.X += float64(seg.dx)
 					snap.AccessGeos[i].Local.Y += float64(seg.dy)
 				}
+			}
+		} else if len(seg.access) > 0 {
+			for _, an := range seg.access {
+				b := an.Bounds
+				if seg.canShift {
+					b.X += float64(seg.dx)
+					b.Y += float64(seg.dy)
+				}
+				snap.AccessGeos = append(snap.AccessGeos, AccessGeo{NodeID: an.ID, Local: b})
 			}
 		}
 		seg.vpStart = uint32(len(snap.Viewports))
