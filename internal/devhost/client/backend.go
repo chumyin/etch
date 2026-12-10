@@ -66,6 +66,9 @@ type Backend struct {
 	frameAckMu   sync.Mutex
 	frameAckWait map[uint64]chan proto.FrameAck
 	activeWinID  atomic.Uint32
+	inFlight     atomic.Int32
+	readyMu      sync.Mutex
+	readyWake    func()
 
 	signalCh chan struct{}
 	wakeCh   chan struct{}
@@ -451,6 +454,8 @@ func (b *Backend) readLoop() {
 			close(ch)
 		}
 		b.frameAckMu.Unlock()
+		b.inFlight.Store(0)
+		b.fireReadyWake()
 
 		b.quitOnce.Do(func() {
 			close(b.quitCh)
@@ -494,9 +499,13 @@ func (b *Backend) readLoop() {
 		case proto.MsgFrameAck:
 			if ack, err := proto.DecodeFrameAck(payload); err == nil {
 				b.frameAckMu.Lock()
-				ch := b.frameAckWait[ack.FrameSeq]
+				ch, hadWaiter := b.frameAckWait[ack.FrameSeq]
 				delete(b.frameAckWait, ack.FrameSeq)
 				b.frameAckMu.Unlock()
+				if hadWaiter {
+					b.inFlight.Add(-1)
+				}
+				b.fireReadyWake()
 				if ch != nil {
 					ch <- ack
 				}
@@ -514,6 +523,19 @@ func (b *Backend) readLoop() {
 				return
 			}
 		}
+	}
+}
+
+func (b *Backend) fireReadyWake() {
+	if b == nil {
+		return
+	}
+	b.readyMu.Lock()
+	fn := b.readyWake
+	b.readyWake = nil
+	b.readyMu.Unlock()
+	if fn != nil {
+		fn()
 	}
 }
 

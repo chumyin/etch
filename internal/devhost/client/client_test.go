@@ -853,3 +853,25 @@ func TestRemoteWindowSuppressesNoOpAccessibilityOn(t *testing.T) {
 		t.Fatalf("delivered SurfaceEvents = %v, want [AccessibilityOff SurfaceFrame] (suppressing AccessibilityOn)", got)
 	}
 }
+
+func TestRemoteRendererReadyBackpressureAndWake(t *testing.T) {
+	t.Parallel()
+	b := NewBackend("127.0.0.1:0")
+	r := &RemoteRenderer{b: b}
+	if !r.Ready(nil) {
+		t.Fatal("expected Ready=true when inFlight=0")
+	}
+	b.inFlight.Store(2)
+	woke := false
+	if r.Ready(func() { woke = true }) {
+		t.Fatal("expected Ready=false when inFlight=2")
+	}
+	b.inFlight.Store(1)
+	b.fireReadyWake()
+	if !woke {
+		t.Fatal("expected wake callback to fire once frame ack lowers inFlight < 2")
+	}
+	if !r.Ready(nil) {
+		t.Fatal("expected Ready=true after inFlight drops below 2")
+	}
+}

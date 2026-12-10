@@ -46,6 +46,7 @@ func (b *Backend) SendFrameAsync(winID uint32, pkt *proto.FramePacket) (uint64, 
 	}
 	b.frameAckWait[seq] = ackCh
 	b.frameAckMu.Unlock()
+	b.inFlight.Add(1)
 
 	slotIdx := int32(-1)
 	b.shmMu.RLock()
@@ -84,8 +85,13 @@ func (b *Backend) SendFrameAsync(winID uint32, pkt *proto.FramePacket) (uint64, 
 
 	if werr != nil {
 		b.frameAckMu.Lock()
+		_, hadWaiter := b.frameAckWait[seq]
 		delete(b.frameAckWait, seq)
 		b.frameAckMu.Unlock()
+		if hadWaiter {
+			b.inFlight.Add(-1)
+		}
+		b.fireReadyWake()
 		return 0, werr
 	}
 	return seq, nil
@@ -335,6 +341,27 @@ func (r *RemoteRenderer) Render(sc *scene.GPUScene, plan *gpu.RDGPlan, res gpu.R
 		EncodeNS:    int64(driver.MonotonicNow()) - r.pkt.Header.TimestampNS,
 		FullDamage:  len(sc.DirtyRects) == 0,
 	}, nil
+}
+
+// Ready implements gpu.FrameWaiter so rt.Surface throttles ahead-of-present frame
+// submission to <= 2 in-flight frames per SHM double buffer.
+func (r *RemoteRenderer) Ready(wake func()) bool {
+	if r == nil || r.b == nil || r.b.closed.Load() {
+		return true
+	}
+	if r.b.inFlight.Load() < 2 {
+		return true
+	}
+	if wake != nil {
+		r.b.readyMu.Lock()
+		if r.b.inFlight.Load() < 2 || r.b.closed.Load() {
+			r.b.readyMu.Unlock()
+			return true
+		}
+		r.b.readyWake = wake
+		r.b.readyMu.Unlock()
+	}
+	return false
 }
 
 func (r *RemoteRenderer) Present() error {

@@ -19,19 +19,13 @@ type TextColorSpan struct {
 	Color Color
 }
 
-type canvasXFFrame struct {
-	mat scene.Transform2D
-}
-
 // Canvas is the retained scene-graph drawing context passed to Handle.Draw and Handle.DrawOver callbacks.
 type Canvas struct {
 	v     *View
 	enc   *rt.Encoder
 	snap  *rt.FrameSnapshot
 	now   time.Duration
-	curXF scene.Transform2D
 	curOp float32
-	xfStk []canvasXFFrame
 	opStk []float32
 }
 
@@ -45,13 +39,7 @@ func (v *View) prepareCanvas(snap *rt.FrameSnapshot) *Canvas {
 	c.snap = snap
 	c.now = v.Now()
 	c.curOp = 1
-	c.xfStk = c.xfStk[:0]
 	c.opStk = c.opStk[:0]
-	c.curXF = scene.IdentityTransform()
-	if curIdx := v.enc.CurrentTransform(); curIdx != 0 && snap != nil && int(curIdx) < len(snap.Scene.Transforms) {
-		h := snap.Scene.Transforms[curIdx].H
-		c.curXF = scene.Transform2D{h[0][0], h[1][0], h[0][1], h[1][1], h[0][3], h[1][3]}
-	}
 	return c
 }
 
@@ -122,19 +110,13 @@ func (c *Canvas) PushTransform(m scene.Transform2D) {
 	if c == nil || c.enc == nil {
 		return
 	}
-	c.xfStk = append(c.xfStk, canvasXFFrame{mat: c.curXF})
-	c.curXF = mulTransform2D(c.curXF, m)
-	c.enc.PushTransform2D(c.curXF, false)
+	c.enc.PushLocalTransform2D(m, false)
 }
 
 // PopTransform restores the previous transform pushed via PushTranslate/PushScale/PushTransform.
 func (c *Canvas) PopTransform() {
 	if c == nil || c.enc == nil {
 		return
-	}
-	if n := len(c.xfStk); n > 0 {
-		c.curXF = c.xfStk[n-1].mat
-		c.xfStk = c.xfStk[:n-1]
 	}
 	c.enc.PopTransform()
 }

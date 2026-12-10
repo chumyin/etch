@@ -109,16 +109,7 @@ func (v *View) syncPortalStack() {
 		}
 		return int(a.seq) - int(b.seq)
 	})
-	if v.hasEmittedOnce && orderChanged {
-		for _, pe := range v.portalStack {
-			if pe.node != 0 && int(pe.node) < v.nodeLen() && v.hdr(pe.node).Flags&nodeFlagEmitted != 0 {
-				b := v.box(pe.node)
-				if b.Rect[2] > 0 && b.Rect[3] > 0 {
-					v.recordNodeScreenDamage(pe.node, b.Rect[2], b.Rect[3])
-				}
-			}
-		}
-	}
+	_ = orderChanged
 }
 
 func (v *View) isPortalNode(id NodeID) bool {

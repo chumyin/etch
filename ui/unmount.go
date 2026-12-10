@@ -23,12 +23,6 @@ func (v *View) freeSubtreeRec(id NodeID) {
 
 	h = v.hdr(id)
 	mask := h.SparseMask
-	if v.hasEmittedOnce && h.Flags&nodeFlagEmitted != 0 && v.box(id).Rect[2] > 0 && v.box(id).Rect[3] > 0 {
-		vis := v.vis(id)
-		if vis.HasBg || vis.HasBorder || vis.HasShadow || vis.HasBrush || h.Kind == nodeText || mask&sparsePaintMask != 0 || vis.BlurRadius > 0 || vis.BackdropBlur > 0 {
-			v.recordNodeScreenDamage(id, v.box(id).Rect[2], v.box(id).Rect[3])
-		}
-	}
 	if h.OwnedScope != 0 {
 		v.freeScope(h.OwnedScope)
 		h.OwnedScope = 0

@@ -487,9 +487,6 @@ func (v *View) walkAbsAndVisible(id NodeID, pAbsX, pAbsY, pWorldX, pWorldY, clip
 		clipX0, clipY0, clipX1, clipY1 = 0, 0, vpW, vpH
 	}
 	if v.hasEmittedOnce && (box.AbsX != absX || box.AbsY != absY) && !v.isEmptyLayoutSpacer(id) {
-		if hdr.Flags&nodeFlagEmitted != 0 && r[2] > 0 && r[3] > 0 {
-			v.recordNodeScreenDamage(id, r[2], r[3])
-		}
 		hdr.Dirty |= nodeDirtyEmitSelf
 		v.propagateEmitDirtyUp(id)
 		if !v.orderEmitDirty && (!v.nonLeafEmitDirty || hdr.Parent == 0) {
