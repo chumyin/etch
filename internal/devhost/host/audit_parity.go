@@ -107,7 +107,7 @@ func (b *ctlBridge) handleAuditParity(_ []string, _ string) (any, error) {
 	type paritySnap struct {
 		hasPkt           bool
 		pkt              proto.FramePacket
-		plan             gpu.RDGPlan
+		liveIssues       []string
 		res              gpu.Resources
 		gpuPref          string
 		ovw, defs, rerrs uint64
@@ -117,7 +117,11 @@ func (b *ctlBridge) handleAuditParity(_ []string, _ string) (any, error) {
 		if b.h.hasPkt {
 			out.hasPkt = true
 			deepCopyFramePacket(&out.pkt, &b.h.curPkt)
-			copyRDGPlan(&out.plan, &b.h.rdgPlan)
+			liveSc := &b.h.curPkt.Scene
+			if b.h.lastRenderedComposite && len(b.h.compositeScene.Spans) > 0 {
+				liveSc = &b.h.compositeScene
+			}
+			out.liveIssues = CheckSceneIntegrity(liveSc, &b.h.rdgPlan)
 		}
 		out.res = b.h.cloneResourcesOnMain()
 		out.gpuPref = strings.ToLower(strings.TrimSpace(b.h.cfg.GPUPref))
@@ -151,7 +155,7 @@ func (b *ctlBridge) handleAuditParity(_ []string, _ string) (any, error) {
 	ph := max(int(math.Ceil(float64(sc.LayoutHeight*scale))), 1)
 	out.Viewport = [2]int{pw, ph}
 	out.Scale = scale
-	out.IntegrityIssues = CheckSceneIntegrity(sc, &snap.plan)
+	out.IntegrityIssues = append(out.IntegrityIssues, snap.liveIssues...)
 
 	if snap.gpuPref == "software" {
 		out.Backend = "software"
@@ -183,6 +187,9 @@ func (b *ctlBridge) handleAuditParity(_ []string, _ string) (any, error) {
 	sc.DirtyRects = sc.DirtyRects[:0]
 	rdg.Compile(sc, mr.Caps(), scene.CullCPU, vp, &mPlan)
 	rdg.Compile(sc, sr.Caps(), scene.CullCPU, vp, &sPlan)
+	for _, msg := range CheckSceneIntegrity(sc, &mPlan) {
+		out.IntegrityIssues = appendIntegrityIssue(out.IntegrityIssues, msg)
+	}
 
 	if _, err := mr.Render(sc, &mPlan, snap.res); err != nil {
 		out.Note = fmt.Sprintf("metal render failed: %v", err)

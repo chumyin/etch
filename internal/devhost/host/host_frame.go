@@ -324,6 +324,7 @@ func (h *Host) resetAppStateForNewClientOnMain() {
 	h.lastBufferAge.Store(0)
 	h.lastCompAppItems = 0
 	h.lastCompOverlayID = 0
+	h.lastRenderedComposite = false
 	h.prevOverlayBounds = h.prevOverlayBounds[:0]
 	h.unrenderedOverwrites.Store(0)
 	h.drawableDeferrals.Store(0)
@@ -420,6 +421,7 @@ func (h *Host) renderSceneOnMain(sc *scene.GPUScene, cullMode uint8) (stats gpu.
 	}
 
 	vp := geom.RectF{W: float64(lw), H: float64(lh)}
+	h.lastRenderedComposite = renderScene == &h.compositeScene
 	h.rdg.Compile(renderScene, h.renderer.Caps(), scene.CullMode(cullMode), vp, &h.rdgPlan)
 	stats, rerr := h.renderer.Render(renderScene, &h.rdgPlan, h.res)
 	renderNS = int64(driver.MonotonicNow() - tRend0)

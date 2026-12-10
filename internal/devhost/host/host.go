@@ -123,9 +123,10 @@ type Host struct {
 	compSpans          []scene.SpanDesc
 	compDirtyRects     []geom.RectF
 	compDirtyItemRange []scene.PoolRange
-	lastCompAppItems   int
-	lastCompOverlayID  uint16
-	prevOverlayBounds  []geom.RectF
+	lastCompAppItems      int
+	lastCompOverlayID     uint16
+	lastRenderedComposite bool
+	prevOverlayBounds     []geom.RectF
 	overlayRenderQ     atomic.Bool
 	mount              *mountManager
 	picker             *HostPicker

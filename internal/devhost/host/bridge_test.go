@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/ekesti/etch/gfx/gpu"
 	"github.com/ekesti/etch/gfx/scene"
 	"github.com/ekesti/etch/internal/devhost/proto"
 	"github.com/ekesti/etch/rt/probe"
@@ -266,5 +267,18 @@ func TestCheckSceneIntegrityKindGlyphRunFloat32Count(t *testing.T) {
 	sc.Items[0].Param[1] = float32(5)
 	if issues := CheckSceneIntegrity(sc, nil); len(issues) == 0 {
 		t.Fatal("expected out-of-bounds KindGlyphRun count float32(5) to report an integrity issue")
+	}
+
+	// Composited scene + plan with overlay span appended validates with 0 issues.
+	comp := &scene.GPUScene{
+		Items:  []scene.Item{{ClipIdx: scene.ClipNone}, {ClipIdx: scene.ClipNone}},
+		Spans:  []scene.SpanDesc{{FirstItem: 0, ItemCount: 1, LayerOpIdx: -1}, {FirstItem: 1, ItemCount: 1, LayerOpIdx: -1}},
+		Bounds: make([]scene.CullBounds, 2),
+	}
+	compPlan := &gpu.RDGPlan{
+		Passes: []gpu.RDGPass{{Kind: gpu.RDGPassMainRender, SpanStart: 0, SpanCount: 2, TargetIdx: -1}},
+	}
+	if issues := CheckSceneIntegrity(comp, compPlan); len(issues) != 0 {
+		t.Fatalf("expected composited plan with overlay span to pass CheckSceneIntegrity, got %v", issues)
 	}
 }
