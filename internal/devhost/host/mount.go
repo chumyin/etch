@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/ekesti/etch/gfx/gpu"
 	"github.com/ekesti/etch/internal/devhost/devtools"
@@ -77,6 +78,13 @@ type mountManager struct {
 	asyncQueue   []mountAsyncTask
 	closed       bool
 
+	// Frame-driven live refresh throttling (zero timers/wakeups when closed or app is idle).
+	liveMu           sync.Mutex
+	liveInterval     time.Duration
+	lastLiveRefresh  time.Time
+	liveTimer        *time.Timer
+	probeEnabledAddr string
+
 	// External DevTools window state — strictly OS main-thread owned (zero mainMu locks).
 	winGen  atomic.Uint64
 	devWin  driver.Window
@@ -108,13 +116,14 @@ func newMountManager(h *Host) *mountManager {
 	cli := &hostDevClient{h: h}
 	st := devtools.NewStore(cli)
 	m := &mountManager{
-		h:          h,
-		st:         st,
-		cli:        cli,
-		cfg:        def,
-		active:     def,
-		workerStop: make(chan struct{}),
-		workerWake: make(chan struct{}, 1),
+		h:            h,
+		st:           st,
+		cli:          cli,
+		cfg:          def,
+		active:       def,
+		workerStop:   make(chan struct{}),
+		workerWake:   make(chan struct{}, 1),
+		liveInterval: 150 * time.Millisecond,
 	}
 	st.Mount.Set(def)
 	st.RunAsync = m.enqueueAsync
@@ -216,6 +225,101 @@ func (m *mountManager) ScheduleRefresh(mask uint32) {
 	m.startWorker()
 	m.pendingMask.Or(mask)
 	m.wakeWorker()
+}
+
+// OnAppFrame notifies DevTools that Process A presented a new application frame.
+// When DevTools is closed it is a zero-cost no-op. When open, it schedules a
+// throttled RefreshMaskTab (with a single trailing-edge timer for bursts) so
+// Perf/L1/Elements stay live in sync while burning zero wakeups at idle.
+func (m *mountManager) OnAppFrame() {
+	if m == nil || m.closedAtomic.Load() || !m.IsOpen() {
+		return
+	}
+	now := time.Now()
+	if m.h != nil && m.h.nowFn != nil {
+		now = m.h.nowFn()
+	}
+	m.liveMu.Lock()
+	interval := m.liveInterval
+	if interval <= 0 {
+		interval = 150 * time.Millisecond
+	}
+	elapsed := now.Sub(m.lastLiveRefresh)
+	if elapsed >= interval && m.liveTimer == nil {
+		m.lastLiveRefresh = now
+		m.liveMu.Unlock()
+		m.ScheduleRefresh(devtools.RefreshMaskTab)
+		return
+	}
+	if m.liveTimer == nil {
+		delay := interval - elapsed
+		if delay < time.Millisecond {
+			delay = time.Millisecond
+		}
+		m.liveTimer = time.AfterFunc(delay, func() {
+			m.liveMu.Lock()
+			m.liveTimer = nil
+			if m.closedAtomic.Load() || !m.IsOpen() {
+				m.liveMu.Unlock()
+				return
+			}
+			nowTick := time.Now()
+			if m.h != nil && m.h.nowFn != nil {
+				nowTick = m.h.nowFn()
+			}
+			m.lastLiveRefresh = nowTick
+			m.liveMu.Unlock()
+			m.ScheduleRefresh(devtools.RefreshMaskTab)
+		})
+	}
+	m.liveMu.Unlock()
+}
+
+func (m *mountManager) stopLiveTimer() {
+	if m == nil {
+		return
+	}
+	m.liveMu.Lock()
+	if m.liveTimer != nil {
+		m.liveTimer.Stop()
+		m.liveTimer = nil
+	}
+	m.liveMu.Unlock()
+}
+
+func (m *mountManager) syncUpstreamProbeAsync(open bool) {
+	if m == nil || m.h == nil || m.h.bridge == nil || m.closedAtomic.Load() {
+		return
+	}
+	addr := m.h.bridge.upstreamAddr()
+	if !open {
+		m.liveMu.Lock()
+		prevAddr := m.probeEnabledAddr
+		m.probeEnabledAddr = ""
+		m.liveMu.Unlock()
+		if prevAddr == "" || addr == "" {
+			return
+		}
+		m.enqueueAsync(func() {
+			_, _ = m.h.bridge.upstreamCommand("probe mask clear frame,jank,input")
+		}, nil)
+		return
+	}
+	if addr == "" {
+		return
+	}
+	m.liveMu.Lock()
+	already := m.probeEnabledAddr == addr
+	if !already {
+		m.probeEnabledAddr = addr
+	}
+	m.liveMu.Unlock()
+	if already {
+		return
+	}
+	m.enqueueAsync(func() {
+		_, _ = m.h.bridge.upstreamCommand("probe mask add frame,jank,input")
+	}, nil)
 }
 
 func (m *mountManager) runWorker() {
@@ -391,7 +495,11 @@ func (m *mountManager) SetConfig(req ctl.MountConfig) (ctl.MountConfig, error) {
 		m.h.overlay.SetInWindowDrawer(norm.Open && norm.Mode == ctl.MountInWindow, norm)
 	}
 	if norm.Open {
+		m.syncUpstreamProbeAsync(true)
 		m.ScheduleRefresh(devtools.RefreshMaskTab)
+	} else {
+		m.stopLiveTimer()
+		m.syncUpstreamProbeAsync(false)
 	}
 	if m.h != nil && m.h.cfg.Backend != nil {
 		m.h.postMain(func() {
@@ -405,6 +513,7 @@ func (m *mountManager) stopWorker() {
 	if m == nil {
 		return
 	}
+	m.stopLiveTimer()
 	m.mu.Lock()
 	if !m.closed {
 		m.closed = true

@@ -584,3 +584,13 @@ func (s *Store) StatusCounts() (warnings, janks int, overrideActive bool) {
 	s.mu.RUnlock()
 	return warnings, janks, overrideActive
 }
+
+func (s *Store) FrameCount() int {
+	if s == nil {
+		return 0
+	}
+	s.mu.RLock()
+	n := len(s.Frames)
+	s.mu.RUnlock()
+	return n
+}

@@ -149,6 +149,9 @@ func (b *ctlBridge) SetUpstream(addr string) {
 	}
 	b.upMu.Unlock()
 	if changed && b.h != nil && b.h.mount != nil && addr != "" {
+		if b.h.mount.IsOpen() {
+			b.h.mount.syncUpstreamProbeAsync(true)
+		}
 		b.h.mount.ScheduleRefresh(devtools.RefreshMaskAll)
 	}
 	if changed && b.rulesWanted.Load() {
@@ -731,24 +734,77 @@ func (b *ctlBridge) handleL1(_ []string, _ string) (any, error) {
 	return out, nil
 }
 
-func (b *ctlBridge) handleFrames(_ []string, rawArgs string) (any, error) {
-	if !b.hasUpstream() {
-		if b.h != nil {
-			if recents := b.h.recentHostTimings(0); len(recents) > 0 {
-				out := make([]map[string]any, len(recents))
-				for i := range recents {
-					cp := recents[i]
-					out[i] = map[string]any{
-						"Frame":     cp.FrameSeq,
-						"Draws":     cp.HostDraws,
-						"Instances": cp.HostInstances,
-						"host":      &cp,
-					}
-				}
-				return out, nil
+func (b *ctlBridge) hostFallbackFrames(rawArgs string) []map[string]any {
+	if b == nil || b.h == nil {
+		return []map[string]any{}
+	}
+	limit := 240
+	fields := strings.Fields(rawArgs)
+	for i := 0; i < len(fields); i++ {
+		a := fields[i]
+		if val, ok := strings.CutPrefix(a, "--limit="); ok {
+			if v, err := strconv.Atoi(val); err == nil && v > 0 {
+				limit = v
+			}
+		} else if a == "--limit" && i+1 < len(fields) {
+			i++
+			if v, err := strconv.Atoi(fields[i]); err == nil && v > 0 {
+				limit = v
 			}
 		}
-		return []any{}, nil
+	}
+	if b.h.rec != nil {
+		recs := b.h.rec.Recent(nil)
+		if limit > 0 && len(recs) > limit {
+			recs = recs[len(recs)-limit:]
+		}
+		if len(recs) > 0 {
+			out := make([]map[string]any, 0, len(recs))
+			for _, rec := range recs {
+				raw, err := json.Marshal(rec)
+				if err != nil {
+					continue
+				}
+				var m map[string]any
+				if json.Unmarshal(raw, &m) != nil {
+					continue
+				}
+				seq := rec.Seq
+				if seq == 0 {
+					seq = rec.Frame
+				}
+				if seq != 0 {
+					if ht, ok := b.h.lookupHostTiming(seq); ok {
+						cp := ht
+						m["host"] = &cp
+					}
+				}
+				out = append(out, m)
+			}
+			if len(out) > 0 {
+				return out
+			}
+		}
+	}
+	if recents := b.h.recentHostTimings(limit); len(recents) > 0 {
+		out := make([]map[string]any, len(recents))
+		for i := range recents {
+			cp := recents[i]
+			out[i] = map[string]any{
+				"Frame":     cp.FrameSeq,
+				"Draws":     cp.HostDraws,
+				"Instances": cp.HostInstances,
+				"host":      &cp,
+			}
+		}
+		return out
+	}
+	return []map[string]any{}
+}
+
+func (b *ctlBridge) handleFrames(_ []string, rawArgs string) (any, error) {
+	if !b.hasUpstream() {
+		return b.hostFallbackFrames(rawArgs), nil
 	}
 	cmd := "frames"
 	if s := strings.TrimSpace(rawArgs); s != "" {
@@ -756,9 +812,15 @@ func (b *ctlBridge) handleFrames(_ []string, rawArgs string) (any, error) {
 	}
 	resp, err := b.upstreamCommand(cmd)
 	if err != nil {
+		if fb := b.hostFallbackFrames(rawArgs); len(fb) > 0 {
+			return fb, nil
+		}
 		return nil, err
 	}
 	if !resp.OK {
+		if fb := b.hostFallbackFrames(rawArgs); len(fb) > 0 {
+			return fb, nil
+		}
 		if resp.Error != "" {
 			return nil, errors.New(resp.Error)
 		}
@@ -767,6 +829,9 @@ func (b *ctlBridge) handleFrames(_ []string, rawArgs string) (any, error) {
 	var items []map[string]any
 	if err := json.Unmarshal(resp.Data, &items); err != nil {
 		return json.RawMessage(resp.Data), nil
+	}
+	if len(items) == 0 {
+		return b.hostFallbackFrames(rawArgs), nil
 	}
 	if b.h != nil {
 		for i := range items {

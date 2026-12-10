@@ -8,6 +8,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/ekesti/etch/gfx/gpu"
 	"github.com/ekesti/etch/internal/devhost/proto"
 	"github.com/ekesti/etch/internal/os/driver"
 	"github.com/ekesti/etch/sys/transfer"
@@ -307,6 +308,9 @@ func (h *Host) handleCreateWindow(cc *clientConn, cw proto.CreateWindow) {
 		h.winCreated = true
 		m := snapshotMetrics(w, opts)
 		h.winMetrics[winID] = m
+		if winID == 1 && h.mount != nil && h.mount.IsOpen() {
+			h.mount.applyEffectiveOnMain(h.mount.Config())
+		}
 		ch <- winRes{winID: winID, metrics: m}
 	})
 
@@ -320,8 +324,8 @@ func (h *Host) handleCreateWindow(cc *clientConn, cw proto.CreateWindow) {
 		_ = cc.sendJSON(proto.MsgWindowCreated, proto.WindowCreated{Error: res.err.Error()})
 		return
 	}
-	if res.reused && cc != nil {
-		cc.reusedStartup.Store(true)
+	if cc != nil {
+		cc.reusedStartup.Store(res.reused)
 	}
 	_ = cc.sendJSON(proto.MsgWindowCreated, proto.WindowCreated{
 		WinID:   res.winID,
@@ -886,9 +890,30 @@ func (wh *hostWindowHandler) ShouldClose() bool {
 	return true
 }
 func (wh *hostWindowHandler) Closed() {
-	if wh.winID == 1 && wh.h.mount != nil {
-		wh.h.mount.OnParentClosed()
+	if wh.winID == 1 {
+		if wh.h.mount != nil {
+			wh.h.mount.OnParentClosed()
+		}
+		// Tear down the primary window's GPU renderer before its native surface/CAMetalLayer
+		// is gone so reopening a window (e.g. macOS Dock click) binds a fresh renderer instead
+		// of rendering into a freed layer.
+		if wh.h.renderer != nil {
+			wh.h.renderer.Destroy()
+			wh.h.renderer = nil
+		}
+		wh.h.lastW = 0
+		wh.h.lastH = 0
+		wh.h.lastScale = 0
+		wh.h.firstSent = false
+		wh.h.lastOverlayDesc = gpu.ExternalTextureDesc{}
+		wh.h.lastCompAppItems = 0
+		wh.h.lastCompOverlayID = 0
+		wh.h.lastRenderedComposite = false
+		if wh.h.hasAppFrame.Load() {
+			wh.h.needReset.Store(true)
+		}
 	}
+	wh.h.setWinTextInput(wh.winID, false)
 	delete(wh.h.wins, wh.winID)
 	delete(wh.h.winMetrics, wh.winID)
 	wh.h.forwardWindowEvent(wh.winID, proto.WinEvClosed)

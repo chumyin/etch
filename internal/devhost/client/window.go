@@ -467,6 +467,19 @@ func (w *remoteWindow) handleWindowEvent(ev proto.WindowEvent) {
 			})
 		}
 	case proto.WinEvClosed:
+		w.mu.Lock()
+		w.closed = true
+		w.mu.Unlock()
+		if w.b != nil {
+			w.b.winMu.Lock()
+			if w.b.wins[w.id] == w {
+				delete(w.b.wins, w.id)
+			}
+			if w.b.single == w {
+				w.b.single = nil
+			}
+			w.b.winMu.Unlock()
+		}
 		w.h.Closed()
 	case proto.WinEvFocused:
 		w.h.Focused()

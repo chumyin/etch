@@ -246,6 +246,9 @@ func (h *Host) processStagedFrameOnMain(cc *clientConn, ready proto.FrameReady, 
 	if h.ctlSrv != nil {
 		h.ctlSrv.NotifyHostFrame()
 	}
+	if h.mount != nil {
+		h.mount.OnAppFrame()
+	}
 
 	ack := proto.FrameAck{
 		WinID:           ready.WinID,

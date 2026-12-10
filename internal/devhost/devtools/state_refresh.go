@@ -123,8 +123,13 @@ func (s *Store) refreshForTabData(tab TabID) (nextIdx int, updateIdx bool, err e
 		if lerr := s.refreshAuditLayoutData(); lerr != nil && err == nil {
 			err = lerr
 		}
-		if s.ActiveLens != nil && s.ActiveLens.Peek() == LensL0 {
-			_ = s.refreshCapturesAndDump()
+		if s.ActiveLens != nil {
+			switch s.ActiveLens.Peek() {
+			case LensL0:
+				_ = s.refreshCapturesAndDump()
+			case LensL1:
+				_ = s.refreshL1Data()
+			}
 		}
 		if len(s.Tokens.Colors) == 0 && len(s.Tokens.Floats) == 0 {
 			var toks TokenSnapshot
