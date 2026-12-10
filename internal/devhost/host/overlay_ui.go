@@ -4,6 +4,7 @@ import (
 	"math"
 	"strings"
 
+	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/internal/devhost/devtools"
 	"github.com/ekesti/etch/kit/control"
 	kitfocus "github.com/ekesti/etch/kit/focus"
@@ -82,8 +83,9 @@ func (o *Overlay) renderRoot(c *ui.Ctx) {
 
 		// Lavender Canvas Inspector (0 primitives when drawer closed and picker off).
 		if st != nil {
+			appVP := inWindowAppViewport(snap)
 			ui.Key(c, "canvas-inspector", func() {
-				renderCanvasInspector(c, st, snap.vpW, snap.vpH, snap.pickerActive, snap.devToolsOpen)
+				renderCanvasInspector(c, st, snap.vpW, snap.vpH, appVP, snap.pickerActive, snap.devToolsOpen)
 			})
 		}
 
@@ -136,6 +138,47 @@ func clampInWindowExtent(req, vp float32) float32 {
 	}
 	minExt := min(float32(220), maxExt)
 	return min(max(req, minExt), maxExt)
+}
+
+func inWindowAppViewport(snap overlayRenderSnap) geom.RectF {
+	full := geom.RectF{X: 0, Y: 0, W: float64(snap.vpW), H: float64(snap.vpH)}
+	if !snap.inWindowOpen || snap.mode == OverlayError || snap.vpW <= 0 || snap.vpH <= 0 {
+		return full
+	}
+	edge := strings.ToLower(strings.TrimSpace(snap.inWindowEdge))
+	if edge == "" {
+		edge = "bottom"
+	}
+	switch edge {
+	case "right":
+		reqW := float32(snap.inWindowW)
+		if reqW <= 0 {
+			reqW = 420
+		}
+		dw := clampInWindowExtent(reqW, snap.vpW)
+		return geom.RectF{X: 0, Y: 0, W: float64(max(snap.vpW-dw, 0)), H: float64(snap.vpH)}
+	case "left":
+		reqW := float32(snap.inWindowW)
+		if reqW <= 0 {
+			reqW = 420
+		}
+		dw := clampInWindowExtent(reqW, snap.vpW)
+		return geom.RectF{X: float64(dw), Y: 0, W: float64(max(snap.vpW-dw, 0)), H: float64(snap.vpH)}
+	case "top":
+		reqH := float32(snap.inWindowH)
+		if reqH <= 0 {
+			reqH = 280
+		}
+		dh := clampInWindowExtent(reqH, snap.vpH)
+		return geom.RectF{X: 0, Y: float64(dh), W: float64(snap.vpW), H: float64(max(snap.vpH-dh, 0))}
+	default:
+		reqH := float32(snap.inWindowH)
+		if reqH <= 0 {
+			reqH = 280
+		}
+		dh := clampInWindowExtent(reqH, snap.vpH)
+		return geom.RectF{X: 0, Y: 0, W: float64(snap.vpW), H: float64(max(snap.vpH-dh, 0))}
+	}
 }
 
 func (o *Overlay) renderInWindowDrawer(c *ui.Ctx, st *devtools.Store, snap overlayRenderSnap) {

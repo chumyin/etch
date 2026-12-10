@@ -2,13 +2,16 @@ package ui
 
 import (
 	"context"
+	"math"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/rt"
 	"github.com/ekesti/etch/rt/probe"
 	"github.com/ekesti/etch/rt/probe/ctl"
+	"github.com/ekesti/etch/sys/input"
 )
 
 func TestUIDevCtlAndOverrides(t *testing.T) {
@@ -224,3 +227,127 @@ func TestUIDevZeroOverheadOffPathAndCtlRace(t *testing.T) {
 }
 
 func strPtr(s string) *string { return &s }
+
+func assertRectClose(t *testing.T, label string, got, want geom.RectF, eps float64) {
+	t.Helper()
+	if math.Abs(got.X-want.X) > eps || math.Abs(got.Y-want.Y) > eps ||
+		math.Abs(got.W-want.W) > eps || math.Abs(got.H-want.H) > eps {
+		t.Fatalf("%s = %+v, want %+v (eps=%v)", label, got, want, eps)
+	}
+}
+
+func TestDevTreeSnapshotVisibleRectAndTransformBounds(t *testing.T) {
+	sr, err := rt.NewOffscreenRenderer("software", 800, 600, 1)
+	if err != nil {
+		t.Fatalf("NewOffscreenRenderer: %v", err)
+	}
+	defer sr.Destroy()
+
+	scrollSt := NewScrollState()
+
+	rootFn := func(c *Ctx) {
+		Box(c).W(Px(800)).H(Px(600)).Body(func() {
+			// 1. Element positioned far from origin where X >= W && Y >= H.
+			Box(c).Float().Pos(400, 300).W(Px(80)).H(Px(24)).Bg(Hex(0x336699)).TestID("offset-btn")
+
+			// 2. Element inside a bordered ClipRect container (partially clipped + completely clipped sibling).
+			Box(c).Float().Pos(100, 80).W(Px(120)).H(Px(60)).Border(Stroke(2, Hex(0xffffff))).Clip(ClipRect).Body(func() {
+				Box(c).Float().Pos(10, 40).W(Px(80)).H(Px(50)).Bg(Hex(0x4488aa)).TestID("clipped-partial")
+				Box(c).Float().Pos(10, 90).W(Px(80)).H(Px(30)).Bg(Hex(0xaa4444)).TestID("clipped-offscreen")
+			})
+
+			// 3. Scrollable container with child that moves under pure-L1 scroll.
+			Col(c).Float().Pos(20, 200).W(Px(160)).H(Px(80)).Scroll(ScrollOpts{State: scrollSt}).Border(Stroke(1, Hex(0x555555))).TestID("scroll-host").Body(func() {
+				Box(c).W(Px(140)).H(Px(60)).Bg(Hex(0x223344)).TestID("scroll-item-0")
+				Box(c).W(Px(140)).H(Px(60)).Bg(Hex(0x334455)).TestID("scroll-item-1")
+				Box(c).W(Px(140)).H(Px(60)).Bg(Hex(0x445566)).TestID("scroll-item-2")
+			})
+
+			// 4. Non-interactive/non-accessible nodes with Translate and Scale inside a hit-tested ancestor.
+			Box(c).Float().Pos(300, 100).W(Px(200)).H(Px(120)).OnClick(func(*InputEvent) {}).Body(func() {
+				Box(c).Float().Pos(20, 10).W(Px(50)).H(Px(20)).Translate(35, 15).Bg(Hex(0x22aa66)).TestID("xf-translate")
+				Box(c).Float().Pos(10, 40).W(Px(40)).H(Px(20)).Scale(2).TransformOrigin(0.5, 0.5).Bg(Hex(0xaa6622)).TestID("xf-scale")
+			})
+		})
+	}
+
+	v := NewHeadlessView(sr, 800, 600, 1, rootFn, ViewOptions{})
+	defer v.Detach()
+	v.Dev().SetDiagnostics(true)
+	v.RebuildFrame()
+	if _, err := v.StepFrame(16*time.Millisecond, 16*time.Millisecond); err != nil {
+		t.Fatalf("StepFrame 1: %v", err)
+	}
+
+	findNode := func(testID string) DevNodeInfo {
+		t.Helper()
+		for _, n := range v.Dev().TreeSnapshot() {
+			if n.TestID == testID {
+				return n
+			}
+		}
+		t.Fatalf("node %q not found in TreeSnapshot", testID)
+		return DevNodeInfo{}
+	}
+
+	// 1. Surface-space VisibleRect for (400, 300, 80, 24) where X >= W && Y >= H.
+	btn := findNode("offset-btn")
+	wantBtn := geom.RectF{X: 400, Y: 300, W: 80, H: 24}
+	assertRectClose(t, "offset-btn.Bounds", btn.Bounds, wantBtn, 0.5)
+	assertRectClose(t, "offset-btn.ScreenBounds", btn.ScreenBounds, wantBtn, 0.5)
+	assertRectClose(t, "offset-btn.VisibleRect", btn.VisibleRect, wantBtn, 0.5)
+
+	// 2. Bordered ClipRect parent at (100, 80, 120, 60) with 2px border -> clip rect (102, 82, 116, 56), bottom=138.
+	part := findNode("clipped-partial")
+	// Child at parent + (10, 40) = (110, 120, 80, 50) -> clipped bottom at 138 -> H = 18.
+	assertRectClose(t, "clipped-partial.ScreenBounds", part.ScreenBounds, geom.RectF{X: 110, Y: 120, W: 80, H: 50}, 0.5)
+	assertRectClose(t, "clipped-partial.VisibleRect", part.VisibleRect, geom.RectF{X: 110, Y: 120, W: 80, H: 18}, 0.5)
+
+	off := findNode("clipped-offscreen")
+	assertRectClose(t, "clipped-offscreen.VisibleRect", off.VisibleRect, geom.RectF{}, 0.01)
+
+	// 3. Scrollable container at (20, 200, 160, 80) with 1px border -> clip rect (21, 201, 158, 78).
+	item1Before := findNode("scroll-item-1")
+	assertRectClose(t, "scroll-item-1.Bounds before scroll", item1Before.Bounds, geom.RectF{X: 21, Y: 261, W: 140, H: 60}, 1.5)
+	if item1Before.VisibleRect.H >= 59 || item1Before.VisibleRect.H <= 0 {
+		t.Fatalf("expected scroll-item-1 partially clipped before scroll, got VisibleRect=%+v", item1Before.VisibleRect)
+	}
+
+	// Scroll down via pointer wheel (L1 ChannelBank scroll) and verify live surface bounds + VisibleRect shift up.
+	v.DispatchEvent(input.SurfaceEvent{
+		Kind:        input.PointerScroll,
+		X:           100,
+		Y:           240,
+		DY:          40,
+		Precise:     true,
+		ScrollPhase: input.ScrollPhaseChanged,
+		Timestamp:   32 * time.Millisecond,
+	})
+	if _, err := v.StepFrame(16*time.Millisecond, 48*time.Millisecond); err != nil {
+		t.Fatalf("StepFrame after scroll: %v", err)
+	}
+	item1After := findNode("scroll-item-1")
+	if item1After.ScreenBounds.Y >= item1Before.ScreenBounds.Y-10 {
+		t.Fatalf("expected scroll-item-1 ScreenBounds.Y to shift up after L1 scroll: before=%+v after=%+v", item1Before.ScreenBounds, item1After.ScreenBounds)
+	}
+	if item1After.VisibleRect.H <= item1Before.VisibleRect.H+10 {
+		t.Fatalf("expected scroll-item-1 VisibleRect.H to grow after scrolling into view: before=%+v after=%+v", item1Before.VisibleRect, item1After.VisibleRect)
+	}
+	if item1After.VisibleRect.Y < 200 || item1After.VisibleRect.Y+item1After.VisibleRect.H > 280 {
+		t.Fatalf("expected scroll-item-1 VisibleRect within scroll container [200..280], got %+v", item1After.VisibleRect)
+	}
+
+	// 4. Non-interactive Translate and Scale nodes inside a hit-tested ancestor must NOT be shadowed.
+	// Parent at (300, 100):
+	// xf-translate layout at (320, 110, 50, 20) + Translate(35, 15) => (355, 125, 50, 20).
+	xfT := findNode("xf-translate")
+	wantT := geom.RectF{X: 355, Y: 125, W: 50, H: 20}
+	assertRectClose(t, "xf-translate.ScreenBounds", xfT.ScreenBounds, wantT, 0.5)
+	assertRectClose(t, "xf-translate.VisibleRect", xfT.VisibleRect, wantT, 0.5)
+
+	// xf-scale layout at (310, 140, 40, 20), origin=(0.5, 0.5) => center (330, 150), Scale(2) => (290, 130, 80, 40).
+	xfS := findNode("xf-scale")
+	wantS := geom.RectF{X: 290, Y: 130, W: 80, H: 40}
+	assertRectClose(t, "xf-scale.ScreenBounds", xfS.ScreenBounds, wantS, 0.5)
+	assertRectClose(t, "xf-scale.VisibleRect", xfS.VisibleRect, wantS, 0.5)
+}

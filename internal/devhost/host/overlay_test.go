@@ -10,6 +10,7 @@ import (
 	"github.com/ekesti/etch/gfx/scene"
 	"github.com/ekesti/etch/internal/devhost/devtools"
 	"github.com/ekesti/etch/internal/os/driver"
+	"github.com/ekesti/etch/rt"
 	"github.com/ekesti/etch/rt/probe/ctl"
 	"github.com/ekesti/etch/sys/input"
 	"github.com/ekesti/etch/ui"
@@ -280,4 +281,140 @@ func TestHostTripleBufferOverlayDamageRingRespectsBufferAge(t *testing.T) {
 		t.Fatalf("expected only most recent frame r2 for BufferAge=1, got %+v", dst1)
 	}
 	_ = sc
+}
+
+func countNonZeroAlphaInRect(pix []byte, stride, w, h int, rx0, ry0, rx1, ry1 int) int {
+	if rx0 < 0 {
+		rx0 = 0
+	}
+	if ry0 < 0 {
+		ry0 = 0
+	}
+	if rx1 > w {
+		rx1 = w
+	}
+	if ry1 > h {
+		ry1 = h
+	}
+	n := 0
+	for y := ry0; y < ry1; y++ {
+		row := y * stride
+		for x := rx0; x < rx1; x++ {
+			if pix[row+x*4+3] != 0 {
+				n++
+			}
+		}
+	}
+	return n
+}
+
+func TestOverlayInspectorHighlightVisibleAtOffsetWhereXGeWAndYGeH(t *testing.T) {
+	t.Parallel()
+	// Build a real ui.View with a target element at (400, 300, 80, 24) where X >= W && Y >= H.
+	sr, err := rt.NewOffscreenRenderer("software", 640, 480, 1)
+	if err != nil {
+		t.Fatalf("NewOffscreenRenderer: %v", err)
+	}
+	defer sr.Destroy()
+
+	appView := ui.NewHeadlessView(sr, 640, 480, 1, func(c *ui.Ctx) {
+		ui.Box(c).W(ui.Px(640)).H(ui.Px(480)).Body(func() {
+			ui.Box(c).Float().Pos(400, 300).W(ui.Px(80)).H(ui.Px(24)).Bg(ui.Hex(0x336699)).TestID("far-target")
+		})
+	}, ui.ViewOptions{})
+	defer appView.Detach()
+	appView.Dev().SetDiagnostics(true)
+	appView.RebuildFrame()
+	if _, err := appView.StepFrame(16*time.Millisecond, 16*time.Millisecond); err != nil {
+		t.Fatalf("app StepFrame: %v", err)
+	}
+
+	snap := appView.Dev().TreeSnapshot()
+	var target ui.DevNodeInfo
+	for _, n := range snap {
+		if n.TestID == "far-target" {
+			target = n
+			break
+		}
+	}
+	if target.ID == 0 {
+		t.Fatal("far-target missing from TreeSnapshot")
+	}
+	if target.VisibleRect.X < 399 || target.VisibleRect.Y < 299 || target.VisibleRect.W < 79 || target.VisibleRect.H < 23 {
+		t.Fatalf("expected surface-space VisibleRect at (400,300,80,24), got %+v", target.VisibleRect)
+	}
+
+	now := time.Unix(1700000000, 0)
+	ov := NewOverlay(func() time.Time { return now })
+	defer ov.Destroy()
+
+	st := devtools.NewStore(&stubDevClient{})
+	st.Nodes = snap
+	st.NodeByID = make(map[uint64]ui.DevNodeInfo, len(snap))
+	for _, n := range snap {
+		st.NodeByID[uint64(n.ID)] = n
+	}
+	st.HoveredNodeID.Set(uint64(target.ID))
+
+	ov.SetStore(st)
+	ov.SetAlwaysShowPill(false)
+	ov.SetDevToolsOpen(true)
+
+	if !ov.Render(640, 480, 1, false, now) {
+		t.Fatal("expected Overlay.Render to succeed")
+	}
+
+	// Verify tooltip HUD is present.
+	hasHUD := false
+	for _, n := range ov.view.Dev().TreeSnapshot() {
+		if n.TestID == "dev-inspector-hud" {
+			hasHUD = true
+			break
+		}
+	}
+	if !hasHUD {
+		t.Fatal("expected dev-inspector-hud tooltip alongside highlight boundary")
+	}
+
+	// Verify actual rendered software pixels inside the highlight boundary at (400, 300, 80, 24)!
+	pix, stride, w, h, ok := ov.ReadbackPixels(nil)
+	if !ok || w != 640 || h != 480 {
+		t.Fatalf("ReadbackPixels failed: ok=%v %dx%d", ok, w, h)
+	}
+	borderTopPx := countNonZeroAlphaInRect(pix, stride, w, h, 400, 300, 480, 302)
+	interiorPx := countNonZeroAlphaInRect(pix, stride, w, h, 405, 305, 475, 319)
+	if borderTopPx == 0 || interiorPx == 0 {
+		t.Fatalf("expected non-zero highlight boundary & fill pixels at (400,300,80,24), got borderTop=%d interior=%d", borderTopPx, interiorPx)
+	}
+
+	// Verify legacy unset VisibleRect (empty while Bounds inside viewport) still draws highlight pixels.
+	legacy := target
+	legacy.VisibleRect = geom.RectF{}
+	st.NodeByID[uint64(legacy.ID)] = legacy
+	st.HoveredNodeID.Set(0)
+	st.HoveredNodeID.Set(uint64(legacy.ID))
+	if !ov.Render(640, 480, 1, false, now.Add(16*time.Millisecond)) {
+		t.Fatal("expected Overlay.Render to succeed for legacy unset VisibleRect")
+	}
+	pix2, stride2, w2, h2, ok2 := ov.ReadbackPixels(nil)
+	if !ok2 {
+		t.Fatal("ReadbackPixels failed for legacy unset VisibleRect")
+	}
+	if got := countNonZeroAlphaInRect(pix2, stride2, w2, h2, 400, 300, 480, 324); got == 0 {
+		t.Fatal("expected non-zero highlight pixels when legacy VisibleRect is empty")
+	}
+
+	// Verify In-Window DevTools drawer occlusion consistency:
+	// Bottom drawer of height 240 on 640x480 covers y=[240..480], completely occluding target at y=[300..324].
+	// Neither a stray tooltip nor a highlight should float on top of the drawer for an occluded node.
+	st.NodeByID[uint64(target.ID)] = target
+	ov.SetInWindowDrawer(true, ctl.MountConfig{Open: true, Mode: ctl.MountInWindow, Edge: "bottom", Height: 240})
+	if !ov.Render(640, 480, 1, false, now.Add(32*time.Millisecond)) {
+		t.Fatal("expected Overlay.Render with In-Window drawer to succeed")
+	}
+	for _, n := range ov.view.Dev().TreeSnapshot() {
+		if n.TestID == "dev-inspector-hud" {
+			t.Fatalf("expected dev-inspector-hud hidden when hovered node is completely behind In-Window drawer, got %+v", n.Bounds)
+		}
+	}
 }

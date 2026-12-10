@@ -169,8 +169,36 @@ func resolveInspectorNodeBounds(n ui.DevNodeInfo) geom.RectF {
 	return n.Bounds
 }
 
-func renderCanvasInspector(c *ui.Ctx, st *devtools.Store, vpW, vpH float32, pickerActive, devToolsOpen bool) {
+func resolveInspectorClip(node ui.DevNodeInfo, bounds, clipVP geom.RectF) (clipRect geom.RectF, useClip bool, visible bool) {
+	if bounds.W <= 0 || bounds.H <= 0 {
+		return geom.RectF{}, false, false
+	}
+	vpInter := intersectInspectorRect(bounds, clipVP)
+	if vpInter.W <= 0 || vpInter.H <= 0 {
+		return geom.RectF{}, false, false
+	}
+	if node.VisibleRect.W > 0 && node.VisibleRect.H > 0 {
+		eff := intersectInspectorRect(node.VisibleRect, clipVP)
+		if eff.W <= 0 || eff.H <= 0 {
+			return geom.RectF{}, false, false
+		}
+		if inter := intersectInspectorRect(bounds, eff); inter.W > 0 && inter.H > 0 {
+			return eff, true, true
+		}
+	}
+	return clipVP, true, true
+}
+
+func renderCanvasInspector(c *ui.Ctx, st *devtools.Store, vpW, vpH float32, appVP geom.RectF, pickerActive, devToolsOpen bool) {
 	if c == nil || st == nil || vpW <= 0 || vpH <= 0 {
+		return
+	}
+	fullVP := geom.RectF{X: 0, Y: 0, W: float64(vpW), H: float64(vpH)}
+	clipVP := fullVP
+	if appVP.W > 0 && appVP.H > 0 {
+		clipVP = intersectInspectorRect(fullVP, appVP)
+	}
+	if clipVP.W <= 0 || clipVP.H <= 0 {
 		return
 	}
 	hoveredID := st.HoveredNodeID.Get(c)
@@ -232,10 +260,14 @@ func renderCanvasInspector(c *ui.Ctx, st *devtools.Store, vpW, vpH float32, pick
 	}
 
 	var hovBounds geom.RectF
+	var hovClip geom.RectF
+	var hovUseClip bool
 	var hovChildren []ui.DevNodeInfo
 	if hasHovered {
 		hovBounds = resolveInspectorNodeBounds(hoveredNode)
-		if hovBounds.W <= 0 || hovBounds.H <= 0 {
+		var visible bool
+		hovClip, hovUseClip, visible = resolveInspectorClip(hoveredNode, hovBounds, clipVP)
+		if !visible {
 			hasHovered = false
 		} else if hoveredNode.Gap > 0 {
 			hovChildren = collectLiveInspectorChildren(st, hoveredNode)
@@ -262,39 +294,42 @@ func renderCanvasInspector(c *ui.Ctx, st *devtools.Store, vpW, vpH float32, pick
 		}
 		for i := range pinnedPaint {
 			pf := &pinnedPaint[i]
-			clipped := pf.node.VisibleRect.W > 0 && pf.node.VisibleRect.H > 0
-			if clipped {
-				cv.PushClip(pf.node.VisibleRect)
+			pClip, pUseClip, pVis := resolveInspectorClip(pf.node, pf.bounds, clipVP)
+			if !pVis {
+				continue
+			}
+			if pUseClip {
+				cv.PushClip(pClip)
 			}
 			paintPinnedFlexCanvas(cv, pf.node, pf.bounds, pf.children)
-			if clipped {
+			if pUseClip {
 				cv.PopClip()
 			}
 		}
 		if hasHovered {
-			clipped := hoveredNode.VisibleRect.W > 0 && hoveredNode.VisibleRect.H > 0
-			if clipped {
-				cv.PushClip(hoveredNode.VisibleRect)
+			if hovUseClip {
+				cv.PushClip(hovClip)
 			}
 			paintHoveredNodeCanvas(cv, hoveredNode, hovBounds, hovChildren, issueLabel != "")
-			if clipped {
+			if hovUseClip {
 				cv.PopClip()
 			}
 		}
-		for _, ir := range issueRects {
-			drawCanvasDashedRect(cv, ir, 4, 3, 1.5, colPickerAudit.WithAlpha(0.9))
+		if len(issueRects) > 0 {
+			cv.PushClip(clipVP)
+			for _, ir := range issueRects {
+				drawCanvasDashedRect(cv, ir, 4, 3, 1.5, colPickerAudit.WithAlpha(0.9))
+			}
+			cv.PopClip()
 		}
 	})
 
 	if hasHovered {
-		anchor := hovBounds
-		if hoveredNode.VisibleRect.W > 0 && hoveredNode.VisibleRect.H > 0 {
-			anchor = intersectInspectorRect(hovBounds, hoveredNode.VisibleRect)
-			if anchor.W <= 0 || anchor.H <= 0 {
-				anchor = hovBounds
-			}
+		anchor := intersectInspectorRect(hovBounds, hovClip)
+		if anchor.W <= 0 || anchor.H <= 0 {
+			anchor = hovBounds
 		}
-		renderInspectorHUDCallout(c, hoveredNode, hovBounds, anchor, issueLabel, vpW, vpH)
+		renderInspectorHUDCallout(c, hoveredNode, hovBounds, anchor, issueLabel, clipVP)
 	}
 }
 
@@ -510,21 +545,23 @@ func drawCanvasDashedLine(cv *ui.Canvas, a, b [2]float32, dash, gap, width float
 	}
 }
 
-func renderInspectorHUDCallout(c *ui.Ctx, node ui.DevNodeInfo, bounds, anchor geom.RectF, issueLabel string, vpW, vpH float32) {
+func renderInspectorHUDCallout(c *ui.Ctx, node ui.DevNodeInfo, bounds, anchor geom.RectF, issueLabel string, vp geom.RectF) {
 	hudW := ui.UseState(c, float32(220))
 	hudH := ui.UseState(c, float32(46))
 
 	if anchor.W <= 0 || anchor.H <= 0 {
 		anchor = bounds
 	}
-	hx, hy := computeHUDPosition(anchor, hudW.Get(c), hudH.Get(c), vpW, vpH)
+	hx, hy := computeHUDPositionInRect(anchor, hudW.Get(c), hudH.Get(c), vp)
 
+	// Keep the HUD callout at the same sibling ZOrder as canvasBox (emitted immediately after
+	// canvasBox) so it always sits above the highlight canvas while sharing identical occlusion
+	// rules beneath the In-Window DevTools drawer and status chrome.
 	ui.Col(c).
 		Float().
-		ZOrder(20).
 		Pos(hx, hy).
 		Size(ui.Hug, ui.Hug).
-		MaxW(ui.Px(max(vpW-16, 160))).
+		MaxW(ui.Px(max(float32(vp.W)-16, 160))).
 		Radius(6).
 		PadXY(8, 6).
 		Gap(4).
@@ -611,6 +648,10 @@ func renderInspectorHUDCallout(c *ui.Ctx, node ui.DevNodeInfo, bounds, anchor ge
 }
 
 func computeHUDPosition(elem geom.RectF, hudW, hudH, vpW, vpH float32) (x, y float32) {
+	return computeHUDPositionInRect(elem, hudW, hudH, geom.RectF{W: float64(vpW), H: float64(vpH)})
+}
+
+func computeHUDPositionInRect(elem geom.RectF, hudW, hudH float32, vp geom.RectF) (x, y float32) {
 	const margin = float32(8)
 	if hudW <= 0 {
 		hudW = 200
@@ -618,24 +659,28 @@ func computeHUDPosition(elem geom.RectF, hudW, hudH, vpW, vpH float32) (x, y flo
 	if hudH <= 0 {
 		hudH = 44
 	}
+	minX := float32(vp.X) + margin
+	minY := float32(vp.Y) + margin
+	maxX := max(float32(vp.X+vp.W)-hudW-margin, minX)
+	maxY := max(float32(vp.Y+vp.H)-hudH-margin, minY)
+
 	y = float32(elem.Y) - hudH - margin
-	if y < margin {
+	if y < minY {
 		below := float32(elem.Y+elem.H) + margin
-		if below+hudH <= vpH-margin {
+		if below <= maxY {
 			y = below
-		} else if vpH-hudH-margin >= margin {
-			y = min(max(below, margin), vpH-hudH-margin)
 		} else {
-			y = margin
+			y = min(max(below, minY), maxY)
 		}
+	} else if y > maxY {
+		y = maxY
 	}
 	x = float32(elem.X)
-	maxX := max(vpW-hudW-margin, margin)
 	if x > maxX {
 		x = maxX
 	}
-	if x < margin {
-		x = margin
+	if x < minX {
+		x = minX
 	}
 	return x, y
 }

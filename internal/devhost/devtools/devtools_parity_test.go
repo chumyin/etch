@@ -533,3 +533,47 @@ func TestElementsTreeClickSelectsWithoutHoveringAndHoverClears(t *testing.T) {
 		t.Fatalf("expected selectEvents to include 3, got %v", selectEvents)
 	}
 }
+
+func TestDevTreeSnapshotSurfaceVisibleRectParityInStore(t *testing.T) {
+	sr, err := rt.NewOffscreenRenderer("software", 800, 600, 1)
+	if err != nil {
+		t.Fatalf("NewOffscreenRenderer: %v", err)
+	}
+	defer sr.Destroy()
+
+	view := ui.NewHeadlessView(sr, 800, 600, 1, func(c *ui.Ctx) {
+		ui.Box(c).W(ui.Px(800)).H(ui.Px(600)).Body(func() {
+			ui.Box(c).Float().Pos(400, 300).W(ui.Px(80)).H(ui.Px(24)).Bg(ui.Hex(0x2d6cdf)).TestID("parity-offset-target")
+		})
+	}, ui.ViewOptions{})
+	defer view.Detach()
+	view.Dev().SetDiagnostics(true)
+	view.RebuildFrame()
+	if _, err := view.StepFrame(16*time.Millisecond, 16*time.Millisecond); err != nil {
+		t.Fatalf("StepFrame: %v", err)
+	}
+
+	snap := view.Dev().TreeSnapshot()
+	cli := &mockDevClient{
+		caps: ctl.Capabilities{LiveHost: true},
+		resp: map[string]any{"tree": snap},
+	}
+	st := NewStore(cli)
+	if err := st.RefreshAll(); err != nil {
+		t.Fatalf("RefreshAll: %v", err)
+	}
+
+	var found ui.DevNodeInfo
+	for _, n := range st.Nodes {
+		if n.TestID == "parity-offset-target" {
+			found = n
+			break
+		}
+	}
+	if found.ID == 0 {
+		t.Fatal("parity-offset-target missing from Store after RefreshTree")
+	}
+	if found.VisibleRect.X != 400 || found.VisibleRect.Y != 300 || found.VisibleRect.W != 80 || found.VisibleRect.H != 24 {
+		t.Fatalf("Store DevNodeInfo.VisibleRect = %+v, want surface-space {400, 300, 80, 24}", found.VisibleRect)
+	}
+}
