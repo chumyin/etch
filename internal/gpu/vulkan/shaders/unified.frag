@@ -346,11 +346,12 @@ void main() {
         float outerCov = clamp(0.5 - d * pxPerDIP, 0.0, 1.0);
         if (it.param.x > 0.0) {
             float innerCov = clamp(0.5 - (d + it.param.x) * pxPerDIP, 0.0, 1.0);
-            float ba = (it.color0.w > 0.0) ? it.color0.w : baseColF.w;
-            if (ba <= 0.0) ba = clamp(max(it.param.y, max(it.param.z, it.param.w)), 0.0, 1.0);
+            uint aux = (it.kind >> 24u) & 0xFFu;
+            float ba = (aux != 0u) ? (float(aux) / 255.0) : ((baseColF.w > 0.0) ? baseColF.w : clamp(max(it.param.y, max(it.param.z, it.param.w)), 0.0, 1.0));
             vec4 borderC = vec4(it.param.yzw, ba);
             if ((flags & FLAG_BORDER_DASHED) != 0u) borderC *= step(0.0, sin((p.x + p.y) * 0.45));
-            col = mix(borderC, baseColF, innerCov) * outerCov;
+            vec4 borderOverBg = borderC + baseColF * (1.0 - borderC.a);
+            col = mix(borderOverBg, baseColF, innerCov) * outerCov;
         } else {
             col = baseColF * outerCov;
         }

@@ -361,6 +361,15 @@ static inline float3 oklab_to_linear_srgb(float L, float a, float b) {
         -0.0041960863f * l3 - 0.7034186147f * m3 + 1.7076147010f * s3));
 }
 
+static inline float linear_to_srgb(float c) {
+    c = clamp(c, 0.0f, 1.0f);
+    return (c <= 0.0031308f) ? (c * 12.92f) : (1.055f * pow(c, 1.0f / 2.4f) - 0.055f);
+}
+
+static inline float3 linear_to_srgb3(float3 c) {
+    return float3(linear_to_srgb(c.x), linear_to_srgb(c.y), linear_to_srgb(c.z));
+}
+
 static inline half4 sample_grad_stops(float t, uint stopStart, uint stopCount, bool isOklab,
                                       const device GradientStopGPU* stops) {
     float x = clamp(t, 0.0f, 1.0f);
@@ -378,7 +387,7 @@ static inline half4 sample_grad_stops(float t, uint stopStart, uint stopCount, b
         }
     }
     if (!isOklab) return half4(c);
-    return half4(half3(oklab_to_linear_srgb(c.x, c.y, c.z) * c.w), half(c.w));
+    return half4(half3(linear_to_srgb3(oklab_to_linear_srgb(c.x, c.y, c.z)) * c.w), half(c.w));
 }
 
 static inline half4 eval_brush_gpu(BrushGPU b, float2 px, const device GradientStopGPU* stops) {
@@ -773,10 +782,13 @@ static inline half4 eval_unified_item(uint rawId, float2 fragPosPx,
         half outerCov = saturate(half(0.5f - d * pxPerDIP));
         if (it.param.x > 0.0f) {
             half innerCov = saturate(half(0.5f - (d + it.param.x) * pxPerDIP));
-            float ba = (baseColF.w > 0.0f) ? baseColF.w : clamp(max(it.param.y, max(it.param.z, it.param.w)), 0.0f, 1.0f);
+            uint aux = (it.kind >> 24u) & 0xFFu;
+            float ba = (aux != 0u) ? (float(aux) / 255.0f) : ((baseColF.w > 0.0f) ? baseColF.w : clamp(max(it.param.y, max(it.param.z, it.param.w)), 0.0f, 1.0f));
             half4 borderC = half4(half3(it.param.yzw), half(ba));
             if ((flags & FLAG_BORDER_DASHED) != 0u) borderC *= half(step(0.0f, sin((p.x + p.y) * 0.45f)));
-            col = mix(borderC, half4(baseColF), innerCov) * outerCov;
+            half4 bgC = half4(baseColF);
+            half4 borderOverBg = borderC + bgC * (half(1.0h) - borderC.a);
+            col = mix(borderOverBg, bgC, innerCov) * outerCov;
         } else {
             col = half4(baseColF) * outerCov;
         }

@@ -1215,17 +1215,30 @@ func (v *View) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 		} else if vis.Mask != MaskNone {
 			kind = scene.LayerOpMaskBegin
 		}
+		layerBounds := rect
+		curXF := v.enc.CurrentTransform()
+		if curXF != 0 && ws.snap != nil && int(curXF) < len(ws.snap.Scene.Transforms) && rect.W > 0 && rect.H > 0 {
+			if pr, okP := scene.ProjectRectH(ws.snap.Scene.Transforms[curXF], rect); okP {
+				layerBounds = pr
+			}
+		}
+		initOpacity := vis.Opacity
+		if hasOpCh {
+			initOpacity = clamp01(opVal)
+		} else if !vis.HasOpacity {
+			initOpacity = 1
+		}
 		op := scene.LayerOp{
 			Kind: kind, Blend: vis.Blend, Mask: vis.Mask, ExportOnly: vis.ExportOnly, ExportID: vis.ExportID,
-			EffectPad: uint16(math.Ceil(float64(vis.BlurRadius * 2))), Opacity: vis.Opacity, BlurRadius: vis.BlurRadius, ColorFilter: vis.ColorFilter, Bounds: rect,
-		}
-		if !vis.HasOpacity {
-			op.Opacity = 1
+			EffectPad: uint16(math.Ceil(float64(vis.BlurRadius * 2))), Opacity: initOpacity, BlurRadius: vis.BlurRadius, ColorFilter: vis.ColorFilter, Bounds: layerBounds,
 		}
 		v.enc.PushLayer(op)
-		if hasOpCh && !leafOp && kind != scene.LayerOpExport {
-			if opIdx := v.enc.LastLayerOpIdx(); opIdx >= 0 {
-				v.enc.BindChannel(rt.ChannelBind{TargetKind: rt.TargetLayerOpacity, Channel: opCh, TargetSlot: uint32(opIdx), Bounds: rect, NodeID: uint64(id)})
+		if opIdx := v.enc.LastLayerOpIdx(); opIdx >= 0 {
+			if curXF != 0 && kind != scene.LayerOpExport && rect.W > 0 && rect.H > 0 {
+				v.enc.AddLayerGeo(uint32(opIdx), curXF, rect)
+			}
+			if hasOpCh && !leafOp && kind != scene.LayerOpExport {
+				v.enc.BindChannel(rt.ChannelBind{TargetKind: rt.TargetLayerOpacity, Channel: opCh, TargetSlot: uint32(opIdx), Bounds: layerBounds, NodeID: uint64(id)})
 			}
 		}
 	}
@@ -1285,9 +1298,32 @@ func (v *View) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 		pushedClip = true
 		var clipFlags uint32
 		radii := vis.Radii
+		cx, cy, cw, ch := box.AbsX, box.AbsY, box.Rect[2], box.Rect[3]
+		var bt, br, bb, bl float32
+		if vis.HasBorder {
+			if b, ok := v.borders[id]; ok && b.active() {
+				if b.Sides != ([4]float32{}) {
+					bt, br, bb, bl = max(b.Sides[0], 0), max(b.Sides[1], 0), max(b.Sides[2], 0), max(b.Sides[3], 0)
+				} else if b.Width > 0 {
+					bt, br, bb, bl = b.Width, b.Width, b.Width, b.Width
+				}
+				cx += bl
+				cy += bt
+				cw = max(cw-bl-br, 0)
+				ch = max(ch-bt-bb, 0)
+			}
+		}
 		if hdr.ClipMode == ClipRect || (hdr.ClipMode == ClipNone && st.HasScroll) {
 			radii = [4]float32{}
 		} else {
+			if bl > 0 || bt > 0 || br > 0 || bb > 0 {
+				radii = [4]float32{
+					max(radii[0]-max(bl, bt), 0),
+					max(radii[1]-max(br, bt), 0),
+					max(radii[2]-max(br, bb), 0),
+					max(radii[3]-max(bl, bb), 0),
+				}
+			}
 			if hdr.CornerStyle == CornerContinuous {
 				clipFlags |= uint32(scene.ClipFlagSquircle)
 			} else if hdr.CornerStyle == CornerBevel {
@@ -1297,7 +1333,7 @@ func (v *View) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 				clipFlags |= uint32(scene.ClipFlagUniform)
 			}
 		}
-		v.enc.PushClipRect([4]float32{box.AbsX, box.AbsY, box.Rect[2], box.Rect[3]}, radii, clipFlags)
+		v.enc.PushClipRect([4]float32{cx, cy, cw, ch}, radii, clipFlags)
 	}
 
 	v.emitBoxShadows(id, vis, rect, true)
@@ -1538,38 +1574,48 @@ func (v *View) emitBrushRect(snap *rt.FrameSnapshot, rect geom.RectF, radii [4]f
 func (v *View) emitBrushRectOpacity(snap *rt.FrameSnapshot, rect geom.RectF, radii [4]float32, br Brush, op float32) rt.ItemHandle {
 	stopStart := uint32(len(snap.Scene.GradStops))
 	stopCount := uint32(br.StopCount())
-	for i := range int(stopCount) {
-		st := br.StopAt(i)
-		p := st.Color.Premul()
-		if op < 1 {
-			p[0] *= op
-			p[1] *= op
-			p[2] *= op
-			p[3] *= op
-		}
-		snap.Scene.GradStops = append(snap.Scene.GradStops, scene.GradientStopGPU{Color: p, Offset: st.Offset})
-	}
+	isOklab := br.Space == MixOklab
 	var c0, c1 [4]float32
 	var t0, t1 float32
-	if stopCount > 0 {
-		s0 := br.StopAt(0)
-		c0, t0 = s0.Color.Premul(), s0.Offset
-		if op < 1 {
-			c0[0] *= op
-			c0[1] *= op
-			c0[2] *= op
-			c0[3] *= op
+	for i := range int(stopCount) {
+		st := br.StopAt(i)
+		var enc [4]float32
+		if isOklab {
+			ref := st.Color
+			if ref.A <= 1e-6 {
+				bestDist := math.MaxFloat64
+				for j := range int(stopCount) {
+					cand := br.StopAt(j)
+					if cand.Color.A <= 1e-6 {
+						continue
+					}
+					d := math.Abs(float64(cand.Offset - st.Offset))
+					if d < bestDist {
+						bestDist = d
+						ref = cand.Color
+					}
+				}
+			}
+			if ref.A > 1e-6 {
+				inv := 1.0 / ref.A
+				enc = scene.SRGBToOklabPremul(ref.R*inv, ref.G*inv, ref.B*inv, st.Color.A*op)
+			}
+		} else {
+			enc = st.Color.Premul()
+			if op < 1 {
+				enc[0] *= op
+				enc[1] *= op
+				enc[2] *= op
+				enc[3] *= op
+			}
 		}
-	}
-	if stopCount > 1 {
-		s1 := br.StopAt(int(stopCount - 1))
-		c1, t1 = s1.Color.Premul(), s1.Offset
-		if op < 1 {
-			c1[0] *= op
-			c1[1] *= op
-			c1[2] *= op
-			c1[3] *= op
+		if i == 0 {
+			c0, t0 = enc, st.Offset
 		}
+		if i == int(stopCount-1) {
+			c1, t1 = enc, st.Offset
+		}
+		snap.Scene.GradStops = append(snap.Scene.GradStops, scene.GradientStopGPU{Color: enc, Offset: st.Offset})
 	}
 	spreadAndInterp := uint32(br.Spread)
 	var bKind scene.BrushKind = scene.BrushLinearGradient
@@ -1582,11 +1628,9 @@ func (v *View) emitBrushRectOpacity(snap *rt.FrameSnapshot, rect geom.RectF, rad
 		bKind = scene.BrushConicGradient
 		fl |= scene.FlagGradConic
 	}
-	if br.Space == MixOklab {
+	if isOklab {
 		spreadAndInterp |= scene.BrushFlagInterpOKLab
 		fl |= scene.FlagGradOklab
-	} else {
-		spreadAndInterp |= scene.BrushFlagInterpLinear
 	}
 	rx, ry, rw, rh := float32(rect.X), float32(rect.Y), float32(rect.W), float32(rect.H)
 	p0 := [2]float32{rx + br.P0[0]*rw, ry + br.P0[1]*rh}

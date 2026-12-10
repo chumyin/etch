@@ -104,9 +104,15 @@ func (r *Renderer) drawRect(sc *scene.GPUScene, tgt *renderTarget, it scene.Item
 	}
 	var border [4]float32
 	if bw > 0 {
-		ba := fill[3]
-		if ba <= 0 {
-			ba = clamp01(max(it.Param[1], max(it.Param[2], it.Param[3])))
+		_, _, aux := scene.UnpackItemKind(it.Kind)
+		var ba float32
+		if aux != 0 {
+			ba = float32(aux) / 255.0
+		} else {
+			ba = fill[3]
+			if ba <= 0 {
+				ba = clamp01(max(it.Param[1], max(it.Param[2], it.Param[3])))
+			}
 		}
 		border = [4]float32{it.Param[1], it.Param[2], it.Param[3], ba}
 	}
@@ -131,8 +137,13 @@ func (r *Renderer) drawRect(sc *scene.GPUScene, tgt *renderTarget, it scene.Item
 				if dashed && math.Sin(float64(((lx-cx)+(ly-cy))*0.45)) < 0 {
 					bc = [4]float32{}
 				}
+				invB := 1.0 - bc[3]
+				bOverBg0 := bc[0] + fill[0]*invB
+				bOverBg1 := bc[1] + fill[1]*invB
+				bOverBg2 := bc[2] + fill[2]*invB
+				bOverBg3 := bc[3] + fill[3]*invB
 				invIn := 1.0 - innerCov
-				sr, sg, sb, sa = (bc[0]*invIn+fill[0]*innerCov)*outerCov, (bc[1]*invIn+fill[1]*innerCov)*outerCov, (bc[2]*invIn+fill[2]*innerCov)*outerCov, (bc[3]*invIn+fill[3]*innerCov)*outerCov
+				sr, sg, sb, sa = (bOverBg0*invIn+fill[0]*innerCov)*outerCov, (bOverBg1*invIn+fill[1]*innerCov)*outerCov, (bOverBg2*invIn+fill[2]*innerCov)*outerCov, (bOverBg3*invIn+fill[3]*innerCov)*outerCov
 			}
 			if sr, sg, sb, sa = sr*clipCov, sg*clipCov, sb*clipCov, sa*clipCov; sa > 0 || sr > 0 || sg > 0 || sb > 0 {
 				blendOverPremul(row[(px-ox)*4:], sr, sg, sb, sa)

@@ -7,6 +7,7 @@ import (
 
 	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/gfx/gpu"
+	"github.com/ekesti/etch/gfx/scene"
 	"github.com/ekesti/etch/gfx/svg"
 	"github.com/ekesti/etch/gfx/text"
 	"github.com/ekesti/etch/internal/gpu/software"
@@ -234,5 +235,123 @@ func BenchmarkRetainedDrawLeafRequestDraw(b *testing.B) {
 		toggle.Store(i&1 != 0)
 		drawRef.RequestDraw()
 		_, _ = v.StepFrame(16*time.Millisecond, time.Duration(i+2)*16*time.Millisecond)
+	}
+}
+
+func TestRoundedClipBorderCornerPreservationAndSrcOver(t *testing.T) {
+	sr := software.NewRenderer(80, 80, 1)
+	defer sr.Destroy()
+
+	v := NewHeadlessView(sr, 80, 80, 1, func(c *Ctx) {
+		Box(c).Size(Px(80), Px(80)).Bg(RGBA(0, 0, 0, 1)).Body(func() {
+			Box(c).Pos(10, 10).Size(Px(60), Px(60)).
+				Radius(14).
+				Clip(ClipRounded).
+				Bg(RGBA(0, 0, 1, 1)).
+				Border(Stroke(2, RGBA(1, 0, 0, 0.5))).
+				Body(func() {
+					// Child fills content bounds; must be clipped inside the rounded border
+					// so corners stay background black and border composites SrcOver blue.
+					Box(c).Size(Pct(1), Pct(1)).Bg(RGBA(0, 1, 0, 1))
+				})
+		})
+	}, ViewOptions{DisableTasks: true})
+	defer v.Detach()
+
+	if _, err := v.StepFrame(16*time.Millisecond, 16*time.Millisecond); err != nil {
+		t.Fatalf("StepFrame: %v", err)
+	}
+
+	var pixBuf []byte
+	w, h, rgba := gpu.ReadbackPixels(sr, 80, 80, &pixBuf)
+	if w != 80 || h != 80 || len(rgba) != 80*80*4 {
+		t.Fatalf("unexpected readback %dx%d len=%d", w, h, len(rgba))
+	}
+	pxAt := func(x, y int) [4]uint8 {
+		off := (y*80 + x) * 4
+		return [4]uint8{rgba[off], rgba[off+1], rgba[off+2], rgba[off+3]}
+	}
+
+	// Outer corner (11,11) lies outside radius 14 and must remain canvas black, not green.
+	if p := pxAt(11, 11); p[1] > 10 || p[0] > 10 {
+		t.Fatalf("outer rounded corner (11,11) leaked child/border fill: %v", p)
+	}
+	// Top border midpoint (40,11): translucent red (0.5) SrcOver card blue (1.0), not opaque red and not overwritten by green.
+	if p := pxAt(40, 11); p[0] < 100 || p[0] > 160 || p[2] < 100 || p[2] > 160 || p[1] > 20 {
+		t.Fatalf("top translucent border (40,11) = %v, expected SrcOver blend of red@0.5 over blue", p)
+	}
+	// Center (40,40): pure child green inside the rounded clip.
+	if p := pxAt(40, 40); p[1] < 245 || p[0] > 10 || p[2] > 10 {
+		t.Fatalf("center interior (40,40) = %v, expected solid green", p)
+	}
+}
+
+func TestTransformedLayerOpacityAndRebase(t *testing.T) {
+	sr := software.NewRenderer(120, 200, 1)
+	defer sr.Destroy()
+
+	opState := NewState[float32](1.0)
+	prefixH := NewState[float32](24)
+
+	v := NewHeadlessView(sr, 120, 200, 1, func(c *Ctx) {
+		opVal := StateFloat(c, opState)
+		ph := prefixH.Get(c)
+		Box(c).Size(Px(120), Px(200)).Bg(RGBA(0, 0, 0, 1)).Body(func() {
+			// Prefix keyed segment creates a prior LayerOp when needed so seg2 gets layerOpOff > 0.
+			Key(c, "prefix", func() {
+				Box(c).Size(Px(40), Px(ph)).Opacity(0.9).Bg(RGBA(0.2, 0.2, 0.2, 1))
+			})
+			Key(c, "shifted", func() {
+				Box(c).Float().Pos(0, 0).Size(Px(40), Px(30)).
+					TranslateY(100).
+					BindOpacity(opVal).
+					Body(func() {
+						Box(c).Size(Pct(1), Pct(1)).Bg(RGBA(1, 1, 1, 1))
+					})
+			})
+		})
+	}, ViewOptions{DisableTasks: true})
+	defer v.Detach()
+
+	if _, err := v.StepFrame(16*time.Millisecond, 16*time.Millisecond); err != nil {
+		t.Fatalf("StepFrame initial: %v", err)
+	}
+
+	sc := v.Surface().WorkScene()
+	var shiftedOp *scene.LayerOp
+	for i := range sc.LayerOps {
+		op := &sc.LayerOps[i]
+		if op.Kind == scene.LayerOpPush && op.Bounds.Y >= 95 && op.Bounds.Y <= 105 {
+			shiftedOp = op
+			break
+		}
+	}
+	if shiftedOp == nil {
+		t.Fatalf("expected transformed LayerOp near Y=100, got LayerOps=%+v", sc.LayerOps)
+	}
+	if shiftedOp.Opacity < 0.99 {
+		t.Fatalf("initial LayerOp.Opacity = %v, want 1.0", shiftedOp.Opacity)
+	}
+
+	// Update bound opacity via channel mutation + step frame; verify layer opacity + pixel brightness update at (20,115).
+	opState.Set(0.5)
+	if _, err := v.StepFrame(16*time.Millisecond, 32*time.Millisecond); err != nil {
+		t.Fatalf("StepFrame opacity update: %v", err)
+	}
+	var pixBuf []byte
+	_, _, rgba := gpu.ReadbackPixels(sr, 120, 200, &pixBuf)
+	off := (115*120 + 20) * 4
+	if rgba[off] < 100 || rgba[off] > 165 {
+		t.Fatalf("pixel (20,115) = %v, expected ~50%% white (~128) after BindOpacity(0.5) under TranslateY(100)", rgba[off:off+4])
+	}
+	// Prefix segment change triggers partial re-emit & TargetLayerOpacity rebase onto shifted segment.
+	prefixH.Set(32)
+	opState.Set(0.25)
+	if _, err := v.StepFrame(16*time.Millisecond, 48*time.Millisecond); err != nil {
+		t.Fatalf("StepFrame rebase: %v", err)
+	}
+	_, _, rgba = gpu.ReadbackPixels(sr, 120, 200, &pixBuf)
+	if rgba[off] < 40 || rgba[off] > 95 {
+		t.Fatalf("pixel (20,115) after rebase = %v, expected ~25%% white (~64)", rgba[off:off+4])
 	}
 }

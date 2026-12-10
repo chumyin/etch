@@ -132,8 +132,9 @@ type SegmentMark struct {
 	HitStart     int
 	DropStart    int
 	BindStart    int
-	AccessStart  int
-	VPStart      int
+	AccessStart   int
+	LayerGeoStart int
+	VPStart       int
 	CompStart    int
 	OvStart      int
 	DrvStart     int
@@ -167,8 +168,9 @@ func (e *Encoder) MarkSegment() SegmentMark {
 		HitStart:     len(e.snap.Hits),
 		DropStart:    len(e.snap.DropTargets),
 		BindStart:    len(e.snap.ChannelBinds),
-		AccessStart:  len(e.snap.AccessNodes),
-		VPStart:      len(e.snap.Viewports),
+		AccessStart:   len(e.snap.AccessNodes),
+		LayerGeoStart: len(e.snap.LayerGeos),
+		VPStart:       len(e.snap.Viewports),
 		CompStart:    len(sc.CompositorLayers),
 		OvStart:      len(sc.OverlayLayers),
 		DrvStart:     len(e.snap.DriverOverlays),
@@ -228,6 +230,9 @@ func (e *Encoder) FinishSegment(m SegmentMark, id SegmentID, originX, originY fl
 	dst.AccessNodes = append(dst.AccessNodes, snap.AccessNodes[m.AccessStart:]...)
 	if int(m.AccessStart) < len(snap.AccessGeos) {
 		dst.AccessGeos = append(dst.AccessGeos, snap.AccessGeos[m.AccessStart:]...)
+	}
+	if m.LayerGeoStart < len(snap.LayerGeos) {
+		dst.LayerGeos = append(dst.LayerGeos, snap.LayerGeos[m.LayerGeoStart:]...)
 	}
 	dst.Viewports = append(dst.Viewports, snap.Viewports[m.VPStart:]...)
 	dst.CompositorLayers = append(dst.CompositorLayers, sc.CompositorLayers[m.CompStart:]...)
@@ -700,6 +705,9 @@ func (e *Encoder) FillRect(r geom.RectF, radii [4]float32, color [4]float32, par
 // FillRectBorder emits an analytic rounded-rect with optional fused stroke border using the active transform and clip.
 func (e *Encoder) FillRectBorder(r geom.RectF, radii [4]float32, color [4]float32, borderW float32, borderCol [4]float32, paramID scene.ParamID, kind scene.ItemKind, psoBucket uint32) ItemHandle {
 	extra0, flags := PackRadii4(radii)
+	if borderW > 0 && borderCol[3] <= 0 {
+		borderW = 0
+	}
 	if borderW == 0 && extra0 == 0 && kind == scene.KindRect && paramID == 0 && e.snap != nil {
 		if n := len(e.clipMeta); n > 0 && e.curClip >= 0 && e.clipMeta[n-1].axisRect && e.clipMeta[n-1].xfIdx == e.curTransform {
 			cr := e.clipMeta[n-1].rect
@@ -714,12 +722,14 @@ func (e *Encoder) FillRectBorder(r geom.RectF, radii [4]float32, color [4]float3
 	bounds := [4]float32{float32(r.X), float32(r.Y), float32(r.X + r.W), float32(r.Y + r.H)}
 	geom4 := [4]float32{float32(r.X), float32(r.Y), float32(r.W), float32(r.H)}
 	var param [4]float32
+	var aux uint8
 	if borderW > 0 {
 		param = [4]float32{borderW, borderCol[0], borderCol[1], borderCol[2]}
+		aux = uint8(max(1, min(255, int(math.Round(float64(min(max(borderCol[3], 0), 1)*255))))))
 	} else if kind == scene.KindRect && color[3] >= 0.999 && flags&(scene.FlagParamColor|scene.FlagSquircle|scene.FlagBevel) == 0 && e.snap != nil && (e.curTransform == 0 || (int(e.curTransform) < len(e.snap.Scene.Transforms) && e.snap.Scene.Transforms[e.curTransform].IsAxisAligned != 0)) {
 		flags |= scene.FlagOpaqueRect
 	}
-	return e.EmitItem(kind, paramID, 0, scene.PackXFFlags(e.curTransform, flags), geom4, color, param, extra0, bounds, psoBucket)
+	return e.EmitItem(kind, paramID, aux, scene.PackXFFlags(e.curTransform, flags), geom4, color, param, extra0, bounds, psoBucket)
 }
 
 // EmitGlyphRun delegates line-broken 256-glyph chunking to scene.EmitGlyphRunChunks
@@ -809,6 +819,13 @@ func (e *Encoder) BindTransientHover(item ItemHandle, nodeID uint64, nodeGen uin
 func (e *Encoder) AddAnchor(nodeID uint64, localRect geom.RectF, zOrder int32, visible bool) {
 	if e.snap != nil && nodeID != 0 {
 		e.snap.Scene.Anchors = append(e.snap.Scene.Anchors, scene.AnchorDesc{NodeID: nodeID, XFIdx: e.curTransform, ClipIdx: e.curClip, LocalRect: localRect, ZOrder: zOrder, Visible: visible})
+	}
+}
+
+// AddLayerGeo records layout-local bounds and active transform slot for a pushed LayerOp.
+func (e *Encoder) AddLayerGeo(opIdx uint32, xfIdx uint16, local geom.RectF) {
+	if e != nil && e.snap != nil && xfIdx != 0 && local.W > 0 && local.H > 0 {
+		e.snap.LayerGeos = append(e.snap.LayerGeos, LayerGeo{OpIdx: opIdx, XFIdx: xfIdx, Local: local})
 	}
 }
 

@@ -252,7 +252,7 @@ func TestMetalUnifiedPrimitivesAndS4Smoke(t *testing.T) {
 			t.Fatalf("cull=%v clip check failed in=%v out=%v", cull, pIn, pOut)
 		}
 		// Check Oklab gradient center (132, 30) non-black, radial center yellow (180,30), Slug curve (76,86), Image (165,80), NV12 white (200,80).
-		if pGrad := pxAt(buf, W, 132, 30); pGrad[0]+pGrad[1]+pGrad[2] < 80 {
+		if pGrad := pxAt(buf, W, 132, 30); int(pGrad[0])+int(pGrad[1])+int(pGrad[2]) < 80 {
 			t.Fatalf("cull=%v gradient pixel dark: %v", cull, pGrad)
 		}
 		if pCurve := pxAt(buf, W, 76, 86); pCurve[0] < 200 || pCurve[1] < 100 {

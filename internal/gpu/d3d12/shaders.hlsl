@@ -501,6 +501,15 @@ float3 oklab_to_linear_srgb(float L, float a, float b) {
         -0.0041960863 * l3 - 0.7034186147 * m3 + 1.7076147010 * s3));
 }
 
+float linear_to_srgb(float c) {
+    c = saturate(c);
+    return (c <= 0.0031308) ? (c * 12.92) : (1.055 * pow(c, 1.0 / 2.4) - 0.055);
+}
+
+float3 linear_to_srgb3(float3 c) {
+    return float3(linear_to_srgb(c.x), linear_to_srgb(c.y), linear_to_srgb(c.z));
+}
+
 float4 sample_grad_stops(float t, uint stopStart, uint stopCount, bool isOklab,
                          StructuredBuffer<GradientStopGPU> stops) {
     float x = saturate(t);
@@ -518,7 +527,7 @@ float4 sample_grad_stops(float t, uint stopStart, uint stopCount, bool isOklab,
         }
     }
     if (!isOklab) return c;
-    return float4(oklab_to_linear_srgb(c.x, c.y, c.z) * c.w, c.w);
+    return float4(linear_to_srgb3(oklab_to_linear_srgb(c.x, c.y, c.z)) * c.w, c.w);
 }
 
 float4 eval_brush_gpu(BrushGPU b, float2 px, StructuredBuffer<GradientStopGPU> stops) {
@@ -1030,9 +1039,12 @@ float4 ps_unified(VSOut inp) : SV_Target {
         float outerCov = saturate(0.5 - d * pxPerDIP);
         if (it.param.x > 0.0) {
             float innerCov = saturate(0.5 - (d + it.param.x) * pxPerDIP);
-            float4 borderC = float4(it.param.yzw, (it.color0.w > 0.0) ? it.color0.w : baseColF.w);
+            uint aux = (it.kind >> 24u) & 0xFFu;
+            float ba = (aux != 0u) ? (float(aux) / 255.0) : ((baseColF.w > 0.0) ? baseColF.w : saturate(max(it.param.y, max(it.param.z, it.param.w))));
+            float4 borderC = float4(it.param.yzw, ba);
             if ((flags & FLAG_BORDER_DASHED) != 0u) borderC *= step(0.0, sin((p.x + p.y) * 0.45));
-            col = lerp(borderC, baseColF, innerCov) * outerCov;
+            float4 borderOverBg = borderC + baseColF * (1.0 - borderC.a);
+            col = lerp(borderOverBg, baseColF, innerCov) * outerCov;
         } else {
             col = baseColF * outerCov;
         }

@@ -74,6 +74,7 @@ type SegmentDelta struct {
 	ChannelBinds     []ChannelBind
 	AccessNodes      []input.AccessNode
 	AccessGeos       []AccessGeo
+	LayerGeos        []LayerGeo
 	Anchors          []scene.AnchorDesc
 	Viewports        []ViewportWindow
 	CompositorLayers []scene.CompositorLayer
@@ -120,6 +121,7 @@ func (d *SegmentDelta) Reset() {
 	d.ChannelBinds = d.ChannelBinds[:0]
 	d.AccessNodes = d.AccessNodes[:0]
 	d.AccessGeos = d.AccessGeos[:0]
+	d.LayerGeos = d.LayerGeos[:0]
 	d.Anchors = d.Anchors[:0]
 	d.Viewports = d.Viewports[:0]
 	d.CompositorLayers = d.CompositorLayers[:0]
@@ -264,6 +266,7 @@ type storeSeg struct {
 	dropEnd          uint32
 	bindEnd          uint32
 	accessEnd        uint32
+	layerGeoEnd      uint32
 	vpEnd            uint32
 	compEnd          uint32
 	overlayEnd       uint32
@@ -272,6 +275,7 @@ type storeSeg struct {
 
 	// Live pool coordinates in materialized FrameSnapshot / GPUScene.
 	itemStart, itemCap   uint32
+	layerOpOff           uint32
 	glyphStartPool       uint32
 	glyphCap             uint32
 	paramStartPool       uint32
@@ -317,6 +321,7 @@ type storeSeg struct {
 	binds       []ChannelBind
 	access     []input.AccessNode
 	accessGeos []AccessGeo
+	layerGeos  []LayerGeo
 	anchors    []scene.AnchorDesc
 	viewports  []ViewportWindow
 	comps      []scene.CompositorLayer
@@ -362,6 +367,7 @@ func (s *storeSeg) copyFromDelta(d *SegmentDelta) {
 	s.binds = append(s.binds[:0], d.ChannelBinds...)
 	s.access = append(s.access[:0], d.AccessNodes...)
 	s.accessGeos = append(s.accessGeos[:0], d.AccessGeos...)
+	s.layerGeos = append(s.layerGeos[:0], d.LayerGeos...)
 	s.anchors = append(s.anchors[:0], d.Anchors...)
 	s.viewports = append(s.viewports[:0], d.Viewports...)
 	s.comps = append(s.comps[:0], d.CompositorLayers...)
@@ -422,7 +428,7 @@ func (st *SceneStore) allocSeg(id SegmentID) *storeSeg {
 			transforms: seg.transforms[:0], clips: seg.clips[:0], glyphs: seg.glyphs[:0],
 			metrics: seg.metrics[:0], brushes: seg.brushes[:0], gradStops: seg.gradStops[:0],
 			spans: seg.spans[:0], layerOps: seg.layerOps[:0], hits: seg.hits[:0], dropTargets: seg.dropTargets[:0],
-			binds: seg.binds[:0], access: seg.access[:0], accessGeos: seg.accessGeos[:0], anchors: seg.anchors[:0],
+			binds: seg.binds[:0], access: seg.access[:0], accessGeos: seg.accessGeos[:0], layerGeos: seg.layerGeos[:0], anchors: seg.anchors[:0],
 			viewports: seg.viewports[:0], comps: seg.comps[:0], overlays: seg.overlays[:0],
 			drvOv: seg.drvOv[:0], devNodes: seg.devNodes[:0],
 		}
@@ -1184,6 +1190,10 @@ func rebaseSegBind(cb *ChannelBind, seg *storeSeg) {
 		if cb.TargetSlot != 0 && len(seg.params) > 0 {
 			cb.TargetSlot = seg.paramStartPool + (cb.TargetSlot - seg.paramStart)
 		}
+	case TargetLayerOpacity:
+		if len(seg.layerOps) > 0 {
+			cb.TargetSlot = uint32(int32(seg.layerOpOff) + (int32(cb.TargetSlot) - seg.layerOpStart))
+		}
 	}
 }
 
@@ -1292,6 +1302,7 @@ func (st *SceneStore) materializeFrom(prefixLen int, gen uint64, work *scene.GPU
 		snap.ChannelBinds = snap.ChannelBinds[:0]
 		snap.AccessNodes = snap.AccessNodes[:0]
 		snap.AccessGeos = snap.AccessGeos[:0]
+		snap.LayerGeos = snap.LayerGeos[:0]
 		snap.AccessFocus = st.accessFocus
 		snap.DriverOverlays = snap.DriverOverlays[:0]
 		snap.Viewports = snap.Viewports[:0]
@@ -1382,6 +1393,9 @@ func (st *SceneStore) materializeFrom(prefixLen int, gen uint64, work *scene.GPU
 		if int(prev.accessEnd) <= len(snap.AccessGeos) {
 			snap.AccessGeos = snap.AccessGeos[:prev.accessEnd]
 		}
+		if int(prev.layerGeoEnd) <= len(snap.LayerGeos) {
+			snap.LayerGeos = snap.LayerGeos[:prev.layerGeoEnd]
+		}
 		snap.Viewports = snap.Viewports[:prev.vpEnd]
 		snap.DriverOverlays = snap.DriverOverlays[:prev.drvOvEnd]
 		snap.DevItemToNode = snap.DevItemToNode[:prev.devNodeEnd]
@@ -1399,6 +1413,7 @@ func (st *SceneStore) materializeFrom(prefixLen int, gen uint64, work *scene.GPU
 		seg.glyphStartPool = uint32(len(work.Glyphs))
 		seg.stopStartPool = uint32(len(work.GradStops))
 		seg.itemStart = uint32(len(work.Items))
+		seg.layerOpOff = uint32(len(work.LayerOps))
 		seg.hitStart = uint32(len(snap.Hits))
 		seg.dropStart = uint32(len(snap.DropTargets))
 		seg.bindStart = uint32(len(snap.ChannelBinds))
@@ -1671,6 +1686,18 @@ func (st *SceneStore) materializeFrom(prefixLen int, gen uint64, work *scene.GPU
 				snap.AccessGeos = append(snap.AccessGeos, AccessGeo{NodeID: an.ID, Local: b})
 			}
 		}
+		if len(seg.layerGeos) > 0 {
+			lgBase := len(snap.LayerGeos)
+			snap.LayerGeos = append(snap.LayerGeos, seg.layerGeos...)
+			for i := lgBase; i < len(snap.LayerGeos); i++ {
+				snap.LayerGeos[i].OpIdx = seg.layerOpOff + uint32(int32(snap.LayerGeos[i].OpIdx)-seg.layerOpStart)
+				snap.LayerGeos[i].XFIdx = rebaseSegXF(snap.LayerGeos[i].XFIdx, seg.baseXF, seg.globalBaseXF, seg.xfOff, seg.xfStart)
+				if seg.canShift {
+					snap.LayerGeos[i].Local.X += float64(seg.dx)
+					snap.LayerGeos[i].Local.Y += float64(seg.dy)
+				}
+			}
+		}
 		seg.vpStart = uint32(len(snap.Viewports))
 		seg.vpCount = uint32(len(seg.viewports))
 		snap.Viewports = append(snap.Viewports, seg.viewports...)
@@ -1700,6 +1727,7 @@ func (st *SceneStore) materializeFrom(prefixLen int, gen uint64, work *scene.GPU
 		seg.dropEnd = uint32(len(snap.DropTargets))
 		seg.bindEnd = uint32(len(snap.ChannelBinds))
 		seg.accessEnd = uint32(len(snap.AccessNodes))
+		seg.layerGeoEnd = uint32(len(snap.LayerGeos))
 		seg.vpEnd = uint32(len(snap.Viewports))
 		seg.compEnd = uint32(len(work.CompositorLayers))
 		seg.overlayEnd = uint32(len(work.OverlayLayers))
@@ -1899,6 +1927,7 @@ func CommitFromSnapshot(b *CommitBatch, snap *FrameSnapshot, segID SegmentID) {
 	d.ChannelBinds = append(d.ChannelBinds, snap.ChannelBinds...)
 	d.AccessNodes = append(d.AccessNodes, snap.AccessNodes...)
 	d.AccessGeos = append(d.AccessGeos, snap.AccessGeos...)
+	d.LayerGeos = append(d.LayerGeos, snap.LayerGeos...)
 	d.Anchors = append(d.Anchors, sc.Anchors...)
 	d.Viewports = append(d.Viewports, snap.Viewports...)
 	d.CompositorLayers = append(d.CompositorLayers, sc.CompositorLayers...)

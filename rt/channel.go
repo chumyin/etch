@@ -943,7 +943,11 @@ func (b *ChannelBank) ApplyToScene(snap *FrameSnapshot, work *scene.GPUScene, gr
 				if work.LayerOps[cb.TargetSlot].Opacity != opVal {
 					work.LayerOps[cb.TargetSlot].Opacity = opVal
 					mutated++
-					markDamage(cb.Bounds)
+					dmg := work.LayerOps[cb.TargetSlot].Bounds
+					if dmg.W <= 0 || dmg.H <= 0 {
+						dmg = cb.Bounds
+					}
+					markDamage(dmg)
 				}
 			}
 		case TargetTransform2D:
@@ -1037,6 +1041,29 @@ func (b *ChannelBank) ApplyToScene(snap *FrameSnapshot, work *scene.GPUScene, gr
 			if b.applyTransform2DBind(&cb, s, sY, sScale, sRot, work, forceAll, markDamage) {
 				b.flipMutatedSlots = append(b.flipMutatedSlots, uint16(cb.TargetSlot))
 				mutated++
+			}
+		}
+	}
+
+	if len(snap.LayerGeos) > 0 && (forceAll || mutated > 0) {
+		for _, lg := range snap.LayerGeos {
+			if !forceAll && !b.isXFDirty(lg.XFIdx) {
+				continue
+			}
+			if lg.Local.W <= 0 || lg.Local.H <= 0 || int(lg.OpIdx) >= len(work.LayerOps) || int(lg.XFIdx) >= len(work.Transforms) {
+				continue
+			}
+			if pr, okProj := scene.ProjectRectH(work.Transforms[lg.XFIdx], lg.Local); okProj {
+				op := &work.LayerOps[lg.OpIdx]
+				if op.Bounds != pr {
+					markDamage(op.Bounds)
+					markDamage(pr)
+					op.Bounds = pr
+					if int(op.SpanIdx) < len(work.Spans) {
+						work.Spans[op.SpanIdx].Bounds = pr
+					}
+					mutated++
+				}
 			}
 		}
 	}

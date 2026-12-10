@@ -231,6 +231,14 @@ type AccessGeo struct {
 	Local  geom.RectF
 }
 
+// LayerGeo records layout-local bounds and active transform slot for a pushed LayerOp
+// so L1 can keep LayerOps[OpIdx].Bounds projected accurately under L1 animations/scroll/FLIP.
+type LayerGeo struct {
+	OpIdx uint32
+	XFIdx uint16
+	Local geom.RectF
+}
+
 // FrameSnapshot is the immutable L2->L1 boundary payload published atomically via Surface.Publish.
 type FrameSnapshot struct {
 	SnapGen           uint64
@@ -240,6 +248,7 @@ type FrameSnapshot struct {
 	ChannelBinds      []ChannelBind
 	AccessNodes       []input.AccessNode
 	AccessGeos        []AccessGeo
+	LayerGeos         []LayerGeo
 	AccessFocus       uint64
 	DriverOverlays    []scene.DriverOverlayLayer
 	Viewports         []ViewportWindow
@@ -265,6 +274,7 @@ func (s *FrameSnapshot) Reset() {
 	s.ChannelBinds = s.ChannelBinds[:0]
 	s.AccessNodes = s.AccessNodes[:0]
 	s.AccessGeos = s.AccessGeos[:0]
+	s.LayerGeos = s.LayerGeos[:0]
 	s.AccessFocus = 0
 	s.DriverOverlays = s.DriverOverlays[:0]
 	s.Viewports = s.Viewports[:0]
