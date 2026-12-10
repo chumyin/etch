@@ -32,9 +32,12 @@ type rovingItem struct {
 // RovingController implements WAI-ARIA roving tabindex across a sequence of
 // focusable items inside a ui.Scope. Create and retain it via ui.Use.
 type RovingController struct {
-	opts   RovingOpts
-	items  []rovingItem
-	active *ui.State[int]
+	opts         RovingOpts
+	items        []rovingItem
+	virtual      bool
+	virtualCount int
+	isDisabledFn func(int) bool
+	active       *ui.State[int]
 }
 
 // NewRovingController returns a RovingController initialized at activeIndex.
@@ -61,6 +64,9 @@ func (r *RovingController) Begin(count int) {
 	if r == nil {
 		return
 	}
+	r.virtual = false
+	r.virtualCount = 0
+	r.isDisabledFn = nil
 	if count < 0 {
 		count = 0
 	}
@@ -72,9 +78,44 @@ func (r *RovingController) Begin(count int) {
 	}
 }
 
+// BeginVirtual configures virtualized roving navigation over count logical items
+// without allocating an O(N) item slice.
+func (r *RovingController) BeginVirtual(count int, isDisabled func(int) bool) {
+	if r == nil {
+		return
+	}
+	if count < 0 {
+		count = 0
+	}
+	r.virtual = true
+	r.virtualCount = count
+	r.isDisabledFn = isDisabled
+	r.items = r.items[:0]
+}
+
+func (r *RovingController) count() int {
+	if r == nil {
+		return 0
+	}
+	if r.virtual {
+		return r.virtualCount
+	}
+	return len(r.items)
+}
+
+func (r *RovingController) isDisabled(i int) bool {
+	if r == nil || i < 0 || i >= r.count() {
+		return true
+	}
+	if r.virtual {
+		return r.isDisabledFn != nil && r.isDisabledFn(i)
+	}
+	return r.items[i].disabled
+}
+
 // Register records ref and disabled state at index i for the current build pass.
 func (r *RovingController) Register(i int, ref *ui.Ref, disabled bool) {
-	if r == nil || i < 0 {
+	if r == nil || i < 0 || r.virtual {
 		return
 	}
 	if i >= len(r.items) {
@@ -87,15 +128,12 @@ func (r *RovingController) Register(i int, ref *ui.Ref, disabled bool) {
 
 // Count returns the number of registered items.
 func (r *RovingController) Count() int {
-	if r == nil {
-		return 0
-	}
-	return len(r.items)
+	return r.count()
 }
 
-// RefAt returns the registered Ref at index i, or nil if out of range.
+// RefAt returns the registered Ref at index i, or nil if out of range or virtualized.
 func (r *RovingController) RefAt(i int) *ui.Ref {
-	if r == nil || i < 0 || i >= len(r.items) {
+	if r == nil || r.virtual || i < 0 || i >= len(r.items) {
 		return nil
 	}
 	return r.items[i].ref
@@ -128,7 +166,7 @@ func (r *RovingController) SetActive(i int) {
 // TabIndex returns 0 for the active focusable item (or first enabled fallback)
 // and -1 for all others. Pass c to subscribe to active-index transitions.
 func (r *RovingController) TabIndex(c *ui.Ctx, i int) int {
-	if r == nil || i < 0 || i >= len(r.items) || r.items[i].disabled {
+	if r == nil || i < 0 || i >= r.count() || r.isDisabled(i) {
 		return -1
 	}
 	var cur int
@@ -145,11 +183,11 @@ func (r *RovingController) TabIndex(c *ui.Ctx, i int) int {
 
 // FocusItem moves keyboard focus to item i (if enabled) and updates ActiveIndex.
 func (r *RovingController) FocusItem(i int) bool {
-	if r == nil || i < 0 || i >= len(r.items) || r.items[i].disabled {
+	if r == nil || i < 0 || i >= r.count() || r.isDisabled(i) {
 		return false
 	}
 	r.active.Set(i)
-	if r.items[i].ref != nil {
+	if !r.virtual && r.items[i].ref != nil {
 		r.items[i].ref.Focus()
 	}
 	return true
@@ -160,8 +198,9 @@ func (r *RovingController) FirstEnabled() (int, bool) {
 	if r == nil {
 		return -1, false
 	}
-	for i, it := range r.items {
-		if !it.disabled {
+	n := r.count()
+	for i := range n {
+		if !r.isDisabled(i) {
 			return i, true
 		}
 	}
@@ -173,8 +212,8 @@ func (r *RovingController) LastEnabled() (int, bool) {
 	if r == nil {
 		return -1, false
 	}
-	for i := len(r.items) - 1; i >= 0; i-- {
-		if !r.items[i].disabled {
+	for i := r.count() - 1; i >= 0; i-- {
+		if !r.isDisabled(i) {
 			return i, true
 		}
 	}
@@ -183,18 +222,18 @@ func (r *RovingController) LastEnabled() (int, bool) {
 
 // Move advances from index cur by step (+1 or -1) skipping disabled items.
 func (r *RovingController) Move(cur, step int) (int, bool) {
-	if r == nil || len(r.items) == 0 || step == 0 {
+	n := r.count()
+	if r == nil || n == 0 || step == 0 {
 		return -1, false
 	}
 	dir := 1
 	if step < 0 {
 		dir = -1
 	}
-	n := len(r.items)
 	if !r.opts.Loop {
 		i := cur + dir
 		for i >= 0 && i < n {
-			if !r.items[i].disabled {
+			if !r.isDisabled(i) {
 				return i, i != cur
 			}
 			i += dir
@@ -212,7 +251,7 @@ func (r *RovingController) Move(cur, step int) (int, bool) {
 		if idx < 0 {
 			idx += n
 		}
-		if !r.items[idx].disabled {
+		if !r.isDisabled(idx) {
 			return idx, true
 		}
 	}
@@ -222,7 +261,7 @@ func (r *RovingController) Move(cur, step int) (int, bool) {
 // HandleKey processes Arrow/Home/End/PageUp/PageDown from currentIndex and, when
 // handled, stops propagation and moves focus to the next enabled item.
 func (r *RovingController) HandleKey(c *ui.Ctx, cur int, ev *ui.InputEvent) (int, bool) {
-	if r == nil || ev == nil || len(r.items) == 0 {
+	if r == nil || ev == nil || r.count() == 0 {
 		return cur, false
 	}
 	dir := r.arrowDelta(ev.Key)
@@ -311,10 +350,11 @@ func (r *RovingController) arrowDelta(k input.Key) int {
 }
 
 func (r *RovingController) normalizeIndex(i int) int {
-	if len(r.items) == 0 {
+	n := r.count()
+	if n == 0 {
 		return 0
 	}
-	if i >= 0 && i < len(r.items) && !r.items[i].disabled {
+	if i >= 0 && i < n && !r.isDisabled(i) {
 		return i
 	}
 	if first, ok := r.FirstEnabled(); ok {
@@ -323,8 +363,8 @@ func (r *RovingController) normalizeIndex(i int) int {
 	if i < 0 {
 		return 0
 	}
-	if i >= len(r.items) {
-		return len(r.items) - 1
+	if i >= n {
+		return n - 1
 	}
 	return i
 }

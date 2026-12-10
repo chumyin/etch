@@ -95,367 +95,376 @@ func Listbox[T comparable](
 		orient = focus.Vertical
 	}
 
-	var root ui.Handle
-	ui.Boundary(c, func(c *ui.Ctx) {
-		rovingOpts := focus.RovingOpts{
-			Orientation: orient,
-			Loop:        o.Loop,
-		}
+	virtualized := o.Scroll != nil && o.ItemHeight > 0 && orient != focus.Horizontal
+	selMode := o.SelectionMode
+	if o.Selection != nil {
+		selMode = o.Selection.Mode()
+	}
 
-		ctrl := ui.Use(c, func() *listboxController[T] {
-			initIdx := 0
-			if active != nil {
-				if idx := indexOfItem(items, active.Peek()); idx >= 0 {
-					initIdx = idx
-				}
+	var listStates input.AccessStates
+	switch orient {
+	case focus.Horizontal:
+		listStates |= input.AccessHorizontal
+	case focus.Both:
+		listStates |= input.AccessHorizontal | input.AccessVertical
+	default:
+		listStates |= input.AccessVertical
+	}
+	if o.Disabled {
+		listStates |= input.AccessDisabled
+	}
+	if o.Invalid {
+		listStates |= input.AccessInvalid
+	}
+	if selMode == focus.SelectionMultiple {
+		listStates |= input.AccessMultiselectable
+	}
+
+	var errMsg []*ui.Ref
+	if o.Invalid {
+		errMsg = o.ErrorMessage
+	}
+
+	var root ui.Handle
+	if orient == focus.Horizontal {
+		root = ui.Row(c)
+	} else {
+		root = ui.Col(c)
+	}
+	root = root.
+		Disabled(o.Disabled).
+		Access(ui.Access{
+			Role:         input.RoleList,
+			Label:        o.Label,
+			Description:  o.Description,
+			TestID:       o.TestID,
+			States:       listStates,
+			DescribedBy:  o.DescribedBy,
+			ErrorMessage: errMsg,
+		})
+
+	if !virtualized && o.Scroll != nil {
+		axes := ui.ScrollVertical
+		if orient == focus.Horizontal {
+			axes = ui.ScrollHorizontal
+		} else if orient == focus.Both {
+			axes = ui.ScrollBoth
+		}
+		root = root.Clip(ui.ClipRect).Scroll(ui.ScrollOpts{State: o.Scroll, Axes: axes})
+	}
+
+	root.Body(func() {
+		ui.Boundary(c, func(c *ui.Ctx) {
+			rovingOpts := focus.RovingOpts{
+				Orientation: orient,
+				Loop:        o.Loop,
 			}
-			var own *focus.SelectionModel[T]
-			if o.Selection == nil {
+
+			ctrl := ui.Use(c, func() *listboxController[T] {
+				initIdx := 0
 				if active != nil {
 					if idx := indexOfItem(items, active.Peek()); idx >= 0 {
-						own = focus.NewSelectionModel[T](o.SelectionMode, items[idx])
+						initIdx = idx
+					}
+				}
+				var own *focus.SelectionModel[T]
+				if o.Selection == nil {
+					if active != nil {
+						if idx := indexOfItem(items, active.Peek()); idx >= 0 {
+							own = focus.NewSelectionModel[T](o.SelectionMode, items[idx])
+						} else {
+							own = focus.NewSelectionModel[T](o.SelectionMode)
+						}
 					} else {
 						own = focus.NewSelectionModel[T](o.SelectionMode)
 					}
-				} else {
-					own = focus.NewSelectionModel[T](o.SelectionMode)
 				}
-			}
-			return &listboxController[T]{
-				roving:          focus.NewRovingController(rovingOpts, initIdx),
-				focusedIdx:      ui.NewState(-1),
-				ownSel:          own,
-				mountedRefs:     make(map[int]*ui.Ref, 32),
-				pendingFocusIdx: -1,
-			}
-		})
-		ctrl.roving.SetOpts(rovingOpts)
-		if o.TypeaheadReset > 0 {
-			ctrl.ta.ResetDelay = o.TypeaheadReset
-		}
-
-		sel := o.Selection
-		if sel == nil {
-			sel = ctrl.ownSel
-			sel.SetMode(o.SelectionMode)
-			sel.SetOnChange(o.OnChange)
-		}
-		selMode := sel.Mode()
-
-		if active != nil {
-			curActive := active.Get(c)
-			if !ctrl.hasActive || ctrl.prevActive != curActive {
-				ctrl.prevActive = curActive
-				ctrl.hasActive = true
-				if idx := indexOfItem(items, curActive); idx >= 0 {
-					if selMode == focus.SelectionSingle && !sel.IsSelected(curActive) {
-						sel.Select(curActive)
-					}
-					ctrl.roving.SetActive(idx)
+				return &listboxController[T]{
+					roving:          focus.NewRovingController(rovingOpts, initIdx),
+					focusedIdx:      ui.NewState(-1),
+					ownSel:          own,
+					mountedRefs:     make(map[int]*ui.Ref, 32),
+					pendingFocusIdx: -1,
 				}
-			}
-		}
-
-		_ = sel.Version(c)
-		focusedIdx := ctrl.focusedIdx.Get(c)
-
-		count := len(items)
-		ctrl.roving.Begin(count)
-
-		isItemDisabled := func(i int) bool {
-			if i < 0 || i >= count {
-				return true
-			}
-			return o.Disabled || (o.ItemDisabled != nil && o.ItemDisabled(items[i]))
-		}
-		itemLabelAt := func(i int) string {
-			if i < 0 || i >= count {
-				return ""
-			}
-			return resolveItemLabel(items[i], o.ItemLabel)
-		}
-
-		for i := range count {
-			ctrl.roving.Register(i, nil, isItemDisabled(i))
-		}
-
-		syncActiveFromSel := func() {
-			if active != nil {
-				if first, ok := sel.First(); ok {
-					ctrl.prevActive = first
-					ctrl.hasActive = true
-					active.Set(first)
-				}
-			}
-			if o.Selection != nil && o.OnChange != nil {
-				o.OnChange(sel.Items())
-			}
-		}
-
-		if orient == focus.Horizontal {
-			root = ui.Row(c)
-		} else {
-			root = ui.Col(c)
-		}
-
-		var listStates input.AccessStates
-		switch orient {
-		case focus.Horizontal:
-			listStates |= input.AccessHorizontal
-		case focus.Both:
-			listStates |= input.AccessHorizontal | input.AccessVertical
-		default:
-			listStates |= input.AccessVertical
-		}
-		if o.Disabled {
-			listStates |= input.AccessDisabled
-		}
-		if o.Invalid {
-			listStates |= input.AccessInvalid
-		}
-		if selMode == focus.SelectionMultiple {
-			listStates |= input.AccessMultiselectable
-		}
-
-		var errMsg []*ui.Ref
-		if o.Invalid {
-			errMsg = o.ErrorMessage
-		}
-
-		root = root.
-			Disabled(o.Disabled).
-			Access(ui.Access{
-				Role:         input.RoleList,
-				Label:        o.Label,
-				Description:  o.Description,
-				TestID:       o.TestID,
-				States:       listStates,
-				DescribedBy:  o.DescribedBy,
-				ErrorMessage: errMsg,
 			})
-
-		virtualized := o.Scroll != nil && o.ItemHeight > 0 && orient != focus.Horizontal
-		if !virtualized && o.Scroll != nil {
-			axes := ui.ScrollVertical
-			if orient == focus.Horizontal {
-				axes = ui.ScrollHorizontal
-			} else if orient == focus.Both {
-				axes = ui.ScrollBoth
+			ctrl.roving.SetOpts(rovingOpts)
+			if o.TypeaheadReset > 0 {
+				ctrl.ta.ResetDelay = o.TypeaheadReset
 			}
-			root = root.Clip(ui.ClipRect).Scroll(ui.ScrollOpts{State: o.Scroll, Axes: axes})
-		}
 
-		focusAndScrollItem := func(targetIdx int) {
-			if !virtualized {
-				ctrl.roving.FocusItem(targetIdx)
-				ctrl.roving.RefAt(targetIdx).ScrollIntoView(ui.ScrollIntoOpts{Margin: ui.PadAll(4)})
-				return
+			sel := o.Selection
+			if sel == nil {
+				sel = ctrl.ownSel
+				sel.SetMode(o.SelectionMode)
+				sel.SetOnChange(o.OnChange)
 			}
-			scrollRowIntoView(o.Scroll, targetIdx, o.ItemHeight, o.ViewportHeight)
-			ctrl.roving.SetActive(targetIdx)
-			if ref := ctrl.mountedRefs[targetIdx]; ref != nil && ref.Key() != 0 {
-				ref.Focus()
+			selMode = sel.Mode()
+
+			if active != nil {
+				curActive := active.Get(c)
+				if !ctrl.hasActive || ctrl.prevActive != curActive {
+					ctrl.prevActive = curActive
+					ctrl.hasActive = true
+					if idx := indexOfItem(items, curActive); idx >= 0 {
+						if selMode == focus.SelectionSingle && !sel.IsSelected(curActive) {
+							sel.Select(curActive)
+						}
+						ctrl.roving.SetActive(idx)
+					}
+				}
+			}
+
+			count := len(items)
+			isItemDisabled := func(i int) bool {
+				if i < 0 || i >= count {
+					return true
+				}
+				return o.Disabled || (o.ItemDisabled != nil && o.ItemDisabled(items[i]))
+			}
+			itemLabelAt := func(i int) string {
+				if i < 0 || i >= count {
+					return ""
+				}
+				return resolveItemLabel(items[i], o.ItemLabel)
+			}
+
+			if virtualized {
+				ctrl.roving.BeginVirtual(count, isItemDisabled)
 			} else {
-				ctrl.pendingFocusIdx = targetIdx
-			}
-		}
-
-		buildItem := func(ic *ui.Ctx, idx int) {
-			if render == nil {
-				return
-			}
-			item := items[idx]
-			dis := isItemDisabled(idx)
-			selected := selMode != focus.SelectionNone && sel.IsSelected(item)
-			focused := focusedIdx == idx
-			lbl := itemLabelAt(idx)
-
-			var itemStates input.AccessStates
-			if dis {
-				itemStates |= input.AccessDisabled
-			} else {
-				itemStates |= input.AccessFocusable
-			}
-			if selMode != focus.SelectionNone {
-				itemStates |= input.AccessSelectable
-			}
-			if selected {
-				itemStates |= input.AccessSelected | input.AccessChecked
+				ctrl.roving.Begin(count)
+				for i := range count {
+					ctrl.roving.Register(i, nil, isItemDisabled(i))
+				}
 			}
 
-			var actions input.AccessActions
-			if !dis {
-				actions = input.ActionPress
+			syncActiveFromSel := func() {
+				if active != nil {
+					if first, ok := sel.First(); ok {
+						ctrl.prevActive = first
+						ctrl.hasActive = true
+						active.Set(first)
+					}
+				}
+				if o.Selection != nil && o.OnChange != nil {
+					o.OnChange(sel.Items())
+				}
 			}
 
-			commitPress := func() {
-				if dis {
+			focusAndScrollItem := func(targetIdx int) {
+				if !virtualized {
+					ctrl.roving.FocusItem(targetIdx)
+					ctrl.roving.RefAt(targetIdx).ScrollIntoView(ui.ScrollIntoOpts{Margin: ui.PadAll(4)})
 					return
 				}
-				if selMode == focus.SelectionMultiple {
-					sel.Toggle(item)
-				} else if selMode == focus.SelectionSingle {
-					sel.Select(item)
-				}
-				syncActiveFromSel()
-				if o.OnActivate != nil {
-					o.OnActivate(item)
+				scrollRowIntoView(o.Scroll, targetIdx, o.ItemHeight, o.ViewportHeight)
+				ctrl.roving.SetActive(targetIdx)
+				if ref := ctrl.mountedRefs[targetIdx]; ref != nil && ref.Key() != 0 {
+					ref.Focus()
+				} else {
+					ctrl.pendingFocusIdx = targetIdx
 				}
 			}
 
-			var itemTestID string
-			if o.ItemTestID != nil {
-				itemTestID = o.ItemTestID(item)
-			}
-
-			itemRef := ui.UseRef(ic)
-			ctrl.roving.Register(idx, itemRef, dis)
-			if virtualized {
-				ctrl.mountedRefs[idx] = itemRef
-				if ctrl.pendingFocusIdx == idx {
-					ctrl.pendingFocusIdx = -1
-					itemRef.Focus()
+			buildItem := func(ic *ui.Ctx, idx int) {
+				if render == nil {
+					return
 				}
-			}
+				item := items[idx]
+				dis := isItemDisabled(idx)
+				var selected bool
+				if selMode != focus.SelectionNone {
+					_ = sel.Version(ic)
+					selected = sel.IsSelected(item)
+				}
+				focused := ctrl.focusedIdx.Get(ic) == idx
+				lbl := itemLabelAt(idx)
 
-			h := ui.Row(ic).
-				Ref(itemRef).
-				Focusable().
-				TabIndex(ctrl.roving.TabIndex(ic, idx)).
-				Disabled(dis).
-				Access(ui.Access{
-					Role:     input.RoleListItem,
-					Label:    lbl,
-					TestID:   itemTestID,
-					PosInSet: idx + 1,
-					SetSize:  count,
-					States:   itemStates,
-					Actions:  actions,
-					OnAction: func(kind input.AccessActionKind, _ input.SurfaceEvent) bool {
-						if dis || kind != input.AccessPress {
-							return false
-						}
-						focusAndScrollItem(idx)
-						commitPress()
-						return true
-					},
-				}).
-				OnFocus(func(bool) {
-					ctrl.roving.SetActive(idx)
-					ctrl.focusedIdx.Set(idx)
-				}).
-				OnBlur(func() {
-					if ctrl.focusedIdx.Peek() == idx {
-						ctrl.focusedIdx.Set(-1)
+				var itemStates input.AccessStates
+				if dis {
+					itemStates |= input.AccessDisabled
+				} else {
+					itemStates |= input.AccessFocusable
+				}
+				if selMode != focus.SelectionNone {
+					itemStates |= input.AccessSelectable
+				}
+				if selected {
+					itemStates |= input.AccessSelected | input.AccessChecked
+				}
+
+				var actions input.AccessActions
+				if !dis {
+					actions = input.ActionPress
+				}
+
+				commitPress := func() {
+					if dis {
+						return
 					}
-				}).
-				Input(func() ui.Input {
-					var downMods input.Modifiers
-					return ui.Input{
-						OnPointerDown: func(ev *ui.InputEvent) {
-							downMods = ev.Mods
-						},
-						OnClick: func(ev *ui.InputEvent) {
-							mods := ev.Mods | downMods
-							downMods = 0
-							if dis {
-								return
+					if selMode == focus.SelectionMultiple {
+						sel.Toggle(item)
+					} else if selMode == focus.SelectionSingle {
+						sel.Select(item)
+					}
+					syncActiveFromSel()
+					if o.OnActivate != nil {
+						o.OnActivate(item)
+					}
+				}
+
+				var itemTestID string
+				if o.ItemTestID != nil {
+					itemTestID = o.ItemTestID(item)
+				}
+
+				itemRef := ui.UseRef(ic)
+				if virtualized {
+					trackMountedRef(ic, ctrl.mountedRefs, idx, itemRef)
+					if ctrl.pendingFocusIdx == idx {
+						ctrl.pendingFocusIdx = -1
+						itemRef.Focus()
+					}
+				} else {
+					ctrl.roving.Register(idx, itemRef, dis)
+				}
+
+				h := ui.Row(ic).
+					Ref(itemRef).
+					Focusable().
+					TabIndex(ctrl.roving.TabIndex(ic, idx)).
+					Disabled(dis).
+					Access(ui.Access{
+						Role:     input.RoleListItem,
+						Label:    lbl,
+						TestID:   itemTestID,
+						PosInSet: idx + 1,
+						SetSize:  count,
+						States:   itemStates,
+						Actions:  actions,
+						OnAction: func(kind input.AccessActionKind, _ input.SurfaceEvent) bool {
+							if dis || kind != input.AccessPress {
+								return false
 							}
 							focusAndScrollItem(idx)
-							if selMode != focus.SelectionNone {
-								if sel.HandleClick(items, item, mods, o.ItemDisabled) {
+							commitPress()
+							return true
+						},
+					}).
+					OnFocus(func(bool) {
+						ctrl.roving.SetActive(idx)
+						ctrl.focusedIdx.Set(idx)
+					}).
+					OnBlur(func() {
+						if ctrl.focusedIdx.Peek() == idx {
+							ctrl.focusedIdx.Set(-1)
+						}
+					}).
+					Input(func() ui.Input {
+						var downMods input.Modifiers
+						return ui.Input{
+							OnPointerDown: func(ev *ui.InputEvent) {
+								downMods = ev.Mods
+							},
+							OnClick: func(ev *ui.InputEvent) {
+								mods := ev.Mods | downMods
+								downMods = 0
+								if dis {
+									return
+								}
+								focusAndScrollItem(idx)
+								if selMode != focus.SelectionNone {
+									if sel.HandleClick(items, item, mods, o.ItemDisabled) {
+										syncActiveFromSel()
+									}
+								}
+								if o.OnActivate != nil && (selMode == focus.SelectionNone || ev.Clicks >= 2) {
+									o.OnActivate(item)
+								}
+							},
+						}
+					}()).
+					OnKeyDown(func(ev *ui.InputEvent) {
+						if o.Disabled {
+							return
+						}
+						shift := ev.Mods&input.ModShift != 0
+						cmd := ev.Mods&(input.ModCtrl|input.ModSuper) != 0
+
+						if nxt, moved := ctrl.roving.HandleKey(ic, idx, ev); moved {
+							focusAndScrollItem(nxt)
+							if shift && selMode == focus.SelectionMultiple {
+								sel.SelectRange(items, items[nxt], o.ItemDisabled)
+								syncActiveFromSel()
+							}
+							return
+						}
+
+						switch ev.Key {
+						case input.KeyA:
+							if cmd && selMode == focus.SelectionMultiple {
+								sel.SelectAll(items, o.ItemDisabled)
+								syncActiveFromSel()
+								ev.StopPropagation()
+							}
+						case input.KeySpace:
+							if !dis {
+								if selMode == focus.SelectionMultiple {
+									if shift {
+										sel.SelectRange(items, item, o.ItemDisabled)
+									} else {
+										sel.Toggle(item)
+									}
+									syncActiveFromSel()
+								} else if selMode == focus.SelectionSingle {
+									sel.Select(item)
 									syncActiveFromSel()
 								}
-							}
-							if o.OnActivate != nil && (selMode == focus.SelectionNone || ev.Clicks >= 2) {
-								o.OnActivate(item)
-							}
-						},
-					}
-				}()).
-				OnKeyDown(func(ev *ui.InputEvent) {
-					if o.Disabled {
-						return
-					}
-					shift := ev.Mods&input.ModShift != 0
-					cmd := ev.Mods&(input.ModCtrl|input.ModSuper) != 0
-
-					if nxt, moved := ctrl.roving.HandleKey(ic, idx, ev); moved {
-						focusAndScrollItem(nxt)
-						if shift && selMode == focus.SelectionMultiple {
-							sel.SelectRange(items, items[nxt], o.ItemDisabled)
-							syncActiveFromSel()
-						}
-						return
-					}
-
-					switch ev.Key {
-					case input.KeyA:
-						if cmd && selMode == focus.SelectionMultiple {
-							sel.SelectAll(items, o.ItemDisabled)
-							syncActiveFromSel()
-							ev.StopPropagation()
-						}
-					case input.KeySpace:
-						if !dis {
-							if selMode == focus.SelectionMultiple {
-								if shift {
-									sel.SelectRange(items, item, o.ItemDisabled)
-								} else {
-									sel.Toggle(item)
+								if o.OnActivate != nil && selMode != focus.SelectionMultiple {
+									o.OnActivate(item)
 								}
-								syncActiveFromSel()
-							} else if selMode == focus.SelectionSingle {
-								sel.Select(item)
-								syncActiveFromSel()
+								ev.StopPropagation()
 							}
-							if o.OnActivate != nil && selMode != focus.SelectionMultiple {
-								o.OnActivate(item)
-							}
-							ev.StopPropagation()
-						}
-					case input.KeyEnter:
-						if !dis {
-							if selMode == focus.SelectionMultiple {
-								if shift {
-									sel.SelectRange(items, item, o.ItemDisabled)
-								} else if cmd {
-									sel.Toggle(item)
-								} else {
+						case input.KeyEnter:
+							if !dis {
+								if selMode == focus.SelectionMultiple {
+									if shift {
+										sel.SelectRange(items, item, o.ItemDisabled)
+									} else if cmd {
+										sel.Toggle(item)
+									} else {
+										sel.Select(item)
+									}
+									syncActiveFromSel()
+								} else if selMode == focus.SelectionSingle {
 									sel.Select(item)
+									syncActiveFromSel()
 								}
-								syncActiveFromSel()
-							} else if selMode == focus.SelectionSingle {
-								sel.Select(item)
-								syncActiveFromSel()
+								if o.OnActivate != nil {
+									o.OnActivate(item)
+								}
+								ev.StopPropagation()
 							}
-							if o.OnActivate != nil {
-								o.OnActivate(item)
+						default:
+							if match, ok := ctrl.ta.MatchKey(ev, count, idx, itemLabelAt, isItemDisabled); ok {
+								focusAndScrollItem(match)
+								ev.StopPropagation()
 							}
-							ev.StopPropagation()
 						}
-					default:
-						if match, ok := ctrl.ta.MatchKey(ev, count, idx, itemLabelAt, isItemDisabled); ok {
-							focusAndScrollItem(match)
-							ev.StopPropagation()
-						}
-					}
-				})
+					})
 
-			if !dis {
-				h = h.Cursor(input.CursorPointer)
+				if !dis {
+					h = h.Cursor(input.CursorPointer)
+				}
+
+				render(ic, h, item, ListboxItemState[T]{
+					Selected: selected,
+					Focused:  focused,
+					Disabled: dis,
+					Index:    idx,
+					Count:    count,
+				})
 			}
 
-			render(ic, h, item, ListboxItemState[T]{
-				Selected: selected,
-				Focused:  focused,
-				Disabled: dis,
-				Index:    idx,
-				Count:    count,
-			})
-		}
-
-		root.Body(func() {
 			if render == nil {
 				return
 			}
@@ -471,12 +480,20 @@ func Listbox[T comparable](
 				}
 				return
 			}
-			for i := range count {
-				idx := i
-				ui.Key(c, idx, func() {
-					buildItem(c, idx)
-				})
+			inner := ui.Col(c).Size(ui.Fill, ui.Hug)
+			if orient == focus.Horizontal {
+				inner = ui.Row(c).Size(ui.Hug, ui.Hug)
 			}
+			inner.Body(func() {
+				for i := range count {
+					idx := i
+					ui.Key(c, idx, func() {
+						ui.Boundary(c, func(ic *ui.Ctx) {
+							buildItem(ic, idx)
+						})
+					})
+				}
+			})
 		})
 	})
 
@@ -571,7 +588,6 @@ func Select[T comparable](
 		}
 		curVal := valState.Get(c)
 		isOpen := ctrl.open.Get(c)
-		focusedIdx := ctrl.focusedIdx.Get(c)
 
 		if !isOpen {
 			ctrl.justDismissedOutside = false
@@ -808,12 +824,15 @@ func Select[T comparable](
 		}
 
 		trigH = trigH.AddControls(listRef)
-		ctrl.roving.Begin(count)
-		for i := range count {
-			ctrl.roving.Register(i, nil, isItemDisabled(i))
-		}
-
 		virtualized := o.Scroll != nil && o.ItemHeight > 0
+		if virtualized {
+			ctrl.roving.BeginVirtual(count, isItemDisabled)
+		} else {
+			ctrl.roving.Begin(count)
+			for i := range count {
+				ctrl.roving.Register(i, nil, isItemDisabled(i))
+			}
+		}
 		focusAndScrollOption := func(targetIdx int) {
 			if !virtualized {
 				ctrl.roving.FocusItem(targetIdx)
@@ -836,7 +855,7 @@ func Select[T comparable](
 			item := items[idx]
 			dis := isItemDisabled(idx)
 			selected := hasVal && item == curVal
-			focused := focusedIdx == idx
+			focused := ctrl.focusedIdx.Get(oc) == idx
 			lbl := itemLabelAt(idx)
 			var itemTestID string
 			if o.ItemTestID != nil {
@@ -859,9 +878,10 @@ func Select[T comparable](
 			}
 
 			optRef := ui.UseRef(oc)
-			ctrl.roving.Register(idx, optRef, dis)
 			if virtualized {
-				ctrl.mountedRefs[idx] = optRef
+				trackMountedRef(oc, ctrl.mountedRefs, idx, optRef)
+			} else {
+				ctrl.roving.Register(idx, optRef, dis)
 			}
 			if ctrl.pendingFocus == idx && !dis {
 				ctrl.pendingFocus = -1

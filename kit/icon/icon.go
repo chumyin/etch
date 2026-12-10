@@ -1,146 +1,101 @@
 package icon
 
 import (
+	"hash/fnv"
 	"math"
+	"sync"
 
 	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/gfx/gpu"
 	"github.com/ekesti/etch/gfx/scene"
 	"github.com/ekesti/etch/gfx/svg"
-	"github.com/ekesti/etch/rt"
 	"github.com/ekesti/etch/sys/input"
 	"github.com/ekesti/etch/ui"
 )
 
-type compiledCurve struct {
-	shape   scene.CurveShapeGPU
-	segs    []scene.CurveSegGPU
-	bands   []scene.CurveBandGPU
-	indices []uint32
+type strokeExpandKey struct {
+	pathHash uint64
+	swBits   uint32
 }
 
-func (c compiledCurve) valid() bool { return len(c.segs) > 0 }
-
-func compileCurveCmds(cmds []svg.PathCmd) compiledCurve {
-	if len(cmds) == 0 {
-		return compiledCurve{}
-	}
-	ct := scene.NewCurveTable()
-	id, _, ok := ct.Intern(0, true, func(b *scene.CurveBuilder) {
-		svg.FeedCurveBuilder(cmds, b)
-	})
-	if !ok || id == 0 {
-		return compiledCurve{}
-	}
-	shapes := ct.Shapes()
-	if int(id) >= len(shapes) {
-		return compiledCurve{}
-	}
-	return compiledCurve{
-		shape:   shapes[id],
-		segs:    append([]scene.CurveSegGPU(nil), ct.Segs()...),
-		bands:   append([]scene.CurveBandGPU(nil), ct.Bands()...),
-		indices: append([]uint32(nil), ct.Indices()...),
-	}
+type strokeExpandVal struct {
+	cmds []svg.PathCmd
 }
 
-func appendCurveToScene(sc *scene.GPUScene, cc compiledCurve) (uint32, bool) {
-	if sc == nil || !cc.valid() {
-		return 0, false
-	}
-	if len(sc.CurveShapes) == 0 {
-		sc.CurveShapes = append(sc.CurveShapes, scene.CurveShapeGPU{})
-	}
-	if len(sc.CurveShapes) >= math.MaxUint16 {
-		return 0, false
-	}
-	shapeID := uint32(len(sc.CurveShapes))
-	baseSeg := uint32(len(sc.CurveSegs))
-	baseBand := uint32(len(sc.CurveBands))
-	baseIdx := uint32(len(sc.CurveIndices))
+var (
+	strokeExpandMu    sync.RWMutex
+	strokeExpandCache = make(map[strokeExpandKey]strokeExpandVal, 128)
+)
 
-	sc.CurveSegs = append(sc.CurveSegs, cc.segs...)
-	for _, idx := range cc.indices {
-		sc.CurveIndices = append(sc.CurveIndices, baseSeg+idx)
-	}
-	for _, b := range cc.bands {
-		sc.CurveBands = append(sc.CurveBands, scene.CurveBandGPU{
-			Start: baseIdx + b.Start,
-			Count: b.Count,
-		})
-	}
-	sh := cc.shape
-	sh.HBandStart += baseBand
-	sh.VBandStart += baseBand
-	sh.SegStart = baseSeg
-	sc.CurveShapes = append(sc.CurveShapes, sh)
-	return shapeID, true
-}
+const maxStrokeExpandCacheEntries = 2048
 
-func emitCompiledCurve(enc *rt.Encoder, cc compiledCurve, flags scene.ItemFlags, col [4]float32) {
-	snap := enc.Snapshot()
-	if snap == nil {
-		return
-	}
-	shapeID, ok := appendCurveToScene(&snap.Scene, cc)
-	if !ok {
-		return
-	}
-	bb := cc.shape.BBox
-	enc.EmitItem(
-		scene.KindCurve,
-		0,
-		0,
-		scene.PackXFFlags(enc.CurrentTransform(), flags),
-		[4]float32{bb[0], bb[1], bb[2] - bb[0], bb[3] - bb[1]},
-		col,
-		[4]float32{math.Float32frombits(shapeID), 0, 0, 0},
-		0,
-		bb,
-		scene.BucketUnified,
-	)
-}
-
-func pushComposedTransform2D(enc *rt.Encoder, local scene.Transform2D) {
-	snap := enc.Snapshot()
-	curIdx := enc.CurrentTransform()
-	if snap == nil || curIdx == 0 || int(curIdx) >= len(snap.Scene.Transforms) {
-		enc.PushTransform2D(local, false)
-		return
-	}
-	cur := snap.Scene.Transforms[curIdx]
-	if cur.IsPersp == 0 && cur.H[2][0] == 0 && cur.H[2][1] == 0 && cur.H[2][3] == 1 {
-		parent := scene.Transform2D{cur.H[0][0], cur.H[1][0], cur.H[0][1], cur.H[1][1], cur.H[0][3], cur.H[1][3]}
-		enc.PushTransform2D(scene.MulTransform(parent, local), false)
-		return
-	}
-	a, b, c, d, tx, ty := local[0], local[1], local[2], local[3], local[4], local[5]
-	for row := range 3 {
-		h0, h1, h3 := cur.H[row][0], cur.H[row][1], cur.H[row][3]
-		cur.H[row][0] = h0*a + h1*b
-		cur.H[row][1] = h0*c + h1*d
-		cur.H[row][3] = h0*tx + h1*ty + h3
-	}
-	if invLocal, ok := scene.InvertTransform(local); ok {
-		ia, ib, ic, id, itx, ity := invLocal[0], invLocal[1], invLocal[2], invLocal[3], invLocal[4], invLocal[5]
-		var inv [3][4]float32
-		for col := range 4 {
-			x, y, z := cur.InvH[0][col], cur.InvH[1][col], cur.InvH[2][col]
-			inv[0][col] = ia*x + ic*y + itx*z
-			inv[1][col] = ib*x + id*y + ity*z
-			inv[2][col] = z
+func hashPathCmds(cmds []svg.PathCmd) uint64 {
+	h := fnv.New64a()
+	var buf [25]byte
+	for _, c := range cmds {
+		buf[0] = byte(c.Op)
+		vals := [6]float32{c.X0, c.Y0, c.X1, c.Y1, c.X2, c.Y2}
+		off := 1
+		for _, v := range vals {
+			u := math.Float32bits(v)
+			buf[off+0] = byte(u)
+			buf[off+1] = byte(u >> 8)
+			buf[off+2] = byte(u >> 16)
+			buf[off+3] = byte(u >> 24)
+			off += 4
 		}
-		cur.InvH = inv
+		_, _ = h.Write(buf[:])
+	}
+	if sum := h.Sum64(); sum != 0 {
+		return sum
+	}
+	return 1
+}
+
+func expandStrokeCached(pathHash uint64, cmds []svg.PathCmd, sw float32) []svg.PathCmd {
+	if len(cmds) == 0 {
+		return nil
+	}
+	if pathHash == 0 {
+		pathHash = hashPathCmds(cmds)
+	}
+	key := strokeExpandKey{pathHash: pathHash, swBits: math.Float32bits(sw)}
+	strokeExpandMu.RLock()
+	v, ok := strokeExpandCache[key]
+	strokeExpandMu.RUnlock()
+	if ok {
+		return v.cmds
+	}
+	exp := svg.ExpandStroke(cmds, svg.StrokeStyle{
+		Width:      sw,
+		MiterLimit: 4,
+		Cap:        svg.CapRound,
+		Join:       svg.JoinRound,
+	})
+	strokeExpandMu.Lock()
+	if cur, exists := strokeExpandCache[key]; exists {
+		strokeExpandMu.Unlock()
+		return cur.cmds
+	}
+	if len(strokeExpandCache) >= maxStrokeExpandCacheEntries {
+		clear(strokeExpandCache)
+	}
+	strokeExpandCache[key] = strokeExpandVal{cmds: exp}
+	strokeExpandMu.Unlock()
+	return exp
+}
+
+func internCurveKey(pathHash uint64, isStroke bool, fillRule svg.FillRule, sw float32) uint64 {
+	k := pathHash ^ 0x9e3779b97f4a7c15
+	if isStroke {
+		k ^= uint64(math.Float32bits(sw))<<32 | 0xA55AA55A
 	} else {
-		cur.InvH = [3][4]float32{}
+		k ^= uint64(fillRule)<<16 | 0x5AA55AA5
 	}
-	sx := float32(math.Hypot(float64(a), float64(b)))
-	sy := float32(math.Hypot(float64(c), float64(d)))
-	if ms := max(sx, sy); ms > 1e-6 {
-		cur.InvScaleMax /= ms
+	if k == 0 {
+		return 1
 	}
-	cur.IsAxisAligned = 0
-	enc.PushTransformGPU(cur)
+	return k
 }
 
 // Path describes one vector subpath sequence and its fill/stroke styling.
@@ -151,9 +106,7 @@ type Path struct {
 	FillRule    svg.FillRule
 	StrokeWidth float32
 
-	compiledFill   compiledCurve
-	compiledStroke compiledCurve
-	compiledWidth  float32
+	pathHash uint64
 }
 
 // Def defines a reusable multi-path vector icon in viewBox coordinates.
@@ -201,8 +154,8 @@ func FillDef(name string, viewBox float32, d ...string) Def {
 	})
 }
 
-// CompileDef returns a copy of def with pre-compiled GPU curve shapes for O(1)
-// emission on every frame.
+// CompileDef returns a copy of def with pre-hashed path keys and pre-expanded
+// default strokes for O(1) GPU curve interning on every frame.
 func CompileDef(def Def) Def {
 	if len(def.Paths) == 0 {
 		return def
@@ -218,24 +171,15 @@ func CompileDef(def Def) Def {
 		if len(pt.Cmds) == 0 {
 			continue
 		}
-		if pt.Fill && !pt.compiledFill.valid() {
-			pt.compiledFill = compileCurveCmds(pt.Cmds)
+		if pt.pathHash == 0 {
+			pt.pathHash = hashPathCmds(pt.Cmds)
 		}
 		if pt.Stroke || !pt.Fill {
 			sw := pt.StrokeWidth
 			if sw <= 0 {
 				sw = defStroke
 			}
-			if !pt.compiledStroke.valid() || pt.compiledWidth != sw {
-				exp := svg.ExpandStroke(pt.Cmds, svg.StrokeStyle{
-					Width:      sw,
-					MiterLimit: 4,
-					Cap:        svg.CapRound,
-					Join:       svg.JoinRound,
-				})
-				pt.compiledStroke = compileCurveCmds(exp)
-				pt.compiledWidth = sw
-			}
+			_ = expandStrokeCached(pt.pathHash, pt.Cmds, sw)
 		}
 	}
 	def.Paths = cp
@@ -308,7 +252,7 @@ func Icon(c *ui.Ctx, def Def, opts ...IconOpts) ui.Handle {
 		ox := (bw - vbW*s) * 0.5
 		oy := (bh - vbH*s) * 0.5
 		local := scene.Transform2D{s, 0, 0, s, float32(bounds.X) + ox, float32(bounds.Y) + oy}
-		pushComposedTransform2D(enc, local)
+		enc.PushLocalTransform2D(local, false)
 		defer enc.PopTransform()
 
 		for i := range def.Paths {
@@ -316,33 +260,34 @@ func Icon(c *ui.Ctx, def Def, opts ...IconOpts) ui.Handle {
 			if len(pt.Cmds) == 0 {
 				continue
 			}
+			ph := pt.pathHash
+			if ph == 0 {
+				ph = hashPathCmds(pt.Cmds)
+			}
 			if pt.Fill {
-				cc := pt.compiledFill
-				if !cc.valid() {
-					cc = compileCurveCmds(pt.Cmds)
+				fillKey := internCurveKey(ph, false, pt.FillRule, 0)
+				if shapeID, bbox, shared, ok := enc.InternCurve(fillKey, true, func(b *scene.CurveBuilder) {
+					svg.FeedCurveBuilder(pt.Cmds, b)
+				}); ok {
+					var flags scene.ItemFlags
+					if pt.FillRule == svg.FillEvenOdd {
+						flags |= scene.FlagCurveEvenOdd
+					}
+					enc.EmitCurve(shapeID, bbox, shared, flags, col)
 				}
-				var flags scene.ItemFlags
-				if pt.FillRule == svg.FillEvenOdd {
-					flags |= scene.FlagCurveEvenOdd
-				}
-				emitCompiledCurve(enc, cc, flags, col)
 			}
 			if pt.Stroke || !pt.Fill {
 				sw := pt.StrokeWidth
 				if sw <= 0 {
 					sw = strokeW
 				}
-				cc := pt.compiledStroke
-				if !cc.valid() || pt.compiledWidth != sw {
-					exp := svg.ExpandStroke(pt.Cmds, svg.StrokeStyle{
-						Width:      sw,
-						MiterLimit: 4,
-						Cap:        svg.CapRound,
-						Join:       svg.JoinRound,
-					})
-					cc = compileCurveCmds(exp)
+				strokeKey := internCurveKey(ph, true, svg.FillNonZero, sw)
+				if shapeID, bbox, shared, ok := enc.InternCurve(strokeKey, true, func(b *scene.CurveBuilder) {
+					exp := expandStrokeCached(ph, pt.Cmds, sw)
+					svg.FeedCurveBuilder(exp, b)
+				}); ok {
+					enc.EmitCurve(shapeID, bbox, shared, 0, col)
 				}
-				emitCompiledCurve(enc, cc, 0, col)
 			}
 		}
 	})
