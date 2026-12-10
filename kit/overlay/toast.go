@@ -240,16 +240,16 @@ type toastRenderEntry struct {
 }
 
 type toasterSlot struct {
-	entries   []toastRenderEntry
-	announced map[uint64]struct{}
-	pruneTick *ui.State[int]
+	entries    []toastRenderEntry
+	announced  map[uint64]struct{}
+	pruneTick  *ui.State[int]
+	lastClock  time.Duration
+	wasRunning bool
 }
 
-const toasterTickInterval = 16 * time.Millisecond
-
 // Toaster renders active toasts from store inside a pass-through portal corner,
-// driving countdown timers on ui.Every, pausing on hover/focus, wrapping each
-// toast in a ChannelBank transition with ARIA live announcements.
+// scheduling a single deadline ui.After per earliest active countdown (zero 60Hz
+// polling wakeups), pausing on hover/focus, and wrapping each toast in Presence.
 func Toaster(
 	c *ui.Ctx,
 	store *ToastStore,
@@ -317,18 +317,47 @@ func Toaster(
 			}
 		}
 
+		now := c.Now()
 		hasRunningTimer := false
+		var minRem time.Duration
 		for _, it := range active {
 			if !it.Paused && it.Spec.Duration > 0 {
-				hasRunningTimer = true
-				break
+				rem := it.Spec.Duration - it.Elapsed
+				if rem < time.Millisecond {
+					rem = time.Millisecond
+				}
+				if !hasRunningTimer || rem < minRem {
+					minRem = rem
+					hasRunningTimer = true
+				}
+			}
+		}
+		if hasRunningTimer && !slot.wasRunning {
+			slot.lastClock = now
+		}
+		slot.wasRunning = hasRunningTimer
+		if hasRunningTimer && now > slot.lastClock {
+			elapsedSince := now - slot.lastClock
+			if minRem > elapsedSince {
+				minRem -= elapsedSince
+			} else {
+				minRem = time.Millisecond
 			}
 		}
 
-		ui.Key(c, "ticker", func() {
-			ui.Every(c, hasRunningTimer, toasterTickInterval, func() {
-				store.Step(toasterTickInterval)
-			})
+		flushElapsed := func() {
+			cur := c.Now()
+			if slot.wasRunning && cur > slot.lastClock {
+				dt := cur - slot.lastClock
+				slot.lastClock = cur
+				store.Step(dt)
+			} else {
+				slot.lastClock = cur
+			}
+		}
+
+		ui.Key(c, "deadline", func() {
+			ui.After(c, hasRunningTimer, minRem, flushElapsed)
 		})
 
 		if len(slot.entries) == 0 {
@@ -389,6 +418,7 @@ func Toaster(
 							}
 
 							syncPause := func() {
+								flushElapsed()
 								store.Pause(id, ent.hoverPaused || ent.focusPaused)
 							}
 							dismiss := func() {

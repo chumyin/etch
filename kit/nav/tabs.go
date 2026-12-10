@@ -420,60 +420,12 @@ func (a TabsAPI[T]) Panel(c *ui.Ctx, item T, body func(c *ui.Ctx, h ui.Handle, s
 	isSelected := idx == a.activeIdx
 	label := resolveTabLabel(item, a.opts.ItemLabel)
 	ctrl := a.ctrl
-	spec := a.opts.Transition
-	instant := spec.Instant || (spec.Duration <= 0 && spec.Delay <= 0)
 
 	ui.Key(c, idx, func() {
-		ui.Boundary(c, func(c *ui.Ctx) {
-			settledClosed := ui.Use(c, func() *ui.State[bool] { return ui.NewState(!isSelected) })
-			prevShown := ui.Use(c, func() *bool { b := isSelected; return &b })
-			curShownRef := ui.Use(c, func() *bool { return new(bool) })
-			wasShown := *prevShown
-			*prevShown = isSelected
-			*curShownRef = isSelected
-
-			if isSelected {
-				if settledClosed.Peek() {
-					settledClosed.Set(false)
-				}
-			} else if instant && !settledClosed.Peek() {
-				settledClosed.Set(true)
-			}
-
-			closed := !isSelected && (instant || settledClosed.Get(c))
-			if !a.opts.KeepMounted && closed {
-				return
-			}
-
-			initProg := float32(0)
-			target := float32(0)
-			if isSelected {
-				if !wasShown && !instant {
-					initProg = 0
-				} else {
-					initProg = 1
-				}
-				target = 1
-			} else if wasShown {
-				initProg = 1
-			}
-			prog := ui.TransitionFrom(c, initProg, target, spec)
-
-			if !isSelected && !instant && !closed {
-				ui.OnSettle(c, prog, func() {
-					if !*curShownRef {
-						settledClosed.Set(true)
-					}
-				})
-			}
-
-			entering := isSelected && !instant && prog.Value() < 1
-			exiting := !isSelected && !closed
-			if a.opts.KeepMounted && closed {
-				prog = ui.ConstFloat(0)
-				exiting = false
-			}
-
+		psSpec := ui.PresenceSpecFromTransition(a.opts.Transition)
+		psSpec.KeepMounted = a.opts.KeepMounted
+		psSpec.SkipInitialEnter = true
+		ui.Presence(c, isSelected, psSpec, func(c *ui.Ctx, ps ui.PresenceState) {
 			panelRef := ui.UseRef(c)
 			p := ui.Col(c).
 				Access(ui.Access{
@@ -485,16 +437,16 @@ func (a TabsAPI[T]) Panel(c *ui.Ctx, item T, body func(c *ui.Ctx, h ui.Handle, s
 				if idx < len(ctrl.tabHandles) {
 					ctrl.tabHandles[idx].AddControls(panelRef)
 				}
-			} else if a.opts.KeepMounted && closed {
+			} else if ps.Closed {
 				p = p.Collapsed()
 			}
 			p.Body(func() {
 				if body != nil {
 					body(c, p, TabPanelState{
 						Shown:    isSelected,
-						Entering: entering,
-						Exiting:  exiting,
-						Progress: prog,
+						Entering: ps.Entering,
+						Exiting:  ps.Exiting,
+						Progress: ps.Progress,
 					})
 				}
 			})

@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/gfx/text"
 	"github.com/ekesti/etch/kit/focus"
 	"github.com/ekesti/etch/kit/nav"
@@ -18,6 +19,7 @@ func TestSegmentedIndicatorSpringInterpolationARIAKeyboardAndZeroParentRebuild(t
 	items := []string{"Day", "Week", "Month", "Year"}
 	active := ui.NewState("Day")
 	rootBuilds := 0
+	segBuilds := 0
 	var itemRefs [4]*ui.Ref
 	var segStates [4]nav.SegmentedItemState
 	var lastParts nav.SegmentedParts[string]
@@ -28,6 +30,7 @@ func TestSegmentedIndicatorSpringInterpolationARIAKeyboardAndZeroParentRebuild(t
 		rootBuilds++
 		ui.Col(c).Size(ui.Px(420), ui.Px(120)).Body(func() {
 			h := nav.Segmented(c, active, items, func(c *ui.Ctx, parts nav.SegmentedParts[string]) {
+				segBuilds++
 				lastParts = parts
 				indKey = parts.Indicator.Key()
 				parts.Root.PadAll(4).Gap(6)
@@ -118,12 +121,26 @@ func TestSegmentedIndicatorSpringInterpolationARIAKeyboardAndZeroParentRebuild(t
 	if !segStates[0].Focused {
 		t.Fatal("expected Day Focused=true")
 	}
+	indBounds := func() geom.RectF {
+		for _, n := range tv.View.Dev().TreeSnapshot() {
+			if n.Key == uint64(indKey) {
+				return n.Bounds
+			}
+		}
+		t.Fatalf("indicator node %d not found in TreeSnapshot", indKey)
+		return geom.RectF{}
+	}
+
 	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyRight})
 	// Frame 1 starts retargeted spring, frame 2 anchors motion clock, frame 3 steps dt=16ms.
 	tv.StepFrame(16 * time.Millisecond)
+	buildsAfterStart := segBuilds
 	tv.StepFrame(16 * time.Millisecond)
 	tv.StepFrame(16 * time.Millisecond)
 
+	if segBuilds != buildsAfterStart {
+		t.Fatalf("expected 0 L2 Segmented rebuilds during L1 spring flight, got %d -> %d", buildsAfterStart, segBuilds)
+	}
 	if active.Peek() != "Month" {
 		t.Fatalf("ArrowRight active = %q, want Month", active.Peek())
 	}
@@ -133,11 +150,12 @@ func TestSegmentedIndicatorSpringInterpolationARIAKeyboardAndZeroParentRebuild(t
 	if n := tv.View.Surface().ChannelBank().ActiveChannelCount; n == 0 {
 		t.Fatal("expected active spring channels mid-flight")
 	}
-	if !(lastParts.IndicatorX > 4 && lastParts.IndicatorX < 151) {
-		t.Fatalf("expected mid-flight IndicatorX in (4, 151), got %v", lastParts.IndicatorX)
+	mid := indBounds()
+	if !(mid.X > 4 && mid.X < 151) {
+		t.Fatalf("expected mid-flight indicator X in (4, 151), got %+v", mid)
 	}
-	if !(lastParts.IndicatorW > 60 && lastParts.IndicatorW < 90) {
-		t.Fatalf("expected mid-flight IndicatorW in (60, 90), got %v", lastParts.IndicatorW)
+	if !(mid.W > 60 && mid.W < 90) {
+		t.Fatalf("expected mid-flight indicator W in (60, 90), got %+v", mid)
 	}
 
 	// 4. Settle cleanly to Month(2) bounds (151, 4, 90, 32) with ActiveChannelCount == 0.
@@ -145,9 +163,8 @@ func TestSegmentedIndicatorSpringInterpolationARIAKeyboardAndZeroParentRebuild(t
 	if n := tv.View.Surface().ChannelBank().ActiveChannelCount; n != 0 {
 		t.Fatalf("after settle ActiveChannelCount = %d, want 0", n)
 	}
-	if lastParts.IndicatorX != 151 || lastParts.IndicatorY != 4 || lastParts.IndicatorW != 90 || lastParts.IndicatorH != 32 {
-		t.Fatalf("settled Month indicator = (%.2f, %.2f, %.2f, %.2f), want (151, 4, 90, 32)",
-			lastParts.IndicatorX, lastParts.IndicatorY, lastParts.IndicatorW, lastParts.IndicatorH)
+	if sb := indBounds(); sb != (geom.RectF{X: 151, Y: 4, W: 90, H: 32}) {
+		t.Fatalf("settled Month indicator = %+v, want {151 4 90 32}", sb)
 	}
 
 	// 5. Clicking disabled Week(1) at X=90, Y=20 does nothing.
@@ -169,12 +186,12 @@ func TestSegmentedIndicatorSpringInterpolationARIAKeyboardAndZeroParentRebuild(t
 	if active.Peek() != "Year" {
 		t.Fatalf("click on Year active = %q, want Year", active.Peek())
 	}
-	if !(lastParts.IndicatorX > 151 && lastParts.IndicatorX < 247) {
-		t.Fatalf("expected mid-flight IndicatorX in (151, 247), got %v", lastParts.IndicatorX)
+	if midY := indBounds(); !(midY.X > 151 && midY.X < 247) {
+		t.Fatalf("expected mid-flight indicator X in (151, 247), got %+v", midY)
 	}
 	tv.Settle(120)
-	if lastParts.IndicatorX != 247 || lastParts.IndicatorW != 105 {
-		t.Fatalf("settled Year indicator = (%.2f, %.2f), want (247, 105)", lastParts.IndicatorX, lastParts.IndicatorW)
+	if sb := indBounds(); sb.X != 247 || sb.W != 105 {
+		t.Fatalf("settled Year indicator = %+v, want X=247 W=105", sb)
 	}
 
 	// 7. Wrap ArrowRight -> Day(0), End -> Year(3), ArrowLeft -> Month(2), Home -> Day(0).

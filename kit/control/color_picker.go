@@ -11,13 +11,6 @@ import (
 	"github.com/ekesti/etch/ui"
 )
 
-const (
-	svGridCols = 24
-	svGridRows = 24
-	hueSteps   = 48
-	alphaSteps = 24
-)
-
 // ColorPickerOpts configures a headless HSV/Alpha ColorPicker.
 type ColorPickerOpts struct {
 	ShowAlpha bool
@@ -255,7 +248,7 @@ func ColorPicker(
 				}
 			}).
 			Draw(func(cv *ui.Canvas, bounds geom.RectF) {
-				drawSVPlane(cv.Encoder(), bounds, curH, curS, curV)
+				drawSVPlane(cv, bounds, curH, curS, curV)
 			})
 
 		parts.HueBar = parts.HueBar.
@@ -321,7 +314,7 @@ func ColorPicker(
 				}
 			}).
 			Draw(func(cv *ui.Canvas, bounds geom.RectF) {
-				drawHueBar(cv.Encoder(), bounds, curH)
+				drawHueBar(cv, bounds, curH)
 			})
 
 		if o.ShowAlpha {
@@ -388,7 +381,7 @@ func ColorPicker(
 					}
 				}).
 				Draw(func(cv *ui.Canvas, bounds geom.RectF) {
-					drawAlphaBar(cv.Encoder(), bounds, curH, curS, curV, curA)
+					drawAlphaBar(cv, bounds, curH, curS, curV, curA)
 				})
 		}
 
@@ -491,22 +484,25 @@ func fillCircle(e *rt.Encoder, cx, cy, r float32, col [4]float32) {
 	e.FillRect(rect, [4]float32{r, r, r, r}, col, 0, scene.KindRect, scene.BucketUnified)
 }
 
-func drawSVPlane(e *rt.Encoder, bounds geom.RectF, hue, sat, val float32) {
-	if e == nil || bounds.W <= 0 || bounds.H <= 0 {
+func drawSVPlane(cv *ui.Canvas, bounds geom.RectF, hue, sat, val float32) {
+	if cv == nil || bounds.W <= 0 || bounds.H <= 0 {
 		return
 	}
-	for row := range svGridRows {
-		y0 := bounds.Y + float64(row)*bounds.H/float64(svGridRows)
-		y1 := bounds.Y + float64(row+1)*bounds.H/float64(svGridRows)
-		v := 1 - float32(row)/float32(svGridRows-1)
-		for col := range svGridCols {
-			x0 := bounds.X + float64(col)*bounds.W/float64(svGridCols)
-			x1 := bounds.X + float64(col+1)*bounds.W/float64(svGridCols)
-			s := float32(col) / float32(svGridCols-1)
-			e.FillRect(geom.RectF{X: x0, Y: y0, W: x1 - x0, H: y1 - y0}, [4]float32{}, HSVToRGB(hue, s, v, 1).Premul(), 0, scene.KindRect, scene.BucketUnified)
-		}
-	}
+	// Render SV plane via 3 GPU-native primitives (pure-hue base + horizontal white + vertical black gradient).
+	cv.FillRect(bounds, HSVToRGB(hue, 1, 1, 1))
+	cv.FillBrush(bounds, [4]float32{}, ui.LinearGradientPoints(0, 0, 1, 0,
+		ui.ColorStop(0, ui.RGBA(1, 1, 1, 1)),
+		ui.ColorStop(1, ui.RGBA(1, 1, 1, 0)),
+	))
+	cv.FillBrush(bounds, [4]float32{}, ui.LinearGradientPoints(0, 0, 0, 1,
+		ui.ColorStop(0, ui.RGBA(0, 0, 0, 0)),
+		ui.ColorStop(1, ui.RGBA(0, 0, 0, 1)),
+	))
 
+	e := cv.Encoder()
+	if e == nil {
+		return
+	}
 	e.PushClipRect([4]float32{float32(bounds.X), float32(bounds.Y), float32(bounds.W), float32(bounds.H)}, [4]float32{}, 0)
 	cx := float32(bounds.X) + clamp01f32(sat)*float32(bounds.W)
 	cy := float32(bounds.Y) + (1-clamp01f32(val))*float32(bounds.H)
@@ -516,17 +512,25 @@ func drawSVPlane(e *rt.Encoder, bounds geom.RectF, hue, sat, val float32) {
 	e.PopClip()
 }
 
-func drawHueBar(e *rt.Encoder, bounds geom.RectF, hue float32) {
-	if e == nil || bounds.W <= 0 || bounds.H <= 0 {
+func drawHueBar(cv *ui.Canvas, bounds geom.RectF, hue float32) {
+	if cv == nil || bounds.W <= 0 || bounds.H <= 0 {
 		return
 	}
-	for i := range hueSteps {
-		x0 := bounds.X + float64(i)*bounds.W/float64(hueSteps)
-		x1 := bounds.X + float64(i+1)*bounds.W/float64(hueSteps)
-		h := float32(i) * 360 / float32(hueSteps)
-		e.FillRect(geom.RectF{X: x0, Y: bounds.Y, W: x1 - x0, H: bounds.H}, [4]float32{}, HSVToRGB(h, 1, 1, 1).Premul(), 0, scene.KindRect, scene.BucketUnified)
-	}
+	// Single 7-stop horizontal rainbow gradient primitive.
+	cv.FillBrush(bounds, [4]float32{}, ui.LinearGradientPoints(0, 0, 1, 0,
+		ui.ColorStop(0.0/6.0, ui.RGBA(1, 0, 0, 1)),
+		ui.ColorStop(1.0/6.0, ui.RGBA(1, 1, 0, 1)),
+		ui.ColorStop(2.0/6.0, ui.RGBA(0, 1, 0, 1)),
+		ui.ColorStop(3.0/6.0, ui.RGBA(0, 1, 1, 1)),
+		ui.ColorStop(4.0/6.0, ui.RGBA(0, 0, 1, 1)),
+		ui.ColorStop(5.0/6.0, ui.RGBA(1, 0, 1, 1)),
+		ui.ColorStop(6.0/6.0, ui.RGBA(1, 0, 0, 1)),
+	))
 
+	e := cv.Encoder()
+	if e == nil {
+		return
+	}
 	e.PushClipRect([4]float32{float32(bounds.X), float32(bounds.Y), float32(bounds.W), float32(bounds.H)}, [4]float32{}, 0)
 	cx := float32(bounds.X) + (clampHueDeg(hue)/360)*float32(bounds.W)
 	cy := float32(bounds.Y) + float32(bounds.H)*0.5
@@ -540,8 +544,12 @@ func drawHueBar(e *rt.Encoder, bounds geom.RectF, hue float32) {
 	e.PopClip()
 }
 
-func drawAlphaBar(e *rt.Encoder, bounds geom.RectF, hue, sat, val, alpha float32) {
-	if e == nil || bounds.W <= 0 || bounds.H <= 0 {
+func drawAlphaBar(cv *ui.Canvas, bounds geom.RectF, hue, sat, val, alpha float32) {
+	if cv == nil || bounds.W <= 0 || bounds.H <= 0 {
+		return
+	}
+	e := cv.Encoder()
+	if e == nil {
 		return
 	}
 	e.PushClipRect([4]float32{float32(bounds.X), float32(bounds.Y), float32(bounds.W), float32(bounds.H)}, [4]float32{}, 0)
@@ -566,12 +574,10 @@ func drawAlphaBar(e *rt.Encoder, bounds geom.RectF, hue, sat, val, alpha float32
 	}
 
 	base := HSVToRGB(hue, sat, val, 1)
-	for i := range alphaSteps {
-		x0 := bounds.X + float64(i)*bounds.W/float64(alphaSteps)
-		x1 := bounds.X + float64(i+1)*bounds.W/float64(alphaSteps)
-		a := float32(i) / float32(alphaSteps-1)
-		e.FillRect(geom.RectF{X: x0, Y: bounds.Y, W: x1 - x0, H: bounds.H}, [4]float32{}, base.WithAlpha(a).Premul(), 0, scene.KindRect, scene.BucketUnified)
-	}
+	cv.FillBrush(bounds, [4]float32{}, ui.LinearGradientPoints(0, 0, 1, 0,
+		ui.ColorStop(0, base.WithAlpha(0)),
+		ui.ColorStop(1, base.WithAlpha(1)),
+	))
 
 	cx := float32(bounds.X) + clamp01f32(alpha)*float32(bounds.W)
 	cy := float32(bounds.Y) + float32(bounds.H)*0.5

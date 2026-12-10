@@ -202,13 +202,10 @@ func EdgeDock(
 			if !measured || !ctrl.posInitialized || isDragging || resized {
 				effPosSpring.Instant = true
 			}
-			var animX, animY float32
-			ui.Key(c, "pos", func() {
-				animX = ui.AnimateFloat(c, targetX, effPosSpring)
-				animY = ui.AnimateFloat(c, targetY, effPosSpring)
-			})
-			ctrl.curX = animX
-			ctrl.curY = animY
+			posX := ui.Spring(c, targetX, effPosSpring)
+			posY := ui.Spring(c, targetY, effPosSpring)
+			ctrl.curX = posX.Value()
+			ctrl.curY = posY.Value()
 			if measured && !ctrl.posInitialized {
 				ctrl.posInitialized = true
 			}
@@ -247,7 +244,7 @@ func EdgeDock(
 					}
 				}).
 				Body(func() {
-					h := ui.Box(c).Float().Pos(animX, animY).Clip(ui.ClipRounded)
+					h := ui.Box(c).Float().Pos(0, 0).BindTranslate(posX, posY).Clip(ui.ClipRounded)
 					if measured {
 						h = h.Size(ui.Px(curW), ui.Px(curH))
 					} else {

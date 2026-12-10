@@ -24,60 +24,13 @@ func runOverlayTransition(
 	if fn == nil {
 		return false
 	}
-	instant := spec.Instant || (spec.Duration <= 0 && spec.Delay <= 0)
-	ui.Boundary(c, func(c *ui.Ctx) {
-		settledClosed := ui.Use(c, func() *ui.State[bool] { return ui.NewState(!shown) })
-		prevShown := ui.Use(c, func() *bool { b := shown; return &b })
-		curShownRef := ui.Use(c, func() *bool { return new(bool) })
-		wasShown := *prevShown
-		*prevShown = shown
-		*curShownRef = shown
-
-		if shown {
-			if settledClosed.Peek() {
-				settledClosed.Set(false)
-			}
-		} else if instant && !settledClosed.Peek() {
-			settledClosed.Set(true)
-		}
-
-		closed := !shown && (instant || settledClosed.Get(c))
-		if closed {
-			return
-		}
+	ui.Presence(c, shown, ui.PresenceSpecFromTransition(spec), func(c *ui.Ctx, ps ui.PresenceState) {
 		mounted = true
-
-		initProg := float32(0)
-		target := float32(0)
-		if shown {
-			if !wasShown && !instant {
-				initProg = 0
-			} else {
-				initProg = 1
-			}
-			target = 1
-		} else if wasShown {
-			initProg = 1
-		}
-		prog := ui.TransitionFrom(c, initProg, target, spec)
-
-		if !shown && !instant {
-			ui.Key(c, "overlay.settle", func() {
-				ui.OnSettle(c, prog, func() {
-					if !*curShownRef {
-						settledClosed.Set(true)
-					}
-				})
-			})
-		}
-
-		ui.Key(c, "overlay.body", func() {
-			fn(c, OverlayState{
-				Open:     shown,
-				Entering: shown && !instant && prog.Value() < 1,
-				Exiting:  !shown,
-				Progress: prog,
-			})
+		fn(c, OverlayState{
+			Open:     shown,
+			Entering: ps.Entering,
+			Exiting:  ps.Exiting,
+			Progress: ps.Progress,
 		})
 	})
 	return mounted

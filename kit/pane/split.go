@@ -193,22 +193,15 @@ func SplitPane(
 
 			rawRatio := ratioState.Get(c)
 			ext := st.extent.Get(c)
-			hovered := st.hovered.Get(c)
-			focused := st.focused.Get(c)
-			dragging := st.dragState.Get(c)
 			isCollapsed := st.collapsed.Get(c)
 
 			if isCollapsed && rawRatio > 0 {
 				isCollapsed = false
 				st.collapsed.Set(false)
 			}
-			if o.Disabled {
-				hovered = false
-				dragging = false
-				if st.dragging {
-					st.dragging = false
-					st.dragState.Set(false)
-				}
+			if o.Disabled && st.dragging {
+				st.dragging = false
+				st.dragState.Set(false)
 			}
 
 			sashPx := sashSize
@@ -304,21 +297,30 @@ func SplitPane(
 					renderFirst(c, first)
 				}
 
-				sash := ui.Box(c)
-				if ext > 0 {
-					if isVert {
-						sash = sash.Size(ui.Fill, ui.Px(sashPx))
-					} else {
-						sash = sash.Size(ui.Px(sashPx), ui.Fill)
-					}
-				} else {
-					if isVert {
-						sash = sash.Size(ui.Fill, ui.Px(sashSize))
-					} else {
-						sash = sash.Size(ui.Px(sashSize), ui.Fill)
-					}
-				}
-				if !o.Disabled {
+				ui.Key(c, "sash", func() {
+					ui.Boundary(c, func(c *ui.Ctx) {
+						hovered := st.hovered.Get(c)
+						focused := st.focused.Get(c)
+						dragging := st.dragState.Get(c)
+						if o.Disabled {
+							hovered = false
+							dragging = false
+						}
+						sash := ui.Box(c)
+						if ext > 0 {
+							if isVert {
+								sash = sash.Size(ui.Fill, ui.Px(sashPx))
+							} else {
+								sash = sash.Size(ui.Px(sashPx), ui.Fill)
+							}
+						} else {
+							if isVert {
+								sash = sash.Size(ui.Fill, ui.Px(sashSize))
+							} else {
+								sash = sash.Size(ui.Px(sashSize), ui.Fill)
+							}
+						}
+						if !o.Disabled {
 					if isVert {
 						sash = sash.Cursor(input.CursorResizeNS)
 					} else {
@@ -512,16 +514,18 @@ func SplitPane(
 						},
 					})
 
-				if renderSash != nil {
-					renderSash(c, sash, SashState{
-						Ratio:     effRatio,
-						Dragging:  dragging,
-						Hovered:   hovered,
-						Focused:   focused,
-						Collapsed: isCollapsed && o.Collapsible,
-						Index:     0,
+						if renderSash != nil {
+							renderSash(c, sash, SashState{
+								Ratio:     effRatio,
+								Dragging:  dragging,
+								Hovered:   hovered,
+								Focused:   focused,
+								Collapsed: isCollapsed && o.Collapsible,
+								Index:     0,
+							})
+						}
 					})
-				}
+				})
 
 				second := ui.Box(c)
 				if ext > 0 {

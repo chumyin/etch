@@ -219,13 +219,14 @@ func Segmented[T comparable](
 		if snap {
 			sp.Instant = true
 		}
-		var indX, indY, indW, indH float32
+		var indXCh, indYCh, indWCh, indHCh ui.Float
 		if hasTarget {
-			indX = ui.AnimateFloat(c, targetX, sp)
-			indY = ui.AnimateFloat(c, targetY, sp)
-			indW = ui.AnimateFloat(c, targetW, sp)
-			indH = ui.AnimateFloat(c, targetH, sp)
+			indXCh = ui.Spring(c, targetX, sp)
+			indYCh = ui.Spring(c, targetY, sp)
+			indWCh = ui.Spring(c, targetW, sp)
+			indHCh = ui.Spring(c, targetH, sp)
 		}
+		indX, indY, indW, indH := indXCh.Value(), indYCh.Value(), indWCh.Value(), indHCh.Value()
 
 		if o.Orientation == focus.Vertical {
 			root = ui.Col(c)
@@ -265,9 +266,14 @@ func Segmented[T comparable](
 		root.Body(func() {
 			ind := ui.Box(c).
 				Float().
-				PassThrough()
+				PassThrough().
+				TransformOrigin(0, 0)
 			if hasTarget {
-				ind = ind.Pos(indX, indY).Size(ui.Px(indW), ui.Px(indH))
+				sx := indWCh.Mul(c, 1/max(targetW, 1e-4))
+				sy := indHCh.Mul(c, 1/max(targetH, 1e-4))
+				ind = ind.Pos(0, 0).Size(ui.Px(targetW), ui.Px(targetH)).
+					BindTranslate(indXCh, indYCh).
+					BindScaleXY(sx, sy)
 			} else {
 				ind = ind.Pos(0, 0).Size(ui.Px(0), ui.Px(0)).Collapsed()
 			}

@@ -443,73 +443,25 @@ func renderCollapsiblePanel(
 	if body == nil {
 		return false
 	}
-	instant := spec.Instant || (spec.Duration <= 0 && spec.Delay <= 0)
 	mountedOut := false
+	psSpec := ui.PresenceSpecFromTransition(spec)
+	psSpec.KeepMounted = keepMounted
 
-	ui.Boundary(c, func(c *ui.Ctx) {
-		settledClosed := ui.Use(c, func() *ui.State[bool] { return ui.NewState(!isOpen) })
-		prevOpen := ui.Use(c, func() *bool { b := isOpen; return &b })
-		curOpenRef := ui.Use(c, func() *bool { return new(bool) })
-		wasOpen := *prevOpen
-		*prevOpen = isOpen
-		*curOpenRef = isOpen
-
-		if isOpen {
-			if settledClosed.Peek() {
-				settledClosed.Set(false)
-			}
-		} else if instant && !settledClosed.Peek() {
-			settledClosed.Set(true)
-		}
-
-		closed := !isOpen && (instant || settledClosed.Get(c))
-		if !keepMounted && closed {
-			return
-		}
+	ui.Presence(c, isOpen, psSpec, func(c *ui.Ctx, ps ui.PresenceState) {
 		mountedOut = true
-
-		initProg := float32(0)
-		target := float32(0)
-		if isOpen {
-			if !wasOpen && !instant {
-				initProg = 0
-			} else {
-				initProg = 1
-			}
-			target = 1
-		} else if wasOpen {
-			initProg = 1
-		}
-		prog := ui.TransitionFrom(c, initProg, target, spec)
-
-		if !isOpen && !instant && !closed {
-			ui.OnSettle(c, prog, func() {
-				if !*curOpenRef {
-					settledClosed.Set(true)
-				}
-			})
-		}
-
-		entering := isOpen && !instant && prog.Value() < 1
-		exiting := !isOpen && !closed
-		if keepMounted && closed {
-			prog = ui.ConstFloat(0)
-			exiting = false
-		}
-
 		panel := ui.Col(c).Ref(panelRef).Access(ui.Access{
 			Role:  input.RoleRegion,
 			Label: label,
 		})
-		if keepMounted && closed {
+		if ps.Closed {
 			panel = panel.Collapsed()
 		}
 		panel.Body(func() {
 			body(c, panel, DisclosureState{
 				Open:     isOpen,
-				Entering: entering,
-				Exiting:  exiting,
-				Progress: prog,
+				Entering: ps.Entering,
+				Exiting:  ps.Exiting,
+				Progress: ps.Progress,
 			})
 		})
 	})
