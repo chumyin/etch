@@ -132,6 +132,7 @@ func (h Handle) HitSlop(e Edge) Handle {
 	if h.ok() {
 		h.c.v.box(h.id).HitSlop = [4]float32{e.Top, e.Right, e.Bottom, e.Left}
 		h.c.v.box(h.id).HasHitSlop = true
+		h.c.v.markSemanticEmitDirty(h.id)
 	}
 	return h
 }

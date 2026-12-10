@@ -3,11 +3,13 @@ package ui
 import (
 	"math"
 	"slices"
+	"unicode/utf8"
 
 	"github.com/ekesti/etch/gfx/atlas"
 	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/gfx/gpu"
 	"github.com/ekesti/etch/gfx/scene"
+	"github.com/ekesti/etch/gfx/svg"
 	"github.com/ekesti/etch/gfx/text"
 	"github.com/ekesti/etch/rt"
 	"github.com/ekesti/etch/rt/hit"
@@ -144,15 +146,47 @@ func (v *View) resolvedTextResources() gpu.Resources {
 }
 
 type emitWalkState struct {
-	batch          *rt.CommitBatch
-	snap           *rt.FrameSnapshot
-	scale          float32
-	accessOn       bool
-	devOn          bool
-	inExiting      bool
-	chromeMark     rt.SegmentMark
-	chromeIdx      int
-	dynamicXFDepth int
+	batch             *rt.CommitBatch
+	snap              *rt.FrameSnapshot
+	scale             float32
+	repackEpoch       uint64
+	accessOn          bool
+	devOn             bool
+	inExiting         bool
+	chromeMark        rt.SegmentMark
+	chromeIdx         int
+	dynamicXFDepth    int
+	dynamicScaleDepth int
+	curScrollID       NodeID
+	curScrollBaseClip geom.RectF
+}
+
+func (v *View) invalidateRetainedSegmentsForAtlasRepack() {
+	for i := 2; i < len(v.scopes); i++ {
+		if v.scopes[i].alive {
+			v.scopes[i].segValid = false
+		}
+	}
+	for i := 1; i < v.textPool.n; i++ {
+		tx := v.textSlot(uint32(i))
+		tx.segValid = false
+		for j := range tx.docBands {
+			tx.docBands[j].valid = false
+		}
+	}
+	for _, ds := range v.draws {
+		if ds != nil {
+			ds.segValid = false
+		}
+	}
+	clear(v.glyphPathCache)
+}
+
+func (v *View) ensureCurveTable() *scene.CurveTable {
+	if v.svgCurveTbl == nil {
+		v.svgCurveTbl = scene.NewCurveTable()
+	}
+	return v.svgCurveTbl
 }
 
 func (v *View) ensureChromeSegID(idx int) rt.SegmentID {
@@ -214,6 +248,7 @@ func (v *View) nodeHasNoChrome(id NodeID, st *LayoutStyle, vis *VisualFacet, hdr
 		!vis.HasShadow && !vis.HasBrush && !vis.HasOpacity && !vis.Isolate &&
 		vis.Mask == MaskNone && vis.BlurRadius <= 0 && vis.BackdropBlur <= 0 &&
 		!vis.HasColorFilter && !vis.HasExport && hdr.ClipMode == ClipNone &&
+		hdr.SparseMask&sparseFilter == 0 &&
 		v.nodeInteractIf(id) == nil && hdr.HitFlags == 0
 }
 
@@ -223,6 +258,7 @@ func (v *View) isPureRetainedLeafBase(id NodeID, st *LayoutStyle, vis *VisualFac
 		!vis.HasOpacity && !vis.Isolate && vis.Mask == MaskNone &&
 		vis.BlurRadius <= 0 && vis.BackdropBlur <= 0 &&
 		!vis.HasColorFilter && !vis.HasExport && hdr.ClipMode == ClipNone &&
+		hdr.SparseMask&(sparseFilter|sparseSticky) == 0 &&
 		v.nodeInteractIf(id) == nil && hdr.HitFlags == 0 &&
 		hdr.Flags&(nodeFlagPortal|nodeFlagAnchor|nodeFlagAccess) == 0 &&
 		v.images[id] == nil && v.svgs[id] == nil
@@ -230,7 +266,9 @@ func (v *View) isPureRetainedLeafBase(id NodeID, st *LayoutStyle, vis *VisualFac
 
 func (v *View) isPureRetainedTextLeaf(id NodeID, st *LayoutStyle, vis *VisualFacet, hdr *NodeHeader, tx *textNodeState) bool {
 	return tx != nil && tx.st != nil && tx.doc == nil && tx.src == nil && len(tx.spans) == 0 &&
+		!tx.selectable && !tx.hasSel &&
 		!vis.HasBg && !vis.HasBorder && !vis.HasShadow && !vis.HasBrush &&
+		hdr.SparseMask&sparseColorBind == 0 &&
 		v.draws[id] == nil && v.isPureRetainedLeafBase(id, st, vis, hdr)
 }
 
@@ -244,14 +282,104 @@ func (v *View) isPureRetainedDrawLeaf(id NodeID, st *LayoutStyle, vis *VisualFac
 	return v.isPureRetainedLeafBase(id, st, vis, hdr)
 }
 
-func (v *View) emitBoxShadows(id NodeID, vis *VisualFacet, rect geom.RectF, inset bool) {
+func cornerStyleFlags(cs CornerStyle) scene.ItemFlags {
+	switch cs {
+	case CornerContinuous:
+		return scene.FlagSquircle
+	case CornerBevel:
+		return scene.FlagBevel
+	default:
+		return 0
+	}
+}
+
+func resolveFilterChain(filters []Filter) (blurR float32, cf [4]float32, hasCF bool) {
+	a, b, g := float32(1), float32(0), float32(0)
+	for _, f := range filters {
+		switch f.Kind {
+		case FilterKindBlur:
+			if f.Value > 0 {
+				blurR = float32(math.Hypot(float64(blurR), float64(f.Value)))
+			}
+		case FilterKindSaturate:
+			k := max(f.Value, 0)
+			a, b = a*k, a*(1-k)+b
+			hasCF = true
+		case FilterKindGrayscale:
+			k := 1 - clamp01(f.Value)
+			a, b = a*k, a*(1-k)+b
+			hasCF = true
+		case FilterKindBrightness:
+			k := max(f.Value, 0)
+			a, b, g = a*k, b*k, g*k
+			hasCF = true
+		case FilterKindContrast:
+			k := max(f.Value, 0)
+			a, b, g = a*k, b*k, g*k+0.5*(1-k)
+			hasCF = true
+		}
+	}
+	if hasCF {
+		cf = [4]float32{a, b, g, 1}
+	}
+	return blurR, cf, hasCF
+}
+
+func composeColorFilters(first, second [4]float32, hasFirst, hasSecond bool) ([4]float32, bool) {
+	if !hasFirst && !hasSecond {
+		return [4]float32{}, false
+	}
+	if !hasFirst {
+		return second, true
+	}
+	if !hasSecond {
+		return first, true
+	}
+	// second(first(rgb)): first = (a1, b1, g1), second = (a2, b2, g2)
+	a := first[0] * second[0]
+	b := first[1]*second[0] + (first[0]+first[1])*second[1]
+	g := first[2]*(second[0]+second[1]) + second[2]
+	return [4]float32{a, b, g, 1}, true
+}
+
+func borderMaxWidth(b borderSpec) float32 {
+	return max(b.Width, max(b.Sides[0], max(b.Sides[1], max(b.Sides[2], b.Sides[3]))))
+}
+
+func borderSidesOrUniform(b Border) [4]float32 {
+	if b.Sides != ([4]float32{}) {
+		return [4]float32{max(b.Sides[0], 0), max(b.Sides[1], 0), max(b.Sides[2], 0), max(b.Sides[3], 0)}
+	}
+	w := max(b.Width, 0)
+	return [4]float32{w, w, w, w}
+}
+
+func borderExpandedRectAndRadii(rect geom.RectF, radii [4]float32, w float32, pos BorderPosition) (geom.RectF, [4]float32) {
+	if w <= 0 || pos == BorderInside {
+		return rect, radii
+	}
+	expand := w
+	if pos == BorderCenter {
+		expand = w * 0.5
+	}
+	sr := geom.RectF{X: rect.X - float64(expand), Y: rect.Y - float64(expand), W: rect.W + float64(expand*2), H: rect.H + float64(expand*2)}
+	var r [4]float32
+	for i := range 4 {
+		if radii[i] > 0 {
+			r[i] = radii[i] + expand
+		}
+	}
+	return sr, r
+}
+
+func (v *View) emitBoxShadows(id NodeID, hdr *NodeHeader, vis *VisualFacet, rect geom.RectF, inset bool) {
 	if !vis.HasShadow {
 		return
 	}
-	maxRad := max(max(vis.Radii[0], vis.Radii[1]), max(vis.Radii[2], vis.Radii[3]))
-	var fl scene.ItemFlags
+	extra0, rFl := rt.PackRadii4(vis.Radii)
+	flBase := rFl | cornerStyleFlags(hdr.CornerStyle)
 	if inset {
-		fl = scene.FlagInsetShadow
+		flBase |= scene.FlagInsetShadow
 	}
 	for _, sh := range v.shadows[id] {
 		if !sh.active() || sh.Inset != inset {
@@ -259,50 +387,164 @@ func (v *View) emitBoxShadows(id NodeID, vis *VisualFacet, rect geom.RectF, inse
 		}
 		pad := float32(math.Ceil(float64(max(sh.Spread, 0) + max(sh.Blur, 0)*2.5)))
 		sx, sy := float32(rect.X)+sh.OffsetX, float32(rect.Y)+sh.OffsetY
-		v.enc.EmitItem(scene.KindShadow, 0, 0, scene.PackXFFlags(v.enc.CurrentTransform(), fl),
+		v.enc.EmitItem(scene.KindShadow, 0, 0, scene.PackXFFlags(v.enc.CurrentTransform(), flBase),
 			[4]float32{sx, sy, float32(rect.W), float32(rect.H)},
-			sh.Color.Premul(), [4]float32{sh.Blur, sh.Spread, maxRad, 0}, 0,
+			sh.Color.Premul(), [4]float32{sh.Blur, sh.Spread, extra0, 0}, extra0,
 			[4]float32{sx - pad, sy - pad, sx + float32(rect.W) + pad, sy + float32(rect.H) + pad},
 			scene.BucketUnified)
 	}
 }
 
-func (v *View) emitBoxSurface(id NodeID, snap *rt.FrameSnapshot, vis *VisualFacet, rect geom.RectF, leafOp bool, opVal float32, devOn bool) rt.ItemHandle {
-	var borderW float32
-	var borderCol [4]float32
+func (v *View) emitBoxSurface(id NodeID, hdr *NodeHeader, snap *rt.FrameSnapshot, vis *VisualFacet, rect geom.RectF, leafOp bool, opVal float32, hoverBorder *borderSpec, devOn bool) (bgItem, borderItem rt.ItemHandle) {
+	cornerFlags := cornerStyleFlags(hdr.CornerStyle)
+	var border Border
+	hasBaseBorder := false
 	if vis.HasBorder {
 		if b, ok := v.borders[id]; ok && b.active() {
-			borderW = max(b.Width, max(b.Sides[0], max(b.Sides[1], max(b.Sides[2], b.Sides[3]))))
-			borderCol = b.Color.Premul()
+			border = b
+			hasBaseBorder = true
 		}
 	}
+	needHoverBorder := hoverBorder != nil && borderMaxWidth(*hoverBorder) > 0
+	if !hasBaseBorder && needHoverBorder {
+		hs := *hoverBorder
+		border = hs.toBorder()
+		border.Color = Color{}
+	}
+	hasBorder := hasBaseBorder || needHoverBorder
+
+	var sides [4]float32
+	uniformW := float32(0)
+	uniform := true
+	var borderFlags scene.ItemFlags
+	if hasBorder {
+		sides = borderSidesOrUniform(border)
+		uniformW = sides[0]
+		uniform = sides[0] == sides[1] && sides[1] == sides[2] && sides[2] == sides[3]
+		if !uniform {
+			uniformW = max(sides[0], max(sides[1], max(sides[2], sides[3])))
+		}
+		if border.Style == BorderDashed || border.Style == BorderDotted {
+			borderFlags |= scene.FlagBorderDashed
+		}
+	}
+	borderCol := border.Color.Premul()
+
+	// Fast path: solid/empty bg with optional uniform BorderInside solid stroke and no hover border override needing separate item.
+	canFuseBorder := !vis.HasBrush && (!hasBorder || (uniform && !border.Brush.Active() && border.Position == BorderInside))
+	if canFuseBorder {
+		if (vis.HasBg || hasBorder) && rect.W > 0 && rect.H > 0 {
+			col := vis.BgRGBA
+			if !vis.HasBg {
+				col = [4]float32{}
+			}
+			initCol := col
+			if leafOp {
+				a := clamp01(opVal)
+				initCol = [4]float32{col[0] * a, col[1] * a, col[2] * a, col[3] * a}
+			}
+			var bw float32
+			if hasBorder {
+				bw = uniformW
+			}
+			bgItem = v.enc.FillRectBorderFlags(rect, vis.Radii, initCol, bw, borderCol, 0, scene.KindRect, cornerFlags|borderFlags, scene.BucketUnified)
+			if devOn && bgItem.Gen != 0 {
+				v.tagDevItemNode(snap, bgItem.Slot, uint64(id))
+			}
+			if hasBorder {
+				borderItem = bgItem
+			}
+		}
+		return bgItem, borderItem
+	}
+
+	// Non-fused path: emit fill first, then positioned / per-side / brush border.
 	if vis.HasBrush {
-		var bgItem rt.ItemHandle
-		if br, ok := v.brushes[id]; ok && br.Active() {
-			bgItem = v.emitBrushRect(snap, rect, vis.Radii, br)
+		if br, ok := v.brushes[id]; ok && br.Active() && rect.W > 0 && rect.H > 0 {
+			bgItem = v.emitBrushRectOpacity(snap, rect, vis.Radii, br, 1, cornerFlags)
 		}
-		if borderW > 0 && rect.W > 0 && rect.H > 0 {
-			v.enc.FillRectBorder(rect, vis.Radii, [4]float32{}, borderW, borderCol, 0, scene.KindRect, scene.BucketUnified)
-		}
-		return bgItem
-	}
-	if (vis.HasBg || borderW > 0) && rect.W > 0 && rect.H > 0 {
-		col := vis.BgRGBA
-		if !vis.HasBg {
-			col = [4]float32{}
-		}
-		initCol := col
+	} else if vis.HasBg && rect.W > 0 && rect.H > 0 {
+		initCol := vis.BgRGBA
 		if leafOp {
 			a := clamp01(opVal)
-			initCol = [4]float32{col[0] * a, col[1] * a, col[2] * a, col[3] * a}
+			initCol = [4]float32{initCol[0] * a, initCol[1] * a, initCol[2] * a, initCol[3] * a}
 		}
-		bgItem := v.enc.FillRectBorder(rect, vis.Radii, initCol, borderW, borderCol, 0, scene.KindRect, scene.BucketUnified)
+		bgItem = v.enc.FillRectBorderFlags(rect, vis.Radii, initCol, 0, [4]float32{}, 0, scene.KindRect, cornerFlags, scene.BucketUnified)
 		if devOn && bgItem.Gen != 0 {
 			v.tagDevItemNode(snap, bgItem.Slot, uint64(id))
 		}
-		return bgItem
 	}
-	return rt.ItemHandle{}
+
+	if hasBorder && rect.W > 0 && rect.H > 0 {
+		emitStrokeShape := func(sr geom.RectF, sRad [4]float32, w float32) rt.ItemHandle {
+			if w <= 0 {
+				return rt.ItemHandle{}
+			}
+			if border.Brush.Active() {
+				v.enc.PushLayer(scene.LayerOp{Kind: scene.LayerOpPush, Opacity: 1, Bounds: sr})
+				v.enc.PushLayer(scene.LayerOp{Kind: scene.LayerOpMaskBegin, Mask: scene.MaskAlpha, Opacity: 1, Bounds: sr})
+				mItem := v.enc.FillRectBorderFlags(sr, sRad, [4]float32{}, w, [4]float32{1, 1, 1, 1}, 0, scene.KindRect, cornerFlags|borderFlags, scene.BucketUnified)
+				v.enc.PopLayer()
+				v.emitBrushRectOpacity(snap, sr, sRad, border.Brush, 1, cornerFlags)
+				v.enc.PopLayer()
+				return mItem
+			}
+			it := v.enc.FillRectBorderFlags(sr, sRad, [4]float32{}, w, borderCol, 0, scene.KindRect, cornerFlags|borderFlags, scene.BucketUnified)
+			if devOn && it.Gen != 0 {
+				v.tagDevItemNode(snap, it.Slot, uint64(id))
+			}
+			return it
+		}
+
+		if uniform {
+			sr, sRad := borderExpandedRectAndRadii(rect, vis.Radii, uniformW, border.Position)
+			borderItem = emitStrokeShape(sr, sRad, uniformW)
+		} else {
+			// Per-side widths [Top, Right, Bottom, Left].
+			for sideIdx, w := range sides {
+				if w <= 0 {
+					continue
+				}
+				sr, sRad := borderExpandedRectAndRadii(rect, vis.Radii, w, border.Position)
+				if !border.Brush.Active() && vis.Radii == ([4]float32{}) && cornerFlags == 0 && borderFlags == 0 && !needHoverBorder {
+					var strip geom.RectF
+					switch sideIdx {
+					case 0: // Top
+						strip = geom.RectF{X: sr.X, Y: sr.Y, W: sr.W, H: min(float64(w), sr.H)}
+					case 1: // Right
+						strip = geom.RectF{X: sr.X + sr.W - min(float64(w), sr.W), Y: sr.Y, W: min(float64(w), sr.W), H: sr.H}
+					case 2: // Bottom
+						strip = geom.RectF{X: sr.X, Y: sr.Y + sr.H - min(float64(w), sr.H), W: sr.W, H: min(float64(w), sr.H)}
+					case 3: // Left
+						strip = geom.RectF{X: sr.X, Y: sr.Y, W: min(float64(w), sr.W), H: sr.H}
+					}
+					it := v.enc.FillRectBorderFlags(strip, [4]float32{}, borderCol, 0, [4]float32{}, 0, scene.KindRect, 0, scene.BucketUnified)
+					if borderItem.Gen == 0 {
+						borderItem = it
+					}
+				} else {
+					var clipR geom.RectF
+					switch sideIdx {
+					case 0:
+						clipR = geom.RectF{X: sr.X, Y: sr.Y, W: sr.W, H: float64(w)}
+					case 1:
+						clipR = geom.RectF{X: sr.X + sr.W - float64(w), Y: sr.Y, W: float64(w), H: sr.H}
+					case 2:
+						clipR = geom.RectF{X: sr.X, Y: sr.Y + sr.H - float64(w), W: sr.W, H: float64(w)}
+					case 3:
+						clipR = geom.RectF{X: sr.X, Y: sr.Y, W: float64(w), H: sr.H}
+					}
+					v.enc.PushClipRect([4]float32{float32(clipR.X), float32(clipR.Y), float32(clipR.W), float32(clipR.H)}, [4]float32{}, 0)
+					it := emitStrokeShape(sr, sRad, w)
+					v.enc.PopClip()
+					if borderItem.Gen == 0 {
+						borderItem = it
+					}
+				}
+			}
+		}
+	}
+	return bgItem, borderItem
 }
 
 func (v *View) tagDevItemNode(snap *rt.FrameSnapshot, slot uint32, nodeID uint64) {
@@ -312,12 +554,12 @@ func (v *View) tagDevItemNode(snap *rt.FrameSnapshot, slot uint32, nodeID uint64
 	snap.DevItemToNode[slot] = nodeID
 }
 
-func (v *View) emitDrawLeafSegment(id NodeID, batch *rt.CommitBatch, snap *rt.FrameSnapshot, box *LayoutBox, vis *VisualFacet, ds *drawNodeState, emitDamage, devOn, deferCache bool) (geom.RectF, bool) {
+func (v *View) emitDrawLeafSegment(id NodeID, hdr *NodeHeader, batch *rt.CommitBatch, snap *rt.FrameSnapshot, box *LayoutBox, vis *VisualFacet, ds *drawNodeState, emitDamage, devOn, deferCache bool) (geom.RectF, bool) {
 	mark := v.enc.MarkSegment()
 	rect := geom.RectF{X: float64(box.AbsX), Y: float64(box.AbsY), W: float64(box.Rect[2]), H: float64(box.Rect[3])}
-	v.emitBoxShadows(id, vis, rect, false)
-	_ = v.emitBoxSurface(id, snap, vis, rect, false, 1, devOn)
-	v.emitBoxShadows(id, vis, rect, true)
+	v.emitBoxShadows(id, hdr, vis, rect, false)
+	_, _ = v.emitBoxSurface(id, hdr, snap, vis, rect, false, 1, nil, devOn)
+	v.emitBoxShadows(id, hdr, vis, rect, true)
 	if ds.fn != nil {
 		ds.fn(v.prepareCanvas(snap), rect)
 	}
@@ -344,22 +586,23 @@ func (v *View) emitDrawLeafSegment(id NodeID, batch *rt.CommitBatch, snap *rt.Fr
 	return nb, hasNB
 }
 
-func (v *View) captureSegEmitCtx(snap *rt.FrameSnapshot, scale float32, hasClip bool, clip geom.RectF, inDynamicXF bool) segEmitCtx {
+func (v *View) captureSegEmitCtx(snap *rt.FrameSnapshot, scale float32, hasClip bool, clip geom.RectF, inDynamicXF, inDynamicScale bool) segEmitCtx {
 	curXF, curClip := v.enc.CurrentTransform(), v.enc.CurrentClip()
 	hasParClip, parClipNode := v.enc.CurrentClipSnap()
 	axisClip, axisRect := v.enc.AxisClipSnap()
 	return segEmitCtx{
-		xfIdx:       curXF,
-		clipIdx:     curClip,
-		hasParClip:  hasParClip,
-		axisClip:    axisClip,
-		hasClip:     hasClip,
-		inDynamicXF: inDynamicXF,
-		scale:       scale,
-		parentXF:    snap.Scene.Transforms[curXF],
-		parClip:     parClipNode,
-		axisRect:    axisRect,
-		clip:        clip,
+		xfIdx:          curXF,
+		clipIdx:        curClip,
+		hasParClip:     hasParClip,
+		axisClip:       axisClip,
+		hasClip:        hasClip,
+		inDynamicXF:    inDynamicXF,
+		inDynamicScale: inDynamicScale,
+		scale:          scale,
+		parentXF:       snap.Scene.Transforms[curXF],
+		parClip:        parClipNode,
+		axisRect:       axisRect,
+		clip:           clip,
 	}
 }
 
@@ -395,97 +638,132 @@ func (v *View) emitSnapshot() {
 	if v.dev != nil && v.dev.hasOverrides.Load() {
 		v.applyDevOverridesBeforeLayout()
 	}
-	fullDamage := !v.hasEmittedOnce || v.pendingFullDamage || vp != v.lastEmitVP || scale != v.lastEmitScale || clearCol != v.lastEmitClear || accessOn != v.lastEmitAccess
+
+	var repackEpoch uint64
+	atlasRepacked := false
+	if v.textSys != nil {
+		v.textSys.BeginFrame()
+		repackEpoch = v.textSys.RepackEpoch()
+		if v.hasEmittedOnce && repackEpoch != v.lastAtlasRepackEpoch {
+			v.invalidateRetainedSegmentsForAtlasRepack()
+			v.lastAtlasRepackEpoch = repackEpoch
+			v.nonLeafEmitDirty = true
+			atlasRepacked = true
+		}
+	}
+
+	fullDamage := !v.hasEmittedOnce || v.pendingFullDamage || atlasRepacked || vp != v.lastEmitVP || scale != v.lastEmitScale || clearCol != v.lastEmitClear || accessOn != v.lastEmitAccess
 
 	if !fullDamage && !v.orderEmitDirty && !v.nonLeafEmitDirty && len(v.deletedSegIDs) == 0 && !devOn && len(v.dirtySegNodes) > 0 {
-		if v.tryEmitDirtySegmentsFast(w, h, scale, clearCol, opaque, accessOn) {
+		if v.tryEmitDirtySegmentsFast(w, h, scale, clearCol, opaque, accessOn, repackEpoch) {
 			return
 		}
 	}
 
 	// Case B: Ordered walk reusing clean segments via OrderEntry and emitting only chrome/dirty segments.
-	batch := v.surf.AcquireCommit()
-	v.snapGen++
-	batch.Gen = v.snapGen
-	batch.LayoutWidth = w
-	batch.LayoutHeight = h
-	batch.Scale = scale
-	batch.ClearColor = clearCol
-	batch.Opaque = opaque
-	batch.HasExplicitDamage = true
-	batch.FullDamage = fullDamage
-	batch.FullReplace = !v.hasEmittedOnce
-	batch.OrderChanged = true
-	batch.HasAccessFocus = accessOn
-	if accessOn {
-		batch.AccessFocus = uint64(v.focusedNode)
-	}
-	if len(v.deletedSegIDs) > 0 {
-		batch.Deletes = append(batch.Deletes, v.deletedSegIDs...)
-	}
-	if !fullDamage && len(v.pendingEmitDamage) > 0 {
-		batch.DamageRects = append(batch.DamageRects, v.pendingEmitDamage...)
-	}
-	v.pendingEmitDamage = v.pendingEmitDamage[:0]
-	v.pendingFullDamage = false
-
-	v.enc.Begin(&v.encSnap, v.snapGen, w, h, scale, clearCol, opaque)
-	v.svgItemSlots = v.svgItemSlots[:0]
-	v.childScopeCounter = 0
-
-	ws := emitWalkState{
-		batch:      batch,
-		snap:       &v.encSnap,
-		scale:      scale,
-		accessOn:   accessOn,
-		devOn:      devOn,
-		chromeMark: v.enc.MarkSegment(),
-	}
-
-	vpRect := geom.RectF{W: float64(w), H: float64(h)}
-	v.emitSubtreeZ(v.rootNode, &ws, 0, true, vpRect)
-
-	// Emit floating portal nodes after normal content flow.
-	v.syncPortalStack()
-	for _, pe := range v.portalStack {
-		if pe.node != 0 && int(pe.node) < v.nodeLen() && v.hdr(pe.node).isAlive() {
-			v.emitSubtreeZ(pe.node, &ws, pe.zOrder, true, vpRect)
+	// Bounded retry loop handles mid-frame glyph/shape atlas exhaustion via MakeRoom + repack invalidation.
+	for attempt := 0; attempt < 3; attempt++ {
+		batch := v.surf.AcquireCommit()
+		v.snapGen++
+		batch.Gen = v.snapGen
+		batch.LayoutWidth = w
+		batch.LayoutHeight = h
+		batch.Scale = scale
+		batch.ClearColor = clearCol
+		batch.Opaque = opaque
+		batch.HasExplicitDamage = true
+		batch.FullDamage = fullDamage
+		batch.FullReplace = !v.hasEmittedOnce || atlasRepacked
+		batch.OrderChanged = true
+		batch.HasAccessFocus = accessOn
+		if accessOn {
+			batch.AccessFocus = uint64(v.focusedNode)
 		}
-	}
-
-	v.flushChrome(&ws, len(batch.Order) == 0 && len(batch.Deltas) == 0)
-	if ws.chromeIdx < len(v.chromeSegIDs) {
-		for _, id := range v.chromeSegIDs[ws.chromeIdx:] {
-			batch.Deletes = append(batch.Deletes, id)
+		if len(v.deletedSegIDs) > 0 {
+			batch.Deletes = append(batch.Deletes, v.deletedSegIDs...)
 		}
-		v.chromeSegIDs = v.chromeSegIDs[:ws.chromeIdx]
-	}
-
-	batch.HasSharedXFs = true
-	batch.Transforms = append(batch.Transforms, v.encSnap.Scene.Transforms...)
-	batch.TransformNodes = append(batch.TransformNodes, v.encSnap.TransformNodes...)
-	batch.Clips = append(batch.Clips, v.encSnap.Scene.Clips...)
-	if v.svgCurveTbl != nil && len(v.svgCurveTbl.Shapes()) > 1 {
-		curveVer := v.svgCurveTbl.Version()
-		batch.CurveTableEpoch = curveVer
-		if batch.FullReplace || curveVer != v.lastSentCurveVer {
-			batch.HasCurveTable = true
-			batch.CurveShapes = append(batch.CurveShapes, v.svgCurveTbl.Shapes()...)
-			batch.CurveSegs = append(batch.CurveSegs, v.svgCurveTbl.Segs()...)
-			batch.CurveBands = append(batch.CurveBands, v.svgCurveTbl.Bands()...)
-			batch.CurveIndices = append(batch.CurveIndices, v.svgCurveTbl.Indices()...)
-			v.lastSentCurveVer = curveVer
+		if !fullDamage && len(v.pendingEmitDamage) > 0 {
+			batch.DamageRects = append(batch.DamageRects, v.pendingEmitDamage...)
 		}
-	}
-	batch.Resources = v.resolvedTextResources()
 
-	v.resetDirtyTrackingLists()
-	v.hasEmittedOnce = true
-	v.lastEmitVP = vp
-	v.lastEmitScale = scale
-	v.lastEmitClear = clearCol
-	v.lastEmitAccess = accessOn
-	v.surf.PublishCommit(batch)
+		v.enc.Begin(&v.encSnap, v.snapGen, w, h, scale, clearCol, opaque)
+		v.svgItemSlots = v.svgItemSlots[:0]
+		v.childScopeCounter = 0
+
+		ws := emitWalkState{
+			batch:       batch,
+			snap:        &v.encSnap,
+			scale:       scale,
+			repackEpoch: repackEpoch,
+			accessOn:    accessOn,
+			devOn:       devOn,
+			chromeMark:  v.enc.MarkSegment(),
+		}
+
+		vpRect := geom.RectF{W: float64(w), H: float64(h)}
+		v.emitSubtreeZ(v.rootNode, &ws, 0, true, vpRect)
+
+		// Emit floating portal nodes after normal content flow.
+		v.syncPortalStack()
+		for _, pe := range v.portalStack {
+			if pe.node != 0 && int(pe.node) < v.nodeLen() && v.hdr(pe.node).isAlive() {
+				v.emitSubtreeZ(pe.node, &ws, pe.zOrder, true, vpRect)
+			}
+		}
+
+		v.flushChrome(&ws, len(batch.Order) == 0 && len(batch.Deltas) == 0)
+		if ws.chromeIdx < len(v.chromeSegIDs) {
+			for _, id := range v.chromeSegIDs[ws.chromeIdx:] {
+				batch.Deletes = append(batch.Deletes, id)
+			}
+			v.chromeSegIDs = v.chromeSegIDs[:ws.chromeIdx]
+		}
+
+		if v.textSys != nil && v.textSys.Full() && attempt < 2 {
+			v.surf.DiscardCommit(batch)
+			v.textSys.MakeRoom()
+			v.invalidateRetainedSegmentsForAtlasRepack()
+			repackEpoch = v.textSys.RepackEpoch()
+			v.lastAtlasRepackEpoch = repackEpoch
+			fullDamage = true
+			atlasRepacked = true
+			v.nonLeafEmitDirty = true
+			continue
+		}
+
+		batch.HasSharedXFs = true
+		batch.Transforms = append(batch.Transforms, v.encSnap.Scene.Transforms...)
+		batch.TransformNodes = append(batch.TransformNodes, v.encSnap.TransformNodes...)
+		batch.Clips = append(batch.Clips, v.encSnap.Scene.Clips...)
+		if v.svgCurveTbl != nil && len(v.svgCurveTbl.Shapes()) > 1 {
+			curveVer := v.svgCurveTbl.Version()
+			batch.CurveTableEpoch = curveVer
+			if batch.FullReplace || curveVer != v.lastSentCurveVer {
+				batch.HasCurveTable = true
+				batch.CurveShapes = append(batch.CurveShapes, v.svgCurveTbl.Shapes()...)
+				batch.CurveSegs = append(batch.CurveSegs, v.svgCurveTbl.Segs()...)
+				batch.CurveBands = append(batch.CurveBands, v.svgCurveTbl.Bands()...)
+				batch.CurveIndices = append(batch.CurveIndices, v.svgCurveTbl.Indices()...)
+				v.lastSentCurveVer = curveVer
+			}
+		}
+		batch.Resources = v.resolvedTextResources()
+
+		v.pendingEmitDamage = v.pendingEmitDamage[:0]
+		v.pendingFullDamage = false
+		v.resetDirtyTrackingLists()
+		v.hasEmittedOnce = true
+		v.lastEmitVP = vp
+		v.lastEmitScale = scale
+		v.lastEmitClear = clearCol
+		v.lastEmitAccess = accessOn
+		v.surf.PublishCommit(batch)
+		if v.textSys != nil {
+			v.textSys.EndFrame()
+			v.lastAtlasRepackEpoch = v.textSys.RepackEpoch()
+		}
+		return
+	}
 }
 
 func (v *View) docVisibleBands(tx *textNodeState) (dl *text.DocLayout, totalP, firstBand, lastBand int, ok bool) {
@@ -504,7 +782,14 @@ func (v *View) docVisibleBands(tx *textNodeState) (dl *text.DocLayout, totalP, f
 	}
 	totalH := dl.TotalHeight()
 	y0, y1 := float32(0), totalH
-	if tx.segCtx.hasClip {
+	if tx.docScrollID != 0 && tx.docBaseClip.H > 0 {
+		_, sy := v.scrollOffsetForLayout(tx.docScrollID)
+		y0 = max(float32(tx.docBaseClip.Y)+sy-tx.segOY-4, 0)
+		y1 = min(float32(tx.docBaseClip.Y+tx.docBaseClip.H)+sy-tx.segOY+4, totalH)
+		if y1 <= y0 {
+			return nil, 0, 0, 0, false
+		}
+	} else if tx.segCtx.hasClip {
 		y0 = max(float32(tx.segCtx.clip.Y)-tx.segOY-4, 0)
 		y1 = min(float32(tx.segCtx.clip.Y+tx.segCtx.clip.H)-tx.segOY+4, totalH)
 		if y1 <= y0 {
@@ -522,6 +807,9 @@ func (v *View) docVisibleBands(tx *textNodeState) (dl *text.DocLayout, totalP, f
 	}
 	firstBand = pFirst / docBandSize
 	lastBand = (pLast - 1) / docBandSize
+	if firstBand < tx.docActiveFirst || lastBand > tx.docActiveLast {
+		return nil, 0, 0, 0, false
+	}
 	for b := firstBand; b <= lastBand; b++ {
 		bc := &tx.docBands[b]
 		pStart, pEnd := b*docBandSize, min((b+1)*docBandSize, totalP)
@@ -532,7 +820,7 @@ func (v *View) docVisibleBands(tx *textNodeState) (dl *text.DocLayout, totalP, f
 	return dl, totalP, firstBand, lastBand, true
 }
 
-func (v *View) tryEmitDirtySegmentsFast(w, h, scale float32, clearCol [4]float32, opaque, accessOn bool) bool {
+func (v *View) tryEmitDirtySegmentsFast(w, h, scale float32, clearCol [4]float32, opaque, accessOn bool, repackEpoch uint64) bool {
 	clipXFInvalid := func(sc *segEmitCtx) bool {
 		return sc.hasParClip && sc.parClip.XFIdx != 0 && sc.parClip.XFIdx != uint32(sc.xfIdx)
 	}
@@ -599,17 +887,20 @@ func (v *View) tryEmitDirtySegmentsFast(w, h, scale float32, clearCol [4]float32
 
 	v.pendingSegUpdates = v.pendingSegUpdates[:0]
 	for _, id := range v.dirtySegNodes {
-		hdr, box, vis := v.hdr(id), v.box(id), v.vis(id)
+		hdr, box, st, vis := v.hdr(id), v.box(id), v.sty(id), v.vis(id)
 		switch hdr.Kind {
 		case nodeScope:
 			ss := &v.scopes[hdr.OwnedScope]
 			v.beginStandaloneSegCtx(w, h, scale, &ss.segCtx)
-			var dynDepth int
+			var dynDepth, dynScaleDepth int
 			if ss.segCtx.inDynamicXF {
 				dynDepth = 1
 				v.enc.PushDynamicScope(true, false)
 			}
-			ws := emitWalkState{batch: batch, snap: &v.encSnap, scale: scale, accessOn: accessOn, dynamicXFDepth: dynDepth}
+			if ss.segCtx.inDynamicScale {
+				dynScaleDepth = 1
+			}
+			ws := emitWalkState{batch: batch, snap: &v.encSnap, scale: scale, repackEpoch: repackEpoch, accessOn: accessOn, dynamicXFDepth: dynDepth, dynamicScaleDepth: dynScaleDepth}
 			v.childScopeCounter = 0
 			mark := v.enc.MarkSegment()
 			skipped := v.emitChildrenZ(id, &ws, ss.segZ, ss.segCtx.hasClip, ss.segCtx.clip)
@@ -669,7 +960,7 @@ func (v *View) tryEmitDirtySegmentsFast(w, h, scale float32, clearCol [4]float32
 						v.enc.PushDynamicScope(true, false)
 					}
 					mark := v.enc.MarkSegment()
-					v.encodeDocBandLocked(dl, pStart, pEnd, tx.segOX, tx.segOY, scale, col)
+					v.encodeDocBandLocked(&v.encSnap, dl, pStart, pEnd, tx.segOX, tx.segOY, scale, col, tx.segCtx.inDynamicScale)
 					nb, hasNB := rt.ComputeRangeLocalBounds(&v.encSnap.Scene, int(mark.ItemStart))
 					delta := batch.AcquireDelta(bc.segID)
 					v.enc.FinishSegment(mark, bc.segID, tx.segOX, tx.segOY, false, delta)
@@ -700,13 +991,19 @@ func (v *View) tryEmitDirtySegmentsFast(w, h, scale float32, clearCol [4]float32
 				if tx.segCtx.inDynamicXF {
 					v.enc.PushDynamicScope(true, false)
 				}
+				var insets Edge
+				if st.Pad != (Edge{}) || vis.HasBorder {
+					insets = v.nodeContentInsets(id, v.effectiveDir(id) == DirRTL)
+				}
+				ox, oy := box.AbsX+insets.Left, box.AbsY+insets.Top
+				contentW := max(box.Rect[2]-insets.Left-insets.Right, 0)
 				mark := v.enc.MarkSegment()
 				layout := tx.layout
 				if tx.str != "" {
 					if layout == nil && v.textSys != nil {
-						layout = v.textSys.LayoutFrom(nil, text.Params{Text: tx.str, Style: tx.style, Width: box.Rect[2], Align: tx.opts.Align})
+						layout = v.textSys.LayoutFrom(nil, v.textParamsForRTL(tx, contentW, v.effectiveDir(id) == DirRTL))
 					}
-					_ = v.emitShapedTextLayout(&v.encSnap, layout, box.AbsX, box.AbsY, col, tx.segCtx.hasClip, tx.segCtx.clip)
+					_ = v.emitShapedTextLayout(&v.encSnap, layout, ox, oy, col, tx.segCtx.hasClip, tx.segCtx.clip, tx.segCtx.inDynamicScale)
 				}
 				nb, hasNB := rt.ComputeRangeLocalBounds(&v.encSnap.Scene, int(mark.ItemStart))
 				delta := batch.AcquireDelta(tx.segID)
@@ -732,7 +1029,7 @@ func (v *View) tryEmitDirtySegmentsFast(w, h, scale float32, clearCol [4]float32
 			if ds.segCtx.inDynamicXF {
 				v.enc.PushDynamicScope(true, false)
 			}
-			nb, hasNB := v.emitDrawLeafSegment(id, batch, &v.encSnap, box, vis, ds, true, false, true)
+			nb, hasNB := v.emitDrawLeafSegment(id, hdr, batch, &v.encSnap, box, vis, ds, true, false, true)
 			if ds.segCtx.inDynamicXF {
 				v.enc.PopDynamicScope(true, false)
 			}
@@ -740,6 +1037,12 @@ func (v *View) tryEmitDirtySegmentsFast(w, h, scale float32, clearCol [4]float32
 				id: id, kind: nodeBox, draw: ds, nb: nb, hasNB: hasNB, absX: box.AbsX, absY: box.AbsY, rect: box.Rect,
 			})
 		}
+	}
+
+	if v.textSys != nil && v.textSys.Full() {
+		v.pendingSegUpdates = v.pendingSegUpdates[:0]
+		v.surf.DiscardCommit(batch)
+		return false
 	}
 
 	for i := range v.pendingSegUpdates {
@@ -758,6 +1061,7 @@ func (v *View) tryEmitDirtySegmentsFast(w, h, scale float32, clearCol [4]float32
 		case nodeText:
 			if u.docBand != nil {
 				u.docBand.bandHash = u.docHash
+				u.docBand.repackEpoch = repackEpoch
 				u.docBand.localBounds = u.nb
 				fillDocBandParaMeta(u.docBand, u.docDL, u.docPStart, u.docPEnd)
 			} else if u.docDL == nil && u.text != nil {
@@ -797,6 +1101,10 @@ func (v *View) tryEmitDirtySegmentsFast(w, h, scale float32, clearCol [4]float32
 	v.pendingFullDamage = false
 	v.resetDirtyTrackingLists()
 	v.surf.PublishCommit(batch)
+	if v.textSys != nil {
+		v.textSys.EndFrame()
+		v.lastAtlasRepackEpoch = v.textSys.RepackEpoch()
+	}
 	return true
 }
 
@@ -927,12 +1235,13 @@ func (v *View) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 		v.enc.CurrentSpan() == 0 && hdr.Flags&(nodeFlagPortal|nodeFlagAnchor) == 0 && v.nodeHasNoChrome(id, st, vis, hdr) {
 		v.childScopeCounter++
 		ss := &v.scopes[hdr.OwnedScope]
-		scCtx := v.captureSegEmitCtx(ws.snap, ws.scale, hasClip, clip, ws.dynamicXFDepth > 0)
+		scCtx := v.captureSegEmitCtx(ws.snap, ws.scale, hasClip, clip, ws.dynamicXFDepth > 0, ws.dynamicScaleDepth > 0)
 
 		commonMatch := ss.segValid && ss.segID != 0 &&
 			ss.segCtx.scale == ws.scale && ss.segZ == effZ &&
 			ss.segAccessOn == ws.accessOn && ss.segDevOn == ws.devOn &&
 			ss.segCtx.inDynamicXF == scCtx.inDynamicXF &&
+			ss.segCtx.inDynamicScale == scCtx.inDynamicScale &&
 			ss.segCtx.parentXF == scCtx.parentXF && ss.segCtx.hasParClip == scCtx.hasParClip &&
 			(!scCtx.hasParClip || ss.segCtx.parClip == scCtx.parClip)
 
@@ -1046,11 +1355,18 @@ func (v *View) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 	if !exiting && hdr.Kind == nodeText && hdr.SparseMask&sparseSticky == 0 && v.enc.CurrentSpan() == 0 && !ws.accessOn && !ws.devOn {
 		if tx := v.nodeText(id); v.isPureRetainedTextLeaf(id, st, vis, hdr, tx) {
 			v.childScopeCounter++
-			scCtx := v.captureSegEmitCtx(ws.snap, ws.scale, hasClip, clip, ws.dynamicXFDepth > 0)
+			scCtx := v.captureSegEmitCtx(ws.snap, ws.scale, hasClip, clip, ws.dynamicXFDepth > 0, ws.dynamicScaleDepth > 0)
 			col := resolveFgRGBA(vis)
+			var insets Edge
+			if st.Pad != (Edge{}) || vis.HasBorder {
+				insets = v.nodeContentInsets(id, v.effectiveDir(id) == DirRTL)
+			}
+			ox, oy := box.AbsX+insets.Left, box.AbsY+insets.Top
+			contentW := max(box.Rect[2]-insets.Left-insets.Right, 0)
 			clean := hdr.Dirty&(nodeDirtySubtreeEmit|nodeDirtyEmitSelf) == 0 && tx.segLayout == tx.layout && tx.segW == box.Rect[2]
 			if tx.segValid && tx.segID != 0 && clean && tx.segCtx.scale == ws.scale && tx.segOX == box.AbsX && tx.segOY == box.AbsY &&
-				tx.segCol == col && tx.segCtx.parentXF == scCtx.parentXF && tx.segCtx.hasParClip == scCtx.hasParClip &&
+				tx.segCol == col && tx.segCtx.inDynamicScale == scCtx.inDynamicScale &&
+				tx.segCtx.parentXF == scCtx.parentXF && tx.segCtx.hasParClip == scCtx.hasParClip &&
 				(!scCtx.hasParClip || tx.segCtx.parClip == scCtx.parClip) && (!hasClip || (tx.segCtx.hasClip && tx.segCtx.clip == clip)) {
 				tx.segCtx.xfIdx, tx.segCtx.clipIdx = scCtx.xfIdx, scCtx.clipIdx
 				v.flushChrome(ws, false)
@@ -1066,9 +1382,9 @@ func (v *View) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 			mark := v.enc.MarkSegment()
 			if tx.str != "" {
 				if tx.layout == nil && v.textSys != nil {
-					tx.layout = v.textSys.LayoutFrom(nil, text.Params{Text: tx.str, Style: tx.style, Width: box.Rect[2], Align: tx.opts.Align})
+					tx.layout = v.textSys.LayoutFrom(nil, v.textParamsForRTL(tx, contentW, v.effectiveDir(id) == DirRTL))
 				}
-				_ = v.emitShapedTextLayout(ws.snap, tx.layout, box.AbsX, box.AbsY, col, hasClip, clip)
+				_ = v.emitShapedTextLayout(ws.snap, tx.layout, ox, oy, col, hasClip, clip, ws.dynamicScaleDepth > 0)
 			}
 			nb, hasNB := rt.ComputeRangeLocalBounds(&ws.snap.Scene, int(mark.ItemStart))
 			delta := ws.batch.AcquireDelta(tx.segID)
@@ -1105,9 +1421,9 @@ func (v *View) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 	if !exiting && hdr.Kind == nodeBox && hdr.SparseMask&sparseSticky == 0 && v.enc.CurrentSpan() == 0 && !ws.accessOn && !ws.devOn {
 		if ds := v.draws[id]; v.isPureRetainedDrawLeaf(id, st, vis, hdr, ds) {
 			v.childScopeCounter++
-			scCtx := v.captureSegEmitCtx(ws.snap, ws.scale, hasClip, clip, ws.dynamicXFDepth > 0)
+			scCtx := v.captureSegEmitCtx(ws.snap, ws.scale, hasClip, clip, ws.dynamicXFDepth > 0, ws.dynamicScaleDepth > 0)
 			clean := hdr.Dirty&(nodeDirtySubtreeEmit|nodeDirtyEmitSelf) == 0 && ds.segRect == box.Rect
-			if ds.segValid && ds.segID != 0 && clean && ds.segCtx.scale == ws.scale && ds.segAbsX == box.AbsX && ds.segAbsY == box.AbsY &&
+			if ds.segValid && ds.segID != 0 && clean && ds.segCtx.scale == ws.scale && ds.segCtx.inDynamicScale == scCtx.inDynamicScale && ds.segAbsX == box.AbsX && ds.segAbsY == box.AbsY &&
 				ds.segCtx.parentXF == scCtx.parentXF && ds.segCtx.hasParClip == scCtx.hasParClip &&
 				(!scCtx.hasParClip || ds.segCtx.parClip == scCtx.parClip) && (!hasClip || (ds.segCtx.hasClip && ds.segCtx.clip == clip)) {
 				ds.segCtx.xfIdx, ds.segCtx.clipIdx = scCtx.xfIdx, scCtx.clipIdx
@@ -1121,7 +1437,7 @@ func (v *View) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 			if ds.segID == 0 {
 				ds.segID = v.allocSegID()
 			}
-			v.emitDrawLeafSegment(id, ws.batch, ws.snap, box, vis, ds, !ws.batch.FullDamage && (!clean || ds.segAbsX != box.AbsX || ds.segAbsY != box.AbsY), ws.devOn, false)
+			v.emitDrawLeafSegment(id, hdr, ws.batch, ws.snap, box, vis, ds, !ws.batch.FullDamage && (!clean || ds.segAbsX != box.AbsX || ds.segAbsY != box.AbsY), ws.devOn, false)
 			ds.segCtx = scCtx
 			ws.batch.Order = append(ws.batch.Order, rt.OrderEntry{ID: ds.segID, BaseXF: scCtx.xfIdx, BaseClip: scCtx.clipIdx})
 			ws.chromeMark = v.enc.MarkSegment()
@@ -1187,7 +1503,9 @@ func (v *View) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 		}
 	}
 	pushedXF := false
+	pushedXF2 := false
 	pushedDynamicXF := false
+	pushedDynamicScale := false
 	var xfIdx uint16
 	var tr *transformNodeState
 	if vis.HasTransform {
@@ -1218,61 +1536,52 @@ func (v *View) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 		pushedXF = true
 		parXFIdx := v.enc.CurrentTransform()
 		if tr != nil && tr.hasMat4 {
-			xfIdx = v.enc.PushLocalTransformMat4(tr.mat4, false)
-		} else {
-			t2, baseT2 := scene.Transform2D{1, 0, 0, 1, 0, 0}, scene.Transform2D{1, 0, 0, 1, 0, 0}
-			if tr != nil {
-				sx, sy := tr.sx, tr.sy
-				if sx == 0 && !tr.hasScale {
-					sx = 1
-				}
-				if sy == 0 && !tr.hasScale {
-					sy = 1
-				}
-				c, s := float32(1), float32(0)
-				if tr.hasRot && tr.rot != 0 {
-					c, s = float32(math.Cos(float64(tr.rot))), float32(math.Sin(float64(tr.rot)))
-				}
-				t2 = scene.Transform2D{c * sx, s * sx, -s * sy, c * sy, tr.tx, tr.ty}
-				baseT2 = t2
-				if tr.chX.handle != 0 {
-					baseT2[4] = 0
-				}
-				if tr.chY.handle != 0 {
-					baseT2[5] = 0
-				}
-				if tr.hasOrigin && (tr.hasScale || tr.hasRot) {
-					ox, oy := box.AbsX+box.Rect[2]*tr.ox, box.AbsY+box.Rect[3]*tr.oy
-					t2[4] += ox - (t2[0]*ox + t2[2]*oy)
-					t2[5] += oy - (t2[1]*ox + t2[3]*oy)
-				}
+			m4 := tr.mat4
+			if tr.hasOrigin {
+				ox, oy := box.AbsX+box.Rect[2]*tr.ox, box.AbsY+box.Rect[3]*tr.oy
+				m4 = conjugateMat4Origin(m4, ox, oy)
 			}
+			xfIdx = v.enc.PushLocalTransformMat4(m4, false)
+			ws.dynamicScaleDepth++
+			pushedDynamicScale = true
+			has2DOps := vis.HasFLIP || tr.tx != 0 || tr.ty != 0 || tr.hasScale || tr.hasRot ||
+				tr.chX.handle != 0 || tr.chY.handle != 0 || tr.chSX.handle != 0 || tr.chSY.handle != 0 || tr.chRot.handle != 0
+			if has2DOps {
+				if ws.dynamicXFDepth > 0 && parXFIdx != 0 {
+					v.enc.BindChannel(rt.ChannelBind{TargetKind: rt.TargetTransform3D, TargetSlot: uint32(xfIdx), ParentXF: parXFIdx, Bounds: rect, NodeID: uint64(id)})
+				}
+				parXFIdx = xfIdx
+				pushedXF2 = true
+				t2, baseT2 := buildLocalTransform2D(tr, box)
+				xf2 := v.enc.PushLocalTransform2D(t2, false)
+				boundCh, boundScaleRot := v.bindTransformChannels(id, xf2, parXFIdx, baseT2, box, rect, tr)
+				_ = boundScaleRot
+				if vis.HasFLIP {
+					v.bindFLIPChannel(id, xf2, parXFIdx, t2, vis, rect)
+				} else if !boundCh && parXFIdx != 0 && ws.dynamicXFDepth > 0 {
+					v.enc.BindChannel(rt.ChannelBind{TargetKind: rt.TargetTransform2D, TargetSlot: uint32(xf2), ParentXF: parXFIdx, BaseTransform: t2, Bounds: rect})
+				}
+				if boundCh || vis.HasFLIP {
+					pushedDynamicXF = true
+					ws.dynamicXFDepth++
+					v.enc.PushDynamicScope(true, false)
+				}
+			} else if ws.dynamicXFDepth > 0 && parXFIdx != 0 {
+				v.enc.BindChannel(rt.ChannelBind{TargetKind: rt.TargetTransform3D, TargetSlot: uint32(xfIdx), ParentXF: parXFIdx, Bounds: rect, NodeID: uint64(id)})
+			}
+		} else {
+			t2, baseT2 := buildLocalTransform2D(tr, box)
 			xfIdx = v.enc.PushLocalTransform2D(t2, false)
-			boundCh := false
+			boundCh, boundScaleRot := false, false
 			if tr != nil {
-				boundCh = v.bindTransformChannels(id, xfIdx, parXFIdx, baseT2, box, rect, tr)
+				boundCh, boundScaleRot = v.bindTransformChannels(id, xfIdx, parXFIdx, baseT2, box, rect, tr)
+			}
+			if boundScaleRot {
+				pushedDynamicScale = true
+				ws.dynamicScaleDepth++
 			}
 			if vis.HasFLIP {
-				flipParentKey, flipRelRect := v.flipParentAndRelRect(id, rect)
-				cb := rt.ChannelBind{
-					TargetKind:    rt.TargetTransform2D,
-					TargetSlot:    uint32(xfIdx),
-					ParentXF:      parXFIdx,
-					BaseTransform: t2,
-					FLIPKey:       vis.FLIPKey,
-					FLIPParentKey: flipParentKey,
-					FLIPRelRect:   flipRelRect,
-					HasFLIPSpec:   vis.HasFLIPSpec,
-					Bounds:        rect,
-				}
-				if vis.HasFLIPSpec {
-					sp := v.flipSpecs[id]
-					cb.SpringStiffness = float32(sp.Stiffness)
-					cb.SpringDamping = float32(sp.Damping)
-					cb.SpringMass = float32(sp.Mass)
-					cb.FLIPInstant = sp.Instant
-				}
-				v.enc.BindChannel(cb)
+				v.bindFLIPChannel(id, xfIdx, parXFIdx, t2, vis, rect)
 			} else if !boundCh && parXFIdx != 0 && ws.dynamicXFDepth > 0 {
 				v.enc.BindChannel(rt.ChannelBind{TargetKind: rt.TargetTransform2D, TargetSlot: uint32(xfIdx), ParentXF: parXFIdx, BaseTransform: t2, Bounds: rect})
 			}
@@ -1284,10 +1593,48 @@ func (v *View) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 		}
 	}
 
-	// 2. Optional Layer Isolation / Blend / Mask / Effect / Backdrop / Export.
-	backdropActive := vis.BackdropBlur > 0 && rect.W > 0 && rect.H > 0
-	leafOp := hasOpCh && !vis.Isolate && hdr.FirstChild == 0 && !vis.HasBorder && !vis.HasShadow && !vis.HasBrush && hdr.Kind != nodeText && v.draws[id] == nil && v.images[id] == nil && v.svgs[id] == nil && vis.HasBg && vis.Mask == MaskNone && vis.BlurRadius <= 0 && !vis.HasColorFilter && !vis.HasExport && !backdropActive
-	pushedLayer := vis.Isolate || (!leafOp && ((vis.HasOpacity && vis.Opacity < 0.999) || hasOpCh)) || vis.Mask != MaskNone || vis.BlurRadius > 0 || vis.HasColorFilter || vis.HasExport
+	// 2. Optional Layer Isolation / Blend / Mask / Effect / Filters / Backdrop / Export.
+	in := v.nodeInteractIf(id)
+	var fBlur, bdExtraBlur float32
+	var fCF, bdCF [4]float32
+	var fHasCF, bdHasCF bool
+	if hdr.SparseMask&sparseFilter != 0 {
+		if flt, ok := v.filters[id]; ok {
+			if len(flt.filters) > 0 {
+				fBlur, fCF, fHasCF = resolveFilterChain(flt.filters)
+			}
+			if len(flt.backdrop) > 0 {
+				bdExtraBlur, bdCF, bdHasCF = resolveFilterChain(flt.backdrop)
+			}
+		}
+	}
+	effBlur := vis.BlurRadius
+	if fBlur > 0 {
+		if effBlur > 0 {
+			effBlur = float32(math.Hypot(float64(effBlur), float64(fBlur)))
+		} else {
+			effBlur = fBlur
+		}
+	}
+	effCF, hasEffCF := composeColorFilters(vis.ColorFilter, fCF, vis.HasColorFilter, fHasCF)
+	effBackdropBlur := vis.BackdropBlur
+	if bdExtraBlur > 0 {
+		if effBackdropBlur > 0 {
+			effBackdropBlur = float32(math.Hypot(float64(effBackdropBlur), float64(bdExtraBlur)))
+		} else {
+			effBackdropBlur = bdExtraBlur
+		}
+	}
+	backdropActive := (effBackdropBlur > 0 || bdHasCF) && rect.W > 0 && rect.H > 0
+	hoverOpacity := !exiting && in != nil && in.hasHover && in.hover.Style.mask&styleOpacity != 0
+	leafOp := hasOpCh && !vis.Isolate && hdr.FirstChild == 0 && !vis.HasBorder && !vis.HasShadow && !vis.HasBrush &&
+		hdr.Kind != nodeText && v.draws[id] == nil && v.images[id] == nil && v.svgs[id] == nil &&
+		vis.HasBg && vis.Mask == MaskNone && effBlur <= 0 && !hasEffCF && !vis.HasExport && !backdropActive && !hoverOpacity
+	pushedExport := vis.HasExport
+	pushedEffectLayer := vis.Isolate || (!leafOp && ((vis.HasOpacity && vis.Opacity < 0.999) || hasOpCh || hoverOpacity)) || effBlur > 0 || hasEffCF || vis.Mask != MaskNone
+	pushedMaskLayer := vis.Mask != MaskNone
+	anyOuterLayer := pushedExport || pushedEffectLayer || pushedMaskLayer
+
 	if backdropActive {
 		backdropBounds := rect
 		curXF := v.enc.CurrentTransform()
@@ -1296,28 +1643,32 @@ func (v *View) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 				backdropBounds = pr
 			}
 		}
-		v.enc.PushLayer(scene.LayerOp{Kind: scene.LayerOpBackdrop, BlurRadius: vis.BackdropBlur, EffectPad: uint16(math.Ceil(float64(vis.BackdropBlur * 2))), Bounds: backdropBounds})
+		v.enc.PushLayer(scene.LayerOp{Kind: scene.LayerOpBackdrop, BlurRadius: effBackdropBlur, EffectPad: uint16(math.Ceil(float64(effBackdropBlur * 2))), Bounds: backdropBounds})
 		if opIdx := v.enc.LastLayerOpIdx(); opIdx >= 0 && curXF != 0 {
 			v.enc.AddLayerGeo(uint32(opIdx), curXF, rect)
 		}
-		if pushedLayer {
+		if anyOuterLayer {
 			v.enc.PopLayer()
 		}
 	}
-	if pushedLayer {
-		kind := scene.LayerOpPush
-		if vis.HasExport {
-			kind = scene.LayerOpExport
-		} else if vis.Mask != MaskNone {
-			kind = scene.LayerOpMaskBegin
-		}
-		layerBounds := rect
+	projectLayerBounds := func() (geom.RectF, uint16) {
+		lb := rect
 		curXF := v.enc.CurrentTransform()
 		if curXF != 0 && ws.snap != nil && int(curXF) < len(ws.snap.Scene.Transforms) && rect.W > 0 && rect.H > 0 {
 			if pr, okP := scene.ProjectRectH(ws.snap.Scene.Transforms[curXF], rect); okP {
-				layerBounds = pr
+				lb = pr
 			}
 		}
+		return lb, curXF
+	}
+	if pushedExport {
+		layerBounds, _ := projectLayerBounds()
+		v.enc.PushLayer(scene.LayerOp{
+			Kind: scene.LayerOpExport, ExportOnly: vis.ExportOnly, ExportID: vis.ExportID, Opacity: 1, Bounds: layerBounds,
+		})
+	}
+	if pushedEffectLayer {
+		layerBounds, curXF := projectLayerBounds()
 		initOpacity := vis.Opacity
 		if hasOpCh {
 			initOpacity = clamp01(opVal)
@@ -1325,34 +1676,67 @@ func (v *View) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 			initOpacity = 1
 		}
 		op := scene.LayerOp{
-			Kind: kind, Blend: vis.Blend, Mask: vis.Mask, ExportOnly: vis.ExportOnly, ExportID: vis.ExportID,
-			EffectPad: uint16(math.Ceil(float64(vis.BlurRadius * 2))), Opacity: initOpacity, BlurRadius: vis.BlurRadius, ColorFilter: vis.ColorFilter, Bounds: layerBounds,
+			Kind: scene.LayerOpPush, Blend: vis.Blend,
+			EffectPad: uint16(math.Ceil(float64(effBlur * 2))), Opacity: initOpacity, BlurRadius: effBlur, ColorFilter: effCF, Bounds: layerBounds,
 		}
 		v.enc.PushLayer(op)
 		if opIdx := v.enc.LastLayerOpIdx(); opIdx >= 0 {
 			if curXF != 0 && rect.W > 0 && rect.H > 0 {
 				v.enc.AddLayerGeo(uint32(opIdx), curXF, rect)
 			}
-			if hasOpCh && !leafOp && kind != scene.LayerOpExport {
+			if hasOpCh && !leafOp {
 				v.enc.BindChannel(rt.ChannelBind{TargetKind: rt.TargetLayerOpacity, Channel: opCh, TargetSlot: uint32(opIdx), Bounds: layerBounds, NodeID: uint64(id)})
+			} else if hoverOpacity {
+				hoverStiff := float32(in.hover.Spring.Stiffness)
+				if in.hover.Spring.Instant {
+					hoverStiff = 0
+				}
+				v.enc.BindChannel(rt.ChannelBind{
+					TargetKind: rt.TargetLayerOpacity, EventMask: rt.EventHover,
+					TargetSlot: uint32(opIdx), NodeID: uint64(id), NodeGen: hdr.Gen,
+					FromScalar: [4]float32{initOpacity}, ToScalar: [4]float32{clamp01(in.hover.Style.opacity)},
+					SpringStiffness: hoverStiff, SpringDamping: float32(in.hover.Spring.Damping), SpringMass: 1, Bounds: layerBounds,
+				})
 			}
 		}
 	}
+	if pushedMaskLayer {
+		layerBounds, curXF := projectLayerBounds()
+		v.enc.PushLayer(scene.LayerOp{Kind: scene.LayerOpMaskBegin, Mask: vis.Mask, Opacity: 1, Bounds: layerBounds})
+		if opIdx := v.enc.LastLayerOpIdx(); opIdx >= 0 && curXF != 0 && rect.W > 0 && rect.H > 0 {
+			v.enc.AddLayerGeo(uint32(opIdx), curXF, rect)
+		}
+	}
 	if backdropActive {
-		extra0, fl := rt.PackRadii4(vis.Radii)
+		extra0, rFl := rt.PackRadii4(vis.Radii)
+		fl := rFl | cornerStyleFlags(hdr.CornerStyle)
 		rx, ry, rw, rh := float32(rect.X), float32(rect.Y), float32(rect.W), float32(rect.H)
+		if bdHasCF {
+			bdBounds, curXF := projectLayerBounds()
+			v.enc.PushLayer(scene.LayerOp{Kind: scene.LayerOpPush, Opacity: 1, ColorFilter: bdCF, Bounds: bdBounds})
+			if opIdx := v.enc.LastLayerOpIdx(); opIdx >= 0 && curXF != 0 {
+				v.enc.AddLayerGeo(uint32(opIdx), curXF, rect)
+			}
+		}
 		v.enc.EmitItem(scene.KindBackdrop, 0, 0, scene.PackXFFlags(v.enc.CurrentTransform(), fl),
-			[4]float32{rx, ry, rw, rh}, [4]float32{}, [4]float32{vis.BackdropBlur, 0, 0, 0}, extra0,
+			[4]float32{rx, ry, rw, rh}, [4]float32{}, [4]float32{effBackdropBlur, 0, 0, 0}, extra0,
 			[4]float32{rx, ry, rx + rw, ry + rh}, scene.BucketUnified)
-		if !pushedLayer {
+		if bdHasCF {
+			v.enc.PopLayer()
+		}
+		if !anyOuterLayer {
 			v.enc.PopLayer()
 		}
 	}
 
 	itemStartNode := len(ws.snap.Scene.Items)
 	// 3. Node own outer chrome (outer drop shadows, Fill, Brush, Border, Hover).
-	v.emitBoxShadows(id, vis, rect, false)
-	bgItem := v.emitBoxSurface(id, ws.snap, vis, rect, leafOp, opVal, ws.devOn)
+	v.emitBoxShadows(id, hdr, vis, rect, false)
+	var hoverBorder *borderSpec
+	if !exiting && in != nil && in.hasHover && in.hover.Style.mask&styleBorder != 0 {
+		hoverBorder = &in.hover.Style.border
+	}
+	bgItem, borderItem := v.emitBoxSurface(id, hdr, ws.snap, vis, rect, leafOp, opVal, hoverBorder, ws.devOn)
 	if bgItem.Gen != 0 && !vis.HasBrush && (vis.HasBg || vis.HasBorder) {
 		col := vis.BgRGBA
 		if !vis.HasBg {
@@ -1367,24 +1751,44 @@ func (v *View) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 		}
 	}
 
-	in := v.nodeInteractIf(id)
 	if !exiting && in != nil && in.hasHover {
-		if bgItem.Gen == 0 && in.hover.Style.mask&styleBg != 0 && !vis.HasBrush && rect.W > 0 && rect.H > 0 {
-			bgItem = v.enc.FillRectBorder(rect, vis.Radii, [4]float32{}, 0, [4]float32{}, 0, scene.KindRect, scene.BucketUnified)
-			if ws.devOn && bgItem.Gen != 0 {
-				v.tagDevItemNode(ws.snap, bgItem.Slot, uint64(id))
+		hoverStiff := float32(in.hover.Spring.Stiffness)
+		if in.hover.Spring.Instant {
+			hoverStiff = 0
+		}
+		hoverDamp := float32(in.hover.Spring.Damping)
+		if in.hover.Style.mask&styleBg != 0 && !vis.HasBrush && rect.W > 0 && rect.H > 0 {
+			if bgItem.Gen == 0 {
+				bgItem = v.enc.FillRectBorderFlags(rect, vis.Radii, [4]float32{}, 0, [4]float32{}, 0, scene.KindRect, cornerStyleFlags(hdr.CornerStyle), scene.BucketUnified)
+				if ws.devOn && bgItem.Gen != 0 {
+					v.tagDevItemNode(ws.snap, bgItem.Slot, uint64(id))
+				}
+			}
+			if bgItem.Gen != 0 {
+				baseBg := [4]float32{}
+				if vis.HasBg {
+					baseBg = vis.BgRGBA
+				}
+				v.enc.BindTransientHover(bgItem, uint64(id), hdr.Gen, 0, baseBg, in.hover.Style.bg.Premul(), rect, hoverStiff, hoverDamp)
 			}
 		}
-		if bgItem.Gen != 0 {
-			hoverCol := vis.BgRGBA
-			if in.hover.Style.mask&styleBg != 0 {
-				hoverCol = in.hover.Style.bg.Premul()
+		if hoverBorder != nil && borderItem.Gen != 0 {
+			baseBorderCol := [4]float32{}
+			if vis.HasBorder {
+				if b, ok := v.borders[id]; ok && b.active() {
+					baseBorderCol = b.Color.Premul()
+				}
 			}
-			hoverStiff := float32(in.hover.Spring.Stiffness)
-			if in.hover.Spring.Instant {
-				hoverStiff = 0
+			d := hoverDamp
+			if hoverStiff > 0 && d <= 0 {
+				d = 34
 			}
-			v.enc.BindTransientHover(bgItem, uint64(id), hdr.Gen, 0, vis.BgRGBA, hoverCol, rect, hoverStiff, float32(in.hover.Spring.Damping))
+			v.enc.BindChannel(rt.ChannelBind{
+				TargetKind: rt.TargetBorderColor, EventMask: rt.EventHover, ItemSlot: borderItem.Slot,
+				NodeID: uint64(id), NodeGen: hdr.Gen,
+				FromColor: baseBorderCol, ToColor: hoverBorder.Color.Premul(),
+				SpringStiffness: hoverStiff, SpringDamping: d, SpringMass: 1, Bounds: rect,
+			})
 		}
 	}
 
@@ -1477,11 +1881,35 @@ func (v *View) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 		v.enc.PushClipRect([4]float32{cx, cy, cw, ch}, radii, clipFlags)
 	}
 
-	v.emitBoxShadows(id, vis, rect, true)
+	v.emitBoxShadows(id, hdr, vis, rect, true)
 
+	textItemStart, textItemEnd := uint32(0), uint32(0)
 	if hdr.Kind == nodeText {
-		if v.emitTextNode(id, ws, box, vis, childHasClip, childClip) {
+		var txtSkipped bool
+		textItemStart, textItemEnd, txtSkipped = v.emitTextNode(id, ws, box, st, vis, childHasClip, childClip)
+		if txtSkipped {
 			skipped = true
+		}
+		if textItemEnd > textItemStart {
+			if cb, ok := v.colorBinds[id]; ok && cb.fg.handle != 0 {
+				if ch, fromC, toC, okCh := v.resolveColorChannel(cb.fg, &v.ctx); okCh {
+					for slot := textItemStart; slot < textItemEnd; slot++ {
+						v.enc.BindChannel(rt.ChannelBind{TargetKind: rt.TargetParamColor, Channel: ch, ItemSlot: slot, FromColor: fromC, ToColor: toC, Bounds: rect})
+					}
+				}
+			}
+			if !exiting && in != nil && in.hasHover && in.hover.Style.mask&styleFg != 0 {
+				hoverStiff := float32(in.hover.Spring.Stiffness)
+				if in.hover.Spring.Instant {
+					hoverStiff = 0
+				}
+				hoverDamp := float32(in.hover.Spring.Damping)
+				baseFg := resolveFgRGBA(vis)
+				hoverFg := in.hover.Style.fg.Premul()
+				for slot := textItemStart; slot < textItemEnd; slot++ {
+					v.enc.BindTransientHover(rt.ItemHandle{Slot: slot, Gen: uint32(v.snapGen)}, uint64(id), hdr.Gen, 0, baseFg, hoverFg, rect, hoverStiff, hoverDamp)
+				}
+			}
 		}
 	}
 	ds := v.draws[id]
@@ -1508,6 +1936,7 @@ func (v *View) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 	if ws.devOn {
 		v.devRecordNodeWorldBounds(id, v.enc.CurrentTransform(), ws.snap.Scene.Transforms, rect)
 	}
+	prevScrollID, prevScrollBaseClip := ws.curScrollID, ws.curScrollBaseClip
 	var scrollOX, scrollOY, scrollOverscan float32
 	pushedScrollXF := false
 	if st.HasScroll && scrollNode != nil {
@@ -1543,10 +1972,15 @@ func (v *View) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 			ws.batch.DamageRects = append(ws.batch.DamageRects, rect)
 		}
 		sn.lastEmitScrollX, sn.lastEmitScrollY = scrollOX, scrollOY
+		scrollBase := rect
+		if childHasClip && rect.W > 0 && rect.H > 0 {
+			scrollBase = rectIntersectClip(childClip, rect)
+		}
+		ws.curScrollID = id
+		ws.curScrollBaseClip = scrollBase
 		if hdr.Flags&nodeFlagViewport != 0 {
 			childHasClip = false
 		} else if childHasClip && rect.W > 0 && rect.H > 0 {
-			base := rectIntersectClip(childClip, rect)
 			axes := sn.opts.Axes
 			if axes == ScrollNone {
 				axes = ScrollVertical
@@ -1559,7 +1993,7 @@ func (v *View) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 				ovY = max(rect.H*2, 1024)
 			}
 			scrollOverscan = float32(max(ovX, ovY))
-			childClip = geom.RectF{X: base.X + float64(scrollOX) - ovX, Y: base.Y + float64(scrollOY) - ovY, W: base.W + 2*ovX, H: base.H + 2*ovY}
+			childClip = geom.RectF{X: scrollBase.X + float64(scrollOX) - ovX, Y: scrollBase.Y + float64(scrollOY) - ovY, W: scrollBase.W + 2*ovX, H: scrollBase.H + 2*ovY}
 		}
 	} else if hdr.ClipMode != ClipNone && childHasClip && rect.W > 0 && rect.H > 0 {
 		childClip = rectIntersectClip(childClip, rect)
@@ -1625,6 +2059,7 @@ func (v *View) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 	ws.inExiting = exiting
 	childSkipped := v.emitChildrenZ(id, ws, effZ, childHasClip, childClip)
 	ws.inExiting = prevExiting
+	ws.curScrollID, ws.curScrollBaseClip = prevScrollID, prevScrollBaseClip
 	if st.HasScroll {
 		if childSkipped && hdr.Flags&nodeFlagViewport == 0 && (scrollChX.Valid() || scrollChY.Valid()) && scrollOverscan > 0 {
 			v.enc.AddViewport(rt.ViewportWindow{
@@ -1655,13 +2090,25 @@ func (v *View) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 	if pushedClip {
 		v.enc.PopClip()
 	}
-	if pushedLayer {
+	if pushedMaskLayer {
+		v.enc.PopLayer()
+	}
+	if pushedEffectLayer {
+		v.enc.PopLayer()
+	}
+	if pushedExport {
 		v.enc.PopLayer()
 	}
 	if pushedXF {
 		if pushedDynamicXF {
 			ws.dynamicXFDepth--
 			v.enc.PopDynamicScope(true, false)
+		}
+		if pushedDynamicScale && ws.dynamicScaleDepth > 0 {
+			ws.dynamicScaleDepth--
+		}
+		if pushedXF2 {
+			v.enc.PopTransform()
 		}
 		v.enc.PopTransform()
 	}
@@ -1673,33 +2120,108 @@ func (v *View) emitSubtreeZ(id NodeID, ws *emitWalkState, minZ int32, hasClip bo
 	return skipped
 }
 
-func (v *View) bindTransformChannels(id NodeID, xfIdx, parentXF uint16, base scene.Transform2D, box *LayoutBox, rect geom.RectF, tr *transformNodeState) bool {
+func mulMat4(a, b [16]float32) [16]float32 {
+	var out [16]float32
+	for col := range 4 {
+		for row := range 4 {
+			out[col*4+row] = a[0*4+row]*b[col*4+0] +
+				a[1*4+row]*b[col*4+1] +
+				a[2*4+row]*b[col*4+2] +
+				a[3*4+row]*b[col*4+3]
+		}
+	}
+	return out
+}
+
+func conjugateMat4Origin(m [16]float32, ox, oy float32) [16]float32 {
+	tPos := [16]float32{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, ox, oy, 0, 1}
+	tNeg := [16]float32{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, -ox, -oy, 0, 1}
+	return mulMat4(tPos, mulMat4(m, tNeg))
+}
+
+func buildLocalTransform2D(tr *transformNodeState, box *LayoutBox) (t2, baseT2 scene.Transform2D) {
+	t2, baseT2 = scene.Transform2D{1, 0, 0, 1, 0, 0}, scene.Transform2D{1, 0, 0, 1, 0, 0}
+	if tr == nil {
+		return t2, baseT2
+	}
+	sx, sy := tr.sx, tr.sy
+	if sx == 0 && !tr.hasScale {
+		sx = 1
+	}
+	if sy == 0 && !tr.hasScale {
+		sy = 1
+	}
+	c, s := float32(1), float32(0)
+	if tr.hasRot && tr.rot != 0 {
+		c, s = float32(math.Cos(float64(tr.rot))), float32(math.Sin(float64(tr.rot)))
+	}
+	t2 = scene.Transform2D{c * sx, s * sx, -s * sy, c * sy, tr.tx, tr.ty}
+	baseT2 = t2
+	if tr.chX.handle != 0 {
+		baseT2[4] = 0
+	}
+	if tr.chY.handle != 0 {
+		baseT2[5] = 0
+	}
+	if tr.hasOrigin && (tr.hasScale || tr.hasRot) {
+		ox, oy := box.AbsX+box.Rect[2]*tr.ox, box.AbsY+box.Rect[3]*tr.oy
+		t2[4] += ox - (t2[0]*ox + t2[2]*oy)
+		t2[5] += oy - (t2[1]*ox + t2[3]*oy)
+	}
+	return t2, baseT2
+}
+
+func (v *View) bindFLIPChannel(id NodeID, xfIdx, parXFIdx uint16, t2 scene.Transform2D, vis *VisualFacet, rect geom.RectF) {
+	flipParentKey, flipRelRect := v.flipParentAndRelRect(id, rect)
+	cb := rt.ChannelBind{
+		TargetKind:    rt.TargetTransform2D,
+		TargetSlot:    uint32(xfIdx),
+		ParentXF:      parXFIdx,
+		BaseTransform: t2,
+		FLIPKey:       vis.FLIPKey,
+		FLIPParentKey: flipParentKey,
+		FLIPRelRect:   flipRelRect,
+		HasFLIPSpec:   vis.HasFLIPSpec,
+		Bounds:        rect,
+	}
+	if vis.HasFLIPSpec {
+		sp := v.flipSpecs[id]
+		cb.SpringStiffness = float32(sp.Stiffness)
+		cb.SpringDamping = float32(sp.Damping)
+		cb.SpringMass = float32(sp.Mass)
+		cb.FLIPInstant = sp.Instant
+	}
+	v.enc.BindChannel(cb)
+}
+
+func (v *View) bindTransformChannels(id NodeID, xfIdx, parentXF uint16, base scene.Transform2D, box *LayoutBox, rect geom.RectF, tr *transformNodeState) (bound, boundScaleOrRot bool) {
 	chX, _, okX := v.resolveFloatChannel(tr.chX, &v.ctx)
 	chY, _, okY := v.resolveFloatChannel(tr.chY, &v.ctx)
 	chSX, _, okSX := v.resolveFloatChannel(tr.chSX, &v.ctx)
 	chSY, _, okSY := v.resolveFloatChannel(tr.chSY, &v.ctx)
 	chRot, _, okRot := v.resolveFloatChannel(tr.chRot, &v.ctx)
 	if !okX && !okY && !okSX && !okSY && !okRot {
-		return false
+		return false, false
 	}
 	cb := rt.ChannelBind{
 		TargetKind: rt.TargetTransform2D, Channel: chX, ChannelY: chY, ChannelScale: chSX, ChannelScaleY: chSY, ChannelRot: chRot,
 		TargetSlot: uint32(xfIdx), ParentXF: parentXF, BaseTransform: base, AxisX: 1, AxisY: 1,
-		HasScale: okSX || okSY || tr.hasScale, HasRot: okRot || tr.hasRot, HasOrigin: tr.hasOrigin,
-		ScaleSpan: 1, SnapText: okSX || okSY, Bounds: rect, NodeID: uint64(id),
+		HasScale: okSX || okSY || tr.hasScale, IndependentScale: okSX != okSY || tr.chSX != tr.chSY,
+		HasRot: okRot || tr.hasRot, HasOrigin: tr.hasOrigin,
+		ScaleSpan: 1, Bounds: rect, NodeID: uint64(id),
 	}
 	if tr.hasOrigin {
 		cb.OriginX, cb.OriginY = box.AbsX+box.Rect[2]*tr.ox, box.AbsY+box.Rect[3]*tr.oy
 	}
 	v.enc.BindChannel(cb)
-	return true
+	return true, okSX || okSY || okRot
 }
 
 func (v *View) emitBrushRect(snap *rt.FrameSnapshot, rect geom.RectF, radii [4]float32, br Brush) rt.ItemHandle {
-	return v.emitBrushRectOpacity(snap, rect, radii, br, 1)
+	return v.emitBrushRectOpacity(snap, rect, radii, br, 1, 0)
 }
 
-func (v *View) emitBrushRectOpacity(snap *rt.FrameSnapshot, rect geom.RectF, radii [4]float32, br Brush, op float32) rt.ItemHandle {
+func (v *View) emitBrushRectOpacity(snap *rt.FrameSnapshot, rect geom.RectF, radii [4]float32, br Brush, op float32, cornerFlags scene.ItemFlags) rt.ItemHandle {
 	stopStart := uint32(len(snap.Scene.GradStops))
 	stopCount := uint32(br.StopCount())
 	isOklab := br.Space == MixOklab
@@ -1748,7 +2270,7 @@ func (v *View) emitBrushRectOpacity(snap *rt.FrameSnapshot, rect geom.RectF, rad
 	spreadAndInterp := uint32(br.Spread)
 	var bKind scene.BrushKind = scene.BrushLinearGradient
 	extra0, fl := rt.PackRadii4(radii)
-	fl |= scene.FlagGradMultiStop
+	fl |= cornerFlags | scene.FlagGradMultiStop
 	if br.Kind == BrushRadial {
 		bKind = scene.BrushRadialGradient
 		fl |= scene.FlagGradRadial
@@ -1783,28 +2305,139 @@ func (v *View) emitBrushRectOpacity(snap *rt.FrameSnapshot, rect geom.RectF, rad
 		c0, [4]float32{}, extra0, [4]float32{rx, ry, rx + rw, ry + rh}, scene.BucketUnified)
 }
 
-func (v *View) emitTextNode(id NodeID, ws *emitWalkState, box *LayoutBox, vis *VisualFacet, hasClip bool, clip geom.RectF) bool {
+func (v *View) emitTextNode(id NodeID, ws *emitWalkState, box *LayoutBox, st *LayoutStyle, vis *VisualFacet, hasClip bool, clip geom.RectF) (firstItem, endItem uint32, skipped bool) {
 	tx := v.nodeText(id)
 	if tx == nil {
-		return false
+		return 0, 0, false
 	}
-	col := vis.FgRGBA
-	if !vis.HasFg {
-		col = [4]float32{1, 1, 1, 1}
+	col := resolveFgRGBA(vis)
+	var insets Edge
+	if st.Pad != (Edge{}) || vis.HasBorder {
+		insets = v.nodeContentInsets(id, v.effectiveDir(id) == DirRTL)
 	}
+	ox, oy := box.AbsX+insets.Left, box.AbsY+insets.Top
+	contentW := max(box.Rect[2]-insets.Left-insets.Right, 0)
 	if tx.src != nil && tx.doc == nil && v.textSys != nil && len(tx.spans) == 0 && tx.opts.MaxLines == 0 {
-		v.ensureDocLayout(tx, box.Rect[2], v.effectiveDir(id) == DirRTL)
+		v.ensureDocLayout(tx, contentW, v.effectiveDir(id) == DirRTL)
 	}
 	if tx.doc != nil {
-		return v.emitDocTextLayout(ws, tx, tx.doc, box.AbsX, box.AbsY, box.Rect[2], col, hasClip, clip)
+		itemStart := uint32(len(ws.snap.Scene.Items))
+		sk := v.emitDocTextLayout(ws, tx, tx.doc, ox, oy, contentW, col, hasClip, clip)
+		return itemStart, uint32(len(ws.snap.Scene.Items)), sk
 	}
 	if tx.str == "" {
-		return false
+		return 0, 0, false
 	}
 	if tx.layout == nil && v.textSys != nil {
-		tx.layout = v.textSys.LayoutFrom(nil, text.Params{Text: tx.str, Style: tx.style, Width: box.Rect[2], Align: tx.opts.Align})
+		tx.layout = v.textSys.LayoutFrom(nil, v.textParamsForRTL(tx, contentW, v.effectiveDir(id) == DirRTL))
 	}
-	return v.emitShapedTextLayout(ws.snap, tx.layout, box.AbsX, box.AbsY, col, hasClip, clip)
+	if tx.layout == nil {
+		return 0, 0, false
+	}
+	if tx.hasSel && tx.selEnd > tx.selStart {
+		sc := tx.selColor
+		if sc == (Color{}) {
+			sc = defaultSelectionColor
+		}
+		selCol := sc.Premul()
+		rects := tx.layout.AppendSelection(v.selRectScratch[:0], tx.selStart, tx.selEnd, false)
+		v.selRectScratch = rects
+		for _, sr := range rects {
+			v.enc.FillRect(geom.RectF{X: float64(ox + sr.X), Y: float64(oy + sr.Y), W: float64(sr.W), H: float64(sr.H)}, [4]float32{}, selCol, 0, scene.KindRect, scene.BucketUnified)
+		}
+	}
+	if len(tx.spans) > 0 {
+		return v.emitRichTextLayout(ws.snap, tx, ox, oy, col, hasClip, clip, ws.dynamicScaleDepth > 0)
+	}
+	itemStart := uint32(len(ws.snap.Scene.Items))
+	sk := v.emitShapedTextLayout(ws.snap, tx.layout, ox, oy, col, hasClip, clip, ws.dynamicScaleDepth > 0)
+	return itemStart, uint32(len(ws.snap.Scene.Items)), sk
+}
+
+func (v *View) resolveGlyphRenderMode(snap *rt.FrameSnapshot, fontSize float32, inDynScale bool) (surfScale, rasterScale float32, snapGlyphs, vectorMode bool) {
+	surfScale = float32(1)
+	xfScale := float32(1)
+	var curXF scene.TransformGPU
+	hasXF := false
+	if snap != nil {
+		if snap.Scene.Scale > 0 {
+			surfScale = snap.Scene.Scale
+		}
+		if cur := int(v.enc.CurrentTransform()); cur < len(snap.Scene.Transforms) {
+			curXF = snap.Scene.Transforms[cur]
+			hasXF = true
+			if curXF.InvScaleMax > 1e-4 {
+				xfScale = 1.0 / curXF.InvScaleMax
+			}
+		}
+	}
+	rasterScale = surfScale
+	if math.Abs(float64(xfScale-1)) > 1e-3 {
+		rasterScale = min(max(float32(math.Round(float64(surfScale*xfScale)*4))/4, 0.5), 8.0)
+	}
+	if fontSize <= 0 {
+		fontSize = 14
+	}
+	effDIPSize := fontSize * xfScale
+	vectorMode = inDynScale || (hasXF && (curXF.IsAxisAligned == 0 || curXF.IsPersp != 0)) || effDIPSize >= 64
+	snapGlyphs = !vectorMode && !inDynScale && math.Abs(float64(rasterScale-surfScale)) < 1e-4 &&
+		(!hasXF || (curXF.IsAxisAligned != 0 && curXF.IsPersp == 0 &&
+			math.Abs(float64(curXF.H[0][0]-1)) < 1e-4 && math.Abs(float64(curXF.H[1][1]-1)) < 1e-4))
+	return surfScale, rasterScale, snapGlyphs, vectorMode
+}
+
+func (v *View) cachedGlyphPath(f *text.Font, gid uint32) []text.PathSeg {
+	if f == nil {
+		return nil
+	}
+	if v.glyphPathCache == nil {
+		v.glyphPathCache = make(map[glyphPathKey][]text.PathSeg, 128)
+	}
+	k := glyphPathKey{font: f, id: gid}
+	if segs, ok := v.glyphPathCache[k]; ok {
+		return segs
+	}
+	if len(v.glyphPathCache) >= 4096 {
+		clear(v.glyphPathCache)
+	}
+	segs := text.GlyphPath(f, gid)
+	v.glyphPathCache[k] = segs
+	return segs
+}
+
+func (v *View) appendGlyphOutlineCmds(segs []text.PathSeg, gx, gy float32) {
+	for _, s := range segs {
+		switch s.Op {
+		case text.PathMove:
+			v.glyphCurveCmds = append(v.glyphCurveCmds, svg.PathCmd{Op: svg.PathMove, X0: gx + s.Pts[0][0], Y0: gy - s.Pts[0][1]})
+		case text.PathLine:
+			v.glyphCurveCmds = append(v.glyphCurveCmds, svg.PathCmd{Op: svg.PathLine, X0: gx + s.Pts[0][0], Y0: gy - s.Pts[0][1]})
+		case text.PathQuad:
+			v.glyphCurveCmds = append(v.glyphCurveCmds, svg.PathCmd{Op: svg.PathQuad, X0: gx + s.Pts[0][0], Y0: gy - s.Pts[0][1], X1: gx + s.Pts[1][0], Y1: gy - s.Pts[1][1]})
+		case text.PathCubic:
+			v.glyphCurveCmds = append(v.glyphCurveCmds, svg.PathCmd{Op: svg.PathCubic, X0: gx + s.Pts[0][0], Y0: gy - s.Pts[0][1], X1: gx + s.Pts[1][0], Y1: gy - s.Pts[1][1], X2: gx + s.Pts[2][0], Y2: gy - s.Pts[2][1]})
+		case text.PathClose:
+			v.glyphCurveCmds = append(v.glyphCurveCmds, svg.PathCmd{Op: svg.PathClose})
+		}
+	}
+}
+
+func (v *View) flushGlyphCurveCmds(col [4]float32) {
+	if len(v.glyphCurveCmds) == 0 {
+		return
+	}
+	p := svg.WrapPath(v.glyphCurveCmds)
+	v.glyphCurveCmds = v.glyphCurveCmds[:0]
+	if p.Empty() {
+		return
+	}
+	shapeID, bbox, ok := v.ensureCurveTable().Intern(p.Hash, true, p.BuildCurve)
+	if !ok || shapeID == 0 {
+		return
+	}
+	xfFl := scene.PackXFFlags(v.enc.CurrentTransform(), 0)
+	g4 := [4]float32{bbox[0], bbox[1], bbox[2] - bbox[0], bbox[3] - bbox[1]}
+	v.enc.EmitItem(scene.KindCurve, 0, 1, xfFl, g4, col, [4]float32{math.Float32frombits(uint32(shapeID))}, 0, bbox, scene.BucketUnified)
 }
 
 func textShadeForColor(col [4]float32) text.Shade {
@@ -1816,9 +2449,8 @@ func textShadeForColor(col [4]float32) text.Shade {
 	)
 }
 
-func (v *View) appendGlyphLocked(buf []scene.GlyphPosInput, line *text.Line, g text.Glyph, ox, oy, lineBaseY, scale float32, shade text.Shade, lineSeq uint32) []scene.GlyphPosInput {
-	penX := (ox + g.X) * scale
-	img := v.textSys.GlyphLocked(g.Font, g.ID, scale, penX, shade, false)
+func (v *View) appendGlyphLocked(buf []scene.GlyphPosInput, line *text.Line, g text.Glyph, lineBaseY, rasterScale float32, shade text.Shade, snapGlyphs bool, lineSeq uint32) []scene.GlyphPosInput {
+	img := v.textSys.GlyphRetainedLocked(g.Font, g.ID, rasterScale, shade, false)
 	if !img.OK || img.W == 0 || img.H == 0 {
 		return buf
 	}
@@ -1838,27 +2470,35 @@ func (v *View) appendGlyphLocked(buf []scene.GlyphPosInput, line *text.Line, g t
 	metric := scene.GlyphMetric{
 		U0: float32(img.X) / pw, V0: float32(img.Y) / ph,
 		DU: float32(img.W) / pw, DV: float32(img.H) / ph,
-		W: float32(img.W) / scale, H: float32(img.H) / scale,
+		W: float32(img.W) / rasterScale, H: float32(img.H) / rasterScale,
 		Page: uint32(img.Page), AtlasKind: uint32(ak),
 	}
 	mIdx := v.enc.ResolveGlyphMetric(metric)
-	flags := uint16(scene.FlagSnapText)
+	var flags uint16
+	if snapGlyphs {
+		flags |= uint16(scene.FlagSnapText)
+	}
 	if img.Colored {
 		flags |= uint16(scene.FlagColorEmoji)
 	}
-	penY := (oy + lineBaseY + line.GlyphY(g)) * scale
-	localX := (float32(math.Floor(float64(penX)))+img.Left)/scale - ox
-	localY := (float32(math.Floor(float64(penY+0.5)))+img.Top)/scale - oy
+	localX := g.X + img.Left/rasterScale
+	localY := lineBaseY + line.GlyphY(g) + img.Top/rasterScale
 	return append(buf, scene.GlyphPosInput{X: localX, Y: localY, MetricIdx: mIdx, Flags: flags, LineIdx: lineSeq})
 }
 
-func (v *View) appendLineGlyphsLocked(buf []scene.GlyphPosInput, line *text.Line, ox, oy, lineBaseY, scale float32, shade text.Shade, lineSeq uint32) []scene.GlyphPosInput {
+func (v *View) appendLineGlyphsLocked(buf []scene.GlyphPosInput, line *text.Line, ox, oy, lineBaseY, rasterScale float32, shade text.Shade, snapGlyphs, vectorMode bool, lineSeq uint32) []scene.GlyphPosInput {
 	for gi := range line.Glyphs {
 		g := line.Glyphs[gi]
 		if g.Object || g.Font == nil {
 			continue
 		}
-		buf = v.appendGlyphLocked(buf, line, g, ox, oy, lineBaseY, scale, shade, lineSeq)
+		if vectorMode {
+			if segs := v.cachedGlyphPath(g.Font, g.ID); len(segs) > 0 {
+				v.appendGlyphOutlineCmds(segs, ox+g.X, oy+lineBaseY+line.GlyphY(g))
+				continue
+			}
+		}
+		buf = v.appendGlyphLocked(buf, line, g, lineBaseY, rasterScale, shade, snapGlyphs, lineSeq)
 	}
 	return buf
 }
@@ -1873,16 +2513,18 @@ func docBandHash(dl *text.DocLayout, pStart, pEnd int) uint64 {
 	return h
 }
 
-func (v *View) encodeDocBandLocked(dl *text.DocLayout, pStart, pEnd int, ox, oy, scale float32, col [4]float32) {
+func (v *View) encodeDocBandLocked(snap *rt.FrameSnapshot, dl *text.DocLayout, pStart, pEnd int, ox, oy, scale float32, col [4]float32, inDynScale bool) {
+	_, rasterScale, snapGlyphs, vectorMode := v.resolveGlyphRenderMode(snap, dl.Params().Style.Size, inDynScale)
 	shade := textShadeForColor(col)
 	buf := v.glyphInputScratch[:0]
+	v.glyphCurveCmds = v.glyphCurveCmds[:0]
 	var lineSeq uint32
 	v.textSys.Lock()
 	for p := pStart; p < pEnd; p++ {
 		paraY := dl.ParagraphY(p)
 		lines := dl.ParagraphLines(p)
 		for li := range lines {
-			buf = v.appendLineGlyphsLocked(buf, &lines[li], ox, oy, paraY, scale, shade, lineSeq)
+			buf = v.appendLineGlyphsLocked(buf, &lines[li], ox, oy, paraY, rasterScale, shade, snapGlyphs, vectorMode, lineSeq)
 			lineSeq++
 		}
 	}
@@ -1891,6 +2533,140 @@ func (v *View) encodeDocBandLocked(dl *text.DocLayout, pStart, pEnd int, ox, oy,
 	if len(buf) > 0 {
 		v.enc.EmitGlyphRun(buf, ox, oy, col, 0, scene.BucketUnified)
 	}
+	v.flushGlyphCurveCmds(col)
+}
+
+func (v *View) emitRichTextLayout(snap *rt.FrameSnapshot, tx *textNodeState, ox, oy float32, defaultCol [4]float32, hasClip bool, clip geom.RectF, inDynScale bool) (firstItem, endItem uint32, skipped bool) {
+	layout := tx.layout
+	if layout == nil || v.textSys == nil || len(layout.Lines) == 0 {
+		return 0, 0, false
+	}
+	// Pass 1: emit span backgrounds before glyphs/highlights so foreground color binds only affect glyphs/decorations.
+	spanRanges := make([][2]int, len(tx.spans))
+	off := 0
+	for i := range tx.spans {
+		nR := utf8.RuneCountInString(tx.spans[i].Text)
+		spanRanges[i] = [2]int{off, off + nR}
+		off += nR
+		if tx.spans[i].Bg.A > 0 && nR > 0 {
+			bgCol := tx.spans[i].Bg.Premul()
+			rects := layout.AppendSelection(v.selRectScratch[:0], spanRanges[i][0], spanRanges[i][1], false)
+			v.selRectScratch = rects
+			for _, sr := range rects {
+				v.enc.FillRect(geom.RectF{X: float64(ox + sr.X), Y: float64(oy + sr.Y), W: float64(sr.W), H: float64(sr.H)}, [4]float32{}, bgCol, 0, scene.KindRect, scene.BucketUnified)
+			}
+		}
+	}
+
+	firstItem = uint32(len(snap.Scene.Items))
+	surfScale, rasterScale, snapGlyphs, vectorMode := v.resolveGlyphRenderMode(snap, layout.Params.Style.Size, inDynScale)
+
+	spanForCluster := func(cl int) int {
+		for i, r := range spanRanges {
+			if cl >= r[0] && cl < r[1] {
+				return i
+			}
+		}
+		return -1
+	}
+	spanColor := func(si int) [4]float32 {
+		if si >= 0 && tx.spans[si].Color != (Color{}) {
+			return tx.spans[si].Color.Premul()
+		}
+		return defaultCol
+	}
+
+	l0, l1 := 0, len(layout.Lines)
+	if hasClip {
+		topCut, botCut := float32(clip.Y)-oy, float32(clip.Y+clip.H)-oy
+		for l0 < l1 && layout.Lines[l0].Y+layout.Lines[l0].Height+4 < topCut {
+			l0++
+		}
+		for l1 > l0 && layout.Lines[l1-1].Y-4 > botCut {
+			l1--
+		}
+		if l0 > 0 || l1 < len(layout.Lines) {
+			skipped = true
+		}
+	}
+
+	if l0 < l1 {
+		buf := v.glyphInputScratch[:0]
+		v.glyphCurveCmds = v.glyphCurveCmds[:0]
+		hasRun := false
+		var runCol [4]float32
+		var runShade text.Shade
+		v.textSys.Lock()
+		for li := l0; li < l1; li++ {
+			line := &layout.Lines[li]
+			for gi := range line.Glyphs {
+				g := line.Glyphs[gi]
+				if g.Object || g.Font == nil {
+					continue
+				}
+				sc := spanColor(spanForCluster(line.GlyphCluster(g)))
+				if !hasRun {
+					runCol, runShade, hasRun = sc, textShadeForColor(sc), true
+				} else if sc != runCol {
+					if len(buf) > 0 {
+						v.enc.EmitGlyphRun(buf, ox, oy, runCol, 0, scene.BucketUnified)
+						buf = buf[:0]
+					}
+					v.flushGlyphCurveCmds(runCol)
+					runCol, runShade = sc, textShadeForColor(sc)
+				}
+				if vectorMode {
+					if segs := v.cachedGlyphPath(g.Font, g.ID); len(segs) > 0 {
+						v.appendGlyphOutlineCmds(segs, ox+g.X, oy+line.GlyphY(g))
+						continue
+					}
+				}
+				buf = v.appendGlyphLocked(buf, line, g, 0, rasterScale, runShade, snapGlyphs, uint32(li))
+			}
+		}
+		v.textSys.Unlock()
+		v.glyphInputScratch = buf
+		if len(buf) > 0 {
+			v.enc.EmitGlyphRun(buf, ox, oy, runCol, 0, scene.BucketUnified)
+		}
+		v.flushGlyphCurveCmds(runCol)
+
+		// Pass 3: emit underline / strikethrough strokes per span per line.
+		for si, sp := range tx.spans {
+			if (!sp.Underline && !sp.Strikethrough) || spanRanges[si][1] <= spanRanges[si][0] {
+				continue
+			}
+			sc := spanColor(si)
+			sStart, sEnd := spanRanges[si][0], spanRanges[si][1]
+			for li := l0; li < l1; li++ {
+				line := &layout.Lines[li]
+				gFirst, gLast := -1, -1
+				for gi := range line.Glyphs {
+					cl := line.GlyphCluster(line.Glyphs[gi])
+					if cl >= sStart && cl < sEnd {
+						if gFirst < 0 {
+							gFirst = gi
+						}
+						gLast = gi + 1
+					}
+				}
+				if gFirst < 0 {
+					continue
+				}
+				if sp.Underline {
+					for _, st := range v.textSys.Decorate(layout, li, gFirst, gLast, ox, oy, surfScale, text.Underline, text.LineStyle{}) {
+						v.enc.FillRect(geom.RectF{X: float64(st.X0 / surfScale), Y: float64(st.Top / surfScale), W: float64((st.X1 - st.X0) / surfScale), H: float64(max(st.Bottom-st.Top, 1) / surfScale)}, [4]float32{}, sc, 0, scene.KindRect, scene.BucketUnified)
+					}
+				}
+				if sp.Strikethrough {
+					for _, st := range v.textSys.Decorate(layout, li, gFirst, gLast, ox, oy, surfScale, text.Strikethrough, text.LineStyle{}) {
+						v.enc.FillRect(geom.RectF{X: float64(st.X0 / surfScale), Y: float64(st.Top / surfScale), W: float64((st.X1 - st.X0) / surfScale), H: float64(max(st.Bottom-st.Top, 1) / surfScale)}, [4]float32{}, sc, 0, scene.KindRect, scene.BucketUnified)
+					}
+				}
+			}
+		}
+	}
+	return firstItem, uint32(len(snap.Scene.Items)), skipped
 }
 
 func (v *View) emitDocTextLayout(ws *emitWalkState, tx *textNodeState, dl *text.DocLayout, ox, oy, width float32, col [4]float32, hasClip bool, clip geom.RectF) (skipped bool) {
@@ -1911,16 +2687,19 @@ func (v *View) emitDocTextLayout(ws *emitWalkState, tx *textNodeState, dl *text.
 	}
 	dl.EnsureWindow(y0, y1)
 	scale := max(ws.scale, 1)
+	inDynScale := ws.dynamicScaleDepth > 0
 
 	totalP := dl.ParagraphCount()
 	// Fallback to inline emit when inside a LayerOp span, Dev/Access active, or empty.
 	if v.enc.CurrentSpan() != 0 || ws.accessOn || ws.devOn || totalP == 0 {
+		_, rasterScale, snapGlyphs, vectorMode := v.resolveGlyphRenderMode(ws.snap, dl.Params().Style.Size, inDynScale)
 		shade := textShadeForColor(col)
 		buf := v.glyphInputScratch[:0]
+		v.glyphCurveCmds = v.glyphCurveCmds[:0]
 		var lineSeq uint32
 		v.textSys.Lock()
 		dl.ForEachVisibleLine(y0, y1, func(_ int, _ int, paraY float32, line *text.Line) bool {
-			buf = v.appendLineGlyphsLocked(buf, line, ox, oy, paraY, scale, shade, lineSeq)
+			buf = v.appendLineGlyphsLocked(buf, line, ox, oy, paraY, rasterScale, shade, snapGlyphs, vectorMode, lineSeq)
 			lineSeq++
 			return true
 		})
@@ -1929,6 +2708,7 @@ func (v *View) emitDocTextLayout(ws *emitWalkState, tx *textNodeState, dl *text.
 		if len(buf) > 0 {
 			v.enc.EmitGlyphRun(buf, ox, oy, col, 0, scene.BucketUnified)
 		}
+		v.flushGlyphCurveCmds(col)
 		return skipped
 	}
 
@@ -1960,9 +2740,34 @@ func (v *View) emitDocTextLayout(ws *emitWalkState, tx *textNodeState, dl *text.
 			}
 		}
 
-		scCtx := v.captureSegEmitCtx(ws.snap, scale, hasClip, clip, ws.dynamicXFDepth > 0)
+		// Evict cached segments outside bounded overscan window so SceneStore.byID stays O(viewport).
+		keepFirst := max(0, firstBand-2)
+		keepLast := min(numBands-1, lastBand+2)
+		for b := 0; b < len(tx.docBands); b++ {
+			if b >= keepFirst && b <= keepLast {
+				continue
+			}
+			if bc := &tx.docBands[b]; bc.segID != 0 {
+				ws.batch.Deletes = append(ws.batch.Deletes, bc.segID)
+				bc.segID = 0
+				bc.valid = false
+				bc.bandHash = 0
+			}
+		}
+
+		scCtx := v.captureSegEmitCtx(ws.snap, scale, hasClip, clip, ws.dynamicXFDepth > 0, inDynScale)
+		ctxSame := tx.segCtx.scale == scCtx.scale &&
+			tx.segCtx.parentXF == scCtx.parentXF &&
+			tx.segCtx.hasParClip == scCtx.hasParClip &&
+			(!scCtx.hasParClip || tx.segCtx.parClip == scCtx.parClip) &&
+			tx.segCtx.inDynamicXF == scCtx.inDynamicXF &&
+			tx.segCtx.inDynamicScale == scCtx.inDynamicScale
 		tx.segCtx = scCtx
 		tx.segCol, tx.segOX, tx.segOY = col, ox, oy
+		tx.docScrollID = ws.curScrollID
+		tx.docBaseClip = ws.curScrollBaseClip
+		tx.docActiveFirst = firstBand
+		tx.docActiveLast = lastBand
 
 		v.flushChrome(ws, false)
 		for b := firstBand; b <= lastBand; b++ {
@@ -1971,7 +2776,8 @@ func (v *View) emitDocTextLayout(ws *emitWalkState, tx *textNodeState, dl *text.
 			bc := &tx.docBands[b]
 			if bc.valid && bc.segID != 0 && bc.startPara == pStart && bc.endPara == pEnd &&
 				bc.bandHash == hash && bc.ox == ox && bc.oy == oy && bc.scale == scale &&
-				bc.col == col && bc.baseXF == scCtx.xfIdx && bc.baseClip == scCtx.clipIdx {
+				bc.col == col && bc.repackEpoch == ws.repackEpoch && ctxSame {
+				bc.baseXF, bc.baseClip = scCtx.xfIdx, scCtx.clipIdx
 				ws.batch.Order = append(ws.batch.Order, rt.OrderEntry{ID: bc.segID, BaseXF: scCtx.xfIdx, BaseClip: scCtx.clipIdx})
 				continue
 			}
@@ -1979,7 +2785,7 @@ func (v *View) emitDocTextLayout(ws *emitWalkState, tx *textNodeState, dl *text.
 				bc.segID = v.allocSegID()
 			}
 			mark := v.enc.MarkSegment()
-			v.encodeDocBandLocked(dl, pStart, pEnd, ox, oy, scale, col)
+			v.encodeDocBandLocked(ws.snap, dl, pStart, pEnd, ox, oy, scale, col, inDynScale)
 			nb, hasNB := rt.ComputeRangeLocalBounds(&ws.snap.Scene, int(mark.ItemStart))
 			delta := ws.batch.AcquireDelta(bc.segID)
 			v.enc.FinishSegment(mark, bc.segID, ox, oy, ws.devOn, delta)
@@ -2007,6 +2813,7 @@ func (v *View) emitDocTextLayout(ws *emitWalkState, tx *textNodeState, dl *text.
 			ws.batch.Order = append(ws.batch.Order, rt.OrderEntry{ID: bc.segID, BaseXF: scCtx.xfIdx, BaseClip: scCtx.clipIdx})
 			bc.startPara, bc.endPara = pStart, pEnd
 			bc.bandHash = hash
+			bc.repackEpoch = ws.repackEpoch
 			bc.ox, bc.oy, bc.scale, bc.col = ox, oy, scale, col
 			bc.baseXF, bc.baseClip = scCtx.xfIdx, scCtx.clipIdx
 			bc.localBounds = nb
@@ -2018,12 +2825,14 @@ func (v *View) emitDocTextLayout(ws *emitWalkState, tx *textNodeState, dl *text.
 	}
 
 	// Nil tx fallback.
+	_, rasterScale, snapGlyphs, vectorMode := v.resolveGlyphRenderMode(ws.snap, dl.Params().Style.Size, inDynScale)
 	shade := textShadeForColor(col)
 	buf := v.glyphInputScratch[:0]
+	v.glyphCurveCmds = v.glyphCurveCmds[:0]
 	var lineSeq uint32
 	v.textSys.Lock()
 	dl.ForEachVisibleLine(y0, y1, func(_ int, _ int, paraY float32, line *text.Line) bool {
-		buf = v.appendLineGlyphsLocked(buf, line, ox, oy, paraY, scale, shade, lineSeq)
+		buf = v.appendLineGlyphsLocked(buf, line, ox, oy, paraY, rasterScale, shade, snapGlyphs, vectorMode, lineSeq)
 		lineSeq++
 		return true
 	})
@@ -2032,10 +2841,11 @@ func (v *View) emitDocTextLayout(ws *emitWalkState, tx *textNodeState, dl *text.
 	if len(buf) > 0 {
 		v.enc.EmitGlyphRun(buf, ox, oy, col, 0, scene.BucketUnified)
 	}
+	v.flushGlyphCurveCmds(col)
 	return skipped
 }
 
-func (v *View) emitShapedTextLayout(snap *rt.FrameSnapshot, layout *text.Layout, ox, oy float32, col [4]float32, hasClip bool, clip geom.RectF) (skipped bool) {
+func (v *View) emitShapedTextLayout(snap *rt.FrameSnapshot, layout *text.Layout, ox, oy float32, col [4]float32, hasClip bool, clip geom.RectF, inDynScale bool) (skipped bool) {
 	if layout == nil || v.textSys == nil || len(layout.Lines) == 0 {
 		return false
 	}
@@ -2055,16 +2865,19 @@ func (v *View) emitShapedTextLayout(snap *rt.FrameSnapshot, layout *text.Layout,
 			return skipped
 		}
 	}
-	scale, shade := max(snap.Scene.Scale, 1), textShadeForColor(col)
+	_, rasterScale, snapGlyphs, vectorMode := v.resolveGlyphRenderMode(snap, layout.Params.Style.Size, inDynScale)
+	shade := textShadeForColor(col)
 	buf := v.glyphInputScratch[:0]
+	v.glyphCurveCmds = v.glyphCurveCmds[:0]
 	v.textSys.Lock()
 	for li := l0; li < l1; li++ {
-		buf = v.appendLineGlyphsLocked(buf, &layout.Lines[li], ox, oy, 0, scale, shade, uint32(li))
+		buf = v.appendLineGlyphsLocked(buf, &layout.Lines[li], ox, oy, 0, rasterScale, shade, snapGlyphs, vectorMode, uint32(li))
 	}
 	v.textSys.Unlock()
 	v.glyphInputScratch = buf
 	if len(buf) > 0 {
 		v.enc.EmitGlyphRun(buf, ox, oy, col, 0, scene.BucketUnified)
 	}
+	v.flushGlyphCurveCmds(col)
 	return skipped
 }

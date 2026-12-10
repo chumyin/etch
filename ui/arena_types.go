@@ -225,6 +225,7 @@ type docBandCache struct {
 	startPara   int
 	endPara     int
 	bandHash    uint64
+	repackEpoch uint64
 	paraGens    [docBandSize]uint64
 	paraY       [docBandSize]float32
 	paraH       [docBandSize]float32
@@ -238,17 +239,18 @@ type docBandCache struct {
 }
 
 type segEmitCtx struct {
-	xfIdx       uint16
-	clipIdx     int32
-	hasParClip  bool
-	axisClip    bool
-	hasClip     bool
-	inDynamicXF bool
-	scale       float32
-	parentXF    scene.TransformGPU
-	parClip     scene.ClipNode
-	axisRect    [4]float32
-	clip        geom.RectF
+	xfIdx          uint16
+	clipIdx        int32
+	hasParClip     bool
+	axisClip       bool
+	hasClip        bool
+	inDynamicXF    bool
+	inDynamicScale bool
+	scale          float32
+	parentXF       scene.TransformGPU
+	parClip        scene.ClipNode
+	axisRect       [4]float32
+	clip           geom.RectF
 }
 
 // Table 5 sparse entries (allocated only on nodes using these features).
@@ -272,12 +274,17 @@ type textNodeState struct {
 	segHasBnds   bool
 	segValid     bool
 	docClipped   bool
-	spans        []TextSpan
-	selectable   bool
-	dirty        bool
-	hasSel       bool
-	selStart     int
-	selEnd       int
+	spans          []TextSpan
+	selectable     bool
+	dirty          bool
+	hasSel         bool
+	selStart       int
+	selEnd         int
+	selColor       Color
+	docScrollID    NodeID
+	docBaseClip    geom.RectF
+	docActiveFirst int
+	docActiveLast  int
 }
 
 type transformNodeState struct {

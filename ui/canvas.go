@@ -199,7 +199,7 @@ func (c *Canvas) FillBrush(r geom.RectF, radii [4]float32, br Brush) {
 	if c == nil || c.v == nil || c.snap == nil || c.enc == nil || r.W <= 0 || r.H <= 0 || !br.Active() || c.curOp <= 0 {
 		return
 	}
-	c.v.emitBrushRectOpacity(c.snap, r, radii, br, c.curOp)
+	c.v.emitBrushRectOpacity(c.snap, r, radii, br, c.curOp, 0)
 }
 
 // Border strokes the inner perimeter of a rectangle with per-corner radii and uniform width.
@@ -355,7 +355,7 @@ func (c *Canvas) emitCurveBrush(p svg.Path, rule svg.FillRule, br Brush) {
 	h := c.enc.EmitItem(scene.KindCurve, 0, 1, xfFl, g4, [4]float32{1, 1, 1, 1}, [4]float32{math.Float32frombits(uint32(shapeID))}, 0, bbox, scene.BucketUnified)
 	c.v.svgItemSlots = append(c.v.svgItemSlots, h.Slot)
 	c.enc.PopLayer()
-	c.v.emitBrushRectOpacity(c.snap, bounds, [4]float32{}, br, c.curOp)
+	c.v.emitBrushRectOpacity(c.snap, bounds, [4]float32{}, br, c.curOp, 0)
 	c.enc.PopLayer()
 }
 
@@ -384,7 +384,7 @@ func (c *Canvas) DrawText(x, y float32, layout *text.Layout, col Color) {
 	if p[3] <= 0 {
 		return
 	}
-	c.v.emitShapedTextLayout(c.snap, layout, x, y, p, false, geom.RectF{})
+	c.v.emitShapedTextLayout(c.snap, layout, x, y, p, false, geom.RectF{}, false)
 }
 
 // DrawTextColored renders a shaped text.Layout with per-rune foreground color spans.
@@ -396,8 +396,9 @@ func (c *Canvas) DrawTextColored(x, y float32, layout *text.Layout, defaultCol C
 	if c == nil || c.v == nil || c.snap == nil || c.enc == nil || c.v.textSys == nil || layout == nil || len(layout.Lines) == 0 || c.curOp <= 0 {
 		return
 	}
-	scale := c.Scale()
+	_, rasterScale, snapGlyphs, vectorMode := c.v.resolveGlyphRenderMode(c.snap, layout.Params.Style.Size, false)
 	buf := c.v.glyphInputScratch[:0]
+	c.v.glyphCurveCmds = c.v.glyphCurveCmds[:0]
 	hasRun := false
 	var runCol [4]float32
 	var runShade text.Shade
@@ -437,9 +438,16 @@ func (c *Canvas) DrawTextColored(x, y float32, layout *text.Layout, defaultCol C
 					c.enc.EmitGlyphRun(buf, x, y, runCol, 0, scene.BucketUnified)
 					buf = buf[:0]
 				}
+				c.v.flushGlyphCurveCmds(runCol)
 				runCol, runShade = prem, textShadeForColor(prem)
 			}
-			buf = c.v.appendGlyphLocked(buf, line, g, x, y, 0, scale, runShade, uint32(li))
+			if vectorMode {
+				if segs := c.v.cachedGlyphPath(g.Font, g.ID); len(segs) > 0 {
+					c.v.appendGlyphOutlineCmds(segs, x+g.X, y+line.GlyphY(g))
+					continue
+				}
+			}
+			buf = c.v.appendGlyphLocked(buf, line, g, 0, rasterScale, runShade, snapGlyphs, uint32(li))
 		}
 	}
 	c.v.textSys.Unlock()
@@ -447,6 +455,7 @@ func (c *Canvas) DrawTextColored(x, y float32, layout *text.Layout, defaultCol C
 	if len(buf) > 0 {
 		c.enc.EmitGlyphRun(buf, x, y, runCol, 0, scene.BucketUnified)
 	}
+	c.v.flushGlyphCurveCmds(runCol)
 }
 
 func colorForRuneClusterMonotonic(cluster int, defaultCol Color, spans []TextColorSpan, cursor *int) Color {

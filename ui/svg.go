@@ -118,7 +118,7 @@ func (s *svgCanvasAdapter) DrawText(x, y float32, layout *text.Layout, paint svg
 	for i := range 4 {
 		col[i] *= s.c.curOp
 	}
-	s.c.v.emitShapedTextLayout(s.c.snap, layout, x, y, col, false, geom.RectF{})
+	s.c.v.emitShapedTextLayout(s.c.snap, layout, x, y, col, false, geom.RectF{}, false)
 }
 
 func svgPaintToBrush(paint svg.Paint, g4 [4]float32) Brush {

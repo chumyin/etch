@@ -12,6 +12,7 @@ import (
 	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/gfx/gpu"
 	"github.com/ekesti/etch/gfx/scene"
+	"github.com/ekesti/etch/gfx/svg"
 	"github.com/ekesti/etch/gfx/text"
 	"github.com/ekesti/etch/rt"
 	"github.com/ekesti/etch/rt/hit"
@@ -231,12 +232,16 @@ type View struct {
 	devParamUnsub     func()
 	dev               *viewDevState
 
-	hasEmittedOnce    bool
-	lastEmitVP        geom.RectF
-	lastEmitScale     float32
-	lastEmitClear     [4]float32
-	lastEmitAccess    bool
-	pendingFullDamage bool
+	hasEmittedOnce       bool
+	lastEmitVP           geom.RectF
+	lastEmitScale        float32
+	lastEmitClear        [4]float32
+	lastEmitAccess       bool
+	lastAtlasRepackEpoch uint64
+	glyphPathCache       map[glyphPathKey][]text.PathSeg
+	glyphCurveCmds       []svg.PathCmd
+	selRectScratch       []text.Rect
+	pendingFullDamage    bool
 	pendingEmitDamage []geom.RectF
 	childScopeCounter uint64
 
@@ -254,6 +259,11 @@ type View struct {
 	deferWinBot       float32
 	deferScrollNode   NodeID
 	hasDeferredScroll atomic.Bool
+}
+
+type glyphPathKey struct {
+	font *text.Font
+	id   uint32
 }
 
 type drivenChanEntry struct {

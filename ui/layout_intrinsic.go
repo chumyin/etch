@@ -2,6 +2,7 @@ package ui
 
 import (
 	"math"
+	"unicode/utf8"
 
 	"github.com/ekesti/etch/gfx/text"
 )
@@ -392,6 +393,25 @@ func (v *View) textParamsForRTL(tx *textNodeState, maxW float32, rtl bool) text.
 		maxW = 0
 	}
 	style, spansStr := tx.style, tx.opts.Spans
+	if spansStr == "" && len(tx.spans) > 0 {
+		var spBuf [16]text.Span
+		spList := spBuf[:0]
+		off := 0
+		for i := range tx.spans {
+			sp := &tx.spans[i]
+			off += utf8.RuneCountInString(sp.Text)
+			spList = append(spList, text.Span{
+				End:           off,
+				Family:        sp.Font,
+				Size:          sp.FontSize,
+				Weight:        sp.Weight,
+				Italic:        sp.Italic,
+				LetterSpacing: sp.LetterSpacing,
+				SpacingSet:    sp.LetterSpacing != 0,
+			})
+		}
+		spansStr = text.EncodeSpans(spList)
+	}
 	if ts := v.textScale(); ts != 1 {
 		base := style.Size
 		if base <= 0 {

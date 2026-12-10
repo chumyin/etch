@@ -46,6 +46,11 @@ func (h Handle) Selectable(opts ...SelectableOpts) Handle {
 	}
 	if tx := v.nodeText(textID); tx != nil {
 		tx.selectable = true
+		if o.SelectionColor != (Color{}) {
+			tx.selColor = o.SelectionColor
+		} else {
+			tx.selColor = defaultSelectionColor
+		}
 	}
 	h = h.Cursor(input.CursorText).Focusable()
 	in := v.ensureInteract(h.id)

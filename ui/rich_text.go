@@ -5,6 +5,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/ekesti/etch/gfx/text"
+	"github.com/ekesti/etch/rt/hit"
 )
 
 type TextSpan struct {
@@ -30,6 +31,13 @@ func RichText(c *Ctx, spans ...TextSpan) Handle {
 				h.c.v.markNodeDirty(h.id, nodeDirtyLayout|nodeDirtySubtreeEmit)
 			} else if len(spans) > 0 {
 				tx.spans = append(tx.spans[:0], spans...)
+			}
+			for i := range spans {
+				if spans[i].OnClick != nil {
+					h.c.v.hdr(h.id).HitFlags |= uint16(hit.FlagPressable)
+					h.c.v.hdr(h.id).Flags |= nodeFlagInteractive
+					break
+				}
 			}
 		}
 	}
