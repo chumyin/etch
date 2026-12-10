@@ -8,6 +8,7 @@ import (
 	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/internal/devhost/devtools"
 	"github.com/ekesti/etch/kit/control"
+	"github.com/ekesti/etch/kit/icon"
 	kitoverlay "github.com/ekesti/etch/kit/overlay"
 	"github.com/ekesti/etch/rt/motion"
 	"github.com/ekesti/etch/ui"
@@ -189,63 +190,78 @@ func (o *Overlay) renderStatusPill(c *ui.Ctx, snap overlayRenderSnap) {
 					})
 				}
 
-				// 3. Picker Reticle Toggle.
-				pickBg := devtools.ColWell
-				pickBorder := devtools.ColBorder
-				reticleCol := devtools.ColTextMuted.WithAlpha(0.92 * alpha)
-				if snap.pickerActive {
-					pickBg = devtools.ColIceSoft
-					pickBorder = devtools.ColIce
-					reticleCol = devtools.ColIce.WithAlpha(alpha)
+				// 3. Picker Reticle Toggle (L3 control.ToggleButton + icon.Crosshair).
+				pickState := ui.UseState(c, snap.pickerActive)
+				if pickState.Peek() != snap.pickerActive {
+					pickState.Set(snap.pickerActive)
 				}
-				control.Button(c, func() {
-					if !d.Dragging {
-						o.triggerTogglePicker()
+				control.ToggleButton(c, pickState, func(c *ui.Ctx, h ui.Handle, pressed bool) {
+					pickBg := devtools.ColWell
+					pickBorder := devtools.ColBorder
+					reticleCol := devtools.ColTextMuted.WithAlpha(0.92 * alpha)
+					if pressed {
+						pickBg = devtools.ColIceSoft
+						pickBorder = devtools.ColIce
+						reticleCol = devtools.ColIce.WithAlpha(alpha)
 					}
-				}, control.ButtonOpts{
+					h.
+						Size(ui.Px(24), ui.Px(24)).
+						Radius(12).
+						Bg(pickBg).
+						Border(ui.Stroke(1, pickBorder)).
+						Interactive((ui.Style{}).Bg(devtools.ColActive), ui.SpringSnappy).
+						Center().
+						Body(func() {
+							icon.Icon(c, icon.Crosshair, icon.IconOpts{Size: 13.5, Color: reticleCol})
+						})
+				}, control.ToggleButtonOpts{
 					Label:           "Toggle Canvas Picker",
 					TestID:          "dev-pill-picker-toggle",
 					PreserveFocus:   true,
 					StopPropagation: true,
-				}).
-					Size(ui.Px(24), ui.Px(24)).
-					Radius(12).
-					Bg(pickBg).
-					Border(ui.Stroke(1, pickBorder)).
-					Interactive((ui.Style{}).Bg(devtools.ColActive), ui.SpringSnappy).
-					Center().
-					Body(func() {
-						renderPickerReticle(c, reticleCol)
-					})
+					OnChange: func(bool) {
+						if !d.Dragging {
+							o.triggerTogglePicker()
+						}
+					},
+				})
 
-				// 4. Reload Diff Overlay Toggle.
-				diffBg := devtools.ColWell
-				diffBorder := devtools.ColBorder
-				diffFg := devtools.ColTextMuted
-				if snap.diffEnabled {
-					diffBg = devtools.ColIceSoft
-					diffBorder = devtools.ColIce.WithAlpha(0.65)
-					diffFg = devtools.ColIce
+				// 4. Reload Diff Overlay Toggle (L3 control.ToggleButton).
+				diffState := ui.UseState(c, snap.diffEnabled)
+				if diffState.Peek() != snap.diffEnabled {
+					diffState.Set(snap.diffEnabled)
 				}
-				control.Button(c, func() {
-					if !d.Dragging {
-						o.triggerToggleDiff()
+				control.ToggleButton(c, diffState, func(c *ui.Ctx, h ui.Handle, pressed bool) {
+					diffBg := devtools.ColWell
+					diffBorder := devtools.ColBorder
+					diffFg := devtools.ColTextMuted
+					if pressed {
+						diffBg = devtools.ColIceSoft
+						diffBorder = devtools.ColIce.WithAlpha(0.65)
+						diffFg = devtools.ColIce
 					}
-				}, control.ButtonOpts{
+					h.
+						H(ui.Px(24)).
+						PadXY(7, 0).
+						Radius(12).
+						Bg(diffBg).
+						Border(ui.Stroke(1, diffBorder)).
+						Interactive((ui.Style{}).Bg(devtools.ColActive), ui.SpringSnappy).
+						Center().
+						Body(func() {
+							ui.Text(c, "DIFF", devtools.StyleMonoSmall()).Fg(diffFg).NoWrap()
+						})
+				}, control.ToggleButtonOpts{
 					Label:           "Toggle Reload Diff Boxes",
 					TestID:          "dev-pill-diff-toggle",
 					PreserveFocus:   true,
 					StopPropagation: true,
-				}).
-					H(ui.Px(22)).
-					PadXY(6, 0).
-					Radius(11).
-					Bg(diffBg).
-					Border(ui.Stroke(1, diffBorder)).
-					Center().
-					Body(func() {
-						ui.Text(c, "DIFF", devtools.StyleMonoSmall()).Fg(diffFg).NoWrap()
-					})
+					OnChange: func(bool) {
+						if !d.Dragging {
+							o.triggerToggleDiff()
+						}
+					},
+				})
 
 				// 5. Override / Scrub Badge when active.
 				if snap.overrideActive || snap.scrubActive {
@@ -268,12 +284,13 @@ func (o *Overlay) renderStatusPill(c *ui.Ctx, snap overlayRenderSnap) {
 							PreserveFocus:   true,
 							StopPropagation: true,
 						}).
-							H(ui.Px(22)).
-							PadXY(6, 0).
+							H(ui.Px(24)).
+							PadXY(7, 0).
 							Gap(4).
-							Radius(11).
+							Radius(12).
 							Bg(devtools.ColAmberFill).
 							Border(ui.Stroke(1, devtools.ColAmber.WithAlpha(0.75))).
+							Interactive((ui.Style{}).Bg(devtools.ColActive), ui.SpringSnappy).
 							Center().
 							Body(func() {
 								ui.Box(c).Size(ui.Px(6), ui.Px(6)).Radius(3).Bg(devtools.ColAmber)
@@ -389,20 +406,6 @@ func renderPillStatusDot(c *ui.Ctx, snap overlayRenderSnap, label string, isBuil
 						Bg(devtools.ColAmber.WithAlpha(dotA))
 				})
 			}
-		})
-}
-
-func renderPickerReticle(c *ui.Ctx, col ui.Color) {
-	ui.Box(c).
-		Size(ui.Px(14), ui.Px(14)).
-		PassThrough().
-		Body(func() {
-			ui.Box(c).Float().Pos(3, 3).Size(ui.Px(8), ui.Px(8)).Radius(4).Border(ui.Stroke(1.25, col))
-			ui.Box(c).Float().Pos(6.35, 0.5).Size(ui.Px(1.3), ui.Px(3.2)).Bg(col)
-			ui.Box(c).Float().Pos(6.35, 10.3).Size(ui.Px(1.3), ui.Px(3.2)).Bg(col)
-			ui.Box(c).Float().Pos(0.5, 6.35).Size(ui.Px(3.2), ui.Px(1.3)).Bg(col)
-			ui.Box(c).Float().Pos(10.3, 6.35).Size(ui.Px(3.2), ui.Px(1.3)).Bg(col)
-			ui.Box(c).Float().Pos(6.1, 6.1).Size(ui.Px(1.8), ui.Px(1.8)).Radius(0.9).Bg(col)
 		})
 }
 

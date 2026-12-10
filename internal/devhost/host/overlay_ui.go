@@ -6,6 +6,8 @@ import (
 
 	"github.com/ekesti/etch/internal/devhost/devtools"
 	"github.com/ekesti/etch/kit/control"
+	kitfocus "github.com/ekesti/etch/kit/focus"
+	kitoverlay "github.com/ekesti/etch/kit/overlay"
 	"github.com/ekesti/etch/kit/pane"
 	"github.com/ekesti/etch/rt/motion"
 	"github.com/ekesti/etch/sys/input"
@@ -343,111 +345,126 @@ func (o *Overlay) renderErrorCard(c *ui.Ctx, snap overlayRenderSnap) {
 		copyBorder = devtools.ColEmerald.WithAlpha(0.60)
 	}
 
-	ui.Box(c).
-		Fill().
-		Opaque().
-		Bg(devtools.ColBackdrop).
-		Center().
-		OnClick(func(*ui.InputEvent) {}).
-		Body(func() {
-			ui.Col(c).
-				W(ui.Px(cardW)).
-				H(ui.Px(cardH)).
-				Radius(12).
-				PadAll(18).
-				Gap(12).
-				Bg(devtools.ColPlate).
-				Border(ui.Stroke(1.25, devtools.ColCoral.WithAlpha(0.70))).
-				Shadow(ui.Shadow{Blur: 28, OffsetY: 12, Color: ui.RGBA(0, 0, 0, 0.50)}).
-				OnClick(func(ev *ui.InputEvent) {
-					if ev != nil {
-						ev.StopPropagation()
-					}
-				}).
-				Body(func() {
-					ui.Row(c).
-						W(ui.Fill).
-						Align(ui.AlignSpaceBetween, ui.AlignCenter).
-						Gap(12).
-						Body(func() {
-							ui.Col(c).
-								W(ui.Flex(1)).
-								Shrink(1).
-								Gap(3).
-								Body(func() {
-									ui.Row(c).
-										Cross(ui.AlignCenter).
-										Gap(8).
-										Body(func() {
-											ui.Box(c).Size(ui.Px(8), ui.Px(8)).Radius(4).Bg(devtools.ColCoral)
-											ui.Text(c, "Etch  ·  "+title, devtools.StyleTitle()).Fg(devtools.ColCoral).Ellipsis()
-										})
-									ui.Text(c, "Window stayed live — fix and save a file to reload automatically", devtools.StyleBody()).
-										Fg(devtools.ColTextMuted).Ellipsis()
-								})
-
-							ui.Row(c).
-								Align(ui.AlignEnd, ui.AlignCenter).
-								Gap(8).
-								Body(func() {
-									control.Button(c, o.triggerCopy, control.ButtonOpts{
-										Label:        copyLabel,
-										TestID:       "dev-overlay-copy",
-										KeyShortcuts: "Mod+C",
-									}).
-										Radius(7).
-										PadXY(10, 6).
-										Bg(copyBg).
-										Border(ui.Stroke(1, copyBorder)).
-										Interactive((ui.Style{}).Bg(devtools.ColActive), ui.SpringSnappy).
-										Body(func() {
-											ui.Text(c, copyLabel, devtools.StyleLabel()).Fg(devtools.ColTextStrong).NoWrap()
-										})
-
-									control.Button(c, o.triggerDismiss, control.ButtonOpts{
-										Label:        "Dismiss",
-										TestID:       "dev-overlay-dismiss",
-										KeyShortcuts: "Escape",
-									}).
-										Radius(7).
-										PadXY(10, 6).
-										Bg(devtools.ColChrome).
-										Border(ui.Stroke(1, devtools.ColBorder)).
-										Interactive((ui.Style{}).Bg(devtools.ColActive), ui.SpringSnappy).
-										Body(func() {
-											ui.Text(c, "Dismiss", devtools.StyleLabel()).Fg(devtools.ColTextStrong).NoWrap()
-										})
-								})
-						})
-
-					ui.Col(c).
-						W(ui.Fill).
-						H(ui.Flex(1)).
-						MinH(ui.Px(48)).
-						Radius(8).
-						PadAll(12).
-						Bg(devtools.ColWell).
-						Border(ui.Stroke(1, devtools.ColHairline)).
-						Clip(ui.ClipRounded).
-						Body(func() {
-							detail := snap.detail
-							if detail == "" {
-								detail = title
-							}
-							pane.ScrollArea(c, o.errScroll, func(c *ui.Ctx) {
-								ui.Text(c, detail, devtools.StyleMono()).W(ui.Fill).Fg(devtools.ColTextStrong)
+	errOpen := ui.UseState(c, true)
+	if !errOpen.Peek() {
+		errOpen.Set(true)
+	}
+	kitoverlay.AlertDialog(c, errOpen, func(c *ui.Ctx, d kitoverlay.DialogParts) {
+		d.Backdrop.Bg(devtools.ColBackdrop)
+		d.Panel.
+			W(ui.Px(cardW)).
+			H(ui.Px(cardH)).
+			Radius(12).
+			PadAll(18).
+			Gap(12).
+			Bg(devtools.ColPlate).
+			Border(ui.Stroke(1.25, devtools.ColCoral.WithAlpha(0.70))).
+			Shadow(ui.Shadow{Blur: 28, OffsetY: 12, Color: ui.RGBA(0, 0, 0, 0.50)}).
+			Body(func() {
+				ui.Row(c).
+					W(ui.Fill).
+					Align(ui.AlignSpaceBetween, ui.AlignCenter).
+					Gap(12).
+					Body(func() {
+						ui.Col(c).
+							W(ui.Flex(1)).
+							Shrink(1).
+							Gap(3).
+							Body(func() {
+								ui.Row(c).
+									Cross(ui.AlignCenter).
+									Gap(8).
+									Body(func() {
+										ui.Box(c).Size(ui.Px(8), ui.Px(8)).Radius(4).Bg(devtools.ColCoral)
+										ui.Text(c, "Etch  ·  "+title, devtools.StyleTitle()).Fg(devtools.ColCoral).Ellipsis()
+									})
+								ui.Text(c, "Window stayed live — fix and save a file to reload automatically", devtools.StyleBody()).
+									Fg(devtools.ColTextMuted).Ellipsis()
 							})
-						})
 
-					ui.Row(c).
-						W(ui.Fill).
-						Align(ui.AlignSpaceBetween, ui.AlignCenter).
-						Body(func() {
-							ui.Text(c, "Press Esc to dismiss overlay  ·  Save a file or press [r] in terminal to retry", devtools.StyleMuted()).
-								Fg(devtools.ColTextDim).Ellipsis()
+						ui.Row(c).
+							Align(ui.AlignEnd, ui.AlignCenter).
+							Gap(8).
+							Body(func() {
+								control.Button(c, o.triggerCopy, control.ButtonOpts{
+									Label:        copyLabel,
+									TestID:       "dev-overlay-copy",
+									KeyShortcuts: "Mod+C",
+								}).
+									Radius(7).
+									PadXY(10, 6).
+									Bg(copyBg).
+									Border(ui.Stroke(1, copyBorder)).
+									Interactive((ui.Style{}).Bg(devtools.ColActive), ui.SpringSnappy).
+									Body(func() {
+										ui.Text(c, copyLabel, devtools.StyleLabel()).Fg(devtools.ColTextStrong).NoWrap()
+									})
+
+								control.Button(c, o.triggerDismiss, control.ButtonOpts{
+									Label:        "Dismiss",
+									TestID:       "dev-overlay-dismiss",
+									KeyShortcuts: "Escape",
+								}).
+									Radius(7).
+									PadXY(10, 6).
+									Bg(devtools.ColChrome).
+									Border(ui.Stroke(1, devtools.ColBorder)).
+									Interactive((ui.Style{}).Bg(devtools.ColActive), ui.SpringSnappy).
+									Body(func() {
+										ui.Text(c, "Dismiss", devtools.StyleLabel()).Fg(devtools.ColTextStrong).NoWrap()
+									})
+							})
+					})
+
+				ui.Col(c).
+					W(ui.Fill).
+					H(ui.Flex(1)).
+					MinH(ui.Px(48)).
+					Radius(8).
+					PadAll(12).
+					Bg(devtools.ColWell).
+					Border(ui.Stroke(1, devtools.ColHairline)).
+					Clip(ui.ClipRounded).
+					Body(func() {
+						detail := snap.detail
+						if detail == "" {
+							detail = title
+						}
+						pane.ScrollArea(c, o.errScroll, func(c *ui.Ctx) {
+							ui.Text(c, detail, devtools.StyleMono()).W(ui.Fill).Fg(devtools.ColTextStrong)
+						}, pane.ScrollAreaOpts{
+							RenderVBar: func(c *ui.Ctx, bar pane.ScrollbarParts) {
+								if !bar.Visible {
+									return
+								}
+								bar.Track.W(ui.Px(6)).PadXY(1, 2)
+								thumbCol := devtools.ColBorderHi
+								if bar.Dragging {
+									thumbCol = devtools.ColIce
+								} else if bar.Hovered {
+									thumbCol = devtools.ColTextMuted
+								}
+								bar.Thumb.Radius(3).Bg(thumbCol)
+							},
 						})
-				})
-		})
+					})
+
+				ui.Row(c).
+					W(ui.Fill).
+					Align(ui.AlignSpaceBetween, ui.AlignCenter).
+					Body(func() {
+						ui.Text(c, "Press Esc to dismiss overlay  ·  Save a file or press [r] in terminal to retry", devtools.StyleMuted()).
+							Fg(devtools.ColTextDim).Ellipsis()
+					})
+			})
+	}, kitoverlay.DialogOpts{
+		Label:      title,
+		TestID:     "dev-overlay-error-card",
+		Transition: ui.TransitionSpec{Instant: true},
+		OnDismiss: func(kitfocus.DismissReason) {
+			o.triggerDismiss()
+		},
+	})
 }
 
 func (o *Overlay) renderScrubCanvasBanner(c *ui.Ctx, snap overlayRenderSnap) {

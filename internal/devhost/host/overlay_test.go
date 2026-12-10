@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/ekesti/etch/gfx/geom"
+	"github.com/ekesti/etch/gfx/scene"
 	"github.com/ekesti/etch/internal/devhost/devtools"
 	"github.com/ekesti/etch/internal/os/driver"
 	"github.com/ekesti/etch/rt/probe/ctl"
@@ -168,4 +169,115 @@ func TestHostPickerHoverSelectAndEscCancel(t *testing.T) {
 	if !picker.HandleEvent(driver.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyEscape}) || picker.Active() {
 		t.Fatal("expected Esc to deactivate HostPicker")
 	}
+}
+
+func TestOverlayHoverOnlyInspectorSelectDoesNotStickOverlay(t *testing.T) {
+	t.Parallel()
+	now := time.Unix(1700000000, 0)
+	ov := NewOverlay(func() time.Time { return now })
+	defer ov.Destroy()
+
+	st := devtools.NewStore(&stubDevClient{})
+	st.Nodes = []ui.DevNodeInfo{
+		{ID: 1, Kind: "Box", Bounds: geom.RectF{X: 20, Y: 20, W: 160, H: 60}, ScreenBounds: geom.RectF{X: 20, Y: 20, W: 160, H: 60}, Visible: true, TestID: "btn"},
+	}
+	st.NodeByID = map[uint64]ui.DevNodeInfo{1: st.Nodes[0]}
+	ov.SetStore(st)
+	ov.SetAlwaysShowPill(false)
+	ov.SetDevToolsOpen(true)
+
+	// 1. Selecting a node alone (without hover, picker, audit, or pinned flex) must NOT activate the canvas overlay.
+	st.SelectNode(1)
+	if ov.Active(now) {
+		t.Fatal("selecting a node without hover must not activate sticky canvas inspector overlay")
+	}
+
+	// 2. Hovering shows inspector HUD; clearing hover turns it off immediately.
+	st.HoverNode(1)
+	if !ov.Active(now) || !ov.Render(400, 300, 1, false, now) {
+		t.Fatal("expected Overlay active & rendered while HoverNode(1) is set")
+	}
+	hasHUD := false
+	for _, n := range ov.view.Dev().TreeSnapshot() {
+		if n.TestID == "dev-inspector-hud" {
+			hasHUD = true
+			break
+		}
+	}
+	if !hasHUD {
+		t.Fatal("expected dev-inspector-hud present while hovering node")
+	}
+
+	st.HoverNode(0)
+	if ov.Active(now) {
+		t.Fatal("expected Overlay inactive immediately after clearing HoverNode(0)")
+	}
+}
+
+func TestOverlayAppendContentBoundsUsesWorkSceneBounds(t *testing.T) {
+	t.Parallel()
+	now := time.Unix(1700000000, 0)
+	ov := NewOverlay(func() time.Time { return now })
+	defer ov.Destroy()
+
+	ov.SetAlwaysShowPill(true)
+	if !ov.Render(640, 480, 1, false, now) {
+		t.Fatal("expected Overlay.Render to succeed")
+	}
+	rects := ov.AppendContentBounds(nil)
+	if len(rects) == 0 {
+		t.Fatal("expected non-empty AppendContentBounds for pill with shadow")
+	}
+	// WorkScene contains blurred drop shadow on the pill; ws.Bounds must be included cleanly.
+	ws := ov.view.Surface().WorkScene()
+	var maxShadowW float64
+	for i, it := range ws.Items {
+		k, _, _ := scene.UnpackItemKind(it.Kind)
+		if k == scene.KindShadow && i < len(ws.Bounds) {
+			bw := float64(ws.Bounds[i].LX1 - ws.Bounds[i].LX0)
+			if bw > maxShadowW {
+				maxShadowW = bw
+			}
+		}
+	}
+	if maxShadowW > 0 {
+		maxRectW := 0.0
+		for _, r := range rects {
+			if r.W > maxRectW {
+				maxRectW = r.W
+			}
+		}
+		if maxRectW < maxShadowW {
+			t.Fatalf("AppendContentBounds max width %.1f < shadow WorkScene bounds width %.1f", maxRectW, maxShadowW)
+		}
+	}
+}
+
+func TestHostTripleBufferOverlayDamageRingRespectsBufferAge(t *testing.T) {
+	t.Parallel()
+	h := &Host{}
+	sc := &scene.GPUScene{
+		LayoutWidth:  400,
+		LayoutHeight: 300,
+		Scale:        1,
+		DirtyRects:   []geom.RectF{{X: 1, Y: 1, W: 10, H: 10}},
+	}
+	r0 := geom.RectF{X: 10, Y: 20, W: 30, H: 12}
+	r1 := geom.RectF{X: 80, Y: 20, W: 30, H: 12}
+	r2 := geom.RectF{X: 160, Y: 20, W: 30, H: 12}
+	h.ovBoundsRing[0] = []geom.RectF{r0}
+	h.ovBoundsRing[1] = []geom.RectF{r1}
+	h.ovBoundsRing[2] = []geom.RectF{r2}
+	h.ovBoundsCursor = 0
+
+	// BufferAge=3 when overlay disappears must union all 3 ring frames into DirtyRects.
+	dst := h.appendOverlayHistoryDamage(nil, 3)
+	if len(dst) != 3 {
+		t.Fatalf("expected all 3 prior overlay damage rects for BufferAge=3, got %d (%+v)", len(dst), dst)
+	}
+	dst1 := h.appendOverlayHistoryDamage(nil, 1)
+	if len(dst1) != 1 || dst1[0] != r2 {
+		t.Fatalf("expected only most recent frame r2 for BufferAge=1, got %+v", dst1)
+	}
+	_ = sc
 }

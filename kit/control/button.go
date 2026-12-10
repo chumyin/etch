@@ -134,14 +134,15 @@ func Button(c *ui.Ctx, onClick func(), opts ...ButtonOpts) ui.Handle {
 
 // ToggleButtonOpts configures a headless ToggleButton.
 type ToggleButtonOpts struct {
-	Label         string
-	Description   string
-	TestID        string
-	KeyShortcuts  string
-	Disabled      bool
-	PreserveFocus bool
-	DescribedBy   []*ui.Ref
-	OnChange      func(bool)
+	Label           string
+	Description     string
+	TestID          string
+	KeyShortcuts    string
+	Disabled        bool
+	PreserveFocus   bool
+	StopPropagation bool
+	DescribedBy     []*ui.Ref
+	OnChange        func(bool)
 }
 
 // ToggleButton binds a pressable toggle button to pressed inside an isolated
@@ -212,15 +213,27 @@ func ToggleButton(
 					return false
 				},
 			}).
-			OnClick(func(*ui.InputEvent) {
+			OnClick(func(ev *ui.InputEvent) {
+				if o.StopPropagation && ev != nil {
+					ev.StopPropagation()
+				}
 				flip()
 			}).
 			OnKeyDown(func(ev *ui.InputEvent) {
 				if !o.Disabled && (ev.Key == input.KeySpace || ev.Key == input.KeyEnter) {
 					flip()
 					ev.StopPropagation()
+				} else if o.StopPropagation && ev != nil {
+					ev.StopPropagation()
 				}
 			})
+		if o.StopPropagation {
+			h = h.Opaque().OnPointerDown(func(ev *ui.InputEvent) {
+				if ev != nil {
+					ev.StopPropagation()
+				}
+			})
+		}
 		if !o.Disabled {
 			h = h.Cursor(input.CursorPointer)
 		}
