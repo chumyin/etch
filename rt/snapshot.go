@@ -67,6 +67,7 @@ const (
 	TargetClipRadii
 	TargetLayerOpacity
 	TargetHoverChannel
+	TargetBorderColor
 )
 
 // ExprOp selects a topological expression operator on ChanExpr slots.
@@ -106,6 +107,7 @@ type ChannelBind struct {
 	EventMask                                 EventMask
 	SnapText                                  bool
 	HasScale, HasOrigin, HasRot, HasSticky    bool
+	IndependentScale                          bool
 	Channel, ChannelY, ChannelScale, ChannelScaleY, ChannelRot ChannelID
 	ItemSlot                                                 uint32
 	TargetSlot                                uint32 // ParamID, Transform idx, LayerOp idx, or Clip idx

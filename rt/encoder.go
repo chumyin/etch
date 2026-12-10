@@ -702,8 +702,12 @@ func (e *Encoder) PopLayer() {
 			} else {
 				top.exportOp.SpanIdx = uint32(len(sc.Spans))
 			}
-			sp.LayerOpIdx = int32(len(sc.LayerOps))
+			opIdx := uint32(len(sc.LayerOps))
+			sp.LayerOpIdx = int32(opIdx)
 			sc.LayerOps = append(sc.LayerOps, top.exportOp)
+			if top.localBaseXF != 0 && top.hasLocalBounds && top.localBounds.W > 0 && top.localBounds.H > 0 {
+				e.AddLayerGeo(opIdx, top.localBaseXF, top.localBounds)
+			}
 		}
 	}
 	nextSpan := uint32(len(sc.Spans))
@@ -792,11 +796,18 @@ func (e *Encoder) FillRect(r geom.RectF, radii [4]float32, color [4]float32, par
 
 // FillRectBorder emits an analytic rounded-rect with optional fused stroke border using the active transform and clip.
 func (e *Encoder) FillRectBorder(r geom.RectF, radii [4]float32, color [4]float32, borderW float32, borderCol [4]float32, paramID scene.ParamID, kind scene.ItemKind, psoBucket uint32) ItemHandle {
-	extra0, flags := PackRadii4(radii)
 	if borderW > 0 && borderCol[3] <= 0 {
 		borderW = 0
 	}
-	if e.dynamicXFDepth == 0 && e.dynamicClipDepth == 0 && borderW == 0 && extra0 == 0 && kind == scene.KindRect && paramID == 0 && e.snap != nil {
+	return e.FillRectBorderFlags(r, radii, color, borderW, borderCol, paramID, kind, 0, psoBucket)
+}
+
+// FillRectBorderFlags emits an analytic rounded-rect with optional fused stroke border and extra item flags (e.g., FlagSquircle, FlagBevel, FlagBorderDashed).
+// Unlike FillRectBorder, explicit borderW > 0 is preserved even when borderCol[3] == 0 so hover/reactive bindings can animate alpha from 0.
+func (e *Encoder) FillRectBorderFlags(r geom.RectF, radii [4]float32, color [4]float32, borderW float32, borderCol [4]float32, paramID scene.ParamID, kind scene.ItemKind, extraFlags scene.ItemFlags, psoBucket uint32) ItemHandle {
+	extra0, flags := PackRadii4(radii)
+	flags |= extraFlags
+	if e.dynamicXFDepth == 0 && e.dynamicClipDepth == 0 && borderW == 0 && extra0 == 0 && extraFlags == 0 && kind == scene.KindRect && paramID == 0 && e.snap != nil {
 		if n := len(e.clipMeta); n > 0 && e.curClip >= 0 && e.clipMeta[n-1].axisRect && e.clipMeta[n-1].xfIdx == e.curTransform {
 			cr := e.clipMeta[n-1].rect
 			x0, y0 := max(r.X, float64(cr[0])), max(r.Y, float64(cr[1]))

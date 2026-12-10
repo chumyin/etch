@@ -42,6 +42,8 @@ type hoverLease struct {
 	nodeID     uint64
 	nodeGen    uint32
 	bindIdx    int
+	subIdx     uint16
+	targetKind TargetKind
 	spring     motion.SpringState
 	target     float32
 	lastColor  [4]float32
@@ -88,6 +90,7 @@ type ChannelBank struct {
 	xfFlipIdx  []int
 
 	hoverBindByNode     map[uint64]int
+	hoverBindNext       []int
 	hoverLeases         []hoverLease
 	hoverChanBindByNode map[uint64]int
 	activeHoverChans    []uint64
@@ -562,7 +565,17 @@ func (b *ChannelBank) InstallSnapshot(snap *FrameSnapshot) {
 		b.xfBindIdx[i] = -1
 	}
 
-	for i := range snap.ChannelBinds {
+	nBinds := len(snap.ChannelBinds)
+	if cap(b.hoverBindNext) < nBinds {
+		b.hoverBindNext = make([]int, nBinds)
+	} else {
+		b.hoverBindNext = b.hoverBindNext[:nBinds]
+	}
+	for i := range b.hoverBindNext {
+		b.hoverBindNext[i] = -1
+	}
+
+	for i := nBinds - 1; i >= 0; i-- {
 		cb := &snap.ChannelBinds[i]
 		if cb.TargetKind == TargetHoverChannel {
 			if cb.NodeID != 0 && cb.Channel.Valid() {
@@ -573,6 +586,9 @@ func (b *ChannelBank) InstallSnapshot(snap *FrameSnapshot) {
 		isXF := cb.TargetKind == TargetTransform2D || cb.TargetKind == TargetTransform3D
 		hasCh := cb.Channel != 0 || cb.ChannelY != 0 || cb.ChannelScale != 0 || cb.ChannelScaleY != 0 || cb.ChannelRot != 0 || cb.ParentXF != 0
 		if cb.EventMask != EventDirect && !hasCh && cb.NodeID != 0 {
+			if prev, exists := b.hoverBindByNode[cb.NodeID]; exists {
+				b.hoverBindNext[i] = prev
+			}
 			b.hoverBindByNode[cb.NodeID] = i
 		}
 		if isXF && cb.TargetSlot != 0 && int(cb.TargetSlot) < len(b.xfBindIdx) {
@@ -644,11 +660,25 @@ func (b *ChannelBank) InstallSnapshot(snap *FrameSnapshot) {
 	b.flips = keptFlips
 	kept := b.hoverLeases[:0]
 	for _, hl := range b.hoverLeases {
-		bindIdx, ok := b.hoverBindByNode[hl.nodeID]
-		if !ok || snap.ChannelBinds[bindIdx].NodeGen != hl.nodeGen {
+		head, ok := b.hoverBindByNode[hl.nodeID]
+		if !ok {
 			continue
 		}
-		hl.bindIdx = bindIdx
+		matchedIdx := -1
+		var sub uint16
+		for bi := head; bi >= 0 && bi < len(snap.ChannelBinds); bi = b.hoverBindNext[bi] {
+			if snap.ChannelBinds[bi].NodeGen == hl.nodeGen {
+				if sub == hl.subIdx && snap.ChannelBinds[bi].TargetKind == hl.targetKind {
+					matchedIdx = bi
+					break
+				}
+				sub++
+			}
+		}
+		if matchedIdx < 0 {
+			continue
+		}
+		hl.bindIdx = matchedIdx
 		kept = append(kept, hl)
 	}
 	b.hoverLeases = kept
@@ -706,8 +736,8 @@ func (b *ChannelBank) setHoverChainWithGen(snap *FrameSnapshot, hoveredChain []u
 		if nid == 0 {
 			continue
 		}
-		bindIdx, ok := b.hoverBindByNode[nid]
-		if !ok || bindIdx >= len(snap.ChannelBinds) {
+		head, ok := b.hoverBindByNode[nid]
+		if !ok || head < 0 || head >= len(snap.ChannelBinds) {
 			continue
 		}
 		already := false
@@ -720,22 +750,26 @@ func (b *ChannelBank) setHoverChainWithGen(snap *FrameSnapshot, hoveredChain []u
 		if already {
 			continue
 		}
-		cb := snap.ChannelBinds[bindIdx]
-		if i == 0 && hoveredGen != 0 && cb.NodeGen != hoveredGen {
-			b.DroppedStaleBinds++
-			continue
+		var sub uint16
+		for bi := head; bi >= 0 && bi < len(snap.ChannelBinds); bi = b.hoverBindNext[bi] {
+			cb := snap.ChannelBinds[bi]
+			if i == 0 && hoveredGen != 0 && cb.NodeGen != hoveredGen {
+				b.DroppedStaleBinds++
+				continue
+			}
+			spec := motion.SpringSpec{Stiffness: float64(cb.SpringStiffness), Damping: float64(cb.SpringDamping), Mass: float64(cb.SpringMass)}
+			if spec.Stiffness <= 0 {
+				spec = motion.SpringSpec{Instant: true}
+			}
+			sp := motion.NewSpringState(0, spec)
+			sp.SetTarget(1, spec)
+			b.hoverLeases = append(b.hoverLeases, hoverLease{
+				nodeID: nid, nodeGen: cb.NodeGen, bindIdx: bi, subIdx: sub, targetKind: cb.TargetKind,
+				spring: sp, target: 1, lastColor: cb.FromColor,
+			})
+			sub++
+			woke = true
 		}
-		spec := motion.SpringSpec{Stiffness: float64(cb.SpringStiffness), Damping: float64(cb.SpringDamping), Mass: float64(cb.SpringMass)}
-		if spec.Stiffness <= 0 {
-			spec = motion.SpringSpec{Instant: true}
-		}
-		sp := motion.NewSpringState(0, spec)
-		sp.SetTarget(1, spec)
-		b.hoverLeases = append(b.hoverLeases, hoverLease{
-			nodeID: nid, nodeGen: cb.NodeGen, bindIdx: bindIdx,
-			spring: sp, target: 1, lastColor: cb.FromColor,
-		})
-		woke = true
 	}
 	b.ActiveHoverLeases = len(b.hoverLeases)
 
@@ -1019,7 +1053,7 @@ func (b *ChannelBank) ApplyToScene(snap *FrameSnapshot, work *scene.GPUScene, gr
 					xf2d = evalNode.Local2D
 				}
 				scaleValCh := sScale
-				if scaleValCh == nil && cb.HasScale && sScaleY == nil {
+				if scaleValCh == nil && cb.HasScale && sScaleY == nil && !cb.IndependentScale {
 					scaleValCh = s
 				}
 				if scaleValCh != nil || sScaleY != nil || sRot != nil {
@@ -1041,7 +1075,7 @@ func (b *ChannelBank) ApplyToScene(snap *FrameSnapshot, work *scene.GPUScene, gr
 					sx, sy := baseSX, baseSY
 					if scaleValCh != nil {
 						sx = evalScale(scaleValCh.value)
-						if sScaleY == nil {
+						if !cb.IndependentScale && sScaleY == nil {
 							sy = baseSY * (sx / baseSX)
 						}
 					}
@@ -1225,14 +1259,48 @@ func (b *ChannelBank) ApplyToScene(snap *FrameSnapshot, work *scene.GPUScene, gr
 			if hl.nodeGen != cb.NodeGen {
 				b.DroppedStaleBinds++
 			} else {
-				col := mix4(cb.FromColor, cb.ToColor, float32(min(max(hl.spring.Value, 0), 1)))
-				if !hl.hasApplied || col != hl.lastColor {
-					hl.lastColor, hl.hasApplied = col, true
-					if int(cb.ItemSlot) < len(work.Items) {
-						work.Items[cb.ItemSlot].Color0 = col
-						b.emitItemPatch(work, cb.ItemSlot)
-						mutated++
-						projectDamage(itemXF(&cb), cb.Bounds)
+				hv := float32(min(max(hl.spring.Value, 0), 1))
+				switch cb.TargetKind {
+				case TargetBorderColor:
+					col := mix4(cb.FromColor, cb.ToColor, hv)
+					if !hl.hasApplied || col != hl.lastColor {
+						hl.lastColor, hl.hasApplied = col, true
+						if int(cb.ItemSlot) < len(work.Items) {
+							it := &work.Items[cb.ItemSlot]
+							it.Param[1], it.Param[2], it.Param[3] = col[0], col[1], col[2]
+							k, pid, _ := scene.UnpackItemKind(it.Kind)
+							it.Kind = scene.PackItemKind(k, pid, scene.PackBorderAlpha(col[3]))
+							b.emitItemPatch(work, cb.ItemSlot)
+							mutated++
+							projectDamage(itemXF(&cb), cb.Bounds)
+						}
+					}
+				case TargetLayerOpacity:
+					opVal := min(max(cb.FromScalar[0]+(cb.ToScalar[0]-cb.FromScalar[0])*hv, 0), 1)
+					valVec := [4]float32{opVal}
+					if !hl.hasApplied || valVec != hl.lastColor {
+						hl.lastColor, hl.hasApplied = valVec, true
+						if int(cb.TargetSlot) < len(work.LayerOps) && work.LayerOps[cb.TargetSlot].Opacity != opVal {
+							work.LayerOps[cb.TargetSlot].Opacity = opVal
+							mutated++
+							dmg := work.LayerOps[cb.TargetSlot].Bounds
+							if dmg.W <= 0 || dmg.H <= 0 {
+								projectDamage(cb.ParentXF, cb.Bounds)
+							} else {
+								markDamage(dmg)
+							}
+						}
+					}
+				default:
+					col := mix4(cb.FromColor, cb.ToColor, hv)
+					if !hl.hasApplied || col != hl.lastColor {
+						hl.lastColor, hl.hasApplied = col, true
+						if int(cb.ItemSlot) < len(work.Items) {
+							work.Items[cb.ItemSlot].Color0 = col
+							b.emitItemPatch(work, cb.ItemSlot)
+							mutated++
+							projectDamage(itemXF(&cb), cb.Bounds)
+						}
 					}
 				}
 			}
