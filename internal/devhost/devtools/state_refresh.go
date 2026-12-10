@@ -126,6 +126,15 @@ func (s *Store) refreshForTabData(tab TabID) (nextIdx int, updateIdx bool, err e
 		if s.ActiveLens != nil && s.ActiveLens.Peek() == LensL0 {
 			_ = s.refreshCapturesAndDump()
 		}
+		if len(s.Tokens.Colors) == 0 && len(s.Tokens.Floats) == 0 {
+			var toks TokenSnapshot
+			if tokErr := cli.DoJSON("token list", &toks); tokErr == nil {
+				s.mu.Lock()
+				s.Tokens = toks
+				s.mu.Unlock()
+			}
+		}
+		_ = s.refreshTasksData()
 	}
 	s.mu.Lock()
 	s.LastSync = time.Now()
@@ -338,9 +347,14 @@ func (s *Store) refreshControlsData() error {
 	err := cli.DoJSON("env", &env)
 	var inp ctl.ExplainInputResult
 	_ = cli.DoJSON(ctl.CmdInput+" --limit=32", &inp)
+	var toks TokenSnapshot
+	tokErr := cli.DoJSON("token list", &toks)
 	s.mu.Lock()
 	if err == nil {
 		s.Env = env
+	}
+	if tokErr == nil {
+		s.Tokens = toks
 	}
 	s.Inputs = inp
 	s.mu.Unlock()

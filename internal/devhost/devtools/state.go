@@ -86,6 +86,12 @@ type AtlasSnapshot struct {
 	ImageBytes uint64           `json:"image_bytes,omitempty"`
 }
 
+// TokenSnapshot lists registered runtime DevColor and DevFloat design tokens.
+type TokenSnapshot struct {
+	Colors []string `json:"colors"`
+	Floats []string `json:"floats"`
+}
+
 const (
 	RefreshMaskNone        uint32 = 0
 	RefreshMaskTree        uint32 = 1 << 0
@@ -170,6 +176,7 @@ type Store struct {
 	Xray          ctl.XrayBundle
 	Tasks         ctl.TasksResult
 	Warnings      ctl.DevWarningsResult
+	Tokens        TokenSnapshot
 	PinnedFlexIDs map[uint64]struct{}
 	LastError     string
 	LastSync      time.Time

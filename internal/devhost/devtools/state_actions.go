@@ -188,4 +188,79 @@ func (s *Store) FocusNodeUpstream(id uint64) {
 	}, s.bump)
 }
 
+func (s *Store) ApplyColorToken(name, hex string) {
+	if s == nil || name == "" {
+		return
+	}
+	s.Dispatch(func() {
+		if cli := s.Client(); cli != nil {
+			_, _ = cli.Command(fmt.Sprintf("token set %s %s", name, hex))
+		}
+	}, s.bump)
+}
+
+func (s *Store) ApplyFloatToken(name string, v float32) {
+	if s == nil || name == "" {
+		return
+	}
+	s.Dispatch(func() {
+		if cli := s.Client(); cli != nil {
+			_, _ = cli.Command(fmt.Sprintf("token set %s %.3f", name, v))
+		}
+	}, s.bump)
+}
+
+func (s *Store) TasksForScope(scopeID uint32) (active []ctl.TaskInfo, hist []ctl.TaskInfo) {
+	if s == nil || scopeID == 0 {
+		return nil, nil
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	for _, t := range s.Tasks.Active {
+		if uint32(t.ScopeID) == scopeID {
+			active = append(active, t)
+		}
+	}
+	for _, t := range s.Tasks.History {
+		if uint32(t.ScopeID) == scopeID {
+			hist = append(hist, t)
+		}
+	}
+	return active, hist
+}
+
+func (s *Store) RefreshL1() {
+	if s == nil {
+		return
+	}
+	s.Dispatch(func() {
+		_ = s.refreshL1Data()
+	}, s.bump)
+}
+
+func (s *Store) HasL1State() bool {
+	if s == nil {
+		return false
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.L1State.Surface.Viewport[0] > 0 || s.L1State.Surface.Viewport[1] > 0 || len(s.L1State.Channels) > 0
+}
+
+func (s *Store) JumpToTasks() {
+	if s == nil {
+		return
+	}
+	s.JumpTo(TabPerf, "tasks", "", "Elements Props")
+	s.RefreshMask(RefreshMaskTasks)
+}
+
+func (s *Store) JumpToL1() {
+	if s == nil {
+		return
+	}
+	s.JumpTo(TabL1, "", "", "Elements L0")
+	s.RefreshMask(RefreshMaskL1)
+}
+
 var _ = strings.TrimSpace
