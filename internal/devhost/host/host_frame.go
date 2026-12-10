@@ -426,6 +426,16 @@ func (h *Host) renderSceneOnMain(sc *scene.GPUScene, cullMode uint8) (stats gpu.
 		renderScene = &h.compositeScene
 	}
 
+	if len(renderScene.DirtyRects) > 0 && bufAge > 0 && h.curPkt.Telemetry.BufferAge < bufAge {
+		// Actual swapchain drawable age exceeds what Process B resolved DirtyRects against;
+		// force a full redraw on this frame without mutating sc.
+		if renderScene == sc {
+			h.compositeScene = *sc
+			renderScene = &h.compositeScene
+		}
+		renderScene.DirtyRects = nil
+	}
+
 	vp := geom.RectF{W: float64(lw), H: float64(lh)}
 	h.lastRenderedComposite = renderScene == &h.compositeScene
 	h.rdg.Compile(renderScene, h.renderer.Caps(), scene.CullMode(cullMode), vp, &h.rdgPlan)

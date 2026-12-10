@@ -164,12 +164,14 @@ type RemoteRenderer struct {
 	winID uint32
 
 	mu            sync.Mutex
-	w             int
-	h             int
-	scale         float32
-	pendingSeq    uint64
-	lastAck       proto.FrameAck
-	telemetry     proto.FrameTelemetry
+	w                    int
+	h                    int
+	scale                float32
+	pendingSeq           uint64
+	lastAck              proto.FrameAck
+	lastQueriedBufferAge uint32
+	hasQueriedBufferAge  bool
+	telemetry            proto.FrameTelemetry
 	devItemToNode []uint64
 	release       bool
 
@@ -264,6 +266,7 @@ func (r *RemoteRenderer) Caps() gpu.Caps {
 func (r *RemoteRenderer) Resize(width, height int, scale float32) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	resized := (width > 0 && width != r.w) || (height > 0 && height != r.h) || (scale > 0 && scale != r.scale)
 	if width > 0 {
 		r.w = width
 	}
@@ -273,12 +276,19 @@ func (r *RemoteRenderer) Resize(width, height int, scale float32) error {
 	if scale > 0 {
 		r.scale = scale
 	}
+	if resized {
+		r.lastAck.BufferAge = 0
+		r.lastQueriedBufferAge = 0
+		r.hasQueriedBufferAge = false
+	}
 	return nil
 }
 
 func (r *RemoteRenderer) BufferAge() uint32 {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	r.lastQueriedBufferAge = r.lastAck.BufferAge
+	r.hasQueriedBufferAge = true
 	return r.lastAck.BufferAge
 }
 
@@ -358,7 +368,12 @@ func (r *RemoteRenderer) Render(sc *scene.GPUScene, plan *gpu.RDGPlan, res gpu.R
 	}
 	tel.SurfaceWidth = r.pkt.Header.LayoutWidth
 	tel.SurfaceHeight = r.pkt.Header.LayoutHeight
-	tel.BufferAge = r.lastAck.BufferAge
+	if r.hasQueriedBufferAge {
+		tel.BufferAge = r.lastQueriedBufferAge
+		r.hasQueriedBufferAge = false
+	} else {
+		tel.BufferAge = r.lastAck.BufferAge
+	}
 	if tel.BufferAge > 0 {
 		tel.BufferAgeHits++
 	}
