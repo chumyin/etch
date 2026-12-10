@@ -868,7 +868,8 @@ func (b *ChannelBank) StepAll(dt time.Duration, reducedMotion bool) bool {
 		case ChanScroll:
 			if s.scrollIdx > 0 {
 				sc := &b.scrolls[s.scrollIdx]
-				s.active, s.value = sc.Step(dtSec, reducedMotion), sc.Offset
+				sc.Step(dtSec, reducedMotion)
+				s.active, s.value = sc.Active(), sc.Offset
 			} else {
 				s.active = false
 			}

@@ -728,6 +728,9 @@ func TestChanScrollAnimatePreservesScrollKindAndConfigureWheel(t *testing.T) {
 	if !bank.Animate(ch, 500, AnimSpec{Kind: ChanSpring, Spring: motion.SpringSpec{Stiffness: 320, Damping: 32, Mass: 1}}) {
 		t.Fatal("expected Animate on ChanScroll to return true")
 	}
+	if !bank.StepAll(0, false) {
+		t.Fatal("expected StepAll(0) to keep active ChanScroll animation alive")
+	}
 	bank.StepAll(100*time.Millisecond, false)
 	if v, ok := bank.Value(ch); !ok || v <= 0 {
 		t.Fatalf("expected ChanScroll Animate to advance offset, got %v (ok=%v)", v, ok)
