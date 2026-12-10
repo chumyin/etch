@@ -511,6 +511,284 @@ func TestVulkan21BlendsMasksColorFilterExportPassAnd3DEarlyZ(t *testing.T) {
 	}
 }
 
+func TestVulkanBlurPoolReuseNoSquashAndNoStaleHijack(t *testing.T) {
+	const W, H = 128, 256
+	r, err := NewOffscreenRenderer(W, H, 1)
+	if err != nil {
+		t.Fatalf("NewOffscreenRenderer: %v", err)
+	}
+	defer func() {
+		r.Destroy()
+		if v := r.dev.ValidationErrors(); v != 0 {
+			t.Fatalf("VVL reported %d errors", v)
+		}
+	}()
+	sw := software.NewRenderer(W, H, 1)
+
+	renderFrame := func(sc *scene.GPUScene) (vkPix, swPix []byte) {
+		addTestBounds(sc)
+		if _, err := r.Render(sc, compileTestPlan(r, sc, scene.CullCPU, true), gpu.Resources{}); err != nil {
+			t.Fatalf("Vulkan Render: %v", err)
+		}
+		if err := r.Present(); err != nil {
+			t.Fatalf("Vulkan Present: %v", err)
+		}
+		if _, err := sw.Render(sc, compileTestPlan(sw, sc, scene.CullCPU, false), gpu.Resources{}); err != nil {
+			t.Fatalf("Software Render: %v", err)
+		}
+		vkPix = make([]byte, W*H*4)
+		if _, rw, rh, ok := r.Readback(vkPix); !ok || rw != W || rh != H {
+			t.Fatalf("Vulkan Readback failed ok=%v %dx%d", ok, rw, rh)
+		}
+		swPix = make([]byte, W*H*4)
+		if _, rw, rh, ok := sw.Readback(swPix); !ok || rw != W || rh != H {
+			t.Fatalf("Software Readback failed ok=%v %dx%d", ok, rw, rh)
+		}
+		return vkPix, swPix
+	}
+
+	// Frame 1: tall backdrop blur (H=200) over red top half + blue bottom half.
+	sc1 := testScene(W, H, 1)
+	sc1.ClearColor = [4]float32{0, 0, 0, 1}
+	sc1.Items = []scene.Item{
+		{Kind: scene.PackItemKind(scene.KindRect, 0, 0), XFFlags: scene.PackXFFlags(0, 0), ClipIdx: -1, Geom: [4]float32{0, 0, W, 64}, Color0: [4]float32{0.9, 0.1, 0.1, 1}},
+		{Kind: scene.PackItemKind(scene.KindRect, 0, 0), XFFlags: scene.PackXFFlags(0, 0), ClipIdx: -1, Geom: [4]float32{0, 64, W, 192}, Color0: [4]float32{0.1, 0.2, 0.9, 1}},
+		{Kind: scene.PackItemKind(scene.KindBackdrop, 0, 0), XFFlags: scene.PackXFFlags(0, 0), ClipIdx: -1, Geom: [4]float32{8, 8, 112, 200}, Param: [4]float32{4, 0, 0, 0}},
+	}
+	sc1.Spans = []scene.SpanDesc{
+		{FirstItem: 0, ItemCount: 2, LayerOpIdx: -1, Bounds: geom.RectF{W: W, H: H}},
+		{FirstItem: 2, ItemCount: 1, LayerOpIdx: -1, Bounds: geom.RectF{X: 8, Y: 8, W: 112, H: 200}},
+	}
+	sc1.LayerOps = []scene.LayerOp{
+		{Kind: scene.LayerOpBackdrop, SpanIdx: 1, EffectPad: 12, BlurRadius: 4, Bounds: geom.RectF{X: 8, Y: 8, W: 112, H: 200}},
+	}
+	vk1, sw1 := renderFrame(sc1)
+	assertRegionParity(t, "frame1_tall_blur", vk1, sw1, W, 16, 16, 112, 52, 6)
+	if len(r.blurPool) != 1 {
+		t.Fatalf("expected 1 pooled blur target after frame 1, got %d", len(r.blurPool))
+	}
+
+	// Frame 2: shorter backdrop blur (H=48, all inside red top band) reusing the taller blurPool[0].
+	// Without validW/validH UV sub-rect clamping, buv would sample blue/stale texels from y>=64!
+	sc2 := testScene(W, H, 1)
+	sc2.ClearColor = [4]float32{0, 0, 0, 1}
+	sc2.Items = []scene.Item{
+		{Kind: scene.PackItemKind(scene.KindRect, 0, 0), XFFlags: scene.PackXFFlags(0, 0), ClipIdx: -1, Geom: [4]float32{0, 0, W, 80}, Color0: [4]float32{0.9, 0.1, 0.1, 1}},
+		{Kind: scene.PackItemKind(scene.KindRect, 0, 0), XFFlags: scene.PackXFFlags(0, 0), ClipIdx: -1, Geom: [4]float32{0, 80, W, 176}, Color0: [4]float32{0.1, 0.2, 0.9, 1}},
+		{Kind: scene.PackItemKind(scene.KindBackdrop, 0, 0), XFFlags: scene.PackXFFlags(0, 0), ClipIdx: -1, Geom: [4]float32{8, 8, 112, 48}, Param: [4]float32{4, 0, 0, 0}},
+	}
+	sc2.Spans = []scene.SpanDesc{
+		{FirstItem: 0, ItemCount: 2, LayerOpIdx: -1, Bounds: geom.RectF{W: W, H: H}},
+		{FirstItem: 2, ItemCount: 1, LayerOpIdx: -1, Bounds: geom.RectF{X: 8, Y: 8, W: 112, H: 48}},
+	}
+	sc2.LayerOps = []scene.LayerOp{
+		{Kind: scene.LayerOpBackdrop, SpanIdx: 1, EffectPad: 12, BlurRadius: 4, Bounds: geom.RectF{X: 8, Y: 8, W: 112, H: 48}},
+	}
+	vk2, sw2 := renderFrame(sc2)
+	assertRegionParity(t, "frame2_reused_short_blur", vk2, sw2, W, 16, 16, 112, 48, 6)
+	if len(r.blurPool) != 1 {
+		t.Fatalf("expected bounded blurPool len=1 on reuse, got %d", len(r.blurPool))
+	}
+
+	// Frame 3: non-blur LayerOpPush/Pop at TargetIdx 0 (stale blur texture from Frame 2 must NOT hijack it).
+	sc3 := testScene(W, H, 1)
+	sc3.ClearColor = [4]float32{0.05, 0.05, 0.05, 1}
+	sc3.Items = []scene.Item{
+		{Kind: scene.PackItemKind(scene.KindRect, 0, 0), XFFlags: scene.PackXFFlags(0, 0), ClipIdx: -1, Geom: [4]float32{16, 16, 64, 48}, Color0: [4]float32{0.1, 0.85, 0.2, 1}},
+	}
+	sc3.LayerOps = []scene.LayerOp{
+		{Kind: scene.LayerOpPush, Opacity: 0.75, Bounds: geom.RectF{X: 16, Y: 16, W: 64, H: 48}},
+		{Kind: scene.LayerOpPop, Opacity: 0.75, Bounds: geom.RectF{X: 16, Y: 16, W: 64, H: 48}},
+	}
+	sc3.Spans = []scene.SpanDesc{
+		{FirstItem: 0, ItemCount: 1, LayerOpIdx: 0, Bounds: geom.RectF{X: 16, Y: 16, W: 64, H: 48}},
+	}
+	vk3, sw3 := renderFrame(sc3)
+	assertRegionParity(t, "frame3_nonblur_layer_no_hijack", vk3, sw3, W, 20, 20, 76, 60, 4)
+
+	r.ResetSession()
+	if len(r.blurPool) != 0 {
+		t.Fatalf("expected blurPool cleared on ResetSession, got %d", len(r.blurPool))
+	}
+}
+
+func TestVulkanProgressiveBackdropBlurParity(t *testing.T) {
+	const W, H = 128, 160
+	layerRect := geom.RectF{X: 16, Y: 24, W: 96, H: 100}
+
+	buildScene := func(progDir [2]float32, startFrac float32) *scene.GPUScene {
+		sc := testScene(W, H, 1)
+		sc.ClearColor = [4]float32{0, 0, 0, 1}
+		const stripeW = 4
+		for x := 0; x < W; x += stripeW {
+			c := float32(0)
+			if (x/stripeW)%2 == 0 {
+				c = 1
+			}
+			sc.Items = append(sc.Items, scene.Item{
+				Kind: scene.PackItemKind(scene.KindRect, 0, 0), XFFlags: scene.PackXFFlags(0, 0),
+				ClipIdx: -1, Geom: [4]float32{float32(x), 0, stripeW, float32(H)}, Color0: [4]float32{c, c, c, 1},
+			})
+		}
+		bgCount := uint32(len(sc.Items))
+		sc.Items = append(sc.Items, scene.Item{
+			Kind: scene.PackItemKind(scene.KindBackdrop, 0, 0), XFFlags: scene.PackXFFlags(0, 0),
+			ClipIdx: -1, Geom: [4]float32{float32(layerRect.X), float32(layerRect.Y), float32(layerRect.W), float32(layerRect.H)},
+			Param: [4]float32{12, progDir[0], progDir[1], startFrac},
+		})
+		sc.Spans = []scene.SpanDesc{
+			{FirstItem: 0, ItemCount: bgCount, LayerOpIdx: -1, Bounds: geom.RectF{W: W, H: H}},
+			{FirstItem: bgCount, ItemCount: 1, LayerOpIdx: -1, Bounds: layerRect},
+		}
+		sc.LayerOps = []scene.LayerOp{
+			{
+				Kind: scene.LayerOpBackdrop, SpanIdx: 1, EffectPad: 16, BlurRadius: 12,
+				ProgDir: progDir, ProgStartFrac: startFrac, Bounds: layerRect,
+			},
+		}
+		return sc
+	}
+
+	contrastAt := func(pix []byte, y int) int {
+		pw := pxAt(pix, W, 50, y)
+		pb := pxAt(pix, W, 54, y)
+		d := int(pw[0]) - int(pb[0])
+		if d < 0 {
+			return -d
+		}
+		return d
+	}
+
+	t.Run("TopHeaderDirYMinus1", func(t *testing.T) {
+		sc := buildScene([2]float32{0, -1}, 0)
+		vkPix, swPix, r := renderBothParity(t, W, H, 1, sc, gpu.Resources{}, scene.CullGPU)
+		defer r.Destroy()
+		topC, midC, botC := contrastAt(vkPix, 26), contrastAt(vkPix, 74), contrastAt(vkPix, 121)
+		if topC > 40 || botC < 245 || !(topC < midC && midC < botC) {
+			t.Fatalf("DirY=-1 unexpected contrast progression: top=%d mid=%d bot=%d (sw: top=%d mid=%d bot=%d)",
+				topC, midC, botC, contrastAt(swPix, 26), contrastAt(swPix, 74), contrastAt(swPix, 121))
+		}
+		assertRegionParity(t, "prog_dirY_minus1_sharp_edge", vkPix, swPix, W, 24, 118, 104, 123, 16)
+		assertRegionParity(t, "prog_dirY_minus1_stripe_center", vkPix, swPix, W, 50, 118, 51, 123, 4)
+		if r.dev.ValidationErrors() != 0 {
+			t.Fatalf("VVL reported %d errors", r.dev.ValidationErrors())
+		}
+	})
+
+	t.Run("BottomFooterDirYPlus1", func(t *testing.T) {
+		sc := buildScene([2]float32{0, 1}, 0)
+		vkPix, swPix, r := renderBothParity(t, W, H, 1, sc, gpu.Resources{}, scene.CullCPU)
+		defer r.Destroy()
+		topC, midC, botC := contrastAt(vkPix, 26), contrastAt(vkPix, 74), contrastAt(vkPix, 121)
+		if topC < 245 || botC > 40 || !(botC < midC && midC < topC) {
+			t.Fatalf("DirY=+1 unexpected contrast progression: top=%d mid=%d bot=%d (sw: top=%d mid=%d bot=%d)",
+				topC, midC, botC, contrastAt(swPix, 26), contrastAt(swPix, 74), contrastAt(swPix, 121))
+		}
+		assertRegionParity(t, "prog_dirY_plus1_sharp_edge", vkPix, swPix, W, 24, 25, 104, 30, 16)
+		assertRegionParity(t, "prog_dirY_plus1_stripe_center", vkPix, swPix, W, 50, 25, 51, 30, 4)
+		if r.dev.ValidationErrors() != 0 {
+			t.Fatalf("VVL reported %d errors", r.dev.ValidationErrors())
+		}
+	})
+
+	t.Run("StartFracHalf", func(t *testing.T) {
+		sc := buildScene([2]float32{0, -1}, 0.5)
+		vkPix, swPix, r := renderBothParity(t, W, H, 1, sc, gpu.Resources{}, scene.CullGPU)
+		defer r.Destroy()
+		topC, midC, botC := contrastAt(vkPix, 26), contrastAt(vkPix, 78), contrastAt(vkPix, 121)
+		if topC > 40 || midC != 255 || botC != 255 {
+			t.Fatalf("StartFrac=0.5 unexpected contrasts: top=%d mid=%d bot=%d (sw: top=%d mid=%d bot=%d)",
+				topC, midC, botC, contrastAt(swPix, 26), contrastAt(swPix, 78), contrastAt(swPix, 121))
+		}
+		assertRegionParity(t, "prog_startfrac_half_sharp_region", vkPix, swPix, W, 24, 76, 104, 123, 2)
+		if r.dev.ValidationErrors() != 0 {
+			t.Fatalf("VVL reported %d errors", r.dev.ValidationErrors())
+		}
+	})
+}
+
+func TestVulkanPartialDirtyOverlapAndFullPoolDirtySameVersion(t *testing.T) {
+	const W, H = 128, 128
+	r, err := NewOffscreenRenderer(W, H, 1)
+	if err != nil {
+		t.Fatalf("NewOffscreenRenderer: %v", err)
+	}
+	defer func() {
+		r.Destroy()
+		if v := r.dev.ValidationErrors(); v != 0 {
+			t.Fatalf("VVL reported %d errors", v)
+		}
+	}()
+
+	// Frame 1: translucent red rect over dark background (full frame, StoreVersion=7).
+	sc := testScene(W, H, 1)
+	sc.ClearColor = [4]float32{0.1, 0.1, 0.2, 1}
+	sc.StoreVersion = 7
+	sc.Items = []scene.Item{
+		{
+			Kind: scene.PackItemKind(scene.KindRect, 0, 0), XFFlags: scene.PackXFFlags(0, 0),
+			ClipIdx: -1, Geom: [4]float32{20, 20, 40, 40}, Color0: [4]float32{0.4, 0, 0, 0.5},
+		},
+	}
+	sc.Spans = []scene.SpanDesc{{FirstItem: 0, ItemCount: 1, LayerOpIdx: -1, Bounds: geom.RectF{W: W, H: H}}}
+	addTestBounds(sc)
+
+	if _, err := r.Render(sc, compileTestPlan(r, sc, scene.CullCPU, true), gpu.Resources{}); err != nil {
+		t.Fatalf("Frame 1 Render: %v", err)
+	}
+	if err := r.Present(); err != nil {
+		t.Fatalf("Frame 1 Present: %v", err)
+	}
+	fullPix := make([]byte, W*H*4)
+	if _, _, _, ok := r.Readback(fullPix); !ok {
+		t.Fatal("Frame 1 Readback failed")
+	}
+
+	// Frame 2: overlapping fractional dirty rects covering the translucent rect.
+	// Overlapping pixel rects MUST merge so the translucent rect is not double-blended!
+	sc.DirtyRects = []geom.RectF{
+		{X: 16.2, Y: 16.2, W: 28, H: 48},
+		{X: 32.4, Y: 16.2, W: 32, H: 48},
+	}
+	if _, err := r.Render(sc, compileTestPlan(r, sc, scene.CullCPU, true), gpu.Resources{}); err != nil {
+		t.Fatalf("Frame 2 Render: %v", err)
+	}
+	if err := r.Present(); err != nil {
+		t.Fatalf("Frame 2 Present: %v", err)
+	}
+	if len(r.dirtyPxRects) != 1 {
+		t.Fatalf("expected overlapping dirty rects merged to 1 disjoint rect, got %d", len(r.dirtyPxRects))
+	}
+	dirtyPix := make([]byte, W*H*4)
+	if _, _, _, ok := r.Readback(dirtyPix); !ok {
+		t.Fatal("Frame 2 Readback failed")
+	}
+	assertRegionParity(t, "overlapping_partial_dirty_no_double_blend", dirtyPix, fullPix, W, 20, 20, 60, 60, 1)
+
+	// Frame 3: change item color with SAME StoreVersion=7 and FullPoolDirty=true across all slots.
+	sc.DirtyRects = nil
+	sc.Items[0].Color0 = [4]float32{0.0, 0.8, 0.1, 1.0}
+	sc.FullPoolDirty = true
+	for frame := range maxInFlight + 1 {
+		if frame > 0 {
+			sc.FullPoolDirty = false
+		}
+		if _, err := r.Render(sc, compileTestPlan(r, sc, scene.CullCPU, true), gpu.Resources{}); err != nil {
+			t.Fatalf("Frame 3.%d Render: %v", frame, err)
+		}
+		if err := r.Present(); err != nil {
+			t.Fatalf("Frame 3.%d Present: %v", frame, err)
+		}
+		pix := make([]byte, W*H*4)
+		if _, _, _, ok := r.Readback(pix); !ok {
+			t.Fatalf("Frame 3.%d Readback failed", frame)
+		}
+		if got := pxAt(pix, W, 40, 40); got[1] < 190 || got[0] > 15 {
+			t.Fatalf("Frame 3.%d FullPoolDirty same-StoreVersion upload skipped! pixel=%v", frame, got)
+		}
+	}
+}
+
 func BenchmarkVulkanCPUEncode(b *testing.B) {
 	r, err := NewOffscreenRenderer(1280, 720, 1)
 	if err != nil {

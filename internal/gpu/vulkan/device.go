@@ -362,7 +362,7 @@ func (d *Device) initPipelineResources() error {
 		dsls []vkDescriptorSetLayout
 		st   vkFlags
 		sz   uint32
-	}{{&d.plScene, []vkDescriptorSetLayout{d.dslScene, d.dslSceneTex}, allSt, 64}, {&d.plCustom, []vkDescriptorSetLayout{d.dslScene, d.dslCustomTex}, allSt, 64}, {&d.plLayer, []vkDescriptorSetLayout{d.dslLayer}, allVF, 112}, {&d.plBlur, []vkDescriptorSetLayout{d.dslBlur}, csSt, 32}} {
+	}{{&d.plScene, []vkDescriptorSetLayout{d.dslScene, d.dslSceneTex}, allSt, 64}, {&d.plCustom, []vkDescriptorSetLayout{d.dslScene, d.dslCustomTex}, allSt, 64}, {&d.plLayer, []vkDescriptorSetLayout{d.dslLayer}, allVF, 112}, {&d.plBlur, []vkDescriptorSetLayout{d.dslBlur}, csSt, uint32(unsafe.Sizeof(blurParamsGPU{}))}} {
 		pc := vkPushConstantRange{StageFlags: p.st, Size: p.sz}
 		ci := vkPipelineLayoutCreateInfo{vkStructureTypePipelineLayoutCreateInfo, 0, u64(0, uint32(len(p.dsls))), uint64(uintptr(unsafe.Pointer(&p.dsls[0]))), 1, uint64(uintptr(unsafe.Pointer(&pc)))}
 		if err := d.vkErr("vkCreatePipelineLayout", vkCall4(d.dp.createPipelineLayout, d.dev, uintptr(unsafe.Pointer(&ci)), 0, uintptr(unsafe.Pointer(p.dst)))); err != nil {

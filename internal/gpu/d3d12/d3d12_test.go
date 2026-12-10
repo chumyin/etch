@@ -106,8 +106,8 @@ func TestSceneABISizesAndOffsets(t *testing.T) {
 	if got := unsafe.Sizeof(clearUniformsGPU{}); got != 48 {
 		t.Fatalf("sizeof(clearUniformsGPU) = %d, want 48", got)
 	}
-	if got := unsafe.Sizeof(blurParamsGPU{}); got != 32 {
-		t.Fatalf("sizeof(blurParamsGPU) = %d, want 32", got)
+	if got := unsafe.Sizeof(blurParamsGPU{}); got != 80 {
+		t.Fatalf("sizeof(blurParamsGPU) = %d, want 80", got)
 	}
 	if got := unsafe.Sizeof(indirectCmdArgsGPU{}); got != 20 {
 		t.Fatalf("sizeof(indirectCmdArgsGPU) = %d, want 20", got)
@@ -194,6 +194,11 @@ func TestEmbeddedHLSLCompleteness(t *testing.T) {
 		"cs_cull_spans",
 		"cs_cull_scatter",
 		"cs_roi_blur",
+		"eval_prog_frac",
+		"progStartFrac",
+		"layerBounds",
+		"progDir",
+		"smoothstep",
 		"vs_earlyz",
 		"ps_earlyz",
 		"vs_unified",

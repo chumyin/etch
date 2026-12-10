@@ -58,10 +58,14 @@ type Renderer struct {
 	swapCopyTex   gpuTex
 	blurPingTex   gpuTex
 	customBackTex gpuTex
-	readbackBuf   gpuBuf
-	perGroupRTs   map[int32]*gpuTex
-	blurTargets   map[int32]*gpuTex
-	exportRTs     map[uint16]*exportRT
+	readbackBuf      gpuBuf
+	perGroupPool     []*gpuTex
+	blurPool         []*gpuTex
+	perGroupSlot     []int32
+	blurTargetSlot   []int32
+	framePerGroupIdx int
+	frameBlurIdx     int
+	exportRTs        map[uint16]*exportRT
 
 	srvPool, rtvPool, dsvPool *descPool
 	store                     *stagedUploadStore
@@ -185,11 +189,9 @@ func newRendererBase(dev *Device, offscreen, composed bool, pf uint32, w, h int,
 		dev: dev, cal: dev.cal, isOffscr: offscreen, composed: composed,
 		pixelFmt: pf, width: w, height: h, scale: scale, needFullFrame: true,
 		srvPool: srvPool, rtvPool: rtvPool, dsvPool: dsvPool,
-		store:       newStagedUploadStore(dev.dev, srvPool, rtvPool),
-		perGroupRTs: make(map[int32]*gpuTex, 4),
-		blurTargets: make(map[int32]*gpuTex, 4),
-		exportRTs:   make(map[uint16]*exportRT, 4),
-		residency:   gpu.ResidencyActive,
+		store:     newStagedUploadStore(dev.dev, srvPool, rtvPool),
+		exportRTs: make(map[uint16]*exportRT, 4),
+		residency: gpu.ResidencyActive,
 	}
 	for i := range r.slots {
 		if err := r.slots[i].init(dev.dev, dev.isUMA); err != nil {
@@ -431,8 +433,21 @@ func (r *Renderer) Resize(width, height int, scale float32) error {
 	if err := r.ensureDepthBuffer(width, height); err != nil {
 		return err
 	}
-	r.retireTex(r.dstCopyTex, r.swapCopyTex, r.customBackTex)
-	r.dstCopyTex, r.swapCopyTex, r.customBackTex = gpuTex{}, gpuTex{}, gpuTex{}
+	r.retireTex(r.dstCopyTex, r.swapCopyTex, r.blurPingTex, r.customBackTex)
+	r.dstCopyTex, r.swapCopyTex, r.blurPingTex, r.customBackTex = gpuTex{}, gpuTex{}, gpuTex{}, gpuTex{}
+	for _, bt := range r.blurPool {
+		if bt != nil && bt.res != 0 {
+			r.retireTex(*bt)
+		}
+	}
+	r.blurPool = r.blurPool[:0]
+	for _, pgt := range r.perGroupPool {
+		if pgt != nil && pgt.res != 0 {
+			r.retireTex(*pgt)
+		}
+	}
+	r.perGroupPool = r.perGroupPool[:0]
+	r.store.drainRetired(0, true)
 	if r.isOffscr {
 		if r.offscreenTex.sharedHandle != 0 {
 			procCloseHandle.Call(r.offscreenTex.sharedHandle)
@@ -471,14 +486,18 @@ func (r *Renderer) SetResidency(tier gpu.ResidencyTier) {
 		if tier >= gpu.ResidencyTier1B {
 			r.store.retireTex(r.scratchTex, r.dstCopyTex, r.swapCopyTex, r.blurPingTex, r.customBackTex)
 			r.scratchTex, r.dstCopyTex, r.swapCopyTex, r.blurPingTex, r.customBackTex = gpuTex{}, gpuTex{}, gpuTex{}, gpuTex{}, gpuTex{}
-			for k, bt := range r.blurTargets {
-				r.store.retireTex(*bt)
-				delete(r.blurTargets, k)
+			for _, bt := range r.blurPool {
+				if bt != nil && bt.res != 0 {
+					r.store.retireTex(*bt)
+				}
 			}
-			for k, pgt := range r.perGroupRTs {
-				r.store.retireTex(*pgt)
-				delete(r.perGroupRTs, k)
+			r.blurPool = r.blurPool[:0]
+			for _, pgt := range r.perGroupPool {
+				if pgt != nil && pgt.res != 0 {
+					r.store.retireTex(*pgt)
+				}
 			}
+			r.perGroupPool = r.perGroupPool[:0]
 			r.store.drainRetired(0, true)
 		}
 	}
@@ -528,6 +547,20 @@ func (r *Renderer) ResetSession() {
 	}
 	r.atlasSync.Reset()
 	if r.store != nil {
+		r.store.retireTex(r.scratchTex, r.dstCopyTex, r.swapCopyTex, r.blurPingTex, r.customBackTex)
+		r.scratchTex, r.dstCopyTex, r.swapCopyTex, r.blurPingTex, r.customBackTex = gpuTex{}, gpuTex{}, gpuTex{}, gpuTex{}, gpuTex{}
+		for _, bt := range r.blurPool {
+			if bt != nil && bt.res != 0 {
+				r.store.retireTex(*bt)
+			}
+		}
+		r.blurPool = r.blurPool[:0]
+		for _, pgt := range r.perGroupPool {
+			if pgt != nil && pgt.res != 0 {
+				r.store.retireTex(*pgt)
+			}
+		}
+		r.perGroupPool = r.perGroupPool[:0]
 		r.store.drainRetired(0, true)
 		for k := range r.store.atlasPages {
 			for p := range r.store.atlasPages[k] {
@@ -741,11 +774,15 @@ func (r *Renderer) Destroy() {
 		releaseCOM(tp.res)
 		*tp = gpuTex{}
 	}
-	for _, bt := range r.blurTargets {
-		releaseCOM(bt.res)
+	for _, bt := range r.blurPool {
+		if bt != nil {
+			releaseCOM(bt.res)
+		}
 	}
-	for _, pgt := range r.perGroupRTs {
-		releaseCOM(pgt.res)
+	for _, pgt := range r.perGroupPool {
+		if pgt != nil {
+			releaseCOM(pgt.res)
+		}
 	}
 	for _, ert := range r.exportRTs {
 		if ert.tex.sharedHandle != 0 {
@@ -753,8 +790,8 @@ func (r *Renderer) Destroy() {
 		}
 		releaseCOM(ert.tex.res)
 	}
-	clear(r.perGroupRTs)
-	clear(r.blurTargets)
+	r.perGroupPool = nil
+	r.blurPool = nil
 	clear(r.exportRTs)
 	r.readbackBuf.destroy()
 	if r.store != nil {

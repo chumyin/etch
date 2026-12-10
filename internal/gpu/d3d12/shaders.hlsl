@@ -199,9 +199,12 @@ struct ClearUniforms {
 };
 
 struct BlurParams {
-    int2  roiOriginPx, srcSizePx, dstSizePx;
-    float radiusPx;
-    uint  pad0;
+    int2   roiOriginPx, srcSizePx, dstSizePx;
+    float  radiusPx, progStartFrac;
+    float4 copyROI;
+    float4 layerBounds;
+    float2 progDir;
+    uint   pad0, pad1;
 };
 
 cbuffer RootCB : register(b0, space0) {
@@ -270,11 +273,16 @@ ClearUniforms get_clear_uni() {
 
 BlurParams get_blur_uni() {
     BlurParams bp;
-    bp.roiOriginPx = asint(g_cb[0].xy);
-    bp.srcSizePx   = asint(g_cb[0].zw);
-    bp.dstSizePx   = asint(g_cb[1].xy);
-    bp.radiusPx    = g_cb[1].z;
-    bp.pad0        = asuint(g_cb[1].w);
+    bp.roiOriginPx   = asint(g_cb[0].xy);
+    bp.srcSizePx     = asint(g_cb[0].zw);
+    bp.dstSizePx     = asint(g_cb[1].xy);
+    bp.radiusPx      = g_cb[1].z;
+    bp.progStartFrac = g_cb[1].w;
+    bp.copyROI       = g_cb[2];
+    bp.layerBounds   = g_cb[3];
+    bp.progDir       = g_cb[4].xy;
+    bp.pad0          = asuint(g_cb[4].z);
+    bp.pad1          = asuint(g_cb[4].w);
     return bp;
 }
 
@@ -894,6 +902,18 @@ void cs_cull_scatter(uint3 tgid3 : SV_GroupID, uint3 lid3 : SV_GroupThreadID) {
 groupshared float4 gs_tile[24][24];
 groupshared float4 gs_tileH[24][16];
 
+float eval_prog_frac(float2 dstCoord, BlurParams bp) {
+    float2 lbXY = (bp.layerBounds.z > 0.0 && bp.layerBounds.w > 0.0) ? bp.layerBounds.xy : bp.copyROI.xy;
+    float2 lbZW = (bp.layerBounds.z > 0.0 && bp.layerBounds.w > 0.0) ? bp.layerBounds.zw : bp.copyROI.zw;
+    float2 screenDIP = bp.copyROI.xy + ((dstCoord + float2(0.5, 0.5)) / max(float2(bp.dstSizePx), float2(1.0, 1.0))) * bp.copyROI.zw;
+    float2 uv = saturate((screenDIP - lbXY) / max(lbZW, float2(1e-4, 1e-4)));
+    float2 d = bp.progDir;
+    float denom = max(abs(d.x) + abs(d.y), 1e-4);
+    float t = saturate(dot(uv - float2(0.5, 0.5), d) / denom + 0.5);
+    float sf = saturate(bp.progStartFrac);
+    return saturate((t - sf) / max(1.0 - sf, 1e-4));
+}
+
 [numthreads(16, 16, 1)]
 void cs_roi_blur(uint3 gid3 : SV_DispatchThreadID, uint3 lid3 : SV_GroupThreadID, uint3 tgid3 : SV_GroupID) {
     uint2 gid = gid3.xy, lid = lid3.xy, tgid = tgid3.xy;
@@ -903,14 +923,18 @@ void cs_roi_blur(uint3 gid3 : SV_DispatchThreadID, uint3 lid3 : SV_GroupThreadID
 
     static const int kApron = 4, kTile = 16, kShared = 24;
     float2 scaleXY = float2(bp.srcSizePx) / max(float2(bp.dstSizePx), float2(1.0, 1.0));
-    float sigma = max(bp.radiusPx * 0.5 / max(scaleXY.x, 1.0), 0.5);
-    float weights[9], wsum = 0.0;
-    for (int k = -4; k <= 4; k++) {
-        float w = exp(-0.5 * float(k * k) / max(sigma * sigma, 0.25));
-        weights[k + 4] = w;
-        wsum += w;
+    bool isProg = (bp.progDir.x != 0.0 || bp.progDir.y != 0.0);
+    float weights[9] = { 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0 };
+    if (!isProg) {
+        float sigma = max(bp.radiusPx * 0.5 / max(scaleXY.x, 1.0), 0.5);
+        float wsum = 0.0;
+        for (int k = -4; k <= 4; k++) {
+            float w = exp(-0.5 * float(k * k) / max(sigma * sigma, 0.25));
+            weights[k + 4] = w;
+            wsum += w;
+        }
+        for (int k = 0; k < 9; k++) weights[k] /= wsum;
     }
-    for (int k = 0; k < 9; k++) weights[k] /= wsum;
 
     uint sw, sh;
     srcTex.GetDimensions(sw, sh);
@@ -926,17 +950,63 @@ void cs_roi_blur(uint3 gid3 : SV_DispatchThreadID, uint3 lid3 : SV_GroupThreadID
     }
     GroupMemoryBarrierWithGroupSync();
     for (uint row = lid.y; row < uint(kShared); row += uint(kTile)) {
-        float4 acc = float4(0.0, 0.0, 0.0, 0.0);
         int cx = int(lid.x) + kApron;
-        for (int k = -4; k <= 4; k++) acc += gs_tile[row][cx + k] * weights[k + 4];
-        gs_tileH[row][lid.x] = acc;
+        if (isProg) {
+            float pf = eval_prog_frac(float2(float(gid.x), float(base.y + int(row))), bp);
+            float sigPx = bp.radiusPx * 0.5 * pf;
+            if (sigPx < 0.25) {
+                gs_tileH[row][lid.x] = gs_tile[row][cx];
+            } else {
+                float sig = sigPx / max(scaleXY.x, 1.0);
+                if (sig < 0.25) {
+                    gs_tileH[row][lid.x] = gs_tile[row][cx];
+                } else {
+                    float invTwoSig2 = 0.5 / (sig * sig);
+                    float4 acc = gs_tile[row][cx];
+                    float wsum = 1.0;
+                    for (int k = 1; k <= 4; k++) {
+                        float w = exp(-float(k * k) * invTwoSig2);
+                        acc += (gs_tile[row][cx - k] + gs_tile[row][cx + k]) * w;
+                        wsum += 2.0 * w;
+                    }
+                    gs_tileH[row][lid.x] = acc / wsum;
+                }
+            }
+        } else {
+            float4 acc = float4(0.0, 0.0, 0.0, 0.0);
+            for (int k = -4; k <= 4; k++) acc += gs_tile[row][cx + k] * weights[k + 4];
+            gs_tileH[row][lid.x] = acc;
+        }
     }
     GroupMemoryBarrierWithGroupSync();
     if (int(gid.x) < bp.dstSizePx.x && int(gid.y) < bp.dstSizePx.y) {
-        float4 acc = float4(0.0, 0.0, 0.0, 0.0);
         int cy = int(lid.y) + kApron;
-        for (int k = -4; k <= 4; k++) acc += gs_tileH[cy + k][lid.x] * weights[k + 4];
-        dstTex[gid] = acc;
+        if (isProg) {
+            float pf = eval_prog_frac(float2(float(gid.x), float(gid.y)), bp);
+            float sigPx = bp.radiusPx * 0.5 * pf;
+            if (sigPx < 0.25) {
+                dstTex[gid] = gs_tileH[cy][lid.x];
+            } else {
+                float sig = sigPx / max(scaleXY.y, 1.0);
+                if (sig < 0.25) {
+                    dstTex[gid] = gs_tileH[cy][lid.x];
+                } else {
+                    float invTwoSig2 = 0.5 / (sig * sig);
+                    float4 acc = gs_tileH[cy][lid.x];
+                    float wsum = 1.0;
+                    for (int k = 1; k <= 4; k++) {
+                        float w = exp(-float(k * k) * invTwoSig2);
+                        acc += (gs_tileH[cy - k][lid.x] + gs_tileH[cy + k][lid.x]) * w;
+                        wsum += 2.0 * w;
+                    }
+                    dstTex[gid] = acc / wsum;
+                }
+            }
+        } else {
+            float4 acc = float4(0.0, 0.0, 0.0, 0.0);
+            for (int k = -4; k <= 4; k++) acc += gs_tileH[cy + k][lid.x] * weights[k + 4];
+            dstTex[gid] = acc;
+        }
     }
 }
 
@@ -1220,6 +1290,15 @@ float4 ps_unified(VSOut inp) : SV_Target {
     } else if (kind == KIND_BACKDROP) {
         float2 hs = it.geom.zw * 0.5, p = (px - it.geom.xy) - hs;
         float cov = saturate(0.5 - eval_rect_sdf(p, hs, it.extra0, flags) * pxPerDIP);
+        if (it.param.y != 0.0 || it.param.z != 0.0) {
+            float2 uv = saturate((px - it.geom.xy) / max(it.geom.zw, float2(1e-4, 1e-4)));
+            float2 d = it.param.yz;
+            float denom = max(abs(d.x) + abs(d.y), 1e-4);
+            float t = saturate(dot(uv - float2(0.5, 0.5), d) / denom + 0.5);
+            float sf = saturate(it.param.w);
+            float progFrac = saturate((t - sf) / max(1.0 - sf, 1e-4));
+            cov *= smoothstep(0.0, 0.25, progFrac);
+        }
         uint slot = (aux > 0u && aux < 8u) ? aux : ((paramID > 0u && paramID < 8u) ? paramID : 0u);
         if (slot == 0u && uni.backdropCount > 0u) {
             float3 w0 = xform_fwd(xf, it.geom.xy), w1 = xform_fwd(xf, it.geom.xy + float2(it.geom.z, 0.0));
@@ -1235,10 +1314,15 @@ float4 ps_unified(VSOut inp) : SV_Target {
         }
         if (slot > 0u) {
             TexMeta tm = texMetas[slot];
-            float2 buv = saturate((screenDIP - tm.roiRect.xy) / max(tm.roiRect.zw, float2(1e-4, 1e-4)));
             uint bSlot = texTable[24u + min(tm.texIdx, 47u)];
             Texture2D<float4> bTex = ResourceDescriptorHeap[NonUniformResourceIndex(bSlot)];
-            float4 bg = bTex.Sample(kLinSampler, buv);
+            uint bw, bh;
+            bTex.GetDimensions(bw, bh);
+            float2 texSz = max(float2(float(bw), float(bh)), float2(1.0, 1.0));
+            float2 validPx = (tm.uvTexIdx > 0u && tm.vTexIdx > 0u) ? float2(float(tm.uvTexIdx), float(tm.vTexIdx)) : texSz;
+            float2 norm = saturate((screenDIP - tm.roiRect.xy) / max(tm.roiRect.zw, float2(1e-4, 1e-4)));
+            float2 buv = clamp(norm * validPx, float2(0.5, 0.5), max(validPx - float2(0.5, 0.5), float2(0.5, 0.5))) / texSz;
+            float4 bg = ((flags & FLAG_FILTER_NEAREST) != 0u) ? bTex.Sample(kNearSampler, buv) : bTex.Sample(kLinSampler, buv);
             col = (bg * (1.0 - baseColF.a) + baseColF) * cov;
         }
     } else if (kind == KIND_BEZIER) {
@@ -1357,7 +1441,7 @@ float4 ps_layer_scratch(LayerVSOut inp) : SV_Target {
     }
     uint dw, dh;
     dstCopyTex.GetDimensions(dw, dh);
-    int2 dp = clamp(int2(inp.dstPx), int2(0, 0), int2(int(dw) - 1, int(dh) - 1));
+    int2 dp = clamp(int2(inp.pos.xy) - int2(int(g_idx[1].z), int(g_idx[1].w)), int2(0, 0), int2(int(dw) - 1, int(dh) - 1));
     float4 dst = dstCopyTex.Load(int3(dp, 0));
     return apply_blend_21(apply_color_filter(grp * g.alpha * mc, g.colorFilter), dst, g.blendMode);
 }

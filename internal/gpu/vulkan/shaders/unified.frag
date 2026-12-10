@@ -1,5 +1,6 @@
 #version 460 core
 #extension GL_EXT_nonuniform_qualifier : require
+#extension GL_EXT_samplerless_texture_functions : require
 
 #include "common.glsl"
 
@@ -424,6 +425,15 @@ void main() {
     } else if (kind == KIND_BACKDROP) {
         vec2 hs = it.geom.zw * 0.5, p = (px - it.geom.xy) - hs;
         float cov = clamp(0.5 - eval_rect_sdf(p, hs, it.extra0, flags) * pxPerDIP, 0.0, 1.0);
+        if (it.param.y != 0.0 || it.param.z != 0.0) {
+            vec2 uv = clamp((px - it.geom.xy) / max(it.geom.zw, vec2(1e-4)), 0.0, 1.0);
+            vec2 d = it.param.yz;
+            float denom = max(abs(d.x) + abs(d.y), 1e-4);
+            float t = clamp(dot(uv - 0.5, d) / denom + 0.5, 0.0, 1.0);
+            float sf = clamp(it.param.w, 0.0, 1.0);
+            float progFrac = clamp((t - sf) / max(1.0 - sf, 1e-4), 0.0, 1.0);
+            cov *= smoothstep(0.0, 0.25, progFrac);
+        }
         uint aux = (it.kind >> 24u) & 0xFFu;
         uint slot = (aux > 0u && aux < 8u) ? aux : ((paramID > 0u && paramID < 8u) ? paramID : 0u);
         if (slot == 0u && u.backdropCount > 0u) {
@@ -438,8 +448,12 @@ void main() {
         }
         if (slot > 0u) {
             TexMeta tm = texMetas[slot];
-            vec2 buv = clamp((screenDIP - tm.roiRect.xy) / max(tm.roiRect.zw, vec2(1e-4)), 0.0, 1.0);
-            vec4 bg = sample_tex_idx(24u + min(tm.texIdx, 47u), buv, (flags & FLAG_FILTER_NEAREST) != 0u);
+            uint texSlot = 24u + min(tm.texIdx, 47u);
+            vec2 texSz = max(vec2(textureSize(u_tex[nonuniformEXT(texSlot)], 0)), vec2(1.0));
+            vec2 validPx = (tm.uvTexIdx > 0u && tm.vTexIdx > 0u) ? vec2(float(tm.uvTexIdx), float(tm.vTexIdx)) : texSz;
+            vec2 norm = clamp((screenDIP - tm.roiRect.xy) / max(tm.roiRect.zw, vec2(1e-4)), 0.0, 1.0);
+            vec2 buv = clamp(norm * validPx, vec2(0.5), max(validPx - 0.5, vec2(0.5))) / texSz;
+            vec4 bg = sample_tex_idx(texSlot, buv, (flags & FLAG_FILTER_NEAREST) != 0u);
             col = (bg * (1.0 - baseColF.a) + baseColF) * cov;
         }
     } else if (kind == KIND_BEZIER) {

@@ -88,6 +88,8 @@ func TestVulkanABILayoutSizes(t *testing.T) {
 		{"VkXlibSurfaceCreateInfoKHR", unsafe.Sizeof(vkXlibSurfaceCreateInfoKHR{}), 40},
 		{"VkWaylandSurfaceCreateInfoKHR", unsafe.Sizeof(vkWaylandSurfaceCreateInfoKHR{}), 40},
 		{"VkMetalSurfaceCreateInfoEXT", unsafe.Sizeof(vkMetalSurfaceCreateInfoEXT{}), 32},
+		{"texMetaGPU", unsafe.Sizeof(texMetaGPU{}), 32},
+		{"blurParamsGPU", unsafe.Sizeof(blurParamsGPU{}), 80},
 		{"VkSurfaceCapabilitiesKHR", unsafe.Sizeof(vkSurfaceCapabilitiesKHR{}), 52},
 		{"VkSurfaceFormatKHR", unsafe.Sizeof(vkSurfaceFormatKHR{}), 8},
 		{"VkSwapchainCreateInfoKHR", unsafe.Sizeof(vkSwapchainCreateInfoKHR{}), 104},

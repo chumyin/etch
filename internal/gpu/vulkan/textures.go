@@ -16,6 +16,8 @@ type (
 		img, view, mem, gen, lastUsed, byteSize uint64
 		poolAlloc                               vkImagePoolAlloc
 		w, h, bpp                               int
+		validW, validH                          int
+		frameSeq                                uint64
 		fmt, layout                             uint32
 		dirtyTransfer, unowned                  bool
 	}

@@ -95,7 +95,9 @@ type (
 		drawList                                                                         scene.CPUDrawList
 		offscreenTex, depthTex, scratchTex, dstCopyTex, blurPingTex, customBackTex       vkTex
 		readbackBuf                                                                      vkBufferMem
-		perGroupRTs, blurTargets                                                         map[int32]*vkTex
+		perGroupPool, blurPool                                                           []*vkTex
+		perGroupSlot, blurTargetSlot                                                     []int32
+		framePerGroupIdx, frameBlurIdx                                                   int
 		exportRTs                                                                        map[uint16]*exportRT
 		residency                                                                        gpu.ResidencyTier
 		slots                                                                            [maxInFlight]frameSlot
@@ -160,7 +162,7 @@ func newRenderer(dev *Device, host driver.RenderHost, offscreen bool, w, h int, 
 	if offscreen {
 		cf = vkFormatR8G8B8A8Unorm
 	}
-	r := &Renderer{dev: dev, host: host, isOffscreen: offscreen, colorFmt: cf, width: w, height: h, scale: scale, needFullFrame: true, residency: gpu.ResidencyActive, store: newUploadStore(dev), perGroupRTs: make(map[int32]*vkTex, 4), blurTargets: make(map[int32]*vkTex, 4), exportRTs: make(map[uint16]*exportRT, 4)}
+	r := &Renderer{dev: dev, host: host, isOffscreen: offscreen, colorFmt: cf, width: w, height: h, scale: scale, needFullFrame: true, residency: gpu.ResidencyActive, store: newUploadStore(dev), exportRTs: make(map[uint16]*exportRT, 4)}
 	if !offscreen {
 		if r.swap.surface, err = createPlatformSurface(dev, host.Native()); err != nil {
 			return nil, err
@@ -420,8 +422,20 @@ func (r *Renderer) Resize(width, height int, scale float32) error {
 		return nil
 	}
 	r.width, r.height, r.needFullFrame, r.offscreenRendered = width, height, true, false
-	r.retireTex(r.depthTex)
-	r.depthTex = vkTex{}
+	r.retireTex(r.depthTex, r.blurPingTex, r.dstCopyTex, r.customBackTex)
+	r.depthTex, r.blurPingTex, r.dstCopyTex, r.customBackTex = vkTex{}, vkTex{}, vkTex{}, vkTex{}
+	for _, t := range r.blurPool {
+		if t != nil && t.img != 0 {
+			r.retireTex(*t)
+		}
+	}
+	r.blurPool = r.blurPool[:0]
+	for _, t := range r.perGroupPool {
+		if t != nil && t.img != 0 {
+			r.retireTex(*t)
+		}
+	}
+	r.perGroupPool = r.perGroupPool[:0]
 	if !r.isOffscreen {
 		return r.rebuildSwapchain(uint32(width), uint32(height))
 	}
@@ -487,6 +501,21 @@ func (r *Renderer) ResetSession() {
 		}
 	}
 	r.atlasSync.Reset()
+	for _, p := range [4]*vkTex{&r.scratchTex, &r.dstCopyTex, &r.blurPingTex, &r.customBackTex} {
+		r.dev.destroyTexture(p)
+	}
+	for _, t := range r.blurPool {
+		if t != nil {
+			r.dev.destroyTexture(t)
+		}
+	}
+	r.blurPool = r.blurPool[:0]
+	for _, t := range r.perGroupPool {
+		if t != nil {
+			r.dev.destroyTexture(t)
+		}
+	}
+	r.perGroupPool = r.perGroupPool[:0]
 	if r.store != nil {
 		for k := range r.store.atlasPages {
 			for p := range r.store.atlasPages[k] {
@@ -529,12 +558,18 @@ func (r *Renderer) Destroy() {
 	for _, p := range [6]*vkTex{&r.offscreenTex, &r.depthTex, &r.scratchTex, &r.dstCopyTex, &r.blurPingTex, &r.customBackTex} {
 		r.dev.destroyTexture(p)
 	}
-	for _, m := range [2]map[int32]*vkTex{r.perGroupRTs, r.blurTargets} {
-		for _, t := range m {
+	for _, t := range r.perGroupPool {
+		if t != nil {
 			r.dev.destroyTexture(t)
 		}
-		clear(m)
 	}
+	r.perGroupPool = nil
+	for _, t := range r.blurPool {
+		if t != nil {
+			r.dev.destroyTexture(t)
+		}
+	}
+	r.blurPool = nil
 	for _, e := range r.exportRTs {
 		r.dev.destroyTexture(&e.tex)
 	}

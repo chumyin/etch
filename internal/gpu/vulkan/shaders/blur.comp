@@ -4,9 +4,16 @@
 layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
 
 layout(push_constant) uniform BlurPC {
-    ivec2 roiOriginPx, srcSizePx, dstSizePx;
+    ivec2 roiOriginPx;
+    ivec2 srcSizePx;
+    ivec2 dstSizePx;
     float radiusPx;
+    float progStartFrac;
+    vec4  copyROI;
+    vec4  layerBounds;
+    vec2  progDir;
     uint  pad0;
+    uint  pad1;
 } bp;
 
 layout(set = 0, binding = 0) uniform texture2D srcTex;
@@ -20,21 +27,36 @@ const int kShared = 24;
 shared vec4 tile[24][24];
 shared vec4 tileH[24][16];
 
+float eval_prog_frac(vec2 dstCoord) {
+    vec2 lbXY = (bp.layerBounds.z > 0.0 && bp.layerBounds.w > 0.0) ? bp.layerBounds.xy : bp.copyROI.xy;
+    vec2 lbZW = (bp.layerBounds.z > 0.0 && bp.layerBounds.w > 0.0) ? bp.layerBounds.zw : bp.copyROI.zw;
+    vec2 screenDIP = bp.copyROI.xy + ((dstCoord + 0.5) / max(vec2(bp.dstSizePx), vec2(1.0))) * bp.copyROI.zw;
+    vec2 uv = clamp((screenDIP - lbXY) / max(lbZW, vec2(1e-4)), 0.0, 1.0);
+    vec2 d = bp.progDir;
+    float denom = max(abs(d.x) + abs(d.y), 1e-4);
+    float t = clamp(dot(uv - 0.5, d) / denom + 0.5, 0.0, 1.0);
+    float sf = clamp(bp.progStartFrac, 0.0, 1.0);
+    return clamp((t - sf) / max(1.0 - sf, 1e-4), 0.0, 1.0);
+}
+
 void main() {
     uvec2 gid = gl_GlobalInvocationID.xy;
     uvec2 lid = gl_LocalInvocationID.xy;
     uvec2 tgid = gl_WorkGroupID.xy;
 
     vec2 scaleXY = vec2(bp.srcSizePx) / max(vec2(bp.dstSizePx), vec2(1.0));
-    float sigma = max(bp.radiusPx * 0.5 / max(scaleXY.x, 1.0), 0.5);
+    bool isProg = (bp.progDir.x != 0.0 || bp.progDir.y != 0.0);
     float weights[9];
-    float wsum = 0.0;
-    for (int k = -4; k <= 4; k++) {
-        float w = exp(-0.5 * float(k * k) / max(sigma * sigma, 0.25));
-        weights[k + 4] = w;
-        wsum += w;
+    if (!isProg) {
+        float sigma = max(bp.radiusPx * 0.5 / max(scaleXY.x, 1.0), 0.5);
+        float wsum = 0.0;
+        for (int k = -4; k <= 4; k++) {
+            float w = exp(-0.5 * float(k * k) / max(sigma * sigma, 0.25));
+            weights[k + 4] = w;
+            wsum += w;
+        }
+        for (int k = 0; k < 9; k++) weights[k] /= wsum;
     }
-    for (int k = 0; k < 9; k++) weights[k] /= wsum;
 
     vec2 srcSz = vec2(textureSize(srcTex, 0));
     vec2 minUV = (vec2(bp.roiOriginPx) + 0.5) / srcSz;
@@ -49,17 +71,63 @@ void main() {
     barrier();
 
     for (uint row = lid.y; row < uint(kShared); row += uint(kTile)) {
-        vec4 acc = vec4(0.0);
         int cx = int(lid.x) + kApron;
-        for (int k = -4; k <= 4; k++) acc += tile[row][cx + k] * weights[k + 4];
-        tileH[row][lid.x] = acc;
+        if (isProg) {
+            float pf = eval_prog_frac(vec2(float(gid.x), float(base.y + int(row))));
+            float sigPx = bp.radiusPx * 0.5 * pf;
+            if (sigPx < 0.25) {
+                tileH[row][lid.x] = tile[row][cx];
+            } else {
+                float sig = sigPx / max(scaleXY.x, 1.0);
+                if (sig < 0.25) {
+                    tileH[row][lid.x] = tile[row][cx];
+                } else {
+                    float invTwoSig2 = 0.5 / (sig * sig);
+                    vec4 acc = tile[row][cx];
+                    float wsum = 1.0;
+                    for (int k = 1; k <= 4; k++) {
+                        float w = exp(-float(k * k) * invTwoSig2);
+                        acc += (tile[row][cx - k] + tile[row][cx + k]) * w;
+                        wsum += 2.0 * w;
+                    }
+                    tileH[row][lid.x] = acc / wsum;
+                }
+            }
+        } else {
+            vec4 acc = vec4(0.0);
+            for (int k = -4; k <= 4; k++) acc += tile[row][cx + k] * weights[k + 4];
+            tileH[row][lid.x] = acc;
+        }
     }
     barrier();
 
     if (int(gid.x) < bp.dstSizePx.x && int(gid.y) < bp.dstSizePx.y) {
-        vec4 acc = vec4(0.0);
         int cy = int(lid.y) + kApron;
-        for (int k = -4; k <= 4; k++) acc += tileH[cy + k][lid.x] * weights[k + 4];
-        imageStore(dstTex, ivec2(gid), acc);
+        if (isProg) {
+            float pf = eval_prog_frac(vec2(float(gid.x), float(gid.y)));
+            float sigPx = bp.radiusPx * 0.5 * pf;
+            if (sigPx < 0.25) {
+                imageStore(dstTex, ivec2(gid), tileH[cy][lid.x]);
+            } else {
+                float sig = sigPx / max(scaleXY.y, 1.0);
+                if (sig < 0.25) {
+                    imageStore(dstTex, ivec2(gid), tileH[cy][lid.x]);
+                } else {
+                    float invTwoSig2 = 0.5 / (sig * sig);
+                    vec4 acc = tileH[cy][lid.x];
+                    float wsum = 1.0;
+                    for (int k = 1; k <= 4; k++) {
+                        float w = exp(-float(k * k) * invTwoSig2);
+                        acc += (tileH[cy - k][lid.x] + tileH[cy + k][lid.x]) * w;
+                        wsum += 2.0 * w;
+                    }
+                    imageStore(dstTex, ivec2(gid), acc / wsum);
+                }
+            }
+        } else {
+            vec4 acc = vec4(0.0);
+            for (int k = -4; k <= 4; k++) acc += tileH[cy + k][lid.x] * weights[k + 4];
+            imageStore(dstTex, ivec2(gid), acc);
+        }
     }
 }

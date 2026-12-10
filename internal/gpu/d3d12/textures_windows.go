@@ -17,6 +17,8 @@ type gpuTex struct {
 	srvIdx, uavIdx    uint32
 	rtvIdx            uint32
 	w, h              int
+	validW, validH    int
+	frameSeq          uint64
 	fmt               uint32
 	curState          uint32
 	curLayout         uint32
